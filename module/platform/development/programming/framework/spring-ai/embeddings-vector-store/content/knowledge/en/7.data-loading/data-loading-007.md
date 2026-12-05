@@ -1,39 +1,39 @@
-# Tự xây dựng DocumentReader cho cơ sở dữ liệu hoặc nguồn nghiệp vụ
+# Building a Custom DocumentReader for Databases or Business Sources
 
-Trong Spring AI, DocumentReader là điểm nối giữa dữ liệu nguồn và ETL pipeline dùng cho tìm kiếm ngữ nghĩa. Khi dữ liệu nằm trong cơ sở dữ liệu nghiệp vụ, hệ thống CRM, quản lý đơn hàng, wiki nội bộ hoặc một API riêng, ứng dụng có thể tự xây dựng DocumentReader để chuyển bản ghi nguồn thành Document có nội dung, ID và metadata phù hợp.
+In Spring AI, DocumentReader is the bridge between source data and the ETL pipeline used for semantic search. When data lives in a business database, CRM system, order management platform, internal wiki, or custom API, an application can build its own DocumentReader to turn source records into Document objects with appropriate content, IDs, and metadata.
 
-Một reader tốt giữ ranh giới rõ ràng giữa cách đọc dữ liệu và cách xử lý dữ liệu cho RAG. Nó chịu trách nhiệm truy xuất đúng bản ghi, ánh xạ nội dung và metadata, giữ định danh ổn định, đồng thời kiểm soát phân trang và lỗi nguồn. Các bước chia chunk, tạo embedding và ghi vector được thực hiện ở những thành phần tiếp theo của ETL pipeline.
+A well-designed reader maintains a clear boundary between reading data and processing data for RAG. It is responsible for fetching the right records, mapping content and metadata, preserving stable identifiers, and handling pagination and source errors. Chunking, embedding generation, and vector writes belong to downstream components in the ETL pipeline.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích hợp đồng DocumentReader trong ETL của Spring AI.
-- Thiết kế reader cho JDBC hoặc API nghiệp vụ.
-- Ánh xạ bản ghi thành Document với ID và metadata có thể truy vết.
-- Đọc dữ liệu theo trang hoặc cursor để tránh tải toàn bộ nguồn vào bộ nhớ.
-- Thiết kế ingestion ban đầu và đồng bộ tăng dần, gồm cả cập nhật và xóa.
-- Xử lý lỗi, checkpoint, retry, phân quyền và kiểm thử reader.
+- Explain the DocumentReader contract in Spring AI's ETL architecture.
+- Design a reader for JDBC or business APIs.
+- Map records into Documents with traceable IDs and metadata.
+- Read data via pagination or cursors to avoid loading an entire source into memory.
+- Design initial ingestion and incremental synchronization, including updates and deletes.
+- Handle errors, checkpoints, retries, authorization, and reader testing.
 
-## 1. DocumentReader trong ETL pipeline
+## 1. DocumentReader in the ETL Pipeline
 
-Spring AI định nghĩa ba vai trò chính trong ETL:
+Spring AI defines three core roles in ETL:
 
-- **DocumentReader** lấy dữ liệu từ nguồn và trả về danh sách Document.
-- **DocumentTransformer** biến đổi danh sách Document, thường để làm sạch hoặc chia thành chunk.
-- **DocumentWriter** ghi kết quả cuối cùng, ví dụ vào VectorStore.
+- **DocumentReader** fetches data from a source and returns a list of Documents.
+- **DocumentTransformer** transforms a list of Documents, typically to clean or split into chunks.
+- **DocumentWriter** writes the final output, for example into a VectorStore.
 
-Trong API Spring AI hiện hành, DocumentReader mở rộng Supplier<List<Document>> và cung cấp phương thức read() mặc định gọi get(). DocumentTransformer mở rộng Function<List<Document>, List<Document>>; DocumentWriter mở rộng Consumer<List<Document>>. Cách thiết kế này giúp các bước có thể kết hợp theo kiểu hàm.
+In the current Spring AI API, DocumentReader extends `Supplier<List<Document>>` and provides a default `read()` method that invokes `get()`. DocumentTransformer extends `Function<List<Document>, List<Document>>`; DocumentWriter extends `Consumer<List<Document>>`. This design allows stages to compose functionally.
 
 ~~~mermaid
 flowchart LR
-    A[Cơ sở dữ liệu hoặc API nghiệp vụ] --> B[DocumentReader]
+    A[Database or business API] --> B[DocumentReader]
     B --> C[List<Document>]
     C --> D[DocumentTransformer]
-    D --> E[Chunks và metadata]
+    D --> E[Chunks and metadata]
     E --> F[DocumentWriter]
     F --> G[VectorStore]
 ~~~
 
-Ví dụ luồng ETL cơ bản:
+Basic ETL flow example:
 
 ~~~java
 List<Document> documents = documentReader.read();
@@ -41,43 +41,43 @@ List<Document> chunks = documentTransformer.transform(documents);
 documentWriter.write(chunks);
 ~~~
 
-Nếu writer là VectorStore, ứng dụng có thể ghi trực tiếp các Document đã được biến đổi. Reader không cần biết vector được lưu bằng pgvector, Qdrant hay một backend khác. Tương tự, reader không cần tự gọi EmbeddingModel nếu VectorStore đã được cấu hình để tạo embedding khi ghi.
+If the writer is a VectorStore, the application can write the transformed Documents directly. The reader does not need to know whether vectors are stored in pgvector, Qdrant, or another backend. Likewise, the reader does not need to invoke EmbeddingModel itself if VectorStore is configured to generate embeddings on write.
 
-### Giới hạn quan trọng của hợp đồng
+### Important Contract Limitation
 
-DocumentReader trả về List<Document>. Đây là hợp đồng lấy một tập Document, không phải một cursor streaming bất đồng bộ. Nếu nguồn nhỏ hoặc đã được giới hạn, reader có thể trả toàn bộ danh sách. Với nguồn lớn, nên đọc theo từng trang hoặc batch và gọi reader nhiều lần trong một job có kiểm soát, hoặc dùng một abstraction batch riêng ở tầng ingestion.
+DocumentReader returns `List<Document>`. This is a contract for fetching a batch of Documents, not an asynchronous streaming cursor. If the source is small or bounded, the reader can return the full list. For large sources, read page by page or batch by batch and invoke the reader repeatedly within a controlled job, or use a dedicated batch abstraction at the ingestion layer.
 
-Một reader phân trang có trạng thái cursor cần được tạo cho từng lần chạy ingestion và không nên dùng chung giữa nhiều job đồng thời. Nếu muốn reader không có trạng thái và dễ kiểm thử hơn, có thể tách thành một lớp truy vấn trang nhận cursor rõ ràng, rồi dùng một adapter tạo DocumentReader cho từng trang.
+A paginated reader holding mutable cursor state should be instantiated per ingestion run and never shared across concurrent jobs. If you prefer a stateless, more testable reader, separate out a page-query layer that takes an explicit cursor, then wrap it with an adapter creating a DocumentReader per page.
 
-## 2. Xác định ranh giới giữa dữ liệu nguồn và Document
+## 2. Defining the Boundary Between Source Data and Document
 
-Trước khi viết code, hãy quyết định một bản ghi nguồn sẽ trở thành một hay nhiều Document. Không nên mặc định một hàng trong database luôn tương đương một đoạn được embedding.
+Before writing code, decide whether one source record becomes one or multiple Documents. Do not assume one database row always equals one embedded passage.
 
-Ví dụ một bảng bài viết nội bộ có các cột:
+For example, an internal articles table might have these columns:
 
-| Cột nguồn | Vai trò trong Document |
+| Source Column | Role in Document |
 |---|---|
-| id | Thành phần định danh ổn định |
-| title | Có thể ghép vào nội dung để giữ ngữ cảnh |
-| body | Nội dung chính được embedding |
-| tenant_id | Metadata dùng để phân vùng và filter |
-| category | Metadata phân loại |
-| updated_at | Metadata truy vết và đồng bộ tăng dần |
-| status | Điều kiện chọn dữ liệu hoặc metadata trạng thái |
+| `id` | Stable identifier component |
+| `title` | Can be prepended to content for context |
+| `body` | Primary content to embed |
+| `tenant_id` | Metadata for partitioning and filtering |
+| `category` | Classification metadata |
+| `updated_at` | Traceability and incremental sync metadata |
+| `status` | Data selection filter or status metadata |
 
-Có thể ghép title và body thành text, trong khi tenant_id, category, updated_at và source được giữ trong metadata. Không nên đưa tất cả cột vào nội dung embedding: các trường dùng để lọc, phân quyền hoặc truy vết thường phù hợp hơn với metadata.
+You can combine `title` and `body` into text while keeping `tenant_id`, `category`, `updated_at`, and `source` in metadata. Do not dump every column into embedding text: fields used for filtering, authorization, or traceability generally belong in metadata.
 
-### Quyết định đơn vị Document
+### Deciding the Document Unit
 
-- **Một bản ghi thành một Document:** phù hợp khi mỗi bản ghi có nội dung ngắn và tự chứa.
-- **Một bản ghi thành nhiều Document:** phù hợp khi bài viết có nhiều mục, hồ sơ có nhiều phần hoặc bản ghi chứa nhiều đoạn độc lập.
-- **Nhiều bản ghi thành một Document:** chỉ phù hợp khi nghiệp vụ xác định chúng là một đơn vị nội dung, ví dụ một chuỗi hội thoại hoặc một nhóm sự kiện đã được tổng hợp.
+- **One record to one Document:** fits when each record has short, self-contained content.
+- **One record to multiple Documents:** fits when an article has multiple sections, a case file has multiple parts, or a record holds several independent passages.
+- **Multiple records to one Document:** only appropriate when business logic defines them as one content unit, such as a conversation thread or an aggregated group of events.
 
-Hãy giữ metadata nguồn đủ để lần ngược từ kết quả truy xuất về bản ghi gốc. Các trường thường cần gồm source_type, source_id, tenant_id, version, updated_at và URL nội bộ nếu người dùng có quyền mở nguồn đó.
+Preserve enough source metadata to trace retrieval results back to the original record. Commonly needed fields include `source_type`, `source_id`, `tenant_id`, `version`, `updated_at`, and an internal URL if users are authorized to open the source.
 
-## 3. Xây dựng DocumentReader cho JDBC
+## 3. Building a DocumentReader for JDBC
 
-Với cơ sở dữ liệu quan hệ, JdbcTemplate là cách đơn giản để thực hiện truy vấn và ánh xạ kết quả. Reader dưới đây minh họa cách đọc từng trang theo khóa tăng dần. Ví dụ sử dụng cú pháp LIMIT của PostgreSQL; với SQL Server, Oracle hoặc hệ quản trị khác, cần thay cú pháp phân trang tương ứng.
+For relational databases, `JdbcTemplate` is a straightforward way to execute queries and map results. The reader below illustrates keyset pagination by ascending key. The example uses PostgreSQL `LIMIT` syntax; for SQL Server, Oracle, or other engines, substitute the corresponding pagination syntax.
 
 ~~~java
 import java.sql.Timestamp;
@@ -192,19 +192,19 @@ public final class JdbcArticleDocumentReader implements DocumentReader {
 }
 ~~~
 
-Reader này nhận cursor bắt đầu và upperBoundId do job ingestion quản lý. Khi bắt đầu một đợt nạp mới, job đọc MAX(id) làm upper bound rồi lưu mốc đó cùng checkpoint. Mỗi lần get() lấy tối đa pageSize hàng có id lớn hơn cursor và không vượt mốc. Khi khởi động lại, job dùng lại upper bound cũ và cursor đã commit để tiếp tục. Document có ID ổn định dựa trên ID bản ghi nguồn và metadata lưu loại nguồn, ID nguồn, tenant cùng thời điểm cập nhật.
+This reader accepts a starting cursor and an `upperBoundId` managed by the ingestion job. When starting a new ingestion run, the job reads `MAX(id)` as the upper bound and saves that watermark alongside the checkpoint. Each `get()` fetches at most `pageSize` rows with `id` greater than the cursor and up to the upper bound. Upon restart, the job reuses the saved upper bound and committed cursor to resume. Documents receive stable IDs derived from the source record ID, and metadata captures source type, source ID, tenant, and update timestamp.
 
-Ví dụ giả định bảng có khóa id tăng dần, các cột được chọn tồn tại và nguồn dùng PostgreSQL. Trong hệ thống thật, cần điều chỉnh tên bảng/cột, điều kiện status, quyền đọc và kiểu thời gian theo schema thực tế. Nếu id là UUID hoặc không tăng theo thứ tự, hãy dùng cursor phù hợp như cặp updated_at và id, hoặc khóa tuần tự trong change log.
+The example assumes the table has an ascending `id` key, the selected columns exist, and the source uses PostgreSQL. In production systems, adjust table/column names, status filters, read permissions, and timestamp types to your actual schema. If `id` is a UUID or non-monotonic, use an appropriate cursor such as `(updated_at, id)` or a sequential key in a change log.
 
-### Vì sao cần ID ổn định?
+### Why Are Stable IDs Needed?
 
-ID ổn định giúp nhận diện lại cùng một nội dung nguồn khi chạy ingestion nhiều lần. Nếu mỗi lần tạo Document đều sinh ID ngẫu nhiên, dữ liệu cũ có thể không được cập nhật hoặc xóa đúng cách và VectorStore có thể chứa nhiều bản sao.
+Stable IDs allow recognizing the same source content across repeated ingestion runs. If every Document creation generates a random ID, stale data may fail to update or delete properly, leaving duplicates in VectorStore.
 
-Nếu một bản ghi nguồn được chia thành nhiều chunk, cần có quy tắc định danh chunk, ví dụ source_id + version + chunk_index hoặc hash nội dung đã chuẩn hóa. Khi nội dung thay đổi và số chunk thay đổi, pipeline phải xóa hoặc thay thế các chunk cũ theo khả năng của backend. Không giả định mọi VectorStore đều có cùng semantics upsert/delete.
+If one source record splits into multiple chunks, define a deterministic chunk ID scheme, such as `source_id + version + chunk_index` or a hash of normalized content. When content changes and the chunk count changes, the pipeline must delete or replace old chunks per the backend's capabilities. Do not assume all VectorStore implementations share identical upsert/delete semantics.
 
-## 4. Điều phối reader theo từng batch
+## 4. Orchestrating the Reader in Batches
 
-Do reader ở ví dụ trên có cursor nội bộ, mỗi instance đại diện cho một lần chạy ingestion. Job đọc đến khi nhận danh sách rỗng, sau đó dừng:
+Because the reader above holds an internal cursor, each instance represents one ingestion run. The job reads until it receives an empty list, then stops:
 
 ~~~java
 while (true) {
@@ -216,36 +216,36 @@ while (true) {
     List<Document> chunks = documentTransformer.transform(page);
     documentWriter.write(chunks);
 
-    // Chỉ lưu checkpoint sau khi writer hoàn tất thành công.
+    // Save checkpoint only after writer completes successfully.
     checkpointStore.save(reader.lastReadId());
 }
 ~~~
 
-Đoạn mã mô tả thứ tự xử lý; checkpointStore là thành phần của ứng dụng, không phải API Spring AI. Job lấy startAfterId và upperBoundId từ checkpoint khi khởi tạo reader. Reader cập nhật cursor trong bộ nhớ ngay khi đọc trang, nhưng checkpoint bền vững chỉ tiến sau khi writer hoàn tất. Nếu writer lỗi, job phải retry chính batch đang giữ hoặc dừng và khởi tạo lại reader từ checkpoint đã commit; không được gọi get() tiếp rồi bỏ qua batch lỗi. Nếu writer ghi một phần rồi phát sinh lỗi, ID Document ổn định và thao tác upsert phù hợp giúp batch có thể được ghi lại an toàn.
+This snippet shows processing order; `checkpointStore` is an application component, not a Spring AI API. The job retrieves `startAfterId` and `upperBoundId` from the checkpoint when instantiating the reader. The reader advances its in-memory cursor as soon as it reads a page, while the durable checkpoint only advances after the writer finishes. If the writer fails, the job must retry the held batch or stop and recreate the reader from the committed checkpoint; never call `get()` again and skip the failed batch. If the writer partially writes before failing, stable Document IDs and proper upsert operations let the batch be safely replayed.
 
-### Tách kích thước trang và kích thước chunk
+### Separating Page Size and Chunk Size
 
-Page size quyết định số bản ghi đọc từ database hoặc API trong một lượt. Chunk size quyết định độ dài nội dung của từng Document sau bước chia đoạn. Hai tham số này phục vụ mục đích khác nhau:
+Page size determines how many records are read from the database or API in one call. Chunk size determines the content length of each Document after splitting. These two parameters serve distinct purposes:
 
-- Page size ảnh hưởng tải lên nguồn, bộ nhớ và số lần round-trip tới database.
-- Chunk size ảnh hưởng số vector, chất lượng truy xuất, giới hạn token và chi phí embedding.
+- Page size affects load on the source, memory usage, and database round-trips.
+- Chunk size affects vector count, retrieval quality, token limits, and embedding cost.
 
-Một trang gồm 200 bản ghi có thể tạo ra vài trăm hoặc vài nghìn chunk tùy độ dài nội dung. Vì vậy, hãy theo dõi cả số bản ghi đọc và số chunk sinh ra.
+A page of 200 records can produce hundreds or thousands of chunks depending on content length. Therefore, monitor both records read and chunks generated.
 
-## 5. Xây dựng reader cho API hoặc nguồn nghiệp vụ
+## 5. Building a Reader for APIs or Business Sources
 
-Nguồn nghiệp vụ thường không trả về dữ liệu theo dạng SQL. API có thể trả danh sách bản ghi kèm continuation token, page number hoặc link trang kế tiếp. Reader cần chuyển từng DTO thành Document và giữ cursor để tiếp tục đọc.
+Business sources often do not expose data in SQL form. An API may return a list of records alongside a continuation token, page number, or next-page link. The reader needs to convert each DTO into a Document and maintain the cursor to keep reading.
 
-Quy trình ánh xạ:
+Mapping workflow:
 
-1. Gọi API bằng client đã được cấu hình endpoint và xác thực.
-2. Kiểm tra status code, response schema và continuation token.
-3. Chọn các trường tạo nội dung, ví dụ title, summary và description.
-4. Chuyển các trường lọc thành metadata có kiểu dữ liệu ổn định.
-5. Tạo Document với ID nguồn ổn định.
-6. Lưu cursor tiếp theo sau khi batch đã được xử lý thành công.
+1. Call the API using a client configured with endpoint and authentication.
+2. Check status code, response schema, and continuation token.
+3. Select fields for content, such as `title`, `summary`, and `description`.
+4. Convert filter fields into metadata with consistent data types.
+5. Create Documents with stable source IDs.
+6. Save the next cursor after the batch has been processed successfully.
 
-Ví dụ DTO của hệ thống quản lý yêu cầu hỗ trợ:
+Example DTO for a support ticket management system:
 
 ~~~java
 public record SupportCase(
@@ -259,7 +259,7 @@ public record SupportCase(
 }
 ~~~
 
-Một mapper có thể chuyển DTO thành Document:
+A mapper can convert the DTO into a Document:
 
 ~~~java
 import java.util.HashMap;
@@ -288,35 +288,35 @@ public final class SupportCaseDocumentMapper {
 }
 ~~~
 
-Đây là ví dụ cho DTO có các trường bắt buộc. Nếu subject, description, tenantId hoặc updatedAt có thể null, mapper phải kiểm tra và chuẩn hóa trước khi tạo Document. Không đưa giá trị null vào metadata nếu implementation Document hoặc backend không chấp nhận; hãy bỏ field tùy chọn hoặc dùng một trạng thái nghiệp vụ đã định nghĩa.
+This example assumes required fields on the DTO. If `subject`, `description`, `tenantId`, or `updatedAt` may be null, the mapper must validate and normalize them before constructing a Document. Do not insert null values into metadata if the Document implementation or backend rejects them; omit optional fields or use a defined business status.
 
-### Cursor của API
+### API Cursors
 
-Nếu API trả continuation token, reader cần giữ token của trang tiếp theo. Token thường là opaque value do server cấp; không tự tạo hoặc diễn giải nó. Khi một trang được ghi thành công vào VectorStore, lưu continuation token tương ứng làm checkpoint.
+If the API returns a continuation token, the reader must retain the next-page token. The token is typically an opaque server-issued value; do not synthesize or interpret it. When a page is successfully written to VectorStore, persist the corresponding continuation token as the checkpoint.
 
-Nếu API chỉ hỗ trợ page number, hãy xác minh dữ liệu có thể thay đổi trong lúc phân trang hay không. Khi bản ghi mới được thêm hoặc bản ghi cũ bị xóa, offset pagination có thể khiến bỏ sót hoặc đọc trùng. Cursor pagination theo khóa ổn định thường phù hợp hơn cho đồng bộ dữ liệu lớn.
+If an API only supports page numbers, verify whether data can mutate during pagination. When new records are inserted or old ones deleted, offset pagination can skip or duplicate records. Cursor pagination over a stable key is usually better suited for large-scale data synchronization.
 
-## 6. Ingestion ban đầu và đồng bộ tăng dần
+## 6. Initial Ingestion and Incremental Synchronization
 
-Đọc toàn bộ nguồn là bước khởi tạo. Hệ thống vận hành lâu dài cần phát hiện bản ghi mới, bản ghi đã cập nhật và bản ghi đã bị xóa.
+Reading the entire source is the initialization step. Long-running systems must detect new records, updated records, and deleted records.
 
-### 6.1. Ingestion ban đầu
+### 6.1. Initial Ingestion
 
-Một lần nạp ban đầu thường gồm:
+An initial load typically involves:
 
-1. Chụp mốc dữ liệu hoặc snapshot phù hợp.
-2. Đọc theo trang/cursor.
-3. Ánh xạ bản ghi thành Document.
-4. Làm sạch và chia chunk.
-5. Ghi vector cùng metadata.
-6. Lưu checkpoint và thống kê số lượng.
-7. Đối chiếu số bản ghi nguồn với số Document/chunk đã xử lý.
+1. Capturing an appropriate data boundary or snapshot.
+2. Reading by page/cursor.
+3. Mapping records to Documents.
+4. Cleaning and chunking.
+5. Writing vectors with metadata.
+6. Saving checkpoints and count statistics.
+7. Reconciling source record counts against processed Document/chunk counts.
 
-Trong ví dụ JDBC, upperBoundId giới hạn các ID được thêm sau khi reader khởi tạo. Nó không tạo ra một snapshot giao dịch hoàn chỉnh: bản ghi hiện có vẫn có thể bị sửa hoặc xóa trong lúc job chạy. Nếu cần tính nhất quán snapshot, hãy chọn chiến lược snapshot của database hoặc nguồn dữ liệu, đồng thời cân nhắc chi phí giữ transaction dài.
+In the JDBC example, `upperBoundId` bounds IDs inserted after the reader initializes. It does not create a full transactional snapshot: existing records can still be modified or deleted while the job runs. If strict snapshot consistency is required, select a snapshot strategy supported by your database or source while weighing the cost of long-lived transactions.
 
-### 6.2. Đồng bộ tăng dần theo updated_at
+### 6.2. Incremental Sync Using updated_at
 
-Với nguồn có trường updated_at đáng tin cậy, job có thể đọc các bản ghi thay đổi sau watermark đã lưu. Nếu nhiều bản ghi có cùng timestamp, dùng cursor kết hợp timestamp và ID để không bỏ sót:
+For sources with a reliable `updated_at` column, jobs can read records modified after a saved watermark. If multiple records share the same timestamp, use a composite cursor of timestamp and ID so nothing is skipped:
 
 ~~~sql
 SELECT id, title, body, tenant_id, updated_at
@@ -326,123 +326,123 @@ ORDER BY updated_at, id
 LIMIT ?;
 ~~~
 
-Cú pháp so sánh tuple ở ví dụ phù hợp với PostgreSQL. Hệ quản trị khác có thể cần điều kiện tương đương:
+The tuple comparison syntax in this example fits PostgreSQL. Other database engines may require an equivalent predicate:
 
 ~~~sql
 WHERE updated_at > ?
    OR (updated_at = ? AND id > ?)
 ~~~
 
-Watermark chỉ nên được cập nhật sau khi toàn bộ batch đã được ghi thành công. Nên dùng một khoảng trễ an toàn nếu nguồn có độ trễ commit hoặc timestamp không phản ánh chính xác thời điểm dữ liệu trở nên nhìn thấy.
+The watermark should advance only after the entire batch is written successfully. Apply a safe lag window if the source has commit latency or timestamps do not accurately reflect when rows become visible.
 
-### 6.3. Change Data Capture và outbox
+### 6.3. Change Data Capture and Outbox
 
-Với hệ thống cần đồng bộ gần thời gian thực hoặc phải theo dõi cả xóa, chỉ dựa vào updated_at có thể chưa đủ. Có thể dùng:
+For systems requiring near-real-time sync or delete tracking, relying solely on `updated_at` may not suffice. You can use:
 
-- Change Data Capture (CDC) từ transaction log.
-- Bảng change log ghi lại insert, update và delete.
-- Transactional outbox để phát sự kiện thay đổi cùng giao dịch nghiệp vụ.
-- API webhook hoặc event stream có offset/checkpoint.
+- Change Data Capture (CDC) from transaction logs.
+- A change log table recording inserts, updates, and deletes.
+- A transactional outbox emitting change events within the business transaction.
+- API webhooks or event streams with offsets/checkpoints.
 
-Khi nhận sự kiện xóa, pipeline cần xóa các vector/chunk gắn với source ID hoặc đánh dấu chúng không còn được truy xuất. Không nên chỉ bỏ qua bản ghi đã bị xóa ở nguồn vì vector cũ vẫn có thể xuất hiện trong kết quả tìm kiếm.
+Upon receiving a delete event, the pipeline must delete vectors/chunks associated with that source ID or mark them non-retrievable. Do not simply ignore records deleted at the source, because stale vectors would continue appearing in search results.
 
-## 7. Metadata, phân quyền và nội dung nhạy cảm
+## 7. Metadata, Authorization, and Sensitive Content
 
-Reader là ranh giới đưa dữ liệu nghiệp vụ vào hệ thống tìm kiếm. Hãy chỉ đọc những trường cần thiết và xác định rõ trường nào được đưa vào nội dung embedding, trường nào chỉ nằm trong metadata.
+The reader is the boundary introducing business data into the search system. Read only necessary fields and clearly define which fields enter embedding content versus which stay strictly in metadata.
 
-Một số nguyên tắc:
+Key principles:
 
-- Lọc dữ liệu theo tenant và quyền của service account ngay tại nguồn khi có thể.
-- Gắn tenant_id, source_id và access scope vào metadata theo schema thống nhất.
-- Không đưa password, token, secret hoặc thông tin xác thực vào Document.
-- Giảm thiểu dữ liệu cá nhân trong nội dung embedding và metadata.
-- Chuẩn hóa HTML, nội dung trùng lặp và ký tự điều khiển trước khi tạo Document.
-- Giữ nguồn và phiên bản để có thể truy vết, cập nhật hoặc xóa.
-- Áp dụng filter quyền truy cập ở server trong mọi truy vấn VectorStore.
+- Filter data by tenant and service account permissions at the source whenever possible.
+- Attach `tenant_id`, `source_id`, and access scope to metadata using a consistent schema.
+- Never include passwords, tokens, secrets, or credentials inside Documents.
+- Minimize personal data in embedding text and metadata.
+- Normalize HTML, duplicate content, and control characters before building Documents.
+- Retain source and version info for traceability, updates, and deletions.
+- Enforce server-side access filters on every VectorStore query.
 
-Metadata filter là một phần của kiểm soát truy cập, nhưng không nên là lớp bảo vệ duy nhất nếu backend hoặc một đường truy vấn có thể bỏ qua filter. Hãy kiểm thử cách ly tenant và quyền truy cập ở cấp ứng dụng.
+Metadata filters are part of access control, yet should not be the sole defense if a backend or query path might bypass filters. Test tenant isolation and authorization at the application layer.
 
-Nếu reader lấy dữ liệu từ URL hoặc endpoint do người dùng cung cấp, cần kiểm soát host allowlist, giao thức, DNS/IP nội bộ, redirect và kích thước response để tránh SSRF hoặc tải dữ liệu ngoài phạm vi. Với reader dùng Spring Resource, không tạo resource trực tiếp từ URL tùy ý của người dùng nếu chưa kiểm tra an toàn.
+If a reader fetches data from user-supplied URLs or endpoints, enforce host allowlists, protocols, internal DNS/IP checks, redirects, and response size limits to prevent SSRF or out-of-scope fetches. For readers using Spring Resource, never construct a resource directly from an arbitrary user URL without security validation.
 
-## 8. Xử lý lỗi và bảo đảm có thể chạy lại
+## 8. Error Handling and Ensuring Re-runnability
 
-Lỗi có thể phát sinh ở nguồn dữ liệu, bước mapping, bước transformer hoặc writer. Nên phân loại theo giai đoạn để có thể tiếp tục đúng vị trí:
+Errors can happen at the data source, mapping, transformer, or writer stage. Categorize failures by stage so jobs can resume from the right point:
 
-| Giai đoạn | Ví dụ lỗi | Cách xử lý |
+| Stage | Example Errors | Remediation |
 |---|---|---|
-| Đọc nguồn | Timeout, mất kết nối, API 429 | Retry có giới hạn, backoff và giữ cursor |
-| Ánh xạ | Thiếu ID, dữ liệu sai định dạng | Ghi nhận bản ghi lỗi và đưa vào quarantine |
-| Làm sạch/chunk | Nội dung rỗng hoặc quá lớn | Áp dụng quy tắc chuẩn hóa và giới hạn |
-| Embedding | Rate limit, input vượt token | Retry phù hợp hoặc chia nhỏ input |
-| Ghi VectorStore | Lỗi kết nối, lỗi schema | Retry idempotent và không tiến checkpoint sớm |
-| Đồng bộ | Bỏ sót delete hoặc update | Dùng change log/CDC và đối soát định kỳ |
+| Source read | Timeout, connection drop, API 429 | Bounded retry, backoff, and retain cursor |
+| Mapping | Missing ID, malformed data | Log failed record and route to quarantine |
+| Clean/chunk | Empty or oversized content | Apply normalization rules and size limits |
+| Embedding | Rate limit, input exceeds tokens | Appropriate retry or split input smaller |
+| Write VectorStore | Connection error, schema error | Idempotent retry and do not advance checkpoint early |
+| Synchronization | Missed deletes or updates | Use change log/CDC and periodic reconciliation |
 
 ### Idempotency
 
-Một job có thể phải chạy lại sau timeout hoặc lỗi giữa chừng. Để tránh nhân bản dữ liệu:
+A job may need to restart after a timeout or mid-run failure. To avoid duplicating data:
 
-- Dùng ID Document ổn định.
-- Gắn version hoặc content hash để phát hiện thay đổi.
-- Xác định rõ thao tác writer là insert, upsert hay ghi đè theo backend.
-- Có chiến lược xóa chunk cũ khi nội dung nguồn đổi.
-- Lưu checkpoint sau khi batch đã được ghi thành công.
-- Có thể chạy đối soát định kỳ giữa nguồn và VectorStore.
+- Use stable Document IDs.
+- Attach version or content hash to detect changes.
+- Clarify whether writer behavior is insert, upsert, or overwrite for your backend.
+- Implement a strategy to delete stale chunks when source content changes.
+- Persist checkpoints only after a batch writes successfully.
+- Support periodic reconciliation between the source and VectorStore.
 
-Nếu một batch được ghi một phần rồi lỗi, chạy lại batch có thể ghi trùng nếu ID không ổn định hoặc backend không upsert. Hãy kiểm tra semantics của VectorStore đang dùng và thiết kế thao tác thay thế/xóa phù hợp.
+If a batch partially writes and fails, replaying the batch can create duplicates if IDs are unstable or the backend does not upsert. Check your VectorStore's semantics and design replacement/deletion accordingly.
 
-## 9. Kiểm thử DocumentReader
+## 9. Testing DocumentReader
 
-Reader cần được kiểm thử cả phần ánh xạ lẫn hành vi đọc theo trang. Một số trường hợp quan trọng:
+Readers must be tested for both mapping logic and paginated reading behavior. Important test cases include:
 
-### Unit test cho mapper
+### Unit Tests for the Mapper
 
-- Nội dung kết hợp title và body đúng thứ tự.
-- Metadata có source ID, tenant và thời điểm cập nhật.
-- Dữ liệu null hoặc rỗng được xử lý theo quy tắc.
-- Document ID ổn định giữa các lần ánh xạ cùng bản ghi.
-- Không đưa trường nhạy cảm vào nội dung hoặc metadata.
+- Content combines `title` and `body` in the expected order.
+- Metadata includes source ID, tenant, and update timestamp.
+- Null or blank values are handled per specification.
+- Document ID remains deterministic across repeated mappings of the same record.
+- Sensitive fields never leak into content or metadata.
 
-### Integration test cho nguồn dữ liệu
+### Integration Tests for the Data Source
 
-- Đọc được trang đầu, trang giữa và trang cuối.
-- Không bỏ sót bản ghi ở ranh giới page size.
-- Cursor tăng đơn điệu và không đọc lặp khi nguồn ổn định.
-- Nguồn rỗng trả danh sách rỗng.
-- Bản ghi không hợp lệ được ghi nhận đúng cách.
-- Tham số truy vấn được bind, không ghép dữ liệu đầu vào vào SQL.
-- Quyền của service account chỉ cho phép đọc các bảng/trường cần thiết.
+- Reads first page, middle pages, and final page accurately.
+- No records dropped at page-size boundaries.
+- Cursor advances monotonically without duplicate reads on a stable source.
+- Empty source returns an empty list.
+- Invalid records are recorded appropriately.
+- Query parameters are bound rather than concatenating input into SQL.
+- Service account permissions allow reading only required tables/columns.
 
-### Kiểm thử đồng bộ
+### Synchronization Tests
 
-- Bản ghi mới được thêm vào index.
-- Bản ghi cập nhật làm thay thế nội dung/chunk cũ.
-- Bản ghi bị xóa không còn xuất hiện trong retrieval.
-- Job chạy lại sau lỗi không tạo bản sao.
-- Checkpoint chỉ tiến sau khi ghi thành công.
-- Hai job đồng thời không dùng chung cursor mutable.
+- New records are added to the index.
+- Updated records replace stale content/chunks.
+- Deleted records no longer appear in retrieval.
+- Re-running a job after failure produces no duplicates.
+- Checkpoints advance only after successful writes.
+- Two concurrent jobs do not share a mutable cursor.
 
-## 10. Vận hành và tối ưu hiệu năng
+## 10. Operations and Performance Optimization
 
-Theo dõi pipeline theo từng batch thay vì chỉ ghi một log tổng kết. Các chỉ số hữu ích:
+Monitor the pipeline per batch instead of logging only a single summary line. Useful metrics:
 
-- Số hàng đọc từ nguồn.
-- Số Document tạo được và số bản ghi bị loại.
-- Số chunk sau transformer.
-- Số vector ghi thành công.
-- Cursor/watermark hiện tại và thời gian batch gần nhất.
-- Thời gian đọc, mapping, embedding và ghi.
-- Số lần retry, lỗi theo giai đoạn và số bản ghi quarantine.
-- Chi phí embedding và dung lượng index tăng thêm.
+- Rows read from the source.
+- Documents created and records dropped.
+- Chunks produced by the transformer.
+- Vectors written successfully.
+- Current cursor/watermark and timestamp of the last batch.
+- Latency for reading, mapping, embedding, and writing.
+- Retry counts, per-stage failures, and quarantined record counts.
+- Embedding cost and incremental index storage growth.
 
-Page size cần cân bằng giữa số lần gọi database và bộ nhớ. Batch quá nhỏ tạo nhiều round-trip; batch quá lớn làm tăng bộ nhớ, thời gian transaction và kích thước request embedding. Hãy đo với dữ liệu gần giống production.
+Page size should balance database round-trips against memory usage. Too-small batches cause excessive round-trips; too-large batches increase memory footprint, transaction duration, and embedding request size. Measure with production-like data.
 
-Với nguồn lớn, ưu tiên keyset pagination theo khóa ổn định thay vì OFFSET lớn. OFFSET có thể chậm khi phải bỏ qua nhiều hàng và dễ lệch khi dữ liệu thay đổi. Với API, dùng continuation token do server cấp nếu có.
+For large sources, prefer keyset pagination over a stable key instead of large `OFFSET` queries. `OFFSET` degrades when skipping many rows and drifts when data mutates. For APIs, use server-provided continuation tokens when available.
 
-Không giữ transaction đọc mở trong toàn bộ một job kéo dài nếu không cần snapshot nhất quán tuyệt đối. Có thể đọc từng batch trong transaction ngắn, ghi vector, rồi lưu checkpoint. Nếu yêu cầu nhất quán cao, chọn chiến lược snapshot hoặc CDC rõ ràng thay vì vô tình giữ transaction lâu.
+Do not hold a read transaction open across a long-running job unless strict snapshot consistency is required. Read each batch in a short transaction, write vectors, then save the checkpoint. When high consistency is necessary, pick an explicit snapshot or CDC strategy instead of inadvertently holding long transactions.
 
-## 11. Kết hợp reader với pipeline Spring AI
+## 11. Combining the Reader with the Spring AI Pipeline
 
-Sau khi reader trả về Document, có thể đưa danh sách qua transformer rồi writer. Trong Spring AI, TokenTextSplitter là một DocumentTransformer và VectorStore có thể đóng vai trò DocumentWriter:
+Once the reader returns Documents, pass the list through a transformer and then a writer. In Spring AI, TokenTextSplitter is a DocumentTransformer and VectorStore can act as a DocumentWriter:
 
 ~~~java
 List<Document> page = reader.read();
@@ -453,27 +453,27 @@ if (!page.isEmpty()) {
 }
 ~~~
 
-Đối với nguồn lớn, đặt đoạn xử lý này trong vòng lặp theo trang, đồng thời lưu checkpoint sau khi writer hoàn tất. Với dữ liệu nhỏ, có thể kết hợp trực tiếp:
+For large sources, place this block inside a pagination loop and save the checkpoint after the writer finishes. For small datasets, you can compose them directly:
 
 ~~~java
 vectorStore.write(tokenTextSplitter.apply(documentReader.read()));
 ~~~
 
-Reader không cần biết cách chia chunk hoặc model embedding nào được sử dụng. Transformer không cần biết dữ liệu đến từ JDBC hay API. Writer không cần biết cấu trúc bảng nguồn. Các ranh giới này giúp thay nguồn dữ liệu, thay chiến lược chunking hoặc thay VectorStore mà không phải viết lại toàn bộ pipeline.
+The reader does not need to know how chunking works or which embedding model is used. The transformer does not need to know whether data came from JDBC or an API. The writer does not need to know the source table schema. These boundaries let you swap data sources, chunking strategies, or VectorStore backends without rewriting the entire pipeline.
 
-## Ghi nhớ
+## Key Takeaways
 
-- DocumentReader của Spring AI mở rộng Supplier<List<Document>>; phương thức read() gọi get().
-- DocumentReader chuyển dữ liệu nguồn thành Document; transformer chia hoặc biến đổi nội dung; writer ghi kết quả vào VectorStore.
-- Với database hoặc API lớn, cần phân trang/cursor và xử lý theo batch thay vì tải toàn bộ dữ liệu vào bộ nhớ.
-- Document cần ID ổn định, nội dung được chọn lọc và metadata có thể truy vết.
-- Ingestion ban đầu, đồng bộ tăng dần và xử lý delete cần chiến lược riêng.
-- Chỉ cập nhật checkpoint sau khi batch được ghi thành công; thiết kế writer và ID để có thể chạy lại an toàn.
-- Reader phải kiểm soát tenant, dữ liệu nhạy cảm, quyền truy cập và nguồn URL.
-- Kiểm thử cần bao gồm mapping, phân trang, cập nhật, xóa, lỗi và idempotency.
-- Theo dõi số bản ghi, số chunk, latency, retry, checkpoint và chi phí để vận hành pipeline ổn định.
+- Spring AI's DocumentReader extends `Supplier<List<Document>>`; `read()` delegates to `get()`.
+- DocumentReader turns source data into Documents; transformers split or transform content; writers persist results to VectorStore.
+- For large databases or APIs, use pagination/cursors and batch processing instead of loading everything into memory.
+- Documents need stable IDs, curated content, and traceable metadata.
+- Initial ingestion, incremental sync, and delete handling each require dedicated strategies.
+- Advance checkpoints only after a batch writes successfully; design writers and IDs for safe replays.
+- Readers must enforce tenant boundaries, sensitive data exclusions, access controls, and URL validation.
+- Testing should cover mapping, pagination, updates, deletes, errors, and idempotency.
+- Track record counts, chunk counts, latency, retries, checkpoints, and costs to operate the pipeline reliably.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring AI Reference – ETL Pipeline](https://docs.spring.io/spring-ai/reference/api/etl-pipeline.html): hợp đồng DocumentReader, DocumentTransformer, DocumentWriter và cách kết hợp reader, splitter, VectorStore.
-- [Spring AI API – Document](https://docs.spring.io/spring-ai/docs/2.1.0-M1/api/org/springframework/ai/document/Document.html): ID, nội dung và metadata của Document. Kiểm tra Javadoc khớp với phiên bản Spring AI của dự án.
+- [Spring AI Reference – ETL Pipeline](https://docs.spring.io/spring-ai/reference/api/etl-pipeline.html): contracts for DocumentReader, DocumentTransformer, DocumentWriter, and combining readers, splitters, and VectorStore.
+- [Spring AI API – Document](https://docs.spring.io/spring-ai/docs/2.1.0-M1/api/org/springframework/ai/document/Document.html): Document ID, content, and metadata. Check Javadoc matching your project's Spring AI version.

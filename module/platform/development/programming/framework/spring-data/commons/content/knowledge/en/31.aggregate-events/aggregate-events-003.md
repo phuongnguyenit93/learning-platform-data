@@ -1,30 +1,30 @@
-# @AfterDomainEventPublication và dọn danh sách sau phát hành
+# @AfterDomainEventPublication and Clearing the Event List After Publication
 
-## 1. Vì sao aggregate cần dọn danh sách sự kiện?
+## 1. Why does an aggregate need to clear its event list?
 
-Một đơn hàng chuyển từ trạng thái nháp sang đã xác nhận và ghi nhận sự kiện `OrderConfirmed`. Khi ứng dụng lưu đơn hàng qua repository, hạ tầng phát sự kiện ấy cho các listener. Nếu instance đơn hàng vẫn giữ sự kiện trong danh sách chờ, lần lưu sau có thể công bố lại cùng một sự kiện dù không có lần xác nhận mới.
+An order transitions from draft to confirmed and records an `OrderConfirmed` event. When the application saves the order through a repository, the infrastructure publishes that event to listeners. If the order instance keeps the event in its pending list, a subsequent save can publish the exact same event again even though no new confirmation occurred.
 
-`@AfterDomainEventPublication` đánh dấu phương thức trên aggregate để được gọi sau khi các sự kiện của aggregate được phát hành. Một mục đích trực tiếp là dọn danh sách sự kiện đã công bố. [API AfterDomainEventPublication](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/domain/AfterDomainEventPublication.html).
+`@AfterDomainEventPublication` marks a method on the aggregate to be called after the aggregate's events have been published. One direct purpose is to clear the list of already published events. [AfterDomainEventPublication API](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/domain/AfterDomainEventPublication.html).
 
-Bài thuộc chương **Sự kiện aggregate** của module **SPRING_DATA_COMMONS**. Trọng tâm là vòng đời danh sách chờ trong một instance aggregate: ghi nhận, cung cấp cho hạ tầng, phát hành và dọn. Sau bài học, bạn cần phân biệt được việc dọn danh sách với transaction commit, xử lý listener và lưu lịch sử sự kiện.
+This lesson belongs to the **Aggregate Events** chapter of the **SPRING_DATA_COMMONS** module. The focus is the lifecycle of the pending list inside an aggregate instance: recording, supplying to the infrastructure, publishing, and clearing. After this lesson, you should be able to distinguish clearing the list from transaction commit, listener execution, and storing event history.
 
-Tình huống mong muốn:
+Desired flow:
 
 ```text
-Xác nhận đơn hàng
+Confirm order
   -> pendingEvents = [OrderConfirmed]
-Lưu lần thứ nhất
-  -> phát OrderConfirmed
-  -> dọn pendingEvents
-Lưu lần thứ hai, không có thay đổi nghiệp vụ mới
-  -> không phát lại OrderConfirmed từ danh sách cũ
+First save
+  -> publish OrderConfirmed
+  -> clear pendingEvents
+Second save, with no new business changes
+  -> do not re-publish OrderConfirmed from the old list
 ```
 
-## 2. Hai annotation phối hợp như thế nào?
+## 2. How do the two annotations work together?
 
-`@DomainEvents` đặt trên phương thức không nhận tham số, trả một sự kiện hoặc collection sự kiện. `@AfterDomainEventPublication` đặt trên phương thức được gọi sau lượt phát hành để thực hiện công việc như dọn danh sách. Đây là hai điểm mở rộng trên aggregate root. [Spring Data Commons: Publishing Events from Aggregate Roots](https://docs.spring.io/spring-data/commons/reference/repositories/core-domain-events.html).
+`@DomainEvents` is placed on a zero-argument method returning a single event or a collection of events. `@AfterDomainEventPublication` is placed on a method invoked after the publication pass to perform tasks such as clearing the list. These are two extension points on the aggregate root. [Spring Data Commons: Publishing Events from Aggregate Roots](https://docs.spring.io/spring-data/commons/reference/repositories/core-domain-events.html).
 
-Một thiết kế dễ hiểu dùng hai phương thức riêng:
+A clear design uses two separate methods:
 
 ```java
 @DomainEvents
@@ -38,22 +38,22 @@ void clearPendingEvents() {
 }
 ```
 
-Trong thiết kế này:
+In this design:
 
-- `domainEvents()` chỉ cung cấp ảnh chụp các sự kiện đang chờ.
-- `clearPendingEvents()` thay đổi hàng đợi sau lượt phát hành.
-- Callback không nhận event hay transaction làm tham số.
-- Callback không cần trả về một aggregate mới; việc dọn tác động lên danh sách mà instance đang giữ.
+- `domainEvents()` only provides a snapshot of pending events.
+- `clearPendingEvents()` mutates the queue after the publication pass.
+- The callback does not take events or a transaction as parameters.
+- The callback does not need to return a new aggregate; clearing affects the list held by the instance.
 
-Đặt callback trong aggregate quản lý danh sách. Không chuyển annotation sang một Spring listener rồi kỳ vọng hạ tầng tìm và dọn danh sách của aggregate từ listener ấy.
+Place the callback inside the aggregate that manages the list. Do not move the annotation onto a Spring listener and expect the infrastructure to find and clear the aggregate's list from that listener.
 
-Nên giữ một phương thức cung cấp sự kiện và một phương thức dọn rõ ràng cho mỗi thiết kế aggregate, tránh nhiều callback có cùng nhiệm vụ hoặc dựa vào thứ tự quét phương thức.
+Keep one event provider method and one explicit cleanup method per aggregate design, avoiding multiple callbacks with the same responsibility or relying on method scanning order.
 
-## 3. Ví dụ đầy đủ: đơn hàng có hàng đợi trong bộ nhớ
+## 3. Complete example: an order with an in-memory queue
 
-Ví dụ dùng Java 17 và Spring Data MongoDB đồng bộ có phiên bản tương thích. Mỗi public type đặt trong tệp Java riêng, cùng package `example.orders`; các đoạn mã lược dòng khai báo package. Ứng dụng cần cấu hình kết nối MongoDB, quét repository và đăng ký listener khi thực hành.
+The example uses Java 17 and a compatible version of synchronous Spring Data MongoDB. Each public type belongs in its own Java file under the `example.orders` package; the snippets omit the package declaration. The application needs MongoDB connection configuration, repository scanning, and listener registration when practicing.
 
-### 3.1. Sự kiện chứa dữ liệu độc lập với danh sách
+### 3.1. Event containing data independent of the list
 
 ```java
 import java.time.Instant;
@@ -66,11 +66,11 @@ public record OrderConfirmed(
 }
 ```
 
-Sự kiện chứa ID của chính nó, ID đơn hàng và thời điểm nghiệp vụ. Nó không giữ tham chiếu tới cả aggregate hoặc tới `pendingEvents`. Khi hàng đợi bị dọn, các giá trị trong sự kiện vẫn có ý nghĩa đối với người nhận.
+The event contains its own ID, the order ID, and the business timestamp. It holds no reference to the entire aggregate or to `pendingEvents`. Once the queue is cleared, the values inside the event still retain their meaning for consumers.
 
-ID sự kiện trong ví dụ được tạo khi thay đổi nghiệp vụ xảy ra. Không tạo một ID mới mỗi lần `domainEvents()` được gọi, vì một lần đọc hàng đợi không phải một sự kiện nghiệp vụ mới.
+The event ID in this example is created when the business change happens. Do not generate a new ID every time `domainEvents()` is called, because reading the queue is not a new business event.
 
-### 3.2. Aggregate tự quản lý danh sách chờ
+### 3.2. Aggregate managing its own pending list
 
 ```java
 import java.time.Instant;
@@ -105,7 +105,7 @@ public class Order {
 
     public static Order draft(String orderId) {
         if (orderId == null || orderId.isBlank()) {
-            throw new IllegalArgumentException("orderId bắt buộc");
+            throw new IllegalArgumentException("orderId is required");
         }
 
         Order order = new Order();
@@ -114,7 +114,7 @@ public class Order {
     }
 
     public void confirm(Instant occurredAt) {
-        Objects.requireNonNull(occurredAt, "occurredAt bắt buộc");
+        Objects.requireNonNull(occurredAt, "occurredAt is required");
 
         if (confirmed) {
             return;
@@ -145,20 +145,20 @@ public class Order {
 }
 ```
 
-Một số quyết định thuộc về ứng dụng minh họa:
+Several decisions belong to this illustrative application:
 
-| Quyết định | Mục đích |
+| Decision | Purpose |
 | --- | --- |
-| `confirm()` chỉ ghi sự kiện ở lần chuyển trạng thái đầu | Gọi lại cùng hành vi không tự tạo thêm xác nhận |
-| ID đơn hàng có sẵn trước `confirm()` | Payload chứa định danh ổn định ngay khi tạo sự kiện |
-| `pendingEvents` là danh sách riêng của từng instance | Tránh trộn sự kiện giữa các đơn hàng |
-| `List.copyOf(...)` khi cung cấp sự kiện | Bên nhận không sửa trực tiếp danh sách nội bộ |
-| `@Transient` của Spring Data trên hàng đợi | Hàng đợi tạm không phải dữ liệu document của mẫu MongoDB này |
-| Callback chỉ gọi `clear()` | Giữ trách nhiệm dọn đơn giản, ít khả năng phát sinh lỗi |
+| `confirm()` records the event only on the first state transition | Calling the same behavior again does not generate extra confirmations |
+| Order ID is available before `confirm()` | The payload carries a stable identifier as soon as the event is created |
+| `pendingEvents` is a per-instance list | Avoids mixing events across different orders |
+| `List.copyOf(...)` when supplying events | Recipients cannot directly mutate the internal list |
+| Spring Data's `@Transient` on the queue | The transient queue is not part of the document data in this MongoDB example |
+| Callback only calls `clear()` | Keeps cleanup responsibility simple and less error-prone |
 
-Annotation mapping trong ví dụ thuộc MongoDB và Spring Data. Nếu chuyển sang JPA, cần thiết kế mapping và thuộc tính không lưu theo quy tắc của JPA; không mặc định mọi annotation `Transient` có thể thay thế cho nhau.
+Mapping annotations in this example belong to MongoDB and Spring Data. If switching to JPA, design the mapping and non-persistent fields according to JPA rules; do not assume all `Transient` annotations are interchangeable.
 
-### 3.3. Repository và luồng sử dụng
+### 3.3. Repository and usage flow
 
 ```java
 import org.springframework.data.repository.CrudRepository;
@@ -167,7 +167,7 @@ public interface OrderRepository extends CrudRepository<Order, String> {
 }
 ```
 
-Với `repository` là bean đã được ứng dụng cung cấp:
+With `repository` provided as an application bean:
 
 ```java
 Order order = Order.draft("order-42");
@@ -177,35 +177,35 @@ Order saved = repository.save(order);
 Order savedAgain = repository.save(saved);
 ```
 
-Lần lưu đầu có một `OrderConfirmed` đang chờ. Khi lượt phát hành và callback hoàn tất bình thường, hàng đợi của aggregate được xử lý đã rỗng. Lần lưu tiếp không có lý do nghiệp vụ để phát lại xác nhận cũ.
+The first save has one pending `OrderConfirmed`. When the publication pass and callback finish normally, the processed aggregate's queue is empty. The next save has no business reason to re-publish the old confirmation.
 
-Hãy dùng instance được repository trả về cho thao tác lưu tiếp theo, đồng thời kiểm tra đúng instance sở hữu hàng đợi khi quan sát callback. Hai câu hỏi này cần được xét riêng khi custom repository hoặc mapping tạo bản sao entity.
+Use the instance returned by the repository for subsequent save operations, and inspect the exact instance holding the queue when observing the callback. Both aspects must be checked separately when custom repositories or mappings produce entity copies.
 
-## 4. Thời điểm dọn và ý nghĩa của việc phát hành
+## 4. Cleanup timing and the meaning of publication
 
-Trong mã nguồn tham chiếu, interceptor gọi thao tác repository trước, sau đó phát các sự kiện lấy từ aggregate trong đối số và mới gọi callback dọn. Callback không được đặt trong `finally`; luồng này cũng có thể gọi callback khi collection rỗng. Đây là chi tiết implementation cần đối chiếu với phiên bản đang sử dụng. [Mã nguồn EventPublishingRepositoryProxyPostProcessor](https://github.com/spring-projects/spring-data-commons/blob/main/src/main/java/org/springframework/data/repository/core/support/EventPublishingRepositoryProxyPostProcessor.java).
+In the reference source code, the interceptor invokes the repository operation first, then publishes the events retrieved from the aggregate argument, and only then invokes the cleanup callback. The callback is not placed inside a `finally` block; this flow may also invoke the callback when the collection is empty. This is an implementation detail that should be checked against the version in use. [EventPublishingRepositoryProxyPostProcessor source](https://github.com/spring-projects/spring-data-commons/blob/main/src/main/java/org/springframework/data/repository/core/support/EventPublishingRepositoryProxyPostProcessor.java).
 
-Với luồng thành công, có thể dùng mô hình sau để điều tra:
+For the happy path, you can use the following mental model during investigation:
 
 ```text
-Thao tác repository trả về
-  -> đọc danh sách từ aggregate đầu vào
-  -> chuyển từng sự kiện cho publisher
-  -> callback dọn danh sách
-  -> trả kết quả cho bên gọi
+Repository operation returns
+  -> read list from the input aggregate
+  -> pass each event to the publisher
+  -> cleanup callback clears the list
+  -> return result to caller
 ```
 
-Không dùng sơ đồ này để kết luận rằng database đã commit tại một mốc cố định. Thời điểm commit còn phụ thuộc ranh giới transaction bao quanh lời gọi.
+Do not use this diagram to conclude that the database has committed at a fixed point. Commit timing still depends on the transaction boundary surrounding the call.
 
-Hợp đồng `ApplicationEventPublisher` mô tả phát hành là chuyển giao cho multicaster; lời gọi đó tự nó không cam kết listener chạy đồng bộ, bất đồng bộ hay ngay lập tức. [API ApplicationEventPublisher](https://docs.spring.io/spring-framework/docs/current/javadoc-api/org/springframework/context/ApplicationEventPublisher.html).
+The `ApplicationEventPublisher` contract describes publishing as handing off to a multicaster; that call by itself does not guarantee listeners run synchronously, asynchronously, or immediately. [ApplicationEventPublisher API](https://docs.spring.io/spring-framework/docs/current/javadoc-api/org/springframework/context/ApplicationEventPublisher.html).
 
-Do đó, trong ví dụ đơn hàng, callback hoàn tất chỉ cho biết hàng đợi của lượt phát hành đã được dọn. Nó không phải biên nhận rằng email đã gửi, broker đã xác nhận hoặc mọi listener đã hoàn thành tác vụ.
+Therefore, in the order example, a completed callback only indicates that the queue for that publication pass has been cleared. It is not a receipt proving an email was sent, a broker acknowledged the message, or all listeners finished their work.
 
-Nếu đang dùng thiết kế bất biến hoặc repository trả một instance khác, cần kiểm tra đường đi của hàng đợi giữa object đầu vào và object trả về. Không chỉ nhìn trạng thái một bản sao rồi suy ra callback đã dọn mọi object có liên quan.
+If you use an immutable design or a repository that returns a different instance, trace the queue's path between the input object and the returned object. Do not inspect the state of only one copy and assume the callback cleared all related objects.
 
-## 5. Giữ phương thức @DomainEvents không có tác dụng phụ
+## 5. Keep the @DomainEvents method free of side effects
 
-Một lỗi dễ gặp là lấy và xóa sự kiện ngay trong phương thức cung cấp chúng:
+A common mistake is retrieving and deleting events right inside the method that supplies them:
 
 ```java
 @DomainEvents
@@ -216,37 +216,37 @@ Collection<Object> domainEvents() {
 }
 ```
 
-Thiết kế này làm việc đọc hàng đợi thay đổi trạng thái của aggregate. Một công cụ chẩn đoán, một test hoặc hạ tầng đọc lại phương thức có thể thấy kết quả khác dù không có thay đổi nghiệp vụ.
+This design makes reading the queue mutate the aggregate's state. A diagnostic tool, a test, or the infrastructure reading the method again would see a different result even with no business change.
 
-Trong implementation tham chiếu, danh sách còn được đọc lại để kiểm tra sự thay đổi trong lúc phát hành. Vì vậy, không thiết kế phương thức này như thao tác lấy một lần rồi tiêu thụ mất dữ liệu. [Mã nguồn EventPublishingRepositoryProxyPostProcessor](https://github.com/spring-projects/spring-data-commons/blob/main/src/main/java/org/springframework/data/repository/core/support/EventPublishingRepositoryProxyPostProcessor.java).
+In the reference implementation, the list is even read again to detect changes made during publication. Therefore, do not design this method as a destructive one-shot read. [EventPublishingRepositoryProxyPostProcessor source](https://github.com/spring-projects/spring-data-commons/blob/main/src/main/java/org/springframework/data/repository/core/support/EventPublishingRepositoryProxyPostProcessor.java).
 
-Với mẫu của bài, hai lần gọi `domainEvents()` trước callback cần biểu diễn cùng các sự kiện đang chờ. Callback mới là nơi chuyển hàng đợi sang trạng thái rỗng.
+In this lesson's pattern, two calls to `domainEvents()` before the callback should reflect the same pending events. The callback is what transitions the queue to empty.
 
-`List.copyOf` chỉ bảo vệ cấu trúc collection được trả ra. Nếu phần tử là một object mutable chứa tham chiếu tới dữ liệu thay đổi liên tục, payload vẫn có thể thay đổi sau lúc lấy danh sách. Dùng record chứa các giá trị phù hợp giúp diễn đạt rõ sự kiện đã xảy ra.
+`List.copyOf` only protects the structure of the returned collection. If an element is a mutable object holding references to continuously changing data, the payload can still change after the list is read. Using a record containing appropriate values helps express clearly what happened.
 
-## 6. Callback nên dọn gì và giữ lại gì?
+## 6. What should the callback clear and what should it preserve?
 
-Hãy giới hạn callback vào dữ liệu tạm phục vụ lần công bố vừa rồi. Với `Order`, đó là `pendingEvents`; trạng thái `confirmed` vẫn phải giữ nguyên.
+Limit the callback to transient data serving the publication pass that just occurred. For `Order`, that is `pendingEvents`; the `confirmed` state must remain intact.
 
-| Dữ liệu hoặc công việc | Cách xử lý trong mẫu này |
+| Data or task | How handled in this pattern |
 | --- | --- |
-| Danh sách sự kiện chờ trong bộ nhớ | Dọn sau lượt phát hành |
-| ID, version và trạng thái nghiệp vụ | Giữ lại |
-| Lịch sử nghiệp vụ được lưu riêng | Quản lý theo vòng đời lưu trữ riêng |
-| Gửi email hoặc gọi broker | Đặt trong luồng xử lý sự kiện có hợp đồng rõ |
-| Tạo thêm thay đổi nghiệp vụ | Thực hiện bằng command hoặc hành vi domain riêng |
+| Pending in-memory event list | Cleared after the publication pass |
+| ID, version, and business state | Preserved |
+| Separately stored business history | Managed by its own persistence lifecycle |
+| Sending emails or calling a broker | Placed in an event-handling flow with a clear contract |
+| Creating additional business changes | Performed via a dedicated command or domain behavior |
 
-Một callback dễ vận hành có tính chất gọi lại vẫn an toàn: dọn danh sách đã rỗng không làm sai aggregate. Không đòi hỏi danh sách phải có đúng một phần tử và không coi callback là nơi tăng số lần xác nhận đơn hàng.
+An operationally sound callback is idempotent: clearing an already empty list does not corrupt the aggregate. It should not require the list to have exactly one item, nor serve as a place to increment an order confirmation counter.
 
-Tránh gọi `repository.save(this)` trong callback. Với một phương thức vốn được kích hoạt từ luồng repository, thao tác lưu lồng nhau làm khó xác định lượt nào đang phát và lượt nào đang dọn.
+Avoid calling `repository.save(this)` inside the callback. In a method already triggered from a repository call flow, nested saves make it hard to determine which pass is publishing and which is clearing.
 
-Cũng tránh sửa hàng đợi đang được công bố từ listener bằng cách giữ tham chiếu tới cùng aggregate. Nếu nghiệp vụ tiếp theo phát sinh một hành vi mới, hãy thiết kế nó như một bước xử lý riêng với ranh giới và instance được kiểm soát.
+Also avoid mutating the queue currently being published from a listener holding a reference to the same aggregate. If follow-up business logic produces a new action, design it as a separate processing step with controlled boundaries and instances.
 
-## 7. Dùng AbstractAggregateRoot để giảm mã quản lý hàng đợi
+## 7. Using AbstractAggregateRoot to reduce queue management code
 
-`AbstractAggregateRoot` cung cấp các phương thức ghi nhận, cung cấp và dọn domain events. Đây là lớp tiện ích dùng cơ chế `@DomainEvents` và `@AfterDomainEventPublication`, không phải một hệ thống phát sự kiện khác. [API AbstractAggregateRoot](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/domain/AbstractAggregateRoot.html).
+`AbstractAggregateRoot` provides methods for recording, supplying, and clearing domain events. It is a utility class built on `@DomainEvents` and `@AfterDomainEventPublication`, not a separate event-publishing system. [AbstractAggregateRoot API](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/domain/AbstractAggregateRoot.html).
 
-Một biến thể domain tối giản, thay cho phần tự quản lý danh sách:
+A minimal domain variant, replacing manual list management:
 
 ```java
 import java.time.Instant;
@@ -261,13 +261,13 @@ public class OrderRoot extends AbstractAggregateRoot<OrderRoot> {
 
     public OrderRoot(String id) {
         if (id == null || id.isBlank()) {
-            throw new IllegalArgumentException("id bắt buộc");
+            throw new IllegalArgumentException("id is required");
         }
         this.id = id;
     }
 
     public void confirm(Instant occurredAt) {
-        Objects.requireNonNull(occurredAt, "occurredAt bắt buộc");
+        Objects.requireNonNull(occurredAt, "occurredAt is required");
         if (confirmed) {
             return;
         }
@@ -279,74 +279,74 @@ public class OrderRoot extends AbstractAggregateRoot<OrderRoot> {
 }
 ```
 
-Đoạn này chỉ minh họa biến thể domain; muốn lưu `OrderRoot` cần bổ sung mapping và cấu hình repository thích hợp. Không đăng ký đồng thời nó và mẫu `Order` rồi coi chúng là cùng một aggregate persistent.
+This snippet only illustrates the domain variant; persisting `OrderRoot` requires adding appropriate mapping and repository configuration. Do not register both it and the `Order` example as the same persistent aggregate.
 
-Lớp cơ sở đã có phương thức dọn được đánh dấu annotation và lưu hàng đợi tạm trong instance. [Mã nguồn AbstractAggregateRoot](https://github.com/spring-projects/spring-data-commons/blob/main/src/main/java/org/springframework/data/domain/AbstractAggregateRoot.java).
+The base class already includes an annotated cleanup method and stores the transient queue per instance. [AbstractAggregateRoot source](https://github.com/spring-projects/spring-data-commons/blob/main/src/main/java/org/springframework/data/domain/AbstractAggregateRoot.java).
 
-Nếu cần tùy biến sâu, hãy chọn một cách quản lý hàng đợi nhất quán. Tránh kế thừa lớp cơ sở nhưng lại ghi sự kiện vào một danh sách khác mà phương thức dọn kế thừa không biết tới.
+If deep customization is required, pick one consistent way to manage the queue. Avoid extending the base class while writing events to a separate list that the inherited cleanup method does not know about.
 
-## 8. Listener lỗi, callback lỗi và phát hành một phần
+## 8. Listener errors, callback errors, and partial publication
 
-`SimpleApplicationEventMulticaster` mặc định gọi listener trên thread phát hành. Khi không có error handler tùy biến, lỗi listener có thể dừng lượt multicast và truyền về publisher; executor hoặc error handler có thể làm hành vi khác đi. [API SimpleApplicationEventMulticaster](https://docs.spring.io/spring-framework/docs/current/javadoc-api/org/springframework/context/event/SimpleApplicationEventMulticaster.html).
+`SimpleApplicationEventMulticaster` invokes listeners on the publishing thread by default. Without a custom error handler, a listener error can stop the multicast pass and propagate back to the publisher; an executor or error handler can alter this behavior. [SimpleApplicationEventMulticaster API](https://docs.spring.io/spring-framework/docs/current/javadoc-api/org/springframework/context/event/SimpleApplicationEventMulticaster.html).
 
-Kết hợp đặc điểm đó với luồng callback ở phần 4, cần phân tích ít nhất các trường hợp sau:
+Combining that characteristic with the callback flow in section 4, analyze at least these scenarios:
 
-| Điểm phát sinh lỗi | Điều cần kiểm tra trước khi retry |
+| Failure point | What to check before retrying |
 | --- | --- |
-| Thao tác repository chưa trả về bình thường | Dữ liệu đã được ghi hay rollback, sự kiện đã vào bước phát chưa |
-| Publisher báo lỗi ở sự kiện đầu | Listener nào đã nhận sự kiện trước lỗi |
-| Đã phát một số sự kiện rồi lỗi | Tập sự kiện đã được xử lý có thể chỉ là một phần |
-| Callback dọn ném lỗi | Các sự kiện có thể đã được phát trước lỗi callback |
-| Listener bất đồng bộ lỗi sau đó | Hàng đợi có thể đã được dọn trước khi tác vụ lỗi |
+| Repository operation has not returned normally | Whether data was written or rolled back, and whether event publishing started |
+| Publisher fails on the first event | Which listeners already received the event before the error |
+| Some events were published, then an error occurred | The set of processed events may be only partial |
+| Cleanup callback throws an error | Events may already have been published before the callback failed |
+| Asynchronous listener fails later | The queue may already have been cleared before the task failed |
 
-Ví dụ aggregate có `[e1, e2]`: một listener của `e1` đã gửi thông báo, rồi quá trình xử lý `e2` báo lỗi trước callback. Nếu ứng dụng phát lại cả danh sách, `e1` có thể tạo thông báo lần nữa. Dọn hàng đợi thành công ở luồng bình thường không giải quyết được tình huống phát hành một phần này.
+For example, if an aggregate has `[e1, e2]`: a listener for `e1` sends a notification, and then processing `e2` fails before the callback. If the application replays the entire list, `e1` may trigger a notification again. Successful queue cleanup in the normal flow does not solve this partial publication scenario.
 
-Giữ ID sự kiện khi retry cùng sự kiện và thiết kế người nhận xử lý lặp một cách an toàn nếu yêu cầu nghiệp vụ cần điều đó. Đồng thời phân biệt retry phát hành một sự kiện đã có với chạy lại command để tạo một sự kiện mới.
+Preserve event IDs when retrying the same event and design consumers to handle duplicates safely if business rules require it. Also distinguish retrying publication of an existing event from re-running a command to create a new event.
 
-Không thêm một khối `finally` trong service để luôn xóa hàng đợi sau mọi lỗi chỉ nhằm làm test hết sự kiện tồn đọng. Quyết định bỏ hay giữ dữ liệu chờ phải phù hợp chính sách retry và trạng thái transaction thực tế.
+Do not add a `finally` block in the service to unconditionally wipe the queue after every error just to make tests pass with no leftover events. Deciding whether to discard or retain pending data must match your retry policy and actual transaction state.
 
-## 9. Dọn danh sách khác với transaction commit
+## 9. Clearing the list differs from transaction commit
 
-`@TransactionalEventListener` gắn xử lý listener với một phase transaction, mặc định là `AFTER_COMMIT`. Khi không có transaction phù hợp, mặc định listener không chạy; có thể đổi hành vi bằng `fallbackExecution`. [Spring Framework: Transaction-bound Events](https://docs.spring.io/spring-framework/reference/data-access/transaction/event.html).
+`@TransactionalEventListener` binds listener execution to a transaction phase, defaulting to `AFTER_COMMIT`. When no matching transaction is active, the listener does not run by default; this behavior can be changed via `fallbackExecution`. [Spring Framework: Transaction-bound Events](https://docs.spring.io/spring-framework/reference/data-access/transaction/event.html).
 
-Giả sử lời gọi repository nằm bên trong một service có transaction ngoài, và event được phát trong transaction đó. Một dòng thời gian có thể là:
+Suppose the repository call occurs inside a service with an outer transaction, and the event is published inside that transaction. A timeline might look like:
 
 ```text
-Bắt đầu transaction ngoài
-  -> thay đổi aggregate
+Begin outer transaction
+  -> mutate aggregate
   -> repository.save(...)
-  -> phát sự kiện; listener theo transaction đăng ký xử lý
-  -> callback dọn pendingEvents
-  -> service tiếp tục công việc
-Commit transaction ngoài
-  -> listener AFTER_COMMIT chạy
+  -> publish events; transactional listener registers for phase
+  -> callback clears pendingEvents
+  -> service continues work
+Commit outer transaction
+  -> AFTER_COMMIT listener runs
 ```
 
-Nếu service thất bại và transaction rollback trước commit, listener `AFTER_COMMIT` không chạy theo luồng commit thành công, trong khi danh sách trong object Java có thể đã được dọn. Đây là lý do không dùng kích thước hàng đợi làm bằng chứng transaction đã thành công.
+If the service fails and the transaction rolls back before commit, the `AFTER_COMMIT` listener does not run as in a successful commit flow, whereas the list on the Java object may already have been cleared. This is why queue size must never be used as proof that a transaction succeeded.
 
-Một rollback dữ liệu cũng không tự chạy ngược các phép `clear()` trên mọi collection Java. Sau lỗi, cần kiểm soát việc tái sử dụng aggregate và chọn cách retry phù hợp; không tự suy rằng object đang giữ đã trở lại trạng thái trước command.
+A data rollback also does not automatically reverse `clear()` calls across Java collections. After a failure, control aggregate reuse carefully and choose a suitable retry approach; never assume the held object reverted to its pre-command state.
 
-Nếu cần chuyển sự kiện ra hệ thống khác với khả năng khôi phục sau khi tiến trình dừng, hãy thiết kế nơi lưu bền và quá trình chuyển giao có thể theo dõi. Hàng đợi tạm cùng callback dọn không cung cấp bản ghi bền để khôi phục lượt gửi còn dang dở.
+If events must be sent to another system with crash recovery, design durable storage and a trackable delivery process. A transient queue with a cleanup callback provides no durable record to recover interrupted deliveries.
 
-## 10. Phạm vi kích hoạt phải được kiểm tra qua repository
+## 10. Trigger scope must be verified through the repository
 
-Tài liệu Commons liệt kê `save`, `saveAll` và các biến thể delete nhận aggregate trong số các điểm kích hoạt. `deleteById` không thuộc cơ chế này vì implementation có thể xóa trực tiếp mà không có instance aggregate. [Spring Data Commons: Publishing Events from Aggregate Roots](https://docs.spring.io/spring-data/commons/reference/repositories/core-domain-events.html).
+Commons documentation lists `save`, `saveAll`, and delete variants taking an aggregate among the trigger points. `deleteById` does not belong to this mechanism because an implementation can delete directly without having an aggregate instance. [Spring Data Commons: Publishing Events from Aggregate Roots](https://docs.spring.io/spring-data/commons/reference/repositories/core-domain-events.html).
 
-Với ứng dụng đơn hàng, hãy kiểm tra rõ lời gọi nào đi qua repository proxy được cấu hình. Một số tình huống cần phân biệt:
+For the order application, explicitly check which calls pass through the configured repository proxy. Several situations to distinguish:
 
-- Gọi `order.confirm(...)` mới ghi sự kiện vào hàng đợi của mẫu này.
-- Gọi phương thức domain rồi không lưu chưa chứng minh có lượt phát hành.
-- Gọi template, raw driver hoặc query cập nhật trực tiếp cần được đánh giá theo đường thực thi riêng.
-- Chỉ gọi `ApplicationEventPublisher.publishEvent(...)` thủ công không tự chứng minh callback trên aggregate đã được gọi.
-- Với JPA, không suy rằng chỉ dựa vào dirty checking rồi commit sẽ có cùng bước công bố domain events như một lời gọi repository được hỗ trợ.
+- Calling `order.confirm(...)` only records the event in this pattern's queue.
+- Calling a domain method without saving does not prove a publication pass occurred.
+- Calling templates, raw drivers, or direct update queries must be evaluated by their own execution paths.
+- Manually calling `ApplicationEventPublisher.publishEvent(...)` does not prove callbacks on the aggregate were invoked.
+- With JPA, do not assume relying solely on dirty checking and commit includes the same domain event publication step as a supported repository call.
 
-Khi dùng `saveAll`, quan sát hàng đợi của từng aggregate. Không thiết kế một danh sách static dùng chung rồi dọn sau một aggregate, vì như vậy sự kiện của aggregate khác có thể bị mất.
+When using `saveAll`, inspect each aggregate's queue individually. Never design a shared static list and clear it after one aggregate, as events belonging to other aggregates could be lost.
 
-## 11. Kiểm thử việc dọn và kiểm thử hạ tầng là hai bước
+## 11. Testing cleanup and testing infrastructure are two steps
 
-### 11.1. Kiểm thử quy tắc hàng đợi trong domain
+### 11.1. Testing queue rules in the domain
 
-Test dưới đây dùng JUnit Jupiter, đặt cùng package với `Order` để gọi các phương thức package-private của mẫu:
+The tests below use JUnit Jupiter, placed in the same package as `Order` to invoke the example's package-private methods:
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -385,36 +385,36 @@ public class OrderEventQueueTest {
 }
 ```
 
-Những test này kiểm tra quy tắc do domain triển khai. Vì callback được gọi trực tiếp, chúng chưa chứng minh Spring Data phát hiện annotation hoặc gọi callback qua repository.
+These tests verify rules implemented by the domain. Because the callback is invoked directly, they do not prove Spring Data detects the annotations or invokes the callback through a repository.
 
-### 11.2. Kiểm thử tích hợp qua đúng module
+### 11.2. Integration testing with the actual module
 
-Trong ứng dụng thử nghiệm có repository và listener thật, cần quan sát:
+In a test application with a real repository and listener, observe:
 
-| Tình huống | Kết quả cần kiểm tra |
+| Scenario | Result to verify |
 | --- | --- |
-| Xác nhận rồi save | Listener nhận đúng event ID và order ID |
-| Save lại sau lượt thành công | Số sự kiện nhận không tăng do hàng đợi cũ |
-| Đọc `domainEvents()` trước save | Việc đọc không làm mất sự kiện |
-| Aggregate không có sự kiện chờ | Callback vẫn an toàn với danh sách rỗng |
-| Listener đồng bộ ném lỗi | Quan sát hàng đợi, lỗi trả về và kết quả transaction |
-| Callback dọn ném lỗi trong biến thể thử nghiệm | Phát hiện trường hợp event đã được gửi trước lỗi |
-| Transaction ngoài rollback | Phân biệt listener thường với listener sau commit |
-| Listener chạy bất đồng bộ | Không suy luận hoàn tất xử lý từ lúc callback đã chạy |
-| Save nhiều aggregate | Danh sách của mỗi instance được xử lý độc lập |
+| Confirm then save | Listener receives the right event ID and order ID |
+| Save again after successful pass | Received event count does not grow from the old queue |
+| Read `domainEvents()` before save | Reading does not lose events |
+| Aggregate with no pending events | Callback remains safe with an empty list |
+| Synchronous listener throws an error | Observe queue, thrown error, and transaction outcome |
+| Cleanup callback throws an error in a test variant | Detect that events were already sent before the error |
+| Outer transaction rolls back | Distinguish regular listeners from post-commit listeners |
+| Listener runs asynchronously | Do not infer processing completion from when the callback ran |
+| Save multiple aggregates | Each instance's list is processed independently |
 
-Các đoạn kiểm thử trong bài là ví dụ thực hành, không phải báo cáo đã chạy trên dự án. Khi tái hiện lỗi, ghi lại cấu hình multicaster, loại listener, ranh giới transaction, API repository và phiên bản Spring Data.
+The test snippets in this lesson are practice examples, not reports executed against a project. When reproducing a bug, record the multicaster configuration, listener type, transaction boundaries, repository API, and Spring Data version.
 
-## 12. Bài tập áp dụng
+## 12. Practice exercise
 
-Tạo một ứng dụng thử nghiệm có `OrderRepository` và listener thu các `OrderConfirmed` nhận được. Xác nhận một đơn hàng rồi lưu hai lần, ghi lại event ID và số phần tử trong hàng đợi sau mỗi lần lưu.
+Create a test application with `OrderRepository` and a listener collecting received `OrderConfirmed` events. Confirm an order and save it twice, recording the event ID and queue size after each save.
 
-Sau đó giải thích các câu hỏi:
+Then explain these questions:
 
-1. Vì sao lần lưu thứ hai không nên công bố lại xác nhận cũ?
-2. Vì sao không dọn danh sách ngay trong `domainEvents()`?
-3. Callback dọn có chứng minh email hoặc tác vụ bất đồng bộ đã hoàn tất không?
-4. Nếu phát sự kiện thứ hai bị lỗi, điều gì có thể xảy ra khi retry cả danh sách?
-5. Nếu transaction ngoài rollback sau khi danh sách đã dọn, ứng dụng nên kiểm tra gì trước khi dùng lại aggregate?
+1. Why should the second save not re-publish the old confirmation?
+2. Why should the list not be cleared directly inside `domainEvents()`?
+3. Does the cleanup callback prove that emails or asynchronous tasks have completed?
+4. If publishing the second event fails, what can happen when retrying the entire list?
+5. If an outer transaction rolls back after the list has been cleared, what should the application verify before reusing the aggregate?
 
-Khi đọc một thiết kế sử dụng `@AfterDomainEventPublication`, hãy chỉ ra được instance giữ hàng đợi, nơi ghi nhận sự kiện, đường repository kích hoạt và chính sách xử lý lỗi. Bốn điểm đó giúp việc dọn danh sách có ý nghĩa rõ ràng trong vòng đời aggregate.
+When reading a design that uses `@AfterDomainEventPublication`, identify the instance holding the queue, where events are recorded, the triggering repository path, and the error-handling policy. Those four points give list cleanup a clear meaning in the aggregate lifecycle.

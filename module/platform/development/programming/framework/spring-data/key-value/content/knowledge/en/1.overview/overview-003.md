@@ -1,35 +1,35 @@
-# Mối liên hệ giữa khóa, giá trị, keyspace, entity và repository
+# Relationships Between Keys, Values, Keyspaces, Entities, and Repositories
 
-Spring Data KeyValue cung cấp một lớp trừu tượng để ứng dụng làm việc với dữ liệu theo mô hình khóa–giá trị. Thay vì mô tả dữ liệu bằng bảng, hàng và quan hệ như trong cơ sở dữ liệu quan hệ, mô hình này tổ chức dữ liệu thành các nhóm có tên, mỗi nhóm chứa những cặp khóa và giá trị.
+Spring Data KeyValue provides an abstraction layer for applications to work with data using the key–value model. Instead of describing data with tables, rows, and relationships as in a relational database, this model organizes data into named groups, each containing key–value pairs.
 
-Trong ứng dụng Spring, các khái niệm này được nối với nhau qua entity mapping, `KeyValueTemplate`, `KeyValueAdapter` và repository. Entity mô tả đối tượng nghiệp vụ; metadata xác định keyspace và thuộc tính định danh; template điều phối thao tác; adapter chuyển thao tác đó thành cách lưu trữ cụ thể. Repository cung cấp giao diện làm việc ở mức domain để mã ứng dụng không phải tự quản lý từng cặp khóa–giá trị.
+In a Spring application, these concepts are connected through entity mapping, `KeyValueTemplate`, `KeyValueAdapter`, and repositories. Entities describe business objects; metadata identifies the keyspace and identifier property; the template coordinates operations; and the adapter translates those operations into concrete storage. Repositories provide a domain-level interface so application code does not have to manage individual key–value pairs manually.
 
-## Mô hình khóa–giá trị
+## The Key–Value Model
 
-Có thể hình dung cấu trúc logic của một kho key-value như sau:
+The logical structure of a key-value store can be visualized as follows:
 
-| Thành phần | Vai trò | Ví dụ |
+| Component | Role | Example |
 |---|---|---|
-| Keyspace | Không gian tên gom các giá trị cùng nhóm | `products` |
-| Key | Định danh một giá trị bên trong keyspace | `p-100` |
-| Value | Nội dung được lưu dưới key đó | Một đối tượng `Product` |
+| Keyspace | Namespace grouping values of the same group | `products` |
+| Key | Identifies a value within a keyspace | `p-100` |
+| Value | Content stored under that key | A `Product` object |
 
-Với ví dụ trên, địa chỉ logic của sản phẩm là cặp `(products, p-100)`. Keyspace giúp phân tách các nhóm dữ liệu; key xác định một phần tử trong nhóm; value chứa dữ liệu của phần tử đó.
+In the example above, the logical address of the product is the pair `(products, p-100)`. The keyspace separates data groups; the key identifies an element within the group; and the value holds that element's data.
 
-Key thường được lấy từ thuộc tính định danh của entity. Vì vậy, cùng một key có thể xuất hiện ở hai keyspace khác nhau mà vẫn đại diện cho hai phần tử riêng biệt. Chẳng hạn, `(products, 100)` và `(customers, 100)` thuộc hai không gian tên khác nhau. Ngược lại, nếu hai entity cùng dùng một keyspace và tạo ra cùng key, chúng có thể tranh chấp cùng một vị trí lưu trữ. Việc chọn keyspace và quy tắc tạo ID cần được thiết kế nhất quán.
+The key is typically taken from the entity's identifier property. Therefore, the same key can appear in two different keyspaces while still representing two distinct elements. For example, `(products, 100)` and `(customers, 100)` belong to two separate namespaces. Conversely, if two entities share the same keyspace and generate the same key, they may contend for the same storage slot. Keyspace selection and ID generation rules must be designed consistently.
 
-Keyspace là khái niệm logic của Spring Data KeyValue. Tùy adapter, nó có thể được ánh xạ thành một map, một collection, một tiền tố trong key vật lý hoặc một cấu trúc lưu trữ khác. Không nên mặc định keyspace luôn tương ứng với một bảng hay một cấu trúc vật lý cụ thể.
+Keyspace is a logical concept in Spring Data KeyValue. Depending on the adapter, it may be mapped to a map, a collection, a prefix in a physical key, or another storage structure. You should not assume a keyspace always corresponds to a table or a specific physical structure.
 
-## Entity kết nối với keyspace và key như thế nào?
+## How Entities Connect to Keyspaces and Keys
 
-Entity là lớp Java biểu diễn dữ liệu nghiệp vụ mà ứng dụng muốn lưu. Spring Data đọc metadata của entity để biết thuộc tính nào là ID và entity thuộc keyspace nào.
+An entity is a Java class representing the business data the application wants to store. Spring Data reads entity metadata to learn which property is the ID and which keyspace the entity belongs to.
 
-- `@Id` đánh dấu thuộc tính định danh. Giá trị thuộc tính này được dùng làm key khi lưu entity.
-- `@KeySpace` có thể khai báo tường minh keyspace ở cấp lớp.
-- Nếu không khai báo keyspace tường minh, keyspace được xác định theo cơ chế phân giải metadata/resolver đang được cấu hình.
-- Các thuộc tính nghiệp vụ còn lại tạo thành nội dung value. Cách chuyển đổi đối tượng thành dạng lưu trữ cụ thể phụ thuộc mapping và adapter.
+- `@Id` marks the identifier property. The value of this property is used as the key when storing the entity.
+- `@KeySpace` can explicitly declare the keyspace at the class level.
+- If no keyspace is declared explicitly, the keyspace is determined by the configured metadata/resolver mechanism.
+- The remaining business properties form the content of the value. How the object is converted into a specific storage representation depends on mapping and the adapter.
 
-Ví dụ một entity sản phẩm:
+Example of a product entity:
 
 ```java
 import java.math.BigDecimal;
@@ -46,56 +46,56 @@ public class Product {
     private String name;
     private BigDecimal price;
 
-    // Constructor, getter và setter được lược bỏ.
+    // Constructors, getters, and setters are omitted.
 }
 ```
 
-Với metadata này, một đối tượng `Product` có ID là `p-100` được định vị trong keyspace `products`, dưới key `p-100`. Các trường `name` và `price` là dữ liệu của value. Annotation `@KeySpace` không tạo ra một kho lưu trữ riêng; nó cung cấp thông tin để Spring Data xác định namespace cho entity.
+With this metadata, a `Product` object with ID `p-100` is located in the `products` keyspace under key `p-100`. The `name` and `price` fields form the value data. The `@KeySpace` annotation does not create a separate data store; it supplies information so Spring Data can determine the namespace for the entity.
 
-Khi thay đổi tên keyspace, ứng dụng có thể bắt đầu tìm dữ liệu ở một namespace khác. Dữ liệu cũ có thể vẫn nằm trong namespace trước đó. Vì vậy, thay đổi keyspace trong hệ thống đã có dữ liệu cần được xem như một thay đổi về cách định vị dữ liệu và cần có kế hoạch chuyển đổi phù hợp.
+When changing a keyspace name, the application may start looking up data in a different namespace. Old data may still remain in the previous namespace. Therefore, changing a keyspace in a system that already holds data should be treated as a change in how data is addressed and requires an appropriate migration plan.
 
-## Từ entity đến nơi lưu trữ
+## From Entity to Storage
 
-Các thành phần tham gia vào luồng lưu trữ có trách nhiệm riêng:
+The components participating in the storage flow each have distinct responsibilities:
 
-| Thành phần | Trách nhiệm |
+| Component | Responsibility |
 |---|---|
-| Entity | Mô tả dữ liệu nghiệp vụ và cung cấp thuộc tính ID |
-| Mapping context và persistent metadata | Đọc metadata, xác định ID, kiểu entity và keyspace |
-| `KeyValueRepository` | Cung cấp thao tác ở mức domain như lưu, tìm và xóa entity |
-| `KeyValueTemplate` | Điều phối các thao tác key-value qua API `KeyValueOperations` |
-| `KeyValueAdapter` | Chuyển thao tác logic thành thao tác trên kho lưu trữ cụ thể |
-| Kho lưu trữ | Giữ keyspace, key và value theo cách triển khai của adapter |
+| Entity | Describes business data and provides the ID property |
+| Mapping context and persistent metadata | Reads metadata, determines ID, entity type, and keyspace |
+| `KeyValueRepository` | Provides domain-level operations such as saving, finding, and deleting entities |
+| `KeyValueTemplate` | Coordinates key-value operations via the `KeyValueOperations` API |
+| `KeyValueAdapter` | Translates logical operations into operations on a concrete data store |
+| Data store | Holds keyspaces, keys, and values according to the adapter's implementation |
 
-Khi ứng dụng lưu một sản phẩm qua repository, luồng xử lý khái quát diễn ra như sau:
+When the application saves a product through a repository, the high-level processing flow proceeds as follows:
 
-1. Repository nhận đối tượng `Product`.
-2. Mapping metadata xác định entity type, thuộc tính ID và keyspace `products`.
-3. `KeyValueTemplate` điều phối thao tác lưu với key và value tương ứng.
-4. `KeyValueAdapter` ghi value vào vị trí được xác định bởi keyspace và key.
+1. The repository receives the `Product` object.
+2. Mapping metadata determines the entity type, ID property, and the `products` keyspace.
+3. `KeyValueTemplate` coordinates the save operation with the corresponding key and value.
+4. `KeyValueAdapter` writes the value to the location identified by the keyspace and key.
 
-Khi đọc dữ liệu, quy trình đi theo chiều ngược lại: adapter lấy value theo keyspace và key; lớp template cùng mapping chuyển kết quả thành entity mà ứng dụng yêu cầu.
+When reading data, the flow runs in reverse: the adapter retrieves the value by keyspace and key; the template together with mapping converts the result into the entity requested by the application.
 
 ```mermaid
 flowchart TD
     A["Product entity"] --> B["Mapping context"]
-    B --> C["Xác định keyspace và ID"]
+    B --> C["Resolve keyspace and ID"]
     D["ProductRepository"] --> E["KeyValueTemplate"]
     C --> E
     E --> F["KeyValueAdapter"]
-    F --> G["Kho lưu trữ"]
+    F --> G["Data store"]
     G --> H["keyspace: products"]
     H --> I["key: p-100"]
-    I --> J["value: dữ liệu Product"]
+    I --> J["value: Product data"]
 ```
 
-Sơ đồ thể hiện quan hệ logic. Adapter cụ thể quyết định dữ liệu được biểu diễn và lưu trên backend như thế nào.
+The diagram illustrates logical relationships. The concrete adapter determines how data is represented and stored on the backend.
 
-## Repository và KeyValueTemplate
+## Repository and KeyValueTemplate
 
-Repository và template cùng làm việc trên mô hình key-value nhưng phục vụ hai mức sử dụng khác nhau.
+Repositories and templates both operate on the key-value model, but they serve two different levels of usage.
 
-Repository cho phép ứng dụng thao tác với entity bằng một giao diện gắn với domain. Ví dụ:
+A repository lets the application work with entities through a domain-oriented interface. For example:
 
 ```java
 import java.util.List;
@@ -109,48 +109,48 @@ public interface ProductRepository
 }
 ```
 
-Tham số kiểu `Product` cho biết repository quản lý entity nào; `String` cho biết kiểu ID. Spring Data sử dụng metadata của `Product` để suy ra keyspace và ánh xạ ID thành key. Phương thức `findByName` minh họa cách khai báo truy vấn theo thuộc tính domain bằng quy ước tên phương thức, khi cơ chế truy vấn của cấu hình đang dùng hỗ trợ điều kiện đó.
+The `Product` type parameter specifies which entity the repository manages; `String` specifies the ID type. Spring Data uses `Product`'s metadata to derive the keyspace and map the ID to a key. The `findByName` method illustrates declaring a property-based query by method name convention when the active configuration's query mechanism supports that condition.
 
-`KeyValueTemplate` cung cấp API thao tác trực tiếp thông qua `KeyValueOperations`. Thành phần này phù hợp khi cần điều khiển rõ hơn các thao tác key-value hoặc xây dựng một luồng xử lý mà giao diện repository chưa diễn đạt thuận tiện. Repository thường dựa trên các abstraction key-value bên dưới, nên hai cách sử dụng có thể chia sẻ cùng mapping context và adapter.
+`KeyValueTemplate` provides a direct manipulation API through `KeyValueOperations`. This component is suitable when you need finer control over key-value operations or when building a processing flow that a repository interface does not express conveniently. Repositories typically build on top of the underlying key-value abstractions, so both usage patterns can share the same mapping context and adapter.
 
-| Tiêu chí | Repository | `KeyValueTemplate` |
+| Criterion | Repository | `KeyValueTemplate` |
 |---|---|---|
-| Mức trừu tượng | Entity và domain | Thao tác key-value |
-| Cách gọi | Qua interface repository | Qua API operations/template |
-| Phù hợp khi | Cần CRUD và truy vấn gắn với entity | Cần thao tác trực tiếp hoặc tùy biến luồng truy cập |
-| Phụ thuộc lưu trữ | Metadata, query mechanism và adapter | Mapping, operations và adapter |
+| Abstraction level | Entity and domain | Key-value operations |
+| How it is called | Via a repository interface | Via the operations/template API |
+| Best suited when | You need CRUD and entity-oriented queries | You need direct operations or customized access flows |
+| Storage dependencies | Metadata, query mechanism, and adapter | Mapping, operations, and adapter |
 
-Template không phải là một kho dữ liệu độc lập. Nó là lớp điều phối. Adapter mới là thành phần nối abstraction với cách lưu trữ thực tế. Nếu repository và template cần nhìn thấy cùng dữ liệu, chúng phải được cấu hình để dùng chung adapter và cấu hình mapping tương ứng.
+The template is not a standalone data store. It is a coordination layer. The adapter is the component that connects the abstraction to actual storage. If a repository and a template need to see the same data, they must be configured to share the same adapter and corresponding mapping configuration.
 
-## Adapter quyết định cách lưu trữ
+## The Adapter Decides How Data Is Stored
 
-`KeyValueAdapter` là ranh giới giữa API Spring Data KeyValue và backend. Adapter nhận các thao tác như ghi, đọc, kiểm tra hoặc xóa theo keyspace và key, rồi thực hiện chúng bằng cơ chế mà backend cung cấp.
+`KeyValueAdapter` is the boundary between the Spring Data KeyValue API and the backend. The adapter receives operations such as write, read, check existence, or delete by keyspace and key, and executes them using the mechanisms provided by the backend.
 
-Với `MapKeyValueAdapter`, dữ liệu được giữ trong bộ nhớ của tiến trình. Có thể hình dung cấu trúc logic của nó là một map các keyspace, trong đó mỗi keyspace chứa các cặp key–value. Đây là cách hình dung để hiểu mô hình; cấu trúc nội bộ cụ thể thuộc về implementation của adapter.
+With `MapKeyValueAdapter`, data is held in process memory. Its logical structure can be imagined as a map of keyspaces, where each keyspace contains key–value pairs. This is a mental model to understand how it works; the concrete internal structure belongs to the adapter implementation.
 
-Adapter cho backend khác có thể ánh xạ cùng một entity và keyspace sang cấu trúc vật lý khác. Nhờ abstraction này, repository và phần lớn mã domain có thể giữ nguyên khi thay đổi adapter, nhưng khả năng truy vấn, hiệu năng, tính nhất quán và độ bền vẫn phụ thuộc backend mới.
+An adapter for another backend can map the same entity and keyspace to a different physical structure. Thanks to this abstraction, repositories and most domain code can remain unchanged when swapping adapters, though query capabilities, performance, consistency, and durability still depend on the new backend.
 
-## Vòng đời dữ liệu với Map adapter
+## Data Lifecycle with the Map Adapter
 
-Map adapter hữu ích cho ví dụ học tập, thử nghiệm và các tình huống dữ liệu chỉ cần tồn tại trong thời gian tiến trình chạy. Tuy nhiên, dữ liệu trong map không tự trở thành dữ liệu bền vững:
+The Map adapter is useful for learning examples, testing, and scenarios where data only needs to exist while the process is running. However, data in a map does not automatically become durable data:
 
-- Dữ liệu nằm trong bộ nhớ của tiến trình; khi tiến trình dừng hoặc khởi động lại, map được tạo lại thì dữ liệu trước đó không còn.
-- Mỗi instance ứng dụng có vùng nhớ riêng. Nhiều replica không tự chia sẻ cùng một map.
-- Dữ liệu tăng liên tục sẽ chiếm thêm bộ nhớ. Ứng dụng cần có cách giới hạn, xóa hoặc tái tạo dữ liệu phù hợp.
-- Không nên mặc định có transaction, khóa phân tán, TTL, chỉ mục hay bảo đảm truy vấn như ở một hệ quản trị cơ sở dữ liệu. Các đặc tính này phải được xác nhận từ adapter và backend đang sử dụng.
+- Data resides in process memory; when the process stops or restarts and the map is recreated, previous data is gone.
+- Each application instance has its own memory space. Multiple replicas do not automatically share the same map.
+- Continuously growing data consumes more memory. Applications must have appropriate strategies to bound, delete, or recreate data.
+- You should not assume transactions, distributed locks, TTL, indexes, or query guarantees like in a database management system. Such characteristics must be verified against the active adapter and backend.
 
-Thao tác xóa một entity nhắm đến cặp key–value tương ứng theo metadata của entity. Việc xóa toàn bộ một keyspace, dọn dữ liệu hết hạn hoặc phục hồi sau sự cố phụ thuộc API và khả năng của adapter cụ thể. Với Map adapter, vòng đời của dữ liệu gắn với vòng đời của map trong bộ nhớ.
+Deleting an entity targets the corresponding key–value pair according to the entity's metadata. Deleting an entire keyspace, cleaning up expired data, or recovering from failures depends on the API and capabilities of the concrete adapter. With the Map adapter, the lifecycle of data is tied to the lifecycle of the in-memory map.
 
-## Cách suy nghĩ khi thiết kế
+## How to Think About Design
 
-Khi mô hình hóa một entity cho Spring Data KeyValue, hãy lần lượt trả lời các câu hỏi sau:
+When modeling an entity for Spring Data KeyValue, answer these questions in order:
 
-1. Entity thuộc nhóm dữ liệu nào? Chọn keyspace phản ánh nhóm đó và giữ tên ổn định trong suốt vòng đời dữ liệu.
-2. Thuộc tính nào định danh duy nhất một entity trong keyspace? Đánh dấu thuộc tính đó bằng `@Id` và bảo đảm quy tắc tạo ID không gây trùng.
-3. Các trường nào tạo thành value? Chọn kiểu dữ liệu và quy tắc mapping phù hợp với adapter.
-4. Ứng dụng cần thao tác ở mức nào? Dùng repository cho thao tác gắn với entity; dùng `KeyValueTemplate` khi cần API key-value trực tiếp.
-5. Dữ liệu cần tồn tại bao lâu và được chia sẻ giữa bao nhiêu instance? Chọn adapter có độ bền và phạm vi chia sẻ đáp ứng yêu cầu đó.
+1. Which data group does the entity belong to? Choose a keyspace reflecting that group and keep its name stable throughout the data lifecycle.
+2. Which property uniquely identifies an entity within the keyspace? Mark that property with `@Id` and ensure ID generation rules do not cause collisions.
+3. Which fields make up the value? Choose data types and mapping rules compatible with the adapter.
+4. At what level does the application need to operate? Use a repository for entity-oriented operations; use `KeyValueTemplate` when you need the direct key-value API.
+5. How long does the data need to exist and across how many instances should it be shared? Choose an adapter whose durability and sharing scope meet those requirements.
 
-Một lỗi thiết kế thường gặp là xem key như một định danh toàn cục mà bỏ qua keyspace. Hãy luôn xét cặp `(keyspace, key)` khi phân tích vị trí của dữ liệu. Một lỗi khác là cho rằng repository quyết định độ bền dữ liệu; trên thực tế, repository chỉ cung cấp giao diện truy cập, còn adapter và backend quyết định dữ liệu được lưu ở đâu và tồn tại trong bao lâu.
+A common design mistake is treating a key as a global identifier while ignoring the keyspace. Always consider the `(keyspace, key)` pair when analyzing where data lives. Another mistake is assuming the repository determines data durability; in reality, the repository only provides the access interface, while the adapter and backend decide where data is stored and how long it persists.
 
-Khi hiểu rõ quan hệ giữa entity, keyspace, key, value, repository, template và adapter, ta có thể đọc được luồng dữ liệu từ lớp domain đến backend. Đây cũng là nền tảng để thực hành lưu dữ liệu trong Map, viết truy vấn, thay adapter và đánh giá giới hạn của lưu trữ trong bộ nhớ ở các bài tiếp theo.
+Once you understand the relationships among entities, keyspaces, keys, values, repositories, templates, and adapters, you can trace the data flow from the domain layer to the backend. This also lays the foundation for practicing Map-based storage, writing queries, swapping adapters, and evaluating in-memory storage limits in subsequent lessons.

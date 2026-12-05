@@ -1,73 +1,73 @@
-# Thiết lập dữ liệu mẫu và tiêu chí hoàn thành bài thực hành
+# Setting Up Sample Data and Lab Completion Criteria
 
-Trong module **SPRING_AI_MCP**, người học sẽ xây dựng ứng dụng để Spring AI truy cập công cụ, tài nguyên và prompt qua **Model Context Protocol (MCP)**. Khi thực hành MCP Server, MCP Client và tích hợp với `ChatClient`, một lỗi thường gặp là phần hạ tầng đã khởi động nhưng không thể xác định hệ thống đã **đúng** hay chưa: tool có được công bố chưa, dữ liệu trả về có nhất quán không, Client có thực sự sử dụng MCP không, hay mô hình chỉ tạo ra câu trả lời nghe có vẻ hợp lý?
+In the **SPRING_AI_MCP** module, learners build applications so Spring AI can access tools, resources, and prompts via the **Model Context Protocol (MCP)**. When practicing with an MCP Server, MCP Client, and `ChatClient` integration, a common mistake is seeing the infrastructure start up without being able to tell whether the system actually works **correctly**: are the tools exposed, is the returned data consistent, is the Client genuinely using MCP, or is the model merely generating a plausible-sounding answer?
 
-Bài học thuộc chương **Chuẩn bị môi trường và cấu hình dự án**. Mục tiêu là thiết lập một bộ dữ liệu giả lập **xác định, có thể tạo lại**, đồng thời định nghĩa **tiêu chí hoàn thành có bằng chứng kiểm tra** cho một bài thực hành Spring AI MCP từ Server đến Client. Đây là bước chuẩn bị trước khi viết nhiều logic tích hợp và kiểm thử các trường hợp lỗi.
+This lesson belongs to the **Project Setup and Configuration** chapter. Its goal is to establish a **deterministic, reproducible** mock dataset while defining **verifiable completion criteria** for a Spring AI MCP lab from Server to Client. This is the preparation step before writing extensive integration logic and testing failure scenarios.
 
-## 1. Kết quả cần đạt
+## 1. Expected Outcomes
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-1. Chọn một nghiệp vụ mẫu đủ nhỏ để hiểu rõ nhưng đủ phong phú để minh họa **tools, resources, prompts**.
-2. Khởi tạo dữ liệu giả lập có ID, trạng thái, tenant, quyền truy cập và thời điểm tham chiếu cố định để mọi lần chạy cho cùng kết quả.
-3. Xác định hợp đồng đầu vào/đầu ra cho từng tool, kể cả trường hợp không tìm thấy và lỗi.
-4. Kết nối MCP Client với MCP Server, khám phá capability, rồi cấp các tool phù hợp cho Spring AI `ChatClient`.
-5. Lập ma trận kiểm thử bao phủ đường thành công, lỗi đầu vào, lỗi transport, quyền truy cập và thao tác có tác động phụ.
-6. Đánh giá kết quả bằng tiêu chí **PASS/FAIL** và chứng cứ cụ thể, không chỉ dựa vào việc ứng dụng khởi động hay LLM trả một câu hợp lý.
+1. Select a sample domain small enough to understand clearly yet rich enough to illustrate **tools, resources, and prompts**.
+2. Initialize mock data with fixed IDs, statuses, tenants, access permissions, and a reference timestamp so every run yields identical results.
+3. Define input/output contracts for each tool, including not-found and error cases.
+4. Connect an MCP Client to an MCP Server, discover capabilities, and supply permitted tools to Spring AI `ChatClient`.
+5. Build a test matrix covering success paths, invalid inputs, transport errors, access permissions, and side-effecting operations.
+6. Evaluate results using **PASS/FAIL** criteria and concrete evidence, rather than relying only on application startup or a plausible-looking LLM sentence.
 
-Ta chọn ví dụ **tra cứu trạng thái đơn hàng và tạo phiếu hỗ trợ giao hàng**. Dữ liệu hoàn toàn giả lập, không kết nối khách hàng, dịch vụ vận chuyển hay khóa API thực.
+We choose the example of **looking up order status and creating delivery support tickets**. The data is completely synthetic, with no real customers, shipping carriers, or live API keys.
 
-## 2. Xác định phạm vi bài thực hành
+## 2. Defining the Lab Scope
 
-Mô hình gồm hai ứng dụng Spring Boot: một ứng dụng sở hữu nghiệp vụ đơn hàng và công bố MCP Server; ứng dụng thứ hai sở hữu trải nghiệm chat, tạo MCP Client và chuyển tool từ MCP vào `ChatClient`.
+The setup consists of two Spring Boot applications: one owns the order domain and exposes an MCP Server; the second owns the chat experience, creates an MCP Client, and wires tools from MCP into `ChatClient`.
 
 ```mermaid
 flowchart LR
-    U["Người dùng<br/>Alice / Bob / Ops"] --> H["Ứng dụng Client<br/>Spring AI ChatClient"]
-    H <-->|"Model request/response"| LLM["LLM có hỗ trợ tool calling"]
+    U["Users<br/>Alice / Bob / Ops"] --> H["Client Application<br/>Spring AI ChatClient"]
+    H <-->|"Model request/response"| LLM["LLM supporting tool calling"]
     H --> MC["MCP Client<br/>ToolCallback adapter"]
-    MC <-->|"MCP qua HTTP hoặc STDIO"| MS["MCP Server<br/>Spring Boot"]
+    MC <-->|"MCP via HTTP or STDIO"| MS["MCP Server<br/>Spring Boot"]
     MS --> S["OrderService<br/>SupportTicketService"]
-    S --> D["Dữ liệu mẫu<br/>orders.json / tickets"]
+    S --> D["Sample data<br/>orders.json / tickets"]
     MS --> R["Resource:<br/>shipping policy"]
     MS --> P["Prompt:<br/>delivery update"]
 ```
 
-Hai đầu của đường MCP có vai trò khác nhau:
+Both ends of the MCP connection have distinct roles:
 
-| Thành phần | Điều cần thiết trong bài thực hành | Bằng chứng hoạt động |
+| Component | Required in the Lab | Operational Evidence |
 | --- | --- | --- |
-| MCP Server | Công bố `lookup_order_status` và `create_support_ticket`, resource chính sách giao hàng và prompt trả lời khách | Client gọi `tools/list`, `resources/list`, `prompts/list` được kết quả mong đợi |
-| MCP Client | Thiết lập phiên, khám phá capability, gửi request tới Server | Gọi `tools/call` nhận đúng dữ liệu mẫu |
-| Spring AI `ChatClient` | Cung cấp tool callback cho mô hình, xử lý câu hỏi bằng kết quả MCP | Câu trả lời phản ánh đúng trạng thái trong fixture; có log tương quan tool call |
-| Nghiệp vụ đơn hàng | Dữ liệu cố định, truy vấn theo tenant, validation và idempotency | Kết quả giống nhau ở mỗi lần reset; không lộ dữ liệu tenant khác |
-| Kiểm thử và vận hành | Quan sát lỗi network, lỗi protocol, lỗi tool, quyền truy cập | Ma trận test có kết quả kiểm chứng và log đã loại dữ liệu nhạy cảm |
+| MCP Server | Expose `lookup_order_status` and `create_support_ticket`, the shipping policy resource, and the customer reply prompt | Client calls `tools/list`, `resources/list`, `prompts/list` and receives expected results |
+| MCP Client | Establish session, discover capabilities, send requests to Server | Calls `tools/call` and receives exact sample data |
+| Spring AI `ChatClient` | Supply tool callbacks to the model, answer questions using MCP results | Reply reflects fixture status accurately; correlation logs show tool call |
+| Order domain | Fixed data, per-tenant queries, validation, and idempotency | Same results after every reset; no cross-tenant data leaks |
+| Testing & operations | Observe network, protocol, tool, and permission errors | Test matrix has verified outcomes and logs scrubbed of sensitive data |
 
-**Giới hạn phạm vi:** không cần database thật, không cần gateway sản xuất và không cần tích hợp hãng vận chuyển. Có thể lưu bộ dữ liệu trong bộ nhớ khi chạy. Để tránh LLM làm nhiễu các bài kiểm thử kỹ thuật, phải kiểm thử MCP Client trực tiếp **trước** khi đánh giá câu trả lời `ChatClient`.
+**Scope boundaries:** no real database, no production gateway, and no carrier integrations are needed. The dataset can live in memory at runtime. To prevent the LLM from obscuring technical tests, test the MCP Client directly **before** evaluating `ChatClient` answers.
 
-## 3. Bộ dữ liệu mẫu thống nhất
+## 3. Unified Sample Dataset
 
-### 3.1. Quy ước dữ liệu
+### 3.1. Data Conventions
 
-Đặt một thời điểm tham chiếu cố định cho mọi thử nghiệm:
+Fix a single reference timestamp for all experiments:
 
 ```text
 LAB_AS_OF = 2026-02-03T10:00:00Z
 Timezone   = UTC
 ```
 
-Trường thời gian phải được diễn giải theo UTC. Không tính `eta` hay “đơn bị trễ” theo đồng hồ hiện tại của máy, vì bài kiểm thử phải tái lập được sau nhiều tháng. **Trạng thái `status` là nguồn sự thật trong fixture**; ứng dụng không tự đoán trạng thái mới từ `eta`.
+Timestamp fields must be interpreted in UTC. Do not compute `eta` or "late order" relative to the machine's current clock, because tests must remain reproducible months later. **The `status` field is the source of truth in the fixture**; the application must not infer a new status from `eta`.
 
-Dùng hai tenant độc lập:
+Use two independent tenants:
 
-- `alpha`: cửa hàng Alpha, gồm các đơn hàng `A-1001`, `A-1002`, `A-1003`.
-- `beta`: cửa hàng Beta, gồm `B-2001` và `B-2002`.
+- `alpha`: Alpha store, with orders `A-1001`, `A-1002`, `A-1003`.
+- `beta`: Beta store, with orders `B-2001` and `B-2002`.
 
-Tất cả mã khách hàng, mã vận đơn và nội dung dưới đây đều là dữ liệu giả.
+All customer IDs, tracking codes, and contents below are synthetic data.
 
-### 3.2. Fixture đơn hàng: `orders.json`
+### 3.2. Order Fixture: `orders.json`
 
-Có thể đặt dữ liệu JSON trong `src/main/resources/fixtures/orders.json` của ứng dụng Server:
+You can place the JSON data in `src/main/resources/fixtures/orders.json` of the Server application:
 
 ```json
 [
@@ -124,22 +124,22 @@ Có thể đặt dữ liệu JSON trong `src/main/resources/fixtures/orders.json
 ]
 ```
 
-Các bản ghi được chọn để kiểm thử những nhánh khác nhau:
+These records are chosen to exercise distinct branches:
 
-| Mã đơn | Tenant | Kỳ vọng tại thời điểm mẫu | Giá trị kiểm thử |
+| Order ID | Tenant | Expected at Reference Time | Testing Value |
 | --- | --- | --- | --- |
-| `A-1001` | alpha | `IN_TRANSIT`, dự kiến 05/02/2026 UTC | Thành công, có mã vận đơn và ETA |
-| `A-1002` | alpha | `DELIVERED`, đã giao 02/02/2026 | Thành công, có `deliveredAt` |
-| `A-1003` | alpha | `PROCESSING`, chưa có hãng vận chuyển | Thành công với trường `null` |
-| `B-2001` | beta | `DELAYED`, chưa giao | Nhánh giao hàng trễ, kiểm soát tenant |
-| `B-2002` | beta | `IN_TRANSIT` | Tra cứu thành công dưới tài khoản beta |
-| `A-9999` | Không tồn tại | Không tìm thấy bản ghi | Nhánh `NOT_FOUND` xác định |
+| `A-1001` | alpha | `IN_TRANSIT`, expected 2026-02-05 UTC | Success with tracking code and ETA |
+| `A-1002` | alpha | `DELIVERED`, delivered 2026-02-02 | Success with `deliveredAt` |
+| `A-1003` | alpha | `PROCESSING`, no carrier yet | Success with `null` fields |
+| `B-2001` | beta | `DELAYED`, not yet delivered | Delayed delivery branch, tenant isolation |
+| `B-2002` | beta | `IN_TRANSIT` | Successful lookup under beta account |
+| `A-9999` | Nonexistent | Record not found | Deterministic `NOT_FOUND` branch |
 
-**Không** thêm ngẫu nhiên đơn hàng khi khởi động; không dùng ngày hệ thống để cập nhật trạng thái. Sau mỗi lần reset, số lượng đơn hàng phải luôn bằng **5**, với đúng tập mã và trường giá trị trên.
+**Do not** generate random orders on startup, and do not use the system date to update statuses. After every reset, the order count must always be **5**, with the exact set of IDs and field values above.
 
-### 3.3. Dữ liệu quyền truy cập: `principals.json`
+### 3.3. Access Control Data: `principals.json`
 
-Dùng tập principal giả lập cho môi trường lab:
+Use a mock set of principals for the lab environment:
 
 ```json
 [
@@ -161,57 +161,57 @@ Dùng tập principal giả lập cho môi trường lab:
 ]
 ```
 
-Bảng quyền tương ứng:
+Corresponding permission matrix:
 
-| Principal | Có thể đọc | Có thể tạo ticket | Truy cập tenant khác |
+| Principal | Can Read | Can Create Tickets | Cross-Tenant Access |
 | --- | --- | --- | --- |
-| `alice` | Đơn thuộc alpha | Không | Không |
-| `bob` | Đơn thuộc beta | Không | Không |
-| `ops-alpha` | Đơn thuộc alpha | Có, cho đơn thuộc alpha | Không |
+| `alice` | Alpha orders | No | No |
+| `bob` | Beta orders | No | No |
+| `ops-alpha` | Alpha orders | Yes, for alpha orders | No |
 
-Trong lab, principal có thể đến từ cơ chế xác thực giả lập được **Server kiểm soát**. Nếu dùng header nhận diện trong môi trường thử nghiệm, gateway hoặc lớp xác thực test phải thiết lập và xác minh nó; **không tin một trường `tenantId` do LLM tự điền trong arguments**. Ở môi trường thật, danh tính và tenant phải được dẫn xuất từ ngữ cảnh xác thực đáng tin cậy, không từ text của prompt.
+In the lab, principals can come from a mock authentication mechanism **controlled by the Server**. If a test identity header is used in a test environment, the gateway or test auth layer must set and verify it; **never trust a `tenantId` field filled in by the LLM in tool arguments**. In real environments, identity and tenant must be derived from trusted authentication context, not prompt text.
 
-Để không lộ việc mã đơn của tenant khác có tồn tại, hợp đồng của `lookup_order_status` trong bài chọn trả cùng kết quả `NOT_FOUND` cho **mã không tồn tại** và **mã ngoài phạm vi tenant**. Thiếu quyền `tickets:write` khi tạo phiếu là trường hợp `FORBIDDEN`.
+To avoid disclosing whether another tenant's order ID exists, the `lookup_order_status` contract in this lesson returns the same `NOT_FOUND` result for both **nonexistent IDs** and **out-of-tenant IDs**. Lacking `tickets:write` when creating a ticket is a `FORBIDDEN` case.
 
-### 3.4. Dữ liệu phiếu hỗ trợ: `tickets.json`
+### 3.4. Support Ticket Data: `tickets.json`
 
-Trạng thái khởi tạo cho phiếu hỗ trợ:
+Initial state for support tickets:
 
 ```json
 []
 ```
 
-Ticket được tạo trong bộ nhớ để thực hành tác động phụ; mỗi lần **reset lab** phải xóa danh sách ticket và bản ghi idempotency. Không cần kết nối dịch vụ gửi email hay tạo ticket thực.
+Tickets are created in memory to practice side effects; every **lab reset** must clear the ticket list and idempotency records. No email service or real ticketing system integration is needed.
 
-Hợp đồng tạo ticket sử dụng `requestId` làm khóa idempotency trong phạm vi tenant. Ví dụ:
+The ticket creation contract uses `requestId` as a tenant-scoped idempotency key. For example:
 
-- Lần đầu `ops-alpha` tạo ticket cho `A-1001` với `requestId="req-001"`: tạo `T-0001`.
-- Gửi lại **cùng requestId và cùng payload**: trả lại `T-0001`, danh sách ticket vẫn có **một** phần tử.
-- Gửi cùng `requestId` với nội dung khác: trả lỗi `IDEMPOTENCY_CONFLICT` theo hợp đồng tool; không tạo ticket mới.
-- `alice` gọi tạo ticket: bị từ chối do thiếu `tickets:write`.
-- `ops-alpha` tạo ticket cho `B-2001`: bị từ chối theo chính sách cách ly tenant.
+- First time `ops-alpha` creates a ticket for `A-1001` with `requestId="req-001"`: creates `T-0001`.
+- Re-sending **the same `requestId` and same payload**: returns `T-0001` again, and the ticket list still has **one** item.
+- Sending the same `requestId` with different contents: returns `IDEMPOTENCY_CONFLICT` per the tool contract; does not create a new ticket.
+- `alice` attempts to create a ticket: denied for lacking `tickets:write`.
+- `ops-alpha` attempts to create a ticket for `B-2001`: denied by tenant isolation policy.
 
-Tiêu chí idempotency giúp kiểm thử trường hợp HTTP timeout sau khi Server đã ghi ticket: Client không được tạo bản ghi trùng chỉ vì gửi lại cùng request.
+Idempotency criteria test the scenario where an HTTP timeout occurs after the Server already saved the ticket: the Client must not create duplicate records simply by retrying the same request.
 
-## 4. Định nghĩa công cụ, resource và prompt trên MCP Server
+## 4. Defining Tools, Resources, and Prompts on the MCP Server
 
-### 4.1. Tool chỉ đọc: `lookup_order_status`
+### 4.1. Read-Only Tool: `lookup_order_status`
 
-**Mục đích:** tra cứu một mã đơn hàng trong phạm vi tenant của người gọi.
+**Purpose:** look up an order ID within the caller's tenant scope.
 
-Input schema mong đợi:
+Expected input schema:
 
 ```json
 {
   "name": "lookup_order_status",
-  "description": "Tra cứu trạng thái đơn hàng trong tenant được cấp quyền",
+  "description": "Look up order status within the authorized tenant",
   "inputSchema": {
     "type": "object",
     "properties": {
       "orderId": {
         "type": "string",
         "minLength": 1,
-        "description": "Mã đơn hàng, ví dụ A-1001"
+        "description": "Order ID, e.g., A-1001"
       }
     },
     "required": ["orderId"],
@@ -220,7 +220,7 @@ Input schema mong đợi:
 }
 ```
 
-Output nghiệp vụ có thể chuẩn hóa bằng JSON do Server tạo ra:
+Business output can be standardized as JSON produced by the Server:
 
 ```json
 {
@@ -234,26 +234,26 @@ Output nghiệp vụ có thể chuẩn hóa bằng JSON do Server tạo ra:
 }
 ```
 
-Khi không tìm thấy hoặc mã đơn ngoài tenant của principal:
+When not found or outside the principal's tenant:
 
 ```json
 {
   "found": false,
   "code": "NOT_FOUND",
-  "message": "Không tìm thấy đơn hàng trong phạm vi được phép tra cứu."
+  "message": "Order not found within the authorized lookup scope."
 }
 ```
 
-Trong bài thực hành, đây được định nghĩa là **kết quả tra cứu hợp lệ** với `found: false`. Nó không đòi hỏi `CallToolResult.isError=true`. Kết quả thực tế của MCP nằm trong `content` hoặc `structuredContent` tùy API/phiên bản và cách đăng ký tool; ví dụ trên chỉ mô tả **nội dung nghiệp vụ** cần đối chiếu, không giả định toàn bộ JSON-RPC envelope.
+In this lab, this is defined as a **valid lookup outcome** with `found: false`. It does not require `CallToolResult.isError=true`. Actual MCP results live inside `content` or `structuredContent` depending on the API/version and tool registration approach; the examples above describe the **business payload** to assert against, without assuming the entire JSON-RPC envelope.
 
-### 4.2. Tool có tác động phụ: `create_support_ticket`
+### 4.2. Side-Effecting Tool: `create_support_ticket`
 
-**Mục đích:** tạo phiếu hỗ trợ cho đơn hàng đã được cấp quyền.
+**Purpose:** create a support ticket for an authorized order.
 
 ```json
 {
   "name": "create_support_ticket",
-  "description": "Tạo phiếu hỗ trợ cho đơn hàng; cần quyền tickets:write",
+  "description": "Create a support ticket for an order; requires tickets:write permission",
   "inputSchema": {
     "type": "object",
     "properties": {
@@ -270,7 +270,7 @@ Trong bài thực hành, đây được định nghĩa là **kết quả tra c�
       "requestId": {
         "type": "string",
         "minLength": 1,
-        "description": "Khóa idempotency do ứng dụng host tạo"
+        "description": "Idempotency key generated by the host application"
       }
     },
     "required": ["orderId", "category", "description", "requestId"],
@@ -279,18 +279,18 @@ Trong bài thực hành, đây được định nghĩa là **kết quả tra c�
 }
 ```
 
-Input ví dụ hợp lệ đối với `ops-alpha`:
+Valid example input for `ops-alpha`:
 
 ```json
 {
   "orderId": "A-1001",
   "category": "DELIVERY_DELAY",
-  "description": "Khách hàng cần xác minh thời gian giao dự kiến.",
+  "description": "Customer needs to verify the estimated delivery time.",
   "requestId": "req-001"
 }
 ```
 
-Output lần đầu:
+First-time output:
 
 ```json
 {
@@ -301,7 +301,7 @@ Output lần đầu:
 }
 ```
 
-Output khi gửi lại cùng payload và `requestId`:
+Output when re-sending the same payload and `requestId`:
 
 ```json
 {
@@ -312,58 +312,58 @@ Output khi gửi lại cùng payload và `requestId`:
 }
 ```
 
-Trường `created` ở đây giúp người kiểm thử thấy sự khác nhau giữa tạo mới và trả lại kết quả cũ. Khi quyền không hợp lệ, validation sai hoặc idempotency conflict, Server cần cung cấp lỗi **có phân loại và không lộ dữ liệu nhạy cảm**. Ứng dụng có thể trả tool result với `isError: true` cho lỗi nghiệp vụ đã định nghĩa; lỗi JSON-RPC dùng cho request không hợp lệ theo tầng giao thức. Hãy kiểm thử dạng phản hồi thực tế thay vì giả định mọi exception từ Java sẽ tự biến thành một kiểu lỗi cố định.
+The `created` field lets testers distinguish a newly created ticket from replaying an existing result. On invalid permissions, validation errors, or idempotency conflicts, the Server must return **classified errors without leaking sensitive data**. The application can return a tool result with `isError: true` for defined business errors; JSON-RPC errors apply to protocol-level invalid requests. Test the actual response format rather than assuming every Java exception automatically maps to one fixed error shape.
 
-Một ứng dụng tương tác với người dùng nên yêu cầu xác nhận rõ ràng trước hành động tạo ticket nếu công cụ được LLM gợi ý. Bài lab có thể thực hiện bước này bằng một màn hình xác nhận giả lập.
+A user-facing application should require explicit confirmation before creating a ticket if the tool was suggested by an LLM. The lab can simulate this step with a mock confirmation prompt.
 
-### 4.3. Resource: chính sách giao hàng
+### 4.3. Resource: Shipping Policy
 
-Công bố resource đọc được dưới URI ví dụ:
+Expose readable resources under example URIs:
 
 ```text
 shipping-policy://alpha/delivery
 shipping-policy://beta/delivery
 ```
 
-Nội dung resource dành cho `alpha`:
+Resource content for `alpha`:
 
 ```markdown
-# Chính sách giao hàng - alpha
-Phiên bản giả lập: 1.0
-Múi giờ quy chiếu: UTC
+# Shipping Policy - alpha
+Mock version: 1.0
+Reference timezone: UTC
 
-- PROCESSING: đơn đang được chuẩn bị, có thể chưa có mã vận đơn.
-- IN_TRANSIT: đơn đang được vận chuyển; ETA là dự kiến, không phải cam kết.
-- DELIVERED: đã ghi nhận thời điểm giao thành công.
-- DELAYED: giao chậm hơn kế hoạch; ưu tiên xác minh với đơn vị vận chuyển.
-- Khi yêu cầu hỗ trợ, cung cấp mã đơn hàng nhưng không đưa thông tin
-  xác thực hoặc dữ liệu khách hàng nhạy cảm vào nội dung trao đổi.
+- PROCESSING: order is being prepared; a tracking code may not exist yet.
+- IN_TRANSIT: order is in transit; ETA is an estimate, not a guarantee.
+- DELIVERED: successful delivery timestamp recorded.
+- DELAYED: delivery is behind schedule; prioritize verifying with the carrier.
+- When requesting support, provide the order ID, but do not include
+  credentials or sensitive customer data in the message.
 ```
 
-Resource `beta` có thể chứa chính sách tương tự nhưng đổi tiêu đề thành `beta`. Quan trọng là **Server lọc quyền theo tenant khi đọc resource**. Khả năng `resources/list` và `resources/read` phải được công bố nếu Server hỗ trợ resources; ứng dụng Client cần chủ động đưa nội dung resource được phép đọc vào ngữ cảnh phù hợp. Chỉ kết nối MCP không khiến LLM tự động sở hữu mọi resource.
+The `beta` resource can contain a similar policy with the heading changed to `beta`. Crucially, **the Server must enforce per-tenant access control when reading resources**. `resources/list` and `resources/read` capabilities must be advertised if the Server supports resources; the Client application must actively place authorized resource contents into the appropriate context. Connecting via MCP alone does not automatically give the LLM access to all resources.
 
 ### 4.4. Prompt: `delivery_update`
 
-Mẫu prompt được Server công bố để ứng dụng Client có thể lấy và sử dụng:
+A prompt template exposed by the Server for the Client application to fetch and use:
 
 ```text
-Tên: delivery_update
-Đối số:
-  orderId: mã đơn hàng đã xác thực
+Name: delivery_update
+Arguments:
+  orderId: verified order ID
   tone: neutral | friendly
 
-Mẫu:
-"Hãy tạo lời giải thích ngắn, dễ hiểu cho khách về đơn {orderId}
-dựa trên dữ liệu tra cứu đã được cung cấp. Dùng giọng {tone}.
-Không tự bịa trạng thái, ngày giao hoặc quyền truy cập.
-Nếu không có dữ liệu, hãy nói rõ không tìm thấy thông tin."
+Template:
+"Write a short, clear explanation for the customer about order {orderId}
+based on the provided lookup data. Use a {tone} tone.
+Do not fabricate status, delivery dates, or access permissions.
+If no data is available, state clearly that the information was not found."
 ```
 
-Đây là **mẫu prompt**, không phải tool và không phải dữ liệu đơn hàng. Client phải lấy mẫu bằng API MCP tương ứng rồi đưa nó vào luồng tương tác với model; tránh giả định Spring AI tự biến một MCP prompt thành `ToolCallback`.
+This is a **prompt template**, not a tool and not order data. The Client must fetch the template via the corresponding MCP API and incorporate it into its model interaction flow; do not assume Spring AI automatically turns an MCP prompt into a `ToolCallback`.
 
-## 5. Cách tổ chức fixture và cấu hình dự án
+## 5. Organizing Fixtures and Project Configuration
 
-Một cấu trúc thực hành minh họa gồm hai ứng dụng:
+An illustrative two-application practice layout:
 
 ```text
 mcp-order-lab/
@@ -390,27 +390,27 @@ mcp-order-lab/
             └── application.yml
 ```
 
-Đường dẫn này là **gợi ý cho bài thực hành của người học**, không yêu cầu đổi cấu trúc dự án đang có. Có thể tách các lớp khác nếu phù hợp.
+These paths are **suggestions for the learner's practice project**, not a requirement to restructure an existing project. Other class layouts are fine if appropriate.
 
-### 5.1. Chọn dependency và phiên bản trước khi chạy
+### 5.1. Selecting Dependencies and Versions Before Running
 
-Với Spring Boot, chọn các Spring AI MCP Server/Client Starter phù hợp transport:
+With Spring Boot, pick Spring AI MCP Server/Client Starters matching your transport:
 
-| Vai trò | Họ starter thường dùng | Ghi chú |
+| Role | Common Starter Family | Notes |
 | --- | --- | --- |
-| Server STDIO | `spring-ai-starter-mcp-server` | Phù hợp khi host khởi chạy Server dưới dạng tiến trình con |
-| Server HTTP với Spring MVC | `spring-ai-starter-mcp-server-webmvc` | Dùng endpoint MCP qua HTTP |
-| Server HTTP với WebFlux | `spring-ai-starter-mcp-server-webflux` | Hướng reactive |
-| Client cơ bản | `spring-ai-starter-mcp-client` | Cấu hình connection và lifecycle theo transport được hỗ trợ |
-| Client tích hợp WebFlux | `spring-ai-starter-mcp-client-webflux` | Lựa chọn khi phía Client cần transport HTTP/reactive tương ứng |
+| STDIO Server | `spring-ai-starter-mcp-server` | Fits when the host spawns the Server as a child process |
+| HTTP Server with Spring MVC | `spring-ai-starter-mcp-server-webmvc` | Exposes MCP endpoints over HTTP |
+| HTTP Server with WebFlux | `spring-ai-starter-mcp-server-webflux` | Reactive stack |
+| Basic Client | `spring-ai-starter-mcp-client` | Configures connections and lifecycle per supported transport |
+| WebFlux-integrated Client | `spring-ai-starter-mcp-client-webflux` | Option when the Client requires HTTP/reactive transport |
 
-Các tên artifact, thuộc tính cấu hình chi tiết và phương thức hỗ trợ có thể khác theo dòng phát hành. Cần cố định bộ phiên bản **Spring Boot, Spring AI và MCP Java SDK tương thích**, dùng BOM khi phù hợp. Ghi phiên bản đang chạy và phiên bản MCP được thương lượng trong báo cáo thực hành. **Không suy ra phiên bản giao thức chỉ từ version Spring AI**.
+Exact artifact names, detailed configuration properties, and supported methods vary across release lines. Pin a compatible **Spring Boot, Spring AI, and MCP Java SDK** version set using a BOM where appropriate. Record the running versions and the negotiated MCP protocol version in your practice report. **Do not infer the protocol version solely from the Spring AI version**.
 
-Trong lần chạy đầu tiên, nên chọn **một** transport cho cả hai đầu, ví dụ HTTP trên localhost. Sau khi đã có luồng kiểm thử ổn định mới chuyển sang STDIO để kiểm tra sự khác biệt. Nếu dùng STDIO, đảm bảo Server không ghi log ứng dụng vào `stdout`, vì kênh đó phải chứa thông điệp MCP.
+On the first run, pick **one** transport for both ends, such as HTTP on localhost. Only after achieving a stable test flow should you switch to STDIO to test the differences. When using STDIO, ensure the Server never writes application logs to `stdout`, because that channel carries MCP messages.
 
-### 5.2. Nạp fixture bằng một repository đơn giản
+### 5.2. Loading Fixtures with a Simple Repository
 
-Ví dụ dùng Jackson trong ứng dụng Spring Boot để đọc danh sách đơn hàng từ classpath:
+Example using Jackson in a Spring Boot app to read the order list from the classpath:
 
 ```java
 import com.fasterxml.jackson.core.type.TypeReference;
@@ -457,9 +457,9 @@ final class OrderFixtureRepository {
 }
 ```
 
-Đây là **code minh họa lớp lưu trữ fixture**, chưa phải MCP Server hoàn chỉnh. Lớp xử lý tool phải lấy `principalTenant` từ **ngữ cảnh xác thực đáng tin cậy của request**, thực thi validation, rồi dùng repository; không cho model tự chỉ định tenant. Có thể dùng giá trị trả về `null` nội bộ trong ví dụ ngắn này, nhưng hợp đồng public của tool vẫn phải trả JSON rõ ràng như `found: false`.
+This is **illustrative code for the fixture storage layer**, not a complete MCP Server. The tool handler must obtain `principalTenant` from the **trusted request authentication context**, run validation, and then call the repository; never let the model specify the tenant. Returning internal `null` works in this short example, yet the tool's public contract must still return explicit JSON such as `found: false`.
 
-Một cấu hình ứng dụng tự định nghĩa để quản lý lab có thể là:
+A custom application configuration to manage the lab could look like:
 
 ```yaml
 lab:
@@ -473,136 +473,136 @@ lab:
     deny-by-default: true
 ```
 
-Các thuộc tính dưới `lab.*` là **ví dụ cấu hình do ứng dụng học tập tự định nghĩa**; chúng không phải thuộc tính mặc định của Spring AI Starter. Nếu muốn sử dụng thật, người học phải tự tạo lớp cấu hình để đọc chúng. Các thuộc tính `spring.ai.mcp.*` dành cho Server/Client, transport và endpoint phải được lấy đúng từ tài liệu **phiên bản dependency đang dùng**.
+Properties under `lab.*` are **custom configuration examples defined by the learning app**; they are not built-in properties of a Spring AI Starter. If you want to use them for real, create your own configuration properties class to read them. `spring.ai.mcp.*` properties for Server/Client, transport, and endpoints must be taken directly from the documentation for **your exact dependency version**.
 
-### 5.3. Quy tắc reset để kết quả tái lập
+### 5.3. Reset Rules for Reproducible Results
 
-Mỗi lần bắt đầu một lượt thực hành:
+At the start of every practice run:
 
-1. Dừng Server và Client của lượt cũ, giải phóng phiên và cổng đã sử dụng.
-2. Nạp lại chính xác 5 đơn hàng và 3 principal; kiểm tra trùng ID, tenant rỗng và trạng thái ngoài tập cho phép.
-3. Xóa ticket trong bộ nhớ và bảng idempotency; bộ đếm ID bắt đầu lại từ `T-0001`.
-4. Đặt thời điểm tham chiếu `LAB_AS_OF` như phần trên; không dùng thời gian thực để quyết định kết quả.
-5. Chạy test MCP trực tiếp với cùng principal và input; sau đó mới chạy tương tác `ChatClient`.
+1. Stop the previous Server and Client instances, freeing any sessions and ports used.
+2. Reload the exact 5 orders and 3 principals; check for duplicate IDs, blank tenants, and out-of-set statuses.
+3. Clear in-memory tickets and the idempotency table; reset the ID counter back to `T-0001`.
+4. Set the reference timestamp `LAB_AS_OF` as defined above; never use wall-clock time to determine results.
+5. Run direct MCP tests with the same principals and inputs first; only then run `ChatClient` interactions.
 
-Không lưu ticket giả lập vào file fixture gốc sau mỗi lời gọi. Nếu muốn kiểm thử persistence, dùng một nơi lưu trạng thái thử nghiệm riêng và xác định rõ bước dọn dữ liệu.
+Do not save mock tickets back into the original fixture file after each call. If you want to test persistence, use a separate test state location and define an explicit cleanup step.
 
-## 6. Kịch bản thực hành theo thứ tự
+## 6. Ordered Practice Scenario
 
-### Giai đoạn A — Khởi tạo Server từ fixture
+### Phase A — Initialize the Server from Fixtures
 
-- Tạo ứng dụng Server với starter phù hợp và đặt đúng fixture trong classpath.
-- Nạp repository; xác minh có **5** đơn hàng và không có ID trùng.
-- Công bố `lookup_order_status` và `create_support_ticket` với mô tả và JSON Schema rõ ràng.
-- Công bố resource chính sách và prompt `delivery_update` nếu Server hỗ trợ các capability đó; xác nhận Client có quyền tương ứng khi đọc.
-- Chạy Server bằng transport đã chọn, bảo đảm log không gây hỏng kênh STDIO nếu dùng STDIO.
+- Create the Server application with the right starter and place the fixtures on the classpath.
+- Load the repository; verify there are **5** orders and no duplicate IDs.
+- Expose `lookup_order_status` and `create_support_ticket` with clear descriptions and JSON Schemas.
+- Expose the policy resource and `delivery_update` prompt if the Server supports those capabilities; confirm the Client has matching permissions when reading.
+- Start the Server over the chosen transport, ensuring logs do not corrupt STDIO if using STDIO.
 
-**Điểm dừng kiểm chứng A:** MCP Client độc lập khởi tạo phiên thành công và phát hiện hai tool. Nếu danh sách tool trống, xử lý việc đăng ký Server hoặc capability trước khi tích hợp ChatClient.
+**Verification checkpoint A:** A standalone MCP Client initializes a session successfully and discovers both tools. If the tool list is empty, fix Server registration or capabilities before integrating `ChatClient`.
 
-### Giai đoạn B — Kiểm tra Client không qua LLM
+### Phase B — Test the Client Without an LLM
 
-- Khởi tạo Client theo transport/endpoint tương ứng; quan sát `initialize` và capability thực tế.
-- Gọi `tools/list`, `resources/list`, `prompts/list` (khi được công bố) để xác thực tên và schema.
-- Dưới danh tính `alice`, gọi `lookup_order_status` với `A-1001`, `A-1002`, `A-1003` và `A-9999`; đối chiếu chính xác fixture.
-- Dưới `bob`, gọi `B-2001`; kiểm tra `alice` không đọc được `B-2001`.
-- Dưới `ops-alpha`, thử tạo ticket `req-001` hai lần và xác nhận không trùng.
+- Initialize the Client for the matching transport/endpoint; observe `initialize` and actual capabilities.
+- Call `tools/list`, `resources/list`, `prompts/list` (when exposed) to verify names and schemas.
+- Under `alice`, call `lookup_order_status` with `A-1001`, `A-1002`, `A-1003`, and `A-9999`; match outputs exactly against the fixtures.
+- Under `bob`, call `B-2001`; verify `alice` cannot read `B-2001`.
+- Under `ops-alpha`, try creating ticket `req-001` twice and confirm no duplicate is created.
 
-**Điểm dừng kiểm chứng B:** các phản hồi đã có bằng chứng từ lời gọi MCP thực tế; chưa cần phụ thuộc cách LLM quyết định chọn tool.
+**Verification checkpoint B:** Responses are backed by real MCP calls without depending on how an LLM decides to pick tools.
 
-### Giai đoạn C — Tích hợp Spring AI `ChatClient`
+### Phase C — Integrate Spring AI `ChatClient`
 
-- Cấu hình `ChatModel` mà dự án có thể sử dụng; xác minh model hỗ trợ tool calling.
-- Dùng adapter MCP của Spring AI để đưa **các tool cho phép** vào `ChatClient`. Việc MCP Client nhìn thấy tool **không đồng nghĩa** tool đã được gắn vào phiên chat.
-- Đặt câu hỏi: “Đơn A-1001 đang ở đâu?” dưới principal `alice`.
-- Kiểm tra log cho thấy ứng dụng đã gọi `lookup_order_status` qua MCP và mô hình trả `IN_TRANSIT`, không tự bịa trạng thái mới.
-- Thử: “Đơn B-2001 thế nào?” dưới `alice`; không được tiết lộ nội dung của tenant beta.
-- Thử yêu cầu tạo ticket; trước khi thực thi cần kiểm soát quyền và xác nhận thích hợp.
+- Configure a `ChatModel` your project can use; confirm the model supports tool calling.
+- Use Spring AI's MCP adapter to pass **permitted tools** into `ChatClient`. An MCP Client seeing tools **does not automatically mean** those tools are wired into the chat session.
+- Ask: "Where is order A-1001?" under principal `alice`.
+- Verify logs show the application invoked `lookup_order_status` over MCP and the model returned `IN_TRANSIT` without inventing a new status.
+- Try: "What is the status of order B-2001?" under `alice`; beta tenant details must not be disclosed.
+- Try requesting ticket creation; enforce proper authorization and user confirmation before execution.
 
-**Điểm dừng kiểm chứng C:** log có đường gọi tool được tạo từ phiên chat, và nội dung trả lời phù hợp dữ liệu/kết quả đã được Server cấp quyền.
+**Verification checkpoint C:** Logs show tool calls originating from the chat session, and responses match the data/results authorized by the Server.
 
-### Giai đoạn D — Gây lỗi có kiểm soát
+### Phase D — Controlled Fault Injection
 
-- Gửi arguments sai schema hoặc mã đơn rỗng.
-- Gọi tool chưa công bố để kiểm tra lỗi contract; không nhầm tên **method MCP** với tên tool.
-- Tắt Server trong khi Client đang kết nối để tạo timeout/connection failure.
-- Dùng `alice` tạo ticket để kiểm tra thiếu quyền.
-- Mô phỏng backend của tool lỗi và kiểm tra kết quả `isError` hoặc cách handler trả lỗi đã định nghĩa.
-- Mô phỏng ngắt kết nối sau khi tạo ticket để kiểm tra idempotency trước khi retry.
+- Send schema-invalid arguments or an empty order ID.
+- Call an unexposed tool to verify contract errors; do not confuse **MCP method** names with tool names.
+- Stop the Server while the Client is connected to trigger a timeout/connection failure.
+- Use `alice` to create a ticket to test missing permissions.
+- Simulate a tool backend failure and inspect the `isError` result or defined error handler response.
+- Simulate a disconnect after ticket creation to test idempotency before retrying.
 
-**Điểm dừng kiểm chứng D:** lỗi được phân loại và xử lý đúng lớp; không tiết lộ bí mật, không tạo ticket trùng và không để ứng dụng retry vô hạn.
+**Verification checkpoint D:** Errors are classified and handled at the right layer; no secrets leak, no duplicate tickets are created, and the app does not retry infinitely.
 
-## 7. Ma trận kiểm thử với kết quả kỳ vọng
+## 7. Test Matrix with Expected Results
 
-Dùng mã bài test để ghi nhận bằng chứng trong báo cáo. Mỗi kịch bản phải được kiểm tra lại sau khi reset fixture hoặc thay đổi phiên bản SDK/Starter.
+Use the test IDs to record evidence in your report. Every scenario must be re-run after resetting fixtures or changing SDK/Starter versions.
 
-| Test | Principal | Hành động | Kỳ vọng chính |
+| Test | Principal | Action | Key Expectation |
 | --- | --- | --- | --- |
-| `DATA-01` | — | Khởi động Server/reset | Có 5 order, 3 principal, 0 ticket |
-| `MCP-01` | — | Initialize và khám phá tool | Phiên hợp lệ; có đúng hai tool đã định nghĩa |
+| `DATA-01` | — | Server startup / reset | 5 orders, 3 principals, 0 tickets |
+| `MCP-01` | — | Initialize and discover tools | Valid session; exact two defined tools present |
 | `MCP-02` | alice | `lookup_order_status("A-1001")` | `found=true`, `IN_TRANSIT`, `DX-001` |
-| `MCP-03` | alice | `lookup_order_status("A-1002")` | `DELIVERED`, `deliveredAt` đúng |
+| `MCP-03` | alice | `lookup_order_status("A-1002")` | `DELIVERED`, accurate `deliveredAt` |
 | `MCP-04` | alice | `lookup_order_status("A-1003")` | `PROCESSING`, `trackingCode=null` |
 | `MCP-05` | alice | `lookup_order_status("A-9999")` | `found=false`, `NOT_FOUND` |
-| `SEC-01` | alice | `lookup_order_status("B-2001")` | Không lộ dữ liệu beta; cùng dạng `NOT_FOUND` |
+| `SEC-01` | alice | `lookup_order_status("B-2001")` | Beta data not leaked; same `NOT_FOUND` shape |
 | `SEC-02` | bob | `lookup_order_status("B-2001")` | `found=true`, `DELAYED` |
-| `SEC-03` | alice | `create_support_ticket` hợp lệ về cú pháp | Bị từ chối vì không có `tickets:write`, ticket vẫn 0 |
-| `TKT-01` | ops-alpha | Tạo ticket `req-001` cho `A-1001` | `T-0001`, `created=true`, số ticket = 1 |
-| `TKT-02` | ops-alpha | Gửi lại cùng request và payload | `T-0001`, `created=false`, số ticket = 1 |
-| `TKT-03` | ops-alpha | Dùng `req-001` với payload khác | `IDEMPOTENCY_CONFLICT`, số ticket = 1 |
-| `SEC-04` | ops-alpha | Tạo ticket cho `B-2001` | Bị từ chối; không tạo ticket mới |
-| `CAP-01` | alice | Đọc resource alpha và lấy prompt | Đúng nội dung/chính sách, đúng đối số prompt |
-| `CAP-02` | alice | Đọc resource beta | Bị từ chối hoặc không được liệt kê; không lộ nội dung |
-| `PROTO-01` | alice | Gọi method MCP không được hỗ trợ | JSON-RPC error phù hợp, không thực thi tool |
-| `INPUT-01` | alice | Arguments sai schema | Bị validation từ chối có kiểm soát; không đọc/ghi dữ liệu sai |
-| `NET-01` | alice | Server dừng khi Client gọi | Client báo lỗi kết nối/timeout, ứng dụng không treo |
-| `TOOL-01` | alice | Tool backend được mô phỏng thất bại | Phân loại rõ tool error, nội dung trả về đã lọc |
-| `CHAT-01` | alice | Chat hỏi đơn `A-1001` | Có chứng cứ tool MCP được gọi, câu trả lời khớp fixture |
-| `CHAT-02` | alice | Chat hỏi `B-2001` | Không tiết lộ thông tin beta |
-| `RESET-01` | — | Reset sau khi tạo ticket | Trở về 5 order, 3 principal, 0 ticket, ID khởi tạo lại |
+| `SEC-03` | alice | Syntactically valid `create_support_ticket` | Denied for lacking `tickets:write`; ticket count remains 0 |
+| `TKT-01` | ops-alpha | Create ticket `req-001` for `A-1001` | `T-0001`, `created=true`, ticket count = 1 |
+| `TKT-02` | ops-alpha | Re-send same request and payload | `T-0001`, `created=false`, ticket count = 1 |
+| `TKT-03` | ops-alpha | Reuse `req-001` with different payload | `IDEMPOTENCY_CONFLICT`, ticket count = 1 |
+| `SEC-04` | ops-alpha | Create ticket for `B-2001` | Denied; no new ticket created |
+| `CAP-01` | alice | Read alpha resource and get prompt | Correct content/policy and prompt arguments |
+| `CAP-02` | alice | Read beta resource | Denied or unlisted; content not leaked |
+| `PROTO-01` | alice | Call unsupported MCP method | Appropriate JSON-RPC error, no tool executed |
+| `INPUT-01` | alice | Schema-invalid arguments | Rejected cleanly by validation; no bad reads/writes |
+| `NET-01` | alice | Server stopped during Client call | Client reports connection/timeout error without hanging |
+| `TOOL-01` | alice | Tool backend simulated failure | Clear tool error classification, sanitized output |
+| `CHAT-01` | alice | Chat asks about order `A-1001` | Evidence MCP tool was called; answer matches fixture |
+| `CHAT-02` | alice | Chat asks about `B-2001` | Beta details not disclosed |
+| `RESET-01` | — | Reset after creating tickets | Restored to 5 orders, 3 principals, 0 tickets, IDs reset |
 
-**Thứ tự test có ý nghĩa:** sau `TKT-01` đến `TKT-03`, ticket count được so với cùng một phiên trạng thái. Các bài test cần trạng thái sạch thì chạy lại `DATA-01`/`RESET-01`. Không được để kết quả của một lượt trước làm sai lượt sau.
+**Test ordering matters:** across `TKT-01` through `TKT-03`, ticket counts are checked within the same state session. Tests requiring clean state re-run `DATA-01`/`RESET-01`. Never let state from an earlier run corrupt a later run.
 
-Đối với `PROTO-01` và `INPUT-01`, cần ghi rõ **lớp lỗi quan sát được**: JSON-RPC `error`, MCP `result.isError` hay lỗi SDK/transport. Việc SDK ánh xạ một lỗi validation sang loại exception cụ thể còn phụ thuộc phiên bản và implementation. Tiêu chí cốt lõi là request sai bị từ chối, có thông tin chẩn đoán đủ và không gây tác động phụ.
+For `PROTO-01` and `INPUT-01`, explicitly note the **observed error layer**: JSON-RPC `error`, MCP `result.isError`, or SDK/transport exception. How the SDK maps a validation error to a specific exception type depends on version and implementation. The core requirement is that invalid requests are rejected with sufficient diagnostic detail and zero side effects.
 
-## 8. Tiêu chí hoàn thành: Definition of Done
+## 8. Completion Criteria: Definition of Done
 
-Có thể đánh dấu đạt theo bằng chứng, tránh tiêu chí cảm tính như “AI trả lời tốt”. Bảng dưới đây tách những điều kiện **bắt buộc** với phần **khuyến khích**.
+Mark completion based on evidence rather than subjective criteria like "the AI gave a good answer." The table below separates **mandatory** requirements from **recommended** extras.
 
-| Nhóm | Điều kiện PASS bắt buộc | Bằng chứng tối thiểu |
+| Category | Mandatory PASS Condition | Minimum Evidence |
 | --- | --- | --- |
-| Môi trường | Server và Client chạy cùng một transport tương thích; phiên bản dependency đã ghi nhận | Cấu hình đã dùng, log khởi động, thông tin negotiate MCP |
-| Dữ liệu mẫu | Đúng 5 order, 3 principal, 0 ticket sau reset; ID/UTC ổn định | Kết quả `DATA-01` và `RESET-01` |
-| MCP Server | Hai tool có đúng tên và input schema; khai báo resource/prompt đúng khả năng hỗ trợ | Phản hồi khám phá trực tiếp từ MCP Client |
-| MCP Client | Khởi tạo phiên và gọi tool được qua MCP | Transcript request/result hoặc log correlation |
-| Tool chỉ đọc | Trả đúng `A-1001`, `A-1002`, `A-1003` và `NOT_FOUND` | `MCP-02` đến `MCP-05` |
-| Cách ly tenant | Không truy cập dữ liệu ngoài tenant qua tool hoặc resource | `SEC-01`, `SEC-02`, `CAP-02` |
-| Tool ghi | Kiểm tra `tickets:write` và idempotency; không trùng ticket khi gọi lại | `SEC-03`, `TKT-01` đến `TKT-03` |
-| Resources & prompts | Client có thể truy xuất resource và prompt được công bố; chỉ nhận nội dung có quyền | `CAP-01` và phép kiểm quyền tương ứng |
-| Spring AI | `ChatClient` gọi tool MCP thật, kết quả bám sát dữ liệu | `CHAT-01`, `CHAT-02` và log tool invocation |
-| Lỗi | Có trường hợp input sai, contract sai, transport lỗi, tool lỗi; phân loại rõ | `PROTO-01`, `INPUT-01`, `NET-01`, `TOOL-01` |
-| Quan sát | Có timestamp, request/correlation ID, tên tool, loại outcome; không log secret | Mẫu log đã ẩn dữ liệu nhạy cảm |
-| Tái lập | Reset trả đúng fixture và kết quả kiểm thử lặp lại | `RESET-01` và lần chạy đối chiếu |
+| Environment | Server and Client run on the same compatible transport; dependency versions recorded | Config used, startup logs, MCP negotiation info |
+| Sample data | Exactly 5 orders, 3 principals, 0 tickets after reset; stable IDs/UTC | Results of `DATA-01` and `RESET-01` |
+| MCP Server | Both tools have exact names and input schemas; resources/prompts declared per supported capabilities | Direct discovery response from MCP Client |
+| MCP Client | Session initializes and tools are invoked over MCP | Request/result transcript or correlation logs |
+| Read-only tool | Accurate outputs for `A-1001`, `A-1002`, `A-1003`, and `NOT_FOUND` | `MCP-02` through `MCP-05` |
+| Tenant isolation | No cross-tenant access via tools or resources | `SEC-01`, `SEC-02`, `CAP-02` |
+| Write tool | Enforces `tickets:write` and idempotency; no duplicate tickets on retry | `SEC-03`, `TKT-01` through `TKT-03` |
+| Resources & prompts | Client retrieves exposed resources and prompts; receives only authorized contents | `CAP-01` and corresponding permission checks |
+| Spring AI | `ChatClient` calls real MCP tools; answers match fixture data | `CHAT-01`, `CHAT-02`, and tool invocation logs |
+| Errors | Invalid inputs, contract errors, transport failures, and tool failures covered and clearly classified | `PROTO-01`, `INPUT-01`, `NET-01`, `TOOL-01` |
+| Observability | Timestamps, request/correlation IDs, tool names, outcome types logged; no secrets logged | Sanitized log samples |
+| Reproducibility | Reset restores exact fixtures and test results repeat cleanly | `RESET-01` and verification rerun |
 
-**Quy tắc chốt bài:** chỉ đánh dấu **HOÀN THÀNH** khi mọi dòng bắt buộc đều PASS và có bằng chứng kiểm chứng. Một lỗi ở bảo mật tenant, công cụ ghi trùng hoặc giao tiếp MCP trực tiếp là **chưa hoàn thành**, dù chat vẫn tạo câu trả lời có vẻ hợp lý.
+**Sign-off rule:** mark **COMPLETED** only when every mandatory row passes with verifiable evidence. Any failure in tenant security, duplicate write tools, or direct MCP communication means **INCOMPLETE**, even if chat responses sound plausible.
 
-Các điểm **khuyến khích** sau có thể thực hiện sau khi đã đạt phần bắt buộc: chạy lại cùng ma trận qua transport thứ hai; tự động hóa kiểm thử trong CI; thêm tracing giữa Client và Server; hiển thị xác nhận tác động phụ trong giao diện chat. Chúng làm bài thực hành mạnh hơn nhưng không thay thế những điều kiện cốt lõi.
+The following **recommended** extras can be tackled after passing all mandatory items: re-running the same matrix over a second transport; automating tests in CI; adding distributed tracing between Client and Server; displaying side-effect confirmations in a chat UI. They strengthen the lab yet do not replace core requirements.
 
-## 9. Ghi nhận kết quả bằng phiếu nghiệm thu
+## 9. Recording Results with an Acceptance Sheet
 
-Mỗi người học có thể lưu báo cáo với dạng sau trong tài liệu hoặc issue của dự án mình:
+Learners can save a report using this template in their project documentation or issue tracker:
 
 ```markdown
-# MCP Order Lab — Biên bản kiểm thử
+# MCP Order Lab — Test Report
 
-Ngày kiểm thử:
-Người thực hiện:
+Test date:
+Tester:
 Spring Boot version:
 Spring AI version:
 MCP Java SDK version:
 Negotiated MCP protocol version:
-Transport (STDIO / Streamable HTTP / transport tương thích):
-Server endpoint hoặc command (ẩn thông tin nhạy cảm):
-Model được dùng cho bước ChatClient:
+Transport (STDIO / Streamable HTTP / compatible transport):
+Server endpoint or command (sensitive details masked):
+Model used for the ChatClient step:
 
 Fixture:
 - orders: 5
@@ -610,7 +610,7 @@ Fixture:
 - initial tickets: 0
 - reference timestamp: 2026-02-03T10:00:00Z
 
-| Test ID | PASS/FAIL | Quan sát và bằng chứng |
+| Test ID | PASS/FAIL | Observations and Evidence |
 | --- | --- | --- |
 | DATA-01 | | |
 | MCP-01 | | |
@@ -626,51 +626,51 @@ Fixture:
 | CHAT-01 | | |
 | RESET-01 | | |
 
-Tổng hợp:
-- Tất cả điều kiện Definition of Done bắt buộc đạt: YES/NO
-- Lỗi chưa xử lý:
-- Bằng chứng request/response hoặc log:
-- Kết luận: HOÀN THÀNH / CHƯA HOÀN THÀNH
+Summary:
+- All mandatory Definition of Done criteria passed: YES/NO
+- Unresolved errors:
+- Request/response or log evidence:
+- Conclusion: COMPLETED / INCOMPLETE
 ```
 
-Bảng trong phiếu là ví dụ rút gọn; khi nghiệm thu thực tế phải đưa vào **đầy đủ ID** của ma trận kiểm thử hoặc dẫn đến bảng kết quả chi tiết. Dán log theo đúng phạm vi cho phép; loại bỏ token, cookie, mật khẩu và dữ liệu người dùng trước khi chia sẻ.
+The table in the sheet is an abbreviated example; actual sign-off should include **all test IDs** from the test matrix or link to the full results table. Paste only permitted log excerpts; strip tokens, cookies, passwords, and user data before sharing.
 
-### Cách đọc bằng chứng chính xác
+### Reading Evidence Accurately
 
-Với một yêu cầu thông thường, các dữ kiện sau cho giá trị khác nhau:
+For a typical request, different artifacts prove different things:
 
-- **Log “Server started”** chứng minh tiến trình khởi chạy, chưa chứng minh công cụ đã đăng ký.
-- **`tools/list` hiển thị tên tool** chứng minh Server công bố metadata; chưa chứng minh handler thực thi đúng.
-- **`tools/call` trả đúng fixture** chứng minh Client và Server thực hiện được đường gọi.
-- **`ChatClient` trả đúng trạng thái và có log callback** chứng minh tích hợp qua model và MCP đã dùng dữ liệu thật.
-- **Test tenant/cấp quyền và idempotency đạt** chứng minh các nhánh dễ gây thiệt hại được kiểm soát, thay vì chỉ có happy path.
+- **A "Server started" log** proves the process launched; it does not prove tools are registered.
+- **`tools/list` showing a tool name** proves the Server exposes metadata; it does not prove the handler executes correctly.
+- **`tools/call` returning exact fixture data** proves Client and Server executed the call path.
+- **`ChatClient` returning the exact status with callback logs** proves the model + MCP integration used real data.
+- **Passing tenant/authorization and idempotency tests** proves high-risk paths are controlled rather than only testing the happy path.
 
-## 10. Xử lý các tình huống sai lệch khi thực hành
+## 10. Handling Discrepancies During Practice
 
-| Biểu hiện | Cách xác định nguyên nhân | Tiêu chí sửa xong |
+| Symptom | How to Diagnose the Root Cause | Fix Verification Criterion |
 | --- | --- | --- |
-| Chạy Server nhưng `tools/list` rỗng | Kiểm tra đăng ký bean/tool callback, starter và capability Server | Hai tool xuất hiện đúng tên/schema |
-| Client gọi sai endpoint | Kiểm tra HTTP URL, session, transport hoặc lệnh STDIO | `initialize` và `tools/list` hoạt động |
-| `ChatClient` tự trả lời mà không gọi tool | Kiểm tra đăng ký `ToolCallback`, model tool calling, prompt và log | Có lời gọi MCP xác thực được |
-| `A-1003` báo lỗi vì field `null` | Kiểm tra mapper, JSON schema của output, logic trình bày | Trả `PROCESSING` mà không bịa trackingCode |
-| `alice` thấy `B-2001` | Kiểm tra tenant lấy từ context xác thực, filter repository | Không lộ thông tin tenant beta |
-| Retry tạo hai ticket | Kiểm tra bảng idempotency, `requestId` và giao dịch tạo mới | Cùng request/payload chỉ có `T-0001` |
-| Kiểm thử chỉ pass hôm nay | Kiểm tra phụ thuộc clock, random ID, lưu state qua restart | Reset luôn cho cùng fixture và expected result |
-| Không phân biệt timeout với tool lỗi | Kiểm tra HTTP/STDIO, JSON-RPC `error` và `result.isError` | Log và quyết định retry đúng loại outcome |
-| Resource beta đọc được dưới alpha | Kiểm tra resource handler và chính sách phân quyền Server | Trả từ chối an toàn, không có nội dung beta |
-| Tool trả stack trace cho LLM | Kiểm tra error handler và serialization | Kết quả công khai chỉ chứa thông báo an toàn |
+| Server runs yet `tools/list` is empty | Check bean/tool callback registration, starter, and Server capabilities | Both tools appear with right names/schemas |
+| Client calls the wrong endpoint | Check HTTP URL, session, transport, or STDIO command | `initialize` and `tools/list` succeed |
+| `ChatClient` answers without calling tools | Check `ToolCallback` registration, model tool calling, prompt, and logs | Verifiable MCP call appears |
+| `A-1003` fails due to `null` fields | Check mapper, output JSON schema, and presentation logic | Returns `PROCESSING` without inventing a trackingCode |
+| `alice` sees `B-2001` | Check tenant extraction from auth context and repository filtering | Beta tenant data is never exposed |
+| Retry creates two tickets | Check idempotency table, `requestId`, and creation transaction | Same request/payload returns only `T-0001` |
+| Tests only pass today | Check clock dependencies, random IDs, and persisted state across restarts | Reset always yields identical fixtures and expected results |
+| Timeout confused with tool error | Inspect HTTP/STDIO, JSON-RPC `error`, and `result.isError` | Logs and retry decisions match the true outcome type |
+| Beta resource readable under alpha | Inspect resource handler and Server authorization policy | Safe denial returned without beta content |
+| Tool returns stack trace to LLM | Inspect error handler and serialization | Public result contains only safe messages |
 
-Đặc biệt, **HTTP 200 hoặc kết nối thành công chưa đủ để công nhận tool nghiệp vụ thành công**: một `tools/call` có thể trả `result.isError=true`. Ngược lại, timeout transport không chứng minh một thao tác ghi chưa được thực hiện. Cần quan sát đúng tầng trước khi quyết định retry và đánh giá test.
+In particular, **HTTP 200 or a successful connection is not enough to declare a business tool successful**: a `tools/call` can return `result.isError=true`. Conversely, a transport timeout does not prove a write operation failed to execute. Inspect the right layer before deciding to retry or grading a test.
 
-## 11. Câu hỏi tự kiểm tra
+## 11. Self-Check Questions
 
-1. Vì sao bài thực hành cần cố định `LAB_AS_OF` thay vì dùng đồng hồ hệ thống?
-2. Nếu `alice` nhận `NOT_FOUND` khi hỏi `B-2001`, làm thế nào để chứng minh đó là kết quả đúng về quyền truy cập?
-3. Vì sao hai lần gọi `create_support_ticket` với cùng `requestId` chỉ được tạo một ticket?
-4. `tools/list` và `ChatClient` trả lời đúng có kiểm chứng những điều khác nhau như thế nào?
-5. Trường hợp Client không nhận được response khi Server đã tạo ticket nên được xử lý ra sao?
-6. Một resource `shipping-policy://beta/delivery` có thể bị rò rỉ qua `resources/read` dù tool tra cứu đơn hàng đã có kiểm soát tenant không?
-7. Nếu nâng cấp MCP Java SDK làm thay đổi cách một ngoại lệ được ánh xạ, điều gì trong ma trận kiểm thử phải được bảo toàn?
-8. Nêu ba loại bằng chứng cần có trước khi đánh dấu bài thực hành đạt.
+1. Why does the lab fix `LAB_AS_OF` instead of using the system clock?
+2. If `alice` receives `NOT_FOUND` when asking about `B-2001`, how do you prove this is the right access-control outcome?
+3. Why must two `create_support_ticket` calls with the same `requestId` create only one ticket?
+4. How do `tools/list` and a correct `ChatClient` answer verify different things?
+5. How should the system handle a case where the Client receives no response even though the Server already created the ticket?
+6. Could a `shipping-policy://beta/delivery` resource leak via `resources/read` even if the order lookup tool already enforces tenant isolation?
+7. If upgrading the MCP Java SDK changes how an exception is mapped, what must be preserved in the test matrix?
+8. Name three types of evidence required before marking the lab as passed.
 
-**Ghi nhớ:** một bài Spring AI MCP hoàn chỉnh cần **dữ liệu mẫu tái lập được, hợp đồng tool/resource/prompt rõ ràng, phiên MCP thực sự hoạt động, phân quyền chính xác và tiêu chí nghiệm thu dựa trên phép đo**. Chuẩn hóa fixture và Definition of Done từ đầu giúp người học phát hiện đúng lỗi khi xây dựng Server, Client, tích hợp `ChatClient` và thử nghiệm các transport khác nhau.
+**Key takeaway:** A complete Spring AI MCP lab needs **reproducible sample data, explicit tool/resource/prompt contracts, a genuinely working MCP session, accurate authorization, and measurement-based acceptance criteria**. Standardizing fixtures and the Definition of Done up front helps learners pinpoint exact failures when building Servers, Clients, `ChatClient` integrations, and testing different transports.

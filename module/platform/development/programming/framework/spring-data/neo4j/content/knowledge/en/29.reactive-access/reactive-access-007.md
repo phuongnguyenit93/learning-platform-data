@@ -1,16 +1,16 @@
-# Backpressure, fetch size và tiêu thụ kết quả lớn
+# Backpressure, Fetch Size, and Consuming Large Result Sets
 
-Spring Data Neo4j (SDN) reactive trả kết quả dưới dạng publisher của Reactive Streams, thường được sử dụng qua Project Reactor với **Flux** và **Mono**. Cách trả dữ liệu này cho phép ứng dụng tiêu thụ kết quả theo nhu cầu của subscriber thay vì bắt buộc tải toàn bộ graph vào bộ nhớ. Tuy nhiên, một pipeline reactive chỉ thực sự kiểm soát được lượng dữ liệu đang lưu chuyển khi backpressure được giữ xuyên suốt từ subscriber, qua các operator, tới Neo4j Java Driver.
+Reactive Spring Data Neo4j (SDN) returns results as Reactive Streams publishers, typically used via Project Reactor with **Flux** and **Mono**. This delivery model lets an application consume results according to subscriber demand instead of forcing the entire graph into memory. However, a reactive pipeline only truly controls the volume of data in flight when backpressure is preserved end-to-end from the subscriber, through operators, down to the Neo4j Java Driver.
 
-Ba khái niệm cần phân biệt là **backpressure**, **fetch size** và **kích thước kết quả**. Backpressure điều khiển số phần tử downstream đang yêu cầu. Trong API Session/AsyncSession, fetch size quy định số record driver yêu cầu server gửi trong một batch. Kích thước kết quả là tổng số record mà câu Cypher có thể trả về. Chỉnh một giá trị không tự động giới hạn hai giá trị còn lại.
+Three concepts must be distinguished: **backpressure**, **fetch size**, and **result size**. Backpressure controls how many elements downstream is currently requesting. In the `Session`/`AsyncSession` APIs, fetch size governs how many records the driver asks the server to send in one batch. Result size is the total number of records the Cypher query can return. Adjusting one setting does not automatically constrain the other two.
 
-Bài học này trình bày cách đọc Flux lớn an toàn, cách điều tiết demand trong reactive driver và phân biệt nó với fetch size của API imperative/async, cách tránh các operator làm tích tụ dữ liệu và cách giữ transaction cùng tài nguyên kết nối trong suốt vòng đời subscription.
+This lesson covers how to safely read a large `Flux`, how demand is regulated in the reactive driver and how it differs from imperative/async fetch size, how to avoid operators that accumulate data, and how to manage transactions and connection resources throughout the subscription lifecycle.
 
-## Reactive Streams và backpressure
+## Reactive Streams and Backpressure
 
-Trong Reactive Streams, subscriber không chỉ nhận dữ liệu. Subscriber có thể yêu cầu số phần tử mà nó sẵn sàng xử lý thông qua **Subscription.request(n)**. Publisher phát dữ liệu theo demand đã nhận, trong giới hạn hợp đồng của publisher.
+In Reactive Streams, a subscriber does not merely receive data. The subscriber can request the number of elements it is ready to process via **Subscription.request(n)**. The publisher emits data according to the received demand, within the publisher's contract bounds.
 
-Ví dụ, subscriber yêu cầu từng phần tử:
+For example, a subscriber requesting one element at a time:
 
 ~~~text
 Subscriber
@@ -19,18 +19,18 @@ Subscriber
    v
 Reactor pipeline
    |
-   | demand được truyền ngược upstream
+   | demand propagates upstream
    v
 Reactive Neo4j Driver
    |
-   | demand điều tiết việc kéo record từ server
+   | demand throttles record pulling from server
    v
 Neo4j
 ~~~
 
-Nếu downstream xử lý chậm, backpressure cho phép làm chậm việc lấy thêm dữ liệu từ upstream. Điều này giảm lượng record phải chờ trong các buffer. Nếu một operator hoặc subscriber yêu cầu không giới hạn rồi tự giữ tất cả kết quả, lợi ích này có thể bị mất.
+If downstream processes slowly, backpressure slows down fetching additional data from upstream. This reduces the number of records queued in buffers. If an operator or subscriber issues unbounded demand and buffers all results itself, this benefit can be lost.
 
-Trong SDN reactive, repository thường trả Flux cho nhiều kết quả và Mono cho tối đa một kết quả:
+In reactive SDN, repositories typically return `Flux` for multiple results and `Mono` for at most one result:
 
 ~~~java
 import org.springframework.data.neo4j.repository.ReactiveNeo4jRepository;
@@ -46,11 +46,11 @@ public interface PersonRepository
 }
 ~~~
 
-Flux có thể phát nhiều Person theo nhu cầu của subscriber. Mono biểu diễn tối đa một kết quả. Việc dùng Flux không có nghĩa toàn bộ kết quả được giữ trong RAM; cách tiêu thụ phía sau quyết định pipeline có giữ được đặc tính streaming hay không.
+`Flux` can emit multiple `Person` entities according to subscriber demand. `Mono` represents at most one result. Using `Flux` does not mean all results are held in RAM; how downstream consumes the stream determines whether streaming behavior is preserved.
 
-## Đọc kết quả lớn qua ReactiveNeo4jClient
+## Reading Large Result Sets via ReactiveNeo4jClient
 
-ReactiveNeo4jClient cho phép viết Cypher và ánh xạ từng record thành DTO. Ví dụ, đọc mã và tên nhân viên theo thứ tự ổn định:
+`ReactiveNeo4jClient` lets you write Cypher and map each record to a DTO. For example, reading employee codes and names in a deterministic order:
 
 ~~~java
 public record PersonSummary(
@@ -92,13 +92,13 @@ public class PersonStreamReader {
 }
 ~~~
 
-Phương thức all() trả về Flux<PersonSummary>. Record được ánh xạ khi subscriber tiêu thụ publisher. Việc trả DTO thay vì entity graph có thể giảm lượng dữ liệu cần truyền và ánh xạ nếu màn hình chỉ cần một vài thuộc tính.
+The `all()` method returns `Flux<PersonSummary>`. Records are mapped as the subscriber consumes the publisher. Returning a DTO instead of an entity graph can reduce the amount of data transferred and mapped when the view only needs a few properties.
 
-Hãy chọn RETURN đủ hẹp cho use case. RETURN p có thể yêu cầu ánh xạ entity cùng các quan hệ theo phạm vi query và mapping; nếu chỉ cần hai trường, trả đúng hai trường sẽ giúp giảm kích thước record và chi phí chuyển đổi.
+Keep `RETURN` narrow enough for the use case. `RETURN p` can trigger mapping the entity along with relationships according to query and mapping scope; if only two fields are needed, returning just those two fields reduces record size and conversion overhead.
 
-## Backpressure ở phía Reactor
+## Backpressure on the Reactor Side
 
-Một Flux hỗ trợ backpressure cho phép operator điều tiết demand upstream. **limitRate(n)** chia yêu cầu downstream thành các request nhỏ hơn trước khi truyền lên upstream:
+A backpressure-aware `Flux` lets operators throttle upstream demand. **limitRate(n)** splits downstream requests into smaller requests before forwarding them upstream:
 
 ~~~java
 public Flux<PersonSummary> streamInControlledBatches() {
@@ -107,21 +107,21 @@ public Flux<PersonSummary> streamInControlledBatches() {
 }
 ~~~
 
-limitRate(128) điều chỉnh nhịp request mà Reactor gửi upstream. Nó không thay đổi tổng số record mà Cypher có thể trả về, cũng không tương đương với LIMIT 128 trong Cypher. Nếu cần chỉ lấy tối đa 128 người, hãy dùng LIMIT trong câu truy vấn.
+`limitRate(128)` regulates the request cadence Reactor sends upstream. It does not change the total number of records Cypher can return, nor is it equivalent to `LIMIT 128` in Cypher. If you only want at most 128 people, use `LIMIT` in the query.
 
-Có thể đặt giới hạn ở nhiều tầng:
+Limits can be applied at multiple layers:
 
-- WHERE giảm số node phù hợp.
-- RETURN chọn các cột cần thiết.
-- LIMIT giới hạn tổng số dòng của một truy vấn.
-- Backpressure điều chỉnh tốc độ và số phần tử downstream yêu cầu.
-- Fetch size cấu hình số record mỗi batch cho Session/AsyncSession; reactive session dùng subscription demand.
+- `WHERE` reduces the number of matching nodes.
+- `RETURN` selects only the required columns.
+- `LIMIT` caps the total number of rows for a query.
+- Backpressure regulates the rate and count of elements requested by downstream.
+- Fetch size configures records per batch for `Session`/`AsyncSession`; reactive sessions use subscription demand.
 
-Mỗi tầng giải quyết một vấn đề khác nhau. Một query trả về hàng triệu dòng vẫn có thể được tiêu thụ theo luồng, nhưng nó vẫn phải xử lý tổng lượng dữ liệu lớn và giữ tài nguyên database trong thời gian cần thiết.
+Each layer solves a different problem. A query returning millions of rows can still be consumed as a stream, yet it still processes a large total volume of data and holds database resources for the required duration.
 
-### Xử lý từng phần tử mà không chặn thread
+### Processing Elements One by One Without Blocking Threads
 
-Có thể biến mỗi phần tử thành một thao tác xử lý bất đồng bộ bằng concatMap hoặc flatMap:
+Each element can be transformed into an asynchronous operation using `concatMap` or `flatMap`:
 
 ~~~java
 public Flux<ProcessedPerson> processPeople() {
@@ -132,9 +132,9 @@ public Flux<ProcessedPerson> processPeople() {
 }
 ~~~
 
-concatMap xử lý tuần tự từng publisher con và giữ thứ tự phát ra. Cách này phù hợp khi thao tác xử lý tiếp theo cần giới hạn số việc đang chạy hoặc phụ thuộc thứ tự.
+`concatMap` processes each inner publisher sequentially and preserves emission order. This is appropriate when downstream processing must limit in-flight work or depends on ordering.
 
-Nếu các thao tác độc lập và có thể chạy song song, flatMap cho phép giới hạn concurrency và prefetch:
+If operations are independent and can run concurrently, `flatMap` lets you cap concurrency and prefetch:
 
 ~~~java
 public Flux<ProcessedPerson> processPeopleConcurrently() {
@@ -147,9 +147,9 @@ public Flux<ProcessedPerson> processPeopleConcurrently() {
 }
 ~~~
 
-Ở đây concurrency là 8 publisher con cùng hoạt động và prefetch là 1 phần tử cho mỗi publisher con. Hãy chọn các giá trị dựa trên độ trễ và lượng tài nguyên mà mỗi tác vụ tiêu thụ. Tăng concurrency quá cao có thể làm tăng số request đồng thời, buffer và tải database/dịch vụ downstream.
+Here concurrency is 8 active inner publishers and prefetch is 1 element per inner publisher. Choose these values based on latency and the resources each task consumes. Raising concurrency too high can increase concurrent requests, buffering, and load on the database or downstream services.
 
-publishOn cũng có thể tạo hàng đợi giữa các scheduler. Khi dùng operator có tham số prefetch, hãy chọn kích thước phù hợp thay vì mặc định tăng buffer không cần thiết:
+`publishOn` can also introduce queues between schedulers. When using operators with a prefetch parameter, choose a sensible size instead of increasing buffers unnecessarily:
 
 ~~~java
 import reactor.core.scheduler.Schedulers;
@@ -161,27 +161,27 @@ public Flux<PersonSummary> processOnCpuScheduler() {
 }
 ~~~
 
-Chỉ chuyển scheduler khi có lý do về xử lý CPU hoặc tách luồng công việc. Không dùng Schedulers.boundedElastic() để che giấu thao tác blocking trong pipeline database reactive; hãy thay thao tác blocking bằng API reactive hoặc cô lập nó một cách có chủ đích.
+Only switch schedulers when there is a CPU-bound or work-isolation reason. Do not use `Schedulers.boundedElastic()` to hide blocking operations inside a reactive database pipeline; replace blocking operations with reactive APIs or isolate them intentionally.
 
-## Fetch size và cơ chế kéo dữ liệu của reactive driver
+## Fetch Size and the Reactive Driver's Pull Mechanism
 
-Trong API imperative và async của Neo4j Java Driver, **fetch size** là số record được yêu cầu trong mỗi batch. Có thể cấu hình mặc định bằng **Config.Builder.withFetchSize(...)** hoặc ghi đè theo session bằng **SessionConfig.Builder.withFetchSize(...)**. Các tùy chọn này áp dụng cho **Session** và **AsyncSession**.
+In the imperative and async APIs of the Neo4j Java Driver, **fetch size** is the number of records requested per batch. It can be configured globally with **Config.Builder.withFetchSize(...)** or overridden per session with **SessionConfig.Builder.withFetchSize(...)**. These options apply to **Session** and **AsyncSession**.
 
-Với **Reactive Session**, batch size được điều khiển bởi demand từ subscription. Vì vậy, không nên coi **Config.Builder.withFetchSize(...)** là nút điều chỉnh fetch batch cho **ReactiveNeo4jClient**. Trong pipeline SDN reactive, subscriber và các Reactor operator quyết định lượng demand được truyền upstream; driver dùng demand đó để điều tiết việc kéo record từ Neo4j.
+With **Reactive Session**, batch sizing is driven by subscription demand. Therefore, do not treat **Config.Builder.withFetchSize(...)** as the fetch-batch knob for **ReactiveNeo4jClient**. In an SDN reactive pipeline, the subscriber and Reactor operators determine how much demand propagates upstream; the driver uses that demand to regulate pulling records from Neo4j.
 
-Điều này tạo ra ba khái niệm cần tách biệt:
+This yields three distinct concepts to keep separate:
 
-| Khái niệm | Phạm vi | Tác dụng |
+| Concept | Scope | Effect |
 |---|---|---|
-| **Subscription demand** | Reactive Streams | Số phần tử downstream đang yêu cầu |
-| **limitRate/prefetch** | Reactor pipeline | Cách chia và giới hạn request truyền lên upstream |
-| **Driver fetch size** | Session/AsyncSession imperative hoặc async | Số record trong mỗi batch của các API đó; không cấu hình batch cho Reactive Session |
+| **Subscription demand** | Reactive Streams | Number of elements downstream is currently requesting |
+| **limitRate/prefetch** | Reactor pipeline | How requests propagated upstream are chunked and capped |
+| **Driver fetch size** | Imperative or async Session/AsyncSession | Records per batch for those APIs; does not configure batching for Reactive Session |
 
-Không khái niệm nào trong ba khái niệm trên giới hạn tổng số dòng mà Cypher trả về. Nếu query có 500.000 dòng, pipeline reactive vẫn có thể phát đủ 500.000 dòng qua nhiều lần request. Dùng **LIMIT** hoặc điều kiện lọc nếu cần giới hạn tổng kết quả.
+None of these three concepts caps the total number of rows Cypher returns. If a query produces 500,000 rows, a reactive pipeline can still emit all 500,000 rows across multiple requests. Use **LIMIT** or filter predicates when you need to cap the total result count.
 
-### Config.Builder.withFetchSize dùng cho Session và AsyncSession
+### Config.Builder.withFetchSize for Session and AsyncSession
 
-Đoạn cấu hình sau minh họa fetch size cho Driver dùng với API imperative hoặc async:
+The configuration snippet below illustrates fetch size for a `Driver` used with the imperative or async API:
 
 ~~~java
 import org.neo4j.driver.AuthTokens;
@@ -200,32 +200,32 @@ Driver driver = GraphDatabase.driver(
 );
 ~~~
 
-Đây là ví dụ cấu hình Driver độc lập cho **Session** và **AsyncSession**. Giá trị 512 không điều chỉnh batch của Reactive Session. Trong ứng dụng Spring Boot đã tự cấu hình Driver, không tạo thêm Driver thứ hai chỉ để thay đổi cấu hình cho một use case. Nếu ứng dụng đồng thời dùng API imperative/async và reactive, hãy hiểu rõ phạm vi áp dụng của fetch size trước khi thay đổi cấu hình chung.
+This is a standalone `Driver` configuration example for **Session** and **AsyncSession**. The value 512 does not tune Reactive Session batching. In a Spring Boot application that already auto-configures `Driver`, do not create a second `Driver` just to change settings for one use case. If an application uses both imperative/async and reactive APIs, understand the scope of fetch size before modifying shared configuration.
 
-Không sao chép mật khẩu ví dụ vào source code. Dùng secret/configuration bên ngoài và cơ chế authentication phù hợp với môi trường triển khai.
+Do not copy example passwords into source code. Use external secrets/configuration and authentication mechanisms appropriate for the deployment environment.
 
-### Điều chỉnh demand và operator prefetch bằng đo lường
+### Tuning Demand and Operator Prefetch via Measurement
 
-Trong pipeline reactive, hãy điều chỉnh request size qua các operator có hỗ trợ backpressure thay vì dựa vào Driver fetch size. Record có thể chỉ gồm vài scalar hoặc chứa nhiều node, relationship và property; vì vậy, cùng một demand vẫn có thể tương ứng với lượng byte khác nhau.
+In a reactive pipeline, tune request sizes through backpressure-aware operators rather than relying on Driver fetch size. A record might contain just a few scalars or many nodes, relationships, and properties; thus, the same numeric demand can correspond to very different byte volumes.
 
-Khi tinh chỉnh:
+When tuning:
 
-1. Bắt đầu với pipeline đơn giản và giữ nguyên query, dữ liệu thử nghiệm.
-2. Dùng **limitRate** hoặc tham số prefetch của operator ở mức vừa phải.
-3. Đo thời gian tới record đầu tiên, throughput và thời gian hoàn thành.
-4. Theo dõi bộ nhớ heap, số kết nối đang dùng và thời gian giữ connection.
-5. Thử các mức demand, prefetch và concurrency khác nhau.
-6. Lặp lại khi có nhiều subscription đồng thời và record có kích thước đại diện.
+1. Start with a simple pipeline and keep the query and test dataset constant.
+2. Apply moderate **limitRate** or operator prefetch values.
+3. Measure time to first record, throughput, and completion time.
+4. Monitor heap memory, active connections, and connection hold duration.
+5. Experiment with different demand, prefetch, and concurrency levels.
+6. Repeat with multiple concurrent subscribers and representative record sizes.
 
-Tải nhiều stream đồng thời làm tổng buffer tăng. Có thể hình dung gần đúng lượng dữ liệu đang chờ theo số subscription hoạt động, số phần tử được prefetch ở từng operator và kích thước trung bình mỗi record. Đây chỉ là mô hình ước lượng: driver, protocol và pipeline có thể giữ dữ liệu theo nhiều cấu trúc khác nhau.
+Running many concurrent streams increases total buffering. You can approximate in-flight data from the number of active subscriptions, elements prefetched at each operator, and average record size. This is only an estimation model: the driver, protocol, and pipeline can retain data in various internal structures.
 
-## Những operator có thể làm tích tụ dữ liệu
+## Operators That Can Accumulate Data
 
-Một pipeline reactive có thể trở nên tốn bộ nhớ nếu operator buộc phải giữ nhiều hoặc toàn bộ phần tử trước khi phát kết quả.
+A reactive pipeline can become memory-heavy if an operator must hold many or all elements before emitting results.
 
-### collectList và collectMap
+### collectList and collectMap
 
-collectList() tiêu thụ toàn bộ Flux rồi tạo một List chứa mọi phần tử:
+`collectList()` consumes the entire `Flux` and constructs a `List` containing every element:
 
 ~~~java
 Mono<List<PersonSummary>> allPeople =
@@ -233,13 +233,13 @@ Mono<List<PersonSummary>> allPeople =
         .collectList();
 ~~~
 
-Với tập kết quả nhỏ, đây là cách tiện lợi. Với hàng trăm nghìn hoặc hàng triệu record, list có thể chiếm nhiều heap và gây OutOfMemoryError. collectMap() cũng giữ dữ liệu theo key cho tới khi upstream hoàn tất.
+For small result sets, this is convenient. For hundreds of thousands or millions of records, the list can occupy substantial heap and trigger an `OutOfMemoryError`. `collectMap()` similarly buffers entries by key until upstream completes.
 
-Nếu downstream có thể xử lý từng record, hãy giữ kiểu trả về Flux<T> và xử lý từng phần tử. Nếu nghiệp vụ thực sự cần tổng hợp toàn bộ dữ liệu, hãy giới hạn số lượng đầu vào hoặc chuyển việc tổng hợp sang database.
+If downstream can handle records one at a time, keep the return type as `Flux<T>` and process elements incrementally. If the business requirement truly needs full aggregation, bound the input size or move aggregation into the database.
 
-### sort và buffer không giới hạn
+### sort and Unbounded Buffers
 
-Các thao tác sort toàn bộ Flux thường phải thu thập dữ liệu trước khi có thể phát theo thứ tự. Không dùng sort trong bộ nhớ cho một kết quả rất lớn nếu Neo4j có thể sắp xếp bằng ORDER BY:
+Operations that sort an entire `Flux` generally must collect all data before emitting in order. Do not sort a huge result set in memory if Neo4j can sort it with `ORDER BY`:
 
 ~~~cypher
 MATCH (p:Person)
@@ -249,30 +249,30 @@ RETURN p.employeeCode AS employeeCode,
 ORDER BY p.employeeCode;
 ~~~
 
-onBackpressureBuffer() không giới hạn có thể giữ một lượng lớn phần tử khi upstream phát nhanh hơn downstream. Với nguồn đã hỗ trợ backpressure như reactive driver, hãy ưu tiên truyền demand đúng cách. Nếu cần buffer, đặt giới hạn rõ ràng và định nghĩa cách xử lý khi đầy; không dùng buffer vô hạn để che giấu downstream chậm.
+An unbounded `onBackpressureBuffer()` can retain large numbers of elements when upstream produces faster than downstream consumes. With backpressure-capable sources like the reactive driver, prefer proper demand propagation. If buffering is necessary, set an explicit bound and define overflow behavior; never use an unbounded buffer to mask a slow downstream.
 
-Không dùng onBackpressureDrop() hoặc onBackpressureLatest() cho kết quả truy vấn nghiệp vụ nếu mỗi record đều phải được xử lý. Những operator này có thể bỏ record cũ hoặc thay record chưa xử lý bằng record mới.
+Do not use `onBackpressureDrop()` or `onBackpressureLatest()` on business query results if every record must be processed. Those operators can discard older records or replace unprocessed records with newer ones.
 
-### publishOn, flatMap và prefetch
+### publishOn, flatMap, and Prefetch
 
-Các operator bất đồng bộ có thể tạo hàng đợi nội bộ. Một pipeline dùng flatMap với concurrency lớn và prefetch cao có thể giữ nhiều publisher con và nhiều phần tử đang chờ cùng lúc.
+Asynchronous operators can maintain internal queues. A pipeline using `flatMap` with high concurrency and large prefetch can keep many inner publishers and pending elements alive simultaneously.
 
-Giảm concurrency, prefetch hoặc dùng concatMap khi cần giới hạn số việc đồng thời. Không tăng các giá trị này chỉ để cải thiện throughput của một bài đo đơn lẻ; phải kiểm tra cả độ ổn định của heap và connection pool dưới tải thực tế.
+Lower concurrency, reduce prefetch, or use `concatMap` when concurrent work must be constrained. Do not raise these parameters just to boost a single benchmark's throughput; also verify heap stability and connection pool health under realistic load.
 
-## Kết hợp LIMIT, phân trang và streaming
+## Combining LIMIT, Pagination, and Streaming
 
-Streaming không thay thế mọi hình thức phân trang. Chọn chiến lược dựa trên cách client sử dụng dữ liệu:
+Streaming does not replace every form of pagination. Choose a strategy based on how clients consume data:
 
-| Nhu cầu | Chiến lược |
+| Need | Strategy |
 |---|---|
-| Giao diện hiển thị một trang nhỏ | Cypher SKIP/LIMIT hoặc API phân trang phù hợp |
-| Xuất dữ liệu lớn theo luồng | Flux streaming với backpressure |
-| Xử lý tuần tự từng record | concatMap hoặc limitRate |
-| Xử lý song song có giới hạn | flatMap với concurrency/prefetch được chọn |
-| Duyệt dữ liệu rất lớn, có cập nhật liên tục | Keyset/cursor pagination theo khóa ổn định |
-| Chỉ cần thống kê hoặc tổng hợp | Thực hiện count, collect hoặc aggregation trong Cypher khi phù hợp |
+| UI displaying a small page | Cypher `SKIP`/`LIMIT` or an appropriate pagination API |
+| Streaming large data exports | `Flux` streaming with backpressure |
+| Sequential per-record processing | `concatMap` or `limitRate` |
+| Bounded parallel processing | `flatMap` with chosen concurrency/prefetch |
+| Scanning very large, continuously updated data | Keyset/cursor pagination on a stable key |
+| Only statistics or aggregates needed | Perform `count`, `collect`, or aggregation in Cypher where appropriate |
 
-Ví dụ lấy một trang hữu hạn:
+Example fetching a bounded page:
 
 ~~~java
 public Flux<PersonSummary> findPage(long skip, long limit) {
@@ -296,15 +296,15 @@ public Flux<PersonSummary> findPage(long skip, long limit) {
 }
 ~~~
 
-Đây là một Flux hữu hạn do Cypher giới hạn bằng LIMIT. Với trang sâu, offset lớn có thể tốn chi phí; cân nhắc keyset pagination dựa trên employeeCode nếu thứ tự nghiệp vụ cho phép.
+This is a finite `Flux` bounded in Cypher by `LIMIT`. For deep pages, large offsets can become costly; consider keyset pagination based on `employeeCode` if business ordering permits.
 
-Đối với xuất dữ liệu, không nhất thiết phải dùng collectList() để tạo một file hoặc payload lớn trong bộ nhớ. Có thể ghi từng phần tử vào một sink hỗ trợ streaming hoặc xử lý theo từng chunk có giới hạn. Sink phải hỗ trợ backpressure hoặc có chiến lược buffer hữu hạn để tốc độ ghi không làm bộ nhớ tăng vô hạn.
+For data exports, you do not need `collectList()` to assemble a large file or payload in memory. You can write element-by-element to a streaming-capable sink or process in bounded chunks. The sink must support backpressure or use a bounded buffer strategy so write speed never grows memory unboundedly.
 
-## Transaction và vòng đời subscription
+## Transactions and Subscription Lifecycle
 
-Reactive transaction được gắn với Reactor Context, không dựa vào thread-local như cách quản lý imperative thông thường. Vì vậy, không nên tự subscribe bên trong service rồi trả về một publisher khác; việc đó tách subscription thực tế khỏi pipeline mà transaction manager đang quản lý.
+Reactive transactions are attached to the Reactor Context rather than relying on thread-locals like typical imperative management. Therefore, do not manually subscribe inside a service and return another publisher; doing so detaches the actual subscription from the pipeline managed by the transaction manager.
 
-Có thể dùng TransactionalOperator để bọc một publisher:
+You can use `TransactionalOperator` to wrap a publisher:
 
 ~~~java
 import org.springframework.transaction.reactive.TransactionalOperator;
@@ -318,17 +318,17 @@ public Flux<PersonSummary> streamInTransaction(
 }
 ~~~
 
-TransactionalOperator cần được tạo từ ReactiveTransactionManager của Neo4j. Các thao tác database trong publisher phải dùng cùng transaction manager và giữ trong cùng Reactor Context.
+`TransactionalOperator` must be created from Neo4j's `ReactiveTransactionManager`. Database operations inside the publisher must use the same transaction manager and remain within the same Reactor Context.
 
-Một stream rất dài trong một transaction có thể giữ connection và transaction lâu. Điều này làm giảm số connection còn sẵn cho request khác, tăng thời gian giữ transaction state và có thể gây áp lực lên pool. Với tác vụ export kéo dài, cân nhắc chia thành các trang hoặc chunk có transaction ngắn, thay vì mở một transaction duy nhất trong thời gian rất dài.
+A very long stream inside a single transaction can hold a connection and transaction open for a long time. This reduces connections available for other requests, extends transaction state retention, and can put pressure on the pool. For long-running export jobs, consider splitting into pages or chunks with short transactions rather than keeping a single long-lived transaction open.
 
-Khi subscriber hủy subscription, publisher upstream nhận tín hiệu cancel. Driver có thể dừng việc lấy thêm record và giải phóng tài nguyên khi kết quả/transaction được đóng theo vòng đời tương ứng. Đừng nuốt cancellation hoặc chuyển query sang subscription tự tạo không được quản lý; cần để pipeline hoàn tất hoặc bị hủy một cách rõ ràng.
+When a subscriber cancels a subscription, the upstream publisher receives a cancel signal. The driver can stop pulling further records and release resources as the result/transaction closes along its lifecycle. Do not swallow cancellation or offload queries onto unmanaged manual subscriptions; let the pipeline complete or cancel cleanly.
 
-Không gọi block(), blockFirst() hoặc blockLast() trên event-loop thread của ứng dụng WebFlux. Các lời gọi này chặn thread và phá vỡ lợi ích của mô hình reactive. Trả publisher cho framework WebFlux hoặc ghép publisher vào pipeline của tầng gọi.
+Do not call `block()`, `blockFirst()`, or `blockLast()` on a WebFlux application's event-loop thread. These calls block the thread and break the benefits of the reactive model. Return publishers to the WebFlux framework or compose them into the caller's pipeline.
 
-## Kiểm thử backpressure và cancellation
+## Testing Backpressure and Cancellation
 
-Có thể dùng Reactor Test StepVerifier để xác nhận publisher không phát dữ liệu trước khi subscriber yêu cầu:
+You can use Reactor Test's `StepVerifier` to verify that a publisher does not emit data before the subscriber requests it:
 
 ~~~java
 import org.junit.jupiter.api.Test;
@@ -346,18 +346,18 @@ void emitsOnlyWhenDemandArrives() {
 }
 ~~~
 
-Test tạo subscriber ban đầu với demand bằng 0, sau đó yêu cầu một phần tử rồi thêm hai phần tử. Cuối cùng subscriber cancel. Đây là cách kiểm tra hành vi demand của pipeline ở mức Reactor; để kiểm tra tích hợp driver và database, chạy cùng test với Neo4j test instance hoặc Testcontainers và fixture có ít nhất ba người phù hợp.
+The test creates a subscriber with initial demand 0, then requests one element and two more elements. Finally, the subscriber cancels. This tests pipeline demand behavior at the Reactor level; to verify driver and database integration, run the same test against a Neo4j test instance or Testcontainers with fixtures containing at least three matching people.
 
-Nên bổ sung các tình huống:
+Additional scenarios to test:
 
-- Downstream xử lý chậm trong khi query có nhiều record.
-- Hủy subscription sau một số phần tử và xác nhận tài nguyên được giải phóng.
-- Nhiều subscription đồng thời với demand, prefetch và concurrency khác nhau.
-- Record chứa nhiều property hoặc relationship hơn trường hợp thông thường.
-- Pipeline có publishOn hoặc flatMap với prefetch/concurrency được giới hạn.
-- Kiểm tra heap và connection pool trong một bài kiểm thử tải đại diện.
+- Slow downstream while the query has many records.
+- Cancelling the subscription after a few elements and confirming resources are released.
+- Multiple concurrent subscriptions with varying demand, prefetch, and concurrency.
+- Records containing more properties or relationships than typical cases.
+- Pipelines with `publishOn` or `flatMap` with bounded prefetch/concurrency.
+- Checking heap usage and connection pool metrics in a representative load test.
 
-Có thể quan sát request và vòng đời stream khi phát triển:
+You can observe requests and stream lifecycle during development:
 
 ~~~java
 return personStreamReader.streamActivePeople()
@@ -365,48 +365,47 @@ return personStreamReader.streamActivePeople()
     .doFinally(signal -> log.debug("Stream finished with {}", signal));
 ~~~
 
-Không ghi toàn bộ nội dung record vào log cho một luồng dữ liệu lớn. Log số lượng request, thời gian, trạng thái hoàn tất/hủy và định danh truy vấn đủ để chẩn đoán mà không làm tăng I/O hoặc lộ dữ liệu.
+Do not log full record payloads for large data streams. Logging request counts, timings, completion/cancellation status, and query identifiers is sufficient for diagnostics without inflating I/O or exposing data.
 
-## Những lỗi thường gặp
+## Common Pitfalls
 
-| Lỗi | Hậu quả | Cách xử lý |
+| Mistake | Consequence | Resolution |
 |---|---|---|
-| Cho rằng Flux luôn giữ bộ nhớ thấp | Operator phía sau có thể gom toàn bộ kết quả | Kiểm tra từng operator và giữ pipeline streaming |
-| Nhầm fetch size với LIMIT | Query vẫn trả tổng số record không giới hạn | Dùng Cypher LIMIT nếu cần giới hạn tổng số dòng |
-| Tăng fetch size quá lớn cho Session/AsyncSession | Tăng lượng dữ liệu đang chờ trong mỗi batch của API đó | Đo dưới tải thực tế; với reactive session hãy điều chỉnh demand và operator prefetch |
-| Dùng collectList() cho hàng triệu record | List chiếm heap lớn hoặc gây OOM | Xử lý từng phần tử hoặc theo chunk hữu hạn |
-| Dùng sort() trong Reactor cho stream lớn | Phải giữ nhiều hoặc toàn bộ kết quả trước khi phát | Đưa ORDER BY vào Cypher |
-| Dùng buffer không giới hạn | Bộ nhớ tăng khi downstream chậm | Giữ backpressure hoặc đặt giới hạn buffer |
-| flatMap concurrency/prefetch quá lớn | Nhiều tác vụ và phần tử chờ đồng thời | Giới hạn concurrency và prefetch |
-| Gọi block() trên WebFlux event loop | Chặn thread xử lý request | Trả Mono/Flux và ghép pipeline |
-| Tự subscribe() trong service | Mất kiểm soát lỗi, cancellation và transaction context | Trả publisher cho tầng gọi |
-| Giữ một transaction cho export rất lâu | Giữ connection và transaction state lâu | Chia thành chunk hoặc trang có transaction ngắn |
-| Hủy stream nhưng không quản lý vòng đời | Có thể giữ tài nguyên lâu hơn cần thiết | Để driver và transaction manager xử lý cancel/cleanup qua publisher |
+| Assuming `Flux` always keeps memory low | Downstream operators can still collect all results | Inspect each operator and keep the pipeline streaming |
+| Confusing fetch size with `LIMIT` | Query still returns an unbounded total number of records | Use Cypher `LIMIT` when capping total row count |
+| Setting fetch size too high for `Session`/`AsyncSession` | Increases buffered data per batch in those APIs | Measure under realistic load; for reactive sessions tune demand and operator prefetch |
+| Calling `collectList()` on millions of records | List consumes large heap or causes OOM | Process element-by-element or in bounded chunks |
+| Using Reactor `sort()` on a large stream | Must hold many or all results before emitting | Push `ORDER BY` into Cypher |
+| Using unbounded buffers | Memory grows when downstream is slow | Preserve backpressure or set bounded buffers |
+| Excessive `flatMap` concurrency/prefetch | Many concurrent tasks and pending elements | Cap concurrency and prefetch |
+| Calling `block()` on the WebFlux event loop | Blocks request-processing threads | Return `Mono`/`Flux` and compose pipelines |
+| Calling `subscribe()` inside a service | Loses control over errors, cancellation, and transaction context | Return publishers to callers |
+| Holding one transaction for a very long export | Holds connections and transaction state open | Split into chunks or pages with short transactions |
+| Cancelling streams without lifecycle management | Can hold resources longer than necessary | Let the driver and transaction manager handle cancel/cleanup via publishers |
 
-## Bài tập thực hành
+## Hands-On Exercises
 
-Với repository PersonRepository và entity Person, hãy thực hiện:
+With `PersonRepository` and the `Person` entity, complete the following:
 
-1. Viết reactive repository method trả Flux<Person> cho các nhân viên đang hoạt động.
-2. Viết ReactiveNeo4jClient query chỉ trả employeeCode và fullName thành DTO.
-3. Thêm limitRate(128) và quan sát request upstream.
-4. Dùng concatMap để xử lý từng Person theo thứ tự.
-5. Dùng flatMap với concurrency 8 và prefetch 1; so sánh với pipeline tuần tự.
-6. Dùng **Config.Builder.withFetchSize(...)** trong một ví dụ Session/AsyncSession và xác nhận setting này không điều khiển Reactive Session.
-7. Với reactive query, so sánh các mức demand qua **limitRate** với **LIMIT** trong Cypher bằng cách giữ nguyên dữ liệu và thay đổi từng giá trị riêng biệt.
-8. Thử collectList() trên tập dữ liệu lớn rồi so sánh bộ nhớ với pipeline xử lý từng record.
-9. Dùng StepVerifier yêu cầu từng phần tử, sau đó cancel và xác nhận publisher kết thúc.
-10. Bọc publisher bằng TransactionalOperator và quan sát thời gian giữ transaction/connection khi stream kéo dài.
-11. Thiết kế một luồng export theo chunk có giới hạn để tránh giữ toàn bộ kết quả trong heap.
-12. Viết integration/load test với nhiều subscriber đồng thời để chọn demand, operator prefetch và concurrency phù hợp.
+1. Write a reactive repository method returning `Flux<Person>` for active employees.
+2. Write a `ReactiveNeo4jClient` query returning only `employeeCode` and `fullName` mapped to a DTO.
+3. Add `limitRate(128)` and observe upstream requests.
+4. Use `concatMap` to process each `Person` sequentially.
+5. Use `flatMap` with concurrency 8 and prefetch 1; compare with the sequential pipeline.
+6. Use **Config.Builder.withFetchSize(...)** in a `Session`/`AsyncSession` example and verify that this setting does not govern `ReactiveSession`.
+7. For a reactive query, compare demand levels via **limitRate** against **LIMIT** in Cypher while holding the dataset constant and varying each setting independently.
+8. Try `collectList()` on a large dataset and compare memory usage with a per-record streaming pipeline.
+9. Use `StepVerifier` to request elements incrementally, then cancel and verify the publisher terminates.
+10. Wrap the publisher with `TransactionalOperator` and observe transaction/connection hold time during a long-running stream.
+11. Design a bounded-chunk export flow to avoid holding the full result set in heap.
+12. Write an integration/load test with multiple concurrent subscribers to select appropriate demand, operator prefetch, and concurrency settings.
 
-Khi tiêu thụ kết quả lớn từ Spring Data Neo4j reactive, hãy giữ demand có kiểm soát từ subscriber tới driver, điều chỉnh **limitRate**, prefetch và concurrency dựa trên kích thước record cùng tải đồng thời, đồng thời tránh các operator gom toàn bộ dữ liệu vào bộ nhớ. Driver fetch size cấu hình qua Config.Builder áp dụng cho Session/AsyncSession; Reactive Session điều tiết batch theo subscription demand. Dùng LIMIT hoặc cursor khi cần giới hạn tập kết quả, giữ transaction trong thời gian hợp lý và để cancellation đi xuyên suốt pipeline để giải phóng tài nguyên.
+When consuming large results from reactive Spring Data Neo4j, maintain controlled demand from subscriber to driver, tune **limitRate**, prefetch, and concurrency based on record size and concurrent load, and avoid operators that buffer the entire dataset in memory. Driver fetch size configured via `Config.Builder` applies to `Session`/`AsyncSession`; `ReactiveSession` regulates batching via subscription demand. Use `LIMIT` or cursors when bounding result sets, keep transaction durations reasonable, and let cancellation propagate through the pipeline to release resources.
 
-Tài liệu tham khảo chính thức:
+Official references:
 
-- [Spring Data Neo4j - Neo4jClient và ReactiveNeo4jClient](https://docs.spring.io/spring-data/neo4j/reference/appendix/neo4j-client.html)
+- [Spring Data Neo4j - Neo4jClient and ReactiveNeo4jClient](https://docs.spring.io/spring-data/neo4j/reference/appendix/neo4j-client.html)
 - [Neo4j Java Driver - Reactive programming](https://neo4j.com/docs/java-manual/current/reactive/)
 - [Neo4j Java Driver API - Config.ConfigBuilder](https://neo4j.com/docs/api/java-driver/current/org.neo4j.driver/org/neo4j/driver/Config.ConfigBuilder.html)
 - [Neo4j Java Driver API - SessionConfig.Builder](https://neo4j.com/docs/api/java-driver/current/org.neo4j.driver/org/neo4j/driver/SessionConfig.Builder.html)
 - [Project Reactor - Backpressure and request](https://projectreactor.io/docs/core/release/reference/coreFeatures/simple-ways-to-create-a-flux-or-mono-and-subscribe-to-it.html)
-

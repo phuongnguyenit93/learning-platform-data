@@ -1,53 +1,53 @@
-# Cấu hình `spring.shell.interactive.enabled` theo đúng thế hệ
+# Configuring `spring.shell.interactive.enabled` for the Right Generation
 
-Spring Shell hỗ trợ hai cách chạy CLI: interactive mode mở một phiên REPL để người dùng nhập nhiều command, còn non-interactive mode thực thi command hoặc script rồi kết thúc lượt chạy. Property `spring.shell.interactive.enabled` điều khiển việc chọn runner, nhưng **mặc định của property và cách phối hợp các runner đã thay đổi giữa các thế hệ Spring Shell**.
+Spring Shell supports two ways to run a CLI: interactive mode opens a REPL session where users enter multiple commands, while non-interactive mode executes a command or script and terminates the run. The `spring.shell.interactive.enabled` property controls runner selection, but **the property's default value and how runners coordinate have changed across Spring Shell generations**.
 
-Vì vậy, không nên sao chép một đoạn `application.yml` từ dự án Spring Shell 3 sang dự án Spring Shell 4 mà không kiểm tra version. Spring Shell 3.3 thay đổi mặc định so với 3.2; Spring Shell 4 tiếp tục thay đổi theo hướng chọn một mode ngay khi khởi động và bật interactive mode mặc định. Bài viết giúp xác định đúng dòng phiên bản, chọn cấu hình cho REPL, chạy command một lần hoặc chạy script, rồi kiểm tra hành vi thực tế.
+Therefore, you should not copy an `application.yml` snippet from a Spring Shell 3 project to a Spring Shell 4 project without checking the version. Spring Shell 3.3 changed the defaults relative to 3.2; Spring Shell 4 changed further by choosing a single mode at startup and enabling interactive mode by default. This article helps you identify your exact version line, configure the REPL, single-command execution, or scripts, and verify actual behavior.
 
-## 1. Interactive và non-interactive khác nhau thế nào?
+## 1. How do interactive and non-interactive differ?
 
-**Interactive mode** duy trì một phiên shell hoạt động. Người dùng nhìn thấy prompt, nhập command, xem kết quả rồi tiếp tục nhập command khác. Đây là cách chạy phù hợp khi cần trợ giúp, tự hoàn thành, history và thao tác nhiều bước.
+**Interactive mode** maintains an active shell session. The user sees a prompt, enters a command, views the result, and continues entering other commands. This mode fits scenarios requiring help, autocompletion, history, and multi-step operations.
 
-**Non-interactive mode** nhận command từ đối số của tiến trình hoặc từ script, thực thi rồi kết thúc. Cách này phù hợp với shell script, CI/CD, automation và các tác vụ chỉ chạy một lần.
+**Non-interactive mode** receives a command from process arguments or a script, executes it, and exits. This suits shell scripts, CI/CD, automation, and single-run tasks.
 
-| Tiêu chí | Interactive | Non-interactive |
+| Criterion | Interactive | Non-interactive |
 |---|---|---|
-| Vòng đời | Duy trì REPL cho đến khi người dùng thoát | Thực thi command/script rồi hoàn tất |
-| Đầu vào | Người dùng nhập tại prompt | Process arguments hoặc file script theo runner/phiên bản |
-| Trợ giúp và completion | Có thể dùng trực tiếp trong phiên | Không có trải nghiệm Tab/REPL như terminal tương tác |
-| Tình huống phù hợp | Quản trị thủ công, khám phá lệnh, thao tác nhiều bước | CI, cron, automation, chạy lệnh trong pipeline |
-| Kết thúc | Người dùng thoát shell hoặc ứng dụng đóng context theo cấu hình | Runner hoàn tất command/script và trả quyền điều khiển cho tiến trình gọi |
+| Lifecycle | Maintains REPL until the user exits | Executes command/script and finishes |
+| Input | User input at the prompt | Process arguments or script file depending on runner/version |
+| Help and completion | Usable directly within the session | No Tab/REPL experience like an interactive terminal |
+| Suitable scenarios | Manual administration, command exploration, multi-step operations | CI, cron, automation, running commands in pipelines |
+| Termination | User exits the shell or application closes context per configuration | Runner finishes command/script and returns control to caller process |
 
-Việc một ứng dụng có command được khai báo không quyết định mode. Mode được chọn bởi cấu hình và runner của phiên bản Spring Shell đang dùng.
+Simply declaring commands in an application does not determine the mode. The mode is selected by the configuration and runners of the Spring Shell version in use.
 
-## 2. Bảng thay đổi theo thế hệ Spring Shell
+## 2. Changes across Spring Shell generations
 
-Các mốc quan trọng cần nhớ:
+Key milestones to remember:
 
-| Thế hệ | Cơ chế runner và mặc định | Cách cấu hình cần chú ý |
+| Generation | Runner mechanism and defaults | Configuration notes |
 |---|---|---|
-| 2.1.x | Bổ sung hỗ trợ phân biệt interactive và non-interactive; lựa chọn mode dựa trên cách shell được khởi chạy và đối số dòng lệnh | Đọc tài liệu đúng bản 2.1.x; không áp dụng máy móc bộ property runner của 3.3+ |
-| 3.2.x | `InteractiveShellRunner`, `NonInteractiveShellRunner` và `ScriptShellRunner` đều được bật mặc định | Có thể bật/tắt từng runner bằng `spring.shell.interactive.enabled`, `spring.shell.noninteractive.enabled` và `spring.shell.script.enabled` |
-| 3.3.x–3.4.x | Chỉ `NonInteractiveShellRunner` được bật mặc định; REPL cần bật tường minh | Đặt `spring.shell.interactive.enabled=true` để bật interactive runner; script runner vẫn có property riêng |
-| 4.x | Chọn mode ngay khi khởi động; interactive mode được bật mặc định | `spring.shell.interactive.enabled=false` chuyển sang `NonInteractiveShellRunner`; không còn mô hình ba property runner của 3.x |
+| 2.1.x | Added support for distinguishing interactive and non-interactive; mode selection based on how the shell is launched and command-line arguments | Read the docs for the exact 2.1.x version; do not mechanically apply the 3.3+ runner property set |
+| 3.2.x | `InteractiveShellRunner`, `NonInteractiveShellRunner`, and `ScriptShellRunner` are all enabled by default | Individual runners can be toggled via `spring.shell.interactive.enabled`, `spring.shell.noninteractive.enabled`, and `spring.shell.script.enabled` |
+| 3.3.x–3.4.x | Only `NonInteractiveShellRunner` is enabled by default; REPL must be enabled explicitly | Set `spring.shell.interactive.enabled=true` to enable interactive runner; script runner still has its own property |
+| 4.x | Mode chosen at startup; interactive mode enabled by default | `spring.shell.interactive.enabled=false` switches to `NonInteractiveShellRunner`; the 3.x three-property runner model is gone |
 
-Đây là thay đổi hành vi đáng chú ý nhất khi nâng cấp: cùng một ứng dụng không cấu hình thêm có thể mở REPL ở Spring Shell 4, trong khi ứng dụng Spring Shell 3.3 có thể không mở REPL vì interactive runner mặc định đang tắt.
+This is the most noticeable behavioral change when upgrading: the same unconfigured application opens a REPL in Spring Shell 4, whereas a Spring Shell 3.3 application may not open a REPL because the interactive runner is disabled by default.
 
 ### Spring Shell 2.1.x
 
-Spring Shell 2.1 giới thiệu hỗ trợ tích hợp để phân biệt hai mode. Tài liệu 2.1 mô tả việc lựa chọn mode dựa trên cách ứng dụng được khởi chạy và các command-line arguments. Đây là giai đoạn API command còn dùng các annotation như `@ShellMethod`, và command có thể khai báo `interactionMode`.
+Spring Shell 2.1 introduced built-in support for distinguishing the two modes. The 2.1 documentation describes selecting the mode based on how the application is launched and the command-line arguments. This was the era when command APIs still used annotations like `@ShellMethod`, and commands could declare `interactionMode`.
 
-Khi duy trì ứng dụng 2.1.x, hãy dùng tài liệu đúng patch version và kiểm thử cách runner nhận đối số. Không lấy cấu hình ba runner của Spring Shell 3.3 hoặc thuộc tính của Spring Shell 4 để suy ra hành vi mặc định của 2.1.x.
+When maintaining a 2.1.x application, consult the documentation for the exact patch version and test how the runner receives arguments. Do not take the three-runner configuration of Spring Shell 3.3 or properties from Spring Shell 4 to infer default behavior for 2.1.x.
 
-## 3. Spring Shell 3.2.x: cả ba runner được bật mặc định
+## 3. Spring Shell 3.2.x: all three runners enabled by default
 
-Trong dòng 3.2.x, Spring Shell có ba runner chính:
+In the 3.2.x line, Spring Shell has three main runners:
 
-- `InteractiveShellRunner`: khởi chạy REPL.
-- `NonInteractiveShellRunner`: thực thi command từ đối số tiến trình.
-- `ScriptShellRunner`: thực thi các command trong file script.
+- `InteractiveShellRunner`: launches the REPL.
+- `NonInteractiveShellRunner`: executes commands from process arguments.
+- `ScriptShellRunner`: executes commands inside a script file.
 
-Theo tài liệu 3.2, cả ba runner đều được bật mặc định. Có thể kiểm soát từng runner bằng các property:
+According to the 3.2 documentation, all three runners are enabled by default. Each runner can be controlled via properties:
 
 ```yaml
 spring:
@@ -60,50 +60,9 @@ spring:
       enabled: true
 ```
 
-Các giá trị trên minh họa trạng thái mặc định của dòng 3.2.x. Nếu muốn một mode cụ thể, hãy tắt các runner không cần thiết để tránh phụ thuộc vào cách runner chọn xử lý đối số hoặc script.
+The values above illustrate the default state of the 3.2.x line. If you want one specific mode, disable the unnecessary runners to avoid relying on how runners decide to claim arguments or scripts.
 
-Ví dụ chỉ giữ REPL:
-
-```yaml
-spring:
-  shell:
-    interactive:
-      enabled: true
-    noninteractive:
-      enabled: false
-    script:
-      enabled: false
-```
-
-Ví dụ chỉ giữ thực thi command một lần:
-
-```yaml
-spring:
-  shell:
-    interactive:
-      enabled: false
-    noninteractive:
-      enabled: true
-    script:
-      enabled: false
-```
-
-Nếu ứng dụng cần chạy script, bật `script.enabled` theo tài liệu của đúng phiên bản và kiểm tra cú pháp script/đối số mà runner đó hỗ trợ.
-
-## 4. Spring Shell 3.3.x và 3.4.x: interactive không còn bật mặc định
-
-Từ Spring Shell 3.3.x, chỉ `NonInteractiveShellRunner` được bật mặc định. Điều này có nghĩa ứng dụng mới có thể không mở prompt REPL khi chạy không có cấu hình bổ sung.
-
-Để bật interactive mode, đặt:
-
-```yaml
-spring:
-  shell:
-    interactive:
-      enabled: true
-```
-
-Nếu muốn cấu hình tường minh cho một ứng dụng chỉ phục vụ người dùng tương tác:
+Example keeping only the REPL:
 
 ```yaml
 spring:
@@ -116,7 +75,7 @@ spring:
       enabled: false
 ```
 
-Với ứng dụng chạy command từ script hoặc CI, giữ non-interactive runner được bật và không bật interactive runner:
+Example keeping only single-command execution:
 
 ```yaml
 spring:
@@ -129,7 +88,48 @@ spring:
       enabled: false
 ```
 
-Nếu dùng `ScriptShellRunner`, bật riêng:
+If the application needs to run scripts, enable `script.enabled` according to the docs for your exact version and check the script/argument syntax supported by that runner.
+
+## 4. Spring Shell 3.3.x and 3.4.x: interactive is no longer enabled by default
+
+Starting in Spring Shell 3.3.x, only `NonInteractiveShellRunner` is enabled by default. This means a new application may not open a REPL prompt when run without extra configuration.
+
+To enable interactive mode, set:
+
+```yaml
+spring:
+  shell:
+    interactive:
+      enabled: true
+```
+
+If you want explicit configuration for an application serving only interactive users:
+
+```yaml
+spring:
+  shell:
+    interactive:
+      enabled: true
+    noninteractive:
+      enabled: false
+    script:
+      enabled: false
+```
+
+For applications running commands from scripts or CI, keep the non-interactive runner enabled and do not enable the interactive runner:
+
+```yaml
+spring:
+  shell:
+    interactive:
+      enabled: false
+    noninteractive:
+      enabled: true
+    script:
+      enabled: false
+```
+
+If using `ScriptShellRunner`, enable it separately:
 
 ```yaml
 spring:
@@ -138,17 +138,17 @@ spring:
       enabled: true
 ```
 
-Từ 3.3.x, `ShellRunner` có API `run(String[] args)` mới để nhận raw application arguments. Các API cũ nhận `ApplicationArguments` bị deprecated. Đây là một thay đổi API của runner bên cạnh thay đổi mặc định.
+From 3.3.x onward, `ShellRunner` has a new `run(String[] args)` API to receive raw application arguments. Older APIs accepting `ApplicationArguments` are deprecated. This is a runner API change alongside the default change.
 
-### Không suy luận rằng các cờ runner là một enum mode
+### Do not assume runner flags form a mode enum
 
-Trong 3.3.x–3.4.x, ba property là các cờ bật/tắt runner. Khi nhiều runner cùng bật, cơ chế chọn runner dựa trên khả năng xử lý đầu vào và thứ tự của chúng. Nếu muốn cấu hình dễ dự đoán, hãy xác định rõ runner cần dùng và tắt các runner không thuộc mục đích triển khai.
+In 3.3.x–3.4.x, the three properties are flags that enable/disable individual runners. When multiple runners are enabled simultaneously, runner selection depends on input-handling capability and their order. If you want predictable configuration, explicitly identify which runner is needed and disable runners outside your deployment purpose.
 
-## 5. Spring Shell 4.x: interactive bật mặc định
+## 5. Spring Shell 4.x: interactive enabled by default
 
-Spring Shell 4 thay đổi mô hình thực thi. Ứng dụng chọn mode ngay từ đầu thay vì giữ mô hình ba runner bật/tắt độc lập như dòng 3.x.
+Spring Shell 4 changes the execution model. The application selects a single mode from the start instead of maintaining the 3.x model of three independently toggled runners.
 
-Mặc định:
+Default:
 
 ```yaml
 spring:
@@ -157,9 +157,9 @@ spring:
       enabled: true
 ```
 
-Có thể bỏ hẳn property này vì `true` là mặc định. Khi chạy ứng dụng, Spring Shell khởi động interactive shell, thường dựa trên JLine.
+You can omit this property entirely because `true` is the default. When running the application, Spring Shell launches the interactive shell, typically backed by JLine.
 
-Để chạy command từ process arguments rồi kết thúc, đặt:
+To run a command from process arguments and exit, set:
 
 ```yaml
 spring:
@@ -168,17 +168,17 @@ spring:
       enabled: false
 ```
 
-Ví dụ:
+Example:
 
 ```bash
 java -jar catalog-cli.jar report-export --format=csv
 ```
 
-Khi `interactive.enabled=false`, `NonInteractiveShellRunner` nhận command arguments, thực thi command và kết thúc lượt chạy.
+When `interactive.enabled=false`, `NonInteractiveShellRunner` receives the command arguments, executes the command, and terminates the run.
 
-### Các property 3.x không còn là cách chọn mode trong 4.x
+### 3.x properties are no longer how mode is selected in 4.x
 
-Không sao chép các property sau từ cấu hình 3.x sang ứng dụng 4.x với kỳ vọng chúng tiếp tục bật/tắt runner như cũ:
+Do not copy the following properties from a 3.x configuration to a 4.x application expecting them to keep toggling runners as before:
 
 ```yaml
 spring:
@@ -189,15 +189,15 @@ spring:
       enabled: true
 ```
 
-Trong Spring Shell 4, điều khiển mode bằng `spring.shell.interactive.enabled`. Non-interactive runner có thể xử lý một command hoặc một file script; file script được chỉ định bằng cách đặt tiền tố `@` trước tên file trong process arguments.
+In Spring Shell 4, control the mode with `spring.shell.interactive.enabled`. The non-interactive runner can process either a single command or a script file; a script file is specified by prefixing the filename with `@` in process arguments.
 
-Ví dụ chạy script:
+Example running a script:
 
 ```bash
 java -jar catalog-cli.jar @commands.txt
 ```
 
-File `commands.txt` chứa mỗi command trên một dòng:
+The `commands.txt` file contains one command per line:
 
 ```text
 help
@@ -205,11 +205,11 @@ report-export --format=csv
 system-status
 ```
 
-Đảm bảo `spring.shell.interactive.enabled=false` khi dùng cách chạy này. Nếu để interactive mặc định, ứng dụng sẽ khởi động REPL theo mode đã chọn thay vì dùng runner non-interactive để xử lý script.
+Ensure `spring.shell.interactive.enabled=false` when using this execution method. If interactive mode stays at its default, the application will launch the REPL according to the selected mode instead of using the non-interactive runner to process the script.
 
-## 6. Vì sao không nên dùng cùng một YAML cho mọi major version?
+## 6. Why not use the same YAML for every major version?
 
-Giả sử một file cấu hình cũ có:
+Suppose an older configuration file has:
 
 ```yaml
 spring:
@@ -222,9 +222,9 @@ spring:
       enabled: true
 ```
 
-Trong Spring Shell 3.x, đây là cấu hình điều khiển các runner riêng. Khi nâng lên Spring Shell 4.x, `interactive.enabled=false` vẫn có ý nghĩa và chọn non-interactive mode, nhưng `noninteractive.enabled` và `script.enabled` không còn là các cờ điều khiển runner độc lập theo mô hình 3.x.
+In Spring Shell 3.x, this configuration controls separate runners. When upgrading to Spring Shell 4.x, `interactive.enabled=false` remains meaningful and selects non-interactive mode, whereas `noninteractive.enabled` and `script.enabled` are no longer independent runner-control flags as in the 3.x model.
 
-Ngược lại, nếu một ứng dụng 3.3.x chỉ có:
+Conversely, if a 3.3.x application only has:
 
 ```yaml
 spring:
@@ -233,15 +233,15 @@ spring:
       enabled: true
 ```
 
-thì đây là cấu hình quan trọng để bật REPL vì 3.3.x không bật interactive runner mặc định. Khi nâng lên 4.x, giá trị `true` vẫn chạy interactive, nhưng giờ đây nó cũng chính là mặc định nếu property bị bỏ qua.
+this configuration is essential to enable the REPL because 3.3.x does not enable the interactive runner by default. When upgrading to 4.x, `true` still runs interactive mode, except now it is also the default if the property is omitted.
 
-Hãy quản lý cấu hình theo major version của dependency, thay vì giả định tên property giống nhau đồng nghĩa với cùng một default và cùng mô hình runner.
+Manage configuration according to the major version of the dependency rather than assuming identical property names imply identical defaults and runner models.
 
-## 7. Cấu hình theo profile môi trường
+## 7. Configuring by environment profile
 
-Một ứng dụng có thể cần REPL cho phát triển thủ công và non-interactive cho CI. Có thể tách cấu hình bằng Spring profile, nhưng mỗi profile phải phù hợp với thế hệ Spring Shell đang chạy.
+An application may need a REPL for manual development and non-interactive mode for CI. You can separate configurations using Spring profiles, provided each profile matches the Spring Shell generation in use.
 
-Ví dụ cho Spring Shell 4.x:
+Example for Spring Shell 4.x:
 
 `application-dev.yml`:
 
@@ -261,39 +261,39 @@ spring:
       enabled: false
 ```
 
-Chọn profile khi khởi chạy:
+Select the profile at launch:
 
 ```bash
 java -jar catalog-cli.jar --spring.profiles.active=dev
 ```
 
-hoặc:
+or:
 
 ```bash
 java -jar catalog-cli.jar --spring.profiles.active=ci report-export --format=csv
 ```
 
-Nếu ứng dụng có cấu hình `setAddCommandLineProperties(false)` như bài về phân tách tham số Boot và Spring Shell, không dùng `--spring.profiles.active=...` sau tên JAR để chọn profile. Khi đó hãy đặt profile bằng biến môi trường `SPRING_PROFILES_ACTIVE`, Java System Property trước `-jar`, hoặc cơ chế cấu hình khác được ứng dụng cho phép.
+If the application configures `setAddCommandLineProperties(false)` as discussed in the lesson on separating Boot and Spring Shell arguments, do not use `--spring.profiles.active=...` after the JAR name to select a profile. Instead, set the profile via the `SPRING_PROFILES_ACTIVE` environment variable, a Java System Property before `-jar`, or another configuration mechanism permitted by the application.
 
-Với Spring Shell 3.3.x, profile interactive cần bật `interactive.enabled=true`; profile non-interactive giữ runner đó tắt và dùng runner tương ứng. Với 3.2.x, hãy xét cả ba runner và đặt rõ các cờ trong từng profile.
+For Spring Shell 3.3.x, the interactive profile must enable `interactive.enabled=true`; the non-interactive profile keeps that runner off and uses the corresponding runner. For 3.2.x, evaluate all three runners and set the flags explicitly in each profile.
 
-## 8. Chọn mode bằng biến môi trường hoặc tham số JVM
+## 8. Selecting mode via environment variable or JVM argument
 
-Spring Boot externalized configuration cho phép đặt property bằng biến môi trường hoặc Java System Properties. Cách này hữu ích khi cùng một artifact được triển khai ở nhiều môi trường.
+Spring Boot externalized configuration allows setting properties via environment variables or Java System Properties. This is useful when the same artifact is deployed across multiple environments.
 
-Với Spring Shell 4.x, property:
+With Spring Shell 4.x, the property:
 
 ```text
 spring.shell.interactive.enabled=false
 ```
 
-có thể được đặt bằng biến môi trường:
+can be set via an environment variable:
 
 ```bash
 SPRING_SHELL_INTERACTIVE_ENABLED=false java -jar catalog-cli.jar report-export --format=csv
 ```
 
-Hoặc bằng Java System Property trước `-jar`:
+Or via a Java System Property before `-jar`:
 
 ```bash
 java -Dspring.shell.interactive.enabled=false -jar catalog-cli.jar report-export --format=csv
@@ -306,57 +306,57 @@ $env:SPRING_SHELL_INTERACTIVE_ENABLED = "false"
 java -jar .\catalog-cli.jar report-export --format=csv
 ```
 
-Tên biến môi trường theo quy tắc relaxed binding của Spring Boot: dấu chấm chuyển thành dấu gạch dưới, chữ hoa được dùng và dấu gạch nối cũng được chuẩn hóa thành dấu gạch dưới.
+Environment variable names follow Spring Boot's relaxed binding rules: dots become underscores, uppercase is used, and hyphens are also normalized to underscores.
 
-Với Spring Shell 3.x, các biến môi trường tương ứng có thể là `SPRING_SHELL_INTERACTIVE_ENABLED`, `SPRING_SHELL_NONINTERACTIVE_ENABLED` và `SPRING_SHELL_SCRIPT_ENABLED`. Chỉ dùng các biến runner tương ứng khi ứng dụng thực sự chạy 3.x.
+For Spring Shell 3.x, the corresponding environment variables can be `SPRING_SHELL_INTERACTIVE_ENABLED`, `SPRING_SHELL_NONINTERACTIVE_ENABLED`, and `SPRING_SHELL_SCRIPT_ENABLED`. Only use the corresponding runner variables when the application actually runs 3.x.
 
-## 9. Kiểm tra version Spring Shell trước khi đổi cấu hình
+## 9. Checking the Spring Shell version before changing configuration
 
-Trước khi sửa YAML, xác định dependency thực tế trong runtime classpath. Không dựa vào phiên bản Spring Boot để đoán Spring Shell vì ứng dụng có thể khóa version riêng hoặc dùng BOM.
+Before editing YAML, verify the actual dependency on the runtime classpath. Do not guess Spring Shell from the Spring Boot version because an application may pin its own version or use a BOM.
 
-Với Maven:
+With Maven:
 
 ```bash
 ./mvnw dependency:tree -Dincludes=org.springframework.shell:*
 ```
 
-Với Gradle:
+With Gradle:
 
 ```bash
 ./gradlew dependencyInsight --dependency spring-shell --configuration runtimeClasspath
 ```
 
-Sau đó xác định dòng:
+Then determine the line:
 
-- `2.1.x`: kiểm tra tài liệu mode detection của 2.1.x.
-- `3.2.x`: xét cả ba runner mặc định bật.
-- `3.3.x` hoặc `3.4.x`: bật interactive tường minh nếu cần REPL.
-- `4.x`: interactive mặc định; đặt `interactive.enabled=false` cho non-interactive.
+- `2.1.x`: check the 2.1.x mode detection documentation.
+- `3.2.x`: account for all three runners enabled by default.
+- `3.3.x` or `3.4.x`: explicitly enable interactive if a REPL is needed.
+- `4.x`: interactive is default; set `interactive.enabled=false` for non-interactive.
 
-Nếu dependency tree hiển thị nhiều module Spring Shell khác version, cần giải quyết dependency management trước khi kết luận hành vi runner. Một classpath trộn major version có thể tạo lỗi cấu hình hoặc linkage không dễ chẩn đoán.
+If the dependency tree shows multiple Spring Shell modules with differing versions, resolve dependency management before drawing conclusions about runner behavior. A classpath mixing major versions can cause configuration or linkage errors that are hard to diagnose.
 
-## 10. Kiểm thử mode trong môi trường thực tế
+## 10. Testing the mode in a realistic environment
 
-Hãy thử cả khởi chạy không có đối số, có command arguments và có script. Cùng một file JAR có thể có hành vi khác nhau chỉ vì profile hoặc property được nạp khác.
+Test launching with no arguments, with command arguments, and with a script. The same JAR file can behave differently solely because a different profile or property was loaded.
 
-| Phiên bản | Cấu hình thử | Lệnh chạy | Kết quả cần xác nhận |
+| Version | Test configuration | Run command | Result to verify |
 |---|---|---|---|
-| 3.2.x | Ba runner bật mặc định | Chạy JAR không đối số | Interactive runner có thể mở REPL theo cơ chế chọn runner |
-| 3.2.x | Chỉ interactive bật | Chạy JAR không đối số | Mở REPL |
-| 3.3.x–3.4.x | Cấu hình mặc định | Chạy JAR không đối số | Không mặc định mở REPL; non-interactive runner là runner bật mặc định |
-| 3.3.x–3.4.x | `interactive.enabled=true` | Chạy JAR không đối số | Mở REPL |
-| 3.3.x–3.4.x | Interactive tắt, non-interactive bật | Chạy JAR kèm command | Thực thi command một lần |
-| 4.x | `interactive.enabled=true` hoặc bỏ property | Chạy JAR không đối số | Mở REPL |
-| 4.x | `interactive.enabled=false` | Chạy JAR kèm command | Thực thi command rồi kết thúc |
-| 4.x | `interactive.enabled=false` | Chạy JAR với `@commands.txt` | Thực thi các command trong file rồi kết thúc |
+| 3.2.x | All three runners enabled by default | Run JAR without arguments | Interactive runner can open REPL per runner selection mechanism |
+| 3.2.x | Only interactive enabled | Run JAR without arguments | Opens REPL |
+| 3.3.x–3.4.x | Default configuration | Run JAR without arguments | Does not open REPL by default; non-interactive runner is the default enabled runner |
+| 3.3.x–3.4.x | `interactive.enabled=true` | Run JAR without arguments | Opens REPL |
+| 3.3.x–3.4.x | Interactive off, non-interactive on | Run JAR with command | Executes command once |
+| 4.x | `interactive.enabled=true` or omitted | Run JAR without arguments | Opens REPL |
+| 4.x | `interactive.enabled=false` | Run JAR with command | Executes command and exits |
+| 4.x | `interactive.enabled=false` | Run JAR with `@commands.txt` | Executes commands in file and exits |
 
-Với 3.x, nếu nhiều runner được bật, hãy kiểm tra cách runner chọn xử lý đối số trên đúng minor version. Đừng chỉ xác nhận property đã bind; hãy xác nhận mode thực sự khởi động.
+With 3.x, if multiple runners are enabled, check how runners claim argument handling on your exact minor version. Do not only verify that the property binds; verify which mode actually starts.
 
-### Kiểm tra trong automated test
+### Checking in automated tests
 
-Khi tạo `ApplicationContext` trong test, interactive runner có thể chờ input và làm test treo. Cấu hình test nên chọn non-interactive hoặc loại runner tương tác khỏi context.
+When creating an `ApplicationContext` in tests, an interactive runner can wait for input and hang the test. Test configuration should select non-interactive mode or exclude the interactive runner from the context.
 
-Ví dụ profile test cho Spring Shell 4:
+Example test profile for Spring Shell 4:
 
 ```yaml
 spring:
@@ -365,44 +365,44 @@ spring:
       enabled: false
 ```
 
-Với Spring Shell 3.3.x, cấu hình test cũng cần tránh bật interactive runner; có thể đặt `spring.shell.interactive.enabled=false` và giữ runner non-interactive theo mục đích test. Với 3.2.x, tắt interactive và script runner nếu test chỉ cần khởi tạo context.
+With Spring Shell 3.3.x, test configuration should also avoid enabling the interactive runner; set `spring.shell.interactive.enabled=false` and keep the non-interactive runner according to test goals. With 3.2.x, disable both interactive and script runners if the test only needs to initialize the context.
 
-Không dùng `@SpringBootTest` tạo context có interactive REPL trong test tự động nếu không có cơ chế cung cấp input và kết thúc shell rõ ràng.
+Do not use `@SpringBootTest` to create a context with an interactive REPL in automated tests unless there is an explicit mechanism to supply input and terminate the shell.
 
-## 11. Các lỗi thường gặp khi nâng cấp
+## 11. Common errors when upgrading
 
-| Hiện tượng | Nguyên nhân thường gặp | Cách xử lý |
+| Symptom | Common cause | Resolution |
 |---|---|---|
-| Nâng từ 3.2 lên 3.3 nhưng REPL không mở | Từ 3.3 chỉ non-interactive runner bật mặc định | Đặt `spring.shell.interactive.enabled=true` |
-| Nâng từ 3.4 lên 4 và ứng dụng mở REPL ngoài dự kiến | Spring Shell 4 bật interactive mặc định | Đặt `spring.shell.interactive.enabled=false` cho script/CI |
-| Copy `noninteractive.enabled` và `script.enabled` sang 4.x | Đây là mô hình runner độc lập của 3.x | Chọn mode bằng `interactive.enabled` trong 4.x |
-| Script cũ không được chạy sau khi nâng major | Cơ chế script runner của 3.x khác runner/script input của 4.x | Đọc migration guide và chuyển sang cú pháp script được phiên bản mới hỗ trợ |
-| Test treo khi tạo ApplicationContext | Interactive runner chờ terminal input | Tắt interactive trong test profile hoặc thay runner |
-| Command có `interactionMode` không còn biên dịch | API `InteractionMode` đã bị loại bỏ trong 4.x | Bỏ khai báo mode trên command; mode do ứng dụng chọn khi khởi động |
-| Truyền command arguments nhưng vẫn thấy prompt | Mode cấu hình không phù hợp với version hoặc profile chưa được nạp | Kiểm tra dependency tree, property source và mode runner thực tế |
+| Upgraded from 3.2 to 3.3 and REPL does not open | From 3.3 onward only the non-interactive runner is enabled by default | Set `spring.shell.interactive.enabled=true` |
+| Upgraded from 3.4 to 4 and application opens REPL unexpectedly | Spring Shell 4 enables interactive by default | Set `spring.shell.interactive.enabled=false` for scripts/CI |
+| Copied `noninteractive.enabled` and `script.enabled` to 4.x | That is the 3.x independent-runner model | Select mode via `interactive.enabled` in 4.x |
+| Old scripts fail to run after major upgrade | 3.x script runner mechanism differs from 4.x runner/script input | Read the migration guide and switch to script syntax supported by the new version |
+| Tests hang when creating ApplicationContext | Interactive runner waits for terminal input | Disable interactive in the test profile or replace the runner |
+| Command with `interactionMode` no longer compiles | The `InteractionMode` API was removed in 4.x | Remove mode declarations on commands; mode is chosen by the application at startup |
+| Passed command arguments yet still seeing prompt | Mode config mismatches version or profile was not loaded | Check dependency tree, property sources, and active runner mode |
 
-## 12. Checklist cấu hình theo thế hệ
+## 12. Generation-specific configuration checklist
 
-- [ ] Đã xác định chính xác phiên bản Spring Shell trong runtime classpath.
-- [ ] Đã phân loại ứng dụng thuộc 2.1.x, 3.2.x, 3.3–3.4.x hay 4.x.
-- [ ] Không suy luận default của `interactive.enabled` từ major khác.
-- [ ] Với 3.2.x, đã xét cả interactive, non-interactive và script runner.
-- [ ] Với 3.3–3.4.x, đã bật interactive tường minh khi cần REPL.
-- [ ] Với 4.x, đã để interactive mặc định cho REPL hoặc đặt `interactive.enabled=false` cho one-shot/script.
-- [ ] Không mang `noninteractive.enabled` và `script.enabled` của 3.x sang 4.x như thể chúng vẫn điều khiển runner độc lập.
-- [ ] Đã chuyển script theo cú pháp mà runner của major version hỗ trợ.
-- [ ] Profile dev, CI và test có cấu hình mode riêng, đúng version.
-- [ ] Đã kiểm thử khởi chạy không đối số, có command arguments và script.
-- [ ] Đã kiểm tra `ApplicationContext` và tiến trình kết thúc đúng vòng đời.
+- [ ] Identified the exact Spring Shell version on the runtime classpath.
+- [ ] Classified the application as 2.1.x, 3.2.x, 3.3–3.4.x, or 4.x.
+- [ ] Avoided inferring `interactive.enabled` defaults from another major version.
+- [ ] For 3.2.x, accounted for interactive, non-interactive, and script runners.
+- [ ] For 3.3–3.4.x, explicitly enabled interactive when a REPL is needed.
+- [ ] For 4.x, left interactive default for REPL or set `interactive.enabled=false` for one-shot/script.
+- [ ] Did not carry over 3.x `noninteractive.enabled` and `script.enabled` to 4.x as if they still control independent runners.
+- [ ] Adapted scripts to the syntax supported by your major version's runner.
+- [ ] Configured dev, CI, and test profiles with separate, version-appropriate mode settings.
+- [ ] Tested launching with no arguments, with command arguments, and with scripts.
+- [ ] Verified `ApplicationContext` and process terminate with the expected lifecycle.
 
-## Tài liệu tham khảo
+## References
 
-1. [Spring Shell 4 – Execution](https://docs.spring.io/spring-shell/reference/execution.html) – runner, interactive/non-interactive mode và `spring.shell.interactive.enabled`.
-2. [Spring Shell 4 – v4 Migration Guide](https://github.com/spring-projects/spring-shell/wiki/v4-migration-guide) – thay đổi mặc định interactive và cách chọn mode trong 4.x.
-3. [Spring Shell 3.3 – Execution](https://docs.spring.io/spring-shell/reference/3.3/execution.html) – ba runner và mặc định chỉ non-interactive runner được bật từ 3.3.x.
-4. [Spring Shell 3.3 – Getting Started](https://docs.spring.io/spring-shell/reference/3.3/getting-started.html) – bật interactive runner để sử dụng REPL.
-5. [Spring Shell 3.2 – Reference Documentation](https://docs.spring.io/spring-shell/docs/3.2.0-SNAPSHOT/docs/) – cả ba runner được bật mặc định và các property điều khiển riêng.
-6. [Spring Shell 2.1 – Execution](https://docs.spring.io/spring-shell/docs/2.1.15/site/reference/htmlsingle/) – lịch sử phân biệt interactive/non-interactive từ 2.1.x.
-7. [Spring Shell 4 – `NonInteractiveShellRunner` API](https://docs.spring.io/spring-shell/reference/api/org/springframework/shell/core/NonInteractiveShellRunner.html) – chạy một command hoặc script file qua process arguments.
+1. [Spring Shell 4 – Execution](https://docs.spring.io/spring-shell/reference/execution.html) – runners, interactive/non-interactive modes, and `spring.shell.interactive.enabled`.
+2. [Spring Shell 4 – v4 Migration Guide](https://github.com/spring-projects/spring-shell/wiki/v4-migration-guide) – interactive default changes and mode selection in 4.x.
+3. [Spring Shell 3.3 – Execution](https://docs.spring.io/spring-shell/reference/3.3/execution.html) – the three runners and the default enabling only the non-interactive runner from 3.3.x.
+4. [Spring Shell 3.3 – Getting Started](https://docs.spring.io/spring-shell/reference/3.3/getting-started.html) – enabling the interactive runner to use the REPL.
+5. [Spring Shell 3.2 – Reference Documentation](https://docs.spring.io/spring-shell/docs/3.2.0-SNAPSHOT/docs/) – all three runners enabled by default and individual control properties.
+6. [Spring Shell 2.1 – Execution](https://docs.spring.io/spring-shell/docs/2.1.15/site/reference/htmlsingle/) – history of distinguishing interactive/non-interactive since 2.1.x.
+7. [Spring Shell 4 – `NonInteractiveShellRunner` API](https://docs.spring.io/spring-shell/reference/api/org/springframework/shell/core/NonInteractiveShellRunner.html) – running a single command or script file via process arguments.
 
-Hãy bắt đầu bằng việc xác định đúng version Spring Shell rồi mới chọn cấu hình. Property `spring.shell.interactive.enabled` có cùng tên qua nhiều thế hệ, nhưng default và mô hình runner thay đổi: 3.3.x chuyển sang non-interactive mặc định, còn 4.x quay lại interactive mặc định và dùng `false` để chọn non-interactive. Kiểm thử mode thực tế trên đúng artifact là bước cuối để bảo đảm cấu hình phù hợp với môi trường triển khai.
+Always start by confirming the exact Spring Shell version before choosing configuration. The `spring.shell.interactive.enabled` property keeps the same name across generations, but its default and runner model change: 3.3.x switched to non-interactive by default, whereas 4.x returned to interactive by default and uses `false` to select non-interactive mode. Testing the actual mode on the target artifact is the final step to ensure configuration matches the deployment environment.

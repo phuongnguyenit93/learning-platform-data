@@ -1,33 +1,33 @@
-# Đánh giá yêu cầu bền vững, chia sẻ dữ liệu và mở rộng nhiều tiến trình
+# Evaluating Durability, Data Sharing, and Multi-Process Scaling Requirements
 
-Trước khi chọn `KeyValueAdapter` cho một ứng dụng, cần trả lời ba câu hỏi vận hành độc lập: dữ liệu có phải tồn tại sau khi tiến trình dừng hay không, nhiều instance có cần nhìn thấy cùng một trạng thái hay không, và tải có cần được phân phối qua nhiều tiến trình hay không. Một kho lưu trong bộ nhớ có thể rất nhanh và phù hợp cho dữ liệu tạm thời, nhưng không tự cung cấp độ bền hoặc chia sẻ trạng thái giữa các instance.
+Before choosing a `KeyValueAdapter` for an application, answer three independent operational questions: must data survive process termination, do multiple instances need to see the same state, and must load be distributed across multiple processes? An in-memory store can be very fast and suitable for temporary data, but it does not automatically provide durability or state sharing across instances.
 
-Trong `SPRING_DATA_KEY_VALUE`, `KeyValueTemplate`, `KeyValueOperations` và Repository tạo abstraction thống nhất cho thao tác keyspace/key/value. Abstraction này giúp ứng dụng thay đổi backend ở tầng lưu trữ, nhưng không tự biến một adapter trong bộ nhớ thành kho bền vững, không đồng bộ Map giữa các JVM và không bảo đảm khả năng scale-out. Các bảo đảm đó đến từ adapter, backend và cách triển khai vận hành.
+In `SPRING_DATA_KEY_VALUE`, `KeyValueTemplate`, `KeyValueOperations`, and Repositories provide a unified abstraction for keyspace/key/value operations. This abstraction allows an application to swap backends at the storage layer, but it does not turn an in-memory adapter into a durable store, synchronize Maps across JVMs, or guarantee scale-out capability. Those guarantees come from the adapter, the backend, and operational deployment design.
 
-## 1. Tách ba yêu cầu: durability, shared state và scale-out
+## 1. Separating Three Requirements: Durability, Shared State, and Scale-Out
 
-Ba yêu cầu thường xuất hiện cùng nhau nhưng không đồng nghĩa:
+These three requirements often appear together, yet they are not synonymous:
 
-| Yêu cầu | Câu hỏi chính | Ví dụ |
+| Requirement | Core question | Example |
 |---|---|---|
-| Durability (độ bền) | Dữ liệu còn sau khi process, máy hoặc backend khởi động lại không? | Hồ sơ khách hàng phải còn sau khi deploy phiên bản mới |
-| Shared state (trạng thái dùng chung) | Nhiều instance có đọc và cập nhật cùng một bộ dữ liệu không? | Hai node sau load balancer cùng xử lý một session |
-| Scale-out (mở rộng ngang) | Có thể thêm tiến trình để tăng năng lực xử lý mà vẫn giữ đúng hành vi dữ liệu không? | Tăng số application instance từ 2 lên 8 |
+| Durability | Does data remain after a process, machine, or backend restart? | Customer profiles must remain after deploying a new release |
+| Shared state | Do multiple instances read and update the same dataset? | Two nodes behind a load balancer serve the same session |
+| Scale-out | Can you add processes to increase capacity while preserving correct data behavior? | Increasing application instances from 2 to 8 |
 
-Một ứng dụng có thể có dữ liệu tạm thời, chỉ dùng trong một tiến trình và không cần phục hồi; khi đó Map adapter là lựa chọn hợp lý. Một ứng dụng khác cần dữ liệu bền vững nhưng chỉ chạy một instance; khi đó cần backend lưu trữ bền vững nhưng chưa chắc cần chia sẻ đa instance. Nếu cần cả durability và scale-out, backend phải được nhiều tiến trình truy cập và có chính sách phục hồi phù hợp.
+An application may hold temporary data used within a single process with no recovery needed; in that case, the Map adapter is a reasonable choice. Another application needs durable data while running only one instance; it needs a durable storage backend, though not necessarily multi-instance sharing. If both durability and scale-out are required, the backend must be accessible by multiple processes and have an appropriate recovery policy.
 
-## 2. Giới hạn vận hành của `MapKeyValueAdapter`
+## 2. Operational Limitations of `MapKeyValueAdapter`
 
-`MapKeyValueAdapter` lưu dữ liệu trong cấu trúc Map thuộc bộ nhớ của tiến trình. Nó hữu ích cho học tập, thử nghiệm, dữ liệu tạm thời hoặc một số tác vụ nội bộ có thể tái tạo. Những đặc điểm cần tính đến:
+`MapKeyValueAdapter` stores data in a Map structure inside the process memory. It is useful for learning, testing, temporary data, or certain regenerable internal tasks. Characteristics to account for:
 
-- Dữ liệu mất khi tiến trình kết thúc nếu ứng dụng không có cơ chế lưu bền riêng.
-- Mỗi JVM có bộ nhớ và Map riêng; hai instance không tự nhìn thấy dữ liệu của nhau.
-- Restart hoặc redeploy có thể tạo trạng thái rỗng.
-- Scale-out bằng cách thêm instance có thể khiến cùng một key tồn tại với value khác nhau ở từng node.
-- Cơ chế đồng thời chỉ nằm trong phạm vi implementation và JVM đó; nó không phải distributed coordination.
-- Dung lượng bị giới hạn bởi heap và tài nguyên của máy chạy ứng dụng.
+- Data is lost when the process terminates unless the application has its own durable persistence mechanism.
+- Each JVM has its own memory and Map; two instances do not automatically see each other's data.
+- Restarts or redeployments can result in an empty state.
+- Scaling out by adding instances can leave the same key holding different values on different nodes.
+- Concurrency mechanisms are confined to that implementation and JVM; they are not distributed coordination.
+- Capacity is bounded by the heap and resources of the machine running the application.
 
-Ví dụ cấu hình Map adapter cho môi trường local:
+Example Map adapter configuration for a local environment:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -47,33 +47,33 @@ public class LocalKeyValueConfiguration {
 }
 ```
 
-Profile `local` giới hạn cấu hình này vào môi trường phát triển. Việc thêm `@Profile` không tự tạo backend bền vững cho môi trường khác; production cần một cấu hình adapter/backend riêng và phải kiểm thử chính cấu hình đó.
+The `local` profile restricts this configuration to the development environment. Adding `@Profile` does not automatically create a durable backend for other environments; production needs its own adapter/backend configuration, and that exact configuration must be tested.
 
-## 3. Những câu hỏi cần chốt trước khi chọn backend
+## 3. Questions to Finalize Before Choosing a Backend
 
-Không nên chọn backend chỉ dựa trên benchmark tốc độ ghi đơn lẻ. Hãy thu thập yêu cầu theo các nhóm sau:
+Do not choose a backend based solely on a single-node write-speed benchmark. Gather requirements across these categories:
 
-| Nhóm | Câu hỏi cần trả lời | Chỉ số hoặc quyết định liên quan |
+| Category | Questions to answer | Related metrics or decisions |
 |---|---|---|
-| Giá trị dữ liệu | Mất dữ liệu có gây mất tiền, mất trạng thái nghiệp vụ hay chỉ cần tạo lại? | Mức quan trọng, thời hạn lưu, dữ liệu có thể tái tạo |
-| RPO | Có thể chấp nhận mất dữ liệu của bao lâu trước sự cố? | Recovery Point Objective |
-| RTO | Ứng dụng cần hoạt động trở lại trong bao lâu? | Recovery Time Objective |
-| Phạm vi chia sẻ | Một process, nhiều process trên một máy hay nhiều máy? | Số instance, vùng mạng, multi-region |
-| Nhất quán | Đọc ngay sau ghi phải thấy giá trị mới không? | Read-after-write, eventual consistency, versioning |
-| Tải | Bao nhiêu read/write mỗi giây, kích thước value và peak traffic? | Throughput, p95/p99 latency, memory/storage growth |
-| Truy vấn | Chỉ đọc theo ID hay lọc/sort theo thuộc tính? | Index, query support, chi phí scan |
-| Phục hồi | Có backup, restore và diễn tập khôi phục không? | Backup frequency, restore time, data validation |
-| Vận hành | Ai theo dõi backend, dung lượng, lỗi và nâng cấp? | Monitoring, alerting, ownership, runbook |
+| Data value | Does data loss cause financial loss, lost business state, or just regeneration? | Criticality, retention period, whether data is regenerable |
+| RPO | How much data loss before a failure is acceptable? | Recovery Point Objective |
+| RTO | How quickly must the application return to service? | Recovery Time Objective |
+| Sharing scope | One process, multiple processes on one host, or multiple hosts? | Instance count, network zones, multi-region |
+| Consistency | Must a read right after a write see the new value? | Read-after-write, eventual consistency, versioning |
+| Load | How many reads/writes per second, value sizes, and peak traffic? | Throughput, p95/p99 latency, memory/storage growth |
+| Queries | Lookup by ID only, or filtering/sorting by properties? | Indexes, query support, scan cost |
+| Recovery | Are backups, restores, and recovery drills in place? | Backup frequency, restore time, data validation |
+| Operations | Who monitors the backend, capacity, errors, and upgrades? | Monitoring, alerting, ownership, runbooks |
 
-RPO bằng 0 là yêu cầu rất cao và cần được chứng minh bằng semantics ghi/commit, replication và failure test. Không nên tuyên bố một hệ thống “không mất dữ liệu” chỉ vì backend có replication hoặc bật persistence.
+An RPO of zero is a very demanding requirement and must be proven by write/commit semantics, replication, and failure tests. Never claim a system has "zero data loss" merely because the backend has replication or persistence enabled.
 
-## 4. Các kiểu triển khai thường gặp
+## 4. Common Deployment Topologies
 
 ```mermaid
 flowchart TD
     subgraph A[Single process - ephemeral]
         A1[Application] --> A2[MapKeyValueAdapter]
-        A2 --> A3[(Heap của JVM)]
+        A2 --> A3[(JVM Heap)]
     end
     subgraph B[Multiple processes - local state]
         B1[Load balancer] --> B2[Instance 1]
@@ -91,249 +91,248 @@ flowchart TD
     end
 ```
 
-| Mô hình | Dữ liệu giữa instance | Sau restart | Khi phù hợp |
+| Model | Data across instances | After restart | When suitable |
 |---|---|---|---|
-| Một JVM + Map | Một instance truy cập | Mất nếu không có lưu bền riêng | Demo, test, cache tạm, dữ liệu có thể tạo lại |
-| Nhiều JVM + mỗi JVM một Map | Không chia sẻ; mỗi node có trạng thái riêng | Mỗi Map được tạo lại riêng | Chỉ khi dữ liệu thực sự local và không cần đồng nhất |
-| Nhiều JVM + shared backend | Các instance truy cập cùng kho dữ liệu | Phụ thuộc persistence và HA của backend | Ứng dụng nhiều instance cần trạng thái chung |
-| Cache local + nguồn dữ liệu bền vững | Cache riêng từng node; nguồn chính dùng chung | Cache có thể mất và được nạp lại | Đọc nhiều, chấp nhận chiến lược invalidation/TTL rõ ràng |
+| Single JVM + Map | Accessed by one instance | Lost without custom durable storage | Demos, tests, temporary caches, regenerable data |
+| Multiple JVMs + one Map per JVM | Not shared; each node has independent state | Each Map starts fresh independently | Only when data is strictly node-local and consistency is not required |
+| Multiple JVMs + shared backend | Instances access the same data store | Depends on backend persistence and HA | Multi-instance applications needing shared state |
+| Local cache + durable data source | Cache per node; shared primary source | Cache may be lost and repopulated | Read-heavy workloads accepting clear invalidation/TTL strategies |
 
-Mô hình C chỉ chia sẻ dữ liệu nếu các instance thực sự kết nối tới cùng backend/namespace và dùng cùng quy tắc key, serializer, schema. Cùng dùng tên Repository hoặc cùng dùng Spring Data abstraction không đủ để tạo shared state.
+Model C only shares data if instances actually connect to the same backend/namespace and use the same key rules, serializer, and schema. Simply sharing a Repository name or using the Spring Data abstraction is not enough to create shared state.
 
-## 5. Sticky session không biến Map thành kho dùng chung
+## 5. Sticky Sessions Do Not Turn a Map into a Shared Store
 
-Sticky session có thể giữ một client trên cùng instance trong một khoảng thời gian, nhưng không giải quyết được các vấn đề nền tảng:
+Sticky sessions can keep a client pinned to the same instance for a period of time, but they do not solve the underlying problems:
 
-- Instance có thể bị restart, thay thế hoặc mất kết nối.
-- Request nền, scheduler hoặc message consumer có thể chạy ở node khác.
-- Client có thể chuyển node sau deploy hoặc failover.
-- Hai node vẫn không có cùng Map.
-- Không có cơ chế backup/restore chỉ nhờ sticky routing.
+- An instance can restart, be replaced, or lose connectivity.
+- Background requests, schedulers, or message consumers may run on another node.
+- Clients can switch nodes after a deployment or failover.
+- Two nodes still do not share the same Map.
+- Sticky routing alone provides no backup/restore mechanism.
 
-Sticky session là chính sách định tuyến request. Nó không phải cơ chế sao chép dữ liệu, transaction hay durability. Nếu trạng thái cần tồn tại xuyên qua lần chuyển node, hãy lưu ở backend dùng chung hoặc thiết kế lại dữ liệu để mỗi instance có thể tái tạo an toàn.
+Sticky sessions are a request-routing policy. They are not data replication, transactions, or durability. If state must survive node switches, store it in a shared backend or redesign data so each instance can safely regenerate it.
 
-## 6. Chọn mức độ bền vững theo RPO/RTO
+## 6. Choosing Durability Levels by RPO/RTO
 
-Durability có nhiều mức, từ dữ liệu tạm thời trong heap đến backend có log, snapshot và replication. Các cơ chế cụ thể khác nhau giữa công nghệ, nhưng câu hỏi vận hành tương tự:
+Durability spans a spectrum from ephemeral heap data to backends with logs, snapshots, and replication. Specific mechanisms differ across technologies, yet the operational questions remain similar:
 
-| Mức | Cơ chế khái quát | Rủi ro còn lại |
+| Level | General mechanism | Remaining risk |
 |---|---|---|
-| Volatile memory | Chỉ giữ trong RAM của process | Mất khi process/máy dừng |
-| Periodic snapshot | Chụp trạng thái theo chu kỳ | Có thể mất các thay đổi sau snapshot gần nhất |
-| Append-only log / write-ahead log | Ghi log thay đổi để phục hồi | Phụ thuộc thời điểm flush, fsync và chính sách replay |
-| Replicated storage | Sao chép dữ liệu sang node khác | Replication không luôn đồng nghĩa bản ghi đã bền trên mọi replica |
-| Backup + tested restore | Lưu bản sao có thể phục hồi | Backup có thể cũ, hỏng hoặc không khôi phục kịp RTO |
+| Volatile memory | Held only in process RAM | Lost when process/machine stops |
+| Periodic snapshot | Captures state periodically | Changes after the latest snapshot can be lost |
+| Append-only log / write-ahead log | Logs changes for recovery | Depends on flush timing, fsync, and replay policy |
+| Replicated storage | Copies data to other nodes | Replication does not always mean records are durable on every replica |
+| Backup + tested restore | Stores recoverable copies | Backups may be stale, corrupted, or too slow to meet RTO |
 
-Một backend có thể kết hợp snapshot, log và replication. Cần đọc đúng cam kết của backend về thời điểm xác nhận write, điều kiện failover và khả năng phục hồi sau mất điện hoặc lỗi vùng. Nếu ứng dụng dùng Redis, chẳng hạn, phải đánh giá cấu hình RDB/AOF, fsync policy, replication và backup theo phiên bản Redis đang triển khai; việc dùng Spring Data Redis Repository tự nó không thiết lập các chính sách này.
+A backend may combine snapshots, logs, and replication. Read the backend's exact guarantees regarding write acknowledgment timing, failover conditions, and resilience against power loss or zone failure. If an application uses Redis, for example, evaluate RDB/AOF configuration, fsync policy, replication, and backups for the deployed Redis version; using Spring Data Redis Repositories does not by itself configure these policies.
 
-## 7. Chia sẻ backend không tự bảo đảm nhất quán nghiệp vụ
+## 7. Sharing a Backend Does Not Automatically Guarantee Business Consistency
 
-Khi nhiều instance cùng truy cập backend, chúng có thể cùng đọc và ghi một key. Điều này giải quyết việc chia sẻ trạng thái vật lý, nhưng vẫn cần quyết định cách xử lý cập nhật đồng thời.
+When multiple instances access a backend, they can concurrently read and write the same key. That solves physical state sharing, but you still must decide how to handle concurrent updates.
 
-Ví dụ hai request cùng đọc số dư 100, mỗi request trừ 10 rồi ghi 90. Kết quả cuối có thể là 90 thay vì 80 nếu cả hai thao tác là read-modify-write không được bảo vệ. Backend dùng chung không tự ngăn lost update.
+For example, two requests both read a balance of 100, each subtracts 10, and each writes 90. The final result can end up as 90 instead of 80 if both operations are unprotected read-modify-write sequences. A shared backend does not automatically prevent lost updates.
 
-Các cơ chế cần cân nhắc:
+Mechanisms to consider:
 
-- Atomic increment/decrement hoặc lệnh cập nhật đơn lẻ do backend cung cấp.
-- Compare-and-set hoặc optimistic locking bằng version.
-- Transaction nếu backend và adapter thực sự tham gia cùng transaction.
-- Distributed lock khi có lý do rõ ràng và có lease/fencing phù hợp.
-- Idempotency key để xử lý retry sau timeout hoặc message redelivery.
-- Thiết kế dữ liệu tránh read-modify-write khi có thể.
+- Atomic increment/decrement or single-operation updates provided by the backend.
+- Compare-and-set or optimistic locking using versions.
+- Transactions if the backend and adapter truly participate in the same transaction.
+- Distributed locks when clearly justified, with proper leases/fencing.
+- Idempotency keys to handle retries after timeouts or message redelivery.
+- Data designs that avoid read-modify-write when possible.
 
-Không nên giả định `@Transactional` tự cung cấp isolation cho mọi `KeyValueAdapter`. Phải xác minh transaction manager, adapter và backend hỗ trợ semantics cần thiết.
+Do not assume `@Transactional` automatically provides isolation for every `KeyValueAdapter`. Verify that the transaction manager, adapter, and backend support the required semantics.
 
-## 8. Quy hoạch keyspace khi nhiều ứng dụng và tenant dùng chung
+## 8. Planning Keyspaces When Multiple Applications and Tenants Share a Backend
 
-Khi nhiều service, môi trường hoặc tenant dùng chung backend, keyspace cần tránh xung đột và hỗ trợ vận hành. Một quy ước key có thể bao gồm:
+When multiple services, environments, or tenants share a backend, keyspaces must avoid collisions and support operations. A key convention might look like:
 
 ```text
 <environment>:<application>:<tenant>:<keyspace>:<id>
 prod:customer-api:tenant-42:customers:C-100
 ```
 
-Đây là ví dụ quy ước key vật lý; cách biểu diễn cụ thể phụ thuộc adapter. Các nguyên tắc:
+This is an example physical key convention; exact representation depends on the adapter. Principles:
 
-- Tách môi trường `dev`, `staging`, `prod` để tránh ghi nhầm dữ liệu.
-- Đưa tenant vào namespace nếu backend được chia sẻ giữa nhiều tenant.
-- Đặt tên keyspace ổn định và có tài liệu.
-- Quy định encoding ID, ký tự phân cách và giới hạn độ dài key.
-- Có version hoặc migration plan khi đổi key format.
-- Không đưa thông tin nhạy cảm trực tiếp vào key nếu key có thể xuất hiện trong log/monitoring.
-- Xác thực tenant context ở service; namespace không thay thế authorization.
+- Separate `dev`, `staging`, and `prod` environments to avoid overwriting data by mistake.
+- Include tenant in the namespace if a backend is shared across multiple tenants.
+- Keep keyspace names stable and documented.
+- Define ID encoding, delimiter characters, and key length limits.
+- Have a versioning or migration plan when changing key formats.
+- Never embed sensitive information directly in keys if keys can appear in logs or monitoring.
+- Verify tenant context in services; namespaces do not replace authorization.
 
-Nếu adapter đã tự thêm prefix hoặc keyspace, không nối prefix lần nữa ở tầng service. Quy tắc ghép key nên nằm tại một nơi để read/write/delete luôn dùng cùng địa chỉ.
+If the adapter already prepends a prefix or keyspace, do not prepend it a second time at the service layer. Keep key-composition rules in a single place so reads, writes, and deletes always target the exact same address.
 
-## 9. Serializer và schema phải giống nhau giữa các instance
+## 9. Serializers and Schemas Must Match Across Instances
 
-Shared backend chỉ hoạt động đúng nếu các instance diễn giải value theo cùng hợp đồng. Nếu một node ghi JSON theo schema mới trong khi node khác chỉ hiểu schema cũ, rollout có thể gây lỗi đọc hoặc ghi đè dữ liệu.
+A shared backend works properly only if all instances interpret values under the same contract. If one node writes JSON using a new schema while another node understands only the old schema, a rollout can cause read failures or data corruption.
 
-Trước khi scale nhiều phiên bản song song, hãy thống nhất:
+Before scaling multiple versions concurrently, align on:
 
-- Serializer, encoding và kiểu dữ liệu cho key/value.
-- Schema version và cách đọc dữ liệu của phiên bản cũ/mới.
-- Enum code, format thời gian, decimal precision và null/missing semantics.
-- Keyspace naming và ID generation.
-- Cách xử lý field mới, field bị xóa và unknown field.
-- Trình tự deploy khi hai phiên bản cùng hoạt động trong thời gian rolling update.
+- Serializer, encoding, and data types for keys and values.
+- Schema versioning and how old/new versions read data.
+- Enum codes, date/time formats, decimal precision, and null/missing semantics.
+- Keyspace naming and ID generation.
+- Handling of added fields, removed fields, and unknown fields.
+- Deployment ordering when two versions run side by side during a rolling update.
 
-Một chiến lược an toàn thường là mở rộng schema theo hướng backward-compatible trước, triển khai reader tương thích, ghi format mới sau đó mới loại bỏ field cũ. Migration lớn nên có checkpoint, khả năng chạy lại và đối soát.
+A safe strategy is usually expanding the schema in a backward-compatible way first, deploying compatible readers, writing the new format, and only later removing old fields. Large migrations should support checkpoints, re-entrancy, and reconciliation.
 
-## 10. Cache local kết hợp nguồn dữ liệu bền vững
+## 10. Combining Local Cache with a Durable Data Source
 
-Cache trong mỗi instance có thể giảm latency và tải backend, nhưng cache local là bản sao có thể cũ. Cần xác định nguồn dữ liệu chính (source of truth) và quy tắc invalidation.
+Per-instance caches can reduce latency and backend load, but a local cache is a copy that can become stale. Define the source of truth and invalidation rules clearly.
 
 ```mermaid
 flowchart LR
     A[Request] --> B[Application instance]
     B --> C{Local cache hit?}
-    C -->|Có| D[Trả cache value]
-    C -->|Không| E[Shared durable store]
-    E --> F[Đọc entity]
-    F --> G[Cập nhật cache local]
+    C -->|Yes| D[Return cache value]
+    C -->|No| E[Shared durable store]
+    E --> F[Read entity]
+    F --> G[Update local cache]
     G --> D
     H[Write request] --> E
-    E --> I[Invalidate/update cache theo chính sách]
+    E --> I[Invalidate/update cache per policy]
 ```
 
-Các lựa chọn phổ biến:
+Common options:
 
-- **Cache-aside:** đọc cache trước; miss thì đọc backend và nạp cache. Ghi backend thành công rồi invalidate/update cache.
-- **TTL:** giới hạn thời gian một bản cache có thể cũ, nhưng không bảo đảm mọi node thấy write ngay lập tức.
-- **Event invalidation:** phát sự kiện để các node xóa cache; cần cơ chế giao nhận và xử lý lặp phù hợp.
-- **Versioned cache key:** gắn version vào cache key để tránh dùng dữ liệu cũ sau khi version thay đổi.
+- **Cache-aside:** read cache first; on a miss, read backend and populate cache. On successful backend write, invalidate/update the cache.
+- **TTL:** bounds how long a cached copy can remain stale, though it does not guarantee every node sees writes immediately.
+- **Event invalidation:** broadcast events so nodes clear caches; requires reliable delivery and idempotent handling.
+- **Versioned cache keys:** attach a version to cache keys to avoid serving stale data after version changes.
 
-Nếu dữ liệu cần read-after-write nhất quán, phải xác định cách node ghi làm cho cache ở các node khác được cập nhật hoặc bỏ qua. Không nên dùng Map adapter làm source of truth cho dữ liệu cần chia sẻ và phục hồi.
+If data requires consistent read-after-write, define how the writing node causes caches on other nodes to update or be bypassed. Never use the Map adapter as the source of truth for data that must be shared and recovered.
 
-## 11. Mở rộng ngang và giới hạn backend
+## 11. Horizontal Scaling and Backend Limits
 
-Thêm application instance chỉ tăng năng lực nếu backend cũng chịu được tải tăng thêm. Khi scale-out, các điểm nghẽn có thể chuyển sang:
+Adding application instances increases capacity only if the backend can handle the extra load too. During scale-out, bottlenecks can shift to:
 
-- Số connection và connection pool tới backend.
-- Throughput đọc/ghi và giới hạn command của backend.
-- Hot key hoặc keyspace có phân bố không đều.
-- Query cần scan nhiều value hoặc sort trong bộ nhớ.
-- Secondary index làm tăng chi phí ghi và dung lượng.
-- Payload lớn gây tăng network, serialization và GC.
-- Replication lag hoặc failover làm thay đổi latency/consistency.
+- Connection counts and connection pools to the backend.
+- Read/write throughput and backend command limits.
+- Hot keys or unevenly distributed keyspaces.
+- Queries requiring scanning many values or sorting in memory.
+- Secondary indexes increasing write cost and storage usage.
+- Large payloads inflating network traffic, serialization cost, and GC.
+- Replication lag or failovers altering latency/consistency.
 
-Đo tải end-to-end, không chỉ số request mà một instance xử lý được. Cần benchmark với số instance dự kiến, dữ liệu gần kích thước thật và pattern truy vấn thật. Nếu backend không scale cùng ứng dụng, thêm node có thể chỉ làm tăng contention và lỗi timeout.
+Measure load end-to-end, not just how many requests a single instance can handle. Benchmark with the expected number of instances, realistic data sizes, and realistic query patterns. If the backend does not scale with the application, adding nodes may only increase contention and timeout errors.
 
-## 12. Phân vùng dữ liệu và giới hạn cross-key operation
+## 12. Data Partitioning and Cross-Key Operation Limits
 
-Khi một backend không thể đáp ứng dung lượng hoặc throughput, có thể cần partition/shard dữ liệu. Một chiến lược partition có thể dựa trên tenant, customer ID hoặc hash của key.
+When a single backend cannot meet capacity or throughput demands, data may need to be partitioned/sharded. A partitioning strategy can be based on tenant, customer ID, or key hash.
 
-Trước khi partition, cần xác định:
+Before partitioning, establish:
 
-1. Key nào quyết định partition và quy tắc đó có ổn định không?
-2. Query có luôn biết partition key hay phải tìm trên nhiều partition?
-3. Một nghiệp vụ có cập nhật nhiều partition không?
-4. Làm sao migrate key khi số partition thay đổi?
-5. Backup/restore và disaster recovery được thực hiện theo partition hay toàn bộ dataset?
+1. Which key determines the partition, and is that rule stable?
+2. Do queries always know the partition key, or must they search across multiple partitions?
+3. Does a single business operation update multiple partitions?
+4. How are keys migrated when the partition count changes?
+5. Are backup/restore and disaster recovery performed per partition or across the entire dataset?
 
-Partition có thể cải thiện scale nhưng làm phức tạp truy vấn toàn cục, transaction nhiều key và vận hành. `KeyValueOperations` không tự cung cấp distributed query hoặc transaction xuyên shard. Những khả năng đó phải do backend, adapter hoặc application orchestration triển khai.
+Partitioning can improve scale, but it complicates global queries, multi-key transactions, and operations. `KeyValueOperations` does not automatically provide distributed queries or cross-shard transactions. Those capabilities must be implemented by the backend, adapter, or application orchestration.
 
-## 13. Xử lý sự cố và phục hồi
+## 13. Failure Handling and Recovery
 
-Một thiết kế vận hành cần dự liệu các tình huống thường gặp:
+An operational design must plan for common failure scenarios:
 
-| Sự cố | Hệ quả với Map local | Hệ quả với shared backend | Việc cần chuẩn bị |
+| Incident | Impact on local Map | Impact on shared backend | Preparation required |
 |---|---|---|---|
-| Application process restart | Map mất dữ liệu | Dữ liệu còn tùy backend durability | Readiness check, reconnect, recovery test |
-| Một application instance bị mất | Trạng thái local trên node mất | Instance khác có thể tiếp tục dùng backend | Health check, load balancer, graceful shutdown |
-| Backend unavailable | Mọi thao tác tới adapter có thể thất bại | Nhiều instance cùng bị ảnh hưởng | Timeout, circuit breaker, retry có giới hạn, degraded mode |
-| Backend failover | Không áp dụng cho Map đơn tiến trình | Có thể có gián đoạn hoặc replication lag | Kiểm tra failover semantics và consistency |
-| Dữ liệu bị xóa nhầm | Không có bản sao nếu không lưu riêng | Cần backup/restore hoặc replica phù hợp | Backup, retention, access control, restore runbook |
-| Schema mismatch | Object trong heap thường cùng phiên bản process | Các instance khác phiên bản có thể đọc/ghi khác format | Backward compatibility và rollout plan |
-| Dung lượng đầy | Heap/GC pressure hoặc OOM | Backend từ chối ghi hoặc tăng latency | Capacity alert, quota, retention và load shedding |
+| Application process restart | Map loses data | Data survives per backend durability | Readiness checks, reconnect logic, recovery tests |
+| Loss of one application instance | Local state on that node is lost | Other instances continue using the backend | Health checks, load balancer, graceful shutdown |
+| Backend unavailable | All adapter operations may fail | Multiple instances affected together | Timeouts, circuit breakers, bounded retries, degraded mode |
+| Backend failover | Not applicable to single-process Map | Possible brief interruption or replication lag | Verify failover semantics and consistency |
+| Accidental data deletion | No copy unless persisted separately | Requires appropriate backup/restore or replica | Backups, retention, access control, restore runbook |
+| Schema mismatch | Objects in heap match the process version | Instances on different versions may read/write differing formats | Backward compatibility and rollout plan |
+| Capacity full | Heap/GC pressure or OOM | Backend rejects writes or latency spikes | Capacity alerts, quotas, retention, and load shedding |
 
-Retry cần có giới hạn và chỉ áp dụng khi thao tác an toàn để chạy lại. Timeout không chứng minh backend chưa thực hiện write. Với thao tác không idempotent, cần idempotency token hoặc bước đối soát.
+Retries must be bounded and applied only when an operation is safe to re-run. A timeout does not prove the backend did not execute the write. For non-idempotent operations, use idempotency tokens or reconciliation steps.
 
-## 14. Backup, restore và kiểm chứng durability
+## 14. Backups, Restores, and Verifying Durability
 
-Backup chỉ có giá trị khi có thể phục hồi. Một quy trình có thể gồm:
+A backup is valuable only if it can be restored. A procedure may include:
 
-1. Xác định dữ liệu và keyspace nằm trong phạm vi backup.
-2. Chọn snapshot/log/backup theo khả năng backend và RPO.
-3. Bảo vệ bản backup, quyền truy cập và encryption key.
-4. Kiểm tra tính toàn vẹn và retention.
-5. Restore vào môi trường cô lập để tránh ghi đè dữ liệu đang chạy.
-6. Đối soát số lượng, keyspace, schema version và các invariant nghiệp vụ.
-7. Đo thời gian restore so với RTO.
-8. Ghi runbook và diễn tập định kỳ.
+1. Defining which data and keyspaces are covered by backups.
+2. Selecting snapshots/logs/backups matching backend capabilities and RPO.
+3. Protecting backups, access permissions, and encryption keys.
+4. Verifying integrity and retention.
+5. Restoring into an isolated environment to avoid overwriting live data.
+6. Reconciling counts, keyspaces, schema versions, and business invariants.
+7. Measuring restore duration against RTO.
+8. Writing runbooks and running periodic drills.
 
-Replication không thay thế backup: thao tác xóa hoặc ghi sai có thể được replicate sang replica. Snapshot cũng không tự bảo đảm dữ liệu mới nhất nếu chu kỳ chụp dài hoặc log chưa được flush theo chính sách yêu cầu.
+Replication does not replace backups: erroneous deletes or bad writes can be replicated to replicas. Snapshots also do not guarantee the newest data if snapshot intervals are long or logs have not been flushed according to policy.
 
-Với `MapKeyValueAdapter`, không có backup/restore bền vững mặc định của Map. Nếu ứng dụng cần lưu trạng thái Map ra file, đó là một cơ chế bổ sung do ứng dụng triển khai và cần xử lý atomic write, format version, corruption, locking và recovery. Khi yêu cầu đã bao gồm nhiều tiến trình hoặc độ bền quan trọng, thường nên chọn backend được thiết kế cho các bảo đảm đó.
+With `MapKeyValueAdapter`, there is no default durable Map backup/restore. If an application needs to persist Map state to files, that is an application-implemented mechanism requiring atomic writes, format versioning, corruption handling, locking, and recovery. Once requirements span multiple processes or critical durability, it is usually better to choose a backend built for those guarantees.
 
-## 15. Quan sát vận hành
+## 15. Operational Observability
 
-Theo dõi cả ứng dụng và backend để phát hiện vấn đề trước khi ảnh hưởng người dùng:
+Monitor both the application and the backend to catch issues before users are affected:
 
-- Số lượng key/value theo keyspace và tốc độ tăng trưởng.
-- Tỷ lệ read hit/miss, write/delete và lỗi theo operation.
-- p50/p95/p99 latency của adapter và backend.
-- Timeout, reconnect, connection pool saturation và retry count.
-- Memory/heap, GC pause, OOM risk đối với Map local.
-- Backend memory/disk, replication lag, persistence/backup status.
-- Index size và chi phí query nếu backend hỗ trợ index.
-- Cache hit ratio và stale-read indicators nếu có cache local.
-- Số lần failover, restore drill và thời gian phục hồi thực tế.
+- Key/value counts per keyspace and growth rates.
+- Read hit/miss, write/delete, and error rates per operation.
+- p50/p95/p99 latency for adapters and backends.
+- Timeouts, reconnects, connection pool saturation, and retry counts.
+- Memory/heap usage, GC pauses, and OOM risk for local Maps.
+- Backend memory/disk, replication lag, and persistence/backup status.
+- Index sizes and query cost if the backend supports indexes.
+- Cache hit ratio and stale-read indicators when using a local cache.
+- Failover counts, restore drills, and actual recovery times.
 
-Log nên có operation, keyspace, correlation ID và loại lỗi. Tránh log toàn bộ value hoặc secret. Các metric cần phân biệt lỗi của service, adapter và backend để việc điều tra không dừng ở một thông báo `DataAccessException` chung.
+Logs should include operation, keyspace, correlation ID, and error type. Avoid logging full values or secrets. Metrics should distinguish service, adapter, and backend errors so investigations do not stop at a generic `DataAccessException` message.
 
-## 16. Lộ trình chuyển từ Map sang backend dùng chung
+## 16. Migration Path from Map to a Shared Backend
 
-Nếu ứng dụng bắt đầu bằng Map adapter rồi cần bền vững hoặc nhiều instance, nên thực hiện theo từng bước:
+If an application starts with the Map adapter and later requires durability or multiple instances, proceed step by step:
 
-1. **Xác định hợp đồng dữ liệu:** keyspace, ID, schema, converter, serializer và hành vi null.
-2. **Kiểm tra API đang dùng:** tìm nơi phụ thuộc vào Map-specific behavior, object reference hoặc iteration order.
-3. **Chọn backend:** đánh giá durability, shared access, query/index, transaction, TTL, capacity và vận hành.
-4. **Tạo adapter/configuration riêng:** bảo đảm mọi instance dùng cùng key format, serializer và schema.
-5. **Chạy contract test:** thực hiện cùng bộ kiểm thử CRUD, query, error, concurrency và mapping trên adapter mới.
-6. **Chuẩn bị migration:** chuyển dữ liệu có checkpoint nếu cần giữ dữ liệu cũ; xác định nguồn dữ liệu chính trong giai đoạn chuyển đổi.
-7. **Triển khai nhiều instance có kiểm soát:** kiểm tra read-after-write, duplicate request, failover và schema compatibility.
-8. **Theo dõi và đối soát:** so sánh số lượng key, lỗi, latency và invariant nghiệp vụ trước khi kết thúc chuyển đổi.
+1. **Define the data contract:** keyspaces, IDs, schemas, converters, serializers, and null behavior.
+2. **Audit existing API usage:** find code relying on Map-specific behavior, object references, or iteration order.
+3. **Select a backend:** evaluate durability, shared access, queries/indexes, transactions, TTL, capacity, and operations.
+4. **Create dedicated adapter/configuration:** ensure all instances use the same key format, serializer, and schema.
+5. **Run contract tests:** run the same CRUD, query, error, concurrency, and mapping test suite against the new adapter.
+6. **Prepare migration:** transfer data with checkpoints if legacy data must be kept; define the primary source of truth during cutover.
+7. **Roll out multiple instances cleanly:** test read-after-write, duplicate requests, failover, and schema compatibility.
+8. **Monitor and reconcile:** compare key counts, errors, latency, and business invariants before completing the cutover.
 
-Không nên chạy song song hai nguồn ghi độc lập mà không có quy tắc phân xử. Nếu cần dual-write trong giai đoạn migration, phải có idempotency, retry/repair và đối soát để xử lý trường hợp chỉ một backend ghi thành công.
+Do not run two independent write sources concurrently without arbitration rules. If dual-write is required during migration, include idempotency, retry/repair, and reconciliation to handle cases where only one backend succeeds.
 
-## 17. Ma trận lựa chọn theo tình huống
+## 17. Scenario-Based Selection Matrix
 
-| Tình huống | Lựa chọn ban đầu | Điều kiện để chấp nhận |
+| Scenario | Initial choice | Conditions for acceptance |
 |---|---|---|
-| Demo, bài học, dữ liệu có thể tạo lại | `MapKeyValueAdapter` | Chấp nhận mất dữ liệu khi restart và chỉ dùng trong phạm vi process |
-| Cache local cho mỗi instance | Map hoặc cache local | Có source of truth khác, TTL/invalidation và chấp nhận cache miss/stale theo chính sách |
-| Một instance cần dữ liệu bền vững | Adapter kết nối backend có persistence | Backup/restore và RPO/RTO được xác minh |
-| Nhiều instance cần cùng dữ liệu | Adapter kết nối shared backend | Key/schema thống nhất, connection/HA và concurrency được kiểm thử |
-| Nhiều instance, yêu cầu không mất write quan trọng | Backend có durability/replication phù hợp | Xác minh acknowledgement, commit, failover và restore bằng test sự cố |
-| Dữ liệu lớn, query nhiều thuộc tính | Backend có index/query phù hợp | Query plan, index maintenance và chi phí được đo |
-| Cross-key invariant hoặc update nguyên tử | Backend/API có transaction hoặc atomic primitive | Phạm vi atomicity đúng với nghiệp vụ; có test cạnh tranh |
+| Demos, lessons, regenerable data | `MapKeyValueAdapter` | Data loss on restart is acceptable and scope is single-process |
+| Per-instance local cache | Map or local cache | Another source of truth exists, with TTL/invalidation and policy-approved miss/stale rates |
+| Single instance needing durable data | Adapter to a persistent backend | Backup/restore and RPO/RTO are verified |
+| Multiple instances needing shared data | Adapter to a shared backend | Unified keys/schemas, connection/HA, and concurrency are tested |
+| Multiple instances, zero critical write loss | Backend with appropriate durability/replication | Verify acknowledgments, commits, failover, and restore via fault testing |
+| Large datasets, multi-property queries | Backend with appropriate indexing/querying | Query plans, index maintenance, and costs are measured |
+| Cross-key invariants or atomic updates | Backend/API with transactions or atomic primitives | Atomicity scope matches business needs; concurrency tests exist |
 
-## 18. Checklist trước khi đưa vào production
+## 18. Pre-Production Checklist
 
-- [ ] Đã xác định dữ liệu nào được phép mất và dữ liệu nào phải phục hồi.
-- [ ] Đã chốt RPO, RTO và thời gian lưu dữ liệu.
-- [ ] Đã xác định số instance và phạm vi chia sẻ dữ liệu.
-- [ ] Không dùng Map local làm nguồn dữ liệu chính cho nhiều instance cần trạng thái chung.
-- [ ] Đã chọn backend và adapter có durability/availability phù hợp.
-- [ ] Đã kiểm thử read-after-write, concurrent update và idempotent retry.
-- [ ] Đã thống nhất keyspace, ID, serializer và schema giữa các instance.
-- [ ] Đã đánh giá index, query, sort và phân trang theo tải thực tế.
-- [ ] Đã cấu hình timeout, connection pool, retry và degraded behavior.
-- [ ] Đã có backup, restore runbook và diễn tập phục hồi.
-- [ ] Đã có metrics, alerting, log và ownership vận hành.
-- [ ] Đã kiểm tra rollout nhiều phiên bản và migration dữ liệu.
+- [ ] Identified which data may be lost and which must be recovered.
+- [ ] Finalized RPO, RTO, and data retention durations.
+- [ ] Determined instance count and data-sharing scope.
+- [ ] Not using a local Map as the primary data source for multiple instances needing shared state.
+- [ ] Selected a backend and adapter with appropriate durability/availability.
+- [ ] Tested read-after-write, concurrent updates, and idempotent retries.
+- [ ] Standardized keyspaces, IDs, serializers, and schemas across instances.
+- [ ] Evaluated indexes, queries, sorting, and pagination under realistic load.
+- [ ] Configured timeouts, connection pools, retries, and degraded behavior.
+- [ ] Prepared backups, restore runbooks, and recovery drills.
+- [ ] Put metrics, alerting, logging, and operational ownership in place.
+- [ ] Verified multi-version rollouts and data migration.
 
-## 19. Ghi nhớ
+## 19. Takeaways
 
-- Durability, shared state và scale-out là ba yêu cầu riêng; một abstraction Repository không tự cung cấp cả ba.
-- `MapKeyValueAdapter` giữ dữ liệu trong bộ nhớ của tiến trình; restart có thể làm mất dữ liệu và nhiều JVM không tự chia sẻ cùng Map.
-- Sticky session chỉ định tuyến request, không đồng bộ state, không tạo backup và không cung cấp durability.
-- Nhiều instance dùng chung backend vẫn cần quy tắc xử lý concurrent update, transaction, idempotency và consistency.
-- Keyspace, key encoding, serializer và schema phải thống nhất giữa các node trong thời gian rolling deployment.
-- Cache local là bản sao có thể cũ; cần source of truth, TTL và invalidation rõ ràng.
-- Scale-out ứng dụng không bảo đảm backend scale tương ứng; đo connection, hot key, query, index và throughput end-to-end.
-- Replication không thay thế backup; backup phải được restore và đối soát để chứng minh khả năng phục hồi.
-- Khi chuyển từ Map sang backend bền vững, cần contract test, migration có checkpoint và kế hoạch xử lý dual-write/partial failure.
-- Chọn adapter/backend dựa trên RPO, RTO, consistency, tải, query pattern và khả năng vận hành thực tế.
-
+- Durability, shared state, and scale-out are three distinct requirements; a Repository abstraction alone does not provide all three.
+- `MapKeyValueAdapter` keeps data in process memory; restarts can lose data and multiple JVMs do not share the same Map automatically.
+- Sticky sessions only route requests; they do not synchronize state, create backups, or provide durability.
+- Multiple instances sharing a backend still need rules for concurrent updates, transactions, idempotency, and consistency.
+- Keyspaces, key encoding, serializers, and schemas must stay aligned across nodes during rolling deployments.
+- Local caches are potentially stale copies; define clear sources of truth, TTLs, and invalidation.
+- Scaling out the application does not guarantee the backend scales proportionally; measure connections, hot keys, queries, indexes, and end-to-end throughput.
+- Replication does not replace backups; backups must be restored and reconciled to prove recoverability.
+- Migrating from Map to a durable backend requires contract tests, checkpointed migration, and plans for dual-write/partial failures.
+- Choose an adapter/backend based on RPO, RTO, consistency, load, query patterns, and real operational readiness.

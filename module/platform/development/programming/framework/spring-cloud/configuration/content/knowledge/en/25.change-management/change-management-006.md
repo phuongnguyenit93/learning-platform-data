@@ -1,48 +1,48 @@
-# Triển khai thử trên một nhóm client trước khi mở rộng
+# Pilot Rollout on a Subset of Clients Before Expanding
 
-Một thay đổi cấu hình tập trung có thể ảnh hưởng đồng thời đến nhiều ứng dụng Spring Boot và nhiều replica. Nếu phát hành ngay cho toàn bộ client, lỗi ở một giá trị như database endpoint, timeout, pool size hoặc feature flag có thể lan rộng trước khi đội vận hành kịp phát hiện. Cách an toàn hơn là **triển khai theo từng đợt**, bắt đầu với một nhóm client nhỏ, quan sát kết quả rồi mới mở rộng.
+A centralized configuration change can affect multiple Spring Boot applications and multiple replicas simultaneously. Rolling out immediately to all clients risks spreading an error in a value such as a database endpoint, timeout, pool size, or feature flag before operations can detect it. A safer approach is a **phased rollout**, starting with a small subset of clients, observing the results, and only then expanding.
 
-Trong quy trình này, nhóm thử nghiệm ban đầu được gọi là *pilot* hoặc *canary*. Config Server vẫn cung cấp cấu hình theo application, profile và label; đội vận hành kiểm soát client nào dùng phiên bản cấu hình ứng viên, client nào tiếp tục dùng phiên bản ổn định. Spring Cloud Bus có thể gửi refresh event đến đúng nhóm instance, còn những thay đổi cần khởi động lại được triển khai bằng rollout có kiểm soát.
+In this workflow, the initial test group is called a *pilot* or *canary*. Config Server still serves configuration by application, profile, and label; operators control which clients use the candidate configuration version and which continue using the stable version. Spring Cloud Bus can deliver refresh events to specific instance groups, while changes requiring a restart are deployed via controlled rollouts.
 
-## 1. Vì sao cần triển khai theo nhóm client?
+## 1. Why roll out to a subset of clients?
 
-Giả sử `orders-service` chạy 20 replica ở production. Một thay đổi tăng connection pool hoặc chuyển endpoint database có thể ảnh hưởng đến tất cả replica. Nếu cấu hình mới sai, cả dịch vụ có thể mất kết nối cùng lúc.
+Suppose `orders-service` runs 20 replicas in production. A change that increases connection pool size or switches the database endpoint affects all replicas. If the new configuration is wrong, the entire service can lose connectivity at once.
 
-Triển khai theo nhóm giúp:
+Rolling out by cohort helps:
 
-- Giới hạn phạm vi ảnh hưởng ban đầu khi cấu hình có lỗi.
-- Quan sát hành vi thực tế trên traffic production nhỏ trước khi mở rộng.
-- So sánh metric giữa nhóm dùng cấu hình mới và nhóm giữ cấu hình cũ.
-- Xác minh các thay đổi runtime, refresh và restart trong điều kiện thật.
-- Dừng rollout trước khi lỗi lan đến toàn bộ dịch vụ.
-- Có điểm quay lại rõ ràng bằng label, commit hoặc deployment revision.
+- Limit initial blast radius if the configuration contains an error.
+- Observe real behavior on a small fraction of production traffic before expanding.
+- Compare metrics between the cohort using the new configuration and the cohort keeping the old configuration.
+- Verify runtime behavior, refresh, and restart under real conditions.
+- Halt the rollout before errors spread across the entire service.
+- Maintain a clear rollback point using a label, commit, or deployment revision.
 
-Canary không thay thế review và kiểm thử trước phát hành. Đây là lớp xác nhận bổ sung sau khi thay đổi đã qua review, validation và các kiểm tra bắt buộc.
+Canarying does not replace pre-release review and testing. It is an additional verification layer after changes have already passed review, validation, and mandatory checks.
 
-## 2. Xác định nhóm pilot và phạm vi thay đổi
+## 2. Defining the pilot cohort and change scope
 
-Trước khi tạo nhóm pilot, xác định chính xác:
+Before creating a pilot group, determine precisely:
 
-1. Application nào bị ảnh hưởng?
-2. Profile nào nhận thay đổi, ví dụ `staging` hay `prod`?
-3. Label/branch/commit nào chứa cấu hình ứng viên?
-4. Client nào sẽ dùng cấu hình mới và client nào tiếp tục dùng cấu hình ổn định?
-5. Property nào thay đổi và bean/tài nguyên nào tiêu thụ chúng?
-6. Thay đổi cần refresh hay restart?
-7. Metric, log và health check nào quyết định tiếp tục hay dừng rollout?
+1. Which applications are affected?
+2. Which profile receives the change, e.g., `staging` or `prod`?
+3. Which label/branch/commit holds the candidate configuration?
+4. Which clients will use the new configuration and which will keep the stable configuration?
+5. Which properties change and which beans/resources consume them?
+6. Does the change require a refresh or a restart?
+7. Which metrics, logs, and health checks decide whether to proceed or stop the rollout?
 
-Nhóm pilot nên đủ nhỏ để giới hạn rủi ro nhưng đủ đại diện cho traffic, topology và dependency thực tế. Với dịch vụ nhiều replica, có thể bắt đầu bằng một replica hoặc một workload riêng. Với hệ thống nhiều vùng, nên chọn một vùng hoặc một nhóm instance có thể quan sát độc lập.
+The pilot group should be small enough to limit risk while representative enough of real traffic, topology, and dependencies. For a multi-replica service, you can start with one replica or a dedicated workload. For multi-region systems, pick one region or an independently observable instance group.
 
-Không chọn pilot chỉ dựa trên thứ tự instance ngẫu nhiên. Cần có cách nhận diện ổn định, ví dụ Kubernetes label, deployment riêng, instance group, service tag hoặc danh sách Bus ID được quản lý.
+Do not select the pilot purely based on arbitrary instance order. Use stable identification such as Kubernetes labels, a dedicated deployment, instance groups, service tags, or a managed list of Bus IDs.
 
-## 3. Tách cấu hình ổn định và cấu hình ứng viên bằng Git label
+## 3. Separating stable and candidate configuration with Git labels
 
-Spring Cloud Config cho phép client yêu cầu cấu hình theo application, profile và label. Khi dùng Git backend, label thường là branch, tag hoặc commit. Có thể dùng hai label để tách nhóm:
+Spring Cloud Config lets clients request configuration by application, profile, and label. With a Git backend, a label is typically a branch, tag, or commit. Two labels can separate cohorts:
 
-- `release-stable`: phiên bản đã được chấp nhận cho phần lớn client.
-- `release-canary`: phiên bản ứng viên dành cho nhóm pilot.
+- `release-stable`: version already accepted for the majority of clients.
+- `release-canary`: candidate version intended for the pilot group.
 
-Ví dụ repository:
+Repository example:
 
 ```text
 config-repo
@@ -50,11 +50,11 @@ config-repo
 ├── orders-service.yml
 └── orders-service-prod.yml
 
-release-stable  -> commit đã được xác nhận
-release-canary  -> commit chứa thay đổi đang thử nghiệm
+release-stable  -> verified commit
+release-canary  -> commit containing change under test
 ```
 
-Client pilot có thể được cấu hình dùng label ứng viên:
+Pilot clients can be configured to use the candidate label:
 
 ```yaml
 spring:
@@ -67,7 +67,7 @@ spring:
       label: release-canary
 ```
 
-Nhóm còn lại tiếp tục dùng label ổn định:
+Remaining clients continue using the stable label:
 
 ```yaml
 spring:
@@ -80,19 +80,19 @@ spring:
       label: release-stable
 ```
 
-Các thuộc tính và cách nạp label cần được xác nhận theo phiên bản Spring Cloud Config đang sử dụng. Trong môi trường triển khai, có thể truyền label qua biến môi trường:
+Verify exact properties and label loading behavior against your Spring Cloud Config version. In deployment environments, the label can be passed via an environment variable:
 
 ```bash
 SPRING_CLOUD_CONFIG_LABEL=release-canary
 ```
 
-Label là selector của request cấu hình, không phải cơ chế phân quyền. Config Server vẫn cần xác thực client và giới hạn label mà từng workload được phép đọc.
+A label is a configuration request selector, not an authorization mechanism. Config Server must still authenticate clients and restrict which labels each workload is permitted to read.
 
-### Dùng tag hoặc commit bất biến cho phát hành
+### Using immutable tags or commits for releases
 
-Branch như `release-canary` có thể di chuyển khi có commit mới. Điều đó thuận tiện trong quá trình thử nghiệm nhưng làm kết quả khó tái lập nếu branch thay đổi giữa các lần client fetch.
+A branch like `release-canary` can move when new commits arrive. While convenient during experimentation, this makes results hard to reproduce if the branch changes between client fetches.
 
-Khi cần cố định một candidate đã được review, nên dùng tag hoặc commit SHA:
+When pinning a reviewed candidate, use a tag or commit SHA:
 
 ```yaml
 spring:
@@ -101,42 +101,42 @@ spring:
       label: config-candidate-2026-11-27
 ```
 
-Tag phát hành nên được quản lý như một artifact bất biến theo chính sách repository. Ghi lại commit SHA mà Config Server trả về giúp xác định chính xác nhóm pilot đang dùng phiên bản nào.
+Release tags should be managed as immutable artifacts under repository policy. Recording the commit SHA returned by Config Server identifies the exact version the pilot cohort is running.
 
-## 4. Chọn cách cô lập nhóm pilot
+## 4. Choosing how to isolate the pilot cohort
 
-Có một số cách để tách pilot khỏi phần còn lại:
+There are several ways to separate the pilot from the rest:
 
-| Cách làm | Cách hoạt động | Khi phù hợp |
+| Approach | How it works | When appropriate |
 |---|---|---|
-| Deployment riêng | Tạo deployment/canary replica với cấu hình label riêng. | Kubernetes hoặc nền tảng hỗ trợ nhiều deployment cùng service. |
-| Instance group | Gán một nhóm VM/container vào cohort pilot. | Hệ thống có nhóm instance và rollout theo pool. |
-| Config label riêng | Pilot dùng label ứng viên; nhóm còn lại dùng label ổn định. | Cần kiểm soát chính xác revision cấu hình. |
-| Bus destination | Gửi refresh event đến các Bus ID thuộc nhóm pilot. | Các client đã tham gia cùng Bus và có ID định tuyến rõ ràng. |
-| Endpoint refresh riêng | Gọi refresh đến từng instance pilot. | Nhóm pilot rất nhỏ hoặc cần thao tác có kiểm soát từng node. |
+| Dedicated deployment | Create a canary deployment/replica with its own label configuration. | Kubernetes or platforms supporting multiple deployments per service. |
+| Instance group | Assign a pool of VMs/containers to the pilot cohort. | Systems with instance groups and pool-based rollouts. |
+| Separate config label | Pilot uses the candidate label; others use the stable label. | Need exact control over configuration revisions. |
+| Bus destination | Send refresh events only to Bus IDs belonging to the pilot cohort. | Clients share a Bus and have explicit routable IDs. |
+| Direct refresh endpoint | Call refresh on individual pilot instances. | Very small pilot group or strict per-node control needed. |
 
-Có thể kết hợp nhiều cách. Ví dụ, một deployment riêng xác định cohort pilot, label riêng xác định revision cấu hình và Bus destination giới hạn refresh đến các instance trong deployment đó.
+Approaches can be combined. For instance, a dedicated deployment defines the pilot cohort, a dedicated label selects the configuration revision, and a Bus destination scopes refreshes to instances in that deployment.
 
-Không nên đổi `spring.application.name` chỉ để phân nhóm nếu điều đó làm Config Server tìm sang application context khác. Giữ application name đúng với dịch vụ; dùng deployment metadata, label hoặc Bus ID để xác định cohort.
+Do not change `spring.application.name` solely to segment groups if that causes Config Server to resolve a different application context. Keep the application name faithful to the service; use deployment metadata, labels, or Bus IDs to identify cohorts.
 
-## 5. Dùng Spring Cloud Bus để refresh đúng nhóm
+## 5. Using Spring Cloud Bus to refresh a targeted group
 
-Khi client tham gia Spring Cloud Bus, sự kiện refresh có thể được phát qua broker để nhiều node nhận. Endpoint tổng quát:
+When clients participate in Spring Cloud Bus, refresh events can be broadcast through the broker to multiple nodes. General endpoint:
 
 ```bash
 curl -X POST https://config.internal/actuator/busrefresh
 ```
 
-Lệnh trên phát refresh event đến các node phù hợp trên Bus. Khi chỉ muốn refresh một nhóm, có thể dùng destination của Bus:
+The command above broadcasts a refresh event to matching nodes on the Bus. To refresh only a subset, use a Bus destination:
 
 ```bash
 curl -X POST \
   https://config.internal/actuator/busrefresh/orders-service:canary-**
 ```
 
-Destination được so khớp với `spring.cloud.bus.id` của các node. Mẫu trên chỉ là ví dụ minh họa; cần kiểm tra ID thực tế và cú pháp pattern của phiên bản Spring Cloud Bus đang dùng. Không giả định `spring.application.name` đơn lẻ luôn đủ để phân biệt một replica pilot với các replica khác.
+The destination is matched against each node's `spring.cloud.bus.id`. The pattern above is illustrative only; check actual IDs and pattern syntax for your Spring Cloud Bus version. Do not assume `spring.application.name` alone is enough to distinguish a pilot replica from other replicas.
 
-Một cấu hình Bus ID có thể bao gồm thông tin cohort:
+A Bus ID configuration can include cohort metadata:
 
 ```yaml
 spring:
@@ -148,37 +148,37 @@ spring:
       destination: springCloudBus
 ```
 
-Mỗi instance cần Bus ID duy nhất. Nếu pattern không khớp ID, client sẽ không nhận sự kiện; nếu pattern quá rộng, các client ngoài pilot cũng có thể refresh.
+Every instance needs a unique Bus ID. If the pattern fails to match the ID, clients will miss the event; if the pattern is too broad, non-pilot clients may also refresh.
 
-Trước khi dùng targeted refresh trong production, hãy kiểm tra log nhận event ở pilot và ít nhất một instance stable để xác nhận đúng nhóm nhận sự kiện. Bảo vệ endpoint Bus bằng authentication, authorization và giới hạn mạng quản trị.
+Before using targeted refresh in production, inspect event-receipt logs on the pilot and at least one stable instance to confirm only the intended group received the event. Secure Bus endpoints with authentication, authorization, and administrative network restrictions.
 
-## 6. Phân biệt refresh cấu hình với rollout/restart
+## 6. Distinguishing configuration refresh from rollout/restart
 
-Không phải mọi thay đổi đều áp dụng được bằng refresh event:
+Not every change can be applied through a refresh event:
 
-| Loại thay đổi | Cách áp dụng thường dùng | Lưu ý |
+| Change type | Typical application method | Notes |
 |---|---|---|
-| Giá trị runtime được bean đọc động | Refresh hoặc Bus refresh | Xác minh bean thực sự đọc giá trị mới. |
-| Bean trong `@RefreshScope` | Refresh để invalidate target, tạo target mới khi truy cập | Kiểm tra lifecycle và tài nguyên của target cũ. |
-| `server.port` hoặc listener đã bind | Restart/rollout | Refresh không tự bind lại socket. |
-| `@ConditionalOnProperty` và auto-configuration | Restart application context | Điều kiện không được đánh giá lại chỉ bằng refresh. |
-| JDBC URL, connection pool, broker client | Thường restart hoặc tái tạo tài nguyên chuyên biệt | Cần xử lý connection đang hoạt động và rollback. |
+| Runtime values read dynamically by beans | Refresh or Bus refresh | Verify beans actually read the new value. |
+| Beans in `@RefreshScope` | Refresh invalidates target; new target created on access | Check lifecycle and resources of the old target. |
+| `server.port` or already-bound listeners | Restart/rollout | Refresh does not automatically rebind sockets. |
+| `@ConditionalOnProperty` and auto-configuration | Application context restart | Conditions are not re-evaluated by refresh alone. |
+| JDBC URLs, connection pools, broker clients | Usually restart or specialized resource recreation | Handle active connections and rollback cleanly. |
 
-Với thay đổi startup-only, pilot phải là một rollout nhỏ: tạo instance mới dùng label/cấu hình ứng viên, chờ readiness, chuyển một phần traffic, rồi quan sát. Không dùng `busrefresh` như bằng chứng rằng server port, bean graph hoặc pool đã được tạo lại.
+For startup-only changes, the pilot must be a small rollout: start new instances with the candidate label/config, wait for readiness, shift a portion of traffic, and observe. Do not treat `busrefresh` as proof that server ports, bean graphs, or connection pools have been recreated.
 
-## 7. Quy trình rollout theo từng đợt
+## 7. Phased rollout workflow
 
-Một kế hoạch điển hình có thể gồm các giai đoạn sau:
+A typical plan may include the following phases:
 
-| Giai đoạn | Phạm vi minh họa | Điều kiện chuyển tiếp |
+| Phase | Illustrative scope | Advancement criteria |
 |---|---|---|
-| Chuẩn bị | CI, staging và kiểm thử tích hợp | Cú pháp, contract, security và smoke test đạt yêu cầu. |
-| Canary | 1 instance hoặc khoảng 1–5% traffic | Không có lỗi nghiêm trọng; metric nằm trong ngưỡng. |
-| Mở rộng nhỏ | 5–10% hoặc một nhóm instance tiếp theo | Kết quả ổn định trong thời gian quan sát đã định. |
-| Mở rộng trung bình | 25–50% | Không có xu hướng tăng lỗi/latency hoặc suy giảm dependency. |
-| Hoàn tất | 100% client mục tiêu | Tất cả cohort xác nhận revision và health đạt yêu cầu. |
+| Preparation | CI, staging, and integration tests | Syntax, contract, security, and smoke tests pass. |
+| Canary | 1 instance or ~1–5% of traffic | No critical errors; metrics stay within thresholds. |
+| Small expansion | 5–10% or next instance group | Stable results over the defined observation window. |
+| Medium expansion | 25–50% | No upward trend in errors/latency or dependency degradation. |
+| Completion | 100% of target clients | All cohorts confirm expected revision and healthy status. |
 
-Các tỷ lệ trên chỉ là ví dụ. Quy mô pilot và thời gian quan sát phải dựa trên traffic, số replica, mức độ quan trọng của dịch vụ và khả năng rollback.
+Percentages above are illustrative only. Pilot size and observation duration should be based on traffic, replica count, service criticality, and rollback capability.
 
 ```mermaid
 flowchart TD
@@ -194,72 +194,72 @@ flowchart TD
     H --> I[Verify all clients and record release]
 ```
 
-Không chuyển sang đợt tiếp theo chỉ vì đã hết một khoảng thời gian. Cần có metric và người chịu trách nhiệm xác nhận kết quả.
+Do not advance to the next batch simply because a timer expired. Metrics and an accountable owner must confirm the outcome.
 
-## 8. Theo dõi trong thời gian pilot
+## 8. Monitoring during the pilot
 
-Chọn metric theo loại cấu hình thay đổi. Ví dụ:
+Select metrics according to the type of configuration changed. For example:
 
-- **Ứng dụng:** request rate, error rate, p95/p99 latency, exception count và restart count.
-- **Database:** connection count, pool utilization, connection timeout, query latency và transaction failure.
-- **Messaging:** consumer lag, publish/consume error, reconnect và message processing latency.
-- **Hạ tầng:** CPU, memory, thread pool, file descriptor và network connection.
-- **Cấu hình:** application/profile/label, Git commit SHA, thời điểm fetch, số client refresh thành công và số client còn dùng revision cũ.
+- **Application:** request rate, error rate, p95/p99 latency, exception count, and restart count.
+- **Database:** connection count, pool utilization, connection timeouts, query latency, and transaction failures.
+- **Messaging:** consumer lag, publish/consume errors, reconnects, and message processing latency.
+- **Infrastructure:** CPU, memory, thread pools, file descriptors, and network connections.
+- **Configuration:** application/profile/label, Git commit SHA, fetch timestamp, count of successfully refreshed clients, and count of clients still on the old revision.
 
-So sánh pilot với nhóm stable trong cùng khoảng thời gian. Nếu cả hai nhóm cùng chịu tải hoặc dependency biến động, cần xét đến yếu tố nền trước khi kết luận thay đổi cấu hình là nguyên nhân.
+Compare the pilot against the stable group over the same time window. If both groups face shared load shifts or dependency fluctuations, account for background factors before concluding the configuration change is the root cause.
 
-### Ví dụ tiêu chí chấp nhận
+### Example acceptance criteria
 
-Một nhóm vận hành có thể đặt tiêu chí minh họa:
+An operations team may set illustrative criteria such as:
 
-- Error rate không tăng quá ngưỡng đã thống nhất so với baseline.
-- p95 latency không vượt SLO hoặc ngưỡng regression cho phép.
-- Không phát sinh lỗi kết nối database/broker mới.
-- Readiness và health check ổn định.
-- Không có crash loop, restart bất thường hoặc memory growth rõ rệt.
-- Config Server trả đúng label/commit và client pilot đã áp dụng giá trị mới.
+- Error rate does not increase beyond the agreed threshold over baseline.
+- p95 latency stays within SLO or allowed regression threshold.
+- No new database/broker connection errors appear.
+- Readiness and health checks remain stable.
+- No crash loops, abnormal restarts, or noticeable memory growth.
+- Config Server returns the expected label/commit and pilot clients have applied the new values.
 
-Ngưỡng cụ thể phải lấy từ SLO và baseline của dịch vụ, không dùng một con số chung cho mọi ứng dụng.
+Specific thresholds must come from each service's SLOs and baseline, not a single generic number across all applications.
 
-## 9. Điều kiện dừng và rollback
+## 9. Stop conditions and rollback
 
-Định nghĩa trước các tín hiệu buộc dừng rollout:
+Pre-define signals that force the rollout to stop:
 
-- Error rate tăng vượt ngưỡng hoặc có lỗi nghiệp vụ nghiêm trọng.
-- Latency vượt SLO trong thời gian quan sát.
-- Database pool cạn, connection timeout tăng hoặc transaction failure xuất hiện.
-- Broker lag tăng nhanh hoặc consumer không xử lý được message.
-- Instance mới không đạt readiness hoặc liên tục restart.
-- Client nhận sai application/profile/label hoặc một số client dùng revision không nhất quán.
-- Secret, quyền truy cập hoặc endpoint bảo mật bị cấu hình sai.
+- Error rate exceeds threshold or critical business errors occur.
+- Latency breaches SLO during the observation window.
+- Database pools saturate, connection timeouts rise, or transaction failures appear.
+- Broker lag grows rapidly or consumers fail to process messages.
+- New instances fail readiness or restart repeatedly.
+- Clients receive the wrong application/profile/label or some clients run inconsistent revisions.
+- Secrets, access permissions, or security endpoints are misconfigured.
 
-Khi có tín hiệu dừng:
+When a stop signal triggers:
 
-1. Ngừng mở rộng sang cohort tiếp theo.
-2. Ghi lại thời điểm, commit, label và nhóm client bị ảnh hưởng.
-3. Chuyển pilot về label/revision ổn định hoặc revert thay đổi.
-4. Phát refresh hoặc restart để pilot thực sự nhận cấu hình rollback.
-5. Xác minh health, traffic và metric trở lại baseline.
-6. Giữ lại bằng chứng để phân tích nguyên nhân trước khi thử lại.
+1. Stop expanding to the next cohort.
+2. Record timestamp, commit, label, and affected client group.
+3. Switch the pilot back to the stable label/revision or revert the change.
+4. Trigger refresh or restart so the pilot actually loads the rollback configuration.
+5. Verify health, traffic, and metrics return to baseline.
+6. Preserve evidence for root-cause analysis before retrying.
 
-Rollback cấu hình không chỉ là di chuyển branch. Client đang chạy có thể giữ giá trị cũ trong Environment hoặc tài nguyên đã tạo. Cần xác nhận Config Server trả revision rollback và client đã áp dụng nó.
+Rolling back configuration is not just moving a branch. Running clients may hold old values in `Environment` or already-created resources. Verify Config Server serves the rollback revision and clients have applied it.
 
-## 10. Promote candidate thành phiên bản ổn định
+## 10. Promoting the candidate to stable
 
-Khi pilot và các đợt mở rộng đạt tiêu chí, candidate có thể được promote. Cách promote phụ thuộc chiến lược Git:
+Once the pilot and expansion waves pass criteria, the candidate can be promoted. How promotion works depends on your Git strategy:
 
-- Merge commit đã thử nghiệm vào branch stable.
-- Tạo tag phát hành trỏ đúng commit candidate.
-- Cập nhật manifest triển khai để các client tiếp theo dùng label mới.
-- Ghi nhận commit SHA, application, profile và nhóm client đã xác minh.
+- Merge the tested commit into the stable branch.
+- Create a release tag pointing to the exact candidate commit.
+- Update deployment manifests so subsequent clients use the new label.
+- Record the commit SHA, application, profile, and verified client group.
 
-Nếu dùng branch stable di động, hãy bảo đảm commit được promote chính là commit đã chạy ở pilot. Không tạo lại thay đổi bằng cách copy thủ công các dòng YAML vì có thể phát sinh khác biệt không được thử nghiệm.
+If using a movable stable branch, ensure the promoted commit is the exact commit tested in the pilot. Do not recreate the change by manually copying YAML lines, as untested differences could be introduced.
 
-Sau khi promote, cập nhật nhóm stable theo từng đợt. Nếu client dùng label được pin lúc startup, thay label có thể yêu cầu rollout/restart để client yêu cầu cấu hình theo label mới. Không giả định một refresh thông thường tự thay đổi selector label đã được dùng trong quá trình nạp Config Data.
+After promotion, update the stable group in waves. If clients pin labels at startup, changing labels may require a rollout/restart so clients request configuration under the new label. Do not assume a routine refresh automatically changes the selector label used during Config Data loading.
 
-## 11. Ví dụ kế hoạch pilot cho orders-service
+## 11. Example pilot plan for orders-service
 
-Giả sử cần thay `app.payment.timeout` từ `5s` xuống `3s`:
+Suppose `app.payment.timeout` must change from `5s` to `3s`:
 
 ```yaml
 app:
@@ -267,57 +267,57 @@ app:
     timeout: 3s
 ```
 
-Kế hoạch có thể là:
+A plan could look like this:
 
-1. Tạo commit candidate trong branch/label `release-canary`.
-2. Deploy một replica `orders-service` với `SPRING_CLOUD_CONFIG_LABEL=release-canary` và Bus ID có cohort `canary`.
-3. Giữ các replica còn lại dùng `release-stable`.
-4. Xác minh Config Server trả đúng `label` và `version` cho pilot.
-5. Nếu bean đọc timeout runtime, gửi targeted refresh đến pilot; nếu giá trị được capture lúc startup, restart pilot.
-6. Theo dõi payment timeout, error rate, latency và downstream health.
-7. Nếu ổn định, promote đúng commit candidate sang stable và mở rộng rollout.
-8. Nếu lỗi, chuyển pilot về stable label/revision, refresh hoặc restart rồi xác minh.
+1. Create a candidate commit on branch/label `release-canary`.
+2. Deploy one replica of `orders-service` with `SPRING_CLOUD_CONFIG_LABEL=release-canary` and a Bus ID carrying cohort `canary`.
+3. Keep remaining replicas on `release-stable`.
+4. Verify Config Server returns the expected `label` and `version` for the pilot.
+5. If the bean reads timeout at runtime, send a targeted refresh to the pilot; if captured at startup, restart the pilot.
+6. Monitor payment timeouts, error rates, latency, and downstream health.
+7. If stable, promote the exact candidate commit to stable and expand the rollout.
+8. On failure, switch the pilot back to the stable label/revision, refresh or restart, and verify.
 
-Ví dụ này giả định ứng dụng có thể chạy đồng thời các replica dùng label khác nhau. Cần xác nhận các replica tương thích khi xử lý cùng dữ liệu và traffic; nếu thay đổi schema hoặc protocol không tương thích, phải có kế hoạch migration theo thứ tự an toàn.
+This example assumes the application can safely run replicas on different labels concurrently. Confirm replicas remain compatible when processing shared data and traffic; if schema or protocol changes are incompatible, plan an ordered migration.
 
-## 12. Rủi ro khi nhiều cohort dùng cấu hình khác nhau
+## 12. Risks when multiple cohorts use different configurations
 
-Canary tạo ra giai đoạn hệ thống chạy nhiều phiên bản cấu hình song song. Điều này có thể an toàn với thay đổi timeout hoặc feature flag tương thích, nhưng nguy hiểm với thay đổi schema, protocol hoặc dữ liệu dùng chung.
+Canarying creates a period where multiple configuration versions run side by side. This can be safe for compatible timeout or feature-flag changes, yet dangerous for schema, protocol, or shared-data changes.
 
-Các rủi ro cần đánh giá:
+Risks to evaluate:
 
-- **Tương thích ngược:** phiên bản mới và cũ có thể cùng đọc/ghi dữ liệu trong thời gian rollout.
-- **Shared resources:** hai cohort cùng kết nối một database/broker nhưng dùng cấu hình pool hoặc protocol khác nhau.
-- **Cross-service contract:** service A đã dùng endpoint mới trong khi service B chưa được cập nhật.
-- **Secret rotation:** credential cũ có thể bị thu hồi trước khi tất cả cohort chuyển sang credential mới.
-- **Configuration drift:** một cohort không nhận event hoặc vẫn giữ label/commit cũ.
-- **Rollback compatibility:** phiên bản cấu hình cũ có còn hoạt động với dữ liệu hoặc tài nguyên đã được thay đổi không?
+- **Backward compatibility:** new and old versions may read/write shared data concurrently during rollout.
+- **Shared resources:** two cohorts connect to the same database/broker using different pool or protocol settings.
+- **Cross-service contract:** service A already uses a new endpoint while service B is not yet updated.
+- **Secret rotation:** old credentials may be revoked before all cohorts migrate to new credentials.
+- **Configuration drift:** a cohort misses an event or stays on an older label/commit.
+- **Rollback compatibility:** will the old configuration version still work with data or resources that have already changed?
 
-Với thay đổi không tương thích, cần tách thành nhiều bước: chuẩn bị hạ tầng tương thích cả hai phiên bản, rollout client, xác minh, rồi mới loại bỏ cấu hình cũ. Không dùng canary refresh để thay thế quy trình migration có phụ thuộc thứ tự.
+For incompatible changes, split into multiple steps: prepare infrastructure compatible with both versions, roll out clients, verify, and only then remove old configuration. Do not use canary refresh as a substitute for ordered migration workflows.
 
-## 13. Ghi nhận và audit từng đợt phát hành
+## 13. Recording and auditing each rollout wave
 
-Mỗi đợt rollout nên lưu:
+Every rollout wave should record:
 
-- PR và commit SHA đã được phê duyệt.
-- Config Server label và `version` trả về.
-- Application/profile và danh sách cohort.
-- Instance/Bus ID nhận refresh event.
-- Thời gian bắt đầu, kết thúc và người xác nhận.
-- Metric trước/sau và kết quả health check.
-- Lý do tiếp tục, dừng hoặc rollback.
-- Revision ổn định cuối cùng sau promote.
+- Approved PR and commit SHA.
+- Config Server label and returned `version`.
+- Application/profile and cohort list.
+- Instance/Bus IDs that received the refresh event.
+- Start time, end time, and verifier.
+- Before/after metrics and health check outcomes.
+- Reason to proceed, halt, or roll back.
+- Final stable revision after promotion.
 
-Thông tin này giúp trả lời câu hỏi “client nào đang chạy cấu hình nào?” khi có sự cố. Không ghi plaintext secret, token hoặc toàn bộ Environment chứa dữ liệu nhạy cảm vào audit log.
+This information answers "which client is running which configuration?" during an incident. Never record plaintext secrets, tokens, or entire Environments containing sensitive data in audit logs.
 
-## 14. Tổng kết
+## 14. Summary
 
-- Triển khai theo nhóm client giúp giới hạn phạm vi ảnh hưởng và kiểm chứng cấu hình trên traffic thực tế trước khi mở rộng.
-- Xác định pilot cohort ổn định bằng deployment metadata, instance group hoặc Bus ID; không chọn ngẫu nhiên.
-- Dùng Git label/branch/tag để tách cấu hình stable và canary; ưu tiên ghi nhận commit SHA hoặc tag bất biến cho candidate đã thử nghiệm.
-- Spring Cloud Bus có thể targeted refresh theo destination, nhưng pattern phải khớp Bus ID thực tế và được kiểm tra trước.
-- Phân biệt refresh runtime với restart/rollout cho thay đổi startup-only.
-- Mở rộng theo từng đợt dựa trên metric, health và tiêu chí chấp nhận đã định trước.
-- Dừng rollout khi vượt ngưỡng; rollback phải khiến client thực sự fetch và áp dụng revision ổn định.
-- Khi nhiều cohort chạy song song, đánh giá tương thích dữ liệu, protocol, secret và khả năng rollback.
-- Ghi lại commit, label, cohort, kết quả và người phê duyệt để truy vết cấu hình đang chạy.
+- Rolling out to a subset of clients limits blast radius and validates configuration on real traffic before expanding.
+- Identify the pilot cohort deterministically using deployment metadata, instance groups, or Bus IDs—never arbitrarily.
+- Use Git labels/branches/tags to separate stable and candidate configuration; prefer immutable commit SHAs or tags for tested candidates.
+- Spring Cloud Bus supports targeted refreshes by destination, but patterns must match actual Bus IDs and be tested beforehand.
+- Distinguish runtime refresh from restart/rollout for startup-only changes.
+- Expand in waves based on metrics, health, and predefined acceptance criteria.
+- Stop rollout when thresholds breach; rollback must ensure clients actually fetch and apply the stable revision.
+- When multiple cohorts run in parallel, evaluate data, protocol, secret, and rollback compatibility.
+- Record commits, labels, cohorts, outcomes, and approvers to maintain traceability of active configuration.

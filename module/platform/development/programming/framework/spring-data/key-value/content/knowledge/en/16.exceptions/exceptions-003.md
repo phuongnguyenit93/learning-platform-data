@@ -1,71 +1,71 @@
-# KeyValuePersistenceExceptionTranslator và UncategorizedKeyValueException
+# KeyValuePersistenceExceptionTranslator and UncategorizedKeyValueException
 
-Khi thao tác với kho khóa–giá trị thất bại, adapter có thể phát sinh exception từ thư viện backend hoặc từ chính quá trình xử lý dữ liệu. Spring Data KeyValue dùng `KeyValuePersistenceExceptionTranslator` để chuyển các lỗi runtime phù hợp sang hệ thống exception chung của Spring DAO. Khi không thể xác định một nhóm lỗi cụ thể hơn, `UncategorizedKeyValueException` là loại exception dành cho lỗi KeyValue chưa được phân loại rõ.
+When an operation against a key-value store fails, the adapter may throw an exception from the backend library or from data processing itself. Spring Data KeyValue uses `KeyValuePersistenceExceptionTranslator` to convert eligible runtime exceptions into Spring DAO's unified exception hierarchy. When a more specific error category cannot be determined, `UncategorizedKeyValueException` serves as the exception type for KeyValue errors that are not yet specifically classified.
 
-Trong `SPRING_DATA_KEY_VALUE`, cơ chế này tạo ranh giới giữa exception riêng của adapter/backend và exception mà tầng Repository hoặc service có thể xử lý. Nó giúp ứng dụng làm việc với hệ thống `DataAccessException` thống nhất, nhưng không xóa mất nguyên nhân gốc. Khi nhận một lỗi chưa phân loại, cần đọc message, cause và root cause để xác định lỗi thật sự.
+In `SPRING_DATA_KEY_VALUE`, this mechanism establishes a boundary between adapter/backend-specific exceptions and exceptions that the repository or service layer can handle. It lets the application work with the unified `DataAccessException` hierarchy without erasing the root cause. When receiving an uncategorized error, inspect its message, `cause`, and root cause to identify the actual failure.
 
-## 1. Vì sao cần dịch exception?
+## 1. Why Is Exception Translation Needed?
 
-Mỗi backend có thể sử dụng thư viện và kiểu exception riêng. Một lỗi kết nối, lỗi dữ liệu, lỗi thao tác hoặc lỗi trạng thái có thể mang kiểu exception khác nhau giữa các adapter. Nếu tầng nghiệp vụ phải hiểu toàn bộ các exception riêng của từng backend, mã ứng dụng sẽ phụ thuộc chặt vào công nghệ lưu trữ.
+Each backend can use its own library and exception types. A connection failure, data error, operation failure, or state error can carry different exception types across adapters. If the business layer had to understand every backend-specific exception, application code would become tightly coupled to the storage technology.
 
-Spring DAO cung cấp một hệ thống exception chung dựa trên `DataAccessException`. `PersistenceExceptionTranslator` định nghĩa hợp đồng để chuyển một `RuntimeException` thành exception trong hệ thống này nếu có thể.
+Spring DAO provides a common exception hierarchy rooted at `DataAccessException`. `PersistenceExceptionTranslator` defines the contract for converting a `RuntimeException` into an exception within this hierarchy when possible.
 
-Lợi ích chính:
+Key benefits:
 
-- **Giảm phụ thuộc backend:** service có thể bắt nhóm `DataAccessException` thay vì phải biết mọi exception từ thư viện adapter.
-- **Giữ ngữ nghĩa lỗi:** các lỗi đã nhận diện có thể được chuyển thành loại cụ thể hơn, ví dụ lỗi truy xuất hoặc lỗi trùng key khi implementation cung cấp mapping tương ứng.
-- **Giữ nguyên nguyên nhân:** exception được dịch thường giữ exception gốc làm `cause`, giúp chẩn đoán sâu hơn.
-- **Tạo điểm mở rộng:** ứng dụng hoặc adapter có thể cung cấp translator tùy chỉnh khi cần quy tắc ánh xạ riêng.
+- **Reduced backend coupling:** services can catch `DataAccessException` categories instead of knowing every exception from an adapter library.
+- **Preserved error semantics:** recognized errors can be translated into more specific types, such as retrieval failures or duplicate-key errors when the implementation provides a corresponding mapping.
+- **Preserved root cause:** translated exceptions typically retain the original exception as `cause`, aiding deeper diagnosis.
+- **Extensibility point:** applications or adapters can supply a custom translator when custom mapping rules are needed.
 
-Exception translation không phải retry, rollback hay sửa dữ liệu. Nó chỉ thay đổi cách lỗi được biểu diễn ở ranh giới Spring Data.
+Exception translation is not retry, rollback, or data repair. It only changes how errors are represented at the Spring Data boundary.
 
-## 2. Hợp đồng `PersistenceExceptionTranslator`
+## 2. The `PersistenceExceptionTranslator` Contract
 
-`KeyValuePersistenceExceptionTranslator` triển khai interface `PersistenceExceptionTranslator` trong Spring DAO. Phương thức chính là:
+`KeyValuePersistenceExceptionTranslator` implements the `PersistenceExceptionTranslator` interface in Spring DAO. The primary method is:
 
 ```java
 DataAccessException translateExceptionIfPossible(RuntimeException exception);
 ```
 
-Kết quả có thể là:
+The result can be:
 
-- Một `DataAccessException` nếu translator nhận diện và chuyển được exception.
-- `null` nếu translator không xử lý exception đó; khi đó cơ chế gọi có thể tiếp tục ném exception runtime ban đầu.
+- A `DataAccessException` if the translator recognizes and converts the exception.
+- `null` if the translator does not handle that exception; in this case, the calling mechanism can continue throwing the original runtime exception.
 
-Việc trả về `null` là một phần của hợp đồng. Vì vậy, không nên giả định mọi `RuntimeException` đều được chuyển thành `UncategorizedKeyValueException`.
+Returning `null` is part of the contract. Therefore, do not assume every `RuntimeException` is converted into `UncategorizedKeyValueException`.
 
 ```mermaid
 flowchart TD
-    A[RuntimeException từ thao tác lưu trữ] --> B[PersistenceExceptionTranslator]
-    B --> C{Có thể dịch exception?}
-    C -->|Có| D[DataAccessException]
-    C -->|Không| E[Trả về null]
-    D --> F[Caller nhận exception đã dịch]
-    E --> G[Caller tiếp tục nhận exception gốc]
+    A[RuntimeException from storage operation] --> B[PersistenceExceptionTranslator]
+    B --> C{Can translate exception?}
+    C -->|Yes| D[DataAccessException]
+    C -->|No| E[Return null]
+    D --> F[Caller receives translated exception]
+    E --> G[Caller still receives original exception]
 ```
 
-Hợp đồng translator cho phép nhiều implementation tham gia. Một adapter có thể cung cấp translator riêng để nhận diện exception của thư viện backend, trong khi translator chung của KeyValue cung cấp cách chuyển đổi cơ bản cho hạ tầng KeyValue.
+The translator contract allows multiple implementations to participate. An adapter can provide its own translator to recognize backend library exceptions, while the general KeyValue translator provides baseline translation for the KeyValue infrastructure.
 
-## 3. Vai trò của `KeyValuePersistenceExceptionTranslator`
+## 3. Role of `KeyValuePersistenceExceptionTranslator`
 
-`KeyValuePersistenceExceptionTranslator` nằm trong package:
+`KeyValuePersistenceExceptionTranslator` is located in package:
 
 ```java
 org.springframework.data.keyvalue.core
 ```
 
-Đây là implementation `PersistenceExceptionTranslator` dành cho các kho key–value. Nhiệm vụ của nó là chuyển runtime exception sang hệ thống `org.springframework.dao` khi có thể.
+It is the `PersistenceExceptionTranslator` implementation for key-value stores. Its job is to translate runtime exceptions into the `org.springframework.dao` hierarchy whenever possible.
 
-Trong `KeyValueTemplate`, translator mặc định được sử dụng cho việc chuyển đổi runtime exception phát sinh khi thực thi thao tác với adapter. Template cũng cung cấp cấu hình `setExceptionTranslator(...)` để thay translator mặc định bằng một implementation khác.
+In `KeyValueTemplate`, a default translator is used to convert runtime exceptions thrown while executing adapter operations. The template also provides `setExceptionTranslator(...)` to replace the default translator with another implementation.
 
-Luồng xử lý khái niệm:
+Conceptual flow:
 
-1. Repository gọi `KeyValueOperations`.
-2. `KeyValueTemplate` thực thi thao tác thông qua `KeyValueAdapter`.
-3. Adapter hoặc backend phát sinh `RuntimeException`.
-4. Template gọi `translateExceptionIfPossible` trên translator đã cấu hình.
-5. Nếu nhận được `DataAccessException`, Template ném exception đã dịch.
-6. Nếu translator trả `null`, Template giữ nguyên exception runtime ban đầu.
+1. The repository invokes `KeyValueOperations`.
+2. `KeyValueTemplate` executes the operation through `KeyValueAdapter`.
+3. The adapter or backend throws a `RuntimeException`.
+4. The template calls `translateExceptionIfPossible` on the configured translator.
+5. If a `DataAccessException` is returned, the template throws the translated exception.
+6. If the translator returns `null`, the template keeps the original runtime exception.
 
 ```mermaid
 sequenceDiagram
@@ -75,28 +75,28 @@ sequenceDiagram
     participant Adapter as KeyValueAdapter
     participant Backend as Backend
 
-    Repo->>Template: gọi thao tác KeyValue
-    Template->>Adapter: thực thi đọc/ghi/xóa
-    Adapter->>Backend: thao tác backend
+    Repo->>Template: invoke KeyValue operation
+    Template->>Adapter: execute read/write/delete
+    Adapter->>Backend: backend operation
     Backend-->>Adapter: RuntimeException
     Adapter-->>Template: RuntimeException
     Template->>Translator: translateExceptionIfPossible(exception)
-    alt Translator chuyển được
+    alt Translator succeeds
         Translator-->>Template: DataAccessException
-        Template-->>Repo: ném exception đã dịch
-    else Không có ánh xạ phù hợp
+        Template-->>Repo: throw translated exception
+    else No matching mapping
         Translator-->>Template: null
-        Template-->>Repo: ném exception runtime ban đầu
+        Template-->>Repo: throw original runtime exception
     end
 ```
 
-Không nên coi translator là nơi duy nhất có thể tạo exception trong toàn bộ luồng. Một số lỗi được phát trực tiếp bởi Template, Repository hoặc validation trước khi gọi adapter; các lỗi đó có thể đã thuộc `DataAccessException` hoặc một loại exception khác ngay từ đầu.
+Do not assume the translator is the only place capable of producing exceptions in the entire flow. Some errors are thrown directly by the template, repository, or validation before calling the adapter; those errors may already belong to `DataAccessException` or another exception type from the start.
 
-## 4. `UncategorizedKeyValueException` là gì?
+## 4. What Is `UncategorizedKeyValueException`?
 
-`UncategorizedKeyValueException` là exception trong package `org.springframework.data.keyvalue.core`. Lớp này kế thừa `UncategorizedDataAccessException`, thuộc hệ thống `DataAccessException` của Spring.
+`UncategorizedKeyValueException` is an exception in the `org.springframework.data.keyvalue.core` package. It extends `UncategorizedDataAccessException`, part of Spring's `DataAccessException` hierarchy.
 
-Phân cấp kế thừa:
+Inheritance hierarchy:
 
 ```text
 RuntimeException
@@ -107,15 +107,15 @@ RuntimeException
                   └── UncategorizedKeyValueException
 ```
 
-Ý nghĩa của tên “Uncategorized” là lỗi lưu trữ đã được đưa vào hệ exception của Spring, nhưng chưa thể gắn với một nhóm lỗi cụ thể hơn. Đây là kiểu exception có ích khi cần giữ nguyên ranh giới KeyValue trong khi vẫn bảo toàn thông tin về nguyên nhân backend.
+The word "Uncategorized" means the storage error has been brought into Spring's exception hierarchy, though it could not be assigned to a more specific error category. This exception type is useful when you need to maintain the KeyValue boundary while preserving details about the backend cause.
 
-Constructor công khai nhận message và cause:
+The public constructor accepts a message and a cause:
 
 ```java
 public UncategorizedKeyValueException(String message, Throwable cause)
 ```
 
-Ví dụ tạo exception để minh họa cấu trúc cause:
+Example constructing the exception to illustrate the cause structure:
 
 ```java
 RuntimeException backendCause = new RuntimeException(
@@ -129,49 +129,49 @@ UncategorizedKeyValueException exception =
         );
 ```
 
-Trong ứng dụng thông thường, không cần tự tạo exception này cho mọi lỗi. Hãy để Template và translator thực hiện chuyển đổi theo cấu hình. Việc tự bọc exception chỉ phù hợp khi đang triển khai adapter hoặc một ranh giới tích hợp cần biểu diễn lỗi chưa phân loại theo hợp đồng Spring DAO.
+In normal applications, there is no need to manually instantiate this exception for every failure. Let the template and translator perform translation as configured. Manually wrapping exceptions is only appropriate when implementing an adapter or an integration boundary that needs to represent unclassified errors according to the Spring DAO contract.
 
-## 5. Phân biệt lỗi chưa phân loại với các loại `DataAccessException` cụ thể
+## 5. Distinguishing Uncategorized Errors from Specific `DataAccessException` Types
 
-`DataAccessException` là lớp gốc chung cho lỗi truy cập dữ liệu. Các lớp con cụ thể hơn biểu đạt loại lỗi mà tầng gọi có thể xử lý khác nhau.
+`DataAccessException` is the common root class for data access errors. More specific subclasses express failure modes that callers can handle differently.
 
-| Exception | Ý nghĩa khái quát | Cách ứng dụng thường phản ứng |
+| Exception | General Meaning | Typical Application Response |
 |---|---|---|
-| `DuplicateKeyException` | Thao tác thêm mới gặp key đã tồn tại | Trả lỗi xung đột hoặc xử lý theo quy tắc cập nhật |
-| `DataRetrievalFailureException` | Không thể lấy dữ liệu theo thao tác yêu cầu | Kiểm tra dữ liệu, trạng thái backend và cause |
-| `InvalidDataAccessApiUsageException` | API truy cập dữ liệu được gọi sai cách hoặc tham số không hợp lệ | Sửa logic gọi API hoặc validation |
-| `UncategorizedKeyValueException` | Lỗi KeyValue chưa được phân loại cụ thể hơn | Đọc cause/root cause, log đầy đủ và quyết định cách xử lý theo nguyên nhân |
+| `DuplicateKeyException` | Insert operation encountered an existing key | Return a conflict error or handle per update rules |
+| `DataRetrievalFailureException` | Unable to retrieve data for the requested operation | Check data, backend state, and cause |
+| `InvalidDataAccessApiUsageException` | Data access API was called improperly or with invalid arguments | Fix API invocation logic or validation |
+| `UncategorizedKeyValueException` | KeyValue error not classified more specifically | Read cause/root cause, log thoroughly, and decide handling based on root cause |
 
-Bảng trên mô tả ngữ nghĩa chung của các loại exception, không phải cam kết rằng `KeyValuePersistenceExceptionTranslator` ánh xạ mọi lỗi backend vào chính xác từng lớp đó. Việc ánh xạ cụ thể phụ thuộc translator, adapter và phiên bản Spring Data. Một số exception như `DuplicateKeyException` có thể được tạo trực tiếp bởi thao tác insert trong Template hoặc adapter thay vì được translator suy luận từ exception backend.
+The table above describes the general semantics of these exception types, not a guarantee that `KeyValuePersistenceExceptionTranslator` maps every backend error to those exact classes. Specific mappings depend on the translator, adapter, and Spring Data version. Some exceptions such as `DuplicateKeyException` may be created directly by an insert operation in the template or adapter rather than inferred from a backend exception by the translator.
 
-## 6. Vì sao vẫn cần giữ cause?
+## 6. Why Must the Cause Still Be Preserved?
 
-`UncategorizedKeyValueException` có hai thông tin khác nhau:
+`UncategorizedKeyValueException` carries two distinct pieces of information:
 
-- **Message bên ngoài:** mô tả thao tác KeyValue thất bại ở mức mà ứng dụng có thể hiểu.
-- **Cause bên trong:** giữ exception gốc do adapter hoặc thư viện backend phát ra.
+- **Outer message:** describes the failed KeyValue operation at a level the application can understand.
+- **Inner cause:** holds the original exception thrown by the adapter or backend library.
 
-Ví dụ một stack trace có thể cho thấy:
+For example, a stack trace might show:
 
 ```text
 UncategorizedKeyValueException: Key-value operation failed
   caused by: IllegalStateException: backend connection is closed
 ```
 
-Loại exception bên ngoài giúp caller xử lý theo hệ exception Spring. Cause cho biết lý do cụ thể hơn. Nếu chỉ log message ngoài hoặc tạo exception mới mà không truyền cause, thông tin quan trọng như timeout, kết nối đóng, dữ liệu sai định dạng hoặc lỗi thư viện có thể bị mất.
+The outer exception type helps callers handle it within Spring's exception hierarchy. The cause provides the specific reason. If you only log the outer message or construct a new exception without passing the cause, critical information such as timeouts, closed connections, malformed data, or library bugs can be lost.
 
-Khi chẩn đoán, nên xem:
+When diagnosing, inspect:
 
-- `getMessage()` để đọc thông báo ở lớp ngoài.
-- `getCause()` để kiểm tra exception trực tiếp gây ra lỗi.
-- `getRootCause()` hoặc `getMostSpecificCause()` để lần tới nguyên nhân sâu nhất.
-- Stack trace đầy đủ để xác định lớp adapter/backend nơi lỗi phát sinh.
+- `getMessage()` to read the outer message.
+- `getCause()` to examine the immediate exception causing the failure.
+- `getRootCause()` or `getMostSpecificCause()` to trace down to the deepest cause.
+- The full stack trace to identify the adapter/backend class where the failure originated.
 
-Không nên trả nguyên stack trace nội bộ cho HTTP client. Hãy log ở server với correlation ID và trả thông báo an toàn, phù hợp với API.
+Do not return raw internal stack traces to HTTP clients. Log them on the server with a correlation ID and return a safe, API-appropriate response.
 
-## 7. Cách bắt và xử lý lỗi ở tầng service
+## 7. Catching and Handling Errors in the Service Layer
 
-Service có thể bắt `DataAccessException` để xử lý nhóm lỗi lưu trữ thống nhất:
+Services can catch `DataAccessException` to handle storage errors uniformly:
 
 ```java
 import org.springframework.dao.DataAccessException;
@@ -190,8 +190,8 @@ public class CustomerService {
         try {
             return repository.save(customer);
         } catch (DataAccessException ex) {
-            // Ghi log kỹ thuật với context phù hợp.
-            // Chuyển sang exception của ứng dụng nếu cần.
+            // Log technical details with appropriate context.
+            // Convert to an application exception if needed.
             throw new CustomerStorageException(
                     "Unable to save customer", ex
             );
@@ -200,9 +200,9 @@ public class CustomerService {
 }
 ```
 
-`CustomerStorageException` là exception do ứng dụng định nghĩa. Việc giữ `ex` làm cause giúp không mất thông tin của `UncategorizedKeyValueException` hoặc exception DAO cụ thể bên dưới.
+`CustomerStorageException` is an application-defined exception. Passing `ex` as the cause ensures information from `UncategorizedKeyValueException` or the underlying DAO exception is not lost.
 
-Nếu muốn xử lý riêng lỗi chưa phân loại:
+If you want to handle uncategorized errors separately:
 
 ```java
 import org.springframework.dao.DataAccessException;
@@ -212,41 +212,41 @@ try {
     repository.save(customer);
 } catch (UncategorizedKeyValueException ex) {
     Throwable rootCause = ex.getMostSpecificCause();
-    // Ghi nhận lỗi chưa phân loại và root cause để điều tra.
+    // Record the uncategorized error and root cause for investigation.
 } catch (DataAccessException ex) {
-    // Xử lý các lỗi truy cập dữ liệu khác.
+    // Handle other data access errors.
 }
 ```
 
-Đặt catch cụ thể trước catch tổng quát vì `UncategorizedKeyValueException` cũng là một `DataAccessException`. Không bắt `RuntimeException` quá rộng nếu service không có chính sách xử lý cho mọi lỗi runtime; làm vậy có thể che giấu lỗi lập trình không liên quan tới backend.
+Place the specific catch before the general catch because `UncategorizedKeyValueException` is also a `DataAccessException`. Do not catch `RuntimeException` too broadly if the service lacks a policy for every runtime error; doing so can hide programming bugs unrelated to the backend.
 
-## 8. Khi nào nên retry?
+## 8. When Should You Retry?
 
-Không nên retry chỉ vì exception thuộc `DataAccessException` hoặc có tên `UncategorizedKeyValueException`. Việc retry phụ thuộc nguyên nhân gốc và tính an toàn của thao tác.
+Do not retry simply because an exception is a `DataAccessException` or named `UncategorizedKeyValueException`. Retrying depends on the root cause and the safety of the operation.
 
-| Nguyên nhân có thể | Retry có thể phù hợp? | Điều cần kiểm tra |
+| Possible Cause | Could Retry Be Appropriate? | What to Check |
 |---|---|---|
-| Timeout tạm thời hoặc kết nối bị gián đoạn | Có thể, nếu thao tác an toàn khi chạy lại | Backend có thể đã xử lý yêu cầu trước khi timeout hay chưa? |
-| Dữ liệu hoặc tham số không hợp lệ | Thường không | Sửa dữ liệu đầu vào hoặc logic gọi API |
-| Key trùng khi insert | Thường không lặp nguyên thao tác insert | Xác định nghiệp vụ muốn từ chối hay cập nhật |
-| Lỗi trạng thái hoặc cấu hình adapter | Không nên retry liên tục | Kiểm tra cấu hình và trạng thái tài nguyên |
-| Lỗi chưa xác định | Chưa thể quyết định | Phân tích cause/root cause và đối chiếu log backend |
+| Transient timeout or interrupted connection | Potentially, if the operation is safe to re-run | Could the backend have already processed the request before timing out? |
+| Invalid data or parameters | Usually not | Fix the input data or API call logic |
+| Duplicate key on insert | Usually do not repeat the same insert | Decide whether business rules reject or update |
+| Adapter state or configuration error | Do not retry continuously | Check configuration and resource state |
+| Undetermined error | Cannot decide yet | Analyze cause/root cause and cross-check backend logs |
 
-Nếu thao tác có thể đã được backend thực hiện trước khi phản hồi bị mất, retry có thể tạo tác dụng phụ lặp. Hãy sử dụng idempotency key, thao tác ghi có điều kiện hoặc bước đối soát khi nghiệp vụ yêu cầu.
+If the operation might already have been executed by the backend before the response was lost, retrying can produce duplicate side effects. Use an idempotency key, conditional write, or reconciliation step when required by business logic.
 
-## 9. Tùy chỉnh translator cho adapter riêng
+## 9. Customizing a Translator for a Specific Adapter
 
-Nếu ứng dụng tích hợp adapter có exception đặc thù, có thể cung cấp `PersistenceExceptionTranslator` riêng. Translator tùy chỉnh nên:
+If the application integrates an adapter with custom exceptions, it can provide its own `PersistenceExceptionTranslator`. A custom translator should:
 
-1. Nhận diện đúng các exception thuộc thư viện/backend mà nó phụ trách.
-2. Chuyển chúng thành loại `DataAccessException` phù hợp khi có đủ thông tin.
-3. Trả `null` khi không thể xử lý để translator khác hoặc caller có cơ hội xử lý tiếp.
-4. Giữ exception gốc làm cause khi tạo exception mới.
-5. Không biến lỗi lập trình hoặc lỗi tham số thành lỗi backend một cách tùy tiện.
+1. Accurately recognize exceptions belonging to the library/backend it owns.
+2. Convert them into an appropriate `DataAccessException` type when sufficient information exists.
+3. Return `null` when it cannot handle an exception so other translators or callers have a chance to handle it.
+4. Keep the original exception as `cause` when creating a new exception.
+5. Never arbitrarily turn programming bugs or argument errors into backend errors.
 
-`KeyValueTemplate` cung cấp `setExceptionTranslator(PersistenceExceptionTranslator)` để thay translator được dùng khi chuyển đổi runtime exception. Nếu cấu hình translator riêng, cần xác minh nó vẫn giữ các mapping mặc định mà ứng dụng cần hoặc đã thay thế chúng bằng quy tắc tương đương.
+`KeyValueTemplate` provides `setExceptionTranslator(PersistenceExceptionTranslator)` to replace the translator used when converting runtime exceptions. If configuring a custom translator, verify that it still preserves default mappings the application needs or replaces them with equivalent rules.
 
-Ví dụ minh họa cấu hình translator:
+Illustrative example configuring a translator:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -261,41 +261,41 @@ public KeyValueTemplate keyValueTemplate(KeyValueAdapter adapter) {
 }
 ```
 
-`ApplicationKeyValueExceptionTranslator` là lớp do ứng dụng định nghĩa và cần triển khai `PersistenceExceptionTranslator`. Chữ ký bean cùng cách tạo adapter phải điều chỉnh theo cấu hình thực tế của dự án. Không đăng ký translator mới nếu chưa xác định rõ translator mặc định đang được thay thế và những exception nào cần tiếp tục được xử lý.
+`ApplicationKeyValueExceptionTranslator` is an application-defined class that must implement `PersistenceExceptionTranslator`. The bean signature and adapter instantiation should match the project's actual configuration. Do not register a new translator without clearly identifying which default translator is being replaced and which exceptions still need to be handled.
 
-## 10. Chẩn đoán lỗi theo chuỗi nguyên nhân
+## 10. Diagnosing Errors Along the Cause Chain
 
-Khi nhận `UncategorizedKeyValueException`, hãy đi từ lớp ngoài vào nguyên nhân gốc:
+When receiving `UncategorizedKeyValueException`, walk from the outer layer down to the root cause:
 
-1. **Xác định thao tác:** lỗi xảy ra khi insert, update, find, query, delete hay khi callback gọi adapter?
-2. **Xác định keyspace và key:** kiểm tra namespace, ID và kiểu entity được truyền vào thao tác.
-3. **Đọc message và cause:** xác định exception trực tiếp được translator bọc lại.
-4. **Kiểm tra root cause:** tìm timeout, kết nối đóng, lỗi chuyển đổi, lỗi trạng thái hoặc lỗi từ thư viện backend.
-5. **Kiểm tra adapter:** xác định adapter có chuyển đổi exception riêng trước khi ném lên Template hay không.
-6. **Kiểm tra translator:** xác minh translator nào đang được cấu hình và có trả về `DataAccessException` hay `null`.
-7. **Chọn hành động:** sửa input, sửa cấu hình, xử lý xung đột, retry có điều kiện hoặc chuyển lỗi thành phản hồi ứng dụng.
+1. **Identify the operation:** did the error occur during insert, update, find, query, delete, or an adapter callback?
+2. **Identify the keyspace and key:** verify the namespace, ID, and entity type passed to the operation.
+3. **Read the message and cause:** identify the immediate exception wrapped by the translator.
+4. **Inspect the root cause:** look for timeouts, closed connections, conversion errors, state errors, or backend library errors.
+5. **Check the adapter:** determine whether the adapter performs its own exception translation before throwing to the template.
+6. **Check the translator:** verify which translator is configured and whether it returns `DataAccessException` or `null`.
+7. **Choose the action:** fix input, fix configuration, handle conflict, retry conditionally, or translate the error into an application response.
 
-| Triệu chứng | Điểm kiểm tra | Hướng xử lý |
+| Symptom | Checkpoint | Remediation |
 |---|---|---|
-| Exception ngoài chung chung, cause là timeout | Kết nối, timeout và trạng thái backend | Retry có giới hạn nếu thao tác idempotent; kiểm tra sức khỏe backend |
-| Cause là lỗi chuyển đổi hoặc định dạng | Converter, serializer và kiểu value | Sửa mapping/codec và kiểm tra dữ liệu cũ |
-| Cause là lỗi trạng thái adapter | Lifecycle, cấu hình và resource của adapter | Khôi phục hoặc cấu hình lại resource; tránh retry mù |
-| Translator trả `null` | Kiểu exception và translator chain | Giữ nguyên exception hoặc bổ sung mapping đúng phạm vi |
-| Exception bị mất cause | Cách bọc và ném lại exception | Truyền exception gốc làm cause và giữ stack trace |
+| Generic outer exception, cause is timeout | Connection, timeout, and backend status | Bounded retry if idempotent; check backend health |
+| Cause is conversion or format error | Converter, serializer, and value type | Fix mapping/codec and inspect legacy data |
+| Cause is adapter state error | Adapter lifecycle, configuration, and resources | Restore or reconfigure resources; avoid blind retries |
+| Translator returns `null` | Exception type and translator chain | Preserve original exception or add properly scoped mapping |
+| Exception lost its cause | Exception wrapping and rethrowing logic | Pass the original exception as cause and preserve stack trace |
 
-## 11. Kiểm thử exception translation
+## 11. Testing Exception Translation
 
-Kiểm thử translator nên xác nhận cả loại exception và quan hệ cause:
+Translator tests should verify both the exception type and the cause relationship:
 
-1. Khi đầu vào đã là `DataAccessException`, xác minh hành vi giữ nguyên theo implementation đang sử dụng.
-2. Với exception mà translator hỗ trợ, xác minh kết quả là `DataAccessException` phù hợp.
-3. Với exception không thuộc phạm vi translator, xác minh hành vi `null` hoặc giữ nguyên exception theo hợp đồng.
-4. Khi tạo `UncategorizedKeyValueException`, xác minh message và cause được bảo toàn.
-5. Qua `KeyValueTemplate.execute`, tạo lỗi từ adapter và xác nhận translator được gọi.
-6. Cấu hình translator tùy chỉnh và xác nhận mapping riêng không làm mất xử lý các lỗi cần thiết khác.
-7. Kiểm tra service chuyển lỗi lưu trữ sang exception ứng dụng mà vẫn giữ cause.
+1. When the input is already a `DataAccessException`, verify it is preserved according to the implementation in use.
+2. For exceptions supported by the translator, verify the result is the expected `DataAccessException`.
+3. For exceptions outside the translator's scope, verify `null` or preservation behavior per contract.
+4. When constructing `UncategorizedKeyValueException`, verify the message and cause are preserved.
+5. Through `KeyValueTemplate.execute`, simulate an error from the adapter and confirm the translator is invoked.
+6. Configure a custom translator and verify custom mappings do not break handling for other required errors.
+7. Verify the service translates storage errors into application exceptions while preserving the cause.
 
-Ví dụ kiểm tra cấu trúc exception:
+Example verifying exception structure:
 
 ```java
 RuntimeException cause = new RuntimeException("backend failure");
@@ -307,23 +307,22 @@ assertThat(exception.getCause()).isSameAs(cause);
 assertThat(exception.getMostSpecificCause()).isSameAs(cause);
 ```
 
-Đây là unit test cho quan hệ cause của exception. Để xác minh translator mặc định của phiên bản đang dùng, cần viết test riêng cho các loại exception đầu vào và kiểm tra đúng kết quả theo implementation đó. Integration test với adapter thực tế giúp xác nhận exception đi qua Template và tới service như dự kiến.
+This is a unit test for the exception's cause relationship. To verify the default translator of the version you use, write dedicated tests for candidate input exceptions and assert the exact behavior of that implementation. Integration tests with a real adapter help confirm exceptions flow through the template to the service as expected.
 
-## 12. Ghi nhớ
+## 12. Key Takeaways
 
-- `KeyValuePersistenceExceptionTranslator` triển khai `PersistenceExceptionTranslator` và chuyển runtime exception phù hợp sang hệ thống `org.springframework.dao`.
-- `translateExceptionIfPossible` có thể trả `DataAccessException` hoặc `null`; `null` có nghĩa translator không xử lý exception đó.
-- `KeyValueTemplate` sử dụng translator mặc định và cho phép thay bằng translator khác qua `setExceptionTranslator`.
-- `UncategorizedKeyValueException` kế thừa `UncategorizedDataAccessException`, nằm trong nhánh `DataAccessException` và biểu diễn lỗi KeyValue chưa phân loại cụ thể hơn.
-- Exception này giữ message cùng cause; hãy kiểm tra `getCause`, `getRootCause` hoặc `getMostSpecificCause` để tìm nguyên nhân backend.
-- Không phải mọi lỗi runtime đều trở thành `UncategorizedKeyValueException`; mapping phụ thuộc translator, adapter và phiên bản Spring Data.
-- Không retry chỉ dựa vào tên exception. Hãy xác định root cause, tính idempotent và trạng thái thực tế của thao tác trước khi chạy lại.
+- `KeyValuePersistenceExceptionTranslator` implements `PersistenceExceptionTranslator` and translates eligible runtime exceptions into the `org.springframework.dao` hierarchy.
+- `translateExceptionIfPossible` can return a `DataAccessException` or `null`; `null` means the translator does not handle that exception.
+- `KeyValueTemplate` uses a default translator and allows replacing it via `setExceptionTranslator`.
+- `UncategorizedKeyValueException` extends `UncategorizedDataAccessException`, belongs to the `DataAccessException` branch, and represents KeyValue errors not classified more specifically.
+- This exception preserves both the message and the cause; inspect `getCause`, `getRootCause`, or `getMostSpecificCause` to find the backend root cause.
+- Not every runtime error becomes `UncategorizedKeyValueException`; mapping depends on the translator, adapter, and Spring Data version.
+- Never retry based solely on the exception name. Verify the root cause, idempotency, and actual operation state before re-running.
 
-## Tài liệu API tham khảo
+## API References
 
 - [KeyValuePersistenceExceptionTranslator – Spring Data KeyValue API](https://docs.spring.io/spring-data/keyvalue/docs/current/api/org/springframework/data/keyvalue/core/KeyValuePersistenceExceptionTranslator.html)
 - [UncategorizedKeyValueException – Spring Data KeyValue API](https://docs.spring.io/spring-data/keyvalue/reference/api/java/org/springframework/data/keyvalue/core/UncategorizedKeyValueException.html)
 - [Spring DAO exception hierarchy – Spring Framework](https://docs.spring.io/spring-framework/docs/current/javadoc-api/org/springframework/dao/package-summary.html)
 
-Kiểm tra Javadoc tương ứng với phiên bản Spring Data được khai báo trong dự án trước khi dựa vào chi tiết mapping cụ thể.
-
+Check the Javadoc matching the Spring Data version declared in your project before relying on specific mapping details.

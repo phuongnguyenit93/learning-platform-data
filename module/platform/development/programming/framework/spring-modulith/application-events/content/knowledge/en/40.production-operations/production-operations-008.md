@@ -1,89 +1,89 @@
-# Runbook sự cố
+# Incident Runbook
 
-Trong module **SPRING_MODULITH_APPLICATION_EVENTS**, application events giúp các module Spring Modulith giao tiếp qua sự kiện nghiệp vụ, giảm phụ thuộc trực tiếp và bảo vệ ranh giới nghiệp vụ. Khi hệ thống chạy production, sự cố có thể xuất hiện ở publisher, transaction, listener, Event Publication Registry, broker, consumer, database hoặc dependency bên ngoài. **Runbook sự cố** là hướng dẫn vận hành có trình tự để xác định phạm vi ảnh hưởng, bảo vệ dữ liệu, khôi phục luồng event và xác nhận hệ thống trở lại trạng thái ổn định.
+In the **SPRING_MODULITH_APPLICATION_EVENTS** module, application events let Spring Modulith modules communicate via business events, reducing direct coupling and protecting business boundaries. In production, incidents can arise in publishers, transactions, listeners, the Event Publication Registry, brokers, consumers, databases, or external dependencies. An **incident runbook** is an ordered operational guide for assessing blast radius, protecting data, restoring event flow, and confirming the system has returned to a healthy state.
 
-Runbook cần giúp người trực vận hành biết phải kiểm tra gì, thu thập bằng chứng nào, hành động nào an toàn và điều kiện nào cho phép tiếp tục. Không nên bắt đầu bằng việc restart toàn bộ service, xóa backlog hoặc reset offset khi chưa hiểu nguyên nhân. Những hành động đó có thể che dấu dấu vết, làm mất event hoặc tạo side effect trùng.
+A runbook should tell on-call engineers what to inspect, which evidence to gather, which actions are safe, and what conditions permit proceeding. Never start by restarting every service, deleting backlogs, or resetting offsets before understanding the root cause. Those actions can obscure evidence, lose events, or create duplicate side effects.
 
-## 1. Mục tiêu và phạm vi
+## 1. Objectives and scope
 
-Runbook này áp dụng cho các luồng application events trong Spring Modulith và các tích hợp broker như Kafka. Tùy kiến trúc, một ứng dụng có thể dùng Event Publication Registry cho transactional listener nội bộ, outbox/inbox cho giao tiếp bền vững, Kafka cho giao tiếp liên dịch vụ hoặc kết hợp nhiều cơ chế.
+This runbook applies to application event flows in Spring Modulith and broker integrations such as Kafka. Depending on the architecture, an application may use the Event Publication Registry for internal transactional listeners, an outbox/inbox for durable communication, Kafka for inter-service messaging, or a combination of mechanisms.
 
-Các mục tiêu vận hành:
+Operational objectives:
 
-- Phát hiện publisher không phát được event hoặc transaction thất bại.
-- Phát hiện publication incomplete tăng bất thường hoặc listener không hoàn tất.
-- Xác định consumer bị dừng, lag tăng, rebalance liên tục hoặc không commit offset.
-- Phân biệt lỗi tạm thời, lỗi dữ liệu, lỗi hợp đồng và kết quả nghiệp vụ.
-- Khôi phục xử lý mà không bỏ sót event hoặc lặp side effect.
-- Bảo toàn offset, publication record, inbox, outbox và dead-letter record.
-- Ghi lại quyết định, thời điểm, người thực hiện và kết quả của từng hành động.
+- Detect when publishers fail to emit events or transactions fail.
+- Detect abnormal spikes in incomplete publications or stalled listeners.
+- Identify stopped consumers, rising lag, continuous rebalances, or uncommitted offsets.
+- Distinguish transient errors, data errors, contract errors, and valid business outcomes.
+- Restore processing without dropping events or duplicating side effects.
+- Preserve offsets, publication records, inbox/outbox entries, and dead-letter records.
+- Record decisions, timestamps, operators, and outcomes for each action.
 
-Runbook không thay thế quy trình xử lý sự cố hạ tầng chung, database disaster recovery, bảo mật hoặc incident communication của tổ chức. Khi nguyên nhân nằm ngoài event pipeline, chuyển sang runbook của hệ thống phụ trách và giữ liên kết correlation để điều tra xuyên suốt.
+This runbook does not replace general infrastructure incident management, database disaster recovery, security procedures, or organizational incident communication workflows. When the root cause lies outside the event pipeline, hand off to the owning system's runbook while maintaining correlation links for end-to-end investigation.
 
-## 2. Chuẩn bị trước khi có sự cố
+## 2. Pre-incident preparation
 
-Một runbook chỉ hữu ích khi người trực có sẵn quyền truy cập và thông tin cần thiết. Trước production, cần xác nhận:
+A runbook is only useful when on-call responders already have required access and context. Before production, verify:
 
-| Hạng mục | Thông tin cần có |
+| Item | Required information |
 | --- | --- |
-| Service và module owner | Tên service, module, nhóm chịu trách nhiệm và kênh escalation nội bộ. |
-| Event catalog | Event type, schema version, producer, consumer và mức độ quan trọng. |
-| Transaction flow | Publisher transaction, listener phase, transaction của listener và persistence boundary. |
-| Publication registry | Cách xem publication incomplete/completed theo phiên bản Spring Modulith đang dùng. |
-| Broker topology | Cluster, topic, partition, consumer group, retry topic và DLT. |
-| Database | Datasource, migration version, bảng inbox/outbox và quy trình backup/PITR. |
-| Observability | Dashboard, alert, log search, trace và metric labels. |
-| Recovery procedure | Cách resubmit publication, replay record, xử lý DLT và kiểm tra idempotency. |
-| Quyền vận hành | Quyền đọc trạng thái, quyền pause/resume consumer và quy trình phê duyệt thao tác nhạy cảm. |
-| Business invariant | Điều kiện dữ liệu phải đúng sau recovery, ví dụ một order chỉ có một reservation đang hiệu lực. |
+| Service and module owners | Service names, modules, owning teams, and internal escalation channels. |
+| Event catalog | Event types, schema versions, producers, consumers, and criticality levels. |
+| Transaction flow | Publisher transactions, listener phases, listener transactions, and persistence boundaries. |
+| Publication registry | How to inspect incomplete/completed publications for the active Spring Modulith version. |
+| Broker topology | Clusters, topics, partitions, consumer groups, retry topics, and DLTs. |
+| Database | Datasources, migration versions, inbox/outbox tables, and backup/PITR procedures. |
+| Observability | Dashboards, alerts, log searches, traces, and metric labels. |
+| Recovery procedures | How to resubmit publications, replay records, handle DLTs, and verify idempotency. |
+| Operational permissions | Read permissions, consumer pause/resume permissions, and approval workflows for sensitive actions. |
+| Business invariants | Data conditions that must hold after recovery (e.g., an order has at most one active reservation). |
 
-Điền các giá trị môi trường thực tế vào bản runbook triển khai của tổ chức. Không giả định tên topic, bảng registry, group ID, endpoint, namespace hoặc lệnh quản trị giống nhau giữa staging và production.
+Populate your organization's deployed runbook with actual environment values. Never assume topic names, registry tables, group IDs, endpoints, namespaces, or admin commands match between staging and production.
 
-## 3. Phân loại mức độ nghiêm trọng
+## 3. Severity classification
 
-Phân loại severity dựa trên ảnh hưởng nghiệp vụ, phạm vi event và thời gian tồn đọng, không chỉ dựa trên số exception.
+Classify severity by business impact, event scope, and backlog duration, not by exception count alone.
 
-| Mức | Dấu hiệu điển hình | Hành động |
+| Severity | Typical symptoms | Action |
 | --- | --- | --- |
-| SEV-1 | Mất hoặc nhân đôi giao dịch quan trọng; nhiều luồng nghiệp vụ dừng; dữ liệu không nhất quán diện rộng. | Kích hoạt incident response ngay, dừng thay đổi rủi ro, bảo toàn bằng chứng và điều phối owner liên quan. |
-| SEV-2 | Một luồng trọng yếu bị gián đoạn; backlog tăng nhanh hoặc vượt SLA; DLT tăng đáng kể. | Gọi nhóm service/broker/database liên quan, khoanh vùng và phục hồi có kiểm soát. |
-| SEV-3 | Một consumer hoặc một loại event bị lỗi có phạm vi giới hạn; có workaround hoặc backlog còn trong SLA. | Theo dõi, xử lý theo runbook và đặt thời hạn khắc phục. |
-| SEV-4 | Cảnh báo đơn lẻ, lỗi tự phục hồi hoặc ảnh hưởng thấp. | Ghi nhận, kiểm tra xu hướng và tạo công việc phòng ngừa nếu cần. |
+| SEV-1 | Lost or duplicated critical transactions; multiple business flows halted; widespread data inconsistency. | Trigger incident response immediately, freeze risky changes, preserve evidence, and coordinate relevant owners. |
+| SEV-2 | A critical flow disrupted; backlog growing rapidly or breaching SLA; DLT surging noticeably. | Page relevant service/broker/database teams, isolate, and perform controlled recovery. |
+| SEV-3 | One consumer or one event type failing with bounded scope; workaround exists or backlog stays within SLA. | Monitor, execute runbook, and set a remediation deadline. |
+| SEV-4 | Isolated warning, self-recovering glitch, or low impact. | Log, check trends, and file follow-up prevention work if needed. |
 
-Severity có thể được nâng lên khi backlog tiếp tục tăng, retention sắp hết, event có thời hạn nghiệp vụ hoặc sự cố lan sang module khác. Không hạ severity chỉ vì metric tạm thời trở lại bình thường; cần xác minh backlog, side effect và dữ liệu đã nhất quán.
+Severity may be escalated if backlog keeps growing, retention is nearing expiry, events carry business deadlines, or failures cascade to other modules. Do not downgrade severity merely because metrics briefly return to normal; verify that backlogs, side effects, and data are consistent.
 
-## 4. Quy trình phản ứng ban đầu
+## 4. Initial response workflow
 
-Khi nhận alert hoặc báo cáo sự cố, thực hiện theo trình tự:
+Upon receiving an alert or incident report, proceed in order:
 
-1. Xác nhận alert, thời điểm bắt đầu và service/module bị ảnh hưởng.
-2. Xác định event type, producer, listener hoặc consumer group liên quan.
-3. Đánh giá số lượng event bị ảnh hưởng, tuổi event lâu nhất và SLA nghiệp vụ.
-4. Kiểm tra deploy, cấu hình, schema migration hoặc thay đổi broker gần thời điểm phát sinh.
-5. Thu thập eventId, correlationId, topic/partition/offset, publication identifier và exception category.
-6. Xác định có nguy cơ mất dữ liệu, duplicate hoặc side effect chưa rõ hay không.
-7. Chọn hành động giảm ảnh hưởng nhỏ nhất và có thể đảo ngược.
-8. Ghi lại người thực hiện, thời gian, phạm vi và kết quả.
+1. Acknowledge the alert, start time, and affected services/modules.
+2. Identify the relevant event types, producers, listeners, or consumer groups.
+3. Assess affected event count, age of the oldest event, and business SLA.
+4. Check deployments, configuration changes, schema migrations, or broker changes near onset time.
+5. Collect `eventId`, `correlationId`, topic/partition/offset, publication identifiers, and exception categories.
+6. Assess whether data loss, duplication, or indeterminate side effects are at risk.
+7. Choose the smallest-scope, reversible mitigation action.
+8. Record operator, timestamp, scope, and outcome.
 
-Trước khi thao tác recovery, lưu snapshot metric, log truy vấn, offset và trạng thái publication. Khi cần pause consumer hoặc tắt publisher, ghi rõ phạm vi và cách bật lại. Không thay đổi đồng thời nhiều thành phần nếu chưa cần thiết vì sẽ khó xác định hành động nào đã giải quyết vấn đề.
+Before running recovery actions, capture snapshots of metrics, log queries, offsets, and publication states. When pausing a consumer or disabling a publisher, document the exact scope and how to re-enable it. Avoid changing multiple components simultaneously unless necessary, as doing so obscures which action fixed the problem.
 
-## 5. Cây chẩn đoán tổng quát
+## 5. General diagnostic tree
 
 ~~~mermaid
 flowchart TD
-    A[Alert: event flow bất thường] --> B{Publisher có commit?}
-    B -->|Không| C[Kiểm tra request, transaction và database]
-    B -->|Có| D{Publication/record đã được tạo?}
-    D -->|Không| E[Kiểm tra registry, outbox hoặc publish path]
-    D -->|Có| F{Listener/consumer có nhận?}
-    F -->|Không| G[Kiểm tra broker, subscription, group và ACL]
-    F -->|Có| H{Handler hoàn tất?}
-    H -->|Có| I[Đối chiếu side effect và trạng thái nghiệp vụ]
-    H -->|Không| J[Phân loại exception và kiểm tra dependency]
-    J --> K{Retry an toàn?}
-    K -->|Có| L[Recovery có giới hạn và idempotency]
-    K -->|Không hoặc chưa rõ| M[Quarantine, đối soát hoặc escalation]
-    L --> N[Theo dõi backlog và xác nhận phục hồi]
+    A[Alert: abnormal event flow] --> B{Did publisher commit?}
+    B -->|No| C[Inspect request, transaction, and database]
+    B -->|Yes| D{Was publication/record created?}
+    D -->|No| E[Inspect registry, outbox, or publish path]
+    D -->|Yes| F{Did listener/consumer receive it?}
+    F -->|No| G[Inspect broker, subscription, group, and ACLs]
+    F -->|Yes| H{Did handler complete?}
+    H -->|Yes| I[Reconcile side effects and business state]
+    H -->|No| J[Classify exception and check dependencies]
+    J --> K{Safe to retry?}
+    K -->|Yes| L[Bounded recovery with idempotency]
+    K -->|No or unclear| M[Quarantine, reconcile, or escalate]
+    L --> N[Monitor backlog and verify recovery]
     C --> N
     E --> N
     G --> N
@@ -91,298 +91,298 @@ flowchart TD
     M --> N
 ~~~
 
-Sơ đồ là khung định hướng. Với một event có nhiều listener, mỗi publication có thể có kết quả riêng; không kết luận toàn bộ event đã xử lý xong chỉ vì một listener thành công.
+This diagram is a guiding framework. For an event with multiple listeners, each publication can have a distinct outcome; never conclude an entire event succeeded just because one listener succeeded.
 
-## 6. Sự cố publisher hoặc transaction
+## 6. Publisher or transaction incidents
 
-**Triệu chứng:** API tạo nghiệp vụ trả lỗi, publisher không phát event, transaction rollback hoặc số lượng event phát ra thấp bất thường so với giao dịch đã commit.
+**Symptoms:** Business creation APIs return errors, publishers fail to emit events, transactions roll back, or emitted event counts are abnormally low compared to committed business transactions.
 
-**Kiểm tra:**
+**Inspect:**
 
-- Tỷ lệ lỗi request và transaction theo service.
-- Database availability, connection pool, lock wait, deadlock và transaction timeout.
-- Exception tại nơi gọi ApplicationEventPublisher.
-- Event có được publish trong đúng transaction boundary không.
-- Có listener đồng bộ làm exception truyền ngược về publisher không.
-- Có thay đổi code/config khiến event type hoặc payload không được tạo không.
+- Request and transaction failure rates by service.
+- Database availability, connection pools, lock waits, deadlocks, and transaction timeouts.
+- Exceptions at `ApplicationEventPublisher` call sites.
+- Whether events are published within the intended transaction boundary.
+- Whether a synchronous listener is propagating exceptions back into the publisher.
+- Code/config changes preventing event types or payloads from being created.
 
-**Hành động:**
+**Actions:**
 
-1. Nếu database hoặc dependency đang lỗi, khôi phục dependency theo runbook tương ứng.
-2. Xác minh giao dịch nghiệp vụ có commit hay rollback.
-3. Nếu transaction rollback, kiểm tra dữ liệu và publication record có cùng rollback như thiết kế không.
-4. Nếu transaction commit nhưng event không được ghi nhận ở nơi mong đợi, kiểm tra publish path, registry hoặc outbox.
-5. Chỉ phát bù event khi xác minh giao dịch gốc đã commit và chưa có event tương đương.
+1. If the database or a dependency is failing, restore the dependency using its respective runbook.
+2. Verify whether the business transaction committed or rolled back.
+3. If the transaction rolled back, confirm business data and publication records rolled back together as designed.
+4. If the transaction committed but the event is missing from its expected store, inspect the publish path, registry, or outbox.
+5. Emit compensating events only after verifying the original transaction committed and no equivalent event already exists.
 
-Không phát lại event chỉ dựa trên việc client nhận HTTP timeout. Request có thể đã commit trước khi response bị mất. Tra cứu bằng business key/idempotency key để xác định trạng thái trước khi thử lại.
+Never re-emit events solely because a client hit an HTTP timeout. The request may have committed before the response was lost. Look up state by business key/idempotency key before retrying.
 
-## 7. Sự cố Event Publication Registry
+## 7. Event Publication Registry incidents
 
-Spring Modulith Event Publication Registry theo dõi publication đến transactional listener. Publication thường được đăng ký trong transaction phát event và được đánh dấu completed khi listener xử lý thành công theo cơ chế transaction. Publication incomplete tăng có thể chỉ ra listener lỗi, process dừng giữa xử lý hoặc dependency không sẵn sàng.
+The Spring Modulith Event Publication Registry tracks publications to transactional listeners. Publications are typically registered inside the publishing transaction and marked completed when listeners succeed according to transaction semantics. Growing incomplete publications can indicate listener failures, mid-processing crashes, or unavailable dependencies.
 
-**Triệu chứng:**
+**Symptoms:**
 
-- Incomplete publication tăng liên tục.
-- Một listener có publication tồn tại lâu hơn SLA.
-- Recovery/resubmit không làm giảm backlog.
-- Database chứa publication store không truy cập được.
-- Sau deploy, listener không còn khớp event type hoặc không được khởi tạo.
+- Incomplete publications climbing continuously.
+- A listener holding publications older than the SLA.
+- Recovery/resubmission failing to shrink the backlog.
+- Publication store database unreachable.
+- After deployment, a listener no longer matches the event type or fails to instantiate.
 
-**Kiểm tra:**
+**Inspect:**
 
-- Xác định listener identifier và event type có incomplete publication.
-- Xem tuổi publication lâu nhất, tốc độ phát sinh và số lần recovery.
-- Đối chiếu log của listener theo eventId/correlationId.
-- Kiểm tra database publication store và transaction commit.
-- Kiểm tra listener có bắt exception rồi nuốt lỗi hay không.
-- Kiểm tra thay đổi class/package, event type hoặc cấu hình khiến listener không được đăng ký.
+- Identify the listener identifier and event type with incomplete publications.
+- Check oldest publication age, inflow rate, and recovery attempts.
+- Correlate listener logs by `eventId`/`correlationId`.
+- Check the publication store database and transaction commits.
+- Check whether listeners catch exceptions and swallow errors.
+- Check class/package renames, event type changes, or configuration changes preventing listener registration.
 
-**Hành động:**
+**Actions:**
 
-1. Khắc phục nguyên nhân listener hoặc dependency trước.
-2. Xác minh handler idempotent và side effect của các publication đang tồn tại.
-3. Dùng API recovery/resubmit được hỗ trợ bởi phiên bản Spring Modulith đang triển khai.
-4. Thử một publication đại diện hoặc phạm vi nhỏ trước khi xử lý backlog lớn.
-5. Theo dõi publication completed và side effect nghiệp vụ sau recovery.
+1. Fix the listener bug or restore the dependency first.
+2. Verify handler idempotency and check side effects of pending publications.
+3. Use the recovery/resubmission API supported by your deployed Spring Modulith version.
+4. Test with a representative publication or small batch before recovering a large backlog.
+5. Monitor completed publications and business side effects after recovery.
 
-Không sửa trực tiếp bảng nội bộ của registry hoặc xóa publication incomplete để làm metric giảm. Không giả định registry là event store hoặc lưu trạng thái Kafka offset; mỗi cơ chế có nguồn dữ liệu và quy trình recovery riêng.
+Never modify internal registry tables directly or delete incomplete publications just to lower metrics. Never assume the registry is an event store or tracks Kafka offsets; each mechanism has its own source of truth and recovery procedure.
 
-## 8. Sự cố listener hoặc handler
+## 8. Listener or handler incidents
 
-**Triệu chứng:** publication chưa hoàn tất, log có exception, projection không cập nhật, một event type thất bại trong khi các loại khác vẫn hoạt động.
+**Symptoms:** Incomplete publications, exceptions in logs, stale projections, one event type failing while others succeed.
 
-**Phân loại lỗi trước khi retry:**
+**Classify errors before retrying:**
 
-| Nhóm lỗi | Ví dụ | Hướng xử lý |
+| Error category | Example | Handling strategy |
 | --- | --- | --- |
-| Tạm thời | Timeout, connection reset, database tạm unavailable. | Retry có backoff và giới hạn nếu thao tác idempotent. |
-| Hợp đồng/dữ liệu | Payload sai schema, thiếu field bắt buộc, deserialize failure. | Dừng retry tự động; quarantine/DLT và điều tra producer contract. |
-| Nghiệp vụ | Không đủ hàng, đơn đã hủy, điều kiện không hợp lệ. | Xử lý theo nhánh domain, phát event kết quả phù hợp. |
-| Cạnh tranh | Optimistic lock conflict, deadlock. | Kiểm tra transaction và retry có giới hạn theo chính sách. |
-| Lập trình | NullPointerException, invariant bị vi phạm. | Giữ bằng chứng, khắc phục code và tránh retry mù quáng. |
-| Không xác định | Timeout sau khi hệ thống ngoài có thể đã thực hiện side effect. | Đối soát trạng thái trước khi gửi lại hoặc compensation. |
+| Transient | Timeout, connection reset, temporarily unavailable database. | Retry with backoff and limit if idempotent. |
+| Contract/data | Payload violates schema, missing required field, deserialization failure. | Stop automatic retries; quarantine/DLT and investigate producer contract. |
+| Business | Insufficient stock, canceled order, invalid precondition. | Handle via domain branch and emit appropriate outcome event. |
+| Contention | Optimistic lock conflict, deadlock. | Inspect transactions and apply bounded retry per policy. |
+| Code bug | `NullPointerException`, broken invariant. | Preserve evidence, fix code, and avoid blind retries. |
+| Indeterminate | Timeout after an external system may have executed a side effect. | Reconcile external state before resending or compensating. |
 
-**Hành động:**
+**Actions:**
 
-1. Lấy một eventId lỗi đại diện và xác định handler cụ thể.
-2. Đọc exception type, cause chain, failure category và thời điểm.
-3. Xác minh transaction listener đã commit side effect nào.
-4. Sửa dependency, dữ liệu hoặc code tùy nguyên nhân.
-5. Kiểm tra bằng một event thử hoặc một publication nhỏ trong môi trường phù hợp.
-6. Recovery theo lô có giới hạn, theo dõi duplicate và failure rate.
+1. Pull a representative failing `eventId` and identify the exact handler.
+2. Inspect exception type, cause chain, failure category, and timestamp.
+3. Verify which side effects the listener transaction committed.
+4. Fix the dependency, data, or code depending on root cause.
+5. Verify using a test event or small publication batch in an appropriate environment.
+6. Recover in bounded batches while monitoring duplicates and failure rates.
 
-Không bắt exception rồi chỉ log nếu cơ chế registry cần biết listener thất bại. Nếu handler kết thúc bình thường sau khi nuốt lỗi, publication có thể được đánh dấu completed dù nghiệp vụ chưa hoàn tất.
+Never catch exceptions and merely log them if the registry mechanism relies on failure propagation. If a handler returns normally after swallowing an error, the publication may be marked completed even though business work did not finish.
 
-## 9. Sự cố Kafka broker hoặc consumer
+## 9. Kafka broker or consumer incidents
 
-**Triệu chứng:** consumer không nhận message, group không join được, partition không được assign, lag tăng, offset không commit hoặc rebalance liên tục.
+**Symptoms:** Consumers not receiving messages, inability to join consumer groups, unassigned partitions, climbing lag, uncommitted offsets, or continuous rebalances.
 
-**Kiểm tra:**
+**Inspect:**
 
-- Broker connectivity, broker health và network latency.
-- Authentication, ACL topic và quyền consumer group.
-- Topic tồn tại, partition count và leader availability.
-- Consumer group state, member count và partition assignment.
-- Lag theo từng partition và tuổi record lâu nhất.
-- Consumer exception, deserializer failure và commit error.
-- CPU, memory, thread pool, poll interval và thời gian xử lý record.
+- Broker connectivity, broker health, and network latency.
+- Authentication, topic ACLs, and consumer group permissions.
+- Topic existence, partition counts, and leader availability.
+- Consumer group state, member count, and partition assignments.
+- Lag per partition and age of the oldest record.
+- Consumer exceptions, deserializer failures, and commit errors.
+- CPU, memory, thread pools, poll intervals, and record processing durations.
 
-**Hành động:**
+**Actions:**
 
-1. Nếu broker hoặc network lỗi, phối hợp nhóm nền tảng để khôi phục kết nối.
-2. Nếu ACL sai, cấp đúng quyền tối thiểu cho principal và group cần thiết.
-3. Nếu consumer bị quá tải, kiểm tra thời gian xử lý, pool và partition assignment trước khi scale.
-4. Nếu rebalance liên tục, kiểm tra heartbeat, poll interval, xử lý record quá lâu và restart không ổn định.
-5. Nếu lag tăng do dependency downstream, cân nhắc giảm tốc độ hoặc pause consumer theo policy để tránh tạo thêm lỗi.
-6. Sau khi khắc phục, theo dõi commit progress và lag giảm ổn định.
+1. If the broker or network is degraded, coordinate with the platform team to restore connectivity.
+2. If ACLs are wrong, grant least-privilege permissions to the required principals and groups.
+3. If consumers are overloaded, check processing time, pools, and partition assignments before scaling.
+4. If rebalances loop continuously, check heartbeats, poll intervals, excessively slow record handlers, and unstable restarts.
+5. If lag climbs due to a downstream dependency, consider throttling or pausing consumers per policy to prevent cascading errors.
+6. After remediation, monitor commit progress and steady lag reduction.
 
-Không reset offset chỉ để làm lag về 0. Reset có thể bỏ qua record chưa xử lý hoặc giao lại record đã tạo side effect. Lưu offset hiện tại và xác minh trạng thái nghiệp vụ trước mọi thao tác thay đổi offset.
+Never reset offsets merely to zero out lag. Resets can skip unprocessed records or redeliver records that already caused side effects. Save current offsets and verify business state before any offset modification.
 
-## 10. Sự cố retry topic và dead-letter topic
+## 10. Retry topic and dead-letter topic incidents
 
-**Triệu chứng:** retry backlog tăng, message lặp qua nhiều stage, DLT tăng nhanh hoặc DLT consumer không xử lý được record.
+**Symptoms:** Growing retry backlogs, messages cycling across multiple stages, DLT surging rapidly, or DLT consumers failing to process records.
 
-**Kiểm tra:**
+**Inspect:**
 
-- Exception nào đang tạo retry.
-- Retry stage, số lần giao và backoff có đúng cấu hình không.
-- Retry topic có consumer hoạt động và partition được assign không.
-- DLT có nhận đúng eventId, key và metadata gốc không.
-- DLT publisher/consumer có lỗi authorization, serialization hoặc broker không.
-- Có lỗi cố định như schema mismatch đang bị retry liên tục không.
+- Which exceptions are driving retries.
+- Whether retry stages, attempt counts, and backoffs match configuration.
+- Whether retry topics have active consumers and assigned partitions.
+- Whether DLT messages preserve original `eventId`, key, and metadata.
+- Whether DLT publishers/consumers hit authorization, serialization, or broker errors.
+- Whether permanent errors such as schema mismatches are retrying continuously.
 
-**Hành động:**
+**Actions:**
 
-1. Tách retryable khỏi non-retryable error.
-2. Sửa dependency hoặc contract gây lỗi.
-3. Dừng tự động replay nếu event có thể gây side effect trùng hoặc dữ liệu không hợp lệ.
-4. Lưu record DLT và metadata; xác định cách sửa/replay theo từng loại lỗi.
-5. Replay một nhóm nhỏ sau khi xác minh idempotency.
-6. Theo dõi DLT count và retry backlog sau thao tác.
+1. Separate retryable errors from non-retryable errors.
+2. Fix the failing dependency or contract.
+3. Halt automatic replays if events could cause duplicate side effects or corrupt data.
+4. Preserve DLT records and metadata; define repair/replay steps per error type.
+5. Replay a small batch after verifying idempotency.
+6. Monitor DLT counts and retry backlogs afterward.
 
-DLT không đồng nghĩa event đã được xử lý. Nó là nơi lưu record cần điều tra hoặc can thiệp. Không xóa DLT sau khi sửa code nếu chưa có kế hoạch replay hoặc quyết định nghiệp vụ về việc bỏ record.
+DLT placement does not mean an event was handled. It is a holding area for records needing investigation or intervention. Do not clear the DLT after deploying a code fix without a replay plan or an explicit business decision to discard records.
 
-## 11. Sự cố database, outbox hoặc inbox
+## 11. Database, outbox, or inbox incidents
 
-**Triệu chứng:** publisher không ghi được publication/outbox, listener không lưu inbox/projection, connection pool cạn hoặc backlog không giảm dù broker hoạt động.
+**Symptoms:** Publishers cannot write publications/outbox records, listeners cannot persist inbox/projections, connection pools exhaust, or backlogs stay flat despite healthy brokers.
 
-**Kiểm tra:**
+**Inspect:**
 
-- Database connectivity và trạng thái primary/replica.
-- Connection pool active/idle/waiting.
-- Slow query, lock wait, deadlock và transaction timeout.
-- Dung lượng disk, WAL/log growth và replication lag.
-- Migration/schema version có tương thích code hiện tại không.
-- Outbox record chưa gửi, inbox duplicate và lỗi unique constraint.
+- Database connectivity and primary/replica health.
+- Connection pool active/idle/waiting counts.
+- Slow queries, lock waits, deadlocks, and transaction timeouts.
+- Disk space, WAL/log growth, and replication lag.
+- Whether migration/schema versions match deployed code.
+- Unsent outbox records, inbox duplicates, and unique constraint violations.
 
-**Hành động:**
+**Actions:**
 
-1. Khôi phục database theo runbook database và bảo đảm primary/replica nhất quán.
-2. Xác minh schema/migration trước khi rollback code.
-3. Kiểm tra outbox publisher có tiếp tục lấy record chưa gửi sau khi database phục hồi không.
-4. Kiểm tra inbox/deduplication để tránh áp dụng lại event đã xử lý.
-5. Không xóa record để giải phóng dung lượng nếu chưa xác định retention và trạng thái nghiệp vụ.
-6. Theo dõi connection pool, transaction latency và backlog sau phục hồi.
+1. Recover the database per the database runbook and ensure primary/replica consistency.
+2. Check schema/migrations before rolling back code.
+3. Verify the outbox publisher resumes picking up unsent records once the database recovers.
+4. Verify inbox/deduplication prevents re-applying already-processed events.
+5. Never delete records to free disk space without verifying retention and business state.
+6. Monitor connection pools, transaction latency, and backlogs after recovery.
 
-Nếu database có lỗi ghi, không cố tăng connection pool vô hạn. Việc đó có thể làm database quá tải hơn. Điều chỉnh concurrency và khôi phục nguyên nhân gốc theo năng lực database.
+If the database experiences write errors, never try to raise connection pool sizes unboundedly. Doing so worsens database overload. Tune concurrency and resolve the root cause within database capacity.
 
-## 12. Thu thập bằng chứng cho một event cụ thể
+## 12. Gathering evidence for a specific event
 
-Mỗi lần điều tra nên bắt đầu từ định danh ổn định. Thu thập:
+Every investigation should begin from a stable identifier. Gather:
 
-| Trường | Dùng để |
+| Field | Used to |
 | --- | --- |
-| eventId | Theo dõi cùng một event qua retry, DLT và replay. |
-| correlationId/traceId | Nối các bước trong một nghiệp vụ hoặc request. |
-| eventType/schemaVersion | Xác định hợp đồng và parser đang dùng. |
-| producer/service version | Xác định code phát event. |
-| listener/consumer group | Xác định nơi nhận và xử lý. |
-| topic/partition/offset | Tìm record trên broker. |
-| publication identifier/status | Tra cứu registry nội bộ nếu có. |
-| attemptCount/firstFailedAt | Hiểu retry và tuổi lỗi. |
-| business key/aggregate version | Đối chiếu trạng thái nghiệp vụ và thứ tự event. |
-| exception type/category | Chọn chính sách xử lý. |
+| `eventId` | Trace the exact event across retries, DLT, and replays. |
+| `correlationId`/`traceId` | Link steps across a business flow or request. |
+| `eventType`/`schemaVersion` | Identify the active contract and parser. |
+| Producer/service version | Identify the emitting code. |
+| Listener/consumer group | Identify the receiving and processing component. |
+| Topic/partition/offset | Locate the record on the broker. |
+| Publication identifier/status | Look up internal registry state, if applicable. |
+| `attemptCount`/`firstFailedAt` | Understand retry history and failure age. |
+| Business key/aggregate version | Reconcile business state and event ordering. |
+| Exception type/category | Select the appropriate handling policy. |
 
-Không log toàn bộ payload nếu chứa dữ liệu nhạy cảm. Dùng eventId và metadata để truy vấn dữ liệu trong hệ thống có quyền. Bảo toàn timestamp và timezone để so sánh log từ nhiều service.
+Never log full payloads if they contain sensitive data. Use `eventId` and metadata to query authorized stores. Preserve timestamps and time zones when comparing logs across services.
 
-## 13. Hành động an toàn và hành động cần kiểm soát
+## 13. Safe actions vs. controlled actions
 
-| Hành động | Mức kiểm soát | Điều kiện |
+| Action | Control level | Conditions |
 | --- | --- | --- |
-| Đọc dashboard, log và metric | Thấp | Dùng quyền read-only phù hợp. |
-| Tra cứu publication hoặc consumer group | Thấp | Không thay đổi trạng thái. |
-| Tăng log level có thời hạn | Trung bình | Giới hạn phạm vi, tránh log payload/secret và có thời điểm hoàn nguyên. |
-| Pause một consumer group | Cao | Đánh giá backlog, retention, SLA và owner phê duyệt theo quy trình. |
-| Resubmit publication | Cao | Xác minh listener idempotent và side effect. |
-| Replay DLT hoặc Kafka record | Cao | Lưu offset/record, xác minh eventId, key, ordering và duplicate. |
-| Reset offset | Rất cao | Có checkpoint, kế hoạch replay và đánh giá dữ liệu đã commit. |
-| Xóa publication/inbox/outbox/DLT | Rất cao | Chỉ khi có quyết định được phê duyệt và bằng chứng phục hồi. |
-| Rollback schema hoặc restore database | Rất cao | Có backup/PITR, compatibility plan và owner database. |
+| Reading dashboards, logs, and metrics | Low | Use appropriate read-only permissions. |
+| Querying publications or consumer groups | Low | Read-only, no state changes. |
+| Temporarily raising log levels | Medium | Scope narrowly, avoid logging payloads/secrets, set a revert time. |
+| Pausing a consumer group | High | Assess backlog, retention, SLA, and obtain owner approval per policy. |
+| Resubmitting publications | High | Verify listener idempotency and prior side effects. |
+| Replaying DLT or Kafka records | High | Record offsets/records; verify `eventId`, key, ordering, and deduplication. |
+| Resetting offsets | Very high | Requires checkpoints, replay plan, and assessment of committed data. |
+| Deleting publication/inbox/outbox/DLT records | Very high | Only with approved decision and recovery evidence. |
+| Rolling back schemas or restoring databases | Very high | Requires backups/PITR, compatibility plan, and database owner. |
 
-Ưu tiên thao tác read-only để khoanh vùng. Với hành động có thể làm mất hoặc nhân đôi dữ liệu, cần người chịu trách nhiệm nghiệp vụ và kỹ thuật xác nhận phạm vi trước khi thực hiện.
+Prefer read-only actions while isolating root cause. For actions that can lose or duplicate data, obtain scope sign-off from both business and technical owners beforehand.
 
-## 14. Recovery publication và replay an toàn
+## 14. Safe publication recovery and replay
 
-Trước khi resubmit hoặc replay, trả lời bốn câu hỏi:
+Before resubmitting or replaying, answer four questions:
 
-1. Event có được lưu bền vững và đúng payload không?
-2. Side effect lần trước đã commit hay chưa?
-3. Handler có idempotency theo eventId/business key không?
-4. Replay có ảnh hưởng ordering hoặc aggregate version không?
+1. Is the event durably stored with a valid payload?
+2. Did prior side effects already commit?
+3. Is the handler idempotent on `eventId`/business key?
+4. Will replaying affect ordering or aggregate versions?
 
-Quy trình:
+Procedure:
 
-- Lưu danh sách eventId và vị trí nguồn.
-- Phân loại lỗi và sửa nguyên nhân trước.
-- Chọn một event đại diện hoặc batch nhỏ.
-- Chạy recovery qua API/tool được hỗ trợ, không sửa trực tiếp bảng nội bộ.
-- Xác minh side effect, publication status, offset và metric.
-- Mở rộng batch khi kết quả đúng và backlog giảm theo dự kiến.
-- Dừng ngay nếu duplicate, thứ tự sai hoặc lỗi tăng.
+- Export the list of `eventId`s and source positions.
+- Classify errors and fix root causes first.
+- Test with one representative event or a small batch.
+- Execute recovery via supported APIs/tooling, never by directly editing internal tables.
+- Verify side effects, publication status, offsets, and metrics.
+- Scale up batch sizes once outcomes are valid and the backlog shrinks as expected.
+- Halt immediately if duplicates, out-of-order states, or rising errors appear.
 
-Với projection có thể tái tạo, cân nhắc rebuild vào storage riêng rồi chuyển traffic sau khi so sánh dữ liệu. Với side effect bên ngoài như payment hoặc shipment, cần tra cứu trạng thái provider và dùng idempotency key trước khi replay.
+For rebuildable projections, consider rebuilding into an isolated store and switching traffic after verifying data parity. For external side effects like payments or shipments, check provider state and enforce idempotency keys before replaying.
 
-## 15. Rollback release hoặc cấu hình
+## 15. Rolling back a release or configuration
 
-Khi sự cố bắt đầu ngay sau deploy:
+When an incident starts right after a deployment:
 
-1. Ghi nhận release version, config revision và migration đã chạy.
-2. Tạm dừng rollout hoặc tắt feature flag phát event mới nếu có.
-3. Kiểm tra code cũ có đọc được schema/event đã được ghi bởi code mới không.
-4. Nếu tương thích, rollback artifact theo quy trình deploy.
-5. Nếu không tương thích, giữ bridge consumer hoặc forward-fix; không ép code cũ đọc payload mới.
-6. Bảo toàn event đã phát, offset, publication, inbox/outbox và DLT.
-7. Xác minh backlog và business invariant sau khi rollback.
+1. Record the deployed release version, config revision, and executed migrations.
+2. Halt rollout or toggle off feature flags emitting new events, if available.
+3. Verify whether older code can read schemas/events already written by newer code.
+4. If compatible, roll back the artifact per deployment procedures.
+5. If incompatible, keep a bridge consumer or deploy a forward-fix; never force older code to parse incompatible newer payloads.
+6. Preserve emitted events, offsets, publications, inbox/outbox entries, and DLT records.
+7. Verify backlogs and business invariants after rollback.
 
-Không tự động chạy down migration khi code mới đã ghi dữ liệu vào cột/schema mới. Nếu migration mất dữ liệu, cần restore/PITR hoặc forward-fix; down migration tạo lại cột rỗng không phục hồi dữ liệu đã mất.
+Never automatically run down-migrations after new code has written data into new columns/schemas. If a migration risked data loss, use restore/PITR or a forward-fix; a down-migration that recreates empty columns will not recover lost data.
 
-## 16. Escalation và phối hợp
+## 16. Escalation and coordination
 
-Chuyển sự cố đến nhóm phù hợp khi cần:
+Escalate to the appropriate team when needed:
 
-| Dấu hiệu | Nhóm cần phối hợp |
+| Symptom | Team to engage |
 | --- | --- |
-| Transaction, query, lock hoặc database unavailable | Database/platform team |
-| Broker, partition, ACL hoặc consumer group lỗi | Messaging/platform team |
-| Event schema, listener hoặc module boundary lỗi | Owner của module producer/consumer |
-| Payment, shipment hoặc dịch vụ ngoài lỗi | Owner dependency tương ứng |
-| Mất/nhân đôi dữ liệu hoặc side effect chưa rõ | Business owner, incident lead và nhóm kỹ thuật liên quan |
-| Credential hoặc truy cập bất thường | Security/identity team |
+| Transaction, query, lock, or database unavailability | Database/platform team |
+| Broker, partition, ACL, or consumer group failures | Messaging/platform team |
+| Event schema, listener, or module boundary bugs | Producer/consumer module owners |
+| Payment, shipment, or external service failures | Respective dependency owners |
+| Data loss/duplication or uncertain side effects | Business owner, incident lead, and relevant engineering teams |
+| Credential or suspicious access issues | Security/identity team |
 
-Khi escalation, cung cấp severity, thời điểm, eventId/correlationId mẫu, event type, producer/consumer version, topic/group, số lượng/tuổi backlog, hành động đã thực hiện và rủi ro còn lại. Không gửi secret hoặc payload nhạy cảm qua kênh không được phép.
+When escalating, include severity, onset timestamp, sample `eventId`/`correlationId`, event type, producer/consumer versions, topic/group, backlog depth/age, actions already taken, and remaining risk. Never send secrets or sensitive payloads over unauthorized channels.
 
-## 17. Điều kiện xác nhận phục hồi
+## 17. Recovery verification criteria
 
-Không kết thúc incident chỉ vì alert đã hết. Cần xác minh:
+Do not close an incident merely because alerts cleared. Verify:
 
-- Publisher tạo event đúng với giao dịch đã commit.
-- Listener/consumer xử lý thành công theo SLA.
-- Publication incomplete giảm về mức bình thường hoặc có danh sách ngoại lệ đã được chấp nhận.
-- Consumer lag và tuổi record giảm ổn định.
-- Retry topic và DLT không tiếp tục tăng bất thường.
-- Outbox/inbox và offset phản ánh đúng tiến độ.
-- Side effect không bị duplicate hoặc bỏ sót.
-- Projection và dữ liệu nghiệp vụ thỏa invariant.
-- Error rate, latency, dependency và health trở lại ngưỡng chấp nhận.
-- Không còn thao tác pause, feature flag hoặc log level tạm thời bị bỏ quên.
+- Publishers emit events consistent with committed transactions.
+- Listeners/consumers process within SLA.
+- Incomplete publications return to normal or have an approved exception list.
+- Consumer lag and record ages decrease steadily.
+- Retry topics and DLTs stop growing abnormally.
+- Outbox/inbox states and offsets accurately reflect progress.
+- Side effects are neither duplicated nor missing.
+- Projections and business data satisfy invariants.
+- Error rates, latency, dependencies, and health checks return within acceptable thresholds.
+- No temporary consumer pauses, feature flags, or elevated log levels were left behind.
 
-Giữ quan sát tăng cường trong một khoảng thời gian phù hợp với traffic và SLA. Nếu backlog cần nhiều giờ để xử lý hết, incident chỉ có thể đóng khi có kế hoạch theo dõi và owner rõ ràng cho phần tồn đọng.
+Maintain heightened observation for a period appropriate to traffic and SLA. If a backlog will take hours to drain completely, close the active bridge only with a monitoring plan and clear owner for the remaining tail.
 
 ## 18. Post-incident review
 
-Sau khi phục hồi, ghi nhận:
+After recovery, document:
 
-- Timeline từ alert đầu tiên đến lúc khôi phục.
-- Phạm vi event, module, tenant và nghiệp vụ bị ảnh hưởng.
-- Root cause và các yếu tố làm sự cố lan rộng.
-- Event nào bị retry, đưa DLT, replay hoặc compensation.
-- Dữ liệu nào được phục hồi hoặc đối soát.
-- Hành động nào đã hiệu quả và hành động nào gây thêm rủi ro.
-- Alert/runbook nào thiếu hoặc phát hiện quá muộn.
-- Việc cần làm, owner và deadline.
+- Timeline from initial alert to full recovery.
+- Scope of affected events, modules, tenants, and business workflows.
+- Root cause and contributing factors that amplified the incident.
+- Which events were retried, routed to DLT, replayed, or compensated.
+- Which data was recovered or reconciled.
+- Which actions helped and which introduced additional risk.
+- Missing or late-firing alerts and runbook gaps.
+- Action items with owners and deadlines.
 
-Không chỉ ghi “consumer bị lỗi” hoặc “Kafka chậm”. Cần chỉ ra nguyên nhân cụ thể, ví dụ dependency timeout làm listener rollback, publication incomplete tăng, retry consumer bị thiếu capacity và lag vượt SLA. Nếu chưa xác định được root cause, ghi rõ giả thuyết và việc cần điều tra tiếp.
+Never write simply "consumer failed" or "Kafka slow." Specify concrete causality—for example, dependency timeouts rolled back listeners, incomplete publications climbed, retry consumers lacked capacity, and lag breached SLA. If root cause remains unconfirmed, state hypotheses and remaining investigation tasks clearly.
 
-## 19. Diễn tập runbook
+## 19. Runbook drills
 
-Runbook cần được diễn tập định kỳ trong môi trường staging hoặc game day có kiểm soát:
+Runbooks should be rehearsed periodically in staging or controlled game days:
 
-| Kịch bản diễn tập | Kết quả cần đạt |
+| Drill scenario | Expected outcome |
 | --- | --- |
-| Dừng listener | Phát hiện incomplete publication hoặc consumer lag và phục hồi được. |
-| Làm dependency timeout | Retry có giới hạn, không lặp side effect. |
-| Gửi payload sai schema | Record được quarantine/DLT, có metadata điều tra. |
-| Broker tạm mất kết nối | Publisher/consumer phục hồi theo policy và không mất record. |
-| Database read/write failure | Xác định transaction đã commit hay rollback và khôi phục đúng. |
-| DLT tăng nhanh | Khoanh vùng lỗi, dừng replay không an toàn và xử lý có kiểm soát. |
-| Duplicate delivery | Inbox/idempotency ngăn tác động nghiệp vụ trùng. |
-| Rollback release | Code cũ tương thích dữ liệu hoặc bridge/forward-fix được kích hoạt. |
+| Stop a listener | Incomplete publications or consumer lag detected and recovered. |
+| Inject dependency timeout | Bounded retries without duplicate side effects. |
+| Send malformed-schema payload | Record quarantined/routed to DLT with investigation metadata. |
+| Simulate brief broker disconnect | Publisher/consumer recover per policy with zero lost records. |
+| Database read/write failure | Committed vs. rolled-back transactions identified and recovered properly. |
+| DLT surge | Errors isolated, unsafe replays halted, controlled remediation executed. |
+| Duplicate delivery | Inbox/idempotency blocks duplicate business side effects. |
+| Release rollback | Legacy code compatibility verified or bridge/forward-fix activated. |
 
-Sau mỗi lần diễn tập, cập nhật runbook bằng kết quả thực tế: thời gian phát hiện, thời gian phục hồi, lệnh/công cụ đã dùng, quyền còn thiếu và bước gây nhầm lẫn. Chỉ ghi các lệnh đã xác minh trên đúng môi trường; không sao chép lệnh production vào tài liệu như thể dùng được ở mọi cluster.
+After each drill, update the runbook with real findings: time to detect, time to recover, exact commands/tools used, missing permissions, and confusing steps. Document only commands verified in the target environment; never copy production commands as if they work unchanged across every cluster.
 
-## 20. Mẫu ghi nhận sự cố
+## 20. Incident record template
 
-Sử dụng mẫu sau trong incident ticket hoặc hệ thống quản lý sự cố:
+Use the following template in incident tickets or incident management tools:
 
 ~~~text
 Incident ID:
@@ -410,21 +410,21 @@ Next update / Owner:
 Post-incident actions:
 ~~~
 
-Mẫu này giúp ca trực tiếp theo tiếp tục điều tra mà không phải suy luận lại những gì đã xảy ra. Ghi rõ timezone, đơn vị đo, môi trường và phạm vi để tránh nhầm lẫn giữa các dashboard.
+This template lets the incoming shift continue investigating without reconstructing history from scratch. Always record timezone, units, environment, and scope to prevent confusion across dashboards.
 
-## 21. Checklist nhanh cho người trực
+## 21. Quick on-call checklist
 
-- Xác định severity và business impact.
-- Tìm eventId, correlationId, event type và producer/consumer version.
-- Kiểm tra publisher transaction đã commit hay rollback.
-- Kiểm tra publication registry, outbox hoặc broker record.
-- Kiểm tra listener, consumer group, partition, offset và lag.
-- Phân loại exception trước khi retry.
-- Bảo toàn publication, inbox, outbox, DLT và offset.
-- Xác minh side effect và idempotency trước resubmit/replay.
-- Dùng thao tác nhỏ, có thể quan sát và dừng được.
-- Escalate đúng owner khi có nguy cơ mất hoặc nhân đôi dữ liệu.
-- Xác minh business invariant và backlog sau phục hồi.
-- Ghi timeline, quyết định và hành động follow-up.
+- Determine severity and business impact.
+- Locate `eventId`, `correlationId`, event type, and producer/consumer versions.
+- Check whether the publisher transaction committed or rolled back.
+- Check the publication registry, outbox, or broker records.
+- Check listeners, consumer groups, partitions, offsets, and lag.
+- Classify exceptions before retrying.
+- Preserve publications, inbox, outbox, DLT, and offsets.
+- Verify side effects and idempotency before resubmitting/replaying.
+- Use small, observable, reversible steps.
+- Escalate to proper owners whenever data loss or duplication is possible.
+- Verify business invariants and backlog levels after recovery.
+- Record timeline, decisions, and follow-up actions.
 
-Runbook sự cố giúp đội vận hành xử lý event pipeline theo bằng chứng và theo đúng ranh giới transaction, publication, broker và nghiệp vụ. Khi sự cố được phân loại trước, dữ liệu và offset được bảo toàn, recovery có idempotency và kết quả được xác minh bằng business invariant, hệ thống có thể phục hồi có kiểm soát mà không làm mất event hoặc tạo thêm tác động ngoài ý muốn.
+An incident runbook helps operations handle event pipelines using evidence while respecting transaction, publication, broker, and business boundaries. When incidents are triaged systematically, data and offsets are preserved, recovery preserves idempotency, and outcomes are verified against business invariants, systems can recover cleanly without losing events or introducing unintended side effects.

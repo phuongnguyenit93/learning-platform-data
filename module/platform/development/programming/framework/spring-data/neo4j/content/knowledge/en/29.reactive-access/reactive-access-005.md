@@ -1,33 +1,33 @@
-# Thao tác entity bằng ReactiveNeo4jTemplate
+# Working with Entities Using ReactiveNeo4jTemplate
 
-Khi ứng dụng dùng Spring WebFlux hoặc một luồng xử lý reactive khác, tầng truy cập Neo4j cần trả về publisher thay vì chặn luồng để đợi kết quả. **`ReactiveNeo4jTemplate`** cung cấp API làm việc với entity đã ánh xạ của Spring Data Neo4j, đồng thời giữ các thao tác đọc và ghi trong mô hình Reactor với `Mono` và `Flux`.
+When an application uses Spring WebFlux or another reactive processing flow, the Neo4j access layer must return publishers instead of blocking threads waiting for results. **`ReactiveNeo4jTemplate`** provides an API for working with Spring Data Neo4j mapped entities while keeping read and write operations in the Reactor model with `Mono` and `Flux`.
 
-Template cho phép đọc entity theo ID, tải nhiều entity, chạy Cypher tùy chỉnh rồi ánh xạ kết quả về domain type, lưu một hoặc nhiều entity, đếm và xóa dữ liệu. Khi ghép các thao tác thành một pipeline, ứng dụng có thể duy trì xử lý bất đồng bộ từ service đến driver, kết hợp transaction reactive và kiểm soát cách tiêu thụ kết quả.
+The template lets you read entities by ID, load multiple entities, run custom Cypher and map results back to domain types, save one or more entities, count, and delete data. By composing operations into a pipeline, the application maintains asynchronous processing from service to driver, integrates with reactive transactions, and controls how results are consumed.
 
-## 1. ReactiveNeo4jTemplate là gì?
+## 1. What Is ReactiveNeo4jTemplate?
 
-`ReactiveNeo4jTemplate` nằm trong package `org.springframework.data.neo4j.core`. Đây là phiên bản reactive của `Neo4jTemplate`, với các thao tác dữ liệu trả về kiểu reactive của Project Reactor.
+`ReactiveNeo4jTemplate` resides in the `org.springframework.data.neo4j.core` package. It is the reactive counterpart of `Neo4jTemplate`, with data operations returning Project Reactor reactive types.
 
-Template dùng metadata mapping của Spring Data Neo4j để chuyển node và relationship thành entity Java. Bạn không cần tự đọc từng record của Neo4j Driver khi mục tiêu là làm việc với domain object.
+The template uses Spring Data Neo4j's mapping metadata to convert nodes and relationships into Java entities. You do not need to manually read individual Neo4j Driver records when your goal is working with domain objects.
 
-| API | Kiểu trả về | Ý nghĩa |
+| API | Return Type | Meaning |
 |---|---|---|
-| `findById(id, Person.class)` | `Mono<Person>` | Đọc một entity theo ID; không có kết quả thì publisher hoàn tất rỗng |
-| `findAll(Person.class)` | `Flux<Person>` | Đọc nhiều entity theo domain type |
-| `findAllById(ids, Person.class)` | `Flux<Person>` | Đọc các entity theo danh sách ID |
-| `findOne(cypher, params, Person.class)` | `Mono<Person>` | Chạy Cypher tùy chỉnh và ánh xạ một entity |
-| `findAll(cypher, params, Person.class)` | `Flux<Person>` | Chạy Cypher tùy chỉnh và ánh xạ nhiều entity |
-| `save(person)` | `Mono<Person>` | Lưu một entity cùng các quan hệ được ánh xạ |
-| `saveAll(people)` | `Flux<Person>` | Lưu nhiều entity từ một `Iterable` |
-| `count(Person.class)` | `Mono<Long>` | Đếm entity theo domain type |
-| `existsById(id, Person.class)` | `Mono<Boolean>` | Kiểm tra entity có tồn tại |
-| `deleteById(id, Person.class)` | `Mono<Void>` | Xóa entity theo ID và hoàn tất bằng tín hiệu rỗng |
+| `findById(id, Person.class)` | `Mono<Person>` | Reads one entity by ID; completes empty if not found |
+| `findAll(Person.class)` | `Flux<Person>` | Reads multiple entities by domain type |
+| `findAllById(ids, Person.class)` | `Flux<Person>` | Reads entities for a collection of IDs |
+| `findOne(cypher, params, Person.class)` | `Mono<Person>` | Runs custom Cypher and maps one entity |
+| `findAll(cypher, params, Person.class)` | `Flux<Person>` | Runs custom Cypher and maps multiple entities |
+| `save(person)` | `Mono<Person>` | Saves one entity along with its mapped relationships |
+| `saveAll(people)` | `Flux<Person>` | Saves multiple entities from an `Iterable` |
+| `count(Person.class)` | `Mono<Long>` | Counts entities by domain type |
+| `existsById(id, Person.class)` | `Mono<Boolean>` | Checks whether an entity exists |
+| `deleteById(id, Person.class)` | `Mono<Void>` | Deletes an entity by ID and completes with an empty signal |
 
-`Mono<T>` biểu diễn tối đa một giá trị; `Flux<T>` biểu diễn từ không đến nhiều giá trị. Các phương thức template trả về publisher, vì vậy service có thể ghép chúng bằng các toán tử Reactor như `map`, `flatMap`, `switchIfEmpty`, `then` và `concatMap`.
+`Mono<T>` represents at most one value; `Flux<T>` represents zero to many values. Template methods return publishers, so services can compose them using Reactor operators such as `map`, `flatMap`, `switchIfEmpty`, `then`, and `concatMap`.
 
-## 2. Khai báo entity và cấu hình template
+## 2. Declaring Entities and Configuring the Template
 
-Giả sử ứng dụng quản lý người dùng và địa chỉ. Một `Person` có thể liên kết đến một `Address`:
+Suppose an application manages users and addresses. A `Person` can link to an `Address`:
 
 ```java
 import org.springframework.data.neo4j.core.schema.Id;
@@ -112,13 +112,13 @@ public class Address {
 }
 ```
 
-Hai entity trên dùng ID do ứng dụng cấp. Với entity dùng assigned ID, `@Version` giúp Spring Data Neo4j phân biệt entity mới với entity đã lưu và phát hiện cập nhật cạnh tranh; field version kiểu `Long` để `null` trên object mới và được SDN quản lý khi lưu. Trong ứng dụng dùng ID sinh tự động, có thể chọn chiến lược ID tương ứng của domain model.
+Both entities above use application-assigned IDs. For entities with assigned IDs, `@Version` helps Spring Data Neo4j distinguish new entities from existing ones and detect concurrent updates; the `Long` version field stays `null` on new objects and is managed by SDN on save. In applications using generated IDs, choose the corresponding domain model ID strategy.
 
-Spring Boot với starter reactive của Spring Data Neo4j thường cấu hình `ReactiveNeo4jTemplate`, reactive client và transaction manager theo các bean của ứng dụng. Có thể inject template trực tiếp vào service:
+Spring Boot with the reactive Spring Data Neo4j starter typically configures `ReactiveNeo4jTemplate`, the reactive client, and the transaction manager as application beans. You can inject the template directly into services:
 
-Luồng reactive cần dùng reactive Neo4j client/driver mà SDN cấu hình. Nếu gọi API imperative như `Neo4jTemplate` hoặc mở session blocking của Driver trong pipeline, thao tác đó có thể chặn thread và không tham gia reactive transaction context.
+Reactive flows must use the reactive Neo4j client/driver configured by SDN. Calling imperative APIs such as `Neo4jTemplate` or opening a blocking Driver session inside the pipeline can block threads and fail to participate in the reactive transaction context.
 
-Các ví dụ service phía dưới sử dụng những kiểu Java và Reactor sau:
+The service examples below use the following Java and Reactor types:
 
 ```java
 import java.util.Collection;
@@ -144,11 +144,11 @@ public class PersonService {
 }
 ```
 
-Nếu tự cấu hình hạ tầng hoặc dùng nhiều database, cần bảo đảm template và reactive transaction manager dùng cùng `Driver` và cùng database selection. Khi dùng `@EnableReactiveNeo4jRepositories`, có thể chỉ định bean template và transaction manager cho repository reactive qua các thuộc tính cấu hình tương ứng.
+If configuring infrastructure manually or using multiple databases, ensure the template and reactive transaction manager share the same `Driver` and database selection. When using `@EnableReactiveNeo4jRepositories`, you can specify the template and transaction manager beans for reactive repositories via the corresponding annotation attributes.
 
-## 3. Đọc entity theo ID bằng findById
+## 3. Reading an Entity by ID with findById
 
-`findById` trả về `Mono<T>`. Nếu entity tồn tại, publisher phát ra một entity; nếu không tồn tại, publisher hoàn tất mà không phát giá trị.
+`findById` returns `Mono<T>`. If the entity exists, the publisher emits one entity; if not, the publisher completes without emitting a value.
 
 ```java
 public Mono<Person> getPerson(String personId) {
@@ -156,7 +156,7 @@ public Mono<Person> getPerson(String personId) {
 }
 ```
 
-Khi cần chuyển trường hợp không tìm thấy thành lỗi nghiệp vụ, dùng `switchIfEmpty`:
+When you need to turn a missing entity into a business error, use `switchIfEmpty`:
 
 ```java
 public Mono<Person> getRequiredPerson(String personId) {
@@ -167,9 +167,9 @@ public Mono<Person> getRequiredPerson(String personId) {
 }
 ```
 
-`switchIfEmpty` chỉ chạy khi nguồn không phát ra entity. `PersonNotFoundException` là exception do ứng dụng định nghĩa. Không cần kiểm tra `null` sau khi subscribe; trong Reactor, trạng thái không có kết quả được biểu diễn bằng publisher rỗng.
+`switchIfEmpty` only runs when the upstream source emits no entity. `PersonNotFoundException` is an application-defined exception. There is no need to check for `null` after subscribing; in Reactor, the absence of a result is represented by an empty publisher.
 
-Để kiểm tra tồn tại mà không cần tải entity, dùng `existsById`:
+To check existence without loading the entity, use `existsById`:
 
 ```java
 public Mono<Boolean> personExists(String personId) {
@@ -177,11 +177,11 @@ public Mono<Boolean> personExists(String personId) {
 }
 ```
 
-Kết quả là `Mono<Boolean>`, vì vậy controller WebFlux hoặc service gọi tiếp có thể ghép trực tiếp với các publisher khác.
+The result is `Mono<Boolean>`, so a WebFlux controller or downstream service can compose it directly with other publishers.
 
-## 4. Đọc nhiều entity bằng findAll và findAllById
+## 4. Reading Multiple Entities with findAll and findAllById
 
-`findAll(Person.class)` trả về `Flux<Person>`:
+`findAll(Person.class)` returns `Flux<Person>`:
 
 ```java
 public Flux<Person> findAllPeople() {
@@ -189,7 +189,7 @@ public Flux<Person> findAllPeople() {
 }
 ```
 
-Nếu chỉ cần đọc một nhóm ID đã biết:
+If you only need to read a known collection of IDs:
 
 ```java
 public Flux<Person> findPeople(Collection<String> personIds) {
@@ -197,17 +197,17 @@ public Flux<Person> findPeople(Collection<String> personIds) {
 }
 ```
 
-`Flux` phát từng entity khi có dữ liệu. Không cần chuyển toàn bộ kết quả thành `List` nếu tầng gọi có thể xử lý theo luồng. Ví dụ, WebFlux có thể ghi từng phần tử ra response stream khi endpoint trả về `Flux<Person>`.
+`Flux` emits each entity as data arrives. You do not need to convert the entire result into a `List` if the caller can process it as a stream. For example, WebFlux can write each element to the response stream when an endpoint returns `Flux<Person>`.
 
-`findAll` không tự chia kết quả thành các trang. Nếu tập dữ liệu lớn, hãy giới hạn bằng Cypher có `ORDER BY`, `SKIP` và `LIMIT`, hoặc dùng reactive repository với API phân trang phù hợp. Tránh tải toàn bộ node chỉ để hiển thị một trang nhỏ.
+`findAll` does not automatically paginate results. If the dataset is large, bound it in Cypher with `ORDER BY`, `SKIP`, and `LIMIT`, or use a reactive repository with an appropriate pagination API. Avoid loading all nodes just to display a small page.
 
-Nếu cần thêm điều kiện lọc trên domain type, có thể dùng fluent find API của template:
+If you need filtering conditions on a domain type, you can use the template's fluent find API:
 
-Fluent find API của template cũng có thể bắt đầu bằng `find(Person.class)`, nhận filter Cypher bằng `matching(String)` hoặc `matching(Statement)`, rồi thực thi bằng `all()`. Filter cần tham chiếu đúng symbolic name của node gốc trong query do SDN sinh. Với yêu cầu sort, giới hạn hoặc traversal nhiều relationship, hãy thể hiện rõ trong custom Cypher bằng `ORDER BY`, `SKIP`, `LIMIT` và phần `RETURN` cần thiết; ví dụ dùng `findAll(cypher, parameters, Person.class)` ở phần tiếp theo.
+The template's fluent find API can also start with `find(Person.class)`, accept a Cypher filter via `matching(String)` or `matching(Statement)`, and execute with `all()`. The filter must reference the exact symbolic name of the root node in the SDN-generated query. When sorting, limiting, or multi-relationship traversal is needed, express it explicitly in custom Cypher with `ORDER BY`, `SKIP`, `LIMIT`, and the required `RETURN` clause; see the `findAll(cypher, parameters, Person.class)` example in the next section.
 
-## 5. Lưu entity bằng save
+## 5. Saving Entities with save
 
-`save(entity)` trả về `Mono<T>` chứa entity đã lưu. Thao tác ghi chỉ được thực thi khi publisher được subscribe.
+`save(entity)` returns a `Mono<T>` containing the saved entity. The write operation only executes when the publisher is subscribed to.
 
 ```java
 public Mono<Person> createPerson(Person person) {
@@ -215,9 +215,9 @@ public Mono<Person> createPerson(Person person) {
 }
 ```
 
-Nếu entity có relationship được ánh xạ, template lưu entity cùng các entity liên quan theo mapping. Ví dụ `Person` tham chiếu đến `Address`; khi lưu `Person`, SDN xử lý relationship `LIVES_AT` và node đích theo cấu hình mapping.
+If the entity has mapped relationships, the template saves the entity along with related entities according to the mapping. For example, `Person` references `Address`; when saving `Person`, SDN handles the `LIVES_AT` relationship and target node per the mapping configuration.
 
-Có thể ghép nhiều bước bằng `flatMap`:
+You can chain multiple steps with `flatMap`:
 
 ```java
 public Mono<Person> renamePerson(String personId, String newName) {
@@ -230,13 +230,13 @@ public Mono<Person> renamePerson(String personId, String newName) {
 }
 ```
 
-`flatMap` dùng khi hàm bên trong trả về publisher khác. Nếu chỉ biến đổi một object Java đồng bộ, dùng `map`; khi cần gọi tiếp thao tác database trả về `Mono` hoặc `Flux`, dùng `flatMap` hoặc `concatMap` tùy yêu cầu thứ tự.
+`flatMap` is used when the inner function returns another publisher. When simply transforming a Java object synchronously, use `map`; when calling another database operation returning `Mono` or `Flux`, use `flatMap` or `concatMap` depending on ordering requirements.
 
-Không gọi `subscribe()` bên trong service chỉ để kích hoạt thao tác lưu. Hãy trả publisher cho tầng gọi để lỗi, kết quả và transaction tiếp tục nằm trong cùng pipeline.
+Do not call `subscribe()` inside a service just to trigger a save operation. Return the publisher to the caller so errors, results, and transactions stay within the same pipeline.
 
-## 6. Lưu nhiều entity bằng saveAll
+## 6. Saving Multiple Entities with saveAll
 
-`saveAll` nhận một `Iterable` entity và trả về `Flux<T>`:
+`saveAll` takes an `Iterable` of entities and returns `Flux<T>`:
 
 ```java
 public Flux<Person> createPeople(List<Person> people) {
@@ -244,9 +244,9 @@ public Flux<Person> createPeople(List<Person> people) {
 }
 ```
 
-Publisher phát các entity đã lưu. Nếu dữ liệu đầu vào đã nằm trong `List`, `saveAll` là cách gọn để gửi một nhóm entity.
+The publisher emits the saved entities. If the input data is already in a `List`, `saveAll` is a concise way to persist a batch of entities.
 
-Nếu dữ liệu đầu vào đã là `Flux<Person>`, API `saveAll(Iterable<T>)` không nhận trực tiếp publisher. Có thể nối từng phần tử với `save`:
+If the input is already a `Flux<Person>`, `saveAll(Iterable<T>)` does not accept a publisher directly. You can chain each element with `save`:
 
 ```java
 public Flux<Person> importPeople(Flux<Person> people) {
@@ -254,11 +254,11 @@ public Flux<Person> importPeople(Flux<Person> people) {
 }
 ```
 
-`concatMap` xử lý tuần tự và giữ thứ tự phát ra của nguồn. Nếu các bản ghi độc lập và nghiệp vụ cho phép ghi song song có giới hạn, có thể dùng `flatMap(template::save, concurrency)` với giá trị concurrency được cân nhắc theo tải database. Không nên mở concurrency không giới hạn cho một luồng nhập dữ liệu lớn.
+`concatMap` processes sequentially and preserves the source emission order. If records are independent and business rules permit bounded parallel writes, you can use `flatMap(template::save, concurrency)` with a concurrency value chosen for database capacity. Avoid unbounded concurrency on a large import stream.
 
-## 7. Chạy custom Cypher và vẫn ánh xạ entity
+## 7. Running Custom Cypher While Still Mapping Entities
 
-Khi cần pattern hoặc điều kiện Cypher riêng nhưng kết quả vẫn là entity `Person`, dùng `findAll` hoặc `findOne` với query, map tham số và domain type.
+When you need custom Cypher patterns or conditions while still returning `Person` entities, use `findAll` or `findOne` with the query, parameter map, and domain type.
 
 ```java
 public Flux<Person> findPeopleInCity(String city) {
@@ -275,7 +275,7 @@ public Flux<Person> findPeopleInCity(String city) {
 }
 ```
 
-Để tìm một entity:
+To find a single entity:
 
 ```java
 public Mono<Person> findPersonByName(String name) {
@@ -294,13 +294,13 @@ public Mono<Person> findPersonByName(String name) {
 }
 ```
 
-`findOne` trả `Mono<Person>` và cần query được thiết kế để chỉ trả tối đa một entity. `LIMIT 1` làm rõ giới hạn kết quả trong ví dụ; nếu cần phát hiện trường hợp có nhiều kết quả thay vì chọn tùy ý, hãy dùng truy vấn/kiểm tra riêng để bảo đảm tính duy nhất.
+`findOne` returns `Mono<Person>` and requires the query to be designed to return at most one entity. `LIMIT 1` makes the result cap explicit in the example; if you need to detect multiple matches instead of arbitrarily selecting one, use a dedicated query or uniqueness check.
 
-Tham số `$city` và `$name` được truyền qua map riêng, không nối chuỗi đầu vào vào Cypher. Khi truy vấn trả entity có relationship cần ánh xạ, hãy trả đủ node và relationship cần thiết cho graph mapping. Chỉ trả node gốc có thể không đủ nếu use case cần hydrate collection relationship.
+Parameters `$city` and `$name` are passed in a separate map rather than concatenating user input into Cypher. When a query returns an entity with relationships to map, return all nodes and relationships needed for graph mapping. Returning only the root node may be insufficient if the use case expects hydrated relationship collections.
 
-## 8. Đếm và xóa entity
+## 8. Counting and Deleting Entities
 
-Đếm entity theo domain type:
+Counting entities by domain type:
 
 ```java
 public Mono<Long> countPeople() {
@@ -308,7 +308,7 @@ public Mono<Long> countPeople() {
 }
 ```
 
-Xóa entity theo ID:
+Deleting an entity by ID:
 
 ```java
 public Mono<Void> deletePerson(String personId) {
@@ -316,20 +316,20 @@ public Mono<Void> deletePerson(String personId) {
 }
 ```
 
-`deleteById` trả `Mono<Void>`, tức là publisher chỉ báo hiệu hoàn tất hoặc lỗi, không phát entity đã xóa. Nếu cần trả trạng thái cho API, có thể nối thêm `thenReturn`:
+`deleteById` returns `Mono<Void>`, meaning the publisher only signals completion or error and emits no deleted entity. If you need to return a status for an API, chain `thenReturn`:
 
 ```java
 public Mono<String> deletePersonAndRespond(String personId) {
     return template.deleteById(personId, Person.class)
-        .thenReturn("Đã gửi yêu cầu xóa người dùng");
+        .thenReturn("Person deletion request submitted");
 }
 ```
 
-Lưu ý: xóa entity theo mapping có thể xóa các entity liên quan theo quy tắc xóa của SDN. Hãy hiểu rõ mô hình ownership và relationship trước khi gọi `deleteById`; không dùng nó thay cho thao tác xóa riêng một relationship nếu node đích cần được giữ lại.
+Note: deleting an entity through mapping can delete related entities according to SDN's deletion rules. Understand your ownership and relationship model before calling `deleteById`; do not use it in place of deleting only a relationship when target nodes must be preserved.
 
-## 9. Kết hợp nhiều thao tác trong một reactive pipeline
+## 9. Combining Multiple Operations in a Reactive Pipeline
 
-Một service thường cần đọc entity, kiểm tra điều kiện, lưu thay đổi rồi trả kết quả. Có thể biểu diễn tuần tự bằng `flatMap`:
+A service often needs to read an entity, check a condition, save changes, and return the result. This can be expressed sequentially with `flatMap`:
 
 ```java
 public Mono<Person> changeCity(String personId, String newCity) {
@@ -339,7 +339,7 @@ public Mono<Person> changeCity(String personId, String newCity) {
             Address address = person.getAddress();
             if (address == null) {
                 return Mono.error(new IllegalStateException(
-                    "Người dùng chưa có địa chỉ"
+                    "Person does not have an address"
                 ));
             }
 
@@ -349,17 +349,17 @@ public Mono<Person> changeCity(String personId, String newCity) {
 }
 ```
 
-Toàn bộ pipeline được mô tả bằng publisher. Không có thao tác chờ kết quả đồng bộ giữa bước đọc và bước ghi. Khi có transaction reactive bao quanh, các thao tác database trong cùng pipeline có thể tham gia cùng transaction.
+The entire pipeline is described via publishers. There is no synchronous blocking wait between the read step and the write step. When wrapped in a reactive transaction, database operations in the same pipeline can participate in the same transaction.
 
-Ví dụ giả định `Person.address` đã được hydrate khi đọc entity. Nếu truy vấn hoặc độ sâu mapping chỉ tải node `Person` mà không tải relationship `LIVES_AT`, `getAddress()` có thể trả `null`. Hãy bảo đảm query/depth đọc đủ association cần cập nhật; lưu một entity graph chưa được tải đầy đủ có thể làm mất relationship ngoài ý muốn.
+The example assumes `Person.address` was hydrated when reading the entity. If a query or mapping depth only loads the `Person` node without the `LIVES_AT` relationship, `getAddress()` may return `null`. Ensure the query/depth fetches all associations needed for updates; saving an incompletely loaded entity graph can unintentionally drop relationships.
 
-Nếu có nhiều nhánh độc lập, có thể kết hợp bằng `Mono.zip` hoặc `Mono.when`. Chỉ chạy song song khi các nhánh không phụ thuộc kết quả của nhau và transaction/database có thể xử lý concurrency đó. Với các bước phụ thuộc thứ tự hoặc cập nhật cùng một entity, giữ chuỗi tuần tự bằng `flatMap`/`concatMap` rõ ràng hơn.
+When there are multiple independent branches, you can combine them with `Mono.zip` or `Mono.when`. Only run in parallel when the branches do not depend on each other's results and the transaction/database can handle that concurrency. For order-dependent steps or updates to the same entity, keeping a sequential chain with `flatMap`/`concatMap` is clearer.
 
-## 10. Quản lý transaction reactive
+## 10. Managing Reactive Transactions
 
-Spring Data Neo4j cung cấp `ReactiveNeo4jTransactionManager`, triển khai `ReactiveTransactionManager` của Spring. Trong cấu hình Spring Boot reactive chuẩn, transaction manager phù hợp thường được auto-configure; khi tự cấu hình, cần tạo manager bằng cùng Neo4j `Driver` và database selection được dùng bởi reactive client/template.
+Spring Data Neo4j provides `ReactiveNeo4jTransactionManager`, which implements Spring's `ReactiveTransactionManager`. In a standard reactive Spring Boot setup, the appropriate transaction manager is typically configured as needed; when configuring manually, create the manager using the same Neo4j `Driver` and database selection used by the reactive client/template.
 
-Ví dụ cấu hình tường minh khi cần:
+Example explicit configuration when needed:
 
 ```java
 import org.neo4j.driver.Driver;
@@ -377,7 +377,7 @@ public class ReactiveNeo4jTransactionConfiguration {
 }
 ```
 
-Đặt `@Transactional` trên service method trả về `Mono` hoặc `Flux`:
+Place `@Transactional` on service methods returning `Mono` or `Flux`:
 
 ```java
 import org.springframework.data.neo4j.core.ReactiveNeo4jTemplate;
@@ -408,19 +408,19 @@ public class PersonAddressService {
 }
 ```
 
-`PersonNotFoundException` và `AddressNotFoundException` là exception nghiệp vụ do ứng dụng định nghĩa. Hai lần đọc và lần lưu nằm trong cùng một publisher trả về từ phương thức transactional; khi publisher được subscribe, reactive transaction bao quanh chuỗi thao tác đó.
+`PersonNotFoundException` and `AddressNotFoundException` are application-defined business exceptions. Both reads and the save reside inside the single publisher returned from the transactional method; when that publisher is subscribed to, the reactive transaction wraps the chain of operations.
 
-Spring nhận diện kiểu trả về reactive để dùng reactive transaction management. Transaction reactive lưu trạng thái trong Reactor Context, không dựa vào `ThreadLocal` như transaction imperative. Vì vậy, các thao tác cần tham gia cùng transaction phải nằm trong cùng reactive pipeline/context.
+Spring detects the reactive return type to apply reactive transaction management. Reactive transactions store state in the Reactor Context rather than relying on `ThreadLocal` like imperative transactions. Therefore, operations that must share a transaction must stay within the same reactive pipeline/context.
 
-Không gọi `.subscribe()` bên trong phương thức transactional để chạy một nhánh tách rời. Subscription mới có thể không mang transaction context của pipeline hiện tại. Cũng không gọi `.block()` để chờ một thao tác khác; việc block làm mất lợi ích non-blocking và có thể gây deadlock hoặc cạn event-loop thread.
+Do not call `.subscribe()` inside a transactional method to launch a detached branch. A new subscription may not carry the current pipeline's transaction context. Nor should you call `.block()` to wait for another operation; blocking defeats non-blocking execution and can cause deadlocks or exhaust event-loop threads.
 
-Nếu ứng dụng có nhiều transaction manager, chỉ định rõ reactive manager phù hợp bằng cấu hình `@Transactional(transactionManager = "...")` để tránh Spring chọn nhầm imperative manager.
+If the application has multiple transaction managers, explicitly specify the reactive manager with `@Transactional(transactionManager = "...")` to prevent Spring from selecting an imperative manager by mistake.
 
-## 11. Dùng TransactionalOperator khi cần transaction tường minh
+## 11. Using TransactionalOperator for Explicit Transactions
 
-Khi không muốn dùng annotation hoặc cần bọc một pipeline ở cấp chương trình, dùng `TransactionalOperator`:
+When you prefer not to use annotations or need programmatic transaction wrapping around a pipeline, use `TransactionalOperator`:
 
-Giả sử ứng dụng cần lưu một người dùng và một node audit riêng trong cùng một nghiệp vụ:
+Suppose an application needs to save a user and a separate audit node in the same business operation:
 
 ```java
 import org.springframework.data.neo4j.core.schema.GeneratedValue;
@@ -486,22 +486,22 @@ public class PersonRegistrationWorkflow {
 }
 ```
 
-`TransactionalOperator` bọc toàn bộ publisher `work`. Khi publisher hoàn tất thành công, transaction commit; khi có lỗi, transaction rollback theo quy tắc reactive transaction. Cách viết `.as(transactionalOperator::transactional)` giữ nguyên pipeline và làm rõ phạm vi transaction.
+`TransactionalOperator` wraps the entire `work` publisher. When the publisher completes successfully, the transaction commits; on error, the transaction rolls back according to reactive transaction rules. Writing `.as(transactionalOperator::transactional)` keeps the pipeline intact and clarifies the transaction boundary.
 
-Reactive transaction được bắt đầu khi có subscription. Nếu một consumer hủy subscription trước khi luồng transactional hoàn tất, transaction có thể rollback. Với `Flux` nhiều phần tử, cần cân nhắc các toán tử như `take`, `next` hoặc timeout vì chúng có thể phát tín hiệu cancel trước khi toàn bộ kết quả được tiêu thụ.
+A reactive transaction begins upon subscription. If a consumer cancels the subscription before the transactional flow finishes, the transaction may roll back. With multi-element `Flux` streams, consider operators like `take`, `next`, or timeouts carefully because they can send cancel signals before all results are consumed.
 
-## 12. Publisher chỉ thực thi khi được subscribe
+## 12. Publishers Execute Only When Subscribed To
 
-Một lỗi phổ biến khi mới dùng reactive template là nghĩ rằng gọi phương thức đã thực hiện truy vấn:
+A common mistake when getting started with the reactive template is assuming that calling a method immediately executes the query:
 
 ```java
 Mono<Person> saved = template.save(person);
-// Chưa có thao tác ghi nào được kích hoạt chỉ vì tạo publisher.
+// No write operation is triggered just by creating the publisher.
 ```
 
-Publisher mô tả công việc sẽ thực hiện. Công việc được kích hoạt khi có subscriber. Trong ứng dụng WebFlux, framework subscribe vào publisher được controller trả về. Trong luồng messaging hoặc batch, framework tích hợp tương ứng cũng có thể quản lý subscription.
+A publisher describes the work to be performed. Execution starts when a subscriber subscribes. In WebFlux applications, the framework subscribes to the publisher returned by the controller. In messaging or batch flows, the corresponding integration framework can also manage subscriptions.
 
-Ví dụ controller:
+Controller example:
 
 ```java
 import org.springframework.web.bind.annotation.GetMapping;
@@ -533,13 +533,13 @@ public class PersonController {
 }
 ```
 
-Controller trả publisher cho WebFlux xử lý. Không cần tự subscribe trong controller hoặc service.
+The controller returns publishers for WebFlux to handle. There is no need to manually subscribe in the controller or service.
 
-## 13. Backpressure và tiêu thụ Flux
+## 13. Backpressure and Consuming Flux
 
-`Flux` tuân theo Reactive Streams, cho phép subscriber điều tiết lượng phần tử muốn nhận thông qua demand. Điều này hữu ích khi đọc nhiều entity, nhưng không có nghĩa mọi pipeline tự động sử dụng bộ nhớ hằng định.
+`Flux` follows Reactive Streams, allowing the subscriber to regulate how many elements it wants via demand. This is helpful when reading many entities, though it does not mean every pipeline automatically uses constant memory.
 
-Ví dụ xử lý từng người mà không gom toàn bộ kết quả:
+Example processing each person without collecting the whole result set:
 
 ```java
 public Flux<String> listPersonNames() {
@@ -548,7 +548,7 @@ public Flux<String> listPersonNames() {
 }
 ```
 
-Nếu gọi `collectList()`, toàn bộ kết quả được giữ trong bộ nhớ trước khi phát ra `Mono<List<Person>>`:
+If you call `collectList()`, all results are held in memory before emitting `Mono<List<Person>>`:
 
 ```java
 public Mono<List<Person>> loadAllPeopleIntoMemory() {
@@ -556,42 +556,42 @@ public Mono<List<Person>> loadAllPeopleIntoMemory() {
 }
 ```
 
-Chỉ dùng `collectList()` khi kích thước kết quả được giới hạn và việc giữ toàn bộ danh sách là cần thiết. Với dữ liệu lớn, ưu tiên streaming, phân trang hoặc giới hạn số phần tử. Backpressure giúp phối hợp tốc độ producer/consumer nhưng không thay thế việc thiết kế truy vấn có giới hạn.
+Only use `collectList()` when the result size is bounded and holding the full list is necessary. For large datasets, prefer streaming, pagination, or limiting element counts. Backpressure coordinates producer/consumer rates, but it does not replace bounded query design.
 
-## 14. Phân biệt ReactiveNeo4jTemplate và ReactiveNeo4jRepository
+## 14. Distinguishing ReactiveNeo4jTemplate and ReactiveNeo4jRepository
 
-Hai API cùng dùng reactive mapping của SDN nhưng phục vụ cách tổ chức code khác nhau:
+Both APIs use SDN's reactive mapping but serve different code organization patterns:
 
-| Tiêu chí | `ReactiveNeo4jRepository` | `ReactiveNeo4jTemplate` |
+| Criterion | `ReactiveNeo4jRepository` | `ReactiveNeo4jTemplate` |
 |---|---|---|
-| Cách dùng | Repository interface theo domain | API template được inject vào service hoặc custom fragment |
-| CRUD | Có sẵn qua reactive repository interfaces | Gọi trực tiếp qua các phương thức template |
-| Truy vấn | Derived query, `@Query`, QBE và repository extensions | Cypher tùy chỉnh, statement Cypher-DSL và fluent operations |
-| Tổ chức | Hợp đồng truy cập dữ liệu tách riêng | Linh hoạt khi phối hợp nhiều thao tác domain trong service |
-| Kiểu kết quả | `Mono` và `Flux` | `Mono` và `Flux` |
+| Usage style | Domain-oriented repository interface | Template API injected into services or custom fragments |
+| CRUD | Provided out of the box via reactive repository interfaces | Called directly via template methods |
+| Querying | Derived queries, `@Query`, QBE, and repository extensions | Custom Cypher, Cypher-DSL statements, and fluent operations |
+| Organization | Separate data-access contract | Flexible when coordinating multiple domain operations in a service |
+| Result types | `Mono` and `Flux` | `Mono` and `Flux` |
 
-Nếu ứng dụng đã có repository cho entity, không cần thay toàn bộ repository bằng template. Có thể giữ repository cho CRUD thông thường và inject template ở service khi cần một thao tác domain đặc biệt. Cả hai dùng chung mapping infrastructure nếu được cấu hình đúng.
+If the application already has a repository for an entity, you do not need to replace all repositories with the template. You can keep repositories for standard CRUD and inject the template in a service when specialized domain operations are needed. Both share the same mapping infrastructure when properly configured.
 
-## 15. Những lỗi cần tránh
+## 15. Mistakes to Avoid
 
-| Hiện tượng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | Resolution |
 |---|---|---|
-| Truy vấn không chạy | Tạo `Mono`/`Flux` nhưng không có subscriber | Trả publisher cho WebFlux hoặc subscribe ở đúng application boundary. |
-| Pipeline reactive bị chặn | Gọi `Neo4jTemplate` imperative hoặc blocking Driver trong luồng reactive | Dùng `ReactiveNeo4jTemplate`/reactive repository và reactive client xuyên suốt. |
-| Ghi dữ liệu chạy ngoài transaction | Gọi `.subscribe()` tạo subscription riêng bên trong service | Ghép thao tác bằng `flatMap`/`then` trong cùng pipeline. |
-| Event loop bị chặn | Dùng `.block()` hoặc gọi API imperative blocking | Dùng `ReactiveNeo4jTemplate` và trả publisher xuyên suốt. |
-| `Mono` không có giá trị | Không tìm thấy entity | Dùng `switchIfEmpty` để xử lý not-found. |
-| Dùng `saveAll` với `Flux` đầu vào | API nhận `Iterable`, không nhận Publisher | Dùng `concatMap(template::save)` hoặc chuẩn bị Iterable phù hợp. |
-| Transaction không rollback như mong đợi | Pipeline bị tách subscription hoặc reactive manager không được chọn | Kiểm tra Reactor Context, transaction manager và vị trí subscribe. |
-| Đọc nhiều dữ liệu gây tốn bộ nhớ | Gom `Flux` bằng `collectList()` không giới hạn | Streaming, pagination hoặc giới hạn kết quả. |
-| Transaction bị rollback khi client ngắt luồng | Subscription bị cancel trước khi publisher hoàn tất | Thiết kế endpoint/consumer và toán tử giới hạn phù hợp với transaction scope. |
-| Entity trả về thiếu relationship | Custom Cypher không trả đủ dữ liệu cần hydrate | Trả node và relationship cần thiết cho mapping. |
+| Query does not run | Created `Mono`/`Flux` without a subscriber | Return the publisher to WebFlux or subscribe at the proper application boundary. |
+| Reactive pipeline is blocked | Called imperative `Neo4jTemplate` or blocking Driver inside a reactive flow | Use `ReactiveNeo4jTemplate`/reactive repositories and reactive client end-to-end. |
+| Write runs outside transaction | Called `.subscribe()` creating a detached subscription inside service | Compose operations with `flatMap`/`then` in the same pipeline. |
+| Event loop blocked | Used `.block()` or called blocking imperative APIs | Use `ReactiveNeo4jTemplate` and return publishers throughout. |
+| `Mono` has no value | Entity not found | Use `switchIfEmpty` to handle not-found cases. |
+| Passing `Flux` to `saveAll` | API expects `Iterable`, not a Publisher | Use `concatMap(template::save)` or prepare an appropriate `Iterable`. |
+| Transaction does not roll back as expected | Split subscription in pipeline or wrong transaction manager selected | Check Reactor Context, transaction manager, and where subscription occurs. |
+| Reading lots of data spikes memory | Collected unbounded `Flux` with `collectList()` | Use streaming, pagination, or result limits. |
+| Transaction rolls back when client disconnects | Subscription cancelled before publisher completes | Design endpoints/consumers and limit operators to align with transaction scope. |
+| Returned entity missing relationships | Custom Cypher does not return all data required for hydration | Return the nodes and relationships needed for mapping. |
 
-## 16. Kiểm thử publisher reactive
+## 16. Testing Reactive Publishers
 
-Khi kiểm thử `ReactiveNeo4jTemplate`, cần subscribe vào publisher để thao tác database thực sự chạy. `StepVerifier` trong `reactor-test` giúp xác nhận giá trị, publisher rỗng và lỗi mà không cần gọi `block()` trong test.
+When testing `ReactiveNeo4jTemplate`, you must subscribe to the publisher for database operations to execute. `StepVerifier` in `reactor-test` lets you assert values, empty publishers, and errors without calling `block()` in tests.
 
-Ví dụ kiểm tra entity tồn tại và trường hợp không tìm thấy:
+Example testing an existing entity and a missing case:
 
 ```java
 import reactor.test.StepVerifier;
@@ -604,7 +604,7 @@ StepVerifier.create(template.findById("missing", Person.class))
     .verifyComplete();
 ```
 
-Có thể kiểm tra thao tác ghi theo cùng cách:
+You can test write operations the same way:
 
 ```java
 StepVerifier.create(template.save(person))
@@ -612,27 +612,27 @@ StepVerifier.create(template.save(person))
     .verifyComplete();
 ```
 
-Với transaction, hãy tạo một kịch bản mà bước sau phát sinh lỗi rồi xác nhận các thay đổi trước đó đã rollback. Sau đó đọc lại database bằng một publisher mới để kiểm tra trạng thái đã commit thực tế. Test nên chạy trên Neo4j cô lập và không dùng chung dữ liệu giữa các trường hợp.
+For transactions, build a scenario where a later step emits an error and verify that prior changes rolled back. Then query the database again with a new publisher to verify the actual committed state. Tests should run against an isolated Neo4j instance without sharing state across test cases.
 
-## 17. Quy trình áp dụng ReactiveNeo4jTemplate
+## 17. Workflow for Adopting ReactiveNeo4jTemplate
 
-1. Xác định entity và relationship cần thao tác; dùng mapping annotation của Spring Data Neo4j.
-2. Inject `ReactiveNeo4jTemplate` vào service hoặc custom repository fragment.
-3. Chọn `Mono` cho kết quả tối đa một giá trị và `Flux` cho nhiều giá trị.
-4. Dùng `findById`, `findAll`, `findAllById`, `findOne` hoặc `findAll` với Cypher tùy nhu cầu.
-5. Dùng `save`, `saveAll`, `count`, `existsById` và `deleteById` cho thao tác tương ứng.
-6. Ghép các bước bằng toán tử Reactor; không gọi `block()` hoặc `subscribe()` bên trong service.
-7. Đặt `@Transactional` trên phương thức trả reactive type hoặc dùng `TransactionalOperator`.
-8. Bảo đảm mọi thao tác trong một transaction nằm trong cùng Reactor Context.
-9. Kiểm soát backpressure, tránh gom dữ liệu lớn vào bộ nhớ và kiểm thử cả lỗi/cancel.
+1. Identify the entities and relationships to work with; apply Spring Data Neo4j mapping annotations.
+2. Inject `ReactiveNeo4jTemplate` into services or custom repository fragments.
+3. Choose `Mono` for at-most-one results and `Flux` for multiple results.
+4. Use `findById`, `findAll`, `findAllById`, `findOne`, or `findAll` with Cypher as needed.
+5. Use `save`, `saveAll`, `count`, `existsById`, and `deleteById` for corresponding operations.
+6. Chain steps using Reactor operators; do not call `block()` or `subscribe()` inside services.
+7. Annotate reactive-returning methods with `@Transactional` or use `TransactionalOperator`.
+8. Ensure all operations in a transaction remain within the same Reactor Context.
+9. Control backpressure, avoid buffering large datasets in memory, and test error/cancellation cases too.
 
-## 18. Ghi nhớ
+## 18. Summary
 
-`ReactiveNeo4jTemplate` cung cấp API domain-aware để thao tác entity Neo4j trong mô hình reactive. `findById` và `findOne` trả `Mono`; `findAll` và `findAllById` trả `Flux`; `save` trả `Mono`; `saveAll` trả `Flux`; `count` trả `Mono<Long>`; còn `deleteById` trả `Mono<Void>`. Custom Cypher vẫn có thể ánh xạ về entity nếu trả đủ dữ liệu cần cho mapping.
+`ReactiveNeo4jTemplate` provides a domain-aware API for working with Neo4j entities in the reactive model. `findById` and `findOne` return `Mono`; `findAll` and `findAllById` return `Flux`; `save` returns `Mono`; `saveAll` returns `Flux`; `count` returns `Mono<Long>`; and `deleteById` returns `Mono<Void>`. Custom Cypher can still map to entities as long as it returns the data needed for mapping.
 
-Publisher chỉ thực thi khi được subscribe, vì vậy hãy trả `Mono` hoặc `Flux` xuyên suốt service/controller thay vì tự subscribe hoặc block. Dùng `ReactiveNeo4jTransactionManager` với `@Transactional` reactive hoặc `TransactionalOperator`; transaction state nằm trong Reactor Context và các thao tác cần nguyên tử phải ở cùng pipeline. Khi đọc nhiều dữ liệu, tận dụng streaming và backpressure, đồng thời tránh `collectList()` cho tập kết quả không giới hạn.
+Publishers only execute when subscribed to, so pass `Mono` or `Flux` through services and controllers instead of manually subscribing or blocking. Use `ReactiveNeo4jTransactionManager` with reactive `@Transactional` or `TransactionalOperator`; transaction state lives in the Reactor Context and operations requiring atomicity must share the same pipeline. When reading large datasets, leverage streaming and backpressure while avoiding `collectList()` on unbounded result sets.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Data Neo4j – ReactiveNeo4jTemplate API](https://docs.spring.io/spring-data/neo4j/reference/api/java/org/springframework/data/neo4j/core/ReactiveNeo4jTemplate.html)
 - [Spring Data Neo4j – ReactiveNeo4jOperations API](https://docs.spring.io/spring-data/neo4j/reference/api/java/org/springframework/data/neo4j/core/ReactiveNeo4jOperations.html)

@@ -1,28 +1,28 @@
-# Không kiểm thử representation
+# Not testing representations
 
-Một API Spring HATEOAS có thể tạo đúng `EntityModel`, `CollectionModel` hoặc `PagedModel` trong bộ nhớ nhưng vẫn trả về representation sai cho client. Serializer có thể đổi tên relation, bỏ link, serialize embedded resource không đúng cấu trúc, chọn sai media type hoặc tạo URI khác với contract. Nếu chỉ kiểm thử service hay assembler mà không kiểm tra HTTP response thực tế, những lỗi này có thể lọt tới môi trường chạy.
+A Spring HATEOAS API can build the right `EntityModel`, `CollectionModel`, or `PagedModel` in memory and still return the wrong representation to clients. A serializer may rename a relation, drop a link, serialize embedded resources with the wrong structure, pick the wrong media type, or generate URIs that differ from the contract. If you only test services or assemblers without checking the actual HTTP response, these bugs can slip into production.
 
-Anti-pattern xuất hiện khi nhóm phát triển chỉ kiểm tra status code, DTO hoặc object model mà controller trả về, nhưng không xác minh representation hypermedia sau khi Spring MVC và message converter xử lý. Client không nhận một Java object; client nhận status, header, content type và payload đã serialize. Vì vậy, cần kiểm thử những gì client thực sự nhìn thấy.
+The anti-pattern appears when a team verifies only status codes, DTOs, or Java model objects returned by controllers, without validating the serialized hypermedia representation produced by Spring MVC and message converters. Clients do not receive a Java object; clients receive a status code, headers, a content type, and a serialized payload. Therefore, you must test what clients actually observe.
 
-Bài học này tập trung vào kiểm thử representation trong Spring HATEOAS bằng MockMvc, cách kiểm tra HAL links, embedded resources, pagination, URI template và affordance, cũng như cách phân chia unit test, MVC test và contract test để phát hiện lỗi đúng tầng.
+This lesson focuses on testing representations in Spring HATEOAS with MockMvc—checking HAL links, embedded resources, pagination, URI templates, and affordances—as well as dividing unit tests, MVC tests, and contract tests to catch bugs at the proper layer.
 
-## Mục tiêu
+## Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích vì sao kiểm thử assembler chưa đủ để xác nhận hypermedia contract.
-- Phân biệt unit test, MVC/integration test và consumer contract test.
-- Kiểm tra status, content type và cấu trúc HAL bằng MockMvc.
-- Xác minh relation, href, embedded resource và metadata phân trang.
-- Kiểm tra link có điều kiện theo trạng thái hoặc quyền người dùng.
-- Kiểm tra URI template và affordance khi API công bố chúng.
-- Tránh assertion quá chặt khiến test hỏng khi route hợp lệ thay đổi.
-- Thiết kế fixture và test case cho representation rỗng, lỗi hoặc thiếu link.
-- Dùng test để phát hiện sự khác biệt giữa contract được tài liệu hóa và response thực tế.
+- Explain why testing an assembler alone is insufficient to verify a hypermedia contract.
+- Distinguish unit tests, MVC/integration tests, and consumer contract tests.
+- Verify status, content type, and HAL structure using MockMvc.
+- Assert relations, hrefs, embedded resources, and pagination metadata.
+- Test conditional links based on resource state or user permissions.
+- Test URI templates and affordances when published by the API.
+- Avoid overly brittle assertions that break when valid routes change.
+- Design fixtures and test cases for empty, error, or link-absent representations.
+- Use tests to catch drift between documented contracts and runtime responses.
 
-## Vì sao kiểm thử representation là bắt buộc?
+## Why is representation testing mandatory?
 
-Giả sử assembler tạo model:
+Suppose an assembler constructs a model:
 
 ~~~java
 EntityModel<OrderResponse> model = EntityModel.of(
@@ -33,42 +33,42 @@ EntityModel<OrderResponse> model = EntityModel.of(
 );
 ~~~
 
-Một unit test có thể xác nhận model có link `self` và `customer`. Nhưng response HTTP còn đi qua nhiều thành phần:
+A unit test can verify that the model holds `self` and `customer` links. Yet the HTTP response still passes through several components:
 
-- Controller mapping và content negotiation.
-- Spring HATEOAS message converter.
-- Jackson module và serializer dành cho hypermedia.
-- Cấu hình relation provider, CURIE hoặc media type.
-- Servlet request context dùng để tạo link.
-- Filter bảo mật và logic điều kiện theo principal.
-- Cấu hình proxy hoặc forwarded header ảnh hưởng URI được tạo.
+- Controller mappings and content negotiation.
+- Spring HATEOAS message converters.
+- Jackson modules and hypermedia serializers.
+- Relation provider, CURIE, or media type configuration.
+- Servlet request context used for link generation.
+- Security filters and principal-dependent conditional logic.
+- Proxy or forwarded header settings affecting generated URIs.
 
-Lỗi ở bất kỳ lớp nào cũng có thể làm representation gửi tới client khác với model trong bộ nhớ. Ví dụ:
+A bug in any of these layers can cause the representation sent to clients to diverge from the in-memory model. For example:
 
-- `EntityModel` có link `customer`, nhưng JSON lại serialize relation thành tên khác.
-- Controller trả đúng object nhưng response không có `Content-Type: application/hal+json`.
-- Link được tạo thành URI nội bộ hoặc thiếu prefix reverse proxy.
-- `PagedModel` có metadata page nhưng thiếu relation `next` khi còn trang.
-- Link `cancel` vẫn xuất hiện cho người dùng không có quyền.
-- Một collection được serialize dưới key relation trong `_embedded` không đúng tên đã cấu hình bằng `@Relation`.
+- `EntityModel` has a `customer` link, but JSON serializes the relation under a different key.
+- The controller returns the right object, yet the response lacks `Content-Type: application/hal+json`.
+- Links are generated with internal URIs or miss a reverse-proxy prefix.
+- `PagedModel` includes page metadata yet omits the `next` relation when more pages exist.
+- A `cancel` link still appears for a user without permission.
+- A collection is serialized in `_embedded` under a key that does not match `@Relation` configuration.
 
-Test representation kiểm tra toàn bộ đường đi từ request HTTP tới payload đã serialize. Đây là bằng chứng quan trọng cho contract mà client sử dụng.
+Representation tests exercise the full path from HTTP request to serialized payload. They provide essential proof for the contract that clients consume.
 
-## Ba tầng kiểm thử bổ trợ nhau
+## Three complementary testing layers
 
-Không phải mọi test đều cần dựng toàn bộ ứng dụng. Mỗi tầng có mục tiêu riêng:
+Not every test needs to boot the entire application. Each layer has a distinct goal:
 
-| Tầng kiểm thử | Kiểm tra điều gì? | Phát hiện tốt nhất |
+| Testing layer | What does it check? | Best at catching |
 |---|---|---|
-| Unit test assembler/model | Dữ liệu và link được thêm vào model trong bộ nhớ | Mapping sai, thiếu relation do logic assembler |
-| MVC/integration test | HTTP status, header, media type và JSON hypermedia sau serialization | Serializer, content negotiation, relation name, URI và cấu hình MVC |
-| Consumer/contract test | Client có thể tìm relation và thực hiện luồng đã công bố | Khác biệt giữa contract server và cách client diễn giải |
+| Assembler/model unit test | Data and links added to the in-memory model | Wrong mapping, missing relations due to assembler logic |
+| MVC/integration test | HTTP status, headers, media type, and serialized hypermedia JSON | Serializer, content negotiation, relation names, URIs, and MVC config |
+| Consumer/contract test | Client can locate relations and execute published flows | Mismatches between server contract and client interpretation |
 
-Unit test nhanh và dễ cô lập. MVC test cần thiết để xác nhận payload thực tế. Consumer contract test hữu ích khi server có nhiều client độc lập hoặc API được tích hợp bởi đội khác.
+Unit tests are fast and isolated. MVC tests are necessary to validate the actual serialized payload. Consumer contract tests are valuable when a server has multiple independent clients or the API is integrated by other teams.
 
-Không nên dùng một unit test của assembler để kết luận representation HAL đã đúng. Cũng không cần biến mọi trường hợp thành end-to-end test qua hạ tầng thật; chọn tầng kiểm thử phù hợp với rủi ro cần phát hiện.
+Do not use an assembler unit test alone to conclude that the HAL representation is valid. Equally, do not turn every test case into a full end-to-end test over real infrastructure; choose the testing layer suited to the risk you want to catch.
 
-Ví dụ unit test assembler chỉ xác nhận model được tạo đúng:
+Example of an assembler unit test that verifies only model construction:
 
 ~~~java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -100,11 +100,11 @@ class OrderModelAssemblerTest {
 }
 ~~~
 
-Đoạn test giả định ứng dụng có `OrderModelAssembler` với method `toModel()`. Nó không chạy Jackson serializer, content negotiation hoặc servlet request context, vì vậy vẫn cần MVC test cho HTTP representation.
+This test assumes the application has an `OrderModelAssembler` with a `toModel()` method. It does not invoke Jackson serializers, content negotiation, or the servlet request context, so MVC tests remain necessary for the HTTP representation.
 
-## Chuẩn bị một endpoint mẫu
+## Setting up a sample endpoint
 
-Giả sử API trả về đơn hàng cùng link tới chính nó và khách hàng:
+Suppose an API returns an order with links to itself and its customer:
 
 ~~~java
 import java.util.UUID;
@@ -150,7 +150,7 @@ class OrderController {
 }
 ~~~
 
-Trong response HAL, client kỳ vọng một representation tương tự:
+In the HAL response, the client expects a representation like this:
 
 ~~~json
 {
@@ -168,11 +168,11 @@ Trong response HAL, client kỳ vọng một representation tương tự:
 }
 ~~~
 
-Đây là ví dụ contract để định hướng assertion. Host và prefix trong href có thể thay đổi theo cấu hình ứng dụng, proxy hoặc môi trường. Test nên kiểm tra đúng relation và phần URI có ý nghĩa, trừ khi host tuyệt đối là một phần contract cần bảo đảm.
+This is an example contract to guide assertions. Host and prefix in hrefs can vary by application configuration, proxy, or environment. Tests should verify the exact relation and meaningful URI segment unless the absolute host itself is a contractual requirement.
 
-## Kiểm thử HTTP response bằng MockMvc
+## Testing HTTP responses with MockMvc
 
-Với Spring MVC, `MockMvc` cho phép gọi endpoint qua MVC infrastructure và kiểm tra response mà không cần mở server thật. Dùng `@SpringBootTest` cùng `@AutoConfigureMockMvc` để kiểm tra cấu hình ứng dụng và serializer đang được dùng:
+With Spring MVC, `MockMvc` lets you invoke endpoints through the MVC infrastructure and inspect responses without starting a live server. Use `@SpringBootTest` with `@AutoConfigureMockMvc` to verify the application's actual configuration and serializers:
 
 ~~~java
 import static org.hamcrest.Matchers.endsWith;
@@ -216,19 +216,19 @@ class OrderRepresentationTest {
 }
 ~~~
 
-Ví dụ giả định test fixture hoặc database test đã tạo đơn hàng tương ứng và `OrderQueryService` trả dữ liệu cho ID này. Nếu ứng dụng dùng test slice như `@WebMvcTest`, cần mock các dependency và bảo đảm cấu hình hypermedia message converter có trong test context.
+This example assumes a test fixture or test database already contains the matching order and `OrderQueryService` returns data for this ID. If the application uses a slice test such as `@WebMvcTest`, mock dependencies and ensure the hypermedia message converter configuration is loaded into the test context.
 
-Các assertion trên kiểm tra:
+These assertions verify:
 
-- Request được xử lý thành công.
-- Client yêu cầu HAL và server trả đúng media type.
-- Payload chứa dữ liệu resource.
-- Relation `self` và `customer` có mặt.
-- Link `self` trỏ tới đúng resource được yêu cầu.
+- The request succeeded.
+- The client requested HAL and the server returned the matching media type.
+- The payload contains the resource data.
+- Both `self` and `customer` relations are present.
+- The `self` link points to the requested resource.
 
-### Kiểm tra content negotiation
+### Checking content negotiation
 
-Không chỉ kiểm tra JSON body. Hãy xác nhận server thực sự trả media type mà client cần:
+Do not inspect only the JSON body. Verify that the server actually returns the media type the client asked for:
 
 ~~~java
 mockMvc.perform(get("/orders/{orderId}", orderId)
@@ -237,15 +237,15 @@ mockMvc.perform(get("/orders/{orderId}", orderId)
         MediaTypes.HAL_JSON));
 ~~~
 
-Nếu API hỗ trợ nhiều representation, viết test riêng cho từng media type đã cam kết. Không giả định JSON thông thường và HAL có cùng cấu trúc. Với HAL, client cần `_links` và có thể cần `_embedded`; nếu server trả `application/json` thì những thành phần này có thể không tồn tại.
+If the API supports multiple representations, write dedicated tests for each committed media type. Never assume plain JSON and HAL share the same structure. With HAL, clients expect `_links` and possibly `_embedded`; if the server returns `application/json`, those fields may be absent.
 
-Có thể kiểm tra status và media type của response lỗi riêng. Ví dụ, nếu API dùng Problem Details, test cần xác nhận `application/problem+json` thay vì mong đợi HAL chỉ vì endpoint thông thường trả HAL.
+Test error response statuses and media types separately. For example, if the API uses Problem Details, tests should assert `application/problem+json` rather than expecting HAL merely because normal endpoints return HAL.
 
-## Kiểm thử relation và href
+## Testing relations and hrefs
 
-Một test representation cần xác nhận cả tên relation và target. Chỉ kiểm tra JSON có chứa chuỗi `/orders/` là quá yếu; chuỗi đó có thể xuất hiện trong field khác hoặc một link sai relation.
+A representation test must verify both relation names and targets. Simply checking that the JSON contains the string `/orders/` is too weak; that substring might appear in another field or under the wrong relation.
 
-Nên dùng JSONPath để kiểm tra cấu trúc:
+Use JSONPath to assert structure:
 
 ~~~java
 mockMvc.perform(get("/orders/{orderId}", orderId)
@@ -255,29 +255,29 @@ mockMvc.perform(get("/orders/{orderId}", orderId)
     .andExpect(jsonPath("$._links.customer.href").exists());
 ~~~
 
-Nếu relation là custom relation hoặc có CURIE, hãy kiểm tra đúng key relation mà client sẽ nhìn thấy sau serialization. Ví dụ với CURIE prefix `ex`, relation có thể xuất hiện dưới key `ex:approval`; test phải phản ánh contract HAL đã công bố.
+If a relation is a custom relation or uses a CURIE, check the exact relation key clients will see after serialization. For instance, with CURIE prefix `ex`, a relation may appear under `ex:approval`; tests must reflect the published HAL contract.
 
-### Tránh kiểm tra href quá chặt
+### Avoiding overly rigid href assertions
 
-Test sau dễ vỡ:
+The following test is brittle:
 
 ~~~java
 .andExpect(jsonPath("$._links.self.href")
     .value("http://localhost/orders/" + orderId));
 ~~~
 
-Host, scheme hoặc prefix có thể thay đổi do test environment, TLS termination hoặc reverse proxy. Nếu mục tiêu là xác nhận đúng resource, có thể kiểm tra suffix:
+Host, scheme, or prefix can change due to test environments, TLS termination, or reverse proxies. When the goal is to verify the target resource, check the suffix instead:
 
 ~~~java
 .andExpect(jsonPath("$._links.self.href")
     .value(endsWith("/orders/" + orderId)));
 ~~~
 
-Nếu public origin là một phần quan trọng của contract, hãy kiểm tra nó trong một test cấu hình riêng có thiết lập forwarded headers rõ ràng. Đừng vô tình khóa mọi test representation vào host cục bộ.
+If public origin is an essential part of the contract, test it in a dedicated configuration test with explicit forwarded headers. Avoid accidentally locking every representation test to a local hostname.
 
-## Kiểm thử embedded resources
+## Testing embedded resources
 
-`CollectionModel` có thể serialize phần tử trong `_embedded`. Relation của collection hoặc item phụ thuộc cấu hình relation provider và `@Relation`. Vì vậy, cần xác nhận đúng tên relation và nội dung item:
+`CollectionModel` can serialize elements inside `_embedded`. The collection or item relation depends on relation provider configuration and `@Relation`. Therefore, verify both the relation key and item contents:
 
 ~~~json
 {
@@ -302,7 +302,7 @@ Nếu public origin là một phần quan trọng của contract, hãy kiểm tr
 }
 ~~~
 
-Test có thể xác nhận:
+Tests can assert:
 
 ~~~java
 mockMvc.perform(get("/orders")
@@ -314,15 +314,15 @@ mockMvc.perform(get("/orders")
         .exists());
 ~~~
 
-Tên `orders` trong ví dụ phải khớp với relation thực tế do `@Relation` hoặc `LinkRelationProvider` tạo ra. Nếu thay đổi tên class hoặc cấu hình relation, test sẽ phát hiện contract bị đổi.
+The `orders` key in this example must match the actual relation produced by `@Relation` or `LinkRelationProvider`. If a class name or relation configuration changes, the test catches the unintended contract shift.
 
-Với collection rỗng, kiểm tra đúng semantics mà API cam kết. HAL có thể không serialize `_embedded` nếu không có phần tử; client cần dựa vào collection relation và metadata thích hợp thay vì giả định luôn có phần tử đầu tiên.
+For empty collections, verify the exact semantics the API promises. HAL may omit `_embedded` when there are zero items; clients must rely on the collection relation and appropriate metadata rather than assuming a first element always exists.
 
-## Kiểm thử pagination
+## Testing pagination
 
-`PagedModel` cung cấp page metadata cùng các link điều hướng. Khi có nhiều trang, response thường có `first`, `prev`, `self`, `next` và `last` tùy vị trí hiện tại.
+`PagedModel` provides page metadata alongside navigation links. When multiple pages exist, responses typically include `first`, `prev`, `self`, `next`, and `last` depending on current position.
 
-Ví dụ response trang đầu:
+Example first-page response:
 
 ~~~json
 {
@@ -354,7 +354,7 @@ Ví dụ response trang đầu:
 }
 ~~~
 
-Test nên kiểm tra cả metadata và relation điều hướng:
+Tests should verify both metadata and navigation relations:
 
 ~~~java
 mockMvc.perform(get("/orders?page=0&size=1")
@@ -367,15 +367,15 @@ mockMvc.perform(get("/orders?page=0&size=1")
     .andExpect(jsonPath("$._links.last.href").exists());
 ~~~
 
-Ở trang cuối, test cần xác nhận `next` không được công bố nếu không còn trang tiếp theo. Ở trang đầu, `prev` có thể vắng mặt. Những link có điều kiện như vậy phải được kiểm tra theo từng trạng thái phân trang.
+On the last page, tests should verify that `next` is omitted when no further page exists. On the first page, `prev` may be absent. Conditional links like these must be verified across pagination states.
 
-Đừng chỉ assert query string chứa `page=1`. Điều quan trọng là relation `next` được công bố và href của nó có thể được client sử dụng. Server có thể chuyển từ page number sang cursor mà client vẫn điều hướng bằng cùng relation.
+Do not assert only that a query string contains `page=1`. What matters is that the `next` relation is published and its href is usable by clients. The server could switch from page numbers to cursors while clients keep navigating via the same relation.
 
-## Kiểm thử link có điều kiện
+## Testing conditional links
 
-Một số link chỉ xuất hiện khi resource ở trạng thái phù hợp hoặc principal có quyền. Ví dụ, link `cancel` chỉ được công bố khi đơn hàng chưa giao và người dùng có quyền hủy.
+Some links appear only when a resource is in an eligible state or the principal has permission. For example, the `cancel` link appears only when the order has not shipped and the user is allowed to cancel.
 
-Với trường hợp không đủ điều kiện, kiểm tra relation vắng mặt:
+For ineligible cases, assert that the relation is absent:
 
 ~~~java
 mockMvc.perform(get("/orders/{orderId}", shippedOrderId)
@@ -385,7 +385,7 @@ mockMvc.perform(get("/orders/{orderId}", shippedOrderId)
     .andExpect(jsonPath("$._links.cancel").doesNotExist());
 ~~~
 
-Với trường hợp được phép, kiểm tra relation xuất hiện:
+For permitted cases, assert that the relation is present:
 
 ~~~java
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.user;
@@ -400,21 +400,21 @@ mockMvc.perform(get("/orders/{orderId}", cancellableOrderId)
     .andExpect(jsonPath("$._links.cancel.href").exists());
 ~~~
 
-Đoạn thứ hai là mẫu cho ứng dụng dùng Spring Security Test; cần import `user` từ `SecurityMockMvcRequestPostProcessors` và tạo fixture order thuộc về principal tương ứng. Nếu policy có kiểm tra ownership, chỉ authority thôi chưa đủ: fixture phải đúng owner.
-Các biến `shippedOrderId` và `cancellableOrderId` là ID của hai fixture được tạo trước test; chúng phải tham chiếu tới đơn hàng có trạng thái tương ứng.
+The second snippet is a template for applications using Spring Security Test; import `user` from `SecurityMockMvcRequestPostProcessors` and ensure the order fixture belongs to the matching principal. If the policy checks ownership, authority alone is not enough: the fixture must have the right owner.
+The variables `shippedOrderId` and `cancellableOrderId` are IDs of two fixtures created before the test; they must reference orders in the corresponding states.
 
-Nên có test cho cả bốn nhóm:
+Cover all four scenarios with tests:
 
-- Người dùng có quyền và resource ở trạng thái cho phép: link xuất hiện.
-- Người dùng thiếu quyền: link vắng mặt.
-- Người dùng có quyền nhưng resource ở trạng thái không cho phép: link vắng mặt.
-- Người dùng khác owner: link vắng mặt nếu policy yêu cầu quyền sở hữu.
+- User has permission and resource is in an eligible state: link appears.
+- User lacks permission: link is absent.
+- User has permission but resource is in an ineligible state: link is absent.
+- Different user from owner: link is absent when policy requires ownership.
 
-Việc link vắng mặt không thay thế kiểm thử authorization trên endpoint action. Hãy kiểm tra request trực tiếp tới action vẫn bị từ chối khi principal không có quyền hoặc trạng thái resource không hợp lệ.
+An absent link does not replace authorization tests on the action endpoint itself. Test direct requests to the action endpoint to confirm they are rejected when the principal lacks permission or resource state is invalid.
 
-## Kiểm thử URI template
+## Testing URI templates
 
-Nếu API công bố URI template, test cần xác nhận thuộc tính `templated` và các biến được công bố:
+When an API publishes a URI template, tests should verify the `templated` attribute and the advertised variables:
 
 ~~~json
 {
@@ -427,7 +427,7 @@ Nếu API công bố URI template, test cần xác nhận thuộc tính `templat
 }
 ~~~
 
-Ví dụ assertion:
+Example assertion:
 
 ~~~java
 import static org.hamcrest.Matchers.containsString;
@@ -440,22 +440,22 @@ mockMvc.perform(get("/orders")
         .value(containsString("{?status,createdAfter}")));
 ~~~
 
-Nếu client phải gửi filter theo template, kiểm tra các biến cần thiết có trong template. Không nên chỉ xác nhận link `search` tồn tại vì link có thể bị serialize thành URI thường, làm client không biết cần mở rộng biến.
+If clients must pass filters via the template, verify that required variables appear in the template. Do not assert only that the `search` link exists, because it could accidentally serialize as a plain URI without variable placeholders.
 
-## Kiểm thử affordance và HAL-FORMS
+## Testing affordances and HAL-FORMS
 
-Khi API công bố affordance, representation chứa nhiều thông tin hơn một link đơn: method, target và metadata về input. Chỉ kiểm tra `_links.cancel.href` không chứng minh client có đủ thông tin để gửi thao tác.
+When an API publishes affordances, the representation carries more information than a bare link: HTTP method, target, and input metadata. Checking only `_links.cancel.href` does not prove the client receives enough information to submit the operation.
 
-Với HAL-FORMS, test nên:
+For HAL-FORMS, tests should:
 
-- Gửi `Accept` đúng media type HAL-FORMS mà ứng dụng hỗ trợ.
-- Kiểm tra `Content-Type` trả về tương ứng.
-- Xác nhận relation hoặc template của action được công bố.
-- Kiểm tra HTTP method trong template.
-- Kiểm tra các input property bắt buộc và kiểu dữ liệu được mô tả.
-- Kiểm tra affordance vắng mặt khi action không khả dụng.
+- Send `Accept` with the HAL-FORMS media type supported by the application.
+- Verify the matching `Content-Type` in the response.
+- Assert that the action's relation or template is published.
+- Verify the HTTP method inside the template.
+- Verify required input properties and their described types.
+- Verify the affordance is absent when the action is unavailable.
 
-Ví dụ cấu trúc HAL-FORMS rút gọn:
+Example compact HAL-FORMS structure:
 
 ~~~json
 {
@@ -479,85 +479,85 @@ Ví dụ cấu trúc HAL-FORMS rút gọn:
 }
 ~~~
 
-Đường dẫn và cấu trúc template thực tế phải theo serializer HAL-FORMS mà ứng dụng cấu hình. Tránh copy một snapshot cứng cho mọi endpoint; hãy assert các thuộc tính contract quan trọng như method, target relation và input property.
+Actual paths and template shapes depend on the HAL-FORMS serializer configured in the application. Avoid copying one rigid snapshot across every endpoint; assert essential contract attributes such as method, target relation, and input properties.
 
-## Kiểm thử với @WebMvcTest và @SpringBootTest
+## Testing with @WebMvcTest and @SpringBootTest
 
-Có thể dùng `@WebMvcTest` khi muốn kiểm tra controller và MVC slice nhanh:
+Use `@WebMvcTest` when you want fast controller and MVC slice tests:
 
 ~~~java
 import org.springframework.boot.test.autoconfigure.web.servlet.WebMvcTest;
 
 @WebMvcTest(OrderController.class)
 class OrderControllerWebTest {
-    // Mock OrderQueryService và các collaborator của controller.
+    // Mock OrderQueryService and the controller's collaborators.
 }
 ~~~
 
-Test slice cần bảo đảm cấu hình Spring HATEOAS, message converter và security liên quan được nạp đúng. Nếu cấu hình hypermedia của ứng dụng nằm ngoài slice mặc định, import cấu hình cần thiết vào test.
+Slice tests must ensure Spring HATEOAS configuration, message converters, and relevant security setup are loaded properly. If the application's hypermedia configuration sits outside the default slice, import the required configuration into the test.
 
-Dùng `@SpringBootTest` với `@AutoConfigureMockMvc` khi muốn xác nhận toàn bộ cấu hình ứng dụng, gồm controller advice, security filter chain, HATEOAS configuration và serializer. Test chậm hơn nhưng phù hợp cho một số contract representation quan trọng.
+Use `@SpringBootTest` with `@AutoConfigureMockMvc` when you want to verify the full application wiring, including controller advice, the security filter chain, HATEOAS configuration, and serializers. These tests are slower, making them well suited for key representation contracts.
 
-Không cần dùng `@SpringBootTest` cho mọi assertion nhỏ. Một chiến lược cân bằng có thể gồm nhiều unit test assembler, một số MVC slice test cho từng loại representation, và một số integration test cho luồng quan trọng.
+You do not need `@SpringBootTest` for every tiny assertion. A balanced strategy combines fast assembler unit tests, MVC slice tests per representation type, and integration tests covering critical flows.
 
-## Những assertion nên có trong representation test
+## Assertions every representation test suite should cover
 
-Một checklist thực tế:
+A practical checklist:
 
-| Thành phần | Assertion nên có |
+| Component | Recommended assertion |
 |---|---|
-| HTTP status | Status phù hợp với request và nghiệp vụ |
-| Content type | Đúng media type mà client yêu cầu |
-| Payload | Field quan trọng có đúng giá trị và kiểu |
-| `self` | Có link tới resource hiện tại |
-| Related links | Relation và href có mặt khi contract yêu cầu |
-| Conditional links | Link xuất hiện hoặc vắng mặt theo trạng thái/quyền |
-| `_embedded` | Relation collection và item structure đúng |
-| Pagination | Page metadata và `next`/`prev` phù hợp |
-| URI template | `templated=true` và biến cần thiết có mặt |
-| Affordance | Method và input schema được công bố đúng |
-| Error response | Status, media type, problem fields và support link đúng |
-| Security | Link không tiết lộ action không được phép; endpoint vẫn enforce quyền |
+| HTTP status | Status matches request outcome and business rules |
+| Content type | Matches the media type requested by the client |
+| Payload | Key fields have expected values and types |
+| `self` | Link to the current resource is present |
+| Related links | Relations and hrefs appear when required by contract |
+| Conditional links | Links appear or disappear by state and permissions |
+| `_embedded` | Collection relation and item structure are accurate |
+| Pagination | Page metadata and `next`/`prev` match position |
+| URI template | `templated=true` and required variables appear |
+| Affordance | Method and input schema are accurately published |
+| Error response | Status, media type, problem fields, and support links are valid |
+| Security | Links do not expose unauthorized actions; endpoints still enforce permissions |
 
-Không nhất thiết mọi test phải kiểm tra tất cả thành phần. Chọn assertion theo contract của từng endpoint và rủi ro nếu representation sai.
+Not every test needs to assert every single item. Select assertions based on each endpoint's contract and the risk of representation regressions.
 
-## Tránh brittle test và snapshot quá lớn
+## Avoiding brittle tests and oversized snapshots
 
-Một snapshot toàn bộ JSON có thể phát hiện nhiều thay đổi, nhưng thường tạo nhiễu khi thứ tự field, host, timestamp hoặc dữ liệu fixture thay đổi. Snapshot cũng có thể khiến nhóm chấp nhận cập nhật hàng loạt mà không xem xét semantics.
+Full JSON snapshots can catch broad regressions, yet they often create noise whenever field order, hosts, timestamps, or fixture data shift. Snapshots can also tempt teams into bulk-updating baselines without inspecting semantic changes.
 
-Ưu tiên assertion theo contract:
+Prefer contract-focused assertions:
 
-- Kiểm tra relation name thay vì tìm chuỗi href bất kỳ.
-- Kiểm tra href trỏ đúng resource thay vì cố định host không cần thiết.
-- Kiểm tra metadata phân trang thay vì khóa toàn bộ query string.
-- Kiểm tra method và input property của affordance thay vì snapshot mọi field.
-- Dùng fixture ổn định cho ID và trạng thái.
-- Chỉ dùng snapshot khi payload lớn và toàn bộ cấu trúc thực sự là contract cần bảo vệ.
+- Assert relation names instead of searching for arbitrary href strings.
+- Assert hrefs point to the right resource rather than pinning unnecessary hostnames.
+- Assert pagination metadata instead of locking entire query strings.
+- Assert affordance methods and input properties instead of snapshotting every field.
+- Use deterministic fixtures for IDs and states.
+- Reserve snapshots for large payloads where the full structure is truly a strict contract.
 
-Nếu dùng snapshot, hãy loại bỏ hoặc chuẩn hóa giá trị không ổn định như timestamp, host động và ID ngẫu nhiên trước khi so sánh.
+If you do use snapshots, strip or normalize volatile values such as timestamps, dynamic hosts, and random IDs before comparing.
 
-## Lỗi thường gặp
+## Common mistakes
 
-| Lỗi | Hệ quả | Cách xử lý |
+| Mistake | Consequence | Resolution |
 |---|---|---|
-| Chỉ kiểm tra controller trả object | Không phát hiện lỗi serializer hoặc media type | Kiểm thử HTTP response qua MockMvc |
-| Chỉ assert status 200 | Link và payload có thể sai nhưng test vẫn xanh | Assert content type, relation và field quan trọng |
-| Chỉ test assembler | Không kiểm tra `_links` và `_embedded` sau serialization | Bổ sung MVC/integration test |
-| Hard-code toàn bộ absolute href | Test vỡ khi host hoặc proxy prefix thay đổi hợp lệ | Assert relation và phần URI cần thiết |
-| Không kiểm tra relation name | Sai `@Relation` hoặc relation provider không bị phát hiện | Assert JSONPath theo key relation |
-| Bỏ qua link có điều kiện | Action có thể xuất hiện sai quyền hoặc sai trạng thái | Test cả trường hợp link có và không có |
-| Chỉ kiểm tra link action | Không xác nhận endpoint thực thi có bảo vệ quyền | Test trực tiếp action endpoint |
-| Bỏ qua `_embedded` | Client không đọc được collection theo contract | Kiểm tra embedded relation và item |
-| Chỉ test trang đầu | Không phát hiện `next`, `prev` sai | Test trang đầu, giữa và cuối |
-| Không kiểm tra media type | Client có thể nhận JSON thường thay vì HAL | Assert `Content-Type` |
-| Dùng snapshot quá rộng | Test nhiễu và khó hiểu thay đổi contract | Assert theo semantics và chuẩn hóa giá trị động |
-| Không cấu hình HATEOAS trong MVC slice | Test khác cấu hình chạy thật | Import cấu hình hoặc dùng integration test phù hợp |
+| Testing only controller return objects | Misses serializer or media type bugs | Test HTTP responses via MockMvc |
+| Asserting only status 200 | Links and payloads can be wrong while tests stay green | Assert content type, relations, and key fields |
+| Testing only assemblers | Does not verify `_links` and `_embedded` after serialization | Add MVC/integration tests |
+| Hard-coding full absolute hrefs | Tests break on valid host or proxy prefix changes | Assert relations and meaningful URI segments |
+| Ignoring relation names | Wrong `@Relation` or relation provider goes undetected | Assert JSONPath by relation key |
+| Skipping conditional links | Actions may appear with wrong permissions or state | Test both present and absent link cases |
+| Testing only action links | Fails to verify endpoint permission enforcement | Test the action endpoint directly |
+| Ignoring `_embedded` | Clients fail to read collections per contract | Assert embedded relations and item structure |
+| Testing only the first page | Fails to catch broken `next` or `prev` links | Test first, middle, and last pages |
+| Ignoring media types | Clients may receive plain JSON instead of HAL | Assert `Content-Type` |
+| Using overly broad snapshots | Noisy tests and obscured contract changes | Assert semantics and normalize dynamic values |
+| Missing HATEOAS config in MVC slices | Test setup diverges from production runtime | Import hypermedia config or use integration tests |
 
-## Ghi nhớ
+## Takeaways
 
-Kiểm thử assembler chỉ xác nhận object trong bộ nhớ; nó không chứng minh client nhận đúng hypermedia representation. Hãy dùng MockMvc hoặc integration test để kiểm tra status, media type, payload đã serialize, relation, href, embedded resources, pagination, URI template và affordance. Với link có điều kiện, kiểm tra cả trường hợp xuất hiện lẫn vắng mặt và vẫn kiểm tra authorization ở endpoint thực thi. Assertion nên tập trung vào semantics của contract, tránh khóa host hoặc toàn bộ JSON nếu chúng không phải cam kết ổn định. Một representation test tốt giúp phát hiện sớm khi cấu hình Spring HATEOAS, serializer hoặc controller làm thay đổi điều client thực sự nhìn thấy.
+Testing an assembler only checks in-memory objects; it does not prove clients receive the right hypermedia representation. Use MockMvc or integration tests to verify status codes, media types, serialized payloads, relations, hrefs, embedded resources, pagination, URI templates, and affordances. For conditional links, test both presence and absence, and continue testing authorization directly on action endpoints. Assertions should target contract semantics, avoiding locked hostnames or full JSON snapshots unless they are strict contractual guarantees. Strong representation tests catch early regressions whenever Spring HATEOAS configuration, serializers, or controllers change what clients actually observe.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring HATEOAS – Traverson and client support](https://docs.spring.io/spring-hateoas/docs/current/reference/html/#client)
 - [Spring HATEOAS – Representation models](https://docs.spring.io/spring-hateoas/docs/current/reference/html/#fundamentals.representation-models)

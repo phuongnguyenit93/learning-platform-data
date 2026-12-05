@@ -1,89 +1,89 @@
-# Xác định phiên bản Spring AI, Spring Boot và JDK tương thích
+# Identify Compatible Spring AI, Spring Boot, and JDK Versions
 
-Trước khi thêm `EmbeddingModel` và `VectorStore` vào ứng dụng, cần chọn một bộ phiên bản Spring AI, Spring Boot và JDK tương thích. Ba thành phần này có quan hệ ràng buộc: Spring AI được phát hành theo từng nhánh tương ứng với một dòng Spring Boot; mỗi dòng Spring Boot lại quy định JDK tối thiểu, phạm vi JDK được hỗ trợ và phiên bản công cụ build.
+Before adding `EmbeddingModel` and `VectorStore` to your application, you need to choose a compatible set of Spring AI, Spring Boot, and JDK versions. These three components are tightly coupled: Spring AI is released in branches corresponding to specific Spring Boot lines; each Spring Boot line in turn specifies a minimum JDK, a supported JDK range, and build tool versions.
 
-Với module `SPRING_AI_EMBEDDINGS_VECTOR_STORE`, lựa chọn phiên bản ảnh hưởng trực tiếp đến dependency của embedding model, adapter của vector store như PGvector, cấu hình tự động và API mà các ví dụ Java có thể sử dụng. Vì vậy, cần chốt bộ phiên bản trước khi tạo project và giữ chúng nhất quán trong suốt quá trình học.
+For the `SPRING_AI_EMBEDDINGS_VECTOR_STORE` module, version selection directly affects the embedding model dependencies, vector store adapters such as PGvector, auto-configuration, and the APIs that Java examples can use. Therefore, you should lock down the version set before creating the project and keep them consistent throughout the learning process.
 
-## 1. Hiểu ba lớp phiên bản cần kiểm tra
+## 1. Understand the Three Version Layers to Check
 
 ### Spring Boot
 
-Spring Boot quản lý nền tảng ứng dụng: Spring Framework, auto-configuration, starter, logging, web, JDBC, cấu hình và nhiều dependency nền tảng khác. Phiên bản Spring Boot quyết định nền tảng Spring mà các thư viện tích hợp phải tương thích.
+Spring Boot manages the application foundation: Spring Framework, auto-configuration, starters, logging, web, JDBC, configuration, and many other foundational dependencies. The Spring Boot version determines the Spring foundation that integrated libraries must be compatible with.
 
 ### Spring AI
 
-Spring AI cung cấp các abstraction như `EmbeddingModel`, `VectorStore`, `Document`, `SearchRequest` và các starter để tích hợp model provider hoặc vector database. Spring AI phát hành theo các nhánh tương ứng với những dòng Spring Boot cụ thể. Không thể chọn một phiên bản Spring AI bất kỳ chỉ vì phiên bản đó mới nhất trên Maven Central.
+Spring AI provides abstractions such as `EmbeddingModel`, `VectorStore`, `Document`, `SearchRequest`, and starters for integrating model providers or vector databases. Spring AI is released in branches corresponding to specific Spring Boot lines. You cannot pick an arbitrary Spring AI version just because it is the latest on Maven Central.
 
 ### JDK
 
-JDK là bộ công cụ Java dùng để biên dịch và chạy ứng dụng. Phiên bản JDK phải đáp ứng mức tối thiểu của Spring Boot và mọi thư viện liên quan. Cần phân biệt JDK đang chạy Maven/Gradle với phiên bản Java mà project đặt làm mục tiêu biên dịch. Hai cấu hình này có thể khác nhau và đều phải được kiểm tra.
+The JDK is the Java toolkit used to compile and run the application. The JDK version must meet the minimum requirement of Spring Boot and all related libraries. You must distinguish between the JDK running Maven/Gradle and the Java version that the project targets for compilation. These two settings can differ and both must be checked.
 
-Quan hệ lựa chọn có thể mô tả như sau:
+The selection relationship can be described as follows:
 
 ```mermaid
 flowchart TD
-    A[Chọn nhánh Spring AI] --> B[Xác định dòng Spring Boot tương thích]
-    B --> C[Kiểm tra yêu cầu JDK của Spring AI và Spring Boot]
-    C --> D[Kiểm tra Maven hoặc Gradle]
-    D --> E[Chọn starter và adapter đúng dòng phiên bản]
-    E --> F[Build, chạy thử và xác nhận dependency]
+    A[Choose Spring AI branch] --> B[Identify compatible Spring Boot line]
+    B --> C[Check JDK requirements of Spring AI and Spring Boot]
+    C --> D[Check Maven or Gradle]
+    D --> E[Choose starters and adapters for the same version line]
+    E --> F[Build, test run, and verify dependencies]
 ```
 
-## 2. Compatibility matrix của Spring AI và Spring Boot
+## 2. Spring AI and Spring Boot Compatibility Matrix
 
-Tại ngày 28/11/2026, bảng tương thích được công bố trong README chính thức của dự án Spring AI có các dòng chính sau:
+As of November 28, 2026, the compatibility matrix published in the official Spring AI project README has the following main lines:
 
-| Nhánh Spring AI | Dòng Spring Boot tương thích | JDK tối thiểu | Khi nào nên chọn |
+| Spring AI Branch | Compatible Spring Boot Line | Minimum JDK | When to Choose |
 |---|---|---:|---|
-| Spring AI 2.1.x | Spring Boot 4.2.x | 17 | Dự án mới có thể sử dụng Spring Boot 4.2 |
-| Spring AI 2.0.x | Spring Boot 4.1.x | 17 | Dự án đang chuẩn hóa trên Spring Boot 4.1 |
-| Spring AI 1.1.x | Spring Boot 3.5.x | 17 | Ứng dụng hiện hữu đang dùng Spring Boot 3.5 |
-| Spring AI 1.0.x | Spring Boot 3.4.x hoặc 3.5.x theo tài liệu dòng 1.0 | 17 | Dự án cũ cần duy trì tương thích với dòng Spring AI 1.0 |
+| Spring AI 2.1.x | Spring Boot 4.2.x | 17 | New projects that can use Spring Boot 4.2 |
+| Spring AI 2.0.x | Spring Boot 4.1.x | 17 | Projects standardizing on Spring Boot 4.1 |
+| Spring AI 1.1.x | Spring Boot 3.5.x | 17 | Existing applications currently using Spring Boot 3.5 |
+| Spring AI 1.0.x | Spring Boot 3.4.x or 3.5.x per 1.0 documentation | 17 | Legacy projects needing to maintain compatibility with Spring AI 1.0 |
 
-Các phiên bản phát hành ổn định tiêu biểu đang có tại thời điểm kiểm tra gồm Spring AI 2.1.0, 2.0.3, 1.1.8 và 1.0.9. Spring AI 2.1.0 được công bố GA ngày 20/11/2026 và được xây dựng trên Spring Boot 4.2.0. Spring Boot 4.2.0 được phát hành ngày 19/11/2026.
+Representative stable releases available at the time of checking include Spring AI 2.1.0, 2.0.3, 1.1.8, and 1.0.9. Spring AI 2.1.0 was announced GA on November 20, 2026, and is built on Spring Boot 4.2.0. Spring Boot 4.2.0 was released on November 19, 2026.
 
-**Lưu ý về tài liệu của nhánh 1.1:** một số trang Getting Started được đánh phiên bản 1.1 vẫn ghi Spring Boot 3.4.x và 3.5.x. Bảng tương thích theo nhánh trong README dự án và trao đổi xác nhận của maintainer chỉ ra Spring AI 1.1.x tương ứng Spring Boot 3.5.x. Khi chọn patch mới của nhánh 1.1, hãy ưu tiên compatibility matrix của nhánh phát hành thay vì dựa riêng vào ghi chú tổng quát có thể chưa được cập nhật.
+**Note on the 1.1 branch documentation:** some Getting Started pages labeled version 1.1 still state Spring Boot 3.4.x and 3.5.x. The branch compatibility table in the project README and maintainer confirmation indicate that Spring AI 1.1.x corresponds to Spring Boot 3.5.x. When choosing a new patch on the 1.1 branch, prioritize the release branch compatibility matrix rather than relying solely on general notes that may not have been updated.
 
-Không suy ra tương thích chỉ từ số major. Ví dụ, Spring AI 2.1.x đi cùng Spring Boot 4.2.x; việc cả hai đều mang số `2` và `4` không phải quy tắc ghép phiên bản. Hãy đối chiếu đúng nhánh phát hành trước khi khai báo dependency.
+Do not infer compatibility solely from major version numbers. For example, Spring AI 2.1.x pairs with Spring Boot 4.2.x; the fact that both carry `2` and `4` is not a version-pairing rule. Always verify against the release branch before declaring dependencies.
 
-## 3. Xác định JDK tối thiểu và phiên bản nên dùng
+## 3. Determine the Minimum and Recommended JDK Version
 
-Spring AI hiện yêu cầu Java 17 trở lên. Các dòng Spring Boot tương ứng trong bảng trên cũng có mức tối thiểu là Java 17. Điều này có nghĩa JDK 17 là mức nền tảng để bắt đầu, nhưng không có nghĩa mọi phiên bản Java mới hơn đều tự động tương thích với mọi thư viện bổ sung.
+Spring AI currently requires Java 17 or higher. The corresponding Spring Boot lines in the table above also have Java 17 as their minimum. This means JDK 17 is the baseline to get started, but it does not mean every newer Java version is automatically compatible with every additional library.
 
-Với dự án học tập hoặc dự án mới, JDK 21 là lựa chọn thực tế tốt: đáp ứng mức tối thiểu 17, là bản LTS và nằm trong phạm vi hỗ trợ của các dòng Spring Boot đang xét. Nếu hệ thống tổ chức đã chuẩn hóa JDK 17, vẫn có thể sử dụng JDK 17 miễn là các adapter, SDK của nhà cung cấp model, driver cơ sở dữ liệu và công cụ build đều hỗ trợ cấu hình đó.
+For learning or new projects, JDK 21 is a good practical choice: it meets the minimum of 17, is an LTS release, and falls within the supported range of the Spring Boot lines under consideration. If an organization's systems have standardized on JDK 17, JDK 17 can still be used as long as the adapters, model provider SDKs, database drivers, and build tools support that setup.
 
-Phạm vi Java tối đa được Spring Boot hỗ trợ thay đổi theo từng phiên bản phát hành. Ví dụ, tài liệu Spring Boot 3.5.16 công bố phạm vi Java 17 đến Java 25; Spring Boot 4.2.0 công bố phạm vi Java 17 đến Java 27. Đây là phạm vi của từng phiên bản Spring Boot cụ thể, không phải cam kết rằng tất cả thư viện bên thứ ba đều đã kiểm thử trên mọi JDK trong phạm vi đó.
+The maximum Java range supported by Spring Boot varies by release. For example, Spring Boot 3.5.16 documentation specifies Java 17 through Java 25; Spring Boot 4.2.0 documentation specifies Java 17 through Java 27. This is the range for each specific Spring Boot release, not a guarantee that all third-party libraries have been tested on every JDK in that range.
 
-### Kiểm tra JDK trên máy phát triển
+### Checking the JDK on Your Development Machine
 
-Chạy các lệnh sau trong terminal:
+Run the following commands in the terminal:
 
 ```bash
 java -version
 javac -version
 ```
 
-Hai lệnh này giúp xác nhận runtime Java và compiler JDK đang được tìm thấy qua `PATH`. Tiếp theo, kiểm tra JDK mà build tool thực sự sử dụng.
+These two commands confirm the Java runtime and JDK compiler currently found via `PATH`. Next, check the JDK that the build tool actually uses.
 
-Với Maven:
+For Maven:
 
 ```bash
 mvn -version
-# Nếu project có Maven Wrapper:
+# If the project has a Maven Wrapper:
 ./mvnw -version
 ```
 
-Với Gradle:
+For Gradle:
 
 ```bash
 ./gradlew --version
 ```
 
-Trên Windows, dùng `mvnw.cmd -version` và `gradlew.bat --version` nếu project có wrapper. Phần output của Maven/Gradle hiển thị JVM đang chạy build. Nếu `java -version` cho kết quả JDK 21 nhưng Maven báo đang chạy JDK 17, cần kiểm tra `JAVA_HOME`, cấu hình IDE hoặc cấu hình môi trường của terminal.
+On Windows, use `mvnw.cmd -version` and `gradlew.bat --version` if the project has a wrapper. The Maven/Gradle output displays the JVM running the build. If `java -version` shows JDK 21 but Maven reports running JDK 17, check `JAVA_HOME`, IDE settings, or terminal environment configuration.
 
-### Phân biệt JDK chạy build và Java target
+### Distinguishing the Build JDK from the Java Target
 
-Trong Maven, thuộc tính `java.version` thường được Spring Boot parent sử dụng để cấu hình mức Java biên dịch. Trong Gradle, có thể khai báo Java toolchain. Ví dụ:
+In Maven, the `java.version` property is commonly used by the Spring Boot parent to configure the Java compilation level. In Gradle, you can declare a Java toolchain. For example:
 
 ```xml
 <properties>
@@ -99,51 +99,51 @@ java {
 }
 ```
 
-Đặt target Java 21 không tự cài JDK 21 vào máy và cũng không bảo đảm tiến trình Maven/Gradle đang chạy bằng JDK 21. Cần xác nhận cả cấu hình project, JDK của IDE, JDK của CI và JDK trong image/container triển khai.
+Setting the Java 21 target does not automatically install JDK 21 on the machine, nor does it guarantee that the Maven/Gradle process is running with JDK 21. You need to verify the project configuration, IDE JDK, CI JDK, and the JDK inside deployment images/containers.
 
-## 4. Kiểm tra phiên bản Maven hoặc Gradle
+## 4. Check Maven or Gradle Versions
 
-Phiên bản Java phù hợp vẫn chưa đủ nếu công cụ build thấp hơn yêu cầu của Spring Boot.
+Having a suitable Java version is still not enough if the build tool is older than what Spring Boot requires.
 
-| Dòng Spring Boot | Maven tối thiểu | Gradle được hỗ trợ theo tài liệu |
+| Spring Boot Line | Minimum Maven | Documented Supported Gradle |
 |---|---|---|
-| 4.2.0 | 3.6.3 trở lên | Gradle 8.14 trở lên trong dòng 8.x, hoặc Gradle 9.x |
-| 3.5.16 | 3.6.3 trở lên | Gradle 7.6.4 trở lên trong dòng 7.x, hoặc Gradle 8.4 trở lên trong dòng 8.x |
+| 4.2.0 | 3.6.3 or later | Gradle 8.14 or later in 8.x, or Gradle 9.x |
+| 3.5.16 | 3.6.3 or later | Gradle 7.6.4 or later in 7.x, or Gradle 8.4 or later in 8.x |
 
-Các mức trên là yêu cầu của những phiên bản Spring Boot được nêu cụ thể. Với một patch Spring Boot khác, hãy kiểm tra lại trang System Requirements của chính patch đó. Nên commit Maven Wrapper hoặc Gradle Wrapper để các máy phát triển và CI sử dụng cùng phiên bản build tool.
+The minimums above are requirements for the specifically named Spring Boot versions. For a different Spring Boot patch, check the System Requirements page for that specific patch. It is good practice to commit the Maven Wrapper or Gradle Wrapper so development machines and CI use the same build tool version.
 
-## 5. Chọn bộ phiên bản cho dự án Spring AI Embeddings và VectorStore
+## 5. Choose a Version Set for a Spring AI Embeddings and VectorStore Project
 
-Nếu bắt đầu một dự án mới vào thời điểm bài học được cập nhật, có thể chọn bộ phiên bản sau:
+If starting a new project at the time this lesson was updated, you can choose the following version set:
 
-| Thành phần | Phiên bản tham khảo |
+| Component | Reference Version |
 |---|---|
 | JDK | 21 |
 | Spring Boot | 4.2.0 |
 | Spring AI | 2.1.0 |
-| Maven | 3.9.x hoặc phiên bản mới hơn đáp ứng yêu cầu của Boot |
-| Vector store | PGvector với phiên bản PostgreSQL/pgvector được adapter hỗ trợ |
+| Maven | 3.9.x or newer meeting Boot's requirements |
+| Vector store | PGvector with a PostgreSQL/pgvector version supported by the adapter |
 
-Đây là bộ phiên bản tham khảo để học và thử nghiệm, không phải yêu cầu mọi ứng dụng phải nâng cấp ngay lên major mới. Nếu ứng dụng hiện tại đang chạy Spring Boot 3.5.x, hãy dùng nhánh Spring AI 1.1.x phù hợp thay vì ghép Spring AI 2.1.x vào nền tảng Boot 3.5. Nếu đang dùng Spring Boot 4.1.x, chọn Spring AI 2.0.x.
+This is a reference version set for learning and experimentation, not a requirement that every application upgrade immediately to the new major version. If your existing application runs Spring Boot 3.5.x, use the appropriate Spring AI 1.1.x branch instead of pairing Spring AI 2.1.x with a Boot 3.5 platform. If using Spring Boot 4.1.x, choose Spring AI 2.0.x.
 
-Trước khi chốt, kiểm tra thêm các điều kiện sau:
+Before locking it in, check the following additional conditions:
 
-- Embedding provider có starter và model tương thích với phiên bản Spring AI đã chọn.
-- Vector store adapter, ví dụ PGvector, được phát hành cho cùng nhánh Spring AI.
-- Phiên bản PostgreSQL, extension `vector`, JDBC driver và các extension phụ thuộc đáp ứng yêu cầu của adapter.
-- Số chiều vector (`dimensions`) trong cấu hình kho dữ liệu khớp với embedding model đang dùng.
-- Các thư viện đọc tài liệu như PDF, Office hoặc HTML và SDK của nhà cung cấp không nâng mức JDK tối thiểu cao hơn.
-- Môi trường CI, container và IDE dùng đúng JDK và build tool đã thống nhất.
+- The embedding provider has a starter and model compatible with the chosen Spring AI version.
+- The vector store adapter, such as PGvector, is released for the same Spring AI branch.
+- The PostgreSQL version, `vector` extension, JDBC driver, and dependent extensions meet the adapter's requirements.
+- The vector dimension count (`dimensions`) in the data store configuration matches the embedding model being used.
+- Document reading libraries such as PDF, Office, or HTML and provider SDKs do not raise the minimum JDK requirement higher.
+- CI, container, and IDE environments use the exact agreed-upon JDK and build tool.
 
-## 6. Quản lý dependency bằng Spring AI BOM
+## 6. Manage Dependencies with the Spring AI BOM
 
-Spring AI cung cấp Bill of Materials (BOM) tên `spring-ai-bom`. BOM quản lý các phiên bản dependency thuộc Spring AI, ví dụ starter của model provider và vector store. BOM này không quản lý phiên bản Spring Boot; Spring Boot parent hoặc `spring-boot-dependencies` đảm nhiệm phần dependency nền tảng của Boot.
+Spring AI provides a Bill of Materials (BOM) named `spring-ai-bom`. The BOM manages versions of Spring AI dependencies, such as model provider and vector store starters. This BOM does not manage Spring Boot versions; the Spring Boot parent or `spring-boot-dependencies` handles Boot's foundational dependencies.
 
-Nên import một phiên bản Spring AI BOM duy nhất cho cả ứng dụng. Không khai báo mỗi starter Spring AI bằng một phiên bản riêng, vì điều đó có thể kéo theo các module Spring AI không đồng bộ.
+You should import a single Spring AI BOM version for the entire application. Do not declare each Spring AI starter with its own version, as that can pull in mismatched Spring AI modules.
 
-### Ví dụ Maven với Spring AI 2.1.0
+### Maven Example with Spring AI 2.1.0
 
-Ví dụ dưới đây dùng Spring Boot 4.2.0, JDK 21, OpenAI làm embedding provider và PGvector làm vector store. Dự án đã có PostgreSQL/PGvector và cấu hình kết nối cơ sở dữ liệu ở bước tiếp theo.
+The example below uses Spring Boot 4.2.0, JDK 21, OpenAI as the embedding provider, and PGvector as the vector store. The project assumes PostgreSQL/PGvector and database connection configuration will be set up in the next step.
 
 ```xml
 <parent>
@@ -183,11 +183,11 @@ Ví dụ dưới đây dùng Spring Boot 4.2.0, JDK 21, OpenAI làm embedding pr
 </dependencies>
 ```
 
-`spring-boot-starter-parent` quản lý phiên bản Spring Boot và các dependency thuộc hệ sinh thái Boot. `spring-ai-bom` quản lý các artifact Spring AI. Hai cơ chế dependency management này bổ sung cho nhau.
+`spring-boot-starter-parent` manages the Spring Boot version and dependencies in the Boot ecosystem. `spring-ai-bom` manages the Spring AI artifacts. These two dependency management mechanisms complement each other.
 
-### Ví dụ Gradle
+### Gradle Example
 
-Nếu project đã dùng Spring Boot Gradle plugin 4.2.0 và Java toolchain 21, khai báo các dependency Spring AI như sau:
+If the project already uses the Spring Boot Gradle plugin 4.2.0 and Java toolchain 21, declare the Spring AI dependencies as follows:
 
 ```groovy
 dependencies {
@@ -198,72 +198,72 @@ dependencies {
 }
 ```
 
-Khi đổi sang Spring AI 2.0.x hoặc 1.1.x, hãy thay đồng bộ phiên bản BOM và Spring Boot theo compatibility matrix. Không giữ BOM 2.1.0 rồi chỉ hạ phiên bản Spring Boot xuống 3.5.x.
+When switching to Spring AI 2.0.x or 1.1.x, update the BOM version and Spring Boot version together according to the compatibility matrix. Do not keep BOM 2.1.0 and only downgrade Spring Boot to 3.5.x.
 
-## 7. Những điểm cần chú ý khi chuyển giữa các dòng phiên bản
+## 7. Considerations When Moving Between Version Lines
 
-### Spring AI 1.x sang Spring AI 2.x
+### Spring AI 1.x to Spring AI 2.x
 
-Đây là thay đổi major và thường đi cùng việc nâng Spring Boot từ 3.x lên 4.x. Không nên xem việc đổi một con số trong `spring-ai-bom` là hoàn tất nâng cấp. Hãy đọc upgrade notes của Spring AI và migration guide của Spring Boot, sau đó kiểm tra các thay đổi ở:
+This is a major change and typically accompanies upgrading Spring Boot from 3.x to 4.x. You should not treat changing a single number in `spring-ai-bom` as completing the upgrade. Read the Spring AI upgrade notes and the Spring Boot migration guide, then inspect changes in:
 
-- Tên artifact và starter. Các starter mới có dạng như `spring-ai-starter-model-openai` hoặc `spring-ai-starter-vector-store-pgvector`.
-- Auto-configuration và tên property cấu hình.
-- API của model provider, vector store adapter và các lớp Spring Framework.
-- Dependency bên thứ ba, đặc biệt là SDK của nhà cung cấp AI, Spring Data, JDBC và thư viện xử lý tài liệu.
-- Test, cấu hình quan sát hệ thống, Docker image và pipeline CI/CD.
+- Artifact and starter names. Newer starters follow forms like `spring-ai-starter-model-openai` or `spring-ai-starter-vector-store-pgvector`.
+- Auto-configuration and configuration property names.
+- Model provider APIs, vector store adapters, and Spring Framework classes.
+- Third-party dependencies, especially AI provider SDKs, Spring Data, JDBC, and document processing libraries.
+- Tests, observability configuration, Docker images, and CI/CD pipelines.
 
-### Thay phiên bản embedding model
+### Changing the Embedding Model Version
 
-Thay phiên bản Spring AI không nhất thiết đồng nghĩa phải thay embedding model, nhưng khi thay model hoặc cấu hình embedding, cần xác minh số chiều và cách biểu diễn vector. Nếu vector cũ và vector mới không thuộc cùng không gian biểu diễn, cần lập chỉ mục lại dữ liệu bằng model mới. Không nên truy vấn một index bằng vector từ model khác chỉ vì cả hai đều có cùng số chiều.
+Changing the Spring AI version does not necessarily require changing the embedding model, but when changing the model or embedding configuration, you must verify the dimensions and vector representation. If old and new vectors do not belong to the same representation space, you must re-index the data using the new model. Do not query an index with vectors from a different model simply because both have the same number of dimensions.
 
-### Không trộn phiên bản module Spring AI
+### Do Not Mix Spring AI Module Versions
 
-Tránh khai báo trực tiếp nhiều phiên bản khác nhau cho `spring-ai-core`, `spring-ai-pgvector-store`, `spring-ai-openai` hoặc các starter tương ứng. Nếu cần override dependency do lỗi hoặc yêu cầu đặc thù, phải xác định rõ lý do và kiểm thử toàn bộ luồng khởi động, tạo embedding, ghi vector và truy xuất.
+Avoid directly declaring different versions for `spring-ai-core`, `spring-ai-pgvector-store`, `spring-ai-openai`, or their corresponding starters. If a dependency override is necessary due to a bug or special requirement, clearly document the reason and test the entire flow of startup, embedding generation, vector writes, and retrieval.
 
-## 8. Quy trình xác nhận bộ phiên bản trước khi bắt đầu
+## 8. Version Verification Checklist Before Starting
 
-Thực hiện theo thứ tự sau để tránh mất thời gian xử lý lỗi dependency:
+Follow this sequence to avoid wasting time troubleshooting dependency errors:
 
-1. Ghi nhận phiên bản Spring Boot hiện tại từ `pom.xml`, `build.gradle` hoặc Spring Initializr.
-2. Tra compatibility matrix của Spring AI và chọn đúng nhánh tương ứng với dòng Boot.
-3. Kiểm tra JDK tối thiểu, phạm vi JDK hỗ trợ và phiên bản Maven/Gradle của đúng patch Spring Boot.
-4. Cấu hình Java toolchain hoặc `java.version`, đồng thời xác nhận JVM mà IDE và build tool thực sự sử dụng.
-5. Import Spring AI BOM cùng nhánh và thêm đúng starter của embedding provider và vector store.
-6. Chạy build để phát hiện lỗi resolve dependency, class version hoặc API không tương thích.
-7. Khởi động ứng dụng, xác nhận auto-configuration tạo được `EmbeddingModel` và `VectorStore`, sau đó thử ghi và tìm kiếm một `Document` nhỏ.
-8. Ghi lại bộ phiên bản đã xác nhận trong repository và giữ wrapper cho build tool.
+1. Record the current Spring Boot version from `pom.xml`, `build.gradle`, or Spring Initializr.
+2. Check the Spring AI compatibility matrix and pick the branch matching the Boot line.
+3. Verify the minimum JDK, supported JDK range, and Maven/Gradle versions for that exact Spring Boot patch.
+4. Configure the Java toolchain or `java.version`, and verify the JVM actually used by the IDE and build tool.
+5. Import the Spring AI BOM from the same branch and add the proper embedding provider and vector store starters.
+6. Run a build to catch dependency resolution, class version, or API incompatibility errors.
+7. Start the application, verify auto-configuration creates `EmbeddingModel` and `VectorStore`, and test writing and searching a small `Document`.
+8. Record the verified version set in the repository and keep the build tool wrapper.
 
-Các lệnh kiểm tra thường dùng:
+Common verification commands:
 
 ```bash
-# Xem Java runtime và compiler
+# Check Java runtime and compiler
 java -version
 javac -version
 
-# Xem JVM và phiên bản Maven
+# Check JVM and Maven version
 ./mvnw -version
 
-# Kiểm tra cây dependency Maven
+# Inspect Maven dependency tree
 ./mvnw dependency:tree
 
-# Xác nhận build và test
+# Verify build and tests
 ./mvnw clean verify
 ```
 
-Với Gradle, dùng `./gradlew --version`, `./gradlew dependencies` và `./gradlew clean test`. Nếu build thành công nhưng ứng dụng không khởi động được, kiểm tra log auto-configuration, điều kiện bean, cấu hình kết nối vector database và biến môi trường API key.
+For Gradle, use `./gradlew --version`, `./gradlew dependencies`, and `./gradlew clean test`. If the build succeeds but the application fails to start, inspect auto-configuration logs, bean conditions, vector database connection configuration, and API key environment variables.
 
-## 9. Nguồn tham khảo và cách cập nhật thông tin
+## 9. References and Keeping Information Up to Date
 
-Compatibility matrix và phiên bản phát hành thay đổi theo thời gian. Khi đọc lại bài học ở thời điểm khác, hãy kiểm tra tài liệu chính thức thay vì coi bảng trong bài là danh sách cập nhật tự động.
+The compatibility matrix and release versions change over time. When revisiting this lesson later, consult the official documentation rather than treating the tables here as automatically updated lists.
 
-- [Spring AI — README và bảng Spring Boot version compatibility](https://github.com/spring-projects/spring-ai#spring-boot-version-compatibility)
-- [Spring AI — Getting Started và Dependency Management](https://docs.spring.io/spring-ai/reference/getting-started.html)
+- [Spring AI — README and Spring Boot version compatibility table](https://github.com/spring-projects/spring-ai#spring-boot-version-compatibility)
+- [Spring AI — Getting Started and Dependency Management](https://docs.spring.io/spring-ai/reference/getting-started.html)
 - [Spring AI — Upgrade Notes](https://docs.spring.io/spring-ai/reference/upgrade-notes.html)
-- [Spring AI — PGvector starter và cấu hình VectorStore](https://docs.spring.io/spring-ai/reference/api/vectordbs/pgvector.html)
-- [Trao đổi của maintainer về Spring AI 1.1.x và Spring Boot 3.5.x](https://github.com/spring-projects/spring-ai/issues/5620)
+- [Spring AI — PGvector starter and VectorStore configuration](https://docs.spring.io/spring-ai/reference/api/vectordbs/pgvector.html)
+- [Maintainer discussion on Spring AI 1.1.x and Spring Boot 3.5.x](https://github.com/spring-projects/spring-ai/issues/5620)
 - [Spring Boot 4.2 — System Requirements](https://docs.spring.io/spring-boot/system-requirements.html)
 - [Spring Boot 3.5 — System Requirements](https://docs.spring.io/spring-boot/3.5/system-requirements.html)
-- [Spring AI 2.1.0 GA — thông báo phát hành ngày 20/11/2026](https://spring.io/blog/2026/11/20/spring-ai-2-1-0-GA-available-now/)
-- [Spring Boot 4.2.0 — thông báo phát hành ngày 19/11/2026](https://spring.io/blog/2026/11/19/spring-boot-4-2-0-available-now/)
+- [Spring AI 2.1.0 GA — release announcement on Nov 20, 2026](https://spring.io/blog/2026/11/20/spring-ai-2-1-0-GA-available-now/)
+- [Spring Boot 4.2.0 — release announcement on Nov 19, 2026](https://spring.io/blog/2026/11/19/spring-boot-4-2-0-available-now/)
 
-Khi xác định được đúng nhánh Spring AI, dòng Spring Boot, JDK và build tool, nhóm phát triển có thể tạo môi trường ổn định để tiếp tục cấu hình embedding provider, PGvector, chunking và metadata filter. Bộ phiên bản cần được kiểm chứng cùng các adapter thực tế mà ứng dụng sử dụng, vì yêu cầu của thư viện bên thứ ba có thể cao hơn yêu cầu nền tảng của Spring AI.
+Once the right Spring AI branch, Spring Boot line, JDK, and build tool are established, the development team can create a stable environment to continue configuring the embedding provider, PGvector, chunking, and metadata filtering. The version set should be verified alongside the actual adapters the application uses, because third-party library requirements can exceed Spring AI's baseline requirements.

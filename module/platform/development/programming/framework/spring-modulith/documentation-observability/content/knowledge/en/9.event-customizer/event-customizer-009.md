@@ -1,101 +1,101 @@
-# Kiểm thử metric sau khi customize
+# Testing Metrics After Customization
 
-## 1. Bối cảnh và mục tiêu bài học
+## 1. Context and Learning Objectives
 
-Trong ứng dụng Spring Boot tổ chức theo **application module**, Spring Modulith có thể ghi nhận số lần công bố domain event. Nhóm phát triển thường dùng `ModulithEventMetricsCustomizer` để bổ sung một chiều phân loại nghiệp vụ, chẳng hạn `sales.channel=web/mobile/pos`, vào counter dành riêng cho sự kiện `OrderPlaced`.
+In a Spring Boot application organized into **application modules**, Spring Modulith can record how many times domain events are published. Teams often use `ModulithEventMetricsCustomizer` to add a business classification dimension—such as `sales.channel=web/mobile/pos`—to the individual counter for an `OrderPlaced` event.
 
-Đoạn customizer biên dịch thành công chưa chứng minh metric thực sự có tag như mong đợi. Sau khi khởi động, có thể xảy ra các tình huống:
+Having a customizer compile cleanly does not prove the metric actually receives the expected tags. After startup, several issues can occur:
 
-- Bean customizer không được Spring đăng ký.
-- Event không đi qua đường publish được Spring Modulith instrument.
-- Tag được gắn vào counter riêng nhưng người kiểm thử lại đọc counter tổng hợp.
-- Tên metric hoặc giá trị tag khác với giả định, nên câu lệnh lọc trả về rỗng.
-- Counter tăng nhiều lần do publish lặp, retry, hoặc phép đo trùng.
-- Tag lấy từ UUID, email hoặc chuỗi tự do làm cardinality tăng mạnh.
-- Test tạo `SimpleMeterRegistry` riêng nên không nhìn thấy metric mà application context thực sự ghi.
-- Actuator chưa expose `metrics` hoặc Prometheus exporter đổi naming convention.
+- The customizer bean was not registered by Spring.
+- The event did not travel through a publication path instrumented by Spring Modulith.
+- The tag was attached to the individual counter, yet the tester queried the aggregate counter.
+- The metric name or tag value differed from expectations, so filter queries returned empty.
+- The counter incremented multiple times due to duplicate publishing, retries, or duplicate measurements.
+- A tag taken from a UUID, email, or free-form string caused cardinality to spike.
+- A test created its own `SimpleMeterRegistry`, missing metrics actually recorded by the application context.
+- Actuator did not expose `metrics`, or the Prometheus exporter changed naming conventions.
 
-Vì vậy, muốn xác nhận một customizer hoạt động đúng, cần kiểm tra **cả hành vi ghi counter, tag được gắn và cách metric được công bố**.
+Therefore, to confirm a customizer works properly, you must verify **counter recording behavior, attached tags, and how metrics are exposed**.
 
-Bài **“Kiểm thử metric sau khi customize”** thuộc chương **Event customizer** trong học phần **SPRING_MODULITH_DOCUMENTATION_OBSERVABILITY**. Phạm vi của học phần là dùng Spring Modulith để sinh tài liệu ranh giới application module, xem module graph, đọc Actuator, event metrics, traces và context propagation nhằm kiểm chứng kiến trúc khi Spring Boot vận hành.
+The lesson **"Testing Metrics After Customization"** belongs to the **Event customizer** chapter of the **SPRING_MODULITH_DOCUMENTATION_OBSERVABILITY** module. The scope of the module is using Spring Modulith to generate application module boundary documentation and read the module graph, Actuator, event metrics, traces, and context propagation to verify architecture while Spring Boot runs.
 
-Sau bài này, người học sẽ:
+After this lesson, learners will be able to:
 
-1. Phân biệt counter tổng hợp với counter riêng của từng loại domain event.
-2. Xác định **hợp đồng kiểm thử** sau khi áp dụng `ModulithEventMetricsCustomizer`.
-3. Viết kiểm thử tích hợp dùng chính `MeterRegistry` của Spring Boot, phát event thật và so sánh **giá trị trước/sau**.
-4. Kiểm tra tag mặc định, tag mới, giới hạn cardinality và dữ liệu không được phép xuất hiện.
-5. Đọc lại kết quả qua `/actuator/metrics` và Prometheus khi cần.
-6. Phân biệt lỗi bean wiring, event instrumentation, counter registration, tag filtering và exporter.
-7. Tránh lấy event publication counter làm bằng chứng listener đã xử lý thành công.
+1. Distinguish the aggregate counter from the individual counter for each domain event type.
+2. Define a **test contract** after applying `ModulithEventMetricsCustomizer`.
+3. Write integration tests using Spring Boot's actual `MeterRegistry`, publishing real events and comparing **before/after values**.
+4. Verify default tags, custom tags, cardinality limits, and forbidden data.
+5. Re-verify results via `/actuator/metrics` and Prometheus when needed.
+6. Distinguish bean-wiring bugs, event instrumentation gaps, counter registration issues, tag filtering mistakes, and exporter behavior.
+7. Avoid treating an event publication counter as proof that listeners processed the event successfully.
 
-> **Giả định:** Ví dụ sử dụng Spring Boot, Micrometer, JUnit 5 và Spring Modulith có API `ModulithEventMetricsCustomizer` (các phiên bản Spring Modulith hiện đại). Mã được trình bày theo cấu trúc mẫu để áp dụng vào dự án, cần dùng BOM/phiên bản dependency tương thích. Đây là bài hướng dẫn viết và đọc kiểm thử; không giả định các kiểm thử đã chạy trên ứng dụng của người học.
+> **Assumptions:** Examples use Spring Boot, Micrometer, JUnit 5, and a Spring Modulith version supporting the `ModulithEventMetricsCustomizer` API (modern Spring Modulith releases). Code is presented as a template to adapt into projects using compatible BOM/dependency versions. This lesson guides how to write and read tests; it does not assume these tests have already run against the learner's application.
 
-## 2. Xác định chính xác thứ cần kiểm thử
+## 2. Identifying Exactly What to Test
 
-### 2.1. Spring Modulith có hai họ event counter
+### 2.1. Spring Modulith Has Two Event Counter Families
 
-Spring Modulith cung cấp hai dạng metric cho các domain event được ghi nhận:
+Spring Modulith provides two metric forms for recorded domain events:
 
-| Metric | Ý nghĩa | Low-cardinality tags mặc định |
+| Metric | Meaning | Default Low-Cardinality Tags |
 | --- | --- | --- |
-| `module.events.published` | Counter tổng hợp các lần công bố event | `module.event.type`, `module.identifier`, `module.name` |
-| `module.events.published.<moduleIdentifier>.<simpleEventTypeName>` | Counter riêng cho một loại event trong module | `module.identifier`, `module.name` |
+| `module.events.published` | Aggregate counter of event publications | `module.event.type`, `module.identifier`, `module.name` |
+| `module.events.published.<moduleIdentifier>.<simpleEventTypeName>` | Individual counter for an event type in a module | `module.identifier`, `module.name` |
 
-Ví dụ module `orders` phát `OrderPlaced` thì tên counter riêng có thể là:
+For instance, if the `orders` module publishes `OrderPlaced`, the individual counter name may be:
 
 ```text
 module.events.published.orders.OrderPlaced
 ```
 
-API `ModulithEventMetricsCustomizer` cho phép thêm tag từ dữ liệu domain event vào **counter riêng**. Một lần publish có thể được phản ánh trong cả counter tổng hợp và counter riêng; đây là hai cách biểu diễn **cùng hoạt động**, không phải hai event độc lập.
+The `ModulithEventMetricsCustomizer` API lets you add tags from domain event data to the **individual counter**. A single publish may be reflected in both the aggregate counter and the individual counter; they are two views of **the same activity**, not two independent events.
 
-Các thuộc tính `module.identifier` và `module.name` lấy từ metadata application module. Giá trị `module.event.type` trên counter tổng hợp phải được đọc từ metric thực tế khi viết bộ lọc; không tự giả định format là simple class name hay fully qualified class name.
+`module.identifier` and `module.name` come from application module metadata. The `module.event.type` value on the aggregate counter should be read from the live metric when writing filters; never guess whether its format is a simple class name or a fully qualified class name.
 
-### 2.2. “Customize thành công” cần nghĩa cụ thể
+### 2.2. "Customization Succeeded" Needs a Concrete Definition
 
-Giả sử ta có quy tắc:
+Suppose we have the rule:
 
-> Mỗi `OrderPlaced` được công bố sẽ tăng counter riêng của module `orders` đúng một lần, với tag `sales.channel` lấy từ enum `WEB`, `MOBILE` hoặc `POS` và được chuẩn hóa về chữ thường.
+> Every published `OrderPlaced` increments the individual counter of the `orders` module exactly once, with a `sales.channel` tag derived from the enum `WEB`, `MOBILE`, or `POS` and normalized to lowercase.
 
-**Hợp đồng kiểm thử** nên tách thành các tiêu chí:
+The **test contract** should be broken down into clear criteria:
 
-| Tiêu chí | Câu hỏi | Bằng chứng |
+| Criterion | Question | Evidence |
 | --- | --- | --- |
-| Bean wiring | Customizer có nằm trong application context không? | Context load và bean lookup |
-| Event instrumentation | Event thật có tạo metric không? | Counter xuất hiện sau publish |
-| Metric name | Có đúng họ counter riêng `OrderPlaced`? | `MeterRegistry.find(name)` |
-| Default tags | Có metadata module mong đợi? | `Counter.getId().getTag(...)` |
-| Customized tag | `sales.channel` mang giá trị đúng? | Tìm counter theo name + tag |
-| Count | Một lần publish làm tăng bao nhiêu? | **Delta** count trước/sau |
-| Isolation | `web` có làm tăng cả `pos` không? | So sánh hai series theo channel |
-| Scope | Tag có vô tình xuất hiện ở counter tổng hợp không? | Kiểm tra `module.events.published` riêng |
-| Safety | Có tag `order.id` hoặc ID người dùng không? | Kiểm tra toàn bộ `Meter.Id` liên quan |
-| Export | Endpoint quản trị/backend có đọc được không? | Actuator và Prometheus smoke test |
+| Bean wiring | Is the customizer in the application context? | Context load and bean lookup |
+| Event instrumentation | Does a real event create the metric? | Counter appears after publish |
+| Metric name | Does it match the `OrderPlaced` individual counter family? | `MeterRegistry.find(name)` |
+| Default tags | Is expected module metadata present? | `Counter.getId().getTag(...)` |
+| Customized tag | Does `sales.channel` hold the right value? | Look up counter by name + tag |
+| Count | How much does one publish increment? | **Delta** between before/after counts |
+| Isolation | Does `web` also increment `pos`? | Compare two series by channel |
+| Scope | Did the tag accidentally leak onto the aggregate counter? | Inspect `module.events.published` separately |
+| Safety | Are `order.id` or user ID tags present? | Inspect all relevant `Meter.Id` tags |
+| Export | Can management/backend endpoints read it? | Actuator and Prometheus smoke tests |
 
-Không nên chỉ assert `counter != null`: sự tồn tại của meter không chứng minh count tăng khi publish, cũng không chứng minh tag đúng.
+Do not assert only `counter != null`: a meter's existence proves neither that counts increment on publish nor that tags are right.
 
-### 2.3. Sơ đồ đường đi của phép đo
+### 2.3. Measurement Flow Diagram
 
 ```mermaid
 flowchart LR
-    APP["orders: phát OrderPlaced"] --> PUB["ApplicationEventPublisher"]
+    APP["orders: publish OrderPlaced"] --> PUB["ApplicationEventPublisher"]
     PUB --> INST["Spring Modulith event instrumentation"]
-    INST --> A["Counter tổng hợp"]
-    INST --> C["Counter riêng của OrderPlaced"]
-    CUSTOM["ModulithEventMetricsCustomizer"] -. "bổ sung tag theo event" .-> C
+    INST --> A["Aggregate counter"]
+    INST --> C["Individual counter for OrderPlaced"]
+    CUSTOM["ModulithEventMetricsCustomizer"] -. "adds tag per event" .-> C
     A --> REG["Spring-managed MeterRegistry"]
     C --> REG
     REG --> TEST["JUnit: find, tags, count"]
     REG --> ACT["Actuator /metrics"]
-    REG --> PROM["Prometheus exporter nếu cấu hình"]
+    REG --> PROM["Prometheus exporter if configured"]
 ```
 
-Điểm quan trọng của kiểm thử tích hợp là quan sát **sau khi event được phát trong Spring application context**, qua chính registry mà instrumentation ghi dữ liệu. Điều đó khác với việc tự gọi `Counter.builder(...)` trong một unit test.
+The key point of integration testing is observing **after an event is published inside the Spring application context**, through the exact registry instrumentation writes to. That differs from calling `Counter.builder(...)` manually in a unit test.
 
-## 3. Tạo ví dụ domain event và customizer
+## 3. Creating an Example Domain Event and Customizer
 
-### 3.1. Cấu trúc module minh họa
+### 3.1. Illustrative Module Structure
 
 ```text
 com.example.shop
@@ -112,29 +112,29 @@ src/test/java/com/example/shop
 └── OrderEventMetricsIntegrationTests.java
 ```
 
-Trong mẫu này, `orders` là module phát `OrderPlaced`, `payments` là module lắng nghe event. Đặt hai khả năng nghiệp vụ trong hai module giúp người học đồng thời nhìn thấy ranh giới cấu trúc và tình huống event liên module.
+In this layout, `orders` publishes `OrderPlaced` and `payments` listens to it. Placing the two business capabilities in separate modules lets learners observe structural boundaries alongside cross-module event behavior.
 
-### 3.2. Dependency
+### 3.2. Dependencies
 
-Ví dụ `build.gradle` (Gradle Groovy DSL):
+Example `build.gradle` (Gradle Groovy DSL):
 
 ```groovy
 dependencies {
     implementation 'org.springframework.boot:spring-boot-starter'
 
-    // API cần thiết khi khai báo bean ModulithEventMetricsCustomizer.
+    // API required when declaring a ModulithEventMetricsCustomizer bean.
     implementation 'org.springframework.modulith:spring-modulith-observability-api'
 
-    // Bật Actuator và instrumentation của Spring Modulith tại runtime.
+    // Enables Actuator and Spring Modulith instrumentation at runtime.
     runtimeOnly 'org.springframework.modulith:spring-modulith-starter-insight'
 
     testImplementation 'org.springframework.boot:spring-boot-starter-test'
 }
 ```
 
-Ví dụ giả định project đã có `repositories` và quản lý phiên bản tương thích bằng Spring Boot plugin/BOM và Spring Modulith BOM. Các lớp nghiệp vụ và `MeterRegistry` cần nằm trong đúng classpath kiểm thử. Nếu kiểm tra HTTP endpoint thật, ứng dụng còn cần web starter; bản kiểm thử registry dưới đây không cần chạy HTTP server.
+This example assumes the project configures `repositories` and compatible version management via the Spring Boot plugin/BOM and Spring Modulith BOM. Business classes and `MeterRegistry` must be on the test classpath. If testing live HTTP endpoints, the app also needs the web starter; the registry-level test below does not require starting an HTTP server.
 
-### 3.3. Dữ liệu event có enum hữu hạn
+### 3.3. Event Data with a Bounded Enum
 
 ```java
 // com/example/shop/orders/SalesChannel.java
@@ -155,9 +155,9 @@ public record OrderPlaced(UUID orderId, SalesChannel channel) {
 }
 ```
 
-`orderId` là dữ liệu nghiệp vụ dùng để xử lý đơn hàng, nhưng **không được gắn làm tag metric**. `channel` lấy từ enum chỉ có ba giá trị, phù hợp để phân loại counter.
+`orderId` is business data for order processing, yet **must not be attached as a metric tag**. `channel` comes from a three-value enum, making it suitable for counter grouping.
 
-### 3.4. Service thực sự publish event
+### 3.4. Service That Actually Publishes the Event
 
 ```java
 // com/example/shop/orders/OrderService.java
@@ -177,15 +177,15 @@ public class OrderService {
     }
 
     public void place(UUID orderId, SalesChannel channel) {
-        // Ở ứng dụng thật, lưu đơn và kiểm soát transaction tại đây.
+        // In a real app, persist the order and control transactions here.
         publisher.publishEvent(new OrderPlaced(orderId, channel));
     }
 }
 ```
 
-Vì kiểm thử gọi `OrderService` là một Spring bean, event được công bố qua `ApplicationEventPublisher` thực tế trong context, thay vì chỉ giả lập bằng cách tăng counter thủ công.
+Because the test invokes `OrderService` as a Spring bean, the event is published through the real `ApplicationEventPublisher` inside the context rather than mocked by manually incrementing a counter.
 
-Một listener đơn giản trong module `payments`:
+A simple listener in the `payments` module:
 
 ```java
 // com/example/shop/payments/OrderPaymentListener.java
@@ -200,15 +200,15 @@ public class OrderPaymentListener {
 
     @EventListener
     public void on(OrderPlaced event) {
-        // Listener đồng bộ tối giản để tạo tình huống event liên module.
-        // Không gọi API ngoài hoặc phụ thuộc cơ sở dữ liệu trong bài test.
+        // Minimal synchronous listener to establish a cross-module event scenario.
+        // Do not call external APIs or depend on a database in this test.
     }
 }
 ```
 
-Listener này tồn tại để minh họa kiến trúc và giúp fixture có sự tương tác giữa hai module; kết quả counter là **số lần publish được instrument**, không phải số lần listener xử lý xong. Trong bài kiểm thử count, tránh thêm `@Async` hoặc transaction listener nếu mục đích chỉ là kiểm tra phép đếm đồng bộ, vì điều đó đưa thêm yếu tố thời gian và context propagation vào bài.
+This listener exists to illustrate architecture and give the fixture interaction between two modules; the counter result is **instrumented publications**, not completed listener runs. In a count verification test, avoid adding `@Async` or transactional listeners if your goal is only synchronous count verification, as that introduces timing and context propagation variables.
 
-### 3.5. Đăng ký customizer dưới dạng Spring bean
+### 3.5. Registering the Customizer as a Spring Bean
 
 ```java
 // com/example/shop/orders/OrderMetricsConfiguration.java
@@ -236,47 +236,47 @@ public class OrderMetricsConfiguration {
 }
 ```
 
-Ý nghĩa:
+Meaning:
 
-- `metrics.customize(OrderPlaced.class, ...)` chọn counter riêng cho **đúng loại event**.
-- `builder` là `Counter.Builder` được Spring Modulith chuẩn bị cho metric đó.
-- `sales.channel` là key thêm vào, nhận các giá trị `web`, `mobile` hoặc `pos`.
-- Sử dụng `Locale.ROOT` giúp chuẩn hóa chữ thường theo quy ước kỹ thuật ổn định.
-- Customizer **không sửa nội dung event**, không tự tạo payment và không dùng `orderId` làm metric tag.
-- Không được mặc định customizer này cũng sửa counter tổng hợp `module.events.published`.
+- `metrics.customize(OrderPlaced.class, ...)` selects the individual counter for **this exact event type**.
+- `builder` is the `Counter.Builder` prepared by Spring Modulith for that metric.
+- `sales.channel` is the added key, accepting `web`, `mobile`, or `pos`.
+- Using `Locale.ROOT` normalizes lowercase consistently under technical locale rules.
+- The customizer **does not alter event content**, generate payments, or use `orderId` as a metric tag.
+- Do not assume this customizer also modifies the aggregate `module.events.published` counter.
 
-Theo API Spring Modulith, `ModulithEventMetricsCustomizer` nhận `ModulithEventMetrics`; trên đối tượng đó có overload `customize(Class<T>, BiConsumer<T, Counter.Builder>)`. Việc nhận **event thật** trong callback cho phép tạo tag từ thông tin của event, nhưng phải kiểm soát cardinality.
+Per the Spring Modulith API, `ModulithEventMetricsCustomizer` accepts `ModulithEventMetrics`, which offers `customize(Class<T>, BiConsumer<T, Counter.Builder>)`. Receiving the **live event** in the callback lets you build tags from event fields, provided you control cardinality.
 
-### 3.6. Định nghĩa trạng thái kỳ vọng
+### 3.6. Defining Expected State
 
-Trước khi chạy test, ghi lại bảng kỳ vọng:
+Before running tests, write down an expectation table:
 
-| Event phát | Counter riêng | Tag `sales.channel` | Delta của series đó |
+| Published Event | Individual Counter | `sales.channel` Tag | Delta for That Series |
 | --- | --- | --- | --- |
 | `OrderPlaced(id1, WEB)` | `...orders.OrderPlaced` | `web` | +1 |
 | `OrderPlaced(id2, POS)` | `...orders.OrderPlaced` | `pos` | +1 |
 | `OrderPlaced(id3, WEB)` | `...orders.OrderPlaced` | `web` | +1 |
-| Không phát event | Không có lần tăng mới | Không đổi | 0 |
+| No event published | No new increments | Unchanged | 0 |
 
-Lưu ý: nhiều sự kiện `WEB` cùng loại tạo **một series WEB tăng dần**, không tạo một series mới cho mỗi UUID.
+Note: multiple `WEB` events of the same type increment **one `WEB` series**, rather than creating a new series per UUID.
 
-## 4. Viết kiểm thử tích hợp trên MeterRegistry
+## 4. Writing Integration Tests Against `MeterRegistry`
 
-### 4.1. Vì sao dùng `@SpringBootTest`?
+### 4.1. Why Use `@SpringBootTest`?
 
-Một unit test gọi trực tiếp logic chuyển `SalesChannel.WEB` thành `"web"` chỉ chứng minh **quy tắc chuyển đổi chuỗi**. Nó không chứng minh Spring đã tạo bean customizer, nhận event, tạo metric hay đăng ký meter.
+A unit test directly testing the logic that turns `SalesChannel.WEB` into `"web"` only proves **the string conversion rule**. It does not prove Spring created the customizer bean, intercepted the event, built the metric, or registered the meter.
 
-Kiểm thử tích hợp cần:
+An integration test must:
 
-1. Khởi tạo **Spring application context thật** bằng `@SpringBootTest`.
-2. Để auto-configuration của Spring Boot/Spring Modulith đăng ký instrumentation.
-3. Inject `OrderService` để phát event thật.
-4. Inject **cùng `MeterRegistry`** mà ứng dụng dùng.
-5. Tìm meter đã tồn tại bằng `registry.find(...)`, rồi đọc count và tags.
+1. Boot a **real Spring application context** with `@SpringBootTest`.
+2. Let Spring Boot / Spring Modulith auto-configuration register instrumentation.
+3. Inject `OrderService` to publish real events.
+4. Inject **the same `MeterRegistry`** used by the application.
+5. Locate existing meters with `registry.find(...)`, then assert counts and tags.
 
-Không tạo `new SimpleMeterRegistry()` riêng trong kiểm thử tích hợp, vì registry rời đó không tự nhận dữ liệu từ các bean production. `SimpleMeterRegistry` vẫn hữu ích cho unit test của một `Counter.Builder` hoặc helper cô lập, nhưng nó là **một phạm vi kiểm thử khác**.
+Do not instantiate `new SimpleMeterRegistry()` separately in an integration test, because that detached registry will not receive measurements from production beans. `SimpleMeterRegistry` remains useful for unit-testing a `Counter.Builder` or isolated helper, which is a **different test scope**.
 
-### 4.2. Kiểm thử count và tag theo delta
+### 4.2. Testing Counts and Tags Using Deltas
 
 ```java
 package com.example.shop;
@@ -309,7 +309,7 @@ class OrderEventMetricsIntegrationTests {
     MeterRegistry registry;
 
     private Counter findChannel(String channel) {
-        // find(...) chỉ tìm meter đã có; không tạo counter mới.
+        // find(...) only searches existing meters; it does not create a new counter.
         return registry.find(EVENT_COUNTER)
             .tags("module.identifier", "orders",
                   "sales.channel", channel)
@@ -339,8 +339,8 @@ class OrderEventMetricsIntegrationTests {
         assertThat(actual.getId().getTag("sales.channel"))
             .isEqualTo("web");
 
-        // Tất cả OrderPlaced đều có UUID, nhưng UUID không được
-        // tham gia vào identity của meter.
+        // Every OrderPlaced carries a UUID, yet UUIDs must not
+        // become part of the meter identity.
         assertThat(actual.getId().getTag("order.id")).isNull();
         assertThat(actual.getId().getTag("customer.id")).isNull();
     }
@@ -365,20 +365,20 @@ class OrderEventMetricsIntegrationTests {
 }
 ```
 
-**Điều quan trọng trong ví dụ:**
+**Key points in this example:**
 
-- Test đọc **delta count**: `count_after − count_before`. MeterRegistry có thể được dùng lại giữa các test hoặc đã có hoạt động lúc khởi động; assert count luôn bằng 1 sẽ giòn.
-- `registry.find(name).tags(...).counter()` có thể trả `null` nếu chưa có meter. `null` trước khi publish được quy thành 0; `null` sau publish khiến assertion thất bại.
-- `registry.find(...)` chỉ **tìm** meter đã được instrument; không gọi `registry.counter(...)` trong assertion, vì API đó có thể **tạo counter mới**, làm test dương tính giả.
-- So sánh hai channels cho thấy customizer tạo các **meter identities** khác nhau dựa trên low-cardinality tag.
-- Kiểm tra `module.name` không rỗng giúp xác nhận metadata module, nhưng tránh gắn chặt vào tên hiển thị có thể đổi do cấu hình.
-- Không đặt `@Transactional` lên test này nếu bạn chưa làm rõ event được công bố trước hay sau commit; ở fixture đơn giản, publish chạy trực tiếp trong service.
+- Tests check **delta count**: `count_after − count_before`. `MeterRegistry` may be reused across tests or record startup activity; asserting count always equals `1` is brittle.
+- `registry.find(name).tags(...).counter()` may return `null` if the meter does not exist yet. `null` before publishing maps to `0`; `null` after publishing causes the assertion to fail.
+- `registry.find(...)` only **looks up** instrumented meters; never call `registry.counter(...)` in assertions, as that API can **create a new counter**, causing false positives.
+- Comparing two channels shows that the customizer creates distinct **meter identities** based on low-cardinality tags.
+- Asserting `module.name` is non-blank confirms module metadata without coupling tightly to display names that configuration might alter.
+- Do not annotate this test with `@Transactional` unless you explicitly account for whether events publish before or after commit; in this simple fixture, publishing runs directly inside the service.
 
-**Phạm vi xác minh:** Kiểm thử kiểm tra counter của một application context giả định `orders` là technical identifier. Nếu dự án tùy biến cách đặt identifier hoặc tên event, phải điều chỉnh `EVENT_COUNTER` theo dữ liệu Modulith thực tế và giải thích thay đổi đó trong hợp đồng kiểm thử.
+**Verification scope:** The test checks a counter in an application context assuming `orders` is the technical identifier. If a project customizes module identifiers or event names, adjust `EVENT_COUNTER` to match live Modulith data and document that change in the test contract.
 
-### 4.3. Kiểm tra counter tổng hợp không nhận nhầm tag tùy biến
+### 4.3. Checking That the Aggregate Counter Does Not Receive Custom Tags
 
-Customizer dành cho **counter riêng**. Muốn kiểm tra hiệu ứng không lan sang counter tổng hợp:
+The customizer targets the **individual counter**. To verify the effect does not leak onto the aggregate counter:
 
 ```java
 @Test
@@ -412,18 +412,18 @@ void customizedTagDoesNotLeakToAggregateCounter() {
 }
 ```
 
-Có thể đặt method này trong cùng lớp `OrderEventMetricsIntegrationTests` ở trên. Đoạn code giả định fixture **không đăng ký một customizer hoặc `MeterFilter` khác cố ý thêm `sales.channel` vào counter tổng hợp**.
+You can place this method inside `OrderEventMetricsIntegrationTests` above. The snippet assumes the fixture **does not register another customizer or `MeterFilter` intentionally adding `sales.channel` to the aggregate counter**.
 
-Nhận xét quan trọng:
+Important observations:
 
-- Counter tổng hợp có thể có **nhiều series** theo `module.event.type`, nên ta cộng `count()` của các counter khớp `module.identifier=orders`.
-- Một `OrderPlaced` ở fixture này được kỳ vọng tăng tổng cộng **một lần** ở họ counter tổng hợp.
-- Không cộng counter tổng hợp với counter riêng khi tính tổng số sự kiện nghiệp vụ: cùng event có thể được đo trong **cả hai họ**.
-- Nếu event có retry hoặc publisher gọi nhiều lần, count phản ánh những lần publish được instrument, không phải số đơn đã hoàn tất.
+- The aggregate counter can have **multiple series** by `module.event.type`, so we sum `count()` across counters matching `module.identifier=orders`.
+- One `OrderPlaced` in this fixture is expected to increment the aggregate counter family by **one** in total.
+- Never add the aggregate counter and individual counter together when computing total business events: the same event can be recorded in **both families**.
+- If an event is retried or the publisher is invoked multiple times, counts reflect instrumented publications, not completed orders.
 
-### 4.4. Kiểm tra đủ tag mặc định và không có tag nguy hiểm
+### 4.4. Checking Default Tags and Absence of Dangerous Tags
 
-Có thể bổ sung kiểm tra trực tiếp `Meter.Id` cho counter riêng:
+You can add a direct check on `Meter.Id` for the individual counter:
 
 ```java
 @Test
@@ -443,29 +443,29 @@ void eventCounterKeepsOnlyBoundedBusinessTags() {
 }
 ```
 
-Một ứng dụng thật có thể bổ sung common tags như `application`, `region` hoặc `instance`. Vì vậy, dùng `contains(...)` cho những tag bắt buộc và `doesNotContain(...)` cho những tag bị cấm thường ổn định hơn assert toàn bộ tag set phải **khớp chính xác** một danh sách cố định.
+A real application may attach common tags such as `application`, `region`, or `instance`. Hence, using `contains(...)` for required tags and `doesNotContain(...)` for forbidden tags is more resilient than asserting the full tag set **matches an exact fixed list**.
 
-### 4.5. Test “không có event thì count không đổi”
+### 4.5. Testing "No Event Means Unchanged Count"
 
-Nếu logic là không phát event khi đơn bị từ chối trong bước validation, tạo một phương thức nghiệp vụ trả về hoặc ném exception **trước `publishEvent(...)`**, rồi kiểm tra delta bằng 0.
+If business logic avoids publishing an event when validation rejects an order, invoke a business method that returns or throws **before `publishEvent(...)`**, then assert the delta is 0.
 
-Ví dụ pseudocode tập trung vào kỳ vọng:
+Pseudocode focused on expectations:
 
 ```text
 before = countChannel("web")
-when: gọi OrderService với input không hợp lệ
-then: không có ApplicationEventPublisher.publishEvent(OrderPlaced)
+when: call OrderService with invalid input
+then: no ApplicationEventPublisher.publishEvent(OrderPlaced) occurs
 after = countChannel("web")
 assert after == before
 ```
 
-Không nên viết test chỉ gọi `countChannel("web")` hai lần rồi khẳng định không đổi: test đó không hề kích hoạt nhánh nghiệp vụ cần kiểm tra. Cần có input và một phép gọi thực tế, sau đó xác nhận **thật sự không publish**.
+Do not write a test that merely calls `countChannel("web")` twice and asserts equality: that exercises nothing in the business branch under test. Supply real input, invoke the method, and verify **nothing was actually published**.
 
-## 5. Kiểm thử logic customizer nhanh và phạm vi giới hạn
+## 5. Fast, Narrowly Scoped Tests for Customizer Logic
 
-### 5.1. Tách phép chuẩn hóa tag thành hàm thuần
+### 5.1. Extracting Tag Normalization into a Pure Function
 
-Nếu muốn xác minh logic mapping mà không khởi tạo Spring, có thể trích thành một helper:
+If you want to test mapping logic without booting Spring, extract a helper:
 
 ```java
 package com.example.shop.orders;
@@ -482,7 +482,7 @@ public final class EventMetricTags {
 }
 ```
 
-Khi đó customizer dùng:
+Then the customizer uses:
 
 ```java
 @Bean
@@ -495,7 +495,7 @@ ModulithEventMetricsCustomizer orderEventMetricsCustomizer() {
 }
 ```
 
-Và kiểm thử nhỏ:
+And a small unit test:
 
 ```java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -516,14 +516,14 @@ class EventMetricTagsTests {
 }
 ```
 
-Test này hữu ích khi có nhiều quy tắc mapping/normalization. Nhưng **PASS chỉ chứng minh hàm mapping**, chưa chứng minh bean `ModulithEventMetricsCustomizer` được gọi, counter có tag hoặc Actuator xuất số liệu. Do đó **kiểm thử tích hợp** vẫn cần thiết.
+This test is valuable when you have many mapping/normalization rules. However, **PASS only proves the mapping function**; it does not prove the `ModulithEventMetricsCustomizer` bean is invoked, the counter carries the tag, or Actuator exposes the numbers. Thus, **integration tests** remain essential.
 
-### 5.2. Không giả lập đến mức mất cơ chế đang kiểm tra
+### 5.2. Avoid Mocking Away the Mechanism Under Test
 
-Các test kiểu sau có thể qua dù integration hỏng:
+Tests like the following can pass even when integration is completely broken:
 
 ```java
-// Đây KHÔNG phải bằng chứng customizer của Spring Modulith hoạt động.
+// This is NOT proof that Spring Modulith's customizer works.
 Counter counter = Counter.builder(
     "module.events.published.orders.OrderPlaced")
     .tag("sales.channel", "web")
@@ -533,20 +533,20 @@ counter.increment();
 assertThat(counter.count()).isEqualTo(1.0);
 ```
 
-Bạn đã **tự tạo và tăng counter**, hoàn toàn bỏ qua:
+You **created and incremented the counter yourself**, completely bypassing:
 
 - `ApplicationEventPublisher`;
-- instrumentation của Spring Modulith;
-- bean `ModulithEventMetricsCustomizer`;
-- Spring-managed `MeterRegistry`.
+- Spring Modulith's instrumentation;
+- the `ModulithEventMetricsCustomizer` bean;
+- the Spring-managed `MeterRegistry`.
 
-Unit test như thế chỉ có thể dùng để kiểm tra cú pháp Micrometer hoặc một helper nội bộ, không đủ để kết luận metric sau customize hoạt động.
+A unit test like that only checks Micrometer syntax or an internal helper; it is insufficient to conclude that customized metrics work.
 
-## 6. Smoke test qua Spring Boot Actuator
+## 6. Smoke Testing via Spring Boot Actuator
 
-### 6.1. Bật endpoint cần thiết
+### 6.1. Enabling Required Endpoints
 
-Để kiểm tra HTTP, chạy ứng dụng web có `spring-boot-starter-actuator` hoặc Insight starter và exposure:
+For HTTP inspection, run a web application with `spring-boot-starter-actuator` or the Insight starter and expose endpoints:
 
 ```yaml
 management:
@@ -556,32 +556,32 @@ management:
         include: "health,metrics,modulith"
 ```
 
-Nếu có Spring Security hoặc management port/base-path riêng, dùng đúng quyền truy cập và URL đã cấu hình. Cấu hình exposure **không thay thế** authentication/authorization. Trong production, chỉ cho phép truy cập endpoint quản trị trên mạng được bảo vệ.
+If Spring Security or a custom management port/base-path is configured, use the proper credentials and URL. Exposure configuration **does not replace** authentication/authorization. In production, allow access to management endpoints only over protected networks.
 
-### 6.2. Quy trình kiểm tra thủ công
+### 6.2. Manual Verification Workflow
 
-Sau khi chạy ứng dụng, xác nhận endpoint:
+After starting the application, confirm endpoints:
 
 ```bash
 curl -i http://localhost:8080/actuator/health
 curl -i http://localhost:8080/actuator/metrics
 ```
 
-Ghi giá trị **trước khi phát event**:
+Record the value **before publishing an event**:
 
 ```bash
 curl -s "http://localhost:8080/actuator/metrics/module.events.published.orders.OrderPlaced?tag=sales.channel:web"
 ```
 
-Thực hiện một yêu cầu nghiệp vụ **thật sự gọi `OrderService.place(..., WEB)`**. Không có một URL `POST /orders` được mặc định tạo bởi Spring Modulith; nếu dự án chưa có HTTP controller, gọi service thông qua một test/integration runner phù hợp.
+Trigger a business action that **actually invokes `OrderService.place(..., WEB)`**. Spring Modulith does not create a `POST /orders` URL by default; if the project has no HTTP controller yet, invoke the service via an appropriate test or integration runner.
 
-Sau đó truy vấn lại:
+Then query again:
 
 ```bash
 curl -s "http://localhost:8080/actuator/metrics/module.events.published.orders.OrderPlaced?tag=sales.channel:web"
 ```
 
-Nếu counter tồn tại, Actuator trả về cấu trúc tương tự:
+If the counter exists, Actuator returns a structure similar to:
 
 ```json
 {
@@ -596,50 +596,50 @@ Nếu counter tồn tại, Actuator trả về cấu trúc tương tự:
 }
 ```
 
-Đây là **response minh họa sau khi đã lọc `sales.channel:web`**. Trên truy vấn không lọc, `availableTags` có thể hiển thị `sales.channel` cùng các giá trị `web`, `mobile`, `pos`. Các giá trị, tên hiển thị và số count phải lấy từ runtime thật.
+This is an **illustrative response after filtering by `sales.channel:web`**. On an unfiltered query, `availableTags` can display `sales.channel` with values `web`, `mobile`, `pos`. Actual values, display names, and counts must be taken from the live runtime.
 
-### 6.3. Cần đọc phần nào trong JSON?
+### 6.3. What Parts of the JSON Should You Read?
 
-| Trường | Ý nghĩa kiểm thử |
+| Field | Verification Meaning |
 | --- | --- |
-| `name` | Có đúng counter riêng đã customize không? |
-| `measurements[?statistic=COUNT].value` | Count có tăng theo delta dự kiến không? |
-| `availableTags[].tag` | Những chiều phân loại nào có trên các meter phù hợp |
-| `availableTags[].values` | Giá trị tag thực tế để dùng trong truy vấn |
-| HTTP status | Endpoint có được đăng ký, expose và cho phép truy cập không? |
+| `name` | Is this the customized individual counter? |
+| `measurements[?statistic=COUNT].value` | Did the count increase by the expected delta? |
+| `availableTags[].tag` | Which grouping dimensions exist on matching meters |
+| `availableTags[].values` | Actual tag values usable in queries |
+| HTTP status | Is the endpoint registered, exposed, and authorized? |
 
-**Điểm dễ nhầm:** Khi đã gửi `tag=sales.channel:web`, danh sách `availableTags` có thể **không còn liệt kê giá trị tag đã dùng làm điều kiện lọc**, vì Actuator trình bày các chiều còn lại của tập meter đã chọn. Không nên coi việc tag không xuất hiện trong response đã lọc là bằng chứng tag chưa được gắn.
+**Common trap:** Once you send `tag=sales.channel:web`, `availableTags` may **no longer list the tag used as a filter condition**, because Actuator presents the remaining dimensions of the selected meter subset. Do not treat a tag's absence in a filtered response as proof the tag was not attached.
 
-Để liệt kê toàn bộ giá trị `sales.channel`, gọi tên metric **không có điều kiện tag** rồi đọc `availableTags`.
+To list all `sales.channel` values, query the metric name **without a tag filter** and inspect `availableTags`.
 
-### 6.4. Lọc nhiều tags để chọn đúng series
+### 6.4. Filtering by Multiple Tags to Target the Exact Series
 
 ```bash
 curl -s "http://localhost:8080/actuator/metrics/module.events.published.orders.OrderPlaced?tag=module.identifier:orders&tag=sales.channel:web"
 ```
 
-Các tham số `tag=KEY:VALUE` có thể được lặp để lọc đồng thời. Muốn kiểm tra riêng `POS`, thay `web` bằng `pos` và xác nhận count không thay đổi khi chỉ phát event `WEB`.
+`tag=KEY:VALUE` parameters can be repeated to filter simultaneously. To inspect `POS` separately, replace `web` with `pos` and confirm the count does not change when only `WEB` events are published.
 
-Tên truy vấn Actuator sử dụng **tên meter Micrometer**, không phải tên đã được Prometheus đổi dấu chấm thành dấu gạch dưới.
+Actuator queries use **Micrometer meter names**, not Prometheus names where dots are replaced with underscores.
 
-### 6.5. Tại sao endpoint trả 404 sau lần thử đầu?
+### 6.5. Why Might the Endpoint Return 404 on the First Try?
 
-Các nguyên nhân thường gặp:
+Common causes:
 
-- Metric chưa được đăng ký vì chưa phát đúng event.
-- Customizer bean chưa vào context hoặc observability dependency còn thiếu.
-- Module identifier hoặc simple event type thực tế khác tên tự đoán.
-- `/actuator/metrics` chưa được expose, endpoint bị vô hiệu hóa hoặc sai port/base path.
-- Truy cập bị từ chối bởi Spring Security/proxy và công cụ khách hàng không hiển thị đầy đủ lỗi.
-- Bộ lọc `MeterFilter` từ chối meter hoặc registry không phải registry mà ứng dụng sử dụng.
+- The metric has not been registered yet because no matching event has been published.
+- The customizer bean is not in context, or an observability dependency is missing.
+- The actual module identifier or simple event type name differs from your guess.
+- `/actuator/metrics` is not exposed, the endpoint is disabled, or port/base path is wrong.
+- Access was denied by Spring Security or a proxy, and the client tool hid error details.
+- A `MeterFilter` denied the meter, or the registry is not the one used by the application.
 
-Hãy xem **`GET /actuator/metrics`** trước, lấy tên meter thực tế, rồi mới truy vấn tên cụ thể. Nếu endpoint riêng có tồn tại nhưng không có tag muốn lọc, kiểm tra `availableTags` và `Meter.Id` trong test tích hợp.
+Check **`GET /actuator/metrics`** first to read actual meter names before querying a specific name. If the individual endpoint exists without your expected tag, inspect `availableTags` and `Meter.Id` in an integration test.
 
-## 7. Smoke test Prometheus sau customize
+## 7. Prometheus Smoke Test After Customization
 
-### 7.1. Registry và endpoint cần được bật riêng
+### 7.1. Registry and Endpoint Must Be Enabled Separately
 
-Nếu muốn kiểm tra exporter, thêm registry:
+To test the exporter, add the registry:
 
 ```groovy
 dependencies {
@@ -647,7 +647,7 @@ dependencies {
 }
 ```
 
-Expose endpoint:
+Expose the endpoint:
 
 ```yaml
 management:
@@ -657,17 +657,17 @@ management:
         include: "health,metrics,prometheus"
 ```
 
-Sau khi phát event mẫu:
+After publishing sample events:
 
 ```bash
 curl -s http://localhost:8080/actuator/prometheus
 ```
 
-Trong output thực tế, tìm metric có nguồn từ `module.events.published.orders.OrderPlaced`. Prometheus có quy tắc chuẩn hóa metric name, suffix counter và label keys, ví dụ dấu chấm có thể chuyển thành dấu gạch dưới. Không tự mặc định đầu ra phải giống tên hiển thị trong `/actuator/metrics`.
+In actual output, locate the metric originating from `module.events.published.orders.OrderPlaced`. Prometheus follows normalization rules for metric names, counter suffixes, and label keys—for instance, dots may become underscores. Never assume the output matches the name shown in `/actuator/metrics`.
 
-### 7.2. Tên metric xuất ra phải được phát hiện, không đoán
+### 7.2. Discover Exported Metric Names Instead of Guessing
 
-Một dòng **minh họa** có thể mang hình thức:
+An **illustrative** line might look like:
 
 ```text
 module_events_published_orders_OrderPlaced_total{
@@ -677,9 +677,9 @@ module_events_published_orders_OrderPlaced_total{
 } 3
 ```
 
-Đây chỉ là ví dụ có điều kiện. Định dạng chữ hoa/chữ thường, name normalization và suffix cuối cùng có thể khác; cần xem chính xác response exporter của hệ thống đang chạy.
+This is only a conditional example. Letter casing, name normalization, and final suffixes can differ; always inspect the exact exporter response of your running system.
 
-Khi đã biết tên thực tế, có thể dùng PromQL để so sánh tốc độ event theo kênh:
+Once the real name is known, use PromQL to compare event rates by channel:
 
 ```promql
 sum by (sales_channel) (
@@ -687,42 +687,42 @@ sum by (sales_channel) (
 )
 ```
 
-Mẫu PromQL giả định exporter đã tạo đúng tên và label trong ví dụ trước. Nếu khác, hãy thay bằng tên do `/actuator/prometheus` công bố.
+This PromQL sample assumes the exporter emitted the exact name and labels from the previous example. If they differ, substitute the names exposed by `/actuator/prometheus`.
 
-**Không dùng PromQL trên một cửa sổ quá ngắn chưa có đủ sample rồi kết luận metric không tăng.** Đối với smoke test một event ngay lập tức, đọc `MeterRegistry` hoặc Actuator count delta sẽ dễ xác minh hơn.
+**Do not run PromQL over a window too short to contain enough samples and conclude the metric isn't incrementing.** For an immediate single-event smoke test, checking `MeterRegistry` or Actuator count deltas is much easier to verify.
 
-### 7.3. Kiểm tra nhiều instance và counter reset
+### 7.3. Multiple Instances and Counter Resets
 
-Counters tăng từ lúc registry hoạt động và có thể reset khi ứng dụng khởi động lại. Khi so sánh trước/sau, nên:
+Counters accumulate while a registry runs and can reset when an application restarts. When comparing before/after:
 
-1. Thử trên một instance ổn định hoặc đặt điều kiện lọc instance.
-2. Ghi baseline ngay trước khi publish.
-3. Không restart ứng dụng ở giữa hai lần đo.
-4. Dùng phép tăng theo thời gian (`rate` hoặc `increase`) khi phân tích Prometheus.
-5. Đừng cộng hai họ metrics cùng phản ánh một event.
-6. Kiểm tra xem dashboard đang tổng hợp các instance nào.
+1. Test against a single stable instance or filter by instance.
+2. Record the baseline immediately before publishing.
+3. Do not restart the application between the two measurements.
+4. Use time-windowed increment functions (`rate` or `increase`) when analyzing in Prometheus.
+5. Never sum the two counter families representing the same event.
+6. Check which instances a dashboard aggregates.
 
-Đây là lý do test tích hợp với `MeterRegistry` thường là lớp xác minh đầu tiên; Prometheus smoke test kiểm tra thêm **đường xuất dữ liệu**.
+This is why integration tests against `MeterRegistry` serve as the primary verification layer, while Prometheus smoke tests verify the **export path**.
 
-## 8. Kiểm thử cardinality của customized tags
+## 8. Testing Cardinality of Customized Tags
 
-### 8.1. Câu hỏi cần kiểm tra
+### 8.1. Questions to Verify
 
-Sau khi thêm `sales.channel`, số series của counter `OrderPlaced` phải bị chặn bởi tập giá trị hợp lệ. Với ba channel `web`, `mobile`, `pos` và một module nguồn, mỗi series có một tổ hợp tag có giới hạn.
+After adding `sales.channel`, the series count for `OrderPlaced` must remain bounded by its valid value set. With three channels (`web`, `mobile`, `pos`) and one source module, each series corresponds to a bounded tag combination.
 
-Cần kiểm tra:
+Verify:
 
-- Không có UUID hoặc ID từ event payload làm tag.
-- Không xuất hiện giá trị lạ ngoài enum.
-- Không có chuỗi rỗng, `null`, giá trị phụ thuộc locale hoặc free-text.
-- Không vô tình tạo một tên metric mới cho từng order.
-- Có thể tổng hợp theo module, channel và instance mà không gây bùng nổ series.
+- No UUIDs or IDs from the event payload are used as tags.
+- No unexpected values outside the enum appear.
+- No empty strings, `null`, locale-dependent values, or free-form text appear.
+- No dynamic metric names per order are created accidentally.
+- Metrics can be aggregated by module, channel, and instance without series explosion.
 
-**Cardinality của một key** là số giá trị khác nhau; **số series** là số tổ hợp tag values, metric name và labels khác. Tích cardinality chỉ là giới hạn trên, không phải con số series chắc chắn xảy ra.
+**Cardinality of a key** is its number of distinct values; **series count** is the number of distinct combinations of tag values, metric name, and other labels. The cardinality product is an upper bound, not necessarily the exact series count observed.
 
-### 8.2. Ví dụ kiểm tra tập channel thực tế
+### 8.2. Example Test Checking Actual Channel Values
 
-Trong lớp `OrderEventMetricsIntegrationTests`, có thể thêm:
+In `OrderEventMetricsIntegrationTests`, you can add:
 
 ```java
 @Test
@@ -742,13 +742,13 @@ void channelTagValuesStayWithinApprovedSet() {
 }
 ```
 
-Test xác nhận những series được ghi sau khi chạy fixture đều dùng tag values trong danh sách cho phép. Nếu ứng dụng có common tags khác, test vẫn tập trung vào riêng `sales.channel`.
+This test confirms that series recorded after running the fixture only use approved tag values. Even if the application has additional common tags, the test stays focused on `sales.channel`.
 
-Với dữ liệu tự do từ người dùng, nên **chuẩn hóa về enum hoặc một tập giá trị được allowlist** ngay trong nghiệp vụ/customizer trước khi tạo meter, thay vì chỉ dựa vào MeterFilter chặn sau khi bùng nổ.
+For free-form user input, **normalize into an enum or allowlisted value set** in business logic/the customizer before creating the meter, rather than relying solely on a `MeterFilter` to drop meters after an explosion.
 
-### 8.3. Đặt giới hạn như một hàng rào phụ
+### 8.3. Adding a Limit as a Secondary Guardrail
 
-Micrometer có `MeterFilter.maximumAllowableTags(...)` để từ chối meter mới khi số giá trị của một tag vượt giới hạn:
+Micrometer provides `MeterFilter.maximumAllowableTags(...)` to reject new meters when a tag's distinct value count exceeds a limit:
 
 ```java
 import io.micrometer.core.instrument.config.MeterFilter;
@@ -770,78 +770,78 @@ class CardinalityLimits {
 }
 ```
 
-Giới hạn này có thể làm **mất series mới** khi giá trị vượt ngưỡng; đó là biện pháp bảo vệ chứ không phải cách sửa logic mapping. Nếu dùng trong production, cần theo dõi hiện tượng meter bị từ chối và phân tích tác động lên dashboard. Test logic nghiệp vụ nên vẫn xác nhận mọi tag xuất ra là giá trị hợp lệ.
+This cap can **drop new series** once values exceed the threshold; it is a safety net, not a fix for broken mapping logic. If used in production, monitor denied meters and assess dashboard impact. Business logic tests should still assert every emitted tag value is valid.
 
-### 8.4. Tránh unit test đánh đồng với cardinality thực tế
+### 8.4. Avoid Equating a Unit Test with Production Cardinality
 
-Một test với ba event tạo tối đa ba series trong một JVM, nhưng **không chứng minh** toàn bộ hệ thống production chỉ có ba series:
+A test with three events creates at most three series in one JVM, yet **does not prove** production will only have three series:
 
-- Các instance có labels riêng.
-- Common tags như `region`, `environment` làm tăng tổ hợp.
-- Nhiều tên metric khác nhau vẫn tạo series riêng.
-- Build mới có thể thêm channel hoặc thay đổi module.
-- Backend còn có series churn qua các lần triển khai.
+- Instances carry their own labels.
+- Common tags like `region` and `environment` multiply combinations.
+- Multiple distinct metric names still produce separate series.
+- New builds may add channels or rename modules.
+- Backends also see series churn across deployments.
 
-Kiểm thử ứng dụng nên kết hợp với quan sát số active series hoặc unique label sets trên backend trong môi trường staging sau khi thay đổi customizer.
+Application testing should be paired with monitoring active series or unique label sets in the backend in staging after modifying a customizer.
 
-## 9. Kiểm thử âm tính và các tình huống cạnh biên
+## 9. Negative Testing and Edge Cases
 
-### 9.1. Event khác không nhận nhầm tag
+### 9.1. Other Events Do Not Receive the Wrong Tag
 
-Giả sử ứng dụng có thêm event `OrderCancelled` nhưng customizer chỉ đăng ký cho `OrderPlaced`. Kỳ vọng:
+Suppose the application also has `OrderCancelled`, while the customizer is registered only for `OrderPlaced`. Expectations:
 
-- `OrderPlaced` có tag `sales.channel`.
-- Counter riêng `OrderCancelled` **không tự nhận** `sales.channel` từ customizer của `OrderPlaced`.
-- Counter tổng hợp vẫn giữ những tags mặc định của nó.
+- `OrderPlaced` carries `sales.channel`.
+- The individual counter for `OrderCancelled` **does not automatically inherit** `sales.channel` from `OrderPlaced`'s customizer.
+- The aggregate counter keeps its default tags.
 
-Bài kiểm thử cần phát `OrderCancelled` thật, tìm counter riêng có tên tương ứng, rồi kiểm tra `Meter.Id`. Không được chỉ tạo counter giả và assert tag rỗng.
+The test must publish a real `OrderCancelled`, locate its matching individual counter, and inspect `Meter.Id`—never construct a dummy counter and assert empty tags.
 
-### 9.2. Event không phù hợp với fixture
+### 9.2. Inputs Outside the Fixture's Assumptions
 
-Nên kiểm thử dữ liệu thiếu channel theo chính sách nghiệp vụ:
+Test missing `channel` values according to business policy:
 
-| Tình huống | Cách giải quyết rõ ràng |
+| Scenario | Clear Resolution |
 | --- | --- |
-| `channel == null` | Từ chối event trước publish hoặc ánh xạ vào một giá trị hữu hạn `unknown` |
-| Channel không hợp lệ do parsing request | Trả lỗi validation, không phát `OrderPlaced` |
-| Thêm channel enum mới | Cập nhật allowlist, dashboard và cardinality test |
-| Thông tin channel nằm trong chuỗi tự do | Chuyển đổi thành enum trước khi tạo metric |
-| Có retry publish cùng event | Xác định rõ mục đích đo **lượt publish** hay **sự kiện nghiệp vụ duy nhất** |
+| `channel == null` | Reject the event before publishing or map to a bounded value `unknown` |
+| Invalid channel from request parsing | Return a validation error; do not publish `OrderPlaced` |
+| Adding a new channel enum value | Update allowlists, dashboards, and cardinality tests |
+| Channel arrives inside a free-form string | Convert to an enum before recording metrics |
+| Same event is retried/republished | Clarify whether you are measuring **publications** or **unique business events** |
 
-Không mặc định một exception từ customizer là “cơ chế ghi event sẽ bỏ qua tag”: tùy cách wiring, exception có thể ảnh hưởng cả luồng publish. Cần quyết định và kiểm thử chính sách invalid-data ngay tại đầu vào.
+Do not assume an exception thrown inside a customizer "will just make event recording skip the tag": depending on wiring, an exception can disrupt the publication flow itself. Decide and test invalid-data policy right at the entry boundary.
 
-### 9.3. Kiểm tra ràng buộc không đếm trùng
+### 9.3. Checking Against Double Counting
 
-Một request có thể phát nhiều domain event, gọi `publishEvent` nhiều lần hoặc thực hiện retry. Nếu nghiệp vụ mong đợi đúng một lần publish nhưng metric tăng hai, hãy xác định:
+A single request can publish multiple domain events, invoke `publishEvent` multiple times, or perform retries. If business logic expects a single publish yet the metric increments by two, check:
 
-1. Có thật sự hai lần gọi publisher không?
-2. Listener hay thành phần khác có phát lại một event cùng loại không?
-3. Test có được chạy song song với tác vụ nào khác cùng tag không?
-4. Có instrumentation custom nào tự tăng counter cùng tên không?
-5. Query có đang cộng **hai họ counter** hoặc nhiều instances không?
-6. Meter có bị gắn common tags khác làm query tổng hợp rộng hơn dự kiến không?
+1. Was the publisher actually called twice?
+2. Did a listener or another component republish an event of the same type?
+3. Did parallel tests run with the same tag values?
+4. Is custom instrumentation also incrementing a counter with the same name?
+5. Is the query summing **both counter families** or multiple instances?
+6. Does the meter have different common tags causing a broader query aggregation than expected?
 
-Một counter bằng 2 không tự động chứng minh customizer bị gọi hai lần. **Customizer chủ yếu thay đổi cách tạo counter**; cần điều tra đường đi của event và phép đếm trước khi kết luận lỗi nằm ở customizer.
+A counter equal to `2` does not automatically prove the customizer was invoked twice. **Customizers primarily shape how counters are built**; investigate the event path and counting logic before blaming the customizer.
 
-### 9.4. Đảm bảo kiểm thử không “đụng” hệ thống ngoài
+### 9.4. Keeping Tests Isolated from External Systems
 
-Để test event metrics ổn định:
+To keep event metric tests deterministic:
 
-- Dùng một fixture Spring Boot nhỏ với listener đồng bộ.
-- Tránh gọi payment gateway, Kafka, queue hoặc cơ sở dữ liệu thật.
-- Không dùng sleep hoặc polling dài để chờ counter nếu instrumentation publish đồng bộ.
-- Tránh cấu hình sampling/tracing khi chỉ đo event counter.
-- Sử dụng đúng bean `MeterRegistry` trong context.
-- Nếu dự án bật test song song, cô lập context hoặc thiết kế dữ liệu/tags để không có tác vụ khác tăng cùng series.
-- Không xóa meter từ registry dùng chung sau mỗi test nếu điều đó có thể ảnh hưởng auto-configuration.
+- Use a small Spring Boot fixture with synchronous listeners.
+- Avoid calling payment gateways, Kafka, queues, or real databases.
+- Avoid long sleeps or polling to wait for counters when publication instrumentation is synchronous.
+- Avoid configuring tracing/sampling when testing only event counters.
+- Use the actual `MeterRegistry` bean from the context.
+- If parallel test execution is enabled, isolate contexts or design test data/tags so concurrent tests do not increment the same series.
+- Do not delete meters from a shared registry after each test if doing so interferes with auto-configuration.
 
-Nếu phép đo cần dựa vào listener async hoặc trạng thái sau transaction commit, đó là một **bài kiểm thử khác**, cần đồng bộ hóa theo kết quả nghiệp vụ, không được gắn giả định thời gian cố định vào kiểm thử event publication.
+If a measurement depends on async listeners or post-commit transaction state, that is a **separate test** requiring synchronization on business completion—never embed fixed sleep assumptions into event publication tests.
 
-## 10. Khi nào bổ sung kiểm tra bean wiring?
+## 10. When to Add Bean-Wiring Checks
 
-### 10.1. Bean tồn tại chưa đủ, nhưng là bước chẩn đoán hữu ích
+### 10.1. Bean Existence Alone Is Insufficient, Yet Useful for Diagnostics
 
-Nếu counter riêng không có `sales.channel`, trước tiên xác nhận customizer bean đã được tạo:
+If the individual counter lacks `sales.channel`, first verify the customizer bean was created:
 
 ```java
 @Autowired
@@ -857,167 +857,167 @@ void customizerBeanIsRegistered() {
 }
 ```
 
-Bài kiểm tra này xác nhận bean configuration được component scan/import đúng. Nhưng nó **không khẳng định** bean đã được auto-configuration của Modulith sử dụng; bằng chứng quyết định vẫn là **counter sau publish có tag đúng và count tăng**.
+This test confirms configuration component scanning/importing worked. However, it **does not prove** Modulith auto-configuration consumed the bean; decisive proof remains **the counter after publication having the right tag and incremented count**.
 
-### 10.2. Nếu có nhiều customizers
+### 10.2. When Multiple Customizers Exist
 
-Một ứng dụng có thể đăng ký nhiều bean `ModulithEventMetricsCustomizer`. Khi đó cần xem:
+An application may register multiple `ModulithEventMetricsCustomizer` beans. Check:
 
-- Mỗi bean nhận những loại event nào.
-- Có nhiều customizer cùng sửa một tag key không.
-- Thứ tự customizers có ảnh hưởng giá trị cuối cùng không.
-- Có customizer nào thay vì chỉ thêm tag lại thay thế cách tạo `Counter.Builder` không.
-- Có `MeterFilter` hoặc common tag nào tác động lên meter sau khi tùy biến không.
+- Which event types each bean handles.
+- Whether multiple customizers mutate the same tag key.
+- Whether customizer ordering affects the final value.
+- Whether any customizer replaces `Counter.Builder` creation instead of only adding tags.
+- Whether any `MeterFilter` or common tags alter the meter after customization.
 
-Nếu nhiều bean xung đột, hãy định nghĩa **quy tắc ưu tiên rõ ràng** và kiểm tra kết quả cuối qua `Meter.Id`. Không dựa vào “bean nào được load trước thì chắc chắn thắng” khi chưa có hợp đồng thứ tự trong cấu hình.
+If multiple beans conflict, define **explicit precedence rules** and verify the final outcome via `Meter.Id`. Never rely on "whichever bean loads first wins" without an explicit ordering contract.
 
-### 10.3. Các API tùy biến nâng cao
+### 10.3. Advanced Customization APIs
 
-`ModulithEventMetrics` hỗ trợ hai overload quan trọng:
+`ModulithEventMetrics` supports two key overloads:
 
 ```java
 customize(Class<T> eventType, BiConsumer<T, Counter.Builder> consumer)
 customize(Class<T> eventType, Function<T, Counter.Builder> factory)
 ```
 
-- `BiConsumer` sửa `Counter.Builder` đã được chuẩn bị, thường phù hợp khi chỉ thêm tags.
-- `Function` cho phép tùy biến cách **tạo** `Counter.Builder` khi cần thiết; thay đổi có thể ảnh hưởng tên và metadata của meter.
-- Các tùy biến bằng `BiConsumer` vẫn được áp dụng theo cơ chế mô tả trong API khi kết hợp với factory.
+- `BiConsumer` modifies the prepared `Counter.Builder`, typically ideal when simply adding tags.
+- `Function` customizes how `Counter.Builder` is **created** when needed; changes can affect meter names and metadata.
+- `BiConsumer` customizations still apply per the API contract when combined with a factory.
 
-Nếu dùng overload `Function`, kiểm thử cần mở rộng thêm **tên metric**, loại meter, tags mặc định còn giữ hay đã bị thay thế, và khả năng đăng ký vào registry. Với use case thêm enum tag đơn giản, dùng `BiConsumer` giúp giới hạn phạm vi thay đổi.
+If using the `Function` overload, expand tests to verify **metric name**, meter type, whether default tags remain or were replaced, and registry registration. For adding a simple enum tag, `BiConsumer` keeps the scope of change minimal.
 
-## 11. Quy trình xử lý lỗi theo triệu chứng
+## 11. Symptom-Based Troubleshooting Workflow
 
-| Triệu chứng | Giả thuyết đầu tiên | Cách phân biệt |
+| Symptom | First Hypothesis | How to Isolate |
 | --- | --- | --- |
-| Không có `module.events.published` | Chưa publish hoặc observability chưa hoạt động | Xác nhận publisher chạy, dependency, registry và auto-config |
-| Có counter tổng hợp, không có counter riêng | Cơ chế event-specific counter chưa đăng ký hoặc tên khác dự kiến | Liệt kê mọi meter trong registry/Actuator |
-| Có counter riêng nhưng thiếu `sales.channel` | Customizer bean chưa load, đăng ký sai event type, hoặc tag bị filter | Tìm bean, đối chiếu `OrderPlaced.class`, đọc `Meter.Id` |
-| Có `sales.channel` nhưng count = 0 | Chỉ đăng ký meter, chưa có publish được ghi nhận | So sánh count trước/sau event thực |
-| Count tăng 2 sau một request | Publish lặp, retry, instrumentation/truy vấn trùng | Đếm publisher calls, xem event path và series |
-| `web` tăng khi phát `POS` | Mapping sai hoặc query chưa lọc tag | Kiểm tra event payload, tag mapping và `find(...).tags(...)` |
-| Unit test PASS, integration FAIL | Logic mapping đúng nhưng wiring/instrumentation hỏng | Dùng `@SpringBootTest` với registry thật |
-| Actuator trả 404 nhưng registry có meter | Endpoint chưa expose/không có quyền/sai URL | Kiểm tra exposure, security, port/base path |
-| Actuator có metric, Prometheus không có | Registry/exporter/scrape/naming mismatch | Đọc `/actuator/prometheus`, kiểm tra scrape target |
-| `order.id` xuất hiện trên counter | Tag high-cardinality bị gắn trực tiếp | Bỏ ID khỏi builder; kiểm tra customizer/MeterFilter |
-| Metric bị mất sau khi thêm giới hạn tags | `MeterFilter` từ chối series mới | Xem tag values thực tế và giới hạn đã đặt |
-| Event count tăng nhưng payment chưa hoàn tất | Counter đo publish, không đo listener outcome | Kiểm tra listener logs, publication state, business state |
+| Missing `module.events.published` | Nothing published or observability inactive | Verify publisher ran, dependencies, registry, and auto-config |
+| Aggregate counter exists, individual counter missing | Event-specific counter not registered or name differs from expectation | List all meters in registry/Actuator |
+| Individual counter exists, `sales.channel` missing | Customizer bean not loaded, wrong event type registered, or tag filtered | Find bean, check `OrderPlaced.class`, inspect `Meter.Id` |
+| `sales.channel` present with count = 0 | Meter registered without recorded publications | Compare counts before/after a real event |
+| Count increments by 2 on one request | Duplicate publish, retry, or duplicate instrumentation/query | Count publisher calls; trace event path and series |
+| `web` increments when publishing `POS` | Mapping bug or query forgot tag filter | Check event payload, tag mapping, and `find(...).tags(...)` |
+| Unit tests PASS, integration tests FAIL | Mapping logic works, wiring/instrumentation broken | Run `@SpringBootTest` against the real registry |
+| Actuator returns 404 while registry has meter | Endpoint not exposed, unauthorized, or wrong URL | Check exposure, security, port/base path |
+| Actuator shows metric, Prometheus lacks it | Registry/exporter/scrape/naming mismatch | Read `/actuator/prometheus`, inspect scrape targets |
+| `order.id` appears on counter | High-cardinality tag attached directly | Remove ID from builder; audit customizer/`MeterFilter` |
+| Metrics disappear after adding tag cap | `MeterFilter` denied new series | Inspect actual tag values and configured limit |
+| Event count rises while payments stay incomplete | Counter tracks publish, not listener outcome | Check listener logs, publication state, business state |
 
-Để chẩn đoán nhanh, nên xử lý **theo thứ tự nguồn dữ liệu**:
+For fast diagnosis, follow the **data pipeline order**:
 
 ```mermaid
 flowchart TD
-    A["Tạo event thật từ Spring bean"] --> B{"Counter có xuất hiện?"}
-    B -->|"Không"| C["Kiểm tra event path, dependency, Modulith auto-config"]
-    B -->|"Có"| D{"Counter riêng có custom tag?"}
-    D -->|"Không"| E["Kiểm tra customizer bean, event type, MeterFilter"]
-    D -->|"Có"| F{"Delta count đúng?"}
-    F -->|"Không"| G["Kiểm tra publish lặp, retry, scope đo, test song song"]
-    F -->|"Có"| H{"Actuator thấy metric?"}
-    H -->|"Không"| I["Kiểm tra exposure/access/port/base path"]
-    H -->|"Có"| J["Kiểm tra backend/exporter nếu có nhu cầu"]
+    A["Publish real event from Spring bean"] --> B{"Does counter appear?"}
+    B -->|"No"| C["Check event path, dependencies, Modulith auto-config"]
+    B -->|"Yes"| D{"Does individual counter have custom tag?"}
+    D -->|"No"| E["Check customizer bean, event type, MeterFilter"]
+    D -->|"Yes"| F{"Is delta count right?"}
+    F -->|"No"| G["Check duplicate publishes, retries, measurement scope, parallel tests"]
+    F -->|"Yes"| H{"Does Actuator show the metric?"}
+    H -->|"No"| I["Check exposure, access, port, base path"]
+    H -->|"Yes"| J["Check backend/exporter if needed"]
 ```
 
-Không nên bắt đầu bằng sửa Prometheus query khi **MeterRegistry còn chưa có counter**. Tương tự, nếu registry có counter đúng mà endpoint HTTP trả `403`, vấn đề nhiều khả năng nằm ở quyền truy cập, không phải tag mapping.
+Never start by tweaking Prometheus queries when **`MeterRegistry` does not even have the counter yet**. Likewise, if the registry has the right counter while the HTTP endpoint returns `403`, the issue is almost certainly access control, not tag mapping.
 
-## 12. Bài thực hành đánh giá kết quả customize
+## 12. Hands-On Evaluation Exercise
 
-### 12.1. Đề bài
+### 12.1. Problem Statement
 
-Hệ thống có ba module `orders`, `payments`, `inventory`. `orders` publish `OrderPlaced` với channel thuộc tập `WEB`, `MOBILE`, `POS`. Customizer thêm `sales.channel` vào **counter riêng** của `OrderPlaced`.
+The system has three modules: `orders`, `payments`, and `inventory`. `orders` publishes `OrderPlaced` with `channel` in `{WEB, MOBILE, POS}`. A customizer adds `sales.channel` to the **individual counter** for `OrderPlaced`.
 
-Hãy thực hiện các phép thử sau trên một môi trường Spring Boot test ổn định:
+Run the following test cases in a stable Spring Boot test environment:
 
-| Mã thử | Hoạt động | Kết quả kỳ vọng |
+| Test ID | Action | Expected Result |
 | --- | --- | --- |
-| T1 | Publish một `WEB` | Counter riêng có tag `web`, delta +1 |
-| T2 | Publish một `POS` | Series `pos` tăng; `web` không tăng do event POS |
-| T3 | Publish thêm một `WEB` có UUID khác | Series `web` tiếp tục tăng, không phát sinh tag UUID |
-| T4 | Đọc counter tổng hợp `module.events.published` | Delta phản ánh publish; không có `sales.channel` do customizer riêng |
-| T5 | Kiểm tra `Meter.Id` | Có `module.identifier`, `module.name`; không có `order.id` |
-| T6 | Tìm tag values sau các lần publish | Chỉ thuộc tập `web/mobile/pos` |
-| T7 | Gọi Actuator không lọc | Metric hiện trong `/actuator/metrics` với tag values được đăng ký |
-| T8 | Gọi Actuator lọc `sales.channel:web` | Count tương ứng series WEB |
-| T9 | Gọi Prometheus exporter nếu đã bật | Thấy metric/labels sau khi chuẩn hóa tên |
-| T10 | Dùng enum mới hoặc input bất hợp lệ trong sandbox | Quy tắc validation/cardinality được kiểm chứng |
+| T1 | Publish one `WEB` | Individual counter has tag `web`, delta +1 |
+| T2 | Publish one `POS` | `pos` series increments; `web` does not increment from the POS event |
+| T3 | Publish another `WEB` with a different UUID | `web` series increments again; no UUID tag is created |
+| T4 | Read aggregate `module.events.published` | Delta reflects publish; lacks `sales.channel` from individual customizer |
+| T5 | Inspect `Meter.Id` | Contains `module.identifier`, `module.name`; lacks `order.id` |
+| T6 | Query tag values after publications | Strictly within `{web, mobile, pos}` |
+| T7 | Call Actuator unfiltered | Metric appears in `/actuator/metrics` with registered tag values |
+| T8 | Call Actuator filtered by `sales.channel:web` | Count matches the `WEB` series |
+| T9 | Call Prometheus exporter if enabled | Normalized metric/labels appear |
+| T10 | Test a new enum or invalid input in a sandbox | Validation/cardinality rules are verified |
 
-### 12.2. Cách ghi kết quả
+### 12.2. How to Record Results
 
-Mỗi phép thử nên ghi:
+For each test case, record:
 
-- **Điều kiện ban đầu:** service được khởi động, phiên bản code, meter name và baseline count.
-- **Hành động:** publish event nào, có kênh nào và có sử dụng listener sync/async không.
-- **Bằng chứng:** `MeterRegistry`, response Actuator, exporter hoặc trace/log cần thiết.
-- **Phép so sánh:** delta count, tag key–value, số unique series.
-- **Kết luận:** PASS/FAIL và nguyên nhân quan sát được, tránh suy đoán.
+- **Initial state:** running service, code version, meter name, and baseline count.
+- **Action:** which event was published, with which channel, and whether listeners are sync/async.
+- **Evidence:** `MeterRegistry`, Actuator response, exporter output, or required traces/logs.
+- **Comparison:** delta count, tag key–value pairs, unique series count.
+- **Conclusion:** PASS/FAIL and observed root cause without guessing.
 
-Bảng ví dụ:
+Example table:
 
-| Test | Before | After | Delta | Tag | Kết quả |
+| Test | Before | After | Delta | Tag | Result |
 | --- | ---: | ---: | ---: | --- | --- |
-| Publish WEB lần 1 | 0 | 1 | +1 | `sales.channel=web` | PASS |
+| Publish WEB #1 | 0 | 1 | +1 | `sales.channel=web` | PASS |
 | Publish POS | 0 | 1 | +1 | `sales.channel=pos` | PASS |
-| Publish WEB lần 2 | 1 | 2 | +1 | `sales.channel=web` | PASS |
-| Kiểm tra UUID tag | — | — | — | Không có `order.id` | PASS |
+| Publish WEB #2 | 1 | 2 | +1 | `sales.channel=web` | PASS |
+| Check UUID tag | — | — | — | No `order.id` | PASS |
 
-Đây là **dữ liệu kỳ vọng giả định**, không phải kết quả test đã chạy. Trong context đã có hoạt động trước đó, before có thể là số khác 0; điều cần khẳng định là **delta** và nội dung tag.
+These are **hypothetical expected figures**, not actual executed test results. In a context with prior activity, `Before` may be nonzero; what matters is asserting the **delta** and tag contents.
 
-### 12.3. Liên hệ module graph và observability
+### 12.3. Connecting to the Module Graph and Observability
 
-Khi counter có `module.identifier=orders`, đối chiếu metadata đó với `/actuator/modulith`. Nếu `payments` lắng nghe `OrderPlaced` do `orders` công bố, module graph có thể biểu diễn dependency **`payments → orders`** vì listener dùng event type của module `orders`. Đây là **chiều phụ thuộc mã nguồn**; sự kiện runtime được publish từ `orders` và xử lý ở `payments`.
+When the counter carries `module.identifier=orders`, cross-check that metadata with `/actuator/modulith`. If `payments` listens to `OrderPlaced` published by `orders`, the module graph may show dependency **`payments → orders`** because the listener references an event type from `orders`. That is the **source-code dependency direction**; at runtime, the event flows from `orders` to `payments`.
 
-Kết hợp ba nguồn:
+Combine all three signals:
 
-- **Module graph/Actuator:** module nào tồn tại, ranh giới và dependency.
-- **Event metrics:** số lần publish theo module/event type/channel.
-- **Tracing và context propagation:** một lần xử lý được instrument đi qua đâu, bao lâu, có tiếp nối context khi listener chạy async không.
+- **Module graph/Actuator:** which modules exist, boundaries, and dependencies.
+- **Event metrics:** publication counts by module/event type/channel.
+- **Tracing and context propagation:** where an instrumented execution went, how long it took, and whether context continued when listeners ran async.
 
-Ba nguồn trả lời các câu hỏi khác nhau. Event counter **không chứng minh** listener đã hoàn tất hoặc transaction đã commit. Muốn biết kết quả, kiểm tra trạng thái nghiệp vụ, logs và cơ chế theo dõi event publications tương ứng.
+These three signals answer different questions. Event counters **do not prove** listeners finished or transactions committed. To confirm outcomes, check business state, logs, and event publication tracking mechanisms.
 
-## 13. Những sai lầm thường gặp khi viết test
+## 13. Common Mistakes When Writing Tests
 
-1. **Chỉ test enum chuyển thành chữ thường.** Điều đó chưa kiểm tra bean customizer, event instrumentation và meter registration.
-2. **Tạo `registry.counter(...)` trong assertion.** Có thể vô tình đăng ký meter chưa tồn tại và tạo kết quả dương tính giả; nên dùng `find(...)`.
-3. **Assert count tuyệt đối bằng 1 trong mọi trường hợp.** Registry có thể đã có dữ liệu từ test khác; hãy so sánh trước/sau.
-4. **Đọc nhầm counter tổng hợp để chờ tag tùy biến.** `ModulithEventMetricsCustomizer` chủ yếu tùy biến counter riêng theo event type.
-5. **Dùng `@Transactional` nhưng không phân biệt publish và commit.** Timing của event/transaction listener có thể làm test sai kỳ vọng.
-6. **Đồng nhất publish count với số listener đã xử lý.** Event có thể chưa được listener xử lý, đang retry hoặc đã thất bại.
-7. **Gắn UUID để tìm từng event trong metric.** Đây là high cardinality, khiến số series tăng theo mỗi request.
-8. **Dùng tên Prometheus cho `/actuator/metrics`.** Actuator cần tên meter Micrometer; exporter có naming convention riêng.
-9. **Dùng một registry tự tạo không được Spring quản lý.** Test không nhìn thấy dữ liệu mà Modulith thực sự ghi.
-10. **Bỏ qua tags mặc định.** Customizer nên giữ metadata module cần cho dashboard và kiểm chứng kiến trúc.
-11. **Không cô lập test chạy song song.** Hai test có thể cùng tăng một series, làm sai phép đo delta.
-12. **Giới hạn tag quá chặt mà không kiểm tra meter bị từ chối.** Dữ liệu mất đi có thể khiến dashboard trông như event không được publish.
-13. **Giả định mọi event publication đều được đo giống nhau ở mọi phiên bản.** Kiểm tra loại event, cấu hình instrumentation và Spring Modulith BOM thực tế.
+1. **Testing only enum-to-lowercase conversion.** That fails to test the customizer bean, event instrumentation, and meter registration.
+2. **Calling `registry.counter(...)` in assertions.** That can accidentally register a missing meter and produce a false positive; use `find(...)`.
+3. **Asserting absolute count equals 1 everywhere.** The registry may retain data from earlier tests; compare before/after instead.
+4. **Reading the aggregate counter while expecting custom tags.** `ModulithEventMetricsCustomizer` primarily customizes individual per-event-type counters.
+5. **Using `@Transactional` without distinguishing publish vs. commit.** Event/transactional listener timing can invalidate expectations.
+6. **Equating publish count with completed listener count.** An event may not yet be processed, may be retrying, or may have failed.
+7. **Attaching UUIDs to look up individual events in metrics.** That creates high cardinality, growing series on every request.
+8. **Passing Prometheus names to `/actuator/metrics`.** Actuator expects Micrometer meter names; exporters apply their own naming conventions.
+9. **Using a manually created registry outside Spring management.** The test cannot see data Spring Modulith actually records.
+10. **Ignoring default tags.** Customizers should preserve module metadata needed for dashboards and architecture verification.
+11. **Failing to isolate parallel tests.** Concurrent tests can increment the same series, skewing delta checks.
+12. **Setting tag caps too tightly without monitoring denied meters.** Dropped data can make dashboards look as if events stopped publishing.
+13. **Assuming all event publications are measured identically across versions.** Verify event types, instrumentation config, and your active Spring Modulith BOM.
 
-## 14. Câu hỏi tự kiểm tra
+## 14. Self-Check Questions
 
-1. Vì sao `ModulithEventMetricsCustomizer` cần được kiểm thử bằng event publish thật và `MeterRegistry` của application context?
-2. Hai họ metric `module.events.published` và `module.events.published.<module>.<event>` khác nhau ở mục đích và bộ tags mặc định như thế nào?
-3. Vì sao kiểm thử nên so sánh `count_after − count_before` thay vì chỉ assert `count_after == 1`?
-4. Lý do kỹ thuật nào khiến `registry.find(...)` phù hợp hơn `registry.counter(...)` trong assertion?
-5. Viết điều kiện nào để xác nhận customizer chỉ gắn `sales.channel` cho counter riêng `OrderPlaced`?
-6. Khi `sales.channel=web` và `sales.channel=pos` cùng tồn tại, MeterRegistry phân biệt chúng bằng điều gì?
-7. Vì sao một lần publish có thể được phản ánh trong hai họ counter nhưng không được cộng hai count đó lại?
-8. Nếu Actuator trả `404` cho tên metric sau khi publish, phải kiểm tra các lớp nguyên nhân nào?
-9. Vì sao `availableTags` của response Actuator đã lọc có thể không liệt kê lại tag vừa dùng lọc?
-10. Khi đọc `/actuator/prometheus`, điều gì có thể thay đổi ở metric name và label keys?
-11. Đâu là giới hạn của unit test chỉ kiểm tra `EventMetricTags.channel(...)`?
-12. Vì sao `MeterFilter.maximumAllowableTags(...)` là hàng rào bảo vệ, không phải cách xử lý tận gốc một tag high-cardinality?
-13. Khi payment listener xử lý bất đồng bộ, metric publication tăng có thể chứng minh điều gì và không thể chứng minh điều gì?
-14. Muốn khẳng định kết quả customize sau triển khai đúng, nên phối hợp test registry, Actuator và backend observability theo thứ tự nào?
+1. Why must `ModulithEventMetricsCustomizer` be tested with real event publication and the application context's `MeterRegistry`?
+2. How do `module.events.published` and `module.events.published.<module>.<event>` differ in purpose and default tags?
+3. Why should tests compare `count_after − count_before` rather than asserting `count_after == 1`?
+4. What technical reason makes `registry.find(...)` better than `registry.counter(...)` in assertions?
+5. What assertion confirms the customizer attached `sales.channel` only to the individual `OrderPlaced` counter?
+6. When both `sales.channel=web` and `sales.channel=pos` exist, how does `MeterRegistry` distinguish them?
+7. Why can a single publish appear in both counter families yet never be summed across both counts?
+8. If Actuator returns `404` for a metric name after publishing, which layers of causes must be checked?
+9. Why might `availableTags` in a filtered Actuator response omit the tag you just filtered on?
+10. When reading `/actuator/prometheus`, what can change in metric names and label keys?
+11. What is the limitation of a unit test that only tests `EventMetricTags.channel(...)`?
+12. Why is `MeterFilter.maximumAllowableTags(...)` a guardrail rather than a root fix for a high-cardinality tag?
+13. When a payment listener runs asynchronously, what can an incrementing publication metric prove and what can it not prove?
+14. In what order should you coordinate registry tests, Actuator checks, and observability backend checks to verify customization after deployment?
 
-## 15. Tài liệu tham khảo chính thức
+## 15. Official References
 
-- [Spring Modulith — Production-ready Features](https://docs.spring.io/spring-modulith/reference/production-ready.html): hai họ event metrics, tags mặc định và ví dụ `ModulithEventMetricsCustomizer`.
-- [Spring Modulith — ModulithEventMetricsCustomizer API](https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/observability/ModulithEventMetricsCustomizer.html): bean SPI để tùy biến metric.
-- [Spring Modulith — ModulithEventMetrics API](https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/observability/ModulithEventMetrics.html): hai overload `customize(Class<T>, ...)`.
-- [Spring Modulith — Working with Application Events](https://docs.spring.io/spring-modulith/reference/events.html): publication, listener và trạng thái event publication.
+- [Spring Modulith — Production-ready Features](https://docs.spring.io/spring-modulith/reference/production-ready.html): the two event metric families, default tags, and `ModulithEventMetricsCustomizer` examples.
+- [Spring Modulith — ModulithEventMetricsCustomizer API](https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/observability/ModulithEventMetricsCustomizer.html): bean SPI for customizing metrics.
+- [Spring Modulith — ModulithEventMetrics API](https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/observability/ModulithEventMetrics.html): the two `customize(Class<T>, ...)` overloads.
+- [Spring Modulith — Working with Application Events](https://docs.spring.io/spring-modulith/reference/events.html): publication, listeners, and event publication states.
 - [Spring Boot — Metrics](https://docs.spring.io/spring-boot/reference/actuator/metrics.html): Spring-managed `MeterRegistry`, `MeterFilter`, Actuator Metrics endpoint, common tags.
-- [Spring Boot — Actuator Endpoints](https://docs.spring.io/spring-boot/reference/actuator/endpoints.html): exposure, access, bảo mật và management base path.
-- [Micrometer — Registry](https://docs.micrometer.io/micrometer/reference/concepts/registry.html): `SimpleMeterRegistry` và vòng đời registry.
-- [Micrometer — Counters](https://docs.micrometer.io/micrometer/reference/concepts/counters.html): `Counter`, `Counter.Builder` và phép đếm.
-- [Micrometer — Meter Filters](https://docs.micrometer.io/micrometer/reference/concepts/meter-filters.html): cấu hình từ chối meter và giới hạn tag cardinality.
-- [Spring Boot — Actuator Metrics REST API](https://docs.spring.io/spring-boot/api/rest/actuator/metrics.html): `measurements`, `availableTags` và điều kiện `tag=KEY:VALUE`.
+- [Spring Boot — Actuator Endpoints](https://docs.spring.io/spring-boot/reference/actuator/endpoints.html): exposure, access, security, and management base path.
+- [Micrometer — Registry](https://docs.micrometer.io/micrometer/reference/concepts/registry.html): `SimpleMeterRegistry` and registry lifecycle.
+- [Micrometer — Counters](https://docs.micrometer.io/micrometer/reference/concepts/counters.html): `Counter`, `Counter.Builder`, and counting semantics.
+- [Micrometer — Meter Filters](https://docs.micrometer.io/micrometer/reference/concepts/meter-filters.html): configuring meter denial and tag cardinality caps.
+- [Spring Boot — Actuator Metrics REST API](https://docs.spring.io/spring-boot/api/rest/actuator/metrics.html): `measurements`, `availableTags`, and `tag=KEY:VALUE` filtering.
 
-> **Ghi nhớ:** Một customizer được xem là đã kiểm chứng khi **event thật** đi qua Spring Modulith, **counter đúng tên** xuất hiện trong **Spring-managed MeterRegistry**, **tag mới đúng tập giá trị**, **count tăng theo delta kỳ vọng**, và **không phát sinh tag high-cardinality**. Sau đó dùng Actuator/Prometheus xác nhận đường công bố dữ liệu. Hãy luôn tách phép đo **publish event** khỏi kết quả **listener xử lý** và đối chiếu metadata module với module graph nếu cần kiểm chứng ranh giới.
+> **Takeaway:** A customizer is verified when a **real event** passes through Spring Modulith, the **expected counter name** appears in the **Spring-managed `MeterRegistry`**, **new tags stay within approved values**, **counts increase by expected deltas**, and **no high-cardinality tags are emitted**. Then confirm the exposure path via Actuator/Prometheus. Always separate measuring **event publication** from **listener processing outcomes**, and cross-check module metadata against the module graph when validating boundaries.

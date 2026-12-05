@@ -1,29 +1,29 @@
-# Open module và trường hợp cần công khai package
+# Open Modules and When to Expose Packages
 
-Trong ứng dụng Spring Modulith, một module có thể chứa hàng chục package Java nhưng chỉ muốn module khác nhìn thấy vài hợp đồng ổn định. Khi đang chuyển đổi ứng dụng cũ sang kiến trúc module, việc đóng kín toàn bộ ngay lập tức đôi khi làm xuất hiện nhiều phụ thuộc chưa thể sửa trong một lần. Spring Modulith có hai cơ chế quan trọng để giải quyết tình huống này: **module kiểu `OPEN`** để nới giới hạn truy cập vào nội bộ module, và **`@NamedInterface`** để chủ động công bố một hoặc vài package của module vẫn giữ kiểu `CLOSED`.
+In a Spring Modulith application, a module may contain dozens of Java packages yet want other modules to see only a few stable contracts. When migrating a legacy application to a modular architecture, closing everything at once can surface many dependencies that cannot all be fixed in a single pass. Spring Modulith provides two key mechanisms for this situation: **`OPEN` modules** to relax access restrictions into module internals, and **`@NamedInterface`** to intentionally expose one or more packages of a module that remains **`CLOSED`**.
 
-Đây là bài học thuộc chương **Thiết kế module** của **SPRING_MODULITH_VERIFICATION_TESTING**. Trọng tâm là quyết định **khi nào cần cho phép truy cập, cho phép tới đâu và làm thế nào kiểm chứng được quyết định đó**. Các quy tắc này sẽ được bảo vệ bằng `ApplicationModules.verify()`, kiểm thử `@ApplicationModuleTest`, kiểm thử sự kiện/cơ sở dữ liệu/tích hợp và quality gate trong CI nhằm ngăn phụ thuộc sai quay trở lại.
+This lesson belongs to the **Module Design** chapter of **SPRING_MODULITH_VERIFICATION_TESTING**. The focus is deciding **when to allow access, how far to allow it, and how to verify that decision**. These rules are guarded by `ApplicationModules.verify()`, `@ApplicationModuleTest`, event/database/integration tests, and CI quality gates to prevent invalid dependencies from returning.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích `OPEN` làm thay đổi chính sách đóng gói của application module như thế nào.
-2. Phân biệt mở **toàn bộ nội bộ module** bằng `OPEN` với công bố **package có chọn lọc** bằng `@NamedInterface`.
-3. Đánh giá khi nào thật sự cần công khai một nhóm kiểu dữ liệu hoặc API xuyên module.
-4. Sử dụng `allowedDependencies` để kiểm soát **chiều và phạm vi phụ thuộc** từ module gọi.
-5. Lập kế hoạch chuyển đổi một module `OPEN` sang `CLOSED` mà vẫn bảo toàn hành vi nghiệp vụ.
-6. Kiểm chứng cấu trúc bằng `ApplicationModules` và kiểm thử hợp đồng, sự kiện, dữ liệu trong CI.
+1. Explain how `OPEN` changes the encapsulation policy of an application module.
+2. Distinguish opening **the entire module internals** via `OPEN` from exposing **selected packages** via `@NamedInterface`.
+3. Evaluate when a group of data types or APIs truly needs to be exposed across modules.
+4. Use `allowedDependencies` to control **the direction and scope of dependencies** from calling modules.
+5. Plan a migration from an `OPEN` module to `CLOSED` while preserving business behavior.
+6. Verify structure with `ApplicationModules` and test contracts, events, and data in CI.
 
-## 2. Vấn đề thực tế: `public` trong Java chưa phải API kiến trúc
+## 2. The Practical Problem: `public` in Java Is Not an Architectural API
 
-Giả sử hệ thống thương mại có ba năng lực:
+Suppose a commerce system has three capabilities:
 
-- `catalog` quản lý dữ liệu sản phẩm, giá niêm yết và trạng thái kinh doanh.
-- `ordering` tạo đơn và cần tra cứu thông tin sản phẩm để chốt đơn giá.
-- `reporting` cần theo dõi thay đổi giá để tạo báo cáo.
+- `catalog` manages product data, list prices, and commercial status.
+- `ordering` creates orders and looks up product information to lock in unit prices.
+- `reporting` tracks price changes to generate reports.
 
-Một cấu trúc package dự kiến:
+An expected package structure:
 
 ```text
 com.example.shop/
@@ -49,34 +49,34 @@ com.example.shop/
     └── internal/PriceReportListener.java
 ```
 
-`ProductRepository` có thể phải được khai báo `public` vì nhu cầu của framework hoặc của các package Java bên trong module `catalog`. Nhưng `ordering` **không được mặc nhiên sử dụng** repository đó. Quyền truy cập của Java và quyền truy cập được phép trong kiến trúc là hai lớp khác nhau:
+`ProductRepository` may need to be declared `public` for framework requirements or for Java packages inside `catalog`. However, `ordering` **must not use that repository by default**. Java visibility and architecturally permitted access are two distinct layers:
 
-| Lớp kiểm soát | Câu hỏi | Ai thực thi? |
+| Control layer | Question | Who enforces it? |
 | --- | --- | --- |
-| Quyền truy cập Java | Kiểu và phương thức có thể được tham chiếu từ package khác không? | Trình biên dịch Java |
-| Giao diện của application module | Kiểu thuộc phần công khai hay nội bộ của module đích? | Quy tắc của Spring Modulith khi xác minh |
-| Chiều phụ thuộc | Module nguồn có được phụ thuộc vào module đích/giao diện đó không? | `allowedDependencies` và `ApplicationModules.verify()` |
-| Hành vi nghiệp vụ | Gọi API đó có bảo vệ invariant, transaction và dữ liệu không? | Logic nghiệp vụ cùng các bài kiểm thử hành vi/tích hợp |
+| Java access control | Can the type and methods be referenced from another package? | Java compiler |
+| Application module interface | Does the type belong to the public or internal part of the target module? | Spring Modulith rules during verification |
+| Dependency direction | Is the source module allowed to depend on that target module/interface? | `allowedDependencies` and `ApplicationModules.verify()` |
+| Business behavior | Does calling that API preserve invariants, transactions, and data? | Business logic together with behavioral/integration tests |
 
-**Spring Modulith không dùng `OPEN` để thay thế modifier của Java.** Chuyển module thành `OPEN` không làm một lớp package-private trở thành `public`, cũng không tự công khai phương thức `private`. Ngược lại, class Java `public` trong package `internal` vẫn có thể bị quy tắc kiến trúc của closed module từ chối.
+**Spring Modulith does not use `OPEN` to replace Java modifiers.** Marking a module `OPEN` does not make a package-private class `public`, nor does it automatically expose `private` methods. Conversely, a Java `public` class in an `internal` package can still be rejected by a closed module's architectural rules.
 
-## 3. Ba lựa chọn để công bố khả năng của module
+## 3. Three Options for Exposing a Module's Capabilities
 
-Theo quy ước phát hiện thường dùng của Spring Modulith, các package con trực tiếp của package chứa lớp ứng dụng Spring Boot được xem là application module. Cách một module công bố kiểu của mình phụ thuộc cấu hình và vị trí package.
+Under Spring Modulith's common detection convention, direct sub-packages of the package containing the Spring Boot application class are treated as application modules. How a module exposes its types depends on configuration and package placement.
 
-| Lựa chọn | Phần module khác có thể tham chiếu theo quy tắc đóng gói | Khi nên dùng |
+| Option | What other modules may reference under encapsulation rules | When to use |
 | --- | --- | --- |
-| **`CLOSED` mặc định, API ở package gốc** | Kiểu truy cập được trong package gốc, ví dụ `catalog.ProductCatalog` | Hợp đồng nhỏ, ổn định, ít nhóm API |
-| **`CLOSED` + `@NamedInterface`** | API ở package gốc và các package con được đánh dấu làm named interface, ví dụ `catalog.queries` | Cần công bố một nhóm truy vấn, sự kiện hay SPI có ranh giới rõ |
-| **`OPEN`** | Nới hạn chế truy cập vào các package con của module, kể cả các package không khai báo named interface | Chuyển đổi ứng dụng cũ, tạm duy trì phụ thuộc có sẵn hoặc ngoại lệ được kiểm soát |
+| **Default `CLOSED`, root-package API** | Accessible types in the root package, e.g., `catalog.ProductCatalog` | Small, stable contracts with few API groups |
+| **`CLOSED` + `@NamedInterface`** | Root-package API plus sub-packages annotated as named interfaces, e.g., `catalog.queries` | Need to expose a well-bounded group of queries, events, or SPI |
+| **`OPEN`** | Relaxes access restrictions to sub-packages of the module, including packages without named interfaces | Migrating legacy applications, temporarily preserving existing dependencies, or controlled exceptions |
 
-Hai lựa chọn đầu thường thích hợp cho thiết kế mới vì chúng buộc nhóm phát triển xác định hợp đồng thật sự cần chia sẻ. `OPEN` hữu ích khi chi phí đóng kín ngay vượt khả năng refactor hiện tại, nhưng cần có lý do, phạm vi và kế hoạch quản lý.
+The first two options are usually right for greenfield design because they force the team to define the exact contracts that truly need sharing. `OPEN` is helpful when the cost of closing everything immediately exceeds current refactoring capacity, provided there is a rationale, scope, and management plan.
 
-### 3.1. `CLOSED` mặc định và API ở package gốc
+### 3.1. Default `CLOSED` and Root-Package API
 
-Với application module `catalog` kiểu `CLOSED`, các kiểu công khai ở package gốc `com.example.shop.catalog` là API mặc định. Các kiểu nằm ở package con như `catalog.internal`, `catalog.queries` **không tự trở thành API** chỉ vì được khai báo Java `public`.
+With `catalog` as a default `CLOSED` application module, public types in the root package `com.example.shop.catalog` form the default API. Types placed in sub-packages such as `catalog.internal` or `catalog.queries` **do not automatically become APIs** simply by being declared Java `public`.
 
-Ví dụ API nhỏ đặt ở package gốc:
+Example of a small API in the root package:
 
 ```java
 package com.example.shop.catalog;
@@ -86,18 +86,18 @@ public interface CatalogAvailability {
 }
 ```
 
-Thiết kế này phù hợp nếu module chỉ có một vài hợp đồng. Nhưng khi nhiều nhóm tiêu thụ có nhu cầu khác nhau, nhồi hết các kiểu vào package gốc sẽ làm bề mặt API khó kiểm soát. Lúc đó có thể công bố package con có chủ đích.
+This design fits if the module has only a few contracts. But when multiple consumer groups have different needs, packing every type into the root package makes the API surface hard to control. At that point, you can intentionally expose sub-packages.
 
-### 3.2. Công khai một package con bằng `@NamedInterface`
+### 3.2. Exposing a Sub-Package with `@NamedInterface`
 
-Nếu `ordering` cần tra cứu sản phẩm, module `catalog` có thể công bố riêng nhóm truy vấn bằng file `catalog/queries/package-info.java`:
+If `ordering` needs to look up products, the `catalog` module can expose the query group separately via `catalog/queries/package-info.java`:
 
 ```java
 @org.springframework.modulith.NamedInterface("queries")
 package com.example.shop.catalog.queries;
 ```
 
-Định nghĩa hợp đồng chỉ gồm dữ liệu `ordering` cần biết:
+Define the contract with only the data `ordering` needs to know:
 
 ```java
 // catalog/queries/ProductView.java
@@ -124,9 +124,9 @@ public interface ProductQueries {
 }
 ```
 
-Việc cung cấp `ProductView` tránh đẩy `ProductEntity` hoặc `ProductRepository` sang module đặt hàng. `catalog` tiếp tục chịu trách nhiệm tính giá niêm yết và trạng thái kinh doanh; `ordering` có thể lưu **bản chụp đơn giá đã chốt** theo quy tắc của đơn hàng.
+Providing `ProductView` avoids pushing `ProductEntity` or `ProductRepository` into the ordering module. `catalog` remains responsible for list pricing and commercial status; `ordering` can store **a snapshot of the locked-in unit price** according to ordering rules.
 
-Nếu `reporting` cần nghe sự kiện thay đổi giá, công bố một package thứ hai:
+If `reporting` needs to listen to price-change events, expose a second package:
 
 ```java
 // catalog/events/package-info.java
@@ -147,30 +147,30 @@ public record ProductPriceChanged(
 ) {}
 ```
 
-Lưu ý: đây là kiểu sự kiện **mang sự thật nghiệp vụ**, không phải JPA entity hay chi tiết của event dispatcher. Cách sử dụng sự kiện cần được kiểm thử riêng; việc gắn `@NamedInterface` không bảo đảm sự kiện được xử lý thành công.
+Note: this is an event type **carrying a business fact**, not a JPA entity or an event-dispatcher detail. Event usage must be tested separately; annotating `@NamedInterface` does not guarantee that events are processed successfully.
 
-Ta có thể mô tả quyền công bố:
+We can illustrate the exposure rules:
 
 ```mermaid
 flowchart LR
     subgraph CAT["catalog — CLOSED"]
         Q["queries<br/>@NamedInterface"]
         E["events<br/>@NamedInterface"]
-        I["internal<br/>không công bố"]
+        I["internal<br/>not exposed"]
     end
-    O["ordering"] -->|gọi API| Q
-    R["reporting"] -->|tham chiếu kiểu sự kiện| E
-    O -. "không truy cập" .-> I
-    R -. "không truy cập" .-> I
+    O["ordering"] -->|calls API| Q
+    R["reporting"] -->|references event type| E
+    O -. "no access" .-> I
+    R -. "no access" .-> I
 ```
 
-**Một named interface là danh sách cho phép có chủ đích.** Khai báo nó trên `catalog.queries` không có nghĩa `catalog.internal` hoặc mọi package con khác được công bố. Khi tổ chức package nhiều tầng, không nên tự giả định rằng một annotation ở package cha sẽ tự động biến toàn bộ cây package thành API; hãy khai báo và kiểm chứng đúng các package chứa hợp đồng cần xuất bản.
+**A named interface is an intentional allowlist.** Declaring it on `catalog.queries` does not mean `catalog.internal` or any other sub-package is exposed. When organizing multi-level packages, do not assume an annotation on a parent package automatically turns the entire sub-tree into an API; declare and verify the exact packages containing the contracts you intend to publish.
 
-### 3.3. Giới hạn module gọi bằng `allowedDependencies`
+### 3.3. Restricting Calling Modules with `allowedDependencies`
 
-Việc module đích công bố hợp đồng mới giải quyết **một nửa** chính sách: bên gọi còn cần được phép phụ thuộc vào hợp đồng đó.
+Having the target module publish a contract only solves **half** of the policy: the caller must also be permitted to depend on that contract.
 
-Ở `ordering/package-info.java`:
+In `ordering/package-info.java`:
 
 ```java
 @org.springframework.modulith.ApplicationModule(
@@ -179,7 +179,7 @@ Việc module đích công bố hợp đồng mới giải quyết **một nửa
 package com.example.shop.ordering;
 ```
 
-Ở `reporting/package-info.java`:
+In `reporting/package-info.java`:
 
 ```java
 @org.springframework.modulith.ApplicationModule(
@@ -188,13 +188,13 @@ package com.example.shop.ordering;
 package com.example.shop.reporting;
 ```
 
-`catalog::queries` và `catalog::events` là tên **module + named interface**, không phải tên package Java đầy đủ. Một module nguồn không có `allowedDependencies` tường minh thường không bị giới hạn danh sách module đích theo chính cơ chế này; điều đó **không** có nghĩa được tự do truy cập package nội bộ của một closed module.
+`catalog::queries` and `catalog::events` are **module + named interface** identifiers, not full Java package names. A source module without an explicit `allowedDependencies` attribute is generally not restricted in which target modules it may reach by this specific constraint; that **does not** mean it is free to access internal packages of a closed module.
 
-Thiết kế này thể hiện các quyền cụ thể: `ordering` đọc catalog qua `queries`, `reporting` biết kiểu sự kiện qua `events`. Phát sự kiện từ `catalog` tới `reporting` là hướng thông tin lúc chạy; việc listener trong `reporting` import `ProductPriceChanged` khiến **hướng phụ thuộc mã nguồn** là `reporting → catalog`.
+This design expresses concrete permissions: `ordering` reads catalog data through `queries`, and `reporting` knows the event type through `events`. Publishing events from `catalog` to `reporting` is the runtime information flow; having the listener in `reporting` import `ProductPriceChanged` makes the **source-code dependency direction** `reporting → catalog`.
 
-## 4. `OPEN` thay đổi điều gì?
+## 4. What Does `OPEN` Change?
 
-Trong hệ thống đã tồn tại nhiều import chéo vào package con, có thể khai báo module `catalog` là `OPEN` ở `catalog/package-info.java`:
+In a system that already has many cross-module imports into sub-packages, you can declare `catalog` as `OPEN` in `catalog/package-info.java`:
 
 ```java
 @org.springframework.modulith.ApplicationModule(
@@ -203,83 +203,83 @@ Trong hệ thống đã tồn tại nhiều import chéo vào package con, có t
 package com.example.shop.catalog;
 ```
 
-Khi đó, Spring Modulith nới kiểm tra đóng gói vốn ngăn module khác tham chiếu vào các package con chưa được công bố. Về mặt **quy tắc bề mặt module**, `ordering` có thể tham chiếu tới kiểu Java truy cập được trong `catalog.internal` mà không gặp cùng lỗi “truy cập nội bộ closed module” như trước.
+When set, Spring Modulith relaxes the encapsulation check that prevents other modules from referencing unpublished sub-packages. Regarding **module surface rules**, `ordering` can reference Java-accessible types inside `catalog.internal` without hitting the same "accessing closed module internals" error as before.
 
-Điều **không thay đổi**:
+What **does not change**:
 
-- Quyền truy cập của Java vẫn áp dụng. `OPEN` không thể biến lớp/thành viên Java không truy cập được thành truy cập được.
-- `allowedDependencies` khai báo ở module nguồn vẫn là một quy tắc độc lập phải được xem xét và kiểm chứng.
-- Kiểm tra phụ thuộc vòng và các luật kiến trúc khác mà Spring Modulith áp dụng vẫn có ý nghĩa; `OPEN` không phải lệnh bỏ qua mọi xác minh.
-- `OPEN` không cung cấp transaction, cơ chế khóa, idempotency, quản lý version hợp đồng hay cơ chế triển khai phân tán.
-- Quyền truy cập được nới về mặt kiến trúc **không chứng minh** việc sửa dữ liệu nội bộ của module khác là an toàn.
+- Java access control still applies. `OPEN` cannot make an inaccessible Java class or member accessible.
+- `allowedDependencies` declared on the source module remains an independent rule that must still be checked and verified.
+- Cyclic dependency checks and other architectural rules enforced by Spring Modulith remain active; `OPEN` is not a directive to bypass all verification.
+- `OPEN` does not provide transactions, locking, idempotency, contract versioning, or distributed deployment mechanisms.
+- Relaxed architectural access **does not prove** that modifying another module's internal data is safe.
 
-Đặc biệt, **mở module đích** và **giới hạn module nguồn bằng `allowedDependencies`** là hai quyết định riêng. Khi thử nghiệm `OPEN`, cần đọc kết quả `verify()` với cấu hình thực tế: một import có thể không còn vi phạm giới hạn đóng gói nhưng vẫn sai danh sách phụ thuộc được phép, hoặc tạo chu trình module.
+In particular, **opening a target module** and **restricting a source module via `allowedDependencies`** are two separate decisions. When testing `OPEN`, read `verify()` results against the actual configuration: an import may stop violating encapsulation limits yet still violate allowed dependencies or introduce a module cycle.
 
-### 4.1. So sánh tình huống truy cập
+### 4.1. Comparing Access Scenarios
 
-Giả sử `ordering` có thể tham chiếu tới `catalog` theo chính sách phụ thuộc của nó và `ProductRepository` là kiểu Java truy cập được:
+Suppose `ordering` is permitted to reference `catalog` under its dependency policy and `ProductRepository` is a Java-accessible type:
 
-| Tham chiếu | `catalog` là `CLOSED` | `catalog` là `OPEN` |
+| Reference | `catalog` is `CLOSED` | `catalog` is `OPEN` |
 | --- | --- | --- |
-| `catalog.queries.ProductQueries`, package có `@NamedInterface` | Được phép về bề mặt API | Được phép về bề mặt API |
-| `catalog.internal.ProductRepository`, package không công bố | Bị từ chối vì truy cập nội bộ module | Không bị từ chối bởi **riêng** quy tắc đóng gói closed module |
-| `catalog.internal.ProductEntity`, package không công bố | Bị từ chối vì truy cập nội bộ module | Không bị từ chối bởi **riêng** quy tắc đóng gói closed module |
-| Tham chiếu gây chu trình giữa các application module | Vi phạm kiểm chứng chu trình | Vẫn cần kiểm tra chu trình |
-| Tham chiếu không có trong `allowedDependencies` của bên gọi | Vi phạm ràng buộc phụ thuộc | Vẫn phải đáp ứng ràng buộc phụ thuộc |
+| `catalog.queries.ProductQueries`, package with `@NamedInterface` | Allowed on API surface | Allowed on API surface |
+| `catalog.internal.ProductRepository`, unpublished package | Rejected for accessing module internals | Not rejected by the closed-module encapsulation rule **alone** |
+| `catalog.internal.ProductEntity`, unpublished package | Rejected for accessing module internals | Not rejected by the closed-module encapsulation rule **alone** |
+| Reference causing a cycle between application modules | Violates cycle verification | Still subject to cycle verification |
+| Reference absent from caller's `allowedDependencies` | Violates dependency constraint | Must still satisfy dependency constraint |
 
-Các dòng trên tách riêng khía cạnh **đóng gói**; kết quả `verify()` thực tế là tổng hợp các quy tắc có hiệu lực. Vì thế không nên coi một lần `verify()` xanh khi module `OPEN` là bằng chứng mọi import vào nội bộ đều là hợp đồng nên duy trì.
+These rows isolate the **encapsulation** aspect; actual `verify()` output is the combination of all active rules. Therefore, do not treat a passing `verify()` run while a module is `OPEN` as proof that internal imports are healthy contracts worth keeping.
 
-## 5. Khi nào nên dùng `OPEN`?
+## 5. When Should `OPEN` Be Used?
 
-### 5.1. Chuyển đổi ứng dụng cũ (brownfield)
+### 5.1. Migrating a Legacy Application (Brownfield)
 
-Đây là trường hợp thường có lý do rõ nhất. Ví dụ một ứng dụng monolith lâu năm đặt controller, service và repository ở nhiều package; sau khi nhóm thành `catalog`, `ordering` và `reporting`, hàng chục nơi vẫn dùng thẳng `catalog.internal.ProductEntity`.
+This is the case with the clearest justification. For example, a long-lived monolith has controllers, services, and repositories across many packages; after grouping them into `catalog`, `ordering`, and `reporting`, dozens of places still use `catalog.internal.ProductEntity` directly.
 
-Nếu chuyển tất cả sang `CLOSED` ngay lập tức, lượng thay đổi lớn có thể gây hồi quy nghiệp vụ và làm chậm lộ trình phân module. Chọn `OPEN` **tạm thời** cho `catalog` có thể cho phép tiếp tục phân ranh giới và viết kiểm thử, trong khi chuyển dần các caller sang hợp đồng ổn định.
+Switching everything to `CLOSED` immediately could require massive edits, introduce business regressions, and stall modularization. Choosing `OPEN` **temporarily** for `catalog` lets you keep refining boundaries and writing tests while migrating callers incrementally to stable contracts.
 
-Điều kiện nên có trước khi chấp nhận:
+Conditions to have in place before accepting this:
 
-1. Đã biết **ai đang dùng** các kiểu nội bộ và vì sao.
-2. Đã xác định kiểu phụ thuộc nào cần loại bỏ trước vì rủi ro lớn, đặc biệt là ghi trực tiếp vào repository hoặc entity của module khác.
-3. Có người chịu trách nhiệm và tiêu chí để đánh giá khi nào chuyển về `CLOSED`.
-4. Có `ApplicationModules.verify()` và các bài kiểm thử hành vi để tránh tạo thêm phụ thuộc vòng/hồi quy trong giai đoạn chuyển đổi.
+1. You know **who is using** the internal types and why.
+2. You have prioritized which dependencies to remove first due to high risk—especially direct writes to another module's repositories or entities.
+3. There is an owner and clear criteria for deciding when to switch back to `CLOSED`.
+4. `ApplicationModules.verify()` and behavioral tests are in place to prevent new cycles or regressions during the transition.
 
-### 5.2. Ngoại lệ kiến trúc được đánh giá có chủ đích
+### 5.2. Intentionally Evaluated Architectural Exceptions
 
-Một số hệ thống có code được sinh tự động hoặc tích hợp cũ với nhiều lớp công khai khó thay đổi đồng loạt. `OPEN` có thể giúp duy trì khả năng tương thích **trong thời gian cụ thể** khi nhóm đã cân nhắc chi phí thay đổi. Tuy nhiên, lý do phải dựa trên **phụ thuộc mã nguồn thực sự**, chứ không phải giả định rằng Spring cần quét được mọi bean mới chạy.
+Some systems include generated code or legacy integrations with many public classes that are hard to change all at once. `OPEN` can help preserve compatibility **for a bounded period** once the team has weighed the cost of change. Even then, the justification must rest on **actual source-code dependencies**, not the misconception that Spring needs every module open to scan beans.
 
-Spring component scanning, JPA mapping hoặc việc framework tạo proxy **không tự động là lý do** mở cả application module: framework có thể sử dụng các lớp nội bộ phục vụ chạy ứng dụng mà không cần một application module khác import chúng. Nếu vấn đề chỉ là một bean khởi tạo không được, cần điều tra cấu hình Spring và phạm vi bean trước khi thay chính sách kiến trúc.
+Spring component scanning, JPA mapping, or framework proxy generation **are not automatic reasons** to open an entire application module: the framework can use internal classes to run the application without another application module importing them. If the real issue is a bean failing to initialize, investigate Spring configuration and bean scopes before changing architectural policy.
 
-### 5.3. Những lý do không đủ để mở cả module
+### 5.3. Insufficient Reasons to Open an Entire Module
 
-| Yêu cầu phát sinh | Giải pháp thường phù hợp hơn `OPEN` |
+| Emerging need | Solution usually better than `OPEN` |
 | --- | --- |
-| `ordering` cần xem giá và tình trạng sản phẩm | Công bố `catalog::queries` với DTO tối thiểu |
-| `reporting` cần biết giá vừa thay đổi | Công bố `catalog::events` và phát sự kiện nghiệp vụ |
-| Module khác cần thực hiện lệnh cập nhật do `catalog` sở hữu | Công bố một interface thực hiện **hành vi nghiệp vụ**, giữ repository nội bộ |
-| Hệ thống test cần tạo dữ liệu | Dùng fixture, test builder hoặc API hỗ trợ test trong phạm vi thích hợp; không mặc nhiên mở nội bộ cho production |
-| Cần dùng một enum/value object chung | Xác định chủ sở hữu; công bố chính kiểu chung qua API/named interface thích hợp |
-| `verify()` báo import sai, nhưng build Java vẫn thành công | Sửa quan hệ phụ thuộc, không dùng `OPEN` như cách tắt cảnh báo |
+| `ordering` needs to read product price and status | Expose `catalog::queries` with minimal DTOs |
+| `reporting` needs to know when a price changed | Expose `catalog::events` and publish a business event |
+| Another module needs to trigger an update owned by `catalog` | Expose an interface expressing the **business action**, keeping repositories internal |
+| Tests need to seed test data | Use fixtures, test builders, or test-scoped helpers; do not open internals to production by default |
+| Need to share an enum or value object | Identify its owner; expose that shared type via an appropriate API/named interface |
+| `verify()` reports an invalid import, yet the Java build succeeds | Fix the dependency relationship; do not use `OPEN` to silence warnings |
 
-Một quyết định tốt cần cân nhắc **bán kính ảnh hưởng của thay đổi**. Nếu hôm nay `ordering` được quyền truy cập trực tiếp `ProductEntity`, ngày mai thay đổi mapping JPA tại `catalog` có thể buộc cả `ordering` sửa theo, dù hợp đồng nghiệp vụ tra cứu sản phẩm không đổi.
+A good decision weighs the **blast radius of change**. If `ordering` is granted direct access to `ProductEntity` today, tomorrow a JPA mapping change in `catalog` can force edits in `ordering`, even when the business lookup contract hasn't changed.
 
-## 6. Trường hợp cần công khai package: chọn đúng loại hợp đồng
+## 6. When You Need to Expose a Package: Pick the Right Contract Type
 
-Một package con chỉ nên được công bố khi nhóm phát triển có thể viết thành câu: **“Module bên ngoài cần sử dụng khả năng nào, với dữ liệu nào, theo cam kết nào?”**
+A sub-package should only be exposed when the team can express it as a sentence: **"Which capability does an external module need, with which data, under what commitment?"**
 
-| Loại hợp đồng | Package gợi ý | Dữ liệu/hành vi nên công bố | Điều cần giữ nội bộ |
+| Contract type | Suggested package | Data/behavior to expose | What to keep internal |
 | --- | --- | --- | --- |
-| Truy vấn phục vụ use case | `catalog.queries` | `ProductQueries`, `ProductView` | JPA entity, repository, chiến lược cache |
-| Sự kiện nghiệp vụ | `catalog.events` | `ProductPriceChanged` và dữ liệu sự kiện ổn định | Event publisher implementation, chi tiết persistence |
-| Lệnh nghiệp vụ | `inventory.api` | `reserve(...)`, `release(...)` với kết quả/lỗi rõ ràng | Cơ chế khóa và transaction tồn kho |
-| Điểm mở rộng có chủ đích | `pricing.spi` | Interface plugin/callback được tài liệu hóa | Lớp điều phối, trạng thái nhạy cảm của pricing |
-| Tham chiếu dữ liệu dùng chung có chủ sở hữu | `customer.api` | `CustomerId`, `CustomerStatusView` | Entity khách hàng và dữ liệu cá nhân không cần chia sẻ |
+| Use-case queries | `catalog.queries` | `ProductQueries`, `ProductView` | JPA entities, repositories, caching strategies |
+| Business events | `catalog.events` | `ProductPriceChanged` and stable event payload | Event publisher implementation, persistence details |
+| Business commands | `inventory.api` | `reserve(...)`, `release(...)` with clear outcomes/errors | Inventory locking and transaction mechanics |
+| Intentional extension point | `pricing.spi` | Documented plugin/callback interfaces | Orchestrators, sensitive pricing state |
+| Owned shared data references | `customer.api` | `CustomerId`, `CustomerStatusView` | Customer entities and personal data not meant to be shared |
 
-`api`, `queries`, `events`, `spi` chỉ là **tên có ý nghĩa thiết kế**; Spring Modulith không bắt buộc mọi module phải có đúng những tên đó. Định nghĩa named interface là lời hứa bảo trì: thay đổi hoặc xóa kiểu bên trong có thể ảnh hưởng caller.
+`api`, `queries`, `events`, and `spi` are merely **meaningful design names**; Spring Modulith does not force every module to use those exact names. Defining a named interface is a maintenance commitment: changing or removing types inside it can break callers.
 
-### 6.1. Công bố dữ liệu, không đưa quyền sở hữu dữ liệu ra ngoài
+### 6.1. Expose Data, Not Data Ownership
 
-Giả sử `ordering` cần lấy giá hiện tại của sản phẩm:
+Suppose `ordering` needs to retrieve a product's current price:
 
 ```java
 package com.example.shop.ordering.internal;
@@ -296,78 +296,78 @@ class OrderPricing {
 
     ProductView requireActiveProduct(String sku) {
         ProductView product = products.findBySku(sku)
-            .orElseThrow(() -> new IllegalArgumentException("SKU không tồn tại"));
+            .orElseThrow(() -> new IllegalArgumentException("SKU does not exist"));
         if (!product.active()) {
-            throw new IllegalStateException("Sản phẩm ngừng kinh doanh");
+            throw new IllegalStateException("Product is discontinued");
         }
         return product;
     }
 }
 ```
 
-Đây là **đoạn minh họa tra cứu**, chưa phải toàn bộ use case đặt hàng hay chính sách định giá. Trường hợp cần giữ giá ổn định trong đơn phải có quy tắc chốt giá và xử lý thay đổi đồng thời phù hợp. Điều quan trọng là `ordering` không cần import `ProductEntity`, không phải biết bảng dữ liệu `catalog` và không tự sửa giá.
+This is a **lookup illustration**, not the full order-placement use case or pricing policy. When prices must remain locked inside an order, you need price-snapshotting rules and proper concurrent-change handling. The key point is that `ordering` does not import `ProductEntity`, know `catalog`'s database tables, or mutate prices itself.
 
-### 6.2. Công bố event type để giảm phụ thuộc vào triển khai
+### 6.2. Expose Event Types to Reduce Coupling to Implementations
 
-Nếu `catalog` phát `ProductPriceChanged`, listener trong `reporting` chỉ cần biết kiểu sự kiện nằm ở `catalog::events`. Trong khi **sự kiện đi từ `catalog` sang `reporting` khi chạy**, mã nguồn listener lại **phụ thuộc vào kiểu do `catalog` công bố**. Đây là hướng phụ thuộc hợp lệ nếu đã khai báo tương ứng.
+If `catalog` publishes `ProductPriceChanged`, the listener in `reporting` only needs to know the event type in `catalog::events`. While **events flow from `catalog` to `reporting` at runtime**, the listener's source code **depends on the type published by `catalog`**. This dependency direction is valid when declared accordingly.
 
-Không nên đưa `ProductEntity` nguyên vẹn vào sự kiện chỉ vì nó sẵn có trong `catalog`. Entity thường mang quan hệ persistence, trạng thái lazy loading và chi tiết nội bộ không phù hợp làm hợp đồng. Nên truyền các trường có ý nghĩa nghiệp vụ, có thể serialize và có chính sách tương thích phù hợp.
+Do not put a full `ProductEntity` inside an event simply because it is convenient in `catalog`. Entities often carry persistence relationships, lazy-loading state, and internal details unsuitable for contracts. Pass fields that carry business meaning, serialize cleanly, and support a sensible compatibility policy.
 
-Sự kiện có thể được nhận lặp, đến muộn hoặc thất bại khi xử lý tùy cơ chế. `@NamedInterface` chỉ xác định quyền tham chiếu kiểu; bài kiểm thử sự kiện và tích hợp phải chứng minh listener có idempotency, transaction và xử lý lỗi đáp ứng yêu cầu.
+Events may be delivered multiple times, arrive late, or fail during processing depending on the mechanism. `@NamedInterface` only governs type reference permissions; event and integration tests must prove that listeners meet idempotency, transaction, and error-handling requirements.
 
-### 6.3. Công bố SPI khi có điểm mở rộng thật
+### 6.3. Expose an SPI When There Is a True Extension Point
 
-Một named interface dạng `pricing::spi` có thể hợp lý nếu module khác được **chủ động cho phép** cài đặt một chiến lược tính toán mà `pricing` sẽ gọi. Đây là quan hệ plugin/extension: cần xác định rõ vòng đời, phiên bản hợp đồng, xử lý lỗi và tránh để SPI chứa những lớp nội bộ của `pricing`.
+A named interface like `pricing::spi` can make sense when another module is **intentionally allowed** to implement a calculation strategy that `pricing` invokes. This is a plugin/extension relationship: clearly define lifecycle, contract versioning, error handling, and keep `pricing`'s internal classes out of the SPI.
 
-Không biến mọi service thành SPI chỉ để cho module khác kế thừa hay can thiệp vào nội bộ. Khả năng mở rộng là một use case có hợp đồng cụ thể, không đồng nghĩa trao quyền truy cập toàn bộ module.
+Do not turn every service into an SPI just so other modules can subclass it or reach into internals. Extensibility is a specific use case with a concrete contract, not blanket permission to access the entire module.
 
-## 7. Lộ trình chuyển từ `OPEN` sang `CLOSED`
+## 7. Roadmap from `OPEN` to `CLOSED`
 
-Xét một ứng dụng cũ mà `ordering` truy cập `catalog.internal.ProductRepository` để lấy giá, còn `reporting` đọc trực tiếp `catalog.internal.ProductEntity` để thống kê.
+Consider a legacy application where `ordering` calls `catalog.internal.ProductRepository` for prices, and `reporting` reads `catalog.internal.ProductEntity` directly for statistics.
 
 ```mermaid
 flowchart TD
-    A["Giai đoạn 1<br/>catalog OPEN<br/>ghi nhận phụ thuộc hiện có"] --> B["Giai đoạn 2<br/>định nghĩa queries và events<br/>dùng DTO/sự kiện"]
-    B --> C["Giai đoạn 3<br/>chuyển caller<br/>thêm kiểm thử hợp đồng"]
-    C --> D{"Còn import vào<br/>catalog.internal?"}
-    D -->|Có| B
-    D -->|Không| E["Giai đoạn 4<br/>catalog CLOSED<br/>verify + CI"]
+    A["Phase 1<br/>catalog OPEN<br/>inventory existing dependencies"] --> B["Phase 2<br/>define queries and events<br/>using DTOs/events"]
+    B --> C["Phase 3<br/>migrate callers<br/>add contract tests"]
+    C --> D{"Any imports into<br/>catalog.internal left?"}
+    D -->|Yes| B
+    D -->|No| E["Phase 4<br/>catalog CLOSED<br/>verify + CI"]
 ```
 
-### Giai đoạn 1 — Lập bản đồ phụ thuộc và rủi ro
+### Phase 1 — Map Dependencies and Risks
 
-Ghi lại các tham chiếu giữa module ở mức **kiểu và hành vi**, ví dụ:
+Document cross-module references at the **type and behavior** level, for example:
 
-| Caller | Đang dùng nội bộ | Mục đích thật | Rủi ro |
+| Caller | Internal type used | Real intent | Risk |
 | --- | --- | --- | --- |
-| `ordering` | `ProductRepository.findBySku(...)` | Lấy thông tin giá, trạng thái | Phụ thuộc cấu trúc JPA; có thể dùng sai quy tắc giá |
-| `reporting` | `ProductEntity` | Biết giá đã thay đổi | Trộn đọc dữ liệu với lifecycle cập nhật sản phẩm |
-| `promotion` | `CatalogService.adjustPrice(...)` | Yêu cầu cập nhật giá | Có thể bỏ qua quyền thay đổi hoặc kiểm tra nghiệp vụ |
+| `ordering` | `ProductRepository.findBySku(...)` | Fetch price and status | Coupled to JPA structure; risks misapplying pricing rules |
+| `reporting` | `ProductEntity` | Detect price changes | Mixes data reads with product update lifecycle |
+| `promotion` | `CatalogService.adjustPrice(...)` | Request price update | May bypass authorization or business validation |
 
-Phân loại phụ thuộc **đọc**, **ra lệnh** và **phản ứng với sự kiện**. Ưu tiên loại bỏ việc ghi thẳng entity/repository trước vì nguy cơ làm mất invariant cao hơn.
+Categorize dependencies as **reads**, **commands**, and **event reactions**. Prioritize removing direct entity/repository writes first, as they pose a higher risk of breaking invariants.
 
-### Giai đoạn 2 — Thiết kế hợp đồng đích
+### Phase 2 — Design Target Contracts
 
-- Với `ordering`: `ProductQueries.findBySku(...)` trả về `ProductView`.
-- Với `reporting`: sự kiện `ProductPriceChanged` hoặc read model có chủ sở hữu.
-- Với `promotion`: một lệnh nghiệp vụ `requestPriceChange(...)` có kiểm tra quyền và quy tắc; quyết định thay đổi giá vẫn do `catalog` sở hữu.
+- For `ordering`: `ProductQueries.findBySku(...)` returning `ProductView`.
+- For `reporting`: event `ProductPriceChanged` or an owned read model.
+- For `promotion`: a business command `requestPriceChange(...)` with authorization and rule checks; the decision to change the price remains owned by `catalog`.
 
-Mỗi hợp đồng cần có ngữ nghĩa lỗi, null/empty, giao dịch và version rõ ràng. Đừng chỉ chuyển nguyên `JpaRepository` sang package `api` rồi gọi đó là “refactor module”.
+Every contract needs clear error semantics, null/empty handling, transaction semantics, and versioning. Do not simply move an entire `JpaRepository` into an `api` package and call it "module refactoring".
 
-### Giai đoạn 3 — Chuyển caller và kiểm thử hành vi
+### Phase 3 — Migrate Callers and Verify Behavior
 
-Thay các import `catalog.internal.*` trong từng caller bằng kiểu thuộc giao diện đã công bố. Với nhánh vừa sửa, kiểm tra:
+Replace `catalog.internal.*` imports in each caller with types from the published interfaces. For each updated branch, verify:
 
-1. Giá/sản phẩm trả về có cùng ý nghĩa nghiệp vụ trước và sau thay đổi.
-2. Không có đường ghi dữ liệu catalog từ module khác bỏ qua kiểm tra của catalog.
-3. Các sự kiện cần thiết được phát/nhận chính xác và listener xử lý được trường hợp lặp.
-4. Transaction, ràng buộc database và các kịch bản đồng thời quan trọng vẫn đúng.
+1. Returned prices and products carry the same business meaning before and after the change.
+2. No write path into catalog data from another module bypasses catalog validation.
+3. Required events are published/received accurately and listeners handle duplicates.
+4. Transactions, database constraints, and critical concurrency scenarios remain correct.
 
-Không nên xóa hạ tầng cũ trước khi các caller quan trọng đã được chuyển và kiểm thử. Có thể chuyển từng use case, giữ ứng dụng chạy trong giai đoạn module vẫn `OPEN`.
+Do not delete legacy infrastructure before critical callers have been migrated and tested. You can migrate one use case at a time while keeping the application running during the `OPEN` phase.
 
-### Giai đoạn 4 — Đóng module và khóa quy tắc trong CI
+### Phase 4 — Close the Module and Lock Rules in CI
 
-Khi không còn phụ thuộc vào các package nội bộ, đổi `catalog` về mặc định `CLOSED`:
+Once no references to internal packages remain, switch `catalog` back to the default `CLOSED`:
 
 ```java
 // catalog/package-info.java
@@ -375,13 +375,13 @@ Khi không còn phụ thuộc vào các package nội bộ, đổi `catalog` v�
 package com.example.shop.catalog;
 ```
 
-Giữ `catalog/queries/package-info.java`, `catalog/events/package-info.java` và các quy tắc `allowedDependencies` ở caller. Chạy kiểm thử kiến trúc và hành vi. Nếu phát sinh phụ thuộc sai, sửa caller hoặc hợp đồng thay vì mở lại module một cách tự động.
+Keep `catalog/queries/package-info.java`, `catalog/events/package-info.java`, and caller `allowedDependencies` rules in place. Run architectural and behavioral tests. If an invalid dependency appears, fix the caller or contract instead of reflexively reopening the module.
 
-**Tiêu chí hoàn thành migration:** module đóng kín; chỉ các API có chủ đích được dùng xuyên ranh giới; `ApplicationModules.verify()` thành công; kiểm thử hợp đồng, nghiệp vụ và tích hợp liên quan đều đạt; CI ngăn việc đưa import nội bộ trở lại.
+**Migration completion criteria:** the module is closed; only intentional APIs are used across boundaries; `ApplicationModules.verify()` passes; relevant contract, business, and integration tests pass; CI blocks reintroducing internal imports.
 
-## 8. Kiểm chứng chính sách truy cập bằng `ApplicationModules`
+## 8. Verifying Access Policies with `ApplicationModules`
 
-Spring Modulith cung cấp mô hình application module và cơ chế kiểm tra cấu trúc:
+Spring Modulith provides the application module model and structural verification mechanism:
 
 ```java
 // src/test/java/com/example/shop/ModularityTests.java
@@ -399,30 +399,30 @@ class ModularityTests {
 }
 ```
 
-Trong thiết kế có module `CLOSED`, kiểm tra này giúp phát hiện các vấn đề điển hình:
+In a design with `CLOSED` modules, this check catches typical issues:
 
-- Module ngoài tham chiếu kiểu thuộc package con nội bộ chưa được công bố.
-- Phụ thuộc không được phép bởi `allowedDependencies`.
-- Phụ thuộc vòng giữa application module.
+- External modules referencing types in unpublished internal sub-packages.
+- Dependencies disallowed by `allowedDependencies`.
+- Cyclic dependencies between application modules.
 
-Khi `catalog` ở trạng thái `OPEN`, lớp kiểm tra truy cập vào package con được nới lỏng đối với `catalog`; các luật khác có thể vẫn phát hiện lỗi. Vì vậy khi đánh giá kết quả test, cần ghi nhận **module đích hiện là `OPEN` hay `CLOSED`** và ràng buộc module nguồn đang có.
+When `catalog` is `OPEN`, the sub-package access check is relaxed for `catalog`; other rules may still report violations. Therefore, when interpreting test results, always note **whether the target module is currently `OPEN` or `CLOSED`** and what constraints the source module declares.
 
-### 8.1. Thí nghiệm có kiểm soát
+### 8.1. Controlled Experiment
 
-Để hiểu đúng khác biệt giữa ba lựa chọn, có thể tiến hành thí nghiệm trên nhánh học tập với `catalog`, `ordering`, `reporting`:
+To clearly observe the differences among the three options, you can run an experiment on a learning branch with `catalog`, `ordering`, and `reporting`:
 
-| Thao tác | Dự đoán theo chính sách | Điều cần quan sát |
+| Action | Expected per policy | What to observe |
 | --- | --- | --- |
-| `catalog CLOSED`; `ordering` import `catalog.internal.ProductRepository` | Vi phạm đóng gói | `verify()` báo tham chiếu vào nội bộ |
-| `catalog CLOSED`; `queries` có `@NamedInterface`; `ordering` dùng `ProductQueries` | Hợp lệ nếu chiều phụ thuộc được cho phép | `verify()` qua khi không có vi phạm khác |
-| `catalog OPEN`; thử import nội bộ trong caller **không bị ràng buộc bởi `allowedDependencies` hẹp** | Không vi phạm riêng quy tắc đóng gói closed | Kiểm tra các lỗi còn lại, nhất là chu trình |
-| `catalog CLOSED`; `ordering` chỉ được `catalog::queries` nhưng import `catalog.events` | Sai ràng buộc phụ thuộc của caller | `verify()` báo phụ thuộc ngoài danh sách được phép |
+| `catalog CLOSED`; `ordering` imports `catalog.internal.ProductRepository` | Encapsulation violation | `verify()` reports reference to internals |
+| `catalog CLOSED`; `queries` has `@NamedInterface`; `ordering` uses `ProductQueries` | Valid if dependency direction is allowed | `verify()` passes when no other violations exist |
+| `catalog OPEN`; test internal import from a caller **without a narrow `allowedDependencies` restriction** | Does not violate the closed-encapsulation rule alone | Check remaining errors, especially cycles |
+| `catalog CLOSED`; `ordering` only allows `catalog::queries` but imports `catalog.events` | Violates caller's dependency constraint | `verify()` reports a dependency outside the allowed list |
 
-Không cần mở quyền trên dự án thật chỉ để thử. Đây là bài thực hành để nhìn **quy tắc nào gây lỗi**, từ đó sửa đúng nguyên nhân.
+There is no need to open permissions in a production codebase just to experiment. This is a learning exercise to see **which rule triggers each failure**, so you fix the right root cause.
 
-### 8.2. `@ApplicationModuleTest` kiểm tra hợp đồng có chạy được
+### 8.2. `@ApplicationModuleTest` Verifies Contracts Work at Runtime
 
-Một `verify()` xanh không chứng minh Spring đã tạo bean đúng hoặc use case trả kết quả đúng. Hãy thêm kiểm thử module bằng `@ApplicationModuleTest` theo nhu cầu:
+A green `verify()` does not prove Spring created beans properly or that use cases return right results. Add module tests with `@ApplicationModuleTest` as needed:
 
 ```java
 package com.example.shop.ordering;
@@ -436,80 +436,80 @@ class OrderingModuleTests {
 
     @Test
     void orderUsesCatalogQueriesContract() {
-        // Bổ sung fixture, gọi use case và assertion về giá đã chốt.
-        // Cấu hình môi trường test phù hợp để các bean phụ thuộc khởi động.
+        // Add fixtures, invoke the use case, and assert the locked-in price.
+        // Configure the test environment so dependent beans bootstrap properly.
     }
 }
 ```
 
-Đoạn trên **chỉ minh họa cấu hình phạm vi bootstrap**; thân test cần được triển khai assertion thực tế mới có giá trị xác minh. `DIRECT_DEPENDENCIES` khởi động module được kiểm thử cùng các phụ thuộc trực tiếp; có thể dùng `STANDALONE` với test double thích hợp hoặc mở rộng sang `ALL_DEPENDENCIES` cho mục tiêu tích hợp cụ thể. Một module giữ `CLOSED` ở mức kiến trúc vẫn có thể được kiểm thử với những thành phần nội bộ của chính nó.
+The snippet above **only illustrates bootstrap scope configuration**; the test body must contain real assertions to provide verification value. `DIRECT_DEPENDENCIES` boots the module under test along with its direct dependencies; you can use `STANDALONE` with appropriate test doubles or expand to `ALL_DEPENDENCIES` for specific integration goals. A module kept `CLOSED` architecturally can still be tested alongside its own internal components.
 
-### 8.3. Ghép các lớp quality gate
+### 8.3. Combining Quality Gate Layers
 
-| Lớp kiểm thử | Bảo vệ điều gì? | Ví dụ thất bại muốn bắt |
+| Test layer | What does it protect? | Example failure to catch |
 | --- | --- | --- |
-| Kiến trúc `ApplicationModules.verify()` | Ranh giới, hướng phụ thuộc, chu trình | `ordering` import `catalog.internal.ProductRepository` khi `catalog CLOSED` |
-| Kiểm thử module | Use case và hợp đồng ở ranh giới được tiêm bean và gọi đúng | Giá đã chốt không đúng với `ProductView` |
-| Kiểm thử sự kiện | Payload, đăng ký listener, lỗi và xử lý trùng | Cùng một sự kiện giá tạo hai bản ghi báo cáo |
-| Kiểm thử database/giao dịch | Invariant, rollback, đồng thời và isolation thích hợp | Hai thay đổi giá đồng thời làm mất cập nhật |
-| Kiểm thử tích hợp | Thành phần thực kết nối đúng trong môi trường liên quan | Mapper DTO từ persistence trả thiếu trường cần thiết |
-| CI quality gate | Chạy tự động các kiểm tra trước khi merge | Import nội bộ mới bị phát hiện ở pull request |
+| Architecture `ApplicationModules.verify()` | Boundaries, dependency directions, cycles | `ordering` imports `catalog.internal.ProductRepository` while `catalog` is `CLOSED` |
+| Module tests | Use cases and boundary contracts are wired and called properly | Locked-in order price does not match `ProductView` |
+| Event tests | Payload, listener registration, errors, and duplicate handling | Same price-change event produces two report records |
+| Database / transaction tests | Invariants, rollback, concurrency, and proper isolation | Two concurrent price updates overwrite each other |
+| Integration tests | Real components connect properly in relevant environments | Persistence DTO mapper drops a required field |
+| CI quality gate | Automatically runs checks before merging | New internal import is caught on a pull request |
 
-CI tối thiểu cần thực sự chạy bài `ModularityTests` bên cạnh các test hành vi liên quan. Cấu hình cụ thể tùy Maven/Gradle, pipeline và tốc độ suite của dự án. Các kiểm thử tốn tài nguyên có thể tách stage, nhưng phải có chính sách rõ điều kiện nào bắt buộc trước khi hợp nhất code. Không xem nhãn “module đã `OPEN`” là giấy miễn trừ cho các lỗi transaction hoặc event.
+At minimum, CI must actually run `ModularityTests` alongside relevant behavioral tests. Exact setup depends on Maven/Gradle, pipelines, and suite runtime. Heavy test suites can be split into stages, provided there is a clear policy on what is mandatory before merging. Never treat an "`OPEN` module" label as an exemption from transaction or event defects.
 
-## 9. Các lỗi thiết kế thường gặp
+## 9. Common Design Mistakes
 
-| Lỗi | Vì sao có hại | Giải pháp |
+| Mistake | Why it is harmful | Solution |
 | --- | --- | --- |
-| Đặt toàn bộ module `OPEN` vì một caller cần đọc dữ liệu | Mở rộng phạm vi phụ thuộc không cần thiết | Công bố một giao diện `queries` và DTO |
-| Gắn `@NamedInterface` lên package `internal` | Biến chi tiết triển khai thành hợp đồng chính thức | Tạo package API độc lập, diễn tả hành vi nghiệp vụ |
-| Chuyển JPA entity vào `events` | Rò rỉ mô hình persistence, khó version và serialize | Dùng event record chuyên dụng |
-| Viết `allowedDependencies` rộng để test qua | Mất khả năng phát hiện phụ thuộc mới ngoài ý định | Chỉ khai báo interface/module thật sự cần |
-| Cho hai module cùng ghi một bảng | Không còn một nơi bảo vệ invariant | Chọn chủ sở hữu, giao tiếp qua API/sự kiện |
-| Nhầm truy cập Java `public` với API Modulith | Import nội bộ có thể biên dịch nhưng sai kiến trúc | Dùng `verify()` và review hợp đồng |
-| Đổi sang `OPEN` để sửa lỗi wiring Spring | Che vấn đề bean/component scan thực sự | Điều tra phạm vi scan, dependency injection, configuration |
-| Đóng module nhưng bỏ qua kiểm thử tích hợp | Cấu trúc đúng, hành vi vẫn có thể sai | Kiểm thử API, event, transaction và database |
+| Setting an entire module `OPEN` because one caller needs to read data | Unnecessarily widens dependency scope | Expose a `queries` interface and DTOs |
+| Putting `@NamedInterface` on `internal` | Turns implementation details into formal contracts | Create an independent API package expressing business behavior |
+| Moving JPA entities into `events` | Leaks persistence model; hard to version and serialize | Use dedicated event records |
+| Writing broad `allowedDependencies` to make tests pass | Loses ability to detect unintended new dependencies | Declare only truly required interfaces/modules |
+| Letting two modules write to the same table | No single place enforces invariants | Pick one owner; communicate via APIs/events |
+| Confusing Java `public` with Modulith API | Internal imports may compile yet violate architecture | Use `verify()` and review contracts |
+| Switching to `OPEN` to fix Spring wiring errors | Masks real bean/component scan issues | Investigate scan scope, dependency injection, and configuration |
+| Closing a module while skipping integration tests | Structure is clean, yet behavior can still fail | Test APIs, events, transactions, and database |
 
-## 10. Bài thực hành ra quyết định
+## 10. Decision-Making Exercise
 
-Nhóm của bạn đang tách hệ thống cũ thành `catalog`, `ordering`, `reporting`. Hiện tại:
+Your team is splitting a legacy system into `catalog`, `ordering`, and `reporting`. Currently:
 
-- `ordering` dùng `catalog.internal.ProductRepository` để lấy đơn giá.
-- `reporting` đọc `catalog.internal.ProductEntity` hàng đêm để tổng hợp báo cáo.
-- `catalog` muốn thay JPA bằng một cách lưu dữ liệu khác trong tương lai.
-- Lộ trình chỉ cho phép sửa một nhóm use case mỗi tuần; các phần còn lại phải tiếp tục chạy.
+- `ordering` uses `catalog.internal.ProductRepository` to get unit prices.
+- `reporting` reads `catalog.internal.ProductEntity` nightly to aggregate reports.
+- `catalog` plans to replace JPA with a different storage mechanism in the future.
+- The roadmap only permits updating one use-case group per week; everything else must keep running.
 
-**Yêu cầu:** chọn chính sách truy cập cho từng giai đoạn, đề xuất các package cần công bố, mô tả khi nào có thể chuyển `catalog` sang `CLOSED` và cách chứng minh không hồi quy.
+**Task:** select the access policy for each phase, propose packages to expose, describe when `catalog` can switch to `CLOSED`, and explain how to prove there are no regressions.
 
-### Gợi ý lời giải
+### Suggested Solution
 
-**Giai đoạn chuyển đổi:** Có thể giữ `catalog` `OPEN` trong thời gian còn phụ thuộc nội bộ và ghi lại số caller phải chuyển. Không xem đây là trạng thái đích. Các module nguồn vẫn phải được kiểm tra phụ thuộc vòng và quy tắc cho phép tương ứng.
+**Transition phase:** Keep `catalog` `OPEN` while internal dependencies remain and track the number of callers left to migrate. Do not treat this as the target state. Source modules must still be checked for cycles and their respective dependency rules.
 
-**Thiết kế hợp đồng đích:** Tạo `catalog.queries` chứa `ProductQueries`, `ProductView`, gắn `@NamedInterface("queries")`; chuyển `ordering` sang gọi API đó. Với `reporting`, cân nhắc `catalog.events`/`ProductPriceChanged` nếu báo cáo cần phản ứng với **thay đổi giá**, hoặc read API/read model chuyên biệt nếu thực sự cần bản chụp thống kê định kỳ. Không bắt buộc dùng sự kiện cho mọi nhu cầu đọc.
+**Target contract design:** Create `catalog.queries` containing `ProductQueries` and `ProductView`, annotated with `@NamedInterface("queries")`; migrate `ordering` to that API. For `reporting`, consider `catalog.events`/`ProductPriceChanged` if reports react to **price changes**, or a dedicated read API/read model if periodic statistical snapshots are truly needed. Events are not mandatory for every read need.
 
-**Giới hạn bên gọi:** `ordering` khai báo `allowedDependencies = "catalog::queries"`; `reporting` khai báo tương ứng `catalog::events` hoặc named interface đọc theo thiết kế được chọn. Mỗi hợp đồng chỉ chứa những dữ liệu mà module đó được quyền biết.
+**Caller restrictions:** `ordering` declares `allowedDependencies = "catalog::queries"`; `reporting` declares `catalog::events` or the chosen read named interface accordingly. Each contract contains only the data that module is authorized to know.
 
-**Điều kiện đóng:** Không còn import vào `catalog.internal` từ các module khác; các use case đọc giá/báo cáo chạy đúng; quyền ghi dữ liệu thuộc `catalog`; `ApplicationModules.verify()` đạt khi chuyển sang `CLOSED`. Kiểm thử module, dữ liệu, sự kiện và tích hợp chứng minh việc thay repository không làm thay đổi cam kết nghiệp vụ.
+**Closing criteria:** No imports into `catalog.internal` remain from other modules; price-lookup and reporting use cases work properly; write authority belongs to `catalog`; `ApplicationModules.verify()` passes after switching to `CLOSED`. Module, data, event, and integration tests prove that swapping the repository does not alter business commitments.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. Nếu module `catalog` là `OPEN`, `ordering` được phép import một class `private` hoặc package-private trong `catalog.internal` không? **Không**; quy tắc Java vẫn áp dụng.
-2. Nếu `catalog` là `CLOSED`, thêm `@NamedInterface("queries")` có đồng thời công bố `catalog.internal` không? **Không**.
-3. Nếu dùng `@NamedInterface` đúng nhưng `allowedDependencies` của bên gọi không cho phép giao diện đó, phụ thuộc có hợp lệ không? **Không**; còn phải thỏa ràng buộc của caller.
-4. Nếu `verify()` xanh với `catalog OPEN`, có thể kết luận mọi transaction truy cập vào catalog an toàn không? **Không**; cần kiểm thử hành vi và dữ liệu.
-5. Nếu `reporting` chỉ cần biết giá đã đổi, có cần `catalog` phụ thuộc vào `reporting` không? **Không nhất thiết**; `catalog` có thể phát sự kiện công khai, `reporting` phụ thuộc kiểu sự kiện và xử lý nó.
+1. If `catalog` is `OPEN`, can `ordering` import a `private` or package-private class in `catalog.internal`? **No**; Java rules still apply.
+2. If `catalog` is `CLOSED`, does adding `@NamedInterface("queries")` also expose `catalog.internal`? **No**.
+3. If `@NamedInterface` is configured properly, yet the caller's `allowedDependencies` omits that interface, is the dependency valid? **No**; caller constraints must also be satisfied.
+4. If `verify()` passes while `catalog` is `OPEN`, can you conclude every transaction accessing catalog is safe? **No**; behavioral and data tests are still required.
+5. If `reporting` only needs to know when prices changed, must `catalog` depend on `reporting`? **Not necessarily**; `catalog` can publish a public event, and `reporting` depends on the event type to handle it.
 
-## 11. Checklist trước khi chấp nhận `OPEN` hoặc công bố package
+## 11. Checklist Before Accepting `OPEN` or Exposing a Package
 
-- [ ] Có lý do nghiệp vụ rõ ràng để module khác sử dụng mỗi hợp đồng.
-- [ ] Biết chính xác package/kiểu nào là API, named interface hoặc nội bộ.
-- [ ] Chỉ công bố DTO, lệnh, truy vấn, sự kiện hoặc SPI thật sự cần thiết; không làm rò rỉ repository/entity.
-- [ ] `allowedDependencies` ở caller thể hiện phạm vi được phép, không bị mở rộng tùy tiện.
-- [ ] Có một module sở hữu invariant và thao tác ghi đối với mỗi dữ liệu quan trọng.
-- [ ] Nếu module `OPEN`, đã ghi lý do, các phụ thuộc đang tồn tại và tiêu chí xem xét chuyển sang `CLOSED`.
-- [ ] Phân biệt lỗi đóng gói với lỗi chu trình và lỗi giới hạn phụ thuộc khi đọc kết quả `verify()`.
-- [ ] Có `ApplicationModules.verify()` trong CI để chặn phụ thuộc sai.
-- [ ] Có kiểm thử module, sự kiện, cơ sở dữ liệu và tích hợp cho các cam kết nghiệp vụ bị ảnh hưởng.
-- [ ] Việc chuyển về `CLOSED` được xác nhận bằng loại bỏ import nội bộ, kiểm thử và review hợp đồng.
+- [ ] There is a clear business rationale for other modules to use each contract.
+- [ ] You know exactly which packages/types are API, named interface, or internal.
+- [ ] Only genuinely needed DTOs, commands, queries, events, or SPIs are exposed; no repositories or entities leak out.
+- [ ] `allowedDependencies` on callers expresses the approved scope rather than being widened arbitrarily.
+- [ ] One module owns invariants and write operations for each critical piece of data.
+- [ ] If a module is `OPEN`, its rationale, remaining dependencies, and criteria to transition to `CLOSED` are documented.
+- [ ] Encapsulation errors are distinguished from cycle errors and dependency-limit errors when reading `verify()` output.
+- [ ] `ApplicationModules.verify()` runs in CI to block invalid dependencies.
+- [ ] Module, event, database, and integration tests cover affected business commitments.
+- [ ] Switching back to `CLOSED` is confirmed by removing internal imports, running tests, and reviewing contracts.
 
-**Kết luận:** `OPEN` là công cụ nới giới hạn đóng gói có cân nhắc, đặc biệt hữu ích trong giai đoạn chuyển đổi. Khi nhu cầu thực sự chỉ là cho module khác sử dụng một nhóm khả năng ổn định, **công bố package bằng `@NamedInterface` và thu hẹp `allowedDependencies`** giúp bảo vệ module tốt hơn. Đặt quyết định truy cập cạnh quy tắc nghiệp vụ và đưa chúng vào kiểm thử tự động sẽ giúp thiết kế Spring Modulith giữ được ranh giới khi ứng dụng phát triển.
+**Conclusion:** `OPEN` is a deliberate mechanism for relaxing encapsulation, especially helpful during transitions. When the real need is simply to let other modules use a stable set of capabilities, **exposing packages with `@NamedInterface` and narrowing `allowedDependencies`** protects modules far better. Placing access decisions alongside business rules and encoding them into automated tests helps your Spring Modulith design preserve its boundaries as the application grows.

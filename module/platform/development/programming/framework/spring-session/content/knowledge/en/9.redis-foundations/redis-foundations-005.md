@@ -1,22 +1,22 @@
-# Namespace và cách tách khóa phiên giữa các ứng dụng, môi trường
+# Namespaces and Separating Session Keys Across Applications and Environments
 
-Spring Session có thể lưu session của nhiều instance ứng dụng trong cùng một Redis. Điều đó giúp các instance của cùng ứng dụng chia sẻ trạng thái phiên, nhưng cũng đặt ra một yêu cầu: khóa Redis của ứng dụng này phải được tách khỏi khóa của ứng dụng khác và khỏi dữ liệu ở môi trường khác.
+Spring Session can store sessions for multiple application instances in the same Redis. That allows instances of the same application to share session state, while introducing a requirement: one application's Redis keys must be isolated from another application's keys and from data in other environments.
 
-Spring Session dùng một namespace làm tiền tố cho key session trong Redis. Nếu không cấu hình riêng, namespace mặc định thường là spring:session. Khi nhiều ứng dụng cùng dùng một Redis, dùng namespace mặc định cho tất cả có thể dẫn tới va chạm key, đọc nhầm dữ liệu hoặc xóa nhầm session. Cần đặt namespace rõ ràng theo ứng dụng và môi trường, rồi giữ cấu hình đó nhất quán trên mọi instance.
+Spring Session uses a namespace as a prefix for session keys in Redis. If not explicitly configured, the default namespace is typically `spring:session`. When multiple applications share one Redis, leaving the default namespace for all of them can lead to key collisions, reading the wrong data, or accidentally deleting sessions. Set an explicit namespace per application and environment, and keep that configuration consistent across every instance.
 
-Bài này giải thích namespace hoạt động ra sao, cách chọn quy ước đặt tên, cách cấu hình Spring Session, cách phối hợp namespace với Redis database, ACL và cookie, cùng quy trình migration và kiểm tra khi vận hành.
+This guide explains how namespaces work, how to design a naming convention, how to configure Spring Session, how namespaces interact with Redis databases, ACLs, and cookies, and how to handle migrations and operational checks.
 
-## 1. Namespace trong Spring Session là gì?
+## 1. What Is a Namespace in Spring Session?
 
-Namespace là chuỗi tiền tố được Spring Session dùng để nhóm các key mà repository tạo ra trong Redis. Nó tạo ranh giới tên giữa các tập dữ liệu session trong cùng một Redis server hoặc cluster.
+A namespace is a prefix string used by Spring Session to group the keys created by the repository in Redis. It establishes a naming boundary between sets of session data within the same Redis server or cluster.
 
-Ví dụ, nếu namespace là:
+For example, if the namespace is:
 
 ~~~text
 acme:commerce:checkout:prod:spring-session
 ~~~
 
-các key nội bộ có thể có dạng:
+the internal keys might look like:
 
 ~~~text
 acme:commerce:checkout:prod:spring-session:sessions:<session-id>
@@ -24,66 +24,66 @@ acme:commerce:checkout:prod:spring-session:expirations:<time-bucket>
 acme:commerce:checkout:prod:spring-session:index:...
 ~~~
 
-Đây là ví dụ minh họa về cách tiền tố được áp dụng; cấu trúc chi tiết và các loại key phụ thuộc repository, phiên bản Spring Session và các tính năng được bật. Ứng dụng nên thao tác qua SessionRepository và API Spring Session thay vì phụ thuộc vào tên key nội bộ.
+This is an illustrative example of how the prefix is applied; the exact structure and key types depend on the repository, Spring Session version, and enabled features. Applications should operate through `SessionRepository` and Spring Session APIs rather than relying on internal key names.
 
-Namespace không phải session ID, cookie name hay tên database Redis. Nó là tiền tố ở phía kho lưu trữ. Một trình duyệt có thể gửi cùng một cookie session ID đến một ứng dụng, nhưng repository của ứng dụng đó chỉ tìm kiếm trong keyspace namespace mà ứng dụng được cấu hình.
+A namespace is not a session ID, a cookie name, or a Redis database name. It is a storage-side prefix. A browser may send the same session ID cookie to an application, but that application's repository only searches within the namespace keyspace configured for that application.
 
-### Namespace giải quyết vấn đề gì?
+### What Problem Does a Namespace Solve?
 
-Giả sử ứng dụng checkout và ứng dụng admin cùng kết nối tới một Redis. Nếu cả hai dùng namespace mặc định, các cấu trúc key có thể trùng tên. Khi một ứng dụng lưu hoặc xóa session, ứng dụng kia có nguy cơ quan sát nhầm dữ liệu hoặc bị ảnh hưởng bởi thao tác cleanup.
+Suppose a checkout application and an admin application both connect to the same Redis. If both use the default namespace, their key structures can collide. When one application saves or deletes a session, the other risks observing the wrong data or being affected by cleanup operations.
 
-Khi tách namespace:
+When namespaces are separated:
 
-| Ứng dụng | Namespace |
+| Application | Namespace |
 |---|---|
 | Checkout | acme:commerce:checkout:prod:spring-session |
 | Admin | acme:commerce:admin:prod:spring-session |
 | Customer portal | acme:commerce:portal:prod:spring-session |
 
-Mỗi repository thao tác trên nhóm key riêng. Các instance checkout dùng chung một namespace để nhìn thấy cùng session; ứng dụng admin dùng namespace khác để có keyspace độc lập.
+Each repository operates on its own set of keys. Checkout instances share one namespace so they see the same sessions; the admin application uses a different namespace for an independent keyspace.
 
-Namespace giúp tránh va chạm tên key. Nó không mã hóa dữ liệu, không phân quyền truy cập Redis và không thay thế ACL hoặc tách hạ tầng.
+Namespaces prevent key name collisions. They do not encrypt data, do not enforce Redis access control, and do not replace ACLs or infrastructure isolation.
 
-## 2. Thiết kế quy ước namespace
+## 2. Designing a Namespace Convention
 
-Một quy ước tốt phải dễ đọc, ổn định, không chứa dữ liệu nhạy cảm và có thể áp dụng thống nhất cho mọi instance.
+A good convention should be readable, stable, free of sensitive data, and uniformly applicable across all instances.
 
-Một cấu trúc thường dùng:
+A common structure is:
 
 ~~~text
 <organization>:<domain>:<application>:<environment>:spring-session
 ~~~
 
-Ví dụ:
+For example:
 
-| Thành phần | Giá trị mẫu | Ý nghĩa |
+| Component | Sample Value | Meaning |
 |---|---|---|
-| organization | acme | Nhóm sở hữu hệ thống |
-| domain | commerce | Miền nghiệp vụ |
-| application | checkout | Ứng dụng cụ thể |
-| environment | prod | Môi trường triển khai |
-| suffix | spring-session | Nhận diện nhóm key của Spring Session |
+| organization | acme | System-owning organization |
+| domain | commerce | Business domain |
+| application | checkout | Specific application |
+| environment | prod | Deployment environment |
+| suffix | spring-session | Identifies the Spring Session key group |
 
-Một namespace hoàn chỉnh:
+A complete namespace:
 
 ~~~text
 acme:commerce:checkout:prod:spring-session
 ~~~
 
-Một số nguyên tắc:
+Key principles:
 
-- **Đặt tên theo ứng dụng và môi trường.** Hai ứng dụng độc lập hoặc hai môi trường độc lập nên có namespace khác nhau nếu dùng chung Redis.
-- **Dùng ký tự ổn định.** Chữ thường, số, dấu gạch ngang và dấu hai chấm giúp tên dễ đọc và dễ lọc bằng công cụ Redis.
-- **Không dùng tên pod hoặc hostname.** Các instance của cùng ứng dụng phải chia sẻ namespace; nếu thêm tên pod, mỗi instance sẽ nhìn thấy một keyspace khác và mất khả năng chia sẻ session.
-- **Không đưa bí mật vào namespace.** Không dùng token, mật khẩu, email, tên người dùng hoặc dữ liệu cá nhân làm thành phần của prefix.
-- **Giữ namespace ngắn và có ý nghĩa.** Prefix dài làm key dài hơn và khó thao tác; không cần lặp lại mọi tên nhóm hạ tầng.
-- **Không thay đổi tùy tiện giữa các lần triển khai.** Namespace mới thường làm các session ở namespace cũ trở nên không nhìn thấy với ứng dụng mới.
+- **Name by application and environment.** Two independent applications or two independent environments should have distinct namespaces when sharing Redis.
+- **Use stable characters.** Lowercase letters, digits, hyphens, and colons make names readable and easy to filter with Redis tools.
+- **Never include pod names or hostnames.** Instances of the same application must share a namespace; adding pod names makes each instance see a different keyspace and breaks session sharing.
+- **Never put secrets in a namespace.** Do not use tokens, passwords, emails, usernames, or personal data as part of the prefix.
+- **Keep namespaces concise and meaningful.** Long prefixes lengthen every key and complicate inspection; there is no need to repeat every infrastructure team name.
+- **Do not change arbitrarily between deployments.** A new namespace generally makes existing sessions in the old namespace invisible to the updated application.
 
-Có thể thêm region hoặc cluster khi một ứng dụng thật sự cần nhiều keyspace độc lập theo khu vực. Tuy nhiên, nếu các region cùng phục vụ một tập session chia sẻ, phải có thiết kế đồng bộ dữ liệu phù hợp; chỉ dùng cùng tên namespace không làm dữ liệu Redis tự động được sao chép giữa các cluster.
+You can add a region or cluster segment if an application genuinely requires separate keyspaces per region. However, if regions are meant to serve a shared set of sessions, you need an appropriate data synchronization design; merely using the same namespace name does not replicate Redis data across clusters.
 
-## 3. Cấu hình namespace trong Spring Session
+## 3. Configuring Namespaces in Spring Session
 
-Với ứng dụng cấu hình Java và Redis, có thể đặt namespace trong annotation:
+In Java-configured applications using Redis, you can set the namespace on the annotation:
 
 ~~~java
 import org.springframework.context.annotation.Configuration;
@@ -98,7 +98,7 @@ public class SessionConfig {
 }
 ~~~
 
-Với repository indexed, annotation tương ứng cũng cho phép chỉ định namespace:
+With an indexed repository, the corresponding annotation also allows specifying the namespace:
 
 ~~~java
 @Configuration
@@ -110,7 +110,7 @@ public class IndexedSessionConfig {
 }
 ~~~
 
-Nếu dùng Spring Boot auto-configuration, có thể cấu hình namespace bằng property trong application.yml:
+When using Spring Boot auto-configuration, you can configure the namespace via a property in `application.yml`:
 
 ~~~yaml
 spring:
@@ -119,11 +119,11 @@ spring:
       namespace: acme:commerce:checkout:prod:spring-session
 ~~~
 
-Tên property và cách chọn repository cần được đối chiếu với phiên bản Spring Boot/Spring Session của dự án. Khi đã dùng auto-configuration, tránh khai báo thêm một cấu hình annotation khác để tạo repository thứ hai cho cùng ứng dụng.
+Property names and repository selection should be verified against your project's Spring Boot and Spring Session versions. When already using auto-configuration, avoid adding another annotation configuration that creates a second repository for the same application.
 
-### Tất cả instance phải dùng cùng namespace
+### All Instances Must Use the Same Namespace
 
-Trong một cụm nhiều instance, cấu hình namespace phải giống nhau trên tất cả node:
+In a multi-instance cluster, the namespace configuration must match across every node:
 
 ~~~text
 checkout-1 -> acme:commerce:checkout:prod:spring-session
@@ -131,79 +131,79 @@ checkout-2 -> acme:commerce:checkout:prod:spring-session
 checkout-3 -> acme:commerce:checkout:prod:spring-session
 ~~~
 
-Nếu một instance dùng namespace khác:
+If one instance uses a different namespace:
 
 ~~~text
 checkout-1 -> acme:commerce:checkout:prod:spring-session
 checkout-2 -> acme:commerce:checkout:prod:spring-session-v2
 ~~~
 
-một request có thể tạo session ở namespace thứ nhất, nhưng request kế tiếp đi tới instance thứ hai lại không tìm thấy session đó. Người dùng có thể bị yêu cầu đăng nhập lại ngẫu nhiên hoặc liên tục nhận cookie mới.
+one request may create a session in the first namespace, while the next request hitting the second instance fails to find that session. Users may randomly be prompted to log in again or repeatedly receive new cookies.
 
-Namespace là cấu hình ở cấp ứng dụng/môi trường, không phải cấu hình riêng cho từng máy chủ.
+A namespace is an application/environment-level setting, not a per-server setting.
 
-## 4. Namespace và Redis logical database
+## 4. Namespaces and Redis Logical Databases
 
-Redis hỗ trợ logical database được chọn bằng chỉ số, ví dụ database 0, 1 hoặc 2 trong một Redis server standalone. Có thể dùng database riêng để tách dữ liệu:
+Redis supports logical databases selected by index, such as database 0, 1, or 2 in a standalone Redis server. Separate databases can be used to segregate data:
 
-| Môi trường | Redis database | Namespace |
+| Environment | Redis database | Namespace |
 |---|---:|---|
 | Development | 1 | acme:commerce:checkout:dev:spring-session |
 | Staging | 2 | acme:commerce:checkout:staging:spring-session |
 | Production | 3 | acme:commerce:checkout:prod:spring-session |
 
-Logical database và namespace giải quyết hai mức tách biệt khác nhau:
+Logical databases and namespaces address two different levels of separation:
 
-- Logical database tách không gian key theo chỉ số database trong một Redis server hỗ trợ nhiều database.
-- Namespace thêm tiền tố vào key, giúp tách ứng dụng ngay cả khi chúng dùng cùng database.
+- Logical databases separate keyspaces by database index within a Redis server that supports multiple databases.
+- Namespaces add a key prefix, separating applications even when they share the same database.
 
-Không nên xem logical database là phương án tách biệt hạ tầng hoàn chỉnh. Các database logic vẫn dùng chung tiến trình Redis, bộ nhớ, CPU, cấu hình persistence, replication và giới hạn tài nguyên. Một sự cố hoặc áp lực bộ nhớ ở Redis server vẫn có thể ảnh hưởng tất cả database.
+Do not treat logical databases as complete infrastructure isolation. Logical databases still share the same Redis process, memory, CPU, persistence settings, replication, and resource limits. An outage or memory pressure on the Redis server still impacts all databases.
 
-Redis Cluster chỉ hỗ trợ database 0. Không thể dựa vào SELECT để tách môi trường trong Redis Cluster. Với cluster, namespace/prefix và quyền truy cập ACL càng quan trọng; môi trường production và non-production có yêu cầu cô lập cao nên cân nhắc cluster hoặc instance riêng.
+Redis Cluster only supports database 0. You cannot rely on `SELECT` to separate environments in Redis Cluster. With a cluster, namespaces/prefixes and ACL permissions become even more critical; production and non-production environments with strict isolation requirements should consider separate clusters or instances.
 
-## 5. Namespace không thay thế ACL và phân quyền
+## 5. Namespaces Do Not Replace ACLs and Authorization
 
-Một prefix riêng giúp tránh va chạm key, nhưng bất kỳ client nào có quyền truy cập rộng vào Redis vẫn có thể đọc hoặc sửa key của namespace khác. Namespace tự nó không phải ranh giới bảo mật.
+A separate prefix prevents key collisions, yet any client with broad Redis access can still read or modify keys in another namespace. A namespace by itself is not a security boundary.
 
-Nên kết hợp:
+Combine it with:
 
-- **Redis ACL:** giới hạn user Redis chỉ được truy cập các key pattern cần thiết và các command cần dùng.
-- **Credential riêng:** dùng tài khoản Redis riêng cho ứng dụng hoặc nhóm ứng dụng khi hạ tầng hỗ trợ.
-- **TLS:** bảo vệ kết nối giữa ứng dụng và Redis khi đi qua mạng không tin cậy.
-- **Mạng riêng:** giới hạn nguồn có thể kết nối tới Redis.
-- **Tách instance/cluster:** dùng khi các môi trường hoặc nhóm ứng dụng cần mức cô lập tài nguyên và sự cố cao hơn.
-- **Giám sát quyền:** kiểm tra quyền truy cập thực tế sau khi thay đổi namespace hoặc repository.
+- **Redis ACLs:** Restrict the Redis user to only the required key patterns and commands.
+- **Dedicated credentials:** Use separate Redis accounts per application or trust-boundary group when infrastructure supports it.
+- **TLS:** Protect connections between the application and Redis over untrusted networks.
+- **Private networking:** Restrict which sources can connect to Redis.
+- **Separate instances/clusters:** Use when environments or application groups require stronger resource and fault isolation.
+- **Permission auditing:** Verify effective access permissions after changing namespaces or repositories.
 
-Redis ACL hỗ trợ giới hạn key theo pattern. Ví dụ pattern khái niệm cho namespace checkout:
+Redis ACLs support restricting keys by pattern. Conceptual pattern example for the checkout namespace:
 
 ~~~text
 ~acme:commerce:checkout:prod:spring-session:*
 ~~~
 
-Đây chỉ là một phần của ACL policy. Ứng dụng còn cần các command và, với repository indexed, có thể cần quyền Pub/Sub phù hợp cho các channel notification. Không sao chép một ACL tối thiểu chưa được kiểm thử vào production; hãy xác định command/channel thực tế theo phiên bản Spring Session và cấu hình Redis.
+This is only part of an ACL policy. The application also needs the required commands and, for indexed repositories, may need appropriate Pub/Sub permissions for notification channels. Do not copy an untested minimal ACL into production; determine the exact commands and channels based on your Spring Session version and Redis configuration.
 
-Namespace không nên chứa thông tin nhận dạng người dùng hoặc tenant. Nếu cần phân quyền theo tenant, thực hiện kiểm tra ở tầng ứng dụng và thiết kế kho dữ liệu phù hợp. Không dùng một chuỗi prefix do client gửi lên để tự chọn keyspace.
+Namespaces must never contain user-identifying or tenant-identifying information. If tenant isolation is needed, enforce checks at the application layer and design an appropriate data store. Never let a client-supplied prefix string select a keyspace.
 
-## 6. Namespace và cookie session là hai cấu hình khác nhau
+## 6. Namespaces and Session Cookies Are Separate Configurations
 
-Namespace xác định keyspace phía Redis. Cookie name, Domain và Path quyết định trình duyệt gửi session ID đến ứng dụng nào.
+The namespace defines the Redis-side keyspace. Cookie name, Domain, and Path determine which application the browser sends a session ID to.
 
-Ví dụ:
+For example:
 
-| Thành phần | Checkout | Admin |
+| Setting | Checkout | Admin |
 |---|---|---|
 | Redis namespace | acme:commerce:checkout:prod:spring-session | acme:commerce:admin:prod:spring-session |
 | Cookie name | CHECKOUT_SESSION | ADMIN_SESSION |
 | Cookie path | /shop | /admin |
-| Domain | Host-only hoặc theo chính sách triển khai | Host-only hoặc theo chính sách triển khai |
+| Domain | Host-only or per deployment policy | Host-only or per deployment policy |
 
-Nếu hai ứng dụng nằm trên cùng host và cùng path, trình duyệt có thể gửi cookie cùng tên tới cả hai. Dù namespace Redis khác nhau, ứng dụng vẫn có thể nhận một session ID do ứng dụng kia phát. Repository sẽ tìm ID trong keyspace riêng và không tìm thấy; sau đó ứng dụng có thể tạo session mới và ghi đè cookie của ứng dụng còn lại.
+If two applications sit on the same host and path, the browser may send a cookie with the same name to both. Even though their Redis namespaces differ, an application can still receive a session ID issued by the other application. Its repository looks up the ID in its own keyspace, fails to find it, and may then create a new session and overwrite the other application's cookie.
 
-Vì vậy, khi nhiều ứng dụng dùng chung domain, hãy phối hợp cả namespace và cookie scope. Có thể chọn cookie name riêng cho từng ứng dụng, path riêng hoặc subdomain riêng tùy kiến trúc. Không dựa vào namespace để giải quyết cookie trùng tên ở trình duyệt.
+Therefore, when multiple applications share a domain, coordinate both namespace and cookie scope. Depending on your architecture, choose distinct cookie names, distinct paths, or distinct subdomains for each application. Do not rely on namespaces to solve browser cookie name collisions.
 
-## 7. Tách namespace theo môi trường và chiến lược triển khai
+## 7. Separating Namespaces by Environment and Deployment Strategy
 
-Development, staging và production nên có keyspace riêng:
+Development, staging, and production should each have their own keyspace:
 
 ~~~text
 acme:commerce:checkout:dev:spring-session
@@ -211,142 +211,142 @@ acme:commerce:checkout:staging:spring-session
 acme:commerce:checkout:prod:spring-session
 ~~~
 
-Tách môi trường giúp:
+Separating environments helps:
 
-- Tránh test hoặc thao tác thủ công xóa session production.
-- Tránh ứng dụng staging đọc session của người dùng production.
-- Cho phép đặt TTL, giới hạn tài nguyên và chính sách cleanup phù hợp từng môi trường.
-- Dễ truy vết key thuộc ứng dụng/môi trường nào khi giám sát.
+- Prevent tests or manual actions from deleting production sessions.
+- Prevent staging applications from reading production user sessions.
+- Allow environment-specific TTLs, resource limits, and cleanup policies.
+- Make it easy to trace which application/environment owns a key during monitoring.
 
-Tuy nhiên, chỉ khác namespace chưa đủ để ngăn một ứng dụng staging kết nối nhầm Redis production. Hãy cấu hình endpoint, credential và network policy theo môi trường. Với production, nên dùng hạ tầng riêng nếu yêu cầu bảo mật, độ sẵn sàng hoặc hiệu năng đòi hỏi cô lập mạnh.
+However, differing namespaces alone are not enough to stop a staging app from accidentally connecting to production Redis. Configure endpoints, credentials, and network policies per environment. For production, use dedicated infrastructure when security, availability, or performance demands strong isolation.
 
-Không dùng namespace khác nhau cho các instance cùng một môi trường chỉ để dễ nhận diện node. Nếu muốn theo dõi node ghi session, dùng metric/log đã được kiểm soát; không chia keyspace của cùng một ứng dụng.
+Do not give instances in the same environment different namespaces just to identify nodes easily. If you want to track which node wrote a session, use controlled metrics/logs; never split the keyspace of the same application.
 
-### Tenant có nên có namespace riêng?
+### Should Tenants Have Separate Namespaces?
 
-Thông thường, không nên tạo một Redis namespace cho từng người dùng hoặc từng tenant chỉ vì dữ liệu session có tenant ID. Số lượng tenant có thể lớn và thay đổi liên tục, gây khó quản lý ACL, cleanup, thống kê và vận hành.
+Generally, you should not create a separate Redis namespace per user or per tenant just because session data contains a tenant ID. Tenant counts can be large and dynamic, making ACLs, cleanup, metrics, and operations difficult to manage.
 
-Có thể lưu tenant ID như một thuộc tính session nếu ứng dụng cần ngữ cảnh tenant, nhưng mọi thao tác nghiệp vụ phải xác minh tenant hiện tại và quyền truy cập. Nếu yêu cầu cô lập dữ liệu tenant ở cấp hạ tầng, hãy thiết kế database/cluster/credential riêng hoặc một chiến lược phân vùng có quản lý, thay vì ghép trực tiếp dữ liệu client vào namespace.
+You can store the tenant ID as a session attribute if the application needs tenant context, while ensuring every business operation verifies the current tenant and access rights. If infrastructure-level tenant data isolation is required, design dedicated databases/clusters/credentials or a managed partitioning strategy rather than embedding client data directly into the namespace.
 
-## 8. Đổi namespace và migration session
+## 8. Changing Namespaces and Session Migration
 
-Thay đổi namespace không phải thao tác đổi tên key đơn giản. Nếu ứng dụng chuyển từ:
+Changing a namespace is not a simple key rename. If an application switches from:
 
 ~~~text
 spring:session
 ~~~
 
-sang:
+to:
 
 ~~~text
 acme:commerce:checkout:prod:spring-session
 ~~~
 
-repository mới sẽ tìm session trong keyspace mới. Những session còn tồn tại ở namespace cũ sẽ không tự xuất hiện trong namespace mới. Với người dùng, điều này thường giống như tất cả session cũ đã hết hạn và họ phải đăng nhập lại.
+the new repository searches for sessions in the new keyspace. Sessions still existing in the old namespace do not automatically appear in the new one. To users, this typically looks like all existing sessions expired and they must log in again.
 
-Trong rolling deployment, nếu node phiên bản cũ và mới dùng hai namespace khác nhau, cùng một cookie có thể được node cũ hiểu nhưng node mới không hiểu. Người dùng có thể bị đăng xuất tùy request được định tuyến tới node nào.
+During a rolling deployment, if old and new nodes use two different namespaces, the same cookie will be recognized by old nodes but not by new nodes. Users may be logged out depending on which node receives their request.
 
-Trước khi đổi namespace, xác định mục tiêu:
+Before changing a namespace, define your goal:
 
-- **Chỉ tách keyspace để tránh va chạm:** nếu có thể, hãy chọn namespace ổn định ngay từ đầu. Khi đổi, cần chấp nhận hoặc lập kế hoạch di chuyển session.
-- **Chủ động thu hồi tất cả session:** đổi namespace có thể là một cách cắt sang keyspace mới, nhưng phải truyền thông và chuẩn bị luồng đăng nhập lại.
-- **Di chuyển session đang hoạt động:** cần một migration có kiểm soát, tương thích serializer và định dạng key. Không sao chép key bằng lệnh Redis tùy tiện nếu không hiểu cấu trúc session, index, expiration và serialization.
+- **Only separating keyspaces to avoid collisions:** Whenever possible, choose a stable namespace from the start. When changing later, either accept re-authentication or plan a session migration.
+- **Intentionally invalidating all sessions:** Changing namespaces can serve as a clean cutover to a new keyspace, provided you communicate it and prepare the re-login flow.
+- **Migrating active sessions:** Requires a controlled migration compatible with both serializers and key formats. Do not copy keys with arbitrary Redis commands without understanding session structures, indexes, expiration, and serialization.
 
-Một kế hoạch đổi namespace có chủ đích:
+An intentional namespace migration plan:
 
-1. Ghi nhận namespace cũ, namespace mới, repository và serializer đang dùng.
-2. Quyết định session cũ được giữ, di chuyển hay bị thu hồi.
-3. Nếu không di chuyển, thông báo khả năng người dùng phải đăng nhập lại và chọn thời điểm cutover.
-4. Cập nhật cấu hình namespace đồng nhất trên mọi instance trước khi đưa phiên bản mới vào phục vụ.
-5. Kiểm tra cookie vẫn phù hợp với ứng dụng và không bị chia sẻ nhầm giữa ứng dụng.
-6. Theo dõi số session mới, tỷ lệ xác thực lại và lỗi lookup sau cutover.
-7. Để keyspace cũ hết TTL hoặc dọn theo quy trình được kiểm soát sau khi chắc chắn không còn node nào cần đọc.
-8. Không xóa wildcard key ngay lập tức nếu chưa xác minh phạm vi và tác động.
+1. Document the old namespace, new namespace, repository, and active serializer.
+2. Decide whether existing sessions will be kept, migrated, or revoked.
+3. If not migrating, communicate the potential for user re-login and choose a cutover window.
+4. Update the namespace configuration uniformly across all instances before serving traffic with the new version.
+5. Verify cookies still align with the application and are not accidentally shared across apps.
+6. Monitor new session counts, re-authentication rates, and lookup misses after cutover.
+7. Let the old keyspace expire via TTL or clean it up through a controlled procedure once no nodes still read from it.
+8. Never run wildcard key deletions immediately without verifying scope and impact.
 
-Nếu buộc phải hỗ trợ phiên bản cũ và mới cùng lúc, hãy thiết kế khả năng đọc tương thích hoặc một bước chuyển đổi có thời hạn. Tránh để các node phục vụ cùng một người dùng với namespace khác nhau trong thời gian rolling deployment.
+If you are forced to support old and new versions simultaneously, design backward-compatible reading or a time-bounded transition step. Avoid having nodes serve the same user with different namespaces during a rolling deployment.
 
-## 9. Kiểm tra và quan sát namespace trong Redis
+## 9. Inspecting and Observing Namespaces in Redis
 
-Có thể dùng redis-cli để tìm key theo prefix. Trong môi trường production, ưu tiên SCAN thay vì KEYS vì KEYS có thể quét toàn bộ keyspace và gây ảnh hưởng tới Redis khi dữ liệu lớn.
+You can use `redis-cli` to search keys by prefix. In production, prefer `SCAN` over `KEYS` because `KEYS` scans the entire keyspace and can impact Redis when datasets are large.
 
-Ví dụ:
+For example:
 
 ~~~bash
 redis-cli --scan --pattern 'acme:commerce:checkout:prod:spring-session:*'
 ~~~
 
-Lệnh trên minh họa việc liệt kê key theo namespace. Không đưa kết quả chứa session ID vào log chia sẻ hoặc tài liệu công khai. Với dữ liệu nhạy cảm, hãy chỉ kiểm tra số lượng hoặc nhóm key thay vì in toàn bộ key.
+This command illustrates listing keys by namespace. Never place output containing session IDs into shared logs or public documentation. For sensitive data, check counts or key groups rather than printing full keys.
 
-Nếu đã biết một key cụ thể trong môi trường test, có thể xem TTL:
+Once you know a specific key in a test environment, you can inspect its TTL:
 
 ~~~bash
 redis-cli TTL 'acme:commerce:checkout:prod:spring-session:sessions:<session-id>'
 ~~~
 
-Kết quả TTL phụ thuộc loại key và repository; key expiration phụ trợ có thể có thời hạn khác hash session. Không suy ra thời hạn toàn bộ session chỉ từ một key nội bộ. API repository và cấu hình maxInactiveInterval mới là nơi ứng dụng nên dựa vào.
+TTL results depend on key type and repository; auxiliary expiration keys may have different lifetimes from the session hash. Do not infer overall session lifetime from a single internal key. The repository API and `maxInactiveInterval` configuration are what the application should rely on.
 
-### Các tín hiệu nên theo dõi
+### Signals to Monitor
 
-- Số session hiện hành theo ứng dụng/môi trường nếu repository hỗ trợ thống kê phù hợp.
-- Số lượng key theo namespace và xu hướng tăng bộ nhớ.
-- Tỷ lệ lookup không tìm thấy session.
-- Lỗi kết nối, timeout và lỗi serialization.
-- Số lần người dùng phải xác thực lại sau khi triển khai.
-- Tình trạng TTL và cleanup.
-- Redis memory usage, eviction, replication lag và cluster health.
+- Active session count per application/environment if the repository supports appropriate metrics.
+- Key count per namespace and memory growth trends.
+- Session lookup miss rate.
+- Connection errors, timeouts, and serialization errors.
+- Re-authentication spikes following deployments.
+- TTL and cleanup health.
+- Redis memory usage, evictions, replication lag, and cluster health.
 
-Redis có thể dùng eviction policy khi bộ nhớ vượt giới hạn. Nếu key session bị eviction trước TTL, người dùng sẽ mất session sớm. Namespace không ngăn eviction và không tạo quota riêng cho từng ứng dụng. Cần cấu hình bộ nhớ, eviction policy, capacity và cảnh báo theo tải thực tế.
+Redis may apply an eviction policy when memory exceeds its limit. If session keys are evicted before their TTL, users lose sessions prematurely. A namespace does not prevent eviction and does not establish per-application quotas. Configure memory, eviction policies, capacity, and alerts based on actual load.
 
-Không dùng lệnh FLUSHDB hoặc FLUSHALL để dọn một namespace. Các lệnh này có thể xóa dữ liệu của ứng dụng khác cùng database hoặc toàn bộ Redis. Nếu cần dọn key của một namespace, phải dùng quy trình có phạm vi rõ ràng, kiểm tra trước danh sách key và ưu tiên API repository khi có thể.
+Never run `FLUSHDB` or `FLUSHALL` to clear a namespace. Those commands can wipe data for other applications in the same database or the entire Redis server. If you need to purge a namespace's keys, use a strictly scoped procedure, verify the key list beforehand, and prefer repository APIs whenever possible.
 
-## 10. Những lỗi thường gặp
+## 10. Common Pitfalls
 
-| Triệu chứng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | How to Resolve |
 |---|---|---|
-| Người dùng bị đăng xuất sau khi thêm instance | Instance mới dùng namespace khác | Đồng bộ namespace trên mọi node |
-| Hai ứng dụng ghi đè hoặc không tìm thấy session | Dùng chung namespace mặc định | Đặt namespace riêng cho từng ứng dụng |
-| Staging nhìn thấy session production | Dùng chung Redis, namespace hoặc credential quá rộng | Tách endpoint/credential và namespace |
-| Đổi namespace làm mọi session cũ biến mất | Repository mới tìm keyspace khác | Lập kế hoạch migration hoặc chấp nhận xác thực lại |
-| Chỉ một số request bị mất session | Một số node có cấu hình namespace/cookie khác | So sánh cấu hình runtime giữa node |
-| Cookie được gửi nhưng repository không tìm thấy ID | Cookie name/path dùng chung giữa ứng dụng hoặc ID thuộc namespace khác | Phối hợp cookie scope và namespace |
-| ACL từ chối lệnh Redis | Policy thiếu key pattern, command hoặc Pub/Sub channel cần thiết | Kiểm tra log Redis và quyền theo repository |
-| Dữ liệu session mất trước TTL | Redis eviction hoặc thao tác cleanup rộng | Kiểm tra memory pressure, eviction và lệnh xóa |
-| Key không xuất hiện trong SCAN | Đang chọn sai database, prefix hoặc Redis endpoint | Kiểm tra connection factory, cluster và namespace runtime |
+| Users logged out after adding instances | New instances use a different namespace | Synchronize the namespace across all nodes |
+| Two applications overwrite or miss sessions | Sharing the default namespace | Assign a distinct namespace per application |
+| Staging reads production sessions | Shared Redis, namespace, or overly broad credentials | Separate endpoints/credentials and namespaces |
+| Changing namespace makes all old sessions vanish | New repository looks in a different keyspace | Plan a migration or accept user re-authentication |
+| Only some requests lose their session | Some nodes have different namespace/cookie settings | Compare runtime configuration across nodes |
+| Cookie is sent but repository misses the ID | Shared cookie name/path across apps or ID belongs to another namespace | Align cookie scope and namespace |
+| ACL rejects Redis commands | Policy lacks required key patterns, commands, or Pub/Sub channels | Check Redis logs and repository permissions |
+| Session data disappears before TTL | Redis eviction or overly broad cleanup operations | Check memory pressure, evictions, and delete commands |
+| Keys do not appear in SCAN | Wrong database, prefix, or Redis endpoint selected | Verify connection factory, cluster, and runtime namespace |
 
-## 11. Checklist trước khi đưa namespace vào production
+## 11. Checklist Before Moving a Namespace to Production
 
-Trước khi triển khai, hãy xác nhận:
+Before deploying, confirm:
 
-- Namespace có tên riêng cho từng ứng dụng và môi trường dùng chung Redis.
-- Mọi instance của cùng ứng dụng trong một môi trường dùng đúng một namespace.
-- Namespace không chứa session ID, email, token hoặc thông tin cá nhân.
-- Redis endpoint, credential, TLS và network policy phù hợp với môi trường.
-- Redis ACL cho phép đúng key pattern, command và channel cần thiết.
-- Cookie name, Domain và Path không gây xung đột giữa các ứng dụng trên cùng host.
-- Logical database chỉ được dùng khi Redis deployment hỗ trợ; Redis Cluster chỉ dùng database 0.
-- TTL, eviction policy, capacity và cleanup đã được kiểm thử.
-- Kế hoạch migration nêu rõ session cũ được giữ, di chuyển hay thu hồi.
-- Không dùng KEYS, FLUSHDB hoặc FLUSHALL như cách dọn namespace thông thường.
-- Có metric và cảnh báo cho lookup miss, lỗi Redis, serialization và xác thực lại.
+- Each application and environment sharing Redis has its own distinct namespace.
+- Every instance of the same application in an environment uses the exact same namespace.
+- The namespace contains no session IDs, emails, tokens, or personal information.
+- Redis endpoints, credentials, TLS, and network policies match the environment.
+- Redis ACLs permit the exact key patterns, commands, and channels required.
+- Cookie name, Domain, and Path do not conflict among applications on the same host.
+- Logical databases are only used where the Redis deployment supports them; Redis Cluster uses only database 0.
+- TTL, eviction policy, capacity, and cleanup have been tested.
+- Migration plans specify whether existing sessions are preserved, migrated, or revoked.
+- `KEYS`, `FLUSHDB`, and `FLUSHALL` are never used as routine namespace cleanup.
+- Metrics and alerts are in place for lookup misses, Redis errors, serialization issues, and re-authentications.
 
-Luồng định tuyến key có thể hình dung như sau:
+The key routing flow can be visualized as follows:
 
 ~~~mermaid
 flowchart TD
-    A[Request mang cookie session ID] --> B[Instance ứng dụng]
-    B --> C[SessionRepository của ứng dụng]
-    C --> D[Namespace được cấu hình]
-    D --> E[Redis keyspace riêng]
-    E --> F{Key session hợp lệ?}
-    F -->|Có| G[Đọc hoặc cập nhật session]
-    F -->|Không| H[Request không có session hợp lệ]
+    A[Request with session ID cookie] --> B[Application instance]
+    B --> C[Application SessionRepository]
+    C --> D[Configured namespace]
+    D --> E[Isolated Redis keyspace]
+    E --> F{Valid session key?}
+    F -->|Yes| G[Read or update session]
+    F -->|No| H[Request without valid session]
     G --> I[Response]
     H --> I
 ~~~
 
-Trong Spring Session, namespace là ranh giới tên key giúp nhiều ứng dụng và môi trường cùng sử dụng Redis mà không va chạm dữ liệu phiên. Hãy chọn namespace ổn định theo ứng dụng/môi trường, dùng cùng giá trị trên mọi instance, kết hợp ACL và hạ tầng phù hợp, đồng thời quản lý cookie riêng theo phạm vi trình duyệt. Khi đổi namespace, xem đó là một thay đổi vòng đời session có ảnh hưởng tới người dùng và cần kế hoạch migration rõ ràng.
+In Spring Session, a namespace is the key naming boundary that lets multiple applications and environments share Redis without colliding on session data. Pick a stable namespace by application and environment, use the exact same value across all instances, pair it with proper ACLs and infrastructure controls, and manage cookies independently by browser scope. When changing a namespace, treat it as a session lifecycle change affecting users that requires a clear migration plan.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Session — Redis Configuration](https://docs.spring.io/spring-session/reference/configuration/redis.html)
 - [Spring Session — RedisIndexedSessionRepository Javadoc](https://docs.spring.io/spring-session/reference/api/java/org/springframework/session/data/redis/RedisIndexedSessionRepository.html)
@@ -354,4 +354,3 @@ Trong Spring Session, namespace là ranh giới tên key giúp nhiều ứng d�
 - [Redis — Keyspace](https://redis.io/docs/latest/develop/use/keyspace/)
 - [Redis — ACL](https://redis.io/docs/latest/operate/oss_and_stack/management/security/acl/)
 - [Redis — SCAN](https://redis.io/docs/latest/commands/scan/)
-

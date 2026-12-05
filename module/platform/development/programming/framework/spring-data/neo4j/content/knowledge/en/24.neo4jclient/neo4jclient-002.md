@@ -1,12 +1,12 @@
-# Thực thi Cypher bằng query và bind tham số
+# Executing Cypher with query and Binding Parameters
 
-`Neo4jClient` là API của Spring Data Neo4j (SDN) nằm trên Neo4j Java Driver. Nó cho phép chạy Cypher trực tiếp, truyền tham số theo tên, đọc kết quả dưới dạng record hoặc map và tự ánh xạ kết quả thành kiểu Java. Client đặc biệt hữu ích khi repository method hoặc entity mapping tiêu chuẩn không diễn tả đủ một truy vấn nghiệp vụ.
+`Neo4jClient` is the Spring Data Neo4j (SDN) API built on top of the Neo4j Java Driver. It lets you run Cypher directly, pass named parameters, read results as records or maps, and map results to Java types manually. The client is especially useful when standard repository methods or entity mapping cannot fully express a business query.
 
-So với việc tự mở session bằng Java Driver, `Neo4jClient` tích hợp với transaction management của Spring và cung cấp API fluent thống nhất cho việc khai báo query, bind tham số và đọc kết quả. Ứng dụng Spring Boot thường đã có bean client được cấu hình sẵn, vì vậy service có thể inject trực tiếp thay vì tự tạo Driver hoặc Client mới.
+Compared to manually opening sessions with the Java Driver, `Neo4jClient` integrates with Spring's transaction management and provides a consistent fluent API for declaring queries, binding parameters, and reading results. A Spring Boot application typically already provides a configured client bean, so services can inject it directly rather than creating a new Driver or Client.
 
-## 1. Neo4jClient nằm ở đâu trong kiến trúc?
+## 1. Where Does Neo4jClient Sit in the Architecture?
 
-Repository phù hợp với các thao tác gắn với entity và các truy vấn có hợp đồng ổn định. `Neo4jClient` phù hợp khi cần viết Cypher cụ thể, trả về dữ liệu tổng hợp, map, DTO hoặc kết quả không phải entity. Client vẫn sử dụng Neo4j Driver để giao tiếp với server.
+Repositories fit entity-centric operations and queries with stable contracts. `Neo4jClient` fits when you need to write custom Cypher or return aggregated data, maps, DTOs, or non-entity results. The client still uses the Neo4j Driver to communicate with the server.
 
 ~~~mermaid
 flowchart TD
@@ -16,18 +16,18 @@ flowchart TD
     D --> E["Neo4j Server"]
 ~~~
 
-Hai biến thể client có cùng cách dùng tổng quát nhưng không tương thích API với nhau:
+The two client variants share the same general usage style but have incompatible APIs:
 
-| Client | Mô hình xử lý | Kết quả thường gặp |
+| Client | Processing model | Common return types |
 | --- | --- | --- |
-| `Neo4jClient` | Imperative, thực thi khi gọi terminal operation | `Optional`, `Collection`, `ResultSummary` |
-| `ReactiveNeo4jClient` | Reactive, truy vấn thực thi khi publisher được subscribe | `Mono`, `Flux` |
+| `Neo4jClient` | Imperative, executes when a terminal operation is called | `Optional`, `Collection`, `ResultSummary` |
+| `ReactiveNeo4jClient` | Reactive, query executes when the publisher is subscribed | `Mono`, `Flux` |
 
-Không trộn hai biến thể trong cùng một chuỗi gọi. Chọn client phù hợp với stack imperative hoặc reactive của ứng dụng.
+Do not mix the two variants in the same call chain. Choose the client that matches your application's imperative or reactive stack.
 
-## 2. Inject client vào service
+## 2. Injecting the Client into a Service
 
-Với Spring Boot và starter Neo4j được cấu hình, thông thường có thể inject `Neo4jClient` trực tiếp:
+With Spring Boot and the Neo4j starter configured, you can usually inject `Neo4jClient` directly:
 
 ~~~java
 import org.springframework.data.neo4j.core.Neo4jClient;
@@ -43,11 +43,11 @@ public class PersonQueryService {
 }
 ~~~
 
-Nếu tự tạo client, cần dùng cùng instance `Driver` với `Neo4jTransactionManager` khi muốn các truy vấn client tham gia transaction Spring. Tạo client từ một Driver khác có thể khiến thao tác không đồng bộ với transaction đang quản lý. Trong ứng dụng Boot thông thường, hãy ưu tiên bean được auto-configure.
+If you create the client yourself, you must use the same `Driver` instance as `Neo4jTransactionManager` when you want client queries to participate in Spring transactions. Creating a client from a different Driver can cause operations to fall outside the managed transaction. In a typical Boot application, prefer the auto-configured bean.
 
-## 3. Khai báo câu query
+## 3. Declaring the Query
 
-Bắt đầu bằng `query(String)` với câu Cypher có named parameter:
+Start with `query(String)` using a Cypher query with named parameters:
 
 ~~~java
 var result = neo4jClient.query("""
@@ -56,11 +56,11 @@ var result = neo4jClient.query("""
     """);
 ~~~
 
-Tên tham số được đặt sau ký hiệu `$`, ví dụ `$personId`. Phần tên tham số trong Cypher phải khớp với tên được bind trong Java. Named parameter giúp câu truy vấn dễ đọc và tách giá trị đầu vào khỏi cấu trúc Cypher.
+Parameter names are placed after the `$` symbol, for example `$personId`. The parameter name in Cypher must match the name bound in Java. Named parameters make queries easier to read and separate input values from Cypher structure.
 
-Client cũng hỗ trợ `query(Supplier<String>)`. Supplier được gọi muộn khi cần tạo câu query, hữu ích khi câu lệnh được dựng từ query builder hoặc Cypher-DSL. Dù dùng chuỗi hay Supplier, các giá trị đầu vào vẫn nên được truyền qua bind API.
+The client also supports `query(Supplier<String>)`. The supplier is invoked lazily when building the query, which is useful when the statement is constructed by a query builder or Cypher-DSL. Whether using a string or a Supplier, input values should still be passed through the bind API.
 
-Nếu ứng dụng dùng nhiều database, có thể chọn database đích bằng `.in("databaseName")` sau khi khai báo query:
+If the application uses multiple databases, you can select the target database with `.in("databaseName")` after declaring the query:
 
 ~~~java
 var rows = neo4jClient.query("MATCH (person:Person) RETURN person")
@@ -69,11 +69,11 @@ var rows = neo4jClient.query("MATCH (person:Person) RETURN person")
     .all();
 ~~~
 
-Nếu không gọi `.in(...)`, client sử dụng database mặc định của kết nối. Tên database phải đến từ cấu hình đáng tin cậy của ứng dụng; không lấy tùy ý từ request mà không kiểm tra quyền.
+If `.in(...)` is not called, the client uses the connection's default database. The database name must come from trusted application configuration; do not take it arbitrarily from a request without authorization checks.
 
-## 4. Bind một tham số đơn giản
+## 4. Binding a Simple Parameter
 
-Cách phổ biến nhất là gọi `.bind(value).to("parameterName")` cho từng tham số:
+The most common approach is calling `.bind(value).to("parameterName")` for each parameter:
 
 ~~~java
 import java.util.Map;
@@ -90,13 +90,13 @@ public Optional<Map<String, Object>> findPerson(String personId) {
 }
 ~~~
 
-Tên truyền vào `to("personId")` không có ký hiệu `$`. Giá trị `personId` được truyền riêng khỏi câu query, vì vậy ký tự đặc biệt trong giá trị không thể làm thay đổi cấu trúc Cypher.
+The name passed to `to("personId")` does not include the `$` symbol. The `personId` value is passed separately from the query string, so special characters in the value cannot alter the Cypher structure.
 
-Các kiểu đơn giản mà Neo4j Java Driver hỗ trợ có thể được bind trực tiếp, chẳng hạn chuỗi, boolean, số, kiểu ngày giờ, danh sách và map có giá trị hợp lệ. Khả năng chuyển đổi cuối cùng tuân theo các kiểu dữ liệu được Driver và Neo4j hỗ trợ.
+Simple types supported by the Neo4j Java Driver can be bound directly, such as strings, booleans, numbers, date/time types, lists, and maps with valid values. Final conversion behavior follows the data types supported by the Driver and Neo4j.
 
-### Bind nhiều tham số cùng lúc
+### Binding Multiple Parameters at Once
 
-Nếu có nhiều giá trị, dùng `bindAll(Map<String, Object>)`: 
+When you have multiple values, use `bindAll(Map<String, Object>)`: 
 
 ~~~java
 import java.util.Map;
@@ -118,15 +118,15 @@ var rows = neo4jClient.query("""
     .all();
 ~~~
 
-Key của map phải trùng tên named parameter trong Cypher và không có ký hiệu `$`. `bindAll` hữu ích khi tham số được chuẩn bị từ một object filter hoặc được gom trong service.
+Map keys must match the named parameters in Cypher without the `$` symbol. `bindAll` is helpful when parameters are prepared from a filter object or assembled in a service.
 
-Client ngăn việc bind trùng cùng một tên tham số, nhưng không tự kiểm tra đầy đủ rằng mọi placeholder trong query đã được bind hoặc map không có key thừa. Driver sẽ báo lỗi khi query thực thi nếu tham số bắt buộc còn thiếu hoặc giá trị không hợp lệ. Hãy kiểm tra hợp đồng giữa query và map ngay trong code và kiểm thử các nhánh điều kiện.
+The client prevents binding the same parameter name twice, but it does not fully verify that every placeholder in the query has been bound or that the map has no extra keys. The Driver will report an error at query execution time if a required parameter is missing or a value is invalid. Verify the contract between the query and the map in code and test all conditional branches.
 
-## 5. Bind object miền bằng mapping function
+## 5. Binding Domain Objects with a Mapping Function
 
-Nếu đầu vào là một object Java phức tạp, không nên giả định Driver có thể chuyển trực tiếp mọi object thành parameter. Dùng `.bind(object).with(mappingFunction)` để chuyển object thành `Map<String, Object>` chứa những named parameter mà query cần.
+If the input is a complex Java object, do not assume the Driver can directly convert every object into parameters. Use `.bind(object).with(mappingFunction)` to transform the object into a `Map<String, Object>` containing the named parameters required by the query.
 
-Ví dụ object lệnh tạo người và các kỹ năng:
+Example command object for creating a person and skills:
 
 ~~~java
 import java.util.List;
@@ -138,7 +138,7 @@ public record CreatePersonCommand(
 ) {}
 ~~~
 
-Query sử dụng `$id`, `$name` và `$skills`; mapping function tạo map tương ứng:
+The query uses `$id`, `$name`, and `$skills`; the mapping function creates the corresponding map:
 
 ~~~java
 import java.util.HashMap;
@@ -165,21 +165,21 @@ public ResultSummary createPerson(CreatePersonCommand command) {
 }
 ~~~
 
-Mapping function cần cung cấp các named parameter mà query sử dụng. Ví dụ này giả định các trường không null và danh sách kỹ năng đã được kiểm tra ở tầng nghiệp vụ. Nếu danh sách rỗng, `UNWIND []` không tạo dòng tiếp theo; node `Person` vẫn được MERGE và cập nhật trước bước `UNWIND`.
+The mapping function must provide the named parameters used by the query. This example assumes non-null fields and that the skills list has already been validated at the business layer. If the list is empty, `UNWIND []` produces no subsequent rows; the `Person` node is still merged and updated before the `UNWIND` step.
 
-Chỉ đưa các giá trị cần thiết vào parameter map. Không serialize toàn bộ object graph tùy ý rồi gửi xuống Driver; các entity có quan hệ, object lồng nhau hoặc kiểu domain riêng cần được chuyển đổi có chủ đích.
+Include only the necessary values in the parameter map. Do not serialize arbitrary entire object graphs and send them to the Driver; entities with relationships, nested objects, or custom domain types must be converted intentionally.
 
-## 6. Đọc kết quả bằng fetch()
+## 6. Reading Results with fetch()
 
-Sau khi khai báo query và bind tham số, gọi `fetch()` rồi chọn cách lấy kết quả:
+After declaring the query and binding parameters, call `fetch()` and choose how to retrieve results:
 
-| Terminal operation | Kết quả imperative | Ý nghĩa |
+| Terminal operation | Imperative result | Meaning |
 | --- | --- | --- |
-| `one()` | `Optional<T>` | Mong đợi chính xác một record |
-| `first()` | `Optional<T>` | Lấy record đầu tiên nếu có |
-| `all()` | `Collection<T>` | Lấy toàn bộ record |
+| `one()` | `Optional<T>` | Expects at most one record |
+| `first()` | `Optional<T>` | Retrieves the first record if present |
+| `all()` | `Collection<T>` | Retrieves all records |
 
-Ví dụ lấy một record dưới dạng map:
+Example of retrieving a single record as a map:
 
 ~~~java
 Optional<Map<String, Object>> person = neo4jClient.query("""
@@ -191,19 +191,19 @@ Optional<Map<String, Object>> person = neo4jClient.query("""
     .one();
 ~~~
 
-Mỗi map tương ứng với một record mà Cypher trả về; key là tên cột hoặc alias trong phần `RETURN`. Với truy vấn có nhiều dòng, dùng `all()`. Dùng `first()` chỉ khi nghiệp vụ chấp nhận lấy một kết quả đầu tiên và query có thứ tự xác định nếu thứ tự có ý nghĩa.
+Each map corresponds to one record returned by Cypher; keys are the column names or aliases in the `RETURN` clause. For multi-row queries, use `all()`. Use `first()` only when the business logic accepts taking the first result and the query has a deterministic order if ordering matters.
 
-`one()` phù hợp khi điều kiện truy vấn bảo đảm một kết quả duy nhất, chẳng hạn tìm theo ID đã có uniqueness constraint. Nếu query có thể trả nhiều record, hãy dùng `all()` hoặc sửa điều kiện truy vấn; không dựa vào `one()` để chọn ngẫu nhiên một dòng.
+`one()` is suitable when the query condition guarantees a unique result, such as looking up by an ID with a uniqueness constraint. If the query may return multiple records, use `all()` or refine the query condition; do not rely on `one()` to pick an arbitrary row.
 
-## 7. Ánh xạ record thành DTO với fetchAs()
+## 7. Mapping Records to DTOs with fetchAs()
 
-Khi kết quả có cấu trúc cố định, có thể dùng DTO thay cho `Map<String, Object>`. Khai báo kiểu kết quả:
+When the result has a fixed structure, you can use a DTO instead of `Map<String, Object>`. Declare the result type:
 
 ~~~java
 public record PersonSummary(String id, String name) {}
 ~~~
 
-Dùng `fetchAs()` để chọn kiểu và `mappedBy()` để chuyển từng record:
+Use `fetchAs()` to specify the type and `mappedBy()` to convert each record:
 
 ~~~java
 import java.util.Optional;
@@ -227,15 +227,15 @@ public Optional<PersonSummary> findSummary(String personId) {
 }
 ~~~
 
-`mappedBy` nhận một hàm với `TypeSystem` và `Record`. `TypeSystem` cung cấp thông tin kiểu của Driver; `Record` cho phép đọc các cột theo alias. Alias `id` và `name` trong Cypher phải khớp với key mà mapper đọc.
+`mappedBy` takes a function with `TypeSystem` and `Record`. `TypeSystem` provides Driver type information; `Record` lets you read columns by alias. The `id` and `name` aliases in Cypher must match the keys read by the mapper.
 
-Nếu một property có thể null, kiểm tra trước khi chuyển kiểu. Ví dụ `record.get("email").isNull()` cho biết giá trị vắng mặt; không gọi `asString()` một cách mù quáng với trường có thể null. Với danh sách hoặc map lồng nhau, dùng các phương thức chuyển đổi như `asList(...)` và ánh xạ từng phần tử theo kiểu mong muốn.
+If a property can be null, check before converting types. For example, `record.get("email").isNull()` indicates an absent value; do not blindly call `asString()` on nullable fields. For nested lists or maps, use conversion methods such as `asList(...)` and map each element to the desired type.
 
-`fetchAs()` không tự biến một map kết quả tùy ý thành entity SDN. Hàm `mappedBy` là nơi ứng dụng định nghĩa rõ cách tạo đối tượng. Nếu kết quả có node đã được mô hình hóa bằng `@Node`, có thể dùng `Neo4jMappingContext` để lấy mapping function tương ứng và tái sử dụng quy tắc ánh xạ của SDN.
+`fetchAs()` does not automatically turn an arbitrary result map into an SDN entity. The `mappedBy` function is where the application explicitly defines how to construct the object. If the result contains nodes already modeled with `@Node`, you can use `Neo4jMappingContext` to obtain the corresponding mapping function and reuse SDN's mapping rules.
 
-## 8. Thực thi lệnh ghi bằng run()
+## 8. Executing Write Commands with run()
 
-Nếu query không cần trả về các record mà chỉ cần thực hiện lệnh ghi, dùng `run()`. Với imperative client, kết quả là `ResultSummary`, chứa counters và thông tin thực thi:
+If a query does not need to return records and only needs to execute a write command, use `run()`. With the imperative client, the result is `ResultSummary`, which contains counters and execution metadata:
 
 ~~~java
 import org.neo4j.driver.summary.ResultSummary;
@@ -253,13 +253,13 @@ public long renamePerson(String personId, String newName) {
 }
 ~~~
 
-`propertiesSet()` cho biết số property được đặt theo counters của kết quả. Nếu cần biết node có tồn tại hay không hoặc muốn trả dữ liệu sau cập nhật, hãy thêm `RETURN` và dùng `fetch()` thay vì chỉ gọi `run()`.
+`propertiesSet()` reports the number of properties set according to the result counters. If you need to know whether the node existed or want to return data after updating, add `RETURN` and use `fetch()` instead of calling `run()`.
 
-Một lệnh `CREATE`, `MERGE`, `SET` hoặc `DELETE` không cần record kết quả thường là trường hợp phù hợp cho `run()`. Đừng dùng `run()` nếu caller cần đọc các cột mà query đã trả về.
+A `CREATE`, `MERGE`, `SET`, or `DELETE` statement that does not need returned records is typically the right fit for `run()`. Do not use `run()` if the caller needs to read columns returned by the query.
 
-## 9. Chạy query trong transaction Spring
+## 9. Running Queries Inside a Spring Transaction
 
-Một lợi ích quan trọng của `Neo4jClient` là tích hợp với transaction management của Spring. Có thể đặt thao tác client trong service có `@Transactional` để nhiều truy vấn tham gia cùng một đơn vị công việc:
+A key benefit of `Neo4jClient` is its integration with Spring transaction management. You can place client operations inside a service annotated with `@Transactional` so multiple queries participate in the same unit of work:
 
 ~~~java
 import org.springframework.data.neo4j.core.Neo4jClient;
@@ -297,13 +297,13 @@ public class PersonCommandService {
 }
 ~~~
 
-Khi hai truy vấn tham gia cùng transaction manager và cùng cấu hình Driver, nếu thao tác sau thất bại thì transaction có thể rollback cả thay đổi trước đó theo quy tắc rollback của Spring. Không mở một Driver/session độc lập bên trong service nếu muốn dùng chung transaction.
+When both queries share the same transaction manager and Driver configuration, if the second operation fails, the transaction can roll back the earlier change according to Spring's rollback rules. Do not open an independent Driver/session inside the service if you intend to share the transaction.
 
-Đối với thao tác chỉ đọc, có thể dùng `@Transactional(readOnly = true)` nếu phù hợp. Annotation transaction không thay thế kiểm tra quyền truy cập và không làm cho một query sai dữ liệu trở nên đúng.
+For read-only operations, you can use `@Transactional(readOnly = true)` when appropriate. Transaction annotations do not replace access control checks and do not make an incorrect data query valid.
 
-## 10. ReactiveNeo4jClient: cùng ý tưởng, publisher khác
+## 10. ReactiveNeo4jClient: Same Idea, Different Publishers
 
-Với ứng dụng reactive, inject `ReactiveNeo4jClient` và bind tham số theo cùng vocabulary:
+For reactive applications, inject `ReactiveNeo4jClient` and bind parameters using the same vocabulary:
 
 ~~~java
 import org.springframework.data.neo4j.core.ReactiveNeo4jClient;
@@ -332,11 +332,11 @@ public class ReactivePersonQueryService {
 }
 ~~~
 
-Reactive client trả `Mono` hoặc `Flux`; query chỉ được thực thi khi publisher được subscribe. Hãy trả publisher về tầng gọi và kết hợp bằng `map`, `flatMap`, `zip` hoặc operator phù hợp. Không gọi `.block()` trong service reactive để ép kết quả thành đồng bộ.
+The reactive client returns `Mono` or `Flux`; the query executes only when the publisher is subscribed to. Return the publisher to the caller and compose with `map`, `flatMap`, `zip`, or appropriate operators. Do not call `.block()` in a reactive service to force synchronous results.
 
-## 11. An toàn khi bind tham số và dựng query động
+## 11. Safety When Binding Parameters and Building Dynamic Queries
 
-Luôn bind giá trị đầu vào bằng named parameter. Ví dụ an toàn:
+Always bind input values using named parameters. Safe example:
 
 ~~~java
 neo4jClient.query("MATCH (p:Person {name: $name}) RETURN p")
@@ -345,61 +345,61 @@ neo4jClient.query("MATCH (p:Person {name: $name}) RETURN p")
     .all();
 ~~~
 
-Tránh nối chuỗi dữ liệu người dùng vào query:
+Avoid concatenating user data into queries:
 
 ~~~java
-// Không làm như vậy
+// Do not do this
 String cypher = "MATCH (p:Person {name: '" + userSuppliedName + "'}) RETURN p";
 ~~~
 
-Bind parameter dùng cho giá trị, không thay thế được tên label, relationship type, property key hoặc từ khóa sắp xếp. Nếu query cần chọn một trong nhiều label hoặc hướng sort, hãy whitelist lựa chọn hợp lệ rồi dùng query/template tương ứng. Không cho client tự đưa một đoạn Cypher tùy ý vào câu lệnh.
+Bind parameters work for values; they cannot replace label names, relationship types, property keys, or sort keywords. If a query needs to choose among several labels or sort directions, whitelist the valid choices and select the corresponding query/template. Do not allow clients to pass arbitrary Cypher fragments into a statement.
 
-Các nguyên tắc thực hành:
+Practical guidelines:
 
-- Bind mọi giá trị đầu vào bằng `$parameter` và `.bind(...).to(...)` hoặc `.bindAll(...)`.
-- Không ghép chuỗi user input vào literal Cypher.
-- Kiểm tra kiểu và kích thước danh sách/map trước khi bind.
-- Giới hạn quyền truy cập theo nghiệp vụ ở service và theo tài khoản Neo4j.
-- Chọn đúng database đích và không để người dùng tự do thay đổi database.
-- Không ghi mật khẩu hoặc token vào query string hay log.
+- Bind every input value with `$parameter` and `.bind(...).to(...)` or `.bindAll(...)`.
+- Never concatenate user input into Cypher literals.
+- Validate types and sizes of lists/maps before binding.
+- Enforce business-level authorization in services and database-level privileges on the Neo4j account.
+- Select the proper target database and never let users freely switch databases.
+- Never log or embed passwords or tokens in query strings.
 
-## 12. Lỗi thường gặp
+## 12. Common Mistakes
 
-| Hiện tượng | Nguyên nhân thường gặp | Cách xử lý |
+| Symptom | Common cause | Fix |
 | --- | --- | --- |
-| Driver báo thiếu parameter | Placeholder `$name` chưa được bind | Đối chiếu toàn bộ placeholder với tên trong `.to(...)` và `bindAll` |
-| Parameter không hợp lệ | Giá trị Java không được Driver hỗ trợ hoặc map có kiểu lồng nhau không hợp lệ | Chuyển thành kiểu scalar/list/map được Neo4j hỗ trợ |
-| `one()` báo nhiều kết quả | Query không bảo đảm một record | Dùng `all()` hoặc sửa điều kiện/constraint để bảo đảm duy nhất |
-| Mapper không đọc được cột | Alias trong `RETURN` không khớp key mapper truy cập | Đặt alias ổn định và kiểm tra record |
-| Giá trị null gây lỗi chuyển kiểu | Gọi `asString()`/`asLong()` trên giá trị null | Kiểm tra `isNull()` và xử lý null theo nghiệp vụ |
-| Query chạy ngoài transaction mong đợi | Dùng Driver khác với transaction manager hoặc tự mở session | Dùng client bean chia sẻ cùng Driver và Spring transaction |
-| Query động dễ bị injection | Ghép trực tiếp input vào chuỗi Cypher | Dùng bind parameter cho giá trị và whitelist phần cấu trúc |
+| Driver reports missing parameter | Placeholder `$name` was not bound | Cross-check all placeholders against names in `.to(...)` and `bindAll` |
+| Invalid parameter | Java value is unsupported by the Driver or map contains invalid nested types | Convert to scalar/list/map types supported by Neo4j |
+| `one()` reports multiple results | Query does not guarantee a single record | Use `all()` or adjust conditions/constraints to ensure uniqueness |
+| Mapper cannot read column | Alias in `RETURN` does not match the key accessed by the mapper | Use stable aliases and inspect the record |
+| Null value causes conversion error | Calling `asString()`/`asLong()` on a null value | Check `isNull()` and handle null according to business rules |
+| Query runs outside expected transaction | Using a different Driver from the transaction manager or opening sessions manually | Use the client bean sharing the same Driver and Spring transaction |
+| Dynamic query vulnerable to injection | Directly concatenating input into the Cypher string | Use bound parameters for values and whitelists for structural parts |
 
-## 13. Quy trình chọn terminal operation
+## 13. Process for Choosing a Terminal Operation
 
-1. Xác định query cần trả record hay chỉ cần thực thi lệnh.
-2. Nếu cần dữ liệu, chọn `fetch().one()`, `fetch().first()` hoặc `fetch().all()` theo cardinality.
-3. Nếu cần kiểu kết quả cố định, dùng `fetchAs(Type.class).mappedBy(...)`.
-4. Nếu query chỉ ghi và cần summary/counters, dùng `run()`.
-5. Bind đầy đủ các tham số và kiểm tra alias của mọi cột kết quả.
-6. Đặt các query cần tính nguyên tử trong transaction service phù hợp.
-7. Kiểm thử trường hợp không có kết quả, nhiều kết quả, null và tham số không hợp lệ.
+1. Determine whether the query needs to return records or only execute a command.
+2. If data is needed, choose `fetch().one()`, `fetch().first()`, or `fetch().all()` based on cardinality.
+3. If a fixed result type is needed, use `fetchAs(Type.class).mappedBy(...)`.
+4. If the query is write-only and needs summary/counters, use `run()`.
+5. Bind all parameters completely and verify aliases for every returned column.
+6. Place queries requiring atomicity inside an appropriate transactional service method.
+7. Test cases for zero results, multiple results, nulls, and invalid parameters.
 
-## 14. Bài tập tự kiểm tra
+## 14. Self-Check Exercises
 
-1. `Neo4jClient` khác việc dùng trực tiếp Neo4j Java Driver ở điểm nào trong ứng dụng Spring?
-2. Viết query tìm `Person` theo ID và bind giá trị `personId` bằng fluent API.
-3. Khi nào nên dùng `bindAll(Map<String, Object>)` thay vì bind từng tham số?
-4. `.bind(object).with(...)` giải quyết vấn đề gì khi object Java không phải kiểu Driver hỗ trợ trực tiếp?
-5. Phân biệt `fetch().one()`, `fetch().first()` và `fetch().all()`.
-6. Khi nào dùng `fetchAs(...).mappedBy(...)` thay cho `Map<String, Object>`?
-7. Vì sao lệnh ghi không cần record nên kết thúc bằng `run()`?
-8. Điều kiện nào cần được bảo đảm để Neo4jClient tham gia transaction Spring?
-9. Vì sao bind parameter không thể thay thế label hoặc property key động?
+1. How does `Neo4jClient` differ from using the Neo4j Java Driver directly in a Spring application?
+2. Write a query to find a `Person` by ID and bind the `personId` value using the fluent API.
+3. When should you use `bindAll(Map<String, Object>)` instead of binding each parameter individually?
+4. What problem does `.bind(object).with(...)` solve when a Java object is not directly supported by the Driver?
+5. Distinguish between `fetch().one()`, `fetch().first()`, and `fetch().all()`.
+6. When should you use `fetchAs(...).mappedBy(...)` instead of `Map<String, Object>`?
+7. Why should write commands that do not need records end with `run()`?
+8. What condition must be met for `Neo4jClient` to participate in a Spring transaction?
+9. Why can't bind parameters replace dynamic labels or property keys?
 
-Khi hoàn thành bài học, bạn cần có thể khai báo Cypher bằng `query`, bind giá trị an toàn, chọn cách lấy kết quả phù hợp và tự ánh xạ DTO khi cần. Bạn cũng cần hiểu cách Neo4jClient tham gia transaction Spring để sử dụng truy vấn tùy chỉnh trong tầng dữ liệu đồ thị một cách có kiểm soát.
+Upon completing this lesson, you should be able to declare Cypher with `query`, bind values safely, choose the appropriate result retrieval method, and manually map DTOs when needed. You should also understand how `Neo4jClient` participates in Spring transactions so you can use custom queries in the graph data layer in a controlled manner.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Data Neo4j – Neo4jClient](https://docs.spring.io/spring-data/neo4j/reference/appendix/neo4j-client.html)
 - [Neo4j Java Driver – Values and parameters](https://neo4j.com/docs/java-manual/current/query-simple/)

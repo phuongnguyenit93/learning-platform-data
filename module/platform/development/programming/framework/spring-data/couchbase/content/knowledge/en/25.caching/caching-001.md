@@ -1,88 +1,88 @@
-# Phân biệt lưu trữ tài liệu và Spring Cache abstraction
+# Distinguishing Document Persistence from the Spring Cache Abstraction
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **document persistence** trong Couchbase với **Spring Cache abstraction** ở mức phương thức, kể cả khi cùng sử dụng Couchbase Server để lưu dữ liệu.
-2. Giải thích vai trò của `@Document`, `CouchbaseRepository`, `CouchbaseOperations`/`CouchbaseTemplate`, `CacheManager` và `@Cacheable` trong một kiến trúc có nguồn dữ liệu chính và bộ nhớ đệm.
-3. Sử dụng `@EnableCaching`, `@Cacheable`, `@CachePut`, `@CacheEvict` cùng một cache provider được cấu hình rõ, tránh nhầm cache hit với đọc trực tiếp document nghiệp vụ.
-4. Thiết kế cache key có namespace và tenant, thời gian hết hạn (TTL), invalidation sau cập nhật và chiến lược xử lý stale data.
-5. Đánh giá chi phí, tính nhất quán, CAS, Query Service, secondary index, transaction và giới hạn của cache khi nhiều ứng dụng cùng truy cập dữ liệu.
-6. Thực hiện một ví dụ Spring Boot với Couchbase-backed Spring Cache, đọc/ghi document nghiệp vụ và kiểm thử các trường hợp hit, miss, expiry, update, lỗi và đa instance.
+1. Distinguish **document persistence** in Couchbase from the method-level **Spring Cache abstraction**, even when both use Couchbase Server to store data.
+2. Explain the roles of `@Document`, `CouchbaseRepository`, `CouchbaseOperations`/`CouchbaseTemplate`, `CacheManager`, and `@Cacheable` in an architecture with a primary data source and a cache.
+3. Use `@EnableCaching`, `@Cacheable`, `@CachePut`, and `@CacheEvict` with an explicitly configured cache provider, avoiding confusion between a cache hit and reading a business document directly.
+4. Design cache keys with namespaces and tenants, time-to-live (TTL), post-update invalidation, and stale data handling strategies.
+5. Evaluate cost, consistency, CAS, the Query Service, secondary indexes, transactions, and cache limitations when multiple applications access data concurrently.
+6. Implement a Spring Boot example with a Couchbase-backed Spring Cache, read/write business documents, and test scenarios for hits, misses, expiry, updates, errors, and multiple instances.
 
-**Phạm vi module:** `SPRING_DATA_COUCHBASE` xây dựng tầng truy cập Couchbase qua document mapping, repository, `CouchbaseTemplate` và SQL++. Module cũng nghiên cứu bucket/scope/collection, chỉ mục, TTL, CAS, giao dịch và lựa chọn reactive API. Trong chương **Bộ nhớ đệm**, bài học này đặt nền tảng khái niệm để không nhầm **Couchbase là database lưu document nghiệp vụ** với **Spring Cache là cơ chế tăng tốc, có thể dùng Couchbase làm nơi chứa bản sao kết quả**.
+**Module scope:** `SPRING_DATA_COUCHBASE` builds the Couchbase access layer through document mapping, repositories, `CouchbaseTemplate`, and SQL++. The module also covers buckets/scopes/collections, indexes, TTL, CAS, transactions, and reactive API choices. In the **Caching** chapter, this lesson establishes the conceptual foundation so you do not confuse **Couchbase as the database storing business documents** with **Spring Cache as an acceleration mechanism that may use Couchbase to store copies of results**.
 
-> **Nguyên tắc cốt lõi:** Việc lưu một entity bằng `repository.save(entity)` **không tự làm cho nó trở thành một cache entry**. Ngược lại, kết quả được giữ bởi `@Cacheable` **không tự trở thành dữ liệu nghiệp vụ đáng tin cậy để cập nhật, giao dịch hoặc kiểm tra CAS**.
+> **Core principle:** Saving an entity with `repository.save(entity)` **does not automatically make it a cache entry**. Conversely, a result held by `@Cacheable` **does not automatically become reliable business data for updates, transactions, or CAS checks**.
 
-## 1. Hai lớp có thể cùng dùng Couchbase nhưng hợp đồng khác nhau
+## 1. Two Layers Can Share Couchbase Yet Have Different Contracts
 
-Giả sử hệ thống bán hàng có sản phẩm `product::tenant-42::P1001`. Dữ liệu chính được lưu trong collection `catalog.products`:
+Suppose an e-commerce system has a product `product::tenant-42::P1001`. The primary data is stored in the `catalog.products` collection:
 
 ```json
 {
   "_class": "com.example.catalog.ProductDocument",
   "tenantId": "tenant-42",
   "sku": "P1001",
-  "name": "Bàn phím cơ",
+  "name": "Mechanical keyboard",
   "priceCents": 159900,
   "active": true
 }
 ```
 
-Document ID `product::tenant-42::P1001` nằm ở metadata của Couchbase. Trong ví dụ nhiều tenant, ID chứa tenant để hai tenant có cùng SKU không trùng document key. Dữ liệu trong document này là **nguồn sự thật** (*source of truth*) của nghiệp vụ: cập nhật sản phẩm, kiểm tra phiên bản, ghi audit và những quy tắc retention phải dựa trên mô hình persistence.
+The document ID `product::tenant-42::P1001` lives in Couchbase metadata. In a multi-tenant example, the ID includes the tenant so two tenants with the same SKU do not collide on document keys. The data in this document is the business **source of truth**: product updates, version checks, audit logging, and retention rules must rely on the persistence model.
 
-Trang danh mục lại chỉ cần trả một đối tượng nhỏ:
+Meanwhile, the catalog listing page only needs to return a small object:
 
 ```json
 {
   "sku": "P1001",
-  "displayName": "Bàn phím cơ",
+  "displayName": "Mechanical keyboard",
   "priceCents": 159900
 }
 ```
 
-Kết quả đọc này có thể **được tính từ entity** rồi lưu tạm qua Spring Cache. Nếu sử dụng `CouchbaseCacheManager`, bản sao cache cũng có thể được lưu trong Couchbase, nhưng thuộc **namespace và vòng đời khác** với document sản phẩm.
+This read result can be **computed from the entity** and temporarily stored via Spring Cache. If you use `CouchbaseCacheManager`, the cached copy can also be stored in Couchbase, but under a **different namespace and lifecycle** from the product document.
 
-| Tiêu chí | Lưu trữ document nghiệp vụ | Spring Cache abstraction |
+| Criterion | Business Document Persistence | Spring Cache Abstraction |
 | --- | --- | --- |
-| Hợp đồng | Đọc/ghi trạng thái nghiệp vụ của document | Giữ và tái sử dụng **kết quả gọi phương thức** |
-| API điển hình | `repository.save/findById`, `operations.insertById/findByQuery` | `@Cacheable`, `@CachePut`, `@CacheEvict`, `CacheManager` |
-| Khóa | Document ID trong bucket/scope/collection | Cache name + key sinh từ tham số/method |
-| Tính đúng dữ liệu | Phải bảo toàn invariant, CAS, transaction, retention | Có thể bị miss, stale, evict hoặc hết hạn; phải tải lại được |
-| Nguồn dữ liệu | **Nguồn sự thật** hoặc bản ghi domain đã được xác định rõ | **Bản sao/tính toán lại được** từ nguồn sự thật |
-| TTL | Theo chính sách vòng đời dữ liệu nghiệp vụ | Theo thời gian được phép sử dụng kết quả cache |
-| Khi mất dữ liệu | Có thể là sự cố nghiệp vụ nghiêm trọng | Thường phải có khả năng tính/lấy lại từ source |
-| Tính nhất quán | Được xác định bởi KV/CAS/transaction/SQL++ consistency | Phụ thuộc TTL, invalidation, race và cache provider |
-| Provider | Couchbase Server qua SDK/Spring Data | Có thể là Couchbase, Redis, Caffeine, cache in-memory… |
+| Contract | Read/write business state of a document | Hold and reuse **method invocation results** |
+| Typical APIs | `repository.save/findById`, `operations.insertById/findByQuery` | `@Cacheable`, `@CachePut`, `@CacheEvict`, `CacheManager` |
+| Key | Document ID in bucket/scope/collection | Cache name + key generated from parameters/method |
+| Data correctness | Must preserve invariants, CAS, transactions, retention | May miss, go stale, be evicted, or expire; must be reloadable |
+| Data source | **Source of truth** or well-defined domain record | **Copy/recomputable** from the source of truth |
+| TTL | Governed by business data lifecycle policy | Governed by how long cached results are allowed to be served |
+| On data loss | Can be a severe business incident | Must generally be recomputable/fetchable from source |
+| Consistency | Determined by KV/CAS/transaction/SQL++ consistency | Depends on TTL, invalidation, races, and cache provider |
+| Provider | Couchbase Server via SDK/Spring Data | Can be Couchbase, Redis, Caffeine, in-memory cache, etc. |
 
-**Lưu ý:** Couchbase có thể tự lưu những document với TTL để dùng như cache theo nghĩa ứng dụng. Nhưng **chỉ khi đi qua giao diện Spring `Cache`/`CacheManager` hoặc các annotation cache đã được cấu hình**, dữ liệu mới thuộc phạm vi Spring Cache abstraction. Hai khái niệm có thể dùng cùng công nghệ lưu trữ mà không phải cùng một lớp lập trình.
+**Note:** Couchbase can store documents with a TTL to act as a cache in an application sense. However, **only when data goes through Spring's `Cache`/`CacheManager` interface or configured cache annotations** does it belong to the Spring Cache abstraction. The two concepts can share the same storage technology without being the same programming layer.
 
-### Hình dung kiến trúc
+### Architecture Visualization
 
 ```mermaid
 flowchart TD
     A["HTTP / Application caller"] --> B["ProductReadService.getView(tenant, sku)"]
     B --> C["Spring Cache interceptor"]
-    C --> D{"Cache key đã tồn tại?"}
-    D -- "Hit" --> E["Trả ProductView đã lưu"]
-    D -- "Miss" --> F["Thực thi method thật"]
+    C --> D{"Does cache key exist?"}
+    D -- "Hit" --> E["Return cached ProductView"]
+    D -- "Miss" --> F["Execute actual method"]
     F --> G["CouchbaseRepository / Template"]
-    G --> H["catalog.products<br/>Document nguồn sự thật"]
-    F --> I["Chuyển entity thành ProductView"]
-    I --> J["Đưa kết quả vào Spring Cache"]
-    J --> K["cache_entries<br/>Cache value có expiry"]
-    E --> L["Phản hồi"]
+    G --> H["catalog.products<br/>Source-of-truth document"]
+    F --> I["Map entity to ProductView"]
+    I --> J["Store result in Spring Cache"]
+    J --> K["cache_entries<br/>Cache value with expiry"]
+    E --> L["Response"]
     J --> L
 ```
 
-Sơ đồ mô tả **cache-aside qua interceptor** ở mức khái niệm. Khi hit, body của method gắn `@Cacheable` có thể không chạy; khi miss, method đọc nguồn dữ liệu, tính kết quả rồi provider lưu kết quả theo key.
+The diagram illustrates **cache-aside via an interceptor** at a conceptual level. On a hit, the body of a method annotated with `@Cacheable` may not run; on a miss, the method reads the data source, computes the result, and the provider stores the result under the key.
 
-## 2. Lưu trữ document: đọc/ghi bằng Spring Data Couchbase
+## 2. Document Persistence: Reading/Writing with Spring Data Couchbase
 
-### 2.1. Entity là hợp đồng lưu trữ, không phải cache entry
+### 2.1. An Entity Is a Persistence Contract, Not a Cache Entry
 
-Ví dụ entity sản phẩm:
+Example product entity:
 
 ```java
 package com.example.catalog;
@@ -155,13 +155,13 @@ public class ProductDocument {
 }
 ```
 
-- `@Document` đánh dấu entity ánh xạ sang Couchbase document.
-- `@Scope` và `@Collection` xác định vị trí mặc định bên trong bucket được cấu hình.
-- `@Id` map document key, không đòi JSON chứa field `id` thông thường.
-- `@Version` giữ CAS metadata để cơ chế optimistic locking của Spring Data nhận biết xung đột khi ghi được hỗ trợ.
-- Các property khác là **dữ liệu nguồn** mà nghiệp vụ có thể xác thực và cập nhật.
+- `@Document` marks the entity as mapped to a Couchbase document.
+- `@Scope` and `@Collection` specify the default location within the configured bucket.
+- `@Id` maps the document key without requiring a typical `id` field inside the JSON body.
+- `@Version` holds CAS metadata so Spring Data's optimistic locking mechanism detects conflicts on supported writes.
+- The other properties are **source data** that business logic can validate and update.
 
-Ví dụ repository:
+Example repository:
 
 ```java
 package com.example.catalog;
@@ -173,7 +173,7 @@ public interface ProductRepository
 }
 ```
 
-Đọc theo ID:
+Reading by ID:
 
 ```java
 ProductDocument product = repository
@@ -181,11 +181,11 @@ ProductDocument product = repository
         .orElseThrow();
 ```
 
-Lệnh này đi đến KV document nguồn, dù ứng dụng có bật `@EnableCaching` hay không. **Không có cơ chế tự động tạo cache chỉ nhờ khai báo `@Document` hoặc kế thừa `CouchbaseRepository`.**
+This call goes straight to the source KV document, whether or not the application has `@EnableCaching` enabled. **There is no automatic cache creation simply by declaring `@Document` or extending `CouchbaseRepository`.**
 
-### 2.2. Template vẫn có thể dùng TTL mà không phải Spring Cache
+### 2.2. Templates Can Still Use TTL Without Being Spring Cache
 
-Giả sử một token chỉ được lưu 15 phút:
+Suppose a token should only be stored for 15 minutes:
 
 ```java
 CheckoutToken stored = operations
@@ -194,46 +194,46 @@ CheckoutToken stored = operations
         .one(token);
 ```
 
-`CheckoutToken` ở ví dụ là entity riêng, `token` là instance hợp lệ và `operations` là `CouchbaseOperations` đã inject. Tùy chọn `withExpiry` đặt TTL **trên document được ghi**. Điều đó **không** đồng nghĩa method nào đó đã được cache thông qua Spring Cache.
+In this example, `CheckoutToken` is a separate entity, `token` is a valid instance, and `operations` is an injected `CouchbaseOperations`. The `withExpiry` option sets the TTL **on the written document**. That does **not** mean any method is being cached via Spring Cache.
 
-Tương tự, `@Document(expiry = 900)` là chính sách vòng đời của entity được mapping. Hai cách đặt expiry cùng sử dụng khả năng hết hạn của Couchbase Server nhưng phục vụ **hợp đồng khác nhau** với TTL của cache entry.
+Similarly, `@Document(expiry = 900)` is a lifecycle policy on the mapped entity. Both ways of setting expiry use Couchbase Server's expiration feature, yet serve **different contracts** from a cache entry's TTL.
 
-### 2.3. Document ID không phải cache key
+### 2.3. A Document ID Is Not a Cache Key
 
-Trong collection `catalog.products`, document có ID `product::tenant-42::P1001`. Một cache có tên `productById` và key `tenant-42:P1001` có thể tạo khóa lưu vật lý kèm prefix cache name, ví dụ dạng:
+In the `catalog.products` collection, the document has ID `product::tenant-42::P1001`. A cache named `productById` with key `tenant-42:P1001` may produce a physical storage key with the cache name prefix, for example:
 
 ```text
 productById::tenant-42:P1001
 ```
 
-Đây chỉ là hình dung; chi tiết prefix/serialization phụ thuộc `CouchbaseCacheConfiguration` và converter của cache provider. Không dựa vào format đó làm API lâu dài hoặc tự sửa trực tiếp cache document qua repository sản phẩm.
+This is only illustrative; exact prefixing/serialization details depend on `CouchbaseCacheConfiguration` and the cache provider's converter. Do not rely on that format as a stable API or manually edit cache documents directly through the product repository.
 
-Dùng cache collection riêng (ví dụ `cache_entries`) giúp quan sát, phân quyền và quản lý vòng đời rõ ràng hơn so với trộn cache entry với document nghiệp vụ trong một collection.
+Using a dedicated cache collection (such as `cache_entries`) makes observability, access control, and lifecycle management clearer than mixing cache entries with business documents in one collection.
 
-## 3. Spring Cache abstraction hoạt động ở mức phương thức
+## 3. The Spring Cache Abstraction Operates at the Method Level
 
-Spring Framework cung cấp `org.springframework.cache.Cache` và `CacheManager` cùng các annotation. Nó **không quy định provider phải lưu ở đâu**; provider có thể nằm trong JVM, Redis, Couchbase hoặc nơi khác.
+Spring Framework provides `org.springframework.cache.Cache`, `CacheManager`, and caching annotations. It **does not mandate where the provider stores entries**; the provider can reside in the JVM, Redis, Couchbase, or elsewhere.
 
-### 3.1. @Cacheable: có cache thì không chạy body
+### 3.1. `@Cacheable`: When Cached, the Body Does Not Execute
 
 ```java
 @Cacheable(cacheNames = "productById",
            key = "#tenantId + ':' + #sku")
 public ProductView getView(String tenantId, String sku) {
-    // Đọc nguồn dữ liệu, map và trả kết quả.
+    // Read the data source, map, and return the result.
 }
 ```
 
-Khi interceptor được kích hoạt bởi Spring proxy:
+When the interceptor is triggered by the Spring proxy:
 
-1. Tạo key từ tham số.
-2. Hỏi cache `productById`.
-3. **Hit:** trả giá trị đã lưu; method body không được thực thi.
-4. **Miss:** gọi method body, rồi lưu kết quả nếu cấu hình cho phép.
+1. Build the key from parameters.
+2. Query the `productById` cache.
+3. **Hit:** return the stored value; the method body is not executed.
+4. **Miss:** invoke the method body, then store the result if configuration allows.
 
-Điều này **không** có nghĩa giá trị cache luôn mới nhất so với document nguồn. Một bản ghi đã bị sửa có thể còn trong cache nếu chưa hết TTL hoặc chưa được evict.
+This does **not** guarantee the cached value is always up to date with the source document. A modified record can remain in the cache until its TTL expires or it is evicted.
 
-### 3.2. @CachePut: method vẫn chạy và cập nhật cache
+### 3.2. `@CachePut`: The Method Always Runs and Updates the Cache
 
 ```java
 @CachePut(cacheNames = "productById",
@@ -243,40 +243,40 @@ public ProductView rebuildView(String tenantId, String sku) {
 }
 ```
 
-`@CachePut` **luôn thực thi method** rồi đặt kết quả vào cache khi kết thúc thành công. Nó **không tự gọi `repository.save`** và không tự persist document nguồn. Vì vậy, nếu `rebuildView` chỉ tạo DTO từ tính toán, nó chỉ làm mới cache result.
+`@CachePut` **always executes the method** and puts the result into the cache upon successful completion. It **does not automatically call `repository.save`** and does not persist source documents on its own. Therefore, if `rebuildView` only builds a computed DTO, it only refreshes the cached result.
 
-### 3.3. @CacheEvict: xóa bản sao cache, không xóa entity
+### 3.3. `@CacheEvict`: Removes the Cached Copy, Not the Entity
 
 ```java
 @CacheEvict(cacheNames = "productById",
             key = "#tenantId + ':' + #sku")
 public void invalidateView(String tenantId, String sku) {
-    // Chỉ minh họa trigger eviction.
+    // Illustrates triggering eviction only.
 }
 ```
 
-Evict cache key **không xóa** `product::tenant-42::P1001` khỏi `catalog.products`. Muốn xóa document sản phẩm, phải có lệnh nghiệp vụ riêng như `repository.deleteById(...)` hoặc `operations.removeById(...)` kèm kiểm tra quyền và điều kiện nghiệp vụ.
+Evicting a cache key **does not delete** `product::tenant-42::P1001` from `catalog.products`. To delete the product document, you must issue a separate business operation such as `repository.deleteById(...)` or `operations.removeById(...)` along with authorization and business checks.
 
-Mặc định `@CacheEvict` thực hiện sau khi method kết thúc bình thường. Có option `beforeInvocation = true`, nhưng xóa trước khi biết mutation có thành công hay không thường không giải quyết được vấn đề nhất quán. Chọn thời điểm evict dựa trên giao dịch và cache manager.
+By default, `@CacheEvict` runs after the method completes normally. There is a `beforeInvocation = true` option, but evicting before knowing whether the mutation succeeded usually does not solve consistency issues. Choose eviction timing based on your transaction and cache manager setup.
 
-### 3.4. Bảng quyết định annotation
+### 3.4. Annotation Decision Table
 
-| Annotation/API | Thực thi body method? | Thay đổi dữ liệu nào? | Có bảo đảm DB commit không? |
+| Annotation/API | Executes Method Body? | Which Data Changes? | Guarantees DB Commit? |
 | --- | --- | --- | --- |
-| `@Cacheable` | **Không** nếu cache hit | Cache miss có thể ghi cache result | Không |
-| `@CachePut` | **Có** | Ghi/ghi đè cache result | Không |
-| `@CacheEvict` | **Có** (trừ logic gọi khác) | Xóa cache entry theo key hoặc allEntries nếu cấu hình | Không |
-| `@Caching` | Theo các annotation thành phần | Kết hợp nhiều hành động cache | Không |
-| `CacheManager.getCache(...).evict(key)` | Không liên quan body method | Evict trực tiếp qua provider | Không |
-| `repository.save(entity)` | Lời gọi CRUD bình thường | Document nghiệp vụ | Chỉ theo contract database/transaction |
+| `@Cacheable` | **No** on cache hit | Cache miss may write cached result | No |
+| `@CachePut` | **Yes** | Writes/overwrites cached result | No |
+| `@CacheEvict` | **Yes** (unless caller logic skips it) | Deletes cache entry by key, or allEntries if configured | No |
+| `@Caching` | Follows component annotations | Combines multiple cache actions | No |
+| `CacheManager.getCache(...).evict(key)` | Independent of method body | Evicts directly via provider | No |
+| `repository.save(entity)` | Normal CRUD call | Business document | Only per database/transaction contract |
 
-## 4. Bật Spring Cache và chọn provider thật sự
+## 4. Enabling Spring Cache and Selecting the Actual Provider
 
-Muốn sử dụng annotation cache, cần bật cache infrastructure bằng `@EnableCaching`, đồng thời chọn một `CacheManager` phù hợp.
+To use cache annotations, you must enable cache infrastructure with `@EnableCaching` and select an appropriate `CacheManager`.
 
-### 4.1. Spring Boot tự cấu hình Couchbase-backed cache
+### 4.1. Spring Boot Auto-Configuring a Couchbase-Backed Cache
 
-Với dự án có Spring Cache và Spring Data Couchbase thích hợp, Spring Boot có thể auto-configure `CouchbaseCacheManager`. Ví dụ cấu hình:
+In a project with the proper Spring Cache and Spring Data Couchbase dependencies, Spring Boot can auto-configure `CouchbaseCacheManager`. Example configuration:
 
 ```java
 import org.springframework.cache.annotation.EnableCaching;
@@ -304,18 +304,18 @@ spring:
       expiration: 5m
 ```
 
-Với Spring Boot phiên bản hỗ trợ các property trên, `spring.cache.type: couchbase` giúp xác định rõ provider; `spring.cache.cache-names` khai báo tên cache, còn `spring.cache.couchbase.expiration` đặt thời gian hết hạn mặc định cho cache entries.
+On Spring Boot versions supporting these properties, `spring.cache.type: couchbase` explicitly specifies the provider; `spring.cache.cache-names` declares cache names, and `spring.cache.couchbase.expiration` sets the default expiration time for cache entries.
 
-**Cần chú ý:**
+**Pay attention to:**
 
-- Phải có dependency cần thiết cho Spring Cache (ví dụ `spring-boot-starter-cache`) cùng Spring Data Couchbase.
-- Nếu ứng dụng có nhiều provider hoặc `CacheManager` riêng, kiểm tra bean thực tế được Spring sử dụng. Chỉ vì datasource là Couchbase **không có nghĩa mọi annotation cache luôn ghi vào Couchbase**.
-- Những property/auto-configuration cụ thể có thể thay đổi giữa các nhánh Spring Boot; đối chiếu đúng phiên bản dự án.
-- Tạo trước bucket/scope/collection tương ứng và cấp quyền. Không đưa password thật vào source code.
+- You must include the required Spring Cache dependency (e.g., `spring-boot-starter-cache`) alongside Spring Data Couchbase.
+- If the application has multiple providers or a custom `CacheManager`, verify the actual bean Spring uses. Simply having Couchbase as your data source **does not mean every cache annotation writes to Couchbase**.
+- Exact property names and auto-configuration behavior can vary across Spring Boot branches; check against your project's version.
+- Pre-create the corresponding bucket/scope/collection and grant permissions. Never hardcode real passwords in source code.
 
-### 4.2. Cấu hình bằng CouchbaseCacheManager rõ từng cache
+### 4.2. Configuring Per-Cache Settings Explicitly with `CouchbaseCacheManager`
 
-Khi muốn kiểm soát TTL và collection cho từng cache, có thể khai báo bean thủ công:
+When you need per-cache control over TTL and collections, you can declare the bean manually:
 
 ```java
 package com.example.catalog;
@@ -360,31 +360,31 @@ public class CatalogCacheConfig {
 }
 ```
 
-**Chọn một phương án:** Đây là cấu hình bean **thay thế** auto-configuration mặc định của Boot, không phải bước bắt buộc chạy thêm bên cạnh một `CouchbaseCacheManager` đã do framework tạo. Với bean tự khai báo, đảm bảo không còn hai cache manager cùng tên hoặc cấu hình trái nhau.
+**Pick one approach:** This bean configuration **replaces** Boot's default auto-configuration, rather than being an extra step run alongside a framework-created `CouchbaseCacheManager`. With a manually declared bean, ensure there are no duplicate cache managers with the same name or conflicting configurations.
 
-- `CouchbaseCacheConfiguration.entryExpiry(Duration)` điều khiển **TTL của cache entry**.
-- `collection("cache_entries")` chọn collection cho cache trong phạm vi bucket/scope mà client factory quản lý. Nó không chuyển entity `@Collection("products")` sang cache collection.
-- `disableCachingNullValues()` ngăn lưu null; cần xác minh contract của các method cache có thể trả null.
-- `transactionAware()` đồng bộ thao tác **put/evict** với transaction Spring phù hợp, nhưng **không biến cache read thành snapshot transaction hoặc làm write DB và cache có một commit nguyên tử xuyên hai cơ chế**.
-- Tên các method được minh họa theo Javadoc Spring Data Couchbase hiện đại; kiểm tra dependency version trước khi chạy code production.
+- `CouchbaseCacheConfiguration.entryExpiry(Duration)` controls the **cache entry TTL**.
+- `collection("cache_entries")` selects the collection for the cache within the bucket/scope managed by the client factory. It does not move `@Collection("products")` entities into the cache collection.
+- `disableCachingNullValues()` prevents caching null; verify the contracts of cached methods that might return null.
+- `transactionAware()` synchronizes **put/evict** operations with compatible Spring transactions, but **does not turn cache reads into transactional snapshots or make DB writes and cache writes a single atomic commit across both mechanisms**.
+- Method names reflect modern Spring Data Couchbase Javadoc; verify your dependency version before running in production.
 
-**Điều kiện cấu hình collection:** Factory thường gắn với một bucket và scope. Nếu cache nằm trong scope khác với nguồn dữ liệu, hãy sử dụng một factory/template với scope được chọn đúng hoặc hạ tầng writer tương ứng. Đừng cho rằng `collection("cache_entries")` tự chọn scope mới.
+**Collection configuration precondition:** A factory is usually bound to one bucket and scope. If the cache lives in a different scope from the source data, use a factory/template configured with the proper scope or a dedicated writer setup. Do not assume `collection("cache_entries")` automatically switches to a new scope.
 
-### 4.3. Lựa chọn provider là một quyết định kiến trúc
+### 4.3. Choosing a Provider Is an Architectural Decision
 
-Có thể dùng Couchbase để lưu cả dữ liệu nguồn và cache, nhưng khi đó mỗi cache hit vẫn cần **một lượt KV đến Couchbase**; nó không giống cache trong RAM của chính JVM.
+You can use Couchbase to store both source data and cache data, but each cache hit then still requires **a KV round trip to Couchbase**; it is not like an in-process JVM RAM cache.
 
-Couchbase-backed Spring Cache hữu ích khi:
+Couchbase-backed Spring Cache is useful when:
 
-- Cần một cache dùng chung giữa nhiều application instance.
-- Kết quả gốc rất tốn chi phí (ví dụ nhiều SQL++ query, tổng hợp dữ liệu hoặc gọi API ngoài).
-- Đã có cluster Couchbase được vận hành tốt và chấp nhận tải cache bổ sung.
+- You need a shared cache across multiple application instances.
+- The original computation is expensive (e.g., multiple SQL++ queries, aggregations, or external API calls).
+- You already operate a healthy Couchbase cluster that can absorb the additional cache load.
 
-Cache trong bộ nhớ như Caffeine có thể có latency thấp hơn ở cùng instance, nhưng dữ liệu cache không tự chia sẻ giữa các instance. Trong hệ thống có cả L1 và L2, việc invalidation càng cần thiết kế rõ. Không chọn cache provider chỉ vì database đang dùng cùng công nghệ.
+In-memory caches like Caffeine can provide lower latency within a single instance, but cached entries are not automatically shared across instances. In a system with both L1 and L2 caches, invalidation requires even clearer design. Do not pick a cache provider solely because the database uses the same technology.
 
-## 5. Ví dụ đầy đủ: entity nguồn và DTO trong cache
+## 5. Complete Example: Source Entity and Cached DTO
 
-Ví dụ tiếp tục dùng `ProductDocument` và `ProductRepository`. Ta định nghĩa **read model** dùng để hiển thị, không phải entity để ghi lại database:
+Continuing with `ProductDocument` and `ProductRepository`, let us define a **read model** for display rather than an entity to write back to the database:
 
 ```java
 package com.example.catalog;
@@ -396,7 +396,7 @@ public record ProductView(
 }
 ```
 
-### 5.1. Service đọc: kết quả được cache, không phải entity nguồn
+### 5.1. Read Service: Results Are Cached, Not the Source Entity
 
 ```java
 package com.example.catalog;
@@ -423,16 +423,16 @@ public class ProductReadService {
         ProductDocument doc = repository
                 .findById("product::" + tenantId + "::" + sku)
                 .orElseThrow(() -> new NoSuchElementException(
-                        "Không tìm thấy sản phẩm " + sku));
+                        "Product not found: " + sku));
 
         if (!tenantId.equals(doc.getTenantId())) {
             throw new SecurityException(
-                    "Không có quyền xem sản phẩm");
+                    "Not authorized to view product");
         }
 
         if (!doc.isActive()) {
             throw new NoSuchElementException(
-                    "Sản phẩm chưa được công bố");
+                    "Product is not published");
         }
 
         return new ProductView(
@@ -443,17 +443,17 @@ public class ProductReadService {
 }
 ```
 
-Giải thích:
+Explanation:
 
-1. Lần đầu gọi `getView("tenant-42", "P1001")` sẽ miss; method đọc product document nguồn rồi tạo `ProductView`.
-2. Spring Cache lưu kết quả dựa trên cache name và key đã chọn.
-3. Những lần gọi sau có thể trả `ProductView` từ cache, **không chạy lại repository.findById**.
-4. Mã `unless = "#result == null"` ngăn cache kết quả null; ví dụ này ném exception nếu không tìm thấy nên không lưu kết quả thiếu dữ liệu.
-5. `ProductView` không chứa CAS, metadata document hoặc trường internal. Không dùng nó để thay thế `ProductDocument` trong luồng cập nhật.
+1. The first call to `getView("tenant-42", "P1001")` misses; the method reads the source product document and builds `ProductView`.
+2. Spring Cache stores the result under the chosen cache name and key.
+3. Subsequent calls can return `ProductView` from the cache, **without re-running `repository.findById`**.
+4. `unless = "#result == null"` prevents caching null results; this example throws an exception when not found, so missing data is not cached.
+5. `ProductView` contains no CAS, document metadata, or internal fields. Do not use it to replace `ProductDocument` in update flows.
 
-**Hạn chế cần xử lý trước production:** Với nhiều tenant, cấu trúc key phải được thiết kế để không va chạm hoặc cho phép một caller suy ra dữ liệu tenant khác. Ví dụ string nối bằng dấu hai chấm chỉ phù hợp khi `tenantId` và `sku` được validate có định dạng ổn định. Đối với đầu vào tùy ý, dùng `KeyGenerator` canonical hoặc encoding không nhập nhằng. Authorization phải diễn ra **trước khi chấp nhận trả giá trị cache**; cache hit bỏ qua method body, nên không chỉ đặt kiểm tra phân quyền bên trong body như ví dụ giản lược. Controller/filter/security layer phải xác thực tenant và quyền trước khi gọi method, hoặc thiết kế key và authorization wrapper tách riêng.
+**Limitations to address before production:** In multi-tenant systems, key structure must be designed so keys cannot collide or let one caller infer another tenant's data. Simple colon-concatenated strings are only suitable when `tenantId` and `sku` are validated to follow a fixed format. For arbitrary inputs, use a canonical `KeyGenerator` or unambiguous encoding. Authorization must run **before accepting a cached value**; a cache hit skips the method body, so do not put authorization checks solely inside the body as in this simplified example. Your controller/filter/security layer must validate tenant and permissions before invoking the method, or separate the key and authorization wrapper.
 
-### 5.2. Service ghi: thay entity nguồn trước, rồi vô hiệu hóa cache
+### 5.2. Write Service: Update the Source Entity First, Then Invalidate the Cache
 
 ```java
 package com.example.catalog;
@@ -482,17 +482,17 @@ public class ProductWriteService {
 
         if (newPriceCents < 0) {
             throw new IllegalArgumentException(
-                    "Giá sản phẩm không hợp lệ");
+                    "Invalid product price");
         }
 
         ProductDocument doc = repository
                 .findById("product::" + tenantId + "::" + sku)
                 .orElseThrow(() -> new NoSuchElementException(
-                        "Không tìm thấy sản phẩm"));
+                        "Product not found"));
 
         if (!tenantId.equals(doc.getTenantId())) {
             throw new SecurityException(
-                    "Không được sửa sản phẩm khác tenant");
+                    "Cannot modify another tenant's product");
         }
 
         doc.setPriceCents(newPriceCents);
@@ -501,45 +501,45 @@ public class ProductWriteService {
 }
 ```
 
-Điểm phân biệt:
+Key distinctions:
 
-- `repository.save(doc)` là bước **persist document nguồn** và có thể dùng optimistic locking từ `@Version`.
-- `@CacheEvict` chỉ vô hiệu hóa một bản sao `productById` theo key; nó **không** lưu document và không xóa document nguồn.
-- Nếu muốn chính sách “evict sau commit”, cần **Spring transaction manager phù hợp đã được cấu hình**, đồng thời cache manager hỗ trợ đồng bộ transaction (chẳng hạn `transactionAware()`). Nếu không, annotation cache và transaction có thể chạy ở thời điểm khác nhau.
-- Dù evict sau commit, vẫn có race với những lượt cache miss đang tải dữ liệu cũ và có thể put giá trị stale. Cần đo mức rủi ro, chọn TTL/versioning hoặc giải pháp điều phối khác với nghiệp vụ yêu cầu nhất quán chặt.
-- Luồng cập nhật từ **service khác** hay trực tiếp từ SDK không tự kích hoạt annotation trên `ProductWriteService`. Mọi đường ghi cần chia sẻ một chiến lược invalidation.
+- `repository.save(doc)` is the step that **persists the source document** and can use optimistic locking via `@Version`.
+- `@CacheEvict` only invalidates a single `productById` copy by key; it **does not** save or delete the source document.
+- If you want an "evict after commit" policy, you need a **properly configured Spring transaction manager**, and a cache manager that supports transaction synchronization (such as `transactionAware()`). Otherwise, cache annotations and transactions may execute at different times.
+- Even with post-commit eviction, races remain with concurrent cache misses loading stale data and putting it into the cache. Measure the risk and choose TTL/versioning or another coordination approach when strict consistency is required.
+- Updates from **other services** or directly via the SDK do not automatically trigger annotations on `ProductWriteService`. All write paths must share an invalidation strategy.
 
-Không lấy dữ liệu giá/tồn kho còn ở cache như một điều kiện duy nhất để chấp nhận thanh toán. Giá trị nghiệp vụ cần tính đúng phải được xác thực từ nguồn sự thật khi commit.
+Do not rely solely on cached price or inventory values as the authoritative check to accept payment. Business-critical values must be validated against the source of truth at commit time.
 
-### 5.3. Một đường dùng @CachePut thay vì evict
+### 5.3. An Alternative Path Using `@CachePut` Instead of Eviction
 
-Trong vài tình huống, service đã tạo ra kết quả DTO mới chính xác và muốn đưa kết quả đó vào cache:
+In some cases, a service already produces the accurate new DTO and wants to place it straight into the cache:
 
 ```java
 @CachePut(cacheNames = "productById",
           key = "#tenantId + ':' + #sku")
 public ProductView rebuildProductView(String tenantId, String sku) {
-    // Method thực sự chạy và đọc nguồn dữ liệu.
+    // The method actually runs and reads the data source.
     return readFromSourceAndMap(tenantId, sku);
 }
 ```
 
-Mã là phác thảo method trong một service đã có `readFromSourceAndMap`, không phải ví dụ class Java độc lập. `@CachePut` cập nhật giá trị cache, nhưng không commit thay đổi document. Chỉ dùng khi chắc giá trị trả về đủ mới, cache key đúng và transaction đã ở trạng thái cho phép công bố kết quả.
+This snippet is a method outline inside a service that already defines `readFromSourceAndMap`, not a standalone Java class. `@CachePut` updates the cached value, but does not commit document changes. Use it only when you are certain the returned value is fresh, the cache key is accurate, and the transaction state permits publishing the result.
 
-## 6. Khóa cache: đúng tenant, đúng tham số, đúng version
+## 6. Cache Keys: Right Tenant, Right Parameters, Right Version
 
-Cache lookup là một phép so sánh key. Nếu key thiếu dữ liệu quyết định nội dung kết quả, bạn có thể đưa sai giá trị tới caller khác.
+Cache lookup is a key comparison. If the key omits an input that determines the output, you can serve the wrong value to another caller.
 
-Ví dụ một sản phẩm có giá khác theo `tenantId` và loại tiền tệ `currency`:
+Suppose a product has different prices depending on `tenantId` and `currency`:
 
 ```java
-// SAI: chưa đưa tenant và currency vào cache key.
+// WRONG: tenant and currency are not included in the cache key.
 @Cacheable(cacheNames = "priceQuote", key = "#sku")
 public PriceQuote quote(String tenantId, String sku, String currency) {
     // ...
 }
 
-// ĐÚNG VỀ Ý TƯỞNG: key mô tả đầy đủ đầu vào ảnh hưởng kết quả.
+// CONCEPTUALLY CORRECT: the key captures all inputs that affect the result.
 @Cacheable(cacheNames = "priceQuote",
            key = "#tenantId + ':' + #sku + ':' + #currency")
 public PriceQuote quote(String tenantId, String sku, String currency) {
@@ -547,62 +547,62 @@ public PriceQuote quote(String tenantId, String sku, String currency) {
 }
 ```
 
-*Hai method trùng chữ ký chỉ để so sánh phương án sai/đúng; không đặt cạnh nhau trong một class.*
+*Both methods share a signature only to contrast wrong vs. right approaches; do not place them side by side in the same class.*
 
-Thiết kế key thực tế cần tính đến:
+Practical key design should account for:
 
-- **Tenant:** loại trừ khả năng cache hit chéo tenant; xác thực tenant trước khi đọc cache.
-- **Tham số ảnh hưởng kết quả:** locale, currency, quyền người dùng, feature flags, version dữ liệu.
-- **Namespace/cache name:** tránh đè cache giữa phương thức và môi trường.
-- **Phân biệt loại dữ liệu:** `productById` không thể dùng chung một schema kết quả với `catalogSummary`.
-- **Độ dài key:** key dài hoặc mang thông tin nhạy cảm có thể làm tăng bộ nhớ và gây lộ thông tin qua log/metrics.
-- **Serialization/converter:** key/object tùy chỉnh phải có mapping ổn định, không phụ thuộc `toString()` có thể thay đổi.
+- **Tenant:** eliminate cross-tenant cache hits; verify tenant authorization before reading the cache.
+- **Parameters affecting output:** locale, currency, user permissions, feature flags, data version.
+- **Namespace/cache name:** prevent cache collisions across methods and environments.
+- **Data type separation:** `productById` cannot share a result schema with `catalogSummary`.
+- **Key length:** long keys or keys containing sensitive data increase memory usage and risk leaking data in logs/metrics.
+- **Serialization/converter:** custom key/object types need stable mappings rather than relying on `toString()`, which can change.
 
-**Quan trọng:** Một giá trị cache được đưa ra **trước khi vào method body** ở cache hit. Nếu phân quyền đặt duy nhất trong body thì lời gọi hit có thể bỏ qua kiểm tra đó. Hãy đặt xác thực, tenant isolation và cache-key policy ở ranh giới không bị interceptor bỏ qua.
+**Important:** On a cache hit, a cached value is returned **before entering the method body**. If authorization checks live solely inside the body, a cache hit can bypass them. Place authentication, tenant isolation, and cache-key policy at a boundary that the interceptor cannot skip.
 
-## 7. TTL của document nguồn và TTL cache entry không phải một
+## 7. Source Document TTL and Cache Entry TTL Are Not the Same
 
-Couchbase hỗ trợ expiry ở metadata document. Nhưng TTL của hai loại dữ liệu thường có mục đích khác nhau:
+Couchbase supports expiration in document metadata. However, TTLs for these two kinds of data usually serve different purposes:
 
-| Thuộc tính | Document nguồn trong `catalog.products` | Cache entry trong `cache_entries` |
+| Attribute | Source Document in `catalog.products` | Cache Entry in `cache_entries` |
 | --- | --- | --- |
-| Ai quyết định? | Chính sách retention/lifecycle nghiệp vụ | Chính sách staleness/performance của cache |
-| Ví dụ | Không tự hết hạn với sản phẩm đang kinh doanh | Hết hạn sau 5 phút |
-| Thiết lập điển hình | `@Document(expiry)`, `withExpiry(Duration)`, SDK expiry | `CouchbaseCacheConfiguration.entryExpiry(Duration)` hoặc Boot property |
-| Sau khi hết hạn | Document nghiệp vụ không còn hợp lệ; có thể ảnh hưởng chức năng | Cache miss và tải/tính lại từ nguồn |
-| Khi gọi `@CacheEvict` | Không tác động | Xóa cache entry tương ứng |
-| Khi `repository.deleteById` | Xóa document nguồn | Cache **có thể vẫn còn** nếu không evict |
+| Who decides? | Business retention/lifecycle policy | Cache staleness/performance policy |
+| Example | Active products do not auto-expire | Expires after 5 minutes |
+| Typical setting | `@Document(expiry)`, `withExpiry(Duration)`, SDK expiry | `CouchbaseCacheConfiguration.entryExpiry(Duration)` or Boot property |
+| After expiration | Business document is gone/invalid; may affect functionality | Cache miss and reload/recompute from source |
+| On `@CacheEvict` | No effect | Deletes the corresponding cache entry |
+| On `repository.deleteById` | Deletes the source document | Cache entry **may still remain** unless evicted |
 
-### 7.1. Stale data trong thời gian TTL
+### 7.1. Stale Data During the TTL Window
 
-Dữ liệu nguồn chuyển từ giá 159900 sang 149900 lúc 10:01. Cache entry đã được tạo lúc 10:00 với TTL 5 phút. Nếu không evict, lần đọc lúc 10:02 có thể vẫn trả 159900 đến khi cache entry hết hạn.
+Suppose the source price changes from 159900 to 149900 at 10:01. A cache entry was created at 10:00 with a 5-minute TTL. Without eviction, a read at 10:02 can still return 159900 until the cache entry expires.
 
-**TTL là giới hạn xấp xỉ về thời gian tồn tại của bản sao, không phải cam kết nhận ngay mutation mới.** Tần suất thay đổi và mức độ rủi ro khi stale phải quyết định giá trị TTL.
+**TTL is an approximate upper bound on a copy's lifetime, not a guarantee of immediately seeing new mutations.** Mutation frequency and staleness risk should determine the TTL value.
 
-Nếu một cache entry bị xóa hoặc hết hạn, điều đó không làm document nguồn biến mất, trừ khi bạn cấu hình các document vào cùng keyspace và vô tình làm trùng key — đây chính là lý do cần tách namespace/collection và kiểm tra quyền.
+When a cache entry is deleted or expires, it does not remove the source document—unless you configured both into the same keyspace and accidentally created colliding keys, which is why separate namespaces/collections and access controls matter.
 
-### 7.2. Cache mất, ứng dụng phải tải lại được
+### 7.2. If the Cache Is Lost, the Application Must Be Able to Reload
 
-Khi cả collection `cache_entries` bị dọn, các entry hết TTL hoặc provider gặp sự cố, tính đúng của nghiệp vụ không được phụ thuộc vào cache. Ứng dụng có thể chậm hơn hoặc tạm thời lỗi do thiết kế fail-open/fail-closed, nhưng **không** được mất nguồn dữ liệu chính.
+If the entire `cache_entries` collection is flushed, entries expire, or the provider fails, business correctness must not depend on the cache. The application may run slower or temporarily error depending on fail-open/fail-closed design, but it **must not** lose the primary data source.
 
-Nếu cache chứa thông tin không thể tái tạo (mã thanh toán duy nhất, event audit bắt buộc), thì đó không còn là một cache theo nghĩa bản sao có thể bỏ. Hãy lưu nó trong collection/document nghiệp vụ có chính sách durability, CAS và backup phù hợp.
+If a cache holds irreproducible data (a one-time payment token, a mandatory audit event), it is no longer a discardable cache copy. Store it in a business collection/document with appropriate durability, CAS, and backup policies.
 
-## 8. Cache-aside, invalidation và các race quan trọng
+## 8. Cache-Aside, Invalidation, and Key Race Conditions
 
-Đọc qua Spring Cache thường gần với *cache-aside*: hit dùng bản sao, miss truy vấn nguồn và ghi bản sao.
+Reading through Spring Cache usually follows *cache-aside*: hits serve the cached copy, misses query the source and write the copy.
 
 ```mermaid
 sequenceDiagram
     participant C as Client
     participant S as Service/Spring Cache
     participant K as Cache entry
-    participant D as Document nguồn
+    participant D as Source document
     C->>S: getView(key)
     S->>K: get(key)
     alt Cache hit
-        K-->>S: ProductView đã cache
+        K-->>S: Cached ProductView
     else Cache miss
-        K-->>S: Không có
+        K-->>S: Not found
         S->>D: findById
         D-->>S: ProductDocument
         S->>K: put ProductView + TTL
@@ -610,70 +610,70 @@ sequenceDiagram
     S-->>C: ProductView
 ```
 
-### 8.1. Ghi nguồn nhưng quên evict
+### 8.1. Updating the Source Without Evicting
 
 ```text
 T1: cache(productById, P1001) = 159900
 T2: update Couchbase document P1001 = 149900
-T3: getView(P1001) hit cache, trả 159900
+T3: getView(P1001) hits cache, returns 159900
 ```
 
-Đó là stale cache bình thường khi không invalidation. Spring Cache **không tự theo dõi mọi mutation vào Couchbase** từ repository, SDK, SQL++ hay hệ thống khác.
+This is normal stale-cache behavior without invalidation. Spring Cache **does not automatically track all mutations to Couchbase** coming from repositories, the SDK, SQL++, or external systems.
 
-Giải pháp: thống nhất đường ghi qua service thực hiện evict, hoặc dùng event/outbox/CDC để thông báo invalidation khi thay đổi phát sinh ngoài ứng dụng; giữ TTL phù hợp để hạn chế thời gian stale khi miss thông báo.
+Mitigation: unify writes through a service that performs eviction, or use events/outbox/CDC to publish invalidations when changes occur outside the app; keep TTLs reasonable to bound staleness if an invalidation notification is missed.
 
-### 8.2. Evict trước commit hoặc trước khi ghi xong
+### 8.2. Evicting Before Commit or Before Write Completion
 
-Nếu xóa cache sớm, một request đọc đồng thời có thể miss và tải **giá trị cũ** từ database trước khi transaction commit, rồi đặt lại vào cache. Sau khi DB commit, cache vẫn chứa bản cũ.
+If you evict too early, a concurrent read request can miss and load the **old value** from the database before the transaction commits, then write it back to the cache. After the DB commits, the cache still holds the stale copy.
 
-Dùng cơ chế evict sau commit (khi framework hỗ trợ và transaction context phù hợp) giúp giảm rủi ro đó, nhưng chưa loại bỏ mọi race.
+Using post-commit eviction (when supported by the framework and an active transaction context) reduces this risk, though it does not eliminate all races.
 
-### 8.3. In-flight cache miss có thể ghi stale sau eviction
+### 8.3. An In-Flight Cache Miss Can Write Stale Data After Eviction
 
 ```text
-A: Cache miss, bắt đầu đọc giá cũ 159900
-B: Update DB thành 149900, sau đó evict cache
-A: Hoàn tất đọc bản cũ, put 159900 vào cache
-C: Cache hit nhận 159900 dù eviction đã chạy
+A: Cache miss, starts reading old price 159900
+B: Updates DB to 149900, then evicts cache
+A: Finishes reading stale version, puts 159900 into cache
+C: Cache hit receives 159900 even though eviction already ran
 ```
 
-Đây là lý do cơ chế cache-aside + evict không tạo linearizability. Với dữ liệu có yêu cầu nhất quán mạnh:
+This is why cache-aside + eviction does not provide linearizability. For data requiring strong consistency:
 
-- Có thể tránh cache cho dữ liệu quan trọng lúc commit.
-- Dùng versioned key hoặc version trong payload và xác minh phiên bản với nguồn khi cần.
-- Xây cơ chế invalidation/reload theo sự kiện hoặc một chiến lược đồng bộ chuyên biệt.
-- Giảm TTL và chấp nhận staleness có giới hạn nếu nghiệp vụ cho phép.
+- Avoid caching critical decision data at commit time.
+- Use versioned keys or embed a version in the payload and verify against the source when needed.
+- Build event-driven invalidation/reloading or a dedicated synchronization strategy.
+- Lower TTLs and accept bounded staleness if business requirements allow.
 
-Không đưa ra lời hứa “update + evict bảo đảm mọi request ngay sau commit thấy giá mới” nếu chưa có thiết kế nhất quán tương ứng.
+Never promise that "update + evict guarantees every request immediately after commit sees the new price" without a consistency design that enforces it.
 
-### 8.4. Cache stampede và sync=true
+### 8.4. Cache Stampede and `sync = true`
 
-Khi một entry phổ biến hết TTL, nhiều request có thể cùng miss và cùng truy vấn SQL++ tốn chi phí. `@Cacheable(sync = true)` yêu cầu đồng bộ việc tính giá trị cho một key trong phạm vi provider hỗ trợ, nhưng **không mặc định tạo distributed lock xuyên nhiều JVM hoặc nhiều instance**.
+When a hot entry expires, many concurrent requests can miss simultaneously and execute expensive SQL++ queries. `@Cacheable(sync = true)` synchronizes value computation for a key within a provider that supports it, but **does not by default create a distributed lock across multiple JVMs or application instances**.
 
-Nếu cần chống stampede trên cụm, kiểm tra khả năng provider, giới hạn concurrency, jitter TTL, prewarm hoặc thiết kế single-flight có phạm vi rõ ràng.
+To prevent cluster-wide stampedes, check provider capabilities, bound concurrency, add TTL jitter, prewarm, or implement explicit single-flight coordination.
 
-## 9. CAS, transaction và scan consistency giải quyết việc gì?
+## 9. What Do CAS, Transactions, and Scan Consistency Actually Solve?
 
-Bài toán cache thường làm lẫn các bảo đảm của Couchbase:
+Caching problems often blur Couchbase's guarantees:
 
-| Cơ chế | Nó bảo đảm điều gì? | Nó không bảo đảm |
+| Mechanism | What Does It Guarantee? | What Does It Not Guarantee? |
 | --- | --- | --- |
-| CAS / `@Version` | Phát hiện xung đột khi cập nhật **một document nguồn** theo phiên bản | Cache result tự biến mất khi CAS đổi |
-| Couchbase Transactions | Atomicity của nhóm mutation tham gia giao dịch phù hợp | Cache entry thuộc Spring Cache tự tham gia mọi transaction nghiệp vụ |
-| Durability | Mức xác nhận replication/persistence cho mutation | Cache luôn mới và có đúng key |
-| TTL/expiry | Vòng đời của document/entry | Mọi reader thấy giá trị mới ngay khi source đổi |
-| SQL++ `REQUEST_PLUS` | Query index theo kịp mutation theo mức yêu cầu | Cache hit tự bỏ qua bản sao stale |
-| `@CacheEvict` | Bỏ cache entry theo key | Thay đổi document nghiệp vụ, bảo vệ CAS |
+| CAS / `@Version` | Detects conflicts when updating **one source document** by version | Cached results do not automatically disappear when CAS changes |
+| Couchbase Transactions | Atomicity for a group of mutations participating in an eligible transaction | Spring Cache entries do not automatically participate in every business transaction |
+| Durability | Replication/persistence acknowledgment level for mutations | Cache is always fresh and has the right key |
+| TTL/expiry | Lifetime of a document/entry | Every reader immediately sees new values when the source changes |
+| SQL++ `REQUEST_PLUS` | Query index catches up to mutations per consistency level | Cache hits do not bypass stale cached copies |
+| `@CacheEvict` | Removes a cache entry by key | Modifying business documents or protecting CAS |
 
-### 9.1. @Version/CAS không tự xóa cache
+### 9.1. `@Version`/CAS Does Not Automatically Clear the Cache
 
-Nếu hai worker cùng cập nhật `ProductDocument`, Spring Data có thể từ chối mutation khi CAS cũ. Đây là cơ chế bảo vệ source. Nếu một mutation khác đã thành công, cache vẫn có thể chứa kết quả cũ cho đến khi bị evict hoặc hết hạn.
+If two workers update `ProductDocument` concurrently, Spring Data can reject a mutation with a stale CAS. That protects the source. Once another mutation succeeds, the cache can still hold the old result until evicted or expired.
 
-CAS và cache invalidation phải được xem là **hai trách nhiệm riêng**. Với dữ liệu về số dư, hạn mức, giá thanh toán hay tồn kho, xác thực tại transaction từ nguồn sự thật là bắt buộc; cache chủ yếu phục vụ màn hình, gợi ý hoặc dữ liệu chấp nhận stale.
+CAS and cache invalidation must be treated as **separate responsibilities**. For balances, quotas, checkout prices, or inventory, validating against the source of truth within a transaction is mandatory; caches mainly serve UI views, recommendations, or data that tolerates staleness.
 
-### 9.2. REQUEST_PLUS chỉ ảnh hưởng truy vấn nguồn trên cache miss
+### 9.2. `REQUEST_PLUS` Only Affects Source Queries on a Cache Miss
 
-Giả sử source từ SQL++:
+Suppose the source comes from SQL++:
 
 ```java
 var products = operations
@@ -684,103 +684,103 @@ var products = operations
         .all();
 ```
 
-`REQUEST_PLUS` có thể khiến query chờ secondary index theo kịp mutation, nhưng **chỉ khi method thật sự chạy**. Nếu Spring Cache hit, query này bị bỏ qua; cache cũ vẫn trả về. Cả `REQUEST_PLUS` lẫn `MAJORITY` không phải giải pháp tự động cho stale cache.
+`REQUEST_PLUS` makes the query wait for secondary indexes to catch up with mutations, but **only when the method actually executes**. On a Spring Cache hit, this query is skipped; the stale cached value is still returned. Neither `REQUEST_PLUS` nor `MAJORITY` automatically solves stale caches.
 
-### 9.3. Transaction-aware cache không phải một giao dịch thống nhất
+### 9.3. A Transaction-Aware Cache Is Not a Unified Transaction
 
-`CouchbaseCacheManager.builder(factory).transactionAware()` cho phép phối hợp việc put/evict với transaction Spring đang hoạt động theo contract của provider. Dù cache entry cũng lưu trong Couchbase:
+`CouchbaseCacheManager.builder(factory).transactionAware()` coordinates puts/evicts with an active Spring transaction according to the provider's contract. Even when cache entries are stored in Couchbase:
 
-- Không suy ra một `cache.put` là mutation nằm trong cùng Couchbase transaction context với `repository.save`.
-- Vẫn có thể có lỗi khi thao tác cache được thực thi sau commit.
-- Một tiến trình khác sửa nguồn hoặc ghi lại cache đồng thời có thể làm stale.
-- Nếu dữ liệu nguồn và cache bắt buộc atomic, cần thiết kế phù hợp và kiểm chứng bằng integration test; trong nhiều trường hợp không cache những quyết định quan trọng là cách đơn giản hơn.
+- Do not assume a `cache.put` is a mutation inside the same Couchbase transaction context as `repository.save`.
+- Errors can still occur when cache operations run after commit.
+- Another process modifying the source or rewriting the cache concurrently can still cause staleness.
+- If source data and cache must be strictly atomic, design appropriately and verify with integration tests; in many cases, simply not caching critical decisions is cleaner.
 
-## 10. Cache name, collection và chỉ mục: vận hành tách biệt
+## 10. Cache Names, Collections, and Indexes: Operational Separation
 
-Couchbase có cấu trúc **bucket → scope → collection → document ID**. Spring Cache có cấu trúc logic **cache name → cache key → cached value**. Khi dùng `CouchbaseCacheManager`, provider ánh xạ cấu trúc thứ hai vào Couchbase keyspace.
+Couchbase uses the hierarchy **bucket → scope → collection → document ID**. Spring Cache uses the logical hierarchy **cache name → cache key → cached value**. With `CouchbaseCacheManager`, the provider maps the latter onto the Couchbase keyspace.
 
-Một cách tổ chức:
+One organizational layout:
 
 ```text
 Bucket: appdata
 ├── Scope: catalog
-│   ├── Collection: products          # Document nghiệp vụ
-│   └── Collection: cache_entries     # Kết quả Spring Cache
+│   ├── Collection: products          # Business document
+│   └── Collection: cache_entries     # Spring Cache result
 └── Scope: commerce
-    └── Collection: orders            # Document nghiệp vụ khác
+    └── Collection: orders            # Other business document
 ```
 
-Nên tách collection cache khi phù hợp để:
+Separating a dedicated cache collection is helpful to:
 
-- Tránh va chạm document ID và schema giữa hai loại dữ liệu.
-- Cấp RBAC riêng, giám sát TTL/throughput khác nhau.
-- Dễ quản lý dữ liệu tạm mà không đụng document nghiệp vụ.
-- Tách chính sách backup/retention và migration.
+- Avoid document ID and schema collisions between the two kinds of data.
+- Grant separate RBAC permissions and monitor TTL/throughput independently.
+- Manage temporary data easily without touching business documents.
+- Separate backup/retention policies and migrations.
 
-### 10.1. Tên cache không tự tạo collection
+### 10.1. A Cache Name Does Not Automatically Create a Collection
 
-`@Cacheable(cacheNames = "productById")` không có nghĩa Couchbase sẽ tự tạo collection `productById`. Với `CouchbaseCacheConfiguration.collection("cache_entries")`, cache name là namespace logic, còn collection thật là `cache_entries`. Collection phải có trước và user cần quyền.
+`@Cacheable(cacheNames = "productById")` does not cause Couchbase to create a `productById` collection automatically. With `CouchbaseCacheConfiguration.collection("cache_entries")`, the cache name is a logical namespace while the physical collection is `cache_entries`. The collection must already exist and the user needs permissions on it.
 
-Nếu không chỉ định collection, provider dùng collection mặc định theo cấu hình factory/provider. Trong ứng dụng nhiều bucket/scope, xác minh keyspace thực tế trước khi chạy.
+If no collection is specified, the provider uses the default collection per the factory/provider configuration. In multi-bucket/multi-scope apps, verify the actual keyspace before running.
 
-### 10.2. Xóa từng key khác với clear cả cache
+### 10.2. Evicting Individual Keys vs. Clearing an Entire Cache
 
-Với cập nhật một sản phẩm, evict **một key** thường an toàn hơn xóa toàn bộ `productById`. Việc clear/invalidate tất cả entry có thể thực thi truy vấn/duyệt key và đòi index thích hợp; tài liệu Spring Data Couchbase ghi rõ có trường hợp cần primary index để hỗ trợ `cache.clear()`/`cache.invalidate()`.
+When updating a single product, evicting **one key** is usually much safer than clearing all of `productById`. Clearing/invalidating all entries can run queries/key scans and require appropriate indexes; Spring Data Couchbase documentation notes cases where a primary index is needed to support `cache.clear()`/`cache.invalidate()`.
 
-Không cho phép một API khách hàng tùy ý thực thi `cache.clear()`. Việc xóa tất cả entry có thể gây cache stampede và tăng tải query/DB đột biến.
+Do not expose arbitrary `cache.clear()` calls to end-user APIs. Clearing all entries can trigger cache stampedes and spike query/DB load.
 
-### 10.3. Cache entry cũng tiêu thụ tài nguyên cluster
+### 10.3. Cache Entries Also Consume Cluster Resources
 
-Nếu cùng cluster vừa lưu source vừa cache, cache write/evict/expiry gây thêm KV traffic, memory, replication, compaction, disk và có thể ảnh hưởng workload SQL++. Vì thế:
+When the same cluster stores both source and cache data, cache writes/evictions/expiries add KV traffic, memory, replication, compaction, disk usage, and can impact SQL++ workloads. Therefore:
 
-- Đo tỷ lệ hit đủ cao trước khi tăng TTL.
-- Đánh giá kích thước cached value và số lượng cache key.
-- Không lưu nguyên entity lớn nếu consumer chỉ cần DTO nhỏ.
-- Giám sát áp lực memory/quota và thời gian expiry cleanup.
-- Với cache in-memory L1, đo tỷ lệ cache hit ở từng instance và chính sách invalidation riêng.
+- Verify a sufficiently high hit ratio before increasing TTLs.
+- Evaluate cached value sizes and total key counts.
+- Do not cache entire large entities when consumers only need small DTOs.
+- Monitor memory/quota pressure and expiry cleanup times.
+- With an in-memory L1 cache, measure per-instance hit rates and design dedicated invalidation policies.
 
-## 11. Null, lỗi và cache entry không tồn tại
+## 11. Nulls, Errors, and Missing Cache Entries
 
-Một lần cache miss có thể phát sinh từ nhiều lý do:
+A cache miss can occur for several reasons:
 
-- Chưa từng được tạo.
-- Entry đã hết TTL.
-- Entry bị `@CacheEvict` hoặc `Cache.evict` xóa.
-- Provider không đọc được hoặc có lỗi kết nối.
-- Key hoặc cache name khác với lần ghi.
+- Never created.
+- Entry TTL expired.
+- Entry deleted by `@CacheEvict` or `Cache.evict`.
+- Provider unreadable or connection failure.
+- Key or cache name differs from the write path.
 
-Không được biến mọi lỗi cache thành “không có document nguồn”; provider exception và cache miss là hai trường hợp khác nhau.
+Never turn every cache error into "source document does not exist"; provider exceptions and cache misses are distinct cases.
 
-### 11.1. Có nên cache null/404?
+### 11.1. Should You Cache Null / 404?
 
-Cache kết quả không tồn tại (*negative caching*) có thể giúp giảm tải khi cùng một ID không tồn tại được yêu cầu liên tục. Nhưng nguy cơ:
+Caching non-existence (*negative caching*) can reduce load when the same missing ID is requested repeatedly. However, risks include:
 
-- Product vừa được tạo có thể vẫn trả 404 nếu negative cache chưa hết hạn.
-- Giá trị null không tự chứa lý do not found hoặc not authorized.
-- Cache key phải tách tenant và quyền; tuyệt đối không cache kết quả 403/401 để reuse tùy tiện.
+- A newly created product may still return 404 if the negative cache has not expired.
+- A null value carries no distinction between not found and not authorized.
+- Cache keys must isolate tenants and permissions; never cache 403/401 results for arbitrary reuse.
 
-Nếu cần negative caching, dùng cache riêng với TTL ngắn, giá trị biểu diễn trạng thái rõ ràng và invalidation khi tạo document. Trong ví dụ cơ bản, `disableCachingNullValues()` và `unless = "#result == null"` giúp tránh lưu null.
+If negative caching is needed, use a dedicated cache with a short TTL, an explicit status wrapper, and invalidation when documents are created. In the baseline example, `disableCachingNullValues()` and `unless = "#result == null"` prevent storing nulls.
 
-### 11.2. Cache lỗi thì ứng dụng làm gì?
+### 11.2. What Should the Application Do When the Cache Errors?
 
-Spring Cache có hook `CacheErrorHandler` ở hạ tầng để điều khiển việc xử lý một số lỗi cache get/put/evict. Quyết định “fail open” (bỏ qua lỗi cache, đọc nguồn) hay “fail closed” phải dựa vào nghiệp vụ.
+Spring Cache provides the `CacheErrorHandler` hook to govern handling of certain cache get/put/evict failures. Choosing "fail open" (ignore cache error, read source) versus "fail closed" must be driven by business requirements.
 
-- Với trang danh mục không quan trọng về trạng thái cực mới, có thể chấp nhận đọc nguồn khi cache lỗi.
-- Với thao tác sửa giá, nếu cache eviction thất bại thì cần ghi nhận, retry có kiểm soát và/hoặc cảnh báo, vì các reader có thể thấy dữ liệu stale.
-- Không âm thầm bỏ lỗi cache update/evict mà không có khả năng quan sát và phục hồi.
-- Đừng để retry cache vô hạn khiến deadline HTTP bị vượt hoặc tạo tải lớn lên cluster.
+- For a catalog page where absolute freshness is non-critical, falling back to the source when cache reads fail may be acceptable.
+- For a price update, if cache eviction fails, log, retry with bounds, and/or alert, because readers may observe stale data.
+- Never silently swallow cache update/evict errors without observability and recovery paths.
+- Do not retry cache operations infinitely, which can blow HTTP deadlines or overload the cluster.
 
-## 12. Spring AOP: vì sao annotation đôi khi không chạy?
+## 12. Spring AOP: Why Annotations Sometimes Do Not Run
 
-Cache annotations được áp dụng thông qua Spring proxy/interceptor trong cấu hình thông dụng. Lời gọi **bên ngoài đi qua proxy** mới kích hoạt advice; gọi method có annotation từ method khác trong **cùng instance** có thể bỏ qua cache.
+In typical configurations, cache annotations are applied via Spring proxies/interceptors. Only **external calls passing through the proxy** trigger advice; calling an annotated method from another method on the **same instance** can bypass caching.
 
 ```java
 @Service
 public class CatalogFacade {
 
     public ProductView getAndLog(String tenantId, String sku) {
-        // Nếu đây là lời gọi this.getView(...) cùng bean,
-        // @Cacheable trên getView có thể bị bypass.
+        // If this is a this.getView(...) call within the same bean,
+        // @Cacheable on getView may be bypassed.
         return getView(tenantId, sku);
     }
 
@@ -791,112 +791,112 @@ public class CatalogFacade {
 }
 ```
 
-Giải pháp phổ biến: đặt `@Cacheable` trên một bean service riêng và gọi bean đó qua dependency injection từ facade. Không tự giải quyết bằng cách gọi proxy nội bộ thiếu kiểm soát.
+Common solution: place `@Cacheable` on a separate service bean and invoke that bean via dependency injection from the facade. Do not rely on ad-hoc internal proxy workarounds.
 
-Cũng cần lưu ý:
+Also keep in mind:
 
-- Method phải được Spring quản lý và được proxy/advice phù hợp.
-- Annotation ở private method không nên được kỳ vọng hoạt động như public service method.
-- `@EnableCaching` cần được bật ở application context tương ứng.
-- Nếu có nhiều `CacheManager`, chỉ định provider/cache manager đúng khi cần.
-- Với Kotlin/final class hoặc method, proxy strategy và cấu hình plugin có thể ảnh hưởng; phải kiểm thử.
-- Khi method trả `Mono`/`Flux`, semantics caching cho reactive type tùy phiên bản Spring Framework và provider. Không mặc định `@Cacheable` trên publisher luôn cache **giá trị sau subscription** hoặc đúng như method đồng bộ; cần đối chiếu tài liệu reactive caching cụ thể và kiểm thử.
+- The method must be Spring-managed and properly proxied/advised.
+- Annotations on private methods should not be expected to behave like public service methods.
+- `@EnableCaching` must be enabled in the relevant application context.
+- If multiple `CacheManager` beans exist, specify the target provider/cache manager when needed.
+- With Kotlin/`final` classes or methods, proxy strategy and compiler plugin configuration can affect behavior; test thoroughly.
+- When methods return `Mono`/`Flux`, reactive caching semantics depend on Spring Framework and provider versions. Do not assume `@Cacheable` on a publisher always caches the **post-subscription value** identically to synchronous methods; verify reactive caching documentation and test.
 
-## 13. Hiệu năng: khi nào cache bằng Couchbase thực sự đáng giá?
+## 13. Performance: When Is Couchbase-Backed Caching Worth It?
 
-Nếu nguồn dữ liệu là một document đã biết ID, `repository.findById(id)` là **một lượt KV tới Couchbase**. Nếu cache cũng nằm trong Couchbase, cache hit có thể là **một lượt KV tới cùng cluster**. Vì thế, với dữ liệu nhỏ và đọc KV nhanh, lợi ích có thể thấp, thậm chí tăng chi phí và độ phức tạp do serialize/evict.
+If the data source is a single document with a known ID, `repository.findById(id)` is **one KV round trip to Couchbase**. If the cache also resides in Couchbase, a cache hit can still be **one KV round trip to the same cluster**. Thus, for small documents and fast KV reads, gains may be minimal—or even outweighed by serialization/eviction overhead and complexity.
 
-Couchbase-backed Spring Cache thường có ý nghĩa hơn khi cache:
+Couchbase-backed Spring Cache is more valuable when caching:
 
-- Kết quả tổng hợp từ nhiều document hoặc nhiều SQL++ query tốn CPU.
-- Kết quả của API ngoài có latency cao.
-- Dữ liệu cấu hình/read model được truy cập rất thường xuyên, thay đổi ít và có thể chia sẻ giữa nhiều app instance.
-- Một response DTO đã qua nhiều bước chuyển đổi, lọc quyền và phép tính phức tạp.
+- Aggregated results from multiple documents or CPU-heavy SQL++ queries.
+- Results from high-latency external APIs.
+- Frequently read, rarely changing configuration/read models shared across multiple app instances.
+- Response DTOs produced after multi-step transformations, permission filtering, and complex calculations.
 
-**Không nên cache mù**:
+**Do not blindly cache**:
 
-- Giá thanh toán cuối cùng, số dư/tồn kho lúc commit hoặc điều kiện kiểm tra CAS.
-- Dữ liệu rất nhạy cảm khi chưa có cơ chế phân quyền và key isolation.
-- Kết quả thay đổi liên tục khiến hit rate thấp và invalidation quá nhiều.
-- Giá trị không thể tái tạo mà việc eviction/expiry đồng nghĩa mất dữ liệu thật.
+- Final checkout prices, balances/inventory at commit time, or CAS check conditions.
+- Highly sensitive data lacking proper authorization and key isolation.
+- Rapidly changing results that yield low hit rates and heavy invalidation traffic.
+- Irreproducible values where eviction/expiry means true data loss.
 
-### 13.1. Chỉ số nên đo
+### 13.1. Metrics to Measure
 
-| Chỉ số | Ý nghĩa |
+| Metric | Meaning |
 | --- | --- |
-| Cache hit ratio và miss ratio theo cache name | Bao nhiêu lượt đọc tránh được method body |
-| Latency hit/miss p50, p95, p99 | Lợi ích thực tế so với đọc nguồn |
-| Số lượt `@CacheEvict` và tỷ lệ lỗi eviction | Độ tin cậy của invalidation |
-| TTL và tuổi dữ liệu quan sát được | Giới hạn stale theo nghiệp vụ |
-| Kích thước cache value và số lượng key | Chi phí tài nguyên trong Couchbase |
-| Query latency/index load khi miss | Đường truy cập nguồn có tối ưu không |
-| Retry/cache stampede | Khả năng dồn tải khi entry hết hạn |
-| DB/CAS conflict và transaction timeout | Tính đúng dữ liệu nguồn khi cập nhật |
+| Cache hit ratio and miss ratio per cache name | How many reads avoided executing the method body |
+| Hit/miss latency p50, p95, p99 | Real benefit compared to reading the source |
+| `@CacheEvict` count and eviction error rate | Reliability of invalidation |
+| TTL and observed data age | Staleness bounds relative to business requirements |
+| Cached value size and key count | Resource footprint in Couchbase |
+| Query latency/index load on misses | Whether the source access path is already optimized |
+| Retries/cache stampedes | Load spike risk when entries expire |
+| DB/CAS conflicts and transaction timeouts | Source data correctness during updates |
 
-Một thí nghiệm tốt đo cả **có cache** và **không cache**, với cùng workload và nhiều application instance nếu sản phẩm triển khai dạng cluster. Không dùng một benchmark giả định để kết luận cho mọi hệ thống.
+A sound experiment measures both **with cache** and **without cache**, under identical workloads and multiple application instances if deployed as a cluster. Do not generalize a synthetic benchmark to every system.
 
-## 14. Bài thực hành có tiêu chí kiểm chứng
+## 14. Hands-On Lab with Verification Criteria
 
-Chuẩn bị môi trường Couchbase thử nghiệm với bucket `appdata`, scope `catalog`, collection `products` và `cache_entries`; cấu hình Spring Data Couchbase, Spring Cache và `CouchbaseCacheManager`. Chỉ dùng dữ liệu test.
+Prepare a test Couchbase environment with bucket `appdata`, scope `catalog`, collections `products` and `cache_entries`; configure Spring Data Couchbase, Spring Cache, and `CouchbaseCacheManager`. Use test data only.
 
-1. **Nguồn sự thật:** Insert `product::tenant-42::P1001` với giá `159900` bằng repository. Xác minh key và JSON trong `catalog.products`, không có entry cache tương ứng trước khi đọc.
-2. **Kích hoạt cache:** Tạo `@EnableCaching` và cấu hình cache `productById` TTL 5 phút, chỉ định collection `cache_entries`; xác nhận bean `CacheManager` thực tế là Couchbase-backed.
-3. **Miss → hit:** Gọi `ProductReadService.getView("tenant-42", "P1001")` hai lần qua bean Spring. Ghi nhận lần đầu chạy method/repository, lần thứ hai không chạy body.
-4. **Cache không phải persistence:** Gọi `CacheManager.getCache("productById").evict(key)` và xác minh document `product::tenant-42::P1001` vẫn tồn tại.
-5. **Thay đổi nguồn:** Cập nhật giá bằng repository qua một đường **chưa evict**; quan sát bản sao vẫn cũ cho đến TTL. Sau đó dùng service có `@CacheEvict` và xác nhận lần đọc tiếp theo tải lại giá.
-6. **TTL khác nhau:** Đặt TTL cache 10 giây trong môi trường thử, giữ document nguồn không hết hạn. Sau TTL, xác nhận cache miss nhưng document nguồn vẫn đọc được.
-7. **Tenant:** Thêm sản phẩm tenant khác có cùng SKU hoặc dữ liệu thử theo thiết kế keyspace; kiểm tra key, authorization và không bao giờ trả bản cache của tenant A cho tenant B.
-8. **Giao dịch:** Cố tình gây rollback trong mutation có `@Transactional`. So sánh eviction với cache manager `transactionAware()`; không khẳng định atomicity tuyệt đối.
-9. **Race:** Dựng hai luồng cache miss và update; quan sát khả năng một read cũ repopulate cache sau eviction, rồi đánh giá giải pháp.
-10. **Multi-instance:** Chạy hai instance trỏ đến cùng Couchbase cache collection. Xác nhận cache entry có thể được dùng chung và invalidation đúng key ảnh hưởng những lần đọc sau.
-11. **AOP:** Thử self-invocation trong cùng bean và gọi qua bean Spring khác; xác minh sự khác biệt của `@Cacheable`.
-12. **Hiệu năng:** Đo tốc độ đọc thẳng KV, cache hit trong Couchbase và cache miss với SQL++ aggregate. Chỉ kết luận dựa trên số đo thực tế.
-13. **An toàn vận hành:** Thử `cache.clear()` trong collection thử nghiệm; kiểm tra quyền/index theo phiên bản và đối chiếu với phương án evict từng key.
+1. **Source of truth:** Insert `product::tenant-42::P1001` with price `159900` via the repository. Verify the key and JSON in `catalog.products`, with no corresponding cache entry prior to reading.
+2. **Enable caching:** Add `@EnableCaching` and configure the `productById` cache with a 5-minute TTL pointing to collection `cache_entries`; confirm the active `CacheManager` bean is Couchbase-backed.
+3. **Miss → hit:** Call `ProductReadService.getView("tenant-42", "P1001")` twice through the Spring bean. Confirm the first call runs the method/repository and the second skips the body.
+4. **Cache is not persistence:** Call `CacheManager.getCache("productById").evict(key)` and verify the document `product::tenant-42::P1001` still exists.
+5. **Source update:** Update the price via the repository through a path **without eviction**; observe the cached copy remains stale until TTL. Then use the service with `@CacheEvict` and verify the next read loads the updated price.
+6. **Distinct TTLs:** Set a 10-second cache TTL in the test environment while keeping the source document non-expiring. After the TTL elapses, confirm a cache miss occurs while the source document remains readable.
+7. **Tenants:** Add another tenant's product with the same SKU or test data matching your keyspace design; verify keys, authorization, and that tenant A's cached copy is never returned to tenant B.
+8. **Transactions:** Intentionally trigger a rollback inside a `@Transactional` mutation. Compare eviction behavior with a `transactionAware()` cache manager; do not assume absolute atomicity.
+9. **Races:** Simulate concurrent cache-miss and update threads; observe how a stale read can repopulate the cache after eviction, and evaluate mitigations.
+10. **Multi-instance:** Run two application instances pointing to the same Couchbase cache collection. Confirm cache entries are shared and key-specific invalidation affects subsequent reads.
+11. **AOP:** Compare self-invocation within the same bean against calling through a separate Spring bean; verify the difference in `@Cacheable` behavior.
+12. **Performance:** Measure direct KV read speed, Couchbase cache hit speed, and cache miss with a SQL++ aggregation. Base conclusions strictly on observed measurements.
+13. **Operational safety:** Test `cache.clear()` in the test collection; check permissions/indexes for your version and compare against per-key eviction.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-- Vì sao `@Document` và `CouchbaseRepository` không đồng nghĩa method đã được `@Cacheable`?
-- `@CacheEvict` có xóa document nghiệp vụ trong `catalog.products` không?
-- Cùng dùng Couchbase để chứa source và cache có bảo đảm cache hit nhanh hơn `findById` không?
-- `@CachePut` khác `repository.save` như thế nào?
-- TTL cache entry và TTL của entity nguồn do ai thiết lập, hậu quả khi mỗi loại hết hạn là gì?
-- Tại sao `@Version`/CAS và `REQUEST_PLUS` không tự làm mới Spring Cache?
-- Cache hit có chạy validation trong method body không? Phân quyền nên được bảo vệ tại đâu?
-- Nếu update thành công nhưng evict thất bại, hệ thống cần quan sát và xử lý ra sao?
-- `transactionAware()` giải quyết vấn đề thời điểm nào, và **không** giải quyết race nào?
-- Khi một cache entry bị nhiều instance cùng miss, `@Cacheable(sync = true)` có phải distributed lock không?
-- Vì sao nên ưu tiên cache DTO đọc thay vì dùng projected entity để lưu ngược vào nguồn?
+- Why do `@Document` and `CouchbaseRepository` not mean methods are already `@Cacheable`?
+- Does `@CacheEvict` delete the business document in `catalog.products`?
+- Does using Couchbase for both source and cache guarantee a cache hit is faster than `findById`?
+- How does `@CachePut` differ from `repository.save`?
+- Who sets cache entry TTL vs. source entity TTL, and what are the consequences when each expires?
+- Why do `@Version`/CAS and `REQUEST_PLUS` not automatically refresh Spring Cache?
+- Does a cache hit execute validation inside the method body? Where should authorization be enforced?
+- If an update succeeds but eviction fails, how should the system observe and handle it?
+- What timing problem does `transactionAware()` address, and which races does it **not** solve?
+- When multiple instances miss the same cache entry concurrently, is `@Cacheable(sync = true)` a distributed lock?
+- Why should you prefer caching read DTOs over using projected entities to write back to the source?
 
-## 15. Lỗi dễ gặp và cách sửa
+## 15. Common Pitfalls and How to Fix Them
 
-| Sai lầm | Hậu quả | Hướng sửa |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Coi mọi document có expiry là Spring Cache | Không thấy vai trò interceptor/method key | Phân biệt API persistence và CacheManager |
-| Nghĩ `save(entity)` tự evict các method cache | Đọc bản sao cũ sau update | Chiến lược invalidation chung cho mọi đường ghi |
-| Gọi `@CacheEvict` để xóa document nguồn | Document nguồn vẫn tồn tại | Dùng repository/Template cho deletion nghiệp vụ |
-| Cache key chỉ chứa SKU nhưng kết quả theo tenant | Rò dữ liệu chéo tenant | Key canonical + authorization trước cache |
-| Kiểm tra quyền duy nhất trong body `@Cacheable` | Cache hit có thể bỏ qua kiểm tra | Đặt guard ở proxy/filter hoặc wrapper không bị skip |
-| Cache cả entity đầy đủ rồi dùng để update | CAS stale hoặc write thiếu field | Cache DTO đọc; đọc source có CAS cho mutation |
-| Có Couchbase starter rồi tưởng provider đã là Couchbase | App có thể dùng provider khác | Kiểm tra `CacheManager` thực tế, cấu hình rõ provider |
-| Dùng cache và source chung collection/ID tùy tiện | Va chạm key hoặc xóa nhầm | Namespace và collection riêng khi thích hợp |
-| TTL quá dài cho dữ liệu thay đổi thường xuyên | Stale data | TTL theo SLA + invalidation |
-| TTL quá ngắn cho query đắt | Miss/stampede, tải lớn | Đo hit rate, prewarm, điều phối concurrency |
-| Evict trước khi DB commit | Reader tải lại bản cũ | Transaction-aware eviction và kiểm thử race |
-| Tin `transactionAware()` bảo đảm atomic cache/DB | Vẫn có stale hoặc lỗi sau commit | Thiết kế mức nhất quán; không cache dữ liệu critical |
-| Nghĩ `REQUEST_PLUS` cũng áp dụng khi cache hit | Cache vẫn stale | Invalidation/TTL độc lập với scan consistency |
-| Gọi annotated method qua `this` | Cache advice có thể bị bỏ qua | Gọi qua bean Spring/proxy |
-| Bắt cache error rồi im lặng mọi trường hợp | Khó phát hiện stale và lỗi eviction | Log/metric/retry theo chính sách |
-| `cache.clear()` trên dữ liệu thật để sửa một key | Tăng tải/khả năng lỗi phạm vi lớn | Evict đúng key; kiểm tra index và quyền |
+| Treating every document with expiry as Spring Cache | Misses interceptor/method-key role | Separate persistence APIs from `CacheManager` |
+| Assuming `save(entity)` auto-evicts cached methods | Reading stale copies after updates | Shared invalidation strategy across all write paths |
+| Calling `@CacheEvict` to delete a source document | Source document still exists | Use repository/Template for business deletion |
+| Cache key only contains SKU when output varies by tenant | Cross-tenant data leak | Canonical key + pre-cache authorization |
+| Checking permissions only inside `@Cacheable` body | Cache hits can skip checks | Place guards in proxy/filter or unskippable wrapper |
+| Caching full entities and using them for updates | Stale CAS or missing fields on write | Cache read DTOs; load source with CAS for mutations |
+| Assuming Couchbase starter means Couchbase is the active provider | App may be using another provider | Inspect the actual `CacheManager` and configure explicitly |
+| Mixing cache and source in the same collection/IDs carelessly | Key collisions or accidental deletions | Dedicated namespaces and collections when appropriate |
+| TTL too long for frequently changing data | Stale data | Align TTL with SLA + invalidation |
+| TTL too short for expensive queries | Misses/stampedes, high load | Measure hit rate, prewarm, coordinate concurrency |
+| Evicting before DB commit | Readers reload old data | Transaction-aware eviction and race testing |
+| Trusting `transactionAware()` for atomic cache/DB | Stale data or post-commit errors remain | Design consistency levels; avoid caching critical data |
+| Thinking `REQUEST_PLUS` applies on cache hits | Cache stays stale | Invalidation/TTL is independent of scan consistency |
+| Calling annotated method via `this` | Cache advice can be bypassed | Call through a Spring bean/proxy |
+| Catching and silencing all cache errors | Hard to detect staleness and eviction failures | Log/metric/retry per policy |
+| Using `cache.clear()` in production to fix one key | Load spikes and broad failure impact | Evict the specific key; check indexes and permissions |
 
-## Tài liệu tham khảo chính thức
+## Official References
 
 - [Spring Framework — Cache Abstraction](https://docs.spring.io/spring-framework/reference/integration/cache.html).
-- [Spring Boot — Caching và Couchbase provider](https://docs.spring.io/spring-boot/reference/io/caching.html).
+- [Spring Boot — Caching and the Couchbase provider](https://docs.spring.io/spring-boot/reference/io/caching.html).
 - [Spring Data Couchbase — Caching](https://docs.spring.io/spring-data/couchbase/reference/couchbase/caching.html).
 - [Javadoc — CouchbaseCacheManager](https://docs.spring.io/spring-data/couchbase/reference/api/java/org/springframework/data/couchbase/cache/CouchbaseCacheManager.html).
 - [Javadoc — CouchbaseCacheManagerBuilder](https://docs.spring.io/spring-data/couchbase/reference/api/java/org/springframework/data/couchbase/cache/CouchbaseCacheManager.CouchbaseCacheManagerBuilder.html).
 - [Javadoc — CouchbaseCacheConfiguration: collection, entryExpiry, null values](https://docs.spring.io/spring-data/couchbase/reference/api/java/org/springframework/data/couchbase/cache/CouchbaseCacheConfiguration.html).
 - [Spring Data Couchbase — Template & direct operations](https://docs.spring.io/spring-data/couchbase/reference/couchbase/template.html).
-- [Couchbase Java SDK — Document expiration và KV operations](https://docs.couchbase.com/java-sdk/current/howtos/kv-operations.html).
+- [Couchbase Java SDK — Document expiration and KV operations](https://docs.couchbase.com/java-sdk/current/howtos/kv-operations.html).
 
-> **Phạm vi kiểm chứng:** Bài minh họa khái niệm và API phổ biến của Spring Data Couchbase/Spring Boot hiện đại. Kiểm tra các property cấu hình, cú pháp builder, hành vi cache với null, transaction synchronization và reactive caching theo đúng phiên bản dependency của dự án. Bước viết Knowledge (STEP 4) chưa thay thế Content QA chuyên môn (STEP 6) hoặc kiểm thử tích hợp dưới tải thực tế.
+> **Verification scope:** This lesson illustrates common concepts and APIs of modern Spring Data Couchbase / Spring Boot. Verify configuration properties, builder syntax, null caching behavior, transaction synchronization, and reactive caching against your project's exact dependency versions. The Knowledge writing step (STEP 4) does not replace specialized Content QA (STEP 6) or integration testing under real load.

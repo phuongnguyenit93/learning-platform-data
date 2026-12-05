@@ -1,14 +1,14 @@
-# Kiểm thử thứ tự ưu tiên với nhiều PropertySource
+# Testing Precedence with Multiple PropertySources
 
-Spring Boot có thể nhận cùng một thuộc tính từ nhiều nguồn: file `application.yml`, file theo profile, cấu hình từ Spring Cloud Config Server, biến môi trường, Java system properties, tham số dòng lệnh và các nguồn được tạo trong test. Khi cùng một key xuất hiện ở nhiều nơi, ứng dụng chỉ dùng giá trị từ nguồn có độ ưu tiên cao nhất theo thứ tự `PropertySource` trong `Environment`.
+Spring Boot can receive the same property from multiple sources: `application.yml` files, profile-specific files, configuration from Spring Cloud Config Server, environment variables, Java system properties, command-line arguments, and sources created in tests. When the same key appears in multiple places, the application only uses the value from the highest-priority source according to the `PropertySource` order in the `Environment`.
 
-Kiểm thử thứ tự ưu tiên giúp xác nhận ứng dụng đang chọn đúng giá trị, phát hiện nguồn cấu hình vô tình ghi đè cấu hình tập trung và bảo đảm profile hoặc môi trường test không làm sai kết quả. Bài học này trình bày cách kiểm tra cả **giá trị cuối cùng** lẫn **nguồn cung cấp giá trị**, từ unit test nhỏ đến integration test với Config Server.
+Precedence testing verifies that the application selects the expected value, catches configuration sources that unintentionally override centralized config, and ensures profiles or test environments do not skew results. This lesson covers testing both the **effective value** and the **winning source**, from small unit tests to integration tests with Config Server.
 
-## 1. PropertySource và quy tắc first match
+## 1. PropertySource and the First-Match Rule
 
-Spring `Environment` giữ một danh sách các `PropertySource`. Mỗi nguồn có thể chứa một hoặc nhiều key. Khi gọi `environment.getProperty("app.payment.timeout")`, Spring tìm từ nguồn có độ ưu tiên cao xuống thấp và lấy giá trị đầu tiên tìm thấy.
+The Spring `Environment` holds an ordered list of `PropertySource` instances. Each source can contain one or more keys. When `environment.getProperty("app.payment.timeout")` is called, Spring searches from the highest-priority source down to the lowest and returns the first value found.
 
-Ví dụ cùng key xuất hiện ở ba nguồn:
+For example, the same key appears in three sources:
 
 ```text
 commandLineArgs: app.payment.timeout = 2s
@@ -16,7 +16,7 @@ application-prod.yml: app.payment.timeout = 3s
 application.yml: app.payment.timeout = 5s
 ```
 
-Nếu thứ tự trong Environment đặt `commandLineArgs` trước các file cấu hình, giá trị hiệu lực là `2s`. Các giá trị thấp hơn vẫn tồn tại trong các nguồn, nhưng không được chọn khi phân giải key đó.
+If the order in the Environment places `commandLineArgs` before the configuration files, the effective value is `2s`. Lower-priority values still exist in those sources, but they are not selected when resolving that key.
 
 ```mermaid
 flowchart TD
@@ -29,28 +29,28 @@ flowchart TD
     F --> G[Use default or report missing]
 ```
 
-Quy tắc quan trọng: **nguồn đầu tiên chứa key thắng**. Không cộng dồn hoặc tự động hợp nhất giá trị scalar từ mọi nguồn. Một số kiểu dữ liệu như list/map có quy tắc binding riêng, nên khi test cấu trúc lồng nhau cần kiểm tra kết quả binding thực tế chứ không chỉ nhìn một key đơn.
+Important rule: **the first source containing the key wins**. Scalar values from multiple sources are not summed or automatically merged. Some data types such as lists/maps have specific binding rules, so when testing nested structures, verify the actual binding result rather than looking at a single key alone.
 
-## 2. Các nguồn cấu hình thường gặp
+## 2. Common Configuration Sources
 
-Trong ứng dụng Spring Boot, những nguồn thường tham gia gồm:
+In a Spring Boot application, typical participating sources include:
 
-| Nguồn | Ví dụ | Vai trò trong kiểm thử |
+| Source | Example | Role in Testing |
 |---|---|---|
-| Default properties | `SpringApplication.setDefaultProperties(...)` | Giá trị fallback có độ ưu tiên thấp. |
-| Config Data | `application.yml`, `application-prod.yml` | Cấu hình file theo ứng dụng và profile. |
-| Spring Cloud Config | Remote property sources từ Config Server | Cấu hình tập trung theo application/profile/label. |
-| OS environment | `APP_PAYMENT_TIMEOUT=2s` | Override từ môi trường triển khai theo quy tắc binding. |
-| Java system properties | `-Dapp.payment.timeout=1500ms` | Override từ JVM. |
-| Command-line arguments | `--app.payment.timeout=1s` | Thường có ưu tiên cao trong ứng dụng Boot. |
-| Test properties | `@SpringBootTest(properties=...)`, `@TestPropertySource` | Ép giá trị để cô lập test. |
-| Dynamic test properties | `@DynamicPropertySource` | Cấp endpoint/port động từ Testcontainers hoặc tài nguyên test. |
+| Default properties | `SpringApplication.setDefaultProperties(...)` | Low-priority fallback values. |
+| Config Data | `application.yml`, `application-prod.yml` | Application- and profile-specific configuration files. |
+| Spring Cloud Config | Remote property sources from Config Server | Centralized configuration by application/profile/label. |
+| OS environment | `APP_PAYMENT_TIMEOUT=2s` | Deployment environment override following binding rules. |
+| Java system properties | `-Dapp.payment.timeout=1500ms` | JVM-level override. |
+| Command-line arguments | `--app.payment.timeout=1s` | Typically high priority in a Boot application. |
+| Test properties | `@SpringBootTest(properties=...)`, `@TestPropertySource` | Force values for test isolation. |
+| Dynamic test properties | `@DynamicPropertySource` | Supply dynamic endpoints/ports from Testcontainers or test resources. |
 
-Thứ tự đầy đủ có thể có thêm nguồn servlet, JNDI, JSON application, `@PropertySource` và nguồn do framework tự thêm. Thứ tự chi tiết thay đổi theo phiên bản Spring Boot và môi trường ứng dụng. Khi viết test cho một phiên bản cụ thể, hãy kiểm tra trực tiếp `Environment.getPropertySources()` thay vì dựa vào một danh sách nhớ sẵn.
+The full list can also include servlet, JNDI, JSON application, `@PropertySource`, and framework-added sources. Detailed ordering varies by Spring Boot version and application environment. When writing tests for a specific version, inspect `Environment.getPropertySources()` directly instead of relying on a memorized list.
 
-## 3. Phân biệt thứ tự nguồn với thứ tự file
+## 3. Distinguishing Source Order from File Order
 
-Trong Config Server, cấu hình có thể được ghép từ nhiều file/context:
+In Config Server, configuration can be assembled from multiple files/contexts:
 
 ```text
 application.yml
@@ -59,22 +59,22 @@ orders-service.yml
 orders-service-prod.yml
 ```
 
-Các file này được Config Server phân giải theo application, profile và label, rồi trả về trong response Environment dưới dạng nhiều `PropertySource`. Client sau đó thêm remote sources vào Environment của mình.
+These files are resolved by Config Server according to application, profile, and label, then returned in the Environment response as multiple `PropertySource` entries. The client then adds those remote sources to its Environment.
 
-Có hai lớp cần kiểm tra riêng:
+There are two separate layers to test:
 
-1. **Bên trong response Config Server:** property source nào đứng trước trong danh sách `propertySources` và thắng khi cùng key xuất hiện trong các file remote?
-2. **Trong Environment của client:** remote property source đứng ở đâu so với local config data, environment variables, system properties và command-line arguments?
+1. **Inside the Config Server response:** which property source appears first in the `propertySources` list and wins when the same key appears across remote files?
+2. **In the client's Environment:** where does the remote property source sit relative to local config data, environment variables, system properties, and command-line arguments?
 
-Không suy luận precedence chỉ từ thứ tự tên file trong Git. Hãy kiểm tra response Config Server và Environment thực tế của client. Điều này đặc biệt quan trọng khi có profile group, nhiều active profiles, label khác nhau hoặc composite repository.
+Do not infer precedence solely from filename order in Git. Inspect both the Config Server response and the client's actual Environment. This is especially important when using profile groups, multiple active profiles, different labels, or composite repositories.
 
-## 4. Khác biệt giữa Config Data API và bootstrap cũ
+## 4. Differences Between the Config Data API and Legacy Bootstrap
 
-Spring Cloud Config có hai mô hình nạp cấu hình phổ biến.
+Spring Cloud Config has two common configuration loading models.
 
 ### Config Data API
 
-Ứng dụng hiện đại thường khai báo:
+Modern applications typically declare:
 
 ```yaml
 spring:
@@ -84,17 +84,17 @@ spring:
     import: "configserver:http://config-server:8888"
 ```
 
-Config Data API nạp remote configuration trong giai đoạn Config Data. Giá trị từ import thường có ưu tiên cao hơn tài liệu khai báo import; khi có nhiều import, thứ tự import cũng ảnh hưởng precedence. Các nguồn bên ngoài như command-line arguments, system properties và environment variables vẫn có quy tắc ưu tiên riêng theo Spring Boot.
+The Config Data API loads remote configuration during the Config Data phase. Values from imports generally take precedence over the document declaring the import; when there are multiple imports, import order also affects precedence. External sources such as command-line arguments, system properties, and environment variables still follow Spring Boot's own precedence rules.
 
-### Bootstrap context cũ
+### Legacy Bootstrap Context
 
-Ứng dụng legacy có thể dùng `bootstrap.yml` và bootstrap context. Trong mô hình này, các cờ `spring.cloud.config.allowOverride`, `overrideNone` và `overrideSystemProperties` ảnh hưởng vị trí remote property source. Các cờ này phải được cấp từ remote property source theo quy tắc bootstrap; đặt chúng chỉ trong file local không tự cấp quyền override.
+Legacy applications may use `bootstrap.yml` and a bootstrap context. In this model, the flags `spring.cloud.config.allowOverride`, `overrideNone`, and `overrideSystemProperties` control the placement of remote property sources. These flags must be supplied from the remote property source according to bootstrap rules; setting them only in a local file does not grant override permissions.
 
-Không dùng một test precedence của bootstrap để kết luận hành vi Config Data API, hoặc ngược lại. Test phải khởi động đúng cơ chế mà ứng dụng production đang sử dụng và đúng phiên bản Spring Cloud release train.
+Do not use a bootstrap precedence test to draw conclusions about Config Data API behavior, or vice versa. Tests must boot the exact mechanism used by the production application and the matching Spring Cloud release train version.
 
-## 5. Viết unit test cho thứ tự PropertySource
+## 5. Writing Unit Tests for PropertySource Order
 
-Có thể kiểm tra quy tắc first-match độc lập với Config Server bằng `StandardEnvironment` và `MapPropertySource`. Cách này phù hợp để kiểm tra logic phân giải cơ bản và thứ tự nguồn do ứng dụng tự thêm.
+You can test the first-match rule independently of Config Server using `StandardEnvironment` and `MapPropertySource`. This is suitable for testing basic resolution logic and the ordering of application-added sources.
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -128,13 +128,13 @@ class PropertySourcePrecedenceTest {
 }
 ```
 
-`addFirst` đặt nguồn lên đầu danh sách, còn `addLast` đặt nguồn xuống cuối. Test này chứng minh cách Spring phân giải danh sách đã được tạo; nó **không** chứng minh Config Server trong ứng dụng thật được đặt ở vị trí tương tự. Muốn xác nhận hành vi framework, cần integration test khởi động đúng Spring Boot và Spring Cloud Config Client.
+`addFirst` places the source at the head of the list, while `addLast` places it at the tail. This test proves how Spring resolves the constructed list; it does **not** prove that Config Server is placed in the same position in a real application. To verify framework behavior, an integration test booting Spring Boot and Spring Cloud Config Client is required.
 
-## 6. Kiểm tra cả giá trị và nguồn thắng
+## 6. Verifying Both the Value and the Winning Source
 
-Chỉ assert giá trị cuối cùng có thể chưa đủ. Hai cấu hình khác nhau đôi khi tình cờ cho cùng giá trị, hoặc test có thể pass nhờ một test override che khuất lỗi ở remote config. Nên kiểm tra cả nguồn đầu tiên chứa key.
+Asserting only the final value may not be enough. Two different configurations can occasionally share the same value, or a test might pass because a test override masks an error in remote config. You should also verify the first source containing the key.
 
-Ví dụ helper tìm PropertySource thắng:
+Example helper to find the winning PropertySource:
 
 ```java
 import java.util.Optional;
@@ -152,7 +152,7 @@ static Optional<String> winningSourceName(
 }
 ```
 
-Test có thể xác nhận:
+The test can verify:
 
 ```java
 assertEquals("2s", environment.getProperty("app.payment.timeout"));
@@ -162,11 +162,11 @@ assertEquals(
 );
 ```
 
-Khi test với Config Server, tên remote source có thể chứa tên application/profile hoặc tên repository tùy phiên bản. Tránh hard-code chuỗi nội bộ dễ thay đổi nếu không cần thiết; có thể kiểm tra source name theo pattern hoặc dùng metadata/origin nếu framework cung cấp.
+When testing with Config Server, remote source names may contain the application/profile name or repository name depending on the version. Avoid hard-coding internal strings that are prone to change unless necessary; check the source name by pattern or use metadata/origin if provided by the framework.
 
-## 7. Kiểm tra precedence trong Spring Boot test
+## 7. Testing Precedence in Spring Boot Tests
 
-Spring Boot test cho phép thêm thuộc tính để cô lập test. Ví dụ:
+Spring Boot tests allow adding properties to isolate tests. For example:
 
 ```java
 @SpringBootTest(properties = {
@@ -184,13 +184,13 @@ class PaymentPropertiesTest {
 }
 ```
 
-`@SpringBootTest(properties=...)` và `@TestPropertySource` tạo test property sources có ưu tiên cao để test không phụ thuộc giá trị file mặc định. Điều này hữu ích cho unit/integration test, nhưng có một rủi ro: test override có thể che khuất lỗi precedence của Config Server.
+`@SpringBootTest(properties=...)` and `@TestPropertySource` create high-priority test property sources so tests do not depend on default file values. This is useful for unit/integration tests, but carries a risk: test overrides can mask Config Server precedence bugs.
 
-Nếu mục tiêu là kiểm tra remote config, không đặt cùng key trong `@SpringBootTest(properties=...)` hoặc `@TestPropertySource` trừ khi đang cố ý kiểm tra khả năng override. Hãy assert remote value và source name trước, sau đó viết test riêng cho local override.
+If the goal is to test remote config, do not set the same key in `@SpringBootTest(properties=...)` or `@TestPropertySource` unless intentionally testing override behavior. Assert the remote value and source name first, then write a separate test for local overrides.
 
-## 8. Dùng DynamicPropertySource cho endpoint test động
+## 8. Using DynamicPropertySource for Dynamic Test Endpoints
 
-`@DynamicPropertySource` thường được dùng để đăng ký port hoặc URI do Testcontainers cung cấp:
+`@DynamicPropertySource` is commonly used to register ports or URIs provided by Testcontainers:
 
 ```java
 @Testcontainers
@@ -211,15 +211,15 @@ class ConfigServerIntegrationTest {
 }
 ```
 
-Đây là ví dụ cấu trúc; image Config Server cần được thay bằng image test thực tế có repository cấu hình fixture. Dynamic properties có precedence cao trong môi trường test, vì vậy chỉ dùng chúng để cung cấp endpoint động hoặc giá trị test được chủ đích. Không đăng ký lại key nghiệp vụ đang cần kiểm tra precedence.
+This is a structural example; the Config Server image should be replaced with an actual test image containing a fixture configuration repository. Dynamic properties have high precedence in the test environment, so use them only to supply dynamic endpoints or intentional test values. Do not re-register business keys whose precedence is under test.
 
-Với Testcontainers, container phải sẵn sàng trước khi Spring context cần đọc property. Cần cấu hình wait strategy/health check phù hợp để tránh test flaky do Config Server chưa khởi động xong.
+With Testcontainers, the container must be ready before the Spring context needs to read properties. Configure an appropriate wait strategy/health check to avoid flaky tests caused by Config Server not finishing startup.
 
-## 9. Kiểm tra binding của @ConfigurationProperties
+## 9. Testing @ConfigurationProperties Binding
 
-`Environment.getProperty()` kiểm tra giá trị scalar được phân giải. Ứng dụng thực tế thường bind nhiều key vào một object bằng `@ConfigurationProperties`; do đó nên test cả kết quả binding.
+`Environment.getProperty()` checks the resolved scalar value. Real applications typically bind multiple keys into an object with `@ConfigurationProperties`; therefore, test the bound result as well.
 
-Ví dụ:
+Example:
 
 ```java
 @ConfigurationProperties(prefix = "app.payment")
@@ -252,11 +252,11 @@ class PaymentBindingTest {
 }
 ```
 
-Khi có nhiều nguồn cùng khai báo `app.payment.timeout`, hãy kiểm tra giá trị đã bind. Binding có thể áp dụng relaxed binding, chuyển đổi kiểu, validation và quy tắc riêng cho collection. Không chỉ assert raw string nếu ứng dụng thực tế tiêu thụ `Duration`, `DataSize`, enum hoặc nested object.
+When multiple sources declare `app.payment.timeout`, verify the bound value. Binding can apply relaxed binding, type conversion, validation, and specific rules for collections. Do not assert only raw strings if the actual application consumes `Duration`, `DataSize`, enums, or nested objects.
 
-## 10. Kiểm thử application/profile/label với Config Server
+## 10. Testing Application/Profile/Label with Config Server
 
-Integration test nên có fixture rõ ràng cho từng selector. Ví dụ repository test:
+Integration tests should have clear fixtures for each selector. Example test repository:
 
 ```text
 test-config-repo/
@@ -266,7 +266,7 @@ test-config-repo/
 └── orders-service-test.yml
 ```
 
-Đặt cùng key với giá trị khác nhau để kiểm tra kết quả:
+Set the same key with different values to verify the outcome:
 
 ```yaml
 # application.yml
@@ -296,25 +296,25 @@ app:
     timeout: 3s
 ```
 
-Khởi động Config Server test với repository fixture, sau đó gọi Environment API cho đúng application/profile/label. Kiểm tra:
+Start the test Config Server with the fixture repository, then call the Environment API for the corresponding application/profile/label. Verify:
 
-1. Response chứa các property source dự kiến.
-2. Thứ tự `propertySources` phù hợp với quy tắc của phiên bản đang dùng.
-3. `app.payment.timeout` có giá trị theo source ưu tiên cao nhất.
-4. Label/commit trong response đúng fixture được yêu cầu.
-5. Client nạp cùng application/profile/label và có giá trị hiệu lực như dự kiến.
+1. The response contains the expected property sources.
+2. The `propertySources` ordering matches the rules of the version in use.
+3. `app.payment.timeout` has the value from the highest-priority source.
+4. The label/commit in the response matches the requested fixture.
+5. The client loads the same application/profile/label and ends up with the expected effective value.
 
-Không nên viết test giả định file `orders-service-test.yml` luôn thắng chỉ vì tên file cụ thể hơn. Hãy xác nhận thứ tự property source mà Config Server thực sự trả về trong release train đang sử dụng.
+Do not write tests assuming `orders-service-test.yml` always wins merely because its filename is more specific. Verify the actual property source order returned by Config Server in the release train being used.
 
-## 11. Test remote config so với local override
+## 11. Testing Remote Config vs. Local Override
 
-Một test tích hợp hữu ích có thể chạy theo hai trường hợp:
+A useful integration test can cover two cases:
 
-**Trường hợp A — không có local override:** client nhận giá trị remote. Test xác nhận remote property source cung cấp giá trị và là nguồn thắng.
+**Case A — no local override:** the client receives the remote value. The test confirms that the remote property source supplies the value and is the winning source.
 
-**Trường hợp B — có local override có chủ đích:** thêm biến môi trường, system property hoặc command-line argument trùng key. Test xác nhận nguồn local được phép override theo mô hình Config Data API hoặc chính sách bootstrap legacy đã cấu hình.
+**Case B — intentional local override:** add an environment variable, system property, or command-line argument with the same key. The test confirms that the local source is allowed to override according to the Config Data API model or the configured legacy bootstrap policy.
 
-Ví dụ khi khởi chạy ứng dụng:
+Example when launching the application:
 
 ```bash
 java -jar orders-service.jar \
@@ -322,13 +322,13 @@ java -jar orders-service.jar \
   --app.payment.timeout=1s
 ```
 
-Nếu command-line property được hỗ trợ và có ưu tiên cao hơn các nguồn Config Data trong phiên bản Boot đang dùng, giá trị hiệu lực sẽ là `1s`. Test nên assert cả giá trị lẫn source name để chứng minh command-line source là nguồn thắng.
+If command-line properties are supported and take higher priority than Config Data sources in the Boot version in use, the effective value will be `1s`. The test should assert both the value and the source name to prove the command-line source won.
 
-Với bootstrap cũ, viết test riêng cho các tổ hợp `allowOverride`, `overrideNone` và `overrideSystemProperties`. Các cờ phải đến từ remote property source; kiểm tra response/Environment để bảo đảm test đang thực sự chạy với giá trị cờ dự kiến.
+For legacy bootstrap, write separate tests for combinations of `allowOverride`, `overrideNone`, and `overrideSystemProperties`. These flags must come from the remote property source; inspect the response/Environment to ensure the test is actually running with the expected flag values.
 
-## 12. Kiểm tra origin và chẩn đoán khi có actuator
+## 12. Inspecting Origin and Diagnostics When Actuator Is Present
 
-Spring Boot Actuator có thể cung cấp endpoint `env` để xem property source và origin của thuộc tính khi endpoint được bật. Ví dụ cấu hình nội bộ:
+Spring Boot Actuator can expose the `env` endpoint to inspect property sources and property origins when enabled. Example internal configuration:
 
 ```yaml
 management:
@@ -338,46 +338,46 @@ management:
         include: health,env
 ```
 
-Endpoint này có thể tiết lộ tên nguồn, đường dẫn file, giá trị cấu hình hoặc thông tin nhạy cảm nếu sanitization không phù hợp. Chỉ bật trong môi trường và phạm vi truy cập được bảo vệ; không công khai `env` cho Internet hoặc ghi toàn bộ response vào CI log.
+This endpoint can expose source names, file paths, configuration values, or sensitive information if sanitization is not properly configured. Enable it only in protected environments and access scopes; never expose `env` to the public Internet or print the entire response into CI logs.
 
-Trong test, có thể kiểm tra nguồn thắng trực tiếp qua `ConfigurableEnvironment`. Khi cần origin chi tiết, Spring Boot có API `OriginLookup` cho một số `PropertySource` như nguồn được tạo từ Config Data. Việc có origin hay không phụ thuộc loại source và phiên bản.
+In tests, you can inspect the winning source directly through `ConfigurableEnvironment`. When detailed origin information is needed, Spring Boot provides the `OriginLookup` API for certain `PropertySource` types such as those created from Config Data. Availability of origin details depends on source type and version.
 
-## 13. Các lỗi test precedence thường gặp
+## 13. Common Precedence Testing Pitfalls
 
-| Hiện tượng | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | Resolution |
 |---|---|---|
-| Test pass nhưng production lấy sai giá trị | `@SpringBootTest(properties=...)` che khuất remote config. | Tách test precedence khỏi test business; không override key đang kiểm tra. |
-| Assert giá trị đúng nhưng nguồn sai | Hai nguồn tình cờ chứa cùng giá trị. | Assert cả `getProperty()` và tên nguồn đầu tiên chứa key. |
-| Test Config Server trả giá trị khác fixture | Sai application/profile/label hoặc server dùng branch/cache khác. | Kiểm tra request selector, response `version` và repository fixture. |
-| Local file luôn thắng remote ngoài dự kiến | Cấu hình import/precedence sai hoặc đang dùng bootstrap policy khác với giả định. | Xác định Config Data hay bootstrap, kiểm tra property source order thực tế. |
-| Biến môi trường không override remote | Tên biến ánh xạ sai hoặc chính sách bootstrap không cho override. | Kiểm tra relaxed binding và cờ remote trong legacy mode. |
-| Giá trị raw đúng nhưng bean bind sai | Conversion, validation, collection merge hoặc bean capture giá trị cũ. | Assert object đã bind và kiểm tra lifecycle consumer. |
-| Integration test chập chờn | Config Server/container chưa ready hoặc repository fetch chưa hoàn tất. | Dùng wait strategy, fixture cố định và timeout phù hợp. |
-| Test phụ thuộc máy developer | Đọc environment variable/system property thật từ máy chạy test. | Dùng môi trường test cô lập, xóa hoặc kiểm soát nguồn ngoài. |
+| Test passes but production gets the wrong value | `@SpringBootTest(properties=...)` masks remote config. | Separate precedence tests from business tests; do not override the key under test. |
+| Value assertion passes but source is wrong | Two sources happen to contain the same value. | Assert both `getProperty()` and the name of the first source containing the key. |
+| Config Server test returns values different from fixture | Wrong application/profile/label or server uses a different branch/cache. | Check request selectors, response `version`, and repository fixture. |
+| Local file unexpectedly beats remote | Misconfigured import/precedence or bootstrap policy differs from assumption. | Determine whether Config Data or bootstrap is used; inspect actual property source order. |
+| Environment variable does not override remote | Incorrect variable name mapping or bootstrap policy disallows override. | Check relaxed binding and remote flags in legacy mode. |
+| Raw value is right but bean binds wrong value | Conversion, validation, collection merging, or bean captures stale value. | Assert the bound object and inspect consumer lifecycle. |
+| Flaky integration test | Config Server/container not ready or repository fetch incomplete. | Use a wait strategy, fixed fixture, and appropriate timeout. |
+| Test depends on developer machine | Reads real environment variables/system properties from the host. | Use an isolated test environment; clear or control external sources. |
 
-## 14. Bộ test tối thiểu nên có
+## 14. Minimum Recommended Test Set
 
-Với mỗi thuộc tính quan trọng, nên có các kiểm thử phù hợp:
+For each critical property, appropriate tests should be in place:
 
-1. **Default test:** không có override, giá trị mặc định hoặc remote baseline được chọn.
-2. **Profile test:** profile cụ thể cung cấp giá trị dự kiến.
-3. **Application test:** cấu hình riêng của ứng dụng được phân giải đúng.
-4. **Remote/local test:** remote config và local source có precedence đúng theo mô hình đang dùng.
-5. **Override test:** environment/system/command-line override chỉ hoạt động khi được phép.
-6. **Binding test:** `@ConfigurationProperties` nhận đúng kiểu và giá trị.
-7. **Missing-key test:** hành vi khi thiếu property đúng với required/default policy.
-8. **Label/version test:** client lấy đúng revision cấu hình được chỉ định.
+1. **Default test:** with no override, the default or remote baseline value is selected.
+2. **Profile test:** a specific profile provides the expected value.
+3. **Application test:** application-specific configuration is resolved properly.
+4. **Remote/local test:** remote config and local sources have the right precedence for the model in use.
+5. **Override test:** environment/system/command-line overrides only take effect when permitted.
+6. **Binding test:** `@ConfigurationProperties` receives the right type and value.
+7. **Missing-key test:** behavior when a property is missing matches the required/default policy.
+8. **Label/version test:** the client fetches the specified configuration revision.
 
-Không cần mọi key đều có tám test riêng. Nhóm các key theo contract và mức độ rủi ro; ưu tiên test kỹ các thuộc tính ảnh hưởng đến kết nối, bảo mật, tài nguyên và hành vi production.
+Not every key needs eight separate tests. Group keys by contract and risk level; prioritize thorough tests for properties affecting connectivity, security, resources, and production behavior.
 
-## 15. Tổng kết
+## 15. Summary
 
-- Spring phân giải key bằng cách tìm `PropertySource` theo thứ tự ưu tiên; nguồn đầu tiên chứa key quyết định giá trị hiệu lực.
-- Kiểm tra riêng thứ tự property source bên trong Config Server response và thứ tự remote source so với local source trong client Environment.
-- Config Data API và bootstrap cũ có cơ chế precedence khác nhau; không dùng kết quả test của mô hình này để suy ra mô hình kia.
-- Unit test với `StandardEnvironment`/`MapPropertySource` kiểm tra quy tắc first-match; integration test mới xác nhận hành vi Config Client thực tế.
-- Assert cả giá trị hiệu lực và nguồn thắng; khi cần, kiểm tra origin.
-- Test properties và `@DynamicPropertySource` có ưu tiên cao, nên tránh vô tình che khuất key đang kiểm tra.
-- Kiểm tra cả `Environment.getProperty()` lẫn binding vào `@ConfigurationProperties`.
-- Dùng fixture cố định cho application/profile/label và xác minh response version từ Config Server.
-- Bảo vệ Actuator `env` và không đưa giá trị nhạy cảm vào log hoặc CI artifact.
+- Spring resolves keys by searching `PropertySource` entries in priority order; the first source containing the key determines the effective value.
+- Test the property source order inside the Config Server response separately from the order of remote sources relative to local sources in the client Environment.
+- The Config Data API and legacy bootstrap have different precedence mechanisms; do not extrapolate test results from one model to the other.
+- Unit tests with `StandardEnvironment`/`MapPropertySource` verify the first-match rule; integration tests are required to confirm actual Config Client behavior.
+- Assert both the effective value and the winning source; check origin when needed.
+- Test properties and `@DynamicPropertySource` carry high priority, so avoid accidentally masking the key under test.
+- Verify both `Environment.getProperty()` and binding into `@ConfigurationProperties`.
+- Use fixed fixtures for application/profile/label and verify the response version from Config Server.
+- Protect Actuator `env` and never leak sensitive values into logs or CI artifacts.

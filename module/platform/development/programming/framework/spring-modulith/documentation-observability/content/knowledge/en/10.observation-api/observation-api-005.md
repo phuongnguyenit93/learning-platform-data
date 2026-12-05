@@ -1,126 +1,126 @@
-# ObservationPredicate để lọc observation
+# ObservationPredicate for Filtering Observations
 
-> **Chương:** Observation API  
-> **Module học tập:** `SPRING_MODULITH_DOCUMENTATION_OBSERVABILITY`  
-> **Định hướng:** Dùng Spring Modulith để sinh tài liệu ranh giới application module và quan sát tương tác giữa các phần trong ứng dụng Spring Boot. Học module graph, Actuator, event metrics, tracing và context propagation để kiểm chứng kiến trúc mô-đun khi hệ thống vận hành.  
-> **Trọng tâm:** Dùng `ObservationPredicate` của Micrometer để loại những observation không cần thiết, giữ thông tin quan trọng về tương tác module và hiểu rõ hệ quả đối với metrics/tracing.
+> **Chapter:** Observation API  
+> **Learning Module:** `SPRING_MODULITH_DOCUMENTATION_OBSERVABILITY`  
+> **Direction:** Use Spring Modulith to generate application module boundary documentation and observe interactions across parts of a Spring Boot application. Learn the module graph, Actuator, event metrics, tracing, and context propagation to verify modular architecture at runtime.  
+> **Focus:** Use Micrometer's `ObservationPredicate` to filter out unnecessary observations, retain important signals about module interactions, and understand the consequences for metrics/tracing.
 
-## 1. Vì sao cần lọc observation?
+## 1. Why Filter Observations?
 
-Một ứng dụng Spring Boot phân chia thành các application module `order`, `inventory` và `notification`. Khi bật Spring Modulith observability, lời gọi vào API của module và một số event listener có thể được ghi nhận dưới dạng Micrometer Observation. Nếu hệ thống còn instrument HTTP request, HTTP client và thao tác nghiệp vụ, một request có thể chứa nhiều span.
+A Spring Boot application is divided into `order`, `inventory`, and `notification` application modules. When Spring Modulith observability is enabled, calls entering module APIs and certain event listeners can be recorded as Micrometer Observations. If the system also instruments HTTP requests, HTTP clients, and business operations, a single request may produce many spans.
 
-Ví dụ:
+For example:
 
 ~~~text
 POST /orders                                HTTP server
-└── order.complete(...)                     Module order
-    ├── inventory.reserve(...)              Module inventory
-    ├── notification.pollStatus(...)        Module notification
-    ├── notification.pollStatus(...)        Module notification
-    └── notification.sendReceipt(...)       Module notification
+└── order.complete(...)                     Order module
+    ├── inventory.reserve(...)              Inventory module
+    ├── notification.pollStatus(...)        Notification module
+    ├── notification.pollStatus(...)        Notification module
+    └── notification.sendReceipt(...)       Notification module
 ~~~
 
-Nếu `notification.pollStatus()` được gọi hàng nghìn lần mà ít giúp điều tra sự cố, nhóm vận hành có thể muốn loại **observation tại riêng điểm đo đó**. Đồng thời, nhóm vẫn cần thấy span `order` và `inventory` để xác nhận ranh giới module.
+If `notification.pollStatus()` is called thousands of times while adding little diagnostic value, the operations team may want to drop **observations at that specific measurement point**. At the same time, they still need to see the `order` and `inventory` spans to confirm module boundaries.
 
-**`ObservationPredicate` cho phép quyết định có tạo một observation hữu hiệu hay trả về observation no-op, dựa trên tên và context của observation.** Đó là cách kiểm soát dữ liệu quan sát tại nguồn thay vì chỉ ẩn nó ở dashboard.
+**`ObservationPredicate` lets you decide whether to create a live observation or return a no-op observation, based on the observation's name and context.** This controls telemetry at the source rather than merely hiding it in a dashboard.
 
-Một giới hạn phải nhớ ngay từ đầu: **lọc observation không hủy lời gọi Java, HTTP request, listener, event hay transaction.** Code nghiệp vụ được thực thi theo cách vốn có. Predicate chỉ tác động đến phần instrumentation đi qua `ObservationRegistry` tương ứng.
+One limitation to remember right from the start: **filtering an observation does not cancel the Java call, HTTP request, listener, event, or transaction.** Business code executes as usual. The predicate only affects instrumentation going through the corresponding `ObservationRegistry`.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích cách `ObservationPredicate` tham gia lifecycle của Micrometer Observation.
-2. Phân biệt predicate với `ObservationFilter`, `ObservationConvention`, `MeterFilter` và tracing sampler.
-3. Đăng ký predicate thông qua Spring Boot bean hoặc trực tiếp trên `ObservationRegistry`.
-4. Lọc theo tên và lọc hẹp theo `ModulithContext`, module identifier, loại lời gọi.
-5. Viết test chứng minh observation no-op nhưng logic nghiệp vụ vẫn được chạy.
-6. Đối chiếu kết quả với module graph, Actuator, event metrics, tracing và context propagation.
+1. Explain how `ObservationPredicate` participates in the Micrometer Observation lifecycle.
+2. Distinguish predicates from `ObservationFilter`, `ObservationConvention`, `MeterFilter`, and tracing samplers.
+3. Register a predicate via a Spring Boot bean or directly on `ObservationRegistry`.
+4. Filter by name and filter narrowly by `ModulithContext`, module identifier, and invocation type.
+5. Write a test proving the observation is a no-op while business logic still executes.
+6. Correlate results with the module graph, Actuator, event metrics, tracing, and context propagation.
 
-## 2. ObservationPredicate nằm ở đâu trong Micrometer?
+## 2. Where Does ObservationPredicate Sit in Micrometer?
 
-Micrometer Observation có những thành phần sau:
+Micrometer Observation includes the following components:
 
-| Thành phần | Trách nhiệm |
+| Component | Responsibility |
 |---|---|
-| `ObservationRegistry` | Registry chứa cấu hình predicate, handler, convention và filter |
-| `Observation.Context` | Dữ liệu đi cùng một observation và được dùng trong lifecycle |
-| `ObservationPredicate` | Quyết định observation có được bật **khi tạo** hay nhận dạng no-op |
-| `ObservationHandler` | Phản ứng với các sự kiện như start, stop, error; có thể tạo timer hoặc span |
-| `ObservationFilter` | Sửa context trước các callback stop của handler |
-| `ObservationConvention` | Quy định tên, contextual name và key-values |
-| `MeterRegistry` | Lưu các meter Micrometer, gồm cả meter không xuất phát từ Observation |
+| `ObservationRegistry` | Registry holding predicate, handler, convention, and filter configurations |
+| `Observation.Context` | Data carried with an observation and used throughout its lifecycle |
+| `ObservationPredicate` | Decides whether an observation is enabled **at creation time** or becomes a no-op |
+| `ObservationHandler` | Reacts to events such as start, stop, error; can create timers or spans |
+| `ObservationFilter` | Modifies context before handler stop callbacks |
+| `ObservationConvention` | Defines name, contextual name, and key-values |
+| `MeterRegistry` | Stores Micrometer meters, including meters not originating from Observations |
 
-Sơ đồ khái niệm:
+Conceptual diagram:
 
 ~~~mermaid
 flowchart TD
-    A["Framework hoặc ứng dụng muốn tạo observation"] --> B["Tên và Observation.Context"]
-    B --> C{"Mọi ObservationPredicate trả true?"}
-    C -- "false" --> D["Observation no-op"]
-    C -- "true" --> E["Observation hữu hiệu"]
-    E --> F["ObservationHandler trên lifecycle"]
-    F --> G["Metric qua handler phù hợp"]
-    F --> H["Span qua tracing handler"]
-    E --> I["ObservationFilter có thể chỉnh context"]
-    D --> J["Logic nghiệp vụ vẫn thực thi"]
+    A["Framework or application wants to create an observation"] --> B["Name and Observation.Context"]
+    B --> C{"Do all ObservationPredicates return true?"}
+    C -- "false" --> D["No-op Observation"]
+    C -- "true" --> E["Active Observation"]
+    E --> F["ObservationHandlers on lifecycle"]
+    F --> G["Metrics via matching handler"]
+    F --> H["Span via tracing handler"]
+    E --> I["ObservationFilter may adjust context"]
+    D --> J["Business logic still executes"]
     E --> J
 ~~~
 
-Predicate được đánh giá trong giai đoạn tạo observation, **trước khi các lifecycle handler xử lý observation hữu hiệu**. Điều này có ý nghĩa lớn: tag chỉ được bổ sung vào context *sau* thời điểm đó không thể là điều kiện lọc đáng tin cậy.
+Predicates are evaluated during observation creation, **before lifecycle handlers process an active observation**. This has a major implication: tags added to the context *after* that moment cannot serve as reliable filter conditions.
 
-### 2.1. API cơ bản
+### 2.1. Basic API
 
-`io.micrometer.observation.ObservationPredicate` là functional interface, với hợp đồng:
+`io.micrometer.observation.ObservationPredicate` is a functional interface with the contract:
 
 ~~~java
 boolean test(String name, Observation.Context context);
 ~~~
 
-- Trả `true`: không phản đối việc tạo observation. Những predicate khác vẫn có thể loại nó.
-- Trả `false`: observation tương ứng trở thành no-op.
-- Ném exception: có thể ảnh hưởng đường tạo observation, nên không đặt nghiệp vụ hoặc I/O dễ lỗi trong predicate.
+- Returning `true`: does not object to creating the observation. Other predicates may still reject it.
+- Returning `false`: the corresponding observation becomes a no-op.
+- Throwing an exception: can disrupt observation creation, so never put business logic or error-prone I/O inside a predicate.
 
-Một `Observation` no-op không tạo các sự kiện lifecycle thực cho handler như observation thông thường. Nhưng với đoạn:
+A no-op `Observation` does not emit real lifecycle events to handlers like a normal observation. However, with:
 
 ~~~java
 Observation.createNotStarted("demo.noisy.poll", registry)
         .observe(() -> performPolling());
 ~~~
 
-`performPolling()` **vẫn được gọi** kể cả khi predicate loại observation. Predicate không phải cơ chế dừng tác vụ.
+`performPolling()` **is still called** even when the predicate rejects the observation. A predicate is not a mechanism for halting tasks.
 
-### 2.2. Nhiều predicate kết hợp theo AND
+### 2.2. Multiple Predicates Combine with AND
 
-Nếu có nhiều predicate, một observation chỉ được chấp nhận khi **tất cả** trả `true`. Chẳng hạn:
+If there are multiple predicates, an observation is accepted only when **all** return `true`. For example:
 
-| P1 | P2 | Kết quả |
+| P1 | P2 | Result |
 |---|---|---|
-| `true` | `true` | Observation hữu hiệu |
+| `true` | `true` | Active observation |
 | `true` | `false` | No-op |
 | `false` | `true` | No-op |
 | `false` | `false` | No-op |
 
-Vì vậy khi chỉ muốn chặn nhóm nhỏ, hãy **cho phép mọi loại observation nằm ngoài phạm vi chính sách**. Việc return false mặc định cho những context không quen thuộc có thể vô tình tắt HTTP spans, business observations và instrumentation khác.
+Therefore, when you only want to block a small group, **allow all observation types outside the policy scope**. Returning `false` by default for unfamiliar contexts can accidentally disable HTTP spans, business observations, and other instrumentation.
 
-## 3. Phân biệt predicate với các cơ chế có tên gần giống
+## 3. Distinguishing Predicates from Similarly Named Mechanisms
 
-| Cơ chế | Thời điểm/phạm vi | Dùng khi nào | Không giải quyết |
+| Mechanism | Timing / Scope | When to Use | What It Does Not Solve |
 |---|---|---|---|
-| `ObservationPredicate` | Khi tạo Micrometer Observation | Quyết định observation hữu hiệu hay no-op theo tên/context | Không dừng business logic |
-| `ObservationFilter` | Trước bước stop handler | Thêm, xóa, sửa các key-values/context | Không chọn bỏ observation ngay từ đầu |
-| `ObservationConvention` | Quy ước name, contextual name, tags | Chuẩn hóa nội dung telemetry | Không tự chặn observation |
-| `MeterFilter` | Ở tầng Micrometer MeterRegistry | Chặn hoặc đổi meter/tag | Không mặc nhiên chặn tracing span |
-| Tracing sampler | Tầng trace | Giảm lượng trace thu thập mà vẫn giữ metric | Không đồng nghĩa loại Observation |
-| Collector/backend filter | Sau lúc phát telemetry | Giới hạn dữ liệu lưu/xuất/truy vấn | Không loại bỏ mọi chi phí instrumentation trong ứng dụng |
-| `management.observations.enable.*` | Cấu hình Spring Boot theo prefix tên | Tắt nhóm observation có tên ổn định | Không thuận tiện cho điều kiện phức tạp theo context |
-| Bỏ annotation `@Observed` trùng | Nơi phát sinh instrument | Xóa nguồn đo dư trên cùng method | Không thay thế quan sát có ý nghĩa khác |
+| `ObservationPredicate` | When creating a Micrometer Observation | Decide active vs. no-op observation by name/context | Does not stop business logic |
+| `ObservationFilter` | Before handler stop step | Add, remove, or modify key-values/context | Does not skip creating the observation up front |
+| `ObservationConvention` | Conventions for name, contextual name, tags | Standardize telemetry content | Does not block observations itself |
+| `MeterFilter` | At the Micrometer `MeterRegistry` layer | Drop or transform meters/tags | Does not automatically drop tracing spans |
+| Tracing sampler | Trace layer | Reduce collected trace volume while keeping metrics | Not equivalent to disabling the Observation |
+| Collector/backend filter | After telemetry emission | Limit stored/exported/queried data | Does not remove instrumentation overhead inside the app |
+| `management.observations.enable.*` | Spring Boot config by name prefix | Disable observation groups with stable names | Inconvenient for complex context-based conditions |
+| Removing duplicate `@Observed` annotation | At the instrumentation source | Remove redundant measurement on the same method | Does not replace other meaningful observations |
 
-**Chọn đúng tầng rất quan trọng.** Nếu chỉ muốn giảm trace nhưng cần giữ timer của HTTP request, tracing sampler phù hợp hơn một predicate chặn cả observation HTTP. Nếu muốn thêm một tag, dùng convention/filter. Nếu cần loại một meter trực tiếp, xem `MeterFilter`.
+**Choosing the right layer is critical.** If you only want fewer traces while keeping HTTP request timers, a tracing sampler is better suited than a predicate blocking the entire HTTP observation. If you want to add a tag, use a convention/filter. If you need to drop a meter directly, look at `MeterFilter`.
 
-### 3.1. ObservationPredicate không phải bộ lọc cho mọi metric
+### 3.1. ObservationPredicate Does Not Filter Every Metric
 
-Một số metric được tạo trực tiếp từ `MeterRegistry`:
+Some metrics are created directly from `MeterRegistry`:
 
 ~~~java
 import io.micrometer.core.instrument.Counter;
@@ -133,13 +133,13 @@ void recordPayment(MeterRegistry meterRegistry) {
 }
 ~~~
 
-Counter trên không bắt buộc đi qua `ObservationRegistry`; predicate có thể **không tác động gì** đến nó. Tương tự, các counter domain event như `module.events.published` của Spring Modulith có cơ chế ghi nhận riêng. Không suy đoán rằng chặn span module entry sẽ tự xóa counter event publication.
+The counter above does not necessarily go through `ObservationRegistry`; a predicate may have **no effect** on it. Similarly, Spring Modulith domain event counters such as `module.events.published` have their own recording mechanism. Do not assume that blocking a module-entry span automatically removes event publication counters.
 
-## 4. Bắt đầu bằng chính sách lọc theo tên
+## 4. Starting with a Name-Based Filtering Policy
 
-### 4.1. Một ví dụ tối thiểu
+### 4.1. A Minimal Example
 
-Giả sử ứng dụng có observation kỹ thuật mang tên chính xác `diagnostics.noisy.poll`. Muốn loại nó, nhưng giữ các observation khác:
+Suppose the application has a technical observation named exactly `diagnostics.noisy.poll`. We want to drop it while keeping all other observations:
 
 ~~~java
 package com.acme.shop.observability;
@@ -159,15 +159,15 @@ class ObservationPolicy {
 }
 ~~~
 
-Spring Boot đăng ký các bean `ObservationPredicate` vào `ObservationRegistry` được auto-configure. Có thể thay bean lambda bằng class `@Component implements ObservationPredicate` nếu quy tắc phức tạp hơn.
+Spring Boot registers `ObservationPredicate` beans onto the auto-configured `ObservationRegistry`. You can replace the lambda bean with a `@Component implements ObservationPredicate` class if the rules become more complex.
 
-So sánh chính xác `equals` phù hợp khi muốn loại duy nhất một technical observation name. Đừng dùng `contains("poll")` vì nó có thể loại thêm những observation khác tên chỉ tình cờ chứa chuỗi đó.
+Exact `equals` matching is appropriate when you want to exclude a single technical observation name. Avoid `contains("poll")` because it could accidentally drop unrelated observations whose names happen to contain that substring.
 
-**Technical name không phải span display name:** tracing UI có thể sử dụng contextual name hoặc conventions khác. Hãy xác minh tên observation theo API và dữ liệu thực tế, không tự suy ra từ tiêu đề hiển thị.
+**Technical name is not the span display name:** tracing UIs may show the contextual name or apply other conventions. Verify the observation name from the API and actual telemetry rather than guessing from a UI title.
 
-### 4.2. Đăng ký trực tiếp trong Micrometer
+### 4.2. Registering Directly in Micrometer
 
-Không dùng Spring Boot auto-configuration thì có thể cấu hình registry:
+Without Spring Boot auto-configuration, you can configure a registry directly:
 
 ~~~java
 import io.micrometer.observation.ObservationRegistry;
@@ -179,11 +179,11 @@ registry.observationConfig()
                 !"diagnostics.noisy.poll".equals(name));
 ~~~
 
-Đây là registry **độc lập**. Trong ứng dụng Spring Boot đã tạo registry gắn metrics/tracing handlers, **đừng tự tạo registry thứ hai chỉ để thêm predicate**. Bean predicate hoặc `ObservationRegistryCustomizer` phù hợp sẽ tránh mất cấu hình handler/exporter của registry hiện có.
+This is a **standalone** registry. In a Spring Boot application that has already created a registry wired with metrics/tracing handlers, **do not create a second registry just to add a predicate**. A predicate bean or appropriate `ObservationRegistryCustomizer` avoids losing the existing registry's handler/exporter configuration.
 
-### 4.3. Khi nào dùng property thay cho Java?
+### 4.3. When to Use Properties Instead of Java?
 
-Nếu cần tắt một nhóm tên theo prefix, Spring Boot hỗ trợ cấu hình:
+If you need to disable a group of names by prefix, Spring Boot supports configuration:
 
 ~~~yaml
 management:
@@ -193,42 +193,42 @@ management:
         noisy: false
 ~~~
 
-Với cấu hình này, Spring Boot chặn các observation có tên bắt đầu bằng prefix `diagnostics.noisy` trong phạm vi áp dụng của property.
+With this setting, Spring Boot disables observations whose names start with the `diagnostics.noisy` prefix within the property's scope.
 
-Điểm khác biệt:
+Key differences:
 
-- Property phù hợp quy tắc theo **tên/prefix** và có thể điều chỉnh theo environment.
-- Predicate phù hợp quy tắc theo **context** như module identifier hoặc loại invocation.
-- Khi kết hợp nhiều quy tắc, hãy kiểm tra tất cả có cùng áp vào observation mong muốn không; một quy tắc chặn là đủ để observation không được báo cáo.
+- Properties fit rules based on **name/prefix** and can be tuned per environment.
+- Predicates fit rules based on **context** such as module identifier or invocation type.
+- When combining multiple rules, verify whether they all target the intended observation; a single blocking rule is enough to suppress reporting.
 
-## 5. Lọc theo context của Spring Modulith
+## 5. Filtering by Spring Modulith Context
 
-### 5.1. Vì sao chỉ so tên không đủ?
+### 5.1. Why Matching Only by Name Is Not Enough
 
-Spring Modulith ghi nhận các module-entry observation. Ở Javadoc Spring Modulith **2.2.0**, `ModulithContext.DEFAULT_CONVENTION_NAME` là `module.invocations`.
+Spring Modulith records module-entry observations. In Spring Modulith **2.2.0** Javadoc, `ModulithContext.DEFAULT_CONVENTION_NAME` is `module.invocations`.
 
-Một policy như sau là quá rộng nếu chỉ muốn bỏ một method ở module notification:
+A policy like the following is overly broad if you only want to skip one method in the `notification` module:
 
 ~~~java
-// Ví dụ quá rộng:
+// Overly broad example:
 return !"module.invocations".equals(name);
 ~~~
 
-Nhiều module entry có thể chia sẻ cùng technical observation name. Cách này có nguy cơ chặn **toàn bộ** module invocations, làm mất năng lực quan sát kiến trúc.
+Multiple module entries can share the same technical observation name. This risks blocking **all** module invocations, destroying architectural visibility.
 
-Trong các phiên bản hỗ trợ `ModulithContext`, context chứa:
+In versions supporting `ModulithContext`, the context contains:
 
-- `getModule()`: thông tin `ObservedModule`.
-- `getInvocation()`: lời gọi method được instrument.
-- `getModule().getIdentifier()`: định danh application module.
-- `getModule().isEventListenerInvocation(getInvocation())`: phân biệt event-listener invocation với bean invocation.
-- `getModule().getInvokedMethod(getInvocation())`: tên method được công cụ nhận diện.
+- `getModule()`: `ObservedModule` information.
+- `getInvocation()`: instrumented method invocation.
+- `getModule().getIdentifier()`: application module identifier.
+- `getModule().isEventListenerInvocation(getInvocation())`: distinguishes event-listener invocations from bean invocations.
+- `getModule().getInvokedMethod(getInvocation())`: method name recognized by the tooling.
 
-Như vậy predicate có thể dựa trên **cấu trúc có kiểu dữ liệu**, tránh phụ thuộc hoàn toàn vào tên span.
+Thus, a predicate can rely on **typed structural data** instead of depending purely on span names.
 
-### 5.2. Ví dụ: lọc bean invocation của notification, giữ listener
+### 5.2. Example: Filtering Bean Invocations of `notification`, Keeping Listeners
 
-Giả sử team muốn bỏ các module-entry observations khi một bean công khai trong `notification` được gọi, nhưng **vẫn giữ** event-listener observations của module này và giữ mọi module khác:
+Suppose a team wants to drop module-entry observations when a public bean in `notification` is called, while **keeping** event-listener observations for that module and keeping all other modules:
 
 ~~~java
 package com.acme.shop.observability;
@@ -247,7 +247,7 @@ class ModuleObservationPolicy {
         return (name, context) -> {
 
             if (!(context instanceof ModulithContext modulith)) {
-                // Giữ HTTP/client/business observations.
+                // Keep HTTP/client/business observations.
                 return true;
             }
 
@@ -259,25 +259,25 @@ class ModuleObservationPolicy {
             boolean listener = modulith.getModule()
                     .isEventListenerInvocation(modulith.getInvocation());
 
-            // Chỉ chặn bean invocation thuộc notification.
+            // Only block bean invocations belonging to notification.
             return !(notification && !listener);
         };
     }
 }
 ~~~
 
-Ý nghĩa chính xác:
+Exact meaning:
 
-1. Nếu context không thuộc Spring Modulith module observation, predicate trả `true` để không ảnh hưởng tầng khác.
-2. Nếu module identifier không là `notification`, giữ lại observation.
-3. Nếu notification invocation là event listener, giữ lại.
-4. Chỉ bỏ observation của **bean invocation thông thường trong notification**.
+1. If the context is not a Spring Modulith module observation, the predicate returns `true` so other layers are unaffected.
+2. If the module identifier is not `notification`, keep the observation.
+3. If the `notification` invocation is an event listener, keep it.
+4. Only suppress observations of **ordinary bean invocations in `notification`**.
 
-**Đây là ví dụ cách dùng API, không phải đề xuất mặc định tắt module notification trong production.** Việc giữ hay bỏ phải xuất phát từ yêu cầu giám sát và rủi ro mất dấu vết ở một điểm vào quan trọng.
+**This is an API usage example, not a recommendation to disable the `notification` module by default in production.** Keeping or dropping observations should come from monitoring requirements and the risk of losing visibility at an important entry point.
 
-### 5.3. Muốn chỉ lọc một method cụ thể
+### 5.3. Filtering Only a Specific Method
 
-Thay vì chặn mọi bean invocation ở `notification`, thu hẹp thêm bằng method:
+Instead of blocking all bean invocations in `notification`, narrow it further by method:
 
 ~~~java
 String invokedMethod = modulith.getModule()
@@ -288,11 +288,11 @@ boolean noisy = "pollStatus".equals(invokedMethod);
 return !(notification && !listener && noisy);
 ~~~
 
-Ở đây là **đoạn điều kiện bổ sung** cho lambda ở trên, chưa phải một class hoàn chỉnh. Hãy xác minh giá trị `getInvokedMethod(...)` theo version thực tế; nếu có overloaded methods hoặc proxy, chỉ so tên có thể chưa đủ để phân biệt. Khi cần phân biệt tuyệt đối, xét `modulith.getInvocation().getMethod()` hoặc hợp đồng cụ thể của phương thức.
+This is an **additional condition snippet** for the lambda above, not a complete class. Verify the return value of `getInvokedMethod(...)` for your actual version; with overloaded methods or proxies, comparing only the name may not suffice. When exact disambiguation is needed, inspect `modulith.getInvocation().getMethod()` or the specific method contract.
 
-### 5.4. Điều kiện về compile classpath
+### 5.4. Compile Classpath Requirement
 
-Nếu Java code import `ModulithContext`, dependency API phải nằm trên **compile classpath**. Ví dụ Gradle với Spring Boot/Spring Modulith BOM phù hợp:
+If Java code imports `ModulithContext`, the API dependency must be on the **compile classpath**. Gradle example with a matching Spring Boot/Spring Modulith BOM:
 
 ~~~groovy
 dependencies {
@@ -302,11 +302,11 @@ dependencies {
 }
 ~~~
 
-Starter Insight hỗ trợ actuator/observability ở runtime; khai báo `observability-api` bằng `implementation` để trình biên dịch đọc được `ModulithContext`. Kiểm tra tên artifact/package của **phiên bản dự án**; cấu trúc API có thể khác giữa các dòng Spring Modulith.
+The Insight Starter provides Actuator/observability support at runtime; declare `observability-api` with `implementation` so the compiler can resolve `ModulithContext`. Check artifact/package names for **your project's version**; API structure can vary across Spring Modulith releases.
 
-## 6. Test chứng minh no-op không hủy nghiệp vụ
+## 6. Test Proving No-Op Does Not Cancel Business Logic
 
-Một test thuần Micrometer không cần Spring Boot có thể chứng minh rõ hai điều: predicate lọc observation, nhưng lambda nghiệp vụ vẫn chạy.
+A pure Micrometer test without Spring Boot can clearly prove two things: the predicate filters the observation, yet the business lambda still runs.
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -365,40 +365,40 @@ class ObservationPredicateTests {
 }
 ~~~
 
-Test chỉ tạo một handler đếm số lần `onStart`. Handler nhận observation được giữ; observation bị predicate từ chối là no-op. Cả hai `observe(...)` vẫn chạy lambda tương ứng.
+The test creates a handler that only counts `onStart` calls. The handler receives the kept observation; the observation rejected by the predicate is a no-op. Both `observe(...)` calls still execute their lambdas.
 
-**Đây là ví dụ kiểm thử để người học sử dụng**, không đồng nghĩa test đã được biên dịch hoặc chạy trong repository của bài học. Kết quả thực tế phải được kiểm chứng với dependency versions của dự án.
+**This is a test example for learners to use**, not a claim that the test was compiled or executed in this lesson's repository. Actual behavior must be verified against your project's dependency versions.
 
-## 7. Tác động của predicate đến trace và metrics
+## 7. Impact of Predicates on Traces and Metrics
 
-Giả sử `order` gọi `inventory` và `notification` trong một request. Nếu predicate chặn notification bean entry, trace có thể thay đổi như sau:
+Suppose `order` calls `inventory` and `notification` within one request. If a predicate blocks `notification` bean entry observations, the trace may change as follows:
 
 ~~~text
-Trước:
+Before:
 POST /orders
 └── order.complete
     ├── inventory.reserve
     └── notification.pollStatus
 
-Sau:
+After:
 POST /orders
 └── order.complete
     └── inventory.reserve
 
-Logic notification.pollStatus vẫn thực thi trong cả hai trường hợp.
+The notification.pollStatus logic still executes in both cases.
 ~~~
 
-Những điểm cần hiểu:
+Key points to understand:
 
-- Trace thiếu span `notification` **không có nghĩa** method không được gọi.
-- Span ở những công đoạn **bên trong** method bị lọc vẫn có thể được tạo nếu chúng được instrument độc lập; quan hệ parent có thể thay đổi.
-- Nếu một timer được tạo bởi handler của chính observation bị chặn, timer đó có thể không có thêm lượt ghi nhận.
-- Counter được tạo trực tiếp qua `MeterRegistry` không tự động bị chặn bởi predicate.
-- Nếu tracing sampling hoặc exporter cũng thay đổi, không thể quy mọi chênh lệch cho predicate.
+- A trace missing the `notification` span **does not mean** the method was not called.
+- Spans for operations **inside** the filtered method can still be created if instrumented independently; their parent relationship may change.
+- If a timer was created by a handler of the blocked observation itself, that timer will receive no new recordings.
+- Counters created directly via `MeterRegistry` are not automatically blocked by predicates.
+- If tracing sampling or the exporter also changed, you cannot attribute every discrepancy solely to the predicate.
 
-### 7.1. Actuator không phải trace viewer
+### 7.1. Actuator Is Not a Trace Viewer
 
-Ở môi trường dev/test, nếu Actuator và permission phù hợp:
+In dev/test environments, if Actuator and permissions allow:
 
 ~~~yaml
 management:
@@ -413,115 +413,115 @@ curl -i http://localhost:8080/actuator/metrics
 curl -i http://localhost:8080/actuator/modulith
 ~~~
 
-`/actuator/metrics` hiển thị meter Micrometer đã ghi nhận. `/actuator/modulith` công bố metadata **cấu trúc module** của phiên bản đang chạy. Để xác nhận một span cụ thể có bị lọc không, cần hệ thống tracing đã cấu hình exporter/backend, hoặc kiểm thử observation handler như ở mục 6.
+`/actuator/metrics` shows recorded Micrometer meters. `/actuator/modulith` exposes **module structure** metadata of the running build. To verify whether a specific span was filtered out, you need a tracing system with a configured exporter/backend, or an observation handler test as in Section 6.
 
-### 7.2. Tương tác với Spring Modulith event metrics
+### 7.2. Interaction with Spring Modulith Event Metrics
 
-Spring Modulith đăng ký các counter domain event publication, chẳng hạn:
+Spring Modulith registers domain event publication counters, such as:
 
 - `module.events.published`
 - `module.events.published.$moduleIdentifier.$simpleEventTypeName`
 
-Chúng theo dõi **việc phát event**, không phải mọi lần đi vào API module. Predicate lọc `ModulithContext` thường nhằm module invocation observation; không được đồng nhất nó với việc kiểm soát các counter publish. Cũng không được lấy số counter published làm bằng chứng listener xử lý thành công.
+They track **event publishing**, not every call entering a module API. A predicate filtering `ModulithContext` typically targets module invocation observations; do not equate it with controlling publish counters. Nor should you treat the published counter as proof that listeners succeeded.
 
-## 8. Lọc observation và context propagation là hai vấn đề khác nhau
+## 8. Filtering Observations and Context Propagation Are Two Different Issues
 
-Khi Spring Modulith xử lý event listener bất đồng bộ, code có thể chạy trên thread khác. Micrometer Context Propagation và việc cấu hình executor là điều kiện quan trọng để giữ liên hệ trace.
+When Spring Modulith handles event listeners asynchronously, code may run on a different thread. Micrometer Context Propagation and executor configuration are crucial for preserving trace linkage.
 
-| Hiện tượng | Giải thích có thể | Nơi kiểm tra |
+| Symptom | Possible Explanation | Where to Check |
 |---|---|---|
-| Module entry observation no-op | Predicate trả `false` | Logic predicate và context thực nhận |
-| Listener có span nhưng trace ID khác | Context chưa được truyền đầy đủ | Executor, propagation, tracing configuration |
-| Không có span ở tracing backend nhưng metric còn | Sampling hoặc exporter | Sampling rate, backend, export |
-| Không có metric nhưng span có | Meter handler/filter hoặc meter không được đăng ký | ObservationRegistry/MeterRegistry |
-| Event counter published tăng nhưng listener trace thiếu | Publish và consume là hai bước, hoặc tracing bị lọc | Publication Registry, logs, predicate, sampling |
+| Module entry observation is no-op | Predicate returned `false` | Predicate logic and actual received context |
+| Listener has a span, but different trace ID | Context was not propagated completely | Executor, propagation, tracing configuration |
+| No span in tracing backend, but metrics exist | Sampling or exporter | Sampling rate, backend, export pipeline |
+| No metric, but span exists | Meter handler/filter or meter not registered | ObservationRegistry/MeterRegistry |
+| Published event counter increases, but listener trace is missing | Publishing and consuming are two steps, or tracing was filtered | Publication Registry, logs, predicate, sampling |
 
-**`ObservationPredicate` không tự truyền context qua thread**. Ngược lại, chặn một observation cha có thể thay đổi cấu trúc trace con, nhưng không thay đổi logic listener.
+**`ObservationPredicate` does not propagate context across threads on its own.** Conversely, blocking a parent observation can alter the child span hierarchy, but does not alter listener logic.
 
-## 9. Các lỗi phổ biến khi dùng ObservationPredicate
+## 9. Common Mistakes When Using ObservationPredicate
 
-### 9.1. Chặn toàn bộ module observations
+### 9.1. Blocking All Module Observations
 
 ~~~java
-// Sai nếu mục tiêu chỉ là bỏ polling của notification:
+// Wrong if the goal is only to drop notification polling:
 return !(context instanceof ModulithContext);
 ~~~
 
-Mọi observation có `ModulithContext` đều bị loại; module graph vẫn có dependency, nhưng trace mất bằng chứng các tương tác đó.
+Every observation with `ModulithContext` gets dropped; the module graph still shows dependencies, but traces lose evidence of those interactions.
 
-### 9.2. Chặn tất cả observation khác
+### 9.2. Blocking All Other Observations
 
 ~~~java
-// Sai khi chỉ muốn lọc module entry:
+// Wrong when you only want to filter module entries:
 return context instanceof ModulithContext;
 ~~~
 
-Code này có thể vô tình loại HTTP, client, database và custom business observations. Hãy trả `true` ngay với context ngoài phạm vi xử lý.
+This code can accidentally drop HTTP, client, database, and custom business observations. Return `true` immediately for contexts outside your policy scope.
 
-### 9.3. Dựa vào tag chỉ có sau khi stop
+### 9.3. Relying on Tags Only Available After Stop
 
-`ObservationFilter` có thể gắn thêm key-values ở giai đoạn stop. Predicate chạy tại lúc tạo nên **không thể chắc chắn nhìn thấy các giá trị được thêm về sau**. Đừng lọc theo trạng thái listener “đã thành công” nếu ở thời điểm publish hoặc module entry trạng thái đó chưa tồn tại.
+`ObservationFilter` can attach key-values at the stop phase. Predicates run at creation time, so **they cannot reliably see values added later**. Do not filter on a listener "succeeded" status if that status does not exist at publish or module-entry time.
 
-### 9.4. Dùng predicate làm phép đo nghiệp vụ
+### 9.4. Using Predicates as Business Measurements
 
-Predicate không phải callback báo xử lý event thành công. Nếu muốn biết `OrderCompleted` đã làm kho giảm đúng, cần kiểm tra dữ liệu cuối, trace/listener log, Event Publication Registry khi được cấu hình. Observation bị no-op không nói gì về kết quả nghiệp vụ.
+Predicates are not callbacks reporting event processing success. To know whether `OrderCompleted` decremented inventory correctly, inspect final data state, trace/listener logs, and Event Publication Registry when configured. A no-op observation tells you nothing about business outcomes.
 
-### 9.5. Chặn để che duplicate instrumentation
+### 9.5. Filtering to Hide Duplicate Instrumentation
 
-Nếu `@Observed` và Spring Modulith cùng instrument một method, có thể sinh hai span tương tự. Trước tiên kiểm tra annotation, aspects và scope. Thường nên loại/thu hẹp nguồn instrument trùng ngay tại code. Một predicate quá rộng có thể che dấu nhiều module entries thật sự cần quan sát.
+If both `@Observed` and Spring Modulith instrument the same method, two similar spans may appear. First inspect annotations, aspects, and scopes. Usually it is better to remove or narrow the duplicate instrumentation source directly in code. An overly broad predicate can hide legitimate module entries that actually need observation.
 
-### 9.6. Predicate thực hiện I/O hoặc lưu dữ liệu định danh
+### 9.6. Performing I/O or Logging Identifying Data in a Predicate
 
-Không truy vấn database, gọi HTTP, publish event hoặc ghi số liệu nghiệp vụ trong predicate. Nó nên nhanh và không có side effect. Tránh dùng customer ID, token hoặc payload nhạy cảm để log quyết định lọc; nhiều observation được tạo với tần suất rất lớn.
+Never query a database, make HTTP calls, publish events, or record business metrics inside a predicate. It should be fast and side-effect free. Avoid logging customer IDs, tokens, or sensitive payloads when recording filter decisions; many observations are created at very high frequency.
 
-### 9.7. Đọc sai ngữ nghĩa “span không tồn tại”
+### 9.7. Misreading "Span Does Not Exist"
 
-Trace không có span có thể do:
-- Không có lời gọi thật.
-- Lời gọi có nhưng instrumentation chưa bật.
-- Predicate lọc observation.
-- Sampling/exporter/backend bỏ trace.
-- Context propagation bị mất.
-- Truy vấn sai build, instance hoặc thời gian.
+A missing span in a trace can be caused by:
+- No actual call occurred.
+- The call occurred, but instrumentation was not enabled.
+- A predicate filtered out the observation.
+- Sampling/exporter/backend dropped the trace.
+- Context propagation was lost.
+- Querying the wrong build, instance, or time window.
 
-Vì vậy **không suy luận thiếu lời gọi chỉ từ việc thiếu span**.
+Therefore, **never infer a missing call solely from a missing span**.
 
-## 10. Quy trình áp dụng trong một hệ thống nhiều module
+## 10. Rollout Workflow in a Multi-Module System
 
-Một thay đổi predicate nên được review như thay đổi quan trọng của chính sách observability.
+A predicate change should be reviewed like an important observability policy change.
 
-1. **Đo baseline:** xác định span/meter gây nhiễu trên cùng build, kịch bản và khoảng thời gian.
-2. **Xác định ranh giới:** đọc module graph và phân biệt module entry với HTTP/client/business step.
-3. **Định nghĩa điều kiện hẹp:** theo technical name và context, ưu tiên giữ mọi observation khác.
-4. **Xác minh thời điểm dữ liệu:** chỉ dùng thuộc tính có mặt khi observation được tạo.
-5. **Kiểm thử no-op:** dùng `Observation.isNoop()` hoặc handler test, đếm số lần gọi nghiệp vụ.
-6. **Kiểm chứng trace:** xác nhận chỉ span dự kiến bị loại, các span cần thiết còn.
-7. **Kiểm tra metrics độc lập:** phân biệt observation-based meter với direct MeterRegistry counters.
-8. **Chạy kịch bản lỗi và async:** không làm mất toàn bộ bằng chứng về listener lỗi hoặc retry.
-9. **Lưu thông tin thay đổi:** build ID, rule, mục tiêu, người sở hữu và điều kiện xem xét lại.
+1. **Measure a baseline:** identify noisy spans/meters on the same build, scenario, and time window.
+2. **Identify boundaries:** read the module graph and distinguish module entries from HTTP/client/business steps.
+3. **Define a narrow condition:** match by technical name and context, preferring to keep all other observations.
+4. **Verify data timing:** only use attributes available when the observation is created.
+5. **Test no-op behavior:** use `Observation.isNoop()` or a handler test, counting business invocations.
+6. **Verify traces:** confirm only the intended span is dropped while essential spans remain.
+7. **Check metrics independently:** distinguish observation-based meters from direct `MeterRegistry` counters.
+8. **Run error and async scenarios:** ensure you do not lose visibility into listener failures or retries.
+9. **Document the change:** build ID, rule, goal, owner, and review criteria.
 
-### Bảng đối chiếu trước/sau
+### Before/After Comparison Table
 
-| Chỉ tiêu | Trước lọc | Sau lọc mong muốn |
+| Criterion | Before Filtering | Desired State After Filtering |
 |---|---|---|
-| Lượt HTTP request thực | 1 | 1 |
-| Lượt `order.complete` thực | 1 | 1 |
-| Lượt `notification.pollStatus` thực | Ví dụ 2 | Vẫn 2 |
-| HTTP observation | Có | Giữ |
-| Order module observation | Có | Giữ |
-| Notification polling observation | Có | Không tạo hữu hiệu |
-| Inventory module observation | Có | Giữ |
-| Event published counter | Theo số publish | Không thay đổi vì riêng policy module entry |
-| Kết quả DB và business | Đúng yêu cầu | Không đổi |
-| Dung lượng trace | Có các span polling | Ít span polling hơn nếu tracing hoạt động |
+| Actual HTTP requests | 1 | 1 |
+| Actual `order.complete` executions | 1 | 1 |
+| Actual `notification.pollStatus` executions | e.g., 2 | Still 2 |
+| HTTP observation | Present | Kept |
+| Order module observation | Present | Kept |
+| Notification polling observation | Present | Not created as active |
+| Inventory module observation | Present | Kept |
+| Event published counter | Matches publications | Unchanged by module-entry policy alone |
+| DB and business result | Meets requirements | Unchanged |
+| Trace volume | Includes polling spans | Fewer polling spans if tracing is active |
 
-Bảng là **mục tiêu thực nghiệm**, không phải kết quả được sinh sẵn cho mọi môi trường.
+This table represents **experimental goals**, not pre-generated results guaranteed across every environment.
 
-## 11. Case study: inventory “biến mất” khỏi trace
+## 11. Case Study: Inventory "Disappeared" from Traces
 
-Sau một bản deploy, dashboard vẫn thấy số đơn hàng hoàn tất; `module.events.published` còn tăng. Nhưng hầu hết trace không hiển thị `inventory`, khiến nhóm cho rằng event bị mất.
+After a deployment, dashboards still showed orders completing, and `module.events.published` kept increasing. Yet most traces no longer showed `inventory`, leading the team to think events were being lost.
 
-Nhóm kiểm tra mã phát hiện:
+Inspecting the code revealed:
 
 ~~~java
 @Bean
@@ -531,111 +531,110 @@ ObservationPredicate suppressModulith() {
 }
 ~~~
 
-Lý do ban đầu là muốn giảm số span của một module không quan trọng. Nhưng predicate chặn **mọi** `ModulithContext`, bao gồm `inventory`, `order` và `notification` nếu chúng được instrument bằng context đó.
+The original intent was to reduce spans from one unimportant module. However, the predicate blocked **every** `ModulithContext`, including `inventory`, `order`, and `notification` whenever instrumented with that context.
 
-Cách xử lý:
+Resolution:
 
-1. Thu hẹp điều kiện vào đúng module và method gây nhiễu, cho phép các context còn lại.
-2. Kiểm tra số lần thực thi thật qua log có correlation và kết quả transaction.
-3. Đối chiếu Event Publication Registry nếu được bật cho transactional listener, cùng trace/span và dữ liệu tồn kho.
-4. Ghi rõ thời điểm rule lọc quá rộng có hiệu lực để người đọc dashboard không tưởng rằng hệ thống ngừng gọi module.
-5. Chạy lại kịch bản, xác nhận tracing hữu ích và business outcome đều phù hợp.
+1. Narrow the condition to the exact noisy module and method, allowing all remaining contexts.
+2. Verify actual execution counts via correlated logs and transaction outcomes.
+3. Cross-check Event Publication Registry if enabled for transactional listeners, along with traces/spans and inventory state.
+4. Annotate the time window when the overly broad filter rule was active so dashboard readers do not assume the system stopped calling the module.
+5. Re-run the scenario, confirming both useful tracing and accurate business outcomes.
 
-**Bài học:** chính sách lọc có thể làm giảm khả năng kiểm chứng kiến trúc ở runtime. Không phải thay đổi trong module graph mới làm thay đổi những gì xuất hiện trong trace.
+**Lesson learned:** filtering policies can reduce runtime architectural verification capability. A change in what appears in traces does not mean the module graph itself changed.
 
-## 12. Bài tập tự thực hành
+## 12. Practice Exercises
 
-### Thực hành A: lọc theo tên
+### Practice A: Filtering by Name
 
-Tạo hai observation `diagnostics.noisy.poll` và `checkout.risk-check` trên cùng `ObservationRegistry`. Đăng ký predicate chặn observation đầu.
+Create two observations `diagnostics.noisy.poll` and `checkout.risk-check` on the same `ObservationRegistry`. Register a predicate blocking the first observation.
 
-**Yêu cầu:** kiểm tra `isNoop()`, đếm handler `onStart` và xác nhận cả hai lambda nghiệp vụ vẫn chạy. Dự đoán kết quả trước khi chạy.
+**Task:** check `isNoop()`, count handler `onStart` calls, and confirm both business lambdas still execute. Predict the outcome before running.
 
-### Thực hành B: hai predicate đồng thời
+### Practice B: Two Predicates Simultaneously
 
-Đăng ký một predicate chặn `diagnostics.noisy.poll`, một predicate chặn `checkout.risk-check`. Tạo cả hai loại observation.
+Register one predicate blocking `diagnostics.noisy.poll` and another blocking `checkout.risk-check`. Create both observations.
 
-**Yêu cầu:** giải thích vì sao từng observation trở thành no-op dù predicate còn lại có thể trả `true`.
+**Task:** explain why each observation becomes a no-op even though the other predicate might return `true`.
 
-### Thực hành C: lọc theo context của Modulith
+### Practice C: Filtering by Modulith Context
 
-Trong ứng dụng có `order`, `inventory`, `notification`, tạo bean predicate ở mục 5.2.
+In an application with `order`, `inventory`, and `notification`, create the predicate bean from Section 5.2.
 
-**Yêu cầu:** với các module entry thực sự được instrument, xác minh notification bean invocation bị chặn, nhưng notification event-listener invocation và inventory API invocation được giữ.
+**Task:** for instrumented module entries, verify that `notification` bean invocations are blocked while `notification` event-listener invocations and `inventory` API invocations are kept.
 
-### Thực hành D: không đánh đồng telemetry và xử lý nghiệp vụ
+### Practice D: Never Equate Telemetry with Business Processing
 
-Một request có counter `OrderCompleted` tăng một lượt, nhưng trace không có span listener.
+In one request, the `OrderCompleted` counter increments once, yet the trace has no listener span.
 
-**Yêu cầu:** viết ít nhất ba giả thuyết có thể kiểm tra (predicate, sampling, context propagation, listener lỗi, registry chưa cấu hình...) và chọn bằng chứng phù hợp cho từng giả thuyết.
+**Task:** write at least three testable hypotheses (predicate, sampling, context propagation, listener error, unconfigured registry, etc.) and choose the right evidence for each.
 
-### Thực hành E: chọn đúng công cụ
+### Practice E: Choosing the Right Tool
 
-Đội phát triển muốn: (a) giảm trace volume nhưng vẫn giữ HTTP latency metric; (b) sửa nhãn khu vực trên observation; (c) bỏ hẳn một observation ít giá trị; (d) giới hạn các tag của meter có cardinality cao.
+A development team wants to: (a) reduce trace volume while keeping HTTP latency metrics; (b) fix a region label on observations; (c) completely drop a low-value observation; (d) restrict high-cardinality tags on a meter.
 
-**Gợi ý:** (a) tracing sampler, (b) convention/filter, (c) predicate hoặc config prefix, (d) chỉnh nơi tạo tag và/hoặc MeterFilter.
+**Hints:** (a) tracing sampler, (b) convention/filter, (c) predicate or prefix config, (d) fix where the tag is created and/or `MeterFilter`.
 
-## 13. Câu hỏi tự kiểm tra
+## 13. Self-Check Questions
 
-**Câu 1.** Predicate trả `false` thì method ở bên trong `Observation.observe(...)` có chạy không?
+**Question 1.** If a predicate returns `false`, does the method inside `Observation.observe(...)` still run?
 
-**Đáp án:** Có. Observation trở thành no-op, nhưng lambda nghiệp vụ vẫn được thực thi.
+**Answer:** Yes. The observation becomes a no-op, but the business lambda still executes.
 
-**Câu 2.** Có hai predicate P1 trả true và P2 trả false. Observation được tạo hữu hiệu không?
+**Question 2.** Two predicates exist: P1 returns `true` and P2 returns `false`. Is an active observation created?
 
-**Đáp án:** Không. Tất cả predicate phải cho phép.
+**Answer:** No. All predicates must allow it.
 
-**Câu 3.** Tại sao `return !"module.invocations".equals(name)` có thể nguy hiểm?
+**Question 3.** Why can `return !"module.invocations".equals(name)` be dangerous?
 
-**Đáp án:** Đây là tên kỹ thuật dùng cho nhiều module entry ở dòng Spring Modulith liên quan; điều kiện có thể chặn quá rộng.
+**Answer:** That is the technical name shared by many module entries in the corresponding Spring Modulith line; the condition can block too broadly.
 
-**Câu 4.** Muốn thay đổi tag trước khi handler stop, nên chọn predicate hay filter?
+**Question 4.** To modify tags before handlers stop, should you choose a predicate or a filter?
 
-**Đáp án:** `ObservationFilter`; predicate dùng để quyết định tạo hay no-op.
+**Answer:** `ObservationFilter`; predicates decide active creation vs. no-op.
 
-**Câu 5.** Observation bị no-op thì mọi domain-event counter của Spring Modulith đều biến mất?
+**Question 5.** If an observation becomes a no-op, do all Spring Modulith domain-event counters disappear?
 
-**Đáp án:** Không thể kết luận như vậy. Counter publish có thể được ghi trực tiếp qua MeterRegistry; phải kiểm tra cơ chế và tên meter thực tế.
+**Answer:** You cannot conclude that. Publish counters may be recorded directly via `MeterRegistry`; you must check the actual mechanism and meter names.
 
-**Câu 6.** Trong Spring Boot, có phải luôn cần tự tạo một `ObservationRegistry` mới để đăng ký predicate?
+**Question 6.** In Spring Boot, do you always need to create a new `ObservationRegistry` to register a predicate?
 
-**Đáp án:** Không. Boot hỗ trợ tự đăng ký bean `ObservationPredicate` vào registry auto-configured.
+**Answer:** No. Boot automatically registers `ObservationPredicate` beans onto the auto-configured registry.
 
-**Câu 7.** Khi không thấy span inventory, có thể suy ra inventory chưa chạy không?
+**Question 7.** When an `inventory` span is missing, can you infer that `inventory` did not run?
 
-**Đáp án:** Không. Cần xét predicate, instrumentation, sampling/exporter, context propagation và log/dữ liệu nghiệp vụ.
+**Answer:** No. You must consider predicates, instrumentation, sampling/exporters, context propagation, and business logs/data.
 
-## 14. Checklist review
+## 14. Review Checklist
 
-- [ ] Đã xác định chính xác observation nào cần bỏ và câu hỏi vận hành nào được cải thiện.
-- [ ] Predicate chỉ lọc theo thông tin có sẵn lúc tạo observation.
-- [ ] Context không thuộc phạm vi lọc được giữ bằng `return true`.
-- [ ] Không chặn toàn bộ module entry chỉ để giảm một method gây nhiễu.
-- [ ] Không dùng predicate để thay thế business rule, retry policy hoặc transaction handling.
-- [ ] Không đặt DB/HTTP I/O hoặc side effect trong `test(...)`.
-- [ ] Đã phân biệt predicate với filter, sampler và MeterFilter.
-- [ ] Đã xác nhận logic nghiệp vụ vẫn chạy trong test no-op.
-- [ ] Đã so tracing và metrics với build, instance và sampling tương đương.
-- [ ] Đã xét async listener/context propagation trước khi kết luận span biến mất.
-- [ ] Đã ghi lại chính sách lọc và người chịu trách nhiệm để tránh mất thông tin chẩn đoán về sau.
+- [ ] Identified the exact observation to drop and which operational question improves.
+- [ ] Predicate filters only on information available at observation creation time.
+- [ ] Contexts outside the filter scope are preserved with `return true`.
+- [ ] Avoided blocking all module entries just to reduce one noisy method.
+- [ ] Never used predicates to replace business rules, retry policies, or transaction handling.
+- [ ] No DB/HTTP I/O or side effects inside `test(...)`.
+- [ ] Distinguished predicates from filters, samplers, and `MeterFilter`.
+- [ ] Confirmed business logic still executes in a no-op test.
+- [ ] Compared tracing and metrics across matching build, instance, and sampling settings.
+- [ ] Considered async listeners/context propagation before concluding a span disappeared.
+- [ ] Documented the filtering policy and owner to avoid losing diagnostic data later.
 
-## 15. Ghi nhớ
+## 15. Key Takeaways
 
-- **`ObservationPredicate` quyết định tại lúc tạo observation:** `true` cho phép, `false` trả observation no-op.
-- Nó **lọc telemetry**, không hủy nghiệp vụ; các `observe(...)` callback vẫn có thể chạy bình thường.
-- **Spring Boot tự đăng ký các bean `ObservationPredicate`**, còn cấu hình `management.observations.enable.*` phù hợp khi chỉ muốn lọc theo prefix tên.
-- Với Spring Modulith, **`ModulithContext` cho phép lọc theo module/invocation**, tránh dùng chung tên `module.invocations` để loại hàng loạt.
-- **`ObservationFilter`, `MeterFilter` và tracing sampler** có nhiệm vụ khác nhau; chọn đúng cấp lọc.
-- **Thiếu span không chứng minh thiếu lời gọi.** Kiểm chứng bằng nhiều nguồn: module graph, Actuator, metrics, trace, publication state và kết quả dữ liệu.
+- **`ObservationPredicate` decides at observation creation time:** `true` permits, `false` returns a no-op observation.
+- It **filters telemetry**, not business logic; `observe(...)` callbacks still run normally.
+- **Spring Boot auto-registers `ObservationPredicate` beans**, whereas `management.observations.enable.*` fits simple name-prefix filtering.
+- With Spring Modulith, **`ModulithContext` enables filtering by module/invocation**, avoiding blanket exclusion via `module.invocations`.
+- **`ObservationFilter`, `MeterFilter`, and tracing samplers** have different jobs; pick the right filtering layer.
+- **A missing span does not prove a missing call.** Verify across multiple sources: module graph, Actuator, metrics, traces, publication state, and data outcomes.
 
-## Tài liệu tham khảo
+## References
 
-1. [Micrometer — Observation Components](https://docs.micrometer.io/micrometer/reference/observation/components.html) — Cơ chế predicates, filters, handlers và observation no-op.
-2. [Micrometer — Observation Introduction](https://docs.micrometer.io/micrometer/reference/observation/introduction.html) — ObservationRegistry và lifecycle.
-3. [Spring Boot — Observability](https://docs.spring.io/spring-boot/reference/actuator/observability.html) — Bean `ObservationPredicate`, prefix configuration, metrics/tracing.
-4. [Spring Boot 3.5 — Observability](https://docs.spring.io/spring-boot/3.5/reference/actuator/observability.html) — Tham chiếu với các ứng dụng Spring Boot 3.5.
-5. [Spring Modulith — Production-ready Features](https://docs.spring.io/spring-modulith/reference/production-ready.html) — Module observation và event metrics.
-6. [Spring Modulith API — ModulithContext](https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/observability/ModulithContext.html) — Context, module và default convention name.
-7. [Spring Modulith API — ObservedModule](https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/observability/ObservedModule.html) — Module identifier và phương thức nhận biết event listener.
-8. [Spring Modulith API — ModulithObservations](https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/observability/ModulithObservations.html) — Observation documentation ở module entry.
-
+1. [Micrometer — Observation Components](https://docs.micrometer.io/micrometer/reference/observation/components.html) — Predicates, filters, handlers, and no-op observations.
+2. [Micrometer — Observation Introduction](https://docs.micrometer.io/micrometer/reference/observation/introduction.html) — `ObservationRegistry` and lifecycle.
+3. [Spring Boot — Observability](https://docs.spring.io/spring-boot/reference/actuator/observability.html) — `ObservationPredicate` beans, prefix configuration, metrics/tracing.
+4. [Spring Boot 3.5 — Observability](https://docs.spring.io/spring-boot/3.5/reference/actuator/observability.html) — Reference for Spring Boot 3.5 applications.
+5. [Spring Modulith — Production-ready Features](https://docs.spring.io/spring-modulith/reference/production-ready.html) — Module observations and event metrics.
+6. [Spring Modulith API — ModulithContext](https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/observability/ModulithContext.html) — Context, module, and default convention name.
+7. [Spring Modulith API — ObservedModule](https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/observability/ObservedModule.html) — Module identifier and method to detect event listeners.
+8. [Spring Modulith API — ModulithObservations](https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/observability/ModulithObservations.html) — Observation documentation at module entry.

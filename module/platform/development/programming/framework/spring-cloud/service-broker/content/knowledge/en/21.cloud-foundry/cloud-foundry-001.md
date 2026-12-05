@@ -1,34 +1,34 @@
-# Vai trò marketplace, service broker và service instance trong Cloud Foundry
+# Roles of Marketplace, Service Broker, and Service Instance in Cloud Foundry
 
-## Bối cảnh
+## Context
 
-Cloud Foundry cung cấp marketplace để người dùng ứng dụng tìm và sử dụng các dịch vụ như PostgreSQL, Redis, message queue hoặc object storage. Marketplace không trực tiếp tạo database hay cấp credential. Nó hiển thị các service offering và service plan mà nền tảng đã đăng ký từ những service broker.
+Cloud Foundry provides a marketplace for application users to discover and consume services such as PostgreSQL, Redis, message queues, or object storage. The marketplace does not directly create databases or issue credentials. It displays the service offerings and service plans that the platform has registered from service brokers.
 
-Service broker là ứng dụng hoặc dịch vụ độc lập thực hiện hợp đồng Open Service Broker API (OSB API). Khi người dùng chọn một dịch vụ trong marketplace, Cloud Foundry gọi broker để lấy catalog, provision service instance, tạo binding và thu hồi tài nguyên khi cần. Broker tiếp tục làm việc với provider phía sau, chẳng hạn một dịch vụ database managed, API của cloud hoặc Kubernetes operator.
+A service broker is an application or standalone service that implements the Open Service Broker API (OSB API) contract. When a user selects a service in the marketplace, Cloud Foundry calls the broker to fetch the catalog, provision service instances, create bindings, and reclaim resources when needed. The broker in turn interacts with backend providers, such as a managed database service, a cloud API, or a Kubernetes operator.
 
-Trong mô hình này có ba khái niệm cần tách biệt:
+In this model, there are three concepts to keep distinct:
 
-- **Marketplace:** nơi công bố và khám phá service offering cùng các plan mà tổ chức/space được phép sử dụng.
-- **Service broker:** thành phần cung cấp catalog và thực thi các thao tác vòng đời theo OSB API.
-- **Service instance:** một lần triển khai dịch vụ cụ thể được tạo theo offering và plan, ví dụ một database cho ứng dụng orders.
+- **Marketplace:** where service offerings and the plans that an organization/space is permitted to use are published and discovered.
+- **Service broker:** the component that provides the catalog and executes lifecycle operations according to the OSB API.
+- **Service instance:** a specific deployment of a service created under an offering and plan, such as a database for the orders application.
 
-Hiểu đúng vai trò của ba thành phần giúp thiết kế broker tương thích Cloud Foundry, phân quyền service access, quản lý instance và binding, cũng như xử lý các thao tác bất đồng bộ.
+Understanding the exact roles of these three components helps you design a Cloud Foundry-compatible broker, control service access permissions, manage instances and bindings, and handle asynchronous operations.
 
-## 1. Các thành phần trong kiến trúc
+## 1. Components in the Architecture
 
-Một triển khai Cloud Foundry điển hình có các thành phần sau:
+A typical Cloud Foundry deployment includes the following components:
 
-| Thành phần | Vai trò |
+| Component | Role |
 |---|---|
-| Developer hoặc operator | Khám phá marketplace, tạo service instance, bind service vào ứng dụng |
-| Cloud Foundry CLI | Gửi lệnh quản trị và sử dụng dịch vụ tới Cloud Controller API |
-| Marketplace UI | Hiển thị offering và plan mà người dùng được phép truy cập |
-| Cloud Controller (CC) | Quản lý service broker registration, catalog, service access, service instance và binding; điều phối request OSB |
-| Service broker | Triển khai OSB API, xác thực request từ platform, quản lý nghiệp vụ và gọi provider |
-| Provider | Hệ thống thực sự tạo hoặc quản lý database, cache, queue, bucket hay tài nguyên khác |
-| Application | Sử dụng thông tin kết nối được cấp qua service binding |
+| Developer or operator | Explores the marketplace, creates service instances, binds services to applications |
+| Cloud Foundry CLI | Sends administrative and service-consumption commands to the Cloud Controller API |
+| Marketplace UI | Displays offerings and plans that the user is permitted to access |
+| Cloud Controller (CC) | Manages service broker registration, catalog, service access, service instances, and bindings; orchestrates OSB requests |
+| Service broker | Implements the OSB API, authenticates requests from the platform, manages business logic, and calls providers |
+| Provider | The system that actually creates or manages databases, caches, queues, buckets, or other resources |
+| Application | Consumes connection details issued via a service binding |
 
-Cloud Controller là điểm điều phối giữa người dùng và broker. Broker không thay thế Cloud Controller, cũng không cần biết cách hiển thị marketplace. Broker cung cấp catalog và thực hiện hợp đồng API; Cloud Controller quản lý trải nghiệm platform, quyền truy cập và trạng thái service instance mà người dùng nhìn thấy.
+Cloud Controller is the orchestration point between users and brokers. A broker does not replace Cloud Controller, nor does it need to know how to render the marketplace. The broker provides the catalog and fulfills the API contract; Cloud Controller manages the platform experience, access permissions, and service instance state visible to users.
 
 ~~~mermaid
 flowchart LR
@@ -46,41 +46,41 @@ flowchart LR
     APPENV --> APPCLIENT[Application]
 ~~~
 
-Sơ đồ thể hiện luồng khái niệm. Cách triển khai cụ thể có thể bổ sung gateway, queue, worker, secret manager hoặc service manager riêng.
+The diagram illustrates the conceptual flow. Specific implementations may add gateways, queues, workers, secret managers, or dedicated service managers.
 
-## 2. Marketplace, service offering và service plan
+## 2. Marketplace, Service Offering, and Service Plan
 
-Marketplace là danh mục dịch vụ mà Cloud Foundry công bố cho người dùng. Một mục trong marketplace thường tương ứng với một service offering do broker cung cấp. Offering mô tả loại dịch vụ; plan mô tả một cấu hình hoặc cấp dịch vụ cụ thể.
+The marketplace is the service directory that Cloud Foundry publishes to users. An entry in the marketplace typically corresponds to a service offering provided by a broker. An offering describes the type of service; a plan describes a specific configuration or service tier.
 
-Ví dụ:
+For example:
 
-| Offering | Plan | Ý nghĩa |
+| Offering | Plan | Meaning |
 |---|---|---|
-| orders-db | small | Database dung lượng nhỏ cho môi trường phát triển |
-| orders-db | standard | Database production với tài nguyên tiêu chuẩn |
-| orders-db | high-availability | Database có dự phòng và khả năng chịu lỗi cao |
-| cache | shared | Cache dùng chung, giới hạn tài nguyên |
-| cache | dedicated | Cache dành riêng cho một instance |
+| orders-db | small | Small-capacity database for development environments |
+| orders-db | standard | Production database with standard resources |
+| orders-db | high-availability | Database with redundancy and high fault tolerance |
+| cache | shared | Shared cache with resource limits |
+| cache | dedicated | Cache dedicated to a single instance |
 
-Người dùng thường xem marketplace bằng:
+Users typically inspect the marketplace using:
 
 ~~~bash
 cf marketplace
 cf marketplace -s orders-db
 ~~~
 
-Lệnh đầu hiển thị các service offering khả dụng với người dùng hiện tại. Lệnh thứ hai hiển thị các plan của offering orders-db mà người dùng được phép truy cập.
+The first command lists the service offerings available to the current user. The second command shows the plans of the `orders-db` offering that the user is permitted to access.
 
-### Catalog đến từ broker
+### The Catalog Comes from the Broker
 
-Broker cung cấp catalog qua endpoint OSB API:
+The broker provides its catalog through the OSB API endpoint:
 
 ~~~http
 GET /v2/catalog HTTP/1.1
 X-Broker-API-Version: 2.17
 ~~~
 
-Response catalog chứa danh sách services và plans. Ví dụ rút gọn:
+The catalog response contains the list of services and plans. Simplified example:
 
 ~~~json
 {
@@ -109,102 +109,102 @@ Response catalog chứa danh sách services và plans. Ví dụ rút gọn:
 }
 ~~~
 
-Các ID service và plan phải ổn định qua các lần cập nhật broker. Cloud Controller và các service instance đã tạo tham chiếu đến những ID này; đổi ID có thể làm hỏng mapping giữa instance hiện có với catalog mới. Tên và mô tả có thể được cải thiện, nhưng ID phải được quản lý như định danh contract.
+Service and plan IDs must remain stable across broker updates. Cloud Controller and already-created service instances reference these IDs; changing an ID can break the mapping between existing instances and the updated catalog. Names and descriptions can be refined, but IDs must be managed as contract identifiers.
 
-Một số thuộc tính catalog quan trọng:
+Several important catalog attributes:
 
-- **bindable:** offering có cho phép tạo service binding hay không.
-- **plans:** những cấu hình người dùng có thể chọn.
-- **plan_updateable:** broker có hỗ trợ thay đổi plan của instance hay không.
-- **instances_retrievable** và **bindings_retrievable:** broker có hỗ trợ fetch trạng thái tương ứng hay không.
-- **metadata:** thông tin hiển thị bổ sung nếu platform và broker sử dụng.
+- **bindable:** whether the offering allows creating service bindings.
+- **plans:** the configurations users can choose from.
+- **plan_updateable:** whether the broker supports changing an instance's plan.
+- **instances_retrievable** and **bindings_retrievable:** whether the broker supports fetching the corresponding state.
+- **metadata:** additional display information if used by the platform and broker.
 
-Không khai báo một capability là true nếu broker chưa triển khai đầy đủ endpoint và semantics cần thiết.
+Do not declare a capability as true if the broker has not fully implemented the required endpoints and semantics.
 
-## 3. Service broker là adapter giữa Cloud Foundry và provider
+## 3. Service Broker as an Adapter Between Cloud Foundry and the Provider
 
-Service broker triển khai hợp đồng OSB API để Cloud Controller có thể yêu cầu:
+The service broker implements the OSB API contract so Cloud Controller can request:
 
-| Nghiệp vụ | OSB API endpoint điển hình | Kết quả |
+| Operation | Typical OSB API Endpoint | Outcome |
 |---|---|---|
-| Đọc catalog | GET /v2/catalog | Danh sách offering và plan |
-| Provision instance | PUT /v2/service_instances/{instance_id} | Tạo tài nguyên theo service/plan |
-| Fetch instance (nếu hỗ trợ) | GET /v2/service_instances/{instance_id} | Đọc trạng thái instance |
-| Update instance | PATCH /v2/service_instances/{instance_id} | Thay đổi plan/parameters được hỗ trợ |
-| Deprovision instance | DELETE /v2/service_instances/{instance_id} | Thu hồi tài nguyên |
-| Create binding | PUT /v2/service_instances/{instance_id}/service_bindings/{binding_id} | Cấp thông tin kết nối/quyền truy cập |
-| Delete binding | DELETE /v2/service_instances/{instance_id}/service_bindings/{binding_id} | Thu hồi credential hoặc quyền |
+| Read catalog | GET /v2/catalog | List of offerings and plans |
+| Provision instance | PUT /v2/service_instances/{instance_id} | Create resources according to service/plan |
+| Fetch instance (if supported) | GET /v2/service_instances/{instance_id} | Read instance state |
+| Update instance | PATCH /v2/service_instances/{instance_id} | Change supported plan/parameters |
+| Deprovision instance | DELETE /v2/service_instances/{instance_id} | Reclaim resources |
+| Create binding | PUT /v2/service_instances/{instance_id}/service_bindings/{binding_id} | Issue connection details/access permissions |
+| Delete binding | DELETE /v2/service_instances/{instance_id}/service_bindings/{binding_id} | Revoke credentials or permissions |
 
-Cloud Controller gọi broker qua mạng bằng địa chỉ và credential đã đăng ký. Broker không nên phụ thuộc vào một UI hoặc CLI cụ thể; cùng một API có thể được sử dụng bởi Cloud Foundry CLI, dashboard và automation của platform.
+Cloud Controller calls the broker over the network using the registered address and credentials. A broker should not depend on a specific UI or CLI; the same API can be used by the Cloud Foundry CLI, dashboards, and platform automation.
 
-### Broker không phải provider
+### A Broker Is Not a Provider
 
-Một broker có thể quản lý nhiều provider. Ví dụ offering orders-db có thể tạo database trên cloud managed database; offering cache có thể tạo Redis trên Kubernetes. Broker chuẩn hóa khác biệt provider thành một contract OSB nhất quán.
+A single broker can manage multiple providers. For example, the `orders-db` offering might create databases on a cloud managed database service; the `cache` offering might create Redis on Kubernetes. The broker normalizes provider differences behind a consistent OSB contract.
 
-Trong Spring Cloud, có thể phân chia:
+In Spring Cloud, you can structure the layers as:
 
-- OSB controller/handler nhận request.
-- Application service điều phối provision, update, bind và deprovision.
-- Repository lưu service instance, binding và operation.
-- Provider adapter gọi cloud API hoặc Kubernetes.
-- Worker xử lý operation dài hạn.
-- Secret manager lưu credential và trả secret reference cho binding service.
+- OSB controller/handler receiving requests.
+- Application service orchestrating provision, update, bind, and deprovision.
+- Repository persisting service instances, bindings, and operations.
+- Provider adapter calling cloud APIs or Kubernetes.
+- Worker processing long-running operations.
+- Secret manager storing credentials and returning secret references to the binding service.
 
-Việc phân lớp giúp thay provider mà không thay đổi cách Cloud Controller sử dụng marketplace.
+Layering makes it possible to swap providers without changing how Cloud Controller uses the marketplace.
 
-## 4. Đăng ký broker với Cloud Foundry
+## 4. Registering a Broker with Cloud Foundry
 
-Operator đăng ký service broker để Cloud Controller biết endpoint và credential dùng khi gọi API. Với Cloud Foundry CLI, lệnh phổ biến có dạng:
+An operator registers a service broker so Cloud Controller knows the endpoint and credentials to use when calling the API. With the Cloud Foundry CLI, the common command looks like:
 
 ~~~bash
 cf create-service-broker orders-broker BROKER_USERNAME BROKER_PASSWORD https://broker.example.com
 ~~~
 
-Tên broker là tên quản trị trong Cloud Foundry. Username/password là credential Cloud Controller dùng để xác thực với broker; chúng không phải credential của người dùng ứng dụng và cũng không phải credential của provider.
+The broker name is an administrative name in Cloud Foundry. The username/password are the credentials Cloud Controller uses to authenticate with the broker; they are neither application user credentials nor provider credentials.
 
-Sau khi broker được đăng ký, operator có thể kiểm soát offering/plan được phép dùng trong tổ chức:
+Once the broker is registered, the operator can control which offerings/plans are allowed in an organization:
 
 ~~~bash
 cf enable-service-access orders-db --plan standard --org retail
 ~~~
 
-Ví dụ trên bật quyền truy cập plan standard của offering orders-db cho org retail. Tùy phiên bản CLI và platform, cú pháp tùy chọn có thể khác; cần kiểm tra help của CLI đang dùng.
+The example above enables access to the `standard` plan of the `orders-db` offering for the `retail` org. Depending on the CLI and platform version, option syntax may differ; check the help output of the CLI you are using.
 
-Người dùng trong phạm vi được cấp quyền có thể xem offering:
+Users within the authorized scope can view the offering:
 
 ~~~bash
 cf marketplace -s orders-db
 ~~~
 
-### Cập nhật broker và catalog
+### Updating the Broker and Catalog
 
-Khi broker thay đổi catalog, operator cập nhật thông tin broker đã đăng ký:
+When the broker's catalog changes, the operator updates the registered broker details:
 
 ~~~bash
 cf update-service-broker orders-broker BROKER_USERNAME BROKER_PASSWORD https://broker.example.com
 ~~~
 
-Lệnh cập nhật broker registration và cho Cloud Controller làm mới thông tin broker theo hành vi của bản phân phối Cloud Foundry đang dùng. Sau khi cập nhật, operator nên kiểm tra marketplace, plan access và các service instance hiện có.
+This command updates the broker registration and lets Cloud Controller refresh broker information according to the behavior of the Cloud Foundry distribution in use. After updating, the operator should verify the marketplace, plan access, and existing service instances.
 
-Không xóa rồi đăng ký lại broker chỉ để đổi mô tả hoặc endpoint nếu lệnh update đáp ứng được nhu cầu. Việc thay registration có thể ảnh hưởng tới catalog access và quá trình vận hành.
+Do not delete and re-register a broker merely to change a description or endpoint if the update command satisfies the need. Replacing the registration can disrupt catalog access and ongoing operations.
 
-## 5. Service instance là gì?
+## 5. What Is a Service Instance?
 
-Service instance là một lần sử dụng cụ thể của service offering theo một plan. Ví dụ, offering orders-db có plan standard; người dùng tạo instance orders-production cho ứng dụng đơn hàng.
+A service instance is a specific instantiation of a service offering under a plan. For example, the `orders-db` offering has a `standard` plan; a user creates the `orders-production` instance for the orders application.
 
-Lệnh:
+Command:
 
 ~~~bash
 cf create-service orders-db standard orders-production
 ~~~
 
-Cloud Controller ghi nhận yêu cầu và gọi broker provision instance. Broker nhận instance_id do platform dùng để nhận diện tài nguyên, cùng service ID, plan ID, parameters và context. Broker tạo tài nguyên provider hoặc bắt đầu operation bất đồng bộ.
+Cloud Controller records the request and calls the broker to provision the instance. The broker receives the `instance_id` used by the platform to identify the resource, along with the service ID, plan ID, parameters, and context. The broker creates the provider resource or starts an asynchronous operation.
 
-Một service instance có thể được dùng bởi một hoặc nhiều ứng dụng tùy chính sách binding và thiết kế dịch vụ. Instance không đồng nghĩa với một binding:
+A service instance may be used by one or multiple applications depending on binding policies and service design. An instance is not synonymous with a binding:
 
-- Instance biểu diễn tài nguyên dịch vụ đã được provision.
-- Binding biểu diễn quyền truy cập hoặc cấu hình kết nối được cấp cho một consumer.
-- Một instance có thể có nhiều binding nếu offering cho phép.
+- An instance represents the provisioned service resource.
+- A binding represents access rights or connection configuration granted to a consumer.
+- One instance can have multiple bindings if the offering permits.
 
 ~~~mermaid
 flowchart TD
@@ -218,34 +218,34 @@ flowchart TD
     B2 --> C2[Credentials for reporting-worker]
 ~~~
 
-### Managed service instance và user-provided service
+### Managed Service Instance vs. User-Provided Service
 
-Cloud Foundry phân biệt managed service instance do broker quản lý với user-provided service do người dùng tự khai báo thông tin kết nối.
+Cloud Foundry distinguishes managed service instances handled by a broker from user-provided services where users declare connection details themselves.
 
-| Loại | Cách tạo | Có gọi broker OSB để provision? |
+| Type | How It Is Created | Calls OSB Broker to Provision? |
 |---|---|---|
-| Managed service instance | Chọn offering và plan từ marketplace | Có |
-| User-provided service instance | Người dùng cung cấp URL/credential hoặc thông tin kết nối | Không provision qua service broker |
+| Managed service instance | Select an offering and plan from the marketplace | Yes |
+| User-provided service instance | User supplies URL/credentials or connection details | Does not provision through a service broker |
 
-User-provided service thường được tạo bằng lệnh như cf create-user-provided-service. Nó giúp ứng dụng nhận cấu hình kết nối qua cơ chế binding của Cloud Foundry, nhưng không có nghĩa broker đã tạo hoặc quản lý tài nguyên đằng sau.
+A user-provided service is typically created with a command such as `cf create-user-provided-service`. It allows applications to receive connection configuration via Cloud Foundry's binding mechanism, but it does not mean a broker created or manages the underlying resource.
 
-Khi xây dựng service broker, cần tập trung vào managed service lifecycle. Không nhầm user-provided service với một service offering được broker công bố.
+When building a service broker, focus on the managed service lifecycle. Do not confuse a user-provided service with a service offering published by a broker.
 
-## 6. Luồng từ marketplace đến provision
+## 6. Flow from Marketplace to Provision
 
-Một luồng tạo service instance điển hình:
+A typical service instance creation flow:
 
-1. Operator đăng ký broker với Cloud Controller.
-2. Cloud Controller lấy catalog từ endpoint của broker.
-3. Operator bật quyền truy cập offering/plan cho org hoặc phạm vi phù hợp.
-4. Developer xem marketplace và chọn offering cùng plan.
-5. Developer chạy cf create-service.
-6. Cloud Controller xác thực quyền và tạo bản ghi service instance ở trạng thái đang xử lý.
-7. Cloud Controller gửi PUT provision đến broker.
-8. Broker xác thực request, kiểm tra plan/parameters/context và lưu trạng thái.
-9. Broker gọi provider trực tiếp hoặc enqueue operation.
-10. Cloud Controller nhận kết quả đồng bộ hoặc polling last_operation nếu broker trả 202.
-11. Khi hoàn tất, service instance chuyển sang trạng thái sẵn sàng theo platform.
+1. The operator registers the broker with Cloud Controller.
+2. Cloud Controller fetches the catalog from the broker's endpoint.
+3. The operator enables offering/plan access for the appropriate org or scope.
+4. The developer inspects the marketplace and chooses an offering and plan.
+5. The developer runs `cf create-service`.
+6. Cloud Controller verifies permissions and creates a service instance record in an in-progress state.
+7. Cloud Controller sends a PUT provision request to the broker.
+8. The broker authenticates the request, validates the plan/parameters/context, and persists state.
+9. The broker calls the provider directly or enqueues an operation.
+10. Cloud Controller receives a synchronous result or polls `last_operation` if the broker returns 202.
+11. Upon completion, the service instance transitions to the ready state on the platform.
 
 ~~~mermaid
 sequenceDiagram
@@ -277,49 +277,49 @@ sequenceDiagram
     CC-->>D: Service instance status
 ~~~
 
-Nếu request cần xử lý dài, broker chỉ trả 202 sau khi đã lưu operation bền vững. Worker phải có thể tiếp tục sau restart và bảo đảm retry không tạo database trùng.
+If a request requires long-running processing, the broker must only return 202 after persistently saving the operation. Workers must be able to resume after a restart and ensure retries do not create duplicate databases.
 
-## 7. Parameters và context từ Cloud Foundry
+## 7. Parameters and Context from Cloud Foundry
 
-Khi tạo instance, developer có thể truyền parameters:
+When creating an instance, a developer can pass parameters:
 
 ~~~bash
 cf create-service orders-db standard orders-production -c '{"storage_gb":50,"backup":"daily"}'
 ~~~
 
-Parameters mô tả cấu hình instance do offering/plan cho phép, ví dụ storage size hoặc backup policy. Broker cần validate theo schema và policy của plan; không tin mọi giá trị do caller gửi.
+Parameters describe instance configuration permitted by the offering/plan, such as storage size or backup policy. The broker must validate them against the plan's schema and policy; never blindly trust values sent by the caller.
 
-Cloud Foundry cũng có thể gửi context theo OSB API, chứa thông tin platform và phạm vi tổ chức/space. Với Cloud Foundry, context thường giúp broker hiểu instance được tạo từ foundation, org hoặc space nào.
+Cloud Foundry may also send `context` per the OSB API, containing platform details and organization/space scope. With Cloud Foundry, context typically helps the broker understand which foundation, org, or space the instance is being created from.
 
-Context hữu ích cho:
+Context is useful for:
 
-- Phân vùng tài nguyên theo tenant.
-- Gắn owner metadata vào provider resource.
-- Áp dụng quota hoặc policy theo organization.
-- Audit nguồn yêu cầu.
-- Tạo tên resource tránh xung đột giữa các tenant.
+- Partitioning resources by tenant.
+- Attaching owner metadata to provider resources.
+- Enforcing quotas or policies per organization.
+- Auditing the origin of requests.
+- Generating resource names that avoid collisions across tenants.
 
-Context không phải credential xác thực. Broker phải xác thực Cloud Controller bằng broker credentials và chỉ sử dụng context sau khi kiểm tra cấu trúc, nguồn và chính sách. Không dùng một trường context do caller gửi làm bằng chứng duy nhất để cấp quyền truy cập vào tenant.
+Context is not an authentication credential. The broker must authenticate Cloud Controller using broker credentials and only use context after validating structure, origin, and policy. Do not use a caller-supplied context field as the sole proof for granting access to a tenant.
 
-## 8. Binding service instance với application
+## 8. Binding a Service Instance to an Application
 
-Sau khi instance sẵn sàng, developer có thể bind vào ứng dụng:
+Once the instance is ready, a developer can bind it to an application:
 
 ~~~bash
 cf bind-service orders-api orders-production
 ~~~
 
-Cloud Controller gọi endpoint create binding của broker. Broker thường tạo hoặc cấp:
+Cloud Controller calls the broker's create binding endpoint. The broker typically creates or issues:
 
-- Username/password hoặc database role riêng.
-- Token hoặc API key.
-- Endpoint/hostname và port.
-- Quyền truy cập theo phạm vi của ứng dụng.
-- Secret reference để platform có thể cung cấp credentials cho application.
+- A dedicated username/password or database role.
+- A token or API key.
+- Endpoint/hostname and port.
+- Access permissions scoped to the application.
+- A secret reference so the platform can deliver credentials to the application.
 
-Response binding theo OSB API có thể chứa credentials và thông tin cần thiết để kết nối. Cloud Foundry sử dụng binding để cung cấp dữ liệu dịch vụ cho ứng dụng, thường qua biến môi trường VCAP_SERVICES.
+The OSB API binding response can include credentials and the information required to connect. Cloud Foundry uses bindings to deliver service data to applications, commonly via the `VCAP_SERVICES` environment variable.
 
-Ví dụ minh họa:
+Illustrative example:
 
 ~~~json
 {
@@ -342,132 +342,132 @@ Ví dụ minh họa:
 }
 ~~~
 
-Đây là cấu trúc minh họa. Ứng dụng thực tế nên đọc VCAP_SERVICES qua thư viện/configuration phù hợp thay vì hardcode tên biến hoặc giả định chỉ có một service.
+This is an illustrative structure. Real applications should read `VCAP_SERVICES` via an appropriate library/configuration rather than hardcoding variable names or assuming only a single service exists.
 
-### Vì sao mỗi binding nên có identity riêng?
+### Why Should Each Binding Have Its Own Identity?
 
-Nếu một instance có nhiều ứng dụng consumer, broker có thể cấp principal hoặc token riêng cho từng binding. Khi orders-api bị unbind, broker thu hồi đúng credential của binding đó mà không làm gián đoạn reporting-worker.
+If an instance has multiple consumer applications, the broker can issue a separate principal or token for each binding. When `orders-api` is unbound, the broker revokes only that binding's credentials without disrupting `reporting-worker`.
 
-Broker không nên trả lại cùng credential quản trị của database cho mọi ứng dụng. Cần áp dụng least privilege, lưu binding record và hỗ trợ thu hồi.
+The broker should not return the same administrative database credentials to every application. Apply least privilege, persist binding records, and support revocation.
 
-### Khi credentials thay đổi
+### When Credentials Change
 
-Sau khi bind một service vào ứng dụng đang chạy, Cloud Foundry cần cập nhật environment của application process để ứng dụng đọc được binding mới. Trong workflow phổ biến, developer chạy:
+After binding a service to a running application, Cloud Foundry must update the application process's environment so the application reads the new binding. In the standard workflow, a developer runs:
 
 ~~~bash
 cf restage orders-api
 ~~~
 
-Tùy runtime và cơ chế binding của platform, có thể cần restage hoặc restart để process nhận cấu hình mới. Không nên giả định một process đang chạy tự động thấy mọi thay đổi của VCAP_SERVICES.
+Depending on the runtime and platform binding mechanism, a restage or restart may be needed for the process to pick up the new configuration. Do not assume a running process automatically sees all changes to `VCAP_SERVICES`.
 
-## 9. Unbind và deprovision
+## 9. Unbind and Deprovision
 
-Unbind thu hồi quyền truy cập được tạo cho một binding:
+Unbinding revokes access permissions created for a binding:
 
 ~~~bash
 cf unbind-service orders-api orders-production
 ~~~
 
-Cloud Controller gọi DELETE binding của broker. Broker thu hồi token, database role, secret hoặc resource mapping gắn với binding. Unbind không nhất thiết xóa service instance.
+Cloud Controller calls the broker's DELETE binding endpoint. The broker revokes the token, database role, secret, or resource mapping tied to the binding. Unbinding does not necessarily delete the service instance.
 
-Deprovision xóa service instance:
+Deprovisioning deletes the service instance:
 
 ~~~bash
 cf delete-service orders-production
 ~~~
 
-Cloud Controller gọi DELETE service instance. Broker thu hồi tài nguyên provider do instance sở hữu, xử lý dependencies và cập nhật trạng thái cuối.
+Cloud Controller calls DELETE service instance. The broker reclaims provider resources owned by the instance, handles dependencies, and updates the final state.
 
-Phân biệt hai thao tác:
+Distinguishing the two operations:
 
-| Thao tác | Tác động | Tài nguyên còn lại |
+| Operation | Impact | Remaining Resources |
 |---|---|---|
-| Unbind | Thu hồi quyền của một consumer | Service instance và các binding khác vẫn tồn tại |
-| Deprovision | Xóa service instance | Provider resource thuộc instance được thu hồi theo policy |
+| Unbind | Revokes access for one consumer | The service instance and other bindings remain intact |
+| Deprovision | Deletes the service instance | Provider resources belonging to the instance are reclaimed per policy |
 
-Nếu broker xóa database khi chỉ có một ứng dụng unbind, ứng dụng khác đang dùng instance có thể bị mất dữ liệu. Ngược lại, nếu deprovision không thu hồi provider resource, broker tạo tài nguyên mồ côi và tiếp tục phát sinh chi phí.
+If the broker deletes the database when only one application unbinds, other applications using the instance can lose data. Conversely, if deprovision fails to reclaim provider resources, the broker leaves orphaned resources and continues incurring cost.
 
-## 10. Update service instance
+## 10. Updating a Service Instance
 
-Một số offering cho phép thay đổi plan hoặc parameters sau khi provision. Cloud Foundry có thể gửi update request đến broker khi developer chạy:
+Some offerings allow changing the plan or parameters after provisioning. Cloud Foundry can send an update request to the broker when a developer runs:
 
 ~~~bash
 cf update-service orders-production -p high-availability -c '{"backup":"hourly"}'
 ~~~
 
-Broker phải công bố khả năng update trong catalog, kiểm tra plan và parameters đích, xác minh chuyển đổi có hợp lệ hay không và xử lý migration. Không phải mọi plan đều có thể chuyển đổi hai chiều; ví dụ chuyển từ standard sang high-availability có thể hỗ trợ nhưng downgrade ngược lại có thể không an toàn.
+The broker must advertise update capability in the catalog, validate the target plan and parameters, verify whether the transition is valid, and handle migration. Not every plan can be switched bidirectionally; for instance, upgrading from `standard` to `high-availability` may be supported while downgrading back might be unsafe.
 
-Các điểm cần kiểm tra:
+Checklist of aspects to verify:
 
-- Plan mới có thuộc cùng service offering và được phép update không.
-- Tham số nào có thể thay đổi sau khi tạo.
-- Update có làm mất dữ liệu hoặc thay endpoint không.
-- Có cần backup/snapshot trước khi thay đổi không.
-- Provider có hỗ trợ asynchronous update không.
-- Broker có cần serialize update với binding/deprovision không.
-- Nếu update thất bại giữa chừng, broker rollback hay forward-recovery?
+- Does the new plan belong to the same service offering and allow updates?
+- Which parameters can be modified after creation?
+- Does the update cause data loss or change endpoints?
+- Is a backup/snapshot required before applying the change?
+- Does the provider support asynchronous updates?
+- Does the broker need to serialize updates with binding/deprovision operations?
+- If an update fails mid-way, does the broker roll back or perform forward-recovery?
 
-Với update dài hạn, broker trả 202 và Cloud Controller polling last_operation. Broker cần lưu target plan/parameters, operation ID và checkpoint để có thể tiếp tục sau restart.
+For long-running updates, the broker returns 202 and Cloud Controller polls `last_operation`. The broker must persist the target plan/parameters, operation ID, and checkpoints so it can resume after a restart.
 
-## 11. Service access và phạm vi organization/space
+## 11. Service Access and Organization/Space Scope
 
-Việc một offering xuất hiện trong catalog không có nghĩa mọi developer đều được phép sử dụng. Cloud Foundry operator có thể kiểm soát service access theo org và plan.
+The fact that an offering appears in the catalog does not mean every developer is allowed to use it. A Cloud Foundry operator can control service access by org and plan.
 
-Ví dụ:
+For example:
 
 ~~~bash
 cf enable-service-access orders-db --plan standard --org retail
 cf disable-service-access orders-db --plan standard --org retail
 ~~~
 
-Service access kiểm soát ai có thể tạo instance từ offering/plan. Đây là lớp quyền của Cloud Foundry. Broker vẫn cần tự bảo vệ dữ liệu tenant và tài nguyên provider.
+Service access controls who can create instances from an offering/plan. This is Cloud Foundry's authorization layer. The broker still needs to protect tenant data and provider resources on its own.
 
-Broker nên lưu liên kết giữa:
+The broker should store the associations among:
 
 - Platform/foundation identity.
 - Organization ID.
-- Space ID nếu có.
+- Space ID if present.
 - Service instance ID.
-- Service offering ID và plan ID.
+- Service offering ID and plan ID.
 - Provider resource ID.
-- Binding IDs và principal/token được cấp.
+- Binding IDs and issued principals/tokens.
 
-Khi nhận update/deprovision, broker phải kiểm tra instance thuộc đúng phạm vi và không để request từ một platform hoặc tenant tác động tài nguyên của tenant khác. Không chỉ dựa vào tên instance mà developer nhìn thấy; dùng định danh ổn định do OSB request cung cấp cùng platform scope đã xác thực.
+When receiving an update/deprovision request, the broker must verify that the instance belongs to the right scope and prevent requests from one platform or tenant from affecting another tenant's resources. Do not rely solely on the developer-visible instance name; use the stable identifier provided in the OSB request along with the authenticated platform scope.
 
-## 12. Xử lý bất đồng bộ trong Cloud Foundry
+## 12. Asynchronous Processing in Cloud Foundry
 
-Provision, update hoặc deprovision có thể kéo dài. Broker có thể trả 202 Accepted nếu request hỗ trợ asynchronous operation và broker đã lưu công việc bền vững.
+Provision, update, or deprovision operations can take significant time. The broker can return 202 Accepted if the request supports asynchronous operations and the broker has durably persisted the work.
 
-Luồng:
+Flow:
 
-1. Cloud Controller gửi request với accepts_incomplete=true khi hỗ trợ thao tác bất đồng bộ.
-2. Broker validate request và kiểm tra xung đột.
-3. Broker lưu operation cùng trạng thái instance trong database.
-4. Broker trả 202 và operation reference.
-5. Worker gọi provider hoặc polling provider operation.
-6. Cloud Controller gọi last_operation để kiểm tra tiến trình.
-7. Broker trả in progress, succeeded hoặc failed theo trạng thái đã lưu.
+1. Cloud Controller sends the request with `accepts_incomplete=true` when asynchronous operations are supported.
+2. The broker validates the request and checks for conflicts.
+3. The broker saves the operation along with the instance state in the database.
+4. The broker returns 202 and an operation reference.
+5. A worker calls the provider or polls the provider operation.
+6. Cloud Controller calls `last_operation` to check progress.
+7. The broker returns `in progress`, `succeeded`, or `failed` according to the persisted state.
 
-Broker không được trả 202 trước khi operation được commit. Nếu worker crash hoặc broker restart, operation phải được recovery. Nếu provider timeout sau khi có thể đã tạo tài nguyên, broker phải reconcile trước khi gọi create lại.
+The broker must not return 202 before the operation is committed. If a worker crashes or the broker restarts, the operation must be recoverable. If a provider request times out after possibly having created the resource, the broker must reconcile before calling create again.
 
-### Trạng thái cần đồng bộ
+### States Requiring Synchronization
 
-Cloud Controller giữ trạng thái service instance ở phía platform. Broker giữ trạng thái nghiệp vụ và mapping provider ở phía broker. Hai bên cần hội tụ về kết quả nhất quán:
+Cloud Controller maintains service instance state on the platform side. The broker maintains business state and provider mappings on the broker side. Both sides must converge on a consistent result:
 
-| Broker state | Ý nghĩa với Cloud Foundry |
+| Broker State | Meaning to Cloud Foundry |
 |---|---|
-| ACCEPTED / RUNNING | Instance đang được tạo/cập nhật/xóa |
-| RETRY_WAIT / RECONCILING | Operation còn đang xử lý; platform tiếp tục theo dõi |
-| SUCCEEDED | Thao tác đạt target state |
-| FAILED | Broker xác nhận thao tác thất bại |
+| ACCEPTED / RUNNING | The instance is being created/updated/deleted |
+| RETRY_WAIT / RECONCILING | Operation is still processing; the platform continues polling |
+| SUCCEEDED | Operation reached the target state |
+| FAILED | Broker confirmed the operation failed |
 
-Không đánh dấu succeeded chỉ vì provider đã nhận request. Cần xác minh resource đạt trạng thái mong muốn.
+Do not mark `succeeded` merely because the provider accepted the request. Verify that the resource has reached the desired state.
 
-## 13. Tích hợp Spring Cloud Open Service Broker
+## 13. Spring Cloud Open Service Broker Integration
 
-Spring Cloud Open Service Broker cung cấp abstraction để xây dựng broker theo OSB API. Ứng dụng có thể triển khai service instance service và binding service, sau đó kết nối với application service riêng.
+Spring Cloud Open Service Broker provides abstractions for building an OSB API-compliant broker. An application can implement the service instance service and binding service, then wire them to dedicated application services.
 
-Một cách phân lớp:
+One way to organize layers:
 
 ~~~text
 cloudfoundry-broker/
@@ -493,173 +493,173 @@ cloudfoundry-broker/
     KubernetesProviderAdapter
 ~~~
 
-Tên package/class là gợi ý tổ chức mã nguồn, không phải tên bắt buộc của framework.
+Package/class names are suggested source organization, not mandatory framework names.
 
-### Catalog service
+### Catalog Service
 
-Catalog service công bố offering và plan ổn định. Có thể cấu hình service definition trong code hoặc xây dựng từ registry/configuration được quản trị. Không tạo ID mới mỗi lần ứng dụng khởi động.
+The catalog service publishes stable offerings and plans. Service definitions can be configured in code or built from a managed registry/configuration. Do not generate new IDs every time the application starts.
 
-### Service instance service
+### Service Instance Service
 
-Các handler provision, update, deprovision chuyển request model của framework thành command nghiệp vụ. Application service kiểm tra plan, context, parameters, idempotency và trạng thái operation.
+Provision, update, and deprovision handlers translate framework request models into business commands. Application services validate plans, context, parameters, idempotency, and operation state.
 
-### Binding service
+### Binding Service
 
-Binding service cấp credential hoặc quyền truy cập theo binding ID. Secret nên được sinh an toàn, lưu trong secret manager hoặc kho mã hóa, và chỉ trả cho consumer được phép.
+The binding service issues credentials or access rights per binding ID. Secrets should be generated securely, stored in a secret manager or encrypted store, and returned only to authorized consumers.
 
-### Provider adapter
+### Provider Adapter
 
-Provider adapter che giấu khác biệt của cloud API, database API hoặc Kubernetes. Không để controller OSB gọi provider SDK trực tiếp; điều này giúp test, retry, reconciliation và thay provider dễ hơn.
+The provider adapter hides differences among cloud APIs, database APIs, or Kubernetes. Do not let OSB controllers invoke provider SDKs directly; keeping them separate simplifies testing, retries, reconciliation, and swapping providers.
 
-## 14. Bảo mật khi vận hành broker trên Cloud Foundry
+## 14. Security When Operating a Broker on Cloud Foundry
 
-Cloud Foundry và broker có hai mặt bảo mật:
+Cloud Foundry and the broker involve two security boundaries:
 
-**Platform gọi broker**
+**Platform calling the broker**
 
-- Dùng TLS cho endpoint broker.
-- Cấu hình broker username/password đủ mạnh và quản lý qua secret store.
-- Chỉ Cloud Controller hoặc thành phần được phép mới được gọi endpoint OSB.
-- Rotate broker credentials theo quy trình có kiểm soát.
-- Không ghi Authorization header vào log.
+- Use TLS for broker endpoints.
+- Configure strong broker username/password and manage them via a secret store.
+- Allow only Cloud Controller or authorized components to invoke OSB endpoints.
+- Rotate broker credentials through a controlled process.
+- Never log the `Authorization` header.
 
-**Broker gọi provider**
+**Broker calling the provider**
 
-- Dùng service account hoặc workload identity có least privilege.
-- Không dùng credential quản trị provider cho mọi binding.
-- Giới hạn quyền theo tenant/instance nếu provider hỗ trợ.
-- Gắn owner metadata vào resource để reconciliation và cleanup an toàn.
-- Thu hồi credential khi unbind hoặc deprovision.
+- Use a service account or workload identity with least privilege.
+- Do not use provider admin credentials for all bindings.
+- Scope permissions by tenant/instance when the provider supports it.
+- Tag resources with owner metadata for safe reconciliation and cleanup.
+- Revoke credentials upon unbind or deprovision.
 
-**Application nhận binding**
+**Application receiving a binding**
 
-- Chỉ cung cấp credential cần thiết cho ứng dụng.
-- Tách credential theo binding khi có thể.
-- Không log VCAP_SERVICES nguyên vẹn vì có thể chứa password/token.
-- Không commit binding credentials vào source control.
-- Khi rotate secret, phối hợp cập nhật binding và restage/restart ứng dụng theo khả năng platform.
+- Supply only the credentials needed by the application.
+- Separate credentials per binding whenever possible.
+- Never log `VCAP_SERVICES` verbatim as it may contain passwords/tokens.
+- Never commit binding credentials to source control.
+- When rotating secrets, coordinate binding updates and application restage/restart according to platform capabilities.
 
-## 15. Quan sát và xử lý sự cố
+## 15. Observability and Troubleshooting
 
-Khi developer không thấy offering trong marketplace, cần kiểm tra theo thứ tự:
+When a developer does not see an offering in the marketplace, check in this order:
 
-1. Broker đã được đăng ký với Cloud Controller chưa.
-2. Endpoint catalog có truy cập được và xác thực thành công không.
-3. Catalog có service offering và plan hợp lệ không.
-4. Operator đã enable service access cho org/plan chưa.
-5. Catalog đã được làm mới sau khi broker thay đổi chưa.
-6. Người dùng đang ở đúng org/space chưa.
+1. Has the broker been registered with Cloud Controller?
+2. Is the catalog endpoint reachable and authenticating successfully?
+3. Does the catalog contain valid service offerings and plans?
+4. Has the operator enabled service access for the org/plan?
+5. Was the catalog refreshed after the broker changed?
+6. Is the user targeting the right org/space?
 
-Khi create-service thất bại:
+When `create-service` fails:
 
-- Kiểm tra trạng thái service instance bằng cf service orders-production.
-- Kiểm tra log Cloud Controller và broker theo thời điểm/request.
-- Xác định request provision trả đồng bộ hay 202.
-- Nếu 202, kiểm tra operation và provider state.
-- Kiểm tra plan ID, parameters, context và provider quota/permission.
-- Xác minh provider resource có thể đã được tạo dù broker timeout.
+- Check the service instance status with `cf service orders-production`.
+- Inspect Cloud Controller and broker logs around the request timestamp.
+- Determine whether the provision request returned synchronously or 202.
+- If 202, inspect the operation and provider state.
+- Check the plan ID, parameters, context, and provider quotas/permissions.
+- Verify whether the provider resource might have been created despite a broker timeout.
 
-Khi bind thất bại:
+When `bind` fails:
 
-- Kiểm tra offering có bindable hay không.
-- Kiểm tra binding ID và instance ID.
-- Kiểm tra provider đã tạo principal/token chưa.
-- Kiểm tra secret manager và quyền ghi binding record.
-- Không tạo lại credential nếu request retry đang tham chiếu binding đã tồn tại.
+- Check whether the offering is `bindable`.
+- Check the binding ID and instance ID.
+- Check whether the provider created the principal/token.
+- Check the secret manager and write permissions for the binding record.
+- Do not recreate credentials if a retry request references an existing binding.
 
-Các metric nên có:
+Metrics to include:
 
 - Catalog request success/error.
 - Provision/update/deprovision duration.
 - Binding/unbinding success/error.
-- Async operation age và retry count.
-- Provider latency, 429/5xx và reconciliation backlog.
-- Số resource mồ côi hoặc binding credential chưa được thu hồi.
+- Async operation age and retry count.
+- Provider latency, 429/5xx responses, and reconciliation backlog.
+- Count of orphaned resources or unrevoked binding credentials.
 
-## 16. Ví dụ một vòng đời đầy đủ
+## 16. End-to-End Lifecycle Example
 
-Giả sử team retail cần database cho ứng dụng orders:
+Suppose the `retail` team needs a database for the `orders` application:
 
 ~~~bash
-# Operator đăng ký broker và bật plan
+# Operator registers the broker and enables the plan
 cf create-service-broker orders-broker BROKER_USERNAME BROKER_PASSWORD https://broker.example.com
 cf enable-service-access orders-db --plan standard --org retail
 
-# Developer khám phá và tạo service instance
+# Developer explores and creates a service instance
 cf marketplace -s orders-db
 cf create-service orders-db standard orders-production -c '{"storage_gb":50}'
 
-# Gắn instance vào ứng dụng
+# Bind the instance to the application
 cf bind-service orders-api orders-production
 cf restage orders-api
 
-# Kiểm tra cấu hình ứng dụng
+# Inspect application configuration
 cf env orders-api
 
-# Thu hồi binding khi ứng dụng không còn dùng
+# Revoke the binding when the application no longer uses it
 cf unbind-service orders-api orders-production
 
-# Xóa service instance khi không còn consumer
+# Delete the service instance when no consumers remain
 cf delete-service orders-production
 ~~~
 
-Ở phía broker, các bước tương ứng là catalog, provision, create binding, delete binding và deprovision. Provider adapter thực hiện các thao tác tài nguyên thực tế; Cloud Controller quản lý trạng thái và quyền sử dụng trên platform.
+On the broker side, the corresponding steps are catalog, provision, create binding, delete binding, and deprovision. The provider adapter performs the actual resource operations; Cloud Controller manages state and usage permissions on the platform.
 
-Không chạy các lệnh xóa trong ví dụ trên trên môi trường production nếu chưa xác nhận đúng service instance và chính sách lưu giữ dữ liệu. Đây là ví dụ học tập mô tả vòng đời.
+Do not run the delete commands in the example above in a production environment without confirming the exact service instance and data retention policies. This is an educational example illustrating the lifecycle.
 
-## 17. Các lỗi thiết kế thường gặp
+## 17. Common Design Mistakes
 
-### Coi marketplace là provider
+### Treating the Marketplace as the Provider
 
-Marketplace chỉ hiển thị dịch vụ. Broker mới là thành phần nhận lệnh OSB và điều phối provider. Không đặt logic tạo database vào UI hoặc CLI.
+The marketplace only displays services. The broker is what receives OSB commands and orchestrates the provider. Do not put database creation logic into the UI or CLI.
 
-### Coi service instance là application binding
+### Treating a Service Instance as an Application Binding
 
-Instance là tài nguyên dịch vụ; binding là quyền truy cập của consumer. Một instance có thể có nhiều binding và mỗi binding có thể cần credential riêng.
+An instance is the service resource; a binding is a consumer's access grant. One instance can have many bindings, and each binding may need its own credentials.
 
-### Thay service/plan ID sau khi đã phát hành
+### Changing Service/Plan IDs After Release
 
-Cloud Controller và instance hiện có tham chiếu ID ổn định. Đổi ID tùy tiện làm hỏng mapping và gây khó khăn khi update/deprovision.
+Cloud Controller and existing instances reference stable IDs. Arbitrarily changing IDs breaks mappings and causes issues during updates/deprovisioning.
 
-### Bỏ qua service access
+### Overlooking Service Access
 
-Catalog có thể hợp lệ nhưng người dùng không nhìn thấy plan vì operator chưa bật quyền cho org. Kiểm tra service access trước khi điều tra provider.
+A catalog may be valid while users cannot see a plan because the operator has not enabled access for the org. Check service access before investigating the provider.
 
-### Trả 202 nhưng không lưu operation
+### Returning 202 Without Persisting the Operation
 
-Cloud Controller có thể polling operation không tồn tại sau broker restart. Persist operation trước khi trả 202 và có worker recovery.
+Cloud Controller may poll an operation that does not exist after a broker restart. Persist the operation before returning 202 and provide worker recovery.
 
-### Xóa instance khi chỉ unbind một ứng dụng
+### Deleting an Instance When Only One Application Unbinds
 
-Unbind phải thu hồi quyền của binding. Deprovision mới là thao tác thu hồi service instance theo lifecycle.
+Unbind must revoke the binding's access. Deprovision is the lifecycle operation that reclaims the service instance.
 
-### Cấp chung credential quản trị
+### Issuing Shared Admin Credentials
 
-Một ứng dụng bị lộ credential có thể ảnh hưởng toàn bộ instance. Cấp principal/token riêng, giới hạn quyền và hỗ trợ revoke.
+A compromised credential in one application can impact the entire instance. Issue dedicated principals/tokens, restrict permissions, and support revocation.
 
-## 18. Checklist triển khai
+## 18. Implementation Checklist
 
-- [ ] Broker được đăng ký với Cloud Controller bằng endpoint TLS và credential riêng.
-- [ ] Catalog trả service offering và plan có ID ổn định.
-- [ ] Offering chỉ bật bindable khi binding flow đã được triển khai.
-- [ ] Operator kiểm soát service access theo org/plan.
-- [ ] Service instance được lưu với platform scope, instance ID, service ID và plan ID.
-- [ ] Parameters và Cloud Foundry context được validate.
-- [ ] Provision/update/deprovision tuân theo OSB API.
-- [ ] Operation được persist trước khi trả 202 và có thể recovery sau restart.
-- [ ] Binding có identity riêng và credential theo least privilege.
-- [ ] Unbind chỉ thu hồi binding; deprovision thu hồi instance.
-- [ ] Credentials được cung cấp cho app qua cơ chế binding/VCAP_SERVICES an toàn.
-- [ ] Ứng dụng được restage/restart khi cần nhận binding environment mới.
-- [ ] Retry và reconciliation không tạo provider resource trùng.
-- [ ] Log/metric không làm lộ secret.
-- [ ] Có kiểm thử catalog, service access, provision, bind, unbind và deprovision.
+- [ ] Broker is registered with Cloud Controller using a TLS endpoint and dedicated credentials.
+- [ ] Catalog returns service offerings and plans with stable IDs.
+- [ ] Offering enables `bindable` only when the binding flow is implemented.
+- [ ] Operator controls service access per org/plan.
+- [ ] Service instances are stored with platform scope, instance ID, service ID, and plan ID.
+- [ ] Parameters and Cloud Foundry context are validated.
+- [ ] Provision/update/deprovision follow the OSB API.
+- [ ] Operations are persisted before returning 202 and are recoverable after restart.
+- [ ] Bindings have distinct identities and least-privilege credentials.
+- [ ] Unbind only revokes the binding; deprovision reclaims the instance.
+- [ ] Credentials are delivered to apps safely via the binding/`VCAP_SERVICES` mechanism.
+- [ ] Applications are restaged/restarted when needed to pick up new binding environments.
+- [ ] Retries and reconciliation do not create duplicate provider resources.
+- [ ] Logs/metrics do not expose secrets.
+- [ ] Catalog, service access, provision, bind, unbind, and deprovision are tested.
 
-## Kết luận
+## Conclusion
 
-Trong Cloud Foundry, marketplace là nơi khám phá service offering và plan; service broker cung cấp catalog và thực thi OSB API; service instance là tài nguyên cụ thể được provision theo một plan. Cloud Controller kết nối ba thành phần này, quản lý quyền truy cập theo org/space, lưu trạng thái instance và điều phối binding. Broker chuyển yêu cầu của platform thành thao tác provider, cấp credential theo binding và thu hồi tài nguyên theo đúng vòng đời. Khi kết hợp catalog ID ổn định, service access rõ ràng, operation bền vững, binding riêng và bảo mật credential, service broker Spring Cloud có thể tích hợp với Cloud Foundry một cách nhất quán và vận hành được trong môi trường nhiều tenant.
+In Cloud Foundry, the marketplace is where service offerings and plans are discovered; the service broker provides the catalog and implements the OSB API; a service instance is a concrete resource provisioned under a plan. Cloud Controller connects these three components, manages access control by org/space, stores instance state, and orchestrates bindings. The broker translates platform requests into provider operations, issues per-binding credentials, and reclaims resources along the proper lifecycle. By combining stable catalog IDs, explicit service access, durable operations, isolated bindings, and credential security, a Spring Cloud service broker integrates consistently with Cloud Foundry and operates reliably in multi-tenant environments.
 
-## Tài liệu tham khảo
+## References
 
 - [Cloud Foundry Documentation — Services](https://docs.cloudfoundry.org/devguide/services/)
 - [Cloud Foundry CLI Reference — create-service-broker](https://cli.cloudfoundry.org/en-US/v8/create-service-broker.html)

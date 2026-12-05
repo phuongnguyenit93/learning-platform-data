@@ -1,39 +1,39 @@
-# Fan-in event: Hội tụ nhiều tín hiệu vào một quy trình nghiệp vụ
+# Fan-in Events: Converging Multiple Signals into One Business Process
 
-## 1. Fan-in event là gì?
+## 1. What is a fan-in event?
 
-Trong kiến trúc hướng sự kiện, **fan-out** là mô hình **một sự kiện kích hoạt nhiều consumer**. Ngược lại, **fan-in** là mô hình **nhiều sự kiện hoặc nhiều nguồn sự kiện hội tụ về một thành phần điều phối** để đưa ra quyết định tiếp theo. Thành phần hội tụ có thể gọi là *aggregator*, *process manager* hoặc *coordinator*, tùy trách nhiệm và độ phức tạp của quy trình.
+In event-driven architecture, **fan-out** is the pattern where **one event triggers multiple consumers**. Conversely, **fan-in** is the pattern where **multiple events or multiple event sources converge on one coordinating component** to make the next decision. That converging component may be called an *aggregator*, *process manager*, or *coordinator*, depending on workflow responsibilities and complexity.
 
-Ví dụ trong ứng dụng đặt hàng:
+Example in an ordering application:
 
-- Module `inventory` xác nhận đã giữ hàng và phát `InventoryReserved`.
-- Module `payments` xác nhận đã ủy quyền thanh toán và phát `PaymentAuthorized`.
-- Module `fulfillment` chỉ chuyển đơn sang bước chuẩn bị giao khi **cả hai tín hiệu của cùng một đơn hàng** đều đã được ghi nhận.
+- The `inventory` module confirms stock reservation and publishes `InventoryReserved`.
+- The `payments` module confirms payment authorization and publishes `PaymentAuthorized`.
+- The `fulfillment` module moves an order to shipment preparation only when **both signals for the same order** have been recorded.
 
 ```mermaid
 flowchart LR
     I["inventory<br/>InventoryReserved"] --> F["fulfillment<br/>Fan-in coordinator"]
     P["payments<br/>PaymentAuthorized"] --> F
-    F -->|"Đủ cả hai điều kiện"| R["FulfillmentReady"]
-    R --> S["Chuẩn bị giao hàng"]
+    F -->|"Both conditions met"| R["FulfillmentReady"]
+    R --> S["Prepare shipment"]
 ```
 
-Fan-in **không có nghĩa** Spring tự chờ đủ các event, hoặc các listener được thực thi theo thứ tự xác định. Nó là **quy tắc điều phối do ứng dụng thiết kế**, được hiện thực bằng các handler cùng cập nhật một trạng thái nghiệp vụ có thể kiểm chứng.
+Fan-in **does not mean** Spring automatically waits for all events, or that listeners execute in a deterministic order. It is an **application-designed coordination rule**, implemented by handlers updating a shared, verifiable business state.
 
-Trong phạm vi `SPRING_MODULITH_APPLICATION_EVENTS`, fan-in cho thấy cách dùng application events để giảm phụ thuộc trực tiếp giữa module, đồng thời đặt ra những yêu cầu thiết thực về publisher, listener sau commit, Event Publication Registry, retry, idempotency, kiểm thử và quan sát.
+Within `SPRING_MODULITH_APPLICATION_EVENTS`, fan-in demonstrates how to use application events to reduce direct coupling between modules while raising practical requirements around publishers, post-commit listeners, the Event Publication Registry, retries, idempotency, testing, and observability.
 
-> **Ý tưởng cốt lõi:** Sự kiện báo “một phần công việc đã xong”; coordinator ghi nhận những phần đã xong, xác định chúng có thuộc **cùng một quy trình** hay không, rồi chỉ phát sự kiện kết quả khi điều kiện hợp thành đã thỏa mãn.
+> **Core idea:** Each event announces "one piece of work is done"; the coordinator records finished pieces, determines whether they belong to **the same workflow**, and emits the outcome event only when the join condition is satisfied.
 
-## 2. Fan-in, fan-out và chuỗi sự kiện khác nhau như thế nào?
+## 2. How do fan-in, fan-out, and event chains differ?
 
-| Mẫu tương tác | Cấu trúc | Ví dụ | Đặc điểm cần quản lý |
+| Interaction pattern | Structure | Example | Key concerns to manage |
 | --- | --- | --- | --- |
-| **Fan-out** | Một publisher → nhiều listener | `OrderPlaced` đến kho, thanh toán, thông báo | Mỗi consumer có trách nhiệm và trạng thái hoàn tất riêng |
-| **Fan-in** | Nhiều tín hiệu → một coordinator | `InventoryReserved` và `PaymentAuthorized` cùng đóng góp vào trạng thái đơn | Correlation, trạng thái tổng hợp, trùng lặp và thiếu tín hiệu |
-| **Event chain** | Sự kiện A → xử lý → sự kiện B | `OrderPlaced` → `PaymentRequested` → `PaymentAuthorized` | Phụ thuộc quy trình, lỗi giữa chặng và thời gian hoàn tất |
-| **Request/response** | Một yêu cầu → một kết quả cần ngay | Đặt hàng gọi API kiểm tra hạn mức trước khi xác nhận | Kết quả đồng bộ và ranh giới transaction rõ ràng |
+| **Fan-out** | One publisher → many listeners | `OrderPlaced` to inventory, payments, notifications | Each consumer has its own responsibility and completion status |
+| **Fan-in** | Many signals → one coordinator | `InventoryReserved` and `PaymentAuthorized` both contribute to order state | Correlation, aggregated state, duplicates, and missing signals |
+| **Event chain** | Event A → processing → event B | `OrderPlaced` → `PaymentRequested` → `PaymentAuthorized` | Workflow dependencies, mid-chain failures, and end-to-end latency |
+| **Request/response** | One request → one immediate result | Order placement calls credit-limit API before confirming | Synchronous outcome and explicit transaction boundary |
 
-Một quy trình có thể kết hợp nhiều mẫu. `OrderPlaced` ban đầu **fan-out** sang kho và thanh toán. Sau đó `InventoryReserved` và `PaymentAuthorized` **fan-in** tại `fulfillment`. Cuối cùng, `FulfillmentReady` có thể lại **fan-out** sang các listener chuẩn bị giao hàng hoặc gửi thông báo.
+A single workflow can combine several patterns. `OrderPlaced` initially **fans out** to inventory and payments. Then `InventoryReserved` and `PaymentAuthorized` **fan in** at `fulfillment`. Finally, `FulfillmentReady` can **fan out** again to shipment-preparation or notification listeners.
 
 ```mermaid
 flowchart LR
@@ -48,11 +48,11 @@ flowchart LR
     FR --> N["notifications"]
 ```
 
-Điều khác biệt của fan-in nằm ở **điều kiện kết hợp**. Nếu chỉ cần bất kỳ một sự kiện đến là tiếp tục, đó có thể là điều kiện OR; nếu cần đủ nhiều sự kiện, đó là điều kiện AND; trường hợp phức tạp hơn có thể cần số lượng tối thiểu, tỷ lệ thành công hoặc tổng hợp theo cửa sổ thời gian.
+What distinguishes fan-in is the **join condition**. If any arriving event suffices to proceed, that is an OR condition; if all expected events are needed, that is an AND condition; more complex cases may require a minimum count, success threshold, or time-window aggregation.
 
-## 3. Xác định điều kiện hội tụ bằng ngôn ngữ nghiệp vụ
+## 3. Expressing the convergence condition in business terms
 
-Với quy trình chuẩn bị giao hàng, điều kiện minh họa:
+For the shipment-preparation workflow, an illustrative condition is:
 
 ```text
 ReadyForFulfillment(orderId)
@@ -61,38 +61,38 @@ ReadyForFulfillment(orderId)
       AND NOT Cancelled(orderId)
 ```
 
-Hai tín hiệu là **điều kiện cần**; kiểm tra hủy đơn là một ràng buộc bổ sung của quy trình. Không phải cứ có hai event là luôn được phép giao hàng: các trường hợp như thanh toán bị hủy hiệu lực, giữ hàng hết hạn hoặc đơn đã bị hủy phải được thiết kế theo nghiệp vụ thực tế.
+The two signals are **necessary conditions**; checking for order cancellation is an additional workflow constraint. Receiving both events does not unconditionally permit shipping: cases such as voided payments, expired stock reservations, or cancelled orders must be designed according to real business rules.
 
-Bảng trạng thái tối giản khi chưa xét hủy/hết hạn:
+Minimal state table before considering cancellation or expiration:
 
-| Đã giữ hàng? | Đã ủy quyền thanh toán? | Trạng thái coordinator | Hành động |
+| Inventory reserved? | Payment authorized? | Coordinator state | Action |
 | --- | --- | --- | --- |
-| Không | Không | `WAITING` | Chưa phát sự kiện sẵn sàng |
-| Có | Không | `WAITING_PAYMENT` | Chờ tín hiệu thanh toán |
-| Không | Có | `WAITING_INVENTORY` | Chờ tín hiệu kho |
-| Có | Có | `READY` | Chỉ phát `FulfillmentReady` **một lần** cho lần hội tụ |
+| No | No | `WAITING` | Do not emit readiness event yet |
+| Yes | No | `WAITING_PAYMENT` | Wait for payment signal |
+| No | Yes | `WAITING_INVENTORY` | Wait for inventory signal |
+| Yes | Yes | `READY` | Emit `FulfillmentReady` **once** for this convergence |
 
-Không nên cho hai handler tự phát `FulfillmentReady` ngay khi thấy “tín hiệu của tôi đã đến”, vì điều đó không chứng minh tín hiệu còn lại đã đến. Cả hai handler phải làm việc trên **cùng một trạng thái tổng hợp có khóa theo nghiệp vụ**.
+Do not let either handler independently emit `FulfillmentReady` upon seeing "my signal arrived," because that does not prove the other signal arrived. Both handlers must operate against **the same aggregated state keyed by business identity**.
 
-### 3.1. Khóa correlation quan trọng hơn thứ tự sự kiện
+### 3.1. Correlation keys matter more than event order
 
-Hai sự kiện thuộc cùng một quy trình khi có thể ghép qua một khóa có ý nghĩa, ở đây là `orderId`. `eventId` định danh **một lần xảy ra sự kiện** và giúp loại trùng; nó không thay thế được `orderId` khi ghép hai loại sự kiện từ hai module khác nhau.
+Two events belong to the same workflow when they can be matched via a meaningful key—here `orderId`. `eventId` identifies **a single event occurrence** and helps deduplicate; it cannot replace `orderId` when joining two different event types from two different modules.
 
-| Trường | Vai trò trong fan-in | Điều không nên suy ra |
+| Field | Role in fan-in | What NOT to infer |
 | --- | --- | --- |
-| `orderId` | Khóa nhóm và truy vấn trạng thái tổng hợp | Không chứng minh event không bị phát lại |
-| `eventId` | Nhận diện một event để khử trùng, kiểm tra log | Không phải ID chung của cả quy trình |
-| `occurredAt` | Thời điểm publisher ghi nhận sự kiện nghiệp vụ | Không phải thứ tự đến hay thứ tự commit tuyệt đối |
-| `correlationId` (nếu có) | Liên kết các bước của quy trình lớn hơn | Không mặc nhiên là `orderId` hoặc trace ID |
-| `aggregateVersion` (nếu có) | Hỗ trợ phát hiện trạng thái cũ hoặc đảo thứ tự của cùng aggregate | Không thay thế kiểm soát concurrency ở coordinator |
+| `orderId` | Grouping key and lookup key for aggregated state | Does not prove the event wasn't redelivered |
+| `eventId` | Identifies one event for deduplication and log inspection | Not a shared ID for the whole workflow |
+| `occurredAt` | Timestamp when the publisher recorded the business event | Not strict arrival order or commit order |
+| `correlationId` (if present) | Links steps of a broader workflow | Not automatically `orderId` or trace ID |
+| `aggregateVersion` (if present) | Helps detect stale state or out-of-order events for one aggregate | Does not replace concurrency control in the coordinator |
 
-Trong hệ thống đa khách hàng, khóa hội tụ thực tế có thể cần `(tenantId, orderId)` thay vì chỉ `orderId`. Nhiều đợt giữ hàng hoặc nhiều lần thử thanh toán cho **cùng một đơn hàng** còn có thể đòi thêm `attemptId` hoặc `reservationId`; nếu bỏ qua, một tín hiệu từ đợt cũ có thể bị ghép nhầm với tín hiệu từ đợt mới.
+In multi-tenant systems, the convergence key may actually need `(tenantId, orderId)` rather than `orderId` alone. Multiple reservation attempts or payment retries for **the same order** may also require `attemptId` or `reservationId`; omitting them can accidentally pair a stale-attempt signal with a new-attempt signal.
 
-## 4. Thiết kế hợp đồng event ổn định giữa các module
+## 4. Designing stable event contracts between modules
 
-Giả sử `inventory` và `payments` là hai application module trong Spring Modulith. Chúng công bố những sự thật **đã xảy ra** thay vì chuyển service hoặc entity nội bộ cho coordinator.
+Suppose `inventory` and `payments` are two application modules in Spring Modulith. They publish facts **that happened** rather than passing internal services or entities to the coordinator.
 
-Hợp đồng module kho:
+Inventory module contract:
 
 ```java
 // inventory/events/InventoryReserved.java
@@ -115,7 +115,7 @@ public record InventoryReserved(
 }
 ```
 
-Hợp đồng module thanh toán:
+Payments module contract:
 
 ```java
 // payments/events/PaymentAuthorized.java
@@ -138,9 +138,9 @@ public record PaymentAuthorized(
 }
 ```
 
-Các `record` chỉ mang ID và thời điểm bất biến. Đây là hợp đồng tối giản, phù hợp khi coordinator chỉ cần biết **tín hiệu hoàn tất**. Nếu nghiệp vụ cần phân biệt nhiều lần thử thanh toán hoặc giữ hàng, bổ sung ID của lần thử vào cả mô hình dữ liệu và khóa correlation thay vì âm thầm ghép mọi lần xử lý theo `orderId`.
+These `record`s carry only immutable IDs and timestamps. This minimal contract fits when the coordinator only needs **completion signals**. If business logic must distinguish multiple payment or reservation attempts, add the attempt ID to both the data model and correlation key instead of silently merging every attempt under `orderId`.
 
-Nếu event được đặt trong subpackage `events` thì có thể công bố thành named interface ở từng module:
+If events reside in an `events` subpackage, expose them as a named interface in each module:
 
 ```java
 // inventory/events/package-info.java
@@ -154,7 +154,7 @@ package com.example.shop.inventory.events;
 package com.example.shop.payments.events;
 ```
 
-Module `fulfillment` chỉ cần được phép phụ thuộc vào các hợp đồng sự kiện đó:
+The `fulfillment` module only needs permission to depend on those event contracts:
 
 ```java
 // fulfillment/package-info.java
@@ -167,14 +167,14 @@ Module `fulfillment` chỉ cần được phép phụ thuộc vào các hợp đ
 package com.example.shop.fulfillment;
 ```
 
-Như vậy `fulfillment` không được trực tiếp import `inventory.internal.StockRepository` hay `payments.internal.PaymentEntity`. Có thể kiểm tra phụ thuộc qua `ApplicationModules.of(ShopApplication.class).verify()`. **Allowed dependency** kiểm soát ranh giới mã nguồn; nó không định nghĩa điều kiện AND, không lưu trạng thái và không tự chống trùng sự kiện.
+Thus `fulfillment` cannot directly import `inventory.internal.StockRepository` or `payments.internal.PaymentEntity`. Dependencies can be verified via `ApplicationModules.of(ShopApplication.class).verify()`. **Allowed dependencies** enforce source-code boundaries; they do not define AND conditions, store state, or automatically deduplicate events.
 
-## 5. Publisher có trách nhiệm công bố sự thật sau thay đổi nghiệp vụ
+## 5. Publishers are responsible for emitting facts after business changes
 
-Một publisher có thể ghi dữ liệu của module mình rồi phát sự kiện trong cùng transaction:
+A publisher can persist its own module's data and emit the event in the same transaction:
 
 ```java
-// Trích đoạn trong inventory.internal.StockReservationService.
+// Excerpt in inventory.internal.StockReservationService.
 @Transactional
 public void reserveForOrder(UUID orderId) {
     stockRepository.reserve(orderId);
@@ -187,10 +187,10 @@ public void reserveForOrder(UUID orderId) {
 }
 ```
 
-Module thanh toán cũng chỉ phát `PaymentAuthorized` sau khi đã xác định nghiệp vụ **ủy quyền thanh toán thành công**:
+Similarly, the payments module publishes `PaymentAuthorized` only after establishing **successful payment authorization**:
 
 ```java
-// Trích đoạn trong payments.internal.PaymentService.
+// Excerpt in payments.internal.PaymentService.
 @Transactional
 public void markAuthorized(UUID orderId) {
     paymentsRepository.markAuthorized(orderId);
@@ -203,15 +203,15 @@ public void markAuthorized(UUID orderId) {
 }
 ```
 
-Trong hai đoạn trích, `events` là `ApplicationEventPublisher`, `clock` là `java.time.Clock` được inject; các repository là thành phần giả định nội bộ module. Đây là mã tập trung vào **ngữ nghĩa phát sự kiện**, chưa phải ứng dụng hoàn chỉnh.
+In both excerpts, `events` is `ApplicationEventPublisher` and `clock` is an injected `java.time.Clock`; repositories are assumed module-internal components. This code focuses on **event-publishing semantics**, not a complete runnable application.
 
-Hai publisher **không cần biết `fulfillment` có bao nhiêu handler** và không cần gọi API của coordinator. Phụ thuộc tĩnh hình thành ở phía consumer, vì coordinator import kiểu sự kiện của các module phát.
+Neither publisher **needs to know how many handlers `fulfillment` has** or call the coordinator's API. Static dependencies exist on the consumer side because the coordinator imports the publishers' event types.
 
-**Lưu ý transaction:** `publishEvent(...)` trong một phương thức `@Transactional` không tự đợi commit. Một `@EventListener` thông thường có thể chạy trước khi giao dịch thực sự commit; một listener được cấu hình theo `AFTER_COMMIT` chỉ xử lý sau commit thành công. Thiết kế fan-in phải chọn ngữ nghĩa phù hợp, tránh ghi nhận tín hiệu của giao dịch cuối cùng bị rollback.
+**Transaction note:** Calling `publishEvent(...)` inside a `@Transactional` method does not automatically wait for commit. A plain `@EventListener` may run before the transaction commits; a listener configured with `AFTER_COMMIT` processes only after a successful commit. Fan-in design must choose appropriate semantics to avoid recording signals from transactions that ultimately roll back.
 
-## 6. Hai handler cùng chuyển tín hiệu đến một coordinator
+## 6. Two handlers forwarding signals to one coordinator
 
-Spring Modulith có `@ApplicationModuleListener` để viết handler liên module với ngữ nghĩa **sau commit, bất đồng bộ và transaction riêng** khi hạ tầng transaction được cấu hình phù hợp. Ta đặt hai handler khác nhau trong module `fulfillment`, nhưng cả hai đều gọi chung một thành phần quản lý trạng thái hội tụ.
+Spring Modulith provides `@ApplicationModuleListener` for writing cross-module handlers with **post-commit, asynchronous, dedicated-transaction** semantics when transaction infrastructure is properly configured. We place two distinct handlers inside `fulfillment`, both delegating to the same component that manages convergence state.
 
 ```java
 // fulfillment/internal/FanInListeners.java
@@ -243,11 +243,11 @@ class FanInListeners {
 }
 ```
 
-`OrderReadinessCoordinator` là **service nội bộ do ứng dụng xây dựng**, không phải một class sẵn có của Spring Modulith. Cả hai handler chỉ làm nhiệm vụ **dịch event thành tín hiệu**, sau đó giao việc cập nhật trạng thái cho cùng coordinator; không tự suy diễn một event đã đủ để hoàn thành quy trình.
+`OrderReadinessCoordinator` is an **application-built internal service**, not a built-in Spring Modulith class. Both handlers merely **translate events into signals** and hand off state updates to the same coordinator without assuming one event suffices to complete the workflow.
 
-Đừng dùng danh sách listener hay thứ tự tên method như một công cụ phối hợp. Hai callback có thể chạy trên những thread khác nhau; `PaymentAuthorized` hoàn toàn có thể đến **trước** `InventoryReserved`. Khi retry xảy ra, một handler còn có thể được gọi nhiều lần với cùng `eventId`.
+Do not use listener registration order or method names as a coordination tool. Both callbacks can run on different threads; `PaymentAuthorized` can easily arrive **before** `InventoryReserved`. When retries occur, one handler can also be invoked multiple times with the same `eventId`.
 
-Sơ đồ trình tự khi hai event đến theo thứ tự bất kỳ:
+Sequence diagram when the two events arrive in arbitrary order:
 
 ```mermaid
 sequenceDiagram
@@ -256,31 +256,31 @@ sequenceDiagram
     participant F as fulfillment coordinator
     participant D as Persistent readiness state
     P-->>F: PaymentAuthorized(orderId=O1)
-    F->>D: Đánh dấu paymentReady
-    D-->>F: Chưa đủ điều kiện
+    F->>D: Mark paymentReady
+    D-->>F: Conditions not yet met
     I-->>F: InventoryReserved(orderId=O1)
-    F->>D: Đánh dấu inventoryReady
-    D-->>F: Đã đủ hai tín hiệu
-    F-->>F: Phát FulfillmentReady(O1) một lần
+    F->>D: Mark inventoryReady
+    D-->>F: Both signals received
+    F-->>F: Publish FulfillmentReady(O1) once
 ```
 
-Các transaction của `inventory`, `payments` và `fulfillment` là các transaction riêng về mặt nghiệp vụ. Fan-in không tạo một transaction nguyên tử trải dài qua cả ba module.
+The transactions of `inventory`, `payments`, and `fulfillment` are separate business transactions. Fan-in does not create an atomic transaction spanning all three modules.
 
-## 7. Lưu trạng thái hội tụ bền vững, không chỉ giữ trong bộ nhớ
+## 7. Persist convergence state durably, not just in memory
 
-Một lỗi thiết kế thường gặp là dùng hai biến cờ trong singleton Spring bean:
+A common design mistake is keeping two flag fields inside a singleton Spring bean:
 
 ```java
-// KHÔNG NÊN dùng trong ứng dụng nhiều đơn hàng hoặc cần khôi phục:
+// DO NOT use in an application with multiple orders or recovery needs:
 private boolean inventoryReady;
 private boolean paymentReady;
 ```
 
-Thiết kế này có ít nhất ba vấn đề: **trộn dữ liệu giữa các đơn hàng**, **mất trạng thái khi ứng dụng khởi động lại** và **race condition khi listener xử lý đồng thời**. Kể cả dùng `ConcurrentHashMap<UUID, State>` cũng chưa giải quyết việc khôi phục sau crash hoặc phối hợp giữa nhiều instance ứng dụng.
+This design has at least three flaws: **mixing state across orders**, **losing state on application restart**, and **race conditions under concurrent listener execution**. Even using `ConcurrentHashMap<UUID, State>` fails to solve crash recovery or coordination across multiple application instances.
 
-Thay vào đó, coordinator nên lưu **trạng thái dự phóng (projection)** của từng đơn hàng trong một kho lưu trữ bền vững. Đây là bản ghi “đã nhận những tín hiệu nào”, **không phải bản sao toàn bộ bảng dữ liệu** của module kho hay thanh toán.
+Instead, the coordinator should persist a **projection state** per order in durable storage. This records "which signals have been received," **not a full copy of the tables** owned by inventory or payments.
 
-Ví dụ lược đồ SQL mang tính minh họa:
+Illustrative SQL schema:
 
 ```sql
 CREATE TABLE fulfillment_readiness (
@@ -301,36 +301,36 @@ CREATE TABLE fulfillment_consumed_signal (
 );
 ```
 
-Lược đồ này dùng kiểu `UUID` và `TIMESTAMP WITH TIME ZONE` thường có ở PostgreSQL; khi dùng database khác cần điều chỉnh cú pháp. Đơn vị **sở hữu** hai bảng là module `fulfillment`. Module `inventory` và `payments` không cần import repository tương ứng hoặc tự ghi vào bảng đó.
+This schema uses PostgreSQL-style `UUID` and `TIMESTAMP WITH TIME ZONE` types; adjust syntax for other databases. The **owner** of both tables is `fulfillment`. Neither `inventory` nor `payments` should import the corresponding repositories or write to these tables.
 
-Mỗi bản ghi `fulfillment_readiness` thể hiện:
+Each `fulfillment_readiness` row represents:
 
-- `order_id`: khóa hội tụ của một quy trình đặt hàng.
-- `inventory_ready`, `payment_ready`: tín hiệu đã được xác nhận đến coordinator.
-- `status`: trạng thái tổng hợp như `WAITING`, `READY`, `CANCELLED` hoặc `EXPIRED` khi miền nghiệp vụ có các nhánh đó.
-- `readiness_event_id`: ID của **sự kiện kết quả** `FulfillmentReady` được tạo khi chuyển lần đầu sang READY; giữ nguyên để hỗ trợ khôi phục và đối chiếu.
-- `updated_at`: thời điểm cập nhật trạng thái coordinator, **không phải** thời điểm phát sinh tín hiệu nguồn.
+- `order_id`: convergence key for one order workflow.
+- `inventory_ready`, `payment_ready`: signals confirmed to the coordinator.
+- `status`: aggregated state such as `WAITING`, `READY`, `CANCELLED`, or `EXPIRED` when the domain has those branches.
+- `readiness_event_id`: ID of the **outcome event** `FulfillmentReady` created upon first transitioning to READY; preserved to aid recovery and reconciliation.
+- `updated_at`: timestamp when coordinator state was updated, **not** when source signals were emitted.
 
-Bảng `fulfillment_consumed_signal` hỗ trợ phát hiện **một event nguồn đã được coordinator xử lý hay chưa**. Khóa gồm consumer, loại tín hiệu và event ID để không lẫn giữa các ngữ cảnh xử lý. Trong triển khai đơn giản có thể dùng `orderId` làm khóa chống thao tác trùng của mỗi bước nghiệp vụ, nhưng cần phân biệt việc nhận lại cùng một event với một **sự kiện mới** của cùng đơn.
+`fulfillment_consumed_signal` detects whether **a source event has already been processed by the coordinator**. Its key combines consumer, signal type, and event ID so processing contexts never collide. Simpler implementations might use `orderId` as a per-step deduplication key, though you must distinguish receiving the same event again from receiving a **new event** for the same order.
 
-### 7.1. Một transition phải được ghi nhận nguyên tử
+### 7.1. A transition must be recorded atomically
 
-Việc xử lý một tín hiệu gồm các bước sau, về mặt logic phải nằm trong **cùng transaction của coordinator**:
+Processing a signal consists of these steps, which logically belong in **the same coordinator transaction**:
 
-1. Tìm hoặc tạo bản ghi trạng thái theo khóa `orderId`, với cơ chế khóa/concurrency phù hợp.
-2. Kiểm tra event nguồn đã được ghi nhận hay chưa. Nếu đã có thì kết thúc **không phát thêm sự kiện kết quả**.
-3. Đánh dấu tín hiệu đã đến (`inventoryReady` hoặc `paymentReady`).
-4. Nếu thỏa toàn bộ điều kiện và chưa chuyển sang READY trước đó, ghi trạng thái READY và tạo một `readinessEventId` ổn định.
-5. Công bố `FulfillmentReady` trong transaction của coordinator, với các listener downstream được thiết kế xử lý sau commit.
-6. Commit trạng thái, bản ghi chống trùng và publication liên quan trong ranh giới transaction được cấu hình.
+1. Look up or create the state row keyed by `orderId`, using appropriate locking/concurrency control.
+2. Check whether the source event has already been recorded. If so, exit **without emitting an extra outcome event**.
+3. Mark the arrived signal (`inventoryReady` or `paymentReady`).
+4. If all conditions are met and READY has not been reached before, record READY state and generate a stable `readinessEventId`.
+5. Publish `FulfillmentReady` within the coordinator's transaction, with downstream listeners designed to run post-commit.
+6. Commit the state, deduplication record, and related publication within the configured transaction boundary.
 
-Nếu transaction thất bại, các cập nhật trạng thái và bản ghi dedup trong transaction ấy cũng phải rollback. Khi event nguồn được giao lại, coordinator có thể thử lại mà không bị kẹt ở trạng thái “đã nhận” dù chưa ghi xong dữ liệu.
+If the transaction fails, the state updates and deduplication row inside that transaction must roll back as well. When the source event is redelivered, the coordinator can retry without getting stuck marked "received" despite unfinished writes.
 
-**Điểm quan trọng:** Không có một bảo đảm exactly-once đầu cuối chỉ nhờ các bước trên. Việc phát `FulfillmentReady` trong transaction chỉ có thể phục hồi đáng tin cậy cho các listener transactional khi Event Publication Registry và persistence tương ứng được cấu hình đúng; nếu có broker ngoài, cần xét thêm cơ chế giao nhận ở biên tích hợp.
+**Important point:** There is no end-to-end exactly-once guarantee from these steps alone. Publishing `FulfillmentReady` inside the transaction can only be recovered reliably for transactional listeners when the Event Publication Registry and matching persistence are configured properly; if an external broker is involved, evaluate delivery mechanisms at the integration boundary as well.
 
-## 8. Hiện thực coordinator theo nguyên tắc idempotent
+## 8. Implementing the coordinator idempotently
 
-Một lớp miền nhỏ có thể mô tả quy tắc hai tín hiệu hội tụ. Ví dụ sau cố tình tách logic trạng thái khỏi cách lưu trữ:
+A small domain class can encapsulate the two-signal convergence rule. The following intentionally separates state logic from persistence:
 
 ```java
 // fulfillment/internal/ReadinessState.java
@@ -350,7 +350,7 @@ final class ReadinessState {
     private boolean readyEmitted;
     private UUID readinessEventId;
 
-    // Trả true đúng một lần khi đạt đủ hai điều kiện.
+    // Returns true exactly once when both conditions are met.
     boolean apply(Signal signal) {
         switch (signal) {
             case INVENTORY_RESERVED -> inventoryReady = true;
@@ -373,12 +373,12 @@ final class ReadinessState {
 }
 ```
 
-Đây là logic **tối giản cho một lần hội tụ**, chưa xét đơn bị hủy, hết hạn hoặc tái ủy quyền thanh toán. Trong ứng dụng thực, trạng thái này phải được ánh xạ tới thực thể lưu trữ có khóa theo `orderId`; một instance `ReadinessState` tạm trong bộ nhớ không đủ cho tính bền vững.
+This is **minimal logic for a single convergence**, without cancellation, expiration, or payment reauthorization. In a real application, this state must map to a persisted entity locked by `orderId`; a transient in-memory `ReadinessState` instance is insufficient for durability.
 
-Service điều phối có thể có giao diện minh họa như sau:
+The coordinating service might have an illustrative shape like this:
 
 ```java
-// fulfillment/internal/OrderReadinessCoordinator.java (phác thảo)
+// fulfillment/internal/OrderReadinessCoordinator.java (sketch)
 package com.example.shop.fulfillment.internal;
 
 import com.example.shop.fulfillment.events.FulfillmentReady;
@@ -421,10 +421,10 @@ class OrderReadinessCoordinator {
 
     private void accept(
             UUID eventId, UUID orderId, String source, Signal signal) {
-        // Tạo nếu thiếu và khóa đồng bộ trạng thái theo orderId.
+        // Create if missing and acquire synchronized lock on state by orderId.
         var state = states.getOrCreateAndLock(orderId);
 
-        // Ghi vào DB với unique key; trả false khi đã xử lý.
+        // Insert into DB with unique key; returns false if already processed.
         if (!processed.recordIfAbsent(
                 "FULFILLMENT", source, eventId, orderId)) {
             return;
@@ -440,9 +440,9 @@ class OrderReadinessCoordinator {
 }
 ```
 
-**Đây là phác thảo kiến trúc, không phải ví dụ ứng dụng hoàn chỉnh có thể biên dịch/chạy độc lập:** `ReadinessStore`, `ProcessedSignalStore` và mapping persistence của `ReadinessState` phải được ứng dụng hiện thực. Những phương thức `getOrCreateAndLock` và `recordIfAbsent` thể hiện **hợp đồng bắt buộc về tính nguyên tử và khóa**, không phải API có sẵn của Spring Modulith. Trường `readinessEventId` cũng phải được lưu bền vững trong cùng transaction.
+**This is an architectural sketch, not a standalone compilable/runnable sample:** `ReadinessStore`, `ProcessedSignalStore`, and persistence mapping for `ReadinessState` must be implemented by the application. Methods like `getOrCreateAndLock` and `recordIfAbsent` represent **mandatory contracts for atomicity and locking**, not built-in Spring Modulith APIs. The `readinessEventId` field must also be persisted in the same transaction.
 
-Event kết quả do module `fulfillment` sở hữu:
+Outcome event owned by `fulfillment`:
 
 ```java
 // fulfillment/events/FulfillmentReady.java
@@ -458,87 +458,87 @@ public record FulfillmentReady(
 }
 ```
 
-Nếu module khác cần lắng nghe `FulfillmentReady`, hãy công bố nó qua API gốc hoặc named interface của `fulfillment`. Việc sinh `readinessEventId` chỉ được thực hiện khi chuyển trạng thái lần đầu; nếu publication cũ được phát lại thì phải dùng **chính ID của event đã tạo**, không tạo một sự kiện mới chỉ vì retry.
+If other modules need to listen to `FulfillmentReady`, expose it via `fulfillment`'s root API or a named interface. Generating `readinessEventId` must happen only on the first transition; if an old publication is replayed, reuse **that exact created event ID** rather than minting a new event because of a retry.
 
-### 8.1. Vì sao khóa đồng thời là điều kiện bắt buộc?
+### 8.1. Why is concurrency locking mandatory?
 
-Giả sử `InventoryReserved` và `PaymentAuthorized` cho cùng `orderId` đến gần như đồng thời:
+Suppose `InventoryReserved` and `PaymentAuthorized` for the same `orderId` arrive nearly simultaneously:
 
 ```text
-Thread A đọc inventoryReady=false, paymentReady=false
-Thread B đọc inventoryReady=false, paymentReady=false
-Thread A cập nhật inventoryReady=true
-Thread B cập nhật paymentReady=true từ bản ghi cũ
-Kết quả có thể mất cập nhật hoặc bỏ lỡ transition READY.
+Thread A reads inventoryReady=false, paymentReady=false
+Thread B reads inventoryReady=false, paymentReady=false
+Thread A updates inventoryReady=true
+Thread B updates paymentReady=true from stale record
+Result: lost update or missed READY transition.
 ```
 
-Tình huống khác: cả hai thread đọc một bản ghi đã có hai cờ `true` nhưng `readyEmitted=false`, rồi cùng phát `FulfillmentReady`. Một boolean trong heap hoặc điều kiện `if` đơn giản **không bảo đảm** chỉ chuyển trạng thái một lần khi xử lý đồng thời.
+Another scenario: both threads read a record where both flags are already `true` yet `readyEmitted=false`, and both emit `FulfillmentReady`. A heap boolean or simple `if` check **does not guarantee** a one-time state transition under concurrency.
 
-Cần chọn và kiểm thử một chiến lược:
+Choose and test one strategy:
 
-- **Pessimistic locking:** khóa bản ghi coordinator của `orderId` trong transaction trước khi thay đổi; bảo đảm thao tác tạo bản ghi ban đầu có cơ chế *atomic upsert* hoặc khóa tương ứng.
-- **Optimistic locking:** dùng version (`@Version` hoặc cơ chế tương đương), phát hiện xung đột và thử lại **cả transaction** theo chính sách.
-- **Atomic conditional update:** cập nhật trạng thái và chuyển `readyEmitted` từ false sang true bằng điều kiện SQL nguyên tử.
+- **Pessimistic locking:** lock the coordinator row for `orderId` inside the transaction before mutating; ensure initial row creation uses an *atomic upsert* or equivalent lock.
+- **Optimistic locking:** use a version (`@Version` or equivalent), detect conflicts, and retry **the entire transaction** per policy.
+- **Atomic conditional update:** update state and flip `readyEmitted` from false to true using an atomic SQL condition.
 
-Đối với đơn mới chưa có bản ghi readiness, chỉ `SELECT ... FOR UPDATE` không đủ vì **không có hàng nào để khóa**. Cần giải quyết race khi hai handler đồng thời tạo hàng, ví dụ unique key kết hợp upsert hoặc chiến lược retry của repository. Nếu không xử lý trường hợp này, fan-in vẫn có thể lỗi dù các bước sau đã khóa hàng.
+For new orders that do not yet have a readiness row, `SELECT ... FOR UPDATE` alone is insufficient because **there is no row to lock**. Resolve the race when two handlers create the row concurrently—for example via a unique key combined with upsert or repository retry logic. Without handling this case, fan-in can still fail even if subsequent steps lock the row.
 
-### 8.2. Phân biệt hai lớp idempotency
+### 8.2. Distinguishing two layers of idempotency
 
-| Lớp | Chống điều gì? | Khóa gợi ý |
+| Layer | What it guards against | Suggested key |
 | --- | --- | --- |
-| **Nhận tín hiệu** | Cùng `InventoryReserved` hoặc `PaymentAuthorized` bị giao lại | `(consumer, signalType, eventId)` |
-| **Chuyển trạng thái kết quả** | Nhiều handler cùng nhận thấy “đủ điều kiện” và phát kết quả lặp | Khóa `orderId` cộng cờ/transition READY nguyên tử |
+| **Signal receipt** | Same `InventoryReserved` or `PaymentAuthorized` being redelivered | `(consumer, signalType, eventId)` |
+| **Outcome transition** | Multiple handlers simultaneously observing "conditions met" and emitting duplicate outcomes | `orderId` lock plus atomic READY flag/transition |
 
-Không thể chỉ dựa vào `eventId` để tránh phát `FulfillmentReady` hai lần: `InventoryReserved` và `PaymentAuthorized` là **hai event khác nhau**, có ID khác nhau, và cả hai có thể chạy đồng thời. Cũng không thể chỉ dựa vào `readyEmitted` trong bộ nhớ để khử trùng sau khi ứng dụng khởi động lại.
+You cannot rely solely on `eventId` to avoid emitting `FulfillmentReady` twice: `InventoryReserved` and `PaymentAuthorized` are **two different events** with different IDs, and both can run concurrently. Nor can you rely on an in-memory `readyEmitted` flag for deduplication across application restarts.
 
-## 9. Thứ tự đến, xử lý lỗi và cửa sổ thời gian
+## 9. Arrival order, error handling, and time windows
 
-Fan-in nên coi **thứ tự đến là không được bảo đảm**, trừ khi ứng dụng có thiết kế bổ sung. Dù `InventoryReserved` được phát trước, `PaymentAuthorized` vẫn có thể đến coordinator trước do thời gian transaction, scheduling bất đồng bộ, retry hoặc nhiều instance ứng dụng.
+Fan-in must treat **arrival order as unguaranteed**, unless the application has additional design enforcing it. Even if `InventoryReserved` is emitted first, `PaymentAuthorized` can still reach the coordinator first due to transaction timing, async scheduling, retries, or multiple application instances.
 
-Quy tắc đúng trong ví dụ không phụ thuộc event nào đến đầu tiên:
+Correct rules in our example do not depend on which event arrives first:
 
 ```text
 InventoryReserved(O1) -> PaymentAuthorized(O1) => READY(O1)
 PaymentAuthorized(O1) -> InventoryReserved(O1) => READY(O1)
 PaymentAuthorized(O1) -> PaymentAuthorized(O1) -> InventoryReserved(O1)
-    => READY(O1) đúng một lần
+    => READY(O1) exactly once
 ```
 
-### 9.1. Thiếu tín hiệu không được coi là thất bại tức thì
+### 9.1. Missing signals must not be treated as immediate failure
 
-Nếu kho đã giữ hàng nhưng thanh toán chưa xong, coordinator nên giữ trạng thái chờ và xác định **hạn xử lý** theo chính sách nghiệp vụ. Thí dụ:
+If inventory reserved stock but payment has not finished, the coordinator should remain in a waiting state and enforce a **deadline** per business policy. For example:
 
-- `WAITING_PAYMENT`: chưa kết luận thành công hoặc thất bại.
-- `PAYMENT_REJECTED`: có event thất bại nghiệp vụ rõ ràng, cần giải phóng hàng nếu đã giữ.
-- `EXPIRED`: quá thời hạn cho phép mà chưa đủ tín hiệu; có thể cần hủy yêu cầu, giải phóng tài nguyên hoặc cảnh báo.
-- `CANCELLED`: đơn đã hủy; tín hiệu đến muộn không được tự khôi phục trạng thái READY.
+- `WAITING_PAYMENT`: neither success nor failure concluded yet.
+- `PAYMENT_REJECTED`: an explicit business-failure event arrived; reserved stock must be released.
+- `EXPIRED`: allowed window elapsed without all signals arriving; may require cancelling requests, releasing resources, or alerting.
+- `CANCELLED`: order was cancelled; late signals must not automatically resurrect READY state.
 
-Việc “không thấy event trong 15 phút” **không tự tạo ra timeout event**. Cần một bộ kiểm tra deadline hoặc một cơ chế scheduler/timeout thích hợp và lưu trạng thái chuyển đổi có idempotency. Hạn xử lý phải dựa trên nhu cầu nghiệp vụ, không được tùy tiện coi tất cả event đến muộn là sai.
+"Not seeing an event for 15 minutes" **does not automatically generate a timeout event**. You need a deadline checker or an appropriate scheduler/timeout mechanism that persists transitions idempotently. Deadlines must reflect business needs rather than arbitrarily treating all late events as errors.
 
-### 9.2. Tín hiệu thất bại, rút lại và thay thế
+### 9.2. Failure, withdrawal, and replacement signals
 
-Ví dụ `PaymentDeclined` và `InventoryReservationFailed` là **sự kiện nghiệp vụ riêng** với `PaymentAuthorized` và `InventoryReserved`. Nếu thanh toán bị từ chối, hệ thống có thể:
+Events like `PaymentDeclined` and `InventoryReservationFailed` are **separate business events** from `PaymentAuthorized` and `InventoryReserved`. If payment is declined, the system can:
 
-1. Chuyển quy trình sang một trạng thái thất bại hoặc chờ thử lại có giới hạn.
-2. Yêu cầu bù trừ: giải phóng hàng đã giữ, hủy ủy quyền thanh toán còn hiệu lực.
-3. Tạo một `attemptId` mới nếu muốn thực hiện lại; không được ghép tín hiệu thất bại hoặc thành công của lần thử cũ vào lần thử mới.
+1. Transition the workflow to a failed state or bounded retry state.
+2. Request compensation: release reserved stock, void any active payment authorization.
+3. Mint a new `attemptId` if retrying; never mix failure or success signals from an old attempt into a new attempt.
 
-Nếu `FulfillmentReady` đã kích hoạt giao hàng, việc hủy đơn sau đó không thể được xử lý bằng cách **xóa event đã phát**. Cần chính sách hoàn tác, bù trừ hoặc chuyển trạng thái tiếp theo (ví dụ `FulfillmentCancellationRequested`), có kiểm tra giai đoạn xử lý thực tế.
+If `FulfillmentReady` already triggered shipping, cancelling the order afterward cannot be handled by **deleting an already-published event**. You need reversal/compensation policies or a follow-up state transition (such as `FulfillmentCancellationRequested`) that inspects the actual execution stage.
 
-### 9.3. Không dùng số lượng event thô làm điều kiện
+### 9.3. Do not use raw event counts as a condition
 
-Một anti-pattern là “đã nhận hai message cho order này nên READY”. Hai message có thể là **hai lần giao của cùng `InventoryReserved`**, còn `PaymentAuthorized` chưa từng đến. Coordinator cần nhận diện **loại tín hiệu và trạng thái đã được xác thực**, không chỉ đếm số lần callback được gọi.
+An anti-pattern is "received two messages for this order, so mark READY." Those two messages might be **two deliveries of the same `InventoryReserved`**, while `PaymentAuthorized` never arrived. The coordinator must identify **distinct signal types and validated states**, not merely count callback invocations.
 
-## 10. Event Publication Registry, retry và fan-in nhiều tầng
+## 10. Event Publication Registry, retries, and multi-stage fan-in
 
-Trong Spring Modulith, `@ApplicationModuleListener` được thiết kế cho handler giữa các module, chạy sau commit và trong transaction riêng khi được cấu hình phù hợp. Điều này giúp coordinator không quan sát thành công một transaction nguồn cuối cùng bị rollback.
+In Spring Modulith, `@ApplicationModuleListener` is designed for cross-module handlers running post-commit in a dedicated transaction when properly configured. This prevents the coordinator from acting on a source transaction that ultimately rolls back.
 
-Nhưng có **hai chặng sự kiện độc lập** cần quan tâm:
+However, there are **two independent event hops** to track:
 
-1. `inventory` hoặc `payments` phát event nguồn đến `fulfillment`.
-2. Khi đủ điều kiện, `fulfillment` phát `FulfillmentReady` đến module chuẩn bị giao hoặc thông báo.
+1. `inventory` or `payments` emits source events to `fulfillment`.
+2. Once conditions are met, `fulfillment` emits `FulfillmentReady` to shipping or notifications.
 
-Nếu một handler ở chặng đầu thất bại, trạng thái fan-in có thể thiếu tín hiệu dù publisher đã commit. Nếu chặng thứ hai thất bại, trạng thái coordinator có thể đã chuyển READY nhưng downstream chưa xử lý `FulfillmentReady`.
+If a first-hop handler fails, fan-in state may lack a signal even though the publisher committed. If the second hop fails, coordinator state may have moved to READY while downstream has not yet processed `FulfillmentReady`.
 
 ```mermaid
 sequenceDiagram
@@ -549,63 +549,63 @@ sequenceDiagram
     participant S as shipping
     I->>R: InventoryReserved(O1)
     P->>R: PaymentAuthorized(O1)
-    R-->>F: Hai tín hiệu sau commit
-    F->>F: Ghi readiness và dedup trong transaction
+    R-->>F: Both post-commit signals
+    F->>F: Persist readiness and dedup in transaction
     F->>R: publish FulfillmentReady(O1)
-    F-->>F: Commit transaction coordinator
-    R-->>S: Giao FulfillmentReady sau commit
-    alt Shipping xử lý xong
-        S-->>R: Publication hoàn tất
-    else Shipping gặp lỗi
-        Note over R,S: Cần theo dõi và tái xử lý publication
+    F-->>F: Commit coordinator transaction
+    R-->>S: Deliver FulfillmentReady post-commit
+    alt Shipping succeeds
+        S-->>R: Publication completed
+    else Shipping fails
+        Note over R,S: Must monitor and reprocess publication
     end
 ```
 
-Sơ đồ **giả định** Event Publication Registry đã được tích hợp với kho lưu trữ phù hợp và các listener thuộc diện được registry theo dõi. Trong thực tế việc đăng ký publication, đánh dấu hoàn thành và tái công bố do cơ chế framework/hạ tầng thực hiện, không phải các module bắt buộc tự gọi một API registry cho từng mũi tên.
+The diagram **assumes** the Event Publication Registry is integrated with an appropriate store and listeners are tracked by the registry. In practice, registering publications, marking completion, and republishing are handled by framework/infrastructure mechanisms rather than modules manually calling a registry API for every arrow.
 
-Registry giúp ghi nhận publication chưa hoàn thành và hỗ trợ các chính sách khôi phục. Tuy nhiên:
+The registry tracks incomplete publications and supports recovery policies. Nevertheless:
 
-- Không nên mặc định mọi `ApplicationListener` đồng bộ đều có publication bền vững trong registry.
-- Không nên mặc định chỉ thêm `@ApplicationModuleListener` là có ngay retry tự động đúng lịch mong muốn. Kho lưu trữ, cách kích hoạt xử lý lại và phiên bản Spring Modulith phải được xác định.
-- Registry không tự hiểu rằng “đã nhận một event” khác với “đã nhận **đủ cả hai** event”. Điều kiện fan-in thuộc về **coordinator và kho trạng thái riêng**.
-- Registry không tự khắc phục thất bại **nghiệp vụ** như thanh toán bị từ chối hoặc kho không còn hàng. Những trường hợp này cần event thất bại, timeout và quy trình bù trừ.
+- Do not assume every synchronous `ApplicationListener` gets durable publications in the registry.
+- Do not assume merely adding `@ApplicationModuleListener` provides scheduled automatic retries out of the box. Storage, reprocessing triggers, and Spring Modulith version behavior must be verified.
+- The registry does not understand that "received one event" differs from "received **both** events." Fan-in conditions belong to the **coordinator and its dedicated state store**.
+- The registry does not resolve **business** failures like declined payments or out-of-stock errors. Those require failure events, timeouts, and compensation workflows.
 
-**Lưu ý lỗi commit/publish:** Khi coordinator cập nhật `READY` và công bố `FulfillmentReady`, cần cơ chế theo dõi publication tham gia transaction một cách phù hợp để tránh cửa sổ crash giữa việc lưu trạng thái và xử lý downstream. Nếu giao sự kiện ra broker hoặc dịch vụ bên ngoài, cần đánh giá thêm integration event, outbox/externalization và xác nhận gửi/nhận. Không thể suy ra bảo đảm exactly-once end-to-end chỉ từ cờ `readyEmitted`.
+**Commit/publish failure note:** When the coordinator updates `READY` and publishes `FulfillmentReady`, publication tracking must participate in the transaction properly to close crash windows between state persistence and downstream execution. If publishing to an external broker or service, also evaluate integration events, outbox/externalization, and send/receive acknowledgments. End-to-end exactly-once guarantees cannot be inferred from a `readyEmitted` flag alone.
 
-### 10.1. Retry một event nguồn có thể xảy ra sau READY
+### 10.1. A source event retry can happen after READY
 
-Giả sử hai sự kiện đã tạo `FulfillmentReady(O1)` rồi một publication `InventoryReserved(O1)` bị giao lại vì lỗi ghi nhận trạng thái hoàn thành. Với thiết kế đúng:
+Suppose both events already produced `FulfillmentReady(O1)`, and then an `InventoryReserved(O1)` publication is redelivered because completion tracking failed. With proper design:
 
-1. `ProcessedSignalStore` nhận ra `eventId` này đã được ghi nhận; handler có thể kết thúc không đổi trạng thái.
-2. Nếu vì lý do nào đó có **event ID mới nhưng cùng một tín hiệu nghiệp vụ**, cờ `inventoryReady` vốn đã true và transition `READY` đã được đánh dấu, vì vậy không phát `FulfillmentReady` lần nữa.
-3. Không được tạo `readinessEventId` mới chỉ do source event được phát lại.
+1. `ProcessedSignalStore` recognizes that `eventId` was already recorded; the handler exits without mutating state.
+2. If for some reason there is a **new event ID representing the same business signal**, `inventoryReady` is already true and the `READY` transition is already marked, so `FulfillmentReady` is not emitted again.
+3. Never mint a new `readinessEventId` simply because a source event was replayed.
 
-Đó là lý do cần **cả dedup event lẫn một transition bền vững**. Chống trùng ở tầng transport không thay thế được tính idempotent ở tầng nghiệp vụ.
+That is why **both event deduplication and a durable state transition** are needed. Transport-level deduplication does not replace business-level idempotency.
 
-## 11. Quan sát một quy trình hội tụ
+## 11. Observing a converging workflow
 
-Fan-in khó chẩn đoán hơn một listener đơn lẻ, vì sự kiện nguồn có thể đã xử lý đúng ở hai module nhưng coordinator vẫn chờ do lỗi giao, lỗi ghép correlation hoặc một nhánh nghiệp vụ chưa hoàn tất.
+Fan-in is harder to diagnose than a single listener because source events may have succeeded in both upstream modules while the coordinator is still waiting due to delivery errors, correlation mismatches, or an incomplete business branch.
 
-Các thông tin quan sát nên có:
+Observability data to capture:
 
-| Đối tượng | Dữ liệu nên quan sát | Câu hỏi trả lời |
+| Subject | Data to observe | Question answered |
 | --- | --- | --- |
-| Từng event nguồn | `eventId`, `orderId`, `eventType`, `occurredAt` | Event nào được phát, thuộc đơn nào? |
-| Handler fan-in | Module nhận, tên signal, thời điểm xử lý, kết quả dedup | Đã nhận một tín hiệu hay chỉ nhận lại event cũ? |
-| Bản ghi readiness | `orderId`, cờ đã nhận, trạng thái, deadline, thời gian cập nhật | Điều kiện nào còn thiếu? |
-| Event kết quả | `readinessEventId`, `orderId`, thời điểm chuyển READY | Đã phát sự kiện kết quả chưa? |
-| Publication registry | Số publication chưa hoàn tất, thời gian chờ, số lần thử lại | Event nào bị kẹt ở chặng giao nào? |
-| Quy trình vận hành | Tỷ lệ chuyển READY, thời gian từ tín hiệu đầu tới READY, số timeout/hủy | Quy trình có đang bị nghẽn không? |
+| Each source event | `eventId`, `orderId`, `eventType`, `occurredAt` | Which event was emitted, for which order? |
+| Fan-in handler | Receiving module, signal name, processing time, dedup outcome | Was a new signal received or an old event replayed? |
+| Readiness record | `orderId`, received flags, status, deadline, updated timestamp | Which condition is still missing? |
+| Outcome event | `readinessEventId`, `orderId`, READY transition timestamp | Has the outcome event been emitted? |
+| Publication registry | Incomplete publication count, wait duration, retry count | Which event is stuck at which delivery hop? |
+| Operational workflow | READY transition rate, latency from first signal to READY, timeout/cancel counts | Is the workflow bottlenecked? |
 
-Có thể dùng log có cấu trúc, Micrometer metrics và distributed tracing nếu cần. `correlationId` thuộc miền nghiệp vụ nên được truyền theo chính sách rõ ràng; không mặc định trace ID có thể làm khóa fan-in hay khóa chống trùng khi listener chạy lại ở một phiên xử lý khác.
+Use structured logs, Micrometer metrics, and distributed tracing where needed. Domain `correlationId` should be propagated under an explicit policy; do not assume a trace ID can serve as a fan-in key or deduplication key when listeners rerun in another execution session.
 
-Khi vận hành, nên cảnh báo những bản ghi `WAITING_PAYMENT`/`WAITING_INVENTORY` quá hạn hoặc các publication chưa hoàn tất quá lâu. Không cần log toàn bộ entity hay dữ liệu thanh toán nhạy cảm để chẩn đoán; chỉ ghi những ID, trạng thái và nguyên nhân lỗi thật sự cần thiết.
+In operations, alert on stale `WAITING_PAYMENT`/`WAITING_INVENTORY` records or long-incomplete publications. Do not log full entities or sensitive payment data for diagnostics; record only genuinely needed IDs, states, and failure reasons.
 
-## 12. Kiểm thử fan-in: trạng thái, transaction và concurrency
+## 12. Testing fan-in: state, transactions, and concurrency
 
-### 12.1. Unit test phép hội tụ thuần nghiệp vụ
+### 12.1. Unit testing pure convergence logic
 
-Với `ReadinessState` ở mục 8, có thể kiểm tra rằng sự kiện đến theo thứ tự nào cũng chỉ tạo một transition READY:
+With `ReadinessState` from Section 8, you can verify that events arriving in either order produce only one READY transition:
 
 ```java
 package com.example.shop.fulfillment.internal;
@@ -637,85 +637,85 @@ class ReadinessStateTest {
 }
 ```
 
-Test này chỉ xác minh **quy tắc AND trong một đối tượng trạng thái**. Nó không chứng minh rằng việc lưu database an toàn trước concurrency hoặc crash. Các phần khó hơn phải được kiểm tra ở cấp integration.
+This test verifies only **the AND rule inside one state object**. It does not prove database persistence is safe against concurrency or crashes. Harder parts must be verified at the integration level.
 
-### 12.2. Ma trận kiểm thử cho toàn bộ luồng fan-in
+### 12.2. Test matrix for the full fan-in flow
 
-| Kịch bản | Kết quả mong muốn |
+| Scenario | Expected outcome |
 | --- | --- |
-| `InventoryReserved` đến rồi `PaymentAuthorized` | Chuyển READY và phát một `FulfillmentReady` |
-| `PaymentAuthorized` đến trước `InventoryReserved` | Kết quả giống hệt trường hợp đảo ngược |
-| Chỉ có một loại event | Giữ trạng thái chờ, không phát READY |
-| Cùng `eventId` của nguồn bị giao lại | Không thay đổi business outcome, dedup hoạt động |
-| Hai event khác nhau nhưng cùng biểu diễn một bước hoàn tất | Không phát READY nhiều lần |
-| Nhiều đơn xen kẽ, ví dụ O1 và O2 | Chỉ ghép event cùng `orderId`, không trộn tín hiệu |
-| Source transaction rollback | Listener `AFTER_COMMIT` không ghi nhận tín hiệu nguồn |
-| Listener fan-in lỗi rồi được retry | Transaction lỗi rollback; xử lý lại đủ tín hiệu đúng |
-| Hai listener chạy đồng thời cho cùng `orderId` | Không mất cập nhật, không phát hai lần; kiểm thử khóa/optimistic retry |
-| Cùng event đến hai instance ứng dụng | Kho lưu trữ/unique key chống trùng, không lệ thuộc khóa JVM |
-| Một tín hiệu thất bại hoặc đến quá hạn | Áp dụng trạng thái thất bại/timeout và bù trừ theo chính sách |
-| Downstream `FulfillmentReady` bị lỗi | Publication dở dang có thể được theo dõi/khôi phục theo hạ tầng đã cấu hình |
+| `InventoryReserved` arrives, then `PaymentAuthorized` | Transitions READY and emits one `FulfillmentReady` |
+| `PaymentAuthorized` arrives before `InventoryReserved` | Identical outcome to the reverse order |
+| Only one event type arrives | Stays waiting; does not emit READY |
+| Same source `eventId` is redelivered | Does not alter business outcome; dedup works |
+| Two different events represent the same completion step | Does not emit READY multiple times |
+| Interleaved orders, e.g., O1 and O2 | Joins events strictly by `orderId` without mixing signals |
+| Source transaction rolls back | `AFTER_COMMIT` listener does not record the source signal |
+| Fan-in listener fails then retries | Failed transaction rolls back; reprocessing applies signal accurately |
+| Two listeners run concurrently for the same `orderId` | No lost updates, no double emission; tests locking/optimistic retries |
+| Same event hits two application instances | Storage/unique keys prevent duplicates without relying on JVM locks |
+| One signal fails or arrives past deadline | Applies failure/timeout state and compensation per policy |
+| Downstream `FulfillmentReady` fails | Incomplete publication can be tracked/recovered via configured infrastructure |
 
-Spring Modulith cung cấp `@ApplicationModuleTest` cho kiểm thử theo module. Có thể kết hợp bài kiểm tra ranh giới `ApplicationModules.verify()`, kiểm thử publisher/listener và kiểm thử transaction thật.
+Spring Modulith provides `@ApplicationModuleTest` for module testing. Combine `ApplicationModules.verify()` boundary checks, publisher/listener tests, and real transaction tests.
 
-Khi kiểm tra listener bất đồng bộ, không nên dựa vào `Thread.sleep(...)` với một thời gian cứng rồi kết luận listener chắc chắn xử lý xong. Hãy dùng điều kiện chờ hoặc tiện ích kiểm thử sự kiện phù hợp với phiên bản đang sử dụng, đồng thời đảm bảo transaction của publisher **được commit thật** khi kiểm thử `AFTER_COMMIT`. Một test method mặc định rollback có thể khiến listener không được kích hoạt.
+When testing async listeners, do not rely on a fixed `Thread.sleep(...)` and assume listeners have finished. Use await conditions or event-testing utilities suited to your version, and ensure publisher transactions **genuinely commit** when testing `AFTER_COMMIT`. A test method with default rollback may prevent listeners from firing.
 
-### 12.3. Kiểm thử cạnh tranh phải dùng kho dữ liệu thực
+### 12.3. Concurrency tests must use real storage
 
-Unit test cho `ReadinessState.apply(...)` chạy tuần tự **không** kiểm tra hai thread cùng ghi một bản ghi. Hãy kiểm thử cạnh tranh trên database/kho lưu trữ thực tế với:
+Sequential unit tests for `ReadinessState.apply(...)` do **not** test two threads writing the same row simultaneously. Test concurrency against a real database/store with:
 
-- Hai transaction đồng thời cập nhật readiness cho cùng `orderId`.
-- Hai transaction đồng thời tạo bản ghi readiness **khi chưa tồn tại**.
-- Hai lần ghi cùng một `(consumerName, signalType, eventId)` từ những worker khác nhau.
-- Xung đột optimistic lock hoặc unique constraint và logic retry transaction.
-- Crash giữa thao tác ghi trạng thái và xử lý publication, trong các điều kiện có thể tái hiện an toàn.
+- Two concurrent transactions updating readiness for the same `orderId`.
+- Two concurrent transactions creating a readiness row **when it does not yet exist**.
+- Two writes of the same `(consumerName, signalType, eventId)` from different workers.
+- Optimistic lock or unique constraint conflicts and transaction retry logic.
+- Simulated crashes between state persistence and publication processing under safely reproducible conditions.
 
-Chỉ có thể kết luận fan-in đáng tin cậy khi **trạng thái bền vững, khóa đồng thời và độ tin cậy publication** được thử cùng nhau, không chỉ khi hai handler riêng lẻ đều chạy thành công.
+Fan-in can be declared reliable only when **durable state, concurrency locking, and publication reliability** are tested together—not merely when two isolated handlers run successfully.
 
-## 13. Những lỗi thiết kế cần tránh
+## 13. Design mistakes to avoid
 
-| Lỗi | Hậu quả | Hướng xử lý |
+| Mistake | Consequence | Remedy |
 | --- | --- | --- |
-| Một bean giữ hai boolean chung cho mọi đơn hàng | Trộn trạng thái giữa các đơn, mất dữ liệu khi restart | Lưu readiness theo business key |
-| Chờ hai callback tới rồi tăng bộ đếm | Event trùng làm đạt ngưỡng giả | Lưu **loại tín hiệu** và chống trùng theo ID |
-| Dùng `eventId` làm khóa ghép hai loại event | Hai event nguồn hợp lệ không cùng ID | Dùng `orderId` hoặc khóa correlation nghiệp vụ |
-| Giả định `InventoryReserved` luôn đến trước | Đảo thứ tự gây lỗi hoặc mất tín hiệu | Thiết kế transition không phụ thuộc thứ tự |
-| Dùng `synchronized` làm bảo đảm duy nhất | Không bảo vệ nhiều instance hoặc restart | Unique constraint, locking hoặc atomic update ở kho lưu trữ |
-| Hai handler đều phát READY khi thấy đủ cờ | Race gây phát hai lần | Kiểm soát transition READY **nguyên tử** |
-| Coi event đến muộn là thành công sau khi đơn hủy | Giao hàng sai trạng thái | State machine có trạng thái kết thúc và chính sách xử lý tín hiệu muộn |
-| Không có timeout hoặc cảnh báo | Workflow chờ vô hạn khi thiếu một nhánh | Deadline được lưu, kiểm tra định kỳ và xử lý bù trừ |
-| Dựa vào registry để xác định điều kiện AND | Registry theo dõi publication, không hiểu điều kiện nghiệp vụ | Coordinator lưu trạng thái fan-in riêng |
-| Phát kết quả ra broker không có kế hoạch lỗi | Crash hoặc mất xác nhận gây thiếu/trùng message | Thiết kế publication/outbox, ack, retry và idempotency |
+| One bean holding two shared booleans for all orders | Mixes state across orders; loses data on restart | Persist readiness keyed by business key |
+| Incrementing a counter after two callbacks | Duplicate events satisfy threshold falsely | Store **signal types** and deduplicate by ID |
+| Using `eventId` as the join key across two event types | Two valid source events never share an ID | Use `orderId` or business correlation key |
+| Assuming `InventoryReserved` always arrives first | Reordering causes failures or dropped signals | Design order-independent transitions |
+| Relying on `synchronized` for uniqueness | Does not protect multiple instances or restarts | Unique constraints, DB locks, or atomic updates in storage |
+| Both handlers emitting READY upon seeing both flags | Race causes double emission | Enforce **atomic** READY transition |
+| Treating late events as success after cancellation | Ships cancelled orders | State machine with terminal states and late-signal policy |
+| No timeouts or alerts | Workflows hang forever when one branch is missing | Persisted deadlines, periodic checks, and compensation |
+| Relying on the registry to evaluate AND conditions | Registry tracks publications, not business conditions | Coordinator persists dedicated fan-in state |
+| Publishing outcomes to a broker with no failure plan | Crashes or lost acks cause missing/duplicate messages | Design publication/outbox, acks, retries, and idempotency |
 
-## 14. Khi nào nên dùng fan-in?
+## 14. When should you use fan-in?
 
-**Nên cân nhắc fan-in** khi nhiều module thực hiện những bước độc lập, một bước nghiệp vụ phía sau cần kết quả tổng hợp, và quy trình cho phép mỗi bước hoàn tất ở những thời điểm khác nhau. Phù hợp với chuẩn bị giao hàng sau thanh toán và giữ hàng, tạo báo cáo sau nhiều nguồn dữ liệu, hoặc kích hoạt một nghiệp vụ khi đủ số xác nhận.
+**Consider fan-in** when multiple modules execute independent steps, a downstream step needs their combined result, and the workflow allows steps to finish at different times. It fits preparing shipment after payment and inventory reservation, generating reports from multiple sources, or triggering an action once enough confirmations arrive.
 
-**Không nên dùng fan-in chỉ để tránh một API đồng bộ** nếu người dùng cần câu trả lời ngay, cần một transaction nguyên tử cho toàn bộ quyết định hoặc quy trình thực sự chỉ có một thành phần sở hữu. Khi việc khôi phục, timeout, bù trừ và thứ tự phức tạp, có thể cần một process manager/saga có trạng thái rõ ràng thay vì vài listener và boolean rời rạc.
+**Do not use fan-in merely to avoid a synchronous API** if the user needs an immediate answer, an atomic transaction is required for the whole decision, or a single component truly owns the entire workflow. When recovery, timeouts, compensation, and ordering become complex, an explicit stateful process manager/saga is preferable to scattered listeners and booleans.
 
-### Checklist triển khai
+### Implementation checklist
 
-1. Định nghĩa điều kiện hội tụ bằng ngôn ngữ nghiệp vụ: AND, OR, N-trên-M hay theo cửa sổ thời gian.
-2. Chọn **business correlation key** (`orderId`, kèm `attemptId`/`tenantId` khi cần) để ghép đúng tín hiệu.
-3. Công bố những event bất biến, có ID ổn định và API/named interface hợp lệ giữa module.
-4. Đặt handler ở module sở hữu quyết định tổng hợp, không cho chúng gọi repository nội bộ của publisher.
-5. Lưu trạng thái hội tụ và dedup bền vững; thiết kế atomic transition, transaction và locking.
-6. Chấp nhận event trùng, đến đảo thứ tự, đến muộn và bị thiếu; thiết kế timeout, thất bại và bù trừ.
-7. Phát event kết quả tại transition phù hợp; cấu hình transactional listener, registry và cách khôi phục publication nếu cần.
-8. Kiểm thử trạng thái, rollback, concurrency, retry và observability bằng những tình huống thực tế.
+1. Define the convergence condition in business language: AND, OR, N-of-M, or time-windowed.
+2. Choose the **business correlation key** (`orderId`, plus `attemptId`/`tenantId` when needed) to join signals accurately.
+3. Publish immutable events with stable IDs and valid module APIs/named interfaces.
+4. Place handlers in the module owning the combined decision, never letting them call publishers' internal repositories.
+5. Persist convergence state and deduplication durably; design atomic transitions, transactions, and locking.
+6. Tolerate duplicate, reordered, late, and missing events; design timeouts, failures, and compensation.
+7. Emit outcome events at the right transition; configure transactional listeners, the registry, and publication recovery if needed.
+8. Test state transitions, rollbacks, concurrency, retries, and observability with realistic scenarios.
 
-### Bài tập vận dụng
+### Practice exercise
 
-Ứng dụng có `OrderPlaced(O42)`, `InventoryReserved(O42)`, `PaymentAuthorized(O42)` và `PaymentAuthorized(O43)`. Các event đến coordinator theo thứ tự:
+The application has `OrderPlaced(O42)`, `InventoryReserved(O42)`, `PaymentAuthorized(O42)`, and `PaymentAuthorized(O43)`. Events reach the coordinator in this order:
 
 ```text
 1. PaymentAuthorized(O43)
 2. PaymentAuthorized(O42)
-3. PaymentAuthorized(O42)  // giao lại cùng eventId
+3. PaymentAuthorized(O42)  // redelivered with same eventId
 4. InventoryReserved(O42)
-5. InventoryReserved(O42)   // eventId khác nhưng cùng nghĩa
+5. InventoryReserved(O42)   // different eventId with same meaning
 ```
 
-Hãy xác định trạng thái của O42 và O43 sau mỗi bước, khi nào `FulfillmentReady(O42)` được phát, và vì sao không được phát lần thứ hai. Sau đó bổ sung trường hợp thanh toán O42 bị từ chối hoặc đơn bị hủy ngay trước bước 4; mô tả state transition, chính sách xử lý event đến muộn và yêu cầu bù trừ.
+Determine the state of O42 and O43 after each step, when `FulfillmentReady(O42)` is emitted, and why it must not be emitted a second time. Then extend the exercise with O42 payment declined or order cancelled right before step 4; describe the state transitions, late-event policy, and compensation requirements.
 
-**Ghi nhớ:** Fan-in event là **hợp nhất những sự thật nghiệp vụ độc lập thành một quyết định nghiệp vụ mới**. Trong Spring Modulith, các handler nhận event qua hợp đồng module rõ ràng, nhưng logic hội tụ thuộc một coordinator có **trạng thái bền vững, idempotency và kiểm soát concurrency**. Chọn xử lý sau commit, Event Publication Registry, retry, kiểm thử và quan sát phù hợp giúp luồng nhiều bước không mất dấu khi xảy ra lỗi.
+**Remember:** Fan-in events **combine independent business facts into a new business decision**. In Spring Modulith, handlers receive events through clean module contracts, while convergence logic belongs to a coordinator with **durable state, idempotency, and concurrency control**. Choosing post-commit processing, the Event Publication Registry, retries, testing, and observability properly keeps multi-step flows from losing track when failures happen.

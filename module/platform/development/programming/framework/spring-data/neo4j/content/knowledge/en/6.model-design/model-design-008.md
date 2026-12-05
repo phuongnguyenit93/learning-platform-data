@@ -1,46 +1,46 @@
-# Phân biệt mô hình ghi nghiệp vụ với mô hình đọc cho báo cáo
+# Distinguishing Business Write Models from Reporting Read Models
 
-Trong một ứng dụng dùng Neo4j, cùng một dữ liệu có thể phục vụ hai nhóm công việc rất khác nhau. Luồng **ghi nghiệp vụ** cần bảo vệ quy tắc miền, lưu trạng thái có thẩm quyền và cập nhật các quan hệ liên quan một cách nhất quán. Luồng **đọc báo cáo** thường cần tổng hợp nhiều bản ghi, nhóm theo thời gian hoặc danh mục, và trả về đúng các chỉ số mà màn hình hay hệ thống phân tích cần.
+In a Neo4j-backed application, the same data often serves two very different workloads. The **business write** path must protect domain rules, persist authoritative state, and update related relationships consistently. The **reporting read** path typically needs to aggregate many records, group by time or category, and return the exact metrics a screen or analytics system requires.
 
-Nếu cố dùng một cấu trúc duy nhất cho cả hai mục tiêu, mô hình có thể trở nên khó cập nhật hoặc truy vấn báo cáo tốn kém. Một cách tiếp cận hữu ích là phân biệt **write model** (mô hình ghi) và **read model** (mô hình đọc). Đây là tư duy thường gặp trong CQRS, nhưng không bắt buộc phải triển khai đầy đủ CQRS hay tách thành hai cơ sở dữ liệu. Với Spring Data Neo4j, ta có thể giữ dữ liệu nghiệp vụ trong một đồ thị chuẩn, dùng repository/service để ghi, và tạo truy vấn hoặc projection chuyên biệt cho nhu cầu đọc.
+Trying to force a single structure to serve both goals can make the model hard to update or make reporting queries expensive. A helpful approach is distinguishing the **write model** from the **read model**. This mindset is common in CQRS, though it does not require full CQRS or splitting into two databases. With Spring Data Neo4j, we can keep authoritative business data in one canonical graph, use repositories/services for writes, and build dedicated queries or projections for read needs.
 
-## 1. Hai mô hình giải quyết hai mục tiêu
+## 1. Two models solving two goals
 
-**Write model** mô tả cách ứng dụng tạo và thay đổi trạng thái nghiệp vụ. Nó là nguồn dữ liệu có thẩm quyền (source of truth) cho các quyết định như đơn hàng thuộc khách hàng nào, sản phẩm nào nằm trong đơn, số lượng mua, giá tại thời điểm mua và trạng thái thanh toán.
+The **write model** describes how the application creates and mutates business state. It is the authoritative source of truth for decisions such as which customer owns an order, which products are in the order, purchased quantities, price at purchase time, and payment status.
 
-**Read model** mô tả dữ liệu theo cách thuận tiện cho một hoặc nhiều truy vấn đọc. Nó có thể là kết quả truy vấn được ánh xạ thành DTO, một projection trả về một số trường, hoặc một cấu trúc đồ thị đã được tính toán trước để phục vụ báo cáo thường xuyên.
+The **read model** describes data in a shape convenient for one or more read queries. It can be a query result mapped to a DTO, a projection returning selected fields, or a precomputed graph structure serving frequent reports.
 
-| Tiêu chí | Write model | Read model |
+| Criterion | Write model | Read model |
 |---|---|---|
-| Mục tiêu | Thực hiện lệnh nghiệp vụ và bảo toàn quy tắc miền | Trả lời câu hỏi đọc nhanh, rõ ràng và đúng định dạng |
-| Câu hỏi thiết kế | Cần lưu thực thể và quan hệ nào để cập nhật trạng thái đúng? | Báo cáo cần nhóm, lọc, tổng hợp và hiển thị dữ liệu nào? |
-| Dữ liệu | Dữ liệu nghiệp vụ có thẩm quyền, cùng các sự kiện/trạng thái cần thiết | Dữ liệu được chọn lọc, biến đổi, tổng hợp hoặc phi chuẩn hóa từ write model |
-| Cách thay đổi | Qua các thao tác nghiệp vụ có kiểm soát | Được tính khi truy vấn hoặc cập nhật từ thay đổi ở write model |
-| API thường dùng | Service, repository, `Neo4jTemplate` | `@Query`, projection, `Neo4jClient`, truy vấn Cypher báo cáo |
-| Ưu tiên | Tính đúng đắn, tính nhất quán và khả năng bảo trì | Hiệu năng đọc, cấu trúc kết quả và khả năng phân tích |
+| Goal | Execute business commands and preserve domain rules | Answer read queries quickly, clearly, and in the right shape |
+| Design question | Which entities and relationships must be stored to update state accurately? | Which data must the report group, filter, aggregate, and display? |
+| Data | Authoritative business data, along with required events/states | Data selected, transformed, aggregated, or denormalized from the write model |
+| How it changes | Through controlled business operations | Computed at query time or updated from changes in the write model |
+| Common APIs | Services, repositories, `Neo4jTemplate` | `@Query`, projections, `Neo4jClient`, reporting Cypher queries |
+| Priority | Correctness, consistency, and maintainability | Read performance, result shape, and analytical capability |
 
-Hai mô hình là hai cách tổ chức dữ liệu và thao tác theo mục đích. Chúng có thể dùng chung một database Neo4j, cùng một cụm node, hoặc dùng một read model được lưu riêng. Quyết định phụ thuộc tải đọc, độ phức tạp truy vấn, yêu cầu cập nhật và độ trễ dữ liệu mà nghiệp vụ chấp nhận.
+The two models are two purpose-driven ways of organizing data and operations. They can share a single Neo4j database, share the same set of nodes, or use a separately stored read model. The choice depends on read load, query complexity, update requirements, and how much data staleness the business accepts.
 
-## 2. Thiết kế write model theo nghiệp vụ
+## 2. Designing the write model around business rules
 
-Giả sử hệ thống bán hàng cần lưu khách hàng, đơn hàng, sản phẩm và các dòng hàng trong đơn. Mô hình ghi có thể gồm:
+Suppose a sales system needs to store customers, orders, products, and order line items. The write model might include:
 
-- `Customer`: khách hàng đặt đơn.
-- `Order`: đơn hàng, có mã đơn, thời điểm tạo và trạng thái.
-- `Product`: sản phẩm trong danh mục.
-- `PLACED_BY`: relationship nối đơn hàng với khách hàng.
-- `CONTAINS`: relationship nối đơn hàng với sản phẩm, mang theo số lượng và đơn giá tại thời điểm mua.
+- `Customer`: the customer placing the order.
+- `Order`: the order, with an order number, creation timestamp, and status.
+- `Product`: a product in the catalog.
+- `PLACED_BY`: relationship connecting an order to its customer.
+- `CONTAINS`: relationship connecting an order to a product, carrying quantity and unit price at purchase time.
 
-Biểu diễn đồ thị:
+Graph representation:
 
 ```text
 (Order)-[:PLACED_BY]->(Customer)
 (Order)-[:CONTAINS {quantity, unitPrice}]->(Product)
 ```
 
-`quantity` và `unitPrice` là thuộc tính của relationship `CONTAINS`, vì chúng mô tả dòng sản phẩm trong một đơn cụ thể. Giá hiện tại của `Product` có thể thay đổi, nhưng `unitPrice` trong dòng hàng cần giữ giá đã áp dụng tại thời điểm mua để báo cáo doanh thu lịch sử chính xác.
+`quantity` and `unitPrice` are properties of the `CONTAINS` relationship because they describe a product line within a specific order. A `Product`'s current price may change, but `unitPrice` on the line item must retain the price applied at purchase time so historical revenue reports remain accurate.
 
-Ví dụ entity theo Spring Data Neo4j:
+Entity example with Spring Data Neo4j:
 
 ```java
 @Node("Order")
@@ -70,23 +70,23 @@ public class OrderLine {
 }
 ```
 
-Các lớp `Customer` và `Product` cũng được khai báo là node entity bằng `@Node`, với thuộc tính định danh phù hợp. Đoạn mã tập trung minh họa cấu trúc của đơn hàng và relationship properties; trong ứng dụng thực tế cần bổ sung constructor, getter/setter, validation và quy tắc sinh ID theo thiết kế.
+`Customer` and `Product` are also declared as node entities with `@Node` and appropriate identifier properties. This snippet focuses on illustrating order structure and relationship properties; a production application needs constructors, getters/setters, validation, and ID generation rules per its design.
 
-Write model nên lưu những thông tin cần để thực hiện nghiệp vụ và tái dựng sự thật đã xảy ra. Ví dụ, không nên chỉ lưu `totalAmount` nếu ứng dụng còn cần biết số lượng từng sản phẩm, giá tại thời điểm mua và sản phẩm thuộc danh mục nào. Ngược lại, không cần thêm hàng loạt thuộc tính chỉ để phục vụ một biểu đồ nếu chúng có thể được tính từ dữ liệu nghiệp vụ.
+The write model should store the information needed to execute business logic and reconstruct the facts that occurred. For instance, do not store only `totalAmount` if the application also needs per-product quantities, purchase-time prices, and which category each product belonged to. Conversely, do not add dozens of properties solely for one chart if they can be derived from business data.
 
-### Quy tắc khi cập nhật write model
+### Rules when updating the write model
 
-- Thay đổi trạng thái đơn hàng qua service nghiệp vụ, nơi kiểm tra chuyển trạng thái hợp lệ.
-- Giữ giá, số lượng và thông tin giao dịch có ý nghĩa lịch sử trong dòng hàng hoặc snapshot thích hợp.
-- Dùng constraint và index cho các khóa nghiệp vụ cần duy nhất hoặc thường xuyên tra cứu, chẳng hạn `orderNumber` hay `customerId`.
-- Đặt các thay đổi cần thành công cùng nhau trong một transaction Neo4j.
-- Không để luồng báo cáo tự sửa dữ liệu nghiệp vụ chỉ nhằm làm cho một con số hiển thị thuận tiện.
+- Change order status through a business service that validates allowed state transitions.
+- Preserve historically significant prices, quantities, and transaction details in line items or an appropriate snapshot.
+- Use constraints and indexes for business keys that must be unique or are frequently looked up, such as `orderNumber` or `customerId`.
+- Place changes that must succeed together inside a single Neo4j transaction.
+- Never let a reporting flow mutate business data merely to make a displayed number convenient.
 
-## 3. Đọc báo cáo trực tiếp từ write model
+## 3. Reading reports directly from the write model
 
-Không phải hệ thống nào cũng cần lưu một read model riêng. Nếu dữ liệu còn vừa phải và truy vấn báo cáo đáp ứng yêu cầu thời gian, có thể đọc trực tiếp từ đồ thị nghiệp vụ bằng Cypher.
+Not every system needs to store a separate read model. When data volume is moderate and reporting queries meet latency requirements, you can read directly from the business graph using Cypher.
 
-Ví dụ, báo cáo doanh thu theo tháng và danh mục sản phẩm:
+For example, a monthly revenue report by product category:
 
 ```cypher
 MATCH (o:Order)-[line:CONTAINS]->(p:Product)-[:IN_CATEGORY]->(c:Category)
@@ -108,21 +108,21 @@ RETURN toString(month) AS yearMonth,
 ORDER BY month DESC, grossRevenue DESC
 ```
 
-Truy vấn đi từ đơn hàng qua relationship `CONTAINS` đến sản phẩm rồi đến danh mục. Nó chỉ tính đơn đã thanh toán trong khoảng ngày yêu cầu. `sum(line.quantity * line.unitPrice)` tính doanh thu từ giá trị của từng dòng hàng; `count(DISTINCT o)` đếm số đơn khác nhau trong từng nhóm tháng và danh mục.
+The query traverses from orders through `CONTAINS` to products and then to categories. It counts only paid orders within the requested date range. `sum(line.quantity * line.unitPrice)` computes revenue from each line item's values; `count(DISTINCT o)` counts distinct orders in each month-and-category group.
 
-Các tham số `$fromDate` và `$toDate` giúp giới hạn kỳ báo cáo. Cận trên được dùng theo kiểu không bao gồm (`< $toDate`) để thuận tiện ghép các khoảng thời gian liền nhau mà không đếm trùng ngày biên. Cần thống nhất múi giờ và cách chuyển thời điểm giao dịch sang ngày nghiệp vụ trước khi tổng hợp.
+Parameters `$fromDate` and `$toDate` bound the reporting period. The upper bound is exclusive (`< $toDate`) so contiguous time windows can be chained cleanly without double-counting boundary dates. Agree on time zone and how transaction timestamps map to business dates before aggregating.
 
-Đọc trực tiếp có các lợi ích:
+Direct reads offer several benefits:
 
-- Không cần đồng bộ một bản sao dữ liệu báo cáo.
-- Kết quả phản ánh trạng thái hiện tại của write model trong transaction đọc.
-- Ít thành phần vận hành và ít nguy cơ sai lệch giữa dữ liệu gốc với dữ liệu tổng hợp.
+- No need to synchronize a duplicate copy of reporting data.
+- Results reflect the current state of the write model within the read transaction.
+- Fewer operational moving parts and lower risk of divergence between source data and aggregated data.
 
-Tuy nhiên, truy vấn có thể phải duyệt nhiều đơn hàng, relationship và dòng hàng mỗi lần mở dashboard. Khi báo cáo chạy liên tục, phạm vi thời gian dài hoặc đồ thị tăng lớn, phép tổng hợp lặp lại có thể trở thành nút thắt. Khi đó, hãy đo truy vấn và xem xét projection đọc.
+However, the query may need to scan many orders, relationships, and line items each time a dashboard opens. When reports run continuously, cover long time spans, or the graph grows large, repeated aggregation can become a bottleneck. At that point, measure the query and consider a read projection.
 
-## 4. Tạo read model cho báo cáo
+## 4. Creating a read model for reporting
 
-Một read model được lưu trước (materialized read model) là dữ liệu đã được chuẩn bị theo hình dạng mà báo cáo thường xuyên cần. Với ví dụ trên, có thể tạo node `MonthlyCategorySales` cho mỗi cặp tháng và danh mục:
+A materialized read model is data prepared in the exact shape that reports frequently require. For the example above, you can create a `MonthlyCategorySales` node for each month-and-category pair:
 
 ```text
 (MonthlyCategorySales {
@@ -136,9 +136,9 @@ Một read model được lưu trước (materialized read model) là dữ liệ
 })
 ```
 
-Read model này đã gom các đơn hàng thành chỉ số theo tháng và danh mục. Dashboard có thể đọc trực tiếp các node tổng hợp thay vì đi qua từng đơn hàng và dòng sản phẩm.
+This read model already aggregates orders into metrics by month and category. Dashboards can read the summary nodes directly instead of traversing every order and product line item.
 
-Tạo constraint để bảo đảm mỗi cặp tháng và danh mục chỉ có một node tổng hợp:
+Create a constraint to ensure each month-and-category pair has at most one summary node:
 
 ```cypher
 CREATE CONSTRAINT monthly_category_sales_key IF NOT EXISTS
@@ -146,7 +146,7 @@ FOR (s:MonthlyCategorySales)
 REQUIRE (s.yearMonth, s.categoryId) IS UNIQUE
 ```
 
-Ví dụ cập nhật một nhóm tổng hợp sau khi một đơn hàng được thanh toán:
+Example updating an aggregate bucket after an order is paid:
 
 ```cypher
 MERGE (s:MonthlyCategorySales {
@@ -163,9 +163,9 @@ SET s.orderCount = s.orderCount + $orderCountDelta,
     s.updatedAt = datetime()
 ```
 
-Trước khi chạy câu lệnh này, ứng dụng cần tính các delta từ đơn hàng vừa thanh toán và gom các dòng hàng cùng danh mục thành một nhóm. Với mỗi danh mục xuất hiện trong đơn, `orderCountDelta` thường là `1`, `unitsSoldDelta` là tổng số lượng của danh mục trong đơn và `revenueDelta` là tổng số lượng nhân với đơn giá snapshot. Nếu một đơn có nhiều dòng thuộc cùng danh mục, phải cộng chúng trước khi cập nhật node tổng hợp để không tăng số đơn nhiều lần.
+Before executing this statement, the application must calculate deltas from the newly paid order and group line items of the same category together. For each category appearing in the order, `orderCountDelta` is typically `1`, `unitsSoldDelta` is the total quantity for that category in the order, and `revenueDelta` is the sum of quantities multiplied by snapshot unit prices. If an order has multiple lines in the same category, sum them before updating the summary node so order count is not incremented multiple times.
 
-Truy vấn đọc báo cáo khi đó đơn giản hơn:
+The reporting read query then becomes much simpler:
 
 ```cypher
 MATCH (s:MonthlyCategorySales)
@@ -180,39 +180,39 @@ RETURN s.yearMonth AS yearMonth,
 ORDER BY yearMonth DESC, grossRevenue DESC
 ```
 
-Đây là một read model phi chuẩn hóa có chủ đích: tên danh mục và các số tổng hợp được lưu cùng nhau để đọc thuận tiện. Nếu tên danh mục thay đổi, cần quyết định báo cáo dùng tên hiện tại hay tên tại thời điểm phát sinh giao dịch, rồi cập nhật projection theo quy tắc đã chọn.
+This is an intentionally denormalized read model: category name and aggregate totals are stored together for convenient reading. If a category's name changes, decide whether reports should show the current name or the name at the time of the transaction, and update the projection according to the chosen rule.
 
-## 5. Cập nhật read model và độ nhất quán
+## 5. Updating read models and consistency
 
-Read model được tạo từ write model nên cần một chiến lược đồng bộ. Hai cách phổ biến là cập nhật đồng bộ trong cùng transaction hoặc cập nhật bất đồng bộ qua sự kiện.
+Read models are derived from the write model, so they need a synchronization strategy. Two common approaches are synchronous updates within the same transaction or asynchronous updates via events.
 
-### Cập nhật đồng bộ
+### Synchronous updates
 
-Sau khi nghiệp vụ ghi thành công, ứng dụng cập nhật projection trong cùng transaction Neo4j. Nếu cả hai thao tác dùng cùng transaction manager và cùng database, transaction có thể bảo đảm thay đổi nghiệp vụ và projection cùng commit hoặc cùng rollback.
+After the business write succeeds, the application updates the projection in the same Neo4j transaction. If both operations use the same transaction manager and database, the transaction guarantees that business changes and projection updates commit or roll back together.
 
-Ưu điểm là dữ liệu báo cáo sẵn sàng ngay sau khi transaction hoàn tất. Đổi lại, transaction ghi phải thực hiện thêm công việc tổng hợp; thời gian ghi tăng và mô hình cập nhật projection trở nên gắn với luồng nghiệp vụ.
+The advantage is that reporting data is up to date immediately after the transaction finishes. In return, the write transaction performs extra aggregation work; write latency increases and the projection update logic becomes coupled to the business write flow.
 
-### Cập nhật bất đồng bộ
+### Asynchronous updates
 
-Luồng ghi phát ra sự kiện như `OrderPaid`, còn một projection handler nhận sự kiện và cập nhật `MonthlyCategorySales`. Sự kiện có thể được chuyển qua message broker hoặc một cơ chế truyền sự kiện phù hợp. Cách này giảm công việc báo cáo trong request ghi và cho phép xây dựng nhiều projection độc lập.
+The write flow emits an event such as `OrderPaid`, and a projection handler receives the event and updates `MonthlyCategorySales`. Events can be delivered via a message broker or an appropriate event transport mechanism. This offloads reporting work from write requests and allows building multiple independent projections.
 
-Đổi lại, read model có thể chậm hơn write model một khoảng thời gian. Đây là **eventual consistency**: sau khi đơn hàng được thanh toán, dashboard có thể chưa phản ánh đơn đó cho đến khi projection xử lý xong sự kiện.
+In return, the read model can lag behind the write model for a period of time. This is **eventual consistency**: after an order is paid, the dashboard might not reflect that order until the projection finishes processing the event.
 
-Khi triển khai bất đồng bộ, cần thiết kế rõ:
+When implementing asynchronous updates, design these aspects carefully:
 
-- **Phát sự kiện đáng tin cậy:** tránh trường hợp transaction ghi đã commit nhưng sự kiện không được gửi. Có thể dùng transactional outbox hoặc cơ chế tương đương.
-- **Xử lý lặp an toàn:** message broker có thể giao lại sự kiện. Handler phải có idempotency key hoặc bảng/đồ thị ghi nhận sự kiện đã xử lý để không cộng doanh thu hai lần.
-- **Thứ tự sự kiện:** nếu trạng thái đơn hàng có thể thay đổi nhiều lần, cần xác định cách xử lý sự kiện đến trễ hoặc sai thứ tự.
-- **Thử lại và giám sát:** theo dõi số sự kiện chờ xử lý, lỗi projection và độ trễ cập nhật.
-- **Tái dựng projection:** có quy trình xóa/tạo lại hoặc tính lại read model từ dữ liệu nguồn khi thay đổi công thức báo cáo hoặc phát hiện sai lệch.
+- **Reliable event publishing:** avoid the case where the write transaction commits but the event is never sent. You can use a transactional outbox or equivalent mechanism.
+- **Idempotent handling:** message brokers can redeliver events. Handlers must use an idempotency key or a processed-event table/graph record so revenue is never counted twice.
+- **Event ordering:** if order status can change multiple times, define how late or out-of-order events are handled.
+- **Retries and monitoring:** track pending event backlog, projection failures, and update lag.
+- **Projection rebuilding:** maintain a procedure to clear/recreate or recompute the read model from source data when reporting formulas change or discrepancies are found.
 
-Đặc biệt, câu lệnh tăng bộ đếm bằng `s.orderCount = s.orderCount + 1` không tự idempotent. Nếu cùng sự kiện thanh toán được xử lý hai lần, số liệu sẽ bị cộng hai lần. Cần ghi nhận định danh sự kiện/đơn hàng đã áp dụng trước khi thực hiện delta, hoặc dùng chiến lược tính lại có thể chạy lặp mà cho cùng kết quả.
+In particular, incrementing a counter via `s.orderCount = s.orderCount + 1` is not inherently idempotent. If the same payment event is processed twice, metrics get double-counted. Record the applied event/order identifier before applying deltas, or use a recomputation strategy that produces the same result when re-run.
 
-## 6. Tích hợp với Spring Data Neo4j
+## 6. Integrating with Spring Data Neo4j
 
-Trong ứng dụng Spring Boot, có thể tổ chức hai luồng bằng các service và repository riêng theo trách nhiệm.
+In a Spring Boot application, you can organize both flows using services and repositories separated by responsibility.
 
-Luồng ghi sử dụng repository entity để lưu mô hình nghiệp vụ:
+The write flow uses entity repositories to persist the business model:
 
 ```java
 public interface PurchaseOrderRepository
@@ -230,13 +230,13 @@ public class OrderCommandService {
 
     @Transactional
     public PurchaseOrder save(PurchaseOrder order) {
-        // Kiểm tra quy tắc nghiệp vụ trước khi lưu trong ứng dụng thực tế.
+        // Validate business rules before saving in a real application.
         return orderRepository.save(order);
     }
 }
 ```
 
-Luồng đọc có thể dùng `@Query` với interface projection để trả về đúng cột báo cáo, không cần tải toàn bộ entity và các quan hệ không liên quan:
+The read flow can use `@Query` with an interface projection to return exact report columns without loading entire entities and unrelated relationships:
 
 ```java
 public interface MonthlyCategorySalesView {
@@ -277,51 +277,51 @@ public interface OrderReportRepository
 }
 ```
 
-Interface projection chỉ khai báo những getter cần thiết cho báo cáo. Các alias trong `RETURN` cần khớp với tên property mà projection cung cấp. Tùy phiên bản Spring Data Neo4j và cách ánh xạ kết quả, có thể dùng DTO class hoặc `Neo4jClient` để kiểm soát việc chuyển đổi kết quả tùy chỉnh.
+The interface projection declares only the getters required for the report. Aliases in `RETURN` must match the property names exposed by the projection. Depending on the Spring Data Neo4j version and result mapping setup, you can use DTO classes or `Neo4jClient` to control custom result conversion.
 
-Nếu dùng read model đã lưu, repository báo cáo sẽ truy vấn label `MonthlyCategorySales`. Có thể tạo một repository riêng cho projection hoặc dùng `Neo4jClient` để thực hiện Cypher. Không nên giả định mọi projection báo cáo đều là entity có vòng đời giống write model: một DTO trả về từ truy vấn chỉ là cấu trúc kết quả, còn node tổng hợp được lưu trong Neo4j là dữ liệu cần cơ chế cập nhật và tái dựng.
+If using a materialized read model, the reporting repository queries the `MonthlyCategorySales` label. You can create a dedicated repository for the projection or use `Neo4jClient` to execute Cypher. Do not assume every reporting projection is an entity with the same lifecycle as the write model: a DTO returned from a query is just a result structure, while a summary node stored in Neo4j is data that requires an update and rebuild mechanism.
 
-## 7. Chọn đọc trực tiếp hay tạo projection?
+## 7. Choosing direct reads or building a projection?
 
-Không cần tạo read model riêng cho mọi màn hình. Hãy bắt đầu bằng truy vấn trên write model, đo thời gian và mức tải, sau đó chỉ materialize những báo cáo có tần suất cao hoặc chi phí tính toán đáng kể.
+There is no need to create a separate read model for every screen. Start by querying the write model, measure latency and load, and materialize only those reports with high frequency or significant computation cost.
 
-| Tình huống | Hướng tiếp cận phù hợp | Lý do |
+| Situation | Appropriate approach | Reason |
 |---|---|---|
-| Màn hình chi tiết một đơn hàng | Đọc write model qua repository | Dữ liệu có cấu trúc rõ và cần trạng thái hiện tại. |
-| Báo cáo nhỏ, truy vấn chạy nhanh | Cypher aggregation trực tiếp | Không phải duy trì dữ liệu trùng lặp. |
-| Dashboard tổng hợp theo ngày/tháng, được mở thường xuyên | Materialized read model | Tránh tính lại cùng một phép tổng hợp trên nhiều request. |
-| Nhiều báo cáo cần hình dạng dữ liệu khác nhau | Nhiều projection theo mục tiêu đọc | Mỗi projection có thể tối ưu cho một nhóm truy vấn. |
-| Báo cáo cần số liệu gần thời gian thực | Đọc trực tiếp hoặc projection đồng bộ | Giảm độ trễ giữa thay đổi và kết quả hiển thị. |
-| Báo cáo chấp nhận trễ vài giây/phút và tải ghi cao | Projection bất đồng bộ | Tách tải tổng hợp khỏi request ghi. |
+| Single order detail screen | Read write model via repository | Data is clearly structured and requires current state. |
+| Small report with fast query execution | Direct Cypher aggregation | Avoids maintaining duplicate data. |
+| Frequently opened daily/monthly summary dashboard | Materialized read model | Avoids recomputing the same aggregation across many requests. |
+| Multiple reports needing different data shapes | Multiple read-oriented projections | Each projection can be optimized for one query family. |
+| Report requiring near-real-time figures | Direct read or synchronous projection | Minimizes lag between state change and displayed result. |
+| Report tolerating seconds/minutes of lag under heavy write load | Asynchronous projection | Decouples aggregation load from write requests. |
 
-Trước khi tạo projection, hãy trả lời được ba câu hỏi: truy vấn hiện tại chậm ở đâu, báo cáo chấp nhận độ trễ bao lâu, và nhóm nào chịu trách nhiệm sửa/tái dựng projection khi công thức thay đổi. Nếu chưa có câu trả lời, một truy vấn Cypher rõ ràng trên dữ liệu gốc thường là điểm bắt đầu tốt.
+Before creating a projection, answer three questions: where is the current query slow, how much staleness can the report tolerate, and which team owns fixing/rebuilding the projection when formulas change? If you do not yet have answers, a clean Cypher query over the source data is usually the right starting point.
 
-## 8. Rủi ro khi duy trì hai mô hình
+## 8. Risks of maintaining two models
 
-Read model làm tăng tốc độ đọc bằng cách lưu thêm dữ liệu, nhưng cũng tạo thêm trách nhiệm vận hành.
+Read models speed up reads by storing extra data, which also introduces operational responsibilities.
 
-- **Dữ liệu trùng lặp:** một giá trị như `categoryName` có thể tồn tại ở cả node `Category` và node tổng hợp. Cần xác định nguồn nào có thẩm quyền và thời điểm cập nhật bản sao.
-- **Sai lệch do cập nhật thiếu:** nếu một luồng ghi thay đổi trạng thái đơn nhưng không phát sự kiện hoặc không cập nhật projection, báo cáo sẽ sai. Mọi đường thay đổi write model cần tham gia cùng quy trình đồng bộ.
-- **Sự kiện lặp:** tăng số liệu theo delta có thể làm báo cáo phình lên khi handler nhận lại sự kiện. Idempotency phải được thiết kế ngay từ đầu.
-- **Thay đổi công thức:** khi định nghĩa doanh thu thay đổi, cần version hóa hoặc tái dựng projection để các kỳ báo cáo không trộn lẫn công thức cũ và mới.
-- **Xóa hoặc hoàn tiền:** phải quyết định sự kiện hủy đơn, hoàn tiền hay trả hàng làm giảm chỉ số cũ, tạo bút toán điều chỉnh hay ghi nhận chỉ số riêng. Không nên xóa dấu vết giao dịch đã phát sinh nếu nghiệp vụ cần kiểm toán.
-- **Bảo mật và phân quyền:** projection phải giữ các ranh giới tenant, tổ chức hoặc quyền xem dữ liệu như write model. Dữ liệu tổng hợp không mặc nhiên được phép công khai cho mọi người dùng.
-- **Chi phí lưu trữ và cập nhật:** mỗi projection tiêu tốn dung lượng và thêm công việc ghi. Chỉ duy trì những projection có người dùng và mục đích rõ ràng.
+- **Duplicated data:** a value such as `categoryName` may exist on both `Category` and the summary node. Define which source is authoritative and when copies are updated.
+- **Drift from missed updates:** if one write path changes order status without emitting an event or updating the projection, reports become wrong. Every path mutating the write model must participate in the same sync workflow.
+- **Duplicate events:** delta-based increments can inflate report metrics when a handler receives an event again. Idempotency must be designed from the start.
+- **Formula changes:** when the definition of revenue changes, version or rebuild projections so reporting periods do not mix old and new formulas.
+- **Cancellations or refunds:** decide whether order cancellations, refunds, or returns decrement historical metrics, create adjustment entries, or record separate metrics. Do not erase the audit trail of occurred transactions if the business requires auditing.
+- **Security and authorization:** projections must preserve the same tenant, organization, or data-visibility boundaries as the write model. Aggregated data is not automatically safe to expose to all users.
+- **Storage and write overhead:** every projection consumes storage and adds write work. Maintain only projections with clear users and purposes.
 
-Với báo cáo tài chính hoặc doanh thu, cần thống nhất đơn vị tiền tệ, quy tắc làm tròn, thời điểm ghi nhận doanh thu, múi giờ và cách xử lý thuế/hoàn tiền. Một con số tổng hợp nhanh nhưng định nghĩa nghiệp vụ không rõ vẫn là một báo cáo sai.
+For financial or revenue reports, agree on currency units, rounding rules, revenue recognition timing, time zones, and tax/refund handling. A fast aggregated figure with an ambiguous business definition is still a wrong report.
 
-## 9. Quy trình thiết kế thực tế
+## 9. Practical design workflow
 
-1. **Xác định lệnh và quy tắc nghiệp vụ.** Liệt kê thao tác tạo, cập nhật, hủy, thanh toán và các invariant cần bảo vệ.
-2. **Thiết kế write model.** Chọn node, label, relationship, hướng quan hệ và relationship properties phản ánh sự thật nghiệp vụ.
-3. **Liệt kê câu hỏi báo cáo.** Xác định bộ lọc, chiều nhóm, phép tổng hợp, kỳ thời gian và định dạng đầu ra.
-4. **Thử truy vấn trực tiếp.** Viết Cypher và kiểm tra kế hoạch bằng `EXPLAIN`/`PROFILE` với dữ liệu gần thực tế.
-5. **Chỉ tạo read model khi có bằng chứng cần thiết.** Chọn projection dạng DTO nếu chỉ cần ánh xạ kết quả, hoặc node/relationship tổng hợp nếu cần lưu kết quả để tái sử dụng.
-6. **Chọn cơ chế đồng bộ.** Quyết định cập nhật cùng transaction hay xử lý sự kiện bất đồng bộ, kèm chiến lược idempotency và retry.
-7. **Đo và đối soát.** So sánh số liệu projection với truy vấn tính từ write model; theo dõi độ trễ và xây dựng khả năng rebuild.
+1. **Define commands and business rules.** List creation, update, cancellation, payment operations, and invariants to protect.
+2. **Design the write model.** Choose nodes, labels, relationships, directions, and relationship properties that reflect business facts.
+3. **List reporting questions.** Identify filters, grouping dimensions, aggregations, time periods, and output formats.
+4. **Test direct queries.** Write Cypher and inspect execution plans with `EXPLAIN`/`PROFILE` on near-realistic data.
+5. **Create a read model only when evidence justifies it.** Choose DTO projections when only result mapping is needed, or summary nodes/relationships when precomputed results must be stored for reuse.
+6. **Choose the synchronization mechanism.** Decide between same-transaction updates or asynchronous event handling, paired with idempotency and retry strategies.
+7. **Measure and reconcile.** Compare projection metrics against queries computed from the write model; monitor lag and build rebuild capability.
 
-## 10. Ghi nhớ
+## 10. Key takeaways
 
-Write model là cấu trúc có thẩm quyền để thực hiện nghiệp vụ và bảo toàn dữ liệu. Read model là cách tổ chức dữ liệu nhằm trả lời truy vấn hoặc báo cáo hiệu quả. Trong Neo4j, write model thường thể hiện các thực thể và quan hệ miền nghiệp vụ; read model có thể là DTO/projection lấy bằng Cypher hoặc đồ thị tổng hợp đã materialize.
+The write model is the authoritative structure for executing business logic and preserving data integrity. The read model is a data organization designed to answer queries or reports efficiently. In Neo4j, the write model typically expresses domain entities and relationships; the read model can be a Cypher-backed DTO/projection or a materialized summary graph.
 
-Spring Data Neo4j hỗ trợ cả hai hướng: repository và transaction cho luồng ghi; `@Query`, projection và `Neo4jClient` cho luồng đọc. Chỉ nên duy trì read model lưu riêng khi lợi ích đọc đủ lớn để bù cho chi phí đồng bộ, xử lý sự kiện, chống cập nhật lặp, đối soát và tái dựng dữ liệu.
+Spring Data Neo4j supports both paths: repositories and transactions for writes; `@Query`, projections, and `Neo4jClient` for reads. Maintain a separately stored read model only when read benefits outweigh the costs of synchronization, event handling, deduplication, reconciliation, and rebuilding data.

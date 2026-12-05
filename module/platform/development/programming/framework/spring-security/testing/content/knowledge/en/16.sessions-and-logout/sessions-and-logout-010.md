@@ -1,23 +1,23 @@
-# Remember-me sau đăng xuất hoặc sau khi phiên hết hạn
+# Remember-Me After Logout or Session Expiration
 
-## 1. Remember-me duy trì đăng nhập khi session không còn
+## 1. Remember-Me Maintains Login When the Session Is Gone
 
-Trong chương **Phiên và đăng xuất** của module **SPRING_SECURITY_TESTING**, người dùng có thể chọn **Remember me** khi đăng nhập để tiếp tục được nhận diện sau khi HTTP session hết hạn hoặc trình duyệt mở lại. Đây là cơ chế xác thực bổ sung dựa trên cookie, không phải kéo dài vô hạn session hiện tại.
+In the **Sessions and Logout** chapter of the **SPRING_SECURITY_TESTING** module, users can select **Remember me** when logging in to remain recognized after the HTTP session expires or the browser is reopened. This is an additional cookie-based authentication mechanism, not an infinite extension of the current session.
 
-Khi session bị hết hạn, cookie remember-me còn hợp lệ có thể được Spring Security dùng để xác thực người dùng lại. Ngược lại, sau khi người dùng chủ động logout, ứng dụng cần xóa cookie và xử lý token remember-me theo loại dịch vụ đang dùng. Kiểm thử phải phân biệt hai tình huống: **session hết hạn nhưng người dùng muốn được nhớ**, và **người dùng đã logout nên không được tự đăng nhập lại**.
+When the session expires, a still-valid remember-me cookie can be used by Spring Security to re-authenticate the user. Conversely, after the user explicitly logs out, the application must delete the cookie and handle the remember-me token according to the type of service in use. Tests must distinguish two situations: **the session expired while the user opted to be remembered**, and **the user logged out and must not be auto-logged in again**.
 
-Bài này tập trung vào cách kiểm chứng hành vi đó bằng **MockMvc** và **spring-security-test** trong ứng dụng Servlet. Sau bài học, bạn có thể:
+This lesson focuses on verifying that behavior using **MockMvc** and **spring-security-test** in a Servlet application. After this lesson, you will be able to:
 
-- Cấu hình remember-me với form login và thời hạn cookie.
-- Kiểm tra cookie remember-me được phát hành khi người dùng chọn checkbox.
-- Xác minh cookie hợp lệ có thể khôi phục Authentication sau khi session hết hạn.
-- Xác minh người dùng không chọn remember-me phải đăng nhập lại khi session hết hạn.
-- Kiểm tra logout xóa cookie và thu hồi persistent remember-me token.
-- Phân biệt token-based remember-me với persistent-token remember-me, đặc biệt khi cookie đã bị sao chép.
+- Configure remember-me with form login and cookie lifetime.
+- Verify that a remember-me cookie is issued when the user checks the checkbox.
+- Verify that a valid cookie restores Authentication after session expiration.
+- Verify that a user who did not check remember-me must log in again when the session expires.
+- Verify that logout deletes the cookie and revokes persistent remember-me tokens.
+- Distinguish token-based remember-me from persistent-token remember-me, especially when a cookie has been copied.
 
-## 2. Remember-me hoạt động như thế nào?
+## 2. How Does Remember-Me Work?
 
-Trong form login, người dùng gửi thêm tham số **remember-me** khi chọn checkbox. Spring Security xác thực credentials như bình thường, sau đó RememberMeServices phát hành cookie. Ở request sau, nếu SecurityContext chưa có Authentication, **RememberMeAuthenticationFilter** có thể đọc cookie và khôi phục Authentication.
+In form login, the user submits an extra **remember-me** parameter when checking the checkbox. Spring Security authenticates the credentials as usual, after which RememberMeServices issues a cookie. On a subsequent request, if SecurityContext does not yet have an Authentication, **RememberMeAuthenticationFilter** can read the cookie and restore Authentication.
 
 ~~~mermaid
 sequenceDiagram
@@ -27,39 +27,39 @@ sequenceDiagram
     participant S as HttpSession
     participant R as Remember-me service
     B->>F: POST /login + credentials + remember-me
-    F->>F: Xác thực username/password
-    F->>S: Lưu SecurityContext
-    F->>R: Phát hành remember-me cookie
+    F->>F: Authenticate username/password
+    F->>S: Save SecurityContext
+    F->>R: Issue remember-me cookie
     R-->>B: Set-Cookie: remember-me
-    Note over B,S: Session hết hạn hoặc bị mất
+    Note over B,S: Session expires or is lost
     B->>F: GET /profile + remember-me cookie
-    F->>R: Kiểm tra cookie
-    R-->>F: Authentication được khôi phục
+    F->>R: Validate cookie
+    R-->>F: Authentication restored
     F-->>B: 200 OK
 ~~~
 
-Remember-me thường được kích hoạt khi request không có Authentication đã xác thực trong SecurityContext. Nếu session vẫn còn hợp lệ, Spring Security có thể nạp Authentication từ session mà không cần dùng cookie remember-me. Vì thế, để kiểm thử đúng tình huống sau khi session hết hạn, test cần bỏ session cũ khỏi request và chỉ gửi cookie remember-me.
+Remember-me is typically triggered when a request has no authenticated Authentication in SecurityContext. If the session is still valid, Spring Security can load Authentication from the session without consulting the remember-me cookie. Thus, to test the post-session-expiration scenario properly, the test must omit the old session from the request and send only the remember-me cookie.
 
-**Remember-me không phải session.** Cookie remember-me có thời hạn và dữ liệu xác thực riêng. Session có thể hết hạn trong khi cookie remember-me vẫn còn hợp lệ; khi đó một request mới có thể tạo Authentication mới và có thể tạo session mới tùy cấu hình.
+**Remember-me is not the session.** The remember-me cookie has its own lifetime and authentication data. A session can expire while the remember-me cookie remains valid; a new request can then produce a new Authentication and possibly create a new session depending on configuration.
 
-## 3. Hai loại RememberMeServices và khác biệt khi logout
+## 3. Two Types of RememberMeServices and Differences on Logout
 
-Spring Security có hai cách triển khai thường gặp:
+Spring Security offers two common implementations:
 
-| Cơ chế | Dữ liệu cookie | Kiểm tra phía server | Khả năng thu hồi cookie đã bị sao chép |
+| Mechanism | Cookie Data | Server-Side Verification | Ability to Revoke a Copied Cookie |
 | --- | --- | --- | --- |
-| **TokenBasedRememberMeServices** | Username, thời hạn và chữ ký được tạo bằng key | Xác minh chữ ký, thời hạn và dữ liệu người dùng | Không có bản ghi token riêng để thu hồi; cookie bị sao chép có thể còn hợp lệ đến khi hết hạn hoặc chữ ký không còn hợp lệ |
-| **PersistentTokenBasedRememberMeServices** | Series và token ngẫu nhiên | Tra cứu token trong PersistentTokenRepository; token được xoay khi sử dụng | Có thể thu hồi token phía server; logout khi có Authentication sẽ xóa các token persistent của người dùng theo repository |
+| **TokenBasedRememberMeServices** | Username, expiration, and signature generated with a key | Verifies signature, expiration, and user details | No per-token record to revoke; a copied cookie can stay valid until expiration or until the signature becomes invalid |
+| **PersistentTokenBasedRememberMeServices** | Series and random token | Looks up token in PersistentTokenRepository; token rotates on use | Can revoke tokens server-side; logout when Authentication is present removes the user's persistent tokens from the repository |
 
-Nếu không cấu hình PersistentTokenRepository, Spring Security thường sử dụng cơ chế token-based. Logout sẽ gửi cookie hết hạn về trình duyệt. Điều này giúp browser bình thường ngừng gửi cookie, nhưng **không thể thu hồi một bản cookie mà kẻ khác đã sao chép trước đó**.
+Without configuring a PersistentTokenRepository, Spring Security typically uses the token-based mechanism. Logout sends an expired cookie to the browser. This causes a well-behaved browser to stop sending the cookie, yet **cannot revoke a copy of the cookie that someone else already saved beforehand**.
 
-Với persistent remember-me, token được lưu phía server. Khi logout có Authentication tương ứng, PersistentTokenBasedRememberMeServices có thể xóa token của người dùng khỏi repository. Khi cookie cũ được gửi lại, token không còn tồn tại nên không thể khôi phục Authentication.
+With persistent remember-me, tokens are stored on the server. When logging out with an active Authentication, PersistentTokenBasedRememberMeServices can remove the user's tokens from the repository. When the old cookie is replayed, the token no longer exists and cannot restore Authentication.
 
-Vì vậy, nếu yêu cầu bảo mật là **logout phải vô hiệu hóa cả bản cookie remember-me đã bị sao chép**, cần chọn cơ chế có trạng thái phía server và kiểm thử việc thu hồi token. Chỉ kiểm tra Set-Cookie hết hạn là chưa đủ để chứng minh token bị thu hồi.
+Therefore, if the security requirement is that **logout must invalidate even a copied remember-me cookie**, choose a server-stateful mechanism and test token revocation. Checking only for an expired Set-Cookie is not enough to prove token revocation.
 
-## 4. Cấu hình ứng dụng mẫu với persistent remember-me
+## 4. Sample Application Configuration with Persistent Remember-Me
 
-Ví dụ dùng **Spring Boot 3.x**, **Spring Security 6.x**, Spring MVC, form login và một PersistentTokenRepository. Trong test có thể dùng **InMemoryTokenRepositoryImpl**; ứng dụng thực tế thường dùng **JdbcTokenRepositoryImpl** hoặc repository bền vững phù hợp.
+The example uses **Spring Boot 3.x**, **Spring Security 6.x**, Spring MVC, form login, and a PersistentTokenRepository. In tests you can use **InMemoryTokenRepositoryImpl**; production applications typically use **JdbcTokenRepositoryImpl** or an appropriate persistent repository.
 
 ~~~java
 import org.springframework.context.annotation.Bean;
@@ -96,8 +96,8 @@ class SecurityConfig {
 
     @Bean
     PersistentTokenRepository persistentTokenRepository() {
-        // Chỉ dùng in-memory cho test hoặc ví dụ đơn giản.
-        // Production nên dùng repository bền vững như JDBC.
+        // Use in-memory only for tests or simple examples.
+        // Production should use a durable repository such as JDBC.
         return new InMemoryTokenRepositoryImpl();
     }
 
@@ -133,9 +133,9 @@ class SecurityConfig {
 }
 ~~~
 
-**Key trong ví dụ chỉ dành cho test.** Ứng dụng thực tế phải lấy key từ cấu hình bí mật phù hợp và không commit key vào repository. Với JDBC repository, cần tạo bảng persistent token theo schema Spring Security hoặc migration do dự án quản lý; không bật tự tạo bảng khi chạy production nếu schema đã được quản lý riêng.
+**The key in the example is for testing only.** Production applications must load the key from appropriate secret configuration and never commit keys to a repository. With a JDBC repository, create the persistent token table according to Spring Security's schema or project-managed migrations; do not enable automatic table creation in production when schemas are managed separately.
 
-Endpoint bảo vệ:
+Protected endpoint:
 
 ~~~java
 import org.springframework.security.core.Authentication;
@@ -152,11 +152,11 @@ class ProfileController {
 }
 ~~~
 
-Form login mặc định sử dụng tham số **remember-me**. Khi người dùng gửi giá trị checkbox, RememberMeServices tạo cookie có tên **remember-me** theo cấu hình. Logout tiêu chuẩn cũng gọi RememberMeServices như một LogoutHandler để hủy cookie và xử lý token tương ứng.
+Default form login uses the **remember-me** parameter. When the user submits the checkbox value, RememberMeServices creates a cookie named **remember-me** per configuration. Standard logout also invokes RememberMeServices as a LogoutHandler to clear the cookie and handle the corresponding token.
 
-## 5. Kiểm thử remember-me sau khi session hết hạn
+## 5. Testing Remember-Me After Session Expiration
 
-Test quan trọng nhất là đăng nhập với checkbox remember-me, lấy cookie, vô hiệu hóa session và gửi request mới **chỉ với cookie remember-me**.
+The most important test logs in with the remember-me checkbox, captures the cookie, invalidates the session, and sends a new request **with only the remember-me cookie**.
 
 ~~~java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -229,7 +229,7 @@ class RememberMeSessionTest {
             throws Exception {
         LoginState state = login(true);
 
-        // Mô phỏng session hết hạn; giữ cookie remember-me ở client.
+        // Simulate session expiration; keep the remember-me cookie on the client.
         state.session().invalidate();
 
         mockMvc.perform(get("/profile").cookie(state.rememberMeCookie()))
@@ -250,19 +250,19 @@ class RememberMeSessionTest {
 }
 ~~~
 
-Test đầu kiểm chứng cookie remember-me có thể khôi phục Authentication sau khi session không còn. Test thứ hai cho thấy nếu không chọn remember-me thì sau khi session hết hạn, request mới không có cookie xác thực phải quay về trang login.
+The first test verifies that the remember-me cookie can restore Authentication after the session is gone. The second test shows that without selecting remember-me, once the session expires, a new request without an authentication cookie must go back to the login page.
 
-**Không truyền session đã invalid vào request mới.** Hãy bỏ session cũ khỏi request và chỉ gửi cookie cần kiểm tra. MockMvc không tự giữ cookie giữa các lần gọi perform; **.cookie(...)** mô phỏng browser gửi cookie ở request mới.
+**Do not pass an invalidated session into the new request.** Omit the old session from the request and send only the cookie under test. MockMvc does not preserve cookies across perform calls; **.cookie(...)** simulates the browser sending the cookie on a new request.
 
-### 5.1. Phân biệt session hết hạn với logout
+### 5.1. Distinguishing Session Expiration from Logout
 
-Session hết hạn là trạng thái tự nhiên của vòng đời session. Nếu cookie remember-me vẫn hợp lệ, người dùng có thể được xác thực lại. Logout là hành động chủ động kết thúc trạng thái đăng nhập; với persistent remember-me, token phía server cũng cần được thu hồi.
+Session expiration is a natural state of the session lifecycle. If the remember-me cookie is still valid, the user can be re-authenticated. Logout is an explicit action to terminate login state; with persistent remember-me, the server-side token must also be revoked.
 
-Không dùng **session.invalidate()** để thay thế test logout. Nó chỉ mô phỏng session hết hạn hoặc bị hủy, không gọi LogoutHandler và không gửi chỉ thị xóa cookie remember-me.
+Do not use **session.invalidate()** as a substitute for testing logout. It only simulates an expired or destroyed session, does not invoke LogoutHandler, and does not send a directive to delete the remember-me cookie.
 
-## 6. Kiểm thử logout xóa cookie và thu hồi persistent token
+## 6. Testing That Logout Deletes the Cookie and Revokes the Persistent Token
 
-Với cấu hình persistent repository ở mục 4, ta kiểm tra cả cookie hết hạn và việc cookie cũ không thể khôi phục Authentication sau logout.
+With the persistent repository configuration in section 4, we test both cookie expiration and that the old cookie cannot restore Authentication after logout.
 
 ~~~java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -282,7 +282,7 @@ void logoutExpiresRememberMeCookieAndRevokesPersistentToken()
         throws Exception {
     LoginState state = login(true);
 
-    // Xác minh cookie còn dùng được trước logout.
+    // Verify the session works before logout.
     mockMvc.perform(get("/profile").session(state.session()))
             .andExpect(status().isOk())
             .andExpect(content().string("alice"));
@@ -300,20 +300,20 @@ void logoutExpiresRememberMeCookieAndRevokesPersistentToken()
     assertThat(expiredCookie).isNotNull();
     assertThat(expiredCookie.getMaxAge()).isZero();
 
-    // Mô phỏng client đã giữ bản cookie cũ và gửi lại sau logout.
-    // PersistentTokenRepository đã thu hồi token nên cookie cũ bị từ chối.
+    // Simulate a client that kept the old cookie and resends it after logout.
+    // PersistentTokenRepository has revoked the token, so the old cookie is rejected.
     mockMvc.perform(get("/profile").cookie(state.rememberMeCookie()))
             .andExpect(status().is3xxRedirection());
 }
 ~~~
 
-Đoạn test này đặt trong cùng class có helper **login(true)** và cấu hình PersistentTokenRepository ở mục 4. Khi logout, session đang có Authentication nên RememberMeServices có thể xác định người dùng và xóa token persistent của họ khỏi repository. Request sau logout gửi lại cookie cũ sẽ không thể khôi phục Authentication.
+This test lives in the same class with the **login(true)** helper and the PersistentTokenRepository configuration from section 4. Upon logout, the session has an Authentication, so RememberMeServices can identify the user and delete their persistent tokens from the repository. A post-logout request resending the old cookie will fail to restore Authentication.
 
-Nếu chỉ dùng TokenBasedRememberMeServices, assertion replay cookie cũ bị từ chối **không đúng**: cookie đã sao chép có thể còn hợp lệ cho đến khi hết hạn hoặc key/password thay đổi. Với cơ chế token-based, test nên kiểm tra response logout gửi cookie hết hạn và request không có cookie bị từ chối; không khẳng định server đã thu hồi một bản cookie đã bị sao chép.
+If only TokenBasedRememberMeServices is used, asserting that replaying the old cookie is rejected is **incorrect**: a copied cookie can remain valid until expiration or until the key/password changes. With the token-based mechanism, tests should check that the logout response sends an expired cookie and that a request without the cookie is rejected; do not assert that the server revoked a copied cookie.
 
-## 7. Kiểm thử logout thiếu CSRF không làm mất remember-me
+## 7. Testing That Logout Missing CSRF Preserves Remember-Me
 
-Với form login và CSRF bật, POST /logout không có token hợp lệ phải bị từ chối trước khi LogoutHandler thực hiện xóa session hoặc remember-me token.
+With form login and CSRF enabled, POST /logout without a valid token must be rejected before LogoutHandler clears the session or remember-me token.
 
 ~~~java
 @Test
@@ -332,7 +332,7 @@ void missingCsrfDoesNotRevokeRememberMeOrInvalidateSession()
             .andExpect(status().isOk())
             .andExpect(content().string("alice"));
 
-    // Nếu session hết hạn, cookie remember-me vẫn có thể xác thực lại.
+    // If the session expires, the remember-me cookie can still re-authenticate.
     state.session().invalidate();
 
     mockMvc.perform(get("/profile").cookie(state.rememberMeCookie()))
@@ -341,45 +341,45 @@ void missingCsrfDoesNotRevokeRememberMeOrInvalidateSession()
 }
 ~~~
 
-Test này phân biệt request logout bị từ chối với logout thành công. Nếu thiếu CSRF mà session/token vẫn bị xóa, cần kiểm tra filter chain, CSRF matcher và các handler tùy chỉnh.
+This test distinguishes a rejected logout request from a successful logout. If the session/token is cleared despite missing CSRF, inspect the filter chain, CSRF matcher, and custom handlers.
 
-## 8. Token rotation và phát hiện cookie bị dùng lại
+## 8. Token Rotation and Detecting Cookie Reuse
 
-Với **PersistentTokenBasedRememberMeServices**, token được xoay sau khi cookie được sử dụng thành công. Cookie mới chứa token mới; token cũ không còn là token hiện hành cho series đó. Cơ chế này giúp phát hiện tình huống token cũ bị dùng lại, có thể xảy ra khi cookie bị sao chép.
+With **PersistentTokenBasedRememberMeServices**, the token is rotated after a cookie is successfully used. The new cookie holds a new token; the old token is no longer the current token for that series. This mechanism helps detect reuse of an old token, which can happen when a cookie has been copied.
 
-Vì vậy, khi request sau session expiry được xác thực bằng persistent remember-me, response có thể gửi một cookie remember-me mới. Client cần dùng cookie mới cho request tiếp theo.
+Therefore, when a post-session-expiry request is authenticated via persistent remember-me, the response may send a new remember-me cookie. The client needs to use the new cookie on the next request.
 
-| Tình huống | Hành vi kỳ vọng với persistent remember-me |
+| Scenario | Expected Behavior with Persistent Remember-Me |
 | --- | --- |
-| Session hết hạn, cookie hiện hành còn hợp lệ | Authentication được khôi phục |
-| Cookie hợp lệ được sử dụng | Token được xoay và cookie mới được gửi |
-| Cookie cũ đã được sử dụng trước đó bị replay | Token không khớp; có thể kích hoạt xử lý phát hiện reuse |
-| Logout khi Authentication còn trong session | Token persistent của user được xóa |
-| Replay cookie sau logout | Không khôi phục được Authentication |
+| Session expires, current cookie still valid | Authentication is restored |
+| Valid cookie is used | Token rotates and a new cookie is sent |
+| Previously used old cookie is replayed | Token mismatch; can trigger reuse detection handling |
+| Logout while Authentication is still in session | User's persistent tokens are deleted |
+| Cookie replayed after logout | Authentication cannot be restored |
 
-Không nên dùng một cookie persistent cũ nhiều lần trong các test mà không cập nhật cookie mới từ response. Với repository in-memory dùng chung trong test suite, nên dọn token của user ở **@BeforeEach** hoặc tạo repository riêng cho mỗi test context để tránh trạng thái test này ảnh hưởng test khác.
+Do not reuse the same old persistent cookie multiple times across tests without updating to the new cookie from the response. With a shared in-memory repository in a test suite, clear the user's tokens in **@BeforeEach** or create a separate repository per test context so state from one test does not affect another.
 
-## 9. Các lỗi thường gặp
+## 9. Common Mistakes
 
-| Hiện tượng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | How to Fix |
 | --- | --- | --- |
-| Session hết hạn nhưng request vẫn redirect login | Không gửi remember-me cookie, cookie hết hạn hoặc remember-me chưa được cấu hình | Kiểm tra checkbox, cookie response, key, UserDetailsService và token repository |
-| Chọn remember-me nhưng không có cookie | Tham số checkbox sai hoặc RememberMeServices không được bật | Kiểm tra rememberMeParameter và cấu hình rememberMe |
-| Cookie có nhưng không khôi phục Authentication | Chữ ký/token không hợp lệ, user bị xóa hoặc token persistent không còn trong repository | Kiểm tra key, user, thời hạn và repository |
-| Logout xóa cookie nhưng cookie sao chép vẫn dùng được | Đang dùng TokenBasedRememberMeServices không có trạng thái thu hồi server-side | Chọn persistent token repository nếu cần thu hồi bản cookie đã sao chép |
-| Logout xong session vẫn hợp lệ | Request không khớp logout URL/method, thiếu CSRF hoặc dùng sai session trong test | Kiểm tra POST /logout, CSRF và MockHttpSession |
-| Cookie mới không được browser lưu | Path, Domain, Secure, SameSite hoặc Max-Age không phù hợp | Kiểm tra toàn bộ Set-Cookie qua HTTP client/browser |
-| Test lúc chạy riêng qua, chạy suite lỗi | PersistentTokenRepository dùng chung dữ liệu giữa test | Dọn token hoặc cô lập repository mỗi test |
-| Test replay cookie cũ sai kết quả | Đang kỳ vọng token-based bị thu hồi như persistent token | Xác định implementation RememberMeServices đang dùng |
+| Session expires yet request redirects to login | Remember-me cookie not sent, cookie expired, or remember-me not configured | Check checkbox, cookie response, key, UserDetailsService, and token repository |
+| Remember-me checked yet no cookie issued | Wrong checkbox parameter or RememberMeServices not enabled | Check rememberMeParameter and rememberMe configuration |
+| Cookie present yet does not restore Authentication | Invalid signature/token, user deleted, or persistent token absent from repository | Check key, user, expiration, and repository |
+| Logout deletes cookie yet copied cookie still works | Using TokenBasedRememberMeServices without server-side revocation state | Choose a persistent token repository if copied cookies must be revocable |
+| Session stays valid after logout | Request did not match logout URL/method, missing CSRF, or wrong session in test | Check POST /logout, CSRF, and MockHttpSession |
+| Browser does not store the new cookie | Path, Domain, Secure, SameSite, or Max-Age mismatch | Inspect full Set-Cookie via an HTTP client/browser |
+| Test passes alone, fails in suite | PersistentTokenRepository shares data across tests | Clear tokens or isolate repository per test |
+| Old cookie replay test yields wrong result | Expecting token-based service to revoke like persistent token | Identify which RememberMeServices implementation is configured |
 
-## 10. Bài tập thực hành
+## 10. Practice Exercises
 
-1. Đăng nhập với và không có tham số remember-me; so sánh cookie được phát hành.
-2. Vô hiệu hóa session nhưng giữ cookie remember-me; xác minh request mới có cookie được xác thực lại.
-3. Lặp lại với tài khoản không chọn remember-me; xác minh request sau session expiry bị redirect login.
-4. Logout bằng POST và CSRF token; kiểm tra cookie remember-me hết hạn, session invalid và request replay cookie bị từ chối với persistent repository.
-5. Bỏ CSRF token khỏi request logout; xác minh session và remember-me token vẫn có thể dùng.
-6. Thử TokenBasedRememberMeServices trong test riêng. Phân biệt việc browser nhận cookie hết hạn với khả năng thu hồi một bản cookie đã bị sao chép.
-7. Với JDBC token repository, kiểm tra bản ghi persistent token được tạo, cập nhật khi rotation và xóa khi logout.
+1. Log in with and without the remember-me parameter; compare the issued cookies.
+2. Invalidate the session while keeping the remember-me cookie; verify that a new request with the cookie is re-authenticated.
+3. Repeat with an account that did not check remember-me; verify that a post-session-expiry request redirects to login.
+4. Log out using POST and a CSRF token; check that the remember-me cookie expires, the session is invalid, and replaying the cookie is rejected with the persistent repository.
+5. Remove the CSRF token from the logout request; verify that both the session and remember-me token remain usable.
+6. Try TokenBasedRememberMeServices in a separate test. Distinguish the browser receiving an expired cookie from revoking a previously copied cookie.
+7. With a JDBC token repository, verify that the persistent token record is created, updated on rotation, and deleted on logout.
 
-Remember-me cần được kiểm thử theo cả hai vòng đời: **session hết hạn nhưng cookie còn hợp lệ thì người dùng được nhận diện lại**, còn **logout phải xóa cookie ở client và thu hồi token phía server nếu ứng dụng dùng persistent remember-me**. Phân biệt rõ hai hành vi này giúp test không nhầm một session timeout bình thường với việc người dùng đã chủ động đăng xuất.
+Remember-me must be tested across both lifecycles: **when the session expires while the cookie remains valid, the user is recognized again**, whereas **logout must delete the cookie on the client and revoke the server-side token if the application uses persistent remember-me**. Clearly distinguishing these two behaviors keeps tests from confusing a normal session timeout with an explicit user logout.

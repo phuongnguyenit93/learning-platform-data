@@ -1,20 +1,20 @@
 # Routing key
 
-## Routing key có vai trò gì?
+## What role does a routing key play?
 
-Khi một application event được externalize ra broker, ứng dụng cần xác định hai thông tin: message được gửi tới destination nào và message mang khóa định tuyến nào trong destination đó. Spring Modulith gọi thông tin thứ hai là *routing key*.
+When an application event is externalized to a broker, the application needs to determine two pieces of information: which destination the message is sent to, and which routing key the message carries within that destination. Spring Modulith calls the second piece of information the *routing key*.
 
-Routing key cho phép broker hoặc message client nhóm, phân vùng hay định tuyến các message theo một thuộc tính của event. Ví dụ, mọi event liên quan đến cùng một đơn hàng có thể mang key là orderId. Với Kafka, key được dùng làm message key để chọn partition. Với AMQP như RabbitMQ, key được dùng làm routing key để exchange chuyển message tới queue có binding phù hợp.
+A routing key allows a broker or message client to group, partition, or route messages according to an attribute of the event. For example, all events related to the same order can carry `orderId` as the key. With Kafka, the key is used as the message key to select a partition. With AMQP such as RabbitMQ, the key is used as the routing key so an exchange forwards the message to a queue with a matching binding.
 
-Trong Spring Modulith, target và key có thể được khai báo cùng trong giá trị của annotation @Externalized theo dạng:
+In Spring Modulith, the target and key can be declared together in the value of the `@Externalized` annotation in the form:
 
 ~~~text
 <target>::<key>
 ~~~
 
-Phần trước :: là routing target; phần sau là routing key. Key có thể là một giá trị cố định hoặc biểu thức Spring Expression Language (SpEL) được đánh giá trên instance event.
+The part before `::` is the routing target; the part after is the routing key. The key can be a static value or a Spring Expression Language (SpEL) expression evaluated against the event instance.
 
-Ví dụ:
+For example:
 
 ~~~java
 @Externalized("commerce.orders.v1::#{#this.orderId()}")
@@ -25,60 +25,60 @@ public record OrderConfirmed(
 ) {}
 ~~~
 
-Trong ví dụ này:
+In this example:
 
-- commerce.orders.v1 là target logic được ánh xạ sang destination của broker.
-- #{#this.orderId()} lấy orderId từ event để tạo routing key.
-- #this đại diện cho instance event đang được externalize.
-- Các event cùng orderId sẽ có cùng key, giúp broker áp dụng cùng quy tắc phân vùng hoặc định tuyến cho chúng.
+- `commerce.orders.v1` is the logical target mapped to a broker destination.
+- `#{#this.orderId()}` extracts `orderId` from the event to create the routing key.
+- `#this` represents the event instance being externalized.
+- Events with the same `orderId` will have the same key, allowing the broker to apply the same partitioning or routing rule to them.
 
-Nếu chỉ khai báo @Externalized("commerce.orders.v1"), Spring Modulith không chỉ định routing key riêng; broker integration sẽ dùng hành vi mặc định của nó.
+If only `@Externalized("commerce.orders.v1")` is declared, Spring Modulith does not specify an explicit routing key; the broker integration uses its default behavior.
 
-## Phân biệt target, routing key và message payload
+## Distinguishing target, routing key, and message payload
 
-Ba phần này có nhiệm vụ riêng:
+These three parts serve distinct purposes:
 
-| Thành phần | Mục đích | Ví dụ |
+| Component | Purpose | Example |
 |---|---|---|
-| Target | Xác định destination logic | commerce.orders.v1 |
-| Routing key | Phân vùng hoặc định tuyến message trong destination | 7f...a91 (order ID) |
-| Payload | Nội dung sự kiện consumer cần xử lý | OrderConfirmed cùng dữ liệu đơn hàng |
+| Target | Identifies the logical destination | commerce.orders.v1 |
+| Routing key | Partitions or routes the message within the destination | 7f...a91 (order ID) |
+| Payload | The event content the consumer needs to process | OrderConfirmed along with order data |
 
-Target thường ánh xạ sang Kafka topic hoặc AMQP exchange. Routing key không thay thế target và cũng không phải nội dung nghiệp vụ đầy đủ. Payload vẫn phải chứa dữ liệu mà consumer cần để xử lý.
+The target typically maps to a Kafka topic or an AMQP exchange. The routing key does not replace the target, nor is it the full business content. The payload must still contain the data the consumer needs for processing.
 
-Cần phân biệt thêm routing key với các khái niệm gần nhau:
+You should also distinguish a routing key from related concepts:
 
-- **Kafka message key** được dùng để xác định partition theo partitioner. Key giống nhau thường được gửi tới cùng partition, nhờ đó có thể duy trì thứ tự tương đối của các message cùng key trong partition đó.
-- **AMQP routing key** được exchange dùng để so khớp với binding của queue. Kết quả định tuyến phụ thuộc loại exchange và binding.
-- **Consumer group** là nhóm consumer phối hợp tiêu thụ message. Nó không phải routing key.
-- **Event ID** nhận diện một lần phát event để trace hoặc chống xử lý trùng. Event ID có thể khác routing key: nhiều event ID khác nhau có thể cùng thuộc một order ID.
+- **Kafka message key** is used to determine the partition via the partitioner. Identical keys are typically sent to the same partition, which helps preserve the relative order of messages sharing that key within that partition.
+- **AMQP routing key** is used by an exchange to match against queue bindings. The routing outcome depends on the exchange type and bindings.
+- **Consumer group** is a group of consumers coordinating to consume messages. It is not a routing key.
+- **Event ID** identifies a single event publication for tracing or deduplication. The event ID may differ from the routing key: many different event IDs can belong to the same order ID.
 
-Không có một ý nghĩa vật lý giống nhau cho routing key trên mọi broker. Cần hiểu adapter đang dùng để biết key được diễn giải như thế nào.
+There is no single physical meaning for a routing key across all brokers. You need to understand the adapter in use to know how the key is interpreted.
 
-## Routing key trong Kafka và AMQP
+## Routing keys in Kafka and AMQP
 
-Spring Modulith hỗ trợ các broker thông qua artifact tích hợp riêng. Ý nghĩa của key phụ thuộc broker được chọn:
+Spring Modulith supports brokers through separate integration artifacts. The meaning of the key depends on the chosen broker:
 
 | Integration | Target | Routing key |
 |---|---|---|
 | Kafka | Topic | Kafka message key |
 | AMQP / RabbitMQ | Exchange | AMQP routing key |
-| JMS | Destination theo cấu hình JMS | Không hỗ trợ routing key trong integration này |
-| Spring Messaging | MessageChannel theo tên target | Thông tin routing được chuyển tiếp qua message header để thành phần downstream xử lý |
+| JMS | Destination per JMS configuration | Routing keys are not supported in this integration |
+| Spring Messaging | MessageChannel matching the target name | Routing information is forwarded via message headers for downstream components to handle |
 
-Với Kafka, key thường được dùng để chọn partition. Các event có cùng key thường đi cùng partition, nhưng thứ tự chỉ được bảo đảm trong phạm vi partition và theo semantics của producer/broker. Key không tạo ra thứ tự toàn cục giữa mọi đơn hàng.
+With Kafka, the key is commonly used to select a partition. Events with the same key normally go to the same partition, though ordering is only guaranteed within that partition and according to producer/broker semantics. A key does not create a global ordering across all orders.
 
-Với RabbitMQ, routing key được exchange so khớp với binding:
+With RabbitMQ, the routing key is matched by an exchange against bindings:
 
-- Direct exchange so khớp chính xác routing key với binding key.
-- Topic exchange so khớp theo các phần được phân tách bằng dấu chấm và các wildcard như * hoặc #.
-- Fanout exchange phát message tới mọi queue được bind và không dựa vào routing key để chọn queue.
+- Direct exchanges perform an exact match between the routing key and the binding key.
+- Topic exchanges match based on dot-delimited segments and wildcards such as `*` or `#`.
+- Fanout exchanges broadcast messages to all bound queues and do not use the routing key to select queues.
 
-Do đó, một key có giá trị hợp lệ về mặt Java vẫn có thể không đưa message đến queue mong muốn nếu không có binding tương ứng.
+Therefore, a key that is valid from a Java standpoint can still fail to reach the desired queue if no corresponding binding exists.
 
-## Chọn key theo aggregate để giữ thứ tự xử lý
+## Choosing keys by aggregate to preserve processing order
 
-Một lựa chọn phổ biến là dùng định danh aggregate làm key. Ví dụ, event OrderPlaced, OrderConfirmed và OrderCancelled của cùng đơn hàng đều dùng orderId.
+A common choice is to use the aggregate identifier as the key. For example, the `OrderPlaced`, `OrderConfirmed`, and `OrderCancelled` events for the same order all use `orderId`.
 
 ~~~java
 @Externalized("commerce.orders.v1::#{#this.orderId()}")
@@ -104,36 +104,36 @@ public record OrderCancelled(
 ) {}
 ~~~
 
-Với Kafka, cách này giúp các event của cùng một đơn hàng được ánh xạ tới cùng partition theo partitioner đang cấu hình. Consumer có thể xử lý chuỗi sự kiện của một aggregate theo thứ tự mà partition cung cấp.
+With Kafka, this ensures events for the same order are mapped to the same partition according to the configured partitioner. Consumers can process the sequence of events for an aggregate in the order provided by the partition.
 
-Với RabbitMQ, dùng order ID làm routing key chỉ có ý nghĩa định tuyến nếu exchange và queue binding được thiết kế để nhận key đó. Nếu tất cả order ID đều khác nhau, binding cần một chiến lược phù hợp; không thể giả định một queue sẽ nhận mọi key chỉ vì key đã được tạo.
+With RabbitMQ, using an order ID as the routing key only helps routing if the exchange and queue bindings are designed to accept that key. If every order ID is distinct, bindings need a suitable strategy; you cannot assume a queue will receive every key simply because a key was generated.
 
-Không nên dùng event ID làm key nếu mục tiêu là gom event theo aggregate. Event ID thường khác nhau cho mỗi lần phát, nên các event của cùng một aggregate có thể bị phân tán sang nhiều partition.
+Avoid using the event ID as the key if the goal is to group events by aggregate. Event IDs typically differ on each emission, so events for the same aggregate could be scattered across multiple partitions.
 
-## Chọn key theo loại nghiệp vụ
+## Choosing keys by business category
 
-Không phải lúc nào aggregate ID cũng là lựa chọn tốt nhất. Key cần phản ánh đơn vị mà hệ thống muốn giữ cùng luồng hoặc muốn định tuyến.
+An aggregate ID is not always the best choice. The key should reflect the unit along which the system wants to keep a shared stream or route messages.
 
-| Nhu cầu | Key có thể dùng | Lý do |
+| Need | Candidate key | Rationale |
 |---|---|---|
-| Giữ event của cùng đơn hàng trên một partition | orderId | Gom các thay đổi của một aggregate |
-| Gom thay đổi của cùng khách hàng | customerId | Consumer xử lý theo hồ sơ khách hàng |
-| Định tuyến message theo vùng trong topic exchange | region.eventType | Binding có thể chọn theo vùng và loại sự kiện |
-| Chia tải theo tenant | tenantId | Các event của cùng tenant có cùng key |
-| Phân tích theo loại event | eventType | Consumer có thể nhận và xử lý theo nhóm event |
+| Keep events for the same order on one partition | orderId | Groups changes belonging to one aggregate |
+| Group changes for the same customer | customerId | Consumers process per customer profile |
+| Route messages by region in a topic exchange | region.eventType | Bindings can select by region and event type |
+| Partition load by tenant | tenantId | Events from the same tenant share the same key |
+| Analyze by event type | eventType | Consumers can receive and process by event category |
 
-Hãy chọn key dựa trên cách consumer xử lý và yêu cầu thứ tự, không chỉ dựa trên field có sẵn trong event. Nếu consumer cần cập nhật một aggregate theo trình tự, aggregate ID thường phù hợp. Nếu cần phân luồng theo vùng, một key thể hiện vùng có thể hữu ích hơn.
+Choose the key based on how consumers process messages and what ordering is required, not merely based on which fields happen to exist on the event. If consumers need to update an aggregate sequentially, the aggregate ID is usually appropriate. If traffic needs to be routed by region, a key expressing the region can be more useful.
 
-## Khai báo routing key bằng SpEL
+## Declaring routing keys with SpEL
 
-Cách đơn giản nhất là khai báo key trực tiếp trong annotation. Spring Modulith dùng event instance làm root object của biểu thức SpEL.
+The simplest approach is to declare the key directly in the annotation. Spring Modulith uses the event instance as the root object of the SpEL expression.
 
 ~~~java
 @Externalized("commerce.orders.v1::#{#this.orderId()}")
 public record OrderConfirmed(UUID orderId) {}
 ~~~
 
-Có thể truy cập accessor của Java record như orderId(), hoặc method/getter được event cung cấp. Với event JavaBean, ví dụ:
+You can access Java record accessors like `orderId()`, or methods/getters exposed by the event. For a JavaBean event, for example:
 
 ~~~java
 @Externalized("commerce.customers.v1::#{#this.getCustomerId()}")
@@ -151,7 +151,7 @@ public class CustomerAddressChanged {
 }
 ~~~
 
-Khi key cần logic phức tạp, không nên nhồi toàn bộ quy tắc vào annotation. Có thể ủy quyền cho một Spring bean:
+When the key requires complex logic, avoid cramming all the rules into the annotation. You can delegate to a Spring bean:
 
 ~~~java
 @Component
@@ -171,13 +171,13 @@ public record OrderConfirmed(
 ) {}
 ~~~
 
-Bean tính key giúp quy tắc có thể được đặt tên, tái sử dụng và kiểm thử độc lập. Cần bảo đảm bean có tên đúng với tham chiếu trong SpEL và có thể được Spring quản lý khi externalization xử lý event.
+A key-computing bean allows the rule to be named, reused, and tested independently. Ensure the bean name matches the SpEL reference and that the bean is managed by Spring when externalization processes the event.
 
-Cả target và key đều có thể dùng SpEL khi cần định tuyến động. Tuy nhiên, chỉ nên tạo target động khi có lý do vận hành rõ ràng, vì target thường tương ứng với destination vật lý. Key động thường phù hợp hơn cho việc phân vùng hoặc định tuyến message bên trong một destination đã xác định.
+Both target and key can use SpEL when dynamic routing is needed. However, only generate targets dynamically when there is a clear operational reason, as the target usually corresponds to a physical destination. Dynamic keys are generally more appropriate for partitioning or routing messages within an already defined destination.
 
-## Cấu hình routing bằng Java
+## Configuring routing in Java
 
-Khi muốn tập trung quy tắc định tuyến trong cấu hình thay vì annotation, Spring Modulith cung cấp EventExternalizationConfiguration. Có thể đăng ký bộ trích xuất key theo từng event type:
+When you want to centralize routing rules in configuration rather than annotations, Spring Modulith provides `EventExternalizationConfiguration`. You can register key extractors per event type:
 
 ~~~java
 @Configuration
@@ -196,91 +196,91 @@ class ExternalizationConfiguration {
 }
 ~~~
 
-routeKey đăng ký hàm lấy key từ event instance. Target vẫn được xác định bởi router đang cấu hình, chẳng hạn từ @Externalized. Nếu cần quyết định cả target lẫn key theo từng event, dùng API routing tổng quát của EventExternalizationConfiguration.Router (ví dụ route(...)) phù hợp với phiên bản Spring Modulith của ứng dụng.
+`routeKey` registers a function that derives the key from the event instance. The target is still determined by the configured router, such as from `@Externalized`. If you need to decide both target and key per event, use the general routing API of `EventExternalizationConfiguration.Router` (such as `route(...)`) appropriate for your application's Spring Modulith version.
 
-Một số điểm cần cân nhắc:
+Several points to consider:
 
-- Chỉ cấu hình một nguồn quyết định key cho mỗi loại event để tránh quy tắc chồng chéo khó hiểu.
-- Nếu có bước mapping event sang payload khác, hãy xác định rõ key được tính từ event gốc hay payload sau mapping. API mặc định có thể định tuyến dựa trên event gốc; routeMapped() thay đổi lựa chọn đó.
-- Giữ quy tắc trích xuất key thuần, ổn định và dễ kiểm thử.
-- Kiểm tra API cụ thể theo phiên bản Spring Modulith đang sử dụng.
+- Configure only a single source of truth for deciding the key for each event type to avoid confusing overlapping rules.
+- If there is a step mapping the event to another payload, clearly determine whether the key is computed from the original event or the mapped payload. The default API may route based on the original event; `routeMapped()` changes that choice.
+- Keep key extraction rules pure, deterministic, and easy to test.
+- Check the exact API for the Spring Modulith version you are using.
 
-## Tránh key gây lệch tải
+## Avoiding keys that cause load skew
 
-Một key tốt vừa đáp ứng yêu cầu định tuyến vừa phân bố tải hợp lý. Key có cardinality quá thấp có thể khiến nhiều message dồn vào một partition hoặc một queue. Ví dụ, dùng một giá trị cố định orders cho mọi đơn hàng có thể khiến toàn bộ event đi vào cùng một partition Kafka.
+A good key both satisfies routing requirements and distributes load reasonably. A key with cardinality that is too low can concentrate too many messages into one partition or queue. For example, using a constant value `orders` for every order could send all events into the same Kafka partition.
 
-Ngược lại, key có cardinality quá cao không nhất thiết là vấn đề với Kafka, nhưng có thể làm routing/binding trong RabbitMQ trở nên khó quản lý nếu mỗi giá trị cần một binding riêng.
+Conversely, a key with very high cardinality is not necessarily an issue for Kafka, but can make routing/bindings in RabbitMQ difficult to manage if each value requires its own binding.
 
-Cần xem xét:
+Consider the following:
 
-- **Cardinality:** Có bao nhiêu giá trị key khác nhau trong tải thực tế?
-- **Skew:** Một số key có nhận nhiều message vượt trội so với phần còn lại không?
-- **Ordering:** Có cần giữ thứ tự theo aggregate, tenant hay một nhóm nghiệp vụ không?
-- **Throughput:** Một key nóng có giới hạn khả năng xử lý của một partition hoặc consumer không?
-- **Topology:** Với AMQP, binding có thể xử lý tập key dự kiến mà không phải tạo tài nguyên cho từng đối tượng không?
+- **Cardinality:** How many distinct key values exist under real-world traffic?
+- **Skew:** Do a few keys receive disproportionately more messages than the rest?
+- **Ordering:** Is ordering required per aggregate, tenant, or business group?
+- **Throughput:** Does a hot key bottleneck the processing capacity of a single partition or consumer?
+- **Topology:** With AMQP, can bindings handle the expected key set without creating per-entity resources?
 
-Đừng chọn key chỉ để phân phối đều nếu điều đó phá vỡ thứ tự nghiệp vụ cần có. Cần cân bằng giữa thứ tự và khả năng mở rộng, đồng thời đo tải thực tế trước khi điều chỉnh partition hoặc binding.
+Do not pick a key purely for uniform distribution if doing so breaks required business ordering. Balance ordering against scalability, and measure real traffic before adjusting partitions or bindings.
 
-## Bảo vệ dữ liệu khi tính key
+## Protecting data when computing keys
 
-Routing key có thể xuất hiện trong metadata broker, log, trace hoặc công cụ quản trị. Không đưa thông tin bí mật hay dữ liệu cá nhân nhạy cảm vào key. Ưu tiên ID nội bộ ổn định hoặc mã phân loại không nhạy cảm.
+Routing keys can appear in broker metadata, logs, traces, or administration tools. Do not include secrets or sensitive personal data in keys. Prefer stable internal IDs or non-sensitive classification codes.
 
-Nếu key được tính từ dữ liệu do người dùng hoặc hệ thống ngoài cung cấp, cần xác thực và giới hạn giá trị. Tránh đưa trực tiếp chuỗi tùy ý vào routing key, nhất là khi key ảnh hưởng đến topic, queue hoặc topology. Với AMQP topic exchange, ký tự phân tách và wildcard có thể làm thay đổi cách binding khớp. Với cấu hình động, giá trị bất ngờ có thể làm message đi tới queue không dự kiến.
+If a key is derived from data supplied by users or external systems, validate and constrain the values. Avoid passing arbitrary strings directly into routing keys, especially when keys affect topics, queues, or topology. With AMQP topic exchanges, delimiters and wildcards can alter how bindings match. With dynamic configuration, unexpected values can route messages to unintended queues.
 
-Có thể chuẩn hóa giá trị trước khi dùng làm key, nhưng phải bảo đảm mọi producer cùng áp dụng một quy tắc và consumer hiểu cùng quy ước. Nếu hash ID, hãy dùng thuật toán ổn định và định dạng nhất quán; không dùng hash code phụ thuộc runtime.
+Values can be normalized before being used as keys, provided all producers apply the same rule and consumers understand the same convention. If hashing IDs, use a stable algorithm and consistent formatting; do not use runtime-dependent hash codes.
 
-## Kiểm thử routing key
+## Testing routing keys
 
-Kiểm thử cần xác nhận giá trị key được tính đúng và broker sử dụng nó đúng mục đích.
+Testing must verify that key values are computed accurately and that the broker uses them for the intended purpose.
 
-| Trường hợp | Điều cần xác nhận |
+| Case | What to verify |
 |---|---|
-| Event có orderId | Key được tạo từ đúng order ID |
-| Hai event cùng aggregate | Cùng key |
-| Hai aggregate khác nhau | Key khác nhau khi định danh khác nhau |
-| Key rỗng hoặc null | Hành vi được xác định rõ và không âm thầm định tuyến sai |
-| Key có ký tự đặc biệt | Không phá quy tắc binding hoặc cấu hình |
-| Event không có routing key | Integration dùng đúng hành vi mặc định |
-| Mapping payload | Key được tính từ event gốc hoặc mapped payload đúng như thiết kế |
-| Kafka | Message key dẫn tới partition dự kiến theo partitioner |
-| RabbitMQ | Routing key khớp binding và message tới đúng queue |
+| Event with orderId | The key is generated from the exact order ID |
+| Two events for the same aggregate | Identical key |
+| Two different aggregates | Different keys when identifiers differ |
+| Empty or null key | Behavior is well-defined and does not silently misroute |
+| Key with special characters | Does not break binding rules or configuration |
+| Event without a routing key | Integration uses the expected default behavior |
+| Payload mapping | Key is computed from the original event or mapped payload as designed |
+| Kafka | Message key maps to the expected partition under the partitioner |
+| RabbitMQ | Routing key matches the binding and messages arrive at the right queue |
 
-Có thể kiểm thử hàm trích xuất key bằng unit test. Integration test với broker hoặc môi trường test tương đương cần xác nhận message được gửi tới đúng destination và được định tuyến tới consumer dự kiến.
+Key extraction functions can be covered with unit tests. Integration tests with a broker or equivalent test environment should confirm that messages are sent to the right destination and routed to the intended consumer.
 
-Đối với Kafka, không nên khẳng định hai key khác nhau luôn nằm ở hai partition khác nhau; partitioner có thể ánh xạ nhiều key vào cùng partition. Điều cần kiểm tra là cùng key được ánh xạ nhất quán theo cấu hình partitioner hiện tại. Với RabbitMQ, cần kiểm tra loại exchange, routing key và binding thực tế.
+For Kafka, do not assert that two different keys always land in different partitions; the partitioner may map multiple keys to the same partition. What should be tested is that the same key maps consistently under the active partitioner configuration. With RabbitMQ, verify the actual exchange type, routing key, and bindings.
 
-## Quan sát và xử lý lỗi định tuyến
+## Observing and troubleshooting routing failures
 
-Khi event không tới consumer mong đợi, điều tra từ publisher đến broker theo từng bước:
+When an event does not reach the expected consumer, investigate step by step from publisher to broker:
 
-1. Xác nhận event được phát và được chọn để externalize.
-2. Xác nhận target được giải quyết đúng.
-3. Xác nhận routing key được tính từ đúng event instance.
-4. Kiểm tra broker destination và quyền publish.
-5. Kiểm tra partitioner hoặc exchange type.
-6. Kiểm tra queue binding, consumer group và subscription.
-7. Kiểm tra consumer có lỗi deserialize hoặc từ chối message không.
+1. Verify the event was published and selected for externalization.
+2. Verify the target was resolved correctly.
+3. Verify the routing key was computed from the right event instance.
+4. Check the broker destination and publish permissions.
+5. Check the partitioner or exchange type.
+6. Check queue bindings, consumer groups, and subscriptions.
+7. Check whether the consumer failed deserialization or rejected the message.
 
-Log và metric nên có target, event type, event ID, routing key ở dạng an toàn, destination và kết quả publish. Nếu routing key có thể chứa dữ liệu nhạy cảm, hãy che hoặc băm giá trị khi quan sát.
+Logs and metrics should include the target, event type, event ID, routing key in a safe form, destination, and publish outcome. If a routing key could contain sensitive data, mask or hash the value in observability outputs.
 
-Theo dõi phân bố message theo partition hoặc queue giúp phát hiện key nóng. Với Kafka, xem xét độ lệch giữa partition và lag của consumer. Với RabbitMQ, theo dõi message không được route, queue depth, consumer count và tình trạng binding. Event Publication Registry giúp theo dõi publication externalization chưa hoàn tất trong ứng dụng; nó không thay thế metric và công cụ quan sát của broker.
+Tracking message distribution across partitions or queues helps detect hot keys. With Kafka, inspect partition skew and consumer lag. With RabbitMQ, monitor unrouted messages, queue depth, consumer count, and binding health. The Event Publication Registry helps track incomplete externalization publications within the application; it does not replace broker metrics and observability tools.
 
-## Quy trình chọn routing key
+## Workflow for choosing a routing key
 
-Khi thêm một event cần externalize, thực hiện theo thứ tự:
+When adding an event that needs externalization, follow these steps in order:
 
-1. Xác định destination logic của event.
-2. Xác định consumer cần giữ thứ tự hoặc cần nhận cùng nhóm message.
-3. Chọn định danh ổn định đại diện cho nhóm đó, thường là aggregate ID nếu cần ordering theo aggregate.
-4. Khai báo key bằng target::key trong @Externalized, hoặc cấu hình qua EventExternalizationConfiguration.
-5. Nếu dùng SpEL, kiểm tra accessor và biểu thức trên event thực tế.
-6. Xác nhận adapter diễn giải key đúng với broker: Kafka message key hay AMQP routing key.
-7. Kiểm thử partition/binding và trường hợp key thiếu hoặc không hợp lệ.
-8. Theo dõi phân bố tải, thứ tự và tình trạng định tuyến sau triển khai.
+1. Identify the logical destination of the event.
+2. Identify consumers that require ordering or need to receive the same group of messages.
+3. Choose a stable identifier representing that group, typically the aggregate ID when per-aggregate ordering is needed.
+4. Declare the key using `target::key` in `@Externalized`, or configure it via `EventExternalizationConfiguration`.
+5. If using SpEL, verify accessors and expressions against real event instances.
+6. Verify that the adapter interprets the key properly for the broker: Kafka message key or AMQP routing key.
+7. Test partitioning/bindings and missing or invalid key cases.
+8. Monitor load distribution, ordering, and routing health after deployment.
 
-Routing key là một phần của hợp đồng giao sự kiện. Khi chọn key theo đơn vị nghiệp vụ cần xử lý, giữ giá trị ổn định và kiểm tra semantics của broker, các consumer có thể nhận message theo luồng phù hợp mà không làm publisher phụ thuộc trực tiếp vào topology hạ tầng.
+A routing key is part of the event delivery contract. By choosing keys aligned with the business unit of processing, keeping values stable, and verifying broker semantics, consumers can receive messages in the appropriate stream without coupling the publisher directly to infrastructure topology.
 
-## Tài liệu tham khảo
+## References
 
-- Spring Modulith Reference — Working with Application Events, phần Event Externalization: https://docs.spring.io/spring-modulith/reference/events.html
+- Spring Modulith Reference — Working with Application Events, Event Externalization section: https://docs.spring.io/spring-modulith/reference/events.html
 - Spring Modulith API — EventExternalizationConfiguration.Router: https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/events/EventExternalizationConfiguration.Router.html

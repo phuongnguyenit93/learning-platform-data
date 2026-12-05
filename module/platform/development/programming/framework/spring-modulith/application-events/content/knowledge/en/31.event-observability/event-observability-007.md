@@ -1,385 +1,385 @@
-# Theo dõi publication
+# Monitoring publications
 
-Trong module **SPRING_MODULITH_APPLICATION_EVENTS**, một application event có thể được giao đến nhiều listener thuộc các module khác nhau. Khi listener chạy bất đồng bộ, xử lý lỗi hoặc được phục hồi sau khi ứng dụng restart, chỉ biết publisher đã gọi `publishEvent` là chưa đủ để kết luận sự kiện đã được xử lý. Spring Modulith Event Publication Registry ghi nhận publication và theo dõi kết quả giao đến từng listener, tạo cơ sở để quan sát backlog, phát hiện publication bị kẹt và phục hồi công việc chưa hoàn tất.
+In the **SPRING_MODULITH_APPLICATION_EVENTS** module, a single application event can be delivered to multiple listeners belonging to different modules. When listeners run asynchronously, handle errors, or recover after an application restart, simply knowing that the publisher called `publishEvent` is not enough to conclude the event was processed. The Spring Modulith Event Publication Registry records publications and tracks delivery outcomes for each listener, providing the foundation to observe backlogs, detect stuck publications, and recover incomplete work.
 
-Theo dõi publication cần trả lời được ba câu hỏi: event nào đang chờ listener nào, nó đã chờ bao lâu và vì sao chưa hoàn tất. Từ đó nhóm vận hành có thể phân biệt tải tăng bình thường với lỗi thực sự, chọn đúng publication để điều tra hoặc resubmit và đo được chất lượng giao sự kiện theo yêu cầu nghiệp vụ.
+Monitoring publications needs to answer three questions: which event is waiting on which listener, how long it has been waiting, and why it is not yet complete. From there, operations teams can distinguish normal traffic spikes from real errors, select the right publications to investigate or resubmit, and measure event delivery quality against business requirements.
 
-## 1. Publication là gì?
+## 1. What is a publication?
 
-Khi một application event được phát, Spring Modulith có thể tạo một publication record cho từng listener phù hợp. Nếu event được giao cho ba listener, registry theo dõi ba publication riêng. Một listener hoàn tất không có nghĩa hai listener còn lại cũng đã hoàn tất.
+When an application event is published, Spring Modulith can create a publication record for each matching listener. If an event is delivered to three listeners, the registry tracks three separate publications. One listener completing does not mean the other two listeners have also completed.
 
-Ví dụ, Orders phát `OrderConfirmed`. Event được giao đến:
+For example, Orders publishes `OrderConfirmed`. The event is delivered to:
 
-- Inventory để tạo reservation.
-- Notification để gửi thông báo.
-- Analytics để cập nhật projection.
+- Inventory to create a reservation.
+- Notification to send a notification.
+- Analytics to update a projection.
 
-Registry theo dõi trạng thái giao event đến từng listener. Nếu Inventory hoàn tất nhưng Notification lỗi, publication của Inventory có thể đã hoàn tất trong khi publication của Notification vẫn chưa hoàn tất. Cách theo dõi theo listener giúp xác định chính xác chặng nào đang gặp vấn đề.
+The registry tracks event delivery status for each individual listener. If Inventory succeeds while Notification fails, Inventory's publication may be complete while Notification's publication remains incomplete. Per-listener tracking helps pinpoint exactly which leg is experiencing trouble.
 
-Cần phân biệt các khái niệm:
+Distinguish these concepts:
 
-| Khái niệm | Nội dung được theo dõi |
+| Concept | What is tracked |
 |---|---|
-| Application event | Sự thật nghiệp vụ được publisher công bố |
-| Event publication | Việc giao một event cụ thể đến một listener cụ thể |
-| Event Publication Registry | Trạng thái và dữ liệu phục vụ theo dõi/phục hồi publication |
-| Broker message | Message được gửi qua RabbitMQ, Kafka hoặc transport khác |
-| Business process | Quy trình nghiệp vụ có thể gồm nhiều event, command và service |
+| Application event | Business fact announced by the publisher |
+| Event publication | Delivery of one specific event to one specific listener |
+| Event Publication Registry | State and data supporting publication monitoring/recovery |
+| Broker message | Message sent through RabbitMQ, Kafka, or another transport |
+| Business process | Business workflow that may span multiple events, commands, and services |
 
-Publication hoàn tất chỉ xác nhận listener tương ứng đã hoàn thành theo semantics của registry. Nó không chứng minh toàn bộ quy trình nghiệp vụ đã kết thúc hoặc mọi hệ thống bên ngoài đã đồng bộ.
+A completed publication only confirms that the corresponding listener finished according to the registry's semantics. It does not prove the entire business process is over or that all external systems are synchronized.
 
-## 2. Event Publication Registry ghi nhận điều gì?
+## 2. What does the Event Publication Registry record?
 
-Registry cần giữ đủ thông tin để xác định publication nào được tạo, listener nào nhận và publication đã hoàn tất hay chưa. Các trường lưu trữ cụ thể phụ thuộc implementation và phiên bản Spring Modulith, nhưng về mặt vận hành thường cần những thông tin tương đương:
+The registry needs enough information to identify which publication was created, which listener receives it, and whether the publication is complete. Exact stored fields depend on the implementation and Spring Modulith version, though operationally equivalent information is generally needed:
 
-- Thời điểm publication được tạo.
-- Định danh hoặc mô tả listener đích.
-- Loại event và dữ liệu cần thiết để giao lại.
-- Thời điểm hoàn tất nếu listener xử lý thành công.
-- Thông tin phục vụ phân biệt publication đang chờ và publication đã hoàn tất.
+- Timestamp when the publication was created.
+- Identifier or descriptor of the target listener.
+- Event type and data needed for redelivery.
+- Completion timestamp if the listener succeeded.
+- Information to distinguish pending publications from completed ones.
 
-Với persistent registry, dữ liệu publication được lưu trong kho bền vững thay vì chỉ nằm trong bộ nhớ. Nhờ đó, ứng dụng có thể tìm các publication chưa hoàn tất sau khi listener lỗi hoặc tiến trình restart, tùy cấu hình và khả năng phục hồi của implementation.
+With a persistent registry, publication data is stored in durable storage rather than only in memory. Consequently, the application can locate incomplete publications after listener errors or process restarts, depending on configuration and the implementation's recovery capabilities.
 
-Không nên phụ thuộc trực tiếp vào tên bảng, tên cột hoặc schema nội bộ của registry để xây dashboard hay viết truy vấn vận hành lâu dài. Những chi tiết đó có thể thay đổi theo phiên bản hoặc implementation. Ưu tiên API, actuator integration và metric được Spring Modulith hỗ trợ ở phiên bản đang dùng.
+Do not depend directly on internal table names, column names, or internal schemas of the registry to build dashboards or long-lived operational queries. Those details may change across versions or implementations. Prefer APIs, actuator integrations, and metrics supported by the Spring Modulith version in use.
 
-## 3. Vòng đời publication
+## 3. Publication lifecycle
 
-Có thể hình dung vòng đời publication qua các bước:
+The publication lifecycle can be visualized through these steps:
 
-1. Publisher phát application event.
-2. Registry ghi nhận publication cho từng listener phù hợp.
-3. Listener được gọi theo cơ chế đồng bộ hoặc bất đồng bộ đã cấu hình.
-4. Listener xử lý thành công.
-5. Registry ghi nhận publication hoàn tất.
-6. Publication đã hoàn tất được giữ lại hoặc dọn dẹp theo chính sách retention.
+1. The publisher emits an application event.
+2. The registry records a publication for each matching listener.
+3. The listener is invoked via the configured synchronous or asynchronous mechanism.
+4. The listener processes successfully.
+5. The registry marks the publication complete.
+6. Completed publications are retained or cleaned up per retention policy.
 
-Nếu listener ném exception hoặc tiến trình dừng trước khi registry ghi nhận hoàn tất, publication có thể vẫn ở trạng thái chưa hoàn tất và được xem xét để phục hồi.
+If a listener throws an exception or the process stops before the registry records completion, the publication may remain incomplete and become a candidate for recovery.
 
-Sơ đồ khái niệm:
+Conceptual diagram:
 
 ~~~mermaid
 flowchart TD
-    A[Publisher phát event] --> B[Registry ghi publication theo listener]
-    B --> C[Listener nhận event]
-    C --> D{Xử lý thành công?}
-    D -- Có --> E[Đánh dấu publication hoàn tất]
-    D -- Không --> F[Publication còn chưa hoàn tất]
-    F --> G[Quan sát, phân loại lỗi]
-    G --> H[Khắc phục và resubmit có kiểm soát]
+    A[Publisher emits event] --> B[Registry records publication per listener]
+    B --> C[Listener receives event]
+    C --> D{Processing succeeded?}
+    D -- Yes --> E[Mark publication complete]
+    D -- No --> F[Publication remains incomplete]
+    F --> G[Observe and classify error]
+    G --> H[Remediate and resubmit with control]
     H --> C
-    E --> I[Retention và cleanup]
+    E --> I[Retention and cleanup]
 ~~~
 
-Với listener bất đồng bộ, thời gian từ khi publication được ghi nhận đến khi listener hoàn tất có thể dài hơn thời gian xử lý thực tế vì publication phải chờ executor hoặc tài nguyên phía sau. Do đó cần đo cả tuổi publication và thời gian xử lý listener.
+With asynchronous listeners, the time from when a publication is recorded until the listener completes can exceed actual processing time because the publication must wait on an executor or downstream resources. Therefore, measure both publication age and listener processing duration.
 
-## 4. Publication được tạo cho từng listener
+## 4. Publications created per listener
 
-Một event có thể có nhiều listener, mỗi listener có thời gian xử lý và yêu cầu độ tin cậy khác nhau. Vì vậy, không nên chỉ thống kê số event đã phát.
+An event can have multiple listeners, each with different processing times and reliability requirements. Thus, do not only count published events.
 
-Ví dụ:
+Example:
 
-| Event | Listener | Trạng thái |
+| Event | Listener | Status |
 |---|---|---|
-| OrderConfirmed | InventoryListener | Hoàn tất |
-| OrderConfirmed | NotificationListener | Chưa hoàn tất |
-| OrderConfirmed | AnalyticsListener | Hoàn tất |
+| OrderConfirmed | InventoryListener | Complete |
+| OrderConfirmed | NotificationListener | Incomplete |
+| OrderConfirmed | AnalyticsListener | Complete |
 
-Trong ví dụ này, event đã được phát và hai listener đã xử lý xong. NotificationListener vẫn còn publication cần theo dõi. Nếu dashboard chỉ hiển thị “OrderConfirmed đã phát”, nhóm vận hành có thể bỏ sót công việc đang kẹt.
+In this example, the event was published and two listeners finished. NotificationListener still has a publication requiring attention. If a dashboard only shows "OrderConfirmed published", the operations team could miss stuck work.
 
-Nên phân nhóm publication theo:
+Group publications by:
 
-- Listener hoặc module nhận.
+- Receiving listener or module.
 - Event type.
-- Trạng thái hoàn tất/chưa hoàn tất.
-- Tuổi publication.
-- Môi trường và instance phát sinh.
-- Correlation ID hoặc business ID nếu metadata được thiết kế để truy vết.
+- Complete/incomplete status.
+- Publication age.
+- Environment and originating instance.
+- Correlation ID or business ID if metadata is designed for traceability.
 
-Tránh dùng payload nhạy cảm làm nhãn metric. Event type và listener identifier thường đủ để tổng hợp; business ID có thể được dùng trong log hoặc công cụ tra cứu có phân quyền.
+Avoid using sensitive payloads as metric labels. Event type and listener identifier are usually sufficient for aggregation; business IDs can be used in logs or access-controlled lookup tools.
 
-## 5. Theo dõi publication chưa hoàn tất
+## 5. Monitoring incomplete publications
 
-Publication chưa hoàn tất là tín hiệu chính để phát hiện listener chậm hoặc thất bại. Tuy nhiên, không phải mọi publication chưa hoàn tất đều là lỗi. Một publication vừa được tạo có thể đang chờ executor hoặc listener đang thực hiện công việc bình thường.
+Incomplete publications are the primary signal for detecting slow or failing listeners. However, not every incomplete publication is an error. A newly created publication may simply be waiting on an executor or have a listener currently doing normal work.
 
-Cần theo dõi ít nhất:
+Track at least:
 
-- Tổng số publication chưa hoàn tất.
-- Số publication chưa hoàn tất theo listener.
-- Tuổi của publication cũ nhất.
-- Phân bố tuổi theo các khoảng thời gian.
-- Tốc độ tạo publication và tốc độ hoàn tất.
-- Số publication tồn tại lâu hơn ngân sách độ trễ của nghiệp vụ.
+- Total number of incomplete publications.
+- Incomplete publications by listener.
+- Age of the oldest publication.
+- Age distribution across time buckets.
+- Publication creation rate and completion rate.
+- Number of publications sitting longer than the business latency budget.
 
-Tuổi publication nên được tính từ thời điểm registry ghi nhận publication đến thời điểm hiện tại. Với từng listener, đặt ngưỡng riêng. Listener gửi email có thể chấp nhận chậm hơn listener cập nhật reservation tồn kho.
+Publication age should be measured from when the registry recorded the publication to the current time. Set separate thresholds per listener. An email-sending listener may tolerate more latency than an inventory reservation listener.
 
-Ví dụ ngưỡng minh họa:
+Illustrative threshold example:
 
 | Listener | Warning | Critical |
 |---|---:|---:|
-| InventoryListener | 5 giây | 30 giây |
-| NotificationListener | 1 phút | 10 phút |
-| AnalyticsListener | 2 phút | 15 phút |
+| InventoryListener | 5 seconds | 30 seconds |
+| NotificationListener | 1 minute | 10 minutes |
+| AnalyticsListener | 2 minutes | 15 minutes |
 
-Các con số chỉ để minh họa cách phân loại. Ngưỡng thực tế phải dựa trên SLO và tác động nghiệp vụ, không sao chép nguyên trạng giữa các hệ thống.
+These numbers only illustrate classification. Actual thresholds must be based on SLOs and business impact, never copied verbatim between systems.
 
-## 6. Phân biệt backlog bình thường với publication bị kẹt
+## 6. Distinguishing normal backlog from stuck publications
 
-Một backlog tăng không tự động có nghĩa listener bị lỗi. Khi lưu lượng event tăng đột biến, số publication chưa hoàn tất có thể tăng rồi giảm sau khi tải trở lại bình thường.
+A rising backlog does not automatically mean listeners are failing. During a sudden traffic spike, incomplete publications may climb and then drain once load returns to normal.
 
-Nên kết hợp nhiều tín hiệu:
+Combine multiple signals:
 
-| Tín hiệu | Cách diễn giải |
+| Signal | Interpretation |
 |---|---|
-| Backlog tăng nhưng completion rate cũng tăng | Consumer có thể đang xử lý đợt tải lớn |
-| Backlog tăng liên tục, completion rate thấp | Có thể listener hoặc downstream đang nghẽn |
-| Một publication có tuổi rất lớn | Có thể là lỗi đơn lẻ, poison event hoặc listener bị treo |
-| Nhiều publication cùng listener cùng tăng tuổi | Có thể lỗi ở listener hoặc dependency chung |
-| Publication mới hoàn tất bình thường nhưng một nhóm event cũ còn lại | Có thể có dữ liệu lỗi hoặc một nhánh xử lý đặc biệt |
-| Retry tăng đồng thời với latency tăng | Có thể downstream lỗi hoặc retry storm |
+| Backlog grows while completion rate also grows | Consumers may be working through a burst of load |
+| Backlog grows continuously, completion rate stays low | Listener or downstream may be bottlenecked |
+| A single publication has a very high age | Possible isolated error, poison event, or hung listener |
+| Multiple publications for the same listener age together | Possible issue in the listener or a shared dependency |
+| New publications complete normally while an old cluster remains | Possible bad data or a specific execution branch |
+| Retries climb alongside rising latency | Possible downstream outage or retry storm |
 
-Đừng cảnh báo chỉ dựa vào tổng backlog. Kết hợp oldest publication age, tốc độ hoàn tất, tỷ lệ lỗi và phân nhóm listener sẽ giúp giảm cảnh báo giả.
+Do not alert on total backlog alone. Combining oldest publication age, completion rate, error ratio, and listener grouping reduces false alarms.
 
-## 7. Đo latency và throughput
+## 7. Measuring latency and throughput
 
-Để hiểu chất lượng giao sự kiện, cần đo thời gian và tốc độ ở từng chặng.
+To understand event delivery quality, measure time and throughput at each stage.
 
-Các mốc hữu ích:
+Useful timestamps:
 
-- `publishedAt`: thời điểm event được phát hoặc publication được ghi nhận theo định nghĩa metric của hệ thống.
-- `listenerStartedAt`: thời điểm listener bắt đầu xử lý.
-- `listenerCompletedAt`: thời điểm listener hoàn tất.
-- `resubmittedAt`: thời điểm publication được gửi lại nếu có.
-- `observedAt`: thời điểm metric hoặc log được ghi nhận.
+- `publishedAt`: time when the event was published or the publication was recorded per the system's metric definition.
+- `listenerStartedAt`: time when the listener starts processing.
+- `listenerCompletedAt`: time when the listener finishes.
+- `resubmittedAt`: time when the publication was resent, if applicable.
+- `observedAt`: time when the metric or log was recorded.
 
-Không phải mọi mốc đều được registry lưu trực tiếp. Có thể bổ sung instrumentation tại listener hoặc lớp quan sát để đo phần thời gian còn thiếu.
+Not all timestamps are stored directly by the registry. Additional instrumentation can be added at listeners or observation layers to capture missing intervals.
 
-Các metric nên có:
+Metrics to maintain:
 
-| Metric | Ý nghĩa |
+| Metric | Meaning |
 |---|---|
-| Publication created rate | Số publication mới theo thời gian |
-| Publication completion rate | Số publication hoàn tất theo thời gian |
-| Incomplete publication count | Số publication chưa hoàn tất |
-| Oldest incomplete publication age | Tuổi publication cũ nhất |
-| Publication completion latency | Thời gian từ khi tạo đến khi hoàn tất |
-| Listener processing duration | Thời gian listener thực sự xử lý |
-| Resubmission count | Số lần publication được gửi lại |
-| Failure count/rate | Số publication lỗi theo listener/event type |
+| Publication created rate | New publications over time |
+| Publication completion rate | Completed publications over time |
+| Incomplete publication count | Current number of incomplete publications |
+| Oldest incomplete publication age | Age of the oldest publication |
+| Publication completion latency | Time from creation to completion |
+| Listener processing duration | Time the listener spends actually processing |
+| Resubmission count | Number of times publications were resent |
+| Failure count/rate | Failed publications by listener/event type |
 
-Theo dõi p50, p95 và p99 thay vì chỉ average. Average có thể che giấu một nhóm nhỏ publication bị kẹt nhiều giờ. Với luồng quan trọng, oldest incomplete age và p99 thường có giá trị vận hành cao.
+Track p50, p95, and p99 instead of averages alone. Averages can mask a small group of publications stuck for hours. For critical flows, oldest incomplete age and p99 usually carry high operational value.
 
-## 8. Sử dụng Event Publication Registry trong Spring Modulith
+## 8. Using the Event Publication Registry in Spring Modulith
 
-Spring Modulith cung cấp Event Publication Registry để ghi nhận và theo dõi publication đến listener. Ứng dụng nên sử dụng persistence implementation phù hợp nếu cần phục hồi sau restart hoặc muốn quan sát backlog qua nhiều lần triển khai.
+Spring Modulith provides the Event Publication Registry to record and track publications to listeners. Applications should use an appropriate persistence implementation if recovery after restarts is needed or if backlogs must be observed across deployments.
 
-Một số điểm cấu hình cần xác minh theo phiên bản đang sử dụng:
+Configuration points to verify for the version in use:
 
-- Registry implementation được tạo và đăng ký đúng.
-- Database schema cần thiết đã được khởi tạo hoặc migration.
-- Registry và transaction nghiệp vụ dùng transaction manager phù hợp nếu cần publication được ghi cùng transaction.
-- Listener được nhận diện ổn định để publication có thể được liên kết với đúng listener.
-- Cơ chế dọn publication hoàn tất không xóa dữ liệu còn cần cho vận hành hoặc audit.
-- Quyền đọc dữ liệu publication chỉ cấp cho thành phần vận hành cần thiết.
+- The registry implementation is created and registered properly.
+- Required database schemas are initialized or migrated.
+- The registry and business logic use compatible transaction managers if publications must be recorded in the same transaction.
+- Listeners have stable identifiers so publications map back to the right listener.
+- Cleanup mechanisms for completed publications do not delete data still needed for operations or auditing.
+- Read access to publication data is granted only to necessary operational components.
 
-Spring Modulith có API hỗ trợ truy vấn publication chưa hoàn tất và các tiện ích phục hồi publication. Tên phương thức, loại bean và cách tích hợp actuator có thể thay đổi theo phiên bản. Hãy dùng API được cung cấp bởi dependency đang chạy thay vì tự truy vấn schema nội bộ hoặc sao chép ví dụ từ phiên bản khác.
+Spring Modulith provides APIs to query incomplete publications and utilities to recover publications. Method names, bean types, and actuator integrations may vary across versions. Use the API provided by your running dependency instead of querying internal schemas directly or copying examples from another version.
 
-## 9. Phục hồi publication chưa hoàn tất
+## 9. Recovering incomplete publications
 
-Khi phát hiện publication chưa hoàn tất, cần phân loại nguyên nhân trước khi resubmit. Gửi lại hàng loạt mà không hiểu lỗi có thể làm tăng tải hoặc lặp lại tác dụng phụ.
+When incomplete publications are discovered, classify the root cause before resubmitting. Bulk resubmission without understanding the error can amplify load or repeat side effects.
 
-Một quy trình phục hồi:
+A recovery workflow:
 
-1. Xác định listener, event type và tuổi publication.
-2. Kiểm tra log/trace của lần xử lý trước.
-3. Phân loại lỗi: tạm thời, dữ liệu không hợp lệ, lỗi nghiệp vụ hay lỗi cấu hình.
-4. Khắc phục nguyên nhân gốc.
-5. Chọn publication phù hợp theo listener, thời gian hoặc điều kiện nghiệp vụ.
-6. Resubmit với giới hạn và theo dõi kết quả.
-7. Xác minh publication hoàn tất và tác dụng phụ nghiệp vụ không bị lặp.
+1. Identify the affected listener, event type, and publication age.
+2. Inspect logs/traces from the previous execution attempt.
+3. Classify the error: transient, invalid data, business error, or configuration bug.
+4. Fix the root cause.
+5. Select matching publications by listener, time window, or business criteria.
+6. Resubmit with throttling/limits and monitor the results.
+7. Verify publications complete and business side effects were not duplicated.
 
-Spring Modulith cung cấp các abstraction phục vụ resubmit publication chưa hoàn tất; tùy phiên bản, có thể thao tác qua API phục hồi tương ứng hoặc actuator integration. Cần xác minh đúng semantics và phạm vi lọc trước khi vận hành.
+Spring Modulith provides abstractions for resubmitting incomplete publications; depending on the version, this can be invoked via the corresponding recovery API or actuator integration. Verify exact semantics and filter scopes before operating.
 
-Không nên tự động resubmit liên tục một publication có payload không thể deserialize hoặc listener luôn thất bại vì lỗi nghiệp vụ. Những trường hợp này cần cách ly, sửa dữ liệu hoặc quy trình xử lý thủ công.
+Do not continuously auto-resubmit a publication whose payload cannot deserialize or whose listener always fails due to a business error. Those cases need isolation, data repair, or manual handling workflows.
 
-## 10. Idempotency khi resubmit
+## 10. Idempotency during resubmission
 
-Resubmit có thể khiến listener chạy lại sau khi một phần tác dụng phụ đã xảy ra. Ví dụ listener gọi API ngoài thành công nhưng process dừng trước khi registry ghi nhận hoàn tất. Khi publication được gửi lại, API có thể bị gọi lần nữa.
+Resubmission can cause a listener to run again after part of its side effects already occurred. For example, a listener calls an external API successfully, then the process crashes before the registry records completion. When the publication is resent, the API could be called again.
 
-Vì vậy:
+Therefore:
 
-- Listener cần idempotent đối với event ID hoặc business operation ID.
-- Thay đổi database và inbox record nên nằm trong cùng transaction.
-- API ngoài nên nhận idempotency key ổn định nếu hỗ trợ.
-- Không tạo event ID mới cho cùng một lần phát lại.
-- Với tác dụng phụ không thể đảo ngược, cần trạng thái tiến trình và đối soát.
-- Resubmit phải giữ metadata cần thiết để truy vết.
+- Listeners must be idempotent with respect to event ID or business operation ID.
+- Database changes and inbox records should participate in the same transaction.
+- External APIs should receive a stable idempotency key if supported.
+- Do not generate a new event ID for a redelivery of the same publication.
+- For irreversible side effects, maintain progress state and reconciliation.
+- Resubmissions must preserve metadata needed for traceability.
 
-Publication Registry theo dõi trạng thái giao đến listener; nó không thay thế inbox pattern và không tự bảo đảm exactly-once side effect.
+The Publication Registry tracks delivery status to listeners; it does not replace the inbox pattern and does not guarantee exactly-once side effects on its own.
 
-## 11. Quan sát bằng log và trace
+## 11. Observing via logs and traces
 
-Metric cho biết xu hướng tổng thể; log và trace giúp tìm một publication cụ thể. Nên liên kết các chặng bằng metadata ổn định.
+Metrics reveal overall trends; logs and traces help locate a specific publication. Connect stages using stable metadata.
 
-Các trường có thể ghi:
+Fields worth recording:
 
 - Event ID.
 - Event type.
 - Listener identifier.
-- Publication ID nếu có trong API/implementation.
-- Correlation ID và causation ID.
-- Aggregate/business ID khi được phép.
-- Thời điểm bắt đầu, kết thúc và thời gian xử lý.
-- Kết quả: completed, failed hoặc resubmitted.
-- Exception class và mã lỗi đã chuẩn hóa.
+- Publication ID if exposed by the API/implementation.
+- Correlation ID and causation ID.
+- Aggregate/business ID when permitted.
+- Start time, end time, and processing duration.
+- Outcome: completed, failed, or resubmitted.
+- Exception class and standardized error code.
 
-Không ghi toàn bộ payload vào log mặc định. Payload có thể chứa dữ liệu cá nhân, thông tin thanh toán hoặc bí mật. Dùng event ID và correlation ID để truy xuất dữ liệu qua công cụ có phân quyền.
+Do not log full payloads by default. Payloads can contain personal data, payment details, or secrets. Use event ID and correlation ID to look up data through access-controlled tools.
 
-Trace nên có span cho việc phát event và xử lý listener nếu instrumentation của ứng dụng hỗ trợ. Với listener bất đồng bộ, trace context cần được truyền qua executor hoặc transport theo cơ chế tương ứng; không giả định thread-local context tự động tồn tại sau khi đổi thread hoặc restart.
+Traces should include spans for event publication and listener execution if application instrumentation supports it. For asynchronous listeners, trace context must propagate across the executor or transport via the corresponding mechanism; do not assume thread-local context automatically survives thread switches or restarts.
 
-## 12. Metrics, Actuator và dashboard
+## 12. Metrics, Actuator, and dashboards
 
-Spring Boot Actuator và Micrometer có thể được dùng để công bố health, metric và thông tin vận hành. Spring Modulith có tích hợp quan sát cho các thành phần event ở những phiên bản và cấu hình phù hợp.
+Spring Boot Actuator and Micrometer can be used to expose health, metrics, and operational information. Spring Modulith provides observability integrations for event components in matching versions and configurations.
 
-Khi bật endpoint hoặc metric, cần kiểm tra:
+When enabling endpoints or metrics, verify:
 
-- Dependency actuator/observability tương ứng đã được thêm.
-- Endpoint được expose có chủ đích.
-- Endpoint quản trị được bảo vệ bằng authentication và authorization.
-- Metric được export đến hệ thống giám sát.
-- Tag có cardinality giới hạn.
-- Thông tin event/payload nhạy cảm không bị expose ra endpoint công khai.
+- Relevant actuator/observability dependencies are added.
+- Endpoints are exposed intentionally.
+- Administrative endpoints are protected by authentication and authorization.
+- Metrics are exported to the monitoring system.
+- Tags have bounded cardinality.
+- Sensitive event/payload information is not exposed on public endpoints.
 
-Không mở endpoint resubmit hoặc quản trị publication ra internet. Endpoint chỉ đọc cũng có thể làm lộ event type, listener, business identifier hoặc trạng thái xử lý nội bộ.
+Do not expose resubmission or publication management endpoints to the public internet. Even read-only endpoints can reveal event types, listeners, business identifiers, or internal processing state.
 
-Dashboard nên có các góc nhìn:
+Dashboards should provide these views:
 
-1. Tổng quan publication mới, hoàn tất và chưa hoàn tất.
-2. Backlog và oldest age theo listener.
-3. Completion latency p50/p95/p99 theo event type.
-4. Retry/resubmit và failure rate.
-5. Top listener có publication tồn đọng lâu nhất.
-6. Số publication cần can thiệp thủ công.
-7. Tình trạng database registry và dung lượng lưu trữ.
+1. Overview of new, completed, and incomplete publications.
+2. Backlog and oldest age by listener.
+3. Completion latency p50/p95/p99 by event type.
+4. Retry/resubmit counts and failure rates.
+5. Top listeners with the oldest lingering publications.
+6. Publications requiring manual intervention.
+7. Registry database health and storage capacity.
 
-## 13. Retention và cleanup publication đã hoàn tất
+## 13. Retention and cleanup of completed publications
 
-Publication đã hoàn tất vẫn có thể cần được giữ trong một khoảng thời gian để điều tra, audit hoặc đối chiếu sau sự cố. Tuy nhiên, lưu vô thời hạn có thể làm bảng registry tăng nhanh, ảnh hưởng index và truy vấn.
+Completed publications may still need to be retained for a period for investigation, auditing, or post-incident reconciliation. However, keeping them indefinitely can bloat registry tables, degrading indexes and queries.
 
-Chính sách retention cần xác định:
+Retention policies should define:
 
-- Thời gian giữ publication đã hoàn tất.
-- Publication chưa hoàn tất có được giữ vô thời hạn cho đến khi xử lý hay chuyển sang quarantine sau một ngưỡng.
-- Ai được phép cleanup.
-- Cleanup chạy theo batch hay theo lịch.
-- Cách bảo đảm cleanup không xóa publication đang được xử lý.
-- Yêu cầu audit và khả năng điều tra sau khi dữ liệu bị xóa.
+- How long completed publications are kept.
+- Whether incomplete publications are kept indefinitely until handled or moved to quarantine after a threshold.
+- Who is authorized to run cleanup.
+- Whether cleanup runs in batches or on a schedule.
+- How to guarantee cleanup does not delete publications currently being processed.
+- Audit requirements and investigability after data is purged.
 
-Không xóa publication chưa hoàn tất chỉ để giảm backlog. Với publication đã hoàn tất, chỉ cleanup khi hết thời gian lưu cần thiết và có thể khôi phục hoặc truy vết theo chính sách.
+Do not delete incomplete publications just to reduce backlog. For completed publications, clean up only after the required retention window expires and recovery or traceability needs are satisfied by policy.
 
-Không nên viết job trực tiếp xóa hàng trong bảng nội bộ của registry nếu Spring Modulith cung cấp abstraction cleanup phù hợp. Schema nội bộ có thể thay đổi và xóa trực tiếp có thể phá vỡ trạng thái mà framework quản lý.
+Do not write jobs that directly delete rows from internal registry tables if Spring Modulith provides a suitable cleanup abstraction. Internal schemas can change and direct deletion can corrupt framework-managed state.
 
-## 14. Phân biệt publication với outbox và broker lag
+## 14. Distinguishing publications from outbox and broker lag
 
-Trong kiến trúc có externalization, có thể có nhiều nơi chứa công việc đang chờ:
+In architectures with externalization, pending work can accumulate in multiple places:
 
-| Thành phần | Điều đang chờ | Chỉ số nên theo dõi |
+| Component | What is waiting | Indicators to monitor |
 |---|---|---|
-| Event Publication Registry | Listener nội bộ chưa hoàn tất | Incomplete publication count, oldest age |
-| Outbox | Message đã ghi nhưng relay chưa gửi | Outbox backlog, oldest outbox age |
-| RabbitMQ queue | Message chưa được consumer ack | Ready/unacked, consumer count |
-| Kafka consumer group | Consumer chưa xử lý đến offset mới | Consumer lag |
-| Projection store | Dữ liệu đọc chưa cập nhật đến event/version mới | Projection watermark/freshness |
+| Event Publication Registry | Internal listener has not completed | Incomplete publication count, oldest age |
+| Outbox | Message written but not yet sent by relay | Outbox backlog, oldest outbox age |
+| RabbitMQ queue | Message not yet acknowledged by consumer | Ready/unacked, consumer count |
+| Kafka consumer group | Consumer has not yet processed up to latest offset | Consumer lag |
+| Projection store | Read data not yet updated to latest event/version | Projection watermark/freshness |
 
-Không gộp các con số này thành một metric “event pending” duy nhất. Một publication có thể đã hoàn tất ở chặng nội bộ trong khi message broker vẫn còn chờ consumer. Ngược lại, outbox relay có thể đã gửi message nhưng consumer vẫn chưa cập nhật projection.
+Do not merge these figures into a single "event pending" metric. A publication may be complete on the internal leg while the message broker is still waiting for consumers. Conversely, the outbox relay may have sent the message while the consumer has not updated the projection yet.
 
-Đặt dashboard và SLO riêng cho từng ranh giới. Dùng event ID/correlation ID để liên kết cùng một luồng khi cần điều tra.
+Create separate dashboards and SLOs for each boundary. Use event ID or correlation ID to tie the same flow together when investigating.
 
-## 15. Xử lý publication tồn tại lâu
+## 15. Handling long-lived publications
 
-Khi publication vượt ngưỡng tuổi, hãy dùng runbook nhất quán:
+When publications cross age thresholds, follow a consistent runbook:
 
-1. Xác định listener và event type bị ảnh hưởng.
-2. Xem publication cũ nhất và nhóm publication cùng thời điểm.
-3. Kiểm tra listener có đang chạy, executor có backlog hoặc dependency có lỗi không.
-4. Đọc exception đã chuẩn hóa và trace liên quan.
-5. Xác định event có payload hợp lệ và schema còn được hỗ trợ không.
-6. Kiểm tra listener có tác dụng phụ đã thực hiện một phần hay chưa.
-7. Khắc phục dependency hoặc dữ liệu trước khi resubmit.
-8. Resubmit một nhóm nhỏ có chọn lọc.
-9. Theo dõi completion rate và oldest age sau phục hồi.
-10. Ghi audit về quyết định resubmit, người thực hiện và kết quả.
+1. Identify the affected listener and event type.
+2. Inspect the oldest publication and the cluster of publications from the same timeframe.
+3. Check whether the listener is running, the executor has a backlog, or a dependency is failing.
+4. Read standardized exceptions and related traces.
+5. Verify the event has a valid payload and its schema is still supported.
+6. Check whether the listener already executed partial side effects.
+7. Fix the dependency or data issue before resubmitting.
+8. Selectively resubmit a small batch.
+9. Monitor completion rate and oldest age after recovery.
+10. Log an audit trail of the resubmission decision, operator, and outcome.
 
-Nếu một publication liên tục thất bại, chuyển sang quarantine hoặc manual review theo quy trình của hệ thống. Không để resubmit tự động tạo retry storm.
+If a publication fails repeatedly, move it to quarantine or manual review per system procedure. Do not let automatic resubmission trigger a retry storm.
 
-## 16. Bảo mật thông tin publication
+## 16. Securing publication information
 
-Dữ liệu registry có thể chứa payload đã serialize hoặc metadata nhạy cảm. Cần áp dụng quyền tối thiểu:
+Registry data can contain serialized payloads or sensitive metadata. Apply least privilege:
 
-- Chỉ service cần thiết được đọc/ghi registry.
-- Quyền resubmit và cleanup tách biệt với quyền xem dashboard.
-- Endpoint actuator được bảo vệ.
-- Log và metric không chứa payload nhạy cảm hoặc identifier có cardinality quá cao.
-- Database registry có backup, mã hóa và retention phù hợp.
-- Công cụ vận hành ghi audit khi xem, resubmit hoặc xóa publication nếu dữ liệu yêu cầu.
+- Only necessary services may read/write the registry.
+- Separate resubmission and cleanup permissions from dashboard viewing permissions.
+- Protect actuator endpoints.
+- Keep sensitive payloads and excessively high-cardinality identifiers out of logs and metrics.
+- Apply appropriate backups, encryption, and retention to the registry database.
+- Operational tools should audit viewing, resubmitting, or deleting publications when data sensitivity requires it.
 
-Nếu payload được lưu lâu hơn dữ liệu domain, cần đánh giá rủi ro dữ liệu cũ còn tồn tại trong registry. Chính sách retention phải tính cả publication chưa hoàn tất và backup.
+If payloads are stored longer than domain data, assess the risk of stale data lingering in the registry. Retention policies must account for both incomplete publications and backups.
 
-## 17. Ví dụ tình huống vận hành
+## 17. Operational scenario example
 
-Giả sử Orders phát OrderConfirmed cho ba listener. Dashboard cho thấy:
+Suppose Orders emits OrderConfirmed to three listeners. The dashboard shows:
 
 | Listener | Incomplete | Oldest age | Completion rate |
 |---|---:|---:|---:|
 | InventoryListener | 0 | — | 120/s |
-| NotificationListener | 42 | 8 phút | 2/s |
-| AnalyticsListener | 3 | 12 giây | 35/s |
+| NotificationListener | 42 | 8 minutes | 2/s |
+| AnalyticsListener | 3 | 12 seconds | 35/s |
 
-Inventory hoạt động bình thường. Notification có backlog lớn và tuổi publication cao; Analytics chỉ có một số publication mới đang chờ.
+Inventory is operating normally. Notification has a large backlog and high publication age; Analytics only has a few recent publications waiting.
 
-Runbook nên tập trung vào NotificationListener: kiểm tra email provider, rate limit, executor và exception. Không resubmit toàn bộ publication của mọi listener. Sau khi provider phục hồi, có thể resubmit có chọn lọc theo listener và theo lô nhỏ, sau đó theo dõi backlog giảm.
+The runbook should focus on NotificationListener: inspect the email provider, rate limits, executor, and exceptions. Do not resubmit all publications across every listener. Once the provider recovers, selectively resubmit by listener in small batches and monitor the backlog draining.
 
-Nếu NotificationListener đã gửi email nhưng lỗi trước khi registry ghi nhận hoàn tất, resubmit có thể gửi email trùng. Listener cần inbox hoặc một notification operation key ổn định để ngăn gửi lặp. Registry cho biết publication chưa hoàn tất; idempotency bảo vệ tác dụng phụ.
+If NotificationListener already sent an email but crashed before the registry recorded completion, resubmitting could send a duplicate email. The listener needs an inbox or a stable notification operation key to prevent duplicate sends. The registry shows the publication is incomplete; idempotency protects side effects.
 
-## 18. Kiểm thử khả năng theo dõi publication
+## 18. Testing publication observability
 
-Nên kiểm tra không chỉ listener có được gọi mà cả registry ghi nhận trạng thái đúng.
+Tests should verify not only that listeners are invoked, but also that the registry records accurate state.
 
-Các trường hợp:
+Cases to cover:
 
-- Event tạo publication cho đúng tập listener.
-- Listener hoàn tất thì publication tương ứng được đánh dấu hoàn tất.
-- Listener lỗi thì publication còn được nhận diện là chưa hoàn tất.
-- Publication chưa hoàn tất vẫn tồn tại sau khi ứng dụng restart với persistent registry.
-- Resubmit đúng publication đưa listener chạy lại.
-- Publication đã hoàn tất không bị resubmit ngoài ý muốn.
-- Một listener hoàn tất không làm publication của listener khác bị đánh dấu hoàn tất.
-- Cleanup chỉ tác động đến publication đủ điều kiện.
-- Metric phản ánh backlog và completion latency.
-- Endpoint quan sát/resubmit được bảo vệ theo quyền.
-- Retry hoặc resubmit không gây tác dụng phụ kép.
+- An event creates publications for the right set of listeners.
+- When a listener completes, its corresponding publication is marked complete.
+- When a listener errors, the publication remains identifiable as incomplete.
+- Incomplete publications survive an application restart with a persistent registry.
+- Resubmitting a specific publication invokes the listener again.
+- Completed publications are not unintentionally resubmitted.
+- One listener completing does not mark another listener's publication complete.
+- Cleanup affects only eligible publications.
+- Metrics reflect backlog and completion latency.
+- Observation/resubmission endpoints are protected by authorization.
+- Retries or resubmissions do not cause duplicate side effects.
 
-Integration test cần dùng persistence implementation phù hợp và transaction manager thực tế của ứng dụng. Mock registry có thể kiểm tra cách gọi API nhưng không chứng minh persistence, restart recovery hoặc transaction boundary.
+Integration tests must use an appropriate persistence implementation and the application's real transaction manager. Mocking the registry can test API calls, but does not prove persistence, restart recovery, or transaction boundaries.
 
-## 19. Checklist triển khai
+## 19. Implementation checklist
 
-- [ ] Registry implementation phù hợp với nhu cầu phục hồi đã được cấu hình.
-- [ ] Publication được theo dõi riêng theo từng listener.
-- [ ] Đã xác định trạng thái hoàn tất và chưa hoàn tất theo semantics của phiên bản.
-- [ ] Có metric số publication chưa hoàn tất và tuổi publication cũ nhất.
-- [ ] Có completion latency p50/p95/p99 và throughput.
-- [ ] Dashboard phân nhóm theo listener và event type.
-- [ ] Log/trace có event ID, listener và correlation ID.
-- [ ] Có cảnh báo theo SLO, không chỉ theo tổng backlog.
-- [ ] Có runbook điều tra publication cũ và resubmit có chọn lọc.
-- [ ] Listener idempotent trước redelivery/resubmit.
-- [ ] Có chính sách retention và cleanup rõ ràng.
-- [ ] Không truy vấn/xóa schema nội bộ theo cách phụ thuộc implementation.
-- [ ] Actuator/management endpoint được bảo vệ.
-- [ ] Metric tag có cardinality được kiểm soát.
-- [ ] Đã kiểm thử listener failure, restart, resubmit và cleanup.
+- [ ] A registry implementation matching recovery needs is configured.
+- [ ] Publications are tracked independently per listener.
+- [ ] Completed and incomplete states are defined per version semantics.
+- [ ] Metrics exist for incomplete publication count and oldest publication age.
+- [ ] Completion latency p50/p95/p99 and throughput are tracked.
+- [ ] Dashboards group by listener and event type.
+- [ ] Logs/traces include event ID, listener, and correlation ID.
+- [ ] Alerts are based on SLOs, not total backlog alone.
+- [ ] A runbook exists for investigating aged publications and selective resubmission.
+- [ ] Listeners are idempotent against redelivery/resubmission.
+- [ ] Clear retention and cleanup policies exist.
+- [ ] Internal schemas are not queried/deleted in implementation-dependent ways.
+- [ ] Actuator/management endpoints are secured.
+- [ ] Metric tag cardinality is controlled.
+- [ ] Listener failure, restart, resubmission, and cleanup are tested.
 
-## 20. Nguyên tắc theo dõi publication
+## 20. Publication monitoring principles
 
-Event Publication Registry giúp quan sát việc giao application event đến từng listener, phát hiện publication chưa hoàn tất và hỗ trợ phục hồi theo cấu hình. Hãy theo dõi backlog, tuổi publication cũ nhất, completion latency, retry và lỗi theo listener; kết hợp metric với log/trace để tìm đúng event và nguyên nhân.
+The Event Publication Registry makes it possible to observe application event delivery to each listener, detect incomplete publications, and support configured recovery. Monitor backlog, oldest publication age, completion latency, retries, and errors by listener; combine metrics with logs/traces to pinpoint the exact event and root cause.
 
-Publication hoàn tất chỉ phản ánh kết quả của listener tương ứng. Nếu hệ thống còn outbox, broker và projection, hãy theo dõi từng chặng riêng và liên kết chúng bằng event ID hoặc correlation ID. Kết hợp retention có kiểm soát, endpoint quản trị được bảo vệ, runbook resubmit và listener idempotent sẽ giúp nhóm vận hành phát hiện sớm publication bị kẹt và phục hồi mà không tạo tác dụng phụ ngoài ý muốn.
+A completed publication reflects only the outcome of its corresponding listener. If the system also uses an outbox, broker, and projections, monitor each stage separately and link them via event ID or correlation ID. Combining controlled retention, protected management endpoints, a resubmission runbook, and idempotent listeners enables operations teams to spot stuck publications early and recover without unintended side effects.

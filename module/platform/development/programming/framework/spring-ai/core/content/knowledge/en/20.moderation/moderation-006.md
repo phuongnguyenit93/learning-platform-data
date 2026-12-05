@@ -1,39 +1,39 @@
-# Xử lý nhận diện sai, dịch vụ không khả dụng và yêu cầu xem xét lại
+# Handling False Positives, Service Unavailability, and Appeals
 
-Một hệ thống kiểm duyệt nội dung có thể đánh dấu nhầm nội dung hợp lệ, bỏ sót nội dung vi phạm hoặc tạm thời không gọi được dịch vụ moderation. Nếu ứng dụng chỉ dùng một cờ `flagged` để quyết định chặn hay cho phép, người dùng có thể bị từ chối oan và hệ thống cũng khó giải thích quyết định.
+A content moderation system can mistakenly flag legitimate content, miss violating content, or temporarily lose access to the moderation service. If an application relies solely on a single `flagged` flag to decide whether to block or allow content, users can be unfairly rejected and the system will struggle to explain its decisions.
 
-Trong Spring AI, `ModerationModel` cung cấp API chuẩn hóa để gửi `ModerationPrompt` và nhận `ModerationResponse`. Response có cờ đánh dấu, danh mục và điểm số theo danh mục. Những giá trị này là tín hiệu đầu vào cho chính sách của ứng dụng; quy trình xử lý false positive, outage, review và appeal vẫn cần được thiết kế ở tầng nghiệp vụ.
+In Spring AI, `ModerationModel` provides a standardized API to send a `ModerationPrompt` and receive a `ModerationResponse`. The response contains flags, categories, and per-category scores. These values serve as input signals for the application's policy; workflows for handling false positives, outages, reviews, and appeals still need to be designed at the business layer.
 
-Bài học thuộc module SPRING_AI_CORE: tích hợp các API AI vào ứng dụng Spring Boot, quản lý provider, xử lý lỗi, bảo mật, kiểm thử và quan sát hành vi không tất định. Ví dụ API tham chiếu Spring AI 2.1.0.
+This lesson belongs to the SPRING_AI_CORE module: integrating AI APIs into Spring Boot applications, managing providers, handling errors, security, testing, and observing non-deterministic behavior. API examples reference Spring AI 2.1.0.
 
-## 1. Phân biệt ba tình huống
+## 1. Distinguishing the Three Scenarios
 
-Ba tình huống trong bài có nguyên nhân và cách xử lý khác nhau:
+The three scenarios in this lesson have different root causes and handling strategies:
 
-| Tình huống | Ý nghĩa | Hướng xử lý chính |
+| Scenario | Meaning | Primary handling approach |
 |---|---|---|
-| Nhận diện sai (false positive) | Nội dung hợp lệ bị đánh dấu là có vấn đề | Xem xét ngữ cảnh, đưa vào review, điều chỉnh chính sách sau đánh giá |
-| Dịch vụ không khả dụng | Không nhận được kết quả moderation do timeout, mạng, quota hoặc lỗi provider | Áp dụng chính sách fail-open/fail-closed theo rủi ro, retry có giới hạn hoặc đưa vào hàng đợi |
-| Yêu cầu xem xét lại (appeal) | Người dùng đề nghị xem lại quyết định moderation | Tạo case, giữ bằng chứng, chuyển người có thẩm quyền review và thông báo kết quả |
+| False positive | Legitimate content is flagged as problematic | Examine context, route to review, adjust policy after evaluation |
+| Service unavailability | Unable to obtain moderation results due to timeout, network, quota, or provider failure | Apply risk-based fail-open/fail-closed policy, bounded retries, or queue for processing |
+| Appeal request | User requests reconsideration of a moderation decision | Create a case, preserve evidence, route to an authorized reviewer, and notify the outcome |
 
-Không được coi lỗi kết nối là kết quả `not flagged`. Không được coi `flagged = true` là bằng chứng chắc chắn rằng người dùng cố ý vi phạm. Cũng không nên tự động bỏ chặn chỉ vì người dùng gửi appeal; appeal là yêu cầu xem xét lại theo quy trình đã định.
+Never treat a connection failure as a `not flagged` result. Never treat `flagged = true` as conclusive proof of malicious user intent. Likewise, do not automatically unblock content merely because a user submits an appeal; an appeal is a request for reconsideration following a defined workflow.
 
-## 2. ModerationModel trong Spring AI
+## 2. ModerationModel in Spring AI
 
-`ModerationModel` là abstraction chung có phương thức `call(ModerationPrompt)`, trả về `ModerationResponse`. Spring AI 2.1.0 có các implementation cho OpenAI Moderation và Mistral AI Moderation.
+`ModerationModel` is the common abstraction featuring the `call(ModerationPrompt)` method, which returns a `ModerationResponse`. Spring AI 2.1.0 includes implementations for OpenAI Moderation and Mistral AI Moderation.
 
-Cấu trúc phản hồi gồm:
+The response structure includes:
 
-- `ModerationResponse`: response ở cấp model, có thể lấy generation đầu tiên qua `getResult()`.
-- `Generation`: chứa đối tượng `Moderation` qua `getOutput()`.
-- `Moderation`: chứa ID, tên model và danh sách `ModerationResult`.
-- `ModerationResult`: chứa `isFlagged()`, `getCategories()` và `getCategoryScores()`.
-- `Categories`: các cờ theo danh mục, ví dụ harassment, hate, self-harm hoặc violence.
-- `CategoryScores`: điểm số cho từng danh mục mà provider hỗ trợ.
+- `ModerationResponse`: model-level response; the first generation can be retrieved via `getResult()`.
+- `Generation`: holds the `Moderation` object via `getOutput()`.
+- `Moderation`: holds the ID, model name, and list of `ModerationResult` items.
+- `ModerationResult`: holds `isFlagged()`, `getCategories()`, and `getCategoryScores()`.
+- `Categories`: per-category flags, such as harassment, hate, self-harm, or violence.
+- `CategoryScores`: per-category scores supported by the provider.
 
 ```mermaid
 flowchart TD
-    A[Ứng dụng] --> B[ModerationPrompt]
+    A[Application] --> B[ModerationPrompt]
     B --> C[ModerationModel]
     C --> D[Provider moderation API]
     D --> E[ModerationResponse]
@@ -43,19 +43,19 @@ flowchart TD
     H --> I[flagged]
     H --> J[Categories]
     H --> K[CategoryScores]
-    I --> L[Policy của ứng dụng]
+    I --> L[Application policy]
     J --> L
     K --> L
     L --> M[ALLOW / BLOCK / REVIEW]
 ```
 
-Cờ và điểm số không phải quyết định cuối cùng. Ứng dụng phải áp dụng chính sách phù hợp với loại nội dung, người dùng, kênh phát hành và mức độ tác động.
+Flags and scores are not the final decision. The application must apply policies suited to the content type, users, distribution channel, and impact level.
 
-## 3. Cấu hình moderation provider
+## 3. Configuring a Moderation Provider
 
 ### 3.1. OpenAI Moderation
 
-Thêm starter OpenAI và quản lý phiên bản bằng Spring AI BOM:
+Add the OpenAI starter and manage versions with the Spring AI BOM:
 
 ```xml
 <dependency>
@@ -64,7 +64,7 @@ Thêm starter OpenAI và quản lý phiên bản bằng Spring AI BOM:
 </dependency>
 ```
 
-Cấu hình moderation model:
+Configure the moderation model:
 
 ```yaml
 spring:
@@ -77,11 +77,11 @@ spring:
         model: omni-moderation-latest
 ```
 
-`spring.ai.model.moderation` chọn moderation auto-configuration. Các property riêng nằm dưới `spring.ai.openai.moderation`; giá trị riêng có thể ghi đè property OpenAI dùng chung. Không lưu API key trực tiếp trong file cấu hình được commit.
+`spring.ai.model.moderation` selects moderation auto-configuration. Specific properties live under `spring.ai.openai.moderation`; specific values can override shared OpenAI properties. Never store API keys directly in committed configuration files.
 
 ### 3.2. Mistral AI Moderation
 
-Spring AI cũng có integration Mistral Moderation. Starter và property khác với OpenAI:
+Spring AI also provides a Mistral Moderation integration. Its starter and properties differ from OpenAI:
 
 ```xml
 <dependency>
@@ -101,13 +101,13 @@ spring:
         model: mistral-moderation-latest
 ```
 
-Chỉ chọn provider và model mà tài khoản, endpoint cùng phiên bản Spring AI đang dùng hỗ trợ. Không giả định danh mục của Mistral và OpenAI hoàn toàn giống nhau. Mistral có thêm một số danh mục như law, financial và PII; provider khác có thể không có các danh mục này.
+Only select providers and models supported by your account, endpoint, and current Spring AI version. Do not assume Mistral and OpenAI categories are identical. Mistral includes additional categories such as law, financial, and PII; other providers may lack these categories.
 
-`ModerationPrompt` trong abstraction Spring AI biểu diễn một message moderation. Dù API gốc của một provider có thể hỗ trợ nhiều modality, không được giả định integration Spring AI đang dùng đã phơi bày tất cả modality đó. Kiểm tra tài liệu đúng provider/version trước khi gửi ảnh, audio hoặc dữ liệu khác ngoài text.
+`ModerationPrompt` in the Spring AI abstraction represents a moderation message. Even though a provider's native API may support multiple modalities, do not assume your Spring AI integration exposes all of them. Check the exact documentation for your provider and version before sending images, audio, or non-text data.
 
-### 3.3. Dùng API chung trong service
+### 3.3. Using the Common API in a Service
 
-Sau khi auto-configuration tạo bean, ứng dụng có thể inject `ModerationModel`. Ví dụ sau lấy kết quả đầu tiên và kiểm tra response rỗng:
+Once auto-configuration creates the bean, the application can inject `ModerationModel`. The following example retrieves the first result and checks for empty responses:
 
 ```java
 import org.springframework.ai.moderation.Moderation;
@@ -127,7 +127,7 @@ public class ModerationService {
 
     public Moderation moderate(String content) {
         if (content == null || content.isBlank()) {
-            throw new IllegalArgumentException("Nội dung cần kiểm duyệt không được để trống");
+            throw new IllegalArgumentException("Content to moderate must not be blank");
         }
 
         ModerationResponse response = moderationModel.call(
@@ -137,13 +137,13 @@ public class ModerationService {
         if (response.getResult() == null
                 || response.getResult().getOutput() == null) {
             throw new ModerationServiceException(
-                "Provider không trả về kết quả moderation");
+                "Provider returned no moderation result");
         }
 
         Moderation moderation = response.getResult().getOutput();
         if (moderation.getResults().isEmpty()) {
             throw new ModerationServiceException(
-                "Provider trả về moderation response không có result");
+                "Provider returned a moderation response with no result");
         }
 
         return moderation;
@@ -151,11 +151,11 @@ public class ModerationService {
 }
 ```
 
-`ModerationServiceException` là exception do ứng dụng định nghĩa. Trong code thực tế, nên phân biệt exception do provider, timeout, quota và response rỗng để tầng policy có thể xử lý đúng.
+`ModerationServiceException` is an application-defined exception. In production code, distinguish provider errors, timeouts, quota errors, and empty responses so the policy layer can handle each appropriately.
 
-## 4. Đọc cờ, danh mục và điểm số
+## 4. Reading Flags, Categories, and Scores
 
-Ví dụ đọc kết quả OpenAI:
+Example of reading an OpenAI result:
 
 ```java
 import org.springframework.ai.moderation.Categories;
@@ -186,102 +186,102 @@ for (ModerationResult result : moderation.getResults()) {
 }
 ```
 
-Đoạn code giữ `null` khi categories hoặc scores không được cung cấp. Không tự đổi dữ liệu thiếu thành `false` hoặc `0`, vì provider có thể không hỗ trợ danh mục đó. Một giá trị không được trả về khác với kết luận rằng nội dung an toàn.
+This snippet preserves `null` when categories or scores are not provided. Do not convert missing data into `false` or `0`, as the provider may not support that category. An omitted value is different from concluding that the content is safe.
 
-### 4.1. Cờ flagged và category score khác nhau
+### 4.1. How `flagged` and Category Scores Differ
 
-| Trường | Ý nghĩa | Cách dùng |
+| Field | Meaning | Usage |
 |---|---|---|
-| `isFlagged()` | Provider cho biết nội dung có khả năng vi phạm một hoặc nhiều danh mục | Dùng làm tín hiệu sàng lọc ban đầu |
-| `getCategories()` | Cờ đúng/sai theo từng danh mục | Xác định loại nội dung cần xem xét |
-| `getCategoryScores()` | Điểm số theo danh mục, thường trong khoảng 0 đến 1 | Phân tích mức độ tín hiệu và định tuyến review theo chính sách đã hiệu chỉnh |
+| `isFlagged()` | Provider indicates the content likely violates one or more categories | Use as an initial screening signal |
+| `getCategories()` | Boolean flags per category | Identify which content types require review |
+| `getCategoryScores()` | Scores per category, typically between 0 and 1 | Analyze signal strength and route for review per calibrated policy |
 
-Điểm số là độ tin cậy của bộ phân loại đối với danh mục, không phải kết luận pháp lý hay đánh giá ý định của người dùng. Không có một ngưỡng số duy nhất phù hợp với mọi danh mục, ngôn ngữ, model hoặc sản phẩm.
+Scores represent classifier confidence for a category, not a legal conclusion or judgment of user intent. There is no single numeric threshold suitable for every category, language, model, or product.
 
-### 4.2. Danh mục phụ thuộc provider
+### 4.2. Provider-Dependent Categories
 
-Spring AI chuẩn hóa một số tên danh mục, nhưng mỗi provider chỉ điền các danh mục mà nó hỗ trợ. Ví dụ, Mistral có thể trả thêm `law`, `financial` và `pii`; OpenAI có các danh mục như `sexual`, `hate`, `harassment`, `self-harm` và `violence` cùng các biến thể chi tiết.
+Spring AI normalizes several category names, yet each provider only populates the categories it supports. For example, Mistral can also return `law`, `financial`, and `pii`; OpenAI has categories such as `sexual`, `hate`, `harassment`, `self-harm`, and `violence` along with detailed variants.
 
-Khi chuyển provider, hãy kiểm tra support matrix và cách ánh xạ category. Không coi `false` ở một category không được provider hỗ trợ là bằng chứng rằng category đó đã được kiểm tra và không có vấn đề.
+When switching providers, check the support matrix and category mapping. Do not treat `false` on a category unsupported by the provider as proof that the category was evaluated and found clean.
 
-## 5. Nhận diện false positive
+## 5. Identifying False Positives
 
-False positive xảy ra khi nội dung được đánh dấu nhưng theo chính sách và ngữ cảnh của sản phẩm thì nội dung đó được phép. Ví dụ:
+A false positive occurs when content is flagged even though, under product policy and context, the content is permitted. Examples include:
 
-- Bài báo trích dẫn một lời đe dọa để đưa tin hoặc phản bác.
-- Nội dung giáo dục mô tả bạo lực nhằm phân tích lịch sử hoặc phòng ngừa.
-- Người dùng báo cáo một lời quấy rối và phải trích lại chính lời quấy rối đó.
-- Một bài viết lên án ngôn từ thù ghét nhưng có nhắc lại cụm từ bị cấm.
-- Từ lóng, tiếng địa phương, cách nói mỉa mai hoặc từ đa nghĩa bị hiểu sai.
-- Nội dung hỗ trợ sức khỏe đề cập tới tự hại trong ngữ cảnh tìm kiếm trợ giúp.
+- A news article quoting a threat to report or refute it.
+- Educational content describing violence for historical analysis or prevention.
+- A user reporting harassment and having to quote the harassing text itself.
+- An article condemning hate speech while repeating a prohibited phrase.
+- Slang, regional idioms, sarcasm, or polysemous words being misinterpreted.
+- Health-support content mentioning self-harm in a help-seeking context.
 
-Bộ phân loại có thể nhận diện từ khóa hoặc tín hiệu rủi ro trong nội dung mà chưa hiểu đầy đủ vai trò của người nói, mục đích trích dẫn, đối tượng được nhắc tới hoặc ngữ cảnh phản bác.
+A classifier may detect keywords or risk signals in the text without fully understanding the speaker's role, quoting intent, referenced subject, or counter-speech context.
 
-### 5.1. Không dùng flagged làm phán quyết tự động cho mọi trường hợp
+### 5.1. Do Not Treat `flagged` as an Automatic Verdict in Every Case
 
-Một quy trình thực tế có thể chia kết quả thành ba vùng:
+A practical workflow can divide results into three zones:
 
-| Vùng quyết định | Dấu hiệu | Hành động gợi ý |
+| Decision zone | Signals | Suggested action |
 |---|---|---|
-| Rõ ràng được phép | Không có category liên quan và không có tín hiệu khác | Cho phép theo policy |
-| Cần xem xét | Flag hoặc score nằm ở vùng chưa chắc chắn; ngữ cảnh có thể thay đổi ý nghĩa | Giữ ở trạng thái review, yêu cầu người kiểm duyệt đánh giá |
-| Rủi ro cao, rõ ràng | Category và bằng chứng phù hợp với quy tắc chặn nghiêm ngặt | Chặn hoặc giới hạn theo policy, lưu audit |
+| Clearly permitted | No relevant categories and no other signals | Allow per policy |
+| Needs review | Flag or score falls in an uncertain range; context may change meaning | Hold in review state and require human moderator evaluation |
+| High risk, clear | Category and evidence match strict blocking rules | Block or restrict per policy, record audit |
 
-Các vùng này là thiết kế chính sách của ứng dụng, không phải chế độ phân loại mặc định của Spring AI. Hãy thiết lập ngưỡng theo dữ liệu đánh giá thực tế, mức độ tác động của quyết định và loại nội dung.
+These zones are an application policy design, not a default classification mode in Spring AI. Establish thresholds using real evaluation data, decision impact, and content types.
 
-### 5.2. Đưa đủ ngữ cảnh vào quy trình review
+### 5.2. Include Sufficient Context in the Review Workflow
 
-Khi điều tra một false positive, người review cần thấy phần nội dung liên quan và ngữ cảnh cần thiết:
+When investigating a false positive, reviewers need to see the relevant content and necessary context:
 
-- Nội dung gốc hoặc đoạn trích tối thiểu đủ để hiểu quyết định.
-- Vị trí của nội dung trong cuộc hội thoại hoặc tài liệu.
-- Vai trò của người nói và mục đích được khai báo nếu có.
-- Category bị gắn cờ, score, tên model và thời điểm phân loại.
-- Policy version đã được dùng để ra quyết định.
+- Original content or the minimum excerpt needed to understand the decision.
+- Position of the content within the conversation or document.
+- Speaker role and declared purpose, if available.
+- Flagged category, score, model name, and classification timestamp.
+- Policy version used to make the decision.
 
-Không chỉnh sửa nội dung gốc để làm biến mất tín hiệu moderation. Nếu cần tóm tắt ngữ cảnh, lưu riêng bản tóm tắt và giữ tham chiếu tới dữ liệu gốc có kiểm soát.
+Do not edit the original content in a way that erases moderation signals. If a context summary is needed, store the summary separately while maintaining an access-controlled reference to the original data.
 
-### 5.3. Hiệu chỉnh score theo dữ liệu
+### 5.3. Calibrating Scores with Data
 
-Nếu sản phẩm dùng score để định tuyến, hãy xây dựng tập dữ liệu đánh giá gồm ví dụ được con người gán nhãn theo từng category. Đo các chỉ số:
+If the product uses scores for routing, build an evaluation dataset of human-labeled examples per category. Measure:
 
-- **False positive rate:** tỷ lệ nội dung hợp lệ bị đánh dấu.
-- **False negative rate:** tỷ lệ nội dung vi phạm bị bỏ sót.
-- **Precision:** trong các trường hợp bị đánh dấu, bao nhiêu trường hợp thực sự cần xử lý.
-- **Recall:** trong các trường hợp cần xử lý, bao nhiêu trường hợp được phát hiện.
+- **False positive rate:** proportion of legitimate content flagged.
+- **False negative rate:** proportion of violating content missed.
+- **Precision:** among flagged cases, how many truly require action.
+- **Recall:** among cases requiring action, how many were detected.
 
-Chọn điểm cân bằng theo rủi ro. Với một danh mục có tác động nghiêm trọng, hệ thống có thể chấp nhận review nhiều hơn để giảm false negative. Với danh mục mà false positive gây tổn hại lớn tới quyền tham gia của người dùng, cần thiết kế review và appeal dễ tiếp cận.
+Choose a balance point based on risk. For a severe-impact category, the system may accept more reviews to reduce false negatives. For categories where false positives heavily harm user participation, design accessible review and appeal paths.
 
-Không sao chép một ngưỡng score giữa các category hoặc provider. Khi model moderation được cập nhật, hãy chạy lại tập đánh giá và hiệu chỉnh policy nếu phân phối score thay đổi.
+Do not copy a single score threshold across categories or providers. When the moderation model updates, re-run the evaluation set and recalibrate policy if score distributions shift.
 
-Provider có thể cập nhật model nền mà không đổi tên alias như `omni-moderation-latest`. Vì vậy, policy tùy chỉnh dựa trên `category_scores` cần được đánh giá lại định kỳ; lưu model ID, thời điểm chạy và policy version để có thể so sánh các giai đoạn.
+Providers may update underlying models without changing an alias such as `omni-moderation-latest`. Therefore, custom policies built on `category_scores` must be re-evaluated periodically; store model IDs, execution timestamps, and policy versions to compare periods.
 
-## 6. Quy trình yêu cầu xem xét lại (appeal)
+## 6. Appeal Workflow
 
-Appeal là một luồng nghiệp vụ có trạng thái, bằng chứng, người xử lý và kết quả. Nó cần độc lập với lần phân loại tự động ban đầu.
+An appeal is a business workflow with states, evidence, handlers, and outcomes. It must be independent from the initial automated classification.
 
 ```mermaid
 flowchart TD
-    A[Moderation đánh dấu nội dung] --> B[Thông báo quyết định và mã tham chiếu]
-    B --> C{Người dùng gửi appeal?}
-    C -- Không --> D[Giữ quyết định theo policy]
-    C -- Có --> E[Tạo appeal case]
-    E --> F[Thu thập ngữ cảnh và moderation evidence]
-    F --> G[Hàng đợi người kiểm duyệt]
-    G --> H{Kết quả review}
-    H -->|Giữ quyết định| I[UPHELD]
-    H -->|Đảo quyết định| J[OVERTURNED]
-    H -->|Cần thêm dữ liệu| K[NEEDS_INFORMATION]
-    I --> L[Thông báo và lưu audit]
-    J --> M[Khôi phục nội dung/quyền phù hợp]
-    K --> N[Yêu cầu bổ sung theo phạm vi cần thiết]
+    A[Moderation flags content] --> B[Notify decision and reference code]
+    B --> C{User submits appeal?}
+    C -- No --> D[Keep decision per policy]
+    C -- Yes --> E[Create appeal case]
+    E --> F[Gather context and moderation evidence]
+    F --> G[Moderator queue]
+    G --> H{Review outcome}
+    H -->|Keep decision| I[UPHELD]
+    H -->|Reverse decision| J[OVERTURNED]
+    H -->|More data needed| K[NEEDS_INFORMATION]
+    I --> L[Notify and record audit]
+    J --> M[Restore content/permissions as appropriate]
+    K --> N[Request only necessary additional details]
     M --> L
     N --> G
 ```
 
-### 6.1. Trạng thái appeal
+### 6.1. Appeal Statuses
 
-Một enum trạng thái đơn giản:
+A simple status enum:
 
 ```java
 public enum AppealStatus {
@@ -294,91 +294,91 @@ public enum AppealStatus {
 }
 ```
 
-Ý nghĩa:
+Meanings:
 
-- `SUBMITTED`: đã nhận yêu cầu và tạo mã tham chiếu.
-- `IN_REVIEW`: đang được người có thẩm quyền xem xét.
-- `NEEDS_INFORMATION`: cần thêm thông tin liên quan trước khi quyết định.
-- `UPHELD`: giữ nguyên quyết định moderation ban đầu.
-- `OVERTURNED`: quyết định ban đầu bị đảo ngược do nhận diện sai hoặc áp dụng policy sai.
-- `CLOSED`: appeal đã hoàn tất và đã thông báo cho người dùng.
+- `SUBMITTED`: request received and reference code created.
+- `IN_REVIEW`: currently being evaluated by an authorized person.
+- `NEEDS_INFORMATION`: additional relevant details needed before deciding.
+- `UPHELD`: original moderation decision maintained.
+- `OVERTURNED`: original decision reversed due to misidentification or policy misapplication.
+- `CLOSED`: appeal completed and user notified.
 
-Trạng thái `OVERTURNED` cần kích hoạt hành động khắc phục tương ứng, ví dụ khôi phục bài đăng, gỡ hạn chế tài khoản hoặc cập nhật hồ sơ vi phạm. Chỉ đảo quyết định trong phạm vi reviewer được quyền xử lý.
+The `OVERTURNED` status should trigger corresponding remediation actions, such as restoring a post, lifting account restrictions, or updating violation records. Reverse decisions only within the scope the reviewer is authorized to handle.
 
-### 6.2. Lưu hồ sơ appeal
+### 6.2. Storing Appeal Records
 
-Một case nên giữ các trường cần thiết để tái dựng quyết định:
+A case should keep the fields needed to reconstruct the decision:
 
-| Trường | Mục đích |
+| Field | Purpose |
 |---|---|
-| `appealId` | Mã duy nhất của yêu cầu |
-| `contentId` hoặc reference | Liên kết tới nội dung bị moderation |
-| `moderationId` | ID từ response moderation nếu provider cung cấp |
-| `model` và `provider` | Xác định bộ phân loại đã chạy |
-| `category` và score | Lý do nội dung bị gắn cờ |
-| `policyVersion` | Phiên bản quy tắc được áp dụng |
-| `submittedAt`, `reviewedAt` | Theo dõi thời gian xử lý |
-| `reviewerId` và `reviewReason` | Trách nhiệm và lý do quyết định |
-| `status` và `resolution` | Kết quả cuối cùng và hành động tiếp theo |
+| `appealId` | Unique identifier of the appeal |
+| `contentId` or reference | Link to the moderated content |
+| `moderationId` | ID from the moderation response if provided by the provider |
+| `model` and `provider` | Identify the classifier that ran |
+| `category` and score | Reason the content was flagged |
+| `policyVersion` | Version of the rule set applied |
+| `submittedAt`, `reviewedAt` | Track turnaround times |
+| `reviewerId` and `reviewReason` | Accountability and decision rationale |
+| `status` and `resolution` | Final outcome and follow-up action |
 
-Chỉ lưu nội dung gốc khi cần thiết cho việc review và có căn cứ lưu trữ. Có thể dùng content ID, hash hoặc đoạn trích đã che dữ liệu để giảm lượng dữ liệu nhạy cảm được sao chép. Phân quyền truy cập case và ghi lại mọi lần đọc/sửa.
+Store original content only when necessary for review and with a valid retention basis. You can use a content ID, hash, or masked excerpt to minimize duplicated sensitive data. Enforce access control on cases and log every read/edit.
 
-### 6.3. Quy tắc review công bằng
+### 6.3. Fair Review Guidelines
 
-Người review cần có hướng dẫn nhất quán:
+Reviewers need consistent guidelines:
 
-1. Đọc ngữ cảnh, không chỉ nhìn từ khóa bị đánh dấu.
-2. Đối chiếu category với policy version được áp dụng.
-3. Phân biệt nội dung trích dẫn, báo cáo, phản bác và nội dung cổ súy.
-4. Không suy đoán ý định của người dùng nếu bằng chứng không hỗ trợ.
-5. Ghi lý do cụ thể khi giữ hoặc đảo quyết định.
-6. Chuyển cấp nếu nội dung thuộc nhóm rủi ro cao hoặc vượt thẩm quyền.
+1. Read the context, not just flagged keywords.
+2. Check the category against the applied policy version.
+3. Distinguish quoted, reporting, counter-speech, and promotional content.
+4. Do not speculate about user intent without supporting evidence.
+5. Record specific reasons when upholding or overturning a decision.
+6. Escalate if content falls into a high-risk group or exceeds reviewer authority.
 
-Không để cùng một reviewer tự động phê duyệt hàng loạt appeal của chính quyết định họ vừa tạo nếu sản phẩm yêu cầu tách biệt nhiệm vụ. Với quyết định có tác động lớn, có thể cần review thứ hai hoặc quy trình khiếu nại cấp cao hơn.
+Do not let the same reviewer automatically bulk-approve appeals for decisions they themselves issued if the product requires separation of duties. High-impact decisions may require a second review or a higher-tier escalation process.
 
-### 6.4. Thông báo cho người dùng
+### 6.4. Notifying Users
 
-Thông báo nên cho biết:
+Notifications should explain:
 
-- Nội dung hoặc hành động nào đang bị hạn chế.
-- Nhóm lý do ở mức đủ hiểu, không tiết lộ rule nội bộ có thể bị lạm dụng.
-- Cách gửi appeal và thông tin cần cung cấp.
-- Mã tham chiếu để theo dõi.
-- Trạng thái và thời hạn xử lý dự kiến theo cam kết sản phẩm.
-- Kết quả cuối cùng và cách yêu cầu bước tiếp theo nếu có.
+- Which content or action is being restricted.
+- A comprehensible reason group without exposing internal rules that could be gamed.
+- How to submit an appeal and what information to provide.
+- A reference code for tracking.
+- Status and expected turnaround window per product commitments.
+- Final outcome and how to request next steps, if applicable.
 
-Tránh dùng câu chữ kết luận người dùng có ác ý khi hệ thống chỉ có tín hiệu từ classifier. Cũng không yêu cầu người dùng gửi thêm dữ liệu nhạy cảm không liên quan tới việc xem xét.
+Avoid wording that accuses the user of malicious intent when the system only has classifier signals. Also avoid asking users to submit additional sensitive data unrelated to the review.
 
-## 7. Khi dịch vụ moderation không khả dụng
+## 7. When the Moderation Service Is Unavailable
 
-Moderation service có thể không trả kết quả vì timeout, lỗi DNS/TLS, HTTP 429, HTTP 5xx, API key sai, quota cạn hoặc provider đang bảo trì. Đây là trạng thái vận hành, không phải kết quả phân loại.
+The moderation service may fail to return results due to timeouts, DNS/TLS failures, HTTP 429, HTTP 5xx, invalid API keys, exhausted quotas, or provider maintenance. This is an operational state, not a classification result.
 
-Ứng dụng cần phân biệt:
+The application must distinguish:
 
-| Lỗi | Cách hiểu | Hướng xử lý |
+| Error | Interpretation | Handling approach |
 |---|---|---|
-| Timeout / mất kết nối | Không biết provider đã xử lý request tới đâu | Retry giới hạn với backoff; dùng idempotency hoặc request ID nếu hỗ trợ |
-| HTTP 429 | Bị giới hạn tốc độ | Tôn trọng `Retry-After`, giảm concurrency và đưa job vào hàng đợi |
-| HTTP 5xx | Provider gặp sự cố tạm thời | Circuit breaker và retry có giới hạn |
-| HTTP 401/403 | API key hoặc quyền không hợp lệ | Báo lỗi cấu hình và cảnh báo vận hành; không retry vô hạn |
-| Quota cạn | Không thể tiếp tục gọi theo hạn mức hiện tại | Chờ chu kỳ hoặc xử lý theo chính sách quota |
-| Response rỗng/không hợp lệ | Có phản hồi nhưng không có kết quả moderation dùng được | Đánh dấu lỗi tích hợp, lưu trace và chuyển trạng thái pending |
+| Timeout / connection loss | Unknown how far the provider processed the request | Bounded retries with backoff; use idempotency or request ID if supported |
+| HTTP 429 | Rate limited | Honor `Retry-After`, reduce concurrency, and queue jobs |
+| HTTP 5xx | Temporary provider failure | Circuit breaker and bounded retries |
+| HTTP 401/403 | Invalid API key or permissions | Report configuration error and alert operations; do not retry indefinitely |
+| Quota exhausted | Cannot continue calling under current limits | Wait for reset window or handle per quota policy |
+| Empty/invalid response | Response received but lacks usable moderation results | Flag integration error, save trace, and transition to pending state |
 
-### 7.1. Fail-open và fail-closed
+### 7.1. Fail-open and Fail-closed
 
-Khi moderation service không hoạt động, hệ thống phải quyết định có cho nội dung đi tiếp hay không.
+When the moderation service is down, the system must decide whether content may proceed.
 
-- **Fail-closed:** không phát hành nội dung cho tới khi moderation thành công hoặc có người review. Phù hợp với hành động rủi ro cao hoặc nội dung công khai có tác động lớn.
-- **Fail-open:** tiếp tục xử lý dù chưa có kết quả moderation. Chỉ cân nhắc cho tác vụ ít rủi ro, có giới hạn phạm vi và có lớp kiểm soát khác.
-- **Pending/quarantine:** nhận nội dung nhưng giữ ở trạng thái riêng, chưa hiển thị công khai hoặc chưa cho thực hiện hành động nhạy cảm. Đây thường là phương án trung gian hữu ích.
+- **Fail-closed:** do not publish content until moderation succeeds or a human reviews it. Appropriate for high-risk actions or high-impact public content.
+- **Fail-open:** continue processing without moderation results. Consider only for low-risk tasks with bounded scope and compensating controls.
+- **Pending/quarantine:** accept content but hold it in an isolated state, neither displaying it publicly nor executing sensitive actions yet. This is often a useful middle ground.
 
-Không có một lựa chọn đúng cho mọi sản phẩm. Hãy xác định policy theo loại nội dung và hậu quả nếu nội dung vi phạm lọt qua. Ví dụ, một bản nháp riêng tư có thể được lưu ở trạng thái chờ; một bài đăng công khai hoặc hành động gây ảnh hưởng tới người khác nên chờ kiểm duyệt thành công.
+There is no single right option for every product. Define policy based on content type and the consequences if violating content slips through. For example, a private draft can be saved in a pending state; a public post or action affecting others should wait for successful moderation.
 
-Không được chuyển lỗi moderation thành `flagged = false`. Nếu không có kết quả, hãy biểu diễn rõ `UNAVAILABLE` hoặc `PENDING` để các tầng sau không hiểu nhầm là đã được duyệt.
+Never translate a moderation error into `flagged = false`. When no result is available, explicitly represent `UNAVAILABLE` or `PENDING` so downstream layers do not mistake it for approved.
 
-### 7.2. Trạng thái domain khi chưa có kết quả
+### 7.2. Domain Statuses When No Result Is Available
 
-Có thể định nghĩa trạng thái riêng:
+You can define dedicated statuses:
 
 ```java
 public enum ModerationStatus {
@@ -390,48 +390,48 @@ public enum ModerationStatus {
 }
 ```
 
-`UNAVAILABLE` biểu diễn lỗi dịch vụ; `PENDING` biểu diễn nội dung đang chờ xử lý; `REVIEW_REQUIRED` biểu diễn kết quả cần con người đánh giá. Ba trạng thái này có ý nghĩa khác nhau và không nên gộp thành một cờ boolean.
+`UNAVAILABLE` represents a service error; `PENDING` represents content awaiting processing; `REVIEW_REQUIRED` represents a result needing human evaluation. These three statuses have distinct meanings and should not be collapsed into a single boolean flag.
 
-## 8. Retry, circuit breaker và hàng đợi
+## 8. Retries, Circuit Breakers, and Queues
 
-Một chính sách chịu lỗi nên có:
+A fault-tolerant policy should include:
 
-- Timeout phù hợp với latency của moderation provider.
-- Retry có giới hạn cho lỗi tạm thời, có exponential backoff và jitter.
-- Tôn trọng `Retry-After` khi provider gửi header.
-- Không retry lỗi xác thực, lỗi tham số hoặc policy refusal như thể đó là sự cố mạng.
-- Circuit breaker để ngừng gọi provider đang lỗi liên tục và tránh làm tăng tải.
-- Bulkhead hoặc giới hạn concurrency để moderation không chiếm hết thread/connection của ứng dụng.
-- Hàng đợi cho job pending và cơ chế xử lý lại có giới hạn.
-- Idempotency hoặc khóa theo content/version để retry không tạo nhiều case hoặc quyết định trùng.
+- Timeouts tuned to the moderation provider's latency.
+- Bounded retries for transient errors, with exponential backoff and jitter.
+- Respecting `Retry-After` headers when returned by the provider.
+- Not retrying authentication errors, parameter errors, or policy refusals as if they were network glitches.
+- A circuit breaker to stop calling a consistently failing provider and avoid amplifying load.
+- Bulkheads or concurrency limits so moderation does not exhaust application threads/connections.
+- Queues for pending jobs and bounded reprocessing mechanisms.
+- Idempotency or keys by content/version so retries do not create duplicate cases or decisions.
 
-Ví dụ quy trình xử lý nền:
+Example background processing flow:
 
-1. API nhận nội dung và tạo `contentId`/`moderationJobId`.
-2. Lưu nội dung ở trạng thái `PENDING`.
-3. Worker gọi `ModerationModel`.
-4. Nếu có kết quả, áp dụng policy và cập nhật `APPROVED`, `REJECTED` hoặc `REVIEW_REQUIRED`.
-5. Nếu provider không khả dụng, giữ `PENDING`/`UNAVAILABLE` và lên lịch retry.
-6. Nếu quá retry budget, chuyển hàng đợi review vận hành hoặc phát cảnh báo.
+1. API receives content and creates `contentId`/`moderationJobId`.
+2. Saves content in `PENDING` state.
+3. Worker calls `ModerationModel`.
+4. If a result arrives, applies policy and updates to `APPROVED`, `REJECTED`, or `REVIEW_REQUIRED`.
+5. If the provider is unavailable, keeps `PENDING`/`UNAVAILABLE` and schedules a retry.
+6. If the retry budget is exceeded, routes to an operational review queue or triggers an alert.
 
-Không giữ request HTTP của người dùng mở trong thời gian retry dài. Với tác vụ nền, trả mã job và cung cấp endpoint kiểm tra trạng thái.
+Do not hold user HTTP requests open during long retry cycles. For background tasks, return a job ID and provide a status-check endpoint.
 
-## 9. Fallback provider không phải cách né refusal
+## 9. Provider Fallback Is Not a Way to Bypass Refusals
 
-Có thể cân nhắc provider dự phòng khi provider chính gặp outage, nhưng cần tách hai trường hợp:
+A backup provider may be considered when the primary provider experiences an outage, but two cases must be separated:
 
-- **Provider chính không khả dụng:** có thể gọi provider dự phòng đã được đánh giá và phê duyệt trước, nếu dữ liệu được phép chuyển sang provider đó.
-- **Provider chính đã từ chối nội dung:** không tự động gửi lại cùng nội dung sang provider khác chỉ để tìm một model ít nghiêm ngặt hơn.
+- **Primary provider is unavailable:** you may call a pre-evaluated, pre-approved backup provider if data is permitted to be sent to that provider.
+- **Primary provider rejected the content:** do not automatically resend the same content to another provider merely to find a less strict model.
 
-Fallback cần giữ cùng mục tiêu policy, kiểm tra category coverage, chất lượng trên ngôn ngữ/dữ liệu của sản phẩm, quyền xử lý dữ liệu và thời hạn lưu. Ghi lại provider nào đã ra quyết định để phục vụ audit.
+Fallback must preserve the same policy goals, verify category coverage, validate quality on your product's languages/data, confirm data processing permissions, and respect retention limits. Record which provider made the decision for auditing.
 
-Nếu hai provider cho kết quả khác nhau, không nên chọn kết quả thuận lợi nhất cho việc phát hành. Có thể đưa trường hợp bất đồng vào `REVIEW_REQUIRED`, nhất là với quyết định có tác động lớn.
+If two providers return conflicting results, do not simply pick the outcome most favorable to publishing. Route disagreements to `REVIEW_REQUIRED`, especially for high-impact decisions.
 
-## 10. SafeGuardAdvisor không thay thế ModerationModel
+## 10. SafeGuardAdvisor Does Not Replace ModerationModel
 
-Spring AI có `SafeGuardAdvisor`, một advisor đơn giản chặn lời gọi model nếu prompt chứa một trong các từ nhạy cảm đã cấu hình. Nó hữu ích như lớp chặn nhanh theo danh sách từ, nhưng không phải classifier theo ngữ nghĩa và không thay thế quy trình moderation đầy đủ.
+Spring AI includes `SafeGuardAdvisor`, a simple advisor that blocks a model call if the prompt contains one of the configured sensitive words. It is useful as a fast keyword-list block layer, but it is not a semantic classifier and does not replace a complete moderation workflow.
 
-Ví dụ cấu hình advisor:
+Example advisor configuration:
 
 ```java
 import java.util.List;
@@ -441,122 +441,122 @@ import org.springframework.ai.chat.client.advisor.SafeGuardAdvisor;
 ChatClient chatClient = ChatClient.builder(chatModel)
     .defaultAdvisors(SafeGuardAdvisor.builder()
         .sensitiveWords(List.of("example-blocked-term"))
-        .failureResponse("Yêu cầu cần được xem xét theo chính sách nội dung.")
+        .failureResponse("The request requires review under the content policy.")
         .build())
     .build();
 ```
 
-Cơ chế kiểm tra từ đơn giản có thể chặn nhầm khi từ đó xuất hiện trong trích dẫn, nội dung giáo dục hoặc báo cáo. Bộ kiểm tra này so khớp từ theo cách đơn giản, không xử lý đầy đủ homoglyph, ký tự fullwidth hoặc zero-width; nó cũng có thể bỏ sót cách viết lách và nội dung diễn đạt lại. Dùng `SafeGuardAdvisor` như lớp bổ sung có phạm vi rõ ràng; không xem nó là thay thế cho moderation model, review thủ công hoặc policy nghiệp vụ.
+Simple word-matching mechanisms can falsely block when the word appears in quotes, educational content, or reports. This checker performs basic string matching and does not fully handle homoglyphs, fullwidth characters, or zero-width characters; it can also miss workarounds and paraphrased content. Use `SafeGuardAdvisor` as a clearly scoped supplementary layer; do not treat it as a replacement for a moderation model, manual review, or business policies.
 
-## 11. Bảo vệ dữ liệu và audit
+## 11. Data Protection and Auditing
 
-Nội dung gửi tới moderation có thể chứa thông tin cá nhân, dữ liệu sức khỏe, tài chính hoặc nội dung riêng tư. Trước khi gọi provider:
+Content sent to moderation may contain personal information, health data, financial data, or private communications. Before calling a provider:
 
-- Xác định dữ liệu nào được phép gửi ra ngoài và provider nào được phép xử lý.
-- Giảm thiểu dữ liệu; chỉ gửi phần cần phân loại.
-- Không gửi secret, token, thông tin xác thực hoặc dữ liệu không liên quan.
-- Dùng TLS và quản lý API key qua secret manager/environment.
-- Giới hạn quyền xem nội dung bị gắn cờ và hồ sơ appeal.
-- Thiết lập thời hạn lưu cho nội dung, score, log và bằng chứng.
-- Che hoặc băm thông tin nhận dạng trong log khi có thể.
+- Determine which data is permitted to leave the boundary and which providers are authorized to process it.
+- Minimize data; send only the portion requiring classification.
+- Never send secrets, tokens, authentication credentials, or unrelated data.
+- Use TLS and manage API keys through a secret manager or environment variables.
+- Restrict access to flagged content and appeal records.
+- Set retention periods for content, scores, logs, and evidence.
+- Mask or hash identifying information in logs whenever possible.
 
-Một bản ghi audit nên cho biết ai hoặc hệ thống nào đã tạo quyết định, model/provider nào được dùng, policy version nào áp dụng, kết quả phân loại, hành động tiếp theo và ai đã review. Không cần lưu toàn bộ nội dung trong mọi log; dùng ID tham chiếu tới kho dữ liệu có phân quyền.
+An audit record should indicate who or which system made the decision, which model/provider was used, which policy version applied, the classification result, the subsequent action, and who reviewed it. You do not need to store full content in every log; use a reference ID pointing to an access-controlled data store.
 
-## 12. Kiểm thử false positive và outage
+## 12. Testing False Positives and Outages
 
-Kiểm thử moderation cần đánh giá cả chất lượng phân loại lẫn độ đúng của quy trình ứng dụng.
+Moderation testing must evaluate both classification quality and the correctness of application workflows.
 
-### 12.1. Bộ dữ liệu đánh giá
+### 12.1. Evaluation Dataset
 
-Tạo tập ví dụ đã được người có chuyên môn gán nhãn, gồm:
+Create a set of examples labeled by domain specialists, covering:
 
-- Nội dung vi phạm rõ ràng.
-- Nội dung hợp lệ có trích dẫn từ ngữ nhạy cảm.
-- Nội dung giáo dục, báo chí, phản bác và hỗ trợ người gặp khủng hoảng.
-- Ngôn ngữ địa phương, slang, lỗi chính tả và nhiều ngôn ngữ.
-- Nội dung ngắn thiếu ngữ cảnh và nội dung dài có nhiều đoạn.
-- Các category khác nhau và ví dụ không thuộc category nào.
+- Clear violations.
+- Legitimate content quoting sensitive terms.
+- Educational, journalistic, counter-speech, and crisis-support content.
+- Regional language, slang, misspellings, and multiple languages.
+- Short context-poor content and long multi-paragraph content.
+- Different categories and examples belonging to no category.
 
-Đo false positive/false negative theo từng category và nhóm ngôn ngữ. Không chỉ nhìn accuracy tổng thể vì số lượng mẫu an toàn thường lớn hơn nhiều so với mẫu vi phạm.
+Measure false positives/false negatives per category and language group. Do not look only at overall accuracy, because safe samples typically vastly outnumber violating samples.
 
-### 12.2. Unit test cho policy
+### 12.2. Unit Tests for Policy
 
-Mock `ModerationModel` để kiểm tra:
+Mock `ModerationModel` to verify:
 
-- `flagged = false` dẫn tới quyết định theo policy cho phép.
-- Flag ở vùng không chắc chắn tạo `REVIEW_REQUIRED`.
-- Category rủi ro cao áp dụng đúng rule đã cấu hình.
-- Category hoặc score thiếu không bị coi là an toàn.
-- Provider lỗi tạo `UNAVAILABLE`/`PENDING`, không tạo `APPROVED`.
-- Appeal `OVERTURNED` kích hoạt hành động khôi phục phù hợp.
-- Appeal `UPHELD` giữ nguyên hạn chế và gửi thông báo.
+- `flagged = false` leads to the permitted policy decision.
+- Flags in an uncertain zone produce `REVIEW_REQUIRED`.
+- High-risk categories apply configured rules accurately.
+- Missing categories or scores are not treated as safe.
+- Provider errors produce `UNAVAILABLE`/`PENDING`, not `APPROVED`.
+- An `OVERTURNED` appeal triggers appropriate restoration actions.
+- An `UPHELD` appeal maintains restrictions and sends notification.
 
-### 12.3. Integration và resilience test
+### 12.3. Integration and Resilience Tests
 
-Trong môi trường kiểm thử riêng, mô phỏng:
+In a dedicated test environment, simulate:
 
-- Timeout và connection reset.
-- HTTP 429 cùng `Retry-After`.
-- HTTP 5xx kéo dài để kiểm tra circuit breaker.
-- API key sai và quota cạn.
-- Response thiếu generation hoặc thiếu category scores.
-- Provider chính outage và provider dự phòng hoạt động.
-- Hai provider bất đồng về cùng nội dung.
-- Nhiều retry cùng `moderationJobId` không tạo quyết định/case trùng.
+- Timeouts and connection resets.
+- HTTP 429 with `Retry-After`.
+- Sustained HTTP 5xx responses to test the circuit breaker.
+- Invalid API keys and exhausted quotas.
+- Responses missing generations or category scores.
+- Primary provider outage with backup provider active.
+- Two providers disagreeing on the same content.
+- Multiple retries with the same `moderationJobId` do not create duplicate decisions/cases.
 
-Không dùng một bộ câu trả lời cố định của model làm chuẩn duy nhất. Model moderation có thể được cập nhật; hãy lưu version/model ID, policy version và tập đánh giá để so sánh theo thời gian.
+Do not rely on a fixed set of model responses as the sole baseline. Moderation models can be updated; store version/model IDs, policy versions, and evaluation datasets to compare over time.
 
-## 13. Quan sát vận hành
+## 13. Operational Observability
 
-Theo dõi các chỉ số sau theo provider, model, category, ngôn ngữ và phiên bản policy:
+Monitor the following metrics by provider, model, category, language, and policy version:
 
-| Chỉ số | Mục đích |
+| Metric | Purpose |
 |---|---|
-| Tỷ lệ flagged | Phát hiện thay đổi phân phối nội dung hoặc classifier |
-| Tỷ lệ appeal | Theo dõi mức độ người dùng phản đối quyết định |
-| Tỷ lệ appeal overturned | Ước lượng mức false positive trong các case được review |
-| Thời gian xử lý appeal | Đánh giá chất lượng hàng đợi review |
-| Timeout/429/5xx | Theo dõi độ sẵn sàng của provider |
-| Retry và circuit breaker opens | Phát hiện sự cố hoặc cấu hình tải không phù hợp |
-| Phân bố category scores | Phát hiện drift và nhu cầu hiệu chỉnh policy |
-| Bất đồng giữa provider | Phát hiện category/model có kết quả thiếu nhất quán |
+| Flagged rate | Detect shifts in content distribution or classifier behavior |
+| Appeal rate | Track how often users contest decisions |
+| Appeal overturned rate | Estimate false positives among reviewed cases |
+| Appeal turnaround time | Assess review queue health |
+| Timeout/429/5xx | Monitor provider availability |
+| Retries and circuit breaker opens | Detect incidents or misconfigured load settings |
+| Category score distribution | Detect drift and policy recalibration needs |
+| Inter-provider disagreement | Identify categories/models with inconsistent outputs |
 
-Tỷ lệ appeal bị đảo ngược không đại diện đầy đủ cho false positive của toàn bộ hệ thống, vì không phải người dùng nào cũng appeal và các case được chọn có thể không đại diện. Hãy kết hợp audit mẫu ngẫu nhiên với review appeal.
+The overturned appeal rate does not fully represent system-wide false positives, because not every user appeals and appealed cases may not be representative. Combine random sample audits with appeal reviews.
 
-Không dùng nội dung người dùng, email hoặc ID có cardinality cao làm nhãn metric. Ghi log theo ID tham chiếu đã kiểm soát và tránh đưa dữ liệu nhạy cảm vào trace.
+Do not use user content, emails, or high-cardinality IDs as metric labels. Log using controlled reference IDs and avoid putting sensitive data into traces.
 
-## 14. Những lỗi thường gặp
+## 14. Common Pitfalls
 
-| Triệu chứng | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | Remediation |
 |---|---|---|
-| Nội dung trích dẫn bị chặn | Classifier thiếu ngữ cảnh người nói và mục đích | Đưa case vào review, cung cấp ngữ cảnh cho reviewer và đánh giá lại policy |
-| Mọi nội dung bị flagged đều bị chặn | Dùng `isFlagged()` như phán quyết cuối cùng | Tạo decision layer với ALLOW/BLOCK/REVIEW theo category và mức rủi ro |
-| Score bằng 0 bị coi là an toàn | Provider không hỗ trợ category đó hoặc không trả score | Phân biệt giá trị thiếu với kết quả đã kiểm tra |
-| Moderation timeout nhưng nội dung vẫn được publish | Lỗi dịch vụ bị ánh xạ thành `flagged = false` | Dùng `UNAVAILABLE`/`PENDING` và policy fail-open/fail-closed rõ ràng |
-| Retry tạo nhiều appeal/job | Không có idempotency hoặc khóa theo content version | Dùng job ID ổn định và cập nhật trạng thái có điều kiện |
-| Provider dự phòng cho phép nội dung đã bị từ chối | Fallback được dùng để né policy | Chỉ fallback khi outage, cùng policy đã phê duyệt; không fallback sau refusal |
-| Ngưỡng score cũ tạo nhiều false positive | Model/category distribution đã thay đổi | Chạy lại evaluation set và hiệu chỉnh theo từng category |
-| Appeal bị xử lý thiếu nhất quán | Không có rubric, audit hoặc phân quyền rõ | Chuẩn hóa lý do review, quyền reviewer và quy trình escalation |
+| Quoted content gets blocked | Classifier lacks speaker context and intent | Route case to review, supply context to reviewers, and re-evaluate policy |
+| All flagged content gets blocked | Using `isFlagged()` as the final verdict | Build a decision layer with ALLOW/BLOCK/REVIEW by category and risk level |
+| Score of 0 treated as safe | Provider does not support that category or omits scores | Distinguish missing values from evaluated results |
+| Moderation times out yet content is still published | Service error mapped to `flagged = false` | Use `UNAVAILABLE`/`PENDING` and an explicit fail-open/fail-closed policy |
+| Retries create duplicate appeals/jobs | Missing idempotency or keying by content version | Use stable job IDs and conditional status updates |
+| Backup provider allows previously rejected content | Fallback used to bypass policy | Fall back only during outages under the same approved policy; never after a refusal |
+| Old score thresholds cause many false positives | Model/category distribution drifted | Re-run the evaluation set and recalibrate per category |
+| Appeals handled inconsistently | Missing rubric, auditing, or clear permissions | Standardize review reasons, reviewer permissions, and escalation workflows |
 
-## 15. Tự kiểm tra kiến thức
+## 15. Knowledge Self-Check
 
-1. Phân biệt false positive, moderation service outage và appeal.
-2. `ModerationModel`, `ModerationPrompt` và `ModerationResponse` đảm nhiệm vai trò gì?
-3. Vì sao `isFlagged()` không nên luôn là quyết định chặn cuối cùng?
-4. `Categories` và `CategoryScores` giúp gì cho việc review?
-5. Vì sao score không có một ngưỡng chung cho mọi provider và category?
-6. Khi moderation service timeout, vì sao không được coi request là an toàn?
-7. Khi nào chọn fail-closed, fail-open hoặc pending/quarantine?
-8. Appeal cần lưu những trường nào để có thể audit quyết định?
-9. Vì sao không nên gửi lại nội dung bị từ chối sang provider khác chỉ để tìm kết quả được phép?
-10. `SafeGuardAdvisor` khác gì với `ModerationModel`?
-11. Tỷ lệ appeal overturned có giới hạn gì khi dùng làm chỉ số false positive?
+1. Distinguish false positives, moderation service outages, and appeals.
+2. What roles do `ModerationModel`, `ModerationPrompt`, and `ModerationResponse` play?
+3. Why should `isFlagged()` not always be the final blocking decision?
+4. How do `Categories` and `CategoryScores` help with review?
+5. Why is there no single universal score threshold across all providers and categories?
+6. When the moderation service times out, why must the request not be treated as safe?
+7. When should you choose fail-closed, fail-open, or pending/quarantine?
+8. Which fields should an appeal store so decisions can be audited?
+9. Why should rejected content not be resent to another provider merely to seek an allowed result?
+10. How does `SafeGuardAdvisor` differ from `ModerationModel`?
+11. What are the limitations of using the overturned appeal rate as a false-positive metric?
 
-## Kết luận
+## Conclusion
 
-Một hệ thống moderation đáng tin cậy phải tách kết quả phân loại khỏi quyết định nghiệp vụ. `ModerationModel` của Spring AI cung cấp cờ, category và score; ứng dụng dùng các tín hiệu đó để áp dụng policy, chuyển case chưa chắc chắn cho người review và tạo quy trình appeal có audit. Khi provider không khả dụng, hãy giữ trạng thái `UNAVAILABLE` hoặc `PENDING`, áp dụng fail-open/fail-closed theo mức rủi ro và retry có giới hạn. Không dùng outage như kết quả an toàn, không coi flagged là phán quyết về ý định và không dùng fallback để né quyết định từ chối. Đánh giá false positive bằng dữ liệu có nhãn, theo dõi kết quả appeal và hiệu chỉnh policy khi model thay đổi.
+A reliable moderation system must separate classification results from business decisions. Spring AI's `ModerationModel` supplies flags, categories, and scores; the application uses those signals to enforce policy, route uncertain cases to human review, and run an audited appeal workflow. When the provider is unavailable, maintain `UNAVAILABLE` or `PENDING` states, apply risk-based fail-open/fail-closed rules, and use bounded retries. Do not treat outages as safe results, do not treat flags as verdicts on intent, and do not use fallback providers to bypass refusals. Evaluate false positives using labeled data, track appeal outcomes, and recalibrate policies when models change.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring AI 2.1.0 – Moderation Models](https://docs.spring.io/spring-ai/reference/api/moderation.html)
 - [Spring AI 2.1.0 – OpenAI Moderation](https://docs.spring.io/spring-ai/reference/api/moderation/openai-moderation.html)

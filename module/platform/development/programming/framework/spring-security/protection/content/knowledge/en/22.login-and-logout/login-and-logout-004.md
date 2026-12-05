@@ -1,32 +1,32 @@
-# Thông báo đăng nhập thất bại và giới hạn tiết lộ danh tính
+# Login Failure Messages and Limiting Identity Disclosure
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Một màn hình đăng nhập không chỉ kiểm tra mật khẩu. Nó còn quyết định **thông tin nào được tiết lộ cho người chưa xác thực**. Chỉ một câu như “Email chưa đăng ký”, “Tài khoản đã tồn tại nhưng bị khóa” hoặc một phản hồi nhanh bất thường cũng có thể giúp kẻ tấn công đoán được **tên đăng nhập/email nào có trong hệ thống**, tình trạng tài khoản, nhà cung cấp danh tính mà tài khoản sử dụng hoặc quy trình khôi phục được phép.
+A login screen does more than verify passwords. It also decides **what information is disclosed to an unauthenticated caller**. Even a single sentence like "Email not registered," "Account exists but is locked," or an unusually fast response can help an attacker guess **which usernames/emails exist in the system**, account status, which identity provider an account uses, or which recovery flows are permitted.
 
-Bài học thuộc chương **Đăng nhập và đăng xuất** của module **SPRING_SECURITY_HTTP_PROTECTION**. Phạm vi tập trung vào **thông báo đăng nhập thất bại, giới hạn tiết lộ danh tính và cách kết hợp với các lớp bảo vệ HTTP/trình duyệt của Spring Security**: CSRF, CORS, session, security headers, CSP, HSTS và HTTP firewall. Ví dụ được trình bày cho cả **Servlet/Spring MVC** và **Reactive/WebFlux**.
+This lesson belongs to the **Login and Logout** chapter of the **SPRING_SECURITY_HTTP_PROTECTION** module. The scope focuses on **login failure messages, limiting identity disclosure, and combining them with Spring Security's HTTP/browser protection layers**: CSRF, CORS, sessions, security headers, CSP, HSTS, and the HTTP firewall. Examples are presented for both **Servlet/Spring MVC** and **Reactive/WebFlux**.
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-1. Phân tích **account enumeration** (dò tài khoản tồn tại) và **identity disclosure** qua thông báo, HTTP status, redirect, headers, độ dài body, thời gian phản hồi và những luồng ngoài login.
-2. Thiết kế thông báo lỗi đăng nhập **đủ hữu ích cho người dùng nhưng không phân biệt tài khoản tồn tại với không tồn tại** trước khi có bằng chứng xác thực phù hợp.
-3. Phân loại **lỗi credential (401/redirect), lỗi CSRF (thường 403), giới hạn yêu cầu (429) và lỗi dịch vụ (5xx)** mà không biến chúng thành oracle tiết lộ danh tính.
-4. Cấu hình Spring Security **AuthenticationFailureHandler** cho Servlet và **ServerAuthenticationFailureHandler** cho Reactive/WebFlux.
-5. Giữ **CSRF token trên POST /login**, CORS allowlist, session lifecycle, cookie flags, CSP và HTTPS trong khi xử lý lỗi đăng nhập.
-6. Giảm rò rỉ qua **password reset, registration, invitation, SSO/OIDC, MFA, remember-me và khóa tài khoản**.
-7. Thiết kế **rate limiting, audit, logging và hỗ trợ người dùng** không làm lộ credential hoặc tạo khả năng từ chối dịch vụ cho người dùng thật.
-8. Viết kiểm thử **MockMvc, WebTestClient và browser end-to-end** cho phản hồi đồng nhất, tính khả dụng và những kênh rò rỉ phụ.
+1. Analyze **account enumeration** and **identity disclosure** across messages, HTTP statuses, redirects, headers, body lengths, response times, and non-login flows.
+2. Design login error messages that are **helpful to legitimate users without distinguishing existing from non-existing accounts** prior to sufficient proof of authentication.
+3. Categorize **credential errors (401/redirect), CSRF errors (usually 403), rate limits (429), and service outages (5xx)** without turning them into identity-disclosure oracles.
+4. Configure Spring Security **AuthenticationFailureHandler** for Servlet and **ServerAuthenticationFailureHandler** for Reactive/WebFlux.
+5. Maintain **CSRF tokens on POST /login**, CORS allowlists, session lifecycles, cookie flags, CSP, and HTTPS while handling login failures.
+6. Reduce leakage across **password reset, registration, invitations, SSO/OIDC, MFA, remember-me, and account lockouts**.
+7. Design **rate limiting, auditing, logging, and user support** without exposing credentials or enabling denial-of-service against real users.
+8. Write **MockMvc, WebTestClient, and end-to-end browser** tests covering response uniformity, usability, and side channels.
 
-## 1. Một lỗi nhỏ trong thông báo có thể tiết lộ điều gì?
+## 1. What Can a Small Flaw in an Error Message Reveal?
 
-Giả sử ứng dụng tại https://accounts.example.com cho đăng nhập bằng email và mật khẩu. Hai trường hợp đều phải bị từ chối:
+Suppose an application at https://accounts.example.com allows email-and-password login. Both cases below must be rejected:
 
 ~~~text
-Trường hợp A: nobody@example.test      + mật khẩu bất kỳ
-Trường hợp B: existing@example.test    + mật khẩu sai
+Case A: nobody@example.test      + any password
+Case B: existing@example.test    + wrong password
 ~~~
 
-Nếu ứng dụng trả về hai thông điệp khác nhau:
+If the application returns two different responses:
 
 ~~~http
 HTTP/1.1 404 Not Found
@@ -35,7 +35,7 @@ Content-Type: application/json
 {"error":"EMAIL_NOT_REGISTERED"}
 ~~~
 
-và:
+and:
 
 ~~~http
 HTTP/1.1 401 Unauthorized
@@ -44,202 +44,202 @@ Content-Type: application/json
 {"error":"INCORRECT_PASSWORD"}
 ~~~
 
-thì người chưa đăng nhập có thể phân biệt **email nào đã có tài khoản**. Họ không cần biết mật khẩu; chỉ cần so sánh kết quả.
+then an unauthenticated caller can tell **which emails already have an account**. They do not need the password; they just compare outcomes.
 
-Rủi ro thường được gọi là **account enumeration** hoặc **username/email enumeration**. Nó có thể được sử dụng làm bước chuẩn bị cho phishing có chủ đích, password spraying, credential stuffing, quấy rối, hoặc suy luận việc một người có sử dụng dịch vụ nhạy cảm hay không.
+This risk is commonly called **account enumeration** or **username/email enumeration**. It can serve as reconnaissance for targeted phishing, password spraying, credential stuffing, harassment, or inferring whether a person uses a sensitive service.
 
-### 1.1. Vì sao “chưa đăng nhập” vẫn là một ranh giới bảo mật?
+### 1.1. Why Is "Unauthenticated" Still a Security Boundary?
 
-Một endpoint công khai như POST /login phải cho phép người chưa xác thực gửi credential. Nhưng **được phép gửi request** không có nghĩa người gửi được quyền biết:
+A public endpoint like POST /login must allow unauthenticated users to submit credentials. However, **being allowed to send a request** does not entitle the sender to learn:
 
-- Một email cụ thể đã đăng ký hay chưa.
-- Tài khoản nào bị khóa, vô hiệu hóa, chưa xác minh hoặc đang bị điều tra gian lận.
-- Một user có quyền quản trị, thuộc tenant, tổ chức hoặc nhóm nào.
-- Tài khoản sử dụng đăng nhập mật khẩu, social login, SSO hay MFA nào.
-- Địa chỉ email khôi phục, số điện thoại hoặc thiết bị được liên kết với người khác.
-- Thời điểm đăng nhập gần nhất, số lần thất bại hoặc lịch sử reset mật khẩu.
+- Whether a specific email is registered.
+- Which accounts are locked, disabled, unverified, or under fraud review.
+- Whether a user has admin rights or belongs to a specific tenant, organization, or group.
+- Whether an account uses password login, social login, SSO, or which MFA method.
+- Recovery email addresses, phone numbers, or devices linked to someone else.
+- Last login timestamp, failure counts, or password reset history.
 
-Những chi tiết này có thể cần cho **người đã chứng minh quyền sở hữu tài khoản** hoặc đội hỗ trợ được phân quyền, nhưng **không nên xuất hiện chỉ vì có một username được nhập vào form**.
+Those details may belong to **someone who has proven ownership of the account** or authorized support staff, but **must not appear merely because a username was typed into a form**.
 
-### 1.2. Mô hình ranh giới tin cậy
+### 1.2. Trust Boundary Model
 
 ~~~mermaid
 flowchart LR
-    A["Browser chưa xác thực / người gửi HTTP request"] --> L["POST /login"]
+    A["Unauthenticated browser / HTTP caller"] --> L["POST /login"]
     L --> CS["Spring Security: CSRF + auth pipeline"]
     CS --> P["AuthenticationProvider / user store"]
-    P --> D{"Kết quả kiểm tra"}
-    D -->|Sai thông tin| G["Failure handler: phản hồi công khai tổng quát"]
-    D -->|Tài khoản bị hạn chế| G
-    D -->|Tài khoản không tồn tại| G
-    D -->|Đủ điều kiện| S["Authenticated session / MFA flow"]
-    D --> T["Audit nội bộ có kiểm soát"]
+    P --> D{"Verification outcome"}
+    D -->|Bad credentials| G["Failure handler: generic public response"]
+    D -->|Restricted account| G
+    D -->|Account not found| G
+    D -->|Eligible| S["Authenticated session / MFA flow"]
+    D --> T["Controlled internal audit"]
     G --> A
 ~~~
 
-**Hai đường thông tin phải khác nhau**: đường đến người chưa xác thực chỉ tiết lộ điều cần thiết để tiếp tục; đường audit nội bộ giữ thông tin phục vụ chẩn đoán nhưng phải giới hạn truy cập, thời gian lưu và dữ liệu cá nhân.
+**Two information paths must remain distinct**: the path to an untrusted caller reveals only what is needed to proceed; the internal audit path preserves diagnostic detail under strict access control, retention, and personal-data limits.
 
-### 1.3. Thông báo công khai không đồng nghĩa kết quả backend bị gộp
+### 1.3. Generic Public Messages Do Not Mean Merging Backend Outcomes
 
-Backend vẫn cần phân biệt:
+The backend still needs to distinguish:
 
-- Không tìm thấy account.
+- Account not found.
 - Password mismatch.
 - Account locked/disabled/expired.
-- Credential expired.
-- Kết nối database hoặc IdP lỗi.
-- Chính sách rate limit.
-- CSRF token thiếu/sai.
+- Credentials expired.
+- Database or IdP connectivity errors.
+- Rate-limit policies.
+- Missing/invalid CSRF token.
 
-**Không được bỏ các kiểm tra này.** Yêu cầu là **chuẩn hóa cách tiết lộ cho người chưa được tin cậy**, trong khi điều kiện xác thực, quyền và xử lý vận hành vẫn chính xác.
+**Never remove these internal checks.** The goal is to **normalize what is disclosed to untrusted callers**, while authentication conditions, permissions, and operational handling remain exact.
 
-## 2. Account enumeration qua nhiều kênh hơn một câu thông báo
+## 2. Account Enumeration Through More Channels Than a Message String
 
-Một hệ thống có thể hiển thị cùng thông báo “Thông tin đăng nhập không hợp lệ” nhưng vẫn rò rỉ vì những khác biệt khác.
+A system can show the exact same message "Invalid credentials" and still leak via other differences.
 
-### 2.1. Bản đồ các kênh rò rỉ
+### 2.1. Map of Disclosure Channels
 
-| Kênh | Ví dụ rò rỉ | Hậu quả |
+| Channel | Example leak | Impact |
 | --- | --- | --- |
-| **Nội dung body** | “Email không tồn tại” khác “Mật khẩu sai”. | Đoán account tồn tại. |
-| **HTTP status** | 404 cho user không có, 401 cho user có. | Dò tài khoản mà không cần xem body. |
-| **Error code JSON** | USER_MISSING và PASSWORD_BAD có cùng message. | Client có thể suy ra trạng thái từ code. |
-| **Redirect/Location** | /register khi user chưa có; /login?locked=1 khi user có. | Phân biệt qua URL hoặc history. |
-| **Headers** | Một nhóm lỗi có header custom, challenge hoặc Set-Cookie khác. | Side channel qua metadata. |
-| **Độ dài/kiểu body** | Error page lớn hơn nhiều chỉ khi account tồn tại. | Phân loại kết quả qua response size. |
-| **Thời gian phản hồi** | User không có được trả ngay, user có chạy password hash tốn thời gian. | Timing-based enumeration. |
-| **Rate-limit/lockout** | 429 chỉ khi username tồn tại và đã nhập sai nhiều lần. | Đoán account qua trạng thái throttle. |
-| **Email/SMS bên ngoài** | Reset hiển thị “Đã gửi mail” chỉ khi user có tài khoản. | Suy luận từ UI hoặc workflow. |
-| **Đăng ký tài khoản** | “Email này đã được sử dụng” ngay khi chưa xác minh chủ sở hữu. | Lộ dữ liệu thành viên. |
-| **SSO/MFA/invitation** | “Tài khoản này dùng IdP X” hoặc “số điện thoại kết thúc 1234” trước xác thực. | Tiết lộ cơ chế và dữ liệu định danh. |
-| **Frontend telemetry** | Log username, mã lỗi nội bộ hoặc tên exception vào analytics. | Rò dữ liệu qua hệ thống thứ ba. |
+| **Response body text** | "Email does not exist" vs "Wrong password." | Guessing account existence. |
+| **HTTP status** | 404 for missing user, 401 for existing user. | Enumerating accounts without reading body. |
+| **JSON error code** | USER_MISSING vs PASSWORD_BAD sharing identical messages. | Clients infer status from the code. |
+| **Redirect/Location** | /register when user missing; /login?locked=1 when user exists. | Distinguishing via URL or history. |
+| **Headers** | One failure class adds custom headers, challenges, or different Set-Cookie. | Metadata side channel. |
+| **Body length/type** | Error page noticeably larger only when account exists. | Classifying outcomes by response size. |
+| **Response timing** | Missing user returns immediately; existing user runs expensive password hashing. | Timing-based enumeration. |
+| **Rate-limit/lockout** | 429 only when username exists and has repeated failures. | Guessing accounts from throttle state. |
+| **Outbound email/SMS** | Reset UI displays "Email sent" only when user has an account. | Inference via UI or workflow. |
+| **Account registration** | "This email is already in use" before verifying ownership. | Exposes membership data. |
+| **SSO/MFA/invitation** | "This account uses IdP X" or "phone ending in 1234" pre-auth. | Exposes auth mechanisms and identity data. |
+| **Frontend telemetry** | Logging usernames, internal error codes, or exception names to analytics. | Leakage into third-party systems. |
 
-Tấn công có thể **so sánh nhiều tín hiệu đồng thời**. Chỉ sửa câu thông báo trên màn hình mà vẫn giữ status, error code hoặc redirect phân nhánh thường chưa đủ.
+Attackers can **compare multiple signals together**. Changing only the on-screen wording while keeping branching statuses, error codes, or redirects is usually insufficient.
 
-### 2.2. Ví dụ chỉ đổi message nhưng vẫn rò qua mã lỗi
+### 2.2. Example: Changing Text While Leaking Through Error Codes
 
-Không nên trả:
-
-~~~json
-{"code":"UNKNOWN_USER","message":"Không thể đăng nhập."}
-~~~
-
-cho email không có và:
+Avoid returning:
 
 ~~~json
-{"code":"WRONG_PASSWORD","message":"Không thể đăng nhập."}
+{"code":"UNKNOWN_USER","message":"Unable to sign in."}
 ~~~
 
-cho email có. Dù người dùng nhìn thấy cùng một dòng chữ, client hoặc người kiểm tra Network vẫn phân biệt được trạng thái.
+for missing emails and:
 
-Một hợp đồng công khai phù hợp hơn cho **credential không hợp lệ hoặc trạng thái account chưa được chứng minh quyền sở hữu**:
+~~~json
+{"code":"WRONG_PASSWORD","message":"Unable to sign in."}
+~~~
+
+for existing emails. Even though users see identical prose, any client or Network-tab inspector can separate the states.
+
+A better public contract for **invalid credentials or unverified account states** is:
 
 ~~~http
 HTTP/1.1 401 Unauthorized
 Content-Type: application/json; charset=UTF-8
 Cache-Control: no-store
 
-{"code":"LOGIN_FAILED","message":"Email hoặc mật khẩu không đúng, hoặc không thể đăng nhập bằng thông tin này."}
+{"code":"LOGIN_FAILED","message":"Unable to sign in with the provided credentials."}
 ~~~
 
-Đây là một **hợp đồng minh họa**, không phải quy định phải dùng chính xác câu chữ/HTTP status này trong mọi ứng dụng. Với **HTML form login**, Spring Security thường dùng **redirect tới /login?error** thay vì JSON 401. Dù chọn cách nào, phản hồi phải đồng nhất cho các nguyên nhân **không nên tiết lộ**.
+This is an **illustrative contract**, not a mandate to use this exact wording or HTTP status in every app. For **HTML form login**, Spring Security typically **redirects to /login?error** instead of returning JSON 401. Either way, responses must be uniform across causes that **should not be disclosed**.
 
-### 2.3. Khác biệt ở tốc độ phản hồi
+### 2.3. Differences in Response Timing
 
-Một luồng xác thực tự viết có thể mắc lỗi:
+A hand-rolled authentication flow can fall into this trap:
 
 ~~~text
-Nếu không thấy user:
-    trả lỗi ngay trong vài mili-giây
+If user is not found:
+    return error immediately in a few milliseconds
 
-Nếu thấy user:
-    tính BCrypt/Argon2 password hash tốn công CPU
-    rồi trả lỗi
+If user is found:
+    compute CPU-intensive BCrypt/Argon2 password hash
+    then return error
 ~~~
 
-Người gửi có thể đo thời gian trên nhiều lần thử và phát hiện chênh lệch có tính hệ thống.
+Callers can measure timing over repeated trials and spot a systematic difference.
 
-Nguyên tắc phòng vệ:
+Defensive principles:
 
-- Không tạo nhánh **bỏ qua hoàn toàn kiểm tra mật khẩu** chỉ cho user không tồn tại, nếu nhánh đó tạo chênh lệch rõ rệt.
-- Ưu tiên **AuthenticationProvider/PasswordEncoder chuẩn** của Spring Security có các biện pháp giảm lộ khác biệt; nếu tự viết, xem xét password verification path có chi phí tương đương.
-- Kiểm tra timing qua **nhiều lần thử ở môi trường test**, không kết luận từ một request mạng duy nhất.
-- Không dùng một lệnh sleep cố định như “giải pháp duy nhất”: tải hệ thống, cache, dependency và concurrency vẫn tạo chênh lệch; sleep có thể tăng nguy cơ DoS.
-- Không cố hứa “HTTP response có thời gian bằng nhau tuyệt đối”; mục tiêu là **giảm những khác biệt có thể khai thác**, kết hợp rate limiting, monitoring và bảo vệ credential.
+- Never take a branch that **skips password verification entirely** only for non-existent users if that creates a measurable gap.
+- Prefer standard Spring Security **AuthenticationProvider/PasswordEncoder** implementations that mitigate observable differences; if custom-built, ensure failure paths take comparable password-verification cost.
+- Test timing across **multiple trials in a test environment**, never drawing conclusions from a single network call.
+- Do not rely on a fixed sleep as a "silver bullet": system load, caches, dependencies, and concurrency still introduce variance, and sleeps can increase DoS exposure.
+- Never promise "strictly constant-time HTTP responses"; aim to **reduce exploitable discrepancies**, paired with rate limiting, monitoring, and credential protection.
 
-### 2.4. Error page và browser cũng là một phần giao diện
+### 2.4. Error Pages and Browsers Are Part of the Surface
 
-Màn hình có thể hiển thị thông báo tổng quát, nhưng mã HTML còn:
+A screen might display a generic message while HTML still:
 
-- Render tên exception hoặc username vào comment/debug element.
-- Chèn thông báo từ query parameter chưa escape vào DOM.
-- Dùng một redirect đến **/login?reason=ACCOUNT_LOCKED**.
-- Gửi analytics event chứa **email/password** hoặc trường reason nội bộ.
-- Có response khác biệt khi **Accept: text/html** so với **application/json**.
+- Renders the exception name or username inside comments/debug elements.
+- Inserts unescaped error messages from query parameters into the DOM.
+- Redirects to **/login?reason=ACCOUNT_LOCKED**.
+- Fires analytics events carrying **email/password** or internal reason fields.
+- Returns different responses for **Accept: text/html** versus **application/json**.
 
-Hãy kiểm tra **Network, DOM đã render, headers, redirects và log/telemetry**, không chỉ màn hình cuối cùng.
+Inspect **Network, rendered DOM, headers, redirects, and logs/telemetry**, not just the final screen.
 
-## 3. Thiết kế thông báo cho người dùng: rõ nhưng không tiết lộ thừa
+## 3. Designing User Messages: Clear Without Over-Disclosing
 
-### 3.1. Quy tắc cốt lõi
+### 3.1. Core Rule
 
-Trước khi chứng minh user có quyền với một account, ưu tiên **một thông báo tổng quát cho các lỗi liên quan đến sự tồn tại của account/credential/trạng thái nhạy cảm**.
+Before the user proves ownership of an account, prefer **one generic message for errors related to account existence, credentials, or sensitive account status**.
 
-Ví dụ cho form login:
+Example for form login:
 
-> Không thể đăng nhập với thông tin đã cung cấp. Hãy kiểm tra lại hoặc sử dụng chức năng khôi phục tài khoản.
+> Unable to sign in with the provided credentials. Please check your details or use account recovery.
 
-Thay vì:
+Instead of:
 
-> Email không tồn tại. Hãy đăng ký tài khoản mới.
+> Email does not exist. Please register a new account.
 
-Hoặc:
+Or:
 
-> Email này tồn tại nhưng mật khẩu không đúng. Tài khoản đã bị khóa sau ba lần thử.
+> That email exists, but the password is wrong. The account is locked after three attempts.
 
-Câu thông báo tổng quát cần có **hành động tiếp theo hợp lý**, ví dụ kiểm tra lại thông tin, dùng luồng quên mật khẩu, hoặc liên hệ hỗ trợ chính thức. Tránh câu mơ hồ tuyệt đối khiến người dùng không biết làm gì.
+The generic message should offer a **reasonable next step**, such as re-checking details, using forgot-password recovery, or contacting official support. Avoid overly vague messages that leave real users stuck.
 
-### 3.2. Các trạng thái được gộp ở mức công khai
+### 3.2. States Grouped at the Public Boundary
 
-| Kết quả xác thực nội bộ | Thông báo trước xác thực | Xử lý hệ thống |
+| Internal authentication outcome | Pre-authentication message | System handling |
 | --- | --- | --- |
-| User/email không tồn tại | Thông báo login failed tổng quát. | Audit/throttle theo chính sách, không tạo principal. |
-| Password sai | Thông báo login failed tổng quát. | Password failure tracking, không tạo principal. |
-| Account bị vô hiệu hóa | Thông báo tổng quát khi chưa chứng minh quyền sở hữu. | Giữ account disabled, hỗ trợ bằng kênh xác minh. |
-| Account bị khóa | Thông báo tổng quát hoặc chính sách thông báo đã đánh giá rủi ro. | Áp dụng lockout/throttle, tránh tiết lộ trạng thái qua oracle. |
-| Credential expired | Không công khai trạng thái nhạy cảm trước khi xác minh phù hợp. | Nếu đã chứng minh danh tính, chuyển sang luồng đổi mật khẩu an toàn. |
-| User chưa xác minh email | Không tự động tiết lộ email đã đăng ký từ màn hình login. | Dùng out-of-band verification theo chính sách. |
-| Mật khẩu đúng, cần MFA | Có thể hiển thị bước MFA sau khi password factor đã được kiểm chứng. | Chưa cấp quyền đầy đủ trước khi hoàn thành MFA. |
-| Dịch vụ auth/IdP không khả dụng | Thông báo dịch vụ tạm thời không khả dụng. | Có thể trả 503/5xx phù hợp và log sự cố nội bộ. |
+| User/email does not exist | Generic login failed message. | Audit/throttle per policy; create no principal. |
+| Wrong password | Generic login failed message. | Track password failure; create no principal. |
+| Account disabled | Generic message before ownership is proven. | Keep account disabled; support via verified channel. |
+| Account locked | Generic message or risk-assessed notice policy. | Apply lockout/throttle; avoid turning status into an oracle. |
+| Credentials expired | Do not disclose sensitive status before appropriate verification. | Once identity is verified, route to secure password update flow. |
+| Unverified email | Do not automatically reveal registered email from login screen. | Use out-of-band verification per policy. |
+| Right password, MFA required | Can show MFA step after password factor is verified. | Do not grant full access before MFA completes. |
+| Auth/IdP service unavailable | Temporary service unavailable message. | May return appropriate 503/5xx and log incident internally. |
 
-**Không gộp lỗi hạ tầng thành “sai mật khẩu” để che lỗi vận hành.** Nếu xác thực không thể thực hiện do dependency lỗi, ứng dụng nên phản ánh **lỗi dịch vụ** ở mức an toàn, tránh vừa đánh lừa user vừa làm sai telemetry.
+**Never mask infrastructure outages as "wrong password" to hide operational issues.** When authentication cannot run due to a dependency failure, reflect a safe **service error**, avoiding both misleading users and corrupting telemetry.
 
-### 3.3. Khi nào được hiển thị thông tin cụ thể hơn?
+### 3.3. When Can More Specific Information Be Shown?
 
-Mức tiết lộ có thể tăng sau khi có **bằng chứng đủ mạnh về quyền sở hữu tài khoản**. Ví dụ:
+Disclosure can increase once **strong proof of account ownership** is established. For example:
 
-- Sau khi mật khẩu được xác minh, thông báo cần hoàn thành MFA.
-- Sau khi user đăng nhập hoặc xác minh email/số điện thoại, hiển thị trạng thái cần cập nhật mật khẩu.
-- Trong dashboard đã xác thực, giải thích quyền bị giới hạn hoặc lý do session sắp hết hạn.
-- Nhân viên hỗ trợ được phân quyền và xác minh danh tính theo quy trình riêng có thể nhận thêm thông tin.
+- After the password is verified, prompt to complete MFA.
+- After the user signs in or verifies email/phone, show that a password update is required.
+- Inside an authenticated dashboard, explain restricted permissions or upcoming session expiration.
+- Authorized support staff following identity verification procedures can view additional details.
 
-**Một trường username/email do client nhập vào không phải bằng chứng sở hữu tài khoản.** Cần xem xét mức tin cậy của mỗi bước, nhất là khi ứng dụng có SSO, passkey hoặc passwordless login.
+**A client-entered username/email is not proof of account ownership.** Evaluate assurance at every step, especially with SSO, passkeys, or passwordless flows.
 
-### 3.4. UX giúp user thật mà không tạo oracle
+### 3.4. UX That Helps Legitimate Users Without Creating an Oracle
 
-Có thể cải thiện trải nghiệm bằng:
+You can improve usability by:
 
-- Đặt trường mật khẩu ở trạng thái để user thử lại, nhưng **không giữ mật khẩu đã nhập trong HTML response, URL hoặc log**.
-- Giữ lại username/email trong form ở phía client nếu phù hợp UX và chính sách riêng tư; không phản chiếu input chưa escape.
-- Đưa đường dẫn **“Quên mật khẩu?”** hoặc **“Cần trợ giúp?”** cho cả hai nhóm account tồn tại/không tồn tại.
-- Sử dụng cùng thông báo/số lần cho phép thử theo quy tắc không làm lộ sự tồn tại của account.
-- Hỗ trợ ngôn ngữ và accessibility bằng thông điệp gắn với form qua **role=alert** hoặc mô hình tương đương.
-- Cho phép trình quản lý mật khẩu hoạt động đúng với trường username/password, không dùng cơ chế UI làm giảm bảo mật.
-- Khi xác thực cần MFA, cung cấp một workflow riêng với trạng thái đã được ràng buộc; không phơi bày account existence từ bước đầu.
+- Resetting the password field cleanly for retries while **never echoing entered passwords into HTML responses, URLs, or logs**.
+- Retaining the username/email in client form state if UX and privacy allow; never reflect unescaped input.
+- Offering **"Forgot password?"** or **"Need help?"** links identically whether an account exists or not.
+- Enforcing consistent messages and attempt limits without leaking account existence.
+- Supporting localization and accessibility with form-linked alerts via **role=alert** or equivalent.
+- Letting password managers work naturally with username/password fields rather than breaking them with insecure UI tricks.
+- Providing a bound workflow for MFA once needed without exposing account existence up front.
 
-### 3.5. Không trả password, session hoặc internal exception
+### 3.5. Never Return Passwords, Sessions, or Internal Exceptions
 
-Một response lỗi không được chứa:
+An error response must never contain:
 
 ~~~json
 {
@@ -251,59 +251,59 @@ Một response lỗi không được chứa:
 }
 ~~~
 
-Đây là **mẫu nội dung cấm đưa ra client**, dùng để minh họa các loại thông tin phải loại bỏ. Kể cả trong môi trường debug, không truyền trực tiếp exception object, stack trace, password hash hoặc session ID vào response của login endpoint.
+This is an **example of prohibited client-facing content**, illustrating types of data to strip. Even in debug setups, never pass exception objects, stack traces, password hashes, or session IDs into login endpoint responses.
 
-## 4. Phân biệt mã HTTP mà không biến status thành oracle
+## 4. Distinguishing HTTP Codes Without Turning Statuses into an Oracle
 
-Không có một quy tắc duy nhất buộc mọi ứng dụng phải trả cùng status cho mọi loại lỗi; thiết kế phải dựa trên **loại lỗi** và **không phân biệt thông tin tài khoản nhạy cảm trong cùng loại**.
+No single rule forces every application to return the exact same status for every error category; design around **error class** while **never distinguishing sensitive account states within the same class**.
 
-| Tình huống | Response có thể phù hợp | Cần tránh |
+| Scenario | Appropriate response | Avoid |
 | --- | --- | --- |
-| Form login sai credential | Redirect **302 tới /login?error** hoặc hợp đồng tương đương. | Redirect path khác nhau theo user tồn tại hay không. |
-| API login sai credential | **401 Unauthorized** với error code tổng quát. | 404 cho user thiếu, 401 cho password sai. |
-| POST login thiếu/sai CSRF token | Thường **403 Forbidden** từ CsrfFilter. | Gộp với password errors để rồi tắt CSRF cho tiện. |
-| Request bị rate limit | **429 Too Many Requests**, Retry-After nếu áp dụng. | Trả 429 chỉ cho account có thật theo điều kiện quan sát được. |
-| Authentication dependency lỗi | **503 Service Unavailable** hoặc 5xx phù hợp. | Đổi thành 401 giả “sai mật khẩu” khiến user lặp lại vô ích. |
-| API cần authentication nhưng request thiếu session/token | **401** hoặc redirect tùy client contract. | Tiết lộ trạng thái account bất kỳ từ request chưa auth. |
-| Principal đã xác thực nhưng thiếu quyền tài nguyên | **403 Forbidden** (hoặc policy che tài nguyên 404 ở một số API). | Dùng lỗi quyền để tiết lộ account khác trước xác thực. |
-| Input sai định dạng cú pháp (không phải account existence) | **400 Bad Request** theo contract. | Suy từ “email đúng định dạng” rằng email có account. |
+| Form login bad credentials | **302 redirect to /login?error** or equivalent contract. | Different redirect paths based on user existence. |
+| API login bad credentials | **401 Unauthorized** with generic error code. | 404 for missing user, 401 for wrong password. |
+| POST login missing/bad CSRF token | Typically **403 Forbidden** from CsrfFilter. | Merging with password errors and disabling CSRF for convenience. |
+| Rate-limited request | **429 Too Many Requests**, Retry-After if applicable. | Returning 429 strictly for real accounts in an observable way. |
+| Authentication dependency down | **503 Service Unavailable** or appropriate 5xx. | Turning into fake 401 "wrong password" causing useless retries. |
+| API requires auth, missing session/token | **401** or redirect per client contract. | Revealing any account status on unauthenticated calls. |
+| Authenticated principal lacks resource permission | **403 Forbidden** (or 404 resource-hiding policy in some APIs). | Using permission errors to leak other accounts pre-auth. |
+| Syntactically malformed input (not existence) | **400 Bad Request** per contract. | Implying a well-formed email corresponds to an account. |
 
-### 4.1. 401 so với 403 trong login
+### 4.1. 401 vs 403 During Login
 
-- **401** thường dùng khi request cần authentication hoặc credential không hợp lệ, đặc biệt ở API. Với HTTP Basic/Bearer, header **WWW-Authenticate** có các quy tắc/challenge riêng.
-- **403** thường diễn tả request đã được hiểu nhưng bị từ chối quyền; **CSRF invalid/missing** trong Spring Security có thể dẫn tới 403 trước cả bước xác thực mật khẩu.
-- **HTML formLogin** mặc định của Spring Security thường **redirect sau thất bại**, nên một request POST có thể trả 302 tới trang login lỗi. Điều này không sai khi người dùng là browser form, nhưng cần phân tích chuỗi redirect.
-- **429** có thể hữu ích cho throttle, song nếu trigger/chỉ báo khác nhau giữa username có và không có, bản thân giới hạn lại trở thành enumeration oracle.
+- **401** generally indicates missing authentication or invalid credentials, especially in APIs. HTTP Basic/Bearer schemes have dedicated **WWW-Authenticate** header rules/challenges.
+- **403** generally means the request was understood yet refused; **missing/invalid CSRF** in Spring Security can yield 403 before password checking even runs.
+- **Default Spring Security HTML formLogin** typically **redirects on failure**, so a failed POST returns 302 to the login error page. That is fine for browser forms, though redirect chains still need inspection.
+- **429** helps throttle traffic, yet if triggers/indicators differ between existing and non-existing usernames, throttling itself becomes an enumeration oracle.
 
-Giữ **phản hồi tương đương cho hai credential sai có khả năng bị so sánh**, nhưng không cần cố biến mọi lỗi CSRF, lỗi mạng hoặc lỗi service thành cùng một thông báo “sai password”.
+Keep **equivalent responses across comparable credential failures**, without trying to collapse every CSRF failure, network failure, or outage into a single "wrong password" message.
 
-### 4.2. Không để API response vô tình chứa HTML login
+### 4.2. Avoid Accidentally Returning Login HTML to an API Call
 
-SPA gọi POST /login và nhận status 200 cuối cùng sau một chuỗi **302 tới /login?error**. Nếu frontend chỉ kiểm tra response.ok, nó có thể kết luận **login thành công** dù response cuối là HTML trang đăng nhập.
+An SPA calls POST /login and gets a final 200 status after a **302 redirect to /login?error**. If frontend code only checks response.ok, it may assume **login succeeded** even though the final body is the HTML login page.
 
-Với SPA, nên thống nhất contract như **204 cho login thành công, 401 + JSON tổng quát cho credential thất bại**, và kiểm tra **GET /api/me** để xác minh principal sau login. Đây là một lựa chọn, không phải mặc định formLogin.
+For SPAs, agree on a clean contract such as **204 for login success, 401 + generic JSON for credential failures**, and check **GET /api/me** to verify the principal post-login. This is a design choice, not formLogin's default.
 
-### 4.3. Không tiết lộ identifier qua URL/redirect
+### 4.3. Never Leak Identifiers via URLs/Redirects
 
-Không nên redirect thành:
+Avoid redirecting to:
 
 ~~~http
 Location: /login?error=UNKNOWN_USER&email=existing@example.test
 ~~~
 
-Ngay cả khi browser chỉ hiển thị một dòng lỗi tổng quát, URL có thể được lưu trong history, log, analytics, screenshot hoặc Referer theo chính sách browser. Một đích an toàn hơn thường là:
+Even if the browser displays generic text, URLs persist in history, logs, analytics, screenshots, or Referer headers per browser policy. A safer target is:
 
 ~~~http
 Location: /login?error
 ~~~
 
-Trang đích phải dùng thông điệp **cố định**, không suy ra trạng thái account từ query parameters do client tùy ý đặt.
+The target page must display a **static** message, never inferring account state from arbitrary client-supplied query parameters.
 
-## 5. Spring Security Servlet: form login và thông báo thất bại an toàn
+## 5. Spring Security Servlet: Safe Form Login and Failure Messaging
 
-Với **Spring Security 6.x trên Spring MVC/Servlet**, cơ chế **formLogin** gọi AuthenticationManager/AuthenticationProvider rồi chuyển kết quả thất bại cho **AuthenticationFailureHandler**. Một form HTML truyền thống thường muốn redirect về trang login có thông báo chung.
+In **Spring Security 6.x on Spring MVC/Servlet**, **formLogin** invokes AuthenticationManager/AuthenticationProvider and delegates failures to an **AuthenticationFailureHandler**. Traditional HTML forms typically redirect back to the login page with a generic alert.
 
-### 5.1. FormLogin với một đích lỗi duy nhất
+### 5.1. FormLogin with a Single Failure Destination
 
 ~~~java
 import org.springframework.context.annotation.Bean;
@@ -337,11 +337,11 @@ class HtmlLoginSecurityConfig {
 }
 ~~~
 
-Đoạn code giả định ứng dụng cung cấp **GET /login**, có AuthenticationProvider/UserDetailsService và credential test phù hợp. **formLogin mặc định đọc form parameters**, không tự parse JSON body. **POST /login vẫn cần CSRF token**; permitAll là quy tắc authorization, không bỏ CsrfFilter.
+This snippet assumes the app exposes **GET /login**, an AuthenticationProvider/UserDetailsService, and test credentials. **Default formLogin reads form parameters**, not JSON bodies. **POST /login still requires a CSRF token**; permitAll governs authorization, never bypassing CsrfFilter.
 
-**failureUrl("/login?error")** dùng một URL chung cho các lỗi credential/status phải được ẩn. Không điều hướng /login?userMissing, /login?passwordBad hoặc /login?accountLocked dựa trên account existence. Trong security chains tùy chỉnh, phải kiểm tra đúng chain đang xử lý /login.
+**failureUrl("/login?error")** sends all hidden credential/status failures to a single generic URL. Never route to /login?userMissing, /login?passwordBad, or /login?accountLocked based on account existence. With custom security chains, confirm the right chain handles /login.
 
-### 5.2. Trang lỗi chỉ hiển thị thông điệp cố định
+### 5.2. Error Page Renders Only a Static Message
 
 ~~~java
 import org.springframework.stereotype.Controller;
@@ -357,76 +357,76 @@ class LoginPageController {
 }
 ~~~
 
-Template Thymeleaf:
+Thymeleaf template:
 
 ~~~html
 <!doctype html>
-<html lang="vi" xmlns:th="http://www.thymeleaf.org">
+<html lang="en" xmlns:th="http://www.thymeleaf.org">
 <head>
   <meta charset="UTF-8">
-  <title>Đăng nhập</title>
+  <title>Sign in</title>
 </head>
 <body>
-  <h1>Đăng nhập</h1>
+  <h1>Sign in</h1>
 
   <p th:if="${param.error}" role="alert">
-    Không thể đăng nhập với thông tin đã cung cấp.
-    Hãy kiểm tra lại hoặc sử dụng chức năng khôi phục tài khoản.
+    Unable to sign in with the provided credentials.
+    Please check your details or use account recovery.
   </p>
 
   <form th:action="@{/login}" method="post">
-    <label for="username">Email hoặc tài khoản</label>
+    <label for="username">Email or username</label>
     <input id="username" name="username" autocomplete="username">
 
-    <label for="password">Mật khẩu</label>
+    <label for="password">Password</label>
     <input id="password" name="password" type="password"
            autocomplete="current-password">
 
-    <button type="submit">Đăng nhập</button>
+    <button type="submit">Sign in</button>
   </form>
 
-  <a th:href="@{/help/password-reset}">Quên mật khẩu?</a>
+  <a th:href="@{/help/password-reset}">Forgot password?</a>
 </body>
 </html>
 ~~~
 
-Biểu thức **th:if** kiểm tra tham số error và chỉ quyết định hiển thị thông báo cố định. Không đưa trực tiếp exception message, tên user hoặc account status vào trang; tham số query cũng không phải bằng chứng một lần đăng nhập đã thực sự thất bại để dùng trong quyết định bảo mật.
+The **th:if** expression checks the error parameter solely to toggle a static message. Never render exception messages, usernames, or account statuses directly into the page; nor should query parameters be treated as security proof that a login actually failed.
 
-Với tích hợp Spring MVC/Thymeleaf, **RequestDataValueProcessor** thường có thể chèn hidden CSRF parameter vào form POST có th:action. Kiểm tra **HTML đã render** thực tế; nếu không có token, cần sửa cách cấp/render token, **không tắt CSRF**.
+With Spring MVC/Thymeleaf integration, **RequestDataValueProcessor** typically injects the hidden CSRF parameter into POST forms using th:action. Inspect the **rendered HTML** in practice; if the token field is absent, fix token provisioning/rendering rather than **disabling CSRF**.
 
-### 5.3. Không trả exception.getMessage ra trang
+### 5.3. Never Output exception.getMessage to the Page
 
-Một chống mẫu:
+An anti-pattern:
 
 ~~~java
-// KHÔNG làm với response công khai.
+// NEVER do this in a public response.
 String publicMessage = authenticationException.getMessage();
 ~~~
 
-AuthenticationException có thể chứa thông tin provider, account status hoặc exception message khác nhau theo tài khoản. Kể cả nếu hôm nay chuỗi này tổng quát, nó không phải public API có hợp đồng đảm bảo riêng tư. Hãy map kết quả về một **public error code do ứng dụng định nghĩa**; giữ exception chi tiết trong kênh nội bộ có kiểm soát.
+AuthenticationException may include provider details, account statuses, or messages varying per account. Even if a string looks generic today, it is not a privacy-guaranteed public API contract. Map outcomes to an **application-defined public error code**; keep detailed exceptions inside controlled internal channels.
 
-Spring Security có **SimpleUrlAuthenticationFailureHandler** giúp redirect khi form login thất bại. Cần thận trọng nếu custom code đọc exception từ request/session và trực tiếp in ra HTML. Việc exception được lưu để xử lý nội bộ **không tự cấp quyền tiết lộ**.
+Spring Security includes **SimpleUrlAuthenticationFailureHandler** for form-login failure redirects. Take care that custom code does not read stored exceptions from request/session and print them into HTML. Storing an exception internally for handling **never authorizes public disclosure**.
 
-### 5.4. FormLogin thất bại khác CSRF thất bại
+### 5.4. FormLogin Failures Differ from CSRF Failures
 
 ~~~text
-POST /login, thiếu hoặc sai CSRF token
-  → CsrfFilter từ chối, thường 403
-  → Không cần đến AuthenticationFailureHandler
+POST /login, missing or invalid CSRF token
+  → CsrfFilter rejects, typically 403
+  → Never reaches AuthenticationFailureHandler
 
-POST /login, CSRF hợp lệ nhưng credential sai
-  → AuthenticationManager/Provider từ chối
+POST /login, valid CSRF but bad credentials
+  → AuthenticationManager/Provider rejects
   → AuthenticationFailureHandler
-  → Redirect /login?error hoặc JSON 401 theo contract
+  → Redirect /login?error or JSON 401 per contract
 ~~~
 
-Lỗi CSRF cần được chẩn đoán theo session/token repository; không nên gộp nó thành sai mật khẩu để rồi bỏ CsrfFilter. Việc **401/403 khác nhau theo loại lỗi** không đồng nghĩa account enumeration nếu từng loại không phân biệt sự tồn tại của user.
+Diagnose CSRF errors via the session/token repository; never lump them into wrong-password errors and then disable CsrfFilter. Returning **different 401/403 codes across failure classes** does not cause account enumeration as long as neither class distinguishes user existence.
 
-## 6. Spring Security Servlet: JSON 401 thống nhất cho SPA
+## 6. Spring Security Servlet: Uniform JSON 401 for SPAs
 
-Khi frontend SPA tự gọi fetch, HTML redirect không phải lúc nào cũng thuận tiện. Có thể thống nhất **204 cho login thành công, 401 JSON tổng quát cho credential thất bại** và endpoint **GET /api/me** để xác nhận principal sau login.
+When an SPA makes fetch calls directly, HTML redirects are awkward. You can standardize on **204 for login success, generic JSON 401 for credential failures**, and **GET /api/me** to verify the principal post-login.
 
-### 6.1. AuthenticationFailureHandler trả thông điệp chung
+### 6.1. AuthenticationFailureHandler Returning a Generic Payload
 
 ~~~java
 import java.io.IOException;
@@ -440,7 +440,7 @@ final class JsonLoginFailureHandler
 
     private static final String BODY =
             "{\"code\":\"LOGIN_FAILED\","
-            + "\"message\":\"Không thể đăng nhập với thông tin đã cung cấp.\"}";
+            + "\"message\":\"Unable to sign in with the provided credentials.\"}";
 
     @Override
     public void onAuthenticationFailure(
@@ -448,7 +448,7 @@ final class JsonLoginFailureHandler
             HttpServletResponse response,
             AuthenticationException exception) throws IOException {
 
-        // Không serialize exception, username hoặc trạng thái account.
+        // Never serialize exception details, username, or account status.
         response.setStatus(HttpServletResponse.SC_UNAUTHORIZED);
         response.setContentType("application/json;charset=UTF-8");
         response.setHeader("Cache-Control", "no-store");
@@ -457,9 +457,9 @@ final class JsonLoginFailureHandler
 }
 ~~~
 
-Handler dùng **cùng status/code/body** cho các lỗi credential/account status không được phân biệt trước xác thực. Không phản chiếu username hoặc exception class. **Lỗi hạ tầng thật** có thể cần một nhánh xử lý dịch vụ tổng quát (ví dụ 503) được thiết kế dựa trên **loại sự cố**, không dựa trên sự tồn tại của account; không nên che database outage thành lỗi sai mật khẩu.
+The handler returns the **exact same status, code, and body** across credential and account-status failures that must not be distinguished pre-auth. Never echo usernames or exception classes. **Genuine infrastructure outages** can route to a generic service-failure branch (e.g., 503) driven by **incident type**, never account existence; avoid disguising a database outage as bad credentials.
 
-### 6.2. Cấu hình SecurityFilterChain dành cho SPA
+### 6.2. SecurityFilterChain Configuration for SPAs
 
 ~~~java
 import java.util.List;
@@ -520,11 +520,11 @@ class ServletSpaLoginSecurityConfig {
 }
 ~~~
 
-Đây là **phương án thay thế form HTML ở mục 5**, không khai báo hai chain trùng matcher trong cùng ứng dụng. Ứng dụng thực còn cần authentication provider, GET /csrf, GET /api/me, cookie config và phân quyền API.
+This is an **alternative to the HTML form approach in section 5**; do not register two chains with overlapping matchers in the same application. A real app also needs an authentication provider, GET /csrf, GET /api/me, cookie settings, and API authorization.
 
-**CORS** phải cấp quyền cho **/csrf và /login**, không chỉ /api/**. Preflight OPTIONS thường không có session cookie; phải được xử lý CORS trước những auth filters có thể chặn. Nhưng POST /login thực vẫn cần token CSRF hợp lệ và credential đúng.
+**CORS** must allow **/csrf and /login**, not only /api/**. OPTIONS preflights normally omit session cookies and must pass CORS before auth filters can block them. Yet the actual POST /login still requires a valid CSRF token and valid credentials.
 
-### 6.3. Endpoint cấp CSRF token cho anonymous browser
+### 6.3. Pre-Login CSRF Token Endpoint for Anonymous Browsers
 
 ~~~java
 import java.util.Map;
@@ -548,9 +548,9 @@ class PreLoginCsrfController {
 }
 ~~~
 
-Việc truy xuất getToken() giúp deferred token được materialize theo cơ chế Spring Security hiện hành. Một anonymous session có thể được tạo để lưu token; điều đó không phải xác thực user. **Không cache chung** response CSRF, không cấp quyền đọc nó cho mọi origin với credentials.
+Calling getToken() materializes deferred tokens per current Spring Security mechanics. An anonymous session may be created to hold the token; that is not user authentication. **Never publicly cache** CSRF responses, and never allow all origins with credentials to read them.
 
-### 6.4. Frontend gửi form parameters và xử lý status đúng
+### 6.4. Frontend Submitting Form Parameters and Handling Statuses Correctly
 
 ~~~javascript
 async function login(username, password) {
@@ -598,26 +598,26 @@ async function login(username, password) {
 }
 ~~~
 
-Các hàm **showGenericLoginError, showTemporaryLoginProblem, updateAuthenticatedUI** do frontend tự triển khai. FormLogin mặc định mong chờ **application/x-www-form-urlencoded**; muốn POST JSON cần authentication filter/handler riêng có kiểm tra CSRF phù hợp.
+**showGenericLoginError, showTemporaryLoginProblem, and updateAuthenticatedUI** are frontend-implemented functions. Default formLogin expects **application/x-www-form-urlencoded**; JSON POSTs require a dedicated authentication filter/handler with matching CSRF checks.
 
-Sau login, token CSRF trước authentication có thể bị xóa bởi **CsrfAuthenticationStrategy**; frontend cần lấy token mới trước POST nghiệp vụ. Không log password/token hoặc đưa credential vào URL.
+After login, the pre-auth CSRF token may be cleared by **CsrfAuthenticationStrategy**; the frontend must fetch a fresh token before subsequent business POSTs. Never log passwords/tokens or embed credentials in URLs.
 
-### 6.5. Những mã lỗi công khai nên được giới hạn
+### 6.5. Public Error Codes Should Be Constrained
 
-| Mã công khai | Nhóm sự cố | Câu hiển thị |
+| Public code | Incident group | Display message |
 | --- | --- | --- |
-| **LOGIN_FAILED** | Credential/account status không nên tiết lộ. | “Không thể đăng nhập với thông tin đã cung cấp.” |
-| **REQUEST_REJECTED** | Request hoặc CSRF không hợp lệ. | “Không thể xử lý yêu cầu. Hãy tải lại trang và thử lại.” |
-| **TOO_MANY_REQUESTS** | Giới hạn theo chính sách không tạo oracle. | “Bạn đã thử quá nhiều lần. Vui lòng thử lại sau.” |
-| **SERVICE_UNAVAILABLE** | Dependency đăng nhập tạm thời lỗi. | “Dịch vụ đăng nhập đang gián đoạn. Hãy thử lại sau.” |
+| **LOGIN_FAILED** | Credentials/account status that must stay hidden. | "Unable to sign in with the provided credentials." |
+| **REQUEST_REJECTED** | Invalid request or CSRF token. | "Unable to process request. Please reload the page and try again." |
+| **TOO_MANY_REQUESTS** | Policy-based throttling without creating an oracle. | "Too many attempts. Please try again later." |
+| **SERVICE_UNAVAILABLE** | Temporary login dependency failure. | "Sign-in service is temporarily unavailable. Please try again later." |
 
-Không trả **UNKNOWN_USER, WRONG_PASSWORD, LOCKED_USER, MFA_NOT_ENABLED** ra API công khai trước khi xác minh quyền sở hữu phù hợp. Phản hồi nên có content type, Cache-Control và schema thống nhất trong cùng lớp credential failure.
+Never return **UNKNOWN_USER, WRONG_PASSWORD, LOCKED_USER, or MFA_NOT_ENABLED** in public APIs before proving ownership. Responses within the same credential-failure class should share consistent Content-Type, Cache-Control, and schema.
 
 ## 7. Spring Security Reactive/WebFlux: ServerAuthenticationFailureHandler
 
-**Spring Security WebFlux** dùng **ServerHttpSecurity** và **SecurityWebFilterChain** thay cho HttpSecurity/Servlet. Khi form login thất bại, điểm mở rộng tương ứng là **ServerAuthenticationFailureHandler**.
+**Spring Security WebFlux** uses **ServerHttpSecurity** and **SecurityWebFilterChain** instead of Servlet's HttpSecurity. When form login fails, the matching extension point is **ServerAuthenticationFailureHandler**.
 
-### 7.1. Handler Reactive trả JSON chung
+### 7.1. Reactive Handler Returning Generic JSON
 
 ~~~java
 import java.nio.charset.StandardCharsets;
@@ -643,7 +643,7 @@ final class ReactiveJsonLoginFailureHandler {
 
             byte[] body = (
                     "{\"code\":\"LOGIN_FAILED\","
-                    + "\"message\":\"Không thể đăng nhập với thông tin đã cung cấp.\"}"
+                    + "\"message\":\"Unable to sign in with the provided credentials.\"}"
                     ).getBytes(StandardCharsets.UTF_8);
 
             return response.writeWith(Mono.just(
@@ -653,11 +653,11 @@ final class ReactiveJsonLoginFailureHandler {
 }
 ~~~
 
-Handler không phân nhánh theo UsernameNotFoundException, DisabledException, LockedException hoặc nội dung do provider trả về. Response công khai trong cùng loại credential failure có **schema, status và thông điệp ổn định**.
+This handler does not branch on UsernameNotFoundException, DisabledException, LockedException, or provider-specific messages. Public responses across the credential-failure class keep a **stable schema, status, and message**.
 
-**Đây là ví dụ handler cho authentication failures**, không bao trùm CSRF rejection, CORS error hoặc dependency outage. Những loại lỗi đó cần xử lý riêng theo security chain và error contract, không ghi đè mọi exception thành LOGIN_FAILED.
+**This handler covers authentication failures only**, not CSRF rejections, CORS failures, or dependency outages. Handle those separately via the security chain and error contract rather than overwriting every exception with LOGIN_FAILED.
 
-### 7.2. Cấu hình SecurityWebFilterChain
+### 7.2. SecurityWebFilterChain Configuration
 
 ~~~java
 import org.springframework.context.annotation.Bean;
@@ -689,11 +689,11 @@ class ReactiveSpaLoginSecurityConfig {
 }
 ~~~
 
-Đoạn code trên giả định ứng dụng có authentication manager/provider và có một endpoint cấp CSRF token reactive. **Form login default success** có thể vẫn redirect theo cấu hình hiện hành; SPA cần tùy chỉnh **ServerAuthenticationSuccessHandler**/response contract nếu muốn một success status không redirect, thay vì dùng fetch theo redirect rồi tưởng authentication thành công.
+This snippet assumes an authentication manager/provider and a reactive CSRF token endpoint exist. **Default form login success** may still redirect under active configuration; SPAs should customize **ServerAuthenticationSuccessHandler**/response contracts for non-redirect status codes rather than letting fetch follow redirects and mistake a 200 HTML page for success.
 
-**Reactive failure handler không thay CSRF**: POST /login thiếu token có thể bị chặn trước khi handler xác thực chạy. Nên kiểm thử riêng cùng một cookie/WebSession.
+**Reactive failure handlers do not replace CSRF**: POST /login without a token can be rejected before the authentication failure handler runs. Test both separately with the same cookie/WebSession.
 
-### 7.3. CORS source cho WebFlux SPA
+### 7.3. CORS Source for WebFlux SPAs
 
 ~~~java
 import java.util.List;
@@ -728,41 +728,41 @@ class ReactiveLoginCorsConfig {
 }
 ~~~
 
-Kết nối source với **ServerHttpSecurity** trong ứng dụng SPA:
+Wire the source into **ServerHttpSecurity** for the SPA app:
 
 ~~~java
-// Đặt trong cấu hình SecurityWebFilterChain được chọn:
+// Place inside the chosen SecurityWebFilterChain configuration:
 http.cors(cors -> cors.configurationSource(corsConfigurationSource()));
 ~~~
 
-Không trộn **org.springframework.web.cors.reactive** với UrlBasedCorsConfigurationSource của Servlet. Nếu CORS được quản lý ở gateway/edge hoặc một cấu hình WebFlux khác, phải tránh chính sách chồng lắp/mâu thuẫn.
+Never mix **org.springframework.web.cors.reactive** with Servlet's UrlBasedCorsConfigurationSource. If CORS is managed at a gateway/edge or another WebFlux config, avoid overlapping or conflicting policies.
 
-### 7.4. Tránh rò rỉ qua body khi writeWith
+### 7.4. Avoiding Body Leaks During writeWith
 
-WebFlux xử lý response bất đồng bộ, nên handler cần trả **Mono<Void>** gắn với việc ghi response. Không nên gọi block() để đợi IO trong request path. Khi xử lý exception, không gửi stack trace hoặc AuthenticationException trực tiếp vào response.
+WebFlux writes responses asynchronously, so handlers must return a **Mono<Void>** writing the response. Never call block() to wait for I/O in the request path. During exception handling, never write stack traces or raw AuthenticationExceptions into responses.
 
-Nếu ứng dụng có **WebExceptionHandler/ErrorWebExceptionHandler** tùy chỉnh, cần kiểm tra chúng **không thay response tổng quát** bằng một error page chi tiết sau khi authentication failure handler trả kết quả. Cũng cần kiểm tra logs nội bộ không chứa form password hoặc Authorization header.
+If the application defines a custom **WebExceptionHandler/ErrorWebExceptionHandler**, verify it **does not overwrite the generic response** with a detailed error page after the authentication failure handler responds. Also verify internal logs exclude form passwords and Authorization headers.
 
-## 8. AuthenticationProvider và thời gian phản hồi
+## 8. AuthenticationProvider and Response Timing
 
-Giới hạn tiết lộ danh tính phải được đánh giá ở **AuthenticationProvider/UserDetailsService**, không chỉ trong failure handler.
+Limiting identity disclosure must be evaluated at the **AuthenticationProvider/UserDetailsService** level, not just inside the failure handler.
 
-### 8.1. DaoAuthenticationProvider và UsernameNotFoundException
+### 8.1. DaoAuthenticationProvider and UsernameNotFoundException
 
-Trong Spring Security Servlet, **DaoAuthenticationProvider** sử dụng UserDetailsService và PasswordEncoder. Các nhánh ngoại lệ có thể gồm:
+In Spring Security Servlet, **DaoAuthenticationProvider** uses UserDetailsService and PasswordEncoder. Exception branches can include:
 
-- **UsernameNotFoundException** khi UserDetailsService không tìm thấy user.
-- **BadCredentialsException** khi credential sai.
-- **DisabledException, LockedException, AccountExpiredException, CredentialsExpiredException** theo trạng thái account.
-- Ngoại lệ hạ tầng nếu user store/identity service không khả dụng.
+- **UsernameNotFoundException** when UserDetailsService finds no user.
+- **BadCredentialsException** when credentials fail.
+- **DisabledException, LockedException, AccountExpiredException, CredentialsExpiredException** based on account status.
+- Infrastructure exceptions when the user store/identity service is unreachable.
 
-**AbstractUserDetailsAuthenticationProvider** có tùy chọn **hideUserNotFoundExceptions**, phổ biến được bật mặc định, nhằm chuyển lỗi user không tồn tại thành lỗi credential tổng quát thay vì đưa nguyên UsernameNotFoundException ra ngoài.
+**AbstractUserDetailsAuthenticationProvider** offers **hideUserNotFoundExceptions** (commonly enabled by default) to translate user-not-found errors into a generic bad-credentials exception instead of exposing UsernameNotFoundException directly.
 
-Lưu ý quan trọng: **ẩn loại exception không tự bảo đảm thời gian phản hồi và mọi nhánh ở các lớp khác là như nhau**. Nếu ứng dụng tự dùng UserDetailsService hoặc AuthenticationProvider tùy chỉnh, phải kiểm tra riêng.
+Important note: **hiding exception types does not automatically equalize response times or every branch in other layers**. Custom UserDetailsServices or AuthenticationProviders must be audited separately.
 
-### 8.2. Không tự tạo nhánh trả lỗi quá sớm
+### 8.2. Do Not Create Early-Return Error Branches Yourself
 
-Một chống mẫu dạng pseudo-code:
+A pseudo-code anti-pattern:
 
 ~~~text
 user = findByEmail(request.email)
@@ -776,32 +776,32 @@ if !passwordEncoder.matches(request.password, user.passwordHash):
 return authenticated
 ~~~
 
-Dù sau đó frontend thay cả hai message thành LOGIN_FAILED, nhánh “user không tồn tại” có thể không chạy **password hash verification**, tạo khác biệt có thể đo.
+Even if the frontend later maps both messages to LOGIN_FAILED, the "user not found" branch skips **password hash verification**, creating a measurable gap.
 
-Một hướng thiết kế là sử dụng **authentication provider đã được kiểm chứng**, giữ cơ chế giảm khác biệt khi user không tồn tại, và nếu tự xây dựng hệ thống thì bảo đảm đường xác thực thất bại **không cố ý bỏ qua mọi bước tốn công chỉ khi account không tồn tại**. Những chi tiết như hash giả dùng cho account không tồn tại cần được triển khai đúng với PasswordEncoder thực, không tự bịa một chuỗi hash sai định dạng rồi gây khác biệt mới.
+Prefer a **proven authentication provider** that mitigates user-not-found timing differences; if custom-built, ensure the failure path **does not intentionally skip all expensive work solely when an account is absent**. Dummy hashes used for missing accounts must match the real PasswordEncoder format rather than inventing malformed hashes that introduce new discrepancies.
 
-### 8.3. Đánh giá timing nên dựa trên thống kê
+### 8.3. Timing Evaluations Should Be Statistical
 
-Timing là **kênh phụ khó triệt tiêu tuyệt đối** do network jitter, cache, GC, database, thread scheduling, load balancer, hash algorithm và rate limiting.
+Timing is a **difficult side channel to eliminate completely** due to network jitter, caches, GC, databases, thread scheduling, load balancers, hash algorithms, and rate limiting.
 
-Một phép thử có ích trong **staging**:
+A useful **staging** check:
 
-1. Tạo ít nhất hai **tài khoản test**: account tồn tại và identifier không tồn tại.
-2. Với account tồn tại, cố tình dùng mật khẩu **sai**; không dùng credential người thật.
-3. Với identifier không tồn tại, dùng đầu vào có cùng cấu trúc/độ dài tương tự.
-4. Cấp CSRF token và session hợp lệ cho cả hai để tránh đo nhầm **403 từ CsrfFilter**.
-5. Thực hiện **một số lượng request nhỏ, được giới hạn**, xen kẽ thứ tự và ghi cả server-side latency.
-6. So sánh median/phân phối/thành phần xử lý, kiểm tra xem khác biệt có lặp lại hay không.
-7. Kiểm tra cả cache warm-up, nhiều instance, connection reuse, trạng thái throttling và lỗi provider.
-8. Cải thiện nhánh xác thực hoặc auth-provider config theo nguyên nhân thật; không gắn sleep ngẫu nhiên tùy ý để che mọi lỗi.
+1. Create at least two **test inputs**: an existing test account and a non-existent identifier.
+2. For the existing account, intentionally submit a **wrong** password; never test with real user credentials.
+3. For the non-existent identifier, use input of similar structure and length.
+4. Supply valid CSRF tokens and sessions for both so you do not accidentally measure **403s from CsrfFilter**.
+5. Send a **small, bounded batch of requests**, interleaving order while recording server-side latency.
+6. Compare medians, distributions, and sub-step timings to check for repeatable divergence.
+7. Account for cache warm-up, multiple instances, connection reuse, throttling state, and provider errors.
+8. Fix the root cause in authentication branching or provider config; never slap arbitrary random sleeps over bugs.
 
-Không dùng một ngưỡng thời gian cố định như “chênh lệch dưới 20 ms thì an toàn” cho mọi ứng dụng; mức tin cậy phụ thuộc threat model và điều kiện đo.
+Never apply a universal fixed threshold like "under 20 ms difference is safe"; confidence depends on your threat model and measurement setup.
 
-### 8.4. Không so sánh password bằng chuỗi thuần
+### 8.4. Never Compare Passwords as Plain Strings
 
-Với mật khẩu, sử dụng **PasswordEncoder thích hợp** và lưu **one-way password hash** có tham số cost đủ mạnh theo chính sách hiện hành. Không lưu password plaintext, không dùng equals trên mật khẩu đầu vào so với chuỗi trong database, không tự viết crypto.
+For passwords, use an appropriate **PasswordEncoder** and store **one-way password hashes** with strong cost parameters per current policy. Never store plaintext passwords, use `equals` against database strings, or invent custom crypto.
 
-Một minh họa xác thực ở mức API:
+API-level verification example:
 
 ~~~java
 import org.springframework.security.crypto.password.PasswordEncoder;
@@ -819,282 +819,282 @@ final class PasswordVerifier {
 }
 ~~~
 
-Ví dụ này **không phải AuthenticationProvider hoàn chỉnh**, không xử lý user-not-found timing hoặc account status. Trong ứng dụng thật, nên dùng **AuthenticationManager/Provider tích hợp** và PasswordEncoder được cấu hình đúng, đồng thời giữ sự khác biệt nội bộ khỏi public response.
+This example is **not a complete AuthenticationProvider**; it does not handle user-not-found timing or account statuses. Real apps should use an integrated **AuthenticationManager/Provider** and configured PasswordEncoder while keeping internal distinctions out of public responses.
 
-### 8.5. Không “hạ cấp” lỗi provider để tránh lộ tài khoản
+### 8.5. Do Not "Downgrade" Provider Outages to Hide Accounts
 
-Giả sử database đang unavailable. Nếu backend biến mọi lỗi đó thành **BadCredentialsException**, frontend hiển thị thông báo “Sai mật khẩu” và có thể yêu cầu user nhập lại liên tục, gây khóa tài khoản hoặc mất dữ liệu.
+Suppose the database is unavailable. If the backend converts that failure into **BadCredentialsException**, the frontend shows "Wrong password" and prompts the user to retry repeatedly, risking account lockouts or lost work.
 
-Nên có **mã lỗi dịch vụ công khai** như SERVICE_UNAVAILABLE, không nêu tên database, endpoint IdP, stack trace hoặc lỗi của user cụ thể. Phân biệt **sự cố xác thực không thể kiểm tra** với **credential đã được xác minh là sai** là cần thiết để vận hành đúng.
+Provide a **generic public service error code** such as SERVICE_UNAVAILABLE without naming databases, IdP endpoints, stack traces, or specific users. Distinguishing **an unverifiable authentication outage** from **verified wrong credentials** is essential for reliable operations.
 
-### 8.6. MFA, account lock và chi phí phòng vệ
+### 8.6. MFA, Account Lockouts, and Defense Costs
 
-Một cơ chế khóa account theo nhiều lần thử sai có thể giúp chống brute-force, nhưng cũng có thể bị lạm dụng để **khóa tài khoản người dùng thật** hoặc tạo enumeration oracle qua khác biệt status.
+Locking accounts after repeated failures helps curb brute force, yet can also be abused to **lock out legitimate users** or create enumeration oracles through status differences.
 
-Các biện pháp cân bằng:
+Balanced practices:
 
-- Rate limit theo **nhiều tín hiệu** (IP, device, session, identifier được chuẩn hóa, rủi ro) và kế hoạch chống distributed attacks.
-- Không trả “tài khoản này đã bị khóa” khi chỉ biết identifier chưa xác thực nếu chính sách riêng tư yêu cầu che.
-- Thiết kế challenge/step-up hoặc xác minh bằng kênh sở hữu để giảm ảnh hưởng người dùng thật.
-- Không cho phép attacker gây khóa account vô hạn mà không có cơ chế phục hồi và giám sát.
-- Không lưu/hiển thị **số lần thất bại của một tài khoản cụ thể** trước khi người gửi chứng minh quyền sở hữu.
-- Không coi MFA hoặc CAPTCHA là thay thế cho generic failure messages và xác minh credential.
+- Rate limit across **multiple signals** (IP, device, session, normalized identifier, risk) with plans for distributed attacks.
+- Never return "this account is locked" solely from an unauthenticated identifier when privacy policy requires hiding status.
+- Design step-up challenges or ownership-channel verification to minimize disruption for legitimate users.
+- Prevent attackers from locking accounts indefinitely without recovery paths and monitoring.
+- Never store/display **an account's failure count** before ownership is proven.
+- Never treat MFA or CAPTCHA as replacements for generic failure messages and credential verification.
 
-## 9. CSRF, session và browser: đừng chẩn đoán nhầm login failure
+## 9. CSRF, Sessions, and Browsers: Do Not Misdiagnose Login Failures
 
-Trong ứng dụng dùng cookie/session, POST /login là **hành động thay đổi trạng thái xác thực**. Ngay cả browser chưa đăng nhập vẫn cần CSRF token theo mô hình form login được bảo vệ.
+In cookie/session-based applications, POST /login is an **authentication-state-changing action**. Even unauthenticated browsers need a CSRF token under protected form login.
 
-### 9.1. GET /login và POST /login
+### 9.1. GET /login and POST /login
 
 ~~~text
 GET /login
-  → Trang login có thể cấp CSRF token cho anonymous session
+  → Login page can issue CSRF token for anonymous session
 
 POST /login + token
-  → CsrfFilter xác minh request
-  → AuthenticationProvider xác minh credential/account
-  → AuthenticationFailureHandler khi credential sai
-     hoặc authentication success + session strategy khi hợp lệ
+  → CsrfFilter verifies request
+  → AuthenticationProvider verifies credentials/account
+  → AuthenticationFailureHandler on bad credentials
+     or authentication success + session strategy when valid
 ~~~
 
-Một POST thiếu CSRF token bị từ chối **trước** khi password được đánh giá. Vì thế 403 do CSRF không phải một mẫu account enumeration nếu mọi username đều cùng bị chặn; đồng thời ứng dụng vẫn nên có thông báo thích hợp cho user để tải lại form.
+A POST missing a CSRF token is rejected **before** password evaluation. Thus a CSRF 403 does not cause account enumeration when all usernames are equally blocked; meanwhile, the app should still guide users cleanly to reload the form.
 
-### 9.2. Không dùng CORS làm bộ lọc xác thực
+### 9.2. Do Not Use CORS as an Authentication Filter
 
-- **Same-Origin Policy (SOP)** giới hạn JavaScript đọc dữ liệu cross-origin trong browser.
-- **CORS** là chính sách server cho JavaScript thuộc origin nào đọc response cross-origin và gửi một số request được browser kiểm soát.
-- **CSRF token** xác minh request unsafe từ browser dùng credential tự gửi theo repository.
-- **Authentication** quyết định principal.
-- **Authorization** quyết định quyền trên tài nguyên.
+- **Same-Origin Policy (SOP)** restricts JavaScript from reading cross-origin data in browsers.
+- **CORS** is a server policy declaring which origins' JavaScript may read cross-origin responses and send browser-controlled requests.
+- **CSRF tokens** verify unsafe browser requests using auto-attached credentials against a repository.
+- **Authentication** establishes the principal.
+- **Authorization** enforces resource permissions.
 
-CORS **không ngăn mọi form POST**, không chặn HTTP client trực tiếp, và không xác minh mật khẩu. Tương tự, việc trả **Access-Control-Allow-Origin** chính xác không có nghĩa login error response đã không tiết lộ account existence cho origin được cho phép hoặc HTTP client ngoài browser.
+CORS **does not stop all form POSTs**, does not block direct HTTP clients, and does not verify passwords. Likewise, returning an exact **Access-Control-Allow-Origin** does not prevent login error responses from leaking account existence to allowed origins or non-browser clients.
 
-### 9.3. Cookie và nhiều tab
+### 9.3. Cookies and Multiple Tabs
 
-Cookie session nên được thiết kế với **Secure, HttpOnly, SameSite và Path/Domain** phù hợp. Dùng tiền tố **__Host-** nếu điều kiện Secure, Path=/ và không có Domain được đáp ứng:
+Design session cookies with **Secure, HttpOnly, SameSite, and appropriate Path/Domain**. Use the **__Host-** prefix when Secure, Path=/, and no Domain hold:
 
 ~~~http
 Set-Cookie: __Host-APPSESSION=opaque; Path=/; Secure; HttpOnly; SameSite=Lax
 ~~~
 
-Cookie Secure/HttpOnly hỗ trợ bảo vệ session, không giải quyết trực tiếp enumeration. Một tab có thể login/logout và đổi session cookie trong khi tab khác vẫn giữ UI state cũ. Sau login thành công, CSRF token cũ có thể bị xóa/rotate; frontend cần lấy token mới trước POST nghiệp vụ.
+Secure/HttpOnly cookies protect sessions rather than directly solving enumeration. One tab may log in/out and rotate the session cookie while another tab holds stale UI state. After successful login, old CSRF tokens may be cleared/rotated; the frontend must fetch a fresh token before business POSTs.
 
-Không xóa một authenticated session đang hoạt động chỉ vì **một request lỗi credential** không rõ nguồn mà chưa xác định chính sách; nếu endpoint đổi tài khoản hoặc reauthentication, cần mô hình state transition và CSRF/session rõ ràng.
+Never invalidate an active authenticated session solely because **an unattributed credential-error request** arrived without a clear policy; if an endpoint supports account switching or re-authentication, model state transitions and CSRF/session lifecycles explicitly.
 
-### 9.4. Lưu ý với lỗi 403, 401 và redirect
+### 9.4. Notes on 403, 401, and Redirects
 
-| Browser thấy | Có thể là | Không nên làm |
+| Browser sees | Likely meaning | Do NOT do |
 | --- | --- | --- |
-| 403 trước request tới provider. | Thiếu/sai CSRF token. | Tắt CSRF toàn site. |
-| 401 JSON khi credential sai. | AuthenticationFailureHandler của API. | Trả exception chi tiết theo account. |
-| 302 tới /login?error. | Form login thất bại theo HTML contract. | Dùng query account status khác nhau. |
-| 401 từ /api/me sau login attempt. | Chưa có authenticated session hoặc cookie không gửi. | Suy rằng email không tồn tại. |
-| OPTIONS /login 401/403. | Preflight bị CORS/auth/gateway chặn. | Ép cookie vào OPTIONS hoặc bỏ kiểm tra credential. |
-| Fetch báo CORS error. | Browser không được đọc response. | Kết luận server chưa xử lý request hoặc tự retry liên tục. |
-| Login success nhưng POST tiếp theo 403. | CSRF token trước login đã bị xóa. | Đưa token cũ vào localStorage để dùng mãi. |
+| 403 before reaching provider. | Missing/wrong CSRF token. | Disable CSRF site-wide. |
+| 401 JSON on bad credentials. | API AuthenticationFailureHandler. | Return per-account exception details. |
+| 302 to /login?error. | Form login failure per HTML contract. | Use status-specific query parameters. |
+| 401 from /api/me after login attempt. | No authenticated session or cookie omitted. | Conclude the email does not exist. |
+| OPTIONS /login returns 401/403. | Preflight blocked by CORS/auth/gateway. | Force cookies onto OPTIONS or skip credential checks. |
+| Fetch throws CORS error. | Browser blocked from reading response. | Assume server never processed request or auto-retry endlessly. |
+| Login succeeds, next POST gets 403. | Pre-login CSRF token was cleared. | Persist old tokens in localStorage forever. |
 
-### 9.5. Cơ chế cookie/CSRF repository khi dùng SPA
+### 9.5. Cookie/CSRF Repositories in SPAs
 
-Nếu SPA dùng **HttpSessionCsrfTokenRepository**, một endpoint GET /csrf trả token cho browser có credentials là một cách. Nếu dùng **CookieCsrfTokenRepository** và JavaScript đọc cookie XSRF-TOKEN, cần chú ý **raw token vs XOR-masked token** trong Spring Security 6; request handler phải phù hợp kiểu token mà frontend gửi.
+If an SPA uses **HttpSessionCsrfTokenRepository**, exposing GET /csrf for credentialed browser requests works cleanly. If using **CookieCsrfTokenRepository** with JavaScript reading XSRF-TOKEN, account for **raw tokens vs XOR-masked tokens** in Spring Security 6; the request handler must match what the frontend sends.
 
-**Không bật HttpOnly=false cho session cookie chỉ vì frontend cần CSRF token.** Một CSRF cookie dành cho JavaScript và session ID cookie có vai trò bảo mật khác nhau.
+**Never set HttpOnly=false on the session cookie just because the frontend needs a CSRF token.** A JS-readable CSRF cookie and a session ID cookie play distinct security roles.
 
-## 10. Password reset, registration và invitation: account enumeration không dừng ở /login
+## 10. Password Reset, Registration, and Invitations: Enumeration Does Not Stop at /login
 
-Một sản phẩm có thông báo login tổng quát nhưng **/forgot-password**, **/register** hoặc **/invitation/status** trả lời khác nhau theo account existence vẫn có thể bị dò danh sách user.
+A product with generic login messages can still leak its user list if **/forgot-password**, **/register**, or **/invitation/status** vary responses by account existence.
 
-### 10.1. Quên mật khẩu: cùng thông điệp cho mọi email hợp lệ
+### 10.1. Forgot Password: Same Message for Every Valid Email Format
 
-Một thiết kế dễ rò:
+A leaky design:
 
 ~~~text
-POST /forgot-password với email không có
-  → 404 "Tài khoản không tồn tại"
+POST /forgot-password with non-existent email
+  → 404 "Account does not exist"
 
-POST /forgot-password với email có
-  → 200 "Đã gửi email đặt lại mật khẩu"
+POST /forgot-password with existing email
+  → 200 "Password reset email sent"
 ~~~
 
-Một lựa chọn tốt hơn cho các yêu cầu **đúng định dạng**:
+A better contract for **syntactically valid** requests:
 
 ~~~http
 HTTP/1.1 202 Accepted
 Content-Type: application/json; charset=UTF-8
 Cache-Control: no-store
 
-{"message":"Nếu địa chỉ này có thể sử dụng để khôi phục, hướng dẫn sẽ được gửi qua kênh đã đăng ký."}
+{"message":"If this address can be used for recovery, instructions will be sent through the registered channel."}
 ~~~
 
-Không có nghĩa server phải gửi email đến một địa chỉ không có account. Server có thể chỉ gửi **liên kết khôi phục** đến địa chỉ đã được xác minh/đăng ký theo chính sách, nhưng **phản hồi public không cho biết trạng thái tồn tại**.
+This does not mean sending emails to unregistered addresses. The server only sends **recovery links** to verified/registered addresses per policy, while **keeping public responses agnostic of existence**.
 
-Tuy vậy, API phải chống spam/abuse, giới hạn tốc độ và theo dõi chi phí gửi email. Nếu với account tồn tại server **đồng bộ gửi email** trước khi trả response còn account không tồn tại trả ngay, cùng status/body vẫn có **timing leak**. Có thể thiết kế queue/async workflow và xử lý tương đồng phù hợp, nhưng không hứa bảo đảm constant time tuyệt đối.
+Even so, the API must prevent spam/abuse, enforce rate limits, and watch email-sending costs. If existing accounts **send email synchronously** before responding while missing accounts return immediately, identical status/body still has a **timing leak**. Use queues/async workflows and comparable handling, without promising strict constant time.
 
-### 10.2. Reset token không thay CSRF token
+### 10.2. Reset Tokens Do Not Replace CSRF Tokens
 
-Một **password reset token** thường được gửi qua email hoặc kênh sở hữu, có thời hạn, ràng buộc mục đích và có thể dùng một lần. Nó **khác CSRF token** của form POST.
+A **password reset token** is sent via email or an ownership channel, has a short expiration, is purpose-bound, and is usually single-use. It **differs from the CSRF token** on a POST form.
 
-Khi user đang ở trang nhập mật khẩu mới:
+When the user submits a new password:
 
-- Kiểm tra reset token hợp lệ, còn hạn, đúng tài khoản và chưa được dùng.
-- Không để reset token xuất hiện trong logs, analytics, Referer hoặc URL chia sẻ.
-- Kiểm tra mật khẩu mới theo chính sách và dùng PasswordEncoder an toàn.
-- Quyết định có thu hồi session/refresh token cũ sau password reset hay không.
-- Nếu form sử dụng session/cookie có thể tự gửi, đánh giá **CSRF** độc lập với reset token.
-- Không lộ việc một identifier tồn tại qua reset token error response nếu yêu cầu riêng tư đòi che.
+- Verify the reset token is valid, unexpired, bound to the account, and unused.
+- Keep reset tokens out of logs, analytics, Referer headers, or shared URLs.
+- Validate new password strength and hash via a secure PasswordEncoder.
+- Decide whether to revoke old sessions/refresh tokens after password reset.
+- If the form uses auto-sent sessions/cookies, evaluate **CSRF** independently of the reset token.
+- Never reveal identifier existence via reset-token error responses when privacy requires hiding it.
 
-Một đường reset link có secret trong URL đôi khi là một phần giao thức recovery, nhưng phải giảm rò rỉ qua Referrer-Policy, cache, logs, analytics và cơ chế đổi sang một phiên reset an toàn; không cho token lan sang website thứ ba.
+A reset link carrying a secret in its URL is sometimes part of recovery protocols, yet must minimize leaks via Referrer-Policy, caches, logs, analytics, and exchanging it into a secure reset session; never leak tokens to third-party sites.
 
-### 10.3. Registration và email đã tồn tại
+### 10.3. Registration and Already-Existing Emails
 
-Đăng ký thường muốn báo “Email đã được sử dụng”, tạo thuận lợi cho user thật nhưng cũng có thể giúp người ngoài xác minh tư cách thành viên.
+Sign-up forms often report "Email already in use," helping real users while letting outsiders probe membership.
 
-Có nhiều lựa chọn cần cân nhắc theo sản phẩm:
+Options to weigh per product:
 
-| Thiết kế | Ưu điểm | Đánh đổi/rủi ro |
+| Design | Advantage | Trade-off/risk |
 | --- | --- | --- |
-| **Thông báo tồn tại ngay** | UX đơn giản. | Cho phép enumeration; không phù hợp dịch vụ nhạy cảm. |
-| **Luôn nhận yêu cầu, xác minh qua email** | Hạn chế tiết lộ trước khi người gửi chứng minh quyền với email. | UX phức tạp hơn, cần rate limit/anti-spam. |
-| **Chuyển sang luồng “đăng ký hoặc đăng nhập” chung** | Có thể giảm phản hồi phân nhánh. | Phải quản lý token, account linking và session correlation. |
-| **Dịch vụ thành viên công khai** | Việc tồn tại account có thể vốn đã công khai. | Vẫn không nên lộ status nhạy cảm, MFA, email recovery hay credential. |
+| **Immediate existence notice** | Simple UX. | Enables enumeration; unsuitable for sensitive services. |
+| **Always accept request, verify via email** | Limits disclosure before caller proves email ownership. | More complex UX; needs rate limits/anti-spam. |
+| **Unified "sign up or sign in" flow** | Can reduce branching responses. | Must carefully manage tokens, account linking, and session correlation. |
+| **Public membership services** | Account existence may already be public. | Still must hide sensitive statuses, MFA, recovery emails, or credentials. |
 
-**Không thể che mọi thông tin về sự tồn tại** trong một sản phẩm công khai hồ sơ người dùng; quyết định cần dựa trên threat model, nghĩa vụ riêng tư và UX. Nhưng việc một profile công khai tồn tại không cấp quyền tiết lộ **mật khẩu có sai hay không, account bị khóa hay đang dùng SSO nào**.
+**You cannot hide all existence signals** on a service with public user profiles; choose based on threat model, privacy duties, and UX. Even when public profiles exist, that never justifies leaking **whether a password was wrong, if an account is locked, or which SSO it uses**.
 
-### 10.4. Invitation, magic link và passwordless login
+### 10.4. Invitations, Magic Links, and Passwordless Login
 
-Một endpoint như:
+An endpoint like:
 
 ~~~text
 POST /invite/lookup?email=person@example.test
 ~~~
 
-nếu trả “Có lời mời vào tổ chức X” cho bất kỳ ai biết email thì có thể tiết lộ quan hệ giữa cá nhân và doanh nghiệp.
+returning "Invitation pending for Organization X" to anyone knowing the email can reveal personal-to-enterprise relationships.
 
-Với **magic link/passwordless login**, phản hồi ban đầu nên tránh phân biệt email có account hay không, nếu chính sách bảo mật yêu cầu. Link/token phải:
+For **magic links/passwordless login**, initial responses should avoid distinguishing whether an account exists if security policy requires it. Links/tokens must:
 
-- Có thời hạn, mục đích rõ và phạm vi sử dụng được kiểm soát.
-- Được chuyển qua kênh sở hữu đã xác minh; không trả token trong response công khai.
-- Chống replay/đăng nhập nhầm browser khi giao thức yêu cầu correlation.
-- Không được sử dụng cho tài khoản khác chỉ vì email/username do client khai.
-- Có rate limiting và kiểm soát gửi email/SMS.
-- Không tiết lộ phone/email đầy đủ trên UI chưa xác thực.
+- Be time-limited, purpose-bound, and scope-controlled.
+- Be delivered solely through verified ownership channels; never returned in public HTTP responses.
+- Prevent replay or cross-browser login when protocol correlation is required.
+- Never apply to another account merely because a client supplied a different email/username.
+- Enforce rate limits and email/SMS sending quotas.
+- Never expose full phone numbers or emails on unauthenticated UIs.
 
-### 10.5. Account linking có thể tạo rò rỉ tinh vi
+### 10.5. Account Linking Can Create Subtle Leaks
 
-Người dùng đăng nhập qua social provider và hệ thống nhận email đã tồn tại ở một local account. Nếu phản hồi là:
+A user logs in via a social provider, and the system notices the email matches an existing local account. Responding with:
 
-> Email này đã có tài khoản mật khẩu, hãy đăng nhập bằng mật khẩu để liên kết.
+> This email already has a password account; please enter your password to link.
 
-thì trong một số flow, thông điệp có thể cho biết **email có account tại ứng dụng** cho một bên chưa chứng minh quyền sở hữu email đó.
+can reveal in certain flows that **the email holds an account on this app** to someone who has not yet proven ownership of that email.
 
-Cần phân biệt email **đã được provider xác minh**, mức tin cậy của claim, account linking consent, user session hiện tại và chính sách xác thực lại. Chỉ thực hiện link tài khoản sau khi các điều kiện này được xác minh, không tự ghép account vì string email trùng nhau.
+Check whether the email is **provider-verified**, claim trustworthiness, linking consent, active user session, and re-authentication policies. Only link accounts after verifying these conditions, never automatically merging accounts based solely on matching email strings.
 
-## 11. SSO/OAuth2/OIDC, MFA và các trạng thái nhạy cảm
+## 11. SSO/OAuth2/OIDC, MFA, and Sensitive States
 
-### 11.1. Login liên kết cũng có failure response
+### 11.1. Federated Login Also Has Failure Responses
 
-Trong **OAuth2/OIDC login**, lỗi có thể xảy ra khi:
+In **OAuth2/OIDC login**, failures occur when:
 
-- **state** không khớp authorization request đang chờ.
-- Authorization code hết hạn, đã dùng hoặc bị tráo.
-- **PKCE** không khớp.
-- **ID token** có issuer/audience/chữ ký/nonce không hợp lệ.
-- Provider tạm thời lỗi.
-- Người dùng tại IdP không đáp ứng policy ứng dụng.
-- Account mapping/linking bị từ chối.
+- **state** does not match any pending authorization request.
+- The authorization code is expired, already used, or substituted.
+- **PKCE** verification fails.
+- The **ID token** has an invalid issuer/audience/signature/nonce.
+- The provider is temporarily down.
+- The IdP user does not satisfy application policy.
+- Account mapping/linking is rejected.
 
-Không trả toàn bộ error_description, raw token, email, subject ID, tenant hoặc provider diagnostic ra redirect tới browser.
+Never dump raw error_description, raw tokens, emails, subject IDs, tenants, or provider diagnostics into browser redirects.
 
-Một thông điệp public có thể là:
+A suitable public message is:
 
-> Không thể hoàn tất đăng nhập qua nhà cung cấp đã chọn. Vui lòng thử lại hoặc liên hệ hỗ trợ.
+> Unable to complete sign-in through the selected provider. Please try again or contact support.
 
-Kết quả nội bộ cần xác định chính xác flow lỗi để phục vụ điều tra. **Không che lỗi giao thức bằng cách bỏ kiểm tra state, PKCE, nonce, issuer hoặc audience** chỉ để user login thành công.
+Internal audits should capture the exact protocol failure for investigation. **Never mask protocol errors by skipping state, PKCE, nonce, issuer, or audience checks** just to let logins succeed.
 
-### 11.2. CSRF trong OAuth2 login khác một form POST
+### 11.2. CSRF in OAuth2 Login Differs from a Form POST
 
-Với form username/password dùng session, **CSRF token** gắn request login với luồng hợp lệ. Với OAuth2 Authorization Code Flow, **state** liên kết callback với authorization request do client/browser khởi tạo; **PKCE** ràng buộc code với verifier, còn **nonce** được dùng trong điều kiện OIDC tương ứng.
+In session-based username/password forms, a **CSRF token** binds the login request to a valid flow. In OAuth2 Authorization Code Flow, **state** binds the callback to the client/browser-initiated authorization request; **PKCE** binds the code to the verifier; and **nonce** binds OIDC ID tokens where applicable.
 
-Không dùng OAuth2 state để thay CSRF token cho POST nghiệp vụ, cũng không yêu cầu một CSRF form token tùy ý cho mọi callback GET nếu giao thức đang dùng state/correlation đúng cách.
+Never substitute OAuth2 state for CSRF tokens on business POSTs, nor demand arbitrary form CSRF tokens on GET callbacks when protocol state/correlation handles binding properly.
 
-Nếu IdP sử dụng **form_post response mode**, phải phân tích riêng SameSite cookie, endpoint callback POST, CSRF matcher và giao thức xác minh. Chỉ cân nhắc ngoại lệ CSRF hẹp cho callback giao thức **đã được bảo vệ bằng state/token validation**, không tắt CSRF toàn site.
+If an IdP uses **form_post response mode**, analyze SameSite cookies, the POST callback endpoint, CSRF matchers, and protocol verification specifically. Only grant a narrow CSRF exception to that protocol callback **when protected by full state/token validation**, never disabling CSRF site-wide.
 
-### 11.3. Khi nào có thể tiết lộ MFA step?
+### 11.3. When Can the MFA Step Be Disclosed?
 
-Một response nói **“Tài khoản X đã bật MFA qua số điện thoại kết thúc 1234”** ngay khi chỉ nhận username là một dạng disclosure về account và số điện thoại.
+Returning **"Account X has MFA enabled on phone ending in 1234"** upon receiving only a username discloses both account existence and phone details.
 
-Nếu user đã **chứng minh password factor** hoặc hoàn thành bước định danh đáng tin khác, ứng dụng có thể điều hướng sang MFA challenge cụ thể theo policy. Nhưng:
+Once the user has **proven the password factor** or completed another trusted identification step, the app can advance to the specific MFA challenge per policy. Still:
 
-- Chưa hoàn tất MFA thì chưa nên cấp phiên/quyền hoàn chỉnh.
-- Không trả secret TOTP, recovery code hoặc credential factor trong client response.
-- Không cho client tự khai “mfaVerified=true” để vượt qua bước thứ hai.
-- Giao diện lỗi ở giai đoạn đầu vẫn không nên lộ account có MFA hay không.
-- Không gợi ý số điện thoại/email phục hồi quá chi tiết trước khi chứng minh quyền.
-- Có chống brute force/abuse trên OTP và recovery flows riêng.
+- Never grant full session/permissions before MFA finishes.
+- Never return TOTP secrets, recovery codes, or credential factors in client responses.
+- Never trust client-supplied "mfaVerified=true" to skip the second factor.
+- Early-stage error screens must still hide whether an account has MFA enabled.
+- Avoid overly specific hints of recovery phone numbers/emails before proving ownership.
+- Protect OTP and recovery flows against brute force/abuse independently.
 
-### 11.4. Account locked/disabled: khác biệt vận hành và riêng tư
+### 11.4. Locked/Disabled Accounts: Operations vs Privacy
 
-Đội hỗ trợ đôi khi muốn thông báo chính xác “Tài khoản bị khóa”. Việc công khai thông tin này cho bất kỳ ai nhập email có thể cho phép enumeration.
+Support teams sometimes want an exact "Account is locked" message. Showing that to anyone typing an email enables enumeration.
 
-Một chiến lược:
+A balanced strategy:
 
-1. Trước khi người gửi chứng minh quyền sở hữu, hiển thị thông điệp **không thể đăng nhập** chung.
-2. Nếu tài khoản bị hạn chế, gửi hướng dẫn qua **kênh đã được xác minh** khi hợp lệ và không tạo spam.
-3. Sau bước xác minh mạnh hoặc trong dashboard đã authenticated, có thể hiển thị trạng thái cụ thể theo nhu cầu.
-4. Audit nội bộ giữ nguyên lý do để vận hành; hạn chế quyền xem, không in ra client.
-5. Không dùng khóa account làm hình phạt có thể bị người ngoài kích hoạt vô hạn mà không có quy trình khôi phục.
+1. Before proving ownership, show a generic **"unable to sign in"** message.
+2. When an account is restricted, send instructions via a **verified channel** when appropriate and spam-safe.
+3. After strong verification or inside an authenticated dashboard, display detailed status as needed.
+4. Internal audits keep the exact reason for operations under strict access control, never printed to untrusted clients.
+5. Never make account lockouts an unlimited penalty triggerable by outsiders without recovery paths.
 
-### 11.5. Một danh sách IdP hoặc tenant cũng có thể nhạy cảm
+### 11.5. IdP or Tenant Lists Can Also Be Sensitive
 
-Một trang nhập email rồi tự động nói “Bạn phải dùng SSO của Công ty Y” tiết lộ có thể **email thuộc tenant hoặc công ty nào**. Trong hệ thống enterprise, **home realm discovery** có lợi cho UX nhưng cần đánh giá riêng tư.
+A page taking an email and immediately saying "You must use Company Y's SSO" can reveal **which tenant or company owns that email**. In enterprise systems, **home realm discovery** improves UX yet requires privacy review.
 
-Tùy sản phẩm, có thể:
+Depending on the product:
 
-- Chỉ hiển thị lựa chọn IdP sau khi người dùng kiểm chứng một kênh sở hữu hoặc được tổ chức xác định qua context đáng tin.
-- Dùng domain-based routing khi danh tính doanh nghiệp vốn công khai và rủi ro được chấp nhận.
-- Không dùng tổ chức/tenant lookup làm quyền truy cập hệ thống.
-- Giới hạn query, audit và tránh nêu membership chi tiết cho người chưa xác thực.
+- Reveal IdP choices only after ownership verification or trusted organization context.
+- Use domain-based routing when enterprise identity is already public and the risk is accepted.
+- Never equate organization/tenant lookup with system access permission.
+- Rate-limit lookups, audit queries, and avoid revealing detailed membership to unauthenticated callers.
 
-## 12. Rate limiting, bot protection và logging không làm lộ danh tính
+## 12. Rate Limiting, Bot Protection, and Logging Without Disclosing Identity
 
-Thông điệp chung chỉ là một lớp. Endpoint login còn cần quản lý lưu lượng, chống brute-force và audit, nhưng phải tránh biến chính những cơ chế đó thành nguồn rò thông tin.
+Generic messages are only one layer. Login endpoints also need traffic shaping, brute-force defense, and auditing without turning those controls into leaks.
 
-### 12.1. Rate limiting nhiều chiều
+### 12.1. Multi-Dimensional Rate Limiting
 
-| Tín hiệu | Giá trị | Rủi ro nếu dùng đơn độc |
+| Signal | Value | Risk if used alone |
 | --- | --- | --- |
-| **Client IP** | Chặn một nguồn thử nhiều request. | NAT/shared IP và botnet làm sai lệch; proxy header có thể bị giả. |
-| **Username/email đã chuẩn hóa** | Phát hiện password spraying vào cùng account. | Trả throttle riêng cho user tồn tại tạo enumeration/DoS. |
-| **Browser/session/device signal** | Liên kết những lần thử có chung ngữ cảnh. | Có thể bị xóa/đổi và liên quan riêng tư. |
-| **Network/ASN/risk score** | Phân loại lưu lượng bất thường. | False positive, khó giải thích và cần quản lý dữ liệu. |
-| **Global/concurrency limits** | Bảo vệ auth service khỏi quá tải. | Có thể ảnh hưởng người dùng hợp lệ toàn hệ thống. |
-| **Identity provider limits** | Bảo vệ upstream IdP/API. | Phản hồi lỗi provider có thể khác biệt theo tenant/account. |
+| **Client IP** | Throttles a source sending excessive requests. | NAT/shared IPs and botnets skew counts; proxy headers can be spoofed. |
+| **Normalized username/email** | Detects password spraying against one account. | Throttling only existing users creates an enumeration/DoS oracle. |
+| **Browser/session/device signal** | Correlates attempts sharing context. | Can be cleared/forged and carries privacy concerns. |
+| **Network/ASN/risk score** | Classifies anomalous traffic. | False positives, hard to explain, requires data governance. |
+| **Global/concurrency limits** | Protects auth service from overload. | Can impact legitimate users system-wide. |
+| **Identity provider limits** | Protects upstream IdP/APIs. | Provider error payloads may vary per tenant/account. |
 
-Một ứng dụng nên có **đường phục hồi cho user thật**, chống dùng lockout làm công cụ tấn công từ chối dịch vụ, và kiểm soát false positives. Các tín hiệu phải được đo/giám sát chứ không đặt ngưỡng tùy tiện rồi bỏ mặc.
+Applications need **recovery paths for legitimate users**, defenses against weaponized lockouts, and false-positive monitoring. Measure and tune thresholds continuously rather than setting arbitrary numbers and forgetting them.
 
-### 12.2. Trả 429 mà không tiết lộ account tồn tại
+### 12.2. Returning 429 Without Revealing Account Existence
 
-Một mẫu dễ lộ:
+A leaky pattern:
 
 ~~~text
-Nếu username có tài khoản và số lần sai cao → 429
-Nếu username không có tài khoản             → 401
+If username has an account and failure count is high → 429
+If username has no account                          → 401
 ~~~
 
-Người ngoài có thể lợi dụng 429 như một **oracle account existence**.
+Outsiders can exploit 429 as an **account-existence oracle**.
 
-Chính sách tốt hơn cần xem xét throttle theo **nguồn request, identifier được chuẩn hóa và rủi ro độc lập**, với public response không xác nhận account tồn tại. Không có một thuật toán duy nhất phù hợp mọi sản phẩm, nhưng các ngưỡng và phản hồi phải được kiểm thử đối xứng với user có/không có account.
+A better policy throttles based on **request source, normalized identifier, and independent risk**, keeping public responses free of account-existence confirmation. No single algorithm fits every product, so test thresholds and responses symmetrically across existing and non-existing accounts.
 
-Nếu trả **Retry-After**, bảo đảm giá trị không vô tình để lộ trạng thái khóa của một account cụ thể.
+If returning **Retry-After**, ensure its value does not inadvertently expose the lockout state of a specific account.
 
-### 12.3. CAPTCHA và challenge cũng là một kênh phụ
+### 12.3. CAPTCHAs and Challenges Are Also a Side Channel
 
-Nếu CAPTCHA chỉ xuất hiện khi email đã đăng ký hoặc khi số lần login sai của user có thật đạt ngưỡng, người ngoài có thể đoán account existence.
+If CAPTCHA appears only for registered emails or when a real user's failure counter hits a threshold, outsiders can guess account existence.
 
-Khi cần CAPTCHA/challenge, đánh giá trigger dựa trên **rủi ro request hoặc nguồn lưu lượng**, kết hợp các tín hiệu được phép; tránh khiến phản hồi công khai khác biệt chỉ vì account có/không tồn tại. Không coi CAPTCHA là giải pháp thay CSRF, PasswordEncoder hoặc MFA.
+When CAPTCHA/challenges are needed, trigger them on **request risk or traffic signals** using permitted indicators; avoid varying public responses solely on account existence. Never treat CAPTCHA as a substitute for CSRF, PasswordEncoder, or MFA.
 
-### 12.4. Logging: đủ chẩn đoán nhưng không để lộ secrets
+### 12.4. Logging: Diagnostic Detail Without Exposing Secrets
 
-Một bản ghi audit có thể chứa:
+An audit record might look like:
 
 ~~~json
 {
@@ -1107,73 +1107,73 @@ Một bản ghi audit có thể chứa:
 }
 ~~~
 
-Đây là **mẫu cấu trúc**, không phải log từ hệ thống thật. Có thể giữ loại lỗi nội bộ để hỗ trợ vận hành; cần kiểm soát RBAC, masking, retention và các yêu cầu bảo vệ dữ liệu cá nhân.
+This is a **structural example**, not real production logs. Keep internal failure categories for operations, governed by RBAC, masking, retention, and personal-data protection rules.
 
-**Không log**:
+**Never log**:
 
-- Password, OTP, recovery code hoặc secret xác thực.
-- Session ID, CSRF token, Bearer/refresh token đầy đủ.
-- Raw Authorization, Cookie, Set-Cookie headers.
-- URL reset password kèm token hoặc OAuth authorization code.
-- Stack trace có dữ liệu nhạy cảm trên hệ thống logs không bảo vệ.
-- Username/email plaintext khi không thật sự cần phục vụ điều tra và không có cơ sở xử lý dữ liệu phù hợp.
+- Passwords, OTPs, recovery codes, or auth secrets.
+- Full session IDs, CSRF tokens, or Bearer/refresh tokens.
+- Raw Authorization, Cookie, or Set-Cookie headers.
+- Password reset URLs containing tokens or OAuth authorization codes.
+- Stack traces carrying sensitive data on unprotected log sinks.
+- Plaintext usernames/emails when unnecessary for investigation or lacking proper data-handling basis.
 
-Nếu cần tương quan những lần thử theo identifier mà giảm lưu plaintext, có thể cân nhắc **HMAC có secret được bảo vệ** trên identifier đã chuẩn hóa, quản lý vòng đời key và giới hạn truy cập. **Hash thường không có secret** của một tập email có thể đoán được không tự bảo đảm ẩn danh.
+If correlating attempts per identifier while avoiding plaintext storage, consider a **keyed HMAC** over the normalized identifier with managed key rotation and restricted access. **Unsalted plain hashes** of guessable email sets do not guarantee anonymity.
 
-### 12.5. Spring Security authentication events
+### 12.5. Spring Security Authentication Events
 
-Spring Security có cơ chế phát các **authentication success/failure events** trong những cấu hình thích hợp. Ứng dụng có thể dùng các event này để đo tỷ lệ thất bại, phát hiện xu hướng và kết nối hệ thống audit.
+Spring Security publishes **authentication success/failure events** when wired properly. Applications can listen to these events to measure failure rates, spot trends, and feed audits.
 
-Không gửi nguyên AuthenticationException hoặc Authentication object vào analytics bên thứ ba; chúng có thể chứa principal metadata hoặc chi tiết provider. Chỉ map sang một **schema audit hạn chế**, và tránh double-counting nếu failure handler và listener cùng ghi sự kiện.
+Never forward raw AuthenticationException or Authentication objects to third-party analytics; they may hold principal metadata or provider details. Map strictly to a **restricted audit schema**, and avoid double-counting if both a failure handler and a listener record events.
 
-### 12.6. IP thực sau reverse proxy
+### 12.6. Real Client IP Behind a Reverse Proxy
 
-Tại production:
+In production:
 
 ~~~text
 Browser → CDN/WAF → Reverse proxy → Spring Security
 ~~~
 
-Một client ngoài có thể tự đặt **X-Forwarded-For, Forwarded hoặc X-Real-IP** trong request. Nếu backend tin mù quáng, attacker có thể né rate limiting, giả IP người khác hoặc làm hỏng audit.
+External clients can inject **X-Forwarded-For, Forwarded, or X-Real-IP** headers. If the backend trusts them blindly, attackers can bypass rate limits, spoof others' IPs, or poison audits.
 
-Thiết lập **trusted proxy chain**, loại bỏ/ghi đè forwarded headers do client có thể tự khai và xác lập host/scheme/IP từ tầng tin cậy. Spring Boot forwarding config **không tự chứng minh proxy là trusted**; phải có kiểm soát đường mạng/edge.
+Configure a **trusted proxy chain**, strip/overwrite client-supplied forwarded headers at the edge, and derive host/scheme/IP solely from trusted hops. Spring Boot forwarding settings **do not prove a proxy is trusted**; enforce edge/network controls too.
 
-### 12.7. Monitoring cần nhìn failure rate nhưng không công khai identity
+### 12.7. Monitoring Failure Rates Without Exposing Identity
 
-Dashboard cho đội vận hành có thể tổng hợp:
+Operations dashboards can aggregate:
 
-- Tỷ lệ failed login theo endpoint/đường xác thực/phiên bản triển khai.
-- 401/403/429/5xx theo thời gian và khu vực, không cần liệt kê email người dùng.
-- CSRF failures trên POST /login, CORS preflight rejects.
-- Password spraying/credential stuffing indicators theo mức độ rủi ro.
-- Thời gian phụ thuộc UserDetailsService/IdP, độ trễ password hash và rate limiting.
-- Tỷ lệ user thật hoàn thành recovery/MFA sau lỗi.
+- Failed login rates by endpoint, auth path, or release version.
+- 401/403/429/5xx counts over time and region without listing user emails.
+- CSRF failures on POST /login and CORS preflight rejections.
+- Password-spraying/credential-stuffing indicators by risk tier.
+- UserDetailsService/IdP latency, password-hash latency, and rate-limiter activity.
+- Success rate of real users completing recovery/MFA after failures.
 
-Các chỉ số cụ thể ở mức account cần quyền kiểm soát truy cập và chính sách bảo vệ dữ liệu; dashboard public hoặc dashboard vendor không nên chứa danh sách identifier tùy ý.
+Account-level metrics require strict access control and privacy governance; public or vendor dashboards must not list arbitrary identifiers.
 
-## 13. Kiểm thử Servlet: cùng kết quả công khai cho user không có và mật khẩu sai
+## 13. Testing Servlet: Identical Public Output for Missing User and Wrong Password
 
-Mục tiêu của kiểm thử là **không để sự tồn tại của account làm thay đổi phản hồi công khai trong cùng loại login failure**. Các kịch bản phải giữ đủ CSRF token và đi qua authentication provider để tránh so sánh nhầm 403 của CsrfFilter.
+The goal of testing is **ensuring account existence never alters the public response within the same login-failure class**. Scenarios must supply valid CSRF tokens so they reach the authentication provider instead of merely comparing CsrfFilter 403s.
 
-### 13.1. Ma trận so sánh cần có
+### 13.1. Comparison Matrix to Cover
 
-| Trường hợp | Credential / trạng thái | Phản hồi công khai kỳ vọng |
+| Case | Credentials / state | Expected public response |
 | --- | --- | --- |
-| A | Email đúng định dạng, **không có account**. | LOGIN_FAILED chung, 401 JSON hoặc redirect lỗi chung. |
-| B | Email có account, **mật khẩu sai**. | Cùng lớp response với A. |
-| C | Account **disabled** nhưng người gửi chưa chứng minh quyền sở hữu. | Không tiết lộ account status qua response công khai theo policy. |
-| D | Account **locked**, credential chưa đủ xác minh. | Không biến locked thành public oracle. |
-| E | User hợp lệ + mật khẩu đúng. | Thành công theo flow, tạo đúng authenticated principal. |
-| F | Thiếu/sai CSRF token. | Bị CsrfFilter từ chối; không kiểm tra credential và không đổi principal. |
-| G | Identity store tạm thời không khả dụng. | Lỗi dịch vụ an toàn, không giả credential sai. |
-| H | Quá nhiều request theo chính sách. | Throttle không phân biệt account existence vô ý. |
-| I | Request JSON tới formLogin mặc định. | Xử lý đúng hợp đồng form parameters hoặc trả request error an toàn. |
+| A | Well-formed email, **no account**. | Generic LOGIN_FAILED, JSON 401 or generic error redirect. |
+| B | Existing account, **wrong password**. | Same response class as A. |
+| C | **Disabled** account without proven ownership. | Account status hidden in public response per policy. |
+| D | **Locked** account, unverified credentials. | Lock status not turned into a public oracle. |
+| E | Valid user + right password. | Succeeds per flow, establishes expected authenticated principal. |
+| F | Missing/invalid CSRF token. | Rejected by CsrfFilter; credentials unchecked and principal unchanged. |
+| G | Identity store temporarily unavailable. | Safe service error, never faked as bad credentials. |
+| H | Excessive requests per policy. | Throttled without leaking account existence. |
+| I | JSON sent to default formLogin. | Matches form-parameter contract or returns safe request error. |
 
-Các case A–D nên so sánh **status/code/body/headers/redirect**, kết hợp kiểm tra timing và rate limiting. Case E khác kết quả vì user đã chứng minh đúng credential — đây không phải thông tin cần che bằng cách từ chối cả đăng nhập hợp lệ.
+Cases A–D should compare **status, code, body, headers, and redirects**, alongside timing and rate-limit tests. Case E differs because the user proved valid credentials — never break valid logins trying to hide existence.
 
-### 13.2. MockMvc: account không tồn tại và password sai
+### 13.2. MockMvc: Missing Account vs Wrong Password
 
-Với Spring Security Test:
+With Spring Security Test:
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -1209,7 +1209,7 @@ class PublicLoginFailureMvcTest {
     void unknownAccountAndWrongPasswordHaveSamePublicResponse()
             throws Exception {
 
-        // User test known@example.test đã tồn tại theo fixture.
+        // Test fixture user known@example.test exists.
         MvcResult unknown = failedLogin("nobody@example.test");
         MvcResult wrongPassword = failedLogin("known@example.test");
 
@@ -1234,11 +1234,11 @@ class PublicLoginFailureMvcTest {
 }
 ~~~
 
-**Giả định:** Test application sử dụng **JsonLoginFailureHandler** ở mục 6, có account fixture **known@example.test**, mật khẩu trong test luôn sai và không áp dụng throttle khác nhau giữa hai request. Nếu ứng dụng dùng **formLogin HTML redirect**, đổi phép kiểm tra thành so status/Location và **HTML trang login cuối** cho cùng loại credential failure.
+**Assumptions:** The test app uses **JsonLoginFailureHandler** from section 6, has fixture **known@example.test**, the test password is always wrong, and no differing throttle triggers between the two calls. If using **HTML formLogin redirects**, compare status, Location, and the **rendered final login HTML** across the same credential-failure class.
 
-Test này kiểm tra phản hồi cơ bản nhưng **không chứng minh không có timing side channel, enumeration qua password reset hoặc account-based throttle**. Cần test bổ sung.
+This test checks basic output equivalence, yet **does not disprove timing side channels, password-reset enumeration, or account-based throttling**. Add dedicated tests for those.
 
-### 13.3. Test status CSRF riêng biệt
+### 13.3. Testing CSRF Statuses Separately
 
 ~~~java
 import static org.springframework.security.test.web.servlet.request
@@ -1248,7 +1248,7 @@ import static org.springframework.test.web.servlet.request
 import static org.springframework.test.web.servlet.result
         .MockMvcResultMatchers.status;
 
-// Trong lớp test đã cấu hình MockMvc:
+// Inside a MockMvc-configured test class:
 mvc.perform(post("/login")
         .param("username", "known@example.test")
         .param("password", "test-secret"))
@@ -1261,43 +1261,43 @@ mvc.perform(post("/login")
     .andExpect(status().isForbidden());
 ~~~
 
-Ngay cả khi credential test đúng, **CSRF token thiếu/sai phải không tạo authenticated principal** trong session-based form login. Khi formLogin trả JSON 401 cho credential sai, test 403 ở đây xác nhận phân biệt **request protection** với **authentication failure**.
+Even with valid test credentials, **missing/invalid CSRF tokens must never create an authenticated principal** in session-based form login. When formLogin returns JSON 401 on bad credentials, this 403 test confirms **request protection** is distinct from **authentication failure**.
 
-### 13.4. Test locked/disabled account không rò qua response
+### 13.4. Testing Locked/Disabled Accounts Do Not Leak
 
-Tạo fixture **locked@example.test** hoặc **disabled@example.test** trong môi trường test, rồi thử login với credential không đủ quyền sở hữu theo policy. So sánh:
+Create **locked@example.test** or **disabled@example.test** fixtures in the test environment and attempt login without proven ownership per policy. Compare:
 
-- HTTP status và Content-Type.
+- HTTP status and Content-Type.
 - Public error code/message.
 - Location redirect.
-- Headers như WWW-Authenticate, Cache-Control hoặc custom error headers.
-- Kích thước body, DOM hiển thị và những trường JSON phụ.
-- Không có stack trace, exception type hay account status trong response.
-- Không thay đổi authenticated principal hoặc mở session có quyền.
+- Headers such as WWW-Authenticate, Cache-Control, or custom error headers.
+- Body size, rendered DOM, and auxiliary JSON fields.
+- Absence of stack traces, exception types, or account status in the response.
+- No change to authenticated principal or privileged session creation.
 
-Đồng thời xác minh provider vẫn **không cho account bị khóa/vô hiệu hóa đăng nhập**. Thông báo chung không được biến thành một cách bỏ qua account status.
+Also verify the provider still **blocks locked/disabled accounts from signing in**. Generic messaging must never bypass account status enforcement.
 
-### 13.5. Test credential đúng là điều kiện riêng
+### 13.5. Testing Valid Credentials Is a Separate Requirement
 
-Một user test có mật khẩu đúng phải vượt authentication policy và nhận session/quyền theo cấu hình, không bị hệ thống “che sự tồn tại” đến mức mọi lần login đều trả lỗi chung.
+A test user with valid credentials must pass authentication and receive the configured session/permissions, rather than "hiding existence" so aggressively that every login fails.
 
-Nếu có MFA, thành công ở bước password có thể đưa người dùng vào **MFA pending state** chứ chưa cấp quyền ứng dụng đầy đủ. Cần test rằng API nhạy cảm vẫn bị chặn đến khi yếu tố bổ sung được kiểm tra.
+With MFA, passing the password step can place the user into an **MFA pending state** without granting full app permissions. Verify sensitive APIs stay blocked until the second factor passes.
 
-### 13.6. Kiểm thử login failure không làm lộ credential trong logs
+### 13.6. Testing Login Failures Do Not Leak Credentials in Logs
 
-Dùng logging test appender hoặc hệ thống quan sát staging có kiểm soát để xác minh:
+Use a test logging appender or controlled staging observability to verify:
 
-- Password, OTP, session ID và CSRF token không xuất hiện dưới dạng đầy đủ.
-- Request body của POST /login không bị log nguyên văn ở proxy/WAF/gateway.
-- Exception loại ACCOUNT_LOCKED nếu cần audit chỉ nằm trong kênh được phân quyền, không nằm trong public response.
-- Authentication event không tạo nhiều bản ghi trùng nhau hoặc đính kèm raw principal credential.
-- Logs có request/correlation ID để điều tra nhưng ID không encode identifier hoặc account status.
+- Passwords, OTPs, session IDs, and CSRF tokens never appear in full.
+- POST /login request bodies are not logged verbatim at proxies/WAFs/gateways.
+- Internal events like ACCOUNT_LOCKED stay inside authorized audit channels, never public responses.
+- Authentication events neither duplicate records nor attach raw principal credentials.
+- Logs carry request/correlation IDs for tracing without encoding identifiers or account statuses.
 
-## 14. Kiểm thử WebFlux và kiểm thử browser end-to-end
+## 14. Testing WebFlux and End-to-End Browser Behavior
 
-### 14.1. WebTestClient: hai credential failure phải cùng public code
+### 14.1. WebTestClient: Both Credential Failures Must Share One Public Code
 
-Với SecurityWebFilterChain và ReactiveJsonLoginFailureHandler đã cấu hình:
+With SecurityWebFilterChain and ReactiveJsonLoginFailureHandler configured:
 
 ~~~java
 import static org.springframework.security.test.web.reactive.server
@@ -1306,8 +1306,8 @@ import static org.springframework.security.test.web.reactive.server
 import org.springframework.http.MediaType;
 import org.springframework.web.reactive.function.BodyInserters;
 
-// webTestClient đã bind vào WebFlux application test.
-// Test account known@example.test có tồn tại theo fixture.
+// webTestClient bound to the WebFlux test application.
+// Test account known@example.test exists in fixtures.
 
 webTestClient
     .mutateWith(csrf())
@@ -1334,142 +1334,142 @@ webTestClient
     .jsonPath("$.code").isEqualTo("LOGIN_FAILED");
 ~~~
 
-Đây là **đoạn test minh họa**, không phải một lớp test hoàn chỉnh. Nó giả định WebFlux formLogin nhận form data và handler trả JSON 401. Kiểm thử schema/body đồng nhất cần bổ sung đối chiếu **headers và response full body** bằng cách thu kết quả response và so sánh, không chỉ JSONPath code.
+This is an **illustrative snippet**, not a complete test class. It assumes WebFlux formLogin accepts form data and the handler returns JSON 401. Full uniformity checks should capture and compare **headers and the complete response body**, not just a single JSONPath code.
 
-**WebTestClient.mutateWith(csrf())** là tiện ích của spring-security-test; nó **không tự mô phỏng browser cookie/CORS/CSRF lifecycle đầy đủ**. Cần test tích hợp với cookie jar/WebSession qua nhiều request để xác minh session và token.
+**WebTestClient.mutateWith(csrf())** is a spring-security-test helper; it **does not simulate full browser cookies/CORS/CSRF lifecycles**. Add multi-request integration tests with a cookie jar/WebSession to verify sessions and tokens.
 
-### 14.2. Điều kiện browser để test đúng lớp
+### 14.2. Browser Conditions for Accurate Layer Testing
 
-Ví dụ frontend tại https://app.example.com gọi backend tại https://api.example.com.
+Suppose frontend https://app.example.com calls backend https://api.example.com.
 
-Trong DevTools:
+In DevTools:
 
-1. Mở **Network**, chọn Preserve log để thấy **OPTIONS, POST và redirects**.
-2. Quan sát GET /csrf có hợp lệ, response actual có CORS/Cache-Control phù hợp.
-3. Gửi login với một identifier không tồn tại, password giả; lưu status, body, headers, Location và thời gian.
-4. Gửi login với một account test tồn tại nhưng password sai; so phản hồi công khai.
-5. Kiểm tra hiển thị UI đúng message, không có account status/exception trong DOM.
-6. Xem Cookie/Set-Cookie và lý do browser chặn cookie nếu có.
-7. Thử password reset/registration/MFA discovery theo cùng nguyên tắc account existence.
-8. Quan sát proxy/gateway không log password hoặc field nhạy cảm.
-9. Với request thành công, gọi GET /api/me để xác nhận principal và session.
-10. Kiểm tra logout xóa session/credential theo policy, không dựa vào UI hiện ra.
+1. Open **Network** and enable Preserve log to see **OPTIONS, POST, and redirects**.
+2. Verify GET /csrf succeeds with valid CORS and Cache-Control on the actual response.
+3. Submit a non-existent identifier and dummy password; record status, body, headers, Location, and timing.
+4. Submit an existing test account with a wrong password; compare public responses.
+5. Check the UI renders the right message with no account status/exceptions in the DOM.
+6. Inspect Cookie/Set-Cookie and any browser cookie-blocking reasons.
+7. Test password reset, registration, and MFA discovery under the same account-existence rules.
+8. Verify proxies/gateways do not log passwords or sensitive fields.
+9. On a successful login, call GET /api/me to verify principal and session.
+10. Verify logout clears sessions/credentials per policy rather than trusting UI state.
 
-**Không dùng credential của người khác hoặc account production không được phép**. Việc kiểm thử side channel nên thực hiện trên staging hoặc môi trường được chủ sở hữu hệ thống phê duyệt với mức lưu lượng giới hạn.
+**Never use real people's credentials or unauthorized production accounts**. Perform side-channel testing only in staging or owner-approved environments with bounded traffic.
 
-### 14.3. Bảng kiểm soát dấu hiệu rò rỉ trong DevTools
+### 14.3. DevTools Checklist for Leakage Signals
 
-| DevTools khu vực | Quan sát | Cảnh báo |
+| DevTools panel | Observe | Warning sign |
 | --- | --- | --- |
-| **Network → Status** | 401/403/302/429/5xx theo lớp lỗi. | User có/không có account nhận status khác nhau trong cùng loại credential failure. |
-| **Network → Headers** | Location, Cache-Control, custom error headers, Set-Cookie. | Header hoặc redirect chứa trạng thái account/email. |
-| **Network → Response** | JSON/HTML cuối cùng, content length. | Message hoặc error code nội bộ khác nhau theo account. |
-| **Network → Timing** | Latency các request test tương đương. | Account không tồn tại luôn nhanh hơn rõ rệt. |
-| **Application → Cookies** | Session/CSRF cookies, Domain, Path, Secure, SameSite. | Cookie sai scope dẫn đến lỗi 403 bị nhầm thành credential failure. |
-| **Console** | CSP/CORS/Mixed Content logs. | Login thất bại do browser policy nhưng bị hiển thị như email chưa đăng ký. |
-| **Sources/DOM** | Error message render và data attributes. | Frontend giấu trạng thái account bằng CSS nhưng vẫn chứa trong DOM. |
-| **Network → Initiator** | Form submit/XHR/redirect chain. | Auto retry sai credential hoặc gửi nhiều lần không chủ ý. |
+| **Network → Status** | 401/403/302/429/5xx by error class. | Existing and non-existing accounts get different statuses in the same credential-failure class. |
+| **Network → Headers** | Location, Cache-Control, custom error headers, Set-Cookie. | Header or redirect carries account status or email. |
+| **Network → Response** | Final JSON/HTML, content length. | Message or internal error code varies by account. |
+| **Network → Timing** | Latency across comparable test calls. | Non-existent accounts consistently return noticeably faster. |
+| **Application → Cookies** | Session/CSRF cookies, Domain, Path, Secure, SameSite. | Mis-scoped cookie causes 403s mistaken for credential failures. |
+| **Console** | CSP/CORS/Mixed Content logs. | Browser policy blocked login, yet UI claims email is unregistered. |
+| **Sources/DOM** | Rendered error messages and data attributes. | Frontend hides account status via CSS while leaving it in the DOM. |
+| **Network → Initiator** | Form submit/XHR/redirect chain. | Unintended automatic retries on bad credentials or duplicate calls. |
 
-### 14.4. curl có thể kiểm tra response nhưng không mô phỏng toàn bộ browser
+### 14.4. curl Inspects Responses, Not Full Browser Rules
 
-Trong môi trường kiểm thử bạn sở hữu:
+In a test environment you own:
 
 ~~~bash
-# Chỉ mô phỏng preflight tới endpoint login của SPA.
+# Simulates preflight to the SPA login endpoint only.
 curl -i -X OPTIONS "https://api.example.com/login" \
   -H "Origin: https://app.example.com" \
   -H "Access-Control-Request-Method: POST" \
   -H "Access-Control-Request-Headers: content-type,x-csrf-token"
 ~~~
 
-Để kiểm tra **lỗi credential thật**, cần một **CSRF token/cookie jar hợp lệ** theo backend, không phải tự gửi POST thiếu token rồi nhìn response 403. Test harness có thể giữ cookie jar xuyên qua GET /csrf và POST /login.
+To test **real credential errors**, you need a **valid CSRF token and cookie jar** matching the backend rather than sending tokenless POSTs and reading 403s. A test harness can persist cookies across GET /csrf and POST /login.
 
-**curl không thực thi SOP, CORS, SameSite hoặc CSP như browser**. Nó có thể tự đặt Origin/Sec-Fetch-Site, nên các header đó không xác thực người gửi đối với HTTP client ngoài browser.
+**curl does not enforce SOP, CORS, SameSite, or CSP like a browser**. It can spoof Origin/Sec-Fetch-Site freely, so those headers never authenticate non-browser HTTP clients.
 
-### 14.5. Đo timing side channel với điều kiện kiểm soát
+### 14.5. Measuring Timing Side Channels Under Controlled Conditions
 
-Một báo cáo kiểm thử nên ghi:
+A test report should document:
 
-- Loại UserDetailsService/AuthenticationProvider và PasswordEncoder đang dùng.
-- Môi trường/phiên bản/instance được đo, trạng thái warm-up và tải nền.
-- Số lượng request **có giới hạn**, thứ tự thử nghiệm được hoán đổi hợp lý.
-- Latency phân phối cho user không tồn tại so với account test có mật khẩu sai.
-- Có bị rate limit, CAPTCHA, session invalidation hoặc cache ảnh hưởng không.
-- Có nhánh service riêng theo tenant/IdP/record status không.
-- Biện pháp cải thiện: bỏ early return bất thường, dùng provider chuẩn, tối ưu session store, xử lý rate limiting công bằng.
-- Tác động đến user thật và server khi thay đổi chi phí password hash hoặc delay.
+- UserDetailsService/AuthenticationProvider and PasswordEncoder configurations.
+- Target environment/version/instance, warm-up state, and background load.
+- **Bounded** request counts and interleaved trial ordering.
+- Latency distribution for non-existent users vs existing test accounts with wrong passwords.
+- Whether rate limits, CAPTCHA, session invalidation, or caches influenced runs.
+- Whether separate service branches exist per tenant, IdP, or record status.
+- Mitigations: removing abnormal early returns, using standard providers, tuning session stores, fair rate limiting.
+- Impact on real users and server capacity when adjusting password-hash cost or delays.
 
-Một câu “chúng tôi thêm sleep 100 ms” không đủ chứng minh an toàn; cần xem dữ liệu thử nghiệm và threat model tổng thể.
+Saying "we added a 100 ms sleep" is insufficient proof of safety; examine empirical test data and the overall threat model.
 
-### 14.6. Test hồi quy sau khi thay AuthenticationProvider
+### 14.6. Regression Testing After Changing AuthenticationProvider
 
-Khi thay từ local user store sang LDAP, SAML, OIDC hoặc custom service, kiểm thử cũ có thể chỉ bắt username/password errors mà không bao phủ thông điệp lỗi từ provider mới.
+When switching from a local user store to LDAP, SAML, OIDC, or a custom service, old tests may cover local username/password errors while missing new provider error payloads.
 
-Cần bổ sung test cho:
+Add tests for:
 
 - Provider unreachable/timeout.
-- User not mapped, inactive, not authorized for tenant.
+- Unmapped user, inactive user, or unauthorized tenant.
 - MFA pending/cancelled.
-- State/nonce/PKCE mismatch ở OIDC callback.
-- SSO linking conflict.
-- Account deactivated sau khi user có session.
-- Password expiration hoặc forced reauthentication.
-- Proxy/CORS errors trong callback/redirect.
-- Localization sang ngôn ngữ mới.
+- State/nonce/PKCE mismatch on OIDC callback.
+- SSO account-linking conflicts.
+- Account deactivated after session creation.
+- Password expiration or forced re-authentication.
+- Proxy/CORS errors during callbacks/redirects.
+- Localization across supported languages.
 
-Không đưa **raw error_description** từ IdP vào HTML hay JSON của ứng dụng cho browser chưa xác thực.
+Never forward **raw error_description** values from an IdP into application HTML or JSON for unauthenticated browsers.
 
 
-## 15. Chẩn đoán lỗi đăng nhập mà không mở thêm kênh tiết lộ
+## 15. Troubleshooting Login Errors Without Opening New Disclosure Channels
 
-Một lỗi login có thể bắt nguồn từ **authentication**, **CSRF**, **CORS**, **CSP**, **cookie/session**, **IdP**, **proxy** hoặc **rate limiting**. Chẩn đoán đúng tầng vừa giúp sửa lỗi nhanh hơn, vừa tránh việc “chữa” bằng cách mở rộng các chính sách bảo mật.
+A login error can stem from **authentication**, **CSRF**, **CORS**, **CSP**, **cookies/sessions**, **IdPs**, **proxies**, or **rate limiting**. Diagnosing the exact layer speeds up fixes and avoids "fixing" bugs by weakening security policies.
 
-### 15.1. Bảng triệu chứng và cách điều tra
+### 15.1. Symptom and Investigation Table
 
-| Triệu chứng | Lớp cần kiểm tra | Hướng xử lý |
+| Symptom | Layer to inspect | Resolution |
 | --- | --- | --- |
-| Email không có trả 404, email có mật khẩu sai trả 401. | Public failure mapping. | Thống nhất lỗi credential công khai, không phân biệt account existence. |
-| Cùng message nhưng code JSON khác nhau. | API error schema. | Gộp public code cho credential/status cần ẩn. |
-| Cùng body nhưng redirect khác nhau. | FormLogin failureUrl/handler. | Dùng đích lỗi chung; không đưa username/reason vào Location. |
-| Tài khoản có luôn mất nhiều thời gian hơn. | UserDetailsService, PasswordEncoder, cache. | Kiểm tra early return và đường password verification, đo thống kê. |
-| 429 chỉ xuất hiện với user có thật. | Rate limiting/lockout policy. | Thiết kế throttle không tạo account oracle. |
-| CAPTCHA chỉ xuất hiện với email đã đăng ký. | Bot/risk challenge. | Đánh giá trigger theo rủi ro request, không chỉ existence. |
-| POST /login với mật khẩu đúng trả 403. | CsrfFilter, session/token repository. | Kiểm tra CSRF trước khi quy thành lỗi credential. |
-| SPA /csrf trả 401 trước login. | Authorization matcher. | Cho anonymous nhận token hợp lệ, giữ CSRF cho POST login. |
-| OPTIONS /login bị 401, POST không xuất hiện. | CORS/preflight/gateway. | CORS trước auth, đúng allowed origins/methods/headers. |
-| Login POST được xử lý nhưng frontend báo CORS. | Actual response CORS/redirect. | Xem Network response thực và session state. |
-| POST trả 302 đến trang login rồi final 200 HTML. | Form login redirect vs SPA fetch. | Thống nhất 204/401 contract hoặc xử lý redirect đúng. |
-| Login thành công nhưng POST nghiệp vụ sau đó 403. | Token CSRF cũ sau authentication. | Lấy token mới, kiểm tra principal/quyền. |
-| Tên user hiện trong query string lỗi. | Redirect/log/history/Referrer. | Không đưa identifier vào Location/URL lỗi. |
-| Form lỗi xuất hiện HTML/JS không mong muốn. | Output encoding/XSS. | Escape dữ liệu, dùng template safe output, CSP. |
-| Forgot-password dùng 200/404 theo email. | Recovery enumeration. | Public response chung, gửi hướng dẫn qua kênh sở hữu. |
-| Registration trả “email đã có” trên sản phẩm nhạy cảm. | Signup UX/privacy. | Chuyển sang email verification hoặc chấp nhận rủi ro có căn cứ. |
-| OIDC error chứa email/issuer/token. | OAuth failure handler/callback. | Map sang lỗi công khai, log an toàn, giữ state/token validation. |
-| User bị khóa nhưng UI vẫn cho đăng nhập. | AuthenticationProvider/account policy. | Giữ kiểm tra trạng thái nội bộ, chỉ tổng quát hóa thông điệp công khai. |
-| Đăng nhập lại sai sau browser reload. | Cookie Secure/SameSite/Path, session store. | Network Cookies/Set-Cookie, session TTL và reverse proxy. |
-| Lỗi chỉ có ở một server instance. | User/session/CSRF store không đồng nhất. | Kiểm tra repository dùng chung, cấu hình secrets/cache. |
-| Auth service hỏng nhưng UI báo “Sai mật khẩu”. | Exception mapping hạ tầng. | Trả lỗi service chung, không giả credential mismatch. |
-| Failed login được log nguyên request body. | Access/HTTP logging, WAF/APM. | Tắt/mask credential và header nhạy cảm. |
-| Rate limit bị né bằng X-Forwarded-For. | Trusted proxy chain. | Làm sạch forwarded headers tại edge. |
-| Trang đăng nhập bị nhúng từ site ngoài. | CSP frame-ancestors/X-Frame-Options. | Đặt policy trên response HTML login, không chỉ API JSON. |
-| Login UI lỗi sau thêm CSP. | script-src/form-action/connect-src. | Kiểm tra policy của document HTML, nới theo allowlist thật. |
+| Missing email returns 404, existing email with wrong password returns 401. | Public failure mapping. | Standardize public credential error without distinguishing account existence. |
+| Same message, different JSON error codes. | API error schema. | Unify public codes across hidden credential/status failures. |
+| Same body, different redirects. | FormLogin failureUrl/handler. | Use one generic failure target; keep username/reason out of Location. |
+| Existing accounts consistently take longer. | UserDetailsService, PasswordEncoder, cache. | Check early returns and password verification path; measure statistically. |
+| 429 triggers only for real users. | Rate-limiting/lockout policy. | Design throttling without creating an account oracle. |
+| CAPTCHA appears only for registered emails. | Bot/risk challenge. | Trigger on request risk rather than existence alone. |
+| POST /login with right password returns 403. | CsrfFilter, session/token repository. | Check CSRF before diagnosing as credential errors. |
+| SPA /csrf returns 401 pre-login. | Authorization matcher. | Permit anonymous token fetch; keep CSRF on POST login. |
+| OPTIONS /login returns 401, no POST seen. | CORS/preflight/gateway. | Run CORS before auth with exact allowed origins/methods/headers. |
+| Login POST succeeds on server yet frontend reports CORS. | Actual response CORS/redirects. | Check Network actual response and session state. |
+| POST returns 302 to login page, then 200 HTML. | Form login redirect vs SPA fetch. | Agree on 204/401 contract or handle redirects explicitly. |
+| Login succeeds, next business POST gets 403. | Stale pre-auth CSRF token. | Fetch fresh token; verify principal/permissions. |
+| Username appears in error query string. | Redirect/logs/history/Referrer. | Never put identifiers into error Location/URLs. |
+| Error form renders unexpected HTML/JS. | Output encoding/XSS. | Escape data, use safe template output, enforce CSP. |
+| Forgot-password returns 200/404 by email. | Recovery enumeration. | Generic public response; send instructions only to verified owners. |
+| Registration says "email already exists" on sensitive app. | Signup UX/privacy. | Switch to email-verification flow or document accepted risk. |
+| OIDC error exposes email/issuer/token. | OAuth failure handler/callback. | Map to generic public error; log safely; keep state/token checks. |
+| Locked user still gets logged in by UI. | AuthenticationProvider/account policy. | Enforce internal status checks; only generalize public messages. |
+| Login breaks again after browser reload. | Cookie Secure/SameSite/Path, session store. | Network Cookies/Set-Cookie, session TTL, and reverse proxy. |
+| Bug occurs on only one server instance. | Unshared user/session/CSRF store. | Check shared repository, secrets, and cache config. |
+| Auth service outage shows "Wrong password." | Infrastructure exception mapping. | Return generic service error without faking credential mismatch. |
+| Failed logins log raw request bodies. | Access/HTTP logging, WAF/APM. | Disable/mask credentials and sensitive headers. |
+| Rate limit bypassed via X-Forwarded-For. | Trusted proxy chain. | Sanitize forwarded headers at the edge. |
+| Login page embedded by external site. | CSP frame-ancestors/X-Frame-Options. | Set policy on HTML login responses, not just JSON APIs. |
+| Login UI breaks after adding CSP. | script-src/form-action/connect-src. | Check HTML document CSP and allowlist legitimate targets. |
 
-### 15.2. Chẩn đoán theo thứ tự
+### 15.2. Diagnostic Order
 
-1. Xác định **origin, URL, method, content type và security chain** của request.
-2. Kiểm tra browser có thực sự gửi POST hay bị CSP/CORS/Mixed Content chặn trước.
-3. Với POST /login, xác định **CSRF token hợp lệ và cookie cùng phiên**; nếu không, lỗi chưa tới password validation.
-4. Kiểm tra **AuthenticationFailureHandler/ServerAuthenticationFailureHandler** tạo response nào và có redirect hay không.
-5. Đối chiếu **user không có** và **user có mật khẩu sai** trong môi trường test: status, body, public code, headers, Location.
-6. Kiểm tra những nhánh khác: account locked/disabled, service outage, rate limit, MFA.
-7. Đo timing và phân tích các thành phần ở môi trường test với lưu lượng hạn chế.
-8. Kiểm tra frontend có vô tình render exception message hoặc tài khoản vào DOM/log/analytics.
-9. Kiểm tra **password reset, registration, OIDC/SSO** có còn lộ account existence.
-10. Dùng logs nội bộ có kiểm soát để xác định nguyên nhân, rồi sửa đúng tầng mà không nới rộng CSRF/CORS/auth.
+1. Identify **origin, URL, method, content type, and security chain** of the request.
+2. Check whether the browser actually sent POST or was blocked first by CSP/CORS/Mixed Content.
+3. For POST /login, verify **valid CSRF token and matching session cookie**; otherwise, password validation never ran.
+4. Inspect what **AuthenticationFailureHandler/ServerAuthenticationFailureHandler** returned and whether a redirect happened.
+5. Compare **non-existent user** vs **existing user with wrong password** in tests: status, body, public code, headers, Location.
+6. Check remaining branches: locked/disabled accounts, service outages, rate limits, MFA.
+7. Measure timing and step breakdown in a test environment with bounded traffic.
+8. Inspect frontend DOM, logs, and analytics for accidental exception or account leaks.
+9. Audit **password reset, registration, and OIDC/SSO** for residual account-existence leaks.
+10. Use controlled internal logs to find root causes and fix the right layer without loosening CSRF/CORS/auth.
 
-### 15.3. HTTPS, HSTS và security headers trên HTML login
+### 15.3. HTTPS, HSTS, and Security Headers on HTML Login
 
-Một trang login nên dùng HTTPS và các header phòng vệ phù hợp:
+A login page should enforce HTTPS and protective headers:
 
 ~~~http
 Strict-Transport-Security: max-age=31536000
@@ -1479,299 +1479,299 @@ Referrer-Policy: strict-origin-when-cross-origin
 Cache-Control: no-store
 ~~~
 
-**Đây là policy minh họa**, không phải copy nguyên vào mọi hệ thống. Nếu login page sử dụng script hoặc form action hợp lệ từ IdP/đối tác, phải xem xét chính sách tương ứng. **includeSubDomains** cho HSTS chỉ nên bật sau khi kiểm kê hỗ trợ HTTPS của mọi subdomain liên quan. HSTS bảo vệ đường truyền trong browser đã biết policy; nó **không giấu account existence** hay thay CSRF.
+**This is an illustrative policy**, not a copy-paste rule for every app. If the login page relies on legitimate IdP/partner scripts or form actions, adjust directives accordingly. Enable HSTS **includeSubDomains** only after inventorying HTTPS support across all subdomains. HSTS protects transport in policy-aware browsers; it **does not hide account existence** or replace CSRF.
 
-CSP phải gắn với **response document HTML của login/frontend**. Chỉ cấu hình CSP trên API JSON khác origin không tự bảo vệ trang HTML login.
+CSP must be attached to the **HTML document response of the login/frontend page**. Configuring CSP solely on a cross-origin JSON API does not protect the HTML login page.
 
-### 15.4. HTTP firewall và parsing request
+### 15.4. HTTP Firewall and Request Parsing
 
-Spring Security HTTP firewall, reverse proxy hoặc WAF có thể từ chối request bất thường trước khi authentication provider chạy, ví dụ URL encoded bất thường, method không cho phép hoặc header sai cấu trúc. Điều đó **khác credential failure**, và không nên sửa bằng cách nới firewall vô điều kiện.
+Spring Security's HTTP firewall, reverse proxies, or WAFs can reject malformed requests before the authentication provider runs — for example, unusual URL encoding, disallowed methods, or malformed headers. That **differs from credential failures** and must not be "fixed" by blindly disabling firewall rules.
 
-Nếu hai tầng xử lý đường dẫn/host/method không nhất quán, cần kiểm tra **HTTP request parsing, allowed path và proxy normalization**. Không dùng chính sách “chỉ cho frontend origin” hoặc “chỉ IP nội bộ” để thay AuthenticationManager.
+If two layers parse paths, hosts, or methods differently, audit **HTTP request parsing, allowed paths, and proxy normalization**. Never use "frontend origin only" or "internal IP only" as a replacement for AuthenticationManager.
 
-### 15.5. Hỗ trợ người dùng khi không thể nói rõ account status
+### 15.5. Supporting Users Without Disclosing Account Status
 
-Một hướng dẫn hỗ trợ an toàn:
+Safe user-support guidance:
 
-- Đề nghị user xác minh **địa chỉ trang chính thức** và kiểm tra thông tin đã nhập.
-- Cho phép dùng **quên mật khẩu**, nhưng phản hồi reset không xác nhận email có account.
-- Nếu hỗ trợ SSO, đưa đường dẫn tới **trang đăng nhập chính thức** hoặc chọn tổ chức theo context đáng tin.
-- Khi tài khoản bị hạn chế, sử dụng **kênh đã xác minh** để cung cấp hướng dẫn chi tiết.
-- Không yêu cầu người dùng gửi password, OTP, backup code hoặc session cookie cho đội hỗ trợ.
-- Không yêu cầu screenshot có Authorization, Set-Cookie, reset link hoặc dữ liệu nhạy cảm.
-- Nhân viên hỗ trợ không nên tiết lộ tình trạng tài khoản cho người chỉ cung cấp username/email.
+- Ask users to verify the **official site URL** and double-check entered details.
+- Point to **forgot password**, ensuring reset responses never confirm email existence.
+- For SSO, link to the **official sign-in page** or organization selector using trusted context.
+- When an account is restricted, deliver detailed guidance over a **verified channel**.
+- Never ask users to send passwords, OTPs, backup codes, or session cookies to support.
+- Never ask for screenshots showing Authorization, Set-Cookie, reset links, or sensitive data.
+- Support agents must not disclose account status to callers who only provide a username/email.
 
-Mục tiêu không phải che giấu mọi lỗi kỹ thuật khỏi user, mà là **cấp đúng lượng thông tin cho chủ thể đã được xác minh**.
+The goal is not hiding every technical failure from users, but **giving the right level of detail strictly to verified owners**.
 
-## 16. Bài tập tình huống: giới hạn tiết lộ danh tính
+## 16. Case Studies: Limiting Identity Disclosure
 
-### Tình huống A — Email không có, mật khẩu sai
+### Scenario A — Missing Email vs Wrong Password
 
-POST /login với email không tồn tại trả “Email chưa đăng ký”; email đã đăng ký với mật khẩu sai trả “Sai mật khẩu”. Có vấn đề gì?
+POST /login with a non-existent email returns "Email not registered"; a registered email with the wrong password returns "Wrong password." What is the issue?
 
-**Đáp án:** Đây là **account enumeration**. Người chưa xác thực có thể biết email tồn tại. Cần cùng một phản hồi public cho hai tình huống credential failure và giữ lý do chi tiết trong audit nội bộ được phân quyền.
+**Answer:** **Account enumeration**. Unauthenticated callers can discover existing emails. Return one uniform public response across both credential-failure cases while keeping detailed reasons in access-controlled internal audits.
 
-### Tình huống B — Cùng câu chữ nhưng khác HTTP status
+### Scenario B — Same Prose, Different HTTP Status
 
-Backend trả thông báo “Không thể đăng nhập” cho cả hai trường hợp, nhưng status là 404 khi email không tồn tại và 401 khi password sai. Đã an toàn chưa?
+The backend returns "Unable to sign in" in both cases, yet uses status 404 when the email does not exist and 401 when the password is wrong. Is this safe?
 
-**Đáp án:** Chưa. HTTP status vẫn là tín hiệu khác biệt. Phải kiểm tra cả **status, JSON code, body, headers và redirect**, không chỉ câu hiển thị.
+**Answer:** No. HTTP status still differentiates outcomes. Check **status, JSON code, body, headers, and redirects** together, not just displayed text.
 
-### Tình huống C — JSON error code khác nhau
+### Scenario C — Different JSON Error Codes
 
-Một SPA chỉ hiển thị “Đăng nhập thất bại”, nhưng API trả UNKNOWN_USER cho email không có và INVALID_PASSWORD cho email có. Có còn lộ account không?
+An SPA only displays "Login failed," yet the API returns UNKNOWN_USER for missing emails and INVALID_PASSWORD for existing ones. Does it still leak accounts?
 
-**Đáp án:** Có. Bất kỳ client hay người kiểm tra Network đều đọc được public code. Dùng **LOGIN_FAILED** chung khi chưa có bằng chứng sở hữu account.
+**Answer:** Yes. Any client or Network-tab inspector can read the public error code. Return a unified **LOGIN_FAILED** code before account ownership is proven.
 
-### Tình huống D — Redirect chứa account status
+### Scenario D — Redirect Contains Account Status
 
-Form login thất bại và redirect đến /login?reason=LOCKED nếu tài khoản bị khóa, /login?reason=BAD_PASSWORD nếu mật khẩu sai. Có an toàn nếu UI bỏ qua reason không?
+Form login fails and redirects to /login?reason=LOCKED when locked, and /login?reason=BAD_PASSWORD when password is wrong. Is it safe if the UI ignores the reason parameter?
 
-**Đáp án:** Không. URL, Location header, history, logs và analytics vẫn tiết lộ trạng thái. Dùng redirect tới **một URL lỗi chung** như /login?error.
+**Answer:** No. URLs, Location headers, browser history, logs, and analytics still disclose status. Redirect to a **single generic error URL** such as /login?error.
 
-### Tình huống E — User-not-found trả rất nhanh
+### Scenario E — User-Not-Found Responds Much Faster
 
-Custom AuthenticationProvider trả lỗi ngay khi không thấy user, nhưng kiểm tra BCrypt khi user có. Dù response body giống nhau, có thể bị dò không?
+A custom AuthenticationProvider returns immediately when no user is found, while running BCrypt when the user exists. Even with identical response bodies, can accounts be probed?
 
-**Đáp án:** Có nguy cơ **timing enumeration**. Cần đánh giá đường password verification, sử dụng provider chuẩn và đo thống kê trong test; không dựa vào một lệnh sleep cố định làm biện pháp duy nhất.
+**Answer:** There is a **timing enumeration** risk. Audit the password verification path, use standard providers, and run statistical timing checks in tests; do not rely solely on a fixed sleep.
 
-### Tình huống F — Tất cả lỗi đều trả 401, kể cả database hỏng
+### Scenario F — Every Failure Returns 401, Including Database Outages
 
-Identity store không sẵn sàng nhưng backend luôn trả “Sai email hoặc mật khẩu” vì muốn giữ thông điệp chung. Có đúng không?
+The identity store is unreachable, yet the backend always returns "Invalid email or password" to keep messages generic. Is that right?
 
-**Đáp án:** Không nên che lỗi hạ tầng thành credential sai. Có thể dùng **503 với thông điệp dịch vụ tổng quát**, không lộ database/stack trace, đồng thời không làm khác biệt theo account existence.
+**Answer:** Avoid masking infrastructure failures as bad credentials. Return **503 with a generic service message** without exposing databases or stack traces, and without differing by account existence.
 
-### Tình huống G — 429 chỉ khi user có thật
+### Scenario G — 429 Only for Real Users
 
-Rate limiter tăng counter trong account record. Với email có thật, lần thử thứ năm trả 429; với email không có, luôn 401. Rủi ro gì?
+A rate limiter increments a counter stored on the account record. Real emails hit 429 on the fifth attempt; missing emails always get 401. What is the risk?
 
-**Đáp án:** **429 trở thành account enumeration oracle**, còn attacker có thể gây khóa user thật. Cần rate limiting theo nhiều tín hiệu với phản hồi/throttle đã đánh giá công bằng và chống DoS.
+**Answer:** **429 becomes an account-existence oracle**, and attackers can lock out real users. Apply multi-signal rate limiting with fair, DoS-resistant responses and throttling.
 
-### Tình huống H — CAPTCHA chỉ cho email đã đăng ký
+### Scenario H — CAPTCHA Appears Only for Registered Emails
 
-UI hiện CAPTCHA nếu backend tìm thấy account, còn email không tồn tại không có CAPTCHA. Đây có phải rò rỉ dù message chung không?
+The UI shows a CAPTCHA whenever the backend finds the account, while non-existent emails never trigger CAPTCHA. Is this a leak despite generic messages?
 
-**Đáp án:** Có. Challenge xuất hiện khác nhau là tín hiệu tồn tại. Cần đánh giá trigger dựa trên risk/request thay vì chỉ account existence.
+**Answer:** Yes. Triggering challenges differently signals existence. Base challenge triggers on request/traffic risk rather than account existence alone.
 
-### Tình huống I — Không có CSRF token, POST /login nhận 403
+### Scenario I — No CSRF Token, POST /login Gets 403
 
-Một tester gửi email không tồn tại và email có mật khẩu sai tới POST /login, cả hai đều nhận 403. Tester kết luận chống enumeration hoàn hảo. Đúng không?
+A tester submits a missing email and an existing email with wrong password to POST /login; both return 403. The tester concludes anti-enumeration is airtight. Correct?
 
-**Đáp án:** Không. Có thể cả hai bị **CsrfFilter từ chối trước authentication**, nên chưa thử được nhánh account lookup. Cần cấp token hợp lệ và giữ đúng session khi kiểm thử.
+**Answer:** No. Both may have been **rejected by CsrfFilter before reaching authentication**, meaning account lookup was never tested. Supply valid CSRF tokens and matching sessions during tests.
 
-### Tình huống J — POST JSON tới formLogin mặc định
+### Scenario J — JSON POST Sent to Default formLogin
 
-SPA gửi JSON username/password và nhận HTML trang login. Developer cho rằng điều này chứng minh không có account tương ứng. Hợp lý không?
+An SPA sends JSON username/password and receives the HTML login page. A developer claims that proves no matching account exists. Reasonable?
 
-**Đáp án:** Không. **formLogin mặc định thường đọc form parameters**, không tự phân tích JSON. Phải xác định API contract và redirect chain trước khi kết luận lỗi credential.
+**Answer:** No. **Default formLogin reads form parameters**, not JSON. Check API contracts and redirect chains before inferring credential results.
 
-### Tình huống K — GET /csrf bị 401
+### Scenario K — GET /csrf Returns 401
 
-SPA cần token trước login nhưng backend bảo vệ GET /csrf như authenticated API. Người dùng không thể login. Có nên tắt CSRF cho POST /login?
+An SPA needs a pre-login token, yet the backend locks GET /csrf behind authentication. Users cannot log in. Should CSRF be disabled on POST /login?
 
-**Đáp án:** Không. Cho anonymous nhận token từ endpoint phù hợp và giữ CSRF trên login. **Login CSRF** tồn tại cả khi user chưa xác thực.
+**Answer:** No. Allow anonymous callers to obtain tokens from the proper endpoint while keeping CSRF on login. **Login CSRF** applies even before authentication.
 
-### Tình huống L — OPTIONS /login không có cookie
+### Scenario L — OPTIONS /login Lacks Cookies
 
-Browser gửi OPTIONS preflight, gateway trả 401 vì thiếu session cookie. Team muốn bắt browser gắn Cookie vào OPTIONS. Nên làm gì?
+Browsers send OPTIONS preflight, and the gateway returns 401 for missing session cookies. The team wants the browser to attach Cookie to OPTIONS. What should be done?
 
-**Đáp án:** Cấu hình **CORS trước authentication** tại tầng thích hợp; preflight thường không có cookie session. POST thực vẫn phải qua CSRF và credential verification.
+**Answer:** Configure **CORS before authentication** at the proper layer; preflights normally carry no session cookies. The actual POST must still pass CSRF and credential verification.
 
-### Tình huống M — Reset password trả 404 cho email không có
+### Scenario M — Password Reset Returns 404 for Missing Email
 
-Login API đã dùng thông điệp chung, nhưng /forgot-password trả 404 khi account không tồn tại. Đã giải quyết enumeration chưa?
+The login API uses generic messages, yet /forgot-password returns 404 when the account does not exist. Is enumeration solved?
 
-**Đáp án:** Chưa. Recovery endpoint là một nguồn rò. Có thể trả thông báo chung như **“Nếu địa chỉ được đăng ký, hướng dẫn sẽ được gửi”** và gửi chỉ qua kênh sở hữu hợp lệ.
+**Answer:** No. Recovery endpoints are another leak vector. Return a generic notice like **"If this address is registered, instructions will be sent"** and deliver messages only via valid ownership channels.
 
-### Tình huống N — Reset response chung nhưng thời gian khác nhau
+### Scenario N — Generic Reset Response, Differing Timing
 
-Với account có thật, server gửi email đồng bộ rồi mới trả 202; account không có trả ngay. Vẫn có nguy cơ gì?
+For existing accounts, the server sends email synchronously before returning 202; missing accounts return immediately. What risk remains?
 
-**Đáp án:** **Timing side channel** qua workflow reset. Xem xét xử lý queue/async và đường request tương đồng có kiểm soát, đồng thời giới hạn abuse và giám sát hiệu năng.
+**Answer:** A **timing side channel** in the reset workflow. Use queued/async processing and controlled comparable execution paths, alongside abuse limits and performance monitoring.
 
-### Tình huống O — Registration nói email đã tồn tại
+### Scenario O — Registration Announces Email Already Exists
 
-Một dịch vụ có nhu cầu bảo vệ danh tính thành viên nhưng form đăng ký trả “Email này đã có tài khoản” cho bất kỳ ai. Có nên giữ UX này không?
+A service needing member privacy has a sign-up form telling anyone "This email already has an account." Should this UX stay?
 
-**Đáp án:** Đây là quyết định cần đánh giá riêng tư. Với dịch vụ nhạy cảm, nên dùng **email verification/registration flow tổng quát** để người gửi chứng minh quyền sở hữu trước khi nhận chi tiết.
+**Answer:** This requires privacy evaluation. For sensitive services, use a **generic email-verification/registration flow** requiring callers to prove email ownership before receiving details.
 
-### Tình huống P — MFA hint xuất hiện trước xác thực
+### Scenario P — MFA Hint Shown Before Authentication
 
-Chỉ cần nhập email, ứng dụng cho biết account đã bật TOTP và số điện thoại phục hồi kết thúc bằng 1234. Có phù hợp không?
+Entering just an email reveals the account enabled TOTP and has a recovery phone ending in 1234. Appropriate?
 
-**Đáp án:** Không nên mặc định. Đây là tiết lộ thông tin account/factor trước khi chứng minh quyền. Chỉ hiển thị chi tiết theo policy sau khi đã đạt một mức xác minh thích hợp.
+**Answer:** Avoid by default. This discloses account and factor metadata before proving ownership. Only display policy-approved details after sufficient verification.
 
-### Tình huống Q — Mật khẩu đúng rồi mới yêu cầu MFA
+### Scenario Q — Password Verified First, Then MFA Prompted
 
-User cung cấp mật khẩu đúng và nhận bước nhập OTP. Có bắt buộc giấu hoàn toàn việc MFA được bật ở giai đoạn này không?
+A user submits the right password and is prompted for OTP. Must MFA status be completely hidden at this stage?
 
-**Đáp án:** Không nhất thiết. Khi password factor đã được xác minh, ứng dụng có thể hiển thị bước MFA theo flow; **không cấp quyền đầy đủ trước khi OTP/factor thứ hai hợp lệ**.
+**Answer:** Not necessarily. Once the password factor is verified, the app can present the MFA step per flow; **never grant full permissions before the second factor succeeds**.
 
-### Tình huống R — OIDC failure handler in nguyên exception
+### Scenario R — OIDC Failure Handler Prints Raw Exception
 
-Callback OAuth2/OIDC bị từ chối vì state mismatch. Trang lỗi hiển thị toàn bộ exception, issuer, subject và auth request URL. Có phù hợp không?
+An OAuth2/OIDC callback is rejected due to state mismatch. The error page prints the entire exception, issuer, subject, and auth request URL. Appropriate?
 
-**Đáp án:** Không. Hiển thị một thông báo login qua provider thất bại **tổng quát**, giữ chi tiết giao thức trong audit nội bộ; vẫn phải kiểm tra state/PKCE/nonce/issuer/audience đúng, không bỏ kiểm tra để che lỗi.
+**Answer:** No. Display a **generic provider-login failure message**, keeping protocol details in internal audits; always enforce state/PKCE/nonce/issuer/audience checks rather than dropping validation to hide errors.
 
-### Tình huống S — SSO home realm discovery
+### Scenario S — SSO Home Realm Discovery
 
-Chỉ cần nhập email, API trả tên tenant/IdP và tổ chức quản lý account. Có rủi ro gì?
+Entering only an email causes an API to return the tenant/IdP name and managing organization. What is the risk?
 
-**Đáp án:** Có thể tiết lộ **membership/organization**. Tùy tính công khai của domain và UX, cần ràng buộc việc tiết lộ với nguồn tin cậy hoặc xác minh ownership, và rate-limit discovery.
+**Answer:** Potential disclosure of **membership/organization**. Depending on domain publicity and UX needs, tie disclosure to trusted context or ownership verification, and rate-limit discovery.
 
-### Tình huống T — Account locked nhưng chưa chứng minh quyền sở hữu
+### Scenario T — Account Locked Before Proving Ownership
 
-Một người nhập email của người khác và nhận “Tài khoản này đang bị khóa vì hoạt động bất thường”. Có nên công khai thông tin này không?
+Someone enters another user's email and sees "This account is locked due to suspicious activity." Should this be shown publicly?
 
-**Đáp án:** Thường không. Đây là **account-state disclosure**. Giữ lỗi công khai tổng quát và cung cấp hướng dẫn chi tiết qua kênh xác minh phù hợp, trong khi backend vẫn không cho account bị khóa login.
+**Answer:** Usually no. This is **account-state disclosure**. Keep public errors generic and deliver detailed guidance via a verified channel, while the backend continues blocking locked-account logins.
 
-### Tình huống U — Frontend phản chiếu identifier qua innerHTML
+### Scenario U — Frontend Reflects Identifier via innerHTML
 
-Trang login render thông báo có username người dùng nhập bằng innerHTML và không escape. Ngoài enumeration còn lỗi gì?
+The login page renders the user-entered username inside an error message using unescaped innerHTML. Beyond enumeration, what vulnerability exists?
 
-**Đáp án:** Có nguy cơ **DOM XSS**. Dùng textContent hoặc template engine auto-escaping, tránh nối input vào HTML và áp dụng CSP phù hợp trên HTML document.
+**Answer:** **DOM XSS** risk. Use textContent or auto-escaping template engines, never concatenate untrusted input into HTML, and enforce CSP on the HTML document.
 
-### Tình huống V — Analytics ghi nguyên request body
+### Scenario V — Analytics Logs Raw Request Body
 
-AuthenticationFailureHandler trả thông báo chung nhưng gateway gửi request body chứa password đến hệ thống analytics. Đã bảo vệ bí mật credential chưa?
+AuthenticationFailureHandler returns a generic message, yet the gateway ships POST request bodies containing passwords to analytics. Are credentials safe?
 
-**Đáp án:** Chưa. Logging/telemetry cũng là ranh giới dữ liệu. Không lưu password/OTP/token, giới hạn dữ liệu audit, quyền truy cập và thời gian lưu.
+**Answer:** No. Logging/telemetry is also a data boundary. Never persist passwords/OTPs/tokens, and restrict audit fields, access controls, and retention.
 
-### Tình huống W — IP limit tin X-Forwarded-For từ client
+### Scenario W — IP Rate Limit Trusts Client X-Forwarded-For
 
-Attacker tự đổi X-Forwarded-For ở mỗi request để né rate limiting. Nguyên nhân?
+Attackers rotate X-Forwarded-For on every request to evade rate limits. Root cause?
 
-**Đáp án:** Backend tin **forwarded header chưa được xác lập nguồn**. Phải làm sạch headers tại proxy, chỉ tin trusted proxy chain, không dùng IP do client tự khai làm bằng chứng duy nhất.
+**Answer:** The backend trusts **unverified forwarded headers**. Sanitize headers at the proxy, trust only a verified proxy chain, and never rely solely on client-supplied IPs.
 
-### Tình huống X — MockMvc dùng with(csrf()) đều thành công
+### Scenario X — MockMvc Tests with with(csrf()) All Pass
 
-Test API login của account không có và mật khẩu sai đều 401 với code LOGIN_FAILED. Có chắc không có enumeration qua các kênh khác không?
+Login tests for missing accounts and wrong passwords both return 401 with code LOGIN_FAILED. Is enumeration guaranteed absent elsewhere?
 
-**Đáp án:** Chưa. Test còn cần **body/headers/redirect, locked account, rate limit, timing, recovery/registration/SSO**, browser và hạ tầng thật. with(csrf()) chỉ hỗ trợ đưa request qua CSRF layer.
+**Answer:** Not yet. Also verify **bodies/headers/redirects, locked accounts, rate limits, timing, recovery/registration/SSO**, browsers, and production infrastructure. with(csrf()) only clears the CSRF filter.
 
-### Tình huống Y — Lỗi login vì mạng nhưng UI báo user không tồn tại
+### Scenario Y — Network Error Reported as Missing Account
 
-Frontend catch tất cả fetch errors rồi hiển thị “Email chưa đăng ký”. Có hậu quả gì?
+The frontend catches all fetch errors and displays "Email not registered." What are the consequences?
 
-**Đáp án:** Vừa tiết lộ/khẳng định sai account existence vừa gây nhầm lẫn. Phải phân loại **lỗi xác thực được server trả, lỗi CORS/network và lỗi dịch vụ**; không suy trạng thái tài khoản từ fetch exception.
+**Answer:** It misleads users and fabricates account-existence claims. Distinguish **server authentication failures, CORS/network failures, and service outages**; never infer account state from fetch exceptions.
 
-### Tình huống Z — Public error tổng quát, internal audit cụ thể
+### Scenario Z — Generic Public Error, Detailed Internal Audit
 
-API trả LOGIN_FAILED cho user thiếu, password sai và account locked; audit nội bộ giữ mã nguyên nhân với RBAC, không lưu credential. Cách làm này hợp lý không?
+The API returns LOGIN_FAILED for missing users, wrong passwords, and locked accounts; internal audits record reason codes under RBAC without credentials. Sound approach?
 
-**Đáp án:** Có, nếu hệ thống **vẫn thực thi đúng account policy**, không biến lỗi dịch vụ thành sai mật khẩu, giới hạn quyền truy cập audit và đã kiểm thử side channels. Đây là nguyên tắc **công khai tối thiểu, chẩn đoán nội bộ đủ dùng**.
+**Answer:** Yes, provided the system **still enforces account policies**, does not disguise outages as wrong passwords, restricts audit access, and verifies side channels. This follows **minimal public disclosure, sufficient internal diagnostics**.
 
-## 17. Checklist triển khai và kiểm thử trước release
+## 17. Pre-Release Implementation and Testing Checklist
 
-### 17.1. Public login error contract
+### 17.1. Public Login Error Contract
 
-- [ ] Các trường hợp **user không tồn tại** và **password sai với user tồn tại** có thông điệp công khai tương đương.
-- [ ] Các trạng thái **locked, disabled, expired, chưa xác minh** được tiết lộ chỉ theo mức tin cậy/ownership đã đánh giá.
-- [ ] **HTTP status, public code, body, Location, headers** không phân nhánh theo account existence trong cùng loại failure.
-- [ ] HTML form login dùng một URL lỗi chung, ví dụ **/login?error**, không thêm username/status vào query.
-- [ ] SPA có contract rõ ràng: credential failure tổng quát, auth success xác minh principal, lỗi dịch vụ riêng.
-- [ ] Exception class, stack trace, password hash, user record, tenant hoặc MFA setting không xuất hiện trong public response.
-- [ ] Authentication dependency lỗi không bị che thành **sai mật khẩu** nếu chưa kiểm chứng credential.
-- [ ] Thông điệp công khai đủ hướng dẫn thao tác tiếp theo, hỗ trợ accessibility và localization.
-- [ ] Input từ người dùng được output encode; không dùng innerHTML với exception/username không đáng tin.
-- [ ] Không dùng query parameter **error** làm bằng chứng cấp quyền hoặc trạng thái đăng nhập.
+- [ ] **Missing user** and **existing user + wrong password** produce equivalent public messages.
+- [ ] **Locked, disabled, expired, and unverified** states are disclosed only at evaluated trust/ownership levels.
+- [ ] **HTTP status, public code, body, Location, and headers** do not branch on account existence within the same failure class.
+- [ ] HTML form login uses one generic error URL, e.g., **/login?error**, without username/status query params.
+- [ ] SPA uses a clear contract: generic credential failure, principal verification on auth success, separate service errors.
+- [ ] Exception classes, stack traces, password hashes, user records, tenants, and MFA settings stay out of public responses.
+- [ ] Authentication dependency outages are not disguised as **wrong password** when credentials were not verified.
+- [ ] Public messages give clear next steps and support accessibility and localization.
+- [ ] User input is output-encoded; never pass untrusted usernames/exceptions into innerHTML.
+- [ ] Never treat an **error** query parameter as authorization proof or login state.
 
 ### 17.2. Spring Security Servlet
 
-- [ ] SecurityFilterChain áp dụng cho GET/POST /login đã được xác định, không có chain chồng lắp ngoài ý định.
-- [ ] AuthenticationProvider/UserDetailsService kiểm tra password, account status và quyền nội bộ chính xác.
-- [ ] **AuthenticationFailureHandler** map các lỗi credential cần ẩn thành một thông điệp công khai phù hợp.
-- [ ] Nếu dùng form HTML, **failureUrl** không phân biệt sự tồn tại của account.
-- [ ] Nếu dùng SPA, JSON failure response có status/schema/body/cache policy rõ ràng.
-- [ ] **POST /login vẫn có CSRF protection** khi dùng cookie/session; permitAll không làm tắt CsrfFilter.
-- [ ] Template login có hidden CSRF token thật; POST thiếu/sai token bị từ chối trước xác thực.
-- [ ] Session ID được bảo vệ trước fixation khi login thành công; failure không tự cấp authenticated principal.
-- [ ] **DaoAuthenticationProvider/PasswordEncoder** và user-not-found path được đánh giá về timing.
-- [ ] Không viết custom authentication bằng cách set SecurityContext rồi bỏ qua session strategy/persistence.
+- [ ] Active SecurityFilterChain for GET/POST /login is verified, with no unintended overlapping chains.
+- [ ] AuthenticationProvider/UserDetailsService accurately checks passwords, account status, and internal rules.
+- [ ] **AuthenticationFailureHandler** maps hidden credential errors to an appropriate generic public response.
+- [ ] For HTML forms, **failureUrl** does not distinguish account existence.
+- [ ] For SPAs, JSON failure responses specify clear status, schema, body, and caching headers.
+- [ ] **POST /login retains CSRF protection** with cookies/sessions; permitAll does not disable CsrfFilter.
+- [ ] Login templates render real hidden CSRF tokens; missing/invalid tokens are rejected pre-auth.
+- [ ] Session ID is protected against fixation on success; failures never grant an authenticated principal.
+- [ ] **DaoAuthenticationProvider/PasswordEncoder** and user-not-found paths are evaluated for timing.
+- [ ] Custom authentication never sets SecurityContext while skipping session strategies/persistence.
 
 ### 17.3. Spring Security WebFlux/Reactive
 
-- [ ] Dùng **SecurityWebFilterChain/ServerHttpSecurity**, không trộn các lớp Servlet.
-- [ ] **ServerAuthenticationFailureHandler** trả public response thống nhất khi credential không hợp lệ.
-- [ ] WebSession và CSRF repository được cấp/resolve đúng cho form login anonymous.
-- [ ] Reactive Mono pipeline ghi response đúng và không gọi block() trong request path.
-- [ ] OAuth2 login/redirect có xử lý lỗi riêng, không serialize raw provider exception.
-- [ ] Nếu SPA cần JSON success, backend có **ServerAuthenticationSuccessHandler** đúng contract thay vì redirect mặc định.
-- [ ] CORS source WebFlux dùng đúng gói reactive, với allowed origins/methods/headers rõ ràng.
-- [ ] WebTestClient kiểm tra credential failure và CSRF failure riêng biệt.
+- [ ] Uses **SecurityWebFilterChain/ServerHttpSecurity**; never mixes Servlet classes.
+- [ ] **ServerAuthenticationFailureHandler** returns a uniform public response on invalid credentials.
+- [ ] WebSession and CSRF repository issue/resolve tokens properly for anonymous form login.
+- [ ] Reactive Mono pipelines write responses cleanly without calling block() in the request path.
+- [ ] OAuth2 login/redirects handle errors cleanly without serializing raw provider exceptions.
+- [ ] If the SPA expects JSON on success, configure **ServerAuthenticationSuccessHandler** per contract rather than default redirect.
+- [ ] WebFlux CORS source uses the reactive package with explicit allowed origins/methods/headers.
+- [ ] WebTestClient verifies credential failures and CSRF failures separately.
 
-### 17.4. Các luồng ngoài login
+### 17.4. Non-Login Flows
 
-- [ ] **Forgot-password** không trả trạng thái account existence qua public status/body/redirect.
-- [ ] Reset email/SMS chỉ được gửi qua kênh sở hữu hợp lệ, có chống spam/rate limiting.
-- [ ] Luồng reset token có expiry, purpose, chống replay và không làm lộ token ở logs/Referrer.
-- [ ] Registration xác định rõ chính sách tiết lộ email đã có tài khoản, phù hợp tính riêng tư của sản phẩm.
-- [ ] Invitation và magic-link flows không tiết lộ membership/tenant ngoài phạm vi được phép.
-- [ ] OIDC/OAuth2 callback giữ **state/PKCE/nonce/issuer/audience** validation, không công khai exception/token.
-- [ ] MFA challenge chỉ tiết lộ yếu tố phù hợp sau mức chứng minh quyền sở hữu cần thiết.
-- [ ] SSO tenant discovery được đánh giá rủi ro tiết lộ tổ chức hoặc account existence.
-- [ ] Remember-me, token refresh và account switch không tạo user state sai hoặc bỏ kiểm tra authentication.
-- [ ] Những thay đổi auth state được kiểm thử qua login/logout/session và multi-tab.
+- [ ] **Forgot-password** never reveals account existence via public status, body, or redirect.
+- [ ] Reset emails/SMS go only through valid ownership channels with anti-spam/rate limits.
+- [ ] Reset tokens enforce expiration, purpose binding, anti-replay, and leak prevention in logs/Referrer.
+- [ ] Registration clearly enforces an email-disclosure policy aligned with product privacy needs.
+- [ ] Invitation and magic-link flows do not leak membership/tenant data beyond authorized scope.
+- [ ] OIDC/OAuth2 callbacks enforce **state/PKCE/nonce/issuer/audience** validation without leaking exceptions/tokens.
+- [ ] MFA challenges only reveal eligible factors after required proof of ownership.
+- [ ] SSO tenant discovery is reviewed for organization and account-existence disclosure risks.
+- [ ] Remember-me, token refresh, and account switching neither corrupt user state nor skip authentication checks.
+- [ ] Auth state changes are tested across login/logout/sessions and multiple tabs.
 
-### 17.5. Rate limiting, privacy và observability
+### 17.5. Rate Limiting, Privacy, and Observability
 
-- [ ] Throttle không cho người ngoài phân biệt account thật qua **429/Retry-After** hoặc sự xuất hiện CAPTCHA.
-- [ ] Có phòng vệ password spraying/credential stuffing phù hợp tải thật, không khóa account vô hạn theo input giả.
-- [ ] Có cơ chế phục hồi hợp lệ khi user thật gặp rate limit/lockout.
-- [ ] IP nguồn được xác lập bằng **trusted proxy chain**, không tin X-Forwarded-For tùy ý.
-- [ ] Audit có resultCategory nội bộ nhưng không chứa raw password, token, session ID và dữ liệu cá nhân thừa.
-- [ ] Quyền truy cập, retention, encryption và export của logs được kiểm soát.
-- [ ] Telemetry bên thứ ba không nhận request body của POST /login hoặc raw exception.
-- [ ] Có metrics 401/403/429/5xx, auth latency, CSRF errors và IdP availability theo mức tổng hợp phù hợp.
-- [ ] Bất kỳ correlation ID nào cũng không encode account existence, credential hoặc thông tin nhạy cảm.
-- [ ] Không tạo một endpoint “check email exists” công khai chỉ để frontend tối ưu UX mà bỏ threat model.
+- [ ] Throttles prevent outsiders from detecting real accounts via **429/Retry-After** or CAPTCHA appearance.
+- [ ] Password-spraying/credential-stuffing defenses handle real traffic without allowing attacker-triggered indefinite lockouts.
+- [ ] Legitimate users have valid recovery paths when hitting rate limits or lockouts.
+- [ ] Client IPs come from a **trusted proxy chain**, never arbitrary X-Forwarded-For headers.
+- [ ] Audits store internal resultCategory without raw passwords, tokens, session IDs, or excess personal data.
+- [ ] Log access control, retention, encryption, and exports are enforced.
+- [ ] Third-party telemetry never receives POST /login request bodies or raw exceptions.
+- [ ] Metrics track 401/403/429/5xx, auth latency, CSRF errors, and IdP availability at safe aggregation levels.
+- [ ] Correlation IDs never encode account existence, credentials, or sensitive state.
+- [ ] No public "check if email exists" endpoint is added solely for frontend UX convenience at the expense of the threat model.
 
-### 17.6. Bảo vệ trình duyệt và HTTP
+### 17.6. Browser and HTTP Protections
 
-- [ ] Login page dùng HTTPS, cookie có **Secure/HttpOnly/SameSite/Path/Domain** phù hợp.
-- [ ] HSTS được triển khai theo chính sách và phạm vi host phù hợp; không bật includeSubDomains khi chưa kiểm kê HTTPS.
-- [ ] Trang HTML login có CSP phù hợp với **script-src/form-action/frame-ancestors**, không chỉ API JSON.
-- [ ] Error page không cache công khai dữ liệu theo phiên; các endpoint như GET /csrf có **no-store**.
-- [ ] CORS allowlist dành cho SPA, không phản chiếu mọi Origin khi sử dụng credentials.
-- [ ] OPTIONS preflight được xử lý trước authentication ở tầng cần thiết; POST thực vẫn qua CSRF/auth.
-- [ ] Gateway, WAF, HTTP firewall và Spring có cách hiểu URL/method/headers nhất quán.
-- [ ] Error response không để lộ stack trace, framework internals hoặc account status qua header.
-- [ ] Browser console/DevTools không có lời gọi tới endpoint bên thứ ba mang username/password/reset token ngoài chủ đích.
+- [ ] Login pages run over HTTPS, with properly scoped **Secure/HttpOnly/SameSite/Path/Domain** cookies.
+- [ ] HSTS is deployed with appropriate host scope; enable includeSubDomains only after verifying HTTPS across subdomains.
+- [ ] HTML login pages carry CSP with **script-src/form-action/frame-ancestors**, not just JSON APIs.
+- [ ] Error pages do not publicly cache session data; endpoints like GET /csrf enforce **no-store**.
+- [ ] SPA CORS allowlists never reflect arbitrary Origins with credentials.
+- [ ] OPTIONS preflights run before auth where needed; actual POSTs still pass CSRF/auth.
+- [ ] Gateways, WAFs, HTTP firewalls, and Spring parse URLs/methods/headers consistently.
+- [ ] Error responses never leak stack traces, framework internals, or account statuses via headers.
+- [ ] Browser console/DevTools show no unintended third-party calls carrying usernames, passwords, or reset tokens.
 
-### 17.7. Kiểm thử âm tính và hồi quy
+### 17.7. Negative and Regression Testing
 
-- [ ] **Known user + wrong password** và **unknown user + password** có cùng lớp public response.
-- [ ] Test so sánh cả **status, body, public code, Content-Type, Cache-Control và Location**.
-- [ ] Account locked/disabled không bị lộ trước ownership verification theo policy.
-- [ ] CSRF token thiếu/sai trả lỗi phù hợp và không tạo authenticated principal.
-- [ ] Credential đúng đăng nhập được, session fixation được bảo vệ và quyền API đúng.
-- [ ] Authentication dependency outage trả lỗi dịch vụ an toàn, không làm lộ cấu hình nội bộ.
-- [ ] Password reset/registration/invitation/SSO được kiểm tra enumeration xuyên các entry points.
-- [ ] Rate limiting, CAPTCHA và lockout không tạo public oracle theo username.
-- [ ] Timing test trong staging có điều kiện/số lượng request giới hạn; không kết luận từ một lần đo.
-- [ ] MockMvc/WebTestClient kiểm tra phản hồi công khai và có browser test kiểm tra cookie, redirect, CORS, CSP.
-- [ ] Multi-instance và reverse proxy không tạo khác biệt response theo account hoặc làm mất CSRF/session.
-- [ ] QA kiểm tra logs, APM, analytics không ghi credential hoặc exception nhạy cảm.
+- [ ] **Known user + wrong password** and **unknown user + password** share the exact same public response class.
+- [ ] Tests compare **status, body, public code, Content-Type, Cache-Control, and Location**.
+- [ ] Locked/disabled accounts remain hidden prior to ownership verification per policy.
+- [ ] Missing/invalid CSRF tokens return appropriate errors without creating authenticated principals.
+- [ ] Valid credentials succeed, session fixation is defended, and API authorization works.
+- [ ] Authentication dependency outages return safe service errors without leaking internal setup.
+- [ ] Password reset, registration, invitations, and SSO are tested for enumeration across all entry points.
+- [ ] Rate limiting, CAPTCHA, and lockouts do not form public username oracles.
+- [ ] Staging timing tests run under controlled, bounded request budgets; never conclude from one measurement.
+- [ ] MockMvc/WebTestClient verify public responses while browser tests verify cookies, redirects, CORS, and CSP.
+- [ ] Multi-instance deployments and reverse proxies neither create account-dependent response differences nor drop CSRF/sessions.
+- [ ] QA verifies logs, APM, and analytics exclude credentials and sensitive exceptions.
 
-## 18. Ghi nhớ
+## 18. Key Takeaways
 
-1. **Thông báo đăng nhập thất bại là một ranh giới tiết lộ thông tin**, không chỉ là phần văn bản UX. Người chưa xác thực không tự có quyền biết email/user có account hoặc account đang ở trạng thái nào.
-2. **Account enumeration có nhiều kênh**: message, status, error code, redirect, header, body length, thời gian phản hồi, CAPTCHA, throttle và các luồng reset/registration/SSO.
-3. Với hai lỗi **username không tồn tại** và **username tồn tại nhưng mật khẩu sai**, ưu tiên **một phản hồi công khai tương đương** về code/body/status/redirect theo cùng contract, đồng thời giữ nguyên kiểm tra nội bộ.
-4. **Ẩn account existence không đồng nghĩa bỏ authentication policy.** Account locked vẫn phải bị chặn; lỗi IdP/database thật cần chẩn đoán nội bộ và thông báo dịch vụ thích hợp.
-5. **DaoAuthenticationProvider/PasswordEncoder** và timing phải được đánh giá. Chỉ gộp exception messages không loại bỏ mọi timing side channel; sleep cố định không phải giải pháp toàn diện.
-6. Trong **Servlet**, dùng **AuthenticationFailureHandler** hoặc failureUrl của formLogin để trả thông điệp tổng quát. Trong **WebFlux**, dùng **ServerAuthenticationFailureHandler** và đảm bảo reactive response không serialize exception.
-7. **POST /login dùng cookie/session vẫn cần CSRF token**. Lỗi 403 từ CsrfFilter khác với 401/redirect từ credential failure; **permitAll và CORS không thay thế CSRF protection**.
-8. SPA cần hợp đồng frontend/backend rõ: **401 LOGIN_FAILED** cho credential sai, **204 hoặc success contract** cho login thành công, và kiểm tra principal qua endpoint được bảo vệ.
-9. **Forgot-password, registration, magic link, invitation, MFA và OIDC/SSO** cần cùng chính sách giảm disclosure; chỉ sửa POST /login là chưa đủ.
-10. **Rate limiting và account lockout** phải chống brute force mà không biến 429/CAPTCHA thành công cụ dò account hoặc gây DoS cho user thật.
-11. **Audit nội bộ có thể chi tiết hơn response công khai**, nhưng phải bảo vệ password, token, session ID và thông tin cá nhân theo quyền truy cập, retention và chính sách logs.
-12. **Bảo vệ HTTP/trình duyệt nhiều lớp** gồm TLS/HSTS, cookie flags, CSP, CORS, CSRF, session, proxy/HTTP firewall và authorization; không lớp nào tự bảo đảm mọi thông tin nhạy cảm đã được giấu.
-13. **Kiểm thử cốt lõi**: hai credential failure có phản hồi công khai tương đương; request sai CSRF không đi tới auth provider; account hợp lệ đăng nhập được; dữ liệu nội bộ không lộ qua network, UI, logs hoặc side channels.
+1. **Login failure messages form an information-disclosure boundary**, not merely UX copy. Unauthenticated callers have no automatic right to learn whether an email exists or what state an account is in.
+2. **Account enumeration spans many channels**: messages, HTTP statuses, error codes, redirects, headers, body sizes, timing, CAPTCHAs, throttles, and reset/registration/SSO flows.
+3. Across **non-existent usernames** and **existing usernames with wrong passwords**, prefer **one equivalent public response** in code/body/status/redirect within the same contract while keeping internal checks intact.
+4. **Hiding account existence does not mean dropping account policies.** Locked accounts stay blocked; real IdP/database outages need internal diagnostics and appropriate service errors.
+5. Evaluate **DaoAuthenticationProvider/PasswordEncoder** and response timing. Unifying exception messages alone does not eliminate timing channels, and fixed sleeps are not a complete cure.
+6. In **Servlet**, use **AuthenticationFailureHandler** or formLogin's failureUrl for generic messages. In **WebFlux**, use **ServerAuthenticationFailureHandler** and ensure reactive responses never serialize exceptions.
+7. **Cookie/session-based POST /login still requires a CSRF token**. CsrfFilter 403s differ from credential-failure 401s/redirects; **permitAll and CORS do not replace CSRF protection**.
+8. SPAs need a clean frontend/backend contract: **401 LOGIN_FAILED** for bad credentials, **204 or a defined success contract** for valid login, and principal verification via a protected endpoint.
+9. **Forgot-password, registration, magic links, invitations, MFA, and OIDC/SSO** need matching disclosure limits; fixing POST /login alone is not enough.
+10. **Rate limiting and account lockouts** must curb brute force without turning 429/CAPTCHA into account-probing oracles or DoS vectors against real users.
+11. **Internal audits can hold richer detail than public responses**, provided passwords, tokens, session IDs, and personal data are protected by access control, retention, and logging policies.
+12. **Layered HTTP/browser defense** combines TLS/HSTS, cookie flags, CSP, CORS, CSRF, sessions, proxy/HTTP firewalls, and authorization; no single layer hides all sensitive data by itself.
+13. **Core test:** both credential-failure cases produce equivalent public responses; invalid-CSRF calls never reach the auth provider; valid accounts sign in cleanly; no internal data leaks via network, UI, logs, or side channels.
 
-## Tài liệu tham khảo định hướng
+## Guiding References
 
-Khi áp dụng thực tế, đối chiếu **phiên bản Spring Security** mà dự án đang sử dụng; API/đường dẫn và các giá trị mặc định có thể thay đổi theo phiên bản:
+When implementing in practice, consult the **Spring Security Reference matching your project's version**; APIs, paths, and defaults may vary across versions:
 
 - [Spring Security Reference — Servlet Form Login](https://docs.spring.io/spring-security/reference/servlet/authentication/passwords/form.html)
 - [Spring Security Reference — Servlet DaoAuthenticationProvider](https://docs.spring.io/spring-security/reference/servlet/authentication/passwords/dao-authentication-provider.html)
@@ -1780,8 +1780,7 @@ Khi áp dụng thực tế, đối chiếu **phiên bản Spring Security** mà 
 - [Spring Security Reference — Reactive CSRF](https://docs.spring.io/spring-security/reference/reactive/exploits/csrf.html)
 - [Spring Security Reference — MockMvc Security Testing](https://docs.spring.io/spring-security/reference/servlet/test/mockmvc/index.html)
 
-**Nguyên tắc kết thúc bài:** Hãy xác định **ai đang hỏi, người đó đã chứng minh quyền sở hữu gì, và thông tin nào thật sự cần tiết lộ**. Mọi chi tiết bổ sung chỉ nên được cấp khi có căn cứ tin cậy tương ứng; phần còn lại thuộc về xử lý bảo mật và audit nội bộ.
-
+**Closing principle:** Identify **who is asking, what ownership they have proven, and what information genuinely needs to be disclosed**. Grant further detail only upon matching trusted evidence; keep the rest inside security handling and internal audits.
 
 
 

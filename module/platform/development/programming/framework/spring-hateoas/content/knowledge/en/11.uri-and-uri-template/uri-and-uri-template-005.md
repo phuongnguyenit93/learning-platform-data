@@ -1,81 +1,81 @@
-# Biến URI trong Spring HATEOAS
+# URI Variables in Spring HATEOAS
 
-Biến URI cho phép một mẫu địa chỉ đại diện cho nhiều URI cụ thể. Thay vì tạo riêng từng đường dẫn cho mọi mã đơn hàng, trạng thái lọc hoặc số trang, API có thể công bố một URI template chứa các biến. Máy khách điền giá trị cần thiết để mở tài nguyên hoặc thực hiện truy vấn.
+URI variables allow a single address pattern to represent many concrete URIs. Instead of generating separate paths for every order ID, filter status, or page number, an API can publish a URI template containing variables. The client fills in the necessary values to open a resource or execute a query.
 
-Trong Spring HATEOAS, **UriTemplate** hỗ trợ khai báo và mở rộng mẫu URI, còn **Link** có thể mang URI template để công bố cho máy khách. Khi kết hợp với **WebMvcLinkBuilder**, ứng dụng cũng có thể tạo URI từ mapping controller mà không phải tự ghép chuỗi đường dẫn.
+In Spring HATEOAS, **UriTemplate** supports declaring and expanding URI patterns, while **Link** can carry a URI template to advertise to clients. Combined with **WebMvcLinkBuilder**, an application can also generate URIs from controller mappings without manually concatenating path strings.
 
-## 1. URI cụ thể và URI template
+## 1. Concrete URIs vs. URI Templates
 
-Một URI cụ thể xác định một đích đến:
+A concrete URI identifies a single target:
 
 ~~~
 /orders/42
 ~~~
 
-URI template mô tả một nhóm URI bằng các biến:
+A URI template describes a group of URIs using variables:
 
 ~~~
 /orders/{orderId}
 ~~~
 
-Khi thay **orderId** bằng **42**, mẫu được mở rộng thành **/orders/42**.
+When **orderId** is replaced with **42**, the pattern expands to **/orders/42**.
 
-| Loại | Ví dụ | Ý nghĩa |
+| Type | Example | Meaning |
 |---|---|---|
-| URI cụ thể | /orders/42 | Trỏ đến một đơn hàng |
-| URI template | /orders/{orderId} | Mẫu có thể tạo URI cho nhiều đơn hàng |
-| URI cụ thể có query | /orders?status=PAID&page=2 | Truy vấn một trang với bộ lọc cụ thể |
-| URI template có query | /orders{?status,page,size} | Mẫu tìm kiếm có các tham số tùy chọn |
+| Concrete URI | /orders/42 | Points to a specific order |
+| URI template | /orders/{orderId} | Pattern that can produce URIs for many orders |
+| Concrete URI with query | /orders?status=PAID&page=2 | Queries a specific page with specific filters |
+| URI template with query | /orders{?status,page,size} | Search pattern with optional parameters |
 
-Biến URI thường xuất hiện ở hai vị trí:
+URI variables typically appear in two positions:
 
-- **Path variable:** nằm trong đường dẫn, dùng để định danh tài nguyên hoặc một phần của cấu trúc tài nguyên.
-- **Query variable:** nằm trong query string, thường dùng cho lọc, tìm kiếm, phân trang hoặc sắp xếp.
+- **Path variable:** located in the path, used to identify a resource or part of a resource hierarchy.
+- **Query variable:** located in the query string, typically used for filtering, searching, pagination, or sorting.
 
-Ví dụ:
+Examples:
 
 ~~~
 /orders/{orderId}/items/{itemId}
 /orders{?status,page,size,sort}
 ~~~
 
-Mẫu thứ nhất chứa hai biến đường dẫn. Mẫu thứ hai chứa các biến truy vấn.
+The first pattern contains two path variables. The second pattern contains query variables.
 
-## 2. Cú pháp biến theo URI Template
+## 2. Variable Syntax in URI Templates
 
-Spring HATEOAS hỗ trợ cú pháp URI template theo RFC 6570. Một số biểu thức thường gặp:
+Spring HATEOAS supports RFC 6570 URI template syntax. Some common expressions:
 
-| Biểu thức | Cách mở rộng | Ví dụ |
+| Expression | Expansion Behavior | Example |
 |---|---|---|
-| {id} | Biến đơn giản | /orders/{id} |
-| {/id} | Biến được thêm như một segment đường dẫn | /orders{/id} |
-| {?page,size} | Bắt đầu query string | /orders{?page,size} |
-| {&sort,status} | Bổ sung tham số vào query đã có | /orders{?page}{&sort,status} |
-| {+path} | Mở rộng biến cho phép giữ ký tự reserved | /files/{+path} |
+| {id} | Simple variable | /orders/{id} |
+| {/id} | Variable added as a path segment | /orders{/id} |
+| {?page,size} | Starts the query string | /orders{?page,size} |
+| {&sort,status} | Appends parameters to an existing query | /orders{?page}{&sort,status} |
+| {+path} | Expands variable while allowing reserved characters | /files/{+path} |
 
-Trong API thông thường, hai dạng dễ gặp nhất là **{id}** cho path variable và **{?page,size}** cho query variables.
+In typical APIs, the two most frequently seen forms are **{id}** for path variables and **{?page,size}** for query variables.
 
-Ví dụ một mẫu tìm kiếm:
+Example of a search template:
 
 ~~~
 /orders{?status,page,size,sort}
 ~~~
 
-Khi máy khách cung cấp status=PAID, page=1, size=20, sort=createdAt,desc, URI được mở rộng thành:
+When the client supplies status=PAID, page=1, size=20, sort=createdAt,desc, the URI expands to:
 
 ~~~
 /orders?status=PAID&page=1&size=20&sort=createdAt%2Cdesc
 ~~~
 
-Cách mã hóa chính xác phụ thuộc quy tắc mở rộng URI template. Dấu phẩy hoặc ký tự đặc biệt có thể được percent-encode trong giá trị query.
+The exact encoding depends on URI template expansion rules. Commas or special characters may be percent-encoded within query values.
 
-Không nên tự thay biến bằng phép nối chuỗi. URI template xử lý cấu trúc biểu thức và mã hóa giá trị theo quy tắc tương ứng, giảm nguy cơ tạo URL sai khi dữ liệu có dấu cách, dấu &, dấu ? hoặc ký tự Unicode.
+Do not substitute variables manually via string concatenation. URI templates handle expression syntax and value encoding according to the rules, reducing the risk of producing malformed URLs when data contains spaces, `&`, `?`, or Unicode characters.
 
-## 3. Khai báo và mở rộng UriTemplate
+## 3. Declaring and Expanding UriTemplate
 
-Spring HATEOAS cung cấp lớp org.springframework.hateoas.UriTemplate để tạo và mở rộng mẫu URI.
+Spring HATEOAS provides the org.springframework.hateoas.UriTemplate class to create and expand URI patterns.
 
-Ví dụ với path variable:
+Example with a path variable:
 
 ~~~java
 import org.springframework.hateoas.UriTemplate;
@@ -91,9 +91,9 @@ String uri = template.expand(
 // /orders/42
 ~~~
 
-**UriTemplate.of(...)** tạo một mẫu. **expand(...)** nhận giá trị cho các biến và trả về URI đã mở rộng.
+**UriTemplate.of(...)** creates a template. **expand(...)** accepts values for the variables and returns the expanded URI.
 
-Có thể truyền nhiều biến bằng Map:
+Multiple variables can be passed using a Map:
 
 ~~~java
 UriTemplate template =
@@ -109,11 +109,11 @@ String uri = template.expand(
 // /orders/42/items/3
 ~~~
 
-Tên khóa trong Map phải khớp với tên biến trong mẫu. Theo quy tắc URI Template, biến không được cung cấp có thể bị bỏ qua khi mở rộng. Nếu hợp đồng nghiệp vụ yêu cầu một giá trị, ứng dụng cần xác thực sự hiện diện của giá trị đó trước khi gọi expand thay vì dựa vào template để kiểm tra.
+Key names in the Map must match the variable names in the template. Under URI Template rules, omitted variables may be skipped during expansion. If the business contract requires a value, the application must validate its presence before calling expand rather than relying on the template for validation.
 
-## 4. Mở rộng query variables
+## 4. Expanding Query Variables
 
-URI template cũng có thể chứa các biến query. Dạng **{?name1,name2}** tạo query string từ những giá trị được cung cấp:
+URI templates can also contain query variables. The **{?name1,name2}** form builds a query string from the supplied values:
 
 ~~~java
 import org.springframework.hateoas.UriTemplate;
@@ -134,9 +134,9 @@ String uri = template.expand(
 // /orders?status=PAID&page=1&size=20
 ~~~
 
-Các biến query có thể được dùng để công bố khả năng tìm kiếm linh hoạt. Máy khách chỉ cần cung cấp các giá trị cần thiết; các tham số không có giá trị có thể được bỏ qua trong quá trình mở rộng tùy theo quy tắc template.
+Query variables can be used to advertise flexible search capabilities. The client only needs to supply the values it needs; parameters without values can be omitted during expansion according to template rules.
 
-Với query đã có sẵn, toán tử **{&...}** bổ sung các tham số tiếp theo:
+When a query already exists, the **{&...}** operator appends additional parameters:
 
 ~~~java
 UriTemplate template = UriTemplate.of(
@@ -154,11 +154,11 @@ String uri = template.expand(
 // /orders?status=PAID&page=1&size=20
 ~~~
 
-Dạng này hữu ích khi template được chia thành phần query đầu tiên và phần query bổ sung. Khi thiết kế API, hãy giữ mẫu ngắn, đặt tên biến dễ hiểu và chỉ công bố các tham số mà endpoint thực sự hỗ trợ.
+This form is useful when a template is split into an initial query part and additional query parts. When designing an API, keep templates short, give variables clear names, and only advertise parameters that the endpoint actually supports.
 
-## 5. Xem các biến có trong template
+## 5. Inspecting Variables in a Template
 
-Có thể cần biết một template chứa những biến nào trước khi mở rộng hoặc kiểm tra hợp đồng.
+You may need to know which variables a template contains before expanding it or validating a contract.
 
 ~~~java
 import org.springframework.hateoas.UriTemplate;
@@ -172,34 +172,34 @@ Set<String> variableNames = template.getVariableNames();
 // status, page, size
 ~~~
 
-Danh sách biến giúp kiểm tra mẫu được công bố có đúng những tham số mà máy khách cần hay không. Nó cũng hữu ích khi viết kiểm thử hoặc xây dựng thành phần máy khách tổng quát.
+The variable list helps verify whether the advertised template includes the exact parameters the client needs. It is also useful when writing tests or building generic client components.
 
-Không nên suy luận rằng mọi biến trong template đều bắt buộc. Cú pháp và toán tử template quyết định cách biến tham gia vào URI; API cần tài liệu hóa biến nào là cần thiết, biến nào tùy chọn và giá trị hợp lệ của chúng.
+Do not assume that every variable in a template is required. Template syntax and operators govern how variables participate in the URI; the API must document which variables are required, which are optional, and what values are valid.
 
-## 6. Phân biệt URI template variable với Spring MVC path variable
+## 6. Distinguishing URI Template Variables from Spring MVC Path Variables
 
-Hai khái niệm có liên quan nhưng phục vụ hai phía khác nhau:
+These two concepts are related but serve different sides:
 
-- **URI template variable** là chỗ giữ giá trị trong một mẫu URI, ví dụ {orderId} trong /orders/{orderId}.
-- **Spring MVC path variable** là tham số của controller được gắn bằng @PathVariable để nhận giá trị từ request đến.
+- **URI template variable** is a placeholder in a URI pattern, such as {orderId} in /orders/{orderId}.
+- **Spring MVC path variable** is a controller parameter annotated with @PathVariable to receive a value from an incoming request.
 
-Ví dụ mapping controller:
+Example controller mapping:
 
 ~~~java
 @GetMapping("/orders/{orderId}")
 public OrderDto one(@PathVariable Long orderId) {
-    // orderId nhận giá trị từ segment trong request URI.
-    throw new UnsupportedOperationException("Ví dụ minh họa");
+    // orderId receives its value from the segment in the request URI.
+    throw new UnsupportedOperationException("Illustrative example");
 }
 ~~~
 
-Biểu thức {orderId} trong mapping và URI template có cùng tên để thể hiện cùng một vị trí dữ liệu, nhưng chúng không tự tạo ra nhau. Khai báo một URI template trong Link không tự đăng ký endpoint; controller vẫn cần mapping và xử lý request tương ứng. Ngược lại, khai báo @PathVariable không tự công bố một link hypermedia cho máy khách.
+The {orderId} expression in the mapping and in the URI template share the same name to represent the same data slot, but they do not automatically generate one another. Declaring a URI template in a Link does not register an endpoint; the controller still needs the corresponding mapping and request handler. Conversely, declaring @PathVariable does not automatically publish a hypermedia link to clients.
 
-## 7. Công bố URI template bằng Link
+## 7. Publishing URI Templates with Link
 
-Trong Spring HATEOAS, **Link** có thể mang URI template. Khi href chứa biểu thức biến, link được đánh dấu là templated để máy khách biết cần cung cấp giá trị trước khi gọi URI.
+In Spring HATEOAS, **Link** can hold a URI template. When `href` contains variable expressions, the link is marked as templated so the client knows it must supply values before calling the URI.
 
-Ví dụ:
+Example:
 
 ~~~java
 import org.springframework.hateoas.Link;
@@ -210,7 +210,7 @@ Link searchLink = Link.of(
 );
 ~~~
 
-Trong HAL JSON, link template được biểu diễn với thuộc tính templated=true:
+In HAL JSON, a template link is represented with the `templated=true` attribute:
 
 ~~~json
 {
@@ -223,9 +223,9 @@ Trong HAL JSON, link template được biểu diễn với thuộc tính templat
 }
 ~~~
 
-Máy khách đọc relation search, nhận ra link là template và mở rộng các biến phù hợp trước khi gửi request. Máy khách không cần tự đoán tên endpoint hoặc quy ước query string.
+The client reads the search relation, sees that the link is a template, and expands the appropriate variables before sending the request. The client does not need to guess endpoint names or query string conventions.
 
-Một template path cũng có thể được công bố:
+A path template can also be published:
 
 ~~~java
 Link orderById = Link.of(
@@ -234,13 +234,13 @@ Link orderById = Link.of(
 );
 ~~~
 
-Link template hữu ích khi một biểu diễn công bố khả năng tìm kiếm hoặc điều hướng tới một tài nguyên mà mã định danh chưa được biết tại thời điểm tạo phản hồi.
+Template links are useful when a representation advertises search or navigation capabilities to a resource whose identifier is not yet known when the response is constructed.
 
-## 8. Tạo URI từ mapping của controller
+## 8. Generating URIs from Controller Mappings
 
-Với một tài nguyên cụ thể, nên dùng **WebMvcLinkBuilder** để tạo link từ mapping Spring MVC.
+For a concrete resource, prefer **WebMvcLinkBuilder** to build links from Spring MVC mappings.
 
-Ví dụ controller:
+Example controller:
 
 ~~~java
 @RestController
@@ -249,13 +249,13 @@ public class OrderController {
 
     @GetMapping("/{orderId}")
     public OrderDto one(@PathVariable Long orderId) {
-        // Tìm và trả về đơn hàng.
-        throw new UnsupportedOperationException("Ví dụ minh họa");
+        // Find and return the order.
+        throw new UnsupportedOperationException("Illustrative example");
     }
 }
 ~~~
 
-Tạo liên kết đến một đơn hàng cụ thể:
+Creating a link to a specific order:
 
 ~~~java
 import static org.springframework.hateoas.server.mvc.WebMvcLinkBuilder.linkTo;
@@ -266,13 +266,13 @@ Link self = linkTo(
 ).withSelfRel();
 ~~~
 
-Spring HATEOAS đọc mapping và giá trị tham số để tạo URI cụ thể /orders/42. Khi mapping controller thay đổi, liên kết được tạo từ phương thức sẽ theo mapping mới.
+Spring HATEOAS inspects the mapping and parameter values to generate the concrete URI /orders/42. When the controller mapping changes, links built from the method follow the new mapping.
 
-Đây là trường hợp khác với việc công bố URI template. Khi đã biết orderId, link self thường là URI cụ thể. Khi muốn cho máy khách khám phá một endpoint tìm kiếm với nhiều biến, có thể công bố một link templated riêng.
+This differs from publishing a URI template. When orderId is already known, the self link is normally a concrete URI. When you want clients to discover a search endpoint with multiple variables, you can publish a separate templated link.
 
-## 9. Kết hợp URI template với RepresentationModel
+## 9. Combining URI Templates with RepresentationModel
 
-Một representation model có thể chứa cả link cụ thể lẫn link template. Ví dụ tài nguyên đơn hàng có self cụ thể và link tìm kiếm các đơn hàng khác:
+A representation model can contain both concrete links and template links. For example, an order resource has a concrete self link and a search link for finding other orders:
 
 ~~~java
 import org.springframework.hateoas.EntityModel;
@@ -294,18 +294,18 @@ model.add(
 );
 ~~~
 
-Trong ví dụ:
+In this example:
 
-- self trỏ đến đơn hàng đang được biểu diễn.
-- search công bố một mẫu URI để máy khách tìm kiếm tập hợp đơn hàng.
+- self points to the order currently being represented.
+- search publishes a URI pattern for clients to search the orders collection.
 
-Không phải mọi link đều cần template. Dùng URI cụ thể khi đích đến đã biết; dùng URI template khi máy khách cần cung cấp giá trị biến để xác định đích đến.
+Not every link needs to be a template. Use a concrete URI when the destination is already known; use a URI template when the client must supply variable values to determine the target.
 
-## 10. Encoding và kiểm soát giá trị biến
+## 10. Encoding and Controlling Variable Values
 
-URI template giúp xử lý cấu trúc và encoding, nhưng không thay thế việc xác thực dữ liệu đầu vào.
+URI templates help handle structure and encoding, but they do not replace input validation.
 
-Ví dụ, giá trị tìm kiếm có thể chứa dấu cách hoặc ký tự dành riêng:
+For example, a search value may contain spaces or reserved characters:
 
 ~~~java
 UriTemplate template =
@@ -316,45 +316,45 @@ String uri = template.expand(
 );
 ~~~
 
-Giá trị query cần được mã hóa để dấu & bên trong từ khóa không bị hiểu nhầm là dấu phân cách tham số. Khi máy chủ nhận request, framework giải mã query parameter thành giá trị tương ứng.
+The query value must be encoded so that the & inside the keyword is not mistaken for a parameter separator. When the server receives the request, the framework decodes the query parameter into the corresponding value.
 
-Các nguyên tắc cần giữ:
+Principles to follow:
 
-- Không nối trực tiếp giá trị người dùng vào path hoặc query string.
-- Dùng URI template hoặc URI builder để xử lý encoding.
-- Xác thực kiểu dữ liệu và miền giá trị sau khi nhận request.
-- Giới hạn độ dài từ khóa, số lượng phần tử và page size.
-- Chỉ cho phép các tham số sort đã được API hỗ trợ.
-- Không dùng giá trị biến URI để bỏ qua kiểm tra quyền hoặc quyền sở hữu tài nguyên.
+- Do not concatenate user-supplied values directly into paths or query strings.
+- Use a URI template or URI builder to handle encoding.
+- Validate data types and value ranges after receiving the request.
+- Limit keyword length, item counts, and page size.
+- Allow only sort parameters supported by the API.
+- Do not use URI variable values to bypass authorization or resource ownership checks.
 
-Với path variable, cần chú ý các ký tự phân cách như dấu gạch chéo. Nếu giá trị có thể chứa ký tự reserved, phải xác định rõ cách mã hóa và cách server xử lý. Không nên coi một giá trị path tùy ý là an toàn chỉ vì nó đã được đặt trong template.
+For path variables, pay attention to delimiter characters such as slashes. If a value may contain reserved characters, explicitly define how it is encoded and handled by the server. Never treat an arbitrary path value as safe simply because it was placed in a template.
 
-## 11. Template, tham số tùy chọn và hợp đồng API
+## 11. Templates, Optional Parameters, and the API Contract
 
-Một URI template chỉ mô tả cách tạo URI. Nó không tự định nghĩa quy tắc nghiệp vụ của endpoint.
+A URI template only describes how to construct a URI. It does not define the endpoint's business rules.
 
-Ví dụ:
+Example:
 
 ~~~
 /orders{?status,page,size,sort}
 ~~~
 
-Mẫu cho biết endpoint có các biến truy vấn đó, nhưng hợp đồng API vẫn phải mô tả:
+The template indicates that the endpoint has those query variables, but the API contract must still document:
 
-| Biến | Quy tắc cần công bố |
+| Variable | Rules to Publish |
 |---|---|
-| status | Các trạng thái hợp lệ và cách kết hợp |
-| page | Chỉ số trang, giá trị mặc định và giới hạn |
-| size | Kích thước trang tối đa |
-| sort | Tên trường và hướng sắp xếp được hỗ trợ |
+| status | Valid statuses and how they combine |
+| page | Page index, default value, and bounds |
+| size | Maximum page size |
+| sort | Supported field names and sort directions |
 
-Nếu một biến bị bỏ qua, máy chủ cần có hành vi mặc định được tài liệu hóa. Ví dụ không truyền page có thể chọn trang đầu; không truyền size có thể dùng kích thước mặc định. Không nên để máy khách phải đoán các giá trị mặc định này.
+If a variable is omitted, the server must have documented default behavior. For instance, omitting page might select the first page; omitting size might use a default size. Clients should not have to guess these defaults.
 
-URI template cũng không tự công bố HTTP method, request body hay schema của dữ liệu đầu vào. Nếu cần mô tả một thao tác phức tạp, API có thể kết hợp affordance hoặc một định dạng hypermedia hỗ trợ biểu mẫu, chẳng hạn HAL-FORMS.
+A URI template also does not advertise the HTTP method, request body, or input data schema. To describe a complex operation, an API can combine affordances or a hypermedia format supporting forms, such as HAL-FORMS.
 
-## 12. Kiểm thử URI template
+## 12. Testing URI Templates
 
-Kiểm thử đơn vị có thể xác nhận mẫu được mở rộng thành URI mong muốn:
+Unit tests can verify that a template expands to the expected URI:
 
 ~~~java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -397,7 +397,7 @@ class UriTemplateTest {
 }
 ~~~
 
-Ngoài kiểm thử mở rộng, nên kiểm tra link được tuần tự hóa:
+In addition to expansion tests, verify the serialized links:
 
 ~~~java
 mockMvc.perform(
@@ -410,39 +410,39 @@ mockMvc.perform(
     .andExpect(jsonPath("$._links.search.templated").value(true));
 ~~~
 
-Cần kiểm thử các tình huống:
+Cases to test:
 
-- Template có đúng tên biến và toán tử.
-- Giá trị path variable được mở rộng đúng.
-- Query variables được mã hóa khi có ký tự đặc biệt.
-- Tham số tùy chọn bị bỏ qua theo đúng quy tắc.
-- Link HAL có templated=true khi cần.
-- Các tham số không hợp lệ bị từ chối hoặc chuẩn hóa theo hợp đồng.
-- Máy khách không thể dùng biến URI để truy cập tài nguyên ngoài phạm vi quyền.
+- The template has the exact variable names and operators.
+- Path variable values expand properly.
+- Query variables are encoded when containing special characters.
+- Optional parameters are omitted according to the rules.
+- HAL links have templated=true when expected.
+- Invalid parameters are rejected or normalized per the contract.
+- Clients cannot use URI variables to access resources outside their authorized scope.
 
-## 13. Lỗi thường gặp khi dùng biến URI
+## 13. Common Pitfalls When Using URI Variables
 
-| Lỗi | Hệ quả | Cách xử lý |
+| Pitfall | Consequence | Fix |
 |---|---|---|
-| Nhầm URI template với URI cụ thể | Gửi request khi biến vẫn chưa được mở rộng | Mở rộng template hoặc để máy khách hypermedia xử lý |
-| Tự thay biến bằng nối chuỗi | Sai encoding và dấu phân cách | Dùng UriTemplate hoặc URI builder |
-| Sai tên biến khi expand | Không tạo được URI đúng | Đối chiếu tên trong mẫu và Map |
-| Dùng {?a,b} sau khi đã có query mà không hiểu toán tử | Query string có thể sai cấu trúc | Dùng {&a,b} cho tham số nối tiếp |
-| Công bố biến nhưng không tài liệu hóa | Máy khách không biết giá trị hợp lệ | Mô tả kiểu, miền giá trị và mặc định |
-| Cho rằng template tự xác thực đầu vào | Giá trị không hợp lệ vẫn có thể đến server | Xác thực ở controller/service |
-| Công bố template thay cho link cụ thể khi đã biết đích | Máy khách phải làm thêm bước không cần thiết | Dùng URI cụ thể cho tài nguyên đã định danh |
+| Confusing a URI template with a concrete URI | Sending a request while variables are still unexpanded | Expand the template or let a hypermedia client handle it |
+| Substituting variables via string concatenation | Broken encoding and delimiters | Use UriTemplate or a URI builder |
+| Wrong variable name during expand | Fails to produce the right URI | Cross-check variable names between the template and Map |
+| Using {?a,b} after an existing query without knowing the operator | Query string structure may break | Use {&a,b} for subsequent parameters |
+| Publishing variables without documentation | Clients do not know valid values | Document types, value ranges, and defaults |
+| Assuming templates validate input automatically | Invalid values can still reach the server | Validate in the controller/service |
+| Publishing a template instead of a concrete link when the target is known | Clients perform unnecessary extra steps | Use a concrete URI for already-identified resources |
 
-## 14. Quy trình thiết kế biến URI
+## 14. Workflow for Designing URI Variables
 
-Khi công bố URI template trong Spring HATEOAS, hãy thực hiện theo trình tự:
+When publishing URI templates in Spring HATEOAS, follow this sequence:
 
-1. Xác định đích đến là một tài nguyên cụ thể hay một endpoint cần tham số.
-2. Chọn path variables cho phần định danh và query variables cho lọc, tìm kiếm, phân trang hoặc sắp xếp.
-3. Viết template theo cú pháp RFC 6570 phù hợp.
-4. Dùng UriTemplate để mở rộng và kiểm thử mẫu ở phía server khi cần.
-5. Dùng Link templated để công bố khả năng điều hướng cho máy khách hypermedia.
-6. Dùng WebMvcLinkBuilder để tạo URI cụ thể từ mapping controller khi đã biết các tham số.
-7. Tài liệu hóa biến bắt buộc, tùy chọn, kiểu dữ liệu, mặc định và giới hạn.
-8. Kiểm thử encoding, link HAL và quyền truy cập của endpoint đích.
+1. Determine whether the target is a specific resource or an endpoint requiring parameters.
+2. Choose path variables for identification and query variables for filtering, searching, pagination, or sorting.
+3. Write the template using appropriate RFC 6570 syntax.
+4. Use UriTemplate to expand and test patterns on the server side when needed.
+5. Use templated Links to advertise navigation capabilities to hypermedia clients.
+6. Use WebMvcLinkBuilder to generate concrete URIs from controller mappings when parameters are already known.
+7. Document required and optional variables, data types, defaults, and limits.
+8. Test encoding, HAL links, and access permissions on the target endpoint.
 
-Biến URI giúp một API công bố khả năng điều hướng linh hoạt mà không cần tạo sẵn một URL cho mọi tổ hợp tham số. Spring HATEOAS hỗ trợ việc này bằng UriTemplate, Link templated và công cụ tạo link từ controller. Khi tên biến, semantics và quy tắc mở rộng được thiết kế rõ ràng, máy khách có thể khám phá và sử dụng API theo hợp đồng hypermedia thay vì tự xây dựng đường dẫn.
+URI variables help an API advertise flexible navigation without having to pre-generate a URL for every combination of parameters. Spring HATEOAS supports this through UriTemplate, templated Links, and controller link builders. When variable names, semantics, and expansion rules are clearly designed, clients can discover and consume the API via the hypermedia contract instead of constructing paths themselves.

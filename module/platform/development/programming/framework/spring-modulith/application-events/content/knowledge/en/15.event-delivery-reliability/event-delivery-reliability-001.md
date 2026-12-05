@@ -1,131 +1,131 @@
-# At-most-once: giao sự kiện tối đa một lần trong Spring Modulith
+# At-most-once: Delivering Events At Most Once in Spring Modulith
 
-Trong một ứng dụng đặt hàng, module `ordering` có thể phát sự kiện để `notification` gửi xác nhận, `analytics` cập nhật thống kê hoặc `audit` ghi nhận dấu vết nghiệp vụ. Khi thiết kế cơ chế giao sự kiện, câu hỏi quan trọng không chỉ là **ai phát và ai nhận**, mà còn là: *Nếu có sự cố thì hệ thống có thể bỏ lỡ event không, có phát lại không, và consumer có thể xử lý trùng không?*
+In an ordering application, the `ordering` module can publish events for `notification` to send confirmations, `analytics` to update statistics, or `audit` to record business trails. When designing an event delivery mechanism, the crucial question is not only **who publishes and who receives**, but also: *If a failure occurs, can the system miss an event, will it redeliver, and can the consumer process it multiple times?*
 
-**At-most-once delivery** là một chiến lược trong đó, đối với **một sự kiện đã được định danh và một consumer cụ thể**, hệ thống dự kiến giao sự kiện **không quá một lần** trong phạm vi bảo đảm đã xác định. Điều đó có nghĩa consumer có thể nhận **một lần hoặc không lần nào**. Ưu điểm là tránh cơ chế phát lại gây trùng ở tầng giao nhận; nhược điểm là **có thể mất sự kiện khi lỗi xảy ra**.
+**At-most-once delivery** is a strategy in which, for **an identified event and a specific consumer**, the system is expected to deliver the event **no more than once** within a defined guarantee boundary. This means the consumer may receive it **once or zero times**. The advantage is avoiding redelivery mechanisms that cause duplicates at the delivery layer; the disadvantage is that **events can be lost when errors occur**.
 
-Bài này thuộc chương **Đảm bảo tin cậy** của `SPRING_MODULITH_APPLICATION_EVENTS`. Trong phạm vi giao tiếp giữa các module Spring Modulith bằng application events, chúng ta sẽ phân biệt at-most-once với at-least-once, tìm hiểu giới hạn của `ApplicationEventPublisher`, `@EventListener`, `@Async`, `@TransactionalEventListener`, Event Publication Registry và retry, rồi thực hành chọn cơ chế phù hợp với yêu cầu nghiệp vụ và ranh giới module.
+This lesson belongs to the **Event Delivery Reliability** chapter of `SPRING_MODULITH_APPLICATION_EVENTS`. Within the scope of inter-module communication in Spring Modulith using application events, we will distinguish at-most-once from at-least-once, examine the limits of `ApplicationEventPublisher`, `@EventListener`, `@Async`, `@TransactionalEventListener`, the Event Publication Registry, and retries, and then practice choosing the right mechanism for business requirements and module boundaries.
 
-> **Thông điệp quan trọng:** At-most-once là một **thỏa thuận về số lần giao nhận**, không phải lời hứa rằng event đã được giao thành công, đã commit, được consumer xử lý xong hoặc side effect chỉ xảy ra đúng một lần.
+> **Key takeaway:** At-most-once is an **agreement about delivery attempts**, not a promise that the event was delivered successfully, committed, finished processing by the consumer, or that side effects occurred only once.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Định nghĩa chính xác at-most-once theo **event ID**, **consumer** và **ranh giới giao nhận**.
-2. Phân biệt “đã publish”, “đã dispatch”, “đã được listener gọi”, “đã xử lý thành công” và “đã hoàn tất tác dụng phụ”.
-3. Vẽ các cửa sổ lỗi có thể làm mất sự kiện khi sử dụng Spring events đồng bộ hoặc bất đồng bộ.
-4. Hiểu vì sao `@Async` không đồng nghĩa at-most-once bền vững và vì sao `@TransactionalEventListener(AFTER_COMMIT)` không loại bỏ mọi nguy cơ mất event.
-5. So sánh at-most-once với at-least-once và các mục tiêu xử lý hiệu quả đúng một lần.
-6. Giải thích tác động của acknowledgement/offset khi đưa integration event qua broker.
-7. Xác định tình huống at-most-once chấp nhận được và những nghiệp vụ không nên dùng cơ chế này.
-8. Thiết kế kiểm thử, log, metric, cảnh báo và kế hoạch nâng cấp sang giao nhận có recovery khi yêu cầu tăng lên.
+1. Precisely define at-most-once in terms of **event ID**, **consumer**, and **delivery boundary**.
+2. Distinguish between “published”, “dispatched”, “listener invoked”, “processed successfully”, and “side effects completed”.
+3. Map out the failure windows that can lose events when using synchronous or asynchronous Spring events.
+4. Understand why `@Async` does not mean durable at-most-once and why `@TransactionalEventListener(AFTER_COMMIT)` does not eliminate all event loss risks.
+5. Compare at-most-once with at-least-once and effectively-once processing goals.
+6. Explain the impact of acknowledgement/offset when forwarding integration events through a broker.
+7. Identify scenarios where at-most-once is acceptable and business cases where this mechanism should not be used.
+8. Design tests, logs, metrics, alerts, and an upgrade path to recovery-capable delivery when requirements increase.
 
-## 2. Định nghĩa rõ “tối đa một lần”
+## 2. Clearly Defining “At Most Once”
 
-Hãy xét một event có `eventId = E1` và một listener cụ thể `analytics.OrderViewListener`.
+Consider an event with `eventId = E1` and a specific listener `analytics.OrderViewListener`.
 
-| Số lượt giao event E1 tới listener | At-most-once có cho phép? | Nhận xét |
+| Delivery attempts of event E1 to listener | Allowed by at-most-once? | Remarks |
 | --- | --- | --- |
-| 0 | Có | Event có thể bị bỏ lỡ trước khi listener nhận |
-| 1 | Có | Listener có cơ hội xử lý; thành công hay không là chuyện khác |
-| 2 | Không | Cùng event đã được giao lại cho cùng consumer |
-| 3 hoặc nhiều hơn | Không | Vi phạm mục tiêu at-most-once tại ranh giới này |
+| 0 | Yes | The event may be dropped before the listener receives it |
+| 1 | Yes | The listener gets a chance to process; success or failure is a separate matter |
+| 2 | No | The same event was redelivered to the same consumer |
+| 3 or more | No | Violates the at-most-once goal at this boundary |
 
-Một cách diễn đạt khái niệm:
+A conceptual formulation:
 
 \[
 \forall(e,c),\quad \text{deliveryAttempts}(e,c) \leq 1
 \]
 
-Trong đó `e` là **một event identity** và `c` là **một consumer identity**. Công thức chỉ có ý nghĩa khi hệ thống xác định rõ event và consumer được nhận diện ra sao. Nếu mỗi lần retry tạo `eventId` mới, chỉ đếm theo event ID mới có thể che giấu việc **cùng hành động nghiệp vụ bị phát nhiều lần**.
+Where `e` is **an event identity** and `c` is **a consumer identity**. The formula is meaningful only when the system clearly defines how events and consumers are identified. If every retry generates a new `eventId`, counting only by the new event ID can hide the fact that **the same business action is published multiple times**.
 
-### 2.1. Phải nêu phạm vi bảo đảm
+### 2.1. The Guarantee Scope Must Be Stated
 
-Một câu như “ứng dụng dùng at-most-once” còn thiếu thông tin. Cần xác định:
+A statement like “the application uses at-most-once” lacks necessary detail. You need to specify:
 
-- **Nguồn:** một lời gọi `publishEvent(...)` của ứng dụng, một bản ghi outbox hay một message trên broker?
-- **Đích:** một listener bean, một consumer group, một tiến trình hay một tác dụng phụ nghiệp vụ?
-- **Khoảng thời gian:** trong một lần chạy JVM, qua quá trình restart, hay xuyên suốt thời gian lưu message?
-- **Cơ chế retry:** có tự động replay, retry do HTTP caller, resubmission của registry hoặc thao tác replay thủ công không?
-- **Định danh:** event ID có ổn định xuyên suốt các lần thử không?
+- **Source:** an application `publishEvent(...)` call, an outbox record, or a message on a broker?
+- **Target:** a listener bean, a consumer group, a process, or a business side effect?
+- **Timeframe:** within a single JVM run, across restarts, or throughout message retention?
+- **Retry mechanism:** is there automatic replay, HTTP caller retry, registry resubmission, or manual replay?
+- **Identity:** is the event ID stable across attempts?
 
-Ví dụ: “Trong một lần publish và không cấu hình retry, listener in-memory được lập lịch tối đa một lần” là phát biểu **hẹp hơn**, có thể kiểm tra được. Phát biểu đó **không chứng minh** toàn bộ luồng từ HTTP request tới email sẽ luôn xử lý một lần hay không bao giờ trùng.
+For example: “Within a single publish call and with no retry configured, an in-memory listener is scheduled at most once” is a **narrower**, testable statement. That statement **does not prove** that the entire flow from HTTP request to email will always process once or never duplicate.
 
-### 2.2. Giao tối đa một lần khác xử lý tối đa một lần
+### 2.2. At-Most-Once Delivery vs. At-Most-Once Processing
 
-Một listener có thể nhận event đúng **một lần** nhưng thực hiện hai lần gọi API vì bug. Hoặc một yêu cầu HTTP được gửi lại sau timeout khiến publisher tạo **hai event khác nhau** cho cùng nghiệp vụ.
+A listener can receive an event exactly **once** yet make two API calls due to a bug. Or an HTTP request may be retried after a timeout, causing the publisher to create **two different events** for the same business action.
 
-Do đó, cần tách ít nhất ba khái niệm:
+Therefore, at least three concepts must be separated:
 
-| Khái niệm | Điều được đếm | Ví dụ |
+| Concept | What is counted | Example |
 | --- | --- | --- |
-| **Delivery** | Số lần hệ thống chuyển một event tới consumer | Broker chuyển message E1 cho listener |
-| **Processing** | Số lần consumer bắt đầu/thực hiện xử lý event | Handler chạy và ghi trạng thái |
-| **Business effect** | Số kết quả nghiệp vụ thực tế | Số email đã gửi hoặc số điểm đã cộng |
+| **Delivery** | Number of times the system transfers an event to a consumer | Broker delivers message E1 to listener |
+| **Processing** | Number of times the consumer starts/executes event handling | Handler runs and writes state |
+| **Business effect** | Number of actual business outcomes | Number of emails sent or loyalty points added |
 
-At-most-once **delivery** không tự bảo đảm at-most-once **business effect**. Ngược lại, hệ thống có thể giao event **nhiều lần** nhưng nhờ idempotency vẫn chỉ tạo một kết quả nghiệp vụ.
+At-most-once **delivery** does not automatically guarantee at-most-once **business effect**. Conversely, a system can deliver an event **multiple times** yet still produce only one business outcome thanks to idempotency.
 
-## 3. So sánh at-most-once, at-least-once và exactly-once
+## 3. Comparing At-Most-Once, At-Least-Once, and Exactly-Once
 
-| Chiến lược | Số lần giao dự kiến | Điều nổi bật | Đánh đổi |
+| Strategy | Expected delivery count | Key characteristic | Trade-off |
 | --- | --- | --- | --- |
-| **At-most-once** | 0 hoặc 1 | Không chủ động giao lại cùng event trong phạm vi bảo đảm | Event có thể mất |
-| **At-least-once** | 1 hoặc nhiều hơn, nếu điều kiện lưu bền/khôi phục được đáp ứng | Ưu tiên không bỏ sót event đã được hệ thống chấp nhận bền vững | Consumer có thể nhận trùng |
-| **Exactly-once** | Đúng một lần trong một phạm vi được định nghĩa và chứng minh | Mục tiêu mạnh hơn về delivery/processing | Khó bảo đảm xuyên nhiều hệ thống và side effect bên ngoài |
-| **Effectively-once** | Có thể giao nhiều lần; tác dụng phụ được khử trùng lặp | Kết quả nghiệp vụ tương đương một lần xử lý | Cần idempotency, transaction/unique constraint hoặc API đích phù hợp |
+| **At-most-once** | 0 or 1 | Does not proactively redeliver the same event within the guarantee scope | Events may be lost |
+| **At-least-once** | 1 or more, if durability/recovery conditions are met | Prioritizes not missing events that the system has durably accepted | Consumers may receive duplicates |
+| **Exactly-once** | Exactly once within a defined and proven scope | Stronger goal for delivery/processing | Hard to guarantee across multiple systems and external side effects |
+| **Effectively-once** | May deliver multiple times; side effects are deduplicated | Business outcome is equivalent to a single processing | Requires idempotency, transaction/unique constraint, or a suitable target API |
 
-Không nên xem ba tên gọi là “chế độ” có thể bật chỉ bằng một annotation Spring Modulith. Mỗi cơ chế có **điểm chấp nhận thành công**, **phạm vi lỗi** và **ranh giới nhất quán** riêng.
+Do not treat these three names as “modes” that can be toggled with a single Spring Modulith annotation. Each mechanism has its own **point of success acceptance**, **failure scope**, and **consistency boundary**.
 
-Ví dụ, khi consumer nhận E1 hai lần nhưng chỉ tạo một bản ghi có unique constraint theo `eventId`, delivery là **at-least-once/duplicate-tolerant**, còn business effect có thể đạt **effectively-once** trong database của consumer. Không được gọi delivery ấy là at-most-once.
+For example, when a consumer receives E1 twice but only creates a single record with a unique constraint on `eventId`, the delivery is **at-least-once/duplicate-tolerant**, while the business effect can achieve **effectively-once** in the consumer’s database. Do not call that delivery at-most-once.
 
-## 4. Tại sao at-most-once có thể làm mất sự kiện?
+## 4. Why Can At-Most-Once Lose Events?
 
-Một chính sách không phát lại có điểm yếu: nếu công việc đã được coi là “đã giao” nhưng consumer chưa xử lý xong, sự cố có thể để lại **không có kết quả** và **không có lần xử lý tiếp theo**.
+A no-redelivery policy has a weakness: if work is already considered “delivered” before the consumer finishes processing, a failure can leave **no outcome** and **no subsequent retry**.
 
 ~~~mermaid
 sequenceDiagram
     participant P as Publisher
     participant T as Executor / transport
     participant C as Consumer
-    P->>T: Giao event E1
-    T-->>P: Đã tiếp nhận / lên lịch
-    Note over T,C: Crash trước khi consumer chạy
-    X--xC: Không có lần giao lại
-    Note over P,C: E1 có thể bị mất ở tầng xử lý
+    P->>T: Deliver event E1
+    T-->>P: Accepted / scheduled
+    Note over T,C: Crash before consumer runs
+    X--xC: No redelivery
+    Note over P,C: E1 may be lost at the processing layer
 ~~~
 
-Trong môi trường bất đồng bộ, “task đã được executor chấp nhận” khác với “listener đã xử lý thành công”. Với broker, “message đã được broker gửi/ack theo cấu hình” khác với “consumer đã commit thay đổi nghiệp vụ”.
+In an asynchronous environment, “the task was accepted by the executor” differs from “the listener processed it successfully”. With a broker, “the message was sent/acked by the broker per configuration” differs from “the consumer committed the business change”.
 
-Các cửa sổ lỗi thường gặp:
+Common failure windows:
 
-1. **Trước khi event được publish:** publisher dừng hoặc nhánh code lỗi; event chưa tồn tại để giao.
-2. **Sau publish nhưng trước khi listener được lập lịch:** cấu hình dispatch/executor có lỗi hoặc task bị từ chối.
-3. **Sau khi lên lịch vào bộ nhớ nhưng trước khi worker chạy:** tiến trình crash; in-memory queue không có khả năng phục hồi.
-4. **Trong lúc listener xử lý:** listener ném exception hoặc hệ thống ngoài timeout; nếu không retry thì công việc có thể không hoàn tất.
-5. **Sau tác dụng phụ nhưng trước khi ghi nhận kết quả:** có thể không biết chắc side effect đã thành công; nếu cố phát lại, cần quan tâm trùng kết quả.
+1. **Before the event is published:** the publisher stops or hits an error branch; the event does not yet exist to be delivered.
+2. **After publish but before the listener is scheduled:** dispatch/executor configuration fails or the task is rejected.
+3. **After queuing in memory but before the worker runs:** the process crashes; an in-memory queue has no recovery capability.
+4. **While the listener is processing:** the listener throws an exception or an external system times out; without retry, the work may remain incomplete.
+5. **After the side effect but before recording completion:** it may be uncertain whether the side effect succeeded; if redelivery is attempted, duplicate outcomes must be handled.
 
-**Không retry** giúp hạn chế số lần thử của hệ thống giao nhận, nhưng nó **không giải quyết** việc xác định có hay không có side effect trong những thời điểm mơ hồ.
+**No retry** limits the number of attempts by the delivery layer, but it **does not resolve** whether a side effect occurred during ambiguous failure windows.
 
-## 5. At-most-once trong Spring application events nội bộ
+## 5. At-Most-Once in Internal Spring Application Events
 
-Spring `ApplicationEventPublisher` cho phép publish Java object tới listener trong cùng Spring ApplicationContext:
+Spring’s `ApplicationEventPublisher` allows publishing Java objects to listeners within the same Spring ApplicationContext:
 
 ~~~java
 applicationEventPublisher.publishEvent(event);
 ~~~
 
-Với `@EventListener` thông thường và dispatcher mặc định đồng bộ, mỗi listener đủ điều kiện thường được gọi một lần **cho mỗi lần publish**. Nhưng cần hiểu rõ giới hạn:
+With standard `@EventListener` and the default synchronous dispatcher, each eligible listener is typically invoked once **per publish call**. However, keep the limits in mind:
 
-- Spring không tự ngăn caller **gọi publish hai lần** cho cùng event.
-- Hai bean listener đăng ký cho cùng kiểu event là **hai consumer**; cả hai có thể nhận.
-- Nếu publisher được caller retry, event có thể bị tạo và publish lại.
-- Exception của listener đồng bộ có thể ảnh hưởng luồng publish hoặc transaction nguồn; caller retry toàn bộ nghiệp vụ có thể tạo tác dụng phụ trùng.
-- Event trong cùng JVM không mặc nhiên có bản ghi bền vững để khôi phục sau crash.
+- Spring does not prevent a caller from **calling publish twice** for the same event.
+- Two listener beans registered for the same event type are **two consumers**; both can receive it.
+- If the publisher is retried by its caller, the event can be created and published again.
+- An exception in a synchronous listener can affect the publish flow or source transaction; a caller retrying the whole business operation can create duplicate side effects.
+- Events within the same JVM do not inherently have a durable record to recover after a crash.
 
-Do đó, không nên tuyên bố `@EventListener` mặc định cung cấp at-most-once **end-to-end**. Điều có thể kiểm chứng là cách dispatcher xử lý **một lần phát sự kiện cụ thể** trong cấu hình và phạm vi đang dùng.
+Therefore, you should not claim that default `@EventListener` provides **end-to-end** at-most-once. What can be verified is how the dispatcher handles **a specific event publication** under the active configuration and scope.
 
-### 5.1. Listener đồng bộ và lỗi xử lý
+### 5.1. Synchronous Listener and Processing Errors
 
 ~~~java
 package com.example.shop.analytics.internal;
@@ -150,22 +150,22 @@ class OrderViewCounterListener {
 }
 ~~~
 
-Đây là ví dụ cho một **phản ứng thống kê có thể chấp nhận thiếu một vài lượt xem**. `ViewCounter` là abstraction của module `analytics`. Listener đồng bộ có thể làm tăng thời gian phản hồi của publisher và exception chưa xử lý có thể lan về luồng publish. Nếu nhiệm vụ chỉ mang tính quan sát, có thể muốn tách khỏi đường đi chính bằng async; song việc chuyển sang async tạo thêm cửa sổ mất task.
+This is an example of a **statistical reaction that can tolerate missing a few views**. `ViewCounter` is an abstraction of the `analytics` module. A synchronous listener can increase the publisher’s response time, and an unhandled exception can propagate back to the publishing flow. If the task is purely observational, you may want to offload it from the main path using async; however, switching to async introduces additional task-loss windows.
 
-## 6. Ví dụ nghiệp vụ: sự kiện lượt xem đơn hàng
+## 6. Business Example: Order Details Viewed Event
 
-Ta chọn một tình huống **có thể chấp nhận mất dữ liệu**: thống kê xấp xỉ số lượt xem trang chi tiết đơn hàng. Khi người dùng đã được xác thực và phân quyền xem đơn, module `ordering` phát `OrderDetailsViewed`; `analytics` nhận để tăng một bộ đếm. Mất một lượt xem không làm sai trạng thái đơn, tiền hay quyền lợi khách hàng.
+We pick a scenario where **data loss is acceptable**: approximate counting of order detail page views. Once a user is authenticated and authorized to view an order, the `ordering` module publishes `OrderDetailsViewed`; `analytics` receives it to increment a counter. Losing a view does not corrupt order status, money, or customer entitlements.
 
-### 6.1. Cấu trúc package
+### 6.1. Package Structure
 
 ~~~text
 com.example.shop
 ├── ShopApplication.java
 ├── ordering/
-│   ├── OrderViewReporter.java            # Public API mặc định
+│   ├── OrderViewReporter.java            # Default Public API
 │   ├── events/
 │   │   ├── package-info.java             # @NamedInterface("events")
-│   │   └── OrderDetailsViewed.java       # Hợp đồng sự kiện
+│   │   └── OrderDetailsViewed.java       # Event contract
 │   └── internal/
 │       └── OrderViewEventPublisher.java
 └── analytics/
@@ -175,9 +175,9 @@ com.example.shop
         └── ViewCounter.java
 ~~~
 
-Module `ordering` sở hữu sự thật “chi tiết đơn hàng đã được xem”; module `analytics` sở hữu bộ đếm. Publisher **không import** listener hoặc repository nội bộ của `analytics`.
+The `ordering` module owns the fact “order details were viewed”; the `analytics` module owns the counter. The publisher **does not import** internal listeners or repositories of `analytics`.
 
-### 6.2. Hợp đồng event
+### 6.2. Event Contract
 
 ~~~java
 // com/example/shop/ordering/events/OrderDetailsViewed.java
@@ -200,9 +200,9 @@ public record OrderDetailsViewed(
 }
 ~~~
 
-`eventId` định danh **một sự kiện lượt xem**, còn `orderId` định danh **đơn hàng**. Một đơn có thể có nhiều lượt xem hợp lệ, nên không thể dùng `orderId` làm khóa để loại bỏ mọi lượt xem trùng.
+`eventId` identifies **a single view event**, while `orderId` identifies **the order**. An order can have many legitimate views, so `orderId` cannot be used as a key to deduplicate all views.
 
-Nếu package sự kiện nằm trong subpackage, có thể công bố named interface:
+If the event package is a subpackage, you can expose a named interface:
 
 ~~~java
 // com/example/shop/ordering/events/package-info.java
@@ -210,7 +210,7 @@ Nếu package sự kiện nằm trong subpackage, có thể công bố named int
 package com.example.shop.ordering.events;
 ~~~
 
-### 6.3. Public API và publisher
+### 6.3. Public API and Publisher
 
 ~~~java
 // com/example/shop/ordering/OrderViewReporter.java
@@ -259,9 +259,9 @@ class OrderViewEventPublisher implements OrderViewReporter {
 }
 ~~~
 
-Ví dụ giả định `recordAuthorizedView` chỉ được gọi **sau khi** hệ thống kiểm tra quyền truy cập đơn hàng và thực sự ghi nhận lượt xem. Tên method không thay thế authorization; ở production phải có service/caller kiểm tra quyền theo phiên đăng nhập và `orderId`. Bean `Clock` cần được cấu hình trong ứng dụng.
+The example assumes `recordAuthorizedView` is called **only after** the system has verified order access permissions and actually recorded the view. The method name does not replace authorization; in production, a service/caller must check permissions against the login session and `orderId`. A `Clock` bean needs to be configured in the application.
 
-### 6.4. Giới hạn phụ thuộc của consumer
+### 6.4. Consumer Dependency Boundaries
 
 ~~~java
 // com/example/shop/analytics/package-info.java
@@ -271,11 +271,11 @@ Ví dụ giả định `recordAuthorizedView` chỉ được gọi **sau khi** h
 package com.example.shop.analytics;
 ~~~
 
-Module `analytics` được phép import `OrderDetailsViewed` nhưng không cần import `ordering.internal`. Đây là **ranh giới kiến trúc**; at-most-once là **chính sách giao nhận**. Hai khái niệm bổ sung cho nhau chứ không thay thế nhau.
+The `analytics` module is allowed to import `OrderDetailsViewed` without needing to import `ordering.internal`. This is an **architectural boundary**; at-most-once is a **delivery policy**. The two concepts complement each other rather than replace one another.
 
-## 7. Dùng `@Async` với listener best-effort
+## 7. Using `@Async` with Best-Effort Listeners
 
-Khi một tác vụ thống kê không nên giữ luồng xử lý request, có thể chạy listener bằng executor:
+When a statistical task should not block the request-processing thread, you can run the listener on an executor:
 
 ~~~java
 package com.example.shop.analytics.internal;
@@ -302,9 +302,9 @@ public class OrderViewCounterListener {
 }
 ~~~
 
-**Lưu ý:** phương án này thay thế listener đồng bộ ở mục 5. Không đăng ký cả hai bean cùng tăng một chỉ số trong dự án thật, trừ khi cố ý muốn đếm hai kiểu dữ liệu khác nhau.
+**Note:** this option replaces the synchronous listener in section 5. Do not register both beans incrementing the same metric in a real project unless you intentionally want to count two different metrics.
 
-### 7.1. Cấu hình executor
+### 7.1. Executor Configuration
 
 ~~~java
 package com.example.shop.config;
@@ -332,50 +332,50 @@ class TelemetryAsyncConfiguration {
 }
 ~~~
 
-Các tham số chỉ mang tính minh họa; lựa chọn thật phải dựa trên thời gian xử lý, tài nguyên, tải và giới hạn dịch vụ đích. Nếu executor chấp nhận task rồi ứng dụng crash trước khi task chạy, dữ liệu có thể mất. Nếu task bị từ chối vì queue đầy, lỗi lập lịch có thể xuất hiện ở luồng publish tùy cơ chế cấu hình.
+These parameters are illustrative only; real choices must be based on processing time, resources, load, and downstream service limits. If the executor accepts a task and the application crashes before it runs, data may be lost. If a task is rejected because the queue is full, scheduling errors may surface on the publishing thread depending on configuration.
 
-### 7.2. At-most-once ở đây là chiến lược nào?
+### 7.2. Which At-Most-Once Strategy Is This?
 
-Ở ví dụ **không có recovery/retry**:
+In this **no-recovery/no-retry** example:
 
-1. Publisher tạo một event mới cho mỗi lượt xem hợp lệ.
-2. Spring chuyển event cho listener đã đăng ký trong lần publish đó.
-3. Listener async được lên lịch **một lần** theo dispatcher thông thường.
-4. Nếu task bị mất hoặc thất bại, ứng dụng **không chủ động giao lại cùng event**.
+1. The publisher creates a new event for each valid view.
+2. Spring forwards the event to registered listeners for that publish call.
+3. The async listener is scheduled **once** by the standard dispatcher.
+4. If the task is lost or fails, the application **does not proactively redeliver the same event**.
 
-Đó là một mô hình **best-effort/no-retry tương tự at-most-once trong phạm vi một lần dispatch**, không phải chứng minh hệ thống toàn cục có một giao thức at-most-once bất chấp publisher retry, duplicate registration hoặc thay đổi runtime.
+This is a **best-effort/no-retry model akin to at-most-once within a single dispatch scope**, not proof that the global system enforces an at-most-once protocol despite publisher retries, duplicate registrations, or runtime changes.
 
-Nếu lượt xem bị ghi trùng từ HTTP client do người dùng tải lại trang, đó có thể là **hai sự kiện nghiệp vụ hợp lệ**. Nếu HTTP client tự retry một yêu cầu do timeout nhưng mục tiêu chỉ ghi một lần cho cùng thao tác, cần thêm **request ID và deduplication ở tầng nghiệp vụ**; event delivery policy không giải quyết tự động vấn đề này.
+If a view is recorded twice from the HTTP client because the user reloads the page, those may be **two valid business events**. If the HTTP client automatically retries a request due to a timeout when the goal is to record only once for the same operation, you need a **request ID and business-layer deduplication**; the event delivery policy does not solve this automatically.
 
-## 8. `@Async` không phải durable queue
+## 8. `@Async` Is Not a Durable Queue
 
-Thread pool và queue trong bộ nhớ giúp chuyển công việc sang worker, nhưng chúng không phải bản ghi sự kiện bền vững.
+An in-memory thread pool and queue offload work to worker threads, but they are not a durable event log.
 
-| Thời điểm xảy ra sự cố | Điều có thể xảy ra khi không có recovery |
+| Failure timing | What can happen without recovery |
 | --- | --- |
-| Trước khi task được submit | Event chưa được listener nhận |
-| Queue bị đầy và task bị từ chối | Việc xử lý không được lập lịch; publisher có thể nhận lỗi submit |
-| Task nằm trong queue khi JVM dừng cưỡng bức | Task mất |
-| Worker đang xử lý rồi process crash | Có thể chưa hoàn thành side effect |
-| Method async `void` ném exception | Publisher không nhận exception theo cách đồng bộ; task thất bại nếu không có cơ chế riêng |
-| Ứng dụng được restart | Queue in-memory cũ không tự được khôi phục |
+| Before the task is submitted | Event has not been received by the listener |
+| Queue is full and task is rejected | Processing is not scheduled; publisher may get a submit error |
+| Task is in the queue when the JVM is forcibly stopped | Task is lost |
+| Worker is processing and the process crashes | Side effects may be incomplete |
+| Async `void` method throws an exception | Publisher does not receive the exception synchronously; task fails unless handled separately |
+| Application restarts | Old in-memory queue is not automatically restored |
 
-Ngay cả khi cấu hình executor chờ task khi shutdown bình thường, sự cố mất điện, process kill hoặc node crash vẫn có thể làm mất việc. Nếu KPI hoặc nghiệp vụ không chấp nhận mất event, **đừng dùng `@Async` thuần túy làm cơ chế bảo đảm giao nhận**.
+Even when the executor is configured to wait for tasks on graceful shutdown, power loss, process kill, or node crashes can still lose work. If KPIs or business logic cannot tolerate losing events, **do not rely on plain `@Async` as a delivery guarantee mechanism**.
 
-### Exception trong listener đồng bộ và async
+### Exceptions in Synchronous vs. Async Listeners
 
-Với listener đồng bộ, exception có thể lan về `publishEvent(...)`. Với listener async trả về `void`, exception xảy ra sau submit thường được xử lý qua cơ chế async exception handling/logging. Cả hai đều không mặc định làm lại event theo một chính sách durable retry.
+With a synchronous listener, exceptions can propagate back to `publishEvent(...)`. With an async listener returning `void`, exceptions occurring after submission are typically handled via async exception handling/logging. Neither automatically retries the event under a durable retry policy.
 
-Nếu chọn at-most-once cho telemetry, cần định nghĩa chính sách lỗi tường minh: **được phép bỏ qua thất bại**, ghi nhận metric/log an toàn và không kéo theo retry làm tăng tải. Nếu không muốn làm ảnh hưởng request, còn phải xử lý tình huống executor từ chối task theo cách đã thống nhất; không nên âm thầm nuốt tất cả exception của publisher.
+If you choose at-most-once for telemetry, define an explicit error policy: **failures may be ignored**, record metrics/logs safely, and avoid triggering retries that amplify load. If you do not want to impact requests, you must also handle executor task rejections in an agreed manner; do not silently swallow all publisher exceptions.
 
-## 9. At-most-once và ranh giới transaction
+## 9. At-Most-Once and Transaction Boundaries
 
-Spring giao tiếp bằng events có thể gắn với transaction của nghiệp vụ phát. Hai câu hỏi khác nhau:
+Spring event communication can be tied to the publisher’s business transaction. Two distinct questions arise:
 
-1. **Khi nào listener được phép bắt đầu?** Trước commit, sau commit hay khi rollback?
-2. **Nếu listener không hoàn tất, có giao lại không?** Đây mới là phần thuộc delivery policy.
+1. **When is the listener allowed to start?** Before commit, after commit, or on rollback?
+2. **If the listener does not finish, is it redelivered?** This is the delivery policy part.
 
-### 9.1. Publish trong transaction
+### 9.1. Publishing Inside a Transaction
 
 ~~~java
 @Transactional
@@ -390,18 +390,18 @@ public UUID placeOrder(PlaceOrderRequest request) {
 }
 ~~~
 
-`OrderPlaced`, `repository` và `clock` ở đây là thành phần của ví dụ nghiệp vụ đặt hàng. `publishEvent(...)` được gọi **trước khi transaction nguồn được xác nhận commit**. Listener `@EventListener` mặc định có thể chạy ngay lúc publish; nếu gửi email và transaction sau đó rollback, email không tự được hoàn tác.
+`OrderPlaced`, `repository`, and `clock` here are parts of the ordering business example. `publishEvent(...)` is called **before the source transaction is confirmed committed**. A default `@EventListener` can run immediately at publish time; if it sends an email and the transaction later rolls back, the email is not automatically undone.
 
-### 9.2. Listener sau commit giải quyết vấn đề gì?
+### 9.2. What Does an After-Commit Listener Solve?
 
 ~~~java
 @TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT)
 void on(OrderPlaced event) {
-    // Phản ứng với transaction đã commit thành công.
+    // React to a successfully committed transaction.
 }
 ~~~
 
-`AFTER_COMMIT` giúp tránh phản ứng với dữ liệu bị rollback. Tuy nhiên, nếu ứng dụng đã commit database nhưng bị dừng trước khi callback hoàn tất, **phản ứng vẫn có thể bị bỏ lỡ nếu không có persistence/recovery**.
+`AFTER_COMMIT` prevents reacting to rolled-back data. However, if the application commits to the database and stops before the callback finishes, **the reaction can still be missed without persistence/recovery**.
 
 ~~~mermaid
 sequenceDiagram
@@ -409,136 +409,136 @@ sequenceDiagram
     participant DB as Database
     participant E as Spring event infrastructure
     participant C as notification
-    O->>DB: Ghi Order trong transaction
+    O->>DB: Write Order in transaction
     O->>E: publish OrderPlaced
     O->>DB: Commit
-    DB-->>O: Commit thành công
-    Note over E,C: JVM dừng trước khi listener xử lý xong
-    Note over E,C: Không có recovery -> có thể mất phản ứng
+    DB-->>O: Commit succeeded
+    Note over E,C: JVM stops before listener finishes
+    Note over E,C: No recovery -> reaction may be lost
 ~~~
 
-**Không có transaction:** `@TransactionalEventListener` mặc định không kích hoạt khi publisher không có transaction đang hoạt động, trừ khi bật `fallbackExecution`. Đây là hành vi phụ thuộc phase, không phải một cam kết at-most-once cho toàn bộ hệ thống.
+**Without a transaction:** `@TransactionalEventListener` does not fire by default when the publisher has no active transaction, unless `fallbackExecution` is enabled. This is phase-dependent behavior, not a system-wide at-most-once commitment.
 
-### 9.3. `@ApplicationModuleListener` và registry
+### 9.3. `@ApplicationModuleListener` and the Registry
 
-`@ApplicationModuleListener` của Spring Modulith kết hợp mô hình listener **sau commit**, **bất đồng bộ** và **transaction mới**. Nó là lựa chọn thường phù hợp với phản ứng giữa application modules, nhưng bản thân annotation không tuyên bố mọi publication được xử lý exactly-once.
+Spring Modulith’s `@ApplicationModuleListener` combines an **after-commit**, **asynchronous**, and **new-transaction** listener model. It is often a good fit for cross-application-module reactions, but the annotation itself does not claim every publication is processed exactly-once.
 
-Nếu ứng dụng cấu hình **Event Publication Registry** với persistence và cơ chế recovery/resubmission để chạy lại publication chưa hoàn tất, một consumer có thể nhận **lại cùng event** sau lỗi. Hệ thống khi đó đang ưu tiên **không bỏ sót công việc**, không còn giữ chiến lược “không bao giờ giao lại” tại ranh giới ấy.
+If the application configures the **Event Publication Registry** with persistence and a recovery/resubmission mechanism to re-run incomplete publications, a consumer may receive **the same event again** after a failure. At that point, the system prioritizes **not losing work** and no longer maintains a “never redeliver” strategy at that boundary.
 
-Do vậy, một bài toán yêu cầu “tối đa một lần, mất được” và một bài toán yêu cầu “không được mất, retry được” **không nên bị gộp thành cùng một chính sách delivery**.
+Therefore, a problem requiring “at most once, loss allowed” and one requiring “must not lose, retries allowed” **should not be lumped into the same delivery policy**.
 
-## 10. Tại sao Event Publication Registry không phải công cụ bảo đảm at-most-once?
+## 10. Why the Event Publication Registry Is Not an At-Most-Once Guarantee Tool
 
-Event Publication Registry của Spring Modulith phục vụ việc theo dõi publication của các listener/hạ tầng được hỗ trợ khi cấu hình persistence thích hợp. Nó giúp nhận diện publication đã hoàn tất hoặc còn dang dở và có thể hỗ trợ xử lý lại publication chưa hoàn tất.
+Spring Modulith’s Event Publication Registry tracks publications for supported listeners/infrastructure when proper persistence is configured. It helps identify completed or incomplete publications and can assist in reprocessing incomplete ones.
 
-Khi một publication đã được ghi nhận bền vững nhưng listener bị lỗi:
+When a publication has been durably recorded but the listener fails:
 
-- **Nếu không có recovery:** công việc có thể chưa hoàn tất; có thể có trạng thái chưa hoàn tất để vận hành điều tra.
-- **Nếu cho phép replay/resubmission:** listener có thể được gọi thêm lần nữa với cùng event.
-- **Nếu side effect đã xảy ra nhưng completion chưa được ghi:** lần replay có thể tạo tác dụng phụ trùng nếu consumer không idempotent.
+- **Without recovery:** work may remain incomplete; an incomplete state can exist for operations to investigate.
+- **If replay/resubmission is enabled:** the listener may be invoked again with the same event.
+- **If the side effect occurred but completion was not recorded:** a replay can cause duplicate side effects if the consumer is not idempotent.
 
-Registry không tự loại bỏ yêu cầu idempotency và cũng không bảo đảm việc phục hồi sẽ diễn ra đúng theo kỳ vọng nếu storage, transaction manager hoặc job recovery chưa được cấu hình và kiểm tra.
+The registry does not remove the need for idempotency, nor does it guarantee recovery will work as expected unless storage, transaction managers, and recovery jobs are properly configured and tested.
 
-### 10.1. Hai lựa chọn có chủ đích
+### 10.1. Two Deliberate Choices
 
-| Mục tiêu | Cách tiếp cận |
+| Goal | Approach |
 | --- | --- |
-| **Telemetry không quan trọng, cho phép mất** | In-memory `@Async @EventListener`, không chủ động replay; theo dõi lỗi/rejection ở mức phù hợp |
-| **Thông báo hoặc cập nhật dữ liệu cần recovery** | Listener sau commit với persistence/registry hoặc outbox phù hợp, retry có kiểm soát, consumer idempotent |
+| **Non-critical telemetry, loss tolerable** | In-memory `@Async @EventListener`, no proactive replay; monitor errors/rejections appropriately |
+| **Notifications or data updates requiring recovery** | After-commit listener with appropriate persistence/registry or outbox, controlled retries, idempotent consumer |
 
-Việc lựa chọn phụ thuộc yêu cầu nghiệp vụ hơn là mong muốn dùng ít hoặc nhiều annotation. Không nên tắt recovery cho event tài chính, trạng thái đơn hàng quan trọng hoặc nghiệp vụ pháp lý chỉ để giữ nhãn “at-most-once”.
+The choice depends on business requirements rather than wanting fewer or more annotations. Do not disable recovery for financial events, critical order states, or compliance operations just to keep an “at-most-once” label.
 
-### 10.2. At-most-once không đồng nghĩa idempotency
+### 10.2. At-Most-Once Does Not Mean Idempotency
 
-**Idempotency** là khả năng xử lý một yêu cầu nhiều lần mà không tạo thêm kết quả ngoài ý muốn. Nó hữu ích nhất khi hệ thống có thể retry và giao trùng.
+**Idempotency** is the ability to process a request multiple times without producing additional unintended outcomes. It is most useful when the system can retry and deliver duplicates.
 
-Trong một hệ thống at-most-once **chỉ xét tầng delivery**, consumer vẫn có thể cần idempotency vì nguồn phát lặp lại cùng nghiệp vụ, API client retry hoặc một tác dụng phụ được gọi nhiều lần bởi lỗi code. At-most-once delivery không thay thế bất biến nghiệp vụ ở database.
+In a system that is at-most-once **at the delivery layer only**, the consumer may still need idempotency because the source repeats the same business action, an API client retries, or a side effect is called multiple times due to a code bug. At-most-once delivery does not replace business invariants in the database.
 
-## 11. So sánh với message broker: ack/offset quyết định trade-off
+## 11. Comparison with Message Brokers: Ack/Offset Dictate the Trade-Off
 
-Khi event nội bộ được externalize thành integration message, cơ chế giao nhận phụ thuộc vào broker và consumer protocol. At-most-once thường được mô hình hóa bằng quyết định **ghi nhận đã nhận/xử lý trước khi thực sự hoàn thành công việc**.
+When internal events are externalized into integration messages, the delivery mechanism depends on the broker and consumer protocol. At-most-once is often modeled by deciding to **acknowledge receipt/processing before actually completing the work**.
 
-### 11.1. Minh họa với message queue
+### 11.1. Illustration with a Message Queue
 
 ~~~mermaid
 sequenceDiagram
     participant B as Broker
     participant C as Consumer
     participant D as Consumer DB
-    B->>C: Gửi message E1
-    C-->>B: Ack sớm / broker xem như đã giao
-    Note over C,D: Process crash trước khi ghi DB
-    Note over B,C: Broker không phát lại E1 theo chính sách đã chọn
-    Note over D: Side effect bị thiếu
+    B->>C: Send message E1
+    C-->>B: Early Ack / broker considers delivered
+    Note over C,D: Process crashes before DB write
+    Note over B,C: Broker does not redeliver E1 per chosen policy
+    Note over D: Side effect is missing
 ~~~
 
-Với một số message queue như RabbitMQ, chế độ automatic acknowledgement có thể khiến broker xem delivery đã được giao mà không đợi callback nghiệp vụ của ứng dụng xác nhận thành công. **Đây là một cách tạo rủi ro mất message**, không phải lời khuyên sử dụng cho tác vụ quan trọng.
+With some message queues like RabbitMQ, automatic acknowledgement mode can cause the broker to consider a delivery completed without waiting for the application’s business callback to confirm success. **This introduces a risk of message loss**, not a recommendation for critical tasks.
 
-Không được suy rằng mọi chế độ ack trong mọi broker đều có semantics giống nhau. Cần đọc tài liệu chính xác của phiên bản broker/client đang triển khai và kiểm tra khi xảy ra disconnect, failover hoặc consumer crash.
+Do not assume every ack mode across all brokers has identical semantics. Read the exact documentation for the broker/client version deployed and test disconnect, failover, and consumer crash scenarios.
 
-### 11.2. Minh họa với Kafka offset
+### 11.2. Illustration with Kafka Offsets
 
-Để cố ý ưu tiên không xử lý trùng trong một consumer workflow, người ta có thể **commit offset đã đọc trước khi thực hiện tác vụ nghiệp vụ**:
+To intentionally prioritize avoiding duplicate processing in a consumer workflow, one might **commit the read offset before executing the business task**:
 
 ~~~text
-1. Poll record E1 ở offset N
-2. Commit thành công offset N+1 (vị trí đọc kế tiếp)
-3. Xử lý E1
-4. Nếu crash tại bước 3, lần khởi động sau có thể không đọc lại E1
+1. Poll record E1 at offset N
+2. Successfully commit offset N+1 (next read position)
+3. Process E1
+4. If crash at step 3, next startup may not re-read E1
 ~~~
 
-Đây là **pseudocode về thứ tự**, không phải cấu hình Kafka client hoàn chỉnh. Trong trường hợp commit offset thất bại, rebalance xảy ra hoặc có nhiều consumer, cần xét thêm các điều kiện hệ thống. Đặc biệt, **bật auto-commit không mặc nhiên đồng nghĩa at-most-once**: offset có thể được commit ở thời điểm khác với quá trình xử lý, và consumer vẫn có khả năng nhận lại record sau sự cố.
+This is **ordering pseudocode**, not a complete Kafka client configuration. In cases where offset commit fails, rebalancing occurs, or multiple consumers exist, additional system conditions must be considered. In particular, **enabling auto-commit does not automatically mean at-most-once**: offsets can be committed at times detached from processing, and the consumer can still re-receive records after a failure.
 
-Đối với xử lý cần tránh mất, một chiến lược thường là xử lý và ghi dữ liệu trước rồi commit offset/ack; nhưng nếu crash giữa xử lý thành công và ack, message có thể được giao lại. Đó là lý do nhiều hệ thống chọn **at-least-once + idempotency** thay cho at-most-once.
+For loss-averse processing, a common strategy is to process and persist data first, then commit the offset/ack; however, crashing between successful processing and acking can cause redelivery. That is why many systems choose **at-least-once + idempotency** instead of at-most-once.
 
-### 11.3. Một broker có durability vẫn có thể cho at-most-once ở consumer
+### 11.3. A Durable Broker Can Still Yield Consumer At-Most-Once
 
-Ngay cả khi broker lưu message bền vững, việc consumer ack quá sớm vẫn có thể khiến công việc không được xử lý. **Durable storage của broker** và **chính sách xác nhận ở consumer** là hai yếu tố riêng biệt.
+Even when a broker durably stores messages, a consumer acking too early can still cause work to go unprocessed. **Broker durable storage** and **consumer acknowledgement policy** are two separate factors.
 
-Tương tự, bảo đảm producer ghi đúng một message vào topic chưa đủ chứng minh side effect ở database consumer xảy ra đúng một lần.
+Similarly, ensuring a producer writes exactly one message to a topic is not enough to prove the side effect in the consumer’s database happens once.
 
-## 12. Bài toán phù hợp và không phù hợp với at-most-once
+## 12. Suitable and Unsuitable Use Cases for At-Most-Once
 
-### Khi có thể chấp nhận
+### When It Can Be Acceptable
 
-- **Telemetry xấp xỉ:** lượt xem trang, sự kiện sử dụng tính năng để ước lượng xu hướng, nơi một phần mẫu bị mất không gây sai quyết định nghiệp vụ quan trọng.
-- **Tín hiệu best-effort có thể tự hồi phục:** ví dụ cập nhật gợi ý UI không quan trọng và sẽ được làm mới định kỳ bằng nguồn trạng thái chuẩn.
-- **Thông báo phụ không bắt buộc:** một event không ảnh hưởng quyền lợi hoặc quyết định giao dịch và có cơ chế khác để người dùng truy cập trạng thái thật.
+- **Approximate telemetry:** page views, feature usage events for trend estimation, where losing a fraction of samples does not skew critical business decisions.
+- **Self-healing best-effort signals:** e.g., non-critical UI suggestion updates that are periodically refreshed from a canonical state source.
+- **Optional secondary notifications:** an event that does not affect entitlements or transaction decisions and where another channel exists for users to access the true state.
 
-Những trường hợp này phải có **chấp nhận mất dữ liệu rõ ràng**. Ngay cả với telemetry, mất event có thể tạo thiên lệch thống kê; không nên chọn at-most-once nếu dữ liệu ấy được dùng để tính tiền, báo cáo tuân thủ hoặc đánh giá pháp lý.
+These cases must have **explicit acceptance of data loss**. Even for telemetry, losing events can introduce statistical bias; do not choose at-most-once if the data is used for billing, compliance reporting, or legal evaluation.
 
-### Khi thường không phù hợp
+### When It Is Usually Unsuitable
 
-| Nghiệp vụ | Tác hại khi mất event | Hướng cân nhắc |
+| Business operation | Harm from losing an event | Direction to consider |
 | --- | --- | --- |
-| Ghi nhận thu tiền thành công | Không cập nhật sổ sách, trạng thái thanh toán sai | Publication bền vững, recovery, idempotency và đối soát |
-| Gửi yêu cầu giao hàng bắt buộc | Đơn đã thanh toán nhưng không được tạo vận đơn | Outbox/registry phù hợp, retry và trạng thái workflow |
-| Cộng/trừ điểm hoặc tiền | Quyền lợi hoặc số dư sai | Transaction rõ, log nghiệp vụ bền vững, dedupe |
-| Bút toán audit bắt buộc | Mất bằng chứng tuân thủ | Ghi audit bền vững theo policy, kiểm tra reconciliation |
-| Đồng bộ dữ liệu giữa hệ thống là nguồn sự thật | Chênh lệch trạng thái kéo dài | At-least-once + idempotency, reconcile |
+| Recording successful payment capture | Ledger not updated, incorrect payment status | Durable publication, recovery, idempotency, and reconciliation |
+| Sending mandatory shipping requests | Order paid but waybill never created | Suitable outbox/registry, retries, and workflow state |
+| Crediting/debiting points or money | Incorrect entitlements or balances | Clear transactions, durable business logs, dedupe |
+| Mandatory audit entries | Loss of compliance evidence | Durable audit logging per policy, reconciliation checks |
+| Data sync between systems of record | Persistent state drift | At-least-once + idempotency, reconcile |
 
-**Cách chọn:** hỏi “Nếu mất một event này và không ai tự động giao lại, điều gì sai?” Nếu câu trả lời liên quan tài chính, dữ liệu cốt lõi, nghĩa vụ pháp lý hoặc trải nghiệm bắt buộc, at-most-once thuần túy thường không đáp ứng yêu cầu.
+**How to decide:** ask “If this event is lost and nothing automatically redelivers it, what goes wrong?” If the answer involves finance, core data, legal obligations, or mandatory user experience, plain at-most-once usually falls short.
 
-## 13. Không retry có thật sự giảm phức tạp?
+## 13. Does No-Retry Really Reduce Complexity?
 
-At-most-once có thể giảm một phần độ phức tạp ở tầng vận chuyển vì không cần cơ chế phát lại event. Tuy nhiên, nó **chuyển chi phí sang khả năng chấp nhận thiếu kết quả**.
+At-most-once can reduce some transport-layer complexity because no event redelivery mechanism is needed. However, it **shifts the cost toward tolerating missing outcomes**.
 
-| Khía cạnh | Khi chọn no-retry/at-most-once best-effort |
+| Aspect | When choosing best-effort no-retry/at-most-once |
 | --- | --- |
-| Storage publication | Có thể không cần đối với telemetry mất được |
-| Consumer deduplication | Có thể đơn giản hơn ở ranh giới delivery, nhưng vẫn cần nếu nguồn phát có thể lặp |
-| Chi phí xử lý trùng | Thường thấp hơn nếu thật sự chỉ giao một lần |
-| Chi phí mất dữ liệu | Có thể cao nếu chọn sai nghiệp vụ |
-| Khả năng điều tra | Khó biết event bị mất nếu không ghi nhận tại các mốc |
-| Khả năng tự phục hồi | Không có nếu không thiết kế một kênh khác |
+| Publication storage | May not be needed for loss-tolerant telemetry |
+| Consumer deduplication | May be simpler at the delivery boundary, but still needed if sources can repeat |
+| Duplicate processing cost | Usually lower if truly delivered only once |
+| Data loss cost | Can be high if chosen for the wrong business case |
+| Investigability | Hard to tell if an event was lost unless recorded at checkpoints |
+| Self-recovery | None unless another channel is designed |
 
-Không nên gọi at-most-once là “đơn giản và nhanh hơn” trong mọi tình huống. Nếu nhóm phải điều tra thủ công các bản ghi nghiệp vụ bị thiếu, **tổng chi phí vận hành có thể lớn hơn** việc thiết kế recovery ngay từ đầu.
+Do not call at-most-once “simpler and faster” in every situation. If a team has to manually investigate missing business records, **total operational cost can exceed** designing recovery from the start.
 
-## 14. Thiết kế ranh giới module đúng dù chọn at-most-once
+## 14. Designing Proper Module Boundaries Even with At-Most-Once
 
-Chính sách giao nhận không quyết định quyền sở hữu code. Trong ví dụ lượt xem, `ordering` công bố hợp đồng ở `ordering.events`, còn `analytics` lắng nghe trong `analytics.internal`.
+The delivery policy does not dictate code ownership. In the view-count example, `ordering` publishes its contract in `ordering.events`, while `analytics` listens inside `analytics.internal`.
 
-Spring Modulith có thể kiểm tra hướng phụ thuộc:
+Spring Modulith can verify dependency direction:
 
 ~~~java
 package com.example.shop;
@@ -555,20 +555,20 @@ class ModuleBoundaryTest {
 }
 ~~~
 
-Một lỗi cần tránh:
+An error to avoid:
 
 ~~~java
-// Không nên đưa vào analytics:
+// Do not import into analytics:
 import com.example.shop.ordering.internal.OrderRepository;
 ~~~
 
-Ngay cả khi repository là class Java `public`, việc consumer import kiểu ở subpackage nội bộ của module phát có thể vi phạm ranh giới Spring Modulith. Hãy sử dụng event contract, API công khai hoặc một query API được công bố có chủ đích.
+Even if the repository is a `public` Java class, a consumer importing a type in an internal subpackage of the publishing module can violate Spring Modulith boundaries. Use an event contract, public API, or an intentionally exposed query API.
 
-`verify()` **không chứng minh** rằng at-most-once đã được thực hiện ở runtime. Nó kiểm tra kiến trúc phụ thuộc, còn số lần giao và hành vi lỗi cần test riêng.
+`verify()` **does not prove** that at-most-once is enforced at runtime. It verifies dependency architecture; delivery counts and failure behavior require dedicated tests.
 
-## 15. Kiểm thử publisher: đã phát event nào?
+## 15. Testing the Publisher: Which Events Were Published?
 
-Spring Modulith hỗ trợ `@ApplicationModuleTest` và `PublishedEvents` để kiểm chứng sự kiện được publish từ module đang test.
+Spring Modulith supports `@ApplicationModuleTest` and `PublishedEvents` to verify events published from the module under test.
 
 ~~~java
 package com.example.shop.ordering;
@@ -600,19 +600,19 @@ class OrderViewPublishingTest {
 }
 ~~~
 
-Đoạn test giả định `OrderViewReporter` hoạt động trong test context, bean `Clock` đã được cấu hình, và authorization được kiểm tra trước khi gọi facade của ví dụ. Nó xác minh **một lời gọi publisher tạo một event đúng loại**; không đo số lần listener nhận hoặc chứng minh no-retry sau crash.
+This test assumes `OrderViewReporter` operates in the test context, a `Clock` bean is configured, and authorization is checked prior to calling the example facade. It verifies that **one publisher call creates one event of the expected type**; it does not measure how many times listeners receive it or prove no-retry after a crash.
 
-### Cần kiểm thử cả việc caller publish lại
+### Also Test Caller Re-Publication
 
-Nếu service bị gọi hai lần, test trên không đảm bảo chỉ một event được sinh ra cho cùng hành động. Có thể tạo hai event khác `eventId`. Khi HTTP client có cơ chế retry, cần thiết kế request ID hoặc idempotency key ở tầng nghiệp vụ nếu phải ngăn lặp yêu cầu.
+If the service is called twice, the test above does not guarantee only one event is generated for the same action. Two events with different `eventId`s may be created. When an HTTP client retries, a request ID or idempotency key must be designed at the business layer if duplicate requests must be prevented.
 
-Điều này cho thấy **giới hạn bảo đảm**: test một lần publish không tương đương kiểm chứng at-most-once trên toàn bộ luồng client → publisher → consumer.
+This shows the **scope limit of guarantees**: testing a single publish does not equal verifying at-most-once across the entire client → publisher → consumer flow.
 
-## 16. Kiểm thử listener và tình huống mất sự kiện
+## 16. Testing Listeners and Event-Loss Scenarios
 
-Để đánh giá chính sách at-most-once, cần test cả *điều không xảy ra*: không có lần phát lại sau khi consumer thất bại, nếu chính sách ứng dụng thật sự là no-retry.
+To evaluate an at-most-once policy, you also need to test *what does not happen*: no redelivery after consumer failure, if the application policy is truly no-retry.
 
-### 16.1. Unit test xử lý một event
+### 16.1. Unit Testing Single-Event Handling
 
 ~~~java
 package com.example.shop.analytics.internal;
@@ -645,28 +645,28 @@ class OrderViewCounterListenerTest {
 }
 ~~~
 
-Test gọi trực tiếp method listener, nên chứng minh **logic delegate khi được gọi một lần**. Nó **không kiểm tra `@Async`, Spring event dispatch, transaction hay khả năng retry của hệ thống**.
+The test calls the listener method directly, so it proves **delegation logic when invoked once**. It **does not test `@Async`, Spring event dispatch, transactions, or system retry behavior**.
 
-### 16.2. Integration test cần điều khiển điều kiện
+### 16.2. Integration Tests Need Controlled Conditions
 
-Các tình huống nên được thiết kế theo cấu hình thực:
+Scenarios should be designed around the real configuration:
 
-| Tình huống | Điều cần đo | Ý nghĩa |
+| Scenario | What to measure | Meaning |
 | --- | --- | --- |
-| Publish E1, executor hoạt động bình thường | Handler nhận E1 và tạo một kết quả thống kê | Happy path |
-| Executor queue đầy, task bị từ chối | Có biết task không được chạy? Caller phản ứng ra sao? | Kiểm tra handling của rejection |
-| Handler ném exception | Có lần gọi lại tự động hay không? Lỗi được ghi ở đâu? | Xác minh no-retry thực tế |
-| Process dừng khi task còn trong queue | Sau restart, E1 có được khôi phục không? | Kiểm chứng rủi ro mất task |
-| Publisher gọi hai lần với cùng ý nghĩa nghiệp vụ | Consumer nhận hai event hay dedupe theo request? | Phân biệt source duplicate với delivery duplicate |
-| Nhiều listener cùng nhận một event | Mỗi consumer được xác định độc lập | Không nhầm fan-out với duplicate delivery |
+| Publish E1, executor operating normally | Handler receives E1 and produces one stat result | Happy path |
+| Executor queue full, task rejected | Is the missed execution known? How does the caller react? | Verify rejection handling |
+| Handler throws exception | Are there any automatic retries? Where is the error logged? | Verify actual no-retry |
+| Process stops while task is still in queue | After restart, is E1 recovered? | Verify task-loss risk |
+| Publisher called twice with same business intent | Does consumer receive two events or dedupe by request? | Distinguish source duplicate from delivery duplicate |
+| Multiple listeners receive one event | Each consumer is identified independently | Do not confuse fan-out with duplicate delivery |
 
-**Không dùng thời gian ngủ cố định làm bằng chứng** async hoặc retry. Hãy dùng barrier/latch có timeout, probe trong Spring test hoặc điều kiện side effect có thể quan sát. Với test crash cần môi trường tích hợp có thể dừng tiến trình thật; unit test thông thường không chứng minh durability.
+**Do not use fixed sleep durations as proof** of async execution or retry behavior. Use a barrier/latch with timeout, probes in Spring tests, or observable side-effect conditions. Crash tests require an integration environment capable of stopping a real process; ordinary unit tests do not prove durability.
 
-### 16.3. Cố tình nhận lại cùng event
+### 16.3. Intentionally Re-Receiving the Same Event
 
-Nếu một test gọi `publishEvent(event)` **hai lần với cùng object và cùng `eventId`**, hai lời gọi là **hai lần publish**. Khi listener nhận hai lần, điều đó không chứng minh Spring đã tự retry; source chủ động phát hai lần.
+If a test calls `publishEvent(event)` **twice with the same object and same `eventId`**, those two calls are **two publications**. When the listener receives it twice, that does not prove Spring retried automatically; the source actively published twice.
 
-Ví dụ pseudocode:
+Pseudocode example:
 
 ~~~java
 OrderDetailsViewed event = new OrderDetailsViewed(
@@ -674,155 +674,155 @@ OrderDetailsViewed event = new OrderDetailsViewed(
 );
 
 publisher.publishEvent(event);
-publisher.publishEvent(event); // Lần publish thứ hai do caller.
+publisher.publishEvent(event); // Second publish by the caller.
 ~~~
 
-Nếu ứng dụng bắt buộc một sự kiện không được tạo tác dụng phụ hai lần ngay cả khi publisher lặp, cần deduplication hoặc invariant riêng. No-retry ở tầng delivery **không xử lý** tình huống này.
+If the application requires an event never to produce side effects twice even when the publisher repeats, dedicated deduplication or invariants are needed. No-retry at the delivery layer **does not handle** this scenario.
 
-## 17. Quan sát at-most-once: đo phần có thể bị mất
+## 17. Observing At-Most-Once: Measuring What Can Be Lost
 
-Với chiến lược no-retry, một event không đến consumer có thể **không để lại publication pending** trong registry để điều tra. Vì vậy cần thống nhất mức độ quan sát tương ứng với giá trị dữ liệu.
+With a no-retry strategy, an event that fails to reach a consumer may **leave no pending publication** in a registry to investigate. Therefore, observability should match the value of the data.
 
-| Điểm đo | Metric/log gợi ý | Đọc kết quả thế nào? |
+| Measurement point | Suggested metric/log | How to read the result? |
 | --- | --- | --- |
-| Publisher | Số event được tạo/phát theo loại | Cho biết hoạt động ở phía nguồn, không chứng minh đã giao |
-| Dispatcher/executor | Task được submit, task bị từ chối, queue depth | Phát hiện quá tải trước consumer |
-| Listener | Số event bắt đầu xử lý, thành công, thất bại | Thấy được phần việc thực sự nhận/hoàn tất |
-| Business effect | Số lượt xem được ghi nhận | Đánh giá tính đầy đủ của dữ liệu cuối |
-| Tỷ lệ thiếu hụt ước lượng | So sánh các tổng đếm tại các mốc | Gợi ý sự cố, nhưng không phải bằng chứng delivery chính xác |
+| Publisher | Count of events created/published by type | Indicates activity at the source, does not prove delivery |
+| Dispatcher/executor | Tasks submitted, tasks rejected, queue depth | Detects overload before the consumer |
+| Listener | Events started, succeeded, failed | Shows work actually received/completed |
+| Business effect | Number of views recorded | Evaluates completeness of final data |
+| Estimated loss rate | Compare counts across checkpoints | Hints at issues, though not exact delivery proof |
 
-Nếu mỗi event đi qua nhiều consumer, **không** cộng chung số lượt xử lý của các listener rồi so với số lượt publish; cần so sánh theo **event type và consumer identity**. Một event có thể tạo một task cho `analytics` và một task cho `recommendation`.
+If each event fans out to multiple consumers, do **not** sum listener execution counts and compare to publish counts; compare by **event type and consumer identity**. One event can spawn one task for `analytics` and one task for `recommendation`.
 
-### 17.1. Giới hạn của metric
+### 17.1. Metric Limitations
 
-Nếu toàn bộ tiến trình crash trước khi flush log/metric, ngay cả chỉ số “đã publish” cũng có thể mất. Vì vậy số liệu telemetry chỉ giúp **ước lượng và cảnh báo**, không biến at-most-once thành hệ thống delivery được đối soát tuyệt đối.
+If the entire process crashes before flushing logs/metrics, even the “published” count can be lost. Thus telemetry metrics only aid **estimation and alerting**; they do not turn at-most-once into a strictly reconciled delivery system.
 
-Với dữ liệu quan trọng cần reconciliation chính xác, nên có nguồn trạng thái bền vững để đối chiếu (ví dụ bảng nghiệp vụ/outbox) thay vì chỉ dựa vào counter trong bộ nhớ.
+For critical data requiring accurate reconciliation, maintain a durable source of state to compare against (such as business/outbox tables) rather than relying solely on in-memory counters.
 
-### 17.2. Tránh rò rỉ thông tin
+### 17.2. Avoiding Information Leakage
 
-Log nên ưu tiên loại event, tên consumer, kết quả và correlation ID an toàn. Không ghi nguyên payload chứa thông tin cá nhân; `orderId` vẫn có thể là dữ liệu nhạy cảm khi kết hợp với dữ liệu khác nên phải tuân thủ chính sách log/truy cập.
+Logs should prefer event type, consumer name, outcome, and safe correlation IDs. Do not log raw payloads containing personal information; `orderId` can still be sensitive when combined with other data, so adhere to log and access policies.
 
-## 18. Ra quyết định: chọn at-most-once có chủ đích
+## 18. Decision Making: Choosing At-Most-Once Intentionally
 
-Trước khi chốt thiết kế, hãy trả lời:
+Before finalizing the design, answer:
 
-1. **Mất event có chấp nhận được không?** Nêu tác động cụ thể, không chỉ nói “ít quan trọng”.
-2. **Nếu mất, ai phát hiện?** Có metric, đối soát hoặc kênh thông tin khác không?
-3. **Có thể tái tạo trạng thái từ nguồn chuẩn không?** Ví dụ dashboard có thể tính lại từ database giao dịch đã commit?
-4. **Publisher hoặc client có tự retry không?** Nếu có, có thể tạo duplicate ở tầng nguồn.
-5. **Listener có side effect không thể hoàn tác không?** Nếu có, cần idempotency dù delivery được thiết kế no-retry.
-6. **Điều kiện transaction của event là gì?** Cần sau commit hay có thể xử lý ngay?
-7. **Chi phí mất so với chi phí trùng?** Nghiệp vụ nào nghiêm trọng hơn?
-8. **Khi yêu cầu thay đổi, có đường nâng cấp sang durable delivery không?** Có event ID, contract ổn định và consumer đủ độc lập chưa?
+1. **Is losing an event acceptable?** State the concrete impact, not just “low importance”.
+2. **If lost, who detects it?** Are there metrics, reconciliation, or another channel?
+3. **Can state be reconstructed from a canonical source?** For example, can a dashboard be recomputed from committed transaction tables?
+4. **Can the publisher or client retry?** If so, duplicates can arise at the source layer.
+5. **Does the listener have irreversible side effects?** If so, idempotency is needed even if delivery is designed as no-retry.
+6. **What is the event’s transaction requirement?** Does it need after-commit, or can it run immediately?
+7. **Cost of loss vs. cost of duplication?** Which business failure is worse?
+8. **When requirements change, is there an upgrade path to durable delivery?** Are there event IDs, stable contracts, and sufficiently independent consumers?
 
-### Ma trận quyết định ngắn
+### Short Decision Matrix
 
 ~~~mermaid
 flowchart TD
-    A["Có một event nghiệp vụ"] --> B{"Mất event có chấp nhận được?"}
-    B -->|Không| C["Ưu tiên durable publication và recovery"]
-    C --> D["At-least-once + idempotency / workflow phù hợp"]
-    B -->|Có| E{"Có thể xử lý best-effort không?"}
-    E -->|Có| F["Cân nhắc no-retry / at-most-once có giới hạn"]
-    E -->|Không| C
-    F --> G["Test mất event, rejection, metric và source duplicate"]
+    A["Have a business event"] --> B{"Is event loss acceptable?"}
+    B -->|No| C["Prefer durable publication and recovery"]
+    C --> D["At-least-once + idempotency / appropriate workflow"]
+    B -->|Yes| E{"Can it be handled best-effort?"}
+    E -->|Yes| F["Consider bounded no-retry / at-most-once"]
+    E -->|No| C
+    F --> G["Test event loss, rejection, metrics, and source duplicates"]
 ~~~
 
-Sơ đồ là cách lựa chọn ở cấp thiết kế, không khẳng định Spring Modulith có một công tắc `deliveryGuarantee = AT_MOST_ONCE`.
+This diagram shows design-level decision making; it does not imply Spring Modulith has a `deliveryGuarantee = AT_MOST_ONCE` switch.
 
-## 19. Bài thực hành: đo lường một listener best-effort
+## 19. Hands-On Exercise: Measuring a Best-Effort Listener
 
-**Bối cảnh:** `ordering` phát `OrderDetailsViewed` sau khi người dùng có quyền xem trang chi tiết đơn. `analytics` chỉ cần ước lượng lượt xem; bỏ sót một số lượt xem trong sự cố được chấp thuận bằng yêu cầu nghiệp vụ.
+**Context:** `ordering` publishes `OrderDetailsViewed` after a user is authorized to view the order details page. `analytics` only needs approximate view counts; dropping some views during failures is approved by business requirements.
 
-### Phần A — Xây dựng đường đi sự kiện
+### Part A — Build the Event Path
 
-1. Định nghĩa record `OrderDetailsViewed(eventId, orderId, occurredAt)`.
-2. Công bố package `ordering.events` bằng `@NamedInterface("events")`.
-3. Viết `OrderViewReporter` trong API module `ordering`; publisher tạo `eventId` mới cho mỗi lượt xem hợp lệ.
-4. Viết listener `analytics.internal` với `@Async("telemetryExecutor") @EventListener`.
-5. Không cấu hình replay cho luồng telemetry này; ghi rõ chính sách **mất được, không tự retry**.
+1. Define the record `OrderDetailsViewed(eventId, orderId, occurredAt)`.
+2. Expose package `ordering.events` using `@NamedInterface("events")`.
+3. Write `OrderViewReporter` in the `ordering` module API; the publisher generates a new `eventId` per valid view.
+4. Write the listener in `analytics.internal` with `@Async("telemetryExecutor") @EventListener`.
+5. Do not configure replay for this telemetry flow; document the policy **loss-tolerant, no automatic retry**.
 
-### Phần B — Kiểm thử khi gặp lỗi
+### Part B — Test Failure Cases
 
-1. Kiểm tra một lần gọi publisher tạo đúng một event bằng `PublishedEvents`.
-2. Kiểm tra listener xử lý event bình thường, tăng bộ đếm một lần.
-3. Làm cho counter ném exception; quan sát log/exception handler và xác nhận ứng dụng **không chủ động phát lại** khi không cấu hình retry.
-4. Làm executor bị quá tải và từ chối task; quan sát caller và chỉ số rejection.
-5. Gửi hai lệnh publish với cùng object event; giải thích vì sao đây là **hai lần phát từ nguồn**, không phải retry tự động của Spring.
-6. Chạy test kiến trúc `ApplicationModules.verify()` để bảo đảm consumer chỉ biết public event contract.
+1. Verify one publisher call produces one event using `PublishedEvents`.
+2. Verify the listener processes an event normally, incrementing the counter once.
+3. Make the counter throw an exception; observe logs/exception handler and confirm the application **does not proactively redeliver** when retry is unconfigured.
+4. Overload the executor so it rejects tasks; observe caller behavior and rejection metrics.
+5. Issue two publish calls with the same event object; explain why this represents **two publishes from the source**, not automatic Spring retry.
+6. Run the architecture test `ApplicationModules.verify()` to ensure the consumer only knows the public event contract.
 
-### Phần C — So sánh với luồng quan trọng
+### Part C — Compare with a Critical Flow
 
-Giả sử `OrderPaid` phải kích hoạt phát hành hóa đơn và cập nhật sổ sách, không được mất:
+Suppose `OrderPaid` must trigger invoice issuance and ledger updates, and must never be lost:
 
-1. Giải thích vì sao dùng cùng chính sách no-retry của lượt xem là sai.
-2. Đề xuất publication persistence/registry hoặc outbox phù hợp với transaction thanh toán.
-3. Thiết kế consumer idempotent với `eventId` và transaction ghi dữ liệu.
-4. Lập các kịch bản crash *trước xử lý*, *sau side effect nhưng trước completion* và *khi recovery*.
-5. Giải thích vì sao “có replay” làm việc giao nhận có thể lặp nhưng business effect vẫn có thể được giới hạn nhờ idempotency.
+1. Explain why applying the same no-retry policy as view counting is wrong.
+2. Propose publication persistence/registry or an outbox aligned with the payment transaction.
+3. Design an idempotent consumer using `eventId` and a data-writing transaction.
+4. Map crash scenarios *before processing*, *after side effect but before completion*, and *during recovery*.
+5. Explain why “enabling replay” allows delivery to repeat while business effects can still remain bounded via idempotency.
 
-### Bảng nghiệm thu
+### Acceptance Criteria Table
 
-| Tiêu chí | Bằng chứng mong đợi |
+| Criterion | Expected evidence |
 | --- | --- |
-| Hợp đồng được công bố đúng ranh giới | `ApplicationModules.verify()` PASS |
-| Một lần gọi publisher sinh một event | `PublishedEvents` xác nhận payload/định danh |
-| Listener chạy trên executor phù hợp | Spring integration test/metric thread pool |
-| Failure không được tự retry trong luồng telemetry | Test exception/rejection theo cấu hình |
-| Có thể phát hiện phần lớn quá tải | Counter queue depth, rejection và lỗi listener |
-| Nhận biết duplicate từ nguồn | Test gọi publisher hai lần, kiểm tra event ID |
-| Giải thích được giới hạn at-most-once | Chỉ ra ít nhất hai cửa sổ mất event và phạm vi bảo đảm |
-| Luồng tài chính có phương án recovery | Đề xuất storage, retry/idempotency và đối soát |
+| Contract exposed within proper boundaries | `ApplicationModules.verify()` PASS |
+| One publisher call emits one event | `PublishedEvents` verifies payload/identity |
+| Listener runs on the appropriate executor | Spring integration test / thread pool metrics |
+| Failures are not auto-retried in telemetry flow | Exception/rejection tests per configuration |
+| Most overload conditions are detectable | Queue depth, rejection, and listener error counters |
+| Source duplicates are recognized | Test calling publisher twice, inspecting event IDs |
+| At-most-once limits are explained | Identify at least two event-loss windows and guarantee scope |
+| Financial flow has a recovery plan | Propose storage, retry/idempotency, and reconciliation |
 
-## 20. Những ngộ nhận thường gặp
+## 20. Common Misconceptions
 
-| Ngộ nhận | Cách hiểu đúng |
+| Misconception | Correct understanding |
 | --- | --- |
-| “At-most-once nghĩa là event chắc chắn được xử lý một lần.” | Có thể được giao **0 lần** và không có kết quả |
-| “Có `publishEvent` là đạt at-most-once end-to-end.” | Đây là thao tác publish; caller có thể lặp, listener có thể thất bại |
-| “`@Async` bảo đảm sẽ không mất event.” | Queue in-memory có thể bị mất khi crash hoặc từ chối task |
-| “`AFTER_COMMIT` giúp không bao giờ mất event.” | Nó gắn callback với commit, không tự cung cấp durability/recovery |
-| “Có registry là mặc nhiên at-most-once.” | Registry/recovery có thể giao lại publication chưa hoàn tất |
-| “Nếu nhận event một lần thì side effect chỉ xảy ra một lần.” | Logic consumer có thể lặp tác vụ; nguồn nghiệp vụ có thể phát hai event |
-| “Bật Kafka auto-commit là at-most-once.” | Cần xem thời điểm commit offset so với xử lý; auto-commit không tự tạo guarantee đó |
-| “Có durable broker là consumer chắc chắn xử lý event.” | Ack/offset quá sớm vẫn có thể làm mất cơ hội xử lý |
-| “Không retry thì không cần quan sát lỗi.” | Ngược lại, việc bỏ lỡ có thể âm thầm; cần metric theo giá trị nghiệp vụ |
-| “Idempotency vô nghĩa với at-most-once.” | Nó vẫn bảo vệ trước duplicate từ caller, publisher hoặc code nghiệp vụ |
-| “At-most-once phù hợp cho mọi thứ không cần realtime.” | Chấp nhận **trễ** khác chấp nhận **mất**; hai yêu cầu không đồng nghĩa |
+| “At-most-once means the event is guaranteed to be processed once.” | It may be delivered **0 times** with no outcome |
+| “Calling `publishEvent` gives end-to-end at-most-once.” | That is just the publish call; callers can repeat, listeners can fail |
+| “`@Async` guarantees no events will be lost.” | In-memory queues can be lost on crashes or task rejections |
+| “`AFTER_COMMIT` ensures an event is never lost.” | It ties the callback to commit; it does not provide durability/recovery |
+| “Using a registry automatically gives at-most-once.” | Registry/recovery may redeliver incomplete publications |
+| “If an event is received once, the side effect happens once.” | Consumer logic might repeat actions; the business source might emit two events |
+| “Enabling Kafka auto-commit is at-most-once.” | You must check offset commit timing relative to processing; auto-commit alone does not establish that guarantee |
+| “A durable broker guarantees the consumer processes the event.” | Early ack/offset commits can still lose the processing opportunity |
+| “No retry means no need to monitor errors.” | On the contrary, drops can be silent; metrics matched to business value are needed |
+| “Idempotency is pointless with at-most-once.” | It still protects against duplicates from callers, publishers, or business code |
+| “At-most-once fits anything not needing real-time.” | Tolerating **latency** differs from tolerating **loss**; the two are not synonymous |
 
-## 21. Câu hỏi tự kiểm tra
+## 21. Self-Check Questions
 
-**Câu 1. Vì sao at-most-once cho phép consumer không nhận event?**
+**Question 1. Why does at-most-once allow a consumer not to receive an event?**
 
-Vì mục tiêu là *không giao quá một lần*, không phải *phải giao ít nhất một lần*. Khi sự cố xảy ra mà không có replay/recovery, event có thể bị bỏ lỡ.
+Because the goal is *not to deliver more than once*, rather than *must deliver at least once*. When a failure occurs without replay/recovery, an event can be missed.
 
-**Câu 2. Một publisher gọi `publishEvent(E1)` hai lần; Spring gọi listener hai lần. Có phải Spring tự retry sai không?**
+**Question 2. A publisher calls `publishEvent(E1)` twice; Spring invokes the listener twice. Did Spring retry erroneously?**
 
-Không. Đây là hai lời gọi từ publisher. Để nói về duplicate delivery phải định nghĩa ranh giới và phân biệt hành vi nguồn phát với cơ chế transport/replay.
+No. Those are two calls from the publisher. Discussing duplicate delivery requires defining the boundary and distinguishing source behavior from transport/replay mechanisms.
 
-**Câu 3. `@Async @EventListener` có phải là một durable at-most-once queue không?**
+**Question 3. Is `@Async @EventListener` a durable at-most-once queue?**
 
-Không. Nó lập lịch công việc trên executor; task có thể bị mất khi process crash hoặc bị từ chối khi quá tải, và không tự ghi publication bền vững.
+No. It schedules work on an executor; tasks can be lost on process crashes or rejected under overload, and it does not durably persist publications.
 
-**Câu 4. `@TransactionalEventListener(AFTER_COMMIT)` có giải quyết trường hợp gửi email cho đơn bị rollback không?**
+**Question 4. Does `@TransactionalEventListener(AFTER_COMMIT)` solve sending emails for rolled-back orders?**
 
-Có thể giúp tránh gửi email khi transaction nguồn rollback, nếu event được publish trong transaction hợp lệ. Nhưng nó không bảo đảm xử lý thành công khi listener hoặc ứng dụng thất bại sau commit.
+It can prevent sending an email when the source transaction rolls back, provided the event is published within a valid transaction. However, it does not guarantee successful processing if the listener or application fails after commit.
 
-**Câu 5. Vì sao nên ưu tiên at-least-once + idempotency cho event tài chính quan trọng?**
+**Question 5. Why should at-least-once + idempotency be preferred for critical financial events?**
 
-Vì mất event có thể làm lệch dữ liệu giao dịch; có lưu bền và khả năng replay giúp phục hồi, còn idempotency giới hạn kết quả trùng khi consumer nhận lại.
+Because losing an event can skew transaction data; durable storage and replay enable recovery, while idempotency bounds duplicate outcomes when the consumer receives the event again.
 
-**Câu 6. Broker đã lưu message trên đĩa thì consumer có thể mất cơ hội xử lý không?**
+**Question 6. If a broker has persisted a message to disk, can the consumer still lose the chance to process it?**
 
-Có. Nếu message được ack hoặc offset được commit **trước khi công việc hoàn tất**, consumer crash có thể khiến broker không phát lại dù dữ liệu từng được lưu bền.
+Yes. If the message is acked or the offset is committed **before the work completes**, a consumer crash can stop the broker from redelivering even though the data was durably stored.
 
-**Câu 7. Không có cơ chế retry, listener thất bại; làm sao chứng minh hệ thống vẫn đáp ứng yêu cầu?**
+**Question 7. Without retry, a listener fails; how do you prove the system still meets requirements?**
 
-Cần yêu cầu nghiệp vụ chấp nhận mất event, test failure/rejection phù hợp, quan sát mức thiếu hụt và chứng minh tác động của dữ liệu thiếu nằm trong ngưỡng chấp nhận. Không nên chỉ dựa vào việc không xuất hiện exception ở publisher.
+You need business requirements accepting event loss, appropriate failure/rejection tests, monitoring of drop rates, and proof that missing data impact remains within acceptable thresholds. Do not rely merely on the absence of exceptions on the publisher side.
 
-## 22. Kết luận
+## 22. Conclusion
 
-**At-most-once là chiến lược giao một event tới một consumer tối đa một lần trong một phạm vi đã định nghĩa, chấp nhận khả năng giao không lần nào.** Trong Spring Modulith, application events giúp tách module phát khỏi module nhận, nhưng `@EventListener`, `@Async` hay `@TransactionalEventListener` không tự tạo bảo đảm delivery end-to-end. Cần tách rời việc publish, dispatch, xử lý và hoàn tất business effect để không đánh giá sai hệ thống.
+**At-most-once is a strategy that delivers an event to a consumer at most once within a defined boundary, accepting the possibility of zero deliveries.** In Spring Modulith, application events decouple publishing modules from receiving modules, but `@EventListener`, `@Async`, and `@TransactionalEventListener` do not automatically provide end-to-end delivery guarantees. Publishing, dispatching, processing, and completing business effects must be separated to avoid misjudging the system.
 
-Với tác vụ best-effort như telemetry xấp xỉ, **không retry** có thể là lựa chọn hợp lý nếu mất event được chấp nhận và có cách phát hiện quá tải/lỗi. Với thanh toán, vận chuyển, hóa đơn hoặc audit quan trọng, nên ưu tiên một thiết kế có **durable publication, Event Publication Registry/outbox khi phù hợp, recovery, retry và consumer idempotent**. Đánh giá đúng trade-off giữa **mất event** và **xử lý trùng** là nền tảng để xây dựng giao tiếp liên module vừa ít phụ thuộc vừa đáp ứng mức độ tin cậy mà nghiệp vụ thật sự yêu cầu.
+For best-effort tasks such as approximate telemetry, **no retry** can be a reasonable choice if event loss is acceptable and overload/failure detection is in place. For payments, shipping, invoicing, or critical audits, prefer a design with **durable publication, Event Publication Registry/outbox where appropriate, recovery, retries, and idempotent consumers**. Evaluating the trade-off between **event loss** and **duplicate processing** accurately is the foundation for building inter-module communication that is both loosely coupled and meets the reliability level the business truly requires.

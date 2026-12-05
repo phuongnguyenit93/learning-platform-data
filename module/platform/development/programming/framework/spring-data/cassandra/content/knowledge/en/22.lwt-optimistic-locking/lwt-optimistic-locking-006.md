@@ -1,98 +1,98 @@
-# Nhận biết entity mới với phiên bản và Persistable trong Spring Data Cassandra
+# Detecting New Entities with Versioning and Persistable in Spring Data Cassandra
 
-Một entity Java có thể đã được gán `UUID` nhưng **chưa hề được ghi vào Cassandra**. Ngược lại, một entity có cùng ID với hàng đã tồn tại có thể đang mang **phiên bản dữ liệu cũ**. Với Spring Data Cassandra, việc xác định entity là **mới (`isNew`)** hay **đã tồn tại theo trạng thái đối tượng** ảnh hưởng đến lựa chọn thao tác lưu và, khi dùng **`@Version`**, tới việc áp dụng **optimistic locking bằng lightweight transaction (LWT)**.
+A Java entity can already have an assigned `UUID` yet **never have been written to Cassandra**. Conversely, an entity sharing the same ID as an existing row may carry a **stale version of the data**. In Spring Data Cassandra, determining whether an entity is **new (`isNew`)** or **existing according to object state** affects which save operation is chosen and, when using **`@Version`**, how **optimistic locking via lightweight transactions (LWT)** is applied.
 
-Bài thuộc chương **LWT và khóa lạc quan** của module **SPRING_DATA_CASSANDRA**. Ta sẽ học cách Spring Data nhận biết entity mới bằng **version property**, **ID** và interface **`Persistable`**, cách tránh sai lầm khi ID được cấp trước, vì sao `@Version` không đơn thuần là một số để hiển thị, và cách kiểm thử các tình huống create trùng khóa, cập nhật stale entity, retry và mất kết nối.
+This lesson belongs to the **LWT and Optimistic Locking** chapter of the **SPRING_DATA_CASSANDRA** module. You will learn how Spring Data detects new entities via **version properties**, **IDs**, and the **`Persistable`** interface, how to avoid mistakes when IDs are pre-assigned, why `@Version` is not merely a display number, and how to test duplicate creation, stale entity updates, retries, and network loss.
 
-Các ví dụ dùng Java 17+, Spring Data Cassandra và Apache Cassandra, với keyspace `commerce` giả định đã tồn tại. **Các chi tiết về giá trị version khởi tạo, callback và overload repository/template cần được kiểm chứng trên phiên bản thư viện của dự án**; hãy dựa vào test tích hợp thay vì phỏng đoán một giá trị version tuyệt đối.
+Examples use Java 17+, Spring Data Cassandra, and Apache Cassandra, with a `commerce` keyspace assumed to already exist. **Details around initial version values, callbacks, and repository/template overloads must be verified against your project's library version**; rely on integration tests rather than guessing an absolute version value.
 
-## 1. Hai câu hỏi khác nhau: isNew và hàng có tồn tại không?
+## 1. Two Different Questions: isNew vs. Does the Row Exist?
 
-Giả sử ứng dụng quản lý yêu cầu phê duyệt:
+Suppose an application manages approval requests:
 
 ```java
 UUID id = UUID.fromString(
     "11111111-1111-1111-1111-111111111111"
 );
 
-// Đối tượng mới trong bộ nhớ, nhưng ID đã có giá trị.
+// New object in memory, yet the ID already has a value.
 ApprovalRequest request = new ApprovalRequest();
 request.setRequestId(id);
 request.setStatus("PENDING");
 ```
 
-Có hai câu hỏi phải tách riêng:
+Two questions must be kept separate:
 
-1. **Spring Data coi đối tượng này mới không?** Đây là kết quả của chiến lược *entity state detection* — dựa trên `Persistable`, `@Version` hoặc ID, tùy kiểu entity.
-2. **Cassandra đã lưu một hàng có cùng primary key chưa?** Đây là trạng thái **thực tế trong cluster**, có thể thay đổi bởi một writer khác.
+1. **Does Spring Data consider this object new?** This is the result of the *entity state detection* strategy — based on `Persistable`, `@Version`, or ID, depending on entity type.
+2. **Has Cassandra already stored a row with the same primary key?** This is the **actual state in the cluster**, which can be changed by another writer.
 
-`isNew() == true` **không phải** câu lệnh `SELECT` kiểm tra hàng chưa tồn tại. Ngay cả khi ứng dụng tin đối tượng “mới”, một client khác vẫn có thể đã tạo hàng cùng khóa. Chính vì vậy, khi yêu cầu không ghi đè create trùng, phải dựa vào thao tác điều kiện ở Cassandra — không dựa riêng vào việc kiểm tra ID hoặc gọi `existsById()` trước.
+`isNew() == true` is **not** a `SELECT` statement verifying the row does not exist. Even when the application believes an object is "new," another client may already have created a row with the same key. Therefore, when duplicate creations must not overwrite, rely on conditional operations in Cassandra — never solely on checking the ID or calling `existsById()` beforehand.
 
-| Khái niệm | Thuộc tầng nào? | Có bảo đảm không có hàng cùng khóa? |
+| Concept | Which Layer? | Guarantees No Row Exists with Same Key? |
 | --- | --- | --- |
-| ID khác `null` | Java object | **Không.** Chỉ nói đối tượng có định danh. |
-| `isNew()` | Spring Data mapping/repository | **Không.** Đây là quyết định phía client. |
-| `existsById(id)` | Một lần đọc Cassandra | **Không cho thao tác ghi tiếp theo.** Có thể bị writer khác chen ngang. |
-| `INSERT ... IF NOT EXISTS` | Cassandra LWT | **Có điều kiện áp dụng:** chỉ một create thắng cho trạng thái khóa được xét theo protocol. |
-| `UPDATE ... IF version = ?` | Cassandra LWT | Chỉ cập nhật nếu version hiện tại đúng như kỳ vọng. |
+| Non-`null` ID | Java object | **No.** Merely says the object has an identifier. |
+| `isNew()` | Spring Data mapping/repository | **No.** This is a client-side determination. |
+| `existsById(id)` | A Cassandra read | **Not for the subsequent write.** Another writer can intervene. |
+| `INSERT ... IF NOT EXISTS` | Cassandra LWT | **Conditionally applied:** only one create wins for the evaluated key state per protocol. |
+| `UPDATE ... IF version = ?` | Cassandra LWT | Updates only if the current version matches expectations. |
 
-Sơ đồ khái niệm:
+Conceptual diagram:
 
 ```mermaid
 flowchart TD
-    A["Entity Java được đưa vào save"] --> B{"Spring Data coi entity mới?"}
-    B -->|"Có"| C["Luồng insert/create"]
-    B -->|"Không"| D["Luồng update"]
-    C --> V{"Entity dùng @Version?"}
-    D --> W{"Entity dùng @Version?"}
-    V -->|"Có"| E["Ghi tạo mới có điều kiện / LWT"]
-    V -->|"Không"| F["Ghi thông thường có thể upsert"]
-    W -->|"Có"| G["Cập nhật có kiểm tra version / LWT"]
-    W -->|"Không"| H["Ghi thông thường có thể upsert"]
+    A["Java entity passed to save"] --> B{"Does Spring Data consider entity new?"}
+    B -->|"Yes"| C["Insert/create path"]
+    B -->|"No"| D["Update path"]
+    C --> V{"Entity uses @Version?"}
+    D --> W{"Entity uses @Version?"}
+    V -->|"Yes"| E["Conditional create write / LWT"]
+    V -->|"No"| F["Regular write; may upsert"]
+    W -->|"Yes"| G["Version-checked update / LWT"]
+    W -->|"No"| H["Regular write; may upsert"]
 ```
 
-Sơ đồ chỉ mô tả ý tưởng của luồng lưu. CQL chính xác do framework sinh ra còn phụ thuộc phiên bản, metadata, hình thức gọi API và cấu hình của ứng dụng.
+This diagram illustrates only the conceptual save flow. Exact CQL generated by the framework also depends on version, metadata, which API overload is called, and application configuration.
 
-## 2. Spring Data xác định entity mới như thế nào?
+## 2. How Does Spring Data Determine Whether an Entity Is New?
 
-Trong Spring Data Commons, các chiến lược thường gặp:
+In Spring Data Commons, common strategies are:
 
-- **Entity triển khai `Persistable<ID>`:** Spring Data sử dụng `isNew()` do entity cung cấp để phát hiện trạng thái mới. Khi đó **lập trình viên phải chịu trách nhiệm** để method phản ánh đúng vòng đời đối tượng.
-- **Entity không triển khai `Persistable` nhưng có `@Version`:** version là tín hiệu xác định entity mới. Với kiểu tham chiếu như `Long`, `null` thường biểu thị mới; với kiểu nguyên thủy như `long`, `0` thường là tín hiệu mới theo quy ước của Spring Data.
-- **Không có `Persistable` và không có `@Version`:** xét ID. ID `null` thường được coi là mới; ID đã có giá trị thường được coi là không mới.
+- **Entity implements `Persistable<ID>`:** Spring Data uses `isNew()` provided by the entity to detect new state. In this case, **the developer is responsible** for keeping the method aligned with the object's lifecycle.
+- **Entity does not implement `Persistable` but has `@Version`:** the version acts as the signal for new-entity detection. With a reference type like `Long`, `null` typically denotes new; with a primitive type like `long`, `0` typically signals new under Spring Data's convention.
+- **Neither `Persistable` nor `@Version`:** the ID is inspected. A `null` ID is usually treated as new; a populated ID is usually treated as not new.
 
-Quy tắc này thuộc **cơ chế xác định trạng thái entity**, không thay thế điều kiện `WHERE` hoặc primary key trong Cassandra.
+This rule belongs to **entity state detection** and does not replace `WHERE` conditions or primary keys in Cassandra.
 
-| Entity | Trạng thái ví dụ | Cách hiểu dự kiến |
+| Entity | Example State | Expected Interpretation |
 | --- | --- | --- |
-| `@PrimaryKey UUID id`; không có version | `id = null` | Thường được coi là mới. |
-| `@PrimaryKey UUID id`; không có version | `id = UUID.randomUUID()` | Thường bị coi là *không mới* dù chưa ghi DB. |
-| `@Version Long version` | `version = null` | Có thể nhận biết là mới dù ID đã được gán. |
-| `@Version Long version` | `version` đã được framework gán sau lưu/đọc | Đường cập nhật dùng version làm điều kiện. |
-| `@Version long version` | `version = 0` | Thường là tín hiệu mới theo quy ước primitive version. |
-| Implements `Persistable<UUID>` | `isNew() == true` | Framework nhận theo trạng thái được entity cung cấp. |
+| `@PrimaryKey UUID id`; no version | `id = null` | Typically treated as new. |
+| `@PrimaryKey UUID id`; no version | `id = UUID.randomUUID()` | Typically treated as *not new* even before DB write. |
+| `@Version Long version` | `version = null` | Can be detected as new even when ID is already assigned. |
+| `@Version Long version` | `version` set by framework after save/read | Update path uses version as a condition. |
+| `@Version long version` | `version = 0` | Typically signals new under primitive version convention. |
+| Implements `Persistable<UUID>` | `isNew() == true` | Framework accepts the state provided by the entity. |
 
-**Khuyến nghị:** Ưu tiên `Long` thay cho `long` khi muốn dùng `null` làm trạng thái “chưa được lưu”, vì đó là tín hiệu tường minh hơn. Không tự đặt version ban đầu bằng một số tùy ý khi chưa biết chiến lược version của Spring Data Cassandra.
+**Recommendation:** Prefer `Long` over `long` when you want `null` to represent "unsaved," because it is a clearer signal. Do not initialize version with an arbitrary number before knowing Spring Data Cassandra's version strategy.
 
-### 2.1. Khi có ID nhưng chưa có version
+### 2.1. When an ID Exists Without a Version
 
-Một factory thường gán ID ở ứng dụng:
+A factory often assigns IDs in application code:
 
 ```java
 UUID id = UUID.randomUUID();
 ApprovalRequest row = new ApprovalRequest();
-row.setRequestId(id);     // ID khác null.
-row.setStatus("PENDING");  // Nhưng vẫn chưa ghi.
-row.setVersion(null);      // Dùng Long @Version: tín hiệu mới.
+row.setRequestId(id);     // Non-null ID.
+row.setStatus("PENDING");  // Yet not persisted.
+row.setVersion(null);      // Using Long @Version: new signal.
 ```
 
-Nếu entity **không** implement `Persistable`, `@Version Long` giúp phân biệt create và update trong tình huống ID được cấp trước.
+When the entity **does not** implement `Persistable`, `@Version Long` helps distinguish create from update when IDs are pre-assigned.
 
-Không suy ra `version = null` ở dữ liệu **đã lưu** luôn là một create hợp lệ. Một hàng legacy thiếu version, một mapper đọc thiếu cột hoặc một client CQL không tuân protocol có thể khiến việc nhận biết không còn phản ánh thực tế. Đó là lý do phải quản lý schema và migration khi thêm version cho hệ thống đã có dữ liệu.
+Do not assume `version = null` on **already persisted** rows always represents a valid create. Legacy rows lacking a version, mappers that omitted the column on read, or non-compliant CQL clients can cause detection to diverge from reality. That is why schema management and migrations are essential when adding versioning to existing data.
 
-## 3. Schema CQL và entity dùng @Version
+## 3. CQL Schema and Entity Using @Version
 
-Thiết kế bảng tìm yêu cầu phê duyệt bằng ID:
+Table design for looking up approval requests by ID:
 
 ```sql
 CREATE TABLE commerce.approval_requests_by_id (
@@ -104,9 +104,9 @@ CREATE TABLE commerce.approval_requests_by_id (
 );
 ```
 
-`request_id` là partition key đơn. `version bigint` là **cột dữ liệu thường**, không thuộc primary key; dùng nó để kiểm tra trạng thái trước khi ghi.
+`request_id` is the single partition key. `version bigint` is a **regular data column**, not part of the primary key; it is used to verify state before writing.
 
-### 3.1. Entity ánh xạ khóa và version
+### 3.1. Entity Mapping Key and Version
 
 ```java
 import java.time.Instant;
@@ -155,15 +155,15 @@ public class ApprovalRequest {
 }
 ```
 
-Trong ví dụ:
+In this example:
 
-- `@PrimaryKey("request_id")` xác định khóa của entity.
-- `@Version` chỉ ra thuộc tính được Spring Data quản lý cho optimistic locking.
-- `@Column("version")` nối tên Java với cột CQL `version`; cột phải có kiểu phù hợp (`bigint` ↔ `Long`).
-- ID được tạo từ ứng dụng, không có cơ chế tự tăng số của Cassandra.
-- Code có setter `setVersion` để minh họa mapping, **không** khuyến khích service tự gán version trong thao tác nghiệp vụ bình thường.
+- `@PrimaryKey("request_id")` identifies the entity's key.
+- `@Version` marks the property managed by Spring Data for optimistic locking.
+- `@Column("version")` maps the Java name to CQL column `version`; column types must be compatible (`bigint` ↔ `Long`).
+- IDs are generated by the application; Cassandra has no built-in auto-incrementing sequence.
+- The code includes `setVersion` to illustrate mapping, though services are **not** encouraged to assign version manually during normal business operations.
 
-### 3.2. Repository với ID kiểu UUID
+### 3.2. Repository with UUID ID Type
 
 ```java
 import java.util.UUID;
@@ -174,19 +174,19 @@ public interface ApprovalRequestRepository
 }
 ```
 
-`UUID` ở generic thứ hai là kiểu của **full primary key**. Entity mới hay cũ **không được quyết định bởi kiểu generic**: generic chỉ nói repository định danh hàng bằng `UUID`.
+`UUID` as the second generic type is the type of the **full primary key**. New vs. existing status **is not determined by the generic type**: the generic simply declares that the repository identifies rows by `UUID`.
 
-Repository hoạt động khi Spring Data Cassandra scanning, entity mapping và `CqlSession` được cấu hình đúng. `@Version` không tự tạo cột CQL nếu dự án quản lý schema bằng migration riêng.
+The repository works when Spring Data Cassandra scanning, entity mapping, and `CqlSession` are properly configured. `@Version` does not automatically create the CQL column if the project manages schemas via separate migrations.
 
-## 4. @Version thay đổi ý nghĩa save: insert và update có điều kiện
+## 4. @Version Changes Save Semantics: Conditional Insert and Update
 
-Một `INSERT` hoặc `UPDATE` thông thường trong Cassandra có tính chất upsert theo primary key. Khi một entity dùng version và được lưu qua **đường API có hỗ trợ optimistic locking**, Spring Data Cassandra có thể dùng **lightweight transaction** nhằm ngăn create trùng hoặc ghi đè bằng bản chụp cũ.
+A regular `INSERT` or `UPDATE` in Cassandra behaves as an upsert by primary key. When an entity uses versioning and is saved through **an API path supporting optimistic locking**, Spring Data Cassandra can use **lightweight transactions** to prevent duplicate creates or stale-snapshot overwrites.
 
-Hai tình huống cốt lõi:
+Two core scenarios:
 
-### 4.1. Tạo mới: điều kiện không tồn tại
+### 4.1. Creation: Non-Existence Condition
 
-CQL minh họa:
+Illustrative CQL:
 
 ```sql
 INSERT INTO commerce.approval_requests_by_id (
@@ -200,17 +200,17 @@ INSERT INTO commerce.approval_requests_by_id (
 ) IF NOT EXISTS;
 ```
 
-`IF NOT EXISTS` là điều kiện để mutation chỉ được áp dụng khi hàng chưa tồn tại. Giá trị `0` ở đây chỉ là **minh họa một phiên bản ban đầu**, không phải hợp đồng cứng rằng mọi phiên bản Spring Data Cassandra luôn khởi tạo `Long version` bằng số 0. Trong ứng dụng, hãy để framework xác định version khi lưu rồi kiểm tra entity được trả về.
+`IF NOT EXISTS` is the condition ensuring the mutation applies only if the row does not exist yet. The value `0` here only **illustrates an initial version**, not a hard contract that every Spring Data Cassandra version always initializes `Long version` to 0. In your application, let the framework set the version on save and inspect the returned entity.
 
-Nếu có hai client cùng cố tạo `request_id`:
+If two clients concurrently attempt to create the same `request_id`:
 
-- Một client có thể nhận kết quả áp dụng thành công.
-- Client còn lại sẽ không được áp dụng lệnh create đó do hàng đã tồn tại.
-- Framework/API có thể chuyển điều kiện thất bại thành ngoại lệ optimistic-locking; cần kiểm tra hành vi cụ thể của đường gọi.
+- One client can receive a successful applied outcome.
+- The other client will not have its create applied because the row already exists.
+- The framework/API may translate the failed condition into an optimistic-locking exception; verify the exact behavior of your call path.
 
-### 4.2. Cập nhật: điều kiện version hiện tại khớp
+### 4.2. Update: Matching Current Version Condition
 
-Giả sử một hàng đang có `version = 4`, được hai worker đọc cùng lúc. CQL tương đương về mặt ý tưởng:
+Suppose a row currently has `version = 4` and is read by two workers concurrently. Conceptually equivalent CQL:
 
 ```sql
 UPDATE commerce.approval_requests_by_id
@@ -220,16 +220,16 @@ WHERE request_id = 11111111-1111-1111-1111-111111111111
 IF version = 4;
 ```
 
-Nếu chưa có writer khác đổi version, điều kiện có thể thành công. Nếu một worker đã nâng version lên 5, lệnh của worker còn lại với `IF version = 4` trả `[applied] = false`.
+If no other writer changed the version, the condition can succeed. If one worker already bumped version to 5, the other worker's statement with `IF version = 4` returns `[applied] = false`.
 
-| Trạng thái hiện tại trên Cassandra | Điều kiện | Kết quả |
+| Current State in Cassandra | Condition | Outcome |
 | --- | --- | --- |
-| `version=4` | `IF version=4` | Mutation được áp dụng; version mới theo yêu cầu. |
-| `version=5` | `IF version=4` | Không áp dụng; client có bản chụp stale. |
-| Hàng không tồn tại | `IF version=4` | Không áp dụng vì điều kiện không thỏa. |
-| Hàng legacy có version thiếu/null | `IF version=4` | Không áp dụng; cần chiến lược migration/hợp đồng dữ liệu. |
+| `version=4` | `IF version=4` | Mutation applied; new version per request. |
+| `version=5` | `IF version=4` | Not applied; client holds a stale snapshot. |
+| Row does not exist | `IF version=4` | Not applied because condition is unmet. |
+| Legacy row with missing/null version | `IF version=4` | Not applied; requires migration strategy/data contract. |
 
-**Optimistic locking không phải chỉ là “đọc version rồi UPDATE thường”.** Điều kiện phải được Cassandra thực thi trong protocol LWT, thay vì chạy `if` cục bộ trong Java rồi gửi mutation không điều kiện.
+**Optimistic locking is not merely "read version then run a regular UPDATE."** The condition must be enforced by Cassandra inside the LWT protocol, rather than running a local `if` in Java followed by an unconditional mutation.
 
 ```mermaid
 sequenceDiagram
@@ -242,24 +242,24 @@ sequenceDiagram
     C-->>A: applied=true
     B->>C: UPDATE version=5 IF version=4
     C-->>B: applied=false
-    Note over B: Đọc lại, xử lý conflict theo nghiệp vụ
+    Note over B: Re-read, handle conflict per business rules
 ```
 
-### 4.3. Không khóa dữ liệu trong suốt vòng đời đối tượng
+### 4.3. No Data Locking Across the Object Lifecycle
 
-LWT kiểm tra điều kiện **khi mutation được gửi**, không giữ lock từ lúc repository đọc entity cho đến khi người dùng nhấn lưu. Đây chính là ý nghĩa “optimistic”: nhiều writer có thể cùng làm việc, và trường hợp xung đột chỉ được phát hiện vào thời điểm commit/ghi.
+LWT checks the condition **when the mutation is sent**, without holding a lock from when the repository reads the entity until the user clicks save. That is the essence of "optimistic": multiple writers can work concurrently, and conflicts are detected at commit/write time.
 
-Cần lưu ý:
+Keep in mind:
 
-- LWT có chi phí giao tiếp replica lớn hơn ghi thông thường.
-- Version giúp phát hiện *stale write* khi **mọi writer tuân protocol**.
-- Một client CQL trực tiếp ghi `status` hoặc `version` mà không dùng điều kiện có thể phá vỡ bảo đảm nghiệp vụ.
-- Version không biến một thao tác ghi hai bảng/partition thành transaction ACID.
-- `@Version` không tự quyết định chuyển trạng thái nào hợp lệ; nghiệp vụ có thể cần kiểm tra thêm `status` và quyền người dùng.
+- LWT carries higher replica communication cost than regular writes.
+- Versioning detects *stale writes* only when **every writer follows the protocol**.
+- A direct CQL client writing `status` or `version` unconditionally can break business guarantees.
+- Versioning does not turn writes across two tables/partitions into an ACID transaction.
+- `@Version` does not determine which state transitions are valid; business logic may also need to check `status` and user permissions.
 
-## 5. Thực hành: tạo entity mới với UUID gán sẵn
+## 5. Practice: Creating a New Entity with a Pre-Assigned UUID
 
-Một service tạo yêu cầu phê duyệt:
+A service creating approval requests:
 
 ```java
 import java.time.Instant;
@@ -281,8 +281,8 @@ public class ApprovalRequestService {
         row.setStatus("PENDING");
         row.setUpdatedAt(Instant.now());
 
-        // Không tự điền version khi tạo entity mới.
-        // Version null là tín hiệu isNew theo @Version Long.
+        // Do not populate version when creating a new entity.
+        // Null version signals isNew under @Version Long.
         return requests.save(row);
     }
 
@@ -298,41 +298,41 @@ public class ApprovalRequestService {
         row.setStatus("APPROVED");
         row.setUpdatedAt(Instant.now());
 
-        // Version đọc từ DB được dùng để kiểm soát ghi cạnh tranh.
+        // Version read from DB guards against concurrent writes.
         return requests.save(row);
     }
 }
 ```
 
-`save` trả về entity sau xử lý. **Nên tiếp tục dùng giá trị trả về của `save`**, vì framework có thể cập nhật metadata như version trên thực thể được trả về, không nhất thiết bảo đảm mọi kiểu entity immutable/mutable đều được thao tác giống nhau.
+`save` returns the processed entity. **Continue using the returned value from `save`**, because the framework may update metadata like version on the returned instance rather than guaranteeing identical in-place mutation across immutable and mutable entities.
 
-Nếu hai worker cùng đọc `PENDING` rồi cùng gọi `approve` hoặc một worker gọi `cancel`, bản ghi bị stale phải được xử lý bằng conflict/optimistic locking, không tự retry mà bỏ điều kiện.
+If two workers both read `PENDING` and both call `approve`, or one calls `cancel`, the stale copy must be handled via conflict/optimistic locking—never blindly retried without conditions.
 
-### 5.1. Vì sao không nên kiểm tra existsById trước khi save?
+### 5.1. Why Not Check existsById Before Saving?
 
 ```java
-// Không phải cơ chế chống trùng nguyên tử.
+// Not an atomic duplicate-prevention mechanism.
 if (!requests.existsById(id)) {
     requests.save(newEntity);
 }
 ```
 
-Giữa hai câu lệnh, một worker khác có thể đã tạo hàng cùng ID. Nếu yêu cầu create-only, đường lưu có `@Version`/LWT hoặc CQL `INSERT ... IF NOT EXISTS` mới có thể cung cấp điều kiện tại Cassandra.
+Between those two statements, another worker can create a row with the same ID. When create-only semantics are required, only `@Version`/LWT save paths or CQL `INSERT ... IF NOT EXISTS` enforce the condition in Cassandra.
 
-### 5.2. Không dựa vào số version khởi tạo cứng
+### 5.2. Do Not Rely on a Hardcoded Initial Version Number
 
-Một số đoạn code thường viết:
+Some codebases write:
 
 ```java
-row.setVersion(0L); // Có thể làm thay đổi nhận diện isNew.
+row.setVersion(0L); // Can alter isNew detection.
 requests.save(row);
 ```
 
-Đối với kiểu tham chiếu `Long`, gán `0L` nghĩa là version **khác null**. Khi áp dụng chiến lược mặc định dựa trên version, entity có thể bị coi là **không mới**, dẫn đến đường cập nhật sai thay vì create. Hãy để framework khởi tạo version, và test kỳ vọng sau lưu là **có version hợp lệ**, không phụ thuộc giả định trước khi gọi `save`.
+For reference type `Long`, assigning `0L` makes version **non-null**. Under the default version-based strategy, the entity may be treated as **not new**, routing it into the wrong update path instead of create. Let the framework initialize version, and assert in tests that after saving there is a **valid version**, rather than making assumptions before `save`.
 
-## 6. Persistable là gì và khi nào nên dùng?
+## 6. What Is Persistable and When Should You Use It?
 
-Spring Data Commons cung cấp:
+Spring Data Commons provides:
 
 ```java
 import org.springframework.data.domain.Persistable;
@@ -343,37 +343,37 @@ public interface Persistable<ID> {
 }
 ```
 
-Đây là bản minh họa chữ ký giao diện để hiểu vai trò. Trong code dự án, chỉ cần `implements Persistable<UUID>`; **không tự khai báo lại giao diện framework**.
+This illustrates the interface signature to explain its role. In project code, simply write `implements Persistable<UUID>`; **do not redeclare the framework interface**.
 
-`Persistable` cho phép entity **tự thông báo trạng thái “mới”** thay vì để Spring Data mặc định suy từ version hoặc ID. Nó hữu ích khi:
+`Persistable` allows an entity to **declare its own "new" state** rather than letting Spring Data infer it from version or ID. It is useful when:
 
-- ID được cấp trước nhưng entity chưa lưu.
-- Có một mô hình domain với constructor/factory khác nhau cho object tạo mới và object được tái tạo từ persistence.
-- Cần kiểm soát rõ đường insert/update theo lifecycle riêng.
-- Quy tắc new detection mặc định theo ID hoặc version không phản ánh đúng trạng thái object — và nhóm dự án có khả năng duy trì quy tắc đó một cách an toàn.
+- IDs are pre-assigned before the entity is saved.
+- A domain model has distinct constructors/factories for newly created objects versus objects reconstituted from persistence.
+- You need explicit control over insert vs. update paths under a custom lifecycle.
+- Default new-entity detection by ID or version does not accurately reflect object state — and your team can maintain that rule safely.
 
-**Đừng dùng Persistable chỉ vì thấy ID đã gán.** Với entity có `@Version Long` và đường save/version framework phù hợp, cách đơn giản nhất thường là **để version quyết định trạng thái mới**. `Persistable` tăng trách nhiệm về lifecycle và có thể làm sai đường LWT nếu `isNew()` không được chuyển trạng thái đúng.
+**Do not adopt Persistable merely because an ID is pre-assigned.** For an entity with `@Version Long` and a compatible repository/version save path, the simplest approach is usually to **let version decide new state**. `Persistable` increases lifecycle responsibility and can misroute LWTs if `isNew()` is not transitioned properly.
 
-### 6.1. Thứ tự ưu tiên về mặt thiết kế
+### 6.1. Design Precedence Order
 
-Khi triển khai `Persistable`, Spring Data sẽ dùng `isNew()` làm chiến lược new detection thay cho cách tự suy đơn thuần từ ID/version. Vì thế:
+When `Persistable` is implemented, Spring Data uses `isNew()` as the new-entity detection strategy instead of inferring solely from ID/version. Thus:
 
 ```text
-Entity không implements Persistable:
-    @Version Long null? -> thường là entity mới
-    hoặc không có @Version -> ID null? -> entity mới
+Entity does NOT implement Persistable:
+    @Version Long is null? -> typically new entity
+    or no @Version -> ID is null? -> new entity
 
 Entity implements Persistable:
-    isNew() -> do code của entity quyết định
+    isNew() -> decided by entity code
 ```
 
-Đây là hai **chiến lược** cần lựa chọn có chủ đích. Khi kết hợp `Persistable` và `@Version`, chỉ một giá trị cờ `isNew` bị đặt sai có thể làm workflow create/modify không còn phù hợp với trạng thái version.
+These are two **strategies** to choose deliberately. When combining `Persistable` and `@Version`, a single misplaced `isNew` flag can put the create/modify workflow out of sync with version state.
 
-## 7. Mẫu Persistable có cờ trạng thái transient và constructor đọc dữ liệu
+## 7. Persistable Pattern with a Transient State Flag and Persistence Constructor
 
-Một mẫu thường dùng là lưu cờ `newRecord` **chỉ trong bộ nhớ**, đánh dấu `true` khi factory tạo đối tượng mới và `false` khi mapping tái tạo đối tượng từ Cassandra.
+A common pattern keeps a `newRecord` flag **in memory only**, set to `true` when a factory constructs a new object and `false` when mapping reconstitutes the object from Cassandra.
 
-Với bảng minh họa độc lập:
+With a standalone illustrative table:
 
 ```sql
 CREATE TABLE commerce.approval_requests_persistable_by_id (
@@ -412,8 +412,8 @@ public class PersistableApprovalRequest implements Persistable<UUID> {
     @Transient
     private boolean newRecord;
 
-    // Dành cho cơ chế ánh xạ khi đọc từ Cassandra.
-    // Bật -parameters hoặc cung cấp metadata tên tham số constructor.
+    // Used by mapping when reading from Cassandra.
+    // Enable -parameters or supply constructor parameter-name metadata.
     @PersistenceCreator
     public PersistableApprovalRequest(UUID requestId, String status,
                                       Long version) {
@@ -423,7 +423,7 @@ public class PersistableApprovalRequest implements Persistable<UUID> {
         this.newRecord = false;
     }
 
-    // Dành cho nghiệp vụ tạo đối tượng mới trước khi lưu.
+    // Used by business logic to create a new object before saving.
     public static PersistableApprovalRequest newRequest(UUID id) {
         PersistableApprovalRequest row =
             new PersistableApprovalRequest(id, "PENDING", null);
@@ -455,19 +455,19 @@ public class PersistableApprovalRequest implements Persistable<UUID> {
 }
 ```
 
-Lưu ý:
+Notes:
 
-- `newRecord` có `@Transient` để **không tạo cột CQL** và không được persist như một trường dữ liệu nghiệp vụ.
-- `isNew()` cũng được đánh dấu transient nhằm tránh nó bị nhận nhầm thành một property lưu trữ.
-- `getId()` được đánh dấu transient trong ví dụ vì khóa lưu trữ thực là field `requestId`; tránh ánh xạ thêm một property getter `id` không có cột tương ứng.
-- `@PersistenceCreator` cho Spring Data biết constructor dùng để tái tạo entity từ hàng DB; constructor này đặt `newRecord=false`.
-- Factory `newRequest(...)` đặt `newRecord=true` dù `requestId` đã là UUID hợp lệ.
-- Sau khi lưu thành công, phải bảo đảm đối tượng được dùng tiếp có trạng thái `newRecord=false`.
-- Chữ ký constructor cần tương ứng các thuộc tính persistence và cấu hình giữ tên tham số khi compile.
+- `newRecord` is annotated with `@Transient` so **no CQL column is expected** and it is not persisted as business data.
+- `isNew()` is also marked transient to avoid being mistaken for a persisted property.
+- `getId()` is marked transient in this example because the actual stored key is `requestId`; this avoids mapping an extra `id` getter property without a corresponding column.
+- `@PersistenceCreator` tells Spring Data which constructor to use when reconstituting entities from DB rows; that constructor sets `newRecord=false`.
+- The `newRequest(...)` factory sets `newRecord=true` even though `requestId` is already a valid UUID.
+- After a successful save, ensure the instance used going forward has `newRecord=false`.
+- Constructor signatures must match persistent properties, with parameter names preserved at compile time.
 
-**Đây là mẫu nâng cao**. Cần integration test để chứng minh phiên bản Spring Data Cassandra đang chạy thực sự dùng đúng persistence constructor và new-state strategy. Với đội ngũ chưa cần tùy biến phát hiện mới, entity thường có `@Version Long` mà **không implements Persistable** dễ bảo trì hơn.
+**This is an advanced pattern.** Integration tests are needed to prove the running Spring Data Cassandra version invokes the right persistence constructor and new-state strategy. For teams that do not require custom new-entity detection, a plain entity with `@Version Long` and **without Persistable** is easier to maintain.
 
-### 7.1. Repository và chuyển trạng thái sau save
+### 7.1. Repository and State Transition After Save
 
 ```java
 import java.util.UUID;
@@ -478,7 +478,7 @@ public interface PersistableApprovalRepository
 }
 ```
 
-Lưu tạo mới:
+Creating and saving:
 
 ```java
 UUID id = UUID.randomUUID();
@@ -488,18 +488,18 @@ PersistableApprovalRequest created =
 
 PersistableApprovalRequest saved = repository.save(created);
 
-// Nếu ứng dụng sẽ dùng lại instance trả về cho một lần save tiếp theo,
-// bảo đảm cờ trạng thái được chuyển sau khi lưu thành công.
+// If the application reuses the returned instance for another save,
+// ensure the state flag transitions after the write succeeds.
 saved.markPersisted();
 ```
 
-Trong code production, nên đóng gói việc đổi trạng thái vào lifecycle đáng tin cậy, callback hoặc tầng lưu phù hợp với cả entity mutable/immutable, để không phải nhớ gọi `markPersisted()` ở mọi nơi.
+In production code, encapsulate state transitions inside a reliable lifecycle hook, callback, or persistence layer suited to both mutable and immutable entities, so callers do not have to remember `markPersisted()` everywhere.
 
-**Không đổi cờ thành false trước khi Cassandra xác nhận ghi thành công.** Nếu write bị từ chối, timeout hoặc tạo trùng, việc đổi trạng thái khi chưa biết kết quả có thể dẫn tới retry sai loại thao tác.
+**Never flip the flag to false before Cassandra confirms the write succeeded.** If the write is rejected, times out, or hits a duplicate, flipping state before knowing the outcome can cause retries to use the wrong operation type.
 
-### 7.2. Trường hợp nguy hiểm: entity tải về vẫn isNew=true
+### 7.2. Dangerous Case: Loaded Entity Still Has isNew=true
 
-Một triển khai sai:
+A broken implementation:
 
 ```java
 @Transient
@@ -510,75 +510,75 @@ public boolean isNew() {
     return newRecord;
 }
 
-// Nhưng khi mapper tải hàng, không có callback/constructor nào đặt false.
+// Yet when the mapper loads a row, no callback/constructor sets it to false.
 ```
 
-Khi đọc entity từ Cassandra, `newRecord` vẫn `true`. Lần `save` tiếp theo có thể bị xem là **create** thay vì update, gây lỗi `IF NOT EXISTS` hoặc không đi theo đường kiểm tra version dự kiến.
+When reading the entity from Cassandra, `newRecord` remains `true`. The next `save` may be treated as a **create** instead of an update, failing `IF NOT EXISTS` or skipping the expected version check.
 
-Nếu dùng factory + constructor, phải kiểm tra thật rằng **object load từ repository luôn `isNew()==false`**. Với mapping dựa trên no-arg constructor hoặc entity callbacks, cách thiết lập cờ sẽ khác; không copy mẫu chưa kiểm thử vào dự án thật.
+If you use a factory + constructor, test that **objects loaded from the repository always have `isNew()==false`**. With mapping based on a no-arg constructor or entity callbacks, flag initialization works differently; never copy an untested pattern into a real project.
 
-## 8. Kết hợp Persistable và @Version: tránh hai nguồn sự thật mâu thuẫn
+## 8. Combining Persistable and @Version: Avoiding Two Conflicting Sources of Truth
 
-Khi một entity có cả `Persistable` và `@Version`, có thể xuất hiện các tổ hợp:
+When an entity has both `Persistable` and `@Version`, several combinations can occur:
 
-| `isNew()` | `version` | Ý nghĩa khả dĩ | Đánh giá |
+| `isNew()` | `version` | Possible Meaning | Assessment |
 | --- | --- | --- | --- |
-| `true` | `null` | Entity vừa được tạo trong bộ nhớ, chưa có version. | Phù hợp luồng create. |
-| `false` | Version đã được lưu/đọc | Entity hiện có, dùng version cho CAS. | Phù hợp luồng update. |
-| `true` | Version đã tồn tại | Entity báo mới dù có dấu vết đã lưu. | **Nguy cơ:** thử create lại/đi sai protocol. |
-| `false` | `null` | Entity báo cũ nhưng thiếu version để so sánh. | **Nguy cơ:** lỗi optimistic locking hoặc dữ liệu legacy. |
+| `true` | `null` | Entity just created in memory, no version yet. | Fits create flow. |
+| `false` | Saved/loaded version | Existing entity; uses version for CAS. | Fits update flow. |
+| `true` | Existing version | Entity claims to be new despite persisted trace. | **Risk:** tries to re-create / breaks protocol. |
+| `false` | `null` | Entity claims to be existing yet lacks version to compare. | **Risk:** optimistic locking error or legacy data. |
 
-Không viết logic `isNew()` dựa trên một biến cờ bị reset sau mỗi lần deserialize JSON hoặc tạo DTO. **Entity persistence** có lifecycle riêng; không để payload từ client quyết định một row mới/cũ chỉ bằng trường `new=true`.
+Do not base `isNew()` logic on a flag that resets on JSON deserialization or DTO construction. **Entity persistence** has its own lifecycle; never let a client payload decide whether a row is new/existing via a `new=true` field.
 
-Nếu muốn sử dụng cả hai cơ chế, đặt bất biến trong code:
+If you use both mechanisms, enforce an invariant in code:
 
 ```text
-newRecord == true  -> version phải ở trạng thái chưa được persist
-newRecord == false -> version phải là giá trị hợp lệ đã đọc/lưu
+newRecord == true  -> version must be in unpersisted state
+newRecord == false -> version must be a valid loaded/saved value
 ```
 
-Và đảm bảo:
+And ensure:
 
-- Chỉ factory create được quyền tạo đối tượng với `newRecord=true`.
-- Constructor/callback đọc DB phải đặt `newRecord=false`.
-- Sau một lần save thành công, object dùng cho lần ghi tiếp theo phải là object có version mới và cờ false.
-- Không để object bị sao chép vô ý kèm cờ `true`.
-- Test hai trường hợp sai bất biến và phương thức xử lý.
+- Only the creation factory is allowed to construct objects with `newRecord=true`.
+- DB-loading constructors/callbacks must set `newRecord=false`.
+- After a successful save, any object used for subsequent writes must carry the new version and a false flag.
+- Avoid accidentally copying objects while preserving a `true` flag.
+- Test both invariant-violation cases and how they are handled.
 
-Thực tế, nếu `@Version Long` đã giải quyết bài toán, **không cần thêm `Persistable`**. Việc đưa thêm một cờ transient có thể làm hệ thống phức tạp mà không có lợi ích.
+In practice, if `@Version Long` already solves your problem, **do not add `Persistable`**. Introducing an extra transient flag adds complexity without benefit.
 
-## 9. @Version và câu hỏi “entity đã tồn tại”
+## 9. @Version and the Question "Does the Entity Already Exist?"
 
-Giả sử một ứng dụng dùng `@Version Long` rồi thực thi:
+Suppose an application uses `@Version Long` and executes:
 
 ```java
 ApprovalRequest stale = new ApprovalRequest();
 stale.setRequestId(existingId);
 stale.setStatus("APPROVED");
-stale.setVersion(null); // Giả vờ đây là entity mới.
+stale.setVersion(null); // Pretending this is a new entity.
 requests.save(stale);
 ```
 
-Một đối tượng có `version=null` không tự chứng minh hàng Cassandra chưa tồn tại. Nếu đường save sử dụng conditional insert, thao tác có thể bị từ chối do đã có hàng.
+An object with `version=null` does not prove the Cassandra row does not exist. If the save path uses a conditional insert, the operation can be rejected because the row already exists.
 
-Ngược lại, ứng dụng có thể tự đặt `version=7` cho một ID chưa có hàng, rồi gọi save. Khi đó đường update có điều kiện `IF version=7` thường thất bại vì hàng chưa tồn tại. **Không sửa bằng cách tự thử nhiều version liên tiếp**: phải xác định rõ yêu cầu nghiệp vụ là create hay update, và nguồn gốc version có đáng tin cậy không.
+Conversely, an application might manually set `version=7` on an ID with no existing row and call save. Then the conditional update `IF version=7` typically fails because no row exists. **Do not fix this by trying consecutive versions in a loop**: clarify whether the business operation is create or update, and verify whether the version source is trustworthy.
 
-### 9.1. Thêm @Version vào bảng cũ: vấn đề migration
+### 9.1. Adding @Version to an Existing Table: Migration Concerns
 
-Nếu bảng đã có nhiều hàng không chứa `version` và nay code bắt đầu dùng optimistic locking:
+If a table already holds rows without `version` and code now introduces optimistic locking:
 
-1. Bổ sung cột `version` bằng schema migration thích hợp.
-2. Quyết định cách gán version ban đầu cho các hàng cũ mà không gây ghi đè dữ liệu đang hoạt động.
-3. Tổ chức rollout sao cho mọi writer liên quan đều hiểu protocol mới trước khi bắt đầu phụ thuộc vào version cho bảo đảm cạnh tranh.
-4. Xác minh các hàng legacy khi đọc: `version=null` có thể khiến framework coi entity là mới.
-5. Backfill hoặc chuyển đổi dữ liệu theo từng đợt có giới hạn tải, chú ý timestamp/TTL.
-6. Kiểm tra stale update, create trùng và khả năng đọc/ghi của phiên bản ứng dụng cũ.
+1. Add the `version` column via an appropriate schema migration.
+2. Decide how to assign initial versions to legacy rows without overwriting active data.
+3. Plan the rollout so all relevant writers understand the new protocol before relying on version for concurrency guarantees.
+4. Inspect legacy rows on read: `version=null` can cause the framework to treat entities as new.
+5. Backfill or convert data in rate-limited batches, watching timestamps/TTLs.
+6. Test stale updates, duplicate creates, and read/write compatibility with older app versions.
 
-**Không chỉ thêm annotation `@Version` trong Java rồi kỳ vọng mọi hàng legacy tự có version hợp lệ.** Cassandra không tạo giá trị version mới cho dữ liệu cũ chỉ vì entity class thay đổi.
+**Do not just add `@Version` in Java and expect legacy rows to suddenly have valid versions.** Cassandra does not generate version values for old rows merely because an entity class changed.
 
-## 10. OptimisticLockingFailureException: xử lý conflict đúng cách
+## 10. OptimisticLockingFailureException: Handling Conflicts Properly
 
-Với Spring Data, khi thao tác lưu có điều kiện không được áp dụng theo protocol optimistic locking, đường repository/template phù hợp có thể ném `OptimisticLockingFailureException` hoặc một ngoại lệ cụ thể dẫn xuất. Đây không nhất thiết là sự cố mạng.
+In Spring Data, when a conditional save is not applied under the optimistic locking protocol, the appropriate repository/template path can throw `OptimisticLockingFailureException` or a specific subclass. This is not necessarily a network failure.
 
 ```java
 import org.springframework.dao.OptimisticLockingFailureException;
@@ -592,46 +592,46 @@ public ApprovalRequest approve(UUID requestId) {
     try {
         return repository.save(row);
     } catch (OptimisticLockingFailureException conflict) {
-        // Người khác đã tạo/cập nhật hàng theo phiên bản khác.
-        // Chuyển thành kết quả nghiệp vụ như HTTP 409 Conflict,
-        // hoặc đọc lại và quyết định theo state machine.
+        // Someone else created/updated the row at another version.
+        // Map to a business outcome such as HTTP 409 Conflict,
+        // or re-read and decide via the state machine.
         throw conflict;
     }
 }
 ```
 
-Đoạn code là method minh họa trong một service đã có `ApprovalRequestRepository repository`. Không dùng `catch (Exception ignored)` rồi retry bằng một câu `UPDATE` không điều kiện: làm vậy triệt tiêu bảo đảm optimistic locking.
+This snippet illustrates a method inside a service that already has `ApprovalRequestRepository repository`. Never use `catch (Exception ignored)` and retry with an unconditional `UPDATE`: doing so destroys optimistic locking guarantees.
 
-### 10.1. Conflict không giống timeout
+### 10.1. Conflicts Are Not Timeouts
 
-| Kết quả | Có thể kết luận | Hướng xử lý |
+| Result | What Can Be Concluded | Handling |
 | --- | --- | --- |
-| CAS trả `[applied]=false` và framework báo optimistic conflict | Điều kiện không được áp dụng tại thời điểm kiểm tra. | Đọc lại, trả conflict hoặc tính toán lại thao tác nếu hợp lệ. |
-| `WriteTimeoutException`, mất kết nối | Client không chắc mutation đã áp dụng hay chưa. | Đối soát trạng thái/version/idempotency trước retry. |
-| `UnavailableException` | Không đủ replica theo điều kiện request. | Kiểm tra RF/CL/topology; không coi là version mismatch. |
-| Truy vấn CQL sai/schema thiếu version | Lỗi cấu hình hoặc mapping. | Sửa schema/config, không retry như conflict. |
+| CAS returns `[applied]=false` and framework raises optimistic conflict | Condition was not applied at check time. | Re-read, return conflict, or recompute operation if valid. |
+| `WriteTimeoutException`, connection loss | Client cannot be sure whether mutation applied. | Reconcile state/version/idempotency before retrying. |
+| `UnavailableException` | Insufficient replicas for request conditions. | Check RF/CL/topology; do not treat as version mismatch. |
+| Invalid CQL query / schema missing version | Configuration or mapping error. | Fix schema/config; do not retry as conflict. |
 
-Một retry lại cùng entity cũ sau timeout **có thể thất bại vì lần đầu đã thành công**, nâng version rồi. Do đó, conflict ở lần retry không tự chứng minh lần đầu không chạy.
+Retrying the same stale entity after a timeout **can fail because the first attempt already succeeded** and incremented the version. Thus, a conflict on retry does not prove the first attempt never ran.
 
-### 10.2. Khi nào nên retry?
+### 10.2. When Should You Retry?
 
-- Khi conflict chỉ là tranh chấp tính toán có thể làm lại, có thể **đọc version mới, kiểm tra nghiệp vụ lại rồi lưu có điều kiện**.
-- Khi trạng thái đã chuyển sang `CANCELLED` mà API muốn `APPROVED`, thường nên báo conflict thay vì “thử lại bằng mọi giá”.
-- Khi có hiệu ứng bên ngoài (thu tiền, gửi thông báo), cần idempotency key hoặc workflow được thiết kế để không thực hiện hai lần.
-- Retry phải có giới hạn và quan sát được số lần thất bại, tránh tạo tranh chấp LWT liên tục ở một partition nóng.
+- When the conflict is merely contention on a recomputable calculation, you may **re-read the new version, re-verify business rules, and save conditionally**.
+- When the state has moved to `CANCELLED` while the API asks for `APPROVED`, report a conflict rather than "retrying at all costs."
+- When external side effects exist (charging cards, sending notifications), use an idempotency key or workflow designed never to execute twice.
+- Retries must be bounded and failure counts observable, avoiding continuous LWT contention on a hot partition.
 
-## 11. Spring Data @Version khác CAS CQL viết tay thế nào?
+## 11. How Does Spring Data @Version Differ from Hand-Written CQL CAS?
 
-Một số đường truy cập:
+Different access paths:
 
-| Cách làm | Ưu điểm | Trách nhiệm |
+| Approach | Pros | Responsibilities |
 | --- | --- | --- |
-| `@Version` + repository save | Framework quản lý version và đường optimistic locking phù hợp. | Entity mapping, lifecycle đúng và xử lý exception. |
-| `@Version` + `CassandraTemplate` | Thao tác entity linh hoạt hơn và vẫn có cơ hội dùng version theo API hỗ trợ. | Kiểm tra overload/update semantics và conversion theo phiên bản. |
-| `CqlTemplate` với `UPDATE ... IF version=?` | Kiểm soát CQL và đọc kết quả condition trực tiếp. | Tự quản lý version mới, binding, timeout và protocol concurrency. |
-| Driver `CqlSession` / prepared LWT | Điều khiển consistency, serial consistency, kết quả driver. | Nhiều code, tự xử lý toàn bộ ngữ nghĩa. |
+| `@Version` + repository save | Framework manages versioning and the optimistic locking path. | Entity mapping, proper lifecycle, and exception handling. |
+| `@Version` + `CassandraTemplate` | More flexible entity operations while still using version where supported. | Verify overloads, update semantics, and conversions for your version. |
+| `CqlTemplate` with `UPDATE ... IF version=?` | Control CQL and read conditional outcome directly. | Manage next version, bindings, timeouts, and protocol concurrency yourself. |
+| Driver `CqlSession` / prepared LWT | Full control over consistency, serial consistency, and driver results. | More code; handle all semantics yourself. |
 
-Ví dụ raw CQL tự quản version:
+Example of manual-version raw CQL:
 
 ```sql
 UPDATE commerce.approval_requests_by_id
@@ -640,7 +640,7 @@ WHERE request_id = 11111111-1111-1111-1111-111111111111
 IF version = 7;
 ```
 
-Một dịch vụ dùng `CqlTemplate` có thể đọc kết quả:
+A service using `CqlTemplate` can read the outcome:
 
 ```java
 import java.util.UUID;
@@ -661,20 +661,20 @@ public boolean updateStatusIfVersionMatches(
 }
 ```
 
-Một lời gọi `execute` trả `false` khi điều kiện không thỏa. Tuy nhiên, với một `UPDATE` **không có IF**, `true` không thể được diễn giải thành “đã cập nhật đúng một hàng”.
+Calling `execute` returns `false` when the condition is unmet. However, on an `UPDATE` **without IF**, `true` cannot be interpreted as "exactly one row was updated."
 
-**Không trộn hai cách quản version mà thiếu hợp đồng chung.** Nếu một phần service dùng `@Version` do Spring quản lý, phần khác tự cập nhật version bằng CQL với quy tắc khác, dễ tạo conflict hoặc ghi đè khó giải thích.
+**Do not mix the two version-management styles without a shared contract.** If part of the service uses Spring-managed `@Version` while another part updates versions via CQL using different rules, you easily create confusing conflicts or overwrites.
 
-## 12. Consistency của LWT và giới hạn bảo đảm
+## 12. LWT Consistency and Guarantee Boundaries
 
-LWT sử dụng protocol Paxos. Khi yêu cầu có điều kiện, cần phân biệt:
+LWT uses the Paxos protocol. For conditional requests, distinguish:
 
-- **Consistency level thông thường:** ví dụ `LOCAL_QUORUM` cho pha đọc/ghi của statement.
-- **Serial consistency:** ví dụ `SERIAL` hoặc `LOCAL_SERIAL` cho pha điều kiện, tùy nhu cầu và topology.
-- **Replication factor / datacenter:** ảnh hưởng số replica tham gia và phạm vi áp dụng.
-- **Timeout:** client có thể không biết chắc kết quả khi request hoặc response bị mất.
+- **Regular consistency level:** e.g., `LOCAL_QUORUM` for the statement's read/write phase.
+- **Serial consistency:** e.g., `SERIAL` or `LOCAL_SERIAL` for the conditional phase, depending on needs and topology.
+- **Replication factor / datacenter:** affects participating replicas and scope of enforcement.
+- **Timeouts:** the client cannot know the outcome with certainty when a request or response is lost.
 
-Ví dụ cấu hình trên statement Java driver 4.x:
+Example configuration on a Java driver 4.x statement:
 
 ```java
 import com.datastax.oss.driver.api.core.DefaultConsistencyLevel;
@@ -696,17 +696,17 @@ SimpleStatement cas = SimpleStatement.builder(
 boolean applied = session.execute(cas).wasApplied();
 ```
 
-`session` ở đây là `CqlSession` dùng chung do Spring quản lý trong ứng dụng thực tế. Đây là ví dụ về **driver statement**, không phải cách đặt tùy chọn trực tiếp vào annotation `@Version`.
+`session` here is the shared Spring-managed `CqlSession` in a real application. This is an example of a **driver statement**, not setting options directly on the `@Version` annotation.
 
-**Không kết luận `@Version` mang đến transaction ACID đa partition hoặc xác nhận toàn bộ replica đã thấy dữ liệu ngay lập tức.** Bảo đảm của CAS gắn với điều kiện trên dữ liệu mà mutation tác động và phạm vi protocol. Khi cần bảo đảm xuyên các hệ thống khác nhau hoặc nhiều bảng truy cập, phải thiết kế thêm workflow tin cậy.
+**Do not conclude `@Version` delivers multi-partition ACID transactions or guarantees every replica sees the data immediately.** CAS guarantees apply to the condition on the affected data within the protocol scope. When guarantees must span different systems or multiple query tables, design reliable workflows on top.
 
-## 13. Các tác động bên ngoài: delete, bulk write, TTL và paging
+## 13. External Effects: Delete, Bulk Writes, TTL, and Paging
 
-### 13.1. Delete không mặc định đi theo save version
+### 13.1. Delete Does Not Automatically Follow Save Versioning
 
-Một phương thức xóa bằng ID có thể khác với đường save entity đang được version-check. **Không mặc định** mọi overload `deleteById` hoặc mọi câu `DELETE` CQL đều tự kiểm tra version.
+A delete-by-ID method can differ from the version-checked entity save path. **Do not assume** every `deleteById` overload or every CQL `DELETE` statement checks version automatically.
 
-Nếu nghiệp vụ muốn “chỉ xóa khi version hiện hành bằng v”, cần sử dụng API hỗ trợ optimistic delete phù hợp với phiên bản hoặc CQL điều kiện có chủ đích, rồi kiểm tra kết quả.
+If business logic requires "delete only when current version equals v," use a version-appropriate optimistic delete API or explicit conditional CQL and verify the result.
 
 ```sql
 DELETE FROM commerce.approval_requests_by_id
@@ -714,30 +714,30 @@ WHERE request_id = 11111111-1111-1111-1111-111111111111
 IF version = 7;
 ```
 
-### 13.2. Bulk operations có thể không tương đương từng CAS
+### 13.2. Bulk Operations May Not Equal Per-Entity CAS
 
-Không mặc định `saveAll`, batch CQL hoặc bulk update tạo một transaction nguyên tử cho hàng loạt entity thuộc nhiều partition. Cần kiểm tra API và xử lý partial failure đúng với yêu cầu. Một loạt CAS riêng vẫn có thể có xung đột từng hàng độc lập.
+Do not assume `saveAll`, CQL batches, or bulk updates form an atomic transaction across a set of entities in multiple partitions. Verify API behavior and handle partial failures properly. Even a sequence of individual CAS calls can experience independent per-row conflicts.
 
-### 13.3. TTL có thể làm mất version
+### 13.3. TTL Can Expire the Version
 
-Nếu bảng/giá trị dùng TTL và **cột `version` hết hạn** trong khi các cột nghiệp vụ còn sống, framework có thể đọc một entity thiếu version và hiểu sai trạng thái mới. Khi thiết kế optimistic locking:
+If the table or values use TTL and **the `version` column expires** while business columns remain alive, the framework may read an entity missing its version and misinterpret its new state. When designing optimistic locking:
 
-- Xác định `version` có TTL cùng vòng đời với toàn bộ entity hay không.
-- Tránh partial update làm TTL cột version khác các cột quan trọng mà không có chủ đích.
-- Khi dữ liệu hết hạn theo chính sách, cần thiết kế toàn bộ vòng đời record để không có entity “nửa tồn tại”.
-- Kiểm thử retry, TTL expiration và version mapping với đúng schema.
+- Decide whether `version` shares the same TTL lifecycle as the whole entity.
+- Avoid partial updates that give the version column a different TTL from critical columns unintentionally.
+- When data expires by policy, design the entire record lifecycle so no "half-existent" entity remains.
+- Test retries, TTL expiration, and version mapping against the exact schema.
 
-Không đặt TTL bừa bãi lên entity phiên bản rồi mong version vẫn dùng được sau khi hết hạn.
+Never apply arbitrary TTLs to a versioned entity and assume version will still work after expiration.
 
-### 13.4. Paging không tạo snapshot
+### 13.4. Paging Does Not Create a Snapshot
 
-Nếu giao diện dùng Cassandra paging đọc danh sách entity và sau đó update từng entity bằng version, giữa trang đầu và trang cuối dữ liệu có thể thay đổi. **PagingState không phải snapshot transaction**; version giúp phát hiện xung đột lúc lưu, không giữ lock trong quá trình đọc nhiều trang.
+If a UI uses Cassandra paging to read a list of entities and then updates each entity with its version, data can change between the first page and the last page. **`PagingState` is not a transactional snapshot**; version detects conflicts on save rather than locking rows across multi-page reads.
 
-## 14. Kiểm thử tích hợp: tạo mới, stale update và Persistable lifecycle
+## 14. Integration Testing: Creation, Stale Updates, and Persistable Lifecycle
 
-Một bài kiểm thử chỉ mock repository sẽ không chứng minh được Spring Data đã chọn đường LWT đúng. Nên dùng một Cassandra integration test thực tế, với schema tương thích phiên bản đang dùng.
+A test that only mocks the repository will not prove Spring Data selected the right LWT path. Use a real Cassandra integration test with a schema matching your target version.
 
-### 14.1. Test @Version với ID gán trước
+### 14.1. Testing @Version with a Pre-Assigned ID
 
 ```java
 import static org.junit.jupiter.api.Assertions.*;
@@ -795,13 +795,13 @@ class ApprovalVersionIntegrationTest {
 }
 ```
 
-Hai lần `findById` tạo hai object đọc từ cùng version, rồi một object được lưu trước. Vì cả hai giữ version kỳ vọng ban đầu, lần lưu còn lại phải bị xử lý là stale theo optimistic locking.
+Two `findById` calls produce two objects read at the same version, and one is saved first. Since both hold the initial expected version, the remaining save must be rejected as stale under optimistic locking.
 
-**Ghi chú test:** Đoạn code giả định `@Version` đã được hỗ trợ và cấu hình đúng theo Spring Data Cassandra của dự án, keyspace đã có bảng, không có writer khác trên cùng UUID và driver có quyền đọc/ghi. Nếu loại ngoại lệ cụ thể khác theo API wrapper, kiểm tra cause và contract của phiên bản đang chạy; không đổi bài test thành `assertThrows(Exception.class)` quá rộng.
+**Test notes:** This code assumes `@Version` is supported and configured properly for the project's Spring Data Cassandra version, the keyspace already contains the table, no other writer hits the same UUID, and the driver has read/write permissions. If the exact exception type varies across API wrappers, inspect the cause and contract of your running version; never loosen the test to an overly broad `assertThrows(Exception.class)`.
 
-### 14.2. Test tạo trùng với cùng ID
+### 14.2. Testing Duplicate Creation with the Same ID
 
-Thêm một case:
+Add a case:
 
 ```java
 @Test
@@ -816,7 +816,7 @@ void duplicateCreationDoesNotSilentlyOverwrite() {
     ApprovalRequest duplicate = new ApprovalRequest();
     duplicate.setRequestId(id);
     duplicate.setStatus("CANCELLED");
-    // Version vẫn null: entity tự được nhận là mới.
+    // Version is still null: entity is automatically detected as new.
 
     assertThrows(OptimisticLockingFailureException.class,
         () -> repository.save(duplicate));
@@ -826,11 +826,11 @@ void duplicateCreationDoesNotSilentlyOverwrite() {
 }
 ```
 
-Mục đích là kiểm tra hành vi create trùng ở tầng lưu có optimistic locking, **không phải** dựa trên `existsById` chạy trước ghi.
+The goal is to test duplicate creation at the optimistic-locking persistence layer, **not** relying on calling `existsById` before writing.
 
-### 14.3. Test Persistable state
+### 14.3. Testing Persistable State
 
-Với entity `PersistableApprovalRequest` ở phần 7:
+With the `PersistableApprovalRequest` entity from Section 7:
 
 ```java
 @Test
@@ -856,82 +856,82 @@ void persistableNewFlagMustChangeAfterLoading() {
 }
 ```
 
-Đặt test này trong lớp có `PersistableApprovalRepository persistableRepository` được inject. Với constructor/callback khác, assertion này giúp phát hiện trường hợp mapper đọc về nhưng cờ `newRecord` vẫn `true`.
+Place this test in a class with `PersistableApprovalRepository persistableRepository` injected. With other constructors/callbacks, this assertion catches cases where the mapper loads a row yet `newRecord` remains `true`.
 
-### 14.4. Test timeout không đồng nghĩa CAS false
+### 14.4. Testing That Timeouts Do Not Mean CAS False
 
-Một test fault-injection có thể khiến client timeout giữa LWT. Kết quả lúc đó **chưa chắc chắn**: server có thể đã áp dụng mutation nhưng response thất lạc. Bài test không được suy ra `false` chỉ vì timeout; phải đọc lại trạng thái, version và idempotency marker khi quyết định retry.
+A fault-injection test can cause a client timeout mid-LWT. The outcome is then **uncertain**: the server may have applied the mutation while the response was lost. The test must not infer `false` just from the timeout; it must re-read state, version, and idempotency markers when deciding whether to retry.
 
-Không khuyến khích chạy fault injection gây dừng node trên production. Test điều kiện và version trong một Cassandra container phù hợp cho logic cơ bản; để kiểm tra timeout/quorum/serial consistency khi node gặp lỗi cần cluster nhiều replica.
+Running fault injection that stops nodes is discouraged in production. Testing conditions and versions against a single Cassandra container suffices for basic logic; verifying timeouts/quorum/serial consistency under node failures requires a multi-replica cluster.
 
-## 15. Những lỗi thường gặp khi nhận biết entity mới
+## 15. Common Mistakes When Detecting New Entities
 
-| Triệu chứng | Nguyên nhân khả dĩ | Cách xử lý |
+| Symptom | Possible Cause | Resolution |
 | --- | --- | --- |
-| ID đã gán nhưng entity chưa từng lưu bị coi là không mới | Không có `@Version`/`Persistable`, chiến lược mặc định dựa vào ID khác null. | Dùng `@Version Long` hoặc chiến lược `Persistable` phù hợp. |
-| Entity mới lại đi vào đường update với version 0 | Tự gán `Long version=0` trước save. | Để version ở `null` cho entity mới theo chiến lược wrapper version. |
-| Entity đọc từ DB lại `isNew()==true` | Cờ `Persistable` không được reset sau hydrate. | Dùng persistence constructor/callback và integration test. |
-| Version đang có nhưng `isNew()==true` | Sai vòng đời Persistable hoặc deserialize cờ từ client. | Chỉ cho factory tạo entity mới; kiểm tra bất biến giữa version/cờ. |
-| Save lần hai bị báo duplicate create | Object được lưu xong vẫn giữ cờ new. | Sau save thành công dùng object/flag phiên bản mới và chuyển new=false. |
-| Stale update ghi đè thành công ngoài dự kiến | Có một đường ghi CQL không điều kiện hoặc version bị bypass. | Thống nhất protocol CAS cho mọi writer. |
-| Optimistic conflict bị coi là lỗi mạng | Không phân biệt CAS false với timeout/unavailable. | Trả conflict hoặc xử lý state machine; phân loại lỗi. |
-| Retry sau timeout báo stale | Có thể lần đầu đã thành công và tăng version. | Đọc/đối soát trước retry; không bỏ điều kiện. |
-| Hàng cũ không có version | Chưa migration/backfill đúng. | Lên kế hoạch chuyển schema và dữ liệu legacy, rollout theo giai đoạn. |
-| Version biến mất sau TTL | TTL của version không đồng bộ với các cột khác. | Thiết kế retention cho cả entity/version, kiểm thử partial update. |
-| Đặt `@Version` lên field không đúng schema | Cột/version type không tương thích CQL. | Kiểm tra `system_schema`, annotation và converter. |
-| Tăng version bằng phép cộng CQL thường | CQL không hỗ trợ `SET version=version+1` trên `bigint` thông thường. | Tính version mới ở ứng dụng/framework, CAS với version cũ. |
-| API trả “đã lưu” dù điều kiện `IF` thất bại | Không kiểm tra `[applied]`/ngoại lệ của đường save. | Kiểm chứng kết quả điều kiện từ repository/driver. |
+| ID assigned yet unsaved entity treated as not new | Missing `@Version`/`Persistable`; default strategy checks non-null ID. | Use `@Version Long` or an appropriate `Persistable` strategy. |
+| New entity enters update path with version 0 | Manually set `Long version=0` before save. | Leave version `null` for new entities under wrapper-version strategy. |
+| Entity loaded from DB has `isNew()==true` | `Persistable` flag not reset after hydration. | Use persistence constructor/callback and integration tests. |
+| Version is present yet `isNew()==true` | Broken Persistable lifecycle or deserialized flag from client. | Allow only creation factory to make new entities; assert version/flag invariant. |
+| Second save reports duplicate create | Object kept new flag after save. | After a successful save, use the new-version instance and flip new=false. |
+| Stale update unexpectedly overwrites | Unconditional CQL write path or bypassed version. | Unify CAS protocol across all writers. |
+| Optimistic conflict treated as network error | Failed to separate CAS false from timeout/unavailable. | Return conflict or run state machine; classify errors. |
+| Retry after timeout reports stale | First attempt may have succeeded and bumped version. | Read/reconcile before retry; never drop conditions. |
+| Legacy rows lack version | Missing proper migration/backfill. | Plan schema and legacy-data migration with staged rollout. |
+| Version disappears after TTL | Version TTL not synchronized with other columns. | Design retention for entity and version together; test partial updates. |
+| `@Version` placed on schema-mismatched field | Column/version type incompatible with CQL. | Inspect `system_schema`, annotations, and converters. |
+| Incrementing version with regular CQL addition | CQL does not support `SET version=version+1` on normal `bigint`. | Compute next version in app/framework; CAS against old version. |
+| API returns "saved" even when `IF` failed | Ignored `[applied]` or save exception. | Check conditional outcome from repository/driver. |
 
-### Checklist trước khi dùng @Version hoặc Persistable
+### Checklist Before Using @Version or Persistable
 
-1. ID có được gán trước khi lưu không? Nếu có, chiến lược entity mới dựa trên ID có phù hợp?
-2. Version là `Long` hay `long`? Giá trị khởi tạo dự kiến theo framework/version nào?
-3. Schema đã có cột version đúng kiểu và đủ dữ liệu legacy chưa?
-4. Repository/template đang dùng có thực thi optimistic locking theo version không?
-5. Mọi writer (kể cả batch, CqlTemplate, consumer, migration) có tuân protocol version không?
-6. Có thật sự cần `Persistable` hay `@Version` đã đủ?
-7. Nếu dùng Persistable, cờ `newRecord` có transient và được đặt đúng sau hydrate/save?
-8. API có dùng entity đọc từ repository hoặc version đáng tin cậy khi thực thi cập nhật?
-9. Đã phân biệt conflict, timeout và trạng thái chưa chắc chắn khi retry?
-10. Có integration test tạo mới bằng ID gán trước, create trùng và stale update?
-11. Có yêu cầu TTL/delete và nhiều bảng đọc ảnh hưởng đến version không?
-12. LWT có đáp ứng SLA latency/throughput trên partition nóng chưa?
+1. Are IDs assigned before saving? If so, is ID-based new-entity detection appropriate?
+2. Is version `Long` or `long`? What initial value is expected for your framework/version?
+3. Does the schema already have the properly typed version column and migrated legacy data?
+4. Does the repository/template method being used enforce version-based optimistic locking?
+5. Do all writers (including batches, `CqlTemplate`, consumers, migrations) follow the version protocol?
+6. Do you actually need `Persistable`, or is `@Version` enough?
+7. If using Persistable, is `newRecord` transient and set accurately after hydration/save?
+8. Does the API use an entity loaded from the repository or a trustworthy version when updating?
+9. Are conflicts, timeouts, and unknown states separated when retrying?
+10. Do you have integration tests for pre-assigned ID creation, duplicate create, and stale update?
+11. Are there TTL/delete requirements or multiple read tables affecting version?
+12. Does LWT meet latency/throughput SLAs on hot partitions?
 
-## 16. Bài tập tình huống
+## 16. Scenario Exercises
 
-**Tình huống A — UUID gán trước.** Một entity có `@PrimaryKey UUID id` nhưng không có `@Version` và không triển khai `Persistable`. Service gán `id=UUID.randomUUID()` trước khi gọi repository save. Theo chiến lược default ID, Spring Data có thể xem entity mới hay cũ? Cách nào giúp biểu diễn “mới” rõ hơn?
+**Scenario A — Pre-Assigned UUID.** An entity has `@PrimaryKey UUID id`, no `@Version`, and does not implement `Persistable`. The service sets `id=UUID.randomUUID()` before calling repository save. Under the default ID strategy, might Spring Data treat it as new or existing? What expresses "new" more clearly?
 
-**Tình huống B — Wrapper version.** Entity có `@Version Long version`. Một developer khởi tạo `version=0L` cho object chưa từng lưu. Vì sao điều này có thể khác với để version `null`?
+**Scenario B — Wrapper Version.** An entity has `@Version Long version`. A developer initializes `version=0L` on an unsaved object. Why can this behave differently from leaving version `null`?
 
-**Tình huống C — Hai lần đọc.** Hai worker đọc cùng row ở `version=7`. A lưu thành công `version=8`. B lưu object cũ ở `version=7`. CQL nào giúp chặn ghi đè? Vì sao `LOCAL_QUORUM` đơn thuần không giải quyết race này?
+**Scenario C — Two Reads.** Two workers read the same row at `version=7`. A successfully saves `version=8`. B saves the stale object at `version=7`. Which CQL clause prevents the overwrite? Why does `LOCAL_QUORUM` alone not solve this race?
 
-**Tình huống D — Persistable flag.** Một class triển khai `Persistable` có `private boolean newRecord=true` nhưng không bao giờ đổi sang false khi đọc từ Cassandra. Điều gì có thể xảy ra khi gọi save trên entity được tải về?
+**Scenario D — Persistable Flag.** A class implements `Persistable` with `private boolean newRecord=true` and never flips it to false when reading from Cassandra. What can happen when calling save on a loaded entity?
 
-**Tình huống E — Đổi cờ quá sớm.** Một service gọi `created.markPersisted()` **trước** khi save, sau đó ghi bị timeout. Có thể kết luận entity đã tồn tại không? Nên đặt lifecycle ra sao?
+**Scenario E — Flipping the Flag Too Early.** A service calls `created.markPersisted()` **before** saving, and then the write times out. Can you conclude the entity already exists? How should the lifecycle be ordered?
 
-**Tình huống F — Legacy version.** Một hệ thống có hàng triệu row không có cột version; hôm nay deploy Java entity có `@Version Long`. Vì sao không nên bật đồng loạt mà thiếu migration?
+**Scenario F — Legacy Version.** A system has millions of rows without a version column; today you deploy a Java entity with `@Version Long`. Why must you not flip it on everywhere without a migration?
 
-**Tình huống G — CAS false hay timeout.** Một lần LWT bị timeout, retry cùng version trả `false`. Vì sao không thể kết luận lần đầu chưa ghi?
+**Scenario G — CAS False vs. Timeout.** An LWT times out, and a retry with the same version returns `false`. Why can you not conclude the first attempt failed to write?
 
-**Tình huống H — TTL.** `status` còn tồn tại nhưng `version` đã hết TTL. Việc dùng `@Version` có thể gặp vấn đề gì?
+**Scenario H — TTL.** `status` still exists, while `version` has expired due to TTL. What issues can `@Version` hit?
 
-**Tình huống I — Trộn repository và raw CQL.** Một service dùng repository với `@Version`, nhưng worker khác chạy `UPDATE ... SET status='DONE'` không có `IF version=?`. Bảo đảm lạc quan còn đầy đủ không?
+**Scenario I — Mixing Repository and Raw CQL.** One service uses a repository with `@Version`, while another worker runs `UPDATE ... SET status='DONE'` without `IF version=?`. Are optimistic guarantees still intact?
 
-**Gợi ý trả lời:**
+**Suggested answers:**
 
-1. Với ID khác null và không có version/Persistable, default new detection thường coi entity không mới. `@Version Long` hoặc `Persistable.isNew` có thể diễn đạt chính xác hơn.
-2. `Long` dùng `null` làm tín hiệu chưa persist; gán `0L` có thể khiến framework nhận dạng như object hiện có.
-3. `UPDATE ... IF version=7` giúp Cassandra kiểm tra điều kiện trong LWT. `LOCAL_QUORUM` chỉ quy định số replica xác nhận, không ngăn hai writer ghi theo version cũ mà không có điều kiện.
-4. Entity tải về vẫn bị xem là mới; save có thể thử create và gây duplicate/conflict thay vì update.
-5. Không thể biết chắc khi timeout. Chỉ chuyển trạng thái sau thành công được xác nhận; khi không chắc, đọc lại/đối soát theo protocol.
-6. Row legacy thiếu version sẽ bị nhận nhầm là mới hoặc không đáp ứng CAS; cần schema migration, backfill và rollout đồng bộ mọi writer.
-7. Lần đầu có thể đã thành công và tăng version; lần retry không thỏa điều kiện vì version đã đổi.
-8. Entity còn dữ liệu nhưng thiếu version có thể bị nhận là mới hoặc không thể cập nhật có điều kiện; cần retention hợp lý.
-9. Không. Đường ghi không điều kiện có thể bỏ qua version protocol; phải thống nhất tất cả writer hoặc tách dữ liệu/ràng buộc.
+1. With a non-null ID and no version/Persistable, default new-entity detection typically treats the entity as not new. `@Version Long` or `Persistable.isNew` expresses it accurately.
+2. `Long` uses `null` to signal unpersisted; setting `0L` can make the framework recognize it as an existing object.
+3. `UPDATE ... IF version=7` lets Cassandra check the condition inside LWT. `LOCAL_QUORUM` only sets replica acknowledgment counts and does not stop two writers from unconditionally writing based on stale reads.
+4. Loaded entities are still treated as new; save can attempt create and trigger duplicate/conflict errors instead of updating.
+5. You cannot know for sure on timeout. Transition the state only after confirmed success; when uncertain, re-read/reconcile per protocol.
+6. Legacy rows missing version will be misdetected as new or fail CAS; run schema migration, backfill, and synchronized writer rollout.
+7. The first attempt may have succeeded and bumped version; the retry fails the condition because version changed.
+8. An entity with live data but missing version can be misclassified as new or fail conditional updates; design coherent retention.
+9. No. Unconditional write paths can bypass the version protocol; align all writers or separate data/constraints.
 
-**Ghi nhớ:** Trong Spring Data Cassandra, **entity mới là một quyết định phía framework**, khác với việc **hàng có tồn tại tại Cassandra**. `@Version Long` giúp nhận diện entity mới ngay cả khi ID đã gán và hỗ trợ optimistic locking bằng LWT khi lưu; `Persistable.isNew()` cho phép tự quyết định nhưng đòi hỏi quản lý lifecycle chính xác. Muốn chống ghi đè khi cạnh tranh, phải để Cassandra kiểm tra **`IF NOT EXISTS`/`IF version = ?`** và xử lý conflict/timeout đúng nghĩa, không dựa vào `existsById`, CL cao hoặc cờ Java đơn lẻ.
+**Key takeaway:** In Spring Data Cassandra, **new-entity detection is a framework-level decision**, distinct from **whether a row exists in Cassandra**. `@Version Long` identifies new entities even when an ID is already assigned and enables LWT optimistic locking on save; `Persistable.isNew()` gives custom control at the cost of precise lifecycle management. To prevent overwrites under contention, let Cassandra check **`IF NOT EXISTS`/`IF version = ?`** and handle conflicts/timeouts properly—never rely on `existsById`, high CLs, or standalone Java flags.
 
-### Tài liệu tham khảo theo phiên bản
+### Version-Specific References
 
 - [Spring Data Commons — Entity State Detection Strategies](https://docs.spring.io/spring-data/commons/reference/repositories/core-concepts.html#repositories.core-concepts)
 - [Spring Data Cassandra — Optimistic Locking](https://docs.spring.io/spring-data/cassandra/reference/cassandra/template.html)

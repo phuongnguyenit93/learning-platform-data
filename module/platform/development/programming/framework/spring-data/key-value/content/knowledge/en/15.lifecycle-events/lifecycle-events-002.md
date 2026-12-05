@@ -1,25 +1,25 @@
-# Sự kiện trước và sau khi chèn hoặc cập nhật đối tượng
+# Events Before and After Inserting or Updating Objects
 
-Spring Data KeyValue có thể phát các application event quanh thao tác ghi dữ liệu. Với thao tác chèn, nhóm event gồm `BeforeInsertEvent` và `AfterInsertEvent`; với thao tác cập nhật, nhóm event gồm `BeforeUpdateEvent` và `AfterUpdateEvent`. Listener có thể dùng các sự kiện này để quan sát hoặc thực hiện xử lý phụ trợ khi một entity được đưa vào hoặc thay đổi trong key-value store.
+Spring Data KeyValue can publish application events around data write operations. For insert operations, the event pair consists of `BeforeInsertEvent` and `AfterInsertEvent`; for update operations, the event pair consists of `BeforeUpdateEvent` and `AfterUpdateEvent`. Listeners can use these events to observe or perform auxiliary processing when an entity is inserted into or modified in the key-value store.
 
-Điểm quan trọng là hiểu đúng thời điểm event được phát. Event `Before...` được phát trước thao tác ghi của adapter; event `After...` được phát sau khi thao tác tương ứng hoàn tất theo luồng của template. Điều đó không tự tạo transaction, không bảo đảm dữ liệu Map đã được ghi bền vững và cũng không có nghĩa listener sau ghi là một cơ chế commit hook cho mọi backend.
+The key is understanding precisely when events are published. `Before...` events are published before the adapter write operation; `After...` events are published after the corresponding operation completes in the template flow. That does not automatically create a transaction, does not guarantee Map data is durably persisted, and does not mean a post-write listener is a commit hook for every backend.
 
-## 1. Các event insert và update
+## 1. Insert and Update Events
 
-Spring Data KeyValue cung cấp các event theo cặp trước/sau:
+Spring Data KeyValue provides before/after event pairs:
 
-| Thao tác | Event trước | Event sau | Thời điểm sử dụng |
+| Operation | Before Event | After Event | When to Use |
 |---|---|---|---|
-| Chèn entity | `BeforeInsertEvent` | `AfterInsertEvent` | Quan sát hoặc xử lý quanh thao tác insert. |
-| Cập nhật entity | `BeforeUpdateEvent` | `AfterUpdateEvent` | Quan sát hoặc xử lý quanh thao tác update. |
+| Insert entity | `BeforeInsertEvent` | `AfterInsertEvent` | Observe or process around the insert operation. |
+| Update entity | `BeforeUpdateEvent` | `AfterUpdateEvent` | Observe or process around the update operation. |
 
-Các lớp event thuộc package `org.springframework.data.keyvalue.core.event`. Chúng là Spring application event được phát trong quá trình `KeyValueTemplate` thực hiện thao tác. Event mang ngữ cảnh của thao tác và entity; accessor cụ thể nên được đối chiếu với Javadoc của phiên bản Spring Data đang dùng.
+The event classes belong to the `org.springframework.data.keyvalue.core.event` package. They are Spring application events published while `KeyValueTemplate` executes an operation. Events carry context about the operation and entity; specific accessors should be checked against the Javadoc for the Spring Data version in use.
 
-Không nên nhầm nhóm event này với event của module Spring Data khác. Ví dụ, MongoDB có các event riêng liên quan đến convert/save, còn JPA có lifecycle callback theo entity manager. Tên và thời điểm event phụ thuộc module dữ liệu.
+Do not confuse this group of events with events from other Spring Data modules. For example, MongoDB has its own events related to conversion/saving, while JPA has entity-manager lifecycle callbacks. Event names and timing depend on the data module.
 
-## 2. Trình tự phát event khi insert
+## 2. Event Publishing Sequence on Insert
 
-Khi ứng dụng gọi thao tác insert qua `KeyValueOperations` hoặc `KeyValueTemplate`, luồng khái niệm như sau:
+When the application invokes an insert operation via `KeyValueOperations` or `KeyValueTemplate`, the conceptual flow is as follows:
 
 ```mermaid
 sequenceDiagram
@@ -31,25 +31,25 @@ sequenceDiagram
     App->>T: insert(entity)
     T->>P: BeforeInsertEvent
     P->>L: dispatch event
-    L-->>P: listener hoàn tất
-    T->>A: ghi entry vào keyspace
-    A-->>T: thao tác insert hoàn tất
+    L-->>P: listener completed
+    T->>A: write entry to keyspace
+    A-->>T: insert operation completed
     T->>P: AfterInsertEvent
     P->>L: dispatch event
-    L-->>P: listener hoàn tất
-    T-->>App: trả kết quả
+    L-->>P: listener completed
+    T-->>App: return result
 ```
 
-Trình tự giúp phân biệt hai mục đích:
+This sequence distinguishes two purposes:
 
-- `BeforeInsertEvent` cho phép listener quan sát dữ liệu trước khi adapter thực hiện thao tác ghi.
-- `AfterInsertEvent` cho phép listener phản ứng sau khi thao tác insert đã hoàn tất theo luồng của template.
+- `BeforeInsertEvent` allows a listener to observe data before the adapter performs the write operation.
+- `AfterInsertEvent` allows a listener to react after the insert operation has completed in the template flow.
 
-Nếu thao tác adapter thất bại, event sau insert thường không được phát vì luồng ghi chưa đi tới bước sau thao tác. Cần kiểm tra exception và hành vi của adapter thực tế; không xử lý event trước như bằng chứng rằng dữ liệu chắc chắn đã được lưu.
+If the adapter operation fails, the after-insert event is normally not published because the write flow does not reach the post-operation step. You should inspect exceptions and actual adapter behavior; do not treat a before event as proof that the data was definitely saved.
 
-## 3. Trình tự phát event khi update
+## 3. Event Publishing Sequence on Update
 
-Với thao tác update, cặp event tương ứng là `BeforeUpdateEvent` và `AfterUpdateEvent`:
+For an update operation, the corresponding event pair is `BeforeUpdateEvent` and `AfterUpdateEvent`:
 
 ```mermaid
 sequenceDiagram
@@ -61,22 +61,22 @@ sequenceDiagram
     App->>T: update(entity)
     T->>P: BeforeUpdateEvent
     P->>L: dispatch event
-    L-->>P: listener hoàn tất
-    T->>A: cập nhật entry
-    A-->>T: thao tác update hoàn tất
+    L-->>P: listener completed
+    T->>A: update entry
+    A-->>T: update operation completed
     T->>P: AfterUpdateEvent
     P->>L: dispatch event
-    L-->>P: listener hoàn tất
-    T-->>App: trả kết quả
+    L-->>P: listener completed
+    T-->>App: return result
 ```
 
-`BeforeUpdateEvent` phù hợp cho logic quan sát hoặc chuẩn bị trước khi ghi. `AfterUpdateEvent` phù hợp cho các phản ứng sau khi adapter hoàn tất cập nhật, chẳng hạn ghi log, phát tín hiệu nội bộ hoặc cập nhật một read model phụ nếu kiến trúc cho phép.
+`BeforeUpdateEvent` is suitable for observation or preparation logic before writing. `AfterUpdateEvent` is suitable for reactions after the adapter finishes updating, such as logging, emitting internal signals, or updating a secondary read model if the architecture allows.
 
-Không dùng event update để giả định backend đã commit một transaction phân tán hoặc đã đồng bộ dữ liệu tới mọi replica. Ý nghĩa chính xác của “after” là sau thao tác mà template vừa thực hiện; durability và consistency là đặc tính của adapter/backend.
+Do not use an update event to assume the backend has committed a distributed transaction or synchronized data to all replicas. The exact meaning of "after" is after the operation the template just performed; durability and consistency are properties of the adapter/backend.
 
-## 4. Đăng ký listener bằng @EventListener
+## 4. Registering Listeners with @EventListener
 
-Trong ứng dụng Spring, có thể đăng ký một bean listener bằng `@Component` và các phương thức `@EventListener`:
+In a Spring application, you can register a listener bean using `@Component` and `@EventListener` methods:
 
 ```java
 import org.springframework.context.event.EventListener;
@@ -92,35 +92,35 @@ public class PersonKeyValueEventListener {
 
     @EventListener
     public void beforeInsert(BeforeInsertEvent event) {
-        // Quan sát thao tác trước khi insert.
+        // Observe the operation before insert.
     }
 
     @EventListener
     public void afterInsert(AfterInsertEvent event) {
-        // Phản ứng sau khi insert hoàn tất.
+        // React after insert completes.
     }
 
     @EventListener
     public void beforeUpdate(BeforeUpdateEvent event) {
-        // Quan sát thao tác trước khi update.
+        // Observe the operation before update.
     }
 
     @EventListener
     public void afterUpdate(AfterUpdateEvent event) {
-        // Phản ứng sau khi update hoàn tất.
+        // React after update completes.
     }
 }
 ```
 
-Spring đăng ký các phương thức listener trên bean và dispatch event theo kiểu tham số. Ví dụ chỉ minh họa cách đăng ký listener; phần thân cần được thay bằng logic thực tế và accessor event phù hợp với phiên bản thư viện đang dùng.
+Spring registers listener methods on the bean and dispatches events based on parameter type. The example only illustrates how to register listeners; the method bodies should be replaced with actual logic and event accessors appropriate for the library version you are using.
 
-Có thể dùng một listener cho một event cụ thể hoặc một phương thức nhận kiểu cha nếu API event cho phép. Nên giữ handler nhỏ, có tên thể hiện rõ giai đoạn và tránh gộp nhiều thao tác nghiệp vụ không liên quan vào cùng listener.
+You can use one listener for a specific event or a method accepting a parent type if the event API permits. Keep handlers small, give them names that clearly reflect the stage, and avoid bundling unrelated business operations into the same listener.
 
-## 5. Đảm bảo template được Spring quản lý
+## 5. Ensuring the Template Is Managed by Spring
 
-Event được phát thông qua `ApplicationEventPublisher`. Trong ứng dụng Spring, template cần được tạo và quản lý như một bean trong `ApplicationContext` để cơ chế publisher được kết nối.
+Events are published through `ApplicationEventPublisher`. In a Spring application, the template must be created and managed as a bean in the `ApplicationContext` so the publisher mechanism is wired.
 
-Ví dụ cấu hình:
+Configuration example:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -143,13 +143,13 @@ class KeyValueConfiguration {
 }
 ```
 
-Khi Spring tạo bean `KeyValueTemplate`, container có thể áp dụng các callback nhận biết application context/publisher mà template hỗ trợ. Listener `@Component` cũng được đăng ký trong cùng context.
+When Spring creates the `KeyValueTemplate` bean, the container can apply the application-context/publisher-aware callbacks supported by the template. `@Component` listeners are also registered in the same context.
 
-Nếu tự tạo template bằng `new KeyValueTemplate(...)` trong service hoặc test và không kết nối publisher, không nên mặc định các application event sẽ được phát tới listener của context. Hãy inject bean template được cấu hình trong context hoặc cấu hình publisher đúng theo API của phiên bản.
+If you instantiate the template manually with `new KeyValueTemplate(...)` in a service or test without wiring a publisher, you should not assume application events will be published to context listeners. Inject the template bean configured in the context or configure the publisher according to your version's API.
 
-## 6. Gọi insert và update trực tiếp
+## 6. Calling Insert and Update Directly
 
-Khi cần thể hiện rõ thao tác nào đang diễn ra, có thể gọi API của `KeyValueOperations`:
+When you need to show explicitly which operation is taking place, you can call the `KeyValueOperations` API:
 
 ```java
 operations.insert(person);
@@ -158,77 +158,77 @@ person.setLastname("Stark");
 operations.update(person);
 ```
 
-Lần gọi đầu phát cặp event insert; lần gọi sau phát cặp event update theo thao tác template. Đây là cách minh họa rõ nhất để quan sát sự khác nhau giữa hai nhóm event.
+The first call publishes the insert event pair; the second call publishes the update event pair according to the template operation. This is the clearest way to demonstrate the difference between the two event groups.
 
-Trong ứng dụng dùng repository, thao tác `save(entity)` có thể được repository triển khai bằng insert hoặc update tùy cách xác định entity mới/cũ và implementation của module. Do đó, không nên suy luận event chỉ từ tên `save`. Nếu cần bảo đảm một nhánh event cụ thể, hãy hiểu quy tắc xác định trạng thái mới của entity trong phiên bản Spring Data đang dùng hoặc gọi thao tác template rõ ràng.
+In an application using repositories, `save(entity)` may be implemented by the repository as either insert or update depending on how new vs. existing entities are determined and on the module's implementation. Therefore, do not infer the event solely from the `save` method name. If you need to guarantee a specific event branch, understand the new-entity detection rules in your Spring Data version or invoke the template operation explicitly.
 
-## 7. Listener nên làm gì?
+## 7. What Should a Listener Do?
 
-Lifecycle event phù hợp cho các tác vụ phụ trợ có ranh giới rõ ràng:
+Lifecycle events are suitable for auxiliary tasks with clear boundaries:
 
-- Ghi log thao tác insert/update với thông tin cần thiết.
-- Thu thập metric về số lần ghi hoặc thời gian xử lý.
-- Quan sát thay đổi để cập nhật một read model phụ trong cùng ứng dụng.
-- Kiểm tra quy tắc kỹ thuật trước khi ghi nếu event và API cho phép xử lý phù hợp.
-- Phát tín hiệu nội bộ cho thành phần khác sau khi thao tác hoàn tất.
+- Logging insert/update operations with the required details.
+- Collecting metrics on write counts or processing duration.
+- Observing changes to update a secondary read model within the same application.
+- Checking technical rules before writing if the event and API permit appropriate handling.
+- Emitting internal signals to other components after an operation completes.
 
-Tuy nhiên, không nên dồn toàn bộ nghiệp vụ vào listener. Một listener khó nhìn thấy trong luồng service có thể làm side effect trở nên khó truy vết. Những quy tắc bắt buộc quyết định thao tác có được phép hay không thường nên nằm trong service/domain layer hoặc cơ chế validation rõ ràng.
+However, do not put entire business workflows into listeners. A listener hidden from the service flow can make side effects hard to trace. Mandatory rules that decide whether an operation is permitted should usually live in the service/domain layer or in an explicit validation mechanism.
 
-### 7.1. Tránh gọi lại cùng template gây vòng lặp
+### 7.1. Avoid Calling the Same Template Again and Causing Loops
 
-Nếu listener nhận `AfterInsertEvent` rồi lại gọi `insert` trên cùng loại entity, thao tác mới có thể phát một `BeforeInsertEvent` và `AfterInsertEvent` khác, dẫn tới vòng lặp hoặc tạo thêm dữ liệu ngoài ý muốn.
+If a listener receives `AfterInsertEvent` and calls `insert` on the same entity type, the new operation may publish another `BeforeInsertEvent` and `AfterInsertEvent`, leading to a loop or unintended extra data.
 
-Ví dụ không nên làm:
+Example of what not to do:
 
 ```java
 @EventListener
 public void afterInsert(AfterInsertEvent event) {
-    // Không gọi insert cùng entity một cách vô điều kiện ở đây.
-    // Có thể kích hoạt chuỗi event lặp lại.
+    // Do not unconditionally call insert for the same entity here.
+    // May trigger a repeating chain of events.
 }
 ```
 
-Nếu cần tạo dữ liệu phụ, hãy xác định rõ điều kiện, idempotency key và giới hạn event được xử lý. Tốt hơn nữa, điều phối thao tác phụ trong service hoặc một handler chuyên biệt có kiểm soát vòng lặp.
+If you need to create secondary data, define clear conditions, an idempotency key, and limits on which events are processed. Even better, orchestrate secondary operations in a service or a dedicated handler with loop control.
 
-### 7.2. Giữ listener ngắn và idempotent
+### 7.2. Keep Listeners Short and Idempotent
 
-Một event có thể được phát lại trong một số kiến trúc hoặc quy trình retry ở tầng ứng dụng. Nếu listener tạo side effect bên ngoài như gửi thông báo hoặc gọi dịch vụ khác, cần thiết kế để xử lý lặp an toàn.
+An event may be re-emitted in certain architectures or application-level retry flows. If a listener produces external side effects such as sending notifications or calling another service, design it to handle repeated processing safely.
 
-Nên:
+You should:
 
-- Dùng ID entity và loại thao tác làm dữ liệu nhận diện sự kiện.
-- Tránh gửi thông báo không thể thu hồi chỉ vì một thao tác ghi thử nghiệm.
-- Đưa công việc nặng sang queue/worker khi cần, với cơ chế retry và deduplication rõ ràng.
-- Ghi log lỗi listener cùng ID thao tác để có thể điều tra.
+- Use the entity ID and operation type as event-identifying data.
+- Avoid sending irreversible notifications solely from a tentative write operation.
+- Offload heavy work to a queue/worker when needed, with clear retry and deduplication mechanisms.
+- Log listener errors along with the operation ID so they can be investigated.
 
-## 8. Đồng bộ, bất đồng bộ và exception của listener
+## 8. Synchronous, Asynchronous, and Listener Exceptions
 
-`ApplicationEventPublisher` chuyển event tới event multicaster của Spring. Với `SimpleApplicationEventMulticaster` mặc định không cấu hình executor, listener thường được gọi đồng bộ trên thread phát event. Nếu ứng dụng cấu hình executor hoặc dùng `@Async`, thời điểm hoàn tất listener và cách exception được truyền đi có thể thay đổi.
+`ApplicationEventPublisher` forwards events to Spring's event multicaster. With the default `SimpleApplicationEventMulticaster` without a configured executor, listeners are normally invoked synchronously on the thread that published the event. If the application configures an executor or uses `@Async`, listener completion timing and exception propagation can change.
 
-Điều này tạo ra hai điểm cần lưu ý:
+This creates two points to note:
 
-1. **Listener đồng bộ:** thời gian xử lý listener có thể nằm trong thời gian gọi insert/update. Nếu listener ném exception, exception có thể truyền ngược qua luồng publish; với event sau ghi, dữ liệu có thể đã được adapter cập nhật trước khi listener thất bại.
-2. **Listener bất đồng bộ:** thao tác ghi có thể trả về trước khi listener hoàn tất. Lỗi trong listener không nhất thiết được trả về cho caller ban đầu; cần cơ chế xử lý lỗi, retry và quan sát riêng.
+1. **Synchronous listeners:** listener execution time can be included in the insert/update call duration. If the listener throws an exception, the exception may propagate back through the publishing flow; for post-write events, data may already have been updated by the adapter before the listener fails.
+2. **Asynchronous listeners:** the write operation may return before the listener finishes. Errors in the listener are not necessarily returned to the original caller; separate error handling, retry, and observability mechanisms are needed.
 
-Không giả định mọi listener đều chạy async chỉ vì chúng là event. Hãy kiểm tra cấu hình multicaster và `@Async` của ứng dụng. Nếu listener thực hiện side effect quan trọng, cần xác định rõ điều gì xảy ra khi listener lỗi và ai chịu trách nhiệm retry.
+Do not assume all listeners run asynchronously just because they are events. Check the application's multicaster and `@Async` configuration. If a listener performs important side effects, define clearly what happens when the listener fails and who is responsible for retrying.
 
-## 9. Event không thay thế transaction hoặc durability
+## 9. Events Do Not Replace Transactions or Durability
 
-Sự kiện `AfterInsertEvent` và `AfterUpdateEvent` chỉ cho biết thao tác template tương ứng đã đi qua bước ghi adapter. Chúng không tự bảo đảm:
+`AfterInsertEvent` and `AfterUpdateEvent` only indicate that the corresponding template operation passed through the adapter write step. They do not automatically guarantee:
 
-- Dữ liệu đã được commit trong transaction.
-- Dữ liệu đã được flush xuống đĩa.
-- Dữ liệu đã được replicate tới mọi node.
-- Một side effect bên ngoài đã được thực hiện đúng một lần.
-- Thao tác có thể rollback nếu listener sau đó thất bại.
+- That data was committed in a transaction.
+- That data was flushed to disk.
+- That data was replicated to all nodes.
+- That an external side effect was executed exactly once.
+- That the operation can roll back if a subsequent listener fails.
 
-Với `MapKeyValueAdapter`, ghi dữ liệu thường chỉ làm thay đổi cấu trúc trong bộ nhớ của tiến trình. `AfterInsertEvent` được phát không làm Map trở thành kho bền vững; dữ liệu vẫn có thể mất khi tiến trình kết thúc.
+With `MapKeyValueAdapter`, writing data usually only modifies an in-memory structure within the process. Publishing `AfterInsertEvent` does not make the Map a durable store; data can still be lost when the process terminates.
 
-Nếu ứng dụng cần phát message chỉ khi transaction database commit, hãy dùng transaction event phù hợp của Spring và một transaction manager thực sự hỗ trợ transaction đó. Nếu cần bảo đảm đồng bộ giữa ghi dữ liệu và phát message, xem xét transactional outbox hoặc cơ chế tương đương mà backend hỗ trợ. Không dùng KeyValue lifecycle event như một cam kết atomic giữa hai hệ thống.
+If the application needs to publish a message only when a database transaction commits, use Spring's appropriate transaction event and a transaction manager that actually supports that transaction. If you need to guarantee synchronization between writing data and publishing a message, consider a transactional outbox or an equivalent mechanism supported by the backend. Do not use KeyValue lifecycle events as an atomic commitment between two systems.
 
-## 10. Kiểm thử thứ tự event
+## 10. Testing Event Ordering
 
-Một test có thể ghi lại tên event để xác nhận thứ tự phát:
+A test can record event names to verify publishing order:
 
 ```java
 import java.util.ArrayList;
@@ -268,51 +268,51 @@ class EventRecorder {
 }
 ```
 
-Trong test tích hợp, lấy `EventRecorder` và template từ cùng application context, xóa lịch sử event trước mỗi kịch bản, sau đó gọi insert hoặc update. Với cấu hình listener đồng bộ mặc định, có thể xác nhận thứ tự trước/sau trong cùng lời gọi.
+In an integration test, retrieve `EventRecorder` and the template from the same application context, clear the event history before each scenario, and then invoke insert or update. Under the default synchronous listener configuration, you can verify the before/after ordering within the same call.
 
-Đoạn mã là khung minh họa. Trong test chạy song song hoặc listener async, `ArrayList` không phù hợp làm recorder dùng chung; hãy dùng cấu trúc thread-safe, đồng bộ hóa hoặc chờ điều kiện hoàn tất. Cũng cần bảo đảm test thật sự đi qua `KeyValueTemplate` phát event, không thao tác trực tiếp với adapter.
+This snippet is an illustrative skeleton. In parallel tests or with async listeners, `ArrayList` is not suitable as a shared recorder; use a thread-safe structure, synchronization, or wait for a completion condition. Also ensure the test actually goes through the event-publishing `KeyValueTemplate`, rather than interacting directly with the adapter.
 
-Các kịch bản nên kiểm tra:
+Scenarios worth testing:
 
-1. Insert thành công phát `BeforeInsertEvent` trước `AfterInsertEvent`.
-2. Update thành công phát `BeforeUpdateEvent` trước `AfterUpdateEvent`.
-3. Adapter ném lỗi trong thao tác ghi: xác minh event trước đã phát và event sau không xuất hiện theo luồng thực tế.
-4. Listener sau ghi ném lỗi: xác minh trạng thái dữ liệu và exception mà caller nhận được.
-5. Listener async: xác minh cách chờ, retry và quan sát lỗi.
+1. Successful insert publishes `BeforeInsertEvent` before `AfterInsertEvent`.
+2. Successful update publishes `BeforeUpdateEvent` before `AfterUpdateEvent`.
+3. Adapter throws an error during the write operation: verify the before event was published and the after event does not appear according to the actual flow.
+4. Post-write listener throws an error: verify data state and the exception received by the caller.
+5. Async listener: verify waiting, retry, and error observability.
 
-## 11. Những lỗi thường gặp
+## 11. Common Pitfalls
 
-| Lỗi | Nguyên nhân | Cách xử lý |
+| Issue | Cause | Resolution |
 |---|---|---|
-| Không thấy event | Template không được kết nối publisher hoặc thao tác không đi qua template | Dùng bean Spring-managed và kiểm tra luồng gọi. |
-| Nhầm event insert với update | Không phân biệt thao tác template thực tế hoặc cách repository xác định entity mới | Kiểm tra nhánh insert/update trong phiên bản đang dùng. |
-| Event sau không xuất hiện | Adapter ghi lỗi hoặc luồng không tới bước phát event sau | Đọc exception và kiểm tra kết quả adapter. |
-| Listener làm thao tác ghi chậm | Listener đồng bộ thực hiện công việc nặng | Giữ listener ngắn hoặc chuyển việc nặng sang xử lý async có kiểm soát. |
-| Listener tạo vòng lặp | Listener gọi lại insert/update gây phát event mới | Dùng điều kiện, idempotency và tránh re-enter vô hạn. |
-| Caller nhận lỗi sau khi dữ liệu đã thay đổi | Listener đồng bộ sau ghi ném exception | Thiết kế side effect và xử lý lỗi riêng; không giả định rollback. |
-| Nhầm after event với commit | Event sau thao tác không đồng nghĩa transaction commit/durable write | Dùng transaction-aware mechanism hoặc outbox khi cần. |
+| Events not observed | Template is not wired with a publisher or operation bypasses template | Use a Spring-managed bean and inspect the call flow. |
+| Confusing insert and update events | Not distinguishing the actual template operation or how the repository detects new entities | Inspect the insert/update branch in the version being used. |
+| After event does not appear | Adapter write failed or flow did not reach the post-event step | Read the exception and check the adapter outcome. |
+| Listener slows down write operations | Synchronous listener performing heavy work | Keep listeners short or offload heavy work to controlled async processing. |
+| Listener causes a loop | Listener calls insert/update again, triggering new events | Use guards, idempotency, and avoid infinite re-entry. |
+| Caller receives an error after data changed | Synchronous post-write listener throws an exception | Design side effects and error handling separately; do not assume rollback. |
+| Confusing after event with commit | Post-operation event does not mean transaction commit/durable write | Use a transaction-aware mechanism or outbox when required. |
 
-## 12. Bài tập và checklist
+## 12. Exercises and Checklist
 
-**Bài 1 — Quan sát insert:** tạo listener cho `BeforeInsertEvent` và `AfterInsertEvent`; lưu một Person qua template và ghi lại thứ tự event.
+**Exercise 1 — Observe insert:** create listeners for `BeforeInsertEvent` and `AfterInsertEvent`; save a Person via the template and record the event order.
 
-**Bài 2 — Quan sát update:** cập nhật Person đã tồn tại; xác nhận cặp `BeforeUpdateEvent` và `AfterUpdateEvent` được phát.
+**Exercise 2 — Observe update:** update an existing Person; verify that the `BeforeUpdateEvent` and `AfterUpdateEvent` pair is published.
 
-**Bài 3 — So sánh repository save:** gọi `repository.save` với entity mới và entity đã tồn tại; quan sát event nào xuất hiện trong phiên bản/configuration đang dùng.
+**Exercise 3 — Compare repository save:** call `repository.save` with a new entity and an existing entity; observe which events appear in the current version/configuration.
 
-**Bài 4 — Listener lỗi:** tạo listener sau insert ném exception có chủ đích trong môi trường test; xác minh thao tác ghi đã thay đổi dữ liệu hay chưa và caller nhận lỗi thế nào.
+**Exercise 4 — Failing listener:** create a post-insert listener that intentionally throws an exception in a test environment; verify whether the write operation already modified data and how the caller receives the error.
 
-**Bài 5 — Async listener:** cấu hình listener bất đồng bộ, đo thời gian trả về của insert/update và thiết kế cách quan sát lỗi listener.
+**Exercise 5 — Async listener:** configure an asynchronous listener, measure the return time of insert/update, and design a way to observe listener errors.
 
-**Bài 6 — Độ bền:** chạy với Map adapter, nhận `AfterInsertEvent`, sau đó đóng và tạo context mới. Xác minh event không làm dữ liệu trong Map trở nên bền vững.
+**Exercise 6 — Durability:** run with the Map adapter, receive `AfterInsertEvent`, then close and create a new context. Verify that events do not make data in the Map durable.
 
-- [ ] Tôi phân biệt được `BeforeInsertEvent` và `AfterInsertEvent`.
-- [ ] Tôi phân biệt được `BeforeUpdateEvent` và `AfterUpdateEvent`.
-- [ ] Tôi biết event được phát quanh thao tác adapter của template.
-- [ ] Tôi đăng ký được listener bằng `@EventListener`.
-- [ ] Tôi hiểu repository `save` có thể chọn insert/update theo trạng thái entity.
-- [ ] Tôi kiểm tra được listener đồng bộ và bất đồng bộ.
-- [ ] Tôi không dùng lifecycle event thay cho transaction commit hoặc durability.
-- [ ] Tôi thiết kế listener ngắn, có kiểm soát lỗi và idempotency.
+- [ ] I can distinguish between `BeforeInsertEvent` and `AfterInsertEvent`.
+- [ ] I can distinguish between `BeforeUpdateEvent` and `AfterUpdateEvent`.
+- [ ] I know events are published around the template's adapter operations.
+- [ ] I can register listeners using `@EventListener`.
+- [ ] I understand repository `save` may choose insert/update depending on entity state.
+- [ ] I can test both synchronous and asynchronous listeners.
+- [ ] I do not use lifecycle events as a substitute for transaction commits or durability.
+- [ ] I design listeners to be short, with error control and idempotency.
 
-Lifecycle event giúp quan sát và mở rộng luồng ghi của Spring Data KeyValue. Hãy dùng event trước để xử lý những việc cần xảy ra trước thao tác adapter, event sau để phản ứng khi thao tác template hoàn tất, và luôn xác minh hành vi trên phiên bản cùng adapter thực tế. Transaction, độ bền dữ liệu và side effect liên hệ nhiều hệ thống cần cơ chế riêng; bản thân cặp event trước/sau không cung cấp các bảo đảm đó.
+Lifecycle events help observe and extend Spring Data KeyValue's write flow. Use before events to handle tasks that must occur prior to the adapter operation, use after events to react once the template operation completes, and always verify behavior on your actual version and adapter. Transactions, data durability, and cross-system side effects require dedicated mechanisms; the before/after event pair by itself does not provide those guarantees.

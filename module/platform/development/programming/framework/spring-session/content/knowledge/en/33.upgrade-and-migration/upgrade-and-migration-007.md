@@ -1,20 +1,20 @@
-# Thay đổi định dạng khóa, namespace, tên cookie và kế hoạch chuyển tiếp
+# Changing Key Formats, Namespaces, Cookie Names, and Transition Plans
 
-Spring Session cho phép nhiều instance dùng chung trạng thái phiên trong Redis, JDBC hoặc một kho lưu trữ tùy chỉnh. Khi nâng cấp ứng dụng, nhóm phát triển có thể cần đổi Redis namespace, định dạng key, tên bảng JDBC hoặc tên cookie. Những thay đổi này tác động tới các lớp khác nhau của đường đi session ID và dữ liệu phiên. Nếu gộp chúng thành một thay đổi duy nhất, ứng dụng có thể mất khả năng tìm session cũ, tạo phiên mới ngoài ý muốn, hoặc khiến các node đang chạy song song không hiểu dữ liệu của nhau.
+Spring Session allows multiple instances to share session state in Redis, JDBC, or a custom repository. When upgrading an application, development teams may need to change the Redis namespace, key format, JDBC table name, or cookie name. These changes affect different layers along the session ID and session data path. Bundling them into a single change can cause the application to lose the ability to locate old sessions, unintentionally create new sessions, or prevent coexisting nodes from understanding one another's data.
 
-Cần phân biệt rõ ba định danh:
+Clearly distinguish three identifiers:
 
-- **Session ID:** giá trị định danh phiên mà client gửi lại trong cookie hoặc header.
-- **Repository key/namespace:** cách Spring Session ánh xạ session ID thành key, hash hoặc row trong kho dữ liệu.
-- **Cookie name:** tên cookie mà browser dùng để gửi session ID về server.
+- **Session ID:** the session identifier value the client sends back in a cookie or header.
+- **Repository key/namespace:** how Spring Session maps a session ID to keys, hashes, or rows in the data store.
+- **Cookie name:** the cookie name the browser uses to send the session ID to the server.
 
-Đổi cookie name không tự chuyển dữ liệu trong Redis/JDBC. Đổi namespace không tự đổi cookie mà browser gửi. Đổi định dạng key có thể ảnh hưởng tới cách repository tìm metadata, attributes, index và TTL. Một kế hoạch migration an toàn phải giữ tương thích trong thời gian các phiên bản cùng chạy, bảo toàn thời hạn session, có cách xác minh dữ liệu và xác định trước điều kiện rollback.
+Changing the cookie name does not automatically migrate data in Redis/JDBC. Changing the namespace does not automatically change the cookie sent by browsers. Changing the key format can affect how the repository locates metadata, attributes, indexes, and TTLs. A safe migration plan must maintain compatibility while versions run concurrently, preserve session lifetimes, provide data verification, and define rollback criteria upfront.
 
-Bài này trình bày cách lập kế hoạch chuyển đổi cho Spring Session Servlet và Reactive, tập trung vào Redis/JDBC, cookie resolver, dual-read, dual-write có kiểm soát, lazy migration, cutover, cleanup và rollback.
+This lesson covers how to plan transitions for Spring Session Servlet and Reactive, focusing on Redis/JDBC, cookie resolvers, dual-read, controlled dual-write, lazy migration, cutover, cleanup, and rollback.
 
-## 1. Phân tách các lớp cần di chuyển
+## 1. Separating the Layers to Migrate
 
-Một session có thể đi qua nhiều lớp:
+A session traverses multiple layers:
 
 ~~~mermaid
 flowchart LR
@@ -26,71 +26,71 @@ flowchart LR
     S --> D[Session metadata and attributes]
 ~~~
 
-Mỗi thay đổi có phạm vi riêng:
+Each change has its own scope:
 
-| Thành phần | Ví dụ thay đổi | Ảnh hưởng trực tiếp |
+| Component | Example Change | Direct Impact |
 |---|---|---|
-| Cookie name | SESSION thành APPSESSION | Browser gửi session ID dưới tên mới |
-| Cookie scope | Domain/Path/SameSite | Browser có gửi cookie tới host/path/request hay không |
-| Session ID format | Định dạng ID do ứng dụng tùy chỉnh | Resolver và repository phải hiểu cùng giá trị |
-| Redis namespace | spring:session thành app:session:v2 | Prefix của key repository |
-| Redis key layout | Tổ chức metadata/attributes/index khác | Repository serialization và lookup |
-| JDBC table/schema | SPRING_SESSION thành APP_SESSION_V2 | SQL repository đọc/ghi bảng khác |
-| Attribute serialization | Java serialization sang JSON | Cách đọc payload đã lưu |
-| TTL policy | Thay max inactive interval | Thời gian session được giữ |
+| Cookie name | `SESSION` to `APPSESSION` | Browser sends the session ID under a new name |
+| Cookie scope | Domain/Path/SameSite | Whether the browser sends the cookie to a host/path/request |
+| Session ID format | Application-customized ID format | Resolver and repository must understand the same value |
+| Redis namespace | `spring:session` to `app:session:v2` | Repository key prefix |
+| Redis key layout | Different organization of metadata/attributes/indexes | Repository serialization and lookup |
+| JDBC table/schema | `SPRING_SESSION` to `APP_SESSION_V2` | SQL repository reads/writes a different table |
+| Attribute serialization | Java serialization to JSON | How stored payloads are read |
+| TTL policy | Changing max inactive interval | How long sessions are retained |
 
-Trước khi thay đổi, hãy ghi lại trạng thái hiện tại của từng lớp. Không suy ra tên Redis key hoặc tên cookie chỉ từ tên module hay tên ứng dụng; kiểm tra cấu hình thực tế của deployment đang chạy và tài liệu đúng phiên bản Spring Session.
+Before making changes, record the current state of every layer. Do not infer Redis key names or cookie names solely from module or application names; inspect the actual running deployment configuration and the documentation for your exact Spring Session version.
 
-## 2. Cookie name và repository namespace là hai hợp đồng khác nhau
+## 2. Cookie Name and Repository Namespace Are Two Separate Contracts
 
-Giả sử browser đang giữ cookie:
+Suppose the browser currently holds the cookie:
 
 ~~~http
 Cookie: SESSION=abc...
 ~~~
 
-Resolver đọc giá trị abc... rồi truyền ID cho repository. Repository có thể tìm dữ liệu trong Redis theo namespace hiện tại hoặc truy vấn JDBC table tương ứng.
+The resolver reads `abc...` and passes the ID to the repository. The repository looks up data in Redis under the current namespace or queries the corresponding JDBC table.
 
-Nếu chỉ đổi cookie name thành APPSESSION nhưng repository vẫn giữ nguyên namespace và key layout, dữ liệu session có thể vẫn được tìm thấy miễn là resolver nhận được cùng ID. Browser không tự đổi cookie name chỉ vì server được cấu hình mới; server phải phát Set-Cookie cho tên mới và có giai đoạn đọc cookie cũ nếu cần giữ phiên.
+If you change only the cookie name to `APPSESSION` while keeping the repository's namespace and key layout unchanged, session data can still be found as long as the resolver receives the same ID. Browsers do not automatically rename cookies just because the server is reconfigured; the server must issue `Set-Cookie` for the new name and maintain a phase that reads the old cookie if sessions must be preserved.
 
-Ngược lại, nếu đổi Redis namespace nhưng giữ cookie name SESSION, browser vẫn gửi cookie như trước nhưng repository mới có thể tìm không thấy ID trong namespace mới. Khi đó, người dùng có thể bị xem là chưa có session dù dữ liệu cũ vẫn còn trong Redis.
+Conversely, if you change the Redis namespace while keeping the cookie name `SESSION`, browsers still send the cookie as before, yet the new repository may fail to find the ID in the new namespace. Users may then be treated as having no session even though old data still exists in Redis.
 
-Bảng quyết định:
+Decision table:
 
-| Thay đổi | Có cần chuyển dữ liệu repository? | Có cần thay đổi resolver/cookie? |
+| Change | Requires migrating repository data? | Requires changing resolver/cookie? |
 |---|---|---|
-| Chỉ đổi cookie name, giữ ID và repository | Không | Có |
-| Chỉ đổi Redis namespace | Có, hoặc có adapter đọc namespace cũ | Không nhất thiết |
-| Chỉ đổi JDBC tableName | Có, hoặc có adapter đọc bảng cũ | Không nhất thiết |
-| Đổi session ID format | Thường cần migration/bridge | Có thể cần |
-| Đổi serializer | Cần reader tương thích hoặc chuyển payload | Không nhất thiết |
-| Đổi cookie scope | Không nhất thiết | Có, và cần kiểm tra browser |
+| Change only cookie name, keep ID and repository | No | Yes |
+| Change only Redis namespace | Yes, or an adapter reading the old namespace | Not necessarily |
+| Change only JDBC `tableName` | Yes, or an adapter reading the old table | Not necessarily |
+| Change session ID format | Usually needs migration/bridge | Possibly |
+| Change serializer | Needs compatible reader or payload conversion | Not necessarily |
+| Change cookie scope | Not necessarily | Yes, and requires browser testing |
 
-Không thực hiện đồng thời tất cả các thay đổi nếu chưa có kế hoạch tương thích. Chia migration thành các bước độc lập giúp biết chính xác lớp nào gây lỗi.
+Do not apply all changes simultaneously without a compatibility plan. Splitting the migration into independent steps reveals exactly which layer caused any failure.
 
-## 3. Kiểm kê cấu hình hiện tại trước migration
+## 3. Inventorying Current Configuration Before Migration
 
-Tạo một bản ghi cấu hình được duyệt cho release đang chạy. Ít nhất cần có:
+Create an approved configuration record for the running release. At minimum, include:
 
-- Spring Boot và Spring Session version.
-- Loại repository: Redis, JDBC hay custom.
-- Redis namespace, database/cluster và serializer.
-- Cấu trúc key/table đang dùng theo implementation thực tế.
-- JDBC tableName, schema, index và migration version.
+- Spring Boot and Spring Session versions.
+- Repository type: Redis, JDBC, or custom.
+- Redis namespace, database/cluster, and serializer.
+- Key/table structure used by the actual implementation.
+- JDBC `tableName`, schema, indexes, and migration version.
 - Cookie name, Path, Domain, Secure, HttpOnly, SameSite.
-- Session ID resolver: cookie hay header.
-- Max inactive interval và mọi absolute timeout riêng.
-- SaveMode/FlushMode nếu repository hỗ trợ.
-- Cơ chế expiration event, cleanup và index.
-- Số phiên bản ứng dụng có thể cùng chạy trong rollout.
-- Thời gian tối đa session có thể tồn tại.
-- Phiên bản rollback cần tiếp tục đọc được dữ liệu nào.
+- Session ID resolver: cookie or header.
+- Max inactive interval and any dedicated absolute timeout.
+- `SaveMode`/`FlushMode` if supported by the repository.
+- Expiration event, cleanup, and index mechanisms.
+- Number of application versions that may coexist during rollout.
+- Maximum lifetime a session can survive.
+- Which data a rollback version must continue reading.
 
-Không đọc trực tiếp hoặc thay đổi Redis key nội bộ bằng giả định về layout. Redis repository có thể dùng nhiều key cho session, attributes, expiration và index. Cấu trúc cụ thể phụ thuộc phiên bản và implementation.
+Do not read or modify internal Redis keys directly based on assumptions about layout. A Redis repository may use multiple keys for session, attributes, expiration, and indexes. Exact layouts depend on version and implementation.
 
-## 4. Phân biệt đổi namespace với đổi key format
+## 4. Distinguishing Namespace Changes from Key Format Changes
 
-Namespace thường là prefix giúp cô lập dữ liệu của một ứng dụng hoặc một nhóm session. Ví dụ:
+A namespace is usually a prefix that isolates data for an application or session group. For example:
 
 ~~~java
 @EnableRedisHttpSession(
@@ -100,7 +100,7 @@ class SessionRedisConfiguration {
 }
 ~~~
 
-Release mới có thể muốn dùng:
+A new release might want to use:
 
 ~~~java
 @EnableRedisHttpSession(
@@ -110,30 +110,30 @@ class SessionRedisConfiguration {
 }
 ~~~
 
-Đổi namespace có thể làm repository mới tìm kiếm ở một tập key khác. Dữ liệu namespace cũ không tự biến mất và cũng không tự xuất hiện trong namespace mới.
+Changing the namespace directs the new repository to search a different set of keys. Data in the old namespace does not disappear on its own, nor does it appear in the new namespace automatically.
 
-Định dạng key là cách repository tổ chức key con, hash field, expiration marker hoặc index. Đây là chi tiết có thể thay đổi giữa implementation hoặc phiên bản. Không tự tạo một migration script giả định chỉ cần đổi prefix cho mọi key; cần hiểu toàn bộ cấu trúc liên quan và semantics expiration.
+Key format is how the repository organizes subkeys, hash fields, expiration markers, or indexes. This is a detail that can change across implementations or versions. Do not write a migration script assuming you only need to swap a prefix on every key; you must understand all related structures and expiration semantics.
 
-Một namespace mới có thể giúp cô lập release hoặc môi trường, nhưng không tự bảo đảm payload tương thích. Nếu hai namespace chứa cùng session ID nhưng serializer khác nhau, repository vẫn có thể đọc lỗi.
+A new namespace helps isolate releases or environments, but does not by itself guarantee payload compatibility. If two namespaces hold the same session ID with different serializers, the repository can still fail to read.
 
-## 5. Đổi tên cookie mà giữ nguyên session ID
+## 5. Changing the Cookie Name While Keeping the Same Session ID
 
-Đây thường là migration ít rủi ro hơn đổi repository layout, nhưng cần xử lý browser đang giữ cookie cũ.
+This is usually a lower-risk migration than changing repository layouts, though browsers holding the old cookie must be handled.
 
-Giả sử:
+Suppose:
 
-- Cookie cũ: SESSION.
-- Cookie mới: APPSESSION.
-- Session ID không đổi.
-- Repository và serializer payload không đổi.
+- Old cookie: `SESSION`.
+- New cookie: `APPSESSION`.
+- Session ID remains unchanged.
+- Repository and payload serializer remain unchanged.
 
-Một resolver chuyển tiếp cần có hành vi:
+A transitional resolver must behave as follows:
 
-1. Nếu request có APPSESSION, ưu tiên ID từ cookie mới.
-2. Nếu không có APPSESSION nhưng có SESSION, đọc ID cũ.
-3. Khi phát hành cookie, ghi APPSESSION.
-4. Chỉ xóa cookie SESSION khi không còn node cũ cần nó và khi browser scope khớp.
-5. Không tạo hai session khác nhau cho cùng browser chỉ vì có hai cookie.
+1. If the request carries `APPSESSION`, prefer the ID from the new cookie.
+2. If `APPSESSION` is absent but `SESSION` is present, read the old ID.
+3. When issuing a cookie, write `APPSESSION`.
+4. Expire the `SESSION` cookie only when no old nodes still need it and browser scopes match.
+5. Do not create two distinct sessions for the same browser just because two cookies exist.
 
 Pseudo-logic:
 
@@ -152,39 +152,39 @@ expireOldCookie(response):
     write SESSION with Max-Age=0 and matching Path/Domain
 ~~~
 
-Spring Session có CookieHttpSessionIdResolver và CookieSerializer để xử lý cookie. Cấu hình serializer chuẩn thường có một cookie name. Nếu cần đọc đồng thời hai tên cookie, cần một resolver chuyển tiếp được thiết kế theo API phiên bản đang dùng hoặc một adapter ở lớp HTTP. Không chỉ phát thêm cookie bằng controller rồi cho rằng resolver sẽ đọc được cả hai.
+Spring Session provides `CookieHttpSessionIdResolver` and `CookieSerializer` for cookie handling. Standard serializer configurations normally support one cookie name. If you need to read two cookie names simultaneously, you need a transitional resolver built against your version's API or an HTTP-layer adapter. Do not simply emit an extra cookie from a controller assuming the resolver will read both.
 
-Nếu triển khai custom HttpSessionIdResolver, kiểm thử các trường hợp request chứa cả cookie cũ và mới, cookie rỗng, cookie trùng tên theo nhiều Path và response logout. Khi cả hai cookie cùng tồn tại, ưu tiên cookie mới theo một quy tắc cố định; không chọn ngẫu nhiên theo thứ tự header.
+If implementing a custom `HttpSessionIdResolver`, test requests containing both old and new cookies, empty cookies, duplicate cookies across multiple Paths, and logout responses. When both cookies exist, prioritize the new cookie deterministically; do not pick arbitrarily based on header order.
 
-## 6. Đừng xóa cookie cũ khi node cũ vẫn cần đọc nó
+## 6. Do Not Delete the Old Cookie While Old Nodes Still Need to Read It
 
-Trong rolling deployment, V1 có thể chỉ đọc SESSION còn V2 bridge đọc cả SESSION và APPSESSION. Nếu V2 phát APPSESSION rồi xóa SESSION ngay, request kế tiếp có thể được load balancer gửi tới V1. V1 không nhận ID và tạo session mới.
+During a rolling deployment, V1 may only read `SESSION` while the V2 bridge reads both `SESSION` and `APPSESSION`. If V2 emits `APPSESSION` and immediately deletes `SESSION`, the next request may be routed by the load balancer to V1. V1 will not recognize the ID and will create a new session.
 
-Vì vậy, chia cookie migration thành hai giai đoạn:
+Therefore, split cookie migration into two stages:
 
-- **Bridge stage:** V2 đọc cookie mới và cũ, nhưng trong thời gian V1 còn chạy vẫn giữ cookie cũ ở browser. V2 có thể phát cookie mới, song không xóa cookie cũ nếu V1 cần nó.
-- **Cutover stage:** sau khi mọi V1 đã được drain và không còn rollback về V1, bắt đầu hết hạn cookie cũ. Giữ reader cũ trong khoảng thời gian được xác định nếu session cũ hoặc client cũ còn có thể xuất hiện.
+- **Bridge stage:** V2 reads both new and old cookies, yet keeps the old cookie in the browser while V1 is still running. V2 may issue the new cookie, but must not delete the old cookie while V1 needs it.
+- **Cutover stage:** after all V1 nodes are drained and rollback to V1 is no longer possible, begin expiring the old cookie. Keep the old reader for a defined period if old sessions or old clients may still appear.
 
-Nếu rollback về V1 vẫn là mục tiêu, V2 phải tiếp tục bảo đảm V1 nhận được cookie mà nó hiểu. Có thể giữ cookie cũ song song trong thời gian rollback window, hoặc rollback về một bridge release có thể đọc cả hai.
+If rolling back to V1 remains a goal, V2 must continue ensuring V1 receives a cookie it understands. You can keep the old cookie alongside the new one during the rollback window, or roll back to a bridge release capable of reading both.
 
-Khi xóa cookie, tên, Path và Domain phải khớp cookie cũ. Cookie host-only phải được hết hạn dưới đúng host, không thêm Domain ngoài ý muốn. Cookie prefix __Host- yêu cầu Secure, Path=/ và không có Domain; không thay đổi các điều kiện đó khi phát header hết hạn.
+When deleting a cookie, the name, Path, and Domain must match the old cookie. A host-only cookie must be expired under the exact host without adding an unintended Domain. Cookies with the `__Host-` prefix require `Secure`, `Path=/`, and no `Domain`; do not alter those conditions when emitting an expiration header.
 
-## 7. Đổi Redis namespace: lựa chọn migration
+## 7. Changing the Redis Namespace: Migration Options
 
-Có bốn chiến lược thường gặp:
+There are four common strategies:
 
-| Chiến lược | Cách làm | Ưu điểm | Rủi ro/chi phí |
+| Strategy | Approach | Pros | Risks/Costs |
 |---|---|---|---|
-| Freeze and copy | Dừng ghi, copy dữ liệu, chuyển traffic | Dễ reasoning về nhất quán | Có downtime hoặc write pause |
-| Dual-read | Đọc namespace mới trước, fallback namespace cũ | Chuyển dần theo traffic | Cần xử lý migrate-on-read và race |
-| Dual-write | Ghi cả namespace cũ và mới | Hai kho có dữ liệu song song | Ghi một nơi thành công, nơi kia thất bại |
-| Lazy migration | Khi đọc thấy dữ liệu cũ thì ghi sang mới | Không cần copy toàn bộ ngay | Session ít hoạt động có thể còn ở namespace cũ lâu |
+| Freeze and copy | Halt writes, copy data, switch traffic | Easy to reason about consistency | Causes downtime or write pauses |
+| Dual-read | Read new namespace first, fall back to old namespace | Gradual traffic-driven migration | Must handle migrate-on-read and races |
+| Dual-write | Write both old and new namespaces | Both stores hold parallel data | One write can succeed while the other fails |
+| Lazy migration | When old data is read, write it to the new store | Avoids copying everything upfront | Infrequently active sessions stay in old namespace longer |
 
-Chọn chiến lược theo quy mô session, yêu cầu availability, khả năng downtime và cửa sổ rollback. Đừng chọn dual-write chỉ vì nghe có vẻ an toàn; nếu không có transaction phân tán, hai lần ghi không atomic.
+Choose a strategy based on session volume, availability requirements, downtime tolerance, and rollback window. Do not choose dual-write merely because it sounds safe; without distributed transactions, two writes are not atomic.
 
-## 8. Dual-read với fallback namespace cũ
+## 8. Dual-Read with Old Namespace Fallback
 
-Một repository bridge có thể tìm ở namespace mới trước, sau đó fallback sang namespace cũ:
+A bridge repository can look up the new namespace first, then fall back to the old namespace:
 
 ~~~text
 findById(id):
@@ -202,125 +202,125 @@ findById(id):
     return current-format session
 ~~~
 
-Đây là pseudocode. Việc migrate phải giữ:
+This is pseudocode. Migration must preserve:
 
-- Session ID, trừ khi có kế hoạch rotation riêng.
+- Session ID, unless a separate rotation plan applies.
 - Creation time.
 - Last accessed time.
 - Max inactive interval.
-- Tất cả attributes cần thiết.
-- SecurityContext và principal theo serializer tương thích.
-- Expiration semantics và TTL còn lại.
+- All required attributes.
+- `SecurityContext` and principal using a compatible serializer.
+- Expiration semantics and remaining TTL.
 
-Không copy một session đã hết hạn. Nếu oldRepository.findById đã áp dụng logical expiry, chỉ session hợp lệ mới được chuyển. Sau khi ghi namespace mới, kiểm tra bản ghi mới đọc lại được trước khi xóa bản cũ nếu yêu cầu bảo toàn phiên cao.
+Never copy an already-expired session. If `oldRepository.findById` already enforces logical expiry, only valid sessions are migrated. After writing to the new namespace, verify the new record can be read back before deleting the old copy when session preservation is critical.
 
-### Race khi hai request cùng migrate
+### Race When Two Requests Migrate Concurrently
 
-Hai request có thể cùng đọc một session cũ và cùng ghi sang namespace mới. Cần đảm bảo migration idempotent và không để một snapshot cũ ghi đè cập nhật mới hơn.
+Two requests may read an old session concurrently and attempt to write it to the new namespace. Ensure migration is idempotent and never lets an older snapshot overwrite a newer update.
 
-Có thể dùng:
+You can use:
 
-- Lock có TTL theo session ID, nếu thực sự cần và có fencing token.
-- Version/CAS ở storage.
-- Atomic script/transaction trong phạm vi một kho.
-- Ghi có điều kiện khi namespace mới chưa có session.
-- Re-read và merge theo chính sách được định nghĩa.
+- Per-session-ID TTL locks, if truly needed and paired with fencing tokens.
+- Storage-level version/CAS.
+- Atomic scripts/transactions within a single store.
+- Conditional writes when the new namespace does not yet hold the session.
+- Re-read and merge per a defined policy.
 
-Lock phân tán không có fencing có thể hết hạn trong lúc worker cũ vẫn chạy. Đừng dựa vào lock đơn giản như bằng chứng tuyệt đối không có writer cũ.
+Distributed locks without fencing can expire while a slow worker is still running. Do not rely on simple locks as absolute proof that no old writer exists.
 
-## 9. Lazy migration và session không hoạt động
+## 9. Lazy Migration and Inactive Sessions
 
-Lazy migration chuyển session khi có request đọc. Nó giảm công việc copy dữ liệu và tránh di chuyển session đã hết hạn. Tuy nhiên, session không được truy cập có thể còn nằm ở namespace cũ cho tới khi hết TTL.
+Lazy migration converts sessions when read by requests. It reduces data copying work and avoids migrating expired sessions. However, unaccessed sessions remain in the old namespace until their TTL expires.
 
-Quy trình:
+Workflow:
 
-1. Đọc namespace mới.
-2. Nếu không có, đọc namespace cũ.
-3. Nếu session cũ hợp lệ, tạo snapshot độc lập.
-4. Ghi snapshot vào namespace mới với TTL còn lại.
-5. Xác nhận ghi thành công.
-6. Chỉ sau đó xóa bản cũ theo chiến lược nhất quán.
-7. Đánh dấu metric migration outcome mà không ghi session ID.
+1. Read from the new namespace.
+2. If absent, read from the old namespace.
+3. If the old session is valid, take an independent snapshot.
+4. Write the snapshot to the new namespace with the remaining TTL.
+5. Confirm the write succeeded.
+6. Only then delete the old copy per a consistency strategy.
+7. Emit migration outcome metrics without logging the session ID.
 
-Không refresh TTL thành một khoảng đầy đủ mới nếu migration không đại diện cho hoạt động người dùng. Nếu session còn 5 phút, việc chuyển kho không nên tự động biến nó thành 30 phút trừ khi policy yêu cầu và hành vi được phê duyệt.
+Do not refresh the TTL to a fresh full interval if migration does not represent user activity. If a session has 5 minutes left, moving stores must not automatically turn it into 30 minutes unless policy requires it and the behavior is approved.
 
-Với session có absolute timeout riêng, giữ cả mốc tuyệt đối. Nếu chỉ lưu maxInactiveInterval mà không lưu mốc absolute expiration, migration có thể vô tình kéo dài phiên vượt giới hạn bảo mật.
+For sessions with a dedicated absolute timeout, preserve the absolute deadline as well. Storing only `maxInactiveInterval` without the absolute expiration timestamp can accidentally extend a session past its security limit.
 
-## 10. Dual-write và trạng thái ghi không chắc chắn
+## 10. Dual-Write and Uncertain Write States
 
-Dual-write gửi cùng thay đổi tới hai repository. Một tình huống:
+Dual-write sends the same change to two repositories. Consider one scenario:
 
-- Ghi namespace cũ thành công.
-- Ghi namespace mới timeout.
-- Ứng dụng không biết lệnh mới đã commit hay chưa.
-- Request retry có thể ghi lại snapshot cũ.
+- Write to the old namespace succeeds.
+- Write to the new namespace times out.
+- The application does not know whether the new command committed.
+- A request retry may overwrite with a stale snapshot.
 
-Hoặc chiều ngược lại: namespace mới thành công nhưng namespace cũ lỗi. V1 và V2 sau đó nhìn thấy dữ liệu khác nhau.
+Or the reverse: the new namespace succeeds while the old namespace fails. V1 and V2 subsequently see different data.
 
-Nếu bắt buộc dual-write:
+If dual-write is unavoidable:
 
-- Chọn một nguồn authoritative.
-- Định nghĩa thứ tự ghi.
-- Có version cho session snapshot.
-- Ghi nhận kết quả từng đích riêng.
-- Có retry idempotent và reconciliation.
-- Không trả success nếu contract yêu cầu cả hai nơi phải đồng bộ mà một nơi thất bại.
-- Có cơ chế xử lý partial failure và trạng thái unknown.
-- Không xóa nguồn cũ trước khi xác nhận nguồn mới.
+- Designate one authoritative source.
+- Define a strict write order.
+- Version session snapshots.
+- Record the outcome for each target separately.
+- Implement idempotent retries and reconciliation.
+- Do not return success if the contract requires both stores to stay synchronized and one fails.
+- Handle partial failures and unknown outcomes explicitly.
+- Never delete the old source before verifying the new source.
 
-Không thể tạo transaction atomic giữa hai Redis cluster hoặc giữa Redis và JDBC chỉ bằng cách gọi hai save liên tiếp. Nếu cần tính nhất quán mạnh, cân nhắc freeze/copy, adapter một nguồn authoritative hoặc một quy trình migration có write barrier.
+You cannot achieve an atomic transaction across two Redis clusters or between Redis and JDBC simply by calling `save` twice in sequence. When strong consistency is required, consider freeze/copy, a single-authoritative adapter, or a migration flow with a write barrier.
 
-## 11. Giữ TTL và expiration khi chuyển dữ liệu Redis
+## 11. Preserving TTL and Expiration When Moving Redis Data
 
-TTL là phần của dữ liệu session. Copy payload mà bỏ TTL có thể tạo session tồn tại vô hạn. Copy với TTL mới đầy đủ có thể kéo dài session ngoài ý muốn.
+TTL is part of session data. Copying payloads without TTL can create immortal sessions. Copying with a fresh full TTL can unintentionally extend sessions.
 
-Khi chuyển Redis key trực tiếp, cần cân nhắc:
+When moving Redis keys directly, consider:
 
-- Lấy TTL còn lại, không chỉ max inactive interval ban đầu.
-- Phân biệt key không tồn tại, key không có expiration và key đã hết hạn.
-- Dùng độ chính xác phù hợp, ví dụ PTTL khi cần milliseconds.
-- Không chuyển key đã hết hạn.
-- Bảo toàn expiration marker và index phụ trợ theo repository layout.
-- Kiểm tra cleanup/event semantics ở namespace mới.
-- Tránh race khi TTL giảm trong lúc copy.
+- Fetching remaining TTL, not just the initial max inactive interval.
+- Distinguishing missing keys, keys with no expiration, and expired keys.
+- Using appropriate precision, such as `PTTL` when milliseconds are needed.
+- Never migrating already-expired keys.
+- Preserving expiration markers and auxiliary indexes per the repository layout.
+- Checking cleanup/event semantics in the new namespace.
+- Avoiding races as TTL counts down during copying.
 
-Với migration ở tầng Session API, tính TTL còn lại từ metadata có thể dễ kiểm soát hơn, nhưng cần đồng hồ nhất quán và semantics lastAccessedTime chính xác. Với migration raw Redis key, phải hiểu mọi key liên quan mà repository sử dụng ở phiên bản hiện tại.
+When migrating at the Session API layer, computing remaining TTL from metadata can be easier to control, but requires synchronized clocks and accurate `lastAccessedTime` semantics. When migrating raw Redis keys, you must understand every related key used by the repository in the current version.
 
-Không dùng lệnh đổi prefix đơn giản cho toàn bộ key nếu một key có cấu trúc khác hoặc chứa index phụ trợ. Chạy thử trên bản sao dữ liệu và so sánh số key/session trước khi áp dụng production.
+Do not run a simple prefix-rename script across all keys if some keys have different structures or hold auxiliary indexes. Test on a data copy and compare key/session counts before applying to production.
 
-## 12. Migration JDBC: tableName, schema và transaction
+## 12. JDBC Migration: `tableName`, Schema, and Transactions
 
-Với Spring Session JDBC, đổi tableName hoặc schema khiến repository mới truy vấn tập bảng khác. Dữ liệu cũ vẫn tồn tại nhưng không được tìm thấy bởi cấu hình mới.
+With Spring Session JDBC, changing `tableName` or the schema points the new repository at a different set of tables. Old data still exists, yet goes unseen by the new configuration.
 
-Một chiến lược expand-contract:
+An expand-contract strategy:
 
-1. Tạo bảng/schema mới tương thích với code bridge.
-2. Giữ bảng cũ cho V1 và rollback.
-3. Triển khai bridge đọc bảng mới trước, fallback bảng cũ.
-4. Chuyển session hợp lệ sang bảng mới trong transaction.
-5. Xác minh row metadata và attributes.
-6. Sau khi tất cả node đã dùng bảng mới, chuyển writer sang bảng mới.
-7. Chỉ xóa bảng cũ sau khi hết session cũ và rollback window.
+1. Create new tables/schemas compatible with the bridge code.
+2. Retain the old tables for V1 and rollback.
+3. Deploy the bridge to read the new tables first, falling back to the old tables.
+4. Migrate valid sessions to the new tables inside transactions.
+5. Verify metadata and attribute rows.
+6. After all nodes use the new tables, switch writers to the new tables.
+7. Drop the old tables only after old sessions expire and the rollback window closes.
 
-Schema cụ thể phụ thuộc phiên bản Spring Session JDBC và database vendor. Không tự đoán cột hoặc kiểu dữ liệu; dùng schema được tài liệu hoặc migration script đúng phiên bản cung cấp.
+Exact schemas depend on the Spring Session JDBC version and database vendor. Do not guess column names or data types; use the schema provided by the documentation or migration scripts for your exact version.
 
-Nếu chuyển một session gồm row metadata và nhiều row attributes, dùng transaction để tránh trạng thái nửa chừng. Giữ nguyên expiration time, creation time, last access và max inactive interval. Index và foreign key phải được tạo trước khi traffic chuyển sang bảng mới.
+When moving a session consisting of one metadata row and multiple attribute rows, use transactions to avoid half-written states. Preserve expiration time, creation time, last access time, and max inactive interval. Indexes and foreign keys must be in place before traffic shifts to the new tables.
 
-Dùng tài khoản migration có quyền DDL riêng. Runtime account chỉ cần quyền DML tối thiểu. Không để từng application node tự chạy DDL cạnh tranh khi khởi động.
+Use a dedicated migration account with DDL privileges. Runtime accounts should hold only minimal DML privileges. Never let individual application nodes run competing DDL at startup.
 
-## 13. Thay đổi định dạng key hoặc serializer
+## 13. Changing Key Formats or Serializers
 
-Đổi key layout và đổi serializer là hai việc riêng nhưng thường liên quan.
+Changing key layout and changing serializers are separate tasks, though often related.
 
-Ví dụ:
-- Key cũ dùng namespace prefix và một kiểu cấu trúc hash.
-- Key mới dùng prefix có version hoặc layout khác.
-- Attribute payload chuyển từ Java serialization sang JSON.
-- Một class principal đổi package hoặc cấu trúc.
+For example:
+- Old keys use a namespace prefix and one hash layout.
+- New keys use a versioned prefix or a different layout.
+- Attribute payloads move from Java serialization to JSON.
+- A principal class changes package or structure.
 
-Một reader bridge cần xác định format theo cách rõ ràng. Có thể dùng version prefix, metadata field hoặc envelope chứa schema version. Tránh thử deserialize tuần tự bằng nhiều serializer rồi bỏ qua mọi exception; điều đó có thể che dữ liệu hỏng và tạo đường xử lý khó kiểm soát.
+A bridge reader must identify formats deterministically. You can use a version prefix, metadata field, or an envelope containing the schema version. Avoid trying multiple serializers sequentially while swallowing all exceptions; that can mask corrupted data and create hard-to-control code paths.
 
-Ví dụ envelope JSON:
+Example JSON envelope:
 
 ~~~json
 {
@@ -336,33 +336,33 @@ Ví dụ envelope JSON:
 }
 ~~~
 
-Đây là minh họa cấu trúc, không phải định dạng wire chuẩn của Spring Session. Không tự thay payload repository bằng JSON như trên nếu implementation mong đợi một format khác. Hãy dùng serializer/repository adapter được thiết kế rõ ràng.
+This illustrates structure only, not Spring Session's standard wire format. Do not replace repository payloads with JSON like the above if the implementation expects a different format. Use a clearly designed serializer/repository adapter.
 
-Với Java serialization, class name, package, hierarchy và serialVersionUID có thể ảnh hưởng khả năng đọc dữ liệu cũ. Hãy giữ fixture từ release trước và kiểm thử bằng artifact mới. Không coi serialVersionUID bằng nhau là bảo đảm mọi thay đổi đều tương thích.
+With Java serialization, class names, packages, hierarchies, and `serialVersionUID` can affect readability of old data. Retain fixtures from the previous release and test with the new artifact. Do not treat matching `serialVersionUID` values as a guarantee that every change is compatible.
 
-## 14. Chuyển session ID format
+## 14. Changing the Session ID Format
 
-Đổi session ID format có thể ảnh hưởng cookie, resolver, repository key và mọi tích hợp lưu ID bên ngoài. Cần phân biệt ID format với key prefix.
+Changing the session ID format can affect cookies, resolvers, repository keys, and any external integrations storing IDs. Distinguish ID format from key prefix.
 
-Ví dụ:
-- ID cũ là chuỗi opaque ngẫu nhiên.
-- ID mới thêm version prefix hoặc encode theo định dạng khác.
+For example:
+- Old IDs are random opaque strings.
+- New IDs add a version prefix or use a different encoding.
 
-Không chuyển ID bằng cách thay chuỗi tùy tiện nếu ID cũ có thể đã được phát cho browser. Trong giai đoạn chuyển tiếp, resolver/repository bridge có thể cần nhận diện cả hai định dạng.
+Do not transform IDs via arbitrary string manipulation when old IDs may already have been issued to browsers. During transition, the resolver/repository bridge may need to recognize both formats.
 
-Nếu ID được rotate:
-- Sinh ID mới bằng nguồn ngẫu nhiên an toàn.
-- Chuyển attributes và metadata.
-- Thu hồi ID cũ.
-- Phát cookie mới.
-- Đảm bảo mọi node đều hiểu ID mới.
-- Kiểm tra session fixation protection không bị bỏ qua.
+If IDs are rotated:
+- Generate new IDs using a cryptographically secure random source.
+- Copy attributes and metadata.
+- Revoke the old ID.
+- Issue a new cookie.
+- Ensure every node understands the new ID.
+- Verify session fixation protection is not bypassed.
 
-Không dùng session ID cũ làm key phụ lâu dài nếu nó đã bị thu hồi. Nếu cần mapping old-to-new trong migration, bảo vệ mapping như credential nhạy cảm, đặt TTL ngắn và không log mapping.
+Do not retain the old session ID long-term as a secondary key once revoked. If an old-to-new mapping is needed during migration, protect the mapping like a sensitive credential, give it a short TTL, and never log it.
 
-## 15. Kế hoạch chuyển tiếp theo bridge release
+## 15. Transition Plan Using a Bridge Release
 
-Một kế hoạch rolling deployment thường an toàn hơn nếu có một release trung gian chỉ mở rộng khả năng đọc:
+A rolling deployment plan is generally safer when an intermediate release first expands reading capability:
 
 ~~~mermaid
 flowchart TD
@@ -375,19 +375,19 @@ flowchart TD
     G --> H[V3: remove legacy reader]
 ~~~
 
-Diễn giải:
+Explanation:
 
-- V1 chỉ hiểu hợp đồng cũ.
-- V2 bridge hiểu cả cũ và mới nhưng vẫn ghi định dạng cũ khi V1 còn hoạt động.
-- Sau khi V1 được drain, bật writer mới bằng feature flag hoặc cấu hình release.
-- Reader mới tiếp tục hỗ trợ dữ liệu cũ trong suốt thời gian session cũ còn tồn tại.
-- V3 chỉ bỏ reader cũ sau khi hết session cũ và rollback window.
+- V1 understands only the old contract.
+- The V2 bridge understands both old and new, yet still writes the old format while V1 remains active.
+- After V1 is drained, enable the new writer via a feature flag or release configuration.
+- The new reader continues supporting old data for as long as old sessions survive.
+- V3 removes the old reader only after old sessions expire and the rollback window closes.
 
-Nếu không thể có bridge release, cần cân nhắc maintenance window, yêu cầu đăng nhập lại có kế hoạch hoặc tách nhóm traffic. Không đưa binary mới ghi dữ liệu không tương thích vào cụm khi node cũ vẫn có thể nhận request.
+If a bridge release is not feasible, consider a maintenance window, planned re-login, or traffic segmentation. Never introduce a new binary writing incompatible data into a cluster while old nodes can still receive requests.
 
-## 16. Cấu hình theo feature flag và thứ tự cutover
+## 16. Feature-Flag Configuration and Cutover Ordering
 
-Tách các quyết định thành flag/cấu hình độc lập:
+Split decisions into independent flags/configurations:
 
 ~~~yaml
 app:
@@ -398,83 +398,83 @@ app:
     accept-legacy-cookie: true
 ~~~
 
-Đây là cấu hình minh họa thuộc ứng dụng, không phải property chuẩn Spring Boot. Feature flag nên được quản lý tập trung và có giá trị mặc định an toàn.
+This is an illustrative application configuration, not standard Spring Boot properties. Feature flags should be centrally managed with safe defaults.
 
-Một trình tự cutover:
+A cutover sequence:
 
-1. Deploy bridge code với đọc cũ/mới, ghi cũ.
-2. Xác nhận tất cả node chạy bridge.
-3. Drain node cũ và kiểm tra load balancer không còn route tới chúng.
-4. Bật ghi namespace mới.
-5. Bật phát cookie mới theo chính sách.
-6. Theo dõi lookup miss, migration success, save failure và cookie adoption.
-7. Duy trì reader cũ.
-8. Sau thời gian session cũ tối đa và rollback window, dọn dữ liệu cũ.
-9. Release sau mới loại bỏ code đọc legacy.
+1. Deploy bridge code with old/new reading and old writing.
+2. Confirm all nodes are running the bridge.
+3. Drain old nodes and confirm the load balancer no longer routes to them.
+4. Enable writing to the new namespace.
+5. Enable emitting the new cookie per policy.
+6. Monitor lookup misses, migration success, save failures, and cookie adoption.
+7. Keep the old reader active.
+8. After maximum old session lifetime and the rollback window pass, clean up old data.
+9. Remove legacy reading code only in a subsequent release.
 
-Không bật nhiều flag cùng lúc nếu chưa xác định tác động. Bật writer mới trước khi mọi node tương thích là nguyên nhân phổ biến khiến session mất theo node.
+Do not flip multiple flags simultaneously without understanding their impact. Enabling the new writer before all nodes are compatible is a common cause of per-node session loss.
 
-## 17. Rollback phải tính cả dữ liệu và cookie
+## 17. Rollback Must Account for Both Data and Cookies
 
-Rollback binary không tự khôi phục Redis/JDBC data hoặc cookie browser đã nhận.
+Rolling back a binary does not automatically restore Redis/JDBC data or cookies already received by browsers.
 
-| Trạng thái hiện tại | Rollback về V1 có an toàn? | Điều kiện |
+| Current State | Safe to Roll Back to V1? | Conditions |
 |---|---|---|
-| V2 chỉ đọc format mới, chưa ghi | Thường có | V1 vẫn đọc nguồn cũ |
-| V2 dual-read, vẫn ghi nguồn cũ | Có thể | Cookie cũ còn được phát và repository cũ được giữ |
-| V2 đã ghi namespace mới | Không trực tiếp | V1 cần bridge hoặc dữ liệu phải được chuyển ngược |
-| Browser chỉ còn cookie mới | Không | V1 phải đọc cookie mới hoặc cookie cũ được khôi phục |
-| JDBC schema đã xóa cột/bảng cũ | Không | Phải khôi phục schema tương thích trước |
-| Serializer mới ghi payload cũ không đọc được | Không | Cần reader bridge hoặc chuyển đổi payload |
-| Cookie cũ và mới cùng tồn tại | Có thể | V1 vẫn nhận được cookie cũ và ID trỏ tới dữ liệu nó hiểu |
+| V2 reads new format only, has not written yet | Usually yes | V1 still reads the old source |
+| V2 dual-reads, still writes old source | Possible | Old cookies are still issued and old repository is intact |
+| V2 has written to new namespace | Not directly | V1 needs a bridge or data must be reverse-migrated |
+| Browser holds only the new cookie | No | V1 must read the new cookie or old cookie must be restored |
+| JDBC schema dropped old columns/tables | No | Compatible schema must be restored first |
+| New serializer wrote payloads V1 cannot read | No | Needs reader bridge or payload conversion |
+| Both old and new cookies exist | Possible | V1 still receives the old cookie and ID points to data it understands |
 
-Trước cutover, viết rollback runbook cụ thể:
+Before cutover, write a concrete rollback runbook:
 
 - Binary rollback target.
-- Repository namespace/table mà binary đó đọc.
-- Cookie name mà resolver chấp nhận.
-- Serializer/format mà binary đó đọc.
-- Dữ liệu mới đã được ghi chưa.
-- Cách chuyển dữ liệu mới về nguồn cũ nếu cần.
-- Điều kiện phải invalidate session và yêu cầu login lại.
-- Người chịu trách nhiệm quyết định rollback.
+- Repository namespace/table that binary reads.
+- Cookie name that its resolver accepts.
+- Serializer/format that binary reads.
+- Whether new data has been written.
+- How to migrate new data back to the old store if needed.
+- Conditions requiring session invalidation and re-login.
+- Who owns the rollback decision.
 
-Nếu session mới không tương thích với V1, rollback an toàn có thể là đưa bridge release trở lại, hoặc invalidate các session không thể đọc và yêu cầu xác thực lại. Không giả vờ giữ session khi dữ liệu không thể khôi phục an toàn.
+If new sessions are incompatible with V1, a safe rollback may mean restoring the bridge release, or invalidating unreadable sessions and requiring re-authentication. Never pretend to preserve sessions when data cannot be safely restored.
 
-## 18. Bảo toàn thời hạn và chính sách session
+## 18. Preserving Lifetimes and Session Policies
 
-Migration không được vô tình kéo dài session. Khi copy một phiên, cần bảo toàn:
+Migration must never unintentionally extend sessions. When copying a session, preserve:
 
 - Creation time.
 - Last accessed time.
 - Max inactive interval.
 - Remaining TTL.
-- Absolute expiration nếu ứng dụng có.
-- SecurityContext và thông tin cần thiết.
-- Trạng thái invalidated hoặc expired.
+- Absolute expiration if used by the application.
+- `SecurityContext` and required details.
+- Invalidated or expired state.
 
-Nếu migration xảy ra khi người dùng đang hoạt động, lastAccessedTime có thể được cập nhật đồng thời. Cần có chính sách xác định snapshot nào thắng và không để migration ghi đè một thay đổi mới hơn.
+If migration occurs while the user is active, `lastAccessedTime` may be updated concurrently. Define a policy for which snapshot wins and prevent migration from overwriting a newer change.
 
-Không đặt TTL mới bằng maxInactiveInterval đầy đủ nếu session đã sống được một phần thời gian. Tính remaining TTL theo metadata và clock có kiểm soát. Nếu key cũ không có TTL do dữ liệu lỗi hoặc cấu hình cũ, không tự gán TTL vô hạn; xử lý theo chính sách đã được phê duyệt.
+Do not set the new TTL to the full `maxInactiveInterval` when the session has already lived part of its lifetime. Calculate remaining TTL using metadata and controlled clocks. If an old key has no TTL due to corrupted data or legacy configuration, do not assign an infinite TTL; handle it per an approved policy.
 
-## 19. Session attributes và SecurityContext
+## 19. Session Attributes and SecurityContext
 
-Không chỉ chuyển metadata. Các attributes có thể bao gồm:
-- Locale, theme hoặc lựa chọn giao diện.
-- ID giỏ hàng hoặc trạng thái workflow.
-- Principal và SecurityContext.
-- OAuth2 authorization request hoặc trạng thái đăng nhập tùy tích hợp.
-- Dữ liệu do thư viện framework thêm.
+Do not migrate metadata alone. Attributes may include:
+- Locale, theme, or UI preferences.
+- Cart IDs or workflow state.
+- Principal and `SecurityContext`.
+- OAuth2 authorization requests or integration-specific login state.
+- Data added by framework libraries.
 
-Tạo inventory các attribute name và type. Với payload có class riêng, kiểm tra compatibility giữa artifact cũ/mới. Nếu class đã bị xóa hoặc đổi package, có thể cần DTO chuyển đổi hoặc buộc re-authentication.
+Inventory attribute names and types. For payloads with custom classes, check compatibility across old/new artifacts. If a class was removed or moved to another package, you may need a conversion DTO or forced re-authentication.
 
-Không chuyển một SecurityContext lỗi hoặc không xác minh được rồi tiếp tục cấp quyền. Nếu không đọc được principal/authorities một cách tin cậy, invalidate session và yêu cầu đăng nhập lại theo chính sách.
+Never migrate a broken or unverifiable `SecurityContext` and continue granting access. If principal/authorities cannot be read reliably, invalidate the session and require re-login per policy.
 
-Không lưu entity nghiệp vụ lớn chỉ để tiện migration. Session nên chứa dữ liệu nhỏ, ổn định và có thể chuyển đổi.
+Do not store large business entities merely for migration convenience. Sessions should hold small, stable, migratable data.
 
-## 20. Quan sát migration mà không lộ session ID
+## 20. Observing Migration Without Exposing Session IDs
 
-Metrics nên dùng dimension có cardinality thấp:
+Metrics should use low-cardinality dimensions:
 
 ~~~text
 spring_session_migration_total{
@@ -491,158 +491,158 @@ spring_session_migration_duration_seconds_bucket{
 }
 ~~~
 
-Có thể đo:
-- Số session đọc từ namespace cũ.
-- Số session đọc từ namespace mới.
-- Số lần lazy migration thành công/thất bại.
-- Số partial dual-write.
-- Số lookup miss.
-- Số lỗi serialization.
-- Số cookie cũ/mới được nhận, nếu đếm mà không log giá trị.
+Measurements to track:
+- Sessions read from the old namespace.
+- Sessions read from the new namespace.
+- Successful/failed lazy migrations.
+- Partial dual-writes.
+- Lookup misses.
+- Serialization errors.
+- Old/new cookies received, counted without logging values.
 - Remaining TTL distribution.
-- Tỷ lệ session bị buộc re-authentication.
+- Rate of sessions forced to re-authenticate.
 
-Không dùng session ID, user ID, cookie value hoặc raw key làm metric label. Log có thể ghi traceId/requestId, migration phase, source/target, outcome, duration và application version. Nếu cần fingerprint, chỉ dùng HMAC có quản lý khóa, retention ngắn và không đưa vào metric.
+Never use session IDs, user IDs, cookie values, or raw keys as metric labels. Logs may record `traceId`/`requestId`, migration phase, source/target, outcome, duration, and application version. If a fingerprint is needed, use a key-managed HMAC with short retention and keep it out of metrics.
 
-## 21. Kiểm thử trước khi cutover
+## 21. Testing Before Cutover
 
-Dùng fixture session từ release cũ. Fixture nên bao gồm:
-- Session chỉ có metadata.
-- Session có attributes ứng dụng.
-- Session có SecurityContext/principal.
-- Session gần hết TTL.
-- Session đã hết hạn.
-- Session có collection/object lồng nhau.
-- Session có payload serialization cũ.
-- Session có cookie cũ và cookie mới trong request test.
+Use session fixtures from the previous release. Fixtures should include:
+- Metadata-only sessions.
+- Sessions with application attributes.
+- Sessions with `SecurityContext`/principal.
+- Sessions close to TTL expiration.
+- Expired sessions.
+- Sessions with nested collections/objects.
+- Sessions with old serialization payloads.
+- Requests carrying both old and new cookies in test cases.
 
-Ma trận kiểm thử:
+Testing matrix:
 
-| Người ghi | Người đọc | Kết quả cần xác nhận |
+| Writer | Reader | Outcome to Confirm |
 |---|---|---|
-| V1 | V1 | Baseline cũ |
-| V1 | V2 bridge | Đọc được session cũ |
-| V2 bridge | V1 | V1 đọc được nếu V2 còn ghi format cũ |
-| V2 writer | V2 | Đọc lại đúng format mới |
-| V2 writer | V1 rollback | Chỉ pass nếu tương thích đã được chứng minh |
-| Cookie cũ | V2 resolver | Resolver fallback đúng |
-| Cookie mới | V2 resolver | Resolver ưu tiên cookie mới |
-| Cookie cũ + mới | V2 resolver | Quy tắc ưu tiên ổn định |
-| Logout | Cả hai version | Session bị thu hồi và cookie được xử lý đúng |
-| Expired session | V2 migration | Không chuyển session đã hết hạn |
+| V1 | V1 | Old baseline |
+| V1 | V2 bridge | Reads old sessions cleanly |
+| V2 bridge | V1 | V1 reads cleanly while V2 still writes old format |
+| V2 writer | V2 | Reads new format accurately |
+| V2 writer | V1 rollback | Passes only if compatibility is proven |
+| Old cookie | V2 resolver | Resolver falls back properly |
+| New cookie | V2 resolver | Resolver prefers new cookie |
+| Old + new cookies | V2 resolver | Deterministic precedence rule |
+| Logout | Both versions | Session revoked and cookies handled properly |
+| Expired session | V2 migration | Expired sessions are not migrated |
 
-Kiểm thử trên Redis/JDBC thật với namespace/schema production-like. Mock repository không phát hiện mọi vấn đề key layout, TTL hoặc transaction.
+Test against real Redis/JDBC with production-like namespaces/schemas. Mock repositories do not uncover all key layout, TTL, or transaction issues.
 
-## 22. Kiểm thử cookie migration
+## 22. Testing Cookie Migration
 
-Nếu đổi cookie name, kiểm tra:
-- Browser có thể gửi cookie cũ.
-- Resolver bridge đọc được cookie cũ.
-- Resolver ưu tiên cookie mới khi cả hai có mặt.
-- Response phát cookie mới với Secure, HttpOnly, SameSite, Path và Domain đúng.
-- Trong mixed rollout, cookie cũ chưa bị xóa khi node V1 còn cần.
-- Khi cutover hoàn tất, response hết hạn cookie cũ đúng scope.
-- Cookie cũ sau khi hết hạn không tạo lại session.
-- Cookie mới tham chiếu tới session trong repository đúng namespace.
+If changing the cookie name, verify:
+- Browsers can send the old cookie.
+- The bridge resolver reads the old cookie.
+- The resolver prefers the new cookie when both are present.
+- Responses issue the new cookie with accurate `Secure`, `HttpOnly`, `SameSite`, `Path`, and `Domain`.
+- During mixed rollout, the old cookie is not deleted while V1 nodes still need it.
+- Once cutover completes, responses expire the old cookie with the matching scope.
+- An expired old cookie does not recreate a session.
+- The new cookie references a session in the repository under the right namespace.
 
-Không log cookie value trong test. Có thể dùng marker giả lập trong test harness và kiểm tra redaction.
+Never log cookie values in tests. Use synthetic markers in test harnesses and verify redaction.
 
-## 23. Kiểm thử Redis/JDBC migration
+## 23. Testing Redis/JDBC Migration
 
-Với Redis:
-- Xác nhận key prefix/namespace cũ và mới.
-- Kiểm tra toàn bộ key phụ trợ mà repository version sử dụng.
-- Bảo toàn TTL và expiration semantics.
-- Kiểm tra keyspace notification/listener nếu phụ thuộc event.
-- Test race khi hai request cùng migrate.
-- Test storage restart và partial copy.
-- Kiểm tra old namespace chỉ bị xóa sau khi xác minh.
+With Redis:
+- Verify old and new key prefixes/namespaces.
+- Check all auxiliary keys used by the repository version.
+- Preserve TTL and expiration semantics.
+- Test keyspace notifications/listeners if relying on events.
+- Test races when two requests migrate concurrently.
+- Test storage restarts and partial copies.
+- Ensure the old namespace is deleted only after verification.
 
-Với JDBC:
-- Migration DDL chạy trước khi code mới cần schema.
-- V1 tiếp tục truy cập bảng cũ trong bridge phase.
-- Transaction chuyển metadata và attributes không để lại row dở dang.
-- Index và constraint mới đã sẵn sàng.
-- Runtime credentials có quyền tối thiểu.
-- Rollback không yêu cầu xóa bảng mới.
-- Cleanup bảng cũ chỉ diễn ra sau khi session cũ hết hạn và rollback window kết thúc.
+With JDBC:
+- DDL migrations run before new code needing the schema deploys.
+- V1 continues accessing old tables during the bridge phase.
+- Transactions moving metadata and attributes leave no partial rows.
+- New indexes and constraints are ready.
+- Runtime credentials hold minimal privileges.
+- Rollback does not require dropping new tables.
+- Old table cleanup happens only after old sessions expire and the rollback window ends.
 
-## 24. Cutover, reconciliation và cleanup
+## 24. Cutover, Reconciliation, and Cleanup
 
-Trong thời gian migration, cần so sánh số liệu nguồn và đích:
+During migration, compare source and target counts:
 
-- Tổng số session còn hạn ở nguồn cũ.
-- Tổng số session được chuyển.
-- Số session lỗi serialization.
-- Số session đã hết hạn trong lúc copy.
-- Số session trùng ID ở cả hai namespace.
-- Số session có version mới hơn ở nguồn nào.
-- Tổng remaining TTL theo nhóm.
-- Số request vẫn fallback về nguồn cũ.
+- Total unexpired sessions in the old source.
+- Total migrated sessions.
+- Sessions failing serialization.
+- Sessions that expired while copying.
+- Sessions sharing the same ID across both namespaces.
+- Which source holds a newer version of overlapping sessions.
+- Remaining TTL distribution across groups.
+- Requests still falling back to the old source.
 
-Không chỉ so sánh số lượng key. Một session có thể gồm nhiều key hoặc row; số key không bằng số session. Dùng API/repository hoặc script hiểu cấu trúc dữ liệu đúng phiên bản.
+Do not compare raw key counts alone. One session may span multiple keys or rows; key count does not equal session count. Use repository APIs or scripts that understand your exact version's data layout.
 
-Cleanup theo thứ tự:
+Cleanup in order:
 
-1. Ngừng writer legacy.
-2. Xác nhận không còn node đọc/ghi legacy ngoài bridge cần thiết.
-3. Đợi hết session legacy còn hạn hoặc hoàn tất migration.
-4. Xác nhận rollback window đã đóng.
-5. Backup hoặc snapshot theo chính sách.
-6. Xóa legacy data theo batch có giới hạn.
-7. Theo dõi lỗi lookup và session miss sau cleanup.
-8. Chỉ release sau mới xóa legacy reader/config.
+1. Stop legacy writers.
+2. Confirm no nodes read/write legacy outside the required bridge.
+3. Wait for remaining legacy sessions to expire or complete migration.
+4. Confirm the rollback window is closed.
+5. Take backups or snapshots per policy.
+6. Delete legacy data in bounded batches.
+7. Monitor lookup errors and session misses after cleanup.
+8. Remove legacy readers/configs only in a subsequent release.
 
-Không xóa toàn bộ namespace cũ ngay khi metric migration success đạt 100% trong một khoảng ngắn. Session ít hoạt động, client offline hoặc session có absolute timeout dài có thể còn tồn tại.
+Do not delete the entire old namespace the moment migration success hits 100% over a short window. Low-activity sessions, offline clients, or sessions with long absolute timeouts may still exist.
 
-## 25. Những lỗi thường gặp
+## 25. Common Errors
 
-| Triệu chứng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | Resolution |
 |---|---|---|
-| Người dùng bị logout sau đổi cookie name | Browser vẫn gửi cookie cũ, resolver mới chỉ đọc tên mới | Dual-cookie reader trong bridge |
-| Session mất sau đổi namespace | Repository mới chỉ tìm prefix mới | Dual-read hoặc copy dữ liệu |
-| V1 không thấy session do V2 tạo | V2 writer mới được bật khi V1 còn chạy | Giữ writer cũ trong mixed phase |
-| Session tồn tại vô hạn sau copy | TTL bị bỏ khi migration | Bảo toàn remaining TTL |
-| Session hết hạn sớm | Copy TTL theo giá trị sai hoặc clock lệch | Tính expiry từ metadata/remaining TTL |
-| Logout không xóa cookie cũ | Sai Path/Domain hoặc chỉ xóa tên mới | Hết hạn từng cookie đúng scope |
-| Một phần session có attributes thiếu | Copy metadata nhưng bỏ qua rows/keys phụ trợ | Chuyển toàn bộ payload và verify |
-| Dual-write tạo dữ liệu lệch | Một đích thành công, đích kia timeout | Authoritative source, version và reconciliation |
-| Lazy migration ghi đè update mới | Hai request migrate cùng snapshot cũ | CAS/version/atomic write |
-| Rollback không đọc được session | V2 đã ghi format mới hoặc cookie mới | Bridge rollback hoặc re-auth theo kế hoạch |
-| Event expiration bị mất | Chưa cấu hình listener/keyspace notifications | Kiểm tra event source và cleanup |
-| Cleanup xóa session còn hoạt động | Xóa theo tuổi key thay vì expiration semantics | Xác minh remaining TTL và session state |
+| Users logged out after cookie rename | Browsers still send old cookie, new resolver reads only new name | Dual-cookie reader in bridge |
+| Sessions lost after namespace change | New repository searches only new prefix | Dual-read or data copy |
+| V1 cannot see sessions created by V2 | New V2 writer enabled while V1 still running | Keep old writer during mixed phase |
+| Sessions live forever after copy | TTL dropped during migration | Preserve remaining TTL |
+| Sessions expire prematurely | TTL copied with wrong units or clock skew | Compute expiry from metadata/remaining TTL |
+| Logout fails to clear old cookie | Wrong Path/Domain or clearing only new name | Expire each cookie with its exact scope |
+| Some sessions have missing attributes | Metadata copied while auxiliary rows/keys skipped | Migrate full payload and verify |
+| Dual-write produces divergent data | One target succeeded, the other timed out | Authoritative source, versioning, and reconciliation |
+| Lazy migration overwrites newer updates | Two requests migrated the same stale snapshot | CAS/versioning/atomic writes |
+| Rollback cannot read sessions | V2 wrote new format or new cookie | Bridge rollback or planned re-auth |
+| Expiration events lost | Listener/keyspace notifications unconfigured | Check event source and cleanup |
+| Cleanup deletes active sessions | Deleting by key age instead of expiration semantics | Verify remaining TTL and session state |
 
-## 26. Checklist migration
+## 26. Migration Checklist
 
-Trước migration:
-- Đã kiểm kê cookie, resolver, namespace, key layout, serializer và schema.
-- Đã xác định version Spring Session/Boot đang dùng.
-- Đã tạo fixture session cũ và test đọc bằng release mới.
-- Đã xác định session lifetime tối đa và rollback window.
-- Đã chọn chiến lược freeze/copy, dual-read, dual-write hoặc lazy migration.
-- Đã xác định authoritative repository trong từng phase.
+Before migration:
+- Inventoried cookies, resolvers, namespaces, key layouts, serializers, and schemas.
+- Identified Spring Session/Boot versions in use.
+- Generated old session fixtures and tested reading with the new release.
+- Determined maximum session lifetime and rollback window.
+- Selected freeze/copy, dual-read, dual-write, or lazy migration strategy.
+- Defined the authoritative repository for each phase.
 
-Trong rolling deployment:
-- Bridge release đọc được cũ và mới.
-- Bridge writer giữ tương thích với node cũ.
-- Không xóa cookie cũ khi V1 còn cần.
-- Không bật writer mới trước khi node cũ được drain.
-- TTL, metadata và attributes được bảo toàn.
-- Partial failure và unknown write outcome có reconciliation.
-- Cookie name, Path, Domain và security flags được kiểm thử.
-- Metric/log không chứa session ID hoặc raw key.
+During rolling deployment:
+- Bridge release reads both old and new.
+- Bridge writer preserves compatibility with old nodes.
+- Old cookie is not deleted while V1 still needs it.
+- New writer is not enabled before old nodes are drained.
+- TTL, metadata, and attributes are preserved.
+- Partial failures and unknown write outcomes have reconciliation.
+- Cookie name, Path, Domain, and security flags are tested.
+- Metrics/logs never contain session IDs or raw keys.
 
-Sau cutover:
-- Mọi node dùng cấu hình mới.
-- Reader cũ tiếp tục hoạt động trong thời gian session legacy còn hạn.
-- Lookup miss, serialization error, migration rate và TTL được theo dõi.
-- Rollback target đã được xác nhận.
-- Legacy data chỉ được xóa sau khi hết session cũ và rollback window.
-- Legacy reader/config chỉ được loại bỏ trong release sau.
+After cutover:
+- All nodes use the new configuration.
+- Old reader remains active while legacy sessions are valid.
+- Lookup misses, serialization errors, migration rates, and TTLs are monitored.
+- Rollback target is verified.
+- Legacy data is deleted only after old sessions expire and the rollback window ends.
+- Legacy readers/configs are removed only in a subsequent release.
 
-Thay đổi cookie name, repository namespace và key format là ba migration khác nhau. Cookie name quyết định browser gửi ID dưới tên nào; namespace/key format quyết định repository tìm dữ liệu ở đâu; serializer quyết định payload có đọc được hay không. Hãy tách các thay đổi, triển khai bridge reader trước, giữ writer tương thích trong mixed rollout, bảo toàn remaining TTL và metadata, rồi mới cutover và cleanup. Rollback phải tính cả binary, cookie browser và dữ liệu đã ghi. Chỉ xóa legacy format sau khi session cũ không còn hợp lệ và cửa sổ rollback đã đóng.
+Changing the cookie name, repository namespace, and key format are three distinct migrations. Cookie name determines which name browsers use to send the ID; namespace/key format determines where the repository stores and looks up data; serializer determines whether payloads can be read. Separate the changes, deploy a bridge reader first, keep writers compatible during mixed rollout, preserve remaining TTL and metadata, and only then cut over and clean up. Rollback planning must cover binaries, browser cookies, and written data. Remove legacy formats only after old sessions are no longer valid and the rollback window has closed.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Session — Redis Configuration](https://docs.spring.io/spring-session/reference/configuration/redis.html)
 - [Spring Session — JDBC Configuration](https://docs.spring.io/spring-session/reference/configuration/jdbc.html)
@@ -652,4 +652,3 @@ Thay đổi cookie name, repository namespace và key format là ba migration kh
 - [Spring Boot — Database Initialization and Migration](https://docs.spring.io/spring-boot/how-to/data-initialization.html)
 - [Flyway — Versioned Migrations](https://documentation.red-gate.com/flyway/flyway-concepts/migrations/versioned-migrations)
 - [Redis — EXPIRE and PTTL](https://redis.io/docs/latest/commands/pttl/)
-

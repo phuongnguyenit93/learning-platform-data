@@ -1,45 +1,45 @@
-# Chọn scope mặc định trong cấu hình Spring Data Couchbase
+# Selecting the Default Scope in Spring Data Couchbase Configuration
 
-Trong **Spring Data Couchbase**, ứng dụng có thể dùng scope `_default` của Couchbase hoặc chọn một scope nghiệp vụ, chẳng hạn `commerce`, làm **scope mặc định ở cấp cấu hình ứng dụng**. Quyết định này ảnh hưởng trực tiếp đến nơi repository và `CouchbaseTemplate` đọc, ghi document khi thao tác không chỉ rõ scope riêng.
+In **Spring Data Couchbase**, an application can use Couchbase's `_default` scope or choose a domain scope, such as `commerce`, as the **default scope at the application configuration level**. This decision directly affects where repositories and `CouchbaseTemplate` read and write documents when an operation does not explicitly specify a separate scope.
 
-Điểm cần phân biệt ngay từ đầu: **scope `_default` của Couchbase Server** là một tài nguyên có tên cụ thể trong bucket; còn **scope mặc định trong cấu hình Spring Data** là giá trị được ứng dụng lựa chọn để sử dụng khi thao tác chưa khai báo scope khác. Giá trị của ứng dụng có thể là `_default` hoặc một scope tùy chỉnh.
+A key distinction to make right from the start: **Couchbase Server's `_default` scope** is a specifically named resource inside a bucket; whereas the **default scope in Spring Data configuration** is the value chosen by the application to use whenever an operation has not declared another scope. The application's configured value can be `_default` or a custom scope.
 
-Bài này hướng dẫn cách thiết lập, ghi đè và kiểm tra lựa chọn đó, áp dụng trong chương *Scope và Collection* của module `SPRING_DATA_COUCHBASE`. Kiến thức cũng giúp tránh lỗi khi dùng repository, `CouchbaseTemplate`, SQL++, API reactive, chỉ mục và quyền truy cập.
+This lesson explains how to configure, override, and verify that selection, as part of the *Scopes and Collections* chapter of the `SPRING_DATA_COUCHBASE` module. This knowledge also helps prevent errors when using repositories, `CouchbaseTemplate`, SQL++, reactive APIs, indexes, and access permissions.
 
-## 1. Hiểu rõ hai ý nghĩa của “mặc định”
+## 1. Understanding the Two Meanings of "Default"
 
-Giả sử bucket `shop` có cấu trúc:
+Suppose the `shop` bucket has the following structure:
 
 ```text
 shop
-├── _default                  # scope mặc định được Couchbase tạo sẵn
-│   ├── _default              # collection mặc định trong scope _default
-│   └── audit                 # collection tạo thêm trong scope _default
-└── commerce                  # scope do ứng dụng/người quản trị tạo
-    ├── orders                # collection do ứng dụng/người quản trị tạo
-    └── customers             # collection do ứng dụng/người quản trị tạo
+├── _default                  # default scope pre-created by Couchbase
+│   ├── _default              # default collection inside the _default scope
+│   └── audit                 # custom collection added inside the _default scope
+└── commerce                  # application/administrator-created scope
+    ├── orders                # application/administrator-created collection
+    └── customers             # application/administrator-created collection
 ```
 
-Một document luôn thuộc về **một bucket, một scope và một collection**. Ví dụ, `shop.commerce.orders` và `shop._default._default` là hai nơi lưu khác nhau. Key `order::1001` có thể xuất hiện ở cả hai mà không đại diện cho cùng một document.
+A document always belongs to **one bucket, one scope, and one collection**. For example, `shop.commerce.orders` and `shop._default._default` are two different storage locations. The key `order::1001` can appear in both without representing the same document.
 
-| Khái niệm | Ý nghĩa | Ví dụ |
+| Concept | Meaning | Example |
 | --- | --- | --- |
-| Scope mặc định của **Couchbase Server** | Scope hệ thống có tên `_default` trong mỗi bucket. | `shop._default` |
-| Scope mặc định của **ứng dụng Spring Data** | Scope được cấu hình làm lựa chọn nền khi không có chỉ định có ưu tiên cao hơn. | `commerce` |
-| Collection mặc định của **Couchbase Server** | Collection `_default`, chỉ có trong scope `_default`. | `shop._default._default` |
-| Collection nghiệp vụ | Collection được tạo riêng để lưu loại dữ liệu cụ thể. | `shop.commerce.orders` |
+| Default scope of **Couchbase Server** | The system scope named `_default` in every bucket. | `shop._default` |
+| Default scope of the **Spring Data application** | The scope configured as the baseline choice when no higher-precedence specification exists. | `commerce` |
+| Default collection of **Couchbase Server** | The `_default` collection, existing only inside the `_default` scope. | `shop._default._default` |
+| Domain collection | A collection created specifically to store a particular type of data. | `shop.commerce.orders` |
 
-**Quy tắc rất quan trọng:** Một scope tùy chỉnh như `commerce` **không có collection `_default`**, và không thể tự tạo collection dành riêng đó trong scope tùy chỉnh. Theo mô hình được Spring Data Couchbase hỗ trợ, có ba cặp hợp lệ:
+**Crucial rule:** A custom scope such as `commerce` **does not have a `_default` collection**, and you cannot create that reserved collection inside a custom scope. Under the model supported by Spring Data Couchbase, there are three valid pairs:
 
-1. Scope `_default` + collection `_default`.
-2. Scope `_default` + collection tự tạo, ví dụ `audit`.
-3. Scope tự tạo + collection tự tạo, ví dụ `commerce.orders`.
+1. `_default` scope + `_default` collection.
+2. `_default` scope + custom collection, e.g., `audit`.
+3. Custom scope + custom collection, e.g., `commerce.orders`.
 
-Vì thế, khi chuyển scope mặc định của ứng dụng từ `_default` sang `commerce`, **phải xác định collection đích** cho các document cần lưu. Đặt `scope-name: commerce` nhưng không có mapping collection thích hợp có thể khiến thao tác nhắm tới một tổ hợp scope/collection không tồn tại.
+Therefore, when switching the application's default scope from `_default` to `commerce`, **you must specify the target collection** for the documents to be saved. Setting `scope-name: commerce` without an appropriate collection mapping can cause operations to target a nonexistent scope/collection combination.
 
-## 2. Chọn scope mặc định qua application.yml của Spring Boot
+## 2. Selecting the Default Scope via Spring Boot's application.yml
 
-Trong dự án Spring Boot sử dụng Spring Data Couchbase, cấu hình thông dụng gồm thông tin kết nối cluster, bucket và scope:
+In a Spring Boot project using Spring Data Couchbase, a typical configuration includes cluster connection details, bucket, and scope:
 
 ```yaml
 spring:
@@ -54,14 +54,14 @@ spring:
       scope-name: commerce
 ```
 
-Ý nghĩa từng cấu hình:
+Meaning of each setting:
 
-- `spring.couchbase.connection-string`: địa chỉ kết nối tới Couchbase cluster.
-- `spring.couchbase.username` và `spring.couchbase.password`: thông tin xác thực; ví dụ nhận qua biến môi trường, không lưu mật khẩu thật trong mã nguồn.
-- `spring.data.couchbase.bucket-name`: bucket được Spring Data sử dụng, ở đây là `shop`.
-- `spring.data.couchbase.scope-name`: scope **mặc định của Spring Data**, ở đây là `commerce`.
+- `spring.couchbase.connection-string`: connection address to the Couchbase cluster.
+- `spring.couchbase.username` and `spring.couchbase.password`: authentication credentials; for example, provided via environment variables—never store real passwords in source code.
+- `spring.data.couchbase.bucket-name`: the bucket used by Spring Data, `shop` in this case.
+- `spring.data.couchbase.scope-name`: **Spring Data's default** scope, `commerce` in this case.
 
-Trong Spring Boot hỗ trợ thuộc tính này, cấu hình tương ứng ở `application.properties` là:
+In Spring Boot versions supporting these properties, the equivalent configuration in `application.properties` is:
 
 ```properties
 spring.couchbase.connection-string=couchbase://localhost
@@ -71,25 +71,25 @@ spring.data.couchbase.bucket-name=shop
 spring.data.couchbase.scope-name=commerce
 ```
 
-### Khi muốn dùng scope `_default`
+### When You Want to Use the `_default` Scope
 
-Thông thường, chỉ cần **không khai báo** `spring.data.couchbase.scope-name`:
+Usually, you simply **omit** `spring.data.couchbase.scope-name`:
 
 ```yaml
 spring:
   data:
     couchbase:
       bucket-name: shop
-      # scope-name được bỏ qua -> dùng scope _default
+      # scope-name omitted -> uses the _default scope
 ```
 
-Không cần đặt giá trị thành chuỗi rỗng hoặc giả định tên một collection mặc định trong scope nghiệp vụ. Cấu hình mặc định của `AbstractCouchbaseConfiguration.getScopeName()` trả về `null`, biểu thị sử dụng scope mặc định.
+There is no need to set the value to an empty string or assume a default collection name inside a domain scope. The default implementation of `AbstractCouchbaseConfiguration.getScopeName()` returns `null`, indicating that the default scope is used.
 
-**Lưu ý:** Ví dụ cú pháp dựa trên cơ chế cấu hình Spring Boot 3.x/Spring Data Couchbase hiện đại. Khi dùng phiên bản cụ thể, hãy đối chiếu danh sách thuộc tính của chính phiên bản đó và kiểm tra có cấu hình Java tùy chỉnh ghi đè cơ chế tự động hay không.
+**Note:** The syntax examples are based on modern Spring Boot 3.x/Spring Data Couchbase configuration mechanisms. When using a specific version, check the property list for that exact version and verify whether any custom Java configuration overrides auto-configuration.
 
-## 3. Chọn scope mặc định bằng cấu hình Java
+## 3. Selecting the Default Scope via Java Configuration
 
-Dự án không dùng Spring Boot auto-configuration, hoặc chủ động quản lý Spring Data Couchbase bằng Java, có thể mở rộng `AbstractCouchbaseConfiguration` và ghi đè `getScopeName()`:
+A project that does not use Spring Boot auto-configuration, or actively manages Spring Data Couchbase via Java, can extend `AbstractCouchbaseConfiguration` and override `getScopeName()`:
 
 ```java
 import org.springframework.context.annotation.Configuration;
@@ -125,15 +125,15 @@ public class CouchbaseDataConfig extends AbstractCouchbaseConfiguration {
 }
 ```
 
-Phương thức `getScopeName()` có thể lấy giá trị từ cấu hình môi trường thay vì cố định `commerce`. Nếu muốn dùng scope `_default`, có thể không ghi đè phương thức này hoặc để nó trả về `null` theo hợp đồng của Spring Data.
+The `getScopeName()` method can read its value from environment configuration rather than hardcoding `commerce`. If you want to use the `_default` scope, you can omit overriding this method or have it return `null` per Spring Data's contract.
 
-Chọn **một cách quản lý cấu hình chính** cho ứng dụng: nếu dự án tự khai báo các bean và cấu hình Couchbase qua Java, cần xác minh cơ chế đó đang là nguồn cấu hình được sử dụng. Không nên mặc định cho rằng giá trị trong `application.yml` sẽ thắng mọi bean Java do ứng dụng tự tạo.
+Choose **one primary configuration management approach** for the application: if the project declares Couchbase beans and configuration in Java, verify that this mechanism is the active configuration source. Do not assume that values in `application.yml` will override every custom Java bean created by the application.
 
-## 4. Kết hợp scope mặc định với mapping collection
+## 4. Combining the Default Scope with Collection Mapping
 
-Chọn scope mặc định **không tương đương** với chọn collection mặc định. Với cấu hình `bucket-name: shop` và `scope-name: commerce`, entity cần biết collection nghiệp vụ đích.
+Selecting the default scope is **not equivalent** to selecting the default collection. With `bucket-name: shop` and `scope-name: commerce` configured, the entity needs to know its target domain collection.
 
-Ví dụ:
+Example:
 
 ```java
 import org.springframework.data.annotation.Id;
@@ -150,7 +150,7 @@ public class OrderDocument {
     private String customerId;
     private String status;
 
-    // Constructor và getter/setter được lược bỏ.
+    // Constructors and getters/setters omitted.
 }
 ```
 
@@ -164,18 +164,18 @@ public interface OrderRepository
 }
 ```
 
-Trong trường hợp không có override khác:
+Assuming no other overrides exist:
 
-- Bucket đến từ cấu hình: `shop`.
-- Scope đến từ cấu hình: `commerce`.
-- Collection đến từ `@Collection("orders")`: `orders`.
-- Đường dẫn lưu dữ liệu của entity: **`shop.commerce.orders`**.
+- Bucket comes from configuration: `shop`.
+- Scope comes from configuration: `commerce`.
+- Collection comes from `@Collection("orders")`: `orders`.
+- Data storage path for the entity: **`shop.commerce.orders`**.
 
-Lệnh `orderRepository.save(order)` và `orderRepository.findById(id)` sẽ thao tác trên collection đó, với điều kiện schema/entity và cấu hình repository hợp lệ.
+Calls to `orderRepository.save(order)` and `orderRepository.findById(id)` will operate on that collection, provided the schema/entity and repository configuration are valid.
 
-### Khai báo cả scope và collection ngay trên entity
+### Declaring Both Scope and Collection Directly on the Entity
 
-Nếu muốn entity tự thể hiện đầy đủ đích lưu, có thể dùng:
+If you want the entity to fully express its storage target on its own, you can use:
 
 ```java
 import org.springframework.data.annotation.Id;
@@ -194,17 +194,17 @@ public class OrderDocument {
     private String customerId;
     private String status;
 
-    // Constructor và getter/setter được lược bỏ.
+    // Constructors and getters/setters omitted.
 }
 ```
 
-Lúc này, khi không có override có ưu tiên cao hơn, annotation `@Scope("commerce")` của entity được dùng thay cho scope nền trong cấu hình.
+Here, when no higher-precedence override is present, the entity's `@Scope("commerce")` annotation is used instead of the baseline scope from configuration.
 
-Cách khai báo tường minh thường hữu ích khi ứng dụng làm việc với nhiều scope, nhưng cũng cần cân nhắc khả năng tái sử dụng entity ở những môi trường khác nhau. Tránh cùng lúc đặt nhiều khai báo xung đột mà không có chủ đích.
+Explicit declarations are often helpful when an application works with multiple scopes, though you should also consider entity reusability across different environments. Avoid placing multiple conflicting declarations simultaneously without clear intent.
 
-### Đặt scope/collection trên repository
+### Setting Scope/Collection on the Repository
 
-Spring Data Couchbase cũng hỗ trợ chỉ định scope và collection ở cấp interface repository:
+Spring Data Couchbase also supports specifying the scope and collection at the repository interface level:
 
 ```java
 import org.springframework.data.couchbase.core.mapping.Collection;
@@ -218,24 +218,24 @@ public interface OrderRepository
 }
 ```
 
-Khi các annotation repository và entity khác nhau, annotation repository có độ ưu tiên cao hơn đối với thao tác qua repository đó. Quy tắc này hỗ trợ chọn phạm vi theo cách truy cập, nhưng nên dùng nhất quán để hạn chế bất ngờ khi bảo trì.
+When repository and entity annotations differ, repository annotations take higher precedence for operations invoked through that repository. This rule supports selecting scope per access path, though it should be applied consistently to minimize surprises during maintenance.
 
-## 5. Quy tắc ưu tiên khi có nhiều nơi khai báo scope
+## 5. Precedence Rules When Scope Is Declared in Multiple Places
 
-Một ứng dụng có thể khai báo scope trong cấu hình nền, trên entity, trên repository hoặc ngay tại một thao tác `CouchbaseTemplate`. Tài liệu Spring Data Couchbase công bố thứ tự từ **ưu tiên cao xuống thấp**:
+An application can declare a scope in baseline configuration, on an entity, on a repository, or directly on a `CouchbaseTemplate` operation. Spring Data Couchbase documentation defines the precedence order from **highest to lowest**:
 
-| Thứ tự | Cơ chế chọn scope/collection | Khi nào hữu ích |
+| Order | Scope/Collection Selection Mechanism | When It Is Useful |
 | --- | --- | --- |
-| 1 | Fluent API `inScope()` / `inCollection()` của một thao tác template. | Đọc/ghi một lần vào nơi được chọn rõ ràng. |
-| 2 | `withScope()` / `withCollection()` trên đối tượng hỗ trợ đổi phạm vi, ví dụ repository theo `DynamicProxyable`. | Chọn phạm vi theo ngữ cảnh xử lý. |
-| 3 | Annotation tại phương thức repository. | Điều chỉnh một phương thức cụ thể. |
-| 4 | Annotation tại interface repository. | Dùng cùng đích cho repository. |
-| 5 | Annotation tại entity. | Tập trung ánh xạ trên kiểu document. |
-| 6 | Scope lấy từ cấu hình chung. | Giá trị nền cho những thao tác chưa chỉ định scope khác. |
+| 1 | Fluent API `inScope()` / `inCollection()` on a template operation. | One-off read/write to an explicitly chosen location. |
+| 2 | `withScope()` / `withCollection()` on objects supporting scope switching, such as repositories via `DynamicProxyable`. | Selecting scope dynamically by processing context. |
+| 3 | Annotation on a repository method. | Adjusting a specific method. |
+| 4 | Annotation on a repository interface. | Using the same target for a repository. |
+| 5 | Annotation on an entity. | Centralizing mapping on the document type. |
+| 6 | Scope from global configuration. | Baseline value for operations that do not specify another scope. |
 
-Ví dụ, nếu cấu hình chung đặt `commerce` nhưng entity khai báo `@Scope("_default")` và `@Collection("audit")`, các thao tác phù hợp với mapping entity đó sẽ chọn `shop._default.audit` khi không có ghi đè khác.
+For example, if global configuration sets `commerce` but an entity declares `@Scope("_default")` and `@Collection("audit")`, operations matching that entity mapping will select `shop._default.audit` when no other override exists.
 
-Với template, có thể chỉ định ngay nơi truy vấn:
+With a template, you can specify the query target inline:
 
 ```java
 List<OrderDocument> orders = couchbaseTemplate
@@ -245,13 +245,13 @@ List<OrderDocument> orders = couchbaseTemplate
         .all();
 ```
 
-Ở ví dụ trên, `inScope("commerce")` và `inCollection("orders")` là lựa chọn trực tiếp của thao tác, không phải thay đổi cấu hình mặc định cho toàn ứng dụng.
+In the example above, `inScope("commerce")` and `inCollection("orders")` are direct choices for that operation, not a change to the application-wide default configuration.
 
-**Cách suy luận đúng:** Xác định scope và collection **cuối cùng của từng thao tác** bằng cách xem cấu hình nền rồi lần lượt kiểm tra các cơ chế có độ ưu tiên cao hơn; đừng chỉ nhìn một thuộc tính YAML rồi kết luận mọi repository đều dùng cùng scope.
+**The right way to reason about it:** Determine the **final scope and collection of each operation** by checking the baseline configuration first and then evaluating higher-precedence mechanisms in order; do not look at a single YAML property and conclude that every repository uses the same scope.
 
-## 6. Kết hợp với môi trường development, test và production
+## 6. Combining with Development, Test, and Production Environments
 
-Có thể dùng cùng một bản build nhưng cấu hình scope khác nhau giữa các môi trường.
+You can use the same build artifact while configuring different scopes across environments.
 
 ```yaml
 # application-dev.yml
@@ -271,27 +271,27 @@ spring:
       scope-name: commerce
 ```
 
-Khi dùng cách này, các collection được ánh xạ trong entity/repository (ví dụ `orders`, `customers`) phải tồn tại ở **cả hai scope**. Đồng thời, chỉ mục và quyền cần được chuẩn bị riêng cho từng keyspace.
+When using this approach, the collections mapped on entities/repositories (such as `orders` and `customers`) must exist in **both scopes**. Likewise, indexes and permissions must be prepared separately for each keyspace.
 
-Bảng minh họa:
+Illustrative table:
 
-| Profile | Scope cấu hình | Annotation `@Collection("orders")` | Đích thực tế |
+| Profile | Configured Scope | `@Collection("orders")` Annotation | Actual Target |
 | --- | --- | --- | --- |
 | `dev` | `commerce_dev` | `orders` | `shop.commerce_dev.orders` |
 | `prod` | `commerce` | `orders` | `shop.commerce.orders` |
 
-Nếu entity cố định `@Scope("commerce")` thì cấu hình `commerce_dev` ở profile dev có thể **không được sử dụng** cho entity đó, vì annotation ưu tiên hơn cấu hình nền. Đây là lý do cần chọn một chiến lược rõ ràng:
+If an entity hardcodes `@Scope("commerce")`, the `commerce_dev` setting in the dev profile may **not be used** for that entity because the annotation takes precedence over baseline configuration. This is why you need a clear strategy:
 
-- **Scope theo môi trường:** đặt scope trong YAML/profile; trên entity chỉ đặt `@Collection` khi phù hợp.
-- **Scope cố định theo nghiệp vụ:** khai báo `@Scope` cùng `@Collection` trên entity hoặc repository; điều chỉnh phạm vi qua cấu hình hoặc API có chủ đích khi cần.
+- **Environment-based scope:** Set the scope in YAML/profiles; place only `@Collection` on the entity where appropriate.
+- **Domain-fixed scope:** Declare `@Scope` alongside `@Collection` on the entity or repository; override the scope purposefully via configuration or API when needed.
 
-Không đưa mật khẩu hoặc tài khoản production thật vào profile. Sử dụng biến môi trường hay kho quản lý bí mật theo quy trình triển khai của nhóm.
+Do not commit real production passwords or accounts into profiles. Use environment variables or a secrets manager according to your team's deployment workflow.
 
-## 7. Scope mặc định ảnh hưởng gì tới SQL++ và SDK?
+## 7. How Does the Default Scope Affect SQL++ and the SDK?
 
-### SQL++ phải trỏ đúng keyspace
+### SQL++ Must Point to the Right Keyspace
 
-Khi truy vấn trên collection nghiệp vụ `shop.commerce.orders`, một câu SQL++ tường minh có dạng:
+When querying the domain collection `shop.commerce.orders`, an explicit SQL++ statement looks like:
 
 ```sql
 SELECT META(o).id AS documentId,
@@ -301,58 +301,58 @@ FROM `shop`.`commerce`.`orders` AS o
 WHERE o.status = "CONFIRMED";
 ```
 
-Câu lệnh trên sử dụng đầy đủ `bucket.scope.collection`; nó dễ kiểm tra trong Query Workbench, log và quá trình xử lý sự cố.
+The statement above uses the full `bucket.scope.collection` path; it is easy to verify in Query Workbench, logs, and incident troubleshooting.
 
-Nếu truy vấn dựa vào chỉ mục thứ cấp, chỉ mục phải tồn tại **trên đúng collection**:
+If the query relies on a secondary index, the index must exist **on the exact collection**:
 
 ```sql
 CREATE INDEX ix_orders_status
 ON `shop`.`commerce`.`orders`(status);
 ```
 
-Chỉ mục của `shop._default._default` không tự phục vụ truy vấn `shop.commerce.orders`.
+An index on `shop._default._default` does not automatically serve queries on `shop.commerce.orders`.
 
-### Không nhầm cấu hình Spring Data với query context của Java SDK
+### Do Not Confuse Spring Data Configuration with the Java SDK Query Context
 
-Ví dụ mã SDK gọi trực tiếp:
+Example of direct SDK calls:
 
 ```java
 Bucket bucket = cluster.bucket("shop");
 Scope commerce = bucket.scope("commerce");
 Collection orders = commerce.collection("orders");
 
-// KV: xác định trực tiếp collection.
+// KV: directly specifies the collection.
 JsonObject document = orders.get("order::1001").contentAsObject();
 
-// SQL++ qua Scope.query: có query context là scope commerce.
+// SQL++ via Scope.query: uses the commerce scope as the query context.
 QueryResult result = commerce.query(
     "SELECT o.* FROM `orders` AS o WHERE o.status = 'CONFIRMED'"
 );
 ```
 
-Trong ví dụ này, `Bucket`, `Scope`, `Collection`, `JsonObject` và `QueryResult` là các kiểu của Couchbase Java SDK (cần import tương ứng). Gọi `commerce.query(...)` cho phép sử dụng keyspace tương đối `orders` theo query context của scope.
+In this example, `Bucket`, `Scope`, `Collection`, `JsonObject`, and `QueryResult` are Couchbase Java SDK types (requiring the corresponding imports). Calling `commerce.query(...)` allows using the relative keyspace `orders` based on the scope's query context.
 
-Ngược lại, câu lệnh SQL++ gọi trực tiếp qua `cluster.query(...)` thường nên nêu đủ `bucket.scope.collection` hoặc truyền query context phù hợp. **`spring.data.couchbase.scope-name` không tự thay đổi mọi lời gọi SDK tự viết bên ngoài Spring Data.**
+Conversely, a SQL++ statement executed directly via `cluster.query(...)` should usually specify the full `bucket.scope.collection` or pass an appropriate query context. **`spring.data.couchbase.scope-name` does not automatically alter custom SDK calls written outside Spring Data.**
 
-### Repository, template và reactive
+### Repositories, Templates, and Reactive APIs
 
-- `CouchbaseRepository` sử dụng mapping và cơ chế chọn scope/collection của Spring Data.
-- `CouchbaseTemplate` có thể dùng giá trị nền hoặc ghi đè qua fluent API khi tác vụ cần chọn phạm vi cụ thể.
-- `ReactiveCouchbaseRepository` và `ReactiveCouchbaseTemplate` sử dụng cùng khái niệm định vị dữ liệu; chọn reactive chủ yếu ảnh hưởng mô hình xử lý bất đồng bộ, không làm scope/collection tự xuất hiện.
+- `CouchbaseRepository` uses Spring Data's mapping and scope/collection selection mechanisms.
+- `CouchbaseTemplate` can use the baseline values or override them via its fluent API when a task needs a specific scope.
+- `ReactiveCouchbaseRepository` and `ReactiveCouchbaseTemplate` use the same data-targeting concepts; choosing reactive mainly affects the asynchronous processing model and does not create scopes/collections automatically.
 
-Việc chọn scope cũng không tự thay đổi quy tắc TTL, CAS hoặc tính nguyên tử. Các đặc tính đó vẫn phụ thuộc thao tác, collection, cấu hình server và API được sử dụng; thay đổi scope có thể làm ứng dụng thao tác với document khác dù key giống nhau.
+Choosing a scope also does not automatically alter TTL, CAS, or atomicity rules. Those properties still depend on the operation, collection, server configuration, and API used; changing the scope can cause the application to operate on a different document even with the same key.
 
-## 8. Chuẩn bị tài nguyên trước khi chạy ứng dụng
+## 8. Preparing Resources Before Running the Application
 
-Khai báo `scope-name: commerce` hay `@Collection("orders")` **không tự tạo** tài nguyên tương ứng trong Couchbase Server. Cần chuẩn bị trước:
+Declaring `scope-name: commerce` or `@Collection("orders")` **does not automatically create** the corresponding resources in Couchbase Server. You must prepare beforehand:
 
-1. Bucket `shop` tồn tại.
-2. Scope `commerce` tồn tại.
-3. Collection `orders` tồn tại trong `commerce`.
-4. Tài khoản ứng dụng có quyền đọc/ghi phù hợp trên collection đích; tài khoản chạy SQL++ có quyền truy vấn theo chính sách cụ thể.
-5. Chỉ mục cho những câu truy vấn SQL++ cần sử dụng đã được tạo trên đúng collection.
+1. Bucket `shop` exists.
+2. Scope `commerce` exists.
+3. Collection `orders` exists inside `commerce`.
+4. The application account has appropriate read/write permissions on the target collection; accounts running SQL++ have query permissions according to specific policies.
+5. Indexes for the required SQL++ queries have been created on the exact collection.
 
-Người có quyền quản trị có thể tạo tài nguyên bằng giao diện Couchbase hoặc câu lệnh DDL tương ứng, ví dụ:
+An administrator can create resources using the Couchbase UI or the corresponding DDL statements, for example:
 
 ```sql
 CREATE SCOPE `shop`.`commerce`;
@@ -360,75 +360,74 @@ CREATE SCOPE `shop`.`commerce`;
 CREATE COLLECTION `shop`.`commerce`.`orders`;
 ```
 
-Chạy các lệnh tạo tài nguyên **một lần khi cần**, sau khi kiểm tra sự tồn tại và quyền; đây không phải câu lệnh để ứng dụng tự thực thi ở mỗi lần khởi động. Khả năng hỗ trợ DDL và quyền yêu cầu phụ thuộc phiên bản Couchbase Server.
+Run resource-creation statements **once when needed**, after verifying existence and permissions; these are not statements for the application to execute on every startup. DDL support and required permissions depend on the Couchbase Server version.
 
-Khi dùng scope riêng cho nhiều môi trường, cần tạo tài nguyên cho từng môi trường theo quy trình triển khai và quản lý thay đổi của nhóm.
+When using separate scopes across multiple environments, resources must be created for each environment according to the team's deployment and change-management process.
 
-## 9. Chẩn đoán lỗi chọn nhầm scope
+## 9. Diagnosing Wrong-Scope Errors
 
-| Hiện tượng | Nguyên nhân thường gặp | Cách xử lý |
+| Symptom | Common Cause | How to Resolve |
 | --- | --- | --- |
-| `findById(id)` trả về rỗng, nhưng thấy document cùng key trong Console. | Document nằm ở scope/collection khác đích mà Spring Data đang dùng. | So sánh đầy đủ `bucket.scope.collection` của cả hai phía. |
-| Đổi `scope-name` sang `commerce` rồi xuất hiện lỗi collection không tồn tại. | Entity thiếu collection nghiệp vụ, hoặc collection chưa được tạo trong scope mới. | Kiểm tra mapping `@Collection`, sự tồn tại của scope và collection. |
-| Đổi profile từ `dev` sang `prod` nhưng dữ liệu vẫn đọc ở scope cũ. | `@Scope` trên entity/repository hoặc cấu hình Java có độ ưu tiên cao hơn profile. | Xem lại thứ tự ưu tiên và giá trị cấu hình đang được nạp. |
-| Truy vấn template hoạt động, nhưng câu `cluster.query(...)` tự viết thất bại. | Hai API không cùng query context hoặc keyspace. | Dùng keyspace đầy đủ, hoặc đặt query context của SDK. |
-| KV `get` thành công nhưng truy vấn SQL++ báo lỗi về index hoặc quyền. | Chỉ mục hoặc quyền truy vấn ở collection đích chưa đầy đủ. | Kiểm tra index và quyền trên đúng keyspace. |
-| Ghi mới thành công nhưng không nhìn thấy các document cũ. | Thay đổi đích lưu mà không di chuyển dữ liệu. | Kiểm kê dữ liệu cũ và lập kế hoạch migrate/đồng bộ. |
+| `findById(id)` returns empty, yet a document with the same key is visible in the Console. | The document resides in a different scope/collection than the target Spring Data is using. | Compare the full `bucket.scope.collection` on both sides. |
+| Changing `scope-name` to `commerce` causes a collection-not-found error. | The entity is missing a domain collection mapping, or the collection has not been created in the new scope. | Check `@Collection` mapping and the existence of the scope and collection. |
+| Switching profile from `dev` to `prod` still reads data from the old scope. | `@Scope` on the entity/repository or Java configuration has higher precedence than the profile. | Review the precedence order and the actual configuration values loaded. |
+| Template queries work, but custom `cluster.query(...)` calls fail. | The two APIs do not share the same query context or keyspace. | Use the full keyspace, or set the SDK query context. |
+| KV `get` succeeds, but SQL++ queries report index or permission errors. | Indexes or query permissions on the target collection are incomplete. | Check indexes and permissions on the exact keyspace. |
+| New writes succeed, but old documents are not visible. | The storage target was changed without migrating data. | Inventory old data and plan a migration/synchronization process. |
 
-### Kiểm tra nhanh trên một ứng dụng đang chạy
+### Quick Check on a Running Application
 
-1. Xác định profile Spring Boot thực tế và giá trị `bucket-name`, `scope-name` được nạp.
-2. Xác định annotation `@Scope`, `@Collection` trên entity, repository và phương thức.
-3. Kiểm tra xem thao tác template hoặc repository có ghi đè scope/collection hay không.
-4. Ghi lại đích dự kiến, ví dụ `shop.commerce.orders`, rồi so với vị trí document quan sát được ở Couchbase.
-5. Thử một thao tác KV có key đã biết và một câu SQL++ với keyspace đầy đủ; kiểm tra index, quyền và lỗi độc lập.
+1. Identify the active Spring Boot profile and the loaded `bucket-name` and `scope-name` values.
+2. Check `@Scope` and `@Collection` annotations on entities, repositories, and methods.
+3. Verify whether template or repository operations override the scope/collection.
+4. Record the expected target, e.g., `shop.commerce.orders`, and compare it with the document location observed in Couchbase.
+5. Test a KV operation with a known key and a SQL++ query with the full keyspace; check indexes, permissions, and errors independently.
 
-Không ghi mật khẩu, token hoặc nội dung nhạy cảm vào log khi chẩn đoán. Chỉ cần ghi tên bucket, scope, collection cùng thông tin lỗi được phép hiển thị.
+Do not log passwords, tokens, or sensitive content while diagnosing. Only log the bucket, scope, and collection names along with permitted error details.
 
-## 10. Ví dụ quyết định thiết kế
+## 10. Design Decision Example
 
-**Bài toán:** Dịch vụ bán hàng sử dụng một bucket `shop`. Môi trường dev dùng scope `commerce_dev`, production dùng scope `commerce`. Cả hai môi trường đều có collection `orders` và `customers`.
+**Problem:** An e-commerce service uses a single bucket `shop`. The dev environment uses scope `commerce_dev`, and production uses scope `commerce`. Both environments have `orders` and `customers` collections.
 
-**Thiết kế phù hợp:**
+**Appropriate design:**
 
-- Đặt `spring.data.couchbase.scope-name` theo profile.
-- Đặt `@Collection("orders")` trên entity đơn hàng, `@Collection("customers")` trên entity khách hàng.
-- Không cố định `@Scope("commerce")` trên những entity cần tuân theo profile.
-- Tạo collection, index và quyền tương ứng trong từng môi trường.
+- Set `spring.data.couchbase.scope-name` per profile.
+- Place `@Collection("orders")` on the order entity and `@Collection("customers")` on the customer entity.
+- Do not hardcode `@Scope("commerce")` on entities that need to follow the profile.
+- Create the corresponding collections, indexes, and permissions in each environment.
 
-Với thiết kế đó, cùng thao tác repository trên đơn hàng sẽ nhắm tới `shop.commerce_dev.orders` ở dev và `shop.commerce.orders` ở production, **miễn là không có override khác**.
+With this design, the same order repository operations will target `shop.commerce_dev.orders` in dev and `shop.commerce.orders` in production, **provided no other overrides exist**.
 
-Nếu sau này cần một repository phục vụ báo cáo trên scope `reporting`, hãy khai báo scope/collection riêng cho repository hoặc dùng thao tác template có chọn phạm vi rõ ràng. Không nên đổi scope nền của toàn ứng dụng chỉ để phục vụ một truy vấn đặc biệt.
+If a repository for reporting on the `reporting` scope is needed later, declare a dedicated scope/collection on that repository or use template operations with explicit scope selection. Avoid changing the baseline scope of the entire application just to serve a special query.
 
-## 11. Câu hỏi tự kiểm tra
+## 11. Self-Check Questions
 
-**Câu 1.** Cấu hình `spring.data.couchbase.scope-name: commerce` có biến `commerce` thành scope `_default` của Couchbase Server không?
+**Question 1.** Does configuring `spring.data.couchbase.scope-name: commerce` turn `commerce` into Couchbase Server's `_default` scope?
 
-**Đáp án:** Không. `commerce` vẫn là scope tùy chỉnh; nó chỉ trở thành giá trị nền mà Spring Data sử dụng.
+**Answer:** No. `commerce` remains a custom scope; it simply becomes the baseline value used by Spring Data.
 
-**Câu 2.** Cấu hình scope `commerce`, entity chỉ có `@Document` và không có collection. Có thể giả định dữ liệu nằm trong `commerce._default` không?
+**Question 2.** Scope `commerce` is configured, and an entity has only `@Document` with no collection specified. Can we assume data is stored in `commerce._default`?
 
-**Đáp án:** Không. Scope tự tạo không có collection `_default`; cần chọn collection nghiệp vụ hợp lệ hoặc chủ động sử dụng scope `_default` với collection tương ứng.
+**Answer:** No. A custom scope does not have a `_default` collection; you must select a valid domain collection or intentionally use the `_default` scope with its corresponding collection.
 
-**Câu 3.** Profile dev đặt `scope-name: commerce_dev`, entity có `@Scope("commerce")` và `@Collection("orders")`. Repository mặc định đọc ở đâu?
+**Question 3.** The dev profile sets `scope-name: commerce_dev`, while the entity has `@Scope("commerce")` and `@Collection("orders")`. Where does the repository read from by default?
 
-**Đáp án:** `shop.commerce.orders` (với bucket `shop`), vì annotation scope trên entity ưu tiên hơn cấu hình nền, nếu không có override khác.
+**Answer:** `shop.commerce.orders` (assuming bucket `shop`), because the scope annotation on the entity takes precedence over the baseline configuration, unless overridden elsewhere.
 
-**Câu 4.** Đổi `scope-name` có di chuyển document cũ hoặc chuyển chỉ mục sang scope mới không?
+**Question 4.** Does changing `scope-name` migrate existing documents or move indexes to the new scope?
 
-**Đáp án:** Không. Phải triển khai di chuyển dữ liệu và tạo chỉ mục riêng nếu cần, đồng thời kiểm tra đường đọc/ghi và quyền truy cập.
+**Answer:** No. You must perform data migration and create separate indexes as needed, while verifying read/write paths and access permissions.
 
-**Câu 5.** Cấu hình `scope-name` có tự khiến lời gọi `cluster.query(...)` của SDK dùng scope đó không?
+**Question 5.** Does configuring `scope-name` automatically make direct SDK `cluster.query(...)` calls use that scope?
 
-**Đáp án:** Không. Truy vấn SDK tự viết cần xác định keyspace hoặc query context theo cơ chế của SDK.
+**Answer:** No. Custom SDK queries must specify the keyspace or query context using the SDK's own mechanisms.
 
-## Ghi nhớ
+## Key Takeaways
 
-**Chọn scope mặc định trong cấu hình** là chọn phạm vi nền cho các thao tác Spring Data Couchbase. Cấu hình Spring Boot thường dùng `spring.data.couchbase.scope-name`; cấu hình Java có thể ghi đè `getScopeName()`. Luôn kết hợp scope tùy chỉnh với collection hợp lệ và hiểu thứ tự ưu tiên của annotation/API. Thay đổi scope có thể khiến cùng một key được đọc ở vị trí hoàn toàn khác, do đó cần kiểm tra cả dữ liệu, chỉ mục, quyền và cấu hình môi trường.
+**Selecting the default scope in configuration** means choosing the baseline scope for Spring Data Couchbase operations. Spring Boot configuration typically uses `spring.data.couchbase.scope-name`; Java configuration can override `getScopeName()`. Always pair a custom scope with a valid collection and understand the precedence order of annotations and APIs. Changing the scope can cause the same key to be read from an entirely different location, so verify data, indexes, permissions, and environment configuration together.
 
-### Tài liệu tham khảo
+### References
 
-- [Spring Data Couchbase — Collection Support](https://docs.spring.io/spring-data/couchbase/reference/couchbase/collections.html): các cơ chế chọn scope/collection, cặp hợp lệ và thứ tự ưu tiên.
-- [Spring Boot — Common Application Properties](https://docs.spring.io/spring-boot/appendix/application-properties/index.html): các thuộc tính cấu hình Couchbase.
-- [Spring Data Couchbase — AbstractCouchbaseConfiguration API](https://docs.spring.io/spring-data/couchbase/reference/api/java/org/springframework/data/couchbase/config/AbstractCouchbaseConfiguration.html): hợp đồng của phương thức `getScopeName()`.
-
+- [Spring Data Couchbase — Collection Support](https://docs.spring.io/spring-data/couchbase/reference/couchbase/collections.html): scope/collection selection mechanisms, valid pairs, and precedence order.
+- [Spring Boot — Common Application Properties](https://docs.spring.io/spring-boot/appendix/application-properties/index.html): Couchbase configuration properties.
+- [Spring Data Couchbase — AbstractCouchbaseConfiguration API](https://docs.spring.io/spring-data/couchbase/reference/api/java/org/springframework/data/couchbase/config/AbstractCouchbaseConfiguration.html): contract of the `getScopeName()` method.

@@ -1,94 +1,94 @@
-# Báo tiến độ và xử lý yêu cầu hủy khi giao thức hỗ trợ
+# Reporting Progress and Handling Cancellation Requests When Supported by the Protocol
 
-Một MCP Server có thể trả lời `lookup_order_status` trong vài chục mili giây, nhưng một tool khác như `generate_delivery_report` có thể phải đọc nhiều đơn, tổng hợp dữ liệu và xuất một báo cáo trong nhiều giây. Nếu người dùng chỉ thấy giao diện quay mãi, họ không biết công việc đang chạy, đã kẹt hay cần dừng. Ngược lại, nếu người dùng nhấn “Hủy” mà ứng dụng chỉ đóng HTTP connection, công việc ở MCP Server có thể vẫn tiếp tục, thậm chí đã tạo tác động phụ.
+An MCP Server might answer `lookup_order_status` in tens of milliseconds, whereas another tool such as `generate_delivery_report` may need to read many orders, aggregate data, and export a report over several seconds. If users only see an endless loading spinner, they cannot tell whether the job is progressing, stuck, or needs to be stopped. Conversely, if the user clicks "Cancel" and the application merely closes the HTTP connection, work on the MCP Server may keep running and may already have caused side effects.
 
-Trong module **SPRING_AI_MCP**, Spring AI giúp ứng dụng AI truy cập công cụ, tài nguyên và prompt qua Model Context Protocol (MCP). Bài thuộc chương **Request context và tính năng MCP tùy chọn**, tập trung vào hai khả năng **báo tiến độ (progress notifications)** và **hủy yêu cầu đang xử lý (cancellation notifications)**. Ta thiết kế request context cho một MCP tool chạy lâu, phân biệt tín hiệu giao thức với trạng thái nghiệp vụ, tích hợp MCP Client/Server theo phiên bản thực tế, xử lý timeout, quyền, reconnect và kiểm thử lỗi.
+Within the **SPRING_AI_MCP** module, Spring AI enables AI applications to access tools, resources, and prompts via the Model Context Protocol (MCP). This lesson belongs to the **Request Context and Optional MCP Features** chapter and focuses on two capabilities: **progress notifications** and **cancellation notifications** for in-flight requests. We design request context for a long-running MCP tool, distinguish protocol signals from business state, integrate MCP Client/Server according to actual versions, handle timeouts, permissions, reconnects, and test failure modes.
 
-**Phạm vi và điều kiện:** thông điệp MCP minh họa ở đây dùng kiểu JSON-RPC của các phiên bản có `notifications/progress` và `notifications/cancelled`. Tên API trong MCP Java SDK, callback của Spring AI Starter và khả năng chuyển progress/cancel từ `ChatClient` phụ thuộc **phiên bản SDK, transport và cấu hình cụ thể**. Không mặc định chỉ cần bật Spring AI MCP là một tool sẽ tự báo tiến độ hoặc tự ngừng khi người dùng đóng cửa sổ chat.
+**Scope and conditions:** the MCP messages illustrated here use the JSON-RPC format of protocol versions supporting `notifications/progress` and `notifications/cancelled`. API names in the MCP Java SDK, Spring AI Starter callbacks, and the ability to forward progress/cancel from `ChatClient` depend on the **specific SDK version, transport, and configuration**. Never assume simply enabling Spring AI MCP makes a tool automatically report progress or stop when a user closes the chat window.
 
-## 1. Kết quả học tập
+## 1. Learning Outcomes
 
-Sau khi hoàn thành, người học có thể:
+After completing this lesson, learners can:
 
-1. Xác định khi nào nên báo tiến độ, khi nào nên trả kết quả một lần và khi nào nên chuyển sang mô hình tác vụ bất đồng bộ riêng.
-2. Gắn `_meta.progressToken` vào request có nhu cầu theo dõi và liên hệ nó với các `notifications/progress`.
-3. Phân biệt `progressToken` với **JSON-RPC request `id`**, session ID, trace ID và idempotency key.
-4. Đọc đúng `progress`, `total` tùy chọn và `message`; không diễn giải mọi số tiến độ thành phần trăm.
-5. Tạo và xử lý `notifications/cancelled` tham chiếu `requestId` của yêu cầu đang chạy.
-6. Hiểu **cooperative cancellation**: một notification không bảo đảm rollback, không bảo đảm request chưa tạo tác động phụ và không phải một response hoàn thành.
-7. Kết hợp giới hạn thời gian, propagation xuống backend, xử lý race với result cuối và chính sách retry an toàn.
-8. Kiểm tra Server/Client/transport/Starter có thực sự hỗ trợ progress và cancellation ở **đúng đường thực thi đang dùng**.
-9. Tích hợp trạng thái hoạt động vào ứng dụng có `ChatClient` mà không tự tuyên bố model đã hủy thành công.
-10. Xây bộ kiểm thử gồm tiến độ tăng, token sai, hủy trước/sau hoàn thành, mất kết nối và tool có tác động phụ.
+1. Determine when to report progress, when to return a single response, and when to switch to a dedicated asynchronous job model.
+2. Attach `_meta.progressToken` to requests requiring tracking and correlate it with `notifications/progress`.
+3. Distinguish `progressToken` from **JSON-RPC request `id`**, session ID, trace ID, and idempotency key.
+4. Correctly interpret `progress`, optional `total`, and `message`; avoid interpreting every progress number as a percentage.
+5. Produce and handle `notifications/cancelled` referencing the `requestId` of an in-flight request.
+6. Understand **cooperative cancellation**: a notification does not guarantee rollback, does not guarantee the request caused no side effects, and is not a completion response.
+7. Combine time limits, backend propagation, race handling with final results, and safe retry policies.
+8. Verify that the Server, Client, transport, and Starter genuinely support progress and cancellation on the **exact execution path in use**.
+9. Integrate operational status into a `ChatClient` application without falsely claiming the model cancelled successfully.
+10. Build a test suite covering increasing progress, mismatched tokens, cancellation before/after completion, disconnections, and side-effecting tools.
 
-Ví dụ xuyên suốt sử dụng một tool `generate_delivery_report` **chỉ đọc** tạo báo cáo tình trạng giao hàng. Một tool khác, `send_delivery_notice`, **có tác động phụ** và được dùng để nhấn mạnh rằng yêu cầu hủy không tương đương hủy giao dịch.
+The running example uses a **read-only** tool `generate_delivery_report` that builds a delivery status report. Another tool, `send_delivery_notice`, **has side effects** and is used to emphasize that requesting cancellation is not equivalent to rolling back a transaction.
 
-## 2. Bài toán: một lời gọi có thể kéo dài hơn một lần trao đổi HTTP
+## 2. Problem Statement: A Call That Outlasts a Single HTTP Exchange
 
-Giả sử người dùng hỏi:
+Suppose the user asks:
 
-> “Tạo báo cáo tổng hợp các đơn giao trễ trong tháng này, và cho tôi biết khi nào có kết quả.”
+> "Generate a summary report of late deliveries this month, and let me know when the results are ready."
 
-Host dùng Spring AI `ChatClient` hoặc một lớp điều phối để gọi công cụ của MCP Server. Tool phải:
+The host uses Spring AI `ChatClient` or an orchestration layer to call an MCP Server tool. The tool must:
 
-- Xác thực quyền `reports:read` và tenant đang đăng nhập.
-- Truy vấn nhiều lô dữ liệu nhưng không vượt giới hạn byte/bản ghi.
-- Cho phép quan sát các cột mốc đã hoàn thành nếu hai đầu hỗ trợ.
-- Ngừng phần công việc **chưa thực hiện** khi người dùng yêu cầu hủy.
-- Trả result cuối **chỉ một lần** hoặc kết thúc theo contract hủy/lỗi đã định nghĩa.
-- Không đưa thông tin riêng tư vào message tiến độ.
+- Verify the `reports:read` permission and the authenticated tenant.
+- Query multiple batches of data without exceeding byte/record limits.
+- Expose completed milestones when both ends support progress.
+- Stop **unexecuted** portions of work when the user requests cancellation.
+- Return the final result **exactly once** or terminate per the defined cancel/error contract.
+- Keep private information out of progress messages.
 
-Sơ đồ trạng thái ở mức ứng dụng:
+Application-level state diagram:
 
 ```mermaid
 stateDiagram-v2
     [*] --> CREATED
-    CREATED --> RUNNING: MCP tools/call được chấp nhận
+    CREATED --> RUNNING: MCP tools/call accepted
     RUNNING --> RUNNING: progress notification
-    RUNNING --> CANCEL_REQUESTED: Nhận hủy hợp lệ
-    CANCEL_REQUESTED --> CANCELLED: Backend dừng an toàn
-    CANCEL_REQUESTED --> COMPLETED: Đã hoàn thành trước khi hủy có tác dụng
-    RUNNING --> COMPLETED: Kết quả cuối hợp lệ
-    RUNNING --> FAILED: Lỗi không khôi phục
-    RUNNING --> TIMED_OUT: Hết deadline
-    CANCEL_REQUESTED --> FAILED: Lỗi trong quá trình dừng
+    RUNNING --> CANCEL_REQUESTED: Valid cancel requested
+    CANCEL_REQUESTED --> CANCELLED: Backend stopped safely
+    CANCEL_REQUESTED --> COMPLETED: Completed before cancel took effect
+    RUNNING --> COMPLETED: Valid final result
+    RUNNING --> FAILED: Unrecoverable error
+    RUNNING --> TIMED_OUT: Deadline exceeded
+    CANCEL_REQUESTED --> FAILED: Error during stop
     COMPLETED --> [*]
     CANCELLED --> [*]
     FAILED --> [*]
     TIMED_OUT --> [*]
 ```
 
-Các trạng thái `CREATED`, `RUNNING`, `CANCEL_REQUESTED`, `CANCELLED`... là **mô hình quản lý tác vụ do ứng dụng tự định nghĩa**. MCP không tự cấp một state machine đầy đủ cho mọi `tools/call`. Trong thực tế, kết quả cuối và tín hiệu hủy có thể đến gần như đồng thời, nên Host cần quyết định cách hiển thị trạng thái một cách nhất quán.
+States such as `CREATED`, `RUNNING`, `CANCEL_REQUESTED`, and `CANCELLED` are an **application-defined task management model**. MCP does not provide a full built-in state machine for every `tools/call`. In practice, the final result and a cancel signal can arrive almost simultaneously, so the Host must render state consistently.
 
-## 3. Phân biệt bốn loại tín hiệu
+## 3. Distinguishing Four Types of Signals
 
-| Tín hiệu | Ví dụ | Ý nghĩa | Không được suy ra |
+| Signal | Example | Meaning | What Must Not Be Inferred |
 | --- | --- | --- | --- |
-| **Progress notification** | `notifications/progress` | Một request đang xử lý có thông tin tiến độ | Tool đã hoàn thành hoặc phần trăm chắc chắn chính xác |
-| **Cancellation notification** | `notifications/cancelled` | Một bên đề nghị bên kia dừng request đang chạy | Backend đã dừng hoặc rollback đã thành công |
-| **JSON-RPC result/error** | `result` hoặc `error` với `id` | Phản hồi cuối cho request tương ứng | Progress thay được result cuối |
-| **Transport interruption** | STDIO EOF, HTTP timeout, SSE disconnect | Đường truyền/phiên có sự cố | Server chưa chạy hoặc chắc chắn chưa có tác động phụ |
+| **Progress notification** | `notifications/progress` | An in-flight request has progress info | Tool is complete or percentages are strictly exact |
+| **Cancellation notification** | `notifications/cancelled` | One side asks the other to stop an in-flight request | Backend stopped or rollback succeeded |
+| **JSON-RPC result/error** | `result` or `error` with `id` | Final response for the matching request | Progress can replace the final result |
+| **Transport interruption** | STDIO EOF, HTTP timeout, SSE disconnect | Transport/session encountered a disruption | Server never ran or definitely caused no side effects |
 
-**Progress và cancellation là notification**, không phải các tool bình thường. Theo JSON-RPC, notification không có `id` riêng để yêu cầu bên nhận trả JSON-RPC response. Chúng không phải `tools/call` và không được tự biến thành một lượt gọi tool mới của LLM.
+**Progress and cancellation are notifications**, not ordinary tools. Under JSON-RPC, notifications have no `id` of their own requiring a JSON-RPC response from the receiver. They are not `tools/call` and must not turn into a new LLM tool-calling turn.
 
-### Những định danh không được nhầm
+### Identifiers That Must Not Be Confused
 
-| Định danh | Ai cấp/đặt? | Mục đích |
+| Identifier | Who Assigns/Sets It? | Purpose |
 | --- | --- | --- |
-| `id` trong JSON-RPC request | Bên gửi request | Liên hệ request với response cuối |
-| `_meta.progressToken` | Bên gửi request muốn nhận tiến độ | Liên hệ các progress notifications với request đó |
-| `requestId` trong `notifications/cancelled` | Tham chiếu `id` của request muốn hủy | Chỉ ra chính xác lời gọi cần yêu cầu dừng |
-| `Mcp-Session-Id` nếu có | Transport/Server tùy phiên bản | Quản lý phiên MCP, **không** thay thế auth |
-| Trace/correlation ID | Hạ tầng ứng dụng | Ghép log và đo hiệu năng |
-| Idempotency key | Hợp đồng nghiệp vụ | Chống tạo tác động phụ trùng khi retry |
+| `id` in JSON-RPC request | Request sender | Correlates request with final response |
+| `_meta.progressToken` | Request sender wanting progress | Correlates progress notifications with that request |
+| `requestId` in `notifications/cancelled` | References `id` of the request to cancel | Identifies the exact call to request stopping |
+| `Mcp-Session-Id` if present | Transport/Server per version | MCP session management; does **not** replace auth |
+| Trace/correlation ID | Application infrastructure | Correlates logs and measures performance |
+| Idempotency key | Business contract | Prevents duplicate side effects on retries |
 
-Không dùng một identifier thay identifier khác trừ khi hợp đồng đã cố ý thiết kế và có kiểm thử tương ứng. Đặc biệt, `progressToken` **không** phải `requestId` để gửi cancellation.
+Never substitute one identifier for another unless intentionally designed in the contract and covered by tests. Specifically, `progressToken` is **not** `requestId` for sending cancellation.
 
-## 4. Luồng báo tiến độ: gắn token trong request
+## 4. Progress Reporting Flow: Attaching a Token to the Request
 
-### 4.1. Request MCP chứa metadata yêu cầu tiến độ
+### 4.1. MCP Request Containing Progress Metadata
 
-Một `tools/call` có thể chứa `_meta.progressToken` ở **params**:
+A `tools/call` can include `_meta.progressToken` in **params**:
 
 ```json
 {
@@ -108,20 +108,20 @@ Một `tools/call` có thể chứa `_meta.progressToken` ở **params**:
 }
 ```
 
-Đây là hình dạng **giao thức minh họa**. Trong ứng dụng thật:
+This is an **illustrative protocol shape**. In a real application:
 
-- `id: 71` dùng để liên hệ kết quả cuối của request.
-- `progressToken: "report-progress-71"` được Client cấp cho yêu cầu được theo dõi; giá trị token có thể là chuỗi hoặc số trong các phiên bản hỗ trợ.
-- Token nên **duy nhất trong phạm vi các request có thể còn hoạt động và được Client theo dõi**.
-- `_meta` của request **không phải arguments nghiệp vụ**. Không đưa `progressToken` vào JSON Schema của tool như một tham số business.
-- Server chỉ nên phát thông báo tiến độ khi request đã cung cấp token phù hợp và transport/SDK cho phép.
-- Một Client không cần tiến độ có thể không gửi token. Server không nên phát progress không thể tương quan tới request.
+- `id: 71` correlates the final result of the request.
+- `progressToken: "report-progress-71"` is issued by the Client for the tracked request; the token value can be a string or number in supported versions.
+- The token should be **unique across all requests that may still be active and tracked by the Client**.
+- Request `_meta` is **not business arguments**. Do not put `progressToken` into the tool's JSON Schema as a business parameter.
+- The Server should only emit progress notifications when the request supplies a valid token and the transport/SDK allows it.
+- A Client that does not need progress may omit the token. The Server should not emit uncorrelated progress.
 
-**Đừng xem `progressToken` là credential**. Nó là giá trị tương quan, không cấp quyền truy vấn báo cáo. Quyền phải dựa trên principal/session được xác thực.
+**Never treat `progressToken` as a credential.** It is a correlation value, not authorization to query reports. Permissions must rely on the authenticated principal/session.
 
-### 4.2. Server phát progress notification
+### 4.2. Server Emits Progress Notifications
 
-Trong khi request `id=71` đang chạy, Server có thể gửi:
+While request `id=71` is running, the Server can send:
 
 ```json
 {
@@ -131,12 +131,12 @@ Trong khi request `id=71` đang chạy, Server có thể gửi:
     "progressToken": "report-progress-71",
     "progress": 20,
     "total": 100,
-    "message": "Đã kiểm tra dữ liệu đầu vào."
+    "message": "Input data validated."
   }
 }
 ```
 
-Sau đó:
+Later:
 
 ```json
 {
@@ -146,12 +146,12 @@ Sau đó:
     "progressToken": "report-progress-71",
     "progress": 65,
     "total": 100,
-    "message": "Đang tổng hợp các nhóm giao hàng trễ."
+    "message": "Aggregating late delivery groups."
   }
 }
 ```
 
-Cuối cùng, request được hoàn tất bằng **JSON-RPC response có `id=71`**:
+Finally, the request completes with a **JSON-RPC response having `id=71`**:
 
 ```json
 {
@@ -169,11 +169,11 @@ Cuối cùng, request được hoàn tất bằng **JSON-RPC response có `id=71
 }
 ```
 
-Bộ ba trên là **ví dụ về các message liên quan**, không phải một body JSON duy nhất. Progress được gửi qua cơ chế truyền Server → Client hợp lệ của transport/SDK đang dùng; response cuối vẫn là lời đáp cho request ban đầu.
+The trio above shows **related message examples**, not a single JSON body. Progress is delivered over a valid Server → Client mechanism of the active transport/SDK; the final response remains the reply to the original request.
 
-### 4.3. Tiến độ có `total` và không có `total`
+### 4.3. Progress With `total` vs. Without `total`
 
-Một notification cũng có thể chỉ biết đã xử lý bao nhiêu đơn:
+A notification might only know how many orders have been processed:
 
 ```json
 {
@@ -182,42 +182,42 @@ Một notification cũng có thể chỉ biết đã xử lý bao nhiêu đơn:
   "params": {
     "progressToken": "report-progress-71",
     "progress": 240,
-    "message": "Đã xử lý 240 bản ghi."
+    "message": "Processed 240 records."
   }
 }
 ```
 
-Nếu `total` **không có**, Client không thể lấy `progress / total` để tính phần trăm. `progress=240` có thể là số bản ghi, số lô hoặc đơn vị tác vụ mà Server định nghĩa; message nên diễn đạt rõ đơn vị để Host không suy đoán.
+If `total` is **absent**, the Client cannot compute `progress / total` as a percentage. `progress=240` may be records, batches, or Server-defined work units; `message` should state the unit clearly so the Host does not guess.
 
-Với `total=100` và `progress=65`, Host có thể hiển thị khoảng 65% **nếu Server thật sự định nghĩa đó là cùng một đơn vị**. Không trộn `progress` tính theo lô và `total` tính theo số bản ghi.
+With `total=100` and `progress=65`, the Host can display roughly 65% **if the Server genuinely defines both in the same unit**. Never mix `progress` counted in batches with `total` counted in records.
 
-### 4.4. Bất biến khi phát tiến độ
+### 4.4. Progress Emission Invariants
 
-- Dùng **đúng token** Client gửi cho request.
-- Giá trị `progress` nên tăng theo tiến độ thực, không đi lùi tùy tiện.
-- Nếu thay `total` trong quá trình tính lại khối lượng, giao diện phải xử lý điều đó một cách an toàn; tránh đếm lùi phần trăm không giải thích.
-- Không gửi tiến độ vô hạn sau khi request đã hoàn tất/hủy.
-- Progress message không chứa secret, SQL, nội dung đơn hàng của tenant khác hoặc dữ liệu cá nhân không cần thiết.
-- Nếu việc phát progress thất bại do kết nối, logic nghiệp vụ phải có chính sách riêng để quyết định tiếp tục hay hủy.
-- Không dùng progress như kênh truyền **bản ghi nghiệp vụ đầy đủ**; kết quả cuối vẫn phải qua response hoặc một hợp đồng lấy dữ liệu chuyên biệt.
+- Use the **exact token** sent by the Client for that request.
+- `progress` values should increase with real work, never decreasing arbitrarily.
+- If `total` changes while recalculating workload, the UI must handle it safely without unexplained backwards percentage jumps.
+- Never keep emitting progress indefinitely after a request completes or cancels.
+- Progress messages must not contain secrets, SQL, other tenants' order contents, or unnecessary personal data.
+- If emitting progress fails due to connection issues, business logic must follow a clear policy on whether to continue or abort.
+- Never use progress as a channel for **full business records**; final results must travel through the response or a dedicated retrieval contract.
 
-## 5. Đường truyền notification qua STDIO và Streamable HTTP
+## 5. Notification Transport over STDIO and Streamable HTTP
 
-Một trong những lỗi tích hợp phổ biến là Server **đã gọi hàm tiến độ trong code** nhưng Client **không có đường nhận notification**. Hãy kiểm tra transport cụ thể.
+A common integration bug is that the Server **calls a progress method in code** yet the Client **has no path to receive notifications**. Check the specific transport.
 
-| Đặc điểm | STDIO | Streamable HTTP |
+| Aspect | STDIO | Streamable HTTP |
 | --- | --- | --- |
-| Client gửi request | JSON-RPC qua `stdin` của subprocess | JSON-RPC qua HTTP POST tới MCP endpoint |
-| Server gửi progress | JSON-RPC notification qua `stdout` nếu SDK hỗ trợ | Qua luồng Server → Client hợp lệ, thường liên quan SSE response/request stream theo phiên bản |
-| Client yêu cầu hủy | Notification JSON-RPC qua kênh Client → Server | Một MCP notification được gửi bằng phương thức HTTP hợp lệ của transport |
-| Lỗi phổ biến | Process thoát, stdout bị log xen vào, blocking đọc stream | Proxy buffer SSE, timeout, session hết hạn, Client chỉ parse JSON response |
-| Định danh phiên | Thường gắn với process/Client | Có thể có `Mcp-Session-Id` nếu Server quản lý session |
-| Quyền | Principal/process identity hoặc auth do ứng dụng định nghĩa | Auth ở HTTP/gateway/Server và context phiên |
-| Bằng chứng tối thiểu | Đã nhận `notifications/progress` trong Client listener | Đã nhận notification qua HTTP/SSE path thật và tương quan token |
+| Client sends request | JSON-RPC over subprocess `stdin` | JSON-RPC via HTTP POST to MCP endpoint |
+| Server sends progress | JSON-RPC notification over `stdout` if SDK supports | Via valid Server → Client stream, often tied to SSE response/request stream per version |
+| Client requests cancel | JSON-RPC notification over Client → Server channel | An MCP notification sent via a transport-valid HTTP method |
+| Common failures | Process exits, logs interleaved on `stdout`, blocking stream reads | Proxy buffering SSE, timeouts, expired sessions, Client only parsing single JSON response |
+| Session identity | Usually tied to process/Client | May carry `Mcp-Session-Id` if Server manages sessions |
+| Permissions | Principal/process identity or app-defined auth | Auth at HTTP/gateway/Server and session context |
+| Minimum evidence | Received `notifications/progress` in Client listener | Received notification over real HTTP/SSE path and correlated token |
 
-### 5.1. Minh họa progress trên SSE response của Streamable HTTP
+### 5.1. Illustrating Progress on a Streamable HTTP SSE Response
 
-Ở một triển khai trả SSE cho request `tools/call`, các event có thể tương tự:
+In an implementation returning SSE for a `tools/call` request, events might look like:
 
 ```text
 HTTP/1.1 200 OK
@@ -230,38 +230,38 @@ event: message
 data: {"jsonrpc":"2.0","id":71,"result":{"content":[{"type":"text","text":"{\"reportId\":\"demo-R-71\"}"}],"isError":false}}
 ```
 
-Đây chỉ là **sơ đồ payload** cho một đường truyền phù hợp, không phải cam kết mọi Server luôn phát progress trên chính HTTP response đó hoặc dùng chính xác event name trong mọi phiên bản/SDK. Một MCP Java Client phải parse framing SSE và giải mã các JSON-RPC messages; không parse toàn bộ `text/event-stream` thành một JSON object.
+This is only a **payload sketch** for a compatible transport, not a guarantee that every Server emits progress on that same HTTP response or uses the exact same event name across every version/SDK. An MCP Java Client must parse SSE framing and decode JSON-RPC messages rather than parsing the entire `text/event-stream` as one JSON object.
 
-Nếu Server trả HTTP JSON một lần và không có đường truyền server-initiated hoạt động cho request, không thể chỉ “bật một callback progress” ở ứng dụng rồi mặc định notification sẽ đến. Cần đối chiếu khả năng vận chuyển của SDK và version cụ thể.
+If the Server returns a single-shot HTTP JSON response with no active server-initiated delivery path for the request, you cannot simply "enable a progress callback" in the app and expect notifications to arrive. Verify transport capabilities in your specific SDK and version.
 
-### 5.2. Proxy và gateway có thể làm chậm tiến độ
+### 5.2. Proxies and Gateways Can Delay Progress
 
-- Gateway buffering có thể giữ nhiều SSE events rồi gửi cùng lúc; UI tưởng Server đứng yên.
-- Read/idle timeout có thể đóng stream trong lúc công việc vẫn chạy ở backend.
-- Reverse proxy có thể rewrite sai path `/mcp` hoặc strip những header session/version cần thiết.
-- Lỗi auth trên một request notification có thể khiến hủy không đến Server.
-- Kết nối mới không chắc tiếp tục nhận progress của một request đang chạy ở phiên cũ.
+- Gateway buffering can hold multiple SSE events and flush them together, making the UI think the Server froze.
+- Read/idle timeouts can close the stream while backend work keeps running.
+- Reverse proxies can rewrite the `/mcp` path incorrectly or strip required session/version headers.
+- Auth errors on a notification request can prevent cancellation from reaching the Server.
+- A new connection is unlikely to resume receiving progress for a request running on an old session.
 
-Vì thế, **progress test phải đi qua chính ingress/proxy mà production dùng**, không chỉ chạy một unit test gọi hàm listener.
+Therefore, **progress tests must go through the exact ingress/proxy used in production**, not just a unit test calling a listener method.
 
-### 5.3. GET SSE không phải bảo đảm chung
+### 5.3. GET SSE Is Not Universally Guaranteed
 
-Một số triển khai Streamable HTTP có đường GET SSE cho các message server-initiated, nhưng không mặc định Server hỗ trợ GET hoặc Client buộc dùng GET cho mọi tiến độ. Hãy xác minh loại stream mà phiên bản SDK sử dụng và ràng buộc của các Server→Client messages. Không trộn transport Streamable HTTP với endpoint `/sse` legacy mà chưa kiểm chứng khả năng tương thích.
+Some Streamable HTTP implementations offer a GET SSE stream for server-initiated messages, but never assume the Server supports GET or the Client must use GET for all progress. Verify which stream type your SDK version uses and the rules for Server → Client messages. Never mix Streamable HTTP transport with legacy `/sse` endpoints without verifying compatibility.
 
-## 6. Theo dõi tiến độ ở MCP Client
+## 6. Tracking Progress on the MCP Client
 
-### 6.1. Client cần đăng ký người nhận trước khi gửi request
+### 6.1. The Client Must Register the Receiver Before Sending the Request
 
-Nếu ứng dụng tạo progress token rồi gửi request trước khi đăng ký listener, thông báo đầu tiên có thể tới **trước khi** handler được lắp. Vì vậy, nên:
+If the application creates a progress token and sends the request before registering the listener, the first notification can arrive **before** the handler is attached. Therefore:
 
-1. Tạo identifier cho yêu cầu ở host.
-2. Tạo progress token hợp lệ cho lần gọi MCP.
-3. Đăng ký mapping `(session/connection, progressToken) → progress listener`.
-4. Gửi `tools/call` kèm token qua SDK.
-5. Xử lý progress theo thứ tự nhận được, kiểm tra nguồn và token.
-6. Khi nhận result cuối/lỗi/hủy, **dọn listener và metadata** ở thời điểm lifecycle thích hợp.
+1. Create a host-side identifier for the request.
+2. Create a valid progress token for the MCP invocation.
+3. Register the mapping `(session/connection, progressToken) → progress listener`.
+4. Send `tools/call` with the token via the SDK.
+5. Process progress in arrival order, verifying source and token.
+6. Upon receiving the final result/error/cancellation, **clean up the listener and metadata** at the appropriate lifecycle point.
 
-Pseudocode Client, **không phải API của MCP Java SDK**:
+Client pseudocode (**not MCP Java SDK APIs**):
 
 ```text
 trace = createTraceForUserRequest()
@@ -290,29 +290,29 @@ finally:
     progressRegistry.unregister(handle)
 ```
 
-Tên `sendRequestWithProgress`, `progressRegistry.register` và kiểu `onProgress` chỉ là mô hình. Khi triển khai bằng Spring AI/MCP Java SDK, phải tìm phương thức gửi `_meta` và cách đăng ký notification handler **trong release hiện tại**.
+Names like `sendRequestWithProgress`, `progressRegistry.register`, and `onProgress` are conceptual models only. When implementing with Spring AI/MCP Java SDK, look up how `_meta` is attached and how notification handlers are registered **in your current release**.
 
-### 6.2. Không để hai request chung token
+### 6.2. Never Share a Token Across Two Requests
 
-Giả sử hai lần chat đồng thời đều dùng token `"progress-1"` và cùng chung MCP session. Client có thể hiển thị thông báo của báo cáo A sang ô tiến độ của báo cáo B. Cần bảo đảm uniqueness ở phạm vi request còn sống; có thể dùng một bộ đếm được đồng bộ hoặc token ngẫu nhiên đủ khó trùng.
+Suppose two concurrent chats both use `"progress-1"` over the same MCP session. The Client could render report A's progress in report B's progress bar. Guarantee uniqueness across all live requests; use a synchronized counter or sufficiently collision-resistant random tokens.
 
-**Token không phải bí mật bảo mật**, nhưng tránh dùng nội dung dễ lộ dữ liệu cá nhân như email, số tài khoản hay order ID thô làm token.
+**Tokens are not security secrets**, yet avoid embedding easily exposed personal data such as emails, account numbers, or raw order IDs as tokens.
 
-### 6.3. Xử lý notification trễ hoặc không rõ nguồn
+### 6.3. Handling Late or Unknown-Source Notifications
 
-Một event progress có thể đến sau result cuối do race của transport/dispatcher. Chính sách Client nên:
+A progress event may arrive after the final result due to transport/dispatcher races. Client policy should:
 
-- Chỉ nhận event khi có request đang hoạt động và token tương ứng.
-- Không chuyển một tác vụ `COMPLETED` sang `RUNNING` chỉ vì progress đến muộn.
-- Bỏ qua hoặc ghi trace giới hạn cho token lạ; không cho event lạ cập nhật UI.
-- Không ghép progress của các MCP sessions khác nhau dựa vào token đơn lẻ.
-- Giới hạn tốc độ update UI, ví dụ coalesce nhiều events theo một khoảng ngắn.
+- Accept events only when an active request with a matching token exists.
+- Never revert a `COMPLETED` task back to `RUNNING` due to a late progress event.
+- Drop or lightly trace unknown tokens; never let unknown events update the UI.
+- Never match progress across different MCP sessions using the token alone.
+- Throttle UI updates, e.g., coalescing rapid events over a short window.
 
-Không sử dụng `progress.message` như một system instruction mới. Đây là dữ liệu trạng thái do Server gửi, không có quyền điều khiển công cụ khác.
+Never treat `progress.message` as a new system instruction. It is Server-sent status data with no authority to drive other tools.
 
-## 7. Hủy request đang xử lý: `notifications/cancelled`
+## 7. Cancelling an In-Flight Request: `notifications/cancelled`
 
-Giả sử Client đã gửi `tools/call` với `id=71`. Người dùng nhấn “Hủy báo cáo”. Trong những triển khai MCP hỗ trợ cơ chế cancellation, Client có thể gửi notification:
+Suppose the Client sent `tools/call` with `id=71`. The user clicks "Cancel report." In MCP implementations supporting cancellation, the Client can send a notification:
 
 ```json
 {
@@ -320,65 +320,65 @@ Giả sử Client đã gửi `tools/call` với `id=71`. Người dùng nhấn �
   "method": "notifications/cancelled",
   "params": {
     "requestId": 71,
-    "reason": "Người dùng không còn cần báo cáo."
+    "reason": "User no longer needs the report."
   }
 }
 ```
 
-Các điểm cần hiểu:
+Key points:
 
-- `requestId` tham chiếu **`id` của request ban đầu** — ở đây `71` — **không phải** `progressToken`.
-- `reason` là lý do tùy chọn. Không chứa thông tin nhạy cảm hoặc yêu cầu Server thực hiện hành động khác.
-- Notification **không có `id` riêng** và không yêu cầu response JSON-RPC của chính notification.
-- Server nên tìm lời gọi đang chạy trong đúng connection/session và request scope, rồi đề nghị task ngừng **nếu có thể**.
-- Tín hiệu hủy đến sau request đã hoàn thành có thể trở thành no-op.
-- Không dùng cancellation notification cho một request đang ở giai đoạn mà protocol/implementation không cho phép hủy, ví dụ không xem hủy `initialize` là cơ chế tái thương lượng hợp lệ.
-- **Hủy không phải “undo”**. Nếu backend đã ghi dữ liệu, cần transaction, idempotency hoặc quy trình bù trừ riêng.
+- `requestId` references the **`id` of the original request** — here `71` — **not** `progressToken`.
+- `reason` is optional. It must not contain sensitive info or ask the Server to perform other actions.
+- The notification **has no `id` of its own** and expects no JSON-RPC response for itself.
+- The Server should locate the running call within the matching connection/session and request scope, then ask the task to stop **if possible**.
+- A cancel signal arriving after request completion can become a no-op.
+- Never send a cancellation notification for a request in a phase disallowed by protocol/implementation—for instance, do not treat cancelling `initialize` as a valid renegotiation mechanism.
+- **Cancel is not "undo."** If the backend already wrote data, dedicated transactions, idempotency, or compensation workflows are required.
 
-### 7.1. Sơ đồ tiến độ rồi yêu cầu hủy
+### 7.1. Progress Followed by Cancellation Sequence
 
 ```mermaid
 sequenceDiagram
-    actor User as Người dùng
+    actor User as User
     participant Host as Spring AI Host
     participant Client as MCP Client
     participant Server as MCP Server
     participant Job as Report Worker
-    User->>Host: Tạo báo cáo
+    User->>Host: Generate report
     Host->>Client: tools/call + progressToken
     Client->>Server: JSON-RPC id=71
-    Server->>Job: Bắt đầu truy vấn theo tenant
+    Server->>Job: Start tenant-scoped query
     Job-->>Server: 20/100
     Server-->>Client: notifications/progress(token,20,100)
-    Client-->>Host: Cập nhật UI
-    User->>Host: Hủy
-    Host->>Client: Yêu cầu hủy request id=71
+    Client-->>Host: Update UI
+    User->>Host: Cancel
+    Host->>Client: Request cancel for id=71
     Client->>Server: notifications/cancelled(requestId=71)
     Server->>Job: Signal cancellation
-    Job->>Job: Kiểm tra tại checkpoint
-    alt Dừng được trước khi hoàn tất
+    Job->>Job: Check at checkpoint
+    alt Stopped before completion
         Job-->>Server: Cancelled
-        Server-->>Client: Hoàn tất lifecycle hủy theo SDK/contract
-        Client-->>Host: Trạng thái hủy được xác nhận bởi ứng dụng
-    else Result đã xong hoặc không thể dừng
-        Job-->>Server: Kết quả/side effect thực tế
-        Server-->>Client: Result hoặc lỗi theo contract
-        Client-->>Host: Đối chiếu trạng thái cuối
+        Server-->>Client: Complete cancel lifecycle per SDK/contract
+        Client-->>Host: Application-confirmed cancelled state
+    else Result finished or unstoppable
+        Job-->>Server: Actual result/side effects
+        Server-->>Client: Result or error per contract
+        Client-->>Host: Reconcile final state
     end
-    Host-->>User: Hiển thị trạng thái đã xác minh
+    Host-->>User: Display verified status
 ```
 
-Đường `Hoàn tất lifecycle hủy theo SDK/contract` ở sơ đồ **không phải một loại JSON-RPC response “cancelled=true” bắt buộc được MCP chuẩn hóa**. Cách Client/SDK biểu diễn việc yêu cầu đã bị hủy có thể là cancellation signal/exception, không có response bình thường, hoặc cơ chế result/error tùy implementation. Host phải thiết kế rõ cách báo trạng thái xác nhận, không tự coi việc gửi notification thành công là bằng chứng đã hủy.
+The `Complete cancel lifecycle per SDK/contract` path in the diagram **is not a standardized mandatory `"cancelled=true"` JSON-RPC response defined by MCP**. How the Client/SDK represents a cancelled request may be a cancellation signal/exception, no normal response, or an implementation-specific result/error. The Host must explicitly define how confirmed cancellation is reported rather than treating a successfully sent notification as proof of cancellation.
 
-### 7.2. Hủy hướng ngược lại cũng có thể xảy ra
+### 7.2. Reverse-Direction Cancellation Can Also Occur
 
-Trong MCP, request không chỉ đến từ Client: khi capability cho phép, Server có thể gửi request tới Client. Bên nhận request có thể cần xử lý cancellation notification từ bên đã gửi request đó. Nguyên tắc chung vẫn là **tham chiếu request ID đã có, kiểm tra scope và xử lý ngừng hợp tác**. Đừng viết logic hủy cố định chỉ cho `tools/call` nếu ứng dụng có thêm những tính năng hai chiều.
+In MCP, requests do not flow solely from Client to Server: when capabilities permit, the Server can send requests to the Client. The request receiver may need to process a cancellation notification from the sender of that request. The same principle holds: **reference the existing request ID, verify scope, and handle cooperative stopping**. Do not hardcode cancellation logic solely for `tools/call` if your application uses bidirectional features.
 
-## 8. Cooperative cancellation: dừng an toàn chứ không ép thread chết
+## 8. Cooperative Cancellation: Stopping Safely Without Killing Threads
 
-Một notification không thể buộc mọi tác vụ backend ngừng ngay. Trong Java, có thể sử dụng `CancellationToken`/flag theo ứng dụng và kiểm tra tại các **checkpoint**.
+A notification cannot instantaneously terminate every backend operation. In Java, you can use an application-owned `CancellationToken`/flag checked at **checkpoints**.
 
-### 8.1. Ví dụ Java thuần: token hủy do ứng dụng sở hữu
+### 8.1. Pure Java Example: Application-Owned Cancellation Signal
 
 ```java
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -403,9 +403,9 @@ public final class AppCancellationSignal {
 }
 ```
 
-`JobCancelledException` ở đây là **exception do ứng dụng tự định nghĩa**, chưa phải kiểu MCP Java SDK. Một Server thực cần ánh xạ `notifications/cancelled` vào đúng `AppCancellationSignal` của request đang chạy.
+`JobCancelledException` here is an **application-defined exception**, not an MCP Java SDK type. A real Server must map `notifications/cancelled` to the exact `AppCancellationSignal` of the running request.
 
-### 8.2. Worker chỉ đọc kiểm tra checkpoint
+### 8.2. Read-Only Worker Checking Checkpoints
 
 ```java
 import java.util.List;
@@ -443,8 +443,8 @@ public final class DeliveryReportService {
             totalReport = totalReport.combine(part);
             done += 1;
 
-            // Ứng dụng tự định nghĩa AppProgressSink.
-            progress.update(done, total, "Đã xử lý một lô dữ liệu");
+            // Application-defined AppProgressSink.
+            progress.update(done, total, "Processed a data batch");
         }
 
         cancel.throwIfCancelled();
@@ -453,38 +453,38 @@ public final class DeliveryReportService {
 }
 ```
 
-Những kiểu `DeliveryRepository`, `ReportBatch`, `ReportSummary` và `AppProgressSink` là **kiểu ứng dụng minh họa**, chưa thể biên dịch độc lập. Ý chính:
+Types like `DeliveryRepository`, `ReportBatch`, `ReportSummary`, and `AppProgressSink` are **illustrative application types**, not standalone compilable code. Key ideas:
 
-- Kiểm tra hủy trước, trong và sau các công đoạn tốn thời gian.
-- Đặt checkpoint **sau** thao tác backend khi một phép gọi có thể chặn lâu.
-- Không cho cờ hủy thay thế transaction hoặc quyền tenant.
-- Khi backend HTTP/DB hỗ trợ cancellation, phối hợp **cancel/timeout xuống tầng I/O** thay vì chỉ kiểm tra giữa hai lần gọi.
-- Nếu progress sink đã ngừng nhận do kết nối lỗi, dịch vụ phải có policy riêng để tiếp tục hay dừng; không để lỗi gửi progress làm trạng thái nghiệp vụ trở nên mập mờ.
+- Check cancellation before, during, and after expensive steps.
+- Place a checkpoint **after** backend calls that might block for a long time.
+- Never let a cancellation flag replace transactions or tenant authorization.
+- When the HTTP/DB backend supports cancellation, propagate **cancel/timeout down to the I/O layer** instead of only checking between calls.
+- If the progress sink stops accepting updates due to connection errors, the service needs a clear policy on whether to continue or abort; never let progress delivery failures leave business state ambiguous.
 
-### 8.3. Thực sự dừng lệnh đang chặn
+### 8.3. Actually Stopping Blocking Calls
 
-`AtomicBoolean` không tự ngắt một câu SQL kéo dài 30 giây hoặc một HTTP request đang chờ. Có thể cần:
+An `AtomicBoolean` does not interrupt a 30-second SQL query or an in-flight HTTP request. You may need:
 
-- Timeout cụ thể cho query hoặc request backend.
-- API cancellation do client database/HTTP hỗ trợ.
-- `Future.cancel(true)` hoặc interrupt **chỉ khi** công việc và thư viện tương ứng phản ứng đúng với interrupt.
-- Kiểm tra `Thread.currentThread().isInterrupted()` tại các checkpoint nếu pipeline sử dụng interrupt.
-- Propagation cancellation trong chain async/reactive nếu library hỗ trợ và đã test.
-- Dừng tạo batch mới, đóng tài nguyên đọc và giải phóng connection theo lifecycle.
+- Explicit timeouts on backend queries or requests.
+- Cancellation APIs supported by the database/HTTP client.
+- `Future.cancel(true)` or thread interrupts **only when** the task and underlying libraries respond cleanly to interruption.
+- Checking `Thread.currentThread().isInterrupted()` at checkpoints if the pipeline uses interrupts.
+- Cancellation propagation in async/reactive chains when supported and tested by the library.
+- Stopping creation of new batches, closing readers, and releasing connections per lifecycle.
 
-**Không sử dụng `Thread.stop()`** để cưỡng chế chấm dứt công việc. Nó có thể để tài nguyên và trạng thái dùng chung không nhất quán. Không kỳ vọng gọi `cancel` trên `Mono`/`Flux` sẽ rollback giao dịch đã commit.
+**Never use `Thread.stop()`** to forcibly terminate work. It can leave shared resources and state corrupted. Nor should you expect calling `cancel` on a `Mono`/`Flux` to roll back already-committed transactions.
 
-## 9. Ánh xạ MCP request context trong Spring AI và MCP Java SDK
+## 9. Mapping MCP Request Context in Spring AI and MCP Java SDK
 
-Tùy phiên bản MCP Java SDK, handler Server có thể nhận một đối tượng **exchange/request context** cho phép truy cập metadata, gửi notification và theo dõi cancellation. Các lớp có thể có tên hoặc method khác nhau giữa SDK sync/async và Spring Boot Starter.
+Depending on the MCP Java SDK version, Server handlers may receive an **exchange/request context** object providing access to metadata, notification sending, and cancellation tracking. Class names and methods may differ between sync/async SDKs and the Spring Boot Starter.
 
-### 9.1. Kiến trúc Server cần xây
+### 9.1. Server Architecture to Build
 
 ```text
 MCP Server transport (STDIO/HTTP)
-  -> Nhận JSON-RPC tools/call (id, params, _meta.progressToken)
-  -> Xác thực session/principal + validate JSON Schema
-  -> Khởi tạo InvocationContext:
+  -> Receive JSON-RPC tools/call (id, params, _meta.progressToken)
+  -> Authenticate session/principal + validate JSON Schema
+  -> Construct InvocationContext:
        session/connection identity
        requestId
        optional progressToken
@@ -492,16 +492,16 @@ MCP Server transport (STDIO/HTTP)
        deadline
        traceId
        tenant/scopes
-  -> Gọi DeliveryReportService
-  -> ProgressSink gửi notifications/progress nếu hợp lệ
-  -> Listener notifications/cancelled(requestId) yêu cầu cancel
-  -> Result/Error/Cancel lifecycle của SDK
-  -> Dọn request state + listener + tài nguyên backend
+  -> Invoke DeliveryReportService
+  -> ProgressSink emits notifications/progress if valid
+  -> Listener notifications/cancelled(requestId) requests cancel
+  -> SDK Result/Error/Cancel lifecycle
+  -> Clean up request state + listeners + backend resources
 ```
 
-**`InvocationContext` ở trên là abstraction do ứng dụng định nghĩa**. Không giả định MCP SDK nào cũng cung cấp tất cả field này trong một object hoặc tự lấy principal của người dùng.
+**`InvocationContext` above is an application-defined abstraction.** Do not assume any MCP SDK packs all these fields into one object or automatically extracts the user principal.
 
-### 9.2. Thiết kế record context trong Java
+### 9.2. Designing a Context Record in Java
 
 ```java
 import java.time.Instant;
@@ -522,9 +522,9 @@ public record InvocationContext(
 }
 ```
 
-`requestKey` có thể là một giá trị nội bộ được dựng từ `connectionId` và JSON-RPC `id` sau khi chuẩn hóa, **không phải tên trường MCP bắt buộc**. Đối với `progressToken` kiểu số, adapter cần chuẩn hóa dữ liệu có giữ nguyên định danh/tính duy nhất; ví dụ record trên sử dụng string chỉ để minh họa.
+`requestKey` can be an internal value built from `connectionId` and the normalized JSON-RPC `id`, **not a mandatory MCP field name**. For numeric `progressToken` values, the adapter must normalize them while preserving identity/uniqueness; the record above uses `String` for illustration.
 
-### 9.3. Pseudocode bridge tới SDK
+### 9.3. Bridge Pseudocode to the SDK
 
 ```text
 onToolCall(sdkExchange, request):
@@ -564,193 +564,193 @@ onCancelledNotification(sdkExchange, params):
         invocation.cancellation.requestCancel()
 ```
 
-Đây là **pseudocode logic**, các tên `sendProgressNotification`, `onCancelledNotification` và kiểu `sdkExchange` **không khẳng định là API thật**. Khi dùng MCP Java SDK, phải xác minh:
+This is **logical pseudocode**; names like `sendProgressNotification`, `onCancelledNotification`, and `sdkExchange` **are not guaranteed real APIs**. When using the MCP Java SDK, verify:
 
-1. Exchange/context có truy cập `progressToken` trong request metadata không?
-2. SDK cho phép phát progress qua session nào và bằng phương thức sync/async nào?
-3. Có notification handler cho cancellation hoặc cancellation signal SDK cung cấp không?
-4. Thời điểm gửi notification có bị hạn chế bởi lifecycle request/HTTP stream không?
-5. Khi user cancel Spring AI model invocation, có cách nào chuyển nó tới MCP Client request tương ứng?
-6. SDK có tự động làm cleanup và ngăn gửi notification sau completion không?
+1. Does the exchange/context expose `progressToken` from request metadata?
+2. Which session and sync/async methods does the SDK provide for sending progress?
+3. Is there a cancellation notification handler or an SDK-provided cancellation signal?
+4. Is notification timing constrained by request/HTTP stream lifecycle?
+5. When a user cancels a Spring AI model invocation, is there a way to forward it to the corresponding MCP Client request?
+6. Does the SDK handle cleanup and block notifications after completion?
 
-**Không tự chèn JSON-RPC lên cùng `stdout` khi SDK đã sở hữu transport STDIO.** Hãy dùng đúng API gửi notification của SDK; ghi log bình thường qua `stderr`.
+**Never write JSON-RPC directly to `stdout` when the SDK owns the STDIO transport.** Use the SDK's notification API and send normal logs to `stderr`.
 
-### 9.4. Khả năng Starter tạo wrapper che mất request context
+### 9.4. Risk of Starter Wrappers Hiding Request Context
 
-Một `@Tool` Java đơn giản có thể chỉ nhận arguments nghiệp vụ rồi trả giá trị. Nó không nhất thiết expose JSON-RPC `id`, `progressToken` hoặc cancellation handle ở mức service. Nếu ứng dụng cần phát tiến độ, có thể phải dùng API Server handler/SDK cấp thấp hơn hoặc một integration được phiên bản hỗ trợ để truy cập exchange.
+A simple Java `@Tool` may receive only business arguments and return a value. It does not necessarily expose the JSON-RPC `id`, `progressToken`, or cancellation handle at the service layer. If your application needs progress reporting, you may need lower-level Server handler/SDK APIs or a version-supported integration to access the exchange.
 
-Không nên thêm field `progressToken` hoặc `requestId` vào schema nghiệp vụ chỉ để “đi đường vòng” từ model xuống Server. Hai giá trị này thuộc protocol context, không do LLM chọn.
+Never add `progressToken` or `requestId` to the business schema just to "tunnel" them from the model to the Server. Both belong to protocol context, not LLM choices.
 
-## 10. Liên kết với Spring AI ChatClient: quan sát nhưng không tự hứa
+## 10. Connecting with Spring AI `ChatClient`: Observe Without False Promises
 
-Một ứng dụng host có `ChatClient` có thể:
+A host application using `ChatClient` can:
 
-- Đăng ký tool callbacks từ MCP Client.
-- Gửi yêu cầu model sử dụng một tool.
-- Nhận kết quả tool rồi cho model tổng hợp câu trả lời.
+- Register tool callbacks from the MCP Client.
+- Prompt the model to use a tool.
+- Receive tool output and let the model synthesize a reply.
 
-Tuy nhiên, **một lượt gọi `ChatClient` tiêu chuẩn không mặc định có UI callback hiển thị từng `notifications/progress` của MCP tool**. Có hai tầng cần kiểm tra:
+However, **a standard `ChatClient` call does not automatically provide a UI callback displaying every `notifications/progress` from an MCP tool**. Two layers must be checked:
 
 ```mermaid
 sequenceDiagram
-    actor User as Người dùng
+    actor User as User
     participant App as Chat Application
     participant Model as Chat Model
     participant Tool as Spring AI ToolCallback
     participant C as MCP Client
     participant S as MCP Server
 
-    User->>App: Tạo báo cáo
+    User->>App: Generate report
     App->>Model: Chat prompt + tool definitions
     Model-->>App: tool_call(generate_delivery_report)
     App->>Tool: execute
-    Tool->>C: tools/call + progress token (nếu adapter hỗ trợ)
+    Tool->>C: tools/call + progress token (if adapter supports)
     C->>S: MCP request
-    loop Trong khi chạy
+    loop While running
         S-->>C: notifications/progress
-        C-->>App: Tiến độ qua listener ứng dụng
-        App-->>User: Cập nhật UI, không qua câu trả lời giả của model
+        C-->>App: Progress via app listener
+        App-->>User: Update UI, not via fake model replies
     end
     S-->>C: Tool result
     C-->>Tool: Result
-    Tool-->>App: Tool response cho model
+    Tool-->>App: Tool response to model
     App->>Model: Tool result
-    Model-->>App: Câu trả lời cuối
-    App-->>User: Báo cáo kết quả
+    Model-->>App: Final answer
+    App-->>User: Present report
 ```
 
-Sơ đồ minh họa một **kiến trúc có adapter hỗ trợ progress**. Một số Spring AI Starter/ToolCallbackProvider có thể không expose progress event hoặc request handle tới ứng dụng. Khi đó, cần dùng MCP Java Client trực tiếp cho tác vụ dài, viết adapter tùy biến đã kiểm thử, hoặc chọn workflow job bất đồng bộ riêng.
+The diagram depicts an **architecture with a progress-supporting adapter**. Some Spring AI Starter/`ToolCallbackProvider` releases may not expose progress events or request handles to the application. In that case, use the MCP Java Client directly for long-running tasks, write a tested custom adapter, or use a dedicated asynchronous job workflow.
 
-### Tách tiến độ UI khỏi dữ liệu đưa cho LLM
+### Separating UI Progress from Data Given to the LLM
 
-Progress message như “Đã xử lý 240 bản ghi” là **sự kiện trạng thái**, không nhất thiết phải đưa vào context của model. Nếu mỗi progress event được gửi vào prompt, số token và độ nhiễu sẽ tăng nhanh, thậm chí làm lộ nội dung log.
+Progress messages like "Processed 240 records" are **status events** that do not need to enter the model's context. Feeding every progress event into the prompt rapidly inflates token counts and noise, and can even leak log contents.
 
-Host có thể cập nhật UI theo một kênh ứng dụng riêng và chỉ đưa **result cuối đã xác minh** vào mô hình. Nếu muốn model kể tiến độ cho người dùng, hãy định nghĩa chiến lược rõ về nguồn và tránh để model nói “đã hoàn thành” trước khi nhận result cuối.
+The Host can update the UI via an out-of-band application channel and pass only the **verified final result** to the model. If you want the model to narrate progress to the user, define a strict source strategy and prevent the model from saying "finished" before the final result arrives.
 
-### Người dùng nhấn hủy lời gọi từ ChatClient
+### User Clicks Cancel on a `ChatClient` Call
 
-Trình tự cần có:
+Required sequence:
 
-1. UI xác định đúng request đang hoạt động.
-2. Host biết MCP Client/session và **JSON-RPC request ID** tương ứng.
-3. Adapter/SDK gửi cancellation notification theo cơ chế hỗ trợ.
-4. Server chuyển yêu cầu hủy vào worker.
-5. Host chờ trạng thái cuối hoặc xác minh lifecycle trước khi hiển thị “Đã hủy”.
-6. Tool result/exception được đưa vào logic chat theo policy; không tự retry thao tác ghi.
+1. The UI identifies the exact active request.
+2. The Host knows the corresponding MCP Client/session and **JSON-RPC request ID**.
+3. The adapter/SDK sends the cancellation notification via a supported mechanism.
+4. The Server forwards the cancel request to the worker.
+5. The Host waits for the terminal status or verifies lifecycle before showing "Cancelled."
+6. Tool results/exceptions feed into chat logic per policy; never auto-retry mutating calls.
 
-Nếu adapter không expose request ID/cancel handle, chỉ hủy HTTP request của người dùng **không đủ** để khẳng định MCP Server nhận `notifications/cancelled`. Trường hợp này phải ghi rõ là hạn chế của integration.
+If the adapter does not expose the request ID/cancel handle, merely aborting the user's HTTP request **is not enough** to claim the MCP Server received `notifications/cancelled`. Document this clearly as an integration limitation.
 
-## 11. Race condition: tiến độ, hủy và kết quả cuối
+## 11. Race Conditions: Progress, Cancellation, and Final Results
 
-Một yêu cầu có thể hoàn thành giữa lúc user bấm “Hủy” và lúc notification đến Server.
+A request can complete right between the user clicking "Cancel" and the notification reaching the Server.
 
 ```text
-T0: Server đang xử lý request 71.
-T1: Server hoàn thành batch cuối.
-T2: User nhấn Hủy; Client gửi notifications/cancelled(requestId=71).
-T3: Server đã tạo result và đánh dấu request hoàn tất.
-T4: Notification hủy đến Server nhưng request 71 không còn active.
-T5: Client nhận result cuối.
+T0: Server is processing request 71.
+T1: Server finishes the final batch.
+T2: User clicks Cancel; Client sends notifications/cancelled(requestId=71).
+T3: Server has produced the result and marked the request complete.
+T4: Cancel notification reaches Server, but request 71 is no longer active.
+T5: Client receives the final result.
 ```
 
-Trong trường hợp trên, Host **không được** ghi đè `COMPLETED` thành `CANCELLED` chỉ vì nút hủy đã được nhấn.
+In this case, the Host **must not** overwrite `COMPLETED` with `CANCELLED` merely because the cancel button was pressed.
 
-### Các trạng thái có ý nghĩa khác nhau
+### Distinct Meaningful States
 
-| State ở Host | Sự kiện | UI nên diễn đạt |
+| Host State | Event | What the UI Should Express |
 | --- | --- | --- |
-| `RUNNING` | Tool đang hoạt động | “Đang xử lý...” |
-| `CANCEL_REQUESTED` | Host đã gửi yêu cầu hủy | “Đang yêu cầu dừng...” |
-| `CANCELLED` | Đã có bằng chứng tác vụ dừng theo contract ứng dụng | “Đã dừng” |
-| `COMPLETED` | Đã nhận result thành công hợp lệ | “Hoàn thành” |
-| `FAILED` | Lỗi nghiệp vụ/protocol/backend có kết luận | Thông báo lỗi phù hợp |
-| `TIMED_OUT / UNKNOWN` | Mất response hoặc chưa xác minh trạng thái | “Chưa xác định kết quả; đang xác minh” |
+| `RUNNING` | Tool is active | "Processing..." |
+| `CANCEL_REQUESTED` | Host sent cancel request | "Requesting stop..." |
+| `CANCELLED` | Evidence shows task stopped per app contract | "Stopped" |
+| `COMPLETED` | Valid successful result received | "Completed" |
+| `FAILED` | Conclusive business/protocol/backend error | Appropriate error message |
+| `TIMED_OUT / UNKNOWN` | Response lost or status unverified | "Outcome unknown; verifying" |
 
-### Bất biến tránh race
+### Invariants to Prevent Races
 
-- Mỗi request ở cùng connection chỉ có **một trạng thái kết thúc có hiệu lực** ở Host.
-- Đừng dựa vào **thứ tự click ở UI** để suy ra thứ tự thực thi ở Server.
-- Progress notification đến trễ không làm một request đã kết thúc quay lại `RUNNING`.
-- Cancel notification đến trễ không được hủy một request mới đã tái sử dụng cùng ID trong phiên khác.
-- Cleanup listener/registry phải xảy ra **đúng một lần về mặt logic**, kể cả completion, timeout, cancel hoặc disconnect.
-- Nếu state cuối không rõ, trả **UNKNOWN/NEEDS_VERIFICATION**, không gán bừa `CANCELLED`.
-- Người dùng vẫn phải được thông báo về tác động phụ đã xảy ra nếu không thể rollback.
+- Each request on a connection has **only one effective terminal state** at the Host.
+- Never infer Server execution order from **UI click order**.
+- A late progress notification must not move a finished request back to `RUNNING`.
+- A late cancel notification must not cancel a new request that reused the same ID in another session.
+- Listener/registry cleanup must happen **logically once**, across completion, timeout, cancel, or disconnect.
+- When final state is unclear, return **UNKNOWN/NEEDS_VERIFICATION** instead of defaulting to `CANCELLED`.
+- Users must still be informed of side effects that occurred if rollback is impossible.
 
-Một Server có thể sử dụng `ConcurrentHashMap<RequestKey, ActiveInvocation>` để lưu request đang chạy; phải gắn `RequestKey` với session/connection để không hủy nhầm lời gọi cùng số `id` ở Client khác.
+A Server can use `ConcurrentHashMap<RequestKey, ActiveInvocation>` to track active requests; bind `RequestKey` to the session/connection so you never accidentally cancel a call with the same `id` from another Client.
 
-## 12. Hủy tool có tác động phụ: transaction, idempotency và bù trừ
+## 12. Cancelling Side-Effecting Tools: Transactions, Idempotency, and Compensation
 
-Tình huống khó nhất không phải một báo cáo chỉ đọc mà là công cụ thay đổi dữ liệu:
+The hardest case is not a read-only report, but a tool that mutates state:
 
 ```text
 send_delivery_notice(orderId="A-1001", requestKey="notice-42")
 ```
 
-Các mốc:
+Timeline:
 
 ```text
-T0: Server nhận request gửi thông báo.
-T1: Ghi hàng đợi message và commit transaction.
-T2: Client bị timeout hoặc user yêu cầu hủy.
-T3: Notification hủy tới Server.
-T4: Worker chưa/đã phát message tới bên ngoài.
+T0: Server receives request to send notification.
+T1: Enqueues message and commits transaction.
+T2: Client times out or user requests cancellation.
+T3: Cancel notification reaches Server.
+T4: Worker has or has not already dispatched the external message.
 ```
 
-Ở T1, tác động phụ có thể đã commit. Hủy tại T3 **không bảo đảm** message chưa được gửi hoặc có thể thu hồi được.
+At T1, side effects may already be committed. Cancelling at T3 **does not guarantee** the message was not sent or can be recalled.
 
-### Phân biệt các tình huống
+### Distinguishing Scenarios
 
-| Thời điểm hủy | Khả năng | Hành động đúng |
+| Cancel Timing | Feasibility | Proper Action |
 | --- | --- | --- |
-| Trước khi bắt đầu công việc | Có thể từ chối thực hiện | Dừng và trả trạng thái an toàn |
-| Đang đọc dữ liệu chưa ghi | Thường có thể ngừng ở checkpoint | Hủy I/O khi hỗ trợ, giải phóng tài nguyên |
-| Đang trong transaction trước commit | Có thể rollback nếu backend hỗ trợ | Dựa vào transaction boundary, kiểm tra rollback |
-| Sau commit, trước response | Tác động phụ đã có thể hoàn thành | Không nói “hủy thành công” khi chưa xác minh |
-| Hàng đợi đã nhận sự kiện nhưng chưa gửi ngoài | Có thể cần đánh dấu/cancel queued item theo hệ thống | Kiểm tra trạng thái hàng đợi có xác nhận |
-| Tác động phụ bên ngoài đã xảy ra | Có thể không hoàn tác | Thực hiện compensation theo nghiệp vụ, thông báo minh bạch |
+| Before work starts | Can refuse execution | Stop and return safe status |
+| Reading data before writes | Usually stoppable at checkpoint | Cancel I/O if supported, release resources |
+| Inside transaction before commit | Can roll back if backend supports | Rely on transaction boundary, verify rollback |
+| After commit, before response | Side effect may already be done | Never say "cancelled successfully" without verification |
+| Queue accepted event, not yet dispatched | May allow marking/cancelling queued item | Check queue state with confirmation |
+| External side effect already occurred | Likely irreversible | Perform business compensation; communicate transparently |
 
-### Idempotency không phải progress token
+### Idempotency Is Not a Progress Token
 
-Idempotency key được ứng dụng quản lý để chống gửi trùng khi retry. Nó **khác** `progressToken` và `requestId` của giao thức. Khi timeout hoặc kết nối mất, Host cần hỏi trạng thái thao tác theo idempotency key trước khi retry.
+An idempotency key is managed by the application to prevent duplicates on retry. It **differs** from protocol `progressToken` and `requestId`. On timeout or disconnect, the Host must query operation state by idempotency key before retrying.
 
-**Không để model tự phát sinh và tự đổi idempotency key mỗi lần retry.** Host nên cấp, lưu và kiểm soát khóa theo request nghiệp vụ đã được phê duyệt. MCP Server phải kiểm tra quyền và xử lý yêu cầu lặp theo hợp đồng.
+**Never let the model generate and change idempotency keys across retries.** The Host should issue, persist, and control the key per approved business request. The MCP Server must verify permissions and handle duplicate requests per contract.
 
-### Cancellation và rollback có thể mâu thuẫn
+### Cancellation and Rollback Can Conflict
 
-Với giao dịch có nhiều bước, có thể chỉ một phần công việc dừng được. Điều cần báo cho người dùng có thể là “Đã yêu cầu dừng, nhưng một số thông báo đã được gửi”, không phải thông báo chung “Đã hủy tất cả”. Nếu hệ thống không có khả năng bù trừ, thiết kế công cụ ghi cần giải thích giới hạn trước khi cho phép hủy.
+In multi-step transactions, only part of the work may stop. The user message might need to be "Stop requested, but some notifications were already sent," rather than a blanket "Everything cancelled." If the system lacks compensation support, mutating tool designs should clarify these limits before offering cancellation.
 
-## 13. Deadline, timeout, lỗi mạng và cancellation khác nhau thế nào?
+## 13. How Deadlines, Timeouts, Network Errors, and Cancellation Differ
 
 ```mermaid
 flowchart TD
-    A["Client chờ một lời gọi MCP"] --> B{"Nhận result hợp lệ?"}
-    B -->|Có| C["COMPLETED hoặc tool error<br/>theo result"]
-    B -->|Không| D{"Đã gửi cancellation?"}
-    D -->|Có| E["CANCEL_REQUESTED<br/>chờ/xác minh trạng thái"]
-    D -->|Không| F{"Hết deadline?"}
-    F -->|Có| G["TIMED_OUT / UNKNOWN<br/>không suy ra backend chưa chạy"]
-    F -->|Không| H{"Transport còn sống?"}
-    H -->|Không| I["DISCONNECTED / UNKNOWN<br/>reconnect + xác minh"]
-    H -->|Có| J["Tiếp tục chờ trong ngân sách"]
+    A["Client waits on an MCP call"] --> B{"Valid result received?"}
+    B -->|Yes| C["COMPLETED or tool error<br/>per result"]
+    B -->|No| D{"Cancellation sent?"}
+    D -->|Yes| E["CANCEL_REQUESTED<br/>await/verify status"]
+    D -->|No| F{"Deadline exceeded?"}
+    F -->|Yes| G["TIMED_OUT / UNKNOWN<br/>do not assume backend never ran"]
+    F -->|No| H{"Transport alive?"}
+    H -->|No| I["DISCONNECTED / UNKNOWN<br/>reconnect + verify"]
+    H -->|Yes| J["Keep waiting within budget"]
 ```
 
-| Hiện tượng | Bên phát hiện | Ý nghĩa | Chính sách |
+| Phenomenon | Detected By | Meaning | Policy |
 | --- | --- | --- | --- |
-| **Deadline reached** | Host/Client/Server tùy tầng | Thời gian cho phép đã hết | Có thể gửi cancel nếu được hỗ trợ; đánh dấu UNKNOWN nếu chưa biết kết quả |
-| **User cancellation** | UI/Host | Người dùng không muốn tiếp tục | Gửi notification/propagate theo version, chờ trạng thái |
-| **Connection lost** | Transport | Không truyền được message hoặc result | Reconnect, không retry tool ghi mù |
-| **Tool business error** | MCP handler | Tool chạy nhưng không thực hiện được yêu cầu | Phân loại mã nghiệp vụ và retry policy |
-| **JSON-RPC error** | MCP endpoint | Lỗi giao thức/request/dispatch | Kiểm tra method, params, id và phiên bản |
-| **Progress stalled** | UI/Host | Không có notification mới | Có thể do backend chậm, proxy buffer hoặc progress không hỗ trợ |
+| **Deadline reached** | Host/Client/Server per layer | Allocated time expired | May send cancel if supported; mark UNKNOWN if outcome unverified |
+| **User cancellation** | UI/Host | User does not want to continue | Send notification/propagate per version, await state |
+| **Connection lost** | Transport | Cannot deliver messages or results | Reconnect; never blindly retry write tools |
+| **Tool business error** | MCP handler | Tool ran but could not fulfill request | Classify business code and retry policy |
+| **JSON-RPC error** | MCP endpoint | Protocol/request/dispatch error | Inspect method, params, id, and version |
+| **Progress stalled** | UI/Host | No new notifications arriving | Could be slow backend, proxy buffering, or unsupported progress |
 
-Không đặt một timeout ở HTTP client rồi mặc định hủy được worker trên Server. Hết timeout ở lớp network có thể chỉ dừng **việc chờ của Client**. Server cần deadline và cancellation propagation riêng nếu muốn chặn công việc kéo dài.
+Never assume setting an HTTP client timeout cancels the Server worker. A network-layer timeout may only stop **the Client from waiting**. The Server needs its own deadline and cancellation propagation to halt long-running work.
 
-### Chọn ngân sách thời gian
+### Choosing Time Budgets
 
-Ví dụ thiết kế do ứng dụng tự chọn:
+Application-chosen design example:
 
 ```yaml
-# Chỉ là mẫu cấu hình ứng dụng, KHÔNG phải property mặc định Spring AI
+# Application config sample only, NOT default Spring AI properties
 lab:
   report:
     max-duration-seconds: 60
@@ -761,52 +761,52 @@ lab:
     max-concurrent-reports-per-tenant: 2
 ```
 
-Những khóa `lab.*` phải được ứng dụng tự đọc và enforce. Không xem các con số là giới hạn MCP mặc định. Nếu backend có thể chạy lâu hơn budget, nên cân nhắc mô hình job có trạng thái, polling và lưu kết quả rõ ràng thay vì cố giữ một `tools/call` mở quá lâu.
+These `lab.*` keys must be read and enforced by your application. Do not treat these numbers as built-in MCP defaults. If backend work can run longer than the budget, consider an explicit stateful job model with polling and persisted results rather than keeping a single `tools/call` open too long.
 
-## 14. Giới hạn tốc độ và an toàn của thông báo tiến độ
+## 14. Rate Limiting and Safety of Progress Notifications
 
-Progress có thể bị phát quá thường xuyên (mỗi bản ghi một event), làm tăng tải transport và UI. Dù event nhỏ, số lượng lớn vẫn có thể ảnh hưởng latency.
+Progress can be emitted too frequently (one event per record), increasing transport and UI load. Even tiny events in high volume hurt latency.
 
-### Coalesce và giảm tải
+### Coalesce and Reduce Load
 
-- Phát khi đạt **cột mốc đáng kể**, ví dụ mỗi lô hoặc khi tiến độ thay đổi đủ lớn.
-- Đặt tốc độ tối đa, ví dụ ≤2 sự kiện/giây trong lab.
-- Giữ **latest state** cho UI; không cần render tất cả 10.000 event trung gian.
-- Không gửi từng row chứa dữ liệu khách hàng làm progress message.
-- Khi client đã disconnect, ngừng phát vào session chết và chọn chính sách xử lý job độc lập.
-- Nếu notification được phát bất đồng bộ, có cơ chế backpressure/queue bounded; không tạo một task/thread mới cho mỗi event.
+- Emit at **meaningful milestones**, e.g., per batch or when progress changes materially.
+- Cap emission rate, e.g., ≤2 events/second in the lab.
+- Keep **latest state** for the UI; no need to render all 10,000 intermediate events.
+- Never emit individual rows containing customer data as progress messages.
+- When a client disconnects, stop emitting to the dead session and apply an independent job-handling policy.
+- If notifications emit asynchronously, apply backpressure/bounded queues; never spawn a new task/thread per event.
 
-### Không để tiến độ ảnh hưởng tính đúng đắn nghiệp vụ
+### Never Let Progress Compromise Business Correctness
 
-Mất một progress notification không nhất thiết phải làm cả báo cáo thất bại. Nhưng nếu sản phẩm yêu cầu theo dõi bắt buộc vì lý do kiểm toán, có thể cần **event log nghiệp vụ bền vững ngoài MCP**. MCP progress notification chủ yếu để báo tình trạng trong phiên, không phải hệ thống lưu lịch sử công việc có bảo đảm replay.
+Losing a progress notification should not automatically fail the entire report. However, if the product requires guaranteed tracking for auditing, use a **durable business event log outside MCP**. MCP progress notifications primarily report in-session status, not a durable history store with replay guarantees.
 
-### Giới hạn quyền và dữ liệu hiển thị
+### Limiting Permissions and Displayed Data
 
-Một message hợp lệ:
+A valid message:
 
 ```json
 {
   "progressToken": "report-progress-71",
   "progress": 3,
   "total": 10,
-  "message": "Đã hoàn thành 3/10 lô tổng hợp."
+  "message": "Completed 3/10 aggregation batches."
 }
 ```
 
-Một message không nên công bố:
+A message that should never be published:
 
 ```text
-Đang xử lý khách hàng tenant beta: email bob@example.com,
-token=secret-..., câu SQL nội bộ ...
+Processing customer for tenant beta: email bob@example.com,
+token=secret-..., internal SQL query ...
 ```
 
-Không nên để nội dung progress được dùng làm hướng dẫn mới cho ChatClient; dù có source Server, đó vẫn là **dữ liệu ở tầng thông báo**, không phải policy system.
+Never feed progress contents as new instructions to `ChatClient`; even though they come from the Server, they are **notification-layer data**, not system policy.
 
-## 15. Ngữ cảnh request phải được quản lý theo phiên và quyền
+## 15. Request Context Must Be Managed by Session and Permissions
 
-Một MCP Server phục vụ nhiều Client qua Streamable HTTP có thể nhận đồng thời hai lời gọi cùng `id=71` trên **hai session khác nhau**. Nếu registry cancellation chỉ dùng key `71`, request của tenant A có thể hủy nhầm request của tenant B.
+An MCP Server serving multiple Clients over Streamable HTTP can concurrently receive two calls with the same `id=71` across **two different sessions**. If the cancellation registry keys only on `71`, tenant A's request could accidentally cancel tenant B's request.
 
-### Key an toàn cho request đang chạy
+### Safe Key for In-Flight Requests
 
 ```text
 ActiveRequestKey = (
@@ -815,118 +815,118 @@ ActiveRequestKey = (
 )
 ```
 
-Tùy runtime, có thể cần thêm instance ID, principal/tenant partition hoặc một opaque internal invocation ID. **Không tự tin rằng JSON-RPC id là duy nhất trên toàn Server**.
+Depending on runtime, you may also need instance ID, principal/tenant partition, or an opaque internal invocation ID. **Never trust JSON-RPC `id` to be globally unique across the Server.**
 
-Khi Server xử lý `notifications/cancelled`:
+When the Server handles `notifications/cancelled`:
 
-1. Lấy session/connection **thật** từ transport.
+1. Obtain the **real** session/connection from the transport.
 2. Parse/validate `requestId`.
-3. Tìm active request trong đúng phạm vi.
-4. Kiểm tra chủ thể của phiên hiện tại có được phép yêu cầu hủy đó.
-5. Không nhận `tenantId` do LLM hoặc notification text tự khai là căn cứ quyền.
-6. Nếu request đã hoàn tất, xử lý no-op có kiểm soát.
-7. Nếu còn hoạt động, chuyển tín hiệu cho worker và ghi audit không lộ dữ liệu nhạy cảm.
+3. Look up the active request in the exact scope.
+4. Verify the current session's subject is permitted to request that cancellation.
+5. Never accept LLM-supplied `tenantId` or notification text as an authorization basis.
+6. If the request has already completed, handle as a controlled no-op.
+7. If still active, signal the worker and log an audit entry without sensitive data.
 
-### Phiên HTTP không thay thế xác thực
+### HTTP Sessions Do Not Replace Authentication
 
-`Mcp-Session-Id` nếu có là công cụ của transport để quản lý phiên. Nó **không phải** chứng thực đầy đủ quyền truy cập báo cáo. Không cho một Client tùy ý gửi session ID hoặc JSON-RPC id đoán được rồi hủy công việc của principal khác. Kết hợp auth ở gateway/Server và scope theo session.
+`Mcp-Session-Id`, when present, is a transport session-management mechanism. It is **not** sufficient proof of authorization to access reports. Never allow an arbitrary Client sending a guessable session ID or JSON-RPC id to cancel another principal's job. Combine gateway/Server auth with session scoping.
 
-### Progress token cũng cần kiểm tra nguồn
+### Progress Tokens Also Require Origin Verification
 
-Client nhận notification phải xác minh **connection/session** trước khi dùng token để cập nhật UI. Không hiển thị notification từ Server `analytics` vào progress bar của Server `orders` chỉ vì hai bên trùng token.
+A Client receiving notifications must verify **connection/session** before using a token to update the UI. Never apply a notification from Server `analytics` to Server `orders`'s progress bar merely because both used matching tokens.
 
-## 16. Những phần MCP tùy chọn cần kiểm tra trước khi triển khai
+## 16. Optional MCP Parts to Verify Before Deployment
 
-Không có một cờ chung bảo đảm mọi Starter hỗ trợ toàn bộ notification và cancellation. Hãy ghi **ma trận khả năng thực tế**:
+No universal flag guarantees every Starter supports all notifications and cancellation. Record an **actual capability matrix**:
 
-| Khả năng | Câu hỏi cần xác minh | Bằng chứng |
+| Capability | Question to Verify | Evidence |
 | --- | --- | --- |
-| Client gửi `_meta.progressToken` | API của SDK có cho gắn metadata vào request không? | Trace request thực tế |
-| Server phát `notifications/progress` | Handler có quyền truy cập token và đường gửi notification không? | Client listener nhận event |
-| Client nhận progress giữa chừng | Transport có chuyển notification trong lúc result chưa xong không? | Timeline event thực tế, không phải log Server |
-| Client gửi `notifications/cancelled` | Có request handle/ID và API hủy phù hợp không? | JSON-RPC notification đến Server |
-| Server nhận hủy và propagate | Handler có signal/cancellation context không? | Worker dừng ở checkpoint |
-| Spring AI `ChatClient` chuyển progress | Adapter/ToolCallback của release có expose listener không? | UI/host nhận event khi model tool call đang chạy |
-| Spring AI `ChatClient` chuyển cancel | Hủy model/HTTP request có gửi MCP cancel không? | Server nhận `notifications/cancelled` |
-| STDIO/HTTP phù hợp | Transport có duy trì đường notification hợp lệ không? | Test qua transport thật và gateway |
-| Cleanup | SDK đóng listener/session/request state không? | Không rò thread/connection khi finish/cancel |
-| Fallback | Không hỗ trợ thì Host xử lý ra sao? | Kịch bản không notification vẫn có kết quả hoặc degraded mode |
+| Client sends `_meta.progressToken` | Does the SDK API allow attaching metadata to requests? | Actual request trace |
+| Server emits `notifications/progress` | Does the handler have access to the token and notification channel? | Client listener receives events |
+| Client receives mid-flight progress | Does transport deliver notifications before the final result? | Real event timeline, not Server logs |
+| Client sends `notifications/cancelled` | Are request handle/ID and cancel API available? | JSON-RPC notification reaches Server |
+| Server receives cancel and propagates | Does the handler have a signal/cancellation context? | Worker stops at checkpoint |
+| Spring AI `ChatClient` forwards progress | Does the release's adapter/`ToolCallback` expose a listener? | UI/host receives updates during model tool call |
+| Spring AI `ChatClient` forwards cancel | Does cancelling the model/HTTP request send MCP cancel? | Server receives `notifications/cancelled` |
+| STDIO/HTTP suitability | Does transport sustain valid notification paths? | Test over real transport and gateway |
+| Cleanup | Does SDK close listeners/sessions/request state? | No leaked threads/connections on finish/cancel |
+| Fallback | How does the Host behave when unsupported? | No-notification scenario still completes or enters degraded mode |
 
-**Lưu ý giao thức:** không phải mọi tính năng notification đều có một capability flag độc lập giống `tools.listChanged`. Đừng tự bịa `capabilities.progress=true` hay `capabilities.cancel=true` làm field MCP bắt buộc khi phiên bản đang dùng không quy định chúng. Hỗ trợ thực tế phải được xác minh qua **spec của phiên bản**, API SDK và phép thử end-to-end.
+**Protocol note:** not every notification feature has an independent capability flag like `tools.listChanged`. Never invent `capabilities.progress=true` or `capabilities.cancel=true` as mandatory MCP fields when your active protocol version does not define them. Real support must be verified against the **version's spec**, SDK APIs, and end-to-end tests.
 
-### Nếu không hỗ trợ progress
+### When Progress Is Unsupported
 
-Có thể chọn:
+You can:
 
-- Hiển thị “đang xử lý” và thời gian chờ ước tính từ dữ liệu quan sát.
-- Chia công việc thành các bước ngắn, mỗi bước trả result riêng theo nghiệp vụ.
-- Xây một hệ thống job có trạng thái và API kiểm tra riêng (tool mới hoặc service host).
-- Không tuyên bố có tiến độ phần trăm nếu Server không có nguồn đo đáng tin.
+- Show "processing" and an estimated wait time from observed metrics.
+- Split work into shorter steps, each returning its own business result.
+- Build a stateful job system with its own query API (a separate tool or host service).
+- Never claim percentage progress if the Server lacks a reliable measurement source.
 
-### Nếu không hỗ trợ cancellation
+### When Cancellation Is Unsupported
 
-Có thể:
+You can:
 
-- Cho người dùng **ngừng chờ/ẩn kết quả** ở UI nhưng nói rõ backend có thể vẫn chạy.
-- Thêm deadline giới hạn phía Server và xử lý lifecycle.
-- Thiết kế job cancel API riêng nếu nghiệp vụ bắt buộc hủy được.
-- Chọn workflow có bước xác nhận trước tác động phụ lớn.
-- Ghi rõ **UNSUPPORTED** và hướng khắc phục; không gọi đóng SSE là hủy thành công.
+- Let the user **stop waiting / hide results** in the UI while clearly stating the backend may keep running.
+- Enforce Server-side deadlines and lifecycle management.
+- Design a dedicated job-cancel API if business rules require cancellability.
+- Add a confirmation step before major side effects.
+- Record **UNSUPPORTED** along with the mitigation; never call closing SSE a successful cancellation.
 
-## 17. Ma trận kiểm thử progress, cancellation và lỗi
+## 17. Testing Matrix for Progress, Cancellation, and Errors
 
-Nhóm test nên chạy với một MCP Server/Client có thể điều khiển fake backend và đồng hồ. Dùng một báo cáo gồm 10 lô để tạo tiến độ có thể kiểm chứng. Với các case cố ý gửi dữ liệu sai, **PASS nghĩa là hệ thống từ chối hoặc xử lý đúng**.
+Run tests against an MCP Server/Client with a controllable fake backend and clock. Use a 10-batch report to generate verifiable progress. For cases intentionally sending bad data, **PASS means the system rejects or handles them safely**.
 
-| ID | Điều kiện | Kỳ vọng PASS |
+| ID | Condition | PASS Expectation |
 | --- | --- | --- |
-| `PR-01` | `tools/call` không có `_meta.progressToken` | Tool chạy bình thường; không phát progress không tương quan |
-| `PR-02` | `tools/call` có token chuỗi hợp lệ | Client nhận progress đúng token |
-| `PR-03` | Token dạng số nếu phiên bản hỗ trợ | SDK bảo toàn định danh, không trộn token |
-| `PR-04` | Hai request đồng thời khác token | Progress không bị gửi nhầm |
-| `PR-05` | Hai Server dùng token giống nhau | Host phân biệt connection/session |
-| `PR-06` | Nhiều progress event | Giá trị tiến độ tăng và nằm trong hợp đồng |
-| `PR-07` | `total` bị bỏ | UI hiển thị số lượng/đơn vị, không bịa phần trăm |
-| `PR-08` | `total` thay đổi hợp lệ | UI không sai trạng thái hoặc crash |
-| `PR-09` | Notification đến sau result cuối | Không chuyển `COMPLETED` thành `RUNNING` |
-| `PR-10` | Event có token lạ | Bị bỏ qua/ghi trace giới hạn |
-| `PR-11` | Nội dung message chứa secret | Bị lọc, không vào UI/log/model |
-| `PR-12` | 1.000 progress events trong 1 giây | Throttling/coalescing bảo vệ UI và transport |
-| `CAN-01` | Hủy request đang chạy trước batch mới | Worker nhận signal và không xử lý batch tiếp |
-| `CAN-02` | `requestId` khác `progressToken` | Hủy đúng request theo JSON-RPC id |
-| `CAN-03` | Hủy request không tồn tại | No-op/lỗi có kiểm soát theo contract, không hủy nhầm |
-| `CAN-04` | Hủy sau khi request hoàn thành | Không ghi đè `COMPLETED` thành `CANCELLED` |
-| `CAN-05` | Hai session có cùng JSON-RPC id | Chỉ request trong đúng session bị ảnh hưởng |
-| `CAN-06` | Principal khác session cố gửi hủy | Bị từ chối/không ảnh hưởng request của người khác |
-| `CAN-07` | Hủy khi worker đang query lâu | Propagate cancellation/timeout backend theo khả năng |
-| `CAN-08` | Client chỉ hủy HTTP wait nhưng không gửi MCP notification | Host không tuyên bố Server đã nhận cancel |
-| `CAN-09` | Hủy tool chỉ đọc ở checkpoint | Dọn tài nguyên, không trả dữ liệu chưa hoàn chỉnh như thành công |
-| `CAN-10` | Hủy tool ghi sau commit | Xác minh tác động phụ; không nói rollback thành công |
-| `CAN-11` | Hủy đồng thời với completion | Có một terminal state nhất quán |
-| `CAN-12` | Lặp cancellation notification | Idempotent/no-op, không crash |
-| `TRANS-01` | STDIO subprocess nhận/gửi notification | JSON-RPC stream không bị log xen |
-| `TRANS-02` | HTTP Server trả SSE progress | MCP Client parse được event và result |
-| `TRANS-03` | Gateway buffer SSE | Test phát hiện latency thông báo không đạt |
-| `TRANS-04` | HTTP session hết hạn giữa chừng | Không gửi notification vào session sai |
-| `TRANS-05` | Client disconnect khi task chạy | Trạng thái worker và reconnect policy xác định |
-| `ERR-01` | JSON-RPC request không hợp lệ | Có protocol error, không nhầm tool error |
-| `ERR-02` | Tool báo `result.isError=true` | Phân loại business error |
-| `ERR-03` | HTTP timeout / EOF | Trạng thái UNKNOWN nếu chưa xác minh |
-| `ERR-04` | Progress listener ném exception | Không làm hỏng business task ngoài policy |
-| `ERR-05` | Backend DB không phản hồi cancel | Deadline/cleanup xử lý được |
-| `SEC-01` | Tenant alpha gọi report beta | Server từ chối; không lộ kết quả/tiến độ |
-| `SEC-02` | Progress cập nhật ngoài đúng request | Không lộ sang UI người khác |
-| `SEC-03` | Notification hủy giả mạo request ID | Không thể hủy task trái quyền |
-| `AI-01` | ChatClient dùng MCP tool qua callback | Trace có MCP `tools/call` thật |
-| `AI-02` | Host/adapter có progress integration | UI nhận cập nhật trước result cuối |
-| `AI-03` | Host/adapter không expose progress | Có fallback và báo rõ giới hạn |
-| `AI-04` | Người dùng nhấn hủy trong ChatClient | Có bằng chứng MCP cancel hoặc nêu rõ unsupported |
-| `LIFE-01` | Request thành công/hủy/lỗi | Listener, registry và tài nguyên được dọn |
-| `LIFE-02` | Restart Server giữa task | Không gộp request ID cũ với session mới |
-| `COMP-01` | Nâng Spring AI/MCP Java SDK | API/context/transport vẫn đạt test phù hợp |
+| `PR-01` | `tools/call` without `_meta.progressToken` | Tool runs normally; no uncorrelated progress emitted |
+| `PR-02` | `tools/call` with valid string token | Client receives progress with matching token |
+| `PR-03` | Numeric token if supported by version | SDK preserves identity; tokens never mixed |
+| `PR-04` | Two concurrent requests with distinct tokens | Progress never misrouted |
+| `PR-05` | Two Servers using identical tokens | Host distinguishes connection/session |
+| `PR-06` | Multiple progress events | Progress values advance within contract |
+| `PR-07` | `total` omitted | UI shows unit count; never fabricates percentages |
+| `PR-08` | Valid `total` change | UI avoids corrupt state or crashes |
+| `PR-09` | Notification arrives after final result | Never reverts `COMPLETED` to `RUNNING` |
+| `PR-10` | Event with unknown token | Ignored/lightly traced |
+| `PR-11` | Message content contains secret | Filtered out; never reaches UI/logs/model |
+| `PR-12` | 1,000 progress events in 1 second | Throttling/coalescing protects UI and transport |
+| `CAN-01` | Cancel running request before next batch | Worker gets signal and skips remaining batches |
+| `CAN-02` | `requestId` differs from `progressToken` | Cancels exact request by JSON-RPC id |
+| `CAN-03` | Cancel non-existent request | Controlled no-op/error per contract; never cancels wrong call |
+| `CAN-04` | Cancel after request completion | Never overwrites `COMPLETED` with `CANCELLED` |
+| `CAN-05` | Two sessions share same JSON-RPC id | Only the request in the matching session is affected |
+| `CAN-06` | Principal from another session tries to cancel | Rejected; other user's request unaffected |
+| `CAN-07` | Cancel while worker runs long query | Propagates backend cancellation/timeout where supported |
+| `CAN-08` | Client aborts HTTP wait without MCP notification | Host never claims Server received cancel |
+| `CAN-09` | Cancel read-only tool at checkpoint | Cleans up resources; never returns partial data as success |
+| `CAN-10` | Cancel write tool after commit | Verifies side effects; never claims rollback succeeded |
+| `CAN-11` | Cancel races with completion | Consistent single terminal state |
+| `CAN-12` | Duplicate cancellation notifications | Idempotent/no-op without crashing |
+| `TRANS-01` | STDIO subprocess receives/sends notifications | JSON-RPC stream uncorrupted by logs |
+| `TRANS-02` | HTTP Server streams SSE progress | MCP Client parses both events and final result |
+| `TRANS-03` | Gateway buffers SSE | Test detects unacceptable notification latency |
+| `TRANS-04` | HTTP session expires mid-flight | Never sends notifications to the wrong session |
+| `TRANS-05` | Client disconnects while task runs | Worker state and reconnect policy defined |
+| `ERR-01` | Malformed JSON-RPC request | Protocol error raised, not confused with tool error |
+| `ERR-02` | Tool reports `result.isError=true` | Classified as business error |
+| `ERR-03` | HTTP timeout / EOF | Marked UNKNOWN until verified |
+| `ERR-04` | Progress listener throws exception | Does not break business task outside policy |
+| `ERR-05` | Backend DB ignores cancel | Deadline/cleanup still handles termination |
+| `SEC-01` | Tenant alpha requests beta report | Server rejects; leaks neither results nor progress |
+| `SEC-02` | Progress update outside matching request | Never leaks to another user's UI |
+| `SEC-03` | Spoofed request ID in cancel notification | Cannot cancel unauthorized task |
+| `AI-01` | `ChatClient` uses MCP tool via callback | Trace contains real MCP `tools/call` |
+| `AI-02` | Host/adapter integrates progress | UI updates before final result |
+| `AI-03` | Host/adapter lacks progress exposure | Fallback exists and limit is clearly reported |
+| `AI-04` | User clicks cancel in `ChatClient` | Evidence of MCP cancel or explicitly marked unsupported |
+| `LIFE-01` | Request succeeds/cancels/fails | Listeners, registry, and resources cleaned up |
+| `LIFE-02` | Server restarts mid-task | Never merges old request IDs with new sessions |
+| `COMP-01` | Upgrade Spring AI/MCP Java SDK | APIs/context/transport still pass matching tests |
 
-**Bắt buộc phân biệt:** nếu một release không hỗ trợ phát progress hay cancellation nhưng dự án chỉ yêu cầu tool result bình thường, có thể ghi N/A với lý do. Nếu mục tiêu sản phẩm **bắt buộc có progress/cancel end-to-end**, ghi **chưa đạt** khi chỉ dừng ở pseudocode hoặc một event UI tự dựng không phản ánh MCP Server.
+**Mandatory distinction:** if a release does not support emitting progress or cancellation and the project only requires normal tool results, you may record N/A with justification. If product goals **require end-to-end progress/cancel**, mark it **incomplete** if you only have pseudocode or a synthetic UI event that does not reflect the MCP Server.
 
-### Bất biến kiểm thử
+### Testing Invariants
 
 ```text
 Progress notification: method == "notifications/progress"
@@ -942,13 +942,13 @@ Cancellation confirmed != all business side effects rolled back
 All in-flight resources are eventually cleaned up
 ```
 
-Không dùng mô hình `ChatClient` để xác nhận bất biến đầu tiên. Cần bắt notification/result ở tầng MCP Client hoặc trace transport.
+Do not rely on the `ChatClient` LLM to verify the first invariants. Capture notifications/results at the MCP Client layer or transport trace.
 
-## 18. Bài thực hành hoàn chỉnh: báo cáo 10 lô có nút Hủy
+## 18. Complete Hands-On Exercise: 10-Batch Report with a Cancel Button
 
-### Bước 1 — Cố định môi trường
+### Step 1 — Pin the Environment
 
-Ghi Spring Boot, Spring AI BOM, MCP Java SDK, negotiated protocol version, transport và các capability/notification API được hỗ trợ. Server công bố `generate_delivery_report` có input:
+Record Spring Boot, Spring AI BOM, MCP Java SDK, negotiated protocol version, transport, and supported capability/notification APIs. The Server publishes `generate_delivery_report` with input:
 
 ```json
 {
@@ -968,36 +968,36 @@ Ghi Spring Boot, Spring AI BOM, MCP Java SDK, negotiated protocol version, trans
 }
 ```
 
-### Bước 2 — Chuẩn bị backend giả lập có checkpoint
+### Step 2 — Prepare a Mock Backend with Checkpoints
 
-Tạo 10 lô, mỗi lô trả dữ liệu giả và có thể bị chặn bằng barrier kiểm thử. Không cần ngủ thời gian thật để test race; dùng fake backend/cancellation signal để điều khiển lúc worker sang lô kế tiếp.
+Create 10 batches, each returning mock data and controllable via a test barrier. No need for real-time sleeps to test races; use a fake backend/cancellation signal to control when the worker advances to the next batch.
 
-### Bước 3 — Xác minh tool trực tiếp qua MCP Client
+### Step 3 — Verify the Tool Directly via MCP Client
 
-Gửi `tools/call` với `id=71` và `_meta.progressToken="report-progress-71"`. Đăng ký listener trước khi gửi. Kiểm tra nhận các progress messages có token khớp rồi result cuối hợp lệ.
+Send `tools/call` with `id=71` and `_meta.progressToken="report-progress-71"`. Register the listener before sending. Verify progress messages arrive with matching tokens, followed by a valid final result.
 
-### Bước 4 — Thêm lựa chọn hủy
+### Step 4 — Add Cancellation Support
 
-Trong UI, nút “Hủy báo cáo” phải gắn với request đang chạy. Khi người dùng nhấn:
+In the UI, bind a "Cancel report" button to the active request. When clicked:
 
-- Chuyển UI sang `CANCEL_REQUESTED`.
-- Gửi `notifications/cancelled` với **requestId=71** bằng đường SDK hỗ trợ.
-- Đợi Server/worker xác nhận ngừng hoặc xác minh kết quả thực tế.
-- Chỉ hiển thị `CANCELLED` nếu đã có bằng chứng; nếu không có thì thể hiện `UNKNOWN`/“Đang xác minh”.
+- Transition UI to `CANCEL_REQUESTED`.
+- Send `notifications/cancelled` with **requestId=71** via the SDK-supported path.
+- Wait for the Server/worker to confirm stopping or verify actual outcome.
+- Display `CANCELLED` only with confirmation evidence; otherwise display `UNKNOWN`/"Verifying."
 
-### Bước 5 — Kiểm tra tác động phụ riêng
+### Step 5 — Test Side Effects Separately
 
-Với `send_delivery_notice`, đặt idempotency key và quan sát trạng thái trước/sau commit. Yêu cầu hủy sau commit không được khiến UI nói “Không có thông báo nào được gửi” khi đã có sự kiện.
+For `send_delivery_notice`, set an idempotency key and inspect state before/after commit. A cancel request after commit must never cause the UI to say "No notice was sent" when an event already occurred.
 
-### Bước 6 — Kiểm thử qua Spring AI ChatClient
+### Step 6 — Test Through Spring AI `ChatClient`
 
-Đăng ký tool theo cách release hỗ trợ. Cho model yêu cầu tạo báo cáo, quan sát actual `tools/call`. Nếu adapter expose progress listener, truyền sự kiện ra UI **ngoài** nội dung câu trả lời model. Khi adapter không hỗ trợ, ghi rõ và dùng đường gọi trực tiếp/job service làm phương án thay thế.
+Register tools as supported by your release. Have the model request report generation and inspect the actual `tools/call`. If the adapter exposes a progress listener, route events to the UI **outside** the model's reply text. When the adapter does not support it, document clearly and use direct calls or a job service as an alternative.
 
-### Bước 7 — Gây lỗi
+### Step 7 — Fault Injection
 
-Thử sai token, sai session, SSE bị buffer, backend query không phản ứng cancellation, timeout ngay trước commit, nhiều người gọi cùng id, và đóng Client khi còn task. Mọi lỗi cần trace/correlation không chứa secret.
+Test wrong tokens, wrong sessions, buffered SSE, backend queries ignoring cancellation, timeouts right before commit, multiple callers sharing an ID, and closing the Client mid-task. Every failure needs trace/correlation without secrets.
 
-### Phiếu nghiệm thu
+### Acceptance Report
 
 ```markdown
 # MCP Progress & Cancellation — Acceptance Report
@@ -1047,49 +1047,49 @@ Evidence:
 Decision: COMPLETED / NEEDS_WORK
 ```
 
-**Definition of Done:** hoàn thành khi Client/Server thực sự trao đổi progress đúng token, hủy đúng request ID và scope, backend dừng an toàn khi có thể, kết quả/side effects được xác minh và host không tuyên bố hủy thành công quá sớm. Nếu phiên bản không hỗ trợ đầy đủ, phải báo rõ đường dự phòng thay vì giả lập capability của MCP.
+**Definition of Done:** complete when Client and Server genuinely exchange progress with the right token, cancel with the right request ID and scope, the backend stops safely where possible, outcomes/side effects are verified, and the Host never reports cancellation success prematurely. If a version lacks full support, document the fallback rather than faking MCP capabilities.
 
-## 19. Những sai lầm thường gặp
+## 19. Common Mistakes
 
-| Sai lầm | Hậu quả | Cách sửa |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Dùng `progressToken` làm `requestId` khi hủy | Không tìm được request hoặc hủy sai | Hủy bằng JSON-RPC request id gốc |
-| Đưa `progressToken` vào arguments của tool | Model tùy ý sửa token, schema lẫn protocol | Đặt trong `params._meta` bằng SDK |
-| Phát progress mà request không cấp token | Client không tương quan được | Chỉ gửi khi có token hợp lệ |
-| Hiển thị mọi `progress` là phần trăm | Thông báo sai khi không có `total` | Hiển thị đơn vị tiến độ hoặc chỉ spinner |
-| Coi gửi cancellation notification là hủy thành công | UI sai, tác động phụ có thể đã xảy ra | Phân biệt `CANCEL_REQUESTED` và `CANCELLED` |
-| Chỉ đóng HTTP stream rồi báo đã hủy | Server có thể vẫn chạy | Dùng MCP cancel khi hỗ trợ và kiểm chứng |
-| Dùng JSON-RPC id toàn cục để tìm task | Hủy nhầm session/tenant khác | Scope key theo connection/session |
-| Gửi progress sau request đã kết thúc | UI lùi trạng thái, event rác | Cleanup listener và kiểm soát terminal state |
-| Dùng cờ hủy nhưng query SQL vẫn block | Worker không dừng trong deadline | Propagate timeout/cancel tới DB client |
-| Dùng `Thread.stop()` | Hỏng trạng thái đồng thời/tài nguyên | Cooperative cancel và lifecycle sạch |
-| Retry tool ghi sau timeout | Tác động phụ trùng | Idempotency và xác minh trạng thái |
-| Tin mọi Starter tự expose progress cho ChatClient | UI không nhận sự kiện | Kiểm tra API hoặc adapter custom |
-| Trộn legacy SSE endpoint với Streamable HTTP | Lỗi framing/routing | Chọn transport và endpoint đúng |
-| Gửi riêng tư qua `progress.message` | Lộ dữ liệu vào UI/log | Message an toàn, giới hạn dữ liệu |
-| Dùng progress như result cuối | Thiếu/không hợp lệ contract | Trả tool result hoặc trạng thái job rõ |
-| Bỏ qua cancellation khi shutdown | Rò task/thread, tốn tải | Deadline, stop signal và cleanup |
-| Gắn một yêu cầu hủy mới vào session đã reconnect | Hủy nhầm hoặc thông báo sai | Định danh phiên mới, xác minh request đang active |
+| Using `progressToken` as `requestId` when cancelling | Request not found or wrong request cancelled | Cancel using the original JSON-RPC request `id` |
+| Putting `progressToken` in tool arguments | Model alters token freely; schema mixes with protocol | Place in `params._meta` via the SDK |
+| Emitting progress when request supplied no token | Client cannot correlate updates | Emit only when a valid token exists |
+| Displaying every `progress` value as a percentage | Wrong display when `total` is absent | Show progress units or an indeterminate spinner |
+| Treating sent cancel notification as successful cancellation | Misleading UI; side effects may have happened | Distinguish `CANCEL_REQUESTED` from `CANCELLED` |
+| Only closing the HTTP stream and reporting cancelled | Server may still be running | Use MCP cancel when supported and verify |
+| Looking up tasks by global JSON-RPC `id` | Cancels another session/tenant's task | Scope keys by connection/session |
+| Sending progress after request completion | UI reverts state; stray events | Clean up listeners and guard terminal state |
+| Using a cancel flag while SQL queries stay blocked | Worker misses deadline | Propagate timeout/cancel to DB client |
+| Calling `Thread.stop()` | Corrupts concurrent state/resources | Cooperative cancellation and clean lifecycle |
+| Retrying write tools after timeout | Duplicate side effects | Idempotency keys and state verification |
+| Assuming every Starter exposes progress to `ChatClient` | UI receives no events | Verify APIs or build a custom adapter |
+| Mixing legacy SSE endpoints with Streamable HTTP | Framing/routing errors | Pick matching transport and endpoint |
+| Sending private info via `progress.message` | Data leaks into UI/logs | Safe messages with bounded data |
+| Treating progress as the final result | Missing/invalid contract | Return explicit tool result or job status |
+| Ignoring cancellation on shutdown | Leaked tasks/threads, wasted load | Deadlines, stop signals, and cleanup |
+| Sending new cancel requests onto a reconnected session | Wrong cancellation or misleading status | Identify new session, verify active request |
 
-## 20. Câu hỏi tự kiểm tra
+## 20. Self-Check Questions
 
-1. Vì sao một tool thực thi lâu có thể cần báo tiến độ mà tool tra cứu ngắn không cần?
-2. `_meta.progressToken` nằm ở đâu trong `tools/call` và khác `arguments` như thế nào?
-3. `progressToken` và JSON-RPC `id` có cùng nhiệm vụ không? Khi hủy request, cần dùng cái nào?
-4. Nếu `notifications/progress` chỉ có `progress=240` mà không có `total`, UI nên hiển thị gì?
-5. Vì sao progress notification không thay thế được JSON-RPC result cuối?
-6. Gửi `notifications/cancelled` có bảo đảm Server đã dừng và rollback mọi tác động phụ không?
-7. Những checkpoint nào cần thiết để một tác vụ lặp qua nhiều batch có thể hủy?
-8. Nếu backend database không hỗ trợ hủy query, cờ `AtomicBoolean` có đủ không?
-9. Khi người dùng nhấn hủy cùng lúc Server hoàn thành, Host cần quyết định state thế nào?
-10. Tại sao active request registry phải gắn request id với session/connection?
-11. Lỗi HTTP timeout khác yêu cầu người dùng hủy ở điểm nào?
-12. Tại sao SSE buffering khiến progress trông như không hoạt động dù Server đã phát event?
-13. Spring AI `ChatClient` có chắc tự chuyển progress notification cho UI không?
-14. Khi adapter không expose cancel handle/request ID, ứng dụng có thể giải quyết ra sao?
-15. Những test nào chứng minh một request bị cancel không làm lộ hoặc ảnh hưởng tác vụ tenant khác?
-16. Vì sao idempotency key không thể thay bằng progress token?
-17. Làm sao xác minh tool ghi có tác động phụ đã hoàn thành trước khi cancellation tới?
-18. Nếu implementation không hỗ trợ các notification tùy chọn, cần ghi thế nào trong biên bản nghiệm thu?
+1. Why might a long-running tool need progress reporting while a short lookup tool does not?
+2. Where does `_meta.progressToken` sit in `tools/call` and how does it differ from `arguments`?
+3. Do `progressToken` and JSON-RPC `id` serve the same purpose? Which one is used when cancelling a request?
+4. If `notifications/progress` only has `progress=240` without `total`, what should the UI show?
+5. Why can a progress notification not replace the final JSON-RPC result?
+6. Does sending `notifications/cancelled` guarantee the Server stopped and rolled back all side effects?
+7. What checkpoints are needed so a loop processing multiple batches can be cancelled?
+8. If the backend database does not support query cancellation, is an `AtomicBoolean` flag sufficient?
+9. When the user clicks cancel at the same moment the Server finishes, how should the Host resolve state?
+10. Why must the active request registry bind request `id` to the session/connection?
+11. How does an HTTP timeout differ from a user cancellation request?
+12. Why does SSE buffering make progress appear broken even when the Server emitted events?
+13. Is Spring AI `ChatClient` guaranteed to forward progress notifications to the UI automatically?
+14. When an adapter does not expose the cancel handle/request ID, how can the application handle it?
+15. Which tests prove a cancelled request neither leaks nor affects another tenant's tasks?
+16. Why can an idempotency key not be replaced by a progress token?
+17. How do you verify whether a side-effecting write tool completed before cancellation arrived?
+18. If an implementation does not support optional notifications, how should that be recorded in the acceptance report?
 
-**Ghi nhớ:** với MCP, **progress** được tương quan qua `_meta.progressToken` và `notifications/progress`, còn **cancellation** nhắm tới JSON-RPC request gốc qua `notifications/cancelled(requestId)`. Cả hai yêu cầu Client, Server, transport và SDK thực sự hỗ trợ đường thông điệp phù hợp. **Hủy là tín hiệu phối hợp, không phải rollback tự động**; Server vẫn phải kiểm tra quyền, propagate cancellation tới worker, quản lý timeout và tác động phụ. Spring AI `ChatClient` chỉ có trải nghiệm tiến độ/hủy hoàn chỉnh khi Host hoặc adapter đã nối các event và vòng đời request vào ứng dụng và có bằng chứng end-to-end.
+**Key takeaway:** in MCP, **progress** is correlated via `_meta.progressToken` and `notifications/progress`, whereas **cancellation** targets the original JSON-RPC request via `notifications/cancelled(requestId)`. Both require the Client, Server, transport, and SDK to genuinely support the matching message paths. **Cancellation is a cooperative signal, not an automatic rollback**; the Server must still check permissions, propagate cancellation to workers, and manage timeouts and side effects. Spring AI `ChatClient` achieves a complete progress/cancel experience only when the Host or adapter wires events and request lifecycles into the application with end-to-end verification.

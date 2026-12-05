@@ -1,37 +1,37 @@
-# Kiểm thử yêu cầu lặp, lỗi mạng và số đếm sau phục hồi
+# Testing Repeated Requests, Network Errors, and Post-Recovery Counts
 
-Trong **Spring Data Cassandra**, một bộ đếm có thể được cập nhật qua `CqlTemplate`, `CqlSession` hoặc một repository tùy biến. Câu CQL `UPDATE ... SET clicks = clicks + 1` nhìn đơn giản, nhưng kiểm thử chỉ gọi nó một lần rồi thấy giá trị tăng 1 **chưa chứng minh hệ thống đếm đúng trong production**. Gateway có thể gửi lại HTTP request, consumer phát lại message, driver gặp timeout, coordinator mất kết nối sau khi mutation đã được áp dụng, hoặc một replica rời cluster rồi quay lại.
+In **Spring Data Cassandra**, a counter can be updated through `CqlTemplate`, `CqlSession`, or a custom repository. The CQL statement `UPDATE ... SET clicks = clicks + 1` looks simple, yet a test calling it once and observing an increment of 1 **does not prove the system counts accurately in production**. Gateways can resend HTTP requests, consumers can redeliver messages, drivers can time out, coordinators can drop connections after applying mutations, or a replica can leave the cluster and rejoin later.
 
-Với **Apache Cassandra counter**, phép cộng là một thao tác theo **delta** và về ngữ nghĩa **không idempotent**: cùng một yêu cầu tăng được thực thi hai lần có thể làm số đếm tăng hai đơn vị. Ngược lại, bỏ qua một request chưa rõ kết quả có thể khiến số đếm thấp hơn số sự kiện thực. Vì vậy, bài học này tập trung vào **kiểm thử yêu cầu lặp, lỗi mạng và số đếm sau phục hồi**, phân biệt điều gì thật sự được chứng minh ở từng mức test và cách xây dựng quy trình đối soát khi số liệu phải chính xác.
+With **Apache Cassandra counters**, addition is a **delta** operation and is semantically **non-idempotent**: executing the same increment request twice can raise the count by two units. Conversely, skipping a request with an unknown outcome can leave the count lower than actual events. Accordingly, this lesson focuses on **testing repeated requests, network errors, and post-recovery counts**, distinguishing what each test tier actually proves and how to build reconciliation when accuracy matters.
 
-Chủ đề nằm trong chương **Bộ đếm** của module `SPRING_DATA_CASSANDRA`, liên hệ trực tiếp tới thiết kế bảng theo truy vấn, partition key, replication/consistency, hiệu năng của một khóa nóng và các lựa chọn giữa repository, `CassandraTemplate` và `CqlTemplate`.
+This topic sits in the **Counters** chapter of the `SPRING_DATA_CASSANDRA` module, connecting directly to query-driven table design, partition keys, replication/consistency, hot-key performance, and trade-offs among repositories, `CassandraTemplate`, and `CqlTemplate`.
 
-## 1. Xác định hợp đồng đếm trước khi viết test
+## 1. Define the Counting Contract Before Writing Tests
 
-Hai hệ thống đều gọi trường dữ liệu là “số lượt”, nhưng yêu cầu đúng/sai có thể hoàn toàn khác:
+Two systems may both call a field "count", yet their correctness contracts can be completely different:
 
-| Sản phẩm | Hợp đồng số đếm | Mức rủi ro khi tăng trùng/mất một increment |
+| Product | Counting Contract | Risk When Double-Incrementing or Dropping an Increment |
 | --- | --- | --- |
-| Dashboard lượt xem mang tính tham khảo | Chấp nhận sai lệch nhỏ, có thể cập nhật lại | Có thể chấp nhận nếu đã quy định |
-| Thống kê quảng cáo để thanh toán | Mỗi sự kiện hợp lệ phải được tính đúng theo chính sách | Không nên lấy counter làm nguồn sự thật duy nhất |
-| Số ghế còn lại hoặc tồn kho | Không được âm, không bán vượt số lượng | Counter thuần túy không bảo vệ invariant |
-| Số lần xử lý một tác vụ | Có thể cần kiểm toán event ID và retry | Cần idempotency/ledger để điều tra |
-| Tổng số đơn trong ngày | Có thể tái tính từ bảng đơn hoặc event log | Counter phù hợp hơn như read model có thể đối soát |
+| Informational view dashboard | Tolerates minor drift, can be refreshed | Acceptable if explicitly specified |
+| Ad impression stats for billing | Every valid event must be billed accurately per policy | Never use counters as sole source of truth |
+| Remaining seats or inventory | Must never go negative or oversell | Pure counters do not enforce invariants |
+| Task execution counts | May require auditing event IDs and retries | Needs idempotency/ledger for investigation |
+| Total orders per day | Recomputable from orders table or event log | Counter fits better as a reconcilable read model |
 
-Trước khi lập test, hãy ghi rõ:
+Before designing tests, document:
 
-1. **Đơn vị đếm:** một HTTP request, một hành động người dùng hay một event hợp lệ có ID duy nhất?
-2. **Định danh trùng lặp:** hai lần gửi cùng `event_id` là hai đơn vị hay chỉ một?
-3. **Ranh giới thời gian:** ngày UTC, giờ, tenant và đối tượng nào quyết định bucket?
-4. **Độ trễ hội tụ:** cần thấy ngay sau ghi hay chấp nhận đọc dữ liệu chưa hội tụ?
-5. **Chính sách lỗi:** timeout được báo là thất bại, chưa xác định hay tự động retry?
-6. **Khả năng tái dựng:** có lưu event/ledger chuẩn để tính lại tổng chính xác không?
+1. **Unit of counting:** one HTTP request, one user action, or one valid event with a unique ID?
+2. **Duplicate identity:** are two deliveries with the same `event_id` two units or just one?
+3. **Time boundaries:** which UTC day, hour, tenant, and entity determine the bucket?
+4. **Convergence lag:** must counts appear immediately after writes, or is eventual reads acceptable?
+5. **Failure policy:** are timeouts reported as failed, unknown, or retried automatically?
+6. **Rebuildability:** is a canonical event/ledger stored to recompute exact totals?
 
-Nếu không trả lời được các câu này, việc assert `count == 10` chưa đủ chứng minh hệ thống thỏa mãn yêu cầu nghiệp vụ.
+Without answers to these questions, asserting `count == 10` does not prove the system satisfies business requirements.
 
-## 2. Mô hình bảng counter dùng trong các bài kiểm thử
+## 2. Counter Table Model Used in the Tests
 
-Giả sử cần đếm số lần truy cập một trang theo tenant, trang và ngày UTC:
+Suppose we need to count page visits by tenant, page, and UTC day:
 
 ```sql
 CREATE TABLE clicks_by_tenant_page_day (
@@ -43,9 +43,9 @@ CREATE TABLE clicks_by_tenant_page_day (
 );
 ```
 
-Đây là một **counter table**: `clicks` có kiểu `counter` và những cột không thuộc khóa không được trộn tùy tiện giữa `counter` với các loại scalar thông thường. Một partition được định danh bằng **đầy đủ** `(tenant_id, page_id, click_day)`.
+This is a **counter table**: `clicks` has type `counter`, and non-key columns cannot mix `counter` arbitrarily with regular scalar types. A partition is identified by the **full** `(tenant_id, page_id, click_day)` key.
 
-Thao tác cộng delta:
+Delta addition:
 
 ```sql
 UPDATE clicks_by_tenant_page_day
@@ -55,7 +55,7 @@ WHERE tenant_id = ?
   AND click_day = ?;
 ```
 
-Thao tác đọc:
+Read operation:
 
 ```sql
 SELECT clicks
@@ -65,66 +65,66 @@ WHERE tenant_id = ?
   AND click_day = ?;
 ```
 
-Không thử tạo số đếm ban đầu bằng `INSERT ... clicks = 0` hoặc `UPDATE ... SET clicks = 100`: kiểu `counter` có **ngữ nghĩa cộng/trừ**, không hỗ trợ phép gán tuyệt đối như cột `bigint`. Một `UPDATE clicks = clicks + 1` có thể khởi tạo count cho khóa chưa tồn tại.
+Do not attempt to initialize counts with `INSERT ... clicks = 0` or `UPDATE ... SET clicks = 100`: the `counter` type has **additive/subtractive semantics** and does not support absolute assignments like `bigint`. An `UPDATE clicks = clicks + 1` initializes the count for a non-existent key.
 
-Counter không hỗ trợ TTL và LWT conditional update theo cách của cột thường. Muốn giới hạn thời gian lưu, phải cân nhắc **bucket, vòng đời khóa và kế hoạch cleanup**; muốn bảo vệ số lượng không âm hoặc một điều kiện `IF clicks >= 1`, cần mô hình khác.
+Counters do not support TTL and LWT conditional updates the way regular columns do. To bound retention time, consider **buckets, key lifecycles, and cleanup plans**; to enforce non-negativity or conditions like `IF clicks >= 1`, use a different model.
 
-### Tạo test data bằng khóa riêng
+### Isolate Test Data with Unique Keys
 
-Không dùng chung một `tenant_id/page_id/click_day` cho những test chạy song song. Mỗi test tạo **khóa duy nhất**, ví dụ tenant `test-<UUID>` và `page_id` ngẫu nhiên. Test không nên mặc định `DELETE` trên counter rồi tăng lại cùng khóa sẽ lập tức tạo một môi trường trắng: có thể còn mutation đang thực thi, replication, tombstone hoặc delayed retry.
+Never share a single `tenant_id/page_id/click_day` across concurrent tests. Each test should generate **unique keys**, such as tenant `test-<UUID>` and a random `page_id`. Tests must not assume `DELETE` on a counter followed by incrementing the same key immediately yields a clean slate: in-flight mutations, replication, tombstones, or delayed retries may still be active.
 
-Nếu kiểm thử dùng một cluster thực, cần keyspace riêng, RF/consistency phù hợp, quyền hạn chế và chính sách dọn dữ liệu sau khi các writer đã dừng. Không dùng bảng production làm sân thử lỗi mạng.
+When testing against a real cluster, use a dedicated keyspace, appropriate RF/consistency, restricted permissions, and post-test cleanup after writers stop. Never use production tables as a playground for network faults.
 
-## 3. Ba trạng thái kết quả phải được phân biệt
+## 3. Three Outcome States That Must Be Distinguished
 
-Một lời gọi tăng counter có thể kết thúc ở một trong ba trạng thái nhận biết từ phía ứng dụng:
+A counter increment call can end in one of three observable states from the application side:
 
-| Trạng thái phía service | Điều đã biết | Điều **chưa** thể khẳng định |
+| Service-Side State | What Is Known | What **Cannot** Yet Be Claimed |
 | --- | --- | --- |
-| **ACK thành công** | Cassandra đã chấp nhận thao tác theo consistency level và đường thực thi | Event chỉ xuất hiện đúng một lần trong toàn pipeline |
-| **Lỗi trước khi gửi** được xác nhận chắc chắn | Mutation chưa được gửi trong đường thử đang quan sát | Những producer khác không gửi cùng event |
-| **Timeout / mất ACK / mất kết nối khi đang thực thi** | Client không nhận được câu trả lời chắc chắn | Mutation chưa được áp dụng hoặc đã được áp dụng đúng một lần |
+| **Successful ACK** | Cassandra accepted the operation per consistency level and execution path | That the event occurred only once across the whole pipeline |
+| **Confirmed pre-send failure** | Mutation was not sent along the observed attempt | That other producers did not send the same event |
+| **Timeout / lost ACK / mid-flight disconnect** | Client received no definitive answer | Whether the mutation was unapplied or already applied once |
 
-Đặc biệt, **timeout là trạng thái kết quả không xác định (*unknown outcome*)**, không đồng nghĩa `UPDATE` thất bại chắc chắn. Nếu ứng dụng tự động lặp lại phép tăng, nó có thể biến một lần bấm thành hai lần cộng.
+Specifically, **a timeout is an *unknown outcome***, never meaning the `UPDATE` definitely failed. If the application automatically repeats the increment, it can turn one click into two additions.
 
 ```mermaid
 flowchart TD
-    A["Sự kiện E, cần cộng +1"] --> B["Gửi counter UPDATE"]
-    B --> C{"Client quan sát kết quả?"}
-    C -->|ACK| D["Mutation đáp ứng CL; ghi nhận kết quả gửi"]
-    C -->|Thất bại chắc chắn trước gửi| F["Chưa gửi mutation này"]
-    C -->|Timeout hoặc ACK thất lạc| U["Unknown outcome"]
-    U --> R{"Tự retry cùng delta?"}
-    R -->|Có| O["Nguy cơ cộng trùng nếu lần đầu đã áp dụng"]
-    R -->|Không| M["Nguy cơ thiếu lượt nếu lần đầu chưa áp dụng"]
-    O --> X["Cần hợp đồng sai số hoặc đối soát nguồn sự thật"]
+    A["Event E, needs +1"] --> B["Send counter UPDATE"]
+    B --> C{"What does client observe?"}
+    C -->|ACK| D["Mutation met CL; record send result"]
+    C -->|Definite pre-send failure| F["Mutation not sent"]
+    C -->|Timeout or lost ACK| U["Unknown outcome"]
+    U --> R{"Auto-retry same delta?"}
+    R -->|Yes| O["Risk of double-counting if first attempt applied"]
+    R -->|No| M["Risk of missing count if first attempt failed"]
+    O --> X["Requires error budget contract or source-of-truth reconciliation"]
     M --> X
 ```
 
-Mục tiêu kiểm thử không phải “biến unknown thành true/false bằng đoán”, mà là **xác minh service có xử lý unknown theo chính sách đã định**.
+The goal of testing is not "turning unknown into true/false by guessing", but **verifying the service handles unknown outcomes per defined policy**.
 
-## 4. Ma trận tình huống kiểm thử bắt buộc
+## 4. Mandatory Test Scenario Matrix
 
-| ID | Tình huống | Phương pháp | Tiêu chí quan sát |
+| ID | Scenario | Method | Observation Criteria |
 | --- | --- | --- | --- |
-| C01 | Một increment thành công | Integration test với Cassandra | Tổng tăng 1 sau khi ACK và đọc phù hợp |
-| C02 | Hai event khác nhau, hai increment | Test tuần tự/đồng thời | Tổng phản ánh hai delta được áp dụng |
-| C03 | **Cùng request** được gửi hai lần | Gọi writer hai lần có cùng event ID bên ngoài | Counter thô có thể tăng **hai lần** |
-| C04 | Lỗi chắc chắn trước khi gửi | Fault ở adapter trước `execute` | Không phát mutation; trạng thái lỗi đúng |
-| C05 | Server đã áp dụng, client mất ACK | Fault sau `execute` thành công, trước trả response | Service thấy lỗi nhưng tổng vẫn đã tăng |
-| C06 | Timeout trong lúc chạy, kết quả không biết | Transport/fault proxy hoặc kịch bản kiểm soát | Không đánh đồng timeout với `[applied]=false` |
-| C07 | Gateway/consumer retry sau timeout | Kiểm tra chính sách retries và message redelivery | Có cảnh báo trùng/thiếu, không tuyên bố exactly-once |
-| C08 | Hai writer đồng thời trên cùng khóa | Nhiều request có ACK trong môi trường ổn định | Không có lost update kiểu read–set; đo p95/p99 |
-| C09 | Một replica offline rồi trở lại | Cluster RF phù hợp, fault injection có kiểm soát | Quan sát CL, timeout và giá trị sau hội tụ |
-| C10 | Service restart khi còn message chưa ACK | Khởi động lại consumer theo checkpoint | Không tự động khẳng định không có trùng/thiếu |
-| C11 | Khôi phục từ event ledger | Tổng hợp theo event duy nhất và checkpoint ổn định | Snapshot tái dựng khớp nguồn sự thật |
-| C12 | Chuyển ngày/bucket | Giờ UTC và message gửi trễ | Event về đúng ngày, không cộng nhầm partition |
+| C01 | One successful increment | Integration test with Cassandra | Total rises by 1 after ACK and proper read |
+| C02 | Two distinct events, two increments | Sequential/concurrent test | Total reflects both applied deltas |
+| C03 | **Same request** sent twice | Call writer twice with same external event ID | Raw counter can increase **twice** |
+| C04 | Definite failure before sending | Fault in adapter before `execute` | No mutation emitted; proper error state |
+| C05 | Server applied, client lost ACK | Fault after successful `execute`, before returning response | Service sees error yet total already incremented |
+| C06 | Mid-flight timeout, outcome unknown | Transport/fault proxy or controlled scenario | Never equate timeout with `[applied]=false` |
+| C07 | Gateway/consumer retry after timeout | Test retry policies and message redelivery | Over/undercount warnings logged; no exactly-once claim |
+| C08 | Two concurrent writers on same key | Multiple ACKed requests in stable environment | No read-set lost updates; measure p95/p99 |
+| C09 | One replica goes offline and returns | Multi-RF cluster, controlled fault injection | Observe CL, timeouts, and post-convergence values |
+| C10 | Service restarts with unACKed messages | Restart consumer around checkpoints | Never claim zero duplicates/losses without proof |
+| C11 | Recovery from event ledger | Aggregate unique events and stable checkpoints | Rebuilt snapshot matches source of truth |
+| C12 | Day/bucket rollover | UTC boundaries and late-arriving messages | Events land in the right day, not wrong partitions |
 
-Đây là **ma trận nhiều tầng**, không phải tất cả các tình huống đều có thể kiểm thử thật bằng một container Cassandra một node. C03/C04/C05 có thể xác minh nhanh trong integration/unit harness. C09 cần cluster nhiều replica; C10/C11 cần consumer, message store và chính sách checkpoint thật.
+This is a **multi-tier matrix**; not every scenario can be genuinely tested on a single-node Cassandra container. C03/C04/C05 can be verified rapidly in an integration/unit harness. C09 requires a multi-replica cluster; C10/C11 require real consumers, message stores, and checkpoint policies.
 
-## 5. Java Driver 4: tạo writer rõ ràng không idempotent
+## 5. Java Driver 4: Building an Explicitly Non-Idempotent Writer
 
-Trong ứng dụng Spring Boot, `CqlSession` được quản lý theo vòng đời ứng dụng, còn `PreparedStatement` nên được tạo một lần cho mỗi query shape.
+In a Spring Boot app, `CqlSession` is managed across the application lifecycle, while `PreparedStatement` should be prepared once per query shape.
 
 ```java
 import java.time.LocalDate;
@@ -158,7 +158,7 @@ public final class ClickCounterGateway {
     public void increment(Key key, long delta) {
         validate(key);
         if (delta <= 0) {
-            throw new IllegalArgumentException("delta phải lớn hơn 0");
+            throw new IllegalArgumentException("delta must be greater than 0");
         }
 
         BoundStatement statement = increment.bind(
@@ -184,21 +184,21 @@ public final class ClickCounterGateway {
         if (key == null || key.tenantId() == null
                 || key.tenantId().isBlank()
                 || key.pageId() == null || key.day() == null) {
-            throw new IllegalArgumentException("Thiếu primary key");
+            throw new IllegalArgumentException("Missing primary key");
         }
     }
 }
 ```
 
-Ví dụ dùng `LOCAL_QUORUM` để thể hiện cách đặt CL, **không khuyến nghị một mức mặc định cho mọi cluster**. Để chạy, keyspace thử phải có replica và topology tương ứng; nếu môi trường chỉ có một Cassandra node với RF=1, cần cấu hình lại consistency cho fixture phù hợp.
+The example uses `LOCAL_QUORUM` to show how CL is configured, **not recommending a universal default for every cluster**. To run it, the test keyspace must have matching replicas and topology; if the test environment has a single Cassandra node with RF=1, adjust consistency for the fixture accordingly.
 
-`setIdempotent(false)` là một tín hiệu quan trọng cho cơ chế retry/speculative execution của Java Driver: driver không nên xem counter mutation là thao tác an toàn để thực hiện lại. **Nó không kiểm soát được mọi lần gửi lặp ở gateway, HTTP client, message broker hoặc chính code ứng dụng**. Do đó, test phải bao phủ các tầng phía ngoài driver.
+`setIdempotent(false)` is a crucial signal to Java Driver retry/speculative execution mechanisms: the driver must not treat counter mutations as safe to repeat. **It does not stop duplicate submissions from gateways, HTTP clients, message brokers, or application code itself.** Therefore, tests must cover layers outside the driver.
 
-Đồng thời, một `PreparedStatement` được tái sử dụng không có tác dụng deduplicate hai lần `BoundStatement` mang cùng dữ liệu. Prepared statement giúp tránh lặp công việc chuẩn bị query, **không cấp exactly-once**.
+Likewise, reusing a `PreparedStatement` does not deduplicate two `BoundStatement` calls carrying identical data. Prepared statements avoid re-preparing query shapes; **they do not grant exactly-once**.
 
-## 6. JUnit 5: kiểm thử một request và request bị gửi lặp
+## 6. JUnit 5: Testing Single Requests and Repeated Requests
 
-Ví dụ một integration test dùng session của Spring Boot test context:
+Example integration test using the Spring Boot test context session:
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -239,7 +239,7 @@ class ClickCounterContractIT {
         ClickCounterGateway gateway = new ClickCounterGateway(session);
         var key = newKey();
 
-        // Hai lần phát mutation trên cùng primary key.
+        // Two mutation deliveries on the same primary key.
         gateway.increment(key, 1);
         gateway.increment(key, 1);
 
@@ -248,13 +248,13 @@ class ClickCounterContractIT {
 }
 ```
 
-Đây là ví dụ **cần dự án test đã cấu hình Spring context/CqlSession và bảng schema test**. Mỗi test sử dụng key riêng, không phụ thuộc giá trị còn sót từ test trước. Không chạy nguyên mẫu vào keyspace production. Trong cluster ổn định, không lỗi và không retry ngoài ý muốn, các assert phản ánh tính chất delta của counter.
+This example **requires a test project with a configured Spring context/`CqlSession` and test schema table**. Each test uses its own key, independent of leftover values from prior tests. Never run tests verbatim against a production keyspace. In a stable cluster without faults or unintended retries, assertions reflect the delta nature of counters.
 
-Test thứ hai **cố ý kỳ vọng 2, không phải 1**: nó chứng minh hai mutation counter riêng biệt không tự bị Cassandra loại trùng chỉ vì payload giống nhau. Nếu API thực tế yêu cầu cùng `event_id` chỉ tính một lần, phải đặt contract ấy ở tầng trên và kiểm tra nó bằng một bộ test riêng.
+The second test **intentionally expects 2, not 1**: it demonstrates that two separate counter mutations are not automatically deduplicated by Cassandra just because their payloads match. If the real API requires counting the same `event_id` only once, enforce that contract at a higher layer and verify it with a dedicated test suite.
 
-## 7. Kiểm thử ACK bị mất mà không cần phá mạng thật
+## 7. Testing Lost ACKs Without Breaking a Real Network
 
-Lỗi mạng thực không luôn tái lập được ở đúng khoảnh khắc. Một **fault adapter** có thể tạo kịch bản có tính quyết định: ghi đã thành công, nhưng phía gọi không nhận được kết quả.
+Real network faults are not always reproducible at the exact moment needed. A **fault adapter** creates deterministic scenarios: the write succeeded, yet the caller failed to receive the result.
 
 ```java
 import static org.junit.jupiter.api.Assertions.*;
@@ -272,8 +272,8 @@ final class CounterAckLossTest {
 
     void applyThenDropAck(ClickCounterGateway gateway,
                           ClickCounterGateway.Key key) {
-        gateway.increment(key, 1);  // Đã nhận ACK từ Cassandra.
-        throw new SimulatedAckLoss(); // Giả lập ACK mất trước service caller.
+        gateway.increment(key, 1);  // Already received ACK from Cassandra.
+        throw new SimulatedAckLoss(); // Simulate ACK lost before reaching service caller.
     }
 
     @Test
@@ -291,82 +291,82 @@ final class CounterAckLossTest {
 }
 ```
 
-Đoạn code trên là **integration test giả lập mất ACK tại ranh giới caller**, sử dụng `CqlSession` từ Spring test context; để chạy, fixture cần kết nối tới Cassandra thử nghiệm và có sẵn bảng CQL đã khai báo. Điểm kiểm thử là **từ góc nhìn caller có exception, nhưng phía dưới counter đã tăng**.
+The code above is an **integration test simulating lost ACKs at the caller boundary**, using `CqlSession` from the Spring test context; to run, the fixture needs a connection to test Cassandra with the declared CQL table present. The key verification is that **from the caller's view an exception occurred, yet underneath the counter already incremented**.
 
-Cần tách hai tình huống khác nhau:
+Separate two distinct situations:
 
-- **Fault trước gửi:** wrapper từ chối trước khi gọi `gateway.increment` → không có mutation từ wrapper ấy.
-- **Fault sau khi áp dụng:** wrapper thực hiện `increment` trước khi ném lỗi → counter đã tăng dù caller báo lỗi.
+- **Pre-send fault:** wrapper rejects before calling `gateway.increment` -> no mutation from that wrapper.
+- **Post-apply fault:** wrapper runs `increment` before throwing -> counter incremented even though caller reported failure.
 
-Đừng dùng test này để tuyên bố “đã mô phỏng Cassandra read timeout hoặc Java Driver network partition”. Nó chỉ **tái tạo được sự mơ hồ ở ranh giới gọi**. Để kiểm thử lỗi mạng thực, cần proxy/fault injection phù hợp và một cluster test riêng.
+Never use this test to claim "we simulated a Cassandra read timeout or Java Driver network partition". It only **reproduces ambiguity at the call boundary**. To test real network faults, use appropriate proxies/fault injection and a dedicated test cluster.
 
-## 8. Kiểm thử chính sách retry và `idempotent=false`
+## 8. Testing Retry Policies and `idempotent=false`
 
-Counter mutation không idempotent, nên có ít nhất ba nơi cần audit retry:
+Counter mutations are non-idempotent, so at least three places require retry audits:
 
-| Tầng | Ví dụ nguồn request lặp | Điều test phải kiểm tra |
+| Layer | Example Source of Repeated Requests | What Tests Must Verify |
 | --- | --- | --- |
-| Java Driver | Retry policy, speculative execution khi timeout/chậm | Counter statement được đánh dấu không idempotent; kiểm tra policy đúng phiên bản |
-| Service/HTTP gateway | Client timeout và gọi lại endpoint | Cùng một intent có bị phát hai increment không? |
-| Message broker/consumer | Redelivery sau consumer restart, checkpoint/ACK bị mất | Event ID cũ có bị cộng lại không? |
+| Java Driver | Retry policy, speculative execution on timeout/slowness | Counter statement marked non-idempotent; verify policy for exact driver version |
+| Service/HTTP gateway | Client times out and re-calls endpoint | Does the same intent emit two increments? |
+| Message broker/consumer | Redelivery after consumer restart, lost checkpoint/ACK | Is an old event ID added again? |
 
-Một service có thể cấu hình `setIdempotent(false)` đúng nhưng **API gateway vẫn tự gửi cùng HTTP request hai lần**, hoặc consumer vẫn xử lý lại message sau restart. Vì thế, chỉ kiểm tra option trên BoundStatement **không đủ**.
+A service can configure `setIdempotent(false)` properly while **the API gateway still sends the same HTTP request twice**, or the consumer reprocesses the message after a restart. Thus, checking the option on `BoundStatement` alone **is not enough**.
 
-### Mẫu anti-pattern
+### Anti-Pattern Example
 
 ```java
 try {
     counterGateway.increment(key, 1);
 } catch (RuntimeException timeoutOrNetworkError) {
-    // NGUY HIỂM: không biết lần đầu đã áp dụng hay chưa.
+    // DANGEROUS: unknown whether the first attempt already applied.
     counterGateway.increment(key, 1);
 }
 ```
 
-Ngay cả khi retry cuối cùng trả ACK, tổng có thể đã tăng **hai lần**. Một policy đúng hơn phải phân biệt **mất kết nối trước gửi đã được biết chắc**, **lỗi cú pháp không thể retry**, và **unknown outcome**. Với unknown outcome, tùy contract, service có thể trả trạng thái chờ đối soát, lưu event để xử lý theo workflow hoặc chấp nhận một mức sai số thống kê.
+Even when the retry finally returns an ACK, the total may have increased **twice**. A better policy distinguishes **confirmed pre-send disconnects**, **non-retryable syntax errors**, and **unknown outcomes**. For unknown outcomes, depending on contract, the service can return a pending-reconciliation status, store events for workflow processing, or accept bounded statistical drift.
 
-### Kiểm thử cùng một `event_id` ở tầng nghiệp vụ
+### Testing the Same `event_id` at the Business Layer
 
-Giả sử API nhận `event_id=E-123`. Test nên phát **chính event này hai lần** và quan sát cả:
+Suppose the API receives `event_id=E-123`. Tests should send **this exact event twice** and observe all of:
 
-1. Số lần phương thức gateway counter được gọi.
-2. Trạng thái ghi nhận request/event ID ở tầng ứng dụng.
-3. Kết quả response ở lần gửi lại.
-4. Số đếm cuối cùng.
+1. How many times the counter gateway method was invoked.
+2. How the request/event ID state was recorded in the application layer.
+3. The response returned on the resent call.
+4. The final count.
 
-Nếu yêu cầu là **đếm mỗi event hợp lệ một lần**, test chỉ pass khi toàn bộ workflow đạt điều đó; không kết luận từ một `UPDATE` counter riêng lẻ rằng Cassandra đã cung cấp exactly-once.
+If the requirement is **counting each valid event once**, the test only passes when the entire workflow achieves that; never conclude from a single counter `UPDATE` that Cassandra provides exactly-once.
 
-## 9. Kiểm thử đồng thời: hai writer và khóa nóng
+## 9. Concurrency Testing: Two Writers and Hot Keys
 
-Với bảng thường chứa `clicks bigint`, mô hình `SELECT current` rồi `UPDATE SET clicks=current+1` có thể mất cập nhật vì hai writer cùng đọc một giá trị. Với counter, hai mutation `clicks = clicks + 1` được áp dụng độc lập về ngữ nghĩa.
+On a regular table holding `clicks bigint`, `SELECT current` then `UPDATE SET clicks=current+1` loses updates when two writers read the same value. With counters, two `clicks = clicks + 1` mutations apply independently by semantics.
 
-Một test không có lỗi mạng có thể:
+An error-free network test can:
 
-1. Tạo khóa riêng.
-2. Cho 20–100 task độc lập phát **một** increment.
-3. Chờ tất cả request hoàn thành và kiểm tra exception.
-4. Đọc với CL được chọn và so sánh tổng với số mutation đã ACK.
-5. Ghi p50/p95/p99 và số request đang tranh chấp trên cùng khóa.
+1. Create a fresh key.
+2. Have 20–100 independent tasks each issue **one** increment.
+3. Wait for all requests to complete and inspect exceptions.
+4. Read at the chosen CL and compare the total against ACKed mutations.
+5. Record p50/p95/p99 and concurrent in-flight requests on the same key.
 
-**Không dùng test đồng thời này để chứng minh exactly-once khi có retry**. Kết quả đúng trong điều kiện mạng ổn định chỉ chứng minh khả năng tích lũy delta khi các thao tác riêng biệt hoàn thành. Nếu có timeout/connection reset, phải đưa những request không rõ kết quả vào nhóm **unknown** thay vì ép expected count bằng số task đã tạo.
+**Never use this concurrency test to prove exactly-once under retries.** Passing results under stable network conditions only prove delta accumulation when distinct operations complete cleanly. If timeouts/connection resets occur, classify uncertain requests as **unknown** rather than forcing expected counts to match spawned task counts.
 
 ```text
-Đối với 100 request được phát:
-  92 nhận ACK, 5 lỗi chắc chắn trước gửi, 3 timeout không rõ kết quả.
+Out of 100 issued requests:
+  92 received ACK, 5 definite pre-send failures, 3 unknown timeouts.
 
-Không được tự kết luận tổng cuối phải chính xác 92
-hoặc phải chính xác 95.
+Never assume the final total must be exactly 92
+or must be exactly 95.
 
-Phải điều tra ba request unknown và các lần gửi lặp khác trong pipeline.
+Investigate the three unknown requests and any other retries in the pipeline.
 ```
 
-Trong hệ có nhiều replicas, một test concurrency còn chịu tác động của consistency level, coordinator, latency và topology. Đặt một load test trên cluster một node không phản ánh contention/failover của cluster RF=3.
+In multi-replica setups, concurrency tests are also shaped by consistency level, coordinator choice, latency, and topology. Running a load test on a single-node cluster does not reflect contention/failover on an RF=3 cluster.
 
-## 10. Kiểm thử lỗi mạng thực: đừng nhầm một node với cluster nhiều replica
+## 10. Testing Real Network Faults: Never Confuse Single-Node with Multi-Replica Clusters
 
-Để kiểm chứng tình huống coordinator/replica, cần môi trường **Cassandra nhiều node**, replication factor và local datacenter được cấu hình phù hợp. Không tạo lỗi bằng cách tắt node production.
+To verify coordinator/replica scenarios, you need a **multi-node Cassandra environment** with properly configured replication factors and local datacenters. Never induce faults by shutting down production nodes.
 
-Một kịch bản minh họa với RF=3 ở cùng DC:
+An illustrative scenario with RF=3 in one DC:
 
 ```mermaid
 sequenceDiagram
@@ -376,54 +376,54 @@ sequenceDiagram
     participant R2 as Replica 2
     participant R3 as Replica 3
     App->>C: Counter UPDATE +1, CL LOCAL_QUORUM
-    C->>R1: Phối hợp mutation
-    C->>R2: Phối hợp mutation
-    Note over R3: Chậm hoặc tạm ngắt kết nối
-    R1-->>C: Phản hồi
-    R2-->>C: Phản hồi
-    C--xApp: Response thất lạc
-    Note over App: Timeout, chưa biết outcome
-    Note over R1,R3: Khi phục hồi, theo dõi hội tụ và kết quả đọc
+    C->>R1: Coordinate mutation
+    C->>R2: Coordinate mutation
+    Note over R3: Slow or temporarily disconnected
+    R1-->>C: Response
+    R2-->>C: Response
+    C--xApp: Response lost
+    Note over App: Timeout, outcome unknown
+    Note over R1,R3: On recovery, monitor convergence and read results
 ```
 
-Hình trên chỉ thể hiện **trường hợp có thể xảy ra về mạng/ACK**, không mô tả chính xác thuật toán counter nội bộ hoặc số bước của mọi phiên bản Cassandra. Counter có đường xử lý riêng và không nên suy rằng mỗi increment luôn gửi một mutation giống hệt tới cả ba replica ngay từ đầu.
+The diagram only shows a **plausible network/ACK scenario**, not the exact internal counter algorithm or step count across every Cassandra version. Counters follow specialized execution paths, and you must not assume every increment broadcasts an identical mutation to all three replicas upfront.
 
-### Những phép thử có giá trị
+### Valuable Tests to Run
 
-- **Một replica ngắt kết nối ngắn:** quan sát update/read theo `LOCAL_ONE`, `LOCAL_QUORUM` và cấu hình thực tế; không giả định mọi CL có cùng độ trễ.
-- **Coordinator mất kết nối với client sau khi thao tác bắt đầu:** bắt unknown outcome, không khẳng định request chưa áp dụng.
-- **Service mất kết nối tới local DC:** xem chính sách routing/failover; không tự đổi local datacenter và kết luận kết quả giống nhau.
-- **Replica khôi phục sau downtime:** quan sát số đếm, repair và thời gian hội tụ; kiểm tra dữ liệu lịch sử không bị đọc sai vì đổi bucket/tenant.
-- **Consumer khởi động lại trong lúc checkpoint:** xác minh cùng event có thể được nhận lại và chính sách chống trùng ở tầng ứng dụng.
+- **Brief disconnect of one replica:** observe updates/reads under `LOCAL_ONE`, `LOCAL_QUORUM`, and real config; never assume every CL has identical latency.
+- **Coordinator disconnects from client after operation begins:** catch unknown outcomes; never assume the request did not apply.
+- **Service loses connectivity to local DC:** observe routing/failover policies; never silently change local datacenter and assume identical outcomes.
+- **Replica recovers after downtime:** observe counts, repair, and convergence time; verify historical data is not misread due to bucket/tenant changes.
+- **Consumer restarts mid-checkpoint:** verify the same event can be redelivered and test application-layer dedup policies.
 
-Đối với mỗi bài, cần thu **timestamp, request ID, event ID, counter key, CL, lỗi trả về, số lần thực tế gửi và giá trị trước/sau**, nhưng không ghi log dữ liệu cá nhân hoặc bind values nhạy cảm một cách không kiểm soát.
+For each run, capture **timestamps, request IDs, event IDs, counter keys, CLs, returned errors, actual send counts, and before/after values**, without logging personal data or sensitive bind values indiscriminately.
 
-## 11. Sau khi phục hồi, con số “đúng” được xác định từ đâu?
+## 11. After Recovery, Where Does the "True" Number Come From?
 
-Một câu hỏi quan trọng: nếu một thao tác counter timeout và sau đó cluster ổn định trở lại, làm thế nào biết tổng hiện tại là đúng?
+A critical question: if a counter operation times out and the cluster later stabilizes, how do we know the current total is right?
 
-**Không thể suy ra số event duy nhất chỉ từ giá trị counter.** Counter lưu số liệu đã cộng theo mutation; nó không giữ danh sách `event_id`, không lưu nguồn nghiệp vụ và không cho biết một delta có phải là replay trùng.
+**You cannot deduce the unique event count from the counter value alone.** Counters store mutation-added totals; they do not retain `event_id` lists, business sources, or whether a delta was a duplicate replay.
 
-Ví dụ:
+Example:
 
-| Lịch sử thực tế | Giá trị counter cuối | Số event duy nhất |
+| Actual History | Final Counter Value | Unique Event Count |
 | --- | ---: | ---: |
-| E1, E2, E3, mỗi event cộng đúng một lần | 3 | 3 |
-| E1 cộng hai lần, E2 cộng một lần | 3 | 2 |
-| E1, E2, E3, E4; một event không được áp dụng | 3 | 4 |
+| E1, E2, E3, each added once | 3 | 3 |
+| E1 added twice, E2 added once | 3 | 2 |
+| E1, E2, E3, E4; one event unapplied | 3 | 4 |
 
-**Cùng giá trị 3 không chứng minh cùng sự thật.** Một lần đọc `LOCAL_QUORUM` sau phục hồi chỉ cho biết giá trị quan sát qua một đường đọc có yêu cầu replica tương ứng; nó không thể tạo lại ID của event đã mất hoặc khử một event đã cộng trùng mà không có metadata bên ngoài.
+**The same value 3 does not prove the same reality.** A post-recovery `LOCAL_QUORUM` read only returns the value observed via a read path satisfying that replica threshold; it cannot reconstruct lost event IDs or remove a double-counted event without external metadata.
 
-Do đó cần phân biệt:
+Therefore, distinguish:
 
-- **Hội tụ replica:** các replica của counter được đồng bộ/đối soát theo cơ chế Cassandra.
-- **Đúng theo nghiệp vụ:** số đếm bằng số event hợp lệ, duy nhất, nằm trong khoảng thời gian được quy định.
+- **Replica convergence:** counter replicas synchronize/reconcile under Cassandra's mechanism.
+- **Business correctness:** the count equals valid, unique events within the specified time window.
 
-Repair và consistency giúp tầng đầu; một **nguồn sự thật có danh tính sự kiện** và quy trình reconciliation mới giúp đánh giá tầng sau.
+Repair and consistency address the first tier; an **event-identified source of truth** and reconciliation workflow evaluate the second tier.
 
-## 12. Event ledger, deduplication và khoảng trống giữa hai thao tác
+## 12. Event Ledger, Deduplication, and the Gap Between Two Operations
 
-Đối với thống kê quan trọng, có thể lưu event được chấp nhận trong một bảng/stream có `event_id` ổn định:
+For critical metrics, store accepted events in a table/stream with stable `event_id`s:
 
 ```sql
 CREATE TABLE accepted_click_by_id (
@@ -436,7 +436,7 @@ CREATE TABLE accepted_click_by_id (
 );
 ```
 
-Ứng dụng nhận một event và thử:
+The application receives an event and attempts:
 
 ```sql
 INSERT INTO accepted_click_by_id
@@ -445,40 +445,40 @@ VALUES (?, ?, ?, ?, ?)
 IF NOT EXISTS;
 ```
 
-Khi `[applied]=false`, tầng ledger có thể nhận ra event với cùng canonical ID đã tồn tại; phải so sánh cả payload/identity đã lưu để tránh **cùng event ID nhưng nội dung khác**. Trong production, phân vùng theo `(tenant_id,event_id)` là một lựa chọn minh họa cho lookup theo ID, cần đánh giá số partition, tải và mô hình truy vấn.
+When `[applied]=false`, the ledger recognizes an event with the same canonical ID already exists; compare stored payload/identity too so **same event ID with differing content** is caught. In production, partitioning by `(tenant_id,event_id)` is one illustrative option for ID lookups; evaluate partition counts, load, and query patterns.
 
-**Bẫy quan trọng:** hai thao tác này **không phải một transaction nguyên tử**:
+**Critical trap:** these two operations **are not one atomic transaction**:
 
 ```text
-Bước A: INSERT event E IF NOT EXISTS vào ledger    → đã áp dụng
-Bước B: UPDATE counter = counter + 1                → chưa rõ kết quả
+Step A: INSERT event E IF NOT EXISTS into ledger -> applied
+Step B: UPDATE counter = counter + 1             -> outcome unknown
 ```
 
-Nếu service chết giữa A và B, event đã có trong ledger nhưng counter chưa chắc đã tăng. Nếu counter tăng xong mà checkpoint consumer chưa được ghi, cùng event có thể được xử lý lại. Vì thế chỉ thêm `IF NOT EXISTS` trước phép tăng **không tạo bảo đảm exactly-once cho hai bảng**.
+If the service crashes between A and B, the event sits in the ledger while the counter may not have incremented. If the counter incremented yet the consumer checkpoint was not persisted, the same event can be reprocessed. Thus, merely putting `IF NOT EXISTS` before an increment **does not create a cross-table exactly-once guarantee**.
 
-### Kiểm thử khoảng trống transaction
+### Testing Transaction Gaps
 
-Thiết kế fault injection tại bốn điểm:
+Design fault injection at four points:
 
-1. Trước ghi ledger.
-2. Sau ledger applied, trước counter update.
-3. Sau counter update đã áp dụng, trước checkpoint.
-4. Sau checkpoint nhưng trước trả response cho client.
+1. Before writing the ledger.
+2. After ledger applied, before counter update.
+3. After counter update applied, before checkpointing.
+4. After checkpointing, before returning client response.
 
-Với mỗi điểm, khởi động lại service rồi xem có event bị mất, counter cộng trùng hoặc trạng thái chưa rõ không. Test phải kiểm tra **hành vi phục hồi**, không chỉ kiểm tra một ACK đơn lẻ.
+At each point, restart the service and verify whether events were lost, counters double-counted, or states left ambiguous. Tests must validate **recovery behavior**, not merely a single ACK.
 
-## 13. Chiến lược đối soát có thể lặp lại an toàn
+## 13. Safe Repeatable Reconciliation Strategy
 
-Nếu yêu cầu số đếm chính xác là cốt lõi, một cách dễ kiểm chứng hơn là **coi ledger/stream sự kiện hợp lệ là nguồn sự thật**, còn counter là một projection phục vụ đọc nhanh. Khi cần tái dựng:
+If exact counts are core, a more verifiable pattern is **treating the valid event ledger/stream as source of truth**, while the counter acts as a fast read projection. When rebuilding:
 
-1. Xác định **checkpoint/watermark** ổn định của event stream để biết tập sự kiện đã được đóng.
-2. Lọc sự kiện không hợp lệ và **deduplicate theo event ID** với quy tắc nghiệp vụ rõ ràng.
-3. Tính tổng chính xác cho `(tenant_id,page_id,click_day)`.
-4. Ghi **giá trị tuyệt đối** vào một bảng snapshot **kiểu `bigint`**, không dùng counter để “SET tổng”.
-5. Công bố snapshot/checkpoint sau khi ghi thành công; nếu có writer cạnh tranh, dùng version/conditional write để tránh snapshot cũ ghi đè mới.
-6. So sánh snapshot với counter hiện hữu, ghi nhận độ lệch và quyết định cách hiển thị/cảnh báo theo SLA.
+1. Establish a stable **checkpoint/watermark** on the event stream to identify the closed event set.
+2. Filter invalid events and **deduplicate by event ID** using clear business rules.
+3. Compute the exact sum for `(tenant_id,page_id,click_day)`.
+4. Write the **absolute value** to a **`bigint` snapshot table**, never using counters to "SET the total".
+5. Publish the snapshot/checkpoint after a successful write; if writers compete, use versioning/conditional writes so old snapshots never overwrite newer ones.
+6. Compare snapshots against existing counters, record drift, and decide display/alert behavior per SLA.
 
-Một bảng snapshot minh họa:
+Illustrative snapshot table:
 
 ```sql
 CREATE TABLE click_total_snapshot_by_day (
@@ -492,141 +492,141 @@ CREATE TABLE click_total_snapshot_by_day (
 );
 ```
 
-`total_clicks bigint` là **giá trị tuyệt đối**, phù hợp cho một phép tổng hợp đã chốt. `generation` hoặc version giúp xuất bản một thế hệ snapshot được kiểm soát, nhưng chỉ có hiệu lực bảo vệ cạnh tranh nếu service sử dụng **điều kiện cập nhật/luồng publish phù hợp**; cột mang tên `generation` tự nó không tạo CAS.
+`total_clicks bigint` is an **absolute value**, suited for a finalized aggregation. `generation` or version supports controlled snapshot publication, though it only guards against concurrency if the service uses **conditional updates / proper publishing flows**; a column named `generation` does not create CAS by itself.
 
-**Đừng cố sửa counter bằng `delta = expectedTotal - observedCounter` rồi retry cho đến khi “có vẻ đúng”**. Counter có thể tiếp tục nhận ghi, các phép đọc có thể chưa hội tụ, còn thao tác delta sửa chữa cũng không idempotent khi timeout. Kết quả có thể dao động hoặc tăng sai hơn. Khi cần thay thế projection, hãy dùng **snapshot có version** hoặc tạo **generation/bucket mới**, có cơ chế ngừng writer cũ và chuyển reader an toàn.
+**Never try to patch counters with `delta = expectedTotal - observedCounter` and retry until "it looks right".** Counters may still receive writes, reads may still be converging, and repair deltas themselves are non-idempotent on timeouts. Results can oscillate or drift further. When replacing a projection, use **versioned snapshots** or create a **new generation/bucket**, stopping old writers and switching readers safely.
 
-### Ma trận đối soát sau phục hồi
+### Post-Recovery Reconciliation Matrix
 
-| Counter quan sát | Tổng event deduplicated | Phân tích ban đầu |
+| Observed Counter | Deduplicated Event Total | Initial Analysis |
 | ---: | ---: | --- |
-| 100 | 100 | Khớp tại checkpoint đã chọn; vẫn cần kiểm tra event source hoàn chỉnh |
-| 103 | 100 | Có thể tăng trùng, event ngoài watermark hoặc sai bucket |
-| 97 | 100 | Có thể thiếu increment, writer lỗi hoặc event chưa được phản chiếu |
-| Không đọc được | 100 | Sự cố query/cluster; không được suy ra count = 0 |
-| 100 | Không có ledger đáng tin | Không chứng minh được số event duy nhất |
+| 100 | 100 | Matches at chosen checkpoint; still verify event source completeness |
+| 103 | 100 | Possible duplicate increments, events outside watermark, or wrong bucket |
+| 97 | 100 | Possible missed increments, writer errors, or unprojected events |
+| Unreadable | 100 | Query/cluster outage; never infer count = 0 |
+| 100 | No trusted ledger | Unique event count cannot be proven |
 
-Đừng so sánh một counter **đang nhận thêm dữ liệu realtime** với snapshot của một checkpoint cũ mà không điều chỉnh phạm vi; độ lệch đó có thể chỉ phản ánh hai thời điểm đo khác nhau.
+Never compare a **live real-time counter** against an old checkpoint snapshot without aligning scopes; the difference may simply reflect two different measurement times.
 
-## 14. Test phục hồi service và replay của message consumer
+## 14. Testing Service Recovery and Message Consumer Replays
 
-Đối với một consumer dùng broker có cơ chế redelivery, bài test phục hồi cần điều khiển chính xác vị trí crash:
+For a consumer on a broker with redelivery, recovery tests must control the exact crash point:
 
 ```text
-Event E được broker giao cho consumer.
+Event E is delivered by broker to consumer.
 
-Case A: crash trước ghi Cassandra
-  → sau restart, broker có thể giao E lại.
+Case A: crash before Cassandra write
+  -> after restart, broker can redeliver E.
 
-Case B: counter tăng thành công, crash trước broker ACK
-  → sau restart, E có thể được giao lại; tăng trùng nếu replay mù.
+Case B: counter incremented successfully, crash before broker ACK
+  -> after restart, E can be redelivered; double-counts on blind replay.
 
-Case C: ledger ghi thành công, crash trước counter tăng
-  → replay thấy E đã có; nếu bỏ qua toàn bộ E sẽ thiếu counter.
+Case C: ledger write succeeded, crash before counter increment
+  -> replay sees E already exists; skipping E entirely undercounts counter.
 
-Case D: snapshot/checkpoint đã publish
-  → retry phải không làm snapshot cũ ghi đè generation mới.
+Case D: snapshot/checkpoint already published
+  -> retries must not let an old snapshot overwrite a newer generation.
 ```
 
-Hãy viết assert trên **event ID, checkpoint, số mutation gửi và số liệu đã tái dựng**, không chỉ dựa vào giá trị counter. Nếu product chấp nhận thống kê gần đúng, test có thể kiểm tra giới hạn độ lệch và phát cảnh báo; nếu yêu cầu chính xác tuyệt đối, cần kiến trúc cho phép khôi phục deterministic từ sự kiện đáng tin.
+Write assertions on **event IDs, checkpoints, emitted mutations, and rebuilt figures**, not merely on the counter value. If the product accepts approximate stats, tests can verify drift bounds and alerting; if strict exactness is needed, build an architecture supporting deterministic recovery from trusted events.
 
-Test cũng phải xét **message đến muộn hoặc có event-time trước nửa đêm UTC**. Nếu service chọn `click_day = LocalDate.now()` tại thời điểm replay thay vì ngày nghiệp vụ của event, một event cũ có thể được cộng vào **partition ngày mới**, dù tổng của ngày cũ không còn sửa được bằng retry.
+Tests must also cover **late messages or event-times just before UTC midnight**. If the service computes `click_day = LocalDate.now()` at replay time instead of the event's business date, an old event gets added to **today's partition**, while yesterday's total remains unfixed by retries.
 
-## 15. Quan sát các replica sau khi node quay lại
+## 15. Observing Replicas After a Node Returns
 
-Khi một node Cassandra được đưa trở lại cluster, cần đánh giá:
+When a Cassandra node rejoins the cluster, evaluate:
 
-- Node có thuộc đúng **datacenter, rack và token ranges** của keyspace đang kiểm thử không?
-- Replica của partition thử có đủ số lượng theo replication factor?
-- Hệ thống đã hoàn thành các bước khôi phục/repair phù hợp phiên bản chưa?
-- Counter read ở các consistency levels đang dùng có trả về giá trị mong đợi sau khi trạng thái ổn định không?
-- Có timeout, unavailable, retry hoặc coordinator routing bất thường trong giai đoạn phục hồi không?
-- Một lần replay event đã chạy lại counter mutation chưa?
+- Does the node belong to the right **datacenter, rack, and token ranges** of the tested keyspace?
+- Do test partitions have the expected replica count per replication factor?
+- Did the system complete version-appropriate recovery/repair steps?
+- Do counter reads at configured consistency levels return expected values once state stabilizes?
+- Did any timeouts, unavailable errors, retries, or abnormal coordinator routing happen during recovery?
+- Did an event replay re-run a counter mutation?
 
-**Không lấy một kết quả `SELECT` thành công làm bằng chứng toàn cluster đã repair**, cũng không dùng chênh lệch counter so với ledger để mặc định lỗi là do replica. Chênh lệch có thể xuất phát từ duplicate delivery, dữ liệu thiếu, sai bucket hoặc snapshot khác checkpoint.
+**Never treat a single successful `SELECT` as proof the whole cluster is repaired**, nor blame replicas automatically when counters diverge from ledgers. Drift can stem from duplicate deliveries, missing events, wrong buckets, or mismatched snapshot checkpoints.
 
-Đặc biệt, không tiến hành fault injection trên cluster production chỉ để đo hậu quả của mất node. Dùng cluster kiểm thử nhiều replica, proxy có kiểm soát, log/metric phù hợp và playbook thao tác node đã được phê duyệt.
+In particular, never run fault injection on production clusters merely to observe node-loss impacts. Use multi-replica test clusters, controlled proxies, proper logs/metrics, and approved node runbooks.
 
-## 16. Theo dõi kết quả bằng chỉ số có thể hành động
+## 16. Tracking Outcomes with Actionable Metrics
 
-| Nhóm chỉ số | Ví dụ | Mục đích |
+| Metric Group | Examples | Purpose |
 | --- | --- | --- |
-| API/consumer | Số event nhận, event ID trùng, retry/redelivery | Phát hiện nguồn gửi lặp |
-| Counter writer | Increment ACK, timeout, unavailable, lỗi trước gửi | Phân biệt đã biết với unknown outcome |
-| Driver | Idempotence flag, retry policy, speculative execution, latency | Kiểm soát thực thi lặp ngoài ý muốn |
-| Cassandra | Read/write p95/p99, replica health, coordinator load | Xác định hot key/sự cố cluster |
-| Đối soát | Ledger unique total, snapshot total, counter value, checkpoint | Biết độ lệch có cơ sở và nguồn so sánh |
-| Phục hồi | Node downtime, repair coverage, consumer lag, checkpoint age | Biết hệ đã thực sự bắt kịp chưa |
+| API/consumer | Received events, duplicate event IDs, retries/redeliveries | Detect duplicate senders |
+| Counter writer | Increment ACKs, timeouts, unavailable, pre-send errors | Separate known outcomes from unknown outcomes |
+| Driver | Idempotence flag, retry policy, speculative execution, latency | Prevent unintended repeated execution |
+| Cassandra | Read/write p95/p99, replica health, coordinator load | Identify hot keys/cluster incidents |
+| Reconciliation | Ledger unique total, snapshot total, counter value, checkpoint | Measure drift with verifiable baselines |
+| Recovery | Node downtime, repair coverage, consumer lag, checkpoint age | Verify whether the system truly caught up |
 
-Nên kết nối các chỉ số bằng `request_id`/`event_id` và định danh khóa được phép ghi log, nhưng tránh đưa PII hoặc giá trị nhạy cảm vào metric labels. Tỷ lệ cardinality quá cao của labels cũng tạo tải giám sát; có thể dùng trace có lấy mẫu và tổng hợp theo tenant nhóm/luồng khi thích hợp.
+Correlate metrics with `request_id`/`event_id` and loggable key identifiers, while keeping PII and sensitive values out of metric labels. High-cardinality labels also overload monitoring; use sampled traces and tenant/stream rollups where appropriate.
 
-Một dashboard chỉ hiển thị **giá trị counter tăng** mà không có `duplicate_rate`, `unknown_outcome_rate` hay `reconciliation_lag` sẽ khó phát hiện sai lệch trước khi khách hàng báo cáo.
+A dashboard showing only **rising counter values** without `duplicate_rate`, `unknown_outcome_rate`, or `reconciliation_lag` will fail to catch drift before customers report it.
 
-## 17. Những sai lầm phổ biến
+## 17. Common Mistakes
 
-| Sai lầm | Vì sao nguy hiểm | Cách làm phù hợp |
+| Mistake | Why It Is Dangerous | Better Approach |
 | --- | --- | --- |
-| Gửi cùng `UPDATE += 1` hai lần và mong count tăng 1 | Counter không deduplicate theo event | Test duplicate delivery; dedup/ledger ở tầng phù hợp |
-| Timeout → retry ngay counter update | Lần đầu có thể đã áp dụng | Giữ unknown outcome, chính sách retry có kiểm soát |
-| `setIdempotent(false)` là đủ để tránh mọi request lặp | Gateway, HTTP client, broker vẫn có thể lặp | Audit cả pipeline, không chỉ driver |
-| Test với một node rồi kết luận chịu được một replica mất | Không có fault behavior của RF>1 | Cluster nhiều replica/fault proxy |
-| Dùng `SELECT` sau timeout để quyết định increment nào thành công | Không có event ID trong counter | Dùng event ledger/idempotency và đối soát |
-| Ledger `IF NOT EXISTS` + counter update được coi là atomic | Có cửa sổ crash giữa hai bảng | Snapshot/reconciliation workflow |
-| Sau recovery chênh lệch → cộng delta sửa ngay | Repair delta không idempotent, writer vẫn đang chạy | Rebuild snapshot tuyệt đối hoặc generation mới |
-| Chỉ assert count mà không ghi số mutation thực gửi | Không biết tăng trùng do tầng nào | Instrument request ID/event ID và retries |
-| Đổi ngày bucket theo thời gian replay | Event muộn rơi vào ngày sai | Bucket từ event-time/contract đã chuẩn hóa |
-| Xóa counter rồi reuse cùng key làm fixture mới | Mutation đến muộn vẫn có thể cộng lại | Dùng primary key/generation riêng mỗi test |
-| Dùng counter cho hạn mức cứng/tiền | Không có LWT `IF clicks >= 1` | Ledger, reservation hoặc state versioned phù hợp |
+| Sending `UPDATE += 1` twice and expecting count +1 | Counters do not deduplicate by event | Test duplicate deliveries; dedup/ledger at right layer |
+| Timeout -> immediately retry counter update | First attempt may already have applied | Preserve unknown outcomes; controlled retry policy |
+| Assuming `setIdempotent(false)` blocks all retries | Gateways, HTTP clients, and brokers can still retry | Audit entire pipeline, not just driver |
+| Testing single-node and claiming RF>1 resilience | Misses RF>1 fault behavior | Multi-replica cluster / fault proxy |
+| Using `SELECT` after timeout to judge which increment ran | Counters lack event IDs | Use event ledger/idempotency and reconciliation |
+| Treating ledger `IF NOT EXISTS` + counter update as atomic | Crash window exists between both tables | Snapshot/reconciliation workflow |
+| Seeing post-recovery drift -> adding repair delta immediately | Repair deltas are non-idempotent; writers still running | Rebuild absolute snapshot or new generation |
+| Asserting only count without counting emitted mutations | Cannot tell which layer double-incremented | Instrument request ID/event ID and retries |
+| Computing day bucket from replay time | Late events land in wrong day | Compute buckets from standardized event-time/contract |
+| Deleting counter and reusing same key for next test | Late mutations can still add back | Use fresh primary key/generation per test |
+| Using counters for hard quotas/money | No LWT `IF clicks >= 1` | Ledger, reservations, or versioned state |
 
-## 18. Checklist kiểm thử trước khi triển khai
+## 18. Pre-Deployment Testing Checklist
 
-1. **Hợp đồng nghiệp vụ:** một event khác một request, có định nghĩa độ chính xác và độ trễ hội tụ.
-2. **Test data độc lập:** tenant/page/day riêng, không reset bằng `DELETE` rồi tái sử dụng ngay cùng khóa.
-3. **CQL đúng kiểu:** counter được cộng bằng `UPDATE += delta`, không set tuyệt đối hay dùng TTL/LWT trên counter.
-4. **Idempotency rõ ràng:** increment được gắn `setIdempotent(false)`, kiểm tra retry/speculative settings.
-5. **Duplicate test:** cùng event gửi hai lần qua HTTP và broker, quan sát số mutation thực tế.
-6. **Fault trước và sau ghi:** phân biệt request chắc chắn chưa gửi với ACK thất lạc sau khi apply.
-7. **Unknown outcome:** không biến timeout thành “không áp dụng”, không retry mù.
-8. **Concurrency:** đo nhiều writer chung key và p95/p99, tách điều kiện ổn định với chaos.
-9. **Replica recovery:** thử CL, node outage và repair trên cluster test nhiều replica.
-10. **Consumer restart:** crash ở các checkpoint, kiểm tra redelivery và idempotency.
-11. **Ledger đủ thông tin:** event ID ổn định, validation, checkpoint/watermark và khả năng dedup.
-12. **Đối soát deterministic:** có snapshot tuyệt đối/version hoặc generation, không cộng delta sửa chữa tùy tiện.
-13. **Bucketing nhất quán:** sự kiện muộn/đổi ngày UTC không bị cộng nhầm partition.
-14. **Monitoring và cảnh báo:** unknown rate, duplicate rate, reconciliation lag, replica/driver health.
+1. **Business contract:** events distinguished from requests, with defined accuracy and convergence lag.
+2. **Isolated test data:** unique tenant/page/day per test; never reset via `DELETE` and immediately reuse the key.
+3. **Proper CQL:** counters incremented via `UPDATE += delta`, never set absolutely or using TTL/LWT on counters.
+4. **Explicit idempotency:** increments carry `setIdempotent(false)`; retry/speculative settings verified.
+5. **Duplicate tests:** same event sent twice via HTTP and broker, observing actual emitted mutations.
+6. **Pre-write and post-write faults:** distinguish guaranteed unsent requests from lost ACKs after apply.
+7. **Unknown outcomes:** never equate timeouts with "unapplied"; never blind-retry.
+8. **Concurrency:** measure multiple writers sharing keys and p95/p99, separating steady-state from chaos.
+9. **Replica recovery:** test CL, node outages, and repair on a multi-replica test cluster.
+10. **Consumer restarts:** crash around checkpoints; test redeliveries and idempotency.
+11. **Complete ledger:** stable event IDs, validation, checkpoints/watermarks, and dedup capability.
+12. **Deterministic reconciliation:** versioned absolute snapshots or generations, avoiding arbitrary repair deltas.
+13. **Consistent bucketing:** late events and UTC day rollovers never misroute across partitions.
+14. **Monitoring and alerts:** unknown rate, duplicate rate, reconciliation lag, replica/driver health.
 
-## 19. Bài tập tình huống
+## 19. Scenario Exercises
 
-**Tình huống A — Cùng một click, hai request.** Frontend retry sau timeout và gửi cùng `event_id` hai lần; backend gọi `UPDATE clicks = clicks + 1` cả hai lần. Giá trị có thể tăng bao nhiêu?
+**Scenario A — One click, two requests.** Frontend retries after timeout and sends the same `event_id` twice; backend executes `UPDATE clicks = clicks + 1` both times. How much can the value increase?
 
-**Đáp án gợi ý:** Có thể tăng 2 nếu hai mutation đều được áp dụng. Counter không biết chúng có chung event ID; cần kiểm soát duplicate delivery ở tầng nghiệp vụ.
+**Suggested answer:** It can increase by 2 if both mutations apply. Counters do not know both share an event ID; control duplicate deliveries at the business layer.
 
-**Tình huống B — ACK thất lạc.** CQL update được áp dụng nhưng response bị mất. Service bắt exception rồi retry. Vì sao test chỉ mong tổng tăng đúng 1 sẽ có thể thất bại?
+**Scenario B — Lost ACK.** A CQL update applied, yet the response dropped. The service catches the exception and retries. Why can a test expecting an exact +1 fail?
 
-**Đáp án gợi ý:** Lần đầu đã tăng 1 dù caller thấy lỗi; retry tiếp tục cộng thêm delta. Timeout là unknown outcome, không phải chắc chắn chưa ghi.
+**Suggested answer:** The first attempt already added 1 despite the caller seeing an error; the retry adds another delta. Timeouts are unknown outcomes, not guaranteed non-writes.
 
-**Tình huống C — Đọc sau phục hồi.** Counter bằng 102, còn ledger chứa 100 event duy nhất. Có thể kết luận ngay replica lưu sai không?
+**Scenario C — Post-recovery read.** Counter reads 102, while the ledger holds 100 unique events. Can you immediately conclude a replica stored bad data?
 
-**Đáp án gợi ý:** Không. Có thể do duplicate delivery, khác checkpoint, event ngoài khoảng ngày, hoặc thao tác repair/replay. Đối chiếu event IDs, watermark, request logs và lịch sử mutation trước.
+**Suggested answer:** No. Causes could include duplicate deliveries, differing checkpoints, events outside the day boundary, or repair/replay actions. Cross-check event IDs, watermarks, request logs, and mutation history first.
 
-**Tình huống D — LWT trên ledger.** Một service `INSERT IF NOT EXISTS` event thành công rồi chết trước khi tăng counter. Retry thấy event đã tồn tại. Nếu bỏ qua increment thì sao?
+**Scenario D — LWT on ledger.** A service succeeds on `INSERT IF NOT EXISTS` for an event and crashes before incrementing the counter. A retry sees the event already exists. What happens if it skips the increment?
 
-**Đáp án gợi ý:** Counter có thể thiếu 1. Ledger và counter không có transaction atomic; cần workflow phục hồi/rebuild projection, không coi `IF NOT EXISTS` đơn lẻ là exactly-once.
+**Suggested answer:** The counter can be short by 1. Ledger and counter share no atomic transaction; you need a recovery/projection-rebuild workflow rather than treating standalone `IF NOT EXISTS` as exactly-once.
 
-**Tình huống E — Repair số đếm.** Tổng từ ledger là 100 nhưng counter đọc 98. Developer đề xuất `UPDATE clicks = clicks + 2`. Có chắc sau đó đúng 100?
+**Scenario E — Repairing counts.** Ledger total is 100 while counter reads 98. A developer proposes `UPDATE clicks = clicks + 2`. Is the count guaranteed to equal 100 afterward?
 
-**Đáp án gợi ý:** Không. Có thể có writer mới, đọc chưa hội tụ, hoặc delta sửa chữa bị retry. Một snapshot `bigint` có version/checkpoint hoặc generation được quản lý an toàn hơn nếu cần số chính xác.
+**Suggested answer:** No. Active writers may exist, reads may be unconverged, or the repair delta itself could retry. A versioned/checkpointed `bigint` snapshot or managed generation is safer when exact figures are required.
 
-**Tình huống F — Test một node.** Một integration test với Cassandra một node chạy thành công sau khi restart container. Có đủ chứng minh hệ chịu được mất một replica và phục hồi RF=3 không?
+**Scenario F — Single-node test.** An integration test against single-node Cassandra passes after restarting the container. Is that enough to prove resilience to losing one replica and recovering in RF=3?
 
-**Đáp án gợi ý:** Không. Nó không mô phỏng routing/quorum/replica disagreement của cluster nhiều node. Cần môi trường nhiều replica và fault injection có kiểm soát.
+**Suggested answer:** No. It does not simulate routing, quorums, or replica disagreement of a multi-node cluster. Use a multi-replica environment with controlled fault injection.
 
-**Tình huống G — Sự kiện đến muộn.** Click xảy ra ngày 25/11 UTC, nhưng consumer replay ngày 26/11 và dùng `LocalDate.now()` làm partition key. Hậu quả?
+**Scenario G — Late events.** A click occurred on Nov 25 UTC, yet the consumer replays on Nov 26 using `LocalDate.now()` as the partition key. Consequence?
 
-**Đáp án gợi ý:** Click có thể bị cộng vào ngày 26 thay vì ngày 25, làm sai cả hai tổng. Khóa bucket phải được tính theo event-time/contract được xác định rõ, không theo giờ replay mặc định.
+**Suggested answer:** The click can be added to Nov 26 instead of Nov 25, skewing both daily totals. Bucket keys must be derived from a clearly defined event-time/contract, never default replay time.
 
-## Kết luận
+## Conclusion
 
-**Kiểm thử Cassandra counter không dừng ở việc thấy `clicks + 1` trả về số tăng.** Cùng một yêu cầu bị gửi lặp có thể làm số đếm tăng nhiều lần; timeout hoặc ACK bị mất có thể che giấu một mutation đã được áp dụng; khi replica/service phục hồi, số đếm hội tụ **không tự chứng minh** số event duy nhất được tính đúng.
+**Testing Cassandra counters does not stop at seeing `clicks + 1` return an incremented number.** Repeated submissions of the same request can increment the count multiple times; timeouts or lost ACKs can mask an already-applied mutation; and when replicas or services recover, converged counts **do not prove** unique events were counted accurately.
 
-Với Spring Data Cassandra, hãy đi theo trình tự **xác định event và khóa/bucket → dùng counter CQL đúng ngữ nghĩa → đánh dấu non-idempotent và audit retry → test duplicate/lost ACK/timeout → test restart và replica recovery → đối soát với nguồn sự thật có event ID → xuất bản snapshot/version khi cần chính xác**. Counter là công cụ cộng dồn hữu ích, còn tính đúng đắn sau lỗi mạng phụ thuộc vào **hợp đồng nghiệp vụ, nhận diện sự kiện, cơ chế phục hồi và kiểm thử phân tán có chủ đích**.
+With Spring Data Cassandra, follow the sequence: **identify events and keys/buckets -> use counter CQL with accurate semantics -> mark non-idempotent and audit retries -> test duplicates/lost ACKs/timeouts -> test restarts and replica recovery -> reconcile against an event-ID source of truth -> publish versioned snapshots when exactness is needed**. Counters are useful accumulators, while post-network-fault correctness rests on **business contracts, event identity, recovery mechanisms, and intentional distributed testing**.

@@ -1,40 +1,40 @@
-# Thiết kế API cursor và bảo vệ token phân trang
+# Designing Cursor APIs and Protecting Pagination Tokens
 
-Khi xây dựng REST API trên **Apache Cassandra** bằng **Spring Data Cassandra**, một câu hỏi phổ biến là: *“Làm thế nào trả 25 sự kiện mới nhất và cho client lấy tiếp trang sau mà không quét lại dữ liệu?”* Cách phân trang bằng số trang và offset quen thuộc ở một số cơ sở dữ liệu quan hệ không phù hợp với đặc điểm lưu trữ theo **partition key** và **clustering columns** của Cassandra.
+When building a REST API on **Apache Cassandra** with **Spring Data Cassandra**, a common question is: *"How do we return the 25 newest events and let clients fetch the next page without rescanning everything?"* The page-number and offset pagination familiar from some relational databases does not align with Cassandra's **partition key** and **clustering columns** storage layout.
 
-Một API theo **cursor** trả về dữ liệu của trang hiện tại và một **token tiếp tục** (continuation token) để khách hàng yêu cầu trang kế tiếp. Java Driver của Cassandra có **paging state** hỗ trợ tiếp tục thực thi một truy vấn CQL, nhưng paging state không phải một bằng chứng phân quyền và **không nên được trả nguyên dạng như một token đáng tin cậy**. Ứng dụng cần ràng buộc nó với đúng truy vấn, người dùng, phạm vi tenant, hạn dùng và bảo vệ tính toàn vẹn của token.
+A **cursor**-based API returns the current page's data alongside a **continuation token** so clients can request the next page. Cassandra's Java Driver provides **paging state** to resume executing a CQL query, yet paging state is not proof of authorization and **must never be returned raw as a trusted token**. The application must bind it to the exact query, user, tenant scope, and expiration, and protect token integrity.
 
-Bài thuộc chương **Chiếu và phân trang** của module **SPRING_DATA_CASSANDRA**. Nội dung tập trung vào thiết kế hợp đồng API, cách lấy paging state, lựa chọn projection, HMAC/AES-GCM, xác thực/ủy quyền, xử lý dữ liệu thay đổi giữa các trang và phân trang qua nhiều partition. Các ví dụ dùng Java Driver 4.x và Spring Boot/Spring Data Cassandra tương thích; khi triển khai cần đối chiếu chữ ký API của phiên bản đang chạy.
+This lesson belongs to the **Projections and Pagination** chapter of the **SPRING_DATA_CASSANDRA** module. It focuses on API contract design, extracting paging state, choosing projections, HMAC/AES-GCM, authentication/authorization, handling data mutations between pages, and paginating across multiple partitions. Examples use Java Driver 4.x and compatible Spring Boot/Spring Data Cassandra; check exact API signatures against the version you are running.
 
-## 1. Vì sao nên dùng cursor thay vì page number?
+## 1. Why use cursors instead of page numbers?
 
-Trong hệ quan hệ, một API đôi khi nhận:
+In relational systems, an API sometimes accepts:
 
 ~~~text
 GET /orders?page=200&size=25
 ~~~
 
-và chuyển thành kiểu truy vấn có `LIMIT`/`OFFSET`. Cassandra không cung cấp một phép **nhảy ngẫu nhiên tới hàng thứ 5.001** với cùng mô hình và chi phí dự đoán được. Các hàng được lưu theo partition; muốn tiếp tục đọc, driver thường dùng một **paging state** do Cassandra trả về.
+and translates it into a `LIMIT`/`OFFSET` query. Cassandra does not provide a **random-jump operation to row 5,001** with the same model and predictable cost. Rows are stored by partition; to continue reading, the driver relies on a **paging state** returned by Cassandra.
 
-Một hợp đồng phù hợp hơn:
+A better-fitting contract:
 
 ~~~text
 GET /v1/events?day=2026-11-25&limit=25
-GET /v1/events?cursor=<token-trang-sau>
+GET /v1/events?cursor=<next-page-token>
 ~~~
 
-| Cơ chế | Ý nghĩa | Nhược điểm cần cân nhắc |
+| Mechanism | Meaning | Trade-offs to consider |
 | --- | --- | --- |
-| Page number/offset | Client yêu cầu trực tiếp trang N | Cassandra không có offset ngẫu nhiên tương đương hệ quan hệ |
-| **Cursor/paging state** | Tiếp tục từ trạng thái truy vấn trước | Phải giữ truy vấn/parameter tương thích và bảo vệ token |
-| Keyset/seek pagination | Tiếp tục sau bộ khóa sắp xếp đã trả | Cần khóa thứ tự duy nhất và điều kiện range CQL hợp lệ |
-| Phân trang nhiều partition | Ứng dụng quản lý nhiều nguồn/trang con | Cần giới hạn fan-out, merge thứ tự và trạng thái tiếp tục |
+| Page number / offset | Client directly requests page N | Cassandra lacks relational-style random offsets |
+| **Cursor / paging state** | Continues from prior query state | Must keep query/parameters compatible and protect the token |
+| Keyset / seek pagination | Continues after the last returned sort key | Requires a unique sort key and valid CQL range predicates |
+| Multi-partition pagination | App coordinates multiple sources/sub-pages | Must cap fan-out, merge order, and track continuation state |
 
-**Cursor không phải snapshot giao dịch.** Nếu có ghi/xóa hoặc TTL hết hạn giữa hai yêu cầu, các trang có thể không phản ánh một ảnh chụp bất biến của tập dữ liệu. Cursor chỉ hỗ trợ **tiếp tục đọc theo một quy tắc xác định**.
+**A cursor is not a transactional snapshot.** If inserts, deletes, or TTL expirations occur between two requests, pages may not reflect an immutable snapshot of the dataset. Cursors simply support **resuming reads according to deterministic rules**.
 
-## 2. Thiết kế bảng trước khi thiết kế cursor
+## 2. Design the table before designing the cursor
 
-Giả sử API cần hiển thị **những sự kiện mới nhất của một tenant trong một ngày**, mỗi trang có nhiều nhất khoảng 25 hàng. Bảng Cassandra được tổ chức theo đúng truy vấn này:
+Suppose the API displays **the newest events for a tenant on a given day**, with up to roughly 25 rows per page. The Cassandra table is structured specifically for this query:
 
 ~~~sql
 CREATE KEYSPACE IF NOT EXISTS activity_ks
@@ -57,15 +57,15 @@ CREATE TABLE IF NOT EXISTS activity_ks.events_by_tenant_day (
 );
 ~~~
 
-Trong đó:
+Where:
 
-- `(tenant_id, event_day)` là **composite partition key**. API cần biết đầy đủ hai giá trị để đọc một partition.
-- `occurred_at` và `event_id` là **clustering columns**, cho thứ tự mới nhất trước và tránh hai sự kiện cùng thời điểm bị trùng khóa.
-- `payload` có thể lớn, trong khi màn hình danh sách chỉ cần mã, loại và trạng thái. Đây là lý do chọn **projection** thay vì `SELECT *`.
+- `(tenant_id, event_day)` is the **composite partition key**. The API must supply both values to read a single partition.
+- `occurred_at` and `event_id` are **clustering columns**, giving newest-first ordering and preventing key collisions for simultaneous events.
+- `payload` may be large, whereas the list screen only needs code, type, and status. This motivates choosing a **projection** instead of `SELECT *`.
 
-Ví dụ giả định datacenter tên `dc1` và replication factor 3; phải dùng topology/replication phù hợp cluster thực tế. Schema production nên được tạo qua migration, không phụ thuộc vào startup của mỗi instance.
+This example assumes a datacenter named `dc1` and replication factor 3; match topology/replication to your real cluster. Production schemas should be managed via migrations rather than relying on each instance's startup.
 
-Truy vấn danh sách:
+List query:
 
 ~~~sql
 SELECT occurred_at, event_id, event_type, status
@@ -74,52 +74,52 @@ WHERE tenant_id = ?
   AND event_day = ?;
 ~~~
 
-Câu CQL trên **không có `LIMIT` cố định** trong ví dụ phân trang bằng driver: ứng dụng dùng page size để nhận dữ liệu từng đợt và tiếp tục bằng paging state. Nếu áp dụng thêm `LIMIT 100`, cần hiểu rằng toàn bộ truy vấn sẽ **không bao giờ trả quá 100 hàng**, dù client tiếp tục xin nhiều trang.
+This CQL omits a fixed `LIMIT` in the driver-paging example: the app sets page size to fetch data in batches and continues via paging state. If you add `LIMIT 100`, understand that the entire query will **never return more than 100 rows**, even if the client keeps asking for additional pages.
 
-**Cẩn thận:** page size không làm một partition khổng lồ trở thành nhỏ. Nếu một tenant/ngày có quá nhiều sự kiện, cần đánh giá partition size, traffic, TTL/tombstone và có thể thêm bucket giờ hoặc shard vào partition key.
+**Caution:** page size does not make a giant partition small. If one tenant/day accumulates too many events, evaluate partition size, traffic, and TTL/tombstones, and consider adding an hourly bucket or shard to the partition key.
 
-## 3. Projection và tính ổn định của câu truy vấn
+## 3. Projections and query stability
 
-Với cùng một bảng, hai truy vấn dưới đây có chi phí đọc và payload khác nhau:
+On the same table, these two queries carry different read costs and payloads:
 
 ~~~sql
--- Trang danh sách: dữ liệu nhỏ, cố định các cột cần thiết.
+-- List page: small payload, fixed required columns.
 SELECT occurred_at, event_id, event_type, status
 FROM activity_ks.events_by_tenant_day
 WHERE tenant_id = ? AND event_day = ?;
 
--- Chi tiết: payload có thể lớn, đọc theo full primary key.
+-- Detail view: payload may be large, read by full primary key.
 SELECT occurred_at, event_id, event_type, status, payload
 FROM activity_ks.events_by_tenant_day
 WHERE tenant_id = ? AND event_day = ?
   AND occurred_at = ? AND event_id = ?;
 ~~~
 
-Projection giúp giảm lượng dữ liệu mạng và chi phí giải mã Java cho trang danh sách. Trong Spring Data Cassandra, có thể biểu diễn projection bằng DTO/interface hoặc truy vấn chọn cột rõ ràng qua `CassandraTemplate`/repository; khi cần **paging state tường minh**, Java Driver là một lựa chọn trực tiếp.
+Projections reduce network traffic and Java decoding cost for list views. In Spring Data Cassandra, projections can use DTOs/interfaces or explicit column queries via `CassandraTemplate`/repositories; when **explicit paging state** is needed, the Java Driver is a direct option.
 
-Tuy nhiên, **paging state của truy vấn danh sách không thể tùy ý tái dùng cho truy vấn chi tiết**. Thay đổi projection, điều kiện, thứ tự, keyspace, binding hoặc cách xây CQL có thể khiến continuation không còn hợp lệ. Hãy coi một mẫu CQL ổn định là một **phiên bản hợp đồng truy vấn** của cursor.
+However, **a list query's paging state cannot be reused arbitrarily for a detail query**. Changing the projection, predicates, ordering, keyspace, bindings, or CQL structure can invalidate continuation. Treat each stable CQL pattern as a **query contract version** for the cursor.
 
-| Thành phần của query | Có nên thay khi dùng cursor cũ? | Lý do |
+| Query component | Changeable when reusing an old cursor? | Reason |
 | --- | --- | --- |
-| Tenant, event day | **Không** | Thay đổi partition được truy vấn |
-| Bộ lọc và giá trị bind | **Không** | Tập kết quả khác |
-| Projection/SELECT columns | **Không** | Câu CQL và cách giải mã kết quả khác |
-| Cách sắp xếp/clustering | **Không** | Vị trí tiếp tục không còn cùng ý nghĩa |
-| Page size | Nên cố định trong một cursor | Hợp đồng API ổn định, đơn giản hóa kiểm soát |
-| Phiên bản query/schema | Cần tương thích | Migration có thể làm paging state không còn dùng được |
+| Tenant, event day | **No** | Changes the queried partition |
+| Filters and bound values | **No** | Produces a different result set |
+| Projection / `SELECT` columns | **No** | Alters the CQL and result decoding |
+| Ordering / clustering | **No** | Continuation position loses the same meaning |
+| Page size | Keep fixed within a cursor | Stabilizes API contract and simplifies enforcement |
+| Query/schema version | Must stay compatible | Migrations can invalidate older paging state |
 
-Do đó, thay vì cho client tùy chọn đổi filter ở trang tiếp, API sẽ phát **cursor gắn với tập điều kiện ban đầu**. Nếu client muốn đổi filter, hãy tạo một truy vấn đầu tiên mới.
+Therefore, rather than letting clients alter filters on page 2, the API issues a **cursor bound to the initial predicates**. If the client wants new filters, start a fresh first-page query.
 
-## 4. Hợp đồng REST API theo cursor
+## 4. Cursor-based REST API contract
 
-Một thiết kế đơn giản:
+A clean design:
 
 ~~~http
 GET /v1/events?day=2026-11-25&limit=25
 Authorization: Bearer <access-token>
 ~~~
 
-Server **lấy tenant từ danh tính/quyền truy cập đã xác thực**, không cho client tùy ý tự sửa tenant qua cursor. Response:
+The server **derives the tenant from the authenticated identity/permissions** rather than letting clients edit tenants inside a cursor. Response:
 
 ~~~json
 {
@@ -139,16 +139,16 @@ Server **lấy tenant từ danh tính/quyền truy cập đã xác thực**, kh�
 }
 ~~~
 
-`nextCursor` ở đây chỉ là **chuỗi mô phỏng định dạng**, không phải token hợp lệ được ký. Trong hệ thống thật, nó được tạo từ trạng thái paging trả về, metadata truy vấn và chữ ký/mã hóa.
+Here `nextCursor` is only a **format mockup**, not a valid signed token. In a real system, it is built from the returned paging state, query metadata, and signature/encryption.
 
-Trang tiếp theo:
+Next page:
 
 ~~~http
 GET /v1/events?cursor=<opaque-next-cursor>
 Authorization: Bearer <access-token>
 ~~~
 
-Server xác minh token, so khớp danh tính/quyền truy cập hiện tại, khôi phục tham số truy vấn và tiếp tục. Nếu hết dữ liệu:
+The server verifies the token, checks current identity/permissions, restores query parameters, and resumes. When data is exhausted:
 
 ~~~json
 {
@@ -161,48 +161,48 @@ Server xác minh token, so khớp danh tính/quyền truy cập hiện tại, kh
 }
 ~~~
 
-**Quy ước khuyến nghị:**
+**Recommended conventions:**
 
-1. Client coi `nextCursor` là **opaque string**: không parse, không sửa, không suy luận nội dung.
-2. Không truyền đồng thời một cursor và các filter mới có ý nghĩa khác. Nếu cần chấp nhận cả hai, server phải kiểm tra khớp tuyệt đối.
-3. Giới hạn `limit` ở server, chẳng hạn mặc định 25 và cho phép từ 1 đến 100; không chấp nhận con số vô hạn.
-4. Trang cuối trả `nextCursor: null`, không phát lại cursor cũ.
-5. API có thể trả ít hơn kích thước trang ở một số tình huống; **không dùng số hàng trả về đơn thuần để kết luận hết dữ liệu**, mà dựa vào trạng thái tiếp tục.
-6. Token có hạn dùng ngắn, ví dụ 15 phút, theo yêu cầu sản phẩm và thời gian một phiên duyệt dữ liệu; đây là chính sách ứng dụng chứ không phải giới hạn cố định của Cassandra.
+1. Clients treat `nextCursor` as an **opaque string**: never parse, modify, or infer its contents.
+2. Do not pass a cursor alongside conflicting new filters. If both are permitted, the server must verify an exact match.
+3. Clamp `limit` server-side—for example, default 25 and allowed 1 to 100—never accepting unbounded values.
+4. The final page returns `nextCursor: null` instead of re-emitting an old cursor.
+5. An API may return fewer items than `limit` in some cases; **never infer exhaustion solely from returned row count**—rely on continuation state instead.
+6. Give tokens a short lifetime, such as 15 minutes, matching product needs and typical browsing sessions; this is an application policy, not a fixed Cassandra limit.
 
-## 5. Paging state trong Java Driver 4.x
+## 5. Paging state in Java Driver 4.x
 
-Java Driver hỗ trợ page size và paging state cho một câu CQL đã được chuẩn bị. Một lượt đọc theo một partition thường có luồng:
+The Java Driver supports page size and paging state for a prepared CQL statement. Reading within one partition typically follows this flow:
 
 ~~~text
-HTTP request đầu tiên
+First HTTP request
       |
       v
 PreparedStatement + bind(tenant, day) + pageSize
       |
       v
-Cassandra trả page A + paging state A
+Cassandra returns page A + paging state A
       |
       v
-Ứng dụng trả data A + cursor được bảo vệ
+Application returns data A + protected cursor
 
-HTTP request tiếp theo + cursor
+Next HTTP request + cursor
       |
       v
-Xác minh cursor, khôi phục đúng tenant/day/query
+Verify cursor, restore exact tenant/day/query
       |
       v
 BoundStatement + paging state A
       |
       v
-Cassandra trả page B + paging state B (hoặc hết)
+Cassandra returns page B + paging state B (or exhausted)
 ~~~
 
-**Paging state không phải số thứ tự hàng.** Đây là dữ liệu tiếp tục mang ý nghĩa đối với truy vấn/driver/server; không sửa byte bên trong, không so sánh hai trạng thái như các offset và không dùng token của truy vấn A cho truy vấn B.
+**Paging state is not a row index.** It is continuation data meaningful to the query, driver, and server; never edit bytes inside it, compare two states as offsets, or pass query A's token to query B.
 
-### Mã Java đọc một page theo async driver API
+### Java code reading a single page via the async driver API
 
-Ví dụ Java 17 với `CqlSession` và `AsyncResultSet`; code chỉ tập trung vào truy vấn Cassandra, **chưa phải controller có kiểm tra quyền và ký token**:
+Java 17 example with `CqlSession` and `AsyncResultSet`; this code focuses purely on the Cassandra query, **without controller auth checks or token signing**:
 
 ~~~java
 import java.nio.ByteBuffer;
@@ -280,17 +280,17 @@ public final class EventPageReader {
 }
 ~~~
 
-Lưu ý triển khai:
+Implementation notes:
 
-- Các `record` được trình bày riêng để dễ đọc; khi tạo mã nguồn thực tế, đặt mỗi public type vào file phù hợp.
-- Dùng một `PreparedStatement` cố định theo mẫu truy vấn, không gọi `prepare()` ở mỗi HTTP request.
-- `currentPage()` chỉ duyệt **trang hiện tại**; đừng gọi `fetchNextPage()` nếu mục tiêu mỗi HTTP request chỉ trả một trang.
-- Khi `hasMorePages()` không còn đúng, `nextState` phải là `null` và API trả `nextCursor: null`.
-- `ByteBuffer` là dữ liệu nhị phân; khi đóng gói token cần sao chép các byte còn lại của buffer và mã hóa Base64URL, không tự biến buffer thành chuỗi UTF-8.
-- Tên method lấy state và cách bind state cần được kiểm tra theo API của đúng phiên bản Driver 4.x; dữ liệu state không được diễn giải bằng logic nghiệp vụ.
-- Mã chưa có validation kích thước trang, phân quyền, xử lý lỗi hoặc bảo vệ token: các phần này thuộc lớp API phía ngoài.
+- The `record` declarations are shown together for readability; in real source code, place each public type in its own file.
+- Reuse a fixed `PreparedStatement` per query template; never call `prepare()` on every HTTP request.
+- `currentPage()` iterates only the **current page**; do not call `fetchNextPage()` when each HTTP request is meant to return one page.
+- When `hasMorePages()` is false, `nextState` must be `null` and the API returns `nextCursor: null`.
+- `ByteBuffer` holds binary data; when packing a token, copy its remaining bytes and encode with Base64URL rather than treating the buffer as UTF-8 text.
+- Verify exact method names for getting and binding paging state against your Driver 4.x release; never interpret state bytes in business logic.
+- This snippet omits page-size validation, authorization, error handling, and token protection: those belong in the outer API layer.
 
-Ví dụ sao chép state mà không thay đổi vị trí của buffer gốc:
+Example copying the state without mutating the original buffer's position:
 
 ~~~java
 ByteBuffer view = rawPage.nextState().asReadOnlyBuffer();
@@ -301,36 +301,36 @@ String encoded = Base64.getUrlEncoder()
         .encodeToString(stateBytes);
 ~~~
 
-Chỉ chạy đoạn trên khi `nextState() != null`. State đã Base64URL **chưa an toàn để trao cho client nếu không được bảo vệ**: Base64 là encoding chứ không phải chữ ký hay mã hóa bí mật.
+Execute this only when `nextState() != null`. A Base64URL-encoded state is **not safe to hand to clients unprotected**: Base64 is an encoding, not a signature or encryption.
 
-## 6. Vì sao không nên trả trực tiếp raw paging state?
+## 6. Why shouldn't you return raw paging state directly?
 
-Một số ví dụ trên mạng chỉ lấy state của driver, Base64URL encode rồi gửi:
+Some online examples grab the driver state, Base64URL-encode it, and send it out:
 
 ~~~text
 nextCursor = base64url(driverPagingState)
 ~~~
 
-Cách này thiếu lớp bảo vệ của **hợp đồng API**. Client có thể gửi chuỗi bất kỳ, tráo token của người khác hoặc dùng token cho một query khác. Ngay cả khi driver từ chối một paging state không hợp lệ, **driver không thay thế xác thực và ủy quyền của ứng dụng**.
+This skips **API contract protection**. Clients can send arbitrary strings, swap someone else's token, or reuse a token against another query. Even if the driver rejects an invalid paging state, **the driver does not replace application authentication and authorization**.
 
-Các yêu cầu cần thỏa mãn:
+Requirements to satisfy:
 
-| Rủi ro | Cơ chế bảo vệ |
+| Risk | Protection mechanism |
 | --- | --- |
-| Client sửa paging state/filter/tenant | Chữ ký HMAC hoặc authenticated encryption cho toàn bộ payload |
-| Dùng cursor của người khác | Gắn cursor với identity/tenant và **so khớp lại sau khi xác thực request** |
-| Dùng cursor cho query khác | Ràng buộc query ID, projection, filter, sort và page size |
-| Cursor tồn tại quá lâu | Có `issuedAt`/`expiresAt`, giới hạn TTL ở ứng dụng |
-| Token quá lớn hoặc dữ liệu hỏng | Giới hạn byte đầu vào, định dạng, version; reject trước khi decode nặng |
-| Token lộ qua logs/analytics | Không log giá trị đầy đủ; hạn chế lưu trong URL, proxy và telemetry |
-| Secret ký bị lộ/đổi | Key ID, rotation, lưu khóa trong secret manager |
-| Người dùng đã bị thu hồi quyền | Kiểm tra authorization **mỗi lần** dùng cursor; không chỉ tin vào claim cũ |
+| Client edits paging state, filter, or tenant | HMAC signature or authenticated encryption over the entire payload |
+| Using someone else's cursor | Bind cursor to identity/tenant and **re-verify after authenticating the request** |
+| Using cursor for a different query | Bind query ID, projection, filters, sort order, and page size |
+| Cursor lives too long | Include `issuedAt`/`expiresAt` and enforce application TTL |
+| Oversized token or corrupt input | Cap input byte length, validate format/version, reject before heavy decoding |
+| Token leaked via logs/analytics | Never log full values; avoid exposing sensitive tokens in URLs, proxies, or telemetry |
+| Signing secret leaked/rotated | Key ID, rotation, and storing keys in a secret manager |
+| User's permissions revoked | Re-check authorization **every time** a cursor is used; never rely solely on old claims |
 
-**Nguyên tắc:** chữ ký chống **sửa đổi token**, không ngăn việc **đọc** payload. Nếu cursor chứa ID nhạy cảm, paging state hoặc chi tiết bộ lọc không được phép lộ, dùng **authenticated encryption** như AES-GCM thay vì chỉ HMAC.
+**Rule of thumb:** signatures prevent **token tampering**, not **reading** the payload. If a cursor holds sensitive IDs, paging state, or filter details that must stay confidential, use **authenticated encryption** such as AES-GCM rather than HMAC alone.
 
-## 7. Những dữ liệu cần đóng gói trong cursor
+## 7. What data should be packed inside a cursor?
 
-Một payload logic minh họa:
+Illustrative logical payload:
 
 ~~~json
 {
@@ -347,51 +347,51 @@ Một payload logic minh họa:
 }
 ~~~
 
-Thời điểm ở đây minh họa số **giây Unix epoch** cho metadata của cursor; chúng không phải write timestamp của Cassandra. Trong triển khai thật, `issuedAt`/`expiresAt` phải được tính từ đồng hồ server với thời hạn hợp lệ. Nếu dùng HMAC, JSON sau Base64URL **không được giữ bí mật**.
+The timestamps shown here are **Unix epoch seconds** for cursor metadata, not Cassandra write timestamps. In real implementations, compute `issuedAt`/`expiresAt` from the server clock with a bounded lifetime. With HMAC alone, Base64URL-encoded JSON is **not confidential**.
 
-Giải thích các field:
+Field breakdown:
 
-| Field | Tác dụng |
+| Field | Purpose |
 | --- | --- |
-| `v` | Phiên bản cấu trúc token để parser biết cách đọc |
-| `queryId` | Phiên bản cố định của mẫu CQL và projection |
-| `subject` | Ràng buộc với chủ thể đã xác thực; dùng identifier ổn định, tránh thông tin cá nhân không cần thiết |
-| `tenantId` | Giới hạn phạm vi partition/tenant |
-| `eventDay` | Giữ nguyên bucket ngày đã truy vấn |
-| `filtersHash` | Phát hiện thay đổi bộ lọc/sort/các lựa chọn ảnh hưởng tập kết quả |
-| `pageSize` | Ngăn client nâng size ở trang sau hoặc dùng sai query settings |
-| `pagingState` | Byte state của driver, được encode để truyền |
-| `issuedAt`, `expiresAt` | Khống chế thời gian sống của continuation |
+| `v` | Token structure version so parsers know how to decode it |
+| `queryId` | Fixed version identifier for the CQL template and projection |
+| `subject` | Bound to the authenticated principal; use an opaque identifier, avoiding unnecessary PII |
+| `tenantId` | Scopes the partition/tenant boundary |
+| `eventDay` | Preserves the exact day bucket queried |
+| `filtersHash` | Detects changes to filters, sort, or options affecting the result set |
+| `pageSize` | Prevents clients from bumping page size on later pages or altering query settings |
+| `pagingState` | Encoded driver state bytes for transport |
+| `issuedAt`, `expiresAt` | Bounds continuation lifetime |
 
-Không nhất thiết mọi token phải chứa nguyên mọi tham số. Có thể chỉ chứa một **query fingerprint** và khóa tra cứu tới bản ghi state phía server; trade-off là phải duy trì storage với TTL, đồng bộ giữa instance và cơ chế dọn dẹp.
+Not every token must embed every parameter inline. It can instead carry a **query fingerprint** and a lookup key pointing to a server-side state record; the trade-off is maintaining TTL-backed storage, cross-instance access, and cleanup.
 
-### Canonicalization bộ lọc
+### Filter canonicalization
 
-Nếu API có filter loại sự kiện, ngày, trạng thái hoặc cách sắp xếp, hash nên được tạo từ **biểu diễn chuẩn hóa và có phiên bản**:
+When an API accepts filters for event type, date, status, or sort order, derive the hash from a **canonicalized, versioned representation**:
 
 ~~~text
 queryId: events-by-tenant-day-summary-v1
 tenant: 550e8400-e29b-41d4-a716-446655440000
 day: 2026-11-25
-eventTypes: [ORDER_PAID, ORDER_SHIPPED] (đã sort)
+eventTypes: [ORDER_PAID, ORDER_SHIPPED] (sorted)
 sort: occurred_at_desc,event_id_desc
 projection: summary_v1
 pageSize: 25
 ~~~
 
-Thứ tự của tập filter, tên trường, định dạng ngày, locale và kiểu dữ liệu cần có quy tắc cố định để **hai request tương đương cho cùng fingerprint**. Nếu bộ lọc phụ thuộc user, tenant và role, tính hợp lệ của request hiện tại vẫn phải được kiểm tra lại.
+Filter set ordering, field names, date formatting, locale, and types must follow strict rules so **two equivalent requests yield the exact same fingerprint**. If filter validity depends on user, tenant, or role, still re-validate the current request.
 
-## 8. Ký cursor bằng HMAC-SHA256
+## 8. Signing cursors with HMAC-SHA256
 
-Một cách phổ biến để bảo vệ **tính toàn vẹn** là tạo chuỗi:
+A common way to protect **integrity** is formatting:
 
 ~~~text
 v1.<key-id>.<base64url(payload-json)>.<base64url(hmac-sha256)>
 ~~~
 
-Chữ ký cần bao phủ **version, key ID và toàn bộ payload đã mã hóa**, không chỉ paging state. Key ID được dùng để tìm khóa phù hợp trong một danh sách khóa được phép, còn chính key ID cũng nằm trong phần được ký.
+The signature must cover **version, key ID, and the entire encoded payload**—not just the paging state. The key ID looks up the matching secret from an allowed keyring while also being covered by the signature.
 
-Ví dụ Java minh họa phần **ký và xác minh tính toàn vẹn**; payload JSON được serialize bằng cơ chế riêng trước đó và **chỉ được parse sau khi xác minh**:
+Illustrative Java snippet for **signing and integrity verification**; JSON serialization is handled separately beforehand and **parsed only after verification succeeds**:
 
 ~~~java
 import java.nio.charset.StandardCharsets;
@@ -422,23 +422,23 @@ public final class CursorHmac {
             String token, Map<String, byte[]> keyring)
             throws GeneralSecurityException {
         if (token == null || token.length() > 8192) {
-            throw new SecurityException("Cursor không hợp lệ");
+            throw new SecurityException("Invalid cursor");
         }
         String[] parts = token.split("\\.", -1);
         if (parts.length != 4 || !"v1".equals(parts[0])) {
-            throw new SecurityException("Cursor không hợp lệ");
+            throw new SecurityException("Invalid cursor");
         }
 
         byte[] secret = keyring.get(parts[1]);
         if (secret == null) {
-            throw new SecurityException("Cursor không hợp lệ");
+            throw new SecurityException("Invalid cursor");
         }
 
         String body = parts[0] + "." + parts[1] + "." + parts[2];
         byte[] actual = DEC.decode(parts[3]);
         byte[] expected = mac(body, secret);
         if (!MessageDigest.isEqual(actual, expected)) {
-            throw new SecurityException("Cursor không hợp lệ");
+            throw new SecurityException("Invalid cursor");
         }
         return DEC.decode(parts[2]);
     }
@@ -453,120 +453,120 @@ public final class CursorHmac {
 }
 ~~~
 
-Đây là **mã minh họa phần chữ ký**, chưa phải toàn bộ bộ giải mã cursor production. Khi dùng phải bổ sung kiểm tra độ dài từng field sau giải mã, schema JSON, `issuedAt`/`expiresAt`, query ID, filter fingerprint, page size, issuer/audience nếu cần, subject/tenant và quyền truy cập hiện tại. Bắt lỗi `IllegalArgumentException` của Base64 và trả lỗi API chung, không để stack trace hoặc payload bị phản chiếu ra response.
+This illustrates **only the signature check**, not a full production cursor decoder. In production, also validate decoded field lengths, JSON schema, `issuedAt`/`expiresAt`, query ID, filter fingerprint, page size, issuer/audience if needed, subject/tenant, and current authorization. Catch Base64 `IllegalArgumentException` and return a generic API error without leaking stack traces or payloads.
 
-**Bảo vệ khóa bí mật:** không hard-code secret trong source code hoặc lưu cạnh token. Lấy khóa HMAC đủ mạnh từ secret manager/KMS hoặc biến môi trường được kiểm soát, quản lý phân quyền truy cập. Đặt `keyId` theo một **allowlist**, không biến giá trị này thành đường dẫn filesystem hay URL để tự động tải khóa từ bên ngoài.
+**Protecting secret keys:** never hardcode secrets in source code or store them alongside tokens. Load strong HMAC keys from a secret manager/KMS or controlled environment configuration with strict access controls. Keep `keyId` restricted to an **allowlist**; never turn it into a filesystem path or URL to fetch external keys dynamically.
 
-### HMAC khác AES-GCM ở điểm nào?
+### How does HMAC differ from AES-GCM?
 
-| Phương án | Bảo vệ chống sửa đổi | Giấu nội dung payload | Khi nào phù hợp |
+| Approach | Tamper protection | Hides payload contents | When appropriate |
 | --- | --- | --- | --- |
-| Base64URL thuần | **Không** | Không | Chỉ encoding nội bộ, không dùng làm token tin cậy |
-| HMAC-SHA256 | **Có** nếu triển khai đúng | **Không** | Cursor không chứa thông tin cần giữ bí mật |
-| AES-GCM với nonce duy nhất | **Có** qua authentication tag | **Có** | Cursor có paging/filter metadata nhạy cảm |
-| ID ngẫu nhiên tra state server-side | Phụ thuộc kiểm soát ID + storage/auth | Không lộ payload trực tiếp | Muốn dễ thu hồi và quản lý state tập trung |
+| Plain Base64URL | **No** | No | Internal encoding only; never a trusted token |
+| HMAC-SHA256 | **Yes** when implemented properly | **No** | Cursor carries no confidential details |
+| AES-GCM with unique nonce | **Yes** via authentication tag | **Yes** | Cursor holds sensitive paging or filter metadata |
+| Random ID looking up server state | Depends on ID entropy + storage/auth | Exposes no payload directly | When easy revocation and centralized state control are needed |
 
-Nếu dùng **AES-GCM**, phải tạo nonce mới theo mỗi lần mã hóa bằng nguồn ngẫu nhiên an toàn, không bao giờ tái sử dụng nonce với cùng khóa; bảo vệ version/key ID bằng associated data (AAD) và xác thực tag trước khi parse nội dung. Không tự thiết kế mã hóa riêng hoặc dùng AES-CBC không kèm xác thực.
+When using **AES-GCM**, generate a fresh nonce for every encryption via a secure RNG and never reuse a nonce with the same key; bind version/key ID in associated data (AAD) and verify the authentication tag before parsing contents. Never invent custom cryptography or use unauthenticated AES-CBC.
 
-## 9. Quy trình xác minh cursor trên mỗi request
+## 9. Cursor verification pipeline on every request
 
-Sau khi nhận một cursor, server nên thực hiện theo thứ tự:
+Upon receiving a cursor, the server should execute in order:
 
-1. **Xác thực HTTP request**; lấy subject/tenant và quyền hiện tại từ hệ thống xác thực.
-2. **Giới hạn kích thước chuỗi token**, số segment và kích thước giải mã trước khi xử lý tốn tài nguyên.
-3. Đọc version/key ID ở mức tối thiểu, tìm khóa từ **keyring cho phép**, xác minh HMAC hoặc giải mã xác thực AES-GCM.
-4. **Chỉ sau khi xác thực tính toàn vẹn**, parse payload theo schema có giới hạn độ dài/kiểu dữ liệu.
-5. Kiểm tra token chưa hết hạn, không dùng trước thời điểm phát hành, phiên bản query còn được hỗ trợ.
-6. Đối chiếu subject/tenant với danh tính được xác thực và **kiểm tra authorization lại**. Token đúng chữ ký không đồng nghĩa người dùng vẫn có quyền.
-7. Kiểm tra limit, projection, sort, filter fingerprint, bucket và mọi tham số bắt buộc của query.
-8. Khôi phục paging state từ Base64URL với giới hạn byte, bind vào **mẫu CQL tương ứng với queryId**, rồi thực thi.
-9. Đọc trang hiện tại, tạo cursor mới từ paging state tiếp theo, ký/mã hóa và trả cho client.
+1. **Authenticate the HTTP request**; retrieve current subject/tenant and permissions from the auth system.
+2. **Bound token string length**, segment count, and decoded byte size before expensive parsing.
+3. Read minimal version/key ID, look up the key from an **allowed keyring**, and verify HMAC or perform authenticated AES-GCM decryption.
+4. **Only after verifying integrity**, parse the payload against a length- and type-bounded schema.
+5. Verify the token is not expired, not used before `issuedAt`, and its query version is still supported.
+6. Match subject/tenant against the authenticated identity and **re-check authorization**. A valid signature does not mean the user still holds access.
+7. Verify limit, projection, sort, filter fingerprint, bucket, and all required query parameters.
+8. Decode paging state from Base64URL within byte bounds, bind it to **the CQL template matching `queryId`**, and execute.
+9. Read the current page, build a new cursor from the next paging state, sign/encrypt it, and return it.
 
-Không nhận thông tin tenant từ payload và cho phép nó **ghi đè** tenant của người dùng đang xác thực. Có thể dùng payload như dữ liệu yêu cầu đã được bảo vệ, nhưng **phạm vi thực thi** phải bị giới hạn bởi principal/quyền hiện hành.
+Never take a tenant ID from the payload and let it **override** the authenticated user's tenant. Payload values can serve as protected request state, yet **execution scope** must always be constrained by the active principal and permissions.
 
-Một số lỗi HTTP hợp lý:
+Reasonable HTTP error responses:
 
-| Tình huống | Hướng trả lỗi |
+| Scenario | Error response |
 | --- | --- |
-| Token sai định dạng/chữ ký | `400 Bad Request` với mã lỗi ứng dụng chung, không tiết lộ secret |
-| Token hết hạn hoặc queryId không còn hỗ trợ | `400`/`410` theo hợp đồng API; hướng dẫn client tải lại từ trang đầu |
-| Đã bị thu hồi quyền tenant | `403 Forbidden` (hoặc chính sách `404` phù hợp để tránh lộ tài nguyên) |
-| Cassandra timeout/unavailable | `503` hoặc lỗi hạ tầng phù hợp; không phát cursor giả |
-| Truy vấn/paging state không còn hợp lệ sau thay đổi schema | Trả lỗi cursor không còn dùng được, yêu cầu bắt đầu lại |
+| Malformed token / invalid signature | `400 Bad Request` with generic app error code; never leak secrets |
+| Expired token or retired `queryId` | `400`/`410` per API contract; instruct client to reload from page 1 |
+| Tenant access revoked | `403 Forbidden` (or `404` per resource-hiding policy) |
+| Cassandra timeout/unavailable | `503` or appropriate infra error; never return a bogus cursor |
+| Query/paging state invalid after schema change | Return cursor-invalid error prompting a restart |
 
-Tránh dùng `500` không có thông tin cho mọi lỗi của client, nhưng cũng không để lộ chi tiết paging state, key ID nội bộ hoặc CQL chứa dữ liệu nhạy cảm trong thông báo lỗi.
+Avoid uninformative `500` responses for client errors, while never exposing paging state internals, internal key IDs, or sensitive CQL values in error messages.
 
-## 10. Key rotation, replay và khả năng thu hồi
+## 10. Key rotation, replay, and revocation
 
-Một cursor hợp lệ thường có thể được **dùng lại** trước khi hết hạn để đọc lại cùng một vị trí. HMAC không biến nó thành token chỉ dùng một lần. Điều này là hành vi có thể chấp nhận đối với một API đọc nếu đã xác thực/ủy quyền và giới hạn tài nguyên.
+A valid cursor can normally be **replayed** before expiration to re-read the same position. HMAC does not make a token single-use. This is acceptable for read APIs provided authentication, authorization, and resource limits are enforced.
 
-Tuy nhiên cần quyết định rõ:
+Still, make explicit decisions on:
 
-- **Replay:** cho phép dùng lại cursor hay yêu cầu one-time? One-time cần lưu trạng thái đã dùng phía server, không đạt được chỉ bằng HMAC.
-- **Hạn dùng:** ngắn hơn thời gian mà ứng dụng có thể duy trì tương thích query/schema; không đặt “vô hạn” theo thói quen.
-- **Key rotation:** ký token mới bằng key ID hiện hành, tạm giữ khóa cũ trong thời gian token cũ còn hợp lệ, sau đó gỡ bỏ.
-- **Thu hồi tức thì:** nếu cần vô hiệu hóa toàn bộ token của một phiên/người dùng trước expiry, cần cơ chế server-side như revocation epoch hoặc tra cứu phiên, ngoài việc kiểm tra authorization.
-- **Nhiều instance:** cùng token phải được xác minh đúng trên mọi instance; phân phối keyring/cấu hình nhất quán và quản lý clock skew.
-- **Rate limiting:** giới hạn số trang/giây, số yêu cầu song song và số bucket được đọc, kể cả token có chữ ký hợp lệ.
+- **Replay:** allow cursor reuse or require one-time use? One-time requires server-side consumed state; HMAC alone cannot enforce it.
+- **Expiration:** shorter than the window during which query/schema compatibility is guaranteed; never default to "infinite".
+- **Key rotation:** sign new tokens with the active key ID, retain older verification keys until existing tokens expire, then retire them.
+- **Immediate revocation:** if you must invalidate all tokens for a session/user before expiry, add a server-side check like a revocation epoch or session lookup beyond standard authorization.
+- **Multiple instances:** all instances must verify the same tokens identically; distribute keyrings consistently and manage clock skew.
+- **Rate limiting:** cap pages/second, concurrent requests, and buckets scanned, even for validly signed tokens.
 
-Không nên dựa vào tính khó đoán của paging state như một biện pháp bảo mật. Cursor là **capability tiếp tục truy vấn**, không thay cho access token hoặc quyền truy cập dữ liệu.
+Never rely on the unpredictability of paging state as a security control. A cursor is a **query-continuation capability**, not a replacement for access tokens or data permissions.
 
-## 11. Dữ liệu thay đổi giữa các trang có gây trùng/lọt hàng không?
+## 11. Can mutating data between pages cause duplicates or gaps?
 
-Có thể. Xét những sự kiện được sắp theo `occurred_at DESC, event_id DESC`:
+Yes. Consider events ordered by `occurred_at DESC, event_id DESC`:
 
 ~~~text
-Trang 1 (lúc T1): E9 E8 E7 E6
-                         ^ vị trí tiếp tục
+Page 1 (at T1): E9 E8 E7 E6
+                         ^ continuation position
 
-Giữa T1 và T2:
-  - Một sự kiện E10 mới được thêm;
-  - E7 bị xóa hoặc hết TTL;
-  - Một event cũ được nạp muộn vào vị trí sắp xếp trước/sau cursor.
+Between T1 and T2:
+  - A new event E10 is inserted;
+  - E7 is deleted or hits TTL;
+  - A late event arrives sorted before/after the cursor.
 
-Trang 2 (lúc T2): đọc trên dữ liệu đã thay đổi
+Page 2 (at T2): reads against the mutated data
 ~~~
 
-Paging state **không khóa dữ liệu, không tạo snapshot transaction đa request** và không ngăn ghi/xóa/TTL. Tùy biến động, một khách hàng có thể nhìn thấy một số phần tử bị lặp hoặc không thấy một số phần tử mới xuất hiện trong quá trình duyệt.
+Paging state **does not lock rows, create a multi-request transactional snapshot**, or block writes, deletes, and TTLs. Depending on mutations, a client can observe duplicated items or miss newly arriving items during traversal.
 
-Giải pháp giảm tác động:
+Mitigations:
 
-1. **Khóa sắp xếp ổn định và duy nhất:** dùng `(occurred_at, event_id)` thay vì chỉ timestamp có thể trùng.
-2. **Giới hạn thời điểm trên:** ở trang đầu, lưu `upperBound`/as-of và chỉ đọc sự kiện không vượt mốc đó (nếu CQL, clustering và yêu cầu nghiệp vụ cho phép).
-3. **Idempotency ở client/service:** có thể deduplicate theo `eventId` nếu UI yêu cầu, song phải cân đối bộ nhớ và tính đúng.
-4. **Thời gian sống cursor ngắn:** giảm cửa sổ dữ liệu thay đổi.
-5. **Sự kiện bất biến hoặc snapshot riêng:** nếu cần xuất báo cáo với tập dữ liệu không đổi, dùng cơ chế snapshot/export được thiết kế riêng, không hứa hẹn snapshot bằng Cassandra paging state.
+1. **Unique, stable sort keys:** use `(occurred_at, event_id)` instead of a timestamp alone that can collide.
+2. **Upper time bound:** on page 1, capture an `upperBound`/as-of timestamp and filter events at or below it (when CQL, clustering, and business rules allow).
+3. **Client/service idempotency:** deduplicate by `eventId` if required by the UI, balancing memory and correctness.
+4. **Short cursor lifetimes:** shrink the window during which data shifts.
+5. **Immutable events or dedicated snapshots:** for static reports, build a dedicated snapshot/export mechanism rather than promising snapshots from Cassandra paging state.
 
-Ngay cả khi đặt `upperBound`, **xóa/TTL và các ghi đến muộn** vẫn có thể ảnh hưởng tính đầy đủ. Nếu API cần bảo đảm đúng tuyệt đối “mỗi hàng đúng một lần tại một thời điểm”, cần đặc tả consistency mạnh hơn và kiến trúc phù hợp; cursor thông thường không tạo ra bảo đảm đó.
+Even with an `upperBound`, **deletes/TTLs and late writes** can affect completeness. If an API requires a strict "every row once as of a single instant" guarantee, specify stronger consistency and a dedicated architecture; ordinary cursors do not provide that guarantee.
 
-## 12. Phân trang vượt nhiều ngày hoặc nhiều partition
+## 12. Paginating across multiple days or partitions
 
-Bảng `events_by_tenant_day` chia theo ngày. API “đọc lịch sử 30 ngày mới nhất” sẽ truy cập **nhiều partition**. Một paging state của driver dành cho:
+`events_by_tenant_day` partitions by day. An API reading "the newest 30 days of history" touches **multiple partitions**. A driver paging state generated for:
 
 ~~~text
 tenant=A, event_day=2026-11-25
 ~~~
 
-không thể đem dùng cho:
+cannot be reused for:
 
 ~~~text
 tenant=A, event_day=2026-11-24
 ~~~
 
-vì tham số query đã thay đổi. Ứng dụng cần điều phối ở tầng service.
+because the query parameters changed. The application must coordinate this in the service layer.
 
-Một cách đơn giản khi duyệt ngày từ mới đến cũ:
+A simple pattern when walking days newest-to-oldest:
 
 ~~~text
-Danh sách ngày: 25/11 -> 24/11 -> 23/11 -> ...
+Day sequence: Nov 25 -> Nov 24 -> Nov 23 -> ...
 
-Đang đọc ngày 25:
-  - Nếu còn paging state của ngày 25, tiếp tục chính ngày đó.
-  - Nếu đã hết, chuyển sang ngày 24 và bắt đầu với state rỗng.
-  - Lặp cho tới khi đạt số hàng cần trả hoặc hết phạm vi ngày.
+Currently reading Nov 25:
+  - If Nov 25 still has paging state, continue that same day.
+  - If exhausted, move to Nov 24 and start with empty state.
+  - Repeat until requested row count is reached or date range ends.
 ~~~
 
-Cursor của ứng dụng khi đó có thể lưu:
+The application cursor can then hold:
 
 ~~~json
 {
@@ -582,35 +582,35 @@ Cursor của ứng dụng khi đó có thể lưu:
 }
 ~~~
 
-Payload phải tiếp tục được ký/mã hóa và ràng buộc với quyền truy cập. Nếu có nhiều shard chạy song song hoặc cần **merge thứ tự toàn cục**, cursor có thể phải giữ trạng thái đọc của từng nguồn và các hàng đang đệm (buffer), hoặc lưu state phía server. Đây là bài toán phức tạp hơn nhiều so với bọc một paging state.
+This payload must still be signed/encrypted and bound to access permissions. If multiple shards run in parallel or require **global ordering merge**, the cursor must track per-source progress and buffered items—or store state server-side. That is substantially more complex than wrapping a single paging state.
 
-**Giới hạn chi phí:** đặt ngưỡng số ngày/partition/shard được phép truy cập, deadline request, concurrency, page size và tổng số hàng. Không để một cursor hợp lệ nhưng quá rộng gây fan-out vô hạn.
+**Cost limits:** cap the maximum days/partitions/shards touched, request deadlines, concurrency, page size, and total rows. Never let a valid but overly broad cursor trigger unbounded fan-out.
 
-### Keyset pagination là lựa chọn khác, không phải raw paging state
+### Keyset pagination is an alternative, not raw paging state
 
-Nếu thiết kế muốn một cursor độc lập với byte state của driver, có thể lưu khóa cuối của hàng:
+If you want cursors independent of driver state bytes, you can store the last row's key:
 
 ~~~text
 lastOccurredAt = 2026-11-25T08:30:00Z
 lastEventId    = 550e8400-e29b-41d4-a716-446655440000
 ~~~
 
-Sau đó đọc các hàng **sau** khóa đó theo đúng thứ tự clustering, bằng các điều kiện range/tuple CQL được Cassandra version hỗ trợ. Đừng tự chuyển một cặp khóa thành điều kiện `OR` kiểu SQL mà không xác minh CQL. Với thời gian trùng nhau, phải dùng cả `event_id` làm tie-breaker.
+Then read rows **after** that key in exact clustering order using CQL range/tuple conditions supported by your Cassandra version. Never rewrite a key pair into a SQL-style `OR` clause without verifying CQL support. For matching timestamps, include `event_id` as a tie-breaker.
 
-**Ưu điểm:** token có thể nhỏ và dễ hiểu hơn, nhất là khi qua nhiều bucket. **Giới hạn:** phải bảo đảm khóa thứ tự là ổn định, predicate CQL hợp lệ, xử lý đúng việc chuyển partition và dữ liệu đến muộn. Vẫn phải ký/mã hóa token và kiểm tra quyền như paging-state cursor.
+**Pros:** tokens can be smaller and easier to reason about, especially across buckets. **Limits:** requires stable sort keys, valid CQL predicates, explicit partition transitions, and handling late arrivals. Tokens must still be signed/encrypted and authorization-checked just like paging-state cursors.
 
-## 13. Spring Data Repository, CassandraTemplate và projection
+## 13. Spring Data Repository, CassandraTemplate, and projections
 
-Trong Spring Data Cassandra, ta có nhiều đường truy cập:
+In Spring Data Cassandra, you have several access layers:
 
-| Nhu cầu | Công cụ |
+| Need | Tool |
 | --- | --- |
-| CRUD và truy vấn theo khóa đơn giản | `CassandraRepository` |
-| Chọn cột/điều kiện có mapping entity | `CassandraTemplate`, `@Query` hoặc projection |
-| Reactive pipeline | `ReactiveCassandraRepository`, `ReactiveCassandraTemplate` |
-| Kiểm soát page state của driver theo yêu cầu API | `CqlSession` với prepared/bound statement và driver paging API |
+| Simple key-based CRUD and queries | `CassandraRepository` |
+| Column selection / predicates with entity mapping | `CassandraTemplate`, `@Query`, or projections |
+| Reactive pipelines | `ReactiveCassandraRepository`, `ReactiveCassandraTemplate` |
+| Fine-grained driver paging state control for APIs | `CqlSession` with prepared/bound statements and driver paging APIs |
 
-Ví dụ repository chọn cột rõ ràng:
+Example repository selecting explicit columns:
 
 ~~~java
 public interface EventRepository
@@ -628,100 +628,100 @@ public interface EventRepository
 }
 ~~~
 
-Đoạn trên minh họa **projection ở mức CQL**, không phải phương án phân trang production cho partition lớn: trả `List` có thể materialize rất nhiều hàng. Khi muốn dùng projection interface/DTO, cần chọn kiểu kết quả và mapping phù hợp với phiên bản Spring Data; chỉ chọn một vài cột CQL rồi tự động map thành entity đầy đủ có thể dẫn đến các thuộc tính thiếu giá trị.
+This snippet illustrates **CQL-level projection**, not a production pagination strategy for large partitions: returning `List` can materialize huge row counts. When using interface/DTO projections, choose return types and mappings compatible with your Spring Data version; selecting partial columns while mapping to a full entity can leave fields unpopulated.
 
-**Page/Slice/Pageable không đồng nghĩa offset SQL:** một số API Spring Data có hỗ trợ phân trang hoặc slice theo driver paging state tùy phiên bản, nhưng không nên giả định `PageRequest.of(1000, 25)` sẽ nhảy trực tiếp đến trang 1000 mà không quét các trang trước. Nếu public API cần token opaque, phải xác định rõ cách framework cung cấp/khôi phục state; đôi khi tích hợp trực tiếp Java Driver đơn giản hơn.
+**Page/Slice/Pageable do not mean SQL offsets:** some Spring Data APIs support paging or slicing via driver paging state depending on version, yet never assume `PageRequest.of(1000, 25)` jumps straight to page 1000 without scanning earlier pages. If a public API needs opaque tokens, check how the framework exposes and restores state; sometimes integrating with the Java Driver directly is simpler.
 
-Khi dùng `@Query`, `CassandraTemplate` hay driver, điều kiện `WHERE` vẫn phải phù hợp partition/clustering key. Projection và cursor **không sửa được** truy vấn quét toàn cluster hoặc partition nóng.
+Whether using `@Query`, `CassandraTemplate`, or the driver, `WHERE` predicates must still satisfy partition/clustering keys. Projections and cursors **cannot fix** cluster-wide scans or hot partitions.
 
-## 14. Các lỗi bảo mật và vận hành thường gặp
+## 14. Common security and operational mistakes
 
-| Sai lầm | Rủi ro | Biện pháp |
+| Mistake | Risk | Mitigation |
 | --- | --- | --- |
-| Trả Base64URL(raw paging state) | Không có bảo vệ tính toàn vẹn và scope API | Bọc metadata rồi ký hoặc mã hóa xác thực |
-| Tin vào tenantId trong cursor mà bỏ qua auth | Có thể dùng nhầm phạm vi dữ liệu | Xác thực/ủy quyền lại mọi request |
-| Ký chỉ pagingState, không ký filter/limit | Có thể thay đổi điều kiện mà chữ ký không phát hiện | Ký toàn bộ thông tin ảnh hưởng query |
-| Dùng HMAC rồi nghĩ nội dung được giấu | Base64URL payload có thể đọc được | Dùng AES-GCM nếu cần confidentiality |
-| Không giới hạn kích thước token | Tiêu hao bộ nhớ/CPU do input lớn | Chặn trước khi decode/parse |
-| Cursor không có expiry | Token cũ sống lâu, khó thu hồi/đổi schema | Có hạn dùng và key rotation |
-| Ghi full cursor vào log | Rò rỉ thông tin truy vấn hoặc trạng thái | Redact token, log request ID/metrics |
-| Dùng raw state của partition khác | Kết quả lỗi/sai hoặc driver từ chối | Ràng buộc query/parameter và reset state khi đổi partition |
-| Lấy `List` toàn bộ rồi cắt 25 hàng | Tốn network và heap, không phải server paging | Đọc một driver page và tạo cursor |
-| Hứa “snapshot bất biến” | Ghi/xóa/TTL làm thay đổi các trang | Nêu semantics eventual/changing data rõ ràng |
-| Coi `LIMIT` và page size là một | Trang có thể dừng sau tổng limit ngoài mong muốn | Thiết kế limit và fetch size riêng |
-| Truy vấn nhiều ngày bằng một raw state | Một state không mô tả nhiều partition đã merge | Cursor cấp ứng dụng quản lý từng bucket/shard |
+| Returning `Base64URL(raw paging state)` | Lacks integrity protection and API scope binding | Wrap metadata and sign or authenticated-encrypt |
+| Trusting `tenantId` in cursor while skipping auth | Cross-tenant data exposure | Re-authenticate and re-authorize on every request |
+| Signing only `pagingState`, omitting filter/limit | Conditions can be altered undetected | Sign every parameter affecting the query |
+| Using HMAC and assuming contents are hidden | Base64URL payload remains readable | Use AES-GCM when confidentiality is required |
+| No cap on token size | Memory/CPU DoS from huge inputs | Reject oversized tokens before decoding/parsing |
+| Cursors without expiration | Long-lived tokens complicate revocation/migrations | Enforce TTL and key rotation |
+| Logging full cursors | Leaks query metadata or internal state | Redact tokens; log request IDs and metrics |
+| Reusing raw state across partitions | Errors, wrong results, or driver rejection | Bind query/parameters and reset state on partition change |
+| Fetching full `List` and slicing 25 rows | Wastes network and heap; no real server paging | Fetch one driver page and emit a cursor |
+| Promising an "immutable snapshot" | Writes, deletes, and TTLs alter pages | Document eventual/live semantics clearly |
+| Treating `LIMIT` and page size as identical | Pages stop unexpectedly after total `LIMIT` | Design `LIMIT` and fetch size separately |
+| Querying multiple days with one raw state | Single state cannot represent merged partitions | Build an app-level cursor tracking each bucket/shard |
 
-### Checklist triển khai
+### Implementation checklist
 
-- [ ] Schema có partition key, clustering key và thứ tự phù hợp API.
-- [ ] Query danh sách chỉ chọn các cột cần thiết; payload lớn được đọc ở endpoint chi tiết.
-- [ ] Prepared CQL và bound parameters ổn định trên mọi lần tiếp tục.
-- [ ] Server giới hạn page size, số bucket/partition, concurrency và thời gian xử lý.
-- [ ] Cursor có query/version, identity/tenant scope, fingerprint filter, paging state và expiry.
-- [ ] Tính toàn vẹn được bảo vệ bằng HMAC hoặc AES-GCM; có confidentiality nếu cần.
-- [ ] Mọi request đều xác thực và kiểm tra quyền lại.
-- [ ] Key rotation, thu hồi quyền, replay và logging/redaction có chính sách rõ.
-- [ ] Có kiểm thử token sửa đổi, token hết hạn, đổi tenant/filter, pagination khi dữ liệu thay đổi.
-- [ ] Với nhiều ngày/shard, có cursor cấp ứng dụng và giới hạn fan-out.
+- [ ] Schema has partition key, clustering key, and ordering tailored to the API.
+- [ ] List query selects only needed columns; large payloads stay on detail endpoints.
+- [ ] Prepared CQL and bound parameters remain stable across continuations.
+- [ ] Server bounds page size, buckets/partitions, concurrency, and processing time.
+- [ ] Cursor includes query/version, identity/tenant scope, filter fingerprint, paging state, and expiry.
+- [ ] Integrity protected with HMAC or AES-GCM; confidentiality added if needed.
+- [ ] Every request authenticates and re-checks authorization.
+- [ ] Explicit policies exist for key rotation, revocation, replay, and log redaction.
+- [ ] Tests cover tampered tokens, expired tokens, tenant/filter changes, and mutating data during paging.
+- [ ] Multi-day/shard queries use application-level cursors and fan-out caps.
 
-## 15. Kiểm thử API cursor từ đầu đến cuối
+## 15. End-to-end cursor API testing
 
-Hãy chạy các kịch bản trong môi trường test có Cassandra và Spring Data/Java Driver đúng phiên bản:
+Execute these scenarios in a test environment running real Cassandra and your exact Spring Data/Java Driver versions:
 
-1. **Trang đầu:** ghi hơn 25 sự kiện thuộc cùng tenant/ngày; gọi `limit=25`. Kiểm tra số hàng, thứ tự và `nextCursor`.
-2. **Trang kế:** gọi API bằng cursor đã trả; xác minh không lặp những hàng đã có trong dữ liệu **không thay đổi** và tiếp tục đúng vị trí.
-3. **Trang cuối:** lặp tới hết; `hasMore=false` và `nextCursor=null`.
-4. **Cursor giả:** sửa một ký tự ở payload, key ID hoặc signature; server phải từ chối trước khi query Cassandra.
-5. **Đổi principal/tenant:** dùng cursor của A trong phiên B; phải bị từ chối, kể cả chữ ký hoàn toàn đúng.
-6. **Đổi filter, projection hoặc limit:** yêu cầu mới phải bị từ chối hoặc buộc bắt đầu lại từ trang đầu theo hợp đồng.
-7. **Token hết hạn:** dùng token sau `expiresAt`; server trả lỗi có cấu trúc, không cố dùng raw paging state cũ.
-8. **Token quá dài/không phải Base64:** server chặn nhanh, không làm tăng CPU hoặc tạo lỗi hạ tầng.
-9. **Thay đổi dữ liệu giữa các trang:** insert, delete và TTL; xác nhận hành vi được ghi rõ trong hợp đồng API, không kỳ vọng snapshot.
-10. **Schema/version đổi:** thử cursor từ query version cũ; kiểm tra cơ chế tương thích hoặc thông báo tải lại trang đầu.
-11. **Nhiều ngày:** tạo dữ liệu qua ranh giới ngày UTC; kiểm tra cursor chuyển sang partition kế tiếp và không dùng nhầm paging state.
-12. **Tải lớn:** đo p95/p99, request/replica, tỷ lệ lỗi và kích thước token; giới hạn số cursor request đồng thời.
+1. **First page:** insert more than 25 events for the same tenant/day; call `limit=25`. Verify row count, ordering, and `nextCursor`.
+2. **Next page:** call the API with the returned cursor; verify zero duplicate items on **static data** and exact continuation.
+3. **Final page:** iterate to the end; `hasMore=false` and `nextCursor=null`.
+4. **Tampered cursor:** flip a single character in the payload, key ID, or signature; server must reject before querying Cassandra.
+5. **Switched principal/tenant:** replay A's cursor in B's session; must be rejected even with a valid signature.
+6. **Changed filter, projection, or limit:** request must be rejected or forced to restart from page 1 per contract.
+7. **Expired token:** send a token past `expiresAt`; server returns a structured error without passing stale raw paging state.
+8. **Oversized/non-Base64 token:** server rejects quickly without CPU spikes or unhandled infra failures.
+9. **Mutations between pages:** test inserts, deletes, and TTLs; confirm behavior matches documented API semantics without assuming snapshots.
+10. **Schema/version change:** replay a cursor from an older query version; verify compatibility handling or reload-from-start error.
+11. **Multiple days:** seed data across a UTC day boundary; verify cursor transitions cleanly to the next partition without reusing paging state.
+12. **High load:** measure p95/p99, requests/replica, error rates, and token size; bound concurrent cursor requests.
 
-Một vài chỉ số vận hành nên theo dõi **mà không log token thô**:
+Operational metrics to monitor **without logging raw tokens**:
 
-| Metric | Ý nghĩa |
+| Metric | Meaning |
 | --- | --- |
-| `cursor_valid_total` / `cursor_invalid_total` | Chất lượng input và dấu hiệu lạm dụng |
-| `cursor_expired_total` | Hạn dùng có phù hợp hành vi người dùng không |
-| `cursor_page_latency_ms` | Độ trễ truy vấn theo từng trang |
-| `cursor_page_rows` | Số hàng thực tế trả ra |
-| `cursor_token_bytes` | Kích thước cursor và nguy cơ vượt giới hạn URL |
-| `cursor_partition_fanout` | Số partition/shard được đọc cho một yêu cầu |
+| `cursor_valid_total` / `cursor_invalid_total` | Input quality and potential abuse signals |
+| `cursor_expired_total` | Whether token lifetimes match user behavior |
+| `cursor_page_latency_ms` | Query latency per page |
+| `cursor_page_rows` | Actual rows returned |
+| `cursor_token_bytes` | Cursor byte size and risk of exceeding URL limits |
+| `cursor_partition_fanout` | Number of partitions/shards read per request |
 
-## 16. Câu hỏi tự kiểm tra
+## 16. Self-check questions
 
-**Câu 1.** Vì sao không nên expose trực tiếp Base64URL của paging state làm public cursor?
+**Question 1.** Why shouldn't you expose raw Base64URL-encoded paging state directly as a public cursor?
 
-**Đáp án:** Base64URL không chống sửa đổi hoặc ràng buộc token với người dùng/tenant/bộ lọc. Cần đóng gói metadata, ký hoặc mã hóa xác thực và kiểm tra quyền trên mỗi request.
+**Answer:** Base64URL neither prevents tampering nor binds the token to a user, tenant, or filter. You must wrap metadata, sign or authenticated-encrypt it, and check authorization on every request.
 
-**Câu 2.** Nếu client lấy cursor của tenant A rồi gửi kèm tenant B, server nên làm gì?
+**Question 2.** If a client takes Tenant A's cursor and sends it for Tenant B, what should the server do?
 
-**Đáp án:** Từ chối yêu cầu hoặc yêu cầu bắt đầu lại; không dùng state của A cho B, và phải so khớp quyền của principal đang xác thực.
+**Answer:** Reject the request or require starting over; never apply A's state to B, and verify the authenticated principal's permissions.
 
-**Câu 3.** Có thể dùng paging state của `event_day=2026-11-25` cho truy vấn `event_day=2026-11-24` không?
+**Question 3.** Can you reuse paging state from `event_day=2026-11-25` for a query on `event_day=2026-11-24`?
 
-**Đáp án:** Không. Paging state gắn với câu CQL và parameter; khi đổi bucket phải bắt đầu state tương ứng của bucket mới.
+**Answer:** No. Paging state is bound to the CQL statement and parameters; switching buckets requires starting fresh state for the new bucket.
 
-**Câu 4.** HMAC-SHA256 có che giấu `tenantId` và thông tin filter khỏi người cầm token không?
+**Question 4.** Does HMAC-SHA256 hide `tenantId` and filter info from someone holding the token?
 
-**Đáp án:** Không. HMAC bảo vệ tính toàn vẹn, còn payload Base64URL vẫn đọc được; muốn giữ bí mật phải dùng mã hóa xác thực như AES-GCM hoặc server-side opaque ID.
+**Answer:** No. HMAC protects integrity while the Base64URL payload stays readable; to hide contents, use authenticated encryption like AES-GCM or a server-side opaque ID.
 
-**Câu 5.** Dùng `setPageSize(25)` có đồng nghĩa query chỉ đọc tối đa 25 hàng trong toàn bộ vòng đời không?
+**Question 5.** Does calling `setPageSize(25)` mean the query reads at most 25 rows across its entire lifecycle?
 
-**Đáp án:** Không. Nó quy định kích thước fetch/page; query có thể còn page sau. Cũng không thay đổi kích thước partition.
+**Answer:** No. It configures fetch/page size; the query can have subsequent pages, and it does not alter partition size.
 
-**Câu 6.** Cursor có tạo snapshot bất biến giữa những lần gọi không?
+**Question 6.** Does a cursor create an immutable snapshot between calls?
 
-**Đáp án:** Không. Ghi mới, xóa, TTL và dữ liệu đến muộn có thể ảnh hưởng kết quả. Nếu cần snapshot chính xác, phải có kiến trúc/kết xuất dữ liệu riêng.
+**Answer:** No. New writes, deletes, TTLs, and late arrivals can alter results. If exact snapshots are required, build a dedicated snapshot/export architecture.
 
-**Câu 7.** API cần lịch sử của 30 ngày. Có thể chỉ lưu một raw driver paging state và đổi `event_day` khi hết một ngày không?
+**Question 7.** An API needs 30 days of history. Can it store only one raw driver paging state and swap `event_day` when a day finishes?
 
-**Đáp án:** Không. Cursor cấp ứng dụng phải quản lý ngày hiện tại, trạng thái của partition đó và phạm vi ngày; khi đổi partition phải bắt đầu state mới. Nếu có nhiều nguồn đồng thời, còn cần quản lý merge và trạng thái của từng nguồn.
+**Answer:** No. An application-level cursor must track the current day, that partition's state, and the date range; moving to another partition starts fresh state. With concurrent sources, it must also track merging and per-source state.
 
 ---
 
-**Ghi nhớ:** một API cursor tốt trên **Spring Data Cassandra** phải bắt đầu từ **bảng/query theo partition key**, chọn projection nhỏ, lấy từng page bằng driver và dùng paging state **chỉ cho đúng câu CQL cùng tham số**. Public cursor cần được **ký hoặc mã hóa xác thực**, ràng buộc với subject/tenant, filter, projection, page size và expiry; authorization phải được kiểm tra mỗi lần. Cursor giúp tiếp tục truy vấn hiệu quả, **không phải snapshot, không phải access token và không thay thế thiết kế dữ liệu phân tán đúng**.
+**Takeaway:** A solid cursor API on **Spring Data Cassandra** starts with **partition-keyed tables and queries**, narrow projections, per-page driver reads, and paging state applied **strictly to the same CQL and parameters**. Public cursors must be **signed or authenticated-encrypted**, bound to subject/tenant, filters, projection, page size, and expiry, with authorization enforced on every call. Cursors advance queries efficiently—they are **not snapshots, not access tokens, and not a substitute for sound distributed data modeling**.

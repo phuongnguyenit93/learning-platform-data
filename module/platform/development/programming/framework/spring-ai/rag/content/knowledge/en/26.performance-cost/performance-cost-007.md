@@ -1,79 +1,79 @@
-# Giới hạn thời gian toàn luồng cùng retry cho lỗi tạm thời
+# End-to-End Deadlines and Retries for Transient Failures
 
-Trong ứng dụng **SPRING_AI_RAG**, một request thường đi qua nhiều bước: xác thực, viết lại câu hỏi, embedding query, truy xuất vector, lọc metadata, rerank, ghép context, gọi chat model, xử lý tool call nếu có và trả response. Mỗi thành phần có thể đặt timeout riêng, nhưng tổng thời gian vẫn có thể vượt giới hạn mà người dùng hoặc API gateway chấp nhận. Nếu mỗi tầng tự retry độc lập, một lỗi tạm thời còn có thể nhân số request, tăng chi phí model và làm hệ thống quá tải đúng lúc nhà cung cấp đang gặp sự cố.
+In a **SPRING_AI_RAG** application, a single request typically passes through many steps: authentication, query rewriting, query embedding, vector retrieval, metadata filtering, reranking, context assembly, chat model invocation, optional tool calls, and response generation. Each component may have its own timeout, yet total elapsed time can still exceed what users or API gateways tolerate. Worse, if every layer retries independently, a transient hiccup can multiply requests, drive up model costs, and overload systems right when a provider is struggling.
 
-Giải pháp cần phối hợp hai cơ chế. **Deadline toàn luồng** giới hạn thời gian còn lại cho tất cả bước của một request. **Retry có điều kiện** chỉ thử lại thao tác có khả năng thành công khi lỗi tạm thời, còn đủ thời gian và không gây side effect trùng lặp. Deadline là giới hạn cuối; timeout từng bước và retry phải nằm bên trong giới hạn đó.
+The solution coordinates two mechanisms. An **end-to-end deadline** caps remaining time across all steps of one request. **Conditional retries** repeat an operation only when the failure is transient, sufficient deadline budget remains, and retrying will not cause duplicate side effects. The deadline is the hard outer bound; per-step timeouts and retries must fit inside it.
 
-## 1. Vì sao timeout từng bước vẫn chưa đủ?
+## 1. Why Per-Step Timeouts Are Not Enough
 
-Giả sử mỗi thành phần có timeout 10 giây. Một request RAG có thể trải qua embedding 8 giây, vector search 8 giây, rerank 8 giây và chat completion 8 giây. Không bước nào vượt timeout riêng, nhưng người dùng phải chờ hơn 30 giây.
+Suppose every component has a 10-second timeout. A RAG request might spend 8 seconds in embedding, 8 seconds in vector search, 8 seconds in reranking, and 8 seconds in chat completion. No single step exceeded its own timeout, yet the user waited over 30 seconds.
 
-Tình huống khác xảy ra khi một bước lỗi và tự retry. Nếu chat model có 3 lần retry, vector store có 3 lần retry và tầng API cũng retry toàn bộ request 2 lần, một request ban đầu có thể tạo nhiều lần gọi xuống các dịch vụ. Một timeout ở gateway không tự bảo đảm các tác vụ phía sau đã dừng; nếu thread hoặc HTTP call vẫn chạy, tài nguyên và chi phí vẫn tiếp tục tiêu thụ.
+Another failure happens when a step errors and retries on its own. If the chat model retries 3 times, the vector store retries 3 times, and the API layer also retries the whole request twice, one incoming request can fan out into many downstream service calls. A gateway timeout does not automatically abort backend work either; if threads or HTTP calls keep running, resources and tokens continue burning.
 
-Các giới hạn cần phân biệt:
+Distinguish these limits:
 
-| Giới hạn | Phạm vi | Ví dụ |
+| Limit | Scope | Example |
 | --- | --- | --- |
-| Connect timeout | Thiết lập kết nối tới dịch vụ | Thời gian mở TCP/TLS connection |
-| Response/read timeout | Chờ dữ liệu phản hồi từ dịch vụ | Thời gian chờ provider trả response |
-| Per-attempt timeout | Một lần gọi cụ thể | Một lần embedding hoặc chat completion tối đa 4 giây |
-| Stage timeout | Toàn bộ một công đoạn, có thể gồm nhiều thao tác | Retrieval stage tối đa 1,5 giây |
-| Idle timeout | Khoảng thời gian không nhận dữ liệu mới | Streaming không phát token trong 5 giây |
-| End-to-end deadline | Từ lúc nhận request đến lúc hoàn tất response | Toàn bộ RAG tối đa 12 giây |
-| Queue deadline | Thời gian chờ trước khi worker bắt đầu xử lý | Ingestion job không chờ trong hàng đợi quá 2 phút |
+| Connect timeout | Establishing connection to a service | Time to open TCP/TLS connection |
+| Response/read timeout | Waiting for response data from a service | Time waiting for provider response |
+| Per-attempt timeout | One specific invocation | One embedding or chat completion call capped at 4 seconds |
+| Stage timeout | An entire stage, possibly spanning multiple operations | Retrieval stage capped at 1.5 seconds |
+| Idle timeout | Gap with no new data arriving | Streaming emits no tokens for 5 seconds |
+| End-to-end deadline | From request arrival until response completion | Entire RAG request capped at 12 seconds |
+| Queue deadline | Wait time before a worker begins processing | Ingestion job cannot wait in queue over 2 minutes |
 
-Timeout ở tầng thấp giúp giải phóng kết nối bị treo. Deadline toàn luồng ngăn các timeout riêng cộng dồn vượt ngân sách request. Cần cấu hình cả hai.
+Low-level timeouts free hung connections. End-to-end deadlines stop individual timeouts from stacking past the request budget. Configure both.
 
-## 2. Xác định deadline và chia ngân sách thời gian
+## 2. Defining Deadlines and Allocating Time Budgets
 
-Deadline nên được tạo tại biên nhận request, sau xác thực cơ bản và trước khi bắt đầu pipeline tốn tài nguyên. Mỗi bước lấy thời gian còn lại từ deadline thay vì bắt đầu một bộ đếm mới độc lập.
+Create the deadline at the request ingress, right after basic authentication and before starting resource-intensive pipeline work. Each step draws remaining time from that deadline instead of starting a fresh independent clock.
 
-Ví dụ ngân sách 12 giây cho câu hỏi RAG:
+Example 12-second budget for a RAG question:
 
-| Công đoạn | Ngân sách tham khảo |
+| Stage | Reference budget |
 | --- | ---: |
-| Xác thực, kiểm tra scope và chuẩn bị request | 300 ms |
-| Query rewrite (nếu bật) | 800 ms |
-| Query embedding | 1.200 ms |
-| Vector retrieval và metadata filtering | 1.000 ms |
-| Reranking và chọn context | 1.500 ms |
-| Chat completion | 6.000 ms |
-| Ghép citation, serialize và trả response | 500 ms |
-| Dự phòng cho retry hoặc dao động | 700 ms |
-| **Tổng** | **12.000 ms** |
+| Authentication, scope check, and request prep | 300 ms |
+| Query rewrite (if enabled) | 800 ms |
+| Query embedding | 1,200 ms |
+| Vector retrieval and metadata filtering | 1,000 ms |
+| Reranking and context selection | 1,500 ms |
+| Chat completion | 6,000 ms |
+| Citation assembly, serialization, and response | 500 ms |
+| Buffer for retries or variance | 700 ms |
+| **Total** | **12,000 ms** |
 
-Đây là ví dụ để bắt đầu đo, không phải cấu hình mặc định. Ngân sách thực tế phải dựa trên p95/p99 latency, SLA, loại model, độ dài context và khả năng của vector store. Nếu chat model thường chiếm phần lớn thời gian, cần dành ngân sách đủ cho generation và giới hạn các bước trước đó.
+This is an example starting point for measurement, not a universal default. Actual budgets depend on p95/p99 latency, SLAs, model choice, context length, and vector store performance. When the chat model consumes most of the latency, reserve enough budget for generation and tighten earlier stages.
 
-Một số nguyên tắc phân bổ:
+Allocation principles:
 
-- Không cấp cho một stage thời gian lớn hơn phần deadline còn lại.
-- Giữ một khoảng dự phòng cho response mapping, logging quan trọng và network egress.
-- Nếu request đã tiêu hết ngân sách trước generation, trả lỗi có kiểm soát hoặc dùng fallback đã định nghĩa; không bắt đầu một model call chắc chắn không kịp hoàn thành.
-- Các stage tùy chọn như query expansion, reranking thứ hai hoặc tool call bổ sung phải bị bỏ qua khi không còn đủ ngân sách.
-- Với tác vụ ingestion dài, dùng job bất đồng bộ và deadline của job; không giữ HTTP request mở trong nhiều phút.
+- Never grant a stage more time than remains on the deadline.
+- Keep a small reserve for response mapping, essential logging, and network egress.
+- If the request exhausts its budget before generation, return a controlled error or defined fallback; never start a model call that cannot finish in time.
+- Skip optional stages like query expansion, secondary reranking, or supplemental tool calls when insufficient budget remains.
+- For long ingestion workloads, use asynchronous jobs with job deadlines rather than holding HTTP requests open for minutes.
 
 ```mermaid
 flowchart TD
-    A[Nhận request] --> B[Tạo end-to-end deadline]
-    B --> C[Xác thực và chuẩn bị]
+    A[Receive request] --> B[Create end-to-end deadline]
+    B --> C[Authenticate and prepare]
     C --> D[Query rewrite / embedding]
     D --> E[Vector retrieval]
-    E --> F[Rerank và context assembly]
-    F --> G{Còn đủ ngân sách?}
-    G -->|Không| X[Fallback hoặc timeout có kiểm soát]
-    G -->|Có| H[Chat model]
+    E --> F[Rerank and context assembly]
+    F --> G{Sufficient budget remaining?}
+    G -->|No| X[Controlled fallback or timeout]
+    G -->|Yes| H[Chat model]
     H --> I{Tool call?}
-    I -->|Có, còn ngân sách| J[Tool timeout + quyền thực thi]
+    I -->|Yes, budget left| J[Tool timeout + permission check]
     J --> H
-    I -->|Không| K[Validate, citation, serialize]
-    K --> L[Response trước deadline]
+    I -->|No| K[Validate, citations, serialize]
+    K --> L[Respond before deadline]
 ```
 
-## 3. Dùng monotonic clock để tính thời gian còn lại
+## 3. Using a Monotonic Clock for Remaining Time
 
-Không nên dùng `LocalDateTime.now()` hoặc `Instant.now()` để đo thời lượng trong cùng process vì đồng hồ hệ thống có thể được đồng bộ hoặc điều chỉnh. `System.nanoTime()` phù hợp để đo khoảng thời gian đơn điệu trong một JVM.
+Do not use `LocalDateTime.now()` or `Instant.now()` to measure elapsed durations within a process because wall clocks can jump due to NTP sync or manual adjustments. `System.nanoTime()` is suited for monotonic duration tracking inside a JVM.
 
-Một lớp deadline nhỏ có thể giữ thời điểm hết hạn theo monotonic clock:
+A small deadline class can hold expiration time on a monotonic clock:
 
 ```java
 import java.time.Duration;
@@ -113,15 +113,15 @@ public final class RequestDeadline {
 }
 ```
 
-`RequestDeadlineExceededException` là exception nghiệp vụ của ứng dụng để biểu diễn deadline đã hết. `cap()` giới hạn timeout của một stage bằng giá trị nhỏ hơn giữa stage limit và thời gian request còn lại. `canWait()` giúp retry quyết định liệu sau backoff còn đủ thời gian cho một lần thử mới hay không.
+`RequestDeadlineExceededException` is an application exception representing deadline expiration. `cap()` bounds a stage timeout to the smaller of the stage limit and remaining request time. `canWait()` helps retry logic decide whether enough time remains after backoff for another attempt.
 
-Không truyền trực tiếp giá trị `System.nanoTime()` sang process khác. Khi gọi service qua HTTP hoặc message broker, truyền deadline tuyệt đối theo giao thức đã thống nhất hoặc truyền remaining budget dạng milliseconds; service nhận phải trừ thời gian đã trôi qua, áp dụng giới hạn tối đa của chính nó và từ chối request đã hết hạn. Không tin deadline tùy ý do client cung cấp để cho phép request chạy lâu hơn policy server.
+Never pass raw `System.nanoTime()` values across processes. When calling downstream services over HTTP or a message broker, propagate an agreed absolute deadline or remaining budget in milliseconds; the receiving service must subtract elapsed transit time, enforce its own upper bound, and reject already-expired requests. Never trust arbitrary client-supplied deadlines to let requests run longer than server policy allows.
 
-## 4. Deadline phải đi qua toàn bộ RAG pipeline
+## 4. Deadlines Must Flow Through the Entire RAG Pipeline
 
-Mỗi stage nhận cùng `RequestDeadline` hoặc một abstraction tương đương. Stage không được tự tạo lại deadline mới vì như vậy sẽ làm mất thời gian đã tiêu thụ ở các bước trước.
+Every stage receives the same `RequestDeadline` or equivalent abstraction. A stage must never reset a brand-new deadline, as doing so erases time spent in earlier steps.
 
-Ví dụ service điều phối:
+Orchestration service example:
 
 ```java
 import java.time.Duration;
@@ -162,22 +162,22 @@ public class RagOrchestrator {
 }
 ```
 
-Các interface `QueryEmbedder`, `EvidenceRetriever`, `ContextReranker` và `AnswerGenerator` đại diện cho adapter của ứng dụng. Mỗi implementation phải thực sự áp dụng timeout được truyền xuống HTTP client, vector database hoặc model provider. Chỉ truyền một `Duration` qua các method mà không cấu hình timeout ở tầng I/O thì chưa tạo ra giới hạn thực tế.
+`QueryEmbedder`, `EvidenceRetriever`, `ContextReranker`, and `AnswerGenerator` represent application adapters. Each implementation must actually apply the passed timeout to its HTTP client, vector database, or model provider. Merely passing a `Duration` down method calls without configuring I/O-layer timeouts creates no real bound.
 
-Trước mỗi bước tùy chọn, kiểm tra `deadline.remaining()`. Ví dụ, nếu query rewrite mất 1,5 giây và deadline còn 500 ms, hãy bỏ qua rewrite nếu policy cho phép và dùng query gốc; không cố chạy một bước có timeout lớn hơn thời gian còn lại.
+Before every optional step, check `deadline.remaining()`. For example, if query rewrite takes 1.5 seconds and only 500 ms remain on the deadline, skip rewrite if policy allows and fall back to the original query; never launch a step whose timeout exceeds remaining time.
 
-## 5. Timeout ở model provider và Spring AI
+## 5. Timeouts in Model Providers and Spring AI
 
-Spring AI cung cấp API chung cho chat và embedding, nhưng cách cấu hình timeout/retry phụ thuộc model integration và SDK bên dưới. Không nên giả định một property dùng được giống nhau với mọi provider.
+Spring AI provides a unified API for chat and embeddings, but timeout and retry configuration depends on the underlying model integration and SDK. Never assume one property works identically across all providers.
 
-Ví dụ với OpenAI integration trong Spring AI 2.1.0, tài liệu liệt kê:
+For example, for the OpenAI integration in Spring AI 2.1.0, the documentation lists:
 
-| Property | Ý nghĩa | Default được tài liệu hóa |
+| Property | Meaning | Documented default |
 | --- | --- | ---: |
-| `spring.ai.openai.timeout` | Request timeout của OpenAI client | 60 giây |
-| `spring.ai.openai.max-retries` | Số lần retry của OpenAI SDK | 3 |
+| `spring.ai.openai.timeout` | Request timeout of the OpenAI client | 60 seconds |
+| `spring.ai.openai.max-retries` | Retry count of the OpenAI SDK | 3 |
 
-Một API RAG có deadline 12 giây không nên để request tới provider chờ 60 giây. Có thể cấu hình timeout thấp hơn phù hợp SLA:
+A RAG API with a 12-second deadline should not let provider requests hang for 60 seconds. Configure a lower timeout suited to your SLA:
 
 ```yaml
 spring:
@@ -187,71 +187,71 @@ spring:
       max-retries: 1
 ```
 
-Giá trị 5 giây và 1 retry chỉ là ví dụ. `timeout` ở đây giới hạn một request tới OpenAI client; nó không tự giới hạn toàn bộ RAG request hoặc tổng thời gian của nhiều retry. Cần đo latency thực tế và để thời gian cho embedding, retrieval, context assembly và response. Cấu hình provider SDK có thể có thêm override theo model, vì vậy hãy kiểm tra property của đúng model starter đang sử dụng.
+Five seconds and 1 retry are examples only. Here `timeout` bounds a single OpenAI client request; it does not automatically cap the entire RAG request or cumulative time across retries. Measure real latency and leave room for embedding, retrieval, context assembly, and response handling. Provider SDK settings may also have model-specific overrides, so inspect properties for your exact model starter.
 
-Spring AI cũng có nhóm property `spring.ai.retry` cho những integration dùng retry support của Spring AI. Tài liệu retry phân biệt các integration dùng `RetryTemplate` với những integration dùng retry của SDK riêng, ví dụ OpenAI Java SDK, Anthropic SDK hoặc AWS SDK. Các property `spring.ai.retry.*` không tự động điều khiển mọi provider. Với Google SDK, cách chuyển exception cũng có thể khiến retry template không nhận diện được lỗi. Hãy xem trang cấu hình của provider và version đang triển khai trước khi bật retry. [Spring AI OpenAI Chat](https://docs.spring.io/spring-ai/reference/api/chat/openai-chat.html) · [Spring AI Retry](https://docs.spring.io/spring-ai/reference/2.1-SNAPSHOT/resilience/retry.html)
+Spring AI also provides the `spring.ai.retry` property group for integrations using Spring AI's retry support. The retry documentation distinguishes integrations using `RetryTemplate` from those relying on native SDK retries, such as the OpenAI Java SDK, Anthropic SDK, or AWS SDK. The `spring.ai.retry.*` properties do not automatically control every provider. For the Google SDK, exception translation can also prevent `RetryTemplate` from recognizing transient errors. Always consult the documentation for your exact provider and version before configuring retries. [Spring AI OpenAI Chat](https://docs.spring.io/spring-ai/reference/api/chat/openai-chat.html) · [Spring AI Retry](https://docs.spring.io/spring-ai/reference/2.1-SNAPSHOT/resilience/retry.html)
 
-## 6. Timeout ở HTTP client và vector store
+## 6. Timeouts in HTTP Clients and Vector Stores
 
-Timeout của model provider không giới hạn thời gian của vector database hoặc dịch vụ nội bộ. Mỗi adapter cần có timeout riêng ở tầng transport:
+Model provider timeouts do not govern vector databases or internal services. Every adapter needs transport-level timeouts:
 
-- **Connect timeout**: tránh giữ request khi endpoint không thể kết nối.
-- **Response/read timeout**: giới hạn thời gian chờ response hoặc dữ liệu tiếp theo.
-- **Connection-pool acquisition timeout**: giới hạn thời gian chờ lấy connection từ pool.
-- **Database statement/query timeout**: giới hạn truy vấn vector hoặc metadata.
-- **Request timeout**: giới hạn tổng thời gian của một HTTP call theo khả năng client.
+- **Connect timeout**: avoids holding requests when an endpoint is unreachable.
+- **Response/read timeout**: caps how long to wait for a response or next bytes.
+- **Connection-pool acquisition timeout**: caps wait time to borrow a connection from the pool.
+- **Database statement/query timeout**: caps vector or metadata queries.
+- **Request timeout**: caps total HTTP call duration as supported by the client.
 
-Spring Framework hỗ trợ `RestClient` cho lời gọi đồng bộ và `WebClient` cho luồng reactive/non-blocking. Timeout thực tế được quyết định bởi HTTP client/request factory bên dưới; với `WebClient`, cần cấu hình connector và response timeout. `blockTimeout` của adapter chỉ giới hạn thời gian chờ khi block, không thay thế timeout ở tầng network. [Spring Framework REST Clients](https://docs.spring.io/spring-framework/reference/integration/rest-clients.html)
+Spring Framework supports `RestClient` for synchronous calls and `WebClient` for reactive/non-blocking flows. Actual timeouts are enforced by the underlying HTTP client/request factory; with `WebClient`, configure connector and response timeouts explicitly. An adapter's `blockTimeout` only limits how long blocking waits, not network-layer timeouts. [Spring Framework REST Clients](https://docs.spring.io/spring-framework/reference/integration/rest-clients.html)
 
-Không chỉ đặt timeout ở controller hoặc API gateway. Khi gateway trả 504 nhưng lời gọi embedding/chat vẫn chạy, hệ thống vẫn có thể tiêu thụ connection, thread và token. Cần kiểm tra cancellation propagation và timeout của client ở từng dependency.
+Do not place timeouts only at the controller or API gateway. When a gateway returns 504 while embedding or chat calls keep running, the system continues burning connections, threads, and tokens. Verify cancellation propagation and client timeouts across every dependency.
 
-## 7. Phân loại lỗi trước khi retry
+## 7. Classifying Errors Before Retrying
 
-Retry chỉ hữu ích khi lỗi có khả năng tự hết sau một khoảng chờ. Nếu retry lỗi do request sai, quyền bị từ chối hoặc cấu hình không hợp lệ, hệ thống chỉ lặp lại cùng một lỗi và tăng latency.
+Retries help only when an error is likely to clear after a brief wait. Retrying invalid requests, permission denials, or bad configurations simply repeats the same failure and inflates latency.
 
-| Nhóm lỗi | Ví dụ | Hành vi đề xuất |
+| Error group | Examples | Recommended behavior |
 | --- | --- | --- |
-| Lỗi mạng tạm thời | Connection reset, connection refused thoáng qua, DNS/network interruption | Retry giới hạn nếu operation an toàn và còn deadline |
-| Timeout tạm thời | Read timeout, provider không phản hồi | Có thể retry một lần nếu còn ngân sách; kiểm tra khả năng request đã được xử lý |
-| Rate limit | HTTP 429 hoặc quota throttling | Tôn trọng `Retry-After`; retry khi còn ngân sách và quota policy cho phép |
-| Provider/service unavailable | HTTP 500, 502, 503, 504 | Retry có backoff và giới hạn |
-| Lỗi client/request | HTTP 400, schema sai, input vượt giới hạn | Không retry; sửa request |
-| Authentication/authorization | HTTP 401, 403, credential hết hạn hoặc thiếu quyền | Không retry mù; xử lý credential/policy |
-| Resource không tồn tại | HTTP 404 hoặc ID sai | Thông thường không retry |
-| Lỗi nghiệp vụ | Tenant không có quyền, tài liệu bị xóa, trạng thái không hợp lệ | Không retry |
-| Hết deadline | Request budget đã hết | Dừng; không bắt đầu attempt mới |
-| Người dùng hủy | Client disconnect hoặc cancellation signal | Hủy công việc có thể hủy; không retry |
+| Transient network error | Connection reset, brief connection refused, DNS/network glitch | Limited retries if operation is safe and deadline remains |
+| Transient timeout | Read timeout, unresponsive provider | May retry once if budget permits; check whether request may already have run |
+| Rate limit | HTTP 429 or quota throttling | Honor `Retry-After`; retry when budget and quota policy allow |
+| Provider/service unavailable | HTTP 500, 502, 503, 504 | Retry with backoff and caps |
+| Client/request error | HTTP 400, bad schema, input over limit | Do not retry; fix request |
+| Authentication/authorization | HTTP 401, 403, expired credentials, missing permissions | Do not retry blindly; fix credentials/policy |
+| Missing resource | HTTP 404 or invalid ID | Normally do not retry |
+| Business/domain error | Unauthorized tenant, deleted document, invalid state | Do not retry |
+| Deadline exceeded | Request budget exhausted | Stop; do not start another attempt |
+| User cancellation | Client disconnect or cancellation signal | Cancel cancellable work; do not retry |
 
-Phân loại status code phải dựa vào contract của provider. Một số provider dùng 4xx cho rate limit hoặc quota; không bật retry cho toàn bộ 4xx. Spring AI retry support có khái niệm `TransientAiException` và `NonTransientAiException` ở các integration sử dụng `ResponseErrorHandler`; `ResourceAccessException` cũng có thể đại diện lỗi I/O như connection hoặc read timeout. Provider SDK riêng có exception type và retry policy riêng.
+Classify status codes based on the provider contract. Some providers return 4xx codes for rate limits or quotas; never enable retries blindly for all 4xx errors. Spring AI retry support defines `TransientAiException` and `NonTransientAiException` on integrations using `ResponseErrorHandler`; `ResourceAccessException` can also represent I/O errors such as connection or read timeouts. Native provider SDKs define their own exception types and retry policies.
 
-## 8. Exponential backoff, jitter và Retry-After
+## 8. Exponential Backoff, Jitter, and Retry-After
 
-Không nên retry liên tục ngay sau khi thất bại. Nếu nhiều instance cùng gặp 503 rồi retry đúng một thời điểm, chúng có thể tạo một đợt tải mới lên hệ thống đang hồi phục. Exponential backoff tăng thời gian chờ theo số lần thử; jitter thêm độ lệch ngẫu nhiên để phân tán request.
+Never retry immediately in tight loops after failure. If many instances hit 503 and retry at the exact same instant, they send a fresh wave of load into a recovering service. Exponential backoff increases wait intervals with attempt count; jitter adds random dispersion to spread requests apart.
 
-Một công thức minh họa:
+An illustrative formula:
 
 \[
 delay_n = min(maxDelay, baseDelay \times 2^{n-1}) + jitter
 \]
 
-Trong đó `n` là số lần retry sau attempt đầu. Jitter nên nằm trong một khoảng có giới hạn, ví dụ từ 0 đến một phần của backoff đã tính. Không để delay vượt `maxDelay` hoặc thời gian còn lại của request.
+Where `n` is the retry number after the initial attempt. Keep jitter bounded—for example, between 0 and a fraction of the computed backoff. Never let delay exceed `maxDelay` or the remaining request time.
 
-Với HTTP 429 hoặc 503, nếu server gửi `Retry-After`, hãy ưu tiên thời điểm server yêu cầu trong giới hạn policy của ứng dụng. Header có thể biểu diễn số giây hoặc HTTP date. Nếu thời gian chờ lớn hơn deadline còn lại, trả lỗi/fallback thay vì bỏ qua chỉ dẫn và retry sớm.
+For HTTP 429 or 503, if the server sends `Retry-After`, honor the server-requested delay within application policy bounds. The header may contain delay seconds or an HTTP date. If the requested wait exceeds remaining deadline, fail or fall back instead of ignoring the header and retrying early.
 
-Ví dụ lịch retry với base 200 ms, multiplier 2 và max 1.600 ms, chưa tính jitter:
+Example retry schedule with base 200 ms, multiplier 2, and max 1,600 ms before jitter:
 
-| Attempt | Thời gian chờ sau lỗi |
+| Attempt | Wait after failure |
 | ---: | ---: |
 | 1 | 200 ms |
 | 2 | 400 ms |
 | 3 | 800 ms |
-| 4 | 1.600 ms |
+| 4 | 1,600 ms |
 
-Backoff không phải lý do để tăng số lần thử vô hạn. Tổng thời gian gồm thời gian xử lý mỗi attempt cộng tất cả khoảng chờ phải nằm trong deadline.
+Backoff is not an excuse for unbounded retries. Total time across every attempt plus all wait intervals must fit inside the deadline.
 
-## 9. Cấu hình retry của Spring AI và giới hạn theo provider
+## 9. Spring AI Retry Configuration and Provider Scope
 
-Với integration sử dụng retry support của Spring AI, nhóm property `spring.ai.retry` có thể điều khiển số lần thử và backoff:
+For integrations using Spring AI retry support, the `spring.ai.retry` properties control attempt counts and backoff:
 
 ```yaml
 spring:
@@ -265,32 +265,32 @@ spring:
       on-client-errors: false
 ```
 
-Đoạn cấu hình chỉ áp dụng cho integration thực sự dùng Spring AI `RetryTemplate`; không coi nó là cấu hình chung cho mọi SDK. Tên `max-attempts` cũng cần đọc theo contract của implementation: một số retry API tính cả lần gọi đầu, trong khi tài liệu Spring AI mô tả `max-attempts` là số lần retry sau lần đầu ở retry template tương ứng. Hãy xác nhận số call tối đa thực tế bằng integration test hoặc log.
+This snippet applies only to integrations actually wired to Spring AI `RetryTemplate`; do not treat it as universal across all SDKs. Even the meaning of `max-attempts` must be verified against the implementation contract: some retry APIs count the initial attempt, while Spring AI documentation describes `max-attempts` as retries after the initial attempt in the corresponding template. Confirm actual maximum calls via integration tests or logs.
 
-Với OpenAI integration, cấu hình provider SDK bằng `spring.ai.openai.timeout` và `spring.ai.openai.max-retries` như phần trên. Không cộng thêm một lớp retry ở orchestrator mà không tính đến retry bên trong SDK; nếu SDK đã thử lại ba lần, outer retry thêm hai lần có thể làm số call tăng đáng kể.
+For OpenAI integrations, configure the provider SDK via `spring.ai.openai.timeout` and `spring.ai.openai.max-retries` as shown earlier. Never layer an orchestrator retry on top without accounting for SDK retries; if the SDK retries three times, two outer retries can multiply total provider calls significantly.
 
-## 10. Retry chỉ một stage, không retry lại toàn bộ RAG
+## 10. Retry Only the Failed Stage, Not the Entire RAG Pipeline
 
-Giả sử query embedding và retrieval đã hoàn thành, nhưng chat model gặp 503. Nếu retry toàn bộ method `answer()` từ đầu, ứng dụng sẽ tính lại embedding, truy vấn vector store và rerank dù các kết quả đó vẫn hợp lệ. Điều này làm tăng latency và chi phí.
+Suppose query embedding and retrieval succeeded, and then the chat model returns 503. Retrying the whole `answer()` method from scratch re-computes embeddings, re-queries the vector store, and re-runs reranking even though those intermediate results are still valid. That wastes both latency and cost.
 
-Hãy đặt retry quanh đúng lời gọi thất bại:
+Wrap retries tightly around the failing call:
 
-| Stage | Có thể retry? | Điều kiện |
+| Stage | Retryable? | Conditions |
 | --- | --- | --- |
-| Query embedding | Có | Lỗi mạng/429/5xx tạm thời; cùng query và model config |
-| Vector similarity search | Có | Truy vấn đọc, cùng filter và index snapshot |
-| Metadata lookup | Có | Read-only và nhất quán với revision cần dùng |
-| Reranker inference | Có | Model call an toàn, còn deadline |
-| Chat completion | Có giới hạn | Chưa phát response stream; tính cả chi phí request có thể đã tới provider |
-| Tool call chỉ đọc | Có giới hạn | Tool idempotent, quyền vẫn còn hiệu lực |
-| Tool call ghi/xóa/gửi | Không retry mù | Cần idempotency key, trạng thái operation và kiểm tra kết quả trước khi thử lại |
-| Promote revision hoặc publish | Không retry mù | Dùng state machine, compare-and-set và idempotency |
+| Query embedding | Yes | Transient network/429/5xx error; identical query and model config |
+| Vector similarity search | Yes | Read query, identical filters and index snapshot |
+| Metadata lookup | Yes | Read-only and consistent with target revision |
+| Reranker inference | Yes | Safe model call, deadline remaining |
+| Chat completion | Limited | Stream has not started emitting; account for potential billing if request reached provider |
+| Read-only tool call | Limited | Tool is idempotent and permissions remain valid |
+| Write/delete/send tool call | Never blindly | Requires idempotency key, operation state, and pre-retry status check |
+| Promote revision or publish | Never blindly | Use state machine, compare-and-set, and idempotency |
 
-Không retry `RequestDeadlineExceededException`, lỗi validation, authorization hoặc cancellation. Nếu một stage đã trả kết quả và stage tiếp theo thất bại, giữ kết quả hợp lệ trong phạm vi request nếu an toàn; không bắt đầu lại các stage trước.
+Never retry `RequestDeadlineExceededException`, validation errors, authorization errors, or cancellations. If an earlier stage succeeded and a downstream stage fails, keep valid intermediate results within request scope where safe rather than restarting earlier stages.
 
-## 11. Một retry executor có nhận deadline
+## 11. A Deadline-Aware Retry Executor
 
-Ví dụ sau minh họa một lớp retry đồng bộ ở cấp ứng dụng. `FailureClassifier` và `BackoffPolicy` là abstraction do ứng dụng định nghĩa để map exception của provider sang transient/permanent và tính delay. Việc tách chúng giúp không phụ thuộc một exception type duy nhất của mọi model SDK.
+The following example illustrates a synchronous application-level retry helper. `FailureClassifier` and `BackoffPolicy` are application-defined abstractions that map provider exceptions to transient/permanent categories and compute delays. Separating them avoids coupling to a single model SDK exception hierarchy.
 
 ```java
 import java.time.Duration;
@@ -364,7 +364,7 @@ public class DeadlineAwareRetryExecutor {
 }
 ```
 
-Các contract ứng dụng có thể khai báo:
+Application contracts can be declared as:
 
 ```java
 import java.time.Duration;
@@ -383,9 +383,9 @@ interface BackoffPolicy {
 }
 ```
 
-`maxAttempts = 3` trong executor này có nghĩa tối đa ba lần gọi, bao gồm lần đầu. Mỗi `TimedOperation` phải áp dụng `timeout` ở HTTP client, database driver hoặc model client; executor không thể tự dừng một I/O call nếu implementation bỏ qua tham số. Với reactive pipeline, dùng timeout/cancellation ở publisher và transport tương ứng thay cho `Thread.sleep`.
+`maxAttempts = 3` in this executor means at most three calls total, including the initial call. Every `TimedOperation` must enforce `timeout` at the HTTP client, database driver, or model client; the executor cannot abort an I/O call whose implementation ignores the parameter. In reactive pipelines, use publisher and transport timeouts/cancellations instead of `Thread.sleep`.
 
-`RequestDeadlineExceededException` và `StageCallFailedException` trong ví dụ là exception riêng của ứng dụng; có thể khai báo tối thiểu như sau:
+`RequestDeadlineExceededException` and `StageCallFailedException` in the snippet are custom application exceptions; minimal definitions look like:
 
 ```java
 final class RequestDeadlineExceededException extends RuntimeException {
@@ -401,9 +401,9 @@ final class StageCallFailedException extends RuntimeException {
 }
 ```
 
-## 12. Tránh retry amplification giữa nhiều tầng
+## 12. Avoiding Cross-Layer Retry Amplification
 
-Retry lồng nhau làm số lần gọi tăng theo tích số attempt của các tầng. Nếu API gateway retry 2 lần, orchestrator retry 3 lần và provider SDK retry 3 lần, một thao tác có thể tạo tới 18 lần gọi provider trong trường hợp xấu nhất (tùy cách đếm attempt của từng tầng).
+Nested retries multiply total calls across layers. If an API gateway retries twice, an orchestrator retries 3 times, and a provider SDK retries 3 times, a single operation can trigger up to 18 provider calls in the worst case (depending on how each layer counts attempts).
 
 ```mermaid
 flowchart TD
@@ -411,93 +411,93 @@ flowchart TD
     B --> C[Spring AI / provider SDK: 3 attempts]
     C --> D[Model provider]
     D -->|429 / 503| C
-    C -->|vẫn lỗi| B
-    B -->|vẫn lỗi| A
+    C -->|still failing| B
+    B -->|still failing| A
 ```
 
-Để tránh khuếch đại:
+To prevent amplification:
 
-- Chọn một tầng làm chủ retry cho mỗi dependency.
-- Nếu SDK đã có retry, outer layer chỉ xử lý lỗi sau khi SDK đã hết attempt; thường không cần thêm retry nhiều lần.
-- Đặt retry budget theo request hoặc dependency, ví dụ tối đa 2 retry cho model và 1 retry cho vector store.
-- Không retry ở gateway toàn bộ request RAG nếu service bên trong đã retry các dependency.
-- Dùng circuit breaker để ngăn request mới liên tục gọi dependency đang lỗi.
-- Dùng bulkhead và concurrency limit để giới hạn số request đang chờ provider.
-- Không retry khi deadline còn quá ngắn để attempt mới có cơ hội hoàn tất.
+- Designate one retry owner per dependency.
+- When an SDK handles retries, outer layers should only handle final failures after SDK attempts exhaust rather than retrying multiple times again.
+- Enforce per-request or per-dependency retry budgets, such as at most 2 model retries and 1 vector store retry.
+- Do not retry whole RAG requests at the gateway if internal services already retry dependencies.
+- Use circuit breakers to stop new requests from piling onto a failing dependency.
+- Use bulkheads and concurrency caps to limit requests waiting on a provider.
+- Never retry when remaining deadline is too short for another attempt to succeed.
 
-## 13. Circuit breaker, bulkhead và rate limit phối hợp với retry
+## 13. Combining Circuit Breakers, Bulkheads, and Rate Limits with Retries
 
-Retry phù hợp với lỗi ngắn hạn; circuit breaker phù hợp khi dependency liên tục thất bại; bulkhead giới hạn lượng công việc đồng thời; rate limiter kiểm soát tốc độ gọi theo quota. Chúng giải quyết các vấn đề khác nhau.
+Retries handle brief glitches; circuit breakers protect against sustained outages; bulkheads isolate concurrent resource usage; rate limiters enforce quotas. They solve different failure modes.
 
-| Cơ chế | Mục tiêu | Khi kích hoạt |
+| Mechanism | Goal | When triggered |
 | --- | --- | --- |
-| Timeout/deadline | Không chờ vô hạn | Một attempt hoặc toàn request vượt thời gian |
-| Retry | Vượt qua lỗi tạm thời | Lỗi được phân loại retryable và còn budget |
-| Circuit breaker | Ngừng gọi dependency đang lỗi | Tỷ lệ lỗi/thời gian chậm vượt ngưỡng |
-| Bulkhead | Cô lập tài nguyên | Đạt giới hạn concurrent call hoặc thread/connection pool |
-| Rate limiter | Tôn trọng quota | Số request vượt tốc độ cho phép |
-| Fallback | Trả kết quả suy giảm có kiểm soát | Dependency không thể phục hồi trong deadline |
+| Timeout/deadline | Prevent unbounded waiting | An attempt or overall request exceeds time budget |
+| Retry | Ride out transient glitches | Error classified as retryable and budget remains |
+| Circuit breaker | Stop calling a failing dependency | Error rate or slow-call rate crosses threshold |
+| Bulkhead | Isolate resources | Concurrent calls or thread/connection pools hit limits |
+| Rate limiter | Respect quotas | Request rate exceeds allowed pace |
+| Fallback | Return controlled degraded output | Dependency cannot recover within deadline |
 
-Fallback cho RAG có thể là trả kết quả retrieval không rerank, dùng câu trả lời đã cache còn hiệu lực hoặc thông báo tạm thời chưa thể tạo câu trả lời. Không được dùng cache quá hạn hoặc bỏ qua ACL chỉ để có response. Nếu không có fallback an toàn, trả lỗi rõ ràng.
+RAG fallbacks might include returning un-reranked retrieval results, serving a still-valid cached answer, or informing the user that generation is temporarily unavailable. Never serve expired caches or bypass ACLs just to produce a response. If no safe fallback exists, return a clear error.
 
-## 14. Xử lý retry cho từng thành phần RAG
+## 14. Retry Handling per RAG Component
 
-### Query embedding
+### Query Embedding
 
-Embedding query thường là thao tác đọc/tính toán không tạo side effect nghiệp vụ. Có thể retry lỗi mạng hoặc 429/5xx với số lần nhỏ. Giữ nguyên query, embedding model, task type và dimension trong mọi attempt. Nếu provider timeout sau khi đã xử lý request, lần retry có thể bị tính phí thêm; theo dõi request ID và usage nếu provider cung cấp.
+Query embedding is generally a side-effect-free read/compute operation. You can retry network glitches or 429/5xx errors a small number of times. Keep query text, embedding model, task type, and dimensions identical across attempts. If a provider times out after processing the request, a retry may incur additional charges; track request IDs and usage when provided.
 
-### Vector retrieval
+### Vector Retrieval
 
-Similarity search là thao tác đọc nên thường an toàn để retry. Giữ nguyên `topK`, filter tenant/ACL, index generation và revision snapshot. Không nới filter hoặc tăng `topK` vô hạn khi retry. Nếu vector store đang quá tải, circuit breaker và bulkhead có thể hữu ích hơn retry liên tục.
+Similarity search is a read operation and is typically safe to retry. Keep `topK`, tenant/ACL filters, index generation, and snapshot revision fixed. Never relax filters or expand `topK` arbitrarily on retries. If the vector store is overloaded, circuit breakers and bulkheads help more than aggressive retries.
 
 ### Reranking
 
-Reranker inference có thể retry theo policy của model provider. Tuy nhiên, nếu hết deadline, có thể bỏ reranking và dùng thứ tự retrieval ban đầu khi chất lượng cho phép. Fallback phải được đánh dấu để telemetry phân biệt kết quả có rerank và không rerank.
+Reranker inference can be retried under the model provider's policy. However, if the deadline is nearly exhausted, you can skip reranking and fall back to initial retrieval order when quality permits. Tag fallbacks in telemetry so reranked and un-reranked results stay distinguishable.
 
-### Chat completion
+### Chat Completion
 
-Chat request có thể timeout sau khi provider đã nhận và xử lý prompt. Retry có thể tạo thêm lượt inference và chi phí. Chỉ retry lỗi được xác định là tạm thời, giới hạn attempt, và cân nhắc request ID/idempotency support của provider. Không tự động retry nếu đã gửi một phần nội dung stream cho client.
+Chat requests can time out after the provider already received and processed the prompt. Retrying can generate extra inference work and cost. Retry only clearly transient errors, cap attempts, and consider provider request-ID/idempotency support. Never retry automatically once partial streamed content has been sent to the client.
 
-### Tool calling loop
+### Tool-Calling Loop
 
-Mỗi tool call có timeout riêng, nhưng tổng thời gian của toàn bộ vòng lặp vẫn dùng cùng deadline. Đặt giới hạn số vòng model-tool, timeout cho mỗi callback và giới hạn kích thước tool result. Không retry toàn bộ `ChatClient` loop khi một tool side effect đã chạy; xử lý lỗi ở callback và dùng idempotency key cho thao tác có thể lặp.
+Each tool call gets its own timeout, while the entire loop shares the request deadline. Cap model-tool iterations, per-callback timeouts, and tool output sizes. Never retry the entire `ChatClient` loop after a side-effecting tool has already run; handle errors inside the callback and require idempotency keys for repeatable actions.
 
-### Ingestion và indexing
+### Ingestion and Indexing
 
-Ingestion nên chạy bất đồng bộ theo job/batch. Retry theo từng document hoặc batch, lưu checkpoint và idempotency key. Với vector store, xác minh semantics `add`/`upsert` của adapter trước khi retry; không giả định `add` lặp ID sẽ thay thế. Ghi nhận batch thành công một phần và reconciliation để tránh duplicate hoặc thiếu chunk.
+Run ingestion asynchronously per job or batch. Retry per document or batch with saved checkpoints and idempotency keys. For vector stores, verify adapter `add`/`upsert` semantics before retrying; never assume repeating `add` with the same ID replaces cleanly. Track partially succeeded batches and reconcile to avoid duplicates or missing chunks.
 
-## 15. Streaming: first-token timeout, idle timeout và total deadline
+## 15. Streaming: First-Token Timeout, Idle Timeout, and Total Deadline
 
-Với streaming, một request có nhiều mốc thời gian:
+Streaming introduces multiple time boundaries on a single request:
 
-- **Time to first token (TTFT)**: thời gian từ khi gửi prompt đến token đầu tiên.
-- **Inter-token idle timeout**: khoảng tối đa không có token mới.
-- **Total stream deadline**: giới hạn tổng thời gian từ đầu request đến khi stream kết thúc.
+- **Time to first token (TTFT)**: elapsed time from sending the prompt until the first token arrives.
+- **Inter-token idle timeout**: maximum gap allowed without a new token.
+- **Total stream deadline**: overall limit from request start until stream completion.
 
-Một stream có thể phát token đầu tiên nhanh nhưng sau đó bị treo; hoặc phát token đều nhưng kéo dài quá SLA. Cần theo dõi cả ba giới hạn. Timeout của từng HTTP response không nhất thiết tương đương với total stream deadline.
+A stream may emit its first token quickly and then stall, or trickle tokens steadily past the SLA. Enforce all three bounds. Per-HTTP-response timeouts do not automatically equal a total stream deadline.
 
-Khi chưa gửi dữ liệu nào cho client, có thể cân nhắc retry một lỗi tạm thời. Khi đã gửi token đầu tiên, retry trong suốt sẽ làm response lặp hoặc thay đổi nội dung đã hiển thị. Lúc đó nên kết thúc stream bằng lỗi có cấu trúc, hoặc yêu cầu client khởi tạo request mới với correlation ID mới. Không ghép nội dung từ hai lần generation độc lập vào cùng một stream.
+Before any bytes reach the client, retrying a transient failure may be considered. Once the first token has been sent, transparent retries duplicate text or contradict already displayed output. At that point, terminate the stream with a structured error or ask the client to initiate a fresh request with a new correlation ID. Never splice text from two independent generations into one stream.
 
-Nếu client ngắt kết nối, hủy các stage còn có thể hủy, đóng stream và không retry. Cần kiểm tra SDK/HTTP connector có truyền cancellation xuống provider hay không; việc đóng subscription không phải lúc nào cũng hủy được một lời gọi blocking đã bắt đầu.
+If the client disconnects, cancel cancellable stages, close the stream, and do not retry. Verify whether your SDK and HTTP connector propagate cancellation down to the provider; closing a subscription does not always abort an already running blocking call.
 
-## 16. Timeout và retry cho tool có side effect
+## 16. Timeouts and Retries for Side-Effecting Tools
 
-Một tool có thể timeout sau khi hệ thống đích đã thực hiện hành động nhưng response bị mất. Ví dụ, tool `createTicket` gửi POST thành công, nhưng client nhận read timeout. Nếu retry ngay, có thể tạo ticket thứ hai.
+A tool can time out after the target system completed the action but the response was lost. For instance, a `createTicket` tool sends a POST successfully, then hits a read timeout. Retrying immediately creates a duplicate ticket.
 
-Với thao tác ghi, gửi, publish hoặc cấp quyền:
+For write, send, publish, or permission-granting operations:
 
-1. Tạo operation ID hoặc idempotency key từ request nghiệp vụ.
-2. Gửi key đó tới hệ thống đích nếu API hỗ trợ.
-3. Lưu trạng thái `PENDING`, `SUCCEEDED`, `FAILED` hoặc `UNKNOWN`.
-4. Nếu timeout trong trạng thái không rõ, kiểm tra trạng thái theo operation ID trước khi retry.
-5. Chỉ chạy lại khi hệ thống đích xác nhận thao tác chưa xảy ra hoặc endpoint có semantics idempotent.
-6. Ghi audit để phát hiện thao tác trùng và hỗ trợ reconciliation.
+1. Generate an operation ID or idempotency key from the business request.
+2. Send that key to the target system if supported by the API.
+3. Persist state: `PENDING`, `SUCCEEDED`, `FAILED`, or `UNKNOWN`.
+4. After an ambiguous timeout, query status by operation ID before retrying.
+5. Re-execute only when the target confirms the action never occurred or the endpoint guarantees idempotency.
+6. Emit audit logs to detect duplicates and support reconciliation.
 
-Không coi HTTP POST luôn không idempotent hoặc luôn idempotent; phải đọc contract endpoint. Với tool chỉ đọc, retry thường đơn giản hơn. Với tool side effect, idempotency và trạng thái operation quan trọng hơn việc tăng số lần thử.
+Never assume HTTP POST is always non-idempotent or always idempotent; read the endpoint contract. Read-only tools are usually straightforward to retry. For side-effecting tools, idempotency and operation state tracking matter far more than extra retry counts.
 
-## 17. Deadline cho service-to-service và hàng đợi
+## 17. Deadlines Across Service-to-Service Calls and Queues
 
-Trong kiến trúc nhiều service, deadline phải được truyền qua các ranh giới:
+In multi-service architectures, deadlines must cross service boundaries:
 
 ```text
 API Gateway
@@ -509,112 +509,112 @@ API Gateway
       -> Tool Service
 ```
 
-Mỗi service nhận remaining budget, áp dụng giới hạn nội bộ nhỏ hơn hoặc bằng budget đó và truyền phần còn lại cho dependency tiếp theo. Nếu service nhận request với 300 ms còn lại nhưng policy nội bộ yêu cầu tối thiểu 500 ms để xử lý, service có thể từ chối sớm thay vì xếp một công việc chắc chắn quá hạn.
+Each service receives the remaining budget, enforces an internal limit less than or equal to that budget, and forwards the remaining budget downstream. If a service receives a request with 300 ms left when its internal policy requires at least 500 ms to run, it can fail fast instead of queueing doomed work.
 
-Đối với message queue:
+For message queues:
 
-- Queue wait time cần metric và giới hạn riêng.
-- Job deadline bắt đầu từ lúc enqueue hoặc từ lúc worker nhận job theo SLA đã công bố; chọn một quy ước nhất quán.
-- Retry message phải có attempt count, next-attempt time và backoff.
-- Sau số lần retry tối đa, chuyển Dead Letter Queue (DLQ) để điều tra.
-- Dùng idempotency key theo job/document/revision để redelivery không nhân đôi dữ liệu.
-- Job đã hết hạn không nên tiếp tục gọi model hoặc ghi index; đánh dấu expired và xử lý theo policy.
+- Track and bound queue wait time separately.
+- Start job deadlines from enqueue time or worker pickup consistently with published SLAs.
+- Retry messages with attempt count, next-attempt timestamp, and backoff.
+- After max retries, route to a Dead Letter Queue (DLQ) for investigation.
+- Use idempotency keys per job/document/revision so redeliveries never duplicate data.
+- Expired jobs must not call models or update indexes; mark them expired and handle per policy.
 
-Không dùng HTTP request timeout làm deadline cho một ingestion job dài. Trả job ID cho client và cung cấp trạng thái tiến trình là mô hình phù hợp hơn.
+Never use an HTTP request timeout as the deadline for a long ingestion job. Returning a job ID and exposing progress status is the right pattern.
 
-## 18. Quan sát deadline và retry
+## 18. Observing Deadlines and Retries
 
-Không chỉ ghi một metric tổng như `rag_request_duration`. Cần đo thời gian từng stage và retry để biết latency bị tiêu ở đâu.
+Do not record only a single total metric like `rag_request_duration`. Measure stage durations and retries to pinpoint where latency is consumed.
 
-Metric gợi ý:
+Suggested metrics:
 
-| Metric | Ý nghĩa |
+| Metric | Meaning |
 | --- | --- |
-| `rag.request.duration` | Tổng thời gian từ nhận đến hoàn tất request |
-| `rag.request.deadline.remaining` | Ngân sách còn lại tại mỗi stage |
-| `rag.stage.duration` | Thời gian embedding/retrieval/rerank/generation/tool |
-| `rag.stage.timeout` | Số lần stage timeout theo dependency |
-| `rag.retry.attempts` | Số attempt theo dependency và operation |
-| `rag.retry.delay` | Thời gian backoff thực tế |
-| `rag.retry.exhausted` | Số operation hết retry budget |
-| `rag.request.deadline.exceeded` | Request hết deadline toàn luồng |
-| `rag.request.cancelled` | Request bị client hoặc upstream hủy |
-| `rag.provider.rate_limited` | Số lần nhận rate limit |
-| `rag.provider.circuit_open` | Số lần circuit breaker từ chối call |
+| `rag.request.duration` | Total time from receiving to completing a request |
+| `rag.request.deadline.remaining` | Remaining budget at each stage |
+| `rag.stage.duration` | Embedding/retrieval/rerank/generation/tool duration |
+| `rag.stage.timeout` | Stage timeouts by dependency |
+| `rag.retry.attempts` | Attempt counts by dependency and operation |
+| `rag.retry.delay` | Actual backoff sleep time |
+| `rag.retry.exhausted` | Operations exhausting retry budget |
+| `rag.request.deadline.exceeded` | Requests exceeding end-to-end deadline |
+| `rag.request.cancelled` | Requests cancelled by client or upstream |
+| `rag.provider.rate_limited` | Rate-limit responses received |
+| `rag.provider.circuit_open` | Calls rejected by open circuit breakers |
 | `rag.stream.ttft` | Time to first token |
-| `rag.stream.idle_timeout` | Số stream bị idle timeout |
+| `rag.stream.idle_timeout` | Streams terminated by idle timeout |
 
-Trong trace, tạo span cho từng stage và từng attempt, gắn `attempt`, `dependency`, `timeout_ms`, `remaining_budget_ms`, `retry_reason` và `outcome`. Không đưa prompt, tài liệu đầy đủ, API key hoặc dữ liệu cá nhân vào metric label. Với metric, tránh label cardinality cao như raw query, document ID hoặc request ID; giữ chúng trong trace/log có kiểm soát.
+In traces, emit spans per stage and per attempt, tagging `attempt`, `dependency`, `timeout_ms`, `remaining_budget_ms`, `retry_reason`, and `outcome`. Never put prompts, full documents, API keys, or personal data into metric labels. Keep high-cardinality values like raw queries, document IDs, or request IDs out of metrics; keep them in access-controlled traces and logs.
 
-Spring AI phát observation cho các thao tác model và vector store theo instrumentation tương ứng; kết hợp với Micrometer/Observation của ứng dụng để theo dõi stage orchestration, timeout và retry. Không giả định một metric Spring AI duy nhất phản ánh toàn bộ deadline RAG.
+Spring AI emits observations for model and vector store operations per its instrumentation support; combine those with application Micrometer/Observation spans to track stage orchestration, timeouts, and retries. Do not assume a single Spring AI metric captures the entire RAG deadline automatically.
 
-## 19. Kiểm thử deadline và retry
+## 19. Testing Deadlines and Retries
 
-Test cần xác nhận cả kết quả lẫn số lần gọi và thời gian thực tế. Có thể dùng mock provider, WireMock hoặc Testcontainers với dependency giả lập để tạo 429, 503, timeout và response chậm.
+Tests should verify outputs, exact call counts, and elapsed time. Use mock providers, WireMock, or Testcontainers with simulated faults to reproduce 429s, 503s, timeouts, and slow responses.
 
-| Ca kiểm thử | Fault injection | Kết quả mong đợi |
+| Test case | Fault injection | Expected outcome |
 | --- | --- | --- |
-| Request thành công nhanh | Mọi stage trả trong budget | Response hoàn tất, không retry |
-| Embedding 503 một lần | Lần đầu lỗi, lần hai thành công | Retry đúng số lần, không chạy lại stage trước |
-| Embedding 400 | Request không hợp lệ | Không retry |
-| Provider trả 429 + Retry-After | Server yêu cầu chờ | Tôn trọng delay nếu còn deadline; nếu không thì fail/fallback |
-| Chat read timeout | Provider không trả kịp | Retry theo policy và budget; không vượt deadline |
-| Vector search chậm | Stage vượt giới hạn | Hủy/timeout search, không tiếp tục rerank |
-| Nhiều stage đều chậm | Mỗi stage dưới local timeout nhưng tổng vượt | End-to-end deadline vẫn dừng request |
-| Backoff vượt remaining budget | Retry delay cộng attempt tối thiểu lớn hơn thời gian còn lại | Không ngủ và không bắt đầu attempt mới |
-| Retry amplification | SDK và orchestrator đều cấu hình retry | Test xác minh số provider call tối đa theo policy |
-| Circuit open | Dependency liên tục lỗi | Từ chối nhanh hoặc fallback, không tiếp tục retry |
-| Client cancellation | Client disconnect | Không retry; hủy công việc còn có thể hủy |
-| Streaming lỗi sau token đầu | Provider stream bị ngắt giữa chừng | Không tự nối một generation mới vào stream cũ |
-| Tool POST timeout sau commit | Hệ thống đích đã ghi nhưng response mất | Query operation state/idempotency key; không tạo bản ghi thứ hai |
-| Ingestion batch lỗi một phần | Worker chết sau một batch | Retry/reconcile theo checkpoint, không duplicate chunk |
-| Queue job hết hạn | Worker nhận job sau deadline | Không gọi model hoặc ghi index; đánh dấu expired/DLQ |
+| Fast successful request | All stages respond within budget | Response completes with zero retries |
+| Single embedding 503 | First fails, second succeeds | Retries expected count without rerunning earlier stages |
+| Embedding 400 | Invalid request | No retries |
+| Provider returns 429 + `Retry-After` | Server asks to wait | Honors delay if budget allows; otherwise fails/falls back |
+| Chat read timeout | Provider responds too slowly | Retries per policy and budget without exceeding deadline |
+| Slow vector search | Stage exceeds cap | Cancels/times out search without continuing to rerank |
+| Multiple slow stages | Each under local timeout, sum exceeds | End-to-end deadline halts the request |
+| Backoff exceeds remaining budget | Retry delay + minimum attempt exceeds remaining time | Does not sleep or start another attempt |
+| Retry amplification | Both SDK and orchestrator configure retries | Test verifies max total provider calls obey policy |
+| Circuit open | Dependency fails continuously | Fails fast or falls back without retrying |
+| Client cancellation | Client disconnects | No retries; cancels cancellable work |
+| Stream fails after first token | Provider stream drops mid-response | Does not splice a second generation into the old stream |
+| Side-effecting tool POST timeout after commit | Target committed, response lost | Checks operation state / idempotency key; no duplicate record |
+| Partial ingestion batch failure | Worker crashes after one batch | Resumes/reconciles from checkpoint without duplicate chunks |
+| Expired queue job | Worker picks up job past deadline | Skips model calls and indexing; marks expired / moves to DLQ |
 
-### Kiểm thử tổng thời gian
+### Testing Total Elapsed Time
 
-Ví dụ request có deadline 2 giây, embedding mất 700 ms, retrieval mất 700 ms và chat model dự kiến mất 1 giây. Từng stage có thể chưa chạm timeout riêng, nhưng tổng đã vượt 2 giây. Test phải assert deadline toàn luồng chặn generation hoặc hủy request trước khi vượt budget, thay vì chỉ assert từng stage không quá timeout.
+For example, give a request a 2-second deadline where embedding takes 700 ms, retrieval takes 700 ms, and the chat model would take 1 second. No individual stage hits its own timeout, yet their sum exceeds 2 seconds. Tests must assert that the end-to-end deadline blocks generation or aborts the request before overflowing the budget, rather than only asserting per-stage timeouts.
 
-### Kiểm thử số lần gọi
+### Testing Call Counts
 
-Đếm số lần provider bị gọi ở mock server. Khi cấu hình `maxAttempts = 3` ở một lớp, xác nhận số lần tối đa bao gồm lần đầu là 3. Nếu SDK có retry riêng, test end-to-end cần đếm số HTTP request thực tế để phát hiện lớp retry lồng nhau.
+Count actual provider invocations on the mock server. When configuring `maxAttempts = 3` at one layer, assert total calls including the first attempt equal 3. When an SDK has built-in retries, end-to-end tests must count actual HTTP requests to catch accidental stacked retries.
 
-## 20. Failure mode và cách xử lý
+## 20. Failure Modes and Remedies
 
-| Hiện tượng | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | Remedy |
 | --- | --- | --- |
-| API trả 504 nhưng model vẫn chạy | Gateway timeout không hủy provider call | Cấu hình timeout SDK/transport và truyền cancellation/deadline |
-| Tổng request vượt SLA dù từng stage không timeout | Timeout độc lập cộng dồn | Dùng chung end-to-end deadline và stage budget |
-| Retry liên tục khi request sai | Retry tất cả exception hoặc toàn bộ 4xx | Phân loại transient/permanent và chỉ retry lỗi được phép |
-| 429 tiếp tục tăng | Retry ngay, bỏ qua Retry-After | Tôn trọng header, backoff+jitter và rate limiter |
-| Chi phí model tăng khi provider chậm | Retry ở nhiều tầng | Chọn một retry owner, đặt retry budget và đo số HTTP call |
-| Chat model bị gọi lại dù retrieval đã thành công | Retry toàn bộ orchestrator | Retry riêng stage thất bại |
-| Tool ghi dữ liệu bị chạy hai lần | Timeout sau khi side effect đã commit | Idempotency key và kiểm tra operation state |
-| Stream trả nội dung lặp | Retry sau khi token đã gửi | Chỉ retry trước token đầu; sau đó kết thúc stream có kiểm soát |
-| Thread pool bị cạn | Blocking call không timeout hoặc không giải phóng | Transport timeout, bulkhead và bounded executor |
-| Job ingestion treo trong queue | Không có queue deadline hoặc max retry | Job expiry, attempt budget và DLQ |
-| Retry hết hạn nhưng vẫn bắt đầu attempt | Backoff không kiểm tra remaining budget | Kiểm tra `canWait` trước khi sleep và tính timeout attempt theo deadline |
+| API returns 504 yet model keeps running | Gateway timeout does not abort provider call | Configure SDK/transport timeouts and propagate cancellation/deadlines |
+| Total request exceeds SLA despite no stage timeouts | Independent timeouts stack up | Share an end-to-end deadline and per-stage budgets |
+| Continuous retries on bad requests | Retrying all exceptions or all 4xx | Classify transient vs. permanent errors and retry only allowed errors |
+| 429s keep escalating | Immediate retries ignoring `Retry-After` | Honor header, apply backoff + jitter, and rate-limit |
+| Model costs surge when provider slows | Retries stacked across layers | Pick one retry owner, cap retry budgets, and count HTTP calls |
+| Chat model triggers full RAG rerun | Retrying entire orchestrator | Retry only the failing stage |
+| Data-writing tool runs twice | Timeout after side effect committed | Use idempotency keys and check operation state |
+| Stream emits duplicated text | Retried after first token went out | Retry only before first token; terminate cleanly afterward |
+| Thread pool exhaustion | Blocking calls lack timeouts or release | Enforce transport timeouts, bulkheads, and bounded executors |
+| Ingestion jobs stuck in queue | Missing queue deadlines or max retries | Enforce job expiry, attempt budgets, and DLQs |
+| Attempt starts after deadline expired | Backoff ignores remaining budget | Check `canWait` before sleeping and cap attempt timeout by deadline |
 
-## 21. Quy trình triển khai đề xuất
+## 21. Recommended Implementation Workflow
 
-1. Đo latency p50/p95/p99 của từng stage trên dữ liệu và tải thực tế.
-2. Xác định end-to-end SLA cho API hỏi đáp và deadline riêng cho ingestion job.
-3. Tạo deadline tại ingress bằng monotonic clock và truyền remaining budget giữa các stage.
-4. Cấu hình connect/read/request timeout ở HTTP client, database driver và model SDK.
-5. Phân loại lỗi transient/permanent theo provider contract; không retry validation, authorization hoặc cancellation.
-6. Chọn một retry owner cho mỗi dependency; đặt max attempts, exponential backoff, jitter, Retry-After và retry budget.
-7. Trước mỗi retry, kiểm tra remaining deadline và ngân sách tối thiểu cho attempt kế tiếp.
-8. Retry riêng stage lỗi; không chạy lại toàn bộ RAG pipeline nếu không cần.
-9. Dùng idempotency cho tool side effect và ingestion mutation; không retry mù thao tác ghi.
-10. Phối hợp circuit breaker, bulkhead, rate limiter và fallback an toàn.
-11. Với streaming, đo TTFT, idle timeout và total deadline; không retry sau khi đã phát nội dung.
-12. Ghi trace/metric theo stage và attempt; kiểm thử fault injection, số lần gọi và deadline tổng.
+1. Measure p50/p95/p99 latency per stage under realistic data and load.
+2. Define end-to-end SLAs for Q&A APIs and separate deadlines for ingestion jobs.
+3. Initialize deadlines at ingress using a monotonic clock and propagate remaining budget across stages.
+4. Configure connect/read/request timeouts on HTTP clients, database drivers, and model SDKs.
+5. Classify transient vs. permanent failures per provider contract; never retry validation, authorization, or cancellations.
+6. Assign a single retry owner per dependency; set max attempts, exponential backoff, jitter, `Retry-After` handling, and retry budgets.
+7. Before every retry, verify remaining deadline and minimum budget for the next attempt.
+8. Retry only the failing stage; avoid re-running the whole RAG pipeline unnecessarily.
+9. Enforce idempotency for side-effecting tools and ingestion mutations; never retry writes blindly.
+10. Combine circuit breakers, bulkheads, rate limiters, and safe fallbacks.
+11. For streaming, enforce TTFT, idle timeout, and total deadline; never retry after emitting content.
+12. Record stage/attempt traces and metrics; test with fault injection, call-count assertions, and overall deadlines.
 
-Giới hạn thời gian toàn luồng cùng retry có điều kiện giúp RAG duy trì khả năng phản hồi khi một dependency chậm hoặc gặp lỗi tạm thời. Deadline ngăn thời gian các stage cộng dồn vô hạn; retry có backoff giúp vượt qua lỗi thoáng qua mà không khuếch đại tải; idempotency bảo vệ các thao tác có side effect. Khi ba yếu tố này được thiết kế cùng nhau, hệ thống có thể dừng đúng lúc, thử lại đúng trường hợp và giữ chi phí trong giới hạn dự kiến.
+End-to-end deadlines paired with conditional retries keep RAG responsive when dependencies slow down or fail transiently. Deadlines stop stage latencies from piling up unboundedly; backed-off retries ride out brief glitches without amplifying load; idempotency protects side-effecting operations. When designed together, these three controls let the system stop on time, retry only the right failures, and keep costs within expected bounds.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring AI 2.1.0 — OpenAI Chat](https://docs.spring.io/spring-ai/reference/api/chat/openai-chat.html): `spring.ai.openai.timeout`, `spring.ai.openai.max-retries` và các cấu hình provider.
-- [Spring AI — Retry](https://docs.spring.io/spring-ai/reference/2.1-SNAPSHOT/resilience/retry.html): khác biệt giữa Spring AI `RetryTemplate` và retry của provider SDK; exception transient/non-transient và backoff.
-- [Spring Framework — REST Clients](https://docs.spring.io/spring-framework/reference/integration/rest-clients.html): `RestClient`, `WebClient`, HTTP client adapter và timeout của underlying client.
-- [Resilience4j — Retry](https://resilience4j.readme.io/docs/retry): max attempts, exception/result predicates, ignored exceptions và interval/backoff policy.
-- [Resilience4j — TimeLimiter](https://resilience4j.readme.io/docs/timeout): giới hạn thời gian thực thi cho `Future`/`CompletionStage`; cần kết hợp với timeout ở transport để hủy I/O thực sự.
+- [Spring AI 2.1.0 — OpenAI Chat](https://docs.spring.io/spring-ai/reference/api/chat/openai-chat.html): `spring.ai.openai.timeout`, `spring.ai.openai.max-retries`, and provider settings.
+- [Spring AI — Retry](https://docs.spring.io/spring-ai/reference/2.1-SNAPSHOT/resilience/retry.html): differences between Spring AI `RetryTemplate` and native provider SDK retries; transient/non-transient exceptions and backoff.
+- [Spring Framework — REST Clients](https://docs.spring.io/spring-framework/reference/integration/rest-clients.html): `RestClient`, `WebClient`, HTTP client adapters, and underlying client timeouts.
+- [Resilience4j — Retry](https://resilience4j.readme.io/docs/retry): max attempts, exception/result predicates, ignored exceptions, and interval/backoff policies.
+- [Resilience4j — TimeLimiter](https://resilience4j.readme.io/docs/timeout): execution time limits for `Future`/`CompletionStage`; must be paired with transport timeouts to genuinely abort I/O.

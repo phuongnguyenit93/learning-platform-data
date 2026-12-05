@@ -1,20 +1,20 @@
-# Đọc dependency giữa các ApplicationModule
+# Reading Dependencies Between `ApplicationModule` Instances
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích ý nghĩa và **chiều của một dependency** giữa hai application module trong Spring Modulith.
-- Lấy các phụ thuộc **trực tiếp** và **bắc cầu** từ một `ApplicationModule` bằng `getDirectDependencies(...)` và `getAllDependencies(...)`.
-- Dùng `ApplicationModuleDependencies` để xem danh sách module đích, kiểm tra sự tồn tại của một phụ thuộc và truy ngược đến kiểu Java tạo ra phụ thuộc đó.
-- Phân loại phụ thuộc theo `DependencyType`, nhận diện trường hợp gọi service, tham chiếu entity và lắng nghe sự kiện.
-- Kết hợp báo cáo phụ thuộc với `ApplicationModules.verify()`, quy tắc `allowedDependencies` và kiểm thử JUnit trong CI để ngăn vi phạm ranh giới hoặc hồi quy kiến trúc.
+- Explain the meaning and **direction of a dependency** between two application modules in Spring Modulith.
+- Retrieve **direct** and **transitive** dependencies from an `ApplicationModule` using `getDirectDependencies(...)` and `getAllDependencies(...)`.
+- Use `ApplicationModuleDependencies` to inspect the list of target modules, check whether a dependency exists, and trace back to the Java types that create the dependency.
+- Classify dependencies by `DependencyType`, recognizing service calls, entity references, and event listeners.
+- Combine dependency reporting with `ApplicationModules.verify()`, `allowedDependencies` rules, and JUnit tests in CI to prevent boundary violations or architectural regressions.
 
-Bài học thuộc chương **ApplicationModules** của `SPRING_MODULITH_VERIFICATION_TESTING`. Kết quả đọc dependency là **mô hình phụ thuộc tĩnh** được phát hiện từ mã nguồn. Nó giúp hiểu chiều liên kết và khoanh vùng vấn đề kiến trúc, nhưng không tự xác nhận việc truyền sự kiện, truy cập cơ sở dữ liệu hay tích hợp với hệ thống ngoài khi ứng dụng đang chạy.
+This lesson belongs to the **ApplicationModules** chapter of `SPRING_MODULITH_VERIFICATION_TESTING`. Dependency inspection results represent a **static dependency model** detected from source code. It helps clarify coupling direction and isolate architectural issues, but it does not by itself verify event delivery, database access, or external system integrations at runtime.
 
-## 1. Dependency giữa hai module nghĩa là gì?
+## 1. What Does a Dependency Between Two Modules Mean?
 
-Giả sử module `checkout` sử dụng một interface `InventoryReservation` được công bố bởi module `inventory`:
+Suppose the `checkout` module uses an `InventoryReservation` interface exposed by the `inventory` module:
 
 ```java
 // com.example.store.checkout.internal.CheckoutService
@@ -31,24 +31,24 @@ class CheckoutService {
 }
 ```
 
-Spring Modulith có thể nhận diện **`checkout → inventory`**, vì kiểu thuộc `checkout` tham chiếu đến kiểu do `inventory` sở hữu. Mũi tên có nghĩa:
+Spring Modulith can detect **`checkout → inventory`**, because a type belonging to `checkout` references a type owned by `inventory`. The arrow means:
 
-> **Module nguồn** cần biết một kiểu/hợp đồng của **module đích**.
+> **The source module** needs to know about a type/contract belonging to **the target module**.
 
-Đừng đọc ngược mũi tên. Nếu `checkout` gọi API của `inventory`, điều đó không có nghĩa `inventory` phụ thuộc vào `checkout`.
+Do not read the arrow backwards. If `checkout` calls `inventory`'s API, that does not mean `inventory` depends on `checkout`.
 
-| Thuật ngữ | Ý nghĩa | Ví dụ |
+| Term | Meaning | Example |
 | --- | --- | --- |
-| Module nguồn (*source*) | Module chứa kiểu tạo ra tham chiếu | `checkout` |
-| Module đích (*target*) | Module sở hữu kiểu bị tham chiếu | `inventory` |
-| Phụ thuộc trực tiếp | Có tham chiếu từ kiểu trong nguồn sang kiểu trong đích | `CheckoutService → InventoryReservation` |
-| Phụ thuộc bắc cầu | Đích lại phụ thuộc module thứ ba; có đường đi qua nhiều module | `checkout → inventory → catalog` |
+| Source module (*source*) | Module containing the type that creates the reference | `checkout` |
+| Target module (*target*) | Module owning the referenced type | `inventory` |
+| Direct dependency | A reference from a type in the source to a type in the target | `CheckoutService → InventoryReservation` |
+| Transitive dependency | The target depends on a third module; there is a path across multiple modules | `checkout → inventory → catalog` |
 
-Một module có thể có **nhiều tham chiếu Java** tới cùng một module đích. Vì thế cần phân biệt số lượng *cạnh phụ thuộc ở mức Java* với số lượng *module đích duy nhất*.
+One module can have **multiple Java references** to the same target module. Therefore, it is important to distinguish the number of *Java-level dependency edges* from the number of *unique target modules*.
 
-## 2. Ví dụ xuyên suốt: hệ thống bán hàng
+## 2. Running Example: E-Commerce System
 
-Xét ứng dụng `com.example.store`:
+Consider the `com.example.store` application:
 
 ```text
 src/main/java/com/example/store/
@@ -69,22 +69,22 @@ src/main/java/com/example/store/
         └── OrderNotificationListener.java
 ```
 
-Theo quy ước phát hiện mặc định, `catalog`, `inventory`, `checkout` và `notifications` là các application module ngang hàng. Trong ví dụ:
+Under the default detection convention, `catalog`, `inventory`, `checkout`, and `notifications` are sibling application modules. In this example:
 
-- `checkout` cần interface `InventoryReservation` của `inventory`.
-- `inventory` cần interface `ProductCatalog` của `catalog`.
-- `notifications` lắng nghe sự kiện `OrderPlaced` do `checkout` công bố.
+- `checkout` requires the `InventoryReservation` interface from `inventory`.
+- `inventory` requires the `ProductCatalog` interface from `catalog`.
+- `notifications` listens to the `OrderPlaced` event published by `checkout`.
 
 ```mermaid
 flowchart LR
-    N["notifications"] -->|"lắng nghe OrderPlaced"| C["checkout"]
-    C -->|"dùng InventoryReservation"| I["inventory"]
-    I -->|"dùng ProductCatalog"| P["catalog"]
+    N["notifications"] -->|"listens to OrderPlaced"| C["checkout"]
+    C -->|"uses InventoryReservation"| I["inventory"]
+    I -->|"uses ProductCatalog"| P["catalog"]
 ```
 
-**Đọc sơ đồ:** `checkout` có phụ thuộc trực tiếp vào `inventory` và đường phụ thuộc bắc cầu tới `catalog`. `notifications` phụ thuộc vào **kiểu sự kiện** `OrderPlaced` của `checkout`. Đó không có nghĩa `checkout` phải import hoặc gọi `notifications`.
+**Reading the diagram:** `checkout` has a direct dependency on `inventory` and a transitive dependency path to `catalog`. `notifications` depends on `checkout`'s **event type** `OrderPlaced`. That does not mean `checkout` has to import or call `notifications`.
 
-### Tạo lớp ứng dụng làm điểm quét
+### Creating the Application Class as the Scan Entry Point
 
 ```java
 // src/main/java/com/example/store/StoreApplication.java
@@ -102,7 +102,7 @@ public class StoreApplication {
 }
 ```
 
-Với lớp ở package gốc `com.example.store`, có thể tạo mô hình kiến trúc:
+With a class in the root package `com.example.store`, you can build the architectural model:
 
 ```java
 import org.springframework.modulith.core.ApplicationModules;
@@ -111,11 +111,11 @@ ApplicationModules modules =
         ApplicationModules.of(StoreApplication.class);
 ```
 
-Việc đọc `ApplicationModules` không cần khởi động Spring context. Khi chạy mã trong test JUnit, không cần gắn `@SpringBootTest` chỉ để truy vấn dependency.
+Reading `ApplicationModules` does not require starting a Spring context. When running code in a JUnit test, you do not need `@SpringBootTest` just to query dependencies.
 
-## 3. Tạo vài dependency có chủ đích
+## 3. Creating Several Intentional Dependencies
 
-### Từ `checkout` sang `inventory`
+### From `checkout` to `inventory`
 
 ```java
 // com.example.store.inventory.InventoryReservation
@@ -148,9 +148,9 @@ class CheckoutService {
 }
 ```
 
-Đây là phụ thuộc thông qua API công khai của module `inventory`. Một triển khai của interface có thể nằm trong `inventory.internal`; `checkout` không cần biết tên triển khai hoặc repository.
+This is a dependency through the `inventory` module's public API. An implementation of the interface can reside in `inventory.internal`; `checkout` does not need to know the implementation class name or repository.
 
-### Từ `inventory` sang `catalog`
+### From `inventory` to `catalog`
 
 ```java
 // com.example.store.catalog.ProductCatalog
@@ -183,9 +183,9 @@ class InventoryService {
 }
 ```
 
-Tham chiếu trên tạo `inventory → catalog`. Vì vậy có đường đi `checkout → inventory → catalog`, dù mã của `checkout` **không import** `ProductCatalog`.
+The reference above creates `inventory → catalog`. Hence there is a path `checkout → inventory → catalog`, even though code in `checkout` **does not import** `ProductCatalog`.
 
-### Từ `notifications` sang `checkout` thông qua sự kiện
+### From `notifications` to `checkout` via an Event
 
 ```java
 // com.example.store.checkout.OrderPlaced
@@ -212,11 +212,11 @@ class OrderNotificationListener {
 }
 ```
 
-Đối tượng sự kiện được khai báo trong `checkout`, còn listener thuộc `notifications`. Vì listener tham chiếu kiểu `OrderPlaced`, mũi tên kiến trúc là **`notifications → checkout`**. Việc sự kiện được phát hoặc listener có chạy thành công hay không phải kiểm tra bằng bài test hành vi riêng.
+The event object is declared in `checkout`, while the listener belongs to `notifications`. Because the listener references the `OrderPlaced` type, the architectural arrow is **`notifications → checkout`**. Whether the event is actually published or the listener runs successfully must be checked by a separate behavioral test.
 
-## 4. Đọc các module đích phụ thuộc trực tiếp
+## 4. Reading Direct Target Modules
 
-API chính của bài học:
+The primary API of this lesson:
 
 ```java
 ApplicationModules modules =
@@ -227,9 +227,9 @@ var checkout = modules.getModuleByName("checkout").orElseThrow();
 var direct = checkout.getDirectDependencies(modules);
 ```
 
-`getDirectDependencies(modules)` trả về `ApplicationModuleDependencies`, **không phải** một `List<String>`. Tập hợp này mô tả các phụ thuộc thực tế được phát hiện từ các kiểu trong `checkout` tới kiểu của module khác.
+`getDirectDependencies(modules)` returns `ApplicationModuleDependencies`, **not** a `List<String>`. This collection describes the actual dependencies detected from types in `checkout` to types in other modules.
 
-Để chỉ lấy **module đích duy nhất**, dùng `uniqueModules()`:
+To retrieve only **unique target modules**, use `uniqueModules()`:
 
 ```java
 checkout.getDirectDependencies(modules)
@@ -239,15 +239,15 @@ checkout.getDirectDependencies(modules)
         .forEach(System.out::println);
 ```
 
-Đầu ra mong đợi của kịch bản chỉ có một quan hệ từ `checkout`:
+Expected output for the scenario with a single relationship from `checkout`:
 
 ```text
 inventory
 ```
 
-Trong ứng dụng thực, kết quả phụ thuộc mã đã được biên dịch, phạm vi module và loại tham chiếu mà thư viện phát hiện. Nếu có thêm tham chiếu từ `checkout` tới module khác, danh sách sẽ rộng hơn.
+In a real application, the result depends on compiled code, module scope, and the reference types detected by the library. If `checkout` adds references to other modules, the list will expand.
 
-### Liệt kê bảng phụ thuộc trực tiếp của toàn ứng dụng
+### Listing the Direct Dependency Table for the Whole Application
 
 ```java
 package com.example.store;
@@ -283,7 +283,7 @@ class DependencyInventoryTests {
 }
 ```
 
-Kết quả minh họa:
+Illustrative result:
 
 ```text
 catalog -> []
@@ -292,13 +292,13 @@ inventory -> [catalog]
 notifications -> [checkout]
 ```
 
-Đây là **bảng các cạnh trực tiếp**, tương đương sơ đồ ở mục 2. `catalog -> []` có nghĩa là mô hình hiện không thấy phụ thuộc từ `catalog` sang module khác trong phạm vi đang xét; nó không khẳng định `catalog` không gọi bất kỳ thư viện ngoài nào.
+This is the **table of direct edges**, equivalent to the diagram in section 2. `catalog -> []` means the model currently sees no dependencies from `catalog` to other modules within the analyzed scope; it does not assert that `catalog` calls no external libraries.
 
-> Không nên kiểm thử bằng cách so sánh nguyên chuỗi `toString()` của `ApplicationModuleDependencies`. Dùng các phương thức API để lấy ID hoặc thông tin kiểu, rồi sắp xếp khi cần một báo cáo ổn định.
+> Do not write tests by comparing the entire `toString()` string of `ApplicationModuleDependencies`. Use the API methods to extract IDs or type details, and sort when a deterministic report is needed.
 
-## 5. Đọc phụ thuộc bắc cầu
+## 5. Reading Transitive Dependencies
 
-Trong chuỗi:
+In the chain:
 
 ```mermaid
 flowchart LR
@@ -306,9 +306,9 @@ flowchart LR
     I --> P["catalog"]
 ```
 
-`checkout → inventory` là phụ thuộc **trực tiếp**. `checkout → catalog` là quan hệ **bắc cầu** qua `inventory`; nó không nhất thiết được biểu diễn bằng một câu lệnh `import` trong package `checkout`.
+`checkout → inventory` is a **direct** dependency. `checkout → catalog` is a **transitive** relationship through `inventory`; it is not necessarily represented by an `import` statement in the `checkout` package.
 
-So sánh hai API:
+Compare the two APIs:
 
 ```java
 var checkout = modules.getModuleByName("checkout").orElseThrow();
@@ -329,7 +329,7 @@ all.uniqueModules()
         .forEach(System.out::println);
 ```
 
-Với các tham chiếu ở mục 3, kết quả minh họa là:
+With the references from section 3, the illustrative output is:
 
 ```text
 Direct:
@@ -339,26 +339,26 @@ catalog
 inventory
 ```
 
-| Nhu cầu | API | Ý nghĩa |
+| Need | API | Meaning |
 | --- | --- | --- |
-| Xem các module có tham chiếu trực tiếp từ nguồn | `getDirectDependencies(modules)` | Những cạnh xuất phát trực tiếp từ module nguồn |
-| Xem toàn bộ module có thể đi tới theo các cạnh | `getAllDependencies(modules)` | Bao gồm module đích trực tiếp và bắc cầu |
-| Chỉ xem một bước hoặc toàn bộ đường phụ thuộc theo độ sâu | `getDependencies(modules, DependencyDepth.IMMEDIATE/ALL, ...)` | Kiểm soát độ sâu truy vấn |
+| View modules directly referenced from the source | `getDirectDependencies(modules)` | Edges originating directly from the source module |
+| View all modules reachable along dependency edges | `getAllDependencies(modules)` | Includes both direct and transitive target modules |
+| View only one hop or the full dependency path by depth | `getDependencies(modules, DependencyDepth.IMMEDIATE/ALL, ...)` | Control query depth |
 
-Các API trên có từ những phiên bản Spring Modulith có mô hình `ApplicationModuleDependencies` tương ứng; cần dùng Javadoc đúng phiên bản của dự án. Với **Spring Modulith 1.3 trở lên**, ưu tiên `getDirectDependencies` và `getAllDependencies` thay cho overload `getDependencies(modules, DependencyType...)` đã bị deprecate.
+The APIs above exist in Spring Modulith versions with the corresponding `ApplicationModuleDependencies` model; consult the Javadoc for your project's exact version. For **Spring Modulith 1.3 and above**, prefer `getDirectDependencies` and `getAllDependencies` over the deprecated `getDependencies(modules, DependencyType...)` overload.
 
-**Lưu ý:** Phụ thuộc bắc cầu dùng cho việc hiểu đường đi kiến trúc. Không thể chỉ dựa vào `getAllDependencies()` để khẳng định module nguồn có import kiểu của tất cả module được liệt kê. Muốn xác định lỗi ở cạnh nào, hãy quay lại các phụ thuộc trực tiếp và thông tin kiểu nguồn/đích.
+**Note:** Transitive dependencies are useful for understanding architectural paths. You cannot rely on `getAllDependencies()` alone to claim that the source module imports types from every listed module. To pinpoint which edge causes an error, go back to direct dependencies and source/target type details.
 
-## 6. Đọc từng cạnh cụ thể: lớp nào phụ thuộc lớp nào?
+## 6. Inspecting Individual Edges: Which Class Depends on Which Class?
 
-`ApplicationModuleDependencies.stream()` trả về luồng các `ApplicationModuleDependency`. Mỗi phần tử cung cấp:
+`ApplicationModuleDependencies.stream()` returns a stream of `ApplicationModuleDependency`. Each element provides:
 
-- `getSourceType()`: kiểu Java trong module nguồn đang tạo phụ thuộc.
-- `getTargetType()`: kiểu Java bị tham chiếu.
-- `getTargetModule()`: application module sở hữu kiểu đích.
-- `getDependencyType()`: loại phụ thuộc theo phân loại của Spring Modulith.
+- `getSourceType()`: the Java type in the source module creating the dependency.
+- `getTargetType()`: the referenced Java type.
+- `getTargetModule()`: the application module owning the target type.
+- `getDependencyType()`: the dependency kind according to Spring Modulith's classification.
 
-Đoạn test sau in từng cạnh một cách rõ ràng:
+The following test prints each edge clearly:
 
 ```java
 package com.example.store;
@@ -390,15 +390,15 @@ class DetailedDependencyTests {
 }
 ```
 
-Một dòng kết quả có thể tương tự:
+A result line might look like:
 
 ```text
 com.example.store.checkout.internal.CheckoutService -> com.example.store.inventory.InventoryReservation | module=inventory | type=USES_COMPONENT
 ```
 
-Đây là **minh họa**, không phải chuỗi đầu ra cố định. Tùy cấu trúc mã và cách ArchUnit thu thập tham chiếu, có thể có nhiều dòng tới một kiểu/module hoặc các loại quan hệ khác nhau. Phân tích thông tin `sourceType`/`targetType` giúp tìm ra vị trí mã cần sửa nhanh hơn việc chỉ nhìn tên module.
+This is an **illustration**, not a fixed output string. Depending on code structure and how ArchUnit collects references, there may be multiple lines targeting one type/module or different relationship kinds. Analyzing `sourceType`/`targetType` information helps locate the code to fix faster than looking only at module names.
 
-### Kiểm tra nhanh một phụ thuộc có tồn tại không
+### Quickly Checking Whether a Dependency Exists
 
 ```java
 var direct = checkout.getDirectDependencies(modules);
@@ -406,24 +406,24 @@ var direct = checkout.getDirectDependencies(modules);
 boolean needsInventory = direct.containsModuleNamed("inventory");
 boolean needsCatalogDirectly = direct.containsModuleNamed("catalog");
 
-System.out.println(needsInventory);      // true trong ví dụ
-System.out.println(needsCatalogDirectly); // false trong ví dụ
+System.out.println(needsInventory);      // true in this example
+System.out.println(needsCatalogDirectly); // false in this example
 ```
 
-`containsModuleNamed(...)` kiểm tra một module đích có trong tập phụ thuộc hay không. Hãy gọi trên `direct` khi muốn hỏi về **phụ thuộc trực tiếp**; nếu gọi trên `checkout.getAllDependencies(modules)`, `catalog` có thể xuất hiện do đường bắc cầu.
+`containsModuleNamed(...)` checks whether a target module is present in the dependency set. Call it on `direct` when asking about **direct dependencies**; if called on `checkout.getAllDependencies(modules)`, `catalog` may appear due to the transitive path.
 
-## 7. Lọc dependency theo `DependencyType`
+## 7. Filtering Dependencies by `DependencyType`
 
-Spring Modulith phân biệt các loại tham chiếu để phục vụ quan sát và kiểm thử module:
+Spring Modulith distinguishes reference kinds to support module observation and testing:
 
-| `DependencyType` | Ý nghĩa | Ví dụ điển hình |
+| `DependencyType` | Meaning | Typical Example |
 | --- | --- | --- |
-| `USES_COMPONENT` | Module nguồn sử dụng component/bean của module đích; module đích có thể cần được khởi tạo cùng nguồn | Constructor injection `InventoryReservation` |
-| `ENTITY` | Module nguồn tham chiếu một entity được sở hữu bởi module khác | Sử dụng kiểu entity của module ngoài |
-| `EVENT_LISTENER` | Module nguồn lắng nghe sự kiện do module đích công bố | `notifications` có `@EventListener` nhận `OrderPlaced` |
-| `DEFAULT` | Tham chiếu khác, không thuộc các nhóm đặc thù trên | Một số quan hệ kiểu Java thuần |
+| `USES_COMPONENT` | Source module uses a component/bean of the target module; the target module may need to be bootstrapped alongside the source | Constructor injection of `InventoryReservation` |
+| `ENTITY` | Source module references an entity owned by another module | Using an entity type from an external module |
+| `EVENT_LISTENER` | Source module listens to an event published by the target module | `notifications` has an `@EventListener` receiving `OrderPlaced` |
+| `DEFAULT` | Other references not belonging to the specific categories above | Certain plain Java type relationships |
 
-Ví dụ chỉ lấy các phụ thuộc trực tiếp thuộc nhóm sử dụng component:
+Example retrieving only direct dependencies classified as component usage:
 
 ```java
 import org.springframework.modulith.core.DependencyType;
@@ -436,7 +436,7 @@ checkout.getDirectDependencies(modules, DependencyType.USES_COMPONENT)
         .forEach(System.out::println);
 ```
 
-Hoặc lấy toàn bộ cạnh trước rồi lọc:
+Or fetch all edges first and then filter:
 
 ```java
 var allDirect = checkout.getDirectDependencies(modules);
@@ -447,7 +447,7 @@ allDirect.withType(DependencyType.USES_COMPONENT)
                 System.out.println(dependency.getTargetType().getName()));
 ```
 
-Với listener sự kiện:
+For event listeners:
 
 ```java
 var notifications =
@@ -460,16 +460,16 @@ notifications.getDirectDependencies(
         .forEach(System.out::println);
 ```
 
-Trong kịch bản sự kiện được nhận diện như ví dụ ở mục 3, kết quả mong đợi có `checkout`. Nếu kết quả rỗng, cần kiểm tra kiểu sự kiện có nằm trong một module được phát hiện hay không, listener có được nhận diện theo cấu hình Spring/Modulith đang dùng hay không, và classpath test đã chứa các kiểu cần phân tích chưa.
+In a scenario where the event is detected like the example in section 3, the expected output includes `checkout`. If the result is empty, check whether the event type resides in a detected module, whether the listener is recognized under the current Spring/Modulith configuration, and whether the test classpath contains the types to be analyzed.
 
-**Không đồng nhất tất cả dependency với yêu cầu khởi tạo Spring context.** Quan hệ `EVENT_LISTENER` khác quan hệ component: listener biết kiểu sự kiện ở module đích, nhưng việc chỉ lắng nghe sự kiện không nhất thiết buộc phải khởi động module phát ra sự kiện để test module listener. Vì vậy, khi thiết kế `@ApplicationModuleTest`, cần hiểu **loại phụ thuộc** bên cạnh **đích phụ thuộc**.
+**Do not equate every dependency with a requirement to bootstrap a Spring context.** An `EVENT_LISTENER` relationship differs from a component relationship: the listener knows the event type in the target module, but merely listening to an event does not necessarily require bootstrapping the event-publishing module when testing the listener module. Therefore, when designing `@ApplicationModuleTest`, you need to understand the **dependency type** as well as the **dependency target**.
 
-## 8. Dùng dependency để xác minh ranh giới
+## 8. Using Dependencies to Verify Boundaries
 
-Đọc dependency giúp phát hiện vấn đề trước khi chạy xác minh. Ví dụ:
+Inspecting dependencies helps spot issues before running verification. For example:
 
 ```java
-// Sai về kiến trúc: checkout biết chi tiết nội bộ của inventory
+// Architecturally invalid: checkout knows internal details of inventory
 package com.example.store.checkout.internal;
 
 import com.example.store.inventory.internal.StockRepository;
@@ -483,17 +483,17 @@ class CheckoutService {
 }
 ```
 
-Ngay cả khi `StockRepository` được khai báo `public` để Java biên dịch, nó vẫn nằm trong package nội bộ của module `inventory`. Quan hệ `checkout → inventory` vẫn tồn tại, nhưng kiểu đích không thuộc API mà module đó công bố.
+Even though `StockRepository` is declared `public` so Java compiles, it still resides in an internal package of the `inventory` module. The `checkout → inventory` relationship still exists, but the target type does not belong to the API exposed by that module.
 
-Cách sửa là cho `checkout` phụ thuộc vào `InventoryReservation` trong package nền `com.example.store.inventory`, còn repository vẫn nằm trong `inventory.internal`.
+The fix is to have `checkout` depend on `InventoryReservation` in the base package `com.example.store.inventory`, while keeping the repository inside `inventory.internal`.
 
-`ApplicationModules.verify()` có thể bắt những vi phạm sau:
+`ApplicationModules.verify()` can catch the following violations:
 
-1. **Phụ thuộc vòng**: chẳng hạn `checkout → inventory → catalog → checkout`.
-2. **Truy cập kiểu nội bộ của module khác** khi module đó không công bố bề mặt truy cập tương ứng.
-3. **Phụ thuộc ngoài danh sách cho phép** nếu `@ApplicationModule(allowedDependencies = ...)` đã được cấu hình.
+1. **Cyclic dependencies**: for example `checkout → inventory → catalog → checkout`.
+2. **Access to internal types of another module** when that module has not exposed a corresponding access surface.
+3. **Dependencies outside the allowed list** if `@ApplicationModule(allowedDependencies = ...)` has been configured.
 
-Viết test:
+Write the test:
 
 ```java
 package com.example.store;
@@ -510,11 +510,11 @@ class ModuleArchitectureTests {
 }
 ```
 
-Vòng phụ thuộc sẽ làm kiểm thử thất bại cho dù mỗi cạnh riêng lẻ đều dùng API công khai. Đây là lý do cần xem cả **toàn bộ đồ thị**, không chỉ một quan hệ từ một module nguồn.
+A cyclic dependency will fail the test even if every individual edge uses a public API. That is why you must inspect the **entire graph**, not just relationships from a single source module.
 
-### Khai báo rõ những module được phép dùng
+### Explicitly Declaring Allowed Modules
 
-Trong ví dụ, nếu `checkout` chỉ được phép phụ thuộc vào `inventory`, có thể thêm tại package nền của `checkout`:
+In the example, if `checkout` is only allowed to depend on `inventory`, you can add to `checkout`'s base package:
 
 ```java
 // com.example.store.checkout.package-info
@@ -524,13 +524,13 @@ Trong ví dụ, nếu `checkout` chỉ được phép phụ thuộc vào `invent
 package com.example.store.checkout;
 ```
 
-Khi mã `checkout` vô tình thêm phụ thuộc tới `catalog` hoặc `notifications`, bước `verify()` sẽ phát hiện một quan hệ không thuộc danh sách cho phép. Một danh sách `allowedDependencies` không cấp quyền truy cập trực tiếp vào package nội bộ của module khác; các quy tắc công bố API vẫn áp dụng.
+When `checkout` code accidentally adds a dependency on `catalog` or `notifications`, `verify()` will detect a relationship outside the allowed list. An `allowedDependencies` list does not grant direct access to another module's internal packages; API exposure rules still apply.
 
-Nếu dependency được cấu hình qua *named interface* hay module mở, cách xác minh bề mặt công khai có thể khác. Hãy đọc quy tắc thực tế của dự án và dùng Javadoc phù hợp với phiên bản Spring Modulith.
+If dependencies are configured via *named interfaces* or open modules, public surface verification may behave differently. Read your project's actual rules and consult the Javadoc matching your Spring Modulith version.
 
-## 9. Viết kiểm thử để chặn dependency ngoài dự kiến
+## 9. Writing Tests to Block Unexpected Dependencies
 
-Đôi khi `verify()` chưa đủ chặt với yêu cầu riêng của nhóm: một phụ thuộc mới **hợp lệ theo quy tắc mặc định** vẫn có thể vi phạm hướng thiết kế mong muốn. Có thể tạo test kiểm tra các module đích trực tiếp của `checkout`:
+Sometimes `verify()` is not strict enough for a team's specific requirements: a new dependency that is **valid under default rules** can still violate the intended design direction. You can write tests checking `checkout`'s direct target modules:
 
 ```java
 package com.example.store;
@@ -575,9 +575,9 @@ class ModuleDependencyContractTests {
 }
 ```
 
-Test đầu xác nhận danh sách **đích trực tiếp** (không nhầm với phụ thuộc bắc cầu). Test thứ hai mô tả một đường đi trong kiến trúc mẫu; chỉ giữ nó nếu đường `checkout → inventory → catalog` là ràng buộc đã thống nhất, không chỉ là chi tiết triển khai tạm thời.
+The first test confirms the list of **direct targets** (not confused with transitive dependencies). The second test describes a path in the sample architecture; keep it only if `checkout → inventory → catalog` is an agreed constraint rather than a temporary implementation detail.
 
-Để tránh khóa chặt kiến trúc quá mức, có thể chỉ kiểm tra những quy tắc thật sự bắt buộc, ví dụ `checkout` không được phụ thuộc trực tiếp vào `notifications`:
+To avoid over-constraining the architecture, you can check only truly mandatory rules, such as `checkout` must not directly depend on `notifications`:
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -586,83 +586,83 @@ assertFalse(checkout.getDirectDependencies(modules)
         .containsModuleNamed("notifications"));
 ```
 
-Việc kết hợp assertion theo đồ thị và `verify()` sẽ giúp phát hiện cả **hồi quy hướng phụ thuộc** lẫn **vi phạm kiến trúc mặc định**.
+Combining graph assertions with `verify()` catches both **dependency direction regressions** and **default architectural violations**.
 
-## 10. Đưa kiểm chứng dependency vào CI
+## 10. Integrating Dependency Verification into CI
 
-Tổ chức hai bài test bổ sung cho nhau:
+Organize two complementary tests:
 
-| Bài test | Câu hỏi được kiểm tra | Khi nào cần cập nhật? |
+| Test | Question Verified | When Does It Need Updating? |
 | --- | --- | --- |
-| `ModuleDependencyContractTests` | Module đang phụ thuộc trực tiếp và bắc cầu vào đúng đối tượng thiết kế không? | Khi nhóm phê duyệt đổi chiều hoặc thêm/bớt quan hệ |
-| `ModuleArchitectureTests` | Đồ thị có phụ thuộc vòng, truy cập sai API hoặc vi phạm `allowedDependencies` không? | Thường không cần sửa nếu mã nguồn được sửa cho hợp lệ |
+| `ModuleDependencyContractTests` | Does the module directly and transitively depend only on the intended design targets? | When the team approves changing direction or adding/removing a relationship |
+| `ModuleArchitectureTests` | Does the graph have cyclic dependencies, invalid API access, or `allowedDependencies` violations? | Usually no edits needed if source code is fixed to be valid |
 
-Chạy trong pipeline kiểm thử Java hiện có:
+Run in the existing Java test pipeline:
 
 ```bash
 ./gradlew test
 ```
 
-Hoặc với Maven Wrapper:
+Or with Maven Wrapper:
 
 ```bash
 ./mvnw test
 ```
 
-Các lệnh này giả định dự án đã thiết lập Spring Modulith, JUnit 5 và tác vụ chạy test tương ứng. Khi vi phạm làm một trong hai bài test thất bại, CI phải báo thất bại để code review có cơ hội điều chỉnh trước khi tích hợp thay đổi.
+These commands assume the project has Spring Modulith, JUnit 5, and the corresponding test task configured. When a violation causes either test to fail, CI must report failure so code review has a chance to adjust before integrating the change.
 
-**Ranh giới của kiểm thử tĩnh:** Dù đồ thị dependency hợp lệ, ứng dụng vẫn có thể lỗi khi kết nối database, xử lý giao dịch, phát sự kiện hoặc gọi API ngoài. Sử dụng `@ApplicationModuleTest` và các bài test tích hợp sự kiện/database cho những hành vi đó. Việc đọc `DependencyType.EVENT_LISTENER` không thay thế kiểm thử một sự kiện thực sự được phát và tiêu thụ thành công.
+**Limits of static testing:** Even when the dependency graph is valid, the application can still fail when connecting to a database, handling transactions, publishing events, or calling external APIs. Use `@ApplicationModuleTest` and event/database integration tests for those behaviors. Reading `DependencyType.EVENT_LISTENER` does not replace testing that an event is actually published and consumed successfully.
 
-## 11. Lỗi thường gặp và cách chẩn đoán
+## 11. Common Pitfalls and How to Diagnose Them
 
-| Hiện tượng | Nguyên nhân khả dĩ | Hướng kiểm tra |
+| Symptom | Possible Cause | How to Check |
 | --- | --- | --- |
-| `getDirectDependencies` rỗng dù mong đợi có liên kết | Lớp chưa được biên dịch/không nằm trong phạm vi quét, hoặc không có tham chiếu tĩnh sang kiểu ở module khác | Kiểm tra root package, package của kiểu Java và quan hệ trong code |
-| Có hai hoặc nhiều dòng cùng module đích | Nhiều kiểu/quan hệ trong nguồn tham chiếu cùng module đích | Dùng `uniqueModules()` nếu cần báo cáo mức module |
-| `getAllDependencies` có `catalog` nhưng direct không có | `catalog` đi qua module trung gian | Xem `inventory.getDirectDependencies(modules)` để lần theo đường đi |
-| Đồ thị ngược với kỳ vọng | Đã đọc ngược chiều nguồn → đích, đặc biệt ở sự kiện | Xem `getSourceType()`, `getTargetType()`, `getTargetModule()` |
-| `verify()` báo truy cập nội bộ | Module nguồn import kiểu từ package con `internal` của module khác | Chuyển sang API tại package gốc hoặc named interface được công bố |
-| `verify()` báo cycle | Chuỗi module phụ thuộc quay về module ban đầu | Vẽ lại đồ thị, điều chỉnh trách nhiệm/chiều gọi; cân nhắc sự kiện khi phù hợp |
-| Phụ thuộc bị xem là không được phép | `allowedDependencies` của module không bao gồm module đích | Kiểm tra hợp đồng kiến trúc, sửa code hoặc cập nhật ràng buộc nếu được phê duyệt |
-| Đồ thị đúng nhưng integration test lỗi | Phân tích dependency tĩnh không chạy cơ sở dữ liệu/broker | Bổ sung kiểm thử runtime theo phạm vi cần thiết |
+| `getDirectDependencies` is empty even though links are expected | Classes are not compiled/outside scan scope, or there is no static reference to types in another module | Check root package, Java type packages, and relationships in code |
+| Two or more lines appear for the same target module | Multiple types/relationships in the source reference the same target module | Use `uniqueModules()` when a module-level report is needed |
+| `getAllDependencies` contains `catalog` but direct does not | `catalog` is reached through an intermediate module | Inspect `inventory.getDirectDependencies(modules)` to trace the path |
+| Graph is inverted compared to expectations | Source → target direction was read backwards, especially for events | Check `getSourceType()`, `getTargetType()`, and `getTargetModule()` |
+| `verify()` reports internal access | Source module imports a type from another module's `internal` sub-package | Switch to an API in the root package or an exposed named interface |
+| `verify()` reports a cycle | A chain of module dependencies loops back to the starting module | Draw the graph, adjust responsibilities/call direction; consider events where appropriate |
+| Dependency is flagged as disallowed | The module's `allowedDependencies` does not include the target module | Review the architectural contract, fix code, or update constraints if approved |
+| Graph is valid, but integration test fails | Static dependency analysis does not run databases/brokers | Add runtime tests with the required scope |
 
-### Ba bước khi điều tra một cạnh lạ
+### Three Steps When Investigating an Unexpected Edge
 
-1. **Xác định cạnh:** in `module ID nguồn → module ID đích` từ `getDirectDependencies(modules).uniqueModules()`.
-2. **Tìm kiểu tạo cạnh:** duyệt `.stream()` và đọc `getSourceType().getName()`, `getTargetType().getName()`.
-3. **Đối chiếu hợp đồng module:** kiểm tra kiểu đích là API công khai hay phần nội bộ, xem có quan hệ vòng hoặc quy tắc `allowedDependencies` áp dụng không; sau đó chạy lại `verify()`.
+1. **Identify the edge:** print `source module ID → target module ID` from `getDirectDependencies(modules).uniqueModules()`.
+2. **Find the types creating the edge:** iterate `.stream()` and read `getSourceType().getName()`, `getTargetType().getName()`.
+3. **Check against the module contract:** verify whether the target type is public API or internal, and whether a cycle or `allowedDependencies` rule applies; then re-run `verify()`.
 
-## 12. Bài thực hành
+## 12. Hands-On Exercise
 
-**Bối cảnh:** Hệ thống bán hàng gồm `catalog`, `inventory`, `checkout`, `notifications`. Nhóm muốn ngăn `checkout` dùng `catalog` trực tiếp và bảo đảm `notifications` không bị `checkout` gọi ngược.
+**Context:** The e-commerce system consists of `catalog`, `inventory`, `checkout`, and `notifications`. The team wants to prevent `checkout` from using `catalog` directly and ensure `notifications` is not called back by `checkout`.
 
-**Yêu cầu:**
+**Requirements:**
 
-1. Tạo cấu trúc package và các interface `ProductCatalog`, `InventoryReservation` như mục 2–3.
-2. Viết `DependencyInventoryTests` in mọi cạnh trực tiếp ở mức module theo thứ tự tên tăng dần.
-3. Dùng `getDirectDependencies(modules)` và `getAllDependencies(modules)` của `checkout` để giải thích khác biệt của hai tập kết quả.
-4. Dùng `stream()` từ `ApplicationModuleDependencies` để in kiểu nguồn, kiểu đích, module đích và loại dependency.
-5. Thêm listener của `OrderPlaced` trong `notifications`; giải thích vì sao chiều dependency là `notifications → checkout`.
-6. Viết assertion `checkout` chỉ phụ thuộc trực tiếp vào `inventory`; thêm `verify()` vào test kiến trúc.
-7. Cố ý thêm một import từ `checkout` vào `catalog.internal` trong nhánh thử nghiệm; chạy test, đọc lỗi rồi sửa bằng API công khai của module phù hợp.
-8. Thử thêm cạnh tạo vòng, ví dụ `catalog → checkout`; quan sát kiểm thử phát hiện vòng, sau đó khôi phục mô hình hợp lệ.
+1. Create the package structure and the `ProductCatalog`, `InventoryReservation` interfaces as shown in sections 2–3.
+2. Write `DependencyInventoryTests` printing every module-level direct edge in ascending name order.
+3. Use `checkout`'s `getDirectDependencies(modules)` and `getAllDependencies(modules)` to explain the difference between the two result sets.
+4. Use `stream()` from `ApplicationModuleDependencies` to print the source type, target type, target module, and dependency type.
+5. Add a listener for `OrderPlaced` in `notifications`; explain why the dependency direction is `notifications → checkout`.
+6. Write an assertion that `checkout` depends directly only on `inventory`; add `verify()` to the architecture test.
+7. Intentionally add an import from `checkout` to `catalog.internal` on a practice branch; run the test, read the error, and then fix it using the appropriate module's public API.
+8. Try adding an edge that creates a cycle, such as `catalog → checkout`; observe the test detecting the cycle, then restore the valid model.
 
-**Tiêu chí hoàn thành:** Bạn phân biệt được *cạnh trực tiếp* và *đường bắc cầu*, lý giải được chiều dependency sự kiện, tìm được lớp nguồn/đích gây tham chiếu, và viết được quality gate cho các quy tắc kiến trúc quan trọng.
+**Completion Criteria:** You can distinguish between *direct edges* and *transitive paths*, explain event dependency direction, locate the source/target classes causing a reference, and write a quality gate for critical architectural rules.
 
-## 13. Câu hỏi tự kiểm tra
+## 13. Self-Check Questions
 
-1. Tại sao `checkout.getAllDependencies(modules)` có thể chứa `catalog` dù `CheckoutService` không import lớp nào từ `catalog`?
-2. `ApplicationModuleDependencies.uniqueModules()` giải quyết tình huống gì khi một module tham chiếu nhiều lớp của cùng module đích?
-3. Trong mô hình có `notifications` lắng nghe sự kiện `OrderPlaced` từ `checkout`, mũi tên dependency nào được phát hiện?
-4. Vì sao một kiểu Java `public` trong `inventory.internal` vẫn có thể làm `verify()` báo lỗi nếu `checkout` sử dụng?
-5. Sự khác nhau giữa `getDirectDependencies(modules, DependencyType.USES_COMPONENT)` và `getDirectDependencies(modules).uniqueModules()` là gì?
-6. Tại sao `ModuleDependencyContractTests` và `ApplicationModules.verify()` không thay thế được `@ApplicationModuleTest` hay test kết nối database?
+1. Why can `checkout.getAllDependencies(modules)` contain `catalog` even if `CheckoutService` does not import any class from `catalog`?
+2. What scenario does `ApplicationModuleDependencies.uniqueModules()` address when one module references multiple classes from the same target module?
+3. In a model where `notifications` listens to the `OrderPlaced` event from `checkout`, which dependency arrow is detected?
+4. Why can a `public` Java type inside `inventory.internal` still cause `verify()` to fail if `checkout` uses it?
+5. What is the difference between `getDirectDependencies(modules, DependencyType.USES_COMPONENT)` and `getDirectDependencies(modules).uniqueModules()`?
+6. Why do `ModuleDependencyContractTests` and `ApplicationModules.verify()` not replace `@ApplicationModuleTest` or database connection tests?
 
-## Tổng kết
+## Summary
 
-Để đọc dependency giữa các `ApplicationModule`, hãy tạo mô hình `ApplicationModules`, lấy module nguồn bằng `getModuleByName(...)`, rồi gọi **`getDirectDependencies(modules)`** để đọc các cạnh thực tế. Dùng `uniqueModules()` khi cần một danh sách module đích, `stream()` để tìm kiểu Java tạo cạnh, `getAllDependencies(modules)` để quan sát phụ thuộc bắc cầu và `DependencyType` để hiểu vai trò của quan hệ. Sau khi hiểu đồ thị, tích hợp **`verify()`**, `allowedDependencies` và assertion JUnit vào CI để ngăn phụ thuộc sai và hồi quy. Các kiểm thử `@ApplicationModuleTest`, sự kiện và database tiếp tục kiểm tra hành vi khi ứng dụng chạy thực tế.
+To inspect dependencies between `ApplicationModule` instances, build an `ApplicationModules` model, retrieve the source module with `getModuleByName(...)`, and call **`getDirectDependencies(modules)`** to read actual edges. Use `uniqueModules()` when you need a list of target modules, `stream()` to locate the Java types forming an edge, `getAllDependencies(modules)` to inspect transitive dependencies, and `DependencyType` to understand the role of a relationship. Once you understand the graph, integrate **`verify()`**, `allowedDependencies`, and JUnit assertions into CI to prevent invalid dependencies and regressions. `@ApplicationModuleTest`, event tests, and database tests continue to verify runtime application behavior.
 
-### Tài liệu tham khảo
+### References
 
 - [Spring Modulith — ApplicationModule API](https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/core/ApplicationModule.html)
 - [Spring Modulith — ApplicationModuleDependencies API](https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/core/ApplicationModuleDependencies.html)

@@ -1,18 +1,18 @@
-# Đọc kết quả scenario để viết assertion
+# Reading Scenario Results to Write Assertions
 
-## 1. Kết quả của một Scenario là gì?
+## 1. What Is the Result of a Scenario?
 
-Trong học phần **SPRING_MODULITH_VERIFICATION_TESTING**, chúng ta rèn kỹ năng kiểm chứng **ranh giới kiến trúc** của Spring Modulith bằng `ApplicationModules` và các quy tắc phụ thuộc module, đồng thời xác minh **hành vi** qua `@ApplicationModuleTest`, sự kiện, database, tích hợp và quality gate CI.
+In the **SPRING_MODULITH_VERIFICATION_TESTING** module, we build skills for verifying Spring Modulith **architectural boundaries** using `ApplicationModules` and module dependency rules, while verifying **behavior** through `@ApplicationModuleTest`, events, databases, integrations, and the CI quality gate.
 
-Ở chương **Scenario**, đề bài **“Đọc kết quả scenario để viết assertion”** yêu cầu hiểu chính xác **giá trị nào được chuyển vào callback cuối cùng** của một bài kiểm thử:
+In the **Scenario** chapter, the topic **"Reading scenario results to write assertions"** requires knowing accurately **which value is passed into the final callback** of a test:
 
-- **Event result (`E`):** một Spring application event đã được quan sát, ví dụ `ShipmentPrepared`.
-- **State result (`S`):** kết quả đọc trạng thái khi điều kiện chờ thành công, ví dụ `Optional<ShipmentView>`.
-- **Stimulus result (`T`):** giá trị phương thức nghiệp vụ được `Scenario.stimulate(Supplier<T>)` trả về, ví dụ `UUID requestId`.
+- **Event result (`E`):** an observed Spring application event, such as `ShipmentPrepared`.
+- **State result (`S`):** the state value read when the wait condition succeeds, such as `Optional<ShipmentView>`.
+- **Stimulus result (`T`):** the business method return value from `Scenario.stimulate(Supplier<T>)`, such as `UUID requestId`.
 
-`Scenario` không chỉ là một cơ chế đợi. Nó giúp kết nối **kích hoạt nghiệp vụ → quan sát kết quả → assertion trên đúng dữ liệu**. Nếu hiểu sai kiểu giá trị, thứ tự tham số hoặc thời điểm kết quả được đọc, test có thể biên dịch sai, pass giả hoặc timeout dù code production hoạt động đúng.
+`Scenario` is not merely a waiting utility. It connects **triggering business logic → observing outcomes → asserting on the right data**. Misunderstanding value types, parameter order, or when results are read causes tests to fail compilation, falsely pass, or time out even when production code works properly.
 
-Ví dụ đơn giản:
+Simple example:
 
 ```java
 scenario.publish(new OrderPaid(orderId))
@@ -24,20 +24,20 @@ scenario.publish(new OrderPaid(orderId))
         });
 ```
 
-Trong callback cuối, `event` là **đối tượng `ShipmentPrepared` được quan sát**, không phải event `OrderPaid` do test phát, không phải `Scenario` và không phải một wrapper cần ép kiểu.
+In the final callback, `event` is **the observed `ShipmentPrepared` object**, not the `OrderPaid` event published by the test, not `Scenario`, and not a wrapper needing casting.
 
-> **Điểm quan trọng:** các terminal operation như `toArrive()`, `toArriveAndVerify(...)`, `andVerify(...)` trả về `void`. Muốn kiểm tra giá trị, hãy viết assertion **trong callback** do API cung cấp; không cố gán kết quả của cả chuỗi DSL cho một biến.
+> **Important point:** terminal operations like `toArrive()`, `toArriveAndVerify(...)`, and `andVerify(...)` return `void`. To inspect values, write assertions **inside the callback** provided by the API; never try assigning the entire DSL chain to a variable.
 
-## 2. Bản đồ ba luồng dữ liệu: `T`, `E` và `S`
+## 2. Map of the Three Data Streams: `T`, `E`, and `S`
 
 ```mermaid
 flowchart TD
-    A["Given: fixture & business ID"] --> B{"When: stimulus"}
+    A["Given: fixtures & business ID"] --> B{"When: stimulus"}
     B -->|"publish(event) / stimulate(Runnable)"| C["T = Void"]
-    B -->|"stimulate(Supplier<T>)"| D["T = kết quả service trả về"]
-    C --> E{"Chọn mục tiêu quan sát"}
+    B -->|"stimulate(Supplier<T>)"| D["T = service return value"]
+    C --> E{"Choose observation target"}
     D --> E
-    E -->|"Spring event"| F["EventResult<E>: lọc type + matcher"]
+    E -->|"Spring event"| F["EventResult<E>: filter type + matcher"]
     E -->|"Read model / DB"| G["StateChangeResult<S>: supplier + predicate"]
     F --> H["toArriveAndVerify(event: E)"]
     F --> I["toArriveAndVerify(event: E, result: T)"]
@@ -45,49 +45,49 @@ flowchart TD
     G --> K["andVerify(state: S, result: T)"]
 ```
 
-| Giá trị | Được tạo từ đâu? | Type Java | Callback đọc ở đâu? |
+| Value | Where Does It Come From? | Java Type | Where Does the Callback Read It? |
 | --- | --- | --- | --- |
-| `T` — stimulus result | `stimulate(Supplier<T>)` hoặc overload trả về kết quả | `UUID`, `OrderReceipt`, `String`... | Đối số **thứ hai** của `toArriveAndVerify((event, result) -> ...)` hoặc `andVerify((state, result) -> ...)`. |
-| `E` — event result | Event Spring đã xuất hiện theo `andWaitForEventOfType(Class<E>)` và matcher | `ShipmentPrepared` | Đối số **thứ nhất** của `toArriveAndVerify(...)`. |
-| `S` — state result | `Supplier<S>` được poll tới khi thỏa acceptance predicate | `Optional<ShipmentView>`, `Boolean`, DTO, enum... | Đối số **thứ nhất** của `andVerify(...)`. |
+| `T` — stimulus result | `stimulate(Supplier<T>)` or value-returning overload | `UUID`, `OrderReceipt`, `String`... | **Second** argument of `toArriveAndVerify((event, result) -> ...)` or `andVerify((state, result) -> ...)`. |
+| `E` — event result | Spring event observed matching `andWaitForEventOfType(Class<E>)` and matcher | `ShipmentPrepared` | **First** argument of `toArriveAndVerify(...)`. |
+| `S` — state result | `Supplier<S>` polled until it satisfies the acceptance predicate | `Optional<ShipmentView>`, `Boolean`, DTO, enum... | **First** argument of `andVerify(...)`. |
 
-**Khi `publish(Object)` hoặc `stimulate(Runnable)` được dùng**, `T` là `Void`: không có kết quả nghiệp vụ từ stimulus để so sánh. Thông thường, hãy chọn callback **một đối số**.
+**When `publish(Object)` or `stimulate(Runnable)` is used**, `T` is `Void`: there is no business return value from the stimulus to compare against. Typically, choose the **single-argument** callback.
 
-**Khi `stimulate(Supplier<T>)` được dùng**, có thể chọn callback **hai đối số** để đối chiếu giá trị service trả về với event/state được quan sát.
+**When `stimulate(Supplier<T>)` is used**, you can choose the **two-argument** callback to compare the service return value against the observed event/state.
 
-## 3. Những terminal operation cần nhớ
+## 3. Terminal Operations to Remember
 
-Đây là các chữ ký rút gọn từ Spring Modulith `Scenario.When<T>.EventResult<E>` và `StateChangeResult<S>`. Chúng giúp phân biệt kiểu callback, không phải phương thức cần khai báo lại trong lớp test.
+These are abbreviated signatures from Spring Modulith's `Scenario.When<T>.EventResult<E>` and `StateChangeResult<S>`. They clarify callback types, not methods to redeclare in test classes.
 
-| Terminal operation | Callback nhận gì? | Dùng khi nào? |
+| Terminal Operation | What Does the Callback Receive? | When to Use? |
 | --- | --- | --- |
-| `EventResult<E>.toArrive()` | Không có callback | Chỉ cần kiểm chứng có ít nhất một event phù hợp đến đúng hạn. |
-| `EventResult<E>.toArriveAndVerify(Consumer<E>)` | `event: E` | Cần assert payload của event được bắt. |
-| `EventResult<E>.toArriveAndVerify(BiConsumer<E,T>)` | `event: E`, `stimulusResult: T` | Cần so sánh event với giá trị trả về từ service. |
-| `EventResult<E>.toArriveAndAssert(Consumer<PublishedEventAssert<? super E>>)` | Một đối tượng AssertJ assertion cho event | Muốn dùng fluent API assertion của Spring Modulith; kiểm tra phiên bản API. |
-| `StateChangeResult<S>.andVerify(Consumer<S>)` | `state: S` | Cần assert trạng thái đã được supplier quan sát. |
-| `StateChangeResult<S>.andVerify(BiConsumer<S,T>)` | `state: S`, `stimulusResult: T` | Cần đối chiếu trạng thái cuối với kết quả service. |
-| `StateChangeResult<S>.andVerifyEvents(Consumer<AssertablePublishedEvents>)` | Một tập Spring events đã được ghi nhận | Sau khi state đạt, cần kiểm chứng thêm sự kiện được phát. |
+| `EventResult<E>.toArrive()` | No callback | Only need to verify at least one matching event arrived within the deadline. |
+| `EventResult<E>.toArriveAndVerify(Consumer<E>)` | `event: E` | Need to assert the payload of the captured event. |
+| `EventResult<E>.toArriveAndVerify(BiConsumer<E,T>)` | `event: E`, `stimulusResult: T` | Need to compare the event with the value returned by the service. |
+| `EventResult<E>.toArriveAndAssert(Consumer<PublishedEventAssert<? super E>>)` | An AssertJ assertion wrapper for the event | Want Spring Modulith's fluent event assertion API; verify your API version. |
+| `StateChangeResult<S>.andVerify(Consumer<S>)` | `state: S` | Need to assert the state observed by the supplier. |
+| `StateChangeResult<S>.andVerify(BiConsumer<S,T>)` | `state: S`, `stimulusResult: T` | Need to cross-check final state with the service result. |
+| `StateChangeResult<S>.andVerifyEvents(Consumer<AssertablePublishedEvents>)` | A collection of recorded Spring events | After state is reached, need to inspect events published along the way. |
 
-`toArriveAndAssert(...)` còn có overload hai đối số với stimulus result, tương tự `toArriveAndVerify(...)`. **Không nhầm `PublishedEventAssert` với event domain**: callback này nhận đối tượng assertion, không phải trực tiếp `ShipmentPrepared`.
+`toArriveAndAssert(...)` also has a two-argument overload taking the stimulus result, similar to `toArriveAndVerify(...)`. **Do not confuse `PublishedEventAssert` with the domain event**: that callback receives an assertion object, not `ShipmentPrepared` directly.
 
-**Quy tắc chọn mặc định:** với bài test vừa học về `Scenario`, thường bắt đầu bằng `toArriveAndVerify` (event) hoặc `andVerify` (state) để thấy trực tiếp giá trị thật; dùng `toArriveAndAssert` khi đã quen fluent API.
+**Default rule of choice:** when learning `Scenario`, usually start with `toArriveAndVerify` (events) or `andVerify` (state) to inspect actual values directly; use `toArriveAndAssert` once comfortable with the fluent API.
 
-## 4. Chuỗi DSL không phải lời gọi trả về event
+## 4. The DSL Chain Is Not a Method Returning the Event
 
-Đoạn sau **không hợp lệ về kiểu trả về**:
+The following is **invalid by return type**:
 
 ```java
-// SAI: toArriveAndVerify trả về void.
+// WRONG: toArriveAndVerify returns void.
 ShipmentPrepared prepared = scenario.publish(new OrderPaid(orderId))
         .andWaitForEventOfType(ShipmentPrepared.class)
         .toArriveAndVerify(event -> assertThat(event).isNotNull());
 ```
 
-Tương tự:
+Similarly:
 
 ```java
-// SAI: andVerify không trả về Optional<ShipmentView>.
+// WRONG: andVerify does not return Optional<ShipmentView>.
 Optional<ShipmentView> result =
         scenario.publish(new OrderPaid(orderId))
                 .andWaitForStateChange(
@@ -95,7 +95,7 @@ Optional<ShipmentView> result =
                 .andVerify(state -> assertThat(state).isPresent());
 ```
 
-Viết đúng:
+Correct form:
 
 ```java
 scenario.publish(new OrderPaid(orderId))
@@ -107,18 +107,18 @@ scenario.publish(new OrderPaid(orderId))
         });
 ```
 
-Nếu cần dùng event ở bước assert bổ sung, hãy viết các assertion đó trong cùng callback. Không lưu event vào `static AtomicReference` chỉ để đọc lại ở test khác; như vậy làm mất tính cô lập và dễ gặp race condition khi chạy song song.
+If you need to inspect the event across extra assertions, put those assertions inside the same callback. Never store the event into a `static AtomicReference` just to read it in another test; that breaks isolation and invites race conditions in parallel runs.
 
-## 5. Ví dụ xuyên suốt: order và shipping
+## 5. End-to-End Example: Order and Shipping
 
-Giả sử ứng dụng Spring Boot được chia thành hai application module:
+Suppose the Spring Boot application is divided into two application modules:
 
-- `order` công bố `OrderPaid` ở API của module.
-- `shipping` nhận `OrderPaid` và phát `ShipmentPrepared`, có dữ liệu `orderId`, `shipmentId`, `serviceLevel`.
+- `order` publishes `OrderPaid` in its module API.
+- `shipping` receives `OrderPaid` and publishes `ShipmentPrepared` containing `orderId`, `shipmentId`, and `serviceLevel`.
 
-Các đoạn Java dưới đây mô tả một ví dụ học tập. Dự án thực tế cần Spring Boot application, dependency Spring Modulith, transaction manager và các bean phù hợp.
+The Java snippets below illustrate a learning example. Real projects require a Spring Boot application, Spring Modulith dependencies, a transaction manager, and appropriate beans.
 
-### 5.1. Event đầu vào
+### 5.1. Input Event
 
 File `com/acme/order/OrderPaid.java`:
 
@@ -130,9 +130,9 @@ import java.util.UUID;
 public record OrderPaid(UUID orderId) {}
 ```
 
-`OrderPaid` ở package gốc của module `order` được xem là API công khai theo cách tổ chức module mặc định. Nếu công bố event trong subpackage, dùng `@NamedInterface` hoặc hợp đồng module công khai phù hợp; không cho shipping phụ thuộc trực tiếp vào `com.acme.order.internal.*`.
+`OrderPaid` in the root package of `order` is treated as public API under default module organization. If published in a subpackage, use `@NamedInterface` or an appropriate public module contract; never let shipping depend directly on `com.acme.order.internal.*`.
 
-### 5.2. Event đầu ra
+### 5.2. Output Event
 
 File `com/acme/shipping/ShipmentPrepared.java`:
 
@@ -145,7 +145,7 @@ public record ShipmentPrepared(
         UUID orderId, UUID shipmentId, String serviceLevel) {}
 ```
 
-### 5.3. Listener nhận event và phát kết quả
+### 5.3. Listener Receiving Event and Publishing Outcome
 
 File `com/acme/shipping/ShippingHandler.java`:
 
@@ -178,9 +178,9 @@ class ShippingHandler {
 }
 ```
 
-Ở ví dụ này, listener chỉ tạo một event kết quả, **không ghi DB**; vì vậy bài test event không có side effect DB cần cleanup. `@ApplicationModuleListener` xử lý sau commit, bất đồng bộ và trong transaction riêng.
+In this example, the listener only creates an outcome event and **does not write to a DB**; therefore, the event test has no DB side effects needing cleanup. `@ApplicationModuleListener` processes after commit, asynchronously, and in its own transaction.
 
-### 5.4. Test đọc event result rồi assert
+### 5.4. Test Reading the Event Result and Asserting
 
 File `src/test/java/com/acme/shipping/ShippingScenarioTests.java`:
 
@@ -217,21 +217,21 @@ class ShippingScenarioTests {
 }
 ```
 
-Trong callback:
+Inside the callback:
 
-- `prepared` có **kiểu tĩnh `ShipmentPrepared`** do `forEventOfType(ShipmentPrepared.class)` quyết định.
-- `orderId` được giữ trong biến local của test để so sánh.
-- `matchingMappedValue(...)` giúp đợi đúng sự kiện của order hiện tại, không nhầm event từ test khác.
-- `shipmentId()` được khẳng định không null nhưng **không so với một ID do test tự tạo ra**, vì handler mới là bên cấp ID đó.
-- `serviceLevel()` được so với hợp đồng nghiệp vụ.
+- `prepared` has **static type `ShipmentPrepared`**, determined by `forEventOfType(ShipmentPrepared.class)`.
+- `orderId` is held in a local test variable for comparison.
+- `matchingMappedValue(...)` waits for the exact event belonging to the current order, avoiding events from other tests.
+- `shipmentId()` is asserted to be non-null rather than **compared against a test-generated ID**, because the handler allocates that ID.
+- `serviceLevel()` is checked against the business contract.
 
-Đây là test chứng minh **sự kiện đầu ra xuất hiện với payload đúng**. Nó không chứng minh message đến Kafka/RabbitMQ hay shipment đã được lưu DB.
+This test proves **the output event arrived with the right payload**. It does not prove a message reached Kafka/RabbitMQ or that a shipment was persisted to the DB.
 
-## 6. Lọc event rồi assert payload: hai việc khác nhau
+## 6. Filtering Events vs. Asserting Payloads: Two Different Jobs
 
-`matching(...)` là **điều kiện lựa chọn kết quả**, còn `toArriveAndVerify(...)` là **assertion sau khi kết quả đã được chọn**.
+`matching(...)` is the **selection condition for the outcome**, whereas `toArriveAndVerify(...)` is **the assertion after the outcome has been selected**.
 
-### Cách viết khó chẩn đoán
+### Hard-to-Diagnose Style
 
 ```java
 scenario.publish(new OrderPaid(orderId))
@@ -241,9 +241,9 @@ scenario.publish(new OrderPaid(orderId))
         .toArrive();
 ```
 
-Nếu handler phát `ShipmentPrepared(orderId, shipmentId, "EXPRESS")`, điều kiện matcher không khớp nên Scenario **timeout**. Test không chỉ ra trực tiếp service level thực tế là gì.
+If the handler emits `ShipmentPrepared(orderId, shipmentId, "EXPRESS")`, the matcher fails to match so Scenario **times out**. The test does not directly tell you what actual service level arrived.
 
-### Cách viết dễ chẩn đoán
+### Easy-to-Diagnose Style
 
 ```java
 scenario.publish(new OrderPaid(orderId))
@@ -255,17 +255,17 @@ scenario.publish(new OrderPaid(orderId))
         });
 ```
 
-Nếu có event cùng `orderId` nhưng `serviceLevel` sai, test thất bại ở **assertion giá trị**, cho thông báo hữu ích hơn. Tách matcher và assertion đặc biệt quan trọng trong CI khi chỉ có log và stack trace để điều tra.
+If an event with the same `orderId` arrives with a wrong `serviceLevel`, the test fails on the **value assertion**, giving a much more helpful message. Separating matchers and assertions is especially valuable in CI when you only have logs and stack traces to investigate.
 
-**Không loại bỏ matcher theo ID**: nếu chỉ chờ `ShipmentPrepared.class`, event của order khác có thể làm test pass giả trong các bài chạy song song.
+**Never drop the ID matcher**: waiting only on `ShipmentPrepared.class` allows another order's event to trigger a false pass during parallel runs.
 
-## 7. `stimulate(Supplier<T>)`: so sánh event với kết quả service
+## 7. `stimulate(Supplier<T>)`: Comparing the Event Against the Service Result
 
-Trường hợp mạnh hơn là test bắt đầu từ **cổng nghiệp vụ** của module, thay vì phát event đầu vào nhân tạo.
+A stronger test starts from the module's **business entry point**, rather than publishing a synthetic input event.
 
-Giả sử `ShippingRequestService.createRequest(UUID orderId)` tạo một `requestId`, phát `ShipmentRequested(orderId, requestId)` và trả về đúng ID đó.
+Suppose `ShippingRequestService.createRequest(UUID orderId)` generates a `requestId`, publishes `ShipmentRequested(orderId, requestId)`, and returns that exact ID.
 
-### 7.1. Service và event
+### 7.1. Service and Event
 
 File `com/acme/shipping/ShipmentRequested.java`:
 
@@ -307,11 +307,11 @@ public class ShippingRequestService {
 }
 ```
 
-`publishEvent(...)` phân phối Spring application event trong context; nó không phải thao tác gửi message ngoài qua broker. Ở đây service tự tạo UUID và công bố event đồng bộ theo cấu hình Spring mặc định.
+`publishEvent(...)` dispatches a Spring application event within the context; it is not an external broker message send. Here the service generates a UUID and publishes the event synchronously under default Spring settings.
 
-### 7.2. Đọc hai kết quả của event callback
+### 7.2. Reading Both Results in the Event Callback
 
-Trong test ở package `com.acme.shipping`:
+In a test inside package `com.acme.shipping`:
 
 ```java
 @Autowired ShippingRequestService shippingRequests;
@@ -331,17 +331,17 @@ void returnedRequestIdMatchesPublishedEvent(Scenario scenario) {
 }
 ```
 
-**Thứ tự callback là `(event: E, stimulusResult: T)`.**
+**Callback argument order is `(event: E, stimulusResult: T)`.**
 
-- Đối số thứ nhất `event` có kiểu `ShipmentRequested`.
-- Đối số thứ hai `returnedRequestId` có kiểu `UUID` do `createRequest(...)` trả về.
-- `Scenario.stimulate(Supplier<UUID>)` **giữ giá trị trả về** để callback đối chiếu với event đã được phát.
+- First argument `event` has type `ShipmentRequested`.
+- Second argument `returnedRequestId` has type `UUID`, returned by `createRequest(...)`.
+- `Scenario.stimulate(Supplier<UUID>)` **retains the return value** so the callback can compare it with the published event.
 
-Nếu service trả `requestIdA` nhưng event chứa `requestIdB`, test thất bại trực tiếp, kể cả khi event đã đến đúng type.
+If the service returns `requestIdA` while the event contains `requestIdB`, the test fails directly, even though the event arrived with the right type.
 
-### 7.3. Khi service không trả về gì
+### 7.3. When the Service Returns Nothing
 
-`stimulate(Runnable)` thích hợp với phương thức `void`:
+`stimulate(Runnable)` fits `void` methods:
 
 ```java
 scenario.stimulate(() -> shippingRequestsVoid.request(orderId))
@@ -352,15 +352,15 @@ scenario.stimulate(() -> shippingRequestsVoid.request(orderId))
         });
 ```
 
-`shippingRequestsVoid` là một cổng nghiệp vụ **giả định** trong ứng dụng, có phương thức `void request(UUID)`. Với `Runnable`, `T = Void`; callback hai đối số không có một giá trị nghiệp vụ hữu ích để kiểm tra.
+`shippingRequestsVoid` is a **hypothetical** business port in the application with method `void request(UUID)`. With `Runnable`, `T = Void`; a two-argument callback has no useful business return value to inspect.
 
-**Không làm sai nghĩa test** bằng cách đổi từ `stimulate(() -> service.createRequest(...))` sang `publish(new ShipmentRequested(...))`: cách sau tự phát event kết quả, nên không kiểm chứng được service đã công bố event hay chưa.
+**Do not distort test intent** by replacing `stimulate(() -> service.createRequest(...))` with `publish(new ShipmentRequested(...))`: the latter emits the outcome event directly and never verifies whether the service actually published it.
 
-## 8. `andWaitForStateChange(...)`: đọc giá trị state để assert
+## 8. `andWaitForStateChange(...)`: Reading State Values to Assert
 
-Kết quả của state scenario khác event scenario: nó là **giá trị do supplier trả về tại một lần quan sát thỏa điều kiện**, không phải bản thân event.
+A state scenario's result differs from an event scenario's: it is **the value returned by the supplier during a polling observation that satisfied the condition**, not an event itself.
 
-Giả sử shipping có read model lưu `ShipmentView(orderId, status, carrier)`:
+Suppose shipping has a read model storing `ShipmentView(orderId, status, carrier)`:
 
 ```java
 package com.acme.shipping;
@@ -371,13 +371,13 @@ public record ShipmentView(
         UUID orderId, String status, String carrier) {}
 ```
 
-Một repository trả `Optional<ShipmentView>`:
+A repository returns `Optional<ShipmentView>`:
 
 ```java
 Optional<ShipmentView> findByOrderId(UUID orderId);
 ```
 
-Đó là chữ ký của repository **do ứng dụng triển khai**, không phải API dựng sẵn của Spring Modulith. Trong một test có repository `shipments` được inject:
+That is a repository signature **implemented by the application**, not a built-in Spring Modulith API. In a test with an injected `shipments` repository:
 
 ```java
 scenario.publish(new OrderPaid(orderId))
@@ -395,26 +395,26 @@ scenario.publish(new OrderPaid(orderId))
         });
 ```
 
-**Điều callback nhận:** `found` là `Optional<ShipmentView>` đã thỏa predicate `isPresent && status == READY`.
+**What the callback receives:** `found` is an `Optional<ShipmentView>` that already passed the predicate `isPresent && status == READY`.
 
-Nhờ đó, `found.orElseThrow()` có ý nghĩa sau khi điều kiện chờ thành công. Nếu vẫn đang `Optional.empty()`, Scenario phải tiếp tục chờ, không gọi `andVerify(...)` với giá trị chưa đạt.
+Because of that, `found.orElseThrow()` is safe once the wait succeeds. While still `Optional.empty()`, Scenario must keep waiting and will not invoke `andVerify(...)` with an unsatisfied value.
 
-### 8.1. Giá trị `S` có thể là boolean, Optional, enum hoặc DTO
+### 8.1. State Type `S` Can Be Boolean, Optional, Enum, or DTO
 
-| Supplier trả về `S` | Tiêu chí hoàn tất mặc định | Assertion phù hợp |
+| Supplier Returns `S` | Default Completion Criterion | Suitable Assertion |
 | --- | --- | --- |
 | `Boolean` / `boolean` | `true` | `assertThat(ready).isTrue()` |
-| `Optional<ShipmentView>` | Optional có giá trị | `assertThat(found).isPresent()`, sau đó assert các trường |
-| `String` / enum | khác `null` | Thêm predicate `status == READY` nếu có trạng thái trung gian |
-| `Integer` | khác `null`, kể cả 0 | Thêm predicate `count >= expected` hoặc so sánh chính xác |
-| `List<ShipmentView>` | khác `null`, kể cả danh sách rỗng | Thêm predicate kiểm tra đúng phần tử/số lượng |
-| `ShipmentView` (DTO) | khác `null` | Thêm predicate status/ID nếu chỉ có DTO chưa đủ |
+| `Optional<ShipmentView>` | Optional is present | `assertThat(found).isPresent()`, then assert fields |
+| `String` / enum | non-`null` | Add predicate `status == READY` if intermediate statuses exist |
+| `Integer` | non-`null`, including 0 | Add predicate `count >= expected` or exact comparison |
+| `List<ShipmentView>` | non-`null`, including empty list | Add predicate checking expected elements/count |
+| `ShipmentView` (DTO) | non-`null` | Add predicate on status/ID if non-null DTO alone is insufficient |
 
-**Điểm dễ sai:** `andWaitForStateChange(() -> repository.findByOrderId(id))` mặc định kết thúc khi tìm thấy **bất kỳ record nào**. Nếu record có `status=PENDING`, test không tự đợi tới `READY`. Dùng overload nhận thêm `Predicate<? super S>` để định nghĩa **trạng thái cuối cùng**.
+**Common pitfall:** `andWaitForStateChange(() -> repository.findByOrderId(id))` completes by default when **any record** is found. If the row has `status=PENDING`, the test will not wait for `READY`. Use the overload accepting `Predicate<? super S>` to define the **final state**.
 
-### 8.2. Phải đọc trạng thái mới mỗi lần poll
+### 8.2. Must Read Fresh State on Every Poll
 
-Đúng:
+Right:
 
 ```java
 .andWaitForStateChange(
@@ -423,26 +423,26 @@ Nhờ đó, `found.orElseThrow()` có ý nghĩa sau khi điều kiện chờ th�
                 .isPresent())
 ```
 
-Sai:
+Wrong:
 
 ```java
 Optional<ShipmentView> captured = shipments.findByOrderId(orderId);
 
 scenario.publish(new OrderPaid(orderId))
         .andWaitForStateChange(
-                () -> captured, // Luôn trả cùng snapshot cũ!
+                () -> captured, // Always returns the same stale snapshot!
                 found -> found.filter(v -> "READY".equals(v.status()))
                         .isPresent())
         .andVerify(found -> assertThat(found).isPresent());
 ```
 
-Supplier phải có khả năng được gọi **nhiều lần** và quan sát dữ liệu mới. Không gọi lại nghiệp vụ insert/phát event bên trong supplier vì mỗi lần polling có thể tạo side effect và gây kết quả sai.
+The supplier must be safe to call **multiple times** and observe fresh data. Never execute business inserts or emit events inside the supplier, because each poll would trigger side effects and skew results.
 
-## 9. `andVerify((state, stimulusResult) -> ...)`: hai kết quả của state scenario
+## 9. `andVerify((state, stimulusResult) -> ...)`: Both Results of a State Scenario
 
-Giả sử một service `ShippingReservationService.reserve(orderId)` trả về `UUID reservationId` và một listener cập nhật read model `ReservationView(orderId, reservationId, status)`.
+Suppose `ShippingReservationService.reserve(orderId)` returns `UUID reservationId` and a listener updates a read model `ReservationView(orderId, reservationId, status)`.
 
-Type minh họa:
+Illustrative type:
 
 ```java
 package com.acme.shipping;
@@ -453,7 +453,7 @@ public record ReservationView(
         UUID orderId, UUID reservationId, String status) {}
 ```
 
-Trong test có hai bean `reservationService` và `reservationQuery`:
+In a test with beans `reservationService` and `reservationQuery`:
 
 ```java
 UUID orderId = UUID.randomUUID();
@@ -474,28 +474,28 @@ scenario.stimulate(() -> reservationService.reserve(orderId))
         });
 ```
 
-**Thứ tự callback là `(state: S, stimulusResult: T)`.**
+**Callback argument order is `(state: S, stimulusResult: T)`.**
 
-Ở đây:
+Here:
 
-- `S = Optional<ReservationView>`: giá trị trả về của `reservationQuery.findByOrderId(...)` lúc predicate hoàn tất.
-- `T = UUID`: giá trị trả về của `reservationService.reserve(orderId)`.
-- `returnedReservationId` là ID được service tạo ra ở đầu luồng, **không phải ID lấy từ event**.
-- `found` là kết quả trạng thái cuối được đọc từ repository.
+- `S = Optional<ReservationView>`: the value returned by `reservationQuery.findByOrderId(...)` when the predicate succeeded.
+- `T = UUID`: the value returned by `reservationService.reserve(orderId)`.
+- `returnedReservationId` is the ID created by the service at the start of the flow, **not an ID extracted from an event**.
+- `found` is the final state read from the repository.
 
-**Khác biệt quan trọng:** type tham số đầu tiên trong event callback là `E`, nhưng trong state callback là `S`. Tên biến nên phản ánh ý nghĩa, ví dụ `(preparedEvent, returnedId)` hoặc `(readyState, returnedId)`, tránh tên mơ hồ `(a, b)`.
+**Important difference:** the first parameter in an event callback has type `E`, whereas in a state callback it has type `S`. Variable names should reflect meaning, such as `(preparedEvent, returnedId)` or `(readyState, returnedId)`, avoiding vague names like `(a, b)`.
 
-Vì ví dụ dùng DB và transaction listener bất đồng bộ, cần có data source, migration và cleanup cho side effect đã commit. Mục 12 mô tả cách xử lý.
+Because this example uses a DB and async transactional listener, you need a datasource, migrations, and cleanup for committed side effects. Section 15 describes how to handle that.
 
-## 10. `andVerifyEvents(...)`: assert event sau khi state đã đạt
+## 10. `andVerifyEvents(...)`: Asserting Events After State Is Reached
 
-Một luồng đôi khi cần cả hai điều kiện:
+Some flows require both conditions:
 
-> Shipment được lưu ở trạng thái `READY` **và** module đã phát `ShipmentPrepared`.
+> The shipment is saved in `READY` status **and** the module published `ShipmentPrepared`.
 
-Nếu chỉ chờ event, có thể quan sát event trước khi transaction ghi DB commit. Nếu chỉ chờ state, không chắc module đã phát event cần thiết cho module khác.
+Waiting only for the event might observe it before the DB transaction commits. Waiting only for state does not confirm the module published the event needed by another module.
 
-Spring Modulith có `StateChangeResult<S>.andVerifyEvents(Consumer<AssertablePublishedEvents>)`, cho phép **sau khi chờ state** kiểm tra các Spring event đã ghi nhận.
+Spring Modulith provides `StateChangeResult<S>.andVerifyEvents(Consumer<AssertablePublishedEvents>)`, letting you inspect recorded Spring events **after waiting for state**.
 
 ```java
 scenario.publish(new OrderPaid(orderId))
@@ -511,19 +511,19 @@ scenario.publish(new OrderPaid(orderId))
         });
 ```
 
-Trong callback `andVerifyEvents`:
+Inside the `andVerifyEvents` callback:
 
-- `events` có kiểu **`AssertablePublishedEvents`**, không phải `ShipmentPrepared` và không phải `Optional<ShipmentView>`.
-- `events.ofType(...).matching(...)` tạo tập các event được ghi nhận có type và `orderId` đúng.
-- `assertThat(...).hasSize(1)` kiểm tra số lượng event phù hợp **tại thời điểm assertion**.
+- `events` has type **`AssertablePublishedEvents`**, not `ShipmentPrepared` and not `Optional<ShipmentView>`.
+- `events.ofType(...).matching(...)` produces the collection of recorded events matching the type and `orderId`.
+- `assertThat(...).hasSize(1)` verifies the matching event count **at assertion time**.
 
-**Cần một hợp đồng hoàn tất đúng:** state `READY` phải được xem là dấu mốc phản ánh các thao tác cần thiết đã hoàn tất. Nếu một event được phát *sau* khi DB chuyển READY trong một task độc lập, state đạt trước chưa đảm bảo event đã xuất hiện ngay tại thời điểm `andVerifyEvents`; có thể cần một barrier/luồng hoàn tất rõ ràng hơn hoặc kiểm tra event riêng với `Scenario`.
+**Requires a proper completion contract:** `READY` state must represent a milestone reflecting all necessary actions have finished. If an event is published *after* the DB reaches READY in an independent task, state arriving first does not guarantee the event is already present at `andVerifyEvents` time; you may need a clearer completion barrier or a separate `Scenario` event check.
 
-**Không nhầm phạm vi:** `AssertablePublishedEvents` ghi nhận Spring application events trong test; nó không chứng minh Kafka/RabbitMQ đã nhận message hoặc consumer bên ngoài đã xử lý.
+**Do not confuse scope:** `AssertablePublishedEvents` records Spring application events in tests; it does not prove Kafka/RabbitMQ received a message or an external consumer processed it.
 
-## 11. `andExpect(Class<E>)`: từ state sang một event result
+## 11. `andExpect(Class<E>)`: From State to an Event Result
 
-Ngoài `andVerifyEvents(...)`, `StateChangeResult<S>` còn có `andExpect(Class<E>)` để tiếp tục xác định **một event type** cần chờ:
+Besides `andVerifyEvents(...)`, `StateChangeResult<S>` also offers `andExpect(Class<E>)` to chain waiting for **one event type**:
 
 ```java
 scenario.publish(new OrderPaid(orderId))
@@ -540,24 +540,24 @@ scenario.publish(new OrderPaid(orderId))
         });
 ```
 
-Đoạn trên minh họa **state → event**, không tạo thêm `Scenario.publish(...)`.
+This snippet illustrates **state → event**, without issuing another `Scenario.publish(...)`.
 
-Khác với `andVerifyEvents(...)`, `andExpect(...)` trả về `EventResult<E>`, nên phải kết thúc bằng terminal operation như `toArrive()` hoặc `toArriveAndVerify(...)`.
+Unlike `andVerifyEvents(...)`, `andExpect(...)` returns `EventResult<E>`, so it must end with a terminal operation like `toArrive()` or `toArriveAndVerify(...)`.
 
-Cần chú ý mối quan hệ thời gian:
+Watch timing relationships:
 
-- Nếu event được phát trước/sau khi state thay đổi, cơ chế ghi nhận event của Scenario có thể quan sát event trong khoảng chờ.
-- Nếu hai nhánh bất đồng bộ độc lập, có thể có race condition hoặc timeout do contract chưa bảo đảm kết quả cần thiết.
-- Chọn state/result cuối phản ánh đúng nghiệp vụ, không dùng `andExpect` như cách “vá” một quy trình thiếu quan hệ nhân quả.
+- Whether the event is emitted before or after the state change, Scenario's event capture can observe it within the wait window.
+- With two independent asynchronous branches, race conditions or timeouts can occur if the contract does not guarantee the expected causal link.
+- Choose a final state/result reflecting real business logic, rather than using `andExpect` as a "band-aid" on a workflow lacking causality.
 
-## 12. `toArriveAndAssert(...)` và fluent assertions của Spring Modulith
+## 12. `toArriveAndAssert(...)` and Spring Modulith's Fluent Assertions
 
-Bên cạnh nhận event domain trực tiếp bằng `toArriveAndVerify(...)`, `EventResult<E>` còn có `toArriveAndAssert(...)`.
+Alongside receiving the domain event directly via `toArriveAndVerify(...)`, `EventResult<E>` also provides `toArriveAndAssert(...)`.
 
-Sự khác biệt ở **kiểu tham số callback**:
+The difference lies in **the callback parameter type**:
 
 ```java
-// Callback nhận domain event E.
+// Callback receives domain event E.
 scenario.publish(new OrderPaid(orderId))
         .andWaitForEventOfType(ShipmentPrepared.class)
         .matchingMappedValue(ShipmentPrepared::orderId, orderId)
@@ -565,10 +565,10 @@ scenario.publish(new OrderPaid(orderId))
                 assertThat(prepared.serviceLevel()).isEqualTo("STANDARD"));
 ```
 
-Còn với `toArriveAndAssert`:
+Whereas with `toArriveAndAssert`:
 
 ```java
-// Callback nhận PublishedEventAssert<? super ShipmentPrepared>.
+// Callback receives PublishedEventAssert<? super ShipmentPrepared>.
 scenario.publish(new OrderPaid(orderId))
         .andWaitForEventOfType(ShipmentPrepared.class)
         .matchingMappedValue(ShipmentPrepared::orderId, orderId)
@@ -579,24 +579,24 @@ scenario.publish(new OrderPaid(orderId))
                                         prepared.serviceLevel())));
 ```
 
-Đây là cách dùng predicate tương thích với việc callback chứa **wrapper assertion**, không phải event domain. Trong Spring Modulith hiện đại, `PublishedEventAssert` cung cấp `matching(Predicate)` và `matchingValue(Function, value)`. Một số overload mang tên `matching(Function, value)` đã bị đánh dấu deprecated ở các phiên bản mới; hãy kiểm tra Javadoc phiên bản dự án trước khi dùng.
+This shows using a predicate compatible with a callback receiving **an assertion wrapper**, not the domain event. In modern Spring Modulith, `PublishedEventAssert` provides `matching(Predicate)` and `matchingValue(Function, value)`. Some overloads named `matching(Function, value)` are deprecated in newer versions; check the Javadoc for your project's version before using them.
 
-**Nên chọn API nào?**
+**Which API should you choose?**
 
-| Mong muốn | Gợi ý |
+| Preference | Recommendation |
 | --- | --- |
-| Muốn đọc trực tiếp record event và gọi `event.orderId()`, `event.status()` | `toArriveAndVerify(event -> ...)` |
-| Muốn kết hợp event và giá trị service đã trả | `toArriveAndVerify((event, result) -> ...)` |
-| Muốn dùng assertion DSL của Spring Modulith | `toArriveAndAssert(assertion -> ...)` |
-| Muốn khẳng định tập event và số lượng trong test | `PublishedEvents` / `AssertablePublishedEvents` hoặc `andVerifyEvents(...)` sau state |
+| Want to read the event record directly and call `event.orderId()`, `event.status()` | `toArriveAndVerify(event -> ...)` |
+| Want to combine the event with the service return value | `toArriveAndVerify((event, result) -> ...)` |
+| Want Spring Modulith's assertion DSL | `toArriveAndAssert(assertion -> ...)` |
+| Want to assert event sets and counts in tests | `PublishedEvents` / `AssertablePublishedEvents` or `andVerifyEvents(...)` after state |
 
-**Không phải lúc nào dùng nhiều assertion DSL cũng tốt hơn.** Ưu tiên kết quả dễ đọc và thông báo lỗi cụ thể khi CI thất bại.
+**More assertion DSLs are not always better.** Prefer readable assertions and clear error messages when CI fails.
 
-## 13. Matcher là lọc, assertion là bằng chứng
+## 13. Matchers Are Filters; Assertions Are Proof
 
-Một test có thể “đạt điều kiện chờ” nhưng vẫn chưa chứng minh hợp đồng nghiệp vụ.
+A test can "pass the wait condition" without proving the business contract.
 
-Ví dụ quá yếu:
+Overly weak example:
 
 ```java
 scenario.publish(new OrderPaid(orderId))
@@ -604,9 +604,9 @@ scenario.publish(new OrderPaid(orderId))
         .toArrive();
 ```
 
-Nó chỉ xác nhận **có ít nhất một event cùng type xuất hiện** trong thời gian chờ, không đảm bảo đúng `orderId`, không kiểm tra `serviceLevel` và không kiểm tra có bị phát trùng không.
+It only verifies **at least one event of that type appeared** during the wait window, without ensuring matching `orderId`, checking `serviceLevel`, or checking for duplicate emissions.
 
-Ví dụ mạnh hơn:
+Stronger example:
 
 ```java
 scenario.publish(new OrderPaid(orderId))
@@ -618,22 +618,22 @@ scenario.publish(new OrderPaid(orderId))
         });
 ```
 
-### Phân ranh một cách có chủ đích
+### Draw Boundaries Deliberately
 
-| Đặt ở matcher/predicate | Đặt ở assertion cuối |
+| Put in Matcher / Predicate | Put in Final Assertion |
 | --- | --- |
-| Correlation ID để xác định event của test | Đầy đủ payload, enum, amount, service level |
-| Điều kiện trạng thái **tối thiểu** để biết đã hoàn tất | ID, thuộc tính dữ liệu, bất biến nghiệp vụ |
-| Chọn một record đúng aggregate | So sánh result của service với event/state |
-| Tránh bắt event của test song song | Kiểm tra business rule và phát hiện lỗi payload |
+| Correlation ID to identify the test's event | Full payload, enums, amounts, service level |
+| **Minimum** state condition showing completion | IDs, data properties, business invariants |
+| Selecting the record for the right aggregate | Comparing service return value against event/state |
+| Avoiding events from parallel tests | Checking business rules and catching payload bugs |
 
-Nếu matcher bao gồm mọi thuộc tính của event, khi payload sai bài test thường **timeout**, khó biết giá trị thực tế. Nếu matcher quá rộng, bài test có thể nhận nhầm event và pass giả.
+If a matcher includes every event attribute, a payload bug turns into a **timeout**, obscuring the actual value. If a matcher is too loose, the test may grab the wrong event and falsely pass.
 
-## 14. Khi nào cần assertion số lượng event?
+## 14. When Do You Need Event Count Assertions?
 
-`EventResult<E>.toArrive()` và `toArriveAndVerify(...)` bảo đảm **có một event phù hợp được quan sát**, không chứng minh không có event trùng.
+`EventResult<E>.toArrive()` and `toArriveAndVerify(...)` guarantee **one matching event was observed**, not that no duplicate events exist.
 
-Nếu hợp đồng là “chỉ phát **một** `ShipmentPrepared` cho một order”, có thể dùng `PublishedEvents` hoặc `AssertablePublishedEvents`:
+If the contract is "publish **only one** `ShipmentPrepared` per order", you can use `PublishedEvents` or `AssertablePublishedEvents`:
 
 ```java
 @Test
@@ -651,15 +651,15 @@ void emitsOnePreparedEvent(Scenario scenario, PublishedEvents events) {
 }
 ```
 
-Đây là assertion **số lượng tại thời điểm đọc**. Nếu listener retry về sau và phát event trùng, test trên vẫn có thể pass tại thời điểm trước retry. Cần thêm test idempotency, constraint dữ liệu và cơ chế recovery nếu contract là exactly-once *effect*.
+This asserts **count at read time**. If a listener retries later and emits a duplicate event, the test above can still pass before the retry occurs. Add idempotency tests, data constraints, and recovery tests when the contract requires an exactly-once *effect*.
 
-Với `@ApplicationModuleTest`, `PublishedEvents` được inject làm tham số test. Nếu test chỉ dùng `PublishedEvents` mà không có cơ chế chờ, assertion ngay sau một stimulus có listener `@ApplicationModuleListener` có thể đọc **quá sớm**. Hãy để `Scenario` đợi tín hiệu có ý nghĩa trước.
+With `@ApplicationModuleTest`, `PublishedEvents` is injected as a test parameter. If a test uses `PublishedEvents` alone with no waiting mechanism, asserting right after a stimulus with `@ApplicationModuleListener` can read **too early**. Let `Scenario` wait for a meaningful signal first.
 
-## 15. Assertion với database và transaction đã commit
+## 15. Asserting on Databases and Committed Transactions
 
-Nếu kết quả nghiệp vụ cần chứng minh là **dữ liệu đã commit**, hãy dùng state query thay vì suy ra chỉ từ event.
+If the business outcome to prove is **committed data**, use a state query instead of inferring solely from events.
 
-Giả sử schema thử nghiệm:
+Suppose the test schema is:
 
 ```sql
 CREATE TABLE shipments (
@@ -669,7 +669,7 @@ CREATE TABLE shipments (
 );
 ```
 
-Một repository JDBC tối giản:
+A minimal JDBC repository:
 
 ```java
 package com.acme.shipping;
@@ -719,7 +719,7 @@ class ShipmentRepository {
 }
 ```
 
-Test với một **listener triển khai ghi DB** (biến thể của ví dụ event-only ở mục 5):
+Testing a **listener that implements DB writes** (a variant of the event-only example in section 5):
 
 ```java
 @ApplicationModuleTest
@@ -752,81 +752,81 @@ class ShippingPersistenceScenarioTests {
 }
 ```
 
-Đoạn test này cần các import `UUID`, `Duration`, `@Autowired`, `@Test`, `@ApplicationModuleTest`, `Scenario`, `TransactionTemplate` và AssertJ như ở các ví dụ trước. `ShipmentView` ở đây là record có ba trường như mục 8; `ShipmentRepository` dùng JDBC/schema nêu trên.
+This test requires imports for `UUID`, `Duration`, `@Autowired`, `@Test`, `@ApplicationModuleTest`, `Scenario`, `TransactionTemplate`, and AssertJ as in previous examples. `ShipmentView` here is the three-field record from section 8; `ShipmentRepository` uses the JDBC/schema shown above.
 
-**Điều kiện chạy:** ứng dụng thực phải có listener nhận `OrderPaid` rồi gọi `shipments.insertReady(...)`, test datasource và transaction manager. Ví dụ `ShippingHandler` ở mục 5 chỉ phát event, **chưa viết DB**; không được hiểu rằng nó tự làm insert.
+**Execution prerequisites:** the real application must have a listener receiving `OrderPaid` and calling `shipments.insertReady(...)`, plus a test datasource and transaction manager. `ShippingHandler` in section 5 only publishes events and **does not write to the DB**; do not assume it performs the insert automatically.
 
-### Vì sao cleanup quan trọng?
+### Why Is Cleanup Important?
 
-`Scenario.publish(...)` thực thi stimulus trong transaction mới để transactional listener được kích hoạt; `@ApplicationModuleListener` xử lý trong transaction riêng. Record đã commit **không tự bị rollback** bởi transaction của phương thức JUnit. `andCleanup(...)` dọn record theo `orderId` sau kịch bản.
+`Scenario.publish(...)` runs the stimulus in a new transaction so transactional listeners trigger; `@ApplicationModuleListener` runs in its own transaction. Committed records **do not automatically roll back** with the JUnit method's transaction. `andCleanup(...)` deletes the record by `orderId` after the scenario.
 
-Với nhiều bảng/khóa ngoại, cleanup phải dọn toàn bộ side effect phù hợp. Nếu listener còn thực thi sau khi điều kiện chờ đạt, cleanup có nguy cơ chạy quá sớm. Khi đó cần tín hiệu hoàn tất mạnh hơn hoặc test database cô lập.
+With multiple tables/foreign keys, cleanup must remove all side effects appropriately. If a listener keeps running after the wait condition succeeds, cleanup risks running prematurely. In that case, choose a stronger completion signal or isolate test databases.
 
-## 16. Exception ở đâu: phân biệt wait và verify
+## 16. Where the Exception Happened: Distinguishing Wait vs. Verify
 
-| Dấu hiệu | Pha có vấn đề | Ví dụ |
+| Symptom | Failing Phase | Example |
 | --- | --- | --- |
-| Timeout chờ event | Không có event đúng type và matcher trong deadline | Listener chưa chạy, event sai class, `orderId` sai |
-| Timeout chờ state | Supplier không đạt predicate | DB còn `PENDING` hoặc query đọc snapshot cũ |
-| Assertion thất bại trong callback | Event/state **đã đạt điều kiện chờ**, nhưng payload sai | `serviceLevel = EXPRESS` thay vì `STANDARD` |
-| Exception trong stimulus | Service gọi ban đầu ném lỗi | Invalid input, duplicate key, vi phạm rule |
-| Exception trong cleanup | Dữ liệu đã xử lý nhưng dọn lỗi | FK constraint, transaction cleanup sai |
+| Timeout waiting for event | No event with right type and matcher before deadline | Listener never ran, wrong event class, wrong `orderId` |
+| Timeout waiting for state | Supplier never satisfies predicate | DB still has `PENDING` or query reads stale snapshot |
+| Assertion failure inside callback | Event/state **satisfied wait condition**, yet payload is wrong | `serviceLevel = EXPRESS` instead of `STANDARD` |
+| Exception in stimulus | Initial service call threw error | Invalid input, duplicate key, rule violation |
+| Exception in cleanup | Business data succeeded, yet cleanup failed | FK constraint, wrong cleanup transaction |
 
-Để thông báo lỗi rõ, đừng đưa tất cả điều kiện vào matcher:
+To keep failure messages clear, do not cram every condition into the matcher:
 
 ```java
-// Khó chẩn đoán: serviceLevel sai có thể biến thành timeout.
+// Hard to diagnose: wrong serviceLevel turns into a timeout.
 .matching(e -> e.orderId().equals(orderId)
         && e.serviceLevel().equals("STANDARD"))
 .toArrive();
 ```
 
-Tốt hơn:
+Better:
 
 ```java
 .matchingMappedValue(ShipmentPrepared::orderId, orderId)
 .toArriveAndVerify(e -> {
     assertThat(e.serviceLevel())
-            .as("Service level của shipment cho order %s", orderId)
+            .as("Shipment service level for order %s", orderId)
             .isEqualTo("STANDARD");
 });
 ```
 
-AssertJ `as(...)` thêm ngữ cảnh cho thông báo. Trường hợp event sai ID vẫn là lỗi matcher/timeout, đúng với mục đích chọn kết quả thuộc test.
+AssertJ's `as(...)` adds context to the failure message. Wrong-ID events remain matcher/timeout failures, aligned with selecting only outcomes belonging to this test.
 
-**Không dùng `Thread.sleep(...)` để “đợi trước khi assert”.** `Scenario` đã cung cấp các terminal operations có điều kiện chờ phù hợp. Với môi trường CI, có thể điều chỉnh `andWaitAtMost(Duration)` sau khi đo và phân tích độ trễ thực tế.
+**Never use `Thread.sleep(...)` to "wait before asserting".** `Scenario` already provides terminal operations with proper wait conditions. For CI environments, tune `andWaitAtMost(Duration)` after measuring and analyzing actual latency.
 
-## 17. Tránh assertion phụ thuộc timing, test khác hoặc broker
+## 17. Avoiding Assertions Dependent on Timing, Other Tests, or Brokers
 
 ### 17.1. Correlation ID
 
-Nếu nhiều test đồng thời phát `ShipmentPrepared`, dùng `orderId` duy nhất và matcher. `@ApplicationModuleTest` không có nghĩa mọi task async của test A đã dừng trước khi test B chạy.
+If multiple tests publish `ShipmentPrepared` concurrently, use a unique `orderId` and matcher. `@ApplicationModuleTest` does not mean all async tasks from test A finished before test B started.
 
-### 17.2. Trạng thái DB chưa commit
+### 17.2. Uncommitted DB State
 
-Một listener có thể thực hiện:
+A listener might do:
 
 ```java
 shipments.insertReady(orderId);
 events.publishEvent(new ShipmentPrepared(orderId, shipmentId, "STANDARD"));
-// Transaction của listener chưa nhất thiết commit tại dòng này.
+// Listener's transaction has not necessarily committed at this line.
 ```
 
-Test chờ `ShipmentPrepared` có thể nhìn thấy event **trước khi DB commit**. Nếu callback event lập tức query từ transaction khác và assert DB, test có thể flaky. Chọn `andWaitForStateChange(...)` để chờ dữ liệu đã quan sát được qua DB khi đó là yêu cầu.
+A test waiting for `ShipmentPrepared` can observe the event **before the DB commits**. If the event callback immediately queries from another transaction and asserts on the DB, the test can be flaky. Choose `andWaitForStateChange(...)` to wait for DB-observable data when that is the requirement.
 
-### 17.3. External message và consumer
+### 17.3. External Messages and Consumers
 
-`ShipmentPrepared.class` trong `Scenario` là **Spring application event**. Nếu ứng dụng externalize event sang Kafka/RabbitMQ, event assertion **không chứng minh** broker đã nhận message hay consumer đã xử lý. Viết integration test ở biên broker/consumer nếu đó là hợp đồng.
+`ShipmentPrepared.class` in `Scenario` is a **Spring application event**. If the application externalizes events to Kafka/RabbitMQ, event assertions **do not prove** the broker received the message or an external consumer processed it. Write integration tests at the broker/consumer boundary if that is the contract.
 
-### 17.4. Assertion không tự bảo vệ kiến trúc
+### 17.4. Assertions Do Not Automatically Protect Architecture
 
-Một test `Scenario` có thể pass ngay cả khi module `shipping` import `com.acme.order.internal.OrderRepositoryImpl`. Phải có test `ApplicationModules.verify()` độc lập để chặn vi phạm ranh giới.
+A `Scenario` test can pass even when `shipping` imports `com.acme.order.internal.OrderRepositoryImpl`. Maintain an independent `ApplicationModules.verify()` test to block boundary violations.
 
-## 18. Quality gate CI: assertion phải gắn với contract
+## 18. CI Quality Gate: Assertions Must Align with Contracts
 
-Một bộ kiểm chứng Spring Modulith đáng tin nên có **ít nhất hai nhóm test**.
+A trustworthy Spring Modulith verification suite should contain **at least two test groups**.
 
-**Kiến trúc:**
+**Architecture:**
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -841,59 +841,59 @@ class ArchitectureVerificationTests {
 }
 ```
 
-`Application.class` là lớp Spring Boot application thật của dự án. `ApplicationModules.verify()` phát hiện phụ thuộc vòng, truy cập API module sai và vi phạm quy tắc phụ thuộc đã khai báo; nó không biết payload của `ShipmentPrepared` có đúng hay không.
+`Application.class` is your project's real Spring Boot application class. `ApplicationModules.verify()` catches cyclic dependencies, invalid module API accesses, and broken dependency rules; it does not know whether `ShipmentPrepared`'s payload is right.
 
-**Hành vi:**
+**Behavior:**
 
-- `@ApplicationModuleTest` với `Scenario.publish` hoặc `Scenario.stimulate`.
-- Event result `E`: lọc type và `orderId`; assertion payload trong `toArriveAndVerify`.
-- State result `S`: supplier đọc dữ liệu mới, predicate đạt trạng thái đích; assertion trong `andVerify`.
-- Stimulus result `T`: so sánh với event/state khi service trả một ID hoặc DTO.
-- Dữ liệu Given có thể tái lập, transaction commit phù hợp và cleanup của side effect.
-- Timeout hữu hạn cho listener async, không `Thread.sleep` cố định.
-- Khi hợp đồng đòi idempotency, test thêm ràng buộc DB và retry.
+- `@ApplicationModuleTest` with `Scenario.publish` or `Scenario.stimulate`.
+- Event result `E`: filter by type and `orderId`; assert payload inside `toArriveAndVerify`.
+- State result `S`: supplier reads fresh data, predicate reaches target state; assert inside `andVerify`.
+- Stimulus result `T`: compare against event/state when a service returns an ID or DTO.
+- Reproducible Given data, properly committed transactions, and cleanup of side effects.
+- Bounded timeouts for async listeners; no fixed `Thread.sleep`.
+- When contracts require idempotency, also test DB constraints and retries.
 
-CI có thể chạy bằng `./mvnw test` hoặc `./gradlew test` tùy build tool. Chạy test trên một database chuẩn bị từ migration, có thể dùng Testcontainers nếu cần engine gần production.
+CI can run via `./mvnw test` or `./gradlew test` depending on your build tool. Run tests against a database prepared via migrations, using Testcontainers if a production-like engine is needed.
 
-### Checklist trước khi hoàn tất một Scenario assertion
+### Checklist Before Finalizing a Scenario Assertion
 
-- [ ] Xác định rõ kết quả cần kiểm chứng là **event (`E`)**, **state (`S`)** hay cả hai.
-- [ ] Khi có `stimulate(Supplier<T>)`, biết **`T` là giá trị trả về của service**.
-- [ ] Viết đúng thứ tự `(event, result)` hoặc `(state, result)`.
-- [ ] Không cố gán giá trị từ terminal operation `void`.
-- [ ] Event matcher lọc đúng correlation ID; không dựa vào type trống.
-- [ ] State supplier đọc mới ở mỗi lần poll và có predicate đúng nghiệp vụ.
-- [ ] Assertion payload có giá trị mong đợi cụ thể, không chỉ `isNotNull()` khi chưa đủ.
-- [ ] Phân biệt timeout không thấy kết quả với lỗi assertion sau khi thấy kết quả.
-- [ ] Không suy luận DB commit hoặc broker delivery chỉ từ Spring event xuất hiện.
-- [ ] Có cleanup cho dữ liệu đã commit và cơ chế cô lập test.
-- [ ] Có test `ApplicationModules.verify()` trong quality gate CI.
+- [ ] Clearly identified whether the target outcome is **event (`E`)**, **state (`S`)**, or both.
+- [ ] When using `stimulate(Supplier<T>)`, know that **`T` is the service's return value**.
+- [ ] Used the right parameter order `(event, result)` or `(state, result)`.
+- [ ] Never tried assigning a value from a `void` terminal operation.
+- [ ] Event matcher filters by exact correlation ID; does not rely on type alone.
+- [ ] State supplier reads fresh on every poll and uses a business-accurate predicate.
+- [ ] Payload assertions check specific expected values, not just `isNotNull()` when insufficient.
+- [ ] Distinguished timeout waiting for an outcome from assertion failure after observing the outcome.
+- [ ] Never inferred DB commit or broker delivery solely from Spring event arrival.
+- [ ] Included cleanup for committed data and test isolation.
+- [ ] Included `ApplicationModules.verify()` in the CI quality gate.
 
-## 19. Bài tập thực hành
+## 19. Practice Exercises
 
-1. **Đọc event result:** Viết test `scenario.publish(new OrderPaid(orderId))` chờ `ShipmentPrepared.class` và assert `serviceLevel = STANDARD`.
-2. **Lọc vs assertion:** Handler phát `serviceLevel = EXPRESS`. Nếu đưa `STANDARD` vào matcher thì biểu hiện lỗi khác gì so với assert trong `toArriveAndVerify`?
-3. **Stimulus result:** `ShippingRequestService.createRequest` trả `UUID`. Dùng `stimulate(Supplier<UUID>)` và `toArriveAndVerify((event, result) -> ...)` để chứng minh ID trong event đúng ID service trả.
-4. **Thứ tự tham số:** Với `andVerify((state, result) -> ...)`, biến nào là kết quả của supplier, biến nào của service? Đổi tên biến để code tự giải thích.
-5. **Void terminal:** Tại sao không thể viết `ShipmentPrepared e = ...toArriveAndVerify(...)`? Cách hợp lệ để assert trường event là gì?
-6. **Optional state:** Repository trả `Optional.of(ShipmentView(orderId, "PENDING", "STANDARD"))` trước khi listener cập nhật `READY`. Vì sao cần predicate trong `andWaitForStateChange`?
-7. **Đọc mới state:** Nếu supplier luôn trả một `Optional` được chụp trước stimulus, chuyện gì xảy ra khi listener ghi DB đúng?
-8. **State và event:** Một listener phát `ShipmentPrepared` trước khi transaction DB commit. Nếu contract là DB `READY`, nên chờ điều kiện nào?
-9. **AssertablePublishedEvents:** Sau khi DB đạt `READY`, dùng `andVerifyEvents(...)` để xác nhận có đúng một `ShipmentPrepared` với cùng `orderId`.
-10. **Count và retry:** Vì sao `toArrive()` không đủ để chứng minh “event được phát đúng một lần” khi có retry? Thiết kế một phép kiểm bổ sung.
-11. **Module boundary:** Event được đặt trong `com.acme.order.internal` mà shipping import trực tiếp. Phép kiểm nào bắt vi phạm kiến trúc dù event assertion pass?
-12. **CI:** Một test pass local nhưng timeout CI vì listener async đến muộn. Bạn sẽ kiểm tra điều gì trước khi tăng `andWaitAtMost`?
+1. **Reading event results:** Write a `scenario.publish(new OrderPaid(orderId))` test waiting for `ShipmentPrepared.class` and asserting `serviceLevel = STANDARD`.
+2. **Filtering vs. asserting:** The handler emits `serviceLevel = EXPRESS`. How does putting `STANDARD` inside the matcher fail differently from asserting it inside `toArriveAndVerify`?
+3. **Stimulus result:** `ShippingRequestService.createRequest` returns `UUID`. Use `stimulate(Supplier<UUID>)` and `toArriveAndVerify((event, result) -> ...)` to prove the event ID matches the service return value.
+4. **Parameter order:** In `andVerify((state, result) -> ...)`, which variable is the supplier's result and which is the service's? Rename variables to be self-documenting.
+5. **Void terminal:** Why won't `ShipmentPrepared e = ...toArriveAndVerify(...)` compile? What is the valid way to assert event fields?
+6. **Optional state:** The repository returns `Optional.of(ShipmentView(orderId, "PENDING", "STANDARD"))` before the listener updates it to `READY`. Why is a predicate needed in `andWaitForStateChange`?
+7. **Fresh state reads:** If the supplier always returns an `Optional` captured before the stimulus, what happens even when the listener writes to the DB properly?
+8. **State and events:** A listener emits `ShipmentPrepared` before the DB transaction commits. If the contract is DB `READY`, which condition should you wait for?
+9. **AssertablePublishedEvents:** Once the DB reaches `READY`, use `andVerifyEvents(...)` to confirm there is exactly one `ShipmentPrepared` with the same `orderId`.
+10. **Counts and retries:** Why is `toArrive()` insufficient to prove "the event was published once" when retries exist? Design an additional check.
+11. **Module boundaries:** An event is placed in `com.acme.order.internal` and `shipping` imports it directly. Which check catches the architectural violation even when event assertions pass?
+12. **CI:** A test passes locally but times out in CI because an async listener arrives late. What should you inspect before increasing `andWaitAtMost`?
 
-**Gợi ý đáp án:** (1) `toArriveAndVerify(event -> ...)`; (2) matcher sai dễ timeout, assertion cho biết giá trị thực; (3) `(event, returnedId)`; (4) `S` trước, `T` sau; (5) terminal là `void`; (6) `Optional.of(PENDING)` đã thỏa mặc định; (7) supplier không thấy trạng thái mới; (8) state predicate sau commit; (9) `events.ofType(...).matching(...)` và `hasSize(1)`; (10) kiểm tra idempotency bền vững; (11) `ApplicationModules.verify()`; (12) matcher, context, transaction, exception handler, executor và độ trễ DB.
+**Answer hints:** (1) `toArriveAndVerify(event -> ...)`; (2) wrong matcher tends to time out, assertion reports actual value; (3) `(event, returnedId)`; (4) `S` first, `T` second; (5) terminal returns `void`; (6) `Optional.of(PENDING)` satisfies the default check; (7) supplier never sees new state; (8) post-commit state predicate; (9) `events.ofType(...).matching(...)` and `hasSize(1)`; (10) verify durable idempotency; (11) `ApplicationModules.verify()`; (12) matcher, context, transactions, handler exceptions, executor, and DB latency.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Modulith — Integration Testing Application Modules](https://docs.spring.io/spring-modulith/reference/testing.html): `Scenario`, terminal operations, event/state assertion, transaction và timeout.
-- [Spring Modulith — Scenario Javadoc](https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/test/Scenario.html): `publish`, `stimulate(Runnable)`, `stimulate(Supplier<T>)` và kiểu kết quả stimulus.
-- [Spring Modulith — Scenario.When Javadoc](https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/test/Scenario.When.html): `andWaitForEventOfType`, `andWaitForStateChange`, matcher và customizer.
+- [Spring Modulith — Integration Testing Application Modules](https://docs.spring.io/spring-modulith/reference/testing.html): `Scenario`, terminal operations, event/state assertions, transactions, and timeouts.
+- [Spring Modulith — Scenario Javadoc](https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/test/Scenario.html): `publish`, `stimulate(Runnable)`, `stimulate(Supplier<T>)`, and stimulus result types.
+- [Spring Modulith — Scenario.When Javadoc](https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/test/Scenario.When.html): `andWaitForEventOfType`, `andWaitForStateChange`, matchers, and customizers.
 - [Spring Modulith — Scenario.When.EventResult Javadoc](https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/test/Scenario.When.EventResult.html): `toArrive`, `toArriveAndVerify`, `toArriveAndAssert`.
-- [Spring Modulith — Scenario.When.StateChangeResult Javadoc](https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/test/Scenario.When.StateChangeResult.html): `andVerify`, `andVerifyEvents` và `andExpect`.
-- [Spring Modulith — PublishedEvents Javadoc](https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/test/PublishedEvents.html): truy vấn các Spring events đã ghi nhận.
-- [Spring Modulith — PublishedEventsAssert.PublishedEventAssert Javadoc](https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/test/PublishedEventsAssert.PublishedEventAssert.html): fluent assertions và `matchingValue`.
-- [Spring Modulith — Working with Application Events](https://docs.spring.io/spring-modulith/reference/events.html): `@ApplicationModuleListener` và quan sát event trong module test.
-- [Spring Modulith — Verifying Application Module Structure](https://docs.spring.io/spring-modulith/reference/verification.html): `ApplicationModules.verify()` bảo vệ ranh giới kiến trúc.
+- [Spring Modulith — Scenario.When.StateChangeResult Javadoc](https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/test/Scenario.When.StateChangeResult.html): `andVerify`, `andVerifyEvents`, and `andExpect`.
+- [Spring Modulith — PublishedEvents Javadoc](https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/test/PublishedEvents.html): querying recorded Spring events.
+- [Spring Modulith — PublishedEventsAssert.PublishedEventAssert Javadoc](https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/test/PublishedEventsAssert.PublishedEventAssert.html): fluent assertions and `matchingValue`.
+- [Spring Modulith — Working with Application Events](https://docs.spring.io/spring-modulith/reference/events.html): `@ApplicationModuleListener` and event observation in module tests.
+- [Spring Modulith — Verifying Application Module Structure](https://docs.spring.io/spring-modulith/reference/verification.html): `ApplicationModules.verify()` protecting architectural boundaries.

@@ -1,12 +1,12 @@
-# Kích hoạt @EnableNeo4jRepositories và giới hạn package được quét
+# Enabling @EnableNeo4jRepositories and Limiting Scanned Packages
 
-Spring Data Neo4j tạo các repository bean từ những interface kế thừa `Neo4jRepository` hoặc các kiểu repository Spring Data tương ứng. Để Spring tìm đúng interface và tạo proxy cho chúng, ứng dụng cần một cơ chế đăng ký repository. Trong Spring Boot, cơ chế tự động cấu hình thường đã thực hiện việc này theo package gốc của ứng dụng. Khi cần kiểm soát rõ phạm vi, ta dùng `@EnableNeo4jRepositories` và chỉ định package chứa repository Neo4j.
+Spring Data Neo4j creates repository beans from interfaces that extend `Neo4jRepository` or corresponding Spring Data repository types. For Spring to find the right interfaces and generate proxies for them, the application needs a repository registration mechanism. In Spring Boot, auto-configuration usually handles this starting from the application's root package. When you need explicit control over the scope, use `@EnableNeo4jRepositories` and specify the packages containing Neo4j repositories.
 
-Bài học thuộc module **SPRING_DATA_NEO4J**, tập trung vào kiến trúc cấu hình tầng dữ liệu đồ thị: node entity, relationship, repository và truy vấn Cypher. Ví dụ xuyên suốt dùng `Person`, `Movie` và `ACTED_IN`; phần cấu hình sẽ giúp Spring đăng ký đúng repository làm việc với các node này, đồng thời tránh quét nhầm repository của những persistence store khác.
+This lesson belongs to the **SPRING_DATA_NEO4J** module and focuses on the configuration architecture of the graph data layer: node entities, relationships, repositories, and Cypher queries. Examples throughout use `Person`, `Movie`, and `ACTED_IN`; the configuration ensures Spring registers the right repositories working with these nodes while avoiding accidentally scanning repositories belonging to other persistence stores.
 
-## 1. Repository được phát hiện và tạo bean như thế nào?
+## 1. How Are Repositories Discovered and Registered as Beans?
 
-Một repository Spring Data thường là interface. Ví dụ:
+A Spring Data repository is typically an interface. For example:
 
 ```java
 import org.springframework.data.neo4j.repository.Neo4jRepository;
@@ -15,28 +15,28 @@ public interface MovieRepository extends Neo4jRepository<Movie, Long> {
 }
 ```
 
-Ứng dụng không cần tự viết lớp triển khai `MovieRepository`. Khi repository infrastructure được kích hoạt, Spring Data quét package được cấu hình, nhận diện interface phù hợp, tạo repository factory và đăng ký proxy dưới dạng bean. Khi một service inject `MovieRepository`, Spring cung cấp proxy đó; các lời gọi phương thức được chuyển đến cơ chế thực thi repository của SDN.
+The application does not need to write an implementation class for `MovieRepository`. When the repository infrastructure is enabled, Spring Data scans the configured packages, identifies matching interfaces, creates a repository factory, and registers a proxy as a bean. When a service injects `MovieRepository`, Spring provides that proxy; method calls are routed to SDN's repository execution engine.
 
 ```mermaid
 flowchart TD
     A[Spring application context] --> B[Repository scanning]
-    B --> C[Phát hiện interface Neo4j repository]
+    B --> C[Discover Neo4j repository interfaces]
     C --> D[Neo4j repository factory]
-    D --> E[Đăng ký repository proxy bean]
-    E --> F[Service inject repository]
-    F --> G[Thực thi truy vấn khi ứng dụng gọi phương thức]
+    D --> E[Register repository proxy beans]
+    E --> F[Service injects repository]
+    F --> G[Execute queries when application calls methods]
     G --> H[Neo4j database]
 ```
 
-Quá trình quét diễn ra khi khởi tạo application context. Nó tìm interface trong classpath và tạo bean; nó không duyệt toàn bộ node hoặc relationship trong database. Truy vấn dữ liệu chỉ diễn ra khi ứng dụng gọi repository hoặc API truy cập dữ liệu tương ứng.
+Scanning occurs during application context initialization. It searches for interfaces on the classpath and creates beans; it does not traverse all nodes or relationships in the database. Data queries only execute when the application calls a repository or corresponding data access API.
 
-`@EnableNeo4jRepositories` thuộc package `org.springframework.data.neo4j.repository.config`. Annotation này bật cơ chế đăng ký repository Neo4j và cho phép cấu hình phạm vi package được quét cùng một số tùy chọn của repository infrastructure.
+`@EnableNeo4jRepositories` resides in the `org.springframework.data.neo4j.repository.config` package. This annotation enables Neo4j repository registration and allows configuring the scanned package scope along with several repository infrastructure options.
 
-## 2. Khi nào cần @EnableNeo4jRepositories?
+## 2. When Is @EnableNeo4jRepositories Needed?
 
-Trong ứng dụng Spring Boot thông thường, nếu Spring Data Neo4j có trên classpath và cấu hình kết nối Neo4j hợp lệ, auto-configuration thường tự đăng ký repository trong các package thuộc phạm vi auto-configuration của ứng dụng. Phạm vi mặc định thường bắt đầu từ package chứa lớp `@SpringBootApplication` và đi xuống các package con.
+In a standard Spring Boot application, if Spring Data Neo4j is on the classpath and Neo4j connection properties are valid, auto-configuration typically registers repositories in packages within the application's auto-configuration scope. The default scope usually starts from the package containing the `@SpringBootApplication` class and scans downward into subpackages.
 
-Ví dụ cấu trúc:
+Example structure:
 
 ```text
 com.example.catalog
@@ -51,20 +51,20 @@ com.example.catalog
     └── PersonRepository.java
 ```
 
-Với cấu trúc này, các repository nằm dưới package gốc `com.example.catalog` thường đã nằm trong phạm vi quét mặc định. Bạn không cần thêm `@EnableNeo4jRepositories` chỉ để lặp lại cấu hình mặc định.
+With this structure, repositories under the root package `com.example.catalog` are already within the default scan scope. You do not need to add `@EnableNeo4jRepositories` just to repeat the default configuration.
 
-Annotation trở nên hữu ích khi:
+The annotation becomes useful when:
 
-- Repository nằm ngoài package gốc mà Spring Boot đang dùng để tìm repository.
-- Dự án chia repository theo module hoặc theo bounded context và muốn chỉ rõ package được quản lý.
-- Ứng dụng có nhiều Spring Data module, chẳng hạn Neo4j và JPA, và cần tách package repository theo từng store.
-- Một cấu hình persistence riêng cần kiểm soát chính xác repository nào thuộc Neo4j.
+- Repositories live outside the root package that Spring Boot uses for repository discovery.
+- The project organizes repositories by module or bounded context and wants to explicitly declare which packages are managed.
+- The application uses multiple Spring Data modules, such as Neo4j and JPA, and needs to separate repository packages per store.
+- A custom persistence configuration needs exact control over which repositories belong to Neo4j.
 
-Khi tự khai báo `@EnableNeo4jRepositories`, hãy xác định một phạm vi quét rõ ràng và tránh tạo nhiều cấu hình cùng quét một tập interface. Trong ứng dụng Boot, hãy kiểm tra cách auto-configuration và cấu hình chủ động phối hợp để mỗi repository chỉ được đăng ký một lần.
+When declaring `@EnableNeo4jRepositories` yourself, define a clear scan scope and avoid having multiple configurations scan the same set of interfaces. In a Boot application, verify how auto-configuration and explicit configuration interact so each repository is registered only once.
 
-## 3. Cấu hình bằng basePackages
+## 3. Configuring with basePackages
 
-Thuộc tính `basePackages` nhận tên package Java cần quét. Có thể truyền một package hoặc nhiều package:
+The `basePackages` attribute accepts Java package names to scan. You can pass one package or multiple packages:
 
 ```java
 import org.springframework.context.annotation.Configuration;
@@ -79,17 +79,17 @@ public class Neo4jRepositoryConfiguration {
 }
 ```
 
-Các giá trị là tên package Java dùng dấu chấm, không phải đường dẫn thư mục, không có phần mở rộng `.java` và không phải tên class. Ví dụ `com.example.catalog.graph.repository` tương ứng với package có khai báo:
+The values are dot-separated Java package names—not filesystem paths, without `.java` extensions, and not class names. For example, `com.example.catalog.graph.repository` corresponds to a package declared as:
 
 ```java
 package com.example.catalog.graph.repository;
 ```
 
-Spring quét package đã chỉ định và các package con của nó. Vì vậy, nếu chỉ định `com.example.catalog.graph.repository`, các interface trong `com.example.catalog.graph.repository.movie` cũng nằm trong phạm vi quét.
+Spring scans the specified package and all of its subpackages. Therefore, if you specify `com.example.catalog.graph.repository`, interfaces in `com.example.catalog.graph.repository.movie` are also included in the scan scope.
 
-### 3.1. basePackages và value
+### 3.1. basePackages and value
 
-`value` là alias của `basePackages`, do đó hai cách viết sau có cùng mục đích:
+`value` is an alias for `basePackages`, so the following two forms serve the same purpose:
 
 ```java
 @EnableNeo4jRepositories("com.example.catalog.graph.repository")
@@ -101,11 +101,11 @@ Spring quét package đã chỉ định và các package con của nó. Vì vậ
 )
 ```
 
-Nên dùng `basePackages` khi đọc cấu hình vì tên thuộc tính diễn đạt rõ ý nghĩa. Không cần truyền đồng thời `value` và `basePackages` cho cùng một mục đích.
+Prefer `basePackages` for readability because the attribute name clearly expresses its intent. There is no need to specify both `value` and `basePackages` for the same purpose.
 
-### 3.2. Nhiều package và phạm vi quá rộng
+### 3.2. Multiple Packages and Overly Broad Scopes
 
-Có thể truyền nhiều package dưới dạng mảng:
+You can pass multiple packages as an array:
 
 ```java
 @EnableNeo4jRepositories(basePackages = {
@@ -114,23 +114,23 @@ Có thể truyền nhiều package dưới dạng mảng:
 })
 ```
 
-Tránh chỉ định package gốc quá rộng như `com.example` nếu bên dưới có repository cho nhiều store. Khi đó Neo4j repository scanner có thể gặp các interface không thuộc phạm vi mong muốn; trong dự án có nhiều Spring Data module, việc phân định store và repository có thể trở nên khó kiểm soát. Hãy chỉ định các package repository Neo4j cụ thể.
+Avoid specifying an overly broad root package such as `com.example` if repositories for multiple stores exist underneath it. Otherwise, the Neo4j repository scanner may encounter interfaces outside the intended scope; in projects with multiple Spring Data modules, store-to-repository assignment can become hard to control. Specify concrete Neo4j repository packages instead.
 
-## 4. Cấu hình an toàn khi đổi package bằng basePackageClasses
+## 4. Refactor-Safe Configuration with basePackageClasses
 
-`basePackageClasses` cho phép chỉ định một hoặc nhiều class làm mốc. Spring dùng package chứa các class đó làm package cần quét. Cách này tránh viết tên package dưới dạng chuỗi, nhờ đó việc đổi package trong IDE hoặc refactor source code ít có nguy cơ làm cấu hình bị lỗi âm thầm.
+`basePackageClasses` lets you specify one or more marker classes. Spring uses the packages containing those classes as the packages to scan. This avoids hardcoding package names as strings, so renaming packages in an IDE or refactoring source code is less likely to silently break configuration.
 
-Tạo một interface rỗng làm package marker trong cùng package với repository:
+Create an empty interface as a package marker in the same package as the repositories:
 
 ```java
 package com.example.catalog.graph.repository;
 
-/** Marker type: package này chứa các Neo4j repository. */
+/** Marker type: this package contains Neo4j repositories. */
 public interface CatalogGraphRepositoryPackage {
 }
 ```
 
-Sau đó dùng marker trong cấu hình:
+Then reference the marker in the configuration:
 
 ```java
 import org.springframework.context.annotation.Configuration;
@@ -145,13 +145,13 @@ public class Neo4jRepositoryConfiguration {
 }
 ```
 
-Mỗi marker phải nằm trong package mà bạn muốn quét. Marker không phải repository và không cần kế thừa `Neo4jRepository`; nó chỉ xác định package tại thời điểm biên dịch. Có thể dùng chính một repository interface làm mốc, nhưng marker riêng thể hiện mục đích cấu hình rõ hơn và không phụ thuộc vào việc tên repository cụ thể có thay đổi hay không.
+Each marker must live in the package you want to scan. The marker is not a repository and does not extend `Neo4jRepository`; it only identifies the package at compile time. You could use an actual repository interface as the anchor, but a dedicated marker communicates configuration intent more clearly and does not depend on whether a specific repository's name changes.
 
-Nếu chỉ có một package, có thể đặt lớp cấu hình ngay trong package đó và dùng `@EnableNeo4jRepositories` mà không truyền `basePackages` hoặc `basePackageClasses`. Khi không khai báo package, Spring dùng package của lớp cấu hình được đánh dấu.
+If there is only a single package, you can place the configuration class directly in that package and use `@EnableNeo4jRepositories` without passing `basePackages` or `basePackageClasses`. When no package is specified, Spring uses the package of the annotated configuration class.
 
-## 5. Ví dụ hoàn chỉnh với MovieRepository và PersonRepository
+## 5. Complete Example with MovieRepository and PersonRepository
 
-Giả sử dự án có cấu trúc:
+Suppose the project has the following structure:
 
 ```text
 com.example.catalog
@@ -168,7 +168,7 @@ com.example.catalog
     └── MovieCatalogService.java
 ```
 
-Repository cho phim:
+Repository for movies:
 
 ```java
 package com.example.catalog.graph.repository;
@@ -185,7 +185,7 @@ public interface MovieRepository extends Neo4jRepository<Movie, Long> {
 }
 ```
 
-Repository cho người:
+Repository for people:
 
 ```java
 package com.example.catalog.graph.repository;
@@ -211,7 +211,7 @@ public interface CatalogGraphRepositoryPackage {
 }
 ```
 
-Cấu hình repository:
+Repository configuration:
 
 ```java
 package com.example.catalog.config;
@@ -227,7 +227,7 @@ public class Neo4jRepositoryConfiguration {
 }
 ```
 
-Service có thể inject các repository đã được đăng ký:
+Services can inject the registered repositories:
 
 ```java
 package com.example.catalog.service;
@@ -252,26 +252,26 @@ public class MovieCatalogService {
 }
 ```
 
-Lớp `Neo4jRepositoryConfiguration` cũng phải được Spring phát hiện, ví dụ nằm dưới package gốc của lớp `@SpringBootApplication` hoặc được import tường minh. `@EnableNeo4jRepositories` đăng ký repository interface; nó không thay thế `@ComponentScan` để tìm service hoặc lớp cấu hình thông thường.
+The `Neo4jRepositoryConfiguration` class must also be discovered by Spring—for instance, by residing under the root package of `@SpringBootApplication` or being explicitly imported. `@EnableNeo4jRepositories` registers repository interfaces; it does not replace `@ComponentScan` for discovering regular services or configuration classes.
 
-## 6. Những tùy chọn quét cần biết
+## 6. Key Scanning Options to Know
 
-Ngoài package gốc, `@EnableNeo4jRepositories` còn cung cấp các thuộc tính để điều chỉnh việc phát hiện repository. Chỉ nên dùng khi có yêu cầu cụ thể:
+Beyond base packages, `@EnableNeo4jRepositories` provides attributes to fine-tune repository discovery. Use them only when you have a specific requirement:
 
-| Thuộc tính | Mục đích |
+| Attribute | Purpose |
 |---|---|
-| `basePackages` / `value` | Chỉ định package bằng tên chuỗi |
-| `basePackageClasses` | Chỉ định package thông qua class marker |
-| `includeFilters` | Thêm điều kiện lọc interface được xem xét trong phạm vi quét |
-| `excludeFilters` | Loại một số kiểu khỏi phạm vi quét |
-| `considerNestedRepositories` | Cho phép xem xét repository interface lồng bên trong kiểu khác; mặc định không bật |
-| `repositoryImplementationPostfix` | Chỉ định hậu tố dùng để tìm phần triển khai tùy chỉnh của repository |
-| `queryLookupStrategy` | Chọn cách Spring Data phân giải truy vấn repository |
-| `transactionManagerRef` | Chỉ định bean transaction manager cho repository khi cần phân biệt nhiều manager |
+| `basePackages` / `value` | Specify packages by string name |
+| `basePackageClasses` | Specify packages via marker classes |
+| `includeFilters` | Add filter criteria for interfaces considered during scanning |
+| `excludeFilters` | Exclude specific types from the scan scope |
+| `considerNestedRepositories` | Allow scanning repository interfaces nested inside other types; disabled by default |
+| `repositoryImplementationPostfix` | Specify the suffix used to locate custom repository implementations |
+| `queryLookupStrategy` | Choose how Spring Data resolves repository queries |
+| `transactionManagerRef` | Specify the transaction manager bean for repositories when distinguishing multiple managers |
 
-Các thuộc tính lọc dùng kiểu filter của Spring Framework. Chúng hữu ích trong cấu hình đặc biệt, nhưng với ứng dụng thông thường, giới hạn package bằng `basePackages` hoặc `basePackageClasses` thường dễ đọc và ít gây bất ngờ hơn.
+The filter attributes use Spring Framework filter types. They are useful in specialized setups, but for typical applications, restricting packages with `basePackages` or `basePackageClasses` is easier to read and less surprising.
 
-Repository interface lồng trong một class không được xem xét theo mặc định. Hãy ưu tiên repository top-level để cấu trúc dễ tìm và tránh phải bật `considerNestedRepositories`. Nếu có interface nền dùng chung cho nhiều repository, đánh dấu interface nền bằng `@NoRepositoryBean` để Spring Data không tạo repository bean trực tiếp từ interface chưa phải repository cụ thể:
+Repository interfaces nested inside another class are not considered by default. Prefer top-level repositories so the structure stays easy to navigate and you avoid enabling `considerNestedRepositories`. If you have a shared base interface for multiple repositories, annotate the base interface with `@NoRepositoryBean` so Spring Data does not try to create a repository bean directly from an interface that is not a concrete repository:
 
 ```java
 import org.springframework.data.repository.NoRepositoryBean;
@@ -279,15 +279,15 @@ import org.springframework.data.neo4j.repository.Neo4jRepository;
 
 @NoRepositoryBean
 public interface BaseGraphRepository<T, ID> extends Neo4jRepository<T, ID> {
-    // Các phương thức dùng chung cho repository cụ thể.
+    // Shared methods for concrete repositories.
 }
 ```
 
-`@NoRepositoryBean` thuộc Spring Data Commons. Các interface cụ thể như `MovieRepository extends BaseGraphRepository<Movie, Long>` vẫn có thể được phát hiện và tạo bean.
+`@NoRepositoryBean` comes from Spring Data Commons. Concrete interfaces such as `MovieRepository extends BaseGraphRepository<Movie, Long>` are still discovered and turned into beans.
 
-## 7. Tách phạm vi Neo4j và JPA trong ứng dụng nhiều store
+## 7. Separating Neo4j and JPA Scopes in Multi-Store Applications
 
-Một ứng dụng có thể dùng Neo4j cho dữ liệu đồ thị và PostgreSQL/MySQL cho dữ liệu quan hệ. Khi đó nên tổ chức package theo store:
+An application may use Neo4j for graph data and PostgreSQL/MySQL for relational data. In such cases, organize packages by store:
 
 ```text
 com.example
@@ -306,7 +306,7 @@ com.example
     └── JpaRepositoryConfiguration.java
 ```
 
-Mỗi cấu hình bật repository cho đúng store:
+Each configuration enables repositories for its respective store:
 
 ```java
 @Configuration
@@ -326,37 +326,37 @@ public class JpaRepositoryConfiguration {
 }
 ```
 
-Hai annotation có package và repository factory riêng. Giữ package tách biệt giúp tránh cấu hình một scanner trên toàn bộ `com.example` rồi phải suy luận repository nào thuộc Neo4j, repository nào thuộc JPA. Với nhiều transaction manager, cần cấu hình tham chiếu manager tương ứng ở từng nơi và kiểm tra transaction của service dùng đúng store.
+The two annotations have separate packages and repository factories. Keeping packages separate avoids configuring a single scanner over all of `com.example` and having to infer which repositories belong to Neo4j versus JPA. With multiple transaction managers, configure the appropriate manager reference in each place and verify that service transactions target the right store.
 
-## 8. Kiểm tra repository scan khi ứng dụng khởi động
+## 8. Verifying Repository Scanning at Startup
 
-Khi một service không inject được repository, hãy kiểm tra theo thứ tự:
+When a service cannot inject a repository, check in order:
 
-1. **Kiểm tra package khai báo.** Package trong `basePackages` phải trùng với package Java thực tế, viết đúng chữ hoa/chữ thường và không dùng đường dẫn hệ thống.
-2. **Kiểm tra vị trí marker.** Với `basePackageClasses`, package chứa marker phải là package bạn muốn quét.
-3. **Kiểm tra kiểu interface.** Repository cần kế thừa `Neo4jRepository` hoặc abstraction Spring Data phù hợp; interface nền dùng chung cần `@NoRepositoryBean`.
-4. **Kiểm tra cấu hình có được nạp không.** Lớp cấu hình chứa `@EnableNeo4jRepositories` phải nằm trong component scan hoặc được import.
-5. **Kiểm tra nhiều scanner.** Xác nhận cấu hình Neo4j và JPA không cùng quét một vùng repository ngoài ý muốn.
-6. **Đọc log khởi động.** Bật log phù hợp cho package repository configuration khi cần để xem số repository được phát hiện và nguyên nhân interface bị bỏ qua.
-7. **Kiểm tra cấu hình kết nối riêng.** Việc tìm thấy repository bean không chứng minh kết nối Neo4j hoạt động; kiểm tra driver, URI, xác thực và transaction khi thực thi thao tác dữ liệu.
+1. **Check declared packages.** Packages in `basePackages` must match actual Java packages, with exact casing and without filesystem paths.
+2. **Check marker placement.** With `basePackageClasses`, the package containing the marker must be the package you intend to scan.
+3. **Check interface types.** Repositories must extend `Neo4jRepository` or a compatible Spring Data abstraction; shared base interfaces require `@NoRepositoryBean`.
+4. **Check whether the configuration is loaded.** The configuration class bearing `@EnableNeo4jRepositories` must be covered by component scanning or explicitly imported.
+5. **Check multiple scanners.** Confirm that Neo4j and JPA configurations are not unintentionally scanning the same repository area.
+6. **Inspect startup logs.** Enable appropriate logging for the repository configuration package when needed to see how many repositories were discovered and why an interface was skipped.
+7. **Verify connection configuration separately.** Finding a repository bean does not prove that Neo4j connectivity works; verify the driver, URI, authentication, and transactions when executing data operations.
 
-Một số dấu hiệu và nguyên nhân thường gặp:
+Common symptoms and causes:
 
-| Dấu hiệu | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible Cause | Resolution |
 |---|---|---|
-| `NoSuchBeanDefinitionException` khi inject repository | Package không nằm trong phạm vi scan hoặc lớp cấu hình không được nạp | Kiểm tra `basePackages`, marker và component scan |
-| Repository không xuất hiện trong log khởi động | Interface nằm ngoài package hoặc không phải repository hợp lệ | Kiểm tra package, kiểu kế thừa và `@NoRepositoryBean` |
-| Lỗi repository bean trùng hoặc xung đột | Nhiều cấu hình đăng ký cùng interface | Thu hẹp package và chỉ định một cấu hình sở hữu repository |
-| Repository JPA xuất hiện trong vùng cấu hình Neo4j | Package dùng chung cho nhiều store | Tách package và cấu hình scanner riêng |
-| Repository bean tồn tại nhưng truy vấn thất bại | Lỗi kết nối, transaction hoặc Cypher khi chạy | Kiểm tra cấu hình Neo4j và lỗi thực thi riêng biệt |
+| `NoSuchBeanDefinitionException` when injecting a repository | Package is outside the scan scope or the configuration class is not loaded | Check `basePackages`, markers, and component scanning |
+| Repository does not appear in startup logs | Interface is outside the package or is not a valid repository | Check package, inheritance hierarchy, and `@NoRepositoryBean` |
+| Duplicate or conflicting repository bean error | Multiple configurations register the same interface | Narrow package scopes and assign a single owner configuration |
+| JPA repository appears in Neo4j configuration scope | Package is shared across multiple stores | Separate packages and configure separate scanners |
+| Repository bean exists but queries fail | Connection, transaction, or Cypher error at runtime | Troubleshoot Neo4j configuration and runtime errors separately |
 
-## 9. Bài tập thực hành
+## 9. Practice Exercises
 
-1. Tạo `MovieRepository` và `PersonRepository` trong package `com.example.catalog.graph.repository`.
-2. Tạo marker `CatalogGraphRepositoryPackage` trong cùng package và cấu hình `basePackageClasses`.
-3. Chuyển hai repository sang một package con `com.example.catalog.graph.repository.catalog`; xác nhận package cha vẫn quét được package con.
-4. Đặt một repository JPA ở `com.example.catalog.relational.repository`, sau đó cấu hình `@EnableJpaRepositories` với package riêng.
-5. Tạo interface nền `BaseGraphRepository` và đánh dấu `@NoRepositoryBean`; xác nhận Spring chỉ tạo bean cho các repository cụ thể.
-6. Cố ý đặt một repository ngoài package được quét, quan sát lỗi inject, rồi sửa cấu hình.
+1. Create `MovieRepository` and `PersonRepository` in the `com.example.catalog.graph.repository` package.
+2. Create the `CatalogGraphRepositoryPackage` marker in the same package and configure `basePackageClasses`.
+3. Move both repositories into a subpackage `com.example.catalog.graph.repository.catalog`; verify that the parent package still scans subpackages.
+4. Place a JPA repository in `com.example.catalog.relational.repository`, then configure `@EnableJpaRepositories` with its own package.
+5. Create a base interface `BaseGraphRepository` annotated with `@NoRepositoryBean`; verify that Spring only creates beans for concrete repositories.
+6. Intentionally place a repository outside the scanned package, observe the injection failure, and then fix the configuration.
 
-Khi hoàn thành, bạn cần giải thích được repository scan xảy ra lúc nào, package nào được quét, vì sao marker class giúp cấu hình an toàn hơn và cách tách repository Neo4j khỏi repository của store khác. Đây là nền tảng để tổ chức cấu hình Spring Data Neo4j rõ ràng khi ứng dụng phát triển thành nhiều module và nhiều miền nghiệp vụ.
+Upon completion, you should be able to explain when repository scanning happens, which packages are scanned, why marker classes make configuration safer, and how to isolate Neo4j repositories from repositories of other stores. This provides the foundation for organizing Spring Data Neo4j configuration cleanly as an application grows into multiple modules and business domains.

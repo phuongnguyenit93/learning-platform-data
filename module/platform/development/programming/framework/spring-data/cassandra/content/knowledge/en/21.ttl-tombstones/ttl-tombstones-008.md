@@ -1,47 +1,47 @@
-# gc_grace_seconds, repair và nguy cơ dữ liệu bị xóa xuất hiện trở lại
+# `gc_grace_seconds`, Repair, and the Risk of Deleted Data Reappearing
 
-Trong **Spring Data Cassandra**, lời gọi `repository.deleteById(...)`, `CassandraTemplate.delete(...)` hoặc một câu `DELETE` qua `CqlTemplate` có thể trả về thành công, nhưng điều đó **không có nghĩa mọi bản sao dữ liệu đã bị xóa vật lý ngay lập tức**. Apache Cassandra là cơ sở dữ liệu phân tán: một partition có nhiều replica, replica có thể tạm thời không liên lạc được và dữ liệu được hòa giải theo timestamp của mutation. Để các replica cuối cùng đồng ý rằng một giá trị đã bị xóa, Cassandra sử dụng **tombstone**.
+In **Spring Data Cassandra**, calling `repository.deleteById(...)`, `CassandraTemplate.delete(...)`, or a `DELETE` via `CqlTemplate` can return success, yet that **does not mean every copy of the data was physically erased immediately**. Apache Cassandra is a distributed database: each partition has multiple replicas, a replica may be temporarily unreachable, and data is reconciled by mutation timestamp. For replicas to eventually agree that a value was deleted, Cassandra uses **tombstones**.
 
-Tombstone cũng cần được dọn để tránh chiếm dung lượng và làm truy vấn chậm. Tuy nhiên, dọn quá sớm — trước khi replica từng vắng mặt kịp nhận thông tin xóa — có thể dẫn tới hiện tượng **zombie data**, tức dữ liệu đã xóa bất ngờ xuất hiện trở lại. Ba khái niệm gắn chặt với nhau là **`gc_grace_seconds`**, **anti-entropy repair** và **compaction**.
+Tombstones also need cleanup to avoid wasting disk and slowing down queries. However, purging them too early—before an absent replica receives the deletion—can cause **zombie data**, where deleted data unexpectedly reappears. Three tightly coupled concepts govern this: **`gc_grace_seconds`**, **anti-entropy repair**, and **compaction**.
 
-Bài học thuộc chương **TTL và tombstone** của module `SPRING_DATA_CASSANDRA`. Sau bài này, bạn cần giải thích được tombstone tồn tại để làm gì, phân biệt “đủ điều kiện xóa tombstone” với “đã xóa vật lý”, nhận diện một kịch bản zombie, thiết kế lịch repair an toàn và đánh giá các thay đổi `gc_grace_seconds` trong hệ thống có nhiều node/datacenter.
+This lesson belongs to the **TTL and tombstones** chapter of the `SPRING_DATA_CASSANDRA` module. After this lesson, you should be able to explain why tombstones exist, distinguish "eligible for tombstone removal" from "physically erased", identify a zombie scenario, design a safe repair schedule, and evaluate `gc_grace_seconds` changes in multi-node/multi-datacenter clusters.
 
-## 1. Tombstone: một phép xóa có thể được truyền giữa các replica
+## 1. Tombstone: A Propagatable Deletion Across Replicas
 
-Giả sử keyspace được cấu hình với replication factor (RF) là 3. Một partition có các bản sao tại R1, R2 và R3. Khi ứng dụng xóa một cell hoặc một hàng, Cassandra ghi **deletion marker (tombstone)** kèm metadata thời gian. Marker này có thể được truyền giữa các replica và tham gia vào quy tắc hòa giải phiên bản.
+Suppose a keyspace is configured with replication factor (RF) 3. A partition has replicas at R1, R2, and R3. When the application deletes a cell or row, Cassandra writes a **deletion marker (tombstone)** with timestamp metadata. This marker can propagate between replicas and participate in version reconciliation.
 
-| Trạng thái | Cách hiểu đúng |
+| State | Accurate Understanding |
 | --- | --- |
-| Cell còn giá trị sống | Có một phiên bản dữ liệu có write timestamp và metadata liên quan |
-| Cell đã bị xóa bằng `DELETE` | Tombstone ghi nhận rằng phiên bản cũ không nên được coi là còn sống |
-| Giá trị hết hạn TTL | Hết hạn tạo ngữ nghĩa xóa; dữ liệu hết hạn tham gia vào việc xử lý tombstone/compaction |
-| Một replica tạm thời không nhận được deletion | Replica đó có thể vẫn giữ **phiên bản cũ** |
-| Tombstone được dọn sau khi đáp ứng điều kiện compaction | Marker không còn để đối chiếu với dữ liệu cũ nếu dữ liệu cũ xuất hiện lại |
+| Live cell value | Holds a data version with write timestamp and associated metadata |
+| Cell deleted via `DELETE` | Tombstone records that older versions must not be treated as live |
+| TTL-expired value | Expiration creates delete semantics; expired data participates in tombstone/compaction handling |
+| Replica temporarily missed the deletion | That replica may still hold the **old version** |
+| Tombstone purged after compaction conditions are met | Marker is no longer present to shadow old data if old data resurfaces |
 
-Điều quan trọng là **xóa không phải chỉ xóa khỏi một file tại thời điểm nhận request**. Trong hệ phân tán, marker xóa phải tồn tại đủ lâu để bản sao cũ không thể vô tình trở thành nguồn khôi phục dữ liệu đã bị xóa.
+Crucially, **deletion is not simply erasing bytes from one file when the request arrives**. In a distributed system, deletion markers must persist long enough that stale copies cannot accidentally become a source restoring deleted data.
 
 ```mermaid
 flowchart TD
-    A["DELETE hoặc TTL hết hạn"] --> B["Tombstone / metadata xóa"]
-    B --> C["Các replica hội tụ"]
-    B --> D["Giữ tombstone trong giai đoạn grace"]
-    C --> E["Anti-entropy repair đối soát replica"]
-    D --> F["Compaction xét điều kiện purge"]
+    A["DELETE or TTL expiration"] --> B["Tombstone / deletion metadata"]
+    B --> C["Replicas converge"]
+    B --> D["Retain tombstone during grace window"]
+    C --> E["Anti-entropy repair reconciles replicas"]
+    D --> F["Compaction checks purge eligibility"]
     E --> F
-    F --> G["Có thể dọn tombstone khi an toàn"]
-    H["Replica cũ vẫn giữ live cell"] --> I["Nguy cơ zombie nếu tombstone đã mất"]
+    F --> G["May purge tombstone when safe"]
+    H["Stale replica still holds live cell"] --> I["Zombie risk if tombstone is gone"]
     G --> I
 ```
 
-Sơ đồ trình bày **mối quan hệ logic**, không có nghĩa Cassandra mặc định kiểm tra “repair đã hoàn tất” như điều kiện bắt buộc trước mọi lần purge. Trong cấu hình truyền thống, vượt thời gian grace và điều kiện compaction có thể đủ để tombstone được dọn; chính vì vậy **vận hành repair đúng hạn là trách nhiệm của hệ thống**.
+This diagram shows **logical relationships**; it does not mean Cassandra checks "did repair finish" as a mandatory gate before every purge. Under traditional settings, passing the grace window and compaction conditions can suffice for tombstone removal; therefore, **running timely repairs is an operational responsibility**.
 
-## 2. Bảng ví dụ và dữ liệu phân tán theo partition
+## 2. Example Table and Partition-Distributed Data
 
-Giả sử hệ thống telemetry lưu event của thiết bị theo tenant và ngày UTC. Một keyspace minh họa dùng `NetworkTopologyStrategy`:
+Suppose a telemetry system stores device events by tenant and UTC day. An illustrative keyspace uses `NetworkTopologyStrategy`:
 
 ```sql
--- Ví dụ dành cho cluster có datacenter tên dc1.
--- RF và tên DC phải khớp topology thực tế khi triển khai.
+-- Example for a cluster with datacenter named dc1.
+-- RF and DC names must match actual topology when deploying.
 CREATE KEYSPACE IF NOT EXISTS telemetry
 WITH replication = {
     'class': 'NetworkTopologyStrategy',
@@ -49,7 +49,7 @@ WITH replication = {
 };
 ```
 
-Bảng:
+Table:
 
 ```sql
 CREATE TABLE telemetry.events_by_device_day (
@@ -66,9 +66,9 @@ CREATE TABLE telemetry.events_by_device_day (
   AND gc_grace_seconds = 864000;
 ```
 
-Ở đây `(tenant_id, device_id, event_day)` là **partition key ghép**; `occurred_at` và `event_id` là **clustering columns**. Các replica được xác định theo **partition key**, không theo `event_type` hoặc `payload`.
+Here `(tenant_id, device_id, event_day)` is the **composite partition key**; `occurred_at` and `event_id` are **clustering columns**. Replicas are determined by the **partition key**, not by `event_type` or `payload`.
 
-Ví dụ đọc các event mới nhất:
+Example reading latest events:
 
 ```sql
 SELECT occurred_at, event_id, event_type
@@ -79,68 +79,68 @@ WHERE tenant_id = ?
 LIMIT 50;
 ```
 
-Câu CQL ràng buộc đủ partition key và sử dụng thứ tự clustering trong partition. Các vấn đề tombstone có thể làm đường đọc này chậm, ngay cả khi CQL vốn hợp lệ: Cassandra phải phân biệt cell đang sống, cell bị xóa, row bị xóa và thông tin hết hạn khi xử lý kết quả.
+This CQL query binds the complete partition key and leverages clustering order inside the partition. Tombstone issues can slow this read path even though the CQL is completely valid: Cassandra must distinguish live cells, deleted cells, deleted rows, and expired data while assembling results.
 
-**Lưu ý:** DDL trên chỉ là mô hình học tập. Không tạo/đổi keyspace hay table production từ bài viết; schema migration phải có review, kiểm thử và lịch triển khai riêng.
+**Note:** The DDL above is a learning model only. Do not create or modify production keyspaces or tables from this article; schema migrations require review, testing, and scheduled rollout.
 
-## 3. `gc_grace_seconds` thực sự điều khiển điều gì?
+## 3. What Does `gc_grace_seconds` Actually Control?
 
-`gc_grace_seconds` là **thuộc tính cấp bảng**, đơn vị giây, được dùng để xác định một khoảng thời gian giữ thông tin xóa trước khi tombstone có thể đủ điều kiện được **purge** bởi compaction theo cơ chế và phiên bản Cassandra đang dùng.
+`gc_grace_seconds` is a **table-level property**, in seconds, defining a retention window for deletion markers before tombstones become eligible to be **purged** by compaction under your Cassandra version's mechanics.
 
 ```sql
 ALTER TABLE telemetry.events_by_device_day
 WITH gc_grace_seconds = 864000;
 ```
 
-Với giá trị `864000`:
+With value `864000`:
 
 \[
-864000\ \text{giây} = 10\ \text{ngày}
+864000\ \text{seconds} = 10\ \text{days}
 \]
 
-Trong nhiều cấu hình Cassandra truyền thống, 10 ngày là giá trị mặc định thường gặp; **không suy ra đó là giá trị đang áp dụng** cho mọi bảng, mọi phiên bản hoặc mọi dịch vụ được quản lý. Hãy kiểm tra metadata và thiết lập thực tế của cluster.
+In many traditional Cassandra configurations, 10 days is a common default; **never assume it applies** to every table, version, or managed service. Inspect actual cluster metadata and settings.
 
-### `gc_grace_seconds` không phải TTL
+### `gc_grace_seconds` Is Not TTL
 
-| Thuộc tính | Áp dụng cho | Ý nghĩa |
+| Property | Applies To | Meaning |
 | --- | --- | --- |
-| `USING TTL 3600` | Cell được ghi bằng câu CQL có TTL | Giá trị có thời hạn sống một giờ, sau đó hết hạn |
-| `default_time_to_live` | Những giá trị ghi vào bảng theo chính sách TTL mặc định | Tạo chính sách hết hạn ở mức bảng, có các giới hạn và ngoại lệ |
-| `gc_grace_seconds` | Thời gian grace liên quan đến tombstone của bảng | Hỗ trợ an toàn khi tombstone được xét purge |
-| Thời điểm chạy compaction | SSTable và chiến lược compaction | Ảnh hưởng **khi nào** dữ liệu/tombstone có thể bị loại bỏ vật lý |
-| Anti-entropy repair | Các replica/token ranges | Đối soát những phiên bản dữ liệu khác nhau giữa replica |
+| `USING TTL 3600` | Cells written by a CQL statement with TTL | Value has a one-hour lifespan, then expires |
+| `default_time_to_live` | Values written to the table under default TTL policy | Creates a table-level expiration policy, with limits and overrides |
+| `gc_grace_seconds` | Grace duration related to the table's tombstones | Provides safety window when tombstones are evaluated for purging |
+| Compaction timing | SSTables and compaction strategy | Influences **when** data/tombstones can be physically dropped |
+| Anti-entropy repair | Replicas / token ranges | Reconciles diverging data versions across replicas |
 
-Ví dụ một cell có TTL một giờ **không đồng nghĩa** sau một giờ toàn bộ byte trên đĩa biến mất. Sau TTL, giá trị không còn được trả như một live cell khi đã hết hạn, nhưng dữ liệu hết hạn/tombstone còn phải đi qua cơ chế lưu trữ và compaction phù hợp.
+For example, a cell with a one-hour TTL **does not mean** all bytes vanish from disk after one hour. After TTL, the value is no longer returned as live once expired, yet expired data/tombstones must still go through storage and eligible compaction.
 
-### Ba nhầm lẫn nguy hiểm
+### Three Dangerous Misconceptions
 
-1. `gc_grace_seconds = 864000` **không bảo đảm tombstone bị xóa chính xác sau 10 ngày**.
-2. Grace đã hết **không đồng nghĩa replica vắng mặt đã được repair**.
-3. Tăng read/write consistency level **không tự thay thế repair** và không làm replica mất liên lạc chắc chắn nhận được deletion.
+1. `gc_grace_seconds = 864000` **does not guarantee tombstones are deleted after exactly 10 days**.
+2. Grace having elapsed **does not mean absent replicas were repaired**.
+3. Raising read/write consistency levels **does not replace repair** and does not ensure unreachable replicas received deletions.
 
-Một tombstone có thể tồn tại lâu hơn grace vì SSTable chưa được compact, có overlap với dữ liệu còn cũ hoặc còn các điều kiện an toàn khác. Ngược lại, **không nên dựa vào việc compaction “có lẽ sẽ chậm” để cho phép repair trễ**.
+A tombstone can survive past grace because its SSTable hasn't compacted, overlaps with older data, or hits other safety checks. Conversely, **never rely on compaction "probably running slowly" as an excuse for late repairs**.
 
-## 4. Zombie data: dữ liệu bị xóa xuất hiện trở lại như thế nào?
+## 4. Zombie Data: How Does Deleted Data Reappear?
 
-Xem một partition có ba replica R1, R2, R3. Ban đầu chúng đều lưu:
+Consider a partition with three replicas R1, R2, and R3. Initially all three store:
 
 ```text
 K = (tenant-a, device-7, 2026-11-25, t1, event-1)
 event_type = "SENSOR_ALERT"
 ```
 
-Một chuỗi sự kiện rủi ro:
+A risky sequence of events:
 
-| Thời điểm minh họa | R1 | R2 | R3 |
+| Illustrative Time | R1 | R2 | R3 |
 | --- | --- | --- | --- |
-| Ngày 0, trước khi xóa | Có live cell | Có live cell | Có live cell |
-| Ngày 0, R3 bị ngắt kết nối | Online | Online | Offline, còn live cell cũ |
-| Ngày 0, DELETE được chấp nhận | Nhận tombstone | Nhận tombstone | Không nhận tombstone |
-| Ngày 1–10 | Tombstone vẫn còn | Tombstone vẫn còn | Vẫn offline |
-| Ngày 11, compaction phù hợp | Tombstone **có thể** bị purge | Tombstone **có thể** bị purge | Vẫn còn live cell cũ |
-| Ngày 12, R3 quay lại và tiến hành đồng bộ/đọc | Không còn deletion để thắng | Không còn deletion để thắng | Có thể phát tán phiên bản cũ |
+| Day 0, before delete | Holds live cell | Holds live cell | Holds live cell |
+| Day 0, R3 disconnects | Online | Online | Offline, keeps old live cell |
+| Day 0, DELETE accepted | Receives tombstone | Receives tombstone | Misses tombstone |
+| Days 1–10 | Tombstone remains | Tombstone remains | Still offline |
+| Day 11, eligible compaction | Tombstone **may** purge | Tombstone **may** purge | Still holds old live cell |
+| Day 12, R3 returns and syncs/reads | No deletion left to beat it | No deletion left to beat it | May propagate old version |
 
-Khi thông tin xóa đã bị dọn khỏi các replica khỏe mạnh mà R3 vẫn giữ phiên bản live trước deletion, hoạt động trao đổi dữ liệu/repair về sau có thể **khôi phục phiên bản cũ**. Đây là hiện tượng *zombie resurrection*.
+Once deletion metadata is purged from healthy replicas while R3 still holds the pre-delete live version, subsequent data exchange or repair can **restore the old version**. This is *zombie resurrection*.
 
 ```mermaid
 sequenceDiagram
@@ -148,135 +148,135 @@ sequenceDiagram
     participant R1
     participant R2
     participant R3
-    Note over R3: Offline, vẫn giữ dữ liệu cũ
-    App->>R1: DELETE K (ngày 0)
-    R1->>R2: Truyền mutation/tombstone
-    R2-->>App: Đủ ACK theo CL
-    Note over R1,R2: Tombstone tồn tại trong grace
-    Note over R1,R2: Sau grace, compaction có thể purge
-    Note over R3: Trở lại sau khi deletion đã bị purge ở nơi khác
-    R3->>R1: Phiên bản live cũ
-    Note over R1,R3: Có nguy cơ dữ liệu cũ trở lại vì thiếu tombstone
+    Note over R3: Offline, still holds old data
+    App->>R1: DELETE K (day 0)
+    R1->>R2: Replicate mutation/tombstone
+    R2-->>App: Enough ACKs for CL
+    Note over R1,R2: Tombstone retained during grace
+    Note over R1,R2: After grace, compaction may purge
+    Note over R3: Returns after deletion purged elsewhere
+    R3->>R1: Old live version
+    Note over R1,R3: Risk of old data returning due to missing tombstone
 ```
 
-Đây là một **kịch bản có điều kiện**, không phải kết luận rằng “cứ qua ngày thứ 11 là chắc chắn zombie”. Nếu tombstone chưa được purge, hoặc R3 đã nhận deletion qua một cơ chế đồng bộ trước đó, dữ liệu có thể vẫn được bảo vệ. Điều gây rủi ro là **replica còn dữ liệu cũ + không nhận deletion + tombstone ở nơi khác đã biến mất**.
+This is a **conditional scenario**, not a claim that "past day 11 zombies are guaranteed". If the tombstone hasn't purged yet, or R3 received the deletion through earlier synchronization, data remains protected. What creates the risk is **a replica holding old data + missing the deletion + tombstones elsewhere having vanished**.
 
-### Vì sao consistency level không đủ?
+### Why Consistency Level Alone Is Insufficient
 
-Với RF = 3 và write `QUORUM`/local quorum trong một DC, xóa được xác nhận từ R1 và R2 ngay cả khi R3 offline. Quorum giúp thao tác có điều kiện ACK rõ ràng, nhưng **không cam kết R3 đã nhận tombstone**. Khi tombstone bị purge trước lúc đối soát R3, vấn đề vẫn có thể xảy ra.
+With RF = 3 and `QUORUM`/local quorum writes in a DC, a delete succeeds on R1 and R2 even while R3 is offline. Quorum gives clear acknowledgment semantics, yet **does not guarantee R3 received the tombstone**. If tombstones purge before reconciling R3, the issue can still occur.
 
-Ngay cả một lần `SELECT` trả kết quả rỗng tại R1/R2 cũng không phải bằng chứng deletion đã được truyền an toàn tới mọi replica có thể còn giữ dữ liệu cũ.
+Even a `SELECT` returning empty results from R1/R2 does not prove the deletion safely reached every replica that might still hold old data.
 
-## 5. Repair phòng tránh zombie bằng cách nào?
+## 5. How Does Repair Prevent Zombies?
 
-**Anti-entropy repair** là cơ chế Cassandra đối chiếu dữ liệu giữa các replica của những token ranges được yêu cầu, phát hiện khác biệt và đồng bộ các phiên bản cần thiết. Cassandra có các cách thực hiện/triển khai repair khác nhau theo phiên bản và công cụ vận hành, nhưng ý nghĩa cốt lõi ở đây là: **replica từng bỏ lỡ deletion cần nhận được thông tin xóa trong khi tombstone vẫn còn**.
+**Anti-entropy repair** is Cassandra's mechanism for comparing data across replicas for requested token ranges, detecting discrepancies, and synchronizing necessary versions. Cassandra provides different repair modes/tools depending on version and operations stack, yet the core principle here is: **a replica that missed a deletion must receive the deletion info while the tombstone still exists**.
 
-Nếu repair thành công trước khi tombstone đủ điều kiện bị purge, R3 có cơ hội nhận deletion. Sau đó khi compaction dọn tombstone ở các replica theo điều kiện thích hợp, không còn một replica lưu bản cũ có thể làm dữ liệu sống lại.
+If repair succeeds before the tombstone becomes purge-eligible, R3 receives the deletion. Later, when compaction cleans tombstones across replicas under proper conditions, no replica holds an old copy capable of resurrecting the data.
 
 ```mermaid
 flowchart LR
-    A["Một replica bỏ lỡ DELETE"] --> B{"Tombstone còn tồn tại?"}
-    B -->|Có| C["Repair đối soát token range"]
-    C --> D["Replica cũ nhận deletion"]
-    D --> E["Compaction sau grace theo điều kiện an toàn"]
-    B -->|Không| F["Nguy cơ không còn thông tin xóa để thắng live cell cũ"]
+    A["A replica missed DELETE"] --> B{"Tombstone still exists?"}
+    B -->|Yes| C["Repair reconciles token range"]
+    C --> D["Stale replica receives deletion"]
+    D --> E["Post-grace compaction under safety rules"]
+    B -->|No| F["Risk: no deletion left to beat old live cell"]
 ```
 
-### Sự khác biệt giữa repair và những cơ chế khác
+### Difference Between Repair and Other Mechanisms
 
-| Cơ chế | Giúp điều gì? | Vì sao không tự thay repair định kỳ? |
+| Mechanism | What Does It Help With? | Why Doesn't It Replace Periodic Repair? |
 | --- | --- | --- |
-| **Hinted handoff** | Lưu/chuyển một số mutation khi replica tạm thời không sẵn sàng | Hints có cửa sổ lưu giữ, giới hạn và điều kiện vận hành; node offline quá lâu có thể bỏ lỡ |
-| **Read repair / reconciliation khi đọc** | Có thể đồng bộ khác biệt được phát hiện trong một số thao tác đọc | Chỉ liên quan các phạm vi được đọc, không chắc bao phủ toàn bộ dữ liệu trước grace |
-| **Anti-entropy repair** | Đối soát những token ranges được chọn giữa replica | Phải chạy **đủ phạm vi, đúng lịch, thành công**; gọi một lệnh nhưng bỏ sót ranges không đủ |
-| **Compaction** | Hợp nhất SSTable và dọn dữ liệu/tombstone phù hợp | Không có chức năng tự đến replica offline để thông báo deletion bị bỏ lỡ |
-| **Consistency QUORUM** | Quy định số ACK/response cần thiết | Không yêu cầu mọi replica đều đã nhận deletion |
+| **Hinted handoff** | Stores/delivers some mutations when a replica is briefly unavailable | Hints have retention windows, caps, and operational limits; long-offline nodes miss them |
+| **Read repair / read reconciliation** | Can sync discrepancies spotted during some read operations | Covers only queried ranges; won't cover all data before grace expires |
+| **Anti-entropy repair** | Reconciles selected token ranges across replicas | Must run **full scope, on schedule, and succeed**; one command skipping ranges isn't enough |
+| **Compaction** | Merges SSTables and cleans eligible data/tombstones | Never contacts offline replicas to deliver missed deletions |
+| **`QUORUM` consistency** | Controls required ACK/response count | Does not require every replica to have received the deletion |
 
-Không dựa vào **một cơ chế duy nhất** như hints hoặc “ứng dụng có nhiều SELECT” để thay cho kế hoạch repair. Trong hệ đa DC, phải hiểu replication strategy và những DC/replica nào thực sự được bao phủ.
+Do not rely on a **single mechanism** like hints or "the app does lots of SELECTs" in place of a repair plan. In multi-DC systems, understand the replication strategy and which DCs/replicas are actually covered.
 
-## 6. Lịch repair và quan hệ với `gc_grace_seconds`
+## 6. Repair Schedule and Its Relationship to `gc_grace_seconds`
 
-Một nguyên tắc vận hành truyền thống là **hoàn thành repair đầy đủ phạm vi trên toàn bộ dữ liệu cần bảo vệ trong khoảng thời gian ngắn hơn `gc_grace_seconds`**, có dự phòng cho lỗi job, thời gian node vắng mặt và chạy lại.
+A classic operational rule is **completing full-scope repair across all protected data within less time than `gc_grace_seconds`**, leaving buffer for job failures, node downtime, and retries.
 
-Ví dụ nếu `gc_grace_seconds = 10` ngày:
+For example, if `gc_grace_seconds = 10` days:
 
-- Repair chạy **một lần mỗi 7 ngày** chỉ là điểm khởi đầu để lập lịch, không phải bảo đảm; một job lỗi hoặc kéo dài có thể tạo khoảng trống quá 10 ngày.
-- Cần biết **lần repair thành công cuối cùng** của mọi phạm vi dữ liệu/replica quan trọng, không chỉ “lần gần nhất đã bấm chạy”.
-- Nếu một replica đã vắng mặt quá lâu, việc khởi động lại rồi đưa vào phục vụ bình thường **không phải lúc nào cũng an toàn**. Cần theo playbook recovery/rebuild theo phiên bản và tình trạng dữ liệu.
-- Với nhiều node, nhiều DC, repair bị chia nhỏ theo ranges, lịch phải bảo đảm **coverage thực tế**, không chỉ có một cron job.
+- Running repair **once every 7 days** is only a scheduling starting point, not a guarantee; a failed or stalled job can stretch the gap beyond 10 days.
+- Track the **last successful repair time** for every critical data range/replica, not just "when cron last triggered".
+- If a replica was down too long, restarting it straight into normal traffic **is not always safe**. Follow version- and data-appropriate recovery/rebuild playbooks.
+- With many nodes and DCs where repair splits by ranges, schedules must verify **real coverage**, not just that a cron job exists.
 
-### Công thức tư duy về biên an toàn
+### Mental Formula for Safety Margin
 
-Đặt:
+Let:
 
-- `G`: thời gian grace của bảng;
-- `I`: khoảng thời gian tối đa giữa những lần repair **thành công và đủ phạm vi**;
-- `F`: thời gian dự phòng cho việc phát hiện lỗi, retry, node chậm và bảo trì.
+- `G`: table grace period;
+- `I`: maximum interval between **successful, full-scope** repairs;
+- `F`: buffer time for failure detection, retries, slow nodes, and maintenance.
 
-Một mục tiêu vận hành có ích là:
+A useful operational target is:
 
 \[
 I + F < G
 \]
 
-Đây là **quy tắc lập lịch có dự phòng**, không phải định lý bảo đảm tuyệt đối: còn phải xét trường hợp replica offline vượt grace, repair không bao phủ token range, timestamp sai hoặc SSTable/compaction có đặc tính riêng.
+This is a **buffered scheduling rule**, not an absolute theorem: also account for replicas offline past grace, repairs skipping token ranges, skewed timestamps, or special SSTable/compaction behavior.
 
-Nếu không thể đáp ứng điều kiện vận hành này, đừng chỉ đặt `gc_grace_seconds = 0` cho hệ thống “nhẹ hơn”; hãy đánh giá tăng grace, nâng năng lực repair, điều chỉnh kiến trúc retention hoặc thay đổi quy trình thay thế node.
+If operations cannot meet this condition, do not set `gc_grace_seconds = 0` to make things "lighter"; consider increasing grace, boosting repair capacity, adjusting retention architecture, or updating node-replacement procedures.
 
-## 7. Full repair, incremental repair và phạm vi thực thi
+## 7. Full Repair, Incremental Repair, and Execution Scope
 
-Cassandra hỗ trợ các chế độ và công cụ repair khác nhau; ý nghĩa mặc định, option CLI và tương tác giữa repair, SSTable được đánh dấu repaired/unrepaired có thể khác theo phiên bản. Vì vậy cần thiết kế theo **kết quả coverage**, không chỉ nhớ tên một flag.
+Cassandra supports multiple repair modes and tools; defaults, CLI flags, and interactions between repair and repaired/unrepaired SSTables vary across versions. Design around **coverage outcomes**, not memorizing a single flag name.
 
-Ví dụ một lệnh tham khảo:
+Reference command example:
 
 ```bash
-# Minh họa cú pháp thường dùng; KHÔNG chạy trên production
-# trước khi đối chiếu tài liệu đúng phiên bản và playbook.
+# Illustrates common syntax; DO NOT run on production
+# before checking version-specific docs and runbooks.
 nodetool repair --full telemetry events_by_device_day
 ```
 
-`--full` chỉ cách yêu cầu **full repair** trong những phiên bản có hỗ trợ cú pháp đó. Không nên hiểu rằng một lần gọi trên một node luôn bảo đảm mọi partition ở mọi replica và DC đã được repair. Phải kiểm tra token range, repair ownership, song song, incremental/full strategy, tình trạng job và cả những node bị loại khỏi scope.
+`--full` requests a **full repair** in versions supporting that flag. Do not assume invoking it once on one node always guarantees every partition across all replicas and DCs was repaired. Verify token ranges, primary-range scope, parallelism, incremental/full strategy, job status, and excluded nodes.
 
-Điểm cần kiểm soát:
+Checkpoints to control:
 
-1. **Scope:** keyspace/table, token ranges, primary range, datacenter và số node tham gia.
-2. **Success:** job kết thúc thành công; không có range thất bại hoặc bỏ dở.
-3. **Lịch sử:** lần thành công cuối theo phạm vi, không chỉ theo thời điểm cron được kích hoạt.
-4. **Node vắng mặt:** node offline trong quá trình repair có được đối soát về sau không?
-5. **Load:** repair tốn CPU, disk I/O, network và có thể ảnh hưởng p95/p99 của API.
-6. **Version:** một số chiến lược incremental/repair từng có thay đổi và lỗi theo release; kiểm tra hướng dẫn vận hành đúng cluster.
+1. **Scope:** keyspace/table, token ranges, primary ranges, datacenters, and participating nodes.
+2. **Success:** job completed cleanly; no failed or aborted ranges.
+3. **History:** last successful completion per range, not merely cron trigger timestamps.
+4. **Absent nodes:** were nodes offline during repair reconciled afterward?
+5. **Load:** repair consumes CPU, disk I/O, and network, potentially affecting API p95/p99.
+6. **Version:** incremental/repair implementations evolved across releases with known caveats; verify runbooks for your cluster.
 
-**Repair không phải backup.** Nếu dữ liệu đã bị purge hoặc live cell cũ đã làm dữ liệu sống lại, repair không tự suy ra lịch sử nghiệp vụ để “xóa lại đúng” khi không còn marker/tài liệu nguồn đáng tin. Phục hồi có thể cần nguồn sự thật độc lập và quy trình reconciliation.
+**Repair is not a backup.** If data was already purged or stale live cells resurrected deleted data, repair cannot deduce business history to "re-delete correctly" without markers or a trusted source of truth. Recovery may need independent sources of truth and reconciliation workflows.
 
-## 8. Compaction quyết định khi nào tombstone được purge
+## 8. Compaction Determines When Tombstones Are Purged
 
-Cassandra ghi dữ liệu xuống SSTable bất biến. Compaction hợp nhất các SSTable và có thể loại bỏ dữ liệu không còn cần thiết, bao gồm tombstone **đã đủ điều kiện**. Nhưng an toàn purge không chỉ dựa vào tuổi tombstone.
+Cassandra writes data into immutable SSTables. Compaction merges SSTables and can drop unneeded data, including **eligible** tombstones. Yet purge safety depends on more than tombstone age.
 
-### Điều cần ghi nhớ
+### Things to Remember
 
-- **`gc_grace_seconds` là điều kiện về thời gian**, không phải bộ hẹn giờ xóa file sau đúng `G` giây.
-- **SSTable overlap** và sự tồn tại của các phiên bản dữ liệu khác có thể khiến tombstone phải được giữ lâu hơn để tránh làm giá trị cũ lộ ra.
-- **Compaction strategy** ảnh hưởng khi nào các SSTable được xét và phạm vi compaction; không phải mọi tombstone đủ tuổi đều được dọn trong cùng một đợt.
-- **Tombstone dày đặc** có thể tăng chi phí quét, memory/CPU và read latency, đặc biệt với partition rộng và query đi qua nhiều hàng đã xóa.
-- Một số phiên bản/cấu hình có cơ chế điều khiển purge tombstone bổ sung; phải kiểm tra behavior và metric thực tế, không coi tất cả phiên bản giống nhau.
+- **`gc_grace_seconds` is a time threshold**, not a timer that deletes files after exactly `G` seconds.
+- **SSTable overlap** and other existing data versions can keep tombstones around longer to avoid exposing older values.
+- **Compaction strategy** affects when SSTables are evaluated and compaction scope; not all aged tombstones purge in the same cycle.
+- **Dense tombstones** raise scan cost, memory/CPU, and read latency, especially on wide partitions and queries crossing deleted ranges.
+- Certain versions/configs add extra tombstone-purge controls; verify real behavior and metrics rather than assuming all versions act alike.
 
-| Tình huống | Có chắc dọn tombstone ngay không? | Lý do |
+| Situation | Guaranteed Immediate Tombstone Purge? | Reason |
 | --- | --- | --- |
-| TTL vừa hết | **Không** | Giá trị hết hạn không đồng nghĩa đã được compact |
-| DELETE vừa được ACK | **Không** | Marker cần tồn tại để replica hội tụ |
-| Vừa qua `gc_grace_seconds` | **Không** | Cần compaction và các điều kiện purge thích hợp |
-| Đã chạy repair thành công | **Không** | Repair và compaction là hai quá trình khác nhau |
-| Tombstone đã đủ điều kiện purge, compaction phù hợp chạy | **Có thể** | Phụ thuộc phạm vi SSTable và quy tắc triển khai |
+| TTL just expired | **No** | Expiration does not mean compaction has run |
+| `DELETE` just ACKed | **No** | Marker must remain so replicas converge |
+| Just passed `gc_grace_seconds` | **No** | Needs compaction and purge safety conditions |
+| Repair just succeeded | **No** | Repair and compaction are separate processes |
+| Tombstone purge-eligible and suitable compaction runs | **Possible** | Depends on SSTable scope and implementation rules |
 
-### Với TTL-heavy workload
+### For TTL-Heavy Workloads
 
-Nếu bảng chứa dữ liệu theo bucket thời gian và **phần lớn hàng hết hạn cùng chu kỳ**, một chiến lược compaction theo thời gian (ví dụ TWCS khi phù hợp) có thể giúp các SSTable hết hạn được loại bỏ hiệu quả hơn. Nhưng hiệu quả còn phụ thuộc cách ghi/out-of-order writes, kích thước cửa sổ, TTL, cập nhật muộn và phiên bản Cassandra. **Không đặt `gc_grace_seconds = 0` chỉ vì đang dùng TWCS**.
+If a table holds time-bucketed data where **most rows expire in the same cycle**, a time-based compaction strategy (e.g., TWCS where appropriate) can drop expired SSTables more efficiently. Effectiveness still depends on out-of-order writes, window size, TTLs, late updates, and Cassandra version. **Never set `gc_grace_seconds = 0` solely because TWCS is enabled**.
 
-Khi liên tục viết lại dữ liệu cũ hoặc có dữ liệu trễ vào time window đã qua, việc dọn SSTable hết hạn phức tạp hơn. Cần thiết kế retention và đường ghi ngay từ đầu thay vì chỉ trông chờ compaction khắc phục.
+Repeatedly rewriting old data or landing late writes into past time windows complicates dropping expired SSTables. Design retention and write paths up front instead of relying solely on compaction to fix them.
 
-## 9. Ví dụ TTL và DELETE trong CQL
+## 9. TTL and `DELETE` Examples in CQL
 
-Một lệnh chèn event với TTL một ngày:
+Inserting an event with a one-day TTL:
 
 ```sql
 INSERT INTO telemetry.events_by_device_day
@@ -286,9 +286,9 @@ VALUES (?, ?, ?, ?, ?, ?, ?)
 USING TTL 86400;
 ```
 
-TTL áp dụng cho những giá trị không thuộc primary key được ghi theo ngữ nghĩa CQL. `event_day` là khóa partition, **không phải thứ bị TTL thay đổi làm di chuyển partition**. TTL khiến cell được ghi có thời hạn sống, nhưng **không biến xóa vật lý thành thao tác tức thì**.
+TTL applies to written non-primary-key values per CQL semantics. `event_day` is a partition key, **not something TTL shifts across partitions**. TTL gives written cells a lifespan, yet **does not make physical deletion instantaneous**.
 
-Một lệnh xóa hàng theo **đầy đủ primary key**:
+Deleting a row by **full primary key**:
 
 ```sql
 DELETE FROM telemetry.events_by_device_day
@@ -299,7 +299,7 @@ WHERE tenant_id = ?
   AND event_id = ?;
 ```
 
-Và xóa riêng cột:
+And deleting a single column:
 
 ```sql
 DELETE payload FROM telemetry.events_by_device_day
@@ -310,9 +310,9 @@ WHERE tenant_id = ?
   AND event_id = ?;
 ```
 
-Lệnh `DELETE payload` tạo ngữ nghĩa xóa **cell payload**; lệnh `DELETE FROM` có thể tạo marker xóa ở phạm vi hàng phù hợp. Kiểu marker khác nhau ảnh hưởng cách Cassandra phải xử lý phạm vi các giá trị cũ, nhưng cả hai đều cần được quản lý để bảo vệ consistency.
+`DELETE payload` emits deletion semantics for the **`payload` cell**; `DELETE FROM` emits deletion markers at the matching row scope. Different marker scopes change how Cassandra scans older values, though both require proper lifecycle management for consistency.
 
-### Đọc TTL còn lại
+### Reading Remaining TTL
 
 ```sql
 SELECT event_type, payload,
@@ -326,22 +326,22 @@ WHERE tenant_id = ?
   AND event_id = ?;
 ```
 
-`TTL(payload)` giúp kiểm tra số giây còn lại khi cell có TTL. `WRITETIME(payload)` trả write timestamp theo microsecond của **live cell phù hợp**, không phải lịch sử các tombstone đã bị dọn. Nếu giá trị đã hết hạn/xóa, kết quả có thể là `null` hoặc không còn hàng để xem. Không thể khẳng định “không có tombstone” chỉ vì truy vấn này không tìm được payload.
+`TTL(payload)` checks remaining seconds when the cell has TTL. `WRITETIME(payload)` returns the microsecond write timestamp of a **matching live cell**, not a history of purged tombstones. If the value expired/was deleted, results may be `null` or the row may disappear. You cannot claim "no tombstones exist" just because this query found no `payload`.
 
-## 10. Spring Data Cassandra: thao tác xóa không bỏ qua tombstone
+## 10. Spring Data Cassandra: Delete Operations Do Not Bypass Tombstones
 
-Spring Data cung cấp các tầng trừu tượng tiện lợi, nhưng cơ chế tombstone là **thuộc về Cassandra**, không đổi theo API Java.
+Spring Data provides convenient abstraction layers, yet tombstone mechanics **belong to Cassandra** and do not change across Java APIs.
 
-| Đường ghi/xóa | Ví dụ | Có thể sinh tombstone? |
+| Write/Delete Path | Example | Can Generate Tombstones? |
 | --- | --- | --- |
-| Repository | `repository.deleteById(key)` | **Có**, theo ngữ nghĩa deletion của CQL |
-| CassandraTemplate | `template.delete(entity)` | **Có**, với thao tác xóa tương ứng |
-| CqlTemplate/Java Driver | CQL `DELETE` | **Có** |
-| Insert/update có TTL | `INSERT ... USING TTL ...` | Cell hết hạn sẽ được xử lý qua metadata hết hạn/tombstone |
-| Update viết `null` vào cell | `UPDATE ... SET column = null` | Thường có ngữ nghĩa xóa cell |
-| Statement để tham số **UNSET** | Bỏ qua field trong một thao tác phù hợp | Không tương đương việc gửi `null` để xóa |
+| Repository | `repository.deleteById(key)` | **Yes**, per CQL deletion semantics |
+| `CassandraTemplate` | `template.delete(entity)` | **Yes**, with matching delete operation |
+| `CqlTemplate`/Java Driver | CQL `DELETE` | **Yes** |
+| Insert/update with TTL | `INSERT ... USING TTL ...` | Expired cells are handled via expiration/tombstone metadata |
+| Update writing `null` to a cell | `UPDATE ... SET column = null` | Typically carries cell-deletion semantics |
+| Statement leaving parameter **UNSET** | Skips field in a supported operation | Not equivalent to sending `null` to delete |
 
-### Entity có khóa ghép
+### Entity with Composite Key
 
 ```java
 import java.io.Serializable;
@@ -378,8 +378,8 @@ public class EventKey implements Serializable {
     private UUID eventId;
 
     public EventKey() {}
-    // Thực tế phải bổ sung constructor, getters/setters,
-    // equals() và hashCode() cho toàn bộ thuộc tính khóa.
+    // In practice add constructor, getters/setters,
+    // equals(), and hashCode() for all key properties.
 }
 ```
 
@@ -400,11 +400,11 @@ public class DeviceEvent {
     private String payload;
 
     public DeviceEvent() {}
-    // Thực tế bổ sung constructor và getters/setters.
+    // In practice add constructor and getters/setters.
 }
 ```
 
-Các lớp là **khung ánh xạ** minh họa, chưa phải toàn bộ source chạy độc lập. Vì cột `occurred_at` có kiểu `timestamp`, `Instant` cần được chuẩn hóa ở độ chính xác millisecond nếu được đưa vào khóa. `event_day` phải được tính theo quy tắc bucket UTC nhất quán giữa writer/reader.
+These classes are illustrative **mapping skeletons**, not standalone runnable source. Because `occurred_at` has type `timestamp`, `Instant` should be normalized to millisecond precision when part of the key. `event_day` must be computed using consistent UTC bucketing rules across writers and readers.
 
 Repository:
 
@@ -416,17 +416,17 @@ public interface DeviceEventRepository
 }
 ```
 
-Khi service gọi:
+When a service calls:
 
 ```java
-// key đã được kiểm tra đầy đủ tenantId, deviceId, eventDay,
-// occurredAt và eventId; quyền tenant đã được xác minh.
+// key was validated for full tenantId, deviceId, eventDay,
+// occurredAt, and eventId; tenant authorization was verified.
 repository.deleteById(key);
 ```
 
-... API này **không tự bảo đảm mọi replica đã nhận xóa**. Nó thực hiện thao tác xóa theo đường truy cập Spring Data và consistency/options đang áp dụng. Vấn đề retention tombstone, repair và recovery của replica vẫn phải được giải quyết ở tầng vận hành Cassandra.
+...this API **does not automatically guarantee every replica received the delete**. It issues the deletion via Spring Data's access path and active consistency/options. Tombstone retention, repair, and replica recovery must still be handled at Cassandra operations level.
 
-### CqlTemplate: bind giá trị TTL thay vì nối chuỗi
+### `CqlTemplate`: Binding TTL Values Instead of String Concatenation
 
 ```java
 import java.time.Instant;
@@ -444,7 +444,7 @@ public void writeWithTtl(
             || deviceId == null || deviceId.isBlank()
             || day == null || occurredAt == null || eventId == null
             || ttlSeconds < 1 || ttlSeconds > 7 * 86400) {
-        throw new IllegalArgumentException("Dữ liệu hoặc TTL không hợp lệ");
+        throw new IllegalArgumentException("Invalid data or TTL");
     }
 
     SimpleStatement statement = SimpleStatement.builder(
@@ -461,107 +461,107 @@ public void writeWithTtl(
 }
 ```
 
-Đây là ví dụ về **giới hạn TTL ở biên service** và bind values. `ttlSeconds` cần có hợp đồng nghiệp vụ; không dùng `0` tùy tiện để thể hiện “xóa bản ghi”. `CqlTemplate` sử dụng statement/driver nhưng **không quyết định lịch repair hoặc thời gian purge**. Cấu hình keyspace/session và xử lý consistency của ứng dụng cần được xác minh riêng.
+This shows **bounding TTL at the service edge** and using bound values. `ttlSeconds` needs a business contract; do not pass `0` arbitrarily expecting "delete record". `CqlTemplate` uses statements/driver but **does not govern repair schedules or purge timing**. Verify keyspace/session configuration and consistency handling separately.
 
-## 11. Cảnh báo về `gc_grace_seconds = 0`
+## 11. Warning About `gc_grace_seconds = 0`
 
-Đặt:
+Setting:
 
 ```sql
--- Chỉ minh họa một cấu hình nguy hiểm trên bảng có nhiều replica.
--- KHÔNG chạy khi chưa có đánh giá vận hành đặc biệt.
+-- Illustrates a dangerous setting on a multi-replica table.
+-- DO NOT run without dedicated operational review.
 ALTER TABLE telemetry.events_by_device_day
 WITH gc_grace_seconds = 0;
 ```
 
-... nghĩa là giảm cực mạnh cửa sổ grace để tombstone có thể đủ điều kiện dọn sớm. Trong bảng **có replication và có thể có node không sẵn sàng**, điều này làm tăng nguy cơ zombie nếu tombstone bị purge trước khi replica còn giữ dữ liệu cũ được đối soát.
+...aggressively shrinks the grace window so tombstones qualify for early cleanup. On **replicated tables where nodes may become unavailable**, this raises zombie risk if tombstones purge before stale replicas holding old data reconcile.
 
-Một số workload đặc biệt và cấu hình phiên bản cụ thể có thể có lý do cân nhắc grace rất thấp — chẳng hạn dữ liệu chỉ TTL với giả định vận hành/compaction cực chặt — nhưng **đó là ngoại lệ cần chứng minh**, không phải mẹo tối ưu dung lượng chung. Ngay cả với bảng TTL-only, vẫn phải xét update muộn, replica outage, compaction strategy và liệu dữ liệu hết hạn có thể được tái nhập từ nguồn cũ hay không.
+Some specialized workloads and versions may justify ultra-low grace—such as strictly TTL-only data under tight operational/compaction guarantees—yet **that is a provable exception**, not a generic disk-saving tip. Even on TTL-only tables, check late updates, replica outages, compaction strategy, and whether expired data could ever be replayed from old sources.
 
-Nếu mục tiêu là giảm tombstone scan, hãy **tìm nguyên nhân gốc**: API liên tục `DELETE` rồi `INSERT`, partition quá lớn, TTL phân bố hỗn hợp, query đọc xuyên dải hàng đã xóa, hoặc chiến lược compaction không phù hợp. Chỉ chỉnh grace để che lỗi workload có thể đổi một vấn đề hiệu năng thành **mất tính đúng đắn của dữ liệu**.
+If your goal is cutting tombstone scans, **find the root cause**: APIs repeatedly doing `DELETE` then `INSERT`, oversized partitions, mixed TTLs, queries reading across deleted row spans, or mismatched compaction strategies. Tweaking grace merely to mask workload flaws can turn a performance problem into **data correctness loss**.
 
-## 12. Giám sát, điều tra và ứng phó
+## 12. Monitoring, Investigation, and Response
 
-Nên theo dõi **cả dữ liệu và tiến độ repair**:
+Monitor **both data health and repair progress**:
 
-| Tín hiệu | Ý nghĩa vận hành |
+| Signal | Operational Meaning |
 | --- | --- |
-| Thời điểm **repair thành công đầy đủ phạm vi** | Có bằng chứng các replica/ranges đã được đối soát trước khi hết grace |
-| Repair failed, interrupted, skipped ranges | Có thể tạo khoảng trống bảo vệ deletion |
-| Node down lâu hơn lịch repair hoặc grace | Cần playbook phục hồi, không đơn thuần mở lại traffic |
-| Pending compaction, disk/IO, SSTable count | Ảnh hưởng tốc độ và khả năng purge tombstone |
-| Tombstone scanned / warning/abort metrics | Tín hiệu truy vấn tốn công xử lý marker xóa |
-| Read p95/p99, timeout, retries | Có thể tăng khi quét nhiều tombstone hoặc replica chậm |
-| TTL/DELETE rate theo bảng/partition | Giúp định vị nguồn tombstone nhiều |
-| Dữ liệu đã xóa xuất hiện lại | Sự cố correctness cần đối soát ngay, không chỉ tối ưu query |
+| Time of **last full-scope successful repair** | Evidence replicas/ranges reconciled before grace expired |
+| Failed, interrupted, or skipped repair ranges | Can create protection gaps for deletions |
+| Node down longer than repair cycle or grace | Needs a recovery playbook, not blindly reopening traffic |
+| Pending compactions, disk/IO, SSTable count | Impacts tombstone purge speed and ability |
+| Tombstones scanned / warning/abort metrics | Signals queries expending heavy work skipping deletion markers |
+| Read p95/p99, timeouts, retries | May climb during heavy tombstone scans or slow replicas |
+| TTL/DELETE rate by table/partition | Locates primary sources of tombstones |
+| Deleted data reappearing | Correctness incident requiring immediate reconciliation, not just query tuning |
 
-Tên metric/công cụ cụ thể và lệnh kiểm tra thay đổi theo Cassandra release/phân phối. Có thể sử dụng dashboard, `nodetool`, repair orchestration và logs phù hợp với phiên bản đang chạy. Không chạy `major compaction` hoặc rebuild hàng loạt trong giờ cao điểm chỉ để “dọn cho sạch” nếu chưa hiểu chi phí.
+Exact metric names, tools, and check commands vary by Cassandra release/distribution. Use dashboards, `nodetool`, repair orchestration, and logs matching your running version. Never trigger `major compaction` or mass rebuilds during peak hours just to "tidy up" without understanding the cost.
 
-### Khi nghi dữ liệu zombie xuất hiện
+### When Suspecting Zombie Data
 
-1. **Khoanh vùng** keyspace, bảng, full primary key, replica/DC và timestamp có liên quan.
-2. **Xác minh nguồn sự thật nghiệp vụ**: deletion thực sự có được yêu cầu và ACK không? Có replay/backfill nào ghi lại dữ liệu không?
-3. Kiểm tra **lịch sử repair và node outage**, đặc biệt khoảng offline dài hơn grace.
-4. Kiểm tra thay đổi `gc_grace_seconds`, compaction, TTL và thời điểm các node quay lại cluster.
-5. **Ngăn nguồn dữ liệu cũ tiếp tục phát tán** theo playbook vận hành; không tự động bật node stale vào serving path nếu chưa đánh giá.
-6. Lập phương án khôi phục dữ liệu đúng với timestamp/quy tắc xung đột và kiểm soát việc phát lại deletion, theo dõi các partition liên quan.
-7. Sau sự cố, cập nhật **lịch repair, cảnh báo node offline và recovery playbook** để ngăn tái diễn.
+1. **Scope** the affected keyspace, table, full primary key, replicas/DCs, and timestamps.
+2. **Verify the business source of truth**: was the deletion actually requested and ACKed? Did any replay/backfill rewrite the data?
+3. Inspect **repair history and node outage logs**, especially outages longer than grace.
+4. Check `gc_grace_seconds` changes, compaction, TTLs, and when nodes rejoined the cluster.
+5. **Stop stale data from propagating further** per operational runbooks; never put stale nodes back in the serving path without evaluation.
+6. Plan data recovery consistent with timestamps/conflict rules, control replaying deletions, and monitor affected partitions.
+7. Post-incident, update **repair schedules, offline-node alerts, and recovery playbooks** to prevent recurrence.
 
-Không thể kết luận chắc zombie chỉ từ một query trả hàng đã từng bị xóa: cũng có thể có **một writer hợp lệ mới** đã chèn lại hàng hoặc một pipeline replay đã đưa dữ liệu cũ vào. Cần bằng chứng từ timeline và nguồn ghi.
+You cannot prove zombie data from a single query returning a previously deleted row: a **valid new writer** may have re-inserted the row, or a replay pipeline may have re-ingested old data. Gather evidence from timelines and write sources.
 
-## 13. Các tình huống cần quyết định
+## 13. Decision Scenarios
 
-### Tình huống A: Repair cứ bảy ngày là an toàn?
+### Scenario A: Is Repair Every Seven Days Safe?
 
-Cluster dùng `gc_grace_seconds = 10` ngày; cron repair mỗi bảy ngày. Lần thứ nhất hoàn thành, lần thứ hai thất bại nhưng không có cảnh báo, lần thứ ba chạy sau 14 ngày.
+A cluster uses `gc_grace_seconds = 10` days; a cron runs repair every seven days. Run 1 succeeds, Run 2 fails silently without alerting, and Run 3 runs on day 14.
 
-**Phân tích:** Không an toàn chỉ dựa vào cron. Khoảng cách giữa các **lần repair thành công đủ phạm vi** có thể vượt grace. Cần cảnh báo lỗi, theo dõi coverage và có dự phòng lịch/retry.
+**Analysis:** Relying solely on a cron is unsafe. The gap between **full-scope successful repairs** can exceed grace. Alert on failures, track coverage, and build schedule headroom/retries.
 
-### Tình huống B: Hints sẽ cứu replica offline 12 ngày?
+### Scenario B: Will Hints Save a Replica Offline for 12 Days?
 
-R3 mất liên lạc 12 ngày, trong khi `gc_grace_seconds = 10` ngày. Một số mutation được ghi trong thời gian này.
+R3 disconnects for 12 days while `gc_grace_seconds = 10` days. Several mutations occur during this window.
 
-**Phân tích:** Không được mặc định hints còn tồn tại và truyền hết deletion. Hints có giới hạn cửa sổ và điều kiện lưu giữ; cần quy trình phục hồi/rebuild/repair theo trạng thái thực của R3. Cho R3 quay lại phục vụ không kiểm soát có thể gây zombie.
+**Analysis:** Never assume hints survive and deliver every deletion. Hints have bounded retention windows and storage caps; follow recovery/rebuild/repair playbooks matching R3's state. Letting R3 serve unconditionally risks zombies.
 
-### Tình huống C: TTL một ngày, grace 10 ngày
+### Scenario C: One-Day TTL, 10-Day Grace
 
-Một event có TTL một ngày. Sau đúng 24 giờ, `SELECT` không còn trả event. Có thể kết luận các byte đã được xóa vật lý và grace đang không có tác dụng?
+An event has a one-day TTL. After exactly 24 hours, `SELECT` stops returning it. Can you conclude bytes were physically erased and grace has no effect?
 
-**Phân tích:** Không. Hết hạn logic và dọn vật lý là hai quá trình khác nhau. Compaction và metadata TTL/tombstone vẫn chi phối việc dọn dữ liệu.
+**Analysis:** No. Logical expiration and physical cleanup are separate processes. Compaction and TTL/tombstone metadata still govern data removal.
 
-### Tình huống D: Hạ grace xuống 0 để giảm latency
+### Scenario D: Dropping Grace to 0 to Cut Latency
 
-Một bảng nhiều replica phát sinh nhiều tombstone vì API liên tục đổi trạng thái. Developer muốn `gc_grace_seconds = 0` để mọi query “nhẹ hơn”.
+A multi-replica table accumulates many tombstones from frequent status-change API writes. A developer wants `gc_grace_seconds = 0` so queries run "lighter".
 
-**Phân tích:** Không nên. Cần đo partition/query path, nguồn DELETE/TTL và khả năng compaction, sửa workload hoặc schema. Grace bằng 0 có thể biến sự cố hiệu năng thành dữ liệu sống lại khi replica offline.
+**Analysis:** Do not do this. Measure partitions/query paths, DELETE/TTL sources, and compaction behavior, and fix the workload or schema. Zero grace can turn a performance bug into resurrected data during replica outages.
 
-### Tình huống E: QUORUM cho DELETE và READ
+### Scenario E: `QUORUM` for Both DELETE and READ
 
-RF=3; R3 offline, R1/R2 xác nhận `DELETE` với QUORUM. Ngày 12, R3 quay lại sau khi tombstone ở R1/R2 đã bị purge. Có còn rủi ro zombie?
+RF=3; R3 is offline while R1/R2 acknowledge `DELETE` at QUORUM. On day 12, R3 rejoins after tombstones purged on R1/R2. Is there still zombie risk?
 
-**Phân tích:** Có. QUORUM chỉ yêu cầu hai ACK, không chứng minh R3 đã nhận deletion. Nếu không có thông tin xóa để thắng dữ liệu cũ, R3 có thể góp phần tái xuất hiện giá trị.
+**Analysis:** Yes. QUORUM requires only two ACKs, not proof R3 received the delete. Without deletion markers left to beat old data, R3 can contribute to resurrecting the value.
 
-### Tình huống F: Chỉ repair một token range
+### Scenario F: Repairing Only One Token Range
 
-Một đợt repair “thành công” nhưng chỉ chạy một phần nhỏ token ranges, còn nhiều range khác đã hơn grace không được đối soát.
+A repair job reports "success" after repairing only a small subset of token ranges, leaving many other ranges unreconciled past grace.
 
-**Phân tích:** Không đủ. Phải kiểm tra **coverage toàn bộ dữ liệu cần bảo vệ**, các replica và phạm vi DC tương ứng; chỉ một job exit code 0 không chứng minh mọi deletion đã được truyền.
+**Analysis:** Insufficient. Verify **coverage across all protected data**, replicas, and DCs; an exit code 0 alone does not prove every deletion propagated.
 
-## 14. Checklist trước khi thay đổi `gc_grace_seconds`
+## 14. Checklist Before Changing `gc_grace_seconds`
 
-1. **Xác định RF và topology:** số replica từng partition, các DC và cách ứng dụng định tuyến coordinator.
-2. **Xác nhận retention:** TTL, DELETE, tombstone volume, thời gian giữ dữ liệu nghiệp vụ.
-3. **Đo repair coverage:** lịch sử thành công, khoảng cách tối đa, ranges bị bỏ sót và thời gian node offline.
-4. **Định nghĩa margin:** có thời gian đủ để phát hiện lỗi job, retry và phục hồi replica trước khi hết grace.
-5. **Đánh giá compaction strategy:** SSTable overlap, TTL pattern, late writes, disk và IO.
-6. **Không xem grace là lịch purge:** compaction có thể giữ marker lâu hơn, nhưng không được dựa vào may mắn đó để repair trễ.
-7. **Thử fault scenario:** DELETE khi replica offline, repair trước/sau grace, TTL hết hạn và node quay lại trong staging.
-8. **Đánh giá quyền thao tác DDL:** thay đổi schema phải qua migration được phê duyệt, có rollback/operational plan.
-9. **Quan sát sau triển khai:** repair errors, node outage, tombstone metrics, p95/p99 và dấu hiệu dữ liệu xuất hiện lại.
-10. **Bảo toàn nguồn sự thật:** có log hoặc dữ liệu đối soát để xử lý trường hợp phục hồi không thể suy ra từ Cassandra.
+1. **Identify RF and topology:** replica count per partition, DCs, and how the app routes coordinators.
+2. **Confirm retention:** TTL, DELETEs, tombstone volume, and business data retention windows.
+3. **Measure repair coverage:** success history, max gap, skipped ranges, and node offline durations.
+4. **Define margin:** sufficient buffer to detect job failures, retry, and recover replicas before grace expires.
+5. **Evaluate compaction strategy:** SSTable overlap, TTL patterns, late writes, disk, and I/O.
+6. **Never treat grace as a purge schedule:** compaction may retain markers longer, yet never rely on that luck to delay repairs.
+7. **Test fault scenarios:** DELETE with offline replica, repair before/after grace, TTL expiration, and node rejoin in staging.
+8. **Review DDL authority:** schema changes must go through approved migrations with rollback/operational plans.
+9. **Monitor post-rollout:** repair errors, node outages, tombstone metrics, p95/p99, and signs of reappearing data.
+10. **Preserve source of truth:** keep logs or reconciliation sources for recovery cases Cassandra cannot deduce on its own.
 
-## Kết luận
+## Conclusion
 
-**`gc_grace_seconds`** đặt một khoảng thời gian grace để tombstone có thể tiếp tục bảo vệ thao tác xóa trước khi được xét purge; **compaction** quyết định việc dọn dữ liệu vật lý theo các điều kiện của SSTable, còn **anti-entropy repair** đưa những replica từng bỏ lỡ deletion về trạng thái nhất quán trong khi thông tin xóa vẫn còn. Nếu một replica mang dữ liệu cũ quay lại **sau khi tombstone đã bị purge** ở nơi khác, dữ liệu đã xóa có thể **xuất hiện trở lại**.
+**`gc_grace_seconds`** establishes a grace window so tombstones continue protecting deletions before becoming eligible for purging; **compaction** governs physical data cleanup under SSTable conditions, while **anti-entropy repair** brings replicas that missed deletions back into consistency while deletion markers still exist. If a replica holding stale data returns **after tombstones were purged** elsewhere, deleted data can **reappear**.
 
-Trong Spring Data Cassandra, `deleteById`, `CassandraTemplate` hay `CqlTemplate` chỉ là những cách phát mutation; chúng không thay thế chính sách vận hành replica. Hãy theo trình tự **thiết kế bảng theo truy vấn → chọn retention/TTL và grace hợp lý → bảo đảm repair đủ phạm vi, đúng hạn → kiểm soát node outage và compaction → giám sát tombstone/latency → kiểm thử phục hồi**. Mục tiêu không chỉ là giảm dung lượng đĩa, mà còn **không để dữ liệu đã xóa sống lại** trong hệ phân tán.
+In Spring Data Cassandra, `deleteById`, `CassandraTemplate`, and `CqlTemplate` are merely ways to emit mutations; they do not replace replica operations policies. Follow the sequence **query-driven table design → sensible retention/TTL and grace → full-scope, timely repair → node outage and compaction control → tombstone/latency monitoring → recovery testing**. The goal is not merely shrinking disk usage, but ensuring **deleted data never comes back to life** in your distributed system.

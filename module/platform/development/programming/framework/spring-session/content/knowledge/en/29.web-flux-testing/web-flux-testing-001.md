@@ -1,63 +1,63 @@
-# WebTestClient và phạm vi kiểm thử WebSession
+# WebTestClient and WebSession Testing Scope
 
-Spring WebFlux dùng WebSession để giữ trạng thái giữa các request trong ứng dụng reactive. Khi tích hợp Spring Session, WebSession được lưu qua một reactive session repository dùng chung, chẳng hạn Redis, để nhiều instance có thể khôi phục cùng phiên. WebTestClient cho phép kiểm thử request/response WebFlux, cookie, filter, controller và vòng đời WebSession mà không cần viết client mạng riêng.
+Spring WebFlux uses `WebSession` to maintain state across requests in reactive applications. When integrated with Spring Session, `WebSession` is persisted through a shared reactive session repository, such as Redis, so multiple instances can restore the same session. `WebTestClient` enables testing WebFlux requests/responses, cookies, filters, controllers, and the `WebSession` lifecycle without writing a separate network client.
 
-Điểm quan trọng khi kiểm thử là chọn đúng phạm vi. Một test chỉ bind vào controller có thể đang dùng WebSession store mặc định trong bộ nhớ và không hề đi qua Spring Session. Test đó hữu ích cho logic controller, nhưng không chứng minh Redis repository, cookie resolver hoặc tính nhất quán giữa các instance hoạt động đúng. Bài học này phân biệt các cấp kiểm thử, chỉ cách giữ cookie giữa các request, kiểm tra tạo/sửa/hết hạn/invalidate WebSession và xác minh tích hợp reactive session store.
+The key point when testing is choosing the right scope. A test bound only to a controller may be using the default in-memory `WebSession` store and not going through Spring Session at all. That test is useful for controller logic, but it does not prove that the Redis repository, cookie resolver, or cross-instance consistency works properly. This lesson distinguishes the testing levels, shows how to preserve cookies across requests, tests creating/modifying/expiring/invalidating `WebSession`, and verifies reactive session store integration.
 
-## 1. WebSession trong Spring WebFlux là gì?
+## 1. What Is WebSession in Spring WebFlux?
 
-WebSession là abstraction session của Spring WebFlux, thuộc package org.springframework.web.server. Nó cung cấp trạng thái theo từng client qua nhiều request và có các thao tác như:
+`WebSession` is Spring WebFlux's session abstraction, in the `org.springframework.web.server` package. It provides per-client state across multiple requests and offers operations such as:
 
-- getId(): lấy định danh hiện tại của session.
-- getAttributes(): đọc và thay đổi các thuộc tính session.
-- start(): đánh dấu session cần được tạo nếu chưa tồn tại.
-- changeSessionId(): thay định danh session, trả về Mono<Void>.
-- invalidate(): vô hiệu hóa session, trả về Mono<Void>.
-- save(): yêu cầu lưu session, trả về Mono<Void>.
-- getCreationTime(), getLastAccessTime() và getMaxIdleTime(): xem metadata vòng đời.
-- setMaxIdleTime(Duration): thay đổi thời gian không hoạt động tối đa.
+- `getId()`: retrieves the current session identifier.
+- `getAttributes()`: reads and modifies session attributes.
+- `start()`: marks the session as needing to be created if it does not yet exist.
+- `changeSessionId()`: changes the session identifier, returning `Mono<Void>`.
+- `invalidate()`: invalidates the session, returning `Mono<Void>`.
+- `save()`: requests saving the session, returning `Mono<Void>`.
+- `getCreationTime()`, `getLastAccessTime()`, and `getMaxIdleTime()`: inspects lifecycle metadata.
+- `setMaxIdleTime(Duration)`: changes the maximum idle time.
 
-WebSession không phải javax.servlet.http.HttpSession hoặc jakarta.servlet.http.HttpSession. Ứng dụng WebFlux dùng WebSession và WebSessionManager; ứng dụng Servlet dùng HttpSession và filter/repository tương ứng. Không lấy một test WebFlux rồi kết luận rằng SessionRepositoryFilter, servlet cookie configuration hoặc JDBC Servlet repository đã được kiểm thử.
+`WebSession` is not `javax.servlet.http.HttpSession` or `jakarta.servlet.http.HttpSession`. WebFlux applications use `WebSession` and `WebSessionManager`; Servlet applications use `HttpSession` and the corresponding filter/repository. Do not run a WebFlux test and conclude that `SessionRepositoryFilter`, servlet cookie configuration, or a JDBC Servlet repository has been tested.
 
-Trong kiến trúc reactive, Spring Session tích hợp qua ReactiveSessionRepository và cơ chế WebSessionStore của WebFlux. Repository reactive chịu trách nhiệm đọc/ghi session bằng các publisher reactive. Các thao tác lưu trữ phải được compose trong Reactor pipeline; không chặn event loop bằng JDBC blocking call.
+In a reactive architecture, Spring Session integrates through `ReactiveSessionRepository` and WebFlux's `WebSessionStore` mechanism. The reactive repository is responsible for reading/writing sessions using reactive publishers. Storage operations must be composed into the Reactor pipeline; do not block the event loop with JDBC blocking calls.
 
-## 2. WebTestClient kiểm thử những gì?
+## 2. What Does WebTestClient Test?
 
-WebTestClient là client kiểm thử theo mô hình HTTP. Nó gửi request và cho phép xác minh status, header, cookie, body và lỗi. Có thể bind với các phạm vi khác nhau:
+`WebTestClient` is an HTTP-modeled test client. It sends requests and allows verifying status, headers, cookies, body, and errors. It can bind to different scopes:
 
-| Cách tạo client | Phạm vi | Điều có thể xác minh |
+| How the client is created | Scope | What can be verified |
 |---|---|---|
-| bindToController(...) | Controller được chọn và hạ tầng WebFlux tối thiểu | Mapping, response và logic handler |
-| bindToRouterFunction(...) | Functional endpoints | Router function và handler |
-| bindToApplicationContext(...) | WebFlux application context | Handler mapping, WebFilter, WebSessionManager và cấu hình được import |
-| bindToServer() | Server đang chạy | HTTP thật, cookie, proxy, network và cấu hình triển khai |
-| Spring Boot với RANDOM_PORT và WebTestClient | Ứng dụng khởi động đầy đủ trên cổng ngẫu nhiên | Auto-configuration và session repository thật nếu đã cấu hình |
+| `bindToController(...)` | Selected controller and minimal WebFlux infrastructure | Mappings, responses, and handler logic |
+| `bindToRouterFunction(...)` | Functional endpoints | Router functions and handlers |
+| `bindToApplicationContext(...)` | WebFlux application context | Handler mappings, `WebFilter`, `WebSessionManager`, and imported configuration |
+| `bindToServer()` | Running server | Real HTTP, cookies, proxies, networking, and deployment configuration |
+| Spring Boot with `RANDOM_PORT` and `WebTestClient` | Fully started application on a random port | Auto-configuration and a real session repository if configured |
 
-Phạm vi test quyết định điều gì được chứng minh. bindToController thường phù hợp với unit/slice test, nhưng có thể dùng store mặc định trong bộ nhớ. Muốn xác minh Spring Session reactive repository, hãy bind vào ApplicationContext có cấu hình repository hoặc khởi động ứng dụng đầy đủ với store kiểm thử thật.
+The test scope determines what is proven. `bindToController` is generally suitable for unit/slice tests, but it may use the default in-memory store. To verify a Spring Session reactive repository, bind to an `ApplicationContext` with the repository configured or start the full application with a real test store.
 
-WebTestClient có thể được dùng trong một số kịch bản kiểm thử Spring MVC thông qua MockMvcWebTestClient. Tuy nhiên, bài học này nói về WebFlux và WebSession; việc dùng WebTestClient không tự biến HttpSession thành WebSession.
+`WebTestClient` can be used in some Spring MVC testing scenarios via `MockMvcWebTestClient`. However, this lesson is about WebFlux and `WebSession`; using `WebTestClient` does not automatically turn `HttpSession` into `WebSession`.
 
-## 3. Chọn test slice hay integration test?
+## 3. Choosing a Test Slice or Integration Test?
 
-Một chiến lược hợp lý chia kiểm thử thành các lớp:
+A sensible strategy divides testing into layers:
 
-1. **Unit test handler/service:** kiểm tra logic nghiệp vụ và phản hồi với session được giả lập hoặc store test.
-2. **WebFlux slice test:** kiểm tra routing, codec, WebFilter và controller trong phạm vi được nạp.
-3. **WebSession integration test:** nạp WebSessionManager và Spring Session reactive repository để kiểm tra cookie round-trip, save, lookup, invalidate và expiration.
-4. **Multi-instance test:** khởi động hai ứng dụng dùng chung store và xác minh node thứ hai đọc được session do node thứ nhất tạo.
-5. **Deployment smoke test:** gửi request qua reverse proxy hoặc ingress để kiểm tra cookie, TLS, path và header ngoài môi trường test.
+1. **Handler/service unit tests:** verify business logic and responses with a mocked session or test store.
+2. **WebFlux slice tests:** verify routing, codecs, `WebFilter`, and controllers within the loaded scope.
+3. **WebSession integration tests:** load `WebSessionManager` and the Spring Session reactive repository to verify cookie round-trip, save, lookup, invalidate, and expiration.
+4. **Multi-instance tests:** start two applications sharing the same store and verify that the second node reads the session created by the first node.
+5. **Deployment smoke tests:** send requests through a reverse proxy or ingress to verify cookies, TLS, paths, and headers outside the test environment.
 
-Không cần chạy tất cả các lớp cho mọi thay đổi. Sửa logic controller có thể chỉ cần unit/slice test; thay đổi session repository, cookie resolver hoặc serialization cần integration test tương ứng.
+You do not need to run every layer for every change. Modifying controller logic may only require unit/slice tests; changing the session repository, cookie resolver, or serialization requires the corresponding integration test.
 
-### 3.1. Lưu ý với @WebFluxTest
+### 3.1. Notes on @WebFluxTest
 
-@WebFluxTest thường chỉ nạp một phần cấu hình WebFlux và các controller được chọn. Cấu hình Spring Session reactive có thể không được tự động nạp vào slice. Khi đó, test vẫn tạo và đọc WebSession, nhưng dùng store mặc định thay vì repository mà production sử dụng.
+`@WebFluxTest` typically loads only a subset of WebFlux configuration and the selected controllers. Spring Session reactive configuration may not be automatically loaded into the slice. When that happens, the test still creates and reads `WebSession`, but uses the default store instead of the repository used in production.
 
-Nếu muốn giữ slice test, import rõ cấu hình session liên quan hoặc mock abstraction mà controller phụ thuộc. Nếu mục tiêu là xác minh Spring Session repository, ưu tiên test ApplicationContext đầy đủ và store thật. Hãy xác nhận trong test rằng bean/session manager đang dùng đúng implementation dự kiến; chỉ kiểm tra endpoint trả 200 là chưa đủ.
+If you want to keep a slice test, explicitly import the relevant session configuration or mock the abstraction the controller depends on. If the goal is to verify the Spring Session repository, prefer testing with a full `ApplicationContext` and a real store. Confirm in the test that the bean/session manager is using the expected implementation; merely checking that the endpoint returns 200 is not enough.
 
-## 4. Cấu hình WebFlux với Spring Session reactive
+## 4. Configuring WebFlux with Reactive Spring Session
 
-Ví dụ dùng Redis reactive:
+Example using reactive Redis:
 
 ~~~java
 import org.springframework.context.annotation.Configuration;
@@ -69,21 +69,21 @@ public class ReactiveSessionConfiguration {
 }
 ~~~
 
-Annotation này bật tích hợp Spring Session cho WebFlux và cấu hình reactive Redis session repository theo phiên bản tương ứng. Trong Spring Boot, có thể dùng auto-configuration và các thuộc tính spring.session.redis thay cho cấu hình thủ công.
+This annotation enables Spring Session integration for WebFlux and configures a reactive Redis session repository according to the corresponding version. In Spring Boot, you can use auto-configuration and `spring.session.redis` properties instead of manual configuration.
 
-Điều kiện quan trọng:
+Key prerequisites:
 
-- Ứng dụng thực sự chạy WebFlux, có WebSessionManager.
-- Dependency Spring Session reactive phù hợp với dòng Spring Framework/Spring Boot.
-- Redis endpoint, credentials, TLS và namespace được cấu hình cho môi trường test.
-- Các node dùng cùng namespace và định dạng dữ liệu.
-- Cookie resolver dùng tên cookie, path, domain và thuộc tính bảo mật mà test mong đợi.
+- The application actually runs WebFlux and has a `WebSessionManager`.
+- The Spring Session reactive dependency matches the Spring Framework/Spring Boot line.
+- The Redis endpoint, credentials, TLS, and namespace are configured for the test environment.
+- Nodes use the same namespace and data format.
+- The cookie resolver uses the cookie name, path, domain, and security attributes that the test expects.
 
-Không giả định Spring Session JDBC Servlet repository có thể được cắm trực tiếp vào WebFlux. JdbcIndexedSessionRepository là repository đồng bộ dành cho Servlet session; WebSession cần reactive repository. Nếu hệ thống bắt buộc dùng JDBC, hãy thiết kế adapter reactive có kiểm soát hoặc chọn kiến trúc phù hợp, tránh gọi JDBC blocking trực tiếp trên event loop. Một adapter tự viết cần giải quyết transaction, backpressure, thread scheduling và semantics của WebSession.
+Do not assume a Spring Session JDBC Servlet repository can be plugged directly into WebFlux. `JdbcIndexedSessionRepository` is a synchronous repository meant for Servlet sessions; `WebSession` requires a reactive repository. If the system must use JDBC, design a controlled reactive adapter or choose a suitable architecture, avoiding blocking JDBC calls directly on the event loop. A custom adapter must address transactions, backpressure, thread scheduling, and `WebSession` semantics.
 
-## 5. Tạo endpoint kiểm thử WebSession
+## 5. Creating a WebSession Test Endpoint
 
-Để kiểm tra session qua nhiều request, có thể tạo endpoint test-only tăng một bộ đếm trong WebSession:
+To test sessions across multiple requests, you can create a test-only endpoint that increments a counter in `WebSession`:
 
 ~~~java
 import java.util.Map;
@@ -117,15 +117,15 @@ class SessionTestController {
 }
 ~~~
 
-Đây là endpoint fixture cho test, không phải API production. Nó chủ động start session, cập nhật attribute và trả bộ đếm. WebFlux lưu WebSession theo vòng đời response; sau khi response hoàn tất, session manager thực hiện lưu cần thiết và resolver có thể ghi cookie session vào response.
+This is a fixture endpoint for testing, not a production API. It explicitly starts the session, updates an attribute, and returns the counter. WebFlux saves `WebSession` according to the response lifecycle; once the response completes, the session manager performs the necessary save and the resolver can write the session cookie to the response.
 
-Không trả session ID trong body để tiện debug. Test có thể đọc cookie từ response và gửi lại cookie ở request tiếp theo. Nếu cần kiểm tra rotation, hãy so sánh cookie trước/sau nhưng không in giá trị cookie vào log.
+Do not return the session ID in the body for debugging convenience. Tests can read the cookie from the response and send it back on the next request. If you need to verify rotation, compare the before/after cookies without printing cookie values to logs.
 
-## 6. Giữ cookie giữa các request WebTestClient
+## 6. Preserving Cookies Across WebTestClient Requests
 
-WebTestClient không nên được xem như trình duyệt có cookie jar tự động dùng chung cho mọi exchange. Trong test session, hãy chủ động lấy cookie từ response đầu tiên rồi gửi lại ở request kế tiếp. Tên cookie phải lấy từ cấu hình thực tế; Spring Session WebFlux thường dùng tên SESSION mặc định, nhưng ứng dụng có thể đổi tên.
+`WebTestClient` should not be treated like a browser with an automatic cookie jar shared across every exchange. In session tests, explicitly extract the cookie from the first response and send it again on the next request. The cookie name must come from the actual configuration; Spring Session WebFlux typically uses `SESSION` by default, though an application may rename it.
 
-Ví dụ:
+Example:
 
 ~~~java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -167,27 +167,27 @@ class WebSessionIntegrationTests {
 }
 ~~~
 
-Đoạn mã giả định đã inject WebTestClient và cookie name khớp cấu hình. Trong một test fixture thực tế, có thể dùng constructor injection với JUnit/Spring extension hoặc field injection theo cấu hình test. Không hard-code SESSION nếu ứng dụng đã đổi cookie name.
+This snippet assumes `WebTestClient` is injected and the cookie name matches the configuration. In a real test fixture, you can use constructor injection with the JUnit/Spring extension or field injection depending on the test setup. Do not hard-code `SESSION` if the application has changed the cookie name.
 
-ResponseCookie trong test chỉ nên được giữ trong bộ nhớ của test. Không ghi cookie.getValue() ra console, assertion message, report hoặc CI artifact. Cookie session là thông tin truy cập.
+`ResponseCookie` in a test should only be kept in the test's memory. Do not print `cookie.getValue()` to the console, assertion messages, reports, or CI artifacts. Session cookies are access credentials.
 
-### 6.1. Tách cookie theo từng test
+### 6.1. Isolating Cookies per Test
 
-Mỗi test nên tạo session riêng. Không dùng một cookie tĩnh cho toàn bộ test suite vì test có thể chạy song song hoặc làm thay đổi trạng thái của test khác. Nếu cần helper, hãy tạo một đối tượng nhỏ lưu tên cookie và giá trị cookie trong phạm vi một test method.
+Each test should create its own session. Do not reuse a static cookie across the entire test suite because tests may run in parallel or mutate another test's state. If you need a helper, create a small object holding the cookie name and cookie value scoped to a single test method.
 
-Khi kiểm thử với store thật, dùng namespace riêng cho test run hoặc dữ liệu có định danh riêng. Không flush toàn bộ Redis database dùng chung hoặc xóa toàn bộ session của môi trường tích hợp khác.
+When testing against a real store, use a separate namespace per test run or uniquely identified data. Do not flush a shared Redis database or delete all sessions belonging to other integration environments.
 
-## 7. Kiểm tra tạo session và thuộc tính
+## 7. Testing Session Creation and Attributes
 
-Các assertion cơ bản:
+Basic assertions:
 
-- Request đầu tiên tạo session khi handler gọi start() hoặc thêm attribute.
-- Response có Set-Cookie với cookie name được cấu hình.
-- Request thứ hai gửi lại cookie và nhận được giá trị attribute đã lưu.
-- Hai client không chia sẻ cookie sẽ nhận trạng thái session riêng.
-- Attribute bị xóa không còn xuất hiện ở request tiếp theo.
+- The first request creates a session when the handler calls `start()` or adds an attribute.
+- The response includes `Set-Cookie` with the configured cookie name.
+- The second request sends the cookie back and receives the stored attribute value.
+- Two clients that do not share a cookie receive separate session states.
+- A removed attribute no longer appears on the next request.
 
-Có thể kiểm tra cookie tồn tại bằng:
+You can check cookie existence with:
 
 ~~~java
 client.get()
@@ -197,21 +197,21 @@ client.get()
     .expectCookie().exists("SESSION");
 ~~~
 
-Tên SESSION chỉ là ví dụ. Trong test thực tế, lấy tên cookie từ cùng cấu hình mà ứng dụng dùng. Nếu endpoint không start session hoặc không thay đổi attribute, response có thể không tạo cookie mới; điều đó không nhất thiết là lỗi.
+The name `SESSION` is only an example. In real tests, read the cookie name from the same configuration the application uses. If an endpoint does not start a session or modify attributes, the response may not create a new cookie; that is not necessarily an error.
 
-Đừng assert toàn bộ giá trị cookie bằng một chuỗi cố định. Session ID được sinh ngẫu nhiên nên mỗi test run có giá trị khác nhau. Hãy kiểm tra cookie tồn tại, thuộc tính bảo mật và việc round-trip hoạt động.
+Do not assert the entire cookie value against a fixed string. Session IDs are randomly generated, so every test run produces a different value. Verify cookie presence, security attributes, and that the round-trip works.
 
-## 8. Kiểm tra WebSession.invalidate()
+## 8. Testing WebSession.invalidate()
 
-Invalidate phải làm cho session hiện tại không còn được khôi phục như một session hợp lệ. Test nên:
+Invalidating must ensure the current session can no longer be restored as a valid session. A test should:
 
-1. Gọi endpoint count để tạo session và lấy cookie.
-2. Gửi cookie tới endpoint invalidate.
-3. Gửi lại cookie cũ tới endpoint count.
-4. Xác nhận server tạo một session mới và bộ đếm bắt đầu lại.
-5. Kiểm tra cookie/response theo chính sách resolver của ứng dụng.
+1. Call the count endpoint to create a session and capture the cookie.
+2. Send the cookie to the invalidate endpoint.
+3. Resend the old cookie to the count endpoint.
+4. Confirm the server creates a new session and the counter starts over.
+5. Verify the cookie/response according to the application's resolver policy.
 
-Ví dụ:
+Example:
 
 ~~~java
 client.post()
@@ -229,15 +229,15 @@ client.get()
     .jsonPath("$.count").isEqualTo(1);
 ~~~
 
-Ví dụ giả định endpoint invalidate trả response 200 và request sau tạo session mới. Nếu ứng dụng dùng logout endpoint có CSRF, redirect hoặc status khác, hãy kiểm tra theo hợp đồng API thật.
+This example assumes the invalidate endpoint returns a 200 response and the subsequent request creates a new session. If the application uses a logout endpoint with CSRF, redirects, or a different status, verify against the real API contract.
 
-Một số resolver có thể gửi cookie xóa hoặc thay cookie trong response invalidate. Không chỉ nhìn vào response body; hãy xác minh request tiếp theo với cookie cũ không truy cập được dữ liệu cũ. Nếu store hỗ trợ tra cứu trực tiếp, có thể kiểm tra repository trong test nội bộ mà không log session ID.
+Some resolvers may send a deletion cookie or replace the cookie in the invalidate response. Do not look only at the response body; verify that the next request with the old cookie cannot access the old data. If the store supports direct lookup, you can inspect the repository in an internal test without logging the session ID.
 
-## 9. Kiểm tra đổi session ID
+## 9. Testing Session ID Rotation
 
-WebSession.changeSessionId() trả về Mono<Void>. Trong test, cần chờ publisher hoàn tất trước khi đánh giá response và cookie mới.
+`WebSession.changeSessionId()` returns `Mono<Void>`. In tests, you must wait for the publisher to complete before evaluating the response and the new cookie.
 
-Một endpoint test-only có thể gọi:
+A test-only endpoint can call:
 
 ~~~java
 @PostMapping("/test/session/rotate")
@@ -247,71 +247,71 @@ Mono<Void> rotate(ServerWebExchange exchange) {
 }
 ~~~
 
-Test nên xác minh:
+The test should verify:
 
-- Cookie mới được gửi sau rotation.
-- ID mới khác ID cũ.
-- Attribute session vẫn được giữ theo hợp đồng.
-- ID cũ không còn khôi phục phiên đã xác thực.
-- Request gửi cookie mới truy cập được session.
-- Các node khác cũng tìm thấy session bằng cookie mới.
+- A new cookie is sent after rotation.
+- The new ID differs from the old ID.
+- Session attributes are preserved according to the contract.
+- The old ID no longer restores the authenticated session.
+- Requests sending the new cookie can access the session.
+- Other nodes also find the session using the new cookie.
 
-Không in giá trị ID ra log để so sánh. Assertion có thể so sánh hai giá trị trong memory và chỉ báo pass/fail. Trong production, nên để Spring Security session fixation protection thực hiện rotation sau xác thực thay vì gọi endpoint tùy chỉnh.
+Do not print ID values to logs for comparison. Assertions can compare the two values in memory and report only pass/fail. In production, rely on Spring Security's session fixation protection to perform rotation after authentication rather than calling a custom endpoint.
 
-## 10. Kiểm tra idle timeout và expiration
+## 10. Testing Idle Timeout and Expiration
 
-WebSession có max idle time. Khi vượt quá khoảng không hoạt động, session phải được xem là hết hạn khi repository/manager xử lý request tiếp theo. Việc xóa vật lý dữ liệu trong Redis hoặc cleanup nền có thể diễn ra muộn hơn thời điểm logic hết hạn.
+`WebSession` has a max idle time. When the inactivity period is exceeded, the session must be treated as expired when the repository/manager handles the next request. Physical deletion of data in Redis or background cleanup may happen later than the logical expiration time.
 
-Để kiểm thử:
+To test this:
 
-1. Cấu hình timeout ngắn trong profile test.
-2. Tạo session và lưu cookie.
-3. Không gửi request trong thời gian vượt timeout.
-4. Gửi lại cookie cũ.
-5. Xác nhận session mới được tạo hoặc request bị xử lý theo chính sách ứng dụng.
-6. Nếu cần, kiểm tra cleanup eventual riêng.
+1. Configure a short timeout in the test profile.
+2. Create a session and save the cookie.
+3. Send no requests for longer than the timeout.
+4. Resend the old cookie.
+5. Confirm a new session is created or the request is handled according to application policy.
+6. If needed, verify eventual cleanup separately.
 
-Không dùng sleep cố định dài trong mọi test. Có thể dùng Awaitility hoặc polling có deadline để chờ trạng thái backend, đồng thời giữ timeout test hữu hạn. Nếu dùng virtual time của Reactor, chỉ những publisher/scheduler được thiết kế dùng virtual scheduler mới bị điều khiển; TTL bên ngoài Redis không tự chạy theo virtual time của Reactor.
+Do not use long fixed sleeps across every test. You can use Awaitility or bounded-deadline polling to wait for backend state while keeping test timeouts finite. If using Reactor's virtual time, only publishers/schedulers designed to use the virtual scheduler are controlled; external Redis TTLs do not advance with Reactor virtual time.
 
-Phân biệt hai assertion:
+Distinguish two assertions:
 
-- **Logical expiration:** repository không trả session hết hạn cho request.
-- **Physical cleanup:** key/dòng đã được xóa khỏi store.
+- **Logical expiration:** the repository does not return the expired session for a request.
+- **Physical cleanup:** the key/row has been removed from the store.
 
-Không bắt buộc hai việc xảy ra cùng mili giây. Test repository nên xác minh logic hết hạn; test cleanup nên cho phép độ trễ theo lịch và cấu hình backend.
+They do not have to happen at the exact same millisecond. Repository tests should verify expiration logic; cleanup tests should allow delay according to the backend schedule and configuration.
 
-## 11. Kiểm tra max idle time và thay đổi thuộc tính
+## 11. Testing Max Idle Time and Attribute Changes
 
-Nếu handler thay max idle time, hãy xác minh giá trị được lưu và có hiệu lực trong request sau. WebSession cung cấp getMaxIdleTime() và setMaxIdleTime(Duration). Cần lưu ý một số repository hoặc cấu hình có giới hạn/giá trị mặc định riêng.
+If a handler changes the max idle time, verify that the value is saved and takes effect on subsequent requests. `WebSession` provides `getMaxIdleTime()` and `setMaxIdleTime(Duration)`. Note that some repositories or configurations have their own limits/defaults.
 
-Test nên bao gồm:
+Tests should cover:
 
-- Session dùng timeout mặc định.
-- Session thay timeout trong request.
-- Session có timeout rất ngắn.
-- Session được truy cập trước khi hết hạn và last access time được cập nhật.
-- Session không được gia hạn chỉ vì server gửi dữ liệu ra client.
+- A session using the default timeout.
+- A session changing its timeout during a request.
+- A session with a very short timeout.
+- A session accessed before expiration with its last access time updated.
+- A session not being renewed merely because the server sends data to the client.
 
-Với Spring Session reactive, các thay đổi WebSession được persist qua reactive repository. Không dùng một test chỉ đọc object trong cùng request để kết luận dữ liệu đã được lưu; phải tạo request mới với cookie và xác minh giá trị sau round-trip.
+With reactive Spring Session, `WebSession` changes are persisted via the reactive repository. Do not use a test that only reads the object within the same request to conclude that data was saved; make a new request with the cookie and verify the values after a round-trip.
 
-## 12. Phân biệt WebSession mặc định và Spring Session repository
+## 12. Distinguishing Default WebSession from Spring Session Repository
 
-Đây là nguồn nhầm lẫn thường gặp. WebFlux có thể chạy với WebSessionStore mặc định trong bộ nhớ. Một test bindToController hoặc context không nạp Spring Session có thể vẫn tạo cookie và giữ attribute giữa request, nhưng dữ liệu không đi qua Redis repository.
+This is a common source of confusion. WebFlux can run with the default in-memory `WebSessionStore`. A test using `bindToController` or a context without Spring Session loaded can still issue cookies and retain attributes across requests, yet the data never goes through the Redis repository.
 
-Để chứng minh Spring Session:
+To prove Spring Session is active:
 
-- Xác nhận cấu hình reactive Spring Session được nạp vào ApplicationContext.
-- Xác nhận WebSessionManager đang dùng store/repository được cấu hình.
-- Dùng Redis test instance hoặc backend reactive tương ứng.
-- Tạo session ở một application context/instance và đọc ở context/instance khác.
-- Restart node tạo session rồi đọc lại từ node khác.
-- Kiểm tra logout/expiration tác động đến dữ liệu repository.
+- Confirm reactive Spring Session configuration is loaded into the `ApplicationContext`.
+- Confirm `WebSessionManager` uses the configured store/repository.
+- Use a Redis test instance or the corresponding reactive backend.
+- Create a session in one application context/instance and read it in another context/instance.
+- Restart the node that created the session, then read it again from another node.
+- Verify that logout/expiration affects repository data.
 
-Không chỉ dựa vào tên cookie. Cả WebSession mặc định và Spring Session có thể dùng cookie; cookie không chứng minh loại store.
+Do not rely solely on the cookie name. Both default `WebSession` and Spring Session can use a cookie; the cookie alone does not prove the store type.
 
-## 13. Cấu hình integration test với Spring Boot
+## 13. Configuring Integration Tests with Spring Boot
 
-Ví dụ cấu trúc test:
+Example test structure:
 
 ~~~java
 import org.springframework.boot.test.context.SpringBootTest;
@@ -330,118 +330,118 @@ class ReactiveSessionRepositoryIntegrationTests {
 }
 ~~~
 
-Test profile phải cấu hình store độc lập và cookie name phù hợp. Nếu dùng Redis, có thể chạy Redis container riêng cho test suite và cung cấp connection details bằng DynamicPropertySource hoặc cơ chế cấu hình test của dự án.
+The test profile must configure an isolated store and the appropriate cookie name. If using Redis, you can run a dedicated Redis container for the test suite and supply connection details via `DynamicPropertySource` or the project's test configuration mechanism.
 
-Không để test vô tình kết nối Redis production hoặc shared development. Dùng database/index/namespace riêng và cleanup đúng phạm vi. Nếu test chạy song song, tránh dùng cùng key namespace cho nhiều suite.
+Never let tests accidentally connect to production or shared development Redis. Use a dedicated database/index/namespace and clean up within the proper scope. If tests run in parallel, avoid sharing the same key namespace across suites.
 
-## 14. Kiểm thử hai instance cùng dùng một repository
+## 14. Testing Two Instances Sharing One Repository
 
-Mục tiêu của Spring Session là cho phép nhiều node khôi phục session từ cùng store. Test đa instance có thể:
+The goal of Spring Session is to let multiple nodes restore sessions from the same store. A multi-instance test can:
 
-1. Khởi động ứng dụng A và B với cùng reactive repository backend, cùng namespace và cùng cookie policy.
-2. Gửi request tạo session tới A.
-3. Lấy cookie từ response A.
-4. Gửi request tiếp theo tới B với cookie đó.
-5. Xác nhận B đọc được attribute đã ghi tại A.
-6. Invalidate session qua A rồi xác minh B không còn khôi phục trạng thái cũ.
+1. Start applications A and B with the same reactive repository backend, same namespace, and same cookie policy.
+2. Send a session-creating request to A.
+3. Extract the cookie from A's response.
+4. Send the next request to B with that cookie.
+5. Confirm B reads the attributes written at A.
+6. Invalidate the session through A, then verify B no longer restores the old state.
 
-Hai instance phải có cấu hình tương thích về serialization, namespace, session ID resolver và security context. Nếu mỗi instance dùng namespace khác nhau, test sẽ không chứng minh shared session.
+Both instances must have compatible configurations for serialization, namespace, session ID resolver, and security context. If each instance uses a different namespace, the test will not prove shared sessions.
 
-Không dùng sticky routing trong test này, vì mục tiêu là xác minh session có thể được đọc qua node khác. Nếu load balancer luôn đưa request về cùng node, hãy gọi trực tiếp hai port test hoặc dùng routing có thể xác định.
+Do not use sticky routing in this test, because the objective is to verify that sessions can be read across another node. If a load balancer always routes requests back to the same node, call the two test ports directly or use deterministic routing.
 
-## 15. Kiểm thử Spring Security và xác thực
+## 15. Testing Spring Security and Authentication
 
-Nếu ứng dụng dùng Spring Security WebFlux, cần phân biệt test authorization với test lưu SecurityContext trong session.
+If the application uses Spring Security WebFlux, distinguish authorization testing from testing `SecurityContext` persistence in the session.
 
-- Dùng mock user hoặc security test support để kiểm tra route có yêu cầu role hay không.
-- Dùng CSRF test support cho endpoint thay đổi trạng thái nếu CSRF được bật.
-- Đăng nhập qua flow thực tế và tái sử dụng cookie để xác minh SecurityContext được khôi phục từ session repository.
-- Logout qua endpoint thật và kiểm tra cookie/session bị vô hiệu hóa.
-- Kiểm tra session fixation/ID rotation sau authentication.
+- Use mock users or security test support to verify whether routes require roles.
+- Use CSRF test support for state-changing endpoints if CSRF is enabled.
+- Sign in through the real flow and reuse the cookie to verify that `SecurityContext` is restored from the session repository.
+- Log out through the real endpoint and verify that the cookie/session is invalidated.
+- Verify session fixation/ID rotation after authentication.
 
-Mock principal giúp kiểm tra authorization filter nhưng không nhất thiết chứng minh quá trình đăng nhập đã ghi SecurityContext vào Spring Session store. Muốn kiểm tra persistence, phải đi qua authentication flow hoặc cấu hình integration tương đương.
+A mock principal helps test authorization filters, but does not necessarily prove that login writes `SecurityContext` to the Spring Session store. To test persistence, go through the authentication flow or an equivalent integration setup.
 
-Không tắt security chỉ để test session persistence nếu production yêu cầu xác thực. Có thể dùng profile test riêng nhưng phải giữ filter và session integration liên quan đến hành vi đang kiểm tra.
+Do not disable security just to test session persistence if production requires authentication. You can use a separate test profile, but keep the filters and session integration relevant to the behavior under test.
 
-## 16. Kiểm thử lỗi và trường hợp biên
+## 16. Testing Errors and Edge Cases
 
-Một bộ test WebSession tốt nên bao gồm:
+A solid `WebSession` test suite should include:
 
-| Trường hợp | Kết quả cần xác minh |
+| Case | Outcome to verify |
 |---|---|
-| Không có cookie | Tạo session mới khi endpoint cần session |
-| Cookie sai định dạng | Không khôi phục nhầm session; xử lý như session không hợp lệ |
-| Cookie trỏ đến ID không tồn tại | Tạo session mới hoặc trả lỗi theo chính sách |
-| Repository timeout | Lỗi được chuyển thành response phù hợp; không cấp quyền mặc định |
-| Redis unavailable | Request thất bại an toàn theo chính sách ứng dụng |
-| Serialization lỗi | Không dùng dữ liệu session hỏng để xác thực |
-| Invalidate | Session cũ không còn dùng được |
-| Rotation | ID mới hoạt động, ID cũ bị từ chối |
-| Expiration | Session hết hạn không được khôi phục |
-| Hai request song song | Không giả định read-modify-write tự nguyên tử |
-| Node restart | Node khác vẫn đọc được session nếu store còn hợp lệ |
-| Cookie policy | Secure, HttpOnly, SameSite, Path và Domain đúng cấu hình |
+| Missing cookie | Creates a new session when the endpoint requires a session |
+| Malformed cookie | Does not mistakenly restore a session; handles as an invalid session |
+| Cookie pointing to non-existent ID | Creates a new session or returns an error per policy |
+| Repository timeout | Error is translated to an appropriate response; does not grant default authorization |
+| Redis unavailable | Request fails safely according to application policy |
+| Serialization error | Does not use corrupted session data for authentication |
+| Invalidate | Old session can no longer be used |
+| Rotation | New ID works, old ID is rejected |
+| Expiration | Expired session is not restored |
+| Two concurrent requests | Does not assume read-modify-write is automatically atomic |
+| Node restart | Another node can still read the session while the store remains valid |
+| Cookie policy | `Secure`, `HttpOnly`, `SameSite`, `Path`, and `Domain` match configuration |
 
-Không để lỗi repository khiến ứng dụng fallback sang một session rỗng đã xác thực. Nếu store không khả dụng, xử lý theo fail-closed cho các thao tác cần trạng thái xác thực.
+Do not let repository errors cause the application to fall back to an empty authenticated session. If the store is unavailable, fail closed for operations requiring authenticated state.
 
-## 17. Kiểm tra cookie mà không làm lộ session ID
+## 17. Testing Cookies Without Exposing Session IDs
 
-Cookie assertion nên tập trung vào thuộc tính:
+Cookie assertions should focus on properties:
 
-- Cookie có tồn tại khi session được tạo.
-- HttpOnly được bật nếu client không cần đọc cookie bằng JavaScript.
-- Secure được bật trong môi trường HTTPS.
-- SameSite phù hợp luồng điều hướng và cross-site request của ứng dụng.
-- Path/Domain giới hạn cookie theo phạm vi cần thiết.
-- Max-Age/Expires phù hợp chính sách session.
+- The cookie exists when a session is created.
+- `HttpOnly` is enabled if the client does not need to read the cookie from JavaScript.
+- `Secure` is enabled in HTTPS environments.
+- `SameSite` fits the application's navigation flows and cross-site requests.
+- `Path`/`Domain` restricts the cookie to the required scope.
+- `Max-Age`/`Expires` matches the session policy.
 
-Không copy giá trị cookie vào log hoặc báo cáo test. Nếu test cần xác minh rotation, giữ hai giá trị trong memory và so sánh; không đưa chúng vào assertion message có thể xuất hiện trong CI log.
+Do not copy cookie values into logs or test reports. If a test must verify rotation, hold both values in memory and compare them; do not include them in assertion messages that could appear in CI logs.
 
-Tên cookie và thuộc tính có thể khác giữa môi trường test và production. Test nên lấy cấu hình từ cùng property hoặc configuration bean thay vì giả định mặc định trong mọi môi trường.
+Cookie names and attributes can differ between test and production environments. Tests should pull configuration from the same property or configuration bean rather than assuming defaults everywhere.
 
-## 18. Các lỗi thường gặp
+## 18. Common Pitfalls
 
-| Biểu hiện | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible cause | Resolution |
 |---|---|---|
-| Test WebSession pass nhưng Redis không có dữ liệu | bindToController dùng store mặc định hoặc session config không được nạp | Test ApplicationContext đầy đủ với reactive repository |
-| Request thứ hai nhận count = 1 | Không gửi lại cookie từ response đầu | Trích ResponseCookie và gọi cookie() ở request sau |
-| Cookie không xuất hiện | Handler không start session hoặc không thay đổi attributes | Tạo session trong fixture và kiểm tra response commit |
-| Test chạy riêng pass, chạy song song fail | Chia sẻ cookie hoặc namespace/store key | Session riêng cho mỗi test và namespace cô lập |
-| @WebFluxTest không thấy session config | Slice không import cấu hình Spring Session | Import config hoặc dùng full integration test |
-| JDBC repository bị gọi trên event loop | Dùng blocking Servlet repository trong WebFlux | Dùng reactive repository hoặc adapter có scheduler/transaction phù hợp |
-| Expiration test chập chờn | Dựa vào sleep hoặc nhầm logical expiry với physical cleanup | Dùng timeout test có deadline và polling |
-| Mock user pass nhưng login persistence fail | Mock principal không chạy authentication flow thật | Kiểm thử đăng nhập và cookie round-trip |
-| Multi-node test không thấy session | Namespace, serializer hoặc store config khác nhau | Đồng bộ cấu hình giữa các node |
-| Cookie bị thiếu qua proxy | Domain, Path, Secure, SameSite hoặc header bị thay đổi | Kiểm tra response tại từng hop và cấu hình ingress |
+| `WebSession` test passes but Redis has no data | `bindToController` uses the default store or session config is not loaded | Test full `ApplicationContext` with the reactive repository |
+| Second request receives `count = 1` | Cookie from the first response was not sent back | Extract `ResponseCookie` and call `cookie()` on the next request |
+| Cookie does not appear | Handler did not start a session or modify attributes | Start the session in the fixture and inspect response commit |
+| Test passes alone, fails in parallel | Shared cookie or namespace/store key | Use a separate session per test and an isolated namespace |
+| `@WebFluxTest` does not see session config | Slice does not import Spring Session configuration | Import the config or use a full integration test |
+| JDBC repository called on event loop | Blocking Servlet repository used in WebFlux | Use a reactive repository or an adapter with proper scheduling/transactions |
+| Flaky expiration test | Relies on `sleep` or confuses logical expiry with physical cleanup | Use bounded-deadline test timeouts and polling |
+| Mock user passes but login persistence fails | Mock principal does not run the real authentication flow | Test real sign-in and cookie round-trip |
+| Multi-node test does not see session | Different namespace, serializer, or store config | Align configuration across nodes |
+| Cookie missing behind proxy | `Domain`, `Path`, `Secure`, `SameSite`, or headers altered | Inspect responses at each hop and ingress configuration |
 
-## 19. Quy trình thiết kế test
+## 19. Test Design Workflow
 
-Khi thêm hoặc sửa tính năng dùng WebSession:
+When adding or modifying a feature that uses `WebSession`:
 
-1. Xác định endpoint có tạo hoặc thay đổi WebSession không.
-2. Chọn phạm vi test: controller, WebFlux slice, application context hay server thật.
-3. Nếu mục tiêu là Spring Session, xác nhận reactive repository được nạp.
-4. Tạo session bằng request đầu tiên và lấy cookie từ response.
-5. Gửi lại cookie rõ ràng trong request tiếp theo.
-6. Kiểm tra attribute, last access, max idle time và response.
-7. Kiểm tra invalidate, rotation và expiration.
-8. Nếu chạy nhiều instance, tạo session ở node A và đọc/xóa ở node B.
-9. Cô lập store, namespace và cookie cho mỗi test.
-10. Xác nhận log/CI artifact không chứa session ID hoặc token.
+1. Determine whether the endpoint creates or modifies `WebSession`.
+2. Choose the test scope: controller, WebFlux slice, application context, or real server.
+3. If the target is Spring Session, confirm the reactive repository is loaded.
+4. Create the session with the first request and extract the cookie from the response.
+5. Explicitly send the cookie again in the next request.
+6. Verify attributes, last access, max idle time, and responses.
+7. Test invalidation, rotation, and expiration.
+8. If running multiple instances, create the session on node A and read/delete it on node B.
+9. Isolate the store, namespace, and cookies for each test.
+10. Confirm logs and CI artifacts contain no session IDs or tokens.
 
-## 20. Nguyên tắc triển khai
+## 20. Implementation Principles
 
-- Dùng WebTestClient để kiểm thử request/response WebFlux và WebSession.
-- Phân biệt WebSession với Servlet HttpSession.
-- Phân biệt store mặc định trong bộ nhớ với Spring Session reactive repository.
-- Dùng bindToApplicationContext hoặc full Spring Boot context khi cần xác minh filter, WebSessionManager và repository.
-- Dùng reactive repository cho WebFlux; không gọi JDBC blocking trên event loop.
-- Trích cookie từ response đầu tiên và gửi lại rõ ràng trong request kế tiếp.
-- Kiểm tra create, attribute persistence, rotation, invalidate và expiration.
-- Tách logical expiration khỏi cleanup vật lý trong backend.
-- Dùng store và namespace cô lập; không flush backend dùng chung.
-- Kiểm thử authentication flow thật khi cần xác minh SecurityContext persistence.
-- Kiểm thử nhiều instance để chứng minh shared repository hoạt động.
-- Không ghi session ID, cookie hoặc token vào log, assertion output hay CI artifact.
+- Use `WebTestClient` to test WebFlux requests/responses and `WebSession`.
+- Distinguish `WebSession` from Servlet `HttpSession`.
+- Distinguish the default in-memory store from a Spring Session reactive repository.
+- Use `bindToApplicationContext` or a full Spring Boot context when verifying filters, `WebSessionManager`, and the repository.
+- Use a reactive repository for WebFlux; do not make blocking JDBC calls on the event loop.
+- Extract the cookie from the first response and send it back explicitly in the next request.
+- Test creation, attribute persistence, rotation, invalidation, and expiration.
+- Separate logical expiration from physical cleanup in the backend.
+- Use an isolated store and namespace; do not flush a shared backend.
+- Test the real authentication flow when verifying `SecurityContext` persistence.
+- Test multiple instances to prove the shared repository works.
+- Do not write session IDs, cookies, or tokens to logs, assertion output, or CI artifacts.
 
-WebTestClient giúp kiểm tra WebSession từ góc nhìn HTTP, nhưng giá trị của test phụ thuộc vào hạ tầng được nạp. Test controller có thể xác nhận logic handler; chỉ integration test dùng Spring Session reactive repository mới chứng minh cookie round-trip, persistence, expiration và invalidate trên store dùng chung. Khi chọn đúng phạm vi, giữ cookie có kiểm soát và kiểm thử qua nhiều instance, nhóm phát triển có thể phát hiện sớm lỗi session trước khi triển khai WebFlux ra production.
+`WebTestClient` helps verify `WebSession` from an HTTP perspective, yet a test's value depends on the infrastructure loaded. Controller tests can confirm handler logic; only integration tests using a Spring Session reactive repository prove cookie round-trips, persistence, expiration, and invalidation against a shared store. By choosing the right scope, managing cookies deliberately, and testing across multiple instances, development teams can catch session bugs early before deploying WebFlux to production.

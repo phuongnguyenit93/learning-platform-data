@@ -1,20 +1,20 @@
-# Tài liệu hóa ma trận tính năng theo phiên bản và store
+# Documenting Feature Matrices by Version and Store
 
-## 1. Vì sao cần ma trận tính năng?
+## 1. Why Do We Need a Feature Matrix?
 
-Module `SPRING_DATA_COMMONS` giúp người học hiểu các abstraction dùng chung của Spring Data: Repository, CRUD, derived queries, phân trang, sắp xếp, projection và auditing. Các abstraction này tạo ra một cách diễn đạt quen thuộc giữa nhiều module, nhưng không bảo đảm mọi store có cùng hành vi, cùng giới hạn hoặc cùng tiến độ hỗ trợ AOT.
+The `SPRING_DATA_COMMONS` module helps learners understand Spring Data's shared abstractions: Repository, CRUD, derived queries, pagination, sorting, projections, and auditing. These abstractions establish a familiar vocabulary across many modules, yet they do not guarantee every store shares the same behavior, limits, or AOT support maturity.
 
-Trong chương **Phiên bản và AOT**, một công việc quan trọng là biến nhận định chung như “Spring Data hỗ trợ projection” thành thông tin có thể sử dụng để thiết kế và nâng cấp ứng dụng:
+In the **Versions and AOT** chapter, an essential task is turning a broad statement like "Spring Data supports projections" into actionable information for designing and upgrading applications:
 
-> Loại projection nào, trên module store nào, với tổ hợp phiên bản nào, trong chế độ chạy nào, được tài liệu công bố đến đâu và đã được dự án kiểm chứng bằng luồng nào?
+> Which kind of projection, on which store module, with which version combination, in which execution mode, is documented to what extent, and has been verified by the project through which flows?
 
-**Ma trận tính năng** là tài liệu trả lời các câu hỏi ấy theo một cấu trúc thống nhất. Nó hỗ trợ lựa chọn giải pháp, đánh giá thay đổi phiên bản và xác định phần chưa biết trước khi triển khai.
+A **feature matrix** is a document that answers those questions in a unified structure. It supports solution selection, version-change evaluation, and identifying unknowns before deployment.
 
-Bài này hướng dẫn cách thiết kế và duy trì ma trận. Những bảng có dữ liệu giả định chỉ minh họa cách ghi nhận; chúng không công bố khả năng hỗ trợ thực tế của bất kỳ release hay store nào.
+This lesson explains how to design and maintain the matrix. Tables containing hypothetical data only illustrate how to record entries; they do not declare actual support capabilities for any release or store.
 
-## 2. Hợp đồng chung không phải cam kết đồng nhất
+## 2. Shared Contracts Are Not Uniform Guarantees
 
-Xét một repository có chữ ký:
+Consider a repository with this signature:
 
 ```java
 import org.springframework.data.domain.Page;
@@ -27,258 +27,258 @@ public interface ProductRepository extends Repository<Product, Long> {
 }
 ```
 
-Chữ ký này dùng các kiểu thuộc Spring Data Commons. Để biết phương thức có hoạt động trong ứng dụng hay không, vẫn cần xem:
+This signature uses types from Spring Data Commons. To know whether the method works in an application, you still need to examine:
 
-- Module store có hỗ trợ kiểu repository và keyword tương ứng không.
-- `Product` được mapping như thế nào.
-- Store thực hiện phân trang và lấy thông tin tổng số phần tử ra sao.
-- Cấu hình repository, provider hoặc driver có phù hợp không.
-- Đường thực thi này có được hỗ trợ trong môi trường AOT hoặc native đang dùng không.
+- Whether the store module supports the repository type and corresponding keywords.
+- How `Product` is mapped.
+- How the store executes pagination and retrieves total element counts.
+- Whether repository, provider, or driver configuration is appropriate.
+- Whether this execution path is supported in the AOT or native environment in use.
 
-Một interface biên dịch được chỉ chứng minh rằng các kiểu tham chiếu có mặt và chữ ký phù hợp với quy tắc của Java. Nó chưa chứng minh query sẽ được tạo đúng, database có thể thực thi hay artifact native chứa đủ metadata cần thiết.
+An interface compiling proves only that referenced types exist and signatures satisfy Java rules. It does not prove the query will be generated correctly, the database can execute it, or the native artifact contains all required metadata.
 
-Vì vậy, đơn vị của ma trận phải là **một khả năng cụ thể trong một phạm vi cụ thể**, không chỉ là một tên API.
+Therefore, the unit of the matrix must be **a specific capability within a specific scope**, not merely an API name.
 
-| Nhận định quá rộng | Cách diễn đạt phù hợp để đưa vào ma trận |
+| Overly Broad Statement | Appropriate Phrasing for the Matrix |
 | --- | --- |
-| Hỗ trợ CRUD | Lưu entity mới với ID do store sinh và đọc lại theo ID |
-| Hỗ trợ derived query | `findByStatus` với property enum và kiểu trả về được chỉ rõ |
-| Hỗ trợ phân trang | `Page` có nội dung, tổng số phần tử và thứ tự xác định |
-| Hỗ trợ projection | Interface projection đóng cho tập thuộc tính đã chọn |
-| Hỗ trợ auditing | Ghi người sửa và thời gian sửa trên đường cập nhật đang dùng |
-| Hỗ trợ AOT | Tính năng repository cụ thể chạy trên artifact được build bằng quy trình AOT đã xác định |
+| Supports CRUD | Persist a new entity with store-generated ID and read it back by ID |
+| Supports derived queries | `findByStatus` with enum property and specified return type |
+| Supports pagination | `Page` with content, total element count, and deterministic ordering |
+| Supports projections | Closed interface projection for a selected set of properties |
+| Supports auditing | Record modifier and modification timestamp on the active update path |
+| Supports AOT | Specific repository feature runs on an artifact built with the defined AOT workflow |
 
-## 3. Phân biệt ba loại ma trận
+## 3. Distinguishing Three Types of Matrices
 
-### 3.1. Ma trận tương thích dependency
+### 3.1. Dependency Compatibility Matrix
 
-Ma trận này trả lời: các phiên bản có được thiết kế và quản lý để sử dụng cùng nhau không?
+This matrix answers: are the versions designed and managed to work together?
 
-Thông tin cần quan tâm gồm Spring Boot nếu dự án dùng Boot, Spring Framework, Spring Data release train, Commons, module store, provider, driver và JDK. Dependency management hoặc BOM giúp chọn một tổ hợp được quản lý; kết quả resolve thực tế vẫn cần được ghi lại.
+Information to track includes Spring Boot if the project uses Boot, Spring Framework, the Spring Data release train, Commons, store modules, providers, drivers, and the JDK. Dependency management or a BOM helps pick a managed combination; actual resolved versions still need to be recorded.
 
-Không suy ra Commons có cùng chuỗi số phiên bản với Spring Boot. Release train và phiên bản của artifact cũng là những khái niệm cần được phân biệt.
+Do not assume Commons shares the exact same version numbering sequence as Spring Boot. The release train and artifact versions are also concepts that must be distinguished.
 
-### 3.2. Ma trận khả năng của tính năng
+### 3.2. Feature Capability Matrix
 
-Ma trận này trả lời: với một tổ hợp dependency, module store công bố hỗ trợ điều gì, với điều kiện nào?
+This matrix answers: for a given dependency combination, what does the store module declare it supports, and under what conditions?
 
-Ví dụ: loại projection, keyword của derived query, kiểu phân trang, cơ chế auditing hoặc một tối ưu repository AOT cụ thể. Nguồn chính là tài liệu của đúng release và module liên quan.
+Examples: projection kinds, derived query keywords, pagination styles, auditing mechanisms, or a specific repository AOT optimization. Primary sources are the documentation of the exact relevant release and module.
 
-### 3.3. Ma trận kiểm chứng ứng dụng
+### 3.3. Application Verification Matrix
 
-Ma trận này trả lời: ứng dụng đã thực thi những khả năng nào trên môi trường nào, và kết quả ra sao?
+This matrix answers: which capabilities has the application executed in which environment, and what were the outcomes?
 
-Một tổ hợp được công bố hỗ trợ vẫn có thể thất bại trong ứng dụng vì cấu hình sai, thiếu mapping hoặc có custom code chưa phù hợp. Ngược lại, một thử nghiệm thành công với workaround không tự trở thành cam kết hỗ trợ của framework.
+A combination declared as supported can still fail in an application due to misconfiguration, missing mapping, or incompatible custom code. Conversely, a successful test using a workaround does not automatically become a framework support guarantee.
 
-Có thể trình bày cả ba loại trong cùng một tài liệu, nhưng cần giữ ý nghĩa của chúng riêng biệt. Đặc biệt, không dùng một dấu tích duy nhất để thay thế cả “được công bố hỗ trợ” và “đã kiểm chứng thành công”.
+You can present all three types in one document, yet keep their meanings separate. In particular, never use a single checkmark to stand for both "declared supported" and "verified passing."
 
-## 4. Chọn các chiều của ma trận
+## 4. Choosing Matrix Dimensions
 
-Một ma trận đầy đủ có thể có nhiều chiều. Không nhất thiết biến mọi chiều thành một cột ngang rộng; có thể tách bảng môi trường và tham chiếu bằng mã.
+A complete matrix can span many dimensions. You do not need to turn every dimension into a wide horizontal column; you can extract an environment table and reference it by ID.
 
-| Chiều | Nội dung cần ghi | Lý do |
+| Dimension | What to Record | Reason |
 | --- | --- | --- |
-| Tính năng | Hành vi quan sát được và phạm vi đầu vào | Tránh dùng nhãn quá rộng |
-| Module store | JPA, JDBC, MongoDB, R2DBC hoặc module cụ thể khác | Hỗ trợ không tự lan giữa các store |
-| Phiên bản Spring Data | Release train và artifact thực tế | Phân biệt các thế hệ tính năng |
-| Spring Boot/Framework | Phiên bản được dùng thực tế | Ảnh hưởng cấu hình, dependency và AOT |
-| Mô hình thực thi | Imperative hoặc reactive | API, kiểu kết quả và ngữ cảnh khác nhau |
-| Chế độ artifact | JVM thông thường, JVM dùng artifact AOT hoặc native | Cần bằng chứng riêng cho môi trường đích |
-| Hạ tầng store | Database/server, provider, driver, dialect nếu liên quan | Hành vi phụ thuộc nhiều hơn Commons |
-| Mô hình dữ liệu | ID, mutable/immutable, converter và mapping quan trọng | Có thể thay đổi đường thực thi |
-| Cấu hình | Repository scanning, auditing, profile hoặc extension liên quan | Cùng dependency chưa chắc cùng ứng dụng |
-| Nguồn và bằng chứng | Tài liệu, điều kiện, lần kiểm chứng | Cho phép rà soát kết luận |
+| Feature | Observable behavior and input scope | Avoid overly broad labels |
+| Store module | JPA, JDBC, MongoDB, R2DBC, or another specific module | Support does not automatically transfer across stores |
+| Spring Data version | Release train and actual resolved artifacts | Distinguish feature generations |
+| Spring Boot/Framework | Actual versions in use | Affects configuration, dependencies, and AOT |
+| Execution model | Imperative or reactive | Different APIs, return types, and contexts |
+| Artifact mode | Standard JVM, JVM with AOT artifacts, or native | Requires separate evidence for the target environment |
+| Store infrastructure | Database/server, provider, driver, dialect if relevant | Behavior depends on more than Commons |
+| Data model | ID, mutable/immutable, converters, and key mappings | Can alter execution paths |
+| Configuration | Repository scanning, auditing, profiles, or related extensions | Identical dependencies do not ensure identical apps |
+| Sources and evidence | Documentation, conditions, verification runs | Enables auditing conclusions |
 
-### Không rút gọn “store” thành một nhãn mơ hồ
+### Do Not Collapse "Store" into a Vague Label
 
-Với JPA, cần tách module Spring Data JPA khỏi JPA provider và database. Với JDBC hoặc R2DBC, cần biết loại driver và database. Với MongoDB, cần xem cả driver và server khi chúng ảnh hưởng đến khả năng đang đánh giá.
+For JPA, separate the Spring Data JPA module from the JPA provider and database. For JDBC or R2DBC, specify the driver and database. For MongoDB, track both driver and server when they affect the capability under evaluation.
 
-Không phải hàng nào cũng cần mọi chi tiết. Nếu một yếu tố không ảnh hưởng đến kết luận, có thể đặt ở bảng môi trường chung. Khi yếu tố ấy trở thành điều kiện hỗ trợ, phải đưa nó vào phạm vi của hàng hoặc ghi chú rõ ràng.
+Not every row needs every detail. If a factor does not affect the conclusion, place it in a shared environment table. Once that factor becomes a condition for support, include it in the row's scope or note it explicitly.
 
-## 5. Xác định đúng độ chi tiết của một hàng
+## 5. Choosing the Right Granularity for a Row
 
-Một hàng quá rộng sẽ che mất giới hạn; một hàng quá nhỏ sẽ làm tài liệu khó duy trì. Cách chọn thực tế là dùng một hành vi có thể kiểm chứng độc lập và có ý nghĩa với ứng dụng.
+A row that is too broad hides limits; a row that is too fine-grained makes the document hard to maintain. A practical choice is an independently verifiable behavior that matters to the application.
 
-### Ví dụ phân rã projection
+### Example: Breaking Down Projections
 
-Không nên chỉ có hàng “Projection: Có”. Có thể tách thành:
+Do not have just one row saying "Projection: Yes." Split it into:
 
-| Khả năng | Phạm vi cần làm rõ |
+| Capability | Scope to Clarify |
 | --- | --- |
-| Interface projection đóng | Getter tương ứng trực tiếp với thuộc tính |
-| Projection có expression | Cơ chế expression và dữ liệu được tham chiếu |
-| DTO projection | Constructor hoặc cơ chế tạo DTO của store |
-| Dynamic projection | Tập lớp được chọn qua tham số tại runtime |
-| Projection trong native | Kiểu kết quả và đường tạo đối tượng được artifact đích đáp ứng |
+| Closed interface projection | Getters mapping directly to properties |
+| Projection with expressions | Expression mechanism and referenced data |
+| DTO projection | Constructor or DTO instantiation mechanism of the store |
+| Dynamic projection | Set of classes selectable via runtime parameter |
+| Projection in native | Result types and instantiation paths satisfied by the target artifact |
 
-Chỉ đưa các hàng ứng dụng thực sự sử dụng hoặc dự kiến sử dụng. Không cần liệt kê mọi biến thể của toàn bộ Spring Data để tạo cảm giác đầy đủ.
+Include only rows the application actually uses or plans to use. You do not need to list every variant across all of Spring Data just to look thorough.
 
-### Ví dụ phân rã phân trang
+### Example: Breaking Down Pagination
 
-`Page`, `Slice` và các cơ chế scrolling không nên bị gộp thành một ô “pagination”. Chúng có kiểu kết quả, yêu cầu metadata và cách điều hướng khác nhau. Store và release quyết định hỗ trợ cụ thể.
+`Page`, `Slice`, and scrolling mechanisms should not be lumped into one "pagination" cell. They differ in return types, metadata requirements, and navigation styles. The store and release determine concrete support.
 
-Ngay cả trong một hàng `Page`, cần nêu sort mặc định, trường hợp dữ liệu rỗng và cách kiểm tra tổng số phần tử nếu những yếu tố này quan trọng với API.
+Even within a `Page` row, specify default sorting, empty-data cases, and how total element counts are checked if those factors matter to the API.
 
-## 6. Dùng hai nhóm trạng thái độc lập
+## 6. Using Two Independent Status Groups
 
-### 6.1. Trạng thái được công bố hỗ trợ
+### 6.1. Declared Support Status
 
-| Giá trị | Ý nghĩa | Khi sử dụng |
+| Value | Meaning | When to Use |
 | --- | --- | --- |
-| `SUPPORTED` | Nguồn của đúng release xác nhận khả năng trong phạm vi đang xét | Có căn cứ rõ về store, phiên bản và điều kiện |
-| `LIMITED` | Có hỗ trợ nhưng kèm giới hạn ảnh hưởng trực tiếp tới hàng | Phải ghi rõ phần được hỗ trợ và phần bị giới hạn |
-| `UNSUPPORTED` | Có căn cứ xác nhận phạm vi này không được hỗ trợ | Không suy ra chỉ từ một lỗi của ứng dụng |
-| `UNKNOWN` | Chưa có đủ căn cứ kết luận | Chưa tìm được nguồn phù hợp hoặc nguồn mâu thuẫn |
-| `NOT_APPLICABLE` | Khả năng không có ý nghĩa trong phạm vi này | Có lý do giải thích vì sao hàng không áp dụng |
+| `SUPPORTED` | Official sources for the exact release confirm capability within scope | Clear evidence for store, version, and conditions |
+| `LIMITED` | Supported with limitations directly affecting the row | Must document both what is supported and what is limited |
+| `UNSUPPORTED` | Evidence confirms this scope is not supported | Do not infer from a single application bug alone |
+| `UNKNOWN` | Insufficient evidence to conclude | Relevant source not found yet or sources conflict |
+| `NOT_APPLICABLE` | Capability makes no sense in this scope | Accompanied by explanation of why the row does not apply |
 
-Không tìm thấy tính năng trong một bảng tóm tắt chưa đủ để ghi `UNSUPPORTED`. Tương tự, việc thấy kiểu `Pageable` trong Commons chưa đủ để ghi `SUPPORTED` cho mọi repository của mọi store.
+Not finding a feature in a summary table is not enough to mark `UNSUPPORTED`. Likewise, seeing `Pageable` in Commons is not enough to mark `SUPPORTED` for every repository of every store.
 
-### 6.2. Trạng thái kiểm chứng của dự án
+### 6.2. Project Verification Status
 
-| Giá trị | Ý nghĩa |
+| Value | Meaning |
 | --- | --- |
-| `PASS` | Có lần thực thi thành công đáp ứng tiêu chí của hàng |
-| `FAIL` | Đã thực thi và có kết quả trái tiêu chí hoặc lỗi cần phân tích |
-| `NOT_RUN` | Chưa thực thi trên đúng môi trường và artifact |
-| `BLOCKED` | Chưa thể thực thi vì một điều kiện cụ thể chưa đáp ứng |
-| `NOT_APPLICABLE` | Không yêu cầu thực thi cho hàng không áp dụng, kèm lý do |
+| `PASS` | An execution succeeded and satisfied the row's criteria |
+| `FAIL` | Executed and yielded results violating criteria or errors needing analysis |
+| `NOT_RUN` | Not yet executed on the matching environment and artifact |
+| `BLOCKED` | Cannot execute yet because a specific prerequisite is unmet |
+| `NOT_APPLICABLE` | Execution not required for an inapplicable row, with rationale |
 
-Một số tổ hợp hoàn toàn hợp lý:
+Several combinations make complete sense:
 
-| Công bố hỗ trợ | Kiểm chứng | Cách đọc |
+| Declared Support | Verification | How to Read |
 | --- | --- | --- |
-| `SUPPORTED` | `NOT_RUN` | Có cơ sở tài liệu nhưng chưa có bằng chứng của ứng dụng |
-| `SUPPORTED` | `FAIL` | Phải điều tra lỗi cấu hình, implementation hoặc môi trường |
-| `LIMITED` | `PASS` | Chỉ xác nhận kịch bản nằm trong phạm vi giới hạn đã ghi |
-| `UNKNOWN` | `PASS` | Thử nghiệm thành công, chưa đủ căn cứ gọi là hỗ trợ chính thức |
-| `UNSUPPORTED` | `NOT_RUN` | Không cần làm thử để thay thế một giới hạn đã được xác nhận, trừ khi có mục tiêu nghiên cứu riêng |
+| `SUPPORTED` | `NOT_RUN` | Documented basis exists, yet no application evidence yet |
+| `SUPPORTED` | `FAIL` | Must investigate configuration, implementation, or environment error |
+| `LIMITED` | `PASS` | Confirms only scenarios inside the documented limitation boundary |
+| `UNKNOWN` | `PASS` | Trial succeeded; insufficient basis to call it official support |
+| `UNSUPPORTED` | `NOT_RUN` | No need to experiment around a confirmed limit unless researching separately |
 
-Nếu dùng một extension hoặc workaround, ghi nó thành điều kiện hoặc biến thể riêng. Không đổi ô hỗ trợ chính thức chỉ vì một implementation tùy chỉnh đã chạy được.
+If an extension or workaround is used, record it as a condition or separate variant. Do not change the official support cell merely because a custom implementation worked.
 
-## 7. Tách bảng môi trường khỏi bảng tính năng
+## 7. Separating the Environment Table from the Feature Table
 
-### 7.1. Bảng môi trường
+### 7.1. Environment Table
 
-Có thể định danh mỗi tổ hợp bằng một mã như `ENV-HIEN-TAI-JVM` hoặc `ENV-MUC-TIEU-NATIVE`. Mã chỉ là tham chiếu; nội dung phải có phiên bản cụ thể trước khi kết luận thực tế.
+You can identify each combination with a code such as `ENV-CURRENT-JVM` or `ENV-TARGET-NATIVE`. Codes are merely references; entries must hold concrete versions before making real conclusions.
 
-| Trường | Cách ghi |
+| Field | How to Record |
 | --- | --- |
-| Mã môi trường | Một mã ổn định trong tài liệu |
-| Trạng thái môi trường | Đã chốt hoặc còn là phương án dự kiến |
-| JDK | Phiên bản và distribution nếu liên quan |
-| Spring Boot | Phiên bản thực tế, hoặc ghi rõ không dùng |
-| Spring Framework | Phiên bản artifact đã resolve |
-| Spring Data release train | Giá trị của tổ hợp đang dùng |
-| Commons và module store | Tên artifact cùng phiên bản đã resolve |
-| Provider/driver/server | Phiên bản của các thành phần liên quan |
-| Chế độ chạy | JVM, JVM với AOT hoặc native |
-| Công cụ AOT/native | Tên, phiên bản và cấu hình quan trọng |
-| Bản ứng dụng | Revision hoặc định danh artifact có thể truy vết |
-| Cấu hình dữ liệu | Mapping, converter, profile và đặc điểm dataset cần thiết |
+| Environment ID | A stable identifier within the document |
+| Environment state | Locked down or still a proposed target |
+| JDK | Version and distribution if relevant |
+| Spring Boot | Actual version, or explicitly note not used |
+| Spring Framework | Resolved artifact version |
+| Spring Data release train | Identifier of the combination in use |
+| Commons and store modules | Artifact names alongside resolved versions |
+| Provider/driver/server | Versions of relevant components |
+| Execution mode | JVM, JVM with AOT, or native |
+| AOT/native tooling | Tool names, versions, and key configuration |
+| Application build | Traceable revision or artifact identifier |
+| Data configuration | Mappings, converters, profiles, and necessary dataset traits |
 
-Trong giai đoạn thiết kế, ô phiên bản có thể ghi “chưa chốt”. Khi đó, môi trường này chưa đủ điều kiện làm bằng chứng về một tổ hợp phiên bản cụ thể. Không thay thông tin thiếu bằng các từ “latest”, “mới nhất” hoặc chỉ ghi một major version rồi coi là đã cố định môi trường.
+During design phases, a version cell may say "not finalized." Until finalized, that environment is not valid evidence for a specific version combination. Do not replace missing details with words like "latest" or a single major version and treat the environment as locked down.
 
-### 7.2. Bảng tính năng
+### 7.2. Feature Table
 
-Một bảng tối thiểu có thể gồm:
+A minimal table can include:
 
-| Cột | Nội dung |
+| Column | Content |
 | --- | --- |
-| Mã khả năng | Định danh ổn định của hành vi |
-| Mô tả và điều kiện | Điều muốn khẳng định, đầu vào và phạm vi |
-| Môi trường | Tham chiếu bảng môi trường |
-| Công bố hỗ trợ | Một trạng thái trong nhóm hỗ trợ |
-| Giới hạn | Điều kiện bắt buộc hoặc phần bị loại khỏi kết luận |
-| Nguồn | Tài liệu của đúng release và vị trí liên quan |
-| Kiểm chứng | Một trạng thái trong nhóm thực thi |
-| Bằng chứng | Lần chạy, artifact và kết quả đáp ứng tiêu chí |
-| Ngày rà soát/người phụ trách | Thông tin phục vụ cập nhật |
+| Capability ID | Stable identifier for the behavior |
+| Description and conditions | Claim being evaluated, inputs, and scope |
+| Environment | Reference to the environment table |
+| Declared support | A status from the support group |
+| Limitations | Mandatory conditions or exclusions from the conclusion |
+| Source | Documentation for the exact release and relevant section |
+| Verification | A status from the execution group |
+| Evidence | Run, artifact, and results meeting criteria |
+| Review date/owner | Metadata for keeping the record current |
 
-Không bắt buộc dồn mọi nội dung vào một bảng khổng lồ. Có thể để bảng tóm tắt ngắn và đặt mô tả chi tiết dưới từng mã khả năng trong cùng tài liệu.
+You do not need to cram everything into one massive table. You can keep a concise summary table and place detailed descriptions under each capability ID in the same document.
 
-## 8. Ví dụ một ma trận được trình bày đúng cách
+## 8. Example of a Well-Structured Matrix
 
-**Toàn bộ trạng thái trong ví dụ này là giả định**, dùng để học cách đọc bảng. `ENV-A-JVM` và `ENV-A-NATIVE` đại diện cho hai môi trường đã được cố định trong một dự án giả định; chúng không phải chứng nhận cho phiên bản Spring Data nào.
+**All statuses in this example are hypothetical**, used to illustrate how to read the table. `ENV-A-JVM` and `ENV-A-NATIVE` represent two locked-down environments in a hypothetical project; they do not certify any Spring Data version.
 
-| Mã | Khả năng | Môi trường | Công bố hỗ trợ giả định | Kiểm chứng giả định | Giới hạn/bằng chứng cần xem |
+| ID | Capability | Environment | Hypothetical Declared Support | Hypothetical Verification | Limits / Evidence to Review |
 | --- | --- | --- | --- | --- | --- |
-| `CRUD-ID` | Lưu entity mới, nhận ID rồi đọc lại | `ENV-A-JVM` | `SUPPORTED` | `PASS` | Chỉ loại ID và mapping được mô tả |
-| `QUERY-STATUS` | Derived query theo `status` | `ENV-A-JVM` | `SUPPORTED` | `PASS` | Kiểm tra dữ liệu khớp và không khớp |
-| `PAGE-SORT` | `Page` với sort theo thời gian và ID | `ENV-A-JVM` | `SUPPORTED` | `PASS` | Có tổng số phần tử; thứ tự ổn định trên dataset thử |
-| `DTO-NATIVE` | DTO projection trong native | `ENV-A-NATIVE` | `UNKNOWN` | `NOT_RUN` | Chưa có nguồn phù hợp và chưa chạy |
-| `AUDIT-UPDATE` | Ghi người sửa khi cập nhật | `ENV-A-JVM` | `SUPPORTED` | `FAIL` | Luồng thực tế thiếu auditor; cần điều tra |
-| `DYNAMIC-TYPE` | Dynamic projection với một tập kiểu cố định | `ENV-A-NATIVE` | `LIMITED` | `BLOCKED` | Chưa có artifact native để kiểm chứng |
+| `CRUD-ID` | Save new entity, receive ID, then re-read | `ENV-A-JVM` | `SUPPORTED` | `PASS` | Only the described ID type and mapping |
+| `QUERY-STATUS` | Derived query by `status` | `ENV-A-JVM` | `SUPPORTED` | `PASS` | Tested matching and non-matching data |
+| `PAGE-SORT` | `Page` sorted by timestamp and ID | `ENV-A-JVM` | `SUPPORTED` | `PASS` | Includes total count; deterministic order on test dataset |
+| `DTO-NATIVE` | DTO projection in native | `ENV-A-NATIVE` | `UNKNOWN` | `NOT_RUN` | No matched source found yet and not executed |
+| `AUDIT-UPDATE` | Record modifier on update | `ENV-A-JVM` | `SUPPORTED` | `FAIL` | Actual flow misses auditor; needs investigation |
+| `DYNAMIC-TYPE` | Dynamic projection with a fixed type set | `ENV-A-NATIVE` | `LIMITED` | `BLOCKED` | No native artifact available yet for testing |
 
-Các kết luận đúng từ bảng giả định:
+Valid conclusions from the hypothetical table:
 
-- `AUDIT-UPDATE` thất bại chưa đủ để viết “store không hỗ trợ auditing”. Cần tìm nguyên nhân của luồng thực tế.
-- `DTO-NATIVE` chưa được kiểm chứng; không được mượn kết quả projection trên JVM để đổi thành `PASS`.
-- `DYNAMIC-TYPE` chưa có lần chạy nên chưa thể chứng minh ứng dụng đáp ứng giới hạn được công bố.
-- `CRUD-ID` chỉ đại diện cho cách sinh ID và mapping đã mô tả, không đại diện cho mọi entity.
+- `AUDIT-UPDATE` failing is not enough to write "the store does not support auditing." Investigate the root cause in the actual flow.
+- `DTO-NATIVE` has not been verified; do not borrow JVM projection results to flip it to `PASS`.
+- `DYNAMIC-TYPE` has no run yet, so it cannot prove the application meets published limitations.
+- `CRUD-ID` represents only the described ID generation and mapping, not every entity.
 
-Các kết luận sai gồm “native đã được hỗ trợ toàn bộ” hoặc “chỉ cần CRUD chạy là mọi repository đều ổn”.
+Invalid conclusions include "native is fully supported" or "if CRUD runs, all repositories are fine."
 
-## 9. Tổ chức nguồn và bằng chứng
+## 9. Organizing Sources and Evidence
 
-### 9.1. Nguồn cho mức hỗ trợ
+### 9.1. Sources for Support Level
 
-Khi áp dụng vào dự án, ưu tiên các nguồn chính thức tương ứng với đúng release:
+When applying this to a project, prioritize official sources matching the exact release:
 
-1. Reference documentation của Commons và module store.
-2. Release notes, migration guide và tài liệu AOT/native của phiên bản đó.
-3. Tài liệu provider, driver hoặc database khi chúng quyết định khả năng.
-4. API documentation cho hợp đồng cụ thể.
-5. Thông tin issue hoặc thay đổi chính thức nếu cần giải thích giới hạn chưa được tổng hợp đầy đủ.
+1. Reference documentation of Commons and the store module.
+2. Release notes, migration guides, and AOT/native docs for that version.
+3. Provider, driver, or database documentation when they govern the capability.
+4. API documentation for specific contracts.
+5. Official issues or change logs if needed to explain limits not yet fully summarized.
 
-Không dùng API documentation của Commons làm bằng chứng duy nhất cho cách store dịch query. Một issue đã được đóng cũng chưa đủ chứng minh bản vá có mặt trong artifact dự án đang dùng; cần biết release chứa thay đổi đó.
+Do not use Commons API documentation as sole proof of how a store translates queries. A closed issue also does not prove the fix is present in the artifact your project uses; check which release contains that change.
 
-Mỗi nguồn nên ghi:
+For each source, record:
 
-- Tiêu đề và đường dẫn trực tiếp tới trang hoặc mục liên quan.
-- Phiên bản mà nguồn mô tả.
-- Điều kiện hoặc giới hạn rút ra từ nguồn.
-- Ngày truy cập hoặc ngày rà soát.
+- Title and direct URL to the relevant page or section.
+- Version described by the source.
+- Conditions or limitations derived from the source.
+- Access or review date.
 
-Nếu nguồn là trang thay đổi liên tục, phải nhận biết điều đó và ưu tiên bản tài liệu theo phiên bản khi có. Đường dẫn chỉ tới trang chủ dự án thường không đủ để người khác kiểm tra một kết luận cụ thể.
+If a source is a continuously changing page, note that and prefer versioned documentation when available. A URL pointing only to a project homepage is usually insufficient for others to verify a specific conclusion.
 
-### 9.2. Bằng chứng cho trạng thái kiểm chứng
+### 9.2. Evidence for Verification Status
 
-Một bằng chứng thực thi nên trả lời:
+Execution evidence should answer:
 
-- Đã chạy kịch bản nào, với đầu vào và kỳ vọng nào?
-- Chạy trên mã nguồn hoặc artifact nào?
-- Môi trường, dependency và cấu hình nào được dùng?
-- Kết quả quan sát là gì?
-- Có giới hạn nào của dataset hoặc kịch bản không?
+- Which scenario was run, with what inputs and expectations?
+- Which source revision or artifact was executed?
+- Which environment, dependencies, and configuration were used?
+- What results were observed?
+- Were there any dataset or scenario limitations?
 
-Log “application started” chỉ chứng minh ứng dụng đã khởi động qua một đường nhất định. Nó chưa chứng minh một custom fragment, converter hay projection đã được thực thi.
+An "application started" log proves only that the app booted along a particular path. It does not prove a custom fragment, converter, or projection was executed.
 
-Với repository reactive, tạo một publisher chưa bảo đảm query đã chạy. Bằng chứng phải bao gồm việc subscribe và quan sát kết quả hoặc lỗi của luồng được xét.
+With reactive repositories, creating a publisher does not guarantee the query executed. Evidence must include subscribing and observing the results or errors of the flow under test.
 
-### 9.3. Khi nguồn và thực nghiệm mâu thuẫn
+### 9.3. When Sources and Experiments Conflict
 
-Giữ nguyên cả hai loại thông tin và mô tả mâu thuẫn. Ví dụ:
+Preserve both pieces of information and document the discrepancy. For example:
 
-> Tài liệu của release xác nhận hỗ trợ kịch bản này, nhưng lần chạy của ứng dụng thất bại khi tạo DTO. Chưa xác định nguyên nhân; cần kiểm tra constructor, mapping và metadata của artifact đích.
+> Release documentation confirms support for this scenario, yet the application run fails when instantiating the DTO. Cause not yet identified; inspect constructors, mapping, and metadata in the target artifact.
 
-Không xóa nguồn để làm bảng “đẹp”, cũng không bỏ qua lỗi thực tế chỉ vì tài liệu ghi hỗ trợ.
+Do not delete the source to make the table look "clean," and do not ignore an actual failure merely because docs claim support.
 
-## 10. Ghi một bản mô tả chi tiết cho khả năng
+## 10. Writing a Detailed Record for a Capability
 
-Sau đây là cấu trúc minh họa cho một bản ghi bên trong tài liệu. Các giá trị đặt trong dấu `<...>` là thông tin cần điền khi sử dụng thực tế, không phải phiên bản hay bằng chứng đã có.
+Below is an illustrative structure for an entry inside the document. Values inside `<...>` are placeholders to fill in during actual use, not existing versions or evidence.
 
 ```yaml
 capabilityId: PAGE-STATUS
-behavior: "Lấy trang sản phẩm theo status với thứ tự ổn định"
-environmentId: "<mã môi trường đã cố định>"
+behavior: "Fetch product page by status with deterministic ordering"
+environmentId: "<locked-down environment ID>"
 scope:
-  storeModule: "<module Spring Data đang dùng>"
+  storeModule: "<Spring Data module in use>"
   repositoryModel: "imperative"
   resultType: "Page<Product>"
-  criteria: "status bằng tham số đầu vào"
-  ordering: "createdAt giảm dần, id giảm dần"
-  assumptions: "dataset không bị thay đổi trong lần kiểm chứng"
-  exclusions: "không khẳng định hiệu năng với offset lớn"
+  criteria: "status equals input parameter"
+  ordering: "createdAt descending, id descending"
+  assumptions: "dataset is not mutated during verification"
+  exclusions: "no performance claims for large offsets"
 declaredSupport:
   state: UNKNOWN
   source: null
@@ -291,176 +291,176 @@ verification:
   evidence: null
   checkedAt: null
 maintenance:
-  owner: "<nhóm phụ trách>"
-  reviewTrigger: "thay đổi dependency, store hoặc query"
+  owner: "<responsible team>"
+  reviewTrigger: "changes to dependencies, store, or queries"
 ```
 
-Cấu trúc này có một số điểm có chủ ý:
+This structure has several deliberate choices:
 
-- `UNKNOWN` diễn đạt thiếu căn cứ, không tự đổi thành “không hỗ trợ”.
-- `NOT_RUN` giữ nguyên sự thật rằng chưa có lần kiểm chứng.
-- `null` biểu diễn thông tin chưa có thay vì bịa một đường dẫn bằng chứng.
-- `scope` giúp một lần `PASS` không bị diễn giải vượt khỏi kịch bản.
-- `exclusions` tách những điều chưa được kết luận, như hiệu năng offset lớn.
+- `UNKNOWN` expresses missing evidence rather than defaulting to "unsupported."
+- `NOT_RUN` preserves the fact that no verification has run yet.
+- `null` represents missing data instead of fabricating an evidence link.
+- `scope` keeps a single `PASS` from being interpreted beyond the tested scenario.
+- `exclusions` isolates unproven aspects, such as large-offset performance.
 
-Định dạng Markdown, YAML hoặc một công cụ tài liệu khác chỉ là cách biểu diễn. Giá trị của ma trận nằm ở việc phạm vi, nguồn và bằng chứng có rõ ràng hay không.
+Markdown, YAML, or another documentation format is merely presentation. The matrix's value lies in whether scopes, sources, and evidence are clear.
 
-## 11. Áp dụng cho các nhóm abstraction của Commons
+## 11. Applying to Commons Abstraction Groups
 
-### 11.1. Repository và CRUD
+### 11.1. Repositories and CRUD
 
-Ghi rõ domain type, ID type và hành vi được kiểm chứng: lưu mới, cập nhật, đọc, xóa hoặc optimistic locking nếu ứng dụng dùng. Đừng gộp mọi thao tác vào một ô `save` chạy thành công.
+Specify domain type, ID type, and verified behaviors: insert, update, read, delete, or optimistic locking if used by the application. Do not collapse all operations into a single passing `save` cell.
 
-Với mô hình immutable, giá trị repository trả về có thể quan trọng đối với luồng tiếp theo. Ma trận nên mô tả cách ứng dụng sử dụng kết quả thay vì chỉ kiểm tra đối tượng đầu vào.
+For immutable models, the instance returned by the repository can matter to subsequent flows. The matrix should describe how the application consumes the result rather than checking only the input object.
 
-### 11.2. Derived queries
+### 11.2. Derived Queries
 
-Ghi keyword, property path, kiểu tham số và kiểu kết quả. Một query theo thuộc tính đơn giản không chứng minh hỗ trợ mọi keyword hoặc quan hệ lồng nhau.
+Record keywords, property paths, parameter types, and return types. A query on a single simple property does not prove support for all keywords or nested relationships.
 
-Nếu có xử lý tên phương thức bằng AOT, ghi chính xác loại query được đánh giá. Khả năng xử lý một derived query không đủ đại diện cho mọi query khai báo hoặc custom fragment.
+If method names are processed by AOT, record the exact query forms evaluated. Handling one derived query does not represent every declared query or custom fragment.
 
-### 11.3. Phân trang, sắp xếp và scrolling
+### 11.3. Pagination, Sorting, and Scrolling
 
-Phân biệt `Page`, `Slice` và cơ chế scrolling được dùng. Với `Page`, tiêu chí có thể gồm nội dung và tổng số phần tử. Với sort, ghi tập thuộc tính cho phép và quy tắc xử lý giá trị trùng nhau nếu nghiệp vụ cần thứ tự ổn định.
+Distinguish `Page`, `Slice`, and scrolling mechanisms in use. For `Page`, criteria may include both content and total element count. For sorting, list allowed properties and tiebreaking rules if business logic requires deterministic ordering.
 
-Một lần chạy đúng trên dataset nhỏ không chứng minh truy vấn offset lớn đạt yêu cầu hiệu năng. Nếu hiệu năng là tiêu chí, cần hàng hoặc bằng chứng riêng với dataset và chỉ số đo phù hợp.
+A single correct run on a small dataset does not prove large-offset queries meet performance targets. If performance is a criterion, keep a separate row or evidence with appropriate datasets and metrics.
 
-### 11.4. Projection
+### 11.4. Projections
 
-Ghi rõ interface projection, DTO projection, projection có expression hay dynamic projection. Với dynamic projection, nêu tập kiểu được ứng dụng cho phép chọn.
+Specify interface projections, DTO projections, projections with expressions, or dynamic projections. For dynamic projections, list the type set the application permits selecting.
 
-Không dùng một lần tạo entity thành công làm bằng chứng cho đường tạo DTO. Trong native image, các đường khởi tạo hoặc proxy khác nhau có thể có nhu cầu metadata khác nhau.
+Do not use a successful entity instantiation as evidence for DTO instantiation paths. In native images, different instantiation or proxy paths can have different metadata needs.
 
 ### 11.5. Auditing
 
-Nêu thao tác tạo hay cập nhật, trường thời gian, kiểu auditor và nguồn ngữ cảnh. Kiểm chứng ghi được timestamp chưa chứng minh đã ghi đúng người sửa.
+State whether the operation is creation or update, timestamp fields, auditor type, and context source. Verifying that a timestamp was written does not prove the right modifier was recorded.
 
-Với mô hình reactive, điều kiện về ngữ cảnh xác định auditor phải phù hợp đường thực thi reactive. Kết quả của một cấu hình imperative không được chuyển nguyên thành bằng chứng cho cấu hình reactive.
+For reactive models, context conditions resolving the auditor must match the reactive execution path. Results from an imperative configuration cannot be transferred directly as evidence for a reactive configuration.
 
-### 11.6. Mapping, generated accessor và AOT
+### 11.6. Mapping, Generated Accessors, and AOT
 
-Tách các khả năng sau nếu dự án cần đánh giá:
+Separate the following capabilities if the project needs to evaluate them:
 
-- Chuẩn bị cấu hình và metadata bằng Spring AOT.
-- Khởi tạo hạ tầng repository trong artifact đích.
-- Tối ưu hoặc sinh artifact cho query mà module store hỗ trợ.
-- Tạo entity và truy cập thuộc tính qua cơ chế mapping tương ứng.
-- Custom converter, resource hoặc reflection của mã ứng dụng.
+- Preparing configuration and metadata with Spring AOT.
+- Initializing repository infrastructure in the target artifact.
+- Optimizing or generating artifacts for queries supported by the store module.
+- Instantiating entities and accessing properties through the corresponding mapping mechanism.
+- Custom converters, resources, or reflection in application code.
 
-Có generated accessor không tự chứng minh toàn bộ repository đã được xử lý tại build time. Với JPA, cần phân biệt trách nhiệm materialization của provider với hạ tầng chung của Commons.
+Having a generated accessor does not by itself prove the entire repository was processed at build time. For JPA, separate the provider's materialization responsibilities from Commons' shared infrastructure.
 
-## 12. Dùng ma trận để đánh giá nâng cấp
+## 12. Using the Matrix to Evaluate Upgrades
 
-Một thay đổi phiên bản không chỉ là cập nhật một con số ở đầu tài liệu. Nó tạo ra một môi trường mới cần được so sánh với môi trường hiện tại.
+A version change is not just updating a number at the top of a document. It creates a new environment that must be compared against the current environment.
 
-Quy trình hợp lý:
+A sound workflow:
 
-1. **Giữ lại mốc hiện tại.** Ghi đủ môi trường và bằng chứng đang có.
-2. **Định danh môi trường mục tiêu.** Chốt dependency, provider, driver và chế độ artifact dự kiến.
-3. **Đọc thay đổi có liên quan.** Tìm giới hạn, API thay đổi, hỗ trợ mới hoặc yêu cầu cấu hình ảnh hưởng các hàng đang dùng.
-4. **Đánh dấu phạm vi cần kiểm chứng lại.** Giữ kết quả cũ như bằng chứng lịch sử, không gán nó cho tổ hợp mới.
-5. **Thực thi các luồng liên quan.** Ưu tiên tính năng thay đổi, custom code và đường triển khai đích.
-6. **Cập nhật kết luận.** Ghi kết quả mới, giới hạn còn lại và quyết định áp dụng.
+1. **Preserve the current baseline.** Keep complete records of the existing environment and evidence.
+2. **Identify the target environment.** Lock down planned dependencies, providers, drivers, and artifact modes.
+3. **Review relevant changes.** Look for new limits, API changes, newly supported features, or configuration requirements affecting active rows.
+4. **Mark scope needing re-verification.** Keep old results as historical evidence rather than assigning them to the new combination.
+5. **Execute relevant flows.** Prioritize changed features, custom code, and the target deployment path.
+6. **Update conclusions.** Record new outcomes, remaining limitations, and rollout decisions.
 
-Không bắt buộc kiểm tra lại mọi khả năng không liên quan sau mỗi thay đổi nhỏ. Tuy nhiên, khi tổ hợp môi trường thay đổi, phải nói rõ bằng chứng cũ còn giá trị tham khảo hay đã được xác nhận lại trên tổ hợp mới.
+You do not have to re-verify every unrelated capability after every minor change. However, when the environment combination changes, state clearly whether old evidence remains purely historical or has been re-confirmed on the new combination.
 
-### Ví dụ tác động của các loại thay đổi
+### Example Impacts of Different Change Types
 
-| Thay đổi | Những phần nên rà soát |
+| Change | Areas to Review |
 | --- | --- |
-| Nâng Commons cùng module store theo tổ hợp mới | Hợp đồng dùng thực tế, repository initialization và query liên quan |
-| Thay provider hoặc driver | Mapping, transaction, kiểu dữ liệu và hành vi database |
-| Chuyển JVM sang native | Hint, proxy, reflection, resource và custom code |
-| Thêm dynamic projection | Tập kiểu kết quả và đường tạo đối tượng |
-| Thay mutable entity bằng immutable entity | Constructor, mapping, ID và kết quả trả về sau lưu |
-| Thêm auditing theo người dùng | Nguồn auditor, ngữ cảnh và thao tác tạo/cập nhật |
-| Thay store | Toàn bộ giả định về query, mapping và tính năng phụ thuộc store |
+| Upgrading Commons and store module together to a new set | Actual contracts used, repository initialization, and related queries |
+| Changing provider or driver | Mapping, transactions, data types, and database behavior |
+| Moving from JVM to native | Hints, proxies, reflection, resources, and custom code |
+| Adding dynamic projections | Result type set and object instantiation paths |
+| Replacing mutable entity with immutable entity | Constructors, mapping, IDs, and post-save return values |
+| Adding user-based auditing | Auditor source, context, and create/update paths |
+| Changing store | All assumptions about queries, mapping, and store-dependent features |
 
-Bảng tác động giúp tập trung công việc. Nó không thay thế tài liệu migration của release hoặc các điều kiện cụ thể của ứng dụng.
+This impact table helps focus effort. It does not replace release migration guides or application-specific constraints.
 
-## 13. Những lỗi tài liệu thường gặp
+## 13. Common Documentation Mistakes
 
-| Lỗi | Vì sao gây hiểu nhầm | Cách sửa |
+| Mistake | Why It Misleads | How to Fix |
 | --- | --- | --- |
-| Một cột “Spring Data” cho mọi phiên bản | Che mất thời điểm có tính năng và thay đổi hành vi | Gắn kết luận với tổ hợp phiên bản |
-| Chỉ ghi `Yes/No` | Trộn hỗ trợ chính thức, thử nghiệm và giới hạn | Tách trạng thái hỗ trợ với kiểm chứng |
-| Mặc định mọi store có cùng API nên cùng khả năng | Commons không quyết định mọi query hoặc mapping | Kiểm tra module store cụ thể |
-| Dùng tài liệu hiện tại cho bản cũ | Kết luận có thể mô tả tính năng chưa có ở bản đang dùng | Chọn tài liệu đúng release |
-| Ghi `PASS` sau khi chỉ build thành công | Chưa thực thi hành vi cần kết luận | Gắn bằng chứng với luồng dữ liệu |
-| Sao chép kết quả JVM sang native | Hai artifact có điều kiện runtime khác nhau | Tạo phạm vi và bằng chứng riêng |
-| Đánh `UNSUPPORTED` khi chưa tìm được nguồn | Biến thiếu thông tin thành kết luận phủ định | Dùng `UNKNOWN` và ghi việc cần xác minh |
-| Đánh `SUPPORTED` sau khi dùng custom fragment | Thành công có thể đến từ mã bổ sung của ứng dụng | Ghi riêng điều kiện hoặc biến thể có extension |
-| Dùng `NOT_APPLICABLE` cho lỗi khó xử lý | Che giấu phần chưa giải quyết | Dùng `FAIL`, `BLOCKED` hoặc `UNKNOWN` đúng nghĩa |
-| Không ghi revision và môi trường | Không thể tái lập bằng chứng | Bổ sung định danh artifact và điều kiện chạy |
-| Ghi cả major version là phạm vi đã kiểm chứng | Mở rộng kết luận vượt khỏi lần chạy thật | Ghi phiên bản cụ thể hoặc căn cứ cho khoảng hỗ trợ |
+| A single "Spring Data" column for all versions | Hides when features appeared and behavior changed | Tie conclusions to version combinations |
+| Writing only `Yes/No` | Conflates official support, trials, and limitations | Separate support status from verification |
+| Assuming stores with the same API share identical capabilities | Commons does not determine every query or mapping detail | Check the specific store module |
+| Applying current docs to an older version | Conclusions may describe features absent from the running version | Use release-matched documentation |
+| Marking `PASS` after a successful build alone | Behavior under evaluation was never executed | Tie evidence to data flows |
+| Copying JVM results onto native | The two artifacts have different runtime conditions | Create separate scopes and evidence |
+| Marking `UNSUPPORTED` when a source was not found | Turns missing information into a negative conclusion | Use `UNKNOWN` and note what needs verification |
+| Marking `SUPPORTED` after using a custom fragment | Success may come from custom application code | Document conditions or extension variant separately |
+| Using `NOT_APPLICABLE` for hard-to-fix failures | Masks unresolved issues | Use `FAIL`, `BLOCKED`, or `UNKNOWN` accurately |
+| Omitting revision and environment | Evidence cannot be reproduced | Add artifact identifiers and execution conditions |
+| Writing a whole major version as the verified scope | Overgeneralizes conclusions beyond the tested run | Record exact versions or evidence for any support range |
 
-## 14. Duy trì ma trận mà không biến nó thành gánh nặng
+## 14. Maintaining the Matrix Without Making It a Burden
 
-Nên duy trì một nguồn tài liệu chính và tham chiếu tới bằng chứng ở nơi thích hợp. Tránh sao chép cùng một ma trận vào nhiều tài liệu rồi cập nhật lệch nhau.
+Maintain a single primary source document and link to evidence where appropriate. Avoid copying the same matrix into multiple docs that drift out of sync.
 
-Một số nguyên tắc thực tế:
+Practical guidelines:
 
-- Chỉ theo dõi các khả năng đang dùng hoặc đã có kế hoạch dùng.
-- Dùng bảng môi trường để tránh lặp phiên bản dài trong mọi hàng.
-- Giữ mã khả năng ổn định để lịch sử thay đổi còn có nghĩa.
-- Cập nhật khi dependency, cấu hình, mapping hoặc đường triển khai thay đổi.
-- Ghi ngày rà soát và nhóm phụ trách theo quy ước của dự án.
-- Giữ bằng chứng cũ với môi trường cũ thay vì sửa lịch sử thành kết quả mới.
-- Nếu tự động tổng hợp dữ liệu dependency hoặc kết quả chạy, vẫn cần con người đánh giá phạm vi và giới hạn.
+- Track only capabilities actively used or planned for use.
+- Use an environment table to avoid repeating long version strings in every row.
+- Keep capability IDs stable so change history stays meaningful.
+- Update when dependencies, configuration, mapping, or deployment paths change.
+- Record review dates and owning teams per project conventions.
+- Keep old evidence attached to old environments instead of overwriting history with new results.
+- If dependency metadata or test outcomes are aggregated automatically, humans still need to evaluate scope and limits.
 
-Trình tổng hợp có thể đọc được một phiên bản artifact; nó không tự hiểu rằng một DTO projection có expression nằm ngoài phạm vi đã được kiểm chứng. Vì vậy, tự động hóa thích hợp để thu thập dữ liệu và phát hiện thay đổi, còn kết luận hỗ trợ cần dựa trên ngữ nghĩa của tính năng.
+An aggregator can read an artifact version; it cannot automatically realize that a DTO projection with expressions lies outside the verified scope. Accordingly, automation is well suited for gathering data and spotting changes, while support conclusions must rest on feature semantics.
 
-## 15. Tình huống thực hành
+## 15. Practical Scenario
 
-Một nhóm đang có API sản phẩm chạy trên JVM và muốn nâng phiên bản đồng thời chuyển sang native. API dùng derived query theo `status`, `Page` có sort, DTO projection và auditing người sửa.
+A team runs a product API on the JVM and wants to upgrade versions while moving to native. The API uses a derived query on `status`, sorted `Page`, a DTO projection, and modifier auditing.
 
-Nhóm đề xuất một bảng ban đầu:
+The team proposes an initial table:
 
-| Tính năng | JVM | Native |
+| Feature | JVM | Native |
 | --- | --- | --- |
-| Repository | Có | Có |
-| Projection | Có | Có |
-| Auditing | Có | Có |
+| Repository | Yes | Yes |
+| Projection | Yes | Yes |
+| Auditing | Yes | Yes |
 
-Bảng này thiếu phiên bản, store, loại projection, ý nghĩa của chữ “Có” và nguồn bằng chứng. Nó chưa đủ để ra quyết định triển khai.
+This table lacks versions, store details, projection kinds, the meaning of "Yes", and evidence sources. It is insufficient for a deployment decision.
 
-Cách cải thiện:
+How to improve it:
 
-1. Tạo mô tả môi trường hiện tại và mục tiêu trong tài liệu, ghi dependency đã resolve cùng provider/driver liên quan.
-2. Tách repository thành những khả năng đang dùng: query theo `status`, trang có tổng số phần tử, sort được phép và CRUD có ID.
-3. Ghi riêng DTO projection và auditing người sửa ở cả hai môi trường.
-4. Điền hỗ trợ từ nguồn của đúng release; chỗ chưa rõ giữ `UNKNOWN`.
-5. Đặt kiểm chứng của môi trường mục tiêu là `NOT_RUN` cho đến khi có lần chạy tương ứng.
-6. Sau khi có kết quả, ghi rõ artifact và tiêu chí của mỗi kết luận.
+1. Add descriptions of the current and target environments in the document, recording resolved dependencies and relevant providers/drivers.
+2. Break repository down into the capabilities actually used: query by `status`, page with total count, permitted sorts, and CRUD with ID.
+3. Track DTO projection and modifier auditing separately in both environments.
+4. Populate support from exact release sources; keep unclear entries as `UNKNOWN`.
+5. Set verification in the target environment to `NOT_RUN` until corresponding runs exist.
+6. Once results arrive, record the artifact and criteria for each conclusion.
 
-Nếu native khởi động được nhưng DTO projection thất bại, ghi `FAIL` cho khả năng DTO trên môi trường native. Các khả năng khác giữ trạng thái theo bằng chứng riêng. Nếu luồng auditing chưa chạy vì thiếu môi trường xác thực, ghi `BLOCKED` với điều kiện cụ thể; không đổi thành `PASS` do timestamp đã có giá trị trong một luồng khác.
+If native boots yet DTO projection fails, record `FAIL` for the DTO capability on native. Other capabilities keep statuses according to their own evidence. If the auditing flow has not run due to a missing authentication environment, record `BLOCKED` with the specific prerequisite; do not flip it to `PASS` simply because timestamps were populated in another flow.
 
-Kết quả là nhóm biết chính xác điều gì đã có cơ sở, điều gì đã chạy được và điều gì còn cản trở quyết định triển khai.
+As a result, the team knows precisely what has documented backing, what actually ran, and what still blocks the rollout decision.
 
-## 16. Câu hỏi tự kiểm tra
+## 16. Self-Check Questions
 
-1. Vì sao một interface repository biên dịch được chưa đủ để đánh dấu mọi tính năng là được hỗ trợ?
-2. Khi nào nên dùng `UNKNOWN` thay vì `UNSUPPORTED`?
-3. Một tính năng có trạng thái `SUPPORTED` và kiểm chứng `FAIL` có mâu thuẫn không?
-4. Vì sao phải giữ riêng môi trường JVM và native trong ma trận?
-5. Một lần projection thành công chứng minh được những gì và chưa chứng minh được những gì?
-6. Khi nâng phiên bản, có được giữ nguyên `PASS` mà không ghi lại môi trường của bằng chứng cũ không?
-7. Ma trận tương thích dependency khác ma trận tính năng ở điểm nào?
+1. Why is a compiling repository interface insufficient to mark all features as supported?
+2. When should `UNKNOWN` be used instead of `UNSUPPORTED`?
+3. Is a feature having `SUPPORTED` declared support and `FAIL` verification contradictory?
+4. Why keep JVM and native environments separate in the matrix?
+5. What does a single passing projection run prove, and what does it fail to prove?
+6. During a version upgrade, may you keep `PASS` without recording the environment of the old evidence?
+7. How does a dependency compatibility matrix differ from a feature matrix?
 
-### Gợi ý trả lời
+### Suggested Answers
 
-1. Biên dịch chỉ kiểm tra hợp đồng kiểu; query, mapping, driver và môi trường đích còn cần được xem xét.
-2. Khi chưa có đủ căn cứ cho kết luận hỗ trợ hoặc không hỗ trợ trong đúng phạm vi.
-3. Không. Một bên là cam kết theo nguồn, bên kia là kết quả của ứng dụng; cần điều tra nguyên nhân thất bại.
-4. Hai chế độ có điều kiện thực thi và yêu cầu metadata khác nhau; kết quả không tự chuyển giữa chúng.
-5. Nó chứng minh kịch bản cụ thể trên môi trường và artifact đã chạy; không đại diện cho mọi loại projection, store hoặc phiên bản.
-6. Không được gán bằng chứng cũ cho môi trường mới. Có thể giữ nó làm lịch sử và ghi rõ tình trạng kiểm chứng lại.
-7. Tương thích dependency nói về tổ hợp thành phần; ma trận tính năng nói về hành vi cụ thể và điều kiện hỗ trợ.
+1. Compilation checks only type contracts; queries, mapping, drivers, and target environments still require verification.
+2. When there is insufficient basis to conclude either supported or unsupported for the exact scope.
+3. No. One is the documented claim from sources, the other is the application's actual outcome; investigate the root cause of failure.
+4. The two modes have different execution conditions and metadata requirements; results do not transfer automatically between them.
+5. It proves a specific scenario on the executed environment and artifact; it does not represent every projection kind, store, or version.
+6. Do not assign old evidence to a new environment. Keep it as history and explicitly track re-verification status.
+7. Dependency compatibility addresses component combinations; a feature matrix addresses specific behaviors and support conditions.
 
-## 17. Tiêu chí của một ma trận có thể sử dụng
+## 17. Criteria for a Usable Matrix
 
-Một người khác cần đọc được mỗi kết luận theo câu sau:
+Another reader should be able to read every conclusion according to this template:
 
-> Khả năng **X**, trong phạm vi **Y**, trên môi trường **Z**, có mức hỗ trợ **S** dựa vào nguồn **D**; dự án đã có kết quả kiểm chứng **V** với bằng chứng **E** và giới hạn **L**.
+> Capability **X**, within scope **Y**, on environment **Z**, has support level **S** based on source **D**; the project has verification result **V** with evidence **E** and limitations **L**.
 
-Nếu thiếu một thành phần, tài liệu nên nói rõ phần chưa biết. Chính sự phân biệt giữa nguồn hỗ trợ, môi trường và bằng chứng giúp ma trận trở thành công cụ ra quyết định thay vì chỉ là bảng liệt kê tên tính năng.
+If any element is missing, the document should state what remains unknown. Separating support sources, environments, and evidence turns the matrix into a decision-making tool rather than a mere checklist of feature names.

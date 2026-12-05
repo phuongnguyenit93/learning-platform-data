@@ -1,42 +1,42 @@
-# Chọn @ApplicationModuleTest cho một module
+# Choosing @ApplicationModuleTest for a Single Module
 
-Khi một pull request thay đổi quy tắc giữ chỗ của module `booking`, đội phát triển cần biết: **“Với cùng một yêu cầu, module này chấp nhận hay từ chối chính xác, phát đúng sự kiện và cập nhật trạng thái nội bộ hay không?”** Dùng `@SpringBootTest` để nạp toàn ứng dụng có thể làm phép kiểm tra tốn thời gian, phụ thuộc nhiều hạ tầng và khó xác định module nào gây lỗi. Ngược lại, một unit test thuần Java có thể không phát hiện bean của module không được Spring tạo hoặc listener nội bộ chưa được đăng ký.
+When a pull request modifies the reservation rules of the `booking` module, the development team needs to know: **"Given the same request, does this module accept or reject accurately, publish the right event, and update internal state?"** Using `@SpringBootTest` to load the entire application can make the check slow, heavily dependent on external infrastructure, and harder to pinpoint which module broke. Conversely, a pure Java unit test might miss that a module bean is not created by Spring or an internal listener is unregistered.
 
-**`@ApplicationModuleTest` là lựa chọn dành cho khoảng giữa đó:** khởi tạo một **Spring test context theo ranh giới application module**, sau đó dùng JUnit để kiểm chứng hành vi và wiring của module được chọn. Lựa chọn này chỉ phù hợp khi **đối tượng cần bảo vệ thực sự là một module**, không phải mọi module tiêu thụ event hay toàn bộ giao dịch liên module.
+**`@ApplicationModuleTest` is built for that middle ground:** bootstrapping a **Spring test context scoped to an application module boundary**, then using JUnit to verify the selected module's behavior and wiring. This choice is only appropriate when **the subject under protection is truly one module**, not every event-consuming module or full cross-module transactions.
 
-Bài thuộc chương **Chọn chiến lược** trong **SPRING_MODULITH_VERIFICATION_TESTING**. Chúng ta sẽ thiết kế một ví dụ Java/JUnit có thể kiểm tra kết quả, event, state, trường hợp âm và scope; giải thích `STANDALONE`, test double, `DIRECT_DEPENDENCIES`, điều kiện dùng database và giới hạn so với `ApplicationModules.verify()`. Mục tiêu là chọn đúng công cụ theo **bằng chứng cần có**, không chỉ biết cách thêm annotation.
+This lesson belongs to the **Choosing a Testing Strategy** chapter of **SPRING_MODULITH_VERIFICATION_TESTING**. We will design a Java/JUnit example capable of verifying outcomes, events, state, negative cases, and scope; explain `STANDALONE`, test doubles, `DIRECT_DEPENDENCIES`, conditions for using a database, and limits compared to `ApplicationModules.verify()`. The goal is selecting the right tool based on **required evidence**, not merely knowing where to place an annotation.
 
-> **Quy tắc:** Chọn `@ApplicationModuleTest` khi muốn kiểm chứng **bean và hành vi chạy bên trong một application module**, có lợi từ Spring DI/event/transaction hỗ trợ, nhưng **chưa cần toàn bộ ứng dụng**. Với invariant “module A không được import nội bộ module B”, giữ một bài `ApplicationModules.verify()` riêng. Với yêu cầu “consumer ngoài module đã hoàn tất”, dùng integration scope chứa consumer.
+> **Rule:** Choose `@ApplicationModuleTest` when you want to verify **beans and behavior executing inside one application module**, benefiting from Spring DI/event/transaction support without needing the whole application. For the invariant "module A must not import internals of module B," keep a separate `ApplicationModules.verify()` test. For the requirement "external consumer has finished," use an integration scope that includes the consumer.
 
-## 1. Điều kiện chọn `@ApplicationModuleTest` thay vì unit hoặc full integration
+## 1. Conditions for Choosing `@ApplicationModuleTest` over Unit or Full Integration
 
-Phát biểu mục tiêu dưới dạng một *claim* có thể kiểm tra:
+State the goal as a testable *claim*:
 
-| Claim | Phạm vi hợp lý | Tại sao |
+| Claim | Appropriate scope | Why |
 | --- | --- | --- |
-| `BookingService` trả kết quả đúng khi ghế còn hoặc đã bị giữ | Unit JUnit **hoặc** module test | Nếu chỉ logic thuần, unit rẻ hơn; nếu cần bean/event, chọn module test |
-| Các bean nội bộ `booking` được Spring inject đầy đủ | **`@ApplicationModuleTest`** | Cần context thực trong phạm vi module |
-| `booking` phát một `SeatReserved` với ID của stimulus | **`@ApplicationModuleTest` + event recorder** | Kiểm tra event được publish qua Spring |
-| Một listener **nằm trong booking** phản ứng đúng event | **`@ApplicationModuleTest`** nếu listener và dependency được nạp | Listener cùng module nằm trong phạm vi kiểm thử |
-| Listener của module `notifications` gửi email | **Integration test có notifications**, không chỉ booking standalone | Consumer không tự thuộc module được bootstrap |
-| `booking` không tham chiếu kiểu thuộc `payments.internal` | **`ApplicationModules.verify()`** | Kiểm tra dependency graph thay vì runtime path |
-| Reservation commit xuống database của booking | Module test **có DB** nếu repo/config của booking được nạp | Ranh giới một module vẫn có thể chứa persistence |
-| Request HTTP tạo booking và gửi email hoàn tất | `@SpringBootTest` + hạ tầng phù hợp | Nhiều module/tầng và external side effects |
-| Độ trễ p95 production đáp ứng SLO | Metrics/performance test riêng | Một JUnit module test không đại diện traffic production |
+| `BookingService` returns right result when seat is free or taken | JUnit unit **or** module test | Pure logic is cheaper as unit; if beans/events are needed, pick module test |
+| Internal `booking` beans are properly injected by Spring | **`@ApplicationModuleTest`** | Needs a real context within module scope |
+| `booking` publishes a `SeatReserved` with stimulus ID | **`@ApplicationModuleTest` + event recorder** | Checks event publishing via Spring |
+| A listener **inside booking** reacts properly to an event | **`@ApplicationModuleTest`** if listener and dependencies load | Same-module listener lies inside test scope |
+| Listener in `notifications` module sends email | **Integration test with notifications**, not standalone booking | Consumer is not automatically included in bootstrapped module |
+| `booking` does not reference types in `payments.internal` | **`ApplicationModules.verify()`** | Checks dependency graph rather than runtime path |
+| Reservation commits to booking's database | Module test **with DB** if booking's repo/config are loaded | Single-module boundary can still include persistence |
+| HTTP request creates booking and completes email sending | `@SpringBootTest` + matching infrastructure | Multiple modules/layers and external side effects |
+| Production p95 latency meets SLO | Dedicated metrics/performance tests | One JUnit module test does not represent production traffic |
 
-Không đánh đồng “một module” với “một bean”: module có thể gồm API, service, listener, repository và các package nội bộ. `@ApplicationModuleTest` giúp kiểm tra **tập bean thuộc module**, trong khi những application module không thuộc bootstrap scope thường không được nạp.
+Do not equate "one module" with "one bean": a module may contain APIs, services, listeners, repositories, and internal packages. `@ApplicationModuleTest` tests **the module's set of beans**, whereas application modules outside the bootstrap scope are normally not loaded.
 
-### Câu hỏi quyết định ngắn
+### Quick decision questions
 
-1. **Assertion có cần Spring container hoặc event publisher thật?** Nếu không, pure JUnit có thể đủ.
-2. **Claim chỉ liên quan module sở hữu behavior?** Nếu có, `STANDALONE` là điểm bắt đầu tốt.
-3. **Service phụ thuộc bean do module khác cung cấp?** Cân nhắc test double hoặc mở đến `DIRECT_DEPENDENCIES` theo mục tiêu.
-4. **Side effect nằm ở module nhận khác?** Tạo integration test cho toàn luồng; không kết luận từ test publisher.
-5. **Claim thuộc kiến trúc tĩnh?** Viết `verify()`; không dùng context test làm oracle.
+1. **Does the assertion need a real Spring container or event publisher?** If not, pure JUnit may suffice.
+2. **Does the claim concern only the module owning the behavior?** If yes, `STANDALONE` is a strong starting point.
+3. **Does the service depend on beans supplied by another module?** Consider a test double or widen to `DIRECT_DEPENDENCIES` per goal.
+4. **Does the side effect live in another consuming module?** Write an integration test for the full flow; do not conclude from a publisher test.
+5. **Is the claim static architecture?** Write `verify()`; do not use a test context as the oracle.
 
-## 2. Hiểu chính xác “một module” và `BootstrapMode`
+## 2. Understanding "One Module" and `BootstrapMode` Accurately
 
-Giả sử lớp ứng dụng ở `com.example.ticket.TicketApplication`, module `booking` là package con trực tiếp `com.example.ticket.booking`. Một test nằm trong package đó có thể xác định **module đang kiểm thử** qua cấu trúc test.
+Suppose the application class is `com.example.ticket.TicketApplication`, and module `booking` is the direct subpackage `com.example.ticket.booking`. A test placed in that package determines **the module under test** from the package structure.
 
 ```java
 package com.example.ticket.booking;
@@ -49,39 +49,39 @@ class BookingSmokeTest {
 
     @Test
     void contextLoads() {
-        // Hữu ích để phát hiện lỗi bootstrap,
-        // nhưng chưa chứng minh business rule.
+        // Useful for catching bootstrap errors,
+        // but does not prove business rules yet.
     }
 }
 ```
 
-**Giá trị:** nếu Spring không khởi tạo được bean cần thiết trong phạm vi test, test context có thể FAIL trước method. **Giới hạn:** một method rỗng không chứng minh quy tắc giữ chỗ, event hoặc trạng thái.
+**Value:** if Spring fails to instantiate a required bean within test scope, the test context FAILS before the method runs. **Limitation:** an empty method proves nothing about reservation rules, events, or state.
 
-### Ba chế độ chọn phạm vi
+### Three scope-selection modes
 
-| Mode | Application modules được bootstrap | Khi nào dùng |
+| Mode | Bootstrapped application modules | When to use |
 | --- | --- | --- |
-| `STANDALONE` (mặc định thường dùng) | Module đang kiểm thử, không tự thêm implementation của các module phụ thuộc | Muốn kiểm tra behavior/wiring nội bộ và cô lập dependency ngoài |
-| `DIRECT_DEPENDENCIES` | Module đang kiểm thử **và những module nó phụ thuộc trực tiếp** | Muốn kiểm tra tích hợp gần với dependency thật |
-| `ALL_DEPENDENCIES` | Module đang kiểm thử và **các module phụ thuộc bắc cầu** | Muốn kiểm tra chuỗi dependency sâu có chủ đích |
+| `STANDALONE` (commonly used default) | Target module, without automatically adding implementations from dependent modules | When testing internal behavior/wiring and isolating external dependencies |
+| `DIRECT_DEPENDENCIES` | Target module **and the modules it directly depends on** | When testing close integration with real dependencies |
+| `ALL_DEPENDENCIES` | Target module and **transitive dependency modules** | When deliberately testing a deep dependency chain |
 
-`ALL_DEPENDENCIES` **không có nghĩa toàn bộ ứng dụng**. Module tiêu thụ event của booking không nhất thiết nằm trong dependency graph mà booking phụ thuộc; nạp tất cả *dependency* không tự nạp mọi *dependent/consumer*.
+`ALL_DEPENDENCIES` **does not mean the whole application**. A module consuming booking's events does not necessarily lie inside the dependency graph that booking depends on; loading all *dependencies* does not automatically load all *dependents/consumers*.
 
-`STANDALONE` không nhất thiết là “JVM chỉ có bean trong một package”: Spring Boot auto-configuration, test configurations và các component hạ tầng được phép vẫn có thể tạo bean ngoài ứng dụng module. Cách hiểu đúng là **thu hẹp phạm vi application modules**, không tắt mọi cơ chế Spring.
+`STANDALONE` does not mean "the JVM only holds beans from one package": Spring Boot auto-configuration, test configurations, and permitted infrastructure components can still create beans outside the application module. The right mental model is **narrowing application module scope**, not disabling every Spring mechanism.
 
-### Đừng mở mode chỉ để xóa một lỗi thiếu bean
+### Do not widen the mode just to silence a missing-bean error
 
-Nếu test standalone thiếu một collaborator bên ngoài, trước hết xác định: ta muốn **cô lập module** hay **kiểm tra integration với dependency**?
+If a standalone test lacks an external collaborator, first clarify: do we want to **isolate the module** or **test integration with the dependency**?
 
-- Cô lập: cung cấp test double theo **interface/contract** ở biên, hoặc dùng cơ chế mock bean phù hợp phiên bản.
-- Integration: chọn `DIRECT_DEPENDENCIES` và chạy bean thực của dependency.
-- Không biết contract là gì: xem lại thiết kế module và dependency graph trước khi cố nạp nhiều bean.
+- Isolation: supply a test double matching the boundary **interface/contract**, or use your version's mock bean mechanism.
+- Integration: choose `DIRECT_DEPENDENCIES` and run the dependency's real bean.
+- Unsure what the contract is: review the module design and dependency graph before forcing more beans to load.
 
-Đổi mode là một quyết định **về phạm vi bằng chứng**, không phải thủ thuật làm test xanh.
+Changing modes is a decision about **scope of evidence**, not a trick to turn a test green.
 
-## 3. Ví dụ Java: module `booking` tự khép kín và quan sát được
+## 3. Java Example: A Self-Contained, Observable `booking` Module
 
-Ta dùng một module giữ ghế; không có database hay listener ngoài module trong baseline, để việc PASS/FAIL phản ánh rõ **hành vi của booking**.
+Let's use a seat-reservation module without a database or out-of-module listeners in the baseline, so PASS/FAIL cleanly reflects **booking's behavior**.
 
 ```text
 com.example.ticket
@@ -94,11 +94,11 @@ com.example.ticket
 │   └── internal/
 │       └── SeatInventory.java
 └── notifications/
-    └── ...                         ← module consumer tùy chọn, không bootstrap
-                                     trong booking STANDALONE
+    └── ...                         ← optional consumer module, not bootstrapped
+                                     in booking STANDALONE
 ```
 
-`TicketApplication` là Spring Boot root class:
+`TicketApplication` is the Spring Boot root class:
 
 ```java
 // src/main/java/com/example/ticket/TicketApplication.java
@@ -116,7 +116,7 @@ public class TicketApplication {
 }
 ```
 
-### 3.1. Hợp đồng kết quả
+### 3.1. Result contract
 
 ```java
 // booking/BookingDecision.java
@@ -135,9 +135,9 @@ public record BookingDecision(
 }
 ```
 
-Trong ví dụ, một ghế đã bị giữ trả `Optional.empty()`. Đây là cách đơn giản để giữ kết quả có kiểu và tránh ID `null`; sản phẩm thực có thể cần enum lý do từ chối, policy hết hạn và reservation token.
+In this example, an already-taken seat returns `Optional.empty()`. This is a simple way to keep the result typed and avoid `null` IDs; a production system may need a rejection-reason enum, expiration policy, and reservation token.
 
-### 3.2. Hợp đồng đọc trạng thái cho test
+### 3.2. State-reading contract for tests
 
 ```java
 // booking/BookingQueries.java
@@ -151,9 +151,9 @@ public interface BookingQueries {
 }
 ```
 
-Đặt interface ở package gốc để test và consumer có thể quan sát trạng thái **qua API của module**, thay vì test buộc phải biết cấu trúc internal map.
+Placing the interface in the root package lets tests and consumers observe state **through the module's API**, instead of forcing tests to know internal map structures.
 
-### 3.3. Implementation state nội bộ
+### 3.3. Internal state implementation
 
 ```java
 // booking/internal/SeatInventory.java
@@ -191,11 +191,11 @@ public class SeatInventory implements BookingQueries {
 }
 ```
 
-`putIfAbsent` cho phép **tối đa một reservation ID cho mỗi ghế trong một map ở một JVM**, kể cả nếu hai thread thử giữ cùng lúc. Đây **không phải transaction hoặc idempotency bền vững** qua nhiều instance. Nó chỉ tạo baseline không cần database để tập trung vào module test.
+`putIfAbsent` guarantees **at most one reservation ID per seat in one map on a single JVM**, even if two threads attempt to reserve simultaneously. This is **not durable transactions or idempotency** across instances. It simply builds a database-free baseline to focus on module tests.
 
-`SeatInventory` là `public` theo Java vì `BookingService` ở subpackage khác trong cùng module cần truy cập; nhưng nó nằm dưới `booking.internal` và không nên được các **application module khác** tham chiếu. Java visibility và Spring Modulith module visibility là hai tầng khác nhau.
+`SeatInventory` is Java `public` because `BookingService` in a different subpackage within the same module needs access; however, it lives under `booking.internal` and must not be referenced by **other application modules**. Java visibility and Spring Modulith module visibility are two distinct layers.
 
-### 3.4. Event cùng module
+### 3.4. Same-module event
 
 ```java
 // booking/SeatReserved.java
@@ -217,9 +217,9 @@ public record SeatReserved(
 }
 ```
 
-`correlationId` được tạo từ stimulus test và đi theo event; không suy luận nó là cùng một ID với `reservationId`.
+`correlationId` originates from the test stimulus and travels with the event; do not assume it equals `reservationId`.
 
-### 3.5. Use case có state và event
+### 3.5. Use case with state and event
 
 ```java
 // booking/BookingService.java
@@ -273,13 +273,13 @@ public class BookingService {
 }
 ```
 
-**Hành vi hợp đồng trong ví dụ:** giữ ghế lần đầu thành công và phát **một** `SeatReserved`; giữ lại cùng ghế từ yêu cầu khác bị từ chối và **không phát event thành công**; dữ liệu đầu vào sai bị từ chối trước khi tác động state.
+**Contract behavior in the example:** the first reservation succeeds and emits **one** `SeatReserved`; reserving the same seat from another request is rejected and **does not emit a success event**; invalid input is rejected before altering state.
 
-**Giới hạn có chủ đích:** code không có persistence, transaction, gửi email hay publication registry. Chỉ nên dùng test này để chứng minh behavior **trong Spring context một module**. Muốn chuyển sang đặt vé bền vững cần database, transaction, concurrency/retry semantics và test tích hợp bổ sung.
+**Intentional limitations:** the code has no persistence, transactions, email sending, or publication registry. Only use this test to prove behavior **inside one module's Spring context**. Moving to durable ticketing requires a database, transactions, concurrency/retry semantics, and additional integration tests.
 
-## 4. Test chính: `@ApplicationModuleTest(STANDALONE)` + assertion nghiệp vụ
+## 4. Primary Test: `@ApplicationModuleTest(STANDALONE)` + Business Assertions
 
-Đặt JUnit test ngay trong package `com.example.ticket.booking`. Đây là điểm quan trọng: test thuộc **module booking** nên bootstrap mode có thể chọn đúng module đó.
+Place the JUnit test directly in `com.example.ticket.booking`. This matters: the test belongs to the **booking module** so the bootstrap mode selects that exact module.
 
 ```java
 // src/test/java/com/example/ticket/booking/BookingModuleTest.java
@@ -378,61 +378,61 @@ class BookingModuleTest {
 }
 ```
 
-Đây là **kiểm thử hành vi và wiring của một application module**:
+This is **behavioral and wiring verification for a single application module**:
 
-- Spring phải tạo được `BookingService`, `SeatInventory` và đưa `SeatInventory` vào `BookingQueries`.
-- Việc giữ ghế đầu tiên phải có state và event phù hợp.
-- Lần đặt trùng **không** tạo reservation ID mới hoặc event thành công thứ hai.
-- Đầu vào không hợp lệ phải bị từ chối mà không phát event của stimulus.
+- Spring must instantiate `BookingService`, `SeatInventory`, and wire `SeatInventory` as `BookingQueries`.
+- The first reservation must produce matching state and event.
+- A duplicate attempt **does not** generate a second reservation ID or second success event.
+- Invalid input must be rejected without emitting an event for the stimulus.
 
-### Vì sao correlation ID và seat code đều mới?
+### Why use fresh correlation IDs and seat codes?
 
-`@ApplicationModuleTest` dùng Spring Test context, có thể **cache context giữa các test**. `SeatInventory` là mutable singleton; nếu dùng hằng số `"A-10"` trong nhiều test, một test trước có thể đã giữ ghế, khiến test sau FAIL tùy thứ tự.
+`@ApplicationModuleTest` uses Spring Test context, which may **cache the context across tests**. `SeatInventory` is a mutable singleton; reusing constant `"A-10"` across tests could cause an earlier test to occupy the seat, making later tests FAIL depending on execution order.
 
-Sử dụng **seat code và correlation ID duy nhất** cho từng test giúp tách biệt stimulus. Với database thật, còn cần test fixture, cleanup hoặc transaction strategy phù hợp; UUID không tự thay thế isolation database ở mọi trường hợp.
+Using **unique seat codes and correlation IDs** per test isolates stimuli. With a real database, you also need appropriate test fixtures, cleanup, or transaction strategies; UUIDs alone do not replace database isolation in every scenario.
 
-### Những kết luận không được rút ra
+### Conclusions you must not draw
 
-Bài test **không** chứng minh module `notifications` đã nhận event, một bảng SQL đã commit, hoặc event được lưu bền vững. `@RecordApplicationEvents` chỉ thu thập event được publish trong **Spring Test ApplicationContext**, không phải Event Publication Registry.
+This test **does not** prove the `notifications` module received the event, that a SQL table committed, or that the event was durably stored. `@RecordApplicationEvents` only captures events published in the **Spring Test ApplicationContext**, not the Event Publication Registry.
 
-Nó cũng **không thay thế** `ApplicationModules.verify()` cho mọi dependency trong codebase. Một class khác có import trái phép vào module ngoài vẫn có thể không ảnh hưởng đến các kịch bản ở đây.
+Nor does it **replace** `ApplicationModules.verify()` across the codebase. Another class illegally importing an external module might not affect any scenario tested here.
 
-## 5. Phép thử âm để biết `@ApplicationModuleTest` bảo vệ điều gì
+## 5. Negative Tests to Know What `@ApplicationModuleTest` Protects
 
-Một test chỉ PASS ở baseline chưa chắc mạnh. Thử thay đổi có kiểm soát trên nhánh thực hành, sau đó **hoàn nguyên**:
+A test that merely PASSES on baseline is not proven strong. Apply controlled changes on a practice branch, then **revert**:
 
-| Mutation | Kỳ vọng | Test nào bắt? |
+| Mutation | Expectation | Which test catches it? |
 | --- | --- | --- |
-| Bỏ `events.publishEvent(...)` | State có thể đúng, nhưng contract event bị phá | `firstReservationUpdatesStateAndPublishesOneEvent` FAIL |
-| Thay `ifPresent` bằng publish ngay cả khi ghế đã giữ | Duplicate attempt phát event không đúng | `sameSeatCannotBeReservedTwice` FAIL |
-| Bỏ check `seatCode.isBlank()` | Dữ liệu trống có thể bị ghi state | `invalidSeatDoesNotPublishAnEvent` FAIL theo exception |
-| Mỗi lần gọi đều tạo reservation ID mới | Duplicate seat bị giữ nhiều lần | `sameSeatCannotBeReservedTwice` FAIL |
-| Phát event với `UUID.randomUUID()` thay correlation ID đầu vào | Event không còn nối đúng stimulus | Các test lọc theo correlation ID FAIL |
-| Chỉ đổi text `LOG.info(...)` | Contract behavior giữ nguyên | Các test trên **vẫn nên PASS** |
-| Một class trong booking dùng internal API của module khác | Architecture boundary bị phá | `verify()` phải FAIL, module behavior có thể PASS |
-| Consumer ngoài booking không gửi thông báo | Hành vi liên module bị lỗi | Cần integration test; standalone test **không kết luận** |
+| Remove `events.publishEvent(...)` | State may be right, yet event contract is broken | `firstReservationUpdatesStateAndPublishesOneEvent` FAILS |
+| Replace `ifPresent` with publishing even when seat is taken | Duplicate attempt emits bogus event | `sameSeatCannotBeReservedTwice` FAILS |
+| Remove `seatCode.isBlank()` check | Blank input can write state | `invalidSeatDoesNotPublishAnEvent` FAILS on exception |
+| Generate a new reservation ID on every call | Same seat gets reserved multiple times | `sameSeatCannotBeReservedTwice` FAILS |
+| Emit event with `UUID.randomUUID()` instead of input correlation ID | Event no longer links to stimulus | Tests filtering by correlation ID FAIL |
+| Change only `LOG.info(...)` text | Behavioral contract unchanged | Above tests **should still PASS** |
+| A class in booking uses another module's internal API | Architecture boundary broken | `verify()` must FAIL; module behavior may PASS |
+| Consumer outside booking fails to send notification | Cross-module behavior broken | Integration test needed; standalone test **is inconclusive** |
 
-**Phép thử âm phải nhắm vào assertion cụ thể.** Nếu bỏ event mà test vẫn PASS, có thể test đang chỉ assert state. Nếu tạo duplicate nhưng test vẫn PASS, có thể chưa có một case cùng seat hai lần. Đó là cách phát hiện **test xanh giả**.
+**Negative tests must target specific assertions.** If removing an event leaves the test PASSING, the test may only be asserting state. If creating a duplicate still PASSES, there may not yet be a two-attempts-same-seat test. That is how you detect **false greens**.
 
-### Khi assertion quá rộng
+### When an assertion is too broad
 
-Ví dụ dưới đây yếu:
+The snippet below is weak:
 
 ```java
 assertThat(events.stream(SeatReserved.class).count())
         .isGreaterThan(0);
 ```
 
-Nó có thể PASS vì một event từ test khác hoặc một stimulus khác trong cùng context. Phiên bản đúng hơn phải lọc **`correlationId` của chính stimulus** và xác minh `reservationId`/`seatCode` phù hợp. Với event async, còn cần chờ có timeout thay vì chỉ đọc recorder ngay lập tức.
+It can PASS due to an event from another test or stimulus in the same context. A stronger version filters by **the stimulus's own `correlationId`** and verifies `reservationId`/`seatCode`. For async events, you also wait with a timeout instead of reading the recorder immediately.
 
-## 6. Khi dùng `Scenario` thay cho đọc recorder ngay
+## 6. When to Use `Scenario` Instead of Immediate Recorder Reads
 
-Với behavior “**kích hoạt stimulus và chờ sự kiện phù hợp**”, Spring Modulith cung cấp `org.springframework.modulith.test.Scenario`. Mô tả dưới dạng DSL thường rõ hơn khi event không xuất hiện ngay trong cùng một luồng:
+For **"trigger stimulus and wait for a matching event"** behavior, Spring Modulith provides `org.springframework.modulith.test.Scenario`. Describing it via DSL is often clearer when events do not appear synchronously in the same flow:
 
 ```java
-// Trong @ApplicationModuleTest thuộc package booking.
-// Các import: JUnit @Test, UUID, Scenario, AssertJ;
-// field BookingService booking đã được @Autowired.
+// Inside an @ApplicationModuleTest in the booking package.
+// Imports: JUnit @Test, UUID, Scenario, AssertJ;
+// field BookingService booking is @Autowired.
 @Test
 void scenarioObservesEventForThisReservation(Scenario scenario) {
     UUID correlationId = UUID.randomUUID();
@@ -450,27 +450,27 @@ void scenarioObservesEventForThisReservation(Scenario scenario) {
 }
 ```
 
-Test trích đoạn giả định đã có `booking` được inject và chạy cùng context booking, không phải một file Java đầy đủ khác. Tùy phiên bản Spring Modulith, tùy chọn timeout/giới hạn chờ của DSL có thể khác; sử dụng đúng API trong dependency đang dùng.
+This excerpt assumes `booking` is injected and runs in the same booking context, not as a separate standalone file. Depending on your Spring Modulith version, DSL timeout/wait options may vary; use the exact API from your dependency version.
 
-**Điều `Scenario` chứng minh:** event loại `SeatReserved` mang đúng correlation ID được quan sát sau stimulus và payload thỏa assertion. **Điều nó không chứng minh:** listener của module `notifications` đã gửi email, event publication trong registry đã completed hoặc transaction DB đã commit.
+**What `Scenario` proves:** a `SeatReserved` event carrying the right correlation ID was observed after the stimulus and its payload satisfied assertions. **What it does not prove:** that the `notifications` module's listener sent an email, that the event publication in the registry reached completed, or that a DB transaction committed.
 
-### Khi nào dùng cách nào?
+### Which approach to pick when?
 
-| Mục tiêu | Cách chọn |
+| Goal | Choice |
 | --- | --- |
-| Service phát event đồng bộ, muốn assert payload | `@RecordApplicationEvents` + `ApplicationEvents` thường đơn giản |
-| Muốn mô tả stimulus → sự kiện và chờ điều kiện | `Scenario` giúp biểu đạt rõ |
-| Muốn xác nhận listener **cùng module** cập nhật state | Chờ/query API state của module với timeout nếu async |
-| Muốn xác nhận module **khác** xử lý event | Integration test có consumer được bootstrap |
-| Muốn xác nhận transaction/database sau commit | Test database/transaction riêng, không chỉ chờ event type |
+| Service emits synchronous event and you want to assert payload | `@RecordApplicationEvents` + `ApplicationEvents` is usually simpler |
+| Want to express stimulus → event and wait on condition | `Scenario` expresses it clearly |
+| Want to confirm a **same-module** listener updated state | Poll/query the module's state API with a timeout if async |
+| Want to confirm **another** module handled the event | Integration test with consumer bootstrapped |
+| Want to confirm post-commit transaction/database state | Dedicated database/transaction test, not just waiting for event type |
 
-Đừng dùng `Thread.sleep(...)` cố định rồi giả định listener đã hoàn tất. Chờ **một trạng thái có thể quan sát** và giới hạn timeout hữu hạn.
+Never use a fixed `Thread.sleep(...)` and assume the listener completed. Wait on an **observable state** with a finite timeout.
 
-## 7. Nếu module cần collaborator ở module khác: stub hay mở bootstrap?
+## 7. If the Module Needs a Collaborator in Another Module: Stub or Widen Bootstrap?
 
-Ví dụ booking hiện tại tự khép kín. Trong hệ thống thật, `BookingService` có thể cần một interface `SeatAvailability` do module `inventory` sở hữu.
+The current booking example is self-contained. In a real system, `BookingService` might need a `SeatAvailability` interface owned by the `inventory` module.
 
-Giả sử một biến thể thiết kế dùng contract:
+Consider a design variant using this contract:
 
 ```java
 // inventory/SeatAvailability.java
@@ -481,24 +481,24 @@ public interface SeatAvailability {
 }
 ```
 
-Và `booking` được phép phụ thuộc **API mặc định** của inventory:
+And `booking` is permitted to depend on inventory's **default API**:
 
 ```java
-// booking/package-info.java — biến thể, không áp dụng cho baseline
+// booking/package-info.java — variant, not applied to baseline
 @org.springframework.modulith.ApplicationModule(
     allowedDependencies = "inventory"
 )
 package com.example.ticket.booking;
 ```
 
-**Đây là một biến thể của ứng dụng ở phần 3:** cần thay logic `SeatInventory` nội bộ bằng collaborator `SeatAvailability` trong `BookingService`. Không dán nguyên ví dụ này vào baseline mà chưa sửa constructor và logic. Nó minh họa tình huống có **dependency ngoài module** và quyết định scope tương ứng.
+**This is a variant of the application in section 3:** internal `SeatInventory` logic must be updated to consult `SeatAvailability` in `BookingService`. Do not paste this snippet verbatim into the baseline without updating constructor and logic. It illustrates having an **external module dependency** and the corresponding scope decision.
 
-### Cách A — `STANDALONE` với test double qua contract
+### Option A — `STANDALONE` with a contract test double
 
-Khi claim là “booking áp dụng quy tắc của nó khi inventory trả kết quả X”, có thể cung cấp bean giả tại test:
+When the claim is "booking enforces its rules when inventory returns result X," supply a test bean:
 
 ```java
-// Trích đoạn cấu hình trong BookingModuleTest của biến thể.
+// Configuration excerpt inside the variant's BookingModuleTest.
 import com.example.ticket.inventory.SeatAvailability;
 import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.context.annotation.Bean;
@@ -517,17 +517,17 @@ class BookingModuleTest {
         }
     }
 
-    // Các test gọi BookingService của biến thể.
+    // Tests calling the variant's BookingService.
 }
 ```
 
-`@TestConfiguration` và `@Import` đưa **test-only bean** vào context mà không cần bootstrap implementation của module inventory. Điều này giúp test module booking độc lập, nhưng **không chứng minh integration thực tế với inventory**.
+`@TestConfiguration` and `@Import` supply a **test-only bean** to the context without bootstrapping inventory's implementation. This isolates booking for testing, yet **does not prove real integration with inventory**.
 
-Cần tránh có đồng thời nhiều bean cùng type không được phân biệt nếu một auto-configuration khác cũng tạo `SeatAvailability`; khi đó xử lý bằng qualification/test configuration đúng chứ không tùy tiện thay logic production.
+Avoid having multiple indistinguishable beans of the same type if auto-configuration also creates a `SeatAvailability`; handle that with proper qualifiers/test configuration rather than arbitrarily altering production logic.
 
-### Cách B — `DIRECT_DEPENDENCIES` dùng bean thật
+### Option B — `DIRECT_DEPENDENCIES` using the real bean
 
-Khi mục tiêu là “booking thực sự phối hợp được với module inventory và wiring đúng”, chọn:
+When the goal is "booking truly collaborates with the inventory module and wiring is valid," choose:
 
 ```java
 package com.example.ticket.booking;
@@ -543,33 +543,33 @@ class BookingInventoryIntegrationTest {
 
     @Test
     void startsBookingAndInventoryModules() {
-        // Gọi BookingService thật và kiểm tra kết quả
-        // cùng contract SeatAvailability thật.
+        // Call real BookingService and assert results
+        // with the real SeatAvailability contract.
     }
 }
 ```
 
-Đây là **module integration test**, dù vẫn sử dụng `@ApplicationModuleTest`. Chỉ dùng khi inventory implementation, hạ tầng và test data có sẵn. Một method rỗng chỉ chứng minh bootstrap, không đủ cho behavior; trong bài test thực phải bổ sung assertion.
+This is a **module integration test**, even though it still uses `@ApplicationModuleTest`. Use it only when the inventory implementation, infrastructure, and test data are ready. An empty method proves bootstrap only, not behavior; in a real test you must add assertions.
 
-### Câu hỏi quyết định thực tế
+### Practical decision table
 
-| Nếu cần biết… | Chọn |
+| If you need to know… | Choose |
 | --- | --- |
-| Booking xử lý correctly khi inventory từ chối | `STANDALONE` + stub/mock ở contract |
-| Inventory bean thật được inject và phối hợp đúng | `DIRECT_DEPENDENCIES` |
-| Một chuỗi dependency bắc cầu sâu hoạt động | `ALL_DEPENDENCIES` khi scope hợp lý |
-| Nhiều consumer không phải dependency của booking cùng chạy | `@SpringBootTest`/integration context chứa consumer |
-| Booking có phụ thuộc trái luật vào inventory.internal không | `ApplicationModules.verify()` riêng |
+| Booking handles things right when inventory rejects | `STANDALONE` + stub/mock at the contract |
+| Real inventory bean is injected and collaborates properly | `DIRECT_DEPENDENCIES` |
+| A deep transitive dependency chain works | `ALL_DEPENDENCIES` when scope is justified |
+| Multiple consumers (not dependencies of booking) run together | `@SpringBootTest`/integration context including consumers |
+| Whether booking illegally depends on `inventory.internal` | Separate `ApplicationModules.verify()` |
 
-## 8. Database và transaction vẫn có thể được kiểm tra trong *một* module
+## 8. Database and Transactions Can Still Be Tested Within *One* Module
 
-`@ApplicationModuleTest` **không có nghĩa “không được dùng database”**. Nếu module booking sở hữu repository/entity và claim là “đặt chỗ đã lưu vào DB”, vẫn có thể làm module test với hạ tầng persistence cần thiết.
+`@ApplicationModuleTest` **does not mean "no database allowed."** If the booking module owns repositories/entities and the claim is "reservation persists to DB," a module test with required persistence infrastructure is valid.
 
-Tuy nhiên, phải thay baseline `ConcurrentHashMap` bằng **repository và service transaction thực**. Ví dụ phác thảo một test cho biến thể JPA:
+However, the baseline `ConcurrentHashMap` must be replaced by **real repositories and transactional services**. Example sketch of a test for a JPA variant:
 
 ```java
-// Phần thuộc một @ApplicationModuleTest của module booking
-// sau khi đã triển khai booking repository + DB schema.
+// Part of an @ApplicationModuleTest for the booking module
+// after implementing booking repository + DB schema.
 @Autowired
 BookingService booking;
 
@@ -590,78 +590,78 @@ void reservationCanBeReadAfterServiceCommits() {
 }
 ```
 
-Trong **biến thể persistence**, `BookingService.reserve()` phải chạy qua **Spring transactional proxy**, cập nhật DB và commit trước lúc test xác nhận kết quả từ transaction khác/điều kiện đọc phù hợp. Bài test phải có datasource, migrations/schema, repository và profile test đúng. Đoạn trên **không tự chứng minh commit** nếu `BookingQueries` vẫn đọc từ in-memory map; cần thật sự chuyển implementation sang JPA/JDBC.
+In the **persistence variant**, `BookingService.reserve()` must execute through a **Spring transactional proxy**, update the DB, and commit before the test reads back from another transaction/appropriate read boundary. The test requires a datasource, migrations/schema, repository, and test profile. The snippet above **does not prove commit by itself** if `BookingQueries` still reads from an in-memory map; the implementation must genuinely move to JPA/JDBC.
 
-### Cạm bẫy `@Transactional` tại lớp test
+### The `@Transactional` pitfall at test class level
 
-Trong Spring Test, một test được gắn `@Transactional` thường chạy trong transaction do test quản lý và rollback khi kết thúc. Nếu listener cần chạy sau `AFTER_COMMIT`, việc test giữ transaction mở có thể khiến listener **chưa được gọi khi assertion chạy**.
+In Spring Test, a test annotated with `@Transactional` typically runs inside a test-managed transaction that rolls back at the end. If a listener must run `AFTER_COMMIT`, keeping the test transaction open can prevent the listener from **ever running before assertions execute**.
 
-Vì thế với test yêu cầu commit thật:
+Therefore, for tests requiring real commits:
 
-- Đừng gắn `@Transactional` vào test chỉ theo thói quen.
-- Gọi service qua Spring proxy với ranh giới transaction rõ ràng.
-- Nếu cần kiểm soát transaction test, dùng `TestTransaction` hoặc `TransactionTemplate` có chủ đích.
-- Kiểm tra state sau commit, không chỉ việc event đã được recorder ghi lại.
+- Do not annotate the test with `@Transactional` out of habit.
+- Call services through a Spring proxy with clear transaction boundaries.
+- If test transaction control is needed, use `TestTransaction` or `TransactionTemplate` deliberately.
+- Inspect post-commit state, not solely whether the recorder captured an event.
 
-### Khi nào một module test không còn đủ?
+### When is a single-module test no longer sufficient?
 
-Nếu acceptance criterion là “`notifications` nhận `SeatReserved` và gửi email sau commit”, `@ApplicationModuleTest(STANDALONE)` của booking **không tự nạp notifications**. Cần integration test cho producer + consumer + hạ tầng tương ứng. `Scenario` chờ event của booking cũng **không bảo đảm** một listener ngoài module đã hoàn tất.
+If the acceptance criterion is "`notifications` receives `SeatReserved` and sends an email after commit," `@ApplicationModuleTest(STANDALONE)` on booking **does not automatically load notifications**. You need an integration test covering producer + consumer + relevant infrastructure. `Scenario` waiting on booking's event also **does not guarantee** an out-of-module listener completed.
 
-## 9. Chẩn đoán FAIL: thiếu bean, sai trạng thái hay sai phạm vi?
+## 9. Diagnosing FAILs: Missing Bean, Wrong State, or Wrong Scope?
 
-Khi một `@ApplicationModuleTest` FAIL, bước đầu tiên là xác định **FAIL xảy ra trước hay trong test method**:
+When an `@ApplicationModuleTest` FAILS, first determine **whether the FAIL happens before or inside the test method**:
 
-| Triệu chứng | Khả năng | Việc cần làm |
+| Symptom | Likely cause | Action to take |
 | --- | --- | --- |
-| Context không khởi tạo, `UnsatisfiedDependencyException` | Bean collaborator bị loại khỏi standalone scope | Dùng test double qua contract hoặc đổi mode theo mục tiêu |
-| Có nhiều bean cùng interface | Test config chồng implementation thật | Xem qualifiers, config và bean scope |
-| Service inject được nhưng kết quả sai | Business rule hoặc fixture sai | Assert input/expected và kiểm tra nhánh điều kiện |
-| Event count = 0 | Publisher không phát, predicate sai hoặc ngoại lệ trước publish | Xem stimulus, correlation ID và event type |
-| Test đầu PASS, test sau FAIL | State mutable và context cache/test order | Dùng dữ liệu unique hoặc cleanup có kiểm soát |
-| `Scenario` chờ event mãi | Event không tới hoặc predicate không khớp | Kiểm tra publish/transaction; không tăng timeout tùy tiện |
-| Consumer ngoài module không chạy | Không nằm trong bootstrap scope | Dùng integration test có consumer |
-| DB test không thấy listener `AFTER_COMMIT` | Test transaction rollback hoặc chưa commit | Kiểm tra transaction boundary |
-| `@SpringBootTest` PASS còn standalone FAIL | Full context có thêm dependency bị cô lập | Xác nhận lại phạm vi claim, không vội coi standalone lỗi |
-| Module test PASS dù import internal module khác | Behavior test không thay luật kiến trúc | Chạy `ApplicationModules.verify()` |
+| Context fails to start, `UnsatisfiedDependencyException` | Collaborator bean excluded from standalone scope | Supply a contract test double or switch mode per goal |
+| Multiple beans of same interface | Test config collides with real implementation | Check qualifiers, configs, and bean scopes |
+| Service injects fine, wrong result | Business rule or fixture bug | Assert inputs/expected outputs and inspect branches |
+| Event count = 0 | Publisher omitted, wrong predicate, or exception before publish | Check stimulus, correlation ID, and event type |
+| First test PASSES, next test FAILS | Mutable state + context cache / test order | Use unique data or controlled cleanup |
+| `Scenario` waits indefinitely for event | Event never arrives or predicate mismatches | Check publish/transaction; do not raise timeout blindly |
+| Out-of-module consumer never runs | Not in bootstrap scope | Use an integration test including the consumer |
+| DB test misses `AFTER_COMMIT` listener | Test transaction rolled back or uncommitted | Inspect transaction boundaries |
+| `@SpringBootTest` PASSES while standalone FAILS | Full context adds the isolated dependency | Re-verify claim scope; do not assume standalone is broken |
+| Module test PASSES despite importing another module's internal | Behavioral test does not enforce architecture rules | Run `ApplicationModules.verify()` |
 
-### Tại sao chỉ “contextLoads” chưa đủ?
+### Why is "contextLoads" alone insufficient?
 
-Nếu method không có assertion, kết quả PASS chủ yếu xác nhận **bean wiring và bootstrap** cho cấu hình được chọn. Điều đó hữu ích nhưng yếu hơn test thật: một lời gọi `reserve` phải trả đúng decision, cập nhật state và phát đúng event.
+When a method has no assertions, PASS mainly confirms **bean wiring and bootstrap** for the chosen configuration. That helps, yet it is weaker than a real test: calling `reserve` must return the right decision, update state, and emit the right event.
 
-Không tăng `BootstrapMode` tới `ALL_DEPENDENCIES` chỉ để làm mất lỗi thiếu bean. Nó có thể kéo nhiều integration/hạ tầng vào test, chậm hơn và khó biết module nào sai.
+Never escalate `BootstrapMode` to `ALL_DEPENDENCIES` just to clear a missing-bean error. Doing so drags extra integration/infrastructure into the test, slowing it down and obscuring which module broke.
 
-### Điều cần ghi khi có timeout
+### What to record on timeouts
 
-Log theo `correlationId`, test class/mode, exception và mốc stimulus/event giúp điều tra. Nhưng **không lấy một chuỗi log làm assertion nghiệp vụ**; hãy giữ assertion trên result, event hoặc DB state. Nếu có thread dump/executor metrics, chúng là **diagnostics**, không thay thế test contract.
+Logging `correlationId`, test class/mode, exceptions, and stimulus/event timestamps helps investigation. However, **never turn a log line into a business assertion**; keep assertions on results, events, or DB state. Thread dumps/executor metrics are **diagnostics**, not contract replacements.
 
-## 10. Đưa chiến lược một-module vào CI mà không tạo “xanh giả”
+## 10. Integrating Single-Module Strategy into CI Without "False Greens"
 
-Một quality gate tốt cho Spring Modulith tách các bằng chứng:
+A solid Spring Modulith quality gate separates kinds of evidence:
 
-| Gate | Nhiệm vụ | Phép kiểm tra chính |
+| Gate | Responsibility | Primary check |
 | --- | --- | --- |
-| **Architecture** | Ngăn dependency sai giữa modules | `ApplicationModules.of(...).verify()` |
-| **Module behavior** | Bảo vệ logic và bean wiring của booking | `@ApplicationModuleTest` + assertions |
-| **Event contract** | Bảo vệ `SeatReserved` đúng ID/payload | `ApplicationEvents` hoặc `Scenario` |
-| **Persistence** | Bảo vệ transaction/schema nếu có | Module test + DB hoặc integration suite |
-| **Cross-module integration** | Bảo vệ consumer ngoài booking | `@SpringBootTest`/integration |
-| **Operational** | Chẩn đoán latency, retry, backlog | Logs/metrics/traces, không phải chỉ JUnit |
+| **Architecture** | Prevent invalid cross-module dependencies | `ApplicationModules.of(...).verify()` |
+| **Module behavior** | Protect booking logic and bean wiring | `@ApplicationModuleTest` + assertions |
+| **Event contract** | Protect `SeatReserved` ID/payload | `ApplicationEvents` or `Scenario` |
+| **Persistence** | Protect transaction/schema if present | Module test + DB or integration suite |
+| **Cross-module integration** | Protect consumers outside booking | `@SpringBootTest`/integration |
+| **Operational** | Diagnose latency, retries, backlog | Logs/metrics/traces, not JUnit alone |
 
-Với Gradle/JUnit 5:
+With Gradle/JUnit 5:
 
 ```bash
 ./gradlew test
 ```
 
-Với Maven/Surefire đã cấu hình:
+With configured Maven/Surefire:
 
 ```bash
 mvn -B test
 ```
 
-Không tự giả định một lệnh `test` bao phủ integration test đặt trong task `integrationTest` hoặc Maven Failsafe. Phải chạy **đúng suite được dự án định nghĩa**.
+Never assume one `test` command covers integration tests placed in `integrationTest` or Maven Failsafe. You must invoke **the exact suites defined by the project**.
 
-### Ví dụ GitHub Actions
+### GitHub Actions example
 
 ```yaml
 name: Modulith booking module verification
@@ -688,7 +688,7 @@ jobs:
       - name: Architecture and module contract tests
         run: bash ./gradlew --no-daemon test
 
-      # Bật khi project có task integrationTest và hạ tầng DB:
+      # Enable when project has integrationTest task and DB infrastructure:
       # - name: Cross-module and database integration tests
       #   run: bash ./gradlew --no-daemon integrationTest
 
@@ -703,73 +703,73 @@ jobs:
           if-no-files-found: warn
 ```
 
-Đây là **workflow minh họa**, chưa chạy trong workspace được giao. Cần JDK/Spring Boot/Spring Modulith tương thích, Gradle wrapper, dependencies và test source set đúng. CI thực sự chặn merge chỉ khi repository yêu cầu job `module-gate` thành công qua ruleset/branch protection.
+This is an **illustrative workflow**, not executed in the assigned workspace. It requires compatible JDK/Spring Boot/Spring Modulith versions, a Gradle wrapper, dependencies, and proper test source sets. CI genuinely blocks merges only when the repository requires the `module-gate` job to pass via rulesets/branch protection.
 
-### Assertion nào quyết định PASS/FAIL?
+### Which assertion determines PASS/FAIL?
 
-**Đúng:** một `BookingModuleTest` thất bại khi event bị bỏ hoặc state sai, JUnit/Gradle trả mã lỗi, CI job FAIL.
+**Right:** `BookingModuleTest` fails when an event is dropped or state is wrong, JUnit/Gradle returns a non-zero exit code, and the CI job FAILS.
 
-**Sai:** chỉ grep `"Seat reserved"` hoặc `"BUILD SUCCESSFUL"` trong log. Một câu log không chứng minh contract đã đúng; giữ log/JUnit reports để chẩn đoán nguyên nhân sau khi assertion thất bại.
+**Wrong:** simply grepping `"Seat reserved"` or `"BUILD SUCCESSFUL"` in logs. A log message does not prove the contract held; preserve logs/JUnit reports to diagnose root causes after an assertion fails.
 
-## 11. Bài thực hành và tiêu chí hoàn thành
+## 11. Hands-On Exercise and Completion Criteria
 
-### Tình huống
+### Scenario
 
-Team refactor module `booking` và sắp bổ sung `notifications`. Bạn cần thiết kế test đủ hẹp để phát hiện hồi quy của booking mà không chạy toàn hệ thống ở mỗi lần chỉnh một điều kiện; đồng thời biết lúc nào phải mở rộng test scope.
+The team is refactoring the `booking` module and will soon add `notifications`. You need to design tests narrow enough to catch booking regressions without running the entire system on every condition tweak, while knowing when to widen test scope.
 
-### Các bước
+### Steps
 
-1. Tạo cấu trúc `TicketApplication` và module `booking` ở phần 3; cài `SeatInventory` trong package `internal`.
-2. Viết `BookingService.reserve()`: lần đầu chấp nhận và phát `SeatReserved`; lần sau cùng ghế bị từ chối.
-3. Tạo `@ApplicationModuleTest(mode = STANDALONE)` trong package `booking`, inject service và `BookingQueries`.
-4. Thêm `@RecordApplicationEvents`, kiểm tra event type, correlation ID, reservation ID và seat code.
-5. Kiểm tra ba luồng: thành công, đặt lại cùng ghế và input trống. Dùng seat code unique để tránh phụ thuộc thứ tự.
-6. Viết phiên bản `Scenario` chờ `SeatReserved` đúng correlation ID; giải thích event được quan sát **khác** với consumer ngoài module hoàn tất.
-7. Cố ý bỏ lệnh publish; xác nhận test event **FAIL** trong khi test state vẫn có thể PASS.
-8. Cố ý cho duplicate reservation trả ID mới; xác nhận test chống đặt trùng **FAIL**.
-9. Thêm một contract `SeatAvailability` ở module `inventory` dưới dạng biến thể; chọn `STANDALONE` + `@TestConfiguration` stub khi chỉ test booking.
-10. Đổi sang `DIRECT_DEPENDENCIES` khi mục tiêu là kiểm tra bean `inventory` thật; xác nhận context và assertion behavior, không chỉ method rỗng.
-11. Nếu đưa reservation xuống JPA, thêm module test DB với commit thật. Nếu cần listener của `notifications`, tạo integration test chứa consumer.
-12. Chạy `ApplicationModules.verify()` riêng để bảo vệ module boundaries; không coi behavior test thay thế luật tĩnh.
-13. Thêm test suites vào CI, lưu JUnit reports, kiểm tra required status check và hoàn nguyên mọi mutation trước merge.
+1. Create the `TicketApplication` and `booking` module structure from section 3; implement `SeatInventory` in the `internal` package.
+2. Implement `BookingService.reserve()`: first attempt accepts and publishes `SeatReserved`; subsequent attempts for the same seat are rejected.
+3. Create `@ApplicationModuleTest(mode = STANDALONE)` in the `booking` package, injecting the service and `BookingQueries`.
+4. Add `@RecordApplicationEvents` and verify event type, correlation ID, reservation ID, and seat code.
+5. Test three paths: success, duplicate seat reservation, and blank input. Use unique seat codes to avoid order dependence.
+6. Write a `Scenario` version waiting for `SeatReserved` with matching correlation ID; explain why an observed event **differs** from an external consumer finishing.
+7. Intentionally remove the publish call; verify the event test **FAILS** while the state test may still PASS.
+8. Intentionally let duplicate reservations return a new ID; verify the duplicate-prevention test **FAILS**.
+9. Add a `SeatAvailability` contract in an `inventory` module as a variant; pick `STANDALONE` + `@TestConfiguration` stub when testing booking alone.
+10. Switch to `DIRECT_DEPENDENCIES` when the goal is verifying the real `inventory` bean; verify context and behavioral assertions, not an empty method.
+11. If moving reservations to JPA, add a DB module test with real commits. If testing `notifications` listeners, create an integration test containing the consumer.
+12. Run `ApplicationModules.verify()` separately to guard module boundaries; never treat behavior tests as a replacement for static rules.
+13. Add test suites to CI, retain JUnit reports, verify required status checks, and revert all mutations before merging.
 
-### Ma trận nghiệm thu
+### Acceptance matrix
 
-| Thay đổi cố ý | Booking module test | Architecture test | Cross-module test |
+| Intentional change | Booking module test | Architecture test | Cross-module test |
 | --- | --- | --- | --- |
-| Baseline đúng | **PASS** | PASS nếu model hợp lệ | Không bắt buộc cho claim một module |
-| Bỏ phát `SeatReserved` | **FAIL** ở event assertion | Có thể PASS | Có thể FAIL nếu consumer phụ thuộc event |
-| Cho giữ trùng cùng ghế | **FAIL** ở behavior/state | Có thể PASS | Có thể FAIL |
-| Đổi correlation ID event | **FAIL** theo predicate | Có thể PASS | Có thể FAIL |
-| Không có bean nội bộ `SeatInventory` | **FAIL bootstrap** | Có thể PASS | Có thể FAIL |
-| Dependency tới `inventory` không có bean trong `STANDALONE` | FAIL bootstrap nếu chưa cấp stub | Có thể PASS nếu dependency hợp lệ | Mode khác có thể PASS |
-| Booking import implementation `inventory.internal` trái luật | Behavior có thể PASS | **FAIL** nếu bị verifier phát hiện | Có thể PASS |
-| Notifications listener bị tắt | Có thể PASS | Có thể PASS | **FAIL** nếu kiểm tra notification |
-| DB rollback sau event publish | Recorder có thể thấy event | Có thể PASS | **FAIL** nếu assert committed state |
+| Valid baseline | **PASS** | PASS if model valid | Not required for single-module claim |
+| Omit emitting `SeatReserved` | **FAIL** on event assertion | May PASS | May FAIL if consumer depends on event |
+| Allow double-booking same seat | **FAIL** on behavior/state | May PASS | May FAIL |
+| Alter event correlation ID | **FAIL** on predicate | May PASS | May FAIL |
+| Missing internal `SeatInventory` bean | **FAIL bootstrap** | May PASS | May FAIL |
+| Dependency on `inventory` without bean in `STANDALONE` | FAILS bootstrap until stub provided | May PASS if dependency valid | Other modes may PASS |
+| Booking illegally imports `inventory.internal` | Behavior may PASS | **FAIL** if caught by verifier | May PASS |
+| Notifications listener disabled | May PASS | May PASS | **FAIL** if notifications verified |
+| DB rollback after event publish | Recorder may still see event | May PASS | **FAIL** if asserting committed state |
 
-Các kết quả là **kỳ vọng học tập**, không phải kết quả test đã được thực thi.
+Outcomes reflect **learning expectations**, not executed test runs.
 
-### Câu hỏi tự đánh giá
+### Self-assessment questions
 
-**1. Vì sao nên dùng `@ApplicationModuleTest` thay vì `@SpringBootTest` cho rule giữ ghế trong booking?** Vì claim nằm trong một module; module test giữ Spring wiring/event nhưng không cần nạp mọi consumer và hạ tầng ngoài.
+**1. Why use `@ApplicationModuleTest` instead of `@SpringBootTest` for booking reservation rules?** Because the claim is scoped to a single module; module tests retain Spring wiring/events without loading every external consumer and infrastructure piece.
 
-**2. `STANDALONE` có đồng nghĩa “không có auto-configuration” không?** Không. Nó giới hạn phạm vi application modules; Spring Boot/test infrastructure vẫn có thể cung cấp bean.
+**2. Does `STANDALONE` mean "no auto-configuration"?** No. It limits the scope of application modules; Spring Boot/test infrastructure can still provide beans.
 
-**3. Vì sao một test đặt chỗ chỉ assert `accepted()` chưa đủ?** Vì có thể thiếu event hoặc state không khớp. Nếu claim bao gồm publication/side effect, phải assert chúng riêng.
+**3. Why is a reservation test asserting only `accepted()` insufficient?** The event could be missing or state inconsistent. If the claim includes publication or side effects, assert them explicitly.
 
-**4. `@RecordApplicationEvents` chứng minh email đã gửi chưa?** Không. Nó chứng minh event được publish trong test context; module notifications không mặc nhiên được bootstrap.
+**4. Does `@RecordApplicationEvents` prove the email was sent?** No. It proves the event was published in the test context; the notifications module is not bootstrapped by default.
 
-**5. Khi nào cần `DIRECT_DEPENDENCIES`?** Khi cần kiểm tra sự phối hợp với module dependency trực tiếp thực sự, thay vì dùng stub ở biên.
+**5. When is `DIRECT_DEPENDENCIES` needed?** When verifying collaboration with a real direct-dependency module instead of stubbing at the boundary.
 
-**6. Một module test có thể truy cập DB không?** Có nếu module sở hữu persistence và test hạ tầng được cấu hình; cần ranh giới transaction phù hợp để xác nhận commit.
+**6. Can a module test hit a DB?** Yes, if the module owns persistence and test infrastructure is configured; proper transaction boundaries are needed to verify commits.
 
-**7. Nếu booking có import nội bộ module khác nhưng mọi method test PASS thì sao?** Phải chạy `ApplicationModules.verify()` để kiểm tra dependency tĩnh, không dựa vào test behavior.
+**7. What if booking imports another module's internals yet all test methods PASS?** Run `ApplicationModules.verify()` to inspect static dependencies rather than relying on behavior tests.
 
-### Ghi nhớ
+### Key Takeaways
 
-**Chọn `@ApplicationModuleTest` khi điều cần bảo vệ là behavior và bean wiring của một Spring Modulith application module.** Bắt đầu từ `STANDALONE`, đặt test trong package của module, inject API của module, assert **kết quả, event và state** bằng dữ liệu cô lập. Dùng `ApplicationEvents` hoặc `Scenario` cho hợp đồng event, chọn test double khi collaborator ngoài module chỉ là một đầu vào giả lập, và mở sang `DIRECT_DEPENDENCIES` khi mục tiêu là wiring thật. Khi cần database, transaction sau commit hoặc consumer ở module khác, bổ sung test tích hợp đúng phạm vi; với dependency rules, giữ `ApplicationModules.verify()` riêng. Một test context khởi động thành công chưa đủ — **assertion phải FAIL khi hành vi bị phá**.
+**Choose `@ApplicationModuleTest` when protecting the behavior and bean wiring of a single Spring Modulith application module.** Start with `STANDALONE`, place tests in the module's package, inject module APIs, and assert **results, events, and state** with isolated test data. Use `ApplicationEvents` or `Scenario` for event contracts, pick test doubles when external collaborators are just mocked inputs, and expand to `DIRECT_DEPENDENCIES` when real wiring is the goal. When databases, post-commit transactions, or consumers in other modules are involved, add appropriately scoped integration tests; for dependency rules, keep `ApplicationModules.verify()` separate. A test context booting cleanly is not enough — **assertions must FAIL when behavior breaks**.
 
-### Tài liệu tham khảo
+### References
 
 - [Spring Modulith — Integration Testing Application Modules](https://docs.spring.io/spring-modulith/reference/testing.html)
 - [Spring Modulith — Verifying Application Module Structure](https://docs.spring.io/spring-modulith/reference/verification.html)

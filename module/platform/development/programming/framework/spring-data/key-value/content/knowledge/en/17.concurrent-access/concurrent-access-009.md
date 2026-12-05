@@ -1,26 +1,26 @@
-# Phạm vi bảo đảm trong một JVM và giới hạn khi chạy nhiều tiến trình
+# Single-JVM Guarantee Scope vs. Multi-Process Limitations
 
-Spring Data KeyValue có thể được nhiều thread sử dụng trong cùng một ứng dụng, nhưng mức an toàn đồng thời phụ thuộc vào cấu trúc dữ liệu mà `KeyValueAdapter` sử dụng. `MapKeyValueAdapter()` mặc định dùng `ConcurrentHashMap`; vì vậy các thao tác Map cơ bản được thiết kế để nhiều thread truy cập đồng thời trong cùng JVM. Bảo đảm này không biến một chuỗi thao tác nghiệp vụ thành transaction và không chia sẻ dữ liệu giữa nhiều tiến trình.
+Spring Data KeyValue can be used by multiple threads within a single application, but the concurrency safety level depends on the data structure used by `KeyValueAdapter`. `MapKeyValueAdapter()` defaults to `ConcurrentHashMap`; therefore, basic Map operations are designed for concurrent access by multiple threads within the same JVM. This guarantee does not turn a business operation sequence into a transaction and does not share data across multiple processes.
 
-Khi ứng dụng chạy nhiều instance, mỗi JVM có heap và Map store riêng. Instance A ghi một entity vào Map của nó thì instance B không tự nhìn thấy entity đó. Muốn nhiều tiến trình cùng làm việc trên một tập dữ liệu, cần một backend dùng chung như Redis hoặc database khác, rồi dựa vào semantics đồng thời mà backend đó thực sự cung cấp.
+When an application runs multiple instances, each JVM has its own heap and Map store. When Instance A writes an entity into its Map, Instance B does not automatically see that entity. For multiple processes to work on the same dataset, a shared backend such as Redis or another database is required, relying on the concurrency semantics that backend actually provides.
 
-## 1. Ba phạm vi cần phân biệt
+## 1. Three Scopes to Distinguish
 
-Khi đánh giá concurrency cho Spring Data KeyValue, hãy tách ba câu hỏi:
+When evaluating concurrency for Spring Data KeyValue, separate three questions:
 
-| Phạm vi | Ví dụ | Bảo đảm cần xem xét |
+| Scope | Example | Guarantees to examine |
 | --- | --- | --- |
-| Nhiều thread trong một JVM | Hai request cùng gọi repository trong một instance Spring Boot | Map/store có thread-safe không; thao tác đơn lẻ có atomic không; chuỗi thao tác có thể bị xen kẽ không? |
-| Nhiều adapter dùng chung một store trong một JVM | Hai `MapKeyValueAdapter` cùng nhận một `KeySpaceStore` object | Store và từng Map theo keyspace có an toàn khi cùng được truy cập không? |
-| Nhiều tiến trình/JVM | Hai hoặc nhiều container/replica chạy cùng ứng dụng | Dữ liệu có nằm trong backend dùng chung không; backend hỗ trợ atomic operation, transaction, lock và consistency nào? |
+| Multiple threads in one JVM | Two requests concurrently call a repository in one Spring Boot instance | Is the Map/store thread-safe; are individual operations atomic; can operation sequences interleave? |
+| Multiple adapters sharing one store in one JVM | Two `MapKeyValueAdapter` instances receiving the same `KeySpaceStore` object | Are the store and each per-keyspace Map safe under concurrent access? |
+| Multiple processes/JVMs | Two or more containers/replicas running the same application | Does data reside in a shared backend; which atomic operations, transactions, locks, and consistency does the backend support? |
 
-Không nên suy luận từ việc một collection thread-safe rằng toàn bộ repository, query hoặc quy trình nghiệp vụ cũng thread-safe theo cùng nghĩa. Cần xác định chính xác thao tác nào được bảo vệ và phạm vi của nó.
+Do not infer from a thread-safe collection that all repositories, queries, or business workflows are thread-safe in the same sense. Determine precisely which operations are protected and their scope.
 
-## 2. Map adapter mặc định dùng `ConcurrentHashMap`
+## 2. The Default Map Adapter Uses `ConcurrentHashMap`
 
-`MapKeyValueAdapter` là implementation của `KeyValueAdapter` dựa trên Map. Constructor mặc định tạo adapter dùng `ConcurrentHashMap` làm kiểu Map lưu trữ. Tài liệu Spring Data KeyValue cũng lưu ý cấu trúc dữ liệu do adapter sử dụng ảnh hưởng trực tiếp tới hiệu năng và hành vi đa luồng.
+`MapKeyValueAdapter` is a Map-based `KeyValueAdapter` implementation. The default constructor creates an adapter using `ConcurrentHashMap` as the underlying storage Map type. Spring Data KeyValue documentation also notes that the data structure used by the adapter directly affects performance and multi-threaded behavior.
 
-Ví dụ cấu hình Map repositories với kiểu Map mặc định:
+Example configuring Map repositories with the default Map type:
 
 ```java
 import java.util.concurrent.ConcurrentHashMap;
@@ -34,9 +34,9 @@ public class MapRepositoryConfiguration {
 }
 ```
 
-`ConcurrentHashMap` cũng là giá trị mặc định của thuộc tính `mapType` trong cấu hình Map repositories. Có thể ghi tường minh như trên để thể hiện rằng ứng dụng cần Map hỗ trợ truy cập đồng thời.
+`ConcurrentHashMap` is also the default value of the `mapType` attribute in Map repository configuration. Writing it explicitly as above clarifies that the application requires a Map supporting concurrent access.
 
-Với Spring Data KeyValue 4.x, `KeySpaceStore` là abstraction quản lý Map theo từng keyspace. Factory `KeySpaceStore.create()` tạo store mới và dùng `ConcurrentHashMap` cho Map của từng keyspace:
+With Spring Data KeyValue 4.x, `KeySpaceStore` is the abstraction managing Maps per keyspace. The `KeySpaceStore.create()` factory creates a new store and uses `ConcurrentHashMap` for each keyspace's Map:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -53,7 +53,7 @@ public class KeySpaceStoreConfiguration {
 }
 ```
 
-Khi tự cung cấp `KeySpaceStore`, có thể truyền nó vào `MapKeyValueAdapter`:
+When providing a `KeySpaceStore` yourself, you can pass it into `MapKeyValueAdapter`:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -71,28 +71,28 @@ public class MapAdapterConfiguration {
 }
 ```
 
-Khi tự cấu hình adapter và template cho repository, hãy trỏ `@EnableMapRepositories` tới bean `KeyValueOperations` tương ứng bằng `keyValueTemplateRef`. Không tạo một store khác cho repository nếu mục tiêu là để các thao tác cùng sử dụng một vùng dữ liệu.
+When manually configuring the adapter and template for repositories, point `@EnableMapRepositories` to the corresponding `KeyValueOperations` bean using `keyValueTemplateRef`. Do not create a separate store for repositories if the goal is for operations to share the same data region.
 
-## 3. `KeySpaceStore` cũng phải thread-safe
+## 3. `KeySpaceStore` Must Also Be Thread-Safe
 
-`KeySpaceStore` là strategy để lấy Map tương ứng với một keyspace. Nó đại diện cho cấu trúc Map của các Map: một vùng tên trỏ tới một Map chứa key và value của vùng đó.
+`KeySpaceStore` is the strategy for obtaining the Map corresponding to a keyspace. It represents a Map-of-Maps structure: a namespace pointing to a Map containing keys and values for that namespace.
 
-Javadoc của `KeySpaceStore` nêu rõ: implementation cần thread-safe khi được sử dụng bởi nhiều thread; yêu cầu này áp dụng cho cả store và các Map được dùng làm keyspace. Vì thế, chỉ bảo đảm Map bên trong an toàn là chưa đủ nếu cấu trúc bên ngoài dùng để quản lý keyspace không an toàn.
+`KeySpaceStore`'s Javadoc explicitly states that implementations must be thread-safe when used by multiple threads; this requirement applies to both the store and the Maps used as keyspaces. Therefore, ensuring only the inner Maps are safe is insufficient if the outer structure managing keyspaces is unsafe.
 
-Khi tự tạo store, hãy kiểm tra cả hai lớp:
+When creating a store manually, verify both layers:
 
-- **Store quản lý keyspace:** thao tác lấy/tạo Map cho một keyspace phải an toàn khi nhiều thread gọi đồng thời.
-- **Map của từng keyspace:** các thao tác đọc, ghi, xóa và duyệt entry phải phù hợp với mức truy cập đồng thời của ứng dụng.
+- **Store managing keyspaces:** obtaining/creating a Map for a keyspace must be safe when multiple threads call it concurrently.
+- **Per-keyspace Maps:** read, write, delete, and entry-iteration operations must suit the application's concurrency level.
 
-Nếu dùng `KeySpaceStore.create()`, các Map keyspace mặc định dùng `ConcurrentHashMap`. Nếu dùng factory `KeySpaceStore.of(mapType)` hoặc truyền Map có sẵn vào `KeySpaceStore.of(store)`, chính ứng dụng phải hiểu và chịu trách nhiệm về đặc tính thread-safety của cấu trúc được truyền vào.
+If using `KeySpaceStore.create()`, keyspace Maps default to `ConcurrentHashMap`. If using `KeySpaceStore.of(mapType)` or passing an existing Map to `KeySpaceStore.of(store)`, the application itself must understand and take responsibility for the thread-safety characteristics of the supplied structure.
 
-Hai `MapKeyValueAdapter` trong cùng JVM có thể cùng nhìn thấy dữ liệu nếu chúng được khởi tạo bằng chính cùng một object `KeySpaceStore`. Đây là chia sẻ một object store trong bộ nhớ của tiến trình; tạo hai `KeySpaceStore` riêng sẽ tạo hai vùng dữ liệu riêng. Cần quản lý lifecycle của store dùng chung như một tài nguyên có một chủ sở hữu rõ ràng.
+Two `MapKeyValueAdapter` instances in the same JVM can see the same data if initialized with the exact same `KeySpaceStore` object. This shares one store object in process memory; creating two separate `KeySpaceStore` instances creates two separate data regions. Manage the lifecycle of a shared store as a resource with a clear owner.
 
-## 4. Những thao tác đơn lẻ được `ConcurrentHashMap` hỗ trợ
+## 4. Individual Operations Supported by `ConcurrentHashMap`
 
-`ConcurrentHashMap` cho phép nhiều thread thực hiện thao tác trên cùng Map mà không cần khóa toàn bộ Map cho mỗi lần truy cập. Những thao tác như `get`, `put`, `remove` và các thao tác cập nhật theo key có semantics đồng thời được tài liệu Java quy định.
+`ConcurrentHashMap` lets multiple threads perform operations on the same Map without locking the entire Map for each access. Operations such as `get`, `put`, `remove`, and per-key update operations have concurrency semantics defined by the Java documentation.
 
-Ví dụ:
+Example:
 
 ```java
 Map<String, Customer> customers = new ConcurrentHashMap<>();
@@ -102,15 +102,15 @@ Customer current = customers.get("customer-101");
 customers.remove("customer-101");
 ```
 
-Một cập nhật đã hoàn tất cho một key có quan hệ *happens-before* với lần đọc sau đó trả về giá trị được cập nhật của key đó. Điều này hỗ trợ visibility giữa các thread trong cùng JVM.
+A completed update for a key has a *happens-before* relationship with a subsequent read returning that key's updated value. This supports visibility across threads within the same JVM.
 
-Trong Map adapter, `put(id, entity, keyspace)` cuối cùng cập nhật Map của keyspace. Khi Map là `ConcurrentHashMap`, thao tác cập nhật key được thực hiện trên collection có hỗ trợ concurrency. Nếu hai thread ghi cùng một key, thao tác ghi sau có thể thay giá trị trước theo thứ tự thực tế được thực thi. Map không tự phát hiện đó là xung đột nghiệp vụ cần báo lỗi.
+In the Map adapter, `put(id, entity, keyspace)` ultimately updates the keyspace's Map. When that Map is a `ConcurrentHashMap`, the key update executes on a concurrency-capable collection. If two threads write to the same key, the later write can replace the earlier value according to actual execution order. The Map does not automatically detect that as a business conflict requiring an error.
 
-## 5. Atomic theo key không đồng nghĩa atomic theo nghiệp vụ
+## 5. Per-Key Atomicity Does Not Mean Business Atomicity
 
-Một thao tác Map đơn lẻ có thể atomic, nhưng một chuỗi gồm đọc, tính toán và ghi lại có thể bị thread khác xen vào.
+A single Map operation may be atomic, yet a sequence consisting of reading, computing, and writing back can be interleaved by another thread.
 
-Ví dụ bộ đếm lưu trong Map:
+Example of a counter stored in a Map:
 
 ```java
 Map<String, Long> counters = new ConcurrentHashMap<>();
@@ -120,69 +120,69 @@ long next = (current == null ? 0L : current) + 1;
 counters.put("requests", next);
 ```
 
-Nếu hai thread cùng chạy đoạn mã này khi giá trị hiện tại là `10`, cả hai có thể đọc `10`, cùng tính `11` rồi cùng ghi `11`. Kết quả cuối là `11` thay vì `12`. Mỗi lần `get()` và `put()` đều an toàn ở cấp Map, nhưng toàn bộ chuỗi `get -> increment -> put` không atomic.
+If two threads execute this snippet simultaneously when the current value is `10`, both may read `10`, both compute `11`, and both write `11`. The final result is `11` instead of `12`. Each `get()` and `put()` is safe at the Map level, yet the whole `get -> increment -> put` sequence is not atomic.
 
-Nếu Map thực tế là `ConcurrentHashMap`, có thể dùng thao tác atomic theo key như `compute`:
+If the underlying Map is actually a `ConcurrentHashMap`, per-key atomic operations like `compute` can be used:
 
 ```java
 counters.compute("requests", (key, value) ->
         value == null ? 1L : ((Long) value) + 1L);
 ```
 
-Mapping function của `compute` được thực thi nguyên tử đối với key đó theo hợp đồng `ConcurrentHashMap`. Hãy giữ function ngắn và tránh gọi lại các thao tác sửa cùng Map từ bên trong function.
+`compute`'s remapping function executes atomically for that key per `ConcurrentHashMap`'s contract. Keep the function short and avoid invoking mutating operations on the same Map from within the function.
 
-Ví dụ này thao tác trực tiếp trên Map. `KeyValueTemplate` và `CrudRepository` không tự cung cấp một API `compute` tổng quát chỉ vì adapter bên dưới dùng `ConcurrentHashMap`. Nếu nghiệp vụ cần read-modify-write atomic, phải dùng API atomic mà adapter/backend cung cấp, viết adapter mở rộng hoặc điều phối thao tác bằng cơ chế đồng bộ có phạm vi phù hợp.
+This example operates directly on a Map. `KeyValueTemplate` and `CrudRepository` do not automatically provide a generic `compute` API merely because the underlying adapter uses `ConcurrentHashMap`. If business logic requires atomic read-modify-write, you must use an atomic API provided by the adapter/backend, write a custom adapter extension, or coordinate operations with an appropriately scoped synchronization mechanism.
 
-## 6. Cập nhật cùng ID và chính sách last-writer-wins
+## 6. Updating the Same ID and Last-Writer-Wins Behavior
 
-Giả sử hai request cùng đọc một entity có ID `customer-101`. Request A đổi `status` thành `ACTIVE`, request B đổi `displayName`. Nếu cả hai lưu các object được tạo từ cùng trạng thái cũ, thao tác ghi sau có thể thay thế toàn bộ value trước đó. Thay đổi của request ghi trước có thể bị mất nếu object ghi sau chưa chứa thay đổi đó.
+Suppose two requests read an entity with ID `customer-101`. Request A changes `status` to `ACTIVE`, and request B changes `displayName`. If both save objects constructed from the same stale state, the later write can replace the entire previous value. The earlier request's change can be lost if the later object does not include that change.
 
 ```text
-Giá trị ban đầu: { status: PENDING, displayName: An }
+Initial value: { status: PENDING, displayName: An }
 
-Request A đọc bản cũ ─────── cập nhật status=ACTIVE ── save A
-Request B đọc bản cũ ─────── cập nhật displayName=An N. ─ save B
+Request A reads stale copy ── update status=ACTIVE ──── save A
+Request B reads stale copy ── update displayName=An N. ─ save B
 
-Kết quả có thể là:
+Result may be:
 { status: PENDING, displayName: An N. }
 ```
 
-Đây là lost update. `ConcurrentHashMap.put()` vẫn thực hiện cập nhật key an toàn, nhưng không biết request B dựa trên phiên bản cũ. Spring Data Commons có thể dùng property `@Version` trong chiến lược nhận diện entity mới; việc đó khác với kiểm tra version nguyên tử khi cập nhật. Không suy ra optimistic locking/CAS chỉ từ việc entity có `@Version` hoặc Map là concurrent. Hãy kiểm tra `KeyValueTemplate` và adapter cụ thể có so sánh expected version một cách nguyên tử trước khi ghi hay không.
+This is a lost update. `ConcurrentHashMap.put()` still updates the key safely, but has no knowledge that request B was based on a stale version. Spring Data Commons can use a `@Version` property in its new-entity detection strategy; that differs from atomic version checking on updates. Do not infer optimistic locking/CAS solely because an entity has `@Version` or the Map is concurrent. Check whether `KeyValueTemplate` and the specific adapter atomically compare the expected version before writing.
 
-Nếu cần phát hiện lost update, backend phải cung cấp version/CAS hoặc một cơ chế lock phù hợp. Với Map adapter, có thể dùng khóa ứng dụng theo ID trong phạm vi một JVM nếu mọi đường ghi đều tuân thủ cùng cơ chế; điều này không bảo vệ được nhiều instance. Một phương án khác là thiết kế thao tác cập nhật nguyên tử tại adapter thay vì đọc entity rồi ghi lại toàn bộ object.
+If lost updates must be detected, the backend must provide versioning/CAS or an appropriate locking mechanism. With the Map adapter, per-ID application locks within a single JVM can be used if all write paths follow the same mechanism; this does not protect across multiple instances. Another option is designing an atomic update operation at the adapter rather than reading the entity and writing back the entire object.
 
-## 7. Duyệt Map và truy vấn không phải snapshot
+## 7. Map Iteration and Queries Are Not Snapshots
 
-Iterator của `ConcurrentHashMap` có tính *weakly consistent*. Nó không ném `ConcurrentModificationException` chỉ vì Map bị cập nhật đồng thời, nhưng kết quả duyệt có thể phản ánh một số thay đổi xảy ra trong lúc iterator hoạt động. Iterator không đại diện cho snapshot bất biến của toàn bộ Map tại một thời điểm duy nhất.
+`ConcurrentHashMap` iterators are *weakly consistent*. They do not throw `ConcurrentModificationException` merely because the Map is concurrently updated, yet iteration results may reflect some changes occurring while the iterator runs. Iterators do not represent an immutable snapshot of the entire Map at a single point in time.
 
-Điều này ảnh hưởng tới các thao tác cần xem nhiều entry:
+This impacts operations examining multiple entries:
 
-- Query engine lọc các entity trong lúc thread khác thêm hoặc xóa entry có thể quan sát một trạng thái thay đổi trong quá trình duyệt.
-- `count()` hoặc `size()` khi có cập nhật đồng thời có thể phản ánh trạng thái tạm thời, không nên dùng làm bằng chứng của một tổng số chính xác tại mốc nghiệp vụ.
-- `clear()` và thao tác aggregate không nhất thiết làm mọi reader đồng thời quan sát một trạng thái all-or-nothing.
-- Sorting trên tập kết quả không biến việc thu thập dữ liệu thành snapshot transaction.
+- A query engine filtering entities while another thread adds or removes entries can observe changing state during iteration.
+- `count()` or `size()` during concurrent updates can reflect transient state and should not be used as proof of an exact business-point total.
+- `clear()` and aggregate operations do not necessarily present an all-or-nothing state to concurrent readers.
+- Sorting a result set does not turn data collection into a transactional snapshot.
 
-Vì vậy, một lần gọi `find(query, type)` không tự động có nghĩa là toàn bộ entity được đánh giá trên snapshot nhất quán nếu adapter/query engine không cam kết điều đó. Muốn một báo cáo hoặc phân trang phản ánh cùng một trạng thái, cần cơ chế snapshot/transaction hoặc materialize dữ liệu phù hợp.
+Therefore, a `find(query, type)` call does not automatically mean all entities were evaluated on a consistent snapshot unless the adapter/query engine guarantees it. When a report or pagination must reflect a single consistent state, an appropriate snapshot/transaction mechanism or data materialization is required.
 
-## 8. Không nhầm thread-safety với transaction
+## 8. Do Not Confuse Thread Safety with Transactions
 
-Thread-safety của collection trả lời câu hỏi nhiều thread có thể gọi các thao tác collection an toàn hay không. Transaction trả lời câu hỏi một nhóm thao tác có được thực hiện như một đơn vị với các bảo đảm commit/rollback/isolation hay không.
+Collection thread safety answers whether multiple threads can safely call collection operations. Transactions answer whether a group of operations executes as an indivisible unit with commit/rollback/isolation guarantees.
 
-| Khả năng | Map adapter mặc định |
+| Capability | Default Map adapter |
 | --- | --- |
-| Nhiều thread đọc/ghi Map | Có hỗ trợ ở cấp `ConcurrentHashMap` cho các thao tác được tài liệu Java quy định. |
-| Atomic cập nhật một key bằng `compute` trực tiếp trên Map | Có, khi Map thực tế là `ConcurrentHashMap`. |
-| Atomic nhiều key hoặc nhiều keyspace như một đơn vị | Không được bảo đảm bởi `ConcurrentHashMap`. |
-| Rollback một chuỗi repository/template operation | Không tự có chỉ vì dùng Map adapter. |
-| Snapshot isolation cho nhiều query | Không được bảo đảm bởi Map adapter mặc định. |
-| Distributed lock giữa nhiều JVM | Không. |
-| Persistence sau khi tiến trình dừng | Không. |
+| Multiple threads reading/writing the Map | Supported at the `ConcurrentHashMap` level for operations specified in Java documentation. |
+| Atomic single-key update via `compute` directly on Map | Yes, when the actual Map is `ConcurrentHashMap`. |
+| Atomic multi-key or multi-keyspace updates as one unit | Not guaranteed by `ConcurrentHashMap`. |
+| Rollback of a sequence of repository/template operations | Not automatically provided just by using the Map adapter. |
+| Snapshot isolation across multiple queries | Not guaranteed by the default Map adapter. |
+| Distributed locking across multiple JVMs | No. |
+| Persistence after process termination | No. |
 
-Annotation `@Transactional` cũng không tự biến Map store thành transaction-aware resource. Chỉ khi có transaction manager và adapter/backend tham gia transaction theo một contract cụ thể thì mới có thể dựa vào transaction semantics đó. Không suy ra rollback hoặc isolation từ việc service có annotation.
+The `@Transactional` annotation also does not automatically turn a Map store into a transaction-aware resource. Only when a transaction manager exists and the adapter/backend participates in transactions under a specific contract can you rely on those transaction semantics. Do not infer rollback or isolation simply because a service has the annotation.
 
-## 9. Khi chạy nhiều tiến trình, mỗi Map là một bản riêng
+## 9. Across Multiple Processes, Each Map Is Isolated
 
-Một ứng dụng có hai instance thường có hai JVM riêng:
+An application with two instances typically has two separate JVMs:
 
 ```mermaid
 flowchart TB
@@ -193,24 +193,24 @@ flowchart TB
     B --> MB[MapKeyValueAdapter B]
     MA --> SA[Map store A]
     MB --> SB[Map store B]
-    SA -. Không chia sẻ heap .- SB
+    SA -. No shared heap .- SB
 ```
 
-Nếu request đầu tiên được gửi tới A và lưu `session-42`, request tiếp theo được gửi tới B sẽ không tìm thấy entity đó trong Map của B. Sticky session có thể khiến một client thường xuyên quay lại A, nhưng không tạo bản sao dữ liệu ở B và không bảo vệ dữ liệu khi A bị restart hoặc thay thế.
+If the first request hits A and saves `session-42`, a subsequent request routed to B will not find that entity in B's Map. Sticky sessions can keep a client returning to A, but do not replicate data to B and do not protect data when A restarts or is replaced.
 
-Các hệ quả thực tế:
+Practical consequences:
 
-- Mỗi instance có thể trả về count khác nhau.
-- Cùng một ID có thể trỏ tới hai value khác nhau trên hai instance.
-- Cập nhật trên A không tự xuất hiện trên B.
-- Scale out có thể làm dữ liệu tạm phân tán theo instance xử lý request.
-- Restart hoặc reschedule một instance làm mất Map store của instance đó.
+- Each instance can return different counts.
+- The same ID can point to two different values on two instances.
+- Updates on A do not automatically appear on B.
+- Scaling out can scatter temporary data across whichever instances handle requests.
+- Restarting or rescheduling an instance wipes that instance's Map store.
 
-Do đó, Map adapter phù hợp cho dữ liệu tạm gắn với một tiến trình, demo hoặc kiểm thử. Nó không phải backend dùng chung cho một cụm ứng dụng.
+Consequently, the Map adapter suits temporary per-process data, demos, or tests. It is not a shared backend for an application cluster.
 
-## 10. Dùng backend dùng chung cho nhiều instance
+## 10. Use a Shared Backend for Multiple Instances
 
-Nếu nhiều tiến trình phải đọc và ghi cùng một tập dữ liệu, chuyển sang backend được chia sẻ qua mạng. Ví dụ, Spring Data Redis cung cấp adapter/repository tích hợp với Redis; các instance kết nối tới cùng Redis deployment theo cấu hình.
+If multiple processes must read and write the same dataset, switch to a backend shared over the network. For example, Spring Data Redis provides an adapter/repository integrating with Redis; instances connect to the same Redis deployment per configuration.
 
 ```mermaid
 flowchart TB
@@ -219,25 +219,25 @@ flowchart TB
     LB --> B[Instance B]
     A --> RA[Redis adapter]
     B --> RB[Redis adapter]
-    RA --> REDIS[(Redis dùng chung)]
+    RA --> REDIS[(Shared Redis)]
     RB --> REDIS
 ```
 
-Backend dùng chung giải quyết vấn đề mỗi JVM có một Map riêng, nhưng không có nghĩa mọi race condition tự biến mất. Cần chọn đúng primitive của backend:
+A shared backend solves the per-JVM isolated Map problem, but does not automatically eliminate race conditions. Choose the right backend primitives:
 
-- Dùng lệnh atomic cho thao tác tăng/giảm hoặc cập nhật theo key nếu backend hỗ trợ.
-- Dùng transaction/script/CAS khi cần nhiều bước hoặc nhiều key có quan hệ.
-- Dùng distributed lock chỉ khi cần và hiểu lease, timeout, fencing token cùng failure mode.
-- Cấu hình persistence, replication và backup theo yêu cầu độ bền.
-- Kiểm tra consistency semantics và khả năng failover của deployment.
+- Use atomic commands for increments/decrements or per-key updates if supported by the backend.
+- Use transactions/scripts/CAS when multiple steps or related keys are involved.
+- Use distributed locks only when needed, understanding leases, timeouts, fencing tokens, and failure modes.
+- Configure persistence, replication, and backups according to durability requirements.
+- Verify consistency semantics and failover behavior of the deployment.
 
-Một adapter chỉ là lớp nối API KeyValue với backend. Khả năng atomic, transaction, lock và consistency phải được cung cấp bởi adapter/backend cụ thể; abstraction `KeyValueTemplate` không tự thêm các bảo đảm mà kho lưu trữ không có.
+An adapter is only a bridge between the KeyValue API and the backend. Atomicity, transactions, locking, and consistency must be provided by the specific adapter/backend; the `KeyValueTemplate` abstraction does not add guarantees the underlying store lacks.
 
-## 11. Tự cung cấp Map type hoặc store tùy chỉnh
+## 11. Providing a Custom Map Type or Custom Store
 
-`MapKeyValueAdapter` cho phép chọn kiểu Map khác thông qua constructor. `KeySpaceStore` cũng cho phép tạo store bằng Map type hoặc truyền một store có sẵn. Cấu hình này hữu ích khi muốn kiểm soát thứ tự, hiệu năng hoặc tích hợp cấu trúc Map khác, nhưng phải cân nhắc concurrency.
+`MapKeyValueAdapter` allows choosing a different Map type via its constructor. `KeySpaceStore` also supports creating a store from a Map type or wrapping an existing store. This configuration is useful for controlling ordering, performance, or integrating another Map structure, but concurrency must be evaluated.
 
-Ví dụ tạo store với `LinkedHashMap`:
+Example creating a store with `LinkedHashMap`:
 
 ```java
 import java.util.LinkedHashMap;
@@ -246,9 +246,9 @@ KeySpaceStore store = KeySpaceStore.of(LinkedHashMap.class);
 MapKeyValueAdapter adapter = new MapKeyValueAdapter(store);
 ```
 
-`LinkedHashMap` giữ thứ tự duyệt nhưng không thread-safe. Nếu nhiều thread truy cập store đồng thời, không dùng cấu hình này nếu chưa có cơ chế đồng bộ phù hợp. Việc thay `ConcurrentHashMap` bằng một Map có thứ tự không tự động giữ nguyên bảo đảm đa luồng.
+`LinkedHashMap` preserves iteration order but is not thread-safe. If multiple threads access the store concurrently, do not use this configuration without proper synchronization. Replacing `ConcurrentHashMap` with an ordered Map does not preserve multi-threaded guarantees.
 
-Nếu truyền store được tạo từ Map có sẵn:
+If passing a store built from existing Maps:
 
 ```java
 Map<String, Map<Object, Object>> backingStore =
@@ -259,11 +259,11 @@ KeySpaceStore store = KeySpaceStore.of(backingStore);
 MapKeyValueAdapter adapter = new MapKeyValueAdapter(store);
 ```
 
-Hãy bảo đảm cả Map ngoài và Map được đặt trong từng keyspace đều phù hợp với concurrency. Nếu các Map con được tạo bằng `HashMap`, việc dùng `ConcurrentHashMap` cho Map ngoài không làm các Map con trở nên thread-safe.
+Ensure both the outer Map and the Maps placed in each keyspace are suitable for concurrency. If inner Maps are created as `HashMap`, using `ConcurrentHashMap` for the outer Map does not make the inner Maps thread-safe.
 
-## 12. Đồng bộ trong một JVM có giới hạn gì?
+## 12. What Are the Limits of In-JVM Synchronization?
 
-Có thể dùng `synchronized`, `ReentrantLock` hoặc một lock registry theo ID để điều phối thao tác trong một tiến trình. Ví dụ:
+`synchronized`, `ReentrantLock`, or a per-ID lock registry can coordinate operations within a single process. Example:
 
 ```java
 private final ReentrantLock lock = new ReentrantLock();
@@ -278,15 +278,15 @@ public Customer updateCustomer(Customer customer) {
 }
 ```
 
-Ví dụ này chỉ tuần tự hóa các lời gọi đi qua cùng instance service và cùng lock object. Nếu một service khác ghi trực tiếp repository, hoặc instance B có lock riêng, thao tác đó không bị khóa bởi instance A.
+This example only serializes calls passing through the same service instance and the same lock object. If another service writes directly to the repository, or Instance B has its own lock, those operations are not locked by Instance A.
 
-Đối với lock theo key, cần quản lý vòng đời lock registry để tránh giữ vô hạn các ID đã không còn được dùng. Cũng cần tránh deadlock nếu một nghiệp vụ khóa nhiều ID; thống nhất thứ tự lấy lock và luôn nhả lock trong `finally`.
+For per-key locks, manage the lock registry lifecycle to avoid retaining unused IDs indefinitely. Also avoid deadlocks when a business operation locks multiple IDs; enforce a consistent lock ordering and always release locks in `finally`.
 
-Trong hệ thống nhiều JVM, lock cục bộ không phải distributed lock. Muốn phối hợp giữa instance, cần primitive đồng bộ ở backend dùng chung hoặc một dịch vụ lock được thiết kế cho môi trường phân tán.
+In a multi-JVM system, local locks are not distributed locks. To coordinate across instances, use synchronization primitives in a shared backend or a locking service designed for distributed environments.
 
-## 13. Kiểm thử concurrency trong một JVM
+## 13. Testing Concurrency Within a Single JVM
 
-Test concurrency nên dùng nhiều thread thật và đồng bộ điểm bắt đầu để tăng khả năng tái hiện race. Ví dụ dưới đây kiểm tra thao tác `compute` trên `ConcurrentHashMap`:
+Concurrency tests should use real multiple threads and synchronize their starting point to increase the likelihood of reproducing races. The example below tests `compute` on `ConcurrentHashMap`:
 
 ```java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -339,52 +339,52 @@ class ConcurrentMapTest {
 }
 ```
 
-Test này kiểm tra semantics `ConcurrentHashMap.compute` trực tiếp. Nó không chứng minh `KeyValueTemplate` hay một adapter tùy chỉnh có thao tác read-modify-write atomic. Với repository, cần viết test theo đúng API adapter thực sự cung cấp và kiểm tra các trường hợp hai thread ghi cùng ID, ghi các ID khác nhau, hoặc cùng sửa một thuộc tính nghiệp vụ.
+This test verifies `ConcurrentHashMap.compute` semantics directly. It does not prove that `KeyValueTemplate` or a custom adapter has atomic read-modify-write operations. For repositories, write tests matching the API the adapter actually provides and test cases where two threads write the same ID, write different IDs, or concurrently edit the same business property.
 
-## 14. Kiểm thử giới hạn nhiều tiến trình
+## 14. Testing Multi-Process Limitations
 
-Một integration test chạy trong một JVM không thể chứng minh Map store được chia sẻ giữa nhiều JVM. Để xác nhận kiến trúc triển khai:
+An integration test running inside one JVM cannot prove that a Map store is shared across multiple JVMs. To validate deployment architecture:
 
-1. Khởi chạy hai process/instance ứng dụng độc lập với Map adapter mặc định.
-2. Gửi request ghi một entity tới instance A.
-3. Gửi request đọc cùng ID tới instance B.
-4. Xác nhận B không tự nhìn thấy entry trong Map của A.
-5. Chuyển cả hai instance sang backend dùng chung.
-6. Lặp lại bài test và xác nhận cả hai cùng truy cập dữ liệu theo semantics backend.
+1. Start two independent application processes/instances with the default Map adapter.
+2. Send a write request for an entity to Instance A.
+3. Send a read request for the same ID to Instance B.
+4. Confirm B does not automatically see the entry in A's Map.
+5. Switch both instances to a shared backend.
+6. Repeat the test and confirm both access the data per the backend's semantics.
 
-Đối với backend dùng chung, bổ sung test nhiều writer cập nhật cùng key, nhiều writer tạo ID khác nhau, failover hoặc mất kết nối, và thao tác retry sau timeout. Test cần xác nhận contract atomic/transaction thực tế của backend, không chỉ xác nhận hai process kết nối được tới cùng endpoint.
+For a shared backend, add tests for multiple writers updating the same key, multiple writers creating different IDs, failover or connection loss, and retries after timeouts. Tests must verify the backend's actual atomic/transaction contract, not merely that two processes can connect to the same endpoint.
 
-## 15. Chọn cấu trúc theo yêu cầu triển khai
+## 15. Choosing Structures Based on Deployment Requirements
 
-| Yêu cầu | Lựa chọn phù hợp |
+| Requirement | Suitable choice |
 | --- | --- |
-| Một tiến trình, dữ liệu tạm, nhiều thread | Map adapter mặc định với `ConcurrentHashMap`. |
-| Một JVM, cần thao tác atomic theo key | Dùng Map operation atomic nếu truy cập được và phù hợp; nếu qua repository/template, mở rộng adapter/API khi cần. |
-| Nhiều thread cùng cập nhật entity phức tạp | Dùng version/CAS/lock trong phạm vi được hỗ trợ; tránh read-modify-write không bảo vệ. |
-| Nhiều JVM cần cùng dữ liệu | Backend dùng chung như Redis hoặc database phù hợp. |
-| Cần transaction nhiều key hoặc rollback | Chọn backend và adapter có transaction semantics đáp ứng yêu cầu. |
-| Cần dữ liệu tồn tại qua restart | Backend có persistence và quy trình backup/restore. |
-| Cần thứ tự duyệt cụ thể | Chọn Map/query engine có sort phù hợp, đồng thời đánh giá thread-safety của Map type. |
+| Single process, temporary data, multiple threads | Default Map adapter with `ConcurrentHashMap`. |
+| Single JVM, per-key atomic operations needed | Use atomic Map operations if accessible and appropriate; if going through repositories/templates, extend the adapter/API when needed. |
+| Multiple threads concurrently updating complex entities | Use versioning/CAS/locks within supported scope; avoid unprotected read-modify-write. |
+| Multiple JVMs needing the same data | Shared backend such as Redis or an appropriate database. |
+| Multi-key transactions or rollback needed | Choose a backend and adapter with transaction semantics meeting the requirements. |
+| Data must survive restarts | Backend with persistence and backup/restore procedures. |
+| Specific iteration order needed | Choose a Map/query engine with appropriate sorting while evaluating the Map type's thread safety. |
 
-## 16. Checklist đánh giá concurrency
+## 16. Concurrency Evaluation Checklist
 
-- Xác định ứng dụng chạy một JVM hay nhiều instance.
-- Kiểm tra `MapKeyValueAdapter` đang dùng `ConcurrentHashMap` hay Map type tùy chỉnh.
-- Nếu dùng `KeySpaceStore`, bảo đảm store và Map của từng keyspace đều thread-safe.
-- Phân biệt atomic thao tác một key với atomic chuỗi đọc-sửa-ghi.
-- Xác định chính sách khi nhiều thread ghi cùng ID: last-writer-wins, reject, version check hay merge.
-- Không coi iterator, query hoặc count đồng thời là snapshot chính xác.
-- Không suy ra transaction/rollback từ `ConcurrentHashMap` hoặc `@Transactional` đơn thuần.
-- Không dùng lock cục bộ để bảo vệ dữ liệu giữa nhiều JVM.
-- Chọn backend dùng chung khi nhiều instance cần nhìn cùng dữ liệu.
-- Kiểm tra atomic operation, transaction, persistence và consistency theo contract của backend.
-- Viết test đồng thời trong JVM và test riêng cho nhiều process khi triển khai phân tán.
+- Determine whether the application runs in one JVM or multiple instances.
+- Check whether `MapKeyValueAdapter` uses `ConcurrentHashMap` or a custom Map type.
+- If using `KeySpaceStore`, ensure both the store and each keyspace's Map are thread-safe.
+- Distinguish single-key atomicity from read-modify-write sequence atomicity.
+- Define the policy when multiple threads write the same ID: last-writer-wins, reject, version check, or merge.
+- Do not treat concurrent iterators, queries, or counts as exact snapshots.
+- Do not infer transactions/rollback solely from `ConcurrentHashMap` or `@Transactional`.
+- Do not use local locks to protect data across multiple JVMs.
+- Choose a shared backend when multiple instances need to see the same data.
+- Verify atomic operations, transactions, persistence, and consistency per the backend's contract.
+- Write in-JVM concurrency tests and separate multi-process tests for distributed deployments.
 
-`ConcurrentHashMap` giúp Map adapter phục vụ nhiều thread trong cùng JVM ở mức collection và thao tác theo key. Ứng dụng vẫn phải thiết kế riêng cho các chuỗi thao tác nghiệp vụ, cập nhật đồng thời và truy vấn trên dữ liệu đang thay đổi. Khi chạy nhiều tiến trình, Map trong bộ nhớ không tạo ra dữ liệu dùng chung; cần chuyển sang backend chia sẻ và dựa trên các bảo đảm concurrency thực tế của backend đó.
+`ConcurrentHashMap` enables the Map adapter to serve multiple threads in the same JVM at the collection and per-key operation level. Applications still need dedicated design for business operation sequences, concurrent updates, and queries over changing data. When running multiple processes, in-memory Maps do not create shared data; move to a shared backend and rely on that backend's actual concurrency guarantees.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Data KeyValue — Template API và ảnh hưởng của cấu trúc adapter tới multi-threading](https://docs.spring.io/spring-data/keyvalue/reference/keyvalue/template.html)
+- [Spring Data KeyValue — Template API and Adapter Structure Impact on Multi-Threading](https://docs.spring.io/spring-data/keyvalue/reference/keyvalue/template.html)
 - [Spring Data KeyValue — `MapKeyValueAdapter` API](https://docs.spring.io/spring-data/keyvalue/reference/api/java/org/springframework/data/map/MapKeyValueAdapter.html)
 - [Spring Data KeyValue — `KeySpaceStore` API](https://docs.spring.io/spring-data/keyvalue/reference/api/java/org/springframework/data/map/KeySpaceStore.html)
 - [Spring Data KeyValue — `KeyValueAdapter` API](https://docs.spring.io/spring-data/keyvalue/reference/api/java/org/springframework/data/keyvalue/core/KeyValueAdapter.html)

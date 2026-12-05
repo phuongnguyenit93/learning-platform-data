@@ -1,28 +1,28 @@
-# Assembler cho item
+# Assembler for Items
 
-Trong Spring HATEOAS, item assembler chuyển một đối tượng nghiệp vụ thành representation của một tài nguyên đơn lẻ. Assembler chịu trách nhiệm chọn dữ liệu công khai cho client, tạo các liên kết hypermedia và quyết định liên kết hành động nào được công bố theo trạng thái tài nguyên.
+In Spring HATEOAS, an item assembler converts a business object into the representation of a single resource. The assembler is responsible for selecting the public data for clients, building hypermedia links, and deciding which action links to expose based on resource state.
 
-`RepresentationModelAssembler<T, D>` là abstraction thường dùng cho công việc này. `T` là kiểu đối tượng nguồn, thường là domain object; `D` là kiểu representation đích, chẳng hạn `EntityModel<ProductResponse>` hoặc một lớp riêng kế thừa `RepresentationModel`. Phương thức `toModel(T)` thực hiện chuyển đổi một item. Controller gọi assembler rồi trả representation cho Spring MVC để tuần tự hóa thành HAL hoặc media type hypermedia đã cấu hình.
+`RepresentationModelAssembler<T, D>` is the common abstraction for this job. `T` is the source object type, usually a domain object; `D` is the target representation type, such as `EntityModel<ProductResponse>` or a custom class extending `RepresentationModel`. The `toModel(T)` method performs single-item conversion. The controller calls the assembler and returns the representation to Spring MVC for serialization into HAL or the configured hypermedia media type.
 
-## Item assembler giải quyết vấn đề gì?
+## What Problem Does an Item Assembler Solve?
 
-Nếu mỗi controller tự chuyển đổi domain object, chọn trường dữ liệu và tạo link, logic biểu diễn sẽ bị lặp lại ở nhiều endpoint. Khi API đổi tên trường, thêm quan hệ hoặc thay đổi điều kiện xuất hiện của action link, nhóm phát triển phải sửa nhiều nơi và dễ tạo response không nhất quán.
+If each controller converts domain objects, selects fields, and builds links on its own, representation logic becomes duplicated across multiple endpoints. When the API renames a field, adds a relationship, or changes the condition for an action link, the team has to edit multiple places and risks producing inconsistent responses.
 
-Item assembler gom những quyết định liên quan tới một loại tài nguyên vào một thành phần:
+An item assembler gathers decisions related to a single resource type into one component:
 
-- Chuyển domain object thành DTO hoặc representation model.
-- Tạo `self` link để client nhận diện tài nguyên hiện tại.
-- Thêm link tới tài nguyên liên quan như `customer`, `category` hoặc `reviews`.
-- Công bố action link như `activate`, `cancel` hoặc `archive` khi trạng thái và quyền hiện tại cho phép.
-- Giữ cách biểu diễn giống nhau dù item được trả từ endpoint chi tiết, tìm kiếm hay collection.
+- Converts the domain object into a DTO or representation model.
+- Creates a `self` link so clients can identify the current resource.
+- Adds links to related resources such as `customer`, `category`, or `reviews`.
+- Exposes action links such as `activate`, `cancel`, or `archive` when the current state and permissions allow.
+- Keeps the representation consistent whether the item is returned from a detail, search, or collection endpoint.
 
-Ví dụ, nhiều endpoint có thể trả một sản phẩm. Tất cả nên sử dụng cùng một quy tắc tạo `ProductResponse`, `self`, `category` và `activate` thay vì mỗi controller tự xây dựng response.
+For example, multiple endpoints may return a product. All of them should use the same rules to build `ProductResponse`, `self`, `category`, and `activate` instead of each controller assembling the response separately.
 
-## Phân biệt domain object và representation
+## Distinguishing Domain Objects and Representations
 
-Domain object phục vụ quy tắc nghiệp vụ và lưu trữ. Representation phục vụ hợp đồng HTTP mà client nhìn thấy. Hai cấu trúc này có thể khác nhau.
+A domain object serves business rules and persistence. A representation serves the HTTP contract that clients see. These two structures can differ.
 
-Ví dụ domain object:
+Domain object example:
 
 ```java
 import java.math.BigDecimal;
@@ -50,7 +50,7 @@ public class Product {
 }
 ```
 
-API có thể chỉ công bố ID, tên, giá và trạng thái. Mã nhà cung cấp nội bộ không cần xuất hiện trong response. Tạo DTO riêng để xác định rõ nội dung công khai:
+The API might only expose the ID, name, price, and status. The internal supplier code does not need to appear in the response. Create a dedicated DTO to clearly define the public content:
 
 ```java
 import java.math.BigDecimal;
@@ -64,11 +64,11 @@ public record ProductResponse(
 ) {}
 ```
 
-Assembler sẽ chuyển `Product` thành `ProductResponse` rồi bọc trong `EntityModel<ProductResponse>`. Cách tách này tránh vô tình công bố trường nội bộ hoặc làm response phụ thuộc vào cấu trúc entity persistence.
+The assembler converts `Product` into `ProductResponse` and wraps it in `EntityModel<ProductResponse>`. This separation avoids accidentally exposing internal fields or coupling the response to the persistence entity structure.
 
-## Cài đặt RepresentationModelAssembler
+## Implementing RepresentationModelAssembler
 
-Interface `RepresentationModelAssembler<T, D>` nằm trong package `org.springframework.hateoas.server`. Với một sản phẩm, có thể cài đặt như sau:
+The `RepresentationModelAssembler<T, D>` interface is in the `org.springframework.hateoas.server` package. For a product, it can be implemented as follows:
 
 ```java
 import java.util.UUID;
@@ -106,21 +106,21 @@ public class ProductModelAssembler
 }
 ```
 
-Trong ví dụ:
+In this example:
 
-- `Product` là kiểu nguồn `T`.
-- `EntityModel<ProductResponse>` là kiểu đích `D`.
-- `toModel(...)` chuyển đổi một sản phẩm thành content và các link.
-- `linkTo(methodOn(...))` tạo URI từ mapping controller, không cần nối chuỗi URL bằng ID.
-- `withSelfRel()` gắn quan hệ chuẩn `self`; `withRel("products")` gắn quan hệ tới collection.
+- `Product` is the source type `T`.
+- `EntityModel<ProductResponse>` is the target type `D`.
+- `toModel(...)` converts one product into content and links.
+- `linkTo(methodOn(...))` builds URIs from controller mappings, eliminating manual URL string concatenation with IDs.
+- `withSelfRel()` attaches the standard `self` relation; `withRel("products")` attaches the relation to the collection.
 
-`@Component` đăng ký assembler để controller có thể nhận qua constructor injection. Assembler không truy vấn database và không thực thi thao tác nghiệp vụ; nó nhận object đã được service lấy ra và định nghĩa cách biểu diễn object đó.
+`@Component` registers the assembler so controllers can receive it via constructor injection. The assembler does not query the database or execute business operations; it receives an object already retrieved by the service and defines how to represent it.
 
-## Thêm link theo trạng thái của item
+## Adding Links Based on Item State
 
-Một item có thể có các khả năng khác nhau tùy trạng thái. Ví dụ, sản phẩm ở trạng thái `DRAFT` có thể được kích hoạt; sản phẩm đã `ACTIVE` không còn khả năng đó.
+An item can have different capabilities depending on its state. For instance, a product in `DRAFT` status can be activated; an already `ACTIVE` product no longer has that capability.
 
-Thêm action link vào assembler:
+Add the action link in the assembler:
 
 ```java
 if (product.canBeActivated()) {
@@ -129,7 +129,7 @@ if (product.canBeActivated()) {
 }
 ```
 
-Khi đó assembler hoàn chỉnh có thể tạo link liên quan và action link:
+The complete assembler can then create both related links and action links:
 
 ```java
 if (product.getCategoryId() != null) {
@@ -143,13 +143,13 @@ if (product.canBeActivated()) {
 }
 ```
 
-Client có thể kiểm tra quan hệ `activate` để quyết định có hiển thị hành động kích hoạt hay không. Sự vắng mặt của link có nghĩa server hiện không công bố khả năng đó trong representation. Tuy nhiên, endpoint `activate` vẫn phải xác thực quyền và kiểm tra trạng thái khi nhận request vì trạng thái có thể thay đổi sau lúc response được tạo.
+Clients can check the `activate` relation to decide whether to display the activation action. The absence of the link means the server is not currently advertising that capability in the representation. However, the `activate` endpoint must still authorize permissions and validate state when receiving a request because the state can change after the response was generated.
 
-Không nên thêm mọi action link vào mọi item rồi để client tự đoán thao tác hợp lệ. Điều kiện tạo link nên dựa trên quy tắc nghiệp vụ rõ ràng; nếu khả năng còn phụ thuộc quyền người dùng, service hoặc authorization layer cần cung cấp thông tin phù hợp cho assembler.
+Do not add every action link to every item and let the client guess which operations are valid. Link creation conditions should be based on clear business rules; if capability also depends on user permissions, the service or authorization layer should provide the appropriate information to the assembler.
 
-## Dùng item assembler trong controller
+## Using the Item Assembler in a Controller
 
-Controller nhận service và assembler qua constructor. Endpoint chi tiết lấy domain object từ service, sau đó chuyển thành representation:
+The controller receives the service and assembler through its constructor. The detail endpoint fetches the domain object from the service, then converts it into a representation:
 
 ```java
 import java.util.UUID;
@@ -199,15 +199,15 @@ public class ProductController {
 }
 ```
 
-Controller điều phối HTTP và truy xuất dữ liệu; assembler định nghĩa representation. Nếu cần thay đổi trường JSON hoặc relation của sản phẩm, có thể tập trung thay đổi trong DTO và assembler mà không làm controller phình to.
+The controller coordinates HTTP and data retrieval; the assembler defines the representation. If you need to change JSON fields or product relations, you can centralize changes in the DTO and assembler without bloating the controller.
 
-Một item assembler cũng có thể được dùng trong endpoint khác trả cùng loại tài nguyên, chẳng hạn kết quả tìm kiếm một sản phẩm theo SKU hoặc một endpoint lấy sản phẩm nổi bật. Điều kiện là các endpoint đó muốn công bố cùng hợp đồng representation. Nếu một endpoint thực sự có ngữ nghĩa khác, hãy tạo representation/assembler riêng thay vì thêm nhiều nhánh khó hiểu vào một assembler chung.
+An item assembler can also be used in other endpoints returning the same resource type, such as looking up a single product by SKU or an endpoint returning featured products. The condition is that those endpoints want to expose the same representation contract. If an endpoint truly has different semantics, create a separate representation/assembler instead of adding confusing branches to a shared assembler.
 
-## Tái sử dụng item assembler khi tạo collection
+## Reusing the Item Assembler When Building Collections
 
-Item assembler tập trung chuyển đổi một item. `RepresentationModelAssembler` cũng cung cấp phương thức mặc định `toCollectionModel(Iterable)` để áp dụng cùng quy tắc cho nhiều item và bọc kết quả trong `CollectionModel`.
+The item assembler focuses on converting a single item. `RepresentationModelAssembler` also provides a default `toCollectionModel(Iterable)` method to apply the same rule to multiple items and wrap the result in a `CollectionModel`.
 
-Ví dụ:
+Example:
 
 ```java
 import org.springframework.hateoas.CollectionModel;
@@ -224,20 +224,20 @@ public CollectionModel<EntityModel<ProductResponse>> all() {
 }
 ```
 
-Mỗi phần tử được chuyển qua `toModel(...)`, vì vậy các link `self`, `category` và `activate` vẫn được tạo theo cùng quy tắc. Link `self` được thêm sau đó thuộc cấp collection, trỏ tới danh sách sản phẩm.
+Each element is converted via `toModel(...)`, so `self`, `category`, and `activate` links are still created by the same rules. The `self` link added afterwards belongs to the collection level, pointing to the product list.
 
-Phân biệt hai cấp:
+Distinguish the two levels:
 
-| Cấp | Link `self` trỏ tới | Ai tạo |
+| Level | `self` link points to | Created by |
 |---|---|---|
-| Item | Một sản phẩm cụ thể | `toModel(Product)` |
-| Collection | Danh sách sản phẩm | Controller hoặc logic tạo collection |
+| Item | A specific product | `toModel(Product)` |
+| Collection | The product list | Controller or collection-building logic |
 
-Khi collection cần phân trang, có thể dùng `PagedResourcesAssembler` để tạo `PagedModel`; item assembler vẫn chịu trách nhiệm biểu diễn từng phần tử.
+When the collection needs pagination, `PagedResourcesAssembler` can be used to create a `PagedModel`; the item assembler remains responsible for representing each element.
 
-## Kiểm thử item assembler
+## Testing the Item Assembler
 
-Unit test có thể xác nhận content và các relation của một item. Ví dụ dùng JUnit:
+Unit tests can verify the content and relations of an item. Example using JUnit:
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -266,9 +266,9 @@ class ProductModelAssemblerTest {
 }
 ```
 
-`ProductFixtures.draftProduct()` đại diện cho factory tạo dữ liệu test trong dự án. Vì assembler sử dụng `WebMvcLinkBuilder`, unit test gọi trực tiếp `toModel(...)` cần có request context phù hợp hoặc dùng cấu hình test của Spring. Một cách đơn giản để xác nhận mapping và URI thực tế là kiểm thử endpoint bằng MockMvc.
+`ProductFixtures.draftProduct()` represents a test data factory in the project. Because the assembler uses `WebMvcLinkBuilder`, unit tests calling `toModel(...)` directly need an appropriate request context or Spring test configuration. A straightforward way to verify actual mappings and URIs is testing the endpoint with MockMvc.
 
-Kiểm thử điều kiện action link:
+Testing action link conditions:
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -301,11 +301,11 @@ class ProductActionLinkTest {
 }
 ```
 
-Các test này bảo vệ quy tắc biểu diễn theo trạng thái. Cần có thêm kiểm thử controller để xác nhận JSON và `href` cuối cùng được tạo đúng.
+These tests protect state-based representation rules. Additional controller tests are needed to verify that the final JSON and `href` values are generated properly.
 
-## Kiểm thử item response qua MockMvc
+## Testing the Item Response with MockMvc
 
-Kiểm thử tích hợp gọi endpoint như client và xác nhận content cùng `_links`:
+Integration tests call the endpoint like a client and verify the content along with `_links`:
 
 ```java
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -324,43 +324,43 @@ mockMvc.perform(get("/api/products/{id}", productId)
     .andExpect(jsonPath("$._links.products.href").exists());
 ```
 
-Với sản phẩm nháp, kiểm tra `activate` xuất hiện; với sản phẩm đã kích hoạt, kiểm tra link này không tồn tại. Những assertion theo relation giúp phát hiện lỗi trong assembler trước khi client bị ảnh hưởng.
+For a draft product, verify that `activate` is present; for an active product, verify that this link does not exist. Relation-based assertions help catch assembler bugs before clients are affected.
 
-## Khi nào nên tạo assembler riêng?
+## When Should You Create a Dedicated Assembler?
 
-Một assembler thường phù hợp với một loại representation và một tập quy tắc liên kết ổn định. Có thể tạo assembler riêng khi:
+An assembler typically fits one representation type and a stable set of linking rules. Create a dedicated assembler when:
 
-- Nhiều endpoint trả cùng loại tài nguyên và cần cùng representation.
-- Việc chuyển đổi domain object sang DTO và thêm link có đủ logic để tách khỏi controller.
-- Nhiều controller hoặc workflow cần tái sử dụng cách biểu diễn một item.
-- Cần kiểm thử độc lập quy tắc tạo link theo trạng thái.
+- Multiple endpoints return the same resource type and need the same representation.
+- Converting the domain object to a DTO and adding links has enough logic to separate from the controller.
+- Multiple controllers or workflows need to reuse a single item representation.
+- You need to independently test state-driven link generation rules.
 
-Không nhất thiết phải tạo assembler cho mọi DTO đơn giản. Nếu endpoint chỉ trả một response nhỏ, không có link và không có logic chuyển đổi dùng lại, việc tạo thêm abstraction có thể làm code khó theo dõi hơn. Hãy tách assembler khi nó tạo ra một ranh giới biểu diễn rõ ràng hoặc giúp tái sử dụng thực tế.
+It is not strictly necessary to create an assembler for every simple DTO. If an endpoint only returns a small response without links and without reusable conversion logic, adding another abstraction can make code harder to follow. Extract an assembler when it establishes a clear representation boundary or enables practical reuse.
 
-## Những lỗi thường gặp
+## Common Pitfalls
 
-| Lỗi | Hệ quả | Cách xử lý |
+| Mistake | Consequence | Solution |
 |---|---|---|
-| Đặt logic tạo link trong nhiều controller | Response cùng loại tài nguyên không nhất quán | Tập trung vào item assembler |
-| Trả trực tiếp entity persistence | Có thể lộ trường nội bộ hoặc quan hệ không mong muốn | Chuyển sang DTO/representation riêng |
-| Nối chuỗi URL thủ công | Link dễ sai khi mapping đổi | Dùng `linkTo(methodOn(...))` |
-| Để assembler truy vấn database | Khó kiểm soát hiệu năng và trách nhiệm | Lấy dữ liệu qua service trước khi gọi assembler |
-| Thêm action link không theo trạng thái | Client thấy thao tác không phù hợp | Kiểm tra quy tắc nghiệp vụ trước khi thêm link |
-| Xem link là cơ chế bảo mật | Request trực tiếp có thể bỏ qua giao diện client | Kiểm tra quyền tại endpoint/service |
-| Dùng assembler item để tạo link collection | `self` có thể trỏ sai cấp tài nguyên | Thêm link collection ở cấp `CollectionModel` |
-| Viết assembler quá tổng quát | Nhiều nhánh điều kiện khó hiểu | Tách representation khi ngữ nghĩa khác nhau |
+| Putting link-creation logic in multiple controllers | Responses for the same resource type become inconsistent | Centralize in an item assembler |
+| Returning persistence entities directly | Can expose internal fields or unwanted relationships | Map to a dedicated DTO/representation |
+| Manually concatenating URL strings | Links easily break when mappings change | Use `linkTo(methodOn(...))` |
+| Having the assembler query the database | Hard to control performance and responsibilities | Load data via the service before calling the assembler |
+| Adding action links regardless of state | Clients see invalid operations | Check business rules before adding links |
+| Treating links as a security mechanism | Direct requests can bypass the client UI | Enforce authorization at the endpoint/service |
+| Using the item assembler to create collection links | `self` may point to the wrong resource level | Add collection links at the `CollectionModel` level |
+| Writing an overly generic assembler | Many confusing conditional branches | Split representations when semantics differ |
 
-## Quy trình xây dựng item assembler
+## Workflow for Building an Item Assembler
 
-1. Xác định domain object nguồn và các trường API được phép công bố.
-2. Tạo DTO hoặc representation model cho một item.
-3. Cài đặt `RepresentationModelAssembler<T, D>` và viết `toModel(T)`.
-4. Tạo `self` link từ mapping controller bằng `linkTo(methodOn(...))`.
-5. Thêm các link tới tài nguyên liên quan và action link theo trạng thái/quyền.
-6. Inject assembler vào controller và trả representation thay vì tự dựng link ở từng endpoint.
-7. Dùng `toCollectionModel(...)` khi cần tái sử dụng quy tắc item trong collection.
-8. Kiểm thử content, relation, URI và điều kiện xuất hiện của action link.
+1. Identify the source domain object and the fields the API is allowed to expose.
+2. Create a DTO or representation model for one item.
+3. Implement `RepresentationModelAssembler<T, D>` and write `toModel(T)`.
+4. Build the `self` link from the controller mapping using `linkTo(methodOn(...))`.
+5. Add links to related resources and conditional action links based on state/permissions.
+6. Inject the assembler into the controller and return representations instead of building links in each endpoint.
+7. Use `toCollectionModel(...)` when reusing item rules in collections.
+8. Test content, relations, URIs, and action link visibility conditions.
 
-## Kết luận
+## Conclusion
 
-Item assembler chuyển một domain object thành representation hypermedia cho một tài nguyên đơn lẻ. `RepresentationModelAssembler<T, D>` giúp tách việc chọn content và tạo link khỏi controller; `toModel(...)` định nghĩa cách biểu diễn item, còn `toCollectionModel(...)` tái sử dụng quy tắc đó cho collection. Khi DTO chỉ công bố dữ liệu cần thiết, link được tạo từ controller mapping và action link phản ánh đúng trạng thái nghiệp vụ, API sẽ có response nhất quán và dễ kiểm thử hơn.
+An item assembler converts a domain object into a hypermedia representation for a single resource. `RepresentationModelAssembler<T, D>` separates content selection and link building from the controller; `toModel(...)` defines the item representation, while `toCollectionModel(...)` reuses those rules for collections. When the DTO exposes only necessary data, links are generated from controller mappings, and action links accurately reflect business state, the API produces consistent and more easily testable responses.

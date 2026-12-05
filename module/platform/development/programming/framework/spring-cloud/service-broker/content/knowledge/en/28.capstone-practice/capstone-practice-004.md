@@ -1,38 +1,38 @@
-# Chuyển cấp phát sang bất đồng bộ và lưu trạng thái bền vững
+# Moving Provisioning to Asynchronous Execution and Persisting State Durably
 
-## 1. Mục tiêu capstone
+## 1. Capstone Objectives
 
-Trong bài thực hành này, bạn sẽ nâng cấp một Spring Cloud Service Broker để cấp phát service instance theo mô hình bất đồng bộ của Open Service Broker API (OSB API). Thay vì giữ HTTP request mở trong suốt thời gian tạo tài nguyên, broker tiếp nhận request, lưu operation bền vững, trả `202 Accepted`, sau đó worker thực hiện công việc và nền tảng truy vấn trạng thái qua `last_operation`.
+In this hands-on exercise, you will upgrade a Spring Cloud Service Broker to provision service instances using the asynchronous model of the Open Service Broker API (OSB API). Instead of holding an HTTP request open for the entire duration of resource creation, the broker accepts the request, persists the operation durably, returns `202 Accepted`, and then a worker executes the job while the platform polls status via `last_operation`.
 
-Capstone mô phỏng một broker cung cấp managed PostgreSQL. Khi platform yêu cầu provision một instance, broker cần:
+The capstone simulates a broker offering managed PostgreSQL. When the platform requests provisioning an instance, the broker must:
 
-1. Xác thực và validate request OSB.
-2. Kiểm tra platform đã chấp nhận xử lý bất đồng bộ hay chưa.
-3. Tạo instance record, operation record và outbox event trong một transaction.
-4. Trả `202 Accepted` cùng operation ID sau khi transaction commit.
-5. Đưa công việc tới worker qua durable queue/outbox publisher.
-6. Worker claim operation, gọi provider adapter và lưu tiến độ.
-7. Endpoint `last_operation` đọc trạng thái từ database dùng chung.
-8. Khôi phục operation sau restart mà không tạo database trùng.
+1. Authenticate and validate the OSB request.
+2. Check whether the platform accepts asynchronous processing.
+3. Create the instance record, operation record, and outbox event in a single transaction.
+4. Return `202 Accepted` along with the operation ID after the transaction commits.
+5. Dispatch the work to a worker via a durable queue/outbox publisher.
+6. Have the worker claim the operation, call the provider adapter, and persist progress.
+7. Serve the `last_operation` endpoint by reading state from a shared database.
+8. Recover operations after a restart without creating duplicate databases.
 
-Đây là bài thực hành tổng hợp của module `SPRING_CLOUD_SERVICE_BROKER`: kết hợp OSB API, Spring Cloud Open Service Broker, reactive service layer, database persistence, asynchronous processing, idempotency, bảo mật và vận hành nhiều replica.
+This is a comprehensive exercise for the `SPRING_CLOUD_SERVICE_BROKER` module: combining the OSB API, Spring Cloud Open Service Broker, a reactive service layer, database persistence, asynchronous processing, idempotency, security, and multi-replica operations.
 
-<badge color="success">Kết quả cần đạt</badge>
+<badge color="success">Target Outcome</badge>
 
-Một request provision có thể trả `202` nhanh, tiếp tục xử lý ở background, được polling đến `succeeded` hoặc `failed`, và vẫn phục hồi chính xác khi broker hoặc worker restart.
+A provision request can return `202` quickly, continue processing in the background, be polled until `succeeded` or `failed`, and still recover accurately when the broker or worker restarts.
 
-## 2. Bối cảnh và phạm vi bài toán
+## 2. Context and Problem Scope
 
-Giả sử platform gửi yêu cầu tạo PostgreSQL database với service ID `managed-postgresql` và plan ID `standard`. Provider có thể mất từ vài giây đến vài phút để tạo database và cấu hình user.
+Suppose the platform sends a request to create a PostgreSQL database with service ID `managed-postgresql` and plan ID `standard`. The provider may take anywhere from several seconds to several minutes to create the database and configure users.
 
-Broker không nên giữ HTTP connection mở trong toàn bộ thời gian đó. Nó cần tách hai khái niệm:
+The broker should not hold the HTTP connection open for that entire period. It needs to separate two concepts:
 
-- **Request được tiếp nhận:** broker đã validate, persist operation và cam kết theo dõi công việc.
-- **Provisioning hoàn tất:** provider đã tạo tài nguyên, broker đã lưu mapping và instance có thể được sử dụng.
+- **Request accepted:** the broker has validated, persisted the operation, and committed to tracking the work.
+- **Provisioning completed:** the provider has created the resource, the broker has saved the mapping, and the instance is ready for use.
 
-`202 Accepted` chỉ biểu thị request đã được tiếp nhận để xử lý bất đồng bộ. Nó không có nghĩa database đã sẵn sàng.
+`202 Accepted` only indicates that the request has been accepted for asynchronous processing. It does not mean the database is ready yet.
 
-### 2.1. Luồng tổng quan
+### 2.1. Overall Flow
 
 ```mermaid
 sequenceDiagram
@@ -63,22 +63,22 @@ sequenceDiagram
     API-->>P: 200 state=succeeded
 ```
 
-### 2.2. Những gì cần hoàn thành
+### 2.2. Deliverables
 
-- OSB provisioning endpoint hỗ trợ async theo `accepts_incomplete`.
-- Operation store dùng database, không dùng `Map` trong process làm nguồn trạng thái.
-- Transactional outbox bảo đảm operation và yêu cầu dispatch được ghi cùng transaction.
-- Worker có claim/lease và cơ chế chống ghi đè từ worker cũ.
-- Provider adapter dùng idempotency key hoặc cơ chế tra cứu resource để tránh tạo trùng.
-- `last_operation` đọc được operation từ bất kỳ replica nào.
-- Có recovery job xử lý operation bị kẹt sau restart.
-- Có integration test cho success, failure, retry, restart và concurrency.
+- OSB provisioning endpoint supports async according to `accepts_incomplete`.
+- Operation store uses a database, never an in-process `Map` as the source of state.
+- Transactional outbox ensures the operation and dispatch request are written in the same transaction.
+- Workers have claim/lease and protection against overwrites from stale workers.
+- Provider adapter uses an idempotency key or resource lookup mechanism to prevent duplicate creation.
+- `last_operation` can read the operation from any replica.
+- A recovery job handles operations stuck after a restart.
+- Integration tests cover success, failure, retry, restart, and concurrency.
 
-## 3. Hợp đồng OSB API cần triển khai
+## 3. OSB API Contract to Implement
 
-### 3.1. Provision request
+### 3.1. Provision Request
 
-Platform gọi:
+The platform calls:
 
 ```http
 PUT /v2/service_instances/inst-1001?accepts_incomplete=true HTTP/1.1
@@ -100,11 +100,11 @@ Content-Type: application/json
 }
 ```
 
-`accepts_incomplete=true` cho biết platform chấp nhận xử lý bất đồng bộ. Broker cần kiểm tra service/plan, parameters, quyền caller và idempotency trước khi tạo operation.
+`accepts_incomplete=true` indicates that the platform accepts asynchronous processing. The broker must verify service/plan, parameters, caller permissions, and idempotency before creating an operation.
 
-### 3.2. Response khi tiếp nhận thành công
+### 3.2. Response When Accepted Successfully
 
-Broker trả `202 Accepted`:
+The broker returns `202 Accepted`:
 
 ```http
 HTTP/1.1 202 Accepted
@@ -115,15 +115,15 @@ Content-Type: application/json
 }
 ```
 
-Operation ID là mã ổn định để platform poll đúng lần xử lý. Broker phải lưu operation trước khi trả response. Nếu trả `202` nhưng không có operation record bền vững, platform có thể không bao giờ tra được kết quả sau khi process restart.
+The operation ID is a stable identifier for the platform to poll that specific execution. The broker must persist the operation before returning the response. Returning `202` without a durable operation record could leave the platform unable to ever look up the outcome after a process restart.
 
-### 3.3. Khi platform không chấp nhận async
+### 3.3. When the Platform Does Not Accept Async
 
-Nếu request không gửi `accepts_incomplete=true` và broker không thể hoàn tất đồng bộ, broker phải trả lỗi `422 Unprocessable Entity` với error `AsyncRequired` theo OSB contract. Không được lặng lẽ enqueue một operation nền rồi trả `202` khi client chưa chấp nhận async.
+If the request does not send `accepts_incomplete=true` and the broker cannot complete synchronously, the broker must return `422 Unprocessable Entity` with error `AsyncRequired` per the OSB contract. Never silently enqueue a background operation and return `202` when the client has not accepted async.
 
-### 3.4. Poll last operation
+### 3.4. Poll Last Operation
 
-Platform gọi:
+The platform calls:
 
 ```http
 GET /v2/service_instances/inst-1001/last_operation?service_id=managed-postgresql&plan_id=standard&operation=op-provision-inst-1001-01 HTTP/1.1
@@ -132,50 +132,50 @@ X-Broker-API-Version: 2.17
 Accept: application/json
 ```
 
-Khi đang chạy:
+While running:
 
 ```json
 {
   "state": "in progress",
-  "description": "Đang tạo PostgreSQL database"
+  "description": "Creating PostgreSQL database"
 }
 ```
 
-Khi hoàn tất:
+When completed:
 
 ```json
 {
   "state": "succeeded",
-  "description": "PostgreSQL database đã sẵn sàng"
+  "description": "PostgreSQL database is ready"
 }
 ```
 
-Khi thất bại:
+When failed:
 
 ```json
 {
   "state": "failed",
-  "description": "Provider không thể tạo database theo cấu hình yêu cầu"
+  "description": "Provider could not create database with requested configuration"
 }
 ```
 
-Các state OSB cần trả là `in progress`, `succeeded` và `failed`. State nội bộ có thể chi tiết hơn, nhưng phải được ánh xạ nhất quán sang contract này.
+The OSB states to return are `in progress`, `succeeded`, and `failed`. Internal states can be more granular, but they must map consistently to this contract.
 
-## 4. Kiến trúc ứng dụng đề xuất
+## 4. Proposed Application Architecture
 
-Chia trách nhiệm theo các thành phần sau:
+Split responsibilities across the following components:
 
-| Thành phần | Trách nhiệm |
+| Component | Responsibility |
 |---|---|
-| OSB Controller / Spring Cloud endpoint | Nhận HTTP, xác thực, chuyển request model sang application command. |
-| `ProvisioningApplicationService` | Validate nghiệp vụ, idempotency, tạo instance/operation/outbox. |
-| `OperationRepository` | Đọc/ghi operation và thực hiện claim/lease/state transition. |
-| `OutboxRepository` | Lưu event cần dispatch trong cùng transaction với operation. |
-| `OutboxPublisher` | Publish event chưa gửi và đánh dấu đã publish sau acknowledgement. |
-| `ProvisionWorker` | Claim operation, điều phối các bước provision và cập nhật checkpoint. |
-| `PostgresProviderAdapter` | Gọi API provider, tạo database và truy vấn provider task. |
-| `LastOperationService` | Đọc operation bền vững và ánh xạ sang OSB response. |
-| `OperationRecoveryJob` | Tìm operation bị kẹt, lease hết hạn hoặc outbox chưa dispatch. |
+| OSB Controller / Spring Cloud endpoint | Receives HTTP, authenticates, translates request model to application command. |
+| `ProvisioningApplicationService` | Validates business rules, checks idempotency, creates instance/operation/outbox. |
+| `OperationRepository` | Reads/writes operations and handles claim/lease/state transitions. |
+| `OutboxRepository` | Stores events to dispatch within the same transaction as the operation. |
+| `OutboxPublisher` | Publishes unsent events and marks them published upon acknowledgement. |
+| `ProvisionWorker` | Claims operations, orchestrates provision steps, and updates checkpoints. |
+| `PostgresProviderAdapter` | Calls provider APIs, creates databases, and queries provider tasks. |
+| `LastOperationService` | Reads durable operations and maps them to OSB responses. |
+| `OperationRecoveryJob` | Finds stuck operations, expired leases, or undispatched outbox events. |
 
 ```mermaid
 flowchart TB
@@ -200,13 +200,13 @@ flowchart TB
     OSB --> Last --> Op
 ```
 
-Không giữ transaction database mở trong lúc gọi provider qua mạng. Transaction chỉ bao quanh việc persist/claim/checkpoint; provider call là một bước bên ngoài và phải có idempotency/reconciliation.
+Never hold a database transaction open while calling the provider over the network. Transactions should only wrap persisting/claiming/checkpointing; provider calls are an external step and must have idempotency/reconciliation.
 
-## 5. Thiết kế schema bền vững
+## 5. Durable Schema Design
 
-Schema dưới đây là một điểm khởi đầu cho PostgreSQL. Có thể điều chỉnh kiểu dữ liệu, index và naming theo hệ quản trị database của dự án.
+The schema below is a starting point for PostgreSQL. Data types, indexes, and naming can be adapted to your project's database management system.
 
-### 5.1. Bảng service instance
+### 5.1. Service Instance Table
 
 ```sql
 CREATE TABLE service_instance (
@@ -227,9 +227,9 @@ CREATE TABLE service_instance (
 );
 ```
 
-Khóa chính bao gồm `platform_id` để tránh va chạm nếu broker phục vụ nhiều platform và ID chỉ duy nhất trong từng platform. `request_fingerprint` giúp nhận diện request retry có nội dung tương đương hay request xung đột.
+The primary key includes `platform_id` to prevent collisions if the broker serves multiple platforms and IDs are unique only within each platform. `request_fingerprint` helps distinguish equivalent retry requests from conflicting requests.
 
-### 5.2. Bảng operation
+### 5.2. Operation Table
 
 ```sql
 CREATE TABLE broker_operation (
@@ -263,9 +263,9 @@ CREATE INDEX idx_operation_recovery
     ON broker_operation(state, next_attempt_at, lease_until);
 ```
 
-Không lưu password, access token hoặc private key trực tiếp trong operation. Nếu worker cần credential provider, hãy lưu reference tới secret manager hoặc encrypted credential store.
+Never store passwords, access tokens, or private keys directly in the operation record. If a worker needs provider credentials, store a reference to a secret manager or encrypted credential store.
 
-### 5.3. Bảng transactional outbox
+### 5.3. Transactional Outbox Table
 
 ```sql
 CREATE TABLE outbox_event (
@@ -282,11 +282,11 @@ CREATE INDEX idx_outbox_unpublished
     ON outbox_event(published_at, created_at);
 ```
 
-`aggregate_id` trong bài này là operation ID. Payload nên có version để worker đọc được event do phiên bản broker trước tạo. Không đặt secret vào payload queue/outbox.
+`aggregate_id` in this exercise is the operation ID. The payload should be versioned so workers can read events produced by an earlier broker version. Never place secrets in queue/outbox payloads.
 
-## 6. Định nghĩa state machine
+## 6. Defining the State Machine
 
-### 6.1. Operation state
+### 6.1. Operation State
 
 ```mermaid
 stateDiagram-v2
@@ -305,32 +305,32 @@ stateDiagram-v2
     FAILED --> [*]
 ```
 
-Ý nghĩa:
+Meanings:
 
-| State nội bộ | Ý nghĩa | OSB last-operation |
+| Internal State | Meaning | OSB last-operation |
 |---|---|---|
-| `PENDING` | Đã commit, chờ worker claim. | `in progress` |
-| `RUNNING` | Worker đang thực hiện một bước. | `in progress` |
-| `WAITING_PROVIDER` | Provider trả task ID; chờ provider hoàn tất. | `in progress` |
-| `RETRY_WAIT` | Lỗi tạm thời, chờ thời điểm retry. | `in progress` |
-| `RECONCILIATION_REQUIRED` | Kết quả provider chưa xác định; cần tra cứu trước khi tiếp tục. | `in progress` |
-| `SUCCEEDED` | Tất cả bước bắt buộc đã hoàn tất và persist. | `succeeded` |
-| `FAILED` | Operation thất bại cuối cùng hoặc đã cleanup theo policy. | `failed` |
+| `PENDING` | Committed, waiting for a worker to claim. | `in progress` |
+| `RUNNING` | Worker is executing a step. | `in progress` |
+| `WAITING_PROVIDER` | Provider returned a task ID; waiting for provider completion. | `in progress` |
+| `RETRY_WAIT` | Transient error, waiting for next retry time. | `in progress` |
+| `RECONCILIATION_REQUIRED` | Provider outcome undetermined; lookup required before continuing. | `in progress` |
+| `SUCCEEDED` | All required steps completed and persisted. | `succeeded` |
+| `FAILED` | Operation failed permanently or cleaned up per policy. | `failed` |
 
-Không chuyển sang `SUCCEEDED` chỉ vì provider trả HTTP 2xx ở bước đầu. Cần xác minh resource đã sẵn sàng và broker đã lưu provider resource ID/mapping.
+Do not transition to `SUCCEEDED` simply because the provider returned HTTP 2xx on the initial call. You must verify that the resource is ready and that the broker has persisted the provider resource ID/mapping.
 
-### 6.2. Instance state
+### 6.2. Instance State
 
 ```text
 REQUESTED -> PROVISIONING -> ACTIVE
                          -> FAILED
 ```
 
-Instance state mô tả vòng đời tài nguyên; operation state mô tả một lần thực hiện. Không gộp hai khái niệm này vào một cột duy nhất vì instance có thể có nhiều operation trong vòng đời như provision, update và deprovision.
+Instance state describes the lifecycle of the resource; operation state describes a single execution. Do not merge these two concepts into one column because an instance can undergo multiple operations during its lifetime, such as provision, update, and deprovision.
 
-## 7. Xử lý request trong application service
+## 7. Request Handling in the Application Service
 
-Controller Spring Cloud Open Service Broker gọi service interface tương ứng. Phần nghiệp vụ nên được đặt trong application service để có thể kiểm thử độc lập.
+The Spring Cloud Open Service Broker controller invokes the corresponding service interface. Business logic should live in the application service so it can be tested independently.
 
 Pseudocode:
 
@@ -350,24 +350,24 @@ public Mono<AcceptedOperation> acceptProvision(ProvisioningCommand command) {
 }
 ```
 
-Đây là skeleton minh họa, cần điều chỉnh cách xử lý `switchIfEmpty`, transaction operator và duplicate race theo repository thực tế. Unique constraint trong database vẫn là hàng rào cuối cùng khi hai request đồng thời cùng kiểm tra “chưa tồn tại”.
+This is an illustrative skeleton; handling of `switchIfEmpty`, the transaction operator, and duplicate races must be adapted to your actual repository implementation. Database unique constraints remain the final safeguard when two concurrent requests both observe "not found".
 
-Trình tự bắt buộc:
+Mandatory sequence:
 
-1. Chuẩn hóa request và tính fingerprint.
-2. Kiểm tra service ID, plan ID, parameters và authorization.
-3. Tìm instance theo platform scope.
-4. Nếu đã tồn tại, so sánh fingerprint và áp dụng OSB idempotency semantics.
-5. Nếu chưa tồn tại, insert instance `PROVISIONING`.
-6. Insert operation `PENDING`.
-7. Insert outbox event trong cùng transaction.
-8. Commit rồi mới trả kết quả tiếp nhận.
+1. Canonicalize the request and compute the fingerprint.
+2. Validate service ID, plan ID, parameters, and authorization.
+3. Look up the instance within platform scope.
+4. If it already exists, compare fingerprints and apply OSB idempotency semantics.
+5. If it does not exist, insert the instance as `PROVISIONING`.
+6. Insert the operation as `PENDING`.
+7. Insert the outbox event in the same transaction.
+8. Commit before returning the acceptance response.
 
-Nếu insert instance gặp unique constraint do request cạnh tranh, đọc lại record đã thắng và xử lý như duplicate/conflict. Không bắt exception rồi tạo một instance khác bằng ID ngẫu nhiên.
+If inserting the instance hits a unique constraint violation due to a competing request, re-read the winning record and handle it as a duplicate/conflict. Never catch the exception and create another instance with a random ID.
 
-## 8. Kết nối với Spring Cloud Open Service Broker
+## 8. Connecting to Spring Cloud Open Service Broker
 
-Trong lớp adapter framework, triển khai `ServiceInstanceService` để nhận request provision và trả response theo OSB API. Method cụ thể thường có dạng reactive:
+In the framework adapter layer, implement `ServiceInstanceService` to receive provision requests and return responses per the OSB API. Concrete methods typically follow a reactive signature:
 
 ```java
 @Service
@@ -404,25 +404,25 @@ class BrokerServiceInstanceService implements ServiceInstanceService {
 }
 ```
 
-`AsyncAcceptancePolicy` và `AsyncRequiredException` là abstraction của ứng dụng trong ví dụ. Hãy ánh xạ chúng sang request accessor và exception/error mapping đúng với phiên bản Spring Cloud Open Service Broker đang dùng. Response builder ở framework cần được cấu hình để phát `202 Accepted`, cờ async và operation ID theo API version tương ứng.
+`AsyncAcceptancePolicy` and `AsyncRequiredException` are application-level abstractions in this example. Map them to the exact request accessors and exception/error mappings for your Spring Cloud Open Service Broker version. The framework's response builder must be configured to emit `202 Accepted`, the async flag, and the operation ID per the corresponding API version.
 
-Điểm quan trọng là service method chỉ persist và tiếp nhận operation; nó không chờ provider tạo xong database. Không gọi `.block()` hoặc `.subscribe()` bên trong service để chạy background task. Việc dispatch thuộc outbox/worker pipeline.
+The key point is that the service method only persists and accepts the operation; it does not wait for the provider to finish creating the database. Do not call `.block()` or `.subscribe()` inside the service to trigger background work. Dispatching belongs to the outbox/worker pipeline.
 
-## 9. Transactional outbox và dispatch worker
+## 9. Transactional Outbox and Worker Dispatch
 
-Nếu ứng dụng ghi operation và publish message bằng hai thao tác độc lập, có thể mất công việc khi process crash giữa hai thao tác. Outbox khắc phục vấn đề này bằng cách ghi operation và event dispatch trong cùng transaction database.
+If the application writes the operation and publishes a message in two separate operations, work can be lost if the process crashes in between. The outbox pattern solves this by writing the operation and the dispatch event in the same database transaction.
 
 Outbox publisher:
 
-1. Đọc một batch event chưa publish.
-2. Publish message chứa `event_id`, `operation_id` và `payload_version`.
-3. Chờ queue acknowledgement.
-4. Đánh dấu `published_at` và tăng attempt count.
-5. Nếu publisher crash trước bước 4, event có thể được gửi lại; worker phải xử lý idempotent.
+1. Read a batch of unpublished events.
+2. Publish a message containing `event_id`, `operation_id`, and `payload_version`.
+3. Wait for queue acknowledgement.
+4. Set `published_at` and increment the attempt count.
+5. If the publisher crashes before step 4, the event may be redelivered; workers must handle this idempotently.
 
-Không đánh dấu event đã publish trước khi queue nhận message. Không xóa event ngay sau publish; giữ lại theo retention để điều tra và đối soát.
+Never mark an event as published before the queue acknowledges receipt. Do not delete events immediately after publishing; keep them according to retention for investigation and reconciliation.
 
-Ví dụ message:
+Example message:
 
 ```json
 {
@@ -435,11 +435,11 @@ Ví dụ message:
 }
 ```
 
-Message không cần mang toàn bộ parameters nếu worker có thể đọc command đã persist từ database. Cách này giảm dữ liệu nhạy cảm trên queue và tránh payload lệch so với operation record.
+The message does not need to carry full parameters if the worker can read the persisted command from the database. This reduces sensitive data on the queue and prevents payload drift from the operation record.
 
-## 10. Worker claim operation an toàn
+## 10. Safe Worker Operation Claiming
 
-Worker nhận event không có nghĩa nó sở hữu operation. Nó phải claim operation trong database. Có thể dùng update có điều kiện:
+Receiving an event does not mean a worker owns the operation. It must claim the operation in the database. A conditional update can be used:
 
 ```sql
 UPDATE broker_operation
@@ -454,19 +454,19 @@ WHERE operation_id = :operation_id
   AND (lease_until IS NULL OR lease_until < CURRENT_TIMESTAMP);
 ```
 
-Chỉ worker có số row update bằng 1 mới được thực hiện bước tiếp theo. Nếu bằng 0, worker cần đọc lại operation: có thể operation đã được worker khác claim, đã hoàn tất hoặc chưa tới thời điểm retry.
+Only the worker whose update affects 1 row proceeds to the next step. If 0 rows are affected, the worker should re-read the operation: it may have been claimed by another worker, already completed, or not yet reached its retry time.
 
-Lease có thời hạn để operation không bị khóa vĩnh viễn khi process chết. Worker cần heartbeat/gia hạn lease trong lúc thực hiện. Nếu lease hết hạn và worker khác claim lại, `fencing_token` mới phải lớn hơn token cũ.
+Leases have a bounded duration so operations are not locked permanently when a process dies. Workers must heartbeat/renew their lease while working. If a lease expires and another worker reclaims it, the new `fencing_token` must be greater than the old token.
 
-Mọi cập nhật operation state cần kiểm tra `lease_owner` và `fencing_token`. Worker cũ không được ghi đè kết quả của worker mới sau khi lease đã bị thu hồi.
+Every operation state update must validate `lease_owner` and `fencing_token`. A stale worker must never overwrite a newer worker's results after losing its lease.
 
-Không giữ database row lock trong lúc gọi provider. Claim và checkpoint trong transaction ngắn; provider call chạy bên ngoài transaction.
+Never hold a database row lock while calling the provider. Claim and checkpoint in short transactions; run provider calls outside transactions.
 
-## 11. Provider adapter và idempotency
+## 11. Provider Adapter and Idempotency
 
-Provider adapter chịu trách nhiệm chuyển command nghiệp vụ thành request API của hệ thống cung cấp PostgreSQL.
+The provider adapter is responsible for translating business commands into API requests for the PostgreSQL provisioning system.
 
-Ví dụ abstraction:
+Example abstraction:
 
 ```java
 public interface DatabaseProvider {
@@ -478,37 +478,37 @@ public interface DatabaseProvider {
 }
 ```
 
-`idempotencyKey` nên ổn định theo operation, ví dụ operation ID. Nếu provider hỗ trợ idempotency key, retry cùng operation không tạo database mới. Nếu provider không hỗ trợ, broker cần gắn tag/metadata ownership và tra cứu resource trước khi gửi create lần nữa.
+`idempotencyKey` should be stable per operation, such as the operation ID. If the provider supports idempotency keys, retrying the same operation will not create a new database. If the provider does not support them, the broker must attach an ownership tag/metadata and look up existing resources before resending create.
 
-Kết quả provider có thể thuộc một trong các dạng:
+Provider outcomes generally fall into one of these categories:
 
-- **Completed:** database đã sẵn sàng và có resource ID.
-- **Accepted:** provider trả task ID; broker lưu task ID và chuyển operation sang `WAITING_PROVIDER`.
-- **Retryable failure:** timeout, rate limit hoặc lỗi tạm thời; lên lịch retry với backoff.
-- **Permanent failure:** quota/policy/parameters không hợp lệ; chuyển `FAILED` sau khi cleanup cần thiết.
-- **Unknown outcome:** request timeout nhưng không biết provider đã tạo resource hay chưa; chuyển `RECONCILIATION_REQUIRED` và tra cứu trước khi retry.
+- **Completed:** the database is ready and has a resource ID.
+- **Accepted:** the provider returns a task ID; the broker saves the task ID and transitions the operation to `WAITING_PROVIDER`.
+- **Retryable failure:** timeout, rate limit, or transient error; schedule a retry with backoff.
+- **Permanent failure:** invalid quota/policy/parameters; transition to `FAILED` after required cleanup.
+- **Unknown outcome:** request timed out and it is unclear whether the provider created the resource; transition to `RECONCILIATION_REQUIRED` and look up before retrying.
 
-Không coi mọi timeout là “provider chưa làm gì”. Đây là nguyên nhân phổ biến gây duplicate resource.
+Never assume every timeout means "the provider did nothing." That is a common cause of duplicate resources.
 
-## 12. Hoàn tất provisioning và cập nhật trạng thái
+## 12. Completing Provisioning and Updating State
 
-Khi provider báo database sẵn sàng, worker cần:
+When the provider reports the database is ready, the worker must:
 
-1. Xác minh provider task ở trạng thái terminal thành công.
-2. Lấy provider resource ID, endpoint và metadata cần thiết.
-3. Lưu provider resource mapping vào instance record.
-4. Cập nhật instance `ACTIVE`.
-5. Cập nhật operation `SUCCEEDED` và `completed_at`.
-6. Giải phóng lease.
-7. Ghi audit/metric theo operation ID.
+1. Verify that the provider task is in a terminal success state.
+2. Retrieve the provider resource ID, endpoint, and required metadata.
+3. Store the provider resource mapping in the instance record.
+4. Update the instance to `ACTIVE`.
+5. Update the operation to `SUCCEEDED` with `completed_at`.
+6. Release the lease.
+7. Record audit/metrics tagged with the operation ID.
 
-Các cập nhật database có liên quan nên được commit trong một transaction để tránh instance `ACTIVE` nhưng operation vẫn `RUNNING`, hoặc ngược lại. Nếu cần lưu dữ liệu provider qua nhiều bước, persist checkpoint sau mỗi side effect đã xác minh.
+Related database updates should be committed in a single transaction to avoid an `ACTIVE` instance paired with a `RUNNING` operation, or vice versa. If provider data must be persisted across multiple steps, commit checkpoints after each verified side effect.
 
-Khi provider task vẫn đang chạy, worker không cần giữ một thread chiếm dụng liên tục. Lưu `provider_task_id`, đặt `next_attempt_at` và kết thúc lượt xử lý. Scheduler/queue sẽ đưa operation trở lại khi đến thời điểm poll tiếp theo.
+While a provider task is still running, the worker does not need to keep a thread busy continuously. Save `provider_task_id`, set `next_attempt_at`, and end the current execution turn. A scheduler/queue will re-enqueue the operation when the next polling time arrives.
 
-## 13. Triển khai last_operation từ shared store
+## 13. Implementing last_operation from Shared Store
 
-Endpoint polling phải đọc operation bằng platform ID, instance ID và operation ID. Không đọc từ local cache làm nguồn chuẩn.
+The polling endpoint must look up the operation by platform ID, instance ID, and operation ID. Never read from a local cache as the source of truth.
 
 Pseudo implementation:
 
@@ -528,7 +528,7 @@ public Mono<LastOperationView> getLastOperation(
 }
 ```
 
-Đây là application-layer pseudocode; adapter framework sẽ ánh xạ sang request/response model last-operation tương ứng. Không trả operation của instance khác nếu caller đoán được operation ID. Cần xác minh platform scope và quyền truy cập.
+This is application-layer pseudocode; the framework adapter maps it to the corresponding last-operation request/response models. Never return another instance's operation if a caller guesses an operation ID. Platform scope and access permissions must be verified.
 
 Mapping:
 
@@ -542,55 +542,55 @@ Mapping:
 | `SUCCEEDED` | `succeeded` |
 | `FAILED` | `failed` |
 
-Description cần ngắn, ổn định và không chứa provider secret, SQL, stack trace hoặc thông tin nội bộ nhạy cảm.
+Descriptions should be concise, stable, and free of provider secrets, SQL, stack traces, or sensitive internal details.
 
-## 14. Recovery sau restart
+## 14. Recovery After Restart
 
-Sau khi broker restart, operation store là nguồn dữ liệu để worker tiếp tục. Recovery job cần tìm:
+After a broker restart, the operation store is the source of data for workers to resume. The recovery job must scan for:
 
-- Outbox event chưa publish.
-- Operation `PENDING` chưa được claim.
-- Operation `RUNNING` có lease đã hết hạn.
-- Operation `WAITING_PROVIDER` đã đến `next_attempt_at`.
-- Operation `RETRY_WAIT` đã đến thời điểm retry.
-- Operation `RECONCILIATION_REQUIRED` cần kiểm tra provider state.
+- Unpublished outbox events.
+- Unclaimed `PENDING` operations.
+- `RUNNING` operations with expired leases.
+- `WAITING_PROVIDER` operations whose `next_attempt_at` has arrived.
+- `RETRY_WAIT` operations ready for retry.
+- `RECONCILIATION_REQUIRED` operations needing provider state verification.
 
-Quy trình recovery:
+Recovery procedure:
 
-1. Đọc operation và checkpoint hiện tại.
-2. Claim operation bằng lease/fencing token mới.
-3. Nếu đã có provider task ID, poll task đó; không gửi create mới.
-4. Nếu provider outcome không xác định, tra resource theo idempotency key/tag.
-5. Tiếp tục bước còn thiếu.
-6. Commit state và checkpoint mới.
-7. Nếu vượt retry/time limit, phát cảnh báo hoặc chuyển manual review.
+1. Read the operation and its current checkpoint.
+2. Claim the operation with a new lease/fencing token.
+3. If a provider task ID already exists, poll that task; do not send a new create request.
+4. If the provider outcome is unknown, look up the resource by idempotency key/tag.
+5. Resume from the remaining steps.
+6. Commit the new state and checkpoint.
+7. If retry/time limits are exceeded, emit an alert or route to manual review.
 
-Không reset toàn bộ operation `RUNNING` thành `PENDING` khi startup. Điều đó có thể chạy lại side effect đã hoàn tất.
+Never blindly reset all `RUNNING` operations to `PENDING` on startup. Doing so could re-run side effects that already completed.
 
-## 15. Kiểm thử bắt buộc
+## 15. Mandatory Testing
 
-Capstone cần có unit test, integration test và fault-injection test. Ưu tiên kiểm thử hành vi xuyên suốt thay vì chỉ kiểm tra method được gọi.
+The capstone needs unit tests, integration tests, and fault-injection tests. Prioritize testing end-to-end behavior rather than only verifying method invocations.
 
-| Kịch bản | Thiết lập | Kết quả mong đợi |
+| Scenario | Setup | Expected Result |
 |---|---|---|
-| Provision async thành công | Provider hoàn tất sau một khoảng trễ. | HTTP `202`, operation được lưu, polling `in progress` rồi `succeeded`, instance `ACTIVE`. |
-| Không chấp nhận async | Request không có `accepts_incomplete=true`, provider cần async. | `422 AsyncRequired`, không enqueue operation chạy nền. |
-| Provider thất bại | Provider trả lỗi cuối cùng. | Operation `FAILED`, last-operation `failed`, instance không `ACTIVE`. |
-| Provider timeout không rõ kết quả | Provider tạo resource nhưng response bị mất. | Broker tra cứu theo idempotency key/tag, không tạo resource thứ hai. |
-| Duplicate PUT | Gửi cùng request nhiều lần. | Một instance/operation logic, response nhất quán theo OSB contract. |
-| Hai replica nhận cùng request | Gửi request đồng thời qua load balancer. | Unique constraint và transaction ngăn tạo instance trùng. |
-| Hai worker claim cùng event | Dùng barrier để cạnh tranh claim. | Chỉ một claim hợp lệ; fencing token bảo vệ state. |
-| Crash sau commit trước publish | Dừng publisher sau transaction. | Outbox publisher gửi event khi khởi động lại. |
-| Crash sau provider success trước DB commit | Provider đã tạo resource nhưng worker chết. | Recovery tra provider và phục hồi mapping, không create lại. |
-| Poll từ replica khác | PUT ở A, GET last-operation ở B. | B đọc cùng operation từ shared database. |
-| Queue redelivery | Giao lại event đã xử lý. | Worker nhận diện operation terminal/đang được claim, không lặp side effect. |
-| Operation quá hạn | Giữ provider task pending quá deadline. | Alert/reconciliation kích hoạt; không treo vô hạn. |
+| Async provision succeeds | Provider completes after a delay. | HTTP `202`, operation persisted, polling returns `in progress` then `succeeded`, instance `ACTIVE`. |
+| Async not accepted | Request omits `accepts_incomplete=true`, provider needs async. | `422 AsyncRequired`, no background operation enqueued. |
+| Provider fails | Provider returns a permanent error. | Operation `FAILED`, last-operation `failed`, instance not `ACTIVE`. |
+| Provider timeout with unknown outcome | Provider creates resource but response is lost. | Broker looks up by idempotency key/tag, does not create a second resource. |
+| Duplicate PUT | Send identical request multiple times. | Single logical instance/operation, consistent response per OSB contract. |
+| Two replicas receive same request | Send concurrent requests through load balancer. | Unique constraint and transaction prevent duplicate instances. |
+| Two workers claim same event | Use a barrier to race claims. | Only one claim succeeds; fencing token protects state. |
+| Crash after commit before publish | Stop publisher after transaction. | Outbox publisher emits event upon restart. |
+| Crash after provider success before DB commit | Provider creates resource then worker dies. | Recovery queries provider and restores mapping without re-creating. |
+| Poll from another replica | PUT on A, GET last-operation on B. | B reads the same operation from the shared database. |
+| Queue redelivery | Redeliver an already processed event. | Worker recognizes terminal/claimed operation, avoids repeating side effects. |
+| Overdue operation | Keep provider task pending past deadline. | Alert/reconciliation triggers; does not hang indefinitely. |
 
-### 15.1. HTTP integration test
+### 15.1. HTTP Integration Tests
 
-Dùng `WebTestClient` nếu ứng dụng WebFlux hoặc `MockMvc` nếu ứng dụng Servlet. Test cần đi qua controller và security filter chain thật.
+Use `WebTestClient` for WebFlux applications or `MockMvc` for Servlet applications. Tests must pass through the real controller and security filter chain.
 
-Ví dụ khung:
+Example skeleton:
 
 ```java
 webTestClient.put()
@@ -605,142 +605,142 @@ webTestClient.put()
     .jsonPath("$.operation").isNotEmpty();
 ```
 
-Sau request, test phải query repository để xác minh operation và outbox đã commit. Chỉ assert `202` là chưa đủ.
+After the request, the test must query the repository to verify the operation and outbox were committed. Asserting `202` alone is insufficient.
 
-### 15.2. Test concurrency
+### 15.2. Concurrency Tests
 
-Tạo một operation `PENDING`, sau đó dùng hai thread hoặc hai worker instance cùng claim bằng barrier. Assert chỉ một transaction claim thành công. Cho worker thắng lease bị dừng, đợi lease hết hạn, rồi cho worker khác claim token mới. Cuối cùng, cố tình cho worker cũ ghi state và xác minh update bị từ chối do fencing token không còn hợp lệ.
+Create a `PENDING` operation, then have two threads or worker instances race to claim it using a barrier. Assert that only one transaction succeeds in claiming it. Stop the winning worker, wait for the lease to expire, and let another worker claim with a new token. Finally, deliberately have the stale worker write state and verify the update is rejected because its fencing token is no longer valid.
 
-### 15.3. Test restart
+### 15.3. Restart Tests
 
-1. Gửi request và nhận `202`.
-2. Xác minh operation/outbox đã commit.
-3. Dừng worker hoặc application context.
-4. Khởi động worker mới dùng cùng database/queue.
+1. Send request and receive `202`.
+2. Verify operation/outbox committed.
+3. Stop the worker or application context.
+4. Start a new worker against the same database/queue.
 5. Poll last operation.
-6. Xác minh operation được tiếp tục và kết thúc đúng.
+6. Verify the operation resumes and finishes properly.
 
-Không dùng `Thread.sleep()` với thời gian cố định làm điều kiện duy nhất. Dùng fake provider có thể điều khiển, `StepVerifier`, Awaitility hoặc test scheduler với deadline hữu hạn.
+Do not rely solely on fixed `Thread.sleep()` durations. Use a controllable fake provider, `StepVerifier`, Awaitility, or test schedulers with finite deadlines.
 
-## 16. Các lỗi thiết kế cần tránh
+## 16. Design Mistakes to Avoid
 
-- **Trả 202 trước khi commit:** platform tin broker đã tiếp nhận nhưng operation có thể biến mất.
-- **Chỉ lưu operation trong memory:** restart hoặc load balancing làm `last_operation` không nhất quán.
-- **Ghi database rồi publish queue rời rạc:** crash ở giữa khiến operation không bao giờ được worker xử lý.
-- **Giữ transaction mở khi gọi provider:** gây lock lâu và làm giảm throughput.
-- **Không có unique constraint:** request đồng thời có thể tạo hai instance record.
-- **Không có provider idempotency:** timeout sau provider success có thể tạo tài nguyên trùng khi retry.
-- **Lease không có fencing:** worker cũ có thể ghi đè kết quả worker mới.
-- **ACK message quá sớm:** message bị mất trong khi operation chưa persist checkpoint.
-- **Polling từ cache cục bộ:** replica khác trả trạng thái cũ hoặc not found.
-- **Reset mọi RUNNING operation khi startup:** side effect đã hoàn tất có thể chạy lại.
-- **Trả description chứa exception thô:** có thể làm lộ credential hoặc thông tin provider.
-- **Không có retention:** platform polling operation cũ nhưng record đã bị xóa.
+- **Returning 202 before commit:** the platform believes the broker accepted the request while the operation might vanish.
+- **Storing operations only in memory:** restarts or load balancing make `last_operation` inconsistent.
+- **Writing to DB and publishing to queue separately:** crashing in between leaves operations never processed by workers.
+- **Holding transactions open during provider calls:** causes long locks and degrades throughput.
+- **Missing unique constraints:** concurrent requests can create two instance records.
+- **Missing provider idempotency:** timeouts after provider success can create duplicate resources on retry.
+- **Leases without fencing:** stale workers can overwrite newer workers' results.
+- **ACKing messages too early:** messages are lost before the operation persists its checkpoint.
+- **Polling from local caches:** other replicas return stale state or not found.
+- **Resetting all RUNNING operations on startup:** already completed side effects may execute again.
+- **Returning descriptions with raw exceptions:** may leak credentials or internal provider details.
+- **No retention policy:** the platform polls older operations whose records were prematurely purged.
 
-## 17. Các giai đoạn thực hiện capstone
+## 17. Capstone Implementation Phases
 
-### Giai đoạn A — Chuẩn bị nền tảng
+### Phase A — Foundation Setup
 
-- Xác định OSB API version và Spring Cloud Open Service Broker version.
-- Tạo database schema cho instance, operation và outbox.
-- Xác định platform identity, service ID, plan ID và request fingerprint.
-- Tạo fake PostgreSQL provider có chế độ success, pending, failure và timeout.
+- Determine the OSB API version and Spring Cloud Open Service Broker version.
+- Create database schemas for instances, operations, and outbox.
+- Define platform identity, service ID, plan ID, and request fingerprint.
+- Build a fake PostgreSQL provider supporting success, pending, failure, and timeout modes.
 
-**Kết quả:** application khởi động, migration chạy được và repository có test cơ bản.
+**Result:** application boots, migrations run, and repositories have baseline tests.
 
-### Giai đoạn B — Tiếp nhận async request
+### Phase B — Accepting Async Requests
 
-- Implement provision command và validation.
-- Kiểm tra `accepts_incomplete`.
-- Ghi instance, operation và outbox trong transaction.
-- Trả `202` cùng operation ID sau commit.
-- Xử lý duplicate request và request conflict.
+- Implement the provision command and validation.
+- Check `accepts_incomplete`.
+- Persist instance, operation, and outbox in a transaction.
+- Return `202` with the operation ID after commit.
+- Handle duplicate requests and request conflicts.
 
-**Kết quả:** HTTP integration test chứng minh operation tồn tại ngay sau response.
+**Result:** HTTP integration tests prove the operation exists immediately after the response.
 
-### Giai đoạn C — Dispatch và worker
+### Phase C — Dispatch and Worker
 
-- Implement outbox publisher.
-- Implement worker claim bằng lease.
-- Thêm fencing token và state transition guard.
-- Gọi provider adapter với idempotency key.
-- Lưu provider task ID và checkpoint.
+- Implement the outbox publisher.
+- Implement worker claiming via leases.
+- Add fencing tokens and state transition guards.
+- Call the provider adapter with an idempotency key.
+- Persist the provider task ID and checkpoints.
 
-**Kết quả:** operation chạy được qua queue và worker có thể retry an toàn.
+**Result:** operations flow through the queue and workers can retry safely.
 
-### Giai đoạn D — Polling và recovery
+### Phase D — Polling and Recovery
 
-- Implement last-operation endpoint từ shared store.
-- Ánh xạ state nội bộ sang OSB state.
-- Thêm recovery job cho outbox/operation quá hạn.
-- Test restart và polling từ replica khác.
+- Implement the last-operation endpoint backed by the shared store.
+- Map internal states to OSB states.
+- Add a recovery job for overdue outbox/operations.
+- Test restarts and polling from a different replica.
 
-**Kết quả:** operation vẫn có thể theo dõi và tiếp tục sau restart.
+**Result:** operations remain trackable and resumable across restarts.
 
-### Giai đoạn E — Fault injection và hoàn thiện
+### Phase E — Fault Injection and Completion
 
-- Giả lập provider success nhưng response bị mất.
-- Giả lập hai worker claim cùng operation.
-- Giả lập queue redelivery và publisher crash.
-- Kiểm tra secret redaction, audit và metrics.
-- Viết runbook xử lý operation bị kẹt hoặc provider resource mồ côi.
+- Simulate provider success with a lost response.
+- Simulate two workers claiming the same operation.
+- Simulate queue redelivery and publisher crashes.
+- Verify secret redaction, auditing, and metrics.
+- Write runbooks for stuck operations or orphaned provider resources.
 
-**Kết quả:** hoàn thành acceptance criteria và có bằng chứng kiểm thử.
+**Result:** acceptance criteria met with test evidence.
 
-## 18. Acceptance criteria
+## 18. Acceptance Criteria
 
-Capstone được xem là hoàn thành khi tất cả điều kiện sau được chứng minh bằng test hoặc log kiểm thử:
+The capstone is considered complete when all of the following conditions are demonstrated by tests or test logs:
 
-1. Request provision có `accepts_incomplete=true` trả `202` và operation ID.
-2. Operation và outbox được commit trước khi response được gửi.
-3. Request không chấp nhận async nhận `AsyncRequired` nếu broker không thể hoàn tất đồng bộ.
-4. Worker nhận event và claim operation an toàn.
-5. Provider success làm instance chuyển `ACTIVE` và operation `SUCCEEDED`.
-6. Provider failure làm operation `FAILED`, không để instance `ACTIVE` sai.
-7. `last_operation` trả `in progress`, `succeeded` hoặc `failed` đúng theo trạng thái bền vững.
-8. Polling từ replica khác trả cùng trạng thái.
-9. Duplicate request không tạo instance hoặc provider resource trùng.
-10. Hai worker cạnh tranh không cùng sở hữu một operation hợp lệ.
-11. Worker cũ không ghi đè state sau khi fencing token thay đổi.
-12. Outbox publisher có thể phục hồi sau crash mà không mất event.
-13. Provider timeout không xác định được xử lý bằng lookup/reconciliation trước khi create lại.
-14. Restart không làm mất operation hoặc provider mapping.
-15. Log/response không chứa password, token hoặc provider secret.
-16. Có cảnh báo cho operation quá hạn, queue backlog và reconciliation cần xử lý.
+1. Provision requests with `accepts_incomplete=true` return `202` and an operation ID.
+2. Operation and outbox are committed before the response is sent.
+3. Requests disallowing async receive `AsyncRequired` if the broker cannot complete synchronously.
+4. Workers receive events and claim operations safely.
+5. Provider success transitions the instance to `ACTIVE` and the operation to `SUCCEEDED`.
+6. Provider failure transitions the operation to `FAILED`, without falsely marking the instance `ACTIVE`.
+7. `last_operation` accurately returns `in progress`, `succeeded`, or `failed` from durable state.
+8. Polling from another replica returns the same state.
+9. Duplicate requests do not create duplicate instances or provider resources.
+10. Competing workers cannot both hold valid ownership of one operation.
+11. Stale workers cannot overwrite state once the fencing token changes.
+12. Outbox publisher recovers after a crash without losing events.
+13. Unknown provider timeouts are handled via lookup/reconciliation before recreating.
+14. Restarts do not lose operations or provider mappings.
+15. Logs/responses contain no passwords, tokens, or provider secrets.
+16. Alerts exist for overdue operations, queue backlog, and pending reconciliations.
 
-## 19. Bàn giao và vận hành
+## 19. Handover and Operations
 
-Khi hoàn thành, cần chuẩn bị một bộ bằng chứng kỹ thuật:
+Upon completion, prepare a technical evidence package:
 
-- Sơ đồ kiến trúc và sequence flow từ OSB request đến provider completion.
-- Migration/schema cho instance, operation và outbox.
-- Code service adapter, application service, repository, publisher, worker và provider adapter.
-- HTTP examples cho provision và last-operation.
-- Test report cho success, failure, retry, restart và concurrency.
-- Cấu hình timeout, lease, retry/backoff, retention và queue delivery.
-- Dashboard/alert cho operation age, worker backlog, provider error và outbox delay.
-- Runbook điều tra operation bị kẹt, provider resource mồ côi và duplicate allocation.
+- Architecture diagram and sequence flow from OSB request to provider completion.
+- Migrations/schemas for instance, operation, and outbox.
+- Source code for service adapter, application service, repositories, publisher, worker, and provider adapter.
+- HTTP examples for provision and last-operation.
+- Test reports for success, failure, retry, restart, and concurrency.
+- Configuration for timeouts, leases, retry/backoff, retention, and queue delivery.
+- Dashboards/alerts for operation age, worker backlog, provider errors, and outbox delay.
+- Runbooks for investigating stuck operations, orphaned provider resources, and duplicate allocations.
 
-Runbook phải hướng dẫn người vận hành đối chiếu `platform_id`, `instance_id`, `operation_id`, provider task/resource ID và worker lease. Không hướng dẫn sửa trực tiếp database state thành `SUCCEEDED` nếu chưa xác minh provider resource.
+Runbooks must guide operators to cross-reference `platform_id`, `instance_id`, `operation_id`, provider task/resource IDs, and worker leases. Never instruct operators to manually update database state to `SUCCEEDED` without first verifying the provider resource.
 
-## 20. Nguyên tắc cần ghi nhớ
+## 20. Key Principles to Remember
 
-- `202 Accepted` là cam kết broker đã persist công việc để xử lý tiếp, không phải thông báo tài nguyên đã sẵn sàng.
-- Ghi instance, operation và outbox trong cùng transaction trước khi trả `202`.
-- Dùng shared database để mọi replica đọc cùng một trạng thái.
-- Outbox và queue thường có at-least-once delivery; worker phải idempotent.
-- Claim/lease/fencing token điều phối worker và ngăn stale worker ghi đè state.
-- Provider idempotency key hoặc lookup theo tag bảo vệ khỏi side effect trùng khi timeout.
-- Lưu provider task ID và checkpoint để tiếp tục công việc sau restart.
-- `last_operation` chỉ đọc trạng thái bền vững và phải kiểm tra đúng platform/instance/operation.
-- Test phải bao phủ cả crash window, retry, duplicate request, worker concurrency và provider unknown outcome.
-- Trạng thái nghiệp vụ không được phụ thuộc vòng đời của một Pod, thread hoặc object trong memory.
+- `202 Accepted` is a commitment that the broker persisted the work for continued processing, not a notification that the resource is ready.
+- Persist instance, operation, and outbox in the same transaction before returning `202`.
+- Use a shared database so all replicas read the exact same state.
+- Outboxes and queues typically have at-least-once delivery; workers must be idempotent.
+- Claim/lease/fencing tokens coordinate workers and prevent stale workers from overwriting state.
+- Provider idempotency keys or tag-based lookups protect against duplicate side effects on timeout.
+- Store provider task IDs and checkpoints so work can resume after restarts.
+- `last_operation` reads only durable state and must validate platform/instance/operation scope.
+- Tests must cover crash windows, retries, duplicate requests, worker concurrency, and unknown provider outcomes.
+- Business state must never depend on the lifetime of a Pod, thread, or in-memory object.
 
-## Nguồn tham khảo
+## References
 
-- [Open Service Broker API v2.17](https://github.com/openservicebrokerapi/servicebroker/blob/v2.17/spec.md): provisioning, `accepts_incomplete`, asynchronous operation và last-operation contract.
-- [Spring Cloud Open Service Broker 4.4.1 Reference](https://docs.spring.io/spring-cloud-open-service-broker/docs/4.4.1/reference/): service interfaces, request/response model và hỗ trợ asynchronous operation.
-- [Spring Framework – Reactive Transactions](https://docs.spring.io/spring-framework/reference/data-access/transaction/programmatic.html): transaction management cho reactive application.
-- [PostgreSQL – Explicit Locking](https://www.postgresql.org/docs/current/explicit-locking.html): row-level locking và transaction concurrency.
-- [Microservices.io – Transactional Outbox](https://microservices.io/patterns/data/transactional-outbox.html): ghi business state và event dispatch trong cùng transaction.
-- [Kubernetes – Pod Lifecycle](https://kubernetes.io/docs/concepts/workloads/pods/pod-lifecycle/): termination và graceful shutdown của worker chạy trong Pod.
+- [Open Service Broker API v2.17](https://github.com/openservicebrokerapi/servicebroker/blob/v2.17/spec.md): provisioning, `accepts_incomplete`, asynchronous operations, and the last-operation contract.
+- [Spring Cloud Open Service Broker 4.4.1 Reference](https://docs.spring.io/spring-cloud-open-service-broker/docs/4.4.1/reference/): service interfaces, request/response models, and asynchronous operation support.
+- [Spring Framework – Reactive Transactions](https://docs.spring.io/spring-framework/reference/data-access/transaction/programmatic.html): transaction management for reactive applications.
+- [PostgreSQL – Explicit Locking](https://www.postgresql.org/docs/current/explicit-locking.html): row-level locking and transaction concurrency.
+- [Microservices.io – Transactional Outbox](https://microservices.io/patterns/data/transactional-outbox.html): persisting business state and event dispatch in the same transaction.
+- [Kubernetes – Pod Lifecycle](https://kubernetes.io/docs/concepts/workloads/pods/pod-lifecycle/): termination and graceful shutdown of workers running inside Pods.

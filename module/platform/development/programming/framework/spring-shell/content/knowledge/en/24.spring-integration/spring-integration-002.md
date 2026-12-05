@@ -1,20 +1,20 @@
-# Giữ command mỏng và chuyển nghiệp vụ về service
+# Keeping Commands Thin and Moving Business Logic to Services
 
-Spring Shell cung cấp lớp giao tiếp dòng lệnh cho ứng dụng Spring. Một command nhận dữ liệu người dùng, chuyển dữ liệu đó tới chức năng ứng dụng và trình bày kết quả. Khi command đồng thời chứa quy tắc nghiệp vụ, truy vấn repository, điều khiển transaction và định dạng terminal, lớp giao tiếp sẽ khó kiểm thử và khó tái sử dụng.
+Spring Shell provides a command-line interface layer for Spring applications. A command receives user input, forwards that data to an application feature, and presents the result. When a command also contains business rules, repository queries, transaction control, and terminal formatting, the interface layer becomes difficult to test and hard to reuse.
 
-Cách tổ chức phù hợp là giữ command mỏng và đặt nghiệp vụ trong service. Command chịu trách nhiệm hiểu cú pháp CLI, gọi đúng use case và chuyển kết quả thành thông tin dễ đọc. Service chịu trách nhiệm thực hiện use case, áp dụng quy tắc nghiệp vụ và phối hợp các thành phần dữ liệu hoặc hệ thống bên ngoài.
+The proper organization is to keep commands thin and place business logic in services. Commands are responsible for understanding CLI syntax, invoking the right use case, and turning the result into readable output. Services are responsible for executing use cases, enforcing business rules, and coordinating data components or external systems.
 
-Bài học sử dụng Spring Shell 3.x với mô hình annotation legacy **@ShellComponent** và **@ShellMethod**. Các nguyên tắc phân lớp vẫn áp dụng khi đăng ký command bằng **CommandRegistration**.
+This lesson uses Spring Shell 3.x with the legacy annotation model **@ShellComponent** and **@ShellMethod**. The layering principles still apply when registering commands with **CommandRegistration**.
 
-## 1. Vì sao command nên mỏng?
+## 1. Why should commands be thin?
 
-Giả sử ứng dụng có command tạo dự án:
+Suppose an application has a command to create a project:
 
 ~~~text
 project create --name inventory-api --owner platform
 ~~~
 
-Command cần nhận hai option, gọi chức năng tạo dự án và hiển thị kết quả. Nếu viết toàn bộ công việc trong method command, code có thể nhanh chóng trở thành:
+The command needs to accept two options, invoke the project creation feature, and display the result. If you write all the work inside the command method, the code can quickly become:
 
 ~~~java
 @ShellComponent
@@ -45,61 +45,61 @@ public class ProjectCommands {
 }
 ~~~
 
-Ví dụ này có thể chạy, nhưng command đang làm nhiều việc:
+This example runs, but the command is doing too many things:
 
-- Nhận và kiểm tra dữ liệu CLI.
-- Áp dụng quy tắc tên dự án.
-- Kiểm tra tính duy nhất.
-- Tạo entity và gán trạng thái nghiệp vụ.
-- Gọi repository.
-- Quyết định nội dung phản hồi.
+- Receiving and validating CLI input.
+- Applying project naming rules.
+- Checking uniqueness.
+- Creating the entity and assigning business status.
+- Calling the repository.
+- Deciding the response text.
 
-Khi cần tạo dự án từ REST API, scheduler hoặc message consumer, các quy tắc này không thể dùng lại trực tiếp nếu chúng nằm trong command. Khi viết test, muốn kiểm tra quy tắc nghiệp vụ cũng phải khởi tạo hoặc mô phỏng lớp giao tiếp shell.
+When you need to create a project from a REST API, scheduler, or message consumer, these rules cannot be reused directly if they live inside the command. When writing tests, testing business rules also forces you to instantiate or mock the shell interface layer.
 
-Tách service giúp mỗi lớp có một trách nhiệm rõ ràng. Command không cần biết dữ liệu được lưu ở đâu; service không cần biết người dùng đã nhập option theo cú pháp nào.
+Extracting a service gives each class a clear responsibility. The command does not need to know where data is stored; the service does not need to know the syntax the user used to enter options.
 
-## 2. Phân chia trách nhiệm giữa command và service
+## 2. Dividing responsibilities between commands and services
 
-| Thành phần | Trách nhiệm chính | Ví dụ |
+| Component | Main responsibility | Example |
 |---|---|---|
-| Spring Shell command | Nhận input, chuyển kiểu, gọi use case, trình bày output | project create --name inventory-api |
-| Application service | Điều phối use case và transaction | ProjectService.createProject(...) |
-| Domain model | Giữ trạng thái và quy tắc cốt lõi của domain | Project.rename(...) |
-| Repository / gateway | Đọc ghi dữ liệu hoặc gọi hệ thống ngoài | ProjectRepository.save(...) |
-| DTO / view model | Mang dữ liệu cần thiết qua ranh giới lớp | ProjectSummary |
+| Spring Shell command | Receive input, convert types, invoke use case, format output | project create --name inventory-api |
+| Application service | Coordinate use case and transactions | ProjectService.createProject(...) |
+| Domain model | Hold core domain state and rules | Project.rename(...) |
+| Repository / gateway | Read/write data or call external systems | ProjectRepository.save(...) |
+| DTO / view model | Carry needed data across layer boundaries | ProjectSummary |
 
-Có thể hình dung luồng gọi như sau:
+The call flow can be visualized as follows:
 
 ~~~mermaid
 flowchart TD
-    A["Người dùng nhập command"] --> B["ProjectCommands"]
-    B --> C["Parse option và kiểm tra cú pháp"]
+    A["User enters command"] --> B["ProjectCommands"]
+    B --> C["Parse options and validate syntax"]
     C --> D["ProjectService"]
-    D --> E["Áp dụng quy tắc nghiệp vụ"]
+    D --> E["Apply business rules"]
     E --> F["ProjectRepository"]
     F --> G["Database"]
     G --> H["ProjectSummary"]
     H --> B
-    B --> I["Định dạng output cho terminal"]
-    I --> J["Người dùng xem kết quả"]
+    B --> I["Format output for terminal"]
+    I --> J["User sees result"]
 ~~~
 
-Command là adapter của giao diện CLI. Service là điểm vào của use case trong ứng dụng. Repository và các gateway là chi tiết hạ tầng được service sử dụng thông qua dependency injection.
+The command is the CLI adapter. The service is the entry point for an application use case. Repositories and gateways are infrastructure details used by the service via dependency injection.
 
-## 3. Command nên làm gì?
+## 3. What should a command do?
 
-Trong Spring Shell 3.x, **@ShellComponent** đánh dấu bean có thể chứa command method. **@ShellMethod** đánh dấu method được gọi từ shell. Hai annotation này thuộc mô hình annotation legacy.
+In Spring Shell 3.x, **@ShellComponent** marks a bean that can contain command methods. **@ShellMethod** marks a method invocable from the shell. Both annotations belong to the legacy annotation model.
 
-Một command thường làm các việc sau:
+A command typically performs the following tasks:
 
-1. Khai báo tên command, mô tả và alias.
-2. Khai báo argument hoặc option cần nhận.
-3. Nhận giá trị đã được Spring Shell parse và chuyển đổi.
-4. Gọi service tương ứng.
-5. Chuyển kết quả thành chuỗi, bảng hoặc output phù hợp.
-6. Chuyển exception nghiệp vụ thành thông báo CLI nếu cần.
+1. Declare the command name, description, and aliases.
+2. Declare the arguments or options to accept.
+3. Receive values already parsed and converted by Spring Shell.
+4. Call the corresponding service.
+5. Convert the result into a string, table, or suitable output.
+6. Translate business exceptions into CLI messages if needed.
 
-Ví dụ:
+Example:
 
 ~~~java
 @ShellComponent
@@ -128,37 +128,37 @@ public class ProjectCommands {
 }
 ~~~
 
-Method command ngắn và thể hiện được luồng chính: nhận hai option, gọi service, trình bày kết quả. Quy tắc tên dự án, trạng thái ban đầu và cách lưu dữ liệu nằm ở service hoặc domain.
+The command method is short and clearly expresses the main flow: accept two options, call the service, present the result. Naming rules, initial status, and data persistence live in the service or domain.
 
-### 3.1. Những việc không nên đặt trong command
+### 3.1. What not to put in a command
 
-Hạn chế đặt những phần sau trong command method:
+Avoid placing the following inside a command method:
 
-- Truy vấn repository trực tiếp.
-- Áp dụng nhiều bước nghiệp vụ thành một quy trình.
-- Tính toán quy tắc giá, quyền hạn, trạng thái hoặc điều kiện chuyển đổi domain.
-- Mở và quản lý transaction cho use case.
-- Gọi trực tiếp nhiều hệ thống ngoài.
-- Tạo entity và thay đổi trạng thái nghiệp vụ.
-- Chứa vòng lặp xử lý dữ liệu lớn hoặc logic retry.
-- Tự quản lý kết nối, file hoặc client hạ tầng.
+- Direct repository queries.
+- Chaining multiple business steps into a workflow.
+- Calculating pricing rules, permissions, statuses, or domain transition conditions.
+- Opening and managing transactions for a use case.
+- Calling multiple external systems directly.
+- Constructing entities and mutating business state.
+- Containing large data-processing loops or retry logic.
+- Managing connections, files, or infrastructure clients directly.
 
-Command vẫn có thể có logic trình bày như căn cột, chọn thông báo khi danh sách rỗng hoặc chuyển một DTO thành bảng. Đây là logic của giao diện CLI, không phải quy tắc nghiệp vụ.
+A command can still contain presentation logic such as aligning columns, choosing a message when a list is empty, or converting a DTO into a table. This is CLI interface logic, not business rules.
 
-## 4. Service chịu trách nhiệm gì?
+## 4. What is a service responsible for?
 
-Service biểu diễn một hành động có ý nghĩa đối với ứng dụng. Ví dụ:
+A service represents an action meaningful to the application. For example:
 
-- Tạo dự án.
-- Đổi chủ sở hữu dự án.
-- Tìm dự án theo ID.
-- Đóng dự án.
-- Phân công tác vụ.
-- Tổng hợp trạng thái triển khai.
+- Creating a project.
+- Changing project ownership.
+- Finding a project by ID.
+- Closing a project.
+- Assigning tasks.
+- Aggregating deployment status.
 
-Một service có thể phối hợp nhiều repository hoặc gateway, kiểm tra quy tắc, điều khiển transaction và trả kết quả cho caller.
+A service can coordinate multiple repositories or gateways, validate rules, manage transactions, and return results to the caller.
 
-Ví dụ service tạo dự án:
+Example project creation service:
 
 ~~~java
 public record CreateProjectRequest(String name, String owner) {
@@ -208,34 +208,34 @@ public class ProjectService {
 }
 ~~~
 
-Service không nhận **Terminal**, **ShellContext**, **CompletionContext** hoặc các kiểu riêng của Spring Shell. Vì vậy, một thành phần khác có thể gọi **createProject()** mà không cần tạo phiên shell.
+The service does not accept **Terminal**, **ShellContext**, **CompletionContext**, or Spring Shell-specific types. Therefore, another component can call **createProject()** without creating a shell session.
 
-### 4.1. Dùng @Service để đăng ký bean
+### 4.1. Using @Service to register a bean
 
-**@Service** là stereotype annotation của Spring, dùng để đánh dấu lớp thuộc tầng service. Nó được nhận diện trong quá trình component scanning như các stereotype khác.
+**@Service** is a Spring stereotype annotation used to mark a class in the service layer. It is detected during component scanning just like other stereotypes.
 
-Khi lớp ứng dụng được đặt trong package gốc phù hợp với **@SpringBootApplication**, Spring Boot có thể quét các package con và đăng ký bean **@Service**, **@Repository**, **@Component** và **@ShellComponent**.
+When the application class is placed in a root package suitable for **@SpringBootApplication**, Spring Boot can scan subpackages and register **@Service**, **@Repository**, **@Component**, and **@ShellComponent** beans.
 
-Không cần tạo **new ProjectService(...)** trong command. Để Spring quản lý vòng đời bean và inject dependency qua constructor.
+There is no need to call **new ProjectService(...)** inside a command. Let Spring manage the bean lifecycle and inject dependencies via the constructor.
 
-### 4.2. Có cần tạo interface cho mọi service không?
+### 4.2. Do you need to create an interface for every service?
 
-Không bắt buộc. Nếu chỉ có một triển khai và không có nhu cầu thay thế abstraction, có thể inject trực tiếp lớp **ProjectService**.
+Not required. If there is only one implementation and no need to swap abstractions, you can inject the **ProjectService** class directly.
 
-Tạo interface khi nó mang lại giá trị cụ thể, chẳng hạn:
+Create an interface when it provides concrete value, such as:
 
-- Có nhiều implementation theo môi trường.
-- Module khác cần phụ thuộc vào hợp đồng ổn định.
-- Muốn cô lập adapter hạ tầng qua abstraction.
-- Có ranh giới module cần kiểm soát dependency.
+- Multiple implementations per environment.
+- Other modules needing to depend on a stable contract.
+- Isolating infrastructure adapters behind an abstraction.
+- Module boundaries requiring dependency control.
 
-Không nên tạo interface chỉ vì mọi lớp service đều phải có một interface. Abstraction không cần thiết làm code tăng thêm nhưng không cải thiện khả năng thay đổi.
+Do not create interfaces just because every service class "must" have an interface. Unnecessary abstractions add code without improving flexibility.
 
-## 5. Constructor injection giúp command và service rõ dependency
+## 5. Constructor injection makes command and service dependencies explicit
 
-Spring Boot khuyến nghị constructor injection cho dependency bắt buộc. Với một constructor duy nhất, thường không cần gắn **@Autowired**.
+Spring Boot recommends constructor injection for required dependencies. With a single constructor, **@Autowired** is usually not needed.
 
-Ví dụ:
+Example:
 
 ~~~java
 @Service
@@ -253,15 +253,15 @@ public class ProjectService {
 }
 ~~~
 
-Lợi ích:
+Benefits:
 
-- Dependency được khai báo rõ ràng.
-- Field có thể là **final**.
-- Object không tồn tại trong trạng thái thiếu dependency bắt buộc.
-- Unit test có thể tạo service với mock hoặc fake.
-- Không cần reflection hoặc Spring context chỉ để gán field.
+- Dependencies are explicitly declared.
+- Fields can be **final**.
+- Objects cannot exist in a state missing required dependencies.
+- Unit tests can instantiate the service with mocks or fakes.
+- No reflection or Spring context is required just to assign fields.
 
-Command cũng sử dụng cùng cách:
+Commands use the same approach:
 
 ~~~java
 @ShellComponent
@@ -275,13 +275,13 @@ public class ProjectCommands {
 }
 ~~~
 
-Tránh field injection trong các lớp nghiệp vụ nếu không có lý do đặc biệt. Field injection khiến dependency bị ẩn khỏi constructor và làm unit test cần thêm bước thiết lập object.
+Avoid field injection in business classes unless there is a special reason. Field injection hides dependencies from the constructor and forces unit tests to take extra setup steps.
 
-## 6. Giữ kiểu dữ liệu của Spring Shell ở ranh giới CLI
+## 6. Keep Spring Shell types at the CLI boundary
 
-Spring Shell chịu trách nhiệm parse option và chuyển giá trị thành kiểu Java. Service nên nhận kiểu dữ liệu có ý nghĩa với use case.
+Spring Shell is responsible for parsing options and converting values to Java types. Services should receive data types meaningful to the use case.
 
-Ví dụ command nhận ID:
+Example command accepting an ID:
 
 ~~~java
 @ShellMethod("Show a project.")
@@ -291,7 +291,7 @@ public String show(@ShellOption("--id") Long id) {
 }
 ~~~
 
-Service nhận **Long** và xử lý việc tìm dự án:
+The service receives **Long** and handles finding the project:
 
 ~~~java
 @Service
@@ -313,9 +313,9 @@ public class ProjectService {
 }
 ~~~
 
-Service không cần nhận toàn bộ chuỗi command hoặc token parser. Nếu một use case cần nhiều giá trị, tạo request object có tên trường rõ ràng.
+The service does not need to receive the raw command string or parser tokens. If a use case needs multiple values, create a request object with clear field names.
 
-Với request object đã khai báo ở phần trước, command chuyển các option thành request:
+With the request object declared earlier, the command converts options into the request:
 
 ~~~java
 @ShellMethod("Create a project.")
@@ -330,41 +330,41 @@ public String create(
 }
 ~~~
 
-Cách này hữu ích khi một use case nhận nhiều trường hoặc được gọi từ nhiều adapter. Với một hành động rất đơn giản, các tham số riêng lẻ vẫn có thể dễ đọc hơn.
+This approach is useful when a use case takes multiple fields or is called from multiple adapters. For a very simple action, individual parameters can still be easier to read.
 
-## 7. Phân biệt validation cú pháp và validation nghiệp vụ
+## 7. Distinguish syntax validation from business validation
 
-Validation có thể diễn ra ở nhiều tầng. Chọn đúng tầng giúp thông báo lỗi có ý nghĩa và không lặp quy tắc.
+Validation can happen at multiple layers. Choosing the right layer keeps error messages meaningful and avoids duplicating rules.
 
-| Loại kiểm tra | Nơi phù hợp | Ví dụ |
+| Check type | Appropriate place | Example |
 |---|---|---|
-| Cú pháp CLI | Spring Shell parser | Option --id có thể chuyển thành Long |
-| Bắt buộc theo giao diện | Command argument/option | Command yêu cầu --name |
-| Ràng buộc use case | Service hoặc request validator | Tên dự án không được để trống |
-| Quy tắc domain | Domain model | Không thể đóng dự án đã đóng |
-| Ràng buộc lưu trữ | Database và repository | Tên dự án duy nhất |
+| CLI syntax | Spring Shell parser | Option --id can be converted to Long |
+| Required by interface | Command argument/option | Command requires --name |
+| Use case constraints | Service or request validator | Project name must not be blank |
+| Domain rules | Domain model | Cannot close an already closed project |
+| Storage constraints | Database and repository | Project name is unique |
 
-Ví dụ người dùng nhập:
+Example user input:
 
 ~~~text
 project show --id abc
 ~~~
 
-Nếu option **id** có kiểu **Long**, Spring Shell không thể chuyển **abc** thành số. Đây là lỗi parse/conversion; method command có thể chưa được gọi.
+If the **id** option has type **Long**, Spring Shell cannot convert **abc** to a number. This is a parse/conversion error; the command method may not even be invoked.
 
-Ngược lại:
+Conversely:
 
 ~~~text
 project create --name "   " --owner platform
 ~~~
 
-Chuỗi vẫn có thể được parse thành **String**. Service phải kiểm tra tên sau khi chuẩn hóa và từ chối dữ liệu không hợp lệ theo quy tắc ứng dụng.
+The string can still be parsed as a **String**. The service must check the name after normalization and reject invalid data according to application rules.
 
-Không nên đặt quy tắc nghiệp vụ chỉ trong annotation của command. Nếu REST API hoặc batch job gọi cùng use case, chúng cũng phải tuân thủ quy tắc đó.
+Do not place business rules solely in command annotations. If a REST API or batch job calls the same use case, they must enforce those rules as well.
 
-## 8. Transaction nên nằm ở ranh giới use case
+## 8. Transactions should sit at the use case boundary
 
-Transaction thường thuộc service method điều phối một use case. Ví dụ, tạo dự án có thể cần lưu dự án và ghi lịch sử hoạt động trong cùng một transaction:
+Transactions typically belong on the service method coordinating a use case. For example, creating a project might require saving the project and recording an audit entry in the same transaction:
 
 ~~~java
 @Service
@@ -396,17 +396,17 @@ public class ProjectService {
 }
 ~~~
 
-Nếu transaction được đặt trong command, logic giao dịch sẽ gắn với một adapter CLI cụ thể. Một adapter khác có thể vô tình gọi service mà không có cùng ranh giới transaction.
+If the transaction is placed in the command, transaction logic gets tied to one specific CLI adapter. Another adapter could accidentally call the service without the same transaction boundary.
 
-Dùng **@Transactional(readOnly = true)** cho truy vấn chỉ đọc khi phù hợp với cách truy cập dữ liệu. Không đánh dấu read-only một cách máy móc nếu use case còn cập nhật trạng thái hoặc cần ghi audit.
+Use **@Transactional(readOnly = true)** for read-only queries when appropriate for your data access approach. Do not mark methods read-only mechanically if the use case still updates state or needs to write audit logs.
 
-Với lời gọi tới hệ thống ngoài như email hoặc message broker, transaction cơ sở dữ liệu không tự đảm bảo side effect ngoài database được rollback. Hãy chọn cơ chế phù hợp như outbox, retry hoặc xử lý idempotent nếu use case cần tính nhất quán đó.
+For calls to external systems like email or message brokers, a database transaction does not automatically guarantee external side effects are rolled back. Choose an appropriate mechanism such as outbox, retry, or idempotent handling if the use case requires that consistency.
 
-## 9. Trả DTO hoặc kết quả ứng dụng thay vì để command phụ thuộc entity
+## 9. Return DTOs or application results instead of letting commands depend on entities
 
-Service có thể trả domain entity, nhưng với ranh giới giữa application và CLI, một DTO hoặc projection thường giúp command chỉ nhận đúng dữ liệu cần hiển thị.
+A service can return domain entities, but at the boundary between application and CLI, a DTO or projection ensures the command receives only the data needed for display.
 
-Ví dụ:
+Example:
 
 ~~~java
 public record ProjectSummary(
@@ -425,7 +425,7 @@ public record ProjectSummary(
 }
 ~~~
 
-Command chỉ sử dụng các trường cần trình bày:
+The command uses only the fields it needs to present:
 
 ~~~java
 @ShellMethod("Show a project.")
@@ -445,20 +445,20 @@ public String show(@ShellOption("--id") Long id) {
 }
 ~~~
 
-Lợi ích:
+Benefits:
 
-- Command không cần biết cấu trúc persistence entity.
-- Không vô tình kích hoạt lazy loading khi format output.
-- Có thể thay đổi schema database mà không buộc CLI thay đổi theo.
-- Service kiểm soát dữ liệu nào được công khai qua use case.
+- The command does not need to know persistence entity structure.
+- Avoids accidentally triggering lazy loading while formatting output.
+- Database schema can change without forcing CLI changes.
+- The service controls which data is exposed by the use case.
 
-DTO không nhất thiết phải tạo cho mọi method. Với kết quả đơn giản như **boolean**, **long** hoặc **String**, dùng kiểu đó trực tiếp nếu nó diễn đạt đúng kết quả.
+A DTO does not need to be created for every method. For simple results like **boolean**, **long**, or **String**, use those types directly if they accurately express the result.
 
-## 10. Chuyển exception nghiệp vụ thành thông báo CLI
+## 10. Translating business exceptions into CLI messages
 
-Service nên ném exception có ý nghĩa khi use case không thể hoàn thành theo quy tắc ứng dụng.
+Services should throw meaningful exceptions when a use case cannot complete according to application rules.
 
-Ví dụ:
+Example:
 
 ~~~java
 public class ProjectNotFoundException extends RuntimeException {
@@ -476,7 +476,7 @@ public class ProjectNotFoundException extends RuntimeException {
 }
 ~~~
 
-Service phát sinh exception:
+The service throws the exception:
 
 ~~~java
 @Transactional(readOnly = true)
@@ -488,7 +488,7 @@ public ProjectSummary getProject(Long id) {
 }
 ~~~
 
-Lớp command có thể dùng **@ExceptionResolver** để chuyển exception thành thông báo thân thiện:
+The command class can use **@ExceptionResolver** to turn the exception into a friendly message:
 
 ~~~java
 import org.springframework.shell.command.annotation.ExceptionResolver;
@@ -502,17 +502,17 @@ public String handleProjectNotFound(
 }
 ~~~
 
-Quy tắc tìm dự án vẫn nằm trong service. Resolver chỉ quyết định cách biểu diễn lỗi trong giao diện shell.
+The project lookup rule stays in the service. The resolver only decides how the error is represented in the shell interface.
 
-Nếu cùng service được gọi từ REST API, adapter REST có thể ánh xạ exception sang HTTP status. Không nên đưa **CommandHandlingResult**, **ShellMessageBuilder** hoặc **Terminal** vào service chỉ để điều khiển output của một giao diện cụ thể.
+If the same service is called from a REST API, the REST adapter can map the exception to an HTTP status. Do not bring **CommandHandlingResult**, **ShellMessageBuilder**, or **Terminal** into the service just to control output for one specific interface.
 
-Không bắt **Exception** rồi trả chuỗi chung trong mọi command. Cách đó dễ che mất lỗi lập trình, mất cause và khiến caller không thể phân biệt lỗi nghiệp vụ với lỗi hệ thống.
+Do not catch **Exception** and return a generic string in every command. That approach easily hides programming bugs, loses the cause, and prevents callers from distinguishing business errors from system errors.
 
-## 11. Định dạng output thuộc lớp command
+## 11. Output formatting belongs to the command layer
 
-Service trả dữ liệu có cấu trúc. Command quyết định hiển thị dữ liệu đó theo cách phù hợp với terminal.
+Services return structured data. Commands decide how to display that data appropriately for the terminal.
 
-Ví dụ service trả danh sách:
+Example service returning a list:
 
 ~~~java
 @Transactional(readOnly = true)
@@ -523,7 +523,7 @@ public List<ProjectSummary> listProjects() {
 }
 ~~~
 
-Command quyết định nội dung khi danh sách rỗng và cách nối các dòng:
+The command decides what to show when the list is empty and how to join lines:
 
 ~~~java
 @ShellMethod("List projects.")
@@ -543,23 +543,23 @@ public String list() {
 }
 ~~~
 
-Nếu muốn dùng **TableBuilder**, command có thể chuyển danh sách DTO thành **TableModel** và trả bảng. Service không cần phụ thuộc vào **Table**, **TableBuilder** hoặc border style.
+If you want to use **TableBuilder**, the command can convert the DTO list into a **TableModel** and return a table. The service does not need to depend on **Table**, **TableBuilder**, or border styles.
 
-Quy tắc trình bày như căn lề, màu, bảng, spinner, prompt và câu thông báo thuộc giao diện CLI. Dữ liệu và quyết định nghiệp vụ vẫn do service cung cấp.
+Presentation rules such as alignment, colors, tables, spinners, prompts, and phrasing belong to the CLI interface. Data and business decisions remain the responsibility of the service.
 
-## 12. Không đưa Spring Shell API vào service
+## 12. Do not bring Spring Shell APIs into services
 
-Một service nên hoạt động được khi không có terminal. Vì vậy, tránh những dependency sau trong lớp service:
+A service should be able to operate without a terminal. Therefore, avoid the following dependencies in service classes:
 
-- **Terminal** hoặc **TerminalUI**.
+- **Terminal** or **TerminalUI**.
 - **ShellContext**.
 - **ComponentFlow**.
-- **StringInputContext** hoặc selector context.
+- **StringInputContext** or selector contexts.
 - **CompletionContext**.
-- **CommandContext** hoặc parser token.
+- **CommandContext** or parser tokens.
 - **ShellMessageBuilder**.
 
-Ví dụ không nên dùng:
+Example to avoid:
 
 ~~~java
 @Service
@@ -572,15 +572,15 @@ public class ProjectService {
     }
 
     public Project createProject() {
-        // Hỏi tên dự án trực tiếp qua terminal.
+        // Ask for project name directly via terminal.
         // ...
     }
 }
 ~~~
 
-Service này chỉ hoạt động khi có terminal tương tác và khó dùng trong test hoặc batch job.
+This service only works when an interactive terminal is present and is hard to use in tests or batch jobs.
 
-Nên để command lấy input rồi gọi service:
+Instead, let the command gather input and then call the service:
 
 ~~~java
 @ShellMethod("Create a project.")
@@ -593,13 +593,13 @@ public String create(
 }
 ~~~
 
-Nếu use case cần thêm thông tin từ người dùng, command có thể dùng **ComponentFlow** hoặc component nhập liệu để thu thập. Sau đó, chuyển các giá trị thành request object và gọi service. Service không cần biết dữ liệu đến từ prompt, option, file hay API.
+If a use case needs additional input from the user, the command can use **ComponentFlow** or input components to collect it. Then, convert those values into a request object and call the service. The service does not need to know whether the data came from a prompt, option, file, or API.
 
-## 13. Một service có thể phục vụ nhiều command
+## 13. One service can serve multiple commands
 
-Không nên tạo một service riêng cho mỗi command nếu các command cùng thao tác trên một use case hoặc cùng một nhóm nghiệp vụ.
+Do not create a separate service for every command if the commands operate on the same use case or the same business area.
 
-Ví dụ:
+Example:
 
 | Command | Service method |
 |---|---|
@@ -609,13 +609,13 @@ Ví dụ:
 | project close | closeProject(...) |
 | project rename | renameProject(...) |
 
-Một **ProjectService** có thể cung cấp các use case liên quan. Khi service quá lớn, tách theo năng lực hoặc nhóm use case có ý nghĩa, chẳng hạn **ProjectQueryService** và **ProjectCommandService**.
+A single **ProjectService** can provide related use cases. When a service grows too large, split it by capability or meaningful use-case group, such as **ProjectQueryService** and **ProjectCommandService**.
 
-Không nên tách service chỉ theo tên method hoặc số lượng command. Hãy xem các hành vi có chung quy tắc, transaction và dependency hay không.
+Do not split services solely by method name or command count. Look at whether the behaviors share rules, transactions, and dependencies.
 
-## 14. Tổ chức package theo vai trò
+## 14. Organizing packages by role
 
-Một cấu trúc đơn giản cho ứng dụng Spring Shell:
+A simple structure for a Spring Shell application:
 
 ~~~text
 com.example.projectcli
@@ -636,22 +636,22 @@ com.example.projectcli
         └── ProjectRepository.java
 ~~~
 
-Ý nghĩa:
+Meaning:
 
-- **shell**: command, option, prompt, formatter và thông báo lỗi của CLI.
-- **application**: điều phối use case và transaction.
-- **domain**: quy tắc và trạng thái nghiệp vụ.
-- **infrastructure**: database, repository implementation và tích hợp bên ngoài.
+- **shell**: commands, options, prompts, formatters, and CLI error messages.
+- **application**: use case orchestration and transactions.
+- **domain**: business rules and state.
+- **infrastructure**: database, repository implementations, and external integrations.
 
-Với ứng dụng nhỏ, không cần tạo đủ mọi package ngay từ đầu. Có thể bắt đầu bằng **shell**, **service** và **repository**, sau đó tách domain hoặc application khi logic tăng lên.
+For small applications, you do not need to create every package from the start. You can begin with **shell**, **service**, and **repository**, then extract domain or application packages as logic grows.
 
-Điều quan trọng là chiều phụ thuộc: lớp shell gọi service; service sử dụng abstraction cần thiết cho nghiệp vụ; service không phụ thuộc vào lớp shell.
+What matters is the dependency direction: the shell layer calls the service; the service uses abstractions needed for business logic; the service never depends on the shell layer.
 
-## 15. Kiểm thử service độc lập với Spring Shell
+## 15. Testing services independently of Spring Shell
 
-Vì service không phụ thuộc terminal hoặc parser, có thể kiểm thử trực tiếp bằng JUnit và Mockito.
+Because services do not depend on the terminal or parser, they can be tested directly with JUnit and Mockito.
 
-Ví dụ:
+Example:
 
 ~~~java
 @ExtendWith(MockitoExtension.class)
@@ -698,23 +698,23 @@ class ProjectServiceTests {
 }
 ~~~
 
-Test này tập trung vào quy tắc use case: tạo thành công và từ chối tên đã tồn tại. Không cần khởi tạo Spring Shell hoặc terminal.
+This test focuses on use case rules: successful creation and rejecting duplicate names. There is no need to initialize Spring Shell or a terminal.
 
-Khi test service, nên xác minh hành vi quan trọng như:
+When testing services, verify important behaviors such as:
 
-- Quy tắc chuẩn hóa input.
-- Điều kiện từ chối nghiệp vụ.
-- Repository hoặc gateway được gọi đúng.
-- Kết quả trả về chứa dữ liệu cần thiết.
-- Exception có kiểu phù hợp.
+- Input normalization rules.
+- Business rejection conditions.
+- Proper invocation of repositories or gateways.
+- Returned results containing expected data.
+- Appropriate exception types.
 
-Không nên kiểm tra chi tiết nội bộ không ảnh hưởng đến hành vi, chẳng hạn thứ tự gọi helper method riêng tư.
+Do not assert internal details that do not affect behavior, such as the call order of private helper methods.
 
-## 16. Kiểm thử command như một adapter CLI
+## 16. Testing commands as a CLI adapter
 
-Command có thể được kiểm thử riêng bằng Spring Shell test support. Mục tiêu là xác minh option được bind, service được gọi và kết quả được hiển thị.
+Commands can be tested separately using Spring Shell test support. The goal is to verify that options are bound, the service is called, and the result is displayed.
 
-Ví dụ định hướng:
+Illustrative example:
 
 ~~~java
 import static org.awaitility.Awaitility.await;
@@ -761,80 +761,80 @@ class ProjectCommandsTests {
 }
 ~~~
 
-Trong Spring Shell 3.1.6, tên method trên API là `nonInterative` (có lỗi chính tả trong tên method). Hãy dùng đúng tên được cung cấp bởi phiên bản đang cài. Test chờ output bất đồng bộ bằng Awaitility để tránh giả định màn hình đã cập nhật ngay sau `run()`. Mục tiêu kiểm thử vẫn là tách hai câu hỏi:
+In Spring Shell 3.1.6, the API method name is `nonInterative` (there is a typo in the method name). Use the exact name provided by your installed version. The test waits for asynchronous output with Awaitility instead of assuming the screen has updated immediately after `run()`. The testing goal remains separating two questions:
 
-- Service có áp dụng đúng quy tắc nghiệp vụ không?
-- Command có nhận input và trình bày kết quả đúng không?
+- Does the service enforce the business rules properly?
+- Does the command accept input and present the result properly?
 
-Nếu command chỉ là adapter mỏng, test command không cần lặp lại toàn bộ các test nghiệp vụ của service.
+If a command is just a thin adapter, command tests do not need to repeat all the business tests of the service.
 
-## 17. Kiểm thử tích hợp cho transaction và persistence
+## 17. Integration testing for transactions and persistence
 
-Unit test với mock không chứng minh repository và transaction hoạt động đúng trong database thật. Nên có một số integration test tập trung vào ranh giới persistence:
+Unit tests with mocks do not prove that repositories and transactions work properly against a real database. Include integration tests focused on the persistence boundary:
 
-- Tạo dự án và đọc lại được.
-- Tên trùng bị từ chối theo ràng buộc thực tế.
-- Nếu ghi audit thất bại trong cùng transaction, dữ liệu chính được rollback theo thiết kế.
-- Truy vấn danh sách trả đúng projection.
-- Các truy vấn đọc không làm thay đổi trạng thái dữ liệu.
+- Creating a project and reading it back.
+- Duplicate names rejected by real database constraints.
+- If writing audit records fails in the same transaction, primary data is rolled back as designed.
+- List queries return the expected projections.
+- Read queries do not mutate data state.
 
-Có thể dùng **@DataJpaTest** cho repository và **@SpringBootTest** cho use case tích hợp. Chỉ dùng test đầy đủ context khi cần xác minh wiring, transaction hoặc tích hợp nhiều thành phần.
+You can use **@DataJpaTest** for repositories and **@SpringBootTest** for integrated use cases. Only use full-context tests when you need to verify wiring, transactions, or multi-component integration.
 
-Không cần khởi chạy terminal thật cho mọi test persistence. Terminal là chi tiết của adapter CLI.
+There is no need to spin up a real terminal for every persistence test. The terminal is a detail of the CLI adapter.
 
-## 18. Xử lý lỗi và mã thoát ở ranh giới phù hợp
+## 18. Handling errors and exit codes at the right boundary
 
-Một lỗi nghiệp vụ như **ProjectNotFoundException** có thể được command resolver chuyển thành thông báo dễ hiểu. Trong non-interactive mode, ứng dụng cũng cần trả mã thoát khác **0** nếu use case thất bại để script hoặc CI nhận biết.
+A business error like **ProjectNotFoundException** can be converted by a command resolver into an understandable message. In non-interactive mode, the application also needs to return a non-**0** exit code when a use case fails so scripts or CI pipelines recognize the failure.
 
-Service không nên tự gọi **System.exit()**. Service chỉ báo kết quả hoặc ném exception. Lớp shell và cấu hình exit code chịu trách nhiệm chuyển lỗi thành phản hồi CLI.
+Services should not call **System.exit()** themselves. Services simply return results or throw exceptions. The shell layer and exit code configuration are responsible for translating errors into CLI responses.
 
-Ví dụ quy ước:
+Example convention:
 
-| Tình huống | Service | Command / shell |
+| Scenario | Service | Command / shell |
 |---|---|---|
-| Tạo thành công | Trả ProjectSummary | In ID và tên |
-| Không tìm thấy | Ném ProjectNotFoundException | Hiển thị thông báo và mã lỗi |
-| Tên trùng | Ném ProjectAlreadyExistsException | Báo tên đã tồn tại |
-| Option sai kiểu | Chưa gọi service | Parser báo lỗi |
-| Lỗi database | Ném hoặc truyền tiếp exception | Hiển thị thông báo tổng quát, ghi log chi tiết |
+| Created successfully | Returns ProjectSummary | Prints ID and name |
+| Not found | Throws ProjectNotFoundException | Displays message and exit code |
+| Duplicate name | Throws ProjectAlreadyExistsException | Reports name already exists |
+| Invalid option type | Service not called | Parser reports error |
+| Database error | Throws or propagates exception | Shows generic message, logs details |
 
-Không biến mọi exception thành thông báo thành công. Nếu một command lỗi nhưng resolver trả mã thoát **0**, pipeline có thể hiểu nhầm tác vụ đã hoàn thành.
+Do not turn every exception into a success message. If a command fails but the resolver returns exit code **0**, a pipeline may mistakenly assume the task succeeded.
 
-## 19. Những anti-pattern thường gặp
+## 19. Common anti-patterns
 
-| Anti-pattern | Hệ quả | Cách tổ chức tốt hơn |
+| Anti-pattern | Consequence | Better organization |
 |---|---|---|
-| Inject repository vào @ShellComponent | Command gắn chặt với persistence | Inject service |
-| Viết toàn bộ quy tắc trong @ShellMethod | Khó tái sử dụng và test | Đưa use case vào service |
-| Service gọi System.out.println() | Service phụ thuộc giao diện console | Trả dữ liệu để command trình bày |
-| Service nhận Terminal hoặc ShellContext | Không thể chạy độc lập với CLI | Nhận request object hoặc tham số Java |
-| Command tự mở transaction cho nghiệp vụ | Transaction gắn với adapter | Đặt transaction ở service |
-| Service trả chuỗi đã định dạng terminal | API service bị khóa vào một giao diện | Trả DTO hoặc kết quả có cấu trúc |
-| Lặp lại validation ở nhiều command | Quy tắc không nhất quán | Đặt quy tắc use case trong service/domain |
-| Bắt mọi exception trong command | Che lỗi và mất cause | Bắt lỗi có chủ đích hoặc dùng resolver |
-| Tạo một service cho mỗi command | Phân mảnh không cần thiết | Nhóm use case theo năng lực nghiệp vụ |
-| Test tất cả bằng @SpringBootTest | Test chậm và khó xác định lỗi | Unit test service, test shell và integration test riêng |
+| Injecting repositories into @ShellComponent | Command tightly coupled to persistence | Inject a service |
+| Writing all rules in @ShellMethod | Hard to reuse and test | Move use case into a service |
+| Service calling System.out.println() | Service depends on console UI | Return data for the command to format |
+| Service accepting Terminal or ShellContext | Cannot run independently of CLI | Accept a request object or Java parameters |
+| Command opening transactions for business logic | Transaction tied to adapter | Place transactions on the service |
+| Service returning terminal-formatted strings | Service API locked to one UI | Return a DTO or structured result |
+| Repeating validation across commands | Inconsistent rules | Put use case rules in service/domain |
+| Catching all exceptions in commands | Hides errors and loses cause | Catch intentionally or use a resolver |
+| Creating one service per command | Unnecessary fragmentation | Group use cases by business capability |
+| Testing everything with @SpringBootTest | Slow tests and hard-to-isolate failures | Unit test services, test shell, and integration test separately |
 
-## 20. Bài thực hành: tách command project thành service
+## 20. Hands-on exercise: extracting a project command into a service
 
-Bắt đầu với command **project create** đang truy cập trực tiếp **ProjectRepository**.
+Start with a **project create** command that currently accesses **ProjectRepository** directly.
 
-Yêu cầu:
+Requirements:
 
-1. Tạo **ProjectService** được đánh dấu **@Service**.
-2. Chuyển kiểm tra tên trống và tên trùng vào service.
-3. Tạo **CreateProjectRequest** nếu use case nhận nhiều trường.
-4. Tạo **ProjectSummary** làm kết quả trả về.
-5. Dùng constructor injection trong cả command và service.
-6. Đặt **@Transactional** trên service method ghi dữ liệu.
-7. Để command chỉ nhận option, gọi service và định dạng output.
-8. Tạo exception nghiệp vụ riêng cho tên trùng và không tìm thấy.
-9. Viết unit test cho service bằng mock repository.
-10. Viết test shell để xác minh option và output.
-11. Viết integration test cho repository hoặc transaction nếu use case cần.
-12. Chạy command từ REPL và non-interactive mode để xác minh cùng use case hoạt động ở cả hai cách gọi.
+1. Create **ProjectService** annotated with **@Service**.
+2. Move blank-name and duplicate-name checks into the service.
+3. Create **CreateProjectRequest** if the use case takes multiple fields.
+4. Create **ProjectSummary** as the return result.
+5. Use constructor injection in both the command and the service.
+6. Place **@Transactional** on the service method that writes data.
+7. Keep the command focused only on accepting options, calling the service, and formatting output.
+8. Create dedicated business exceptions for duplicate names and not-found errors.
+9. Write unit tests for the service using a mock repository.
+10. Write shell tests to verify options and output.
+11. Write integration tests for the repository or transactions if the use case requires them.
+12. Run the command in both REPL and non-interactive mode to verify the same use case works in both invocation modes.
 
-Luồng mong đợi:
+Expected flow:
 
 ~~~text
 shell:> project create --name inventory-api --owner platform
@@ -848,36 +848,36 @@ shell:> project create --name inventory-api --owner platform
 Project already exists: inventory-api
 ~~~
 
-Sau khi hoàn thành, thử gọi **ProjectService** từ một test hoặc một adapter khác. Nếu service vẫn hoạt động mà không cần tạo **Terminal** hoặc chạy Spring Shell, ranh giới trách nhiệm đã được tách hợp lý.
+After completing this, try calling **ProjectService** from a test or another adapter. If the service still works without creating a **Terminal** or running Spring Shell, the responsibility boundaries have been cleanly separated.
 
-## 21. Checklist trước khi hoàn thiện
+## 21. Pre-completion checklist
 
-- [ ] @ShellComponent chỉ chứa các command method và logic trình bày liên quan.
-- [ ] @ShellMethod khai báo rõ tên, mô tả và option.
-- [ ] Command không truy cập repository trực tiếp.
-- [ ] Service được đăng ký bằng @Service hoặc stereotype phù hợp.
-- [ ] Dependency bắt buộc được inject qua constructor.
-- [ ] Service không phụ thuộc Terminal, ShellContext hoặc API riêng của Spring Shell.
-- [ ] Quy tắc nghiệp vụ được kiểm tra trong service/domain.
-- [ ] Transaction nằm ở ranh giới use case phù hợp.
-- [ ] Service trả DTO hoặc kiểu kết quả có cấu trúc.
-- [ ] Command định dạng chuỗi, bảng và thông báo cho terminal.
-- [ ] Exception nghiệp vụ có kiểu rõ ràng và giữ nguyên cause khi cần.
-- [ ] Exception resolver chỉ chuyển lỗi thành phản hồi CLI.
-- [ ] Không dùng System.exit() trong service hoặc command method.
-- [ ] Có unit test độc lập cho service.
-- [ ] Có test cho command input/output.
-- [ ] Có integration test cho persistence hoặc transaction quan trọng.
+- [ ] @ShellComponent only contains command methods and related presentation logic.
+- [ ] @ShellMethod clearly declares name, description, and options.
+- [ ] Commands do not access repositories directly.
+- [ ] Services are registered with @Service or an appropriate stereotype.
+- [ ] Required dependencies are injected via constructor.
+- [ ] Services do not depend on Terminal, ShellContext, or Spring Shell-specific APIs.
+- [ ] Business rules are validated in the service/domain.
+- [ ] Transactions sit at the appropriate use case boundary.
+- [ ] Services return DTOs or structured result types.
+- [ ] Commands format strings, tables, and messages for the terminal.
+- [ ] Business exceptions are strongly typed and preserve causes when needed.
+- [ ] Exception resolvers only translate errors into CLI responses.
+- [ ] System.exit() is not called in services or command methods.
+- [ ] Independent unit tests exist for services.
+- [ ] Tests exist for command input/output.
+- [ ] Integration tests exist for critical persistence or transactions.
 
-## 22. Kết luận
+## 22. Conclusion
 
-Một command Spring Shell nên là lớp điều phối mỏng giữa người dùng và ứng dụng. Nó nhận option, gọi service và trình bày kết quả. Service thực hiện use case, áp dụng quy tắc nghiệp vụ, phối hợp repository hoặc gateway và quản lý transaction.
+A Spring Shell command should be a thin coordination layer between the user and the application. It receives options, invokes a service, and presents the result. Services execute use cases, enforce business rules, coordinate repositories or gateways, and manage transactions.
 
-Dùng **@ShellComponent** và **@ShellMethod** để khai báo command, **@Service** để đăng ký service, cùng constructor injection để thể hiện dependency. Giữ kiểu dữ liệu của Spring Shell ở ranh giới CLI và để service trả kết quả có cấu trúc giúp cùng một nghiệp vụ có thể được gọi từ shell, REST API, scheduler hoặc batch job.
+Using **@ShellComponent** and **@ShellMethod** to declare commands, **@Service** to register services, along with constructor injection to make dependencies explicit, keeps Spring Shell types at the CLI boundary and lets services return structured results so the same business logic can be invoked from the shell, REST APIs, schedulers, or batch jobs.
 
-Khi tách đúng trách nhiệm, test service không cần terminal; test command chỉ cần xác minh input và output. Ứng dụng nhờ đó dễ thay đổi, dễ kiểm thử và không bị khóa vào một cách tương tác duy nhất.
+When responsibilities are properly separated, testing services requires no terminal; testing commands only needs to verify input and output. As a result, the application becomes easier to change, easier to test, and is not locked into a single interaction style.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Shell 3.1 API: ShellComponent](https://docs.spring.io/spring-shell/docs/3.1.x/api/org/springframework/shell/standard/ShellComponent.html)
 - [Spring Shell 3.1 API: ShellMethod](https://docs.spring.io/spring-shell/docs/3.1.x/api/org/springframework/shell/standard/ShellMethod.html)
@@ -893,4 +893,3 @@ Khi tách đúng trách nhiệm, test service không cần terminal; test comman
 - [Spring Framework: Declarative Transaction Management](https://docs.spring.io/spring-framework/reference/data-access/transaction/declarative.html)
 - [Spring Shell 3.1 API: CommandExceptionResolver](https://docs.spring.io/spring-shell/docs/3.1.x/api/org/springframework/shell/command/CommandExceptionResolver.html)
 - [Spring Shell 3.1 API: CommandHandlingResult](https://docs.spring.io/spring-shell/docs/3.1.x/api/org/springframework/shell/command/CommandHandlingResult.html)
-

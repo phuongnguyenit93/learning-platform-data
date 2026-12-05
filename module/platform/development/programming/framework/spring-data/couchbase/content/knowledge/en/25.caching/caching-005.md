@@ -1,103 +1,103 @@
-# Cấu hình thời hạn riêng cho từng cache
+# Configuring Per-Cache Expiration Times
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích **time to live (TTL)** của Spring Cache entry, phân biệt với TTL của Couchbase document nghiệp vụ, thời gian sống của Java object và timeout một lệnh KV/SQL++.
-2. Thiết kế thời hạn khác nhau cho các read model: dữ liệu ít thay đổi, bảng danh mục, báo cáo tổng hợp và báo giá tham khảo.
-3. Cấu hình `CouchbaseCacheManager` với `CouchbaseCacheConfiguration.entryExpiry(Duration)` cho **từng cache name**, đồng thời đặt cache mặc định bằng `cacheDefaults(…)` khi có cache động.
-4. Chọn một trong hai đường cấu hình: **Spring Boot auto-configuration + `CouchbaseCacheManagerBuilderCustomizer`** hoặc **một bean `CouchbaseCacheManager` tự khai báo**.
-5. Hiểu `Duration.ZERO`, `maxExpiry` cấp bucket/collection, hành vi TTL tính từ lúc ghi, khác biệt fixed TTL với sliding expiration.
-6. Kết hợp TTL với `@Cacheable`, `@CachePut`, `@CacheEvict`, transaction-aware eviction và chính sách bảo mật tenant mà không nhầm TTL với cam kết nhất quán.
-7. Kiểm thử TTL theo cache, xác minh cache miss sau expiry, nhận diện cache stampede, cache stale, những lỗi cấu hình và các chỉ số vận hành cần theo dõi.
+1. Explain **time to live (TTL)** for a Spring Cache entry, distinguishing it from business Couchbase document TTLs, Java object lifetimes, and KV/SQL++ operation timeouts.
+2. Design distinct expiration policies for different read models: rarely changing reference data, catalog listings, aggregate summaries, and preview quotes.
+3. Configure `CouchbaseCacheManager` with `CouchbaseCacheConfiguration.entryExpiry(Duration)` **per cache name**, while setting defaults via `cacheDefaults(...)` when dynamic caches are permitted.
+4. Choose cleanly between two configuration paths: **Spring Boot auto-configuration + `CouchbaseCacheManagerBuilderCustomizer`** or **a manually declared `CouchbaseCacheManager` bean**.
+5. Understand `Duration.ZERO`, bucket/collection-level `maxExpiry`, write-anchored TTL behavior, and fixed TTL vs. sliding expiration.
+6. Combine TTL with `@Cacheable`, `@CachePut`, `@CacheEvict`, transaction-aware eviction, and tenant security policies without mistaking TTL for a consistency guarantee.
+7. Test per-cache TTLs, verify cache misses after expiry, and recognize cache stampedes, stale caches, configuration mistakes, and operational metrics.
 
-**Bối cảnh module:** `SPRING_DATA_COUCHBASE` hướng dẫn xây dựng tầng truy cập Couchbase bằng document mapping, repository, `CouchbaseTemplate` và truy vấn SQL++, gồm thiết kế bucket/scope/collection, chỉ mục, TTL, CAS, giao dịch và lựa chọn API reactive. Trong chương **Bộ nhớ đệm**, chúng ta dùng Spring Cache abstraction để lưu **bản sao kết quả phương thức** trên Couchbase. Thời hạn của bản sao này là chính sách riêng, không được đồng nhất với retention của document nguồn.
+**Module context:** `SPRING_DATA_COUCHBASE` covers building a Couchbase access layer using document mapping, repositories, `CouchbaseTemplate`, and SQL++ queries—alongside bucket/scope/collection design, indexes, TTL, CAS, transactions, and reactive API choices. In the **Caching** chapter, we use the Spring Cache abstraction to store **copies of method results** in Couchbase. The lifetime of those copies is an independent policy and must not be conflated with source document retention.
 
-> **Nguyên tắc:** Thời hạn cache phải phụ thuộc vào **khả năng chấp nhận dữ liệu cũ, chi phí nạp lại và khả năng invalidation** của từng loại kết quả. Đặt toàn bộ cache bằng một TTL duy nhất vì dễ cấu hình thường không phải là lựa chọn tốt.
+> **Principle:** Cache expiration must match each result's **staleness tolerance, reload cost, and invalidation capability**. Assigning a single TTL to every cache merely for convenience is rarely optimal.
 
-## 1. Vì sao mỗi cache cần thời hạn khác nhau?
+## 1. Why Does Each Cache Need a Different Expiration Time?
 
-Hệ thống thương mại điện tử có bốn read model:
+An e-commerce platform has four read models:
 
-| Cache name | Dữ liệu | Ví dụ TTL ban đầu | Lý do |
+| Cache Name | Data | Initial Example TTL | Rationale |
 | --- | --- | --- | --- |
-| `catalog.product-card.v1` | Tên, ảnh, mô tả ngắn, giá niêm yết để hiển thị | 5 phút | Thay đổi có kiểm soát; có thể evict khi cập nhật |
-| `catalog.category-summary.v1` | Số sản phẩm, thống kê danh mục từ SQL++ | 45 giây | Tổng hợp tốn chi phí nhưng thay đổi thường xuyên |
-| `pricing.preview-quote.v1` | Báo giá **tham khảo** cho giao diện | 20 giây | Cần giảm cửa sổ dữ liệu cũ; không dùng để quyết định tiền phải thanh toán |
-| `reference.country-codes.v1` | Danh sách mã quốc gia từ nguồn chuẩn hóa | 12 giờ | Thay đổi hiếm; có cơ chế cập nhật/invalidate khi version nguồn thay đổi |
+| `catalog.product-card.v1` | Title, image, short description, list price for display | 5 minutes | Changes under control; can be evicted on update |
+| `catalog.category-summary.v1` | Product counts and category stats from SQL++ | 45 seconds | Expensive aggregation, yet changes frequently |
+| `pricing.preview-quote.v1` | **Indicative** price quote for UI display | 20 seconds | Shrinks staleness window; never used to decide final payment |
+| `reference.country-codes.v1` | Country code list from a standardized source | 12 hours | Rarely changes; updated/invalidated when source version changes |
 
-Các giá trị trên là **giả định để thực hành**, không phải chuẩn chung cho mọi sản phẩm. TTL chỉ nên được chốt sau khi có SLA về độ mới, tần suất update, khả năng phản ứng với thay đổi, chi phí truy vấn và đo hit/miss thực tế.
+These values are **illustrative defaults for practice**, not universal standards. Finalize TTLs only after defining freshness SLAs, update frequencies, change responsiveness, query costs, and real hit/miss measurements.
 
-**Đặc biệt:** Dù `pricing.preview-quote.v1` chỉ giữ 20 giây, không được dùng kết quả cache như nguồn xác nhận giá cuối cùng khi checkout. Luồng thanh toán phải kiểm tra giá/khuyến mại từ dữ liệu nguồn ở thời điểm quyết định, kèm CAS hoặc transaction nếu cần.
+**Especially important:** Even though `pricing.preview-quote.v1` lives only 20 seconds, never trust cached values as the authoritative checkout price. Payment flows must verify prices and promotions against the source of truth at decision time, using CAS or transactions as needed.
 
-### 1.1. Sơ đồ nhiều cache với TTL riêng
+### 1.1. Diagram of Multiple Caches with Individual TTLs
 
 ```mermaid
 flowchart TD
     A["Caller / Spring Cache proxy"] --> B["CouchbaseCacheManager"]
-    B --> C["catalog.product-card.v1<br/>TTL 5 phút"]
-    B --> D["catalog.category-summary.v1<br/>TTL 45 giây"]
-    B --> E["pricing.preview-quote.v1<br/>TTL 20 giây"]
-    B --> F["reference.country-codes.v1<br/>TTL 12 giờ"]
+    B --> C["catalog.product-card.v1<br/>5-minute TTL"]
+    B --> D["catalog.category-summary.v1<br/>45-second TTL"]
+    B --> E["pricing.preview-quote.v1<br/>20-second TTL"]
+    B --> F["reference.country-codes.v1<br/>12-hour TTL"]
     C --> G["appdata.cache.entries"]
     D --> G
     E --> G
     F --> G
-    G --> H["Cache miss -> gọi method thật"]
-    H --> I["Repository / Template / dịch vụ nguồn"]
+    G --> H["Cache miss -> execute real method"]
+    H --> I["Repository / Template / source service"]
 ```
 
-**Một `CacheManager` có thể quản lý nhiều cache với các `CouchbaseCacheConfiguration` khác nhau.** Cache name phân biệt vùng cache logic; chúng có thể dùng cùng bucket/scope/collection vật lý nếu cấu hình prefix/key tránh va chạm, hoặc tách collection khi mục tiêu vận hành đòi hỏi.
+**A single `CacheManager` can manage multiple caches with distinct `CouchbaseCacheConfiguration` instances.** Cache names separate logical cache regions; they can share one physical bucket/scope/collection when prefixes/keys avoid collisions, or use separate collections when operational goals require it.
 
-## 2. TTL cache entry, expiry document và timeout là ba khái niệm
+## 2. Cache Entry TTL, Document Expiry, and Timeout Are Three Distinct Concepts
 
-| Khái niệm | Được đặt ở đâu? | Đơn vị và ý nghĩa | Khi hết hạn |
+| Concept | Where Is It Set? | Unit and Meaning | On Expiration |
 | --- | --- | --- | --- |
-| **Spring Cache entry TTL** | `CouchbaseCacheConfiguration.entryExpiry(Duration)` | Thời gian giữ **bản sao kết quả phương thức** | Cache miss; method có thể chạy lại |
-| **Document nghiệp vụ expiry** | `@Document(expiry…)`, `withExpiry(…)`, SDK `expiry(…)` | Vòng đời của **dữ liệu nguồn** | Document không còn phục vụ truy cập như trước |
-| **KV/SQL++ timeout** | SDK timeout, Template/SDK query options, request deadline | Thời gian caller chờ một operation | Caller nhận timeout; mutation có thể có outcome chưa chắc chắn |
-| **Transaction lifetime** | Spring transaction manager/Couchbase Transactions | Khoảng điều phối nhiều mutation | Commit/rollback hoặc ambiguous outcome |
-| **Cache key version** | Quy ước name/key | Phiên bản schema hay thuật toán cache | Không phải một đồng hồ TTL |
+| **Spring Cache entry TTL** | `CouchbaseCacheConfiguration.entryExpiry(Duration)` | Retention window for a **cached method-result copy** | Cache miss; method may re-execute |
+| **Business document expiry** | `@Document(expiry...)`, `withExpiry(...)`, SDK `expiry(...)` | Lifecycle of **source data** | Document is no longer readable as active data |
+| **KV/SQL++ timeout** | SDK timeout, Template/SDK query options, request deadline | How long the caller waits for an operation | Caller receives a timeout; mutation outcome may be ambiguous |
+| **Transaction lifetime** | Spring transaction manager / Couchbase Transactions | Coordination window across mutations | Commit, rollback, or ambiguous outcome |
+| **Cache key version** | Naming/key convention | Schema or caching algorithm version | Not a TTL timer |
 
-Ví dụ:
+Example:
 
 ```text
 Source:
   appdata.catalog.products
   product::tenant-42::P1001
-  -> không đặt expiry cho sản phẩm đang kinh doanh
+  -> no expiry set on active products
 
 Cache:
   appdata.cache.entries
   catalog.product-card.v1::tenant-42::P1001
-  -> TTL = 5 phút
+  -> TTL = 5 minutes
 
 Request:
   GET /catalog/products/P1001
-  -> HTTP request deadline = 2 giây
+  -> HTTP request deadline = 2 seconds
 ```
 
-Sau 5 phút, chỉ **cache entry** hết hạn; document sản phẩm không mất. Request timeout 2 giây không làm entry tự hết hạn sau 2 giây. Và khi cache đã hết hạn, nguồn dữ liệu vẫn có thể còn hoặc đã bị sửa/xóa tùy nghiệp vụ.
+After 5 minutes, only the **cache entry** expires; the product document does not disappear. A 2-second request timeout does not make the cache entry expire in 2 seconds. Once the cache expires, the source data may still exist or may have been modified/deleted per business logic.
 
-### 2.1. Cache entry thật sự được lưu dưới dạng Couchbase document
+### 2.1. Cache Entries Are Stored as Real Couchbase Documents
 
-`CouchbaseCacheManager` dùng backend Couchbase để lưu entry. Expiry được thực thi theo cơ chế document expiration của Couchbase Server; đó không phải một `ScheduledExecutor` Java quét toàn bộ cache sau từng giây. Thời điểm một entry không còn được trả về phụ thuộc vào TTL và cơ chế expiration của server; không nên hứa chính xác tới từng millisecond.
+`CouchbaseCacheManager` stores entries in Couchbase. Expiration is enforced by Couchbase Server's document expiration mechanism—not a Java `ScheduledExecutor` scanning the entire cache every second. The exact moment an entry stops being returned depends on the TTL and server expiration behavior; never promise millisecond-exact disappearance.
 
-### 2.2. TTL không phải cơ chế bảo vệ CAS hoặc transaction
+### 2.2. TTL Is Not a CAS or Transaction Protection Mechanism
 
-- `@Version`/CAS bảo vệ ghi đè document nguồn theo phiên bản; không tự làm mới cache.
-- Durability của KV mutation quyết định mức xác nhận ghi; không làm stale cache biến mất.
-- SQL++ `REQUEST_PLUS` có thể yêu cầu query chờ index bắt kịp mutation, nhưng **không chạy** nếu `@Cacheable` đã hit.
-- Transaction đảm bảo những mutation tham gia đúng context được điều phối theo contract; nó không tự biến mọi cache entry thành snapshot cùng transaction.
+- `@Version`/CAS prevents conflicting overwrites on source documents; it does not refresh caches.
+- KV mutation durability determines write acknowledgment guarantees; it does not remove stale cache entries.
+- SQL++ `REQUEST_PLUS` forces queries to wait for indexes to catch up, yet **does not run** when `@Cacheable` hits.
+- Transactions coordinate participating mutations under their contract; they do not turn arbitrary cache entries into transactional snapshots.
 
-Chính sách expiry phải kết hợp với invalidation và xác minh dữ liệu nguồn trong những use case cần nhất quán mạnh.
+Expiration policies must be combined with invalidation and source verification whenever strong consistency is required.
 
-## 3. Spring Cache với Couchbase cần những thành phần nào?
+## 3. What Components Does Spring Cache Need with Couchbase?
 
-Để áp dụng TTL theo cache name, phải có **Spring Cache infrastructure** và **Couchbase provider** thật sự được dùng.
+To apply per-cache-name TTLs, both **Spring Cache infrastructure** and an active **Couchbase provider** must be present.
 
-Ví dụ Gradle:
+Gradle example:
 
 ```groovy
 dependencies {
@@ -107,9 +107,9 @@ dependencies {
 }
 ```
 
-`spring-boot-starter-web` chỉ dùng nếu muốn minh họa REST. Cache hoạt động trong service/background job mà không cần MVC.
+`spring-boot-starter-web` is only needed for REST examples; caching works in services and background jobs without Spring MVC.
 
-Bật cache:
+Enabling caching:
 
 ```java
 package com.example.catalog;
@@ -123,7 +123,7 @@ public class CacheEnablementConfiguration {
 }
 ```
 
-Cấu hình kết nối nền:
+Base connection configuration:
 
 ```yaml
 spring:
@@ -136,24 +136,24 @@ spring:
       bucket-name: appdata
 ```
 
-Các điều kiện triển khai:
+Deployment prerequisites:
 
-1. Couchbase Server có bucket `appdata`; scope `catalog`/`cache` và collection `products`/`entries` được tạo theo quy trình migration/quản trị.
-2. Tài khoản có quyền KV thích hợp trong các collection; query SQL++ của nguồn có secondary index phù hợp.
-3. `@EnableCaching` nằm trong application context quét các Spring service được cache.
-4. `CacheManager` thực tế là `CouchbaseCacheManager`, không vô tình là in-memory `ConcurrentMapCacheManager`.
-5. DTO cache có transcoder/serialization phù hợp với dependency version và phải có thể tái tạo từ nguồn.
-6. Không hardcode password thật trong mã nguồn; dùng secret/biến môi trường. Không tạo `Cluster.connect()` mới theo từng request.
+1. Couchbase Server has bucket `appdata`; scopes `catalog`/`cache` and collections `products`/`entries` are provisioned via migration/admin workflows.
+2. The application account has appropriate KV permissions on those collections; source SQL++ queries have matching secondary indexes.
+3. `@EnableCaching` resides in the application context scanning the cached Spring services.
+4. The active `CacheManager` bean is `CouchbaseCacheManager`, not accidentally an in-memory `ConcurrentMapCacheManager`.
+5. Cached DTOs have transcoders/serialization compatible with your dependency versions and can be recomputed from the source.
+6. Never hardcode real passwords in source code; use secrets/environment variables. Never call `Cluster.connect()` per request.
 
-### 3.1. Bật annotation khác với chọn backend
+### 3.1. Enabling Annotations vs. Selecting the Backend
 
-`@EnableCaching` cho phép Spring proxy xử lý `@Cacheable`/`@CachePut`/`@CacheEvict`. Annotation này **không bắt buộc backend là Couchbase**. Nếu nhiều thư viện cache cùng có trên classpath, provider hoặc manager mà Boot chọn có thể khác dự kiến.
+`@EnableCaching` lets Spring proxies apply `@Cacheable`/`@CachePut`/`@CacheEvict`. It **does not enforce Couchbase as the backend**. When multiple cache libraries are on the classpath, Spring Boot may pick an unexpected provider or manager.
 
-Mọi thử nghiệm TTL cần xác minh `CacheManager` được dùng trước, nếu không `@Cacheable` có thể hit từ cache in-memory **không có TTL như bạn đang thiết kế**.
+Always verify the active `CacheManager` before testing TTLs; otherwise `@Cacheable` may hit an in-memory cache **lacking the TTL you thought you configured**.
 
-## 4. Phương án A: Spring Boot auto-configuration và TTL mặc định
+## 4. Option A: Spring Boot Auto-Configuration and Default TTL
 
-Spring Boot hỗ trợ `spring.cache.couchbase.expiration` để thiết lập **thời hạn mặc định** cho Couchbase cache manager. Ví dụ:
+Spring Boot supports `spring.cache.couchbase.expiration` to set a **default expiration** for the Couchbase cache manager. Example:
 
 ```yaml
 spring:
@@ -164,26 +164,26 @@ spring:
       expiration: 5m
 ```
 
-Ý nghĩa:
+Meaning:
 
-- `spring.cache.type: couchbase` ép chọn Couchbase khi điều kiện auto-configuration được đáp ứng.
-- `spring.cache.cache-names` khai báo các cache name logic sẽ được khởi tạo.
-- `spring.cache.couchbase.expiration: 5m` là **mặc định chung**, không cho phép khai báo mỗi cache một giá trị chỉ bằng cách đặt các tên như `spring.cache.couchbase.productCards.expiration`.
-- Cấu hình này không tự tạo bucket/scope/collection; các keyspace vật lý phải tồn tại.
+- `spring.cache.type: couchbase` selects Couchbase when auto-configuration conditions pass.
+- `spring.cache.cache-names` declares logical cache names to initialize.
+- `spring.cache.couchbase.expiration: 5m` is a **shared default**, not a per-cache syntax—properties like `spring.cache.couchbase.productCards.expiration` do not work out of the box.
+- This configuration does not auto-create buckets/scopes/collections; physical keyspaces must already exist.
 
-Với bốn cache có TTL khác nhau, không dừng ở YAML chung. Hãy khai báo **builder customizer** hoặc **một CacheManager thủ công**, như hai cách tiếp theo.
+With four caches needing distinct TTLs, do not stop at shared YAML defaults. Register a **builder customizer** or a **manual `CacheManager`**, as shown in the next two sections.
 
-### 4.1. Điều gì xảy ra nếu không override?
+### 4.1. What Happens Without Overrides?
 
-Nếu tất cả cache name đều dùng chung TTL mặc định 5 phút, báo giá tham khảo cũng có thể tồn tại 5 phút thay vì 20 giây, trong khi country code bị reload quá thường xuyên. Điều đó có thể tăng staleness hoặc tải nguồn.
+If every cache shares a 5-minute default TTL, preview quotes stay cached for 5 minutes instead of 20 seconds, while country codes reload far too often—raising staleness or source load unnecessarily.
 
-Trước khi thiết kế per-cache expiry, xác định cache name thống nhất với annotation; một tên sai chính tả có thể khiến policy TTL đặc thù không áp dụng đúng.
+Before configuring per-cache expirations, finalize cache names identically with your annotations; a typo silently prevents your custom TTL policy from applying.
 
-## 5. Phương án A mở rộng: CouchbaseCacheManagerBuilderCustomizer
+## 5. Option A Extended: `CouchbaseCacheManagerBuilderCustomizer`
 
-Spring Boot chính thức hướng dẫn dùng `CouchbaseCacheManagerBuilderCustomizer` để đặt expiry khác nhau cho từng cache, **vẫn giữ CacheManager do Boot tạo**.
+Spring Boot documents `CouchbaseCacheManagerBuilderCustomizer` for setting per-cache expirations while **keeping the Boot-managed `CacheManager`**.
 
-### 5.1. Ví dụ dành cho Spring Boot 3.x
+### 5.1. Spring Boot 3.x Example
 
 ```java
 package com.example.catalog;
@@ -223,13 +223,13 @@ public class CacheTtlCustomizerConfiguration {
 }
 ```
 
-Ví dụ phân biệt bốn chính sách. Nó không tự bật caching; ứng dụng vẫn cần `@EnableCaching`, kết nối Couchbase, Spring Cache và các cache name hợp lệ.
+This defines four distinct policies. It does not enable caching on its own; the app still needs `@EnableCaching`, Couchbase connectivity, Spring Cache, and valid cache names.
 
-**Lưu ý về import:** Trên Spring Boot 3.x, interface customizer nằm trong `org.springframework.boot.autoconfigure.cache`. Trên Spring Boot 4.x, tài liệu sử dụng `org.springframework.boot.cache.autoconfigure.CouchbaseCacheManagerBuilderCustomizer`. Phần thân cấu hình tương tự nhưng package phải theo **phiên bản dependency dự án**, không copy nhầm import.
+**Import note:** On Spring Boot 3.x, the customizer interface lives in `org.springframework.boot.autoconfigure.cache`. On Spring Boot 4.x, documentation uses `org.springframework.boot.cache.autoconfigure.CouchbaseCacheManagerBuilderCustomizer`. The body is similar, yet the package must match your **project dependency version**—do not copy the wrong import blindly.
 
-### 5.2. Vì sao dùng defaultCacheConfig nhiều lần vẫn hợp lý?
+### 5.2. Why Is Reusing `defaultCacheConfig` Safe Here?
 
-`CouchbaseCacheConfiguration.entryExpiry(…)` trả về một **configuration mới**. Gọi:
+`CouchbaseCacheConfiguration.entryExpiry(...)` returns a **new configuration instance**. Calling:
 
 ```java
 CouchbaseCacheConfiguration defaults =
@@ -242,24 +242,24 @@ CouchbaseCacheConfiguration longerLived =
         defaults.entryExpiry(Duration.ofMinutes(5));
 ```
 
-không sửa `defaults` thành 20 giây rồi 5 phút. Cơ chế copy immutable giúp tạo cấu hình theo cache name mà không trộn TTL giữa các cache.
+does not mutate `defaults` to 20 seconds and then 5 minutes. Immutability lets you derive per-cache configurations safely without leaking TTLs across caches.
 
-### 5.3. Đừng trộn auto-config và bean thủ công thiếu kiểm soát
+### 5.3. Never Mix Auto-Config and Manual Beans Unintentionally
 
-Nếu ứng dụng đã tự khai báo `@Bean CouchbaseCacheManager cacheManager(…)`, Spring Boot có thể **không tạo CacheManager mặc định** nữa. Khi đó customizer dùng cho đường auto-configuration không nhất thiết được gọi.
+If the app defines `@Bean CouchbaseCacheManager cacheManager(...)`, Spring Boot typically **backs off** from creating its default `CacheManager`, meaning auto-configuration customizers will not run on your manual bean.
 
-Hãy chọn rõ:
+Pick explicitly:
 
-- **Cách A:** Boot tạo manager, thêm `CouchbaseCacheManagerBuilderCustomizer` để đặt per-cache TTL.
-- **Cách B:** Tự tạo đúng **một** `CouchbaseCacheManager` và đặt `withCacheConfiguration` trên builder.
+- **Option A:** Boot creates the manager; add `CouchbaseCacheManagerBuilderCustomizer` for per-cache TTLs.
+- **Option B:** Manually create **one** `CouchbaseCacheManager` and configure `withCacheConfiguration` on its builder.
 
-Không khai báo hai manager cùng ý nghĩa rồi suy đoán annotation tự chọn đúng. Với nhiều manager chủ động, dùng `cacheManager`/`@Qualifier` hoặc `CachingConfigurer` theo contract.
+Never declare two equivalent managers and assume annotations guess correctly. When using multiple intentional managers, select them explicitly with `cacheManager`/`@Qualifier` or `CachingConfigurer`.
 
-## 6. Phương án B: CouchbaseCacheManager thủ công với cacheDefaults và per-cache
+## 6. Option B: Manual `CouchbaseCacheManager` with `cacheDefaults` and Per-Cache Settings
 
-Khi cần kiểm soát cả collection chứa cache, prefix, null policy, default TTL và transaction-awareness, cấu hình bean thủ công thuận tiện hơn.
+When you need explicit control over the cache collection, prefix, null policy, default TTL, and transaction-awareness, a manual bean is straightforward.
 
-### 6.1. Mẫu cấu hình đầy đủ
+### 6.1. Complete Configuration Pattern
 
 ```java
 package com.example.catalog;
@@ -290,10 +290,10 @@ public class ExplicitCouchbaseCacheConfiguration {
                         .disableCachingNullValues();
 
         return CouchbaseCacheManager.builder(factory)
-                // Default cho cache mới nếu cho phép tạo động.
+                // Default for newly created dynamic caches if allowed.
                 .cacheDefaults(
                         base.entryExpiry(Duration.ofMinutes(3)))
-                // Các cache được khai báo rõ theo business policy.
+                // Caches explicitly declared per business policy.
                 .withCacheConfiguration(
                         "catalog.product-card.v1",
                         base.entryExpiry(Duration.ofMinutes(5)))
@@ -313,49 +313,49 @@ public class ExplicitCouchbaseCacheConfiguration {
 }
 ```
 
-**Chỉ dùng phương án này thay cho bean tự cấu hình**, không phải thêm song song vào phần 5 mà không kiểm soát bean.
+**Use this instead of Boot's auto-configured bean**, not alongside Section 5 without verifying bean resolution.
 
-Phân tích từng lựa chọn:
+Option breakdown:
 
-1. `operations.getCouchbaseClientFactory()` tái sử dụng SDK client do Spring quản lý.
-2. `withScope("cache")` chuyển **scope** trong bucket của factory; không đổi bucket.
-3. `collection("entries")` lưu cache entries trong collection riêng, không phải `catalog.products`.
-4. `prefixCacheNameWith("app:catalog:")` thêm namespace vật lý; prefix thực tế còn chứa cache name theo contract của provider.
-5. `cacheDefaults(…)` dành cho cache được tạo dựa trên default khi manager cho phép; không thay các cấu hình được chỉ định bằng `withCacheConfiguration`.
-6. `withCacheConfiguration(name, config)` xác định TTL cho một **cache name**.
-7. `disableCreateOnMissingCache()` khiến tên cache không được khai báo không tự xuất hiện với default ngoài ý muốn; hữu ích để phát hiện typo.
-8. `transactionAware()` đồng bộ những cache put/evict thích hợp với transaction Spring; nó **không** làm document nguồn và cache entry cùng commit nguyên tử.
+1. `operations.getCouchbaseClientFactory()` reuses the Spring-managed SDK client.
+2. `withScope("cache")` switches **scope** inside the factory's bucket without changing the bucket.
+3. `collection("entries")` stores cache entries in a dedicated collection rather than `catalog.products`.
+4. `prefixCacheNameWith("app:catalog:")` adds a physical namespace prefix; the effective prefix still includes the cache name per provider contract.
+5. `cacheDefaults(...)` applies to dynamically created caches when permitted; it does not override explicit `withCacheConfiguration` entries.
+6. `withCacheConfiguration(name, config)` sets the TTL for a specific **cache name**.
+7. `disableCreateOnMissingCache()` prevents undeclared cache names from silently appearing with unintended defaults—great for catching typos.
+8. `transactionAware()` synchronizes eligible cache puts/evicts with active Spring transactions; it **does not** make source document and cache commits atomic.
 
-### 6.2. Cache defaults vs cấu hình tường minh
+### 6.2. `cacheDefaults` vs. Explicit Configuration
 
-| Tên cache | Cấu hình được chọn | TTL |
+| Cache Name | Applied Configuration | TTL |
 | --- | --- | --- |
-| `catalog.product-card.v1` | `withCacheConfiguration` | 5 phút |
-| `catalog.category-summary.v1` | `withCacheConfiguration` | 45 giây |
-| `pricing.preview-quote.v1` | `withCacheConfiguration` | 20 giây |
-| `reference.country-codes.v1` | `withCacheConfiguration` | 12 giờ |
-| `unknownCache` | Không cho tạo vì đã `disableCreateOnMissingCache` | Không có cache |
-| Cache động hợp lệ nếu **bỏ** disable | `cacheDefaults` | 3 phút |
+| `catalog.product-card.v1` | `withCacheConfiguration` | 5 minutes |
+| `catalog.category-summary.v1` | `withCacheConfiguration` | 45 seconds |
+| `pricing.preview-quote.v1` | `withCacheConfiguration` | 20 seconds |
+| `reference.country-codes.v1` | `withCacheConfiguration` | 12 hours |
+| `unknownCache` | Blocked by `disableCreateOnMissingCache` | No cache |
+| Valid dynamic cache if disable is **removed** | `cacheDefaults` | 3 minutes |
 
-Cấu hình default có ích khi ứng dụng cố ý cho phép cache dynamic. Với hệ thống production muốn TTL được review, **tập cache name cố định** thường dễ vận hành hơn vì tên sai không lặng lẽ được tạo với TTL sai.
+Defaults help when applications intentionally create dynamic caches. In production systems where TTLs undergo review, a **fixed set of cache names** is safer because typos fail loudly instead of silently receiving the wrong TTL.
 
-### 6.3. Cùng collection không có nghĩa cùng thời hạn
+### 6.3. Sharing One Collection Does Not Mean Sharing One TTL
 
-Bốn cache nói trên có thể cùng nằm trong `appdata.cache.entries`, nhưng mỗi entry được ghi với expiry theo cấu hình cache tương ứng. Collection có thể có `maxExpiry` cấp server; hãy xác minh nó không mâu thuẫn với TTL mong muốn ở phần sau.
+The four caches above can coexist in `appdata.cache.entries`, each writing entries with its own configured expiry. A collection can still enforce a server-side `maxExpiry`; verify it does not conflict with desired TTLs as discussed below.
 
-### 6.4. Mô hình key prefix an toàn
+### 6.4. Safe Key Prefix Model
 
-Nếu logical key là `tenant-42::P1001`, tên cache `catalog.product-card.v1` và prefix `app:catalog:`, physical key thường được xây theo dạng:
+With logical key `tenant-42::P1001`, cache name `catalog.product-card.v1`, and prefix `app:catalog:`, the physical key typically takes the form:
 
 ```text
 app:catalog:catalog.product-card.v1::tenant-42::P1001
 ```
 
-Không tự truyền physical key vào `Cache.get/put/evict`; chúng nhận **logical key**, provider tự thêm prefix. Cache name không đồng nghĩa tên collection Couchbase và không tự tạo collection mới.
+Never pass physical keys manually to `Cache.get/put/evict`; those APIs take the **logical key**, and the provider prepends the prefix. A cache name is not a Couchbase collection name and never auto-creates collections.
 
-## 7. Duration.ZERO, giá trị âm và thời hạn rất dài
+## 7. `Duration.ZERO`, Negative Values, and Very Long Expirations
 
-`CouchbaseCacheConfiguration.entryExpiry(Duration)` nhận `Duration`. Theo Javadoc Spring Data Couchbase, **`Duration.ZERO` biểu diễn cache không hết hạn theo cấu hình này**.
+`CouchbaseCacheConfiguration.entryExpiry(Duration)` takes a `Duration`. Per Spring Data Couchbase Javadoc, **`Duration.ZERO` means entries configured with it do not expire**.
 
 ```java
 CouchbaseCacheConfiguration eternal =
@@ -363,64 +363,64 @@ CouchbaseCacheConfiguration eternal =
                 .entryExpiry(Duration.ZERO);
 ```
 
-Đây không phải lời khuyên bật cache vô hạn cho mọi dữ liệu.
+This is not a recommendation to enable infinite caching everywhere.
 
-| Expiry cấu hình | Ý nghĩa dự kiến | Điều cần xem xét |
+| Configured Expiry | Intended Meaning | Considerations |
 | --- | --- | --- |
-| `Duration.ofSeconds(20)` | Entry có thời gian sống ngắn | Hit rate, lượng truy cập nguồn khi hết hạn |
-| `Duration.ofMinutes(5)` | Cache danh mục ngắn/trung bình | Invalidation sau cập nhật |
-| `Duration.ofHours(12)` | Dữ liệu ít thay đổi | Thay đổi schema, quyền và sự kiện refresh |
-| `Duration.ZERO` | Không hết hạn theo chính sách cache entry | Cần eviction, versioning, kiểm soát dung lượng và server maxExpiry |
-| Duration âm | Không phải TTL hợp lệ để dựa vào | Validate và từ chối trong cấu hình ứng dụng |
-| Duration cực dài | Tăng nguy cơ dữ liệu cũ và dung lượng | Giới hạn SDK/server, retention policy, rolling deployment |
+| `Duration.ofSeconds(20)` | Short-lived entry | Hit rate and source load upon expiry |
+| `Duration.ofMinutes(5)` | Short/medium catalog cache | Post-update invalidation |
+| `Duration.ofHours(12)` | Slowly changing reference data | Schema evolution, permissions, refresh events |
+| `Duration.ZERO` | Non-expiring per cache entry policy | Requires eviction, versioning, capacity control, and server `maxExpiry` checks |
+| Negative `Duration` | Not a valid TTL to rely upon | Validate and reject in application config |
+| Extremely long `Duration` | Increases staleness and storage footprint | SDK/server limits, retention policy, rolling deployments |
 
-Không tự kết luận `Duration.ZERO` luôn giữ entry vĩnh viễn **trong mọi bucket/collection**: Couchbase có chính sách `maxExpiry` ở cấp bucket/collection và có quy tắc override/inherit phụ thuộc cấu hình server. Hãy kiểm tra thời gian hết hạn hiệu lực thay vì chỉ đọc Java configuration.
+Never assume `Duration.ZERO` keeps entries forever **across every bucket/collection**: Couchbase enforces bucket/collection-level `maxExpiry` policies and inheritance/override rules depending on server configuration. Verify effective expiration rather than reading Java code alone.
 
-### 7.1. maxExpiry ở bucket và collection
+### 7.1. Bucket and Collection `maxExpiry`
 
-Couchbase Server hỗ trợ `maxExpiry` cho bucket/collection, giúp đặt giới hạn tuổi document. Tùy phiên bản và cách cấu hình, collection có thể kế thừa bucket, đặt giới hạn riêng hoặc không cho expiry theo tùy chọn hỗ trợ.
+Couchbase Server supports `maxExpiry` on buckets and collections to cap document lifetimes. Depending on version and setup, a collection can inherit the bucket limit, set a tighter/custom limit, or disallow expiration where supported.
 
-Ví dụ ý tưởng:
-
-```text
-Ứng dụng muốn:
-  reference.country-codes.v1 → TTL 12 giờ
-
-Server cache collection lại giới hạn:
-  maxExpiry = 1 giờ
-
-Kết quả:
-  Không thể mặc định khẳng định entry sống đủ 12 giờ.
-  Cần kiểm tra expiry thực tế và cấu hình server.
-```
-
-Nếu cần một cache giữ 12 giờ và một cache giữ 20 giây, collection policy phải tương thích với các thời hạn đó. Có thể dùng collection khác nhau khi retention/giới hạn vận hành không tương thích.
-
-**Đừng tự sửa maxExpiry production chỉ để “sửa” test:** Đây là cấu hình có thể tác động nhiều document đang dùng chung keyspace. Thay đổi cần được review, có quan sát và kế hoạch rollback.
-
-### 7.2. Long TTL và ranh giới Duration của SDK
-
-Couchbase Java SDK hiện đại cho phép đặt expiry dưới dạng `Duration` trong giới hạn được tài liệu hóa; với thời điểm quá xa, SDK có thể yêu cầu dùng `Instant`. Đối với Spring Cache, `entryExpiry(Duration)` là API cấu hình TTL của provider; không có lý do thực tế để đặt TTL vài chục năm cho cache kết quả phương thức.
-
-Nếu mục tiêu là dữ liệu bắt buộc tồn tại lâu dài, hãy lưu thành document nghiệp vụ có retention và backup, **đừng coi cache eternal là database thay thế**.
-
-## 8. TTL tính từ lúc PUT, không phải “mỗi lần đọc lại thêm TTL”
-
-Với cách cấu hình `entryExpiry(Duration)` thông thường, thời hạn được áp khi cache entry **được ghi**. Một cache hit không nên được mặc định hiểu là thao tác tự gia hạn thời gian sống.
-
-Ví dụ TTL 5 phút:
+Conceptual example:
 
 ```text
-10:00:00  @Cacheable miss -> method chạy -> cache PUT, expiry ~10:05
-10:01:00  @Cacheable hit  -> trả DTO, không ghi lại entry
-10:03:00  @Cacheable hit  -> trả DTO, không ghi lại entry
-10:05:00  Entry hết TTL (thời điểm server đánh giá expiry)
-10:05:01  @Cacheable miss -> method chạy -> PUT entry mới, expiry ~10:10
+Application wants:
+  reference.country-codes.v1 → 12-hour TTL
+
+Server cache collection limits:
+  maxExpiry = 1 hour
+
+Result:
+  Cannot assume entries survive the full 12 hours.
+  Must verify effective expiry and server configuration.
 ```
 
-Đây là **fixed TTL / expire-after-write** ở mức khái niệm. **Time-to-idle (TTI) / sliding expiration** là chính sách khác: mỗi lần đọc làm mới expiry. Không gọi cùng tên hai chính sách.
+If one cache needs 12 hours and another needs 20 seconds, the collection policy must accommodate both. Use separate collections when retention policies or operational limits diverge.
 
-### 8.1. @CachePut làm mới entry và có thể đặt lại expiry
+**Never alter production `maxExpiry` just to "fix" a test:** That setting affects all documents sharing the keyspace. Changes require review, observability, and a rollback plan.
+
+### 7.2. Long TTLs and SDK `Duration` Bounds
+
+Modern Couchbase Java SDKs accept expiry as a `Duration` within documented limits; far-future timestamps may require `Instant`. For Spring Cache, `entryExpiry(Duration)` configures provider TTL—there is rarely any practical reason to set multi-decade TTLs on method-result caches.
+
+When data must persist long-term, store it as a business document with retention and backup policies—**never treat an eternal cache as a substitute database**.
+
+## 8. TTL Starts on PUT, Not "Extended on Every Read"
+
+Under standard `entryExpiry(Duration)`, expiration is set when an entry **is written**. A cache hit should not be assumed to extend its lifetime automatically.
+
+Example with a 5-minute TTL:
+
+```text
+10:00:00  @Cacheable miss -> method runs -> cache PUT, expiry ~10:05
+10:01:00  @Cacheable hit  -> returns DTO, entry not rewritten
+10:03:00  @Cacheable hit  -> returns DTO, entry not rewritten
+10:05:00  Entry TTL expires (evaluated by server expiration)
+10:05:01  @Cacheable miss -> method runs -> PUT new entry, expiry ~10:10
+```
+
+Conceptually, this is **fixed TTL / expire-after-write**. **Time-to-idle (TTI) / sliding expiration** is a separate policy where every read refreshes expiry. Never conflate the two names.
+
+### 8.1. `@CachePut` Rewrites the Entry and Can Reset Expiry
 
 ```java
 @CachePut(cacheNames = "catalog.product-card.v1",
@@ -430,25 +430,25 @@ public ProductCard reloadCard(String tenantId, String sku) {
 }
 ```
 
-`@CachePut` luôn thực thi method, sau đó ghi cache result. Khi ghi lại entry, expiry của entry được áp theo cấu hình cache name. Vì thế việc thường xuyên `@CachePut` có thể liên tục làm mới thời điểm hết hạn; không được suy ra một cache được nạp lúc 10:00 vẫn nhất định biến mất lúc 10:05 nếu nó đã được PUT lại lúc 10:03.
+`@CachePut` always runs the method and stores the result. Because it rewrites the entry, the cache name's configured expiry is applied anew. Frequent `@CachePut` calls therefore keep pushing expiration forward—do not assume an entry loaded at 10:00 will vanish at 10:05 if it was rewritten via PUT at 10:03.
 
-### 8.2. TTI/sliding expiration không phải mặc định của entryExpiry
+### 8.2. TTI / Sliding Expiration Is Not `entryExpiry`'s Default
 
-Để thực sự có sliding TTL, cần API/provider hỗ trợ thao tác “read and touch” hoặc một chiến lược get/touch có kiểm soát. Couchbase SDK có các primitive về expiry như `getAndTouch`, nhưng điều đó **không có nghĩa** Spring Cache annotation tự gọi chúng khi hit.
+True sliding TTL requires provider/API support for "read and touch" or a controlled get/touch workflow. While the Couchbase SDK provides primitives like `getAndTouch`, Spring Cache annotations do **not** automatically invoke them on hits.
 
-Nếu cần session timeout kéo dài theo lần hoạt động cuối, hãy xem xét công cụ session management chuyên biệt và chính sách bảo mật riêng; đừng biến `CouchbaseCacheManager.entryExpiry` thành một giả định về session TTL nếu chưa có contract TTI và kiểm thử.
+If you need idle-based session timeouts extending on each user action, use dedicated session management and security policies rather than stretching `CouchbaseCacheManager.entryExpiry` into an untested TTI assumption.
 
-### 8.3. Không trộn TTL với request timeout
+### 8.3. Do Not Confuse TTL with Request Timeouts
 
-`timeout(Duration.ofSeconds(2))` trong SDK xác định caller chờ một operation bao lâu. `entryExpiry(Duration.ofSeconds(20))` xác định entry cache sống bao lâu. Nếu KV ghi entry timeout, nó **không** đồng nghĩa entry đã được ghi và tồn tại đúng 20 giây hay chắc chắn chưa được ghi.
+SDK `timeout(Duration.ofSeconds(2))` defines how long the caller waits for an operation. `entryExpiry(Duration.ofSeconds(20))` defines how long the cache entry lives. If a KV put times out, it **neither** guarantees the entry was written for 20 seconds nor proves it was never written.
 
-Một request timeout có thể có outcome chưa rõ; cần log/metric và idempotency nếu operation/side effect quan trọng.
+A timed-out write has an ambiguous outcome; ensure logging/metrics and idempotency whenever side effects matter.
 
-## 9. Ví dụ Java: bốn cache có chính sách expiry riêng
+## 9. Java Example: Four Caches with Distinct Expiration Policies
 
-Giả sử dữ liệu sản phẩm được lưu ở `appdata.catalog.products`. Document ID có dạng `product::tenant-42::P1001`; application service cần một số read model để hiển thị.
+Assume product data resides in `appdata.catalog.products`, with document IDs shaped like `product::tenant-42::P1001`, and the application service exposes multiple display read models.
 
-### 9.1. Entity nguồn có CAS, không phải cache entry
+### 9.1. Source Entity with CAS, Not a Cache Entry
 
 ```java
 package com.example.catalog;
@@ -522,7 +522,7 @@ public interface ProductRepository
 }
 ```
 
-Các DTO đọc:
+Read DTOs:
 
 ```java
 package com.example.catalog;
@@ -537,9 +537,9 @@ public record PricePreview(
         String sku, long amountCents, String currency) {}
 ```
 
-*Các public record trên cần nằm trong các file `.java` riêng trong dự án; đoạn ghép chỉ để giới thiệu kiểu dữ liệu. `ProductDocument` là dữ liệu nguồn, DTO cache có thể được tái tạo sau miss.*
+*Each `public record` belongs in its own `.java` file in a real project; they are grouped here solely to introduce the types. `ProductDocument` is source data, while cached DTOs can be rebuilt after misses.*
 
-### 9.2. Service @Cacheable theo từng cache name
+### 9.2. `@Cacheable` Service Targeting Individual Cache Names
 
 ```java
 package com.example.catalog;
@@ -581,8 +581,8 @@ public class CatalogReadModels {
             key = "#p0 + '::' + #p1")
     public PricePreview previewPrice(String tenantId, String sku) {
         ProductDocument doc = loadProduct(tenantId, sku);
-        // VND cố định trong ví dụ; nếu currency là input,
-        // bắt buộc đưa currency vào key.
+        // VND is fixed in this example; if currency is an input,
+        // currency must be included in the key.
         return new PricePreview(
                 doc.getSku(), doc.getPriceCents(), "VND");
     }
@@ -607,8 +607,8 @@ public class CatalogReadModels {
 
     @Cacheable(cacheNames = "reference.country-codes.v1")
     public List<String> countryCodes() {
-        // Trong thực tế nguồn có thể là service/danh mục riêng;
-        // không đưa vào cache dữ liệu không thể tái tạo.
+        // In practice the source may be a separate service/catalog;
+        // never put irreproducible data into the cache.
         return List.of("VN", "SG", "TH");
     }
 
@@ -618,57 +618,57 @@ public class CatalogReadModels {
         if (tenantId == null || tenantId.isBlank()
                 || sku == null || sku.isBlank()) {
             throw new IllegalArgumentException(
-                    "tenantId và sku phải hợp lệ");
+                    "tenantId and sku must be valid");
         }
 
         String id = "product::" + tenantId + "::" + sku;
 
         ProductDocument doc = products.findById(id)
                 .orElseThrow(() -> new NoSuchElementException(
-                        "Không tìm thấy sản phẩm"));
+                        "Product not found"));
 
         if (!tenantId.equals(doc.getTenantId())) {
-            throw new SecurityException("Sai tenant");
+            throw new SecurityException("Tenant mismatch");
         }
         return doc;
     }
 }
 ```
 
-**Ranh giới của ví dụ:** Kiểm tra tenant trong `loadProduct` chỉ chạy **khi method thực sự chạy**. Một cache hit của `@Cacheable` bỏ qua method body. Production phải xác thực tenant và quyền đọc ở **filter/facade bên ngoài Spring cache proxy**, dùng tenant từ security context server-side, không tin chuỗi client gửi.
+**Boundary of this example:** The tenant check in `loadProduct` only executes **when the method runs**. A `@Cacheable` hit skips the method body. Production systems must verify tenant and read permissions in a **filter/facade outside the Spring cache proxy**, deriving the tenant from the server-side security context rather than trusting client-sent strings.
 
-Với `categorySummary`, SQL++ có thể cần secondary index:
+For `categorySummary`, SQL++ may require a secondary index:
 
 ```sql
 CREATE INDEX `idx_catalog_tenant_category`
 ON `appdata`.`catalog`.`products`(tenantId, categoryId);
 ```
 
-Index này phục vụ truy vấn nguồn khi cache miss; một cache hit không chạy SQL++. Với query thực tế, dùng `EXPLAIN` và kiểm tra khả năng index bao phủ, số document được scan và độ trễ.
+This index serves the source query on cache misses; cache hits skip SQL++ entirely. For real queries, inspect `EXPLAIN` plans, index coverage, scanned document counts, and latency.
 
-### 9.3. Quan sát bốn cache với cùng input
+### 9.3. Observing Four Caches with Matching Inputs
 
 ```text
 card("tenant-42","P1001")
-  -> catalog.product-card.v1, TTL ~5 phút
+  -> catalog.product-card.v1, ~5-minute TTL
 
 previewPrice("tenant-42","P1001")
-  -> pricing.preview-quote.v1, TTL ~20 giây
+  -> pricing.preview-quote.v1, ~20-second TTL
 
 categorySummary("tenant-42","keyboards")
-  -> catalog.category-summary.v1, TTL ~45 giây
+  -> catalog.category-summary.v1, ~45-second TTL
 
 countryCodes()
-  -> reference.country-codes.v1, TTL ~12 giờ
+  -> reference.country-codes.v1, ~12-hour TTL
 ```
 
-Mỗi cache name có policy độc lập dù backend có thể cùng dùng `appdata.cache.entries`. Khi `previewPrice` hết TTL ở giây 20, `card` có thể vẫn hit vì expiry của nó dài hơn. Phải kiểm tra business rule để biết việc này có phù hợp: một trang có thể hiển thị hai read model cùng thời điểm khác nhau.
+Each cache name enforces an independent policy even when sharing `appdata.cache.entries`. When `previewPrice` expires at 20 seconds, `card` can still hit thanks to its longer expiration. Check business rules to ensure this is acceptable, as one page may display two read models reflecting slightly different points in time.
 
-## 10. Invalidation: TTL không thay việc xóa cache sau source update
+## 10. Invalidation: TTL Does Not Replace Eviction After Source Updates
 
-TTL chủ yếu hạn chế **thời gian tồn tại** của bản sao; không tự phát hiện document nguồn vừa thay đổi. Nếu nhân viên sửa giá lúc 10:01 nhưng `catalog.product-card.v1` còn TTL tới 10:05, cache vẫn có thể trả giá cũ.
+TTL mainly caps how long a copy survives; it never detects that a source document changed. If staff update a price at 10:01 while `catalog.product-card.v1` has TTL remaining until 10:05, the cache can continue returning the old price.
 
-Tại đường ghi nguồn, có thể kết hợp `@CacheEvict` cho những cache phụ thuộc:
+On the write path, combine `@CacheEvict` across dependent caches:
 
 ```java
 package com.example.catalog;
@@ -701,7 +701,7 @@ public class ProductPriceWriter {
 
         if (priceCents < 0) {
             throw new IllegalArgumentException(
-                    "Giá không được âm");
+                    "Price cannot be negative");
         }
 
         ProductDocument doc = products
@@ -709,7 +709,7 @@ public class ProductPriceWriter {
                 .orElseThrow(NoSuchElementException::new);
 
         if (!tenantId.equals(doc.getTenantId())) {
-            throw new SecurityException("Sai tenant");
+            throw new SecurityException("Tenant mismatch");
         }
 
         doc.setPriceCents(priceCents);
@@ -718,51 +718,51 @@ public class ProductPriceWriter {
 }
 ```
 
-Với `@CacheEvict` mặc định, eviction diễn ra sau method hoàn tất bình thường; nếu `save` ném exception, việc evict sau invocation thường không chạy. Lưu ý:
+With default `@CacheEvict`, eviction runs after the method returns normally; if `save` throws, post-invocation eviction does not execute. Note:
 
-- Cache card và preview quote có TTL khác nhau nhưng cùng phụ thuộc giá của source, vì vậy **cả hai** cần invalidation khi sửa giá.
-- `categorySummary` ở ví dụ đếm sản phẩm theo category; thay giá **không** làm thay đổi số lượng nên không cần evict nó chỉ vì giá thay đổi. Nếu summary cộng tổng giá, khi đó có dependency và cần evict.
-- `reference.country-codes` không phụ thuộc sản phẩm nên không cần evict khi sửa giá.
-- Tất cả con đường ghi khác (batch/SDK/service thứ hai) cũng cần chính sách invalidation hoặc chấp nhận stale theo SLA.
-- Chỉ có `@Version`/CAS trên document nguồn không đủ để xóa cache entry.
+- Both card and preview quote depend on source price despite having different TTLs, so **both** require invalidation on price updates.
+- `categorySummary` in this example counts products per category; changing price **does not** alter counts, so it need not be evicted for price-only updates. If a summary summed prices, that dependency would require eviction.
+- `reference.country-codes` does not depend on products and needs no eviction when prices change.
+- All other write paths (batch jobs, SDK calls, secondary services) also need invalidation policies or an accepted staleness SLA.
+- `@Version`/CAS on the source document alone is not enough to clear cache entries.
 
-### 10.1. Transaction-aware eviction giúp đúng thời điểm hơn, không atomic tuyệt đối
+### 10.1. Transaction-Aware Eviction Improves Timing, Not Absolute Atomicity
 
-Nếu một workflow cập nhật nhiều document trong Couchbase Transactions, cần transaction manager/context chính xác. `CouchbaseCacheManager.builder(factory).transactionAware()` hỗ trợ đồng bộ cache put/evict với transaction Spring đang hoạt động theo contract của provider.
+When a workflow updates multiple documents inside Couchbase Transactions, an active transaction manager/context is required. `CouchbaseCacheManager.builder(factory).transactionAware()` coordinates puts/evicts with active Spring transactions per provider contract.
 
-Nhưng:
+However:
 
-1. Cache evict sau commit vẫn có thể lỗi.
-2. Một cache miss đang tải bản cũ có thể put stale value **sau** eviction.
-3. Một external writer không gọi annotation của application service.
-4. Một `@Transactional` không bảo đảm một lệnh SDK raw ngoài transaction context tự tham gia transaction.
+1. Post-commit eviction can still fail.
+2. A concurrent miss reading stale data can still put a stale value **after** eviction.
+3. External writers bypass application service annotations.
+4. `@Transactional` does not automatically enlist raw SDK calls issued outside the transaction context.
 
-Vì thế, cache-aside + TTL + eviction không tạo cam kết mọi request đọc được giá mới ngay khi source commit. Những quyết định tài chính/khóa tồn kho phải dùng source theo consistency nghiệp vụ.
+Consequently, cache-aside + TTL + eviction never guarantees every reader sees new prices instantaneously at commit time. Financial and inventory-locking decisions must read the source with business-level consistency.
 
-### 10.2. @CachePut không phải lệnh gia hạn expiry nguồn
+### 10.2. `@CachePut` Does Not Extend Source Document Expiry
 
 ```java
 @CachePut(
         cacheNames = "catalog.product-card.v1",
         key = "#p0 + '::' + #p1")
 public ProductCard refreshCard(String tenantId, String sku) {
-    // Luôn đọc nguồn và trả DTO mới để cache ghi lại.
+    // Always read source and return fresh DTO to rewrite cache.
     return loadCardFromSource(tenantId, sku);
 }
 ```
 
-`@CachePut` có thể reset expiry của **cache entry** vì nó thực hiện put; nó **không** gia hạn expiry của `ProductDocument` và không tự gọi `repository.save`. Đây là method minh họa bên trong một Spring service đã có helper phù hợp.
+`@CachePut` resets the **cache entry's** expiry because it writes to the cache; it **never** extends `ProductDocument`'s expiry and never invokes `repository.save`. This illustrates a method inside a Spring service containing the helper.
 
-## 11. Dữ liệu không tồn tại, negative caching và TTL ngắn
+## 11. Non-Existent Data, Negative Caching, and Short TTLs
 
-Không phải mọi kết quả đều nên cache theo cùng policy:
+Not every outcome deserves the same caching policy:
 
-- Một `ProductCard` hợp lệ có thể cache 5 phút.
-- “Không tìm thấy sản phẩm” có thể thay đổi khi sản phẩm được tạo sau đó.
-- “Không có quyền” có thể thay đổi theo permission và **không** nên được cache dùng chung giữa caller.
-- Một exception do Couchbase timeout không được coi là kết quả nghiệp vụ “sản phẩm không tồn tại”.
+- A valid `ProductCard` can be cached for 5 minutes.
+- "Product not found" can change moments later when the product is created.
+- "Unauthorized" can change with permissions and **must not** be cached and shared across callers.
+- A Couchbase timeout exception must never be treated as business "product not found".
 
-Một phương thức `@Cacheable` trả null, hoặc `Optional.empty()` theo Spring Cache handling, có thể được cache nếu policy/provider cho phép. Nếu không muốn negative caching:
+A `@Cacheable` method returning null—or `Optional.empty()` under Spring Cache rules—can be cached if policy and provider permit. To avoid negative caching:
 
 ```java
 @Cacheable(
@@ -770,52 +770,52 @@ Một phương thức `@Cacheable` trả null, hoặc `Optional.empty()` theo Sp
         key = "#p0 + '::' + #p1",
         unless = "#result == null")
 public ProductCard findCardOrNull(String tenantId, String sku) {
-    // Trả null khi document thật sự không tồn tại.
+    // Return null when document truly does not exist.
     return findFromSource(tenantId, sku);
 }
 ```
 
-*Đây là method phác thảo của service; helper `findFromSource` cần được triển khai.*
+*This is a service method outline; `findFromSource` must be implemented.*
 
-Với `CouchbaseCacheConfiguration.disableCachingNullValues()`, lời gọi `Cache.put(key, null)` có thể bị từ chối thay vì được hiểu là eviction; không dùng null như tín hiệu xóa entry.
+When `CouchbaseCacheConfiguration.disableCachingNullValues()` is enabled, `Cache.put(key, null)` may be rejected rather than treated as eviction; never use null as an eviction signal.
 
-### 11.1. Nếu cần negative caching, nên dùng vùng riêng
+### 11.1. If Negative Caching Is Needed, Isolate It in Its Own Cache
 
-Ví dụ có thể dùng `catalog.product-not-found.v1` với TTL 5 giây và một kiểu kết quả rõ (không phải response 403/401). Khi tạo sản phẩm thành công, evict key âm tương ứng.
+For instance, use `catalog.product-not-found.v1` with a 5-second TTL and an explicit status representation (never 403/401 responses). Evict the negative key when creating the product.
 
-Tuy nhiên, negative cache có thể gây false 404 trong TTL nếu source vừa được tạo. Định nghĩa business SLA rõ trước khi triển khai. Đặc biệt, nếu key chỉ chứa SKU mà không có tenant, negative result có thể che giấu dữ liệu của tenant khác.
+Even so, negative caching can cause false 404s during its TTL right after document creation. Define clear business SLAs first. In particular, if keys omit the tenant, a negative entry can hide another tenant's data.
 
-**Per-cache TTL không có nghĩa per-entry TTL động.** Nếu các loại kết quả cần TTL khác nhau, cách dễ kiểm soát là dùng cache name khác nhau. Đừng mặc định `@Cacheable` có thuộc tính `ttl` cho từng invocation.
+**Per-cache TTL is not dynamic per-entry TTL.** When outcomes need distinct TTLs, using separate cache names is easiest to govern. Never assume `@Cacheable` offers a per-invocation `ttl` attribute.
 
-## 12. Khi thật sự cần TTL theo từng entry hoặc theo kết quả
+## 12. When Per-Entry or Result-Driven TTLs Are Truly Needed
 
-`entryExpiry(Duration)` là cấu hình cho **một cache**, không phải một expression đánh giá mỗi khi kết quả phương thức khác nhau.
+`entryExpiry(Duration)` configures **one cache**, not an expression evaluated dynamically per return value.
 
-Ví dụ chính sách:
+Policy example:
 
 ```text
-Catalog card thường:        5 phút
-Catalog card khuyến mãi:   10 giây
-Product not-found:          5 giây
-Country code:              12 giờ
+Regular catalog card:       5 minutes
+Promotional catalog card:   10 seconds
+Product not-found:          5 seconds
+Country code:               12 hours
 ```
 
-Nếu tất cả dùng cùng cache name, static expiry không biểu diễn được bốn thời hạn đó. Có thể:
+If all share one cache name, a static expiry cannot express all four lifetimes. Options:
 
-1. Tách chúng thành những cache name có policy khác nhau.
-2. Với nghiệp vụ thật sự cần expiry dựa trên response, thiết kế adapter/cache writer riêng và kiểm chứng với SDK, không giả định `CouchbaseCacheManager` tự suy diễn dynamic expiry.
-3. Với session/security token, sử dụng cơ chế session/token storage được thiết kế dành riêng cho security thay vì chèn logic thời hạn tùy ý vào cache read model.
-4. Với dữ liệu bắt buộc tồn tại và không thể tái tạo, dùng document nguồn có retention/backup/audit phù hợp, không dùng cache như kho chính.
+1. Split them into distinct cache names with separate policies.
+2. When business logic genuinely demands response-driven expiry, build a dedicated cache adapter/writer verified against the SDK rather than expecting `CouchbaseCacheManager` to infer dynamic expiry.
+3. For sessions/security tokens, use dedicated session/token storage designed for security rather than cramming ad-hoc expiry logic into read-model caches.
+4. For irreproducible, mandatory-retention records, use source documents with proper retention, backup, and auditing—never a cache.
 
-### 12.1. Không nhầm static TTL với TTL jitter
+### 12.1. Do Not Confuse Static TTL with TTL Jitter
 
-TTL jitter nghĩa là thay đổi nhẹ expiry giữa các entry để tránh nhiều hot key cùng hết hạn một lúc. Cấu hình static `entryExpiry(Duration.ofMinutes(5))` **không tự thêm jitter** theo từng entry. Muốn jitter thực sự, cần cơ chế được provider/adapter hỗ trợ và phải kiểm thử để không phá SLA về dữ liệu cũ.
+TTL jitter varies expirations slightly across entries so hot keys do not all expire simultaneously. Static `entryExpiry(Duration.ofMinutes(5))` **does not add jitter automatically**. True jitter requires provider/adapter support and testing to avoid violating staleness SLAs.
 
-Nếu không có hỗ trợ, giải pháp đơn giản hơn có thể là prewarm, giới hạn concurrency hoặc stagger việc tạo cache entries trong quá trình vận hành.
+Without built-in jitter, simpler options include prewarming, bounding concurrency, or staggering cache population operationally.
 
-## 13. Cache stampede và chọn TTL theo chi phí nạp lại
+## 13. Cache Stampedes and Choosing TTLs by Reload Cost
 
-TTL ngắn có thể giảm stale nhưng tăng số lần cache miss. Nếu entry rất phổ biến, nhiều request cùng miss gây nhiều truy vấn SQL++ hoặc KV tới chính Couchbase cluster.
+Short TTLs reduce staleness while increasing cache misses. For hot keys, concurrent misses can flood the Couchbase cluster with SQL++ or KV queries.
 
 ```mermaid
 sequenceDiagram
@@ -823,38 +823,38 @@ sequenceDiagram
     participant C2 as Request B
     participant K as Couchbase cache
     participant DB as Source / SQL++
-    Note over K: Entry hết TTL
+    Note over K: Entry TTL expires
     C1->>K: get(key)
     C2->>K: get(key)
     K-->>C1: MISS
     K-->>C2: MISS
-    C1->>DB: Query/tổng hợp
-    C2->>DB: Query/tổng hợp
+    C1->>DB: Query/aggregate
+    C2->>DB: Query/aggregate
     DB-->>C1: Result
     DB-->>C2: Result
     C1->>K: PUT
     C2->>K: PUT
 ```
 
-Nếu có hàng nghìn request cùng thời điểm, cache miss có thể làm nguồn quá tải. Cân nhắc:
+Under thousands of concurrent requests, simultaneous misses can overload the source. Consider:
 
-- TTL theo tần suất update và chi phí nạp lại của **từng cache name**.
-- `@Cacheable(sync = true)` khi provider hỗ trợ, nhưng không mặc định đó là distributed lock giữa mọi JVM/instance.
-- Prewarm những key quan trọng trước một đợt tải lớn.
-- Giới hạn concurrent source calls và dùng backpressure với reactive pipeline.
-- Jitter TTL khi thực sự có provider hỗ trợ, không chỉ ghi chú trong code.
-- Sử dụng cache tầng local L1 và shared L2 nếu workload có lợi, nhưng phải xử lý invalidation hai tầng.
-- Đo p95/p99 và số query nguồn trong thời điểm entry đồng loạt hết hạn.
+- Tuning TTLs per **cache name** based on mutation frequency and reload cost.
+- `@Cacheable(sync = true)` when supported by the provider, without assuming it acts as a cross-JVM/instance distributed lock.
+- Prewarming critical keys ahead of traffic surges.
+- Limiting concurrent source calls and applying backpressure in reactive pipelines.
+- Applying TTL jitter only when backed by real implementation, not comments.
+- Combining a local L1 cache with a shared L2 cache when workload benefits justify two-tier invalidation.
+- Measuring p95/p99 latency and source query rates during mass expiration windows.
 
-### 13.1. Khi TTL dài có thể gây hại hơn giúp ích
+### 13.1. When Long TTLs Hurt More Than They Help
 
-Một cache category summary TTL 1 giờ có thể giảm query SQL++ mạnh, nhưng làm thống kê trên UI chậm cập nhật quá lâu. Một cache country code TTL 12 giờ thường hợp lý hơn vì thay đổi hiếm. Không chọn TTL dài chỉ để đạt hit ratio cao.
+A 1-hour TTL on category summaries cuts SQL++ load sharply, yet leaves UI statistics outdated far too long. A 12-hour TTL on country codes makes sense because they rarely change. Never pick long TTLs purely to chase high hit ratios.
 
-**Cân bằng:** giảm TTL khi giá trị biến động, tăng TTL cho dữ liệu ổn định; kết hợp eviction khi có sự kiện sửa nguồn. TTL còn phụ thuộc số lượng key, serialized value, memory quota và latency của backend.
+**Balance:** shorten TTLs for volatile values, lengthen them for stable data, and evict on source updates. TTL decisions must also account for key counts, serialized payload size, memory quotas, and backend latency.
 
-## 14. Xác minh cấu hình: getExpiry và cache name
+## 14. Verifying Configuration: `getExpiry` and Cache Names
 
-Trước khi chờ expiry thực tế, có thể test cấu hình Java bằng JUnit:
+Before waiting on live expirations, unit-test Java configuration with JUnit:
 
 ```java
 package com.example.catalog;
@@ -891,21 +891,21 @@ class CacheTtlPolicyTest {
 }
 ```
 
-Test này kiểm tra **policy ở Java object**; nó không chứng minh Spring đang chọn đúng CacheManager, entry đã được ghi đúng keyspace hoặc server không có `maxExpiry` khác.
+This tests the **Java configuration object**; it does not prove Spring chose the right `CacheManager`, entries land in the intended keyspace, or server `maxExpiry` matches.
 
-### 14.1. Integration test với CacheManager thật
+### 14.1. Integration Tests with a Real `CacheManager`
 
-Kịch bản:
+Scenario:
 
-1. Tạo cluster thử nghiệm hoặc dùng Couchbase Testcontainers với version tương thích.
-2. Dùng đúng bean Spring `CacheManager` mà application dùng.
-3. Ở test profile, đặt cache TTL ngắn: `fastProbe = 2 giây`, `slowProbe = 30 giây`.
-4. Ghi hai entry qua `Cache.put`, đọc chúng ngay sau khi ghi để xác nhận hit.
-5. Poll sau mốc expiry ngắn cho đến khi fast key miss.
-6. Xác minh slow key vẫn hit và document nguồn không bị xóa.
-7. Poll hoặc kiểm tra expiry metadata để xác nhận server áp dụng policy như mong đợi.
+1. Provision a test cluster or compatible Couchbase Testcontainers instance.
+2. Inject the exact Spring `CacheManager` bean used by the application.
+3. In a test profile, set short TTLs: `fastProbe = 2 seconds`, `slowProbe = 30 seconds`.
+4. Write two entries via `Cache.put` and read them immediately to confirm hits.
+5. Poll past the short expiry window until the fast key misses.
+6. Verify the slow key still hits and the source document was not deleted.
+7. Poll or inspect expiry metadata to verify server enforcement matches expectations.
 
-Ví dụ phác thảo một integration test đã được cấu hình TTL theo cache:
+Integration test outline checking configured cache names:
 
 ```java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -937,11 +937,11 @@ class CacheTtlIntegrationTest {
 }
 ```
 
-Test này chỉ xác nhận provider/cache names. Muốn đo expiry, nên dùng **test-specific TTL 1–2 giây** và công cụ chờ có polling/time budget, không dùng giả định rằng một `Thread.sleep(1000)` đúng một giây là đủ để server ngay lập tức dọn entry.
+This verifies provider and cache names only. To test real expiry, use **test-specific 1–2 second TTLs** and bounded polling—never assume a fixed `Thread.sleep(1000)` guarantees the server expires entries on the exact millisecond.
 
-### 14.2. Kiểm thử expiry theo polling thay vì sleep cố định
+### 14.2. Testing Expiry with Polling Instead of Fixed Sleeps
 
-Với thư viện Awaitility trong test scope (ví dụ Gradle `testImplementation 'org.awaitility:awaitility'`), có thể kiểm tra một entry thử với TTL 2 giây:
+With Awaitility in test scope (e.g., Gradle `testImplementation 'org.awaitility:awaitility'`), you can test an entry with a 2-second TTL:
 
 ```java
 import static org.awaitility.Awaitility.await;
@@ -951,7 +951,7 @@ import java.time.Duration;
 
 import org.springframework.cache.Cache;
 
-// Giả sử đây là body một @Test trên manager có "fastProbe" TTL 2s.
+// Assume this is inside a @Test on a manager with "fastProbe" 2s TTL.
 Cache fastProbe = cacheManager.getCache("fastProbe");
 assertThat(fastProbe).isNotNull();
 
@@ -966,13 +966,13 @@ await()
         .until(() -> fastProbe.get(key) == null);
 ```
 
-*Chỉ chạy trên cache test được cấu hình TTL 2 giây. Một cache production 20 giây không phù hợp để test bằng kỳ vọng 2 giây.*
+*Run only on a test cache configured with a 2-second TTL. A 20-second production cache cannot be tested with a 2-second expectation.*
 
-Polling giảm độ mong manh của test trước sự khác biệt scheduler/clock/rounding, nhưng còn phải kiểm tra trạng thái của cache chậm và nguồn. Một test pass khi entry biến mất vẫn chưa chứng minh latency của endpoint hoặc staleness SLA ngoài production.
+Polling reduces test flakiness caused by scheduler, clock, or rounding differences, though you must still verify the slow cache and source document remain intact. Passing an expiry test also does not benchmark production endpoint latency or staleness SLAs.
 
-### 14.3. Kiểm tra expiry metadata bằng SDK khi cần
+### 14.3. Inspecting Expiry Metadata with the SDK When Needed
 
-Java SDK có thể lấy expiry timestamp của document:
+The Java SDK can read a document's expiry timestamp:
 
 ```java
 import java.time.Instant;
@@ -981,8 +981,8 @@ import java.util.Optional;
 import com.couchbase.client.java.kv.GetOptions;
 import com.couchbase.client.java.kv.GetResult;
 
-// collection là SDK handle đến đúng scope/collection cache.
-// physicalId phải là document key thật do provider tạo.
+// collection is the SDK handle for the target cache scope/collection.
+// physicalId must be the real document key created by the provider.
 GetResult result = collection.get(
         physicalId, GetOptions.getOptions().withExpiry(true));
 
@@ -990,137 +990,137 @@ Optional<Instant> expiry = result.expiryTime();
 long cas = result.cas();
 ```
 
-Đây là cách **diagnostic** cấp thấp. Phải biết chính xác cache entry physical ID theo prefix/key converter của phiên bản triển khai; không truyền logical key trực tiếp khi provider đã thêm prefix. Nếu entry đã hết hạn trước khi đọc, SDK có thể báo document not found — đó cũng là kết quả có thể chấp nhận với một test expiry.
+This is a low-level **diagnostic** technique. You must know the exact physical ID produced by your provider's prefix and key converter—never pass raw logical keys if prefixes are enabled. If an entry already expired before reading, the SDK returns document-not-found, which is expected in an expiry check.
 
-Không sửa content JSON/binary của cache entry bằng SDK nếu chưa hiểu transcoder, vì có thể làm Spring Cache không đọc lại được.
+Never alter cache entry JSON/binary content directly with the SDK without understanding the transcoder, as Spring Cache may fail to deserialize it afterward.
 
-## 15. TTL, collection maxExpiry, thay đổi policy và rollout
+## 15. TTL, Collection `maxExpiry`, Policy Changes, and Rollouts
 
-### 15.1. Thay đổi cấu hình không đồng nghĩa mọi entry cũ đổi TTL ngay
+### 15.1. Changing Configuration Does Not Retroactively Change Existing Entries
 
-Giả sử version A đang lưu `catalog.product-card.v1` với TTL 10 phút. Bạn deploy version B đổi policy còn 2 phút. **Những entry đã được ghi trước deploy có thể vẫn giữ expiry đã đặt tại thời điểm ghi**, không tự được viết lại chỉ vì bean Java mới có cấu hình khác.
+Suppose version A wrote `catalog.product-card.v1` with a 10-minute TTL, and you deploy version B lowering it to 2 minutes. **Entries written prior to deployment retain the expiry stamped at write time**; updating Java configuration does not rewrite existing Couchbase documents.
 
-Việc đọc cache hit ở bản B không chắc reset expiry. Khi cần áp dụng policy mới ngay lập tức:
+Cache hits under version B do not reset expiry either. To apply a new policy immediately:
 
-- Dùng cache name/schema version mới (ví dụ `catalog.product-card.v2`) để không phục vụ entry cũ.
-- Hoặc evict/clear có chọn lọc theo quy trình và quyền/index thích hợp; tránh xóa toàn cache bừa bãi.
-- Chờ TTL cũ hết hạn nếu SLA chấp nhận được.
-- Ghi lại cache bằng `@CachePut`/refresh có kiểm soát khi dữ liệu source đã được xác minh.
+- Bump the cache name/schema version (e.g., `catalog.product-card.v2`) so old entries are not served.
+- Or selectively evict/clear following approved procedures, permissions, and index checks; avoid indiscriminate whole-cache wipes.
+- Wait out the old TTL if the SLA permits.
+- Controlled refresh via `@CachePut` once source data is verified.
 
-### 15.2. Khi nhiều instance dùng TTL khác nhau
+### 15.2. When Multiple Instances Configure Different TTLs
 
-Hai pod cùng chia sẻ cache name/keyspace nhưng pod A ghi TTL 5 phút, pod B ghi TTL 30 giây:
+Suppose two pods share a cache name/keyspace while pod A writes a 5-minute TTL and pod B writes a 30-second TTL:
 
 ```text
-Pod A: Cache PUT -> expiry sau 5 phút
-Pod B: Cache PUT -> expiry sau 30 giây
-Pod A: Cache GET -> có thể hit entry vừa do B ghi
+Pod A: Cache PUT -> expires in 5 minutes
+Pod B: Cache PUT -> expires in 30 seconds
+Pod A: Cache GET -> may hit the entry just written by B
 ```
 
-Expiry thực tế của entry phụ thuộc lần put nào đã xảy ra và policy của writer đó, không phải riêng policy của reader đang gọi. Vì vậy **TTL theo cache name là một contract cần đồng bộ giữa mọi instance**. Rolling deployment phải có chiến lược tránh việc writer cũ/new cùng ghi khác policy khi thay đổi có ảnh hưởng lớn.
+An entry's effective expiry depends on whichever writer executed the PUT, not the reader's config. Therefore, **per-cache TTL is a contract that must stay synchronized across all instances**. Rolling deployments changing TTLs materially need a rollout plan to prevent conflicting writer lifetimes.
 
-### 15.3. Cache name/version và value schema
+### 15.3. Cache Name/Version and Value Schema
 
-Nếu DTO thay đổi schema, tên cache nên phản ánh version mới để tránh deserialization nhầm giữa các bản deploy. TTL dài làm entry cũ còn tồn tại lâu hơn, vì thế phải kết hợp schema version, prefix và cleanup.
+When DTO schemas evolve, reflect the new version in the cache name to prevent deserialization errors during deployments. Long TTLs keep legacy entries around longer, making schema versioning, prefixes, and cleanup essential.
 
-### 15.4. Collection policy và hiệu năng
+### 15.4. Collection Policies and Performance
 
-Cache entry ở cùng collection chịu workload KV, memory, replication/compaction và policy `maxExpiry` của collection. Nếu cache nhiều entry 12 giờ quá lớn, cluster có thể tăng áp lực bộ nhớ/disk dù hit rate tốt. Đo kích thước entry, số lượng key, tỷ lệ evict và tài nguyên cluster, không tối ưu chỉ mỗi số giây TTL.
+Cache entries sharing a collection share KV traffic, memory, replication/compaction overhead, and collection `maxExpiry`. Caching excessive numbers of large 12-hour entries can strain memory and disk despite good hit rates. Measure entry sizes, key counts, eviction rates, and cluster resources rather than tuning TTL seconds in isolation.
 
-## 16. Những lỗi phổ biến và cách xử lý
+## 16. Common Pitfalls and How to Resolve Them
 
-| Sai lầm | Hậu quả | Hướng sửa |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Chỉ đặt `spring.cache.couchbase.expiration` rồi tưởng mỗi cache TTL khác nhau | Mọi cache dùng mặc định nếu không override | Dùng builder customizer hoặc manual manager |
-| Quên `@EnableCaching` | Annotation không được áp dụng | Bật caching trong Spring context |
-| CacheManager thực tế là in-memory provider | Không có TTL Couchbase đã thiết kế | Xác minh bean và `spring.cache.type` |
-| Nhầm cache name với collection | Truy cập sai keyspace | Phân biệt cache logic và bucket/scope/collection |
-| Dùng `cacheDefaults` và `disableCreateOnMissingCache` nhưng nghĩ tên lạ nhận default | Tên chưa khai báo trả null/báo lỗi | Đăng ký rõ `withCacheConfiguration` |
-| Tưởng `Duration.ZERO` nghĩa cache miss ngay lập tức | Entry không hết hạn theo Java config | Dùng TTL dương nhỏ nếu cần short-lived |
-| Chọn TTL dài hơn `maxExpiry` của server | Entry có thể hết hạn sớm hơn dự kiến | Kiểm tra policy hiệu lực bucket/collection |
-| Dùng TTL cache để xóa document nguồn | Nguồn vẫn tồn tại, hoặc nhầm retention | Thiết kế document expiry riêng |
-| Tưởng cache GET luôn gia hạn TTL | Entry hết dù truy cập liên tục | Phân biệt fixed TTL và TTI; kiểm thử |
-| Dùng `@CachePut` quá thường xuyên | Entry liên tục được ghi và reset TTL | Chỉ refresh khi có chủ đích |
-| Dùng TTL ngắn cho SQL++ aggregate đắt | Cache stampede và tăng tải source | Giới hạn concurrency, prewarm hoặc điều chỉnh TTL |
-| TTL dài nhưng thiếu invalidation | Stale data sau update | Evict theo dependency, event/outbox khi cần |
-| Nghĩ `transactionAware` bảo đảm cache/source atomic tuyệt đối | Race/stale hoặc evict lỗi sau commit | Đối soát, metric và consistency design |
-| Đặt quyền xem chỉ trong body `@Cacheable` | Cache hit có thể bỏ qua authorization | Guard trước cache proxy |
-| Dùng cache cho giá cuối cùng lúc checkout | Quyết định dựa trên dữ liệu cũ | Xác minh trực tiếp nguồn khi commit |
-| Đổi TTL một pod nhưng không đổi pod khác | Mỗi writer đặt expiry khác nhau | Đồng bộ policy và rollout |
-| Test TTL bằng sleep đúng mốc | Flaky do network/clock/expiry granularity | Poll có timeout, test profile ngắn hạn |
-| Null bị cache hoặc put null lỗi | 404 stale hoặc provider exception | Rõ negative cache policy và `unless` |
-| Gọi `cache.clear()` trên production để sửa một key | Stampede và chi phí query/scan lớn | Evict đúng key hoặc versioned cache |
-| Nhầm per-cache với per-entry dynamic TTL | Không đáp ứng SLA theo từng result | Tách cache names hoặc adapter cấp thấp |
+| Setting only `spring.cache.couchbase.expiration` expecting per-cache TTLs | All caches share the default unless overridden | Use builder customizer or manual manager |
+| Forgetting `@EnableCaching` | Annotations are ignored | Enable caching in Spring context |
+| Active `CacheManager` is an in-memory provider | Designed Couchbase TTLs do not apply | Verify active bean and `spring.cache.type` |
+| Confusing cache name with collection | Wrong keyspace accessed | Separate logical cache names from bucket/scope/collection |
+| Mixing `cacheDefaults` and `disableCreateOnMissingCache` expecting unknown names to work | Undeclared names return null or error | Explicitly register `withCacheConfiguration` |
+| Assuming `Duration.ZERO` means immediate miss | Entries never expire per Java config | Use a small positive TTL for short-lived entries |
+| Setting TTL longer than server `maxExpiry` | Entries expire earlier than expected | Check effective bucket/collection policy |
+| Using cache TTL to delete source documents | Source persists, or retention is misconfigured | Configure separate document expiry |
+| Assuming cache GET extends TTL | Entries expire despite frequent reads | Distinguish fixed TTL from TTI; test it |
+| Calling `@CachePut` excessively | Entries constantly rewrite and reset TTL | Refresh only deliberately |
+| Using short TTLs on expensive SQL++ aggregations | Cache stampedes and source overload | Bound concurrency, prewarm, or adjust TTL |
+| Long TTL without invalidation | Stale data after updates | Evict by dependency or via events/outbox |
+| Thinking `transactionAware` guarantees atomic cache/source | Stale races or post-commit evict failures remain | Reconciliation, metrics, and consistency design |
+| Checking permissions only inside `@Cacheable` body | Cache hits skip authorization | Place guards before the cache proxy |
+| Using cached prices for checkout totals | Decisions based on stale data | Verify source directly at commit |
+| Changing TTL on one pod only | Writers stamp inconsistent expiries | Synchronize policies and rollouts |
+| Testing TTL with exact-duration `sleep` | Flaky due to network/clock/expiry granularity | Poll with timeout under short test profile |
+| Caching nulls or throwing on null puts | Stale 404s or provider exceptions | Clarify negative cache policy and `unless` |
+| Calling `cache.clear()` in production to fix one key | Stampedes and heavy query/scan cost | Evict exact key or use versioned caches |
+| Confusing per-cache with dynamic per-entry TTL | Fails per-result SLA | Split cache names or use low-level adapter |
 
-## 17. Checklist vận hành TTL theo cache
+## 17. Per-Cache TTL Operations Checklist
 
-- [ ] Xác định **nguồn sự thật**, loại DTO có thể tái tạo và những dữ liệu không được cache.
-- [ ] Cache name phản ánh read model/schema; reader, writer và admin job dùng cùng tên.
-- [ ] TTL của từng cache có lý do theo SLA freshness và chi phí source, không chọn tùy ý.
-- [ ] Có một đường cấu hình rõ: Boot auto-config + customizer **hoặc** manual `CouchbaseCacheManager`.
-- [ ] `@EnableCaching` hoạt động; bean `CacheManager` đã được xác minh.
-- [ ] `withCacheConfiguration(name, …)` khớp chính xác cache name trong annotation.
-- [ ] Default TTL, dynamic cache policy và `disableCreateOnMissingCache` được hiểu rõ.
-- [ ] Bucket/scope/collection và `maxExpiry` server phù hợp với TTL từng cache.
-- [ ] `Duration.ZERO` chỉ được dùng nếu có retention/invalidation/cleanup được review.
-- [ ] Cache key phân biệt tenant và các input ảnh hưởng giá trị; authorization chạy trước hit.
-- [ ] Mọi đường sửa source có eviction hoặc SLA stale được chấp nhận.
-- [ ] Transaction synchronization có cấu hình đúng và không được hiểu là atomic tuyệt đối.
-- [ ] Stale repopulation, stampede, TTL jitter và multi-instance được đánh giá bằng test.
-- [ ] Rolling deployment có kế hoạch khi đổi TTL, cache name, key hoặc DTO schema.
-- [ ] Có metric hit/miss, tuổi entry, get/put/evict error, query source, p95/p99 và cluster load.
-- [ ] Không log raw key/value chứa dữ liệu nhạy cảm; RBAC cache collection theo quyền tối thiểu.
+- [ ] Clearly distinguish **source of truth**, recomputable DTOs, and non-cacheable data.
+- [ ] Cache names reflect read models/schemas; readers, writers, and admin jobs use identical names.
+- [ ] Every cache TTL is justified by freshness SLAs and source cost, not arbitrary guesses.
+- [ ] Exactly one configuration path is active: Boot auto-config + customizer **or** manual `CouchbaseCacheManager`.
+- [ ] `@EnableCaching` is active and the concrete `CacheManager` bean is verified.
+- [ ] `withCacheConfiguration(name, ...)` matches annotation cache names verbatim.
+- [ ] Default TTL, dynamic cache policy, and `disableCreateOnMissingCache` are explicitly understood.
+- [ ] Bucket/scope/collection and server `maxExpiry` align with every cache TTL.
+- [ ] `Duration.ZERO` is used only with reviewed retention, invalidation, and cleanup rules.
+- [ ] Cache keys isolate tenants and all output-affecting inputs; authorization runs before hits.
+- [ ] Every source mutation path either evicts or has an accepted staleness SLA.
+- [ ] Transaction synchronization is configured properly and never treated as absolute atomicity.
+- [ ] Stale repopulation, stampedes, TTL jitter, and multi-instance behavior are verified by tests.
+- [ ] Rolling deployment plans exist for changes to TTLs, cache names, keys, or DTO schemas.
+- [ ] Metrics cover hit/miss rates, entry age, get/put/evict errors, source queries, p95/p99, and cluster load.
+- [ ] Sensitive raw keys/values are never logged; cache collection RBAC follows least privilege.
 
-## 18. Bài thực hành tổng hợp
+## 18. Comprehensive Lab
 
-Chuẩn bị môi trường Couchbase thử nghiệm với bucket `appdata`, scope `catalog` (collection `products`), scope `cache` (collection `entries`), user đủ quyền. Không chạy thao tác clear trên dữ liệu production.
+Prepare a test Couchbase environment with bucket `appdata`, scope `catalog` (collection `products`), scope `cache` (collection `entries`), and a properly scoped user. Never run `clear()` on production data.
 
-1. **Bốn TTL:** Chọn thời hạn cho `product-card`, `category-summary`, `preview-quote`, `country-codes` và giải thích lý do theo SLA.
-2. **Auto-configuration:** Bật `@EnableCaching`, đặt `spring.cache.type=couchbase`, `spring.cache.cache-names` và TTL chung 5 phút; xác minh manager thực.
-3. **Customizer:** Trên Spring Boot đúng version, tạo `CouchbaseCacheManagerBuilderCustomizer` với TTL 5 phút/45 giây/20 giây/12 giờ. Kiểm tra từng tên cache và policy.
-4. **Manual manager:** Thay cấu hình auto bằng bean thủ công chọn `cache.entries`, prefix `app:catalog:`, TTL per-cache, default 3 phút và disable dynamic names. Không tạo hai manager xung đột.
-5. **Cache hit/miss:** Gọi bean `CatalogReadModels.card("tenant-42","P1001")` hai lần; xác minh lần hit không đọc lại repository.
-6. **Tách TTL:** Trong test profile thay TTL thành 2 giây và 30 giây, ghi hai key; poll xác nhận key ngắn hết trước key dài.
-7. **Nguồn vẫn tồn tại:** Sau cache expiry, đọc `ProductDocument` trực tiếp theo ID và chứng minh document chưa bị xóa.
-8. **Expiry metadata:** Lấy physical cache ID đúng prefix, đọc `GetResult.expiryTime()` bằng SDK ở môi trường test.
-9. **maxExpiry:** Dùng cấu hình server test để chứng minh collection policy có thể ảnh hưởng expiry mong muốn; không thay đổi production.
-10. **Eternal:** Thử `Duration.ZERO` trên cache thử, giải thích vì sao vẫn cần invalidation và schema version.
-11. **Put reset TTL:** Ghi entry rồi dùng `@CachePut` làm mới trước khi hết hạn; quan sát thời hạn thay đổi theo lần put.
-12. **Không có sliding:** Gọi `@Cacheable` hit nhiều lần và kiểm tra entry vẫn hết theo fixed TTL; không suy diễn TTI.
-13. **Source update:** Dùng writer thay giá, evict card và preview quote; chứng minh category summary không nhất thiết cần xóa khi chỉ giá đổi.
-14. **Stale race:** Dàn dựng cache miss đọc bản cũ, source update/evict rồi miss put stale; đánh giá TTL và chiến lược versioning.
-15. **Multi-instance:** Cho hai instance trỏ cùng cache collection nhưng TTL khác nhau, quan sát entry; đề xuất kế hoạch rollout đồng bộ.
-16. **Null/404:** So sánh không cache null với negative cache riêng TTL ngắn; kiểm tra sản phẩm mới tạo không bị 404 stale quá lâu.
-17. **Stampede:** Nhiều request cùng miss cache category summary; đo query count/latency, thử giới hạn concurrency.
-18. **Observability:** Thu thập hit/miss, expiry policy, TTL mismatch, get/put/evict latency và cluster resource trước/sau triển khai.
+1. **Four TTLs:** Assign lifetimes for `product-card`, `category-summary`, `preview-quote`, and `country-codes`, justifying each against SLAs.
+2. **Auto-configuration:** Enable `@EnableCaching`, set `spring.cache.type=couchbase`, `spring.cache.cache-names`, and a 5-minute default TTL; verify the active manager class.
+3. **Customizer:** On your matching Spring Boot version, implement `CouchbaseCacheManagerBuilderCustomizer` with 5m / 45s / 20s / 12h TTLs. Verify every cache name and policy.
+4. **Manual manager:** Replace auto-configuration with a manual bean targeting `cache.entries`, prefix `app:catalog:`, per-cache TTLs, a 3-minute default, and disabled dynamic names. Avoid conflicting duplicate managers.
+5. **Hit/miss:** Invoke `CatalogReadModels.card("tenant-42", "P1001")` twice via the Spring bean; prove the hit skips the repository.
+6. **Separate TTLs:** In a test profile, set 2-second and 30-second TTLs, write two keys, and poll to confirm the short-lived key expires before the longer-lived one.
+7. **Source intact:** After cache expiration, read `ProductDocument` directly by ID to prove the source document was not deleted.
+8. **Expiry metadata:** Derive the prefixed physical cache ID and inspect `GetResult.expiryTime()` via the SDK in the test environment.
+9. **`maxExpiry`:** Use test server settings to demonstrate how collection policies can cap desired expirations; do not alter production.
+10. **Eternal:** Test `Duration.ZERO` on a test cache and explain why invalidation and schema versioning remain necessary.
+11. **Put resets TTL:** Write an entry, refresh it with `@CachePut` before expiry, and observe its expiration shifting with the new put.
+12. **No sliding TTL:** Hit `@Cacheable` repeatedly and verify the entry still expires on its fixed write-based TTL; do not assume TTI.
+13. **Source updates:** Update price via the writer, evict card and preview quote, and explain why `categorySummary` need not be evicted for price-only edits.
+14. **Stale race:** Reproduce an in-flight miss reading stale data, an update/evict, and stale repopulation; evaluate TTL and versioning mitigations.
+15. **Multi-instance:** Point two instances with differing TTLs at the same cache collection, observe behavior, and propose a synchronized rollout plan.
+16. **Null/404:** Contrast disabling null caching against a short-TTL dedicated negative cache; verify newly created products do not stay stale-404 for long.
+17. **Stampede:** Trigger concurrent misses on `categorySummary`; measure query counts/latency and add concurrency bounds.
+18. **Observability:** Collect hit/miss ratios, expiry policies, TTL mismatches, get/put/evict latencies, and cluster resource usage before and after caching.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-- `spring.cache.couchbase.expiration` và `withCacheConfiguration(name, …)` khác nhau thế nào?
-- `cacheDefaults(…)` ảnh hưởng cache nào khi đã bật `disableCreateOnMissingCache()`?
-- Vì sao `@EnableCaching` không bảo đảm backend là Couchbase?
-- Tại sao TTL của `catalog.product-card.v1` có thể dài hơn TTL `pricing.preview-quote.v1`?
-- `entryExpiry(Duration.ZERO)` nghĩa là gì, và `maxExpiry` có thể ảnh hưởng nó ra sao?
-- Cache hit có tự gia hạn TTL của document trên Couchbase không?
-- `@CachePut` có tự ghi document nghiệp vụ hoặc thực hiện eviction không?
-- TTL 20 giây có đủ để bảo đảm giá checkout luôn chính xác không?
-- Vì sao `@Version`, durability hoặc SQL++ `REQUEST_PLUS` không trực tiếp làm cache hit mới hơn?
-- Dữ liệu nguồn được sửa bởi external writer có tự kích hoạt `@CacheEvict` không?
-- Trong rolling deployment, vì sao hai pod cùng cache name nhưng đặt TTL khác nhau có thể gây hành vi khó dự đoán?
-- Tại sao test TTL nên poll với thời hạn dự phòng thay vì `sleep` đúng bằng thời gian TTL?
-- Khi cần TTL khác theo từng kết quả, tại sao static `entryExpiry` không đủ?
-- Chọn cache theo TTL dựa vào độ mới, hit ratio và chi phí load nguồn ra sao?
+- How do `spring.cache.couchbase.expiration` and `withCacheConfiguration(name, ...)` differ?
+- Which caches are affected by `cacheDefaults(...)` when `disableCreateOnMissingCache()` is enabled?
+- Why does `@EnableCaching` not guarantee Couchbase is the active backend?
+- Why might `catalog.product-card.v1` have a longer TTL than `pricing.preview-quote.v1`?
+- What does `entryExpiry(Duration.ZERO)` mean, and how can `maxExpiry` override it?
+- Does a cache hit automatically extend a Couchbase cache document's TTL?
+- Does `@CachePut` automatically save business documents or trigger eviction?
+- Is a 20-second TTL sufficient to guarantee accurate checkout pricing?
+- Why do `@Version`, durability, and SQL++ `REQUEST_PLUS` not directly make cache hits fresher?
+- Do source modifications from an external writer automatically trigger `@CacheEvict`?
+- During a rolling deployment, why can two pods sharing a cache name with different TTLs behave unpredictably?
+- Why should TTL tests poll with a timeout margin rather than sleeping for the exact TTL duration?
+- When each result needs a distinct TTL, why is static `entryExpiry` insufficient?
+- How do you choose per-cache TTLs based on freshness requirements, hit ratio, and source load cost?
 
-## Tài liệu tham khảo chính thức
+## Official References
 
 - [Spring Data Couchbase — Caching](https://docs.spring.io/spring-data/couchbase/reference/couchbase/caching.html).
 - [Spring Data Couchbase Javadoc — CouchbaseCacheConfiguration.entryExpiry](https://docs.spring.io/spring-data/couchbase/reference/api/java/org/springframework/data/couchbase/cache/CouchbaseCacheConfiguration.html).
-- [Spring Data Couchbase Javadoc — CouchbaseCacheManager và Builder](https://docs.spring.io/spring-data/couchbase/reference/api/java/org/springframework/data/couchbase/cache/CouchbaseCacheManager.CouchbaseCacheManagerBuilder.html).
-- [Spring Boot — Caching, Couchbase provider và cache customizer](https://docs.spring.io/spring-boot/reference/io/caching.html).
+- [Spring Data Couchbase Javadoc — CouchbaseCacheManager and Builder](https://docs.spring.io/spring-data/couchbase/reference/api/java/org/springframework/data/couchbase/cache/CouchbaseCacheManager.CouchbaseCacheManagerBuilder.html).
+- [Spring Boot — Caching, Couchbase provider, and cache customizers](https://docs.spring.io/spring-boot/reference/io/caching.html).
 - [Spring Boot 3.x — Caching](https://docs.spring.io/spring-boot/3.4/reference/io/caching.html).
-- [Spring Framework — Cache Annotation](https://docs.spring.io/spring-framework/reference/integration/cache/annotations.html).
-- [Couchbase Java SDK — KV operations và document expiration](https://docs.couchbase.com/java-sdk/current/howtos/kv-operations.html).
-- [Couchbase — Durability, consistency và maxExpiry](https://docs.couchbase.com/java-sdk/current/concept-docs/data-durability-acid-transactions.html).
+- [Spring Framework — Cache Annotations](https://docs.spring.io/spring-framework/reference/integration/cache/annotations.html).
+- [Couchbase Java SDK — KV operations and document expiration](https://docs.couchbase.com/java-sdk/current/howtos/kv-operations.html).
+- [Couchbase — Durability, consistency, and maxExpiry](https://docs.couchbase.com/java-sdk/current/concept-docs/data-durability-acid-transactions.html).
 - [Couchbase Server — Expiration](https://docs.couchbase.com/server/current/learn/data/expiration.html).
 
-> **Lưu ý phiên bản:** Cần đối chiếu đúng Spring Boot, Spring Data Couchbase, Couchbase Java SDK và Couchbase Server trong dự án, đặc biệt package của `CouchbaseCacheManagerBuilderCustomizer` (Boot 3.x/4.x), `entryExpiry`, cache key conversion, `maxExpiry`, transaction synchronization và reactive caching. Đây là bài biên soạn Knowledge ở **STEP 4**; kiểm thử tích hợp trên cluster đại diện và vòng **Content QA STEP 6** là các bước tiếp theo, không được coi là đã hoàn thành ở đây.
+> **Version note:** Check exact versions of Spring Boot, Spring Data Couchbase, Couchbase Java SDK, and Couchbase Server in your project—especially the package of `CouchbaseCacheManagerBuilderCustomizer` (Boot 3.x vs. 4.x), `entryExpiry`, cache key conversion, `maxExpiry`, transaction synchronization, and reactive caching. This is the **STEP 4** Knowledge draft; integration testing on a representative cluster and **Content QA STEP 6** are subsequent steps and should not be treated as completed here.

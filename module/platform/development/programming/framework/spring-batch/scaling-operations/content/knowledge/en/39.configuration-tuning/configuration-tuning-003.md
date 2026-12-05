@@ -1,62 +1,62 @@
-# Điều chỉnh chunk size trong Spring Batch: cân bằng throughput, transaction và khả năng phục hồi
+# Tuning Chunk Size in Spring Batch: Balancing Throughput, Transactions, and Recoverability
 
-## 1. Tại sao chunk size là tham số hiệu năng quan trọng?
+## 1. Why is chunk size a critical performance parameter?
 
-Một job Spring Batch cần nhập 20 triệu dòng từ PostgreSQL, chuẩn hóa rồi ghi vào bảng đích. Với `chunkSize=10`, job tốn nhiều thời gian bắt đầu/commit transaction. Đội vận hành đổi thành `chunkSize=10_000` và thấy throughput tăng lúc đầu, nhưng mỗi khi có dữ liệu lỗi, cả chunk phải rollback; bộ nhớ tăng, lock giữ lâu và restart sau sự cố khó dự đoán. Thêm worker chưa chắc chữa được tình trạng này.
+A Spring Batch job needs to ingest 20 million rows from PostgreSQL, normalize them, and write them to a target table. With `chunkSize=10`, the job spends a huge amount of time starting and committing transactions. The operations team changes it to `chunkSize=10_000` and sees throughput rise initially, but whenever bad data appears, the entire chunk rolls back; memory grows, locks are held for a long time, and post-incident restarts become unpredictable. Adding more workers may not cure this.
 
-**Chunk size** (thường được gọi là **commit interval**) là số lượng item mà một chunk-oriented `Step` dự kiến thu thập qua các lần đọc để xử lý/ghi **trong một ranh giới transaction**, trước khi bắt đầu chunk kế tiếp. Nó quyết định sự đánh đổi giữa:
+**Chunk size** (often called the **commit interval**) is the number of items a chunk-oriented `Step` intends to collect across reads to process and write **within one transaction boundary** before starting the next chunk. It governs the trade-off among:
 
-- Chi phí transaction và checkpoint so với số item được xử lý.
-- Dung lượng dữ liệu/đối tượng được giữ trong bộ nhớ của một chunk.
-- Thời gian giữ connection, lock và độ lớn transaction/WAL/redo.
-- Độ trễ trước khi tiến độ được commit bền, rủi ro rollback/retry.
-- Thời gian phục hồi khi crash, và mức concurrency khi nhiều worker/partition cùng chạy.
+- Transaction and checkpoint overhead relative to the number of items processed.
+- Volume of data/objects retained in memory for a single chunk.
+- Connection hold time, lock duration, and transaction/WAL/redo size.
+- Latency before progress is durably committed, plus rollback/retry risk.
+- Recovery time after a crash, and concurrency pressure when multiple workers/partitions run simultaneously.
 
-Không có một giá trị chunk size “tối ưu cho mọi job”. Giá trị phù hợp phụ thuộc reader, processor, writer, database, dữ liệu, SLA và cách scale.
+There is no single "optimal chunk size for every job." The right value depends on the reader, processor, writer, database, data characteristics, SLA, and scaling topology.
 
-Bài thuộc chương **Tối ưu cấu hình** của module `SPRING_BATCH_SCALING_OPERATIONS`. Module tập trung mở rộng Spring Batch cho workload dữ liệu lớn qua **multi-threaded step, parallel steps, partitioning và xử lý phân tán**, cùng việc đo bottleneck, đảm bảo thread safety, retry/restart và vận hành theo tài nguyên thực tế. Vì vậy, điều chỉnh chunk size phải xét **đúng dữ liệu và restart** bên cạnh tốc độ xử lý.
+This lesson belongs to the **Configuration Tuning** chapter of the `SPRING_BATCH_SCALING_OPERATIONS` module. The module focuses on scaling Spring Batch for large data workloads via **multi-threaded steps, parallel steps, partitioning, and distributed processing**, along with measuring bottlenecks, ensuring thread safety, retry/restart behavior, and operating within real resource limits. Therefore, tuning chunk size must consider **data correctness and restartability** alongside processing speed.
 
-### Mục tiêu học tập
+### Learning objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích `chunk(n, transactionManager)` thực hiện các bước read/process/write/commit như thế nào.
-2. Phân biệt **configured chunk size**, số item đọc, số item qua processor, số item ghi và số transaction thực tế.
-3. Phân tích chi phí cố định mỗi chunk và nguy cơ chunk quá nhỏ/quá lớn.
-4. Chọn khoảng thử nghiệm ban đầu dựa trên memory, transaction latency, error rate và concurrency.
-5. Cấu hình Spring Batch 5.2, thử nhiều kích thước với workload nhất quán, đọc metadata/metrics để ra quyết định.
-6. Hiểu tác động lên fault tolerance, JDBC batching, JMS/remote chunking, partitioning và checkpoint/restart.
-7. Xây quy trình tuning an toàn có thể triển khai, giám sát và rollback cấu hình.
+1. Explain how `chunk(n, transactionManager)` executes read/process/write/commit phases.
+2. Distinguish **configured chunk size**, read count, processor output count, write count, and actual transaction count.
+3. Analyze per-chunk fixed overhead and the risks of chunks that are too small or too large.
+4. Choose an initial test range based on memory, transaction latency, error rate, and concurrency.
+5. Configure Spring Batch 5.2, test multiple sizes against a consistent workload, and read metadata/metrics to decide.
+6. Understand impacts on fault tolerance, JDBC batching, JMS/remote chunking, partitioning, and checkpoint/restart.
+7. Build a safe tuning workflow that can be deployed, monitored, and rolled back.
 
-> **Phạm vi phiên bản:** ví dụ chính dùng **Spring Batch 5.2.x**, Spring Boot 3.x, Spring Framework 6.x và Java 17+, với PostgreSQL làm ví dụ DB. Các nguyên lý dùng được cho nhiều RDBMS, nhưng chi phí commit, statement limits và driver batching phụ thuộc hệ thống. Các giá trị số liệu trong bài chỉ là **giả định để tính toán**; phải benchmark bằng tải thực tế.
+> **Version scope:** main examples use **Spring Batch 5.2.x**, Spring Boot 3.x, Spring Framework 6.x, and Java 17+, with PostgreSQL as the DB example. The principles apply across RDBMS engines, though commit costs, statement limits, and driver batching depend on the system. Numerical figures in this article are **assumptions for calculation purposes**; always benchmark on real workloads.
 
-## 2. Chunk-oriented processing hoạt động ra sao?
+## 2. How does chunk-oriented processing work?
 
-Trong Spring Batch, `ItemReader` đọc từng item, `ItemProcessor` tùy chọn biến đổi/lọc, rồi `ItemWriter` nhận một `Chunk` để ghi. Step quản lý việc bắt đầu và commit transaction qua `PlatformTransactionManager` đã được cấu hình.
+In Spring Batch, `ItemReader` reads items one by one, `ItemProcessor` optionally transforms/filters them, and `ItemWriter` receives a `Chunk` to write. The Step manages starting and committing transactions via the configured `PlatformTransactionManager`.
 
-### 2.1. Dòng chảy thông thường
+### 2.1. Normal flow
 
 ```mermaid
 flowchart TD
     A["BEGIN chunk transaction"] --> B["ItemReader.read()"]
-    B --> C{"Hết input hoặc đạt commit interval?"}
-    C -->|"Chưa"| D["ItemProcessor.process(item)"]
-    D --> E{"Processor trả null?"}
-    E -->|"Có"| F["Filtered: không đưa item vào writer"]
-    E -->|"Không"| G["Đưa output vào Chunk"]
+    B --> C{"Input exhausted or commit interval reached?"}
+    C -->|"No"| D["ItemProcessor.process(item)"]
+    D --> E{"Processor returns null?"}
+    E -->|"Yes"| F["Filtered: omit item from writer"]
+    E -->|"No"| G["Add output to Chunk"]
     F --> B
     G --> B
-    C -->|"Đến ngưỡng hoặc EOF"| H["ItemWriter.write(Chunk)"]
-    H --> I["Checkpoint/cập nhật StepExecution, ExecutionContext theo framework"]
-    I --> J{"COMMIT thành công?"}
-    J -->|"Có"| K["Bắt đầu chunk kế tiếp nếu còn việc"]
-    J -->|"Không"| L["ROLLBACK → retry/skip/fail theo policy"]
-    L --> M["Phục hồi, báo lỗi hoặc restart"]
+    C -->|"Threshold reached or EOF"| H["ItemWriter.write(Chunk)"]
+    H --> I["Checkpoint/update StepExecution, ExecutionContext per framework"]
+    I --> J{"COMMIT succeeded?"}
+    J -->|"Yes"| K["Start next chunk if work remains"]
+    J -->|"No"| L["ROLLBACK → retry/skip/fail per policy"]
+    L --> M["Recover, fail, or restart"]
 ```
 
-Sơ đồ minh họa **đường thông thường**, không mô tả từng callback hay thứ tự nội bộ của fault-tolerant step. Spring Batch có thể thực hiện một số callback/checkpoint trong transaction và có semantics riêng khi rollback; không dựa vào sơ đồ để viết transaction coordinator mới.
+This diagram illustrates the **normal path**, not every callback or internal ordering of a fault-tolerant step. Spring Batch may run certain callbacks/checkpoints inside the transaction and has specific semantics on rollback; do not rely on this diagram to build a custom transaction coordinator.
 
-Với cấu hình:
+With the configuration:
 
 ```java
 new StepBuilder("importOrdersStep", jobRepository)
@@ -67,45 +67,45 @@ new StepBuilder("importOrdersStep", jobRepository)
         .build();
 ```
 
-`chunk(100, transactionManager)` có nghĩa step sử dụng **commit interval 100** và transaction manager đã chỉ định. Trong một chunk thông thường, framework thu thập tối đa khoảng 100 item đầu vào để xử lý và chuyển kết quả không bị lọc tới writer. Sau khi writer hoàn tất, transaction được commit theo hợp đồng của step.
+`chunk(100, transactionManager)` means the step uses a **commit interval of 100** with the specified transaction manager. In a typical chunk, the framework collects up to roughly 100 input items to process and passes the unfiltered results to the writer. Once the writer completes, the transaction commits according to the step contract.
 
-### 2.2. “Chunk size = 100” không có nghĩa writer luôn ghi 100 hàng DB
+### 2.2. "Chunk size = 100" does not mean the writer always writes 100 DB rows
 
-| Đại lượng | Ý nghĩa | Ví dụ |
+| Quantity | Meaning | Example |
 | --- | --- | --- |
-| **Configured commit interval** | Ngưỡng cấu hình trong `chunk(100, ...)` | 100 |
-| **Read count** | Số item thành công từ reader được Batch ghi nhận | 100 |
-| **Filter count** | Processor trả `null`, loại khỏi writer | 15 |
-| **Writer item count** | Số item output còn lại được chuyển cho writer theo chunk | Khoảng 85 |
-| **SQL affected rows** | Số dòng DB thực sự insert/update/delete | Có thể là 0, 85 hoặc nhiều hơn |
-| **Business effects** | Tác động nghiệp vụ đã commit (ví dụ khoản thanh toán duy nhất) | Phải đối soát riêng |
+| **Configured commit interval** | Threshold configured in `chunk(100, ...)` | 100 |
+| **Read count** | Successful items from reader recorded by Batch | 100 |
+| **Filter count** | Processor returns `null`, excluded from writer | 15 |
+| **Writer item count** | Remaining output items passed to writer per chunk | Roughly 85 |
+| **SQL affected rows** | DB rows actually inserted/updated/deleted | Could be 0, 85, or more |
+| **Business effects** | Committed business effects (e.g., unique payments) | Must reconcile separately |
 
-Nếu processor lọc 15 item, writer có thể nhận 85 output items dù chunk size là 100. Nếu writer dùng `UPSERT`, một item có thể sửa nhiều bảng hoặc là no-op do idempotency. Nếu reader hết dữ liệu ở cuối step, chunk cuối có thể nhỏ hơn 100. Trong fault-tolerant mode, skip/retry/rollback có thể tạo thêm các lần writer invocation và transaction.
+If the processor filters out 15 items, the writer may receive 85 output items even though chunk size is 100. If the writer uses `UPSERT`, one item may touch multiple tables or be a no-op due to idempotency. If the reader hits end-of-input at the end of the step, the final chunk can be smaller than 100. In fault-tolerant mode, skips/retries/rollbacks can trigger additional writer invocations and transactions.
 
-**Không suy `WRITE_COUNT = số rows affected`, cũng không lấy `COMMIT_COUNT = ceil(READ_COUNT/chunkSize)` như một đồng nhất thức tuyệt đối.** Transaction rỗng, chunk cuối, lỗi, retry, skip, restart và các bước metadata đều có thể khiến counter thực tế khác mô hình lý tưởng.
+**Do not infer `WRITE_COUNT = rows affected`, nor treat `COMMIT_COUNT = ceil(READ_COUNT/chunkSize)` as an absolute identity.** Empty transactions, trailing chunks, errors, retries, skips, restarts, and metadata steps can all cause actual counters to diverge from the ideal model.
 
-### 2.3. Ví dụ số chunk trong điều kiện lý tưởng
+### 2.3. Example chunk count under ideal conditions
 
-Giả sử có `N=1_000_000` item, không filter/skip/retry, không lỗi, reader và writer xử lý theo chuẩn:
+Suppose `N=1_000_000` items, with zero filters/skips/retries/errors and standard reader/writer behavior:
 
 \[
 n_{\mathrm{chunks}} \approx \left\lceil \frac{N}{C} \right\rceil
 \]
 
-Trong đó `C` là commit interval. Với `C=100` có khoảng 10.000 chunks; với `C=1.000` khoảng 1.000 chunks.
+Where `C` is the commit interval. With `C=100`, there are roughly 10,000 chunks; with `C=1,000`, roughly 1,000 chunks.
 
-**Đây là phép tính số chunk nghiệp vụ lý tưởng**, không phải dự báo chính xác `BATCH_STEP_EXECUTION.COMMIT_COUNT`. Đừng tối ưu chỉ để giảm một con số trong metadata mà chưa đo latency, rollback hay memory.
+**This calculates ideal business chunks**, not an exact prediction of `BATCH_STEP_EXECUTION.COMMIT_COUNT`. Never optimize solely to shrink a metadata counter without measuring latency, rollbacks, and memory.
 
-## 3. Chi phí giao dịch: vì sao chunk quá nhỏ thường chậm?
+## 3. Transaction overhead: why are tiny chunks usually slow?
 
-Mỗi chunk không chỉ làm việc trên item; nó còn có những phần chi phí cố định:
+Each chunk does more than process items; it also incurs fixed overhead:
 
-- Bắt đầu/kết thúc transaction, commit log và có thể fsync WAL/redo.
-- Chuẩn bị/call writer, round-trip database/network hoặc ghi file.
-- Cập nhật `StepExecution`, `ExecutionContext` và các callback liên quan.
-- Chi phí locking, tracing/logging, instrumentation.
+- Starting/ending the transaction, committing the log, and potentially fsyncing WAL/redo.
+- Preparing/invoking the writer, database/network round-trips, or file writes.
+- Updating `StepExecution`, `ExecutionContext`, and related callbacks.
+- Locking, tracing/logging, and instrumentation overhead.
 
-Mô hình đơn giản cho một worker:
+A simple model for one worker:
 
 \[
 T(C) \approx
@@ -114,106 +114,106 @@ T_{\mathrm{fixed}}
 + T_{\mathrm{variable}}(C)
 \]
 
-`T_fixed` là chi phí cố định mỗi chunk; `T_perItem` là chi phí item trung bình; `T_variable(C)` chứa ảnh hưởng phi tuyến của batching, DB locks, GC, buffer, compression và các yếu tố khác.
+`T_fixed` is the fixed per-chunk cost; `T_perItem` is the average per-item cost; `T_variable(C)` captures nonlinear effects from batching, DB locks, GC, buffers, compression, and other factors.
 
-Thông lượng lý tưởng của một worker nếu bỏ qua phần phi tuyến:
+Ideal single-worker throughput ignoring nonlinear terms:
 
 \[
 R(C) \approx \frac{C}{T_{\mathrm{fixed}} + C T_{\mathrm{perItem}}}
 \]
 
-Khi `C` tăng từ 1 lên 100, chi phí cố định được chia cho nhiều item, nên throughput có thể tăng rõ. Tuy nhiên lợi ích này **giảm dần**, và đến một ngưỡng phần phi tuyến sẽ chi phối.
+As `C` grows from 1 to 100, fixed overhead is amortized across more items, so throughput can rise noticeably. However, these gains **diminish**, and beyond a certain threshold the nonlinear term dominates.
 
-### 3.1. Bảng tính minh họa
+### 3.1. Illustrative calculation table
 
-Giả sử **hoàn toàn giả định**:
+Assume **purely hypothetically**:
 
-- Mỗi lần commit và metadata/writer-call có chi phí cố định **8 ms**.
-- Chi phí xử lý một item trung bình **0,2 ms**.
-- Không có DB lock contention, retries, network variance hay memory pressure.
+- Each commit and metadata/writer call incurs a fixed cost of **8 ms**.
+- Average processing cost per item is **0.2 ms**.
+- Zero DB lock contention, retries, network variance, or memory pressure.
 
-| Chunk size | Fixed + per-item time/chunk | Thông lượng lý tưởng một worker |
+| Chunk size | Fixed + per-item time/chunk | Ideal single-worker throughput |
 | ---: | ---: | ---: |
-| 1 | 8,2 ms | ≈ 122 item/s |
-| 10 | 10 ms | ≈ 1.000 item/s |
-| 50 | 18 ms | ≈ 2.778 item/s |
-| 100 | 28 ms | ≈ 3.571 item/s |
-| 500 | 108 ms | ≈ 4.630 item/s |
-| 1.000 | 208 ms | ≈ 4.808 item/s |
+| 1 | 8.2 ms | ≈ 122 items/s |
+| 10 | 10 ms | ≈ 1,000 items/s |
+| 50 | 18 ms | ≈ 2,778 items/s |
+| 100 | 28 ms | ≈ 3,571 items/s |
+| 500 | 108 ms | ≈ 4,630 items/s |
+| 1,000 | 208 ms | ≈ 4,808 items/s |
 
-Tăng từ 100 lên 500 có thể cải thiện đáng kể trong mô hình này; tăng tiếp lên 1.000 cho lợi ích nhỏ hơn. **Không lấy các số trên làm dự báo production:** nhiều JDBC writers và database có batching/transaction costs không tuyến tính, và reader/processor có thể chạy phần lớn công việc bên ngoài DB.
+Increasing from 100 to 500 produces a noticeable gain in this model; raising further to 1,000 yields much smaller returns. **Do not treat these numbers as production forecasts:** many JDBC writers and databases have nonlinear batching/transaction costs, and readers/processors may do most of their work outside the DB.
 
-### 3.2. Chunk size 1 có khi vẫn đúng
+### 3.2. When chunk size 1 can still be right
 
-`chunk(1, ...)` cho mỗi item một transaction tương đối nhỏ. Nó có thể hợp lý khi:
+`chunk(1, ...)` gives each item a relatively small transaction. It can make sense when:
 
-- Mỗi operation rất nặng, có side effect riêng phải phản hồi nhanh.
-- Thời gian giữ lock cần tối thiểu.
-- Ranh giới nghiệp vụ yêu cầu commit từng item.
-- Tần suất lỗi cao, rollback một chunk lớn quá tốn kém.
-- Workload nhỏ hoặc latency quan trọng hơn throughput.
+- Each operation is very heavy with individual side effects requiring fast feedback.
+- Lock hold duration must be minimized.
+- Business boundaries require per-item commits.
+- Error rates are high and rolling back a large chunk is too costly.
+- The workload is small or latency matters more than throughput.
 
-Vấn đề không phải chunk size 1 luôn sai, mà là **hiểu và chấp nhận chi phí transaction** tương ứng.
+The issue is not that chunk size 1 is always wrong, but rather **understanding and accepting the corresponding transaction cost**.
 
-## 4. Chunk quá lớn: memory, DB lock và thời gian rollback
+## 4. Oversized chunks: memory, DB locks, and rollback time
 
-Một chunk lớn giảm số commit nhưng **tăng lượng công việc dở dang trong một transaction**.
+A large chunk reduces commit count but **increases the amount of uncommitted work inside a single transaction**.
 
-### 4.1. Bộ nhớ theo item và concurrency
+### 4.1. Memory per item and concurrency
 
-Trong một chunk, framework có thể giữ references tới input, outputs của processor, chunk metadata và những buffers do reader/writer riêng giữ. Ước lượng:
+During a chunk, the framework may hold references to inputs, processor outputs, chunk metadata, and buffers held by individual readers/writers. Estimate:
 
 \[
 M_{\mathrm{chunk}} \approx C \times S_{\mathrm{retained}} +
 M_{\mathrm{framework}} + M_{\mathrm{writer}}
 \]
 
-Trong đó `S_retained` là **kích thước object graph thực sự còn sống trên heap mỗi item**, không phải chỉ số byte của một record trên disk. Nếu mỗi item cùng output giữ ~8 KiB object sống, `C=5_000` có thể tạo ~39 MiB retained memory **chỉ cho dữ liệu một chunk**, chưa kể buffers, thread, Hibernate session và JVM overhead.
+Where `S_retained` is the **actual live heap object-graph size per item**, not merely the disk byte size of one record. If each item plus its output retains ~8 KiB of live objects, `C=5_000` can allocate ~39 MiB of retained memory **for chunk data alone**, excluding buffers, threads, Hibernate sessions, and JVM overhead.
 
-Với nhiều worker chunks đang chạy cùng lúc:
+With multiple worker chunks running concurrently:
 
 \[
 M_{\mathrm{inflight}} \approx
 P\times C\times S_{\mathrm{retained}}
 \]
 
-`P` là số chunk **thực sự đồng thời** trên toàn tiến trình (không nhất thiết bằng `gridSize`). Nếu `P=8` và mỗi chunk cần 39 MiB, riêng tập item có thể chiếm khoảng 312 MiB heap. Thêm JMS serialization copies hoặc JPA persistence context, memory còn cao hơn.
+`P` is the number of **truly concurrent** chunks across the process (not necessarily equal to `gridSize`). If `P=8` and each chunk needs 39 MiB, item collections alone can occupy roughly 312 MiB of heap. Add JMS serialization copies or a JPA persistence context, and memory climbs higher.
 
-### 4.2. Transaction và lock giữ lâu
+### 4.2. Long-held transactions and locks
 
-Một chunk lớn có thể:
+A large chunk can:
 
-- Giữ row locks lâu hơn, khiến web/API transactions hoặc worker khác chờ.
-- Tạo WAL/redo lớn, flush bursts, replication lag.
-- Tăng áp lực MVCC/vacuum đối với PostgreSQL hoặc undo đối với DB khác.
-- Tăng nguy cơ chạm `statement_timeout`, `lock_timeout`, giới hạn transaction size hoặc message payload.
-- Làm thời gian failover/recovery dài hơn vì nhiều công việc chưa có commit xác nhận.
+- Hold row locks longer, blocking web/API transactions or other workers.
+- Generate large WAL/redo volumes, flush bursts, and replication lag.
+- Increase MVCC/vacuum pressure in PostgreSQL or undo pressure in other DBs.
+- Raise the risk of hitting `statement_timeout`, `lock_timeout`, transaction size limits, or message payload limits.
+- Prolong failover/recovery time because more work lacks committed checkpoints.
 
-**Tăng chunk size không đồng nghĩa JDBC driver tự batch SQL hiệu quả hơn.** Nếu writer gọi 1.000 lệnh SQL tuần tự, vẫn có thể có nhiều round-trip; cần đánh giá `JdbcBatchItemWriter`/`JdbcTemplate.batchUpdate`, prepared statement reuse và driver settings.
+**Increasing chunk size does not mean the JDBC driver automatically batches SQL more efficiently.** If a writer runs 1,000 SQL statements sequentially, it may still incur many round-trips; evaluate `JdbcBatchItemWriter`/`JdbcTemplate.batchUpdate`, prepared statement reuse, and driver settings.
 
-### 4.3. Rollback tốn bao nhiêu?
+### 4.3. How expensive is a rollback?
 
-Nếu một lỗi xảy ra gần cuối chunk, mọi DB writes **tham gia cùng transaction** của chunk sẽ rollback. Với `C=1_000`, 999 item đã xử lý có thể phải xử lý lại; với `C=50`, phần việc dở dang tối đa thường nhỏ hơn.
+If an error occurs near the end of a chunk, all DB writes **participating in that chunk transaction** roll back. With `C=1_000`, 999 already-processed items may need to be reprocessed; with `C=50`, the maximum in-flight work lost is usually much smaller.
 
-Mô hình sơ bộ khi xác suất lỗi trên mỗi item là `p` và các lỗi độc lập:
+A rough model when per-item error probability is `p` and errors are independent:
 
 \[
-P(\text{chunk có ít nhất một lỗi}) = 1-(1-p)^C
+P(\text{chunk has at least one error}) = 1-(1-p)^C
 \]
 
-Ví dụ `p=0{,}001` (0,1%), `C=100` thì xác suất chunk chứa ít nhất một lỗi ≈ 9,5%; `C=1.000` ≈ 63,2%. Đây chỉ là mô hình thống kê **rất lý tưởng**, không phải xác suất một transaction chắc chắn rollback: retry/skip policies, lỗi transient và correlation giữa records thay đổi kết quả thực.
+For instance, with `p=0.001` (0.1%), `C=100` gives roughly a 9.5% probability that a chunk contains at least one error; `C=1,000` gives roughly 63.2%. This is only a **highly idealized** statistical model, not the exact probability that a transaction will roll back: retry/skip policies, transient errors, and correlation across records alter actual outcomes.
 
-**Không dùng chunk size như biện pháp chính để xử lý lỗi dữ liệu.** Cần data validation, skip/retry policy phù hợp, idempotency và khả năng xác định poison records.
+**Do not use chunk size as the primary mechanism for handling bad data.** You need data validation, proper skip/retry policies, idempotency, and ways to isolate poison records.
 
-### 4.4. Chunk lớn có thể làm tối ưu giả
+### 4.4. Large chunks can create false optimization
 
-Một benchmark chỉ ghi nhận **item/s khi không lỗi** thường thưởng cho chunk lớn. Production có retry, lock contention, broker redelivery và crash; **throughput hữu ích** còn phải trừ downtime/recovery và số item phải replay.
+A benchmark measuring only **items/s with zero errors** naturally favors large chunks. Production involves retries, lock contention, broker redeliveries, and crashes; **useful throughput** must subtract downtime/recovery and replayed items.
 
-Một cấu hình nhanh hơn 20% lúc bình thường nhưng làm mỗi lỗi kéo dài thêm 10 phút có thể kém hơn khi xét SLA cả ngày. Hãy đo **thời gian hoàn tất job, latency p95/p99 của chunk và tốc độ phục hồi**.
+A configuration that runs 20% faster under clean conditions but turns every failure into 10 minutes of extra recovery can perform worse against full-day SLAs. Measure **total job completion time, chunk p95/p99 latency, and recovery speed**.
 
-## 5. Cấu hình chunk size trong Spring Batch 5.2
+## 5. Configuring chunk size in Spring Batch 5.2
 
-### 5.1. Java configuration cơ bản
+### 5.1. Basic Java configuration
 
 ```java
 // ImportStepConfig.java
@@ -262,7 +262,7 @@ public class ImportStepConfig {
 }
 ```
 
-`RawOrder` và `NormalizedOrder` là DTO ứng dụng; các bean reader/processor/writer và `businessTransactionManager` phải được cung cấp riêng. Ví dụ thể hiện **API cấu hình commit interval**; nó không tự cho biết các component dùng chung `DataSource`, có đủ thread safety hay đã hỗ trợ restart. Để thử nghiệm:
+`RawOrder` and `NormalizedOrder` are application DTOs; the reader/processor/writer beans and `businessTransactionManager` must be provided separately. The example shows the **commit-interval configuration API**; it does not indicate whether components share a `DataSource`, are thread-safe, or support restart. For testing:
 
 ```yaml
 app:
@@ -271,17 +271,17 @@ app:
       chunk-size: 100
 ```
 
-Có thể override từ môi trường/container bằng hệ thống property binding tương ứng. **Không đổi chunk-size nóng giữa một JobExecution đang chạy** rồi kỳ vọng các transaction đang xử lý đổi theo: `Step` và policies được cấu hình ở startup/bean creation. Nếu cần tuning động theo tình trạng hệ thống, phải thiết kế completion/admission policy riêng và kiểm thử consistency.
+This can be overridden per environment/container via standard property binding. **Do not hot-swap chunk-size mid-run on an active `JobExecution`** expecting in-flight transactions to adapt: `Step` and its policies are wired at startup/bean creation. If dynamic tuning based on system state is required, design a dedicated completion/admission policy and verify consistency.
 
-### 5.2. Commit interval không phải một Spring Boot global property mặc định
+### 5.2. Commit interval is not a default global Spring Boot property
 
-`spring.batch.job.enabled`, `spring.batch.jdbc.initialize-schema` hoặc các cấu hình Batch auto-run khác **không phải** `chunkSize` của mọi step. Trong Spring Batch, commit interval thuộc **định nghĩa từng chunk-oriented Step**; app có thể có nhiều steps với giá trị khác nhau.
+`spring.batch.job.enabled`, `spring.batch.jdbc.initialize-schema`, and other Batch auto-configuration properties are **not** the `chunkSize` of every step. In Spring Batch, the commit interval belongs to **each chunk-oriented Step definition**; an app can have multiple steps with different values.
 
-Không suy từ việc sửa `app.batch.import.chunk-size` rằng mọi Step đã đổi; chỉ Step nào inject property này mới bị ảnh hưởng. Cần có startup log/metric hiển thị `jobName, stepName, effectiveChunkSize` và config version.
+Do not assume editing `app.batch.import.chunk-size` updates every Step; only Steps injecting that property are affected. Emit startup logs/metrics showing `jobName, stepName, effectiveChunkSize` and the config version.
 
-### 5.3. XML configuration tương đương
+### 5.3. Equivalent XML configuration
 
-Nếu ứng dụng còn dùng XML:
+If an application still uses XML:
 
 ```xml
 <step id="importOrdersStep">
@@ -294,11 +294,11 @@ Nếu ứng dụng còn dùng XML:
 </step>
 ```
 
-Ví dụ XML minh họa thuộc tính `commit-interval`, còn bean/namespace/repository thực tế phải được khai báo theo cấu hình dự án. **Không cấu hình cùng một step vừa bằng XML vừa bằng Java mà không biết bean nào được job sử dụng.**
+The XML example illustrates the `commit-interval` attribute, while actual beans/namespaces/repository wiring must follow project configuration. **Never configure the same step in both XML and Java without knowing which bean the job actually uses.**
 
-### 5.4. Có thể dùng `CompletionPolicy` thay vì số cố định
+### 5.4. Using `CompletionPolicy` instead of a fixed number
 
-Spring Batch hỗ trợ cấu hình `chunk(CompletionPolicy, transactionManager)` để định nghĩa khi nào chunk kết thúc theo một policy được hỗ trợ.
+Spring Batch supports configuring `chunk(CompletionPolicy, transactionManager)` to define when a chunk finishes via a supported policy.
 
 ```java
 import org.springframework.batch.repeat.CompletionPolicy;
@@ -309,76 +309,76 @@ public CompletionPolicy fixedHundredItemsPolicy() {
     return new SimpleCompletionPolicy(100);
 }
 
-// Khi dựng Step:
+// When building the Step:
 // .<RawOrder, NormalizedOrder>chunk(
 //       fixedHundredItemsPolicy(), businessTransactionManager)
 ```
 
-Policy có thể được tùy biến cho một số trường hợp, nhưng cần hiểu **transaction boundary, repeat callbacks, thread safety và restart** trước khi áp dụng. Không tự lấy `System.currentTimeMillis()` rồi quyết định commit ngay giữa một `ItemWriter` đang ghi; completion policy phải phối hợp đúng với vòng lặp chunk của framework.
+Policies can be customized for specific cases, but you must understand **transaction boundaries, repeat callbacks, thread safety, and restart behavior** before applying them. Never read `System.currentTimeMillis()` and trigger a commit mid-write inside an `ItemWriter`; a completion policy must integrate cleanly with the framework's chunk loop.
 
-**Không mặc định dùng completion policy “adaptive” sẽ nhanh hơn**: khi kích thước chunk thay đổi liên tục, benchmark, checkpoint và memory budget khó lý luận hơn. Thường nên bắt đầu bằng một giá trị cố định có thể đo và tái lập.
+**Do not assume an "adaptive" completion policy is automatically faster**: when chunk sizes fluctuate continuously, benchmarks, checkpoints, and memory budgets become harder to reason about. Usually start with a fixed, measurable, reproducible value.
 
-## 6. Tác động với từng loại reader/processor/writer
+## 6. Impact across reader, processor, and writer types
 
-Chunk size không tồn tại độc lập. Một chuỗi xử lý có thể bị nghẽn ở **reader, CPU processor, writer SQL, external service hoặc transaction manager**; tăng `C` chỉ có tác dụng nếu nó giảm chi phí đang chi phối.
+Chunk size does not act in isolation. A pipeline can bottleneck in the **reader, CPU processor, writer SQL, external service, or transaction manager**; raising `C` only helps if it reduces the dominant cost.
 
-### 6.1. Reader từ file/stream
+### 6.1. File/stream readers
 
-`FlatFileItemReader` thường đọc theo từng record. Chunk lớn giảm số checkpoint nhưng **không tự làm thao tác đọc file nhanh hơn theo cùng tỷ lệ**. Với file rất lớn, còn phải xem:
+`FlatFileItemReader` typically reads record by record. Larger chunks reduce checkpoint frequency but **do not proportionally speed up file reading itself**. For very large files, also check:
 
-- Buffered I/O và encoding/CSV parsing.
-- Tính ổn định của file/manifest khi restart.
-- `saveState(true)` và khả năng đọc lại vị trí checkpoint.
-- Công việc processor/validator sau khi đọc.
+- Buffered I/O and character encoding/CSV parsing.
+- Stability of the file/manifest across restarts.
+- `saveState(true)` and ability to seek back to the checkpoint position.
+- Processor/validator work after reading.
 
-Nếu file bị sửa giữa các lần restart, tăng hay giảm chunk size **không sửa được** việc checkpoint trỏ sai record. Cần immutable input hoặc một cơ chế checkpoint riêng tương thích dữ liệu thay đổi.
+If a file is modified between restarts, raising or lowering chunk size **cannot fix** checkpoints pointing to the wrong record. You need immutable inputs or a custom checkpoint scheme compatible with mutating sources.
 
 ### 6.2. `JdbcCursorItemReader`
 
-Cursor reader dùng một result set/connection theo thiết kế của nó. Cần phân biệt:
+A cursor reader holds a result set/connection by design. Distinguish:
 
-- **Chunk size:** bao nhiêu item được step xử lý trước commit.
-- **JDBC fetch size:** gợi ý driver lấy bao nhiêu rows từ database trong một lần fetch.
-- **Driver cursor behavior:** phụ thuộc driver/auto-commit/session; ví dụ PostgreSQL cần cấu hình phù hợp để server-side cursor thực sự có tác dụng.
+- **Chunk size:** how many items the step processes before committing.
+- **JDBC fetch size:** hint to the driver for how many rows to fetch from the database per round-trip.
+- **Driver cursor behavior:** depends on driver/auto-commit/session; for example, PostgreSQL requires specific settings for server-side cursors to take effect.
 
-Không mặc định `fetchSize=chunkSize` là tối ưu. `fetchSize` ảnh hưởng I/O đọc và buffering; `chunkSize` ảnh hưởng commit boundary. Nếu reader và writer cùng dùng JDBC resource/transaction nhưng connection/cursor có chính sách riêng, phải kiểm chứng fetch/commit/holdability khi tuning.
+Do not assume `fetchSize=chunkSize` is optimal. `fetchSize` affects read I/O and buffering; `chunkSize` affects the commit boundary. If the reader and writer share a JDBC resource/transaction while cursor/connection policies differ, verify fetch/commit/holdability during tuning.
 
 ### 6.3. `JdbcPagingItemReader`
 
-`pageSize` xác định số rows lấy trong mỗi **page** của reader, khác `chunkSize`:
+`pageSize` defines how many rows the reader fetches per **page**, distinct from `chunkSize`:
 
 ```text
-pageSize  = 500  -> DB reader lấy dữ liệu theo từng trang
-chunkSize = 100  -> step commit sau khoảng 100 items
+pageSize  = 500  -> DB reader fetches data page by page
+chunkSize = 100  -> step commits roughly every 100 items
 ```
 
-Một page có thể được xử lý qua nhiều chunks. Ngược lại, nếu `pageSize=50`, một chunk 200 items có thể lấy qua nhiều pages. Việc đặt chúng bằng nhau có thể **đơn giản hóa benchmark** trong một số workload nhưng **không phải yêu cầu correctness hay tối ưu tự động**.
+One page can span multiple chunks. Conversely, if `pageSize=50`, a 200-item chunk reads across multiple pages. Setting them equal can **simplify benchmarking** in some workloads, but it is **neither a correctness requirement nor an automatic optimization**.
 
-Với paging, `sortKeys` cần unique/deterministic để restart đúng. Input dataset/order phải ổn định theo hợp đồng; nếu query phân trang trên tập dữ liệu thay đổi và chỉ dùng offset, chunk size không ngăn được duplicate/missing rows.
+With paging, `sortKeys` must be unique/deterministic for correct restarts. Input datasets/ordering must remain stable by contract; if a paging query runs over changing data using only offsets, chunk size cannot prevent duplicate or missing rows.
 
 ### 6.4. JPA/Hibernate writer
 
-Nếu writer ghi qua một persistence context chứa entity và quan hệ liên kết, chunk lớn có thể tăng:
+When a writer persists through a persistence context holding entities and associations, large chunks can increase:
 
-- Số managed entities nằm trong first-level cache.
-- Chi phí dirty checking, flush và GC.
-- SQL batching/constraint checking cùng transaction.
-- Rủi ro `OutOfMemoryError` khi entity graph lớn.
+- Managed entities sitting in the first-level cache.
+- Dirty checking, flush, and GC overhead.
+- SQL batching and constraint-checking work within a single transaction.
+- `OutOfMemoryError` risk with large entity graphs.
 
-Đánh giá `flush()/clear()` ở ranh giới transaction phù hợp và semantics của `JpaItemWriter`, `hibernate.jdbc.batch_size` và ID generation. **Không gọi `EntityManager.clear()` tùy tiện giữa writer khi còn entity chưa flush** và không cho rằng Hibernate batch size bằng Spring Batch chunk size.
+Evaluate `flush()/clear()` at appropriate transaction boundaries alongside `JpaItemWriter` semantics, `hibernate.jdbc.batch_size`, and ID generation strategies. **Never call `EntityManager.clear()` arbitrarily mid-writer while unflushed entities remain**, and do not equate Hibernate batch size with Spring Batch chunk size.
 
-### 6.5. Writer gửi HTTP hoặc gọi dịch vụ ngoài
+### 6.5. Writers calling HTTP or external services
 
-Nếu một item gọi REST API hoặc gửi email, transaction DB không thể rollback side effect của HTTP. Tăng chunk size làm **cửa sổ nhiều external operations đã xảy ra nhưng step chưa commit metadata** lớn hơn.
+If each item calls a REST API or sends an email, a DB transaction cannot roll back HTTP side effects. Growing chunk size widens the **window where external operations have executed before the step commits metadata**.
 
-Ví dụ worker gọi API 500 lần rồi mất kết nối trước checkpoint: restart có thể gửi lại nhiều lệnh. Phải dùng **stable business idempotency key**, kiểm tra outcome khi timeout, transactional outbox hoặc reconciliation. Đừng đổi chunk size để cố “đạt exactly once”; đó không phải tính năng của commit interval.
+For example, a worker makes 500 API calls and loses connectivity right before checkpointing: a restart may resend many requests. You must use **stable business idempotency keys**, outcome checks on timeouts, a transactional outbox, or reconciliation. Never tweak chunk size hoping to "achieve exactly-once"; that is not a feature of the commit interval.
 
 ### 6.6. JDBC batch writer
 
-Một `ItemWriter` có thể dùng JDBC batch API để giảm round-trip:
+An `ItemWriter` can use the JDBC batch API to cut round-trips:
 
 ```sql
--- Schema đích minh họa: khóa định danh có cả tenant.
+-- Illustrative target schema: identifying key includes tenant.
 CREATE TABLE normalized_order (
     tenant_id BIGINT NOT NULL,
     order_id BIGINT NOT NULL,
@@ -388,12 +388,12 @@ CREATE TABLE normalized_order (
 ```
 
 ```java
-// DTO output ứng dụng, định nghĩa trong NormalizedOrder.java.
+// Application output DTO, defined in NormalizedOrder.java.
 public record NormalizedOrder(
         long orderId, long tenantId, String normalizedStatus) {}
 
-// Ví dụ @Bean đặt trong @Configuration; JdbcTemplate đã được
-// cấu hình trên DataSource ghi cùng transaction manager của Step.
+// Example @Bean inside @Configuration; JdbcTemplate is already
+// configured on the DataSource sharing the Step's transaction manager.
 @Bean("normalizedOrderWriter")
 public ItemWriter<NormalizedOrder> normalizedOrderWriter(
         @Qualifier("businessJdbcTemplate") JdbcTemplate jdbc) {
@@ -418,20 +418,20 @@ public ItemWriter<NormalizedOrder> normalizedOrderWriter(
 }
 ```
 
-Các import cho fragment: `java.util.ArrayList`, `java.util.List`, `org.springframework.batch.item.ItemWriter`, `org.springframework.jdbc.core.JdbcTemplate`, `org.springframework.context.annotation.Bean` và `org.springframework.beans.factory.annotation.Qualifier`. Đây là **ví dụ ghi giá trị trạng thái theo kiểu idempotent overwrite** với khóa `(tenant_id,order_id)`; chỉ an toàn khi nguồn snapshot và status được xác định nhất quán. Nếu có nhiều event trạng thái cạnh tranh cùng khóa, cần version/sequence guard để ngăn update cũ ghi đè update mới; cùng operation ID nhưng payload khác cần phát hiện và audit. Nếu nghiệp vụ là `balance = balance + delta`, mẫu `UPSERT overwrite` này **không giải quyết idempotency**: phải dùng operation ledger/unique key trong cùng transaction.
+Imports for this fragment: `java.util.ArrayList`, `java.util.List`, `org.springframework.batch.item.ItemWriter`, `org.springframework.jdbc.core.JdbcTemplate`, `org.springframework.context.annotation.Bean`, and `org.springframework.beans.factory.annotation.Qualifier`. This is an **idempotent overwrite status-writing example** keyed by `(tenant_id,order_id)`; it is only safe when source snapshots and statuses are deterministically defined. If competing status events target the same key, a version/sequence guard is needed to stop stale updates from overwriting newer ones; identical operation IDs with differing payloads must be detected and audited. If business logic is `balance = balance + delta`, this `UPSERT overwrite` pattern **does not achieve idempotency**: use an operation ledger/unique key within the same transaction.
 
-**Hai lớp batching khác nhau:**
+**Two separate batching layers:**
 
-- Spring Batch `chunkSize=100`: ranh giới số item trong một transaction của step.
-- JDBC `batchUpdate(...)`: cách writer đóng gói nhiều SQL parameter sets để gửi driver/database.
+- Spring Batch `chunkSize=100`: item count boundary for one step transaction.
+- JDBC `batchUpdate(...)`: how the writer packs multiple SQL parameter sets for the driver/database.
 
-Khi benchmarking, đo riêng **writer invocation latency**, **JDBC batch round trips** và **DB commit latency**; không suy một API sẽ quyết định cả hai lớp.
+When benchmarking, measure **writer invocation latency**, **JDBC batch round-trips**, and **DB commit latency** separately; do not assume one API controls both layers.
 
-## 7. Chunk size và fault tolerance: retry, skip, rollback
+## 7. Chunk size and fault tolerance: retry, skip, rollback
 
-`faultTolerant()` cho phép Step áp dụng retry/skip policy. Các policy này **thay đổi số lần xử lý thực tế** và có thể biến chunk lớn thành chi phí rollback lớn hơn dự kiến.
+`faultTolerant()` enables retry/skip policies on a Step. These policies **change actual processing counts** and can make large chunks incur steeper rollback penalties than expected.
 
-### 7.1. Ví dụ cấu hình có giới hạn
+### 7.1. Bounded configuration example
 
 ```java
 import org.springframework.dao.TransientDataAccessException;
@@ -449,127 +449,127 @@ return new StepBuilder("importOrdersStep", jobRepository)
         .build();
 ```
 
-`InvalidOrderException` là một exception nghiệp vụ của ứng dụng; đoạn code minh họa cấu hình, giả định đã có reader/processor/writer. **Không được cho rằng mọi SQLException thuộc nhóm transient đều retry an toàn ở mọi transaction boundary**, đặc biệt khi commit outcome chưa rõ.
+`InvalidOrderException` is an application business exception; the snippet demonstrates configuration assuming reader/processor/writer are already provided. **Do not assume every transient SQLException is safe to retry across every transaction boundary**, especially when commit outcomes are uncertain.
 
-Giới hạn quan trọng:
+Key boundaries:
 
-- **Retry:** có thể gọi lại processor/writer hoặc thực hiện lại một phần công việc theo contract, không bảo đảm mọi callback chỉ chạy một lần.
-- **Skip:** bỏ qua item lỗi theo policy, có thể làm `WRITE_COUNT` khác `READ_COUNT`.
-- **Rollback:** writer error thông thường khiến chunk transaction rollback; `noRollback(...)` là lựa chọn chuyên biệt, không được bật rộng để che lỗi.
-- **Transactional reader:** JMS/queue có thể trả lại message khi rollback; `readerIsTransactionalQueue()` thay đổi buffering behavior và chỉ phù hợp khi nguồn đọc thực sự có transaction semantics.
-- **Remote worker:** request/reply ACK và worker business transaction là các mốc khác nhau, không tự gộp với manager transaction.
+- **Retry:** may re-invoke the processor/writer or re-run partial work per contract; it does not guarantee every callback executes only once.
+- **Skip:** drops failing items per policy, which can make `WRITE_COUNT` differ from `READ_COUNT`.
+- **Rollback:** writer errors normally roll back the chunk transaction; `noRollback(...)` is a specialized option and must not be enabled broadly to mask errors.
+- **Transactional reader:** JMS/queues can return messages on rollback; `readerIsTransactionalQueue()` alters buffering behavior and applies only when the read source actually has transactional semantics.
+- **Remote worker:** request/reply ACKs and worker business transactions are distinct milestones, not automatically merged into the manager transaction.
 
-### 7.2. Chunk lớn làm retry lặp nhiều công việc
+### 7.2. Large chunks amplify retry rework
 
-Giả sử chunk chứa 500 items và processor cho mỗi item phải làm một phép tính CPU 3 ms. Nếu writer phát sinh deadlock tại cuối chunk rồi transaction rollback, framework có thể phải thực hiện lại phần tính toán theo cấu hình. Chỉ riêng processor đã khoảng 1,5 giây cho mỗi attempt, chưa kể DB.
+Suppose a chunk contains 500 items and the processor performs a 3 ms CPU calculation per item. If the writer triggers a deadlock at the end of the chunk and the transaction rolls back, the framework may have to replay the computation per configuration. Processing alone costs roughly 1.5 seconds per attempt, excluding DB work.
 
-Điều này càng đáng chú ý với processor tốn HTTP calls hay xử lý file nặng. Không dùng **side effect bên ngoài transaction** trong processor mà không có idempotency; nếu phép tính thuần túy, có thể đánh giá caching theo contract và memory.
+This is even more pronounced for processors performing HTTP calls or heavy file processing. Never execute **side effects outside the transaction** in a processor without idempotency; for pure computations, evaluate caching within contract and memory bounds.
 
-### 7.3. Transaction timeout và deadlock
+### 7.3. Transaction timeouts and deadlocks
 
-Chunk size nên nằm trong ngân sách:
+Chunk size should stay within budget:
 
 \[
 T_{\mathrm{chunk,p99}} < T_{\mathrm{transactionTimeout}}
 \]
 
-Nhưng đây là **mục tiêu tuning**, không phải bảo đảm toán học; còn cần budget cho lock wait, DB failover/network jitter và resource contention. Nếu 99th percentile chunk latency sát transaction timeout, burst hoặc cold cache rất dễ làm retry/fail tăng đột biến.
+Yet this is a **tuning target**, not a mathematical guarantee; leave headroom for lock waits, DB failover/network jitter, and resource contention. If 99th-percentile chunk latency sits close to the transaction timeout, traffic bursts or cold caches can easily spike retries and failures.
 
-Một transaction quá dài không chỉ ảnh hưởng step của bạn mà có thể giữ locks khiến **các ứng dụng online** hoặc các partitions khác cùng chờ. Đo `lock wait`, `deadlocks`, `WAL volume` và `rollback time` theo chunk size.
+Overly long transactions affect not only your step—they can hold locks that stall **online applications** or other partitions. Measure `lock wait`, `deadlocks`, `WAL volume`, and `rollback time` across chunk sizes.
 
-### 7.4. Lỗi commit outcome unknown không thể “retry SQL là xong”
+### 7.4. Unknown commit outcome errors cannot be fixed by "just retrying SQL"
 
-Khi connection đứt đúng lúc `commit()`, application có thể không biết DB đã commit hay chưa. Với transaction manager và `JobRepository` ở **hai DataSources**, commit nghiệp vụ có thể tồn tại trong khi checkpoint chưa được lưu; restart sẽ đọc lại.
+When a connection drops right at `commit()`, the application may not know whether the DB committed. When the transaction manager and `JobRepository` use **two separate DataSources**, the business commit may succeed while the checkpoint goes unrecorded; restarting will re-read those items.
 
-Chunk càng lớn, **số item có outcome cần đối soát** càng nhiều. Writer cần idempotent per logical operation; external API phải có idempotency key hay reconciliation. Không kết luận “chunk rollback” chỉ vì manager báo `FAILED`.
+The larger the chunk, the **more items have outcomes requiring reconciliation**. Writers must be idempotent per logical operation; external APIs need idempotency keys or reconciliation. Never conclude "the chunk rolled back" merely because the manager reported `FAILED`.
 
-### 7.5. Không thay policy chỉ để benchmark đẹp
+### 7.5. Never alter policies just to make benchmarks look good
 
-Một benchmark loại bỏ hết validation/skip/retry và chạy dữ liệu sạch sẽ thiên vị chunk lớn. Nếu production có 0,1% item bẩn hoặc DB thường phát sinh deadlock khi cao tải, hãy **tái tạo tỷ lệ lỗi đại diện** trong staging. Kết quả cần bao gồm số skips được chấp nhận và không âm thầm bỏ qua business operations.
+A benchmark that strips out validation/skip/retry and runs spotless data artificially favors huge chunks. If production sees 0.1% dirty records or occasional DB deadlocks under load, **reproduce representative failure rates** in staging. Results must verify acceptable skip counts without silently dropping valid business operations.
 
-## 8. Chunk size, `JobRepository` và khả năng restart
+## 8. Chunk size, `JobRepository`, and restartability
 
-Spring Batch cập nhật `StepExecution`, các counters và `ExecutionContext` thông qua `JobRepository` ở các mốc checkpoint/transaction theo cơ chế framework. Với reader có trạng thái, checkpoint cho phép restart một `JobInstance` thất bại mà không phải mặc định quay lại bản ghi đầu tiên.
+Spring Batch updates `StepExecution`, counters, and `ExecutionContext` through `JobRepository` at checkpoint/transaction boundaries per framework mechanics. With stateful readers, checkpoints let a failed `JobInstance` restart without resetting to the very first record by default.
 
-Chunk size ảnh hưởng **khoảng cách giữa các checkpoint**, nhưng checkpoint không tự bảo đảm exactly-once business effect.
+Chunk size controls the **spacing between checkpoints**, though checkpoints alone do not guarantee exactly-once business effects.
 
-### 8.1. Ví dụ restart sau một sự cố
+### 8.1. Example restart after an incident
 
 ```text
-Input snapshot: 10.000 records, immutable
+Input snapshot: 10,000 records, immutable
 Configured chunkSize: 100
 
-T1  Đọc/xử lý/ghi records 1..100; COMMIT thành công.
-T2  Đọc/xử lý/ghi records 101..200; COMMIT thành công.
-T3  Đang xử lý records 201..300; process chết trước COMMIT.
-T4  JobExecution có thể thất bại hoặc còn STARTED do crash.
-T5  Sau recovery và restart cùng JobInstance, reader khôi phục
-    từ checkpoint đã lưu bền theo contract.
+T1  Read/process/write records 1..100; COMMIT succeeded.
+T2  Read/process/write records 101..200; COMMIT succeeded.
+T3  Processing records 201..300; process dies before COMMIT.
+T4  JobExecution may fail or remain STARTED due to crash.
+T5  After recovery and restarting the same JobInstance, the reader
+    restores from the durably saved checkpoint per contract.
 ```
 
-Nếu checkpoint hợp lệ đã đến record 200, work-in-progress của chunk 201..300 có thể phải làm lại. **Không được suy rằng cả trăm record đều chưa có business effects**: nếu writer gọi API ngoài transaction hoặc DB nghiệp vụ nằm ở transaction khác với checkpoint, một số side effects có thể đã hoàn thành.
+If a valid checkpoint reached record 200, in-progress work for chunk 201..300 may have to be re-executed. **Do not assume none of those hundred records produced business effects**: if the writer called an external API outside the transaction or the business DB used a different transaction than the checkpoint, some side effects may already have completed.
 
-### 8.2. Chunk size nhỏ giảm replay window nhưng tăng checkpoint overhead
+### 8.2. Smaller chunks shrink the replay window but raise checkpoint overhead
 
-Với `C=10`, sau một crash, thường có ít item nằm trong transaction đang dở hơn `C=1000`. Đổi lại, framework cần commit và cập nhật metadata thường xuyên hơn.
+With `C=10`, fewer items sit in an in-flight transaction upon a crash than with `C=1000`. In exchange, the framework must commit and update metadata far more frequently.
 
-Điều này tạo một ranh giới tuning:
+This creates a clear tuning boundary:
 
-| Chunk nhỏ | Chunk lớn |
+| Small chunk | Large chunk |
 | --- | --- |
-| Checkpoint thường xuyên hơn | Checkpoint ít thường xuyên hơn |
-| Mỗi rollback có ít items in-flight | Mỗi rollback có nhiều items in-flight |
-| Chi phí per-transaction cao | Chi phí per-transaction phân bổ tốt |
-| Latency commit một chunk thường thấp | Latency commit một chunk có thể cao |
-| Memory mỗi chunk nhỏ hơn | Memory mỗi chunk lớn hơn |
-| Có thể tạo áp lực lên metadata DB | Có thể tạo áp lực lên business DB/locks/WAL |
+| More frequent checkpoints | Less frequent checkpoints |
+| Fewer in-flight items per rollback | More in-flight items per rollback |
+| High per-transaction overhead | Per-transaction overhead well amortized |
+| Single-chunk commit latency typically low | Single-chunk commit latency can be high |
+| Smaller memory per chunk | Larger memory per chunk |
+| Can pressure the metadata DB | Can pressure the business DB/locks/WAL |
 
-**Giới hạn quan trọng:** không phải mỗi lần writer trả về đều có một checkpoint bền tách biệt. Khi metadata và business DB ở các resources/transaction managers khác nhau, thứ tự và tính bền của chúng cần được kiểm chứng theo kiến trúc, đặc biệt khi failover.
+**Important limit:** not every return from a writer produces an isolated durable checkpoint. When metadata and the business DB live on separate resources/transaction managers, their ordering and durability must be verified architecturally, especially across failover.
 
-### 8.3. Không đổi input snapshot khi đổi chunk size
+### 8.3. Do not change the input snapshot when changing chunk size
 
-Một reader checkpoint theo số item/row position chỉ đúng với **cùng tập input và thứ tự item**. Nếu bạn đồng thời đổi:
+A reader checkpointed by item/row position is only valid for the **same input set and item ordering**. If you simultaneously change:
 
-- Chunk size từ 100 lên 500.
-- SQL filter `WHERE processed=false` thành điều kiện khác.
-- Sort keys, file CSV, manifest hoặc partition bounds.
+- Chunk size from 100 to 500.
+- SQL filter `WHERE processed=false` to a different predicate.
+- Sort keys, CSV files, manifests, or partition bounds.
 
-thì một restart bất thường có thể bị quy nhầm cho chunk size dù nguyên nhân là **thay đổi input/reader contract**.
+then a broken restart may be misattributed to chunk size when the true cause was **breaking the input/reader contract**.
 
-Quy trình thử nghiệm phải giữ dataset cố định và **ghi lại version của reader query, sort keys, serializer, partitioner** cùng giá trị commit interval.
+Your test protocol must hold the dataset constant and **record the versions of the reader query, sort keys, serializer, and partitioner** alongside the commit interval.
 
-### 8.4. Có thể đổi chunk size khi restart cùng JobInstance không?
+### 8.4. Can you change chunk size when restarting the same JobInstance?
 
-**Không có lệnh cấm tuyệt đối** đổi commit interval giữa các attempts; đối với nhiều readers/writers có checkpoint ổn định, việc thay số item mỗi chunk có thể hoạt động. Nhưng nó **không tự chứng minh restart đúng**.
+There is **no absolute ban** on changing the commit interval across attempts; for many readers/writers with stable checkpoints, altering items per chunk can work. Yet it **does not automatically prove restart safety**.
 
-Trước khi chấp nhận thay đổi:
+Before accepting the change:
 
-1. Xác nhận `ExecutionContext` đã được persist và deserialize đúng.
-2. Đảm bảo input snapshot và ordering không đổi.
-3. Xác minh writer idempotent nếu checkpoint và business commit có thể lệch.
-4. Kiểm tra retry/skip, file/JPA/JMS buffer và per-chunk aggregate logic có phụ thuộc độ lớn chunk không.
-5. Thử restart từ checkpoint thực tế trong staging có metadata cũ.
+1. Confirm `ExecutionContext` persisted and deserializes cleanly.
+2. Ensure input snapshot and ordering remain unchanged.
+3. Verify the writer is idempotent if checkpoint and business commit can diverge.
+4. Check whether retry/skip logic, file/JPA/JMS buffers, or per-chunk aggregation logic depend on chunk magnitude.
+5. Test restarting from an actual checkpoint in staging against existing metadata.
 
-Nếu business logic tính checksum/tổng tiền **theo từng chunk** hoặc giao mỗi chunk là một operation ID mà consumer coi như định danh nghiệp vụ, đổi chunk size có thể thay **nhóm item**, làm thay đổi semantics. Hãy gắn idempotency với **logical business operation**, không chỉ chunk boundary.
+If business logic computes checksums/totals **per chunk** or tags each chunk with an operation ID treated by consumers as a business identifier, changing chunk size alters **item groupings** and changes semantics. Anchor idempotency to **logical business operations**, not chunk boundaries.
 
-### 8.5. JobInstance, JobExecution và “tạo job mới cho nhanh”
+### 8.5. JobInstance, JobExecution, and "just starting a new job for speed"
 
-`JobInstance` xác định bởi job name và identifying `JobParameters`. Restart hợp lệ thường tạo **JobExecution mới** cho JobInstance đã thất bại, không tạo một logical run khác.
+A `JobInstance` is identified by job name and identifying `JobParameters`. A valid restart typically creates a **new JobExecution** for the failed JobInstance rather than starting a different logical run.
 
-Không thêm `runTimestamp=now()` làm identifying parameter mỗi khi thay chunk size chỉ để tránh lỗi `JobExecutionAlreadyRunningException`. Việc ấy có thể biến restart thành chạy lại từ đầu và nhân đôi side effects.
+Never append `runTimestamp=now()` as an identifying parameter whenever changing chunk size just to bypass `JobExecutionAlreadyRunningException`. Doing so turns a restart into a fresh full run and duplicates side effects.
 
-Nếu một `JobExecution` cũ còn `STARTED` sau machine crash, cần kiểm tra process cũ đã dừng/fenced và thực hiện recovery theo runbook; **đừng sửa status trong `BATCH_JOB_EXECUTION` bằng SQL tùy tiện**.
+If an old `JobExecution` remains `STARTED` after a machine crash, verify the old process has stopped/been fenced and follow recovery runbooks; **never arbitrarily edit statuses in `BATCH_JOB_EXECUTION` with ad-hoc SQL**.
 
-## 9. Điều chỉnh chunk size khi mở rộng song song
+## 9. Tuning chunk size when scaling concurrency
 
 ### 9.1. Multi-threaded step
 
-`.taskExecutor(executor)` trên một step có thể làm các chunks được xử lý bởi nhiều threads. Lúc đó, hai tham số khác nhau:
+Adding `.taskExecutor(executor)` to a step lets chunks be processed across multiple threads. Two distinct parameters apply:
 
-- `chunkSize C`: số item dự kiến được xử lý trong một transaction/chunk.
-- `concurrency P`: số chunks có thể **đồng thời** chạy (bị giới hạn bởi repeat/executor/resource pools).
+- `chunkSize C`: target items processed in one transaction/chunk.
+- `concurrency P`: number of chunks running **concurrently** (bounded by repeat/executor/resource pools).
 
-Một bước có `C=1000` và `P=8` có thể giữ nhiều nghìn items in-flight. Bộ nhớ, DB connections và số giao dịch active tăng theo cả hai chiều. **Tăng C và P cùng lúc** sẽ che khuất nguyên nhân cải thiện hoặc suy giảm.
+A step with `C=1000` and `P=8` can hold several thousand items in-flight. Memory, DB connections, and active transactions scale along both axes. **Changing C and P simultaneously** obscures which change drove improvement or degradation.
 
 ```java
 return new StepBuilder("multiThreadStep", jobRepository)
@@ -581,47 +581,47 @@ return new StepBuilder("multiThreadStep", jobRepository)
         .build();
 ```
 
-**Cảnh báo thread safety:** nhiều `ItemReader`/`ItemWriter` có state không an toàn khi cùng `StepExecution` được dùng đồng thời. `@StepScope` cung cấp instance theo step execution, **không phải một instance cho từng thread**. Kiểm tra reader, writer, `ExecutionContext` và ordering; nếu cần strict per-key ordering, đừng mở parallel chunk execution trong cùng bucket mà không có resequencing/commit protocol.
+**Thread-safety warning:** many stateful `ItemReader`/`ItemWriter` implementations are unsafe when the same `StepExecution` is used concurrently. `@StepScope` provides one instance per step execution, **not one instance per thread**. Audit readers, writers, `ExecutionContext`, and ordering; if strict per-key ordering is required, do not enable parallel chunk execution in the same bucket without resequencing or a commit protocol.
 
-Trong Spring Batch 5.2, `throttleLimit` ở multi-threaded step đã bị **deprecated từ 5.0**; nếu cần giới hạn riêng cho repeat concurrency, tài liệu hướng tới custom `RepeatOperations` với bounded executor. Đừng suy số chunks in-flight chỉ bằng `maxPoolSize` của `ThreadPoolTaskExecutor`.
+In Spring Batch 5.2, `throttleLimit` on multi-threaded steps has been **deprecated since 5.0**; if dedicated repeat-concurrency limits are needed, the docs point to custom `RepeatOperations` with a bounded executor. Never infer in-flight chunk count solely from `ThreadPoolTaskExecutor`'s `maxPoolSize`.
 
 ### 9.2. Local partitioning
 
-Với partitioning, mỗi partition thường chạy một worker `StepExecution` riêng. Mỗi worker step có **chunk size riêng**, còn `gridSize` mô tả phạm vi giao partition:
+With partitioning, each partition typically runs its own worker `StepExecution`. Each worker step has its **own chunk size**, while `gridSize` describes partition splitting:
 
 ```text
 Logical partitions  : 16
 Concurrent workers  : 4
 Chunk size/worker   : 250
 
-Manager giao 16 partitions, 4 worker tasks có thể chạy đồng thời.
-Mỗi worker tự commit từng nhóm khoảng 250 items thuộc scope của mình.
+Manager dispatches 16 partitions; 4 worker tasks can run concurrently.
+Each worker commits batches of roughly 250 items within its own scope.
 ```
 
-Không có công thức `chunkSize = totalItems / gridSize` bắt buộc. Nếu 16 partitions chứa các lượng dữ liệu không đều, mỗi worker vẫn có nhiều chunks; một partition lớn có thể quyết định thời gian hoàn tất job.
+There is no mandatory `chunkSize = totalItems / gridSize` formula. If 16 partitions hold uneven data volumes, each worker still executes multiple chunks; one oversized partition can dictate total job duration.
 
-**Không dùng đổi chunk size để chữa partition overlap.** Worker reader phải lọc đúng `ExecutionContext` range/file/tenant, input order ổn định. Một partition được chạy lại sau crash có thể replay chunk cuối; writer phải chịu được.
+**Do not change chunk size to fix partition overlap.** Worker readers must filter strictly by their `ExecutionContext` range/file/tenant with stable input ordering. A partition restarted after a crash can replay its final chunk; the writer must tolerate it.
 
 ### 9.3. Parallel steps/flows
 
-Hai steps song song có thể có `chunkSize` khác nhau:
+Two parallel steps can use different `chunkSize` values:
 
 ```text
-Flow A - JDBC import    : chunkSize=500, chủ yếu DB I/O
-Flow B - API enrichment : chunkSize=20, gọi downstream chậm
+Flow A - JDBC import    : chunkSize=500, mostly DB I/O
+Flow B - API enrichment : chunkSize=20, calling slow downstream
 ```
 
-Chọn riêng theo bottleneck của từng step. Nhưng tổng concurrency của cả hai flows dùng chung DB/CPU/network phải tính vào **resource budget**. Hai steps mỗi bên commit 500 items/chunk không có nghĩa hai transaction có thể rollback toàn bộ job như một transaction duy nhất.
+Tune each based on its own bottleneck. However, the combined concurrency of both flows sharing DB/CPU/network must fit within the **resource budget**. Two steps each committing 500 items/chunk does not mean the two transactions can roll back the whole job atomically as one transaction.
 
 ### 9.4. Remote partitioning
 
-Manager giao partition context tới worker process. Worker `Step` tự đọc và commit theo `chunkSize` tại worker. Đổi chunk size của manager không tự đổi commit interval của worker process; bạn phải thống nhất version/config của worker deployment.
+The manager dispatches partition contexts to worker processes. Each worker `Step` reads and commits using the worker's `chunkSize`. Changing the manager's chunk size does not automatically change the worker processes' commit interval; keep worker deployment versions/configs synchronized.
 
-Các worker có thể chạy trên máy cấu hình khác nhau, nhưng dùng nhiều chunk sizes trong cùng một JobInstance cần được thiết kế và giám sát theo hợp đồng: checkpoint, idempotency, retry policy và thống kê per-worker không nên bị ngầm phụ thuộc một con số chung chưa được kiểm chứng.
+Workers may run on heterogeneous hardware, but running mismatched chunk sizes within one `JobInstance` must be designed and monitored by contract: checkpoints, idempotency, retry policies, and per-worker metrics must not implicitly rely on an unverified shared number.
 
 ### 9.5. Remote chunking
 
-Trong **remote chunking**, manager đọc item, đóng gói `ChunkRequest<T>` và gửi qua middleware; worker xử lý chunk được giao rồi gửi `ChunkResponse`. Vì vậy commit interval của **manager chunk step** thường ảnh hưởng trực tiếp tới **số items được serialize trong mỗi request**.
+In **remote chunking**, the manager reads items, packs them into `ChunkRequest<T>`, and sends them over middleware; workers process assigned chunks and return `ChunkResponse`. Thus the **manager chunk step's** commit interval directly affects **how many items are serialized per request**.
 
 ```mermaid
 flowchart LR
@@ -635,15 +635,15 @@ flowchart LR
     P --> M["Manager: aggregate results/checkpoint"]
 ```
 
-Ảnh hưởng khi thay `C`:
+Effects of changing `C`:
 
-| Thay đổi | Lợi ích có thể có | Rủi ro |
+| Change | Potential benefit | Risk |
 | --- | --- | --- |
-| `C` nhỏ | Message gọn, một worker giữ ít items, replay nhỏ | Nhiều request/reply, broker overhead, manager throughput bottleneck |
-| `C` lớn | Ít messages hơn, amortize serialization/broker overhead | Payload lớn, giới hạn message size, worker memory, timeout/reply wait, retry nguyên request |
-| `C` lớn + nhiều consumers | Tăng throughput nếu worker CPU là bottleneck | DB cùng bị quá tải, reply/out-of-order/duplicate requests khi redelivery |
+| Small `C` | Compact messages, fewer items per worker, small replay | High request/reply count, broker overhead, manager throughput bottleneck |
+| Large `C` | Fewer messages, amortizes serialization/broker overhead | Large payloads, message size limits, worker memory, reply timeouts, retrying entire request |
+| Large `C` + many consumers | Higher throughput if worker CPU is the bottleneck | Shared DB overload, out-of-order replies/duplicate requests on redelivery |
 
-Ước lượng message payload:
+Estimating message payload size:
 
 \[
 M_{\mathrm{request}} \approx
@@ -651,15 +651,15 @@ C \times S_{\mathrm{serializedItem}}
 + M_{\mathrm{headers/contribution}}
 \]
 
-`S_serializedItem` phải được **đo sau serialization** (JSON/Java serialization/Avro...), không lấy kích thước Java reference. Một item 500 bytes với `C=5000` đã khoảng 2,5 MB trước overhead/compression; có thể vượt broker max message size hoặc làm consumer chậm đáng kể.
+`S_serializedItem` must be **measured after serialization** (JSON/Java serialization/Avro...), not taken as Java reference size. A 500-byte item at `C=5000` is already ~2.5 MB before overhead/compression; it may exceed broker max message limits or slow consumers substantially.
 
-**Một ACK từ broker không đồng nghĩa worker DB commit.** Worker có thể commit business DB rồi crash trước ACK/reply; request bị redeliver và cần idempotent writer. Chunk lớn làm số items trong một request retry lớn hơn, nên phải đo **duplicate attempts và logical committed operations** chứ không chỉ broker delivery rate.
+**A broker ACK does not guarantee a worker DB commit.** A worker can commit to the business DB and crash before sending the ACK/reply; the request gets redelivered, requiring an idempotent writer. Larger chunks enlarge the item count in a retried request, so track **duplicate attempts and logical committed operations** rather than broker delivery rate alone.
 
-Ngoài ra, `JMS request queue`, `JMS reply queue`, worker listener concurrency và `ThreadPoolTaskExecutor.queueCapacity` là **những buffers khác nhau**. Tăng chunk size không tự tăng broker throughput nếu manager reading, message serialization hoặc database là nút thắt.
+Furthermore, `JMS request queue`, `JMS reply queue`, worker listener concurrency, and `ThreadPoolTaskExecutor.queueCapacity` are **distinct buffers**. Increasing chunk size will not raise broker throughput if manager reading, message serialization, or the database is the bottleneck.
 
-## 10. Điều chỉnh đồng thời chunk size và các resource pools
+## 10. Jointly tuning chunk size and resource pools
 
-Một job có thể bị giới hạn bởi **resource có năng lực thấp nhất**:
+A job can be constrained by its **lowest-capacity resource**:
 
 ```mermaid
 flowchart TB
@@ -676,73 +676,73 @@ flowchart TB
     G --> H
 ```
 
-Đặt `P` là số chunks thực sự đồng thời, `C` là chunk size. Công thức `P×C` chỉ mô tả **số items có thể in-flight ở mức gần đúng**, không phải số DB connections. Một chunk giữ một connection suốt transaction trong một số implementation, nhưng reader/writer có thể dùng thêm connections, nhả kết nối giữa chừng hoặc dùng remote API.
+Let `P` be the truly concurrent chunk count and `C` the chunk size. `P×C` only approximates **potentially in-flight items**, not DB connections. A chunk holds one connection for the transaction in some implementations, though readers/writers might open additional connections, release early, or call remote APIs.
 
 ### 10.1. Connection budget
 
-Giả sử 6 worker processes, mỗi process chạy tối đa 8 chunks đồng thời:
+Suppose 6 worker processes each execute up to 8 concurrent chunks:
 
 \[
 P_{\mathrm{total}} \leq 6\times 8 = 48
 \]
 
-Nếu mỗi chunk đang ghi cần một business JDBC connection, DB phải chịu **xấp xỉ 48 concurrent transactions** từ Batch, chưa tính online API, repository, dashboard và replication. HikariCP `maximumPoolSize` trên mỗi worker phải được chọn có chủ đích; cộng tất cả pools không được vượt khả năng DB một cách thiếu kiểm soát.
+If each writing chunk requires one business JDBC connection, the DB must handle **roughly 48 concurrent transactions** from Batch alone, excluding online APIs, the repository, dashboards, and replication. HikariCP `maximumPoolSize` on each worker must be chosen deliberately; summing all pools must not exceed DB capacity unchecked.
 
-Tăng `C` đồng thời giữ `P=48` làm thời gian giữ connection mỗi transaction tăng. Nếu database đang có lock wait, throughput có thể **giảm** mặc dù commits/s thấp hơn.
+Raising `C` while holding `P=48` increases connection hold time per transaction. If the database already suffers lock waits, throughput can **drop** despite fewer commits/s.
 
-### 10.2. Executor queue không phải chunk size
+### 10.2. Executor queue is not chunk size
 
-`ThreadPoolTaskExecutor` có `corePoolSize`, `maxPoolSize`, `queueCapacity`; queue chứa **tasks chờ**, không phải mặc định số items của một chunk. Với executor thông thường, khi đủ core threads, task mới được enqueue trước khi pool tăng tới max, nên một queue quá lớn có thể khiến `maxPoolSize` ít được sử dụng.
+`ThreadPoolTaskExecutor` has `corePoolSize`, `maxPoolSize`, and `queueCapacity`; its queue holds **waiting tasks**, not items in a chunk. In standard executors, once core threads are busy, new tasks enqueue before the pool grows toward max, so an oversized queue can keep `maxPoolSize` largely unused.
 
-Đừng cố đạt throughput bằng cách đồng thời:
+Never try to force throughput by changing everything at once:
 
 ```text
-chunkSize         100   -> 10.000
+chunkSize         100   -> 10,000
 maxPoolSize       8     -> 64
-executorQueue     100   -> 100.000
+executorQueue     100   -> 100,000
 HikariMaxPool     16    -> 128
 ```
 
-Thao tác như vậy làm tăng **memory, contention và thời gian phục hồi** mà không xác định bottleneck nào được giải quyết. Mỗi lần thử nên giữ những yếu tố khác gần như cố định.
+Doing that inflates **memory, contention, and recovery time** without identifying which bottleneck was actually addressed. Hold other factors nearly constant during each test.
 
-### 10.3. DB batch size và chunk size có thể khác nhau
+### 10.3. DB batch size and chunk size can differ
 
-| Tham số | Quy định | Ví dụ |
+| Parameter | What it defines | Example |
 | --- | --- | --- |
-| Spring Batch `chunkSize` | Số item trong chunk transaction | 200 |
-| JDBC `fetchSize` | Gợi ý số rows trong lần fetch reader | 500 |
-| JDBC `batchUpdate` batch size | Nhóm SQL parameter sets do writer gửi | 100–200 |
-| Hibernate `hibernate.jdbc.batch_size` | Số statements ORM gom để batch | 50 |
-| Kafka/JMS listener prefetch | Số records/messages đã nhận trước ACK | Theo client/broker |
-| Hikari `maximumPoolSize` | Trần connections trong một pool | 16 |
-| `gridSize` | Gợi ý/khối lượng phân chia partition | 32 |
+| Spring Batch `chunkSize` | Items within one step transaction | 200 |
+| JDBC `fetchSize` | Hint for rows fetched by reader per trip | 500 |
+| JDBC `batchUpdate` batch size | Group of SQL parameter sets sent by writer | 100–200 |
+| Hibernate `hibernate.jdbc.batch_size` | Statements grouped for ORM batching | 50 |
+| Kafka/JMS listener prefetch | Records/messages delivered before ACK | Client/broker specific |
+| Hikari `maximumPoolSize` | Connection ceiling in one pool | 16 |
+| `gridSize` | Partition split hint/count | 32 |
 
-Giá trị trên chỉ để phân biệt khái niệm, **không phải cấu hình được đề xuất đồng loạt**. Một writer có thể nhận Chunk 200 item nhưng chia hai lần JDBC batch 100 statements **trong cùng DB transaction**; không có nghĩa step commit hai lần.
+These values exist solely to contrast concepts, **not as a blanket recommended configuration**. A writer can receive a 200-item Chunk and execute two JDBC batches of 100 statements **within the same DB transaction**; that does not mean the step commits twice.
 
-### 10.4. Hệ thống I/O-bound và CPU-bound cần cách đo khác
+### 10.4. I/O-bound and CPU-bound systems require different measurements
 
-Với processor CPU-bound, chi phí fixed transaction có thể chiếm phần nhỏ; tăng chunk size từ 200 lên 2000 ít cải thiện nếu mỗi item phải xử lý 20 ms CPU. Cần profiling CPU/GC và cân concurrency theo core.
+For CPU-bound processors, fixed transaction cost may be a tiny fraction; bumping chunk size from 200 to 2000 yields little gain if each item burns 20 ms of CPU. Profile CPU/GC and scale concurrency to core count.
 
-Với writer I/O-bound, amortize network/commit overhead có thể quan trọng, nhưng nếu DB hoặc broker đang bão hòa thì tăng chunk size kéo dài transaction, làm p99 latency tệ hơn.
+For I/O-bound writers, amortizing network/commit overhead can matter, yet if the DB or broker is saturated, larger chunks prolong transactions and worsen p99 latency.
 
-Với step gọi API ngoài DB, chunk lớn không giảm số HTTP calls nếu writer/processor vẫn gọi **một lần mỗi item**. Giải pháp có thể là downstream bulk API có transaction/idempotency riêng, chứ không chỉ tăng commit interval.
+For steps calling external APIs outside the DB, large chunks do not cut HTTP calls if the writer/processor still calls **once per item**. The remedy may be a downstream bulk API with its own transaction/idempotency model rather than a larger commit interval.
 
-## 11. Đo hiệu năng: chọn metric trước khi chọn chunk size
+## 11. Measuring performance: pick metrics before picking chunk size
 
-Một thử nghiệm có thể báo “nhanh hơn” theo `WRITE_COUNT / elapsed` nhưng thực tế phát sinh nhiều duplicate attempts hoặc làm online transactions chậm. Cần đo **tốc độ nghiệp vụ hữu ích, transaction latency, bộ nhớ và lỗi** cùng lúc.
+An experiment may report "faster" by `WRITE_COUNT / elapsed` while actually causing heavy duplicate attempts or slowing online transactions. Measure **useful business rate, transaction latency, memory, and errors** together.
 
-### 11.1. Bốn nhóm số liệu
+### 11.1. Four metric groups
 
-| Nhóm | Metric | Dùng để trả lời |
+| Group | Metrics | Question answered |
 | --- | --- | --- |
-| **Batch progress** | `READ_COUNT`, `WRITE_COUNT`, `FILTER_COUNT`, `COMMIT_COUNT`, `ROLLBACK_COUNT`, skip counts | Framework xử lý bao nhiêu item/chunk, có rollback/skip không? |
-| **Business correctness** | Unique operation IDs committed, missing IDs, duplicate-suppressed count | Số logical operations đã có hiệu ứng đúng và đủ chưa? |
-| **Latency/resources** | p50/p95/p99 chunk duration, reader/writer latency, heap/GC, CPU, connection wait | C đang làm transaction hoặc heap quá tải ở đâu? |
-| **Downstream** | DB lock wait, deadlock, WAL/redo, disk I/O, broker payload/reply latency, API rate limits | Bottleneck thực sự nằm ngoài Step không? |
+| **Batch progress** | `READ_COUNT`, `WRITE_COUNT`, `FILTER_COUNT`, `COMMIT_COUNT`, `ROLLBACK_COUNT`, skip counts | How many items/chunks did the framework process, and were there rollbacks/skips? |
+| **Business correctness** | Unique operation IDs committed, missing IDs, duplicate-suppressed count | Did logical operations take effect accurately and completely? |
+| **Latency/resources** | p50/p95/p99 chunk duration, reader/writer latency, heap/GC, CPU, connection wait | Where is C overloading transactions or heap? |
+| **Downstream** | DB lock waits, deadlocks, WAL/redo, disk I/O, broker payload/reply latency, API rate limits | Is the real bottleneck outside the Step? |
 
-**Đặc biệt:** `ItemWriteListener.afterWrite` không phải chứng từ transaction đã commit; callback có thể xảy ra trước khi transaction hoàn tất, và lỗi sau đó vẫn rollback. Nếu cần đếm **committed business operations**, dùng DB ledger/audit nhất quán với business write. `ChunkListener.afterChunk` hữu ích để đo thời gian chunk thành công vì gọi sau chunk transaction, nhưng không tự chứng minh một external side effect exactly once.
+**Specifically:** `ItemWriteListener.afterWrite` is not proof that a transaction committed; the callback can run before transaction completion, and subsequent errors can still roll back. To count **committed business operations**, query a DB ledger/audit consistent with business writes. `ChunkListener.afterChunk` is useful for measuring successful chunk duration because it fires after the chunk transaction, though it still does not prove an external side effect occurred exactly once.
 
-### 11.2. Đọc metadata StepExecution (PostgreSQL)
+### 11.2. Reading StepExecution metadata (PostgreSQL)
 
 ```sql
 SELECT STEP_NAME,
@@ -767,13 +767,13 @@ WHERE JOB_EXECUTION_ID = :jobExecutionId
 ORDER BY STEP_NAME, STEP_EXECUTION_ID;
 ```
 
-Query dùng các cột metadata mặc định của JDBC `JobRepository` Spring Batch 5.2. Với một step **đang chạy**, `END_TIME` thường `NULL` nên cột throughput từ SQL sẽ `NULL`; muốn quan sát online, tính qua một time window từ metrics hoặc dùng `COALESCE(END_TIME, CURRENT_TIMESTAMP)` có chú thích.
+This query uses the default metadata columns of Spring Batch 5.2's JDBC `JobRepository`. For a **running** step, `END_TIME` is typically `NULL`, so the SQL throughput column evaluates to `NULL`; for live monitoring, calculate over a time window from metrics or use `COALESCE(END_TIME, CURRENT_TIMESTAMP)` with explicit notation.
 
-**Không suy rằng `COMMIT_COUNT` bằng đúng số `ItemWriter.write` calls** hoặc `ceil(READ_COUNT/C)`. Trong fault-tolerant step, rollback/retry và checkpoint có thể thay đổi counter. Với parallel steps, tổng thời lượng các `StepExecution` **không bằng** wall-clock của job do thời gian chạy chồng lấp.
+**Do not assume `COMMIT_COUNT` equals exact `ItemWriter.write` calls** or `ceil(READ_COUNT/C)`. In a fault-tolerant step, rollbacks/retries and checkpoints alter counters. With parallel steps, summing `StepExecution` durations **does not equal** job wall-clock time due to overlapping execution.
 
-### 11.3. Đo duration của chunk với listener
+### 11.3. Measuring chunk duration with a listener
 
-Một listener nhỏ đo wall-clock từ `beforeChunk` tới `afterChunk`/`afterChunkError`. Đây là metric **tổng hợp thời gian chunk**, không bóc riêng thời gian JDBC commit.
+A small listener captures wall-clock time from `beforeChunk` to `afterChunk`/`afterChunkError`. This measures **aggregate chunk duration**, not isolated JDBC commit time.
 
 ```java
 // ChunkLatencyListener.java
@@ -830,97 +830,97 @@ public final class ChunkLatencyListener implements ChunkListener {
 }
 ```
 
-Gắn listener bằng `.listener(new ChunkLatencyListener(registry, "importOrdersStep"))` khi cấu hình step, hoặc tạo bean riêng. `ThreadLocal` chỉ lưu timestamp của chunk hiện tại và được dọn ở success/error; nó không chứa input items. Với cùng listener được dùng ở nhiều concurrent threads, timing vẫn độc lập theo thread; kiểm tra đặc điểm listener/callback của Step version đang triển khai.
+Attach the listener via `.listener(new ChunkLatencyListener(registry, "importOrdersStep"))` when building the step, or declare it as a bean. `ThreadLocal` stores only the current chunk's timestamp and is cleared on success/error; it holds no input items. When the same listener runs across multiple concurrent threads, timings stay thread-isolated; check listener/callback semantics for your deployed Step version.
 
-Trong môi trường Micrometer, để xem p95/p99 cần cấu hình **histogram/SLO buckets hoặc percentile publication phù hợp** ở MeterRegistry/backend. Một timer chỉ có `count` và `totalTime` không tự tạo mọi phân vị. Giữ tags theo `step/job/outcome`; tránh gắn `itemId` vào metrics vì cardinality quá cao.
+In Micrometer, viewing p95/p99 requires configuring **histograms/SLO buckets or appropriate percentile publication** on the `MeterRegistry`/backend. A timer exporting only `count` and `totalTime` will not compute percentiles on its own. Keep tags scoped to `step/job/outcome`; avoid tagging metrics with `itemId` due to excessive cardinality.
 
-### 11.4. Đo khoảng thời gian khác nhau
+### 11.4. Measuring distinct time intervals
 
-| Thời gian | Có thể đo bằng | Ý nghĩa khi tuning |
+| Interval | How to measure | Tuning interpretation |
 | --- | --- | --- |
-| `T_read` | Reader instrumentation / JDBC trace | Nguồn đọc có chậm hoặc paging/fetch không hợp? |
-| `T_process` | Processor timer | CPU/validation/external API có là bottleneck? |
-| `T_write` | Writer/JdbcTemplate instrumentation | SQL batching, lock, network round trips |
-| `T_commit` | Transaction/JDBC driver/DB metrics và tracing | WAL/fsync/replication/lock ở commit |
-| `T_checkpoint` | JobRepository DAO/transaction metrics | Metadata DB có bị nghẽn? |
-| `T_queue` | Executor/broker pending + start timestamp | Task chờ quá lâu trước khi chunk bắt đầu? |
-| `T_recovery` | Failure injection + restart log | Một sự cố phải replay/đối soát bao nhiêu việc? |
+| `T_read` | Reader instrumentation / JDBC trace | Is the read source slow or paging/fetching inefficiently? |
+| `T_process` | Processor timer | Is CPU, validation, or an external API the bottleneck? |
+| `T_write` | Writer/JdbcTemplate instrumentation | SQL batching, locks, network round-trips |
+| `T_commit` | Transaction/JDBC driver/DB metrics and tracing | WAL/fsync/replication/locks during commit |
+| `T_checkpoint` | JobRepository DAO/transaction metrics | Is the metadata DB congested? |
+| `T_queue` | Executor/broker pending + start timestamp | Are tasks waiting too long before chunk start? |
+| `T_recovery` | Failure injection + restart logs | How much work must be replayed/reconciled on failure? |
 
-Không cộng các phép đo chồng nhau một cách máy móc: timer của writer có thể đã bao gồm JDBC wait; timer chunk bao gồm writer + checkpoint. Khi phân tích, chọn parent/child spans hoặc đo ranh giới sao cho không double-count.
+Do not sum overlapping timings mechanically: the writer timer may already include JDBC waits; the chunk timer includes writer + checkpoint. When analyzing, separate parent/child spans or align boundaries so you do not double-count.
 
-## 12. Một quy trình benchmark có thể tái lập
+## 12. A reproducible benchmarking workflow
 
-Điều chỉnh chunk size như một **thí nghiệm có biến kiểm soát**, không như thao tác chỉnh một property theo cảm tính.
+Treat chunk-size tuning as a **controlled-variable experiment**, not guesswork on a single property.
 
-### 12.1. Chốt baseline
+### 12.1. Establish the baseline
 
-Thu thập trước khi sửa:
+Capture before changing anything:
 
-- `C_baseline` hiện tại và version code/config.
-- Số items, phân phối kích thước item, tỷ lệ filter/skip, lỗi thường gặp.
-- Số worker threads/partitions, JDBC pool, DB connection limit, broker config.
-- Query plans, index, commit/lock latency, WAL/GC/heap.
-- Thời gian job hoàn tất và hiệu ứng lên workload online.
-- Cách checkpoint/restart và business idempotency đã được kiểm thử.
+- Current `C_baseline` and code/config version.
+- Item count, item size distribution, filter/skip ratios, and common errors.
+- Worker threads/partitions, JDBC pool, DB connection limits, and broker settings.
+- Query plans, indexes, commit/lock latency, WAL/GC/heap.
+- Total job runtime and side effects on online workloads.
+- Tested checkpoint/restart and business idempotency behavior.
 
-Nếu không biết bottleneck là **CPU, DB commit, disk, API hay broker**, việc tăng chunk size có thể làm một chỉ số tốt lên nhưng các chỉ số quan trọng khác xấu đi.
+Without knowing whether the bottleneck is **CPU, DB commit, disk, API, or broker**, raising chunk size may improve one metric while degrading critical others.
 
-### 12.2. Chọn tập kích thước thử
+### 12.2. Pick candidate sizes to test
 
-Một tập ứng viên **minh họa**:
+An **illustrative** candidate sequence:
 
 ```text
 10 -> 50 -> 100 -> 250 -> 500 -> 1000
 ```
 
-Không nhất thiết chạy tới 1000: nếu p95 latency, heap, transaction timeout hoặc broker payload đã vượt guardrail ở 250, dừng tăng. Với item có kích thước rất lớn hoặc API nhạy latency, tập ứng viên có thể nhỏ hơn; với DB bulk-import chuyên biệt, chunk lớn hơn có thể đáng thử **sau khi đã đo memory/DB constraints**.
+You do not have to run all the way to 1000: if p95 latency, heap, transaction timeouts, or broker payloads breach guardrails at 250, stop increasing. For huge items or latency-sensitive APIs, test smaller candidates; for specialized DB bulk imports, larger chunks may be worth testing **only after measuring memory/DB constraints**.
 
-### 12.3. Cố định điều kiện benchmark
+### 12.3. Hold benchmark conditions constant
 
-Trong **môi trường staging biệt lập**:
+In an **isolated staging environment**:
 
-1. Chuẩn bị cùng một **immutable input snapshot** cho mọi lần chạy.
-2. Dùng target data/operation IDs riêng cho mỗi attempt thí nghiệm để không bị dedup của run trước làm lệch số liệu.
-3. Giữ số workers, `gridSize`, executor pool, JDBC pool, writer SQL, fetch/page size, schema/index và retry policy cố định khi chỉ muốn đo ảnh hưởng `C`.
-4. Nếu dữ liệu test lớn, đo cả giai đoạn warm cache/cold cache một cách có kiểm soát; không so một run cold cache với một run warm cache rồi quy cho `C`.
-5. Chạy nhiều lần cho mỗi ứng viên, có thứ tự thử nghiệm không thiên vị theo thời gian (ví dụ đảo thứ tự), báo median/variance.
-6. Kiểm tra **tập logical operation IDs đã commit**, skip reasons và rows affected trước khi công bố kết quả.
-7. Thực hiện test có lỗi/crash riêng để đo retry/recovery, không chỉ happy path.
+1. Prepare the exact same **immutable input snapshot** for every run.
+2. Use distinct target data/operation IDs per experimental attempt so deduplication from earlier runs does not skew metrics.
+3. Keep worker count, `gridSize`, executor pool, JDBC pool, writer SQL, fetch/page size, schema/indexes, and retry policy constant when isolating `C`.
+4. For large datasets, control for warm vs. cold caches; never compare a cold-cache run against a warm-cache run and credit `C`.
+5. Run multiple iterations per candidate in an unbiased order (e.g., alternating order), reporting median and variance.
+6. Verify the **set of committed logical operation IDs**, skip reasons, and rows affected before accepting results.
+7. Include explicit error/crash tests to measure retry/recovery, not just the happy path.
 
-Nếu thay `chunkSize` bằng một identifying `JobParameter` giữa benchmark runs, đó là cách cô lập JobInstance **trong test** khi có chủ đích, không phải khuyến nghị cho recovery production. Trong production, chọn identifying params theo nghiệp vụ và giữ đúng identity khi restart.
+Varying `chunkSize` via an identifying `JobParameter` between benchmark runs is a deliberate way to isolate `JobInstance`s **during tests**, not a recommendation for production recovery. In production, choose identifying parameters by business semantics and preserve identity across restarts.
 
-### 12.4. Bảng kết quả giả định
+### 12.4. Hypothetical results table
 
-Đây là **số liệu mô phỏng**, không phải benchmark đã chạy trên hệ thống của người học:
+These are **simulated figures**, not real benchmarks run on a learner's system:
 
-| Chunk size | Unique items/s | Chunk p95 | Peak heap | Rollback/retry impact | Đánh giá |
+| Chunk size | Unique items/s | Chunk p95 | Peak heap | Rollback/retry impact | Assessment |
 | ---: | ---: | ---: | ---: | --- | --- |
-| 20 | 1.600 | 35 ms | 350 MiB | Replay nhỏ, nhiều commits | Fixed overhead cao |
-| 100 | 3.800 | 95 ms | 410 MiB | Chấp nhận được | Cân bằng tốt |
-| 300 | 4.600 | 280 ms | 580 MiB | Replay/locks cần theo dõi | Ứng viên mạnh |
-| 800 | 4.700 | 2,1 s | 1.100 MiB | Retry/GC tăng rõ | Lợi ích throughput thấp |
+| 20 | 1,600 | 35 ms | 350 MiB | Small replay, many commits | High fixed overhead |
+| 100 | 3,800 | 95 ms | 410 MiB | Acceptable | Well-balanced |
+| 300 | 4,600 | 280 ms | 580 MiB | Replay/locks need monitoring | Strong candidate |
+| 800 | 4,700 | 2.1 s | 1,100 MiB | Retries/GC climb visibly | Minimal throughput gain |
 
-Nếu mục tiêu là throughput với heap budget dưới 750 MiB và chunk p95 dưới 500 ms, **300** là một ứng viên đáng thử sâu hơn trong ví dụ. Nhưng cần đo p99, DB lock wait, time to recover và tác động lên online traffic; **100** có thể tốt hơn nếu tail latency và rollback là ưu tiên cao.
+If the goal is throughput within a <750 MiB heap budget and <500 ms chunk p95, **300** is a candidate worth deeper testing in this example. Still measure p99, DB lock wait, recovery time, and impact on online traffic; **100** may win if tail latency and minimal rollback are top priorities.
 
-### 12.5. Chọn “điểm gối” thay vì cực đại throughput
+### 12.5. Pick the "knee point" instead of absolute peak throughput
 
-Khi đường throughput tăng nhanh ở kích thước nhỏ rồi **phẳng dần**, hãy ưu tiên giá trị nhỏ hơn gần **knee point** nếu:
+When throughput climbs rapidly at small sizes and then **flattens out**, prefer the smaller value near the **knee point** when:
 
-- Phần cải thiện thêm chỉ vài phần trăm.
-- Heap/GC/lock wait tăng nhanh.
-- P99 chunk latency gần transaction timeout.
-- Retry hoặc crash khiến phải xử lý lại quá nhiều item.
-- Broker bắt đầu có large-message warnings/reply timeout.
+- Incremental gains are only a few percent.
+- Heap/GC/lock wait rises rapidly.
+- P99 chunk latency approaches the transaction timeout.
+- Retries or crashes force replaying too many items.
+- The broker begins emitting large-message warnings or reply timeouts.
 
-Quy tắc là một **đánh đổi có đo đạc**, không có ngưỡng chung như “chunk 100 luôn tối ưu”.
+This rule is a **measured trade-off**, not a universal threshold like "chunk 100 is always optimal."
 
-### 12.6. Một bảng kết quả benchmark nên ghi những gì?
+### 12.6. What should a benchmark results record capture?
 
 ```text
 experimentId      : chunk-tune-2026-11-26
 springBatchVersion: 5.2.x
 job/step           : importOrders/importOrdersStep
-gitRevision        : <revision ứng dụng>
+gitRevision        : <application revision>
 inputSnapshotId    : fixed-manifest-v7
 targetDatasetId    : run-C300-03
 chunkSize          : 300
@@ -938,56 +938,56 @@ dbLockWait/GC      : ...
 recoverySeconds    : ...
 ```
 
-Những trường trên là **mẫu manifest thí nghiệm**; phần `<revision>`/`<version>` là placeholder văn bản để điền, không phải thuộc tính runtime của Spring Batch. Ghi đủ ngữ cảnh giúp team tái lập khi hardware, schema, data distribution hay code thay đổi.
+The fields above form an **experiment manifest template**; `<revision>`/`<version>` are text placeholders to fill in, not Spring Batch runtime properties. Recording full context lets the team reproduce results whenever hardware, schemas, data distributions, or code change.
 
-## 13. Kiểm thử correctness và failure injection sau khi đổi chunk size
+## 13. Verifying correctness and failure injection after changing chunk size
 
-Một giá trị `C` chỉ được chấp nhận nếu **tốc độ tăng mà dữ liệu vẫn đúng**, kể cả khi step bị rollback hoặc job restart. Kiểm thử cần tách:
+A value of `C` is acceptable only if **speed improves while data stays accurate**, even across rollbacks and job restarts. Separate testing into:
 
-- **Unit test:** reader/processor/writer giữ hợp đồng với chunk nhỏ, lớn, rỗng và dữ liệu lỗi.
-- **Integration test:** transaction thật trên PostgreSQL, `JobRepository` JDBC, restart từ checkpoint.
-- **Failure-injection test:** worker/process/network/DB crash đúng các thời điểm commit và reply.
-- **Load test:** kích thước item lớn, phân phối skew, concurrency và downstream bị giới hạn.
+- **Unit tests:** reader/processor/writer honor contracts for small, large, empty chunks, and malformed data.
+- **Integration tests:** real transactions on PostgreSQL, JDBC `JobRepository`, and restarts from checkpoints.
+- **Failure-injection tests:** worker/process/network/DB crashes right at commit and reply boundaries.
+- **Load tests:** large item payloads, skewed distributions, concurrency, and constrained downstream systems.
 
-### 13.1. Bảng trường hợp bắt buộc
+### 13.1. Required test matrix
 
-| Tình huống | Thử với C nhỏ/vừa/lớn | Tiêu chí đạt |
+| Scenario | Test with small/medium/large C | Pass criteria |
 | --- | --- | --- |
-| Input rỗng | `C=10/100/1000` | Job kết thúc hợp lệ, không tạo business rows giả |
-| Input ít hơn một chunk | `N=7, C=100` | Writer nhận các item hợp lệ, không đợi đủ 100 |
-| Input không chia hết | `N=251, C=100` | Chunk cuối xử lý 51 item, đủ 251 IDs |
-| Processor filter nhiều | 40% item trả `null` | Writer nhận ít output hơn input, counters hợp lý |
-| Writer lỗi ở cuối chunk | Failure ở item cuối | Toàn transaction rollback nếu DB writes dùng cùng TX |
-| Lỗi tạm thời | Deadlock/serialization exception có kiểm soát | Retry bounded, không double business effect |
-| Lỗi cố định | Payload thiếu trường hoặc sai domain | Skip/fail theo policy; có audit |
-| DB chậm | Giảm throughput hoặc gây lock wait | C không đẩy p99 vượt timeout/SLA |
-| Memory-heavy items | Tạo item với object graph/LOB lớn | Không OOM, heap/GC nằm trong budget |
-| Restart sau crash | Kill process trước commit | Checkpoint/replay đúng, không mất item |
-| Crash sau business commit | Làm hỏng đường cập nhật metadata/reply | Writer idempotent, manager/repository reconcile được |
-| Partition skew | Một partition nặng vượt trội | C không che vấn đề phân bố công việc |
-| Remote chunk payload lớn | Serialize chunk chứa item lớn | Không vượt broker limit và reply timeout |
-| Hai worker xử lý cùng operation do redelivery | Worker A/B cạnh tranh cùng logical key | Unique constraint/ledger chặn double effect |
-| API downstream timeout | HTTP thành công nhưng worker không nhận response | Stable idempotency key và check outcome |
+| Empty input | `C=10/100/1000` | Job completes cleanly without fabricating business rows |
+| Input smaller than one chunk | `N=7, C=100` | Writer receives valid items without waiting for 100 |
+| Non-divisible input | `N=251, C=100` | Final chunk processes 51 items; all 251 IDs present |
+| Heavy processor filtering | 40% items return `null` | Writer receives fewer outputs than inputs; accurate counters |
+| Writer failure at end of chunk | Failure on last item | Entire transaction rolls back if DB writes share TX |
+| Transient failure | Controlled deadlock/serialization exception | Bounded retries, zero double business effects |
+| Permanent failure | Missing fields or invalid domain payload | Skipped/failed per policy; audited |
+| Slow DB | Throttled throughput or injected lock wait | C does not push p99 past timeout/SLA |
+| Memory-heavy items | Items with large object graphs/LOBs | No OOM; heap/GC stays within budget |
+| Restart after crash | Kill process before commit | Accurate checkpoint/replay, no lost items |
+| Crash after business commit | Disrupt metadata/reply path | Idempotent writer; manager/repository reconcile cleanly |
+| Partition skew | One dominant heavy partition | C does not mask work-distribution issues |
+| Large remote chunk payload | Serialize chunk with large items | Stays under broker limit and reply timeout |
+| Two workers process same op via redelivery | Worker A/B race on same logical key | Unique constraint/ledger blocks double effect |
+| Downstream API timeout | HTTP succeeds but worker misses response | Stable idempotency key and outcome check |
 
-### 13.2. Kiểm thử transaction rollback thật trên PostgreSQL
+### 13.2. Testing real transaction rollback on PostgreSQL
 
-Giả sử writer `normalizedOrderWriter` ở mục 6 dùng `JdbcTemplate.batchUpdate` trong một chunk transaction và table `normalized_order.normalized_status` có ràng buộc không cho giá trị sai. Test phải chứng minh:
+Assume `normalizedOrderWriter` from section 6 runs `JdbcTemplate.batchUpdate` inside a chunk transaction and `normalized_order.normalized_status` enforces a constraint rejecting invalid values. The test must prove:
 
 ```text
-1. Seed DB test sạch.
-2. Reader tạo 100 NormalizedOrder.
-3. Item #100 cố tình vi phạm constraint.
-4. Worker Step (chunkSize=100) chạy và fail/rollback
-   theo retry/skip policy đã xác định.
-5. Query DB bằng connection khác sau khi transaction đóng.
-6. Không có row của item 1..99 được commit từ attempt lỗi,
-   trừ khi bạn chủ ý dùng partial commit ở tài nguyên khác.
+1. Seed a clean test DB.
+2. Reader produces 100 NormalizedOrders.
+3. Item #100 intentionally violates the constraint.
+4. Worker Step (chunkSize=100) runs and fails/rolls back
+   according to configured retry/skip policy.
+5. Query the DB on a separate connection after transaction close.
+6. Zero rows from items 1..99 are committed from the failed attempt,
+   unless you intentionally used partial commits on another resource.
 ```
 
-Ví dụ JUnit assertion **dạng fragment** sau khi test fixture đã chạy worker step:
+Example JUnit assertion **fragment** after the test fixture runs the worker step:
 
 ```java
-// Sau khi chạy worker step lỗi trong integration test:
+// After running the failing worker step in an integration test:
 Integer committed = jdbc.queryForObject("""
         SELECT COUNT(*)
         FROM normalized_order
@@ -998,298 +998,298 @@ assertEquals(0, committed);
 assertEquals(BatchStatus.FAILED, stepExecution.getStatus());
 ```
 
-Các biến `jdbc` và `stepExecution` được cung cấp bởi test fixture; tài khoản/ID range từ 1 đến 100 phải được **cô lập và làm sạch trước bài test**, không được chứa row của những lần chạy trước. Không dùng test chỉ gọi `ItemWriter.write(...)` **ngoài transaction của Step** rồi kết luận Spring Batch rollback nguyên chunk: phải có `JobRepository`, `PlatformTransactionManager` và flow thực tế.
+`jdbc` and `stepExecution` are supplied by the test fixture; the account/ID range 1..100 must be **isolated and cleaned before the test**, containing no leftover rows from prior runs. Never write a test that calls `ItemWriter.write(...)` **outside a Step transaction** and conclude Spring Batch rolls back the whole chunk: involve `JobRepository`, `PlatformTransactionManager`, and the real Step flow.
 
-Nếu Step có `.faultTolerant().skip(...)` cho loại lỗi đó, framework có thể rollback để phân lập item rồi tiếp tục và cuối cùng `COMPLETED` với skip count; **không ép test mặc định phải FAILED**. Chọn exception **không skippable** hoặc tắt skip cho bài kiểm tra rollback này.
+If the Step defines `.faultTolerant().skip(...)` for that error type, the framework may roll back to isolate the bad item, continue, and finish `COMPLETED` with a skip count; **do not blindly assert `FAILED`**. Use a **non-skippable** exception or disable skip for this rollback verification test.
 
-### 13.3. Test restart với các commit interval khác nhau
+### 13.3. Testing restarts with differing commit intervals
 
-Một kịch bản:
+Scenario:
 
 ```text
-Immutable input: 1..1.000, logical operation ID = record ID
+Immutable input: 1..1,000, logical operation ID = record ID
 Attempt 1: chunkSize=100
-  Commit records 1..400, crash ở chunk 401..500.
+  Commits records 1..400, crashes during chunk 401..500.
 
-Restart cùng JobInstance: chunkSize=250
-  Reader khôi phục checkpoint đã persist;
-  writer dùng unique operation ID để xử lý idempotent;
-  đối soát cuối: đúng 1.000 unique business operations.
+Restart same JobInstance: chunkSize=250
+  Reader restores the persisted checkpoint;
+  writer uses unique operation IDs for idempotency;
+  final reconciliation: exactly 1,000 unique business operations.
 ```
 
-Đây là **kịch bản kiểm thử khả năng thay cấu hình qua restart**, không khuyến nghị đổi chunk size mặc định trong lúc xử lý sự cố. Nếu dùng `JdbcPagingItemReader`, thay pageSize/sort/filter cùng lúc sẽ làm phép thử mất ý nghĩa; giữ nguyên reader contract.
+This is a **test scenario for verifying config changes across restarts**, not a recommendation to routinely tweak chunk size mid-incident. With `JdbcPagingItemReader`, changing `pageSize`/sort/filter simultaneously invalidates the test; keep the reader contract intact.
 
-Phải xác nhận thêm `JobExecution` mới được tạo cho **đúng JobInstance**, không chỉ thấy “job đã hoàn tất” ở một instance khác do scheduler thêm identifying parameter mới.
+Also verify the new `JobExecution` attaches to the **exact same JobInstance**, rather than seeing "job completed" on a separate instance created because a scheduler injected a new identifying parameter.
 
-### 13.4. Test crash sau commit nhưng trước checkpoint/reply
+### 13.4. Testing crashes after commit but before checkpoint/reply
 
-Trường hợp khó:
+A tricky edge case:
 
 ```text
-Worker commit 500 business rows.
-Manager/JobRepository chưa persist/nhận đầy đủ kết quả.
-Process hoặc network lỗi.
-Job restart, có thể đưa lại cùng 500 logical operations.
+Worker commits 500 business rows.
+Manager/JobRepository has not persisted/received full results yet.
+Process or network fails.
+Job restarts and may re-deliver the same 500 logical operations.
 ```
 
-Nếu marker đã tồn tại, writer phải không tạo side effect lần hai. Nếu metadata checkpoint đã vượt qua nhưng business DB **mất WAL trong failover async**, chỉ replay những chunk “chưa acknowledged” có thể **bỏ sót** operation; phải có manifest-to-ledger reconciliation.
+If markers already exist, the writer must avoid triggering side effects a second time. Conversely, if a metadata checkpoint advances while the business DB **loses WAL during async failover**, replaying only "unacknowledged" chunks can **drop** operations; manifest-to-ledger reconciliation is mandatory.
 
-**Chunk size là biên giao dịch, không phải ranh giới xác nhận xuyên database/broker/HTTP.** Tăng hay giảm C không tự đóng cửa sổ bất định này.
+**Chunk size is a transactional boundary, not an atomic confirmation boundary across databases/brokers/HTTP.** Raising or lowering C does not eliminate this uncertainty window.
 
-## 14. Những tình huống thực tế và cách chọn ứng viên
+## 14. Practical scenarios and choosing candidates
 
-| Workload | Chi phí lớn nhất | Thử nghiệm hợp lý đầu tiên | Lưu ý |
+| Workload | Largest cost | Sensible first test range | Notes |
 | --- | --- | --- | --- |
-| Đọc CSV, ghi vài cột JDBC | DB commit/network | Thử 50, 100, 250, 500 | DB batchUpdate, immutable file, commit latency |
-| ETL CPU nặng trên từng item | CPU processor | Giữ C vừa, đo worker concurrency | Tăng C ít tác dụng nếu CPU áp đảo |
-| Ghi JPA entities với graph lớn | Persistence context/flush/memory | Thử C nhỏ đến vừa, đo heap/GC | Cực lớn có thể OOM |
-| Gọi REST API cho từng item | API rate/timeout | Thử C nhỏ, bảo đảm idempotency | Chunk DB không rollback REST |
-| PostgreSQL row updates trên hot keys | Lock contention | Giảm C/thời gian transaction nếu cần | Cần đúng index/partition keys |
-| Bulk import theo append-only | SQL batching/WAL | Thử C vừa/lớn có giới hạn | Phải đo WAL, disk và restart |
-| Remote chunking trên JMS | Message overhead + worker processing | Thử C phù hợp payload/latency budget | Không vượt broker max size; retry lớn tốn |
-| Multi-threaded step | Memory/DB pool + thread safety | Giữ C ổn định, thử P riêng | `@StepScope` không bảo đảm thread safety |
-| Local partitioning | Partition skew + metadata | Chọn C theo worker, grid độc lập | Mỗi partition có nhiều chunks |
-| DB hay failover/restart | Replay và commit outcome unknown | Ưu tiên C nhỏ/vừa sau benchmark | Idempotency và reconciliation vẫn cần |
+| Read CSV, write a few JDBC columns | DB commit/network | Try 50, 100, 250, 500 | DB `batchUpdate`, immutable files, commit latency |
+| Heavy per-item CPU ETL | CPU processor | Keep C moderate, tune worker concurrency | Raising C helps little when CPU dominates |
+| Persist JPA entities with large graphs | Persistence context/flush/memory | Try small to medium C, measure heap/GC | Huge C risks OOM |
+| Per-item REST API calls | API rate/timeouts | Keep C small, guarantee idempotency | DB chunk rollback does not undo REST |
+| PostgreSQL row updates on hot keys | Lock contention | Shrink C/transaction duration if needed | Proper indexes/partition keys essential |
+| Append-only bulk import | SQL batching/WAL | Try bounded medium/large C | Monitor WAL, disk, and restarts |
+| Remote chunking over JMS | Message overhead + worker work | Fit C to payload/latency budget | Stay under broker max size; big retries cost more |
+| Multi-threaded step | Memory/DB pool + thread safety | Hold C steady, test P separately | `@StepScope` does not guarantee thread safety |
+| Local partitioning | Partition skew + metadata | Tune worker C, independent grid | Each partition runs multiple chunks |
+| Frequent DB failover/restart | Replay and unknown commit outcomes | Favor small/medium C per benchmarks | Idempotency and reconciliation still required |
 
-### 14.1. Case study A — Đọc/ghi DB nhiều, commit quá nhiều
+### 14.1. Case study A — Heavy DB read/write, excessive commits
 
-Hệ thống có 2 triệu items, `C=10`, mỗi worker có `COMMIT_COUNT` rất lớn, DB commit latency cao và writer mỗi lần gửi tối đa 10 rows. Phương án:
+A system processes 2 million items at `C=10`; each worker records huge `COMMIT_COUNT`, DB commit latency is high, and the writer sends at most 10 rows per call. Plan:
 
-1. Xác minh DB commit/JobRepository overhead là bottleneck, không phải SELECT scan.
-2. Thử `C=50,100,250`, giữ nguyên `P` và datasource pool.
-3. Đo time/item, p99 chunk latency, lock wait và `rollbackCount`.
-4. Nếu writer vẫn gửi từng SQL lẻ, bổ sung JDBC batching và **đo riêng hiệu ứng của thay đổi code**.
-5. Chọn C ở điểm gối trước khi lock wait tăng.
+1. Verify DB commit/`JobRepository` overhead is the bottleneck rather than the `SELECT` scan.
+2. Test `C=50,100,250` while holding `P` and the datasource pool constant.
+3. Measure time/item, p99 chunk latency, lock wait, and `rollbackCount`.
+4. If the writer still issues individual SQL statements, introduce JDBC batching and **measure the code change's effect independently**.
+5. Pick C at the knee point before lock wait climbs.
 
-Không kết luận “100 luôn tốt” từ case này; workloads trên bảng có hot-key contention có thể đạt knee ở giá trị nhỏ hơn.
+Do not conclude "100 is always best" from this case; workloads hitting hot-key table contention may reach the knee much lower.
 
-### 14.2. Case study B — Chunk size 1000 nhanh nhưng job thường OOM
+### 14.2. Case study B — Chunk size 1000 is fast, yet the job keeps hitting OOM
 
-Một item DTO giữ object graph 300 KiB, có 8 chunks đồng thời. Tính riêng payload retained:
+An item DTO holds a 300 KiB object graph across 8 concurrent chunks. Retained payload alone:
 
 \[
 8 \times 1\,000 \times 300\,\mathrm{KiB}
-\approx 2{,}29\,\mathrm{GiB}
+\approx 2.29\,\mathrm{GiB}
 \]
 
-Trong khi heap JVM chỉ 3 GiB, chưa tính persistence context, reader cache, writer buffers và framework. Cần:
+Meanwhile JVM heap is only 3 GiB, before accounting for persistence contexts, reader caches, writer buffers, and framework structures. Actions:
 
-- Giảm C hoặc concurrent chunks P, không chỉ tăng heap ngay.
-- Giảm object retention, stream/transform dữ liệu thay vì giữ đồ thị lớn.
-- Kiểm tra JPA flush/clear và parser buffering.
-- Thử `C=100/200` với cùng input, đo p99 GC và throughput.
+- Reduce C or concurrent chunks P rather than just throwing more heap at it immediately.
+- Shrink object retention; stream/transform data instead of holding massive graphs.
+- Check JPA flush/clear and parser buffering.
+- Test `C=100/200` on the same input; measure p99 GC and throughput.
 
-Ngay cả khi tăng heap giúp job không OOM, thời gian full GC và restart sau crash vẫn có thể tệ.
+Even if expanding the heap stops OOMs, full GC pauses and crash recovery times can remain terrible.
 
-### 14.3. Case study C — Chunk size lớn làm remote worker timeout
+### 14.3. Case study C — Large chunk size causes remote worker timeouts
 
-Manager gom 2000 items, serialize thành một request 5 MB, worker xử lý 8 giây trước khi trả reply. Middleware có message size/reply timeout thấp hơn. Trước khi tăng workers, nên:
+The manager packs 2000 items into a 5 MB serialized request, and workers take 8 seconds to reply. Middleware enforces lower message size/reply timeout limits. Before adding workers:
 
-1. Đo serialized payload thực tế và broker limit.
-2. Đo thời gian chờ queue, thời gian process và reply round trip.
-3. Thử C=100/250/500, tăng consumer concurrency **riêng** nếu worker CPU là bottleneck.
-4. Đảm bảo durable request/reply và bounded redelivery.
-5. Dùng stable business IDs để chống duplicate khi request bị redeliver.
+1. Measure actual serialized payload size and broker limits.
+2. Measure queue wait, processing time, and reply round-trip time.
+3. Test `C=100/250/500`, and increase consumer concurrency **separately** if worker CPU is the bottleneck.
+4. Ensure durable request/reply channels and bounded redeliveries.
+5. Use stable business IDs to guard against duplicates on redelivery.
 
-Giảm C có thể làm message size và replay window phù hợp hơn, dù số messages tăng.
+Lowering C makes message sizes and replay windows manageable even though message counts rise.
 
-### 14.4. Case study D — Thêm partition không cải thiện throughput
+### 14.4. Case study D — Adding partitions does not improve throughput
 
-Một job có `gridSize=32`, mỗi partition worker dùng `C=500`, nhưng business DB chỉ có 16 connections dành cho Batch. Nếu 32 partitions cùng thực thi, nhiều worker chờ connection và giữ thread; tăng C lên 1000 khiến transaction dài hơn và contention nặng hơn.
+A job uses `gridSize=32` with each partition worker at `C=500`, yet the business DB only allocates 16 connections for Batch. With 32 partitions running, workers stall waiting for connections while holding threads; raising C to 1000 lengthens transactions and worsens contention.
 
-Điều chỉnh đúng có thể là **giảm concurrency về sức chịu DB, chia partition tránh hot rows, tối ưu index/SQL**. Sau khi bottleneck DB giảm mới benchmark chunk size. Không phải mọi vấn đề scale đều do C quá nhỏ.
+The right fix may be **lowering concurrency to match DB capacity, partitioning to avoid hot rows, and tuning indexes/SQL**. Only benchmark chunk size once the DB bottleneck eases. Not every scaling issue stems from C being too small.
 
-## 15. Ra quyết định và triển khai thay đổi an toàn
+## 15. Decision making and safe rollout
 
-### 15.1. Một policy chọn C có guardrails
+### 15.1. A decision policy with guardrails for choosing C
 
 ```text
-Đầu vào:
+Inputs:
   immutableInput / snapshotVersion
   dataset size, item size distribution, error rate
   concurrency P, DB/broker limits
   job deadline, transaction timeout, recovery SLA
 
-Với mỗi candidate C:
-  chạy load test ổn định + failure-injection test
-  thu useful throughput, chunk p95/p99, heap/GC,
-      DB locks, rollback/retry, missing/duplicate operations
-  loại nếu vi phạm correctness hoặc guardrail
+For each candidate C:
+  run steady load test + failure-injection test
+  collect useful throughput, chunk p95/p99, heap/GC,
+      DB locks, rollbacks/retries, missing/duplicate operations
+  reject if correctness or guardrails fail
 
-Trong candidates còn lại:
-  chọn knee point có throughput hữu ích cao,
-      headroom cho tail latency và recovery
-  ghi config version + evidence
+Among remaining candidates:
+  pick the knee point with high useful throughput and
+      headroom for tail latency and recovery
+  record config version + evidence
 ```
 
-Guardrails phải được tổ chức định nghĩa bằng **SLO cụ thể**. Ví dụ minh họa:
+Guardrails must be defined by the organization with **concrete SLOs**. Illustrative examples:
 
-- Zero missing/duplicate committed logical operations ngoài skip hợp lệ.
-- `T_chunk,p99` nhỏ đáng kể hơn transaction/reply timeout.
-- JVM heap/GC và broker message payload dưới ngân sách dự phòng.
-- DB lock wait, deadlock rate và online API latency không vượt ngưỡng.
-- Restart/failover recovery vẫn hoàn tất trong RTO được chấp nhận.
+- Zero missing/duplicate committed logical operations outside valid skips.
+- `T_chunk,p99` comfortably below transaction/reply timeouts.
+- JVM heap/GC and broker message payloads stay under reserve budgets.
+- DB lock waits, deadlock rates, and online API latencies remain within thresholds.
+- Restart/failover recovery completes within acceptable RTO.
 
-Nếu không có candidate nào vượt cả correctness và throughput SLO, **đừng chọn C lớn nhất để “cố đạt tốc độ”**. Cần thay đổi writer/reader, partitioning, downstream capacity hoặc thỏa thuận SLA.
+If no candidate satisfies both correctness and throughput SLOs, **never pick the largest C just to "hit target speed."** You must redesign the writer/reader, partitioning, downstream capacity, or renegotiate the SLA.
 
-### 15.2. Rollout theo từng bước
+### 15.2. Phased rollout
 
-1. Dùng property cấu hình riêng cho **đúng Step**, ví dụ `app.batch.import.chunk-size`.
-2. Ghi version ứng dụng, schema, reader query, dataset/manifest, C và P khi bắt đầu job.
-3. Áp dụng trước trên **staging và canary workflow** với target/test tenant độc lập.
-4. Theo dõi unique items/s, chunk p99, rollback, DB locks, connection wait, heap/GC, message size.
-5. Chỉ mở rộng rollout khi các guardrails được xác nhận.
-6. Nếu chỉ số xấu, quay lại **giá trị C trước đó ở lần JobExecution/triển khai được điều phối**, không cố thay cấu hình giữa transaction đang chạy.
-7. Kiểm chứng restart từ metadata có thật trước khi dùng cấu hình mới cho những JobInstance chưa hoàn tất.
+1. Use dedicated configuration properties for the **exact Step**, e.g., `app.batch.import.chunk-size`.
+2. Log app version, schema, reader query, dataset/manifest, C, and P at job start.
+3. Roll out first to **staging and a canary workflow** using an isolated test/target tenant.
+4. Monitor unique items/s, chunk p99, rollbacks, DB locks, connection waits, heap/GC, and message sizes.
+5. Expand rollout only after guardrails hold.
+6. If metrics degrade, revert to the **previous C on the next orchestrated `JobExecution`/deployment**—do not mutate configuration mid-transaction.
+7. Verify restarting against real metadata before applying new settings to incomplete `JobInstance`s.
 
-Một biến thể production an toàn là tách **config version theo run** để biết chính xác step được tạo với C nào. Nếu audit lưu `effectiveChunkSize` vào `ExecutionContext` hoặc bảng vận hành, tránh làm thay đổi các key checkpoint mà reader/partitioner dùng để restart.
+A safe production practice is tracking **per-run config versions** so you know precisely which C created each step. If auditing records `effectiveChunkSize` into `ExecutionContext` or an operations table, ensure it never interferes with checkpoint keys used by readers/partitioners on restart.
 
-### 15.3. Khi nào phải dừng thí nghiệm?
+### 15.3. When to abort an experiment?
 
-Dừng ngay nếu:
+Stop immediately if:
 
-- Có dấu hiệu **mất dữ liệu, duplicate business effects hoặc xử lý ngoài scope**.
-- `OptimisticLockingFailureException`/deadlock/retry tăng và owner chưa được xác minh.
-- Heap tăng không được giải phóng, GC pause hoặc OOM risk.
-- Transaction timeout tăng liên tục, database lag/lock làm ảnh hưởng ứng dụng online.
-- Broker reject oversized message hoặc reply timeout lặp lại.
-- Job crash nhưng không thể restart đúng snapshot/checkpoint.
+- Any sign of **data loss, duplicate business effects, or out-of-scope processing** appears.
+- `OptimisticLockingFailureException`/deadlocks/retries spike without a verified root cause.
+- Heap grows unboundedly, GC pauses spike, or OOM risk emerges.
+- Transaction timeouts climb steadily, or DB lag/locks degrade online applications.
+- The broker rejects oversized messages or reply timeouts recur.
+- A job crash fails to restart cleanly from its snapshot/checkpoint.
 
-Thử nghiệm hiệu năng không được đổi lấy một dữ liệu đầu ra không thể chứng minh tính đúng.
+Performance experiments must never trade away provable output correctness.
 
-## 16. Chẩn đoán khi đổi chunk size mà job không nhanh hơn
+## 16. Diagnosing why changing chunk size did not speed up the job
 
-| Triệu chứng | Nguyên nhân có thể | Cách kiểm tra / hành động |
+| Symptom | Possible cause | Check / action |
 | --- | --- | --- |
-| Tăng C nhưng throughput gần như không đổi | CPU processor hoặc API per-item áp đảo | Profiling `T_process`/API; tăng C không giảm số operations |
-| Tăng C khiến pool threads chờ nhiều hơn | DB connection/lock giữ lâu hơn | Hikari pending, DB lock wait, p95 transaction duration |
-| `COMMIT_COUNT` giảm nhưng elapsed tăng | Transaction lớn, flush/WAL/GC tăng | Đo DB commit latency, heap, WAL, rollback |
-| `WRITE_COUNT` thấp hơn `READ_COUNT` | Processor filter, skip, writer semantics | Xem `FILTER_COUNT`, skip counts và business audit |
-| Chunk 500 nhưng writer nhận 350 items | Filtered items hoặc chunk cuối | Đo item counts theo phase, không mặc định writer size=C |
-| DB `ROLLBACK_COUNT` tăng khi C lớn | Hot rows, deadlock, transient errors, poison item | Giảm transaction duration, xem SQL/index/retry policy |
-| Có OOM hoặc GC pause dài | Chunk giữ nhiều objects/JPA persistence context | Heap profiling, giảm C/P, kiểm tra flush/clear |
-| Remote worker timeout chỉ khi C lớn | Request payload lớn, worker xử lý lâu | Serialized bytes, broker limits, reply p95/p99 |
-| `fetchSize` tăng nhưng C không đổi | Đang đổi buffering reader chứ không đổi commit interval | Đo fetch/page size riêng với C |
-| Thêm workers nhưng job chậm hơn | DB/broker/metadata bottleneck, contention | Giữ C cố định, giảm P rồi đo lại |
-| Tăng C, retry phải xử lý lại nhiều hơn | Mỗi rollback ảnh hưởng nhiều items | Fault-injection và rollback time; cân C nhỏ hơn |
-| Tuning qua restart làm mất/bỏ item | Reader snapshot/order/partition context đã đổi | Kiểm tra `ExecutionContext`, identifying params, source manifest |
-| Cải thiện `items/s` nhưng số operations duy nhất không tăng | Worker đang xử lý lại duplicates hoặc skip nhiều | Ledger/manifest reconciliation; tính useful throughput |
-| CPU thấp nhưng queue executor tăng | Core pool thấp, task bị queue trước khi mở rộng max | Kiểm tra core/max/queueCapacity, repeat throttling |
-| Job `COMPLETED` nhưng dữ liệu thiếu | Writer bug/skip/RPO mismatch hoặc thiếu scope | So source IDs với ledger, không chỉ xem status |
+| Raising C barely changes throughput | CPU processor or per-item API dominates | Profile `T_process`/API; larger C does not reduce call counts |
+| Raising C makes pool threads wait more | DB connections/locks held longer | Check Hikari pending, DB lock waits, p95 transaction duration |
+| `COMMIT_COUNT` drops yet elapsed time grows | Oversized transactions, higher flush/WAL/GC | Measure DB commit latency, heap, WAL, rollbacks |
+| `WRITE_COUNT` lower than `READ_COUNT` | Processor filtering, skips, writer semantics | Inspect `FILTER_COUNT`, skip counts, and business audit |
+| Chunk 500 yet writer receives 350 items | Filtered items or final trailing chunk | Measure per-phase item counts; never assume writer size = C |
+| DB `ROLLBACK_COUNT` climbs at high C | Hot rows, deadlocks, transient faults, poison items | Shorten transactions; review SQL/indexes/retry policy |
+| OOM or long GC pauses occur | Chunk retains too many objects/JPA persistence context | Profile heap, reduce C/P, inspect flush/clear |
+| Remote worker timeouts occur only at high C | Large payloads, long worker processing | Measure serialized bytes, broker limits, reply p95/p99 |
+| `fetchSize` raised without changing C | Reader buffering changed rather than commit interval | Measure fetch/page size independently from C |
+| Adding workers slows the job down | DB/broker/metadata bottleneck, contention | Fix C, reduce P, and re-measure |
+| Raising C forces much heavier retry rework | Each rollback touches far more items | Test fault injection and rollback duration; consider smaller C |
+| Tuning across restarts drops/skips items | Reader snapshot/ordering/partition context changed | Inspect `ExecutionContext`, identifying params, source manifest |
+| Raw `items/s` improves yet unique ops stay flat | Workers re-processing duplicates or heavy skipping | Reconcile ledger/manifest; compute useful throughput |
+| Low CPU while executor queue grows | Low core pool, tasks queue before scaling toward max | Check core/max/`queueCapacity` and repeat throttling |
+| Job `COMPLETED` yet data is missing | Writer bug/skip/RPO mismatch or scope gap | Compare source IDs to ledger; don't trust status alone |
 
-### 16.1. Quy trình tìm bottleneck trước khi chỉnh C
+### 16.1. Bottleneck triage steps before tuning C
 
-1. **Chốt đúng step:** xác định bean `Step` thực sự được Job gọi, C hiệu lực và transaction manager.
-2. **Xem các số của Batch:** read/write/filter/commit/rollback/skip và per-step elapsed.
-3. **Đo thành phần:** reader, processor, writer, transaction commit, JobRepository, broker.
-4. **Xem downstream:** DB CPU/disk/WAL, locks, JDBC pool, API latency và quotas.
-5. **Ước lượng in-flight:** `P×C×S_retained`, memory/GC và connection budget.
-6. **Kiểm tra retry/restart:** có nhiều attempt cho cùng logical operation không?
-7. **Chỉ chọn một biến để đổi:** C trước hoặc P trước, không cùng lúc.
-8. **Đo lại correctness + useful throughput:** rollback/recovery và online workload vẫn an toàn.
+1. **Confirm the target step:** verify which `Step` bean the Job actually runs, its effective C, and its transaction manager.
+2. **Inspect Batch counters:** read/write/filter/commit/rollback/skip and per-step elapsed time.
+3. **Measure components:** reader, processor, writer, transaction commit, `JobRepository`, broker.
+4. **Inspect downstream:** DB CPU/disk/WAL, locks, JDBC pool, API latency and quotas.
+5. **Estimate in-flight load:** `P×C×S_retained`, memory/GC, and connection budget.
+6. **Check retries/restarts:** are multiple attempts executing for the same logical operation?
+7. **Change only one variable:** adjust C or P first, never both together.
+8. **Re-verify correctness + useful throughput:** confirm recovery and online workloads remain safe.
 
-## 17. Những anti-pattern khi tuning chunk size
+## 17. Chunk-size tuning anti-patterns
 
-### 17.1. “Chunk càng lớn càng nhanh”
+### 17.1. "Bigger chunks are always faster"
 
-**Sai:** sau một mức, fixed overhead đã nhỏ so với per-item work; memory, lock wait, WAL và rollback lớn hơn lợi ích. Chọn knee point theo benchmark có lỗi thay vì con số lớn nhất.
+**False:** past a point, fixed overhead is tiny compared to per-item work; memory, lock waits, WAL, and rollbacks outweigh the savings. Pick the knee point from fault-inclusive benchmarks rather than the largest number.
 
-### 17.2. “Chunk size bằng JDBC fetch size”
+### 17.2. "Chunk size equals JDBC fetch size"
 
-**Sai:** `chunkSize` đặt transaction commit interval; `fetchSize` đặt gợi ý số rows driver lấy; `pageSize` của paging reader lại là khái niệm khác. Chúng **có thể bằng nhau** trong một cấu hình nhưng không nhất thiết.
+**False:** `chunkSize` sets the transaction commit interval; `fetchSize` hints driver row fetch batches; paging reader `pageSize` is yet another concept. They **can match** in a given setup, but need not.
 
-### 17.3. “Dùng chunk 10.000 để giảm số SQL calls”
+### 17.3. "Use chunk 10,000 to cut SQL calls"
 
-**Không chắc:** nếu writer gọi 10.000 lệnh SQL từng cái, Spring Batch chỉ gom một transaction lớn; cần JDBC batching/driver optimization để giảm các network calls. Đo `batchUpdate` và DB round-trips.
+**Not necessarily:** if the writer issues 10,000 individual SQL statements, Spring Batch merely wraps them in one huge transaction; JDBC batching/driver tuning is required to reduce network calls. Measure `batchUpdate` and DB round-trips.
 
-### 17.4. “Giảm C sẽ tự chữa duplicate”
+### 17.4. "Shrinking C fixes duplicates automatically"
 
-**Sai:** giảm C thường làm cửa sổ replay nhỏ hơn, nhưng khi business DB commit và metadata/reply mất, vẫn có thể xử lý lại. Cần stable operation IDs và idempotent writer.
+**False:** smaller C shrinks the replay window, yet if the business DB commits and metadata/replies are lost, items can still replay. Stable operation IDs and idempotent writers are mandatory.
 
-### 17.5. “Cứ tăng C rồi tăng thêm workers khi chậm”
+### 17.5. "Keep raising C and adding workers whenever slow"
 
-**Sai:** tăng C×P cùng lúc có thể làm memory/DB connections/locks tăng nhiều lần. Trước tiên đo bottleneck và giới hạn của pool, thay từng biến.
+**False:** scaling C×P simultaneously can multiply memory, DB connections, and lock contention. Measure bottlenecks and pool limits first, changing one variable at a time.
 
-### 17.6. “Khi writer lỗi, catch exception rồi return success”
+### 17.6. "On writer errors, catch the exception and return success"
 
-**Sai:** framework có thể commit metadata/chunk dù dữ liệu chưa được ghi đầy đủ. Không swallow transaction/DB errors mà không có skip/retry/audit contract. Nếu skip, phải có chính sách lỗi nghiệp vụ rõ ràng.
+**False:** the framework may commit metadata/chunks despite incomplete writes. Never swallow transaction/DB errors without an explicit skip/retry/audit contract. If skipping, enforce a clear business error policy.
 
-### 17.7. “Processor gọi HTTP thì transaction rollback cũng rollback API”
+### 17.7. "If the processor calls HTTP, transaction rollback undoes the API call"
 
-**Sai:** local JDBC transaction không làm HTTP gửi trước đó bị hủy. Chunk lớn làm rủi ro external side effect chưa acknowledged tăng. Dùng idempotency/outbox/reconciliation.
+**False:** a local JDBC transaction cannot recall previously sent HTTP requests. Large chunks raise the risk of unacknowledged external side effects. Use idempotency/outbox/reconciliation.
 
-### 17.8. “Chỉ kiểm tra `COMMIT_COUNT` để chọn C”
+### 17.8. "Pick C solely by checking `COMMIT_COUNT`"
 
-**Sai:** ít commits hơn có thể đi kèm throughput thấp hơn, p99 transaction cao hơn, DB locks lâu hơn hoặc lỗi nhiều hơn. Đo useful operations/s và correctness.
+**False:** fewer commits can accompany lower throughput, higher p99 transaction latency, longer DB locks, or more failures. Measure useful operations/s and correctness.
 
-### 17.9. “Đổi C rồi benchmark trên dữ liệu khác”
+### 17.9. "Change C and benchmark on a different dataset"
 
-**Sai:** data distribution, payload size, DB cache và số lượng filter/skip thay đổi có thể chi phối kết quả. Giữ input snapshot/index/parallelism cố định hoặc thiết kế thí nghiệm nhiều biến có phân tích riêng.
+**False:** shifting data distributions, payload sizes, DB caches, and filter/skip ratios can dominate results. Hold input snapshots/indexes/parallelism constant or use a properly analyzed multi-factor design.
 
-### 17.10. “Tăng C để chữa partition skew”
+### 17.10. "Raise C to fix partition skew"
 
-**Sai:** một partition có account quá nóng vẫn có thời gian xử lý lớn dù worker commit ít lần hơn. Cần xem partition key, workload cost, assignment và hot rows.
+**False:** a partition with a hot account still takes far longer even if its worker commits fewer times. Fix partition keys, workload costing, assignment, and hot rows.
 
-### 17.11. “Tắt retry/skip và validation để tăng benchmark”
+### 17.11. "Disable retry/skip and validation to boost benchmarks"
 
-**Sai:** benchmark không còn đại diện production. Có thể nhanh hơn nhưng fail ở lần đầu tiên gặp poison data/deadlock hoặc bỏ qua dữ liệu sai. Giữ error policy và test fault windows.
+**False:** the benchmark no longer reflects production. It may run faster while crashing on the first poison record/deadlock or silently accepting bad data. Keep error policies active and test fault windows.
 
-### 17.12. “Thay chunk size giữa restart chắc chắn an toàn”
+### 17.12. "Changing chunk size across restarts is guaranteed safe"
 
-**Sai nếu không kiểm chứng:** checkpoint, reader sort/partition context, per-chunk aggregates và external effects có thể phụ thuộc plan cũ. Giữ JobInstance/input ổn định và test restart từ metadata thực.
+**False without verification:** checkpoints, reader sort/partition contexts, per-chunk aggregates, and external effects may rely on the prior plan. Keep `JobInstance`/inputs stable and test restarts against real metadata.
 
-### 17.13. “Một con số C áp cho tất cả steps”
+### 17.13. "One C value fits all steps"
 
-**Sai:** một step JDBC bulk insert và một step gọi API có transaction/error economics khác nhau. Tuning per-step với metrics riêng; đừng áp global constant thiếu ngữ cảnh.
+**False:** a JDBC bulk-insert step and an API-calling step have different transaction and error economics. Tune per step with dedicated metrics instead of applying an uncontextualized global constant.
 
-### 17.14. “Queue executor lớn thì chunk lớn không cần giới hạn”
+### 17.14. "With a big executor queue, chunk size needs no cap"
 
-**Sai:** executor queue chứa tasks chờ, còn chunk giữ input/output và transaction khi đang chạy. Queue lớn có thể làm memory, latency hoặc failover worse; không tạo durability.
+**False:** the executor queue holds waiting tasks, whereas chunks retain inputs/outputs and open transactions while executing. Oversized queues worsen memory, latency, or failover without providing durability.
 
-## 18. Checklist điều chỉnh chunk size trước production
+## 18. Pre-production chunk-size tuning checklist
 
-- [ ] Đã xác định rõ `Step`, `ItemReader`, `ItemProcessor`, `ItemWriter`, `PlatformTransactionManager` và `JobRepository` thực tế.
-- [ ] Hiểu `chunkSize` là **commit interval**, không đồng nhất với writer item count, SQL affected rows, JDBC fetch/page size.
-- [ ] Có immutable input manifest/snapshot và identifying `JobParameters` ổn định cho restart.
-- [ ] Baseline ghi đủ read/write/filter/skip/commit/rollback counts, thời gian job và unique business operations.
-- [ ] Đã đo p95/p99 chunk duration, DB commit/lock wait, CPU, heap/GC, JDBC pool và metadata DB.
-- [ ] Hiểu chi phí per-chunk cố định so với chi phí per-item; không chọn C chỉ từ một benchmark sạch.
-- [ ] Chunk size đủ nhỏ để memory per-worker × concurrent chunks trong budget có headroom.
-- [ ] Transaction duration không làm `lock_timeout`/`statement_timeout` hoặc online API latency vi phạm SLA.
-- [ ] Writer JDBC dùng batching hiệu quả nếu bottleneck là SQL round-trips; không mặc định commit interval tự giảm lệnh SQL.
-- [ ] Với JPA, đã kiểm tra persistence context, flush/clear và Hibernate batch settings.
-- [ ] Với HTTP/external side effects, có idempotency key/outbox/reconciliation; không dựa vào JDBC rollback.
-- [ ] Retry, skip và rollback policy vẫn đúng sau khi thay C, có audit poison data và bounded retries.
-- [ ] Với multi-threaded step, reader/writer thread-safe; đã kiểm tra repeat throttling và tổng `P×C`.
-- [ ] Với partitioning, chunk size của worker tách biệt với `gridSize` và partition scope.
-- [ ] Với remote chunking, serialized `ChunkRequest` nằm trong message size budget; có durable reply/redelivery policy.
-- [ ] Đã thử Input rỗng, chunk cuối không đầy, filtered items, retry/skip và writer failure gần cuối chunk.
-- [ ] Đã thử crash **trước commit**, **sau business commit** và restart từ checkpoint thật.
-- [ ] Metadata `JobRepository` và business DB dùng transaction managers phù hợp; khác DataSource thì có idempotency/reconciliation.
-- [ ] Có so sánh manifest-to-ledger phát hiện cả **duplicate** lẫn **missing** operations sau DB failover/RPO mismatch.
-- [ ] Load test giữ input/source, concurrency, writer SQL, schema/index và môi trường nhất quán giữa ứng viên C.
-- [ ] Có thử nhiều lần, báo median/variance và chọn knee point theo SLO/guardrails, không chỉ maximum items/s.
-- [ ] Có config version/canary/monitoring, runbook revert và phương án restart đúng JobInstance khi xảy ra lỗi.
+- [ ] Clearly identified the actual `Step`, `ItemReader`, `ItemProcessor`, `ItemWriter`, `PlatformTransactionManager`, and `JobRepository`.
+- [ ] Understood `chunkSize` as the **commit interval**, distinct from writer item count, SQL affected rows, and JDBC fetch/page size.
+- [ ] Established an immutable input manifest/snapshot and stable identifying `JobParameters` for restarts.
+- [ ] Recorded a baseline with read/write/filter/skip/commit/rollback counts, job duration, and unique business operations.
+- [ ] Measured p95/p99 chunk duration, DB commit/lock waits, CPU, heap/GC, JDBC pool, and metadata DB.
+- [ ] Understood fixed per-chunk cost vs. per-item cost; did not select C from a single clean-data benchmark.
+- [ ] Sized chunks small enough so per-worker memory × concurrent chunks stays within budget with headroom.
+- [ ] Verified transaction durations do not push `lock_timeout`/`statement_timeout` or online API latency past SLAs.
+- [ ] Configured effective JDBC writer batching if SQL round-trips are the bottleneck; did not assume commit interval cuts SQL calls alone.
+- [ ] For JPA, verified persistence context sizing, flush/clear calls, and Hibernate batch settings.
+- [ ] For HTTP/external side effects, implemented idempotency keys/outbox/reconciliation rather than relying on JDBC rollbacks.
+- [ ] Verified retry, skip, and rollback policies remain valid after changing C, with poison-data auditing and bounded retries.
+- [ ] For multi-threaded steps, verified reader/writer thread safety, repeat throttling, and total `P×C`.
+- [ ] For partitioning, decoupled worker chunk size from `gridSize` and partition scopes.
+- [ ] For remote chunking, kept serialized `ChunkRequest` payloads within message size budgets with durable reply/redelivery policies.
+- [ ] Tested empty input, partial final chunks, filtered items, retries/skips, and writer failures near the end of a chunk.
+- [ ] Tested crashes **before commit** and **after business commit**, plus restarts from real checkpoints.
+- [ ] Aligned `JobRepository` metadata and business DB transaction managers; added idempotency/reconciliation when using separate DataSources.
+- [ ] Implemented manifest-to-ledger comparison to detect both **duplicate** and **missing** operations after DB failover/RPO mismatch.
+- [ ] Kept input/source, concurrency, writer SQL, schema/indexes, and environment consistent across candidate C load tests.
+- [ ] Executed multiple runs, reported median/variance, and picked the knee point against SLOs/guardrails rather than raw peak items/s.
+- [ ] Established config versioning/canarying/monitoring, rollback runbooks, and proper `JobInstance` restart procedures on failure.
 
-## 19. Tổng kết
+## 19. Summary
 
-**Điều chỉnh chunk size** là tối ưu ranh giới giao dịch, không phải phép tăng tốc độc lập với kiến trúc. Chunk nhỏ giảm lượng công việc chưa commit và dễ rollback/retry nhưng tốn nhiều lần transaction/checkpoint; chunk lớn amortize fixed overhead nhưng tăng memory, lock duration, payload và số item phải đối soát sau lỗi.
+**Tuning chunk size** means optimizing transaction boundaries, not applying an architecture-independent speedup knob. Small chunks minimize uncommitted work and ease rollbacks/retries at higher transaction/checkpoint cost; large chunks amortize fixed overhead while increasing memory, lock duration, payload size, and post-failure reconciliation scope.
 
-Trong Spring Batch 5.2, điểm bắt đầu là **`new StepBuilder(...).chunk(C, transactionManager)`**. Từ đó, đo cách Step thực sự đọc, lọc, xử lý, ghi và commit; phân biệt commit interval với `fetchSize/pageSize` và JDBC batching. Với multi-threaded step, parallel flows, partitioning hay remote chunking, kết hợp `C` với **số worker, DB connections, broker capacity, metadata throughput và restart contract**.
+In Spring Batch 5.2, the starting point is **`new StepBuilder(...).chunk(C, transactionManager)`**. From there, measure how the Step actually reads, filters, processes, writes, and commits; keep commit interval distinct from `fetchSize/pageSize` and JDBC batching. With multi-threaded steps, parallel flows, partitioning, or remote chunking, coordinate `C` with **worker counts, DB connections, broker capacity, metadata throughput, and restart contracts**.
 
-Giá trị tốt nhất không phải C lớn nhất đạt throughput cao nhất trong một lần chạy sạch, mà là C giúp đạt **useful business throughput cao, tail latency và tài nguyên trong giới hạn, recovery dự đoán được và dữ liệu vẫn đúng** sau retry, crash hoặc failover.
+The best value is not the largest C yielding the highest clean-run throughput, but the C delivering **high useful business throughput, bounded tail latency and resources, predictable recovery, and accurate data** across retries, crashes, or failovers.
 
-### Tài liệu tham khảo chính thức
+### Official references
 
-- [Spring Batch 5.2 — The Commit Interval](https://docs.spring.io/spring-batch/reference/5.2/step/chunk-oriented-processing/commit-interval.html) — `commit-interval` và API `chunk(n, transactionManager)`.
-- [Spring Batch 5.2 — Chunk-oriented Processing](https://docs.spring.io/spring-batch/reference/5.2/step/chunk-oriented-processing.html) — chu trình read/process/write và transaction boundary.
-- [Spring Batch 5.2 — Configuring a Step](https://docs.spring.io/spring-batch/reference/5.2/step/chunk-oriented-processing/configuring.html) — step components, commit interval và transaction manager.
-- [Spring Batch 5.2 — Configuring Skip Logic](https://docs.spring.io/spring-batch/reference/5.2/step/chunk-oriented-processing/configuring-skip.html) — skip policy/limits.
-- [Spring Batch 5.2 — Configuring Retry Logic](https://docs.spring.io/spring-batch/reference/5.2/step/chunk-oriented-processing/retry-logic.html) — retry và lỗi tạm thời.
-- [Spring Batch 5.2 — Controlling Rollback](https://docs.spring.io/spring-batch/reference/5.2/step/chunk-oriented-processing/controlling-rollback.html) — writer rollback, transactional reader.
-- [Spring Batch 5.2 — Scaling and Parallel Processing](https://docs.spring.io/spring-batch/reference/5.2/scalability.html) — multi-threaded step, partitioning, remote chunking.
-- [Spring Batch 5.2 — Meta-Data Schema](https://docs.spring.io/spring-batch/reference/5.2/schema-appendix.html) — `BATCH_STEP_EXECUTION` counters và contexts.
-- [Spring Batch 5.2 — Job Restart](https://docs.spring.io/spring-batch/reference/5.2/job/configuring.html) — restartability và JobInstance.
+- [Spring Batch 5.2 — The Commit Interval](https://docs.spring.io/spring-batch/reference/5.2/step/chunk-oriented-processing/commit-interval.html) — `commit-interval` and `chunk(n, transactionManager)` API.
+- [Spring Batch 5.2 — Chunk-oriented Processing](https://docs.spring.io/spring-batch/reference/5.2/step/chunk-oriented-processing.html) — read/process/write lifecycle and transaction boundaries.
+- [Spring Batch 5.2 — Configuring a Step](https://docs.spring.io/spring-batch/reference/5.2/step/chunk-oriented-processing/configuring.html) — step components, commit interval, and transaction manager.
+- [Spring Batch 5.2 — Configuring Skip Logic](https://docs.spring.io/spring-batch/reference/5.2/step/chunk-oriented-processing/configuring-skip.html) — skip policies and limits.
+- [Spring Batch 5.2 — Configuring Retry Logic](https://docs.spring.io/spring-batch/reference/5.2/step/chunk-oriented-processing/retry-logic.html) — retry and transient errors.
+- [Spring Batch 5.2 — Controlling Rollback](https://docs.spring.io/spring-batch/reference/5.2/step/chunk-oriented-processing/controlling-rollback.html) — writer rollback, transactional readers.
+- [Spring Batch 5.2 — Scaling and Parallel Processing](https://docs.spring.io/spring-batch/reference/5.2/scalability.html) — multi-threaded steps, partitioning, remote chunking.
+- [Spring Batch 5.2 — Meta-Data Schema](https://docs.spring.io/spring-batch/reference/5.2/schema-appendix.html) — `BATCH_STEP_EXECUTION` counters and contexts.
+- [Spring Batch 5.2 — Job Restart](https://docs.spring.io/spring-batch/reference/5.2/job/configuring.html) — restartability and `JobInstance`.
 - [Spring Batch 5.2 — ChunkListener API](https://docs.spring.io/spring-batch/docs/5.2.3/api/org/springframework/batch/core/ChunkListener.html) — chunk callbacks.
-- [Spring Framework — Programmatic Transaction Management](https://docs.spring.io/spring-framework/reference/data-access/transaction/programmatic.html) — `PlatformTransactionManager` và transaction scope.
-- [Spring Framework — JDBC Batch Operations](https://docs.spring.io/spring-framework/reference/data-access/jdbc/advanced.html) — `JdbcTemplate.batchUpdate` và batching.
+- [Spring Framework — Programmatic Transaction Management](https://docs.spring.io/spring-framework/reference/data-access/transaction/programmatic.html) — `PlatformTransactionManager` and transaction scope.
+- [Spring Framework — JDBC Batch Operations](https://docs.spring.io/spring-framework/reference/data-access/jdbc/advanced.html) — `JdbcTemplate.batchUpdate` and batching.

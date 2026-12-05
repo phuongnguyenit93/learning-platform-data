@@ -1,29 +1,29 @@
-# Cảnh báo số series metrics tăng nhanh
+# Alerting on Rapid Metric Series Growth
 
-> **Chương:** Alerting  
-> **Bối cảnh:** Spring Modulith Documentation & Observability — phát hiện sớm sự gia tăng số time series do nhãn metrics có cardinality cao, theo dõi riêng metrics theo application module và cảnh báo trước khi Prometheus hoặc backend metrics bị quá tải.
+> **Chapter:** Alerting  
+> **Context:** Spring Modulith Documentation & Observability — detecting early time-series growth caused by high-cardinality metric labels, tracking metrics per application module, and alerting before Prometheus or the metrics backend becomes overloaded.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích một time series được định danh bởi metric name và tập label như thế nào.
-2. Phân biệt **active series**, **series churn** và **sample ingestion rate**.
-3. Theo dõi số series hiện hành của Prometheus bằng `prometheus_tsdb_head_series` và các thống kê TSDB.
-4. Dùng `scrape_series_added`, series-created counters và PromQL để nhận diện tăng trưởng bất thường.
-5. Tạo alert cho tổng series, tốc độ tăng, churn và một metric cụ thể.
-6. Dùng module identifier để giới hạn phạm vi điều tra trong ứng dụng Spring Modulith.
-7. Nhận diện các nhãn nguy hiểm như request ID, order ID, trace ID, URL động và exception message.
-8. Giảm cardinality ở instrumentation, metric relabeling và cấu hình scrape mà vẫn giữ các tín hiệu vận hành cần thiết.
+1. Explain how a time series is uniquely identified by metric name and label set.
+2. Distinguish **active series**, **series churn**, and **sample ingestion rate**.
+3. Monitor Prometheus's current series count using `prometheus_tsdb_head_series` and TSDB statistics.
+4. Use `scrape_series_added`, series-created counters, and PromQL to spot abnormal growth.
+5. Create alerts for total series, growth rate, churn, and specific metrics.
+6. Use module identifiers to scope investigations in a Spring Modulith application.
+7. Recognize dangerous labels such as request ID, order ID, trace ID, dynamic URLs, and exception messages.
+8. Reduce cardinality in instrumentation, metric relabeling, and scrape configs while preserving essential operational signals.
 
-## 2. Time series và cardinality là gì?
+## 2. What Are Time Series and Cardinality?
 
-Prometheus lưu dữ liệu dưới dạng time series. Mỗi series được định danh bởi:
+Prometheus stores data as time series. Each series is identified by:
 
-- Tên metric, ví dụ `module_invocations_seconds_count`.
-- Tập label key-value của series, ví dụ `module_identifier="payments"` và `instance="shop-1:8080"`.
+- A metric name, e.g., `module_invocations_seconds_count`.
+- A set of label key-value pairs, e.g., `module_identifier="payments"` and `instance="shop-1:8080"`.
 
-Hai sample có cùng metric name nhưng khác một label value sẽ thuộc hai time series khác nhau:
+Two samples with the same metric name but a different label value belong to two distinct time series:
 
 ~~~text
 http_requests_total{method="GET", route="/orders"}
@@ -31,16 +31,16 @@ http_requests_total{method="POST", route="/orders"}
 http_requests_total{method="GET", route="/payments"}
 ~~~
 
-**Cardinality** là số lượng tổ hợp series riêng biệt được tạo ra từ metric name và các label values. Chỉ cần một label thay đổi, Prometheus tạo một series mới.
+**Cardinality** is the number of distinct series combinations created by a metric name and its label values. Changing even a single label creates a new series in Prometheus.
 
-Ví dụ:
+For example:
 
 ~~~text
 http_requests_total{route="/orders/{id}", status="200"}
 http_requests_total{route="/orders/{id}", status="500"}
 ~~~
 
-Nếu route được chuẩn hóa thành `/orders/{id}`, số giá trị route vẫn hữu hạn. Nhưng nếu ghi URL thật:
+If routes are normalized to `/orders/{id}`, the number of route values remains bounded. However, if raw URLs are recorded:
 
 ~~~text
 http_requests_total{route="/orders/10001", status="200"}
@@ -48,135 +48,135 @@ http_requests_total{route="/orders/10002", status="200"}
 http_requests_total{route="/orders/10003", status="200"}
 ~~~
 
-thì mỗi order ID có thể tạo thêm một series. Với hệ thống có nhiều đơn hàng, số series tăng theo traffic và thời gian.
+then every order ID can create another series. In a system with many orders, series count grows continuously with traffic and time.
 
-## 3. Vì sao số series tăng nhanh gây rủi ro?
+## 3. Why Does Rapid Series Growth Pose a Risk?
 
-Mỗi time series cần metadata, index entry và cấu trúc lưu trữ. Khi cardinality tăng:
+Every time series requires metadata, index entries, and storage structures. As cardinality grows:
 
-- Prometheus cần thêm RAM để quản lý head series và index.
-- WAL, head chunks và block storage tăng.
-- Query phải xử lý nhiều series hơn, làm dashboard và alert chậm.
-- Scrape, remote write và backend metrics tiêu thụ thêm CPU/băng thông.
-- Dịch vụ metrics có thể chạm soft limit/hard limit hoặc phát sinh chi phí ingest/active series cao hơn.
+- Prometheus needs more RAM to manage head series and indexes.
+- WAL, head chunks, and block storage expand.
+- Queries must scan more series, slowing down dashboards and alerts.
+- Scraping, remote write, and metrics backends consume extra CPU and bandwidth.
+- Metrics services may hit soft/hard limits or incur higher ingestion/active-series costs.
 
-Một dashboard vẫn có thể hiển thị bình thường trong lúc cardinality đã tăng nhanh. Vì vậy cần cảnh báo dựa trên **số series và tốc độ tăng**, không chờ tới khi query timeout hoặc scrape thất bại.
+A dashboard may still render normally while cardinality is already rising rapidly. Therefore, alert on **series count and growth rate**, rather than waiting until queries time out or scrapes fail.
 
-### 3.1. Cardinality có thể tăng theo tích của các nhãn
+### 3.1. Cardinality Can Grow as the Product of Labels
 
-Giả sử một metric có:
+Suppose a metric has:
 
-- 5 module.
-- 4 HTTP method.
-- 6 status code.
-- 20 instance.
+- 5 modules.
+- 4 HTTP methods.
+- 6 status codes.
+- 20 instances.
 
-Số tổ hợp tối đa theo các dimension này là:
+The maximum combinations across these dimensions is:
 
 ~~~text
-5 × 4 × 6 × 20 = 2.400 series
+5 × 4 × 6 × 20 = 2,400 series
 ~~~
 
-Nếu thêm `order_id` với 100.000 giá trị, giới hạn lý thuyết có thể tăng lên hàng trăm triệu tổ hợp. Trong thực tế không phải mọi tổ hợp đều xuất hiện, nhưng một label có tập giá trị không giới hạn vẫn có thể làm series tăng rất nhanh.
+If you add `order_id` with 100,000 values, the theoretical upper bound jumps into the hundreds of millions of combinations. In practice not every combination occurs, yet any unbounded label can still drive rapid series expansion.
 
-Với classic histogram, mỗi tổ hợp label còn tạo nhiều bucket series cùng `_sum` và `_count`. Vì vậy histogram và các nhãn có cardinality cao có thể nhân chi phí lưu trữ.
+With classic histograms, every label combination also spawns multiple bucket series plus `_sum` and `_count`. Thus histograms paired with high-cardinality labels multiply storage cost.
 
-## 4. Phân biệt active series, churn và sample rate
+## 4. Distinguishing Active Series, Churn, and Sample Rate
 
-Ba tín hiệu này liên quan nhưng không thay thế nhau:
+These three signals are related, not interchangeable:
 
-| Tín hiệu | Đo điều gì? | Metric/nguồn thường dùng | Điều có thể bỏ sót |
+| Signal | What Does It Measure? | Common Metric/Source | What It Can Miss |
 | --- | --- | --- | --- |
-| **Active series** | Số series đang được theo dõi trong head block | `prometheus_tsdb_head_series` | Không cho biết series được tạo mới nhanh đến đâu |
-| **Series churn** | Tốc độ tạo và loại bỏ series | `prometheus_tsdb_head_series_created_total`, `prometheus_tsdb_head_series_removed_total`, `scrape_series_added` | Tổng active series có thể vẫn ổn định dù churn rất cao |
-| **Sample ingestion rate** | Số sample được ingest mỗi giây | `rate(prometheus_tsdb_head_samples_appended_total[5m])` | Nhiều sample không nhất thiết đồng nghĩa nhiều series mới |
+| **Active series** | Series currently tracked in the head block | `prometheus_tsdb_head_series` | Does not show how fast new series are created |
+| **Series churn** | Rate of series creation and removal | `prometheus_tsdb_head_series_created_total`, `prometheus_tsdb_head_series_removed_total`, `scrape_series_added` | Total active series may look steady even during high churn |
+| **Sample ingestion rate** | Samples ingested per second | `rate(prometheus_tsdb_head_samples_appended_total[5m])` | Many samples do not necessarily mean many new series |
 
-Ví dụ: một label `request_id` liên tục thay đổi. Series cũ ngừng nhận sample và series mới được tạo. Active series có thể dao động quanh một mức tương tự, nhưng series churn rất cao.
+For example, a `request_id` label constantly changes. Old series stop receiving samples while new series are created. Active series may hover around a steady level, while series churn is very high.
 
-Ngược lại, một histogram có nhiều bucket và label combinations có thể tạo nhiều active series ổn định, dù churn thấp.
+Conversely, a histogram with many buckets and label combinations can maintain many steady active series despite low churn.
 
-## 5. Những metric nên theo dõi trên Prometheus
+## 5. Metrics to Monitor on Prometheus
 
-Prometheus cung cấp các self-metrics hữu ích:
+Prometheus exposes helpful self-metrics:
 
-| Metric | Loại | Ý nghĩa |
+| Metric | Type | Meaning |
 | --- | --- | --- |
-| `prometheus_tsdb_head_series` | Gauge | Số series trong head block của một Prometheus instance |
-| `prometheus_tsdb_head_series_created_total` | Counter | Tổng số series được tạo trong head |
-| `prometheus_tsdb_head_series_removed_total` | Counter | Tổng số series bị loại khỏi head |
-| `prometheus_tsdb_head_samples_appended_total` | Counter | Tổng số sample được append; có thể có label `type` |
-| `scrape_series_added` | Gauge theo target | Ước lượng số series mới được thêm trong lần scrape gần nhất |
-| `scrape_samples_scraped` | Gauge theo target | Số sample target expose trong lần scrape |
-| `scrape_samples_post_metric_relabeling` | Gauge theo target | Số sample còn lại sau metric relabeling |
+| `prometheus_tsdb_head_series` | Gauge | Number of series in the head block of a Prometheus instance |
+| `prometheus_tsdb_head_series_created_total` | Counter | Total series created in the head |
+| `prometheus_tsdb_head_series_removed_total` | Counter | Total series removed from the head |
+| `prometheus_tsdb_head_samples_appended_total` | Counter | Total samples appended; may include a `type` label |
+| `scrape_series_added` | Per-target Gauge | Estimated new series added during the latest scrape |
+| `scrape_samples_scraped` | Per-target Gauge | Number of samples exposed by the target in the scrape |
+| `scrape_samples_post_metric_relabeling` | Per-target Gauge | Samples remaining after metric relabeling |
 
-`prometheus_tsdb_head_series` là số series trong head block của **một Prometheus instance**. Một series có thể còn được tính trong head một khoảng thời gian sau khi ngừng nhận sample; không nên hiểu gauge này là số series có sample đúng trong giây hiện tại.
+`prometheus_tsdb_head_series` counts series in the head block of **a single Prometheus instance**. A series can remain counted in the head for some time after it stops receiving samples; do not interpret this gauge as the exact number of series receiving samples right now.
 
-`scrape_series_added` là số series mới được thêm ước lượng cho lần scrape của target; nó hữu ích để tìm job/instance đột nhiên tạo nhiều series. `scrape_samples_post_metric_relabeling` là số sample còn lại sau relabeling, **không phải số unique time series**.
+`scrape_series_added` estimates new series added for a target's scrape; it is helpful for finding a job/instance suddenly spawning many series. `scrape_samples_post_metric_relabeling` is the number of samples remaining after relabeling, **not the count of unique time series**.
 
-Tên và khả năng có mặt của một số self-metrics phụ thuộc phiên bản Prometheus và cách scrape. Hãy kiểm tra endpoint `/metrics` của Prometheus trước khi đưa chúng vào alert rule.
+Exact names and availability of self-metrics depend on Prometheus version and scrape setup. Check Prometheus's `/metrics` endpoint before putting them into alert rules.
 
-## 6. Xem chi tiết cardinality qua TSDB Status API
+## 6. Inspecting Cardinality Details via the TSDB Status API
 
-Khi alert kích hoạt, cần biết metric nào và label nào đang đóng góp nhiều series. Prometheus có endpoint:
+When an alert fires, you need to know which metrics and labels contribute the most series. Prometheus provides an endpoint:
 
 ~~~bash
 curl -G "http://localhost:9090/api/v1/status/tsdb" \
   --data-urlencode "limit=20"
 ~~~
 
-Response có thể chứa:
+The response may contain:
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 | --- | --- |
-| `headStats.numSeries` | Tổng số series trong head block |
-| `seriesCountByMetricName` | Số series theo từng metric name |
-| `labelValueCountByLabelName` | Số giá trị khác nhau theo từng label name |
-| `memoryInBytesByLabelName` | Tổng độ dài byte của các label values theo label name |
-| `seriesCountByLabelPair` | Số series theo từng cặp label key-value |
+| `headStats.numSeries` | Total series in the head block |
+| `seriesCountByMetricName` | Series count per metric name |
+| `labelValueCountByLabelName` | Distinct value count per label name |
+| `memoryInBytesByLabelName` | Total byte length of label values per label name |
+| `seriesCountByLabelPair` | Series count per label key-value pair |
 
-Tham số `limit` giới hạn số phần tử trả về cho từng nhóm thống kê; mặc định API trả một số mục đầu tiên. Endpoint này rất hữu ích để tìm metric hoặc label đáng nghi sau khi có cảnh báo.
+The `limit` parameter caps the number of items returned per stat group; by default the API returns a small initial subset. This endpoint is very effective for finding suspect metrics or labels after an alert.
 
-Đây là API quản trị của Prometheus. Không expose endpoint status ra Internet; chỉ cho phép truy cập từ mạng vận hành hoặc người có quyền quản trị. Cấu trúc response có thể thay đổi theo phiên bản, nên đối chiếu API docs của Prometheus đang chạy.
+This is a Prometheus administrative API. Do not expose status endpoints to the public internet; permit access only from operations networks or authorized administrators. Response schemas can vary by version, so check the API docs for your running Prometheus version.
 
-## 7. PromQL để nhìn tổng số và tốc độ tăng
+## 7. PromQL for Viewing Totals and Growth Rates
 
-### 7.1. Tổng active series
-
-~~~promql
-prometheus_tsdb_head_series
-~~~
-
-Nếu scrape nhiều Prometheus instances, hiển thị từng instance:
+### 7.1. Total Active Series
 
 ~~~promql
 prometheus_tsdb_head_series
 ~~~
 
-Hoặc tổng hợp theo cluster nếu label `cluster` được gắn nhất quán:
+If scraping multiple Prometheus instances, display per instance:
+
+~~~promql
+prometheus_tsdb_head_series
+~~~
+
+Or aggregate by cluster if a `cluster` label is applied consistently:
 
 ~~~promql
 sum by (cluster) (prometheus_tsdb_head_series)
 ~~~
 
-Không cộng các replica Prometheus HA rồi so với giới hạn của một replica; xác định rõ ngưỡng đang áp dụng cho từng instance hay toàn cụm.
+Do not sum HA Prometheus replicas and compare the sum against a single-replica limit; clarify whether each threshold applies per instance or cluster-wide.
 
-### 7.2. Số series tăng trong 10 phút
+### 7.2. Series Added Over 10 Minutes
 
 ~~~promql
 delta(prometheus_tsdb_head_series[10m])
 ~~~
 
-`delta()` so sánh giá trị gauge đầu và cuối cửa sổ. Kết quả dương lớn cho thấy số active series tăng trong khoảng đó; kết quả âm có thể xuất hiện khi head series bị loại bỏ.
+`delta()` compares gauge values at the start and end of the window. A large positive result indicates active series grew during that window; negative results can appear when head series are evicted.
 
-### 7.3. Tốc độ tạo series mới
+### 7.3. New Series Creation Rate
 
 ~~~promql
 rate(prometheus_tsdb_head_series_created_total[5m])
 ~~~
 
-Đơn vị là series mới mỗi giây. Đây là tín hiệu churn phía TSDB; nếu tăng mạnh, hãy kiểm tra `scrape_series_added` để xác định target có đóng góp nhiều series mới.
+The unit is new series per second. This is the TSDB-side churn signal; if it spikes, inspect `scrape_series_added` to identify which target contributes many new series.
 
-### 7.4. Series mới theo scrape target
+### 7.4. New Series by Scrape Target
 
 ~~~promql
 max by (job, instance) (
@@ -184,13 +184,13 @@ max by (job, instance) (
 )
 ~~~
 
-Biểu thức này cho biết target nào có số series mới lớn trong lần scrape gần nhất. Có thể dùng `topk(10, ...)` để hiển thị 10 target có giá trị cao nhất:
+This expression reveals which target introduced the most new series in the latest scrape. You can use `topk(10, ...)` to list the top 10 targets:
 
 ~~~promql
 topk(10, max by (job, instance) (scrape_series_added))
 ~~~
 
-### 7.5. Sample ingestion rate
+### 7.5. Sample Ingestion Rate
 
 ~~~promql
 sum by (type) (
@@ -198,11 +198,11 @@ sum by (type) (
 )
 ~~~
 
-Đây là tốc độ sample append, không phải tốc độ tạo series. Dùng panel này để đánh giá ingest load bổ sung cho active-series và churn panels.
+This is the sample append rate, not the series creation rate. Use this panel to assess ingest load alongside active-series and churn panels.
 
-## 8. Tìm metric đang tạo nhiều series
+## 8. Finding Metrics Creating Many Series
 
-Để đếm số series theo metric name:
+To count series by metric name:
 
 ~~~promql
 topk(
@@ -211,9 +211,9 @@ topk(
 )
 ~~~
 
-Thay regex bằng phạm vi cần kiểm tra, ví dụ `http_.*`, `jvm_.*` hoặc `.*` cho toàn bộ metric. Query toàn TSDB có thể tốn tài nguyên vì phải quét index; không nên chạy truy vấn rộng này trên mỗi lần refresh dashboard có tần suất cao.
+Replace the regex with the scope to inspect, such as `http_.*`, `jvm_.*`, or `.*` for all metrics. Querying the entire TSDB can be expensive because it scans the index; avoid running broad queries on every high-frequency dashboard refresh.
 
-Với query dùng thường xuyên, tạo recording rule:
+For frequently used queries, create a recording rule:
 
 ~~~yaml
 groups:
@@ -228,17 +228,17 @@ groups:
           )
 ~~~
 
-Recording rule sao chép metric name sang label `metric`, giúp alert và dashboard dễ hiển thị từng metric. Phạm vi `module_.*` là ví dụ; cần chỉnh regex theo tên series thực tế sau khi Micrometer chuẩn hóa meter name.
+The recording rule copies the metric name into a `metric` label, making per-metric alerting and dashboards easy. The `module_.*` scope is illustrative; adjust the regex to match actual series names after Micrometer normalizes meter names.
 
-Sau đó query:
+Then query:
 
 ~~~promql
 active_series_per_metric:module
 ~~~
 
-## 9. Tìm label có quá nhiều giá trị
+## 9. Finding Labels with Too Many Values
 
-Nếu nghi ngờ một metric đang gắn label động, đếm số giá trị khác nhau của label đó:
+If you suspect a metric carries a dynamic label, count distinct values for that label:
 
 ~~~promql
 count(
@@ -248,9 +248,9 @@ count(
 )
 ~~~
 
-Kết quả là số giá trị `order_id` khác nhau xuất hiện trong metric được chọn. Thay `order_id` bằng label nghi vấn thực tế, ví dụ `request_id`, `trace_id`, `customer_id` hoặc `uri`.
+The result is the number of distinct `order_id` values present in the selected metric. Replace `order_id` with the actual suspect label, such as `request_id`, `trace_id`, `customer_id`, or `uri`.
 
-Để xem số series theo từng giá trị label:
+To see series count per label value:
 
 ~~~promql
 topk(
@@ -261,11 +261,11 @@ topk(
 )
 ~~~
 
-Truy vấn này chỉ có ý nghĩa nếu metric có label đó. Với TSDB lớn, ưu tiên TSDB Status API hoặc cardinality explorer để khảo sát tổng thể; chỉ dùng PromQL theo metric cụ thể khi đã thu hẹp phạm vi.
+This query is only meaningful if the metric carries that label. On large TSDBs, prefer the TSDB Status API or a cardinality explorer for overall discovery; run per-metric PromQL only once you have narrowed the scope.
 
-## 10. Alert cho tổng active series
+## 10. Alerting on Total Active Series
 
-Ví dụ rule cảnh báo khi Prometheus head vượt 1,5 triệu series:
+Example rule alerting when the Prometheus head exceeds 1.5 million series:
 
 ~~~yaml
 groups:
@@ -277,17 +277,17 @@ groups:
         labels:
           severity: warning
         annotations:
-          summary: "Prometheus head series đang ở mức cao"
-          description: "Instance {{ $labels.instance }} đang có {{ $value }} active series."
+          summary: "Prometheus head series count is high"
+          description: "Instance {{ $labels.instance }} currently has {{ $value }} active series."
 ~~~
 
-Ngưỡng 1,5 triệu chỉ là ví dụ. Không có một ngưỡng active series đúng cho mọi Prometheus host: khả năng phụ thuộc RAM, CPU, scrape interval, label count, histogram buckets, retention và query workload. Hãy xác lập baseline và kiểm thử tải để đặt ngưỡng warning/critical theo năng lực thực tế.
+The 1.5 million threshold is an example. No single active-series limit fits every Prometheus host: capacity depends on RAM, CPU, scrape interval, label counts, histogram buckets, retention, and query workload. Establish baselines and load-test to set warning/critical thresholds matching real capacity.
 
-Nếu backend là Mimir hoặc dịch vụ metrics được quản lý, hãy dùng metric active-series và quota/limit của backend đó. `prometheus_tsdb_head_series` chỉ mô tả head block của Prometheus instance đang export metric này, không đại diện tự động cho toàn bộ remote backend.
+If your backend is Mimir or a managed metrics service, use that backend's active-series metrics and quotas/limits. `prometheus_tsdb_head_series` only describes the head block of the Prometheus instance exporting this metric; it does not automatically represent an entire remote backend.
 
-## 11. Alert cho tăng trưởng đột biến và series churn
+## 11. Alerting on Sudden Growth and Series Churn
 
-Tổng series chưa vượt ngưỡng vẫn có thể có một đợt tăng bất thường sau deployment. Thêm alert theo tốc độ:
+Even before total series breaches a limit, a deployment may trigger an abnormal surge. Add rate-based alerts:
 
 ~~~yaml
 groups:
@@ -299,8 +299,8 @@ groups:
         labels:
           severity: warning
         annotations:
-          summary: "Số active series tăng nhanh"
-          description: "Head series tăng hơn 10.000 trong cửa sổ 10 phút."
+          summary: "Active series count is growing rapidly"
+          description: "Head series increased by more than 10,000 in a 10-minute window."
 
       - alert: PrometheusSeriesChurnHigh
         expr: increase(prometheus_tsdb_head_series_created_total[10m]) > 20000
@@ -308,8 +308,8 @@ groups:
         labels:
           severity: warning
         annotations:
-          summary: "Prometheus đang tạo nhiều series mới"
-          description: "TSDB đã tạo hơn 20.000 series trong 10 phút."
+          summary: "Prometheus is creating many new series"
+          description: "TSDB created more than 20,000 series in 10 minutes."
 
       - alert: ScrapeSeriesAddedHigh
         expr: max by (job, instance) (scrape_series_added) > 500
@@ -317,29 +317,29 @@ groups:
         labels:
           severity: warning
         annotations:
-          summary: "Một scrape target đang tạo nhiều series mới"
-          description: "Target {{ $labels.job }}/{{ $labels.instance }} thêm nhiều series trong mỗi lần scrape."
+          summary: "A scrape target is creating many new series"
+          description: "Target {{ $labels.job }}/{{ $labels.instance }} added many series per scrape."
 ~~~
 
-Các ngưỡng 10.000, 20.000 và 500 là giá trị minh họa. Đặt theo baseline của môi trường và scrape interval. Với hệ thống bình thường có deployment tạo thêm series, có thể dùng `for` dài hơn hoặc loại trừ giai đoạn rollout đã biết.
+The thresholds of 10,000, 20,000, and 500 are illustrative values. Base them on your environment baseline and scrape interval. For systems where normal deployments temporarily create new series, use a longer `for` duration or exclude known rollout windows.
 
-`PrometheusSeriesChurnHigh` hữu ích khi active series không tăng nhiều nhưng series mới liên tục được tạo. Đây là dấu hiệu thường gặp khi label chứa ID hoặc giá trị động.
+`PrometheusSeriesChurnHigh` is especially helpful when active series barely climbs while new series are continuously created—a classic sign of labels containing IDs or dynamic values.
 
-## 12. Alert riêng cho metrics của Spring Modulith
+## 12. Dedicated Alerts for Spring Modulith Metrics
 
-Trong Spring Modulith, module entry observation mặc định dùng tên `module.invocations`. Những low-cardinality keys phù hợp để phân nhóm là:
+In Spring Modulith, the default module entry observation uses the name `module.invocations`. Appropriate low-cardinality grouping keys are:
 
-- `module.identifier`: định danh kỹ thuật của application module.
-- `module.name`: tên hiển thị của module.
-- `module.invocation-type`: kiểu invocation, ví dụ bean hoặc event listener.
+- `module.identifier`: technical identifier of the application module.
+- `module.name`: display name of the module.
+- `module.invocation-type`: invocation type, e.g., bean or event listener.
 
-`module.method` là high-cardinality metadata. Nó hữu ích trên span để tìm method cụ thể, nhưng không nên đưa thành metric tag.
+`module.method` is high-cardinality metadata. It is useful on spans to pinpoint specific methods, but should not be promoted to a metric tag.
 
-Các event publication metrics như `module.events.published` cũng có thể được phân nhóm theo module và event type. Tuy nhiên, nếu customizer thêm `orderId`, `customerId` hoặc giá trị nghiệp vụ riêng cho từng event vào metric tag, số series sẽ tăng theo dữ liệu.
+Event publication metrics like `module.events.published` can also be grouped by module and event type. However, if a customizer attaches `orderId`, `customerId`, or per-event business values as metric tags, series count will scale with data volume.
 
-### 12.1. Đếm series theo module
+### 12.1. Counting Series by Module
 
-Nếu series Modulith đã có label `module_identifier`, có thể xem số series theo module:
+If Modulith series carry a `module_identifier` label, you can inspect series per module:
 
 ~~~promql
 count by (module_identifier) (
@@ -347,11 +347,11 @@ count by (module_identifier) (
 )
 ~~~
 
-Query này đếm các series thuộc metric name bắt đầu bằng `module_.*` theo module identifier. Nó hữu ích để phát hiện một module có số series tăng bất thường sau khi thêm convention hoặc event metrics.
+This query counts series belonging to metric names starting with `module_.*` by module identifier. It helps detect a module whose series count jumps abnormally after adding custom conventions or event metrics.
 
-### 12.2. Alert theo từng metric Modulith
+### 12.2. Alerting per Modulith Metric
 
-Sau khi tạo recording rule `active_series_per_metric:module` ở phần 8:
+After creating the `active_series_per_metric:module` recording rule from section 8:
 
 ~~~yaml
 groups:
@@ -363,57 +363,57 @@ groups:
         labels:
           severity: warning
         annotations:
-          summary: "Metric Modulith có nhiều series"
-          description: "Metric {{ $labels.metric }} đang có {{ $value }} series."
+          summary: "Modulith metric has many series"
+          description: "Metric {{ $labels.metric }} currently has {{ $value }} series."
 ~~~
 
-Ngưỡng 1.000 chỉ là ví dụ. Một Timer histogram có nhiều bucket và nhiều module/instance có thể có số series lớn hơn counter đơn giản. Đặt budget riêng theo metric family và số module dự kiến.
+The 1,000 threshold is illustrative. A Timer histogram with multiple buckets across many modules and instances can legitimately have more series than a simple counter. Set separate budgets per metric family and expected module count.
 
-## 13. Thiết kế dashboard cardinality
+## 13. Designing a Cardinality Dashboard
 
-Một dashboard chuyên theo dõi cardinality nên có các panel:
+A dedicated cardinality monitoring dashboard should include these panels:
 
-| Panel | Query/nguồn | Câu hỏi |
+| Panel | Query/Source | Question |
 | --- | --- | --- |
-| Active head series | `prometheus_tsdb_head_series` | Tổng series hiện tại có gần ngưỡng không? |
-| Series growth 10m | `delta(prometheus_tsdb_head_series[10m])` | Số series đang tăng hay giảm? |
-| Series created/sec | `rate(prometheus_tsdb_head_series_created_total[5m])` | Churn có tăng không? |
-| New series by target | `scrape_series_added` theo job/instance | Target nào tạo nhiều series mới? |
-| Series by metric | `active_series_per_metric:module` | Metric nào đóng góp nhiều series? |
-| Series by module | Query `count by (module_identifier)` | Module nào tăng số series? |
-| Samples/sec | `rate(prometheus_tsdb_head_samples_appended_total[5m])` | Ingestion load có tăng không? |
-| Label cardinality | `/api/v1/status/tsdb` | Label name/value pair nào đáng nghi? |
+| Active head series | `prometheus_tsdb_head_series` | Is current total series approaching the limit? |
+| Series growth 10m | `delta(prometheus_tsdb_head_series[10m])` | Is series count rising or falling? |
+| Series created/sec | `rate(prometheus_tsdb_head_series_created_total[5m])` | Is churn increasing? |
+| New series by target | `scrape_series_added` by job/instance | Which target is creating new series? |
+| Series by metric | `active_series_per_metric:module` | Which metric contributes the most series? |
+| Series by module | Query `count by (module_identifier)` | Which module's series count grew? |
+| Samples/sec | `rate(prometheus_tsdb_head_samples_appended_total[5m])` | Is ingestion load increasing? |
+| Label cardinality | `/api/v1/status/tsdb` | Which label name/value pairs look suspicious? |
 
-Hiển thị cả giá trị hiện tại và xu hướng theo thời gian. Một panel top metrics giúp xác định metric gây tăng series; panel new series by target giúp khoanh vùng exporter hoặc application instance vừa thay đổi.
+Show both current values and trends over time. A top-metrics panel helps isolate the metric driving growth; a new-series-by-target panel isolates the recently changed exporter or application instance.
 
-## 14. Ngăn cardinality từ instrumentation
+## 14. Preventing Cardinality Explosion in Instrumentation
 
-Giải pháp bền vững nhất là thiết kế metric labels có tập giá trị hữu hạn ngay tại nơi tạo metrics.
+The most durable solution is designing metric labels with finite value sets right at metric creation time.
 
-| Tránh đưa vào metric label | Dùng dimension ổn định thay thế |
+| Avoid Putting in Metric Labels | Use Stable Dimensions Instead |
 | --- | --- |
-| `order_id` | Loại operation hoặc trạng thái xử lý |
-| `customer_id`, email, user ID | `customer_tier` với tập giá trị hữu hạn nếu thực sự cần |
-| `trace_id`, `span_id`, request ID | Dùng trace/log correlation |
-| URL đầy đủ có path parameter | Route template như `/orders/{id}` |
-| Exception message | Error category hoặc exception class có tập giá trị kiểm soát |
-| SQL query nguyên văn | Tên operation/repository hoặc query name ổn định |
-| Timestamp, UUID, token | Không dùng làm label |
-| `module.method` | Dùng `module.identifier` và xem method trong trace |
+| `order_id` | Operation type or processing status |
+| `customer_id`, email, user ID | `customer_tier` with a finite value set if truly needed |
+| `trace_id`, `span_id`, request ID | Use trace/log correlation |
+| Full URL with path parameters | Route template such as `/orders/{id}` |
+| Exception message | Error category or bounded exception class set |
+| Verbatim SQL query | Stable operation/repository name or query name |
+| Timestamp, UUID, token | Do not use as labels |
+| `module.method` | Use `module.identifier` and inspect methods in traces |
 
-Với Spring Modulith:
+With Spring Modulith:
 
-- Giữ `module.identifier` làm dimension chính.
-- Dùng `module.name` và `module.invocation-type` nếu cần phân nhóm.
-- Không tùy biến observation convention để đưa method, order ID hoặc dữ liệu request vào low-cardinality tags.
-- Với `ModulithEventMetricsCustomizer`, chỉ thêm tag có tập giá trị hữu hạn; không lấy trực tiếp giá trị riêng của từng event làm label.
-- Nếu bật histogram cho `module.invocations`, kiểm tra số bucket và số tổ hợp label để dự tính số series.
+- Keep `module.identifier` as the primary dimension.
+- Use `module.name` and `module.invocation-type` when grouping is needed.
+- Do not customize observation conventions to inject methods, order IDs, or request data into low-cardinality tags.
+- With `ModulithEventMetricsCustomizer`, add only tags with finite value domains; never turn per-event unique values directly into labels.
+- If enabling histograms for `module.invocations`, calculate bucket count times label combinations to forecast series count.
 
-## 15. Giảm series ở Prometheus bằng metric relabeling
+## 15. Reducing Series in Prometheus via Metric Relabeling
 
-Nếu cần chặn metric family quá tốn kém trước khi ingest, có thể dùng `metric_relabel_configs`.
+If you must block an overly expensive metric family before ingestion, use `metric_relabel_configs`.
 
-Ví dụ loại bỏ một nhóm metric debug không cần thiết:
+Example dropping unnecessary debug metrics:
 
 ~~~yaml
 scrape_configs:
@@ -427,11 +427,11 @@ scrape_configs:
         action: drop
 ~~~
 
-Metric relabeling được áp dụng ở bước cuối trước khi sample được ingest. Nó giúp bỏ các series không cần lưu ở Prometheus, nhưng không làm exporter ngừng tạo metric hoặc giảm lượng dữ liệu đã truyền qua network trong scrape response.
+Metric relabeling applies at the final step before samples are ingested. It avoids storing unwanted series in Prometheus, but does not stop the exporter from creating the metrics or reduce network bytes transferred in the scrape response.
 
-### 15.1. Cẩn thận khi dùng labeldrop
+### 15.1. Be Careful with `labeldrop`
 
-Có thể xóa label cụ thể:
+You can drop specific labels:
 
 ~~~yaml
 metric_relabel_configs:
@@ -439,13 +439,13 @@ metric_relabel_configs:
     regex: "request_id|trace_id|order_id"
 ~~~
 
-Chỉ làm điều này sau khi xác nhận các series vẫn được định danh duy nhất. Xóa một label có thể khiến hai series khác nhau trở thành cùng một label set, gây xung đột sample hoặc mất dimension cần thiết.
+Only do this after confirming series remain uniquely identified. Dropping a label can collapse two distinct series into the exact same label set, causing sample collisions or losing essential dimensions.
 
-Ưu tiên sửa instrumentation để không phát label không phù hợp. Metric relabeling là biện pháp bảo vệ ở tầng ingest, không thay thế thiết kế metric đúng.
+Prefer fixing instrumentation so inappropriate labels are never emitted. Metric relabeling is an ingest-layer safeguard, not a replacement for proper metric design.
 
-## 16. Dùng scrape limits như hàng rào bảo vệ
+## 16. Using Scrape Limits as Guardrails
 
-Prometheus hỗ trợ một số giới hạn theo scrape:
+Prometheus supports several per-scrape limits:
 
 ~~~yaml
 scrape_configs:
@@ -457,93 +457,93 @@ scrape_configs:
       - targets: ["shop-service:8080"]
 ~~~
 
-- `sample_limit`: số sample tối đa được chấp nhận cho mỗi scrape sau metric relabeling.
-- `label_limit`: số label tối đa trên mỗi sample.
-- Các giới hạn về label name/value length cũng có thể được cấu hình theo phiên bản.
+- `sample_limit`: maximum samples accepted per scrape after metric relabeling.
+- `label_limit`: maximum labels per sample.
+- Label name/value length limits can also be configured depending on version.
 
-**Nếu vượt `sample_limit`, toàn bộ scrape bị đánh dấu thất bại**; Prometheus không chỉ bỏ phần sample vượt ngưỡng. Vì vậy cần theo dõi `up`, scrape errors và `scrape_samples_post_metric_relabeling` khi bật giới hạn.
+**If `sample_limit` is exceeded, the entire scrape fails**; Prometheus does not merely drop the excess samples. Therefore monitor `up`, scrape errors, and `scrape_samples_post_metric_relabeling` whenever limits are enabled.
 
-Sample limit và label limit là hàng rào bảo vệ khi target phát dữ liệu bất thường. Chúng không tự giảm cardinality hợp lệ và có thể khiến metrics của target biến mất nếu đặt quá thấp.
+Sample limits and label limits act as circuit breakers when a target emits abnormal data. They do not reduce legitimate cardinality on their own and can cause target metrics to vanish if set too low.
 
-## 17. Runbook khi alert cardinality kích hoạt
+## 17. Runbook When a Cardinality Alert Fires
 
-Khi nhận cảnh báo, đi theo trình tự:
+When receiving an alert, follow this sequence:
 
-1. **Xác định phạm vi:** alert ở một Prometheus instance, toàn cluster hay remote metrics backend?
-2. **Xác định loại tăng:** active series tăng, churn tăng hay sample ingestion rate tăng?
-3. **Tìm target:** xem `scrape_series_added` theo `job` và `instance`.
-4. **Tìm metric:** xem `seriesCountByMetricName` trong TSDB Status API hoặc recording rule theo metric.
-5. **Tìm label:** xem `labelValueCountByLabelName`, `memoryInBytesByLabelName` và `seriesCountByLabelPair`.
-6. **Đối chiếu thay đổi:** kiểm tra deployment, thay đổi instrumentation, exporter version, histogram buckets hoặc metric relabeling vừa áp dụng.
-7. **Xác định giá trị động:** kiểm tra request ID, URL đầy đủ, trace ID, customer ID, exception message hoặc event-specific value.
-8. **Khắc phục tại nguồn:** chuẩn hóa route, bỏ label không giới hạn, giới hạn tập giá trị hoặc giảm bucket/dimension không cần thiết.
-9. **Áp dụng biện pháp ingest tạm thời nếu cần:** metric relabeling có kiểm thử, tránh xóa label làm trùng series.
-10. **Xác nhận:** theo dõi active series, series creation rate, scrape health và query latency sau thay đổi.
+1. **Determine scope:** is the alert on one Prometheus instance, the whole cluster, or a remote metrics backend?
+2. **Identify growth type:** is active series rising, churn rising, or sample ingestion rate rising?
+3. **Find the target:** check `scrape_series_added` by `job` and `instance`.
+4. **Find the metric:** check `seriesCountByMetricName` in the TSDB Status API or per-metric recording rules.
+5. **Find the label:** inspect `labelValueCountByLabelName`, `memoryInBytesByLabelName`, and `seriesCountByLabelPair`.
+6. **Correlate changes:** inspect recent deployments, instrumentation edits, exporter versions, histogram buckets, or metric relabeling changes.
+7. **Spot dynamic values:** look for request IDs, full URLs, trace IDs, customer IDs, exception messages, or event-specific values.
+8. **Fix at the source:** normalize routes, remove unbounded labels, cap value sets, or trim unnecessary buckets/dimensions.
+9. **Apply temporary ingest safeguards if needed:** tested metric relabeling, avoiding label drops that collide series.
+10. **Verify:** monitor active series, series creation rate, scrape health, and query latency after the fix.
 
-Không chỉ tăng RAM hoặc tăng quota để xử lý một label bị thiết kế sai. Nếu mỗi request tạo thêm một series, tài nguyên lớn hơn chỉ làm thời điểm quá tải đến muộn hơn.
+Do not merely add RAM or raise quotas to absorb a poorly designed label. If every request spawns a new series, larger resources only delay the inevitable overload.
 
-## 18. Bài thực hành: mô phỏng label explosion trong module metrics
+## 18. Practice Lab: Simulating Label Explosion in Module Metrics
 
-**Bối cảnh:** ứng dụng Spring Modulith có các module `orders`, `payments` và `inventory`. Một thay đổi instrumentation vô tình thêm `order_id` vào metric Timer của module `orders`.
+**Scenario:** A Spring Modulith application has `orders`, `payments`, and `inventory` modules. An instrumentation change accidentally adds `order_id` to the `orders` module Timer metric.
 
-Thực hiện:
+Steps:
 
-1. Chạy Prometheus scrape ứng dụng và ghi baseline `prometheus_tsdb_head_series`.
-2. Gửi một lượng request ổn định và theo dõi `module.invocations` cùng các label `module_identifier`, `module_name`, `module_invocation_type`.
-3. Trong môi trường thử nghiệm, tạo một metric minh họa có label `order_id` nhận giá trị mới ở mỗi request.
-4. Gửi nhiều request với order ID khác nhau; theo dõi `scrape_series_added` và `prometheus_tsdb_head_series_created_total`.
-5. Dùng `/api/v1/status/tsdb?limit=20` để xác định metric và label có cardinality tăng.
-6. So sánh active series với series churn; quan sát trường hợp series được tạo và loại bỏ liên tục.
-7. Bỏ `order_id` khỏi metric label, giữ ID trong log hoặc trace để điều tra từng đơn hàng.
-8. Kiểm tra lại số active series và tốc độ tạo series sau khi sửa.
-9. Tạo alert rule cho tổng active series, growth và per-metric series.
-10. Thử `sample_limit` trong môi trường thử nghiệm và xác nhận scrape failure được cảnh báo; sau đó gỡ giới hạn thử nghiệm nếu không phù hợp.
+1. Run Prometheus scraping the application and record the baseline `prometheus_tsdb_head_series`.
+2. Send steady requests and observe `module.invocations` along with `module_identifier`, `module_name`, and `module_invocation_type` labels.
+3. In a test environment, create an illustrative metric carrying an `order_id` label receiving a new value per request.
+4. Send many requests with distinct order IDs; watch `scrape_series_added` and `prometheus_tsdb_head_series_created_total`.
+5. Use `/api/v1/status/tsdb?limit=20` to pinpoint the metric and label with rising cardinality.
+6. Compare active series against series churn; observe continuous series creation and eviction.
+7. Remove `order_id` from metric labels, keeping the ID in logs or traces for per-order investigation.
+8. Re-check active series count and series creation rate after the fix.
+9. Create alert rules for total active series, growth, and per-metric series.
+10. Test `sample_limit` in the lab environment and verify scrape failure alerts; remove the test limit afterward if unsuitable.
 
-Mẫu bảng kết quả:
+Sample results table:
 
-| Chỉ số | Trước thay đổi | Có order_id label | Sau khi sửa |
+| Indicator | Before Change | With `order_id` Label | After Fix |
 | --- | --- | --- | --- |
-| Active series | Ghi baseline | Tăng theo request hoặc churn | Trở về mức ổn định |
-| Series created rate | Thấp/ổn định | Tăng nhanh | Giảm |
-| `scrape_series_added` | Thấp | Tăng ở target orders | Giảm |
-| Series theo metric | Ghi baseline | Metric Timer orders tăng | Giảm |
-| Module dimension | Identifier hữu hạn | Có thêm order ID không giới hạn | Chỉ còn dimension hữu hạn |
-| Scrape health | Bình thường | Theo dõi nguy cơ chạm limit | Bình thường |
+| Active series | Baseline recorded | Grows with requests or churn | Returns to steady level |
+| Series created rate | Low/steady | Rapidly increases | Drops |
+| `scrape_series_added` | Low | Spikes on orders target | Drops |
+| Series by metric | Baseline recorded | Orders Timer metric grows | Drops |
+| Module dimensions | Finite identifiers | Unbounded order ID added | Only finite dimensions remain |
+| Scrape health | Normal | Risk of hitting limit | Normal |
 
-**Tiêu chí hoàn thành:** phân biệt được active series, churn và sample rate; xác định được metric/label gây tăng; cấu hình được alert tổng và alert theo metric; sửa instrumentation để giữ dimension module hữu hạn.
+**Completion criteria:** distinguish active series, churn, and sample rate; identify the offending metric/label; configure both global and per-metric alerts; fix instrumentation to keep module dimensions bounded.
 
-## 19. Ghi nhớ
+## 19. Key Takeaways
 
-Một quy trình cảnh báo cardinality nên theo dõi ba tầng:
+A cardinality alerting workflow should monitor three layers:
 
 ~~~text
 ACTIVE SERIES
   prometheus_tsdb_head_series
-  → Tổng series đang được giữ trong head
+  → Total series currently held in head
 
 SERIES GROWTH / CHURN
   head_series_created_total
   scrape_series_added
-  → Series mới được tạo ở đâu và nhanh đến mức nào?
+  → Where are new series created and how fast?
 
 METRIC / LABEL BREAKDOWN
   /api/v1/status/tsdb
   recording rules + PromQL
-  → Metric hoặc label nào gây tăng?
+  → Which metric or label is driving growth?
 ~~~
 
-Với Spring Modulith, `module.identifier`, `module.name` và `module.invocation-type` là các dimension low-cardinality phù hợp để nhóm metrics. `module.method` và định danh riêng từng request nên ở trace/log. Khi series tăng nhanh, tìm metric và label tạo ra chúng trước khi tăng tài nguyên hoặc quota.
+With Spring Modulith, `module.identifier`, `module.name`, and `module.invocation-type` are appropriate low-cardinality dimensions for grouping metrics. `module.method` and per-request identifiers belong in traces and logs. When series grow rapidly, locate the generating metric and label before increasing resources or quotas.
 
-### Tài liệu tham khảo
+### References
 
-- [Prometheus — Data model](https://prometheus.io/docs/concepts/data_model/) — metric name, labels và định danh time series.
-- [Prometheus — Metric and label naming](https://prometheus.io/docs/practices/naming/) — tránh labels có cardinality cao như user ID/email.
-- [Prometheus — Jobs and instances](https://prometheus.io/docs/concepts/jobs_instances/) — `scrape_series_added`, `scrape_samples_scraped` và `scrape_samples_post_metric_relabeling`.
-- [Prometheus — HTTP API: TSDB Stats](https://prometheus.io/docs/prometheus/latest/querying/api/#tsdb-stats) — head series, series theo metric, label value count và memory theo label.
-- [Prometheus — Configuration](https://prometheus.io/docs/prometheus/latest/configuration/configuration/) — `metric_relabel_configs`, `sample_limit` và `label_limit`.
-- [Grafana — Examples of high-cardinality alerts](https://grafana.com/docs/grafana/latest/alerting/examples/high-cardinality-alerts/) — alert active series, series growth và high ingestion rate.
-- [Spring Modulith — Production-ready Features](https://docs.spring.io/spring-modulith/reference/production-ready.html) — module observation keys và event publication metrics.
-- [Spring Modulith — ModulithObservations.LowKeys API](https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/observability/ModulithObservations.LowKeys.html) — các low-cardinality keys của module entry observation.
-- [Spring Modulith — ModulithObservations.HighKeys API](https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/observability/ModulithObservations.HighKeys.html) — metadata high-cardinality như `module.method`.
+- [Prometheus — Data model](https://prometheus.io/docs/concepts/data_model/) — metric names, labels, and time-series identity.
+- [Prometheus — Metric and label naming](https://prometheus.io/docs/practices/naming/) — avoiding high-cardinality labels like user IDs/emails.
+- [Prometheus — Jobs and instances](https://prometheus.io/docs/concepts/jobs_instances/) — `scrape_series_added`, `scrape_samples_scraped`, and `scrape_samples_post_metric_relabeling`.
+- [Prometheus — HTTP API: TSDB Stats](https://prometheus.io/docs/prometheus/latest/querying/api/#tsdb-stats) — head series, series by metric, label value counts, and memory by label.
+- [Prometheus — Configuration](https://prometheus.io/docs/prometheus/latest/configuration/configuration/) — `metric_relabel_configs`, `sample_limit`, and `label_limit`.
+- [Grafana — Examples of high-cardinality alerts](https://grafana.com/docs/grafana/latest/alerting/examples/high-cardinality-alerts/) — active series, series growth, and high ingestion rate alerts.
+- [Spring Modulith — Production-ready Features](https://docs.spring.io/spring-modulith/reference/production-ready.html) — module observation keys and event publication metrics.
+- [Spring Modulith — ModulithObservations.LowKeys API](https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/observability/ModulithObservations.LowKeys.html) — low-cardinality keys of module entry observations.
+- [Spring Modulith — ModulithObservations.HighKeys API](https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/observability/ModulithObservations.HighKeys.html) — high-cardinality metadata such as `module.method`.
 
-> **Lưu ý phiên bản:** self-metrics Prometheus, TSDB Status API và các giới hạn scrape có thể khác theo phiên bản. Tên series sau chuẩn hóa còn phụ thuộc Micrometer registry. Hãy kiểm tra `/metrics`, `/api/v1/status/tsdb` và `/actuator/prometheus` trên hệ thống thực tế trước khi triển khai alert rule. Bài được soạn trong STEP 4; Content QA chuyên môn thuộc bước riêng.
+> **Version Note:** Prometheus self-metrics, the TSDB Status API, and scrape limits can vary across versions. Normalized series names also depend on the Micrometer registry. Inspect `/metrics`, `/api/v1/status/tsdb`, and `/actuator/prometheus` on your actual system before deploying alert rules. This lesson was authored in STEP 4; technical Content QA belongs to a separate step.

@@ -1,38 +1,38 @@
-# Quality gate cho test module và event contract
+# Quality Gate for Module Tests and Event Contracts
 
-## 1. Định nghĩa gate bằng bằng chứng, không bằng trạng thái “BUILD SUCCESSFUL”
+## 1. Defining the Gate by Evidence, Not by "BUILD SUCCESSFUL"
 
-Trong ứng dụng Spring Modulith, nhóm `orders` chỉnh lại xử lý đơn hàng; PR compile thành công và `ApplicationModules.verify()` không báo vi phạm. Tuy vậy, một refactor có thể làm `OrderPlaced` thiếu `sku`, phát hai lần khi gọi một lệnh, hoặc làm listener xử lý sự kiện **trước khi transaction nguồn commit**. Kiến trúc module vẫn hợp lệ nhưng **hợp đồng hành vi và sự kiện đã sai**.
+In a Spring Modulith application, the `orders` team updates order processing; the PR compiles cleanly and `ApplicationModules.verify()` reports zero violations. Even so, a refactor might drop `sku` from `OrderPlaced`, emit the event twice for a single command, or cause a listener to handle the event **before the source transaction commits**. Module architecture remains valid, yet **behavioral and event contracts are broken**.
 
-Một quality gate cho **module test và event contract** phải bảo vệ các lời hứa có thể quan sát:
+A quality gate for **module tests and event contracts** must protect observable promises:
 
-- Module mục tiêu khởi động được với các collaborator đúng phạm vi, không tùy tiện nạp toàn ứng dụng.
-- Thành công và thất bại tạo **kết quả và sự kiện khác nhau** theo contract.
-- Event được công bố với đúng identity, field, quantity và không chứa trạng thái thành công giả.
-- Listener hậu commit chỉ xử lý khi transaction đã commit; rollback không phát tác động tương ứng.
-- Nếu sự kiện được externalize, schema/type/version và key trên wire được kiểm tra riêng.
-- CI **thực sự chạy các test bắt buộc**, không âm thầm pass khi filter không match, test bị `@Disabled` hoặc bị exclude.
+- The target module boots with properly scoped collaborators, without arbitrarily loading the entire application.
+- Success and failure produce **distinct outcomes and events** per contract.
+- Events are published with exact identities, fields, quantities, and no false-success state.
+- Post-commit listeners handle events only when transactions commit; rollbacks trigger no corresponding side effects.
+- If events are externalized, wire schema/type/version and keys are tested separately.
+- CI **actually runs the mandatory tests**, never silently passing when filters match nothing, tests are `@Disabled`, or tests are excluded.
 
-Bài thuộc chương **CI và quality gate** của `SPRING_MODULITH_VERIFICATION_TESTING`: học phần rèn kỹ năng kiểm chứng ranh giới kiến trúc với `ApplicationModules`, thực hành `@ApplicationModuleTest`, kiểm thử sự kiện, database và tích hợp, rồi đưa bằng chứng thành gate ngăn hồi quy. Ở đây, trọng tâm là **lựa chọn đúng các test của module và event, sau đó biến chúng thành required check trong CI**.
+This lesson belongs to the **CI and quality gates** chapter of `SPRING_MODULITH_VERIFICATION_TESTING`: building skills to verify architectural boundaries with `ApplicationModules`, practice `@ApplicationModuleTest`, test events, databases, and integrations, and turn that evidence into regression-blocking gates. Here, the focus is **selecting the right module and event tests, then turning them into required checks in CI**.
 
-### Contract matrix của ví dụ
+### Contract Matrix for the Example
 
-| ID | Cam kết | Test cần làm đỏ khi sai |
+| ID | Commitment | Test That Must Turn Red on Regression |
 | --- | --- | --- |
-| `MOD-01` | `orders` nhận được public API `inventory.StockCheck` qua test double trong `STANDALONE` | `OrdersModuleContractTest` |
-| `MOD-02` | SKU còn hàng → trả `true` và phát đúng một `OrderPlaced` với field đúng | `OrdersModuleContractTest` |
-| `MOD-03` | SKU hết hàng hoặc input sai → không phát `OrderPlaced` | `OrdersModuleContractTest` |
-| `INT-01` | `orders` phối hợp được với implementation `inventory` thật | `OrdersInventoryEventContractTest` |
-| `EVT-01` | Listener xử lý `OrderPlaced` **sau commit**, không xử lý event thuộc transaction rollback | `OrderPlacedListenerEventContractTest` |
-| `WIRE-01` | Event external V1 giữ literal type/version, identity và payload | `OrderPlacedWireContractTest` |
-| `ARCH-01` | Không import internal API, không dependency cycle | `ModuleArchitectureTest` |
-| `CI-01` | Mọi test contract bắt buộc được chạy và không bị skip | Gradle filter + kiểm JUnit XML trong CI |
+| `MOD-01` | `orders` receives public API `inventory.StockCheck` via test double in `STANDALONE` | `OrdersModuleContractTest` |
+| `MOD-02` | In-stock SKU → returns `true` and emits exactly one `OrderPlaced` with exact fields | `OrdersModuleContractTest` |
+| `MOD-03` | Out-of-stock SKU or invalid input → emits no `OrderPlaced` | `OrdersModuleContractTest` |
+| `INT-01` | `orders` collaborates properly with real `inventory` implementation | `OrdersInventoryEventContractTest` |
+| `EVT-01` | Listener processes `OrderPlaced` **after commit**, ignoring rolled-back transaction events | `OrderPlacedListenerEventContractTest` |
+| `WIRE-01` | External V1 event preserves literal type/version, identity, and payload | `OrderPlacedWireContractTest` |
+| `ARCH-01` | No internal API imports, no dependency cycles | `ModuleArchitectureTest` |
+| `CI-01` | Every mandatory contract test executes and is not skipped | Gradle filter + JUnit XML check in CI |
 
-**Ranh giới bằng chứng:** `PublishedEvents` chứng minh domain event được publish trong Spring context; listener test chứng minh xử lý trong JVM theo transaction phase; wire mapper test chứng minh định dạng dự định phát. **Không test nào trong ba loại đó tự chứng minh Kafka đã nhận message.** Khi broker delivery là cam kết, cần producer/broker integration riêng.
+**Evidence boundaries:** `PublishedEvents` proves a domain event was published inside the Spring context; listener tests prove in-JVM handling per transaction phase; wire mapper tests prove the intended outbound format. **None of those three by itself proves Kafka received the message.** When broker delivery is a commitment, dedicated producer/broker integration tests are required.
 
-## 2. Mẫu sản phẩm nhỏ nhưng có ranh giới module thật
+## 2. Small Production Sample with Real Module Boundaries
 
-Ví dụ dùng Java 17+, Spring Boot 3.x và Spring Modulith tương thích, với ba application modules `inventory`, `orders` và `notifications`:
+Example using Java 17+, Spring Boot 3.x, and compatible Spring Modulith, with three application modules `inventory`, `orders`, and `notifications`:
 
 ```text
 src/main/java/com/example/shop/
@@ -68,13 +68,13 @@ flowchart LR
     E["orders · OrderPlaced"]
     N["notifications · listener"]
     W["orders.internal · wire mapper"]
-    O -->|"đọc StockCheck"| I
-    O -->|"publish"| E
-    N -->|"consume Java event"| E
-    W -->|"map event"| E
+    O -->|"reads StockCheck"| I
+    O -->|"publishes"| E
+    N -->|"consumes Java event"| E
+    W -->|"maps event"| E
 ```
 
-Dependency hợp lệ: `orders → inventory` và `notifications → orders`. `orders` **không** import `notifications`, tránh vòng phụ thuộc.
+Valid dependencies: `orders → inventory` and `notifications → orders`. `orders` **does not** import `notifications`, avoiding dependency cycles.
 
 Application root:
 
@@ -93,7 +93,7 @@ public class ShopApplication {
 }
 ```
 
-API module `inventory`:
+`inventory` module API:
 
 ```java
 // src/main/java/com/example/shop/inventory/StockCheck.java
@@ -104,7 +104,7 @@ public interface StockCheck {
 }
 ```
 
-Implementation thật, thuộc nội bộ `inventory`:
+Real implementation inside `inventory.internal`:
 
 ```java
 // src/main/java/com/example/shop/inventory/internal/InMemoryStockCheck.java
@@ -124,7 +124,7 @@ class InMemoryStockCheck implements StockCheck {
 }
 ```
 
-Domain event của `orders`:
+Domain event of `orders`:
 
 ```java
 // src/main/java/com/example/shop/orders/OrderPlaced.java
@@ -141,7 +141,7 @@ public record OrderPlaced(
 }
 ```
 
-Service ở module `orders`:
+Service in the `orders` module:
 
 ```java
 // src/main/java/com/example/shop/orders/OrderPlacementService.java
@@ -186,7 +186,7 @@ public class OrderPlacementService {
 }
 ```
 
-Khai báo dependency:
+Dependency declaration:
 
 ```java
 // src/main/java/com/example/shop/orders/package-info.java
@@ -196,11 +196,11 @@ Khai báo dependency:
 package com.example.shop.orders;
 ```
 
-**Giới hạn thiết kế có chủ đích:** service chưa ghi order xuống database và không có idempotency registry. `@Transactional` chỉ minh họa transaction phase khi test cung cấp `PlatformTransactionManager`; **nó chưa chứng minh order được lưu bền**. `UUID.randomUUID()` tạo identity mới cho mỗi lời gọi; production cần lưu identity của **một business transition** để replay không sinh ID khác. Mục tiêu của ví dụ là kiểm contract publication và gate, không phải hoàn thiện checkout workflow.
+**Intentional design limitations:** the service does not persist orders to a database yet and has no idempotency registry. `@Transactional` only illustrates transaction phases when tests supply a `PlatformTransactionManager`; **it does not prove durable order persistence**. `UUID.randomUUID()` generates a fresh identity per call; production must persist the identity of **a business transition** so replays do not mint new IDs. The goal of this example is testing publication contracts and gates, not finishing a checkout workflow.
 
-## 3. Module contract test: chạy service thật, mock đúng port bên ngoài
+## 3. Module Contract Test: Running the Real Service, Mocking Only External Ports
 
-Một test `@ApplicationModuleTest` ở package `orders` thường bootstrap module mục tiêu với mode `STANDALONE`. Không nạp `inventory.internal.InMemoryStockCheck`; thay public port `StockCheck` bằng `@MockitoBean`. **Không mock `OrderPlacementService`**, vì đó là code cần bảo vệ.
+An `@ApplicationModuleTest` in the `orders` package normally bootstraps the target module in `STANDALONE` mode. It does not load `inventory.internal.InMemoryStockCheck`; it replaces public port `StockCheck` with `@MockitoBean`. **Never mock `OrderPlacementService`**, since that is the code under protection.
 
 ```java
 // src/test/java/com/example/shop/orders/OrdersModuleContractTest.java
@@ -271,25 +271,25 @@ class OrdersModuleContractTest {
 }
 ```
 
-### Assertions nào là quan trọng?
+### Which Assertions Matter?
 
-- `singleElement()` bảo vệ **đúng một event**, không chỉ `isNotEmpty()`.
-- Kiểm từng field bảo vệ public event contract; refactor mất `quantity` sẽ làm test fail hoặc không compile.
-- Nhánh unavailable và invalid bảo vệ **không phát false-positive success event**.
-- `verifyNoInteractions(stock)` chỉ kiểm việc validation phải chạy trước lời gọi port; assertion này có giá trị vì precondition `quantity/orderId` được owner xác định.
-- Test mock API ngoài module nên CI không cần boot toàn bộ inventory adapter cho từng module test.
+- `singleElement()` enforces **exactly one event**, not merely `isNotEmpty()`.
+- Asserting each field protects the public event contract; refactoring away `quantity` fails the test or fails compilation.
+- Unavailable and invalid branches prevent **false-positive success events**.
+- `verifyNoInteractions(stock)` specifically checks that validation runs before calling the port; this assertion adds value because the `quantity`/`orderId` precondition is owner-defined.
+- The test mocks the cross-module API so CI doesn't need to boot the full inventory adapter for every module test.
 
-**Cần cấu hình transaction manager:** vì service có `@Transactional`, context phải có một `PlatformTransactionManager`. Bộ dependency test ở mục 8 cung cấp JDBC/H2 để minh họa transaction phase. Với production đã có JPA/DataSource transaction manager, dùng đúng cấu hình thật và đừng tạo thêm manager cạnh tranh. Nếu không cần transaction ở use case thật, có thể bỏ `@Transactional` ở service và kiểm thử transaction ở một test flow khác, nhưng phải cập nhật lời hứa `AFTER_COMMIT` cho phù hợp.
+**Transaction manager requirement:** because the service has `@Transactional`, the context needs a `PlatformTransactionManager`. The test dependencies in section 8 include JDBC/H2 to illustrate transaction phases. In production setups that already have a JPA/DataSource transaction manager, use the real configuration rather than introducing a competing manager. If a real use case needs no transaction, omit `@Transactional` and test transactions in a separate flow, updating `AFTER_COMMIT` expectations accordingly.
 
-`@MockitoBean` thuộc Spring Framework 6.2+; trên stack cũ có thể cần `@MockBean` của Spring Boot tương ứng. Chọn version nhất quán thay vì trộn annotation từ hai thế hệ.
+`@MockitoBean` belongs to Spring Framework 6.2+; older stacks may need the matching Spring Boot `@MockBean`. Pick one consistent version rather than mixing annotations from two generations.
 
-### Điều module test này không chứng minh
+### What This Module Test Does Not Prove
 
-Nó không chứng minh implementation thật của `inventory` có đúng, listener `notifications` được gọi, transaction đã commit dữ liệu SQL hoặc broker đã acknowledge. Đó là lý do cần **tách gate hợp tác và gate event-consumer**, thay vì kéo toàn ứng dụng vào mọi module test.
+It does not prove the real `inventory` implementation works, the `notifications` listener fired, SQL data committed, or a broker acknowledged. That is why we **separate collaboration gates from event-consumer gates**, instead of pulling the entire application into every module test.
 
-## 4. Integration module: không chỉ để hai bộ mock tự đồng ý
+## 4. Module Integration: Don't Just Let Two Mock Sets Agree
 
-Khi hai module thuộc cùng modulith, test `DIRECT_DEPENDENCIES` giúp chứng minh `orders` gọi implementation `inventory` thật. Không thêm `@MockitoBean StockCheck` trong test này.
+When two modules belong to the same modulith, a `DIRECT_DEPENDENCIES` test proves `orders` calls the real `inventory` implementation. Do not add `@MockitoBean StockCheck` in this test.
 
 ```java
 // src/test/java/com/example/shop/orders/
@@ -340,25 +340,25 @@ class OrdersInventoryEventContractTest {
 }
 ```
 
-Với `orders` phụ thuộc trực tiếp `inventory.StockCheck`, `DIRECT_DEPENDENCIES` nạp module mục tiêu và dependency trực tiếp theo mô hình Spring Modulith. `notifications` là consumer của `orders`, **không phải dependency của `orders`**, nên listener của nó không nhất thiết nằm trong context module test này.
+Because `orders` directly depends on `inventory.StockCheck`, `DIRECT_DEPENDENCIES` loads the target module and its direct dependencies per the Spring Modulith model. `notifications` is a consumer of `orders`, **not a dependency of `orders`**, so its listener is not necessarily in this module test's context.
 
-| Test | `OrderPlacementService` | `StockCheck` | Chứng minh |
+| Test | `OrderPlacementService` | `StockCheck` | What It Proves |
 | --- | --- | --- | --- |
-| `OrdersModuleContractTest` | Thật | Mock API | Module caller xử lý input và publish đúng |
-| `OrdersInventoryEventContractTest` | Thật | Implementation thật | Hai module hoạt động cùng nhau đúng |
-| `OrderPlacedListenerEventContractTest` | Thật trong full context | Implementation thật | Listener phản ứng đúng sau commit/rollback |
+| `OrdersModuleContractTest` | Real | Mocked API | Caller module validates input and publishes properly |
+| `OrdersInventoryEventContractTest` | Real | Real implementation | Both modules collaborate properly |
+| `OrderPlacedListenerEventContractTest` | Real in full context | Real implementation | Listener reacts properly after commit/rollback |
 
-Khi `inventory` thật dùng database/HTTP, test này phải cung cấp infrastructure tương ứng hoặc dùng một test fixture được định nghĩa rõ. Không biến `DIRECT_DEPENDENCIES` thành `ALL_DEPENDENCIES` chỉ vì một bean nội bộ khác bị thiếu; cần tìm đúng dependency và phạm vi test.
+When the real `inventory` uses a database/HTTP, this test must provide matching infrastructure or a clearly defined test fixture. Never switch `DIRECT_DEPENDENCIES` to `ALL_DEPENDENCIES` merely because an unrelated internal bean was missing; identify the true dependency and test scope instead.
 
-**Lưu ý:** cả hai bài trên chỉ kiểm **domain publication** qua `PublishedEvents`. Chúng không bảo vệ thời điểm listener hoàn thành hoặc consumer side effect.
+**Note:** both tests above verify only **domain publication** via `PublishedEvents`. They do not guard listener completion timing or consumer side effects.
 
-## 5. Event contract phía consumer: chứng minh AFTER_COMMIT và rollback
+## 5. Consumer-Side Event Contract: Proving AFTER_COMMIT and Rollback
 
-Một event contract hoàn chỉnh trong JVM cần nhiều hơn “publisher đã gọi `publishEvent`”. Nếu `notifications` chỉ được gửi thông báo sau khi order transaction commit, hãy kiểm tra **phase của listener** ở một integration test có transaction manager thật.
+A complete in-JVM event contract needs more than "publisher called `publishEvent`". If `notifications` may only notify after the order transaction commits, test **the listener's phase** in an integration test with a real transaction manager.
 
-### 5.1. Bean consumer và trạng thái có thể quan sát
+### 5.1. Consumer Bean and Observable State
 
-Ví dụ một inbox in-memory để test quan sát, **không phải hệ thống thông báo bền vững**:
+Sample in-memory inbox for test observation, **not a durable notification system**:
 
 ```java
 // src/main/java/com/example/shop/notifications/NotificationInbox.java
@@ -401,7 +401,7 @@ class InMemoryNotificationInbox implements NotificationInbox {
 }
 ```
 
-Listener đồng bộ sau commit, dùng annotation phổ biến của Spring Framework:
+Synchronous post-commit listener using Spring Framework's standard annotation:
 
 ```java
 // src/main/java/com/example/shop/notifications/internal/
@@ -431,7 +431,7 @@ class OrderPlacedListener {
 }
 ```
 
-Khai báo chiều phụ thuộc hợp lệ `notifications → orders`:
+Declare the valid dependency direction `notifications → orders`:
 
 ```java
 // src/main/java/com/example/shop/notifications/package-info.java
@@ -441,11 +441,11 @@ Khai báo chiều phụ thuộc hợp lệ `notifications → orders`:
 package com.example.shop.notifications;
 ```
 
-Ở đây chọn **`@TransactionalEventListener` đồng bộ** để assert phase một cách quyết định. Nếu production dùng `@ApplicationModuleListener` của Spring Modulith (thường kết hợp asynchronous execution và transaction riêng), không được dùng assertion đồng bộ giả định listener đã hoàn tất: phải chờ điều kiện nghiệp vụ bằng `Scenario`/Awaitility với timeout, và test publication registry/recovery đúng dependency/backend.
+Here we choose **synchronous `@TransactionalEventListener`** to assert the phase deterministically. If production uses Spring Modulith's `@ApplicationModuleListener` (typically combining async execution and a separate transaction), never write synchronous assertions assuming the listener has finished: await the business condition via `Scenario`/Awaitility with a timeout, and test the publication registry/recovery against the real dependencies/backend.
 
-### 5.2. JUnit integration chạy transaction commit thật
+### 5.2. JUnit Integration Running a Real Transaction Commit
 
-Bài test đặt ở package `notifications`, dùng full Spring context, một `PlatformTransactionManager` và `TransactionTemplate`. Test class **không gắn `@Transactional` ở bên ngoài**, tránh Spring Test tự rollback sau mỗi method làm callback `AFTER_COMMIT` không chạy.
+Place the test in `notifications`, using the full Spring context, a `PlatformTransactionManager`, and `TransactionTemplate`. Do **not** annotate the test class with an outer `@Transactional`, which would cause Spring Test to roll back after each method and prevent `AFTER_COMMIT` callbacks from firing.
 
 ```java
 // src/test/java/com/example/shop/notifications/
@@ -483,8 +483,8 @@ class OrderPlacedListenerEventContractTest {
     void evt01_listenerHandlesEventAfterCommit() {
         String orderId = "ORD-COMMIT-" + UUID.randomUUID();
 
-        // OrderPlacementService dùng @Transactional;
-        // method return sau khi transaction commit.
+        // OrderPlacementService uses @Transactional;
+        // method returns after the transaction commits.
         assertThat(orders.place(orderId, "SKU-1", 2))
             .isTrue();
 
@@ -510,22 +510,22 @@ class OrderPlacedListenerEventContractTest {
 }
 ```
 
-**Cách test chứng minh đúng điều gì:**
+**What the test accurately proves:**
 
-- Trong test commit, service chạy qua Spring proxy, transaction manager hoạt động và listener nhận sự kiện ở phase `AFTER_COMMIT` trước khi lời gọi đồng bộ hoàn tất.
-- Trong test rollback, event được publish **trong transaction đang hoạt động** nhưng không được xử lý bởi listener `AFTER_COMMIT`.
-- `NotificationInbox` chỉ là một consumer state trong bộ nhớ, nên test không chứng minh email được gửi hay database ghi bền.
-- Test không xác nhận publisher đã serialize/đưa payload lên Kafka; đó là hợp đồng khác.
+- In the commit test, the service runs through the Spring proxy, the transaction manager commits, and the listener receives the event in `AFTER_COMMIT` before the synchronous call finishes.
+- In the rollback test, the event is published **inside an active transaction** yet never handled by the `AFTER_COMMIT` listener.
+- `NotificationInbox` is only an in-memory consumer state, so the test does not prove an email was sent or a database persisted durably.
+- The test does not confirm the publisher serialized/sent the payload to Kafka; that is a separate contract.
 
-**Điều kiện cần:** test runtime có transaction manager thực, ví dụ dependency `spring-boot-starter-jdbc` và database H2 ở mục 8. Nếu service production không được gọi qua proxy hoặc không có transaction, callback `AFTER_COMMIT` mặc định có thể **không chạy**; đây là một lỗi contract cần phát hiện chứ không phải lý do bật `fallbackExecution` tùy tiện.
+**Prerequisite:** the test runtime must have a real transaction manager, such as the `spring-boot-starter-jdbc` and H2 dependencies in section 8. If the production service isn't invoked through a proxy or has no active transaction, default `AFTER_COMMIT` callbacks may **never run**; this is a contract bug to catch, not a reason to blindly enable `fallbackExecution`.
 
-**Đặc biệt với DB thật:** `AFTER_COMMIT` không có nghĩa JPA repository bên consumer đã commit một transaction mới. Khi listener viết database sau commit, cần xác định transaction propagation và kiểm tra dữ liệu ở transaction khác. Ví dụ này chỉ ghi `ConcurrentMap` nên không giả lập commit của notification DB.
+**Especially with a real DB:** `AFTER_COMMIT` does not mean a consumer-side JPA repository committed a new transaction. When a listener writes to a database post-commit, define transaction propagation carefully and verify data in a separate transaction. This example writes to a `ConcurrentMap` and does not simulate notification DB commits.
 
-## 6. Wire event là một hợp đồng khác, vẫn phải có regression test
+## 6. Wire Events Are Another Contract Requiring Regression Tests
 
-Khi `OrderPlaced` được externalize sang Kafka/RabbitMQ/HTTP, consumer deploy độc lập không đọc Java record trực tiếp. Nó phụ thuộc **logical type, version, identity, route và payload**. Không để refactor Java package tự đổi tên event trên wire.
+When `OrderPlaced` is externalized to Kafka/RabbitMQ/HTTP, independently deployed consumers do not read Java records directly. They depend on **logical type, version, identity, routing, and payload**. Never let Java package refactors silently rename events on the wire.
 
-Một mapper V1 minh họa:
+Illustrative V1 mapper:
 
 ```java
 // src/main/java/com/example/shop/orders/internal/
@@ -563,7 +563,7 @@ public class OrderPlacedWireMapper {
 }
 ```
 
-JUnit không cần broker để kiểm tra **mapping contract**:
+JUnit needs no broker to verify the **mapping contract**:
 
 ```java
 // src/test/java/com/example/shop/orders/
@@ -604,24 +604,24 @@ class OrderPlacedWireContractTest {
 }
 ```
 
-Test này khóa **shape và semantics của DTO mapper**, chứ chưa kiểm JSON/Avro/Protobuf bytes hay topic/key. Nếu producer production dùng Jackson, Schema Registry hoặc routing DSL, bổ sung phép kiểm **serializer thật + golden fixture/schema**, và broker integration cho route/ack. Nếu consumer deploy riêng, chạy reader của consumer trên fixture V1 và có chính sách V2/forward/backward compatibility.
+This test locks down **the DTO mapper's shape and semantics**, not yet JSON/Avro/Protobuf bytes or topic/key routing. If production producers use Jackson, Schema Registry, or routing DSLs, add tests with **real serializers + golden fixtures/schemas**, plus broker integration for routing/acks. If consumers deploy separately, run the consumer's reader against V1 fixtures and enforce V2 forward/backward compatibility policies.
 
-### Đừng nhầm bốn mức độ chứng minh về sự kiện
+### Never Confuse Four Levels of Event Proof
 
-| Test | Bằng chứng | Chưa chứng minh |
+| Test | Evidence | Not Yet Proven |
 | --- | --- | --- |
-| `PublishedEvents` trong module test | Module phát domain event đúng và đủ | Listener đã chạy; transaction commit; broker ack |
-| `@TransactionalEventListener(AFTER_COMMIT)` test | Listener in-JVM xử lý sau commit, không xử lý rollback | Broker delivery, distributed exactly-once |
-| `OrderPlacedWireContractTest` | Mapper V1 giữ type/version/payload | Serializer bytes, Kafka topic/key |
-| Broker/consumer integration | Message đi qua broker, consumer reader xử lý theo test | Mọi failure/replay ngoài các scenario đã kiểm |
+| `PublishedEvents` in module test | Module emits domain event accurately and completely | Listener ran; transaction committed; broker acknowledged |
+| `@TransactionalEventListener(AFTER_COMMIT)` test | In-JVM listener handles after commit, ignores rollback | Broker delivery, distributed exactly-once |
+| `OrderPlacedWireContractTest` | V1 mapper keeps type/version/payload | Serializer bytes, Kafka topic/key |
+| Broker/consumer integration | Message traverses broker, consumer reader handles per test | Every failure/replay outside tested scenarios |
 
-**Không công bố gate “event contract PASS” nếu chỉ có một assertion `verify(kafkaTemplate).send(...)`.** Lời gọi method chưa phải acknowledgement và không bảo vệ schema consumer.
+**Never declare an "event contract PASS" gate backed only by `verify(kafkaTemplate).send(...)`.** A method call is not an acknowledgement and does not protect consumer schemas.
 
-## 7. Architecture gate đi kèm: test module không tự bảo vệ dependency graph
+## 7. Companion Architecture Gate: Module Tests Don't Guard the Dependency Graph
 
-Các module `orders`, `inventory` và `notifications` có graph một chiều như mục 2. Nếu một class bất kỳ trong `inventory.internal` import `orders.OrderPlaced` trong khi `orders` đã import `inventory.StockCheck`, graph có cycle ngay cả khi tất cả event behavior tests dùng mock vẫn xanh.
+Modules `orders`, `inventory`, and `notifications` form a one-way graph per section 2. If any class in `inventory.internal` imports `orders.OrderPlaced` while `orders` already imports `inventory.StockCheck`, the graph has a cycle even while every mocked event behavior test stays green.
 
-Vì vậy, thêm bài kiến trúc độc lập:
+Therefore, add a standalone architecture test:
 
 ```java
 // src/test/java/com/example/shop/ModuleArchitectureTest.java
@@ -639,29 +639,29 @@ class ModuleArchitectureTest {
 }
 ```
 
-Bài này **thuần JUnit**, không gắn `@SpringBootTest` để kiểm kiến trúc. Trong CI, nên chạy nó sớm ở lane riêng hoặc trong tập required tests. `verify()` phát hiện những vi phạm được mô hình Spring Modulith nhận diện: quan hệ phụ thuộc trái `allowedDependencies`, internal API access hoặc dependency cycle.
+This test is **pure JUnit**, without `@SpringBootTest`, to verify architecture. In CI, run it early in a separate lane or within required tests. `verify()` catches violations recognized by Spring Modulith's model: dependencies violating `allowedDependencies`, internal API access, or dependency cycles.
 
-Không thay `ApplicationModules.verify()` bằng “context load xanh”; bean có thể tạo được ngay cả khi một public class từ `internal` bị import sai chỗ. Cũng không dùng architecture test thay behavior tests: dependency graph hợp lệ không chứng minh `OrderPlaced.quantity` đúng.
+Never replace `ApplicationModules.verify()` with "green context load"; beans can still initialize even when a public class from `internal` is imported illegally. Nor can architecture tests replace behavioral tests: a valid dependency graph does not prove `OrderPlaced.quantity` is accurate.
 
-### Chọn mức ưu tiên CI
+### Choosing CI Priorities
 
-| Gate | Mục tiêu | Khuyến nghị |
+| Gate | Goal | Recommendation |
 | --- | --- | --- |
-| Architecture | Chặn graph sai ngay từ đầu | Required, chạy sớm |
-| Module contract | Chặn sai behavior và false-positive events | Required trên PR |
-| Direct dependency integration | Chặn drift giữa caller và provider thật | Required trên PR nếu chi phí vừa phải |
-| AFTER_COMMIT listener | Chặn lỗi phase/rollback | Required cho event quan trọng |
-| Wire mapper/schema | Chặn thay tên/type/version/field | Required khi externalized event có consumer |
-| Broker/DB durability | Chặn mất message/duplicate/SQL commit | Required trước phát hành theo rủi ro; không giả vờ module test thay thế được |
+| Architecture | Catch broken graphs right away | Required, run early |
+| Module contract | Catch broken behavior and false-positive events | Required on PRs |
+| Direct dependency integration | Catch drift between caller and real provider | Required on PRs if cost is moderate |
+| AFTER_COMMIT listener | Catch phase/rollback bugs | Required for critical events |
+| Wire mapper/schema | Catch renamed types/versions/fields | Required when externalized events have consumers |
+| Broker/DB durability | Catch lost messages/duplicates/SQL commits | Required pre-release per risk; never pretend module tests replace this |
 
-Phân lane để giảm thời gian, nhưng không loại phép kiểm quan trọng khỏi **đường bắt buộc trước khi merge/release** theo policy đã đặt.
+Split lanes to save time, without removing critical checks from the **mandatory path before merge/release** defined by policy.
 
-## 8. Gradle: task riêng và test discovery không được âm thầm biến mất
+## 8. Gradle: Dedicated Task and Test Discovery Must Not Silently Vanish
 
-Ví dụ **single-project Gradle Groovy DSL** có plugin Java/Spring Boot, source set `test`. Tạo task chạy đúng bốn contract classes:
+Sample **single-project Gradle Groovy DSL** with Java/Spring Boot plugins and `test` source set. Create a task running the exact four contract classes:
 
 ```groovy
-// build.gradle — bổ sung, dùng BOM/version tương thích.
+// build.gradle — addition using compatible BOM/versions.
 
 dependencies {
     implementation(
@@ -672,7 +672,7 @@ dependencies {
     testImplementation(
         'org.springframework.modulith:spring-modulith-starter-test')
 
-    // Cho test transaction phase ở mục 5.
+    // For transaction phase test in section 5.
     testImplementation(
         'org.springframework.boot:spring-boot-starter-jdbc')
     testRuntimeOnly('com.h2database:h2')
@@ -717,35 +717,35 @@ tasks.named('check') {
 }
 ```
 
-**Lưu ý quan trọng về filter:** `failOnNoMatchingTests=true` có thể bảo vệ trường hợp **không có test nào match**, nhưng **không bảo đảm từng class trong bốn `includeTestsMatching` đã chạy** nếu vẫn còn các class khác match. Do đó CI phải kiểm tra report JUnit XML **cho từng class bắt buộc**, không chỉ một dòng `BUILD SUCCESSFUL`.
+**Critical note on filters:** `failOnNoMatchingTests=true` guards against **zero tests matching**, yet it **does not guarantee each of the four `includeTestsMatching` classes ran** if others still match. Hence CI must inspect the JUnit XML report **for every mandatory class**, not just a `BUILD SUCCESSFUL` line.
 
-### Chạy ở máy developer
+### Running on a Developer Machine
 
 ```bash
 ./gradlew --no-daemon moduleEventContractTest
 ```
 
-Mặc định, Gradle ghi báo cáo task tại:
+By default, Gradle writes task reports to:
 
 ```text
 build/test-results/moduleEventContractTest/
 build/reports/tests/moduleEventContractTest/
 ```
 
-Đường dẫn có thể khác trong multi-project hoặc khi cấu hình report directory được override. `./gradlew check` cũng bao gồm task trên qua `dependsOn`; nếu `test` task mặc định chạy các class ấy, bạn có thể thấy một số test được chạy lại. Có thể tổ chức test suites riêng khi chi phí tăng, **nhưng không loại toàn bộ contract test khỏi mọi required gate**.
+Paths may differ in multi-project builds or when report directories are overridden. `./gradlew check` also includes this task via `dependsOn`; if the default `test` task also runs those classes, you may see some tests run twice. You can separate test suites as cost grows, **but never drop all contract tests from required gates**.
 
-### Phụ thuộc H2 ở đây nhằm mục đích gì?
+### What Is the H2 Dependency For Here?
 
-Ví dụ code chủ yếu in-memory. JDBC/H2 ở **test runtime** cung cấp `PlatformTransactionManager` để `@Transactional` và listener `AFTER_COMMIT` có transaction thật trong phép thử. Nó **không** chứng minh tính bền vững của order hay notification. Nếu production dùng JPA/PostgreSQL và event publication registry, hãy bổ sung test với schema/transaction/backend production tương thích, thường qua Testcontainers.
+The sample code is largely in-memory. JDBC/H2 in **test runtime** provides a `PlatformTransactionManager` so `@Transactional` and `AFTER_COMMIT` listeners have a real transaction in the test. It **does not** prove durability of orders or notifications. If production uses JPA/PostgreSQL and the event publication registry, add tests with production-compatible schemas/transactions/backends, typically via Testcontainers.
 
-Nếu Spring Boot đang dùng stack không tương thích với `@MockitoBean`, điều chỉnh annotation/dependency theo đúng version. **Không chạy Gradle và không đổi build file trong nhiệm vụ viết bài này**; đoạn cấu hình chỉ là ví dụ cần áp dụng trong project học tập.
+If your Spring Boot stack is incompatible with `@MockitoBean`, adjust annotations/dependencies to the right version. **Do not run Gradle or edit build files as part of authoring this lesson**; these configuration snippets are examples to apply in your study project.
 
-## 9. GitHub Actions: required check có bằng chứng per-class
+## 9. GitHub Actions: Required Check with Per-Class Evidence
 
-Workflow dưới đây chạy module/event contracts trước lane full test. Không dùng `continue-on-error` hoặc `-x test`. Điểm quan trọng là bước **Verify each required contract**: mỗi class phải tạo JUnit XML, có test được thực thi và không bị skip.
+The workflow below runs module/event contracts before the full test lane. It uses no `continue-on-error` or `-x test`. The key step is **Verify each required contract**: each class must produce JUnit XML, execute tests, and have zero skipped tests.
 
 ```yaml
-# Ví dụ .github/workflows/modulith-contract-gate.yml
+# Example .github/workflows/modulith-contract-gate.yml
 name: Modulith module and event contract gate
 
 on:
@@ -824,75 +824,75 @@ jobs:
         run: ./gradlew --no-daemon --console=plain test
 ```
 
-### Gate chặn được những kiểu “xanh giả” nào?
+### Which "False Greens" Does This Gate Block?
 
-| Tình huống | Điều phải xảy ra |
+| Situation | What Must Happen |
 | --- | --- |
-| Test class đổi tên, một class khác vẫn match | Evidence step FAIL vì thiếu XML của class bắt buộc |
-| Toàn bộ test filter không match | Gradle task FAIL vì `failOnNoMatchingTests` |
-| Một test bị `@Disabled` | XML `skipped>0`; evidence step FAIL |
-| Assertion event sai | Gradle task FAIL; artifact có failure details |
-| Test report bị tắt/mất | Evidence step FAIL |
-| Listener bean không được register | AFTER_COMMIT integration assertion FAIL |
-| Task bị `enabled=false` | Không có XML mới trên runner sạch; evidence FAIL |
-| Test task FAIL nhưng artifact vẫn cần điều tra | `if: always()` upload report khi có |
+| Test class renamed while another class still matches | Evidence step FAILS due to missing required class XML |
+| Entire test filter matches nothing | Gradle task FAILS via `failOnNoMatchingTests` |
+| One test marked `@Disabled` | XML `skipped>0`; evidence step FAILS |
+| Event assertion fails | Gradle task FAILS; artifact contains failure details |
+| Test reports disabled/missing | Evidence step FAILS |
+| Listener bean not registered | `AFTER_COMMIT` integration assertion FAILS |
+| Task has `enabled=false` | No fresh XML on clean runner; evidence FAILS |
+| Test task FAILS yet artifact needed for debugging | `if: always()` uploads reports when available |
 
-**Giới hạn của `grep`:** cú pháp ví dụ phù hợp Gradle JUnit XML một class trong project demo. Với report aggregator/custom runner, sử dụng XML parser có kiểm đếm test cases và trạng thái thay vì phụ thuộc grep. Một test class có nhiều methods có thể có methods bị skipped; `skipped="0"` ở cấp testsuite giúp chặn trường hợp đó.
+**Limitation of `grep`:** this syntax fits Gradle's single-class JUnit XML in the demo project. With report aggregators or custom runners, use an XML parser counting test cases and statuses rather than relying on grep. A test class with many methods can have skipped methods; `skipped="0"` at the testsuite level blocks that case.
 
-**Bước bắt buộc ngoài YAML:** đặt job **Module and event contract gate** làm **required status check** trong GitHub branch ruleset/protection. Chỉ có workflow YAML không bảo đảm PR bị chặn nếu repository không yêu cầu job. Nên chạy workflow cho mọi pull request được bảo vệ, không thêm path filter bỏ sót thay đổi source, package metadata hoặc test config.
+**Mandatory step outside YAML:** configure the **Module and event contract gate** job as a **required status check** in GitHub branch rulesets/protection. Workflow YAML alone does not block PRs if the repository doesn't require the job. Run the workflow on every protected pull request, without adding path filters that skip changes to sources, package metadata, or test configs.
 
-Khi muốn thêm architecture gate riêng, chạy `ModuleArchitectureTest` trước job này và đặt nó là required check tương ứng. Không gộp `ApplicationModules.verify()` vào `@SpringBootTest` nặng chỉ để tiết kiệm một tên job.
+When adding a separate architecture gate, run `ModuleArchitectureTest` before this job and mark it as a matching required check. Do not fold `ApplicationModules.verify()` into a heavy `@SpringBootTest` just to save one job name.
 
-## 10. Negative drills, cách đọc lỗi và checklist bàn giao
+## 10. Negative Drills, Failure Triage, and Handoff Checklist
 
-Để đánh giá gate, **cố ý phá một lời hứa** trên branch thử nghiệm, quan sát red build rồi revert. Không chờ tới khi một hồi quy tình cờ xuất hiện.
+To evaluate the gate, **intentionally break a promise** on a test branch, observe the red build, and revert. Don't wait for an accidental regression to strike.
 
-### Bảng thử nghiệm bắt buộc
+### Mandatory Drill Matrix
 
-| Thử nghiệm | Mutation | Gate phải đỏ |
+| Drill | Mutation | Gate That Must Turn Red |
 | --- | --- | --- |
-| **M1** | Trong `OrderPlacementService` bỏ `events.publishEvent(...)` | `OrdersModuleContractTest` |
-| **M2** | Phát hai lần cùng `OrderPlaced` cho một lời gọi | `singleElement()` ở module contract |
-| **M3** | Phát event cả khi `stock.available(...)` là false | Negative module test |
-| **M4** | Gán `quantity=1` cố định vào event | Payload assertions |
-| **M5** | `InMemoryStockCheck` trả true cho SKU lạ | `OrdersInventoryEventContractTest` |
-| **M6** | Đổi listener từ `AFTER_COMMIT` sang `BEFORE_COMMIT` | Rollback-phase integration nếu listener gây side effect ngay |
-| **M7** | Đổi `OrderPlacedWireMapper.TYPE` hoặc version từ 1 sang 2 | `OrderPlacedWireContractTest` |
-| **M8** | Thêm import từ `inventory.internal` vào `orders` | `ModuleArchitectureTest` |
-| **M9** | Đánh dấu `@Disabled` vào một test contract | CI per-class XML evidence |
-| **M10** | Đổi tên một test class nhưng không đổi Gradle filter | CI per-class XML evidence |
+| **M1** | In `OrderPlacementService`, remove `events.publishEvent(...)` | `OrdersModuleContractTest` |
+| **M2** | Publish the same `OrderPlaced` twice for one call | `singleElement()` in module contract |
+| **M3** | Publish event even when `stock.available(...)` is false | Negative module test |
+| **M4** | Hardcode `quantity=1` in the event | Payload assertions |
+| **M5** | `InMemoryStockCheck` returns true for unknown SKU | `OrdersInventoryEventContractTest` |
+| **M6** | Change listener from `AFTER_COMMIT` to `BEFORE_COMMIT` | Rollback-phase integration if listener causes immediate side effects |
+| **M7** | Change `OrderPlacedWireMapper.TYPE` or version from 1 to 2 | `OrderPlacedWireContractTest` |
+| **M8** | Add import from `inventory.internal` into `orders` | `ModuleArchitectureTest` |
+| **M9** | Add `@Disabled` to a contract test | CI per-class XML evidence |
+| **M10** | Rename a test class without updating Gradle filter | CI per-class XML evidence |
 
-**Chú ý M6:** nếu chỉ chuyển listener sang `BEFORE_COMMIT` nhưng không sửa test và listener ghi vào một resource tham gia transaction, rollback có thể xóa side effect khiến assertion cuối vẫn false. Để chứng minh rõ thứ tự phase, nên dùng **probe không rollback** hoặc assertion về invocation timing trong transaction, không chỉ đếm DB row sau rollback. Với inbox `ConcurrentMap` của ví dụ, `BEFORE_COMMIT` ghi state ngoài transaction nên case rollback sẽ bị test bắt ngay. Nếu đổi sang JPA inbox, thiết kế test cần điều chỉnh để phân biệt callback được gọi với dữ liệu cuối cùng sau rollback.
+**Note on M6:** if you only switch the listener to `BEFORE_COMMIT` without adjusting the test and the listener writes to a transaction-participating resource, rollback may erase the side effect, keeping the final assertion false. To clearly prove phase ordering, use a **non-transactional probe** or assert invocation timing during the transaction, not merely counting DB rows post-rollback. With the example's `ConcurrentMap` inbox, `BEFORE_COMMIT` writes outside the transaction, so the rollback case catches it immediately. If switching to a JPA inbox, adjust the test design to distinguish callback invocation from post-rollback final state.
 
-### Triage khi CI không đạt
+### Triage When CI Fails
 
-1. **Không có JUnit XML:** kiểm Gradle filter, task `enabled`, source set, test discovery, report path và CI event trigger.
-2. **Context không tạo được trong `STANDALONE`:** bean thiếu thuộc module mục tiêu hay public port module khác? Chỉ mock đúng boundary; đừng nạp toàn bộ app vô cớ.
-3. **`PublishedEvents` sai:** đọc trường nào, số lượng bao nhiêu, nhánh business nào; đừng tự thêm `Thread.sleep` cho publication đồng bộ.
-4. **`DIRECT_DEPENDENCIES` fail:** kiểm implementation `inventory` thật và cấu hình của nó; không quy lỗi cho Mockito stub vì test này không dùng stub.
-5. **Listener AFTER_COMMIT không chạy:** kiểm transaction manager, proxy `@Transactional`, transaction đã commit hay rollback, listener có nằm trong context không.
-6. **Listener chạy quá sớm/không ổn định:** xác định dùng `@TransactionalEventListener` đồng bộ hay `@ApplicationModuleListener` async; với async cần chờ điều kiện có timeout và kiểm context/test fixture.
-7. **Wire V1 sai:** kiểm mapper/serializer và thay đổi version; không cập nhật expected value theo implementation mới nếu consumer V1 vẫn dựa vào contract cũ.
-8. **Architecture FAIL:** xem import/type tạo phụ thuộc sai hoặc cycle; không thêm allowed dependency chỉ để bỏ cảnh báo.
-9. **CI job xanh nhưng không required:** sửa branch ruleset; một job xanh tự nguyện không phải quality gate.
-10. **Test flaky:** sửa race/isolation, không dùng retry vô hạn để biến fail thành pass sạch.
+1. **Missing JUnit XML:** check Gradle filters, task `enabled`, source sets, test discovery, report paths, and CI event triggers.
+2. **Context fails in `STANDALONE`:** is the missing bean inside the target module or a public port of another module? Mock only true boundaries; never load the whole app needlessly.
+3. **Wrong `PublishedEvents`:** check which fields, counts, and business branches failed; never add `Thread.sleep` for synchronous publication.
+4. **`DIRECT_DEPENDENCIES` fails:** inspect the real `inventory` implementation and its config; don't blame Mockito stubs since this test uses none.
+5. **`AFTER_COMMIT` listener doesn't fire:** check transaction manager, `@Transactional` proxy, whether the transaction committed or rolled back, and whether the listener is in the context.
+6. **Listener fires too early/flakily:** verify whether synchronous `@TransactionalEventListener` or async `@ApplicationModuleListener` is used; for async, await conditions with timeouts and inspect context/fixtures.
+7. **Wire V1 fails:** inspect mapper/serializer and version changes; never update expected values to match new code if V1 consumers still rely on the old contract.
+8. **Architecture FAILS:** inspect the offending import/type or cycle; never expand `allowedDependencies` just to silence the warning.
+9. **CI job is green yet not required:** fix branch rulesets; an optional green job is not a quality gate.
+10. **Flaky test:** fix races/isolation; never use infinite retries to turn failures into clean passes.
 
-### Checklist Definition of Done
+### Definition of Done Checklist
 
-- [ ] Mỗi contract có owner, ID, given/when/then và tên JUnit test.
-- [ ] Module test chạy service thật, mock đúng port ngoài module.
-- [ ] Thành công assert **đúng một event** và đầy đủ payload.
-- [ ] Business failure/invalid input assert **không có success event**.
-- [ ] Có test `DIRECT_DEPENDENCIES` không mock provider thật.
-- [ ] Event consumer quan trọng được thử ở transaction phase/rollback đúng.
-- [ ] Không đánh đồng `PublishedEvents`, after-commit handling, wire mapping và broker acknowledgement.
-- [ ] Externalized event có test type/schema version/payload và consumer reader khi cần.
-- [ ] `ApplicationModules.verify()` vẫn là required architecture gate độc lập.
-- [ ] Gradle task chọn đúng classes; không có silent zero-test PASS.
-- [ ] CI kiểm JUnit XML **cho từng class** và từ chối skipped tests.
-- [ ] Gate là required branch check; không `continue-on-error` hoặc `-x`.
-- [ ] Artifact đủ để điều tra; không chứa token/PII.
-- [ ] Negative drills M1–M10 được thử trên branch tạm và revert.
-- [ ] Nếu dùng DB/broker thật, có integration tests theo đúng cam kết durability/delivery.
+- [ ] Every contract has an owner, ID, given/when/then, and JUnit test name.
+- [ ] Module tests run real services and mock only cross-module ports.
+- [ ] Success paths assert **exactly one event** and complete payloads.
+- [ ] Business failures/invalid inputs assert **zero success events**.
+- [ ] `DIRECT_DEPENDENCIES` test exists without mocking the real provider.
+- [ ] Critical event consumers are tested under proper transaction phases and rollbacks.
+- [ ] Never conflate `PublishedEvents`, after-commit handling, wire mapping, and broker acknowledgements.
+- [ ] Externalized events have type/schema-version/payload tests and consumer reader checks where needed.
+- [ ] `ApplicationModules.verify()` remains an independent required architecture gate.
+- [ ] Gradle tasks select the right classes; zero silent zero-test PASSES.
+- [ ] CI inspects JUnit XML **per class** and rejects skipped tests.
+- [ ] Gate is a required branch check; no `continue-on-error` or `-x`.
+- [ ] Artifacts suffice for investigation without containing tokens or PII.
+- [ ] Negative drills M1–M10 were tested on a temporary branch and reverted.
+- [ ] When using real DBs/brokers, integration tests match actual durability/delivery commitments.
 
-**Ghi nhớ:** quality gate cho module và event contract không chỉ là chạy `@ApplicationModuleTest`. Cần **assert điều module hứa**, **kiểm cả nhánh thất bại**, **phân biệt publication với xử lý hậu commit và dữ liệu trên wire**, và **buộc CI chứng minh từng test bắt buộc thực sự chạy**. Khi kết hợp `ApplicationModules.verify()`, module tests, event-phase/integration tests và required CI checks, một thay đổi nhỏ làm sai API, sự kiện hoặc ranh giới module sẽ bị phát hiện **trước khi merge**, thay vì sau khi consumer đã gặp lỗi.
+**Remember:** a quality gate for module and event contracts is more than running `@ApplicationModuleTest`. You must **assert what the module promises**, **test failure branches**, **separate publication from post-commit handling and wire format**, and **force CI to prove every mandatory test actually executed**. Combining `ApplicationModules.verify()`, module tests, event-phase/integration tests, and required CI checks ensures a small mistake breaking an API, event, or module boundary is caught **before merge**, instead of after consumers break.

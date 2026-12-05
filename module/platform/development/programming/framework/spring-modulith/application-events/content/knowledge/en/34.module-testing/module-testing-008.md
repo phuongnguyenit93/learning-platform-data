@@ -1,57 +1,57 @@
-# Cô lập database
+# Database isolation
 
-Trong module **SPRING_MODULITH_APPLICATION_EVENTS**, application events giúp các module Spring Modulith giao tiếp qua sự kiện nghiệp vụ, giảm phụ thuộc trực tiếp và bảo vệ ranh giới nghiệp vụ. Khi kiểm thử module, database là một phần của trạng thái dùng chung: dữ liệu, sequence, transaction, inbox, outbox và Event Publication Registry đều có thể ảnh hưởng đến kết quả của test khác. **Cô lập database** giúp mỗi test hoặc nhóm test có trạng thái dữ liệu xác định, tránh phụ thuộc vào thứ tự chạy và phát hiện đúng hành vi persistence của module.
+In the **SPRING_MODULITH_APPLICATION_EVENTS** module, application events help Spring Modulith modules communicate via business events, reducing direct coupling and protecting business boundaries. When testing modules, the database is part of shared state: data, sequences, transactions, inboxes, outboxes, and the Event Publication Registry can all affect the outcome of other tests. **Database isolation** gives each test or test group a deterministic data state, avoids execution-order dependencies, and accurately uncovers a module's persistence behavior.
 
-Một test có thể pass khi chạy riêng nhưng fail khi chạy cùng suite vì dữ liệu còn sót, listener bất đồng bộ chưa xử lý xong hoặc hai test cùng sửa một bản ghi. Ngược lại, test có thể pass với database nhúng nhưng fail trên database production do khác biệt về SQL, constraint, locking hoặc transaction. Cần chọn chiến lược cô lập phù hợp với mục tiêu kiểm thử và ranh giới module.
+A test can pass when run alone yet fail inside a suite due to leftover data, asynchronous listeners that have not finished processing, or two tests modifying the same record. Conversely, a test can pass on an embedded database yet fail on a production database due to differences in SQL, constraints, locking, or transactions. You need an isolation strategy aligned with the test goal and module boundaries.
 
-## 1. Cô lập database trong kiểm thử module là gì?
+## 1. What is database isolation in module testing?
 
-Trong bài này, cô lập database nghĩa là kiểm soát trạng thái lưu trữ mà test sử dụng để test không đọc hoặc ghi nhầm dữ liệu của test khác. Nó bao gồm:
+In this lesson, database isolation means controlling the storage state a test uses so tests do not accidentally read or write another test's data. It includes:
 
-- Cơ sở dữ liệu hoặc schema được tạo riêng cho test hoặc suite.
-- Dữ liệu fixture được khởi tạo có chủ đích và có thể tái tạo.
-- Transaction và cleanup không để lại trạng thái ngoài dự kiến.
-- Listener bất đồng bộ không tiếp tục ghi vào dữ liệu sau khi test đã kết thúc.
-- Các test chạy song song không tranh chấp cùng một bản ghi hoặc cùng thao tác cleanup.
-- Migration, sequence, index, constraint và kiểu dữ liệu tương thích với môi trường cần mô phỏng.
+- A database or schema created specifically for a test or suite.
+- Intentionally initialized and reproducible fixture data.
+- Transactions and cleanup that leave no unexpected state behind.
+- Ensuring asynchronous listeners do not continue writing data after a test finishes.
+- Ensuring parallel tests do not contend for the same records or cleanup operations.
+- Migrations, sequences, indexes, constraints, and data types compatible with the target environment.
 
-Không nên nhầm **cô lập database giữa các test** với **transaction isolation level**. Cô lập giữa các test ngăn test A làm thay đổi dữ liệu mà test B nhìn thấy. Transaction isolation level như READ COMMITTED, REPEATABLE READ hoặc SERIALIZABLE quy định một transaction nhìn thấy thay đổi của transaction khác như thế nào. Hai khái niệm liên quan nhưng giải quyết hai vấn đề khác nhau.
+Do not confuse **database isolation between tests** with **transaction isolation levels**. Isolation between tests prevents test A from altering data visible to test B. Transaction isolation levels such as READ COMMITTED, REPEATABLE READ, or SERIALIZABLE define how one transaction observes changes from another transaction. The two concepts are related but solve different problems.
 
-## 2. Vì sao test module cần database riêng?
+## 2. Why do module tests need isolated databases?
 
-Giả sử module Order nhận OrderConfirmed, cập nhật read model và ghi nhận eventId vào inbox. Nếu test A tạo order ORD-1 rồi không dọn dữ liệu, test B có thể gặp lỗi unique constraint hoặc đọc phải trạng thái từ lần chạy trước. Nếu listener chạy bất đồng bộ và hoàn tất sau khi test A đã xóa dữ liệu, nó có thể tạo lại bản ghi trong lúc test B đang chạy.
+Suppose the Order module receives OrderConfirmed, updates a read model, and records the eventId in an inbox. If test A creates order ORD-1 and fails to clean up, test B may hit a unique constraint error or read state from the previous run. If a listener runs asynchronously and completes after test A deletes its data, it may recreate records while test B is running.
 
-Các nguyên nhân gây nhiễm trạng thái thường gặp:
+Common sources of state contamination:
 
-| Nguồn trạng thái | Rủi ro nếu dùng chung |
+| State source | Risk when shared |
 | --- | --- |
-| Bảng nghiệp vụ | Test đọc nhầm hoặc cập nhật dữ liệu do test khác tạo. |
-| Sequence/identity | Giá trị sinh tự động thay đổi theo thứ tự chạy; không nên giả định ID luôn bắt đầu từ một số cố định. |
-| Inbox/deduplication | EventId đã được test trước đánh dấu xử lý, khiến test sau bỏ qua event. |
-| Outbox | Publisher nền gửi lại message cũ từ test khác. |
-| Event Publication Registry | Publication chưa hoàn tất có thể được recovery trong lúc test khác đang chạy. |
-| Read model/projection | Listener bất đồng bộ cập nhật dữ liệu sau khi assertion hoặc cleanup đã kết thúc. |
-| Database migration | Schema hoặc dữ liệu khởi tạo thay đổi giữa các test. |
+| Business tables | Tests accidentally read or modify data created by another test. |
+| Sequences/identities | Auto-generated values shift with execution order; never assume IDs always start at a fixed number. |
+| Inbox/deduplication | An eventId already marked processed by a prior test causes a later test to skip the event. |
+| Outbox | A background publisher resends stale messages from another test. |
+| Event Publication Registry | Incomplete publications may be recovered while another test is running. |
+| Read models/projections | Async listeners update data after assertions or cleanup have finished. |
+| Database migrations | Schema or seed data changes between tests. |
 
-Database cô lập làm cho test có thể lặp lại, chạy độc lập và chạy song song với ít phụ thuộc hơn. Nó cũng giúp xác định rõ module đang sở hữu dữ liệu nào và module nào chỉ tương tác qua event hoặc API công khai.
+An isolated database makes tests repeatable, independent, and able to run in parallel with fewer dependencies. It also clarifies which module owns which data and which modules interact solely through events or public APIs.
 
-## 3. Các mức độ cô lập
+## 3. Isolation levels
 
-Không phải test nào cũng cần một database container riêng. Có thể chọn một trong các mức sau:
+Not every test requires its own dedicated database container. You can choose among these levels:
 
-| Chiến lược | Phạm vi chia sẻ | Ưu điểm | Hạn chế |
+| Strategy | Sharing scope | Advantages | Limitations |
 | --- | --- | --- | --- |
-| Database dùng chung, transaction rollback | Các test dùng cùng database; mỗi test mở transaction riêng. | Nhanh, ít cấu hình. | Không cô lập được side effect chạy ở thread/transaction khác; sequence và tác vụ nền có thể còn trạng thái. |
-| Database dùng chung, schema riêng | Mỗi test hoặc class có schema riêng. | Tách bảng và migration theo schema. | Cần cấu hình schema/search path; connection pool và tool migration phải dùng đúng schema. |
-| Database riêng cho mỗi test class | Mỗi class có database hoặc container riêng. | Cô lập mạnh giữa class, dễ kiểm soát fixture. | Tốn thời gian khởi tạo và tài nguyên. |
-| Database riêng cho từng test | Mỗi test có database riêng hoàn toàn. | Cô lập mạnh nhất, dễ chạy song song. | Chi phí tạo database/migration cao. |
-| Container dùng chung cho suite, schema/database riêng theo test | Container engine dùng chung nhưng namespace dữ liệu tách biệt. | Cân bằng tốc độ và cô lập. | Cần quản lý vòng đời schema/database và cleanup chính xác. |
+| Shared database, transaction rollback | Tests share a database; each test opens its own transaction. | Fast, minimal configuration. | Does not isolate side effects on other threads/transactions; sequences and background jobs can retain state. |
+| Shared database, separate schemas | Each test or class gets its own schema. | Separates tables and migrations by schema. | Requires schema/search-path setup; connection pools and migration tools must target the right schema. |
+| Dedicated database per test class | Each class gets its own database or container. | Strong isolation between classes, easy fixture control. | Higher startup time and resource cost. |
+| Dedicated database per test | Each test gets a completely separate database. | Strongest isolation, easy parallel execution. | High cost of creating databases and running migrations. |
+| Shared container for suite, separate schema/database per test | Shared container engine with separated data namespaces. | Balances speed and isolation. | Requires precise schema/database lifecycle and cleanup management. |
 
-Chọn mức nhỏ nhất đáp ứng yêu cầu correctness. Unit test không cần database thật; integration test kiểm tra repository, transaction hoặc event publication nên dùng database tương thích với production khi có thể.
+Choose the lowest level that guarantees correctness. Unit tests do not need a real database; integration tests verifying repositories, transactions, or event publication should use a production-compatible database whenever possible.
 
-## 4. Cô lập bằng transaction rollback
+## 4. Isolation via transaction rollback
 
-Spring Test hỗ trợ @Transactional trên test method hoặc test class. Transaction được rollback sau test theo mặc định, giúp dữ liệu đồng bộ được ghi trong transaction đó không tồn tại sau khi test kết thúc:
+Spring Test supports @Transactional on test methods or test classes. Transactions roll back after a test by default, preventing synchronous writes inside that transaction from persisting after the test ends:
 
 ~~~java
 @SpringBootTest
@@ -71,19 +71,19 @@ class OrderRepositoryTest {
 }
 ~~~
 
-Chiến lược này phù hợp với thao tác đồng bộ tham gia cùng transaction test. Nó không phải cơ chế cô lập toàn diện:
+This strategy works well for synchronous operations participating in the test transaction. It is not a complete isolation mechanism:
 
-- REQUIRES_NEW có thể mở transaction riêng và commit ngoài transaction test.
-- Listener @Async hoặc @ApplicationModuleListener chạy trên thread khác, không tham gia transaction test.
-- @TransactionalEventListener(AFTER_COMMIT) không chạy khi transaction test bị rollback.
-- Dữ liệu ghi qua HTTP, broker hoặc service ngoài database không bị rollback cùng transaction test.
-- Sequence/identity có thể tăng dù transaction rollback, tùy database.
+- REQUIRES_NEW can open a separate transaction and commit outside the test transaction.
+- @Async or @ApplicationModuleListener listeners run on different threads and do not join the test transaction.
+- @TransactionalEventListener(AFTER_COMMIT) does not run when the test transaction rolls back.
+- Data written via HTTP, brokers, or external services is not rolled back with the database transaction.
+- Sequences/identities may advance even when a transaction rolls back, depending on the database.
 
-Vì vậy, rollback transaction test không bảo đảm mọi side effect đã được dọn. Với test event-driven, cần xác định transaction boundary của publisher và listener, chờ xử lý bất đồng bộ hoàn tất và có cleanup cho dữ liệu nằm ngoài transaction test.
+Therefore, rolling back a test transaction does not guarantee all side effects are cleaned up. In event-driven tests, identify the transaction boundaries of publisher and listener, wait for asynchronous processing to finish, and clean up data written outside the test transaction.
 
-## 5. Cô lập bằng Testcontainers
+## 5. Isolation via Testcontainers
 
-Testcontainers cung cấp database thật trong container để integration test sử dụng đúng engine gần với production. Ví dụ với PostgreSQL và Spring Boot:
+Testcontainers provides real databases inside containers so integration tests run on an engine close to production. Example with PostgreSQL and Spring Boot:
 
 ~~~java
 @TestConfiguration(proxyBeanMethods = false)
@@ -115,43 +115,43 @@ class OrderModuleDatabaseTest {
 }
 ~~~
 
-Ví dụ minh họa dùng Spring Boot có hỗ trợ @ServiceConnection (Spring Boot 3.1 trở lên), module Testcontainers cho PostgreSQL và Spring Modulith test. @ApplicationModuleTest khởi tạo context theo phạm vi module; database container được cung cấp cho datasource của context. Tên class, entity và repository cần được thay bằng thành phần thực tế của module đang kiểm thử.
+This example uses Spring Boot's @ServiceConnection support (Spring Boot 3.1 and later), the Testcontainers PostgreSQL module, and Spring Modulith test. @ApplicationModuleTest initializes a module-scoped context; the database container is wired to the context's datasource. Replace class, entity, and repository names with the actual components of the module under test.
 
-Khai báo container như bean do Spring quản lý giúp vòng đời container gắn với ApplicationContext. Điều này hữu ích khi Spring Test cache context giữa các class; tránh trường hợp container static của một class đã dừng trong khi context được cache vẫn giữ connection details trỏ đến container đó.
+Declaring the container as a Spring-managed bean ties the container lifecycle to the ApplicationContext. This helps when Spring Test caches contexts across classes; it avoids situations where a static container from one class stops while a cached context still holds connection details pointing to that container.
 
-Nếu phiên bản Spring Boot chưa hỗ trợ @ServiceConnection, có thể dùng @DynamicPropertySource để đăng ký JDBC URL, username và password từ container. Dù dùng cách nào, hãy bảo đảm container còn hoạt động trong toàn bộ thời gian context sử dụng nó.
+If your Spring Boot version does not yet support @ServiceConnection, you can use @DynamicPropertySource to register the JDBC URL, username, and password from the container. Either way, ensure the container stays alive for the entire duration the context uses it.
 
-## 6. Database/schema riêng cho từng test
+## 6. Dedicated database/schema per test
 
-Nếu test chạy song song hoặc cần dữ liệu hoàn toàn độc lập, có thể tạo database hoặc schema riêng theo test. Một cách phổ biến là dùng một PostgreSQL container cho suite nhưng tạo schema riêng cho từng test class hoặc test case.
+If tests run in parallel or require fully independent data, you can create a separate database or schema per test. A common pattern uses one PostgreSQL container for the suite while creating a separate schema per test class or test case.
 
-Quy trình tổng quát:
+General workflow:
 
-1. Sinh tên schema duy nhất, ví dụ test_order_8f31.
-2. Tạo schema bằng connection quản trị.
-3. Cấu hình datasource hoặc connection pool của test dùng schema đó.
-4. Chạy Flyway/Liquibase migration vào schema mới.
-5. Tạo fixture, chạy test và chờ listener hoàn tất.
-6. Đóng connection pool trước khi drop schema.
-7. Xóa schema và dữ liệu liên quan sau test.
+1. Generate a unique schema name, such as test_order_8f31.
+2. Create the schema using an administrative connection.
+3. Configure the test's datasource or connection pool to use that schema.
+4. Run Flyway/Liquibase migrations against the new schema.
+5. Create fixtures, execute the test, and wait for listeners to complete.
+6. Close the connection pool before dropping the schema.
+7. Drop the schema and related data after the test.
 
-Tên schema phải được tạo từ giá trị nội bộ an toàn, không nối trực tiếp dữ liệu người dùng vào SQL identifier. Một số database không hỗ trợ bind parameter cho tên schema/table; khi đó cần validate và quote identifier đúng theo database.
+Schema names must be generated from safe internal values, never by concatenating user input into SQL identifiers. Some databases do not support bind parameters for schema/table names; validate and quote identifiers properly for your database.
 
-Database riêng từng test class thường dễ triển khai hơn database riêng từng method. Nếu tạo schema theo method, cần bảo đảm tất cả connection trong pool đều dùng đúng schema; nếu không, một số truy vấn có thể vô tình ghi vào schema mặc định.
+Dedicated databases per test class are usually simpler to implement than per method. If creating schemas per method, ensure every connection in the pool targets the right schema; otherwise some queries may accidentally write to the default schema.
 
-## 7. Chạy migration trong database test
+## 7. Running migrations in test databases
 
-Database test cần có schema giống ứng dụng thực tế. Nếu production dùng Flyway hoặc Liquibase, nên chạy cùng migration trên database test thay vì tự tạo vài bảng tối giản bằng script riêng.
+Test databases need a schema matching the real application. If production uses Flyway or Liquibase, run the same migrations on the test database rather than creating a few minimal tables with a custom script.
 
-Điều này giúp phát hiện:
+This helps catch:
 
-- Migration thiếu hoặc sai thứ tự.
-- Kiểu dữ liệu, index và unique constraint không tương thích.
-- Foreign key hoặc check constraint bị thiếu.
-- Thay đổi schema làm hỏng repository hoặc event inbox/outbox.
-- Dữ liệu seed không còn tương thích với schema mới.
+- Missing or out-of-order migrations.
+- Incompatible data types, indexes, and unique constraints.
+- Missing foreign keys or check constraints.
+- Schema changes that break repositories or event inboxes/outboxes.
+- Seed data no longer compatible with the new schema.
 
-Ví dụ cấu hình Flyway:
+Example Flyway configuration:
 
 ~~~yaml
 spring:
@@ -163,29 +163,29 @@ spring:
       ddl-auto: validate
 ~~~
 
-Với database test mới và rỗng, migration chạy khi context khởi tạo. ddl-auto: validate giúp Hibernate kiểm tra mapping với schema đã được tạo. Không nên dùng ddl-auto: create-drop trong mọi integration test nếu production dùng migration; cách đó có thể bỏ qua lỗi migration và khác biệt schema.
+With a fresh empty test database, migrations run when the context initializes. ddl-auto: validate makes Hibernate verify mappings against the created schema. Avoid using ddl-auto: create-drop in all integration tests if production relies on migrations; that can hide migration bugs and schema drift.
 
-Nếu cần seed dữ liệu, dùng fixture hoặc script test có phiên bản và phạm vi rõ ràng. Tránh phụ thuộc vào dữ liệu còn lại từ lần chạy trước hoặc vào thứ tự migration của một module khác không nằm trong phạm vi test.
+When seed data is needed, use versioned, clearly scoped fixtures or test scripts. Avoid depending on leftover data from prior runs or on the migration order of another module outside the test scope.
 
-## 8. Cô lập database trong Spring Modulith module test
+## 8. Database isolation in Spring Modulith module tests
 
-@ApplicationModuleTest giúp khởi tạo Spring context theo module được kiểm thử và các dependency được cho phép theo bootstrap mode. Database test nên phục vụ đúng module đó, để test tập trung vào public API, repository và event contract của module.
+@ApplicationModuleTest initializes a Spring context for the module under test and allowed dependencies per the bootstrap mode. The test database should serve that module so tests stay focused on its public APIs, repositories, and event contracts.
 
-Một bài test module có thể kiểm tra:
+A module test can verify:
 
-- Module sở hữu dữ liệu và migration của mình.
-- Repository chỉ thao tác trên schema test được cấp.
-- Event được phát khi transaction module commit.
-- Listener cập nhật inbox/read model trong transaction riêng.
-- Không truy cập trực tiếp bảng nội bộ của module khác chỉ để dựng fixture.
+- The module owns its data and migrations.
+- Repositories operate only against the provisioned test schema.
+- Events are published when the module's transaction commits.
+- Listeners update inboxes/read models in separate transactions.
+- Tests do not directly access internal tables of other modules merely to build fixtures.
 
-Nếu test cần dữ liệu từ module khác, ưu tiên dùng public API hoặc event contract được công khai. Nếu cần tích hợp nhiều module trong cùng test, dùng bootstrap mode phù hợp và vẫn giữ quyền sở hữu dữ liệu rõ ràng. Không dùng một database test dùng chung làm lý do để module truy cập bảng nội bộ của nhau.
+If a test needs data from another module, prefer public APIs or published event contracts. If multiple modules must be integrated in one test, choose the right bootstrap mode while keeping data ownership clear. Do not use a shared test database as an excuse for modules to access each other's internal tables.
 
-## 9. Cô lập transaction và listener bất đồng bộ
+## 9. Isolating transactions and asynchronous listeners
 
-Với application events, publisher và listener có thể chạy trong các transaction khác nhau. Ví dụ @ApplicationModuleListener xử lý bất đồng bộ sau commit; transaction của listener không phải transaction của test method.
+With application events, publishers and listeners may run in different transactions. For example, @ApplicationModuleListener processes asynchronously after commit; the listener's transaction is not the test method's transaction.
 
-Luồng kiểm thử cần được điều khiển rõ:
+The test flow must be controlled explicitly:
 
 ~~~mermaid
 sequenceDiagram
@@ -195,42 +195,42 @@ sequenceDiagram
     participant L as Async listener transaction
     participant D as Test database
 
-    T->>P: Gọi module public API
-    P->>D: Ghi dữ liệu nghiệp vụ
-    P->>R: Đăng ký publication
+    T->>P: Call module public API
+    P->>D: Write business data
+    P->>R: Register publication
     P->>P: Commit
-    P-->>L: Giao event sau commit
-    L->>D: Cập nhật projection/inbox
+    P-->>L: Deliver event after commit
+    L->>D: Update projection/inbox
     L->>L: Commit
-    L-->>R: Đánh dấu publication hoàn tất
-    T->>D: Chờ và assert kết quả
+    L-->>R: Mark publication completed
+    T->>D: Wait and assert result
 ~~~
 
-Test cần chờ điều kiện cuối cùng, ví dụ projection xuất hiện hoặc publication được đánh dấu completed, với timeout hữu hạn. Sau khi assertion xong, chờ mọi listener liên quan kết thúc trước khi xóa schema hoặc database.
+Tests need to wait for the final condition—such as a projection appearing or a publication being marked completed—with a finite timeout. Once assertions finish, wait for all related listeners to exit before dropping the schema or database.
 
-Không dựa vào rollback của test method để dọn dữ liệu do listener async đã commit. Có thể dùng unique test ID để giới hạn dữ liệu, sau đó cleanup trong transaction riêng sau khi chắc chắn listener đã hoàn tất.
+Never rely on test method rollback to clean up data committed by async listeners. Use a unique test ID to scope records, then clean up in a separate transaction once you are sure listeners have finished.
 
-## 10. Cô lập Event Publication Registry, inbox và outbox
+## 10. Isolating Event Publication Registry, inbox, and outbox
 
-Database của event-driven module có thể chứa thêm các bảng vận hành:
+An event-driven module's database may include additional operational tables:
 
-| Thành phần | Dữ liệu cần cô lập |
+| Component | Data to isolate |
 | --- | --- |
-| Event Publication Registry | Publication record và trạng thái completed/incomplete của listener. |
-| Inbox/deduplication | Event ID đã xử lý và kết quả áp dụng. |
-| Outbox | Event chờ gửi đến broker hoặc adapter bên ngoài. |
-| Projection/read model | Dữ liệu tổng hợp do listener cập nhật. |
-| Saga/process manager | Trạng thái quy trình và các bước đang chờ. |
+| Event Publication Registry | Publication records and completed/incomplete listener status. |
+| Inbox/deduplication | Processed event IDs and application outcomes. |
+| Outbox | Events waiting to be dispatched to a broker or external adapter. |
+| Projection/read model | Aggregated data updated by listeners. |
+| Saga/process manager | Workflow state and pending steps. |
 
-Nếu các bảng này dùng chung giữa test, một publication incomplete có thể được recovery ngoài ý muốn trong lúc test khác chạy. Một outbox publisher nền có thể gửi event của test cũ. Một eventId trong inbox có thể khiến test sau coi event mới là duplicate.
+If these tables are shared across tests, an incomplete publication may be recovered unexpectedly while another test runs. A background outbox publisher may send events from an older test. An eventId in the inbox may cause a subsequent test to treat a new event as a duplicate.
 
-Ưu tiên database/schema riêng. Nếu dùng chung database, phải gắn dữ liệu test với namespace hoặc ID duy nhất và tắt/kiểm soát background scheduler trong test. Không xóa toàn bộ registry hoặc outbox khi các test khác còn đang chạy.
+Prefer separate databases/schemas. If sharing a database, tag test records with a unique namespace or ID and disable/control background schedulers during tests. Never wipe the entire registry or outbox while other tests are running.
 
-## 11. Fixture và cleanup có thể lặp lại
+## 11. Repeatable fixtures and cleanup
 
-Fixture nên tạo dữ liệu tối thiểu cần thiết cho use case. Mỗi test nên có business key và eventId riêng, dễ nhận diện và không trùng với dữ liệu test khác.
+Fixtures should create the minimal data needed for the use case. Each test should use its own recognizable business keys and eventIds that cannot collide with other tests' data.
 
-Ví dụ:
+Example:
 
 ~~~java
 UUID testRunId = UUID.randomUUID();
@@ -238,121 +238,121 @@ String orderId = "ORD-" + testRunId;
 UUID eventId = UUID.randomUUID();
 ~~~
 
-Không nên giả định ID sequence luôn bắt đầu từ 1. Hãy truy vấn theo business key hoặc ID đã lưu trong fixture. Nếu cần kiểm tra sequence, viết test riêng cho behavior đó thay vì buộc mọi test phụ thuộc vào giá trị sequence.
+Never assume sequence IDs always start at 1. Query by business key or by the ID stored in your fixture. If sequence behavior needs verification, write a dedicated test for it instead of coupling every test to sequence values.
 
-Các chiến lược cleanup:
+Cleanup strategies:
 
-- Rollback transaction cho thay đổi đồng bộ nằm trong cùng transaction.
-- Xóa dữ liệu theo testRunId sau khi listener và background task hoàn tất.
-- Drop schema/database riêng khi kết thúc test class hoặc suite.
-- Dùng container mới cho test cần trạng thái hoàn toàn sạch.
+- Transaction rollback for synchronous changes inside the same transaction.
+- Deleting records by testRunId after listeners and background tasks complete.
+- Dropping dedicated schemas/databases at the end of a test class or suite.
+- Using a fresh container for tests requiring a completely clean state.
 
-Cleanup phải theo thứ tự phụ thuộc: dừng hoặc chờ worker, xóa bảng con trước bảng cha khi cần, xóa inbox/outbox/registry liên quan và chỉ sau đó đóng database. Không chạy TRUNCATE toàn bộ bảng dùng chung khi test song song.
+Cleanup must follow dependency order: stop or await workers, delete child tables before parent tables where needed, delete related inbox/outbox/registry entries, and only then close the database. Never run TRUNCATE across shared tables during parallel test execution.
 
-## 12. Chạy test song song mà không nhiễm dữ liệu
+## 12. Running parallel tests without data contamination
 
-Test song song giúp giảm thời gian suite nhưng có thể làm lộ lỗi cô lập. Hai test có thể cùng dùng business key cố định, cùng xóa bảng hoặc cùng khởi tạo một singleton container.
+Parallel tests shorten suite runtimes but expose isolation bugs. Two tests might reuse fixed business keys, truncate tables concurrently, or contend over a singleton container.
 
-Để hỗ trợ chạy song song:
+To support parallel execution:
 
-- Mỗi test tạo ID duy nhất cho order, event, saga và tenant.
-- Tách database/schema theo class hoặc worker khi cần.
-- Không dùng chung mutable static fixture.
-- Không để scheduler nền xử lý dữ liệu thuộc test khác.
-- Tránh cleanup toàn cục trên database dùng chung.
-- Dùng locking/constraint trong test concurrency để xác minh invariant thay vì dựa vào thứ tự thread.
-- Cấu hình pool size và số container phù hợp với tài nguyên CI.
+- Each test generates unique IDs for orders, events, sagas, and tenants.
+- Separate databases/schemas per class or worker where needed.
+- Never share mutable static fixtures.
+- Prevent background schedulers from processing data belonging to other tests.
+- Avoid global cleanup on a shared database.
+- Use locking/constraints in concurrency tests to verify invariants instead of relying on thread timing.
+- Size connection pools and container counts to match CI resources.
 
-Nếu một test chưa thể chạy song song an toàn, đánh dấu giới hạn đó rõ ràng và chạy tuần tự trong phạm vi hẹp. Không tắt toàn bộ parallel execution chỉ để che một test phụ thuộc trạng thái dùng chung mà không tìm nguyên nhân.
+If a test cannot yet run safely in parallel, mark that constraint explicitly and serialize only that narrow scope. Do not disable parallel execution globally just to hide a test depending on shared state without finding the root cause.
 
-## 13. H2 hay database production-like?
+## 13. H2 or a production-like database?
 
-H2 hữu ích cho test nhanh và có thể phù hợp với repository đơn giản. Tuy nhiên, H2 không phải bản sao của PostgreSQL, MySQL hoặc SQL Server. Khác biệt có thể xuất hiện ở:
+H2 is helpful for fast tests and can work for simple repositories. However, H2 is not an exact replica of PostgreSQL, MySQL, or SQL Server. Differences appear in:
 
-- Kiểu dữ liệu, JSON, UUID, enum và timestamp.
-- Cú pháp SQL đặc thù, function và collation.
-- Unique constraint, foreign key và index.
-- Locking, deadlock, isolation và concurrent update.
-- Sequence/identity và hành vi rollback.
-- Migration và extension của database.
+- Data types, JSON, UUIDs, enums, and timestamps.
+- Vendor-specific SQL syntax, functions, and collations.
+- Unique constraints, foreign keys, and indexes.
+- Locking, deadlocks, isolation, and concurrent updates.
+- Sequences/identities and rollback behavior.
+- Database migrations and extensions.
 
-Nếu module phụ thuộc vào đặc tính database cụ thể, integration test nên chạy trên engine tương thích production bằng Testcontainers hoặc môi trường test tương đương. Có thể giữ H2 cho test repository nhanh, nhưng không dùng kết quả H2 làm bằng chứng duy nhất cho correctness của transaction hoặc migration production.
+If a module depends on database-specific features, integration tests should run on a production-compatible engine using Testcontainers or an equivalent test environment. You can keep H2 for quick repository checks, but do not treat H2 results as sole proof of correctness for production transactions or migrations.
 
-## 14. Phân biệt test isolation với SQL transaction isolation
+## 14. Distinguishing test isolation from SQL transaction isolation
 
-SQL transaction isolation level quy định cách một transaction nhìn thấy thay đổi từ transaction khác. Những mức thường gặp:
+SQL transaction isolation levels define how one transaction sees changes from other transactions. Common levels:
 
-| Isolation level | Đặc điểm khái quát |
+| Isolation level | General characteristics |
 | --- | --- |
-| READ UNCOMMITTED | Có thể đọc dữ liệu chưa commit nếu database hỗ trợ mức này. |
-| READ COMMITTED | Chỉ đọc dữ liệu đã commit; mỗi statement có thể thấy snapshot mới. |
-| REPEATABLE READ | Dữ liệu đã đọc trong transaction thường ổn định theo snapshot; chi tiết phụ thuộc database. |
-| SERIALIZABLE | Database cố bảo đảm kết quả tương đương thực hiện tuần tự; có thể phát sinh serialization failure cần retry. |
+| READ UNCOMMITTED | Can read uncommitted data if supported by the database. |
+| READ COMMITTED | Reads only committed data; each statement may observe a fresh snapshot. |
+| REPEATABLE READ | Data read within the transaction usually remains snapshot-stable; specifics depend on the database. |
+| SERIALIZABLE | Database attempts to guarantee equivalence to serial execution; may raise serialization failures requiring retries. |
 
-Mặc định của database có thể khác nhau. Nếu logic module phụ thuộc vào isolation level, hãy kiểm thử với engine production-like và cấu hình transaction thực tế. Test chạy tuần tự trên database sạch không thay thế được test concurrency để phát hiện lost update hoặc write skew.
+Database defaults vary. If module logic depends on a specific isolation level, test on a production-like engine with real transaction configuration. Sequential tests on a clean database cannot replace concurrency tests for catching lost updates or write skew.
 
-## 15. Kiểm thử lỗi và phục hồi với database cô lập
+## 15. Testing failures and recovery with an isolated database
 
-Database cô lập cho phép kiểm tra những tình huống mà dữ liệu dùng chung khó tái tạo:
+An isolated database lets you verify scenarios that are hard to reproduce on shared data:
 
-| Tình huống | Điều cần xác minh |
+| Scenario | What to verify |
 | --- | --- |
-| Publisher transaction commit | Dữ liệu nghiệp vụ và publication record được commit đúng. |
-| Publisher rollback | Không còn dữ liệu hoặc publication thuộc transaction rollback. |
-| Listener rollback | Side effect listener không được commit; publication còn trạng thái cần recovery. |
-| Listener async hoàn tất | Projection/inbox được ghi trong database và test chờ đúng điều kiện. |
-| Event duplicate | Unique constraint/inbox ngăn side effect lặp. |
-| Outbox gửi thất bại | Bản ghi chờ gửi còn tồn tại để retry theo policy. |
-| Migration từ database rỗng | Schema được tạo đầy đủ và mapping hợp lệ. |
-| Hai test song song | Không đọc/xóa dữ liệu của nhau. |
-| Database restart | Ứng dụng có thể kết nối lại và trạng thái bền vững còn nguyên. |
-| SQL/locking đặc thù | Hành vi trên database test khớp engine production-like. |
+| Publisher transaction commits | Business data and publication record commit properly. |
+| Publisher rolls back | No data or publication from the rolled-back transaction remains. |
+| Listener rolls back | Listener side effects do not commit; publication stays ready for recovery. |
+| Async listener completes | Projection/inbox is written to the database and the test awaits the right condition. |
+| Duplicate event | Unique constraints/inbox prevent repeated side effects. |
+| Outbox delivery fails | Pending outbox record remains for retry per policy. |
+| Migration from empty database | Full schema is created and mappings validate. |
+| Two parallel tests | Neither reads nor deletes the other's data. |
+| Database restart | Application reconnects and durable state remains intact. |
+| Database-specific SQL/locking | Behavior on the test database matches the production-like engine. |
 
-Khi test failure/recovery, dùng database mới hoặc namespace riêng cho từng scenario. Nhờ vậy, publication incomplete hoặc inbox record từ test trước không làm sai kết quả của scenario hiện tại.
+When testing failures/recovery, use a fresh database or isolated namespace per scenario. That way, incomplete publications or inbox records from a previous test cannot skew the current scenario's outcome.
 
-## 16. Quản lý vòng đời container và Spring context
+## 16. Managing container lifecycle and Spring context
 
-Spring Test cache ApplicationContext để tăng tốc suite. Database container phải có vòng đời tương thích với context đang được cache. Nếu container dừng trước khi context bị hủy, test class sau có thể dùng datasource trỏ đến cổng không còn hoạt động.
+Spring Test caches ApplicationContexts to speed up test suites. Database containers must have a lifecycle compatible with cached contexts. If a container stops before the context is closed, subsequent test classes may use a datasource pointing to a dead port.
 
-Các nguyên tắc:
+Principles:
 
-- Chọn vòng đời container theo suite/context thay vì vô tình trộn static container với cached context.
-- Dùng bean container do Spring quản lý khi cần gắn lifecycle với context.
-- Không tạo một container mới cho mỗi method nếu chi phí khởi tạo quá lớn và không cần mức cô lập đó.
-- Nếu container dùng chung, tách schema/database hoặc cleanup theo namespace.
-- Đóng pool và context trước khi xóa database/schema.
-- Đảm bảo CI có thể tải image và khởi động container; ghi rõ điều kiện môi trường cho test.
+- Align container lifecycle with the suite/context rather than accidentally mixing static containers with cached contexts.
+- Use Spring-managed container beans when tying lifecycle to the context.
+- Avoid spinning up a new container per method if startup cost is too high and that level of isolation is unnecessary.
+- When sharing a container, separate schemas/databases or clean up by namespace.
+- Close pools and contexts before dropping databases/schemas.
+- Ensure CI can pull images and start containers; document environment prerequisites for tests.
 
-Nếu dùng reusable container trong môi trường local, không mặc định rằng dữ liệu bên trong luôn sạch. Reuse chỉ tái sử dụng hạ tầng; test vẫn phải tạo namespace và fixture xác định.
+When using reusable containers locally, never assume the data inside is clean. Reuse only reuses infrastructure; tests must still establish deterministic namespaces and fixtures.
 
-## 17. Những lỗi thường gặp
+## 17. Common pitfalls
 
-| Triệu chứng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible cause | Fix |
 | --- | --- | --- |
-| Test pass riêng, fail trong suite | Dữ liệu hoặc sequence còn sót. | Dùng database/schema riêng hoặc fixture ID duy nhất. |
-| Listener ghi dữ liệu sau cleanup | Async listener chưa hoàn tất. | Chờ completion trước cleanup; giới hạn thời gian chờ. |
-| Test rollback nhưng dữ liệu vẫn tồn tại | Listener hoặc REQUIRES_NEW commit transaction riêng. | Cleanup riêng hoặc dùng database namespace cô lập. |
-| Publication cũ được resubmit | Registry dùng chung và có scheduler recovery. | Tách registry/database hoặc kiểm soát recovery trong test. |
-| Test H2 pass nhưng production fail | SQL/locking/migration khác engine. | Chạy integration test với database production-like. |
-| Test song song lỗi unique constraint | Business key cố định hoặc cleanup đụng nhau. | Dùng ID duy nhất và namespace theo worker/test. |
-| Context dùng datasource đã dừng | Container lifecycle không khớp context cache. | Gắn container với Spring context hoặc điều chỉnh cache/lifecycle. |
-| Migration chạy lặp hoặc sai schema | Datasource/search path không đồng nhất. | Cấu hình schema rõ ràng và chạy migration trên đúng database. |
+| Test passes alone, fails in suite | Leftover data or sequence state. | Use isolated databases/schemas or unique fixture IDs. |
+| Listener writes data after cleanup | Async listener has not finished. | Wait for completion before cleanup; bound wait times. |
+| Test rolls back yet data persists | Listener or REQUIRES_NEW commits its own transaction. | Clean up separately or use an isolated database namespace. |
+| Stale publications get resubmitted | Shared registry with an active recovery scheduler. | Separate registries/databases or control recovery in tests. |
+| H2 test passes but production fails | Engine differences in SQL/locking/migrations. | Run integration tests with a production-like database. |
+| Parallel tests hit unique constraint errors | Hardcoded business keys or colliding cleanup. | Use unique IDs and per-worker/test namespaces. |
+| Context uses a stopped datasource | Container lifecycle mismatches context cache. | Bind the container to the Spring context or align cache/lifecycle. |
+| Migrations run repeatedly or target wrong schema | Inconsistent datasource/search path. | Configure schema explicitly and run migrations on the right database. |
 
-## 18. Checklist cô lập database
+## 18. Database isolation checklist
 
-- Chọn rõ database, schema hoặc transaction scope cho từng loại test.
-- Không nhầm cô lập giữa test với SQL transaction isolation level.
-- Dùng database production-like cho test migration, locking và SQL đặc thù.
-- Chạy Flyway/Liquibase migration thật trên database test.
-- Không dựa vào rollback của test để dọn side effect async hoặc REQUIRES_NEW.
-- Chờ listener và background task hoàn tất trước cleanup.
-- Cô lập Event Publication Registry, inbox, outbox, projection và saga state.
-- Dùng business key/eventId duy nhất; không giả định sequence cố định.
-- Cleanup theo namespace và đúng thứ tự phụ thuộc.
-- Hỗ trợ test song song bằng database/schema riêng hoặc dữ liệu không xung đột.
-- Quản lý container lifecycle tương thích với Spring ApplicationContext cache.
-- Kiểm tra transaction, constraint và migration trên engine phù hợp production.
-- Có test commit, rollback, duplicate, retry, listener failure và recovery.
-- Không dùng database dùng chung làm lý do để module truy cập bảng nội bộ của module khác.
+- Explicitly choose database, schema, or transaction scope for each test type.
+- Do not confuse test isolation with SQL transaction isolation levels.
+- Use a production-like database for testing migrations, locking, and engine-specific SQL.
+- Run real Flyway/Liquibase migrations against test databases.
+- Do not rely on test rollback to clean up async or REQUIRES_NEW side effects.
+- Wait for listeners and background tasks to complete before cleanup.
+- Isolate Event Publication Registry, inbox, outbox, projections, and saga state.
+- Use unique business keys/eventIds; do not assume fixed sequences.
+- Clean up by namespace and in dependency order.
+- Support parallel execution via separate databases/schemas or non-colliding data.
+- Keep container lifecycle compatible with the Spring ApplicationContext cache.
+- Verify transactions, constraints, and migrations on a production-matching engine.
+- Cover commit, rollback, duplicate, retry, listener failure, and recovery tests.
+- Never use a shared database as an excuse for modules to access another module's internal tables.
 
-Cô lập database giúp module test có trạng thái đầu vào xác định và kết quả có thể lặp lại. Khi database/schema, transaction, event registry và dữ liệu nền được quản lý theo vòng đời test, các kiểm thử Spring Modulith có thể xác minh đúng ranh giới module, hành vi commit/rollback và xử lý event bất đồng bộ mà không bị nhiễm dữ liệu từ lần chạy khác.
+Database isolation gives module tests deterministic input state and repeatable results. When test databases/schemas, transactions, event registries, and background data are managed across the test lifecycle, Spring Modulith tests accurately verify module boundaries, commit/rollback behavior, and asynchronous event handling without data contamination from other runs.

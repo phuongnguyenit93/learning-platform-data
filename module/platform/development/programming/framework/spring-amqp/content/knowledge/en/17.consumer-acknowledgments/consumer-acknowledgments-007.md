@@ -1,63 +1,63 @@
-# Exception trong listener và defaultRequeueRejected của Spring AMQP
+# Listener Exceptions and Spring AMQP's `defaultRequeueRejected`
 
-Khi một `@RabbitListener` ném exception, điều gì xảy ra với message đang được xử lý? Nó có tự quay lại queue để thử lần nữa, bị loại bỏ, hay được chuyển đến dead-letter queue (DLQ)? Câu trả lời không chỉ nằm ở kiểu exception mà còn phụ thuộc **acknowledgement mode, `defaultRequeueRejected`, error handler, retry interceptor, transaction và cấu hình RabbitMQ broker**.
+When a `@RabbitListener` throws an exception, what happens to the message being processed? Does it automatically return to the queue for another try, get discarded, or move to a dead-letter queue (DLQ)? The answer depends not only on the exception type, but also on **acknowledgement mode, `defaultRequeueRejected`, the error handler, retry interceptors, transactions, and RabbitMQ broker configuration**.
 
-Đây là bài thuộc chương **Xác nhận tiêu thụ** của module **SPRING_AMQP**. Trong quá trình tích hợp RabbitMQ bằng `RabbitTemplate`, `@RabbitListener`, exchange, queue và binding, hệ thống cần phân biệt lỗi định tuyến, lỗi deserialize, lỗi nghiệp vụ và lỗi hạ tầng để chọn cách xác nhận, gửi lại hoặc dead-letter phù hợp. Trọng tâm của bài là **exception trong listener và `defaultRequeueRejected`**: cờ này quyết định mặc định có yêu cầu broker đưa lại delivery vào queue sau một lần xử lý lỗi hay không, nhưng **không phải quy tắc duy nhất**.
+This lesson belongs to the **Consumer Acknowledgments** chapter of the **SPRING_AMQP** module. When integrating RabbitMQ using `RabbitTemplate`, `@RabbitListener`, exchanges, queues, and bindings, a system must distinguish routing errors, deserialization errors, business errors, and infrastructure errors to choose the right acknowledgement, redelivery, or dead-letter action. This lesson focuses on **listener exceptions and `defaultRequeueRejected`**: this flag determines the default decision on whether to ask the broker to return a failed delivery to the queue, yet **it is not the only rule**.
 
-## 1. Mục tiêu học tập
+## 1. Learning objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Mô tả luồng **delivery → listener → ack/reject/nack** trong `AcknowledgeMode.AUTO`.
-2. Giải thích khi nào `defaultRequeueRejected=true` dẫn đến requeue và `false` dẫn đến reject không requeue.
-3. Chủ động ghi đè hành vi với `AmqpRejectAndDontRequeueException` hoặc `ImmediateRequeueAmqpException`.
-4. Hiểu vì sao `ConditionalRejectingErrorHandler` thường loại các lỗi chuyển đổi dữ liệu vĩnh viễn khỏi vòng redelivery.
-5. Phân biệt requeue trực tiếp, retry có giới hạn, delayed retry và dead-letter; không tạo vòng lặp poison message.
-6. Cấu hình Spring Boot/Spring AMQP, viết listener minh họa và kiểm thử trạng thái `ready`, `unacked`, redelivered, DLQ.
-7. Nhận diện những trường hợp `MANUAL`, `NONE`, transaction hoặc async listener làm thay đổi cách điều khiển acknowledgement.
+1. Describe the **delivery → listener → ack/reject/nack** flow in `AcknowledgeMode.AUTO`.
+2. Explain when `defaultRequeueRejected=true` leads to requeue and `false` leads to rejecting without requeue.
+3. Explicitly override behavior using `AmqpRejectAndDontRequeueException` or `ImmediateRequeueAmqpException`.
+4. Understand why `ConditionalRejectingErrorHandler` usually excludes permanent data-conversion errors from redelivery loops.
+5. Distinguish direct requeue, bounded retry, delayed retry, and dead-lettering without creating poison-message loops.
+6. Configure Spring Boot/Spring AMQP, write an illustrative listener, and test `ready`, `unacked`, redelivered, and DLQ states.
+7. Identify cases where `MANUAL`, `NONE`, transactions, or async listeners change how acknowledgements are controlled.
 
-## 2. Hiểu đúng ba hành động: ack, reject và nack
+## 2. Understanding the three actions: ack, reject, and nack
 
-RabbitMQ giao một message từ queue tới consumer. Khi dùng acknowledgement do consumer kiểm soát, delivery được coi là **chưa hoàn tất** cho đến khi broker nhận một tín hiệu settlement thích hợp.
+RabbitMQ delivers a message from a queue to a consumer. When using consumer-controlled acknowledgements, the delivery is considered **unfinished** until the broker receives a suitable settlement signal.
 
-| Tín hiệu AMQP 0-9-1 | Ý nghĩa | Sau đó chuyện gì xảy ra? |
+| AMQP 0-9-1 signal | Meaning | What happens next? |
 |---|---|---|
-| `basic.ack(deliveryTag, multiple)` | Consumer xác nhận delivery đã xử lý xong | Broker loại delivery khỏi tập đang chờ ack; không tự redeliver nó |
-| `basic.reject(deliveryTag, requeue=true)` | Từ chối một delivery nhưng yêu cầu đưa lại queue | Message có thể được broker giao lại |
-| `basic.reject(deliveryTag, requeue=false)` | Từ chối delivery và không đưa lại queue gốc | Có thể dead-letter nếu queue có DLX hợp lệ; nếu không, bị loại |
-| `basic.nack(deliveryTag, multiple, requeue)` | Negative acknowledgement, có thể áp dụng nhiều delivery theo cờ `multiple` | Requeue hoặc reject không requeue theo tham số |
+| `basic.ack(deliveryTag, multiple)` | Consumer confirms the delivery finished processing | Broker removes delivery from pending-ack set; will not redeliver it |
+| `basic.reject(deliveryTag, requeue=true)` | Rejects one delivery and asks to put it back in the queue | Message can be redelivered by the broker |
+| `basic.reject(deliveryTag, requeue=false)` | Rejects delivery and does not return it to the source queue | Can dead-letter if the queue has a valid DLX; otherwise discarded |
+| `basic.nack(deliveryTag, multiple, requeue)` | Negative acknowledgement, optionally spanning multiple deliveries via `multiple` | Requeues or rejects without requeue per parameter |
 
-**Publisher confirm cũng có `ack/nack`, nhưng là giao thức khác.** Một `RabbitTemplate` nhận confirm `ack` từ broker không có nghĩa listener đã xử lý thành công. Trong bài này, khi nói `requeue`/consumer `basic.reject`, ta đang xét **delivery tới consumer**, không phải publish từ producer.
+**Publisher confirms also have `ack/nack`, yet belong to a different protocol flow.** `RabbitTemplate` receiving a broker confirm `ack` does not mean the listener processed it successfully. Throughout this lesson, when discussing `requeue` and consumer `basic.reject`, we mean **broker-to-consumer deliveries**, not producer publishes.
 
 ~~~mermaid
 flowchart TD
-    Q["RabbitMQ queue"] --> D["Delivery cho consumer"]
+    Q["RabbitMQ queue"] --> D["Delivery to consumer"]
     D --> L["@RabbitListener"]
-    L -->|"Xử lý thành công"| ACK["Consumer ack"]
-    L -->|"Xử lý lỗi"| DEC{"Container chọn requeue?"}
-    DEC -->|"Có"| R["Reject/nack requeue=true"]
+    L -->|"Processing succeeded"| ACK["Consumer ack"]
+    L -->|"Processing failed"| DEC{"Container chooses requeue?"}
+    DEC -->|"Yes"| R["Reject/nack requeue=true"]
     R --> Q
-    DEC -->|"Không"| DL["Reject/nack requeue=false"]
-    DL --> X{"Queue có DLX hợp lệ?"}
-    X -->|"Có"| DLQ["Exchange DLX → DLQ"]
-    X -->|"Không"| DROP["Message bị loại"]
+    DEC -->|"No"| DL["Reject/nack requeue=false"]
+    DL --> X{"Queue has valid DLX?"}
+    X -->|"Yes"| DLQ["DLX exchange → DLQ"]
+    X -->|"No"| DROP["Message discarded"]
 ~~~
 
-Một delivery đã được consumer ack thì không còn nằm trong queue để broker tự retry sau đó. Nếu listener ghi database thành công nhưng ack bị thất lạc do mất connection, message vẫn **có thể được redeliver**; vì thế cần **idempotency** ngay cả trong luồng xử lý bình thường.
+Once a delivery has been consumer-acked, it is no longer in the queue for the broker to retry later. If a listener writes to the database successfully yet the ack is lost due to a connection drop, the message **can still be redelivered**; therefore, **idempotency** is necessary even along normal paths.
 
-## 3. Ba chế độ AcknowledgeMode của listener container
+## 3. Three `AcknowledgeMode` settings of the listener container
 
-Trong Spring AMQP, `defaultRequeueRejected` có ý nghĩa rõ nhất khi listener container đang chịu trách nhiệm settlement delivery. Trước khi thay cờ này, kiểm tra `AcknowledgeMode`:
+In Spring AMQP, `defaultRequeueRejected` matters most when the listener container owns delivery settlement. Before toggling this flag, check `AcknowledgeMode`:
 
-| Acknowledge mode | Ai gửi consumer ack? | Khi listener ném exception? | Liên hệ với defaultRequeueRejected |
+| Acknowledge mode | Who sends consumer ack? | When the listener throws an exception? | Relation to `defaultRequeueRejected` |
 |---|---|---|---|
-| **AUTO** | Container gửi ack khi handler hoàn tất thành công | Container/error handler quyết định reject hoặc nack, có thể requeue | **Trường hợp trọng tâm** của cờ này |
-| **MANUAL** | Ứng dụng chủ động gọi `basicAck/basicNack/basicReject` trên channel | Không được giả định exception nào cũng khiến container tự giải quyết mọi delivery | Cần hiểu manual settlement và xử lý lỗi đặc biệt của container |
-| **NONE** | Broker dùng auto-ack/no-ack khi giao message | Delivery đã được broker coi là hoàn tất; lỗi business không thể tạo broker requeue tự động | Cờ không tạo lại delivery đã auto-ack |
+| **AUTO** | Container sends ack when handler completes normally | Container/error handler decides reject or nack, optionally requeuing | **Primary target** of this flag |
+| **MANUAL** | Application explicitly calls `basicAck/basicNack/basicReject` on channel | Do not assume every exception makes the container settle every delivery | Must understand manual settlement and container-level special error handling |
+| **NONE** | Broker uses auto-ack/no-ack on delivery | Broker already considered delivery finished; business errors cannot trigger automatic broker requeue | Flag cannot restore an auto-acked delivery |
 
-`AcknowledgeMode.AUTO` của Spring **không phải** RabbitMQ `autoAck=true`. Ở AUTO, Spring kiểm soát acknowledgement dựa vào kết quả method; ở NONE, broker coi delivery đã ack ngay từ lúc gửi.
+Spring's `AcknowledgeMode.AUTO` is **not** RabbitMQ's `autoAck=true`. In AUTO, Spring controls acknowledgement based on the method outcome; in NONE, the broker treats the delivery as acked immediately upon sending.
 
-Ví dụ một listener đồng bộ:
+Example of a synchronous listener:
 
 ~~~java
 import org.springframework.amqp.rabbit.annotation.RabbitListener;
@@ -71,104 +71,104 @@ public class ExampleListener {
         if (body.startsWith("INVALID:")) {
             throw new IllegalArgumentException("Invalid order event");
         }
-        // Công việc nghiệp vụ hoàn tất thì method return.
+        // Business work finishes and the method returns.
     }
 }
 ~~~
 
-Với container AUTO, khi method **trả về bình thường**, container có thể ack delivery theo quy tắc batch/transaction được cấu hình. Khi method **ném exception**, container phải đi qua error handler và chọn requeue/reject. Việc method bắt exception rồi chỉ log và return khiến container **có thể ack message**; đừng nuốt exception nếu nghiệp vụ chưa xử lý được.
+With an AUTO container, when the method **returns normally**, the container can ack the delivery according to configured batch/transaction rules. When the method **throws an exception**, the container runs through the error handler and chooses requeue/reject. Catching an exception only to log and return causes the container **to potentially ack the message**; never swallow exceptions when business work hasn't succeeded.
 
-## 4. defaultRequeueRejected quyết định điều gì?
+## 4. What does `defaultRequeueRejected` decide?
 
-`defaultRequeueRejected` là thuộc tính của Spring AMQP listener container (`SimpleMessageListenerContainer`, `DirectMessageListenerContainer`). **Mặc định là `true`** trong cơ chế container thông thường.
+`defaultRequeueRejected` is a property on Spring AMQP listener containers (`SimpleMessageListenerContainer`, `DirectMessageListenerContainer`). **The default is `true`** in standard container behavior.
 
-Khi listener thất bại và không có một quy tắc/exception đặc biệt ghi đè, nó quyết định **giá trị `requeue`** mà container sẽ dùng lúc reject/nack delivery.
+When a listener fails and no special rule or exception overrides it, this flag decides the **`requeue` value** the container sends when rejecting/nacking the delivery.
 
-| `defaultRequeueRejected` | Với business exception thông thường ở AUTO, không có override | Kết quả thường gặp |
+| `defaultRequeueRejected` | For standard business exceptions in AUTO, no overrides | Typical outcome |
 |---|---|---|
-| **true** (mặc định) | Container yêu cầu `requeue=true` | Broker đưa message lại queue, có thể giao lại ngay |
-| **false** | Container yêu cầu `requeue=false` | Broker không đưa lại queue; có DLX phù hợp thì message có thể vào DLQ, không thì bị loại |
+| **true** (default) | Container requests `requeue=true` | Broker puts message back in queue; may redeliver immediately |
+| **false** | Container requests `requeue=false` | Broker does not return to queue; with valid DLX it can enter DLQ, otherwise discarded |
 
-**Không hiểu nhầm “false nghĩa là tự động có DLQ”.** Queue phải có cấu hình dead-letter exchange và đường binding phù hợp. Nếu không, `requeue=false` có thể khiến message **bị mất khỏi luồng tiêu thụ**. Cũng không hiểu `true` là “retry có giới hạn”: bản thân cờ này **không đặt số lần thử tối đa hoặc backoff**.
+**Do not mistakenly assume "`false` automatically gives you a DLQ."** The queue must have a dead-letter exchange and matching binding configured. Otherwise, `requeue=false` can cause messages **to disappear from consumption**. Nor does `true` mean "bounded retry": this flag alone **sets no max attempt limit or backoff**.
 
-### 4.1. Kịch bản default = true
+### 4.1. Scenario: `default = true`
 
 ~~~text
-T1: broker giao msg-42 → @RabbitListener
-T2: listener lỗi: IllegalStateException
-T3: container xử lý exception, reject/nack requeue=true
-T4: broker trả msg-42 về queue
-T5: có thể giao lại msg-42 cho cùng hoặc consumer khác
-T6: nếu vẫn lỗi, quá trình có thể lặp lại
+T1: broker delivers msg-42 → @RabbitListener
+T2: listener fails: IllegalStateException
+T3: container handles exception, rejects/nacks with requeue=true
+T4: broker returns msg-42 to queue
+T5: msg-42 can be redelivered to same or another consumer
+T6: if error persists, cycle repeats
 ~~~
 
-RabbitMQ thường cố đưa message được requeue về vị trí gần vị trí cũ/đầu queue nếu có thể. Khi nhiều consumer hoặc giao đồng thời, thứ tự redelivery thực tế có thể thay đổi. Requeue liên tục **không phải một bộ lập lịch retry có delay**.
+RabbitMQ generally tries to put requeued messages back near their prior position / head of queue when possible. With multiple consumers or concurrent deliveries, actual redelivery ordering can shift. Continuous requeuing **is not a delayed retry scheduler**.
 
-### 4.2. Kịch bản default = false
+### 4.2. Scenario: `default = false`
 
 ~~~text
-T1: broker giao msg-42 → @RabbitListener
-T2: listener lỗi: IllegalStateException
-T3: container xử lý exception, reject/nack requeue=false
-T4a: queue có DLX + binding hợp lệ → dead-letter
-T4b: queue không có DLX/không route được ở DLX → có thể bị loại
+T1: broker delivers msg-42 → @RabbitListener
+T2: listener fails: IllegalStateException
+T3: container handles exception, rejects/nacks with requeue=false
+T4a: queue has DLX + valid binding → dead-lettered
+T4b: queue has no DLX / unroutable at DLX → may be discarded
 ~~~
 
-Nếu default là false, một sự cố tạm thời của database cũng có thể khiến message đi thẳng vào DLQ sau **một lần** xử lý nếu chưa gắn retry phù hợp. Vì thế phải phân loại lỗi vĩnh viễn/tạm thời trước khi áp dụng chính sách cho toàn bộ listener.
+When the default is `false`, even a brief transient database hiccup can send a message straight to the DLQ after **a single** processing attempt unless a retry mechanism is attached. Always separate permanent vs. transient errors before applying a blanket policy across all listeners.
 
-## 5. Không phải mọi exception đều theo defaultRequeueRejected
+## 5. Not every exception follows `defaultRequeueRejected`
 
-Spring AMQP cho phép chỉ định hành vi settlement qua những exception đặc biệt:
+Spring AMQP lets you dictate settlement behavior via special exceptions:
 
-| Exception từ listener hoặc chuỗi nguyên nhân | Tác dụng chính | Có thể ghi đè cờ? |
+| Exception from listener or cause chain | Primary effect | Can it override the flag? |
 |---|---|---|
-| `IllegalStateException`, `RuntimeException` nghiệp vụ thông thường | Chuyển xử lý lỗi về container | Có thể theo `defaultRequeueRejected`, trừ error handler/retry thay đổi |
-| `AmqpRejectAndDontRequeueException` | Yêu cầu không requeue delivery | **Có:** không requeue dù default=true |
-| `ImmediateRequeueAmqpException` | Yêu cầu requeue delivery | **Có:** requeue dù default=false |
-| Exception fatal do conversion/method mapping | Error handler mặc định có thể biến thành reject không requeue | **Có**, tùy chiến lược nhận diện fatal |
+| Standard business `IllegalStateException`, `RuntimeException` | Hands error handling back to container | Usually follows `defaultRequeueRejected`, unless error handler/retry changes it |
+| `AmqpRejectAndDontRequeueException` | Requests not requeuing the delivery | **Yes:** no requeue even when default=true |
+| `ImmediateRequeueAmqpException` | Requests requeuing the delivery | **Yes:** requeues even when default=false |
+| Fatal conversion/method-mapping exceptions | Default error handler can turn them into reject without requeue | **Yes**, depending on fatal detection strategy |
 
-Hai exception đặc biệt nằm trong package **`org.springframework.amqp`**:
+Both special exceptions live in the **`org.springframework.amqp`** package:
 
 ~~~java
 import org.springframework.amqp.AmqpRejectAndDontRequeueException;
 import org.springframework.amqp.ImmediateRequeueAmqpException;
 ~~~
 
-`AmqpRejectAndDontRequeueException` thường dùng khi payload không thể xử lý thành công dù retry bao nhiêu lần, ví dụ schema không hỗ trợ. `ImmediateRequeueAmqpException` được đưa vào từ Spring AMQP 2.1, dùng khi chủ động muốn broker giao lại dù cấu hình chung không requeue.
+`AmqpRejectAndDontRequeueException` is commonly used when a payload cannot succeed no matter how many times it is retried, such as an unsupported schema. `ImmediateRequeueAmqpException`, introduced in Spring AMQP 2.1, explicitly requests broker redelivery even when the global setting disables requeue.
 
-**Cảnh báo:** ném `ImmediateRequeueAmqpException` liên tục trên một message lỗi cố định có thể tạo vòng redelivery cực nhanh. Chỉ dùng khi có điều kiện phục hồi, điều tiết hoặc cơ chế đếm lần giao lại phù hợp.
+**Warning:** throwing `ImmediateRequeueAmqpException` repeatedly on a permanently failing message creates an ultra-fast redelivery loop. Use it only with recovery conditions, throttling, or proper redelivery counting.
 
-## 6. Đọc sơ đồ quyết định khi listener ném lỗi
+## 6. Reading the decision diagram when a listener throws
 
 ~~~mermaid
 flowchart TD
-    A["@RabbitListener ném exception"] --> B["Listener container / ErrorHandler"]
-    B --> E{"Fatal conversion/mapping<br/>hoặc chính sách đặc biệt?"}
-    E -->|"AmqpRejectAndDontRequeue<br/>hoặc fatal được nhận diện"| NR["requeue=false"]
+    A["@RabbitListener throws exception"] --> B["Listener container / ErrorHandler"]
+    B --> E{"Fatal conversion/mapping<br/>or special policy?"}
+    E -->|"AmqpRejectAndDontRequeue<br/>or detected fatal"| NR["requeue=false"]
     E -->|"ImmediateRequeue"| R["requeue=true"]
-    E -->|"Exception thông thường"| D{"defaultRequeueRejected"}
+    E -->|"Ordinary exception"| D{"defaultRequeueRejected"}
     D -->|"true"| R
     D -->|"false"| NR
-    R --> Q["Broker requeue<br/>có thể redeliver"]
-    NR --> X{"DLX/binding hoạt động?"}
-    X -->|"Có"| DLQ["DLQ/queue khác"]
-    X -->|"Không"| DROP["Discard"]
+    R --> Q["Broker requeues<br/>may redeliver"]
+    NR --> X{"DLX/binding active?"}
+    X -->|"Yes"| DLQ["DLQ / another queue"]
+    X -->|"No"| DROP["Discard"]
 ~~~
 
-Sơ đồ thể hiện **lựa chọn chính** trong container xử lý listener AUTO, không liệt kê mọi tình huống giao thức. Chẳng hạn channel mất kết nối, transaction rollback, manual acknowledgement, consumer batching hoặc custom error handler có thể làm trình tự và kết quả cụ thể khác đi. Một handler custom cũng có thể trả về bình thường và khiến container ack, không có bước reject nào.
+This diagram illustrates **the main decision branches** inside an AUTO listener container, not every protocol edge case. Channel disconnects, transaction rollbacks, manual acknowledgements, consumer batching, or custom error handlers can alter the exact sequence and result. A custom error handler can also return normally and cause the container to ack without rejecting at all.
 
-### 6.1. Exception có thể được bọc trong ListenerExecutionFailedException
+### 6.1. Exceptions can be wrapped in `ListenerExecutionFailedException`
 
-Khi method listener ném lỗi, Spring AMQP thường bọc nó thành `ListenerExecutionFailedException`, giữ nguyên exception gốc trong cause chain. Vì vậy:
+When a listener method throws an error, Spring AMQP often wraps it in `ListenerExecutionFailedException`, preserving the original exception in the cause chain. For example:
 
 ~~~text
 ListenerExecutionFailedException:
   Caused by: IllegalStateException("Database temporarily unavailable")
 ~~~
 
-Nếu có retry classifier hoặc custom error handler kiểm tra loại lỗi, cần **duyệt cause chain** khi thích hợp. Chỉ so sánh exception ở lớp ngoài có thể khiến rule cho `IllegalStateException` không được áp dụng.
+If a retry classifier or custom error handler inspects exception types, **traverse the cause chain** when appropriate. Checking only the outer exception class can prevent rules targeting `IllegalStateException` from matching.
 
-### 6.2. Khi exception bị bắt và nuốt
+### 6.2. When an exception is caught and swallowed
 
 ~~~java
 @RabbitListener(queues = "orders.work.q")
@@ -177,16 +177,16 @@ public void handle(String body) {
         paymentService.process(body);
     } catch (Exception exception) {
         System.err.println("Failed: " + exception.getMessage());
-        // Method return bình thường!
+        // Method returns normally!
     }
 }
 ~~~
 
-Đây là **anti-pattern** đối với công việc bắt buộc xử lý: Spring có thể xem listener thành công và ack, dù `paymentService.process` thất bại. Nếu muốn retry/reject, hãy **truyền lỗi ra đúng tầng** hoặc thực hiện settlement tường minh theo mode đã chọn. Đừng log toàn bộ payload hoặc dữ liệu nhạy cảm khi xử lý exception.
+This is an **anti-pattern** for required work: Spring may treat the listener as successful and ack, even though `paymentService.process` failed. If you want retry/rejection, **propagate the error to the proper layer** or perform explicit settlement per your chosen mode. Never log full payloads or sensitive data when handling exceptions.
 
-## 7. Cấu hình defaultRequeueRejected trong Spring Boot
+## 7. Configuring `defaultRequeueRejected` in Spring Boot
 
-Với Spring Boot dùng RabbitMQ AMQP 0-9-1 và các property được hỗ trợ ở nhánh 3.x, cấu hình listener kiểu Simple:
+With Spring Boot using RabbitMQ AMQP 0-9-1 and supported properties in the 3.x line, Simple listener configuration looks like:
 
 ~~~yaml
 spring:
@@ -200,7 +200,7 @@ spring:
         prefetch: 10
 ~~~
 
-Hoặc với listener kiểu Direct:
+Or for Direct listener containers:
 
 ~~~yaml
 spring:
@@ -214,15 +214,15 @@ spring:
         prefetch: 10
 ~~~
 
-Các ví dụ trên **là hai lựa chọn riêng**, không phải hai loại container đồng thời áp dụng lên mọi listener. `spring.rabbitmq.listener.type` chọn kiểu factory mặc định của Spring Boot; một listener dùng `containerFactory="customFactory"` có thể có cấu hình riêng không phụ thuộc những property này.
+These two examples **are separate alternatives**, not two container types simultaneously applied to every listener. `spring.rabbitmq.listener.type` selects Spring Boot's default factory type; a listener specifying `containerFactory="customFactory"` can have independent settings unaffected by these properties.
 
-**Giá trị `false` có tính tác động cao:** mọi business exception thông thường ở listener chịu cấu hình này có thể dẫn đến reject không requeue. Cần đảm bảo DLX/đường xử lý lỗi đã có và lỗi tạm thời có chiến lược retry được kiểm soát.
+**Setting `false` has broad impact:** ordinary business exceptions in any listener governed by this configuration can trigger reject without requeue. Make sure a DLX/error path exists and transient errors have a controlled retry strategy.
 
-Tên property có thể khác ở thế hệ Spring Boot/AMQP mới. Trước khi áp dụng production, hãy đọc application properties **của đúng phiên bản resolved** và xác minh trong runtime rằng listener factory mong muốn thực sự được dùng.
+Property names can change across newer Spring Boot/AMQP generations. Before deploying to production, check the application properties **for your exact resolved version** and verify at runtime that the intended listener factory is active.
 
-## 8. Cấu hình bằng SimpleRabbitListenerContainerFactory
+## 8. Configuring via `SimpleRabbitListenerContainerFactory`
 
-Khi nhiều nhóm listener cần chính sách khác nhau, có thể tạo một factory riêng:
+When different listener groups need distinct policies, create a dedicated factory:
 
 ~~~java
 import org.springframework.amqp.core.AcknowledgeMode;
@@ -252,7 +252,7 @@ public class ConsumerFailureConfiguration {
 }
 ~~~
 
-Gắn chính xác factory vào listener:
+Bind the factory explicitly to the listener:
 
 ~~~java
 import org.springframework.amqp.rabbit.annotation.RabbitListener;
@@ -265,30 +265,30 @@ public class OrdersWorker {
         queues = "orders.work.q",
         containerFactory = "ordersListenerFactory")
     public void process(String body) {
-        // Nếu ném exception thông thường, cờ mặc định của factory = false.
+        // When throwing a standard exception, the factory default flag = false.
     }
 }
 ~~~
 
-Với ứng dụng dùng Spring Boot, `SimpleRabbitListenerContainerFactoryConfigurer` giúp áp dụng các thiết lập mà Boot hỗ trợ trước khi code ghi đè một số thuộc tính. Nếu tự tạo factory mà **không dùng configurer**, có thể vô tình mất converter, retry, transaction hoặc observation đã cấu hình. Nếu dự án sử dụng Spring AMQP trực tiếp không có Boot, có thể tự tạo factory nhưng cần thiết lập tất cả thuộc tính có liên quan.
+In Spring Boot apps, `SimpleRabbitListenerContainerFactoryConfigurer` applies Boot-supported defaults before your code overrides specific attributes. Creating a factory **without using the configurer** risks accidentally losing configured converters, retries, transactions, or observation. If using Spring AMQP standalone without Boot, build the factory directly and set every relevant property explicitly.
 
-**Cần phân biệt factory và container:** `setDefaultRequeueRejected(false)` trên factory được áp dụng cho những container nó tạo; nếu `@RabbitListener` đang dùng factory mặc định hoặc factory khác, hành vi có thể không đổi. Vì vậy hãy xem tên `containerFactory` và thông số runtime trước khi kết luận đã cấu hình thành công.
+**Distinguish factory from container:** `setDefaultRequeueRejected(false)` on a factory applies to containers it creates; if `@RabbitListener` still points to the default factory or another bean, behavior will not change. Always verify the `containerFactory` name and runtime attributes before assuming configuration took effect.
 
-## 9. Topology thực hành: queue nguồn, DLX và DLQ
+## 9. Hands-on topology: source queue, DLX, and DLQ
 
-Để quan sát `requeue=false`, một queue test nên có dead-letter exchange được route đến DLQ. Ví dụ này cố ý dùng tên **`lab.ack.*`** để tách môi trường thực hành khỏi nghiệp vụ thật.
+To observe `requeue=false`, a test queue should have a dead-letter exchange routed to a DLQ. This example intentionally uses **`lab.ack.*`** names to keep lab resources separate from real business queues.
 
 ~~~mermaid
 flowchart LR
     P["RabbitTemplate"] --> EX["lab.ack.x<br/>direct"]
     EX -->|"work"| Q["lab.ack.work.q"]
-    Q -->|"Listener thành công"| ACK["ack"]
+    Q -->|"Listener succeeds"| ACK["ack"]
     Q -->|"requeue=true"| Q
     Q -->|"requeue=false"| DLX["lab.ack.dlx<br/>direct"]
     DLX -->|"failed"| DLQ["lab.ack.dlq"]
 ~~~
 
-Code khai báo:
+Declaration code:
 
 ~~~java
 import org.springframework.amqp.core.Binding;
@@ -341,9 +341,9 @@ public class AckLabTopology {
 }
 ~~~
 
-Các bean `Queue`, `Exchange`, `Binding` chỉ được khai báo lên broker nếu có `RabbitAdmin`/cơ chế quản lý topology và quyền phù hợp. Đảm bảo producer và consumer kết nối **cùng virtual host**. Đừng đổi `x-dead-letter-exchange` trên một queue production đang có message mà không hiểu quy tắc khai báo lại và migration; ưu tiên quản lý bằng policy khi phù hợp.
+`Queue`, `Exchange`, and `Binding` beans are declared on the broker only if `RabbitAdmin`/topology provisioning runs with adequate permissions. Ensure producer and consumer connect to **the same virtual host**. Never alter `x-dead-letter-exchange` on a live production queue without understanding re-declaration rules and migration; prefer broker policies where appropriate.
 
-Đường đi khi `requeue=false`:
+Path when `requeue=false`:
 
 ~~~text
 lab.ack.x --(work)--> lab.ack.work.q
@@ -352,11 +352,11 @@ lab.ack.x --(work)--> lab.ack.work.q
 lab.ack.work.q --(dead letter)--> lab.ack.dlx --(failed)--> lab.ack.dlq
 ~~~
 
-DLX **không tự tạo** queue đích. Nếu DLX/binding/permission không đúng, message có thể không đến DLQ. Với yêu cầu bảo đảm lưu message cao hơn, cần kiểm tra queue type và cơ chế dead-lettering của RabbitMQ, không xem `x-dead-letter-exchange` là cam kết delivery tuyệt đối.
+A DLX **does not auto-create** target queues. If the DLX, binding, or permissions are wrong, messages may never reach the DLQ. For stronger durability guarantees, verify queue type and RabbitMQ's dead-lettering mechanics rather than treating `x-dead-letter-exchange` as an absolute delivery guarantee.
 
-## 10. Listener minh họa ba kết quả
+## 10. Listener illustrating three outcomes
 
-Với container AUTO và `defaultRequeueRejected=false`, listener sau thể hiện ba trường hợp:
+With an AUTO container and `defaultRequeueRejected=false`, the following listener demonstrates three cases:
 
 ~~~java
 import org.springframework.amqp.AmqpRejectAndDontRequeueException;
@@ -371,37 +371,37 @@ public class AckLabListener {
         containerFactory = "ordersListenerFactory")
     public void process(String command) {
         if (command.startsWith("INVALID:")) {
-            // Lỗi dữ liệu vĩnh viễn: không đưa lại queue dù default=true.
+            // Permanent data error: do not return to queue even if default=true.
             throw new AmqpRejectAndDontRequeueException(
                     "Invalid message contract");
         }
 
         if (command.startsWith("DOWNSTREAM_DOWN:")) {
-            // Lỗi tạm thời minh họa: với default=false cũng không requeue.
+            // Illustrative transient error: with default=false, also not requeued.
             throw new IllegalStateException("External service unavailable");
         }
 
-        // Chỉ return bình thường sau khi xử lý nghiệp vụ thực sự hoàn tất.
+        // Return normally only after real business processing completes.
         System.out.println("Processed command");
     }
 }
 ~~~
 
-Với topology và factory của các mục trên:
+Using the topology and factory above:
 
-| Body test | Listener làm gì? | Settlement dự kiến | Kết quả |
+| Test body | What does the listener do? | Expected settlement | Outcome |
 |---|---|---|---|
-| `OK:1001` | Return bình thường | Ack | Message rời queue sau khi xử lý |
-| `INVALID:1002` | Ném `AmqpRejectAndDontRequeueException` | Reject `requeue=false` | Dead-letter tới `lab.ack.dlq` nếu DLX hoạt động |
-| `DOWNSTREAM_DOWN:1003` | Ném `IllegalStateException` | Với default=false: reject `requeue=false` | Cũng có thể vào DLQ **ngay**, chưa có retry |
+| `OK:1001` | Returns normally | Ack | Message leaves queue after processing |
+| `INVALID:1002` | Throws `AmqpRejectAndDontRequeueException` | Reject `requeue=false` | Dead-letters to `lab.ack.dlq` if DLX is active |
+| `DOWNSTREAM_DOWN:1003` | Throws `IllegalStateException` | With default=false: reject `requeue=false` | Also moves to DLQ **immediately**, with no retry |
 
-Bảng này cho thấy vì sao `defaultRequeueRejected=false` **không tự phân loại lỗi**. Cấu hình giúp ngăn vòng lặp nhưng có thể loại hoặc DLQ cả message chỉ gặp lỗi database tạm thời.
+This table shows why `defaultRequeueRejected=false` **does not classify errors on its own**. It prevents loops, yet can drop or DLQ valid messages that merely hit a temporary database glitch.
 
-Để thử cờ `true`, đổi factory trên môi trường test và phát message `DOWNSTREAM_DOWN:1003`. Nó có thể được redeliver nhiều lần. **Không để phép thử chạy vô hạn**: giới hạn thời gian thử, dừng listener hoặc dùng một retry strategy có giới hạn để tránh log storm và quá tải broker.
+To test `true`, switch the factory in a test environment and send `DOWNSTREAM_DOWN:1003`. It can redeliver repeatedly. **Never let that test run unbounded**: limit test duration, stop the listener, or attach a bounded retry strategy to avoid log storms and broker overload.
 
-## 11. Dùng AmqpRejectAndDontRequeueException để từ chối có chủ đích
+## 11. Using `AmqpRejectAndDontRequeueException` to reject intentionally
 
-Trong nhiều dự án, không nên đặt toàn bộ listener ở `defaultRequeueRejected=false` nếu phần lớn lỗi là tạm thời. Một lựa chọn là giữ default=true nhưng chỉ từ chối **những lỗi không thể phục hồi**:
+In many projects, setting `defaultRequeueRejected=false` globally isn't ideal if most errors are transient. One pattern is keeping `default=true` while explicitly rejecting **unrecoverable errors**:
 
 ~~~java
 import org.springframework.amqp.AmqpRejectAndDontRequeueException;
@@ -417,19 +417,19 @@ public void onOrder(String json) {
 }
 ~~~
 
-`UnsupportedEventVersionException` và `businessService` ở đây là thành phần **minh họa của ứng dụng**. Ý nghĩa là lỗi version đã biết không thể xử lý bằng việc lặp lại cùng payload với cùng phiên bản code thì nên **reject không requeue**. Các exception khác được chuyển tiếp/thoát khỏi method theo thiết kế sẽ đi qua error handler/container.
+`UnsupportedEventVersionException` and `businessService` here are **illustrative application components**. The idea is that version errors known to be unprocessable by retrying the exact same payload on the current code version should be **rejected without requeue**. Other exceptions escaping the method flow through the error handler/container as designed.
 
-Một số lỗi vĩnh viễn khác:
+Other permanent errors:
 
-- Schema message không hỗ trợ, thiếu trường bắt buộc và không thể khôi phục.
-- Dữ liệu không hợp lệ theo hợp đồng bất biến của hệ thống.
-- Message từ producer không được phép hoặc không có mapping hợp lệ.
+- Unsupported message schema, missing unrecoverable required fields.
+- Data violating immutable system contracts.
+- Unauthorized producer message or invalid mapping.
 
-Nhưng **không gán mọi `IllegalArgumentException` là vĩnh viễn** nếu thực tế hệ thống có thể thiếu dữ liệu tạm hoặc phụ thuộc service khác. Tốt nhất dùng exception nghiệp vụ phân loại rõ ràng và có alert/metric cho loại message bị reject.
+However, **do not treat every `IllegalArgumentException` as permanent** if data could temporarily be missing or depend on another service. Prefer well-classified domain exceptions with alerts/metrics for rejected message types.
 
-## 12. ImmediateRequeueAmqpException: ghi đè để yêu cầu requeue
+## 12. `ImmediateRequeueAmqpException`: overriding to request requeue
 
-`ImmediateRequeueAmqpException` là hướng ngược lại: yêu cầu broker requeue message **dù `defaultRequeueRejected=false`**.
+`ImmediateRequeueAmqpException` works in the opposite direction: telling the broker to requeue the message **even when `defaultRequeueRejected=false`**.
 
 ~~~java
 import org.springframework.amqp.ImmediateRequeueAmqpException;
@@ -444,96 +444,96 @@ public void onTransient(String body) {
 }
 ~~~
 
-Hai method `isTemporarilyUnavailable()` và `process(...)` là logic ứng dụng minh họa. **Đây không phải mẫu retry production an toàn nếu tình trạng unavailable kéo dài.** Requeue trực tiếp có thể giao lại ngay, khiến cùng message lỗi lại ném exception trong thời gian rất ngắn.
+`isTemporarilyUnavailable()` and `process(...)` represent illustrative app logic. **This is not a safe production retry pattern if unavailability lasts.** Direct requeue can redeliver right away, making the same failing message throw again within milliseconds.
 
-### Tại sao không chỉ catch rồi requeue mãi?
+### Why not just catch and requeue forever?
 
 ~~~text
-M1 được giao
-  -> listener gọi database, lỗi
-  -> requeue ngay
-  -> M1 được giao lần nữa
-  -> database vẫn lỗi
-  -> requeue ngay ...
+M1 delivered
+  -> listener calls database, fails
+  -> requeues immediately
+  -> M1 delivered again
+  -> database still failing
+  -> requeues immediately ...
 ~~~
 
-Vòng lặp tạo:
+That loop causes:
 
-- CPU/log và network traffic tăng.
-- Consumer thread bị chiếm, message khác bị trì hoãn.
-- Dịch vụ đang lỗi nhận thêm áp lực.
-- Có thể xuất hiện message trùng khi side effect đã thành công một phần nhưng ack thất lạc.
+- Spiking CPU, logs, and network traffic.
+- Blocked consumer threads, delaying other messages.
+- Extra load hitting an already unhealthy service.
+- Possible duplicate side effects if part of the work succeeded before a lost ack.
 
-Nếu muốn retry lỗi tạm thời, **đặt số lần thử và khoảng backoff rõ ràng**; sau khi hết số lần, chuyển message sang DLQ/quarantine hoặc lịch xử lý lại riêng. Có thể dùng Spring Retry, delayed retry topology hoặc một cơ chế orchestration ở ứng dụng.
+When retrying transient errors, **define clear attempt limits and backoff intervals**; once exhausted, move the message to a DLQ/quarantine or separate scheduled replay. You can use Spring Retry, a delayed retry topology, or application-level orchestration.
 
-## 13. ConditionalRejectingErrorHandler: lỗi fatal có thể bỏ qua default
+## 13. `ConditionalRejectingErrorHandler`: fatal errors bypass the default
 
-Spring AMQP mặc định sử dụng `ConditionalRejectingErrorHandler` trong nhiều listener containers. Mục tiêu của nó là ngăn các message **không thể xử lý về mặt kỹ thuật** bị redeliver vô hạn chỉ vì `defaultRequeueRejected=true`.
+Spring AMQP uses `ConditionalRejectingErrorHandler` by default in many listener containers. Its purpose is preventing **technically unprocessable** messages from redelivering forever just because `defaultRequeueRejected=true`.
 
-Một số exception được `DefaultExceptionStrategy` phân loại fatal trong các phiên bản Spring AMQP 3.x bao gồm:
+Exceptions classified as fatal by `DefaultExceptionStrategy` in Spring AMQP 3.x releases include:
 
-- `org.springframework.amqp.support.converter.MessageConversionException` ở tầng AMQP converter.
-- `org.springframework.messaging.converter.MessageConversionException` ở tầng Spring Messaging.
-- `MethodArgumentNotValidException`, `MethodArgumentTypeMismatchException` khi bind tham số.
-- `NoSuchMethodException` hoặc `ClassCastException` trong những tình huống mapping thích hợp.
+- `org.springframework.amqp.support.converter.MessageConversionException` at the AMQP converter layer.
+- `org.springframework.messaging.converter.MessageConversionException` at the Spring Messaging layer.
+- `MethodArgumentNotValidException` and `MethodArgumentTypeMismatchException` during argument binding.
+- `NoSuchMethodException` or `ClassCastException` in matching mapping scenarios.
 
-Đây là nhóm lỗi có thể phát sinh **trước khi code `@RabbitListener` chạy**, vì framework không decode payload hoặc không xác định được method phù hợp.
+This error group can happen **before `@RabbitListener` code even runs**, because the framework fails to decode the payload or resolve a target method.
 
-### 13.1. Vì sao lỗi JSON sai không cứ lặp lại?
+### 13.1. Why malformed JSON doesn't loop forever?
 
-Giả sử queue chứa:
+Suppose a queue holds:
 
 ~~~text
 {"eventId":"evt-1001","orderId":}
 ~~~
 
-Nếu Jackson converter không thể parse JSON, việc broker đưa lại cùng bytes cho cùng converter sẽ tiếp tục thất bại. `ConditionalRejectingErrorHandler` có thể bọc lỗi fatal thành `AmqpRejectAndDontRequeueException` để container reject không requeue **ngay cả khi default=true**.
+If the Jackson converter cannot parse the JSON, handing the exact same bytes back to the same converter will keep failing. `ConditionalRejectingErrorHandler` can wrap fatal errors in `AmqpRejectAndDontRequeueException` so the container rejects without requeue **even when `default=true`**.
 
 ~~~mermaid
 flowchart TD
-    Q["Message JSON hỏng trong queue"] --> CV["MessageConverter"]
-    CV -->|"Lỗi conversion"| EH["ConditionalRejectingErrorHandler"]
-    EH --> F{"FatalExceptionStrategy xác định fatal?"}
-    F -->|"Có"| NR["Reject without requeue"]
-    F -->|"Không"| CFG["Áp dụng exception/cờ requeue phù hợp"]
-    NR --> DLX["DLX / discard tùy topology"]
+    Q["Malformed JSON message in queue"] --> CV["MessageConverter"]
+    CV -->|"Conversion error"| EH["ConditionalRejectingErrorHandler"]
+    EH --> F{"FatalExceptionStrategy classifies fatal?"}
+    F -->|"Yes"| NR["Reject without requeue"]
+    F -->|"No"| CFG["Apply matching exception/requeue flag"]
+    NR --> DLX["DLX / discard per topology"]
 ~~~
 
-**Không nên viết:** “`defaultRequeueRejected=true` thì mọi exception luôn requeue”. Với các lỗi fatal, error handler có thể thay đổi quyết định. Ngược lại, không phải mọi validation error trong business code đều được default strategy nhận diện là fatal; đôi khi phải tự chuyển thành exception phù hợp hoặc cấu hình custom `FatalExceptionStrategy`.
+**Never say:** "`defaultRequeueRejected=true` means every exception always requeues." For fatal errors, the error handler alters the decision. Conversely, not every validation error in business code is automatically recognized as fatal by the default strategy; sometimes you must translate it into the right exception or configure a custom `FatalExceptionStrategy`.
 
-### 13.2. Khi message có header x-death
+### 13.2. When a message carries an `x-death` header
 
-Một số phiên bản Spring AMQP có cơ chế trong `ConditionalRejectingErrorHandler` **discard** message fatal đã có thông tin `x-death`, nhằm tránh chu trình dead-letter quay trở lại queue nguồn liên tục. Tính năng này có thay đổi qua phiên bản, ví dụ tham số `discardFatalsWithXDeath`.
+Some Spring AMQP versions include a mechanism in `ConditionalRejectingErrorHandler` to **discard** fatal messages that already carry `x-death` metadata, preventing endless dead-letter cycling back into the source queue. Behavior varies across versions, such as the `discardFatalsWithXDeath` flag.
 
-Đừng tự giả định một message từ DLQ được đưa về queue nguồn rồi sẽ luôn đi tiếp DLQ lần nữa. Khi có dead-letter/retry topology, cần kiểm tra các headers `x-death`, chiến lược xử lý fatal và hành vi đúng của version đang chạy.
+Do not assume a message replayed from a DLQ back into a source queue will always bounce back to the DLQ again. When operating dead-letter/retry topologies, verify `x-death` headers, fatal strategies, and exact behavior in your running version.
 
-### 13.3. Manual mode và fatal conversion
+### 13.3. Manual mode and fatal conversion
 
-Trong `MANUAL`, container thường không thay business code quyết định ack. Tuy nhiên, một số trường hợp **fatal conversion** có thể bị `ConditionalRejectingErrorHandler` từ chối ngay để tránh giữ delivery unacked không bao giờ đến được method. Các lựa chọn như `rejectManual` ảnh hưởng hành vi này trong những phiên bản hỗ trợ.
+In `MANUAL` mode, the container normally leaves ack decisions to business code. However, certain **fatal conversion** failures can still be rejected immediately by `ConditionalRejectingErrorHandler` to avoid leaving deliveries permanently unacked when they can never reach the listener method. Options like `rejectManual` govern this behavior in supporting versions.
 
-Vì vậy không nên phát biểu tuyệt đối rằng “MANUAL thì container không bao giờ reject”. Hãy kiểm tra error handler, phiên bản và test bằng một payload hỏng trong môi trường test.
+So never state unconditionally that "in MANUAL, the container never rejects." Inspect the error handler, version docs, and test a malformed payload in a test environment.
 
-## 14. Retry với giới hạn khác requeue tức thời như thế nào?
+## 14. How does bounded retry differ from immediate requeue?
 
-Hai thuật ngữ này nghe giống nhau nhưng vận hành khác:
+These terms sound alike yet behave very differently:
 
-| Phương án | Bản chất | Ưu điểm | Rủi ro |
+| Approach | Nature | Pros | Risks |
 |---|---|---|---|
-| `defaultRequeueRejected=true` | Broker requeue khi listener lỗi | Đơn giản, không mất message ngay | Không có giới hạn/backoff mặc định, dễ poison loop |
-| Spring Retry interceptor | Gọi lại listener theo retry policy ở phía ứng dụng | Có `maxAttempts`, backoff, phân loại lỗi | Chiếm listener thread trong quá trình retry; cần chọn stateful/stateless đúng transaction |
-| Retry queue có TTL + DLX | Broker giữ message trong queue chờ rồi chuyển route | Tách thời gian chờ khỏi worker chính | Phức tạp topology, DLX/routing, có thể có vấn đề thứ tự/duplicate |
-| RepublishMessageRecoverer | Publish message lỗi sang error exchange với metadata | Có ngữ cảnh lỗi phục vụ điều tra | Là publish mới, cần confirms/route/durability; không tự bảo đảm atomic |
-| RejectAndDontRequeueRecoverer | Yêu cầu container reject không requeue sau khi retry exhausted | Dễ tận dụng DLX của queue nguồn | Nếu DLX không cấu hình đúng có thể mất message |
+| `defaultRequeueRejected=true` | Broker requeues on listener error | Simple, no immediate message loss | No built-in limit/backoff; prone to poison loops |
+| Spring Retry interceptor | Re-invokes listener per app-side retry policy | Has `maxAttempts`, backoff, error classification | Ties up listener thread during retries; requires right stateless/stateful transaction pairing |
+| TTL + DLX retry queue | Broker holds message in wait queue then reroutes | Offloads wait time from main workers | Complex topology, DLX/routing, potential ordering/duplicate concerns |
+| `RepublishMessageRecoverer` | Publishes failed message to an error exchange with metadata | Preserves error context for debugging | Fresh publish needing confirms/routing/durability; not automatically atomic |
+| `RejectAndDontRequeueRecoverer` | Tells container to reject without requeue once retries exhaust | Easily leverages source queue's DLX | Drops messages if DLX is misconfigured |
 
-**Một cơ chế retry được thiết kế tốt** thường phân loại:
+**A well-designed retry mechanism** typically classifies errors into:
 
-- **Transient**: network timeout, database quá tải ngắn hạn, downstream 503 → retry có backoff và giới hạn.
-- **Permanent**: JSON lỗi, schema không hỗ trợ, validation bất biến → reject/quarantine/DLQ ngay, không thử lại mãi.
-- **Unknown**: không chắc trạng thái external side effect → đánh dấu cần điều tra, giữ event ID và dùng idempotency để tránh duplicate business operation.
+- **Transient**: network timeouts, brief DB overload, downstream 503 → bounded retry with backoff.
+- **Permanent**: bad JSON, unsupported schema, invariant validation failure → reject/quarantine/DLQ immediately without endless retries.
+- **Unknown**: uncertain external side-effect state → flag for investigation, preserve event ID, and enforce idempotency against duplicate execution.
 
-### 14.1. Spring Retry và recoverer
+### 14.1. Spring Retry and recoverers
 
-Spring AMQP có `RetryInterceptorBuilder` cho phép cấu hình advice chain của listener. Một ví dụ ý tưởng:
+Spring AMQP provides `RetryInterceptorBuilder` to build a listener advice chain. Conceptual example:
 
 ~~~java
 import org.springframework.amqp.rabbit.config.RetryInterceptorBuilder;
@@ -547,21 +547,21 @@ RetryOperationsInterceptor advice =
                 .build();
 ~~~
 
-Ví dụ cần thêm import `org.springframework.amqp.rabbit.retry.RejectAndDontRequeueRecoverer` và tích hợp `advice` vào **factory thực tế** với `factory.setAdviceChain(advice)`. Tùy Spring AMQP/Spring Retry version, API builder và cách hiểu `maxRetries`/số lần gọi handler cần đối chiếu Javadoc. **Đừng đặt số lần retry dựa trên suy đoán** rồi đưa vào hợp đồng nghiệp vụ.
+This example requires importing `org.springframework.amqp.rabbit.retry.RejectAndDontRequeueRecoverer` and attaching `advice` to your **actual factory** via `factory.setAdviceChain(advice)`. Depending on Spring AMQP/Spring Retry version, check the Javadoc for builder APIs and how `maxRetries` vs. total invocation attempts is counted. **Never guess retry counts** when committing to business SLAs.
 
-Chú ý `stateless` có thể phù hợp khi không có transaction bao ngoài cần rollback. Với transaction bên ngoài hoặc stateful retry, cần đánh giá lại cơ chế message identity (`messageId`) và transaction boundary. Sau khi retries cạn, `RejectAndDontRequeueRecoverer` thường báo container reject không requeue, cho phép queue DLX xử lý nếu topology đúng.
+Note that `stateless` suits cases without an outer transaction requiring rollback. With outer transactions or stateful retries, evaluate message identity (`messageId`) and transaction boundaries carefully. Once retries exhaust, `RejectAndDontRequeueRecoverer` generally instructs the container to reject without requeue, allowing the queue's DLX to handle it if topology matches.
 
-### 14.2. Recoverer nuốt exception có nghĩa gì?
+### 14.2. What does a recoverer swallowing an exception mean?
 
-Một `MessageRecoverer` có thể **xử lý lỗi rồi trả về bình thường**. Trong trường hợp đó, từ góc nhìn container, delivery có thể được ack vì đã được recoverer tiêu thụ, thay vì broker reject vào DLX. Ví dụ, `RepublishMessageRecoverer` chủ động publish một bản khác đến error exchange và kết thúc thành công.
+A `MessageRecoverer` can **handle an error and return normally**. In that case, from the container's viewpoint, the delivery may be acked as consumed by the recoverer rather than rejected by the broker to a DLX. For instance, `RepublishMessageRecoverer` actively publishes a copy to an error exchange and finishes normally.
 
-Đây là điểm quan trọng khi debug “tại sao queue DLX rỗng dù listener lỗi?”: lỗi có thể đã được recoverer giải quyết bằng **ack nguồn sau khi republish**, không phải broker dead-letter. Khi muốn đảm bảo bản republish đã được broker nhận, cân nhắc confirms/returns của recoverer phù hợp phiên bản và yêu cầu của hệ thống.
+This explains a common debugging puzzle—"why is the source queue's DLX queue empty even though the listener threw?"—because the recoverer resolved it by **acking the source delivery after republishing**, rather than broker dead-lettering. To ensure the republished copy reached the broker reliably, check version-appropriate confirms/returns on the recoverer and system requirements.
 
-## 15. MANUAL: khi ứng dụng trực tiếp kiểm soát ack/nack
+## 15. MANUAL: when the application controls ack/nack directly
 
-Trong `AcknowledgeMode.MANUAL`, người viết listener phải định nghĩa khi nào ack, khi nào nack/reject; đừng dựa vào `defaultRequeueRejected` như giải pháp thay cho code acknowledgement.
+In `AcknowledgeMode.MANUAL`, the listener author must define when to ack and when to nack/reject; never rely on `defaultRequeueRejected` as a substitute for explicit acknowledgement code.
 
-Ví dụ factory:
+Example factory:
 
 ~~~java
 import org.springframework.amqp.core.AcknowledgeMode;
@@ -598,116 +598,116 @@ public void receive(Message message, Channel channel) throws IOException {
             message.getBody(), java.nio.charset.StandardCharsets.UTF_8);
 
     if (text.startsWith("INVALID:")) {
-        channel.basicReject(deliveryTag, false); // Không requeue.
+        channel.basicReject(deliveryTag, false); // Do not requeue.
         return;
     }
 
     if (text.startsWith("TEMP:")) {
-        // Minh họa thôi: requeue ngay có thể lặp vô hạn.
+        // Illustrative only: immediate requeue can loop infinitely.
         channel.basicNack(deliveryTag, false, true);
         return;
     }
 
-    // Business logic xử lý thành công trước khi ack.
+    // Business logic succeeds before ack.
     channel.basicAck(deliveryTag, false);
 }
 ~~~
 
-Trong manual mode, **delivery tag chỉ có nghĩa trên channel đã giao message**. Không lấy tag ở channel này rồi ack trên channel khác. Sau khi đã `basicAck` hoặc `basicNack`, không settlement lại cùng delivery tag; RabbitMQ có thể đóng channel với `PRECONDITION_FAILED - unknown delivery tag`.
+In manual mode, **delivery tags are meaningful only on the channel that delivered the message**. Never grab a tag from one channel and ack it on another. Once `basicAck` or `basicNack` has been called, never settle the same delivery tag again; RabbitMQ can close the channel with `PRECONDITION_FAILED - unknown delivery tag`.
 
-Ví dụ minh họa cố ý đơn giản: không có database, transaction hay phân loại retry thực tế. Trong production:
+This sample is deliberately minimal: no database, transactions, or real retry classification. In production:
 
-1. Gọi business handler với timeout/circuit breaker/idempotency.
-2. Chọn ack **chỉ sau khi kết quả nghiệp vụ đủ bền vững**.
-3. Phân biệt lỗi vĩnh viễn và lỗi tạm thời với retry có giới hạn.
-4. Xử lý sự cố mất channel khi ack: trạng thái có thể không chắc chắn, message có thể redeliver.
-5. Theo dõi `messages_unacknowledged`; thiếu ack sẽ giữ prefetch credit và làm consumer đứng.
+1. Run business handlers with timeouts, circuit breakers, and idempotency.
+2. Ack **only after business state is durably persisted**.
+3. Separate permanent errors from transient ones with bounded retries.
+4. Handle channel loss during ack: outcome may be uncertain and the message can redeliver.
+5. Watch `messages_unacknowledged`; missing acks exhaust prefetch credit and stall the consumer.
 
-**Không dùng `AcknowledgeMode.NONE`** cho những luồng đòi hỏi retry sau listener exception: broker đã coi delivery hoàn tất khi giao, nên không còn cơ chế nack delivery từ consumer.
+**Never use `AcknowledgeMode.NONE`** for flows needing retries after listener exceptions: the broker considers the delivery settled on dispatch, leaving no consumer nack mechanism.
 
-## 16. Transaction rollback và defaultRequeueRejected
+## 16. Transaction rollbacks and `defaultRequeueRejected`
 
-Nếu listener chạy trong AMQP transaction hoặc transaction do framework đồng bộ, chuyện rollback phức tạp hơn một method ném exception thuần túy. Khi một message nhận được bị rollback, Spring AMQP có thể cần **reject message** sau thao tác rollback để broker biết nó nên được xử lý như thế nào.
+When a listener executes inside an AMQP transaction or framework-synchronized transaction, rollbacks are more involved than a plain method throwing an exception. When receiving a message rolls back, Spring AMQP may need to **reject the message** afterward so the broker knows how to treat it.
 
-Theo tài liệu Spring AMQP hiện đại, sau rollback, lựa chọn requeue/reject vẫn chịu ảnh hưởng của `defaultRequeueRejected` và các exception đặc biệt. Một số tùy chọn tương thích ngược như `alwaysRequeueWithTxManagerRollback` có thể thay đổi hành vi.
+Per modern Spring AMQP documentation, after a rollback, the requeue/reject choice remains influenced by `defaultRequeueRejected` and special exceptions. Certain backward-compatibility options like `alwaysRequeueWithTxManagerRollback` can alter behavior.
 
-**Không giả định transaction JDBC và transaction RabbitMQ là một transaction phân tán atomic.** Ví dụ:
+**Never assume a JDBC transaction and a RabbitMQ transaction form a single atomic distributed transaction.** For example:
 
 ~~~text
-T1: listener cập nhật database thành công
-T2: commit database
-T3: ack RabbitMQ bị mất do connection lỗi
-T4: broker redeliver message
-T5: handler có thể cố thực hiện side effect lần nữa
+T1: listener updates database successfully
+T2: database commits
+T3: RabbitMQ ack is lost due to connection failure
+T4: broker redelivers message
+T5: handler may attempt the side effect a second time
 ~~~
 
-Giải pháp thường là idempotency key, lưu event ID đã xử lý trong cùng database transaction với tác động nghiệp vụ, và có chiến lược đối phó ack thất bại. Nếu publisher cần đảm bảo tạo sự kiện cùng thay đổi database, cân nhắc transactional outbox; `defaultRequeueRejected` của consumer không giải quyết vấn đề publisher transaction.
+Typical remedies include idempotency keys, recording processed event IDs inside the same database transaction as business changes, and handling ack failures cleanly. If a publisher must emit events alongside DB changes reliably, consider a transactional outbox; consumer `defaultRequeueRejected` does not solve publisher-side transactions.
 
-## 17. Nhận diện requeue, redelivery và x-death
+## 17. Identifying requeue, redelivery, and `x-death`
 
-Khi debug, ba tín hiệu này có ý nghĩa khác nhau:
+During debugging, these signals mean different things:
 
-| Dấu hiệu | Có nghĩa gì? | Không nói được gì? |
+| Signal | What does it mean? | What does it NOT tell you? |
 |---|---|---|
-| `messageProperties.isRedelivered()` | Broker đánh dấu delivery đã từng được giao trước đó | Không cho biết chính xác số lần xử lý và không phải event ID |
-| `messages_unacknowledged` | Các delivery đã giao nhưng chưa ack hiện tại | Không phải số lần retry |
-| `x-death` header | Metadata lịch sử dead-letter của RabbitMQ | Không tự biểu thị mọi lần `requeue=true` |
-| `x-delivery-count` (khi áp dụng) | Thống kê delivery/return của một số loại queue như quorum | Ngữ nghĩa và giới hạn phụ thuộc queue type/phiên bản |
-| DLQ depth | Số message hiện còn trong queue xử lý lỗi | Không phải số message chưa từng thất bại |
+| `messageProperties.isRedelivered()` | Broker flagged that delivery was sent at least once before | Exact processing count, nor is it an event ID |
+| `messages_unacknowledged` | Currently delivered messages awaiting ack | Number of retry attempts |
+| `x-death` header | RabbitMQ's dead-letter history metadata | Does not automatically count every `requeue=true` |
+| `x-delivery-count` (when applicable) | Delivery/return statistics on queue types like quorum | Exact semantics and limits depend on queue type/version |
+| DLQ depth | Messages currently sitting in the dead-letter queue | Number of messages that never failed |
 
-Ví dụ lỗi phổ biến:
+Common misreadings:
 
 ~~~text
-redelivered=true → không có nghĩa "đã retry đúng 1 lần"
-x-death count=2 → không có nghĩa "mọi lần listener exception đều được đếm"
-DLQ empty → không có nghĩa "không có listener exception"
+redelivered=true → does NOT mean "retried exactly once"
+x-death count=2 → does NOT mean "every listener exception was counted"
+DLQ empty → does NOT mean "zero listener exceptions occurred"
 ~~~
 
-Với **quorum queue**, RabbitMQ có khả năng cấu hình giới hạn redelivery/delivery count ở broker. Hành vi theo `x-delivery-limit` và `x-delivery-count` còn phụ thuộc phiên bản RabbitMQ và cách reject/nack (đặc biệt cờ `multiple`). Đây là lớp bảo vệ bổ sung, **không thay thế** retry policy/error handler của ứng dụng. Kiểm tra chính xác queue type và version trước khi dựa vào giới hạn broker.
+With **quorum queues**, RabbitMQ supports configuring broker-side redelivery/delivery limits. Behavior under `x-delivery-limit` and `x-delivery-count` also depends on RabbitMQ version and reject/nack method (especially the `multiple` flag). Treat this as an extra safety net, **not a replacement** for application retry policies and error handlers. Check exact queue type and broker version before relying on broker limits.
 
-## 18. Quan sát để phát hiện poison-message loop
+## 18. Observing to catch poison-message loops
 
-Một vòng requeue không giới hạn thường có các dấu hiệu:
+An unbounded requeue loop typically shows these symptoms:
 
-- `@RabbitListener` log cùng một exception rất nhiều lần trong thời gian ngắn.
-- Queue có thể không tăng dài vì cùng message được lấy ra rồi đưa lại liên tục.
-- `redelivered` thường thành `true` ở những delivery sau.
-- CPU, network, consumer callback rate và broker delivery rate tăng dù business throughput thấp.
-- Một message lỗi vĩnh viễn gây nghẽn những message hợp lệ và tạo áp lực vào downstream đang suy yếu.
+- `@RabbitListener` logs the exact same exception repeatedly in a short window.
+- Queue depth may not grow while the same message is continually popped and pushed back.
+- `redelivered` is `true` on subsequent deliveries.
+- CPU, network, consumer callback rate, and broker delivery rate spike despite flat business throughput.
+- One permanently broken message starves healthy messages and hammers a struggling downstream service.
 
-### Bộ chỉ số tối thiểu
+### Minimum metrics set
 
-| Metric | Mục đích |
+| Metric | Purpose |
 |---|---|
-| Listener success/failure count theo exception class | Phân biệt lỗi tạm thời/vĩnh viễn |
-| Redelivery count/rate | Phát hiện requeue loop hoặc connection instability |
-| DLQ depth và tuổi message | Biết message nào đã bị chuyển sang tuyến xử lý lỗi |
-| Ready/unacked và consumer count | Phân biệt backlog với consumer bị nghẽn |
-| Processing latency p95/p99 | Phát hiện downstream chậm |
-| Retry attempts/exhausted | Đo retry policy có đủ/đang quá tải không |
-| Broker alarms, channel/connection errors | Không đổ mọi lỗi cho nghiệp vụ |
+| Listener success/failure count by exception class | Separate transient vs. permanent errors |
+| Redelivery count/rate | Detect requeue loops or connection instability |
+| DLQ depth and message age | Track messages diverted to failure handling |
+| Ready/unacked and consumer count | Distinguish backlog growth from stalled consumers |
+| Processing latency p95/p99 | Spot slow downstream dependencies |
+| Retry attempts/exhausted | Measure whether retry policy is adequate or overwhelmed |
+| Broker alarms, channel/connection errors | Avoid blaming business logic for infrastructure faults |
 
-Log nên chứa **eventId**, `messageId`, consumer role, routing key, exception category và số attempt của **cơ chế retry mà bạn tự quản lý**. Tránh log payload nhạy cảm. Việc `defaultRequeueRejected` bật hay tắt nên được ghi lại trong thông tin cấu hình vận hành để so sánh sự thay đổi.
+Logs should include **eventId**, `messageId`, consumer role, routing key, exception category, and attempt count from **your own managed retry mechanism**. Avoid logging sensitive payloads. Record whether `defaultRequeueRejected` is enabled or disabled in operational config notes so behavioral shifts are easy to trace.
 
-### Kịch bản điều tra
+### Investigation scenario
 
-Nếu DLQ tăng nhanh ngay sau khi đổi `defaultRequeueRejected=false`, đừng vội kết luận mọi message đều có schema lỗi. Có thể backend bị down và mọi message hợp lệ đều ném `IllegalStateException`. Kiểm tra exception phân loại, trạng thái downstream, đường DLX và retry policy trước khi chọn replay.
+If the DLQ fills up rapidly right after switching `defaultRequeueRejected=false`, don't jump to concluding every message has a bad schema. A backend dependency might be down so valid messages are all throwing `IllegalStateException`. Inspect exception categories, downstream health, DLX paths, and retry policies before choosing to replay.
 
-Ngược lại, nếu broker message rate tăng bất thường nhưng queue depth gần như không đổi, hãy xem có cùng event ID bị requeue liên tục hay không. Đưa một poison message vào quarantine có kiểm soát thường tốt hơn để nó lặp trên queue chính.
+Conversely, if broker message rates surge abnormally while queue depth stays nearly flat, check whether the same event ID is requeuing continuously. Moving a poison message into controlled quarantine beats letting it spin on the main queue.
 
-## 19. Phép thử integration với RabbitMQ
+## 19. Integration testing with RabbitMQ
 
-Để kiểm chứng chính xác `defaultRequeueRejected`, cần **broker thật ở môi trường test**, vì requeue/DLX/ack là hành vi phối hợp giữa container và RabbitMQ, không thể chứng minh đầy đủ bằng unit test của method Java đơn thuần.
+To verify `defaultRequeueRejected` accurately, you need a **real broker in a test environment**, because requeue/DLX/ack behavior emerges from coordination between the container and RabbitMQ and cannot be proven completely by plain Java unit tests on a listener method.
 
-### 19.1. Chuẩn bị
+### 19.1. Setup
 
-1. Tạo topology `lab.ack.x`, `lab.ack.work.q`, `lab.ack.dlx`, `lab.ack.dlq`.
-2. Chỉ chạy **một listener test** trên queue nguồn để giảm nhiễu; xác nhận không có service khác cạnh tranh tiêu thụ.
-3. Đặt `AcknowledgeMode.AUTO`; biết rõ factory đang dùng và effective value của `defaultRequeueRejected`.
-4. Tắt retry interceptor cho các bài test cơ bản để không bị ảnh hưởng bởi retry nội bộ. Khi thử retry, bật lại một cách có chủ đích.
-5. Đánh dấu message bằng ID riêng; sử dụng `RabbitTemplate` gửi tới exchange/routing key đúng.
+1. Create topology `lab.ack.x`, `lab.ack.work.q`, `lab.ack.dlx`, `lab.ack.dlq`.
+2. Run **only one test listener** on the source queue to avoid noise; verify no other service competes for messages.
+3. Set `AcknowledgeMode.AUTO`; verify which factory is active and the effective value of `defaultRequeueRejected`.
+4. Disable retry interceptors in baseline tests so internal retries don't mask raw behavior; re-enable intentionally when testing retries.
+5. Tag messages with unique IDs; use `RabbitTemplate` to send to the right exchange/routing key.
 
-### 19.2. Mẫu producer
+### 19.2. Producer template
 
 ~~~java
 import org.springframework.amqp.rabbit.core.RabbitTemplate;
@@ -720,7 +720,7 @@ public void sendTestMessage(
 }
 ~~~
 
-Ví dụ gửi:
+Example sends:
 
 ~~~java
 sendTestMessage(rabbitTemplate, "OK:1001");
@@ -728,160 +728,160 @@ sendTestMessage(rabbitTemplate, "INVALID:1002");
 sendTestMessage(rabbitTemplate, "DOWNSTREAM_DOWN:1003");
 ~~~
 
-Các publish phải được route vào queue nguồn; nếu thiếu binding/exchange hoặc consumer chạy trước khi topology sẵn sàng, kết quả sẽ không còn phản ánh đúng `defaultRequeueRejected\). Nếu cần xác minh producer, bật publisher confirms/returns riêng.
+Publishes must route into the source queue; if an exchange/binding is missing or the consumer starts before topology exists, results won't accurately reflect `defaultRequeueRejected`. If you also need to verify publishing, enable publisher confirms/returns separately.
 
-### 19.3. Ma trận kiểm chứng
+### 19.3. Verification matrix
 
-| Phép thử | Cấu hình và lỗi | Điều dự đoán | Cần đối chiếu |
+| Test | Config and error | Expected behavior | What to cross-check |
 |---|---|---|---|
-| **A** | AUTO, listener return bình thường | Ack, không redeliver | Queue nguồn giảm 1 |
-| **B** | AUTO, default=true, exception thường | Requeue và có thể redeliver | `redelivered`, failure logs; dừng thử nhanh |
-| **C** | AUTO, default=false, exception thường | Reject không requeue | DLQ tăng 1 nếu DLX hợp lệ |
-| **D** | AUTO, default=true, `AmqpRejectAndDontRequeueException` | Không requeue | DLQ hoặc discard theo topology |
-| **E** | AUTO, default=false, `ImmediateRequeueAmqpException` | Requeue dù default=false | Redelivery; tránh chạy vô hạn |
-| **F** | AUTO, default=true, JSON lỗi fatal | `ConditionalRejectingErrorHandler` có thể reject không requeue | Container logs, DLQ và cause chain |
-| **G** | MANUAL, app gọi `basicReject(tag,false)` | Không requeue | DLX/DLQ |
-| **H** | NONE, business exception | Không thể yêu cầu broker requeue delivery đã auto-ack | Queue mất message, không có consumer nack |
-| **I** | Retry có giới hạn, recoverer reject | Retry rồi reject sau khi exhausted | Attempts, backoff, DLQ |
+| **A** | AUTO, listener returns normally | Ack, no redelivery | Source queue drops by 1 |
+| **B** | AUTO, default=true, normal exception | Requeues and may redeliver | `redelivered`, failure logs; stop test promptly |
+| **C** | AUTO, default=false, normal exception | Rejects without requeue | DLQ grows by 1 if DLX is valid |
+| **D** | AUTO, default=true, `AmqpRejectAndDontRequeueException` | No requeue | DLQ or discard per topology |
+| **E** | AUTO, default=false, `ImmediateRequeueAmqpException` | Requeues despite default=false | Redelivery; avoid running infinitely |
+| **F** | AUTO, default=true, fatal JSON error | `ConditionalRejectingErrorHandler` can reject without requeue | Container logs, DLQ, and cause chain |
+| **G** | MANUAL, app calls `basicReject(tag,false)` | No requeue | DLX/DLQ |
+| **H** | NONE, business exception | Cannot ask broker to requeue auto-acked delivery | Queue loses message, no consumer nack |
+| **I** | Bounded retry, reject recoverer | Retries then rejects once exhausted | Attempts, backoff, DLQ |
 
-Để không tạo vòng lặp ở B/E, chạy test trong thời gian ngắn, dùng consumer có latch/đếm nhận hoặc cấu hình container tạm dừng sau một số lần thử. Nếu cần kiểm tra số lần, dùng bộ đếm của **test listener** thay vì cố đo bằng thời gian chờ cố định.
+To avoid runaway loops in B/E, keep test runs short, use latches/delivery counters in the consumer, or pause the container after a fixed number of attempts. When asserting attempt counts, count inside the **test listener** rather than relying on fixed sleep durations.
 
-### 19.4. Cách assert kết quả đáng tin cậy
+### 19.4. Writing reliable assertions
 
-- Với AUTO và success, đợi listener xử lý xong thay vì kiểm tra queue ngay sau publish.
-- Với DLQ, đợi đến khi message thực sự xuất hiện, rồi kiểm tra body và headers dead-letter.
-- Với requeue, dùng test listener ghi event ID và delivery redelivered flag; không để cùng ID lặp vô hạn.
-- Với MANUAL, kiểm tra đúng channel/delivery tag và chỉ gọi settlement một lần.
-- Với retry, so sánh số handler attempts với cấu hình max attempts và bảo đảm cuối cùng message không còn quay lại queue chính liên tục.
+- For AUTO success, wait for listener completion rather than inspecting the queue immediately after publish.
+- For DLQ tests, wait until the message actually appears, then inspect body and dead-letter headers.
+- For requeue tests, log event ID and `redelivered` flag in a test listener; never let the same ID spin indefinitely.
+- For MANUAL, assert channel/delivery tag matching and ensure settlement runs exactly once.
+- For retries, compare observed handler attempts against configured max attempts and ensure the message eventually stops cycling back to the main queue.
 
-## 20. Các lỗi thiết kế thường gặp
+## 20. Common design mistakes
 
-### 20.1. Mặc định true nên “cứ throw là sẽ retry có giới hạn”
+### 20.1. "Default is true, so throwing always gives bounded retries"
 
-**Sai.** `defaultRequeueRejected=true` yêu cầu requeue, không tự có backoff hoặc số lần tối đa. Một lỗi không thể phục hồi có thể làm broker giao lại vô hạn.
+**False.** `defaultRequeueRejected=true` requests requeue—it provides no backoff or attempt limit. An unrecoverable error can make the broker redeliver endlessly.
 
-**Sửa:** thêm retry policy có giới hạn, phân loại fatal, quarantine và DLQ.
+**Fix:** add a bounded retry policy, fatal classification, quarantine, and DLQ.
 
-### 20.2. Đặt false nghĩa là “mọi message lỗi an toàn trong DLQ”
+### 20.2. "Setting false means every failed message is safe in a DLQ"
 
-**Sai.** Không có DLX/binding/permission tương ứng thì message không requeue có thể bị loại. Một số topology dead-letter còn có hạn chế độ tin cậy riêng.
+**False.** Without matching DLX/binding/permissions, non-requeued messages can be dropped. Some dead-letter topologies also carry specific reliability caveats.
 
-**Sửa:** kiểm tra DLX end-to-end bằng integration test; có cảnh báo khi DLQ routing thất bại.
+**Fix:** verify DLX end-to-end with integration tests and alert if DLQ routing fails.
 
-### 20.3. Throw exception sau khi manual ack
+### 20.3. Throwing an exception after manual ack
 
-Nếu đã `basicAck` mà sau đó code lại ném exception, container không thể “undo” consumer acknowledgement. Trong `MANUAL`, settlement trùng còn có thể gây lỗi giao thức.
+Once `basicAck` runs, throwing an exception afterward cannot "undo" the consumer acknowledgement. In `MANUAL`, duplicate settlement can trigger protocol errors.
 
-**Sửa:** xác định chính xác điểm commit nghiệp vụ, gọi ack **một lần** sau thành công, không tiếp tục công việc có thể thất bại quan trọng sau khi đã ack nếu yêu cầu retry ở broker.
+**Fix:** pinpoint the business commit point, call ack **once** after success, and do not perform failure-prone critical work after acking if broker retry is expected.
 
-### 20.4. Bắt exception rồi chỉ log
+### 20.4. Catching an exception only to log it
 
-Nếu method return bình thường trong AUTO, container có thể ack; message đã thất bại nghiệp vụ nhưng broker không biết.
+If the method returns normally in AUTO, the container may ack; business processing failed while the broker knows nothing about it.
 
-**Sửa:** tái ném lỗi đúng phân loại hoặc quản lý transaction/settlement có kiểm chứng.
+**Fix:** rethrow properly classified errors or manage verified transactions/settlements.
 
-### 20.5. Nghĩ lỗi JSON nào cũng vào @RabbitListener
+### 20.5. Assuming every JSON error enters `@RabbitListener`
 
-Conversion có thể thất bại trước khi method được gọi, khiến catch bên trong method hoàn toàn không chạy.
+Conversion can fail before the method is invoked, meaning a `try/catch` inside the method never runs.
 
-**Sửa:** cấu hình `ConditionalRejectingErrorHandler`, converter/type mapping và DLQ phù hợp; kiểm tra log listener container.
+**Fix:** configure `ConditionalRejectingErrorHandler`, converters/type mappings, and a DLQ; monitor listener container logs.
 
-### 20.6. Nhầm publisher nack với consumer nack
+### 20.6. Confusing publisher nack with consumer nack
 
-Publisher confirm `nack` báo kết quả publish từ broker, còn consumer `basic.nack` là hành động settlement delivery. Hai phía không có cùng ý nghĩa hoặc phạm vi.
+Publisher confirm `nack` reports broker publish status, whereas consumer `basic.nack` is a delivery settlement action. The two sides have neither the same meaning nor the same scope.
 
-**Sửa:** đặt tên metrics/log theo phía publisher/consumer; dùng correlation ID/event ID để đối chiếu.
+**Fix:** name metrics/logs separately by publisher vs. consumer; correlate via correlation ID / event ID.
 
-### 20.7. Retry lỗi tạm thời bằng ImmediateRequeue vô hạn
+### 20.7. Retrying transient errors infinitely via `ImmediateRequeue`
 
-Một database đang down có thể tiếp tục down trong nhiều phút. Requeue trực tiếp chỉ tạo áp lực lên database và broker.
+A database outage can last for minutes. Immediate requeue simply hammers both the database and the broker.
 
-**Sửa:** exponential backoff, retry queue có delay, circuit breaker và DLQ sau ngưỡng; giữ idempotency khi consumer redeliver.
+**Fix:** exponential backoff, delayed retry queues, circuit breakers, and DLQ after threshold; preserve idempotency across redeliveries.
 
-## 21. Bài tập tự kiểm tra
+## 21. Self-check exercises
 
-### Bài 1 — Mặc định true
+### Exercise 1 — Default true
 
-`@RabbitListener` chạy trong `AcknowledgeMode.AUTO`, ném `IllegalStateException`, `defaultRequeueRejected=true` và không có error handler/retry đặc biệt. Chuyện gì thường xảy ra?
+`@RabbitListener` runs in `AcknowledgeMode.AUTO`, throws `IllegalStateException`, `defaultRequeueRejected=true`, with no custom error handler or retry. What usually happens?
 
-**Đáp án gợi ý:** container yêu cầu broker requeue message. Nó có thể redeliver ngay; không có giới hạn retry hoặc backoff chỉ do cờ này.
+**Suggested answer:** the container asks the broker to requeue the message. It can redeliver immediately; this flag alone imposes no retry limit or backoff.
 
-### Bài 2 — False nhưng không có DLX
+### Exercise 2 — False with no DLX
 
-Queue `orders.work.q` không khai báo DLX. Container AUTO đặt `defaultRequeueRejected=false`, listener lỗi. Message có nằm trong một DLQ mặc định không?
+Queue `orders.work.q` declares no DLX. The AUTO container sets `defaultRequeueRejected=false` and the listener fails. Does the message land in some default DLQ?
 
-**Đáp án:** không. Không có DLX và route hợp lệ, message bị reject không requeue có thể bị loại; Spring không tự tạo DLQ.
+**Answer:** no. Without a DLX and valid route, a message rejected without requeue can be discarded; Spring never creates a DLQ automatically.
 
-### Bài 3 — Exception override
+### Exercise 3 — Exception override
 
-Container default=true, listener ném `AmqpRejectAndDontRequeueException`. Có bắt buộc requeue theo cấu hình không?
+Container default=true, listener throws `AmqpRejectAndDontRequeueException`. Is it forced to requeue per configuration?
 
-**Đáp án:** không. Exception này yêu cầu không requeue, ghi đè default.
+**Answer:** no. This exception requests not requeuing, overriding the default.
 
-### Bài 4 — ImmediateRequeue
+### Exercise 4 — `ImmediateRequeue`
 
-Container default=false, listener ném `ImmediateRequeueAmqpException`. Điều gì xảy ra và cần lưu ý gì?
+Container default=false, listener throws `ImmediateRequeueAmqpException`. What happens and what should you watch out for?
 
-**Đáp án:** message được yêu cầu requeue dù default=false. Nếu tiếp tục lỗi thì có thể lặp vô hạn; cần retry có giới hạn và điều tiết.
+**Answer:** the message is requested to requeue despite default=false. If the error persists, it can loop infinitely; add bounded retries and throttling.
 
-### Bài 5 — Conversion fatal
+### Exercise 5 — Fatal conversion
 
-Producer gửi JSON sai cú pháp khiến converter ném `MessageConversionException`, mặc dù listener business chưa chạy. Vì sao `defaultRequeueRejected=true` không nhất thiết tạo redelivery vô hạn?
+A producer sends syntactically invalid JSON causing the converter to throw `MessageConversionException` before the business listener runs. Why doesn't `defaultRequeueRejected=true` necessarily trigger infinite redelivery?
 
-**Đáp án:** default `ConditionalRejectingErrorHandler` có thể nhận diện conversion fatal và chuyển thành reject không requeue để tránh poison-message loop.
+**Answer:** the default `ConditionalRejectingErrorHandler` can recognize conversion failures as fatal and convert them into reject without requeue to avoid a poison-message loop.
 
-### Bài 6 — Nuốt exception
+### Exercise 6 — Swallowing exceptions
 
-Trong AUTO, listener catch exception, log rồi return. Có thể mong đợi message tự redeliver không?
+In AUTO, a listener catches an exception, logs it, and returns. Can you expect the message to redeliver automatically?
 
-**Đáp án:** không. Container nhìn thấy handler kết thúc bình thường và có thể ack. Cần đưa lỗi ra tầng phù hợp nếu chưa xử lý xong.
+**Answer:** no. The container sees the handler return normally and may ack. Propagate the error to the appropriate layer if work did not finish.
 
-### Bài 7 — MANUAL
+### Exercise 7 — MANUAL
 
-Listener đã `basicAck(tag,false)` rồi code ném exception. Có thể gọi `basicNack(tag,false,true)` để quay lại message không?
+A listener calls `basicAck(tag,false)` and then throws an exception. Can you call `basicNack(tag,false,true)` to put the message back?
 
-**Đáp án:** không. Delivery đã settled; settlement lần hai là lỗi và có thể đóng channel.
+**Answer:** no. The delivery is already settled; a second settlement is invalid and can close the channel.
 
-### Bài 8 — Retry và recoverer
+### Exercise 8 — Retry and recoverer
 
-Ứng dụng muốn thử tối đa một số lần với backoff, rồi dead-letter message lỗi. Chỉ dùng `defaultRequeueRejected=true` có đủ không?
+An app wants to retry up to a fixed number of attempts with backoff, then dead-letter failing messages. Is setting `defaultRequeueRejected=true` sufficient?
 
-**Gợi ý:** không. Dùng Spring Retry có giới hạn, recoverer reject không requeue và DLX phù hợp; test số attempts, DLQ và khả năng xử lý duplicate.
+**Suggestion:** no. Use bounded Spring Retry, a non-requeuing reject recoverer, and a valid DLX; test attempt counts, DLQ landing, and duplicate handling.
 
-### Bài 9 — DLQ trống nhưng listener lỗi
+### Exercise 9 — Empty DLQ despite listener errors
 
-Listener lỗi và có `RepublishMessageRecoverer` đang chuyển bản lỗi sang một exchange khác. Vì sao DLQ theo `x-dead-letter-exchange` của queue nguồn không tăng?
+A listener fails and a `RepublishMessageRecoverer` forwards failed messages to another exchange. Why doesn't the source queue's `x-dead-letter-exchange` DLQ grow?
 
-**Đáp án gợi ý:** recoverer có thể publish message sang tuyến khác rồi kết thúc thành công, khiến nguồn được ack thay vì broker reject/dead-letter. Cần xem error exchange và xác nhận publish.
+**Suggested answer:** the recoverer publishes the message to the alternate route and finishes normally, causing the source delivery to be acked instead of broker-rejected/dead-lettered. Inspect the error exchange and publish confirms.
 
-## 22. Checklist áp dụng production
+## 22. Production readiness checklist
 
-- [ ] Xác nhận listener container dùng `AcknowledgeMode.AUTO`, `MANUAL` hay `NONE`.
-- [ ] Xác định **effective `defaultRequeueRejected`** của đúng listener container/factory, không suy từ một property không được áp dụng.
-- [ ] Hiểu default=true là **requeue có thể lặp**, không phải retry hữu hạn có backoff.
-- [ ] Trước khi bật default=false, kiểm tra đường DLX/DLQ và chính sách xử lý message bị reject.
-- [ ] Phân loại lỗi **permanent**, **transient** và **unknown outcome**; có exception/error handler phù hợp.
-- [ ] Dùng `AmqpRejectAndDontRequeueException` chỉ khi có chủ đích không requeue.
-- [ ] Tránh lạm dụng `ImmediateRequeueAmqpException` cho lỗi có thể kéo dài.
-- [ ] Kiểm tra `ConditionalRejectingErrorHandler` và hành vi fatal conversion/validation theo phiên bản.
-- [ ] Nếu dùng Spring Retry, đặt max attempts, backoff, recoverer và cách đếm attempts rõ ràng.
-- [ ] Nếu dùng manual ack, settle **một lần trên đúng channel**, không để message unacked vô hạn.
-- [ ] Đảm bảo transaction và async listener không ack trước khi xử lý quan trọng hoàn tất.
-- [ ] Dùng event ID ổn định và consumer idempotent để xử lý redelivery/duplicate.
-- [ ] Theo dõi ready/unacked, redelivery rate, consumer error, retry exhausted và DLQ.
-- [ ] Thử RabbitMQ thật các trường hợp normal exception, fatal conversion, special exceptions, DLX thiếu và broker reconnect.
-- [ ] Đối chiếu Spring Boot/Spring AMQP/RabbitMQ version, loại queue và cách dead-letter trước khi dùng production.
+- [ ] Verify whether the listener container uses `AcknowledgeMode.AUTO`, `MANUAL`, or `NONE`.
+- [ ] Confirm the **effective `defaultRequeueRejected`** on the exact listener container/factory, rather than assuming from an unused property.
+- [ ] Understand that default=true means **potentially looping requeue**, not bounded retry with backoff.
+- [ ] Before enabling default=false, verify the DLX/DLQ path and handling policy for rejected messages.
+- [ ] Classify errors into **permanent**, **transient**, and **unknown outcome**, with matching exceptions/error handlers.
+- [ ] Use `AmqpRejectAndDontRequeueException` only when intentionally refusing requeue.
+- [ ] Avoid overusing `ImmediateRequeueAmqpException` for potentially prolonged outages.
+- [ ] Check `ConditionalRejectingErrorHandler` and version-specific fatal conversion/validation behavior.
+- [ ] When using Spring Retry, define clear max attempts, backoff, recoverer, and attempt counting.
+- [ ] When using manual ack, settle **once on the exact channel** and never leave messages unacked indefinitely.
+- [ ] Ensure transactions and async listeners never ack before critical processing completes.
+- [ ] Use stable event IDs and idempotent consumers to handle redeliveries and duplicates.
+- [ ] Monitor ready/unacked counts, redelivery rate, consumer errors, exhausted retries, and DLQ depth.
+- [ ] Test against real RabbitMQ for normal exceptions, fatal conversions, special exceptions, missing DLX, and broker reconnects.
+- [ ] Cross-check Spring Boot/Spring AMQP/RabbitMQ versions, queue types, and dead-letter mechanics before production rollout.
 
-## 23. Tài liệu tham khảo chính thức
+## 23. Official references
 
-- [Spring AMQP — Resilience: Recovering from Errors and Broker Failures](https://docs.spring.io/spring-amqp/reference/amqp/resilience-recovering-from-errors-and-broker-failures.html): business exception, `defaultRequeueRejected`, `AmqpRejectAndDontRequeueException`, `ImmediateRequeueAmqpException`, retry/recoverer.
-- [Spring AMQP 3.2 — Resilience](https://docs.spring.io/spring-amqp/reference/3.2/amqp/resilience-recovering-from-errors-and-broker-failures.html): phiên bản 3.x có thể dùng để đối chiếu.
-- [Spring AMQP — Exception Handling](https://docs.spring.io/spring-amqp/reference/amqp/exception-handling.html): `ConditionalRejectingErrorHandler` và fatal exception strategy.
-- [Spring AMQP — Listener Container Attributes](https://docs.spring.io/spring-amqp/reference/amqp/containerAttributes.html): `defaultRequeueRejected`, `errorHandler` và các ack modes.
-- [Spring AMQP — Transactions](https://docs.spring.io/spring-amqp/reference/amqp/transactions.html): rollback nhận message và tương tác với requeue.
-- [Spring Boot — Application Properties](https://docs.spring.io/spring-boot/appendix/application-properties/index.html): các property listener simple/direct theo version.
-- [RabbitMQ — Consumer Acknowledgements and Publisher Confirms](https://www.rabbitmq.com/docs/confirms): settlement semantics, ack/nack/reject và publisher confirm.
-- [RabbitMQ — Dead Letter Exchanges](https://www.rabbitmq.com/docs/dlx): điều kiện dead-letter, cấu hình queue/policies và các hạn chế.
-- [RabbitMQ — Consumer Prefetch](https://www.rabbitmq.com/docs/consumer-prefetch): tác động của unacked deliveries tới QoS/throughput.
+- [Spring AMQP — Resilience: Recovering from Errors and Broker Failures](https://docs.spring.io/spring-amqp/reference/amqp/resilience-recovering-from-errors-and-broker-failures.html): business exceptions, `defaultRequeueRejected`, `AmqpRejectAndDontRequeueException`, `ImmediateRequeueAmqpException`, retry/recoverers.
+- [Spring AMQP 3.2 — Resilience](https://docs.spring.io/spring-amqp/reference/3.2/amqp/resilience-recovering-from-errors-and-broker-failures.html): 3.x reference for comparison.
+- [Spring AMQP — Exception Handling](https://docs.spring.io/spring-amqp/reference/amqp/exception-handling.html): `ConditionalRejectingErrorHandler` and fatal exception strategies.
+- [Spring AMQP — Listener Container Attributes](https://docs.spring.io/spring-amqp/reference/amqp/containerAttributes.html): `defaultRequeueRejected`, `errorHandler`, and ack modes.
+- [Spring AMQP — Transactions](https://docs.spring.io/spring-amqp/reference/amqp/transactions.html): message consumption rollbacks and requeue interactions.
+- [Spring Boot — Application Properties](https://docs.spring.io/spring-boot/appendix/application-properties/index.html): simple/direct listener properties by version.
+- [RabbitMQ — Consumer Acknowledgements and Publisher Confirms](https://www.rabbitmq.com/docs/confirms): settlement semantics, ack/nack/reject, and publisher confirms.
+- [RabbitMQ — Dead Letter Exchanges](https://www.rabbitmq.com/docs/dlx): dead-lettering conditions, queue/policy setup, and caveats.
+- [RabbitMQ — Consumer Prefetch](https://www.rabbitmq.com/docs/consumer-prefetch): impact of unacked deliveries on QoS and throughput.
 
-**Ghi nhớ:** Với listener AUTO, `defaultRequeueRejected=true` thường khiến exception nghiệp vụ làm **message quay lại queue**; đặt `false` thường khiến **reject không requeue** và chỉ vào DLQ khi queue có tuyến dead-letter hợp lệ. Hai exception đặc biệt có thể ghi đè lựa chọn đó, và `ConditionalRejectingErrorHandler` có thể chặn redelivery cho lỗi fatal trước khi đến listener. Để xử lý bất đồng bộ đáng tin cậy, hãy kết hợp retry có giới hạn, DLX/DLQ được kiểm chứng, acknowledgement đúng mode và consumer idempotent — không dựa vào một cờ duy nhất.
+**Key takeaway:** For an AUTO listener, `defaultRequeueRejected=true` normally makes business exceptions **return messages to the queue**; setting `false` normally triggers **reject without requeue**, reaching a DLQ only when the queue has a valid dead-letter route. Two special exceptions can override that choice, and `ConditionalRejectingErrorHandler` can stop redelivery for fatal errors before the listener even runs. For reliable asynchronous processing, combine bounded retries, verified DLX/DLQ routing, proper acknowledgement modes, and idempotent consumers—never rely on a single flag alone.

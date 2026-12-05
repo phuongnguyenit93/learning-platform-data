@@ -1,35 +1,35 @@
-# Processor cho representation
+# Processors for representations
 
-Trong Spring HATEOAS, **`RepresentationModelProcessor`** là cơ chế hậu xử lý một representation model trước khi model được chuyển thành HTTP response. Processor nhận một kiểu model cụ thể, có thể bổ sung hoặc điều chỉnh các link, rồi trả lại model đã xử lý. Cách này hữu ích khi nhiều endpoint cần cùng một quy tắc liên kết hoặc khi một link chỉ nên xuất hiện theo trạng thái tài nguyên và quyền của người gọi.
+In Spring HATEOAS, **`RepresentationModelProcessor`** is the mechanism for post-processing a representation model before it is converted into an HTTP response. A processor accepts a specific model type, can add or adjust links, and returns the processed model. This is useful when multiple endpoints need the same linking rules or when a link should only appear based on resource state and caller permissions.
 
-Ví dụ, một đơn hàng đang chờ xử lý và người dùng hiện tại có quyền hủy có thể cung cấp link `cancel`. Khi đơn hàng đã được giao hoặc người gọi không có quyền, representation không công bố link đó. Processor giúp tập trung quy tắc tạo link vào một thành phần riêng, thay vì lặp lại trong từng controller.
+For example, a pending order for which the current user has cancellation permission can provide a `cancel` link. When the order has already been shipped or the caller lacks permission, the representation omits that link. A processor helps centralize link-creation rules in a dedicated component rather than repeating them in every controller.
 
-## Processor nằm ở đâu trong quá trình tạo representation?
+## Where does a processor sit in representation creation?
 
-Một luồng xử lý thường gồm các bước:
+A typical processing flow consists of these steps:
 
-1. Controller lấy dữ liệu nghiệp vụ từ service hoặc repository.
-2. Assembler chuyển đối tượng nghiệp vụ thành `EntityModel`, `CollectionModel` hoặc một kiểu `RepresentationModel` phù hợp và gắn những link cơ bản.
-3. Spring HATEOAS tìm các `RepresentationModelProcessor` đã được đăng ký có kiểu phù hợp với model được trả về, rồi áp dụng chúng trong quá trình xử lý response.
-4. Message converter tuần tự hóa model thành representation theo media type đã chọn, ví dụ HAL JSON.
+1. The controller retrieves business data from a service or repository.
+2. An assembler converts the business object into `EntityModel`, `CollectionModel`, or an appropriate `RepresentationModel` subtype and attaches foundational links.
+3. Spring HATEOAS looks up registered `RepresentationModelProcessor` beans whose type matches the returned model, then applies them during response processing.
+4. The message converter serializes the model into a representation according to the chosen media type, such as HAL JSON.
 
-Processor làm việc với representation model đã được tạo. Nó không thay thế controller, không tự truy vấn hoặc chuyển đổi mọi domain object thành DTO, và cũng không thay thế message converter. Trách nhiệm của nó là xử lý model theo kiểu mà processor khai báo.
+A processor operates on an already-created representation model. It does not replace the controller, does not query or convert every domain object into DTOs on its own, and does not replace the message converter. Its responsibility is to process models of the type it declares.
 
-## Giao diện `RepresentationModelProcessor`
+## The `RepresentationModelProcessor` interface
 
-Giao diện có dạng tổng quát `RepresentationModelProcessor<T extends RepresentationModel<?>>`. Kiểu `T` xác định loại representation model mà processor nhận và trả về. Phương thức chính là:
+The interface has the general form `RepresentationModelProcessor<T extends RepresentationModel<?>>`. The type `T` specifies the representation model type that the processor accepts and returns. Its primary method is:
 
 ```java
 T process(T model);
 ```
 
-Processor có thể thêm link vào model rồi trả lại chính model đó, hoặc tạo và trả về một model đã điều chỉnh. Trong ứng dụng Spring, processor thường được đăng ký như một bean, ví dụ với `@Component`, để hạ tầng Spring HATEOAS có thể phát hiện và áp dụng.
+A processor can add links to the model and return the same instance, or create and return an adjusted model. In a Spring application, a processor is typically registered as a bean, for instance with `@Component`, so Spring HATEOAS infrastructure can discover and apply it.
 
-Một điểm quan trọng là kiểu generic phải khớp với model mà endpoint thực sự trả về. Nếu endpoint trả `EntityModel<OrderRepresentation>`, một processor khai báo cho `EntityModel<CustomerRepresentation>` sẽ không xử lý model đơn hàng đó. Hãy chọn kiểu rõ ràng và giữ hợp đồng giữa controller, assembler và processor nhất quán.
+An important point is that the generic type must match the model the endpoint actually returns. If an endpoint returns `EntityModel<OrderRepresentation>`, a processor declared for `EntityModel<CustomerRepresentation>` will not process that order model. Choose explicit types and keep the contract consistent across controllers, assemblers, and processors.
 
-## Ví dụ: thêm link hủy đơn hàng theo điều kiện
+## Example: conditionally adding an order cancellation link
 
-Giả sử API dùng DTO sau làm nội dung của representation:
+Suppose the API uses the following DTO as representation content:
 
 ```java
 import java.math.BigDecimal;
@@ -41,7 +41,7 @@ public record OrderRepresentation(
 ) {}
 ```
 
-Controller cung cấp endpoint chi tiết và endpoint hủy:
+The controller exposes a detail endpoint and a cancel endpoint:
 
 ```java
 @RestController
@@ -75,7 +75,7 @@ class OrderController {
 }
 ```
 
-`orderQueryService` và `orderCommandService` đại diện cho các thành phần nghiệp vụ của ứng dụng. Link hủy được tạo trong processor:
+`orderQueryService` and `orderCommandService` represent the application's business components. The cancel link is created in the processor:
 
 ```java
 import static org.springframework.hateoas.server.mvc.WebMvcLinkBuilder.linkTo;
@@ -114,9 +114,9 @@ class OrderActionProcessor implements
 }
 ```
 
-`OrderActionPolicy.canCancel(id)` là chính sách của ứng dụng, cần xác định liệu đơn hàng còn ở trạng thái cho phép hủy và người gọi hiện tại có quyền thực hiện hành động đó hay không. Processor chỉ công bố link khi chính sách trả về `true`. Link được tạo bằng `methodOn(...)` nên URI được suy ra từ mapping của controller, giảm việc ghép chuỗi URL thủ công.
+`OrderActionPolicy.canCancel(id)` is an application policy that determines whether the order is still in a cancellable state and whether the current caller has permission to perform that action. The processor advertises the link only when the policy returns `true`. The link is built with `methodOn(...)` so the URI is derived from the controller mapping, reducing manual URL string concatenation.
 
-Khi response được tuần tự hóa thành HAL JSON, một đơn hàng đủ điều kiện có thể có cấu trúc như sau:
+When the response is serialized as HAL JSON, an eligible order may have a structure like this:
 
 ```json
 {
@@ -134,25 +134,25 @@ Khi response được tuần tự hóa thành HAL JSON, một đơn hàng đủ 
 }
 ```
 
-Nếu chính sách từ chối thao tác, link `cancel` không xuất hiện. Client có thể kiểm tra relation `cancel` để quyết định có hiển thị nút hủy hay không; client không cần tự suy luận từ chuỗi trạng thái hoặc tự tạo endpoint.
+If the policy denies the operation, the `cancel` link does not appear. The client can check the `cancel` relation to decide whether to show a cancel button; the client does not need to infer it from the status string or construct the endpoint URL itself.
 
-## Processor và assembler khác nhau thế nào?
+## How do processors and assemblers differ?
 
-Hai thành phần đều có thể thêm link nhưng phục vụ các điểm khác nhau trong quá trình xây representation:
+Both components can add links, yet they serve different points in the representation-building process:
 
-| Thành phần | Đầu vào | Trách nhiệm phù hợp |
+| Component | Input | Appropriate responsibility |
 | --- | --- | --- |
-| Controller | HTTP request và tham số route | Điều phối use case, gọi service và trả model. |
-| `RepresentationModelAssembler` | Domain object hoặc DTO nguồn | Tạo representation model, ánh xạ dữ liệu và các link gắn với tài nguyên. |
-| `RepresentationModelProcessor` | Representation model đã được tạo | Hậu xử lý một kiểu model, bổ sung quy tắc link dùng chung hoặc có điều kiện. |
+| Controller | HTTP request and route parameters | Orchestrate use cases, call services, and return models. |
+| `RepresentationModelAssembler` | Source domain object or DTO | Create representation models, map data, and attach resource-specific links. |
+| `RepresentationModelProcessor` | Already-created representation model | Post-process a model type, applying shared or conditional link rules. |
 
-Ví dụ, assembler của đơn hàng có thể luôn thêm `self`, `orders` và `customer`. Processor có thể bổ sung `cancel` khi trạng thái và quyền hiện tại cho phép. Nếu một link chỉ thuộc về một endpoint hoặc một cách biểu diễn riêng, đặt nó trong assembler thường dễ theo dõi hơn. Nếu một quy tắc cần áp dụng nhất quán cho mọi model cùng kiểu, processor có thể là lựa chọn phù hợp.
+For example, an order assembler might always add `self`, `orders`, and `customer`. A processor might add `cancel` when the current state and permissions allow. If a link belongs only to one endpoint or one specific representation, placing it in the assembler is usually easier to follow. If a rule needs to apply consistently across all models of the same type, a processor can be a good fit.
 
-Không nên để cả assembler lẫn processor cùng chịu trách nhiệm thêm một relation giống nhau. Hãy xác định một nơi sở hữu mỗi quy tắc link để tránh liên kết trùng lặp và hành vi khó dự đoán.
+Do not make both an assembler and a processor responsible for adding the exact same relation. Assign a single owner for each link rule to avoid duplicate links and unpredictable behavior.
 
-## Dùng processor cho collection hoặc nhiều loại model
+## Using processors for collections or multiple model types
 
-Processor có thể khai báo cho kiểu model khác, chẳng hạn một collection:
+A processor can be declared for other model types, such as a collection:
 
 ```java
 import static org.springframework.hateoas.server.mvc.WebMvcLinkBuilder.linkTo;
@@ -178,21 +178,21 @@ class OrderCollectionProcessor implements
 }
 ```
 
-Ví dụ giả định `OrderController.all()` trả về đúng kiểu collection được khai báo. Processor này bổ sung link `self` cho collection. Trong ứng dụng thực tế, nếu assembler đã thêm link đó thì không cần thêm lần nữa; ví dụ chỉ minh họa việc chọn kiểu model cho processor.
+The example assumes `OrderController.all()` returns the exact declared collection type. This processor adds the `self` link for the collection. In a real application, if the assembler already adds that link, do not add it again; the example simply illustrates choosing the model type for a processor.
 
-Có thể đăng ký nhiều processor cho các loại model khác nhau. Hãy giữ mỗi processor tập trung vào một quy tắc dễ hiểu, tránh tạo một processor tổng quát chứa quá nhiều nhánh điều kiện theo nhiều loại tài nguyên.
+Multiple processors can be registered for different model types. Keep each processor focused on one easy-to-understand rule, and avoid creating a catch-all processor with too many conditional branches across unrelated resource types.
 
-## Link, affordance và giới hạn của processor
+## Links, affordances, and processor boundaries
 
-Một link như `cancel` cho client biết có đường dẫn mang quan hệ hủy đơn. Tuy nhiên, link đơn thuần không nhất thiết mô tả đầy đủ HTTP method, các trường request body hoặc kiểu dữ liệu đầu vào. Nếu client cần biết chi tiết tương tác, Spring HATEOAS hỗ trợ gắn affordance với link và biểu diễn chúng qua media type có khả năng thể hiện affordance.
+A link such as `cancel` tells the client there is a path with an order-cancellation relation. However, a plain link does not necessarily describe the full HTTP method, request body fields, or input data types. If clients need interaction details, Spring HATEOAS supports attaching affordances to links and rendering them via media types capable of representing affordances.
 
-Processor có thể bổ sung link hoặc affordance nếu đó là quy tắc hậu xử lý của model. Dù vậy, việc link xuất hiện hay vắng mặt chỉ là tín hiệu điều hướng cho client. Server vẫn phải xác thực, phân quyền và kiểm tra trạng thái nghiệp vụ ở endpoint khi nhận request. Người dùng có thể gọi trực tiếp URI hủy dù link không xuất hiện, vì vậy không được dùng việc ẩn link như một biện pháp bảo mật.
+A processor can add links or affordances if that belongs to model post-processing rules. Even so, whether a link appears or is absent is only a navigation signal for the client. The server must still authenticate, authorize, and check business state at the endpoint when a request arrives. Users can call the cancel URI directly even if the link is absent, so hiding a link must never be used as a security measure.
 
-Processor cũng không nên thực hiện nghiệp vụ làm thay đổi dữ liệu. Phương thức `process` nên tập trung vào representation và link; thao tác ghi dữ liệu thuộc command service được gọi từ endpoint tương ứng. Nếu processor cần quyết định link theo trạng thái hoặc quyền, hãy dựa vào một policy/service có trách nhiệm rõ ràng và cân nhắc chi phí truy vấn để tránh phát sinh nhiều truy vấn cho collection lớn.
+Processors should also not execute business logic that mutates data. The `process` method should focus on the representation and links; write operations belong in command services called from the corresponding endpoint. If a processor needs to decide links based on state or permissions, rely on a policy/service with clear responsibilities and watch query costs to avoid triggering excessive queries for large collections.
 
-## Kiểm thử processor qua HTTP response
+## Testing processors through HTTP responses
 
-Nên kiểm thử response cuối cùng để xác nhận processor thực sự được đăng ký và link được tuần tự hóa đúng. Ví dụ với MockMvc và HAL JSON:
+You should test the final response to confirm that the processor is actually registered and links are serialized properly. Example with MockMvc and HAL JSON:
 
 ```java
 mockMvc.perform(get("/orders/42")
@@ -201,7 +201,7 @@ mockMvc.perform(get("/orders/42")
     .andExpect(jsonPath("$._links.cancel.href").exists());
 ```
 
-Với trường hợp không được phép hủy, kiểm tra relation không được công bố:
+For a case where cancellation is not permitted, verify that the relation is not advertised:
 
 ```java
 mockMvc.perform(get("/orders/43")
@@ -210,14 +210,14 @@ mockMvc.perform(get("/orders/43")
     .andExpect(jsonPath("$._links.cancel").doesNotExist());
 ```
 
-Các đoạn kiểm thử giả định `MockMvc`, `MediaTypes.HAL_JSON`, `jsonPath` và dữ liệu kiểm thử đã được cấu hình. Nên kiểm tra ít nhất các tình huống: trạng thái cho phép và người dùng có quyền; trạng thái không cho phép; người dùng thiếu quyền; model không có nội dung nếu ứng dụng cho phép trường hợp đó; và URI link được tạo đúng theo mapping. Nếu processor phụ thuộc vào người dùng hiện tại, thiết lập security context tương ứng trong từng test.
+These test snippets assume `MockMvc`, `MediaTypes.HAL_JSON`, `jsonPath`, and test data are configured. At a minimum, test these scenarios: permitted state and authorized user; disallowed state; user lacking permission; a model without content if the application allows that case; and link URIs generated accurately from mappings. If the processor depends on the current user, configure the corresponding security context in each test.
 
-## Những lỗi thiết kế thường gặp
+## Common design mistakes
 
-- **Khai báo sai kiểu generic:** processor không được áp dụng cho model endpoint trả về. Đối chiếu kiểu trả về thực tế của controller với kiểu processor.
-- **Đặt mọi logic vào processor:** processor trở thành nơi tập trung nghiệp vụ, truy vấn và điều phối. Giữ nghiệp vụ trong service hoặc policy, chỉ để processor quyết định cách biểu diễn.
-- **Thêm link lặp:** assembler và processor cùng tạo một relation. Chỉ định rõ thành phần chịu trách nhiệm cho từng link.
-- **Tưởng link là bảo mật:** client vẫn có thể tự gửi request. Endpoint phải kiểm tra quyền và trạng thái độc lập.
-- **Không kiểm thử response cuối:** unit test gọi trực tiếp `process()` không xác nhận cấu hình Spring, thứ tự xử lý hoặc serialization. Bổ sung integration test qua HTTP khi cần xác nhận hợp đồng.
+- **Declaring the wrong generic type:** the processor is not applied to the model returned by the endpoint. Match the controller's actual return type with the processor's type.
+- **Putting all logic into the processor:** the processor becomes the center of business logic, queries, and orchestration. Keep business logic in services or policies, and let the processor decide only presentation details.
+- **Adding duplicate links:** both the assembler and processor create the same relation. Assign a clear owner for each link.
+- **Treating links as security:** clients can still send requests on their own. Endpoints must validate permissions and state independently.
+- **Not testing the final response:** unit tests calling `process()` directly do not verify Spring wiring, processing order, or serialization. Add HTTP integration tests when verifying the contract.
 
-`RepresentationModelProcessor` phù hợp khi cần hậu xử lý representation theo một quy tắc có thể tái sử dụng. Kết hợp assembler để tạo model ban đầu, processor để bổ sung link theo chính sách và integration test để kiểm tra response giúp API Spring HATEOAS giữ được các quan hệ hypermedia nhất quán khi số lượng endpoint tăng lên.
+`RepresentationModelProcessor` is a good fit when representations need post-processing with a reusable rule. Combining assemblers for initial model creation, processors for policy-driven link additions, and integration tests to verify responses helps Spring HATEOAS APIs keep hypermedia relations consistent as the number of endpoints grows.

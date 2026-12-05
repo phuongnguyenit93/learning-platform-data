@@ -1,21 +1,21 @@
-# Delayed-message exchange plugin khi được hỗ trợ và cài đặt
+# Delayed-message exchange plugin when supported and installed
 
-## 1. Vì sao cần delayed-message exchange?
+## 1. Why use a delayed-message exchange?
 
-Trong hệ thống dùng **Spring AMQP và RabbitMQ**, có những thông điệp phải được xử lý **sau một khoảng thời gian** thay vì ngay khi phát sinh: nhắc thanh toán sau 15 phút, gửi thông báo sau vài giây để hệ thống khác kịp đồng bộ, hoặc kiểm tra lại trạng thái đơn hàng sau một khoảng chờ.
+In systems using **Spring AMQP and RabbitMQ**, certain messages must be processed **after a waiting period** rather than immediately upon emission: sending a payment reminder after 15 minutes, dispatching a notification after a few seconds so another system can synchronize, or rechecking order status after a delay.
 
-RabbitMQ thông thường chuyển message từ exchange tới queue theo binding ngay lúc publish. **RabbitMQ Delayed Message Exchange plugin** bổ sung loại exchange **x-delayed-message**: producer gửi message kèm header **x-delay** (đơn vị mili giây); exchange giữ message trong khoảng chờ, rồi mới định tuyến tới queue bằng routing key và các binding hiện có.
+Standard RabbitMQ routes messages from an exchange to queues via bindings immediately upon publish. The **RabbitMQ Delayed Message Exchange plugin** adds an **x-delayed-message** exchange type: the producer sends a message with an **x-delay** header (in milliseconds); the exchange holds the message for that duration, then routes it to queues using its routing key and existing bindings.
 
-Plugin này là **tính năng tùy chọn của broker**. Mã Spring AMQP sử dụng delayed exchange chỉ chạy được khi phiên bản RabbitMQ tương thích với plugin và plugin đã được cài, bật trên những node cần thiết. Vì thế, quyết định kiến trúc phải bao gồm cả **phương án khi plugin không được hỗ trợ**.
+This plugin is an **optional broker feature**. Spring AMQP code using a delayed exchange only works when your RabbitMQ version matches the plugin and the plugin is installed and enabled on the required nodes. Architectural decisions must therefore include a **fallback plan when the plugin is unsupported**.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích khác biệt giữa trì hoãn bằng delayed exchange và trì hoãn bằng TTL + dead-letter exchange (DLX).
-- Kiểm tra điều kiện triển khai plugin, khai báo exchange/queue/binding bằng Spring AMQP và đặt độ trễ khi gửi bằng RabbitTemplate.
-- Phân biệt việc message được broker nhận, hết thời gian chờ, được định tuyến và thực sự được consumer xử lý.
-- Thiết kế retry, dead-letter, quan sát và phương án dự phòng phù hợp.
+- Explain the difference between delaying with a delayed exchange and delaying with TTL + dead-letter exchange (DLX).
+- Check plugin deployment prerequisites, declare exchanges/queues/bindings with Spring AMQP, and set delays when sending via `RabbitTemplate`.
+- Distinguish between broker receipt, delay expiration, routing, and actual consumer processing.
+- Design suitable retries, dead-lettering, observability, and fallback strategies.
 
-## 2. Cơ chế hoạt động
+## 2. How it works
 
 ~~~text
 Spring Boot / RabbitTemplate
@@ -25,73 +25,73 @@ Spring Boot / RabbitTemplate
          | headers["x-delay"] = 15 * 60 * 1000
          v
 RabbitMQ exchange: type = x-delayed-message
-         |  tạm giữ message theo thời gian x-delay
-         |  (chưa nằm trong queue đích)
+         |  holds message for x-delay duration
+         |  (not yet in target queue)
          v
-Hết thời gian chờ -> định tuyến theo x-delayed-type và binding
+Wait ends -> routes per x-delayed-type and bindings
          |
          v
 Queue: orders.reminder.q
          |
          v
-@RabbitListener -> kiểm tra trạng thái đơn -> xử lý -> ACK
+@RabbitListener -> check order status -> process -> ACK
 ~~~
 
-Một delayed exchange cần hai thông tin khác nhau:
+A delayed exchange needs two distinct pieces of information:
 
-| Thành phần | Ý nghĩa |
+| Component | Meaning |
 | --- | --- |
-| Exchange type = **x-delayed-message** | Kích hoạt khả năng trì hoãn của plugin. |
-| Exchange argument **x-delayed-type = direct** | Sau khi hết thời gian chờ, định tuyến như direct exchange. Có thể dùng kiểu định tuyến thích hợp khác mà plugin hỗ trợ, chẳng hạn topic. |
-| Message header **x-delay = 900000** | Trì hoãn khoảng 900.000 ms, tương đương 15 phút, tính từ khi broker nhận và xử lý message. |
-| Routing key **reminder** | Chỉ ra queue đích theo binding tại thời điểm message được định tuyến. |
+| Exchange type = **x-delayed-message** | Enables the plugin's delay capability. |
+| Exchange argument **x-delayed-type = direct** | Once the delay elapses, routes like a direct exchange. Any other supported exchange type, such as `topic`, may be used. |
+| Message header **x-delay = 900000** | Delays ~900,000 ms (15 minutes) from when the broker receives and handles the message. |
+| Routing key **reminder** | Identifies the target queue via bindings at the moment the message is routed. |
 
-Ví dụ: ứng dụng gửi nhắc thanh toán lúc **10:00** với x-delay = 900000. Khoảng **10:15**, plugin đưa message qua bước routing, sau đó consumer mới có thể lấy message từ queue. **10:15 không phải cam kết consumer bắt đầu đúng thời điểm đó**: broker, queue, tải xử lý, lịch chạy consumer và network đều có thể làm thời điểm thực tế muộn hơn.
+Example: the app schedules a payment reminder at **10:00** with `x-delay = 900000`. Around **10:15**, the plugin forwards the message through routing, and only then can the consumer pull it from the queue. **10:15 is not a guarantee that the consumer starts right on time**: the broker, queue, load, consumer scheduling, and network can all push the actual time later.
 
-**Đừng nhầm delayed exchange với DLX.** Delayed exchange trì hoãn việc định tuyến **ban đầu**. Dead-letter exchange nhận message bị từ chối, hết TTL, vượt giới hạn độ dài queue hoặc gặp một số tình huống dead-letter khác. Một hệ thống có thể dùng cả hai: delayed exchange để hẹn xử lý, còn DLX để tách message xử lý thất bại.
+**Do not confuse a delayed exchange with a DLX.** A delayed exchange delays **initial** routing. A dead-letter exchange receives messages that were rejected, exceeded TTL, hit queue length limits, or triggered other dead-letter conditions. A system can use both: a delayed exchange for scheduled work, and a DLX to isolate failed messages.
 
-## 3. Điều kiện sử dụng và cài plugin
+## 3. Prerequisites and installing the plugin
 
-### 3.1. Kiểm tra trước khi chọn chiến lược
+### 3.1. Checks before choosing this strategy
 
-Việc có dùng plugin hay không phải được xác nhận ở **môi trường RabbitMQ thực tế** (dev, staging và production):
+Plugin availability must be verified in your **actual RabbitMQ environments** (dev, staging, and production):
 
-1. Xác định **phiên bản RabbitMQ** và tải **bản phát hành plugin tương thích chính xác** với phiên bản đó, theo tài liệu phát hành của RabbitMQ/plugin. Không mặc định mọi RabbitMQ image đều tích hợp plugin.
-2. Đưa tệp plugin **.ez** vào đường dẫn plugins của RabbitMQ nếu bản triển khai chưa có sẵn. Với container, đóng gói vào image hoặc mount một cách ổn định để lần khởi động sau không mất plugin.
-3. Bật plugin trên node tương ứng. Với cluster, kiểm tra cấu hình trên từng node có thể phục vụ exchange này và kiểm thử cả tình huống chuyển node.
-4. Xác nhận plugin đã bật, thử khai báo một exchange kiểu x-delayed-message, và kiểm thử độ trễ thực tế trước khi bật tính năng ở ứng dụng.
+1. Check the **RabbitMQ version** and download the **exact compatible plugin release** per RabbitMQ/plugin release notes. Never assume every RabbitMQ image includes the plugin.
+2. Place the **.ez** plugin file into RabbitMQ's plugins directory if not already bundled. For containers, bake it into the image or mount it reliably so restarts do not lose the plugin.
+3. Enable the plugin on the relevant nodes. In a cluster, verify configuration on every node that may serve this exchange and test node failover.
+4. Verify the plugin is enabled, test declaring an `x-delayed-message` exchange, and measure actual delay behavior before turning the feature on in applications.
 
-Các lệnh thực hiện **trên máy/container RabbitMQ**, sau khi đã cài tệp plugin tương thích:
+Commands run **on the RabbitMQ host/container** after installing the compatible plugin file:
 
 ~~~bash
 rabbitmq-plugins enable rabbitmq_delayed_message_exchange
 rabbitmq-plugins list -e
 
-# Sau khi ứng dụng khai báo exchange, kiểm tra type và arguments:
+# After the application declares the exchange, inspect type and arguments:
 rabbitmqctl list_exchanges name type arguments
 ~~~
 
-Tên plugin là **rabbitmq_delayed_message_exchange**; tên loại exchange mà plugin cung cấp là **x-delayed-message**. Hai tên này không thay thế cho nhau.
+The plugin name is **rabbitmq_delayed_message_exchange**; the exchange type it provides is **x-delayed-message**. These two names are not interchangeable.
 
-Nếu RabbitMQ báo không nhận ra loại exchange **x-delayed-message**, cần kiểm tra plugin/version/node. Nếu exchange cùng tên đã tồn tại với **type khác**, RabbitMQ cũng không cho khai báo lại với type mới: hãy lập kế hoạch đổi tên hoặc chuyển topology và producer/consumer phù hợp, không sửa cấu hình cũ một cách tùy tiện.
+If RabbitMQ reports an unrecognized exchange type **x-delayed-message**, check the plugin, version, and nodes. If an exchange with the same name already exists with a **different type**, RabbitMQ will also refuse redeclaration with the new type: plan a rename or topology/producer/consumer migration rather than mutating old config ad hoc.
 
-### 3.2. Cấu hình tối thiểu phía ứng dụng
+### 3.2. Minimal application-side setup
 
-Ví dụ dưới đây dùng Spring Boot với dependency **spring-boot-starter-amqp** và một RabbitMQ broker đã bật plugin. Phần cấu hình kết nối (host, port, username, password, TLS...) được quản lý qua cấu hình ứng dụng như các dịch vụ Spring AMQP khác.
+The example below uses Spring Boot with **spring-boot-starter-amqp** and a RabbitMQ broker with the plugin enabled. Connection details (host, port, username, password, TLS, etc.) are configured in application settings like any other Spring AMQP service.
 
 ~~~xml
-<!-- Maven: đặt trong <dependencies> -->
+<!-- Maven: place inside <dependencies> -->
 <dependency>
     <groupId>org.springframework.boot</groupId>
     <artifactId>spring-boot-starter-amqp</artifactId>
 </dependency>
 ~~~
 
-Lưu ý: thêm starter chỉ cung cấp thư viện Spring AMQP; **nó không tự cài RabbitMQ plugin** lên broker.
+Note: adding the starter only provides the Spring AMQP library; **it does not install the RabbitMQ plugin** onto the broker.
 
-## 4. Khai báo delayed exchange bằng Spring AMQP
+## 4. Declaring a delayed exchange with Spring AMQP
 
-Spring AMQP hỗ trợ đánh dấu một exchange là **delayed**. Khi **RabbitAdmin** khai báo exchange đó, nó sử dụng loại broker **x-delayed-message** cùng argument **x-delayed-type** tương ứng. Ví dụ dưới dùng hành vi định tuyến **direct**:
+Spring AMQP supports marking an exchange as **delayed**. When **RabbitAdmin** declares it, it uses broker type **x-delayed-message** along with the corresponding **x-delayed-type** argument. The example below uses **direct** routing behavior:
 
 ~~~java
 import org.springframework.amqp.core.Binding;
@@ -132,15 +132,15 @@ public class ReminderAmqpConfig {
 }
 ~~~
 
-Ở phía Java, bean có kiểu **DirectExchange** vì ứng dụng muốn routing theo routing key. Trên broker, khi dùng khai báo delayed của Spring AMQP, exchange tương ứng có **type x-delayed-message** và argument **x-delayed-type = direct**. Queue và binding vẫn được khai báo theo cách thông thường.
+On the Java side, the bean has type **DirectExchange** because the app wants routing-key-based delivery. On the broker, when declared with Spring AMQP's delayed flag, the exchange has **type x-delayed-message** and argument **x-delayed-type = direct**. The queue and binding are declared normally.
 
-Ví dụ khai báo thủ công trực tiếp qua RabbitMQ API cũng có thể dùng exchange type **x-delayed-message** và argument **x-delayed-type**. Trong Spring AMQP, cách dùng **ExchangeBuilder...delayed()** giúp giữ lại kiểu exchange quen thuộc và cách bind tương ứng.
+Manual declaration via the RabbitMQ API can likewise specify exchange type **x-delayed-message** and argument **x-delayed-type**. In Spring AMQP, using **ExchangeBuilder...delayed()** preserves familiar exchange types and binding syntax.
 
-**Lưu ý khi khởi động:** nếu plugin chưa bật, việc tự động khai báo exchange có thể thất bại. Không nên âm thầm bỏ qua lỗi rồi coi message đã được trì hoãn; ứng dụng cần chuyển sang cấu hình dự phòng đã được thiết kế, hoặc báo lỗi cấu hình rõ ràng.
+**Startup note:** if the plugin is not enabled, auto-declaring the exchange can fail. Never silently ignore that error and assume messages are being delayed; either switch to a designed fallback topology or fail fast with a clear configuration error.
 
-## 5. Gửi message có độ trễ với RabbitTemplate
+## 5. Sending delayed messages with RabbitTemplate
 
-**MessagePostProcessor** cho phép gắn độ trễ riêng lên từng message. Trong Spring AMQP, gọi **MessageProperties.setDelay(int)** để đặt x-delay. Mẫu bên dưới dùng payload String để tập trung vào cơ chế trì hoãn; nếu chuyển sang DTO JSON, cần cấu hình message converter và hợp đồng dữ liệu phù hợp.
+**MessagePostProcessor** lets you attach a custom delay to each message. In Spring AMQP, call **MessageProperties.setDelay(int)** to set `x-delay`. The sample below uses a String payload to focus on the delay mechanism; if switching to JSON DTOs, configure a matching message converter and data contract.
 
 ~~~java
 import java.time.Duration;
@@ -179,7 +179,7 @@ public class ReminderPublisher {
 }
 ~~~
 
-Ví dụ gọi từ business logic:
+Calling from business logic:
 
 ~~~java
 reminderPublisher.schedulePaymentReminder(
@@ -188,15 +188,15 @@ reminderPublisher.schedulePaymentReminder(
 );
 ~~~
 
-Hai message gửi cùng routing key nhưng lần lượt có độ trễ 5 giây và 15 phút sẽ có thời điểm được đưa vào queue khác nhau; không phải tạo một queue riêng cho mỗi thời gian chờ.
+Two messages sent with the same routing key but delays of 5 seconds and 15 minutes will enter the queue at different times; you do not need a separate queue per delay duration.
 
-Trong ví dụ trên, **int** của API setDelay giới hạn giá trị có thể truyền qua phương thức này (tối đa khoảng 24,8 ngày). Giới hạn của plugin/broker và các bảo đảm lưu trữ còn phụ thuộc phiên bản triển khai; tránh dùng delayed exchange như bộ lập lịch dài hạn, nhất là khi cần thời điểm thực thi nghiêm ngặt hoặc khả năng hủy lịch.
+In the snippet above, the **int** parameter of `setDelay` caps values passed through this method (up to roughly 24.8 days). Plugin/broker limits and storage guarantees also depend on the deployment version; avoid using a delayed exchange as a long-term scheduler, especially when strict execution times or schedule cancellation are required.
 
-Độ bền exchange, queue và cờ persistent của message hữu ích cho tính tin cậy, nhưng **không thay thế việc kiểm thử khả năng khôi phục message đang chờ của chính plugin** khi node restart, failover hoặc nâng cấp.
+Exchange/queue durability and persistent delivery mode help reliability, yet **they do not replace testing how the plugin itself recovers pending delayed messages** across node restarts, failovers, or upgrades.
 
-## 6. Nhận message và xử lý nghiệp vụ an toàn
+## 6. Receiving messages and safe business handling
 
-Consumer chỉ nhận message **sau khi nó đã được chuyển vào queue**:
+The consumer only receives a message **after it has been routed into the queue**:
 
 ~~~java
 import org.springframework.amqp.rabbit.annotation.RabbitListener;
@@ -212,8 +212,8 @@ public class PaymentReminderListener {
 
     @RabbitListener(queues = ReminderAmqpConfig.QUEUE)
     public void onReminder(String orderId) {
-        // Ví dụ nghiệp vụ: chỉ nhắc nếu đơn vẫn chưa thanh toán.
-        // OrderService là thành phần nghiệp vụ do ứng dụng cung cấp.
+        // Business example: only remind if the order is still unpaid.
+        // OrderService is an application-provided business component.
         if (orderService.isUnpaid(orderId)) {
             orderService.sendReminderOnce(orderId);
         }
@@ -221,41 +221,41 @@ public class PaymentReminderListener {
 }
 ~~~
 
-Ở đây, **OrderService** là interface/dịch vụ nghiệp vụ minh họa, không phải lớp có sẵn của Spring. Hàm **sendReminderOnce** cần bảo đảm idempotency, ví dụ lưu dấu đã gửi theo khóa gồm mã đơn và loại nhắc. Nếu đơn đã thanh toán trong 15 phút chờ, listener kiểm tra trạng thái mới và bỏ qua message.
+Here **OrderService** is an illustrative business interface/service, not a built-in Spring class. **sendReminderOnce** must ensure idempotency, for example by recording sent markers keyed by order ID and reminder type. If the order was paid during the 15-minute wait, the listener checks the latest state and skips the message.
 
-Các điểm thiết kế cần nhớ:
+Key design points:
 
-- **ACK không đồng nghĩa publish thành công:** publisher confirm chỉ liên quan việc broker nhận/xử lý publish theo cơ chế xác nhận được cấu hình; consumer ACK xác nhận xử lý tại phía consumer. Không có một tín hiệu duy nhất bao phủ cả vòng đời.
-- **Idempotency:** RabbitMQ và retry có thể dẫn tới xử lý lại. Không gửi email/trừ tiền/lập hóa đơn hai lần chỉ vì message được phát lại.
-- **Retry có giới hạn và DLQ:** xử lý lỗi tạm thời bằng retry/backoff phù hợp; khi vượt ngưỡng, đưa message sang dead-letter queue để kiểm tra. Tránh requeue vô hạn gây vòng lặp tiêu thụ CPU.
-- **Không có thao tác hủy lịch tổng quát theo message trong plugin:** khi cần hủy tác vụ đã hẹn, dùng trạng thái nghiệp vụ hoặc bảng lịch tác vụ để quyết định bỏ qua lúc consumer nhận.
+- **ACK does not mean publish succeeded:** publisher confirms only cover broker receipt/handling of the publish per confirm config; consumer ACK confirms processing on the consumer side. No single signal covers the whole lifecycle.
+- **Idempotency:** RabbitMQ and retries can cause redelivery. Never send duplicate emails, charge twice, or issue duplicate invoices just because a message is redelivered.
+- **Bounded retry and DLQ:** handle transient errors with appropriate retry/backoff; once thresholds are exceeded, send messages to a dead-letter queue for inspection. Avoid infinite requeues that spin CPU.
+- **No generic per-message cancellation inside the plugin:** when a scheduled task needs cancellation, check business state or a schedule table to skip execution when the consumer receives the message.
 
-Nếu consumer ném exception, cách ACK/NACK/requeue thực tế phụ thuộc cấu hình listener container và retry của ứng dụng. Không nên mặc định mọi exception đều tự chuyển vào DLQ: muốn dead-letter cần khai báo DLX và đặt chính sách từ chối/retry thích hợp.
+If the consumer throws an exception, actual ACK/NACK/requeue behavior depends on the listener container and retry configuration. Do not assume every exception automatically enters a DLQ: dead-lettering requires declaring a DLX and configuring appropriate rejection/retry policies.
 
-## 7. Kiểm chứng hành vi và quan sát hệ thống
+## 7. Verifying behavior and observing the system
 
-Một cách thử nghiệm nhanh trên môi trường đã cài plugin:
+A quick verification test in an environment with the plugin installed:
 
-1. Khởi động ứng dụng, xác minh RabbitMQ đã có exchange **orders.reminder.delayed**, queue **orders.reminder.q** và binding với routing key **reminder**.
-2. Gửi message A với delay = **10.000 ms** và ghi log thời điểm publish, ví dụ **10:00:00**.
-3. Kiểm tra queue đích ngay sau publish: message A thường **chưa xuất hiện trong queue** do còn đang chờ ở exchange/plugin.
-4. Quan sát listener: message chỉ sẵn sàng xử lý sau khoảng **10 giây**; log thời điểm nhận và độ lệch so với hạn dự kiến.
-5. Thử delay khác nhau (1 giây và 10 giây), nhiều message, consumer tạm dừng, publish khi thiếu binding, rồi kiểm thử retry/DLQ, restart/failover theo chính sách vận hành.
+1. Start the application and verify RabbitMQ has exchange **orders.reminder.delayed**, queue **orders.reminder.q**, and the binding for routing key **reminder**.
+2. Send message A with delay = **10,000 ms** and log the publish timestamp, e.g., **10:00:00**.
+3. Check the target queue right after publishing: message A typically **does not appear in the queue yet** because it is held inside the exchange/plugin.
+4. Watch the listener: the message becomes ready only after about **10 seconds**; log the receive timestamp and drift against the expected due time.
+5. Test varying delays (1s and 10s), multiple messages, paused consumers, publishing with a missing binding, and then test retry/DLQ and restart/failover per operational policy.
 
-Một số phiên bản/đường xử lý của plugin có thể chuyển header **x-delay** thành giá trị âm khi message được giao, biểu thị rằng độ trễ đã được áp dụng. Spring AMQP cũng có thể bộc lộ metadata độ trễ nhận được qua **receivedDelay** tùy phiên bản. **Đừng dựa vào header này như đồng hồ chính xác**; hãy chủ động ghi các trường nghiệp vụ như **eventId**, **scheduledAt** và **notBefore** nếu cần đo độ trễ thực tế.
+Some versions/paths of the plugin negate the **x-delay** header when delivering the message, indicating the delay was applied. Spring AMQP may also expose received delay metadata via **receivedDelay** depending on version. **Do not rely on this header as an exact clock**; explicitly record business fields such as **eventId**, **scheduledAt**, and **notBefore** if you need to measure actual latency.
 
-Nên theo dõi ít nhất: số message producer gửi thành công/thất bại; lỗi khai báo exchange; độ trễ giữa **notBefore** và thời điểm consumer bắt đầu; số lần xử lý lại; số message ở DLQ; tình trạng node/plugin và khả năng khôi phục sau sự cố. **Queue depth của queue đích không đại diện cho số message còn đang chờ trong delayed exchange**.
+Monitor at least: producer publish successes/failures; exchange declaration errors; latency between **notBefore** and consumer start; redelivery/retry counts; DLQ depth; node/plugin health; and recovery after failure. **Target queue depth does not reflect messages currently waiting inside the delayed exchange**.
 
-Lưu ý thêm: binding được áp dụng khi plugin định tuyến message sau khoảng chờ. Việc thay đổi hoặc xóa binding/queue trong lúc message đang chờ có thể khiến kết quả định tuyến khác dự kiến. Cần kiểm thử trường hợp không còn đường định tuyến; tránh dựa vào publisher return tại thời điểm gửi ban đầu để phát hiện mọi trường hợp này.
+Additional note: bindings are evaluated when the plugin routes the message after the wait expires. Changing or deleting a binding/queue while messages are waiting can change routing outcomes unexpectedly. Test missing-route scenarios; do not rely solely on initial publisher returns to catch every unroutable case after delay.
 
-## 8. Khi không thể cài plugin: TTL kết hợp DLX
+## 8. When you cannot install the plugin: TTL combined with DLX
 
-Nếu tổ chức không cho cài plugin, phiên bản RabbitMQ không tương thích hoặc chính sách vận hành yêu cầu chỉ dùng tính năng broker có sẵn, có thể dùng **TTL + dead-letter exchange**:
+If your organization prohibits plugins, your RabbitMQ version is incompatible, or policy mandates built-in broker features only, use **TTL + dead-letter exchange**:
 
 ~~~text
-Producer -> queue chờ "orders.wait.10s" (TTL = 10.000 ms)
+Producer -> waiting queue "orders.wait.10s" (TTL = 10,000 ms)
              |
-             | message hết TTL, được dead-letter
+             | message TTL expires, dead-lettered
              v
          direct exchange "orders.work"
              |
@@ -264,7 +264,7 @@ Producer -> queue chờ "orders.wait.10s" (TTL = 10.000 ms)
          queue "orders.reminder.q" -> @RabbitListener
 ~~~
 
-Minh họa khai báo một queue chờ có TTL cố định 10 giây:
+Example declaring a waiting queue with a fixed 10-second TTL:
 
 ~~~java
 @Bean
@@ -277,43 +277,43 @@ Queue waitingQueue() {
 }
 ~~~
 
-Để ví dụ này chạy, phải khai báo thêm **orders.work** (direct exchange), queue nhận **orders.reminder.q** và binding **reminder**; producer publish vào queue chờ (qua default exchange với routing key là tên queue, hoặc qua exchange riêng). **Không đặt consumer trực tiếp trên queue chờ**, vì consumer có thể lấy message trước khi hết TTL.
+For this example to run, you must also declare **orders.work** (direct exchange), receiving queue **orders.reminder.q**, and binding **reminder**; the producer publishes to the waiting queue (via the default exchange with the queue name as routing key, or via a dedicated exchange). **Do not attach a consumer directly to the waiting queue**, or it will consume messages before the TTL elapses.
 
-| Tiêu chí | Delayed-message exchange plugin | TTL + DLX |
+| Criterion | Delayed-message exchange plugin | TTL + DLX |
 | --- | --- | --- |
-| Điều kiện triển khai | Cần plugin đúng phiên bản và được bật. | Dùng các tính năng chuẩn của RabbitMQ. |
-| Độ trễ từng message | Đặt bằng x-delay khi publish, có thể khác nhau trên cùng exchange. | Dùng TTL ở queue hoặc message; nhiều TTL trên cùng queue có thể gây chặn ở đầu hàng đợi. |
-| Thời điểm tới queue làm việc | Sau khi plugin kết thúc thời gian chờ rồi routing. | Sau khi message hết TTL và được dead-letter/routing. |
-| Điểm cần vận hành | Tương thích plugin, khôi phục message đang chờ, quan sát plugin. | Topology queue chờ/DLX, TTL, thứ tự và head-of-line blocking. |
-| Tính chính xác thời gian | Best-effort; không phải bộ lập lịch chính xác tuyệt đối. | Best-effort; có thể trễ do TTL, thứ tự queue và tải broker. |
+| Deployment requirement | Requires compatible plugin installed and enabled. | Uses standard built-in RabbitMQ features. |
+| Per-message delay | Set via `x-delay` at publish; can vary on the same exchange. | Uses queue or per-message TTL; mixed TTLs in one queue can cause head-of-line blocking. |
+| Arrival at work queue | After plugin wait completes and routes. | After message TTL expires and dead-letters/routes. |
+| Operational considerations | Plugin compatibility, pending message recovery, plugin observability. | Wait queue/DLX topology, TTL, ordering, and head-of-line blocking. |
+| Timing precision | Best-effort; not a strict precision scheduler. | Best-effort; can drift due to TTL, queue order, and broker load. |
 
-Với nhiều TTL khác nhau trên **cùng một queue**, message hết hạn phía sau có thể bị giữ bởi message chưa hết hạn phía trước (**head-of-line blocking**). Có thể dùng các queue chờ theo nhóm độ trễ cố định hoặc một scheduler/bảng tác vụ riêng nếu yêu cầu phức tạp. Nếu cần lập lịch nhiều ngày/tháng, hủy, sửa lịch, audit hoặc cam kết thực thi ở thời điểm xác định, nên cân nhắc **scheduler bền vững chuyên dụng** hoặc database-backed job scheduling.
+With varying TTLs in **the same queue**, expired messages behind an unexpired head item get stuck (**head-of-line blocking**). Use fixed-delay bucket queues or a dedicated scheduler/task table for complex schedules. For multi-day/multi-month schedules, cancellations, rescheduling, auditing, or strict execution SLAs, consider a **dedicated persistent scheduler** or database-backed job scheduling.
 
-## 9. Những lỗi phổ biến và cách xử lý
+## 9. Common errors and troubleshooting
 
-| Hiện tượng | Nguyên nhân có thể | Hướng kiểm tra |
+| Symptom | Possible cause | What to check |
 | --- | --- | --- |
-| Ứng dụng không tạo được delayed exchange | Plugin chưa được cài/bật, không tương thích, node không có plugin. | Kiểm tra rabbitmq-plugins, phiên bản plugin/broker và log khai báo exchange. |
-| Lỗi PRECONDITION_FAILED khi khai báo | Exchange cùng tên đã tồn tại nhưng type/argument khác. | Kiểm tra topology hiện hữu; lập kế hoạch đổi tên/migration thay vì khai báo đè. |
-| Message đến queue ngay lập tức | Không gắn x-delay, gửi nhầm exchange hoặc exchange khai báo không delayed. | Kiểm tra MessagePostProcessor, tên exchange, type thực tế và routing key. |
-| Đợi hết delay vẫn không nhận được message | Binding sai, queue/consumer chưa sẵn sàng, plugin gặp sự cố, message không routable. | Kiểm tra exchange, binding, queue, consumer, broker log và test đường định tuyến. |
-| Message xử lý nhiều lần | Retry, redelivery hoặc consumer chết trước ACK. | Thiết lập idempotency, retry có giới hạn và dead-letter. |
-| Thấy queue depth = 0 dù vừa publish | Message còn trong phần lưu trữ chờ của plugin, chưa routing tới queue. | Ghi log thời điểm publish/notBefore; không dùng riêng queue depth để đo message pending. |
+| App fails to create delayed exchange | Plugin not installed/enabled, incompatible, or missing on a node. | Check `rabbitmq-plugins`, plugin/broker versions, and exchange declaration logs. |
+| `PRECONDITION_FAILED` on declaration | Exchange with same name already exists with different type/arguments. | Inspect existing topology; plan rename/migration instead of overwriting declaration. |
+| Message reaches queue immediately | Missing `x-delay`, wrong exchange, or exchange declared non-delayed. | Check `MessagePostProcessor`, exchange name, actual exchange type, and routing key. |
+| Delay elapsed but message never arrived | Wrong binding, queue/consumer not ready, plugin issue, or unroutable message. | Check exchange, binding, queue, consumer, broker logs, and test routing path. |
+| Message processed multiple times | Retry, redelivery, or consumer crashed before ACK. | Add idempotency, bounded retries, and dead-lettering. |
+| Queue depth shows 0 right after publish | Message is still inside the plugin's delay store, not routed to queue yet. | Log publish/`notBefore` timestamps; do not use queue depth alone to count pending delays. |
 
-## 10. Bài thực hành
+## 10. Practice exercise
 
-**Bối cảnh:** Khi tạo đơn hàng chưa thanh toán, hệ thống muốn nhắc sau 30 giây. Nếu đơn được thanh toán trong lúc chờ, không gửi nhắc. Khi gửi nhắc gặp lỗi tạm thời, phải retry có giới hạn; nếu vẫn thất bại, cần DLQ.
+**Context:** When an unpaid order is created, the system wants to send a reminder after 30 seconds. If paid during the wait, skip the reminder. If sending the reminder hits a transient error, retry within limits; if it still fails, route to a DLQ.
 
-**Yêu cầu thực hiện:**
+**Tasks:**
 
-1. Trên broker đã cài plugin, khai báo delayed direct exchange, queue nhận và binding.
-2. Publish ID đơn hàng với delay 30.000 ms bằng RabbitTemplate; log **orderId**, **publishedAt**, **notBefore**.
-3. Ở listener, tra trạng thái đơn mới nhất; chỉ gửi nhắc cho đơn chưa thanh toán; đảm bảo chỉ gửi một lần theo mã nghiệp vụ.
-4. Giả lập lỗi xử lý và kiểm tra cơ chế retry + DLQ đã cấu hình, tránh requeue vô hạn.
-5. Thử lại trên môi trường **không có plugin** bằng topology TTL + DLX được khai báo riêng, rồi so sánh thời điểm nhận và độ phức tạp vận hành.
+1. On a broker with the plugin installed, declare a delayed direct exchange, receiving queue, and binding.
+2. Publish order IDs with a 30,000 ms delay via `RabbitTemplate`; log **orderId**, **publishedAt**, and **notBefore**.
+3. In the listener, look up the latest order state; send a reminder only for unpaid orders; ensure at-most-once reminder per business key.
+4. Simulate handler failures and verify the configured retry + DLQ flow without infinite requeues.
+5. Repeat on an environment **without the plugin** using a separate TTL + DLX topology, then compare arrival timings and operational complexity.
 
-**Câu hỏi tự kiểm tra:** Nếu message A có x-delay 30 giây nhưng binding bị xóa ở giây thứ 20, việc producer đã nhận publisher confirm có chứng minh A sẽ tới queue không? **Không.** Publisher confirm không phải bằng chứng consumer đã nhận hoặc xử lý thành công; routing được thực hiện khi delay kết thúc, lúc đó topology đã thay đổi.
+**Self-check question:** If message A has `x-delay` of 30 seconds and its binding is deleted at second 20, does having received a publisher confirm prove A will reach the queue? **No.** Publisher confirm does not prove the consumer received or processed it; routing runs when the delay expires, at which point the topology has already changed.
 
-## 11. Ghi nhớ
+## 11. Key takeaways
 
-**Delayed-message exchange** phù hợp khi RabbitMQ đã được quản trị hỗ trợ plugin và ứng dụng cần độ trễ linh hoạt cho từng message. Với Spring AMQP, khai báo exchange bằng **ExchangeBuilder...delayed()**, gửi qua **RabbitTemplate** với **setDelay(...)**, nhận bằng **@RabbitListener** và kiểm tra kết quả theo thời điểm nghiệp vụ. Để dùng đáng tin cậy, phải xác minh version/plugin, kiểm thử hoạt động khi broker lỗi, bảo đảm idempotency, có retry/DLQ và một giải pháp khác như **TTL + DLX** khi plugin không sẵn có.
+A **delayed-message exchange** fits when RabbitMQ operations support the plugin and the app needs flexible per-message delays. In Spring AMQP, declare the exchange with **ExchangeBuilder...delayed()**, send via **RabbitTemplate** with **setDelay(...)**, consume with **@RabbitListener**, and validate outcomes against business timestamps. For reliable usage, verify broker/plugin versions, test broker failures, enforce idempotency, configure retries/DLQ, and keep a fallback like **TTL + DLX** when the plugin is unavailable.

@@ -1,18 +1,18 @@
-# 302 đến trang đăng nhập nhưng test lại mặc định chờ 401
+# 302 to the Login Page While the Test Expects 401 by Default
 
-Một phép thử Spring Security có thể thất bại với thông báo gần giống `Status expected:<401> but was:<302>`. Thường đây **không phải lỗi của MockMvc**. Ứng dụng đang xử lý request ẩn danh như một **trình duyệt cần chuyển đến trang đăng nhập**, trong khi bài test lại mặc định coi endpoint là **API cần trả `401 Unauthorized`**.
+A Spring Security test can fail with a message like `Status expected:<401> but was:<302>`. Usually this is **not a MockMvc bug**. The application is treating the anonymous request like a **browser that should be redirected to the login page**, while the test assumes by default that the endpoint is an **API expected to return `401 Unauthorized`**.
 
-Hai cách phản hồi đều có thể đúng, tùy hợp đồng HTTP của ứng dụng:
+Both responses can be valid depending on the application's HTTP contract:
 
-- Với web page được bảo vệ bằng **form login**, response `302 Found` có `Location: /login` thường là hành vi mong đợi.
-- Với REST API dùng **HTTP Basic, Bearer JWT hoặc opaque token**, request chưa được xác thực thường phải nhận `401 Unauthorized`, cùng `WWW-Authenticate` thích hợp theo cơ chế đã cấu hình.
-- Với request **đã xác thực nhưng thiếu quyền**, response thường là `403 Forbidden`; nếu method không an toàn thiếu CSRF, `CsrfFilter` cũng có thể trả `403` trước khi tới bước phân quyền.
+- For web pages protected by **form login**, a `302 Found` response with `Location: /login` is typically the expected behavior.
+- For REST APIs using **HTTP Basic, Bearer JWT, or opaque tokens**, an unauthenticated request should usually receive `401 Unauthorized`, with an appropriate `WWW-Authenticate` header matching the configured mechanism.
+- For an **authenticated request lacking permission**, the response is typically `403 Forbidden`; if an unsafe method lacks CSRF, `CsrfFilter` can also return `403` before reaching authorization.
 
-Trong chương **Chẩn đoán sự cố** của module **SPRING_SECURITY_TESTING**, ta sẽ xác định **ai tạo ra status 302**, tại sao bài test chờ 401, khi nào nên sửa **assertion** và khi nào phải sửa **cấu hình security**. Ví dụ chính dùng Spring Boot 3.x, Spring Security 6.x, Java 17+, Servlet và `MockMvc`; phần sau đối chiếu `WebTestClient`, Reactive, JWT/OAuth2/OIDC.
+In the **Troubleshooting** chapter of the **SPRING_SECURITY_TESTING** module, we will identify **what generates the 302 status**, why the test expected 401, when to update the **assertion**, and when to fix the **security configuration**. Primary examples use Spring Boot 3.x, Spring Security 6.x, Java 17+, Servlet, and `MockMvc`; later sections compare `WebTestClient`, Reactive, and JWT/OAuth2/OIDC.
 
-## 1. Đọc triệu chứng trước khi sửa code
+## 1. Read the Symptom Before Changing Code
 
-Giả sử test viết:
+Suppose the test is written as:
 
 ```java
 @Test
@@ -22,7 +22,7 @@ void anonymous_whenReadingReports_isUnauthorized() throws Exception {
 }
 ```
 
-Nhưng thực tế:
+Yet in reality:
 
 ```text
 Expected status: 401
@@ -30,9 +30,9 @@ Actual status:   302
 Location:        /login
 ```
 
-`status().isUnauthorized()` **chỉ là một assertion**. Nó không yêu cầu Spring Security chọn HTTP 401, không cấu hình entry point và không biến một web page thành API. `MockMvc` chạy các filter và ứng dụng theo cách đã thiết lập; nếu filter chain chọn redirect, kết quả 302 là tín hiệu để kiểm tra **hợp đồng** của route.
+`status().isUnauthorized()` is **only an assertion**. It does not tell Spring Security to pick HTTP 401, configure an entry point, or turn a web page into an API. `MockMvc` runs the filters and application as configured; if the filter chain chooses to redirect, a 302 result is a signal to verify the route's **contract**.
 
-Một bước chẩn đoán nhanh:
+A quick diagnostic step:
 
 ```java
 mvc.perform(get("/reports"))
@@ -41,7 +41,7 @@ mvc.perform(get("/reports"))
     .andExpect(redirectedUrl("/login"));
 ```
 
-Cần import:
+Required imports:
 
 ```java
 import static org.springframework.test.web.servlet.result.MockMvcResultHandlers.print;
@@ -49,45 +49,45 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 ```
 
-Ví dụ `/login` là URL mặc định khi cấu hình form login và ứng dụng không có context path tùy chỉnh. Nếu ứng dụng dùng trang đăng nhập riêng, `Location` có thể khác. **Không tự đổi expectation sang 302 trước khi xác nhận endpoint thực sự là trang web dùng form login.**
+In this example, `/login` is the default URL when form login is configured and the app has no custom context path. If the app uses a custom login page, `Location` will differ. **Do not switch the expectation to 302 before confirming the endpoint is truly a form-login web page.**
 
-## 2. Spring Security quyết định 302 hay 401 ở đâu?
+## 2. Where Does Spring Security Decide Between 302 and 401?
 
-Trong Servlet stack, một request đến vùng được bảo vệ nhưng chưa được xác thực thường được xử lý qua `ExceptionTranslationFilter` và một **`AuthenticationEntryPoint`** phù hợp.
+In the Servlet stack, an unauthenticated request to a protected region is typically handled via `ExceptionTranslationFilter` and an appropriate **`AuthenticationEntryPoint`**.
 
 ```mermaid
 flowchart TD
-    A["HTTP request vào SecurityFilterChain"] --> B{"Request qua authentication/authorization?"}
-    B -->|"Được phép"| C["Controller -> status nghiệp vụ"]
-    B -->|"Cần xác thực"| D["ExceptionTranslationFilter hoặc cơ chế xử lý lỗi xác thực"]
-    D --> E{"AuthenticationEntryPoint được chọn"}
+    A["HTTP request enters SecurityFilterChain"] --> B{"Passes authentication/authorization?"}
+    B -->|"Allowed"| C["Controller -> business status"]
+    B -->|"Requires authentication"| D["ExceptionTranslationFilter or auth error handler"]
+    D --> E{"Selected AuthenticationEntryPoint"}
     E -->|"LoginUrlAuthenticationEntryPoint"| F["302 Location: /login"]
     E -->|"BasicAuthenticationEntryPoint"| G["401 WWW-Authenticate: Basic ..."]
     E -->|"BearerTokenAuthenticationEntryPoint"| H["401 WWW-Authenticate: Bearer ..."]
-    E -->|"HttpStatusEntryPoint/handler tùy biến"| I["Status theo hợp đồng API"]
-    B -->|"Đã xác thực, thiếu quyền"| J["AccessDeniedHandler -> thường 403"]
-    A --> K{"POST/PUT/DELETE bị CSRF từ chối?"}
-    K -->|"Có"| L["Thường 403 trước controller"]
+    E -->|"HttpStatusEntryPoint/custom handler"| I["Status per API contract"]
+    B -->|"Authenticated, lacks permission"| J["AccessDeniedHandler -> typically 403"]
+    A --> K{"POST/PUT/DELETE rejected by CSRF?"}
+    K -->|"Yes"| L["Typically 403 before controller"]
 ```
 
-Sơ đồ tóm tắt những trường hợp phổ biến. Spring Security có nhiều filter có thể tạo lỗi xác thực; không phải **mọi** response 401/302 đều đi qua một call path duy nhất. Nhưng `AuthenticationEntryPoint` là khái niệm quan trọng khi chẩn đoán redirect đăng nhập.
+This diagram summarizes common cases. Spring Security has multiple filters that can emit authentication errors; not **every** 401/302 response flows through a single call path. Still, `AuthenticationEntryPoint` is the key concept when diagnosing login redirects.
 
-| Thành phần / cơ chế | Trường hợp thường gặp | Phản hồi tiêu biểu |
+| Component / mechanism | Common scenario | Typical response |
 | --- | --- | --- |
-| `LoginUrlAuthenticationEntryPoint` | Chưa đăng nhập vào trang web có `formLogin()` | 302 và `Location` tới trang login |
-| `BasicAuthenticationEntryPoint` | API cần HTTP Basic, chưa có/không chấp nhận credentials | 401 và challenge `WWW-Authenticate: Basic ...` |
-| `BearerTokenAuthenticationEntryPoint` | Resource Server nhận bearer token | 401 và `WWW-Authenticate: Bearer ...` |
-| `AccessDeniedHandler` | Đã xác thực, không đủ authority | Thường 403 |
-| `CsrfFilter` và xử lý access denied | POST có CSRF thiếu hoặc sai | Thường 403 |
-| Handler nghiệp vụ / MVC | Controller chủ động redirect sau thao tác | 302/303 theo logic ứng dụng, **không nhất thiết là redirect login** |
+| `LoginUrlAuthenticationEntryPoint` | Unauthenticated web page access with `formLogin()` | 302 with `Location` to login page |
+| `BasicAuthenticationEntryPoint` | API requiring HTTP Basic, missing/rejected credentials | 401 with `WWW-Authenticate: Basic ...` challenge |
+| `BearerTokenAuthenticationEntryPoint` | Resource Server accepting bearer tokens | 401 with `WWW-Authenticate: Bearer ...` |
+| `AccessDeniedHandler` | Authenticated, insufficient authority | Usually 403 |
+| `CsrfFilter` and access denied handling | POST with missing or invalid CSRF | Usually 403 |
+| Business / MVC handler | Controller explicitly redirects after an action | 302/303 per application logic, **not necessarily a login redirect** |
 
-**401 và 403 không đồng nghĩa.** Anonymous đòi truy cập protected resource thường phải được **yêu cầu xác thực**; một user đã xác thực nhưng thiếu `ROLE_ADMIN` phải được **từ chối phân quyền**. CSRF là một trục khác: thiếu token CSRF có thể gây 403 dù request ẩn danh, khiến test POST không đo được điều mình tưởng.
+**401 and 403 are not synonymous.** An anonymous request to a protected resource should normally be **prompted to authenticate**; an authenticated user lacking `ROLE_ADMIN` should be **denied authorization**. CSRF is an orthogonal axis: a missing CSRF token can yield 403 even on anonymous requests, preventing a POST test from measuring what you thought.
 
-## 3. Tại sao có formLogin() là thấy 302?
+## 3. Why Does formLogin() Produce 302?
 
-Với form login, ứng dụng thường muốn đưa trình duyệt đến một trang để người dùng nhập thông tin xác thực. Khi chưa đăng nhập, `LoginUrlAuthenticationEntryPoint` phát một **redirect** thay vì trả JSON `401`.
+With form login, an application typically wants to send the browser to a page where the user enters credentials. When not logged in, `LoginUrlAuthenticationEntryPoint` issues a **redirect** rather than returning JSON `401`.
 
-Ví dụ cấu hình web đơn giản:
+Simple web configuration example:
 
 ```java
 @Bean
@@ -101,20 +101,20 @@ SecurityFilterChain webSecurity(HttpSecurity http) throws Exception {
 }
 ```
 
-Trong cấu hình minh họa này, GET `/reports` của user ẩn danh thường nhận:
+In this illustrative setup, an anonymous GET `/reports` typically receives:
 
 ```http
 HTTP/1.1 302 Found
 Location: /login
 ```
 
-Còn GET `/login` được Spring Security phục vụ bằng trang đăng nhập mặc định khi ứng dụng không định nghĩa login page riêng. Phản hồi 302 **chưa có nghĩa user đăng nhập thành công**; nó chỉ cho biết bước xác thực tương tác được bắt đầu.
+Meanwhile, GET `/login` is served by Spring Security's default generated login page when the application defines no custom login page. A 302 response **does not mean the user logged in successfully**; it only indicates that the interactive authentication flow has begun.
 
-Nếu ứng dụng tùy biến `formLogin(form -> form.loginPage("/sign-in"))`, redirect sẽ tới `/sign-in` nếu cấu hình route tương ứng đầy đủ. Khi test, kiểm tra Location thực tế, đừng hardcode `/login` nếu sản phẩm đã đổi URL.
+If the app customizes `formLogin(form -> form.loginPage("/sign-in"))`, the redirect points to `/sign-in` when the corresponding route is properly configured. In tests, verify the actual `Location` rather than hardcoding `/login` if the product changed the URL.
 
-### Trường hợp bật cả formLogin và httpBasic
+### When Both formLogin and httpBasic Are Enabled
 
-Một số dự án bật hai cơ chế trên **cùng filter chain**:
+Some projects enable both mechanisms on the **same filter chain**:
 
 ```java
 http
@@ -122,13 +122,13 @@ http
     .httpBasic(Customizer.withDefaults());
 ```
 
-Spring Security có thể chọn `AuthenticationEntryPoint` theo **request matcher** và **content negotiation**, bao gồm `Accept` header, request kiểu browser hoặc request API. Ví dụ `Accept: text/html` có thể được hướng đến login page, trong khi client có nhu cầu API có thể nhận HTTP Basic challenge.
+Spring Security can select an `AuthenticationEntryPoint` using **request matchers** and **content negotiation**, including the `Accept` header, browser-like requests, or API requests. For example, `Accept: text/html` may be routed to the login page, whereas API clients may receive an HTTP Basic challenge.
 
-Vì vậy, trong mô hình hỗn hợp, chỉ nhìn thấy tên endpoint là `/api/...` chưa đủ. Cần kiểm tra **filter chain nào match**, các entry point được cấu hình và request headers cụ thể; không kết luận mọi GET không `Authorization` trong cùng chain luôn trả 302 hay luôn trả 401.
+Therefore, in a mixed model, looking only at an endpoint name like `/api/...` is not enough. Check **which filter chain matched**, the configured entry points, and specific request headers; do not assume every GET without `Authorization` on that chain always returns 302 or always returns 401.
 
-## 4. Chẩn đoán bằng một request nhỏ, không nới lỏng security
+## 4. Diagnose with a Small Request Instead of Weakening Security
 
-Trước khi sửa, hãy thu thập đủ ba thông tin: **status**, **header định tuyến** và **cấu hình entry point**.
+Before changing anything, gather three facts: **status**, **routing headers**, and **entry point configuration**.
 
 ```java
 MvcResult result = mvc.perform(get("/reports")
@@ -146,35 +146,35 @@ System.out.printf("status=%d; location=%s; challenge=%s%n",
     challenge == null ? "<none>" : "<present>");
 ```
 
-Cần import `org.springframework.http.MediaType` và `org.springframework.test.web.servlet.MvcResult`, cùng `get`/`print` như trên. Không in cookie phiên, access token, mật khẩu, Authorization header hoặc nội dung xác thực nhạy cảm vào CI logs. Để chẩn đoán local, có thể dùng `andDo(print())`, nhưng phải giới hạn thông tin in ra khi request có credentials thật.
+Import `org.springframework.http.MediaType` and `org.springframework.test.web.servlet.MvcResult`, along with `get`/`print` as above. Do not print session cookies, access tokens, passwords, `Authorization` headers, or sensitive authentication payloads into CI logs. For local troubleshooting, `andDo(print())` is useful, but restrict output whenever requests carry real credentials.
 
-Diễn giải kết quả:
+Interpreting the output:
 
-- **302 + Location trang login**: request có thể đang đi qua entry point dành cho web. Kiểm tra route/chain và hợp đồng endpoint.
-- **401 + `WWW-Authenticate: Basic`**: nhiều khả năng HTTP Basic entry point đã xử lý.
-- **401 + `WWW-Authenticate: Bearer`**: nhiều khả năng OAuth2 Resource Server/Bearer entry point đã xử lý.
-- **302 tới IdP hoặc `/oauth2/authorization/...`**: có thể là **OAuth2 login redirect**, không phải redirect form login `/login`.
-- **302 tới URL nghiệp vụ**: xem controller, success handler và redirect logic; 302 không tự chứng minh user chưa đăng nhập.
-- **403**: kiểm tra CSRF và authorities trước khi kết luận đây là lỗi authentication.
+- **302 + login page Location**: the request likely went through a web entry point. Inspect route/chain and endpoint contract.
+- **401 + `WWW-Authenticate: Basic`**: the HTTP Basic entry point most likely handled it.
+- **401 + `WWW-Authenticate: Bearer`**: the OAuth2 Resource Server/Bearer entry point most likely handled it.
+- **302 to IdP or `/oauth2/authorization/...`**: likely an **OAuth2 login redirect**, not a form-login `/login` redirect.
+- **302 to a business URL**: inspect the controller, success handler, and redirect logic; 302 does not prove on its own that the user is unauthenticated.
+- **403**: inspect CSRF and authorities before concluding it is an authentication failure.
 
-Có thể bật logging tạm trong môi trường test:
+You can temporarily enable logging in a test environment:
 
 ```properties
 logging.level.org.springframework.security=DEBUG
 logging.level.org.springframework.security.web.FilterChainProxy=TRACE
 ```
 
-Chỉ dùng mức log chi tiết trong môi trường phát triển/CI được kiểm soát; chú ý lọc token, session và thông tin cá nhân. Thông điệp log giúp xác định filter chain nào xử lý request, nhưng format log **không nên trở thành một assertion cứng** vì có thể đổi giữa các version Spring Security.
+Use detailed logging only in controlled dev/CI environments, and filter out tokens, sessions, and personal data. Log messages help identify which filter chain handled a request, but log formats **should never become brittle assertions** as they can change across Spring Security versions.
 
-## 5. Phân biệt hợp đồng web và API: cấu hình hai SecurityFilterChain
+## 5. Separating Web and API Contracts: Configuring Two SecurityFilterChains
 
-Nếu sản phẩm có cả trình duyệt và API, một giải pháp dễ kiểm chứng là cấu hình các chain có matcher rõ ràng:
+If the product serves both browsers and APIs, an easily verifiable approach is configuring chains with explicit matchers:
 
-- `/api/**`: HTTP Basic minh họa, trả `401` khi chưa có Authentication.
-- `/web/**`: form login, redirect `302` đến `/login` khi chưa đăng nhập.
-- `/public/**`: công khai, không cần authentication.
+- `/api/**`: illustrative HTTP Basic, returning `401` when Authentication is missing.
+- `/web/**`: form login, redirecting `302` to `/login` when unauthenticated.
+- `/public/**`: public, no authentication required.
 
-Với Spring Boot 3.x, Spring Security 6.x:
+With Spring Boot 3.x, Spring Security 6.x:
 
 ```gradle
 dependencies {
@@ -215,8 +215,8 @@ class SplitEntryPointSecurityConfig {
     @Order(2)
     SecurityFilterChain webChain(HttpSecurity http) throws Exception {
         return http
-            // Không giới hạn vào /web/**: chain fallback cũng xử lý
-            // GET /login và POST /login do form login tạo ra.
+            // Do not restrict to /web/**: fallback chain also handles
+            // GET /login and POST /login created by form login.
             .authorizeHttpRequests(auth -> auth
                 .requestMatchers("/public/**").permitAll()
                 .requestMatchers("/web/admin").hasRole("ADMIN")
@@ -227,11 +227,11 @@ class SplitEntryPointSecurityConfig {
 }
 ```
 
-Ở đây chỉ request **khớp `/api/**`** dùng `apiChain` do `@Order(1)`; các request còn lại dùng chain fallback. `/login` phải đi qua chain chứa `formLogin()`, nếu không trang đăng nhập mặc định và filter xử lý login có thể không hoạt động đúng.
+Here only requests **matching `/api/**`** enter `apiChain` due to `@Order(1)`; remaining requests fall through to the fallback chain. `/login` must flow through the chain containing `formLogin()`, otherwise the default login page and login processing filter will not function properly.
 
-Đây là **cấu hình minh họa** chứ không phải gợi ý thay một ứng dụng đang dùng Bearer JWT bằng HTTP Basic trong production. Với Resource Server, thay cơ chế API bằng `.oauth2ResourceServer(oauth2 -> oauth2.jwt(...))`, cấu hình decoder/issuer tương ứng và giữ rõ Bearer entry point.
+This is an **illustrative configuration**, not a recommendation to replace Bearer JWT with HTTP Basic in production. For a Resource Server, swap the API mechanism to `.oauth2ResourceServer(oauth2 -> oauth2.jwt(...))`, configure the matching decoder/issuer, and preserve the Bearer entry point.
 
-Controller mẫu:
+Sample controller:
 
 ```java
 import org.springframework.http.HttpStatus;
@@ -276,11 +276,11 @@ class EntryPointDemoController {
 }
 ```
 
-Controller không tự trả 302 hoặc 401. Quyết định đó nằm trong Spring Security, trước khi yêu cầu ẩn danh được phép đến controller. Nhờ vậy, một test có thể kiểm tra **đúng entry point** mà không phụ thuộc dữ liệu nghiệp vụ.
+The controller does not return 302 or 401 itself. That decision lives inside Spring Security before an anonymous request is allowed to reach the controller. Thus, tests can verify the **right entry point** independently of business data.
 
-## 6. MockMvc test 302, 401 và 403 bằng đúng tiền điều kiện
+## 6. MockMvc Tests for 302, 401, and 403 with Proper Preconditions
 
-Dưới đây là bộ test dùng **SecurityFilterChain thật** trong ApplicationContext, tránh `standaloneSetup` không tích hợp filters:
+Below is a test suite using the **real `SecurityFilterChain`** in ApplicationContext, avoiding `standaloneSetup` without integrated filters:
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -393,42 +393,42 @@ class EntryPointContractTests {
 }
 ```
 
-Để đọc kết quả chính xác:
+Interpreting the results accurately:
 
-| Test | Danh tính và điều kiện | Kỳ vọng | Nguyên nhân |
+| Test | Identity and conditions | Expected | Cause |
 | --- | --- | --- | --- |
 | `anonymous_whenReadingWebReports_redirectsToLogin` | Anonymous GET web | 302 | Form login entry point |
 | `anonymous_whenReadingApiReports_isUnauthorized` | Anonymous GET API | 401 + Basic challenge | API HTTP Basic entry point |
-| `anonymous_whenOpeningGeneratedLoginPage_isAllowed` | GET trang login | 200 | Trang login phải phục vụ được |
-| `authenticatedUser_whenReadingWebReports_isAllowed` | Mock principal hợp lệ | 200 | Đã có Authentication |
-| `authenticatedUser_whenReadingApiReports_isAllowed` | Mock principal hợp lệ | 200 | API authorization thành công |
-| `authenticatedUserWithoutAdminRole_whenReadingApiAdmin_isForbidden` | Đã xác thực nhưng thiếu role | 403 | `hasRole("ADMIN")` |
-| `authenticatedUserWithoutAdminRole_whenReadingWebAdmin_isForbidden` | Đã xác thực nhưng thiếu role | 403 | Rule web admin |
-| `authenticatedUserWithoutCsrf_whenPostingWebReport_isForbidden` | Có user, thiếu CSRF | 403 | CSRF bảo vệ phương thức POST |
-| `authenticatedUserWithCsrf_whenPostingWebReport_isCreated` | Có user và CSRF | 201 | Controller được phép tạo |
+| `anonymous_whenOpeningGeneratedLoginPage_isAllowed` | GET login page | 200 | Login page must be accessible |
+| `authenticatedUser_whenReadingWebReports_isAllowed` | Valid mock principal | 200 | Authentication present |
+| `authenticatedUser_whenReadingApiReports_isAllowed` | Valid mock principal | 200 | API authorization succeeds |
+| `authenticatedUserWithoutAdminRole_whenReadingApiAdmin_isForbidden` | Authenticated, missing role | 403 | `hasRole("ADMIN")` |
+| `authenticatedUserWithoutAdminRole_whenReadingWebAdmin_isForbidden` | Authenticated, missing role | 403 | Web admin rule |
+| `authenticatedUserWithoutCsrf_whenPostingWebReport_isForbidden` | Has user, missing CSRF | 403 | CSRF protects POST method |
+| `authenticatedUserWithCsrf_whenPostingWebReport_isCreated` | Has user and CSRF | 201 | Controller allowed to create |
 | `anonymous_whenReadingPublicPing_isAllowed` | Anonymous GET public | 200 | `permitAll()` |
 
-**Phạm vi test:** `.with(user("alice"))` và `.with(csrf())` của `spring-security-test` giả lập user và token CSRF trong MockMvc; các phép thử này đo **quyết định filter chain**, không chứng minh password, JWT signature hay luồng login thật đã được xác minh.
+**Test scope:** `spring-security-test`'s `.with(user("alice"))` and `.with(csrf())` mock the user and CSRF token inside MockMvc; these tests measure **filter chain decisions** and do not prove that passwords, JWT signatures, or real login flows were verified.
 
-Nếu muốn kiểm tra HTTP Basic credentials, hãy thêm test `.with(httpBasic("alice", "correct-password"))` với `UserDetailsService`/password encoder thử nghiệm được cấu hình thực; không dùng `user()` rồi gọi đó là “password authentication test”.
+If you want to verify HTTP Basic credentials, add a test using `.with(httpBasic("alice", "correct-password"))` with an actual test `UserDetailsService`/password encoder; do not use `user()` and call it a "password authentication test."
 
-## 7. Test chờ 401 nhưng được 302: quyết định sửa ở đâu?
+## 7. Test Expects 401 but Receives 302: Where Should You Fix It?
 
-Không có một cách sửa áp dụng cho mọi trường hợp. Hãy xác định **hợp đồng của endpoint** trước:
+There is no single fix for every case. Determine the **endpoint contract** first:
 
-| Bối cảnh | 302 có đúng không? | Cách giải quyết |
+| Context | Is 302 right? | Resolution |
 | --- | --- | --- |
-| Web page riêng tư, browser nên đi tới trang login | **Có** | Sửa test chờ redirect và xác nhận `Location` |
-| REST API chuẩn cần 401/challenge khi thiếu token | **Không**, nếu contract yêu cầu 401 | Sửa `SecurityFilterChain`/entry point phù hợp API |
-| Một chain chứa cả form và Basic, request test gửi `Accept: text/html` | Có thể | Xác định matcher/content negotiation và test request đúng loại client |
-| API bị chain form login fallback bắt vì matcher sai | Thường **không** | Sửa `@Order`, `securityMatcher` và route scope |
-| Request tới endpoint OAuth2/OIDC cần login tương tác | 302 có thể đúng | Kiểm tra redirect đến login/authorization endpoint và session/state |
-| Request đã đăng nhập nhưng chỉ thấy 302 | Cần điều tra | Xem Authentication có thực được gắn vào request không, session/cookie có đúng không |
-| Request POST thiếu CSRF nhưng test chờ redirect/401 | Không thể suy từ auth | Cung cấp CSRF hợp lệ để đo authentication, hoặc test CSRF riêng |
-| `@WebMvcTest` chỉ tải một phần config, nhận 302 ngoài dự kiến | Có thể do config slice | Import security config phù hợp hoặc dùng `@SpringBootTest` khi muốn đo chain đầy đủ |
-| API trả 302 sau controller redirect nghiệp vụ | Không nhất thiết liên quan auth | Kiểm tra handler/controller thay vì entry point |
+| Private web page where browsers should go to login | **Yes** | Update test to expect redirect and assert `Location` |
+| Standard REST API needing 401/challenge when token is absent | **No**, if contract requires 401 | Fix `SecurityFilterChain`/entry point for the API |
+| One chain has both form and Basic; test sends `Accept: text/html` | Possibly | Check matcher/content negotiation and send matching client headers |
+| API captured by fallback form-login chain due to wrong matcher | Usually **no** | Fix `@Order`, `securityMatcher`, and route scope |
+| Request to OAuth2/OIDC endpoint requiring interactive login | 302 may be right | Verify redirect to login/authorization endpoint and session/state |
+| Already-logged-in request still gets 302 | Needs investigation | Check whether Authentication actually attached to request and session/cookie validity |
+| POST lacking CSRF while test expects redirect/401 | Cannot infer from auth | Supply valid CSRF to measure authentication, or test CSRF separately |
+| `@WebMvcTest` loads partial config, unexpected 302 | Likely slice config | Import right security config or use `@SpringBootTest` to measure full chain |
+| API returns 302 from a business controller redirect | Not necessarily auth-related | Inspect handler/controller instead of entry point |
 
-Nếu **web page** được thiết kế sử dụng form login, test có thể viết:
+If a **web page** is designed to use form login, the test can be written as:
 
 ```java
 @Test
@@ -440,11 +440,11 @@ void anonymous_whenOpeningSettings_redirectsToLogin()
 }
 ```
 
-Nếu **API** được thiết kế trả 401, không sửa test thành 302 chỉ để vượt CI. Hãy chỉ ra vì sao API chọn nhầm login entry point: cấu hình `formLogin()` trên chain API, thứ tự matcher, hoặc cấu hình exception handling. Sau khi sửa, giữ test 401 và thêm test 200/403 làm đối chứng.
+If an **API** is designed to return 401, do not change the test to 302 just to pass CI. Find why the API picked the wrong login entry point: `formLogin()` configured on the API chain, matcher ordering, or exception-handling configuration. After fixing, keep the 401 test and add 200/403 controls.
 
-### Sửa hợp đồng API mà không phá web login
+### Fixing the API Contract Without Breaking Web Login
 
-Cách đặt `apiChain` ở mục 5 là một ví dụ. Nếu API dùng JWT, cấu hình chain tương ứng:
+Placing `apiChain` as in section 5 is one example. If the API uses JWT, configure the matching chain:
 
 ```java
 @Bean
@@ -460,15 +460,15 @@ SecurityFilterChain jwtApiChain(HttpSecurity http) throws Exception {
 }
 ```
 
-Đoạn này **thay thế** API Basic chain trong mục 5, không định nghĩa song song hai `@Order(1)` cùng matcher `/api/**`. Để khởi động được, phải cấu hình `JwtDecoder` và trust material/issuer phù hợp. Endpoint bearer sẽ thường trả 401 kèm `WWW-Authenticate: Bearer` cho request thiếu token, không redirect tới `/login`.
+This **replaces** the Basic API chain in section 5—do not define two `@Order(1)` beans with the same `/api/**` matcher. To start up, configure `JwtDecoder` and matching trust material/issuer. Bearer endpoints typically return 401 with `WWW-Authenticate: Bearer` for tokenless requests instead of redirecting to `/login`.
 
-Trong trường hợp cần một API không sử dụng Basic challenge mà chỉ trả một status code, có thể cấu hình entry point kiểu `HttpStatusEntryPoint(HttpStatus.UNAUTHORIZED)` cho matcher được chỉ định. Nhưng nếu API tuân theo HTTP Basic hoặc OAuth2 Bearer, **đừng xóa `WWW-Authenticate`** chỉ để test nhận đúng 401: challenge là một phần hợp đồng giao thức.
+When an API must return only a status code without a Basic challenge, you can configure an entry point like `HttpStatusEntryPoint(HttpStatus.UNAUTHORIZED)` for the designated matcher. However, if the API follows HTTP Basic or OAuth2 Bearer, **do not strip `WWW-Authenticate`** just to make a test match 401: the challenge is part of the protocol contract.
 
-## 8. Chẩn đoán filter chain và matcher trước tiên
+## 8. Diagnose Filter Chains and Matchers First
 
-Khi có nhiều chain, Spring Security chọn **chain đầu tiên khớp request**, theo thứ tự `@Order` hoặc cấu hình tương đương. Sau khi chọn một chain, Spring Security **không tự chạy thêm một chain khác** chỉ vì chain đầu không chứa cơ chế authentication mong muốn.
+When multiple chains exist, Spring Security selects the **first chain matching the request**, ordered by `@Order` or equivalent configuration. Once a chain is chosen, Spring Security **does not automatically run another chain** just because the first chain lacks the expected authentication mechanism.
 
-Ví dụ cấu hình dễ sai:
+An easy-to-break configuration example:
 
 ```java
 @Bean
@@ -492,132 +492,132 @@ SecurityFilterChain apiSecond(HttpSecurity http) throws Exception {
 }
 ```
 
-Ở đây, `webFirst` khớp **mọi path**, kể cả `/api/reports`. `apiSecond` không bao giờ được chọn cho đường `/api/**`. Dù API chain có `httpBasic()`, request vẫn có thể nhận redirect form login.
+Here, `webFirst` matches **every path**, including `/api/reports`. `apiSecond` is never selected for `/api/**`. Even though the API chain defines `httpBasic()`, requests still receive a form-login redirect.
 
-Cách sửa: đặt matcher **cụ thể** `/api/**` trước chain **fallback**, tương tự mục 5.
+Fix: place the **specific** `/api/**` matcher before the **fallback** chain, as in section 5.
 
-Ngoài thứ tự matcher, kiểm tra:
+Beyond matcher ordering, check:
 
-1. **Servlet path và context path**: `/api/reports` có thật sự là path mà matcher đang thấy không? Các proxy hoặc `spring.mvc.servlet.path` có thể ảnh hưởng việc match.
-2. **HTTP method**: một `requestMatcher(HttpMethod.GET, "/api/**")` không bao trùm POST; kiểm tra toàn bộ route được bảo vệ.
-3. **Public endpoints**: `/login`, callback OAuth2/OIDC, static assets và error page cần policy phù hợp. Nếu bị redirect về chính chúng, ứng dụng có thể bị **redirect loop**.
-4. **Filter order**: `ExceptionTranslationFilter`, `AuthorizationFilter` và authentication filters có thể thay đổi theo chain/config.
-5. **Custom entry point**: `.exceptionHandling(...)` có thể ghi đè hành vi mặc định của form/Basic/Bearer.
-6. **Test setup**: `@AutoConfigureMockMvc(addFilters = false)` hoặc `MockMvcBuilders.standaloneSetup(...)` không đại diện đúng filter chain của production; đừng “sửa” bằng cách bỏ filters.
+1. **Servlet path and context path**: Is `/api/reports` actually the path the matcher inspects? Proxies or `spring.mvc.servlet.path` can affect matching.
+2. **HTTP method**: `requestMatcher(HttpMethod.GET, "/api/**")` does not cover POST; verify all protected routes.
+3. **Public endpoints**: `/login`, OAuth2/OIDC callbacks, static assets, and error pages need proper policies. If redirected to themselves, the app can hit a **redirect loop**.
+4. **Filter order**: `ExceptionTranslationFilter`, `AuthorizationFilter`, and authentication filters vary by chain/config.
+5. **Custom entry points**: `.exceptionHandling(...)` can override default form/Basic/Bearer behavior.
+6. **Test setup**: `@AutoConfigureMockMvc(addFilters = false)` or `MockMvcBuilders.standaloneSetup(...)` do not represent the production filter chain; never "fix" issues by dropping filters.
 
-Một đường test ổn định là `@SpringBootTest + @AutoConfigureMockMvc` cho tích hợp Servlet và `MockMvc` đã chạy Spring Security filters. Với `@WebMvcTest`, chỉ import các bean cần thiết, kiểm tra chính xác chain nào hiện diện trong slice. Không dựa vào behavior mặc định của slice để suy ra production nếu cấu hình khác.
+A reliable testing path is `@SpringBootTest + @AutoConfigureMockMvc` for Servlet integration where `MockMvc` runs Spring Security filters. With `@WebMvcTest`, import only necessary beans and verify exactly which chain is present in the slice. Do not rely on slice defaults to infer production behavior when configurations differ.
 
-## 9. 401, 403 và CSRF: lỗi kế tiếp sau khi sửa 302
+## 9. 401, 403, and CSRF: The Next Pitfall After Fixing 302
 
-Một ca test GET anonymous là cách tốt để cô lập authentication vì GET thường không cần CSRF token. Nhưng khi test POST, request không có CSRF hợp lệ có thể bị từ chối **trước khi vào authorization rule**.
+An anonymous GET test is a great way to isolate authentication because GET normally does not need a CSRF token. When testing POST, however, a request without valid CSRF can be rejected **before reaching authorization rules**.
 
-Ví dụ test sai về kết luận:
+Example of a misleading test conclusion:
 
 ```java
 @Test
 void anonymous_whenPostingReport_isUnauthorized() throws Exception {
-    // Sai nếu thiếu CSRF làm request bị 403 trước khi đo login entry point.
+    // Misleading if missing CSRF causes 403 before reaching the login entry point.
     mvc.perform(post("/web/reports"))
         .andExpect(status().isUnauthorized());
 }
 ```
 
-Nếu mục tiêu là chứng minh **request ẩn danh không được tạo report**, có hai cách test riêng:
+If the goal is to prove **an anonymous request cannot create a report**, there are two distinct checks:
 
 ```java
-// Kiểm tra CSRF thiếu bị chặn.
+// Verify missing CSRF is blocked.
 mvc.perform(post("/web/reports"))
     .andExpect(status().isForbidden());
 
-// Kiểm tra trạng thái chưa xác thực sau khi đã đáp ứng CSRF.
+// Verify unauthenticated handling once CSRF is satisfied.
 mvc.perform(post("/web/reports").with(csrf()))
     .andExpect(status().is3xxRedirection())
     .andExpect(redirectedUrl("/login"));
 ```
 
-Đối với chain form login như mục 5, kỳ vọng hai trường hợp trên minh họa đúng hai nguyên nhân. **Đừng kết luận rằng 403 trong POST anonymous chứng minh API có role check đúng**, và cũng đừng vô hiệu hóa CSRF production chỉ vì test chờ 302/401.
+For a form-login chain like section 5, those two expectations cleanly illustrate both causes. **Do not conclude that 403 on an anonymous POST without CSRF proves the API enforces role checks**, and do not disable production CSRF just because a test expects 302/401.
 
-Trong một Resource Server stateless chỉ nhận Authorization Bearer header do client tự gửi, threat model CSRF có thể khác. Nhưng nếu ứng dụng dùng cookie/session và browser tự gửi credentials, CSRF cần được thiết kế/kiểm thử riêng.
+In a stateless Resource Server accepting only client-sent `Authorization: Bearer` headers, the CSRF threat model differs. However, if the app uses cookies/sessions where browsers automatically attach credentials, CSRF must be designed and tested explicitly.
 
-## 10. Chẩn đoán RequestCache, session và redirect sau khi login
+## 10. Diagnosing RequestCache, Sessions, and Post-Login Redirects
 
-Trong form login, ngoài redirect **đến** trang login, còn có redirect **sau khi** login thành công về URL đã được yêu cầu trước đó. Đừng nhầm hai dấu hiệu:
+In form login, beyond the redirect **to** the login page, there is also the redirect **after** successful login back to the originally requested URL. Do not confuse the two signals:
 
 ```text
-(1) GET /web/reports khi anonymous
+(1) GET /web/reports while anonymous
     -> 302 Location: /login
-    -> Có thể lưu request ban đầu qua RequestCache
+    -> May save initial request via RequestCache
 
-(2) POST /login với credentials + CSRF/session hợp lệ
-    -> Nếu xác thực thành công: có thể 302 về /web/reports
-    -> Nếu xác thực thất bại: thường 302 tới /login?error
+(2) POST /login with credentials + valid CSRF/session
+    -> If authentication succeeds: may 302 back to /web/reports
+    -> If authentication fails: typically 302 to /login?error
 
-(3) GET /web/reports với session đã xác thực
-    -> 200 theo policy
+(3) GET /web/reports with authenticated session
+    -> 200 per policy
 ```
 
-**Status 302 xuất hiện cả khi chưa đăng nhập, đăng nhập thành công và đăng nhập thất bại**. Muốn đánh giá một flow, cần kiểm tra `Location`, session và endpoint kế tiếp chứ không chỉ `is3xxRedirection()`.
+**Status 302 appears when unauthenticated, when login succeeds, and when login fails.** To evaluate a flow, inspect `Location`, session state, and the next endpoint rather than just `is3xxRedirection()`.
 
-Với `MockMvc`, `MockHttpSession` có thể được giữ và gửi lại theo ca test; với HTTP thật, dùng cookie phiên server cấp (ví dụ `JSESSIONID` ở Servlet) theo đúng lifecycle. `@WithMockUser` không tạo ra một phiên login HTTP thực để ứng dụng khác sử dụng.
+With `MockMvc`, `MockHttpSession` can be retained and passed across test steps; over real HTTP, use server-issued session cookies (such as `JSESSIONID` on Servlet) following their real lifecycle. `@WithMockUser` does not create a real HTTP login session for other applications to reuse.
 
-Các điểm dễ làm test 302 ngoài dự kiến:
+Common causes of unexpected 302s in tests:
 
-- Test tưởng đã có session nhưng thực tế gọi MockMvc với **request mới không gắn session**.
-- Session cũ đã hết hạn hoặc authentication đã bị xóa sau logout.
-- Redirect URL chứa `contextPath`, scheme hoặc host từ reverse proxy khác với chuỗi hardcode của test.
-- Browser/client đi theo redirect tự động khiến test quan sát phản hồi cuối thay vì 302 đầu tiên. Trong trường hợp này cần cấu hình client hoặc ghi lại chuỗi redirect để xem **phản hồi gốc**.
-- Test `@WithMockUser` ở class-level khiến “anonymous test” không còn anonymous; cần giữ fixture độc lập.
+- The test assumes a session exists yet invokes MockMvc with a **new request lacking the session**.
+- An older session expired or authentication was cleared after logout.
+- The redirect URL includes a `contextPath`, scheme, or reverse-proxy host differing from the test's hardcoded string.
+- The browser/client follows redirects automatically, causing the test to inspect the final response instead of the initial 302. Configure the client or record the redirect chain to inspect the **original response**.
+- A class-level `@WithMockUser` makes an "anonymous test" no longer anonymous; keep fixtures independent.
 
-## 11. OAuth2/OIDC: không phải mọi redirect đều tới /login
+## 11. OAuth2/OIDC: Not Every Redirect Goes to /login
 
-Với `oauth2Login()`, request ẩn danh đến trang cần login có thể được chuyển hướng qua một trong các bước:
+With `oauth2Login()`, an anonymous request to a login-protected page may redirect through one of these steps:
 
-- Trang đăng nhập hoặc trang lựa chọn client registration.
-- `/oauth2/authorization/{registrationId}` nếu ứng dụng có luồng bắt đầu login cụ thể.
-- Authorization endpoint của IdP sau khi Spring Security phát authorization request.
+- A login or client-registration selection page.
+- `/oauth2/authorization/{registrationId}` if the app initiates a specific login flow.
+- The IdP's authorization endpoint once Spring Security generates an authorization request.
 
-Do đó, `302` ở một OAuth2/OIDC client **không tự chứng minh lỗi form login**. Một số cấu hình có nhiều registration hoặc custom login page dẫn đến URL khác nhau. Hãy phân biệt redirect **nội bộ** và redirect **tới IdP**, giữ đúng `state`, session, `redirect_uri` và khi áp dụng, PKCE/`nonce`.
+Thus, a `302` in an OAuth2/OIDC client **does not automatically mean a form-login bug**. Configurations with multiple registrations or custom login pages redirect to different URLs. Distinguish **internal** redirects from **IdP** redirects, preserving `state`, session, `redirect_uri`, and PKCE/`nonce` when applicable.
 
-Đặc biệt:
+Specifically:
 
-- `oauth2Login()` và `oidcLogin()` trong MockMvc giả lập Authentication sau login; chúng **không** thực hiện authorization code/token exchange hoặc verify ID token.
-- Ca test login flow thật cần kiểm tra redirect ban đầu, callback code/state, token exchange, ID token/JWKS/nonce (OIDC), session/cookie và các trường hợp thất bại.
-- Đừng gán `oauth2Login()` rồi dùng HTTP 200 để kết luận rằng luồng 302 tới IdP đã hoạt động.
-- Nếu thiết kế API đáng lẽ trả 401 thay vì chuyển trình duyệt tới IdP, hãy dùng security chain và entry point riêng cho API, không ép API nhận flow interactive không mong muốn.
+- `oauth2Login()` and `oidcLogin()` in MockMvc simulate post-login Authentication; they **do not** perform authorization code/token exchange or verify ID tokens.
+- Tests for real login flows must verify the initial redirect, callback code/state, token exchange, ID token/JWKS/nonce (OIDC), session/cookies, and failure cases.
+- Do not attach `oauth2Login()` and use HTTP 200 to claim that the 302 redirect flow to the IdP works.
+- If an API is meant to return 401 instead of sending browsers to an IdP, use a dedicated security chain and entry point for the API rather than forcing interactive flows onto API clients.
 
-Một tên test tốt là `anonymous_whenOpeningBrowserDashboard_redirectsToOidcLogin()`, thay vì `anonymous_whenCallingApi_isUnauthorized()` nếu thứ đang kiểm tra thật sự là bước bắt đầu browser SSO.
+A good test name is `anonymous_whenOpeningBrowserDashboard_redirectsToOidcLogin()`, rather than `anonymous_whenCallingApi_isUnauthorized()` if what is actually tested is starting browser SSO.
 
-## 12. JWT/opaque token: WWW-Authenticate quan trọng như status
+## 12. JWT/Opaque Tokens: WWW-Authenticate Matters as Much as Status
 
-Với OAuth2 Resource Server, `BearerTokenAuthenticationEntryPoint` thường cho response 401 cùng challenge:
+With an OAuth2 Resource Server, `BearerTokenAuthenticationEntryPoint` typically returns 401 with a challenge:
 
 ```http
 HTTP/1.1 401 Unauthorized
 WWW-Authenticate: Bearer
 ```
 
-Nếu token hiện diện nhưng không hợp lệ, challenge có thể kèm thông tin `error="invalid_token"` theo cách Spring Security cấu hình. Một JWT được xác thực thành công nhưng thiếu authority thường đi đến 403, có thể kèm thông tin `insufficient_scope` khi dùng Bearer-specific handling.
+If a token is present yet invalid, the challenge may include `error="invalid_token"` depending on Spring Security configuration. A validated JWT lacking sufficient authority typically leads to 403, potentially with `insufficient_scope` under Bearer-specific handling.
 
-Test HTTP cho Resource Server nên phân biệt:
+Resource Server HTTP tests should distinguish:
 
-| Request | Kỳ vọng thông thường | Thành phần thực sự được kiểm chứng |
+| Request | Typical expectation | Component actually verified |
 | --- | --- | --- |
-| Không có Bearer token, route protected | 401 | Authentication entry point |
-| Token hết hạn/sai chữ ký/sai issuer | 401 | `JwtDecoder` và validation nếu gửi JWT thật |
-| Opaque token được introspect `active=false` | 401 | Introspection thực nếu gọi endpoint test |
-| Token hợp lệ nhưng thiếu scope | 403 | Authorization / authority mapping |
-| Token hợp lệ, đủ scope | 200/201/204 | Cho phép request và nghiệp vụ |
-| Anonymous browser vào trang dùng form login | 302 | Web login entry point, **không phải Resource Server** |
+| No Bearer token, protected route | 401 | Authentication entry point |
+| Expired/bad signature/wrong issuer token | 401 | `JwtDecoder` and validation when sending a real JWT |
+| Opaque token introspected as `active=false` | 401 | Real introspection if hitting test endpoint |
+| Valid token lacking scope | 403 | Authorization / authority mapping |
+| Valid token with sufficient scope | 200/201/204 | Request permitted and business logic |
+| Anonymous browser visiting form-login page | 302 | Web login entry point, **not Resource Server** |
 
-`SecurityMockMvcRequestPostProcessors.jwt()` và `opaqueToken()` **bỏ qua bước xác minh bearer token thật** bằng cách cung cấp Authentication giả. Vì vậy, muốn test “JWT sai chữ ký bị trả 401”, phải gửi JWT thật qua `Authorization` để decoder chạy; không dùng `.with(jwt())` rồi tuyên bố đã kiểm chữ ký.
+`SecurityMockMvcRequestPostProcessors.jwt()` and `opaqueToken()` **bypass real bearer-token verification** by supplying a mock Authentication. Therefore, to test "invalid-signature JWT returns 401," send a real JWT in `Authorization` so the decoder runs; do not use `.with(jwt())` and claim signatures were checked.
 
-Tương tự trên Reactive, `mockJwt()`/ `mockOpaqueToken()` chỉ có ý nghĩa với mock server do `WebTestClient` kiểm soát; với `bindToServer()`, request phải có bearer token thật để server xác minh.
+Similarly in Reactive, `mockJwt()`/`mockOpaqueToken()` apply only to mock servers controlled by `WebTestClient`; with `bindToServer()`, requests must carry a real bearer token for the server to verify.
 
-## 13. Reactive WebTestClient: cùng triệu chứng, stack khác
+## 13. Reactive WebTestClient: Same Symptom, Different Stack
 
-Trên Spring WebFlux, `SecurityWebFilterChain` sử dụng reactive authentication entry point và `ServerWebExchange`, không dùng trực tiếp `HttpServletRequest` hay `ExceptionTranslationFilter` của Servlet. Nhưng logic chẩn đoán vẫn giống nhau: **web form login có thể redirect, API authentication dùng Basic/Bearer thường trả 401**.
+In Spring WebFlux, `SecurityWebFilterChain` uses reactive authentication entry points and `ServerWebExchange`, rather than Servlet's `HttpServletRequest` or `ExceptionTranslationFilter`. Yet the diagnostic logic remains identical: **web form login can redirect, while Basic/Bearer API authentication typically returns 401**.
 
-Ví dụ một WebFlux application đã có form login bảo vệ `/web/reports`:
+Example of a WebFlux application with form login protecting `/web/reports`:
 
 ```java
 import org.junit.jupiter.api.BeforeEach;
@@ -663,9 +663,9 @@ class ReactiveRedirectTroubleshootingTests {
 }
 ```
 
-Ví dụ giả định `SecurityWebFilterChain` của ứng dụng WebFlux đã bật `formLogin()` với login URL thích hợp, và controller web trả 200. **Không chạy nguyên lớp này trong ứng dụng Servlet ở mục 5** hoặc coi `MockMvc` và `WebTestClient` là hai API setup thay thế trực tiếp. Khi kiểm tra API Reactive có Bearer, phải xây chain tương ứng và assert 401 + challenge trên request anonymous.
+This example assumes the WebFlux app's `SecurityWebFilterChain` has `formLogin()` enabled with an appropriate login URL, and the web controller returns 200. **Do not run this class verbatim inside the Servlet app from section 5** or treat `MockMvc` and `WebTestClient` setups as drop-in replacements. When testing a Reactive Bearer API, build the corresponding chain and assert 401 + challenge on anonymous requests.
 
-Có thể dùng:
+You can use:
 
 ```java
 client.get().uri("/api/reports")
@@ -673,76 +673,75 @@ client.get().uri("/api/reports")
     .expectStatus().isUnauthorized();
 ```
 
-**Chỉ kỳ vọng 401 nếu cấu hình WebFlux API thực sự chọn Basic/Bearer entry point hoặc một entry point trả 401.** Nếu route bị form-login chain bắt, test lại thấy 302 và cần phân tích matcher như ở Servlet.
+**Only expect 401 if the WebFlux API configuration actually selects a Basic/Bearer entry point or an entry point returning 401.** If a form-login chain captures the route, the test will again observe 302 and need matcher analysis just like Servlet.
 
-## 14. Trình tự chẩn đoán có thể áp dụng trên CI
+## 14. Repeatable Diagnostic Workflow for CI
 
-Một quy trình ngắn giúp tránh chữa triệu chứng bằng cách thay policy:
+A short workflow that avoids treating symptoms by changing policy:
 
-1. **Xác nhận request**: method, path, servlet path, context path, `Accept`, `Content-Type`, Authorization header, session/cookie và CSRF (chỉ ghi metadata an toàn).
-2. **Đọc response trước khi sửa test**: status, `Location`, `WWW-Authenticate`, response content type; kiểm tra có redirect tự động hay không.
-3. **Xác nhận test stack**: `MockMvc` có filter chain thật không? `@WebMvcTest` slice khác `@SpringBootTest`? `WebTestClient` bind context hay bind server?
-4. **Xác định filter chain match đầu tiên**: `@Order`, `securityMatcher`, route `/api/**` vs web fallback.
-5. **Xác định AuthenticationEntryPoint**: form login `LoginUrlAuthenticationEntryPoint`, Basic, Bearer hoặc custom handler; kiểm tra content negotiation nếu dùng nhiều cơ chế trong một chain.
-6. **Phân biệt thiếu authentication với thiếu quyền**: GET anonymous để đo login behavior, rồi test authenticated thiếu authority cho 403.
-7. **Cô lập CSRF**: khi đo POST authorization, cung cấp CSRF hợp lệ; có một test riêng cho thiếu/sai CSRF.
-8. **Kiểm tra session/login redirect**: phân biệt redirect tới login, login thành công và login lỗi; đừng chỉ assert 302.
-9. **Quyết định sửa**: nếu contract web là redirect, đổi expectation; nếu contract API là 401, sửa chain/entry point, không đổi test để che regression.
-10. **Khóa hành vi bằng test đối chứng**: web anonymous -> 302, API anonymous -> 401, user thiếu role -> 403, user đủ quyền -> 200, POST thiếu CSRF -> 403.
-11. **Giữ CI dễ đọc**: tên test chỉ rõ identity/action/decision, ví dụ `anonymous_whenReadingApiReports_isUnauthorized` và `anonymous_whenReadingWebReports_redirectsToLogin`.
-12. **Không in secrets vào logs/artifacts**: token, cookie và mã authorization cần được ẩn; chỉ giữ loại lỗi và URL đã làm sạch dữ liệu nhạy cảm.
+1. **Verify the request**: method, path, servlet path, context path, `Accept`, `Content-Type`, Authorization header, session/cookie, and CSRF (record safe metadata only).
+2. **Inspect the response before editing the test**: status, `Location`, `WWW-Authenticate`, response content type; check whether redirects are followed automatically.
+3. **Confirm the test stack**: does `MockMvc` have the real filter chain? Does `@WebMvcTest` slice differ from `@SpringBootTest`? Is `WebTestClient` bound to context or server?
+4. **Identify the first matching filter chain**: `@Order`, `securityMatcher`, `/api/**` routes vs. web fallback.
+5. **Identify the `AuthenticationEntryPoint`**: form login `LoginUrlAuthenticationEntryPoint`, Basic, Bearer, or custom handler; check content negotiation if multiple mechanisms share one chain.
+6. **Separate missing authentication from missing permission**: anonymous GET to measure login behavior, then authenticated under-privileged user for 403.
+7. **Isolate CSRF**: when measuring POST authorization, supply valid CSRF; keep a separate test for missing/invalid CSRF.
+8. **Check session/login redirects**: distinguish redirect to login, login success, and login failure; do not only assert 302.
+9. **Decide what to fix**: if the web contract is redirect, update expectations; if the API contract is 401, fix the chain/entry point instead of editing the test to hide a regression.
+10. **Lock down behavior with control tests**: web anonymous -> 302, API anonymous -> 401, under-privileged user -> 403, authorized user -> 200, POST missing CSRF -> 403.
+11. **Keep CI readable**: name tests clearly with identity/action/decision, e.g., `anonymous_whenReadingApiReports_isUnauthorized` and `anonymous_whenReadingWebReports_redirectsToLogin`.
+12. **Do not print secrets to logs/artifacts**: mask tokens, cookies, and authorization codes; retain only error types and sanitized URLs.
 
-Có thể tóm tắt như một cây quyết định:
+This can be summarized as a decision tree:
 
 ```text
-Test chờ 401 nhưng nhận 302
+Test expects 401 but receives 302
   |
-  +-- Location có phải trang login?
+  +-- Is Location the login page?
   |      |
-  |      +-- Có -> route này có chủ đích là web/form login?
+  |      +-- Yes -> Is this route intentionally web/form login?
   |      |            |
-  |      |            +-- Có -> sửa assertion: 302 + Location
+  |      |            +-- Yes -> fix assertion: 302 + Location
   |      |            |
-  |      |            +-- Không -> kiểm matcher + AuthenticationEntryPoint API
+  |      |            +-- No  -> check matcher + API AuthenticationEntryPoint
   |      |
-  |      +-- Không -> kiểm redirect OAuth2/OIDC, success handler,
-  |                   business redirect hoặc reverse proxy
+  |      +-- No  -> check OAuth2/OIDC redirect, success handler,
+  |                   business redirect, or reverse proxy
   |
-  +-- Có đang test POST thiếu CSRF?
+  +-- Are you testing a POST without CSRF?
   |      |
-  |      +-- Có -> bổ sung CSRF để kiểm riêng login/authorization
+  |      +-- Yes -> supply CSRF to test login/authorization separately
   |
-  +-- Request có session/Authentication thực sự chưa?
+  +-- Does the request already hold a real session/Authentication?
          |
-         +-- Chưa -> bảo đảm case thật sự anonymous
-         +-- Có  -> kiểm 403/role, session restore hoặc filter khác
+         +-- No  -> ensure the case is genuinely anonymous
+         +-- Yes -> check 403/roles, session restoration, or other filters
 ```
 
-## 15. Bài tập thực hành
+## 15. Lab Exercises
 
-1. Tạo ứng dụng form login có `GET /web/reports` protected. Viết test anonymous kỳ vọng 401 để thấy thất bại, dùng `andDo(print())` tìm `Location`, rồi sửa test đúng contract `302 -> /login`.
-2. Cùng ứng dụng, thêm chain `/api/**` dùng HTTP Basic trước web fallback. Viết test anonymous API kỳ vọng 401 và `WWW-Authenticate: Basic`.
-3. Đảo thứ tự chain sao cho `/**` đứng trước `/api/**`. Quan sát API có thể bị chuyển tới trang login; khôi phục lại matcher cụ thể trước.
-4. Bật đồng thời `formLogin()` và `httpBasic()` trên một chain trong môi trường thử nghiệm. Gửi `Accept: text/html` và `Accept: application/json`; kiểm tra entry point thực tế theo version/config, không đoán.
-5. Viết test `authenticatedUserWithoutAdminRole_whenReadingApiAdmin_isForbidden` và test user có `ROLE_ADMIN` được phép. Giải thích vì sao hai test này khác anonymous 401.
-6. POST `/web/reports` khi anonymous không có CSRF. Ghi status thật, rồi gửi `.with(csrf())` để cô lập nhánh redirect login. Tuyệt đối không tắt CSRF production chỉ để test qua.
-7. Chạy một `@WebMvcTest` chỉ nạp controller, so sánh security config được đưa vào context với `@SpringBootTest`. Xác định vì sao các status có thể khác.
-8. Với OAuth2/OIDC Login, viết test kiểm tra redirect bắt đầu authorization flow và ca callback sai `state`; phân biệt 302 trước login với redirect sau callback thất bại.
-9. Với Resource Server JWT, viết hai test: anonymous nhận 401 + Bearer challenge, và token đã ký sai issuer bị decoder từ chối 401. Không dùng `jwt()` để tự nhận rằng đã xác minh issuer.
-10. Dùng WebTestClient trong một ứng dụng WebFlux form login. So sánh anonymous 302 với `mockUser("alice")` 200; sau đó dùng client `bindToServer()` và credential thật để kiểm tra HTTP behavior.
-11. Tạo một bảng theo dõi lỗi CI gồm method, route, identity, `Accept`, expected status, actual status, `Location`, chain được chọn. Với mỗi case, xác định sửa test hay sửa security config.
+1. Build a form-login app with protected `GET /web/reports`. Write an anonymous test expecting 401 to observe the failure, use `andDo(print())` to find `Location`, then update the test to the `302 -> /login` contract.
+2. In the same app, add an `/api/**` chain using HTTP Basic before the web fallback. Write an anonymous API test expecting 401 and `WWW-Authenticate: Basic`.
+3. Reverse the chain order so `/**` precedes `/api/**`. Observe that the API may get redirected to the login page; restore the specific matcher first.
+4. Enable both `formLogin()` and `httpBasic()` on one chain in a test environment. Send `Accept: text/html` and `Accept: application/json`; verify the actual entry point for your version/config without guessing.
+5. Write `authenticatedUserWithoutAdminRole_whenReadingApiAdmin_isForbidden` and a passing `ROLE_ADMIN` test. Explain why both differ from anonymous 401.
+6. POST `/web/reports` anonymously without CSRF. Record the real status, then send `.with(csrf())` to isolate the login redirect branch. Never disable production CSRF just to pass the test.
+7. Run a `@WebMvcTest` loading only the controller and compare which security config enters the context against `@SpringBootTest`. Identify why statuses can differ.
+8. For OAuth2/OIDC Login, write tests verifying the redirect starting the authorization flow and a callback with an invalid `state`; distinguish pre-login 302 from post-callback failure redirects.
+9. For a JWT Resource Server, write two tests: anonymous gets 401 + Bearer challenge, and a signed token with the wrong issuer is rejected with 401 by the decoder. Do not use `jwt()` and claim the issuer was verified.
+10. Use `WebTestClient` in a WebFlux form-login app. Compare anonymous 302 with `mockUser("alice")` 200; then use a `bindToServer()` client with real credentials to verify HTTP behavior.
+11. Build a CI failure-tracking table with method, route, identity, `Accept`, expected status, actual status, `Location`, and selected chain. For each case, decide whether to fix the test or the security config.
 
-## 16. Ghi nhớ
+## 16. Takeaways
 
-- **302 tới `/login` và 401 đều có thể đúng**: quyết định phụ thuộc hợp đồng web form login hay API authentication.
-- **`status().isUnauthorized()` không cấu hình Spring Security**. Nó chỉ kiểm tra kết quả của filter chain đang chạy.
-- **AuthenticationEntryPoint là chìa khóa**: form login thường chuyển hướng, HTTP Basic/Bearer thường trả 401; cùng một chain có nhiều cơ chế có thể dùng matcher/content negotiation.
-- **Thứ tự `SecurityFilterChain` quan trọng**: chain đầu tiên khớp request được chọn. `/**` đứng trước `/api/**` có thể bắt nhầm API.
-- **302 không có nghĩa đã đăng nhập**. Cần xem `Location`, session và request tiếp theo; phân biệt redirect login, OAuth2 redirect và business redirect.
-- **403 là nhánh khác 401/302**, và CSRF có thể gây 403 trước khi authentication/authorization được đánh giá như kỳ vọng.
-- **Mock authentication không phải chứng thực HTTP thật**. `@WithMockUser`, `user()`, `jwt()`, `oauth2Login()` giúp test policy nhanh nhưng không thay bước password, decoder hay OAuth2/OIDC callback.
-- **Dùng cấu hình riêng cho web và API khi contract khác nhau**, giữ nguyên các lớp bảo vệ production, không đổi `permitAll()` hay `.csrf().disable()` để làm test xanh.
-- **Đặt tên test theo danh tính, hành động và quyết định** để CI chỉ ra ngay khi redirect hoặc HTTP status bị hồi quy.
+- **Both 302 to `/login` and 401 can be right**: the decision depends on whether the contract is web form login or API authentication.
+- **`status().isUnauthorized()` does not configure Spring Security.** It only asserts the output of the running filter chain.
+- **`AuthenticationEntryPoint` is the key**: form login typically redirects, HTTP Basic/Bearer typically return 401; a single chain with multiple mechanisms may use matchers/content negotiation.
+- **`SecurityFilterChain` order matters**: the first chain matching the request wins. `/**` before `/api/**` can capture APIs by mistake.
+- **302 does not mean logged in.** Inspect `Location`, session state, and subsequent requests; distinguish login redirects, OAuth2 redirects, and business redirects.
+- **403 is a different branch from 401/302**, and CSRF can trigger 403 before authentication or authorization is evaluated as expected.
+- **Mock authentication is not real HTTP verification.** `@WithMockUser`, `user()`, `jwt()`, and `oauth2Login()` speed up policy tests but do not replace passwords, decoders, or OAuth2/OIDC callbacks.
+- **Use separate configurations for web and API when contracts differ**, preserve production protections, and never add `permitAll()` or `.csrf().disable()` just to make a test green.
+- **Name tests by identity, action, and decision** so CI immediately highlights regressions in redirects or HTTP statuses.
 
-Trong **SPRING_SECURITY_TESTING**, câu hỏi cần đặt khi test nhận 302 thay vì 401 không phải “làm sao ép MockMvc trả 401?”, mà là **“request này đang đi qua filter chain nào, entry point nào, và người dùng thực sự mong đợi một trang đăng nhập hay một phản hồi API?”**. Khi xác định đúng ba yếu tố đó, ta sẽ sửa đúng test hoặc security configuration mà không vô tình nới lỏng bảo mật.
-
+In **SPRING_SECURITY_TESTING**, the question to ask when a test gets 302 instead of 401 is not "how do I force MockMvc to return 401?", but rather **"which filter chain and entry point is this request hitting, and do callers actually expect a login page or an API response?"** Once you pinpoint those three facts, you can fix the right test or security configuration without accidentally weakening security.

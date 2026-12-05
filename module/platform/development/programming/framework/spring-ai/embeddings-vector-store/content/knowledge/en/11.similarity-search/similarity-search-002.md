@@ -1,41 +1,41 @@
-# Tạo SearchRequest bằng builder và cấu hình các tham số truy xuất
+# Creating SearchRequest with the Builder and Configuring Retrieval Parameters
 
-Trong Spring AI, `SearchRequest` mô tả một yêu cầu tìm kiếm gửi tới `VectorStore`. Thay vì gọi tìm kiếm chỉ với một chuỗi câu hỏi, ứng dụng có thể tạo request bằng `SearchRequest.builder()` để kiểm soát nội dung truy vấn, số kết quả tối đa, ngưỡng tương đồng và điều kiện lọc metadata.
+In Spring AI, `SearchRequest` describes a search request sent to a `VectorStore`. Instead of invoking search with only a query string, the application can create a request using `SearchRequest.builder()` to control the query content, maximum number of results, similarity threshold, and metadata filtering conditions.
 
-Các tham số này ảnh hưởng trực tiếp tới tập document được trả về. `query` mô tả điều người dùng muốn tìm; `topK` giới hạn số kết quả; `similarityThreshold` loại những kết quả có mức tương đồng thấp hơn ngưỡng; `filterExpression` thu hẹp dữ liệu theo metadata. Cần hiểu từng tham số và cách chúng phối hợp để cân bằng độ chính xác, độ bao phủ, độ trễ và chi phí trong ứng dụng Spring AI sử dụng `EmbeddingModel` và `VectorStore`.
+These parameters directly affect the returned set of documents. `query` describes what the user wants to find; `topK` limits the number of results; `similarityThreshold` excludes results whose similarity is below the threshold; `filterExpression` narrows the data by metadata. Understanding each parameter and how they work together is essential to balance precision, recall, latency, and cost in a Spring AI application using `EmbeddingModel` and `VectorStore`.
 
-## 1. SearchRequest nằm ở đâu trong luồng truy xuất?
+## 1. Where Does SearchRequest Fit in the Retrieval Flow?
 
-Khi ứng dụng gọi `VectorStore.similaritySearch(SearchRequest)`, vector store nhận request, dùng `EmbeddingModel` đã được cấu hình để tạo vector cho câu truy vấn dạng text, sau đó gửi vector cùng các điều kiện truy xuất tới backend. Backend thực hiện tìm kiếm tương đồng và trả về các document phù hợp.
+When the application calls `VectorStore.similaritySearch(SearchRequest)`, the vector store receives the request, uses the configured `EmbeddingModel` to generate a vector for the text query, and then sends the vector along with retrieval conditions to the backend. The backend performs similarity search and returns matching documents.
 
 ```mermaid
 flowchart TD
-    A["Câu hỏi và điều kiện nghiệp vụ"] --> B["SearchRequest.builder()"]
+    A["Question and business conditions"] --> B["SearchRequest.builder()"]
     B --> C["SearchRequest"]
     C --> D["VectorStore.similaritySearch()"]
-    D --> E["EmbeddingModel: tạo query vector"]
+    D --> E["EmbeddingModel: generate query vector"]
     E --> F["Vector database"]
-    F --> G["Áp dụng filter và xếp hạng tương đồng"]
-    G --> H["Tối đa topK Document"]
+    F --> G["Apply filter and similarity ranking"]
+    G --> H["Up to topK Documents"]
 ```
 
-`SearchRequest` là đối tượng mô tả tham số truy xuất, không phải vector embedding. Ứng dụng cung cấp câu hỏi bằng văn bản; trong luồng semantic search thông thường, vector store gọi `EmbeddingModel` để tạo query embedding. Việc tạo request không tự gọi model và cũng không truy cập database; quá trình tìm kiếm bắt đầu khi service gọi `similaritySearch(request)`.
+`SearchRequest` is an object describing retrieval parameters, not an embedding vector. The application provides the question as text; in a typical semantic search flow, the vector store calls `EmbeddingModel` to generate the query embedding. Creating the request does not invoke the model or access the database; the search process starts when the service calls `similaritySearch(request)`.
 
-## 2. Tạo request cơ bản bằng builder
+## 2. Creating a Basic Request with the Builder
 
-Ví dụ tối thiểu:
+Minimal example:
 
 ```java
 import org.springframework.ai.vectorstore.SearchRequest;
 
 SearchRequest request = SearchRequest.builder()
-        .query("Cách cấu hình kết nối PostgreSQL trong Spring Boot?")
+        .query("How to configure a PostgreSQL connection in Spring Boot?")
         .build();
 ```
 
-Builder cho phép thiết lập từng tham số rồi gọi `build()` để tạo đối tượng request bất biến dùng cho thao tác truy xuất. Trong code nghiệp vụ, nên đặt request gần với nơi gọi `VectorStore` để người đọc thấy rõ câu hỏi và chính sách tìm kiếm áp dụng.
+The builder lets you set each parameter and then call `build()` to create an immutable request object used for the retrieval operation. In business code, place the request close to where `VectorStore` is called so readers can clearly see the question and the applied search policy.
 
-Ví dụ service hoàn chỉnh:
+Complete service example:
 
 ```java
 import java.util.List;
@@ -66,148 +66,148 @@ class KnowledgeSearchService {
 }
 ```
 
-Các con số trong ví dụ chỉ là điểm khởi đầu để minh họa. Giá trị `topK` và `similarityThreshold` cần được điều chỉnh bằng dữ liệu truy vấn thực tế. API builder có thể thay đổi giữa các release Spring AI; hãy đồng bộ dependency bằng BOM và kiểm tra tài liệu đúng phiên bản dự án sử dụng.
+The numbers in the example are only illustrative starting points. `topK` and `similarityThreshold` values need to be tuned using actual query data. The builder API may change across Spring AI releases; synchronize dependencies via the BOM and check the documentation for the exact version used by the project.
 
-## 3. Các tham số chính của SearchRequest
+## 3. Core Parameters of SearchRequest
 
-Trong luồng similarity search bằng text, những tham số thường dùng gồm:
+In a text-based similarity search flow, the commonly used parameters include:
 
-| Tham số | Ý nghĩa | Tác động tới kết quả |
+| Parameter | Meaning | Impact on Results |
 |---|---|---|
-| `query` | Văn bản người dùng muốn tìm | Được embedding để tạo vector truy vấn |
-| `topK` | Số kết quả tối đa cần lấy | Giới hạn số document trả về |
-| `similarityThreshold` | Ngưỡng tương đồng tối thiểu | Loại kết quả không đạt mức tương đồng yêu cầu |
-| `filterExpression` | Điều kiện lọc theo metadata | Thu hẹp tập document được phép xét |
+| `query` | Text the user wants to search for | Embedded to generate the query vector |
+| `topK` | Maximum number of results to retrieve | Limits the number of returned documents |
+| `similarityThreshold` | Minimum similarity threshold | Excludes results that do not meet the required similarity |
+| `filterExpression` | Metadata filtering condition | Narrows the set of documents eligible for consideration |
 
-Không nên nhầm lẫn các tham số. `topK` điều khiển số lượng kết quả tối đa; `similarityThreshold` điều khiển mức tương đồng tối thiểu; `filterExpression` điều khiển phạm vi dữ liệu. Một request có thể dùng riêng từng tham số hoặc kết hợp cả ba.
+Do not confuse these parameters. `topK` controls the maximum number of results; `similarityThreshold` controls the minimum similarity level; `filterExpression` controls the data scope. A request can use each parameter individually or combine all three.
 
-## 4. query: nội dung cần tìm
+## 4. query: What to Search For
 
-`query` là câu hoặc cụm văn bản được dùng để tìm kiếm. Trong semantic search, nội dung này được chuyển thành embedding rồi so sánh với vector của các document đã lưu.
+`query` is the sentence or text phrase used for searching. In semantic search, this content is converted into an embedding and compared against the vectors of stored documents.
 
-Ví dụ:
+Example:
 
 ```java
 SearchRequest request = SearchRequest.builder()
-        .query("Làm sao khôi phục kết nối database sau khi thay mật khẩu?")
+        .query("How do I restore a database connection after changing the password?")
         .topK(5)
         .build();
 ```
 
-Query nên thể hiện đủ ý định và ngữ cảnh để embedding model tạo biểu diễn hữu ích. Một truy vấn quá ngắn như `database` có thể bao phủ quá nhiều chủ đề. Một truy vấn có quá nhiều nội dung không liên quan có thể làm tín hiệu chính bị loãng.
+The query should express enough intent and context for the embedding model to produce a useful representation. A query that is too short like `database` can cover too many topics. A query with too much irrelevant content can dilute the main signal.
 
-Một số nguyên tắc khi chuẩn bị query:
+Guidelines when preparing a query:
 
-- Giữ nguyên mã lỗi, tên API, phiên bản và định danh nếu chúng là điều kiện quan trọng.
-- Viết rõ triệu chứng hoặc mục tiêu thay vì chỉ đưa một từ khóa chung chung.
-- Không thêm thông tin không liên quan chỉ để làm câu hỏi dài hơn.
-- Dùng ngôn ngữ phù hợp với dữ liệu và embedding model; nếu kho dữ liệu đa ngôn ngữ, hãy đánh giá truy vấn giữa các ngôn ngữ.
-- Kiểm tra query rỗng hoặc chỉ chứa khoảng trắng trước khi tạo request.
+- Preserve error codes, API names, versions, and identifiers if they are important criteria.
+- State the symptom or goal clearly rather than providing only a generic keyword.
+- Do not add unrelated information just to make the question longer.
+- Use a language suitable for the data and embedding model; if the corpus is multilingual, evaluate cross-language queries.
+- Check for empty or whitespace-only queries before building the request.
 
-Semantic search phù hợp khi người dùng diễn đạt cùng một ý bằng từ ngữ khác với tài liệu. Với mã định danh hoặc cụm từ bắt buộc khớp chính xác, có thể kết hợp keyword search hoặc metadata filter để tránh phụ thuộc riêng vào vector.
+Semantic search works well when users express the same meaning with different wording than the documents. For identifiers or phrases requiring exact matches, you can combine keyword search or metadata filters instead of relying solely on vectors.
 
-## 5. topK: giới hạn số kết quả tối đa
+## 5. topK: Limiting the Maximum Number of Results
 
-`topK` xác định số document tối đa mà ứng dụng muốn nhận từ một lần tìm kiếm. Ví dụ `.topK(5)` yêu cầu tối đa năm kết quả có thứ hạng cao nhất thỏa các điều kiện truy xuất.
+`topK` specifies the maximum number of documents the application wants to receive from a single search. For example, `.topK(5)` requests at most the five highest-ranked results satisfying the retrieval conditions.
 
 ```java
 SearchRequest request = SearchRequest.builder()
-        .query("Cách cấu hình connection pool cho PostgreSQL?")
+        .query("How to configure a connection pool for PostgreSQL?")
         .topK(8)
         .build();
 ```
 
-`topK` là giới hạn trên, không phải cam kết luôn có đủ số lượng. Backend có thể trả ít hơn nếu index có ít document, filter thu hẹp phạm vi hoặc ngưỡng tương đồng loại bỏ các kết quả còn lại.
+`topK` is an upper bound, not a guarantee that the full count will always be returned. The backend may return fewer if the index contains few documents, a filter narrows the scope, or the similarity threshold filters out the remaining candidates.
 
-### Chọn topK theo mục tiêu
+### Choosing topK Based on Goal
 
-| Giá trị tương đối | Khi cân nhắc | Đánh đổi |
+| Relative Value | When to Consider | Trade-off |
 |---|---|---|
-| Nhỏ | Câu hỏi hẹp, UI chỉ hiển thị vài kết quả, cần giảm lượng ngữ cảnh | Nhanh và gọn hơn, nhưng có thể bỏ sót tài liệu liên quan |
-| Trung bình | Tìm kiếm tri thức thông thường | Cân bằng giữa độ bao phủ và lượng kết quả cần xử lý |
-| Lớn | Tạo candidate set cho reranking hoặc phân tích nhiều nguồn | Có thể tăng độ bao phủ, nhưng tăng latency và lượng dữ liệu cần xử lý |
+| Small | Narrow question, UI shows only a few results, need to reduce context size | Faster and more concise, but may miss relevant documents |
+| Medium | General knowledge search | Balances coverage and the number of results to process |
+| Large | Building a candidate set for reranking or multi-source analysis | Can increase coverage, but increases latency and data volume to process |
 
-Với ứng dụng RAG, `topK` thường được chọn theo tổng ngân sách context của mô hình sinh câu trả lời. Nếu mỗi chunk dài, lấy quá nhiều kết quả có thể làm prompt vượt giới hạn hoặc đưa nhiều nội dung trùng lặp vào context. Nếu lấy quá ít, hệ thống có thể thiếu điều kiện hoặc bằng chứng cần thiết.
+For RAG applications, `topK` is usually chosen based on the total context budget of the answer-generation model. If each chunk is long, retrieving too many results can push the prompt past limits or inject redundant content into context. If too few are retrieved, the system may lack necessary conditions or evidence.
 
-Không nên tăng `topK` để bù cho chunking kém hoặc index nhiễu. Hãy kiểm tra chất lượng chunk và xếp hạng trước khi tăng số lượng kết quả.
+Do not increase `topK` to compensate for poor chunking or a noisy index. Inspect chunk quality and ranking before increasing the result count.
 
-## 6. similarityThreshold: ngưỡng tương đồng tối thiểu
+## 6. similarityThreshold: Minimum Similarity Threshold
 
-`similarityThreshold` quy định mức tương đồng tối thiểu mà kết quả cần đạt để được giữ lại. Trong API Spring AI, giá trị được biểu diễn theo thang tương đồng chuẩn hóa; các ví dụ thường dùng số trong khoảng 0.0 đến 1.0. Ý nghĩa chính xác của điểm số và cách backend chuyển đổi giữa similarity với distance phụ thuộc vector store implementation.
+`similarityThreshold` specifies the minimum similarity level a result must achieve to be retained. In the Spring AI API, the value is expressed on a normalized similarity scale; examples commonly use numbers between 0.0 and 1.0. The exact meaning of the score and how the backend converts between similarity and distance depend on the vector store implementation.
 
-Ví dụ:
+Example:
 
 ```java
 SearchRequest request = SearchRequest.builder()
-        .query("Quy trình xử lý lỗi xác thực database")
+        .query("Procedure for handling database authentication errors")
         .topK(10)
         .similarityThreshold(0.75)
         .build();
 ```
 
-Ngưỡng cao thường làm kết quả chặt hơn, giảm các document ít liên quan nhưng cũng có thể loại bỏ tài liệu hữu ích được diễn đạt khác. Ngưỡng thấp có thể tăng recall nhưng làm danh sách kết quả nhiễu hơn.
+A higher threshold generally tightens results, reducing marginally relevant documents, though it can also exclude useful documents phrased differently. A lower threshold can increase recall but makes the result list noisier.
 
-### Threshold không phải xác suất đúng
+### Threshold Is Not Correctness Probability
 
-Điểm tương đồng 0.75 không có nghĩa tài liệu có 75% xác suất trả lời đúng câu hỏi. Đây là tín hiệu xếp hạng được tính từ vector theo cách đo và ánh xạ của implementation. Một tài liệu có điểm cao vẫn có thể sai phiên bản, sai điều kiện hoặc chỉ cùng chủ đề mà không trả lời đúng ý định.
+A similarity score of 0.75 does not mean the document has a 75% probability of answering the question correctly. It is a ranking signal computed from vectors according to the implementation's metric and mapping. A high-scoring document can still be for the wrong version, wrong condition, or merely on the same topic without answering the intended question.
 
-Không nên sao chép cùng một ngưỡng số sang mọi embedding model và vector database. Cùng một ngưỡng có thể cho phân bố kết quả khác nhau khi thay model, metric hoặc adapter. Cần đánh giá bằng tập truy vấn đã gắn nhãn và kiểm tra cách implementation áp dụng threshold.
+Do not copy the exact same numeric threshold across every embedding model and vector database. The same threshold can produce different result distributions when changing the model, metric, or adapter. Evaluate with a labeled query set and inspect how the implementation applies the threshold.
 
-### Khi nào nên dùng threshold?
+### When Should You Use a Threshold?
 
-- Khi muốn loại bỏ các kết quả quá xa về ngữ nghĩa.
-- Khi hệ thống cần trả trạng thái “không tìm thấy đủ nội dung phù hợp” thay vì luôn lấy một số document bất kể chất lượng.
-- Khi đã có tập truy vấn đại diện để hiệu chỉnh ngưỡng.
-- Khi nghiệp vụ chấp nhận trả ít kết quả hơn nếu không có tài liệu đạt mức liên quan yêu cầu.
+- When you want to filter out semantically distant results.
+- When the system needs to return a "not enough matching content found" state instead of always returning a fixed number of documents regardless of quality.
+- When you have a representative query set to calibrate the threshold.
+- When the use case accepts returning fewer results if no documents meet the required relevance level.
 
-Nếu đặt ngưỡng quá cao, một truy vấn có thể trả danh sách rỗng dù index vẫn có dữ liệu. Khi đó cần kiểm tra threshold, model, query, metadata filter và chất lượng tài liệu trước khi kết luận không có thông tin.
+If the threshold is set too high, a query may return an empty list even though the index still contains data. In that case, inspect the threshold, model, query, metadata filter, and document quality before concluding no information exists.
 
-## 7. filterExpression: lọc theo metadata
+## 7. filterExpression: Filtering by Metadata
 
-`filterExpression` giới hạn các document mà vector store được phép xét dựa trên metadata. Ví dụ, hệ thống chỉ muốn tìm tài liệu đã xuất bản của tenant hiện tại hoặc chỉ tìm trong nhóm tài liệu hướng dẫn.
+`filterExpression` restricts which documents the vector store is allowed to consider based on metadata. For example, the system may want to search only published documents for the current tenant or only within guide documents.
 
 ```java
 SearchRequest request = SearchRequest.builder()
-        .query("Cách cấu hình kết nối PostgreSQL?")
+        .query("How to configure a PostgreSQL connection?")
         .topK(5)
         .similarityThreshold(0.65)
         .filterExpression("tenantId == 'tenant-a' && status == 'PUBLISHED'")
         .build();
 ```
 
-Biểu thức trên minh họa lọc theo hai metadata: `tenantId` và `status`. Metadata tương ứng phải được lưu cùng document trong quá trình ingest. Nếu một field không tồn tại, sai kiểu dữ liệu hoặc không được backend hỗ trợ filter, kết quả có thể không như mong đợi hoặc request có thể thất bại.
+The expression above illustrates filtering by two metadata fields: `tenantId` and `status`. The corresponding metadata must be stored with the document during ingestion. If a field does not exist, has the wrong data type, or is not supported for filtering by the backend, results may not match expectations or the request may fail.
 
-### Filter khác query như thế nào?
+### How Does a Filter Differ from a Query?
 
-`query` được embedding để tìm nội dung gần nghĩa. `filterExpression` được dùng như điều kiện cấu trúc để giới hạn tập bản ghi. Ví dụ:
+`query` is embedded to find semantically similar content. `filterExpression` is used as a structural condition to restrict the candidate record set. For example:
 
-- Query: “Hướng dẫn xử lý lỗi kết nối database”.
+- Query: "Guide for troubleshooting database connection errors".
 - Filter: `tenantId == 'tenant-a' && status == 'PUBLISHED'`.
 
-Query trả lời câu hỏi “nội dung nào gần với ý định tìm kiếm?”. Filter trả lời câu hỏi “những bản ghi nào được phép tham gia tìm kiếm?”. Không nên đưa tenant ID hoặc trạng thái vào query text thay cho filter, vì embedding không bảo đảm thực hiện điều kiện phân quyền hay lọc chính xác.
+Query answers "which content is close to the search intent?". Filter answers "which records are allowed to participate in the search?". Do not put tenant ID or status into the query text instead of a filter, because embeddings do not guarantee authorization enforcement or exact filtering.
 
-### Cú pháp filter phụ thuộc backend
+### Filter Syntax Depends on the Backend
 
-Spring AI cung cấp biểu thức filter ở tầng abstraction, nhưng khả năng và cách dịch biểu thức phụ thuộc vector store. Các toán tử phổ biến có thể gồm so sánh bằng/khác, so sánh số, kết hợp điều kiện và kiểm tra tập giá trị; không phải backend nào cũng hỗ trợ đầy đủ cùng một tập cú pháp.
+Spring AI provides filter expressions at the abstraction layer, but capabilities and how expressions are translated depend on the vector store. Common operators may include equality/inequality, numeric comparisons, boolean combinations, and set membership checks; not every backend supports the full identical syntax set.
 
-Hãy kiểm tra tài liệu adapter đang dùng, kiểu dữ liệu metadata và cách backend triển khai filter. Biểu thức filter của Spring AI không phải SQL tùy ý và không nên được nối trực tiếp từ chuỗi do người dùng gửi lên.
+Check the documentation for the adapter in use, metadata data types, and how the backend implements filtering. Spring AI filter expressions are not arbitrary SQL and should not be concatenated directly from user-submitted strings.
 
-Trong ứng dụng nhiều tenant, giá trị tenant và quyền truy cập phải được lấy từ security context đã xác thực. Không tin `tenantId` do client tự khai báo. Filter giúp giới hạn truy xuất nhưng không thay thế kiểm tra authorization ở tầng nghiệp vụ.
+In multi-tenant applications, tenant values and access permissions must come from the authenticated security context. Never trust a client-supplied `tenantId`. Filters help restrict retrieval but do not replace authorization checks at the business layer.
 
-## 8. Kết hợp topK, threshold và filterExpression
+## 8. Combining topK, threshold, and filterExpression
 
-Ba tham số này giải quyết ba vấn đề khác nhau và thường được dùng cùng nhau:
+These three parameters solve three different problems and are often used together:
 
-1. Filter xác định phạm vi document được phép xét.
-2. Similarity search xếp hạng các document theo độ gần với query.
-3. Threshold loại các kết quả không đạt mức tương đồng tối thiểu.
-4. TopK giới hạn số kết quả tối đa được trả về.
+1. Filter defines the scope of documents allowed to be considered.
+2. Similarity search ranks documents by proximity to the query.
+3. Threshold excludes results that do not reach the minimum similarity level.
+4. TopK limits the maximum number of returned results.
 
-Ví dụ một request cho kho tri thức nội bộ:
+Example request for an internal knowledge base:
 
 ```java
 SearchRequest request = SearchRequest.builder()
-        .query("Cách khôi phục dịch vụ sau khi secret database hết hạn?")
+        .query("How to recover the service after a database secret expires?")
         .topK(6)
         .similarityThreshold(0.68)
         .filterExpression("tenantId == 'tenant-a' && visibility == 'INTERNAL'")
@@ -216,13 +216,13 @@ SearchRequest request = SearchRequest.builder()
 List<Document> results = vectorStore.similaritySearch(request);
 ```
 
-Request này yêu cầu tối đa sáu document, có mức tương đồng đạt ngưỡng đã chọn và thuộc phạm vi metadata chỉ định. Kết quả thực tế có thể ít hơn sáu.
+This request asks for at most six documents, with similarity meeting the chosen threshold and within the specified metadata scope. Actual results may be fewer than six.
 
-Không nên diễn giải thứ tự thực thi nội bộ như một chuỗi cố định cho mọi backend. Vector store có thể đẩy filter xuống database, áp dụng threshold trong truy vấn hoặc xử lý một phần ở adapter. Điều quan trọng ở tầng ứng dụng là hiểu điều kiện mong muốn và xác minh implementation trả về kết quả thỏa điều kiện đó.
+Do not interpret the internal execution order as a fixed sequence for every backend. A vector store may push filters down to the database, apply the threshold in the query, or handle part of it in the adapter. What matters at the application layer is understanding the desired conditions and verifying that the implementation returns results satisfying those conditions.
 
-## 9. Xây dựng SearchRequest từ tham số nghiệp vụ
+## 9. Building SearchRequest from Business Parameters
 
-Trong ứng dụng thật, `topK`, threshold và filter thường phụ thuộc loại tìm kiếm. Có thể gom chính sách này vào một service để tránh mỗi controller tự đặt giá trị khác nhau.
+In real applications, `topK`, threshold, and filters often depend on the search type. You can centralize this policy in a service to avoid each controller setting different values independently.
 
 ```java
 import org.springframework.ai.vectorstore.SearchRequest;
@@ -236,7 +236,7 @@ class SearchRequestFactory {
             throw new IllegalArgumentException("Query must not be blank");
         }
 
-        // Ví dụ minh họa; tenant phải lấy từ ngữ cảnh đã xác thực.
+        // Illustrative example; tenant must come from an authenticated context.
         String filter = "tenantId == '" + trustedTenantId + "'";
 
         return SearchRequest.builder()
@@ -249,82 +249,82 @@ class SearchRequestFactory {
 }
 ```
 
-Đây là ví dụ tối giản. Trong production, không nên ghép chuỗi filter từ dữ liệu chưa xác thực hoặc không được escape theo grammar của Spring AI. Hãy xác thực tenant ID từ security context, kiểm tra định dạng, hoặc dùng API tạo `Filter.Expression` có kiểu nếu release và adapter đang dùng hỗ trợ. Chỉ cho phép các field và toán tử mà ứng dụng chủ động quản lý.
+This is a minimal example. In production, do not concatenate filter strings from unvalidated input or input not escaped according to Spring AI's grammar. Validate the tenant ID from the security context, check its format, or use the typed `Filter.Expression` API if the release and adapter in use support it. Only allow fields and operators actively managed by the application.
 
-Có thể định nghĩa chính sách riêng cho từng use case:
+You can define a separate policy per use case:
 
-| Use case | topK khởi điểm để thử | Threshold | Filter |
+| Use case | Starting topK to try | Threshold | Filter |
 |---|---:|---|---|
-| Tìm FAQ hiển thị trực tiếp | 3–5 | Có thể đặt cao hơn sau khi đánh giá | Ngôn ngữ, trạng thái published |
-| RAG cho tài liệu kỹ thuật | 5–10 | Hiệu chỉnh để không bỏ sót bằng chứng | Tenant, quyền xem, phiên bản hiệu lực |
-| Tìm candidate trước reranking | 10–30 | Có thể nới hơn để tăng recall | Phạm vi nghiệp vụ và quyền truy cập |
-| Tra cứu trong một tập dữ liệu hẹp | 3–5 | Phụ thuộc phân bố similarity của tập nhỏ | Loại tài liệu, project hoặc source ID |
+| Direct FAQ display search | 3–5 | Can be set higher after evaluation | Language, published status |
+| RAG for technical documentation | 5–10 | Calibrated so evidence is not missed | Tenant, view permissions, active version |
+| Candidate retrieval before reranking | 10–30 | Can be relaxed to increase recall | Business scope and access permissions |
+| Lookup within a narrow dataset | 3–5 | Depends on similarity distribution of the small set | Document type, project, or source ID |
 
-Các con số chỉ là phạm vi thử nghiệm ban đầu, không phải cấu hình chuẩn. Hãy đo latency, chất lượng và số token downstream trước khi chọn giá trị vận hành.
+These numbers are only initial experimentation ranges, not standard configurations. Measure latency, quality, and downstream token counts before choosing operational values.
 
-## 10. Xử lý khi không có kết quả hoặc có quá nhiều kết quả
+## 10. Handling Empty Results or Too Many Results
 
-Một request có thể trả về danh sách rỗng. Điều đó không nhất thiết có nghĩa kho dữ liệu không chứa thông tin cần tìm. Các nguyên nhân thường gặp gồm:
+A request may return an empty list. That does not necessarily mean the data store lacks the sought information. Common causes include:
 
-- Chưa ingest tài liệu hoặc embedding chưa được ghi thành công.
-- Query quá chung chung hoặc dùng cách diễn đạt khác xa nội dung nguồn.
-- `similarityThreshold` quá cao.
-- `filterExpression` loại hết document vì sai tenant, trạng thái, field hoặc kiểu dữ liệu.
-- Query embedding và document embedding được tạo bởi model/cấu hình không tương thích.
-- Chunking làm mất ngữ cảnh hoặc nội dung quan trọng không được trích xuất.
+- Documents have not been ingested or embeddings were not written successfully.
+- The query is too generic or phrased very differently from the source content.
+- `similarityThreshold` is too high.
+- `filterExpression` excludes all documents due to wrong tenant, status, field, or data type.
+- Query embeddings and document embeddings were generated by incompatible models/configurations.
+- Chunking lost context or key content was not extracted.
 
-Khi không có kết quả, nên kiểm tra lần lượt filter, threshold, trạng thái index và chất lượng query. Có thể chạy thử một request trong môi trường kiểm soát với threshold thấp hơn hoặc bỏ filter không liên quan để xác định nguyên nhân; không được bỏ kiểm tra quyền truy cập trong request production.
+When there are no results, inspect the filter, threshold, index state, and query quality in turn. You can run a test request in a controlled environment with a lower threshold or without non-essential filters to isolate the cause; never bypass access-control checks in production requests.
 
-Nếu có quá nhiều kết quả nhiễu, hãy kiểm tra query, tăng threshold dựa trên đánh giá, thu hẹp metadata filter hoặc cải thiện chunking. Giảm `topK` có thể làm danh sách ngắn hơn nhưng không tự sửa thứ hạng hoặc loại bỏ nội dung sai nếu các kết quả đó vẫn nằm trong nhóm đầu.
+If there are too many noisy results, inspect the query, raise the threshold based on evaluation, narrow the metadata filter, or improve chunking. Reducing `topK` makes the list shorter but does not automatically fix ranking or remove wrong content if those results still appear near the top.
 
-## 11. Hiệu chỉnh tham số bằng dữ liệu đánh giá
+## 11. Tuning Parameters with Evaluation Data
 
-Không nên chọn topK và threshold chỉ bằng một vài truy vấn do người phát triển tự nghĩ ra. Hãy tạo tập truy vấn đại diện cho người dùng thực tế, ghi lại các document liên quan và mức độ liên quan của chúng. Sau đó thử nhiều cấu hình trên cùng tập dữ liệu.
+Do not choose `topK` and threshold based solely on a few developer-invented queries. Create a query set representative of real users, record relevant documents and their relevance levels, and test multiple configurations on the same dataset.
 
-Ví dụ ma trận thử nghiệm:
+Example experiment matrix:
 
-| Lần thử | topK | Threshold | Mục tiêu quan sát |
+| Run | topK | Threshold | Observation Goal |
 |---|---:|---:|---|
-| A | 3 | 0.80 | Kết quả có tập trung cao nhưng bỏ sót tài liệu không? |
-| B | 5 | 0.70 | Cân bằng precision và recall như thế nào? |
-| C | 10 | 0.60 | Recall tăng bao nhiêu và lượng nhiễu tăng ra sao? |
+| A | 3 | 0.80 | Are results highly focused yet missing documents? |
+| B | 5 | 0.70 | How are precision and recall balanced? |
+| C | 10 | 0.60 | How much does recall increase and how much does noise increase? |
 
-Các giá trị trong bảng chỉ dùng để minh họa cách thiết kế thí nghiệm. Phân bố điểm tương đồng phụ thuộc embedding model, dữ liệu, metric và adapter; không thể coi 0.60, 0.70 hoặc 0.80 là ngưỡng phổ quát.
+Values in the table are only for illustrating experiment design. Similarity score distributions depend on the embedding model, data, metric, and adapter; 0.60, 0.70, or 0.80 cannot be treated as universal thresholds.
 
-Một số chỉ số hữu ích:
+Useful metrics include:
 
-- **Precision@k:** trong k kết quả đầu, tỷ lệ document thực sự liên quan.
-- **Recall@k:** trong các document liên quan đã biết, tỷ lệ được tìm thấy trong k kết quả đầu.
-- **MRR:** đánh giá vị trí của kết quả liên quan đầu tiên.
-- **nDCG:** đánh giá thứ hạng khi có nhiều mức độ liên quan.
-- **Latency:** thời gian tạo query embedding và thời gian backend tìm kiếm.
-- **Context cost:** tổng số token của các chunk đưa vào mô hình sinh câu trả lời.
+- **Precision@k:** among the top k results, the proportion of documents that are actually relevant.
+- **Recall@k:** among known relevant documents, the proportion found within the top k results.
+- **MRR:** evaluates the rank position of the first relevant result.
+- **nDCG:** evaluates ranking order when multiple relevance grades exist.
+- **Latency:** time to generate the query embedding and backend search time.
+- **Context cost:** total number of tokens across chunks passed to the answer-generation model.
 
-Nên đánh giá riêng từng nhóm query: câu hỏi tự nhiên, query chứa mã lỗi, truy vấn đa ngôn ngữ, câu hỏi có điều kiện phủ định và truy vấn dùng metadata filter. Một cấu hình có điểm trung bình tốt vẫn có thể thất bại ở nhóm nghiệp vụ quan trọng.
+Evaluate each query group separately: natural questions, queries containing error codes, multilingual queries, questions with negation conditions, and queries using metadata filters. A configuration with a good average score may still fail on a critical business group.
 
-## 12. Lưu ý về phiên bản Spring AI và vector store implementation
+## 12. Notes on Spring AI Versions and Vector Store Implementations
 
-`SearchRequest` là abstraction của Spring AI, nhưng khả năng thực thi từng tham số phụ thuộc adapter và phiên bản. Trước khi dùng trong production, cần xác nhận:
+`SearchRequest` is a Spring AI abstraction, but execution behavior for each parameter depends on the adapter and version. Before using in production, verify:
 
-- Phiên bản Spring AI BOM và package của `SearchRequest`.
-- Builder method được hỗ trợ, gồm `query`, `topK`, `similarityThreshold` và `filterExpression`.
-- Giới hạn hợp lệ của `topK` và threshold trong phiên bản đang dùng.
-- Backend có hỗ trợ metadata filter hay không và hỗ trợ những toán tử nào.
-- Cách adapter ánh xạ similarity threshold sang metric hoặc distance của backend.
-- Backend có trả score/distance trong metadata hay không, và score đó có ý nghĩa gì.
-- Giới hạn topK, timeout, pagination hoặc các tùy chọn riêng của backend.
+- The Spring AI BOM version and package of `SearchRequest`.
+- Supported builder methods, including `query`, `topK`, `similarityThreshold`, and `filterExpression`.
+- Valid ranges for `topK` and threshold in the version in use.
+- Whether the backend supports metadata filters and which operators are supported.
+- How the adapter maps `similarityThreshold` to the backend's metric or distance.
+- Whether the backend returns score/distance in metadata, and what that score means.
+- `topK` limits, timeouts, pagination, or backend-specific options.
 
-Không nên dựa vào việc một request biên dịch thành công để kết luận mọi tham số đều được backend thực thi giống nhau. Hãy kiểm tra tài liệu adapter, log truy vấn và integration test với database thật hoặc test container.
+Do not rely on a request compiling successfully to conclude that all parameters are executed identically by the backend. Check adapter documentation, query logs, and integration tests with a real database or Testcontainers.
 
-## 13. Kiểm thử SearchRequest
+## 13. Testing SearchRequest
 
-Có thể kiểm thử ở hai mức:
+You can test at two levels:
 
-**Unit test cho lớp tạo request:** xác nhận query được trim, topK và threshold đúng chính sách, filter được tạo từ thông tin đã xác thực. Nếu dùng builder trực tiếp trong service, có thể mock `VectorStore` để xác nhận service gửi request với cấu hình dự kiến.
+**Unit tests for request construction:** verify that the query is trimmed, `topK` and threshold match policy, and filters are built from authenticated information. If using the builder directly in a service, mock `VectorStore` to verify the service sends a request with the expected configuration.
 
-**Integration test với VectorStore:** tạo một số document có nội dung và metadata khác nhau, ghi vào backend, rồi chạy request với topK, threshold và filter khác nhau. Kiểm tra kết quả có đúng phạm vi, số lượng tối đa và mức liên quan kỳ vọng.
+**Integration tests with VectorStore:** create several documents with different content and metadata, write them to the backend, and run requests with different `topK`, threshold, and filter values. Verify that results have the expected scope, maximum count, and relevance.
 
-Ví dụ integration test minh họa:
+Illustrative integration test example:
 
 ```java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -349,17 +349,17 @@ class SearchRequestIntegrationTest {
     void shouldLimitResultsAndApplyMetadataFilter() {
         vectorStore.add(List.of(
                 new Document(
-                        "Hướng dẫn cấu hình PostgreSQL cho Spring Boot.",
+                        "Guide to configuring PostgreSQL for Spring Boot.",
                         Map.of("tenantId", "tenant-a", "status", "PUBLISHED")),
                 new Document(
-                        "Hướng dẫn cấu hình datasource và connection pool.",
+                        "Guide to configuring datasource and connection pool.",
                         Map.of("tenantId", "tenant-a", "status", "PUBLISHED")),
                 new Document(
-                        "Tài liệu triển khai PostgreSQL nội bộ.",
+                        "Internal PostgreSQL deployment documentation.",
                         Map.of("tenantId", "tenant-b", "status", "PUBLISHED"))));
 
         SearchRequest request = SearchRequest.builder()
-                .query("Cách cấu hình PostgreSQL trong ứng dụng?")
+                .query("How to configure PostgreSQL in an application?")
                 .topK(2)
                 .similarityThreshold(0.0)
                 .filterExpression("tenantId == 'tenant-a' && status == 'PUBLISHED'")
@@ -375,30 +375,30 @@ class SearchRequestIntegrationTest {
 }
 ```
 
-Đây là ví dụ tích hợp cần một `VectorStore` đã cấu hình và dữ liệu test được cô lập. Ngưỡng `0.0` chỉ giúp minh họa giới hạn topK và metadata filter; hãy xác nhận cách backend diễn giải ngưỡng trong release đang dùng. Trong test thực tế, cần dọn dữ liệu sau mỗi lần chạy hoặc dùng collection/schema riêng để tránh kết quả từ test trước ảnh hưởng.
+This is an integration example requiring a configured `VectorStore` and isolated test data. The `0.0` threshold only helps illustrate the `topK` limit and metadata filter; confirm how your backend interprets the threshold in the release you use. In real tests, clean up data after each run or use a separate collection/schema to avoid results from previous tests interfering.
 
-## 14. Những lỗi cấu hình thường gặp
+## 14. Common Configuration Pitfalls
 
-- **Không đặt topK rõ ràng:** ứng dụng phụ thuộc giá trị mặc định có thể thay đổi theo phiên bản hoặc không phù hợp nghiệp vụ.
-- **Đặt topK quá thấp:** bỏ sót tài liệu liên quan trước khi reranking hoặc tổng hợp câu trả lời.
-- **Đặt topK quá cao:** tăng latency, dữ liệu trùng và lượng token đưa vào RAG.
-- **Dùng threshold như xác suất đúng:** diễn giải sai điểm similarity và loại nhầm kết quả hữu ích.
-- **Đặt threshold quá cao:** request thường xuyên trả danh sách rỗng.
-- **Không kiểm tra filter:** metadata thiếu hoặc sai kiểu khiến kết quả bị loại hoặc filter không hoạt động như kỳ vọng.
-- **Nối chuỗi filter từ input không tin cậy:** có thể tạo biểu thức sai hoặc mở rộng phạm vi dữ liệu ngoài ý muốn.
-- **Dùng filter thay authorization:** filter cần dựa trên danh tính và quyền đã xác thực.
-- **Không đánh giá theo từng nhóm truy vấn:** cấu hình tốt với FAQ có thể không tốt với mã lỗi hoặc tài liệu đa ngôn ngữ.
-- **Giả định backend giống nhau:** cách áp dụng threshold, filter và score có thể khác theo adapter.
+- **Not setting topK explicitly:** the application relies on default values that may change across versions or not fit the use case.
+- **Setting topK too low:** misses relevant documents before reranking or answer synthesis.
+- **Setting topK too high:** increases latency, duplicate data, and token volume sent to RAG.
+- **Treating threshold as correctness probability:** misinterprets similarity scores and mistakenly excludes useful results.
+- **Setting threshold too high:** requests frequently return empty lists.
+- **Not validating filters:** missing or wrongly typed metadata causes results to be excluded or filters not to work as expected.
+- **Concatenating filter strings from untrusted input:** can produce invalid expressions or unintentionally broaden data scope.
+- **Using filters instead of authorization:** filters must rely on authenticated identities and permissions.
+- **Not evaluating by query group:** a configuration good for FAQs may perform poorly on error codes or multilingual documents.
+- **Assuming backends behave identically:** threshold, filter, and score behavior can vary by adapter.
 
-## 15. Quy trình chọn tham số cho ứng dụng
+## 15. Workflow for Choosing Application Parameters
 
-1. Xác định loại truy vấn và phạm vi tài liệu cần tìm.
-2. Chuẩn hóa query và xác thực đầu vào không rỗng.
-3. Xác định filter từ tenant, quyền truy cập và trạng thái dữ liệu đáng tin cậy.
-4. Chọn topK ban đầu theo UI hoặc ngân sách context của RAG.
-5. Chọn threshold ban đầu dựa trên khả năng backend và dữ liệu thử nghiệm.
-6. Tạo `SearchRequest` bằng builder và gọi `VectorStore.similaritySearch(request)`.
-7. Đánh giá Precision@k, Recall@k, MRR/nDCG, latency và context cost.
-8. Điều chỉnh topK, threshold và filter theo từng nhóm truy vấn; kiểm thử lại khi đổi model hoặc vector store.
+1. Identify query types and the target document scope.
+2. Normalize the query and validate non-empty input.
+3. Determine filters from trusted tenant, access permissions, and data status.
+4. Choose an initial `topK` according to UI or RAG context budget.
+5. Choose an initial threshold based on backend capabilities and test data.
+6. Create `SearchRequest` with the builder and call `VectorStore.similaritySearch(request)`.
+7. Evaluate Precision@k, Recall@k, MRR/nDCG, latency, and context cost.
+8. Tune `topK`, threshold, and filters per query group; re-test when changing the model or vector store.
 
-`SearchRequest.builder()` giúp gom các tham số truy xuất vào một đối tượng rõ ràng và có thể kiểm soát. Hãy dùng `query` cho ý định tìm kiếm, `topK` cho giới hạn số kết quả, `similarityThreshold` cho mức tương đồng tối thiểu và `filterExpression` cho điều kiện metadata. Khi hiệu chỉnh từng tham số bằng dữ liệu đánh giá và kiểm tra đúng hành vi của backend, ứng dụng Spring AI có thể trả về tập document phù hợp hơn, đồng thời kiểm soát được độ trễ và chi phí truy xuất.
+`SearchRequest.builder()` groups retrieval parameters into a clear, controllable object. Use `query` for search intent, `topK` for the result count limit, `similarityThreshold` for minimum similarity, and `filterExpression` for metadata conditions. By calibrating each parameter with evaluation data and verifying exact backend behavior, a Spring AI application can return more relevant documents while keeping retrieval latency and cost under control.

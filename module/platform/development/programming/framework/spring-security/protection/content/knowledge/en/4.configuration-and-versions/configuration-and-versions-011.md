@@ -1,259 +1,259 @@
-# Đọc API, migration guide và kiểm thử lại khi đổi phiên bản
+# Reading APIs, Migration Guides, and Re-testing When Changing Versions
 
-> **Chương:** Cấu hình và phiên bản  
+> **Chapter:** Configuration and Versions  
 > **Module:** `SPRING_SECURITY_HTTP_PROTECTION`  
-> **Phạm vi:** Nâng cấp Spring Security mà không làm suy giảm các lớp phòng vệ HTTP và trình duyệt: **CSRF, CORS, security headers, CSP, HSTS, HTTP firewall, session, logout và security chain**, trên cả **Servlet/Spring MVC** lẫn **Reactive/WebFlux**.  
-> **Mốc biên soạn:** 26/11/2026. Hướng dẫn tập trung vào phương pháp đọc tài liệu **theo đúng phiên bản đã resolve**, sử dụng migration guide và xác minh qua kiểm thử; mọi API minh họa phải được đối chiếu với phiên bản dự án thực tế trước khi sử dụng.
+> **Scope:** Upgrading Spring Security without weakening HTTP and browser protection layers: **CSRF, CORS, security headers, CSP, HSTS, HTTP firewall, sessions, logout, and security chains**, across both **Servlet/Spring MVC** and **Reactive/WebFlux**.  
+> **Authoring benchmark:** 2026-11-26. This guide focuses on reading **version-matched** documentation, using migration guides, and verifying via tests; every illustrated API must be verified against your actual project version before use.
 
-## 1. Nâng Spring Security là thay đổi hành vi bảo mật, không chỉ đổi số phiên bản
+## 1. Upgrading Spring Security changes security behavior, not just a version number
 
-Giả sử một ứng dụng MVC có SPA sử dụng cookie/session, một số API nhận Bearer JWT và một khu vực quản trị. Nhóm phát triển nâng dependency rồi thấy ứng dụng khởi động, trang chủ hiện bình thường và vài endpoint trả 200. Kết luận “nâng thành công” ở thời điểm đó **chưa đủ**: một request POST thiếu CSRF token có thể được xử lý; preflight CORS có thể bị 401; route `/admin/**` có thể rơi ngoài mọi security chain; CSP/HSTS có thể biến mất khỏi một response; cookie session có thể mất hiệu lực sau login/logout.
+Suppose an MVC app has an SPA using cookies/sessions, some Bearer JWT APIs, and an admin area. The team upgrades dependencies, sees the app start, the home page render, and a few endpoints return 200. Declaring the upgrade "done" at that moment is **insufficient**: a POST missing a CSRF token might succeed; CORS preflight might return 401; `/admin/**` might fall outside every security chain; CSP/HSTS might vanish from responses; or session cookies might fail after login/logout.
 
-Những thay đổi này không nhất thiết gây lỗi biên dịch. Một matcher vẫn compile nhưng hiểu đường dẫn khác, một bean bảo mật mặc định không còn được auto-configure, hay một request handler đọc CSRF token theo dạng khác đều có thể tạo **regression về bảo mật**.
+These changes do not necessarily trigger compile errors. A matcher that still compiles yet parses paths differently, a default security bean no longer auto-configured, or a request handler reading CSRF tokens differently can all introduce **security regressions**.
 
-### Phân biệt bốn tiêu chí “nâng cấp xong”
+### Distinguishing four "upgrade complete" criteria
 
-| Tiêu chí | Câu hỏi | Bằng chứng cần có |
+| Criterion | Question | Required evidence |
 | --- | --- | --- |
-| **Binary compatibility** | Dự án compile, package/API còn tồn tại? | Dependency graph và biên dịch |
-| **Runtime compatibility** | Framework, web server, bean wiring, startup hoạt động? | Khởi động trên cấu hình thật, integration test |
-| **Behavioral compatibility** | Login, logout, session, CORS, CSRF, matcher có cùng hợp đồng? | Contract/regression tests |
-| **Security compatibility** | Request bị cấm vẫn bị cấm; không mất headers, token protection, firewall? | Negative tests, browser/E2E qua HTTPS public |
+| **Binary compatibility** | Does the project compile, and do packages/APIs still exist? | Dependency graph and compilation |
+| **Runtime compatibility** | Do the framework, web server, bean wiring, and startup work? | Startup with real config, integration tests |
+| **Behavioral compatibility** | Do login, logout, sessions, CORS, CSRF, and matchers follow the same contract? | Contract/regression tests |
+| **Security compatibility** | Are forbidden requests still blocked; are headers, token protection, and firewall intact? | Negative tests, browser/E2E over public HTTPS |
 
-**Nguyên tắc của bài:** “Không có compile error” không đồng nghĩa “không có security regression”. Khi đổi major version, luôn làm **baseline → đối chiếu tài liệu theo phiên bản → thay đổi nhỏ có chủ đích → kiểm thử lại toàn bộ hợp đồng HTTP protection**.
+**Core principle:** "Zero compile errors" does not mean "zero security regressions." When changing major versions, always follow **baseline → check versioned docs → small intentional changes → re-test the full HTTP protection contract**.
 
-### Bạn sẽ làm được gì?
+### What will you be able to do?
 
-1. Tìm và đọc đúng **Reference Guide**, **API Javadoc**, **Migration Guide**, **What's New**, release notes và hướng dẫn Spring Boot.
-2. Xác định phiên bản Spring Security **thực sự được resolve**, thay vì chỉ đọc một dòng trong build file.
-3. Lập danh sách API deprecated/removed/new và so sánh hành vi trước/sau.
-4. Đối chiếu các thay đổi quan trọng từ Spring Security 5.8/6.x/6.5 đến 7.x.
-5. Tổ chức việc nâng theo từng web stack, từng security chain và từng lớp phòng vệ.
-6. Thiết kế kiểm thử Servlet bằng `MockMvc`, Reactive bằng `WebTestClient` và kiểm thử qua reverse proxy/HTTPS.
-7. Ghi bằng chứng, điều kiện rollback và cách đọc một kết quả 400/401/403/404 sau migration.
+1. Locate and read the right **Reference Guide**, **API Javadoc**, **Migration Guide**, **What's New**, release notes, and Spring Boot docs.
+2. Determine the **actually resolved** Spring Security version rather than reading a single line in a build file.
+3. Inventory deprecated/removed/new APIs and compare before/after behavior.
+4. Cross-check key changes from Spring Security 5.8/6.x/6.5 to 7.x.
+5. Organize upgrades per web stack, per security chain, and per protection layer.
+6. Design Servlet tests with `MockMvc`, Reactive tests with `WebTestClient`, and tests through reverse proxies/HTTPS.
+7. Record evidence, rollback criteria, and how to interpret 400/401/403/404 outcomes post-migration.
 
-## 2. Năm nguồn tài liệu: mỗi nguồn trả lời một câu hỏi khác nhau
+## 2. Five documentation sources: each answers a different question
 
-Không bắt đầu bằng việc tìm một snippet ngẫu nhiên rồi dán vào `SecurityFilterChain`. Hãy chọn đúng nguồn cho câu hỏi đang cần giải quyết.
+Do not start by copying a random snippet into `SecurityFilterChain`. Pick the right source for the question at hand.
 
-| Nguồn | Trả lời tốt nhất | Những gì phải xem |
+| Source | Best answers | What to inspect |
 | --- | --- | --- |
-| **Reference Guide** | Framework nên được cấu hình **thế nào** trên một dòng version? | Servlet/Reactive tabs, default behavior, prerequisite, examples |
-| **API Javadoc** | Method/class chính xác có tồn tại và có signature gì? | Package, constructor, parameters, return type, `Since`, `Deprecated`, `forRemoval`, linked types |
-| **Migration Guide** | Những bước nào cần thực hiện khi chuyển từ version nguồn sang version đích? | Preparation, opt-in/opt-out, removed APIs, đổi default behavior |
-| **What's New / Release Notes** | Tính năng mới, thay đổi có ảnh hưởng và bug fixes là gì? | Major/minor/patch, breaking change, CVEs nếu có |
-| **Spring Boot/Framework docs** | Stack runtime, auto-configuration, servlet engine, proxy và property còn tương thích không? | BOM, starter/module names, Java baseline, config properties, web application type |
+| **Reference Guide** | **How** should the framework be configured on a given release line? | Servlet/Reactive tabs, default behaviors, prerequisites, examples |
+| **API Javadoc** | Does the exact method/class exist, and what is its signature? | Package, constructors, parameters, return types, `Since`, `Deprecated`, `forRemoval`, linked types |
+| **Migration Guide** | Which steps are required to move from source version to target version? | Preparation, opt-in/opt-out, removed APIs, changed defaults |
+| **What's New / Release Notes** | What are the new features, impactful changes, and bug fixes? | Major/minor/patch, breaking changes, CVEs if any |
+| **Spring Boot/Framework docs** | Are the runtime stack, auto-configuration, servlet engine, proxy, and properties compatible? | BOM, starter/module names, Java baseline, config properties, web application type |
 
-### 2.1. Đọc đúng hai chiều: “nguồn” và “đích”
+### 2.1. Read in two directions: "source" and "target"
 
-Giả sử dự án dùng Spring Security **6.5.x** và đích là **7.0.x**:
+Suppose a project runs Spring Security **6.5.x** and targets **7.0.x**:
 
 ```text
-1. Chụp dependency graph hiện tại: 6.5.x đã resolve thực tế.
-2. Đọc 6.5 Reference Guide: hành vi đang vận hành.
-3. Đọc 6.5 Migration to 7 preparation: chuẩn bị API mới trước.
-4. Đọc 7.0 Migration Guide: các bước khi chuyển major.
-5. Đọc 7.0 Reference Guide + API: đích có class/method nào.
-6. Đọc 7.x release notes của patch đích: thay đổi/cảnh báo bổ sung.
-7. Compile + chạy contract tests + browser/HTTPS smoke tests.
+1. Capture current dependency graph: exact resolved 6.5.x.
+2. Read 6.5 Reference Guide: currently running behavior.
+3. Read 6.5 Migration to 7 preparation: prepare new APIs early.
+4. Read 7.0 Migration Guide: steps when crossing the major boundary.
+5. Read 7.0 Reference Guide + API: available classes/methods at target.
+6. Read 7.x release notes up to target patch: extra changes/warnings.
+7. Compile + run contract tests + browser/HTTPS smoke tests.
 ```
 
-Nếu target thực tế là 7.2 thay vì 7.0, còn phải đọc thay đổi của **7.1 và 7.2**, không nhảy thẳng từ hướng dẫn 7.0 rồi coi xong. Khi đọc trang docs dùng URL không pin version, luôn nhìn tên phiên bản ở đầu trang; URL `/reference/` có thể hiển thị dòng stable mới hơn vào lúc khác.
+If your actual target is 7.2 rather than 7.0, also read changes in **7.1 and 7.2** instead of stopping after the 7.0 guide. When viewing docs on unpinned URLs, always check the version banner at the top of the page; `/reference/` may switch to a newer stable line later.
 
-### 2.2. Cách đọc một Javadoc đúng quy trình
+### 2.2. How to read a Javadoc systematically
 
-Lấy một API ví dụ `PathPatternRequestMatcher`:
+Take `PathPatternRequestMatcher` as an example:
 
-1. Đọc **package**: `org.springframework.security.web.servlet.util.matcher` — đây là API Servlet, không phải matcher WebFlux.
-2. Đọc **signature** và linked types: implement `RequestMatcher`, nhận các đối tượng liên quan `HttpServletRequest`.
-3. Đọc **`Since`**: xác nhận từ dòng nào class/method có mặt; đừng lấy ví dụ target mới để chạy trên jar cũ.
-4. Đọc **`Deprecated`/`forRemoval`** và gợi ý replacement. Deprecated **không** luôn có nghĩa đã bị loại ngay; bị loại trên target thì compile mới lỗi.
-5. Đọc **chú thích semantics**: pattern **tương đối với context path**, servlet path cần `basePath` khi không dùng default servlet mapping.
-6. Đọc **ví dụ Reference Guide/migration** để biết cách framework khởi tạo matcher và điều kiện parser.
-7. Biến semantics quan trọng thành **test**. Ở đây cần test `/api`, `/api/`, `/api/orders`, servlet mapping `/mvc/*`, proxy rewrite, URL encoding.
+1. Read the **package**: `org.springframework.security.web.servlet.util.matcher` — this is a Servlet API, not a WebFlux matcher.
+2. Read the **signature** and linked types: implements `RequestMatcher`, operates on `HttpServletRequest`.
+3. Read **`Since`**: confirm which release line introduced the class/method; never use a newer target snippet on an older JAR.
+4. Read **`Deprecated`/`forRemoval`** and replacement notes. Deprecated does **not** always mean removed immediately; removal on target breaks compilation.
+5. Read **semantic notes**: patterns are **relative to the context path**, and non-default servlet paths need `basePath`.
+6. Read **Reference Guide/migration examples** to understand how the framework constructs matchers and parser conditions.
+7. Turn critical semantics into **tests**. Here, test `/api`, `/api/`, `/api/orders`, servlet mapping `/mvc/*`, proxy rewrites, and URL encoding.
 
-**Cách phân loại phát hiện từ Javadoc:**
+**Categorizing findings from Javadoc:**
 
-| Ký hiệu | Diễn giải chính xác | Quyết định tiếp theo |
+| Marker | Exact meaning | Next decision |
 | --- | --- | --- |
-| `Since: X.Y` | API bắt đầu xuất hiện ở dòng đó | Kiểm tra jar resolved có version đủ mới |
-| `@Deprecated` | API được khuyên không tiếp tục dùng | Đọc replacement/migration; chuẩn bị refactor |
-| `forRemoval=true` | Có kế hoạch xóa theo deprecation contract | Ưu tiên xử lý trước major target |
-| Thay đổi package | Class vẫn có thể mang tên giống nhưng không cùng type | Sửa import, bean wiring và test |
-| Cùng method name | Không bảo đảm hành vi hoặc kiểu tham số giống | Kiểm tra owner class, signature, default và lifecycle |
-| Default mới | Code không đổi nhưng runtime có thể đổi | Viết test trước/sau cho hành vi mặc định |
+| `Since: X.Y` | API appeared starting in that line | Verify resolved JARs are recent enough |
+| `@Deprecated` | API is discouraged for future use | Read replacement/migration notes; plan refactor |
+| `forRemoval=true` | Scheduled for removal under deprecation policy | Prioritize resolving before target major |
+| Package change | Class may share a name yet be a different type | Fix imports, bean wiring, and tests |
+| Same method name | Does not guarantee identical behavior or parameter types | Check owner class, signature, defaults, and lifecycle |
+| New default | Unchanged code may behave differently at runtime | Write before/after tests for default behavior |
 
-### 2.3. Bắt đầu từ “đích cần bảo vệ”, không chỉ từ tên method
+### 2.3. Start from "what must be protected", not just method names
 
-Nếu thấy một thay đổi API liên quan CSRF, hãy hỏi **token sẽ được lưu ở đâu, lộ cho SPA thế nào, có bị xóa khi login/logout không?** Thấy matcher mới thì hỏi **request nào trước đây được bảo vệ nay rơi ngoài chain?** Thấy firewall mới thì hỏi **URL nào mới bị 400 hoặc từng bị normalization không an toàn?**
+When you see a CSRF API change, ask **where tokens are stored, how SPAs obtain them, and whether login/logout clears them?** When you see a new matcher, ask **which previously protected requests might now fall outside the chain?** When you see a new firewall change, ask **which URLs newly return 400 or were previously normalized unsafely?**
 
-Tài liệu API cho biết hình dạng của một class; **threat model** giúp biến hiểu biết đó thành kiểm thử có giá trị.
+API docs tell you a class's shape; the **threat model** turns that knowledge into meaningful tests.
 
-## 3. Xác định phiên bản đã resolve trước khi chạm vào code
+## 3. Determine resolved versions before touching code
 
-### 3.1. Spring Boot, Security và Framework không được chọn rời rạc
+### 3.1. Spring Boot, Security, and Framework cannot be chosen piecemeal
 
-Spring Boot quản lý dependency thông qua BOM/dependency management. Khi nâng Boot, version Spring Framework, Spring Security, embedded web server, Jackson và các starter có thể đổi cùng nhau. Thay riêng một module `spring-security-web` mà bỏ qua `spring-security-config` hoặc Framework có thể gây lỗi link/class/method dù project compile một phần.
+Spring Boot manages dependencies through its BOM/dependency management. Upgrading Boot can update Spring Framework, Spring Security, embedded web servers, Jackson, and starters together. Overriding just `spring-security-web` without aligning `spring-security-config` or Framework can cause linkage/class/method failures even when parts of the project compile.
 
-**Điểm đầu tiên trong migration:** chụp danh sách resolved versions của:
+**First step in migration:** capture the resolved versions of:
 
 ```text
 Java runtime / JDK
 Spring Boot (plugin, parent/BOM)
-Spring Framework (spring-web, spring-webmvc hoặc spring-webflux)
+Spring Framework (spring-web, spring-webmvc, or spring-webflux)
 Spring Security (security-core, security-config, security-web, security-test)
-Session / OAuth2 Resource Server / Authorization Server (nếu có)
-Reactor Netty hoặc Servlet container
+Session / OAuth2 Resource Server / Authorization Server (if used)
+Reactor Netty or Servlet container
 Jackson, test libraries, dependency overrides
 ```
 
-Ví dụ lệnh để người phát triển tự chạy trong dự án của họ:
+Sample commands developers run in their own project:
 
 ```bash
-# Maven: kiểm tra dependency đã resolve (không tự sửa POM).
+# Maven: inspect resolved dependencies (without editing POM).
 ./mvnw dependency:tree -Dincludes=org.springframework.security
 ./mvnw dependency:tree -Dincludes=org.springframework
 
-# Gradle: kiểm tra module thực tế trên runtimeClasspath.
+# Gradle: inspect actual modules on runtimeClasspath.
 ./gradlew dependencyInsight --dependency spring-security-web --configuration runtimeClasspath
 ./gradlew dependencyInsight --dependency spring-security-config --configuration runtimeClasspath
 ./gradlew dependencies --configuration runtimeClasspath
 ```
 
-Trên Windows, dùng `mvnw.cmd` hoặc `gradlew.bat`. Các command trên **chỉ minh họa cho quy trình**; bài học không yêu cầu hoặc xác nhận đã chạy chúng với dự án cụ thể nào.
+On Windows, use `mvnw.cmd` or `gradlew.bat`. These commands **only illustrate the workflow**; this lesson neither assumes nor claims they were run against a specific project.
 
-### 3.2. “Cùng major” chưa phải bằng chứng tương thích
+### 3.2. "Same major" does not prove compatibility
 
-Nếu Reference Guide 7.0 khuyên dùng Spring Boot 4.0 patch phù hợp trước khi lên Spring Security 7, hãy tuân theo đường nâng được tài liệu xác nhận. Đừng ghép Boot 3.x với Security 7 chỉ vì Maven không báo lỗi ở một module nhỏ.
+If the 7.0 Reference Guide recommends a specific Spring Boot 4.0 patch before moving to Spring Security 7, follow the documented upgrade path. Never pair Boot 3.x with Security 7 just because Maven didn't error on one small module.
 
-Tương tự, khi đổi Boot 3 → Boot 4, cần đọc migration của Boot về:
+Likewise, when moving Boot 3 → Boot 4, read Boot's migration guide for:
 
-- Module/starter dependencies và namespace package.
-- Property keys, test autoconfiguration/imports và auto-configuration conditions.
-- Servlet vs Reactive application type, session/cookie settings.
-- Cách cấu hình forwarded headers, TLS termination và externalized config.
-- Jackson serialization nếu Security session/auth objects được lưu ngoài tiến trình.
+- Module/starter dependencies and package namespaces.
+- Property keys, test auto-configuration/imports, and auto-configuration conditions.
+- Servlet vs. Reactive application type and session/cookie settings.
+- Forwarded headers, TLS termination, and externalized config.
+- Jackson serialization if Security session/auth objects are stored out of process.
 
-Nếu hệ thống dùng Spring Session/Redis, sự tương thích **serialization** của `SecurityContext` cũng là một phần kế hoạch rollout/rollback; không chỉ cần unit tests cho controller.
+If your system uses Spring Session/Redis, **`SecurityContext` serialization compatibility** is part of the rollout/rollback plan—controller unit tests alone are not enough.
 
-### 3.3. Baseline hiện tại là hợp đồng, không phải “để mọi thứ y như cũ”
+### 3.3. The current baseline is a contract, not "keep everything identical"
 
-Không phải hành vi cũ nào cũng an toàn. Ví dụ dự án từng tắt CSRF mọi nơi hoặc bỏ qua `/public/**` khỏi Security chain, migration không nên “bảo toàn” cấu hình yếu ấy. Ghi baseline để biết tác động, sau đó xác định **policy mục tiêu an toàn** và những thay đổi có chủ đích.
+Not every legacy behavior is safe. If a project previously disabled CSRF everywhere or excluded `/public/**` from the Security chain, migration should not preserve that weak setup. Record the baseline to understand impact, then define a **secure target policy** and intentional changes.
 
-Phân biệt rõ:
+Distinguish clearly:
 
-- **Regression:** URL ADMIN từng bị chặn bỗng được phép, hoặc token CSRF hợp lệ bị bỏ kiểm tra.
-- **Hardening mong muốn:** firewall mới reject encoded slash vốn trước đây đi qua, hoặc CSP được siết theo kế hoạch.
-- **Thay đổi UX có kiểm soát:** form login trả redirect khác, cookie refresh lại sau logout, frontend cần token bootstrap mới.
+- **Regression:** an ADMIN URL previously blocked suddenly opens up, or valid CSRF validation stops running.
+- **Desired hardening:** a stricter firewall rejects encoded slashes that previously slipped through, or CSP is tightened as planned.
+- **Controlled UX change:** form login redirects differently, cookies refresh after logout, or the frontend needs a fresh bootstrap token.
 
-Một test “trước 200, sau 400” có thể là thay đổi tốt (request vốn nguy hiểm), **không** đồng nghĩa phải nới firewall để giữ 200.
+A test shifting from "200 before, 400 after" may be a desirable fix (the request was malformed), **not** a reason to relax the firewall to keep returning 200.
 
-## 4. Bản đồ thay đổi theo phiên bản liên quan đến HTTP protection
+## 4. Map of version changes relevant to HTTP protection
 
-| Dòng | Thay đổi đáng chú ý | Kiểm tra liên quan bảo mật |
+| Line | Notable change | Security checks needed |
 | --- | --- | --- |
-| **5.2+** | Lambda DSL đã tồn tại | Chuyển cấu hình fluent `.and()` cũ sang Lambda DSL |
-| **5.7/5.8** | `WebSecurityConfigurerAdapter` bị deprecate; hướng cấu hình bằng bean; 5.8 cung cấp migration preparation cho 6 | Bean `SecurityFilterChain`, `UserDetailsService`, `PasswordEncoder`, request matcher |
-| **6.0** | `WebSecurityConfigurerAdapter` và APIs `antMatchers`/`mvcMatchers` cũ bị loại khỏi Java DSL; CSRF deferred loading/BREACH mặc định | CSRF SPA/form, matcher, chuyển sang bean |
-| **6.2** | `HttpSecurity.apply(...)` cho custom DSL bị deprecate, thay bằng `with(...)` | Custom DSL tự thêm filter/header/security policies |
-| **6.4** | Có public API Reactive HTTP firewall (`ServerWebExchangeFirewall`) | `StrictServerWebExchangeFirewall`, request rejected handler, proxy wiring |
-| **6.5** | Dòng cuối 6.x, có migration-preparation hướng tới 7 | Bật thử PathPattern matchers, Lambda DSL, dọn API deprecated |
-| **7.0 Servlet** | Loại `AntPathRequestMatcher`/`MvcRequestMatcher` ở đường API chuẩn; dùng `PathPatternRequestMatcher`; Lambda DSL được yêu cầu; `csrf.spa()` xuất hiện | Servlet path/context path, SPA cookie/header, CSRF, chain matcher |
-| **7.0 Reactive** | Cần đọc migration/API WebFlux riêng, không tự dùng Servlet APIs | `SecurityWebFilterChain`, `ServerHttpSecurity`, Reactive CSRF/CORS/firewall |
-| **7.1/7.2+** | Minor releases có thể tiếp tục thay đổi hành vi và sửa lỗi | Đọc release notes/What's New đúng target; chạy lại tests |
+| **5.2+** | Lambda DSL introduced | Convert legacy `.and()` fluent chaining to Lambda DSL |
+| **5.7/5.8** | `WebSecurityConfigurerAdapter` deprecated; bean-based config favored; 5.8 provides migration prep for 6 | `SecurityFilterChain` beans, `UserDetailsService`, `PasswordEncoder`, request matchers |
+| **6.0** | `WebSecurityConfigurerAdapter` and legacy `antMatchers`/`mvcMatchers` removed from Java DSL; deferred CSRF loading/BREACH defaults | SPA/form CSRF, matchers, bean-based config |
+| **6.2** | `HttpSecurity.apply(...)` for custom DSLs deprecated in favor of `with(...)` | Custom DSLs adding filters/headers/security policies |
+| **6.4** | Public Reactive HTTP firewall API introduced (`ServerWebExchangeFirewall`) | `StrictServerWebExchangeFirewall`, rejected handlers, proxy wiring |
+| **6.5** | Final 6.x line, with migration preparation toward 7 | Test `PathPattern` matchers, Lambda DSL, clean up deprecated APIs |
+| **7.0 Servlet** | `AntPathRequestMatcher`/`MvcRequestMatcher` removed from standard APIs; `PathPatternRequestMatcher` used; Lambda DSL required; `csrf.spa()` added | Servlet/context paths, SPA cookies/headers, CSRF, chain matchers |
+| **7.0 Reactive** | Read dedicated WebFlux migration/APIs; do not copy Servlet APIs | `SecurityWebFilterChain`, `ServerHttpSecurity`, Reactive CSRF/CORS/firewall |
+| **7.1/7.2+** | Minor releases can continue refining behavior and fixing bugs | Read release notes/What's New for exact target; re-run tests |
 
-**Lưu ý:** bảng này là **danh sách chủ đề cần điều tra**, không phải bảng khẳng định mọi ứng dụng gặp mọi thay đổi. Bắt đầu từ dependency graph và API mà project đang dùng, không tạo một danh sách sửa code chỉ vì version khác.
+**Note:** this table is an **investigation checklist**, not a claim that every app hits every change. Start from your dependency graph and the APIs your project actually uses, rather than making blind edits just because versions differ.
 
-### 4.1. Mốc nâng 6 → 7 nên đi qua 6.5
+### 4.1. Upgrading 6 → 7 should go through 6.5
 
-Spring Security chính thức khuyên **đưa ứng dụng lên dòng 6.5**, áp các bước chuẩn bị trên 6.5, sau đó mới lên 7.0. Cách này hữu ích vì nhiều behavior mới có opt-in trên 6.5, giúp phát hiện khác biệt khi vẫn còn khả năng quay lại trong cùng major.
+Spring Security officially recommends **moving the application to the 6.5 line**, applying preparation steps on 6.5, and then upgrading to 7.0. This helps because many new behaviors are opt-in on 6.5, surfacing differences while you can still roll back within the same major line.
 
 ```text
-5.x (nếu đang ở 5.x)
+5.x (if currently on 5.x)
    |
-   +--> đọc 5.8 migration/prepare-to-6
+   +--> read 5.8 migration/prepare-to-6
    v
 6.0–6.4
    |
-   +--> nâng lên 6.5 patch phù hợp
-   +--> bật trước API/behavior của 7 khi migration guide hướng dẫn
-   +--> sửa warning/deprecation và ổn định regression tests
+   +--> upgrade to appropriate 6.5 patch
+   +--> opt into 7 behaviors per migration guide
+   +--> resolve warnings/deprecations and stabilize regression tests
    v
-6.5 đã chuẩn bị
+Prepared 6.5
    |
-   +--> nâng Boot / Framework / Security theo tổ hợp tương thích
-   +--> đọc Migration 7.0 và notes các minor/patch tiếp theo
+   +--> upgrade Boot / Framework / Security together as a compatible set
+   +--> read 7.0 Migration and subsequent minor/patch notes
    v
 7.x
    |
-   +--> regression, staging HTTPS, rollout có kiểm soát
+   +--> regression suite, staging HTTPS, controlled rollout
 ```
 
-Không khuyến khích “sửa hết bằng cách thêm các override dependency để project compile” vì một tổ hợp không được kiểm chứng có thể phá CSRF filters, matcher, JWT authentication hoặc các security headers trong runtime.
+Avoid "fixing everything by overriding individual dependencies until it compiles," because untested combinations can break CSRF filters, matchers, JWT authentication, or security headers at runtime.
 
-## 5. Đọc migration guide đúng cách: biến hướng dẫn thành danh sách thay đổi
+## 5. Reading migration guides properly: turn guidance into a change log
 
-Một migration guide không nên được đọc như tập hợp các dòng code để copy. Mỗi mục cần chuyển thành một **change record** với ít nhất sáu thông tin:
+A migration guide should not be read as copy-paste snippets. Turn each relevant item into a **change record** with at least six fields:
 
 ```text
-API/behavior cần đổi:
-Lý do thay đổi và phiên bản bắt đầu:
-Điều kiện áp dụng cho dự án:
-Code/config cũ -> code/config mới:
-Rủi ro nếu bỏ qua:
-Test chứng minh đã xử lý và đường rollback:
+API/behavior changing:
+Reason and starting version:
+Applicability to this project:
+Old code/config -> new code/config:
+Risk if missed:
+Verification test and rollback path:
 ```
 
-Ví dụ:
+Example:
 
-| Hạng mục | Trạng thái cũ | Đích | Kiểm thử bắt buộc |
+| Item | Old state | Target | Mandatory verification |
 | --- | --- | --- | --- |
-| Servlet URL matcher | `AntPathRequestMatcher` hoặc `MvcRequestMatcher` | `PathPatternRequestMatcher` | Context/servlet path, slash, encoding, method |
-| Cấu hình HTTP | `authorizeRequests`/`.and()`/adapter cũ | `SecurityFilterChain` + Lambda DSL | Chain coverage và rule order |
-| CSRF Servlet 5 → 6 | Token load ngay, handler attribute cũ | Deferred loading + XOR masking | Form, SPA token, login/logout |
-| SPA Servlet 6.5 → 7 | Request handler tự viết | `csrf(csrf -> csrf.spa())` khi thích hợp | Raw cookie/header và token rotation |
-| Reactive firewall | Chưa có public API trước 6.4 | `StrictServerWebExchangeFirewall` trong WebFlux 6.4+ | URL không chuẩn, method, handler |
-| CORS config | Một bean hoặc controller annotation | Servlet/Reactive source đúng stack/chain | OPTIONS được phép/bị từ chối |
-| HSTS/header writer | Custom/default ở chain cũ | Chính sách tương đương có chủ đích | HTTPS public, CSP, nosniff |
-| Session/identity | Cookie/serialized SecurityContext cũ | Lưu trữ/context repository phù hợp | Login/logout, timeout, multi-replica |
+| Servlet URL matcher | `AntPathRequestMatcher` or `MvcRequestMatcher` | `PathPatternRequestMatcher` | Context/servlet paths, slashes, encoding, methods |
+| HTTP configuration | `authorizeRequests`/`.and()`/old adapter | `SecurityFilterChain` + Lambda DSL | Chain coverage and rule order |
+| Servlet CSRF 5 → 6 | Eager token load, old attribute handler | Deferred loading + XOR masking | Forms, SPA tokens, login/logout |
+| Servlet SPA 6.5 → 7 | Custom request handler | `csrf(csrf -> csrf.spa())` where appropriate | Raw cookie/header and token rotation |
+| Reactive firewall | No public API before 6.4 | `StrictServerWebExchangeFirewall` in WebFlux 6.4+ | Non-canonical URLs, methods, handler |
+| CORS config | Single bean or controller annotations | Stack/chain-specific Servlet/Reactive source | Allowed and disallowed `OPTIONS` |
+| HSTS/header writer | Custom/default on old chain | Intentional equivalent policy | Public HTTPS, CSP, `nosniff` |
+| Session/identity | Old cookies/serialized `SecurityContext` | Compatible storage/context repository | Login/logout, timeouts, multi-replica |
 
-Mỗi dòng có **người chịu trách nhiệm**, phạm vi chain và bằng chứng test. Không đánh dấu “Done” chỉ vì IDE không còn gạch đỏ.
+Each row needs an **owner**, chain scope, and test evidence. Never mark "Done" simply because the IDE shows no red squiggles.
 
-### 5.1. Phân biệt preparation guide và target migration
+### 5.1. Distinguishing preparation guides from target migration
 
-Đối với 6.5 → 7:
+For 6.5 → 7:
 
-- **Preparation trên 6.5:** thay DSL `.and()`, thử PathPattern matcher mới, sửa API deprecated, chuẩn bị các hành vi mới **trước khi** nâng major.
-- **Migration target 7.0:** giải quyết những APIs đã bị removed, module/serialization mới và mọi khác biệt sau khi nâng.
-- **Reference 7.x:** kiểm tra cách cấu hình được hỗ trợ trong target.
-- **Release notes từng patch:** xem những thay đổi không được liệt kê đầy đủ trong các ví dụ chính.
+- **Preparation on 6.5:** replace `.and()` DSL, test new `PathPattern` matchers, fix deprecated APIs, and opt into new behaviors **before** the major jump.
+- **Target 7.0 migration:** address removed APIs, new modules/serialization, and any post-upgrade differences.
+- **7.x Reference:** verify supported configuration idioms on target.
+- **Per-patch release notes:** catch changes not covered fully in headline examples.
 
-**Ví dụ thực tế:** một snippet trong hướng dẫn 6.5 dùng `PathPatternRequestMatcherBuilderFactoryBean` để **opt-in trước**; điều đó không có nghĩa một ứng dụng Security 7 cần copy y nguyên bean này. Trên 7, matcher mới đã là lựa chọn mặc định theo hướng dẫn mục tiêu. Phải phân biệt mã “để chuẩn bị” với mã “để vận hành dài hạn”.
+**Practical example:** a snippet in the 6.5 guide uses `PathPatternRequestMatcherBuilderFactoryBean` for **early opt-in**; that does not mean a Security 7 app should copy that bean verbatim. On 7, the new matcher is already the default per the target guide. Separate "preparation code" from "long-term target code."
 
-### 5.2. Dấu hiệu nên dừng migration và điều tra
+### 5.2. Signals to stop migration and investigate
 
-Nếu thấy một trong những hiện tượng sau, đừng chữa bằng `permitAll()` hoặc `csrf.disable()`:
+If you see any of the following, do not "fix" it with `permitAll()` or `csrf.disable()`:
 
-- URL admin bỗng không cần authentication.
-- API chain có `anyRequest().authenticated()` nhưng URL ngoài `securityMatcher` được phép.
-- Browser POST cookie/session đi qua dù không có CSRF token.
-- OPTIONS preflight từ frontend hợp lệ trả 401 hoặc 403.
-- `Content-Security-Policy`/`Strict-Transport-Security` thiếu trên HTTPS public.
-- Login redirect về HTTP nội bộ sau reverse proxy.
-- `XSRF-TOKEN` tồn tại nhưng SPA không gửi được `X-XSRF-TOKEN`.
-- 400 bất thường sau khi firewall nghiêm ngặt được bật.
-- Session mất khi request sang pod khác hoặc token trong session deserialize lỗi.
+- Admin URLs suddenly become reachable without authentication.
+- An API chain has `anyRequest().authenticated()`, yet URLs outside `securityMatcher` are permitted.
+- Cookie/session browser POSTs succeed without a CSRF token.
+- `OPTIONS` preflights from an allowed frontend return 401 or 403.
+- `Content-Security-Policy`/`Strict-Transport-Security` disappears over public HTTPS.
+- Login redirects to internal HTTP behind a reverse proxy.
+- `XSRF-TOKEN` exists, yet the SPA fails to send `X-XSRF-TOKEN`.
+- Unexpected 400s appear once the strict firewall is active.
+- Sessions drop when requests hit another pod or fail to deserialize.
 
-Đây là các triệu chứng **cần bằng chứng từ HTTP layer và chain**, không phải lý do giảm bảo mật để “giữ hệ thống chạy”.
+These are symptoms requiring **HTTP-layer and chain-level evidence**, never reasons to weaken security just to "keep things running."
 
-## 6. Thay đổi API cấu hình Servlet: từ adapter/`.and()` sang bean và Lambda DSL
+## 6. Servlet configuration API changes: from adapter/`.and()` to beans and Lambda DSL
 
-### 6.1. Nhận ra ví dụ legacy
+### 6.1. Recognizing legacy examples
 
-Một bài blog cũ có thể dùng:
+An older blog post might show:
 
 ```java
-// LEGACY — minh họa API đã bị loại trong Spring Security 6.
+// LEGACY — illustrates APIs removed in Spring Security 6.
 @Configuration
 @EnableWebSecurity
 class LegacySecurity extends WebSecurityConfigurerAdapter {
@@ -270,9 +270,9 @@ class LegacySecurity extends WebSecurityConfigurerAdapter {
 }
 ```
 
-**Không dùng đoạn này làm sample chạy trên Spring Security 7**. `WebSecurityConfigurerAdapter` đã bị loại từ 6, `antMatchers`/`authorizeRequests` và chaining `.and()` không còn là cấu hình hợp lệ cho target 7.
+**Do not use this as a runnable sample on Spring Security 7**. `WebSecurityConfigurerAdapter` was removed in 6, and `antMatchers`/`authorizeRequests`/`.and()` chaining are no longer valid target 7 syntax.
 
-### 6.2. Cấu hình Servlet hiện đại
+### 6.2. Modern Servlet configuration
 
 ```java
 package com.example.security.servlet;
@@ -312,41 +312,41 @@ public class ServletProtectionConfiguration {
 }
 ```
 
-Đoạn này minh họa chain dành cho **browser form login/session**. `csrf(Customizer.withDefaults())` giữ CSRF cho unsafe HTTP methods; nếu website là SPA dùng cookie, cần đọc thêm mục 8. Nó không cung cấp sẵn user store, controller, CORS nguồn cross-origin, CSP đầy đủ cho CDN hoặc cookie policy production.
+This snippet shows a chain for **browser form login/sessions**. `csrf(Customizer.withDefaults())` preserves CSRF for unsafe HTTP methods; if the site is a cookie-based SPA, also see section 8. It does not include user stores, controllers, cross-origin CORS sources, full CDN CSPs, or production cookie policies.
 
-### 6.3. Những khác biệt cần đọc trong API
+### 6.3. Differences to look up in API docs
 
-| Cấu hình cũ | Cấu hình mới cần tìm | Rủi ro nếu chỉ thay tên |
+| Legacy configuration | New configuration to look up | Risk of blindly renaming |
 | --- | --- | --- |
-| Kế thừa `WebSecurityConfigurerAdapter` | Bean `SecurityFilterChain` | Mất chain mặc định hoặc bean authentication |
-| `authorizeRequests` | `authorizeHttpRequests` | Matcher/authorization semantics thay đổi |
-| `antMatchers`/`mvcMatchers` | `requestMatchers`/matcher tường minh | Pattern khác nhau, servlet path bị bỏ sót |
-| `.and()` | Lambda DSL | DSL lồng sai cấp, custom configurer sai |
-| `HttpSecurity.apply(customDsl)` | `HttpSecurity.with(customDsl, customizer)` | Custom filter và thứ tự bị thay đổi |
-| `web.ignoring("/public/**")` | Cân nhắc `permitAll()` | Public assets mất security headers |
-| Global auth trong adapter | Các bean `UserDetailsService`, `AuthenticationProvider`, `AuthenticationManager` theo nhu cầu | User không được load, password encoder khác |
+| Extending `WebSecurityConfigurerAdapter` | `SecurityFilterChain` bean | Losing default chain or auth beans |
+| `authorizeRequests` | `authorizeHttpRequests` | Changed matcher/authorization semantics |
+| `antMatchers`/`mvcMatchers` | `requestMatchers`/explicit matchers | Pattern syntax differences, missed servlet paths |
+| `.and()` | Lambda DSL | Wrong nesting depth, broken custom configurers |
+| `HttpSecurity.apply(customDsl)` | `HttpSecurity.with(customDsl, customizer)` | Altered custom filter registration and ordering |
+| `web.ignoring("/public/**")` | Consider `permitAll()` | Public assets lose security headers |
+| Global auth inside adapter | `UserDetailsService`, `AuthenticationProvider`, `AuthenticationManager` beans as needed | Users fail to load, mismatched password encoders |
 
-**Không nên gộp migration API và đổi authentication mechanism cùng lúc**. Trước tiên làm cho form-login/current JWT vẫn hoạt động trên config bean/Lambda DSL, test lại; sau đó mới cân nhắc đổi OAuth2, cookie session hoặc mô hình người dùng.
+**Do not combine API migration with changing authentication mechanisms at the same time**. First keep existing form login/JWT working on bean/Lambda DSL config and re-test; only then consider changing OAuth2, cookie sessions, or user models.
 
-## 7. Thay đổi matcher ở Servlet 7: đọc semantics chứ không chỉ method name
+## 7. Servlet 7 matcher changes: read semantics, not just method names
 
-Spring Security 7 chuyển Java DSL request matcher cho Servlet sang `PathPatternRequestMatcher`; `AntPathRequestMatcher` và `MvcRequestMatcher` không còn là lựa chọn tiêu chuẩn được giữ lại. Điểm quan trọng không phải chỉ thay class, mà là **đường dẫn nào được security nhìn thấy**.
+Spring Security 7 switches Servlet Java DSL request matchers to `PathPatternRequestMatcher`; `AntPathRequestMatcher` and `MvcRequestMatcher` are no longer retained as standard options. What matters is not merely swapping classes, but **which path security sees**.
 
-### 7.1. Context path và servlet path
+### 7.1. Context path and servlet path
 
-Ví dụ deployment:
+Deployment example:
 
 ```text
-Browser gọi:         https://example.com/app/mvc/orders/123
+Browser calls:       https://example.com/app/mvc/orders/123
 Context path:        /app
 DispatcherServlet:   /mvc/*
 Handler mapping:     /orders/{id}
 
-Path matcher cần xét: /mvc/orders/123
-Không thêm /app vào pattern được kiểm tra.
+Matcher path evaluated: /mvc/orders/123
+Do not prepend /app to the pattern under test.
 ```
 
-Với Servlet security target có `PathPatternRequestMatcher`:
+With Servlet target security using `PathPatternRequestMatcher`:
 
 ```java
 import static org.springframework.security.web.servlet.util.matcher.PathPatternRequestMatcher.withDefaults;
@@ -360,9 +360,9 @@ http.authorizeHttpRequests(auth -> auth
 );
 ```
 
-Phương thức `basePath("/mvc")` cho phép viết lại các matcher tương đối với prefix Servlet. Security path thường bỏ context root; cần xác định servlet mapping và parser tại runtime. Nếu ứng dụng dùng custom `PathPatternParser` cho Spring MVC, đọc Javadoc và cấu hình matcher để bảo đảm Security và HandlerMapping cùng cách hiểu pattern.
+`basePath("/mvc")` lets you write matchers relative to the Servlet prefix. Security paths generally strip the context root; verify servlet mappings and parsers at runtime. If your app uses a custom `PathPatternParser` in Spring MVC, read the Javadoc and configure matchers so Security and `HandlerMapping` share the same pattern semantics.
 
-### 7.2. `securityMatcher` và `requestMatchers` không cùng cấp
+### 7.2. `securityMatcher` and `requestMatchers` are at different levels
 
 ```java
 @Bean
@@ -388,64 +388,64 @@ SecurityFilterChain fallback(HttpSecurity http) throws Exception {
 }
 ```
 
-**Đọc công thức:** `securityMatcher` quyết định chain có nhận request không; `requestMatchers` chỉ chọn rule quyền **bên trong chain đã chọn**. `anyRequest()` trong API chain không bảo vệ `/admin/**`. Khi thêm custom chains, Boot có thể không tạo chain mặc định theo mong đợi; vì vậy cần fallback tường minh.
+**Reading the formula:** `securityMatcher` decides whether a chain accepts the request; `requestMatchers` selects authorization rules **inside the matched chain**. `anyRequest()` inside the API chain does not protect `/admin/**`. When adding custom chains, Boot may stop creating its default chain, so declare an explicit fallback.
 
-### 7.3. Những URL cần kiểm thử khi đổi matcher
+### 7.3. URLs to test when changing matchers
 
-| Đường dẫn | Câu hỏi phải trả lời |
+| Path | Question to answer |
 | --- | --- |
-| `/api` và `/api/` | Matcher `/api/**` có nhận cả hai theo parser thực tế? |
-| `/api/orders` và `/api-v2/orders` | Không match nhầm prefix? |
-| `/admin/report` và `/admin/report/` | Có trailing-slash bypass hoặc handler mismatch? |
-| `/admin//report` | Bị HTTP firewall/proxy xử lý an toàn? |
-| `/admin%2Freport` | Encoding có làm router và matcher hiểu khác nhau? |
-| `/mvc/orders/123` khi Servlet path `/mvc` | Pattern mới có đủ prefix? |
-| `/app/mvc/orders/123` với context root `/app` | Không đưa context path vào matcher sai chỗ? |
-| `/login`, `/logout`, `/error` | Vẫn nằm trong chain cung cấp filter/login/headers? |
-| URL sau ingress rewrite | Backend nhận path gì, public URL là gì? |
+| `/api` and `/api/` | Does `/api/**` match both under the active parser? |
+| `/api/orders` and `/api-v2/orders` | No accidental prefix overlap? |
+| `/admin/report` and `/admin/report/` | Any trailing-slash bypass or handler mismatch? |
+| `/admin//report` | Safely handled by HTTP firewall/proxy? |
+| `/admin%2Freport` | Does encoding make router and matcher disagree? |
+| `/mvc/orders/123` with servlet path `/mvc` | Do new patterns include the prefix? |
+| `/app/mvc/orders/123` with context root `/app` | Context path omitted from matchers? |
+| `/login`, `/logout`, `/error` | Still covered by chains providing filters/login/headers? |
+| URLs after ingress rewrite | What path reaches the backend vs. the public URL? |
 
-Đừng “chữa” lỗi URL bằng `requestMatchers("/**").permitAll()`. Hãy đo request đang vào chain nào và handler nào; kiểm thử cả security filter chain lẫn controller routing.
+Never "fix" a URL bug with `requestMatchers("/**").permitAll()`. Measure which chain and handler a request hits; test both the security filter chain and controller routing.
 
-## 8. CSRF migrations: deferred token, BREACH và SPA từ 7.0
+## 8. CSRF migrations: deferred tokens, BREACH, and SPA from 7.0
 
-### 8.1. Dòng 5 → 6 thay đổi mặc định CSRF token
+### 8.1. Lines 5 → 6 changed CSRF token defaults
 
-Spring Security 6 mặc định dùng **deferred loading** và **XOR token presentation** để chống BREACH. Trước đó những app đã lấy raw CSRF token qua HTML form/JavaScript có thể thấy token trông khác đi hoặc không còn được load trên mọi GET.
+Spring Security 6 defaults to **deferred loading** and **XOR token presentation** to mitigate BREACH. Apps previously reading raw CSRF tokens via HTML forms/JavaScript may notice tokens look different or stop loading eagerly on every GET.
 
-| Thành phần | Hành vi cần quan sát | Regression test |
+| Component | Behavior to observe | Regression test |
 | --- | --- | --- |
-| `CsrfTokenRepository` | Lưu token trong HttpSession hoặc cookie | GET/bootstrap rồi POST đúng token |
-| `CsrfTokenRequestHandler` | Giải quyết token từ header/parameter; masking | Form `_csrf` và SPA header raw |
-| Deferred loading | Token có thể chỉ được tạo/lấy khi cần | Token bootstrap trước POST |
-| `CsrfAuthenticationStrategy` | Token cũ được xóa sau authentication success | Login rồi lấy token mới |
-| `CsrfLogoutHandler` | Token cũ được xóa sau logout | Logout rồi refresh trước request mới |
-| CSRF request matcher | Unsafe methods vẫn được bảo vệ | POST/PUT/PATCH/DELETE thiếu token bị chặn |
+| `CsrfTokenRepository` | Stores token in `HttpSession` or cookie | GET/bootstrap then POST with valid token |
+| `CsrfTokenRequestHandler` | Resolves tokens from header/parameter; masking | Form `_csrf` and SPA raw header |
+| Deferred loading | Token may only load/issue when needed | Token bootstrap before POST |
+| `CsrfAuthenticationStrategy` | Old token cleared on auth success | Log in then fetch new token |
+| `CsrfLogoutHandler` | Old token cleared on logout | Log out then refresh before next request |
+| CSRF request matcher | Unsafe methods stay protected | POST/PUT/PATCH/DELETE missing token rejected |
 
-Chỉ cấu hình `CookieCsrfTokenRepository.withHttpOnlyFalse()` không tự giải quyết trường hợp **raw cookie token** được gửi trong header trong khi request handler mặc định đọc **masked token**. Đọc hướng dẫn SPA đúng phiên bản.
+Configuring `CookieCsrfTokenRepository.withHttpOnlyFalse()` alone does not solve sending a **raw cookie token** in a header while the default request handler expects a **masked token**. Read the SPA guide for your exact version.
 
-### 8.2. Servlet 7.0+: `csrf.spa()` khi SPA dùng cookie
+### 8.2. Servlet 7.0+: `csrf.spa()` for cookie-based SPAs
 
 ```java
 // Servlet HttpSecurity, Spring Security 7.0+
 http.csrf(csrf -> csrf.spa());
 ```
 
-`spa()` là cấu hình tiện ích cho Servlet: cookie repository và handler token phù hợp SPA. Nó **không** thay CORS, session management, auth/authorization, CSP, HSTS hoặc việc frontend thực sự đọc cookie theo hostname/path. Không gọi `spa()` trên WebFlux `ServerHttpSecurity.CsrfSpec` như thể hai API giống nhau.
+`spa()` is a Servlet convenience configuring a cookie repository and SPA-compatible token handler. It does **not** replace CORS, session management, auth/authorization, CSP, HSTS, or ensuring frontends can read cookies per hostname/path. Never call `spa()` on WebFlux `ServerHttpSecurity.CsrfSpec` as if the two APIs were identical.
 
-### 8.3. Servlet 6.5 và WebFlux cần cách tiếp cận khác
+### 8.3. Servlet 6.5 and WebFlux need different approaches
 
-| Tổ hợp | Cách xử lý phù hợp |
+| Stack | Appropriate approach |
 | --- | --- |
-| Servlet 6.5 | `CookieCsrfTokenRepository` + request handler SPA tùy chỉnh theo reference nếu dùng raw cookie/header; hoặc token endpoint đúng lifecycle |
-| Servlet 7+ | Cân nhắc `csrf(csrf -> csrf.spa())`, xác minh các custom cookie attributes cũ và test login/logout |
-| WebFlux 6/7 | `CsrfWebFilter`/`ServerCsrfTokenRepository`, có thể dùng `WebSessionServerCsrfTokenRepository` và token endpoint; **không** copy Servlet `CsrfConfigurer.spa()` |
-| Bearer-only API không có credential tự gửi | Có thể đánh giá phạm vi miễn CSRF riêng theo threat model, không áp dụng cho browser cookie chain |
+| Servlet 6.5 | `CookieCsrfTokenRepository` + custom SPA request handler per reference when using raw cookies/headers; or a lifecycle-aware token endpoint |
+| Servlet 7+ | Consider `csrf(csrf -> csrf.spa())`, verify legacy custom cookie attributes, and test login/logout |
+| WebFlux 6/7 | `CsrfWebFilter`/`ServerCsrfTokenRepository`, e.g., `WebSessionServerCsrfTokenRepository` + token endpoint; **never** copy Servlet `CsrfConfigurer.spa()` |
+| Bearer-only API with no auto-sent credentials | Can evaluate scoped CSRF exemption per threat model; never apply to browser cookie chains |
 
-**Test case quan trọng sau nâng:** `POST /orders` có session nhưng **không** có CSRF header/parameter phải bị 403; có token hợp lệ phải đi qua lớp CSRF. `with(csrf())` của spring-security-test kiểm tra filter chấp nhận token nhưng **chưa chứng minh** SPA có thể đọc cookie `XSRF-TOKEN`, nên phải có E2E cookie/header round-trip.
+**Key post-upgrade test case:** `POST /orders` with a session but **no** CSRF header/parameter must return 403; with a valid token it must pass CSRF. `spring-security-test`'s `with(csrf())` checks that the filter accepts a token, yet **does not prove** the SPA can read `XSRF-TOKEN`—so include E2E cookie/header round-trip tests.
 
-## 9. CORS: API giống nhau trên giấy nhưng nguồn cấu hình khác giữa hai stack
+## 9. CORS: similar APIs on paper, different configuration sources across stacks
 
-Khi nâng version, một số dự án bắt đầu sử dụng Servlet và WebFlux trong những service riêng. Về nghiệp vụ, cả hai đều cho phép frontend `https://app.example.com` gọi API; về Java type, **hai CORS source khác package**.
+During upgrades, teams may run Servlet and WebFlux in separate services. In business terms, both allow frontend `https://app.example.com` to call the API; in Java types, **the two CORS sources live in different packages**.
 
 ### 9.1. Servlet CORS source
 
@@ -477,7 +477,7 @@ class ServletCorsConfig {
 }
 ```
 
-Trong `SecurityFilterChain` Servlet:
+Inside Servlet `SecurityFilterChain`:
 
 ```java
 http.cors(cors -> cors.configurationSource(servletCorsSource));
@@ -513,15 +513,15 @@ class ReactiveCorsConfig {
 }
 ```
 
-Trong `SecurityWebFilterChain` Reactive:
+Inside Reactive `SecurityWebFilterChain`:
 
 ```java
 http.cors(cors -> cors.configurationSource(reactiveCorsSource));
 ```
 
-Hai file mã trên là **hai ứng dụng độc lập**; chỉ khác một import nhưng không thể hoán đổi bean. Các đoạn `http.cors(...)` minh họa phần **bên trong method nhận HttpSecurity hoặc ServerHttpSecurity và source tương ứng**. Trong ứng dụng có nhiều source, cần inject tường minh bean đúng qualifier để không chọn nhầm nguồn CORS.
+These two code files belong to **two independent applications**; they differ by a single import, yet their beans are not interchangeable. The `http.cors(...)` snippets show code **inside methods receiving `HttpSecurity` or `ServerHttpSecurity` and the matching source**. When multiple sources exist, inject the bean explicitly with qualifiers so the wrong CORS source is never picked.
 
-### 9.3. CORS preflight là một hợp đồng phải test lại
+### 9.3. CORS preflight is a contract you must re-test
 
 ```http
 OPTIONS /orders HTTP/1.1
@@ -531,37 +531,25 @@ Access-Control-Request-Method: POST
 Access-Control-Request-Headers: content-type,x-csrf-token
 ```
 
-Preflight thường **không kèm session cookie**, nên nếu API authentication xử lý trước CORS, request có thể 401/403. `@CrossOrigin` trên controller hoặc `permitAll` cho OPTIONS chưa đủ chứng minh policy CORS được gắn đúng security chain.
+Preflights usually **omit session cookies**, so if authentication runs before CORS, requests fail with 401/403. Controller `@CrossOrigin` or `permitAll` for OPTIONS does not prove CORS is properly wired into the security chain.
 
-Test phải xác nhận:
+Tests must verify:
 
-- Origin hợp lệ trả `Access-Control-Allow-Origin` phù hợp, allowed methods/headers, credentials nếu cần.
-- Origin lạ **không** được cấp quyền CORS.
-- Không dùng wildcard `*` với credentialed CORS.
-- Source CORS thuộc đúng stack và không có proxy/CDN ghi header trái ngược.
-- Nếu response thay đổi theo origin, cache dùng `Vary` phù hợp để không trộn origin.
+- Valid origins receive the right `Access-Control-Allow-Origin`, allowed methods/headers, and credentials when needed.
+- Unknown origins receive **no** CORS permission.
+- Wildcard `*` is never combined with credentialed CORS.
+- The CORS source matches the right stack, and no proxy/CDN emits conflicting headers.
+- When responses vary by origin, caches use appropriate `Vary` headers so origins are never mixed.
 
-**Khi frontend và API khác subdomain**, cần phân biệt *cross-origin* với *cross-site*. Việc `Access-Control-Allow-Origin` đúng **không** chứng minh browser sẽ gửi cookie; `SameSite`, `Secure`, `Domain`, `Path` và third-party cookie policy cũng có tác động. Test browser Network tab sau migration, không chỉ `curl`.
+**When frontend and API live on different subdomains**, distinguish *cross-origin* from *cross-site*. Correct `Access-Control-Allow-Origin` does **not** guarantee browsers will attach cookies; `SameSite`, `Secure`, `Domain`, `Path`, and third-party cookie policies also apply. Inspect the browser Network tab after migration rather than using `curl` alone.
 
-## 10. Security headers và CSP/HSTS: kiểm tra phản hồi công khai
+## 10. Security headers and CSP/HSTS: inspect public responses
 
-Một thay đổi version có thể làm config header cũ bị deprecated hoặc không còn được áp do một security chain mới. Điều kiện quan trọng là **header nào thực sự xuất hiện trên response mà browser nhận**.
+A version upgrade can deprecate old header configs or stop applying them due to a new security chain. What matters is **which headers actually arrive on the response the browser receives**.
 
-### 10.1. CSP không có mặc định phù hợp với mọi ứng dụng
+### 10.1. CSP has no universal default for every app
 
-`Content-Security-Policy` phải được ứng dụng định nghĩa, không được Spring Security tự thêm một chính sách chung. Một cấu hình Servlet minh họa:
-
-```java
-http.headers(headers -> headers
-    .contentSecurityPolicy(csp -> csp
-        .policyDirectives(
-            "default-src 'self'; object-src 'none'; frame-ancestors 'none'"
-        )
-    )
-);
-```
-
-Reactive `ServerHttpSecurity` có DSL header riêng với cùng mục tiêu:
+`Content-Security-Policy` must be defined by the application; Spring Security does not inject a generic policy automatically. Illustrative Servlet config:
 
 ```java
 http.headers(headers -> headers
@@ -573,104 +561,116 @@ http.headers(headers -> headers
 );
 ```
 
-Cú pháp trông tương tự nhưng owner class khác. Nếu HTML được CDN/frontend server phục vụ còn Spring chỉ trả JSON API, CSP **trên API response** không thay thế CSP của trang HTML. Sau migration, cần test `script-src`, `style-src`, `connect-src` và `frame-ancestors` ở đúng URL trang, đặc biệt khi SPA đổi origin/CDN.
+Reactive `ServerHttpSecurity` has its own header DSL with the same goal:
 
-Không tắt toàn bộ headers bằng `headers(headers -> headers.disable())` để sửa một lỗi giao diện. Hãy nới **đúng directive** được kiểm chứng hoặc dùng chế độ `Content-Security-Policy-Report-Only` có kế hoạch chuyển sang enforce.
+```java
+http.headers(headers -> headers
+    .contentSecurityPolicy(csp -> csp
+        .policyDirectives(
+            "default-src 'self'; object-src 'none'; frame-ancestors 'none'"
+        )
+    )
+);
+```
 
-### 10.2. HSTS không phải kiểm thử chỉ tại localhost HTTP
+The syntax looks alike, yet the owner classes differ. If HTML is served by a CDN/frontend server while Spring serves only JSON APIs, CSP **on API responses** does not replace CSP on the HTML page. After migration, test `script-src`, `style-src`, `connect-src`, and `frame-ancestors` on the exact page URLs, especially if the SPA changed origins or CDNs.
 
-HSTS là header `Strict-Transport-Security` được gửi ở HTTPS. Browser ghi nhớ chính sách theo hostname (và có thể subdomain), không phải theo URL path.
+Never disable all headers with `headers(headers -> headers.disable())` to fix a UI issue. Relax **only the verified directive** or use `Content-Security-Policy-Report-Only` with a plan to enforce.
 
-Với Servlet, DSL có `httpStrictTransportSecurity(...)`; với Reactive, DSL có `hsts(...)` và kiểu thời gian khác. Đừng copy configurer Servlet sang WebFlux. Khi một reverse proxy terminate HTTPS rồi chuyển HTTP vào Spring, phải xác minh public scheme/forwarded headers/trusted proxy để biết ai là người ghi HSTS.
+### 10.2. HSTS cannot be tested only on localhost HTTP
 
-**Bảng acceptance headers sau nâng:**
+HSTS is the `Strict-Transport-Security` header emitted over HTTPS. Browsers remember the policy by hostname (and optionally subdomains), not by URL path.
 
-| Response | Kiểm tra | Ý nghĩa |
+Servlet's DSL uses `httpStrictTransportSecurity(...)`; Reactive's DSL uses `hsts(...)` with different duration types. Do not copy the Servlet configurer into WebFlux. When a reverse proxy terminates HTTPS and forwards HTTP to Spring, verify public scheme, forwarded headers, and trusted proxies to know which layer emits HSTS.
+
+**Post-upgrade header acceptance table:**
+
+| Response | Check | Meaning |
 | --- | --- | --- |
-| HTML `GET /` qua HTTPS | CSP, HSTS, nosniff, cache policy | Browser thực sự nhận protection |
-| `GET /public/help` | Headers còn trên public URL | `permitAll` không vô tình bị đổi sang `web.ignoring` |
-| `GET /api/public/ping` | Header policy của API chain | Không mặc định kế thừa browser chain |
-| `GET /admin/report` sau auth | CSP/HSTS và authorization | Header phải cùng tồn tại với kiểm soát quyền |
-| CDN static asset | Header do CDN/edge quản lý | Không trông chờ Spring ghi headers cho response không đi qua app |
+| HTML `GET /` over HTTPS | CSP, HSTS, `nosniff`, cache policy | Browser actually receives protection |
+| `GET /public/help` | Headers still present on public URL | `permitAll` was not mistakenly swapped for `web.ignoring` |
+| `GET /api/public/ping` | API chain's header policy | Does not implicitly inherit browser chain |
+| `GET /admin/report` after auth | CSP/HSTS and authorization | Headers coexist with access control |
+| CDN static asset | Headers managed by CDN/edge | Do not expect Spring to write headers on bypassed responses |
 
-Nếu headers khác nhau giữa URL cùng host, điều tra **chain được chọn và nơi phục vụ response** trước khi đổi API. HSTS trên nhiều chain cùng host nên nhất quán; không bật `includeSubDomains`/`preload` khi chưa đánh giá toàn bộ subdomain.
+If headers differ across URLs on the same host, check **which chain ran and where responses originate** before changing APIs. HSTS across multiple chains on one host should stay consistent; do not enable `includeSubDomains`/`preload` without auditing all subdomains.
 
-### 10.3. Response có header đúng chưa đủ chứng minh quyền đúng
+### 10.3. Right headers do not prove right permissions
 
-Proxy có thể tự thêm `X-Content-Type-Options` hoặc HSTS ngay cả khi Spring Security chain không được chọn. Một request vào `/admin/**` cần test user có/không có quyền **song song** với header assertions; đừng sử dụng sự tồn tại của một header làm bằng chứng chain authorization đã hoạt động.
+A proxy can inject `X-Content-Type-Options` or HSTS even if no Spring Security chain matched. Tests against `/admin/**` must verify authorized and unauthorized users **alongside** header assertions; never use a header's presence as proof that chain authorization ran.
 
-## 11. HTTP firewall: xác minh version, defaults và ranh giới request
+## 11. HTTP firewall: verify versions, defaults, and request boundaries
 
-### 11.1. Servlet và Reactive là hai API khác nhau
+### 11.1. Servlet and Reactive are two distinct APIs
 
-| Thuộc tính | Servlet | Reactive |
+| Property | Servlet | Reactive |
 | --- | --- | --- |
 | Strict firewall | `StrictHttpFirewall` | `StrictServerWebExchangeFirewall` |
 | Proxy | `FilterChainProxy` | `WebFilterChainProxy` |
 | Exception | `RequestRejectedException` | `ServerExchangeRejectedException` |
 | Request object | `HttpServletRequest` | `ServerWebExchange` |
-| Mốc public API Reactive | Không áp dụng | **Spring Security 6.4+** |
-| HTTP test | `MockMvc` | `WebTestClient` |
+| Reactive public API milestone | N/A | **Spring Security 6.4+** |
+| HTTP testing | `MockMvc` | `WebTestClient` |
 
-Nếu Javadoc báo `Since: 6.4` cho `ServerWebExchangeFirewall`, không lấy snippet này đưa vào WebFlux Security 6.3. Ngược lại, khi nâng 6.3 → 6.4+, nên kiểm tra request bất thường trước đây có được xử lý khác do Strict firewall, thay vì vội gọi `setAllowSemicolon(true)` hoặc `setAllowUrlEncodedSlash(true)`.
+If Javadoc shows `Since: 6.4` on `ServerWebExchangeFirewall`, do not paste that snippet into WebFlux Security 6.3. Conversely, when upgrading 6.3 → 6.4+, check whether previously accepted abnormal requests now get blocked by the Strict firewall rather than rushing to call `setAllowSemicolon(true)` or `setAllowUrlEncodedSlash(true)`.
 
-### 11.2. Kiểm thử chặn URL bất thường
+### 11.2. Testing abnormal URL rejection
 
-| Request | Mục tiêu |
+| Request | Goal |
 | --- | --- |
-| `GET /admin/report`, user thường | Authorization cấm |
-| `GET /admin//report` | Không bypass do double slash |
-| `GET /admin/../public` | Không bypass do traversal |
-| `GET /admin%2Freport` | Không diễn giải encoded slash lệch |
-| `GET /admin;role=1/report` | Semicolon policy rõ ràng |
-| `TRACE /public/ping` | Method allowlist xử lý theo threat model |
-| `OPTIONS /api/orders` | CORS preflight không bị firewall method allowlist chặn nhầm |
+| `GET /admin/report`, regular user | Authorization denies |
+| `GET /admin//report` | No bypass via double slash |
+| `GET /admin/../public` | No bypass via traversal |
+| `GET /admin%2Freport` | No divergent encoded-slash parsing |
+| `GET /admin;role=1/report` | Explicit semicolon policy |
+| `TRACE /public/ping` | Method allowlist enforces threat model |
+| `OPTIONS /api/orders` | CORS preflight not accidentally blocked by firewall method allowlist |
 
-Lưu ý HTTP server/ingress có thể reject hoặc normalize request **trước** khi tới Spring Security; status 400 từ public URL không tự chứng minh Strict firewall là nguồn chặn. Cần test bean trực tiếp nếu cần phân biệt tầng, kết hợp log an toàn và E2E qua proxy.
+Note that HTTP servers/ingresses may reject or normalize requests **before** Spring Security; a 400 from a public URL does not prove the Strict firewall rejected it. Test the firewall bean directly when isolating layers, combined with safe logs and E2E proxy tests.
 
-### 11.3. Thay đổi ở Spring Security 7.2: HTTP method case
+### 11.3. Spring Security 7.2 change: HTTP method casing
 
-*What's New* 7.2 nêu rằng Spring Framework chuẩn hóa case ở `HttpMethod.valueOf`. Vì thế `StrictServerWebExchangeFirewall` không còn nhận biết method `get` viết thường như một giá trị riêng so với `GET` trong tình huống đã được chuẩn hóa. Những test từng yêu cầu `ServerExchangeRejectedHandler` phải chạy trên request lowercase có thể không còn phù hợp.
+*What's New* 7.2 notes that Spring Framework canonicalizes casing in `HttpMethod.valueOf`. Consequently, `StrictServerWebExchangeFirewall` no longer sees lowercase `get` as distinct from `GET` where canonicalized. Old tests expecting `ServerExchangeRejectedHandler` to fire on lowercase methods may no longer fit.
 
-**Không nhầm** thay đổi này với việc mọi method được phép: allowlist vẫn có giá trị với `TRACE` hoặc methods không được cho phép. Nếu hệ thống muốn theo dõi raw HTTP method từ wire, cần quan sát ở HTTP server/ingress thay vì suy rằng đối tượng `HttpMethod` còn giữ nguyên ký tự ban đầu.
+**Do not confuse** this change with permitting every method: allowlists still block `TRACE` and disallowed methods. If your system needs to inspect raw wire HTTP methods, observe them at the HTTP server/ingress instead of assuming `HttpMethod` preserves original casing.
 
-## 12. Session, logout, authentication và serialization khi nâng
+## 12. Sessions, logout, authentication, and serialization during upgrades
 
-Thay đổi CSRF/firewall hiếm khi sống độc lập. Browser dùng session có thể gặp các regression chỉ xuất hiện khi user login/logout hoặc khi load balancer chuyển replica.
+CSRF and firewall changes rarely exist in isolation. Cookie-session browsers can suffer regressions that only appear when users log in/out or when load balancers switch replicas.
 
-### 12.1. Những thành phần cần kiểm thử
+### 12.1. Components to test
 
-| Cơ chế | Servlet | Reactive | Điều cần xác minh |
+| Mechanism | Servlet | Reactive | What to verify |
 | --- | --- | --- | --- |
-| Session | `HttpSession` | `WebSession` | Tạo, hết hạn, gia hạn, logout |
-| Security context | `SecurityContextRepository` | `ServerSecurityContextRepository` | Context tồn tại đúng phiên và không leak |
-| CSRF token store | `HttpSessionCsrfTokenRepository` hoặc cookie | `WebSessionServerCsrfTokenRepository` hoặc cookie | Token đúng session, refresh sau login/logout |
-| Auth manager | `AuthenticationManager` | `ReactiveAuthenticationManager` | Không dùng blocking adapter trong Reactive event loop |
-| User store | `UserDetailsService` | `ReactiveUserDetailsService` | User/status/authority được map đúng |
-| Logout | Servlet logout filter/handler | Reactive logout WebFilter/handler | Session invalidated/token rotate |
-| Session serialization | Phụ thuộc serialization/proxy/store | Phụ thuộc WebSession/store | Bản cũ/bản mới rolling deploy có đọc được dữ liệu? |
+| Session | `HttpSession` | `WebSession` | Creation, expiration, renewal, logout |
+| Security context | `SecurityContextRepository` | `ServerSecurityContextRepository` | Context stays scoped to session and never leaks |
+| CSRF token store | `HttpSessionCsrfTokenRepository` or cookie | `WebSessionServerCsrfTokenRepository` or cookie | Token matches session, refreshes after login/logout |
+| Auth manager | `AuthenticationManager` | `ReactiveAuthenticationManager` | No blocking adapters inside Reactive event loop |
+| User store | `UserDetailsService` | `ReactiveUserDetailsService` | Users/status/authorities mapped properly |
+| Logout | Servlet logout filters/handlers | Reactive logout WebFilters/handlers | Session invalidated / tokens rotated |
+| Session serialization | Depends on serialization/proxy/store | Depends on `WebSession`/store | Can old/new replicas read each other's data during rolling deploys? |
 
-Nếu ứng dụng lưu serialized `SecurityContext` ở Redis/JDBC, thay module hoặc serialization (chẳng hạn đổi cơ chế hỗ trợ Jackson khi lên Boot 4/Security 7) có thể khiến **replica phiên bản mới không đọc được session của bản cũ**. Đó là rủi ro rollout/rollback thực tế. Tùy công nghệ và chính sách tổ chức, có thể cần chuyển schema, giải pháp tương thích hai chiều, hoặc chấp nhận người dùng đăng nhập lại theo kế hoạch.
+If your app stores serialized `SecurityContext` in Redis/JDBC, changing modules or serialization (such as Jackson ecosystem changes when moving to Boot 4/Security 7) can prevent **newer-version replicas from reading older-version sessions**. That is a real rollout/rollback risk. Depending on your stack and org policy, you may need schema migration, bidirectional compatibility, or a planned user re-login.
 
-### 12.2. Login/logout URL và matcher
+### 12.2. Login/logout URLs and matchers
 
-Form login/filter-provided endpoints chỉ hoạt động nếu request thuộc chain chứa filter. Một chain `securityMatcher("/admin/**")` có `formLogin` nhưng login URL vẫn `/login` có thể làm login endpoint rơi ngoài chain ấy. Khi đổi matcher trong 7.x, cần test:
+Form login/filter-provided endpoints only work when requests enter the chain hosting that filter. A `securityMatcher("/admin/**")` chain with `formLogin` still using `/login` can leave the login endpoint outside the chain. When changing matchers in 7.x, test:
 
-- `GET /login` tạo trang login hoặc custom page đúng.
-- `POST /login` có CSRF token hợp lệ, xác thực user và thiết lập session đúng.
-- `POST /logout` có token hợp lệ, vô hiệu session/context và token cũ.
-- Request sau logout không còn truy cập `/admin/**` bằng session cũ.
-- URL error/redirect sau proxy/TLS không chuyển sang HTTP nội bộ.
+- `GET /login` renders the default or custom login page properly.
+- `POST /login` with a valid CSRF token authenticates the user and establishes the session.
+- `POST /logout` with a valid token invalidates the session/context and old token.
+- Subsequent requests after logout can no longer access `/admin/**` with the old session.
+- Error/redirect URLs behind TLS proxies never downgrade to internal HTTP.
 
-### 12.3. Kiểm thử cookie trên browser, không chỉ mock request
+### 12.3. Test cookies in real browsers, not only mock requests
 
-`Secure`, `HttpOnly`, `SameSite`, `Domain` và `Path` có thể khác giữa local HTTP và staging HTTPS. Những lỗi này không nhất thiết xuất hiện trong `MockMvc`/`WebTestClient.bindToApplicationContext`. Thử browser thật trên public origin, kiểm tra Network tab và cookie jar, kết hợp TLS termination và trusted forwarded headers.
+`Secure`, `HttpOnly`, `SameSite`, `Domain`, and `Path` behave differently between local HTTP and staging HTTPS. Such bugs may not appear in `MockMvc`/`WebTestClient.bindToApplicationContext`. Test in real browsers against the public origin, inspecting DevTools Network and cookie jars alongside TLS termination and trusted forwarded headers.
 
-## 13. Reactive migration: đừng đổi tên lớp rồi cho rằng hành vi như Servlet
+## 13. Reactive migration: do not rename classes and assume Servlet behavior
 
-Spring WebFlux khác Spring MVC ở loại request, filter chain, authentication manager, CSRF repository và CORS source. Khi nâng version, phải đọc phần **Reactive** của migration guide/reference thay vì chỉ áp dụng danh sách Servlet.
+Spring WebFlux differs from Spring MVC in request types, filter chains, authentication managers, CSRF repositories, and CORS sources. When upgrading, read the **Reactive** sections of migration guides and reference docs instead of applying only the Servlet checklist.
 
-### 13.1. Một cấu hình WebFlux hiện đại
+### 13.1. A modern WebFlux configuration
 
 ```java
 package com.example.security.reactive;
@@ -708,25 +708,25 @@ public class ReactiveProtectionConfiguration {
 }
 ```
 
-Đây là **browser session/WebSession** use case; không dùng `SessionCreationPolicy.STATELESS` của Servlet cho Reactive. Nếu service thực sự là Bearer-only API, cần config Resource Server Reactive và repository phù hợp theo threat model; không tắt CSRF mọi WebFlux service chỉ vì tên “Reactive”.
+This targets a **browser session/`WebSession`** use case; never apply Servlet's `SessionCreationPolicy.STATELESS` to Reactive. If the service is genuinely a Bearer-only API, configure Reactive Resource Server and an appropriate repository per threat model; never disable CSRF on every WebFlux service merely because it says "Reactive."
 
-### 13.2. Bản đồ các API không hoán đổi
+### 13.2. Map of non-interchangeable APIs
 
-| Servlet | Reactive | Tác động kiểm thử |
+| Servlet | Reactive | Testing impact |
 | --- | --- | --- |
-| `HttpSecurity` | `ServerHttpSecurity` | Cấu hình khác builder |
-| `SecurityFilterChain` | `SecurityWebFilterChain` | Hai proxy/filter pipelines khác |
-| `RequestMatcher` | `ServerWebExchangeMatcher` | Test cách match path khác |
-| `authorizeHttpRequests`/`requestMatchers` | `authorizeExchange`/`pathMatchers` | Test rule theo HTTP stack |
-| `HttpSessionCsrfTokenRepository` | `WebSessionServerCsrfTokenRepository` | Test token/session lifecycle |
+| `HttpSecurity` | `ServerHttpSecurity` | Different configuration builders |
+| `SecurityFilterChain` | `SecurityWebFilterChain` | Two different proxy/filter pipelines |
+| `RequestMatcher` | `ServerWebExchangeMatcher` | Different path-matching tests |
+| `authorizeHttpRequests`/`requestMatchers` | `authorizeExchange`/`pathMatchers` | Stack-specific rule tests |
+| `HttpSessionCsrfTokenRepository` | `WebSessionServerCsrfTokenRepository` | Token/session lifecycle tests |
 | `CookieCsrfTokenRepository` | `CookieServerCsrfTokenRepository` | Header/raw/XOR token handling |
-| Servlet `CorsConfigurationSource` | `org.springframework.web.cors.reactive.CorsConfigurationSource` | Test OPTIONS ở đúng pipeline |
-| `StrictHttpFirewall` | `StrictServerWebExchangeFirewall` (6.4+) | Test URL encoding/method reject |
-| `MockMvc` | `WebTestClient` | Khác cách gắn security tests |
+| Servlet `CorsConfigurationSource` | `org.springframework.web.cors.reactive.CorsConfigurationSource` | Test OPTIONS on the right pipeline |
+| `StrictHttpFirewall` | `StrictServerWebExchangeFirewall` (6.4+) | Test URL encoding/method rejections |
+| `MockMvc` | `WebTestClient` | Different security test wiring |
 
-**Hai method có tên giống nhau không có nghĩa dùng cùng request handler**. Ví dụ `http.csrf(Customizer.withDefaults())` tồn tại ở cả hai DSL nhưng các loại repository, filter, token presentation và `ServerWebExchange`/`HttpServletRequest` khác nhau.
+**Identical method names do not imply identical request handlers**. For instance, `http.csrf(Customizer.withDefaults())` exists on both DSLs, yet repositories, filters, token presentation, and `ServerWebExchange`/`HttpServletRequest` differ.
 
-### 13.3. Multi-chain Reactive cũng cần fallback
+### 13.3. Multi-chain Reactive also requires a fallback
 
 ```java
 @Bean
@@ -756,74 +756,74 @@ SecurityWebFilterChain fallback(ServerHttpSecurity http) {
 }
 ```
 
-Đoạn này chỉ minh họa **chain selection**; API HTTP Basic có thể có nguy cơ CSRF nếu credential được browser tự đính kèm. **Không** mặc định cho rằng chain API ví dụ an toàn để tắt CSRF. Trong code thực tế, bổ sung CORS, CSP, HSTS, session/entry point và nguồn user phù hợp với từng chain.
+This snippet illustrates **chain selection** only; HTTP Basic APIs can still carry CSRF risk if browsers auto-attach credentials. Never assume the sample API chain is automatically safe to disable CSRF. In real code, add CORS, CSP, HSTS, session/entry point settings, and user sources suited to each chain.
 
-Nếu một chain hẹp `/api/**` được khai báo mà **không có fallback**, `/admin/**` có thể bị bỏ ngoài security pipeline. Test chuỗi `securityMatcher`/`@Order` ngay cả khi chỉ chuyển từ 6.5 sang 7.0 mà không thay các URL.
+If a narrow `/api/**` chain is declared **without a fallback**, `/admin/**` may drop outside the security pipeline. Test `securityMatcher`/`@Order` even when moving from 6.5 to 7.0 without changing any URLs.
 
-## 14. Thiết kế regression suite: test nào bắt buộc phải giữ?
+## 14. Designing a regression suite: which tests must stay?
 
-### 14.1. Test theo threat model, không chỉ theo endpoints phổ biến
+### 14.1. Test by threat model, not just popular endpoints
 
-Hãy lập một ma trận có thể chạy **trước** và **sau** nâng version. Thường cần ít nhất các nhóm sau:
+Build a matrix runnable **before** and **after** upgrading. Usually you need at least these categories:
 
-| Nhóm bảo vệ | Request âm (phải bị chặn) | Request dương (phải được phép) | Lỗi thường gặp khi nâng |
+| Protection area | Negative request (must be blocked) | Positive request (must succeed) | Common upgrade failure |
 | --- | --- | --- | --- |
-| Authentication | Private GET không credential | GET với credential hợp lệ | Entry point/bean provider đổi |
-| Authorization | USER gọi `/admin/**` | ADMIN gọi `/admin/**` | Matcher/role prefix khác |
-| Chain coverage | URL ngoài API chain | URL fallback với login hợp lệ | Không còn chain mặc định |
-| CSRF Servlet/browser | POST thiếu/sai token | POST token đúng | Handler/XOR/deferred token |
-| SPA cookie/header | Cookie tự gửi nhưng thiếu CSRF header | Raw cookie token được gửi trong header | Cookie hostname/rotation |
-| CORS | OPTIONS từ origin lạ | OPTIONS origin allowlisted | Sai source, 401 preflight |
-| CSP | HTML thiếu CSP hoặc bị nới quá mức | Header hợp lệ, frontend tải asset dự kiến | Header writer đổi chain |
-| HSTS | HTTPS public thiếu HSTS khi policy yêu cầu | HTTPS có HSTS đúng | Proxy scheme/headers |
-| Firewall | `/admin//x`, encoded slash, TRACE | URL chuẩn/allowed method | Default Strict thay đổi |
-| Session/login | Cookie cũ truy cập sau logout | Login/session mới hoạt động | Serialization/session store |
-| Logout/CSRF token | Dùng token cũ sau logout | Bootstrap token mới rồi POST | Token rotation |
-| Context/servlet path | `/app/mvc/admin/**` bị bỏ sót | URL đúng role trong MVC | PathPattern migration |
-| Management port | Actuator endpoint private public hóa | Health endpoint đúng exposure | Context/auto-config |
-| Proxy rewrite | Public URL route nhầm chain | URL canonical đúng chain | Prefix/forwarded headers |
+| Authentication | Unauthenticated private GET | Authenticated GET | Entry point/provider bean changed |
+| Authorization | USER calling `/admin/**` | ADMIN calling `/admin/**` | Matcher/role prefix changed |
+| Chain coverage | URL outside API chain | Fallback URL with valid login | Default chain no longer generated |
+| Servlet/browser CSRF | POST missing/invalid token | POST with valid token | Handler/XOR/deferred tokens |
+| SPA cookie/header | Cookie auto-sent without CSRF header | Raw cookie token sent in header | Cookie hostname/rotation |
+| CORS | OPTIONS from disallowed origin | OPTIONS from allowlisted origin | Wrong source, 401 preflight |
+| CSP | HTML missing CSP or overly relaxed | Valid header, frontend loads expected assets | Header writer on another chain |
+| HSTS | Public HTTPS missing HSTS when required | HTTPS emits right HSTS | Proxy scheme/headers |
+| Firewall | `/admin//x`, encoded slash, `TRACE` | Canonical URL / allowed method | Strict defaults changed |
+| Session/login | Old cookie accesses after logout | New login/session works | Serialization/session store |
+| Logout/CSRF token | Reusing old token after logout | Bootstrap fresh token then POST | Token rotation |
+| Context/servlet path | `/app/mvc/admin/**` missed | Role enforced in MVC | `PathPattern` migration |
+| Management port | Private Actuator exposed publicly | Health endpoint properly scoped | Context/auto-config |
+| Proxy rewrite | Public URL hits wrong chain | Canonical URL hits intended chain | Prefix/forwarded headers |
 
-**Kiểm thử âm có giá trị đặc biệt:** “Không ai truy cập được ADMIN khi thiếu quyền” và “cookie session POST thiếu token vẫn bị chặn” là những bất biến quan trọng hơn việc home page trả 200.
+**Negative tests are especially valuable:** "Nobody reaches ADMIN without privilege" and "cookie-session POST without a token is still blocked" are stronger invariants than the home page returning 200.
 
-### 14.2. Chia suite thành bốn tầng
+### 14.2. Split the suite into four tiers
 
 ```text
-Tầng A — Unit tests
-  Matcher, firewall, token handler, authorization decision, property validation
+Tier A — Unit tests
+  Matchers, firewall, token handler, authorization decisions, property validation
 
-Tầng B — Spring integration tests
-  MockMvc hoặc WebTestClient với Spring Security filters/beans thật
+Tier B — Spring integration tests
+  MockMvc or WebTestClient with real Spring Security filters/beans
 
-Tầng C — HTTP tests (process thực)
-  Server port thật, cookie jar, JWT decoder, login/logout, preflight
+Tier C — HTTP tests (real process)
+  Real server port, cookie jar, JWT decoder, login/logout, preflight
 
-Tầng D — Staging/HTTPS qua ingress
-  Public URL, TLS termination, CSP/HSTS, forwarded headers,
-  CDN/edge, session across replicas, browser behavior
+Tier D — Staging/HTTPS behind ingress
+  Public URLs, TLS termination, CSP/HSTS, forwarded headers,
+  CDN/edge, cross-replica sessions, browser behavior
 ```
 
-Một test ở Tầng B có thể thành công nhưng Tầng D vẫn sai vì proxy xóa `Set-Cookie` hoặc frontend ở khác origin không thể đọc cookie CSRF. Ngược lại, một 400 từ edge có thể che mất lỗi authorization matcher ở backend. Cần nhiều lớp bằng chứng.
+Tier B can pass while Tier D fails because a proxy strips `Set-Cookie` or a cross-origin frontend cannot read the CSRF cookie. Conversely, a 400 at the edge can hide a broken authorization matcher on the backend. You need evidence across multiple tiers.
 
-### 14.3. Expected status theo security mechanism
+### 14.3. Expected status by security mechanism
 
-| Trường hợp | Status thường gặp | Nguồn cần xác minh |
+| Case | Typical status | Source to verify |
 | --- | --- | --- |
-| API Bearer thiếu token | 401 | Authentication entry point |
-| Browser chưa login | 302 về login hoặc entry point khác | `formLogin`/exception handling |
-| User đã login nhưng thiếu ADMIN | 403 | Authorization |
-| POST thiếu CSRF | 403 | CSRF filter |
-| OPTIONS sai origin | Có thể 403/không cấp CORS headers | CORS source/proxy |
-| URL bị Strict firewall reject | Thường 400 | Firewall hoặc HTTP parser |
-| URL không có handler | 404 | Routing; cũng có thể custom rejected handler |
-| Method không được handler hỗ trợ | 405 | Routing; nhưng firewall có thể chặn trước |
+| Bearer API missing token | 401 | Authentication entry point |
+| Browser not logged in | 302 to login or another entry point | `formLogin`/exception handling |
+| Logged-in user lacking ADMIN | 403 | Authorization |
+| POST missing CSRF | 403 | CSRF filter |
+| OPTIONS wrong origin | Often 403 / no CORS headers | CORS source/proxy |
+| URL rejected by Strict firewall | Usually 400 | Firewall or HTTP parser |
+| URL with no handler | 404 | Routing; or custom rejected handler |
+| Method unsupported by handler | 405 | Routing; though firewall may block earlier |
 
-**Không kết luận chỉ từ status.** Cùng 403 có thể do CSRF, authorization hoặc CORS. Test nên có user, CSRF token và headers chủ động để cô lập nguyên nhân.
+**Never diagnose from status alone.** The same 403 can come from CSRF, authorization, or CORS. Tests should explicitly supply users, CSRF tokens, and headers to isolate the cause.
 
-## 15. Bộ test Servlet minh họa bằng `MockMvc`
+## 15. Illustrative Servlet test suite with `MockMvc`
 
-Các ví dụ giả sử đã có `MockMvc mvc` được cấu hình qua Spring Security, và controller test `GET /public/ping`, `GET /admin/report`, `POST /orders` trả HTTP 200 khi request hợp lệ. Nếu handler thực tế trả 201/204 thì thay expected status theo contract.
+These examples assume `MockMvc mvc` is wired with Spring Security and test controllers for `GET /public/ping`, `GET /admin/report`, and `POST /orders` return HTTP 200 for valid requests. If real handlers return 201/204, match the contract.
 
-### 15.1. Authentication và authorization
+### 15.1. Authentication and authorization
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -846,9 +846,9 @@ void publicAndAdminAuthorizationSurviveUpgrade() throws Exception {
 }
 ```
 
-`with(user(...))` cung cấp test authentication, **không** chứng minh user store/password encoder thực đang đúng sau khi migrate. Phải có thêm login flow test với credentials thật của fixture.
+`with(user(...))` provides test authentication; it does **not** prove the real user store or password encoder works after migration. Include login flow tests with real fixture credentials too.
 
-### 15.2. CSRF không bị tắt trong browser chain
+### 15.2. CSRF remains enabled in the browser chain
 
 ```java
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.csrf;
@@ -871,9 +871,9 @@ void browserPostStillNeedsCsrfToken() throws Exception {
 }
 ```
 
-Đây là **regression test cho `CsrfFilter`**, nhưng chưa kiểm tra SPA đọc được cookie token. Nếu ứng dụng dùng `csrf.spa()` từ 7.0, cần thêm test `GET /csrf` sinh `XSRF-TOKEN` rồi POST với `Cookie: XSRF-TOKEN` và `X-XSRF-TOKEN` thực.
+This is a **`CsrfFilter` regression test**, yet it does not verify that an SPA can read the cookie token. When using `csrf.spa()` from 7.0, add a test where `GET /csrf` issues `XSRF-TOKEN` and POST sends real `Cookie: XSRF-TOKEN` and `X-XSRF-TOKEN`.
 
-### 15.3. CSP/HSTS trên response phù hợp
+### 15.3. CSP/HSTS on matching responses
 
 ```java
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
@@ -888,9 +888,9 @@ void servletHeadersAreStillApplied() throws Exception {
 }
 ```
 
-`secure(true)` mô phỏng HTTPS ở Servlet mock request, **không** xác minh proxy public đã cấu hình đúng. Sau migration, chạy thêm HTTP test thực qua TLS/ingress, kiểm tra HSTS và cookie `Secure`/`SameSite`.
+`secure(true)` simulates HTTPS on a Servlet mock request; it does **not** verify the public proxy is configured properly. After migrating, run real HTTP tests over TLS/ingress to inspect HSTS and `Secure`/`SameSite` cookies.
 
-### 15.4. CORS origin đúng và sai
+### 15.4. Allowed and disallowed CORS origins
 
 ```java
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.options;
@@ -911,13 +911,13 @@ void servletCorsPreflightRemainsRestricted() throws Exception {
 }
 ```
 
-Đây là kịch bản cho **CORS source đã cấu hình đúng**. Negative preflight có thể trả 403 hoặc status khác, nhưng tuyệt đối không cấp `Access-Control-Allow-Origin` cho origin lạ. Nếu MockMvc khởi tạo thủ công, bảo đảm đã gắn `springSecurity()`.
+This tests a **properly configured CORS source**. Negative preflights may return 403 or another status, yet must never grant `Access-Control-Allow-Origin` to an unknown origin. When creating `MockMvc` manually, verify `springSecurity()` is applied.
 
-## 16. Bộ test Reactive minh họa bằng `WebTestClient`
+## 16. Illustrative Reactive test suite with `WebTestClient`
 
-Reactive tests phải chạy trong đúng WebFlux application context và áp dụng `springSecurity()`. Nếu chỉ bind client vào một handler tùy ý mà không có Security WebFilters, những kết quả “endpoint trả 200” không chứng minh chain, firewall, CORS hay CSRF hoạt động.
+Reactive tests must run inside the real WebFlux application context with `springSecurity()` applied. Binding the client directly to an arbitrary handler without Security WebFilters means "endpoint returns 200" proves nothing about chains, firewall, CORS, or CSRF.
 
-### 16.1. Cấu hình test client
+### 16.1. Configuring the test client
 
 ```java
 import org.springframework.test.web.reactive.server.WebTestClient;
@@ -930,11 +930,11 @@ WebTestClient client = WebTestClient
     .build();
 ```
 
-Biến `applicationContext` và `client` nằm trong fixture của test class. Đoạn trên minh họa cách tạo client cho integration test, không phải một Java class standalone.
+`applicationContext` and `client` belong in the test class fixture. This illustrates client creation for integration tests, not a standalone Java class.
 
-### 16.2. Authorization và CSRF khi chuyển phiên bản
+### 16.2. Authorization and CSRF across version transitions
 
-Giả sử WebFlux router/controller có `GET /public/ping`, `GET /admin/report` và `POST /orders`, trả HTTP 200 khi hợp lệ:
+Assuming the WebFlux router/controller exposes `GET /public/ping`, `GET /admin/report`, and `POST /orders` returning HTTP 200 when valid:
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -970,11 +970,11 @@ void reactiveSecurityContractSurvivesUpgrade() {
 }
 ```
 
-`mockUser()` của Spring Security Test không chứng minh authentication service thực có thể truy vấn user hoặc xác thực password. Cần bổ sung integration test login/session và resource server JWT thật nếu dự án sử dụng. `csrf()` chứng minh filter chấp nhận token do test cung cấp; với Reactive SPA còn phải test `GET /csrf` hoặc cookie-token flow riêng.
+Spring Security Test's `mockUser()` does not prove the real authentication service can query users or verify passwords. Add real login/session or resource-server JWT integration tests where used. `csrf()` proves the filter accepts a test-supplied token; for Reactive SPAs, also test `GET /csrf` or cookie-token flows separately.
 
-### 16.3. Reactive firewall khi nâng lên 6.4+
+### 16.3. Reactive firewall when upgrading to 6.4+
 
-Nếu muốn test trực tiếp `StrictServerWebExchangeFirewall` mà không phụ thuộc router, dùng `MockServerWebExchange` và Reactor `StepVerifier`:
+To test `StrictServerWebExchangeFirewall` directly without relying on routers, use `MockServerWebExchange` and Reactor `StepVerifier`:
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -1000,9 +1000,9 @@ void strictReactiveFirewallRejectsSuspiciousPath() {
 }
 ```
 
-Đoạn này yêu cầu `spring-security-web` 6.4+ và `reactor-test`. Unit test cho `new StrictServerWebExchangeFirewall()` **không tự xác nhận** application `WebFilterChainProxy` đang sử dụng đúng firewall bean. Kết hợp WebTestClient integration và HTTP public tests.
+This requires `spring-security-web` 6.4+ and `reactor-test`. Unit-testing `new StrictServerWebExchangeFirewall()` does **not** verify that the application's `WebFilterChainProxy` uses the intended firewall bean. Combine it with `WebTestClient` integration and public HTTP tests.
 
-### 16.4. CORS headers và CSP trên WebFlux
+### 16.4. CORS headers and CSP on WebFlux
 
 ```java
 @Test
@@ -1030,63 +1030,63 @@ void reactiveCorsAndCspAreStillPresent() {
 }
 ```
 
-Những expectations trên giả định `CorsConfigurationSource` Reactive đã được cấu hình như mục 9. Status cho origin bị từ chối có thể thay đổi, nhưng không được cấp quyền CORS. Với HSTS, phải kiểm tra qua HTTPS public hoặc một request test thật sự được nhận là secure; đừng kỳ vọng WebTestClient in-memory tự mô phỏng đầy đủ TLS termination.
+These expectations assume a Reactive `CorsConfigurationSource` configured as in section 9. Rejected-origin statuses may vary, yet CORS must never be granted. Verify HSTS over public HTTPS or a genuinely secure exchange; do not expect in-memory `WebTestClient` to simulate full TLS termination automatically.
 
-## 17. Kiểm thử HTTP công khai và chẩn đoán sau khi chạy ứng dụng thật
+## 17. Public HTTP testing and post-startup diagnostics
 
-### 17.1. CORS, CSP, HSTS trên staging
+### 17.1. CORS, CSP, and HSTS on staging
 
-Các command sau dùng hostname minh họa. Chỉ thực hiện trên hệ thống bạn được phép kiểm thử:
+These commands use illustrative hostnames. Run them only against systems you are authorized to test:
 
 ```bash
-# CORS preflight hợp lệ.
+# Valid CORS preflight.
 curl -i -X OPTIONS "https://api.staging.example.com/orders" \
   -H "Origin: https://app.staging.example.com" \
   -H "Access-Control-Request-Method: POST" \
   -H "Access-Control-Request-Headers: content-type,x-csrf-token"
 
-# CORS preflight không hợp lệ.
+# Invalid CORS preflight.
 curl -i -X OPTIONS "https://api.staging.example.com/orders" \
   -H "Origin: https://untrusted.example" \
   -H "Access-Control-Request-Method: POST"
 
-# Headers mà trình duyệt thấy từ HTTPS public.
+# Headers seen by browsers over public HTTPS.
 curl -i "https://app.staging.example.com/"
 curl -i "https://api.staging.example.com/public/ping"
 ```
 
-**CORS check bằng `curl` không thay thế test browser**: `curl` không thực thi Same-Origin Policy hoặc quy tắc cookie của browser. Nó chỉ giúp quan sát HTTP response. CSP cần được kiểm tra trên chính response HTML frontend; HSTS trên HTTPS public.
+**Checking CORS with `curl` does not replace browser tests**: `curl` enforces neither Same-Origin Policy nor browser cookie rules. It only lets you observe HTTP responses. Inspect CSP on the frontend HTML response itself, and HSTS over public HTTPS.
 
 ### 17.2. CSRF cookie round-trip
 
-Với một **Servlet SPA dùng cookie**:
+For a **cookie-based Servlet SPA**:
 
 ```text
 GET /csrf
-  -> nhận Set-Cookie: XSRF-TOKEN=T (khi cần)
+  -> receives Set-Cookie: XSRF-TOKEN=T (when needed)
 
 POST /orders
   Cookie: JSESSIONID=...; XSRF-TOKEN=T
-  KHÔNG có X-XSRF-TOKEN
-  -> kỳ vọng bị CSRF chặn
+  WITHOUT X-XSRF-TOKEN
+  -> expected to be blocked by CSRF
 
 POST /orders
   Cookie: JSESSIONID=...; XSRF-TOKEN=T
   X-XSRF-TOKEN: wrong
-  -> kỳ vọng bị CSRF chặn
+  -> expected to be blocked by CSRF
 
 POST /orders
   Cookie: JSESSIONID=...; XSRF-TOKEN=T
   X-XSRF-TOKEN: T
-  -> kỳ vọng vượt qua CSRF, tiếp tục authorization/handler
+  -> expected to pass CSRF and proceed to authorization/handler
 ```
 
-Không dán token/session thật vào log hay tài liệu công khai. Dùng cookie-aware test client hoặc browser E2E, giữ phiên qua login/logout. Với frontend khác origin, JavaScript **không tự đọc được cookie host-only của API** dù CORS được cấu hình đúng; phải kiểm thử kiến trúc token bootstrap hoặc BFF.
+Never paste real tokens or sessions into public logs or docs. Use a cookie-aware test client or E2E browser across login/logout. With cross-origin frontends, JavaScript **cannot read the API's host-only cookies** even with valid CORS; test a token bootstrap or BFF architecture.
 
-### 17.3. URL bất thường và reverse proxy
+### 17.3. Abnormal URLs and reverse proxies
 
 ```bash
-# Chỉ dùng tại staging/sandbox được cấp phép.
+# Use only on authorized staging/sandbox environments.
 curl --path-as-is -i \
   "https://api.staging.example.com/admin//report"
 
@@ -1094,203 +1094,203 @@ curl --path-as-is -i \
   "https://api.staging.example.com/admin;v=1/report"
 ```
 
-`--path-as-is` giảm việc `curl` tự normalize một số path; nó **không bảo đảm** ingress/Reactor Netty/Servlet container không normalize. Khi thấy status 400, xác định tầng nào chặn. Khi thấy 404, không mặc định request đã đi qua Security; có thể là routing hoặc custom rejection handler.
+`--path-as-is` reduces client-side path normalization in `curl`; it **does not guarantee** ingress/Reactor Netty/Servlet containers leave the path unmodified. On 400, verify which layer blocked it. On 404, never assume Security ran; it could be routing or a custom rejection handler.
 
-### 17.4. Kiểm tra redirect/cookie sau TLS proxy
+### 17.4. Checking redirects and cookies behind a TLS proxy
 
-Sau nâng Boot/Security, reverse proxy có thể truyền `Forwarded`/`X-Forwarded-Proto` khác hoặc ứng dụng đổi cách đọc header. Kiểm tra:
+After upgrading Boot/Security, the reverse proxy may pass `Forwarded`/`X-Forwarded-Proto` differently, or the app may change how it reads them. Verify:
 
-- `Location` của login/redirect có dùng **HTTPS public** và hostname đúng?
-- Cookie session có `Secure`/`HttpOnly`/`SameSite`/`Path` theo policy?
-- HSTS trên HTTPS public có `max-age`/`includeSubDomains` đúng?
-- Cookie login có sống qua redirect và qua nhiều replicas không?
-- Proxy đã xóa/ghi đè forwarded headers do client gửi để chống spoofing chưa?
-- `/admin/**` ở public URL có được rewrite thành backend path khớp chain không?
+- Does login/redirect `Location` use **public HTTPS** and the right hostname?
+- Do session cookies carry `Secure`/`HttpOnly`/`SameSite`/`Path` per policy?
+- Does HSTS over public HTTPS have the intended `max-age`/`includeSubDomains`?
+- Do login cookies survive redirects and multiple replicas?
+- Does the proxy strip/overwrite client-supplied forwarded headers to block spoofing?
+- Is `/admin/**` on the public URL rewritten into a backend path matching the intended chain?
 
-Nếu proxy phục vụ static assets hoặc frontend HTML thay cho Spring, Security header của app chỉ áp dụng response đi qua app; edge/CDN cũng cần policy riêng được kiểm chứng.
+If a proxy serves static assets or frontend HTML instead of Spring, app-level Security headers apply only to responses passing through the app; edge/CDN layers need their own verified policies.
 
-## 18. Quy trình nâng phiên bản an toàn, có cổng kiểm soát
+## 18. Safe, gated version upgrade process
 
-### Giai đoạn A — Inventory và baseline
+### Phase A — Inventory and baseline
 
-1. Khóa thời điểm code/config hiện tại và dependency graph đã resolve.
-2. Ghi Spring Boot/Framework/Security/JDK, web application type, server/ingress, session store và các starter liên quan.
-3. Vẽ danh sách từng `SecurityFilterChain`/`SecurityWebFilterChain` với `@Order` và matcher.
-4. Lập manifest cho CSRF, CORS, CSP, HSTS, firewall, session, authentication, authorization và login/logout.
-5. Chạy regression baseline (bao gồm negative tests) trên version cũ, lưu kết quả và các ngoại lệ đã biết.
+1. Lock current code/config state and the resolved dependency graph.
+2. Record Spring Boot/Framework/Security/JDK, web application type, server/ingress, session store, and related starters.
+3. Diagram every `SecurityFilterChain`/`SecurityWebFilterChain` with its `@Order` and matcher.
+4. Write a manifest for CSRF, CORS, CSP, HSTS, firewall, sessions, authentication, authorization, and login/logout.
+5. Run the baseline regression suite (including negative tests) on the old version, recording outcomes and known exceptions.
 
-### Giai đoạn B — Đọc và phân loại tài liệu
+### Phase B — Reading and categorizing documentation
 
-6. Tìm tài liệu pinned cho **version nguồn** và **version đích**.
-7. Đọc migration preparation (như 6.5 → 7), target migration và release notes các minor/patch liên quan.
-8. Mở Javadoc các API đang dùng: ghi `Since`, `Deprecated`, replacement, signature, default behavior và web stack.
-9. Phân loại từng thay đổi: compile-time, runtime default, URL matching, HTTP protocol, session serialization, security behavior.
-10. Đưa vào bảng change record cùng test và người phụ trách.
+6. Locate pinned docs for both **source version** and **target version**.
+7. Read migration preparation (e.g., 6.5 → 7), target migration, and relevant minor/patch release notes.
+8. Open Javadocs for active APIs: note `Since`, `Deprecated`, replacements, signatures, default behaviors, and web stack.
+9. Classify every change: compile-time, runtime default, URL matching, HTTP protocol, session serialization, or security behavior.
+10. Enter items into the change-record table with tests and owners.
 
-### Giai đoạn C — Refactor có kiểm soát
+### Phase C — Controlled refactoring
 
-11. Refactor DSL/bean mà **không** đổi authentication mechanism ngoài ý định.
-12. Thử PathPattern migration, tính lại context/servlet path và URL proxy rewrite.
-13. Giữ CSRF cho browser cookie; điều chỉnh token handler/SPA theo đúng version.
-14. Giữ CORS source đúng stack/chain, CSP/HSTS và firewall policy chặt.
-15. Đảm bảo có fallback security chain và các login/logout URLs nằm đúng chain.
+11. Refactor DSL/beans **without** unintentionally changing authentication mechanisms.
+12. Test `PathPattern` migration, recalculating context/servlet paths and proxy rewrites.
+13. Keep CSRF for browser cookies; update token handlers/SPA integration for the exact version.
+14. Keep CORS sources aligned with stack/chain, along with strict CSP/HSTS and firewall policies.
+15. Ensure a fallback security chain exists and login/logout URLs reside in the right chain.
 
-### Giai đoạn D — CI và staging
+### Phase D — CI and staging
 
-16. Compile, chạy unit/integration tests cho Servlet/Reactive và ứng dụng thực tế.
-17. Chạy cùng ma trận HTTP contract trên version nguồn và version đích; phân loại thay đổi **mong muốn** và **regression**.
-18. Khởi động staging với **TLS/ingress/session topology giống production**; kiểm tra CORS/CSRF/cookie/headers/redirect bằng browser và HTTP client.
-19. Chạy thử rolling deploy với session store/schema nếu dùng cluster; kiểm tra compatibility và rollback.
-20. Kiểm tra Actuator/management context/port, rate limit, WAF và logs để không lộ thông tin nhạy cảm.
+16. Compile and run unit/integration tests for Servlet/Reactive and the real app.
+17. Run the exact same HTTP contract matrix on source and target versions; separate **expected** changes from **regressions**.
+18. Deploy to staging with **production-like TLS/ingress/session topology**; test CORS/CSRF/cookies/headers/redirects in browsers and HTTP clients.
+19. Test rolling deploys with session stores/schemas if clustered; verify compatibility and rollback.
+20. Verify Actuator/management context/ports, rate limits, WAF, and logs so no sensitive info leaks.
 
-### Giai đoạn E — Triển khai và hậu kiểm
+### Phase E — Rollout and post-deploy verification
 
-21. Triển khai canary hoặc rolling rollout có quy trình rollback đã thử.
-22. Quan sát lỗi 401/403 (phân tách CSRF/auth), firewall rejection 400, CORS preflight, CSP reports và session churn.
-23. Kiểm tra lại HTTP contracts từ public URL; không dựa vào cảm giác UI “vẫn chạy”.
-24. Chỉ đóng migration khi có bằng chứng test, thay đổi được review và danh sách nợ kỹ thuật rõ ràng.
+21. Run a canary or rolling rollout with a rehearsed rollback procedure.
+22. Monitor 401/403 spikes (separating CSRF vs. auth), firewall 400 rejections, CORS preflights, CSP reports, and session churn.
+23. Re-verify HTTP contracts from public URLs; never rely on "the UI feels like it still works."
+24. Close the migration only when test evidence, reviews, and any remaining technical debt are documented.
 
-**Cổng chặn phát hành:** bất kỳ regression nào cho phép request thiếu quyền hoặc thiếu CSRF token được xử lý, làm lộ endpoint quản trị hoặc bỏ header/cookie security mà policy bắt buộc thì không nên được xem là “minor UI issue”.
+**Release gate:** any regression letting unprivileged or CSRF-missing requests succeed, exposing admin endpoints, or dropping required security headers/cookies must never be brushed off as a "minor UI issue."
 
-## 19. Runbook: đọc triệu chứng và chọn tài liệu/API cần kiểm tra
+## 19. Runbook: reading symptoms and selecting docs/APIs to check
 
-### Lỗi A — `Cannot resolve method 'spa'` khi migrate CSRF
+### Issue A — `Cannot resolve method 'spa'` during CSRF migration
 
-**Kiểm tra:** dự án đã resolve `spring-security-config` 7.0+ hay chưa? Code đang dùng Servlet `HttpSecurity` hay Reactive `ServerHttpSecurity`? `CsrfConfigurer.spa()` là API cho **Servlet từ 7.0**, không phải API có ở 6.5 hoặc WebFlux.
+**Check:** did the project resolve `spring-security-config` 7.0+? Does the code use Servlet `HttpSecurity` or Reactive `ServerHttpSecurity`? `CsrfConfigurer.spa()` is a **Servlet API from 7.0 onward**, absent in 6.5 and WebFlux.
 
-**Cách xử lý:** xem Javadoc signature và migration đúng stack. Không thêm dependency Servlet vào WebFlux để chữa compile error; chọn chiến lược CSRF/token endpoint đúng Reactive hoặc chuẩn bị handler SPA cho 6.x.
+**Fix:** check Javadoc signatures and stack-matched migration docs. Never add Servlet dependencies to WebFlux to satisfy compilation; use Reactive CSRF/token-endpoint patterns or 6.x SPA handlers.
 
-### Lỗi B — `AntPathRequestMatcher`/`MvcRequestMatcher` không còn compile
+### Issue B — `AntPathRequestMatcher`/`MvcRequestMatcher` no longer compile
 
-**Kiểm tra:** version đích 7.x và các APIs removed. Đọc 6.5 **Web Migrations**, mục `PathPatternRequestMatcher`, chú thích context/servlet path và parser.
+**Check:** target 7.x and removed APIs. Read 6.5 **Web Migrations**, `PathPatternRequestMatcher` docs, context/servlet path notes, and parser rules.
 
-**Cách xử lý:** dùng matcher phù hợp, sửa import và ngữ nghĩa pattern, test URL có và không có trailing slash, context root, servlet path, path encoding và proxy rewrite. Không mở `/**` để né test.
+**Fix:** adopt the right matcher, fix imports and pattern semantics, and test URLs with/without trailing slashes, context roots, servlet paths, encodings, and proxy rewrites. Never open `/**` to dodge tests.
 
-### Lỗi C — Sau migrate, `/admin/**` bỗng public
+### Issue C — After migration, `/admin/**` becomes public
 
-**Kiểm tra:** số `SecurityFilterChain`, `@Order`, `securityMatcher`, fallback chain, rule order. Đọc Java Configuration cho đúng version.
+**Check:** number of `SecurityFilterChain` beans, `@Order`, `securityMatcher`, fallback chains, and rule order. Read Java Configuration for your exact version.
 
-**Cách xử lý:** tạo fallback/deny-by-default phù hợp và test USER vs ADMIN trên route thường và route qua ingress. `anyRequest()` chỉ có hiệu lực **trong chain** đã chọn.
+**Fix:** add a proper fallback/deny-by-default chain and test USER vs. ADMIN on direct and proxied routes. `anyRequest()` applies **only inside** the matched chain.
 
-### Lỗi D — POST JSON của SPA bị 403 sau login/logout
+### Issue D — SPA JSON POST returns 403 after login/logout
 
-**Kiểm tra:** `XSRF-TOKEN` cookie, `X-XSRF-TOKEN` header, deferred token, BREACH XOR handler, token rotation và session. Xác định exception `MissingCsrfTokenException` hay `InvalidCsrfTokenException` trước khi nghi authorization.
+**Check:** `XSRF-TOKEN` cookie, `X-XSRF-TOKEN` header, deferred tokens, BREACH XOR handler, token rotation, and sessions. Distinguish `MissingCsrfTokenException` from `InvalidCsrfTokenException` before blaming authorization.
 
-**Cách xử lý:** dùng token bootstrap mới sau auth/logout, chọn `spa()` trên Servlet 7 khi phù hợp hoặc handler đúng phiên bản; đừng tắt CSRF browser.
+**Fix:** bootstrap fresh tokens after auth/logout, use `spa()` on Servlet 7 where appropriate or version-matched handlers; never disable browser CSRF.
 
-### Lỗi E — CORS preflight bị 401, còn GET same-origin vẫn OK
+### Issue E — CORS preflight returns 401 while same-origin GET works
 
-**Kiểm tra:** OPTIONS có đi qua đúng chain/CORS filter trước authentication không? Servlet/Reactive `CorsConfigurationSource` đúng package? Origin có đúng scheme/host/port, allowed headers/methods?
+**Check:** does `OPTIONS` traverse the right chain/CORS filter before authentication? Are Servlet/Reactive `CorsConfigurationSource` classes from the right package? Do origins match scheme/host/port and allowed headers/methods?
 
-**Cách xử lý:** cấu hình nguồn CORS phù hợp và test preflight. `permitAll()` cho OPTIONS không thay thế CORS policy. CORS đúng cũng không thay CSRF.
+**Fix:** configure the matching CORS source and test preflights. `permitAll()` on OPTIONS does not replace a CORS policy, and valid CORS does not replace CSRF.
 
-### Lỗi F — Mất CSP/HSTS trên một số endpoint
+### Issue F — CSP/HSTS missing on certain endpoints
 
-**Kiểm tra:** response đi qua chain nào, có bị `web.ignoring()` không, CDN/ingress có phục vụ trực tiếp không? HSTS có được đo bằng HTTPS public?
+**Check:** which chain did responses enter, were any in `web.ignoring()`, or did a CDN/ingress serve them directly? Was HSTS measured over public HTTPS?
 
-**Cách xử lý:** gắn headers đúng chain/edge, giữ CSP do ứng dụng quyết định, HSTS nhất quán theo hostname và kiểm tra forwarded headers/trusted proxy.
+**Fix:** attach headers to the right chains/edge, preserve application-defined CSP, keep HSTS consistent per hostname, and verify forwarded headers/trusted proxies.
 
-### Lỗi G — Request URL lạ trả 400 sau khi nâng 6.3 → 6.4+
+### Issue G — Unusual URL requests return 400 after upgrading 6.3 → 6.4+
 
-**Kiểm tra:** `StrictServerWebExchangeFirewall` ở Reactive, path/method/header bị reject, hoặc ingress/HTTP server đã chặn trước? Xem Javadoc `Since: 6.4` và test trực tiếp firewall.
+**Check:** Reactive `StrictServerWebExchangeFirewall` rejecting paths/methods/headers, or ingress/HTTP server blocking earlier? Check Javadoc `Since: 6.4` and unit-test the firewall directly.
 
-**Cách xử lý:** sửa client/proxy/URL contract nếu có thể. Không dùng `ServerWebExchangeFirewall.INSECURE_NOOP`, `setUnsafeAllowAnyHttpMethod(true)` hoặc nới encoded slash/semicolon không qua review.
+**Fix:** fix client/proxy/URL contracts where feasible. Never use `ServerWebExchangeFirewall.INSECURE_NOOP`, `setUnsafeAllowAnyHttpMethod(true)`, or unreviewed encoded-slash/semicolon exceptions.
 
-### Lỗi H — Test method `get` viết thường khác ở 7.2
+### Issue H — Lowercase `get` method test behaves differently in 7.2
 
-**Kiểm tra:** Spring Framework `HttpMethod.valueOf` chuẩn hóa case; `StrictServerWebExchangeFirewall` có thể không thấy chữ thường như một giá trị riêng. Đọc *What's New 7.2*.
+**Check:** Spring Framework's `HttpMethod.valueOf` canonicalizes casing; `StrictServerWebExchangeFirewall` may no longer observe lowercase as a distinct value. Read *What's New 7.2*.
 
-**Cách xử lý:** điều chỉnh regression tests theo đúng version. Nếu cần kiểm tra raw request line, quan sát ở HTTP server/ingress, không nới allowed method list.
+**Fix:** update regression tests for the version. If raw wire request lines must be inspected, monitor at the HTTP server/ingress rather than loosening allowed method lists.
 
-### Lỗi I — Login redirect tới `http://service:8080` thay vì HTTPS public
+### Issue I — Login redirects to `http://service:8080` instead of public HTTPS
 
-**Kiểm tra:** Boot forwarded-header strategy theo version, trusted ingress, scheme/host và filter/redirect. Không tin `X-Forwarded-*` do client ngoài tự gửi.
+**Check:** Boot forwarded-header strategy for your version, trusted ingress, scheme/host, and filter/redirects. Never trust client-supplied `X-Forwarded-*`.
 
-**Cách xử lý:** sửa proxy trust và config theo Boot migration, test login/logout qua public HTTPS. Đừng chỉ sửa redirect URL hard-coded trong controller.
+**Fix:** fix proxy trust and config per Boot migration docs, and test login/logout over public HTTPS. Never hardcode redirect URL overrides in controllers as a band-aid.
 
-### Lỗi J — User đang đăng nhập bị logout hàng loạt trong rolling deploy
+### Issue J — Logged-in users get mass-logged out during rolling deploys
 
-**Kiểm tra:** session serialization, SecurityContext codec, Jackson/version, Redis/JDBC store, cookie flags và session ID rotation. Đọc Boot/Security migration cho serialization.
+**Check:** session serialization, `SecurityContext` codecs, Jackson versions, Redis/JDBC stores, cookie flags, and session ID rotation. Read Boot/Security serialization migration notes.
 
-**Cách xử lý:** xác định khả năng đọc chéo session giữa replicas, xây chiến lược tương thích hoặc kế hoạch user re-login, thử rollback với dữ liệu session thật đã được bảo vệ.
+**Fix:** verify cross-replica session compatibility, plan schema migration or planned re-login, and test rollback with realistic protected session data.
 
-### Lỗi K — Test `with(csrf())` và `mockUser()` pass nhưng production fail
+### Issue K — `with(csrf())` and `mockUser()` pass, yet production fails
 
-**Kiểm tra:** test đã thực sự gọi security filters chưa? Authentication provider/JWT decoder, cookie hostname, browser CSP, CORS preflight, TLS proxy, session store có được kiểm thử không?
+**Check:** did tests actually run security filters? Were real auth providers/JWT decoders, cookie hostnames, browser CSP, CORS preflights, TLS proxies, and session stores tested?
 
-**Cách xử lý:** thêm HTTP end-to-end qua public ingress và login thực với test account. Test helper chỉ cô lập một phần security behavior; không đại diện đầy đủ cho production browser.
+**Fix:** add HTTP E2E tests through public ingress and real logins with test accounts. Test helpers isolate parts of security behavior and do not represent full production browsers.
 
-## 20. Bài tập thực hành
+## 20. Practice exercises
 
-### Bài 1 — Đọc Javadoc và xác định khả dụng
+### Exercise 1 — Reading Javadoc and verifying availability
 
-Tìm `PathPatternRequestMatcher`, `CsrfConfigurer.spa()` và `StrictServerWebExchangeFirewall` trong Javadoc cho các dòng 6.3, 6.5, 7.0. Ghi package, `Since`, owner stack, method signature và một test cần viết. Giải thích tại sao `WebFilterChainProxy` tồn tại lâu hơn không có nghĩa public API Reactive firewall đã có từ WebFlux 5.x.
+Look up `PathPatternRequestMatcher`, `CsrfConfigurer.spa()`, and `StrictServerWebExchangeFirewall` in Javadocs for lines 6.3, 6.5, and 7.0. Record package, `Since`, owner stack, method signature, and one test to write. Explain why `WebFilterChainProxy` existing longer does not mean the public Reactive firewall API existed in WebFlux 5.x.
 
-### Bài 2 — Lập migration plan cho Boot 3/Security 6.5 → Boot 4/Security 7
+### Exercise 2 — Creating a migration plan for Boot 3/Security 6.5 → Boot 4/Security 7
 
-Cho một ứng dụng Servlet có form login, SPA cookie, `/api/**` cho JWT và `/admin/**` cho session. Hãy xây bảng thay đổi DSL, request matchers, CSRF SPA, security chains, CORS, CSP/HSTS và session serialization. Đặt tiêu chí go/no-go và rollback.
+Given a Servlet app with form login, SPA cookies, `/api/**` for JWT, and `/admin/**` for sessions, build a change matrix covering DSL, request matchers, SPA CSRF, security chains, CORS, CSP/HSTS, and session serialization. Define go/no-go criteria and rollback steps.
 
-### Bài 3 — PathPattern và Servlet path
+### Exercise 3 — `PathPattern` and servlet paths
 
-Một Servlet ứng dụng được deploy dưới context path `/app`, DispatcherServlet map `/mvc/*`, handler `/orders/123`. Viết matcher bảo vệ `/mvc/orders/**` bằng `PathPatternRequestMatcher.Builder.basePath`, rồi test URL public `/app/mvc/orders/123` và các biến thể trailing slash/encoded slash. Vì sao không đặt `/app` trong matcher?
+A Servlet app deploys under context path `/app`, `DispatcherServlet` mapped to `/mvc/*`, handler `/orders/123`. Write a matcher protecting `/mvc/orders/**` using `PathPatternRequestMatcher.Builder.basePath`, then test public URL `/app/mvc/orders/123` plus trailing-slash/encoded-slash variants. Why is `/app` omitted from the matcher?
 
-### Bài 4 — CSRF SPA sau login/logout
+### Exercise 4 — SPA CSRF after login/logout
 
-Một SPA dùng cookie `XSRF-TOKEN`, gửi raw token bằng `X-XSRF-TOKEN`. Sau login/logout request POST bị 403. Hãy phân biệt CSRF token cũ, BREACH handler, deferred token và session. Viết flow bootstrap và ít nhất ba negative tests (thiếu token, sai token, token cũ).
+An SPA uses the `XSRF-TOKEN` cookie and sends raw tokens via `X-XSRF-TOKEN`. After login/logout, POST requests return 403. Distinguish stale CSRF tokens, BREACH handlers, deferred tokens, and sessions. Design a bootstrap flow and at least three negative tests (missing token, invalid token, stale token).
 
-### Bài 5 — CORS Servlet so với Reactive
+### Exercise 5 — Servlet vs. Reactive CORS
 
-Tạo hai ứng dụng độc lập cùng allowlist `https://app.example.com`; cấu hình CORS source đúng package. Dùng `MockMvc` và `WebTestClient` kiểm tra OPTIONS origin hợp lệ và origin lạ, có `Access-Control-Request-Headers: x-csrf-token`. Giải thích vì sao import trùng tên `UrlBasedCorsConfigurationSource` không dùng thay cho nhau.
+Build two independent apps sharing allowlist `https://app.example.com`, configuring CORS sources from the right packages. Using `MockMvc` and `WebTestClient`, test OPTIONS for valid and disallowed origins with `Access-Control-Request-Headers: x-csrf-token`. Explain why two identically named `UrlBasedCorsConfigurationSource` classes are not interchangeable.
 
-### Bài 6 — Firewall và lỗi 400
+### Exercise 6 — Firewall and 400 errors
 
-Nâng WebFlux Security 6.3 lên 6.5. Một request `/admin;mode=1/report` nay trả 400; developer muốn bật `setAllowSemicolon(true)`. Hãy xác minh tầng từ chối, giải thích rủi ro path ambiguity, đề xuất cách sửa client và những negative tests cần có trước khi cân nhắc ngoại lệ.
+Upgrade WebFlux Security 6.3 to 6.5. `/admin;mode=1/report` now returns 400; a developer wants to enable `setAllowSemicolon(true)`. Identify the rejecting layer, explain path-ambiguity risks, propose client fixes, and define required negative tests before considering an exception.
 
-### Bài 7 — HSTS qua proxy
+### Exercise 7 — HSTS behind a proxy
 
-Staging có HTTPS public nhưng backend HTTP. `MockMvc`/`WebTestClient` thấy headers nhưng browser không thấy HSTS hoặc bị redirect HTTP. Hãy vẽ đường đi, xác định ai sở hữu header, kiểm tra forwarded-header strategy, trusted proxy và response cuối cùng.
+Staging uses public HTTPS with an HTTP backend. `MockMvc`/`WebTestClient` see headers, yet browsers miss HSTS or get redirected to HTTP. Diagram the path, identify who owns each header, check the forwarded-header strategy, trusted proxies, and final responses.
 
-### Bài 8 — Session compatibility khi rolling deploy
+### Exercise 8 — Session compatibility during rolling deploys
 
-Hai phiên bản của ứng dụng dùng chung Redis session store, serialization `SecurityContext` khác sau migration. Viết một test ma trận: login ở pod cũ, request ở pod mới; login ở pod mới, request ở pod cũ; logout và rollback. Quyết định khi nào có thể deploy song song, khi nào cần migration schema hoặc đăng nhập lại.
+Two versions of an app share a Redis session store where `SecurityContext` serialization changed after migration. Build a test matrix: log in on old pod and hit new pod; log in on new pod and hit old pod; logout and rollback. Decide when side-by-side rollout is safe versus when schema migration or forced re-login is required.
 
-## 21. Checklist khi review Pull Request nâng Spring Security
+## 21. Checklist when reviewing a Spring Security upgrade Pull Request
 
-- [ ] Đã ghi **exact source/target versions**, BOM/patch và dependency graph thực sự được resolve.
-- [ ] Đã đọc Reference Guide, API/Javadoc, migration preparation, target migration và release notes theo **đúng phiên bản**.
-- [ ] Đã phân loại API removed/deprecated, thay đổi default, khác biệt stack và các điều kiện áp dụng.
-- [ ] Code Servlet không sử dụng `WebSecurityConfigurerAdapter`/`.and()` cũ của target 7; Lambda DSL có đúng scope.
-- [ ] `PathPatternRequestMatcher` và rule paths đã được thử với context/servlet path, trailing slash, encoded URL và proxy rewrite.
-- [ ] Có danh sách `SecurityFilterChain`/`SecurityWebFilterChain`, `@Order`, chain matcher và fallback; không có URL nhạy cảm ngoài tất cả chain.
-- [ ] CSRF cho browser cookie/session vẫn bật, POST thiếu/sai token bị từ chối; token hợp lệ được xử lý.
-- [ ] SPA token được thử bằng cookie/header round-trip thực; token refresh sau login/logout.
-- [ ] WebFlux không sử dụng Servlet `CsrfConfigurer.spa()`/`HttpSessionCsrfTokenRepository`/`StrictHttpFirewall`.
-- [ ] CORS source đúng stack/chain; OPTIONS preflight origin đúng/sai được thử và credential CORS không dùng wildcard.
-- [ ] CSP của **HTML frontend** có policy đúng, không dựa vào CSP trên API JSON; HSTS được kiểm tra ở HTTPS public.
-- [ ] Static/public URL vẫn nhận security headers khi policy yêu cầu; `permitAll()` và `web.ignoring()` không bị nhầm.
-- [ ] Firewall giữ strict defaults; URL bất thường và HTTP methods được kiểm thử theo version/ingress thực.
-- [ ] Session, cookie flags, login/logout, rotation và serialization qua nhiều replicas có test.
-- [ ] Management port/Actuator, error/forward dispatch, redirect và proxy forwarded headers được xác minh.
-- [ ] Suite có cả tests âm, dương, unit/integration, browser/HTTP staging và có ghi nhận thay đổi mong muốn.
-- [ ] Có quan sát sau deploy (401/403, CSRF, CORS, CSP, firewall reject, session churn) mà không log secrets.
-- [ ] Có phương án rollback cho code, config, cookie/session store và các header có tác động lâu dài như HSTS.
+- [ ] Recorded **exact source/target versions**, BOM/patches, and actual resolved dependency graph.
+- [ ] Read the **version-matched** Reference Guide, API/Javadoc, migration preparation, target migration, and release notes.
+- [ ] Cataloged removed/deprecated APIs, changed defaults, stack differences, and applicability conditions.
+- [ ] Servlet code uses neither `WebSecurityConfigurerAdapter` nor legacy `.and()` for target 7; Lambda DSL has proper scope.
+- [ ] `PathPatternRequestMatcher` and rule paths tested with context/servlet paths, trailing slashes, encoded URLs, and proxy rewrites.
+- [ ] Inventoried `SecurityFilterChain`/`SecurityWebFilterChain`, `@Order`, chain matchers, and fallbacks; no sensitive URL sits outside all chains.
+- [ ] Browser cookie/session CSRF stays enabled; POSTs missing or sending invalid tokens are rejected; valid tokens succeed.
+- [ ] SPA tokens tested with real cookie/header round-trips; tokens refresh after login/logout.
+- [ ] WebFlux does not use Servlet's `CsrfConfigurer.spa()`, `HttpSessionCsrfTokenRepository`, or `StrictHttpFirewall`.
+- [ ] CORS sources match stack/chain; OPTIONS preflights for valid/invalid origins tested; credentialed CORS never uses wildcards.
+- [ ] **Frontend HTML** CSP policy is accurate rather than relying on JSON API CSP; HSTS verified over public HTTPS.
+- [ ] Static/public URLs still receive required security headers; `permitAll()` and `web.ignoring()` are not confused.
+- [ ] Firewall keeps strict defaults; abnormal URLs and HTTP methods tested per version and real ingress.
+- [ ] Sessions, cookie flags, login/logout, rotation, and cross-replica serialization are tested.
+- [ ] Management port/Actuator, error/forward dispatches, redirects, and proxy forwarded headers are verified.
+- [ ] Suite includes negative, positive, unit/integration, and browser/staging HTTP tests, documenting intentional changes.
+- [ ] Post-deploy monitoring covers 401/403, CSRF, CORS, CSP, firewall rejections, and session churn without logging secrets.
+- [ ] Rollback covers code, config, cookie/session stores, and long-lived headers like HSTS.
 
-## Tài liệu tham khảo chính thức
+## Official references
 
-1. [Spring Security — Migrating to 7.0](https://docs.spring.io/spring-security/reference/migration/index.html) — khuyến nghị chuẩn bị trên 6.5 và các bước sang 7; kiểm tra phiên bản hiển thị ở đầu trang.
-2. [Spring Security 6.5 — Configuration Migrations](https://docs.spring.io/spring-security/reference/6.5/migration-7/configuration.html) — Lambda DSL, `.with()`, `dispatcherTypeMatchers` và các API liên quan.
-3. [Spring Security 6.5 — Web Migrations](https://docs.spring.io/spring-security/reference/6.5/migration-7/web.html) — PathPattern matcher, servlet path, login filters và các thay đổi HTTP.
-4. [Spring Security 7.0 — What's New](https://docs.spring.io/spring-security/reference/7.0/whats-new.html) — các removals/new APIs của major 7.
-5. [Spring Security 7.0 — Servlet Java Configuration](https://docs.spring.io/spring-security/reference/7.0/servlet/configuration/java.html) — `SecurityFilterChain`, chain matcher, order và fallback.
+1. [Spring Security — Migrating to 7.0](https://docs.spring.io/spring-security/reference/migration/index.html) — recommends preparing on 6.5 and steps to 7; verify the version shown at the top of the page.
+2. [Spring Security 6.5 — Configuration Migrations](https://docs.spring.io/spring-security/reference/6.5/migration-7/configuration.html) — Lambda DSL, `.with()`, `dispatcherTypeMatchers`, and related APIs.
+3. [Spring Security 6.5 — Web Migrations](https://docs.spring.io/spring-security/reference/6.5/migration-7/web.html) — `PathPattern` matchers, servlet paths, login filters, and HTTP changes.
+4. [Spring Security 7.0 — What's New](https://docs.spring.io/spring-security/reference/7.0/whats-new.html) — removals and new APIs in major version 7.
+5. [Spring Security 7.0 — Servlet Java Configuration](https://docs.spring.io/spring-security/reference/7.0/servlet/configuration/java.html) — `SecurityFilterChain`, chain matchers, ordering, and fallbacks.
 6. [Spring Security — WebFlux Security](https://docs.spring.io/spring-security/reference/reactive/configuration/webflux.html) — `ServerHttpSecurity`/`SecurityWebFilterChain`.
-7. [Spring Security — PathPatternRequestMatcher Javadoc](https://docs.spring.io/spring-security/reference/api/java/org/springframework/security/web/servlet/util/matcher/PathPatternRequestMatcher.html) — semantics của context/servlet path và parser.
-8. [Spring Security — Servlet CSRF](https://docs.spring.io/spring-security/reference/servlet/exploits/csrf.html), [Reactive CSRF](https://docs.spring.io/spring-security/reference/reactive/exploits/csrf.html) — token repository/handler, SPA, deferred token/BREACH và test.
-9. [Spring Security — Servlet CORS](https://docs.spring.io/spring-security/reference/servlet/integrations/cors.html), [Reactive CORS](https://docs.spring.io/spring-security/reference/reactive/integrations/cors.html) — preflight và nguồn cấu hình.
-10. [Spring Security — Servlet Security Headers](https://docs.spring.io/spring-security/reference/servlet/exploits/headers.html), [Reactive Security Headers](https://docs.spring.io/spring-security/reference/reactive/exploits/headers.html) — CSP/HSTS và defaults.
-11. [Spring Security — Servlet HTTP Firewall](https://docs.spring.io/spring-security/reference/servlet/exploits/firewall.html), [Reactive Firewall](https://docs.spring.io/spring-security/reference/reactive/exploits/firewall.html) — URL normalization, method allowlist và rejection.
+7. [Spring Security — PathPatternRequestMatcher Javadoc](https://docs.spring.io/spring-security/reference/api/java/org/springframework/security/web/servlet/util/matcher/PathPatternRequestMatcher.html) — context/servlet path semantics and parser behavior.
+8. [Spring Security — Servlet CSRF](https://docs.spring.io/spring-security/reference/servlet/exploits/csrf.html), [Reactive CSRF](https://docs.spring.io/spring-security/reference/reactive/exploits/csrf.html) — token repositories/handlers, SPA, deferred tokens/BREACH, and testing.
+9. [Spring Security — Servlet CORS](https://docs.spring.io/spring-security/reference/servlet/integrations/cors.html), [Reactive CORS](https://docs.spring.io/spring-security/reference/reactive/integrations/cors.html) — preflights and configuration sources.
+10. [Spring Security — Servlet Security Headers](https://docs.spring.io/spring-security/reference/servlet/exploits/headers.html), [Reactive Security Headers](https://docs.spring.io/spring-security/reference/reactive/exploits/headers.html) — CSP/HSTS and defaults.
+11. [Spring Security — Servlet HTTP Firewall](https://docs.spring.io/spring-security/reference/servlet/exploits/firewall.html), [Reactive Firewall](https://docs.spring.io/spring-security/reference/reactive/exploits/firewall.html) — URL normalization, method allowlists, and rejections.
 12. [Spring Security 6.5 API — ServerWebExchangeFirewall](https://docs.spring.io/spring-security/reference/6.5/api/java/org/springframework/security/web/server/firewall/ServerWebExchangeFirewall.html) — `Since: 6.4`.
-13. [Spring Security 7.2 — What's New](https://docs.spring.io/spring-security/reference/7.2/whats-new.html) — thay đổi method case của `StrictServerWebExchangeFirewall`.
-14. [Spring Security — MockMvc Setup](https://docs.spring.io/spring-security/reference/servlet/test/mockmvc/setup.html), [MockMvc CSRF](https://docs.spring.io/spring-security/reference/servlet/test/mockmvc/csrf.html) và [WebTestClient Setup](https://docs.spring.io/spring-security/reference/reactive/test/web/setup.html) — gắn Security filters vào test.
-15. [Spring Boot — Externalized Configuration](https://docs.spring.io/spring-boot/reference/features/external-config.html), [Profiles](https://docs.spring.io/spring-boot/reference/features/profiles.html), [Common Application Properties](https://docs.spring.io/spring-boot/appendix/application-properties/index.html) — xác minh config theo bản Boot đã resolve.
+13. [Spring Security 7.2 — What's New](https://docs.spring.io/spring-security/reference/7.2/whats-new.html) — method casing change in `StrictServerWebExchangeFirewall`.
+14. [Spring Security — MockMvc Setup](https://docs.spring.io/spring-security/reference/servlet/test/mockmvc/setup.html), [MockMvc CSRF](https://docs.spring.io/spring-security/reference/servlet/test/mockmvc/csrf.html), and [WebTestClient Setup](https://docs.spring.io/spring-security/reference/reactive/test/web/setup.html) — wiring Security filters into tests.
+15. [Spring Boot — Externalized Configuration](https://docs.spring.io/spring-boot/reference/features/external-config.html), [Profiles](https://docs.spring.io/spring-boot/reference/features/profiles.html), [Common Application Properties](https://docs.spring.io/spring-boot/appendix/application-properties/index.html) — verifying configuration against your resolved Boot version.
 
-**Câu hỏi tự đánh giá:** Khi nâng Spring Security, tại sao compile pass chưa đủ? Làm sao phân biệt một API `Since: 7.0` với một API chỉ được dùng trong migration preparation 6.5? Vì sao `securityMatcher` khác `requestMatchers`? Các thay đổi CSRF deferred/BREACH có thể làm SPA sai ra sao? Tại sao phải test HSTS trên HTTPS public và CORS OPTIONS trước authentication? Nếu URL admin mới trả 200, bằng chứng nào giúp xác định matcher, chain, authorization hay proxy là nguyên nhân? Và ở bước nào bạn sẽ quyết định dừng phát hành hoặc rollback?
+**Self-assessment:** When upgrading Spring Security, why is passing compilation insufficient? How do you distinguish an API with `Since: 7.0` from one used only in 6.5 migration preparation? Why does `securityMatcher` differ from `requestMatchers`? How can deferred/BREACH CSRF changes break an SPA? Why must you test HSTS over public HTTPS and CORS OPTIONS before authentication? If an admin URL newly returns 200, what evidence helps pinpoint whether the matcher, chain, authorization, or proxy caused it? And at what point do you halt rollout or trigger rollback?

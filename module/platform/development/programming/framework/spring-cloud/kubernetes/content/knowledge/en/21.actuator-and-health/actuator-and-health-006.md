@@ -1,93 +1,93 @@
-# Management port và định tuyến tới endpoint quản trị
+# Management Port and Routing to Administrative Endpoints
 
-Trong một ứng dụng Spring Cloud Kubernetes, API nghiệp vụ, probe của kubelet, hệ thống giám sát và Configuration Watcher có thể cùng truy cập một Pod nhưng cần những cổng, đường dẫn và quyền khác nhau. Nếu chỉ đổi `management.server.port` rồi giữ nguyên Service, probe và thông tin discovery, API vẫn có thể hoạt động trong khi giám sát hoặc cập nhật cấu hình bị lỗi.
+In a Spring Cloud Kubernetes application, business APIs, kubelet probes, monitoring systems, and Configuration Watcher may all target the same Pod while requiring different ports, paths, and permissions. If you only change `management.server.port` and leave the Service, probes, and discovery metadata unchanged, the business API may keep working while monitoring or configuration updates fail.
 
-Bài học thuộc chương **Actuator và sức khỏe** của module **SPRING_CLOUD_KUBERNETES**. Mục tiêu là thiết kế được đường đi từ từng bên gọi đến đúng endpoint quản trị, đồng thời nhận biết phần nào do Spring Boot cung cấp và phần nào cần Spring Cloud Kubernetes.
+This lesson belongs to the **Actuator and Health** chapter of the **SPRING_CLOUD_KUBERNETES** module. The goal is to design the path from each caller to the right administrative endpoint, while recognizing what Spring Boot provides versus what requires Spring Cloud Kubernetes.
 
-## 1. Kết quả cần đạt và tình huống xuyên suốt
+## 1. Expected Outcomes and Running Scenario
 
-Sau bài học, bạn cần có thể:
+After this lesson, you should be able to:
 
-- Tính đúng URL Actuator khi dùng chung hoặc tách cổng quản trị.
-- Nối đúng cổng ứng dụng, cổng container, `targetPort`, cổng Service và backend của Ingress.
-- Chọn nơi đặt probe để kiểm tra được khả năng tiếp nhận kết nối của ứng dụng.
-- Giới hạn đường truy cập quản trị và cấu hình Watcher khi Actuator không dùng URL mặc định.
-- Khoanh vùng lỗi theo từng chặng thay vì mở thêm endpoint hoặc cấp thêm RBAC để thử.
+- Compute the exact Actuator URL when sharing or separating the management port.
+- Wire application port, container port, `targetPort`, Service port, and Ingress backend accurately.
+- Choose where to place probes to verify the application's ability to accept connections.
+- Restrict administrative access paths and configure Watcher when Actuator does not use the default URL.
+- Isolate failures hop-by-hop instead of opening extra endpoints or granting extra RBAC to troubleshoot.
 
-Giả sử dịch vụ `orders` có API `GET /api/orders`, chạy hai replica trong namespace `apps`. Thiết kế minh họa:
+Suppose the `orders` service exposes `GET /api/orders` and runs two replicas in namespace `apps`. Illustrative design:
 
-| Bên gọi | Địa chỉ đích | Mục đích |
+| Caller | Target Address | Purpose |
 | --- | --- | --- |
-| Người dùng qua Ingress | Service `orders:80` → Pod `8080` | Gọi API nghiệp vụ |
-| Kubelet | Trực tiếp Pod `8080`, `/livez` và `/readyz` | Kiểm tra vòng đời container và trạng thái sẵn sàng |
-| Hệ thống giám sát | Pod `9090` hoặc Service `orders-admin:9090` | Đọc `/manage/health`, thu thập `/manage/prometheus` |
-| Configuration Watcher, nếu sử dụng | Từng instance, cổng `9090`, `/manage/refresh` | Yêu cầu ứng dụng nạp lại cấu hình |
+| Users via Ingress | Service `orders:80` → Pod `8080` | Call business API |
+| Kubelet | Directly Pod `8080`, `/livez` and `/readyz` | Check container lifecycle and readiness state |
+| Monitoring system | Pod `9090` or Service `orders-admin:9090` | Read `/manage/health`, scrape `/manage/prometheus` |
+| Configuration Watcher, if used | Each instance, port `9090`, `/manage/refresh` | Trigger application configuration reload |
 
-Cổng `9090` trong bài là cổng quản trị của ứng dụng, độc lập với cổng của chính máy chủ Prometheus. Các giá trị này là lựa chọn cho ví dụ, không phải cổng bắt buộc của framework.
+Port `9090` in this lesson is the application's management port, independent of the Prometheus server's own port. These values are choices for the example, not mandatory framework ports.
 
 ```mermaid
 flowchart LR
-    User[Người dùng] --> Ingress[Ingress]
+    User[User] --> Ingress[Ingress]
     Ingress --> AppService[Service orders:80]
     AppService --> App[Pod orders:8080]
     Kubelet[Kubelet] -->|/livez, /readyz| App
-    Monitor[Giám sát nội bộ] --> AdminService[Service orders-admin:9090]
+    Monitor[Internal monitoring] --> AdminService[Service orders-admin:9090]
     AdminService --> Management[Pod orders:9090 /manage]
-    Watcher[Configuration Watcher] -->|POST /manage/refresh khi được bật| Management
+    Watcher[Configuration Watcher] -->|POST /manage/refresh when enabled| Management
 ```
 
-## 2. Phân biệt cổng lắng nghe với cổng được định tuyến
+## 2. Distinguish Listening Ports from Routed Ports
 
-`server.port` và `management.server.port` cấu hình listener của tiến trình Spring. Trong manifest Pod, `containerPort` mô tả cổng mà container sử dụng; khai báo này không khởi động listener và không tạo Service.
+`server.port` and `management.server.port` configure listeners inside the Spring process. In a Pod manifest, `containerPort` documents which port the container uses; declaring it does not start a listener and does not create a Service.
 
-Một request qua Service còn cần ánh xạ `spec.ports[].port` sang `targetPort`. Ví dụ, client gọi `orders:80`, nhưng kết nối tới container được chuyển đến `8080`. Nếu `targetPort` là tên, tên đó phải khớp cổng được đặt tên trong Pod. Đây là ánh xạ mạng của Kubernetes, không phải phép đổi cổng trong cấu hình Spring. [Tham khảo Service và ánh xạ cổng](https://kubernetes.io/docs/concepts/services-networking/service/).
+A request through a Service also needs `spec.ports[].port` mapped to `targetPort`. For example, a client calls `orders:80`, while connections to the container are forwarded to `8080`. If `targetPort` is a name, that name must match a named port on the Pod. This is Kubernetes network mapping, not a port rewrite inside Spring configuration. [Reference: Service and port mapping](https://kubernetes.io/docs/concepts/services-networking/service/).
 
-Với thiết kế của bài:
+With this lesson's design:
 
 ```text
 API:
 orders.apps.svc.cluster.local:80
   -> Service targetPort: http
-  -> Pod containerPort tên http: 8080
+  -> Pod containerPort named http: 8080
   -> server.port: 8080
 
-Quản trị:
+Management:
 orders-admin.apps.svc.cluster.local:9090
   -> Service targetPort: management
-  -> Pod containerPort tên management: 9090
+  -> Pod containerPort named management: 9090
   -> management.server.port: 9090
 ```
 
-Việc tạo thêm Service quản trị chỉ cung cấp một cách truy cập tới listener đã tồn tại. Ngược lại, xóa Service đó không làm listener `9090` biến mất: các bên có đường mạng tới Pod IP vẫn có thể thử kết nối trực tiếp.
+Creating an extra management Service only provides another route to an already running listener. Conversely, deleting that Service does not make listener `9090` disappear: callers with network reachability to the Pod IP can still attempt direct connections.
 
-## 3. Tính đúng đường dẫn Actuator
+## 3. Computing the Exact Actuator Path
 
-Các ví dụ thuộc tính Spring Boot trong bài được đối chiếu với tài liệu dòng 3.5; phần Watcher tham chiếu Spring Cloud Kubernetes dòng 3.3. Dự án cần dùng các phiên bản tương thích thông qua BOM Spring Cloud của mình, không tự ghép các bản mới nhất của từng thư viện.
+Spring Boot property examples in this lesson follow the 3.5 documentation line; the Watcher section references Spring Cloud Kubernetes 3.3. Your project should use compatible versions via its Spring Cloud BOM rather than mixing the latest versions of individual libraries ad hoc.
 
-Spring Boot dùng prefix Actuator mặc định `/actuator`. Có thể đổi bằng `management.endpoints.web.base-path`. Khi tách cổng quản trị, prefix này nằm dưới `management.server.base-path`; khi dùng chung cổng, nó nằm dưới context path tương ứng của ứng dụng web. [Quy tắc cổng và đường dẫn của Spring Boot](https://docs.spring.io/spring-boot/3.5/reference/actuator/monitoring.html).
+Spring Boot uses the default Actuator prefix `/actuator`. You can change it with `management.endpoints.web.base-path`. When separating the management port, this prefix sits beneath `management.server.base-path`; when sharing the port, it sits beneath the web application's corresponding context path. [Spring Boot port and path rules](https://docs.spring.io/spring-boot/3.5/reference/actuator/monitoring.html).
 
-Bảng sau xét ứng dụng Servlet; mỗi hàng là một cấu hình độc lập:
+The table below covers a Servlet application; each row is an independent configuration:
 
-| Cấu hình | URL health trực tiếp |
+| Configuration | Direct Health URL |
 | --- | --- |
-| `server.port=8080`, không tách cổng, không đổi path | `http://<pod-ip>:8080/actuator/health` |
-| Như trên, thêm `server.servlet.context-path=/shop` | `http://<pod-ip>:8080/shop/actuator/health` |
-| `server.port=8080`, `management.server.port=9090`, base path Actuator `/manage`, không đổi management server base path | `http://<pod-ip>:9090/manage/health` |
-| Như hàng trước, thêm `management.server.base-path=/ops` | `http://<pod-ip>:9090/ops/manage/health` |
+| `server.port=8080`, shared port, default paths | `http://<pod-ip>:8080/actuator/health` |
+| Same as above, plus `server.servlet.context-path=/shop` | `http://<pod-ip>:8080/shop/actuator/health` |
+| `server.port=8080`, `management.server.port=9090`, Actuator base path `/manage`, default management server base path | `http://<pod-ip>:9090/manage/health` |
+| Same as previous row, plus `management.server.base-path=/ops` | `http://<pod-ip>:9090/ops/manage/health` |
 
-Không ghép `/shop` vào URL management riêng chỉ vì API nghiệp vụ có context path đó. Với WebFlux, cần xét `spring.webflux.base-path` thay cho thuộc tính Servlet.
+Do not prepend `/shop` to a separate management URL just because the business API uses that context path. With WebFlux, consider `spring.webflux.base-path` instead of the Servlet property.
 
-Một quy tắc thực hành hữu ích là viết ra ba phần trước khi sửa manifest:
+A useful practice rule is to write out three parts before editing manifests:
 
 ```text
-scheme + host:cổng thực tế + đường dẫn thực tế
+scheme + host:actual-port + actual-path
 ```
 
-Sau đó mới xác định mỗi bên gọi lấy host, cổng và đường dẫn từ đâu. Ví dụ, kubelet lấy cổng từ probe, Ingress lấy cổng Service từ backend, còn Watcher có thể lấy cổng và base path quản trị từ metadata.
+Only then determine where each caller obtains the host, port, and path. For example, kubelet reads the port from the probe definition, Ingress reads the Service port from the backend spec, and Watcher can read the management port and base path from metadata.
 
-## 4. Cấu hình ứng dụng minh họa
+## 4. Illustrative Application Configuration
 
-Giả sử dự án đã có web starter và một controller phục vụ `/api/orders`. Thêm Actuator; chỉ thêm registry Prometheus nếu thực sự cần scrape định dạng Prometheus:
+Assume the project already has the web starter and a controller serving `/api/orders`. Add Actuator; only add the Prometheus registry if you genuinely need Prometheus scrape format:
 
 ```xml
 <dependency>
@@ -100,9 +100,9 @@ Giả sử dự án đã có web starter và một controller phục vụ `/api/
 </dependency>
 ```
 
-Không ghi version riêng ở đây vì chúng được quản lý bởi cấu hình dependency của dự án. Để chỉ cung cấp health endpoint, không cần thêm DiscoveryClient hay quyền gọi Kubernetes API.
+No explicit versions are listed here because they are managed by your project's dependency management. To expose only health endpoints, you do not need DiscoveryClient or Kubernetes API permissions.
 
-Cấu hình `application.yml` của ví dụ:
+Example `application.yml`:
 
 ```yaml
 spring:
@@ -130,15 +130,15 @@ management:
         add-additional-paths: true
 ```
 
-Ứng dụng minh họa không cấu hình context path. `0.0.0.0` cho phép listener quản trị nhận kết nối qua địa chỉ IPv4 của Pod. Nếu bind management vào `127.0.0.1`, kiểm tra bên trong container có thể thành công nhưng truy cập từ Pod khác tới Pod IP sẽ không tới được listener đó. Spring Boot chỉ cho phép cấu hình địa chỉ management riêng khi cổng management khác cổng chính. [Cấu hình địa chỉ management](https://docs.spring.io/spring-boot/3.5/reference/actuator/monitoring.html#actuator.monitoring.customizing-management-server-address).
+The sample application sets no context path. `0.0.0.0` allows the management listener to accept connections on the Pod's IPv4 address. If you bind management to `127.0.0.1`, checks from inside the container may succeed while requests from another Pod to the Pod IP fail to reach that listener. Spring Boot only allows configuring a separate management address when the management port differs from the main port. [Customizing the management server address](https://docs.spring.io/spring-boot/3.5/reference/actuator/monitoring.html#actuator.monitoring.customizing-management-server-address).
 
-Cấu hình exposure chỉ chọn endpoint được đưa ra HTTP. Nó không tạo endpoint thiếu dependency và không thiết lập quyền HTTP. Nếu dự án có Spring Security, cần cấu hình quyền phù hợp; các lệnh gọi minh họa bên dưới giả định health được phép đọc và bên giám sát có quyền đọc metrics khi cần.
+Exposure configuration only selects which endpoints are exposed over HTTP. It does not create endpoints whose dependencies are missing, nor does it configure HTTP authorization. If your project uses Spring Security, configure appropriate rules; the sample calls below assume health is readable and monitoring has metrics read access as needed.
 
-## 5. Probe cần kiểm tra đúng listener
+## 5. Probes Must Check the Right Listener
 
-Khi Actuator chạy trên cổng riêng, endpoint health có thể trả thành công trong lúc cổng API gặp sự cố tiếp nhận kết nối. Thuộc tính `add-additional-paths` đưa nhóm liveness và readiness ra cổng chính tại `/livez` và `/readyz`. Vì vậy ví dụ dùng hai đường này trên `8080`. Đây là kiểm tra qua listener nghiệp vụ, không phải một phép thử đầy đủ mọi chức năng của API. [Spring Boot: Kubernetes probes](https://docs.spring.io/spring-boot/3.5/reference/actuator/endpoints.html#actuator.endpoints.kubernetes-probes).
+When Actuator runs on a separate port, the health endpoint can return success even while the API port is failing to accept connections. `add-additional-paths` exposes the liveness and readiness groups on the main port at `/livez` and `/readyz`. That is why the example points both probes at `8080`. This tests through the business listener, though it is not an exhaustive test of every API feature. [Spring Boot: Kubernetes probes](https://docs.spring.io/spring-boot/3.5/reference/actuator/endpoints.html#actuator.endpoints.kubernetes-probes).
 
-Đoạn Deployment dưới đây giả định namespace `apps` đã có và image mẫu được thay bằng image ứng dụng của bạn. Cấu hình ở mục 4 phải được đóng gói hoặc cung cấp cho container.
+The Deployment snippet below assumes the `apps` namespace exists and the sample image is replaced with your application image. The configuration from section 4 must be packaged into or provided to the container.
 
 ```yaml
 apiVersion: apps/v1
@@ -187,15 +187,15 @@ spec:
             failureThreshold: 3
 ```
 
-Các khoảng thời gian là giá trị khởi đầu để thực hành; cần điều chỉnh theo thời gian khởi động và đặc điểm tải. `startupProbe` trì hoãn việc chạy liveness/readiness cho đến khi startup probe thành công. Readiness thất bại làm Pod không được dùng như backend sẵn sàng; liveness thất bại đủ ngưỡng dẫn đến khởi động lại container. Probe HTTP thông thường gọi Pod trực tiếp, không đi vòng qua Service hay Ingress. [Cấu hình probe của Kubernetes](https://kubernetes.io/docs/tasks/configure-pod-container/configure-liveness-readiness-startup-probes/).
+The intervals are starting values for practice; tune them to actual startup duration and load characteristics. `startupProbe` defers running liveness/readiness until startup succeeds. Readiness failures exclude the Pod as a ready backend; liveness failures reaching the threshold restart the container. Normal HTTP probes target the Pod directly rather than going through a Service or Ingress. [Kubernetes probe configuration](https://kubernetes.io/docs/tasks/configure-pod-container/configure-liveness-readiness-startup-probes/).
 
-Nếu muốn đặt probe trên management port, dùng đúng `port: management` và `/manage/health/liveness` hoặc `/manage/health/readiness`. Khi đó cần chấp nhận giới hạn là phép kiểm tra đi qua listener quản trị.
+If you choose to place probes on the management port, specify `port: management` and `/manage/health/liveness` or `/manage/health/readiness`. In that case, accept the limitation that checks pass through the management listener instead.
 
-Không lấy health tổng hợp làm liveness chỉ để có nhiều thành phần được kiểm tra. Một lỗi hệ thống dùng chung như cơ sở dữ liệu không nên mặc nhiên khiến tất cả replica bị restart. Nhóm readiness cũng cần phản ánh quyết định ứng dụng có nên nhận lưu lượng trong tình huống đó.
+Do not use aggregated health as liveness just to cover more components. A shared system failure such as a database outage should not automatically restart every replica. The readiness group should also reflect whether the application should accept traffic under that condition.
 
-## 6. Tạo hai Service với trách nhiệm rõ ràng
+## 6. Create Two Services with Clear Responsibilities
 
-Service nghiệp vụ chỉ cung cấp cổng API. Service quản trị là tùy chọn cho những client cần địa chỉ DNS ổn định:
+The business Service exposes only the API port. The management Service is optional for clients needing a stable DNS address:
 
 ```yaml
 apiVersion: v1
@@ -230,28 +230,28 @@ spec:
       targetPort: management
 ```
 
-Hai selector cùng chọn các Pod `app=orders`, nhưng mỗi Service chuyển tiếp tới một cổng khác nhau. Với cấu hình này:
+Both selectors match Pods with `app=orders`, yet each Service forwards to a different port. With this setup:
 
 ```text
 http://orders.apps.svc.cluster.local/api/orders
 http://orders-admin.apps.svc.cluster.local:9090/manage/health
 ```
 
-Địa chỉ sau không phải đường hợp lệ tới Actuator trong thiết kế này:
+The following address is not a valid path to Actuator in this design:
 
 ```text
 http://orders.apps.svc.cluster.local/manage/health
 ```
 
-Nó vẫn đi vào `8080`, vì Service `orders` chỉ trỏ tới cổng nghiệp vụ. Đổi path không khiến Service tự chuyển sang `9090`.
+It still hits `8080`, because Service `orders` only points to the business port. Changing the request path does not make the Service switch to `9090`.
 
-Với DiscoveryClient và Spring Cloud LoadBalancer, lời gọi nghiệp vụ phải dùng service ID `orders`, không dùng `orders-admin`. Nếu một Service có nhiều cổng, cấu hình lựa chọn cổng discovery một cách rõ ràng, chẳng hạn `spring.cloud.kubernetes.discovery.primary-port-name=http`, theo implementation và phiên bản đang dùng. Không dựa vào thứ tự cổng để chọn cổng nghiệp vụ. [Quy tắc chọn cổng của DiscoveryClient](https://docs.spring.io/spring-cloud-kubernetes/reference/discovery-client.html).
+With DiscoveryClient and Spring Cloud LoadBalancer, business calls must use service ID `orders`, not `orders-admin`. If a single Service exposes multiple ports, configure discovery port selection explicitly—such as `spring.cloud.kubernetes.discovery.primary-port-name=http`—according to your implementation and version. Do not rely on port ordering to pick the business port. [DiscoveryClient port selection rules](https://docs.spring.io/spring-cloud-kubernetes/reference/discovery-client.html).
 
-Để đo metrics của từng replica, hệ thống giám sát nên khám phá và scrape từng Pod/endpoint tại `9090`, path `/manage/prometheus`. Scrape lặp lại một địa chỉ ClusterIP có thể đi vào các replica khác nhau, làm mất ý nghĩa chuỗi số liệu theo instance. Khi dùng Prometheus Operator, cấu hình ServiceMonitor tương ứng với tên cổng Service `management` và path này; CRD/operator phải có sẵn. Không thể giả định `orders-admin` luôn cung cấp được chẩn đoán cho Pod chưa ready, vì việc chọn backend còn phụ thuộc trạng thái endpoint.
+To collect per-replica metrics, monitoring should discover and scrape each Pod/endpoint at port `9090`, path `/manage/prometheus`. Repeatedly scraping a single ClusterIP address can hit different replicas, corrupting per-instance time series. When using Prometheus Operator, configure a ServiceMonitor matching Service port name `management` and this path; the CRD/operator must be present. You cannot assume `orders-admin` always surfaces diagnostics for unready Pods, because backend selection also depends on endpoint readiness.
 
-## 7. Ingress chỉ chuyển tiếp những đường thực sự cần
+## 7. Ingress Only Forwards Routes That Are Truly Needed
 
-Giả sử cluster có IngressClass `nginx`, ví dụ dưới đây chỉ định tuyến `/api` về Service nghiệp vụ. Ứng dụng vẫn nhận nguyên đường `/api/orders`; ví dụ không sử dụng rewrite:
+Assuming the cluster has IngressClass `nginx`, the example below routes only `/api` to the business Service. The application still receives the original `/api/orders` path; the example does not use rewrites:
 
 ```yaml
 apiVersion: networking.k8s.io/v1
@@ -274,28 +274,28 @@ spec:
                   number: 80
 ```
 
-Ingress cần controller tương ứng để xử lý. Backend của nó tham chiếu **cổng Service**, ở đây là `80`; nó không tham chiếu trực tiếp `containerPort: 8080`. [Cách Ingress định tuyến tới Service](https://kubernetes.io/docs/concepts/services-networking/ingress/).
+Ingress requires a corresponding controller to reconcile it. Its backend references the **Service port**, which is `80` here; it does not reference `containerPort: 8080` directly. [How Ingress routes to a Service](https://kubernetes.io/docs/concepts/services-networking/ingress/).
 
-Thiết kế này không khai báo route tới `/manage`. Nếu cần truy cập quản trị từ một mạng vận hành, hãy xác định riêng hostname, phương thức xác thực, TLS và đường backend `orders-admin:9090`. Đổi prefix thành một tên khó đoán không thay thế việc giới hạn truy cập.
+This design declares no route to `/manage`. If administrative access from an operations network is required, define a dedicated hostname, authentication method, TLS, and backend `orders-admin:9090`. Renaming the prefix to an obscure string does not replace access control.
 
-Khi reverse proxy có rewrite, phải phân biệt đường bên ngoài với đường ứng dụng nhận. Ví dụ, `/ops/orders/health` có thể được rewrite thành `/manage/health`; kubelet gọi Pod trực tiếp vẫn phải dùng đường tại ứng dụng, không sao chép đường ngoài Ingress.
+When a reverse proxy performs rewrites, distinguish the external path from the path the application receives. For example, `/ops/orders/health` may be rewritten to `/manage/health`; kubelet calling the Pod directly must still use the application's local path, not copy the external Ingress path.
 
-## 8. Tách cổng cần đi cùng chính sách truy cập
+## 8. Port Separation Must Pair with Access Policy
 
-Có bốn quyết định độc lập:
+There are four independent decisions:
 
-| Lớp | Câu hỏi phải trả lời |
+| Layer | Question to Answer |
 | --- | --- |
-| Endpoint và dependency | Endpoint có tồn tại và được phép hoạt động không? |
-| HTTP exposure | Endpoint có được đưa ra HTTP không? |
-| Quyền trong ứng dụng | Danh tính nào được đọc metrics hoặc thực hiện refresh? |
-| Mạng và định tuyến | Nguồn nào tới được listener, qua Service hay trực tiếp Pod IP? |
+| Endpoint and dependencies | Does the endpoint exist and is it enabled? |
+| HTTP exposure | Is the endpoint exposed over HTTP? |
+| Application authorization | Which identity may read metrics or trigger refresh? |
+| Network and routing | Which sources can reach the listener, via Service or direct Pod IP? |
 
-Spring Security có thể áp dụng quy tắc cho Actuator; nếu tự khai báo `SecurityFilterChain`, cần kiểm soát cả Actuator và phần còn lại của ứng dụng. Probe nên được phép gọi các đường đã chọn mà không bị đưa tới trang đăng nhập. Với endpoint `POST`, kiểm tra thêm chính sách CSRF phù hợp với cách client xác thực; không vô hiệu hóa toàn bộ bảo vệ chỉ để khắc phục một lỗi 403. [Bảo mật HTTP endpoint của Spring Boot](https://docs.spring.io/spring-boot/3.5/reference/actuator/endpoints.html#actuator.endpoints.security).
+Spring Security can apply rules to Actuator; if you declare a custom `SecurityFilterChain`, handle both Actuator and the rest of the application. Probes must be allowed to reach selected paths without redirection to a login page. For `POST` endpoints, check CSRF rules compatible with how the client authenticates; do not disable all protection just to fix a 403. [Securing Spring Boot HTTP endpoints](https://docs.spring.io/spring-boot/3.5/reference/actuator/endpoints.html#actuator.endpoints.security).
 
-RBAC Kubernetes điều khiển quyền truy cập Kubernetes API, chẳng hạn ai được đọc ConfigMap, Secret hoặc Service. Nó không tự bảo vệ HTTP `POST /manage/refresh` của ứng dụng. Token ServiceAccount cũng không tự trở thành thông tin đăng nhập hợp lệ cho Spring Security nếu chưa có cơ chế xác thực được cấu hình để xử lý nó. [Phạm vi của Kubernetes RBAC](https://kubernetes.io/docs/reference/access-authn-authz/rbac/).
+Kubernetes RBAC controls Kubernetes API access, such as who can read ConfigMaps, Secrets, or Services. It does not protect the application's HTTP `POST /manage/refresh`. Nor does a ServiceAccount token automatically become valid credentials for Spring Security unless an authentication mechanism is configured to validate it. [Scope of Kubernetes RBAC](https://kubernetes.io/docs/reference/access-authn-authz/rbac/).
 
-Ví dụ NetworkPolicy bên dưới chủ ý để nguyên khả năng truy cập cổng nghiệp vụ `8080` từ mọi nguồn mà cụm vốn định tuyến được, đồng thời chỉ cho hai nhóm Pod truy cập `9090`: Prometheus trong namespace `monitoring` và Watcher trong namespace `platform-ops`. Các namespace và nhãn Pod phải khớp môi trường thực tế.
+The NetworkPolicy example below intentionally leaves business port `8080` reachable from any source routable in the cluster, while allowing only two Pod groups to reach `9090`: Prometheus in namespace `monitoring` and Watcher in namespace `platform-ops`. Namespaces and Pod labels must match the real environment.
 
 ```yaml
 apiVersion: networking.k8s.io/v1
@@ -331,51 +331,51 @@ spec:
           port: 9090
 ```
 
-Trong một mục `from`, hai selector cùng áp dụng; hai mục `from` là hai nguồn được cho phép thay thế nhau. NetworkPolicy cần CNI hỗ trợ, không lọc theo HTTP path, và các policy áp dụng lên Pod cộng dồn quyền cho phép. Một policy khác mở rộng `9090` có thể làm mất giới hạn mong muốn. Nếu nguồn bị cô lập egress, cần cho phép chiều đi tương ứng. Hãy kiểm tra cả kubelet probe và lưu lượng thực tế trên CNI của cụm. [Ngữ nghĩa NetworkPolicy](https://kubernetes.io/docs/concepts/services-networking/network-policies/).
+Within a single `from` item, both selectors combine (AND); separate `from` items act as alternative allowed sources (OR). NetworkPolicy requires CNI support, does not filter by HTTP path, and policies targeting a Pod are additive. Another policy opening `9090` broadly can negate the intended restriction. If sources have egress isolation, allow the matching egress direction too. Test both kubelet probes and real traffic on your cluster's CNI. [NetworkPolicy semantics](https://kubernetes.io/docs/concepts/services-networking/network-policies/).
 
-`ClusterIP` cung cấp phạm vi định tuyến nội bộ, không tự tạo danh sách client được phép. Với endpoint thay đổi trạng thái, cần cơ chế xác thực và phân quyền phù hợp ngoài giới hạn mạng.
+`ClusterIP` provides internal routing scope; it does not create an allowlist of callers. State-changing endpoints require proper authentication and authorization beyond network boundaries.
 
-## 9. Configuration Watcher phải biết management port và base path
+## 9. Configuration Watcher Must Know the Management Port and Base Path
 
-Phần này chỉ áp dụng nếu đã chọn cập nhật cấu hình bằng Configuration Watcher qua HTTP. Nếu cập nhật ConfigMap/Secret bằng rolling restart là đủ, có thể giữ cấu hình health/metrics ở các mục trước và không triển khai luồng refresh.
+This section applies only if you chose to refresh configuration via Configuration Watcher over HTTP. If rolling restarts after updating ConfigMaps/Secrets suffice, keep the health/metrics configuration from earlier sections and skip the refresh flow.
 
-Với HTTP implementation, Watcher dùng DiscoveryClient tìm các instance cần nhận thông báo rồi gọi endpoint refresh. URL mặc định không phù hợp với ứng dụng đã chuyển Actuator sang `9090/manage`. Cần cung cấp thông tin cổng và prefix đúng cho Watcher. [Spring Cloud Kubernetes 3.3: Watcher và management port riêng](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/spring-cloud-kubernetes-configuration-watcher.html#_non_default_management_port_and_actuator_path).
+With the HTTP implementation, Watcher uses DiscoveryClient to locate target instances and invokes their refresh endpoint. The default URL does not match an application that moved Actuator to `9090/manage`. You must supply the right port and prefix to Watcher. [Spring Cloud Kubernetes 3.3: Watcher and non-default management port](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/spring-cloud-kubernetes-configuration-watcher.html#_non_default_management_port_and_actuator_path).
 
-Có thể thêm annotation vào **Service `orders` mà Watcher dùng để khám phá instance**:
+You can annotate **Service `orders`, which Watcher uses to discover instances**:
 
 ```shell
 kubectl -n apps annotate service orders 'boot.spring.io/actuator=http://:9090/manage' --overwrite
 ```
 
-Đây là dạng giá trị annotation dành cho Watcher, không phải URL để dán nguyên vào `curl`. Phần host được lấy từ instance được khám phá; với ví dụ, đích mong muốn là:
+This annotation format is meant for Watcher, not as a literal URL to paste into `curl`. The host comes from the discovered instance; in this example, the intended target is:
 
 ```text
 POST http://<instance-ip>:9090/manage/refresh
 ```
 
-Annotation chứa base path quản trị, không nối sẵn `/refresh`. Nó không mở listener, không đổi `targetPort` của Service và không cấu hình quyền HTTP. Một lựa chọn khác là đặt `spring.cloud.kubernetes.configuration.watcher.actuatorPath` cùng `spring.cloud.kubernetes.configuration.watcher.actuatorPort` trên ứng dụng **Watcher**; chọn cơ chế nhất quán với phạm vi ứng dụng được quản lý.
+The annotation holds the management base path without pre-appending `/refresh`. It does not open a listener, change the Service's `targetPort`, or configure HTTP authorization. Another option is setting `spring.cloud.kubernetes.configuration.watcher.actuatorPath` and `spring.cloud.kubernetes.configuration.watcher.actuatorPort` on the **Watcher** application itself; pick the mechanism consistent with the scope of managed applications.
 
-Để luồng refresh hoạt động, ứng dụng đích còn phải có endpoint refresh của Spring Cloud và đưa nó ra HTTP. Ví dụ thay giá trị exposure hiện tại bằng:
+For the refresh flow to work, the target application must also have Spring Cloud's refresh endpoint and expose it over HTTP. For example, replace the current exposure value with:
 
 ```properties
 management.endpoints.web.exposure.include=health,prometheus,refresh
 ```
 
-Đây là thay đổi tùy chọn cho thiết kế có Watcher; cấu hình health/metrics ban đầu không cung cấp refresh. Luồng đầy đủ cần đáp ứng các điều kiện:
+This is an optional change for Watcher-enabled designs; the initial health/metrics config does not expose refresh. The end-to-end flow requires:
 
-1. Watcher có RBAC đọc/theo dõi đúng tài nguyên trong đúng namespace và chọn đúng ứng dụng nhận thông báo.
-2. Instance được tìm thấy có host và thông tin quản trị phù hợp với phiên bản/implementation discovery đang dùng.
-3. Listener quản trị nhận kết nối trên Pod IP, cổng `9090`; NetworkPolicy và chiều egress cho phép.
-4. Ứng dụng cho phép danh tính của Watcher thực hiện `POST /manage/refresh` theo cơ chế xác thực đã chọn.
-5. Nguồn ConfigMap/Secret đã được ứng dụng nạp và thay đổi thực sự có thể được áp dụng qua cơ chế refresh.
+1. Watcher has RBAC to read/watch the right resources in the right namespaces and matches the target application.
+2. Discovered instances expose host and management metadata compatible with your discovery version/implementation.
+3. The management listener accepts connections on Pod IP port `9090`, permitted by NetworkPolicy and egress rules.
+4. The application permits Watcher's identity to invoke `POST /manage/refresh` under the chosen security mechanism.
+5. The ConfigMap/Secret source is loaded by the application and the changed properties can actually apply via refresh.
 
-Service `orders-admin` không phải điều kiện bắt buộc nếu Watcher đã gọi trực tiếp từng instance. Một request refresh gửi tới ClusterIP chỉ đi vào một backend được chọn, không bảo đảm cập nhật cả hai replica. Việc đổi URL cũng không khiến mọi giá trị đã tạo sẵn trong bean hoặc mọi biến môi trường của tiến trình tự thay đổi.
+Service `orders-admin` is not mandatory if Watcher calls each instance directly. A single refresh request sent to a ClusterIP lands on only one chosen backend and does not guarantee updating both replicas. Changing the URL also does not cause pre-constructed bean values or process environment variables to mutate on their own.
 
-## 10. Thực hành kiểm tra theo từng chặng
+## 10. Step-by-Step Verification Practice
 
-Các lệnh dưới đây dành cho người học chạy trên cụm thử nghiệm đã triển khai ứng dụng, không giả định có thể truy cập Pod IP trực tiếp từ máy cá nhân.
+The commands below target learners running on a test cluster where the application is deployed; they do not assume direct reachability to Pod IPs from your workstation.
 
-### 10.1. Kiểm tra Pod và các ánh xạ cổng
+### 10.1. Inspect Pods and Port Mappings
 
 ```shell
 kubectl -n apps get pods -l app=orders -o wide
@@ -383,17 +383,17 @@ kubectl -n apps get service orders orders-admin -o yaml
 kubectl -n apps get endpointslices -l kubernetes.io/service-name=orders-admin -o yaml
 ```
 
-Đối chiếu selector, tên cổng, số cổng và địa chỉ endpoint trước khi chỉnh ứng dụng. Nếu không có backend sẵn sàng, xem probe và sự kiện của Pod bằng `kubectl describe pod <pod-name> -n apps`.
+Cross-check selectors, port names, port numbers, and endpoint addresses before editing the application. If no backend is ready, inspect Pod probes and events with `kubectl describe pod <pod-name> -n apps`.
 
-### 10.2. Kiểm tra một Pod qua port-forward
+### 10.2. Inspect a Single Pod via Port-Forward
 
-Trong một terminal, thay `orders-xxxxx` bằng tên Pod thật:
+In one terminal, replace `orders-xxxxx` with an actual Pod name:
 
 ```shell
 kubectl -n apps port-forward pod/orders-xxxxx 18080:8080 19090:9090
 ```
 
-Trong terminal khác, dùng `curl.exe` trên Windows hoặc `curl` trên hệ thống tương ứng:
+In another terminal, use `curl.exe` on Windows or `curl` on your corresponding OS:
 
 ```shell
 curl.exe -i http://127.0.0.1:18080/livez
@@ -403,46 +403,46 @@ curl.exe -i http://127.0.0.1:19090/manage/prometheus
 curl.exe -i http://127.0.0.1:18080/manage/health
 ```
 
-Khi Pod đã sẵn sàng và quyền HTTP phù hợp, ba health URL đầu trả thành công; metrics cần registry và quyền truy cập tương ứng. URL cuối không phục vụ Actuator với thiết kế này; mã cụ thể có thể bị ảnh hưởng bởi chuỗi bảo mật hoặc fallback routing.
+Once the Pod is ready and HTTP permissions match, the first three health URLs succeed; metrics requires the registry and corresponding access permissions. The last URL does not serve Actuator in this design; its exact status code may reflect your security filter chain or fallback routing.
 
-Port-forward cho phép kiểm tra ứng dụng qua một kênh truy cập riêng của Kubernetes, cần quyền API phù hợp. Kết quả thành công không chứng minh DNS Service, Ingress, NetworkPolicy hoặc đường đi Pod-to-Pod đều đúng. [Kubernetes: port-forward](https://kubernetes.io/docs/tasks/access-application-cluster/port-forward-access-application-cluster/).
+Port-forwarding lets you test the application through a dedicated Kubernetes control-plane tunnel requiring appropriate API permissions. Success there does not prove Service DNS, Ingress, NetworkPolicy, or Pod-to-Pod paths are right. [Kubernetes: port-forward](https://kubernetes.io/docs/tasks/access-application-cluster/port-forward-access-application-cluster/).
 
-### 10.3. Kiểm tra từ đúng nơi gọi
+### 10.3. Test from the Actual Caller Location
 
-Nếu container bên gọi có sẵn công cụ HTTP, thử từ Pod giám sát hoặc Pod chẩn đoán được cấp đúng nhãn/quyền:
+If the caller container has an HTTP tool, test from the monitoring Pod or a diagnostic Pod with matching labels/permissions:
 
 ```shell
 curl -i http://orders-admin.apps.svc.cluster.local:9090/manage/health
 ```
 
-Tiếp theo, thử từ một Pod thử nghiệm không thuộc nguồn được cho phép để xác nhận giới hạn mạng. Kết quả cần đối chiếu với tất cả policy đang áp dụng. Với Watcher, xem đích thực tế trong log và trạng thái từng replica sau một thay đổi cấu hình an toàn; không chỉ nhìn một phản hồi 200 từ Service.
+Next, test from a test Pod outside the permitted sources to verify network restrictions. Cross-check results against all active policies. For Watcher, inspect the actual target URL in logs and verify state on each replica after a safe config change; do not rely solely on a 200 response from a Service.
 
-## 11. Bảng khoanh vùng sự cố
+## 11. Troubleshooting Matrix
 
-| Dấu hiệu | Chặng cần kiểm tra | Cách xử lý có căn cứ |
+| Symptom | Hop to Check | Evidence-Based Fix |
 | --- | --- | --- |
-| `Connection refused` trên `9090` | Listener và địa chỉ bind | Kiểm tra cấu hình được nạp, cổng thực tế, listener có chỉ bind loopback không |
-| Hết thời gian kết nối từ Pod khác | Định tuyến, ingress/egress policy, mesh nếu có | So sánh nguồn được phép với nguồn lỗi; kiểm tra policy của cả hai đầu |
-| Service không tới được backend | Selector, EndpointSlice, readiness, `targetPort` | Đối chiếu nhãn Pod, tên cổng và backend sẵn sàng |
-| `/actuator/health` trả 404 sau khi đổi prefix | Base path | Gọi `/manage/health` trên đúng listener |
-| `/manage/health` trả 404 trên API port | Cổng đích | Sửa caller sang management port; không thêm route nghiệp vụ để che lỗi |
-| Probe trả 401/403 hoặc đi tới đăng nhập | Quyền HTTP của đường probe | Cho phép đúng `/livez`, `/readyz` hoặc health group đã chọn |
-| Health trả 503 | Nội dung health/status mapping | Xem trạng thái nhóm health và lifecycle; phân biệt với lỗi không kết nối được |
-| Health quản trị tốt nhưng API không nhận kết nối | Listener được kiểm tra khác listener API | Kiểm tra `/readyz` trên cổng chính và khả năng phục vụ request nghiệp vụ |
-| Watcher gọi nhầm `8080/actuator/refresh` | Metadata và cấu hình Watcher | Đối chiếu annotation Service hoặc actuator path/port trên Watcher |
-| `POST /manage/refresh` trả 403 | Xác thực, quyền và CSRF | Xem quy tắc HTTP; cấp quyền Kubernetes đọc ConfigMap không sửa được lỗi HTTP này |
-| Metrics trả 404 | Registry, exposure và path scrape | Kiểm tra dependency Prometheus, cấu hình endpoint và `/manage/prometheus` |
-| Chỉ một replica đổi cấu hình | Đích request và danh sách instance | Xác nhận Watcher gửi đến từng instance; kiểm tra kết quả theo Pod |
+| `Connection refused` on `9090` | Listener and bind address | Check loaded config, actual port, and whether listener binds only loopback |
+| Connection timeout from another Pod | Routing, ingress/egress policy, mesh if present | Compare permitted sources with failing source; check policies on both ends |
+| Service fails to reach backend | Selector, EndpointSlice, readiness, `targetPort` | Match Pod labels, port names, and ready backends |
+| `/actuator/health` returns 404 after changing prefix | Base path | Call `/manage/health` on the right listener |
+| `/manage/health` returns 404 on API port | Target port | Point caller to management port; do not add business routes to hide the mistake |
+| Probe returns 401/403 or redirects to login | HTTP permissions on probe paths | Permit the exact `/livez`, `/readyz`, or chosen health group paths |
+| Health returns 503 | Health payload/status mapping | Check health group status and lifecycle; distinguish from connection failure |
+| Management health passes yet API refuses connections | Checked listener differs from API listener | Check `/readyz` on main port and ability to serve business requests |
+| Watcher mistakenly calls `8080/actuator/refresh` | Metadata and Watcher config | Cross-check Service annotation or Watcher's actuator path/port settings |
+| `POST /manage/refresh` returns 403 | Authentication, authorization, and CSRF | Check HTTP security rules; granting Kubernetes ConfigMap RBAC will not fix this HTTP error |
+| Metrics returns 404 | Registry, exposure, and scrape path | Check Prometheus dependency, endpoint exposure, and `/manage/prometheus` |
+| Only one replica updates configuration | Request destination and instance list | Ensure Watcher calls each instance directly; verify per-Pod results |
 
-## 12. Bài tập áp dụng
+## 12. Practice Exercises
 
-Với dịch vụ `orders` trong bài, thực hiện các thay đổi trên môi trường thử nghiệm và ghi lại URL thực tế của từng bên gọi:
+Using the `orders` service from this lesson, apply these changes in a test environment and record the actual URL for each caller:
 
-1. Đổi management port từ `9090` sang `9191`. Xác định những nơi cần cập nhật nếu giữ Service quản trị ở cổng ngoài `9090`.
-2. Đổi base path từ `/manage` sang `/internal-actuator`. Giữ probe trên `/livez`, `/readyz` ở cổng chính; giải thích vì sao không sao chép prefix mới vào probe đó.
-3. Cho ứng dụng có Servlet context path `/shop` nhưng vẫn tách management port. Tính URL health trực tiếp và kiểm tra cấu hình route API tương ứng.
-4. So sánh một request tới `orders-admin` với hai request trực tiếp tới hai Pod khi cần quan sát hoặc refresh cả hai replica.
+1. Change the management port from `9090` to `9191`. Identify everywhere that must be updated if the management Service keeps external port `9090`.
+2. Change the base path from `/manage` to `/internal-actuator`. Keep probes on `/livez`, `/readyz` on the main port; explain why you do not copy the new prefix to those probes.
+3. Give the application Servlet context path `/shop` while keeping the management port separate. Compute the direct health URL and inspect the corresponding API route configuration.
+4. Compare one request to `orders-admin` against two direct requests to both Pods when inspecting or refreshing both replicas.
 
-Gợi ý tự kiểm tra: ở bài 1, listener, `containerPort`, `targetPort` được đặt tên, policy cho cổng đích và thông tin Watcher phải thống nhất; cổng ngoài của Service có thể giữ `9090`. Ở bài 2, cập nhật đường scrape, thao tác quản trị và base path Watcher. Ở bài 3, với management server base path mặc định, health vẫn là `http://<pod-ip>:9090/manage/health`; API sẽ có thêm `/shop` và route `/api` cũ cần được xem lại.
+Self-check hints: in exercise 1, the listener, `containerPort`, named `targetPort`, target-port policies, and Watcher metadata must align; the Service's external port can stay `9090`. In exercise 2, update the scrape path, admin calls, and Watcher base path. In exercise 3, with the default management server base path, health remains `http://<pod-ip>:9090/manage/health`; the business API gains `/shop`, and the old `/api` route needs adjustment.
 
-Khi lựa chọn tính năng cho triển khai, hãy bắt đầu từ nhu cầu thực tế: Actuator cho sức khỏe; registry và cơ chế scrape khi cần metrics; DiscoveryClient và Spring Cloud LoadBalancer khi cần khám phá/cân bằng tải phía client; Configuration Watcher khi cần luồng cập nhật cấu hình đó. Tách management port là một lựa chọn vận hành, không phải lý do tự động bổ sung tất cả thành phần Spring Cloud Kubernetes hoặc cấp quyền đọc Secret cho mọi ứng dụng.
+When choosing features for a deployment, start from real needs: Actuator for health; registry and scrape mechanism when metrics are needed; DiscoveryClient and Spring Cloud LoadBalancer when client-side discovery/load balancing is needed; Configuration Watcher when that refresh workflow is needed. Separating the management port is an operational choice, not a reason to pull in every Spring Cloud Kubernetes component or grant Secret read permissions to every application.

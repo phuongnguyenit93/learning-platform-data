@@ -1,127 +1,127 @@
-# Null đầu vào, dữ liệu thiếu và exception theo hợp đồng
+# Input Nulls, Missing Data, and Contract Exceptions
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Ba tình huống thường bị gộp nhầm khi sử dụng repository là: truyền đầu vào không hợp lệ, thao tác hợp lệ nhưng không có dữ liệu và thao tác thất bại vì một nguyên nhân khác. Trong Spring Data Commons, chúng có ý nghĩa khác nhau và cần được xử lý theo hợp đồng của từng method CRUD.
+Three situations frequently conflated when using a repository are: passing invalid input, a valid operation with no matching data, and an operation failing for another reason. In Spring Data Commons, they carry distinct meanings and must be handled according to each CRUD method's contract.
 
-Bài học thuộc chương **Hợp đồng CRUD** của module SPRING_DATA_COMMONS. Trọng tâm là đọc đúng điều kiện đầu vào và kết quả của repository, từ đó xây dựng service không che giấu lỗi hoặc báo sai trạng thái dữ liệu.
+This lesson belongs to the **CRUD Contract** chapter of the SPRING_DATA_COMMONS module. The focus is reading repository input preconditions and results accurately, thereby building services that do not hide errors or misreport data state.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Nhận diện null ở tham số đơn, tập đầu vào và phần tử bên trong tập.
-- Phân biệt entity mới có ID null với việc truyền ID null vào một method tìm hoặc xóa.
-- Giải thích cách các method CRUD biểu diễn dữ liệu không tồn tại.
-- Phân loại lỗi đầu vào, xung đột cập nhật, lỗi ràng buộc và lỗi hạ tầng.
-- Đặt kiểm tra đầu vào và ranh giới transaction theo yêu cầu của ứng dụng.
+- Recognize nulls in single arguments, input collections, and elements inside collections.
+- Distinguish a new entity with a null ID from passing a null ID into a lookup or delete method.
+- Explain how CRUD methods represent nonexistent data.
+- Classify input errors, update conflicts, constraint errors, and infrastructure failures.
+- Place input validation and transaction boundaries according to application requirements.
 
-Các hợp đồng chung không thay thế mapping và khả năng của từng module lưu trữ. Ví dụ thực hành dùng Spring Data JPA; các chi tiết về JPA được chỉ rõ ở nơi liên quan.
+Shared contracts do not replace the mapping and capabilities of each storage module. The practical example uses Spring Data JPA; JPA-specific details are noted where relevant.
 
-## 1. Phân loại trước khi chọn cách xử lý
+## 1. Classify Before Choosing How to Handle
 
 ~~~mermaid
 flowchart TD
-    A["Yêu cầu CRUD"] --> B{"Đầu vào có đáp ứng hợp đồng?"}
-    B -->|"Không"| C["Lỗi đầu vào: ví dụ ID hoặc entity null"]
-    B -->|"Có"| D{"Thao tác có thực thi thành công?"}
-    D -->|"Không"| E["Exception theo nguyên nhân thực thi"]
-    D -->|"Có"| F["Kết quả theo method"]
-    F --> G["Có dữ liệu hoặc có thay đổi"]
-    F --> H["Không có dữ liệu hoặc không có gì cần xóa"]
+    A["CRUD Request"] --> B{"Does input satisfy the contract?"}
+    B -->|"No"| C["Input error: e.g., null ID or entity"]
+    B -->|"Yes"| D{"Did the operation execute successfully?"}
+    D -->|"No"| E["Exception per execution cause"]
+    D -->|"Yes"| F["Result per method"]
+    F --> G["Data present or changes applied"]
+    F --> H["No data or nothing to delete"]
 ~~~
 
-Không có dữ liệu chỉ là một kết quả của một số thao tác đã được thực hiện hợp lệ. Nó không phải cách biểu diễn chung cho đầu vào sai hoặc kết nối thất bại.
+No data is merely one outcome of certain validly executed operations. It is not a universal representation for bad input or failed connections.
 
-| Tình huống | Ví dụ | Ý nghĩa |
+| Situation | Example | Meaning |
 | --- | --- | --- |
-| Đầu vào vi phạm hợp đồng | `findById(null)` | Chưa phải một yêu cầu tìm theo ID hợp lệ. |
-| Không có dữ liệu | `findById(validId)` trả Optional rỗng | Thao tác đọc hoàn tất nhưng không tìm thấy đối tượng. |
-| Không có gì để xóa theo ID | ID hợp lệ nhưng đối tượng không còn tồn tại | Hành vi được quyết định bởi hợp đồng xóa theo ID. |
-| Lỗi thực thi | Lỗi kết nối, ràng buộc hoặc xung đột version | Không được suy ra rằng dữ liệu không tồn tại. |
+| Input violates contract | `findById(null)` | Not yet a valid lookup-by-ID request. |
+| No data | `findById(validId)` returns empty `Optional` | Read completed, but no object matched. |
+| Nothing to delete by ID | Valid ID, but object no longer exists | Behavior is governed by the delete-by-ID contract. |
+| Execution error | Connection, constraint, or version conflict error | Must not be interpreted as data not existing. |
 
-Trước khi viết `try/catch` hoặc giá trị mặc định, hãy xác định yêu cầu thuộc hàng nào.
+Before writing a `try/catch` or fallback default, identify which row the request falls into.
 
-## 2. Null ở tham số đơn trong CRUD
+## 2. Nulls in Single CRUD Arguments
 
-Những method CRUD thường gặp có các điều kiện đầu vào sau:
+Common CRUD methods have these input preconditions:
 
-| Method | Tham số không được null | Hành vi khi vi phạm theo hợp đồng CRUD |
+| Method | Parameter that must not be null | Behavior when violated under CRUD contract |
 | --- | --- | --- |
-| `save(entity)` | Entity đầu vào. | IllegalArgumentException. |
-| `findById(id)` | ID cần tìm. | IllegalArgumentException. |
-| `existsById(id)` | ID cần kiểm tra. | IllegalArgumentException. |
-| `deleteById(id)` | ID cần xóa. | IllegalArgumentException. |
-| `delete(entity)` | Entity cần xóa. | IllegalArgumentException. |
+| `save(entity)` | Input entity. | `IllegalArgumentException`. |
+| `findById(id)` | ID to look up. | `IllegalArgumentException`. |
+| `existsById(id)` | ID to check. | `IllegalArgumentException`. |
+| `deleteById(id)` | ID to delete. | `IllegalArgumentException`. |
+| `delete(entity)` | Entity to delete. | `IllegalArgumentException`. |
 
-Bảng này nói về null ở **đối tượng tham số**, không nói rằng mọi thuộc tính bên trong một entity đều phải khác null.
+This table refers to null on the **parameter object**, not that every property inside an entity must be non-null.
 
-Ví dụ:
+For example:
 
 ~~~java
 repository.save(null);
 ~~~
 
-vi phạm điều kiện đầu vào của method. Trong khi đó:
+violates the method's input precondition. Meanwhile:
 
 ~~~java
 Book draft = new Book("Spring Data Commons");
 repository.save(draft);
 ~~~
 
-có thể là thao tác tạo hợp lệ dù `draft.getId()` đang bằng null, nếu mapping và cơ chế nhận diện entity mới của module hỗ trợ cách sử dụng đó.
+can be a valid creation call even though `draft.getId()` is currently null, provided the module's mapping and new-entity detection support that usage.
 
-### 2.1. ID null của entity mới khác với tham số ID null
+### 2.1. A New Entity's Null ID Differs from a Null ID Argument
 
-Với entity JPA dùng ID được sinh tự động:
+With a JPA entity using an auto-generated ID:
 
 ~~~text
-save(entity không-null, entity.id chưa được sinh)
-    -> có thể hợp lệ cho entity mới
+save(non-null entity, entity.id not yet generated)
+    -> can be valid for a new entity
 
 findById(null)
-    -> không có một định danh hợp lệ để tìm
+    -> no valid identifier to search for
 ~~~
 
-Không áp dụng một kiểm tra chung kiểu “entity nào ID null cũng không được lưu” nếu mô hình sử dụng ID được sinh khi tạo.
+Do not apply a blanket rule such as "no entity with a null ID may be saved" when the model uses generated IDs on creation.
 
-Ngược lại, một module dùng ID do ứng dụng gán có thể yêu cầu ID được chuẩn bị theo mapping của nó. Commons không chọn cơ chế sinh ID thay cho từng công nghệ.
+Conversely, a module using application-assigned IDs may require the ID to be prepared according to its mapping. Commons does not choose an ID-generation strategy on behalf of each technology.
 
-Đối với `delete(entity)`, entity không-null cũng chưa đủ để khẳng định mọi trạng thái ID đều được xử lý giống nhau. Hành vi với một entity mới hoặc chưa có định danh còn phụ thuộc module và trạng thái domain.
+For `delete(entity)`, a non-null entity also does not guarantee that every ID state is handled identically. Behavior with a new or unidentifiable entity still depends on the module and domain state.
 
-### 2.2. IllegalArgumentException không đồng nghĩa NullPointerException
+### 2.2. IllegalArgumentException Is Not NullPointerException
 
-Nếu muốn service từ chối null bằng cùng một loại lỗi đầu vào rõ ràng, có thể viết:
+If you want a service to reject nulls with the same explicit input-error type, you can write:
 
 ~~~java
 private static void requireId(Long id) {
     if (id == null) {
-        throw new IllegalArgumentException("ID không được null");
+        throw new IllegalArgumentException("ID must not be null");
     }
 }
 ~~~
 
-`Objects.requireNonNull(id)` thường ném `NullPointerException` khi id là null. Đó là hành vi của hàm kiểm tra Java, không phải cùng một lựa chọn exception với đoạn trên.
+`Objects.requireNonNull(id)` normally throws `NullPointerException` when `id` is null. That is the behavior of Java's helper method, not the same exception choice as above.
 
-Không phải mọi cách kiểm tra null đều giữ nguyên loại exception mà bạn muốn công khai ở tầng service.
+Not every null check preserves the exact exception type you wish to expose at the service layer.
 
-## 3. Null trong tập đầu vào
+## 3. Nulls in Input Collections
 
-Các method nhận nhiều đối tượng hoặc nhiều ID có hai mức điều kiện cần phân biệt:
+Methods taking multiple objects or multiple IDs have two distinct precondition levels:
 
-1. Chính tập đầu vào không được null.
-2. Các phần tử bên trong tập cũng không được null.
+1. The input collection itself must not be null.
+2. Elements inside the collection must not be null either.
 
-| Method | Tập đầu vào | Phần tử bên trong |
+| Method | Input collection | Inner elements |
 | --- | --- | --- |
-| `saveAll(entities)` | Không-null. | Không có entity null. |
-| `findAllById(ids)` | Không-null. | Không có ID null. |
-| `deleteAllById(ids)` | Không-null. | Không có ID null. |
-| `deleteAll(entities)` | Không-null. | Không có entity null. |
+| `saveAll(entities)` | Non-null. | No null entities. |
+| `findAllById(ids)` | Non-null. | No null IDs. |
+| `deleteAllById(ids)` | Non-null. | No null IDs. |
+| `deleteAll(entities)` | Non-null. | No null entities. |
 
-Null ở một trong hai mức vi phạm hợp đồng và có thể dẫn đến `IllegalArgumentException` theo method CRUD tương ứng.
+Null at either level violates the contract and can lead to `IllegalArgumentException` under the corresponding CRUD method.
 
-### 3.1. Tập null, tập rỗng và tập có phần tử null
+### 3.1. Null Collection, Empty Collection, and Collection with a Null Element
 
-Ba giá trị này khác nhau:
+These three values are distinct:
 
 ~~~java
 Iterable<Long> missingInput = null;
@@ -131,96 +131,96 @@ Iterable<Long> emptyInput = List.of();
 Iterable<Long> invalidElements = Arrays.asList(10L, null, 12L);
 ~~~
 
-- `missingInput` không có một tập đầu vào hợp lệ.
-- `emptyInput` là tập hợp lệ nhưng không có phần tử.
-- `invalidElements` là một tập đã có nhưng chứa phần tử vi phạm hợp đồng.
+- `missingInput` has no valid input collection.
+- `emptyInput` is a valid collection containing zero elements.
+- `invalidElements` is an existing collection containing an element that violates the contract.
 
-Các method CRUD nhận tập không mặc định yêu cầu ít nhất một phần tử. Trong trường hợp thông thường, tập rỗng dẫn đến kết quả rỗng hoặc không có gì cần xử lý. Nếu ứng dụng muốn từ chối một batch rỗng, đó là quy tắc bổ sung của ứng dụng.
+Collection-taking CRUD methods do not require at least one element by default. Ordinarily, an empty collection leads to an empty result or nothing to process. If the application wants to reject an empty batch, that is an additional application rule.
 
-### 3.2. Chú ý nơi exception thật sự xuất hiện
+### 3.2. Watch Where the Exception Actually Originates
 
-Đoạn sau không phải cách phù hợp để quan sát repository xử lý phần tử null:
+The following is not an appropriate way to observe how the repository handles null elements:
 
 ~~~java
 List<Long> ids = List.of(10L, null);
 repository.findAllById(ids);
 ~~~
 
-`List.of` tự từ chối phần tử null và ném exception ngay khi tạo danh sách. Lời gọi repository chưa diễn ra.
+`List.of` rejects null elements itself and throws an exception right when creating the list. The repository call never happens.
 
-Nếu cần kiểm chứng điều kiện null phần tử tại biên repository, phải sử dụng một collection cho phép tạo giá trị đó, chẳng hạn `Arrays.asList` trong ví dụ trước.
+If you need to verify the non-null element precondition at the repository boundary, use a collection that permits constructing that value, such as `Arrays.asList` in the previous example.
 
-Khi phân tích exception, luôn xác định nó đến từ tạo dữ liệu đầu vào, kiểm tra service hay implementation repository.
+When analyzing an exception, always identify whether it came from input construction, service validation, or the repository implementation.
 
-### 3.3. Vi phạm ở phần tử sau không chứng minh phần tử trước chưa được xử lý
+### 3.3. A Violation on a Later Element Does Not Prove Earlier Elements Were Not Processed
 
-Một method nhận `Iterable` có thể duyệt và xử lý từng phần tử. Không nên chỉ từ hợp đồng “không có phần tử null” mà suy ra implementation chắc chắn kiểm tra toàn bộ tập trước khi làm bất kỳ thao tác nào.
+A method accepting `Iterable` may iterate and process element by element. Do not infer solely from the "no null elements" contract that the implementation definitely scans the whole collection before doing any work.
 
-Nếu dữ liệu có phần tử hợp lệ ở đầu và null ở cuối, khả năng có thay đổi trước khi lỗi xuất hiện còn phụ thuộc implementation và ranh giới transaction.
+If data has valid elements first and a null at the end, whether changes occur before the error is thrown depends on the implementation and transaction boundaries.
 
-Khi muốn từ chối cả yêu cầu trước khi gọi repository, service có thể duyệt một lượt để kiểm tra và tạo danh sách đầu vào ổn định. Việc kiểm tra trước vẫn không thay thế transaction cho những lỗi có thể xảy ra trong quá trình ghi.
+When you want to reject the entire request before calling the repository, the service can do one pass to validate and build a stable input list. Pre-validation still does not replace transactions for errors that can happen during writes.
 
-## 4. Dữ liệu không tồn tại được biểu diễn thế nào?
+## 4. How Is Nonexistent Data Represented?
 
-| Method hoặc tình huống | Kết quả vắng mặt theo hợp đồng liên quan |
+| Method or situation | Absent result under the relevant contract |
 | --- | --- |
-| `findById(id)` với ID hợp lệ không tìm thấy | Optional.empty(), không phải null. |
-| `existsById(id)` với ID hợp lệ không tồn tại | false. |
-| `findAll()` khi không có đối tượng | Iterable hoặc List rỗng tùy interface, không phải null. |
-| `findAllById(ids)` có một số ID không tìm thấy | Những ID thiếu không tạo phần tử tương ứng trong kết quả. |
-| `count()` khi không có đối tượng | 0. |
-| `deleteById(id)` với đối tượng không tìm thấy | Theo hợp đồng đang xét, bỏ qua trường hợp không tìm thấy. |
-| `deleteAllById(ids)` có ID không tìm thấy | Các đối tượng không tìm thấy được bỏ qua theo hợp đồng xóa theo ID. |
+| `findById(id)` with valid unfound ID | `Optional.empty()`, not `null`. |
+| `existsById(id)` with valid nonexistent ID | `false`. |
+| `findAll()` when no objects exist | Empty `Iterable` or `List` depending on interface, not `null`. |
+| `findAllById(ids)` with some IDs unfound | Missing IDs produce no corresponding elements in the result. |
+| `count()` when no objects exist | `0`. |
+| `deleteById(id)` when object is not found | Under the contract examined here, missing cases are ignored. |
+| `deleteAllById(ids)` with unfound IDs | Missing objects are ignored under the delete-by-ID contract. |
 
-### 4.1. Optional rỗng khác với một Optional bằng null
+### 4.1. Empty `Optional` Differs from a `null` `Optional`
 
-Với implementation tuân thủ hợp đồng:
+With a contract-compliant implementation:
 
 ~~~java
 Optional<Book> result = repository.findById(bookId);
 ~~~
 
-`result` là một đối tượng Optional hợp lệ. Nếu không có sách, `result.isEmpty()` là true.
+`result` is a valid `Optional` object. If there is no book, `result.isEmpty()` is `true`.
 
-Nếu một implementation tùy biến hoặc stub trả null cho chữ ký này, đó là một hành vi vi phạm hợp đồng trả về. Không nên bắt bên gọi kiểm tra cả null lẫn Optional rỗng để bù cho lỗi đó.
+If a custom implementation or stub returns `null` for this signature, that violates the return contract. Do not force callers to check both `null` and an empty `Optional` to compensate for that bug.
 
-### 4.2. findAllById không giữ chỗ cho ID thiếu
+### 4.2. `findAllById` Reserves No Placeholders for Missing IDs
 
-Giả sử đầu vào gồm các ID 10, 99 và 12, nhưng chỉ 10 và 12 tồn tại.
+Suppose the input contains IDs `10`, `99`, and `12`, while only `10` and `12` exist.
 
-Kết quả có thể chứa hai entity tìm được. Nó không có một phần tử null ở vị trí của 99 và không phải danh sách Optional có cùng số phần tử với đầu vào.
+The result may contain the two found entities. It does not include a `null` element at position `99` and is not a list of `Optional`s matching the input size.
 
-Thứ tự kết quả cũng không được mặc định giống thứ tự các ID truyền vào. Nếu cần báo cụ thể ID nào bị thiếu, hãy đối chiếu theo định danh.
+Result order is also not guaranteed to match the order of passed-in IDs. If you need to report specifically which IDs are missing, match them by identifier.
 
-### 4.3. Xóa theo ID thiếu không phải một lỗi bắt buộc
+### 4.3. Deleting by a Missing ID Is Not a Mandatory Error
 
-Với `deleteById`, việc một ID không còn dữ liệu là trường hợp được bỏ qua theo hợp đồng CRUD đang xét. Không dựa vào kỳ vọng “xóa ID thiếu luôn ném exception” để thiết kế nghiệp vụ.
+With `deleteById`, an ID with no remaining data is ignored under the CRUD contract examined here. Do not build business logic around an expectation that "deleting a missing ID always throws an exception."
 
-Tuy nhiên, điều đó không có nghĩa thao tác xóa không bao giờ lỗi. Lỗi kết nối, ràng buộc hoặc lỗi thực thi vẫn có thể xảy ra.
+However, that does not mean deletion never fails. Connection, constraint, or execution errors can still occur.
 
-Nếu ứng dụng yêu cầu phân biệt “đã tồn tại và bị xóa” với “đã không tồn tại”, riêng method trả void không cung cấp đầy đủ thông tin đó. Kiểm tra trước bằng `existsById` cũng không bảo đảm dữ liệu giữ nguyên giữa hai lần gọi. Khi sự phân biệt này quan trọng, cần một thiết kế thao tác và khả năng kho dữ liệu phù hợp.
+If the application requires distinguishing "existed and was deleted" from "already did not exist," a `void` method alone does not supply enough information. Checking beforehand with `existsById` also does not guarantee data stays unchanged between the two calls. When this distinction matters, design an operation and data-store capability suited to it.
 
-## 5. Entity không-null vẫn có thể không hợp lệ
+## 5. A Non-Null Entity Can Still Be Invalid
 
-Hợp đồng method, quy tắc domain và ràng buộc lưu trữ là ba lớp khác nhau.
+Method contracts, domain rules, and storage constraints are three distinct layers.
 
-| Lớp | Ví dụ | Nơi thường kiểm tra |
+| Layer | Example | Where typically checked |
 | --- | --- | --- |
-| Hợp đồng đầu vào repository | Entity hoặc ID null. | Biên repository và kiểm tra chủ động ở service. |
-| Quy tắc domain | Tiêu đề không được trống hoặc chỉ có khoảng trắng. | Constructor, method domain hoặc service theo thiết kế. |
-| Mapping và ràng buộc lưu trữ | Cột không-null, giá trị duy nhất, khóa tham chiếu. | Mapping, provider và kho dữ liệu. |
+| Repository input contract | Null entity or ID. | Repository boundary and proactive service checks. |
+| Domain rules | Title must not be blank or whitespace-only. | Constructor, domain methods, or service per design. |
+| Mapping and storage constraints | Non-null column, unique values, foreign keys. | Mapping, provider, and data store. |
 
-Một entity có `title = null` vẫn là một đối tượng Java không-null. Trường hợp đó không giống `save(null)`.
+An entity with `title = null` is still a non-null Java object. That case is not the same as `save(null)`.
 
-Nếu mapping không cho phép title null, việc lưu entity có thể thất bại khi provider hoặc cơ sở dữ liệu kiểm tra dữ liệu. Loại lỗi và thời điểm phát hiện còn phụ thuộc module.
+If mapping disallows a null title, saving the entity may fail when the provider or database validates data. The exact error type and detection timing also depend on the module.
 
-Tương tự, nullability annotation hoặc gợi ý của IDE không tự thay thế toàn bộ kiểm tra runtime và ràng buộc lưu trữ. Cần đọc đúng phạm vi mà annotation đang mô tả: tham số, kết quả hay thuộc tính domain.
+Similarly, nullability annotations or IDE hints do not automatically replace runtime checks and storage constraints. Read carefully what scope an annotation describes: parameter, return value, or domain property.
 
-## 6. Ví dụ service kiểm tra đầu vào trước khi gọi repository
+## 6. Example Service Validating Input Before Calling the Repository
 
-Ví dụ dưới đây dùng JPA cho mapping và `ListCrudRepository` cho hợp đồng CRUD. Giả định ứng dụng đã cấu hình module JPA, datasource và scanning phù hợp.
+The example below uses JPA for mapping and `ListCrudRepository` for the CRUD contract. It assumes the application has configured the JPA module, datasource, and appropriate scanning.
 
-### 6.1. Domain có ID được sinh và version
+### 6.1. Domain with Generated ID and Version
 
 File `domain/Book.java`:
 
@@ -270,9 +270,9 @@ public class Book {
 }
 ~~~
 
-`@Id`, `@GeneratedValue` và `@Version` ở đây thuộc JPA. Version phục vụ cơ chế optimistic locking của ví dụ JPA; không phải mọi module đều triển khai kiểm soát đồng thời giống nhau.
+`@Id`, `@GeneratedValue`, and `@Version` here belong to JPA. `version` supports optimistic locking in the JPA example; not every module implements concurrency control the same way.
 
-Constructor này giữ ví dụ đơn giản và chưa kiểm tra tiêu đề. Service bên dưới chủ động thực hiện chính sách kiểm tra trước khi lưu.
+This constructor keeps the example simple and does not validate the title yet. The service below proactively enforces a pre-save validation policy.
 
 ### 6.2. Repository
 
@@ -289,9 +289,9 @@ public interface BookRepository
 }
 ~~~
 
-Biến thể List cho phép `saveAll` trả về `List` ở ví dụ service. Các điều kiện không-null của hợp đồng CRUD vẫn giữ nguyên.
+The `List` variant allows `saveAll` to return a `List` in the service example. The non-null preconditions of the CRUD contract remain unchanged.
 
-### 6.3. Exception cho tình huống nghiệp vụ bắt buộc có sách
+### 6.3. Exception for Business Cases Requiring the Book to Exist
 
 File `BookNotFoundException.java`:
 
@@ -301,12 +301,12 @@ package com.example.library;
 public class BookNotFoundException extends RuntimeException {
 
     public BookNotFoundException(Long id) {
-        super("Không tìm thấy sách: " + id);
+        super("Book not found: " + id);
     }
 }
 ~~~
 
-Đây là exception do ứng dụng định nghĩa. Repository không tự ném exception này khi một lần `findById` hợp lệ không có kết quả.
+This is an application-defined exception. The repository does not throw this exception itself when a valid `findById` call yields no result.
 
 ### 6.4. Service
 
@@ -351,7 +351,7 @@ public class BookService {
     public List<Book> saveBatch(Iterable<Book> candidates) {
         if (candidates == null) {
             throw new IllegalArgumentException(
-                "Danh sách sách không được null"
+                "Book list must not be null"
             );
         }
 
@@ -377,7 +377,7 @@ public class BookService {
     private static void requireId(Long id) {
         if (id == null) {
             throw new IllegalArgumentException(
-                "ID không được null"
+                "ID must not be null"
             );
         }
     }
@@ -385,83 +385,83 @@ public class BookService {
     private static void requireBookInput(Book book) {
         if (book == null) {
             throw new IllegalArgumentException(
-                "Sách không được null"
+                "Book must not be null"
             );
         }
 
         if (book.getTitle() == null
                 || book.getTitle().isBlank()) {
             throw new IllegalArgumentException(
-                "Tiêu đề sách không được để trống"
+                "Book title must not be blank"
             );
         }
     }
 }
 ~~~
 
-Service có những quyết định rõ ràng:
+The service makes clear decisions:
 
-- Null ở ID, entity hoặc batch bị từ chối.
-- Mọi phần tử batch được kiểm tra trước khi gọi `saveAll`.
-- Batch rỗng được chấp nhận và trả danh sách rỗng.
-- Entity mới không bị từ chối chỉ vì ID chưa được sinh.
-- Một lần tra cứu tùy chọn giữ Optional; một lần yêu cầu bắt buộc có dữ liệu dùng exception nghiệp vụ.
-- Xóa theo ID thiếu được chấp nhận, nhưng lỗi thực thi không bị nuốt.
+- Null IDs, entities, or batches are rejected.
+- Every batch element is validated before calling `saveAll`.
+- An empty batch is accepted and returns an empty list.
+- A new entity is not rejected simply because its ID has not been generated yet.
+- An optional lookup keeps `Optional`; a lookup requiring data uses a business exception.
+- Deleting a missing ID is accepted, while execution errors are not swallowed.
 
-Danh sách `validated` chốt tập tham chiếu đầu vào sau một lượt duyệt, tránh phải giả định mọi Iterable đều có thể duyệt lặp lại tùy ý. Nó không tạo một bản sao sâu của các entity hoặc một cơ chế transaction.
+The `validated` list locks down the input references in a single pass, avoiding the assumption that every `Iterable` can be iterated arbitrarily many times. It does not create a deep copy of entities or provide a transaction mechanism.
 
-Code này cũng không khẳng định việc kiểm tra title ở service là nơi duy nhất để giữ quy tắc domain. Một thiết kế khác có thể đặt điều kiện đó ngay trong constructor hoặc hành vi domain.
+Nor does this code claim that validating the title in the service is the only place to keep domain rules. Another design could enforce that condition right inside the constructor or domain behavior.
 
-## 7. Exception theo nguyên nhân, không chỉ theo tên method
+## 7. Exceptions by Cause, Not Just Method Name
 
-### 7.1. IllegalArgumentException: đầu vào hoặc cách dùng không hợp lệ
+### 7.1. IllegalArgumentException: Invalid Input or Usage
 
-Null ở tham số bị cấm là một nguyên nhân rõ ràng. Một số cách dùng không hợp lệ khác cũng có thể phát sinh exception loại này ở tầng ứng dụng hoặc hạ tầng.
+A null in a forbidden argument is one clear cause. Other invalid usages can also raise this exception type at the application or infrastructure layer.
 
-Không kết luận rằng mọi IllegalArgumentException đều do người dùng nhập sai ID. Cần xác định nơi nó được ném; null có thể đến từ lỗi lập trình bên trong ứng dụng.
+Do not conclude that every `IllegalArgumentException` means the user typed a bad ID. Locate where it was thrown; a null can come from a programming bug inside the application.
 
-Trong service ví dụ, các thông báo kiểm tra đầu vào giúp định vị điều kiện vi phạm cụ thể.
+In the sample service, input-validation messages help pinpoint the specific violated precondition.
 
-### 7.2. OptimisticLockingFailureException: xung đột trạng thái
+### 7.2. OptimisticLockingFailureException: State Conflict
 
-Các đường lưu và một số đường xóa có thể phát sinh `OptimisticLockingFailureException` khi entity có trạng thái version không còn phù hợp với dữ liệu lưu trữ.
+Save paths and some delete paths can throw `OptimisticLockingFailureException` when an entity's version state no longer matches stored data.
 
-Hợp đồng cũng đề cập tình huống entity được coi là phải tồn tại nhưng không còn tìm thấy trong quá trình thực hiện thao tác. Không nên từ đó suy ra mọi implementation đều báo cùng một lỗi cho mọi entity thiếu; cơ chế nhận diện trạng thái và kiểm tra version phụ thuộc module.
+The contract also mentions cases where an entity assumed to exist is no longer found while executing the operation. Do not infer from this that every implementation reports the exact same error for every missing entity; state detection and version checks depend on the module.
 
-Ví dụ JPA với hai persistence context độc lập:
+JPA example with two independent persistence contexts:
 
 ~~~text
-Ban đầu: dữ liệu lưu trữ có version 4
-Luồng A đọc entity với version 4
-Luồng B đọc entity với version 4
-Luồng A cập nhật thành công, version lưu trữ chuyển sang 5
-Luồng B ghi lại entity cũ với version 4
-    -> có thể phát hiện xung đột optimistic locking
+Initial: stored data has version 4
+Flow A reads entity with version 4
+Flow B reads entity with version 4
+Flow A updates successfully, stored version becomes 5
+Flow B saves stale entity with version 4
+    -> optimistic locking conflict can be detected
 ~~~
 
-Đây không phải lỗi null và cũng không phải kết quả tìm kiếm rỗng. Ứng dụng cần chính sách xử lý xung đột, chẳng hạn thông báo dữ liệu đã thay đổi hoặc thực hiện lại nghiệp vụ khi phù hợp.
+This is neither a null error nor an empty search result. The application needs a conflict-handling policy, such as reporting that data changed or re-running the business logic when appropriate.
 
-Không tự xóa hoặc ghi đè version chỉ để ép một lần lưu đi qua. Version là một phần thông tin mà cơ chế kiểm soát đồng thời sử dụng.
+Do not clear or overwrite the version just to force a save through. Version is information used by concurrency control.
 
-### 7.3. DataIntegrityViolationException: dữ liệu vi phạm ràng buộc
+### 7.3. DataIntegrityViolationException: Data Violates a Constraint
 
-Những ràng buộc như duy nhất, không-null hoặc quan hệ tham chiếu có thể làm thao tác ghi thất bại. Khi được tích hợp và dịch lỗi tương ứng, Spring có thể biểu diễn qua `DataIntegrityViolationException` hoặc lớp liên quan.
+Constraints such as uniqueness, non-null columns, or foreign-key references can cause write operations to fail. When integrated and translated accordingly, Spring can represent this via `DataIntegrityViolationException` or a related class.
 
-Ví dụ một sách có entity không-null nhưng title null có thể thất bại ở provider hoặc kho dữ liệu nếu không bị chặn sớm. Không mặc định mọi module đều ném đúng một lớp exception cho mọi loại vi phạm.
+For example, a non-null `Book` entity with a null `title` can fail at the provider or data store if not blocked earlier. Do not assume every module throws the exact same exception class for every violation kind.
 
-Các kiểm tra ở service giúp phản hồi sớm, nhưng không loại bỏ nhu cầu ràng buộc dữ liệu. Chẳng hạn, hai yêu cầu đồng thời vẫn có thể vượt qua một lần kiểm tra giá trị duy nhất ở ứng dụng trước khi cạnh tranh tại kho lưu trữ.
+Service-level checks give early feedback, yet do not eliminate the need for data constraints. For example, two concurrent requests can still pass an application-level uniqueness check before racing at the data store.
 
-### 7.4. Lỗi hạ tầng và lỗi cấu hình
+### 7.4. Infrastructure and Configuration Errors
 
-Lỗi kết nối, tài nguyên không sẵn có, mapping hoặc cấu hình truy cập dữ liệu có thể phát sinh trong lúc thao tác repository.
+Connection errors, unavailable resources, or mapping/data-access configuration issues can arise during repository operations.
 
-Hệ `DataAccessException` của Spring có các nhóm lỗi phù hợp cho nhiều trường hợp truy cập dữ liệu. Tuy nhiên, không phải mọi lỗi cấu hình hoặc lỗi lập trình đều nhất thiết xuất hiện dưới đúng lớp cha đó.
+Spring's `DataAccessException` hierarchy has appropriate error categories for many data-access failures. However, not every configuration error or programming bug necessarily appears under that exact base class.
 
-Phân loại theo nguyên nhân gốc, không biến mọi exception xuất hiện gần repository thành một thông báo “dữ liệu không tồn tại”.
+Classify by root cause; do not turn every exception raised near a repository into a "data does not exist" message.
 
-## 8. Vì sao không nên catch mọi lỗi rồi trả giá trị rỗng?
+## 8. Why Should You Not Catch Every Error and Return an Empty Value?
 
-Một mẫu gây mất thông tin:
+An information-destroying pattern:
 
 ~~~java
 public Optional<Book> find(Long id) {
@@ -473,9 +473,9 @@ public Optional<Book> find(Long id) {
 }
 ~~~
 
-Mẫu này làm null đầu vào, mất kết nối và không có sách trở nên giống nhau ở phía bên gọi.
+This pattern makes null input, lost connectivity, and a missing book look identical to the caller.
 
-Một mẫu tương tự ở batch:
+A similar pattern with batches:
 
 ~~~java
 try {
@@ -485,131 +485,131 @@ try {
 }
 ~~~
 
-Danh sách rỗng khi đó không cho biết batch đầu vào rỗng, toàn bộ thao tác thất bại hay có một phần dữ liệu đã bị ảnh hưởng trong một ngữ cảnh transaction nào đó.
+The empty list then hides whether the input batch was empty, the entire operation failed, or part of the data was already affected in some transaction context.
 
-Với `saveAll`, kết quả trả về bình thường có số phần tử tương ứng với đầu vào theo hợp đồng. Tự thay một lỗi bằng danh sách rỗng cho batch không rỗng đã tạo ra một hợp đồng khác nhưng không báo cho bên gọi.
+With `saveAll`, a normal return value has the same number of elements as the input per the contract. Silently replacing an error with an empty list for a non-empty batch invents a different contract without informing the caller.
 
-Khi cần chuyển đổi lỗi:
+When translating errors:
 
-- Giữ sự phân biệt giữa lỗi đầu vào, dữ liệu thiếu, xung đột và lỗi hệ thống.
-- Nếu bọc bằng exception ứng dụng, giữ nguyên nhân để có thể điều tra.
-- Xác định transaction sẽ được hoàn tất hay rollback theo cơ chế thực tế.
-- Không dùng giá trị rỗng để che một lần ghi thất bại.
+- Preserve the distinction among input errors, missing data, conflicts, and system errors.
+- If wrapping in an application exception, keep the underlying cause for investigation.
+- Clarify whether the transaction will complete or roll back under the actual mechanism.
+- Do not use an empty value to hide a failed write.
 
-## 9. Exception có thể xuất hiện vào lúc nào?
+## 9. When Can Exceptions Appear?
 
-### 9.1. Đọc và ghi có cơ chế khác nhau
+### 9.1. Reads and Writes Have Different Mechanics
 
-Một lỗi đầu vào thường được phát hiện khi method được gọi hoặc lúc service kiểm tra tham số.
+An input error is usually detected when the method is called or when the service checks arguments.
 
-Với thao tác ghi, thời điểm lỗi không phải lúc nào cũng nằm ngay tại dòng `repository.save(...)`. Trong JPA, thay đổi có thể được kiểm tra hoặc đồng bộ khi flush hoặc khi transaction chuẩn bị commit.
+For write operations, the moment an error occurs is not always right on the `repository.save(...)` line. In JPA, changes may be validated or synchronized during flush or when the transaction prepares to commit.
 
 ~~~text
-Service bắt đầu transaction
-    -> save được gọi
-    -> tiếp tục thực hiện nghiệp vụ
-    -> flush hoặc commit
-    -> phát hiện lỗi ràng buộc hoặc xung đột
+Service starts transaction
+    -> save is called
+    -> continues business logic
+    -> flush or commit
+    -> constraint or conflict error is detected
 ~~~
 
-Nếu commit diễn ra sau khi method service trả về qua một transaction interceptor, khối try/catch chỉ bao quanh dòng save bên trong method có thể không bắt được lỗi ở thời điểm commit.
+If commit happens after the service method returns via a transaction interceptor, a `try/catch` block wrapping only the `save` line inside the method may fail to catch an error raised at commit time.
 
-### 9.2. Flush không phải commit
+### 9.2. Flush Is Not Commit
 
-Flush đồng bộ thay đổi đang chờ xuống cơ sở dữ liệu theo cơ chế JPA. Nó không tự bảo đảm transaction đã hoàn tất thành công.
+Flushing synchronizes pending changes to the database under JPA's mechanism. It does not guarantee that the transaction completed successfully.
 
-Một thao tác đã flush vẫn có thể bị rollback trước khi commit. Không dùng việc “save không ném lỗi ngay” hoặc “đã nhìn thấy SQL” làm bằng chứng duy nhất về kết quả cuối cùng của nghiệp vụ.
+An operation that already flushed can still be rolled back before commit. Do not treat "`save` did not throw immediately" or "SQL was logged" as sole proof of the final business outcome.
 
-### 9.3. Bắt lỗi không tự khôi phục transaction
+### 9.3. Catching an Error Does Not Automatically Recover the Transaction
 
-Nếu một lỗi khiến transaction bị đánh dấu rollback-only, bắt exception rồi tiếp tục thao tác trong cùng transaction không bảo đảm có thể commit các phần còn lại.
+If an error marks the transaction rollback-only, catching the exception and continuing operations inside the same transaction does not guarantee the remaining work can commit.
 
-Chính sách chuyển đổi lỗi, thử lại hoặc chia transaction phải phù hợp với module và ranh giới nghiệp vụ. Một câu lệnh catch không tạo một transaction mới và không tự xóa trạng thái lỗi của transaction cũ.
+Error translation, retry, or transaction-splitting policies must fit the module and business boundaries. A `catch` statement neither starts a new transaction nor clears the failed state of the old transaction.
 
-## 10. saveAll và deleteAll không tự bảo đảm mọi điều bạn cần
+## 10. `saveAll` and `deleteAll` Do Not Automatically Guarantee Everything You Need
 
-Tên method có chữ “All” cho biết phạm vi đầu vào, không tự cam kết:
+Method names containing "All" indicate input scope; they do not automatically promise:
 
-- Thực hiện đúng một câu lệnh vật lý.
-- Sử dụng batching của driver.
-- Có hiệu năng giống nhau trên mọi kho dữ liệu.
-- Có một giao dịch nguyên tử chung cho mọi module.
-- Kiểm tra hết toàn bộ đầu vào trước khi bắt đầu xử lý.
+- Executing a single physical statement.
+- Using driver batching.
+- Identical performance across every data store.
+- A shared atomic transaction across every module.
+- Validating the entire input before beginning processing.
 
-Với Spring Data JPA được cấu hình thông thường, các method ghi kế thừa có transaction tương ứng. Nếu có transaction bao ngoài, chúng có thể tham gia transaction đó. Nhưng không nên chuyển chi tiết này thành một bảo đảm toàn cục của Commons cho mọi công nghệ.
+With normally configured Spring Data JPA, inherited write methods carry appropriate transaction settings. If an outer transaction exists, they can join it. However, do not turn this detail into a global Commons guarantee for every technology.
 
-Khi nghiệp vụ yêu cầu “toàn bộ thành công hoặc không thay đổi gì”, cần xác định transaction manager, ranh giới transaction, hỗ trợ của kho dữ liệu và quy tắc rollback.
+When business logic requires "all succeed or nothing changes," specify the transaction manager, transaction boundaries, data-store support, and rollback rules.
 
-Kiểm tra trước toàn bộ batch như service mẫu giúp từ chối phần tử null trước khi gọi repository. Nó không ngăn được lỗi ràng buộc hoặc xung đột xảy ra sau đó.
+Validating the entire batch upfront like the sample service helps reject null elements before calling the repository. It does not prevent constraint or conflict errors from happening afterward.
 
-Cũng phân biệt `deleteAll(entities)` với `deleteAll()` không tham số: method thứ nhất nhận tập cần xóa, còn method thứ hai yêu cầu xóa toàn bộ đối tượng theo phạm vi repository. Tập đầu vào null không phải một cách viết tắt cho “xóa tất cả”.
+Also distinguish `deleteAll(entities)` from zero-argument `deleteAll()`: the first takes a collection to delete, whereas the second requests deleting all objects in repository scope. A null input collection is not shorthand for "delete everything."
 
-## 11. Chọn phản ứng ở tầng ứng dụng
+## 11. Choosing Responses at the Application Layer
 
-| Nguyên nhân | Cách phản ứng có thể phù hợp |
+| Cause | Potentially suitable response |
 | --- | --- |
-| Tham số bắt buộc bị null | Từ chối yêu cầu ở biên phù hợp và chỉ rõ trường cần có. |
-| ID hợp lệ nhưng không có đối tượng khi tra cứu tùy chọn | Giữ Optional rỗng cho bên gọi xử lý. |
-| Nghiệp vụ yêu cầu đối tượng phải tồn tại | Chuyển vắng mặt thành exception hoặc kết quả nghiệp vụ rõ nghĩa. |
-| Xóa theo ID đã thiếu và nghiệp vụ cho phép | Chấp nhận trạng thái không còn dữ liệu theo hợp đồng. |
-| Xung đột version | Báo xung đột hoặc thực hiện lại nghiệp vụ theo một chính sách đã xác định. |
-| Vi phạm ràng buộc dữ liệu | Phân loại ràng buộc và phản hồi theo hợp đồng ứng dụng. |
-| Lỗi hạ tầng | Giữ ý nghĩa lỗi hệ thống và xử lý ở tầng thích hợp. |
+| Required parameter is null | Reject at the appropriate boundary and specify the required field. |
+| Valid ID with no object on an optional lookup | Keep empty `Optional` for the caller to handle. |
+| Business logic requires the object to exist | Turn absence into a clear exception or business result. |
+| Delete by already-missing ID when business permits | Accept the absent-data state per contract. |
+| Version conflict | Report conflict or retry business logic under a defined policy. |
+| Data constraint violation | Classify constraint and respond per application contract. |
+| Infrastructure failure | Preserve system-error semantics and handle at the right layer. |
 
-Commons không tự quyết định mã HTTP, thông báo giao diện hoặc trạng thái tác vụ nền. Một API có thể ánh xạ tài nguyên không tồn tại thành 404, nhưng đó là hợp đồng API xây dựng bên trên kết quả repository.
+Commons does not decide HTTP status codes, UI messages, or background-job statuses. An API may map a nonexistent resource to 404, but that is an API contract built on top of repository outcomes.
 
-Không ánh xạ một lớp exception quá rộng sang một trạng thái duy nhất mà không xét nguồn phát sinh. Ví dụ, IllegalArgumentException do lỗi nội bộ không tự trở thành bằng chứng rằng người dùng đã gửi sai dữ liệu.
+Do not map an overly broad exception class to a single status without checking its origin. For example, an `IllegalArgumentException` caused by an internal bug does not automatically prove the user sent bad input.
 
-## 12. Bảng tình huống thực hành
+## 12. Practice Scenario Table
 
-Khi tự kiểm chứng trong một ứng dụng đã cấu hình, hãy tách các trường hợp:
+When verifying in a configured application, separate these cases:
 
-| Đầu vào hoặc điều kiện | Kết quả cần phân biệt |
+| Input or condition | Outcome to distinguish |
 | --- | --- |
-| `findById(null)` | Vi phạm đầu vào, khác với Optional rỗng. |
-| `findById(validMissingId)` | Optional rỗng nếu thao tác đọc hoàn tất bình thường. |
-| `existsById(validMissingId)` | false. |
-| `save(null)` | Entity đầu vào không hợp lệ. |
-| Entity mới có ID null với mapping sinh ID phù hợp | Có thể là thao tác tạo hợp lệ. |
-| Entity không-null nhưng title null | Kiểm tra domain hoặc ràng buộc lưu trữ, không đồng nhất với save(null). |
-| `saveAll(null)` | Tập đầu vào không hợp lệ. |
-| `saveAll` với một phần tử null | Vi phạm điều kiện phần tử; cần xét transaction khi phân tích tác động. |
-| `findAllById` với ID tồn tại lẫn ID thiếu | Chỉ có đối tượng tìm được, không có chỗ giữ bằng null. |
-| `deleteById` với ID thiếu | Không dùng exception thiếu dữ liệu làm kết quả bắt buộc. |
-| Cập nhật entity có version cũ | Có thể phát hiện lỗi optimistic locking. |
-| Lỗi kết nối trong lúc đọc | Không được chuyển thành “không có dữ liệu”. |
-| Lỗi ràng buộc phát hiện khi commit | Cần quan sát đúng ranh giới transaction, không chỉ dòng save. |
+| `findById(null)` | Input violation, distinct from empty `Optional`. |
+| `findById(validMissingId)` | Empty `Optional` if the read completes normally. |
+| `existsById(validMissingId)` | `false`. |
+| `save(null)` | Invalid input entity. |
+| New entity with null ID under suitable ID-generation mapping | Can be a valid creation call. |
+| Non-null entity with null title | Domain validation or storage constraint, not equivalent to `save(null)`. |
+| `saveAll(null)` | Invalid input collection. |
+| `saveAll` with one null element | Element precondition violation; consider transactions when analyzing impact. |
+| `findAllById` with both existing and missing IDs | Only found objects returned, no `null` placeholders. |
+| `deleteById` with missing ID | Do not treat a missing-data exception as mandatory output. |
+| Updating an entity with a stale version | Can detect optimistic locking error. |
+| Connection error during read | Must not be turned into "no data." |
+| Constraint error detected at commit | Must observe at the right transaction boundary, not just the `save` line. |
 
-Nếu tạo đầu vào chứa null, hãy chắc rằng exception quan sát được đến từ tầng bạn muốn kiểm tra. Một NPE từ `List.of` không kiểm chứng hợp đồng của `saveAll` hoặc `findAllById`.
+If constructing input containing `null`, make sure the observed exception comes from the layer you intend to test. An NPE from `List.of` does not test the contract of `saveAll` or `findAllById`.
 
-## 13. Bài tập vận dụng
+## 13. Applied Exercises
 
-### Bài tập 1: Phân loại sáu yêu cầu
+### Exercise 1: Classifying Six Requests
 
-Phân loại các tình huống sau thành lỗi đầu vào, vắng mặt hợp lệ, lỗi domain hoặc lỗi thực thi:
+Classify the following situations into input error, valid absence, domain error, or execution error:
 
-1. Tìm một sách bằng ID null.
-2. Tìm một sách bằng ID hợp lệ chưa có dữ liệu.
-3. Lưu một entity null.
-4. Lưu entity không-null nhưng tiêu đề chỉ có khoảng trắng.
-5. Lưu bản cập nhật mang version đã cũ.
-6. Xóa theo ID hợp lệ của một sách đã bị xóa trước đó.
+1. Look up a book by a null ID.
+2. Look up a book by a valid ID with no stored data yet.
+3. Save a null entity.
+4. Save a non-null entity whose title contains only whitespace.
+5. Save an update carrying a stale version.
+6. Delete by the valid ID of a book that was already deleted earlier.
 
-Với tình huống 4, xác định rõ ứng dụng kiểm tra ở constructor, service hay để ràng buộc lưu trữ phát hiện. Cùng một dữ liệu đầu vào có thể bị chặn ở những tầng khác nhau, nhưng không vì thế mà ba tầng hợp đồng trở thành một.
+For situation 4, clarify whether the application checks in the constructor, service, or lets a storage constraint catch it. The same bad data may be blocked at different layers, yet that does not merge the three contract layers into one.
 
-### Bài tập 2: Sửa một service báo sai dữ liệu thiếu
+### Exercise 2: Fixing a Service That Misreports Missing Data
 
-Một service đang catch mọi Exception từ repository rồi trả Optional rỗng hoặc danh sách rỗng.
+A service currently catches every `Exception` from the repository and returns an empty `Optional` or empty list.
 
-Hãy thiết kế lại để dữ liệu thiếu giữ đúng ý nghĩa, null đầu vào bị từ chối rõ ràng và lỗi hạ tầng không bị che. Nếu cần exception nghiệp vụ, chỉ ra chính xác trường hợp nào tạo ra exception đó.
+Redesign it so missing data keeps its true meaning, null inputs are clearly rejected, and infrastructure errors are not masked. Where a business exception is needed, state exactly which condition raises it.
 
-### Bài tập 3: Thiết kế batch có kiểm soát
+### Exercise 3: Designing a Controlled Batch
 
-Với một batch gồm nhiều entity hợp lệ và một entity null ở cuối:
+Given a batch containing several valid entities and one null entity at the end:
 
-- Xác định cách kiểm tra toàn bộ trước khi gọi repository.
-- Xác định nghiệp vụ có yêu cầu atomicity hay không.
-- Chỉ ra vì sao bước kiểm tra null trước chưa đủ để bảo đảm không có lỗi khi ghi.
-- Xác định nơi cần quan sát exception nếu module có thể trì hoãn ghi đến flush hoặc commit.
+- Decide how to validate everything before calling the repository.
+- Determine whether the business case requires atomicity.
+- Explain why a pre-check for nulls is not enough to guarantee error-free writes.
+- Identify where exceptions must be observed if the module can defer writes until flush or commit.
 
-Sử dụng CRUD đúng hợp đồng bắt đầu từ việc gọi đúng tên cho từng trạng thái: null vi phạm đầu vào, dữ liệu thiếu là một kết quả được quy định theo method, còn exception thực thi phải được giữ và phân loại theo nguyên nhân. Khi ba phần này rõ ràng, service có thể phản hồi đúng mà không gán trách nhiệm của domain hoặc kho dữ liệu cho Commons.
+Using CRUD according to contract starts by calling each state by its right name: null violates input, missing data is a method-defined outcome, and execution exceptions must be preserved and classified by cause. When these three parts are clear, the service can respond accurately without shifting domain or data-store responsibilities onto Commons.

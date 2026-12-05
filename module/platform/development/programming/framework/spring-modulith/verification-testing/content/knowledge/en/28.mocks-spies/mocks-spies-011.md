@@ -1,56 +1,56 @@
-# Reset mock giữa các scenario
+# Resetting Mocks Between Scenarios
 
-## 1. “Giữa các scenario” là ranh giới nào?
+## 1. Which Boundary Does "Between Scenarios" Mean?
 
-Với một bài kiểm thử Spring Modulith, có ít nhất ba đối tượng rất dễ bị gọi chung là “trạng thái test”:
+In a Spring Modulith test, at least three distinct things are often lumped together as "test state":
 
-1. **Mockito mock state:** những lời gọi đã ghi nhận (*invocations*), các câu `when(...).thenReturn(...)` (*stubbings*), và bộ đếm/chuỗi trả lời.
-2. **Spring test context state:** bean/mock được inject, ApplicationContext được cache, các listener, transaction manager và executor đang hoạt động.
-3. **Business state:** hàng dữ liệu trong database, sự kiện đã phát, publication trong Event Publication Registry, cache/queue và side effect ngoài hệ thống.
+1. **Mockito mock state:** recorded calls (*invocations*), `when(...).thenReturn(...)` setups (*stubbings*), and answer counters/sequences.
+2. **Spring test context state:** injected beans/mocks, cached `ApplicationContext`, active listeners, transaction managers, and executors.
+3. **Business state:** rows in the database, published events, publications in the Event Publication Registry, caches/queues, and external side effects.
 
-**Reset Mockito chỉ tác động lên đối tượng thứ nhất.** Nó không xóa những row JPA, không thu hồi event đã publish, không hủy HTTP request đã gửi và không nhất thiết dừng một listener bất đồng bộ.
+**Resetting Mockito affects only the first item.** It does not delete JPA rows, retract published events, cancel sent HTTP requests, or necessarily stop an async listener.
 
-Trong chương **Mock và spy** của học phần **SPRING_MODULITH_VERIFICATION_TESTING**, mục tiêu là kiểm chứng ranh giới module qua `ApplicationModules`, `@ApplicationModuleTest`, database, event và quality gate CI. Vì vậy câu hỏi “reset mock giữa các scenario” không chỉ là chọn API Mockito: cần xác định **scenario nào**, **khi nào nó thực sự kết thúc**, và **loại state nào phải được cô lập**.
+In the **Mocks and Spies** chapter of the **SPRING_MODULITH_VERIFICATION_TESTING** course, the goal is verifying module boundaries via `ApplicationModules`, `@ApplicationModuleTest`, databases, events, and CI quality gates. Therefore, "resetting mocks between scenarios" is not just picking a Mockito API: you must identify **which scenario**, **when it truly ends**, and **which state must be isolated**.
 
-### Hai nghĩa của “scenario” cần tách bạch
+### Two Meanings of "Scenario" to Keep Separate
 
-**A. Hai phương thức JUnit độc lập**:
+**A. Two independent JUnit methods**:
 
 ~~~java
 @Test void acceptsOrder() { /* scenario A */ }
 @Test void rejectsOrder() { /* scenario B */ }
 ~~~
 
-Với `@MockitoBean` do Spring Test quản lý và reset mode mặc định `AFTER`, mock thường được reset **sau mỗi phương thức test**. Spring có thể **tái sử dụng cùng ApplicationContext** cho cả hai; reset mock không có nghĩa Spring tạo context mới.
+With `@MockitoBean` managed by Spring Test and the default `AFTER` reset mode, mocks are normally reset **after each test method**. Spring may **reuse the same `ApplicationContext`** for both; resetting mocks does not mean Spring creates a new context.
 
-**B. Hai lần stimulate/quan sát trong *cùng* một phương thức**:
+**B. Two stimulate/observe phases inside the *same* method**:
 
 ~~~java
 @Test
 void twoStepsInsideOneTest() {
-    // Stimulus A; verify kết quả A.
-    // Stimulus B; verify kết quả B.
+    // Stimulus A; verify outcome A.
+    // Stimulus B; verify outcome B.
 }
 ~~~
 
-Reset tự động ở ranh giới **test method** không tự diễn ra giữa hai bước A/B. Ngay cả khi dùng `Scenario` của Spring Modulith để mô tả luồng event, mỗi lệnh stimulate/wait **không mặc nhiên** là một ranh giới reset Mockito.
+Automatic resets at the **test method** boundary do not run between steps A and B. Even when using Spring Modulith's `Scenario` to describe an event flow, each stimulate/wait call is **not automatically** a Mockito reset boundary.
 
-**Câu hỏi quyết định trước khi gọi `reset(...)`:** Bạn cần “bỏ những invocations đã verify trong bước A để đếm riêng bước B”, hay cần “thay đổi cấu hình trả lời của mock”? Hai nhu cầu đó có đáp án khác nhau.
+**Decision question before calling `reset(...)`:** Do you need to "clear verified invocations from step A to count step B separately," or do you need to "wipe and reconfigure the mock's answers"? Those two needs have different answers.
 
-## 2. Phân biệt reset(), clearInvocations() và reset mode của @MockitoBean
+## 2. Comparing reset(), clearInvocations(), and @MockitoBean Reset Modes
 
-| Cơ chế | Xóa invocations? | Xóa stubbings? | Ranh giới/ý nghĩa |
+| Mechanism | Clears invocations? | Clears stubbings? | Boundary/meaning |
 | --- | --- | --- | --- |
-| `Mockito.clearInvocations(mock)` | **Có.** | **Không.** | Làm rỗng lịch sử lời gọi tại một checkpoint, giữ các `when(...)`. |
-| `Mockito.reset(mock)` | **Có.** | **Có.** | Đưa mock về default behavior; phải stub lại trước khi dùng. |
-| `@MockitoBean(reset = MockReset.AFTER)` | **Có, sau test method.** | **Có.** | Spring Test reset mock đã đăng ký sau mỗi test method; đây là mặc định thông dụng của annotation. |
-| `@MockitoBean(reset = MockReset.BEFORE)` | **Có, trước test method.** | **Có.** | Chọn khi cần dọn mock trước mỗi phương thức thay vì sau. |
-| `@MockitoBean(reset = MockReset.NONE)` | **Không tự động.** | **Không tự động.** | Chỉ dùng nếu có chiến lược quản lý state/isolation thật sự rõ ràng. |
-| `@Mock` với `MockitoExtension` | Mockito/JUnit quản lý theo lifecycle test tương ứng. | Theo lifecycle test. | Unit test thuần: thường không cần gọi reset giữa các phương thức. |
+| `Mockito.clearInvocations(mock)` | **Yes.** | **No.** | Clears call history at a checkpoint while preserving `when(...)`. |
+| `Mockito.reset(mock)` | **Yes.** | **Yes.** | Restores the mock to default behavior; must restub before use. |
+| `@MockitoBean(reset = MockReset.AFTER)` | **Yes, after test method.** | **Yes.** | Spring Test resets the registered mock after each test method; this is the annotation's common default. |
+| `@MockitoBean(reset = MockReset.BEFORE)` | **Yes, before test method.** | **Yes.** | Choose when you need mocks cleaned before each method instead of after. |
+| `@MockitoBean(reset = MockReset.NONE)` | **Not automatically.** | **Not automatically.** | Use only with an explicit state/isolation management strategy. |
+| `@Mock` with `MockitoExtension` | Managed by Mockito/JUnit per test lifecycle. | Per test lifecycle. | Pure unit tests: rarely need manual reset between methods. |
 
-Trong Spring Framework 6.2+, `@MockitoBean` và `@MockitoSpyBean` có thuộc tính `reset` dùng `org.springframework.test.context.bean.override.mockito.MockReset`. Với Spring Boot cũ hơn, `@MockBean`/`@SpyBean` có API reset tương ứng nhưng **khác package/phiên bản**; không trộn các imports.
+In Spring Framework 6.2+, `@MockitoBean` and `@MockitoSpyBean` expose the `reset` attribute using `org.springframework.test.context.bean.override.mockito.MockReset`. In older Spring Boot versions, `@MockBean`/`@SpyBean` have a corresponding reset API in a **different package/version**; do not mix imports.
 
-### 2.1. Đoạn JUnit chứng minh khác biệt bằng hành vi
+### 2.1. JUnit Snippet Proving the Behavioral Difference
 
 ~~~java
 import org.junit.jupiter.api.Test;
@@ -74,37 +74,37 @@ class ClearVersusResetTests {
         clearInvocations(stock);
         verifyNoInteractions(stock);
 
-        // Stub vẫn còn; đây là lần gọi ĐẦU sau checkpoint.
+        // Stub remains intact; this is the FIRST call after checkpoint.
         assertThat(stock.available("SKU-1")).isTrue();
         verify(stock).available("SKU-1");
 
         reset(stock);
         verifyNoInteractions(stock);
 
-        // Boolean primitive chưa stub -> Mockito trả false.
+        // Unstubbed primitive boolean -> Mockito returns false.
         assertThat(stock.available("SKU-1")).isFalse();
     }
 }
 ~~~
 
-Trong phương thức này, `reset(stock)` là **đối tượng minh họa** để thấy sự khác nhau. Nó không phải lời khuyên gọi reset thường xuyên. Trường hợp thực tế hay gặp hơn là `clearInvocations` tại **checkpoint giữa hai pha**, hoặc tách hai pha thành **hai test độc lập**.
+In this method, `reset(stock)` is an **illustration** to contrast the two behaviors. It is not advice to call `reset` routinely. More common in practice is `clearInvocations` at a **checkpoint between two phases**, or splitting two phases into **two independent tests**.
 
-### 2.2. Những thứ không được reset
+### 2.2. Things That Are NOT Reset
 
 ~~~text
 Mockito.reset(inventoryMock)
-    ├─ xóa stubs/invocations trên inventoryMock
-    ├─ KHÔNG xóa shop_orders trong database
-    ├─ KHÔNG xóa PublishedEvents đã quan sát
-    ├─ KHÔNG hoàn tác publication / broker delivery
-    └─ KHÔNG đồng bộ được các listener còn đang chạy
+    ├─ clears stubs/invocations on inventoryMock
+    ├─ DOES NOT delete shop_orders in the database
+    ├─ DOES NOT clear already-observed PublishedEvents
+    ├─ DOES NOT undo publications / broker deliveries
+    └─ DOES NOT synchronize still-running listeners
 ~~~
 
-Nếu bài test chỉ xanh sau khi “reset mock rồi mong hệ thống trở lại ban đầu”, nó có thể đang bỏ sót DB fixture, async work, context cache hoặc idempotency state.
+If a test passes only after "resetting the mock and hoping the system returns to square one," it may be overlooking DB fixtures, async work, context caching, or idempotency state.
 
-## 3. Case xuyên suốt: chỉ mock API tồn kho, giữ module orders thật
+## 3. Running Example: Mock Only the Inventory API, Keep the orders Module Real
 
-Giả sử Spring Boot application ở `com.example.shop`, với hai application modules `catalog` và `orders`:
+Suppose a Spring Boot application lives in `com.example.shop`, with two application modules `catalog` and `orders`:
 
 ~~~text
 com.example.shop
@@ -127,9 +127,9 @@ com.example.shop
         └── OrderRepository.java
 ~~~
 
-Module `orders` chỉ hỏi `catalog.api.InventoryAvailability` về số lượng hàng. Ta **mock duy nhất collaborator công khai ngoài module**; repository của `orders` và event publisher vẫn chạy thật để có bằng chứng persistence/event. Không import implementation hay repository nội bộ của `catalog` chỉ để test dễ stub hơn.
+The `orders` module queries only `catalog.api.InventoryAvailability` for stock availability. We **mock solely that cross-module public collaborator**; `orders`'s repository and the event publisher remain real to yield persistence/event evidence. Never import `catalog`'s internal implementation or repository just to make stubbing easier.
 
-### 3.1. API của catalog và ràng buộc module
+### 3.1. catalog API and Module Constraints
 
 File `catalog/api/InventoryAvailability.java`:
 
@@ -158,7 +158,7 @@ File `orders/package-info.java`:
 package com.example.shop.orders;
 ~~~
 
-### 3.2. Repository thật, event và service transaction
+### 3.2. Real Repository, Event, and Transactional Service
 
 File `orders/internal/OrderEntity.java`:
 
@@ -291,11 +291,11 @@ public class OrderService {
 }
 ~~~
 
-Ví dụ cố ý chỉ có một outbound dependency để tập trung vào **lifecycle của mock `InventoryAvailability`**. Nếu hệ thống thật còn reservation/stock decrement, cần một contract giữa module bảo đảm consistency dưới concurrency; Boolean availability trong ví dụ **chưa** chứng minh giữ hàng atomic.
+The example intentionally keeps a single outbound dependency to focus on **the lifecycle of the `InventoryAvailability` mock**. If a real system also performs stock reservation/decrement, a cross-module contract ensuring consistency under concurrency is needed; boolean availability here **does not** prove atomic stock reservation.
 
-## 4. Hai JUnit scenarios: @MockitoBean reset AFTER thực hiện đúng việc
+## 4. Two JUnit Scenarios: @MockitoBean Reset AFTER Does the Right Job
 
-Đặt test dưới package `com.example.shop.orders` để `@ApplicationModuleTest` chọn module `orders`. Trong mode `STANDALONE`, implementation `catalog.internal.InventoryService` không được bootstrap; Spring Test cung cấp `InventoryAvailability` mock.
+Place the test under `com.example.shop.orders` so `@ApplicationModuleTest` selects the `orders` module. In `STANDALONE` mode, `catalog.internal.InventoryService` is not bootstrapped; Spring Test supplies the `InventoryAvailability` mock.
 
 ~~~java
 package com.example.shop.orders;
@@ -323,7 +323,7 @@ class OrderModuleMockLifecycleTests {
     @Autowired OrderService orders;
     @Autowired OrderRepository repository;
 
-    // AFTER cũng là default; ghi rõ để dễ thảo luận lifecycle.
+    // AFTER is also the default; stated explicitly to clarify lifecycle.
     @MockitoBean(reset = MockReset.AFTER)
     InventoryAvailability inventory;
 
@@ -355,7 +355,7 @@ class OrderModuleMockLifecycleTests {
         UUID orderId = UUID.randomUUID();
         UUID skuId = UUID.randomUUID();
 
-        // Không phụ thuộc stub true của test khác.
+        // Independent of the other test's true stub.
         when(inventory.isAvailable(skuId, 2)).thenReturn(false);
 
         assertThatThrownBy(() ->
@@ -371,38 +371,38 @@ class OrderModuleMockLifecycleTests {
 }
 ~~~
 
-**Không cần `@BeforeEach void resetIt() { reset(inventory); }`.** Spring Test quản lý reset của bean đã override theo `MockReset.AFTER`; mỗi test tự khai báo stubbing của mình. Thứ tự hai methods không quan trọng, cả hai dùng UUID riêng nên không cần database rỗng toàn cục để đúng.
+**No `@BeforeEach void resetIt() { reset(inventory); }` is needed.** Spring Test manages resetting the overridden bean via `MockReset.AFTER`; each test declares its own stubbing. Method order does not matter, and both use unique UUIDs so neither requires a globally empty database to pass.
 
-### Những việc cần quan sát chính xác
+### Exact Things to Observe
 
-| Điều | Bằng chứng trong test |
+| Fact | Evidence in test |
 | --- | --- |
-| Mock sau test A không giữ stubbing true/invocation sang test B. | Reset mode do Spring Test quản lý; B chủ động stub false và verify đúng lời gọi của chính B. |
-| Order thực được lưu khi đủ hàng. | Repository JPA thật `findById`. |
-| Order không được lưu khi thiếu hàng. | Repository JPA thật `existsById` trả false. |
-| Spring thực sự phát `OrderSubmitted`. | `PublishedEvents` với `orderId` riêng. |
-| Listener module khác đã hoàn tất hoặc broker đã nhận. | **Chưa được chứng minh** bởi hai tests trên. |
+| Mock after test A does not leak `true` stubbing/invocations into test B. | Reset mode managed by Spring Test; B explicitly stubs `false` and verifies its own call. |
+| Real order is saved when stock is sufficient. | Real JPA repository `findById`. |
+| Order is not saved when out of stock. | Real JPA repository `existsById` returns false. |
+| Spring actually publishes `OrderSubmitted`. | `PublishedEvents` with unique `orderId`. |
+| Other module listeners completed or broker received it. | **Not proven** by these two tests. |
 
-Test này cần Spring Modulith test support, datasource, schema `shop_orders` và transaction manager. **Không gắn `@Transactional` lên cả test class** nếu cần kết luận `OrderService.place` đã mở/commit transaction thật trước khi query; một outer test transaction rollback mặc định sẽ thay đổi ý nghĩa bằng chứng.
+This test needs Spring Modulith test support, a datasource, the `shop_orders` schema, and a transaction manager. **Do not put `@Transactional` on the entire test class** if you need to conclude `OrderService.place` opened and committed a real transaction before querying; a default-rollback outer test transaction changes the meaning of the evidence.
 
-### 4.1. Đừng tự xác minh reset bằng thứ tự JUnit cố định
+### 4.1. Never Verify Resets Using Fixed JUnit Ordering
 
-Không viết “test B pass vì test A chạy trước” hoặc dùng `@TestMethodOrder` để chia sẻ stubbing. Một suite đúng phải chạy xanh khi:
+Never write "test B passes because test A ran first" or use `@TestMethodOrder` to share stubbing. A sound suite must pass when:
 
-- Chỉ chạy riêng phương thức B.
-- Chạy cả lớp với thứ tự bất kỳ.
-- Chạy lại phương thức A nhiều lần.
+- Running method B alone.
+- Running the class in any order.
+- Re-running method A repeatedly.
 
-Nếu B cần A tạo dữ liệu, hãy tách thành một **workflow test** có setup/step rõ, không trá hình dependency giữa hai JUnit methods.
+If B needs A to create data, extract a single **workflow test** with explicit setup/steps instead of disguising dependencies between two JUnit methods.
 
-## 5. Nhiều bước trong cùng một method: clearInvocations() đúng lúc
+## 5. Multiple Steps Inside One Method: Timely clearInvocations()
 
-Giả sử cần kiểm tra hai lần đặt hàng **trong cùng một use case test** để chứng minh mỗi stimulus hỏi inventory đúng một lần. Vì cả hai steps nằm trong một `@Test`, reset tự động `AFTER` chỉ chạy **sau khi method kết thúc**.
+Suppose you must test two order placements **within a single use-case test** to prove each stimulus checks inventory once. Because both steps live in one `@Test`, automatic `AFTER` resets run **only after the method ends**.
 
-Nếu không clear, `verify(inventory).isAvailable(skuId, 1)` lần thứ hai sẽ thấy **hai invocations**, và Mockito báo `TooManyActualInvocations`. Khi cần một checkpoint chính thức, dùng `clearInvocations` — **giữ nguyên stub** để phần B tiếp tục dùng.
+Without clearing, the second `verify(inventory).isAvailable(skuId, 1)` sees **two invocations**, and Mockito throws `TooManyActualInvocations`. When you need a formal checkpoint, use `clearInvocations` — **preserving the stub** for part B to keep using.
 
 ~~~java
-// Thêm method này vào OrderModuleMockLifecycleTests.
+// Add this method to OrderModuleMockLifecycleTests.
 @Test
 void eachStimulusCallsInventoryOnceWithinOneTest(
         PublishedEvents events) {
@@ -420,12 +420,12 @@ void eachStimulusCallsInventoryOnceWithinOneTest(
             .matching(OrderSubmitted::orderId, firstOrderId))
             .hasSize(1);
 
-    // Mốc kiểm chứng A đã hoàn tất; chỉ dọn invocation history.
+    // Checkpoint after A is fully verified; clear only invocation history.
     org.mockito.Mockito.clearInvocations(inventory);
     org.mockito.Mockito.verifyNoInteractions(inventory);
 
     // ===== Scenario B =====
-    // Stub true từ A VẪN có hiệu lực.
+    // The true stub from A STILL applies.
     orders.place(secondOrderId, skuId, 1);
     verify(inventory).isAvailable(skuId, 1);
     assertThat(repository.existsById(secondOrderId)).isTrue();
@@ -435,96 +435,96 @@ void eachStimulusCallsInventoryOnceWithinOneTest(
 }
 ~~~
 
-Đây là phép kiểm chứng **riêng từng bước** của invocation contract, **không phải** hai test độc lập. Mock được clear một lần giữa A/B, nhưng **hai rows và hai events vẫn tồn tại**. Vì vậy mọi DB/event assertion lọc theo `orderId`, không viết `assertThat(repository.count()).isEqualTo(1)` hoặc `assertThat(events.ofType(OrderSubmitted.class)).hasSize(1)` ở cuối bước B.
+This checks the invocation contract **per step**, **not** as two independent tests. The mock was cleared once between A and B, yet **both rows and both events still exist**. Hence every DB/event assertion filters by `orderId`, never asserting `assertThat(repository.count()).isEqualTo(1)` or `assertThat(events.ofType(OrderSubmitted.class)).hasSize(1)` at the end of step B.
 
-### 5.1. Trường hợp *không cần* clearInvocations
+### 5.1. Cases Where clearInvocations Is *Unneeded*
 
-Nếu mục tiêu thực sự là “hai lần gọi `orders.place` thì hỏi stock hai lần”, hãy assert **tổng hai invocations**:
+If the real goal is "calling `orders.place` twice checks stock twice," assert the **total of two invocations**:
 
 ~~~java
 verify(inventory, org.mockito.Mockito.times(2))
         .isAvailable(skuId, 1);
 ~~~
 
-Khi mục tiêu có thể diễn đạt bằng một assertion tổng, `clearInvocations` chỉ tăng độ phức tạp và có thể che số lần gọi thừa **trước checkpoint**. Chỉ xóa history khi **hợp đồng cần đối chiếu từng phase** và phase A đã được kiểm chứng đầy đủ.
+When the goal fits a single total assertion, `clearInvocations` only adds noise and can hide extra calls **prior to the checkpoint**. Clear history only when **the contract requires per-phase accounting** and phase A has already been thoroughly verified.
 
-### 5.2. Sequential stubbing không bị tua ngược bởi clearInvocations
+### 5.2. Sequential Stubbing Is Not Rewound by clearInvocations
 
 ~~~java
 when(inventory.isAvailable(skuId, 1))
         .thenReturn(true, false);
 
-orders.place(firstOrderId, skuId, 1);  // Nhận true.
-clearInvocations(inventory);          // Xóa calls, KHÔNG rewind stub.
+orders.place(firstOrderId, skuId, 1);  // Receives true.
+clearInvocations(inventory);          // Clears calls, DOES NOT rewind stub.
 
 assertThatThrownBy(() ->
         orders.place(secondOrderId, skuId, 1))
-        .isInstanceOf(OutOfStockException.class); // Nhận false.
+        .isInstanceOf(OutOfStockException.class); // Receives false.
 ~~~
 
-Đây là **snippet độc lập** (cần `skuId`, IDs, imports và `@Test` như ví dụ trên), không thêm vào method đã stub `thenReturn(true)` mà không dọn setup. `clearInvocations` giữ cả *state của chuỗi câu trả lời*; khi cần hai quyết định tách biệt, có thể stub lại **có chủ đích** hoặc tách test thay vì trông đợi reset “tua lại” sequence.
+This is a **standalone snippet** (needing `skuId`, IDs, imports, and `@Test` as above); do not paste it into a method already stubbing `thenReturn(true)` without cleaning setup. `clearInvocations` preserves the *answer sequence state*; when two separate decisions are needed, **intentionally** restub or split tests instead of expecting a reset to "rewind" the sequence.
 
-## 6. Khi nào reset() giữa các bước làm test kết luận sai?
+## 6. When Does reset() Between Steps Lead a Test to Wrong Conclusions?
 
-Một lỗi thường xảy ra là chọn `reset(mock)` khi thực ra chỉ muốn xóa invocation history:
+A common mistake is choosing `reset(mock)` when you only wanted to clear invocation history:
 
 ~~~java
-// Snippet minh họa bên trong OrderModuleMockLifecycleTests.
+// Illustrative snippet inside OrderModuleMockLifecycleTests.
 UUID skuId = UUID.randomUUID();
 when(inventory.isAvailable(skuId, 1)).thenReturn(true);
 
 orders.place(UUID.randomUUID(), skuId, 1);
 verify(inventory).isAvailable(skuId, 1);
 
-// Reset xóa CẢ stubs và calls.
+// Reset wipes BOTH stubs and calls.
 org.mockito.Mockito.reset(inventory);
 
-// Trong Mockito, boolean chưa stub mặc định false:
-// service.place(...) sẽ ném OutOfStockException.
+// In Mockito, an unstubbed boolean defaults to false:
+// service.place(...) will throw OutOfStockException.
 assertThatThrownBy(() ->
         orders.place(UUID.randomUUID(), skuId, 1))
         .isInstanceOf(OutOfStockException.class);
 ~~~
 
-Đây là hệ quả của reset, **không phải bằng chứng** “scenario B có lỗi tồn kho”. Nếu bạn quên stub lại, test B có thể đi sai nhánh chỉ vì mock vừa bị xóa cấu hình. Với `clearInvocations(inventory)`, câu trả lời `true` được giữ; với `reset(inventory)`, phải viết lại:
+This is a side effect of resetting, **not proof** that "scenario B has a stock outage." If you forget to restub, test B can take the wrong branch solely because the mock's configuration was wiped. With `clearInvocations(inventory)`, the `true` answer stays; with `reset(inventory)`, you must rewrite:
 
 ~~~java
 org.mockito.Mockito.reset(inventory);
 when(inventory.isAvailable(skuId, 1)).thenReturn(true);
 ~~~
 
-Tuy nhiên, nếu mọi bước đều cần reset rồi cấu hình lại như test độc lập, **nên tách chúng thành nhiều `@Test`**. Test ít code dọn dẹp hơn, dễ chạy độc lập hơn và tránh bỏ qua lỗi chỉ xuất hiện do thứ tự phase.
+However, if every step needs resetting and reconfiguring like an independent test, **split them into separate `@Test` methods**. Tests need less cleanup boilerplate, run independently more easily, and avoid hiding bugs that appear only due to phase ordering.
 
-### 6.1. Chọn BEFORE, AFTER hay NONE?
+### 6.1. Choosing BEFORE, AFTER, or NONE?
 
-`@MockitoBean` cho phép cấu hình:
+`@MockitoBean` allows configuring:
 
 ~~~java
 @MockitoBean(reset = MockReset.AFTER)
 InventoryAvailability inventory;
 ~~~
 
-Đây là lựa chọn mặc định thông dụng: test method tự tạo stubs, xác nhận interactions, rồi Spring Test reset mock sau khi test method kết thúc. Nếu cần reset **trước mỗi test method** do chính sách lifecycle của suite:
+This is the common default: each test method sets up stubs, verifies interactions, and Spring Test resets the mock after the test method finishes. If your suite policy prefers resetting **before each test method**:
 
 ~~~java
 @MockitoBean(reset = MockReset.BEFORE)
 InventoryAvailability inventory;
 ~~~
 
-Hai snippets thể hiện **hai cấu hình thay thế**, không khai báo cả hai cho cùng một bean trong một test class. `BEFORE` không reset giữa các `Scenario.stimulate(...)` bên trong method.
+These two snippets show **alternative configurations**; never declare both on the same bean in one test class. `BEFORE` does not reset between `Scenario.stimulate(...)` calls inside one method.
 
-`MockReset.NONE` tắt auto-reset:
+`MockReset.NONE` disables auto-reset:
 
 ~~~java
 @MockitoBean(reset = MockReset.NONE)
 InventoryAvailability inventory;
 ~~~
 
-Chỉ nên dùng `NONE` khi bạn có **lý do cụ thể và test isolation riêng**; nếu ApplicationContext được cache, stubs và invocation history có thể tồn tại qua nhiều methods, tạo false positives hoặc `TooManyActualInvocations` tùy test ordering. Đặc biệt nguy hiểm khi một test `verifyNoInteractions` vô tình kế thừa lời gọi từ test trước.
+Use `NONE` only when you have a **specific reason and custom isolation**; if `ApplicationContext` is cached, stubs and invocation history can bleed across methods, producing false positives or `TooManyActualInvocations` depending on test order. It is especially dangerous when a test using `verifyNoInteractions` accidentally inherits calls from a prior test.
 
-### 6.2. @BeforeEach là nơi đúng hơn @BeforeAll cho stubbing
+### 6.2. @BeforeEach Beats @BeforeAll for Stubbing
 
-Với auto reset `AFTER`, hãy stub điều kiện cần ở **trong từng test** hoặc `@BeforeEach`:
+With auto reset `AFTER`, declare needed stubs **inside each test** or in `@BeforeEach`:
 
 ~~~java
 @BeforeEach
@@ -535,28 +535,28 @@ void prepareInventory() {
 }
 ~~~
 
-Đoạn này cần imports `BeforeEach`, `UUID`, `any`, `eq`, `when`. Chỉ nên dùng setup chung nếu **tất cả** tests thực sự cần stub ấy; các test “thiếu hàng” nên tự quyết định answer cho case cụ thể, không phụ thuộc một default ẩn. Nếu không cần setup chung, stubbing trong mỗi method như mục 4 dễ đọc hơn.
+This snippet needs imports for `BeforeEach`, `UUID`, `any`, `eq`, and `when`. Use shared setup only when **every** test genuinely needs that stub; "out-of-stock" tests should explicitly declare the answer for their own case rather than relying on a hidden default. When shared setup is unnecessary, per-method stubbing as in Section 4 is clearer.
 
-**Không đặt stubbing dùng cho nhiều tests một lần ở `@BeforeAll` rồi kỳ vọng nó còn nguyên**: reset sau test thứ nhất có thể xóa stub và làm test thứ hai chạy với default behavior. Kể cả khi dùng `@TestInstance(PER_CLASS)`, bean mock thuộc Spring context vẫn có lifecycle reset theo từng method, không theo thời gian sống của test instance.
+**Never place multi-test stubs once in `@BeforeAll` expecting them to survive**: resets after the first test can wipe the stub and leave the second test running on default behavior. Even with `@TestInstance(PER_CLASS)`, mock beans in the Spring context reset per test method, not per test-instance lifetime.
 
-### 6.3. Unit @Mock khác với @MockitoBean
+### 6.3. Unit @Mock vs. @MockitoBean
 
-`@ExtendWith(MockitoExtension.class)` cộng JUnit lifecycle mặc định `PER_METHOD` thường tạo bối cảnh mock mới cho từng method. Vì thế trong unit test thuần cũng **không cần** reset manual giữa các methods. Ngược lại, `@MockitoBean` là bean override trong **Spring Test ApplicationContext**, nơi context cache có thể giữ cùng bean instance được inject qua nhiều methods. Auto reset của framework giúp cô lập **Mockito state** mà không cần dựng lại toàn context.
+`@ExtendWith(MockitoExtension.class)` plus JUnit's default `PER_METHOD` lifecycle typically creates fresh mocks per method. Thus pure unit tests also **do not need** manual resets between methods. Conversely, `@MockitoBean` is a bean override in the **Spring Test `ApplicationContext`**, where context caching can reuse the same injected bean instance across methods. Framework auto-reset isolates **Mockito state** without rebuilding the entire context.
 
-### 6.4. Spy cũng reset lịch sử, không reset tác động thật
+### 6.4. Spies Also Reset History, Not Real Effects
 
-Nếu thay một service thật bằng:
+If you wrap a real service with:
 
 ~~~java
 @MockitoSpyBean(reset = MockReset.AFTER)
 AuditService auditService;
 ~~~
 
-thì spy có thể đã thực hiện **real JPA write, HTTP call hoặc cache mutation**. Reset của Mockito không hoàn tác các side effects ấy. Không dùng spy chỉ để “giữ logic thật nhưng xóa được trạng thái” trong khi cần database isolation; state persistence phải được dọn/đặt lại theo contract riêng.
+the spy may have executed **real JPA writes, HTTP calls, or cache mutations**. Mockito's reset does not undo those side effects. Never use a spy thinking "keep real logic yet reset state" when database isolation is needed; persistent state must be cleaned or reset via its own contract.
 
-## 7. Scenario và listener bất đồng bộ: đừng reset khi công việc còn đang chạy
+## 7. Scenario and Async Listeners: Never Reset While Work Is Still Running
 
-Spring Modulith có `Scenario` cho những luồng kiểm thử kích thích sự kiện rồi chờ một outcome. Tuy nhiên, **điểm kết thúc của một `Scenario` step không phải một lời gọi tự động tới Mockito.reset**. Đặc biệt với `@ApplicationModuleListener` hoặc `@Async`, một event có thể được phát trong transaction nguồn, rồi listener chạy trên thread khác **sau commit**.
+Spring Modulith provides `Scenario` for tests that trigger events and await an outcome. However, **the end of a `Scenario` step is not an automatic call to `Mockito.reset`**. Especially with `@ApplicationModuleListener` or `@Async`, an event can be published in the source transaction while the listener runs on another thread **after commit**.
 
 ~~~mermaid
 sequenceDiagram
@@ -569,27 +569,27 @@ sequenceDiagram
     Orders->>Pub: publish OrderSubmitted(A)
     Orders-->>Test: source transaction completes
     Pub-->>Worker: after-commit delivery (async)
-    Note over Test,Worker: Listener có thể chưa hoàn tất
-    Test-->>Mock: reset() quá sớm
-    Worker->>Mock: send(A) sau reset
-    Note over Mock,Test: Invocation rơi sang pha B hoặc bị kiểm tra sai
+    Note over Test,Worker: Listener may still be running
+    Test-->>Mock: reset() too early
+    Worker->>Mock: send(A) after reset
+    Note over Mock,Test: Invocation leaks into phase B or fails checks
 ~~~
 
-**Sai lầm:** Test A quan sát `PublishedEvents` có `OrderSubmitted(A)`, lập tức gọi `reset(notificationGateway)`, rồi bắt đầu B. `PublishedEvents` chứng minh producer đã phát event, **không chứng minh listener A đã xử lý xong**. Kết quả B có thể lẫn lời gọi trễ của A, hoặc stubbing của A bị xóa trước khi listener A dùng nó.
+**Mistake:** Test A observes `OrderSubmitted(A)` in `PublishedEvents`, immediately calls `reset(notificationGateway)`, and starts B. `PublishedEvents` proves the producer emitted the event, **not that listener A finished processing**. Phase B may then see late calls from A, or A's stubbing may be wiped before listener A uses it.
 
-### 7.1. Checkpoint đúng là *sau khi outcome A được quan sát*
+### 7.1. The Right Checkpoint Is *After Outcome A Is Observed*
 
-Trong một integration test nạp listener thật, nếu listener:
+In an integration test loading the real listener, if the listener:
 
-1. Nhận `OrderSubmitted(A)`.
-2. Gọi `NotificationGateway.send(A)` (mock tại outbound boundary).
-3. Ghi `NotificationReceipt(A)` trong transaction xử lý của nó.
+1. Receives `OrderSubmitted(A)`.
+2. Calls `NotificationGateway.send(A)` (mocked at the outbound boundary).
+3. Saves `NotificationReceipt(A)` in its own processing transaction.
 
-thì có thể chờ **row receipt đã được commit** và verify gateway trước khi dọn invocation history:
+you can wait for **the receipt row to commit** and verify the gateway before clearing invocation history:
 
 ~~~java
-// Snippet cho một integration test đã nạp listener thật,
-// notificationGateway là @MockitoBean, receipts là JPA thật.
+// Snippet for an integration test loading the real listener,
+// notificationGateway is @MockitoBean, receipts is real JPA.
 await().atMost(Duration.ofSeconds(10))
         .untilAsserted(() ->
                 assertThat(receipts.existsByOrderId(firstOrderId))
@@ -597,15 +597,15 @@ await().atMost(Duration.ofSeconds(10))
 
 verify(notificationGateway).send(firstOrderId);
 
-// Chỉ checkpoint khi callback A và side effect đã được xác nhận.
+// Checkpoint only after callback A and its side effect are confirmed.
 clearInvocations(notificationGateway);
 
-// Bây giờ mới kích thích scenario B với ID riêng.
+// Now stimulate scenario B with its own unique ID.
 ~~~
 
-Snippet này cần Awaitility, repository/fixture và một listener có thứ tự thực thi tương ứng; nó **không phải một test class độc lập**. Đặc biệt, sự kiện nhận có thể được xử lý lại vì retry: nếu cần kiểm chứng “không duplicate”, hãy assert idempotency/business state bền vững và publication completion, không dựa hoàn toàn vào reset mock.
+This snippet requires Awaitility, repositories/fixtures, and a listener with matching execution order; it is **not a standalone test class**. In particular, delivered events may be reprocessed on retry: to verify "no duplicates," assert durable idempotency/business state and publication completion rather than relying purely on mock resets.
 
-### 7.2. await verify(...) và await state là hai bằng chứng khác nhau
+### 7.2. await verify(...) and await State Are Two Different Proofs
 
 ~~~java
 await().atMost(Duration.ofSeconds(10))
@@ -614,58 +614,58 @@ await().atMost(Duration.ofSeconds(10))
                         .send(firstOrderId));
 ~~~
 
-Đoạn này chỉ chờ **invocation xảy ra**. Nếu listener còn phải ghi database/commit hoặc đánh dấu publication completed **sau lời gọi gateway**, test không được kết luận nó đã hoàn tất. Ưu tiên chờ **điều kiện outcome bền vững** khi đó mới là mục tiêu nghiệp vụ.
+This waits only for **the invocation to occur**. If the listener must still write/commit to a database or mark publication completed **after calling the gateway**, the test cannot conclude it finished. Prefer awaiting **durable outcome conditions** whenever that is the business goal.
 
-### 7.3. Tại sao reset AFTER test method cũng có thể không cứu được async test lỗi?
+### 7.3. Why Can Even Post-Method Reset AFTER Fail to Rescue Broken Async Tests?
 
-Spring Test auto reset chạy theo lifecycle test method, không đợi vô hạn các callbacks async chưa hoàn tất. Nếu test kết thúc ngay khi chỉ vừa publish event, listener có thể tiếp tục dùng cùng mock **sau ranh giới teardown**, làm test kế tiếp bị nhiễu. Cách sửa là **đợi listener A kết thúc ở đúng observable boundary**, quản lý executor/registry và fixture, không đổi reset mode sang `NONE` hoặc thêm `Thread.sleep` cố định.
+Spring Test's auto-reset runs with the test method lifecycle and does not wait indefinitely for unfinished async callbacks. If a test ends right after publishing an event, a listener can keep calling the same mock **after teardown**, polluting the next test. The fix is **awaiting listener A at the right observable boundary** and managing executors/registries and fixtures, not switching reset mode to `NONE` or adding fixed `Thread.sleep` calls.
 
-Nếu dùng `Scenario` API của Spring Modulith, hãy chọn phương thức chờ **event hoặc state** tương ứng với mục tiêu thực; chờ **event được phát** chưa chắc là chờ **listener xử lý xong**. Đối chiếu API `Scenario` với version Spring Modulith của dự án và không xem DSL stimulus là cơ chế isolation của Mockito.
+When using Spring Modulith's `Scenario` API, choose wait conditions for **events or state** matching the real objective; waiting for **an event to be emitted** does not guarantee **a listener finished processing it**. Check the `Scenario` API against your project's Spring Modulith version and never treat the stimulus DSL as a Mockito isolation mechanism.
 
-## 8. Spring context cache, parallel tests và các trạng thái không phải Mockito
+## 8. Spring Context Cache, Parallel Tests, and Non-Mockito State
 
-Một `@ApplicationModuleTest` có thể dùng **ApplicationContext được Spring Test cache** để chạy nhanh. Việc reset mock `AFTER` xử lý stubs/invocations theo methods, nhưng **không làm ApplicationContext mới, datasource mới hoặc thread pool mới**.
+An `@ApplicationModuleTest` can reuse a **Spring Test-cached `ApplicationContext`** for speed. Resetting mocks `AFTER` cleans stubs/invocations between methods, yet **does not create a fresh `ApplicationContext`, fresh datasource, or fresh thread pool**.
 
-### 8.1. Nguồn state, cách xử lý và dấu hiệu lỗi
+### 8.1. State Sources, Proper Handling, and Failure Signals
 
-| State | `reset(mock)` có xóa không? | Cách cô lập đúng |
+| State | Cleared by `reset(mock)`? | Proper isolation |
 | --- | --- | --- |
-| Stubbing `InventoryAvailability` | **Có.** | Auto-reset `AFTER` giữa JUnit methods; stub per test. |
-| Invocation count mock | **Có.** | `clearInvocations` khi cần checkpoint trong cùng method. |
-| Hàng `shop_orders` | **Không.** | UUID riêng, cleanup/migration fixtures, transaction isolation. |
-| `PublishedEvents` đã quan sát trong method | **Không.** | Lọc theo event/business ID; hiểu lifecycle collector. |
-| Publication incomplete trong registry | **Không.** | Registry store/transaction cleanup, test recovery đúng target. |
-| Cache, static fields, singleton mutable state | **Không.** | Reset state thật, dùng isolated context khi cần. |
-| Broker topic hoặc HTTP provider side effect | **Không.** | Test container/namespace/key riêng, provider sandbox và cleanup. |
-| `@Async` callback chưa xong | **Không.** | Chờ completion/outcome và kiểm soát executor. |
+| `InventoryAvailability` stubbing | **Yes.** | Auto-reset `AFTER` between JUnit methods; stub per test. |
+| Mock invocation counts | **Yes.** | `clearInvocations` when checkpointing within one method. |
+| `shop_orders` rows | **No.** | Unique UUIDs, fixture cleanup/migrations, transaction isolation. |
+| `PublishedEvents` observed in method | **No.** | Filter by event/business ID; understand collector lifecycle. |
+| Incomplete publications in registry | **No.** | Registry store/transaction cleanup, test recovery per target. |
+| Caches, static fields, singleton mutable state | **No.** | Reset real state; use isolated contexts when needed. |
+| Broker topics or HTTP provider side effects | **No.** | Isolated test containers/namespaces/keys, provider sandboxes, and cleanup. |
+| Unfinished `@Async` callbacks | **No.** | Await completion/outcomes and control executors. |
 
-`@DirtiesContext` có thể buộc Spring tạo context mới trong trường hợp cần tránh state khó khôi phục, nhưng **không nên dùng như giải pháp mặc định chỉ vì một mock có invocations cũ**: nó làm suite chậm và cũng không tự làm sạch database/broker bên ngoài context.
+`@DirtiesContext` can force Spring to build a fresh context when hard-to-reset state cannot be avoided, yet **should never be the default fix just because a mock holds stale invocations**: it slows the suite down and still does not clean external databases or brokers outside the context.
 
-### 8.2. JUnit @Nested, @RepeatedTest và @ParameterizedTest
+### 8.2. JUnit @Nested, @RepeatedTest, and @ParameterizedTest
 
-Với các test methods/invocations riêng, Spring Test lifecycle thường xử lý reset theo **từng lần thực thi test**. Tuy nhiên, `@Nested` có thể chia sẻ context; `@TestInstance(PER_CLASS)` giữ test instance; và `@RepeatedTest` không có nghĩa business state/database được dọn cho mỗi lần lặp. Vì vậy:
+Across separate test methods/invocations, Spring Test lifecycles typically reset **per test execution**. However, `@Nested` classes can share contexts; `@TestInstance(PER_CLASS)` retains the test instance; and `@RepeatedTest` does not clean business state/databases between repetitions. Therefore:
 
-- Stub ở mỗi invocation hoặc `@BeforeEach`.
-- Dùng ID dữ liệu riêng hoặc fixture cleanup có kiểm soát.
-- Không dựa vào test order.
-- Test kết quả theo ID của scenario, không theo `repository.count()` toàn DB.
+- Stub in each invocation or `@BeforeEach`.
+- Use unique data IDs or controlled fixture cleanup.
+- Never rely on test execution order.
+- Assert outcomes by scenario ID, never by global DB `repository.count()`.
 
-### 8.3. Chạy song song trên cùng mocked Spring bean
+### 8.3. Parallel Execution on the Same Mocked Spring Bean
 
-Hai test methods/classes có thể chia sẻ **cùng cached context và mock bean**. Nếu chúng chạy song song, một test đang gọi/verify mock trong khi test kia reset hoặc stub nó, dẫn đến race và kết quả không xác định. Mockito cũng không bảo đảm an toàn khi một thread reset mock **đồng thời** thread khác đang sử dụng nó.
+Two test methods or classes can share the **same cached context and mock bean**. If they run in parallel, one test can invoke/verify the mock while another resets or stubs it, causing races and nondeterministic results. Mockito also makes no thread-safety guarantee when one thread resets a mock **concurrently** while another thread uses it.
 
-Các lựa chọn phù hợp:
+Sound options:
 
-1. Không chạy song song những integration tests chia sẻ mock/context mutable.
-2. Tách test contexts hoặc profiles khi cần isolation mạnh; cân nhắc chi phí bootstrap.
-3. Với các workflow nhiều pha, dùng một test có checkpoint rõ ràng và **chờ async hoàn tất**.
-4. Nếu phải parallelize, thiết kế collaborators/fixtures theo scope riêng, không chỉnh stubs của một singleton mock chung.
+1. Do not run integration tests in parallel if they share mutable mocks/contexts.
+2. Separate test contexts or profiles when strong isolation is needed; weigh bootstrap cost.
+3. For multi-phase workflows, use one test with explicit checkpoints and **await async completion**.
+4. If you must parallelize, scope collaborators/fixtures separately rather than mutating stubs on a shared singleton mock.
 
-Annotation `@Execution(SAME_THREAD)` tại **một** lớp có thể giúp điều khiển tests trong lớp đó, nhưng không đủ bảo đảm mọi lớp khác dùng cùng context sẽ không chạy đồng thời. Chính sách test parallelism cần thống nhất ở suite/CI.
+`@Execution(SAME_THREAD)` on **one** class helps serialize tests inside that class, yet does not stop other classes sharing the same context from running concurrently. Parallelism policies must be aligned at the suite/CI level.
 
-### 8.4. Mock khác object được inject vào service
+### 8.4. A Mock Different from the Object Injected Into the Service
 
-Nếu bạn tự tạo:
+If you manually create:
 
 ~~~java
 InventoryAvailability local =
@@ -673,66 +673,66 @@ InventoryAvailability local =
 org.mockito.Mockito.reset(local);
 ~~~
 
-thì chỉ `local` bị reset. Nếu `OrderService` inject bean `@MockitoBean InventoryAvailability inventory` từ Spring context, `local` **không phải đối tượng mà service đang gọi**. Reset/verify nhầm một mock khác sẽ cho bằng chứng sai. Dùng đúng field được Spring Test inject vào SUT hoặc vào test, không tạo thêm mock cùng type không kết nối với SUT.
+only `local` is reset. If `OrderService` injects the `@MockitoBean InventoryAvailability inventory` from the Spring context, `local` **is not the object the service calls**. Resetting or verifying the wrong mock yields false evidence. Use the exact field injected by Spring Test into the SUT or test, without creating disconnected duplicate mocks of the same type.
 
-## 9. Chẩn đoán test nhiễu: phân biệt rò stubbing, rò invocation và rò business state
+## 9. Diagnosing Flaky Tests: Separating Stub Leaks, Invocation Leaks, and Business State Leaks
 
-Một lỗi chỉ xuất hiện khi chạy **cả lớp**, nhưng biến mất khi chạy **một test**, chưa chắc do Mockito reset sai. Hãy xác định bằng chứng đang bị nhiễu ở lớp nào:
+A failure that appears only when running the **whole class**, yet vanishes when running **one test**, is not automatically a Mockito reset bug. Identify which layer is leaking:
 
-| Triệu chứng | Khả năng cần kiểm tra | Xác minh và sửa đúng tầng |
+| Symptom | What to inspect | Layer-appropriate verification & fix |
 | --- | --- | --- |
-| `TooManyActualInvocations` ở step B trong **cùng method**. | Invocation A còn trong mock. | Assert A trước; nếu cần kiểm tra riêng B thì `clearInvocations` sau checkpoint. |
-| Step B bị từ chối dù A đã stub `true`. | Có `reset(mock)` giữa steps, mất stubbing. | Thay bằng `clearInvocations` hoặc stub B rõ ràng. |
-| Test method B nhận stub từ method A. | Có `MockReset.NONE`, stubbing ngoài per-test setup hoặc reset listener không chạy. | Dùng `MockReset.AFTER`, stub trong từng method, kiểm tra test integration setup. |
-| B fail chỉ khi chạy song song. | Một test khác stub/reset cùng cached mock. | Cô lập contexts/disable parallel cho tests chia sẻ mock. |
-| Mock đã reset nhưng `repository.count()` vẫn lớn. | Database không được dọn. | Fixture/cleanup transaction, ID riêng; không gọi thêm `Mockito.reset`. |
-| `PublishedEvents` vẫn có hai event sau `clearInvocations`. | Event collector không phải mock inventory. | Lọc `matching(OrderSubmitted::orderId, id)`; xác định scope của collector. |
-| Invocation xuất hiện *sau* test A khi B đang chạy. | Async listener xử lý muộn. | Chờ outcome A hoàn tất; kiểm tra registry/retry, không reset đang chạy. |
-| `verify` không thấy lời gọi, dù service đã chạy. | Verify nhầm mock tự tạo, qualifier/bean override khác, hoặc gọi ngoài module. | Kiểm tra object Spring inject; không tự tạo mock thay thế trong test. |
-| `reset(spy)` xong DB vẫn có audit row. | Spy đã chạy real method. | Dọn dữ liệu thật; bỏ spy khi không cần quan sát invocations. |
-| Sau `@DirtiesContext` test vẫn còn bản ghi trùng. | Database/container vẫn được tái sử dụng. | Cleanup DB theo schema/tenant; dựng lại context không xóa DB. |
+| `TooManyActualInvocations` in step B inside the **same method**. | Invocation A remains on the mock. | Assert A first; if counting B separately, call `clearInvocations` after checkpoint. |
+| Step B rejected even though A stubbed `true`. | `reset(mock)` ran between steps, wiping stubbing. | Replace with `clearInvocations` or restub B explicitly. |
+| Test method B inherits stub from method A. | `MockReset.NONE`, stubbing outside per-test setup, or reset listener missing. | Use `MockReset.AFTER`, stub per method, check test integration setup. |
+| B fails only under parallel execution. | Another test stubs/resets the same cached mock. | Isolate contexts or disable parallelism for mock-sharing tests. |
+| Mock was reset yet `repository.count()` keeps growing. | Database was not cleaned. | Fixture/transaction cleanup, unique IDs; do not call extra `Mockito.reset`. |
+| `PublishedEvents` still shows two events after `clearInvocations`. | Event collector is not the inventory mock. | Filter with `matching(OrderSubmitted::orderId, id)`; understand collector scope. |
+| Invocation appears *after* test A while B is running. | Late async listener execution. | Await outcome A completely; check registry/retries instead of resetting mid-flight. |
+| `verify` sees zero calls even though service ran. | Verifying a disconnected manual mock, different qualifier/bean override, or cross-module issue. | Inspect the actual Spring-injected object; avoid duplicate manual mocks. |
+| After `reset(spy)` DB still contains audit row. | Spy ran the real method. | Clean real data; remove spy if invocation tracking is unneeded. |
+| After `@DirtiesContext` duplicate records still remain. | Database/container is still reused. | Clean DB per schema/tenant; rebuilding context does not wipe the DB. |
 
-### 9.1. Quy trình debug tối thiểu có thứ tự
+### 9.1. Minimal Ordered Debugging Process
 
-1. **Khoanh vùng:** lỗi chỉ xảy ra trong một method nhiều bước, giữa hai JUnit methods, giữa hai lớp hay chỉ khi parallel?
-2. **Kiểm tra kiểu mock:** `@Mock` của MockitoExtension, `@MockitoBean`/Boot `@MockBean`, hay spy? Mock có thật sự là bean đang được SUT dùng?
-3. **Đọc reset mode:** mặc định `AFTER`, hay đã bị đổi thành `NONE`? Test dùng `@BeforeAll` hay setup static chia sẻ?
-4. **Đếm lời gọi trước/sau checkpoint:** assertion A thực sự chạy trước `clearInvocations` chưa? Có callback A nào chưa hoàn tất không?
-5. **Kiểm tra stubbing:** `reset` đã xóa cấu hình chưa? Sequential `thenReturn` đang ở phần tử nào?
-6. **Xem state ngoài mock:** query DB bằng business ID; kiểm tra event/registry/queue/cache thay vì reset Mockito lặp lại.
-7. **Kiểm tra isolation:** unique IDs, cleanup đúng schema, Spring context cache và parallel execution.
-8. **Kiểm tra module boundary:** `ApplicationModules.verify()` nếu mock được tạo chỉ để bù cho việc gọi vào package nội bộ module khác.
+1. **Scope it:** does the error occur within one multi-step method, between two JUnit methods, between two classes, or only in parallel?
+2. **Check mock type:** `MockitoExtension` `@Mock`, `@MockitoBean`/Boot `@MockBean`, or spy? Is the mock really the bean used by the SUT?
+3. **Check reset mode:** default `AFTER`, or changed to `NONE`? Does the test use `@BeforeAll` or shared static setup?
+4. **Check call counts before/after checkpoints:** did assertion A actually run before `clearInvocations`? Are any callbacks from A still unfinished?
+5. **Inspect stubbing:** did `reset` wipe config? Which element is a sequential `thenReturn` on?
+6. **Inspect non-mock state:** query DB by business ID; inspect events/registry/queues/caches instead of repeatedly resetting Mockito.
+7. **Check isolation:** unique IDs, schema cleanup, Spring context caching, and parallel execution.
+8. **Check module boundaries:** run `ApplicationModules.verify()` if a mock was created merely to patch over calling another module's internal package.
 
-### 9.2. Khi cần chứng minh reset tự động của chính test setup
+### 9.2. When You Need to Prove Auto-Reset in the Test Setup Itself
 
-Nếu một suite nghi ngờ auto reset không chạy, có thể tạo một **bài test chẩn đoán tạm thời** bằng mock do Spring quản lý:
+If a suite suspects auto-reset is not firing, you can write a **temporary diagnostic test** using the Spring-managed mock:
 
 ~~~java
 @Test
 void diagnosticStartsWithNoInventoryInteractions() {
-    // Chỉ dùng khi context startup/fixtures không gọi inventory.
+    // Use only when context startup/fixtures do not call inventory.
     org.mockito.Mockito.verifyNoInteractions(inventory);
 }
 ~~~
 
-Test này chỉ có ý nghĩa khi nó **không phụ thuộc test nào đã chạy trước**, và context initialization không cố ý gọi inventory. Đừng giữ một test chỉ xanh khi phương thức khác chạy trước/không chạy trước. Một giải pháp ổn định hơn là xác lập đúng reset mode, per-test stubbing và đảm bảo async outcome hoàn tất.
+This test is meaningful only when it **does not depend on any prior test**, and context initialization does not intentionally call `inventory`. Never keep a test that passes only when another method runs or does not run before it. A more durable solution is establishing the right reset mode, per-test stubbing, and awaiting async outcomes to completion.
 
-## 10. Quality gate, bài tập và checklist cho reset theo scenario
+## 10. Quality Gates, Exercise, and Checklist for Scenario Resets
 
-### 10.1. Ma trận kiểm thử có trọng tâm
+### 10.1. Focused Test Matrix
 
-| Quality gate | Cần giữ chắc | Test phù hợp |
+| Quality gate | What to guarantee | Appropriate test |
 | --- | --- | --- |
-| **Unit mock lifecycle** | `clearInvocations` giữ stubs; `reset` xóa cả hai. | JUnit + Mockito test ở mục 2. |
-| **Per-method isolation** | Stubbing của method A không ảnh hưởng B. | `@ApplicationModuleTest` với `MockReset.AFTER`, stub riêng từng method. |
-| **Within-method checkpoint** | Verify A rồi mới clear; B được đếm riêng. | Test hai stimuli ở mục 5. |
-| **Correct negative path** | Mock `false` không làm lưu order/phát `OrderSubmitted`. | DB thật + `PublishedEvents`, lọc `orderId`. |
-| **Async completion** | Không reset khi listener A còn xử lý. | `Scenario`/Awaitility với business side effect hoặc registry state. |
-| **Context/parallel isolation** | Không có reset/stub race giữa tests chia sẻ context. | Test suite policy, cấu hình parallelism và context fixtures. |
-| **Persistent state isolation** | Reset mock không bị dùng thay cleanup database/broker. | JPA/integration fixtures, state assertions theo ID. |
-| **Architecture** | `orders` chỉ phụ thuộc `catalog :: api`. | `ApplicationModules.of(ShopApplication.class).verify()`. |
+| **Unit mock lifecycle** | `clearInvocations` keeps stubs; `reset` clears both. | JUnit + Mockito test in Section 2. |
+| **Per-method isolation** | Method A's stubbing never affects B. | `@ApplicationModuleTest` with `MockReset.AFTER`, per-method stubs. |
+| **Within-method checkpoint** | Verify A before clearing; count B separately. | Two-stimulus test in Section 5. |
+| **Correct negative path** | Mock `false` saves no order and emits no `OrderSubmitted`. | Real DB + `PublishedEvents`, filtered by `orderId`. |
+| **Async completion** | Never reset while listener A is still running. | `Scenario`/Awaitility with business side effects or registry state. |
+| **Context/parallel isolation** | No reset/stub races across context-sharing tests. | Test suite policy, parallelism config, and context fixtures. |
+| **Persistent state isolation** | Mock resets are never used as DB/broker cleanup. | JPA/integration fixtures, ID-scoped state assertions. |
+| **Architecture** | `orders` depends only on `catalog :: api`. | `ApplicationModules.of(ShopApplication.class).verify()`. |
 
-Architecture gate chạy độc lập:
+Independent architecture gate:
 
 ~~~java
 package com.example.shop;
@@ -749,11 +749,11 @@ class ModuleArchitectureTests {
 }
 ~~~
 
-Test architecture xác minh các quy tắc module dependency, public/named interface và cycle theo Spring Modulith; nó **không reset Mockito** hoặc kiểm chứng transaction/event processing. Quality gates bổ sung cho nhau, không thay thế nhau.
+The architecture test verifies module dependency rules, public/named interfaces, and cycles under Spring Modulith; it **does not reset Mockito** or test transactions/event processing. Quality gates complement rather than replace one another.
 
-### 10.2. Bài tập: sửa suite chỉ chạy xanh khi chạy riêng
+### 10.2. Exercise: Fixing a Suite That Passes Only in Isolation
 
-Một team có class test sau:
+A team has the following test class:
 
 ~~~java
 @ApplicationModuleTest
@@ -776,61 +776,61 @@ class FragileOrderTests {
 
     @Test
     void secondScenario() {
-        // Không stub cho SKU được dùng tại đây.
+        // No stub for the SKU used here.
         orders.place(UUID.randomUUID(),
                 UUID.randomUUID(), 1);
     }
 }
 ~~~
 
-Đoạn này là **tình huống cố ý có lỗi**, cần imports từ các phần trước. Câu hỏi:
+This is an **intentionally buggy scenario** requiring imports from earlier sections. Questions:
 
-1. Vì sao `MockReset.NONE` có thể làm invocation/stubbing từ một method ảnh hưởng method khác qua Spring cached context?
-2. Vì sao `secondScenario` không thể mặc nhiên giả định tồn kho có sẵn?
-3. Nếu thêm `reset(inventory)` ở đầu mọi method, test đã có bằng chứng database/event và async isolation chưa?
-4. Muốn B dùng một stub `true` riêng, nên thay đổi test thế nào mà không phụ thuộc thứ tự A/B?
-5. Nếu A và B là hai pha trong **cùng một test**, nên dùng `clearInvocations` ở điểm nào?
-6. Nếu A phát event tới một `@ApplicationModuleListener` async và listener dùng mock gateway, khi nào được bắt đầu B?
+1. Why can `MockReset.NONE` let invocations/stubbing from one method leak into another through a Spring-cached context?
+2. Why can't `secondScenario` assume stock is available by default?
+3. If you add `reset(inventory)` at the start of every method, does the test now have database/event and async isolation?
+4. To give B its own `true` stub without depending on A/B order, how should the test change?
+5. If A and B are two phases inside **one test**, where should `clearInvocations` be placed?
+6. If A emits an event to an async `@ApplicationModuleListener` that uses a mock gateway, when may phase B begin?
 
-**Đáp án và cách sửa:**
+**Answers and Fixes:**
 
-1. Với `NONE`, Spring Test không auto-reset; cached mock có thể giữ stubs/invocations. Chuyển về `@MockitoBean(reset = MockReset.AFTER)` mặc định, trừ khi có lý do và quản lý isolation đặc biệt.
-2. Mockito trả default `false` cho boolean chưa stub; method B có thể ném `OutOfStockException`. Điều này phản ánh setup thiếu, không nhất thiết phản ánh business defect.
-3. Chưa. Mockito reset chỉ xóa state của mock; rows, event collector, registry và async tasks là state khác.
-4. B tạo `skuId` cụ thể, `when(inventory.isAvailable(skuId, 1)).thenReturn(true)`, rồi assert row/event theo `orderId` của B; hai tests tự chứa.
-5. Verify đầy đủ behavior A, bảo đảm mọi async work cần thiết của A đã hoàn tất, **rồi** `clearInvocations` nếu mục tiêu là đếm riêng B và muốn giữ stub. Nếu mục tiêu đếm tổng, không clear mà verify `times(2)`.
-6. Chỉ sau khi có bằng chứng phù hợp cho A — ví dụ một state bền vững đã commit hoặc outcome được `Scenario` chờ đúng cách. `PublishedEvents` thấy event producer chưa đủ chứng minh receiver hoàn tất.
+1. With `NONE`, Spring Test skips auto-reset; the cached mock retains stubs/invocations. Switch back to default `@MockitoBean(reset = MockReset.AFTER)` unless you have a specific reason and dedicated isolation.
+2. Mockito returns `false` by default for unstubbed booleans; method B may throw `OutOfStockException`. That reflects missing setup, not necessarily a business defect.
+3. No. Mockito reset clears only mock state; DB rows, event collectors, registry records, and async tasks are separate state.
+4. B creates its own `skuId`, stubs `when(inventory.isAvailable(skuId, 1)).thenReturn(true)`, and asserts rows/events by B's `orderId`; both tests become self-contained.
+5. Verify A's behavior completely, ensure all necessary async work from A has finished, **then** call `clearInvocations` if the goal is counting B separately while keeping stubs. If counting totals, do not clear — verify `times(2)`.
+6. Only after observing adequate evidence for A — such as committed durable state or an outcome properly awaited with `Scenario`. Producer `PublishedEvents` seeing the event is not enough to prove the receiver finished.
 
-### 10.3. Checklist trước khi merge
+### 10.3. Checklist Before Merging
 
-- [ ] Đã chỉ rõ “scenario” là **một JUnit method** hay **một pha trong cùng method**.
-- [ ] `@MockitoBean` dùng reset mode phù hợp; ưu tiên `AFTER` mặc định.
-- [ ] Không đặt stubbing dùng xuyên tests ở `@BeforeAll` rồi trông chờ nó tồn tại sau reset.
-- [ ] Mỗi test tự quyết định input/stub và không phụ thuộc test order.
-- [ ] Nếu chỉ muốn làm rỗng invocation history, dùng `clearInvocations`, không `reset`.
-- [ ] Nếu `reset` được dùng có chủ đích, đã stub lại toàn bộ behavior cần thiết.
-- [ ] Nếu dùng sequential `thenReturn`, hiểu `clearInvocations` không quay lại answer đầu.
-- [ ] Nếu clear giữa pha A/B, đã verify A trước khi clear để không che lỗi của A.
-- [ ] Mock được verify/reset chính là bean đang inject vào SUT, không phải mock local khác.
-- [ ] `@ApplicationModuleTest` chỉ mock public collaborator ngoài module; repository và publisher thật khi cần bằng chứng DB/event.
-- [ ] Assertions về event và row được lọc theo business ID, không nhầm reset mock với cleanup.
-- [ ] Với listener async, test chờ **outcome A** trước khi clear/reset hoặc kết thúc test.
-- [ ] Không dùng `Thread.sleep` cố định để chữa race; dùng `Scenario`/Awaitility với condition.
-- [ ] Context cache và parallel test policy không cho các methods/classes reset cùng mock đồng thời.
-- [ ] Không dùng `@DirtiesContext` như cách mặc định chỉ để dọn mock history.
-- [ ] Nếu spy chạy real side effect, dữ liệu/caches được cô lập bằng cơ chế riêng.
-- [ ] Có `ApplicationModules.verify()` và quality gates cho transaction/event khi tính đúng đắn cần chúng.
+- [ ] Clarified whether "scenario" means **a JUnit method** or **a phase within the same method**.
+- [ ] `@MockitoBean` uses an appropriate reset mode; prefer default `AFTER`.
+- [ ] Never put cross-test stubs in `@BeforeAll` expecting them to survive resets.
+- [ ] Each test defines its own inputs/stubs and never relies on test order.
+- [ ] When only clearing invocation history, use `clearInvocations`, not `reset`.
+- [ ] When `reset` is used intentionally, restub all necessary behavior afterward.
+- [ ] When using sequential `thenReturn`, understand `clearInvocations` does not rewind to the first answer.
+- [ ] When clearing between phases A and B, verify A before clearing so bugs in A are never masked.
+- [ ] The verified/reset mock is the exact bean injected into the SUT, not a separate local mock.
+- [ ] `@ApplicationModuleTest` mocks only cross-module public collaborators; repositories and publishers stay real when DB/event evidence is needed.
+- [ ] Event and row assertions filter by business ID; never confuse mock resets with cleanup.
+- [ ] With async listeners, await **outcome A** before clearing/resetting or finishing the test.
+- [ ] Never use fixed `Thread.sleep` to mask races; use `Scenario`/Awaitility with conditions.
+- [ ] Context caching and parallel test policies prevent methods/classes from resetting the same mock concurrently.
+- [ ] Never use `@DirtiesContext` as a default shortcut merely to wipe mock history.
+- [ ] If a spy triggers real side effects, isolate data/caches via separate mechanisms.
+- [ ] Run `ApplicationModules.verify()` and quality gates for transactions/events whenever correctness depends on them.
 
-**Kết luận:** Để reset mock giữa các scenario, hãy **chọn đúng ranh giới**. Hai phương thức JUnit với `@MockitoBean` thường đã được Spring Test reset tự động theo `MockReset.AFTER`; không cần gọi `Mockito.reset` thủ công. Hai pha trong cùng một method chỉ nên dùng `clearInvocations` sau khi pha trước đã được xác minh đầy đủ, vì nó giữ stubbing; `reset` xóa cả stubbing và dễ tạo nhánh nghiệp vụ giả. Trong Spring Modulith, lifecycle của mock phải được đặt cạnh transaction, `PublishedEvents`, listener async, registry và state database: **không một API reset Mockito nào thay thế kiểm chứng và cô lập state thật**.
+**Conclusion:** To reset mocks cleanly between scenarios, **choose the right boundary**. Separate JUnit methods using `@MockitoBean` are already reset automatically by Spring Test under `MockReset.AFTER`; manual `Mockito.reset` is unnecessary. Two phases inside a single method should use `clearInvocations` only after the prior phase is fully verified, because it keeps stubbings intact; `reset` wipes stubbings too and easily triggers unintended branches. In Spring Modulith, mock lifecycles must sit alongside transactions, `PublishedEvents`, async listeners, the registry, and database state: **no Mockito reset API substitutes for real state verification and isolation**.
 
-### Tài liệu tham khảo
+### References
 
-- [Spring Framework — @MockitoBean và @MockitoSpyBean](https://docs.spring.io/spring-framework/reference/testing/annotations/integration-spring/annotation-mockitobean.html): bean override, reset modes và Spring Test integration.
-- [Spring Framework — TestContext Framework, context caching](https://docs.spring.io/spring-framework/reference/testing/testcontext-framework/ctx-management/caching.html): dùng lại ApplicationContext và yêu cầu isolation.
+- [Spring Framework — @MockitoBean and @MockitoSpyBean](https://docs.spring.io/spring-framework/reference/testing/annotations/integration-spring/annotation-mockitobean.html): bean overrides, reset modes, and Spring Test integration.
+- [Spring Framework — TestContext Framework, context caching](https://docs.spring.io/spring-framework/reference/testing/testcontext-framework/ctx-management/caching.html): reusing `ApplicationContext` and isolation requirements.
 - [Spring Modulith — Integration Testing Application Modules](https://docs.spring.io/spring-modulith/reference/testing.html): `@ApplicationModuleTest`, `PublishedEvents`, `Scenario`.
-- [Spring Modulith — Working with Application Events](https://docs.spring.io/spring-modulith/reference/events.html): transactional/async module listeners và publication lifecycle.
-- [Spring Modulith — Verifying Application Module Structure](https://docs.spring.io/spring-modulith/reference/verification.html): named interface và `ApplicationModules.verify()`.
-- [Mockito API](https://javadoc.io/doc/org.mockito/mockito-core/latest/org.mockito/Mockito.html): `reset`, `clearInvocations`, stubbing và verification.
-- [JUnit 5 — Test Instance Lifecycle](https://junit.org/junit5/docs/current/user-guide/#writing-tests-test-instance-lifecycle): `PER_METHOD` và `PER_CLASS`.
+- [Spring Modulith — Working with Application Events](https://docs.spring.io/spring-modulith/reference/events.html): transactional/async module listeners and publication lifecycle.
+- [Spring Modulith — Verifying Application Module Structure](https://docs.spring.io/spring-modulith/reference/verification.html): named interfaces and `ApplicationModules.verify()`.
+- [Mockito API](https://javadoc.io/doc/org.mockito/mockito-core/latest/org.mockito/Mockito.html): `reset`, `clearInvocations`, stubbing, and verification.
+- [JUnit 5 — Test Instance Lifecycle](https://junit.org/junit5/docs/current/user-guide/#writing-tests-test-instance-lifecycle): `PER_METHOD` and `PER_CLASS`.
 
-> Ghi chú tương thích: ví dụ giả định Spring Framework 6.2+, Spring Modulith test support, Spring Boot/JPA, Mockito và JUnit 5 với cấu hình schema/transaction phù hợp; phiên bản cũ có thể sử dụng Boot `@MockBean` và `MockReset` ở package khác. Những snippets trong một lớp cần imports và fixtures tương ứng. Đây là bước STEP_4 biên soạn kiến thức, **chưa chạy Gradle hoặc Content QA chuyên môn**.
+> Compatibility note: examples assume Spring Framework 6.2+, Spring Modulith test support, Spring Boot/JPA, Mockito, and JUnit 5 with appropriate schema/transaction configuration; older versions may use Boot's `@MockBean` and `MockReset` in a different package. Snippets within a class require matching imports and fixtures. This is STEP_4 knowledge authoring; **Gradle execution and specialist Content QA have not yet been run**.

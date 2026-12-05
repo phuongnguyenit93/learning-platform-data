@@ -1,27 +1,27 @@
-# Kiểm thử đăng nhập, truy cập được bảo vệ và đăng xuất trên nhiều nút
+# Testing Login, Protected Access, and Logout Across Multiple Nodes
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Khi ứng dụng Spring Session chạy trên nhiều instance, người dùng có thể đăng nhập ở nút A, gửi request tiếp theo đến nút B rồi đăng xuất ở nút C. Nếu các nút cùng dùng một kho session chia sẻ như Redis hoặc JDBC, trạng thái xác thực phải được khôi phục nhất quán ở mọi nút.
+When a Spring Session application runs across multiple instances, a user can log in on node A, send the next request to node B, and then log out on node C. If the nodes share a common session store such as Redis or JDBC, authentication state must be restored consistently on every node.
 
-Một bài kiểm thử chỉ chạy trên một instance không chứng minh được điều đó. Cần kiểm tra luồng đăng nhập, truy cập tài nguyên được bảo vệ, đổi Session ID sau xác thực, logout và việc ID cũ mất hiệu lực khi request được chuyển giữa các nút.
+A test running on only a single instance cannot prove this. You must verify the login flow, access to protected resources, Session ID rotation after authentication, logout, and invalidation of the old ID when requests are routed between nodes.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích quan hệ giữa Spring Security, HttpSession và Spring Session repository.
-- Thiết kế kiểm thử đăng nhập ở nút A và truy cập được bảo vệ ở nút B.
-- Xác minh SecurityContext được lưu và khôi phục qua Redis hoặc JDBC.
-- Kiểm thử Session ID sau authentication và hành vi session fixation protection.
-- Đăng xuất ở một nút rồi xác minh phiên bị vô hiệu hóa trên nút khác.
-- Phân biệt kiểm thử MockMvc trong một application context với kiểm thử nhiều instance thực tế.
-- Xử lý CSRF token, cookie, redirect và response theo cấu hình bảo mật.
-- Phát hiện lỗi do namespace, serializer, filter order, DataSource hoặc repository không đồng nhất.
+- Explain the relationship between Spring Security, `HttpSession`, and the Spring Session repository.
+- Design a test that logs in on node A and accesses a protected endpoint on node B.
+- Verify `SecurityContext` is saved and restored via Redis or JDBC.
+- Test the Session ID after authentication and session fixation protection behavior.
+- Log out on one node and verify the session is invalidated on another node.
+- Distinguish `MockMvc` tests within a single application context from real multi-instance tests.
+- Handle CSRF tokens, cookies, redirects, and responses per security configuration.
+- Detect errors caused by mismatched namespaces, serializers, filter orders, `DataSource`s, or repositories.
 
-## 1. Vì sao phải kiểm thử qua nhiều nút?
+## 1. Why Test Across Multiple Nodes?
 
-Trong kiến trúc nhiều instance, load balancer phân phối request đến một trong các ứng dụng đang chạy. Session không thể chỉ nằm trong bộ nhớ cục bộ của một JVM nếu request tiếp theo có thể đến instance khác.
+In a multi-instance architecture, a load balancer distributes requests to one of the running applications. A session cannot live only in one JVM's local memory if the next request might land on another instance.
 
-Ví dụ người dùng đăng nhập ở A rồi được chuyển đến B:
+Example where a user logs in on A and is routed to B:
 
 ~~~text
                 Load balancer
@@ -36,72 +36,72 @@ Ví dụ người dùng đăng nhập ở A rồi được chuyển đến B:
                  Redis / JDBC
 ~~~
 
-Nếu session được lưu đúng cách:
+If the session is stored properly:
 
-1. Request đăng nhập đến A.
-2. Spring Security xác thực thông tin người dùng.
-3. Session fixation protection đổi Session ID nếu cần.
-4. Spring Session ghi trạng thái phiên và SecurityContext vào repository dùng chung.
-5. Response trả cookie hoặc định danh mới cho client.
-6. Request tiếp theo mang định danh đó đến B.
-7. B đọc session từ repository và khôi phục trạng thái xác thực.
-8. Khi logout tại B, repository xóa hoặc vô hiệu hóa session.
-9. Request sau đó gửi ID cũ đến A cũng không còn được xác thực.
+1. The login request arrives at A.
+2. Spring Security verifies the user's credentials.
+3. Session fixation protection rotates the Session ID if required.
+4. Spring Session writes session state and `SecurityContext` to the shared repository.
+5. The response returns the new cookie or identifier to the client.
+6. The next request carries that identifier to B.
+7. B reads the session from the repository and restores authentication state.
+8. Upon logout on B, the repository deletes or invalidates the session.
+9. Subsequent requests sending the old ID to A are no longer authenticated.
 
-Nếu ứng dụng chỉ dùng session trong bộ nhớ, A có thể xác thực thành công nhưng B không biết người dùng đã đăng nhập. Đây là lỗi thường gặp khi chuyển từ một instance sang nhiều instance mà chưa cấu hình Spring Session đúng.
+If the application only uses in-memory sessions, A can authenticate successfully while B has no idea the user logged in. This is a common error when scaling from one instance to multiple instances without configuring Spring Session properly.
 
-### Ba hành vi cần chứng minh
+### Three Behaviors to Prove
 
-| Hành vi | Bằng chứng cần có |
+| Behavior | Required Evidence |
 |---|---|
-| Đăng nhập | Authentication thành công và response mang định danh phiên hiện hành |
-| Truy cập được bảo vệ | Một nút khác khôi phục SecurityContext và cho phép truy cập |
-| Đăng xuất | Sau khi logout tại một nút, mọi nút dùng chung repository đều từ chối phiên cũ |
+| Login | Authentication succeeds and the response carries the current session identifier |
+| Protected access | Another node restores SecurityContext and permits access |
+| Logout | After logging out on one node, every node sharing the repository rejects the old session |
 
-Kiểm thử phải xác minh trạng thái phía server, không chỉ kiểm tra response có status 200 hoặc cookie có xuất hiện.
+Tests must verify server-side state, not just check that a response has status 200 or that a cookie appeared.
 
-## 2. Spring Security lưu trạng thái xác thực ở đâu?
+## 2. Where Does Spring Security Store Authentication State?
 
-Trong ứng dụng Servlet, Spring Security lưu trạng thái xác thực trong `SecurityContext`. Với cấu hình session-based thông thường, `SecurityContextRepository` phối hợp với `HttpSession` để lưu và tải SecurityContext giữa các request.
+In Servlet applications, Spring Security stores authentication state in `SecurityContext`. In a typical session-based configuration, `SecurityContextRepository` coordinates with `HttpSession` to save and load `SecurityContext` across requests.
 
-Spring Session thay nơi quản lý HttpSession bằng repository dùng chung. Controller và Spring Security tiếp tục sử dụng Servlet API, còn dữ liệu session được lưu trong Redis hoặc JDBC.
+Spring Session replaces `HttpSession` management with a shared repository. Controllers and Spring Security continue using the Servlet API, while session data is persisted in Redis or JDBC.
 
-Luồng đọc trạng thái xác thực:
+Flow for reading authentication state:
 
-1. Client gửi cookie chứa Session ID.
-2. `SessionRepositoryFilter` đọc định danh và tải session từ repository.
-3. Spring Security filter chain truy cập HttpSession đã được bọc.
-4. `SecurityContextRepository` tải SecurityContext đã lưu trong session.
-5. Authorization filter kiểm tra quyền truy cập.
-6. Nếu người dùng có quyền, request được chuyển đến controller.
+1. The client sends a cookie containing the Session ID.
+2. `SessionRepositoryFilter` reads the identifier and loads the session from the repository.
+3. The Spring Security filter chain accesses the wrapped `HttpSession`.
+4. `SecurityContextRepository` loads `SecurityContext` stored in the session.
+5. The authorization filter checks access permissions.
+6. If the user is authorized, the request proceeds to the controller.
 
-Luồng ghi trạng thái sau login:
+Flow for writing state after login:
 
-1. Authentication filter xác thực credential.
-2. Session authentication strategy thực hiện các chính sách session, chẳng hạn đổi ID.
-3. SecurityContext được lưu theo cấu hình của Spring Security.
-4. Spring Session ghi session vào repository.
-5. Resolver gửi Session ID hiện hành về client.
+1. The authentication filter verifies credentials.
+2. The session authentication strategy executes session policies, such as rotating the ID.
+3. `SecurityContext` is saved according to Spring Security configuration.
+4. Spring Session writes the session to the repository.
+5. The resolver sends the current Session ID back to the client.
 
-### Vai trò của các thành phần
+### Component Responsibilities
 
-| Thành phần | Trách nhiệm |
+| Component | Responsibility |
 |---|---|
-| Spring Security filter chain | Xác thực và phân quyền request |
-| `SecurityContext` | Giữ Authentication hiện tại |
-| `SecurityContextRepository` | Lưu và tải SecurityContext |
-| `HttpSession` | Giao diện session của Servlet |
-| `SessionRepositoryFilter` | Chuyển thao tác HttpSession sang Spring Session |
-| Redis/JDBC repository | Lưu trạng thái session dùng chung |
-| Session ID resolver | Đọc và gửi định danh qua cookie hoặc header |
+| Spring Security filter chain | Authenticates and authorizes requests |
+| `SecurityContext` | Holds the current Authentication |
+| `SecurityContextRepository` | Saves and loads SecurityContext |
+| `HttpSession` | Servlet session interface |
+| `SessionRepositoryFilter` | Delegates HttpSession operations to Spring Session |
+| Redis/JDBC repository | Stores shared session state |
+| Session ID resolver | Reads and sends identifiers via cookie or header |
 
-Nếu Spring Security lưu SecurityContext vào session cục bộ của container thay vì session được Spring Session quản lý, nút B sẽ không khôi phục được trạng thái từ Redis/JDBC. Vì vậy, thứ tự filter và cấu hình tích hợp phải được xác minh.
+If Spring Security saves `SecurityContext` into the container's local session instead of the Spring Session-managed session, node B will fail to restore state from Redis/JDBC. Therefore, filter order and integration configuration must be verified.
 
-## 3. Xây dựng kịch bản kiểm thử chuẩn
+## 3. Building a Standard Test Scenario
 
-Một kịch bản cơ bản nên có ít nhất hai instance ứng dụng độc lập, A và B, cùng kết nối đến một repository session.
+A basic scenario should have at least two independent application instances, A and B, connected to one session repository.
 
-Chuỗi hành động:
+Sequence of actions:
 
 ~~~mermaid
 sequenceDiagram
@@ -111,43 +111,43 @@ sequenceDiagram
     participant B as Node B
 
     C->>A: GET /login
-    A-->>C: Trang login và CSRF token
+    A-->>C: Login page and CSRF token
     C->>A: POST /login
-    A->>S: Lưu session và SecurityContext
-    A-->>C: Cookie Session ID mới
-    C->>B: GET /api/me + cookie mới
-    B->>S: Tải session
-    S-->>B: Session và SecurityContext
-    B-->>C: 200 / thông tin người dùng
+    A->>S: Save session and SecurityContext
+    A-->>C: New Session ID cookie
+    C->>B: GET /api/me + new cookie
+    B->>S: Load session
+    S-->>B: Session and SecurityContext
+    B-->>C: 200 / user info
     C->>B: POST /logout + CSRF token
-    B->>S: Invalidate / xóa session
-    B-->>C: Logout thành công
-    C->>A: GET /api/me + ID cũ
-    A->>S: Tìm session cũ
-    S-->>A: Không còn session hợp lệ
-    A-->>C: 401 hoặc redirect đến login
+    B->>S: Invalidate / delete session
+    B-->>C: Logout succeeded
+    C->>A: GET /api/me + old ID
+    A->>S: Look up old session
+    S-->>A: No valid session remains
+    A-->>C: 401 or redirect to login
 ~~~
 
-Nên kiểm thử theo đúng thứ tự này để xác định lỗi nằm ở login, lưu session, khôi phục session hay logout.
+Test in this exact order to pinpoint whether a failure lies in login, session saving, session restoration, or logout.
 
-### Chuẩn bị hai nút
+### Preparing Two Nodes
 
-Hai nút cần:
+The two nodes must:
 
-- Chạy cùng phiên bản ứng dụng hoặc phiên bản được xác nhận tương thích.
-- Dùng cùng Redis deployment hoặc cùng database session.
-- Dùng cùng namespace Redis hoặc cùng schema/table JDBC.
-- Dùng cùng serializer và định dạng thuộc tính.
-- Dùng cùng cookie name, path, domain và resolver.
-- Dùng cùng cấu hình Spring Security và authentication provider.
-- Có cấu hình CSRF phù hợp với client.
-- Không phụ thuộc sticky session để bài test chứng minh kho session dùng chung.
+- Run the same application version or versions verified as compatible.
+- Use the same Redis deployment or the same session database.
+- Use the same Redis namespace or the same JDBC schema/tables.
+- Use the same serializer and attribute format.
+- Use the same cookie name, path, domain, and resolver.
+- Use the same Spring Security configuration and authentication provider.
+- Have CSRF configuration appropriate for the client.
+- Not rely on sticky sessions so the test proves the shared session store works.
 
-Có thể chạy hai application context trên hai cổng khác nhau trong cùng tiến trình để kiểm thử nhanh. Để kiểm tra hành vi sát production hơn, nên chạy hai JVM/container riêng, vì chúng có bộ nhớ, connection pool và vòng đời độc lập.
+You can run two application contexts on two different ports in the same process for fast tests. For testing behavior closer to production, run two separate JVMs/containers, since they have independent memory, connection pools, and lifecycles.
 
-## 4. Chuẩn bị endpoint kiểm thử
+## 4. Preparing Test Endpoints
 
-Ứng dụng cần có một endpoint yêu cầu xác thực, chẳng hạn:
+The application needs an endpoint requiring authentication, such as:
 
 ~~~java
 import java.util.Map;
@@ -169,9 +169,9 @@ public class AccountController {
 }
 ~~~
 
-Endpoint này chỉ trả thông tin người dùng hiện tại. Nó không nhận username từ request để quyết định danh tính. Danh tính lấy từ `Authentication` do Spring Security cung cấp.
+This endpoint only returns info about the current user. It does not accept a username from the request to determine identity. Identity comes from the `Authentication` supplied by Spring Security.
 
-Cấu hình bảo mật ví dụ:
+Example security configuration:
 
 ~~~java
 import org.springframework.context.annotation.Bean;
@@ -201,13 +201,13 @@ public class SecurityConfiguration {
 }
 ~~~
 
-Đây là cấu hình minh họa cho form login. Ứng dụng thực tế có thể dùng authentication provider, user service hoặc custom login endpoint khác. Cần giữ CSRF protection nếu client dùng cookie tự động gửi theo request.
+This is an illustrative configuration for form login. Real applications may use different authentication providers, user services, or custom login endpoints. Keep CSRF protection if clients use cookies automatically sent with requests.
 
-Endpoint `/api/me` phải được bảo vệ. Nếu cấu hình cho phép truy cập ẩn danh, bài test không thể chứng minh trạng thái xác thực đã được khôi phục.
+The `/api/me` endpoint must be protected. If the configuration permits anonymous access, the test cannot prove authentication state was restored.
 
-### Endpoint CSRF cho test HTTP
+### CSRF Endpoint for HTTP Tests
 
-Với kiểm thử qua HTTP thật, client cần lấy CSRF token theo cơ chế ứng dụng. Có thể tạo endpoint chỉ phục vụ môi trường test để trả token hiện tại:
+For tests over real HTTP, the client needs to obtain the CSRF token according to the application's mechanism. You can create a test-environment-only endpoint returning the current token:
 
 ~~~java
 import java.util.Map;
@@ -230,27 +230,27 @@ public class CsrfTestController {
 }
 ~~~
 
-Chỉ expose endpoint dạng này trong test hoặc môi trường được bảo vệ. Không cần tạo endpoint CSRF riêng trong production nếu ứng dụng đã có cơ chế phát token phù hợp cho frontend.
+Only expose such an endpoint in tests or protected environments. Do not create a separate CSRF endpoint in production if the application already has a proper token-issuing mechanism for the frontend.
 
-CSRF token có thể được gắn với session. Vì vậy, client phải giữ cookie và gửi token tương ứng khi POST login hoặc logout. Không lấy token từ một session rồi dùng cùng token với một session khác.
+CSRF tokens can be bound to the session. Therefore, the client must preserve cookies and send the matching token on POST login or logout. Do not fetch a token from one session and reuse that same token with a different session.
 
-## 5. Kiểm thử đăng nhập trên nút A
+## 5. Testing Login on Node A
 
-Đăng nhập cần xác minh nhiều hơn việc endpoint login trả redirect hoặc response thành công.
+Login verification requires checking more than whether the login endpoint returns a redirect or success response.
 
-Các điều cần xác minh:
+Points to verify:
 
-- Credential hợp lệ được chấp nhận.
-- Credential sai bị từ chối.
-- Authentication được lưu trong SecurityContext.
-- Session ID được tạo hoặc đổi theo session fixation strategy.
-- Response gửi cookie/định danh hiện hành.
-- Session được ghi vào repository dùng chung.
-- Không ghi credential hoặc Session ID vào log.
+- Valid credentials are accepted.
+- Invalid credentials are rejected.
+- `Authentication` is saved in `SecurityContext`.
+- The Session ID is created or rotated per the session fixation strategy.
+- The response sends the current cookie/identifier.
+- The session is persisted to the shared repository.
+- Neither credentials nor Session IDs are logged.
 
-### Kiểm thử với MockMvc trong một nút
+### Testing with MockMvc on One Node
 
-MockMvc phù hợp để kiểm tra security filter chain và hành vi login ở một application context:
+MockMvc is suited for verifying the security filter chain and login behavior in a single application context:
 
 ~~~java
 MvcResult result = mockMvc.perform(post("/login")
@@ -263,37 +263,37 @@ assertThat(result.getResponse().getStatus())
         .isIn(302, 303);
 ~~~
 
-Status cụ thể phụ thuộc success handler và cấu hình ứng dụng. Test đầy đủ nên kiểm tra redirect URL hoặc response body theo hợp đồng login của ứng dụng.
+Exact status codes depend on the success handler and application configuration. A thorough test should verify the redirect URL or response body per the application's login contract.
 
-MockMvc không tự chứng minh request tiếp theo được xử lý bởi instance khác. Nó là test ở mức filter chain trong một context.
+MockMvc does not prove on its own that a subsequent request handled by another instance works. It tests at the filter-chain level within one context.
 
-### Kiểm tra Session ID sau login
+### Checking the Session ID After Login
 
-Nếu dùng cookie resolver, đọc cookie từ response login. Cookie có thể được tạo từ request trước login rồi được thay giá trị sau session fixation protection.
+If using a cookie resolver, read the cookie from the login response. A cookie might have been created by a pre-login request and then had its value replaced by session fixation protection.
 
-Nên lưu riêng:
+Store separately:
 
-- Cookie trước đăng nhập, nếu test có tạo session ẩn danh.
-- Cookie sau đăng nhập.
-- CSRF token dùng cho logout.
+- The pre-login cookie, if the test created an anonymous session.
+- The post-login cookie.
+- The CSRF token used for logout.
 
-Không lấy ID trước login làm cookie chính cho các request đã xác thực. ID sau login mới là định danh cần được client sử dụng.
+Do not keep the pre-login ID as the primary cookie for authenticated requests. The post-login ID is the identifier the client must use.
 
-Nếu cấu hình dùng header resolver, thay thao tác đọc cookie bằng đọc response header tương ứng và gửi lại header đó trong request tiếp theo.
+If the configuration uses a header resolver, replace cookie reading with reading the corresponding response header and sending that header back on subsequent requests.
 
-## 6. Kiểm thử truy cập được bảo vệ trên nút B
+## 6. Testing Protected Access on Node B
 
-Sau khi login tại A, giữ nguyên Session ID mới và gửi request đến B.
+After logging in on A, keep the new Session ID and send a request to B.
 
-Kết quả mong đợi:
+Expected results:
 
-- B tải được session từ repository dùng chung.
-- Spring Security khôi phục Authentication.
-- Endpoint được bảo vệ trả response thành công.
-- Username trả về khớp người dùng đã đăng nhập.
-- Không cần login lại chỉ vì request chuyển nút.
+- B loads the session from the shared repository.
+- Spring Security restores `Authentication`.
+- The protected endpoint returns a successful response.
+- The returned username matches the logged-in user.
+- No re-login is required just because the request switched nodes.
 
-Ví dụ request:
+Example request:
 
 ~~~http
 GET /api/me HTTP/1.1
@@ -301,14 +301,14 @@ Host: node-b.example.test
 Cookie: SESSION=<session-id-after-login>
 ~~~
 
-Kết quả mong đợi:
+Expected result:
 
 ~~~http
 HTTP/1.1 200 OK
 Content-Type: application/json
 ~~~
 
-Response body minh họa:
+Illustrative response body:
 
 ~~~json
 {
@@ -317,75 +317,75 @@ Response body minh họa:
 }
 ~~~
 
-Tên cookie và cấu trúc response phải khớp ứng dụng. Không ghi giá trị Session ID vào log kiểm thử; nếu cần đối chiếu, giữ trong bộ nhớ test hoặc dùng mã tham chiếu đã che.
+Cookie name and response structure must match your application. Never write Session ID values into test logs; if correlation is needed, keep them in test memory or use masked reference codes.
 
-### Kiểm tra request ẩn danh
+### Checking Anonymous Requests
 
-Gửi request đến B không có cookie/ID:
+Send a request to B without a cookie/ID:
 
 ~~~http
 GET /api/me HTTP/1.1
 Host: node-b.example.test
 ~~~
 
-Nếu endpoint yêu cầu xác thực, kết quả thường là 401 hoặc redirect đến trang login tùy authentication entry point. Test phải chấp nhận đúng hợp đồng đã cấu hình, nhưng không được chấp nhận 200 với danh tính giả hoặc nội dung được bảo vệ.
+If the endpoint requires authentication, the result is typically 401 or a redirect to the login page depending on the authentication entry point. The test should accept the configured contract, yet must never accept 200 with a fake identity or protected content.
 
-### Kiểm tra người dùng và quyền
+### Checking User and Permissions
 
-Không chỉ kiểm tra có Authentication. Hãy xác minh:
+Do not merely check that `Authentication` is present. Verify:
 
-- Username/principal đúng.
-- Role hoặc authority cần thiết được khôi phục.
-- Người dùng không có quyền bị từ chối.
-- Một request có Session ID hợp lệ nhưng quyền không đủ vẫn bị 403 hoặc xử lý theo policy.
-- Session không bị chia sẻ nhầm giữa hai người dùng.
+- Username/principal is correct.
+- Required roles or authorities are restored.
+- Unauthorized users are rejected.
+- A request with a valid Session ID but insufficient permissions still receives 403 or is handled per policy.
+- Sessions are not accidentally shared between two users.
 
-Nếu session chứa custom principal hoặc authority object, serializer và class version phải tương thích trên cả A và B.
+If the session holds a custom principal or authority object, the serializer and class version must be compatible on both A and B.
 
-## 7. Kiểm thử logout tại nút B
+## 7. Testing Logout on Node B
 
-Logout cần kết thúc phiên phía server và yêu cầu client ngừng sử dụng định danh cũ.
+Logout must terminate the server-side session and instruct the client to stop using the old identifier.
 
-Với cấu hình logout mặc định của Spring Security, endpoint thường là POST /logout khi CSRF được bật. Request phải mang CSRF token hợp lệ.
+With Spring Security's default logout configuration, the endpoint is typically `POST /logout` when CSRF is enabled. The request must carry a valid CSRF token.
 
-Luồng:
+Flow:
 
-1. Client gửi request logout đến B cùng cookie session hiện tại.
-2. Spring Security xác nhận CSRF token.
-3. Logout handler xóa SecurityContext.
-4. HttpSession bị invalidate theo cấu hình.
-5. Spring Session repository xóa hoặc đánh dấu session đã kết thúc.
-6. Response yêu cầu client xóa cookie hoặc định danh.
-7. Client xóa cookie khỏi cookie jar.
+1. Client sends the logout request to B with the current session cookie.
+2. Spring Security validates the CSRF token.
+3. The logout handler clears `SecurityContext`.
+4. `HttpSession` is invalidated per configuration.
+5. The Spring Session repository deletes or marks the session ended.
+6. The response instructs the client to delete the cookie or identifier.
+7. The client removes the cookie from its cookie jar.
 
-Không coi việc response gửi cookie hết hạn là bằng chứng duy nhất rằng logout đã hoàn tất. Cần kiểm tra repository và thử lại ID cũ trên một nút khác.
+Do not treat the response sending an expired cookie as the sole proof that logout completed. Check the repository and retry the old ID against another node.
 
-### Vì sao phải giữ bản sao ID cũ trong test?
+### Why Keep a Copy of the Old ID in the Test?
 
-Trình duyệt thường xóa cookie sau response logout. Nếu test chỉ dùng cookie jar đã được cập nhật, request tiếp theo không gửi ID nào cả. Khi đó, test chỉ chứng minh client đã xóa cookie, chưa chứng minh server đã vô hiệu hóa session.
+Browsers typically delete the cookie after a logout response. If a test only uses an updated cookie jar, the next request sends no ID at all. In that case, the test only proves the client deleted the cookie, not that the server invalidated the session.
 
-Để kiểm tra server-side invalidation:
+To verify server-side invalidation:
 
-1. Sao lưu cookie session hợp lệ sau login vào biến test riêng.
-2. Gửi logout ở B bằng cookie đó.
-3. Giữ bản sao ID cũ trong bộ nhớ test.
-4. Gửi request đến A với ID cũ.
-5. Xác minh A không khôi phục được Authentication.
+1. Back up the valid post-login session cookie into a separate test variable.
+2. Send logout to B using that cookie.
+3. Keep the copy of the old ID in test memory.
+4. Send a request to A with the old ID.
+5. Verify A cannot restore `Authentication`.
 
-Bản sao này chỉ dùng trong test và phải được giữ kín như credential. Không đưa vào artifact, log hoặc báo cáo.
+This copy is strictly for use inside the test and must be kept secret like a credential. Do not include it in artifacts, logs, or reports.
 
-## 8. Xác minh ID cũ mất hiệu lực trên nút A
+## 8. Verifying the Old ID Is Invalidated on Node A
 
-Sau khi logout ở B, gửi lại request được bảo vệ đến A bằng Session ID cũ đã lưu trước đó.
+After logging out on B, resend a protected request to A using the previously saved old Session ID.
 
-Kết quả mong đợi:
+Expected results:
 
-- Repository không còn trả session đã xác thực cho ID cũ.
-- SecurityContext không được khôi phục.
-- Endpoint được bảo vệ từ chối request hoặc chuyển hướng đến login.
-- Không có instance nào tiếp tục chấp nhận phiên đã logout.
+- The repository no longer returns an authenticated session for the old ID.
+- `SecurityContext` is not restored.
+- The protected endpoint rejects the request or redirects to login.
+- No instance continues accepting the logged-out session.
 
-Ví dụ:
+Example:
 
 ~~~text
 POST http://node-b.example.test/logout
@@ -396,19 +396,19 @@ GET http://node-a.example.test/api/me
 Cookie: SESSION=<same-old-session-id>
 ~~~
 
-Request cuối phải bị từ chối theo authentication entry point. Nếu A vẫn trả thông tin người dùng, cần điều tra việc repository có thực sự dùng chung, logout có invalidate session và SecurityContext có được lưu trong session đó hay không.
+The final request must be rejected according to the authentication entry point. If A still returns user info, investigate whether the repository is truly shared, whether logout invalidates the session, and whether `SecurityContext` was stored inside that session.
 
-### Không chỉ kiểm tra nút đã logout
+### Do Not Test Only the Node That Logged Out
 
-Một lỗi phổ biến là logout làm mất session trong bộ nhớ của B nhưng session trong Redis/JDBC vẫn tồn tại hoặc A đang dùng một repository khác. Vì vậy, test phải gửi ID cũ đến ít nhất một instance khác sau logout.
+A common bug is that logout clears a session in B's memory while the session in Redis/JDBC remains intact, or A uses a different repository. Therefore, tests must send the old ID to at least one other instance after logout.
 
-Nếu có ba hoặc nhiều instance, có thể chạy cùng assertion trên từng nút hoặc luân phiên request qua load balancer để xác minh toàn cụm.
+If you have three or more instances, run the same assertion against each node or alternate requests through a load balancer to verify the entire cluster.
 
-## 9. Kiểm thử bằng hai application context
+## 9. Testing with Two Application Contexts
 
-Một cách kiểm thử tự động là khởi động hai application context độc lập cùng kết nối một Redis hoặc database test.
+An automated testing approach is starting two independent application contexts connected to one test Redis or database.
 
-Ví dụ mô hình:
+Model example:
 
 ~~~text
 Test process
@@ -426,20 +426,20 @@ Test process
           +-- Shared Redis/JDBC
 ~~~
 
-Hai context phải có:
+Both contexts must have:
 
-- Cấu hình security tương đương.
-- Cùng session repository backend.
-- Cùng namespace/schema.
-- Cùng serializer.
-- Cookie resolver giống nhau.
-- Authentication provider có cùng dữ liệu người dùng.
+- Equivalent security configuration.
+- The same session repository backend.
+- The same namespace/schema.
+- The same serializer.
+- The same cookie resolver.
+- An authentication provider with the same user data.
 
-Có thể dùng hai cổng ngẫu nhiên hoặc hai cổng được cấp riêng. Không để test vô tình gửi cả hai request đến cùng một cổng vì load balancer hoặc test client có thể che mất lỗi multi-node.
+You can use two random ports or two explicitly assigned ports. Do not let the test accidentally send both requests to the same port because a load balancer or test client could mask multi-node bugs.
 
-### Ví dụ cấu trúc test
+### Test Structure Example
 
-Đoạn sau mô tả thứ tự kiểm tra. Các hàm client là helper do test suite triển khai để gửi HTTP request và quản lý cookie/CSRF:
+The following describes the verification sequence. Client methods are helpers implemented by the test suite to send HTTP requests and manage cookies/CSRF:
 
 ~~~java
 @Test
@@ -467,231 +467,230 @@ void loginOnA_accessOnB_logoutOnB_invalidatesOnA() {
 }
 ~~~
 
-Đây là cấu trúc minh họa, không phải một test class hoàn chỉnh có thể chạy nguyên trạng. LoginResult, ProtectedResult và HTTP client là helper của dự án. Trong test thực tế, CSRF token cho logout phải thuộc đúng session hiện hành và được lấy theo cơ chế của ứng dụng.
+This is an illustrative structure, not a runnable standalone test class. `LoginResult`, `ProtectedResult`, and the HTTP clients are project helpers. In real tests, the CSRF token for logout must belong to the active session and be obtained via the application's mechanism.
 
-Nên bổ sung kiểm tra rằng ID sau login khác ID trước login nếu ứng dụng tạo session ẩn danh trước khi xác thực.
+Also verify that the post-login ID differs from the pre-login ID if the application creates an anonymous session prior to authentication.
 
-## 10. Kiểm thử với Redis
+## 10. Testing with Redis
 
-Khi dùng Redis, hai instance phải dùng cùng Redis deployment và namespace.
+When using Redis, both instances must use the same Redis deployment and namespace.
 
-Các điểm cần xác minh:
+Points to verify:
 
-- Session key được ghi sau login.
-- B tải được session bằng ID từ response của A.
-- Logout xóa hoặc vô hiệu hóa session.
-- A không thể tải lại session cũ sau logout.
-- TTL phù hợp với session timeout.
-- Serializer giống nhau giữa hai instance.
-- Redis connection và namespace không bị cấu hình khác theo profile.
+- Session key is written after login.
+- B loads the session using the ID from A's response.
+- Logout deletes or invalidates the session.
+- A cannot reload the old session after logout.
+- TTL matches the session timeout.
+- Serializers match between both instances.
+- Redis connection and namespace are not configured differently per profile.
 
-Có thể dùng Testcontainers để khởi động Redis riêng cho test. Nếu test tạo hai application context, cả hai phải trỏ cùng container và cùng database/namespace.
+You can use Testcontainers to start a dedicated Redis instance for tests. If the test creates two application contexts, both must point to the same container and same database/namespace.
 
-Không dùng mock Redis nếu mục tiêu là xác minh repository thật. Mock có thể giúp unit test logic, nhưng không kiểm tra serialization, TTL, key namespace hoặc hành vi Redis repository.
+Do not mock Redis if the goal is verifying the real repository. Mocks help unit test logic, yet cannot test serialization, TTL, key namespaces, or Redis repository behavior.
 
-### Kiểm tra TTL
+### Checking TTL
 
-Session timeout và TTL Redis có liên quan nhưng không hoàn toàn đồng nghĩa. Test có thể đọc TTL của key session cụ thể bằng Redis client hoặc redis-cli, nhưng phải biết đúng key pattern của phiên bản Spring Session đang dùng.
+Session timeout and Redis TTL are related but not strictly synonymous. A test can inspect the TTL of a specific session key with a Redis client or `redis-cli`, provided it knows the exact key pattern for your Spring Session version.
 
-Không phụ thuộc vào tên key nội bộ cố định trong test lâu dài nếu schema repository có thể thay đổi giữa các phiên bản. Ưu tiên xác minh session qua repository API và chỉ dùng kiểm tra key/TTL như một assertion bổ sung.
+Do not rely on hardcoded internal key names in long-lived tests if the repository schema can change across versions. Prefer verifying sessions through the repository API and use key/TTL inspection only as a supplementary assertion.
 
-## 11. Kiểm thử với JDBC
+## 11. Testing with JDBC
 
-Khi dùng Spring Session JDBC, hai instance phải dùng cùng database, schema, table name và DataSource có quyền phù hợp.
+When using Spring Session JDBC, both instances must use the same database, schema, table names, and `DataSource` with proper permissions.
 
-Các điểm cần xác minh:
+Points to verify:
 
-- Login tạo hoặc cập nhật hàng session.
-- Các thuộc tính và SecurityContext được lưu trong bảng thuộc tính.
-- B có thể tải session bằng Session ID.
-- Logout invalidate session trong database.
-- A không thể khôi phục Authentication từ ID cũ.
-- Cleanup hết hạn hoạt động theo cấu hình.
-- Transaction và connection pool đủ cho hai instance.
+- Login creates or updates the session row.
+- Attributes and `SecurityContext` are stored in the attributes table.
+- B can load the session by Session ID.
+- Logout invalidates the session in the database.
+- A cannot restore `Authentication` from the old ID.
+- Expiration cleanup runs as configured.
+- Transactions and connection pools are sufficient for two instances.
 
-Dùng database test cùng hệ quản trị production hoặc Testcontainers. H2 có thể hữu ích cho test nhanh nhưng không đại diện đầy đủ cho kiểu BLOB, transaction, locking và JDBC driver của PostgreSQL, MySQL, SQL Server hoặc Oracle.
+Use a test database matching your production engine or Testcontainers. H2 can be useful for fast tests, yet does not fully represent BLOB types, transactions, locking, and JDBC drivers of PostgreSQL, MySQL, SQL Server, or Oracle.
 
-Không tự xóa hàng session bằng SQL trong test để mô phỏng logout. Hãy gọi endpoint logout và kiểm tra kết quả qua ứng dụng; SQL chỉ nên dùng để quan sát dữ liệu test nếu cần.
+Do not manually delete session rows with SQL in a test to simulate logout. Call the logout endpoint and observe the result through the application; SQL should only be used to inspect test data if needed.
 
-## 12. CSRF, cookie và client test
+## 12. CSRF, Cookies, and Test Clients
 
-Khi xác thực dựa trên cookie, trình duyệt tự động gửi cookie theo phạm vi domain/path và chính sách SameSite. Do đó, POST login, logout hoặc request thay đổi trạng thái có thể cần CSRF token.
+With cookie-based authentication, browsers automatically send cookies according to domain/path scope and `SameSite` policy. Therefore, POST login, logout, or state-changing requests may need a CSRF token.
 
-Test cần phân biệt:
+Tests must distinguish:
 
-- Cookie session: định danh phiên.
-- CSRF token: chứng minh request thay đổi trạng thái có token hợp lệ.
-- Authentication: danh tính đã được xác thực.
-- Authorization: danh tính có quyền thực hiện hành động.
+- Session cookie: identifies the session.
+- CSRF token: proves a state-changing request carries a valid token.
+- Authentication: verified identity.
+- Authorization: whether that identity has permission to perform the action.
 
-Một Session ID hợp lệ không thay thế CSRF token. Một CSRF token hợp lệ cũng không chứng minh người dùng đã xác thực.
+A valid Session ID does not replace a CSRF token. A valid CSRF token likewise does not prove the user is authenticated.
 
-### Kiểm thử cookie
+### Testing Cookies
 
-Xác minh các thuộc tính phù hợp:
+Verify appropriate attributes:
 
-- Cookie name nhất quán giữa các instance.
-- Path và Domain đúng.
-- Secure được bật trong HTTPS production.
-- HttpOnly được bật nếu frontend không cần đọc cookie.
-- SameSite phù hợp luồng điều hướng và cross-site.
-- Response login cập nhật ID sau session fixation protection.
-- Response logout yêu cầu xóa cookie.
+- Cookie name is consistent across instances.
+- Path and Domain are correct.
+- `Secure` is enabled in HTTPS production.
+- `HttpOnly` is enabled if the frontend does not need to read the cookie.
+- `SameSite` fits navigation and cross-site flows.
+- Login response updates the ID after session fixation protection.
+- Logout response instructs deleting the cookie.
 
-Trong test local HTTP, cookie Secure có thể không được gửi bởi một số client. Có thể dùng cấu hình test riêng, nhưng phải có test HTTPS hoặc kiểm tra cấu hình production để xác minh Secure không bị tắt ngoài ý muốn.
+In local HTTP tests, `Secure` cookies might not be sent by some clients. You can use a separate test configuration, yet still test over HTTPS or inspect production configuration to ensure `Secure` is not accidentally disabled.
 
-### Kiểm thử header resolver
+### Testing Header Resolvers
 
-Nếu ứng dụng dùng header resolver thay cookie:
+If the application uses a header resolver instead of cookies:
 
-1. Lấy Session ID từ response header sau login.
-2. Gửi header đó đến nút B.
-3. Gửi logout đến B.
-4. Gửi lại cùng ID cũ đến A.
-5. Xác minh request bị từ chối.
+1. Read the Session ID from the response header after login.
+2. Send that header to node B.
+3. Send logout to B.
+4. Resend the same old ID to A.
+5. Verify the request is rejected.
 
-Không giả định client sẽ tự quản lý header như trình duyệt quản lý cookie. Test phải tự lưu và gửi lại giá trị header theo giao thức ứng dụng.
+Do not assume a test client will manage headers automatically the way browsers manage cookies. The test must explicitly store and resend the header value per the application protocol.
 
-## 13. Kiểm thử session fixation và logout cùng nhau
+## 13. Testing Session Fixation and Logout Together
 
-Session fixation protection và logout cần được kiểm thử trong cùng một luồng vì chúng liên quan trực tiếp đến định danh.
+Session fixation protection and logout should be tested in the same flow because both directly involve the identifier.
 
-Một kịch bản đầy đủ:
+A complete scenario:
 
-1. Truy cập trang login tại A để tạo session ẩn danh nếu ứng dụng có hành vi đó.
-2. Lưu Session ID trước login.
-3. Đăng nhập hợp lệ tại A.
-4. Xác minh Session ID sau login khác ID trước login khi chiến lược đổi ID được áp dụng.
-5. Dùng ID mới truy cập endpoint bảo vệ tại B.
-6. Đăng xuất tại B.
-7. Dùng lại ID mới đã lưu trong test để truy cập A.
-8. Xác minh request không còn Authentication.
-9. Thử ID trước login và xác minh ID đó cũng không thể truy cập phiên đã xác thực.
+1. Visit the login page on A to create an anonymous session if the app behaves that way.
+2. Save the pre-login Session ID.
+3. Perform a valid login on A.
+4. Verify the post-login Session ID differs from the pre-login ID when an ID-rotation strategy applies.
+5. Use the new ID to access a protected endpoint on B.
+6. Log out on B.
+7. Reuse the test-saved new ID to access A.
+8. Verify the request no longer has `Authentication`.
+9. Try the pre-login ID and verify it also cannot access the authenticated session.
 
-Không nên chỉ kiểm tra cookie bị đổi mà bỏ qua quyền truy cập. Điều cần chứng minh là định danh mới đại diện cho phiên đã xác thực, còn định danh cũ không thể tiếp tục dùng để chiếm phiên.
+Do not only check that the cookie changed while ignoring access checks. What must be proved is that the new identifier represents the authenticated session while old identifiers can no longer be used to hijack it.
 
-## 14. Kiểm thử lỗi và tình huống biên
+## 14. Testing Error Cases and Edge Scenarios
 
-| Tình huống | Kết quả mong đợi |
+| Scenario | Expected Result |
 |---|---|
-| Sai mật khẩu tại A | Không tạo Authentication hợp lệ |
-| Không gửi cookie đến B | Request bảo vệ bị từ chối |
-| Gửi ID không tồn tại | Không khôi phục được session |
-| Session hết hạn trước request đến B | B yêu cầu xác thực lại |
-| Logout bằng CSRF token sai | Logout bị từ chối theo CSRF policy |
-| Logout hai lần | Lần sau không làm phiên sống lại |
-| Request đến A sau logout tại B | ID cũ không còn được xác thực |
-| Redis/JDBC tạm thời không khả dụng | Request session xử lý lỗi theo policy, không giả lập local session |
-| Serializer không tương thích | Lỗi được phát hiện, không trả danh tính sai |
-| Cookie name khác giữa A và B | Test phát hiện B không khôi phục được phiên |
+| Wrong password on A | No valid Authentication created |
+| No cookie sent to B | Protected request rejected |
+| Non-existent ID sent | Session is not restored |
+| Session expires before request reaches B | B requires re-authentication |
+| Logout with wrong CSRF token | Logout rejected per CSRF policy |
+| Logout twice | Second call does not resurrect the session |
+| Request to A after logout on B | Old ID is no longer authenticated |
+| Redis/JDBC temporarily unavailable | Session request handles error per policy, does not fall back to local session |
+| Incompatible serializer | Error detected, does not return a wrong identity |
+| Different cookie name between A and B | Test detects B cannot restore the session |
 
-### Logout lặp lại
+### Repeated Logout
 
-Một logout request có thể được gửi lại do client retry hoặc mạng mất response. Hãy xác minh hành vi khi session đã bị invalidate. Ứng dụng không nên khôi phục session chỉ vì logout được gọi lần hai.
+A logout request may be resent due to client retries or lost network responses. Verify behavior when the session has already been invalidated. The application must not restore a session merely because logout was invoked a second time.
 
-### Redis hoặc database lỗi
+### Redis or Database Outages
 
-Nếu kho session không khả dụng, ứng dụng không thể xác minh trạng thái phiên dùng chung. Không nên chuyển âm thầm sang session local vì điều đó tạo ra hành vi không nhất quán giữa các nút.
+If the session store is unavailable, the application cannot verify shared session state. Do not silently fall back to local sessions because that creates inconsistent behavior across nodes.
 
-Test cần xác minh ứng dụng trả lỗi phù hợp, ghi nhận metric và không cấp quyền dựa trên trạng thái cũ không thể kiểm tra.
+Tests must verify the application returns an appropriate error, records metrics, and never grants access based on unverifiable stale state.
 
-## 15. Chạy test không phụ thuộc sticky session
+## 15. Running Tests Without Relying on Sticky Sessions
 
-Sticky session có thể khiến mọi request của một client luôn đến cùng instance. Điều đó hữu ích trong một số kiến trúc, nhưng không chứng minh Spring Session đang chia sẻ trạng thái giữa các nút.
+Sticky sessions can route every request from one client to the same instance. That helps in certain architectures, but does not prove Spring Session is sharing state across nodes.
 
-Để kiểm thử đúng:
+To test properly:
 
-- Gọi trực tiếp địa chỉ/cổng của A và B trong test.
-- Hoặc cấu hình load balancer test có thể ép request luân phiên.
-- Xác minh request sau login thật sự đến nút khác.
-- Ghi lại node identifier trong response test, không ghi Session ID.
-- Không dựa vào cookie affinity của load balancer để giữ client ở A.
+- Call the direct address/port of A and B in the test.
+- Or configure a test load balancer that forces alternating requests.
+- Verify post-login requests genuinely hit a different node.
+- Record a node identifier in test responses, never the Session ID.
+- Do not rely on load balancer cookie affinity to keep the client on A.
 
-Một header như `X-Test-Node` chỉ nên được bật trong test để xác nhận request đã đến đúng instance. Không expose thông tin topology nội bộ ra production response nếu không cần.
+A header such as `X-Test-Node` should only be enabled in tests to confirm requests reached the intended instance. Do not expose internal topology details in production responses unnecessarily.
 
-## 16. Những lỗi thường gặp và cách điều tra
+## 16. Common Errors and Investigation
 
-**Login thành công ở A nhưng B chuyển hướng về login.**  
-Kiểm tra B có dùng cùng Redis/JDBC repository, namespace/schema, serializer, Session ID resolver và cookie name không. Xác minh SecurityContext đã được lưu trong session dùng chung.
+**Login succeeds on A, but B redirects to login.**  
+Check whether B uses the same Redis/JDBC repository, namespace/schema, serializer, Session ID resolver, and cookie name. Verify `SecurityContext` was saved in the shared session.
 
-**B đọc được session nhưng username không đúng.**  
-Kiểm tra custom principal, serializer, authentication provider và dữ liệu người dùng giữa các instance. Không chỉ kiểm tra session ID có tồn tại.
+**B reads the session, but the username is wrong.**  
+Check custom principals, serializers, authentication providers, and user data across instances. Do not merely check that a session ID exists.
 
-**Logout ở B nhưng A vẫn chấp nhận ID cũ.**  
-Kiểm tra logout có thực sự invalidate session, SecurityContext có được xóa và repository có được chia sẻ không. Xác minh request logout đã gửi CSRF token hợp lệ và handler đã chạy.
+**Logged out on B, yet A still accepts the old ID.**  
+Check whether logout truly invalidates the session, clears `SecurityContext`, and whether the repository is shared. Verify the logout request sent a valid CSRF token and the handler ran.
 
-**Cookie mới không được lưu sau login.**  
-Kiểm tra session fixation strategy, resolver, Set-Cookie, cookie path/domain, Secure và client cookie jar.
+**New cookie is not saved after login.**  
+Check the session fixation strategy, resolver, `Set-Cookie`, cookie path/domain, `Secure`, and client cookie jar.
 
-**MockMvc test pass nhưng multi-node test fail.**  
-MockMvc chạy trong một application context và có thể dùng mock session. Chạy test với hai instance và repository thật để phát hiện cấu hình phân tán.
+**MockMvc test passes, yet multi-node test fails.**  
+MockMvc runs in a single application context and may use mock sessions. Run tests with two instances and a real repository to catch distributed configuration issues.
 
-**Test chỉ pass khi sticky session bật.**  
-Một nút có thể đang dùng session trong bộ nhớ local hoặc node khác không có cùng repository. Ép request qua nút khác để kiểm tra.
+**Test passes only when sticky sessions are enabled.**  
+One node may be using in-memory local sessions or another node lacks the same repository. Force requests through another node to check.
 
-**Logout bị 403.**  
-Kiểm tra CSRF token và cách client gửi token. Không tắt CSRF trong production chỉ để làm test pass.
+**Logout returns 403.**  
+Check the CSRF token and how the client sends it. Never disable CSRF in production just to make a test pass.
 
-**ID cũ vẫn được gửi sau logout.**  
-Client có thể chưa xóa cookie. Nhưng kể cả ID cũ được gửi lại, server vẫn phải từ chối phiên đã bị invalidate.
+**Old ID is still sent after logout.**  
+The client may not have deleted the cookie yet. Even if the old ID is resent, the server must reject the invalidated session.
 
-**Node A và B dùng cấu hình khác nhau.**  
-So sánh profile, environment variables, secret, namespace, serializer, cookie resolver và version dependency.
+**Nodes A and B use different configurations.**  
+Compare profiles, environment variables, secrets, namespaces, serializers, cookie resolvers, and dependency versions.
 
-## 17. Checklist cho CI và staging
+## 17. Checklist for CI and Staging
 
-Một pipeline kiểm thử session nhiều nút nên có:
+A multi-node session test pipeline should include:
 
-- Unit test cho authentication và authorization rule.
-- MockMvc test cho login, protected endpoint, logout và CSRF.
-- Integration test với Redis hoặc JDBC repository thật.
-- Hai application instance hoặc hai application context độc lập.
-- Kiểm thử login tại A, truy cập tại B.
-- Kiểm thử logout tại B, từ chối ID cũ tại A.
-- Kiểm thử session fixation ID trước/sau login.
-- Kiểm thử cookie/header resolver.
-- Kiểm thử TTL và session expiration.
-- Kiểm thử serializer giữa các instance.
-- Kiểm thử request không có ID, ID sai và session hết hạn.
-- Kiểm thử Redis/database unavailable.
-- Kiểm thử không bật sticky session trong kịch bản multi-node.
-- Dọn dữ liệu test sau mỗi lần chạy bằng namespace hoặc schema riêng.
+- Unit tests for authentication and authorization rules.
+- MockMvc tests for login, protected endpoints, logout, and CSRF.
+- Integration tests with a real Redis or JDBC repository.
+- Two application instances or two independent application contexts.
+- Test login on A, access on B.
+- Test logout on B, old ID rejection on A.
+- Test session fixation IDs before/after login.
+- Test cookie/header resolvers.
+- Test TTL and session expiration.
+- Test serializer compatibility across instances.
+- Test missing ID, invalid ID, and expired session requests.
+- Test Redis/database unavailability.
+- Test with sticky sessions disabled in multi-node scenarios.
+- Clean up test data after each run using dedicated namespaces or schemas.
 
-Nên có một test smoke chạy trước khi phát hành và một bộ integration test đầy đủ trong CI. Nếu hệ thống có rolling deployment, thêm test phiên bản cũ và mới cùng truy cập repository để kiểm tra tương thích dữ liệu.
+Have a smoke test run before release and a full integration test suite in CI. If the system uses rolling deployments, add a test where old and new versions access the repository concurrently to verify data compatibility.
 
-## 18. Tự kiểm tra
+## 18. Self-Check
 
-1. Vì sao một bài test login trên một instance không chứng minh session được chia sẻ?
-2. Spring Security lưu trạng thái xác thực vào đâu trong cấu hình session-based thông thường?
-3. Vai trò của SessionRepositoryFilter trong luồng request là gì?
-4. Sau login tại A, cần kiểm tra gì khi truy cập endpoint được bảo vệ tại B?
-5. Vì sao phải giữ bản sao Session ID trước khi logout trong test?
-6. Logout tại B cần tạo ra kết quả nào khi ID cũ được gửi lại đến A?
-7. Vì sao CSRF token và Session ID là hai giá trị khác nhau?
-8. Vì sao test với MockMvc chưa đủ cho kiểm thử nhiều nút?
-9. Những cấu hình nào phải giống nhau giữa các instance?
-10. Sticky session có thể che giấu lỗi gì?
-11. Cần làm gì nếu login thành công nhưng B không khôi phục được SecurityContext?
-12. Vì sao không nên chuyển sang local session khi Redis/JDBC tạm thời không khả dụng?
+1. Why does a login test on a single instance not prove sessions are shared?
+2. Where does Spring Security store authentication state in a standard session-based configuration?
+3. What is the role of `SessionRepositoryFilter` in the request flow?
+4. After logging in on A, what must be verified when accessing a protected endpoint on B?
+5. Why keep a copy of the Session ID before logout in a test?
+6. What outcome must logout on B produce when the old ID is resent to A?
+7. Why are a CSRF token and a Session ID two different values?
+8. Why is testing with MockMvc alone insufficient for multi-node verification?
+9. Which configurations must match across instances?
+10. What bug can sticky sessions hide?
+11. What should you check if login succeeds yet B fails to restore `SecurityContext`?
+12. Why should you not fall back to local sessions when Redis/JDBC is temporarily unavailable?
 
-### Gợi ý trả lời
+### Suggested Answers
 
-1. Vì request login và request tiếp theo có thể cùng chạy trong một JVM, không chứng minh instance khác đọc được repository dùng chung.
-2. Thông thường SecurityContextRepository lưu SecurityContext trong HttpSession.
-3. Filter đọc Session ID, tải session và bọc request/response để Servlet API sử dụng Spring Session repository.
-4. B phải khôi phục đúng Authentication, username và quyền, rồi cho phép endpoint theo policy.
-5. Vì client jar có thể xóa cookie sau logout; giữ bản sao giúp kiểm tra server đã vô hiệu hóa ID cũ.
-6. A phải không khôi phục được Authentication và từ chối endpoint được bảo vệ.
-7. Session ID định danh phiên; CSRF token bảo vệ request thay đổi trạng thái khỏi request giả mạo.
-8. MockMvc thường chạy trong một application context và có thể dùng mock session, không mô phỏng hai node độc lập.
-9. Repository endpoint, namespace/schema, serializer, cookie/header resolver, security config và phiên bản tương thích.
-10. Sticky session có thể khiến mọi request đến cùng node, che giấu việc session chưa được chia sẻ.
-11. Kiểm tra repository, namespace, serializer, SecurityContext persistence, filter order và cookie.
-12. Vì local session không chia sẻ giữa các node và có thể tạo trạng thái xác thực không nhất quán.
+1. Because the login request and subsequent request may execute in the same JVM, failing to prove another instance can read from a shared repository.
+2. Typically `SecurityContextRepository` stores `SecurityContext` in `HttpSession`.
+3. The filter reads the Session ID, loads the session, and wraps the request/response so the Servlet API uses the Spring Session repository.
+4. B must restore the right `Authentication`, username, and permissions, and permit the endpoint per policy.
+5. Because the client jar may delete the cookie after logout; keeping a copy tests that the server actually invalidated the old ID.
+6. A must fail to restore `Authentication` and reject access to the protected endpoint.
+7. The Session ID identifies the session; the CSRF token protects state-changing requests against forged requests.
+8. MockMvc typically runs inside one application context and may use mock sessions, rather than simulating two independent nodes.
+9. Repository endpoint, namespace/schema, serializer, cookie/header resolver, security config, and compatible versions.
+10. Sticky sessions can route every request to the same node, hiding the fact that sessions are not shared.
+11. Check the repository, namespace, serializer, `SecurityContext` persistence, filter order, and cookies.
+12. Because local sessions are not shared across nodes and can produce inconsistent authentication state.
 
-## Kết luận
+## Conclusion
 
-Kiểm thử Spring Security trên nhiều nút phải chứng minh một phiên được tạo ở A có thể được khôi phục ở B và bị vô hiệu hóa ở mọi nút sau khi logout. Spring Security lưu Authentication trong SecurityContext; Spring Session tích hợp HttpSession với Redis hoặc JDBC để trạng thái này được chia sẻ. SessionRepositoryFilter, SecurityContextRepository, resolver và repository phải được cấu hình tương thích.
+Testing Spring Security across multiple nodes must prove a session created on A can be restored on B and is invalidated across all nodes after logout. Spring Security stores `Authentication` in `SecurityContext`; Spring Session integrates `HttpSession` with Redis or JDBC so this state is shared. `SessionRepositoryFilter`, `SecurityContextRepository`, resolvers, and the repository must be configured compatibly.
 
-Kịch bản quan trọng nhất là đăng nhập tại A, dùng cookie hoặc header mới truy cập endpoint được bảo vệ tại B, logout tại B rồi gửi lại ID cũ đến A để xác minh bị từ chối. Hãy dùng repository thật, hai instance độc lập, CSRF token hợp lệ và không dựa vào sticky session. MockMvc hữu ích cho filter chain trong một context, nhưng chỉ integration test nhiều nút mới chứng minh được hành vi chia sẻ session trong môi trường phân tán.
-
+The most important scenario is logging in on A, using the new cookie or header to access a protected endpoint on B, logging out on B, and then resending the old ID to A to verify rejection. Use a real repository, two independent instances, valid CSRF tokens, and do not rely on sticky sessions. MockMvc is useful for single-context filter-chain checks, yet only multi-node integration tests prove session-sharing behavior in a distributed environment.

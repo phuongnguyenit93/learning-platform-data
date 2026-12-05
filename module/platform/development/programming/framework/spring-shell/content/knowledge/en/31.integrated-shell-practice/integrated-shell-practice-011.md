@@ -1,55 +1,55 @@
-# Viết kiểm thử cho cùng hợp đồng lệnh trên mô hình đang sử dụng
+# Writing Tests for the Same Command Contract on Your Active Model
 
-Một command Spring Shell có thể chạy đúng khi gọi trực tiếp method Java nhưng vẫn sai khi người dùng nhập lệnh. Parser có thể bind nhầm option, dùng default value không như dự kiến, chuyển kiểu thất bại hoặc hiển thị thông báo không đúng. Vì vậy, kiểm thử command cần xác nhận hợp đồng mà người dùng thực sự nhìn thấy.
+A Spring Shell command can work properly when invoked directly as a Java method and still fail when a user types the command. The parser may bind the wrong option, apply an unexpected default value, fail type conversion, or display an incorrect message. Therefore, command tests must verify the contract that users actually observe.
 
-Hợp đồng đó gồm tên command, argument/option, giá trị mặc định, kiểu dữ liệu, validation, help, output, lỗi và cách command kết thúc. Bài này xây dựng một bộ kiểm thử cho lệnh tìm mặt hàng theo SKU, dùng Spring Shell 3.3.4 làm ví dụ chính. Cùng cách kiểm thử ở cấp shell có thể áp dụng khi dự án đăng ký command bằng annotation model hoặc programmatic model.
+That contract includes command name, arguments/options, default values, data types, validation, help, output, error messages, and how the command terminates. This lesson builds a test suite for an item-lookup command by SKU, using Spring Shell 3.3.4 as the primary example. The same shell-level testing approach applies whether the project registers commands via the annotation model or the programmatic model.
 
-## 1. Kiểm thử hợp đồng lệnh thay vì chỉ kiểm thử method
+## 1. Testing the Command Contract Instead of Only the Method
 
-Giả sử ứng dụng cung cấp command:
+Suppose the application provides the command:
 
 ~~~text
 inventory find --sku SKU-42 --limit 5
 ~~~
 
-Người dùng quan tâm đến các hành vi sau:
+Users care about the following behaviors:
 
-| Thành phần hợp đồng | Điều cần xác nhận |
+| Contract Element | What to Verify |
 |---|---|
-| Tên command | `inventory find` được đăng ký và gọi được |
-| Option bắt buộc | `--sku` phải có giá trị |
-| Chuyển kiểu | `--limit` được chuyển thành số nguyên |
-| Giá trị mặc định | Bỏ `--limit` thì hệ thống dùng `10` |
-| Validation | SKU đúng định dạng và limit nằm trong khoảng cho phép |
-| Kết quả | Output có SKU và giới hạn đã áp dụng |
-| Lỗi | Input sai tạo thông báo ổn định, dễ hiểu |
-| Help | Người dùng xem được mô tả và option |
-| Tương tác | Prompt hoặc dữ liệu được hỏi thêm hoạt động đúng nếu command cần |
-| Exit status | Tiến trình trả mã thoát đã quy định khi chạy non-interactive |
+| Command name | `inventory find` is registered and invocable |
+| Required option | `--sku` must have a value |
+| Type conversion | `--limit` is converted to an integer |
+| Default value | Omitting `--limit` uses `10` |
+| Validation | SKU matches the format and limit is within the allowed range |
+| Result | Output includes the SKU and applied limit |
+| Errors | Invalid input produces a stable, clear message |
+| Help | Users can view the description and options |
+| Interaction | Prompts or follow-up inputs behave properly if the command needs them |
+| Exit status | Process returns the specified exit code when run non-interactively |
 
-Kiểm thử trực tiếp method chỉ xác nhận logic Java. Nó không đi qua parser, converter, command registry hoặc result handler của Spring Shell. Một bộ contract test cần gửi nguyên chuỗi lệnh như người dùng nhập.
+Testing the Java method directly verifies only Java logic. It bypasses Spring Shell's parser, converters, command registry, and result handlers. A contract test suite must submit the full command string as entered by a user.
 
-## 2. Chọn đúng mô hình command của dự án
+## 2. Selecting Your Project's Command Model
 
-Spring Shell hỗ trợ hai cách đăng ký command:
+Spring Shell supports two ways to register commands:
 
-- **Annotation model:** phương thức trong component được đánh dấu bằng annotation.
-- **Programmatic model:** command được tạo và đăng ký dưới dạng bean hoặc registration.
+- **Annotation model:** methods inside a component marked with annotations.
+- **Programmatic model:** commands built and registered as beans or registrations.
 
-Trong Spring Shell 3.3.x, annotation model thường dùng `@ShellComponent`, `@ShellMethod`, `@ShellOption`. Programmatic model dùng `CommandRegistration` bean. Spring Shell 4.x chuyển annotation sang `@Command`, `@Option`, `@Argument`, đồng thời có thể đăng ký bean `Command`.
+In Spring Shell 3.3.x, the annotation model typically uses `@ShellComponent`, `@ShellMethod`, and `@ShellOption`. The programmatic model uses `CommandRegistration` beans. Spring Shell 4.x moves annotations to `@Command`, `@Option`, and `@Argument`, and can also register `Command` beans.
 
-Không cần đổi mô hình command chỉ để kiểm thử. `ShellTestClient` gửi chuỗi lệnh qua parser và registry của ứng dụng; do đó, test có thể xác nhận cùng một hợp đồng CLI dù command được đăng ký bằng annotation hay programmatic model.
+You do not need to change command registration models just to write tests. `ShellTestClient` routes command strings through the application's parser and registry; therefore, tests verify the same CLI contract whether commands are registered via annotations or programmatically.
 
-Trong các ví dụ chính bên dưới, command dùng annotation model của Spring Shell 3.3.4. Nếu dự án đang dùng `CommandRegistration`, giữ nguyên các chuỗi lệnh và assertion; thay phần cấu hình context để import registration bean của dự án.
+In the main examples below, commands use Spring Shell 3.3.4's annotation model. If your project uses `CommandRegistration`, keep the command strings and assertions intact and adjust the test context configuration to import your registration beans.
 
-## 3. Chuẩn bị test dependencies
+## 3. Preparing Test Dependencies
 
-Với Spring Shell 3.3.4, test support được chia thành hai module:
+For Spring Shell 3.3.4, test support is split into two modules:
 
-- `spring-shell-test`: các API kiểm thử như `ShellTestClient`, `ShellScreen`, `ShellAssertions`.
-- `spring-shell-test-autoconfigure`: annotation `@ShellTest` và auto-configuration cho test.
+- `spring-shell-test`: test APIs such as `ShellTestClient`, `ShellScreen`, and `ShellAssertions`.
+- `spring-shell-test-autoconfigure`: the `@ShellTest` annotation and test auto-configuration.
 
-Thêm các dependency sau vào Maven:
+Add these dependencies to Maven:
 
 ~~~xml
 <dependencies>
@@ -71,7 +71,7 @@ Thêm các dependency sau vào Maven:
 </dependencies>
 ~~~
 
-Nếu dự án dùng Gradle:
+If your project uses Gradle:
 
 ~~~groovy
 dependencies {
@@ -81,11 +81,11 @@ dependencies {
 }
 ~~~
 
-Dùng Spring Shell BOM hoặc dependency management đã có trong dự án để các module test cùng version với runtime. Không tự đặt một version khác cho `spring-shell-test`.
+Use the Spring Shell BOM or existing project dependency management so test modules match the runtime version. Never set a different version manually for `spring-shell-test`.
 
-## 4. Tạo command mẫu có hợp đồng rõ ràng
+## 4. Creating a Sample Command with a Clear Contract
 
-Ví dụ dưới đây dùng annotation model Spring Shell 3.3.x. Command nhận SKU bắt buộc và limit có giá trị mặc định:
+The example below uses the Spring Shell 3.3.x annotation model. The command accepts a required SKU and a limit with a default value:
 
 ~~~java
 import org.springframework.shell.standard.ShellComponent;
@@ -103,14 +103,14 @@ public class InventoryCommands {
 
     @ShellMethod(
             key = "inventory find",
-            value = "Tìm mặt hàng theo mã SKU.")
+            value = "Find an item by SKU code.")
     public String find(
-            @ShellOption(value = "--sku", help = "Mã SKU cần tìm")
+            @ShellOption(value = "--sku", help = "SKU code to search for")
             String sku,
             @ShellOption(
                     value = "--limit",
                     defaultValue = "10",
-                    help = "Số kết quả tối đa")
+                    help = "Maximum number of results")
             int limit) {
         try {
             return queryService.find(sku, limit);
@@ -122,7 +122,7 @@ public class InventoryCommands {
 }
 ~~~
 
-Service giữ validation nghiệp vụ:
+The service holds business validation:
 
 ~~~java
 import org.springframework.stereotype.Service;
@@ -133,11 +133,11 @@ public class InventoryQueryService {
     public String find(String sku, int limit) {
         if (sku == null || !sku.matches("SKU-[A-Z0-9]{2,8}")) {
             throw new InvalidInventoryQueryException(
-                    "SKU phải có dạng SKU- theo sau bởi 2 đến 8 chữ hoặc số.");
+                    "SKU must start with SKU- followed by 2 to 8 uppercase letters or digits.");
         }
         if (limit < 1 || limit > 50) {
             throw new InvalidInventoryQueryException(
-                    "limit phải nằm trong khoảng từ 1 đến 50.");
+                    "limit must be between 1 and 50.");
         }
 
         return "sku=%s; limit=%d; status=ACTIVE".formatted(sku, limit);
@@ -145,7 +145,7 @@ public class InventoryQueryService {
 }
 ~~~
 
-Exception nghiệp vụ:
+Business exception:
 
 ~~~java
 public class InvalidInventoryQueryException extends RuntimeException {
@@ -156,7 +156,7 @@ public class InvalidInventoryQueryException extends RuntimeException {
 }
 ~~~
 
-Hợp đồng hiển thị của ví dụ:
+Display contract of the example:
 
 ~~~text
 shell:>inventory find --sku SKU-42
@@ -166,16 +166,16 @@ shell:>inventory find --sku SKU-42 --limit 5
 sku=SKU-42; limit=5; status=ACTIVE
 
 shell:>inventory find --sku bad
-ERROR: SKU phải có dạng SKU- theo sau bởi 2 đến 8 chữ hoặc số.
+ERROR: SKU must start with SKU- followed by 2 to 8 uppercase letters or digits.
 ~~~
 
-Command chuyển exception nghiệp vụ thành thông báo dành cho người dùng. Với ứng dụng automation cần mã thoát khác 0 khi lỗi, hãy xác định thêm hợp đồng exit status trong runner/command model và kiểm thử ở cấp tiến trình; một chuỗi `ERROR` trong output không tự động có nghĩa tiến trình đã trả mã lỗi.
+The command converts business exceptions into a user-facing message. For automation applications that need a non-zero exit code on failure, also define an exit-status contract in the runner/command model and test at the process level; printing an `ERROR` string in output does not automatically mean the process exited with an error code.
 
-## 5. Dùng @ShellTest và ShellTestClient
+## 5. Using @ShellTest and ShellTestClient
 
-`@ShellTest` tạo test context tập trung vào các thành phần shell. `ShellTestClient` mô phỏng người dùng gửi command và nhận màn hình output.
+`@ShellTest` sets up a test context focused on shell components. `ShellTestClient` simulates a user submitting commands and reading the screen output.
 
-Tạo cấu hình test chỉ import các bean cần cho command:
+Create a test configuration importing only the beans needed for the command:
 
 ~~~java
 import org.springframework.boot.SpringBootConfiguration;
@@ -192,7 +192,7 @@ class InventoryShellTestApplication {
 }
 ~~~
 
-Test contract:
+Contract tests:
 
 ~~~java
 import org.junit.jupiter.api.Test;
@@ -237,7 +237,7 @@ class InventoryCommandContractTests {
                 .run();
 
         ShellAssertions.assertThat(session.screen())
-                .containsText("ERROR: SKU phải có dạng SKU-");
+                .containsText("ERROR: SKU must start with SKU-");
     }
 
     @Test
@@ -247,27 +247,27 @@ class InventoryCommandContractTests {
                 .run();
 
         ShellAssertions.assertThat(session.screen())
-                .containsText("Tìm mặt hàng theo mã SKU");
+                .containsText("Find an item by SKU code");
     }
 }
 ~~~
 
-Trong API Spring Shell 3.3.x, tên method non-interactive là `nonInterative(...)` (thiếu chữ “t” trong “Interactive”). Đây là spelling của API phiên bản này. `run()` thực thi phiên, còn `screen()` trả về nội dung hiển thị để assertion.
+In the Spring Shell 3.3.x API, the non-interactive method name is `nonInterative(...)` (missing the "c" in "Interactive"). That is the API spelling in this release. `run()` executes the session, while `screen()` returns rendered contents for assertions.
 
-Nếu dự án đã có một cấu hình ứng dụng kiểm thử, dùng cấu hình đó thay cho `InventoryShellTestApplication`. Chỉ import command, service và dependency cần thiết; không khởi động toàn bộ hạ tầng production trong test contract nếu không cần.
+If your project already has a test application configuration, use it instead of `InventoryShellTestApplication`. Import only the command, service, and required dependencies; avoid booting full production infrastructure inside contract tests unless needed.
 
-## 6. Kiểm thử validation ở hai lớp
+## 6. Testing Validation Across Two Layers
 
-Validation có thể xảy ra ở parser và ở nghiệp vụ:
+Validation can occur at both the parser and business layers:
 
-| Lớp | Ví dụ | Điều cần kiểm thử |
+| Layer | Example | What to Test |
 |---|---|---|
-| Parser/binding | `--limit abc` không chuyển được sang `int` | Lệnh bị từ chối trước khi gọi nghiệp vụ |
-| Required option | Thiếu `--sku` | Người dùng nhận thông báo thiếu đầu vào |
-| Domain validation | SKU sai định dạng | Thông báo lỗi nghiệp vụ ổn định |
-| Range validation | `--limit 0` hoặc `--limit 51` | Giá trị ngoài miền bị từ chối |
+| Parser/binding | `--limit abc` cannot convert to `int` | Command is rejected before reaching business logic |
+| Required option | Missing `--sku` | User receives a missing-input error message |
+| Domain validation | Malformed SKU | Stable business error message |
+| Range validation | `--limit 0` or `--limit 51` | Out-of-range values are rejected |
 
-Test trực tiếp service giúp xác nhận quy tắc nghiệp vụ:
+Testing the service directly verifies business rules:
 
 ~~~java
 import org.junit.jupiter.api.Test;
@@ -283,7 +283,7 @@ class InventoryQueryServiceTests {
     void rejectsSkuWithInvalidFormat() {
         assertThatThrownBy(() -> service.find("bad", 10))
                 .isInstanceOf(InvalidInventoryQueryException.class)
-                .hasMessageContaining("SKU phải có dạng SKU-");
+                .hasMessageContaining("SKU must start with SKU-");
     }
 
     @Test
@@ -295,24 +295,24 @@ class InventoryQueryServiceTests {
 }
 ~~~
 
-Shell contract test kiểm tra thông báo đã được command chuyển thành output. Hai lớp test trả lời hai câu hỏi khác nhau: service có áp dụng quy tắc đúng không, và người dùng có nhận được thông báo đúng không.
+Shell contract tests verify the message after the command formats it into output. The two test layers answer different questions: does the service enforce rules properly, and does the user receive the right message?
 
-Với lỗi chuyển kiểu hoặc thiếu option, hãy kiểm tra kết quả parser bằng `ShellTestClient` và ghi nhận thông báo công khai của ứng dụng. Tránh phụ thuộc vào toàn bộ exception text nội bộ của Spring, vì câu chữ có thể thay đổi giữa các phiên bản. Nếu ứng dụng có exception handler riêng, hãy kiểm tra chính thông báo handler cam kết với người dùng.
+For type conversion errors or missing options, inspect parser output with `ShellTestClient` and assert the application's public error text. Avoid coupling to exact internal Spring exception wording, which can change across versions. If your application has a custom exception handler, assert the exact message that handler promises to users.
 
-## 7. Kiểm thử help và tên option như một phần của API
+## 7. Testing Help and Option Names as Part of the API
 
-Help là một phần của hợp đồng CLI. Khi đổi tên command, option hoặc mô tả, người dùng script và tài liệu vận hành có thể bị ảnh hưởng.
+Help is part of the CLI contract. Renaming a command, option, or description can affect script authors and operations documentation.
 
-Các điểm cần xác nhận:
+Verify these points:
 
-- Command xuất hiện dưới đúng tên.
-- Mô tả ngắn giải thích đúng tác dụng.
-- Required option được nhận diện là bắt buộc.
-- Default value được mô tả chính xác.
-- Tên option và alias không bị thay đổi ngoài dự kiến.
-- Ví dụ cú pháp trong help phù hợp với command thật.
+- The command appears under the exact expected name.
+- The short description explains what the command does.
+- Required options are marked as mandatory.
+- Default values are described accurately.
+- Option names and aliases have not changed unexpectedly.
+- Usage examples in help match the real command.
 
-Có thể dùng lệnh help trong `ShellTestClient`:
+You can invoke the help command inside `ShellTestClient`:
 
 ~~~java
 @Test
@@ -329,13 +329,13 @@ void helpListsThePublicOptions() {
 }
 ~~~
 
-Không nên so sánh toàn bộ help output thành một chuỗi dài nếu có thể tránh. Khoảng trắng, thứ tự option hoặc cách căn cột có thể thay đổi theo chiều rộng terminal và phiên bản. Hãy kiểm tra những phần thực sự thuộc hợp đồng.
+Avoid comparing the entire help output as a single long string whenever possible. Spacing, option order, or column alignment can change across terminal widths and versions. Assert only the elements that belong to the contract.
 
-## 8. Kiểm thử command khi đăng ký bằng programmatic model
+## 8. Testing Commands Registered via the Programmatic Model
 
-Nếu dự án Spring Shell 3.3.x dùng `CommandRegistration` bean, command vẫn xuất hiện trong `CommandRegistry`. Bộ test ở cấp shell không cần biết command được tạo từ `@ShellMethod` hay `CommandRegistration`.
+If a Spring Shell 3.3.x project uses `CommandRegistration` beans, commands still appear in `CommandRegistry`. Shell-level tests do not need to care whether a command came from `@ShellMethod` or `CommandRegistration`.
 
-Khi registration đã khai báo đầy đủ target và binding, giữ nguyên các contract test:
+Once the registration declares its target and bindings, keep the same contract tests:
 
 ~~~java
 var session = client
@@ -346,13 +346,13 @@ ShellAssertions.assertThat(session.screen())
         .containsText("sku=SKU-42; limit=5");
 ~~~
 
-Điều quan trọng là test gửi cú pháp công khai qua parser/registry. Không viết test chỉ gọi trực tiếp lambda handler của registration, vì như vậy không xác nhận tên command, option hoặc chuyển kiểu.
+What matters is sending public command syntax through the parser/registry. Never write tests that only invoke the registration's handler lambda directly, because that bypasses command names, options, and type conversion.
 
-Trong Spring Shell 3.3.x, `CommandRegistration` được khai báo như bean và tự động đăng ký. Nếu dự án tự tạo `CommandCatalog` hoặc đăng ký command động, test cần nạp đúng registry đó trước khi gửi command.
+In Spring Shell 3.3.x, `CommandRegistration` beans are auto-registered. If your project constructs a custom `CommandCatalog` or registers commands dynamically, ensure tests load that registry before sending commands.
 
-## 9. Kiểm thử interactive session và prompt
+## 9. Testing Interactive Sessions and Prompts
 
-Nếu command có hỏi thêm dữ liệu, kiểm tra phiên tương tác riêng với test non-interactive. Spring Shell 3.3.x cho phép tạo `InteractiveShellSession` qua `ShellTestClient`.
+If a command prompts for additional input, test interactive sessions separately from non-interactive tests. Spring Shell 3.3.x lets you create an `InteractiveShellSession` via `ShellTestClient`.
 
 ~~~java
 import java.util.concurrent.TimeUnit;
@@ -394,46 +394,46 @@ class InventoryInteractiveTests {
 }
 ~~~
 
-Các phiên interactive có trạng thái terminal và runner. Dùng context riêng hoặc `@DirtiesContext` khi mỗi test cần một phiên mới để tránh history, prompt hoặc nội dung màn hình của test trước ảnh hưởng test sau.
+Interactive sessions hold terminal and runner state. Use isolated contexts or `@DirtiesContext` when each test needs a clean session so history, prompts, or screen contents from one test do not leak into the next.
 
-Nếu command đọc input bổ sung, cung cấp input theo chuỗi thao tác của session hoặc dùng `ShellInputProvider` ở phiên bản hỗ trợ API đó. Test phải xác nhận cả câu hỏi được hiển thị lẫn cách ứng dụng xử lý câu trả lời.
+If a command reads additional input, feed answers through the session's write sequence or use `ShellInputProvider` in versions that support it. Tests should verify both the displayed prompt and how the application handles the response.
 
-## 10. Kiểm thử completion
+## 10. Testing Completion
 
-Completion gồm provider tạo candidate và terminal hiển thị candidate. Hai phần cần được xác nhận riêng:
+Completion consists of a provider generating candidates and a terminal rendering them. Verify these two parts separately:
 
-1. **Provider test:** gọi logic provider với context phù hợp và xác nhận danh sách candidate.
-2. **Interactive smoke test:** chạy ứng dụng bằng JLine trong terminal/pseudo-terminal, nhập command dở dang và gửi phím Tab để kiểm tra gợi ý thực tế.
+1. **Provider tests:** invoke provider logic with an appropriate context and assert the candidate list.
+2. **Interactive smoke tests:** run the application with JLine in a terminal/pseudo-terminal, type a partial command, and send a Tab key to inspect real suggestions.
 
-Spring Shell 3.3 `ShellWriteSequence` hỗ trợ text, carriage return và một số phím điều hướng. API này không cung cấp thao tác Tab chuyên biệt trong chuỗi ghi. Vì vậy, không nên khẳng định `ShellTestClient` đã kiểm tra được Tab chỉ vì command test đã chạy thành công.
+Spring Shell 3.3's `ShellWriteSequence` supports text, carriage return, and several navigation keys. It does not offer a dedicated Tab action in write sequences. Therefore, do not claim `ShellTestClient` tested Tab completion merely because command tests passed.
 
-Nếu completion là chức năng quan trọng, thêm smoke test riêng qua terminal thật hoặc pseudo-terminal. Kiểm tra:
+If completion is an important feature, add a separate smoke test in a real terminal or pseudo-terminal. Verify:
 
-- Candidate được trả về theo đúng context và vị trí con trỏ.
-- Candidate không chứa giá trị đã bị vô hiệu hóa hoặc dữ liệu không được phép xem.
-- Tab hoàn tất duy nhất một candidate theo đúng hành vi mong đợi.
-- Nhiều candidate được hiển thị khi có nhiều lựa chọn.
-- Provider lỗi hoặc không có dữ liệu không làm hỏng phiên shell.
+- Candidates match the current context and cursor position.
+- Candidates exclude disabled values or unauthorized data.
+- Tab completes a unique candidate as expected.
+- Multiple candidates are displayed when multiple matches exist.
+- A failing provider or empty dataset does not break the shell session.
 
-## 11. Kiểm thử output và định dạng
+## 11. Testing Output and Formatting
 
-Output cũng là một phần của CLI contract, đặc biệt khi command được gọi từ script và kết quả được pipe sang công cụ khác.
+Output is also part of the CLI contract, especially when a command is invoked from scripts and piped into other tools.
 
-Với output văn bản:
+For text output:
 
-- Kiểm tra các trường quan trọng có xuất hiện.
-- Kiểm tra đơn vị, định dạng ngày và dấu thập phân nếu chúng ảnh hưởng người dùng.
-- Không phụ thuộc màu ANSI trong test nghiệp vụ.
-- Không phụ thuộc toàn bộ padding/căn cột nếu bố cục không phải hợp đồng cố định.
+- Verify key fields appear.
+- Verify units, date formats, and decimal separators if users depend on them.
+- Avoid asserting ANSI color codes in business tests.
+- Avoid asserting exact padding/column alignment unless layout is a fixed contract.
 
-Với output JSON hoặc CSV:
+For JSON or CSV output:
 
-- Parse output bằng parser tương ứng rồi so sánh dữ liệu.
-- Kiểm tra header, thứ tự cột và encoding nếu là cam kết của command.
-- Kiểm tra ký tự quote, delimiter, newline và dữ liệu Unicode.
-- Kiểm tra stdout chỉ chứa payload nếu người dùng cần pipe; ghi log chẩn đoán sang stderr.
+- Parse the output with a matching parser and compare structured values.
+- Verify headers, column order, and encoding if part of the command's promise.
+- Test quoting, delimiters, newlines, and Unicode data.
+- Verify stdout contains only the payload if users pipe it; send diagnostics to stderr.
 
-Ví dụ, thay vì so sánh toàn bộ bảng:
+For example, instead of asserting an entire table:
 
 ~~~java
 ShellAssertions.assertThat(session.screen())
@@ -441,13 +441,13 @@ ShellAssertions.assertThat(session.screen())
         .containsText("ACTIVE");
 ~~~
 
-Nếu command xuất JSON, lấy nội dung output theo giao ước của ứng dụng và parse JSON trước khi assertion. Không kiểm tra JSON bằng cách tìm một chuỗi con có thể xuất hiện ở nhiều vị trí.
+If a command emits JSON, extract the output according to the application's convention and parse it as JSON before asserting. Never verify JSON by searching for a substring that might match in multiple places.
 
-## 12. Kiểm thử exit code ở cấp tiến trình
+## 12. Testing Exit Codes at the Process Level
 
-`ShellTestClient` giúp gửi command và kiểm tra màn hình. Nó không thay thế kiểm thử tiến trình đã đóng gói và không phải lúc nào cũng cung cấp mã thoát của tiến trình Java.
+`ShellTestClient` sends commands and inspects the screen. It does not replace testing the packaged artifact and does not always expose the Java process's exit code.
 
-Nếu hợp đồng của ứng dụng bao gồm exit code, chạy JAR như một tiến trình con:
+If your application's contract includes exit codes, launch the JAR as a child process:
 
 ~~~java
 import java.nio.charset.StandardCharsets;
@@ -492,31 +492,31 @@ class InventoryProcessTests {
 }
 ~~~
 
-Đường dẫn JAR và executable Java cần được lấy từ cấu hình build/test của dự án. Ví dụ trên minh họa ranh giới kiểm thử; không hard-code một đường dẫn build nếu project có nhiều module hoặc classifier khác nhau.
+The JAR path and Java executable should come from your project's build/test configuration. The example illustrates the test boundary; do not hard-code a build path if your project has multiple modules or classifiers.
 
-Viết thêm test cho input sai để xác nhận mã thoát đã cam kết:
+Add tests for invalid inputs to confirm promised exit codes:
 
 ~~~java
 assertThat(process.exitValue()).isEqualTo(expectedFailureCode);
 ~~~
 
-Giá trị `expectedFailureCode` phải theo quy ước mà ứng dụng lựa chọn. Không mặc định rằng mọi exception trong command annotation sẽ tự tạo cùng một exit code trên mọi runner. Hãy chạy đúng command bằng đúng chế độ non-interactive mà người dùng automation sử dụng.
+`expectedFailureCode` must follow the convention chosen by your application. Never assume every exception in an annotated command automatically produces the same exit code across every runner. Run the exact command in the exact non-interactive mode used by automation.
 
-## 13. Phân biệt test logic, test shell và test tiến trình
+## 13. Distinguishing Logic Tests, Shell Tests, and Process Tests
 
-Ba tầng test bổ sung cho nhau:
+The three test layers complement each other:
 
-| Tầng | Công cụ | Kiểm tra chính |
+| Layer | Tools | Primary Verification |
 |---|---|---|
-| Unit test | JUnit, Mockito/AssertJ | Quy tắc nghiệp vụ, validation, mapping dữ liệu |
-| Shell contract test | `@ShellTest`, `ShellTestClient`, `ShellAssertions` | Parser, binding, command registry, help và output |
-| Process/terminal test | `ProcessBuilder`, terminal hoặc pseudo-terminal | Startup, runner, exit code, signal, Tab và hành vi đóng tiến trình |
+| Unit tests | JUnit, Mockito/AssertJ | Business rules, validation, data mapping |
+| Shell contract tests | `@ShellTest`, `ShellTestClient`, `ShellAssertions` | Parser, binding, command registry, help, and output |
+| Process/terminal tests | `ProcessBuilder`, terminal or pseudo-terminal | Startup, runners, exit codes, signals, Tab, and process shutdown |
 
-Không cần đưa mọi test lên tầng tiến trình. Tầng này chậm và phụ thuộc môi trường hơn. Dùng unit test để kiểm tra nhiều trường hợp dữ liệu; dùng shell contract test cho các luồng command đại diện; dùng process/terminal test cho những hành vi chỉ tồn tại ở ranh giới tiến trình.
+Do not push every test up to the process layer. That layer is slower and more environment-dependent. Use unit tests for broad input combinations; use shell contract tests for representative command flows; use process/terminal tests for behaviors that only exist at the process boundary.
 
-## 14. Kiểm thử Spring Shell 4.x
+## 14. Testing Spring Shell 4.x
 
-Spring Shell 4.x có test starter riêng:
+Spring Shell 4.x provides its own test starter:
 
 ~~~groovy
 dependencies {
@@ -524,7 +524,7 @@ dependencies {
 }
 ~~~
 
-Trong API 4.x, `ShellTestClient` cung cấp `sendCommand(String)` và trả về `ShellScreen`:
+In the 4.x API, `ShellTestClient` provides `sendCommand(String)` and returns `ShellScreen`:
 
 ~~~java
 import org.junit.jupiter.api.Test;
@@ -552,77 +552,77 @@ class InventoryCommandContractTests {
 }
 ~~~
 
-Trong Spring Shell 4, command annotation dùng `@Command`, `@Option`, `@Argument`; programmatic model dùng bean `Command`. Cách viết command có thể khác, nhưng chuỗi command người dùng nhập và assertion về output vẫn là hợp đồng cần giữ.
+In Spring Shell 4, command annotations use `@Command`, `@Option`, and `@Argument`; the programmatic model uses `Command` beans. How commands are written differs, yet the command string users type and assertions on output remain the contract to preserve.
 
-Không trộn import và API kiểm thử của 3.3 với 4.x trong cùng một test source. Khi nâng cấp major version, cập nhật test dependency, annotation và cách gửi command theo API của version mới.
+Never mix 3.3 and 4.x imports or test APIs in the same test source. When upgrading major versions, update test dependencies, annotations, and command-sending calls according to the new version's API.
 
-## 15. Những lỗi thường gặp khi viết contract test
+## 15. Common Pitfalls When Writing Contract Tests
 
-| Lỗi | Hậu quả | Cách sửa |
+| Pitfall | Consequence | Fix |
 |---|---|---|
-| Chỉ gọi trực tiếp method command | Không kiểm tra parser và binding | Gửi chuỗi lệnh bằng `ShellTestClient` |
-| Chỉ kiểm tra service | Command có thể bind sai option mà test vẫn pass | Thêm shell contract test |
-| So sánh toàn bộ màn hình terminal | Test dễ vỡ vì padding, màu hoặc terminal width | Assertion các phần thuộc hợp đồng |
-| Dùng `@SpringBootTest` cho mọi test shell | Context nặng, runner có thể chờ input | Dùng `@ShellTest` cho test tập trung vào shell |
-| Dùng test non-interactive để kết luận Tab hoạt động | Không kiểm tra JLine line editor | Thêm interactive terminal smoke test |
-| Kiểm tra output `ERROR` rồi cho rằng exit code khác 0 | Nội dung và mã thoát là hai hợp đồng khác nhau | Chạy tiến trình và assert `exitValue()` |
-| Gộp lỗi parser và lỗi nghiệp vụ | Không biết lỗi xảy ra ở lớp nào | Test parser/binding và service validation riêng |
-| Test phụ thuộc dữ liệu production | Kết quả thay đổi theo môi trường | Dùng fixture hoặc service giả ổn định |
-| Dùng API 3.3 và 4.x lẫn nhau | Test không compile hoặc chạy sai | Khóa test dependency theo BOM của version |
-| Không cô lập interactive session | History/screen từ test trước rò sang test sau | Tạo context/session riêng khi cần |
+| Calling command methods directly | Bypasses parser and binding | Send command strings via `ShellTestClient` |
+| Testing only the service | Command may bind the wrong option while tests pass | Add shell contract tests |
+| Asserting the entire terminal screen | Fragile tests due to padding, colors, or terminal width | Assert only contract elements |
+| Using `@SpringBootTest` for every shell test | Heavy context; runner may wait for input | Use `@ShellTest` for shell-focused tests |
+| Concluding Tab works from non-interactive tests | Does not test JLine line editor | Add interactive terminal smoke tests |
+| Checking `ERROR` text and assuming non-zero exit code | Output text and exit codes are separate contracts | Run the process and assert `exitValue()` |
+| Merging parser and business error checks | Unclear which layer failed | Test parser/binding and service validation separately |
+| Depending on production data in tests | Results vary across environments | Use fixtures or deterministic stub services |
+| Mixing 3.3 and 4.x APIs | Tests fail to compile or misbehave | Align test dependencies via the version BOM |
+| Failing to isolate interactive sessions | History/screen leaks between tests | Use fresh contexts/sessions as needed |
 
-## 16. Ma trận contract test đề xuất
+## 16. Suggested Contract Test Matrix
 
-Với mỗi command quan trọng, tạo ma trận dựa trên hợp đồng công khai:
+For each important command, build a matrix derived from its public contract:
 
-| Nhóm | Ca kiểm thử tối thiểu |
+| Category | Minimum Test Cases |
 |---|---|
-| Đăng ký | Tên command xuất hiện trong help |
-| Binding | Argument/option đúng vị trí và đúng tên |
-| Default | Bỏ option tùy chọn thì nhận default |
-| Conversion | Chuỗi được chuyển thành kiểu dữ liệu mong muốn |
-| Required | Thiếu option bắt buộc bị từ chối |
-| Validation | Giá trị sai định dạng hoặc ngoài range bị từ chối |
-| Business result | Input hợp lệ trả kết quả đúng |
-| Error message | Người dùng nhận thông báo ổn định, không lộ stack trace |
-| Help | Mô tả, usage và option đúng |
-| Completion | Provider trả candidate đúng; Tab được smoke test ở terminal |
-| Interactive input | Prompt nhận câu trả lời và xử lý đúng |
-| Output format | Văn bản/JSON/CSV đúng hợp đồng |
-| Exit code | Process trả mã thành công và thất bại đúng quy ước |
-| Automation | Non-interactive command kết thúc, không chờ REPL |
+| Registration | Command name appears in help |
+| Binding | Positional arguments and named options bind properly |
+| Defaults | Omitting optional options applies default values |
+| Conversion | Strings convert to expected target types |
+| Required | Missing required options are rejected |
+| Validation | Malformed or out-of-range values are rejected |
+| Business result | Valid inputs produce expected output |
+| Error message | Users receive stable messages without stack traces |
+| Help | Description, usage, and options are accurate |
+| Completion | Provider returns expected candidates; Tab smoke-tested in terminal |
+| Interactive input | Prompts accept answers and process them properly |
+| Output format | Text/JSON/CSV matches the contract |
+| Exit code | Process returns expected success and failure codes |
+| Automation | Non-interactive command exits without waiting for REPL |
 
-Không phải command nào cũng cần tất cả các hàng. Chọn các ca phù hợp với chức năng và người dùng của command, nhưng giữ các ca đã công bố trong tài liệu hoặc script vận hành.
+Not every command needs every row. Select cases matching the command's features and audience, while preserving every behavior promised in documentation or operational scripts.
 
-## 17. Quy trình làm việc khi thay đổi command
+## 17. Workflow When Changing a Command
 
-Khi đổi tên command, thêm option hoặc thay đổi output, thực hiện theo trình tự:
+When renaming a command, adding options, or changing output, follow this sequence:
 
-1. Ghi lại cú pháp command công khai hiện tại.
-2. Xác định default, required option, kiểu dữ liệu và validation.
-3. Cập nhật unit test cho nghiệp vụ.
-4. Cập nhật shell contract test bằng chuỗi command thật.
-5. Kiểm tra help output và lỗi mà người dùng nhìn thấy.
-6. Nếu có prompt hoặc completion, kiểm tra interactive session.
-7. Nếu command được dùng trong script/CI, kiểm tra exit code và non-interactive process.
-8. Chạy test suite của dự án bằng đúng Spring Shell version.
-9. Cập nhật tài liệu sử dụng nếu hợp đồng CLI thay đổi.
+1. Record the current public command syntax.
+2. Specify defaults, required options, data types, and validation.
+3. Update unit tests for business logic.
+4. Update shell contract tests with real command strings.
+5. Check help output and user-facing error messages.
+6. If prompts or completion exist, test interactive sessions.
+7. If the command runs in scripts/CI, verify exit codes and non-interactive process runs.
+8. Run the project's test suite against the exact Spring Shell version.
+9. Update usage documentation if the CLI contract changed.
 
-Nếu thay đổi chỉ là nội bộ service và không đổi command contract, shell contract test vẫn phải tiếp tục pass mà không cần sửa assertion. Đây là dấu hiệu tốt cho thấy giao diện CLI được giữ ổn định.
+If a change is purely internal to a service and preserves the command contract, shell contract tests should continue passing without modifying assertions. That is a strong signal that the CLI surface remained stable.
 
-## 18. Tổng kết
+## 18. Summary
 
-Một command Spring Shell có hai mặt cần kiểm thử: logic xử lý bên trong và hợp đồng CLI mà người dùng gọi. Unit test xác nhận logic nghiệp vụ; `ShellTestClient` xác nhận parser, binding, command registry, help và output; process/terminal test xác nhận startup, exit code và thao tác tương tác thực tế.
+A Spring Shell command has two sides to test: internal processing logic and the CLI contract users invoke. Unit tests verify business logic; `ShellTestClient` verifies parsing, binding, command registration, help, and output; process/terminal tests verify startup, exit codes, and real interactive behavior.
 
-Spring Shell 3.3.4 dùng `@ShellTest` cùng `ShellTestClient.nonInterative(...).run().screen()`. Dự án dùng annotation model hay `CommandRegistration` đều có thể gửi cùng chuỗi command để kiểm thử giao diện công khai. Spring Shell 4.x dùng test starter và `ShellTestClient.sendCommand(...)`, nhưng vẫn giữ nguyên nguyên tắc kiểm thử theo hợp đồng.
+Spring Shell 3.3.4 uses `@ShellTest` with `ShellTestClient.nonInterative(...).run().screen()`. Projects using either the annotation model or `CommandRegistration` can submit the exact same command strings to test the public interface. Spring Shell 4.x uses its test starter and `ShellTestClient.sendCommand(...)` while preserving the same contract-testing principles.
 
-Khi kiểm thử đúng ranh giới, dự án có thể thay đổi cách đăng ký command hoặc tổ chức service mà vẫn giữ cú pháp, default, validation, help và output mà người dùng đang dựa vào.
+When you test at the right boundaries, the project can refactor command registration or reorganize services while preserving the syntax, defaults, validation, help, and output that users rely on.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Shell 3.3.4 — Testing Basics](https://docs.spring.io/spring-shell/reference/3.3/testing/basics.html) — `@ShellTest`, `ShellTestClient`, interactive và non-interactive session.
-- [Spring Shell 3.3.0 — ShellTestClient API](https://docs.spring.io/spring-shell/docs/3.3.0/api/org/springframework/shell/test/ShellTestClient.html) — API session và `nonInterative(...)`.
-- [Spring Shell 3.3.0 — ShellAssertions API](https://docs.spring.io/spring-shell/docs/3.3.0/api/org/springframework/shell/test/ShellAssertions.html) — assertion cho shell screen.
-- [Spring Shell 3.3.4 — Programmatic Command Registration](https://docs.spring.io/spring-shell/reference/3.3/commands/registration/programmatic.html) — đăng ký `CommandRegistration` bằng bean.
-- [Spring Shell 4.0.4 — Testing](https://docs.spring.io/spring-shell/reference/testing.html) — test starter, `ShellScreen`, `ShellAssertions`, `ShellTestClient` và `ShellInputProvider`.
-- [Spring Shell 4.0.4 — Command Registration](https://docs.spring.io/spring-shell/reference/commands/registration.html) — annotation model và programmatic model.
+- [Spring Shell 3.3.4 — Testing Basics](https://docs.spring.io/spring-shell/reference/3.3/testing/basics.html) — `@ShellTest`, `ShellTestClient`, interactive and non-interactive sessions.
+- [Spring Shell 3.3.0 — ShellTestClient API](https://docs.spring.io/spring-shell/docs/3.3.0/api/org/springframework/shell/test/ShellTestClient.html) — session API and `nonInterative(...)`.
+- [Spring Shell 3.3.0 — ShellAssertions API](https://docs.spring.io/spring-shell/docs/3.3.0/api/org/springframework/shell/test/ShellAssertions.html) — assertions for shell screens.
+- [Spring Shell 3.3.4 — Programmatic Command Registration](https://docs.spring.io/spring-shell/reference/3.3/commands/registration/programmatic.html) — registering `CommandRegistration` as beans.
+- [Spring Shell 4.0.4 — Testing](https://docs.spring.io/spring-shell/reference/testing.html) — test starter, `ShellScreen`, `ShellAssertions`, `ShellTestClient`, and `ShellInputProvider`.
+- [Spring Shell 4.0.4 — Command Registration](https://docs.spring.io/spring-shell/reference/commands/registration.html) — annotation model and programmatic model.

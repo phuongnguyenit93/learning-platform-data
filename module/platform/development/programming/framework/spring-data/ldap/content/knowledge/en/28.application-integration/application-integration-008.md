@@ -1,85 +1,85 @@
-# Cache kết quả tra cứu và thời hạn phản ánh thay đổi thư mục
+# Caching Lookup Results and Directory Change Reflection Windows
 
-Trong chương **Tích hợp ứng dụng** của **SPRING_DATA_LDAP**, một ứng dụng thường tra cứu cùng một nhân viên hoặc nhóm LDAP nhiều lần trong một khoảng thời gian ngắn: lấy hồ sơ theo UID, hiển thị tên trên màn hình, kiểm tra trạng thái account hoặc dựng danh sách thành viên nhóm. Mỗi lần Search đều đi qua mạng, Bind/connection pool, server LDAP, schema, ACL và quá trình ánh xạ entry sang Java object. Nếu dữ liệu ít thay đổi nhưng bị đọc liên tục, cache có thể giảm độ trễ và tải cho directory.
+In the **Application Integration** chapter of **SPRING_DATA_LDAP**, an application frequently looks up the same LDAP employee or group multiple times within a short window: fetching a profile by UID, rendering names on screen, checking account status, or assembling group member lists. Every Search crosses the network, Bind/connection pool, LDAP server, schema, ACLs, and entry-to-Java mapping. When data changes infrequently yet is read constantly, caching can cut latency and reduce directory load.
 
-Tuy nhiên, cache làm phát sinh một câu hỏi nghiệp vụ quan trọng: **khi entry trong LDAP đã thay đổi, ứng dụng sẽ tiếp tục trả dữ liệu cũ trong bao lâu?** Một cache có TTL 10 phút có thể vẫn trả email cũ sau khi nhân viên vừa cập nhật. Với tên hiển thị, độ trễ đó có thể chấp nhận; với trạng thái disabled, membership dùng phân quyền hoặc thông tin thu hồi quyền, cùng độ trễ có thể tạo rủi ro bảo mật.
+However, caching raises a critical business question: **once an entry changes in LDAP, how long will the application keep returning stale data?** A cache with a 10-minute TTL may still return an old email right after an employee updates it. For a display name, that lag may be acceptable; for disabled status, authorization memberships, or revoked privileges, the exact same delay creates a security risk.
 
-Vì vậy, thiết kế cache cho LDAP cần xác định rõ **dữ liệu nào được cache, key đại diện cho phạm vi nào, TTL bao lâu, cách invalidation sau ghi, cách đồng bộ giữa nhiều instance và hành vi khi directory lỗi**. Spring Cache cung cấp abstraction như `@Cacheable`/`@CacheEvict`; Caffeine hoặc một distributed cache cung cấp chính sách lưu trữ/expiration. Những abstraction này không tự biết entry LDAP đã đổi, không tự nhận mọi event từ directory và không tạo consistency xuyên nhiều hệ thống.
+Therefore, designing a cache for LDAP requires explicitly defining **what data is cached, which scope the key represents, how long the TTL is, how writes invalidate entries, how multiple instances stay in sync, and how the app behaves when the directory fails**. Spring Cache provides abstractions like `@Cacheable`/`@CacheEvict`; Caffeine or a distributed cache supplies storage and expiration policies. Those abstractions do not automatically detect LDAP entry changes, automatically receive every directory event, or provide cross-system consistency on their own.
 
-**Mục tiêu:** thiết kế cache-aside cho lookup LDAP; chọn key an toàn theo directory/tenant/identity; phân biệt positive và negative caching; đặt TTL theo mức độ nhạy cảm và staleness budget; invalidation khi ghi, rename/move và thay đổi membership; xử lý nhiều application instance, timeout và race condition; kiểm thử cache hit/miss/expiry/invalidation; và quan sát độ mới dữ liệu.
+**Goal:** design cache-aside for LDAP lookups; choose keys safely scoped by directory/tenant/identity; distinguish positive and negative caching; size TTLs from sensitivity and staleness budgets; invalidate on writes, renames/moves, and membership updates; handle multiple application instances, timeouts, and race conditions; test cache hits/misses/expiry/invalidation; and observe data freshness.
 
-## 1. Vì sao cache kết quả tra cứu LDAP?
+## 1. Why Cache LDAP Lookup Results?
 
-Giả sử một API hiển thị hồ sơ nhân viên:
+Suppose an API displays employee profiles:
 
 ```text
 GET /employees/lan
-    -> Search LDAP theo uid=lan
+    -> Search LDAP by uid=lan
     -> map uid, cn, mail, telephoneNumber
-    -> trả EmployeeSummary
+    -> return EmployeeSummary
 ```
 
-Nếu dashboard gọi API này nhiều lần trong một phút, cùng một entry có thể bị Search lặp lại. Cache có thể giữ kết quả đọc đã được xác minh để các request tiếp theo không phải truy vấn directory ngay lập tức.
+If a dashboard hits this API repeatedly within a minute, the same entry gets searched over and over. A cache can retain verified read results so subsequent requests avoid hitting the directory immediately.
 
-### 1.1. Lợi ích và chi phí
+### 1.1. Benefits and Costs
 
-| Lợi ích | Chi phí/rủi ro phải quản lý |
+| Benefit | Cost / Risk to Manage |
 | --- | --- |
-| Giảm số LDAP Search lặp lại | Kết quả có thể cũ sau khi directory thay đổi |
-| Giảm latency của read path | Cache key sai có thể trộn tenant/directory |
-| Giảm tải LDAP server và connection pool | Cache miss/refresh đồng loạt có thể tạo thundering herd |
-| Hỗ trợ tạm thời khi directory chậm, nếu policy cho phép dữ liệu stale | Cache có thể che lỗi hoặc trả dữ liệu đã bị thu hồi |
-| Giảm chi phí mapping ODM/DTO lặp lại | Object mutable hoặc dữ liệu nhạy cảm có thể rò rỉ giữa request |
+| Reduces repeated LDAP Searches | Results can be stale after directory updates |
+| Lowers read-path latency | Wrong cache keys can mix tenants/directories |
+| Relieves LDAP server and connection pool load | Synchronized cache misses/refreshes can trigger a thundering herd |
+| Temporary cushion when directory slows, if policy allows stale data | Cache can mask outages or serve revoked data |
+| Avoids repeated ODM/DTO mapping overhead | Mutable objects or sensitive fields can leak across requests |
 
-Cache là một **bản sao có thời hạn** của dữ liệu directory. Nó không thay LDAP làm nguồn dữ liệu chính, không thay ACL và không tự giải quyết tính nhất quán.
+A cache is a **time-bounded copy** of directory data. It does not replace LDAP as the system of record, does not replace ACLs, and does not solve consistency automatically.
 
-### 1.2. Những dữ liệu LDAP có thể được cache
+### 1.2. What LDAP Data Is Suitable for Caching?
 
-| Dữ liệu | Mức độ phù hợp | Ghi chú |
+| Data | Suitability | Notes |
 | --- | --- | --- |
-| Tên hiển thị, mô tả công khai trong tổ chức | Thường phù hợp | TTL có thể dài hơn nếu thay đổi ít |
-| Hồ sơ nhân viên dùng để render UI | Có thể phù hợp | Chỉ cache các field được phép đọc |
-| Lookup UID → DN | Có thể phù hợp | Phải invalidation khi rename/move hoặc thay đổi namespace |
-| Metadata như `entryUUID`/`modifyTimestamp` | Có thể phù hợp cho read model | Không coi timestamp là event stream đầy đủ |
-| Group membership | Cần thận trọng | Có thể ảnh hưởng authorization; TTL ngắn và invalidation rõ |
-| Account enabled/disabled/locked | Rất thận trọng | Dữ liệu stale có thể cho phép truy cập sau khi thu hồi |
-| Password, password hash, Bind credential | Không cache trong ứng dụng lookup thông thường | Không lưu secret vào cache |
-| Quyết định authorization cuối cùng | Tránh cache dài hạn | Phụ thuộc policy, tenant, tài nguyên, session và trạng thái account |
+| Display name, public organizational description | Generally suitable | TTL can be longer if rarely changed |
+| Employee profile rendered in UI | Can be suitable | Cache only fields permitted for reading |
+| UID → DN lookup | Can be suitable | Must invalidate on rename/move or namespace changes |
+| Metadata such as `entryUUID`/`modifyTimestamp` | Can fit read models | Do not treat timestamps as a complete event stream |
+| Group membership | Requires caution | May affect authorization; short TTL and explicit invalidation |
+| Account enabled/disabled/locked | Very high caution | Stale values can permit access after revocation |
+| Passwords, password hashes, Bind credentials | Never cache in ordinary lookup apps | Never store secrets in cache |
+| Final authorization decisions | Avoid long-lived caching | Depends on policy, tenant, resource, session, and account state |
 
-Không cache mọi attribute chỉ vì LDAP trả về được. Hãy xác định **read model tối thiểu** cho use case, rồi cache DTO tương ứng.
+Do not cache every attribute simply because LDAP returned it. Define a **minimal read model** for the use case, then cache that DTO.
 
-## 2. Cache-aside: luồng cơ bản
+## 2. Cache-Aside: Basic Flow
 
-Một cách triển khai dễ kiểm soát là **cache-aside**:
+A controllable pattern is **cache-aside**:
 
-1. Ứng dụng tìm key trong cache.
-2. Nếu có kết quả còn hiệu lực, trả kết quả đó.
-3. Nếu miss/expired, Search LDAP.
-4. Map dữ liệu sang DTO an toàn.
-5. Lưu DTO vào cache theo TTL.
-6. Khi ứng dụng ghi thay đổi vào LDAP, evict hoặc cập nhật cache liên quan.
+1. The application checks the cache by key.
+2. If a valid entry exists, return it.
+3. On miss/expiration, Search LDAP.
+4. Map the result to a safe DTO.
+5. Store the DTO in the cache with a TTL.
+6. When the application writes changes to LDAP, evict or update affected cache entries.
 
 ```mermaid
 flowchart TD
     A["Application request"] --> B["Build cache key"]
     B --> C{"Cache hit?"}
-    C -->|Có| D["Trả cached DTO"]
-    C -->|Không| E["Search LDAP"]
-    E --> F{"Search thành công?"}
-    F -->|Có entry| G["Map read DTO"]
-    F -->|Không có entry| H["Not found / negative result"]
-    F -->|Lỗi hoặc partial| I["Propagate dependency error"]
-    G --> J["Put cache với TTL"]
-    H --> K["Có thể cache âm TTL ngắn"]
+    C -->|Yes| D["Return cached DTO"]
+    C -->|No| E["Search LDAP"]
+    E --> F{"Search succeeded?"}
+    F -->|Entry found| G["Map read DTO"]
+    F -->|No entry| H["Not found / negative result"]
+    F -->|Error or partial| I["Propagate dependency error"]
+    G --> J["Put cache with TTL"]
+    H --> K["Optional short-TTL negative cache"]
     J --> D
     K --> D
 ```
 
-**Không biến lỗi LDAP thành cache miss hoặc not-found.** Search thành công nhưng không có entry, Search bị timeout và Bind bị từ chối là ba kết quả khác nhau. Nếu catch mọi exception rồi cache `null`, cache có thể giữ “không tồn tại” dù directory chỉ đang tạm thời không khả dụng.
+**Never turn an LDAP error into a cache miss or not-found.** A search that succeeded with zero entries, a search that timed out, and a rejected Bind are three distinct outcomes. Catching every exception and caching `null` makes the cache report "does not exist" when the directory is merely down temporarily.
 
-### 2.1. Cache key phải đại diện đúng phạm vi dữ liệu
+### 2.1. Cache Keys Must Represent the Exact Data Scope
 
-Một key chỉ là `lan` có thể không đủ nếu ứng dụng kết nối nhiều directory, tenant hoặc naming context. Ví dụ:
+A bare key like `lan` is insufficient when the app connects to multiple directories, tenants, or naming contexts. For example:
 
 ```text
 directory=corp-east, tenant=vn, uid=lan
@@ -87,39 +87,39 @@ directory=corp-west, tenant=vn, uid=lan
 directory=corp-east, tenant=partner, uid=lan
 ```
 
-Ba key trên có thể đại diện ba entry khác nhau. Key nên chứa những thành phần phân biệt **nguồn dữ liệu và namespace**:
+These three keys can refer to three distinct entries. Keys should include components distinguishing the **data source and namespace**:
 
-- ID directory/endpoint logic, không nhất thiết là URL connection có secret.
-- Tenant hoặc naming context nếu cùng cache phục vụ nhiều tenant.
-- Định danh lookup đã chuẩn hóa theo quy tắc nghiệp vụ và LDAP matching rule.
-- Nếu kết quả phụ thuộc projection hoặc authorization scope, phải phân biệt scope đó hoặc không cache kết quả đã lọc theo caller.
+- Logical directory/endpoint ID, not necessarily a connection URL containing secrets.
+- Tenant or naming context when one cache serves multiple tenants.
+- Lookup identifier normalized per business rules and LDAP matching rules.
+- If results vary by projection or caller authorization scope, differentiate that scope or avoid caching caller-filtered results.
 
-**Không lowercase UID một cách máy móc.** Tính phân biệt hoa/thường phụ thuộc attribute matching rule và quy ước của directory. Chuẩn hóa key phải giống semantics lookup đã được kiểm chứng; không tự biến hai identity khác nhau thành một.
+**Do not blindly lowercase UIDs.** Case sensitivity depends on attribute matching rules and directory conventions. Key normalization must match verified lookup semantics; never collapse two distinct identities into one.
 
-### 2.2. DN hay UID làm key?
+### 2.2. DN or UID as the Key?
 
-| Key | Ưu điểm | Rủi ro |
+| Key | Pros | Risks |
 | --- | --- | --- |
-| UID | Dễ dùng trong API | Có thể đổi, trùng giữa OU/tenant hoặc có matching rule riêng |
-| DN | Xác định vị trí entry trong DIT | Thay đổi khi rename/move; biểu diễn DN có thể khác nhau về escape/case |
-| entryUUID/ID ổn định do server cấp | Hữu ích để tham chiếu qua rename nếu server bảo đảm semantics | Không phải directory nào cũng hỗ trợ; không thay thế authorization |
-| Composite key | Phân biệt directory/tenant/namespace | Cần thiết kế canonicalization và invalidation nhất quán |
+| UID | Easy to use in APIs | Can change, collide across OUs/tenants, or have specific matching rules |
+| DN | Pinpoints entry position in DIT | Changes on rename/move; DN strings can vary in escaping/casing |
+| Server-issued stable ID (`entryUUID`) | Useful for tracking across renames if server guarantees semantics | Not supported by every directory; does not replace authorization |
+| Composite key | Separates directory/tenant/namespace | Requires consistent canonicalization and invalidation |
 
-Với lookup theo UID, có thể cache `PersonSummary` theo composite key và lưu DN trong DTO. Nếu entry được rename/move, phải evict các key cũ liên quan. Với hệ thống cần tham chiếu ổn định qua rename, cân nhắc ID do directory cung cấp (ví dụ `entryUUID` trên server hỗ trợ) nhưng phải kiểm chứng vòng đời và replication.
+For UID lookups, you can cache `PersonSummary` under a composite key while storing the DN inside the DTO. If an entry is renamed or moved, evict all related old keys. When references must survive renames, consider a directory-provided ID (such as `entryUUID` where supported), after verifying its lifecycle and replication behavior.
 
-### 2.3. Không dùng DN thô làm key mà chưa chuẩn hóa
+### 2.3. Never Use Raw DNs as Keys Without Normalization
 
-DN có escape, multi-valued RDN, descriptor/OID và quy tắc matching. Hai chuỗi DN có thể khác cách viết nhưng biểu diễn cùng tên. Nếu key dựa trên DN:
+DNs involve escaping, multi-valued RDNs, descriptors/OIDs, and matching rules. Two DN strings can look different while naming the same entry. If keys rely on DNs:
 
-- Parse bằng `LdapName`/`Name` thay vì `split(",")`.
-- Chuẩn hóa theo quy tắc được xác định cho ứng dụng; không tự lower-case toàn DN.
-- Không dùng filter escaping thay cho DN parsing.
-- Test DN có escaped comma, dấu cộng, backslash và RDN nhiều AVA.
-- Cân nhắc ID ổn định do server cấp khi cache cần sống qua rename.
+- Parse using `LdapName`/`Name` rather than `split(",")`.
+- Normalize using rules defined for the application; do not blindly lowercase the whole DN.
+- Never use filter escaping instead of DN parsing.
+- Test DNs with escaped commas, plus signs, backslashes, and multi-AVA RDNs.
+- Consider server-issued stable IDs when cached items must survive renames.
 
-## 3. Spring Cache: @Cacheable cho LDAP lookup
+## 3. Spring Cache: @Cacheable for LDAP Lookups
 
-Spring Framework cung cấp abstraction cache để method lookup chỉ được gọi khi cache miss hoặc entry hết hạn. Ví dụ DTO:
+Spring Framework provides a cache abstraction so lookup methods execute only on a cache miss or expiration. Example DTOs:
 
 ```java
 public record PersonSummary(
@@ -136,9 +136,9 @@ public record PersonCacheKey(
 ) {}
 ```
 
-Đây là read model bất biến. Không đưa password, credential, raw LDAP `Attributes` hoặc những field quản trị không cần thiết vào DTO.
+This is an immutable read model. Keep passwords, credentials, raw LDAP `Attributes`, and unnecessary administrative fields out of the DTO.
 
-### 3.1. Cached lookup service
+### 3.1. Cached Lookup Service
 
 ```java
 import org.springframework.cache.annotation.Cacheable;
@@ -167,28 +167,28 @@ public class CachedPersonLookup {
 }
 ```
 
-`PersonDirectoryReader` là adapter ứng dụng gọi `LdapTemplate` hoặc repository để Search LDAP. `PersonCacheKey` là object key; cache local như Caffeine có thể dùng record làm key. Với distributed cache, cần serializer ổn định và versioning cho key/value.
+`PersonDirectoryReader` is an application adapter calling `LdapTemplate` or a repository to search LDAP. `PersonCacheKey` is the key object; local caches like Caffeine can use records directly as keys. Distributed caches require stable serialization and key/value versioning.
 
-`unless = "#result == null"` tránh cache kết quả null theo cấu hình Spring Cache thông thường. Cách biểu diễn not-found có thể khác theo service; nếu cần negative caching, hãy dùng một kết quả có kiểu rõ ràng (ví dụ `Optional` hoặc một wrapper) và TTL riêng thay vì vô tình cache null.
+`unless = "#result == null"` prevents caching null results under typical Spring Cache setups. How not-found is represented can vary by service; if negative caching is desired, use an explicit typed result (e.g., `Optional` or a wrapper) with its own TTL instead of accidentally caching nulls.
 
-**Lưu ý proxy:** Spring Cache annotation thường được áp qua proxy/AOP. Gọi method `find` từ một method khác trong cùng object (self-invocation) có thể không đi qua proxy và không kích hoạt caching như mong đợi. Đặt cache boundary ở bean/service phù hợp và test bằng Spring context thật.
+**Proxy caveat:** Spring Cache annotations usually operate via proxies/AOP. Calling `find` from another method in the same object (self-invocation) bypasses the proxy and skips caching. Place the cache boundary on an appropriate bean/service and verify with a real Spring context.
 
-### 3.2. Không cache entity mutable nếu không cần
+### 3.2. Avoid Caching Mutable Entities Unnecessarily
 
-Cache object mutable có thể tạo lỗi:
+Caching mutable objects invites bugs:
 
 ```text
-Request A nhận cached PersonEntry
-Request A thay đổi field email trong memory
-Request B nhận cùng object reference
-Request B nhìn thấy email đã bị sửa dù LDAP chưa được cập nhật
+Request A receives cached PersonEntry
+Request A mutates email field in memory
+Request B receives the same object reference
+Request B sees the modified email even though LDAP was never updated
 ```
 
-Ưu tiên cache immutable DTO/record. Nếu phải cache object mutable, cần copy/serialization boundary và kiểm tra không chia sẻ reference có thể bị sửa giữa các request.
+Prefer caching immutable DTOs/records. If mutable objects must be cached, enforce copying or serialization boundaries and verify references are never shared mutably across requests.
 
-### 3.3. Cấu hình Caffeine TTL
+### 3.3. Configuring Caffeine TTL
 
-Một cấu hình minh họa:
+Illustrative configuration:
 
 ```java
 import java.time.Duration;
@@ -216,106 +216,106 @@ public class LdapCacheConfiguration {
 }
 ```
 
-Đây là cấu hình **cache local trong một JVM** với Caffeine; cần dependency Spring Cache/Caffeine tương ứng trong dự án. `maximumSize` giới hạn số entry theo chính sách eviction; `expireAfterWrite` đặt thời hạn tính từ lần ghi gần nhất vào cache. TTL hai phút chỉ là giá trị minh họa, không phải khuyến nghị chung cho mọi dữ liệu LDAP.
+This configures an **in-JVM local cache** with Caffeine; add the matching Spring Cache and Caffeine dependencies in your project. `maximumSize` caps entries under eviction policy; `expireAfterWrite` counts down from the latest write to the cache. A two-minute TTL is illustrative only, not a universal recommendation for all LDAP data.
 
-Cache local có nghĩa mỗi application instance có cache riêng. Nếu chạy ba pod, cùng một key có thể có ba giá trị và ba thời điểm hết hạn khác nhau. Phần invalidation đa instance sẽ được bàn ở mục sau.
+Local caching means every application instance maintains its own cache. With three pods, the same key can hold three different values expiring at three different times. Multi-instance invalidation is covered later.
 
-## 4. Chọn TTL theo staleness budget
+## 4. Choosing TTLs Based on Staleness Budgets
 
-TTL quyết định **bao lâu cache có thể giữ một bản sao mà không cần đọc lại nguồn**. Nó không tự bảo đảm dữ liệu luôn mới trong thời gian TTL, cũng không tự xử lý replication lag hoặc cache invalidation bị thất bại.
+TTL determines **how long the cache may keep a copy without re-reading the source**. It does not guarantee freshness throughout the TTL, nor does it solve replication lag or failed invalidations by itself.
 
-### 4.1. TTL phụ thuộc hậu quả khi dữ liệu cũ
+### 4.1. TTL Depends on the Impact of Stale Data
 
-| Loại dữ liệu | Ví dụ TTL khởi đầu để thảo luận | Lý do |
+| Data Category | Starting TTL for Discussion | Rationale |
 | --- | ---: | --- |
-| Tên hiển thị, avatar reference, mô tả ít đổi | 5–30 phút | Stale ngắn thường ít ảnh hưởng |
-| Hồ sơ liên hệ dùng trong UI | 1–5 phút | Có thể chấp nhận độ trễ cập nhật có giới hạn |
-| Lookup UID → DN | 30 giây–2 phút | Rename/move cần phản ánh tương đối nhanh |
-| Group membership dùng hiển thị | 30–120 giây | Quan hệ nhóm có thể thay đổi theo provisioning |
-| Account enabled/disabled/locked | Không cache hoặc TTL rất ngắn theo policy | Stale có thể cho phép truy cập sai |
-| Authorization decision | Không cache dài hạn nếu chưa có cơ chế revocation | Phải xét principal, resource, tenant và policy version |
+| Display name, avatar reference, rarely changing description | 5–30 minutes | Brief staleness usually has low impact |
+| Contact profile rendered in UI | 1–5 minutes | Bounded update delay is acceptable |
+| UID → DN lookup | 30 seconds–2 minutes | Renames/moves should reflect relatively quickly |
+| Group membership for display | 30–120 seconds | Group relationships can change via provisioning |
+| Account enabled/disabled/locked | Do not cache, or very short TTL per policy | Stale state can allow unauthorized access |
+| Authorization decision | Avoid long-lived caching without revocation | Must account for principal, resource, tenant, and policy version |
 
-Các con số chỉ là **điểm bắt đầu để đo và thỏa thuận**, không phải mặc định an toàn. Một hệ thống nhân sự nội bộ có thể cho phép profile stale 10 phút; một hệ thống cấp quyền truy cập dữ liệu nhạy cảm có thể không chấp nhận cache membership trong cùng khoảng thời gian.
+These numbers are **starting points for measurement and agreement**, not guaranteed safe defaults. An internal HR portal might tolerate 10-minute stale profiles; a sensitive access-control system may reject membership caching for that same window.
 
-### 4.2. Staleness budget là hợp đồng nghiệp vụ
+### 4.2. A Staleness Budget Is a Business Contract
 
-Ví dụ yêu cầu:
+Example requirements:
 
 ```text
 Profile display:
-    thay đổi phải phản ánh trong tối đa 5 phút
+    changes must reflect within at most 5 minutes
 
 Account disabled:
-    không được tiếp tục cấp quyền sau khi disable được xác nhận
+    must stop granting access once disablement is confirmed
 
 Group membership:
-    thu hồi role phải có hiệu lực trong tối đa 30 giây
+    role revocation must take effect within at most 30 seconds
 ```
 
-TTL phải được chọn sao cho phù hợp với các mục tiêu trên, cùng khả năng invalidation và độ trễ replica. Một mô hình tư duy:
+Pick TTLs that fit these targets alongside invalidation capabilities and replica lag. A mental model:
 
 ```text
-Thời gian stale quan sát được có thể gồm:
-    TTL còn lại của cache
-  + độ trễ phát hiện/invalidation
-  + độ trễ truyền event giữa các instance
-  + replication lag của directory
-  + độ trễ refresh/read-back
+Observed staleness may include:
+    remaining cache TTL
+  + detection/invalidation delay
+  + event propagation delay between instances
+  + directory replication lag
+  + refresh/read-back delay
 ```
 
-Đây là mô hình phân tích, không phải công thức SLA chính xác cho mọi cache provider. Nếu invalidation hoạt động đúng và đồng bộ, cache entry có thể bị xóa sớm hơn TTL. Nếu event bị mất hoặc replica trả dữ liệu cũ, TTL một phút không tự bảo đảm người dùng thấy thay đổi trong đúng một phút.
+This is an analytical model, not an exact SLA formula for every cache provider. When invalidation works synchronously and cleanly, entries clear earlier than TTL. When events drop or replicas serve old values, a one-minute TTL alone cannot guarantee users see updates within one minute.
 
-### 4.3. TTL không đồng nghĩa với thời điểm dữ liệu thay đổi
+### 4.3. TTL Does Not Equal Data Modification Time
 
-`expireAfterWrite(2 phút)` có nghĩa entry cache hết hạn theo thời điểm cache ghi/refresh; nó không phải:
+`expireAfterWrite(2 minutes)` expires entries relative to when the cache wrote/refreshed them — **not**:
 
-- Thời điểm `modifyTimestamp` của LDAP entry.
-- Thời điểm server nhận Modify.
-- Thời điểm mọi replica đồng bộ.
-- Thời điểm event invalidation được tất cả node nhận.
+- The LDAP entry's `modifyTimestamp`.
+- When the server received Modify.
+- When all replicas synchronized.
+- When every node received the invalidation event.
 
-Nếu cache refresh lại bằng dữ liệu từ replica trễ, cache có thể ghi lại một giá trị cũ và kéo dài staleness. Với dữ liệu quan trọng, cần xác định **đọc từ endpoint nào**, có read-after-write consistency không và cơ chế nào xác nhận thay đổi đã đến replica.
+If a cache refreshes from a lagging replica, it can re-store a stale value and extend staleness. For critical data, specify **which endpoint to read from**, whether read-after-write consistency exists, and how replica convergence is verified.
 
-## 5. Positive caching và negative caching
+## 5. Positive Caching and Negative Caching
 
-### 5.1. Positive cache
+### 5.1. Positive Cache
 
-Positive cache lưu kết quả tìm thấy:
+Positive caching stores found entries:
 
 ```text
 key: (corp-directory, vn, uid=lan)
 value: PersonSummary(uid=lan, cn=Lan Nguyen, ...)
-TTL: 2 phút
+TTL: 2 minutes
 ```
 
-Nó hữu ích cho lookup lặp lại. Nhưng khi entry bị xóa, đổi UID hoặc move khỏi base, cache có thể vẫn trả hồ sơ cũ đến khi invalidation hoặc expiration.
+It helps repeated lookups. However, when an entry is deleted, renamed, or moved out of base, the cache may keep serving the old profile until invalidated or expired.
 
-### 5.2. Negative cache
+### 5.2. Negative Cache
 
-Negative cache lưu kết quả **Search thành công nhưng không tìm thấy entry**:
+Negative caching stores **searches that succeeded with no matching entry**:
 
 ```text
 key: (corp-directory, vn, uid=unknown-user)
 value: NOT_FOUND
-TTL: 10 giây
+TTL: 10 seconds
 ```
 
-Negative caching giảm truy vấn lặp lại cho UID không tồn tại và hạn chế một số kiểu enumeration gây tải. Tuy nhiên, nó có thể làm chậm việc nhìn thấy user mới vừa được provisioning.
+Negative caching reduces repeated queries for non-existent UIDs and dampens some enumeration load. However, it can delay visibility of newly provisioned users.
 
-Chọn TTL ngắn, đặc biệt khi tài khoản có thể được tạo ngay sau một lần lookup thất bại. Không cache lỗi:
+Keep the TTL short, especially when accounts may be provisioned right after a failed lookup. Never cache errors:
 
-- LDAP timeout.
-- Bind failure của service account.
-- TLS/certificate error.
-- `sizeLimitExceeded` hoặc `timeLimitExceeded`.
-- Referral/partial result chưa được xử lý.
+- LDAP timeouts.
+- Service account Bind failures.
+- TLS/certificate errors.
+- `sizeLimitExceeded` or `timeLimitExceeded`.
+- Unhandled referrals/partial results.
 - Server unavailable.
 
-**Not-found chỉ được cache khi Search hoàn tất thành công trong phạm vi đã xác định.**
+**Cache Not-Found only when Search completed successfully within the defined scope.**
 
-### 5.3. Kiểu dữ liệu biểu diễn negative result
+### 5.3. Data Type Representing Negative Results
 
-Có thể dùng wrapper:
+You can use a wrapper:
 
 ```java
 public sealed interface PersonLookupResult {
@@ -324,29 +324,29 @@ public sealed interface PersonLookupResult {
 }
 ```
 
-Đây là model ứng dụng minh họa. Nếu dùng một cache cho cả positive và negative entries, cần phân biệt TTL/eviction policy hoặc lưu thời điểm hết hạn trong value. Một cách đơn giản hơn là dùng hai cache riêng:
+This is an illustrative application model. If sharing one cache for positive and negative entries, differentiate TTL/eviction policies or embed expiration timestamps in values. A simpler pattern uses two separate caches:
 
-- `ldap-person-found`: TTL theo độ mới hồ sơ.
-- `ldap-person-not-found`: TTL rất ngắn.
+- `ldap-person-found`: TTL sized to profile freshness.
+- `ldap-person-not-found`: very short TTL.
 
-Đừng trả `NotFound` cho một exception LDAP rồi cache nó.
+Never return `NotFound` for an LDAP exception and cache it.
 
-## 6. Invalidation sau khi ghi LDAP
+## 6. Invalidation After LDAP Writes
 
-TTL là hàng rào thời gian dự phòng; **invalidation chủ động** giúp thay đổi do ứng dụng thực hiện phản ánh nhanh hơn.
+TTL is the fallback time barrier; **proactive invalidation** makes application-initiated changes visible faster.
 
-Giả sử cache có:
+Suppose the cache holds:
 
 ```text
 ldap-person-by-key[(corp-directory, vn, lan)]
     = mail: lan@example.org
 ```
 
-Một API cập nhật email gọi LDAP Modify thành công. Nếu không invalidation, lần đọc tiếp theo vẫn có thể nhận email cũ.
+An API updates the email via a successful LDAP Modify. Without invalidation, the next read can still return the old email.
 
-### 6.1. Evict sau khi Modify thành công
+### 6.1. Evicting After a Successful Modify
 
-Một service có thể dùng Spring Cache abstraction:
+A service can use the Spring Cache abstraction:
 
 ```java
 import org.springframework.cache.Cache;
@@ -370,7 +370,7 @@ public class PersonUpdateService {
         try {
             directoryWriter.replaceEmail(key, newEmail);
         } finally {
-            // Evict cả khi outcome không rõ do timeout sau khi gửi Modify.
+            // Evict even when outcome is unknown due to timeout after sending Modify.
             if (cache != null) {
                 cache.evict(key);
             }
@@ -379,9 +379,9 @@ public class PersonUpdateService {
 }
 ```
 
-Ví dụ dùng `finally` để xóa key ngay cả khi writer ném exception. Điều này hữu ích vì một timeout có thể xảy ra **sau khi server đã áp dụng Modify nhưng trước khi client nhận response**. Evict là thao tác an toàn theo hướng làm cache miss lần sau; nó không chứng minh LDAP write đã thành công. Caller vẫn phải xử lý outcome không rõ và read-back/đối soát khi cần.
+This example uses `finally` to evict the key even if the writer throws an exception. That helps because a timeout can happen **after the server already applied Modify but before the client received the response**. Eviction safely forces a cache miss next time; it does not prove the LDAP write succeeded. The caller still must handle uncertain outcomes and read-back/reconcile when needed.
 
-Nếu chỉ dùng:
+If you only use:
 
 ```java
 @CacheEvict(cacheNames = "ldap-person-by-key", key = "#p0")
@@ -390,36 +390,36 @@ public void changeEmail(PersonCacheKey key, String newEmail) {
 }
 ```
 
-Spring Cache mặc định evict sau khi method hoàn tất thành công. Nếu method ném exception do timeout nhưng server có thể đã ghi, eviction theo annotation có thể không chạy. Có thể dùng `beforeInvocation=true` hoặc eviction tường minh trong `finally` tùy semantics; phải hiểu rằng evict trước write cũng làm cache miss nếu write thất bại, nhưng không để cache giữ giá trị cũ khi outcome không chắc chắn.
+Spring Cache evicts after the method completes normally by default. If a timeout throws an exception even though the server wrote the change, annotation-based eviction may not run. You can use `beforeInvocation=true` or explicit eviction in `finally` per your semantics; note that pre-evicting also forces a miss if the write failed, yet prevents the cache from holding stale data when outcomes are uncertain.
 
-### 6.2. Evict key nào?
+### 6.2. Which Keys Should Be Evicted?
 
-Một lần ghi có thể ảnh hưởng nhiều lookup:
+One write can affect multiple lookups:
 
-| Thay đổi LDAP | Cache cần xem xét |
+| LDAP Change | Caches to Consider |
 | --- | --- |
-| Thay `mail` | Person summary theo UID/DN; search result cache có lọc theo mail |
-| Thay `cn` | Profile cache, search prefix cache, danh sách hiển thị |
-| Thay `uid`/RDN | Key cũ và mới, DN lookup, search result và tham chiếu |
-| Move sang OU khác | Key theo DN/base cũ và mới; cache theo tenant/OU |
-| Xóa entry | Positive cache, negative cache, danh sách kết quả và liên kết nhóm |
-| Thay `member`/`memberUid` | Group cache và user membership cache |
-| Disable/lock account | Account state, session/authorization cache theo policy |
+| Update `mail` | Person summary by UID/DN; search result caches filtering by mail |
+| Update `cn` | Profile caches, prefix search caches, display lists |
+| Change `uid`/RDN | Old and new keys, DN lookups, search results, and references |
+| Move to another OU | Keys by old and new DN/base; tenant/OU caches |
+| Delete entry | Positive caches, negative caches, result lists, and group links |
+| Modify `member`/`memberUid` | Group caches and user membership caches |
+| Disable/lock account | Account state, session/authorization caches per policy |
 
-Một key UID không đủ nếu cùng entry được cache thêm theo DN hoặc ID. Hãy lập **bản đồ dependency** giữa thao tác LDAP và cache entries cần evict. Tránh cache các truy vấn tùy ý theo nhiều thuộc tính nếu không có cách invalidation tương ứng.
+One UID key is insufficient if the same entry is also cached by DN or ID. Maintain a **dependency map** between LDAP operations and cache entries to evict. Avoid caching arbitrary multi-attribute queries unless you have a matching invalidation strategy.
 
-### 6.3. Update cache hay evict?
+### 6.3. Update Cache or Evict?
 
-Sau khi LDAP Modify thành công, hai chiến lược:
+After an LDAP Modify succeeds, two strategies exist:
 
-- **Evict:** xóa key, lần đọc kế tiếp lấy lại từ directory. Dễ an toàn hơn khi mapper/metadata phức tạp.
-- **Update/write-through:** cập nhật cached DTO với giá trị mới sau khi write được xác nhận. Nhanh, nhưng phải biết chính xác tất cả field và cache variants bị ảnh hưởng.
+- **Evict:** remove the key so the next read re-fetches from the directory. Safer when mappers or metadata are complex.
+- **Update / write-through:** update the cached DTO with the new value once the write is confirmed. Faster, but requires knowing every affected field and cache variant.
 
-Với LDAP entry có nhiều attribute do nhiều hệ thống quản lý, **evict thường dễ kiểm soát hơn**. Nếu update cache, không tự dựng lại toàn entity từ command chỉ có `newEmail` rồi ghi đè các field khác trong cache.
+For LDAP entries with attributes managed across multiple systems, **eviction is usually easier to keep safe**. When updating cache entries, never reconstruct an entire entity solely from a `newEmail` command and overwrite other fields in the cache.
 
-## 7. Nhiều application instance: cache local không tự đồng bộ
+## 7. Multiple Application Instances: Local Caches Do Not Sync Automatically
 
-Giả sử ba instance chạy:
+Suppose three instances are running:
 
 ```text
              LDAP directory
@@ -429,21 +429,21 @@ Giả sử ba instance chạy:
           Cache   Cache   Cache
 ```
 
-Nếu App A sửa email và chỉ evict cache local, App B và App C vẫn giữ giá trị cũ. TTL cuối cùng sẽ làm chúng refresh, nhưng không có invalidation ngay.
+If App A updates an email and evicts only its local cache, App B and App C retain stale values. TTL will eventually refresh them, without immediate invalidation.
 
-### 7.1. Các chiến lược
+### 7.1. Strategies
 
-| Chiến lược | Ưu điểm | Hạn chế |
+| Strategy | Pros | Limitations |
 | --- | --- | --- |
-| **Local cache + TTL ngắn** | Đơn giản, không cần hạ tầng event | Mỗi node có dữ liệu stale riêng đến TTL |
-| **Distributed cache** | Các instance chia sẻ một cache namespace | Cần hạ tầng, network latency, serializer và availability policy |
-| **Pub/sub invalidation** | Node khác nhận event và evict key liên quan | Event có thể trễ/mất; cần retry, idempotency và reconciliation |
-| **Provisioning event** | Tích hợp tự nhiên với quy trình tạo/sửa/xóa identity | Chỉ đầy đủ nếu mọi thay đổi đều đi qua workflow phát event |
-| **Directory change tracking** | Có thể phát hiện thay đổi ngoài ứng dụng | Phụ thuộc server/control, cursor, ACL và semantics vendor |
+| **Local cache + short TTL** | Simple, needs no event infrastructure | Each node stays stale up to TTL |
+| **Distributed cache** | Instances share one cache namespace | Requires infrastructure, network latency, serializers, availability policy |
+| **Pub/sub invalidation** | Peer nodes receive events and evict keys | Events can lag/drop; requires retries, idempotency, reconciliation |
+| **Provisioning events** | Integrates naturally with identity create/edit/delete flows | Complete only if all writes go through event-emitting workflows |
+| **Directory change tracking** | Can detect changes made outside the app | Depends on server/controls, cursors, ACLs, vendor semantics |
 
-### 7.2. Pub/sub invalidation
+### 7.2. Pub/Sub Invalidation
 
-Một event có thể mô tả thay đổi:
+An event can describe the change:
 
 ```json
 {
@@ -458,185 +458,185 @@ Một event có thể mô tả thay đổi:
 }
 ```
 
-Đây là **event schema do ứng dụng/provisioning workflow định nghĩa**, không phải LDAP server tự phát ra JSON như trên. Consumer có thể:
+This is an **application/provisioning-workflow event schema**, not JSON emitted natively by the LDAP server. Consumers can:
 
-1. Kiểm tra directory/tenant.
-2. Evict cache key theo old/new UID, DN hoặc stable ID.
-3. Evict các search result caches phụ thuộc thuộc tính thay đổi.
-4. Ghi nhận event version để bỏ qua event cũ/trùng.
-5. Đo thời gian từ write đến khi tất cả instance xử lý xong.
+1. Verify directory and tenant.
+2. Evict cache keys by old/new UID, DN, or stable ID.
+3. Evict search result caches depending on changed attributes.
+4. Track event versions to ignore stale or duplicate events.
+5. Measure latency from write until all instances finish processing.
 
-Event phải idempotent: nhận lại cùng event không gây lỗi. Nếu payload thiếu key cụ thể, có thể cần evict namespace hẹp hoặc tăng cache generation/version để vô hiệu hóa entries cũ.
+Events must be idempotent: re-processing the same event causes no error. If payloads lack specific keys, evict a narrow namespace or increment a cache generation/version to invalidate older entries.
 
-### 7.3. Không có transaction nguyên tử giữa LDAP và message broker
+### 7.3. No Atomic Transaction Between LDAP and Message Brokers
 
-Một luồng:
+A sequence:
 
 ```text
-LDAP Modify thành công
+LDAP Modify succeeds
     -> publish invalidation event
 ```
 
-có khoảng trống nếu ứng dụng chết sau Modify nhưng trước khi publish. Database outbox pattern giúp transaction database + event, nhưng **không tự tạo transaction chung với LDAP**. Nếu cần độ tin cậy cao:
+has a gap if the app crashes after Modify but before publishing. The database outbox pattern bridges database + events, yet **does not span LDAP in a single transaction**. When high reliability is required:
 
-- Đặt thay đổi LDAP và phát event trong một provisioning workflow có trạng thái.
-- Ghi nhận operation ID và kết quả LDAP.
-- Có retry/reconciliation để phát lại invalidation nếu publish thất bại.
-- Có TTL như hàng rào cuối cùng.
-- Theo dõi sự kiện chưa xử lý và node chưa xác nhận.
+- Execute LDAP changes and event publishing inside a stateful provisioning workflow.
+- Record operation IDs and LDAP outcomes.
+- Implement retries/reconciliation to replay invalidations if publishing fails.
+- Retain TTL as the final backstop.
+- Monitor unprocessed events and unacknowledged nodes.
 
-Không tuyên bố pub/sub bảo đảm consistency tuyệt đối nếu chưa có durable delivery, retry, consumer acknowledgment và cơ chế đối soát.
+Never claim pub/sub guarantees absolute consistency without durable delivery, retries, consumer acknowledgments, and reconciliation.
 
-## 8. Thay đổi từ ngoài ứng dụng: LDAP không tự gọi Spring Cache
+## 8. External Changes: LDAP Does Not Automatically Call Spring Cache
 
-Directory có thể bị thay đổi bởi:
+The directory can be modified by:
 
-- Quản trị viên dùng công cụ quản trị LDAP.
-- Một ứng dụng provisioning khác.
-- Đồng bộ HR/IAM.
-- Job import hoặc migration.
-- Một domain controller/replica khác.
+- Administrators using LDAP admin tools.
+- Another provisioning application.
+- HR/IAM synchronization.
+- Import or migration jobs.
+- Another domain controller or replica.
 
-Những thay đổi đó không đi qua `PersonUpdateService` của ứng dụng, nên annotation `@CacheEvict` không tự chạy. Muốn cache phản ánh thay đổi ngoài hệ thống, cần một trong các cách:
+Those writes bypass the app's `PersonUpdateService`, so `@CacheEvict` never fires. To reflect external changes, use one of:
 
-1. TTL ngắn theo staleness budget.
-2. Tất cả writer đi qua một provisioning workflow phát event.
-3. Directory change tracking/notification được server hỗ trợ.
-4. Polling/reconciliation có checkpoint và kiểm tra thay đổi.
-5. Một cache generation/version do hệ thống đồng bộ quản lý.
+1. Short TTLs matching the staleness budget.
+2. Routing all writers through an event-emitting provisioning workflow.
+3. Server-supported directory change tracking/notifications.
+4. Checkpointed polling/reconciliation detecting changes.
+5. A cache generation/version managed by the sync system.
 
-### 8.1. modifyTimestamp không phải change event stream
+### 8.1. modifyTimestamp Is Not a Complete Change Event Stream
 
-`modifyTimestamp` có thể giúp tìm những entry được sửa sau một mốc, nếu server/schema hỗ trợ matching rule và quyền đọc. Nhưng nó không phải một CDC protocol hoàn chỉnh:
+`modifyTimestamp` can help locate entries updated since a cutoff if the server/schema supports matching rules and read ACLs. However, it is not a full CDC protocol:
 
-- Độ phân giải timestamp có thể khiến nhiều thay đổi cùng giá trị.
-- Entry bị xóa không còn để Search theo `modifyTimestamp`.
-- Rename/move có thể làm entry rời base cũ.
-- Replication lag có thể làm replica chưa thấy giá trị mới.
-- Dữ liệu có thể thay đổi trong lúc paging.
-- Search có thể bị size/time limit hoặc referral.
+- Timestamp granularity can group multiple changes under the same value.
+- Deleted entries vanish and cannot be found by searching `modifyTimestamp`.
+- Renames/moves can shift entries out of the old base.
+- Replication lag may prevent replicas from showing new values immediately.
+- Data can mutate mid-pagination.
+- Searches can hit size/time limits or referrals.
 
-Vì vậy, polling `modifyTimestamp>=lastSeen` có thể dùng để **phát hiện ứng viên thay đổi** trong một thiết kế được kiểm chứng, nhưng không bảo đảm không bỏ sót nếu không có overlap window, checkpoint an toàn, xử lý delete và reconciliation.
+Therefore, polling `modifyTimestamp>=lastSeen` can **surface change candidates** within a verified design, yet cannot guarantee zero missed changes without overlap windows, safe checkpoints, delete handling, and reconciliation.
 
 ### 8.2. LDAP Content Synchronization (RFC 4533)
 
-Một số LDAP server hỗ trợ **LDAP Content Synchronization Operation** (RFC 4533), cho phép client đồng bộ nội dung theo cookie/sync state và nhận thông tin thay đổi/xóa theo khả năng server. Đây là một protocol extension; không phải server nào cũng hỗ trợ, và client cần xử lý cookie, refresh/persist phase, scope, ACL, referral và trạng thái cookie.
+Some LDAP servers support the **LDAP Content Synchronization Operation** (RFC 4533), letting clients sync content via cookies/sync state and receive changes/deletions as supported by the server. This is a protocol extension; not every server supports it, and clients must handle cookies, refresh/persist phases, scopes, ACLs, referrals, and cookie state.
 
-Không dùng RFC 4533 chỉ vì một endpoint nói “LDAPv3”. Hãy kiểm tra Root DSE `supportedControl`/tài liệu server và thử trên đúng topology.
+Never assume RFC 4533 works just because an endpoint claims "LDAPv3". Check Root DSE `supportedControl`, vendor documentation, and test against your exact topology.
 
-### 8.3. Active Directory DirSync và cơ chế vendor-specific
+### 8.3. Active Directory DirSync and Vendor-Specific Mechanisms
 
-Active Directory cung cấp các cơ chế đồng bộ như **DirSync control** và những API/controls khác với semantics riêng. Chúng không đồng nhất với RFC 4533 hoặc `modifyTimestamp`. Cần xác minh:
+Active Directory exposes sync mechanisms such as the **DirSync control** and other APIs/controls with distinct semantics. They are not identical to RFC 4533 or `modifyTimestamp`. Verify:
 
-- OID/control và quyền cần thiết.
-- Cookie/USN/change tracking theo domain controller.
-- Xử lý deleted objects/tombstones.
-- Naming context và Global Catalog.
-- Replication giữa domain controller.
-- Hành vi khi cookie hết hạn hoặc server thay đổi.
+- Required OIDs/controls and privileges.
+- Per-domain-controller cookies/USNs/change tracking.
+- Handling of deleted objects and tombstones.
+- Naming contexts and Global Catalog behavior.
+- Replication across domain controllers.
+- Behavior when cookies expire or servers fail over.
 
-Các sản phẩm LDAP khác có thể hỗ trợ persistent search, changelog hoặc plugin riêng. **Không viết một polling adapter generic rồi giả định mọi server có cùng event semantics.**
+Other LDAP products may offer persistent search, changelogs, or custom plugins. **Never write one generic polling adapter assuming every server shares identical event semantics.**
 
-## 9. Cache group membership và authorization
+## 9. Caching Group Memberships and Authorization
 
-Cache nhóm thường hấp dẫn vì nhiều request cần tra group để dựng authority. Nhưng đây là dữ liệu có ảnh hưởng bảo mật:
+Caching groups is tempting because many requests inspect groups to build authorities. However, this data affects security:
 
 ```text
-User Lan thuộc group app-readers
+User Lan belongs to group app-readers
     -> cache effective groups
-Quản trị viên gỡ Lan khỏi group
-    -> cache vẫn chứa app-readers
-    -> ứng dụng có thể tiếp tục cho phép đọc tài nguyên
+Admin removes Lan from group
+    -> cache still holds app-readers
+    -> application may continue allowing resource reads
 ```
 
-### 9.1. Tách cache dữ liệu hồ sơ khỏi cache quyền
+### 9.1. Separate Profile Caching from Permission Caching
 
-| Cache | Nội dung | Chính sách |
+| Cache | Contents | Policy |
 | --- | --- | --- |
-| Person profile | UID, CN, email được phép hiển thị | TTL theo độ mới UI |
-| Direct group membership | Nhóm trực tiếp từ `member`/`memberOf` | TTL ngắn hơn profile, invalidation khi group/user đổi |
-| Effective/nested membership | Closure của group graph | Cần cache version/dependency và giới hạn stale rõ |
-| Authorization decision | Principal + action + resource + policy | Tránh cache dài; phải hỗ trợ revoke và policy version |
+| Person profile | Displayable UID, CN, email | TTL aligned with UI freshness |
+| Direct group membership | Direct groups from `member`/`memberOf` | Shorter TTL than profiles; invalidate on group/user edits |
+| Effective/nested membership | Group graph closure | Requires cache versioning/dependencies and explicit staleness bounds |
+| Authorization decision | Principal + action + resource + policy | Avoid long caching; must support revocation and policy versioning |
 
-Một user có thể thuộc cùng group nhưng quyền thực tế còn phụ thuộc tenant, resource, trạng thái account, policy version và thời gian. Cache danh sách group không đồng nghĩa cache được quyết định “allow”.
+A user's effective permissions also depend on tenant, resource, account status, policy version, and time. Caching a group list does not mean caching an "allow" decision safely.
 
-### 9.2. Thu hồi quyền cần SLA riêng
+### 9.2. Revocation Requires Its Own SLA
 
-Nếu chính sách yêu cầu thu hồi role trong 30 giây, chỉ đặt TTL group cache 30 giây chưa đủ nếu:
+If policy requires revoking roles within 30 seconds, setting a 30-second group cache TTL alone is insufficient when:
 
-- Replica LDAP cập nhật sau 45 giây.
-- Invalidation event mất.
-- Một node không nhận event.
-- Session/token đã chứa authority cũ và không revalidate.
-- Authorization decision cache có TTL dài hơn group cache.
+- LDAP replicas lag by 45 seconds.
+- An invalidation event drops.
+- One node misses an event.
+- Sessions/tokens already embed old authorities without revalidating.
+- An authorization decision cache has a longer TTL than the group cache.
 
-Phải tính **toàn bộ đường đi quyền**: directory write → replication/change detection → event → cache eviction → session/token refresh → policy evaluation. Nếu token tự chứa role đến hết hạn, TTL LDAP cache không thể thu hồi role đã ký trong token.
+Account for the **entire permission path**: directory write → replication/change detection → event → cache eviction → session/token refresh → policy evaluation. If tokens embed roles until expiration, an LDAP cache TTL cannot revoke roles already signed inside the token.
 
-### 9.3. Không cache password hoặc kết quả Bind thành thông tin xác thực lâu dài
+### 9.3. Never Cache Passwords or Bind Outcomes as Long-Lived Auth Proof
 
-Không lưu password plaintext/hash, Bind credential hoặc kết quả “password đúng” vào cache để dùng lại cho lần đăng nhập sau. Authentication cần thực hiện theo policy và session lifecycle; credential rotation, lockout và disable có thể xảy ra bất kỳ lúc nào.
+Never store plaintext/hashed passwords, Bind credentials, or "password valid" flags in cache to bypass future logins. Authentication must obey policy and session lifecycles; credential rotation, lockouts, and disablement can occur anytime.
 
-Nếu ứng dụng cache account state, hãy coi đó là **read model có TTL** và không dùng nó để bỏ qua kiểm tra cần thiết tại thời điểm truy cập nhạy cảm.
+If caching account state, treat it as a **TTL-bounded read model** and never skip required checks during sensitive operations.
 
-## 10. Race condition giữa cache miss, LDAP write và put
+## 10. Race Conditions Between Cache Misses, LDAP Writes, and Puts
 
-Một lỗi khó nhận ra:
+A subtle bug:
 
 ```text
 T0: Request A cache miss
-T1: A Search LDAP -> mail=old@example.org
-T2: Request B Modify LDAP -> mail=new@example.org
-T3: B evict cache
-T4: A put cache bằng kết quả cũ mail=old@example.org
-T5: Request C cache hit -> nhận mail cũ
+T1: A searches LDAP -> mail=old@example.org
+T2: Request B modifies LDAP -> mail=new@example.org
+T3: B evicts cache
+T4: A puts stale result mail=old@example.org into cache
+T5: Request C cache hit -> receives old mail
 ```
 
-Ở đây invalidation đã xảy ra, nhưng một read cũ hoàn thành sau đó đã **đưa dữ liệu stale trở lại cache**.
+Here invalidation occurred, yet an older in-flight read completed afterward and **re-populated the cache with stale data**.
 
-### 10.1. Các cách giảm race
+### 10.1. Ways to Reduce Races
 
-- **Generation/version key:** mỗi lần thay đổi tăng generation; request cũ chỉ được put vào generation mà nó đã đọc.
-- **Write timestamp/version:** cache value mang version; không ghi đè value mới hơn bằng value cũ nếu có version đáng tin.
-- **Per-key lock/single-flight:** hạn chế nhiều concurrent miss cùng Search và put; vẫn cần xử lý write race.
-- **Evict sau read/write ordering:** phối hợp read/write theo key nếu use case cần strong ordering.
-- **Short TTL + reconciliation:** giảm thời gian ảnh hưởng khi không thể khóa toàn bộ đường đọc/ghi.
+- **Generation/version keys:** increment generation on every change; stale reads can only write under the generation they read from.
+- **Write timestamps/versions:** attach versions to cached values; refuse overwriting newer versions with older ones when reliable versions exist.
+- **Per-key locks / single-flight:** limit concurrent misses searching and putting simultaneously; still handle write races.
+- **Ordered read/write eviction:** serialize reads and writes per key when strong ordering is needed.
+- **Short TTL + reconciliation:** cap blast radius when full read/write locking is impractical.
 
-Không phải mọi LDAP server cung cấp version đơn điệu cho entry. `modifyTimestamp` có thể hữu ích nhưng không mặc định là version duy nhất, không trùng và nhất quán giữa replica. Nếu dùng generation, nó có thể do application/provisioning service quản lý và phải được đồng bộ giữa instance.
+Not every LDAP server supplies monotonic per-entry versions. `modifyTimestamp` can help, yet cannot be assumed unique, collision-free, or consistent across replicas. When using generations, the application/provisioning service can manage and synchronize them across instances.
 
-### 10.2. Cache generation minh họa
+### 10.2. Illustrative Cache Generation Pattern
 
-Một ý tưởng:
+One design:
 
 ```text
 key = (directory, tenant, uid, generation)
 
-Khi đọc:
+On read:
     g = currentGeneration(directory, tenant, uid)
     value = cache.get(key + g)
-    nếu miss -> Search LDAP -> put dưới key + g
+    if miss -> Search LDAP -> put under key + g
 
-Khi write/invalidation:
-    tăng generation
-    mọi key generation cũ không còn được truy cập
+On write/invalidation:
+    increment generation
+    all old generation keys are no longer accessed
 ```
 
-Đây là **mô hình thiết kế**, không phải API built-in của Spring Cache. Generation phải được chia sẻ giữa các node hoặc phát event đáng tin; nếu mỗi pod tự tăng counter local, các pod khác vẫn đọc generation cũ.
+This is a **design pattern**, not a built-in Spring Cache API. Generations must be shared across nodes or reliably broadcast; if each pod increments a local counter independently, other pods keep reading old generations.
 
-## 11. Cache invalidation khi rename, move hoặc xóa entry
+## 11. Cache Invalidation on Rename, Move, or Delete
 
-Một entry:
+An entry:
 
 ```text
 uid=lan,ou=people,dc=example,dc=org
 ```
 
-được move sang:
+is moved to:
 
 ```text
 uid=lan,ou=contractors,dc=example,dc=org
 ```
 
-Nếu cache có các key:
+If the cache contains keys:
 
 ```text
 byUid(corp, vn, lan)
@@ -645,80 +645,80 @@ byDn(corp, uid=lan,ou=contractors,...)
 searchByOu(corp, people)
 ```
 
-thì invalidation phải xem cả **DN cũ, DN mới, lookup UID và các search result cache**. Chỉ evict key DN mới không xóa dữ liệu cũ theo DN cũ.
+then invalidation must cover **old DN, new DN, UID lookups, and search result caches**. Evicting only the new DN key leaves stale entries under the old DN.
 
-### 11.1. Dùng stable ID khi có thể
+### 11.1. Use Stable IDs When Available
 
-Nếu directory cung cấp ID ổn định như `entryUUID`, có thể dùng nó làm identity nội bộ để liên kết các cache variants. Nhưng cần giữ một index ánh xạ:
+If the directory exposes a stable ID such as `entryUUID`, use it internally to link cache variants while maintaining index mappings:
 
 ```text
 entryUUID -> current DN
 entryUUID -> current UID
 ```
 
-Khi rename/move:
+On rename/move:
 
-1. Cập nhật mapping ID → DN/UID.
-2. Evict lookup cũ.
-3. Evict hoặc rebuild profile/search result phụ thuộc DN/OU.
-4. Đối soát group references và các cache membership.
+1. Update ID → DN/UID mappings.
+2. Evict old lookups.
+3. Evict or rebuild profiles/search results tied to the old/new DN or OU.
+4. Reconcile group references and membership caches.
 
-Nếu không có stable ID, event rename cần chứa old/new DN hoặc một định danh đủ để tìm các key liên quan.
+Without a stable ID, rename events must carry both old and new DNs or identifiers sufficient to locate all affected keys.
 
-### 11.2. Delete và negative cache
+### 11.2. Deletes and Negative Caches
 
-Khi xóa entry, cần evict positive cache ngay và cân nhắc tạo negative cache ngắn. Nếu event delete bị trễ, node khác vẫn có thể trả hồ sơ cũ đến khi TTL hết. Khi entry được tạo lại cùng UID, negative cache cũ cũng phải được evict hoặc hết hạn.
+When deleting an entry, evict positive caches immediately and consider a short negative cache. If delete events lag, peer nodes may still serve the old profile until TTL expires. If an entry is later recreated with the same UID, evict or expire old negative cache entries too.
 
-Đừng nhầm “entry không tìm thấy” với “entry bị xóa” nếu Search bị giới hạn bởi base/ACL hoặc directory lỗi.
+Never confuse "entry not found" with "entry deleted" if Search was constrained by base/ACL or the directory errored.
 
-## 12. Cache khi LDAP không khả dụng
+## 12. Caching When LDAP Is Unavailable
 
-Cache có thể giúp một số chức năng tiếp tục đọc dữ liệu cũ khi directory tạm lỗi, nhưng đây là quyết định nghiệp vụ:
+Caching can keep certain features serving older data during brief directory outages, though this is a business policy decision:
 
-| Use case | Có thể dùng stale cache khi LDAP lỗi? | Điều kiện |
+| Use Case | Serve Stale Cache on LDAP Error? | Conditions |
 | --- | --- | --- |
-| Hiển thị tên/email trong trang đã mở | Có thể | UI đánh dấu dữ liệu có thể cũ nếu cần |
-| Render danh bạ nội bộ | Có thể | TTL/stale window được phê duyệt |
-| Xác thực password | Không dùng cached result thay Bind | Không cache credential/authentication proof |
-| Kiểm tra account disabled/locked | Thường không | Dữ liệu stale có thể cho phép truy cập sai |
-| Quyết định quyền nhạy cảm | Chỉ khi có policy fallback rõ ràng | Không mặc định allow khi LDAP lỗi |
-| Đồng bộ dữ liệu sang hệ thống khác | Tùy contract | Phải theo dõi checkpoint và completeness |
+| Displaying names/emails on open pages | Possible | UI flags potentially stale data if needed |
+| Rendering internal directory | Possible | Approved TTL/stale window |
+| Password authentication | Never substitute cached results for Bind | Never cache credentials/auth proofs |
+| Checking account disabled/locked | Usually no | Stale data may permit unauthorized access |
+| Sensitive authorization decisions | Only with explicit fallback policy | Never default to allow when LDAP errors |
+| Syncing data to external systems | Depends on contract | Must track checkpoints and completeness |
 
-### 12.1. Stale-while-revalidate
+### 12.1. Stale-While-Revalidate
 
-Một số cache provider hỗ trợ refresh bất đồng bộ hoặc stale-while-revalidate theo cách cấu hình riêng. Mô hình:
+Some cache providers support asynchronous refresh or stale-while-revalidate via specific settings. Pattern:
 
-1. Entry còn trong stale window có thể được trả nhanh.
-2. Một tác vụ refresh Search LDAP ở background.
-3. Nếu refresh thành công, thay value và thời hạn.
-4. Nếu refresh lỗi, giữ/loại stale value theo policy và metrics.
+1. Entries within the stale window are returned quickly.
+2. A background task refreshes from LDAP.
+3. On refresh success, replace value and reset timer.
+4. On refresh failure, keep or drop the stale value per policy and metrics.
 
-Không coi `refreshAfterWrite` của Caffeine là một cam kết stale-while-revalidate giống nhau cho mọi provider: nó có semantics cụ thể (refresh khi truy cập sau thời điểm refresh đủ điều kiện) và cần loader/configuration phù hợp. Kiểm tra provider/version và test khi refresh lỗi.
+Do not assume Caffeine's `refreshAfterWrite` promises identical stale-while-revalidate semantics across providers: it has specific behavior (triggering refresh upon access after the refresh threshold) and requires an appropriate loader/config. Check your provider/version and test refresh failures.
 
-### 12.2. Không cache lỗi thành dữ liệu
+### 12.2. Never Cache Errors as Data
 
-Không thực hiện:
+Never do:
 
 ```java
 try {
     return ldapReader.find(uid);
 } catch (Exception ex) {
-    return null; // rồi cache null như NotFound
+    return null; // and then caches null as NotFound
 }
 ```
 
-Hãy phân biệt:
+Distinguish:
 
-- **Found:** Search thành công, có entry.
-- **NotFound:** Search thành công, không có entry trong phạm vi đã xác định.
-- **Unavailable/Failure:** không xác minh được kết quả.
-- **Partial:** kết quả chưa đầy đủ do limit/referral/paging.
+- **Found:** Search succeeded and returned an entry.
+- **NotFound:** Search succeeded with no matching entry in the defined scope.
+- **Unavailable/Failure:** outcome could not be verified.
+- **Partial:** incomplete results due to limits/referrals/paging.
 
-Chỉ cache trạng thái mà contract cho phép. Không cache partial result như toàn bộ danh sách.
+Cache only states permitted by contract. Never cache partial results as complete lists.
 
-## 13. Ví dụ end-to-end: lookup cache và evict sau update
+## 13. End-to-End Example: Lookup Cache and Post-Update Eviction
 
-### 13.1. Reader không cache credential
+### 13.1. Reader Without Credential Caching
 
 ```java
 public interface PersonDirectoryReader {
@@ -730,9 +730,9 @@ public interface PersonDirectoryReader {
 }
 ```
 
-Implementation có thể dùng `LdapTemplate` hoặc `PersonRepository`. Base DN, Bind principal, filter và projection phải được quyết định bởi cấu hình/use case; không lấy raw base/filter từ cache key hoặc HTTP caller.
+Implementations can use `LdapTemplate` or `PersonRepository`. Base DN, Bind principal, filters, and projections must be determined by configuration/use case; never accept raw bases/filters from cache keys or HTTP callers.
 
-### 13.2. Cache key rõ namespace
+### 13.2. Namespace-Aware Cache Key
 
 ```java
 public record PersonCacheKey(
@@ -742,9 +742,9 @@ public record PersonCacheKey(
 ) {}
 ```
 
-Tạo key sau khi xác định tenant/directory từ **context đã được xác thực**. Nếu API nhận `tenantId` từ request, phải kiểm tra caller có quyền với tenant đó trước khi tạo cache key. Không để caller chọn một tenant khác để đọc cached data.
+Construct the key after resolving tenant/directory from an **authenticated context**. If an API accepts `tenantId` in a request, verify caller authorization for that tenant before constructing the cache key. Never let callers switch tenants to read cached data.
 
-### 13.3. Reader có cache
+### 13.3. Cached Reader
 
 ```java
 import org.springframework.cache.annotation.Cacheable;
@@ -773,9 +773,9 @@ public class PersonLookupService {
 }
 ```
 
-Method này phải được gọi qua Spring proxy để cache interceptor hoạt động. Nếu cần cache negative result, thay kiểu trả về bằng một wrapper có semantics rõ ràng và cấu hình TTL riêng.
+This method must be invoked through the Spring proxy for the cache interceptor to run. To cache negative results, switch the return type to a wrapper with explicit semantics and a separate TTL configuration.
 
-### 13.4. Writer evict cả khi outcome không rõ
+### 13.4. Writer Evicting Even on Uncertain Outcomes
 
 ```java
 import org.springframework.cache.Cache;
@@ -807,13 +807,13 @@ public class PersonProfileCommandService {
 }
 ```
 
-Đây là ví dụ cho **một cache key profile theo UID**. Nếu có cache khác theo DN, email search, group membership hoặc list results, writer cần evict các cache phụ thuộc tương ứng hoặc phát một event đủ thông tin để consumer xử lý.
+This example handles **one profile cache key by UID**. If additional caches exist by DN, email search, group membership, or list results, the writer must evict dependent caches or emit an event carrying enough context for consumers.
 
-Nếu writer có thể trả lỗi timeout sau khi LDAP đã commit, eviction trong `finally` giúp tránh tiếp tục phục vụ bản cache cũ trên node hiện tại. Nó không thay thế việc xác định write outcome và không tự invalidation cache của node khác.
+If the writer can time out after LDAP committed the change, evicting in `finally` prevents this node from continuing to serve stale cached values. It does not replace verifying write outcomes and does not automatically invalidate caches on other nodes.
 
-## 14. Cấu hình nhiều cache với TTL khác nhau
+## 14. Configuring Multiple Caches with Different TTLs
 
-Không nên dùng một TTL cho tất cả dữ liệu. Ví dụ Caffeine có thể cấu hình cache riêng:
+Avoid applying a single TTL to every data category. For example, Caffeine can configure distinct caches:
 
 ```java
 import java.time.Duration;
@@ -857,30 +857,30 @@ public class DirectoryCaches {
 }
 ```
 
-Đây là cấu hình minh họa với Caffeine version có hỗ trợ `registerCustomCache`; cần kiểm tra API theo dependency thực tế. Một `CacheManager` có thể quản lý nhiều cache names, mỗi cache có TTL và size khác nhau. TTL 30 giây cho membership chỉ là ví dụ; nếu yêu cầu thu hồi quyền nghiêm ngặt hơn, cần invalidation/versioning và kiểm soát session/token, không chỉ rút ngắn TTL.
+This example targets Caffeine versions supporting `registerCustomCache`; verify the API against your actual dependencies. One `CacheManager` can manage multiple cache names, each with its own TTL and capacity. A 30-second membership TTL is illustrative only; stricter revocation SLAs require invalidation/versioning and session/token controls rather than merely shrinking TTLs.
 
-Nếu dùng distributed cache như Redis, TTL, serialization, eviction và pub/sub có cấu hình riêng. Đừng giả định Caffeine local và distributed cache có cùng failure semantics hoặc cùng độ trễ invalidation.
+When using a distributed cache like Redis, TTL, serialization, eviction, and pub/sub follow different configurations. Never assume local Caffeine and a distributed cache share identical failure semantics or invalidation latency.
 
-## 15. Observability: đo độ mới, không chỉ đo cache hit
+## 15. Observability: Measure Freshness, Not Just Cache Hits
 
-Cache hit rate cao không chứng minh dữ liệu mới. Một cache có hit rate 99% nhưng giữ trạng thái account đã disabled vẫn là thiết kế không đạt yêu cầu.
+A high cache hit rate does not prove data is fresh. A cache with a 99% hit rate serving disabled accounts as active is still broken.
 
-Các chỉ số hữu ích:
+Useful metrics:
 
-| Metric | Ý nghĩa |
+| Metric | Meaning |
 | --- | --- |
-| `cache_hit_total` / `cache_miss_total` | Tỷ lệ hit/miss theo cache name |
-| `cache_eviction_total` | Số entry bị evict do write/invalidation/size |
-| `cache_expiration_total` | Số entry hết TTL |
-| `ldap_search_duration` | Độ trễ đọc nguồn khi miss/refresh |
-| `ldap_search_error_total` | Lỗi LDAP theo nhóm nguyên nhân |
-| `invalidation_lag_seconds` | Thời gian từ write/event đến khi node xử lý invalidation |
-| `cached_value_age_seconds` | Tuổi của dữ liệu tại lúc trả kết quả, nếu có timestamp đáng tin |
-| `stale_response_total` | Số lần policy cho phép trả stale value |
-| `negative_cache_hit_total` | Số lần trả negative cache |
-| `invalidation_event_lag` | Độ trễ event từ producer tới consumer |
+| `cache_hit_total` / `cache_miss_total` | Hit/miss counts by cache name |
+| `cache_eviction_total` | Entries evicted by writes, invalidation, or size bounds |
+| `cache_expiration_total` | Entries expired by TTL |
+| `ldap_search_duration` | Source read latency on miss/refresh |
+| `ldap_search_error_total` | LDAP errors by cause category |
+| `invalidation_lag_seconds` | Time from write/event until node processes invalidation |
+| `cached_value_age_seconds` | Age of cached data when served, when reliable timestamps exist |
+| `stale_response_total` | Responses served stale under policy |
+| `negative_cache_hit_total` | Hits served from negative cache |
+| `invalidation_event_lag` | Event lag from producer to consumer |
 
-Ví dụ event log:
+Example event log:
 
 ```json
 {
@@ -894,58 +894,58 @@ Ví dụ event log:
 }
 ```
 
-Đây là telemetry do ứng dụng định nghĩa. Không đưa UID, DN, email, entryUUID, tenant ID có cardinality cao hoặc raw LDAP filter vào metric labels. Nếu cần correlation đến một người dùng cụ thể, dùng audit log được phân quyền và có retention policy riêng.
+This is application-defined telemetry. Never put UIDs, DNs, emails, entryUUIDs, high-cardinality tenant IDs, or raw LDAP filters into metric labels. When user-level correlation is needed, use access-controlled audit logs with an explicit retention policy.
 
-### 15.1. Cảnh báo nên dựa trên SLA
+### 15.1. Alerts Should Reflect SLAs
 
-Ví dụ:
+Examples:
 
-- Invalidation lag vượt staleness budget của membership.
-- Cache hit trả dữ liệu cũ hơn ngưỡng cho phép.
-- LDAP error tăng nhưng cache hit che khuất dependency outage.
-- Negative cache hit tăng đột biến sau provisioning.
-- Cache size/eviction tăng liên tục do key cardinality không kiểm soát.
-- Consumer event lag tăng hoặc có invalidation event bị dead-letter.
+- Invalidation lag exceeds the membership staleness budget.
+- Cache hits serve data older than permitted thresholds.
+- LDAP errors rise while cache hits mask a dependency outage.
+- Negative cache hits spike right after provisioning.
+- Cache size or evictions climb due to unbounded key cardinality.
+- Consumer event lag rises or invalidation events land in dead-letter queues.
 
-Đừng chỉ cảnh báo khi LDAP Search lỗi; một cache stale kéo dài có thể là sự cố dù directory đang khỏe.
+Do not alert solely on LDAP Search errors; prolonged stale caching can be an incident even while the directory itself is healthy.
 
-## 16. Kiểm thử cache và thời hạn phản ánh thay đổi
+## 16. Testing Caches and Change Reflection Windows
 
-Kiểm thử phải chứng minh **cache giảm Search lặp lại**, **dữ liệu được evict sau write** và **staleness không vượt hợp đồng** trong các điều kiện được mô phỏng.
+Tests must prove **caching cuts duplicate Searches**, **writes evict cached entries**, and **staleness stays within contract** under simulated conditions.
 
-### 16.1. Ma trận test cơ bản
+### 16.1. Core Test Matrix
 
-| Ca thử | Thao tác | Kết quả cần xác minh |
+| Test Case | Action | Verification Goal |
 | --- | --- | --- |
-| Cache miss | Lookup UID lần đầu | Gọi LDAP đúng một lần, cache value |
-| Cache hit | Lookup lại cùng key | Không Search LDAP lần hai |
-| Namespace isolation | Cùng UID, khác directory | Không dùng nhầm value |
-| Tenant isolation | Cùng UID, khác tenant | Không rò dữ liệu giữa tenant |
-| Key normalization | UID theo matching rule đã chọn | Key và LDAP lookup nhất quán |
-| Positive expiry | Chờ TTL hết | Search lại LDAP và nhận value mới |
-| Negative cache | Lookup không tồn tại lặp lại | Có thể cache NotFound TTL ngắn |
-| Provision after negative | Tạo user sau negative result | Invalidation hoặc TTL ngắn giúp nhìn thấy user |
-| LDAP timeout | Search ném timeout | Không cache NotFound giả |
-| Partial Search | Size/time limit/referral | Không cache danh sách chưa đầy đủ như complete |
-| Write success | Modify email thành công | Evict key liên quan |
-| Write timeout after commit | Server ghi nhưng response mất | Evict key; read-back/đối soát trước retry |
-| Write rejected | ACL/schema từ chối | Cache không bị cập nhật thành value chưa ghi |
-| Rename | Đổi RDN | Evict key cũ/mới và DN cache |
-| Move | Chuyển OU | Evict các search result phụ thuộc base cũ/mới |
-| Delete | Xóa entry | Evict positive cache; negative cache theo policy |
-| Membership change | Add/remove group member | Evict direct/effective membership caches |
-| Account disable | Disable user | Không dùng cached active state để bypass policy |
-| Multi-instance | Ghi trên node A, đọc node B | Invalidation event hoặc TTL theo SLA |
-| Duplicate event | Consumer nhận event hai lần | Eviction idempotent |
-| Lost event | Producer chết sau LDAP write | Reconciliation/TTL cuối cùng khôi phục |
-| Race read/write | Read cũ put sau eviction | Generation/ordering ngăn stale reinsert hoặc TTL giới hạn |
-| Cache outage | Distributed cache unavailable | Fallback theo policy, không tạo tải LDAP vô hạn |
-| Cache stampede | Nhiều request cùng key miss | Single-flight/limit tải hợp lý |
-| Authorization | Membership cache cũ | Quyền bị thu hồi theo SLA đã xác định |
+| Cache miss | First UID lookup | Calls LDAP once, caches value |
+| Cache hit | Repeat lookup for same key | No second LDAP Search |
+| Namespace isolation | Same UID, different directory | Never serves wrong directory's value |
+| Tenant isolation | Same UID, different tenant | No cross-tenant data leakage |
+| Key normalization | UID per chosen matching rule | Key and LDAP lookup stay consistent |
+| Positive expiry | Wait for TTL expiration | Re-searches LDAP and gets updated value |
+| Negative cache | Repeated missing UID lookup | Optional short-TTL NotFound cache |
+| Provision after negative | Create user after negative hit | Invalidation or short TTL makes user visible |
+| LDAP timeout | Search throws timeout | Never caches fake NotFound |
+| Partial Search | Size/time limit or referral | Never caches incomplete list as complete |
+| Write success | Modify email succeeds | Evicts affected keys |
+| Write timeout after commit | Server writes, response lost | Evicts key; read-back/reconcile before retry |
+| Write rejected | ACL/schema denial | Cache is not updated to unwritten value |
+| Rename | Change RDN | Evicts old/new keys and DN caches |
+| Move | Change OU | Evicts search caches tied to old/new base |
+| Delete | Delete entry | Evicts positive cache; negative cache per policy |
+| Membership change | Add/remove group member | Evicts direct/effective membership caches |
+| Account disable | Disable user | Cached active state cannot bypass policy |
+| Multi-instance | Write on node A, read node B | Invalidation event or TTL meets SLA |
+| Duplicate event | Consumer receives event twice | Idempotent eviction |
+| Lost event | Producer dies after LDAP write | Reconciliation/TTL eventually recovers |
+| Read/write race | Stale read puts after eviction | Generation/ordering prevents stale reinsertion or TTL bounds it |
+| Cache outage | Distributed cache unavailable | Policy fallback without unbounded LDAP load |
+| Cache stampede | Concurrent misses on same key | Single-flight / bounded load |
+| Authorization | Stale membership cache | Privileges revoked within defined SLA |
 
-### 16.2. Unit test với cache abstraction
+### 16.2. Unit Testing with the Cache Abstraction
 
-Có thể kiểm tra behavior của service với cache manager test:
+Service behavior can be tested with a test cache manager:
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -962,8 +962,8 @@ class PersonLookupCacheTest {
         CacheManager cacheManager =
             new ConcurrentMapCacheManager("ldap-person-by-key");
 
-        // Trong test Spring thực tế, kích hoạt cache proxy/AOP
-        // và inject PersonLookupService đã được proxy.
+        // In a real Spring test, enable the cache proxy/AOP
+        // and inject the proxied PersonLookupService.
         PersonCacheKey key =
             new PersonCacheKey("corp", "vn", "lan");
         PersonSummary expected =
@@ -973,100 +973,100 @@ class PersonLookupCacheTest {
         when(reader.findByUid("corp", "vn", "lan"))
             .thenReturn(expected);
 
-        // Gọi service proxy hai lần; verify reader chỉ gọi một lần.
-        // CacheManager phải được kết nối với Spring Cache interceptor.
+        // Call the service proxy twice; verify reader is invoked only once.
+        // CacheManager must be wired with the Spring Cache interceptor.
     }
 }
 ```
 
-Đây là **skeleton minh họa**, không phải test chạy độc lập: cần cấu hình Spring test context, `@EnableCaching`, bean service proxy và cache manager. `ConcurrentMapCacheManager` không mô phỏng TTL của Caffeine; dùng provider thật hoặc fake ticker/clock được hỗ trợ để test expiry một cách xác định, tránh `Thread.sleep` dài.
+This is an **illustrative skeleton**, not a standalone runnable test: configure a Spring test context, `@EnableCaching`, the proxied service bean, and the cache manager. `ConcurrentMapCacheManager` does not simulate Caffeine TTLs; use a real provider or supported fake ticker/clock to test expiration deterministically without long `Thread.sleep` calls.
 
-### 16.3. Integration test với LDAP directory
+### 16.3. Integration Testing with an LDAP Directory
 
-Một integration test nên:
+An integration test should:
 
-1. Seed person entry trong directory test.
-2. Gọi cache service lần đầu, xác nhận Search được thực hiện.
-3. Gọi lần hai cùng key, xác nhận cache hit.
-4. Dùng writer sửa `mail` trong LDAP.
-5. Thực hiện invalidation theo đường production.
-6. Gọi lookup lại và xác nhận nhận email mới.
-7. Kiểm tra cache key khác tenant/directory không bị ảnh hưởng.
-8. Kiểm tra rename/move/delete và membership theo các dependency đã thiết kế.
+1. Seed a person entry in the test directory.
+2. Call the cached service once and verify Search executes.
+3. Call it a second time with the same key and verify cache hit.
+4. Update `mail` in LDAP via the writer.
+5. Run invalidation via the production path.
+6. Call lookup again and confirm the new email is returned.
+7. Verify cache keys for other tenants/directories remain unaffected.
+8. Test rename/move/delete and membership changes per designed dependencies.
 
-Không chỉ assert DTO mới; dùng LDAP Search trực tiếp hoặc adapter độc lập để xác nhận nguồn dữ liệu thật đã đổi. Mock writer không thể chứng minh LDAP server đã áp dụng Modify.
+Do not assert only on the new DTO; run a direct LDAP Search or independent adapter to confirm the true source changed. A mocked writer cannot prove the LDAP server applied the Modify.
 
-### 16.4. Kiểm thử đa instance
+### 16.4. Multi-Instance Testing
 
-Nếu production có nhiều pod:
+If production runs multiple pods:
 
-- Chạy hai application contexts với cache riêng hoặc cùng distributed cache như topology thật.
-- Ghi LDAP qua instance A.
-- Phát invalidation event.
-- Xác nhận instance B evict key và lần đọc sau nhận dữ liệu mới.
-- Thử event duplicate, delay, out-of-order, mất kết nối broker và consumer restart.
-- Xác nhận TTL/reconciliation xử lý được trường hợp event không tới.
+- Run two application contexts with separate local caches or sharing the distributed cache matching production topology.
+- Write to LDAP via instance A.
+- Emit the invalidation event.
+- Verify instance B evicts the key and subsequent reads return updated data.
+- Test duplicate events, delayed events, out-of-order events, broker disconnects, and consumer restarts.
+- Verify TTL/reconciliation recovers when an event is lost.
 
-Test một JVM với một cache local không chứng minh invalidation hoạt động xuyên pod.
+Testing one JVM with one local cache does not prove cross-pod invalidation works.
 
-## 17. Các lỗi thiết kế thường gặp
+## 17. Common Design Mistakes
 
-| Anti-pattern | Hậu quả | Cách khắc phục |
+| Anti-Pattern | Consequence | Fix |
 | --- | --- | --- |
-| Cache key chỉ là UID | Trộn directory/tenant | Composite key có namespace |
-| Lowercase mọi DN/UID | Gộp identity không tương đương | Chuẩn hóa theo schema/matching rule |
-| Cache raw mutable entity | Request sửa object ảnh hưởng request khác | Cache immutable DTO |
-| Cache null/error như NotFound | Directory outage tạo negative cache | Phân biệt NotFound với Failure/Partial |
-| TTL dài cho membership | Quyền bị thu hồi chậm | TTL ngắn, invalidation và policy |
-| Evict chỉ node ghi | Node khác tiếp tục trả stale | Distributed cache/pub-sub/reconciliation |
-| Dùng modifyTimestamp như CDC đầy đủ | Bỏ sót delete/rename/replication | Sync protocol/change tracking và đối soát |
-| @CacheEvict chỉ sau success trong khi timeout outcome unknown | Cache giữ value cũ dù server đã ghi | Evict theo finally/unknown outcome, read-back |
-| Read cũ put sau eviction | Stale value quay lại cache | Generation/version/per-key ordering |
-| Cache mọi filter Search | Khó invalidation, key bùng nổ | Cache use case cụ thể, key hữu hạn |
-| Cache authorization decision dài hạn | Quyền cũ còn hiệu lực | Revalidate, version, revocation |
-| Dùng cache khi TLS/Bind lỗi để xác thực | Bypass kiểm tra credential | Không cache authentication proof |
-| Cho stale data luôn được trả khi LDAP lỗi | Che dependency outage và dữ liệu bị thu hồi | Stale policy theo loại dữ liệu |
-| Không đo invalidation lag | Không biết SLA độ mới có đạt | Metrics và alert theo staleness budget |
+| Cache key is just UID | Mixes directories/tenants | Composite key with namespace |
+| Lowercasing all DNs/UIDs | Merges non-equivalent identities | Normalize per schema/matching rules |
+| Caching raw mutable entities | One request mutating an object affects others | Cache immutable DTOs |
+| Caching null/errors as NotFound | Directory outage creates negative cache entries | Separate NotFound from Failure/Partial |
+| Long TTL for memberships | Privilege revocation lags | Short TTL, invalidation, and policy |
+| Evicting only on writing node | Peer nodes keep serving stale data | Distributed cache / pub-sub / reconciliation |
+| Treating `modifyTimestamp` as complete CDC | Misses deletes/renames/replication | Sync protocol / change tracking + reconciliation |
+| `@CacheEvict` only on success when timeout leaves outcome unknown | Cache holds old value though server wrote | Evict in `finally` / on unknown outcome + read-back |
+| Stale read puts after eviction | Stale value re-enters cache | Generations/versions/per-key ordering |
+| Caching every arbitrary Search filter | Hard invalidation, key explosion | Cache specific use cases with bounded keys |
+| Caching authorization decisions long-term | Revoked rights persist | Revalidate, version, revoke |
+| Using cache on TLS/Bind failure for auth | Bypasses credential verification | Never cache authentication proofs |
+| Always serving stale data on LDAP errors | Masks dependency outages and revocations | Data-specific stale policy |
+| Not measuring invalidation lag | Unknown whether freshness SLA holds | Metrics and alerts tied to staleness budget |
 
-## 18. Checklist thiết kế cache cho LDAP
+## 18. LDAP Cache Design Checklist
 
-1. **Chọn dữ liệu cần cache:** DTO profile, lookup DN, group membership hay account state.
-2. **Không cache secret:** password, Bind credential, password hash hoặc proof xác thực.
-3. **Thiết kế composite key:** directory, tenant, namespace và identifier; không lowercase tùy tiện.
-4. **Cache immutable DTO:** tránh chia sẻ entity mutable/LDAP Attributes.
-5. **Phân biệt Found/NotFound/Failure/Partial:** chỉ cache kết quả đã xác minh.
-6. **Đặt TTL theo staleness budget:** dữ liệu UI và dữ liệu authorization có yêu cầu khác nhau.
-7. **Evict sau write:** gồm outcome không rõ, rename/move/delete và các cache phụ thuộc.
-8. **Đồng bộ nhiều instance:** distributed cache, event invalidation hoặc TTL ngắn kèm reconciliation.
-9. **Theo dõi thay đổi ngoài ứng dụng:** provisioning events hoặc directory change tracking phù hợp server.
-10. **Không coi modifyTimestamp là CDC:** xử lý delete, rename, paging và replication.
-11. **Bảo vệ membership/authorization:** TTL, token/session và revocation phải cùng policy.
-12. **Xử lý race:** read cũ put sau eviction, event trùng/trễ và write timeout.
-13. **Giới hạn tải:** max size, TTL, single-flight, timeout và concurrency.
-14. **Quan sát freshness:** hit rate, cached value age, invalidation lag, stale response.
-15. **Kiểm thử đúng topology:** provider, server, ACL và số application instance giống production.
+1. **Select data to cache:** profile DTOs, DN lookups, group memberships, or account state.
+2. **Never cache secrets:** passwords, Bind credentials, password hashes, or auth proofs.
+3. **Design composite keys:** directory, tenant, namespace, and identifier; never lowercase arbitrarily.
+4. **Cache immutable DTOs:** avoid sharing mutable entities/LDAP Attributes.
+5. **Separate Found/NotFound/Failure/Partial:** cache only verified outcomes.
+6. **Set TTLs from staleness budgets:** UI data and authorization data have different demands.
+7. **Evict after writes:** including uncertain outcomes, renames/moves/deletes, and dependent caches.
+8. **Sync across instances:** distributed cache, invalidation events, or short TTL with reconciliation.
+9. **Track external changes:** provisioning events or server-supported directory change tracking.
+10. **Do not treat `modifyTimestamp` as CDC:** handle deletes, renames, paging, and replication.
+11. **Protect membership/authorization:** align TTL, tokens/sessions, and revocation policies.
+12. **Handle races:** stale reads putting after eviction, duplicate/delayed events, write timeouts.
+13. **Bound load:** max size, TTL, single-flight, timeouts, and concurrency limits.
+14. **Observe freshness:** hit rate, cached value age, invalidation lag, stale responses.
+15. **Test realistic topology:** matching provider, server, ACLs, and instance count as production.
 
-## 19. Câu hỏi tự kiểm tra
+## 19. Self-Check Questions
 
-1. **Cache-aside hoạt động thế nào?** Đọc cache trước; miss thì Search LDAP, map DTO và lưu cache theo TTL.
-2. **Cache hit rate cao có chứng minh dữ liệu mới không?** Không. Cần đo tuổi dữ liệu và invalidation lag.
-3. **Vì sao key chỉ có UID có thể sai?** UID có thể trùng giữa directory/tenant/OU hoặc thay đổi theo namespace.
-4. **Có nên lowercase mọi UID và DN để làm key?** Không. Phải theo matching rule và quy ước identity đã xác minh.
-5. **Positive và negative caching khác nhau thế nào?** Positive lưu entry tìm thấy; negative lưu NotFound đã được xác nhận.
-6. **Có cache LDAP timeout thành NotFound không?** Không. Timeout là failure, không phải Search thành công không có entry.
-7. **TTL hai phút có đảm bảo dữ liệu không stale quá hai phút không?** Không nếu có replica lag, invalidation trễ/mất hoặc refresh từ replica cũ.
-8. **`@Cacheable` có tự cache method nội bộ gọi bằng self-invocation không?** Thông thường không qua proxy nên interceptor có thể không chạy.
-9. **Sau LDAP Modify, vì sao cần evict cache?** Cache không tự biết entry đã đổi.
-10. **Vì sao evict trong finally hữu ích khi timeout?** Server có thể đã áp dụng write nhưng client mất response; xóa cache cũ buộc lần đọc sau đối soát lại.
-11. **Evict local cache ở node A có xóa cache node B không?** Không, trừ khi dùng cache chia sẻ hoặc cơ chế event invalidation.
-12. **Có thể dùng modifyTimestamp làm event stream đầy đủ không?** Không. Nó không tự xử lý delete, rename, paging, timestamp collisions và replication.
-13. **RFC 4533 có phải mọi LDAP server đều hỗ trợ không?** Không; đây là extension cần xác minh supported controls và implementation.
-14. **AD DirSync có tương đương RFC 4533 không?** Không. Nó là cơ chế đồng bộ đặc thù Active Directory.
-15. **Vì sao không nên cache authorization decision lâu?** Membership, trạng thái account, policy và resource có thể thay đổi; quyền cũ có thể tiếp tục được áp dụng.
-16. **Read cũ put sau invalidation gây vấn đề gì?** Dữ liệu stale được đưa trở lại cache; cần generation/version hoặc ordering.
-17. **Cache DTO mutable có rủi ro gì?** Một request sửa object có thể ảnh hưởng request khác dùng cùng reference.
-18. **Khi nào có thể trả stale cache lúc LDAP lỗi?** Chỉ khi policy cho phép theo loại dữ liệu; không dùng stale để bỏ qua authentication hoặc cấp quyền nhạy cảm.
-19. **Làm sao kiểm thử invalidation nhiều pod?** Chạy nhiều cache instance/context, ghi trên node này, phát event và xác nhận node khác evict; thử event delay/loss.
-20. **Chỉ test mock repository có chứng minh cache LDAP hoạt động không?** Không. Cần kiểm tra cache behavior và integration với directory thật.
+1. **How does cache-aside work?** Check cache first; on miss, Search LDAP, map DTO, and store in cache with TTL.
+2. **Does a high cache hit rate prove data is fresh?** No. Measure cached value age and invalidation lag.
+3. **Why can a UID-only key be wrong?** UIDs can collide across directories/tenants/OUs or vary by namespace.
+4. **Should all UIDs and DNs be lowercased for cache keys?** No. Follow verified matching rules and identity conventions.
+5. **How do positive and negative caching differ?** Positive caches found entries; negative caches confirmed NotFound results.
+6. **Should an LDAP timeout be cached as NotFound?** No. A timeout is a failure, not a successful Search with zero entries.
+7. **Does a two-minute TTL guarantee data is never more than two minutes stale?** No, if replica lag, delayed/lost invalidation, or refreshes from lagging replicas occur.
+8. **Does `@Cacheable` automatically cache an internal method called via self-invocation?** Usually not, because it bypasses the proxy so the interceptor does not run.
+9. **Why must the cache be evicted after an LDAP Modify?** The cache does not automatically know the entry changed.
+10. **Why is evicting in `finally` helpful on timeouts?** The server may have applied the write while the client lost the response; clearing stale cache forces the next read to check again.
+11. **Does evicting a local cache on node A clear node B's cache?** No, unless using a shared cache or an invalidation event mechanism.
+12. **Can `modifyTimestamp` serve as a complete event stream?** No. It does not handle deletes, renames, paging, timestamp collisions, or replication by itself.
+13. **Do all LDAP servers support RFC 4533?** No; it is an extension requiring verification of supported controls and implementation.
+14. **Is AD DirSync equivalent to RFC 4533?** No. It is an Active Directory-specific sync mechanism.
+15. **Why shouldn't authorization decisions be cached long-term?** Membership, account state, policies, and resources change; revoked access could persist.
+16. **What problem does a stale read putting after invalidation cause?** Stale data re-enters the cache; use generations/versions or ordering.
+17. **What risk comes with caching mutable DTOs?** One request mutating an object affects other requests sharing that reference.
+18. **When can stale cache entries be returned during an LDAP outage?** Only when policy permits for that data type; never use stale data to bypass authentication or grant sensitive permissions.
+19. **How do you test multi-pod invalidation?** Run multiple cache instances/contexts, write on one node, emit the event, and confirm peer nodes evict; also test event delays/losses.
+20. **Does testing only with mocked repositories prove LDAP caching works?** No. You must test caching behavior and integration against a real directory.
 
-**Ghi nhớ:** Cache LDAP là bản sao có thời hạn, nên thiết kế phải trả lời được **cache cái gì, key theo namespace nào, stale tối đa bao lâu và ai invalidation khi entry đổi**. Spring Cache/Caffeine giúp triển khai cache-aside và TTL, nhưng không tự nhận biết thay đổi directory, không đồng bộ local cache giữa các pod và không biến `modifyTimestamp` thành CDC. Hãy cache DTO tối thiểu, tách NotFound khỏi lỗi/partial result, evict sau write kể cả khi outcome chưa rõ, đồng bộ invalidation cho nhiều instance, và đặt chính sách nghiêm ngặt hơn cho membership/account state/authorization. Đo cached value age và invalidation lag, rồi kiểm thử trên đúng LDAP server và topology ứng dụng để chứng minh thời hạn phản ánh thay đổi đáp ứng yêu cầu nghiệp vụ.
+**Takeaway:** An LDAP cache is a time-bounded copy, so your design must answer **what is cached, which namespace keys cover, how stale data may get, and who invalidates on change**. Spring Cache/Caffeine helps implement cache-aside and TTLs, yet does not automatically detect directory edits, synchronize local caches across pods, or turn `modifyTimestamp` into CDC. Cache minimal DTOs, separate NotFound from errors/partial results, evict on writes including uncertain outcomes, coordinate invalidation across instances, and enforce stricter policies for memberships, account state, and authorization. Measure cached value age and invalidation lag, then test against the real LDAP server and app topology to prove change reflection windows meet business requirements.

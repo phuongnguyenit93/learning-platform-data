@@ -1,78 +1,78 @@
-# Đo tải cho mô hình đồng bộ, bất đồng bộ và luồng streaming
+# Load Testing Synchronous, Asynchronous, and Streaming Models
 
-> **Chương:** Quan sát hệ thống và tối ưu hiệu năng  
+> **Chapter:** Observability and Performance Optimization  
 > **Module:** `SPRING_AI_MCP`  
-> **Bối cảnh:** Spring AI triển khai Model Context Protocol để ứng dụng AI truy cập tools, resources và prompts qua hợp đồng thống nhất. Bài học hướng dẫn **đo tải có thể lặp lại** cho ba cách tổ chức xử lý **đồng bộ (SYNC), bất đồng bộ (ASYNC) và streaming** trong hệ thống gồm `ChatClient`, MCP Client, MCP Server và hệ thống nghiệp vụ. Trọng tâm không phải chứng minh một mô hình luôn nhanh hơn, mà là tìm **điểm bão hòa, p95/p99 latency, thời gian đến nội dung đầu tiên, thông lượng hoàn tất đúng, tài nguyên, khả năng chịu lỗi, chi phí và giới hạn backpressure**.
+> **Context:** Spring AI implements the Model Context Protocol so AI applications access tools, resources, and prompts through a unified contract. This lesson teaches **reproducible load testing** across three execution models—**synchronous (SYNC), asynchronous (ASYNC), and streaming**—in a stack spanning `ChatClient`, MCP Client, MCP Server, and business services. The goal is not proving one model is always faster, but locating **saturation points, p95/p99 latency, time to first meaningful content, verified goodput, resource usage, fault tolerance, cost, and backpressure limits**.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt ba trục độc lập: **MCP Client SYNC/ASYNC**, **MCP Server SYNC/ASYNC** và **ChatClient `call()/stream()`**; không xem chúng là cùng một công tắc.
-2. Xây workload benchmark có kiểm soát, giữ nguyên model, tool arguments, transport, dữ liệu, số tool calls và ràng buộc xác thực khi so sánh.
-3. Đo throughput/RPS, successful completions/s, concurrency, p50/p95/p99, queue wait, thời gian khởi tạo, TTFB, **TTFC** (first content), time to last content, stream gaps và tỷ lệ hủy/lỗi.
-4. Dùng đúng `spring.ai.chat.client`, `gen_ai.client.operation`, `spring.ai.tool` observations, metrics của Spring Boot Actuator và custom Micrometer meters khi thiếu dữ liệu MCP-specific.
-5. Xác định những phần vẫn **blocking** khi dùng Spring AI `ToolCallbackProvider` dù MCP Client có `type=ASYNC`.
-6. Viết endpoint Spring MVC/WebFlux mẫu cùng bộ đo Reactor có xử lý **cold Flux, subscribe, cancellation và hoàn tất**.
-7. Tách streaming token từ model, SSE transport của MCP, server notifications và streaming response của HTTP host.
-8. Thiết kế load test **open-loop/closed-loop**, tránh coordinated omission, warm-up bias, caching bias, token/rate-limit bias và đo sai thời gian khi response stream không kết thúc.
-9. Phân tích thread pool, event loop, Reactor scheduler, connection pool, HTTP/2, DB pool, GC, CPU, memory, socket và egress.
-10. Xây CI/staging performance gate với kịch bản tăng tải, spike, soak, failure injection, multi-tenant fairness và bảng tiêu chí nghiệm thu.
+1. Separate three independent axes: **MCP Client SYNC/ASYNC**, **MCP Server SYNC/ASYNC**, and **`ChatClient` `call()/stream()`**; never treat them as a single switch.
+2. Build controlled benchmark workloads holding model, tool arguments, transport, data, tool-call counts, and authentication constraints constant across comparisons.
+3. Measure throughput/RPS, successful completions/s, concurrency, p50/p95/p99, queue wait, initialization overhead, TTFB, **TTFC** (time to first content), time to last content, stream gaps, and cancellation/error rates.
+4. Use `spring.ai.chat.client`, `gen_ai.client.operation`, and `spring.ai.tool` observations, Spring Boot Actuator metrics, and custom Micrometer meters where MCP-specific metrics are missing.
+5. Identify which parts remain **blocking** when using Spring AI `ToolCallbackProvider` even if the MCP Client has `type=ASYNC`.
+6. Write sample Spring MVC/WebFlux endpoints alongside Reactor instrumentation that handles **cold `Flux`, subscription, cancellation, and completion**.
+7. Separate model token streaming, MCP SSE transport, server notifications, and HTTP host response streaming.
+8. Design **open-loop and closed-loop** load tests while avoiding coordinated omission, warm-up bias, caching bias, token/rate-limit bias, and timing errors on unclosed streams.
+9. Analyze thread pools, event loops, Reactor schedulers, connection pools, HTTP/2, DB pools, GC, CPU, memory, sockets, and egress.
+10. Build a CI/staging performance gate with ramp, spike, soak, failure-injection, and multi-tenant fairness scenarios plus an acceptance criteria matrix.
 
-## 1. Tình huống: SYNC có thật sự chậm hơn ASYNC hoặc streaming?
+## 1. Scenario: Is SYNC Really Slower Than ASYNC or Streaming?
 
-Ứng dụng `support-assistant` có các kết nối MCP:
+The `support-assistant` app has these MCP connections:
 
-- `orders`: `get_order_status(orderId)`; gọi DB/API; độ trễ giả lập 100–800 ms.
-- `catalog`: `search_products(query)`; có thể trả JSON lớn.
-- `policy`: `get_policy(topic)`; đọc tài nguyên/cache.
+- `orders`: `get_order_status(orderId)`; calls DB/API; simulated latency 100–800 ms.
+- `catalog`: `search_products(query)`; may return large JSON payloads.
+- `policy`: `get_policy(topic)`; reads resources/cache.
 
-Host dùng Spring AI `ChatClient` để trả lời: “Đơn DH-42 đang ở trạng thái nào, có thể đổi trả không?” Một lượt chat có thể gồm:
+The Host uses Spring AI `ChatClient` to answer: “What is the status of order DH-42, and can it be returned?” One chat turn may execute:
 
 ```text
-HTTP request của người dùng
+User HTTP request
   → ChatClient / advisor
-  → ChatModel (vòng 1, đề nghị tools)
-  → MCP tools/list (khi cần resolve catalog)
+  → ChatModel (round 1, proposes tools)
+  → MCP tools/list (when catalog resolution is needed)
   → MCP tools/call get_order_status
   → MCP tools/call get_policy
-  → ChatModel (vòng 2, tổng hợp)
-  → HTTP response cho người dùng
+  → ChatModel (round 2, synthesis)
+  → HTTP response to user
 ```
 
-Đội vận hành có ba ý tưởng:
+The operations team proposes three ideas:
 
-1. Dùng **SYNC** vì code đơn giản.
-2. Dùng **ASYNC** vì cần đồng thời nhiều tool calls.
-3. Dùng **streaming** để người dùng thấy câu trả lời sớm.
+1. Use **SYNC** because the code is simpler.
+2. Use **ASYNC** to run multiple tool calls concurrently.
+3. Use **streaming** so users see answers sooner.
 
-Câu hỏi đúng không phải “cái nào nhanh hơn?” mà là:
+The right question is not “which one is faster?” but:
 
-> “Ở cùng lượng người dùng đến, cùng workload và giới hạn tài nguyên, phương án nào giữ **tỷ lệ hoàn tất đúng**, **độ trễ đuôi**, **thời gian người dùng bắt đầu thấy nội dung**, **chi phí** và **độ ổn định** trong SLO?”
+> “Under the same user arrival rate, identical workload, and resource limits, which option keeps **verified completion rate**, **tail latency**, **time to first useful content**, **cost**, and **stability** inside SLOs?”
 
-**Không có benchmark thực nghiệm nào được ngầm khẳng định trong bài.** Mọi số cấu hình/độ trễ ở đây chỉ là fixture hoặc kế hoạch đo, không phải kết quả đo từ môi trường người học.
+**No empirical benchmark results are implied anywhere in this lesson.** Every latency or configuration number shown here is a fixture or test plan, not a measurement from a live learner environment.
 
-## 2. Ba trục độc lập phải tách trước khi đo
+## 2. Three Independent Axes to Separate Before Measuring
 
-| Trục | Lựa chọn | Nó quyết định gì? | Không tự quyết định |
+| Axis | Choices | What It Governs | What It Does Not Automatically Govern |
 |---|---|---|---|
-| **MCP Client API** | `spring.ai.mcp.client.type=SYNC` / `ASYNC` | Client/handlers dùng API đồng bộ hay reactive | ChatClient tool callbacks có non-blocking end-to-end không |
-| **MCP Server API** | `spring.ai.mcp.server.type=SYNC` / `ASYNC` | Cách server đăng ký và thực thi handlers | Client tự động chọn async; DB JDBC biến thành non-blocking |
-| **ChatClient response** | `.call().content()` / `.stream().content()` | Host nhận câu trả lời đầy đủ hay một `Flux` các phần nội dung | MCP tool result trở thành token streaming; tất cả tool code không còn blocking |
-| **MCP transport** | stdio / SSE legacy / Streamable HTTP / modern HTTP | Kênh/framing/kết nối gửi JSON-RPC | Tác dụng phụ và idempotency của tool |
-| **Host web stack** | Spring MVC / WebFlux | Servlet threads hay reactive event loops cho HTTP | Code MCP adapter/DB bên trong tự động không blocking |
+| **MCP Client API** | `spring.ai.mcp.client.type=SYNC` / `ASYNC` | Whether client/handlers expose sync or reactive APIs | Whether `ChatClient` tool callbacks are non-blocking end-to-end |
+| **MCP Server API** | `spring.ai.mcp.server.type=SYNC` / `ASYNC` | How the server registers and invokes handlers | Client async choice; turning blocking JDBC into non-blocking I/O |
+| **`ChatClient` response** | `.call().content()` / `.stream().content()` | Whether Host receives a complete answer or a `Flux` of chunks | Streaming MCP tool results as tokens; making all tool code non-blocking |
+| **MCP transport** | stdio / legacy SSE / Streamable HTTP / modern HTTP | Channel, framing, and connection model for JSON-RPC | Tool side effects and idempotency |
+| **Host web stack** | Spring MVC / WebFlux | Servlet worker threads vs. reactive event loops for HTTP | Making internal MCP adapters or DB calls non-blocking |
 
-**Điểm đặc thù Spring AI 2.1:** MCP Client Starter hỗ trợ SYNC/ASYNC nhưng **`ToolCallbackProvider` và `ToolCallback` vẫn dùng hợp đồng blocking** khi giải quyết/call tools, kể cả modern ASYNC client. Trong WebFlux, resolve/call từ event-loop không được bảo đảm an toàn và có thể ném `IllegalStateException`; phải bố trí trên scheduler phù hợp. Do đó không chỉ thay `type: SYNC` thành `ASYNC` rồi gọi kết quả này là benchmark “reactive end-to-end”.
+**Spring AI 2.1 detail:** The MCP Client Starter supports SYNC and ASYNC, yet **`ToolCallbackProvider` and `ToolCallback` still use a blocking contract** when resolving and invoking tools—even with a modern ASYNC client. In WebFlux, resolving or calling tools on an event-loop thread is unsafe and may throw `IllegalStateException`; offload onto an appropriate scheduler. Never flip `type: SYNC` to `ASYNC` alone and call the run a “fully reactive end-to-end benchmark.”
 
-### 2.1. Tách hai nhóm thí nghiệm
+### 2.1. Split Into Two Experiment Groups
 
-**Nhóm A — MCP SDK trực tiếp:** so `McpSyncClient` với `McpAsyncClient`, kiểm concurrency/transport và xử lý IO không qua model.
+**Group A — Direct MCP SDK:** compare `McpSyncClient` vs. `McpAsyncClient` to test concurrency, transport, and I/O without a model in the loop.
 
-**Nhóm B — Spring AI end-to-end:** so `ChatClient.call()` với `ChatClient.stream()` trên cùng tools/model. Khi đổi loại MCP Client, phải xem có còn blocking adapter hay không. Một phép thử “ASYNC MCP” mà vẫn gọi `ToolCallback.call()` có thể chỉ đo **blocking bridge**.
+**Group B — Spring AI end-to-end:** compare `ChatClient.call()` vs. `ChatClient.stream()` over the same tools and model. When changing MCP Client types, check whether a blocking adapter still sits in between. An “ASYNC MCP” test calling `ToolCallback.call()` may simply be measuring a **blocking bridge**.
 
-Muốn đánh giá ứng dụng dùng ChatClient, **cả hai nhóm đều cần thiết**: A cô lập khả năng MCP transport; B phản ánh trải nghiệm thật.
+To evaluate a `ChatClient` app properly, **both groups are needed**: Group A isolates MCP transport capacity; Group B captures real user-facing behavior.
 
-## 3. Sơ đồ đo thời gian qua từng lớp
+## 3. Timing Diagram Across Layers
 
 ```mermaid
 sequenceDiagram
@@ -102,75 +102,75 @@ sequenceDiagram
     H-->>L: T3 completed response / stream end
 ```
 
-Không đặt `T1=T2` theo mặc định. Với streaming, server có thể gửi HTTP headers hoặc SSE heartbeat sớm, trong khi **nội dung đầu tiên có ích** chỉ đến sau tool calls.
+Never assume `T1=T2`. In streaming, the server may emit HTTP headers or an SSE heartbeat early while the **first useful content** arrives only after tool calls finish.
 
-### 3.1. Bốn đường đo quan trọng
+### 3.1. Four Key Measurement Paths
 
-1. **End-to-end latency:** từ khi client gửi request đến khi nhận hết nội dung và trạng thái hoàn tất; tính cả hàng đợi/network nếu test từ ngoài host.
-2. **Tool-only latency:** từ lúc host thực sự dispatch `tools/call` đến khi kết quả tool hợp lệ xuất hiện, không tự cộng thời gian model suy nghĩ.
-3. **Model latency:** từ lúc gửi model request đến khi model round hoàn tất; với streaming cần tách first output và last output.
-4. **User-perceived latency:** từ thao tác người dùng đến nội dung đầu tiên có ích, rồi đến câu trả lời cuối; với chatbot đây là một thước đo khác throughput.
+1. **End-to-end latency:** from when the client sends the request until full content and terminal status arrive; includes queuing and network when tested externally.
+2. **Tool-only latency:** from when the Host dispatches `tools/call` until a valid tool result returns, excluding model thinking time.
+3. **Model latency:** from sending the model request until the model round completes; for streaming, separate first output from last output.
+4. **User-perceived latency:** from user submission to first useful content, and then to final answer; for chatbots this differs from raw throughput.
 
-Nếu chỉ đo `MCP Server handler execution time`, có thể bỏ mất queue, TLS, tool discovery, streaming backpressure và thêm một model round.
+Measuring only `MCP Server handler execution time` misses queues, TLS, tool discovery, streaming backpressure, and extra model rounds.
 
-## 4. Định nghĩa metric và đơn vị trước khi chạy tải
+## 4. Define Metrics and Units Before Generating Load
 
-| Chỉ số | Định nghĩa vận hành | Đơn vị | Lưu ý |
+| Metric | Operational Definition | Unit | Note |
 |---|---|---|---|
-| `attempted_rps` | Số requests load generator **đã cố gửi** / giây | req/s | Không thay successful RPS |
-| `completed_rps` | Số responses **hoàn tất hợp lệ** / giây | req/s | Timeout/cancel không tính success |
-| `tool_calls_s` | Số logical MCP tool calls / giây | calls/s | Không bằng user request/s nếu một câu hỏi gọi nhiều tools |
-| `remote_attempts_s` | Số attempts qua transport / giây | attempts/s | Retry có thể tăng giá trị |
-| `in_flight` | Requests đang mở tại một thời điểm | count | Đo phía host, MCP Server và load generator |
-| `p50/p95/p99 latency` | Phân vị của latency của đúng tập samples | ms | Báo rõ có tính errors/timeouts không |
-| `TTFB` | Time to first HTTP byte/header theo định nghĩa client | ms | Headers/SSE heartbeat chưa chắc là content |
-| `TTFC` | Time to first **meaningful content** trong streamed answer | ms | Bỏ heartbeat, empty chunk và metadata |
-| `TTLC` | Time to last content/chunk của stream | ms | Chưa đồng nghĩa stream được đóng sạch |
-| `stream_duration` | Thời gian từ subscribe/request đến terminal event | ms | Cancel và error phải phân loại |
-| `inter_chunk_gap` | Khoảng cách giữa hai content chunks liên tiếp | ms | p99 gaps phản ánh “đứng hình” UX |
-| `tokens_out_s` | Token output từ model theo số token xác thực của provider | tokens/s | Không dùng số SSE chunks thay token |
-| `success_rate` | Good requests / total offered requests | % | Định nghĩa “good” theo contract, không chỉ HTTP 200 |
-| `cancel_rate` | Streams bị hủy theo bên/client/server | % | Không tự coi là thành công |
-| `queue_wait` | Thời gian chờ worker/scheduler/connection/DB pool | ms | Cần instrument cụ thể |
-| `bytes_out_s` | Bytes nội dung/transport qua mạng | B/s | Bao gồm overhead SSE/JSON khi so transport |
-| `cost_per_success` | Chi phí model/infra / successful verified request | tiền/request | Nếu có số liệu nguồn, không tự suy |
+| `attempted_rps` | Requests the load generator **attempted** per second | req/s | Does not substitute for successful RPS |
+| `completed_rps` | Responses **validly completed** per second | req/s | Timeouts/cancellations do not count as success |
+| `tool_calls_s` | Logical MCP tool calls per second | calls/s | Differs from user req/s when one question invokes multiple tools |
+| `remote_attempts_s` | Transport-level attempts per second | attempts/s | Retries inflate this count |
+| `in_flight` | Concurrent open requests at an instant | count | Track on Host, MCP Server, and load generator |
+| `p50/p95/p99 latency` | Latency percentiles over a defined sample set | ms | State explicitly whether errors/timeouts are included |
+| `TTFB` | Time to first HTTP byte/header per client definition | ms | Headers or SSE heartbeats are not necessarily content |
+| `TTFC` | Time to first **meaningful content** in a streamed answer | ms | Excludes heartbeats, empty chunks, and metadata |
+| `TTLC` | Time to last content/chunk of the stream | ms | Does not automatically mean the stream closed cleanly |
+| `stream_duration` | Elapsed time from subscribe/request to terminal event | ms | Classify cancellations and errors separately |
+| `inter_chunk_gap` | Delay between two consecutive content chunks | ms | p99 gaps capture UX “stalls” |
+| `tokens_out_s` | Output tokens/sec using provider-verified token counts | tokens/s | Never treat SSE chunk counts as tokens |
+| `success_rate` | Good requests / total offered requests | % | Define “good” by contract, not HTTP 200 alone |
+| `cancel_rate` | Streams cancelled by client or server | % | Never treat as success |
+| `queue_wait` | Time waiting on worker, scheduler, connection, or DB pool | ms | Requires targeted instrumentation |
+| `bytes_out_s` | Payload/transport bytes over the network | B/s | Include SSE/JSON framing overhead when comparing transports |
+| `cost_per_success` | Model/infra cost per verified successful request | currency/req | Only when real billing figures exist; never guess |
 
-### 4.1. Phân vị phải có tập mẫu và cửa sổ
+### 4.1. Percentiles Require Sample Counts and Windows
 
-`p95=1200ms` chỉ có nghĩa nếu người đọc biết:
+`p95=1200ms` is meaningful only when readers know:
 
-- Workload là gì; bao nhiêu concurrent clients và arrival rate?
-- Số mẫu, thời gian đo, warm-up?
-- `p95` tính end-to-end hay tool-only, chỉ successes hay cả timeouts?
-- Lấy trên **mọi requests thực nhận**, hay chỉ requests kết thúc?
-- Histograms có bucket phù hợp không? Percentile được tính per pod hay đã gộp?
+- What was the workload, concurrency, and arrival rate?
+- Sample size, test duration, and warm-up period?
+- Is `p95` end-to-end or tool-only, successes-only or including timeouts?
+- Measured over **all offered requests** or only completed ones?
+- Do histograms use suitable buckets? Are percentiles aggregated across pods properly?
 
-Không lấy average latency thay cho p95/p99, vì hàng đợi thường làm **đuôi độ trễ** tăng mạnh trước khi trung bình trở nên đáng lo.
+Never substitute mean latency for p95/p99, since queuing causes **tail latency** to spike long before averages look alarming.
 
-## 5. TTFB khác TTFC, TTFT và time to last response
+## 5. TTFB Differs from TTFC, TTFT, and Time to Last Response
 
-Các từ “first token” và “first byte” dễ bị trộn:
+“First token” and “first byte” are frequently conflated:
 
 ```text
-T0 — Load generator gửi request
-T1 — HTTP headers / byte đầu tiên
-T2 — SSE event đầu tiên (có thể chỉ keepalive)
-T3 — ChatModel trả delta có nội dung hiển thị đầu tiên
-T4 — User nhận đoạn nội dung ý nghĩa đầu tiên (TTFC)
-T5 — ChatModel kết thúc / final content
-T6 — HTTP response/SSE stream hoàn tất đúng cách
+T0 — Load generator sends request
+T1 — HTTP headers / first byte
+T2 — First SSE event (possibly just keepalive)
+T3 — ChatModel emits first visible content delta
+T4 — User receives first meaningful content segment (TTFC)
+T5 — ChatModel finishes / final content
+T6 — HTTP response / SSE stream closes cleanly
 ```
 
-- **TTFB** thường được load tool đo đến phản hồi HTTP sớm nhất; SSE handshake có thể làm nó rất thấp dù model chưa trả chữ nào.
-- **TTFT** (time to first token) cần định nghĩa token **từ model provider**, thường nên đo tại model boundary; một chunk không nhất thiết là một token.
-- **TTFC** là time to first content người dùng thực nhận (không tính header, heartbeat, “đang suy nghĩ...” không phải dữ liệu trả lời).
-- **Time to last content** đo nội dung cuối; **stream complete time** đo terminal signal/HTTP kết thúc; hai giá trị có thể khác nhau.
+- **TTFB** is measured by load tools at the earliest HTTP bytes; an SSE handshake makes it tiny before the model generates a single word.
+- **TTFT** (time to first token) refers to tokens **from the model provider**, ideally measured at the model boundary; one streamed chunk does not equal one token.
+- **TTFC** measures time to first useful user-visible content (excluding headers, heartbeats, or placeholder “thinking...” banners that carry no answer data).
+- **Time to last content** marks the final content chunk; **stream complete time** marks the terminal signal/HTTP close; the two can differ.
 
-Đối với model đang gọi tool trước khi viết câu trả lời, TTFC có thể **bằng hoặc cao hơn** latency tool-call + model round tiếp theo. Vì vậy streaming không bảo đảm TTFC giảm so với non-streaming trong một luồng chỉ cần dữ liệu từ tool.
+When a model must invoke tools before writing its answer, TTFC can be **equal to or greater than** tool-call latency plus the next model round. Streaming therefore does not guarantee lower TTFC than non-streaming in tool-dependent turns.
 
-### 5.1. Cách tính stream quality
+### 5.1. Measuring Stream Quality
 
-Nên ghi ít nhất:
+Capture at least:
 
 ```text
 streamStarted
@@ -183,91 +183,91 @@ bytes/chunks/count
 maxGapBetweenContentChunks
 ```
 
-Nếu response có 50 heartbeats nhưng không có nội dung rồi timeout, test phải báo **failure/no first content**, không coi là thành công “TTFB=10ms”.
+If a response emits 50 heartbeats with zero content and then times out, the test must record **failure / no first content** rather than reporting a “successful TTFB=10ms.”
 
-## 6. Throughput, concurrency và Little’s Law
+## 6. Throughput, Concurrency, and Little’s Law
 
-Trong trạng thái tương đối ổn định, Little’s Law:
+In steady state, Little’s Law states:
 
 ```text
 L = λ × W
 
-L = số yêu cầu trung bình đang trong hệ thống
-λ = throughput hoàn tất trung bình (requests/s)
-W = thời gian trung bình mỗi yêu cầu ở trong hệ thống (s)
+L = average number of requests in the system
+λ = average completion throughput (requests/s)
+W = average time each request spends in the system (s)
 ```
 
-**Ví dụ giả lập**, nếu throughput hoàn tất = 40 req/s và thời gian trung bình = 0,5 s, `L ≈ 20` requests in-flight. Nếu đến 80 req/s trong khi capacity hoàn tất giữ ở 40 req/s, hàng đợi sẽ tăng hoặc hệ thống bắt đầu từ chối/timeout; không thể dùng công thức steady-state như thể backlog tăng mãi mà không có hậu quả.
+**Hypothetical example:** if completion throughput is 40 req/s and average time is 0.5 s, `L ≈ 20` in-flight requests. If 80 req/s arrive while completion capacity remains capped at 40 req/s, queues grow until the system rejects or times out requests; steady-state formulas do not hold while backlogs grow unboundedly.
 
-Đối với streaming dài, `W` có thể bao gồm nhiều giây mở kết nối; vì vậy `in_flight streams` cao **không** đồng nghĩa CPU cao. Ngược lại, một server ít active streams vẫn có thể nghẽn model provider hoặc một connection pool.
+For long-lived streams, `W` can span many seconds of open connections, so high `in_flight` streams **does not** automatically mean high CPU. Conversely, a server with few active streams can still bottleneck on the model provider or a connection pool.
 
-### 6.1. Goodput quan trọng hơn raw RPS
+### 6.1. Goodput Matters More Than Raw RPS
 
-`goodput` = số requests **hoàn tất đúng nghiệp vụ** / giây dưới giới hạn SLO. Một hệ thống có RPS cao nhưng 30% HTTP 429, 10% timeouts hoặc trả thiếu dữ liệu không đạt yêu cầu. Cần đo:
+`goodput` = **validly completed business requests** per second within SLOs. High raw RPS with 30% HTTP 429s, 10% timeouts, or truncated answers fails user expectations. Measure:
 
-- Successful verified responses.
-- Errors theo lớp `401/403/429/5xx/MCP isError/schema`.
-- Requests bị drop hoặc client hủy.
-- Requests hoàn tất **trong SLO**.
-- Các lệnh ghi có side effects được xác minh an toàn.
+- Verified successful responses.
+- Errors broken down by `401/403/429/5xx/MCP isError/schema`.
+- Dropped or client-cancelled requests.
+- Requests finishing **within SLO**.
+- Write operations whose side effects are verified safe.
 
-## 7. Phương pháp load: closed-loop và open-loop
+## 7. Load Methodologies: Closed-Loop vs. Open-Loop
 
-| Loại | Cách sinh request | Dùng để |
+| Type | How Requests Are Generated | Best Used For |
 |---|---|---|
-| **Closed-loop** | Một virtual user gửi request mới **sau khi** request trước hoàn tất | Benchmark concurrency, saturation và tài nguyên |
-| **Open-loop** | Gửi theo arrival schedule độc lập với completion (ví dụ 5→20→50 RPS) | Đo khả năng giữ SLO khi nhu cầu thị trường cố định |
-| **Step/ramp** | Tăng arrival rate hoặc số VUs theo các mức | Tìm knee/breakpoint |
-| **Spike** | Tăng đột ngột rồi giảm | Kiểm queue/backpressure/recovery |
-| **Soak** | Giữ tải lâu với cùng workload | Tìm memory/thread/socket leak |
-| **Failure-injection** | Thêm latency, 429/503, drop SSE giữa tải | Đo resilience + badput |
+| **Closed-loop** | A virtual user sends the next request **after** the previous one finishes | Benchmarking concurrency, saturation, and resource limits |
+| **Open-loop** | Sends on an arrival schedule independent of completion (e.g., 5→20→50 RPS) | Testing SLO compliance under fixed market demand |
+| **Step/ramp** | Steps arrival rate or VUs up in stages | Finding knees and breakpoints |
+| **Spike** | Sudden surge followed by drop | Testing queues, backpressure, and recovery |
+| **Soak** | Sustained load with steady workload | Catching memory, thread, and socket leaks |
+| **Failure-injection** | Injects latency, 429/503, SSE drops under load | Measuring resilience and badput |
 
-**Coordinated omission:** Nếu load generator đợi request chậm hoàn tất mới gửi request tiếp theo, nó có thể **giảm nhu cầu đúng lúc hệ thống nghẽn**, làm phân vị trông tốt giả. Vì thế khi kiểm SLO tại offered load cố định, dùng **open-loop arrival rate** hoặc công cụ có cơ chế hiệu chỉnh; thống kê cả scheduled-but-not-started/queued/dropped requests.
+**Coordinated omission:** If a load generator waits for slow requests to finish before sending the next one, it **throttles demand right when the system slows down**, making percentiles look artificially healthy. When testing SLOs at fixed offered load, use **open-loop arrival rates** or a tool that corrects for coordinated omission, and report scheduled-but-unstarted, queued, and dropped requests.
 
-### 7.1. Sắp xếp thí nghiệm công bằng
+### 7.1. Setting Up Fair Experiments
 
-- Cùng prompt/tool arguments, dữ liệu, số MCP tools có thể nhìn thấy.
-- Cùng model thật hoặc fake model deterministic cho các mode.
-- Cùng số replicas, CPU/memory limits, DB/pool settings và transport.
-- Cùng warm-up, collection window và scheduler/resource quota.
-- Đổi **một biến mỗi lần**: sync vs async client, sync vs async server, ChatClient call vs stream.
-- Chạy lại nhiều lần, báo spread/interval thay vì một giá trị độc nhất.
-- Không so “ASYNC với cache nóng” với “SYNC với cache lạnh”.
+- Identical prompts, tool arguments, data, and visible MCP tools.
+- Identical real model or deterministic fake model across modes.
+- Identical replica counts, CPU/memory limits, DB/pool settings, and transports.
+- Identical warm-up, measurement windows, and scheduler/resource quotas.
+- Vary **one axis at a time**: sync vs. async client, sync vs. async server, `ChatClient` call vs. stream.
+- Repeat runs multiple times and report spread/intervals rather than a single cherry-picked number.
+- Never compare “warm-cache ASYNC” against “cold-cache SYNC.”
 
-## 8. Kịch bản workload phải đại diện luồng MCP thật
+## 8. Workloads Must Represent Real MCP Flows
 
-Nên định nghĩa workload fixtures trước khi đo:
+Define workload fixtures before measuring:
 
-| ID | Tác vụ | MCP behavior | Mục tiêu |
+| ID | Task | MCP Behavior | Target Signal |
 |---|---|---|---|
-| W0 | `ping`/no-op | 0 tool, 1 response | Baseline host/model overhead |
-| W1 | `get_order_status` | 1 tool, JSON nhỏ, IO 50ms fixture | So queue, overhead call |
-| W2 | `get_policy` | 1 tool, CPU parsing nhỏ | So CPU serialization |
-| W3 | Hai tools đọc độc lập | 2 calls trong cùng lượt model | Kiểm parallel vs sequential |
-| W4 | `search_products` | JSON lớn, 100KB–1MB fixture | Network/serialization/memory |
-| W5 | Tool chậm | 1 call, IO 1–3s fixture | Tail latency và fairness |
-| W6 | `get_order_status` rồi model round 2 | 1 tool + 2 model rounds | E2E ChatClient latency |
-| W7 | Streaming nhiều chunks | Flux content 50–200 chunks | TTFC, gaps, cancel |
+| W0 | `ping`/no-op | 0 tools, 1 response | Baseline host/model overhead |
+| W1 | `get_order_status` | 1 tool, small JSON, 50ms IO fixture | Queuing and per-call overhead |
+| W2 | `get_policy` | 1 tool, light CPU parsing | CPU serialization overhead |
+| W3 | Two independent read tools | 2 calls in one model turn | Parallel vs. sequential execution |
+| W4 | `search_products` | Large JSON, 100KB–1MB fixture | Network, serialization, and memory |
+| W5 | Slow tool | 1 call, 1–3s IO fixture | Tail latency and fairness |
+| W6 | `get_order_status` then model round 2 | 1 tool + 2 model rounds | End-to-end `ChatClient` latency |
+| W7 | Multi-chunk streaming | `Flux` content, 50–200 chunks | TTFC, gaps, cancellations |
 | W8 | Long-lived listen | MCP catalog/listen stream | Socket/connection occupancy |
-| W9 | Tool thất bại | Tỷ lệ 429/503/timeouts cố định | Error budget/retry overhead |
-| W10 | Multi-tenant | Nhiều actor scopes, per-request listing | Isolation và caching fairness |
+| W9 | Failing tool | Fixed rate of 429/503/timeouts | Error budget and retry overhead |
+| W10 | Multi-tenant | Multiple actor scopes, per-request listing | Isolation and caching fairness |
 
-Tất cả kích thước/độ trễ là **dữ liệu giả lập để tạo workload**, không phải kết quả benchmark hay SLO mặc định.
+All sizes and latencies above are **synthetic workload fixtures**, not benchmark results or default SLOs.
 
-### 8.1. Cần cả service-only và E2E
+### 8.1. Both Service-Only and E2E Benchmarks Are Needed
 
-**Service-only benchmark** trả JSON deterministic từ MCP Server, không gọi LLM thật. Nó giúp biết bottleneck ở transport/DB.
+**Service-only benchmarks** return deterministic JSON from the MCP Server without calling a live LLM, isolating transport and DB bottlenecks.
 
-**E2E benchmark** đi qua `ChatClient` với model và prompt. Một model thật có nondeterminism, shared rate limits và token cost; nếu không điều khiển được, dùng scripted ChatModel cho benchmark nội bộ và đo riêng model provider dưới tải được phép.
+**E2E benchmarks** run through `ChatClient` with a model and prompts. Live models introduce non-determinism, shared rate limits, and token costs; use a scripted `ChatModel` for repeatable internal benchmarks and test real providers separately under authorized load budgets.
 
-Không trộn results của hai nhóm vào cùng một bảng kết luận “ASYNC tăng x%” nếu workloads khác nhau.
+Never combine results from both groups into one claim like “ASYNC is X% faster” when the underlying workloads differ.
 
-## 9. Khóa điều kiện môi trường và ma trận chạy
+## 9. Pinning Environment Conditions and Run Manifests
 
-Một run record cần có:
+Every benchmark run should record a manifest:
 
 ```yaml
-# Ví dụ metadata do nhóm benchmark tự ghi, KHÔNG phải file Spring AI.
+# Example benchmark metadata tracked by the test team, NOT a Spring AI file.
 runId: bench-2026-11-28-a
 environment: staging
 springAiBom: "<pinned-version>"
@@ -292,42 +292,42 @@ steadySeconds: 180
 authScope: "tenant-read"
 ```
 
-Bản ghi là **mẫu kế hoạch**, không chứng minh run đã diễn ra.
+This record is a **planning template**, not proof that a run took place.
 
-### 9.1. Những biến thường làm benchmark mất tính so sánh
+### 9.1. Variables That Commonly Invalidate Comparisons
 
-- Host A dùng JDK 17, B dùng JDK 21/virtual threads.
-- Một server chạy trên máy phát tải, server khác chạy xa một region.
-- HTTP/1.1 keep-alive khác HTTP/2 multiplexing, DNS/TLS handshake khác.
-- MCP legacy dùng một session, modern dùng `PER_REQUEST` và re-list tools mỗi request.
-- DB/cache có lượng dữ liệu hoặc hit ratio khác.
-- Model thật đổi routing/config/context window/billing quota.
-- Load generator thiếu CPU, tự gây queue và báo sai hệ thống là chậm.
-- Probe/tracing bật verbose/100% sampling cho một mode, tắt cho mode khác.
+- Host A runs JDK 17 while B runs JDK 21 with virtual threads.
+- One server runs local to the load generator while another sits across a region.
+- HTTP/1.1 keep-alive vs. HTTP/2 multiplexing, or differing DNS/TLS handshakes.
+- Legacy MCP uses one session while modern uses `PER_REQUEST` and re-lists tools every request.
+- DBs or caches hold different data volumes or hit ratios.
+- A live model changes routing, config, context window, or quota limits.
+- The load generator is CPU-starved, creating client-side queuing that makes the server look slow.
+- Verbose tracing/100% sampling enabled in one mode and disabled in the other.
 
-## 10. Ma trận benchmark cân bằng: SYNC / ASYNC / streaming
+## 10. Balanced Benchmark Matrix: SYNC / ASYNC / Streaming
 
-| Run | MCP Client | MCP Server | Host API | Workload | Đang đo chính |
+| Run | MCP Client | MCP Server | Host API | Workload | Primary Focus |
 |---|---|---|---|---|---|
-| A1 | SYNC | SYNC | direct MCP SDK | W1 | Baseline blocking |
-| A2 | ASYNC | SYNC | direct MCP SDK | W1 | Khả năng chịu nhiều in-flight IO |
-| A3 | SYNC | ASYNC | direct MCP SDK | W1 | Server scheduling/DB |
-| A4 | ASYNC | ASYNC | direct MCP SDK | W1/W3 | Non-blocking phần SDK |
-| B1 | SYNC | SYNC | `ChatClient.call()` | W6 | E2E blocking |
-| B2 | ASYNC | ASYNC | `ChatClient.call()` | W6 | ASYNC qua ToolCallback blocking bridge |
-| B3 | SYNC | SYNC | `ChatClient.stream()` | W6/W7 | TTFB/TTFC/gaps |
-| B4 | ASYNC | ASYNC | `ChatClient.stream()` | W6/W7 | Stream + async SDK, vẫn có blocking boundary |
-| C1 | same type | same type | HTTP SSE transport vs JSON | W1/W8 | Chi phí transport, không phải model streaming |
+| A1 | SYNC | SYNC | direct MCP SDK | W1 | Blocking baseline |
+| A2 | ASYNC | SYNC | direct MCP SDK | W1 | Handling high in-flight I/O |
+| A3 | SYNC | ASYNC | direct MCP SDK | W1 | Server scheduling / DB |
+| A4 | ASYNC | ASYNC | direct MCP SDK | W1/W3 | Non-blocking SDK path |
+| B1 | SYNC | SYNC | `ChatClient.call()` | W6 | End-to-end blocking |
+| B2 | ASYNC | ASYNC | `ChatClient.call()` | W6 | ASYNC through blocking `ToolCallback` bridge |
+| B3 | SYNC | SYNC | `ChatClient.stream()` | W6/W7 | TTFB / TTFC / gaps |
+| B4 | ASYNC | ASYNC | `ChatClient.stream()` | W6/W7 | Stream + async SDK with blocking boundary |
+| C1 | same type | same type | HTTP SSE transport vs. JSON | W1/W8 | Transport overhead, not model streaming |
 
-Không ép tất cả tổ hợp vào một Spring Boot application: Spring AI MCP Client starter **không hỗ trợ trộn SYNC và ASYNC clients trong cùng cấu hình**. Chạy qua các deployments/config profiles tương đương. Với server, SYNC/ASYNC registrations cũng phải đúng loại handler; một server ASYNC không tự đăng ký các annotated sync methods.
+Do not try to force all combinations into one Spring Boot app: the Spring AI MCP Client starter **does not support mixing SYNC and ASYNC clients in the same configuration**. Run equivalent deployments or config profiles. On the server side, SYNC/ASYNC registrations must match handler types too; an ASYNC server does not auto-register sync-annotated methods.
 
-### 10.1. Một phương án tốt hơn sáu benchmark “lẫn trục”
+### 10.1. One Clean Comparison Plan Beats Six Mixed Runs
 
-Đầu tiên chọn *protocol/transport cố định*, ví dụ legacy Streamable HTTP, chỉ đổi `client.type`. Sau đó chọn một host cố định, chỉ đổi `server.type`. Cuối cùng chọn cùng client/server tốt nhất trong từng thử nghiệm, so `call()` và `stream()`. Như vậy kết luận dựa trên từng biến, không nhập nhằng năng lực của transport với UI streaming.
+First fix the *protocol and transport*, e.g., legacy Streamable HTTP, and vary only `client.type`. Next fix the host and vary only `server.type`. Finally, take the strongest client/server pairing from each test and compare `call()` vs. `stream()`. This keeps conclusions tied to single variables instead of conflating transport behavior with UI streaming.
 
-## 11. Cấu hình Spring AI MCP Client được đo
+## 11. Spring AI MCP Client Configurations Under Test
 
-Ví dụ **client SYNC, legacy Streamable HTTP**:
+Example **SYNC client, legacy Streamable HTTP**:
 
 ```yaml
 spring:
@@ -346,17 +346,17 @@ spring:
               endpoint: /mcp
 ```
 
-Đổi `type: ASYNC` ở deployment thứ hai, giữ nguyên các biến khác. Cả hai nên dùng Spring AI MCP Client starter tương ứng (JDK HTTP hoặc WebFlux transport), nhưng **không tự đổi starter khi chỉ benchmark client type**.
+Switch `type: ASYNC` in the second deployment while holding everything else constant. Both should use the matching Spring AI MCP Client starter (JDK HTTP or WebFlux transport), and **never swap starters unintentionally while benchmarking only `client.type`**.
 
-Theo tài liệu Spring AI 2.1:
+Per Spring AI 2.1 documentation:
 
-- `spring.ai.mcp.client.type=SYNC` là default; không trộn cả hai types trong cùng starter.
-- `request-timeout` mặc định **20s**, đo một MCP exchange, không phải total chat deadline.
-- `spring-ai-starter-mcp-client-webflux` khuyến nghị cho WebFlux HTTP transport với legacy SSE/Streamable HTTP; chọn starter là biến kiểm thử riêng.
-- `ToolCallbackProvider` không tự được gắn vào mọi `ChatClient`.
-- Auto-configured legacy `McpSyncClient`/`McpAsyncClient` có vòng đời application-scoped, thường dùng chung giữa requests.
+- `spring.ai.mcp.client.type=SYNC` is the default; never mix both types in the same starter.
+- `request-timeout` defaults to **20s** and governs a single MCP exchange, not the total chat deadline.
+- `spring-ai-starter-mcp-client-webflux` is recommended for WebFlux HTTP transport with legacy SSE/Streamable HTTP; treat starter choice as its own benchmark variable.
+- `ToolCallbackProvider` is not automatically attached to every `ChatClient`.
+- Auto-configured legacy `McpSyncClient`/`McpAsyncClient` instances are application-scoped and typically shared across requests.
 
-### 11.1. Modern cần một thí nghiệm khác
+### 11.1. Modern Requires a Separate Experiment
 
 ```yaml
 spring:
@@ -377,13 +377,13 @@ spring:
               client-scope: PER_REQUEST
 ```
 
-Modern `2026-07-28` stateless không có `initialize`. `PER_REQUEST` tạo client khi resolve tools; default client scope là PER_REQUEST trong Spring AI 2.1. Benchmark **cold/warm tool listing**, cache `ttlMs`/`cacheScope`, `SHARED` cho service identity và `CUSTOM` theo actor như **những cấu hình khác nhau**, không coi chúng giống legacy.
+Modern `2026-07-28` is stateless with no `initialize`. `PER_REQUEST` builds a client when resolving tools; `PER_REQUEST` is the default client scope in Spring AI 2.1. Benchmark **cold/warm tool listing**, `ttlMs`/`cacheScope`, `SHARED` for service identities, and `CUSTOM` per actor as **separate configurations**, never equating them with legacy.
 
-MCP Java SDK modern phải thuộc dòng `2.2.0` trở lên theo tài liệu; versioned API là `io.modelcontextprotocol.modern`, không copy type legacy. Không chuyển sang modern chỉ để “tăng hiệu năng” nếu server/client chưa hỗ trợ đủ hoặc có thay đổi security behavior.
+Modern MCP Java SDK requires the `2.2.0`+ line per documentation; the versioned API lives under `io.modelcontextprotocol.modern`, not legacy types. Never switch to modern solely “for speed” unless both server and client fully support it and security behavior is verified.
 
-## 12. MCP Server SYNC/ASYNC: thực sự đang chạy handler nào?
+## 12. MCP Server SYNC/ASYNC: Which Handler Is Actually Running?
 
-Ví dụ server dùng WebMVC Streamable HTTP:
+Example server using WebMVC Streamable HTTP:
 
 ```yaml
 server:
@@ -400,24 +400,24 @@ spring:
           mcp-endpoint: /mcp
 ```
 
-Deployment ASYNC đổi `type: ASYNC` và **phải cung cấp handlers tương ứng**. Theo Spring AI MCP Server Boot Starter:
+The ASYNC deployment sets `type: ASYNC` and **must supply matching reactive handlers**. Per the Spring AI MCP Server Boot Starter:
 
-- Server `SYNC` đăng ký **synchronous** annotated methods; async methods bị bỏ qua.
-- Server `ASYNC` đăng ký **asynchronous/reactive** tool specifications; sync methods bị bỏ qua.
-- Dùng Spring MVC/WebFlux thay đổi transport/web server execution model; đo biến đó riêng.
+- A `SYNC` server registers **synchronous** annotated methods; async methods are ignored.
+- An `ASYNC` server registers **asynchronous/reactive** tool specifications; sync methods are ignored.
+- Switching between Spring MVC and WebFlux changes the transport/web execution model; measure that variable independently.
 
-**Không thể đánh giá ASYNC bằng cách giữ nguyên một handler JDBC blocking rồi bọc `Mono.just(service.blockingCall())` và nghĩ rằng đã non-blocking.** Nếu dùng JDBC, xử lý offload có giới hạn hoặc so với R2DBC dưới workload tương đương. Một thay đổi từ JDBC sang R2DBC là biến khác ngoài `server.type`.
+**You cannot benchmark ASYNC by keeping a blocking JDBC handler wrapped in `Mono.just(service.blockingCall())` and pretending it is non-blocking.** With JDBC, either offload onto a bounded pool or compare against R2DBC under an equivalent workload. Switching from JDBC to R2DBC is a separate variable beyond `server.type`.
 
-### 12.1. Cần test catalog trước khi benchmark
+### 12.1. Verify the Catalog Before Benchmarking
 
-Trước mỗi run gọi `tools/list` để kiểm đúng tools tồn tại. Nếu đổi server `type` mà annotated methods không phù hợp, catalog có thể rỗng; throughput “cao” vì không gọi tool thật là kết quả vô nghĩa. Kiểm tool result/schema/record permissions trước khi phát tải.
+Before each run, invoke `tools/list` to confirm the expected tools are registered. If switching server `type` left handlers unregistered, the catalog may be empty, producing meaningless “high throughput” that never called any tool. Verify tool results, schemas, and record permissions before starting load.
 
-## 13. Direct MCP SDK benchmark: thế nào là phép thử phù hợp?
+## 13. Direct MCP SDK Benchmarks: Designing Fair Tests
 
-Ở tầng **SDK trực tiếp**, test harness phải tạo client/transport đúng revision và gọi `tools/call` với arguments giống nhau. Với legacy:
+At the **direct SDK** layer, the test harness must instantiate the client/transport for the right revision and call `tools/call` with identical arguments. Legacy sync example:
 
 ```java
-// Legacy SDK, skeleton; cần tạo và initialize client thật đúng BOM.
+// Legacy SDK skeleton; create and initialize a real client per your BOM.
 McpSchema.CallToolRequest request =
     McpSchema.CallToolRequest.builder("get_order_status")
         .arguments(Map.of("orderId", "DH-42"))
@@ -431,11 +431,11 @@ assertFalse(Boolean.TRUE.equals(result.isError()));
 metrics.recordToolLatency("orders", "SYNC", elapsedNanos);
 ```
 
-Với legacy async SDK, lời gọi có dạng reactive:
+With the legacy async SDK, calls are reactive:
 
 ```java
-// Legacy SDK async skeleton: callTool trả Mono<CallToolResult>
-// trong dòng SDK phù hợp, không block() trong event loop.
+// Legacy SDK async skeleton: callTool returns Mono<CallToolResult>
+// in matching SDK lines; never call block() on an event loop.
 Mono<McpSchema.CallToolResult> resultMono =
     asyncClient.callTool(request);
 
@@ -448,27 +448,27 @@ Mono<McpSchema.CallToolResult> measured =
     });
 ```
 
-**Hai đoạn là skeleton**, imports/fixtures/transport và subscriptions phải được bổ sung. Vì `Mono` là cold publisher ở nhiều SDK paths, tạo mà không subscribe **không thực hiện gọi**. Đo từ subscription (hoặc thời điểm arrival, tùy metric), không từ lúc khởi tạo object `Mono`.
+**Both snippets are skeletons**; add imports, fixtures, transports, and subscriptions. Because `Mono` is a cold publisher across many SDK paths, constructing it without subscribing **executes nothing**. Measure from subscription time (or arrival time, per metric), not from `Mono` instantiation.
 
-### 13.1. Không dùng `.block()` làm benchmark async không chặn
+### 13.1. Never Use `.block()` to Benchmark Non-Blocking Async
 
-Đo:
+Measuring:
 
 ```java
 asyncClient.callTool(request).block();
 ```
 
-chủ yếu đo đường **async-then-block** trên thread hiện tại. Nó có thể hữu ích để đánh giá bridge, nhưng không chứng minh async concurrency/scalability. Với direct SDK async benchmark, dùng `flatMap(..., concurrency)`/`StepVerifier` hoặc load harness subscribe đầy đủ và giới hạn `maxConcurrency`.
+primarily tests an **async-then-block** path on the caller thread. While useful for testing a bridge, it never proves async concurrency or scalability. For direct SDK async benchmarks, use `flatMap(..., concurrency)`, `StepVerifier`, or a fully reactive load harness with bounded `maxConcurrency`.
 
-## 14. ChatClient benchmark: bắt đầu và kết thúc call thật
+## 14. `ChatClient` Benchmarks: Measuring True Call Start and Completion
 
-Đo `ChatClient.call()`:
+Measuring `ChatClient.call()`:
 
 ```java
 long start = System.nanoTime();
 
 String content = chatClient.prompt()
-    .user("Tra cứu đơn DH-42 và chính sách đổi trả.")
+    .user("Look up order DH-42 and the return policy.")
     .call()
     .content();
 
@@ -479,44 +479,44 @@ if (content == null || content.isBlank()) {
 metrics.recordE2e(elapsed, "call");
 ```
 
-Với `ChatClient.stream()`:
+With `ChatClient.stream()`:
 
 ```java
 Flux<String> source = chatClient.prompt()
-    .user("Tra cứu đơn DH-42 và chính sách đổi trả.")
+    .user("Look up order DH-42 and the return policy.")
     .stream()
     .content();
 
-// Đây mới là publisher description.
-// Nếu không subscribe/consume, không có phép đo hoàn tất.
+// This is only a publisher description.
+// Without subscribing/consuming, no completion is measured.
 String fullAnswer = source.collectList()
     .map(chunks -> String.join("", chunks))
     .block();
 ```
 
-**Không dùng** `collectList().block()` trong WebFlux event loop cho production: đây là ví dụ harness ngoài thread event loop để so **total completion**. Muốn đo streaming perception, phải ghi thời điểm từng chunk, terminal signal và cancellation thay vì chỉ thu chuỗi cuối.
+**Never** call `collectList().block()` on a WebFlux event loop in production: this shows an off-event-loop test harness comparing **total completion**. To measure perceived streaming quality, record timestamps per chunk, terminal signals, and cancellations rather than only collecting the final string.
 
-### 14.1. Kết quả từ streaming không mặc nhiên xác minh thành công
+### 14.1. Streaming Output Does Not Automatically Prove Success
 
-Một stream có thể:
+A stream can:
 
-- Bắt đầu gửi nội dung nhưng sau đó lỗi khi gọi tool.
-- Kết thúc sớm vì client cancel.
-- Chỉ có heartbeats rỗng.
-- Bị proxy buffer rồi trả một lần, mất lợi ích streaming.
+- Emit initial text and then fail during a tool call.
+- Terminate early because the client cancelled.
+- Emit only empty heartbeats.
+- Be buffered by a proxy and flushed all at once, erasing streaming benefits.
 
-Kiểm `response final status + expected content/tool evidence`, không tính `HTTP 200` ngay khi SSE headers được gửi là completed request.
+Verify **`final response status + expected content/tool evidence`**, never counting `HTTP 200` on SSE headers as a completed request.
 
-## 15. Spring AI ToolCallback là điểm chặn quan trọng
+## 15. Spring AI `ToolCallback` Is a Critical Blocking Point
 
-Trong Spring AI 2.1, với modern MCP connections:
+In Spring AI 2.1 with modern MCP connections:
 
-- `ToolCallbackProvider.getToolCallbacks()` có thể phải gọi `tools/list`; hành vi này **blocking** dù type ASYNC.
-- Model tool calls được thực thi thông qua `ToolCallback`, hợp đồng blocking; ASYNC client **không tự chuyển tool callback thành non-blocking end-to-end**.
-- Nếu resolve tools trên **WebFlux event loop**, starter có thể ném `IllegalStateException` trước khi gửi MCP request.
-- `ChatClient.stream()` thường resolve tools ở thread nơi `stream()` được gọi; tool execution diễn ra sau trên Reactor scheduler, có thể không thấy ThreadLocal principal.
+- `ToolCallbackProvider.getToolCallbacks()` may call `tools/list`; this is **blocking** even when `type` is `ASYNC`.
+- Model tool calls execute via `ToolCallback`, a blocking contract; an ASYNC client **does not automatically make tool callbacks non-blocking end-to-end**.
+- Resolving tools on a **WebFlux event loop** can cause the starter to throw `IllegalStateException` before even sending an MCP request.
+- `ChatClient.stream()` typically resolves tools on the caller thread; later tool execution runs on a Reactor scheduler that may lack `ThreadLocal` principals.
 
-Cách offload điểm resolve tool được tài liệu hướng dẫn:
+The documented way to offload tool resolution:
 
 ```java
 Flux<String> answer = Flux.defer(
@@ -524,61 +524,61 @@ Flux<String> answer = Flux.defer(
     .subscribeOn(Schedulers.boundedElastic());
 ```
 
-`boundedElastic` có **giới hạn thread và queue**, không biến blocking code thành non-blocking; khi bão hòa, độ trễ chuyển sang **scheduler wait**. Trước benchmark, kiểm cấu hình số threads, pending queue và độ dài request; không dùng scheduler vô hạn hoặc `Schedulers.parallel()` cho blocking IO.
+`boundedElastic` has **bounded threads and queues**, and does not turn blocking calls into non-blocking I/O; when saturated, latency shifts into **scheduler wait**. Inspect thread limits, pending queues, and request durations before benchmarking; never use an unbounded scheduler or `Schedulers.parallel()` for blocking I/O.
 
-### 15.1. Vì sao benchmark ASYNC client có thể không tăng goodput?
+### 15.1. Why an ASYNC Client Benchmark Might Not Boost Goodput
 
-Nếu 60% tổng thời gian là LLM provider, 30% chờ MCP tool IO nhưng adapter vẫn block worker, 10% serialization, thì đổi client SDK type có thể **không cải thiện rõ** end-to-end latency. Trong trường hợp workload IO-bound và xử lý trực tiếp bằng reactive MCP client, ASYNC có thể giảm số threads bị chiếm khi có nhiều in-flight calls — nhưng hiệu quả phải đo, không suy từ tên API.
+If 60% of turn latency is the LLM provider, 30% is waiting on MCP tool I/O where an adapter still blocks a worker thread, and 10% is serialization, switching client SDK types may yield **little visible end-to-end gain**. On I/O-bound workloads invoked directly through the reactive MCP client, ASYNC can reduce thread occupancy under high concurrency—yet you must measure the effect rather than inferring it from API names.
 
-## 16. Streaming của ChatClient khác streaming của MCP transport
+## 16. `ChatClient` Streaming Differs from MCP Transport Streaming
 
-Đây là nhầm lẫn thường xuyên nhất khi thiết kế test.
+This is the single most common confusion when designing tests.
 
-| Luồng | Ai phát dữ liệu? | Giao thức | Dùng để đo |
+| Stream | Who Emits Data? | Protocol | Used to Measure |
 |---|---|---|---|
-| `ChatClient.stream().content()` | ChatModel/host trả delta cho ứng dụng | Reactor `Flux`, host có thể phơi qua SSE HTTP | TTFC, content gaps, UX |
-| MCP Streamable HTTP response | MCP Server gửi JSON-RPC response hoặc request-scoped SSE events | HTTP POST + JSON/SSE | MCP response/notification latency |
-| MCP legacy GET listen/SSE | MCP Server gửi server events | SSE stream (khi hỗ trợ) | Open connections, event delivery |
-| MCP modern `subscriptions/listen` | Server phát catalog-change notifications qua listen stream | Long-lived connection | Reconnection/resource occupancy |
-| MCP progress notifications | Tool/server báo tiến độ khi có capabilities | MCP notifications | Progress gap, không phải final tool result |
-| HTTP response streaming | Spring Boot host trả SSE chunks cho browser | HTTP text/event-stream | User-perceived TTFC |
+| `ChatClient.stream().content()` | `ChatModel`/host emits deltas to app | Reactor `Flux`, optionally exposed over HTTP SSE | TTFC, content gaps, UX |
+| MCP Streamable HTTP response | MCP Server sends JSON-RPC response or request-scoped SSE events | HTTP POST + JSON/SSE | MCP response/notification latency |
+| MCP legacy GET listen/SSE | MCP Server pushes server events | SSE stream (when supported) | Open connections, event delivery |
+| MCP modern `subscriptions/listen` | Server pushes catalog-change notifications over listen stream | Long-lived connection | Reconnection/resource occupancy |
+| MCP progress notifications | Tool/server reports progress when capabilities allow | MCP notifications | Progress gaps, not final tool results |
+| HTTP response streaming | Spring Boot host streams SSE chunks to browser | HTTP `text/event-stream` | User-perceived TTFC |
 
-**Không suy** rằng tool `tools/call` trả 100 “tokens” chỉ vì MCP response là `text/event-stream`. MCP SSE events có thể chứa thông báo/JSON-RPC responses, không phải token model. Ngược lại, ChatClient stream có thể gửi token mà MCP tool gọi trước đó đã chạy **đồng bộ**.
+**Never assume** a `tools/call` returned 100 “tokens” simply because the MCP response used `text/event-stream`. MCP SSE events can carry notifications or JSON-RPC responses, not model tokens. Conversely, `ChatClient` can stream tokens after invoking an MCP tool that executed **synchronously**.
 
-### 16.1. Legacy vs modern streaming
+### 16.1. Legacy vs. Modern Streaming
 
-Legacy `2025-11-25` Streamable HTTP có thể dùng POST trả `application/json` hoặc SSE, có session/correlation, và có thể hỗ trợ resume bằng event ID/`Last-Event-ID`. Ngắt SSE connection **không mặc định hủy operation**; cancellation có thông báo giao thức theo quy định.
+Legacy `2025-11-25` Streamable HTTP can use POST returning `application/json` or SSE, uses sessions/correlation, and may support resumption via event IDs/`Last-Event-ID`. Disconnecting the SSE stream **does not automatically cancel the operation**; cancellation uses protocol notifications as specified.
 
-Modern `2026-07-28` là stateless, mỗi request mang `_meta`; transport Streamable HTTP có request-scoped SSE cho response và cơ chế cancel/close khác. Không dùng kịch bản reconnect/session của legacy để kết luận modern có cùng overhead hoặc hành vi. Khi so, giữ revision cố định trong một nhóm benchmark.
+Modern `2026-07-28` is stateless and passes `_meta` per request; Streamable HTTP uses request-scoped SSE for responses with different close/cancel mechanics. Never extrapolate legacy reconnect/session overhead directly to modern. Keep protocol revision fixed within any comparison group.
 
-## 17. Streaming phải đo cả terminal state và backpressure
+## 17. Streaming Benchmarks Must Measure Terminal States and Backpressure
 
-Một stream có thể tiêu tốn tài nguyên trong lúc:
+A stream consumes resources while:
 
-- Chờ model trả dữ liệu.
-- Chờ MCP tool trước model output.
-- Chờ proxy flush buffer.
-- Consumer đọc chậm.
-- Reactor publisher phát nhanh hơn downstream.
-- Browser mất mạng mà upstream tool vẫn tiếp tục.
+- Waiting on the model to generate data.
+- Waiting on an MCP tool before model output begins.
+- Waiting for a proxy to flush buffers.
+- Reading slowly at the consumer.
+- Producing items faster in Reactor than downstream can consume.
+- Hanging when a browser drops off while an upstream tool keeps running.
 
-**Backpressure** là cơ chế subscriber báo mức có thể nhận thêm dữ liệu; nó không bảo đảm HTTP client/proxy/model provider có thể tạm dừng ở mọi ranh giới. Nếu dùng `onBackpressureBuffer()` không giới hạn, một subscriber đọc chậm có thể làm heap tăng cho tới OOM.
+**Backpressure** lets subscribers signal demand; it does not guarantee every HTTP client, proxy, or model provider can pause cleanly at every hop. Using an unbounded `onBackpressureBuffer()` lets a slow subscriber grow heap until OOM.
 
-### 17.1. Cần mô phỏng slow consumer
+### 17.1. Simulate Slow Consumers
 
-So các loại clients:
+Compare consumer profiles:
 
-- Fast consumer: đọc chunks ngay khi đến.
-- Slow consumer: cố ý đọc 1 chunk mỗi 100–300 ms.
-- Disconnect consumer: ngắt kết nối sau 3 chunks.
-- Stalled consumer: giữ socket nhưng không đọc.
-- Many idle streams: 1.000 connections giả lập nghe nhưng ít events, nếu môi trường staging cho phép.
+- Fast consumer: drains chunks immediately on arrival.
+- Slow consumer: intentionally reads 1 chunk every 100–300 ms.
+- Disconnecting consumer: closes connection after 3 chunks.
+- Stalled consumer: keeps socket open without reading.
+- Many idle streams: 1,000 simulated listeners receiving sparse events, where staging allows.
 
-Đo memory/sockets/open streams/buffered bytes/cancellation propagation, không chỉ p95 latency. Các mức số lượng là **kịch bản đề xuất**, cần tăng giảm tùy capacity và quyền thử tải.
+Measure memory, sockets, open streams, buffered bytes, and cancellation propagation—not p95 latency alone. Counts above are **suggested scenarios**; scale to your staging capacity and permissions.
 
-## 18. Reactor instrumentation: first content, last content và cancel
+## 18. Reactor Instrumentation: First Content, Last Content, and Cancellation
 
-Ví dụ **Spring WebFlux endpoint** cho một host sử dụng `ChatClient`. Trong Spring AI 2.1, tạo Flux với `defer` và `subscribeOn(boundedElastic)` giúp tránh resolve MCP tools trên event loop khi provider có blocking boundary.
+Example **Spring WebFlux endpoint** for a host using `ChatClient`. In Spring AI 2.1, wrapping the `Flux` in `Flux.defer` with `subscribeOn(boundedElastic)` avoids resolving MCP tools on the event loop when a blocking boundary exists.
 
 ```java
 @RestController
@@ -637,24 +637,24 @@ class AssistantStreamController {
 }
 ```
 
-**Imports lược bỏ**, dựa vào `org.springframework.web.bind.annotation.*`, `org.springframework.http.MediaType`, Reactor, Micrometer `Timer/MeterRegistry`, `AtomicBoolean`, `TimeUnit`. Đây là **minh họa instrumentation tại subscription của app**, không phải đo T0 của browser hoặc thời gian mạng. Để đo TTFC người dùng, load generator cũng phải ghi timestamp ở phía client.
+**Imports omitted** (`org.springframework.web.bind.annotation.*`, `org.springframework.http.MediaType`, Reactor, Micrometer `Timer/MeterRegistry`, `AtomicBoolean`, `TimeUnit`). This **illustrates server-side subscription instrumentation**, not browser T0 or network transit. To capture true user TTFC, the load generator must record client-side timestamps too.
 
-### 18.1. Ba điều cần sửa trước production
+### 18.1. Three Fixes Required Before Production
 
-1. Không lấy `question` chứa PII làm metric label. Giới hạn request size và xác thực user ở ingress; route GET với query chứa PII có thể vào logs/history — production thường dùng POST và phù hợp contract.
-2. Nếu stream kết thúc mà chưa có first content, ghi `no_content`/error riêng, không gán TTFC bằng total duration.
-3. `doFinally` có thể nhận `CANCEL`, `ON_ERROR` hoặc `ON_COMPLETE`; **không** gộp tất cả vào success. Ghi output bytes/chunk count riêng và cleanup resources.
+1. Never tag metrics with a PII-containing `question`. Enforce request size limits and authenticate users at ingress; GET query params can end up in access logs and browser history—production typically uses POST per contract.
+2. If a stream terminates before emitting first content, record `no_content`/error separately rather than reporting TTFC equal to total duration.
+3. `doFinally` receives `CANCEL`, `ON_ERROR`, or `ON_COMPLETE`; **never** lump them all into success. Track output bytes/chunk counts separately and clean up resources.
 
-### 18.2. Đo khoảng cách giữa chunks
+### 18.2. Measuring Inter-Chunk Gaps
 
-Trong `doOnNext` dùng `AtomicLong lastContentAt`, tính `gap = now - lastContentAt` sau chunk đầu, ghi vào `Timer` custom. Chỉ tính gap giữa **chunks có nội dung**, không giữa SSE heartbeat/keepalive. Nếu nhiều chunks bị proxy gộp, metric ở server và browser có thể khác; nên đo ở cả hai phía.
+Inside `doOnNext`, use an `AtomicLong lastContentAt` to compute `gap = now - lastContentAt` after the first chunk and record into a custom `Timer`. Measure gaps only between **content-bearing chunks**, excluding SSE heartbeats/keepalives. If proxies coalesce chunks, server and browser gap metrics will differ; measure on both ends.
 
-## 19. Chuẩn hóa cửa sổ đo và tập samples
+## 19. Standardizing Measurement Windows and Sample Schemas
 
-Một request benchmark nên có:
+Each benchmark request should record:
 
 ```text
-requestId (trong trace/audit, không dùng làm meter tag)
+requestId (in trace/audit, never as a meter tag)
 workloadId = W6
 runId
 transportRevision
@@ -671,46 +671,46 @@ terminalKind = COMPLETE / ERROR / CANCEL / TIMEOUT
 toolCallsLogical
 remoteAttempts
 modelRounds
-inputTokens / outputTokens (nếu provider hỗ trợ)
+inputTokens / outputTokens (if supported by provider)
 resultValidated = true / false
 ```
 
-**Không đặt request ID, user ID, raw order ID hoặc token vào low-cardinality Prometheus tags.** Chúng thuộc trace/audit có phân quyền. Các labels metric nên hạn chế như `workload`, `mode`, `connection` (tập hữu hạn đã duyệt), `result_class`.
+**Never place request IDs, user IDs, raw order IDs, or tokens into low-cardinality Prometheus tags.** Those belong in access-controlled traces and audits. Keep metric labels bounded, such as `workload`, `mode`, `connection` (approved finite set), and `result_class`.
 
-Đối với streaming, một sample chưa kết thúc ở cuối benchmark phải được ghi nhận là **censored/in-flight** hoặc timeout theo tiêu chuẩn đo, không loại bỏ im lặng. Nếu chỉ thống kê completed requests, overload có thể trông nhanh hơn thực tế vì các requests lâu còn kẹt chưa xuất hiện trong phân vị.
+For streaming, any sample still open when the benchmark window ends must be recorded as **censored/in-flight** or timed out per measurement rules, never silently dropped. Counting only completed requests makes an overloaded system look falsely fast because stuck requests are omitted from percentiles.
 
 
-## 20. Spring AI Observability có sẵn đo được gì?
+## 20. What Built-In Spring AI Observability Measures
 
-Theo tài liệu **Spring AI 2.1**, ứng dụng có thể quan sát những lớp sau:
+Per **Spring AI 2.1** documentation, applications can observe these layers:
 
-| Observation | Ý nghĩa | Metric còn cần bổ sung |
+| Observation | Meaning | Metrics Still Needing Custom Instrumentation |
 |---|---|---|
-| `spring.ai.chat.client` | ChatClient `call()/stream()`, advisor context | TTFC phía browser, tool discovery |
-| `spring.ai.advisor` | Thời gian các advisors | Queue wait/MCP retries |
-| `gen_ai.client.operation` | ChatModel operation latency, provider/model | MCP Server latency và model rounds riêng |
-| `gen_ai.client.token.usage` | Input/output tokens từ provider (khi có) | SSE chunks, cost per good request |
-| `spring.ai.tool` | Thời gian gọi tool trong model interaction | Remote attempts và effects/side effects |
-| `http.server.requests` (Spring Boot) | HTTP endpoint latency/status | Số logical MCP calls/request |
-| JVM/process/system meters | CPU, heap, GC, threads, file descriptors | First-content perception |
+| `spring.ai.chat.client` | `ChatClient` `call()/stream()`, advisor context | Browser-side TTFC, tool discovery |
+| `spring.ai.advisor` | Advisor execution time | Queue wait / MCP retries |
+| `gen_ai.client.operation` | `ChatModel` latency, provider/model | MCP Server latency and separate model rounds |
+| `gen_ai.client.token.usage` | Input/output tokens from provider (when present) | SSE chunks, cost per good request |
+| `spring.ai.tool` | Tool execution time during model interaction | Remote attempts and side effects |
+| `http.server.requests` (Spring Boot) | HTTP endpoint latency/status | Logical MCP calls per request |
+| JVM/process/system meters | CPU, heap, GC, threads, file descriptors | First-content UX perception |
 
-Tên observation bằng dấu chấm trong Micrometer **khác tên export sang Prometheus**: timers có thể thành `_seconds_count`, `_seconds_sum` và `_seconds_bucket` khi bật histogram. Phải đối chiếu `/actuator/metrics` và `/actuator/prometheus` thật, không tự đoán tên metric.
+Dotted Micrometer observation names **differ from Prometheus-exported names**: timers can become `_seconds_count`, `_seconds_sum`, and `_seconds_bucket` when histograms are enabled. Always inspect `/actuator/metrics` and `/actuator/prometheus` directly rather than guessing series names.
 
-Các tags có ích là `spring.ai.chat.client.stream`, `spring.ai.tool.definition.name`, `gen_ai.request.model`/`gen_ai.response.model`. `spring.ai.tool.call.arguments`, `spring.ai.tool.call.result` và descriptions có thể chứa dữ liệu nhạy cảm: **không export raw content** mặc định.
+Useful tags include `spring.ai.chat.client.stream`, `spring.ai.tool.definition.name`, and `gen_ai.request.model`/`gen_ai.response.model`. `spring.ai.tool.call.arguments`, `spring.ai.tool.call.result`, and descriptions can contain sensitive data: **do not export raw contents** by default.
 
-### 20.1. Trace continuity trên mixed imperative/reactive stack
+### 20.1. Trace Continuity Across Mixed Imperative/Reactive Stacks
 
-Tài liệu Spring AI 2.1 ghi nhận tool calling có các đoạn imperative blocking; một số đường streaming có thể làm parent/child spans thiếu hoặc context bị mất khi hop sang scheduler/thread khác. Vì vậy:
+Spring AI 2.1 notes that tool calling includes imperative blocking segments; some streaming paths can lose parent/child spans or context across thread/scheduler hops. Therefore:
 
-1. Không kết luận tool không chạy chỉ vì không thấy child span.
-2. Instrument riêng host dispatch, MCP HTTP transport, handler và downstream.
-3. Mang correlation qua context/trace headers có policy, không nhét token vào baggage.
-4. Kiểm trace continuity trong test `call()` và `stream()`.
-5. Đối chiếu spans với metrics và audit, không dựa riêng dashboard.
+1. Never conclude a tool did not run just because a child span is missing.
+2. Instrument Host dispatch, MCP HTTP transport, server handlers, and downstream calls independently.
+3. Propagate correlation via context/trace headers under policy; never stuff tokens into baggage.
+4. Test trace continuity for both `call()` and `stream()`.
+5. Cross-check spans against metrics and audits rather than relying on one dashboard.
 
-## 21. Bật Actuator, Prometheus và histogram
+## 21. Enabling Actuator, Prometheus, and Histograms
 
-Ví dụ Maven dependencies cho môi trường benchmark:
+Example Maven dependencies for a benchmark environment:
 
 ```xml
 <dependency>
@@ -723,7 +723,7 @@ Ví dụ Maven dependencies cho môi trường benchmark:
 </dependency>
 ```
 
-Ví dụ `application.yml`:
+Example `application.yml`:
 
 ```yaml
 management:
@@ -753,13 +753,13 @@ spring:
         include-content: false
 ```
 
-`management.tracing.sampling.probability` chỉ áp dụng khi đã có tracing bridge/exporter phù hợp; ví dụ này không tự bật OTLP. Hãy bảo vệ endpoints Actuator theo Spring Security/network allowlist, **không** công khai toàn bộ metrics/trace data ra Internet.
+`management.tracing.sampling.probability` applies only once a tracing bridge/exporter is present; this snippet does not enable OTLP on its own. Protect Actuator endpoints with Spring Security/network allowlists—**never** expose metrics or trace endpoints publicly to the Internet.
 
-Để so công bằng, cố định sampling và instrumentation ở mọi mode. Bật 100% tracing, raw prompt logs hoặc CPU profiler ở một run nhưng tắt ở run khác là sai benchmark.
+For fair comparisons, hold sampling and instrumentation constant across all modes. Enabling 100% tracing, raw prompt logs, or a CPU profiler on one run and disabling them on another invalidates the benchmark.
 
-### 21.1. Tại sao cần histogram để tính p95 toàn cluster?
+### 21.1. Why Histograms Are Needed for Cluster-Wide p95
 
-Per-pod p95 không thể lấy trung bình số học thành global p95. Với Prometheus histogram đã cấu hình:
+Per-pod p95 values cannot be averaged into a cluster-wide p95. With a Prometheus histogram configured:
 
 ```promql
 histogram_quantile(
@@ -770,11 +770,11 @@ histogram_quantile(
 )
 ```
 
-Nếu `_bucket` không tồn tại, kiểm registry/histogram/labels trước. `_seconds_sum / _seconds_count` là **mean**, không phải p95; completed-only durations có thể bỏ lọt những requests còn kẹt.
+If `_bucket` does not exist, check registry, histogram config, and labels first. `_seconds_sum / _seconds_count` is the **mean**, not p95; completed-only durations also miss requests still stuck in flight.
 
-## 22. Custom Micrometer timers ở MCP boundary
+## 22. Custom Micrometer Timers at the MCP Boundary
 
-Những metric như `tools/list` latency, client retry attempts, HTTP pool wait và TTFC thường cần tự đo tại điểm quan sát phù hợp:
+Metrics such as `tools/list` latency, client retry attempts, HTTP pool waits, and TTFC often require explicit instrumentation at the right boundary:
 
 ```java
 @Component
@@ -816,17 +816,17 @@ public class McpPerformanceMeters {
 }
 ```
 
-**Cần phân biệt:** Nếu `transportAttempt` được gọi một lần ở `ToolCallback`, nó đo **logical tool call**; không thấy retries ẩn bên trong transport. Muốn đo attempts, đặt instrumentation tại lớp HTTP/MCP client thực sự phát request. Danh sách connection tags là tập hữu hạn, tránh metrics cardinality bùng nổ.
+**Important distinction:** calling `transportAttempt` once at `ToolCallback` measures **logical tool calls**, hiding internal transport retries. To count physical attempts, instrument inside the HTTP/MCP client layer actually sending requests. Keep `connectionTag` values bounded to avoid metric cardinality explosion.
 
-### 22.1. Không cộng durations chồng lấn
+### 22.1. Never Sum Overlapping Durations
 
-Một user request có thể chứa hai tools chạy song song. Tổng durations của `toolA` và `toolB` có thể lớn hơn wall-clock E2E; muốn phân tích critical path, xét **max của các đoạn song song cộng chi phí orchestration**, không cộng trực tiếp spans như pipeline tuần tự.
+A single user request may run two tools in parallel. Summing `toolA` and `toolB` durations can exceed end-to-end wall time; for critical-path analysis, take the **max of parallel branches plus orchestration overhead**, rather than adding spans sequentially.
 
-Nên đo riêng `queue_wait`, `tool_discovery`, `model_round_1`, `mcp_tool_dispatch`, `model_round_2` và `serialization`. Phần không có span nên ghi là **unattributed time**, không tự đổ cho model.
+Measure `queue_wait`, `tool_discovery`, `model_round_1`, `mcp_tool_dispatch`, `model_round_2`, and `serialization` separately. Label unexplained gaps as **unattributed time** rather than blaming the model automatically.
 
-## 23. Load test non-streaming bằng k6
+## 23. Non-Streaming Load Testing with k6
 
-Đo HTTP API host `POST /api/assistant/query` trả JSON đầy đủ, **không** gọi MCP protocol trực tiếp từ k6 trong ví dụ này:
+Tests the Host HTTP API `POST /api/assistant/query` returning full JSON; this example does **not** speak raw MCP from k6:
 
 ```javascript
 import http from "k6/http";
@@ -858,7 +858,7 @@ export default function () {
       + "/api/assistant/query";
   const payload = JSON.stringify({
     workloadId: "W6",
-    question: "Tra trạng thái DH-42."
+    question: "Check status of DH-42."
   });
   const res = http.post(url, payload, {
     headers: {
@@ -888,17 +888,17 @@ export default function () {
 }
 ```
 
-Đây là **harness mẫu**; `data.verified` là field của API ứng dụng phải được định nghĩa/triển khai. `rate=20`, thresholds và durations là kịch bản minh họa, **không phải số đo**. Token dùng biến môi trường test, không commit credentials. Chạy trên staging được phép, không bắn tải vào dịch vụ bên thứ ba trái chính sách.
+This is a **sample harness**; `data.verified` is an application API field that must be defined and implemented. `rate=20`, thresholds, and durations are illustrative scenarios, **not measurements**. Supply tokens via test environment variables and never commit credentials. Run against authorized staging environments—never load-test third-party services against policy.
 
-**Bẫy phân vị:** `app_verified_latency` chỉ lấy các success samples. Khi overload, nhiều requests timeout bị loại khỏi latency metric, khiến p95 của successes trông tốt hơn. Phải báo riêng **offered RPS, error/timeout rate, dropped requests và goodput**, không chỉ p95 successes.
+**Percentile trap:** `app_verified_latency` records only successful samples. Under overload, timed-out requests drop out of the latency metric, making success p95 look artificially fast. Always report **offered RPS, error/timeout rates, dropped requests, and goodput** alongside success p95.
 
-### 23.1. Không dùng một metric HTTP mặc định làm TTFC streaming
+### 23.1. Do Not Treat Default HTTP Metrics as Streaming TTFC
 
-K6 `http_req_duration`/`http_req_waiting` không tự parse từng SSE event để xác định **first meaningful content**. Với stream dài, một HTTP call có thể giữ mở nhiều giây và TTFB có thể chỉ là headers. Cần một load generator **đọc incremental SSE** để đo TTFC.
+k6's `http_req_duration`/`http_req_waiting` do not parse individual SSE events to locate **first meaningful content**. On long streams, one HTTP call stays open for seconds while TTFB captures only headers. You need an **incremental SSE-parsing** load generator to measure TTFC.
 
-## 24. Thiết kế SSE-aware streaming load generator
+## 24. Designing an SSE-Aware Streaming Load Generator
 
-Một stream load generator (Java/Node/custom script) cần:
+A streaming load generator (Java/Node/custom script) needs:
 
 ```text
 onRequestStart:
@@ -911,7 +911,7 @@ onResponseHeaders:
   validate status + Content-Type=text/event-stream
 
 onBytesReceived:
-  decode UTF-8 incrementally (multibyte có thể bị tách)
+  decode UTF-8 incrementally (multibyte chars can split across chunks)
   parse SSE fields data:, event:, id:, retry:, comment
   buffer multiline data of one event
   onCompletedEvent:
@@ -927,104 +927,104 @@ onTerminal:
   record total duration, bytes, chunk count
 ```
 
-Test parser trước benchmark bằng fixture gửi: heartbeat rỗng; content đầu; `data:` nhiều dòng; UTF-8 multibyte bị tách; SSE không có final event; HTTP 429 trước stream; client cancel sau N events; slow consumer. **Đừng** coi mọi `data:` là token model, vì sự kiện có thể là metadata, progress hoặc JSON payload ứng dụng.
+Test your parser before benchmarking with fixtures covering: empty heartbeats, initial content, multiline `data:`, split multibyte UTF-8, SSE streams missing a final event, HTTP 429 before streaming, client cancel after N events, and slow consumers. **Never** assume every `data:` frame is a model token, since events may carry metadata, progress updates, or application JSON payloads.
 
-## 25. Quy trình benchmark có kiểm soát
+## 25. Controlled Benchmarking Procedure
 
-1. **Correctness preflight:** Tools đúng, auth/tenant đúng, kết quả hợp schema, streaming hoàn tất, không có tool vô tình bị bỏ đăng ký vì type mismatch.
-2. **Cold start riêng:** Đo process spawn, initialize legacy hoặc modern first call, TLS/DB/tool discovery. Không trộn với steady state.
-3. **Warm-up:** JIT, connection pools, caches và model fixtures cùng điều kiện cho các modes.
-4. **Steady load:** Tăng offered RPS theo các bước, ghi E2E p50/p95/p99, TTFC, goodput, failures, CPU/memory/queues.
-5. **Spike:** Tăng tải đột ngột rồi giảm, kiểm 429/backpressure, recovery, timeout và fairness.
-6. **Soak:** Giữ tải đủ lâu để phát hiện heap, threads, sockets, stream subscriptions hoặc connection leak.
-7. **Failure injection:** Tool chậm/429/503, DB pool cạn, disconnect SSE, model provider timeout, tool catalog refresh.
-8. **Repeat:** Chạy nhiều lần/đảo thứ tự để giảm bias do GC, cache, VM thermal và network variance.
+1. **Correctness preflight:** right tools, auth/tenant isolation, valid schemas, clean stream completion, and no tools silently dropped due to type mismatches.
+2. **Isolate cold starts:** measure process spawn, legacy `initialize` or modern first-call discovery, TLS, and DB setup separately from steady state.
+3. **Warm-up:** bring JIT, connection pools, caches, and model fixtures to identical readiness across modes.
+4. **Steady load:** step offered RPS upward, recording E2E p50/p95/p99, TTFC, goodput, failures, CPU, memory, and queues.
+5. **Spike:** apply a sudden burst and recovery; inspect 429/backpressure, recovery, timeouts, and fairness.
+6. **Soak:** sustain load long enough to expose heap, thread, socket, stream-subscription, or connection leaks.
+7. **Failure injection:** slow tools, 429/503 responses, exhausted DB pools, SSE disconnects, model timeouts, and tool catalog refreshes.
+8. **Repeat:** run multiple trials and alternate execution order to reduce GC, cache, thermal, and network variance.
 
-Với mọi bước, ghi offered load và số dropped/censored requests. Không “làm đẹp” p95 bằng cách lọc timeouts rồi bỏ qua error budget.
+At every step, record offered load and dropped/censored requests. Never “polish” p95 by excluding timeouts and ignoring error budgets.
 
-## 26. Đo tài nguyên ở cả bốn lớp
+## 26. Measuring Resources Across All Four Layers
 
-| Tín hiệu | Host ChatClient | MCP Client/transport | MCP Server | Backend/model |
+| Signal | Host `ChatClient` | MCP Client/Transport | MCP Server | Backend/Model |
 |---|---|---|---|---|
-| CPU/CPU throttling | Prompt/JSON mapping | Codec/TLS | Tool handler | DB/inference |
-| Threads | Servlet + Reactor scheduler | Blocking bridge | Executors | DB workers |
+| CPU / CPU throttling | Prompt/JSON mapping | Codec/TLS | Tool handler | DB/inference |
+| Threads | Servlet + Reactor schedulers | Blocking bridge | Executors | DB workers |
 | Heap/GC | Chat context/chunks | HTTP/SSE buffers | JSON output | Cache |
-| Connections | Browser SSE | HTTP pool/socket | Accepted sockets | DB pool |
-| Queue wait | boundedElastic/host ingress | Pending HTTP acquire | Handler executor | Model/DB queue |
+| Connections | Browser SSE | HTTP pool/sockets | Accepted sockets | DB pool |
+| Queue wait | `boundedElastic` / host ingress | Pending HTTP acquire | Handler executor | Model/DB queue |
 | Network | SSE output | MCP JSON-RPC | Egress | Downstream |
-| Errors | Host timeout/429 | Connect error | JSON-RPC/isError | Rate limit/DB errors |
+| Errors | Host timeout / 429 | Connect errors | JSON-RPC / `isError` | Rate limits / DB errors |
 
-CPU thấp nhưng p95 cao có thể do chờ model/provider, connection pool hoặc DB locks. Nhiều active SSE sockets không nhất thiết CPU cao. Cần ghép signals để tìm bottleneck thay vì suy “async không giúp” từ một metric.
+Low CPU alongside high p95 often indicates waiting on the model provider, connection pools, or DB locks. Many active SSE sockets do not necessarily mean high CPU. Combine signals to locate the bottleneck rather than concluding “async didn't help” from one metric.
 
-### 26.1. Dấu hiệu thường gặp
+### 26.1. Common Diagnostic Signatures
 
 ```text
-p95 E2E tăng
-  + CPU throttling tăng        → CPU bound/pods
-  + boundedElastic pending ↑   → blocking bridge/scheduler
-  + DB connection pending ↑    → DB pool/slow queries
-  + active SSE sockets ↑       → slow consumers/leaks
-  + provider 429 ↑             → quota/rate limit
-  + GC pauses/heap ↑           → buffering/context/memory
+p95 E2E increases
+  + CPU throttling rises        → CPU bound / pod limits
+  + boundedElastic pending ↑    → blocking bridge / scheduler saturation
+  + DB connection pending ↑     → DB pool / slow queries
+  + active SSE sockets ↑        → slow consumers / stream leaks
+  + provider 429 ↑              → quota / rate limit
+  + GC pauses / heap ↑          → excessive buffering / context / memory
 ```
 
-## 27. Threads, event loop, virtual threads và backpressure
+## 27. Threads, Event Loops, Virtual Threads, and Backpressure
 
-**SYNC trên MVC** có thể chiếm worker threads khi chờ MCP/DB. Đo thread occupancy/queue. **ASYNC reactive** có thể giữ nhiều in-flight IO với ít threads chờ nếu đường IO là non-blocking thật; nhưng một `.block()` hoặc JDBC blocking trong Netty event loop vẫn làm nghẽn.
+**SYNC on MVC** holds worker threads while waiting on MCP/DB I/O—measure thread occupancy and queues. **Reactive ASYNC** can sustain many in-flight I/O operations with fewer threads when I/O is truly non-blocking, yet a single `.block()` or blocking JDBC call on a Netty event loop stalls everything.
 
-**JDK 21 virtual threads** là phép thử riêng cho blocking-style code: chúng có thể cải thiện khả năng chịu concurrent waits trong một số trường hợp, không tự tăng quota model hay tốc độ DB, và phải kiểm pinning/resource constraints. Đừng trộn bật virtual threads với đổi MCP `type` rồi quy kết cải thiện cho ASYNC.
+**JDK 21 virtual threads** are an independent experiment for blocking-style code: they can improve concurrent wait capacity in some scenarios without raising model quotas or DB speed, and require checking pinning and resource bounds. Never turn on virtual threads at the same time as switching MCP `type` and credit the gains to ASYNC.
 
-**Backpressure** từ Reactor không tự lan đến mọi HTTP proxy/model provider. Dùng `onBackpressureBuffer()` không giới hạn có thể làm heap phình đến OOM. Đo số buffered events, queue depth, slow-consumer gaps và cancellation. `Schedulers.boundedElastic()` không vô hạn: khi thread/queue bão hòa, workload chuyển sang đợi scheduler, vì vậy timer bắt đầu từ `MCP send` có thể bỏ mất thời gian chờ.
+Reactor **backpressure** does not automatically propagate across every HTTP proxy or model provider. Unbounded `onBackpressureBuffer()` lets heap grow to OOM. Track buffered event counts, queue depths, slow-consumer gaps, and cancellations. `Schedulers.boundedElastic()` is not infinite: once threads and queues saturate, requests wait on the scheduler, so a timer started at `MCP send` misses that wait time.
 
-## 28. Connection pooling và transport overhead
+## 28. Connection Pooling and Transport Overhead
 
-Kiểm riêng:
+Measure independently:
 
-- HTTP/1.1 keep-alive vs HTTP/2 multiplexing.
-- TLS handshake, DNS lookup, reusable connections và pending acquire.
-- Proxy buffering/SSE flush, response compression và timeouts.
-- Kích thước JSON Schema/tool results, số bytes in/out.
-- `stdio` subprocess spawn, OS pipes, stdout JSON-RPC framing, stderr logs.
-- Modern client object creation, shared transport/pool, `PER_REQUEST` vs `SHARED`/`CUSTOM` scope.
-- Tool catalog `tools/list` frequency, `ttlMs`/`cacheScope`/`listen` và cache invalidation.
+- HTTP/1.1 keep-alive vs. HTTP/2 multiplexing.
+- TLS handshakes, DNS lookups, connection reuse, and pending acquire waits.
+- Proxy buffering/SSE flushing, compression, and idle timeouts.
+- JSON Schema and tool-result payload sizes (bytes in/out).
+- `stdio` subprocess spawns, OS pipes, stdout JSON-RPC framing, and stderr logging.
+- Modern client creation, shared transport/pools, `PER_REQUEST` vs. `SHARED`/`CUSTOM` scopes.
+- `tools/list` frequency, `ttlMs`/`cacheScope`/`listen`, and cache invalidation.
 
-**Không so local `stdio` và remote HTTPS rồi kết luận “stdio nhanh hơn SYNC”**: khác network/topology. **Không so modern `PER_REQUEST` re-list mỗi request với `SHARED` cache nóng rồi quy sự khác biệt hoàn toàn cho MCP protocol**. Tách cold/warm discovery và security constraints; không dùng cache sai user để đạt điểm cao.
+**Never compare local `stdio` against remote HTTPS and claim “stdio beats SYNC”**: the network topologies differ. **Never compare modern `PER_REQUEST` re-listing every request against a warm `SHARED` cache and blame the difference solely on the MCP protocol.** Isolate cold/warm discovery and security boundaries; never share caches across unauthorized users to inflate scores.
 
 
-## 29. Kết quả mẫu phải để trống cho đến khi thật sự đo
+## 29. Keep Result Tables Blank Until Actually Measured
 
-Một báo cáo phải có bảng **cùng workload/hardware/transport/model và offered arrival rate**:
+Every report table must hold **identical workload, hardware, transport, model, and offered arrival rate**:
 
-| Chỉ số | SYNC + call | ASYNC + call | SYNC + stream | ASYNC + stream |
+| Metric | SYNC + call | ASYNC + call | SYNC + stream | ASYNC + stream |
 |---|---|---|---|---|
 | Offered RPS | — | — | — | — |
-| Goodput verified req/s | — | — | — | — |
+| Verified goodput req/s | — | — | — | — |
 | p95 E2E (ms) | — | — | — | — |
 | p99 E2E (ms) | — | — | — | — |
 | p95 TTFC (ms) | N/A | N/A | — | — |
 | p99 content gap (ms) | N/A | N/A | — | — |
 | Error/timeout/cancel % | — | — | — | — |
-| MCP tools/list req/s | — | — | — | — |
+| MCP `tools/list` req/s | — | — | — | — |
 | Logical MCP calls/s | — | — | — | — |
 | Remote attempts/s | — | — | — | — |
 | Host busy threads | — | — | — | — |
 | Max active streams | N/A | N/A | — | — |
-| Peak heap/GC pause | — | — | — | — |
+| Peak heap / GC pause | — | — | — | — |
 | Model tokens per good response | — | — | — | — |
-| Cost/verified answer | — | — | — | — |
+| Cost / verified answer | — | — | — | — |
 
-`—` nghĩa là **chưa đo**, không phải 0. Không phát minh số liệu “ASYNC tăng 40% throughput” hoặc “streaming giảm 2 giây” chỉ từ đặc tính thư viện.
+`—` means **unmeasured**, not zero. Never invent numbers like “ASYNC boosts throughput by 40%” or “streaming saves 2 seconds” purely from library descriptions.
 
-### 29.1. Đọc kết quả đúng cách
+### 29.1. Interpreting Results Properly
 
-- `ASYNC` tăng goodput nhưng p95 E2E không đổi có thể là **capacity benefit**, không phải giảm thời gian mỗi request.
-- `STREAM` giảm TTFC mà TTLC không đổi là lợi ích **perceived latency**, không phải tổng thời gian ngắn hơn.
-- `SYNC` có p99 tốt hơn ở tải thấp nhưng bão hòa sớm là một trade-off hợp lý; cần biểu đồ **latency vs offered load**, không so một điểm.
-- Một mode “thành công” nhờ trả lỗi nhanh hơn sẽ có raw RPS cao, **goodput thấp**.
-- Một mode có 3000 open streams nhưng active CPU thấp chưa chắc kém nếu sockets/memory/limits vẫn an toàn.
-- Nếu p95 tăng vì tool list mỗi request, tối ưu caching đúng quyền có thể hiệu quả hơn đổi WebFlux/ASYNC.
+- `ASYNC` raising goodput while E2E p95 stays flat is a **capacity gain**, not faster single-request latency.
+- `STREAM` lowering TTFC while TTLC stays unchanged is a **perceived latency** gain, not shorter total duration.
+- `SYNC` having lower p99 at light load yet saturating earlier is a normal trade-off; plot **latency vs. offered load** curves instead of comparing a single load point.
+- A mode “winning” by failing faster achieves high raw RPS with **low goodput**.
+- A mode holding 3,000 open streams at low CPU is not necessarily bad as long as sockets, memory, and limits stay safe.
+- If p95 climbs due to per-request tool listing, properly scoped caching may help far more than switching to WebFlux/ASYNC.
 
-### 29.2. Chọn ngưỡng bão hòa thực dụng
+### 29.2. Pragmatic Saturation Thresholds
 
 ```text
 max offered load such that:
@@ -1038,224 +1038,224 @@ max offered load such that:
   resources retain safe headroom
 ```
 
-Các ngưỡng này do **sản phẩm/SRE** chọn dựa trên nhu cầu và phép đo; không dùng ví dụ k6 làm SLO mặc định toàn ngành.
+These thresholds are set by **product and SRE** from business needs and measurements; never treat sample k6 thresholds as universal industry SLOs.
 
-## 30. Streaming không đồng nghĩa tiết kiệm thời gian tổng
+## 30. Streaming Does Not Automatically Reduce Total Duration
 
-MCP tools thường cần dữ liệu trước khi model đưa ra câu trả lời cuối:
+MCP tools typically fetch data before the model writes its final answer:
 
 ```text
-Bước 1: model → "cần tool get_order_status"
-Bước 2: tools/call → đợi MCP Server
-Bước 3: model → nội dung trả lời
-Bước 4: host stream → browser
+Step 1: model → "need tool get_order_status"
+Step 2: tools/call → wait for MCP Server
+Step 3: model → answer text
+Step 4: host stream → browser
 ```
 
-Nếu bước 2 mất 2 giây, streaming chỉ có tác dụng ở bước 3–4, không giúp người dùng thấy nội dung xác minh trước khi tool hoàn tất. Host có thể gửi **progress UI** do backend/transport xác thực (“đang tra cứu”) sớm, nhưng đó là **trạng thái tiến độ**, không phải nội dung trạng thái đơn đã xác minh. Khi đo TTFC, tách UI progress indicator khỏi factual content.
+If Step 2 takes 2 seconds, streaming only helps during Steps 3–4—users cannot see verified order content before the tool finishes. The Host may emit **verified progress UI** (“looking up order...”) earlier, yet that is **progress status**, not verified order content. When measuring TTFC, separate UI progress indicators from factual content.
 
-**Không tự coi MCP progress notifications là final tool result.** Một progress event có thể đến trước commit, hoàn tất hoặc lỗi; metrics cần phân biệt `progress_event` và `result_verified`.
+**Never equate MCP progress notifications with final tool results.** Progress events can precede commits, completions, or errors; metrics must separate `progress_event` from `result_verified`.
 
-## 31. Failure injection ở mức tải: phản ứng của SYNC/ASYNC/stream
+## 31. Failure Injection Under Load: SYNC vs. ASYNC vs. Streaming
 
-| Lỗi giả lập | Hậu quả có thể | Assertion |
+| Injected Fault | Possible Impact | Assertion |
 |---|---|---|
-| MCP tool chậm 3s | Busy threads/queue hoặc pending IO tăng | Không vượt total deadline, p99 có giải thích |
-| HTTP 429 từ MCP Server | Retries/backoff, goodput giảm | Không retry storm; xử lý phân loại |
-| HTTP 503 hoặc server unreachable | Tool tạm không dùng | Không báo nhầm “không có tool” là “không có dữ liệu” |
-| HTTP 401/403 | Token/quyền không hợp lệ | Không fallback sang admin token |
-| Một browser đọc stream chậm | Buffers/socket occupancy tăng | Giới hạn buffer; không OOM |
-| Browser disconnect khi model stream | Cancellation và cleanup | Không giữ unbounded orphan work |
-| MCP response đã gửi, client timeout | Tool có thể có side effects | Không tự retry write nếu outcome unknown |
-| Proxy buffer SSE | TTFC ở browser tăng dù host emit sớm | So hai đồng hồ host/load |
-| DB connection pool thiếu | Queue tăng, thread/IO wait | Nhận diện DB bottleneck |
-| Model provider rate limited | Model p95 hoặc 429 tăng | Không suy MCP Server chậm |
-| Modern listen reconnect liên tục | Socket/connection churn | Phân biệt listen traffic và tools/call |
-| Tool catalog đổi khi đang tải | Cache invalidation/re-list burst | Không expose tool chưa duyệt |
-| Two tenants cùng gửi request | Có nguy cơ contention/isolation | Không lộ tool/data; fairness đủ |
+| MCP tool slow (3s) | Busy threads/queues or pending I/O rise | Stays within total deadline; p99 explained |
+| HTTP 429 from MCP Server | Retries/backoff, lower goodput | No retry storm; errors classified accurately |
+| HTTP 503 or server unreachable | Tool temporarily unavailable | Never report “no tool” as “no data exists” |
+| HTTP 401/403 | Invalid token/permissions | Never fall back to an admin token |
+| Slow-reading browser stream | Buffers/socket occupancy rise | Bounded buffers; zero OOM |
+| Browser disconnects mid-stream | Cancellation and cleanup | No unbounded orphan work |
+| MCP response sent, client timed out | Tool may have committed side effects | Never auto-retry writes on unknown outcomes |
+| Proxy buffers SSE | Browser TTFC spikes despite early host emit | Compare host and load-generator clocks |
+| DB connection pool exhausted | Queuing rises, thread/I/O waits climb | DB bottleneck surfaced clearly |
+| Model provider rate-limited | Model p95 or 429s climb | Do not blame MCP Server for slowness |
+| Modern listen reconnect loop | Socket/connection churn | Separate listen traffic from `tools/call` |
+| Tool catalog changes under load | Cache invalidation / re-list burst | Unauthorized tools never exposed |
+| Two tenants send concurrent load | Contention / isolation risk | Zero data/tool leaks; acceptable fairness |
 
-Lưu ý: streaming HTTP cancellation không bảo đảm DB transaction hoặc external tool effect đã rollback. Với tool ghi, cần operation ID, idempotency và reconciliation độc lập.
+Note: cancelling an HTTP stream does not guarantee a DB transaction or external write rolled back. Write tools require operation IDs, idempotency, and independent reconciliation.
 
-## 32. Timeout, SLO và tool-call budget phải được đồng bộ
+## 32. Aligning Timeouts, SLOs, and Tool-Call Budgets
 
-Một **kế hoạch giả định**:
+A **hypothetical budget plan**:
 
 ```text
 User-facing total deadline      = 12s
 Reserve for final response      = 2s
-MCP request-timeout             = 4s  (một exchange)
+MCP request-timeout             = 4s  (per exchange)
 MCP transport connect timeout   = 2s
 Modern MCP whole-call timeout   = 8s
 Allowed model rounds            = 3
 Logical tool-call budget        = 5
-Remote retry budget             = theo loại tool
+Remote retry budget             = per tool type
 ```
 
-Không đặt 12s cho **mọi lớp** rồi hy vọng hội thoại luôn dưới 12s. Với streaming còn có TTFC target, idle-gap threshold và absolute stream deadline. Hết timeout của client không tự dừng backend operation.
+Do not set 12s at **every layer** and hope conversations finish under 12s. Streaming also needs TTFC targets, idle-gap thresholds, and absolute stream deadlines. Client timeouts do not stop backend execution automatically.
 
-### 32.1. Tool-call loops và hidden attempts
+### 32.1. Tool-Call Loops and Hidden Attempts
 
-Spring AI có các giới hạn calls/turn ở những bản hỗ trợ; chúng giúp chặn model loop nhưng **không** tự giới hạn số HTTP retries ẩn bên trong SDK hay số lần model gọi tool từ **những user requests khác nhau**. Đo `logical_tool_calls`, `remote_attempts` và `verified effects` riêng.
+Supporting Spring AI versions offer per-turn call limits that stop model loops, yet **do not** automatically bound hidden SDK HTTP retries or repeated calls across **different user requests**. Measure `logical_tool_calls`, `remote_attempts`, and `verified effects` separately.
 
-### 32.2. Không dùng `timeout` để che bão hòa
+### 32.2. Never Mask Saturation by Tweaking Timeouts
 
-Giảm timeout chỉ có thể chuyển slow responses thành errors. Tăng executor threads đôi khi giúp tới một mức, nhưng có thể làm DB contention/CPU context switches xấu đi. Chỉ điều chỉnh sau khi đã xác định bottleneck bằng CPU, queue, pool, tracing và load curves.
+Shrinking timeouts merely turns slow responses into errors. Adding executor threads helps up to a point, then worsens DB contention and CPU context switching. Tune parameters only after locating the real bottleneck using CPU, queues, pools, traces, and load curves.
 
-## 33. Dashboard tối thiểu và cảnh báo
+## 33. Minimum Dashboard and Alerting
 
-Một dashboard vận hành nên chia thành bốn nhóm:
+An operational dashboard should organize into four sections:
 
-**User-facing:** offered rate, goodput, E2E p95/p99, TTFC, TTLC, stream gap, cancel/error rates và SLO burn.
+**User-facing:** offered rate, goodput, E2E p95/p99, TTFC, TTLC, stream gaps, cancel/error rates, and SLO burn.
 
-**Spring AI/model:** `spring.ai.chat.client` và `spring.ai.advisor` observations, model rounds, `gen_ai.client.operation` p95, input/output tokens, tool-call count per turn.
+**Spring AI / model:** `spring.ai.chat.client` and `spring.ai.advisor` observations, model rounds, `gen_ai.client.operation` p95, input/output tokens, tool calls per turn.
 
-**MCP:** per-connection tool-call latency, discovery time, HTTP remote attempts, 401/403/429/503, `CallToolResult.isError`, active sessions/streams, modern listen state và cache scope.
+**MCP:** per-connection tool-call latency, discovery time, HTTP remote attempts, 401/403/429/503 counts, `CallToolResult.isError`, active sessions/streams, modern listen health, and cache scope.
 
-**Resources:** CPU throttling, heap/GC, blocked threads, boundedElastic queue, HTTP/DB pool pending, file descriptors/sockets, ingress/egress bytes.
+**Resources:** CPU throttling, heap/GC, blocked threads, `boundedElastic` queue, HTTP/DB pool pending waits, file descriptors/sockets, ingress/egress bytes.
 
-Một số alert cần kết hợp điều kiện:
+Combine conditions in alerts:
 
-- p95 vượt SLO **và** số mẫu đủ trong nhiều cửa sổ.
-- Goodput giảm trong khi offered rate không giảm.
-- TTFC browser tăng nhưng host TTFC không tăng → kiểm proxy flush/buffering.
-- Active streams tăng trong khi completions/cancels giảm → nghi leak/stalled consumer.
-- Remote attempts/logical calls tăng đột ngột → retries hoặc reconnect storm.
-- Model token cost per verified response tăng khi context/tool catalog phình.
+- p95 exceeds SLO **and** minimum sample count holds across multiple windows.
+- Goodput drops while offered rate stays steady.
+- Browser TTFC rises while Host TTFC stays flat → inspect proxy buffering/flushing.
+- Active streams climb while completions/cancellations drop → suspect leaks or stalled consumers.
+- Remote attempts per logical call jump → retries or reconnect storms.
+- Model token cost per verified response climbs as context or tool catalog expands.
 
-**Không tạo raw prompt, bearer token, mã đơn nhạy cảm hoặc user ID thành labels.** Correlation IDs thuộc tracing/log storage phân quyền, không phải Prometheus high-cardinality series.
+**Never turn raw prompts, bearer tokens, sensitive order IDs, or user IDs into metric labels.** Correlation IDs belong in access-controlled trace/log stores, not high-cardinality Prometheus series.
 
-## 34. Bài thực hành: benchmark ba kiểu xử lý với MCP Server giả lập
+## 34. Hands-On Lab: Benchmarking Three Execution Modes Against a Mock MCP Server
 
-**Mục tiêu:** Xây `orders-benchmark` gồm Spring Boot host, MCP Server và mock downstream có thể thay đổi latency. Dùng test data và model fixture, không tạo side effects thật.
+**Goal:** Build `orders-benchmark` with a Spring Boot host, MCP Server, and mock downstream with configurable latency. Use synthetic test data and model fixtures with zero real side effects.
 
-### Phần A — Dựng fixture
+### Part A — Build Fixtures
 
-1. Tạo MCP Server cung cấp `get_order_status`, `get_policy`, `search_products`.
-2. Có cả implementation sync/async đúng API, cùng output schema.
-3. Downstream fixture cho phép latency `50/200/800 ms`, xác suất 429/503, size JSON khác nhau.
-4. Host tạo endpoint `POST /api/assistant/query` cho `ChatClient.call()` và `POST /api/assistant/stream` cho SSE từ `ChatClient.stream()`.
-5. Sử dụng fake/scripted ChatModel để trả chính xác cùng tool calls, và một suite model thật chỉ khi đã được phép chịu tải.
-6. Kết nối MCP đúng revision/transport, authentication/tenant scope như production.
-7. Khóa Spring AI BOM và MCP Java SDK; lập run manifest theo mục 9.
+1. Create an MCP Server exposing `get_order_status`, `get_policy`, and `search_products`.
+2. Provide matching sync and async implementations per API with identical output schemas.
+3. Configure downstream fixtures for `50/200/800 ms` latency, configurable 429/503 probabilities, and varying JSON payload sizes.
+4. Expose `POST /api/assistant/query` for `ChatClient.call()` and `POST /api/assistant/stream` for SSE from `ChatClient.stream()`.
+5. Use a fake/scripted `ChatModel` producing identical tool calls, plus a live-model suite only where authorized for load.
+6. Match production MCP revisions, transports, authentication, and tenant scopes.
+7. Lock Spring AI BOM and MCP Java SDK versions; create a run manifest per section 9.
 
-### Phần B — Instrument
+### Part B — Instrument
 
-1. Bật Actuator/Prometheus và Spring AI observations.
-2. Đo p50/p95/p99 E2E, MCP tool, model rounds, queue wait.
-3. Đo TTFB, TTFC, TTLC, content gaps và terminal status tại load generator SSE.
-4. Đo remote attempts, `tools/list`, connection pool và modern cache/listen.
-5. Đo CPU, RSS/heap, GC, threads, scheduler queues, sockets, DB pool.
-6. Bảo đảm tool output/arguments không bị log lộ khi bật tracing.
+1. Enable Actuator/Prometheus and Spring AI observations.
+2. Measure p50/p95/p99 E2E, MCP tools, model rounds, and queue waits.
+3. Measure TTFB, TTFC, TTLC, content gaps, and terminal states on the SSE load generator.
+4. Measure remote attempts, `tools/list`, connection pools, and modern cache/listen behavior.
+5. Measure CPU, RSS/heap, GC, threads, scheduler queues, sockets, and DB pools.
+6. Verify tool outputs and arguments never leak into logs when tracing is enabled.
 
-### Phần C — Chạy ma trận
+### Part C — Execute the Matrix
 
 1. A1–A4: direct MCP SDK SYNC/ASYNC × MCP Server SYNC/ASYNC.
-2. B1–B4: `ChatClient.call()/stream()` × MCP Client type ở cùng workload.
-3. Warm-up rồi open-loop offered load tăng dần; ở mỗi mức chạy đủ steady duration và ghi tất cả errors.
-4. Chạy spike, soak, slow consumer và disconnect tests.
-5. Chạy mỗi mode nhiều lần và đảo thứ tự; ghi median/sự phân tán, không chọn “run đẹp nhất”.
-6. Nếu bật modern `PER_REQUEST` và sau đó `SHARED`, ghi đó là **thí nghiệm cache/lifecycle riêng** với quyền service identity phù hợp.
+2. B1–B4: `ChatClient.call()/stream()` × MCP Client type on the identical workload.
+3. Warm up, then ramp open-loop offered load across steps; sustain steady duration per step and record every error.
+4. Run spike, soak, slow-consumer, and disconnect tests.
+5. Repeat each mode across multiple runs in alternating order; report medians and spread rather than cherry-picking the “best run.”
+6. When testing modern `PER_REQUEST` vs. `SHARED`, treat it as a **separate cache/lifecycle experiment** with proper service-identity scoping.
 
-### Phần D — Báo cáo
+### Part D — Report
 
-Điền bảng ở mục 29 bằng số liệu thật, gắn dashboard/traces, giải thích bottleneck và xác nhận mọi so sánh có cùng offered load/model/tool fixtures.
+Populate the table in section 29 with real measurements, attach dashboards/traces, explain bottlenecks, and verify every comparison held offered load, model, and tool fixtures constant.
 
-**Những câu cần trả lời:**
+**Questions to answer:**
 
-- Ở workload IO-bound, ASYNC giúp giảm số blocking threads/queue wait không?
-- Khi đi qua `ToolCallbackProvider`, mức lợi ích async có giảm do blocking bridge không?
-- Streaming thay đổi TTFC ra sao **có tool** so với **không cần tool**?
-- p99 tăng nhanh ở ngưỡng offered load nào? Đâu là điểm bão hòa?
-- Slow consumer có làm buffer/heap/phân vị của user khác xấu đi không?
-- Modern `tools/list` mỗi request có tạo overhead đáng kể và cache có đúng scope không?
-- Khi 429/503, goodput/error budget thay đổi thế nào, hệ thống có retry storm không?
+- On I/O-bound workloads, did ASYNC reduce blocked threads or queue waits?
+- Through `ToolCallbackProvider`, how much did the blocking bridge limit async gains?
+- How did streaming change TTFC **with tools** vs. **without tools**?
+- At which offered load did p99 spike, and where was saturation?
+- Did slow consumers degrade buffers, heap, or percentiles for other users?
+- Did modern per-request `tools/list` add notable overhead, and was caching properly scoped?
+- Under 429/503 faults, how did goodput and error budgets behave, and did retry storms occur?
 
-### Phần E — Tiêu chí nghiệm thu
+### Part E — Acceptance Criteria
 
-| Mục | PASS khi |
+| Item | PASS Criterion |
 |---|---|
-| Fair comparison | Khóa biến model/workload/transport/resources |
-| Correctness | Goodput chỉ tính responses đã xác minh |
-| End-to-end | Có p95/p99, errors/timeouts và offered load |
-| Streaming | TTFC thật, heartbeats bị loại, terminal states đúng |
-| Async | Không block event loop, nhận diện ToolCallback bridge |
-| Bottleneck | Có bằng chứng scheduler/DB/model/CPU hoặc transport |
-| Resilience | Có 429/503/disconnect/slow consumer tests |
-| Security | Đúng actor/tenant và không lộ credentials |
-| Reproducibility | Có manifest, run IDs và kết quả lặp |
-| Reporting | Không bịa con số, không gộp p95 sai |
+| Fair comparison | Model, workload, transport, and resources held constant |
+| Correctness | Goodput counts only verified responses |
+| End-to-end | Reports p95/p99, errors/timeouts, and offered load |
+| Streaming | True TTFC, heartbeats excluded, accurate terminal states |
+| Async | Never blocks event loops; `ToolCallback` bridge accounted for |
+| Bottleneck | Evidence pinpoints scheduler, DB, model, CPU, or transport |
+| Resilience | Tested against 429/503, disconnects, and slow consumers |
+| Security | Actor/tenant isolation intact and zero leaked credentials |
+| Reproducibility | Manifests, run IDs, and repeated trials included |
+| Reporting | Zero fabricated numbers; no invalid p95 averaging |
 
-## 35. Những ngộ nhận phổ biến
+## 35. Common Misconceptions
 
-| Nhận định sai | Lý do | Cách làm đúng |
+| Misconception | Why It Is Wrong | Right Practice |
 |---|---|---|
-| “ASYNC chắc chắn nhanh hơn” | Có blocking bridge/DB/provider bottleneck | So theo load curves và metrics |
-| “`stream()` nghĩa MCP tools cũng stream token” | ChatModel Flux khác MCP SSE transport | Đo mỗi lớp riêng |
-| “HTTP 200 tức request thành công” | Stream có thể lỗi giữa chừng | Check terminal state/result |
-| “TTFB bằng TTFT” | Headers/heartbeat không phải token | Đo TTFC/TTFT thực |
-| “Một SSE event là một token” | Event có thể chứa nhiều tokens/metadata | Dùng provider token metrics |
-| “ToolCallback từ ASYNC client là non-blocking” | Adapter có blocking contract | Scheduler/offload và test |
-| “1000 active streams = CPU cao” | Có thể idle IO | Đo CPU/sockets/buffers |
-| “Average của pod p95 là global p95” | Percentiles không cộng/average được | Histogram aggregation |
-| “Chỉ đo completed requests là đủ” | Requests chậm có thể vẫn in-flight | Đếm dropped/censored requests |
-| “Tải 1 VU chứng minh SLO” | Closed-loop che coordinated omission | Open-loop workload |
-| “Timeout nhỏ hơn tăng throughput” | Có thể tăng error rate | Đo goodput |
-| “Unlimited buffer bảo vệ streaming” | Có thể OOM | Bounded backpressure |
-| “Tool discovery không tốn thời gian” | Modern per-request có thể list lại | Đo cold/warm/caching |
-| “Dùng SHARED cache cho mọi user để nhanh” | Có thể lộ catalog riêng tư | Scope-aware identity |
-| “Tăng threads giải quyết mọi nghẽn” | DB/model/rate limit vẫn giữ nguyên | Profiling và rate caps |
-| “Tracing không ảnh hưởng phép đo” | Instrumentation có overhead | Cùng sampling/config |
-| “Cancel stream tự rollback tool ghi” | Backend có thể đã commit | Idempotency/reconciliation |
-| “Một run là bằng chứng đủ” | GC/cache/network noise | Lặp và nêu độ biến thiên |
+| “ASYNC is always faster” | Blocking bridges, DBs, or providers still bottleneck | Compare load curves and metrics |
+| “`stream()` means MCP tools stream tokens too” | `ChatModel` `Flux` differs from MCP SSE transport | Measure each layer separately |
+| “HTTP 200 means the request succeeded” | Streams can fail mid-flight | Check terminal state and result |
+| “TTFB equals TTFT” | Headers/heartbeats are not tokens | Measure real TTFC/TTFT |
+| “One SSE event equals one token” | Events can carry multiple tokens or metadata | Use provider token usage metrics |
+| “`ToolCallback` from an ASYNC client is non-blocking” | The adapter still uses a blocking contract | Offload to scheduler and test |
+| “1,000 active streams = high CPU” | Streams can sit idle on I/O | Check CPU, sockets, and buffers |
+| “Mean of pod p95s equals global p95” | Percentiles cannot be averaged | Aggregate histogram buckets |
+| “Measuring completed requests is enough” | Stuck requests remain in flight | Track dropped/censored requests |
+| “1 VU load proves SLO compliance” | Closed-loop hides coordinated omission | Use open-loop workloads |
+| “Smaller timeouts boost throughput” | Usually raises error rates | Measure goodput |
+| “Unlimited buffers protect streaming” | Can cause OOM | Use bounded backpressure |
+| “Tool discovery is free” | Modern `PER_REQUEST` may re-list repeatedly | Measure cold/warm/caching |
+| “Use one `SHARED` cache for all users for speed” | Can leak private catalogs | Scope caches by identity |
+| “Adding threads fixes every bottleneck” | DB, model, and rate limits stay fixed | Profile and enforce rate caps |
+| “Tracing has zero measurement impact” | Instrumentation adds overhead | Fix sampling/config across runs |
+| “Stream cancel auto-rolls back write tools” | Backend may already have committed | Use idempotency and reconciliation |
+| “One run is enough proof” | GC, cache, and network jitter vary | Repeat and report variance |
 
-## 36. Checklist triển khai benchmark
+## 36. Benchmark Implementation Checklist
 
-- [ ] Tách rõ MCP Client type, MCP Server type, ChatClient call/stream và transport.
-- [ ] Khóa BOM, protocol revision và server/client SDK.
-- [ ] Kiểm tools/list và response schema đúng ở mọi mode.
-- [ ] Sử dụng cùng workload/model/test data/topology và auth scopes.
-- [ ] Có warm-up, cold-start run, steady, spike và soak.
-- [ ] Sử dụng open-loop khi kiểm SLO ở offered arrival rate.
-- [ ] Đếm goodput verified, errors, timeouts, cancels và dropped requests.
-- [ ] Báo p50/p95/p99 E2E, per-tool latency, model time và queue wait.
-- [ ] Phân biệt TTFB, TTFT, TTFC, TTLC và terminal completion.
-- [ ] Đo TTFC từ phía client SSE-aware, không chỉ host headers.
-- [ ] Parser xử lý heartbeat, multiline event, UTF-8 và disconnect.
-- [ ] Không gọi `.block()` từ WebFlux event-loop.
-- [ ] Quan sát boundedElastic threads/queue và HTTP/DB pool pending.
-- [ ] Có CPU/GC/heap/RSS/threads/FDs/sockets/egress metrics theo node.
-- [ ] Histogram buckets cho p95/p99 phù hợp và có sample counts.
-- [ ] Giữ cùng tracing/sampling; không bật raw prompt/tool content logs.
-- [ ] Đo tools/list/cache scope/listen riêng khi dùng modern.
-- [ ] Test multi-tenant isolation và quyền truy cập theo request.
-- [ ] Có 429/503/timeout/slow consumer/disconnect failure-injection.
-- [ ] Bảo đảm load tests không gọi tools ghi vào production.
-- [ ] Có run manifest, kết quả lặp và phân tích bottleneck.
-- [ ] Không công bố kết quả ước đoán như số liệu benchmark.
-- [ ] Chưa chạy vòng Content QA chuyên môn STEP 6 trong nhiệm vụ này.
+- [ ] Separate MCP Client type, MCP Server type, `ChatClient` `call`/`stream`, and transport.
+- [ ] Lock BOM, protocol revision, and server/client SDK versions.
+- [ ] Verify `tools/list` and response schemas work in every mode.
+- [ ] Hold workload, model, test data, topology, and auth scopes identical.
+- [ ] Include warm-up, cold-start, steady, spike, and soak runs.
+- [ ] Use open-loop arrival rates when testing SLOs under offered load.
+- [ ] Count verified goodput, errors, timeouts, cancellations, and dropped requests.
+- [ ] Report p50/p95/p99 E2E, per-tool latency, model time, and queue wait.
+- [ ] Distinguish TTFB, TTFT, TTFC, TTLC, and terminal completion.
+- [ ] Measure TTFC on an SSE-aware client, not just host headers.
+- [ ] Parser handles heartbeats, multiline events, split UTF-8, and disconnects.
+- [ ] Never call `.block()` from a WebFlux event loop.
+- [ ] Monitor `boundedElastic` threads/queues and HTTP/DB pool waits.
+- [ ] Collect CPU, GC, heap, RSS, threads, FDs, sockets, and egress per node.
+- [ ] Histogram buckets suit p95/p99 targets and include sample counts.
+- [ ] Keep tracing/sampling identical; disable raw prompt/tool content logs.
+- [ ] Measure `tools/list`, cache scope, and listen behavior separately in modern mode.
+- [ ] Test multi-tenant isolation and per-request authorization.
+- [ ] Include 429/503/timeout/slow-consumer/disconnect fault injection.
+- [ ] Ensure load tests never execute write tools against production.
+- [ ] Retain run manifests, repeated trials, and bottleneck analysis.
+- [ ] Never publish estimates as benchmark measurements.
+- [ ] STEP 6 domain Content QA has not yet been run in this task.
 
-## Kết luận
+## Conclusion
 
-Trong `SPRING_AI_MCP`, **đo tải SYNC, ASYNC và streaming** phải bắt đầu bằng việc **tách đúng mô hình lập trình, tầng MCP SDK, host ChatClient và transport**. Chọn MCP Client `ASYNC` không tự làm `ToolCallbackProvider` non-blocking; `ChatClient.stream()` không biến một `tools/call` thành token stream; và TTFB của SSE không đồng nghĩa người dùng đã nhận nội dung có ích.
+In `SPRING_AI_MCP`, **load testing SYNC, ASYNC, and streaming** begins with **separating programming models, MCP SDK layers, the Host `ChatClient`, and the transport**. Selecting `ASYNC` on the MCP Client does not make `ToolCallbackProvider` non-blocking; calling `ChatClient.stream()` does not turn `tools/call` into a token stream; and SSE TTFB does not mean the user received useful content.
 
-Kết quả có giá trị khi cùng workload, authentication và điều kiện tài nguyên được so bằng **goodput**, p95/p99, TTFC/TTLC, queue wait, concurrency, CPU/GC/socket usage, token cost và tỷ lệ lỗi. Spring AI Observability/Micrometer là nền tảng, nhưng các chỉ số riêng của MCP tool discovery, transport retry và streaming perception cần instrument thêm.
+Results are meaningful only when identical workloads, authentication, and resource budgets are compared using **goodput**, p95/p99, TTFC/TTLC, queue wait, concurrency, CPU/GC/socket usage, token costs, and error rates. Spring AI Observability and Micrometer form the foundation, while MCP tool discovery, transport retries, and perceived streaming require targeted custom instrumentation.
 
-**Ghi nhớ:** *Chế độ phù hợp là chế độ tạo kết quả đúng và giữ SLO ở tải mục tiêu trong giới hạn tài nguyên/quyền — không nhất thiết là mode có chữ ASYNC hay STREAMING.*
+**Takeaway:** *The right mode is whichever produces accurate results and meets SLOs at target load within resource and security boundaries—not necessarily the one labeled ASYNC or STREAMING.*
 
-### Tài liệu tham khảo
+### References
 
-- [Spring AI 2.1 — MCP Client Boot Starter](https://docs.spring.io/spring-ai/reference/api/mcp/mcp-client-boot-starter-docs.html): SYNC/ASYNC, blocking `ToolCallbackProvider`, modern client scopes, timeout và streaming thread.
-- [Spring AI 2.1 — MCP Server Boot Starter](https://docs.spring.io/spring-ai/reference/api/mcp/mcp-server-boot-starter-docs.html): SYNC/ASYNC handlers và STDIO/WebMVC/WebFlux transports.
-- [Spring AI 2.1 — ChatClient API](https://docs.spring.io/spring-ai/reference/api/chatclient.html): `call()`, `stream()`, Reactor/mixed imperative-reactive notes.
-- [Spring AI 2.1 — Observability](https://docs.spring.io/spring-ai/reference/observability/index.html): metrics/tracing `spring.ai.chat.client`, `gen_ai.client.operation`, `spring.ai.tool`.
-- [Spring AI — Tool Calling](https://docs.spring.io/spring-ai/reference/api/tools.html): tool callbacks, advisors và tool budgets.
+- [Spring AI 2.1 — MCP Client Boot Starter](https://docs.spring.io/spring-ai/reference/api/mcp/mcp-client-boot-starter-docs.html): SYNC/ASYNC, blocking `ToolCallbackProvider`, modern client scopes, timeouts, and streaming threads.
+- [Spring AI 2.1 — MCP Server Boot Starter](https://docs.spring.io/spring-ai/reference/api/mcp/mcp-server-boot-starter-docs.html): SYNC/ASYNC handlers and STDIO/WebMVC/WebFlux transports.
+- [Spring AI 2.1 — ChatClient API](https://docs.spring.io/spring-ai/reference/api/chatclient.html): `call()`, `stream()`, Reactor and mixed imperative–reactive notes.
+- [Spring AI 2.1 — Observability](https://docs.spring.io/spring-ai/reference/observability/index.html): metrics/tracing for `spring.ai.chat.client`, `gen_ai.client.operation`, and `spring.ai.tool`.
+- [Spring AI — Tool Calling](https://docs.spring.io/spring-ai/reference/api/tools.html): tool callbacks, advisors, and tool budgets.
 - [MCP 2025-11-25 — Transports](https://modelcontextprotocol.io/specification/2025-11-25/basic/transports): Streamable HTTP, stdio, SSE/reconnect/cancel.
 - [MCP 2026-07-28 — Transports](https://modelcontextprotocol.io/specification/2026-07-28/basic/transports): stateless transport, metadata, request-scoped SSE.
-- [MCP Java SDK — Modern Client](https://java.sdk.modelcontextprotocol.io/latest/client-modern/): transport/client lifecycle, sync/async và timeouts.
+- [MCP Java SDK — Modern Client](https://java.sdk.modelcontextprotocol.io/latest/client-modern/): transport/client lifecycle, sync/async, and timeouts.
 - [Spring Boot — Metrics](https://docs.spring.io/spring-boot/reference/actuator/metrics.html): Micrometer, Prometheus, JVM/HTTP/percentile histograms.
-- [Spring Boot — Tracing](https://docs.spring.io/spring-boot/reference/actuator/tracing.html): trace context/sampling.
+- [Spring Boot — Tracing](https://docs.spring.io/spring-boot/reference/actuator/tracing.html): trace context and sampling.
 - [Micrometer — Histograms and Percentiles](https://docs.micrometer.io/micrometer/reference/concepts/histogram-quantiles.html): histogram aggregation.
-- [Grafana k6 — Executors](https://grafana.com/docs/k6/latest/using-k6/scenarios/executors/): constant-arrival-rate/open-loop.
-- [Grafana k6 — Built-in Metrics](https://grafana.com/docs/k6/latest/using-k6/metrics/reference/): HTTP timings và custom Trend/Rate.
-- [Project Reactor — Reference](https://projectreactor.io/docs/core/release/reference/): scheduler, backpressure và cancellation.
+- [Grafana k6 — Executors](https://grafana.com/docs/k6/latest/using-k6/scenarios/executors/): constant-arrival-rate and open-loop load.
+- [Grafana k6 — Built-in Metrics](https://grafana.com/docs/k6/latest/using-k6/metrics/reference/): HTTP timings and custom `Trend`/`Rate`.
+- [Project Reactor — Reference](https://projectreactor.io/docs/core/release/reference/): schedulers, backpressure, and cancellation.
 
-**Ghi chú phiên bản/phạm vi:** Những thuộc tính `spring.ai.mcp.client.modern.*`, `ToolCallbackProvider` blocking và `ChatClient.stream()` mô tả dựa vào tài liệu Spring AI **2.1.0**, cùng MCP legacy `2025-11-25` và modern `2026-07-28`. Ví dụ Java/YAML/k6/PromQL là **mẫu triển khai**, không phải mã đã build hay benchmark đã chạy; người học phải kiểm đúng BOM, SDK và endpoint/test contract của dự án. Bài hoàn thành STEP 4 về nội dung, chưa qua Content QA chuyên môn STEP 6.
+**Version/scope note:** Descriptions of `spring.ai.mcp.client.modern.*`, blocking `ToolCallbackProvider`, and `ChatClient.stream()` reflect Spring AI **2.1.0** documentation alongside legacy MCP `2025-11-25` and modern `2026-07-28`. Java, YAML, k6, and PromQL snippets are **implementation patterns**, not pre-built binaries or executed benchmarks; verify exact BOM, SDK, and endpoint/test contracts in your project. This lesson completed STEP 4 content authoring and has not yet undergone STEP 6 domain Content QA.

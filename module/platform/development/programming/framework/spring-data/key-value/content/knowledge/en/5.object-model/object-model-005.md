@@ -1,92 +1,92 @@
-# Đối tượng có thể thay đổi và ảnh hưởng của việc chia sẻ tham chiếu
+# Mutable Objects and the Effects of Reference Sharing
 
-Trong Java, biến kiểu tham chiếu giữ địa chỉ tới một đối tượng. Khi gán một biến tham chiếu cho biến khác, hai biến có thể cùng trỏ tới một đối tượng. Nếu đối tượng đó có thể thay đổi, mọi nơi đang giữ tham chiếu tới nó đều có thể quan sát các thay đổi.
+In Java, a reference variable holds the address of an object. When assigning one reference variable to another, both variables can point to the same object. If that object is mutable, everywhere holding a reference to it can observe the changes.
 
-Điều này đặc biệt đáng chú ý khi dùng Spring Data KeyValue với **MapKeyValueAdapter**. Adapter Map lưu value trong bộ nhớ của tiến trình và giữ đối tượng Java làm value. Khi cùng một đối tượng được chia sẻ giữa service, template và mã gọi, việc thay đổi thuộc tính có thể làm dữ liệu đang nằm trong Map thay đổi ngay cả khi không có một thao tác ghi riêng tiếp theo. Cách ứng xử này khác với adapter có ranh giới chuyển đổi hoặc sao chép dữ liệu.
+This is especially notable when using Spring Data KeyValue with **MapKeyValueAdapter**. The Map adapter stores values in the process's memory and holds Java objects directly as values. When the same object is shared across services, templates, and callers, mutating a property can change the data sitting inside the Map even without a subsequent explicit write operation. This behavior differs from adapters that have a serialization or copying boundary.
 
-## Mục tiêu
+## Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt đối tượng và biến tham chiếu trong Java.
-- Giải thích aliasing và vì sao nhiều tham chiếu có thể cùng quan sát một đối tượng mutable.
-- Nhận biết ảnh hưởng của tham chiếu dùng chung khi lưu và đọc entity qua MapKeyValueAdapter.
-- Phân biệt việc sửa object trong bộ nhớ với việc ghi cập nhật qua adapter có cơ chế lưu trữ riêng.
-- Giảm lỗi ngoài ý muốn bằng immutable object, defensive copy và quy tắc cập nhật rõ ràng.
-- Nhận biết rủi ro khi nhiều luồng cùng thay đổi một entity.
+- Distinguish between an object and a reference variable in Java.
+- Explain aliasing and why multiple references can observe the same mutable object.
+- Recognize the impact of shared references when saving and reading entities through MapKeyValueAdapter.
+- Distinguish mutating an in-memory object from writing updates through an adapter with its own storage mechanism.
+- Reduce unintended side effects using immutable objects, defensive copies, and clear update rules.
+- Recognize the risks when multiple threads concurrently mutate an entity.
 
-## 1. Đối tượng và biến tham chiếu trong Java
+## 1. Objects and Reference Variables in Java
 
-Một đối tượng được tạo trong bộ nhớ. Biến tham chiếu giữ thông tin để truy cập đối tượng đó. Ví dụ:
+An object is created in memory. A reference variable holds the handle used to access that object. For example:
 
 ~~~java
-Product first = new Product("SKU-01", "Bàn phím");
+Product first = new Product("SKU-01", "Keyboard");
 Product second = first;
 ~~~
 
-Lệnh gán **second = first** không tạo một Product mới. Cả hai biến cùng trỏ tới một đối tượng:
+The assignment **second = first** does not create a new Product. Both variables point to the same object:
 
 ~~~mermaid
 flowchart TD
-    A["Biến first"] --> C["Một đối tượng Product"]
-    B["Biến second"] --> C
+    A["Variable first"] --> C["A single Product object"]
+    B["Variable second"] --> C
 ~~~
 
-Nếu lớp Product có thể thay đổi:
+If the Product class is mutable:
 
 ~~~java
-second.setName("Bàn phím cơ");
+second.setName("Mechanical keyboard");
 
-System.out.println(first.getName()); // Bàn phím cơ
+System.out.println(first.getName()); // Mechanical keyboard
 ~~~
 
-thì đọc qua **first** cũng thấy tên mới vì **first** và **second** là hai tham chiếu tới cùng một object.
+then reading via **first** also sees the new name because **first** and **second** are two references to the same object.
 
-Hiện tượng nhiều biến hoặc thành phần cùng truy cập một object được gọi là **chia sẻ tham chiếu**. Khi object có thể thay đổi trạng thái sau khi tạo, object đó là **mutable object**.
+The situation where multiple variables or components access the same object is called **reference sharing**. When an object can change its state after creation, that object is a **mutable object**.
 
-### Mutable và immutable
+### Mutable and Immutable
 
-- **Mutable object:** trạng thái có thể thay đổi sau khi khởi tạo. Ví dụ một Product có setter cho name hoặc price.
-- **Immutable object:** trạng thái không thể thay đổi sau khi khởi tạo. Ví dụ một lớp chỉ có field final, không cung cấp setter và không để lộ cấu trúc mutable bên trong.
+- **Mutable object:** state can change after initialization. For example, a Product with setters for name or price.
+- **Immutable object:** state cannot change after initialization. For example, a class with only final fields, no setters, and no exposed mutable internal structures.
 
-Một lớp có field final chưa chắc đã immutable. Nếu field final trỏ tới một List có thể thay đổi, nội dung List vẫn có thể bị sửa. Tính bất biến cần xét cả trạng thái bên trong đối tượng và những tham chiếu mà lớp công khai ra ngoài.
+A class with final fields is not necessarily immutable. If a final field points to a mutable List, the List's contents can still be modified. Immutability must account for both internal state and any references the class exposes externally.
 
-## 2. Aliasing và tác động của việc chia sẻ tham chiếu
+## 2. Aliasing and the Impact of Reference Sharing
 
-**Aliasing** xảy ra khi nhiều biến hoặc thành phần cùng giữ tham chiếu tới một object. Đây là hành vi bình thường của Java, nhưng có thể tạo ra tác động khó thấy nếu quyền thay đổi object không được kiểm soát.
+**Aliasing** occurs when multiple variables or components hold references to the same object. This is normal Java behavior, but it can produce subtle effects if mutation rights are not controlled.
 
-Ví dụ:
+For example:
 
 ~~~java
-Product product = new Product("SKU-01", "Bàn phím");
+Product product = new Product("SKU-01", "Keyboard");
 Product selected = product;
 Product cached = product;
 
-selected.setName("Bàn phím cơ");
+selected.setName("Mechanical keyboard");
 
-System.out.println(product.getName()); // Bàn phím cơ
-System.out.println(cached.getName());  // Bàn phím cơ
+System.out.println(product.getName()); // Mechanical keyboard
+System.out.println(cached.getName());  // Mechanical keyboard
 ~~~
 
-Một thay đổi thông qua **selected** ảnh hưởng đến kết quả đọc qua cả **product** và **cached**. Không có thao tác đồng bộ dữ liệu giữa ba biến; chúng vốn đã trỏ tới cùng object.
+A change made through **selected** affects reads through both **product** and **cached**. No data synchronization takes place among the three variables; they already point to the same object.
 
-### Địa chỉ tham chiếu khác với bản sao đối tượng
+### Reference Address vs. Object Copy
 
-| Thao tác | Kết quả |
+| Operation | Result |
 |---|---|
-| `Product b = a;` | Sao chép giá trị tham chiếu; hai biến trỏ cùng object. |
-| `new Product(a.getId(), a.getName())` | Tạo object Product mới với các giá trị được truyền vào. |
-| `b.setName("Mới")` khi `b == a` | Thay đổi trạng thái object mà cả hai biến truy cập. |
-| So sánh `a == b` | Kiểm tra hai biến có trỏ cùng object hay không. |
-| So sánh `a.equals(b)` | Kiểm tra tính bằng nhau theo cách lớp định nghĩa. |
+| `Product b = a;` | Copies the reference value; both variables point to the same object. |
+| `new Product(a.getId(), a.getName())` | Creates a new Product object with the supplied values. |
+| `b.setName("New")` when `b == a` | Mutates the state of the object accessed by both variables. |
+| Comparing `a == b` | Checks whether the two variables point to the exact same object. |
+| Comparing `a.equals(b)` | Checks equality according to how the class defines it. |
 
-Không nên dùng `==` để so sánh nội dung nghiệp vụ của hai entity. `==` trả lời câu hỏi về identity của object; `equals` trả lời câu hỏi về equality theo hợp đồng của lớp.
+Do not use `==` to compare the business content of two entities. `==` answers a question about object identity; `equals` answers a question about equality according to the class contract.
 
-## 3. Chia sẻ tham chiếu khi dùng MapKeyValueAdapter
+## 3. Reference Sharing When Using MapKeyValueAdapter
 
-MapKeyValueAdapter là adapter lưu trữ bằng Map trong bộ nhớ. Value được giữ dưới dạng object Java; adapter Map không tự serialize object thành dữ liệu bền vững hoặc tạo deep copy cho mỗi lần đọc và ghi. Do đó, với cách sử dụng Map adapter thông thường, cần xem entity mutable là object có thể được chia sẻ qua nhiều tham chiếu.
+MapKeyValueAdapter is an adapter backed by an in-memory Map. Values are held as Java objects; the Map adapter does not automatically serialize objects into durable storage or create deep copies on every read and write. Consequently, under typical Map adapter usage, mutable entities must be treated as objects that may be shared across multiple references.
 
-Ví dụ entity:
+Entity example:
 
 ~~~java
 import org.springframework.data.annotation.Id;
@@ -119,7 +119,7 @@ public class Product {
 }
 ~~~
 
-Sử dụng template:
+Using the template:
 
 ~~~java
 import org.springframework.data.keyvalue.core.KeyValueOperations;
@@ -129,72 +129,72 @@ import org.springframework.data.map.MapKeyValueAdapter;
 KeyValueOperations operations =
     new KeyValueTemplate(new MapKeyValueAdapter());
 
-Product product = new Product("SKU-01", "Bàn phím");
+Product product = new Product("SKU-01", "Keyboard");
 operations.insert(product);
 
-product.setName("Bàn phím cơ");
+product.setName("Mechanical keyboard");
 
 Product loaded = operations.findById("SKU-01", Product.class);
 System.out.println(loaded.getName());
 ~~~
 
-Với Map adapter lưu object trực tiếp, thay đổi trên object đã lưu có thể được quan sát khi đọc lại vì Map đang giữ chính object đó. Nếu template và adapter không có lớp chuyển đổi hoặc sao chép bổ sung, tham chiếu trả về cũng có thể là cùng object. Không nên suy rộng hành vi này cho mọi KeyValueAdapter: adapter khác có thể serialize, ánh xạ hoặc sao chép value theo cách riêng.
+With the Map adapter storing objects directly, mutations on a saved object can be observed on subsequent reads because the Map is holding that exact object. If the template and adapter have no additional conversion or copying layer, the returned reference may also be the same object. Do not generalize this behavior to all KeyValueAdapter implementations: other adapters may serialize, map, or copy values in their own ways.
 
-### Vì sao điều này quan trọng?
+### Why Does This Matter?
 
-Với Map adapter, ranh giới giữa object mà service đang sử dụng và object được lưu trong Map có thể không tách biệt. Ví dụ, một service nhận Product rồi thay đổi tên để phục vụ một màn hình xem trước có thể vô tình thay đổi luôn trạng thái đang được giữ trong Map.
+With the Map adapter, the boundary between the object a service uses and the object stored in the Map may not be isolated. For example, a service that receives a Product and changes its name for a preview screen might accidentally mutate the state held in the Map as well.
 
-Điều này có thể làm cho kết quả đọc phụ thuộc vào thứ tự các đoạn mã chạy. Một thành phần sửa object trước sẽ ảnh hưởng tới thành phần đọc sau.
+This can make read results depend on execution order. One component mutating the object earlier will affect another component reading it later.
 
-## 4. Thay đổi object trong bộ nhớ và thao tác cập nhật dữ liệu
+## 4. Mutating an In-Memory Object vs. Updating Persisted Data
 
-Cần phân biệt hai việc:
+Distinguish between two actions:
 
-1. **Thay đổi trạng thái object:** gọi setter hoặc sửa một collection bên trong object.
-2. **Ghi cập nhật qua abstraction lưu trữ:** gọi thao tác update/save mà adapter cung cấp hoặc yêu cầu.
+1. **Mutating object state:** calling a setter or modifying a collection inside the object.
+2. **Writing updates through the storage abstraction:** calling the update/save operation provided or required by the adapter.
 
-Với MapKeyValueAdapter lưu trực tiếp object, thay đổi trạng thái trên cùng tham chiếu có thể lập tức nhìn thấy trong Map. Điều này có thể khiến ứng dụng tưởng rằng mọi adapter đều hoạt động như vậy.
+With MapKeyValueAdapter storing objects directly, mutating state via the same reference can become immediately visible inside the Map. This can mislead an application into assuming every adapter works the same way.
 
-Với adapter có serialization hoặc tạo bản sao, thay đổi object ở phía ứng dụng không nhất thiết làm thay đổi dữ liệu đã lưu. Ứng dụng cần gọi thao tác cập nhật theo hợp đồng của adapter hoặc repository. Khi chuyển từ Map adapter sang adapter khác, hãy xác minh rõ thời điểm dữ liệu được ghi.
+With adapters that serialize or create copies, mutating an object on the application side does not necessarily alter stored data. The application must call the update operation according to the adapter or repository contract. When migrating from the Map adapter to another adapter, explicitly verify when data is persisted.
 
-Một quy tắc dễ bảo trì là coi entity đã đọc ra như một giá trị cần được cập nhật có chủ đích:
+A maintainable rule is to treat a read entity as a value that must be updated intentionally:
 
 ~~~java
 Product product = operations.findById("SKU-01", Product.class);
 
 if (product != null) {
-    product.setName("Bàn phím cơ");
+    product.setName("Mechanical keyboard");
     operations.update(product);
 }
 ~~~
 
-Ví dụ này làm rõ ý định cập nhật. Cách adapter cụ thể xử lý object tham chiếu có thể khiến lệnh update không cần thiết để quan sát thay đổi trong Map, nhưng thao tác tường minh giúp mã nghiệp vụ dễ hiểu hơn và phù hợp hơn khi thay adapter. Hãy kiểm tra hợp đồng thao tác của adapter đang dùng; không giả định update có cùng tác dụng phụ ở mọi implementation.
+This example clarifies the update intent. How a particular adapter handles object references might make the update call unnecessary to see changes in the Map, yet the explicit call makes business code easier to understand and safer when swapping adapters. Check the operation contract of the adapter in use; do not assume update has identical side effects in every implementation.
 
-## 5. Rủi ro khi chia sẻ object mutable
+## 5. Risks of Sharing Mutable Objects
 
-### Thay đổi ngoài dự kiến
+### Unintended Side Effects
 
-Một service có thể thay đổi entity vì mục đích hiển thị, chuẩn hóa hoặc tính toán tạm thời. Nếu service đó đang giữ tham chiếu dùng chung với kho Map, dữ liệu được nhìn thấy ở nơi khác cũng có thể đổi theo.
+A service might mutate an entity for display, normalization, or temporary calculation. If that service holds a reference shared with the Map store, the data seen elsewhere can change along with it.
 
-### Khó xác định nguồn gốc thay đổi
+### Hard-to-Trace Mutation Sources
 
-Khi nhiều thành phần có quyền sửa cùng một object, rất khó xác định đoạn mã nào đã làm thay đổi trạng thái. Lỗi thường xuất hiện ở một thao tác đọc sau đó, trong khi nguyên nhân nằm ở một thao tác sửa trước đó.
+When multiple components can modify the same object, it becomes difficult to determine which code path altered its state. Bugs often surface during a later read, while the root cause lies in an earlier mutation.
 
-### Trạng thái không nhất quán
+### Inconsistent State
 
-Một object có nhiều thuộc tính liên quan có thể bị quan sát giữa chừng khi một đoạn mã đang cập nhật từng field. Ví dụ, cập nhật price và discount riêng rẽ có thể làm một luồng khác đọc được tổ hợp giá trị chưa hoàn chỉnh.
+An object with multiple related properties can be observed mid-update while one code path modifies fields one by one. For instance, updating price and discount separately can let another thread read an incomplete combination of values.
 
-### Race condition giữa các luồng
+### Race Conditions Across Threads
 
-Map adapter có thể dùng cấu trúc Map an toàn cho thao tác truy cập Map, nhưng điều đó không làm cho object mutable nằm trong Map tự động thread-safe. Hai luồng cùng gọi setter trên một Product vẫn có thể ghi đè thay đổi của nhau hoặc đọc trạng thái không nhất quán.
+The Map adapter may use a thread-safe Map structure for Map operations, but that does not make mutable objects stored inside the Map automatically thread-safe. Two threads calling setters on the same Product can still overwrite each other's changes or observe inconsistent state.
 
-Không nên đánh đồng thread-safety của container với thread-safety của value. Nếu entity được chia sẻ giữa nhiều luồng, cần dùng immutable object, đồng bộ hóa phù hợp hoặc cơ chế cập nhật nguyên tử theo thiết kế.
+Do not equate container thread-safety with value thread-safety. If entities are shared across multiple threads, use immutable objects, proper synchronization, or atomic update mechanisms by design.
 
-## 6. Cách giảm rủi ro
+## 6. How to Reduce Risk
 
-### Ưu tiên immutable object khi phù hợp
+### Prefer Immutable Objects When Appropriate
 
-Nếu entity không cần thay đổi sau khi tạo, hãy thiết kế lớp không cung cấp setter và dùng field final:
+If an entity does not need to change after creation, design the class without setters and with final fields:
 
 ~~~java
 import org.springframework.data.annotation.Id;
@@ -223,29 +223,29 @@ public final class ProductSnapshot {
 }
 ~~~
 
-Đây là ví dụ minh họa thiết kế immutable. Cần bảo đảm cơ chế mapping và entity instantiation của phiên bản Spring Data đang dùng hỗ trợ constructor tương ứng. Với object chứa List, Map hoặc object mutable khác, cần bảo vệ cả cấu trúc lồng bên trong.
+This example illustrates immutable design. Ensure the mapping and entity instantiation mechanisms of your Spring Data version support the corresponding constructor. For objects containing Lists, Maps, or other mutable objects, protect nested internal structures as well.
 
-### Tạo defensive copy ở ranh giới
+### Create Defensive Copies at Boundaries
 
-Nếu service cần chỉnh sửa dữ liệu tạm thời, tạo một object riêng thay vì sửa trực tiếp object đang được chia sẻ:
+If a service needs to modify data temporarily, create a separate object rather than mutating a shared one directly:
 
 ~~~java
 Product stored = operations.findById("SKU-01", Product.class);
 
 if (stored != null) {
     Product draft = new Product(stored.getId(), stored.getName());
-    draft.setName("Tên dùng để xem trước");
+    draft.setName("Preview name");
 
-    // Chỉ dùng draft cho xử lý tạm thời.
+    // Use draft only for temporary processing.
     System.out.println(draft.getName());
 }
 ~~~
 
-**Defensive copy** là bản sao được tạo để bảo vệ object gốc khỏi thay đổi từ phía bên ngoài. Ví dụ trên sao chép các field đơn giản; nếu object có collection hoặc object lồng nhau, cần sao chép sâu các thành phần mutable mà service có thể sửa.
+A **defensive copy** is a copy created to protect the original object from external modifications. The example above copies simple fields; if an object has collections or nested objects, deep-copy any mutable components that the service might modify.
 
-### Giới hạn quyền thay đổi
+### Restrict Mutation Access
 
-Không trả entity mutable cho mọi tầng của ứng dụng nếu tầng nhận chỉ cần đọc dữ liệu. Có thể trả về DTO hoặc interface chỉ đọc để giảm số nơi có thể thay đổi trạng thái.
+Do not pass mutable entities to every application layer when the receiving layer only needs to read data. Return DTOs or read-only interfaces to reduce the number of places capable of changing state.
 
 ~~~java
 public record ProductView(String id, String name) {
@@ -258,44 +258,43 @@ ProductView view = product == null
     : new ProductView(product.getId(), product.getName());
 ~~~
 
-DTO là một bản biểu diễn dữ liệu phục vụ mục đích cụ thể. Việc tạo DTO tách phần đọc dữ liệu khỏi quyền thay đổi entity.
+A DTO is a data representation tailored for a specific purpose. Creating a DTO separates reading data from the ability to mutate the entity.
 
-### Định nghĩa quy tắc cập nhật
+### Define Clear Update Rules
 
-Chọn một nơi chịu trách nhiệm thay đổi entity. Ví dụ, service nghiệp vụ nhận yêu cầu đổi tên, kiểm tra điều kiện rồi thực hiện thao tác cập nhật. Tránh để controller, mapper, cache và nhiều service cùng sửa một object mà không có quy tắc.
+Designate a single owner responsible for modifying entities. For instance, a business service receives a rename request, checks invariants, and performs the update operation. Avoid letting controllers, mappers, caches, and multiple services mutate the same object without rules.
 
-### Kiểm soát truy cập đồng thời
+### Control Concurrent Access
 
-Nếu nhiều luồng cùng thao tác một entity, hãy thiết kế chính sách đồng bộ hóa. Có thể dùng immutable snapshot, lock ở phạm vi phù hợp hoặc cập nhật bằng cách tạo object mới. Chọn giải pháp theo yêu cầu nhất quán và mức độ truy cập đồng thời của ứng dụng.
+If multiple threads operate on the same entity, design a synchronization policy. You can use immutable snapshots, appropriately scoped locks, or updates that create a new object. Choose the solution based on your application's consistency requirements and concurrency level.
 
-## 7. Phân biệt identity, equality và bản sao
+## 7. Distinguishing Identity, Equality, and Copies
 
-Ba khái niệm này thường bị nhầm lẫn:
+These three concepts are frequently confused:
 
-| Khái niệm | Câu hỏi | Cách kiểm tra hoặc biểu hiện |
+| Concept | Question | How It Is Checked or Expressed |
 |---|---|---|
-| Identity | Hai biến có trỏ cùng object? | Toán tử `==` |
-| Equality | Hai object có được xem là bằng nhau theo nghiệp vụ? | `equals()` và `hashCode()` |
-| Copy | Có một object mới với trạng thái được sao chép? | Constructor, factory hoặc mapper tạo object mới |
+| Identity | Do two variables point to the same object? | The `==` operator |
+| Equality | Are two objects considered equal in business logic? | `equals()` and `hashCode()` |
+| Copy | Is there a new object with copied state? | Constructor, factory, or mapper creating a new object |
 
-Hai object khác identity vẫn có thể bằng nhau theo equality nếu cùng ID và lớp định nghĩa `equals` như vậy. Ngược lại, hai biến có cùng identity luôn truy cập cùng một trạng thái object.
+Two objects with different identities can still be equal under equality if they share the same ID and the class defines `equals` that way. Conversely, two variables with the same identity always access the exact same object state.
 
-Không nên viết `equals` và `hashCode` dựa trên field mutable nếu object được dùng làm key trong HashMap hoặc HashSet. Khi field tham gia hash thay đổi sau khi thêm object vào collection, collection có thể không tìm thấy phần tử theo cách mong đợi.
+Avoid implementing `equals` and `hashCode` using mutable fields if the object is used as a key in a HashMap or HashSet. When a field involved in hashing changes after the object is inserted into the collection, the collection may fail to locate the element as expected.
 
-Đối với MapKeyValueAdapter, key lưu entity thường được xác định từ metadata ID. Vì vậy, không nên thay đổi ID sau khi lưu. Việc thay đổi một thuộc tính nghiệp vụ như name khác với việc đổi key dùng để định vị bản ghi.
+For MapKeyValueAdapter, the key storing an entity is typically derived from ID metadata. Therefore, do not mutate the ID after saving. Changing a business property like name is different from changing the key used to locate the record.
 
-## 8. Tự kiểm tra
+## 8. Self-Check
 
-1. Khi thực hiện `Product second = first;`, có bao nhiêu object Product được tạo?
-2. Vì sao thay đổi `second.setName(...)` có thể làm kết quả đọc qua `first` thay đổi?
-3. MapKeyValueAdapter lưu object mutable trong Map có thể gây bất ngờ gì cho service khác đang dùng cùng tham chiếu?
-4. Vì sao container thread-safe không đồng nghĩa với entity bên trong nó thread-safe?
-5. Khi chuyển sang adapter có serialization, vì sao không nên dựa vào việc sửa object trong bộ nhớ để cập nhật dữ liệu đã lưu?
-6. Defensive copy cần làm gì thêm khi entity có List hoặc object mutable lồng bên trong?
+1. When executing `Product second = first;`, how many Product objects are created?
+2. Why can calling `second.setName(...)` change the result read through `first`?
+3. What surprises can storing mutable objects in a Map via MapKeyValueAdapter cause for another service holding the same reference?
+4. Why does a thread-safe container not mean the entities inside it are thread-safe?
+5. When switching to an adapter with serialization, why should you not rely on mutating an in-memory object to update persisted data?
+6. What extra work must a defensive copy do when an entity contains a List or nested mutable objects?
 
-**Gợi ý trả lời:** phép gán tham chiếu không tạo object mới; hai biến cùng trỏ một object; thay đổi có thể được nhìn thấy qua các alias; an toàn của Map không bảo vệ trạng thái mutable của value; adapter có serialization cần thao tác ghi theo hợp đồng; defensive copy cần sao chép cả các thành phần mutable lồng nhau nếu chúng có thể bị sửa.
+**Answer hints:** reference assignment does not create a new object; both variables point to the same object; mutations can be seen through aliases; thread safety of a Map does not protect the mutable state of its values; an adapter with serialization requires write operations per its contract; a defensive copy must also copy nested mutable components if they could be modified.
 
-## Kết luận
+## Conclusion
 
-Đối tượng mutable có thể được nhiều thành phần cùng tham chiếu. Với MapKeyValueAdapter, value được giữ trong bộ nhớ dưới dạng object Java, vì vậy việc chia sẻ tham chiếu có thể làm thay đổi trạng thái mà các thành phần khác đang quan sát. Hành vi này phụ thuộc implementation adapter và ranh giới chuyển đổi dữ liệu; không nên áp dụng giả định của Map cho mọi kho KeyValue. Thiết kế immutable, defensive copy, DTO chỉ đọc và quy tắc cập nhật tập trung giúp giảm thay đổi ngoài ý muốn, đồng thời làm cho ứng dụng dễ chuyển đổi adapter và an toàn hơn khi truy cập đồng thời.
-
+Mutable objects can be referenced by multiple components simultaneously. With MapKeyValueAdapter, values are kept in memory as Java objects, so reference sharing can alter state observed by other components. This behavior depends on the adapter implementation and data-conversion boundaries; do not apply Map-specific assumptions to every KeyValue store. Immutable design, defensive copies, read-only DTOs, and centralized update rules help reduce unintended mutations while making the application easier to migrate across adapters and safer under concurrent access.

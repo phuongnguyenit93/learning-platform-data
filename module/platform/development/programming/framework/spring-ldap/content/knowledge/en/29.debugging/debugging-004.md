@@ -1,12 +1,12 @@
-# Kiểm tra attribute trả về khác với attribute được yêu cầu trong Spring LDAP
+# Checking When Returned Attributes Differ from Requested Attributes in Spring LDAP
 
-Bạn tìm được một entry bằng `LdapTemplate`, nhưng `attrs.get("mail")` trả về `null` dù filter đã dùng email; hoặc ứng dụng nhận `cn` và `uid` mà thiếu `modifyTimestamp`. Đây chưa chắc là lỗi mapper. Trong LDAP, **điều kiện tìm kiếm**, **danh sách thuộc tính muốn nhận**, **dữ liệu thực sự tồn tại** và **quyền được đọc dữ liệu** là bốn yếu tố độc lập.
+You find an entry with `LdapTemplate`, yet `attrs.get("mail")` returns `null` even though the filter used the email; or the application receives `cn` and `uid` while missing `modifyTimestamp`. This is not necessarily a mapper bug. In LDAP, the **search condition**, the **list of attributes requested**, the **data that actually exists**, and **permission to read that data** are four independent factors.
 
-Bài debugging này hướng dẫn cách xác định chính xác thuộc tính nào đã được yêu cầu, thuộc tính nào server thực sự trả về và vì sao chúng khác nhau trong Spring LDAP. Ta sẽ dùng `LdapTemplate`, `LdapQueryBuilder`, `SearchControls` và `ldapsearch` để khoanh vùng; các nguyên tắc cũng hữu ích khi làm việc với `LdapClient`, `ContextMapper` hoặc ODM.
+This debugging lesson explains how to determine exactly which attributes were requested, which attributes the server actually returned, and why they differ in Spring LDAP. We will use `LdapTemplate`, `LdapQueryBuilder`, `SearchControls`, and `ldapsearch` to isolate the cause; the same principles are also helpful when working with `LdapClient`, `ContextMapper`, or ODM.
 
-## 1. Phân biệt filter, danh sách thuộc tính yêu cầu và tập trả về
+## 1. Distinguishing the Filter, Requested Attribute List, and Returned Set
 
-Giả sử máy chủ có entry thử nghiệm:
+Suppose the server holds a test entry:
 
 ```text
 dn: uid=lan,ou=people,dc=example,dc=com
@@ -19,75 +19,75 @@ description: Demo account
 modifyTimestamp: 20261127090000Z
 ```
 
-Giá trị `modifyTimestamp` trong ví dụ biểu diễn một **operational attribute** do server quản lý; khả năng đọc thuộc tính này phụ thuộc implementation và quyền của tài khoản bind.
+The `modifyTimestamp` value in the example represents an **operational attribute** managed by the server; readability of this attribute depends on the implementation and the bind account's permissions.
 
-Hai phần của truy vấn LDAP có mục đích khác nhau:
+Two parts of an LDAP query serve different purposes:
 
-- **Filter** `(&(objectClass=inetOrgPerson)(uid=lan))` chọn entry thỏa điều kiện.
-- **Requested attributes** như `cn`, `mail` quyết định những thuộc tính mà client muốn server gửi lại cho mỗi entry đã chọn.
+- **Filter** `(&(objectClass=inetOrgPerson)(uid=lan))` selects entries matching the condition.
+- **Requested attributes** such as `cn`, `mail` decide which attributes the client wants the server to return for each selected entry.
 
-Một truy vấn có thể tìm thấy entry vì `uid=lan` nhưng response **không chứa `uid`** nếu chỉ yêu cầu `cn` và `mail`. Ngược lại, đưa `mail` vào danh sách yêu cầu **không tạo ra `mail`** nếu entry thiếu thuộc tính hoặc tài khoản không được phép đọc.
+A query can find an entry because `uid=lan`, yet the response **does not contain `uid`** if only `cn` and `mail` were requested. Conversely, including `mail` in the requested list **does not produce `mail`** if the entry lacks the attribute or the account is not permitted to read it.
 
 ```mermaid
 flowchart TD
-    A[Base DN + search scope] --> B[Phạm vi entry được xét]
-    C[LDAP filter] --> D[Entry khớp điều kiện]
+    A[Base DN + search scope] --> B[Candidate entries considered]
+    C[LDAP filter] --> D[Matching entries]
     B --> D
     D --> E[Requested attributes]
-    E --> F{Thuộc tính tồn tại và được phép đọc?}
-    F -->|Có| G[Attribute xuất hiện trong kết quả]
-    F -->|Không| H[Attribute có thể bị thiếu trong kết quả]
+    E --> F{Attribute exists and is readable?}
+    F -->|Yes| G[Attribute appears in result]
+    F -->|No| H[Attribute may be missing from result]
     G --> I[AttributesMapper / ContextMapper / ODM]
     H --> I
 ```
 
-**Tách hai câu hỏi khi debug:**
+**Separate two questions when debugging:**
 
-1. *Có entry nào khớp truy vấn không?* Kiểm tra số entry trả về với mapper đơn giản.
-2. *Entry đó có các attribute mà code cần không?* Kiểm tra response attributes và mapping, không tự suy ra từ filter.
+1. *Did any entry match the query?* Check the returned entry count with a simple mapper.
+2. *Does that entry contain the attributes the code needs?* Inspect response attributes and mapping, rather than inferring from the filter.
 
-## 2. Cách yêu cầu thuộc tính trong LDAP và JNDI
+## 2. How Attributes Are Requested in LDAP and JNDI
 
-LDAP cho phép client chỉ rõ tập thuộc tính muốn nhận. Các giá trị đặc biệt thường dùng:
+LDAP allows the client to specify the set of attributes it wants to receive. Common special values:
 
-| Danh sách yêu cầu | Ý nghĩa trong LDAP | Lưu ý khi debug |
+| Request List | Meaning in LDAP | Debugging Notes |
 |---|---|---|
-| Không chỉ định danh sách (mặc định của search) | Thông thường trả về các **user attributes** | Không mặc định bao gồm mọi operational attribute. |
-| `cn`, `mail` | Yêu cầu đích danh hai thuộc tính | Nếu chỉ một field xuất hiện, cần kiểm tra schema, dữ liệu và ACL. |
-| `*` | Yêu cầu tất cả các **user attributes** được phép trả về | Có thể tạo phản hồi lớn và lộ nhiều dữ liệu; dùng trên server thử nghiệm. |
-| `+` | Yêu cầu tất cả các **operational attributes** được phép trả về theo hỗ trợ của server | Được quy định bởi RFC 3673; không phải server nào cũng hỗ trợ đồng nhất. |
-| `*` cùng `+` | Yêu cầu cả user và operational attributes | Dùng để kiểm chứng trong môi trường được kiểm soát, không mặc định ở production. |
-| `1.1` | Chỉ báo **không yêu cầu thuộc tính nào** khi dùng một mình | DN có thể vẫn xuất hiện; khi đi cùng tên thuộc tính khác, quy tắc xử lý khác. |
+| No list specified (search default) | Usually returns **user attributes** | Does not include all operational attributes by default. |
+| `cn`, `mail` | Requests those two attributes explicitly | If only one field appears, check schema, data, and ACLs. |
+| `*` | Requests all returnable **user attributes** | Can produce large responses and expose extra data; use on a test server. |
+| `+` | Requests all returnable **operational attributes** as supported by the server | Defined by RFC 3673; not all servers support it identically. |
+| `*` together with `+` | Requests both user and operational attributes | Use for verification in controlled environments, not by default in production. |
+| `1.1` | Indicates **no attributes requested** when used alone | The DN may still appear; when combined with other attribute names, handling rules differ. |
 
-Trong JNDI, `SearchControls#setReturningAttributes(String[])` có các trạng thái cần phân biệt:
+In JNDI, `SearchControls#setReturningAttributes(String[])` has distinct states to tell apart:
 
 ```java
 import javax.naming.directory.SearchControls;
 
 SearchControls controls = new SearchControls();
 
-// null: không chỉ định giới hạn tập thuộc tính; thường lấy user attributes.
+// null: no attribute subset specified; typically retrieves user attributes.
 controls.setReturningAttributes(null);
 
-// Mảng rỗng: chỉ yêu cầu entry, không yêu cầu attribute.
+// Empty array: requests the entry only, no attributes.
 controls.setReturningAttributes(new String[0]);
 
-// Chỉ yêu cầu hai attribute cụ thể.
+// Requests only two specific attributes.
 controls.setReturningAttributes(new String[] {"cn", "mail"});
 
-// Cú pháp chọn đặc biệt theo khả năng server hỗ trợ.
+// Special selector syntax depending on server support.
 controls.setReturningAttributes(new String[] {"*", "+"});
 ```
 
-Đừng nhầm `new String[0]` với `null`: chúng có ý nghĩa khác nhau. Ngoài ra, `SearchControls` còn chứa `searchScope`, giới hạn số entry, thời gian và các tùy chọn khác; nếu search không trả entry nào, việc thay danh sách attribute chưa giải quyết được filter hay scope sai.
+Do not confuse `new String[0]` with `null`: they have different meanings. In addition, `SearchControls` also holds `searchScope`, entry count limits, time limits, and other options; if the search returns no entries, changing the attribute list will not fix an incorrect filter or scope.
 
-Một số tên attribute được server biểu diễn bằng tên khác hoặc kèm **option**, chẳng hạn `userCertificate;binary` hay `cn;lang-vi`. Tên thuộc tính LDAP về bản chất không phân biệt hoa thường; khi so sánh metadata cần xử lý attribute description theo schema/option thay vì chỉ so sánh chuỗi nguyên xi.
+Some attribute names are represented by the server under another name or with **options**, such as `userCertificate;binary` or `cn;lang-vi`. LDAP attribute names are inherently case-insensitive; when comparing metadata, handle attribute descriptions according to schema/options rather than doing naive exact string matching.
 
-## 3. Ví dụ Spring LDAP: nhìn chính xác request và response
+## 3. Spring LDAP Example: Seeing the Exact Request and Response
 
-Giả sử `ContextSource` đã được cấu hình với base `dc=example,dc=com`, còn entry `uid=lan` là con trực tiếp của `ou=people`. Trong `LdapQueryBuilder`, `.base("ou=people")` là base **tương đối** so với `ContextSource.base`.
+Suppose `ContextSource` is configured with base `dc=example,dc=com`, and entry `uid=lan` is a direct child of `ou=people`. In `LdapQueryBuilder`, `.base("ou=people")` is the **relative** base with respect to `ContextSource.base`.
 
-Đoạn mã sau yêu cầu đúng `cn` và `mail`, sau đó trả về **trạng thái có/không có** của các thuộc tính. Mapper không tự ghi tên người dùng, email hoặc các giá trị riêng tư vào log.
+The following code requests specifically `cn` and `mail`, then returns the **presence/absence status** of the attributes. The mapper does not write usernames, emails, or private values into logs.
 
 ```java
 import java.util.List;
@@ -124,22 +124,22 @@ public final class AttributeProbe {
 }
 ```
 
-Với entry có đủ quyền đọc, phép kiểm thử dự kiến:
+For an entry with sufficient read permissions, the test is expected to yield:
 
 ```text
-Số entry: 1
+Entry count: 1
 hasCn  = true
 hasMail = true
-hasUid = false  // uid dùng trong filter, nhưng KHÔNG được yêu cầu trả về.
+hasUid = false  // uid is used in the filter, but NOT requested to be returned.
 ```
 
-Nếu `hasMail=false`, không được kết luận ngay là mapper hỏng: thuộc tính có thể không tồn tại, bị ACL che, có tên/option khác hoặc server bỏ qua yêu cầu do cấu hình đặc thù. Nếu số entry bằng **0**, mapper chưa được gọi; quay lại kiểm tra base, scope, filter, bind identity trước.
+If `hasMail=false`, do not immediately conclude the mapper is broken: the attribute might not exist, might be hidden by an ACL, might have a different name/option, or the server might omit it due to specific configuration. If the entry count is **0**, the mapper was not called; go back and check base, scope, filter, and bind identity first.
 
-**Chú ý API:** `LdapQueryBuilder.searchScope(...)` dùng enum `SearchScope.ONELEVEL`/`SUBTREE`. Khi dùng overload `LdapTemplate.search(...)` nhận đối tượng `SearchControls`, scope dùng hằng số JNDI `SearchControls.ONELEVEL_SCOPE`. Hai kiểu scope khác nhau về API nhưng mô tả cùng phạm vi tìm kiếm.
+**API Note:** `LdapQueryBuilder.searchScope(...)` uses the `SearchScope.ONELEVEL`/`SUBTREE` enum. When using the `LdapTemplate.search(...)` overload that accepts a `SearchControls` object, scope uses JNDI constants such as `SearchControls.ONELEVEL_SCOPE`. The two scope types differ in API but describe the same search scope.
 
-## 4. Kiểm tra bằng `SearchControls` để loại trừ lỗi builder
+## 4. Testing with `SearchControls` to Rule Out Builder Bugs
 
-Khi nghi ngờ bộ dựng `LdapQuery`, có thể xây trực tiếp `SearchControls` trên dữ liệu **giả và cố định** trong môi trường kiểm thử:
+When suspecting the `LdapQuery` builder, you can construct `SearchControls` directly with **synthetic, constant** data in a test environment:
 
 ```java
 import java.util.List;
@@ -153,19 +153,19 @@ controls.setReturningAttributes(new String[] {"uid", "cn", "mail"});
 
 List<Boolean> found = ldapTemplate.search(
         "ou=people",        // Relative to ContextSource.base
-        "(uid=lan)",        // Hằng số thử nghiệm; không ghép input người dùng
+        "(uid=lan)",        // Test constant; do not concatenate user input
         controls,
         (AttributesMapper<Boolean>) attrs ->
                 attrs.get("uid") != null && attrs.get("cn") != null);
 ```
 
-Đoạn kiểm tra này trả `Boolean` cho từng entry, vì vậy `found.size()` là số entry còn `found.get(0)` (nếu có) cho biết hai thuộc tính mong đợi có mặt cùng nhau hay không. Nó giúp tách **tập entry tìm được** ra khỏi **thuộc tính nhận được**. Trong code production, dùng builder/`Filter` để escape giá trị từ người dùng, tránh nối LDAP filter thủ công.
+This check returns a `Boolean` per entry, so `found.size()` gives the entry count while `found.get(0)` (if present) shows whether both expected attributes appear together. It helps separate **the set of entries found** from **the attributes received**. In production code, use the builder/`Filter` to escape user-provided values, avoiding manual LDAP filter concatenation.
 
-Nếu hai cách gọi trả attribute khác nhau, so sánh toàn bộ tham số: base, filter, scope, `returningAttributes`, referral, size/time limit và danh tính bind. Thay mapper có thể làm khác kết quả Java, nhưng mapper không thể tự làm xuất hiện thuộc tính mà LDAP server chưa gửi.
+If the two approaches return different attributes, compare all parameters: base, filter, scope, `returningAttributes`, referrals, size/time limits, and bind identity. Changing the mapper can alter the Java result, but a mapper cannot conjure an attribute the LDAP server never sent.
 
-## 5. Xác định những attribute thực sự được trả về
+## 5. Identifying Which Attributes Were Actually Returned
 
-Đôi khi ta muốn biết **tên** các attribute nhận được, thay vì chỉ kiểm tra những tên đã biết. Trong môi trường kiểm thử, `Attributes.getIDs()` có thể liệt kê các attribute ID mà JNDI cung cấp.
+Sometimes you want to know the **names** of the received attributes, rather than checking only known names. In a test environment, `Attributes.getIDs()` can list the attribute IDs provided by JNDI.
 
 ```java
 import java.util.LinkedHashSet;
@@ -190,22 +190,22 @@ public static Set<String> attributeIds(Attributes attributes)
 }
 ```
 
-Hàm trả tập **tên attribute**, không chứa giá trị. Tuy vậy, trong production, ngay cả tên attribute tùy biến, số lượng field hoặc sự hiện diện của một field nhạy cảm cũng có thể tiết lộ thông tin. Nên chỉ ghi trạng thái theo danh sách tên đã được phê duyệt, ví dụ `expectedCn=true`, `returnedCn=false`, hoặc so sánh trong một integration test rồi assert kết quả. Tránh in nguyên object `Attributes`, toàn bộ entry, DN hoặc filter có dữ liệu thật.
+This helper returns the set of **attribute names**, containing no values. Still, in production, even custom attribute names, field counts, or the presence of a sensitive field can disclose information. It is better to log status against an allowlisted set of names, such as `expectedCn=true`, `returnedCn=false`, or compare inside an integration test and assert the result. Avoid printing the full `Attributes` object, whole entries, DNs, or filters containing real data.
 
-Để chẩn đoán một entry, sử dụng phép so sánh:
+To diagnose an entry, use a comparison like:
 
 ```text
 requested: cn, mail, uid
 returned : cn, uid
 missing  : mail
-extra    : (không có)
+extra    : (none)
 ```
 
-“Missing” ở đây có nghĩa **không có trong response**, không chứng minh entry gốc không chứa attribute. “Extra” cũng cần xem liệu client thực sự đã gửi chỉ danh sách mong muốn hay dùng wildcard/`null`. Một số thư viện mapping có thể thêm thuộc tính kỹ thuật vào request; hãy xác minh request hiệu lực trước khi suy luận rằng server trả dữ liệu ngoài yêu cầu.
+"Missing" here means **absent from the response**, not proof that the original entry lacks the attribute. "Extra" also requires checking whether the client actually sent only the intended list or used a wildcard/`null`. Some mapping libraries may add technical attributes to the request; verify the effective request before concluding the server returned unrequested data.
 
-## 6. Đối chiếu với `ldapsearch` bằng cùng tài khoản
+## 6. Cross-Checking with `ldapsearch` Using the Same Account
 
-Nếu ứng dụng thiếu `mail`, hãy chạy truy vấn độc lập tới cùng server LDAP. Trong ví dụ dưới đây, DN của base là **đầy đủ** (khác với base tương đối trong `LdapTemplate`):
+If the application is missing `mail`, run an independent query against the same LDAP server. In the example below, the base DN is the **full DN** (unlike the relative base in `LdapTemplate`):
 
 ```bash
 ldapsearch -LLL -x \
@@ -215,94 +215,94 @@ ldapsearch -LLL -x \
   -s one "(uid=lan)" cn mail uid
 ```
 
-`-W` yêu cầu nhập mật khẩu tương tác; không đưa mật khẩu vào shell history. Dùng LDAPS với xác thực chứng chỉ máy chủ và CA phù hợp. Chỉ chạy với dữ liệu/tài khoản mà bạn được phép kiểm tra.
+`-W` prompts for the password interactively; do not put passwords into shell history. Use LDAPS with proper server certificate and CA validation. Only run against data and accounts you are authorized to inspect.
 
-Để khảo sát khác biệt giữa user và operational attributes, có thể chạy trên directory thử nghiệm:
+To explore the difference between user and operational attributes, you can run against a test directory:
 
 ```bash
-# User attributes (theo quyền của bind identity)
+# User attributes (subject to bind identity permissions)
 ldapsearch -LLL -x -H ldaps://ldap.example.com:636 \
   -D "uid=reader,ou=system,dc=example,dc=com" -W \
   -b "uid=lan,ou=people,dc=example,dc=com" \
   -s base "(objectClass=*)" "*"
 
-# Yêu cầu một operational attribute cụ thể
+# Request a specific operational attribute
 ldapsearch -LLL -x -H ldaps://ldap.example.com:636 \
   -D "uid=reader,ou=system,dc=example,dc=com" -W \
   -b "uid=lan,ou=people,dc=example,dc=com" \
   -s base "(objectClass=*)" modifyTimestamp
 ```
 
-Nếu `ldapsearch` và ứng dụng cùng lấy đúng server, cùng bind identity, DN, scope và attribute selection mà khác kết quả, hãy kiểm tra referral, schema, ACL và đặc tính client. Đừng so sánh một lệnh `ldapsearch` bind bằng tài khoản quản trị với ứng dụng dùng tài khoản chỉ đọc: sự khác biệt quyền có thể giải thích toàn bộ hiện tượng.
+If `ldapsearch` and the application hit the exact same server with the same bind identity, DN, scope, and attribute selection yet return different results, inspect referrals, schema, ACLs, and client behavior. Do not compare an `ldapsearch` command bound as an administrator account against an application using a read-only account: the permission difference alone can explain the entire discrepancy.
 
-## 7. Những nguyên nhân phổ biến khiến request khác response
+## 7. Common Reasons Request Differs from Response
 
-| Triệu chứng | Khả năng cần kiểm tra | Phép thử có ích |
+| Symptom | Possibility to Check | Useful Check |
 |---|---|---|
-| Trả entry nhưng mapper nhận `null` với `mail` | Entry thiếu `mail`, quyền đọc hạn chế, requested list loại `mail` | Yêu cầu `mail` tường minh trên cùng entry; so sánh bằng service account. |
-| Có `uid` trong filter nhưng không có trong mapper | `uid` không nằm trong `returningAttributes` | Thêm `uid` vào danh sách yêu cầu; giữ filter và scope. |
-| Không thấy `modifyTimestamp` khi dùng mặc định hoặc `*` | Operational attribute không tự được gửi cùng user attributes | Yêu cầu `modifyTimestamp` hoặc thử `+` nếu server hỗ trợ. |
-| Mapper trả không có thuộc tính nào dù tìm thấy entry | `new String[0]`, `1.1` hoặc cài đặt thuộc tính trả về rỗng | Kiểm tra `SearchControls.getReturningAttributes()` và request thực tế. |
-| `cn` có giá trị nhưng app bảo thiếu | Mapper tìm sai attribute ID/option, lỗi chuyển kiểu, mapping ODM không đúng | Kiểm tra `getIDs()`, tên theo schema, annotation và kiểu dữ liệu. |
-| Chỉ thiếu field với một số tài khoản bind | ACL/visibility khác nhau giữa các danh tính | Chạy cùng truy vấn với hai tài khoản kiểm thử được cấp phép; đối chiếu chính sách quyền. |
-| Kết quả khác giữa server LDAP/Active Directory | Schema, đặc tính operational/constructed attribute, giới hạn provider | Xác nhận loại directory, attribute đặc thù và tài liệu server. |
-| Attribute đa giá trị bị mất hoặc sai giá trị | Mapper dùng `get()` và bỏ qua các giá trị khác | Dùng `Attribute.getAll()`, xử lý kiểu dữ liệu và ý nghĩa thứ tự. |
-| Entry không có trong response | Filter, base DN, scope hoặc ACL tìm kiếm | Dùng mapper `Boolean.TRUE` và xác minh số entry trước khi debug attribute. |
+| Entry returned, but mapper sees `null` for `mail` | Entry lacks `mail`, restricted read permission, requested list omits `mail` | Request `mail` explicitly on the same entry; compare using the service account. |
+| `uid` is in the filter, but absent in mapper | `uid` is not in `returningAttributes` | Add `uid` to the requested list; keep filter and scope unchanged. |
+| `modifyTimestamp` missing with default or `*` | Operational attributes are not automatically returned alongside user attributes | Request `modifyTimestamp` or try `+` if the server supports it. |
+| Mapper receives no attributes despite finding entry | `new String[0]`, `1.1`, or empty returning-attributes setting | Check `SearchControls.getReturningAttributes()` and the actual request. |
+| `cn` has a value, but app reports missing | Mapper looks up wrong attribute ID/option, type conversion error, wrong ODM mapping | Check `getIDs()`, schema name, annotations, and data types. |
+| Field missing only for certain bind accounts | Different ACL/visibility across identities | Run the same query with two authorized test accounts; compare permission policies. |
+| Results differ across LDAP servers/Active Directory | Schema, operational/constructed attribute behavior, provider limits | Confirm directory type, server-specific attributes, and server documentation. |
+| Multi-valued attribute loses or returns wrong value | Mapper calls `get()` and ignores other values | Use `Attribute.getAll()`, handle data types and ordering semantics. |
+| Entry missing from response | Filter, base DN, scope, or search ACL | Use `Boolean.TRUE` mapper and verify entry count before debugging attributes. |
 
-### 7.1. Schema, alias, option và thuộc tính đa giá trị
+### 7.1. Schema, Aliases, Options, and Multi-Valued Attributes
 
-Tên attribute có thể có alias hoặc option; đồng nhất tên dựa trên schema của directory và kiểm tra cả chuỗi ID thực tế khi nghi ngờ. Đặc biệt, `userCertificate;binary` có thể được trả với option; thao tác `attrs.get("userCertificate")` không nhất thiết tương đương trong mọi provider. Một số directory trả về giá trị dạng byte array thay vì chuỗi. Không dùng `toString()` cho binary data hoặc ép kiểu mọi giá trị sang `String`.
+Attribute names can have aliases or options; normalize names based on the directory schema and check the actual attribute ID strings when in doubt. In particular, `userCertificate;binary` can be returned with an option; `attrs.get("userCertificate")` is not necessarily equivalent across all providers. Some directories return values as byte arrays instead of strings. Do not call `toString()` on binary data or cast every value to `String`.
 
-Với multi-value attribute, `get()` chỉ lấy một giá trị; muốn đọc đầy đủ, lặp `getAll()` trong mapper và đóng `NamingEnumeration` sau khi dùng. LDAP không bảo đảm thứ tự nghiệp vụ của mọi multi-value attribute; nếu cần thứ tự phải có quy tắc do ứng dụng định nghĩa.
+For multi-valued attributes, `get()` retrieves only one value; to read all values, iterate over `getAll()` in the mapper and close the `NamingEnumeration` afterward. LDAP does not guarantee business ordering for all multi-valued attributes; if ordering matters, an application-defined rule is required.
 
-### 7.2. Operational và constructed attributes
+### 7.2. Operational and Constructed Attributes
 
-`modifyTimestamp`, `createTimestamp` hoặc `entryUUID` là ví dụ thường thấy, nhưng tập thuộc tính vận hành phụ thuộc server. Một số thuộc tính là **constructed/computed**, có thể chỉ được trả khi yêu cầu đích danh hoặc chỉ ở scope/điều kiện cụ thể. Không mặc định `*` hoặc `+` bảo đảm lấy được toàn bộ thông tin từ mọi server.
+`modifyTimestamp`, `createTimestamp`, or `entryUUID` are common examples, but the set of operational attributes depends on the server. Some attributes are **constructed/computed**, and may only be returned when explicitly requested or only under specific scopes/conditions. Do not assume `*` or `+` guarantees retrieving everything from every server.
 
-Riêng Microsoft Active Directory có các giới hạn đặc thù khi trả **thuộc tính liên kết đa giá trị rất lớn**; server có thể gửi các tên có dạng `member;range=0-1499` thay vì trả ngay một `member` chứa tất cả giá trị. Khoảng range và hành vi phụ thuộc server/cấu hình; nếu gặp dấu `;range=...`, cần xử lý ranged retrieval theo cơ chế của AD thay vì kết luận dữ liệu đã mất. Đây là trường hợp riêng của AD, không phải quy tắc chung cho mọi LDAP server.
+Specifically, Microsoft Active Directory has distinct limits when returning **very large multi-valued linked attributes**; the server may send attribute names like `member;range=0-1499` instead of returning a single `member` attribute containing all values at once. The range interval and behavior depend on the server/configuration; if you encounter `;range=...`, implement AD ranged retrieval instead of concluding data was lost. This is specific to AD, not a general rule for all LDAP servers.
 
-### 7.3. ACL và kết quả rỗng có thể trông giống nhau
+### 7.3. ACLs and Empty Results Can Look Alike
 
-ACL có thể khiến thuộc tính được phép tìm bằng filter nhưng không được phép **đọc giá trị** trong response; chính sách cụ thể phụ thuộc máy chủ và rule. Vì vậy, một entry khớp `(uid=lan)` không chứng minh `uid` sẽ hiển thị trong response. Không tự nâng quyền, không ghi giá trị nhạy cảm vào log để “chứng minh” ACL. Hãy so sánh bằng danh tính kiểm thử được cho phép và ghi nhận trạng thái hiện diện theo yêu cầu tối thiểu.
+ACLs can allow an attribute to be matched in a filter while denying permission to **read its value** in the response; the exact policy depends on the server and rules. Therefore, an entry matching `(uid=lan)` does not prove `uid` will appear in the response. Do not escalate privileges or log sensitive values to "prove" an ACL. Compare using authorized test identities and record presence status in line with least-privilege requirements.
 
-## 8. Quy trình debug đề xuất
+## 8. Recommended Debugging Workflow
 
-1. **Khóa các điều kiện tìm kiếm.** Ghi mã cấu hình endpoint, base DN hiệu lực, filter ID, scope và bind identity đã được phép sử dụng. Xác minh ứng dụng có tìm đúng entry hay không.
-2. **Chụp danh sách thuộc tính muốn nhận trong code.** Xem `LdapQueryBuilder.attributes(...)`, `SearchControls.getReturningAttributes()`, wildcard, `null` hay mảng rỗng; đừng dựa trên suy đoán từ mapper.
-3. **Tạo bản so sánh an toàn.** Kiểm tra sự hiện diện của tên thuộc tính đã được cho phép trong `Attributes`, không ghi giá trị thật. Phân biệt 0 entry với 1 entry nhưng 0 attribute.
-4. **Xác minh trên LDAP client độc lập.** Giữ nguyên server, bind DN, filter, scope và danh sách thuộc tính. Thử một attribute thiếu bằng cách yêu cầu đích danh.
-5. **Điều tra server/schema/ACL.** Nếu độc lập vẫn thiếu, kiểm tra entry thật sự có field không, field thuộc user/operational, quyền đọc, alias/option, provider-specific behavior.
-6. **Cuối cùng mới xem mapper/ODM.** Nếu response đã có thuộc tính nhưng DTO mất hoặc sai, xem mapper, kiểu dữ liệu, quy tắc null, multi-value, annotation `@Attribute`/`@Id` và việc request field nào.
+1. **Lock down search conditions.** Record endpoint config ID, effective base DN, filter ID, scope, and authorized bind identity. Verify whether the application finds the right entry.
+2. **Capture the requested attribute list in code.** Inspect `LdapQueryBuilder.attributes(...)`, `SearchControls.getReturningAttributes()`, wildcards, `null`, or empty arrays; do not guess from the mapper.
+3. **Create a safe comparison.** Check the presence of allowlisted attribute names in `Attributes` without logging real values. Distinguish 0 entries from 1 entry with 0 attributes.
+4. **Verify with a standalone LDAP client.** Keep server, bind DN, filter, scope, and attribute list identical. Test a missing attribute by requesting it explicitly.
+5. **Investigate server/schema/ACLs.** If it is still missing in the standalone client, check whether the entry actually has the field, whether it is a user/operational attribute, read permissions, aliases/options, and provider-specific behavior.
+6. **Check mapper/ODM last.** If the response already contains the attribute yet the DTO loses or misreads it, inspect the mapper, data types, null rules, multi-value handling, `@Attribute`/`@Id` annotations, and which fields were requested.
 
-Sơ đồ rút gọn để dùng khi gặp sự cố:
+Summary diagram for troubleshooting incidents:
 
 ```mermaid
 flowchart TD
-    A[Mapper báo thiếu attribute] --> B{Search có trả entry?}
-    B -->|Không| C[Kiểm tra base, scope, filter và quyền search]
-    B -->|Có| D{Request đã chỉ định attribute?}
-    D -->|Không| E[Kiểm tra null, empty, wildcard và operational]
-    D -->|Có| F{Response Attributes có field?}
-    F -->|Không| G[Kiểm tra schema, dữ liệu, ACL, option, server]
-    F -->|Có| H[Kiểm tra mapper, kiểu và multi-value]
+    A[Mapper reports missing attribute] --> B{Did search return entries?}
+    B -->|No| C[Check base, scope, filter, and search permissions]
+    B -->|Yes| D{Did request specify attributes?}
+    D -->|No| E[Check null, empty, wildcards, and operational]
+    D -->|Yes| F{Do response Attributes contain field?}
+    F -->|No| G[Check schema, data, ACL, options, server]
+    F -->|Yes| H[Check mapper, types, and multi-values]
 ```
 
-## 9. Bài thực hành trên directory thử nghiệm
+## 9. Hands-On Exercise on a Test Directory
 
-Với entry `uid=lan` có `uid`, `cn`, `mail` và tài khoản bind có quyền đọc các field đó, thực hiện:
+With an entry `uid=lan` containing `uid`, `cn`, `mail` and a bind account authorized to read those fields, run:
 
-| Truy vấn | Kết quả dự kiến và cách giải thích |
+| Query | Expected Result and Explanation |
 |---|---|
-| `filter=(uid=lan)`, request `cn` | Tìm được entry; có `cn`, không được kỳ vọng có `uid` trong response. |
-| Cùng filter, request `cn,uid` | Có thể đọc cả `cn` và `uid` nếu có quyền. |
-| Cùng filter, request mảng rỗng | Vẫn có thể xác định entry khớp, nhưng không nhận thuộc tính. |
-| Cùng filter, request `modifyTimestamp` | Chỉ nhận nếu server cung cấp và bind account được phép đọc. |
-| Cùng filter, request `mail` dưới account không được đọc `mail` | Có thể thiếu `mail` hoặc nhận lỗi theo chính sách server; kiểm tra ACL. |
-| Cùng filter, mapper chỉ đọc `displayName` trong khi request `cn` | Mapper sẽ không tự đổi `cn` thành `displayName` nếu không có quy tắc mapping. |
+| `filter=(uid=lan)`, request `cn` | Entry found; `cn` present, `uid` should not be expected in response. |
+| Same filter, request `cn,uid` | Both `cn` and `uid` readable if permitted. |
+| Same filter, request empty array | Still identifies matching entry, but receives no attributes. |
+| Same filter, request `modifyTimestamp` | Received only if server provides it and bind account may read it. |
+| Same filter, request `mail` under account without `mail` read permission | `mail` may be missing or error returned per server policy; check ACL. |
+| Same filter, mapper reads `displayName` while request asks for `cn` | Mapper will not automatically rename `cn` to `displayName` without a mapping rule. |
 
-**Tự trả lời:** Nếu `attrs.get("mail") == null`, ba bằng chứng nào cần có trước khi sửa Java mapper? Gợi ý: một bằng chứng về **entry**, một bằng chứng về **attribute đã yêu cầu**, và một bằng chứng về **response thực tế dưới đúng quyền bind**.
+**Self-check question:** If `attrs.get("mail") == null`, which three pieces of evidence are needed before editing the Java mapper? Hint: one piece of evidence about the **entry**, one about the **requested attributes**, and one about the **actual response under the right bind permissions**.
 
-Sau khi thử, ghi một bảng chẩn đoán ngắn như sau mà không điền PII:
+After testing, record a short diagnostic table like this without filling in PII:
 
 ```text
 operationId : people.findByUid
@@ -315,4 +315,4 @@ missing     : [mail]
 nextCheck   : schema / ACL / original entry
 ```
 
-Mấu chốt của bài debugging: **tìm thấy entry**, **yêu cầu attribute** và **nhận được attribute** là ba trạng thái khác nhau. Trong Spring LDAP, hãy xác nhận `returningAttributes` trước, quan sát `Attributes` nhận được rồi mới kiểm tra `AttributesMapper`, `ContextMapper` hoặc ODM. Cách làm này giúp sửa đúng lớp lỗi mà không vô tình mở rộng quyền đọc hay ghi dữ liệu thư mục nhạy cảm vào log.
+The crux of this debugging lesson: **finding an entry**, **requesting an attribute**, and **receiving an attribute** are three separate states. In Spring LDAP, confirm `returningAttributes` first, observe the received `Attributes`, and only then inspect `AttributesMapper`, `ContextMapper`, or ODM. This approach fixes the right layer without accidentally broadening read permissions or leaking sensitive directory data into logs.

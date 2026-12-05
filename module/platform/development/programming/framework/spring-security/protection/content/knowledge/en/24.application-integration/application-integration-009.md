@@ -1,74 +1,74 @@
-# Trang nhúng, popup và tài nguyên bên thứ ba
+# Embedded Pages, Popups, and Third-Party Resources
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Bài học thuộc chương **Tích hợp ứng dụng** của module **SPRING_SECURITY_HTTP_PROTECTION**, tập trung vào cách Spring Security phối hợp với những ranh giới bảo mật do trình duyệt thực thi khi ứng dụng nhúng hoặc mở nội dung từ hệ thống khác.
+This lesson belongs to the **Application Integration** chapter of the **SPRING_SECURITY_HTTP_PROTECTION** module and focuses on how Spring Security works together with browser-enforced security boundaries when an application embeds or opens content from other systems.
 
-Sau bài học, người học có thể:
+After completing this lesson, learners will be able to:
 
-- Phân biệt **top-level navigation, iframe/embed, popup/window.opener, script/font/image từ CDN, fetch/XHR và webhook** theo khả năng đọc dữ liệu, gửi cookie, chạy mã và tác động tới origin ứng dụng.
-- Thiết kế chính sách **clickjacking protection** với `X-Frame-Options` và **CSP `frame-ancestors`**, hiểu vì sao `frame-src` không thay `frame-ancestors`.
-- Cho phép một trang được nhúng vào đối tác **một cách giới hạn theo route/origin** mà không vô hiệu hóa bảo vệ iframe cho toàn bộ ứng dụng.
-- Sử dụng **`<iframe sandbox>`, Permissions Policy/`allow`, `referrerpolicy`** và tách origin để giảm quyền nội dung không tin cậy; nêu được giới hạn của sandbox và điều kiện nguy hiểm khi kết hợp `allow-scripts` với `allow-same-origin`.
-- Xây dựng trao đổi qua **`window.postMessage`** có kiểm tra `origin`, `source`, schema, loại thông điệp và correlation; tránh gửi secret hoặc nhận lệnh HTML/JS tùy ý.
-- Dùng **`noopener`/`noreferrer`** với popup/link thông thường, đồng thời nhận diện ranh giới bảo mật của popup SSO/OAuth cần kênh trả kết quả.
-- Phân tích **SameSite, third-party cookie restrictions, cookie partitioning và Storage Access API** trong iframe đăng nhập, widget nhúng, trang thanh toán và các callback federated login.
-- Giảm nguy cơ **third-party script/supply-chain compromise** bằng hạn chế nhà cung cấp, CSP, Subresource Integrity (SRI), version pinning, CSP reporting, kiểm nguồn asset và kế hoạch thu hồi.
-- Phân biệt **CORS, Same-Origin Policy (SOP), CSP, CORP, COEP, COOP** để tránh cấu hình chồng chéo hoặc vô tình làm hỏng popup/embedded integration.
-- Cấu hình và kiểm thử bảo vệ header, CSRF, CORS, frame policy cho **Servlet/Spring MVC và Reactive/WebFlux** bằng `MockMvc`, `WebTestClient`, browser E2E và công cụ Network.
-- Chẩn đoán lỗi “Refused to frame”, sandbox block, CORS, CSP, SRI hash mismatch, popup bị chặn, `window.opener` bị tách, cookie không gửi trong iframe và các phản hồi HTTP do proxy gây ra.
+- Distinguish **top-level navigation, iframe/embed, popup/window.opener, script/font/image from a CDN, fetch/XHR, and webhooks** by their ability to read data, send cookies, execute code, and affect the application origin.
+- Design a **clickjacking protection** policy using `X-Frame-Options` and **CSP `frame-ancestors`**, and understand why `frame-src` does not replace `frame-ancestors`.
+- Allow a page to be embedded by a partner **in a route- and origin-scoped manner** without disabling iframe protection for the entire application.
+- Use **`<iframe sandbox>`, Permissions Policy/`allow`, `referrerpolicy`**, and origin isolation to restrict the privileges of untrusted content; explain the limitations of sandboxing and the dangerous condition created when combining `allow-scripts` with `allow-same-origin`.
+- Build **`window.postMessage`** communication that validates `origin`, `source`, schema, message type, and correlation; avoid sending secrets or accepting arbitrary HTML/JS commands.
+- Use **`noopener`/`noreferrer`** for ordinary popups/links, while recognizing the security boundary of SSO/OAuth popups that require a channel to return results.
+- Analyze **SameSite, third-party cookie restrictions, cookie partitioning, and the Storage Access API** in login iframes, embedded widgets, payment pages, and federated login callbacks.
+- Mitigate **third-party script/supply-chain compromise** risks through vendor minimization, CSP, Subresource Integrity (SRI), version pinning, CSP reporting, asset provenance checks, and revocation/rollback plans.
+- Distinguish **CORS, Same-Origin Policy (SOP), CSP, CORP, COEP, and COOP** to avoid overlapping configurations or accidentally breaking popup/embedded integrations.
+- Configure and test response header protection, CSRF, CORS, and framing policies for **Servlet/Spring MVC and Reactive/WebFlux** using `MockMvc`, `WebTestClient`, browser E2E tests, and Network inspection tools.
+- Diagnose "Refused to frame" errors, sandbox blocks, CORS, CSP, SRI hash mismatches, blocked popups, severed `window.opener` references, missing cookies in iframes, and proxy-induced HTTP responses.
 
-## 1. Bối cảnh: tích hợp hệ thống không đồng nghĩa chia sẻ quyền
+## 1. Context: System Integration Does Not Mean Shared Privileges
 
-Một ứng dụng có thể vừa:
+An application may simultaneously:
 
-1. Hiển thị dashboard của công ty trong iframe ở cổng đối tác.
-2. Nhúng video, bản đồ hoặc cổng thanh toán từ nhà cung cấp vào trang của chính ứng dụng.
-3. Mở cửa sổ đăng nhập liên kết qua IdP, chờ kết quả để cập nhật giao diện.
-4. Tải JavaScript/CSS/font từ CDN và gọi API của bên thứ ba.
-5. Nhận webhook server-to-server từ nhà cung cấp thanh toán.
+1. Display a company dashboard inside an iframe on a partner portal.
+2. Embed a video, map, or payment gateway from a vendor into the application's own page.
+3. Open a federated login window via an IdP and wait for the result to update the UI.
+4. Load JavaScript/CSS/fonts from a CDN and call a third-party API.
+5. Receive server-to-server webhooks from a payment provider.
 
-Những thao tác trên trông giống nhau vì đều “làm việc với bên thứ ba”, nhưng có **các ranh giới tin cậy hoàn toàn khác nhau**.
+These operations look similar because they all "work with third parties," yet they involve **completely different trust boundaries**.
 
-Ví dụ hệ thống:
+Example system:
 
 ~~~text
-Ứng dụng chính / Spring RP:  https://app.example.com
-Đối tác nhúng dashboard:     https://partner.example.net
-Widget đặt trong app:       https://widget.vendor.example
-Nhà cung cấp định danh:      https://login.identity.example
-CDN JavaScript:              https://cdn.vendor.example
-Webhook:                     POST /integrations/payment/webhook
+Main application / Spring RP:  https://app.example.com
+Partner embedding dashboard:   https://partner.example.net
+Widget embedded in app:        https://widget.vendor.example
+Identity provider:             https://login.identity.example
+JavaScript CDN:                https://cdn.vendor.example
+Webhook:                       POST /integrations/payment/webhook
 ~~~
 
-**Không được** coi một domain đã được phép mở iframe là domain được đọc dữ liệu người dùng, gửi lệnh POST, thực thi script trong parent page hoặc xác thực webhook. Mỗi quyền phải được cấp **đúng cơ chế và đúng hướng**.
+You **must not** assume that a domain permitted to open an iframe is permitted to read user data, send POST commands, execute scripts in the parent page, or authenticate webhooks. Every privilege must be granted with the **right mechanism and in the right direction**.
 
-### 1.1. Sơ đồ các ranh giới
+### 1.1. Boundary Diagram
 
 ~~~mermaid
 flowchart LR
-    U[Browser người dùng] --> P[Trang chính tại app.example.com]
-    P -->|iframe src| W[Widget tại widget.vendor.example]
-    P -->|script src| J[JavaScript CDN của nhà cung cấp]
-    P -->|window.open| O[IdP hoặc popup bên ngoài]
-    P -->|fetch API| A[API khác origin]
-    Partner[Trang partner.example.net] -->|iframe src| E[Trang /embed/report tại Spring app]
+    U[User Browser] --> P[Main page at app.example.com]
+    P -->|iframe src| W[Widget at widget.vendor.example]
+    P -->|script src| J[Vendor JavaScript CDN]
+    P -->|window.open| O[IdP or external popup]
+    P -->|fetch API| A[Cross-origin API]
+    Partner[partner.example.net page] -->|iframe src| E[Page /embed/report at Spring app]
     Provider[Payment provider backend] -->|HTTPS webhook| H[Spring webhook endpoint]
 ~~~
 
-**Câu hỏi bảo mật cần hỏi cho từng mũi tên:**
+**Security questions to ask for every arrow:**
 
-- Ai **chọn URL**? Có cho nhập domain bất kỳ không?
-- Mã của bên thứ ba chạy **trong origin nào**?
-- Browser có gửi cookie/session RP hoặc IdP không?
-- Ai có thể **đọc response** hoặc thao tác DOM?
-- Ai xác minh identity/quyền trên tài nguyên?
-- Header/CSRF policy phát ở **document nào**, bởi Spring, reverse proxy hay CDN?
-- Khi integration thất bại, chức năng còn an toàn và dữ liệu có bị rò không?
+- Who **chooses the URL**? Can an arbitrary domain be supplied?
+- **In which origin** does third-party code execute?
+- Does the browser send RP or IdP cookies/sessions?
+- Who can **read the response** or manipulate the DOM?
+- Who verifies identity and resource authorization?
+- On **which document** are the header/CSRF policies emitted—by Spring, a reverse proxy, or a CDN?
+- When the integration fails, does the feature remain safe and free of data leaks?
 
-### 1.2. Khái niệm then chốt: nhập mã và nhập giao diện là hai việc khác nhau
+### 1.2. Key Concept: Importing Code and Importing UI Are Two Different Things
 
-Hai đoạn markup:
+These two markup snippets:
 
 ~~~html
 <iframe src="https://widget.vendor.example/chat"></iframe>
@@ -77,18 +77,18 @@ Hai đoạn markup:
         defer></script>
 ~~~
 
-không có cùng rủi ro.
+do not carry the same risk.
 
-- **Iframe khác origin**: nội dung chạy trong browsing context và origin của widget, bị Same-Origin Policy hạn chế đọc DOM của parent. Vẫn cần kiểm framing policy, sandbox, postMessage, cookies, UI overlay, clickjacking và quyền của widget.
-- **Script tải từ CDN khác origin**: sau khi được chấp nhận, JavaScript thực thi **trong origin/quyền của trang đã nhúng script**. Nó có thể đọc DOM, lấy CSRF token lộ trong HTML, phát request dưới phiên người dùng và thao tác UI; `HttpOnly` ngăn đọc cookie trực tiếp nhưng **không ngăn script same-origin gửi request**.
+- **Cross-origin iframe**: content executes inside the widget's browsing context and origin, restricted by the Same-Origin Policy from reading the parent's DOM. You still need to control framing policy, sandbox, postMessage, cookies, UI overlays, clickjacking, and the widget's permissions.
+- **Script loaded from a cross-origin CDN**: once accepted, the JavaScript executes **in the origin and with the privileges of the page that embedded it**. It can read the DOM, extract CSRF tokens exposed in HTML, issue requests under the user's session, and manipulate the UI; `HttpOnly` prevents directly reading cookies, but **does not prevent a same-origin script from sending requests**.
 
-Vì vậy một JavaScript bên thứ ba thường đòi **mức độ tin cậy cao hơn nhiều** so với một iframe cross-origin được sandbox phù hợp.
+Therefore, third-party JavaScript generally requires a **much higher level of trust** than a properly sandboxed cross-origin iframe.
 
-## 2. Origin, site, browsing context và hướng đi của dữ liệu
+## 2. Origin, Site, Browsing Context, and Data Flow Direction
 
-### 2.1. Origin không phải site
+### 2.1. Origin Is Not Site
 
-**Origin** của HTTP(S) là tổ hợp **scheme + hostname + port**:
+An HTTP(S) **origin** is the combination of **scheme + hostname + port**:
 
 ~~~text
 https://app.example.com
@@ -97,165 +97,165 @@ https://app.example.com:8443
 http://app.example.com
 ~~~
 
-Bốn URL trên có những origin khác nhau. Trong khi đó, **site** theo chính sách SameSite hiện đại thường là **schemeful site** — scheme và registrable domain dựa vào Public Suffix List. Hai HTTPS subdomain của cùng registrable domain có thể same-site nhưng cross-origin.
+The four URLs above have different origins. Meanwhile, under modern SameSite policies, a **site** is typically a **schemeful site**—the scheme plus the registrable domain based on the Public Suffix List. Two HTTPS subdomains of the same registrable domain can be same-site yet cross-origin.
 
-| Cặp URL | Same-origin? | Same-site? | Hệ quả chính |
+| URL Pair | Same-origin? | Same-site? | Main Consequence |
 |---|---|---|---|
-| `https://app.example.com` và chính nó | Có | Có | JS cùng origin có thể truy cập cùng DOM theo SOP |
-| `https://app.example.com` và `https://api.example.com` | Không | Thường có | Cross-origin fetch cần CORS; cookie vẫn phải đúng Domain/Path |
-| `https://app.example.com` và `https://widget.vendor.example` | Không | Không | SOP hạn chế iframe; SameSite/third-party cookies quan trọng |
-| `http://app.example.com` và `https://app.example.com` | Không | Khác theo schemeful site | HTTPS/Secure/SameSite có thể đổi hành vi |
-| `https://app.example.com` và `https://app.example.com:8443` | Không | Có | Port ảnh hưởng origin, không ảnh hưởng registrable site |
+| `https://app.example.com` and itself | Yes | Yes | Same-origin JS can access the same DOM under SOP |
+| `https://app.example.com` and `https://api.example.com` | No | Usually yes | Cross-origin fetch requires CORS; cookies still require matching Domain/Path |
+| `https://app.example.com` and `https://widget.vendor.example` | No | No | SOP restricts the iframe; SameSite/third-party cookies matter |
+| `http://app.example.com` and `https://app.example.com` | No | Different under schemeful site | HTTPS/Secure/SameSite can change behavior |
+| `https://app.example.com` and `https://app.example.com:8443` | No | Yes | Port affects origin, not the registrable site |
 
-Một cookie **host-only** cho `app.example.com` không tự được gửi sang `api.example.com` dù hai host same-site; `Domain`, `Path`, `Secure`, thời hạn và browser policy phải cùng thỏa.
+A **host-only** cookie for `app.example.com` is not automatically sent to `api.example.com` even if the two hosts are same-site; `Domain`, `Path`, `Secure`, expiration, and browser policy must all be satisfied.
 
-### 2.2. Những đường đi khác nhau
+### 2.2. Different Communication and Loading Paths
 
-| Cơ chế | Có navigation không? | JS parent đọc DOM/response đối tác? | Điều kiện quan trọng |
+| Mechanism | Navigation? | Can parent JS read partner DOM/response? | Key Conditions |
 |---|---|---|---|
-| `<iframe src="...">` | Tạo browsing context con | Không nếu cross-origin, trừ kênh được cho phép | Parent `frame-src`, child `frame-ancestors`, sandbox, cookies |
-| `window.open(url)` | Mở browsing context mới | SOP hạn chế nếu khác origin | Popup blocker, opener/noopener, COOP, OAuth |
-| `<script src="...">` | Không | Script chạy bằng quyền **trang nhúng** | CSP `script-src`, SRI, vendor trust |
-| `<img src="...">` | Không | Không đọc byte tùy ý chỉ vì ảnh được render | `img-src`, CORS khi xử lý canvas, referrer |
-| `<link rel="stylesheet">` | Không | CSS có thể tác động layout/tài nguyên | `style-src`, URL trong CSS, SRI/CORS khi dùng |
-| `fetch("https://other/...")` | Không | Bị CORS/response tainting giới hạn | `connect-src`, CORS, credentials |
-| HTML `<form action="...">` | Có thể navigate tab/frame | Không cần CORS cho submit navigation | `form-action`, CSRF bên nhận, SameSite |
-| Browser top-level `302 Location` | Có | Không cần CORS để điều hướng | Redirect allowlist, protocol tokens |
-| Backend webhook POST | Không qua browser | Không áp browser CORS | HMAC/signature, replay/idempotency, network trust |
+| `<iframe src="...">` | Creates a child browsing context | No if cross-origin, except via permitted channels | Parent `frame-src`, child `frame-ancestors`, sandbox, cookies |
+| `window.open(url)` | Opens a new browsing context | Restricted by SOP if cross-origin | Popup blocker, opener/noopener, COOP, OAuth |
+| `<script src="...">` | No | Script runs with **embedding page** privileges | CSP `script-src`, SRI, vendor trust |
+| `<img src="...">` | No | Cannot read arbitrary bytes just because image renders | `img-src`, CORS when processing canvas, referrer |
+| `<link rel="stylesheet">` | No | CSS can affect layout and resource requests | `style-src`, URLs inside CSS, SRI/CORS when used |
+| `fetch("https://other/...")` | No | Limited by CORS/response tainting | `connect-src`, CORS, credentials |
+| HTML `<form action="...">` | Can navigate tab/frame | Does not require CORS for submit navigation | `form-action`, target CSRF protection, SameSite |
+| Browser top-level `302 Location` | Yes | Does not require CORS for navigation | Redirect allowlist, protocol tokens |
+| Backend webhook POST | Does not go through browser | Browser CORS does not apply | HMAC/signature, replay/idempotency, network trust |
 
-### 2.3. Same-Origin Policy không thay authorization
+### 2.3. Same-Origin Policy Does Not Replace Authorization
 
-SOP ngăn script từ một origin trực tiếp đọc DOM/cookie/response của origin khác trong nhiều ngữ cảnh. Nó **không chứng minh người dùng có quyền xem một file hoặc project**. Nếu widget gọi endpoint Spring `GET /api/projects/99`, backend vẫn phải kiểm principal, tenant và resource ACL; không được dựa vào “iframe khác origin không đọc được” như lớp duy nhất.
+SOP prevents scripts from one origin from directly reading DOM, cookies, or responses of another origin in many contexts. It **does not prove the user is authorized to view a file or project**. If a widget calls the Spring endpoint `GET /api/projects/99`, the backend must still verify the principal, tenant, and resource ACL; you must not rely on "a cross-origin iframe cannot read it" as the sole defense.
 
-Một URL nhúng có thể bị copy/chia sẻ; **`frame-ancestors` chỉ hạn chế browser được phép render nó trong những trang nào**, không cấp hay thu hồi quyền API ở server.
+An embed URL can be copied or shared; **`frame-ancestors` only restricts which pages the browser may render it inside**, and neither grants nor revokes server-side API permissions.
 
-## 3. Threat model: clickjacking, thông điệp giả, script độc hại và dữ liệu rò
+## 3. Threat Model: Clickjacking, Spoofed Messages, Malicious Scripts, and Data Leaks
 
-### 3.1. Các mục tiêu tấn công
+### 3.1. Attack Targets
 
-| Nguy cơ | Cách xảy ra | Phòng vệ ưu tiên |
+| Threat | How It Happens | Primary Defenses |
 |---|---|---|
-| **Clickjacking/UI redressing** | Attacker đặt iframe trong trang giả, che/đè nút | `frame-ancestors`, XFO, UX xác nhận thao tác |
-| **Data leak trong embedded page** | Dùng URL ID/secret không kiểm ACL hoặc cache chung | Authentication + object-level authorization, no-store |
-| **Cross-origin message spoofing** | Website khác gửi `postMessage` giả lệnh | Kiểm `event.origin`/`source`, schema, nonce/correlation |
-| **Popup tabnabbing** | Trang mở thay đổi location của opener | `rel=noopener`, opener policy, COOP khi phù hợp |
-| **OAuth popup response injection** | Popup giả báo login success hoặc đưa code/token attacker | State/nonce/PKCE, trusted callback, message verification |
-| **Third-party cookie breakage** | Browser không gửi cookie RP/IdP trong iframe | Chọn kiến trúc, Storage Access/partitioning, không bỏ auth |
-| **CSRF từ embedded context** | Browser tự gửi credential trên unsafe POST phù hợp cookie policy | Spring CSRF token, method semantics, authorization |
-| **Third-party script compromise** | CDN/vendor update chèn JS độc hại vào app origin | Giảm vendor, version pin, CSP/SRI, monitoring |
-| **SRI bypass bởi loader động** | File script được pin nhưng tự tải mã khác | CSP strict, dependency audit, không tin chỉ SRI |
-| **XSS trong embed content** | Nội dung do user upload chạy cùng RP origin | Origin isolation, sandbox, CSP, sanitization |
-| **CORS cấu hình rộng** | API cho origin ngoài đọc credentialed response | Allowlist, credentials policy, auth/ACL |
-| **COOP làm mất kênh popup** | Browsing context group tách opener | Kiểm COOP và thiết kế popup flow/fallback |
-| **COEP chặn widget** | Cross-origin resource thiếu CORS/CORP opt-in | Xác định nhu cầu isolation, vendor support |
-| **Thông tin rò qua Referer** | URL chứa token/PII đi sang third-party asset | Referrer-Policy, token hygiene, không để secret ở URL |
-| **Webhook giả** | Attacker tự POST “payment success” tới backend | Signature + timestamp + replay prevention + idempotency |
-| **External asset outage** | CDN/IdP/widget lỗi hoặc chậm | Timeouts, graceful fallback, vendor health monitoring |
+| **Clickjacking/UI redressing** | Attacker embeds an iframe in a decoy page and overlays/hides buttons | `frame-ancestors`, XFO, action confirmation UX |
+| **Data leak in embedded page** | Unchecked URL IDs/secrets without ACLs or shared caching | Authentication + object-level authorization, `no-store` |
+| **Cross-origin message spoofing** | Another site sends spoofed `postMessage` commands | Validate `event.origin`/`source`, schema, nonce/correlation |
+| **Popup tabnabbing** | Opened page changes the opener's location | `rel=noopener`, opener policy, COOP when appropriate |
+| **OAuth popup response injection** | Spoofed popup reports login success or injects attacker code/token | State/nonce/PKCE, trusted callback, message verification |
+| **Third-party cookie breakage** | Browser refuses to send RP/IdP cookies inside an iframe | Architecture choice, Storage Access/partitioning, never disable auth |
+| **CSRF from embedded context** | Browser automatically attaches credentials on unsafe POST if cookie policy allows | Spring CSRF token, method semantics, authorization |
+| **Third-party script compromise** | Compromised CDN/vendor update injects malicious JS into app origin | Minimize vendors, version pinning, CSP/SRI, monitoring |
+| **SRI bypass via dynamic loader** | Pinned script loads additional unpinned code dynamically | Strict CSP, dependency auditing, do not rely on SRI alone |
+| **XSS in embedded content** | User-uploaded content executes under RP origin | Origin isolation, sandbox, CSP, sanitization |
+| **Overly permissive CORS** | API lets external origins read credentialed responses | Exact allowlist, credentials policy, auth/ACL |
+| **COOP breaking popup channels** | Browsing context group severs the opener reference | Test COOP and design popup flow/fallback |
+| **COEP blocking widgets** | Cross-origin resource lacks CORS/CORP opt-in | Assess isolation need and vendor support |
+| **Information leak via Referer** | URL containing tokens/PII leaks to third-party assets | `Referrer-Policy`, token hygiene, never put secrets in URLs |
+| **Spoofed webhook** | Attacker POSTs fake "payment success" to backend | Signature + timestamp + replay prevention + idempotency |
+| **External asset outage** | CDN/IdP/widget fails or stalls | Timeouts, graceful fallback, vendor health monitoring |
 
-### 3.2. Clickjacking cụ thể
+### 3.2. Clickjacking in Detail
 
-Attacker xây trang:
+An attacker builds a page:
 
 ~~~html
-<div class="decoy">Bấm để nhận phần thưởng</div>
+<div class="decoy">Click to claim your prize</div>
 <iframe
   src="https://app.example.com/account/delete"
   class="transparent-overlay"></iframe>
 ~~~
 
-CSS có thể đặt iframe mờ/đúng vị trí để khiến user **tưởng đang bấm nội dung khác**. Nếu trang được frame, user đã authenticated và hành động nguy hiểm có thể kích hoạt bằng click, đây là UI redressing.
+CSS can position a transparent iframe directly over the decoy so the user **believes they are clicking something else**. If the page can be framed, the user is authenticated, and the dangerous action can be triggered by a click, this is UI redressing.
 
-**CSRF token không giải quyết mọi clickjacking**: victim có thể tự tương tác với một trang RP hợp lệ bên trong iframe và trang đó mang CSRF token hợp lệ. Vì vậy cần framing policy trên **response của trang nhạy cảm**, cùng xác nhận thao tác, reauthentication/MFA khi cần.
+**CSRF tokens do not solve all clickjacking**: the victim can interact with a genuine RP page inside the iframe, and that page legitimately carries a valid CSRF token. Therefore, you need framing policies on **sensitive page responses**, along with action confirmations and reauthentication/MFA where appropriate.
 
-### 3.3. Khi user là người nhúng nội dung bên thứ ba
+### 3.3. When Your Application Embeds Third-Party Content
 
-Nếu RP là **parent** nhúng một widget, rủi ro khác: widget có thể chèn UI lừa người dùng, nhận dữ liệu qua postMessage, tải tài nguyên từ các origin khác, lạm dụng permission được `allow` cấp, hoặc liên kết tới site lừa đảo. Cần sandbox, hạn chế capability, allowlist provider origin và không đưa secrets vào URL/widget.
+When the RP is the **parent** embedding a widget, the risks differ: the widget might display deceptive UI, receive data via `postMessage`, load resources from other origins, abuse capabilities granted via `allow`, or link out to phishing sites. Apply sandboxing, minimize capabilities, allowlist provider origins, and keep secrets out of URLs and widgets.
 
-### 3.4. Các lớp không được dùng thay thế nhau
+### 3.4. Layers Must Not Be Substituted for Each Other
 
-- `frame-ancestors` hạn chế **ai được nhúng trang này**.
-- `frame-src` hạn chế **trang này được nhúng trang nào**.
-- `sandbox` hạn chế quyền một browsing context con.
-- SOP kiểm hạn chế truy cập cross-origin của JS.
-- CORS kiểm khả năng JS đọc cross-origin response theo policy.
-- Spring Security CSRF kiểm unsafe browser requests.
-- Authentication/authorization kiểm caller và object.
-- SRI kiểm byte tải của **một subresource đã pin**, không kiểm hành vi nghiệp vụ của JS hợp lệ.
-- COOP/COEP/CORP giải quyết isolation và chính sách tải tài nguyên, không thay CSP/cookie/token checks.
+- `frame-ancestors` restricts **who may embed this page**.
+- `frame-src` restricts **which pages this page may embed**.
+- `sandbox` restricts the capabilities of a child browsing context.
+- SOP restricts cross-origin JavaScript access.
+- CORS governs whether JavaScript may read a cross-origin response under policy.
+- Spring Security CSRF protects unsafe browser requests.
+- Authentication/authorization verifies the caller and the object.
+- SRI verifies the downloaded bytes of **a pinned subresource**, not the business logic behavior of legitimate JS.
+- COOP/COEP/CORP handle isolation and resource-loading policies, not CSP, cookie, or token validation.
 
-## 4. CSP `frame-ancestors` và `frame-src`: hướng vào và hướng ra
+## 4. CSP `frame-ancestors` and `frame-src`: Inbound vs. Outbound
 
-### 4.1. Hướng vào: ai được phép nhúng document của RP?
+### 4.1. Inbound: Who Is Allowed to Embed the RP's Document?
 
-Response của **document đang được nhúng**:
+Response of the **document being embedded**:
 
 ~~~http
 HTTP/1.1 200 OK
 Content-Security-Policy: frame-ancestors 'none'; default-src 'self'; object-src 'none'
 ~~~
 
-`frame-ancestors 'none'` chỉ thị browser không cho **bất kỳ ancestor nào** đặt document này trong frame. Đây là lựa chọn hợp lý cho trang account, dashboard quản trị, trang chuyển tiền hoặc các màn hình không cần nhúng.
+`frame-ancestors 'none'` instructs the browser not to allow **any ancestor** to place this document inside a frame. This is the right choice for account pages, admin dashboards, transfer pages, or any screen that does not need embedding.
 
-Một app cho phép tự nhúng trong cùng origin:
+An app that permits framing only within its own origin:
 
 ~~~http
 Content-Security-Policy: frame-ancestors 'self'; default-src 'self'; object-src 'none'
 ~~~
 
-Một **trang riêng** được đối tác nhúng:
+A **dedicated page** embedded by a partner:
 
 ~~~http
 Content-Security-Policy: frame-ancestors 'self' https://partner.example.net; default-src 'self'; object-src 'none'
 ~~~
 
-**Lưu ý quan trọng:**
+**Important notes:**
 
-- `frame-ancestors` cần được gửi trong **HTTP CSP response header** của document được nhúng. Đừng kỳ vọng thẻ `<meta http-equiv="Content-Security-Policy">` dùng để đặt `frame-ancestors` có tác dụng tương đương.
-- `frame-ancestors` không mặc nhiên kế thừa từ `default-src`; phải khai báo riêng.
-- Browser kiểm **chuỗi ancestors**, không chỉ parent ngay sát bên. Một trang đối tác được nhúng tiếp trong frame của attacker có thể bị chặn nếu attacker không được allow.
-- Đúng origin bao gồm scheme/host/port; wildcard `https:` hoặc `*` là cho phép rộng, không phải một allowlist đối tác an toàn.
-- `frame-ancestors` **không chứng minh** partner đang authenticated và không cấp quyền đọc dữ liệu trong trang RP.
+- `frame-ancestors` must be delivered in the **HTTP CSP response header** of the embedded document. Do not expect a `<meta http-equiv="Content-Security-Policy">` tag setting `frame-ancestors` to have the same effect.
+- `frame-ancestors` does not automatically fall back to `default-src`; it must be declared explicitly.
+- Browsers check the **entire ancestor chain**, not just the immediate parent. A partner page embedded inside an attacker's frame will be blocked if the attacker is not allowed.
+- Exact origins include scheme/host/port; wildcards like `https:` or `*` are overly permissive and not a safe partner allowlist.
+- `frame-ancestors` **does not authenticate** the partner and does not grant permission to read data inside the RP page.
 
-### 4.2. Hướng ra: parent được tải iframe từ origin nào?
+### 4.2. Outbound: Which Origins May the Parent Load in an Iframe?
 
-Response của **trang parent RP**:
+Response of the **RP parent page**:
 
 ~~~http
 Content-Security-Policy: default-src 'self'; frame-src 'self' https://widget.vendor.example; object-src 'none'
 ~~~
 
-`frame-src` hạn chế destinations của iframe do **document parent** tạo. Nó **không cho phép widget/vendor nhúng ngược lại parent RP**. Bên widget vẫn có thể gửi `frame-ancestors` để giới hạn ai được nhúng widget.
+`frame-src` restricts the iframe destinations created by the **parent document**. It **does not allow the widget/vendor to embed the RP parent in return**. The widget itself can still send `frame-ancestors` to restrict who may embed the widget.
 
-### 4.3. Cặp kiểm tra độc lập
+### 4.3. Independent Verification Pair
 
-Giả định `app.example.com` nhúng `widget.vendor.example`:
+Suppose `app.example.com` embeds `widget.vendor.example`:
 
 ~~~text
 Parent app:
   CSP frame-src https://widget.vendor.example
-  → cho phép tạo iframe tới widget
+  -> allows creating an iframe pointing to the widget
 
 Child widget:
   CSP frame-ancestors https://app.example.com
-  → cho phép parent app hiển thị widget
+  -> allows the parent app to display the widget
 
-Nếu một trong hai policy chặn → iframe không render
-dù bên còn lại đã cho phép.
+If either policy blocks -> the iframe does not render
+even if the other side allows it.
 ~~~
 
-Khi ứng dụng của bạn được nhúng vào đối tác, chiều kiểm đổi ngược: **đối tác là parent**, còn Spring app là child. Spring response `frame-ancestors` là nơi cần cấu hình.
+When your application is embedded into a partner portal, the direction flips: **the partner is the parent**, and the Spring app is the child. Your Spring response's `frame-ancestors` is what needs configuring.
 
-### 4.4. `frame-src`, `child-src` và `default-src`
+### 4.4. `frame-src`, `child-src`, and `default-src`
 
-Trong CSP hiện đại, `frame-src` là directive chuyên biệt cho nguồn iframe. Nếu nó vắng, browser có các quy tắc fallback tới `child-src` và `default-src` theo phiên bản CSP; tránh dựa vào fallback mơ hồ. Khai báo `frame-src` rõ ràng khi trang chủ động nhúng partner.
+In modern CSP, `frame-src` is the dedicated directive for iframe sources. When absent, browsers have fallback rules to `child-src` and `default-src` depending on the CSP level; avoid relying on ambiguous fallbacks. Declare `frame-src` explicitly whenever a page actively embeds partners.
 
-`connect-src` giới hạn fetch/XHR/WebSocket, `script-src` giới hạn scripts, `img-src` giới hạn ảnh, `font-src` cho fonts, `form-action` giới hạn form submission destinations và `frame-ancestors` giới hạn ancestors. **Không dùng một directive để thay quyền của directive khác.**
+`connect-src` restricts fetch/XHR/WebSocket, `script-src` restricts scripts, `img-src` restricts images, `font-src` restricts fonts, `form-action` restricts form submission destinations, and `frame-ancestors` restricts ancestors. **Do not use one directive to substitute for another.**
 
-## 5. X-Frame-Options và CSP: hai cơ chế chống clickjacking
+## 5. X-Frame-Options and CSP: Two Anti-Clickjacking Mechanisms
 
-### 5.1. Các giá trị X-Frame-Options còn hữu dụng
+### 5.1. Useful `X-Frame-Options` Values
 
-`X-Frame-Options` (XFO) là response header có các chế độ phổ biến:
+`X-Frame-Options` (XFO) is a response header with common modes:
 
 ~~~http
 X-Frame-Options: DENY
@@ -265,67 +265,67 @@ X-Frame-Options: DENY
 X-Frame-Options: SAMEORIGIN
 ~~~
 
-- **`DENY`**: ngăn document được render trong frame.
-- **`SAMEORIGIN`**: cho phép framing cùng origin theo hành vi browser; không cho nhúng từ partner khác origin.
-- **`ALLOW-FROM`** đã lỗi thời, không được hỗ trợ nhất quán trong browser hiện đại; **không** dùng để cấp allowlist đối tác.
+- **`DENY`**: prevents the document from being rendered in any frame.
+- **`SAMEORIGIN`**: allows framing by the same origin according to browser behavior; does not allow embedding from a cross-origin partner.
+- **`ALLOW-FROM`** is obsolete and not consistently supported in modern browsers; **do not** use it to maintain a partner allowlist.
 
-`frame-ancestors` trong CSP cung cấp origin allowlist linh hoạt hơn. Khi policy CSP `frame-ancestors` được browser hỗ trợ và thực thi, tiêu chuẩn hiện đại quy định nó **ưu tiên so với XFO**; tuy nhiên browser cũ/cấu hình đặc thù có thể khác. Vì vậy không nên tạo hai header **mâu thuẫn** rồi kỳ vọng mọi browser chọn như nhau.
+CSP `frame-ancestors` provides a far more flexible origin allowlist. When a browser supports and enforces CSP `frame-ancestors`, modern specifications dictate that it **takes precedence over XFO**; however, older browsers or specialized setups may behave differently. You should therefore avoid emitting two **conflicting** headers and hoping every browser picks the same one.
 
-### 5.2. Mặc định Spring Security và route ngoại lệ
+### 5.2. Spring Security Defaults and Route Exceptions
 
-Spring Security Servlet thường gửi `X-Frame-Options: DENY` theo mặc định của security response headers, nên một dashboard không thể nhúng có thể bị chặn ngay cả khi chưa cấu hình CSP. Đây là **hành vi bảo vệ hữu ích**; chỉ thay đổi khi sản phẩm thực sự cần embedding.
+Spring Security Servlet sends `X-Frame-Options: DENY` by default via its security response headers, so a dashboard that must not be embedded is protected even before CSP is configured. This is a **useful protective default**; change it only when the product genuinely requires embedding.
 
-**Không nên:**
+**Avoid:**
 
 ~~~java
-// Mọi trang (bao gồm /account, /admin) đều mất XFO:
+// Every page (including /account, /admin) loses XFO:
 http.headers(headers ->
     headers.frameOptions(frame -> frame.disable()));
 ~~~
 
-Đoạn này tự nó không tạo CSP thay thế và có thể làm mở clickjacking cho toàn bộ ứng dụng.
+This snippet alone creates no replacement CSP and can open the entire application to clickjacking.
 
-**Nên:** chỉ áp chính sách riêng lên route cần nhúng, đồng thời bảo vệ những trang còn lại bằng `frame-ancestors 'none'`/XFO DENY.
+**Recommended:** apply a tailored policy only to routes that require embedding, while protecting all remaining pages with `frame-ancestors 'none'` / XFO `DENY`.
 
-### 5.3. Ma trận ý định và header
+### 5.3. Intent-to-Header Matrix
 
-| Ý định | CSP ở document | XFO tương ứng | Ghi chú |
+| Intent | Document CSP | Corresponding XFO | Notes |
 |---|---|---|---|
-| Cấm mọi embedding | `frame-ancestors 'none'` | `DENY` | Phù hợp mặc định trang nhạy cảm |
-| Chỉ tự nhúng cùng origin | `frame-ancestors 'self'` | `SAMEORIGIN` | Không tự mở cho các subdomain khác origin |
-| Cho partner có origin rõ | `frame-ancestors 'self' https://partner.example.net` | **Không phát XFO chặn partner** trên route này | Chỉ áp cho URL chuyên biệt, cân nhắc browser không hỗ trợ CSP |
-| Trang public không cần auth nhưng vẫn không được frame | `frame-ancestors 'none'` | `DENY` | Public không đồng nghĩa cần frame |
-| Widget của vendor được embed trong app | `frame-ancestors` thuộc **vendor response** | XFO thuộc vendor | Parent Spring chỉ kiểm outbound `frame-src` |
+| Forbid all embedding | `frame-ancestors 'none'` | `DENY` | Good default for sensitive pages |
+| Self-embedding same origin only | `frame-ancestors 'self'` | `SAMEORIGIN` | Does not automatically allow cross-origin subdomains |
+| Allow a specific partner origin | `frame-ancestors 'self' https://partner.example.net` | **Do not emit XFO blocking the partner** on this route | Apply only to dedicated URLs; evaluate legacy browser support |
+| Public page requiring no auth yet still unframeable | `frame-ancestors 'none'` | `DENY` | Public does not mean frameable |
+| Vendor widget embedded inside your app | `frame-ancestors` is on the **vendor response** | XFO belongs to vendor | Parent Spring app only controls outbound `frame-src` |
 
-### 5.4. Cẩn thận khi cùng route phục vụ HTML và JSON
+### 5.4. Be Careful When Routes Serve Both HTML and JSON
 
-Một API `/embed/report.json` trả JSON có thể không cần framing; nhưng nó vẫn cần authentication/authorization đúng, content type chính xác và `nosniff`. Không “giải quyết clickjacking” bằng việc tùy tiện thay toàn bộ API sang public hoặc chấp nhận mọi origin. Chỉ route HTML dự định embed mới cần policy cho phép partner.
+An API `/embed/report.json` returning JSON likely needs no framing, yet it still requires proper authentication/authorization, an accurate content type, and `nosniff`. Do not "fix clickjacking" by making APIs public or accepting all origins. Only HTML routes intentionally designed for embedding should receive a partner-allowing framing policy.
 
-## 6. Thiết kế trang nhúng an toàn cho đối tác
+## 6. Designing Secure Partner-Embedded Pages
 
-Giả sử portal `https://partner.example.net` cần hiển thị báo cáo `https://app.example.com/embed/report/42`.
+Suppose portal `https://partner.example.net` needs to display report `https://app.example.com/embed/report/42`.
 
-### 6.1. Tách route/khả năng khỏi trang nghiệp vụ chính
+### 6.1. Separate Embed Routes and Capabilities from Core Business Pages
 
 ~~~text
-App chính:
+Main app:
   GET /account
   GET /admin
   GET /reports/42
-  → chống framing, có nav/chức năng nhạy cảm
+  -> framing denied, includes sensitive nav/actions
 
-Trang embed:
+Embed page:
   GET /embed/report/42
-  → giao diện read-only tối giản
-  → allowlist parent origin rõ ràng
-  → vẫn kiểm quyền read đối với report 42
+  -> minimal read-only UI
+  -> explicit parent origin allowlist
+  -> still checks read permission for report 42
 ~~~
 
-Không dùng chung HTML có nút delete/admin với trang embed chỉ vì “đối tác cần xem một bảng”. Nếu việc nhúng không thực sự cần thao tác, cố ý thiết kế **read-only** và không cấp chức năng mutation.
+Do not reuse HTML containing delete/admin buttons for an embed page just because "the partner needs to view a table." If embedding genuinely needs no state mutations, intentionally design it as **read-only** and omit mutating controls.
 
-### 6.2. CSP ở response của /embed/report/42
+### 6.2. CSP on the `/embed/report/42` Response
 
-Ví dụ response:
+Example response:
 
 ~~~http
 HTTP/1.1 200 OK
@@ -336,116 +336,116 @@ X-Content-Type-Options: nosniff
 Referrer-Policy: strict-origin-when-cross-origin
 ~~~
 
-Cần kiểm response **không có XFO DENY mâu thuẫn** nếu target là một partner khác origin và có yêu cầu hỗ trợ browser cũ. `form-action 'self'` không cho phép tùy ý submit form tới partner; `script-src 'self'` tránh dùng script bên ngoài nếu không cần.
+Verify that the response has **no conflicting XFO DENY** when targeting a cross-origin partner and consider any legacy browser support requirements. `form-action 'self'` prevents arbitrary form submissions to the partner; `script-src 'self'` avoids external scripts unless required.
 
-### 6.3. Framing allowlist không thay user authorization
+### 6.3. Framing Allowlists Do Not Replace User Authorization
 
-CSP `frame-ancestors https://partner.example.net` chỉ kiểm browser rendering, **không** chứng minh iframe request do đúng user được phép đọc. Nếu URL chứa report ID của Alice, một user Bob biết URL vẫn không được download report nếu không có ACL.
+CSP `frame-ancestors https://partner.example.net` only governs browser rendering; it **does not** prove the iframe request belongs to an authorized user. If the URL contains Alice's report ID, Bob knowing that URL must still be denied without an ACL match.
 
-Các hướng phổ biến:
+Common patterns:
 
-- Người dùng đã đăng nhập RP trong **top-level context**, sau đó iframe đến RP: cần kiểm cookie trong third-party context có thực gửi hay không.
-- Một **embed token/capability** do backend cấp sau authorization: giới hạn tenant, report ID, audience/origin khi cần, TTL, quyền read và khả năng thu hồi. Không dựa vào một ID dễ đoán hoặc URL có token tồn tại vô hạn.
-- Một backend-to-backend integration trao đổi scoped token và cấp view session phía RP: tránh đặt client secret ở HTML hoặc trong `iframe src`.
+- User is logged into the RP in a **top-level context**, and the iframe points to the RP: verify whether cookies are actually sent in a third-party context.
+- A backend-issued **embed token/capability** created after authorization: scoped to tenant, report ID, audience/origin as needed, TTL, read-only permission, and revocable. Never rely on a guessable ID or an infinitely lived token in a URL.
+- A backend-to-backend integration exchanging a scoped token for an RP viewing session: avoid embedding client secrets in HTML or `iframe src`.
 
-Trong mọi mô hình, **backend của RP phải kiểm quyền trên report 42**; `Origin`, `Referer` và CSP không được dùng như cơ chế chứng minh principal duy nhất.
+In every model, **the RP backend must authorize access to report 42**; `Origin`, `Referer`, and CSP must never be used as the sole proof of principal identity.
 
-### 6.4. Token trong iframe URL có thể bị lộ
+### 6.4. Tokens in Iframe URLs Can Leak
 
 ~~~html
-<!-- Kém an toàn nếu token sống lâu/đọc quá rộng -->
+<!-- Unsafe if token is long-lived or overly broad -->
 <iframe src="https://app.example.com/embed/report/42?token=LONG_LIVED_SECRET">
 </iframe>
 ~~~
 
-Các token trong URL có thể xuất hiện tại browser history, proxy logs, server logs, analytics, screenshots và tickets. Nếu phải dùng capability trong URL vì hạn chế giao tiếp khác origin, nó nên **ngắn hạn, tối thiểu quyền, ràng buộc đúng resource/version, HTTPS, không cache**, và được quản lý/thu hồi có chủ đích. Có thể dùng bước trao đổi server-side/token exchange cho một cookie scoped khi browser context cho phép; không giả định third-party cookie luôn hoạt động.
+Tokens in URLs can appear in browser history, proxy logs, server logs, analytics, screenshots, and support tickets. If a URL capability must be used due to cross-origin communication constraints, it should be **short-lived, least-privilege, bound to the exact resource/version, HTTPS-only, uncached**, and intentionally managed/revoked. Where browser context allows, consider a server-side token exchange into a scoped cookie; never assume third-party cookies always work.
 
-### 6.5. Chống cache sai người dùng/tenant
+### 6.5. Prevent Cross-User / Cross-Tenant Cache Leaks
 
-Trang embed có thể hiển thị dữ liệu nhạy cảm. Mặc định `Cache-Control: no-store` hữu ích khi quyền truy cập thay đổi thường xuyên. Nếu dùng CDN/edge cache, phải phân biệt cache key/authorization đúng theo principal/tenant và tránh public caching khiến user khác thấy report.
+Embedded pages often display sensitive data. `Cache-Control: no-store` is a helpful default when access permissions can change frequently. If using a CDN or edge cache, key caches strictly by principal/tenant authorization and avoid public caching that could serve one user's report to another.
 
-### 6.6. Chỉ truyền dữ liệu tối thiểu sang parent
+### 6.6. Send Minimal Data Back to the Parent
 
-Nếu partner cần biết chiều cao iframe để resize, có thể dùng postMessage gửi **chiều cao** hoặc trạng thái vô hại. Không gửi toàn bộ JSON báo cáo, CSRF token, session ID hoặc access token sang parent nếu hợp đồng không yêu cầu và chưa có quyền dữ liệu riêng.
+If the partner needs the iframe's height for resizing, `postMessage` can send just the **height** or benign status info. Do not send the entire report JSON, CSRF tokens, session IDs, or access tokens to the parent unless explicitly contracted and separately authorized.
 
-Một parent được phép frame không đương nhiên được cấp quyền đọc toàn bộ nội dung iframe qua JavaScript.
+A parent allowed to frame an iframe is not automatically authorized to read all iframe contents via JavaScript.
 
-## 7. Iframe sandbox, allow và referrerpolicy
+## 7. Iframe `sandbox`, `allow`, and `referrerpolicy`
 
-### 7.1. Sandbox hạn chế quyền của content
+### 7.1. Sandboxing Restricts Content Capabilities
 
-Ví dụ parent nhúng một widget chỉ cần hiển thị và giao tiếp qua message:
+Example of a parent embedding a widget that only needs to render and communicate via messages:
 
 ~~~html
 <iframe
   id="partnerWidget"
   src="https://widget.vendor.example/panel"
-  title="Bảng điều khiển đối tác"
+  title="Partner dashboard"
   sandbox="allow-scripts"
   referrerpolicy="no-referrer"
   loading="lazy">
 </iframe>
 ~~~
 
-Khi bật `sandbox`, browser áp các hạn chế lên browsing context con. Chỉ thêm những `allow-*` token **được nghiệp vụ chứng minh cần thiết**. `sandbox="allow-scripts"` cho script chạy nhưng không tự cấp same-origin access; sandbox có thể tạo **opaque origin**, ảnh hưởng cookies/storage/postMessage origin behavior theo token được cấp.
+When `sandbox` is enabled, the browser restricts the child browsing context. Add only the `allow-*` tokens **proven necessary by business requirements**. `sandbox="allow-scripts"` lets scripts run without granting same-origin access; sandboxing may assign an **opaque origin**, affecting cookies, storage, and `postMessage` origin behavior depending on granted tokens.
 
-### 7.2. Nguy hiểm của allow-scripts + allow-same-origin
+### 7.2. The Danger of `allow-scripts` + `allow-same-origin`
 
-Nếu iframe chứa **nội dung không tin cậy nhưng cùng origin với parent**, việc kết hợp:
+If an iframe contains **untrusted content on the same origin as the parent**, combining:
 
 ~~~html
-<!-- Tránh áp cho nội dung same-origin không tin cậy -->
+<!-- Avoid for untrusted same-origin content -->
 <iframe
   src="/untrusted-page"
   sandbox="allow-scripts allow-same-origin">
 </iframe>
 ~~~
 
-có thể làm sandbox kém hiệu lực: script same-origin trong iframe có thể có khả năng thay đổi thuộc tính sandbox của element cha rồi điều hướng/reload trong một số hoàn cảnh. **Không dùng tổ hợp này như ranh giới cô lập tin cậy** cho HTML user-generated cùng RP origin. Tách nội dung không tin cậy sang **origin chuyên biệt** và hạn chế quyền ở server.
+can undermine the sandbox: a same-origin script inside the iframe may be able to modify the parent element's `sandbox` attribute and navigate/reload in certain circumstances. **Do not use this combination as a trust isolation boundary** for user-generated HTML sharing the RP's origin. Isolate untrusted content onto a **dedicated origin** and enforce server-side restrictions.
 
-Với iframe cross-origin của vendor, cho cả `allow-scripts` và `allow-same-origin` không tự biến nó thành same-origin với parent, nhưng vẫn cấp nhiều quyền cho vendor origin. Chỉ bật nếu thật sự cần cookie/storage/functionality và đã đánh giá provider.
+For a cross-origin vendor iframe, enabling both `allow-scripts` and `allow-same-origin` does not make it same-origin with the parent, though it does grant greater capabilities to the vendor origin. Enable them only if cookies/storage/functionality truly require them and the provider has been reviewed.
 
-### 7.3. Những sandbox tokens cần đánh giá
+### 7.3. Sandbox Tokens to Evaluate
 
-| Token/thuộc tính | Mở quyền gì? | Điều kiện cân nhắc |
+| Token / Attribute | What Capability It Grants | Considerations |
 |---|---|---|
-| `sandbox` không token | Hạn chế tối đa nhiều khả năng | Widget tĩnh, không cần script/form/navigation |
-| `allow-scripts` | Cho chạy script trong child | Widget cần tương tác, vẫn giới hạn origin |
-| `allow-forms` | Cho form submission từ child | Payment/login flows cần submit; kiểm CSRF bên nhận |
-| `allow-same-origin` | Giữ origin thông thường thay opaque origin | Chỉ khi cần storage/cookies và content đủ tin cậy |
-| `allow-popups` | Cho mở popup | Payment/OAuth UI cần popup, vẫn có popup policies |
-| `allow-popups-to-escape-sandbox` | Popup mới không kế thừa sandbox restrictions | Có thể cần external login; cân nhắc rủi ro |
-| `allow-top-navigation-by-user-activation` | Child có thể điều hướng top page khi user kích hoạt | Chỉ khi UX cần và child đáng tin |
-| `allow-downloads` | Cho download từ sandboxed frame | Chỉ nếu chức năng thực sự cần |
-| `allow="camera; microphone"` | Permissions Policy ủy quyền một số tính năng | Chỉ origin/provider cụ thể, tối thiểu quyền |
+| Empty `sandbox` | Maximum restrictions on capabilities | Static widget needing no scripts, forms, or navigation |
+| `allow-scripts` | Allows scripts inside child | Interactive widget; origin restrictions still apply |
+| `allow-forms` | Allows form submission from child | Payment/login flows needing submit; verify CSRF on target |
+| `allow-same-origin` | Retains real origin instead of opaque origin | Only when storage/cookies are needed and content is sufficiently trusted |
+| `allow-popups` | Allows opening popups | Payment/OAuth UI needing popups; popup policies still apply |
+| `allow-popups-to-escape-sandbox` | Opened popups do not inherit sandbox restrictions | May be needed for external logins; weigh risks carefully |
+| `allow-top-navigation-by-user-activation` | Child can navigate top-level page on user gesture | Only when UX demands it and child is trusted |
+| `allow-downloads` | Allows downloads from sandboxed frame | Only when genuinely required |
+| `allow="camera; microphone"` | Permissions Policy delegation for specific features | Scope to specific origin/provider with least privilege |
 
-Không phải token nào cũng được mọi browser hỗ trợ giống nhau. `allow` của iframe và response `Permissions-Policy` **phối hợp**, không tự cấp quyền nếu top-level policy hoặc browser/user permission chặn.
+Not all tokens behave identically across every browser. An iframe's `allow` attribute and the document's `Permissions-Policy` response header **work together**—`allow` cannot grant a capability blocked by top-level policy or browser/user permissions.
 
-### 7.4. Iframe title và accessibility cũng liên quan vận hành
+### 7.4. Iframe `title` and Accessibility Also Matter Operationally
 
-Cung cấp `title` có ý nghĩa, không tạo overlay vô hình khiến user không biết họ đang thao tác với nguồn nào; hiển thị nhãn nhà cung cấp khi phù hợp. `loading="lazy"` giảm chi phí tải nhưng không là security boundary.
+Provide a meaningful `title`, never create invisible overlays that hide which vendor a user is interacting with, and display provider branding where appropriate. `loading="lazy"` reduces loading overhead but is not a security boundary.
 
-### 7.5. Referrer-Policy hạn chế dữ liệu URL đi sang vendor
+### 7.5. `Referrer-Policy` Limits URL Data Sent to Vendors
 
-Khi trang RP có query chứa campaign, document ID hoặc token tạm, việc tải iframe/script/image từ third party có thể phát `Referer` theo policy. `referrerpolicy="no-referrer"` trên iframe hoặc response `Referrer-Policy: strict-origin-when-cross-origin` / `no-referrer` có thể giảm rò URL.
+When an RP page URL query contains campaign IDs, document IDs, or temporary tokens, loading third-party iframes/scripts/images can send a `Referer` header under policy. Using `referrerpolicy="no-referrer"` on the iframe or responding with `Referrer-Policy: strict-origin-when-cross-origin` / `no-referrer` helps prevent URL leakage.
 
-**Không coi Referrer-Policy là cách bảo vệ secret duy nhất**: tránh đặt access/session/refresh token dài hạn trong URL ngay từ đầu.
+**Never treat Referrer-Policy as the sole protection for secrets**: avoid placing long-lived access, session, or refresh tokens in URLs in the first place.
 
-## 8. postMessage: kênh liên lạc có kiểm tra hai chiều
+## 8. `postMessage`: Two-Way Validated Communication Channel
 
-### 8.1. Vì sao cần postMessage?
+### 8.1. Why `postMessage` Is Needed
 
-SOP ngăn parent trực tiếp đọc `iframe.contentWindow.document` của trang khác origin. Nhưng đôi khi parent chỉ cần hỏi widget “đã sẵn sàng chưa?” hoặc nhận chiều cao để resize. `window.postMessage` hỗ trợ trao đổi thông điệp có kiểm soát giữa browsing contexts.
+SOP prevents a parent from directly reading a cross-origin `iframe.contentWindow.document`. Sometimes, however, the parent only needs to ask a widget "are you ready?" or receive its height for resizing. `window.postMessage` enables controlled messaging between browsing contexts.
 
-**Rủi ro:** Bất kỳ window được phép liên lạc theo cơ chế browser đều có thể cố gửi message. Nếu handler tin mọi `event.data` hoặc dùng `event.origin.includes("vendor.example")`, attacker có thể giả source hoặc dùng domain nhìn giống.
+**Risk:** Any window permitted to reach your window through browser rules can attempt to send a message. If your handler trusts arbitrary `event.data` or checks `event.origin.includes("vendor.example")`, an attacker can spoof the source or register a lookalike domain.
 
-### 8.2. Parent gửi message với targetOrigin chính xác
+### 8.2. Parent Sending Messages with Exact `targetOrigin`
 
 ~~~html
 <iframe
   id="reportWidget"
   src="https://widget.vendor.example/report"
-  title="Báo cáo nhà cung cấp">
+  title="Vendor report">
 </iframe>
 ~~~
 
@@ -459,7 +459,7 @@ frame.addEventListener("load", () => {
     version: 1,
     type: "INIT",
     requestId
-  }, childOrigin);  // Không dùng "*" khi biết origin đích.
+  }, childOrigin);  // Never use "*" when target origin is known.
 });
 
 window.addEventListener("message", (event) => {
@@ -471,7 +471,7 @@ window.addEventListener("message", (event) => {
   if (msg.version !== 1 || msg.type !== "RESIZE") return;
   if (msg.requestId !== requestId) return;
 
-  // Giới hạn shape/range: không nhét vào innerHTML.
+  // Enforce strict shape/range: never pass into innerHTML.
   if (!Number.isSafeInteger(msg.height)) return;
   if (msg.height < 120 || msg.height > 1200) return;
 
@@ -479,11 +479,11 @@ window.addEventListener("message", (event) => {
 });
 ~~~
 
-Ví dụ này chỉ xử lý **resize**, không nhận HTML, JavaScript, token hoặc URL arbitrary. `event.origin` phải so **bằng tuyệt đối** với origin allowlist (bao gồm scheme/host/port); `event.source` phải khớp đúng cửa sổ iframe hiện hành. `requestId` là correlation của một lần init, không nên coi nó là authorization secret.
+This example handles **resize only**, never accepting HTML, JavaScript, tokens, or arbitrary URLs. `event.origin` must match the allowlisted origin **by strict equality** (including scheme, host, and port); `event.source` must match the exact active iframe window. `requestId` correlates a single initialization round-trip and should not be treated as an authorization secret.
 
-### 8.3. Child xác minh origin của parent
+### 8.3. Child Verifying the Parent's Origin
 
-Code phía widget (do vendor quản lý, mô tả hợp đồng phía child):
+Widget-side code (managed by the vendor, illustrating the child-side contract):
 
 ~~~javascript
 const allowedParent = "https://app.example.com";
@@ -511,82 +511,82 @@ window.addEventListener("message", (event) => {
 });
 ~~~
 
-Cần nhớ: `event.source` chỉ liên kết window, **không chứng minh user đã đăng nhập** hoặc được cấp quyền trên báo cáo. Các lệnh thay đổi dữ liệu phải đi qua backend authorization/CSRF hoặc capability protocol riêng.
+Remember: `event.source` only ties the message to a window—it **does not prove the user is authenticated** or authorized on the report. State-changing operations must still go through backend authorization/CSRF or a separate capability protocol.
 
-### 8.4. Checklist message handler
+### 8.4. Message Handler Checklist
 
-- Xác định rõ danh sách origins theo **scheme, hostname, port**; không dùng substring, suffix đơn giản hoặc `*`.
-- Khi nhận, kiểm cả `event.origin` và `event.source` đúng frame/popup đang được mong đợi.
-- Message là **untrusted input**: validate type/version/schema/length, allowlist action, tránh prototype-pollution-prone merges.
-- Kiểm correlation/nonce/transaction ID khi hợp đồng nhiều phiên/requests; có timeout/cleanup listeners.
-- Không dùng `innerHTML`, `eval` hoặc tạo script/URL từ message ngoài kiểm soát.
-- Không post session ID, CSRF token, access/refresh token hay báo cáo riêng tư trừ khi có threat model và kênh được authorize.
-- Nếu sandbox tạo opaque origin, `event.origin` có thể là `"null"`; đừng mặc định tin tất cả origin `"null"`. Thiết kế giao thức với origin isolation rõ, có thể cần host widget không sandbox opaque hoặc cơ chế capability đã giới hạn.
-- Nếu frame điều hướng sang origin khác, gửi lại chỉ khi origin/session đã được xác minh; không giữ tham chiếu window rồi tin luôn nội dung mới.
-- Listener phải được tháo khi component unmount hoặc popup đóng để tránh stale handlers.
+- Explicitly define allowed origins by **scheme, hostname, and port**; never use substrings, naive suffixes, or `*`.
+- On receipt, verify both `event.origin` and `event.source` match the expected frame/popup.
+- Treat every message as **untrusted input**: validate type, version, schema, and length, allowlist actions, and avoid merges vulnerable to prototype pollution.
+- Verify correlation/nonce/transaction IDs in multi-session or multi-request contracts; include timeouts and listener cleanup.
+- Never pass uncontrolled message data into `innerHTML`, `eval`, or dynamic script/URL sinks.
+- Never post session IDs, CSRF tokens, access/refresh tokens, or private report contents without a reviewed threat model and authorized channel.
+- If a sandbox produces an opaque origin, `event.origin` can be `"null"`; never blindly trust `"null"` origins. Design protocols with explicit origin isolation—either avoid opaque sandboxing for trusted widgets or use a bounded capability mechanism.
+- If a frame navigates to a different origin, re-send messages only after verifying the new origin/session; do not retain a window reference and trust whatever content replaces it.
+- Detach listeners when components unmount or popups close to avoid stale handlers.
 
-## 9. SameSite và cookie trong trang nhúng
+## 9. `SameSite` and Cookies Inside Embedded Pages
 
-### 9.1. Cross-site iframe không tương đương top-level navigation
+### 9.1. A Cross-Site Iframe Is Not Top-Level Navigation
 
-Giả định browser đang xem trang `https://partner.example.net`, trong đó có iframe `https://app.example.com/embed/report/42`. Từ góc nhìn cookie của RP, request iframe có ngữ cảnh **cross-site embedded**, không phải top-level navigation.
+Suppose a browser views `https://partner.example.net`, which contains an iframe pointing to `https://app.example.com/embed/report/42`. From the RP's cookie perspective, the iframe request is an **embedded cross-site** context, not top-level navigation.
 
-| Cookie RP | Cross-site iframe request | Cross-site top-level GET navigation | Nhận xét |
+| RP Cookie | Cross-site iframe request | Cross-site top-level GET navigation | Notes |
 |---|---|---|---|
-| `SameSite=Strict` | Thường không gửi | Thường không gửi khi đi từ site khác | Có thể làm flow iframe/deep-link mất session |
-| `SameSite=Lax` | Thường không gửi | Có thể gửi theo safe GET | Hợp nhiều OAuth callback GET, không hợp iframe cookie |
-| `SameSite=None; Secure` | Có thể gửi nếu browser cho phép | Có thể gửi | Không vượt được mọi third-party cookie blocks |
-| Cookie `Partitioned` theo CHIPS khi được hỗ trợ | Có thể có cookie riêng theo top-level site/partition | Phụ thuộc thiết kế partition | Không tương đương SSO session chung nhiều site |
+| `SameSite=Strict` | Usually not sent | Usually not sent when arriving from another site | Can drop sessions on iframe and deep-link flows |
+| `SameSite=Lax` | Usually not sent | Can be sent on safe GETs | Suits many OAuth GET callbacks, not cross-site iframe cookies |
+| `SameSite=None; Secure` | Can be sent if browser permits | Can be sent | Still blocked by third-party cookie blocking policies |
+| `Partitioned` cookie (CHIPS) where supported | May store per top-level site partition | Depends on partition design | Not equivalent to a shared cross-site SSO session |
 
-Không được nói “đã bật `SameSite=None` thì iframe chắc chắn đăng nhập được”. Browser có thể chặn hoặc partition third-party cookies tùy cấu hình/privacy model.
+Never say "we enabled `SameSite=None` so the iframe will definitely stay logged in." Browsers can still block or partition third-party cookies depending on privacy settings and vendor defaults.
 
-### 9.2. Cookie attribute không phải authorization
+### 9.2. Cookie Attributes Are Not Authorization
 
-Một cookie có `SameSite=None; Secure; HttpOnly` chỉ quyết định **khi nào browser có thể gửi nó**. Backend vẫn phải xác thực session và kiểm user có quyền đọc report trong iframe. Khi cookie RP không được gửi, **không** bỏ authentication để “cho widget chạy”.
+Setting `SameSite=None; Secure; HttpOnly` only governs **when the browser may send the cookie**. The backend must still authenticate the session and verify the user is allowed to read the report inside the iframe. When the browser withholds the RP cookie, **never** disable authentication "to make the widget work."
 
-### 9.3. Third-party cookie partitioning và CHIPS
+### 9.3. Third-Party Cookie Partitioning and CHIPS
 
-Cookie có thuộc tính `Partitioned` trong những browser hỗ trợ có thể được lưu theo **top-level site partition**, giúp một service iframe giữ trạng thái riêng trong các trang top-level khác nhau. Tuy nhiên:
+Cookies with the `Partitioned` attribute in supporting browsers are keyed by **top-level site partition**, allowing an embedded service iframe to maintain separate state per embedding site. However:
 
-- Hỗ trợ và hành vi tùy browser/version.
-- Cookie partition của parent A không đương nhiên chia sẻ với parent B.
-- Không được coi partitioned cookie là phiên SSO toàn cục.
-- `Secure` là điều kiện quan trọng đối với `Partitioned` theo hỗ trợ browser.
-- Cần kiểm CSRF/authorization như bình thường đối với request nhận cookie.
-- Nếu ứng dụng dùng Spring Session, phải kiểm khả năng serializer/set-cookie hỗ trợ thuộc tính cần thiết trên version thật.
+- Support and exact behavior vary across browsers and versions.
+- A cookie partitioned under parent A is not automatically shared with parent B.
+- Never treat a partitioned cookie as a global SSO session.
+- `Secure` is a mandatory requirement for `Partitioned` cookies in browsers.
+- Perform normal CSRF and authorization checks on requests carrying partitioned cookies.
+- If using Spring Session, verify serializer/`Set-Cookie` support for the required attributes on your exact version.
 
-### 9.4. Storage Access API không phải phím tắt bỏ bảo mật
+### 9.4. Storage Access API Is Not a Security Bypass
 
-Một số browser cung cấp **Storage Access API** để embedded content xin quyền truy cập cookie/storage chưa partition trong điều kiện hạn chế (thường có yêu cầu tương tác người dùng và chính sách browser). Nó không bảo đảm luôn được chấp nhận và không bỏ qua SameSite/authorization.
+Some browsers offer the **Storage Access API** so embedded content can request access to unpartitioned cookies/storage under restricted conditions (typically requiring user interaction and browser approval). Permission is not guaranteed, and it never bypasses `SameSite` rules or server authorization.
 
-Không nên xây một hệ thống “chỉ login được khi third-party cookies luôn mở” mà không có fallback top-level navigation hoặc mô hình embed token/server-side authorization thích hợp.
+Avoid building an architecture that "only works when third-party cookies are enabled" without a top-level navigation fallback or an appropriate embed-token / server-side authorization model.
 
-### 9.5. OAuth/OIDC và silent SSO trong iframe
+### 9.5. OAuth/OIDC and Silent SSO Inside Iframes
 
-IdP session cookie có thể hoạt động khi IdP là **top-level** site, nhưng bị chặn trong **hidden iframe silent login**. Đây không phải bằng chứng `state`/`nonce`/PKCE sai. Đừng sửa bằng cách bỏ protocol validation; cân nhắc **Authorization Code + PKCE qua top-level redirect**, BFF/session design, hoặc SDK/IdP flow được hỗ trợ theo privacy constraints.
+An IdP session cookie might work when the IdP is visited at **top level**, yet be blocked inside a **hidden silent-login iframe**. That does not mean `state`/`nonce`/PKCE is broken. Do not fix it by removing protocol validation; instead, consider **Authorization Code + PKCE via top-level redirect**, a BFF/session architecture, or an IdP-supported flow compatible with privacy constraints.
 
-## 10. Popup, window.opener và reverse tabnabbing
+## 10. Popups, `window.opener`, and Reverse Tabnabbing
 
-### 10.1. Popup là browsing context mới, không tự được tin cậy
+### 10.1. A Popup Is a New Browsing Context, Not Automatically Trusted
 
-Khi một trang dùng `window.open` hoặc `<a target="_blank">`, trình duyệt có thể tạo cửa sổ/tab mới. Nếu trang mới có tham chiếu `window.opener`, nó có thể có một số khả năng tương tác với opener ngay cả khi **SOP ngăn đọc DOM cross-origin**. Một rủi ro cổ điển là **reverse tabnabbing**: trang không tin cậy khiến opener chuyển sang trang giả mạo.
+When a page uses `window.open` or `<a target="_blank">`, the browser opens a new window or tab. If that opened page retains a `window.opener` reference, it may retain limited interaction capabilities with the opener even while **SOP blocks cross-origin DOM reads**. A classic threat is **reverse tabnabbing**, where an untrusted opened page redirects the opener to a phishing site.
 
-Với đường dẫn bên ngoài chỉ để người dùng xem:
+For external informational links:
 
 ~~~html
 <a href="https://help.vendor.example"
    target="_blank"
    rel="noopener noreferrer">
-  Mở hướng dẫn nhà cung cấp
+  Open vendor documentation
 </a>
 ~~~
 
-`noopener` cắt quan hệ opener; `noreferrer` còn hạn chế Referer và thường ngụ ý noopener. Các browser hiện đại có thể mặc định implicit noopener cho một số `target="_blank"` links, nhưng khai báo rõ giúp mã dễ review.
+`noopener` severs the opener relationship; `noreferrer` additionally suppresses the `Referer` header and typically implies `noopener`. Modern browsers default to implicit `noopener` on many `target="_blank"` links, but declaring it explicitly improves code clarity during review.
 
 JavaScript:
 
 ~~~javascript
-// Popup bên ngoài không cần nói chuyện với parent:
+// External popup that does not need to talk back to the parent:
 window.open(
   "https://help.vendor.example",
   "_blank",
@@ -594,78 +594,78 @@ window.open(
 );
 ~~~
 
-Nếu popup được mở từ user interaction hợp lệ, browser có khả năng cho phép; popup mở tự động ngoài user activation có thể bị chặn.
+If `window.open` runs directly inside a valid user gesture, browsers generally allow it; popups triggered asynchronously outside user activation are commonly blocked.
 
-### 10.2. Vì sao “thêm noopener cho mọi popup” có thể phá SSO?
+### 10.2. Why "Adding `noopener` to Every Popup" Can Break SSO
 
-Một số luồng OAuth/OIDC popup dùng:
+Some OAuth/OIDC popup flows rely on:
 
 ~~~text
 Parent RP/SPA
    -> window.open(authorization URL)
-   -> IdP login trong popup
-   -> popup callback về RP origin
-   -> callback gửi postMessage thành công cho parent
+   -> IdP login inside popup
+   -> popup callback back to RP origin
+   -> callback posts completion message to parent
 ~~~
 
-Muốn popup callback gửi `window.opener.postMessage(...)`, **opener phải tồn tại**. Nếu dùng `noopener`, `window.opener` thường là `null`, kênh này không còn. Nhưng bỏ noopener vô điều kiện lại làm tăng bề mặt opener exposure trong lúc popup đang ở IdP/các origin trung gian.
+For the popup callback to call `window.opener.postMessage(...)`, **`window.opener` must exist**. With `noopener`, `window.opener` is `null` and the return channel disappears. Conversely, omitting `noopener` unconditionally leaves an opener reference active while the popup visits the IdP and intermediate origins.
 
-**Lựa chọn an toàn hơn:** ưu tiên **top-level redirect** khi nghiệp vụ cho phép; nếu popup là bắt buộc, thiết kế handshake được kiểm soát, thông điệp tối thiểu, giới hạn origin và kiểm COOP/browser behavior. Đừng dùng popup như cách bỏ state/nonce/PKCE của OAuth.
+**Safer choice:** prefer **top-level redirects** whenever product UX permits; if a popup is mandatory, use a controlled handshake, minimal notification payloads, strict origin checks, and verified COOP/browser behavior. Never use popups as an excuse to drop OAuth `state`, `nonce`, or PKCE.
 
-### 10.3. COOP có thể thay đổi window.opener
+### 10.3. COOP Can Sever `window.opener`
 
-Response header **Cross-Origin-Opener-Policy (COOP)** có thể đưa top-level documents vào những browsing context groups tách biệt.
+The **Cross-Origin-Opener-Policy (COOP)** response header places top-level documents into isolated browsing context groups.
 
 ~~~http
 Cross-Origin-Opener-Policy: same-origin
 ~~~
 
-COOP `same-origin` tăng cường isolation giữa documents khác origin nhưng có thể làm **mất/bị tách tham chiếu opener** khi popup điều hướng qua IdP. Chọn policy nào còn phải xét version/browser, COOP của cả opener và popup, và nhu cầu cross-origin isolation của trang.
+COOP `same-origin` strengthens isolation across cross-origin documents, but can **sever `window.opener`** when a popup navigates to an external IdP. Choosing the right policy depends on browser versions, both opener and popup COOP headers, and whether cross-origin isolation is actually needed.
 
-Có các giá trị như `same-origin-allow-popups` được thiết kế cho một số tương tác popup, nhưng **không nên mặc định nó luôn phục hồi kênh OAuth popup trên mọi browser/provider**. Test vòng đời: RP mở popup → IdP → RP callback → message → đóng popup, cùng chính sách thật của các origins.
+Values such as `same-origin-allow-popups` exist for certain popup patterns, yet **you must not assume it guarantees OAuth popups work across every browser and IdP**. Test the full lifecycle—RP opens popup -> IdP -> RP callback -> message -> popup closes—under real header policies.
 
-### 10.4. Popup không cấp quyền đọc dữ liệu qua origin khác
+### 10.4. Popups Do Not Grant Cross-Origin Data Access
 
-Giả sử parent đang ở `app.example.com`, popup đang ở `login.identity.example`. Parent không được đọc DOM hoặc cookies của IdP chỉ vì parent mở cửa sổ. Nếu code dùng vòng lặp đọc `popup.location.href`, cross-origin access có thể ném `SecurityError`; không dùng exception swallowing rồi bỏ validation để né.
+Suppose the parent is on `app.example.com` and the popup is on `login.identity.example`. Opening the popup gives the parent zero right to read the IdP's DOM or cookies. Polling `popup.location.href` cross-origin throws `SecurityError`; never swallow exceptions and skip validation to work around it.
 
-Chỉ khi popup **điều hướng trở về callback thuộc RP origin** mới có thể thực thi trang callback cùng origin theo SOP, và callback đó vẫn cần server-side OAuth state/nonce/PKCE checks trước khi tuyên bố login thành công.
+Only after the popup **navigates back to a callback on the RP's own origin** can the same-origin callback execute under SOP—and that callback must still verify server-side OAuth `state`/`nonce`/PKCE before declaring login successful.
 
-## 11. OAuth/OIDC qua popup: phân chia quyền giữa parent, callback và IdP
+## 11. OAuth/OIDC via Popup: Separating Responsibilities Across Parent, Callback, and IdP
 
-### 11.1. Luồng bảo mật khuyến nghị
+### 11.1. Recommended Secure Flow
 
 ~~~mermaid
 sequenceDiagram
-    actor U as Người dùng
+    actor U as User
     participant P as Parent RP page
     participant W as Login popup
     participant IDP as OIDC provider
     participant BFF as Spring OAuth2 Login RP
 
-    U->>P: Bấm Login
+    U->>P: Click Login
     P->>W: window.open(RP start-login URL)
     W->>BFF: GET /oauth2/authorization/corporate
-    BFF->>BFF: Tạo state, nonce, PKCE nếu cấu hình
+    BFF->>BFF: Generate state, nonce, PKCE as configured
     BFF-->>W: 302 IdP authorize URL
     W->>IDP: Login/MFA/consent
-    IDP-->>W: Redirect code+state về RP callback
+    IDP-->>W: Redirect code+state to RP callback
     W->>BFF: GET /login/oauth2/code/corporate?code=...&state=...
-    BFF->>BFF: So expected request, code exchange, validate ID token
-    BFF-->>W: Set/update RP session; redirect đến RP popup-complete page
-    W->>P: postMessage LOGIN_COMPLETE, không gửi raw token
-    P->>BFF: GET /api/me để xác minh session mới
-    BFF-->>P: User summary theo authz
+    BFF->>BFF: Match expected request, exchange code, validate ID token
+    BFF-->>W: Set/update RP session; redirect to RP popup-complete page
+    W->>P: postMessage LOGIN_COMPLETE, send no raw tokens
+    P->>BFF: GET /api/me to verify new session
+    BFF-->>P: Authorized user summary
 ~~~
 
-**Điểm chủ chốt:** Popup callback **không được tự quyết định login pass chỉ vì có code query**; Spring/BFF kiểm state, PKCE, nonce, issuer/audience/chữ ký trước. Parent chỉ nhận một **notification** và phải truy vấn lại server để xác minh session hiện hành.
+**Key point:** The popup callback **must never treat a query `code` alone as proof of login**; Spring/BFF validates state, PKCE, nonce, issuer, audience, and signature first. The parent receives only a **notification** and must re-query the server to verify the active session.
 
-### 11.2. Trang callback hoàn tất gửi thông báo tối thiểu
+### 11.2. Completion Callback Sending Minimal Notification
 
-Giả định server đã hoàn tất token validation, thiết lập session và điều hướng đến **trang cùng origin** như `/auth/popup-complete`. JavaScript trên trang này có thể:
+Assuming the server has completed token validation, established the session, and redirected to a **same-origin page** such as `/auth/popup-complete`, script on that page can run:
 
 ~~~javascript
-// Chỉ chạy trên https://app.example.com/auth/popup-complete,
-// sau khi RP server đã xác thực/commit session.
+// Runs only on https://app.example.com/auth/popup-complete,
+// after the RP server has verified and committed the session.
 const parentOrigin = "https://app.example.com";
 
 if (window.opener && !window.opener.closed) {
@@ -678,7 +678,7 @@ if (window.opener && !window.opener.closed) {
 window.close();
 ~~~
 
-Không gửi `code`, ID token, access token, refresh token, CSRF token hay session ID sang parent qua message.
+Never forward `code`, ID tokens, access tokens, refresh tokens, CSRF tokens, or session IDs to the parent via `postMessage`.
 
 Parent:
 
@@ -693,7 +693,7 @@ document.getElementById("loginButton")
       "width=520,height=660"
     );
     if (!loginPopup) {
-      // Popup bị chặn: fallback top-level redirect theo UX.
+      // Popup blocked: fall back to top-level redirect for UX.
       window.location.assign("/oauth2/authorization/corporate");
     }
   });
@@ -706,128 +706,128 @@ window.addEventListener("message", async (event) => {
   if (!msg || msg.version !== 1 ||
       msg.type !== "LOGIN_COMPLETE") return;
 
-  // Chỉ coi message là tín hiệu; backend mới quyết định auth.
+  // Treat the message strictly as a signal; the backend decides auth state.
   const response = await fetch("/api/me", {
     credentials: "same-origin",
     cache: "no-store"
   });
   if (response.ok) {
-    // Cập nhật UI dựa trên JSON đã qua authorization.
+    // Update UI based on authorized JSON response.
     window.location.reload();
   }
 });
 ~~~
 
-Đây là **mẫu minh họa**, không phải OAuth popup adapter hoàn chỉnh. Khi production cần bổ sung **transaction correlation** do parent giữ, cleanup listener/reference khi hủy, popup close/timeout, xử lý request session không đồng bộ và kiểm COOP có cắt opener không.
+This is an **illustrative pattern**, not a complete production OAuth popup adapter. Production code should add parent-held **transaction correlation**, listener/reference cleanup on cancellation, popup-close and timeout handling, asynchronous session fetch race handling, and checks for COOP severing `opener`.
 
-### 11.3. Message từ chính origin vẫn phải kiểm transaction
+### 11.3. Same-Origin Messages Still Need Transaction Checks
 
-Kiểm `event.origin === location.origin` giúp ngăn source từ site ngoài, nhưng nếu một tab/cửa sổ cùng origin khác gửi thông điệp, chỉ origin chưa đủ. Kiểm `event.source === loginPopup` và một **transaction ID/session-bound state** theo hợp đồng nếu có nhiều login attempts hoặc nhiều tab.
+Checking `event.origin === location.origin` blocks external sites, but if another tab or window on the same origin posts a message, checking origin alone is insufficient. Check `event.source === loginPopup` and bind a **transaction ID or session state** when multiple login attempts or tabs may run concurrently.
 
-Không dùng “message đã báo success” làm bằng chứng ứng dụng được phép thao tác; parent phải gọi `/api/me` hoặc một endpoint status đã authenticated, vì message có thể đến trễ hoặc session đã thay đổi.
+Never treat "the message reported success" as proof that the application is authenticated; always call `/api/me` or an authenticated status endpoint, since messages can arrive late or after a session changes.
 
-### 11.4. Browser session cookie trong popup
+### 11.4. Browser Session Cookies in Popups
 
-Popup là top-level browsing context khi login tại IdP, nên cookie IdP có thể có hành vi khác so với **iframe silent SSO**. Sau callback về RP, cookie của RP phải có Domain/Path/Secure/SameSite phù hợp; session persistence và rotation cần test.
+Because a popup acts as a top-level browsing context during IdP login, IdP cookies may behave differently than in **iframe silent SSO**. Once redirected back to the RP callback, RP cookies must still have proper `Domain`, `Path`, `Secure`, and `SameSite` attributes; test session persistence and session fixation rotation.
 
-Nếu popup và parent dùng cùng browser cookie jar, response sau callback có thể ảnh hưởng session của parent. Nhưng đừng giả định mọi browser profile/partition mode lưu cookie giống nhau; cần browser E2E.
+If popup and parent share the same browser cookie jar, setting the session cookie in the callback updates the parent's session too. Still, never assume every browser profile or partitioning mode behaves identically—verify with browser E2E tests.
 
-### 11.5. Popup blocker và fallback
+### 11.5. Popup Blockers and Fallbacks
 
-Thường `window.open` phải được gọi trực tiếp trong handler user gesture; nếu chờ một `await fetch(...)` trước khi mở cửa sổ, popup có thể bị chặn. Có thể mở một cửa sổ chờ trong user activation rồi điều hướng sau, nhưng không biến một URL do attacker cung cấp thành popup destination.
+`window.open` generally must execute synchronously inside a user-gesture handler; calling `await fetch(...)` beforehand often causes the browser to block the popup. Opening a window synchronously during user activation and navigating it afterward works in some flows, but never turn an attacker-supplied URL into the popup destination.
 
-Khi popup bị chặn hoặc COOP tách opener, có **fallback top-level redirect**; đừng cố bỏ CSP/COOP rộng rãi mà chưa phân tích ranh giới.
+When popups are blocked or COOP severs `opener`, provide a **top-level redirect fallback**; avoid weakening CSP or COOP broadly without analyzing the trust boundary.
 
-## 12. Tài nguyên bên thứ ba: script, style, font, image và WebSocket
+## 12. Third-Party Resources: Scripts, Styles, Fonts, Images, and WebSockets
 
-### 12.1. Ma trận quyền theo loại tài nguyên
+### 12.1. Capability Matrix by Resource Type
 
-| Resource | CSP directive thường liên quan | Rủi ro quan trọng |
+| Resource | Relevant CSP Directive(s) | Key Risks |
 |---|---|---|
-| External `<script src>` | `script-src`/`script-src-elem` | Chạy với quyền origin RP; supply-chain/XSS |
-| External stylesheet | `style-src`/`style-src-elem` | CSS injection/UI manipulation, asset requests |
-| External font | `font-src` | Tải nguồn không mong muốn/availability/privacy |
-| External image | `img-src` | Tracking pixels, Referer/URL leakage |
-| AJAX/fetch/WebSocket | `connect-src` | Exfiltration tới endpoint attacker, CORS khi đọc |
-| External iframe | `frame-src` | UI deception, cookies, sandbox/message |
-| External form destination | `form-action` | Gửi form/PII tới site không được duyệt |
-| Worker/service worker | `worker-src`, scope/origin policy | Script worker độc hại, long-lived behavior |
-| Plugin/object content | `object-src` | Legacy active content; nên `'none'` |
-| Base URL modification | `base-uri` | Thay ý nghĩa relative URLs; thường `'self'` hoặc `'none'` |
+| External `<script src>` | `script-src`/`script-src-elem` | Runs with RP origin privileges; supply-chain/XSS |
+| External stylesheet | `style-src`/`style-src-elem` | CSS injection, UI manipulation, outbound asset requests |
+| External font | `font-src` | Unwanted network fetches, availability, privacy |
+| External image | `img-src` | Tracking pixels, `Referer`/URL leakage |
+| AJAX/fetch/WebSocket | `connect-src` | Exfiltration to attacker endpoints, CORS on reads |
+| External iframe | `frame-src` | UI deception, cookies, sandbox/postMessage surface |
+| External form destination | `form-action` | Submitting forms/PII to unapproved sites |
+| Worker/service worker | `worker-src`, scope/origin policy | Malicious background workers, long-lived persistence |
+| Plugin/object content | `object-src` | Legacy active content; should be `'none'` |
+| Base URL modification | `base-uri` | Alters relative URL resolution; usually `'self'` or `'none'` |
 
-**Một `script-src` allowlist chứa origin vendor là cấp phép cho code vendor chạy trong origin RP**, không chỉ cấp quyền tải một file tĩnh.
+**A `script-src` allowlist entry for a vendor origin authorizes vendor code to execute inside the RP origin**—not merely to download a harmless static file.
 
-### 12.2. JavaScript bên thứ ba có thể làm gì?
+### 12.2. What Third-Party JavaScript Can Do
 
-Script tải qua:
+A script loaded via:
 
 ~~~html
 <script src="https://cdn.vendor.example/analytics.js" defer></script>
 ~~~
 
-sau khi được trình duyệt cho phép, có thể:
+once executed by the browser, can:
 
-- Đọc/ghi DOM mà trang RP có quyền truy cập;
-- Đọc CSRF token trong HTML/JS state hoặc dữ liệu hiển thị;
-- Gửi request same-origin bằng session cookie (dù JS không đọc được `HttpOnly` cookie);
-- Đưa dữ liệu ra domain mà CSP `connect-src` hoặc resource directives cho phép;
-- Tạo iframe/popup, thay link hoặc UI nếu CSP/Trusted Types/DOM policy cho phép;
-- Tác động tracking và quyền riêng tư của user.
+- Read and modify any DOM accessible to the RP page;
+- Read CSRF tokens embedded in HTML/JS state or displayed data;
+- Send same-origin requests carrying the user's session cookies (even though JS cannot read `HttpOnly` cookies);
+- Exfiltrate data to domains allowed by CSP `connect-src` or resource directives;
+- Create iframes/popups or rewrite links and UI within CSP/Trusted Types/DOM policies;
+- Affect tracking and user privacy.
 
-**Do vậy, không coi external script là an toàn chỉ vì nó tới từ CDN có HTTPS.** HTTPS bảo vệ đường truyền và xác thực host, không bảo đảm code của vendor/phiên bản tương lai không bị thay đổi.
+**Therefore, never assume an external script is safe merely because it comes over HTTPS from a CDN.** HTTPS secures transport and authenticates the host, not the future integrity of vendor code.
 
-### 12.3. Tối thiểu hóa vendor permissions
+### 12.3. Minimizing Vendor Privileges
 
-- Chỉ tích hợp vendors có nhu cầu nghiệp vụ và quy trình review.
-- Ưu tiên **iframe cross-origin** thay vì script chạy trong RP khi chức năng có thể đóng gói.
-- Khi phải dùng script, pin version cố định, dùng CSP/SRI khi tương thích, không cho auto-upgrade tùy ý.
-- Không cho vendor script chạm token/session/authentication objects nếu tránh được.
-- Giới hạn outbound connections `connect-src`, forms `form-action` và images `img-src` phù hợp.
-- Có kế hoạch vô hiệu hóa một vendor nhanh chóng (feature flag, emergency CSP policy, CDN fallback).
-- Theo dõi CSP violation reports, vendor updates, console errors và availability, không log PII vào report endpoint.
+- Integrate only vendors justified by business need and security review.
+- Prefer a **cross-origin iframe** over running vendor scripts in the RP origin whenever functionality can be encapsulated.
+- When scripts are unavoidable, pin exact versions, enforce CSP and SRI where compatible, and disallow silent auto-upgrades.
+- Keep vendor scripts isolated from tokens, sessions, and authentication objects wherever possible.
+- Constrain outbound destinations via `connect-src`, `form-action`, and `img-src`.
+- Maintain a rapid kill switch for any vendor (feature flag, emergency CSP update, fallback).
+- Monitor CSP violation reports, vendor releases, console errors, and availability, ensuring report endpoints do not log PII.
 
-### 12.4. External image không đồng nghĩa đơn giản “chỉ là ảnh”
+### 12.4. External Images Are Not Always "Just Images"
 
-Ảnh có thể dùng làm tracking pixel và request chứa `Referer`. SVG/HTML không tin cậy được phục vụ cùng RP origin có thể tạo active content nếu bị render sai ngữ cảnh/headers; không phục vụ user uploads như HTML/SVG inline cùng app origin tùy tiện.
+Images can act as tracking pixels whose requests leak `Referer` data. Untrusted SVGs or HTML served from the RP origin can execute active content if rendered in the wrong context or with permissive headers; never serve user uploads inline as HTML/SVG from the main app origin.
 
-`X-Content-Type-Options: nosniff`, đúng `Content-Type` và `Content-Disposition` là defense-in-depth, nhưng không thay content validation/origin isolation.
+`X-Content-Type-Options: nosniff`, accurate `Content-Type`, and `Content-Disposition` provide defense-in-depth, not substitutes for content validation and origin isolation.
 
-## 13. CSP cho trang có tài nguyên bên thứ ba
+## 13. CSP for Pages Loading Third-Party Resources
 
-### 13.1. Bắt đầu bằng inventory rồi viết policy
+### 13.1. Start from an Asset Inventory Before Writing Policy
 
-Ví dụ ứng dụng thực sự dùng:
+Suppose an application genuinely uses:
 
-- Script first-party từ `'self'`;
-- Một widget iframe từ `https://widget.vendor.example`;
-- Ảnh từ `'self'` và CDN ảnh được duyệt;
-- API first-party và một analytics endpoint;
-- Không dùng objects/plugins;
-- Không submit forms ra ngoài.
+- First-party scripts from `'self'`;
+- One widget iframe from `https://widget.vendor.example`;
+- Images from `'self'` and an approved image CDN;
+- First-party APIs plus one analytics endpoint;
+- No plugins/objects;
+- No external form submissions.
 
-Policy **minh họa**:
+**Illustrative** policy:
 
 ~~~http
 Content-Security-Policy: default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' https://images.vendor.example; font-src 'self'; connect-src 'self' https://metrics.vendor.example; frame-src https://widget.vendor.example; frame-ancestors 'none'; object-src 'none'; base-uri 'self'; form-action 'self'
 ~~~
 
-Đây là CSP dành cho **trang RP parent**, không tự cho phép widget nhúng RP. Để **partner nhúng route /embed/**, cần CSP khác trên document /embed/** với `frame-ancestors` allowlist riêng.
+This CSP protects the **RP parent page**; it does not allow widgets to embed the RP. For a **partner-embedded `/embed/**` route**, emit a separate CSP with its dedicated `frame-ancestors` allowlist.
 
-### 13.2. CSP allowlist rộng có thể che giấu lỗ hổng
+### 13.2. Overly Broad CSP Allowlists Mask Real Vulnerabilities
 
-**Không nên:**
+**Avoid:**
 
 ~~~http
 Content-Security-Policy: default-src * 'unsafe-inline' 'unsafe-eval'; frame-src *; connect-src *
 ~~~
 
-Policy gần như mất khả năng kiểm nguồn/tác dụng chống nhiều dạng XSS/exfiltration. `'unsafe-inline'` cho scripts tùy ý trong ngữ cảnh CSP phù hợp và `'unsafe-eval'` mở những eval-like operations nguy hiểm.
+This policy loses nearly all source control and weakens XSS and exfiltration defenses. `'unsafe-inline'` permits inline script execution in applicable contexts, while `'unsafe-eval'` enables dangerous eval-like operations.
 
-Một CSP bảo vệ tốt phải tương thích thực tế với frontend build và được test trên browser, không chỉ có một header “trông đã bật”.
+An effective CSP must align with your actual frontend build and pass real browser verification—not merely exist as a header that "looks enabled."
 
-### 13.3. Nonce và hash cho inline scripts
+### 13.3. Nonces and Hashes for Inline Scripts
 
-Khi ứng dụng cần một inline script được kiểm soát, có thể tạo **nonce mới cho từng response** bằng nguồn ngẫu nhiên tốt rồi truyền cùng giá trị vào HTTP CSP header và thẻ script:
+When a page requires a controlled inline script, generate a **fresh cryptographic nonce per response** and emit the matching value in both the HTTP CSP header and the `<script>` tag:
 
 ~~~http
 Content-Security-Policy: script-src 'self' 'nonce-FRESH_RANDOM_VALUE'; object-src 'none'; base-uri 'self'
@@ -835,33 +835,33 @@ Content-Security-Policy: script-src 'self' 'nonce-FRESH_RANDOM_VALUE'; object-sr
 
 ~~~html
 <script nonce="FRESH_RANDOM_VALUE">
-  // Mã đã qua review; không đưa input user chưa escape vào đây.
+  // Reviewed code only; never interpolate unescaped user input here.
 </script>
 ~~~
 
-**Hai chuỗi ở ví dụ phải được server sinh động cho từng response, không hardcode** và không dùng một nonce cố định trong `application.yml`. Cần CSP templating/response header integration tương ứng Servlet hoặc Reactive; cache HTML phải được thiết kế để nonce header và body không bị lệch.
+**Both placeholder values must be dynamically generated per response on the server, never hardcoded**, and never set to a static string in `application.yml`. Configure Servlet or Reactive CSP templating/header integration accordingly, and ensure HTML caching never serves mismatched headers and bodies.
 
-### 13.4. Hash chính xác khác nonce động
+### 13.4. Exact Hashes Differ from Dynamic Nonces
 
-Một inline script bất biến có thể dùng CSP `'sha256-...'` tương ứng bytes chính xác. SRI dùng hash cho **external subresource bytes**; CSP hash cho inline script/style có semantics khác. Không đưa một giá trị hash minh họa vào production rồi bỏ qua mismatch.
+An immutable inline script can use a CSP `'sha256-...'` hash over its exact bytes. SRI uses hashes for **external subresource bytes**, whereas CSP hashes apply to inline scripts/styles with different semantics. Never ship placeholder hashes or ignore hash mismatches in production.
 
-### 13.5. Chạy ở chế độ báo cáo trước khi enforce
+### 13.5. Observe in Report-Only Mode Before Enforcing
 
-Trong giai đoạn chuyển đổi, có thể dùng:
+During rollout, you can temporarily deploy:
 
 ~~~http
 Content-Security-Policy-Report-Only: default-src 'self'; script-src 'self'; object-src 'none'; frame-src https://widget.vendor.example
 ~~~
 
-Report-Only hữu ích để quan sát vi phạm mà không chặn tất cả tính năng ngay. Nhưng **không xem Report-Only là enforcement**. Khi policy ổn, chuyển sang `Content-Security-Policy` thật, áp chính sách frame-ancestors trên responses cần bảo vệ và tiếp tục giám sát.
+Report-Only reveals violations without immediately breaking features, but **never mistake Report-Only for enforcement**. Once stabilized, switch to enforcing `Content-Security-Policy`, apply `frame-ancestors` on protected responses, and continue monitoring.
 
-CSP reports có thể chứa URLs/source snippets có thông tin nhạy cảm; collection endpoint và retention phải bảo vệ dữ liệu, tránh gửi báo cáo bảo mật của user tới vendor không được phê duyệt.
+CSP reports may contain URLs or source snippets holding sensitive data; lock down the collection endpoint and retention policy, and avoid forwarding user security reports to unapproved vendors.
 
-## 14. Subresource Integrity (SRI), version pinning và giới hạn
+## 14. Subresource Integrity (SRI), Version Pinning, and Limitations
 
-### 14.1. SRI kiểm tra byte của một external asset
+### 14.1. SRI Verifies the Bytes of an External Asset
 
-Ví dụ một script version-pinned:
+Example of a version-pinned script:
 
 ~~~html
 <script
@@ -872,51 +872,51 @@ Ví dụ một script version-pinned:
 </script>
 ~~~
 
-**`BASE64_DIGEST_OF_THE_ACTUAL_FILE` chỉ là ký hiệu minh họa**; phải thay bằng digest tính từ bytes asset thực được duyệt. Nếu CDN thay đổi bytes, browser có thể từ chối tải khi hash không khớp.
+**`BASE64_DIGEST_OF_THE_ACTUAL_FILE` is strictly an illustrative placeholder**; replace it with the digest computed from the exact approved asset bytes. If CDN bytes change, the browser refuses execution due to the hash mismatch.
 
-Với resource cross-origin sử dụng SRI, cần xét **CORS-enabled fetch**, ví dụ `crossorigin="anonymous"` và phía CDN trả `Access-Control-Allow-Origin` phù hợp. Nếu không, browser có thể chặn vì không có điều kiện xác minh/integrity phù hợp.
+For cross-origin resources using SRI, ensure a **CORS-enabled fetch**—for instance `crossorigin="anonymous"` alongside an appropriate `Access-Control-Allow-Origin` header from the CDN. Otherwise, the browser blocks verification under CORS/integrity rules.
 
-### 14.2. Cách sinh digest có thể tái lập
+### 14.2. Generating Reproducible Digests
 
-Ví dụ ở môi trường build có OpenSSL:
+In a build environment with OpenSSL:
 
 ~~~bash
 openssl dgst -sha384 -binary widget.min.js | openssl base64 -A
 ~~~
 
-Sau đó ghép prefix `sha384-` với Base64 output, lưu/khóa version asset qua pipeline và verify trong CI. Không tải một file thay đổi tự động ở URL không version rồi coi SRI pin “tự cập nhật”.
+Prefix the Base64 output with `sha384-`, lock the asset version in your pipeline, and verify it in CI. Never point SRI at an unversioned auto-updating URL and expect integrity pins to "self-update."
 
-### 14.3. SRI chưa giải quyết toàn bộ supply chain
+### 14.3. SRI Does Not Solve the Entire Supply Chain
 
-- SRI bảo đảm file khớp **hash đã chấp nhận**, không bảo đảm nội dung của file đó không độc hại.
-- Script đã được pin vẫn có thể tạo dynamic import/fetch/subresource requests; cần CSP/network controls và audit.
-- Third-party script có thể đọc/sửa DOM/call APIs theo quyền RP. SRI **không sandbox** script.
-- Khi vendor release phiên bản mới, phải review/recompute digest, không bỏ SRI để tránh failure.
-- Một iframe là mô hình isolation khác; SRI của script tag không tự áp cho mọi document iframe/redirect.
-- Nếu vendor inject script qua tag manager, phải review cả **tag manager và các tags/scripts được phép tải động**; allowlist một manager có thể mở cả chuỗi scripts khác.
+- SRI guarantees bytes match an **accepted digest**; it does not prove the approved code is free of vulnerabilities or malice.
+- A pinned script can still make dynamic imports, `fetch` calls, or subresource requests; enforce CSP/network controls and audit dependencies.
+- Third-party scripts run with RP DOM/API privileges; SRI **does not sandbox** code.
+- When a vendor releases a new version, review the changes and recompute the digest—never strip SRI to fix breakage.
+- Iframes follow a different isolation model; a `<script>` SRI tag does not cover arbitrary iframe navigations or redirects.
+- If a vendor loads scripts via a tag manager, audit **both the tag manager and all dynamically loaded tags/scripts**; allowlisting one manager can pull in an entire chain of external scripts.
 
-### 14.4. Nên chuyển script vendor thành iframe khi nào?
+### 14.4. When to Move a Vendor Script into an Iframe
 
-Nếu widget chỉ cần hiển thị một biểu đồ/biểu mẫu riêng và có API postMessage tối thiểu, iframe cross-origin với `frame-src`/sandbox/cookie policy phù hợp thường giảm việc code vendor chạy trong RP origin. Tuy nhiên iframe cũng có chi phí về UX, tracking, accessibility, CSP, cookies/3PC và permission prompts. Đây là **tradeoff thiết kế**, không phải thay script bằng iframe là tự nhiên an toàn trong mọi trường hợp.
+If a widget only renders a self-contained chart or form over a minimal `postMessage` API, a cross-origin iframe with `frame-src`, sandboxing, and proper cookie controls eliminates direct execution inside the RP origin. However, iframes also carry tradeoffs in UX, tracking, accessibility, CSP, third-party cookies, and permission prompts—it is an **architectural tradeoff**, not an automatic silver bullet.
 
-## 15. CORS, CORP, COEP và COOP: bốn chính sách khác nhau
+## 15. CORS, CORP, COEP, and COOP: Four Distinct Policies
 
-### 15.1. Ma trận ranh giới
+### 15.1. Boundary Matrix
 
-| Cơ chế | Được đặt ở đâu? | Mục tiêu chính | Không thay thế |
+| Mechanism | Where Set | Primary Purpose | Does Not Replace |
 |---|---|---|---|
-| **CORS** | Resource/API response, preflight | Cho phép JavaScript từ origin khác đọc response theo điều kiện | Authentication, CSRF, `frame-ancestors` |
-| **CORP** (`Cross-Origin-Resource-Policy`) | Resource response | Giới hạn một số **no-cors** cross-origin/cross-site resource loads | CORS authorization, object-level ACL |
-| **COEP** (`Cross-Origin-Embedder-Policy`) | Document response | Buộc embedded cross-origin resources opt-in theo CORS/CORP hoặc dùng chế độ được hỗ trợ | CSP, CSRF, login/session |
-| **COOP** (`Cross-Origin-Opener-Policy`) | Document response | Kiểm browsing context group/opener isolation | OAuth state, postMessage validation |
-| **CSP `frame-src`** | Document parent response | Kiểm nguồn iframe parent tải | CORP/COEP, child frame-ancestors |
-| **CSP `frame-ancestors`** | Document child response | Kiểm origins được nhúng child | Authentication hoặc widget script policy |
+| **CORS** | Resource/API response & preflight | Allows cross-origin JS to read responses under policy | Authentication, CSRF, `frame-ancestors` |
+| **CORP** (`Cross-Origin-Resource-Policy`) | Resource response | Restricts certain **no-cors** cross-origin/cross-site resource loads | CORS authorization, object-level ACLs |
+| **COEP** (`Cross-Origin-Embedder-Policy`) | Document response | Requires embedded cross-origin resources to opt in via CORS/CORP or supported modes | CSP, CSRF, login/session |
+| **COOP** (`Cross-Origin-Opener-Policy`) | Document response | Controls browsing context group and opener isolation | OAuth state, `postMessage` validation |
+| **CSP `frame-src`** | Parent document response | Restricts iframe sources the parent loads | CORP/COEP, child `frame-ancestors` |
+| **CSP `frame-ancestors`** | Child document response | Restricts origins permitted to frame the child | Authentication or widget script policies |
 
-Một response có thể dùng nhiều cơ chế, nhưng phải biết **mỗi cơ chế hoạt động trên loại request nào**.
+A single response may use several mechanisms together, provided you understand **which request types each header governs**.
 
-### 15.2. CORS là quyền đọc response của browser JS, không là quyền login
+### 15.2. CORS Governs Browser JS Response Reads, Not Authentication
 
-Ví dụ SPA tại `https://app.example.com` gọi:
+Suppose an SPA at `https://app.example.com` calls:
 
 ~~~javascript
 const result = await fetch("https://api.example.com/me", {
@@ -924,68 +924,68 @@ const result = await fetch("https://api.example.com/me", {
 });
 ~~~
 
-API khác origin phải trả CORS policy phù hợp để JavaScript đọc response. Nếu cho credentialed request, không dùng wildcard `Access-Control-Allow-Origin: *` với `Access-Control-Allow-Credentials: true`; allowlist exact origin tin cậy, methods/headers/credentials đúng.
+The cross-origin API must return matching CORS headers before JavaScript may read the response. For credentialed requests, never pair wildcard `Access-Control-Allow-Origin: *` with `Access-Control-Allow-Credentials: true`; allowlist exact trusted origins along with allowed methods, headers, and credentials.
 
-**CORS không ngăn mọi cross-origin request được gửi**: browser có thể gửi simple requests/form/navigation mà không cho script đọc response. Chính vì vậy CORS không thay CSRF khi API dùng session cookie.
+**CORS does not block all cross-origin requests from being sent**: browsers can still dispatch simple requests, form posts, and navigations even when scripts cannot read the response. Hence CORS never replaces CSRF protection for cookie-authenticated APIs.
 
-### 15.3. CORP ngăn resource bị nhúng kiểu no-cors ngoài policy
+### 15.3. CORP Restricts Unwanted `no-cors` Embedding
 
-Ví dụ ảnh/asset nội bộ chỉ dành cho cùng origin:
+For internal assets intended strictly for the same origin:
 
 ~~~http
 Cross-Origin-Resource-Policy: same-origin
 ~~~
 
-Một asset dùng nội bộ trên các subdomain cùng site có thể cân nhắc `same-site`; asset muốn dùng rộng có thể đặt `cross-origin` theo threat model. CORP không phải chữ ký quyền truy cập và không giải quyết rò dữ liệu nếu endpoint đã được cấu hình cho phép trả private content.
+Assets shared across same-site subdomains may use `same-site`, while intentionally public assets may use `cross-origin` depending on the threat model. CORP is not an authorization signature and will not stop leaks if an endpoint publicly serves private content.
 
-**Không nhầm CORP với CSP frame-ancestors**: một dùng để điều chỉnh cách resource được tải theo cross-origin embedding context, một dùng để kiểm **ai được phép frame document**.
+**Do not confuse CORP with CSP `frame-ancestors`**: CORP governs resource loading in cross-origin embedding contexts, whereas `frame-ancestors` controls **who may frame a document**.
 
-### 15.4. COEP có thể chặn tài nguyên vendor không opt-in
+### 15.4. COEP Can Break Third-Party Assets That Do Not Opt In
 
 ~~~http
 Cross-Origin-Embedder-Policy: require-corp
 ~~~
 
-Đây là một cơ chế giúp cross-origin isolation, yêu cầu cross-origin subresources được cho phép theo CORS/CORP tương ứng. Nếu vendor script/image/iframe không hợp tác, chúng có thể không tải được.
+COEP helps establish cross-origin isolation by requiring cross-origin subresources to explicitly opt in via CORS or CORP. Vendor scripts, images, and iframes lacking opt-in headers fail to load.
 
-Các dự án dùng tính năng như `SharedArrayBuffer` trong secure, cross-origin isolated context có thể cần COOP+COEP phù hợp. Nhưng **không bật COEP toàn app chỉ để tăng điểm “security headers”** khi ứng dụng có nhiều widgets/CDNs chưa sẵn sàng.
+Applications needing features like `SharedArrayBuffer` in a cross-origin isolated context require matching COOP + COEP. However, **do not turn on COEP site-wide merely to score higher on a "security header scanner"** when widgets or CDNs do not support it.
 
-Một số browser hỗ trợ `credentialless` trong COEP với semantics riêng; không giả định nó cấp quyền truy cập cookie hoặc sửa đăng nhập iframe.
+Some browsers support `credentialless` COEP semantics; never assume it grants cookie access or fixes broken iframe logins.
 
-### 15.5. COOP và popup OAuth có tradeoff
+### 15.5. COOP vs. OAuth Popups Involves Tradeoffs
 
 ~~~http
 Cross-Origin-Opener-Policy: same-origin
 ~~~
 
-có thể tách `window.opener` giữa tài liệu khác origin. Với popup SSO, popup đi qua IdP origin khác RP, nên kênh opener có thể bị gián đoạn. `same-origin-allow-popups` có thể phù hợp với một số luồng nhưng phải kiểm browser/provider; nó không phải “bật là OAuth popup chạy”.
+can sever `window.opener` across cross-origin documents. Because SSO popups visit an external IdP origin, the opener channel may break. `same-origin-allow-popups` helps some popup flows, though behavior still depends on browser and provider policies—never treat it as a guaranteed "fix for OAuth popups."
 
-Nếu cần **crossOriginIsolated** để sử dụng API đặc biệt, tách trang tính toán/worker sang origin/route có header phù hợp thay vì phá login flow của toàn bộ RP một cách vô ý.
+If `crossOriginIsolated` is needed for compute/worker features, isolate those pages onto dedicated routes or origins rather than inadvertently breaking login across the entire RP.
 
-### 15.6. Khi cần cross-origin isolation, test đầy đủ mọi asset
+### 15.6. Test Every Asset Before Enabling Cross-Origin Isolation
 
 ~~~text
-Document RP:
+RP Document:
   COOP: same-origin
   COEP: require-corp
 Assets:
-  script từ CDN: có CORS/opt-in đúng?
-  image từ vendor: CORP/CORS?
-  iframe partner: chính sách hai bên?
-  popup OAuth: opener còn không?
-  websocket: connect-src/authorization?
+  CDN scripts: proper CORS/opt-in?
+  Vendor images: CORP/CORS present?
+  Partner iframes: compatible policies on both sides?
+  OAuth popups: opener preserved or fallback working?
+  WebSockets: connect-src and authorization verified?
 ~~~
 
-Nếu một asset bị chặn, dùng Network/Console và response headers để xác định COEP/CORP/CORS/CSP nào chặn; không mở `*` đồng loạt. Việc sửa cần phối hợp với vendor hoặc thay asset host, không giả định chỉ Spring Security filter có thể điều khiển response của CDN bên ngoài.
+When an asset is blocked, inspect Network/Console and response headers to pinpoint whether COEP, CORP, CORS, or CSP blocked it—never fix it with blanket `*` policies. Fixing missing vendor headers requires vendor coordination or re-hosting assets, since Spring Security filters alone cannot alter external CDN responses.
 
-## 16. Spring Security Servlet: default deny và ngoại lệ nhúng theo route
+## 16. Spring Security Servlet: Default Deny with Route-Scoped Embed Exceptions
 
-### 16.1. Cấu hình hai SecurityFilterChain rõ ràng
+### 16.1. Two Explicit `SecurityFilterChain` Beans
 
-Ví dụ Spring MVC/Servlet có:
+Suppose a Spring MVC/Servlet app has:
 
-- `/embed/**`: chỉ trang HTML read-only được đối tác `https://partner.example.net` nhúng; vẫn yêu cầu authentication và ACL nội bộ.
-- Các route còn lại: không cho frame từ bất kỳ parent nào.
+- `/embed/**`: minimal read-only HTML pages embeddable only by partner `https://partner.example.net`, still requiring authentication and object ACLs.
+- All other routes: forbid framing by any parent.
 
 ~~~java
 import org.springframework.context.annotation.Bean;
@@ -1009,8 +1009,8 @@ class ServletEmbeddingSecurityConfig {
                 .anyRequest().authenticated()
             )
             .headers(headers -> headers
-                // Chỉ route /embed/** không phát XFO DENY.
-                // CSP frame-ancestors kiểm parent allowlist.
+                // Suppress XFO DENY only on /embed/**.
+                // CSP frame-ancestors enforces the parent allowlist.
                 .frameOptions(frame -> frame.disable())
                 .contentSecurityPolicy(csp -> csp
                     .policyDirectives(
@@ -1057,16 +1057,16 @@ class ServletEmbeddingSecurityConfig {
 }
 ~~~
 
-**Các điều kiện để ví dụ có ý nghĩa:**
+**Conditions required for this example to hold:**
 
-- Hai chains là **một phương án minh họa**, không gắn đồng thời với một bộ chains khác có matcher/order xung đột.
-- Chỉ **chain đầu tiên** match một request được áp dụng. `/embed/**` phải được đặt cụ thể trước `anyRequest`.
-- `frameOptions.disable()` ở embed chain chỉ loại **XFO writer trên route đó**, **không** có nghĩa vô hiệu hóa CSP hoặc Spring CSRF; CSP `frame-ancestors` ở đó là cơ chế giới hạn parent.
-- Với browser cũ không hỗ trợ CSP `frame-ancestors`, route embed có thể thiếu XFO fallback tương đương. Cần xác định browser support contract, không “mở route nhúng” cho trình duyệt không được hỗ trợ.
-- Authenticated mới chỉ kiểm user có phiên; controller/service còn phải kiểm `reportId` và tenant/ACL. Với cross-site iframe, cookie session Lax có thể **không được gửi** nên phải thiết kế phương thức auth phù hợp, không tắt authentication.
-- Cấu hình CSP theo route có thể cần thêm nguồn assets/frames thực; đừng thêm wildcard chỉ vì giao diện đang thiếu một font.
+- These two chains represent an **illustrative design** and must not conflict with another `SecurityFilterChain` matching overlapping routes or orders.
+- Only the **first matching chain** handles a request. `/embed/**` must be ordered ahead of the catch-all chain.
+- Calling `frameOptions.disable()` inside the embed chain removes only the **XFO header writer on that route**—it **does not** disable CSP or Spring CSRF; CSP `frame-ancestors` enforces the parent allowlist there.
+- Legacy browsers lacking `frame-ancestors` support will not receive an equivalent XFO fallback on `/embed/**`. Define a clear browser support contract rather than exposing embeds to unsupported browsers.
+- `.authenticated()` confirms only an active session; controllers/services must still authorize `reportId` and tenant/ACL. Furthermore, `SameSite=Lax` session cookies may **not be sent** in cross-site iframes, so design an appropriate auth mechanism instead of disabling authentication.
+- Per-route CSP directives may need exact asset/frame sources; never introduce wildcards simply because a font is missing.
 
-### 16.2. Controller trả trang embed theo ID và ACL
+### 16.2. Controller Serving Embed Pages Checked by ID and ACL
 
 ~~~java
 import java.security.Principal;
@@ -1090,7 +1090,7 @@ class ReportEmbedController {
                   Principal principal,
                   Model model) {
 
-        // Service phải xác minh principal có quyền read ID/tenant.
+        // Service must verify principal has read permission for ID/tenant.
         ReportSummary safeSummary =
             reports.findAuthorizedSummary(principal, id);
 
@@ -1100,29 +1100,29 @@ class ReportEmbedController {
 }
 ~~~
 
-`ReportAccessService` và `ReportSummary` là **thành phần ứng dụng phải triển khai**; controller minh họa không tự xác minh token/password/cookie và không chứng minh dữ liệu đã được escape an toàn.
+`ReportAccessService` and `ReportSummary` are **application components you must implement**; the illustrative controller does not verify credentials or prove output escaping.
 
-Template phải escape dữ liệu đầu ra, không gắn raw HTML do user cung cấp bằng `th:utext` hoặc `innerHTML`. Nếu widget chỉ cần read-only, không render form xóa/sửa admin.
+Templates must escape rendered output—never inject user-controlled HTML via `th:utext` or `innerHTML`. If the widget is read-only, render no edit/delete/admin forms.
 
-### 16.3. Khi không cần nhúng, giữ cấu hình đơn giản
+### 16.3. Keep Configuration Simple When Embedding Is Not Needed
 
-Nếu toàn bộ ứng dụng không hỗ trợ framing, không cần hai chains. Có thể giữ Spring Security default XFO DENY và thêm CSP `frame-ancestors 'none'` ở HTML responses cần bảo vệ.
+If no application pages need to be framed externally, avoid dual chains. Keep Spring Security's default XFO `DENY` alongside CSP `frame-ancestors 'none'` on HTML responses.
 
-**Không mặc định sửa thành SAMEORIGIN** chỉ vì có một iframe tại parent RP trỏ tới widget vendor **khác origin**. Khi RP là parent, vấn đề thường nằm ở `frame-src` của RP và `frame-ancestors` của widget vendor, không phải XFO của RP.
+**Do not blindly switch to `SAMEORIGIN`** just because the RP embeds a **cross-origin** vendor widget inside an iframe. When the RP is the parent, inspect the RP's `frame-src` and the vendor's `frame-ancestors`—not the RP's XFO.
 
-### 16.4. CORS không được mở tự động khi cho phép frame
+### 16.4. Framing Permission Does Not Imply CORS Permission
 
-Việc cho `https://partner.example.net` trong `frame-ancestors` **không tự cấp** quyền `Access-Control-Allow-Origin` để partner JavaScript đọc `/api/reports/42`. Nếu app cũng cần API cross-origin, thiết kế CORS allowlist, authentication, CSRF/credential model và object-level ACL **riêng biệt**.
+Allowing `https://partner.example.net` in `frame-ancestors` **does not grant** `Access-Control-Allow-Origin` for partner JavaScript to fetch `/api/reports/42`. If cross-origin API reads are needed, design CORS allowlists, authentication, CSRF/credential policies, and object-level ACLs **separately**.
 
-### 16.5. XFO/CSP có thể bị CDN hoặc proxy thay
+### 16.5. Proxies or CDNs Can Override XFO and CSP
 
-Spring có thể phát CSP đúng nhưng Nginx/CDN thêm `X-Frame-Options: DENY` trên mọi response; hoặc proxy strip CSP khiến route embed mở hơn dự kiến. Kiểm **HTTP response cuối cùng tại public URL**, không chỉ test controller bên trong Spring.
+Spring may emit the intended CSP while Nginx or a CDN injects `X-Frame-Options: DENY` globally, or strips CSP and weakens `/embed/**`. Always inspect the **final HTTP response at the public URL**, not only Spring's internal controller response.
 
-Khi một policy thay đổi, test cả `/account`, `/admin`, `/embed/report/42`, error responses và redirect/login pages, không chỉ happy path.
+Whenever a policy changes, test `/account`, `/admin`, `/embed/report/42`, error responses, and redirects/login pages—not solely the happy path.
 
-## 17. Spring WebFlux: SecurityWebFilterChain và framing policy
+## 17. Spring WebFlux: `SecurityWebFilterChain` and Framing Policies
 
-### 17.1. Reactive tương ứng
+### 17.1. Reactive Equivalent
 
 ~~~java
 import org.springframework.context.annotation.Bean;
@@ -1184,22 +1184,22 @@ class ReactiveEmbeddingSecurityConfig {
 }
 ~~~
 
-Các method DSL/config có thể khác giữa các **Spring Security versions**; cần compile/test với version thật và xác minh header wire-level, đặc biệt việc tắt XFO trong route embed. Ý nghĩa bảo vệ là: reactive chain cho `/embed/**` riêng, browser pages còn lại cấm framing, CSRF tiếp tục bật khi dùng WebSession cookie.
+DSL signatures may vary slightly across **Spring Security versions**; compile and test against your project version and inspect wire-level headers—especially confirming XFO removal on `/embed/**`. Security intent: isolate `/embed/**` into its own reactive chain, forbid framing everywhere else, and keep CSRF enabled when using `WebSession` cookies.
 
-### 17.2. WebSession và cross-site iframe
+### 17.2. `WebSession` and Cross-Site Iframes
 
-WebFlux dùng `WebSession`, có thể qua `CookieWebSessionIdResolver`/Spring Session. Cookie `SameSite=Lax` thông thường không đi trong cross-site iframe như khi top-level GET. Vì vậy một trang embed được CSP cho phép vẫn có thể redirect login hoặc bị 401.
+WebFlux uses `WebSession`, typically via `CookieWebSessionIdResolver` or Spring Session. A default `SameSite=Lax` cookie normally will not travel inside a cross-site iframe as it does on top-level GETs, causing an allowed embed page to redirect to login or return 401.
 
-Không chữa bằng:
+Never work around this via:
 
 ~~~java
-// Không tắt toàn bộ security cho route nhúng:
+// Do not turn off all security on embedded routes:
 .authorizeExchange(auth -> auth.anyExchange().permitAll())
 ~~~
 
-trừ khi sản phẩm **cố ý công khai nội dung không nhạy cảm** và đã đánh giá tương ứng. Trang private cần authentication mechanism được browser/hạ tầng hỗ trợ cùng ACL.
+unless the product **deliberately serves non-sensitive public content** and has reviewed the risk. Private embeds require browser/infrastructure-compatible authentication alongside ACL checks.
 
-### 17.3. Reactive controller ví dụ
+### 17.3. Reactive Controller Example
 
 ~~~java
 import java.security.Principal;
@@ -1234,84 +1234,84 @@ class ReactiveReportEmbedController {
 }
 ~~~
 
-`ReactiveReportAccessService` là service giả định **phải** xác thực user/tenant/report và trả publisher không blocking. Không tin chỉ `authenticated()` của route đã cấp quyền đọc report ID.
+`ReactiveReportAccessService` is an illustrative service that **must** authenticate user/tenant/report permissions without blocking. Never assume route-level `.authenticated()` authorizes access to a specific report ID.
 
-### 17.4. Không trộn Servlet và Reactive filter APIs
+### 17.4. Never Mix Servlet and Reactive Filter APIs
 
-- Servlet dùng `HttpSecurity`, `SecurityFilterChain`, `CsrfFilter` và Servlet response headers.
-- WebFlux dùng `ServerHttpSecurity`, `SecurityWebFilterChain`, `CsrfWebFilter` và WebFilter/ServerWebExchange APIs.
-- Không copy Servlet `OncePerRequestFilter` vào WebFlux để gắn CSP header; dùng `WebFilter` hoặc reactive response integration khi cần dynamic policy.
-- Test trong `WebTestClient` chỉ xác minh server headers/auth, **không** chứng minh browser thực thi CSP/frame policy.
+- Servlet uses `HttpSecurity`, `SecurityFilterChain`, `CsrfFilter`, and Servlet response headers.
+- WebFlux uses `ServerHttpSecurity`, `SecurityWebFilterChain`, `CsrfWebFilter`, and `WebFilter` / `ServerWebExchange` APIs.
+- Never copy a Servlet `OncePerRequestFilter` into WebFlux to emit CSP headers; use a `WebFilter` or reactive header integration for dynamic policies.
+- `WebTestClient` checks server headers and authorization only—it **does not** prove the browser enforces CSP or framing policies.
 
-## 18. CSP theo route và dynamic nonce: tránh xung đột header
+## 18. Per-Route CSP and Dynamic Nonces: Avoiding Header Collisions
 
-### 18.1. Static policy phù hợp khi không có inline script động
+### 18.1. Static Policies Suit Bundled Assets Without Dynamic Inline Scripts
 
-Các ví dụ `headers().contentSecurityPolicy(...policyDirectives(...))` ở trên dùng **chuỗi CSP tĩnh**. Chúng phù hợp khi JS/CSS được đóng gói thành assets được duyệt, hoặc policy không yêu cầu nonce khác nhau cho từng response.
+The `.headers().contentSecurityPolicy(...policyDirectives(...))` examples above emit **static CSP strings**. They work well when JS/CSS are compiled into approved static assets and per-response nonces are unnecessary.
 
-### 18.2. Dynamic nonce không thể hardcode trong application.yml
+### 18.2. Dynamic Nonces Cannot Be Hardcoded in `application.yml`
 
-Khi một HTML document cần inline scripts, CSP có thể dùng nonce ngẫu nhiên **mỗi response**:
+When an HTML document genuinely needs inline scripts, generate a fresh random nonce **on every response**:
 
 ~~~text
-1. Server sinh nonce N bằng secure random cho HTML response này.
-2. Server đưa CSP header:
+1. Server generates a fresh CSPRNG nonce N for this HTML response.
+2. Server emits CSP header:
    script-src 'self' 'nonce-N'; object-src 'none'; ...
-3. HTML renderer gắn nonce=N cho đúng các inline scripts đã review.
-4. HTML/CSP response header gửi cùng nhau, tránh cache lệch nonce.
-5. Response sau sinh N mới, không reuse toàn phiên.
+3. HTML renderer attaches nonce=N only to reviewed inline scripts.
+4. HTML body and CSP header are sent together; never cache stale mismatches.
+5. Next response generates a new N—never reuse across a session.
 ~~~
 
-Với Spring Servlet, có thể tạo nonce trong filter/interceptor/templating layer và phát header tương ứng; với WebFlux, dùng WebFilter/ServerWebExchange và reactive view model. **Không phát hai CSP headers mâu thuẫn một cách vô tình** khi Spring Security header writer và filter custom cùng ghi response. Kết hợp directives theo thiết kế rõ, test browser thật.
+In Spring Servlet, generate the nonce in a filter, interceptor, or templating layer and emit the synchronized header; in WebFlux, use a `WebFilter`/`ServerWebExchange` and reactive view model. **Avoid accidentally emitting two conflicting `Content-Security-Policy` headers** when both Spring Security's header writer and a custom filter modify the response. Combine directives cleanly and test in a real browser.
 
-### 18.3. CSP không thay output escaping và sanitization
+### 18.3. CSP Does Not Replace Output Escaping and Sanitization
 
-Ngay cả khi có nonce, render raw attacker string vào script hoặc chèn trusted script cho một widget không tin cậy vẫn có thể gây XSS. Tiếp tục dùng contextual output encoding, input validation, tránh `innerHTML` nguy hiểm và đánh giá Trusted Types khi ứng dụng cần defense-in-depth DOM XSS.
+Even with nonces, interpolating raw attacker strings into an inline script or loading trusted scripts alongside an untrusted widget can enable XSS. Continue applying contextual output encoding, input validation, avoiding unsafe `innerHTML`, and evaluating Trusted Types for DOM XSS defense-in-depth.
 
-### 18.4. CSP với nhiều origins phải được version-control
+### 18.4. Multi-Origin CSP Policies Must Be Version-Controlled
 
-Không nối string từ `?partnerOrigin=...` vào `frame-ancestors` hoặc `frame-src` mà không validate. Nếu nhiều tenants/partners có origins khác nhau, policy phải đến từ **allowlist đã quản trị**, không phải request headers như `Origin` hoặc `Referer`.
+Never concatenate raw `?partnerOrigin=...` query parameters into `frame-ancestors` or `frame-src` without validation. When supporting multiple tenants or partners, derive policies from a **managed allowlist**, never from request headers like `Origin` or `Referer`.
 
-Nếu allowlist thay theo tenant, test response CSP với nhiều tenants để không cho partner A nhúng báo cáo tenant B. **Framing allowlist không tự kiểm dữ liệu**, nên ACL vẫn là điều kiện tách biệt.
+If allowlists vary per tenant, test CSP headers across tenants so Partner A cannot embed Tenant B's reports. **Framing allowlists do not enforce data access**, so backend ACL checks remain mandatory.
 
-## 19. Tích hợp thanh toán, định danh, CAPTCHA và webhook
+## 19. Payment, Identity, CAPTCHA, and Webhook Integrations
 
-### 19.1. Hosted payment page và hosted fields
+### 19.1. Hosted Payment Pages and Hosted Fields
 
-Một luồng thanh toán có thể dùng:
+A checkout flow may combine:
 
-- **Top-level redirect** tới trang thanh toán được host bởi provider;
-- **Iframe hosted fields** cho một số trường nhạy cảm;
-- **JavaScript SDK** của provider nhúng trong app;
-- **Webhook server-to-server** để thông báo trạng thái giao dịch.
+- **Top-level redirect** to a provider-hosted checkout page;
+- **Hosted-fields iframes** for sensitive card fields;
+- A provider **JavaScript SDK** loaded in the app;
+- **Server-to-server webhooks** delivering authoritative transaction status.
 
-Những phương án này có bề mặt bảo mật khác nhau. Nếu ứng dụng muốn giảm phạm vi xử lý dữ liệu thẻ thanh toán, mô hình hosted fields có thể giúp dữ liệu được nhập vào **iframe do provider sở hữu**, thay vì đi qua JavaScript/HTTP endpoint của RP. Tuy nhiên phải thực hiện theo **hợp đồng tích hợp và tiêu chuẩn thanh toán thực tế**; không tự khẳng định chỉ cần iframe là đạt mọi yêu cầu tuân thủ.
+Each model carries a distinct security footprint. To minimize cardholder data scope, hosted fields collect card details directly inside a **provider-owned iframe** rather than passing through RP JavaScript or endpoints. Always follow the **provider's exact integration contract and payment compliance standards**—never assume an iframe alone satisfies compliance requirements.
 
-### 19.2. Payment iframe cần hai policy song song
+### 19.2. Payment Iframes Require Matching Policies on Both Sides
 
-Parent RP:
+RP parent:
 
 ~~~http
 Content-Security-Policy: frame-src 'self' https://checkout.payment.example; form-action 'self' https://checkout.payment.example; object-src 'none'
 ~~~
 
-Provider child phải cho phép parent theo chính sách framing của provider, đồng thời child có session/credential/allow attributes phù hợp. Nếu dùng iframe sandbox, cần xem provider có cần `allow-forms`, `allow-scripts`, popup hoặc top-level navigation theo user activation hay không. **Không tắt sandbox hoặc CSP toàn app chỉ vì một chức năng checkout gặp lỗi.**
+The provider child document must allow framing by the RP parent and handle session/credential/`allow` requirements cleanly. If sandboxing is enabled, verify whether the provider requires `allow-forms`, `allow-scripts`, popups, or user-activated top-level navigation. **Never disable sandboxing or CSP site-wide just because checkout breaks.**
 
-### 19.3. Payment success redirect không chứng minh giao dịch đã hoàn thành
+### 19.3. A Payment Success Redirect Does Not Prove Payment Completion
 
-Một URL như:
+A browser request like:
 
 ~~~text
 GET /payments/return?order=123&status=success
 ~~~
 
-do browser gọi không phải bằng chứng đáng tin rằng provider đã thu tiền. Client có thể tự chỉnh query hoặc nhấn back/reload. Server phải xác minh trạng thái qua API/provider signature/webhook có kiểm chứng và đối chiếu **order ID, amount, currency, merchant, version, idempotency**.
+is not trustworthy evidence that funds were captured. Clients can tamper with query parameters, refresh, or hit Back. The server must verify payment state via provider APIs or verified webhooks/signatures and reconcile **order ID, amount, currency, merchant, version, and idempotency**.
 
-Tương tự với OAuth popup: `LOGIN_COMPLETE` trong postMessage chỉ là một **tín hiệu UI**, không phải bằng chứng authentication độc lập.
+Similarly, an OAuth popup posting `LOGIN_COMPLETE` is solely a **UI signal**, never standalone authentication proof.
 
-### 19.4. Webhook POST không phải browser POST dùng cookie
+### 19.4. Webhook POSTs Are Not Cookie-Authenticated Browser POSTs
 
-Ví dụ provider backend gọi:
+Example provider backend request:
 
 ~~~http
 POST /integrations/payments/webhook HTTP/1.1
@@ -1323,64 +1323,64 @@ X-Provider-Timestamp: 1800000000
 {"eventId":"evt-123","type":"payment.succeeded","orderId":"123"}
 ~~~
 
-Giá trị header là **hợp đồng giả định**, không phải chuẩn áp dụng cho mọi provider. Vì webhook không được browser gửi bằng ambient session cookie, có thể cân nhắc **miễn Spring CSRF chỉ trên đúng webhook path/method**.
+Header names above represent an **illustrative contract**, not a universal standard across all providers. Because webhooks are not sent by a browser carrying ambient session cookies, you may **exempt the exact webhook path and method from Spring CSRF**.
 
-Tuy nhiên không thể chỉ làm:
+Never do this overly broadly:
 
 ~~~java
 .csrf(csrf -> csrf.ignoringRequestMatchers("/integrations/**"))
 ~~~
 
-vì có thể vô tình miễn CSRF cho nhiều endpoints browser hoặc API khác. Mẫu matcher cần **hẹp**, và server phải dùng phương thức xác minh riêng của provider:
+as it can silently strip CSRF protection from browser endpoints or other APIs. Keep matchers **narrow** and enforce provider cryptographic verification:
 
 ~~~java
 import org.springframework.http.HttpMethod;
 import org.springframework.security.web.util.matcher.AntPathRequestMatcher;
 
-// Chỉ một POST webhook có giao thức chữ ký riêng:
+// Exempt only the signed POST webhook endpoint:
 var paymentWebhook = new AntPathRequestMatcher(
     "/integrations/payments/webhook", "POST");
 
-// Trích đoạn HttpSecurity:
+// HttpSecurity snippet:
 // .csrf(csrf -> csrf.ignoringRequestMatchers(paymentWebhook))
 ~~~
 
-**Chỉ dùng** khi đã triển khai xác minh signature/HMAC trên **raw request body**, timestamp tolerance, chống replay bằng event ID, verify provider identity/config và xử lý idempotent. Không tin chỉ IP allowlist, query `status=success`, hoặc một field do client gửi; hỗ trợ provider có thể còn yêu cầu mTLS/IP restrictions.
+**Only apply this** once signature/HMAC validation over the **raw request body**, timestamp tolerance checks, event-ID replay prevention, provider identity verification, and idempotent processing are implemented. Never rely solely on IP allowlists, `status=success` queries, or client-supplied fields; add mTLS or IP restrictions if required by the provider.
 
-### 19.5. Đối chiếu ba loại callback
+### 19.5. Comparing Three Callback Categories
 
-| Callback | Tới từ đâu? | Chống giả mạo bằng gì? | Điều cần tránh |
+| Callback | Originator | Anti-Spoofing Mechanism | Pitfall to Avoid |
 |---|---|---|---|
-| OAuth/OIDC authorization callback | Browser navigation từ IdP | `state`, PKCE, OIDC nonce/token validation theo flow | Bỏ state để popup chạy |
-| Payment browser return | Browser sau checkout | Không tin status query; server xác minh giao dịch | Cập nhật đơn hàng chỉ dựa vào query |
-| Payment webhook | Provider backend → Spring API | HMAC/signature, timestamp, replay/idempotency, provider keys | Public POST không signature vì “đã miễn CSRF” |
-| Browser business POST | Browser đã đăng nhập session | Spring CSRF token + authentication/authorization | Miễn CSRF toàn app vì có webhook |
+| OAuth/OIDC authorization callback | Browser navigation from IdP | `state`, PKCE, OIDC `nonce`/token checks per flow | Disabling `state` to fix popups |
+| Payment browser return | User browser post-checkout | Ignore status query; verify via server API/events | Marking orders paid from query string alone |
+| Payment webhook | Provider backend -> Spring API | HMAC/signature, timestamp, replay/idempotency, provider keys | Unauthenticated public POST because "CSRF was exempted" |
+| Browser business POST | Logged-in browser session | Spring CSRF token + authentication/authorization | Disabling CSRF globally because of webhooks |
 
-### 19.6. CAPTCHA và widget định danh bên thứ ba
+### 19.6. CAPTCHA and Third-Party Identity Widgets
 
-Một CAPTCHA script/iframe có thể gửi telemetry, load resource mới, cần CSP script/frame/connect allowlist. **CAPTCHA result token** do browser gửi cần **server-side verification** với provider; không được coi chỉ việc widget được render là bot đã bị chặn.
+CAPTCHA scripts and iframes may collect telemetry, load additional resources, and require CSP script/frame/connect allowlist entries. Any browser-submitted **CAPTCHA result token** must undergo **server-side verification** with the provider—never assume rendering the widget stopped bots.
 
-Nếu IdP cung cấp embedded login iframe, phải kiểm **IdP có cho phép framing không**, browser third-party cookie policy và yêu cầu chống phishing/clickjacking. Không cố vượt `frame-ancestors 'none'` hoặc XFO DENY của IdP bằng proxy HTML/strip header: điều đó phá mô hình tin cậy và có thể vi phạm hợp đồng.
+If an IdP offers an embedded login iframe, check whether the **IdP permits framing**, verify third-party cookie rules, and meet anti-phishing/clickjacking requirements. Never proxy IdP HTML or strip its `frame-ancestors 'none'` / XFO `DENY` headers—that breaks the trust model and likely violates provider terms.
 
-## 20. Security headers và vị trí tạo response
+## 20. Security Headers and Where Responses Originate
 
-### 20.1. Bảng ownership
+### 20.1. Ownership Table
 
-| Response | Chủ thể phát header | Điều cần kiểm |
+| Response | Header Issuer | What to Verify |
 |---|---|---|
-| HTML chính của RP | Spring MVC/WebFlux, CDN hoặc reverse proxy | CSP, frame-ancestors, XFO, HSTS, Referrer-Policy |
-| HTML `/embed/report` của RP | Spring/edge route embed | CSP partner allowlist, bỏ XFO xung đột, authz và no-store |
-| Iframe widget của vendor | **Vendor** | Vendor frame-ancestors/XFO, cookies, CSP, sandbox compatibility |
-| JavaScript/CDN external asset | **CDN/vendor** | CORS cho SRI, Content-Type, cache/integrity |
-| API JSON của RP | Spring API | CORS nếu JS cross-origin, authentication, CSRF, nosniff |
-| OAuth popup callback/complete | Spring RP | Auth transaction validation, CSP, referrer, no-store, opener behavior |
-| Payment webhook | Spring API | Signature/replay/idempotency, CSRF exception chỉ đúng endpoint |
-| 403/404/413 do edge | Proxy/WAF | Giữ status, không che thành 200/HTML; header/CORS theo yêu cầu |
-| Isolated untrusted content host | Content server/CDN | CSP, CORP/COEP theo threat model, không dùng app session cookies |
+| Main RP HTML | Spring MVC/WebFlux, CDN, or reverse proxy | CSP, `frame-ancestors`, XFO, HSTS, `Referrer-Policy` |
+| RP `/embed/report` HTML | Spring/edge embed route | Partner CSP allowlist, no conflicting XFO, authz, `no-store` |
+| Vendor iframe widget | **Vendor** | Vendor `frame-ancestors`/XFO, cookies, CSP, sandbox compatibility |
+| External JS/CDN asset | **CDN/vendor** | CORS for SRI, `Content-Type`, cache/integrity |
+| RP JSON API | Spring API | CORS if cross-origin JS reads it, authentication, CSRF, `nosniff` |
+| OAuth popup callback/complete | Spring RP | Auth transaction check, CSP, referrer, `no-store`, opener behavior |
+| Payment webhook | Spring API | Signature/replay/idempotency, route-scoped CSRF exemption |
+| Edge 403/404/413 responses | Proxy/WAF | Preserve HTTP status (do not mask as 200 HTML); check headers/CORS |
+| Isolated untrusted content host | Content server/CDN | CSP, CORP/COEP per threat model, no shared app session cookies |
 
-**Spring Security headers không tự đi theo response của CDN/vendor**. Nếu browser tải thẳng `https://widget.vendor.example`, bạn không thể “thêm `frame-ancestors` cho vendor” chỉ bằng cấu hình header writer ở RP.
+**Spring Security header writers cannot alter responses served directly by a third-party CDN or vendor.** If the browser fetches `https://widget.vendor.example` directly, RP header configuration cannot "inject `frame-ancestors`" into the vendor response.
 
-### 20.2. X-Content-Type-Options và Content-Disposition
+### 20.2. `X-Content-Type-Options` and `Content-Disposition`
 
 ~~~http
 X-Content-Type-Options: nosniff
@@ -1388,43 +1388,43 @@ Content-Type: application/octet-stream
 Content-Disposition: attachment; filename="report.pdf"
 ~~~
 
-Khi download file không tin cậy, `attachment`, đúng Content-Type, `nosniff` và tách origin giúp giảm rủi ro browser tự thực thi nội dung. Đây không phải lý do bỏ validation/AV hay object-level ACL.
+When serving untrusted downloads, combining `attachment`, accurate `Content-Type`, `nosniff`, and origin separation prevents browsers from interpreting files as active content. Still, none of these replace file validation, malware scanning, or object-level ACLs.
 
-### 20.3. Referrer-Policy và Permissions-Policy
+### 20.3. `Referrer-Policy` and `Permissions-Policy`
 
 ~~~http
 Referrer-Policy: strict-origin-when-cross-origin
 Permissions-Policy: camera=(), microphone=(), geolocation=()
 ~~~
 
-Tùy app có thể cần policy khác, nhất là widget được phép camera/microphone/geolocation. Không cấp mọi permission cho tất cả origins chỉ để chữa lỗi một vendor; cân nhắc `iframe allow` cùng policy document và user permission.
+Some widgets legitimately require camera, microphone, or geolocation permissions. Never enable dangerous permissions for all origins just to fix one vendor; combine scoped iframe `allow` attributes with document-level `Permissions-Policy` and browser prompts.
 
-`Referrer-Policy` giúp hạn chế URL/path/query được gửi khi tải resource bên thứ ba, nhưng không thay quản lý token/cookie/query data đúng từ đầu.
+`Referrer-Policy` reduces path/query exposure when fetching external resources, yet never replaces keeping tokens and sensitive data out of URLs entirely.
 
-### 20.4. HSTS, cache và proxy
+### 20.4. HSTS, Caching, and Proxies
 
-- `Strict-Transport-Security` thường ở public HTTPS response; cân nhắc `includeSubDomains`/preload chỉ khi toàn bộ hạ tầng đáp ứng.
-- Trang embed riêng tư có thể dùng `Cache-Control: no-store` để tránh shared caching sai user/tenant.
-- Nếu proxy strip CSP hoặc thêm XFO DENY ở mọi route, trang embed có thể hỏng dù Spring đúng; kiểm response wire-level từ **public domain**.
-- Nếu proxy sai `X-Forwarded-Proto`/`Host`, OAuth popup callback có thể bị redirect sang host/scheme sai, cookie Secure/host-only không đi theo.
+- `Strict-Transport-Security` belongs on public HTTPS responses; add `includeSubDomains` or `preload` only when all subdomains are ready.
+- Private embedded views should use `Cache-Control: no-store` to avoid shared cross-user/tenant caches.
+- Proxies stripping CSP or enforcing global XFO `DENY` break `/embed/**` even when Spring is configured correctly; verify wire-level responses at the **public domain**.
+- Misconfigured `X-Forwarded-Proto` or `Host` headers can cause OAuth popup callbacks to redirect to the wrong scheme/host, breaking `Secure` or host-only cookies.
 
-### 20.5. Fetch Metadata và CSRF policy có thể ảnh hưởng embed
+### 20.5. Fetch Metadata and CSRF Filters Can Affect Embedding
 
-Một filter kiểm `Sec-Fetch-Site` có thể chặn mọi cross-site request. Nhưng một iframe được cho phép của partner **chính là cross-site subdocument navigation**. Nếu sản phẩm chủ đích cho partner embed, chính sách Fetch Metadata cần có **ngoại lệ có chủ đích cho đúng read-only embed route**, rồi vẫn kiểm authentication/ACL/session/tenant.
+A filter checking `Sec-Fetch-Site` may block all cross-site requests by default. Yet a partner-hosted iframe **is by definition a cross-site subdocument navigation**. If your application intentionally supports partner embedding, allow an **explicit, narrow exception for the read-only embed route** while still enforcing authentication, ACLs, session, and tenant checks.
 
-Không cho phép mọi cross-site POST chỉ vì iframe GET được mở. Business POST vẫn cần CSRF token và authorization.
+Never open all cross-site POSTs simply because embedded GETs are permitted. State-changing browser POSTs must still pass CSRF validation and authorization.
 
-## 21. MockMvc: kiểm frame headers và CSRF trên Servlet
+## 21. `MockMvc`: Verifying Frame Headers and CSRF in Servlet Apps
 
-### 21.1. Test contract và dữ liệu fixture
+### 21.1. Test Contract and Fixtures
 
-Giả định ứng dụng dùng hai chains ở mục 16, có:
+Assuming the dual-chain configuration from Section 16:
 
-- `GET /account` trả 200 cho user đã login;
-- `GET /embed/report/42` trả 200 nếu fake `ReportAccessService` cho phép;
-- `POST /embed/report/42/action` là thao tác unsafe để kiểm CSRF, không được thực thi nếu thiếu token.
+- `GET /account` returns 200 for an authenticated user;
+- `GET /embed/report/42` returns 200 when a fake `ReportAccessService` permits it;
+- `POST /embed/report/42/action` represents an unsafe action used to verify CSRF protection rejects missing tokens.
 
-Sử dụng `spring-security-test`:
+Using `spring-security-test`:
 
 ~~~java
 import org.junit.jupiter.api.Test;
@@ -1479,32 +1479,32 @@ class ServletFramingSecurityTests {
 }
 ~~~
 
-**Phạm vi:** Những test này kiểm **header được Spring phát và `CsrfFilter` theo chain**, không chứng minh browser có render iframe thật. Nếu project dùng OAuth2 Login, thay `with(user(...))` bằng test principal phù hợp; security matcher có thể cần cấu hình trùng route thật.
+**Scope:** These tests verify **headers emitted by Spring and `CsrfFilter` chain behavior**, not actual browser iframe rendering. If using OAuth2 Login, replace `with(user(...))` with the appropriate test principal; matchers must match real application routes.
 
-### 21.2. Kiểm route không bị mở rộng
+### 21.2. Verify Routes Stay Narrowly Scoped
 
-Thêm các trường hợp:
+Include assertions for:
 
 ~~~text
 GET /account   -> frame-ancestors 'none', XFO DENY
 GET /admin     -> frame-ancestors 'none', XFO DENY
-GET /embed/report/42 -> chỉ partner allowlist, không XFO xung đột
-GET /embed/report/42 với Bob không quyền -> 403/404 theo contract
-POST /embed/report/42/action không _csrf -> 403, không side effect
-POST /embed/report/42/action có _csrf nhưng Bob không quyền -> 403/404
+GET /embed/report/42 -> partner allowlist only, no conflicting XFO
+GET /embed/report/42 by unauthorized Bob -> 403/404 per contract
+POST /embed/report/42/action without _csrf -> 403, no side effects
+POST /embed/report/42/action with _csrf by unauthorized Bob -> 403/404
 ~~~
 
-Nếu request từ parent partner không gửi session cookie do SameSite, server có thể trả redirect tới login/401. **Không thêm `permitAll()` để test “iframe render” xanh**. Auth vào iframe là một bài toán riêng.
+If requests from a partner iframe omit session cookies due to `SameSite`, the server may redirect to login or return 401. **Never add `permitAll()` just to make an iframe rendering test pass.** Iframe authentication must be designed properly.
 
-### 21.3. MockMvc không giả lập CSP enforcement hoặc SOP
+### 21.3. `MockMvc` Does Not Simulate CSP Enforcement or SOP
 
-`MockMvc` không có browser layout engine, không thực thi iframe sandbox, postMessage, popup blocker, COOP/COEP hoặc SRI. Nó cũng có thể gửi cookie thủ công dù browser thật sẽ chặn.
+`MockMvc` runs without a browser layout engine, iframe sandboxing, `postMessage`, popup blockers, COOP/COEP, or SRI. It can also attach cookies manually that real browsers would withhold.
 
-Do đó **header assertions là cần nhưng không đủ**. Phải chạy browser E2E trên ít nhất những origin/cookie policies được sản phẩm hỗ trợ.
+Header assertions are therefore **necessary but not sufficient**. Run real browser E2E tests across all supported origin and cookie policies.
 
-## 22. WebTestClient: Reactive response headers và CSRF
+## 22. `WebTestClient`: Reactive Response Headers and CSRF
 
-### 22.1. Kiểm chain của WebFlux
+### 22.1. Testing the WebFlux Chains
 
 ~~~java
 import org.junit.jupiter.api.Test;
@@ -1555,11 +1555,11 @@ class ReactiveFramingSecurityTests {
 }
 ~~~
 
-Tương tự Servlet, test cần controller/service fixture trả đúng response; các expectations không tự chứng minh browser cho phép parent partner render.
+As with Servlet, these tests require controller/service fixtures returning valid responses, and passing header assertions do not prove browsers render the partner iframe.
 
-### 22.2. Unsafe requests trong embedded session vẫn cần CSRF
+### 22.2. Unsafe Requests in Embedded Sessions Still Require CSRF
 
-Thêm method vào test class:
+Add a test case to the class:
 
 ~~~java
 @Test
@@ -1571,21 +1571,21 @@ void unsafeEmbeddedPostWithoutCsrfIsForbidden() {
 }
 ~~~
 
-Khi muốn kiểm positive path, dùng `SecurityMockServerConfigurers.csrf()` và một fixture `POST` thực, nhưng vẫn kiểm **authorization trên report ID**. CSRF pass không đồng nghĩa Alice có quyền xóa/sửa báo cáo của Bob.
+To test positive paths, supply `SecurityMockServerConfigurers.csrf()` and a real `POST` fixture while still asserting **authorization on the report ID**. Passing CSRF does not mean Alice is allowed to edit or delete Bob's report.
 
-### 22.3. Kiểm proxy/CDN cuối đường
+### 22.3. Verify Edge Proxies and CDNs End-to-End
 
-Khi production đặt Spring WebFlux sau ingress hoặc CDN, `WebTestClient` bind-to-context chỉ nhìn internal filter chain. Cần integration HTTP tới **public HTTPS endpoint** để phát hiện proxy thêm/chỉnh XFO/CSP, cache headers, cookies hoặc redirect URI.
+When WebFlux sits behind an ingress or CDN in production, `WebTestClient` bound to the application context exercises only the internal filter chain. Run HTTP integration tests against the **public HTTPS endpoint** to catch proxies injecting or rewriting XFO/CSP, cache headers, cookies, or redirect URIs.
 
-### 22.4. Không tự ép iframe chạy trên COEP
+### 22.4. Do Not Assume Iframes Work Under COEP Without Testing
 
-Một unit test thấy header `Cross-Origin-Embedder-Policy: require-corp` không chứng minh widget vendor đáp ứng CORP/CORS. Cần browser Network/Console test với **bytes/headers thật của vendor**, và có kế hoạch fallback nếu provider chưa hỗ trợ.
+A unit test asserting `Cross-Origin-Embedder-Policy: require-corp` does not prove vendor widgets emit compatible CORP/CORS headers. Run browser Network/Console tests against **real vendor bytes and headers**, and maintain a fallback plan if providers lack opt-in headers.
 
-## 23. Kiểm thử trình duyệt E2E: iframe, popup, message và script thực
+## 23. Browser E2E Testing: Real Iframes, Popups, Messaging, and Scripts
 
-### 23.1. Chuẩn bị môi trường nhiều origin
+### 23.1. Preparing a Multi-Origin Environment
 
-Môi trường HTTPS giả lập:
+Simulated HTTPS test topology:
 
 ~~~text
 RP / Spring:        https://app.example.test
@@ -1596,19 +1596,19 @@ OIDC provider:      https://login.identity.test
 Malicious parent:   https://attacker.other.test
 ~~~
 
-Các hostname chỉ là ví dụ; cần DNS/hosts/certificates hoặc local test HTTPS proxy phù hợp. Đảm bảo partner, attacker và RP thực sự ở **những site khác nhau** nếu muốn kiểm cookie SameSite/third-party cookie behavior.
+These hostnames are illustrative; provision appropriate local DNS/hosts entries, certificates, or HTTPS test proxies. Ensure the partner, attacker, and RP sit on **distinct sites** when testing `SameSite` and third-party cookie restrictions.
 
-Test browser ở đây phải chạy cùng các chính sách privacy hỗ trợ của sản phẩm; test với một browser profile mặc định không đủ chứng minh mọi cấu hình third-party cookie.
+Run browser tests under the exact privacy policies your product supports; testing only with permissive defaults is insufficient for third-party cookie behavior.
 
-### 23.2. Dùng Playwright kiểm HTTP headers qua public URL
+### 23.2. Verifying Public HTTP Headers with Playwright
 
-Ví dụ JavaScript/Playwright test (giả định server test chạy và có fixture auth phù hợp):
+Illustrative JavaScript/Playwright test (assuming a running test server with authenticated fixtures):
 
 ~~~javascript
 import { test, expect } from "@playwright/test";
 
-test("account response cấm framing", async ({ request }) => {
-  // Request context cần authenticated storageState nếu endpoint private.
+test("account response forbids framing", async ({ request }) => {
+  // Request context requires authenticated storageState for private endpoints.
   const response = await request.get(
     "https://app.example.test/account"
   );
@@ -1621,7 +1621,7 @@ test("account response cấm framing", async ({ request }) => {
     .toContain("frame-ancestors 'none'");
 });
 
-test("embed response có allowlist đối tác riêng", async ({ request }) => {
+test("embed response has narrow partner allowlist", async ({ request }) => {
   const response = await request.get(
     "https://app.example.test/embed/report/42"
   );
@@ -1637,308 +1637,308 @@ test("embed response có allowlist đối tác riêng", async ({ request }) => {
 });
 ~~~
 
-**Điều kiện test:** CSP allowlist trong môi trường test phải trùng origin partner test (ví dụ override `partner.example.net` bằng `partner.other.test` qua profile); controller phải trả HTML 200 với test identity. Request API của Playwright **chỉ kiểm headers**, chưa kiểm browser enforcement. Muốn kiểm clickjacking thực, thêm pages ở parent partner và attacker.
+**Test prerequisites:** Test-environment CSP allowlists must match test partner origins (e.g., overriding `partner.example.net` with `partner.other.test` via profile); the controller must return 200 HTML for the test identity. Playwright's `request` API **checks headers only**, not browser enforcement. To verify real clickjacking protection, load actual pages on partner and attacker origins.
 
-### 23.3. Test browser thực sự chặn iframe
+### 23.3. Verifying Real Browser Iframe Blocking
 
-Test thủ công/automation theo chuỗi:
+Manual or automated test sequence:
 
-1. Trên `attacker.other.test`, tạo trang chứa `<iframe src="https://app.example.test/account">`.
-2. Browser phải chặn rendering trang account theo `frame-ancestors 'none'`/XFO, quan sát Console có thông báo từ chối framing.
-3. Trên `partner.other.test`, nhúng `/embed/report/42` với tài khoản đủ quyền hoặc cơ chế embed auth đã thiết kế; browser được phép render nếu CSP allowlist và policy khác cho phép.
-4. Trên `attacker.other.test`, nhúng `/embed/report/42`; browser phải chặn theo `frame-ancestors` dù attacker biết URL.
-5. Kiểm một iframe nhiều tầng: attacker nhúng partner, partner nhúng embed; nếu attacker không nằm trong allowlist ancestors, child RP phải bị chặn.
-6. Với user Bob/tenant B, ngay cả khi partner được phép frame và cookie/token hợp lệ về hình thức, backend không trả báo cáo của Alice/tenant A.
+1. On `attacker.other.test`, host a page containing `<iframe src="https://app.example.test/account">`.
+2. The browser must block rendering the account page due to `frame-ancestors 'none'` / XFO, logging a framing refusal in Console.
+3. On `partner.other.test`, embed `/embed/report/42` with an authorized account or designed embed auth; the browser renders it when CSP and policies align.
+4. On `attacker.other.test`, embed `/embed/report/42`; the browser must block it under `frame-ancestors` even though the attacker knows the URL.
+5. Test nested framing: attacker embeds partner, and partner embeds the RP page; since attacker is absent from `frame-ancestors`, the nested RP iframe must be blocked.
+6. With Bob / Tenant B, even when the partner is allowed to frame and a cookie/token is structurally valid, the backend refuses to return Alice / Tenant A's report.
 
-**Không dùng `iframe.contentDocument === null` làm bằng chứng duy nhất**: ngay cả iframe cross-origin hợp lệ cũng thường không thể đọc DOM do SOP. Cần kết hợp browser Console/Network, accessible rendering, securitypolicyviolation events khi có và các trạng thái UI/fixtures.
+**Never rely solely on `iframe.contentDocument === null`**: SOP makes `contentDocument` inaccessible even on valid cross-origin iframes. Inspect browser Console/Network, accessible rendered content, `securitypolicyviolation` events where fired, and fixture UI state.
 
-### 23.4. Test sandbox và permissions
+### 23.4. Testing Sandboxes and Permissions
 
-Dùng widget fixture có nút:
+Create a test widget with buttons attempting to:
 
-- Gửi postMessage resize;
-- Cố mở popup;
-- Cố submit form;
-- Cố điều hướng top-level;
-- Cố truy cập cookies/storage;
-- Cố gọi camera/geolocation khi không có quyền.
+- Send a resize `postMessage`;
+- Open a popup;
+- Submit a form;
+- Navigate top-level;
+- Access cookies/storage;
+- Access camera/geolocation without grants.
 
-Lần lượt bật/tắt `sandbox` tokens và iframe `allow` theo policy, xác minh **chỉ tính năng được cấp mới hoạt động**. Với content same-origin không tin cậy, không dùng `allow-scripts allow-same-origin` làm bằng chứng cô lập an toàn.
+Toggle `sandbox` tokens and iframe `allow` attributes, confirming **only explicitly granted capabilities work**. For untrusted same-origin content, never accept `allow-scripts allow-same-origin` as safe isolation.
 
-### 23.5. Test postMessage giả và đổi origin giữa chừng
+### 23.5. Testing Spoofed `postMessage` and Origin Changes
 
-- Gửi message đúng `type/version/requestId/height` từ đúng iframe origin: parent thay đổi chiều cao trong range.
-- Gửi message cùng data từ một window khác origin: bị bỏ qua.
-- Gửi message từ cùng origin nhưng **không phải iframe window reference**: bị bỏ qua.
-- Gửi `height="10000px; background:red"`, object, số âm hoặc NaN: bị bỏ qua.
-- Gửi `type="EXECUTE_SCRIPT"` hoặc HTML string: handler không có action nào xử lý.
-- Điều hướng iframe tới origin khác rồi thử gửi message: không được tin.
-- Dùng iframe sandbox opaque origin trả `event.origin="null"`: không dùng wildcard trust để “chữa” lỗi.
-- Lặp khi component unmount/remount: không còn listener cũ làm cập nhật nhầm iframe.
+- Valid `type/version/requestId/height` from the exact iframe origin: parent resizes cleanly within bounds.
+- Same payload from another origin window: ignored.
+- Message from the same origin but **a different window reference**: ignored.
+- `height="10000px; background:red"`, object, negative number, or `NaN`: ignored.
+- `type="EXECUTE_SCRIPT"` or HTML string: no matching handler action executes.
+- Navigate the iframe to another origin, then send a message: rejected.
+- Sandboxed iframe with opaque origin yielding `event.origin="null"`: never add wildcard trust as a "fix."
+- Unmount/remount the component repeatedly: verify no stale listeners update the wrong iframe.
 
-**Kiểm thử side effect**: một message độc hại không được gây POST, đổi route sang attacker site, làm lộ DOM data hoặc tạo popup ngoài chính sách.
+**Verify side effects:** malicious messages must never trigger POSTs, navigate the parent to an attacker site, leak DOM data, or open unauthorized popups.
 
-### 23.6. Test popup và OAuth/OIDC
+### 23.6. Testing Popups and OAuth/OIDC
 
-Chạy browser E2E với test IdP:
+Run browser E2E tests against a test IdP:
 
-1. Bấm nút login, popup mở trong user activation; nếu bị chặn, fallback top-level redirect.
-2. Popup chuyển RP → IdP → RP callback; Spring kiểm state/PKCE/nonce như flow thật.
-3. Popup-complete gửi **notification không chứa token** về parent.
-4. Parent kiểm `event.origin` và `event.source`, rồi gọi `/api/me` để xác nhận session; chỉ lúc đó mới hiển thị “đã đăng nhập”.
-5. Popup giả gửi `LOGIN_COMPLETE` từ origin ngoài hoặc window khác: không làm parent đổi authenticated UI.
-6. Đổi COOP policy để kiểm opener có bị tách; nếu bị tách, app dùng fallback an toàn, không vô hiệu hóa protocol checks.
-7. Sau logout/session expiry, message cũ không phục hồi trạng thái authenticated.
-8. Xác minh browser state/cookies khi popup bị đóng sớm, nhiều popup hoặc nhiều tab đồng thời.
+1. Click login so the popup opens inside user activation; verify top-level redirect fallback if popups are blocked.
+2. Step popup through RP -> IdP -> RP callback; confirm Spring checks `state`/PKCE/`nonce` as in production.
+3. Completion page sends a **token-free notification** back to parent.
+4. Parent checks `event.origin` and `event.source`, then queries `/api/me` to confirm session before showing logged-in UI.
+5. Spoofed popup sends `LOGIN_COMPLETE` from another origin or window: parent UI remains unauthenticated.
+6. Test different COOP policies to see if `opener` is severed; confirm safe fallback without dropping OAuth checks.
+7. After logout or session expiration, replay/late messages do not restore authenticated UI.
+8. Verify browser cookies/state when popups close prematurely or multiple popups/tabs run concurrently.
 
-### 23.7. Test external scripts và SRI
+### 23.7. Testing External Scripts and SRI
 
-Trong môi trường kiểm soát:
+In a controlled environment:
 
-- Giữ asset bytes đúng hash: browser tải script và chức năng hoạt động.
-- Thay một byte asset nhưng giữ `integrity` cũ: browser chặn script, hiển thị SRI error; chức năng không được tự động bỏ `integrity`.
-- Bỏ response CORS cần thiết cho cross-origin SRI resource: quan sát browser từ chối theo CORS/integrity policy.
-- Cho loader script cố tải asset từ domain ngoài `script-src`: CSP chặn.
-- Cho widget iframe cố fetch ngoài `connect-src` của document widget/parent tương ứng: kiểm bên sở hữu CSP.
-- Tắt CDN: app có graceful degradation và không rơi vào “tự download JS từ URL bất kỳ” không được duyệt.
+- Keep bytes matching hash: script loads and executes cleanly.
+- Change a single byte while keeping the old `integrity`: browser blocks the script with an SRI error; app never strips `integrity` automatically.
+- Omit CORS response headers for cross-origin SRI: browser rejects per CORS/integrity policy.
+- Loader script tries fetching from a domain outside `script-src`: CSP blocks it.
+- Embedded iframe tries fetching outside `connect-src`: verify enforcement on whichever document owns the CSP.
+- Disable the CDN: app degrades gracefully instead of pulling arbitrary fallback JS domains.
 
-### 23.8. Cookie và Storage Access trong iframe
+### 23.8. Testing Cookies and Storage Access Inside Iframes
 
-Trên browser profile có third-party cookies bị hạn chế:
+Using a browser profile with third-party cookies restricted:
 
-1. Login RP ở top-level, kiểm cookie `Secure; HttpOnly; SameSite`.
-2. Mở trang partner và iframe RP: ghi nhận cookie RP có/không được gửi trong **iframe request**.
-3. Đổi cookie Lax/None (với Secure) ở môi trường test: phân biệt SameSite điều kiện với browser 3PC restrictions.
-4. Nếu dùng partitioned cookies/Storage Access API, kiểm partition/key và khả năng browser xin quyền; không assume browser nào cũng hỗ trợ.
-5. Nếu không có credential, RP phải từ chối private report hoặc hướng đến top-level auth flow, **không tự công khai báo cáo**.
-6. Kiểm CSRF của POST trong embedded context nếu flow thật cho phép cookie.
-7. Kiểm phản hồi login/redirect khi được đặt trong iframe: IdP có thể cấm framing, và đó là yêu cầu cần tôn trọng.
+1. Log into the RP at top level and inspect `Secure; HttpOnly; SameSite` cookie attributes.
+2. Open the partner page hosting the RP iframe and observe whether the browser sends RP cookies on the **iframe request**.
+3. Toggle `Lax` vs. `None; Secure` in test environments to distinguish `SameSite` rules from browser third-party cookie restrictions.
+4. If using partitioned cookies or the Storage Access API, inspect partition keys and permission prompts without assuming universal browser support.
+5. When credentials are missing, RP denies private reports or points to a top-level login flow—**never exposes data publicly**.
+6. Verify CSRF protection on any authenticated POST allowed inside an embedded session.
+7. Check login/redirect responses inside iframes: if the IdP blocks framing, respect that policy.
 
-### 23.9. Bảo vệ test artifacts
+### 23.9. Protecting Test Artifacts
 
-HAR, Playwright traces, video và screenshots có thể chứa session cookies, code/state/ID token, dữ liệu thanh toán, thông tin người dùng và URL capability. Chỉ dùng test identities, redact secrets trước khi lưu/chia sẻ, giới hạn retention và không gửi log production đầy đủ sang vendor.
+HAR files, Playwright traces, videos, and screenshots can capture session cookies, `code`/`state`/ID tokens, payment data, PII, and capability URLs. Use synthetic test identities, redact secrets before storage or sharing, enforce retention limits, and never forward full production traces to vendors.
 
-## 24. Ma trận kiểm thử phòng vệ HTTP cho embedded integrations
+## 24. HTTP Defense Verification Matrix for Embedded Integrations
 
-| ID | Tình huống | Mong đợi |
+| ID | Scenario | Expected Behavior |
 |---|---|---|
-| **EM-01** | Parent attacker nhúng `/account` | Bị chặn bằng frame-ancestors/XFO |
-| **EM-02** | Parent same-origin nhúng trang cấm frame | Bị chặn nếu policy `'none'` |
-| **EM-03** | Parent partner nhúng đúng `/embed/report/42` | Rendering cho phép theo CSP nếu auth hợp lệ |
-| **EM-04** | Parent attacker nhúng `/embed/report/42` | CSP chặn |
-| **EM-05** | Attacker → partner → RP iframe nested | Không bypass ancestor chain |
-| **EM-06** | XFO DENY còn trên embed route | Phát hiện xung đột, không coi config pass |
-| **EM-07** | `frame-ancestors` được khai trong meta thay HTTP header | Không coi là enforcement hợp lệ |
-| **EM-08** | Parent `frame-src` không allow widget | Browser chặn iframe vendor |
-| **EM-09** | Vendor child `frame-ancestors` không allow RP | Browser chặn iframe dù parent cho phép |
-| **EM-10** | User không quyền biết URL/ID báo cáo | Backend 403/404, không lộ dữ liệu |
-| **EM-11** | Cookie RP Lax trong cross-site iframe | Không giả định browser gửi cookie |
-| **EM-12** | Cookie RP None/Secure và 3PC block | Fail closed; không bỏ auth |
-| **EM-13** | Partitioned cookie trong hai top-level sites | Không trộn session/partition |
-| **EM-14** | Sandbox child cố top-navigation không user activation | Bị chặn theo policy |
-| **EM-15** | Sandbox child cố mở popup khi không allow | Bị chặn |
-| **EM-16** | Same-origin untrusted frame có allow-scripts + allow-same-origin | Bị coi là thiết kế isolation không đủ |
-| **EM-17** | postMessage đúng origin/source/type | Xử lý đúng action allowlisted |
-| **EM-18** | postMessage giả từ origin khác | Không xử lý |
-| **EM-19** | postMessage từ window khác cùng origin | Không xử lý khi source sai |
-| **EM-20** | postMessage có HTML/script injection | Không eval/innerHTML, không thực thi |
-| **EM-21** | postMessage height ngoài range | Bỏ qua |
-| **EM-22** | Popup ngoài có noopener | Không giữ opener reference không cần |
-| **EM-23** | OAuth popup callback báo success giả | Parent không coi là authenticated |
-| **EM-24** | COOP tách opener trong popup login | Fallback an toàn, không bỏ state/PKCE |
-| **EM-25** | OAuth popup code/state sai | RP không login |
-| **EM-26** | Third-party script đúng bytes SRI | Browser có thể tải nếu CSP/CORS đủ |
-| **EM-27** | Third-party script bytes đổi nhưng hash cũ | Browser chặn |
-| **EM-28** | Third-party script tự tải domain ngoài CSP | Browser chặn request tương ứng |
-| **EM-29** | CORS wildcard + credentials | Browser không cho credentialed JS đọc response theo policy |
-| **EM-30** | COEP require-corp với vendor chưa opt-in | Fail có chẩn đoán; không mở policy tùy tiện |
-| **EM-31** | CORP same-origin trên private resource | Cross-origin no-cors embed bị hạn chế |
-| **EM-32** | iframe GET được cho phép, browser POST thiếu CSRF | POST vẫn bị chặn |
-| **EM-33** | POST có CSRF đúng nhưng user sai tenant | Object-level authorization chặn |
-| **EM-34** | Payment return query status=success giả | Không tự đánh dấu order paid |
-| **EM-35** | Webhook không có signature hợp lệ | Reject, không update order |
-| **EM-36** | Webhook ký hợp lệ nhưng replay event ID | Idempotent, không update hai lần |
-| **EM-37** | CAPTCHA widget render nhưng result token giả | Server verification reject |
-| **EM-38** | Browser login iframe bị IdP XFO/CSP deny | Không strip header; đổi flow được hỗ trợ |
-| **EM-39** | External iframe URL chứa access token dài hạn | Bị đánh giá không đạt, đổi capability policy |
-| **EM-40** | CDN/proxy thay XFO/CSP route embed | Integration public HTTP test phát hiện |
-| **EM-41** | CSP Report-Only không chặn script độc hại | Không coi Report-Only là enforcement |
-| **EM-42** | Trang admin lỗi vẫn bị frame | Xác minh headers/error paths để không bypass |
-| **EM-43** | GET download file riêng tư qua iframe | Vẫn kiểm ACL, download policy, không cache sai |
-| **EM-44** | Third-party image nhận Referer nhạy cảm | Referrer-Policy bảo vệ, không đặt token ở URL |
-| **EM-45** | Popup login session đã expired nhưng message đến muộn | Parent gọi backend và không xác thực nhầm |
-| **EM-46** | Fetch Metadata chặn mọi cross-site GET | Có ngoại lệ hẹp cho embed read-only được duyệt |
-| **EM-47** | Browser cookie là host-only sai host callback | Không bỏ authentication/state để chữa lỗi |
-| **EM-48** | Trusted partner origin có wildcard subdomain | Kiểm phạm vi và tránh cho subdomain attacker kiểm soát |
-| **EM-49** | Trang user-generated HTML trên app origin trong iframe | Không được chạy với quyền origin RP |
-| **EM-50** | Vendor script bị vô hiệu hóa | App có fallback, không chấp nhận domain thay thế bất kỳ |
+| **EM-01** | Attacker parent embeds `/account` | Blocked by `frame-ancestors` / XFO |
+| **EM-02** | Same-origin parent embeds page denying all frames | Blocked when policy is `'none'` |
+| **EM-03** | Authorized partner embeds `/embed/report/42` | Renders under CSP when auth succeeds |
+| **EM-04** | Attacker parent embeds `/embed/report/42` | Blocked by CSP |
+| **EM-05** | Attacker -> partner -> RP nested iframe | Ancestor chain check prevents bypass |
+| **EM-06** | XFO `DENY` left active on embed route | Detected as conflicting config, fails check |
+| **EM-07** | `frame-ancestors` set only via `<meta>` instead of HTTP header | Rejected as invalid enforcement |
+| **EM-08** | Parent `frame-src` omits widget | Browser blocks vendor iframe |
+| **EM-09** | Vendor child `frame-ancestors` omits RP | Browser blocks iframe despite parent allowing it |
+| **EM-10** | Unauthorized user guesses URL/report ID | Backend returns 403/404 with zero data leak |
+| **EM-11** | `SameSite=Lax` RP cookie in cross-site iframe | Never assume cookie will be sent |
+| **EM-12** | `SameSite=None; Secure` under 3PC blocking | Fails closed; never disables authentication |
+| **EM-13** | Partitioned cookie across two top-level sites | Sessions/partitions remain isolated |
+| **EM-14** | Sandboxed child attempts top-level nav without user gesture | Blocked by sandbox policy |
+| **EM-15** | Sandboxed child attempts popup without `allow-popups` | Blocked |
+| **EM-16** | Same-origin untrusted iframe with `allow-scripts allow-same-origin` | Flagged as insufficient isolation |
+| **EM-17** | `postMessage` matching origin, source, and schema | Executes allowlisted action |
+| **EM-18** | Spoofed `postMessage` from foreign origin | Ignored |
+| **EM-19** | `postMessage` from another same-origin window | Rejected on source mismatch |
+| **EM-20** | `postMessage` containing HTML/script payload | No `eval`/`innerHTML`, nothing executes |
+| **EM-21** | `postMessage` with out-of-range height | Ignored |
+| **EM-22** | External popup opened with `noopener` | No unnecessary opener reference exposed |
+| **EM-23** | Spoofed OAuth popup reports success | Parent does not transition to authenticated state |
+| **EM-24** | COOP severs popup login opener | Safe fallback executes; state/PKCE stays intact |
+| **EM-25** | OAuth popup returns invalid `code`/`state` | RP refuses login |
+| **EM-26** | Third-party script matches SRI hash | Browser loads script if CSP/CORS pass |
+| **EM-27** | Third-party script modified with old hash | Browser blocks execution |
+| **EM-28** | Third-party script fetches outside CSP | Browser blocks violating requests |
+| **EM-29** | CORS `*` combined with credentials | Browser blocks credentialed JS response reads |
+| **EM-30** | COEP `require-corp` with non-opt-in vendor | Diagnosable failure; never weaken globally |
+| **EM-31** | CORP `same-origin` on private asset | Cross-origin `no-cors` embeds blocked |
+| **EM-32** | Embed GET allowed, browser POST omits CSRF | POST still blocked |
+| **EM-33** | POST carries valid CSRF but wrong tenant | Object-level ACL rejects request |
+| **EM-34** | Spoofed `status=success` payment return query | Order never marked paid on return query alone |
+| **EM-35** | Webhook lacks valid signature | Rejected with zero order state change |
+| **EM-36** | Valid signed webhook replayed with same event ID | Idempotent handling prevents double update |
+| **EM-37** | CAPTCHA widget renders with spoofed result token | Server-side verification rejects |
+| **EM-38** | IdP XFO/CSP blocks login inside iframe | Never strip headers; switch to supported flow |
+| **EM-39** | External iframe URL holds long-lived access token | Fails audit; replace with safe capability policy |
+| **EM-40** | CDN/proxy alters XFO/CSP on embed route | Detected by public HTTP integration test |
+| **EM-41** | CSP Report-Only fails to block malicious script | Never treat Report-Only as enforcement |
+| **EM-42** | Error response on admin route remains frameable | Verify headers across error paths too |
+| **EM-43** | Private file download GET via iframe | ACL, download policy, and no shared cache enforced |
+| **EM-44** | Third-party image receives sensitive `Referer` | Protected by `Referrer-Policy` and no URL tokens |
+| **EM-45** | Late popup message arrives after session expiry | Backend `/api/me` check prevents false login state |
+| **EM-46** | Fetch Metadata blocks all cross-site GETs | Narrow exception for approved read-only embed route |
+| **EM-47** | Host-only cookie misses callback host | Never drop auth/state to work around cookie host mismatch |
+| **EM-48** | Partner allowlist uses wildcard subdomain | Tighten to exact origins; assess subdomain takeover |
+| **EM-49** | User-generated HTML hosted under app origin in iframe | Must not execute with RP origin privileges |
+| **EM-50** | Vendor script disabled | App falls back gracefully without loading arbitrary hosts |
 
-### 24.1. Kiểm tra trạng thái cuối thay vì chỉ status
+### 24.1. Verify Final State, Not Just HTTP Status
 
-Với clickjacking/iframe, test HTTP 200 của `/account` **không chứng minh** browser đã hiển thị hay chặn; cần kiểm browser enforcement. Với webhook, `403`/`401` không đủ nếu database đã bị cập nhật trước khi verify signature.
+For clickjacking/iframes, HTTP 200 on `/account` **does not prove** whether the browser rendered or blocked it; verify real browser enforcement. For webhooks, returning `403`/`401` is insufficient if database mutations happened before signature verification.
 
-Ví dụ:
+Example:
 
 ~~~text
-Trước:
+Before:
   order 42 = PENDING
-Gửi:
+Send:
   POST /integrations/payments/webhook
-  chữ ký không hợp lệ, body payment.succeeded
-Sau:
-  order 42 vẫn PENDING
-  không phát event Paid
-  không gửi email xác nhận.
+  invalid signature, body payment.succeeded
+After:
+  order 42 remains PENDING
+  no Paid event emitted
+  no confirmation email sent.
 ~~~
 
-Với message giả:
+For spoofed messages:
 
 ~~~text
-Trước:
-  parent chưa đăng nhập
-Gửi:
-  LOGIN_COMPLETE từ origin không tin cậy
-Sau:
-  không chuyển sang authenticated UI
-  không lưu token/cookie do message cung cấp
-  không gọi API mutate.
+Before:
+  parent unauthenticated
+Send:
+  LOGIN_COMPLETE from untrusted origin
+After:
+  UI does not switch to authenticated state
+  no message-supplied token/cookie stored
+  no mutating API calls issued.
 ~~~
 
-### 24.2. Negative test về quyền iframe
+### 24.2. Negative Authorization Tests for Iframes
 
 ~~~text
 Alice, tenant-A:
-  GET /embed/report/F1 -> 200 (khi auth phù hợp)
+  GET /embed/report/F1 -> 200 (when properly authenticated)
 Bob, tenant-B:
   GET /embed/report/F1 -> 403/404
 Attacker parent:
-  iframe /embed/report/F1 -> browser chặn framing theo CSP
+  iframe /embed/report/F1 -> browser blocks framing under CSP
 
-Ba trường hợp kiểm ba điều khác nhau:
+Three cases testing three distinct layers:
   user auth + ACL,
   parent framing allowlist,
   browser enforcement.
 ~~~
 
-CSP không thay ACL và ACL không tự chống clickjacking. Hai điều kiện phải **đồng thời đúng**.
+CSP does not replace ACLs, and ACLs do not prevent clickjacking. Both must be **simultaneously satisfied**.
 
-## 25. Chẩn đoán sự cố theo thông báo browser và HTTP
+## 25. Troubleshooting Symptoms via Browser Messages and HTTP Responses
 
-| Triệu chứng | Nguyên nhân thường gặp | Kiểm tra/thao tác đúng |
+| Symptom | Likely Cause | Diagnostic / Correct Action |
 |---|---|---|
-| “Refused to frame ... X-Frame-Options DENY” | Child response có XFO DENY | Kiểm response **child**, có cần nhúng hay phải giữ deny |
-| “Violates frame-ancestors” | Child CSP không cho parent/ancestor | So exact origin, nested ancestor chain và child HTTP header |
-| Parent CSP “frame-src” chặn widget | Parent không allow target | Chỉnh `frame-src` của parent khi vendor được duyệt |
-| Đã allow `frame-src` nhưng widget vẫn không hiện | Child XFO/frame-ancestors/sandbox/COEP chặn | Kiểm cả hai response và Console |
-| `<meta>` CSP không chặn framing | frame-ancestors không có hiệu lực tương đương trong meta | Đặt CSP trong HTTP response |
-| Trang embed ở partner hiện login hoặc 401 | RP cookie Lax/3PC không gửi, auth thiếu | Kiểm Cookie Network, SameSite, auth architecture |
-| SameSite=None nhưng iframe vẫn mất session | Browser chặn third-party cookies | Cân nhắc top-level login/Storage Access/partitioning/token design |
-| Widget không thể submit form | Sandbox thiếu `allow-forms` hoặc CSP form-action | Chỉ mở quyền thực sự cần, validate form phía nhận |
-| Widget không thể mở popup | Sandbox/allow-popups, popup blocker | Kiểm user activation, sandbox và UX fallback |
-| Iframe script không dùng storage | Sandbox opaque origin hoặc 3PC | Kiểm `allow-same-origin`/browser policy, không mở thiếu review |
-| postMessage không đến | Target origin sai, iframe chưa load, COOP/opener | Kiểm origin thật, load/lifecycle và window reference |
-| postMessage từ attacker được xử lý | Không kiểm origin/source/schema | Sửa handler, thêm negative tests |
-| Popup luôn `window.opener === null` | noopener/COOP tách group | Xác định có cần opener không, fallback nếu không |
-| OAuth popup báo success nhưng parent chưa login | Message đến trước session persist hoặc session cookie sai | Parent gọi `/api/me`, kiểm cookie/auth callback |
-| Popup bị chặn | Mở ngoài user activation | Mở trong click handler, top-level fallback |
-| SRI “Failed to find a valid digest” | Asset bytes đổi/hash sai | Pin đúng file/version và tính lại digest sau review |
-| SRI/CORS error từ CDN | Thiếu cross-origin CORS opt-in cho integrity | Chỉnh CDN CORS/`crossorigin` phù hợp, không bỏ SRI |
-| CSP script-src chặn CDN | Origin/script hash/nonce chưa được phép | Review asset, cập nhật CSP tối thiểu |
-| CSP Report-Only thấy lỗi nhưng trang vẫn chạy | Policy đang ở chế độ chỉ báo cáo | Chuyển enforce sau khi đánh giá đầy đủ |
-| COEP chặn ảnh/script/iframe vendor | Resource chưa có CORP/CORS opt-in | Làm việc với vendor, cân nhắc isolation design |
-| COOP làm popup login mất opener | Browsing context isolation | Kiểm policy/browser và fallback, không bỏ OAuth validation |
-| CSP connect-src chặn analytics | Endpoint không allowlist | Cân nhắc privacy/risk trước khi cho phép |
-| iframe bị browser lỗi permissions | `allow`/Permissions-Policy/user permission | Cấp tối thiểu quyền cần thiết, giữ denied mặc định |
-| `403` khi POST trong embedded view | CSRF token missing/sai hoặc authz | Kiểm CsrfFilter, cookie/session và business ACL |
-| CORS error trên API bên thứ ba | JS cross-origin fetch chưa được allow | Kiểm preflight/CORS; không dùng làm “sửa iframe” |
-| Browser trả 200 HTML SPA thay JSON | Proxy fallback chặn API route | Sửa routing/status tại proxy |
-| Payment return success nhưng order còn pending | Webhook/API confirmation chưa verified | Không tin query, đối chiếu provider events |
-| Webhook trả 403 CSRF | CSRF filter chặn POST server-to-server | Exception hẹp + chữ ký/replay/idempotency |
-| Payment webhook giả được xử lý | Thiếu signature/amount/order checks | Ngăn và audit, không chỉ IP allowlist |
-| Embed report Alice hiện cho Bob | BOLA/IDOR hoặc cache wrong tenant | Resource ACL/no-store/cache key |
-| Chỉ production bị frame deny | CDN/ingress thêm XFO/header khác | So response public edge và internal Spring |
-| CSS/JS của embed thiếu trên prod | CSP default-src/style-src/script-src hoặc proxy paths | Network/Console, policy đúng route |
-| Header `frame-ancestors 'self'` nhưng partner khác subdomain bị chặn | Same-origin khác same-site | Thêm exact trusted origin nếu thật sự cần |
-| XFO `SAMEORIGIN` bị hiểu là cho tất cả subdomains | Sai khái niệm origin | So scheme/hostname/port |
-| Trang có token trong URL rồi vendor nhận Referer | Referrer-Policy hoặc URL secret design yếu | Không dùng token dài hạn trong URL, giảm referrer |
-| Browser chặn IdP login trong iframe | IdP intentionally denies framing | Dùng provider-supported top-level flow |
-| CSP frame ancestor cho partner A nhưng attacker A-subdomain nhúng được | Allowlist quá rộng | Siết exact origins, xem subdomain takeover |
+| "Refused to frame ... X-Frame-Options DENY" | Child sends XFO `DENY` | Inspect **child** response; decide whether to allow embed or keep deny |
+| "Violates frame-ancestors" | Child CSP rejects parent/ancestor | Compare exact origins, nested ancestor chain, and child HTTP header |
+| Parent CSP "frame-src" blocks widget | Parent omits widget origin | Add approved vendor to parent `frame-src` |
+| `frame-src` allowed yet widget stays blank | Child XFO/`frame-ancestors`/sandbox/COEP blocks | Check both responses and Console |
+| `<meta>` CSP fails to block framing | `frame-ancestors` unsupported in `<meta>` | Emit CSP as an HTTP response header |
+| Partner embed shows login page or 401 | RP Lax cookie / 3PC blocked or missing auth | Inspect Cookie Network tab, `SameSite`, auth architecture |
+| `SameSite=None` still loses iframe session | Browser blocks third-party cookies | Consider top-level auth, Storage Access, CHIPS, or capability design |
+| Widget cannot submit form | Sandbox lacks `allow-forms` or CSP `form-action` | Enable only if required; ensure CSRF protection on target |
+| Widget cannot open popup | Sandbox lacks `allow-popups` or popup blocker | Verify user gesture, sandbox tokens, and redirect fallback |
+| Iframe script cannot access storage | Sandbox opaque origin or 3PC block | Check `allow-same-origin` / browser policy; avoid unreviewed exceptions |
+| `postMessage` never arrives | Wrong `targetOrigin`, iframe unloaded, or COOP/opener issue | Verify actual origin, load lifecycle, and window reference |
+| Attacker `postMessage` gets processed | Missing `origin`/`source`/schema validation | Fix handler and add negative tests |
+| Popup always sees `window.opener === null` | `noopener` or COOP isolated group | Check whether opener is needed; implement fallback if not |
+| OAuth popup reports success but parent stays logged out | Message arrived before session saved or bad session cookie | Have parent call `/api/me`; inspect cookie/callback |
+| Popup blocked | Opened outside user activation | Open synchronously inside click handler + top-level fallback |
+| SRI "Failed to find a valid digest" | Asset bytes changed or bad hash | Pin version/bytes and recompute digest after code review |
+| SRI/CORS error from CDN | Missing cross-origin CORS opt-in for integrity | Configure CDN CORS / `crossorigin`; never drop SRI |
+| CSP `script-src` blocks CDN | Origin/hash/nonce missing from policy | Review asset and grant minimal CSP permission |
+| CSP Report-Only logs violations while page runs | Header is non-enforcing Report-Only | Enforce after fixing real violations and testing |
+| COEP blocks vendor images/scripts/iframes | Resource lacks CORP/CORS opt-in | Coordinate with vendor or reconsider isolation design |
+| COOP breaks OAuth popup opener | Browsing context isolation | Test policy/browsers and fallback; keep OAuth validation |
+| CSP `connect-src` blocks analytics | Endpoint omitted from allowlist | Assess privacy/risk before allowlisting |
+| Browser permission error in iframe | `allow` / `Permissions-Policy` / user prompt | Grant minimum required permissions; default deny |
+| `403` on POST inside embedded view | Missing/invalid CSRF token or authz | Inspect `CsrfFilter`, session cookie, and business ACL |
+| CORS error on third-party API | Cross-origin JS fetch disallowed | Inspect preflight/CORS; never confuse with iframe framing |
+| Browser receives 200 SPA HTML instead of JSON | Proxy fallback intercepts API route | Fix proxy routing and status codes |
+| Payment return shows success while order remains pending | Unverified return query; webhook/API pending | Never trust query; reconcile provider events |
+| Webhook returns 403 CSRF | CSRF filter rejects server-to-server POST | Add narrow exception + signature/replay/idempotency |
+| Spoofed payment webhook updates order | Missing signature/amount/order verification | Reject and audit; never rely on IP allowlist alone |
+| Alice's embedded report shown to Bob | BOLA/IDOR or shared cross-tenant cache | Enforce resource ACL, `no-store`, and tenant cache keys |
+| Framing fails only in production | CDN/ingress adds global XFO or rewrites headers | Compare public edge response vs. internal Spring response |
+| Embed CSS/JS missing in production | CSP `default-src`/`style-src`/`script-src` or proxy path | Inspect Network/Console and route-specific policy |
+| `frame-ancestors 'self'` blocks sibling subdomain | Same-origin != same-site | Add exact trusted origin only if required |
+| XFO `SAMEORIGIN` assumed to cover all subdomains | Misunderstood origin definition | Compare scheme, hostname, and port |
+| Page URL with token leaks `Referer` to vendor | Weak `Referrer-Policy` and URL token design | Keep long-lived tokens out of URLs; tighten referrer |
+| Browser blocks IdP login inside iframe | IdP intentionally denies framing | Switch to vendor-supported top-level flow |
+| Partner A allowlist lets attacker subdomain frame | Overly broad wildcard allowlist | Pin exact origins; evaluate subdomain takeover risk |
 
-### 25.1. Trình tự kiểm tra “iframe trắng”
-
-~~~text
-1. URL iframe có trả HTML đúng ở top-level không?
-2. Parent có CSP frame-src allow iframe URL không?
-3. Child có XFO và CSP frame-ancestors như thế nào?
-4. Có nested ancestor không nằm trong allowlist không?
-5. Iframe sandbox có chặn script/form/navigation cần thiết?
-6. Browser có gửi session cookie cần cho child không?
-7. Backend có trả 200/401/403/redirect/SPA fallback khác dự kiến?
-8. Có COEP/CORP/COOP/CORS conflict không?
-9. JavaScript trong child có lỗi CSP/SRI/postMessage không?
-10. Có cache/proxy thêm/bớt headers so với Spring nội bộ không?
-11. Quyền user/tenant/report có đúng không?
-12. Sau negative test, dữ liệu và session có giữ nguyên không?
-~~~
-
-### 25.2. Trình tự kiểm tra “popup OAuth không báo thành công”
+### 25.1. Troubleshooting Sequence for a "Blank Iframe"
 
 ~~~text
-1. window.open được gọi trong user click? Có bị popup blocker?
-2. Popup đi đúng start-login URL do RP quản lý?
-3. IdP authorize/redirect URI có hợp lệ, không bị sai host/proxy?
-4. Spring OAuth callback so state/PKCE/nonce và tạo session thành công?
-5. Popup đã về origin RP trên /auth/popup-complete chưa?
-6. COOP/noopener có làm window.opener null?
-7. Parent listener có kiểm event.origin, event.source và schema đúng?
-8. Parent có gọi backend /api/me thay vì tin message?
-9. Cookie Session Secure/SameSite/Domain/Path và rotation đúng?
-10. Đã thử fallback top-level redirect khi popup thất bại chưa?
+1. Does the iframe URL return proper HTML when visited at top level?
+2. Does the parent's CSP frame-src permit the iframe URL?
+3. What XFO and CSP frame-ancestors headers does the child return?
+4. Is any nested ancestor missing from the allowlist?
+5. Is iframe sandbox blocking needed scripts, forms, or navigation?
+6. Is the browser actually sending the child's session cookie?
+7. Is the backend returning an unexpected 200/401/403/redirect/SPA fallback?
+8. Is there a COEP/CORP/COOP/CORS conflict?
+9. Are scripts inside the child hitting CSP/SRI/postMessage errors?
+10. Are proxies/CDNs altering headers relative to Spring internally?
+11. Are user/tenant/report permissions valid?
+12. After negative tests, do state and sessions remain intact?
 ~~~
 
-**Không** giải quyết cả danh sách bằng cách vô hiệu hóa CSP, COOP, CSRF hoặc OAuth state/nonce/PKCE. Mỗi symptom thuộc một cơ chế riêng.
+### 25.2. Troubleshooting Sequence for "OAuth Popup Fails to Confirm Login"
 
-## 26. Checklist triển khai production
+~~~text
+1. Was window.open called synchronously in a user click, or blocked?
+2. Did the popup visit the RP-controlled start-login URL?
+3. Are IdP authorize/redirect URIs valid (no proxy host/scheme mismatch)?
+4. Did Spring OAuth callback validate state/PKCE/nonce and create a session?
+5. Did the popup return to the RP origin on /auth/popup-complete?
+6. Did COOP or noopener make window.opener null?
+7. Does the parent listener verify event.origin, event.source, and schema?
+8. Does the parent call backend /api/me rather than trusting the message?
+9. Are Session cookie Secure/SameSite/Domain/Path and rotation right?
+10. Have you verified the top-level redirect fallback when popups fail?
+~~~
 
-| Chủ đề | Điều kiện đạt trước khi phát hành |
+**Never** solve this checklist by disabling CSP, COOP, CSRF, or OAuth `state`/`nonce`/PKCE. Each symptom maps to a specific mechanism.
+
+## 26. Production Deployment Checklist
+
+| Topic | Pre-Release Requirement |
 |---|---|
-| **Bản đồ origin/site** | Danh sách RP, partner, IdP, widget, CDN, APIs, webhook và chính sách cookie |
-| **Mục đích nhúng** | Biết trang nào là parent, trang nào là child, dữ liệu nào thật sự cần |
-| **Default frame protection** | Trang account/admin/checkout nhạy cảm không cho framing |
-| **XFO và CSP** | `X-Frame-Options` và `frame-ancestors` nhất quán theo route/browser support |
-| **Partner allowlist** | Exact origin, không dùng `*`/wildcard subdomain không cần thiết |
-| **Outbound iframes** | Parent có `frame-src` chỉ cho các vendors đã duyệt |
-| **Nested frame** | Kiểm toàn ancestor chain, không chỉ parent gần nhất |
-| **Authorization** | User/tenant/report ACL tại Spring service, không tin CSP hoặc Origin để cấp quyền |
-| **Embed page scope** | Route/read-only UI riêng, không vô ý mang admin buttons vào widget |
-| **Cache** | No-store hoặc thiết kế cache theo identity/tenant/version, không shared leak |
-| **Cookie** | Secure, HttpOnly, SameSite, Domain/Path; test cross-site iframe/3PC |
-| **Cookie alternatives** | Nếu browser chặn third-party cookie, có top-level auth/capability flow an toàn |
-| **Sandbox** | Tối thiểu tokens; không dùng allow-scripts+allow-same-origin cho same-origin untrusted content |
-| **Permissions** | Camera/microphone/geolocation… denied mặc định, chỉ mở khi hợp đồng rõ |
-| **postMessage send** | `targetOrigin` đúng exact origin; không gửi secrets/PII quá mức |
-| **postMessage receive** | Kiểm `event.origin`, `event.source`, version, schema, size và transaction |
-| **Popup external links** | Dùng noopener/noreferrer nếu không cần kênh opener |
-| **Popup SSO** | State/nonce/PKCE, trusted RP callback, no tokens in message, backend recheck |
-| **COOP** | Kiểm ảnh hưởng đến popup/opener khi bật isolation |
-| **COEP/CORP** | Chỉ bật khi vendors opt in theo resource requirements |
-| **Third-party scripts** | Inventory, pin version, SRI/CSP, review code, emergency kill switch |
-| **CSP** | script-src, frame-src, frame-ancestors, connect-src, img-src, style-src, form-action được tách rõ |
-| **Dynamic CSP nonce** | Secure random per-response, HTML/header đồng bộ, cache không lệch |
-| **SRI** | Digest từ artifact review, crossorigin/CORS đúng, không auto-disable khi mismatch |
-| **CORS** | Origin allowlist cho JS fetch; không dùng như proxy auth hoặc framing permission |
-| **CSRF** | Browser cookie-auth unsafe POST vẫn kiểm token, kể cả từ embedded context |
-| **Webhook** | Chỉ exemption hẹp, signature/raw bytes/timestamp/replay/idempotency |
-| **Payment return** | Không tin query success, xác minh với provider backend |
-| **CAPTCHA** | Token result được server-side verify; widget render không là bằng chứng |
-| **Redirects** | Không open redirect, callback HTTPS exact host/URI qua trusted proxy |
-| **HTTP headers** | HSTS, nosniff, referrer, cache, permissions được phát tại đúng owner |
-| **Network logs** | Không lộ code/token/session, capability URL, card data hoặc PII |
-| **Browser E2E** | Test parent/child/attacker origins, SameSite/3PC, popup và asset loading |
-| **Error paths** | Headers và authz vẫn đúng với 401/403/404/redirect/5xx |
-| **Operations** | Monitor CSP violations, vendor outages, signed URL leaks và rollback changes |
+| **Origin/site map** | Inventory RP, partners, IdP, widgets, CDNs, APIs, webhooks, and cookie policies |
+| **Embedding intent** | Document which page is parent, which is child, and strictly needed data |
+| **Default frame protection** | Sensitive account/admin/checkout pages forbid all framing |
+| **XFO and CSP** | `X-Frame-Options` and `frame-ancestors` consistent across routes and browser matrix |
+| **Partner allowlist** | Exact origins; no `*` or unnecessary wildcard subdomains |
+| **Outbound iframes** | Parent `frame-src` lists only approved vendors |
+| **Nested frames** | Validate entire ancestor chain, not just immediate parent |
+| **Authorization** | User/tenant/report ACLs enforced in Spring service; never trust CSP/Origin for authz |
+| **Embed page scope** | Separate read-only route/UI; never expose admin controls in widgets |
+| **Caching** | `no-store` or per-identity/tenant/version cache keys with zero shared leaks |
+| **Cookies** | `Secure`, `HttpOnly`, `SameSite`, `Domain`/`Path`; tested under cross-site iframe/3PC rules |
+| **Cookie alternatives** | Where third-party cookies are blocked, provide safe top-level auth or scoped capabilities |
+| **Sandbox** | Minimal tokens; never pair `allow-scripts` + `allow-same-origin` on same-origin untrusted content |
+| **Permissions** | Camera/microphone/geolocation denied by default; enable only when explicitly contracted |
+| **`postMessage` send** | Exact `targetOrigin`; avoid sending secrets or excess PII |
+| **`postMessage` receive** | Verify `event.origin`, `event.source`, version, schema, size, and transaction correlation |
+| **External popup links** | Use `noopener`/`noreferrer` when no return channel is needed |
+| **Popup SSO** | `state`/nonce/PKCE, trusted RP callback, no tokens in messages, backend session recheck |
+| **COOP** | Test impact on popup/opener flows whenever isolation is enabled |
+| **COEP/CORP** | Enable only once vendors confirm opt-in for required resources |
+| **Third-party scripts** | Inventory, pin versions, SRI/CSP, code review, emergency kill switch |
+| **CSP** | Separate `script-src`, `frame-src`, `frame-ancestors`, `connect-src`, `img-src`, `style-src`, `form-action` |
+| **Dynamic CSP nonce** | Per-response CSPRNG nonce synchronized across header and HTML without stale cache |
+| **SRI** | Digest computed from reviewed artifact; CORS/`crossorigin` verified; never auto-disable |
+| **CORS** | Origin allowlist for JS fetch; never treated as auth proxy or framing grant |
+| **CSRF** | Cookie-authenticated unsafe POSTs still verify CSRF tokens, including inside embeds |
+| **Webhooks** | Route-narrow exemption only; raw-body signature, timestamp, replay, and idempotency checks |
+| **Payment return** | Never trust query success; verify server-side with provider backend |
+| **CAPTCHA** | Result token verified server-side; rendering the widget proves nothing |
+| **Redirects** | No open redirects; exact HTTPS callback host/URI via trusted proxy headers |
+| **HTTP headers** | HSTS, `nosniff`, referrer, cache, permissions emitted by the right layer |
+| **Network logs** | Redact codes, tokens, sessions, capability URLs, card data, and PII |
+| **Browser E2E** | Test parent/child/attacker origins, `SameSite`/3PC, popups, and asset loading |
+| **Error paths** | Headers and authz remain intact on 401/403/404/redirects/5xx |
+| **Operations** | Monitor CSP violations, vendor outages, capability URL leaks, and rollbacks |
 
-### 26.1. Mẫu bảng review đối tác
+### 26.1. Partner Integration Review Template
 
 ~~~text
 Integration ID: vendor-report-42
@@ -1965,50 +1965,50 @@ Vendor incident contact:
 Feature flag / emergency disable:
 ~~~
 
-Mẫu này giúp review **mối liên hệ giữa hai phía** thay vì chỉ hỏi “đã có X-Frame-Options chưa?”. Không lưu các secret hay token thực vào checklist.
+This template forces review of **both sides of the integration** rather than merely asking "is `X-Frame-Options` set?" Never store real secrets or tokens inside the checklist.
 
-### 26.2. Khi tính năng cần cả embed và popup
+### 26.2. When a Feature Combines Both Embedding and Popups
 
-Một trang đối tác có iframe RP; iframe RP muốn mở popup IdP. Có thể va chạm **nhiều lớp cùng lúc**:
+Suppose a partner page embeds an RP iframe, and the RP iframe opens an IdP popup. **Multiple layers can collide simultaneously**:
 
-1. Partner `frame-src` cho phép RP?
-2. RP child `frame-ancestors` có cho partner?
-3. Iframe `sandbox` có `allow-popups` và các quyền cần thiết?
-4. Popup blocker/user activation có cho mở?
-5. IdP có cho callback đúng public RP URL?
-6. COOP của RP/IdP có tách opener?
-7. RP cookie session trong iframe/popup có hoạt động với SameSite/browser 3PC?
-8. OAuth state/nonce/PKCE có được kiểm đầy đủ?
-9. Callback chỉ gửi signal tối thiểu và parent có xác minh message không?
-10. Báo cáo sau login có ACL đúng và không bị cache trộn tenant?
+1. Does partner `frame-src` allow the RP?
+2. Does RP child `frame-ancestors` allow the partner?
+3. Does iframe `sandbox` include `allow-popups` and needed capabilities?
+4. Do popup blockers / user activation allow opening it?
+5. Does the IdP allow callback to the public RP URL?
+6. Does RP or IdP COOP sever `opener`?
+7. Do RP session cookies work across iframe and popup under `SameSite` / 3PC rules?
+8. Are OAuth `state`/nonce/PKCE checks fully enforced?
+9. Does the callback send only a minimal signal and does the parent verify it?
+10. Does the post-login report enforce ACLs and prevent cross-tenant caching?
 
-Nếu một yêu cầu bị chặn bởi chính sách bảo mật có chủ đích, **không nên mở toàn bộ các policy**. Có thể chọn top-level login trước khi vào embed, hoặc thay widget bằng một trang có capability rõ ràng theo domain business.
+If an intentional security policy blocks part of this chain, **do not strip every policy globally**. Prefer top-level authentication before entering the embed, or replace the flow with a domain-appropriate capability model.
 
-## 27. Bài tập thực hành có hướng dẫn giải
+## 27. Hands-On Practice Exercises with Guided Solutions
 
-### Bài 1 — Trang admin bị lồng vào website giả
+### Exercise 1 — Admin Page Framed Inside a Decoy Site
 
-Ứng dụng có `GET /admin/delete-user` hiển thị nút xác nhận. Attacker nhúng URL này vào một iframe trong trang “nhận quà”, dùng overlay để người dùng click.
+An application exposes `GET /admin/delete-user` displaying a confirmation button. An attacker embeds this URL in an iframe inside a "claim prize" decoy page and overlays it to trick clicks.
 
-**Yêu cầu:** Chỉ ra vì sao CSRF token không đủ.
+**Prompt:** Explain why a CSRF token is insufficient.
 
-**Gợi ý giải:** Người dùng có thể thực sự bấm trên trang RP hợp lệ trong iframe, form của trang đó có CSRF token đúng. Cần `frame-ancestors 'none'`/XFO DENY trên trang admin, UI confirmation và authorization/reauthentication theo nghiệp vụ.
+**Guided solution:** The user genuinely interacts with the real RP page inside the iframe, whose form contains a valid CSRF token. Protect the admin page with `frame-ancestors 'none'` / XFO `DENY`, explicit confirmation UX, and business-appropriate authorization/reauthentication.
 
-### Bài 2 — Nhầm frame-src và frame-ancestors
+### Exercise 2 — Confusing `frame-src` and `frame-ancestors`
 
-Spring RP muốn nhúng iframe video từ `https://video.vendor.example`. Developer thay `X-Frame-Options` trên RP từ DENY sang SAMEORIGIN nhưng video vẫn bị chặn.
+A Spring RP wants to embed a video iframe from `https://video.vendor.example`. A developer changes the RP's `X-Frame-Options` from `DENY` to `SAMEORIGIN`, yet the video remains blocked.
 
-**Gợi ý:** RP là parent, cần kiểm parent `frame-src` có allow video không và child/vendor `frame-ancestors` có cho RP không. XFO của RP bảo vệ RP **khi bị nhúng**, không cấp quyền nhúng video vendor.
+**Guided solution:** The RP is the parent, so check whether the parent's `frame-src` allows the video origin and whether the vendor child's `frame-ancestors` allows the RP. The RP's XFO protects the RP **when embedded**, not when embedding external vendors.
 
-### Bài 3 — Partner được frame nhưng không được đọc báo cáo của Bob
+### Exercise 3 — Partner Allowed to Frame Still Must Not Read Bob's Report
 
-Trang partner đã nằm trong allowlist `frame-ancestors` cho `/embed/report/{id}`. Alice và Bob có hai report khác tenant, nhưng controller chỉ kiểm `authenticated()` và đọc ID trực tiếp.
+The partner portal is listed in `frame-ancestors` for `/embed/report/{id}`. Alice and Bob own reports in different tenants, yet the controller checks only `.authenticated()` and loads the ID directly.
 
-**Gợi ý:** Đây là BOLA/IDOR. Header chỉ quyết định framing, không cấp quyền dữ liệu; service phải kiểm principal/tenant/resource ACL trước khi render, và cache không được lộ qua shared CDN.
+**Guided solution:** This is BOLA/IDOR. Framing headers govern rendering only, never data access; the service must verify principal, tenant, and resource ACL before rendering, and caches must not leak across tenants on shared CDNs.
 
-### Bài 4 — postMessage kiểm Origin sai
+### Exercise 4 — Flawed `postMessage` Origin Verification
 
-Handler dùng:
+A handler runs:
 
 ~~~javascript
 if (event.origin.includes("trusted.example")) {
@@ -2016,217 +2016,217 @@ if (event.origin.includes("trusted.example")) {
 }
 ~~~
 
-**Gợi ý:** `includes` có thể cho domain giống `evil-trusted.example.attacker.invalid` qua; `innerHTML` với input ngoài tạo nguy cơ DOM XSS. So exact origin/source, kiểm schema/action allowlist, dùng `textContent` hoặc API rendering an toàn và không chấp nhận HTML tùy ý.
+**Guided solution:** `.includes()` accepts lookalike domains like `evil-trusted.example.attacker.invalid`, and assigning untrusted input to `innerHTML` risks DOM XSS. Compare exact `event.origin` and `event.source`, validate schema and allowlisted actions, use `textContent` or safe DOM APIs, and reject arbitrary HTML.
 
-### Bài 5 — Sandbox cùng origin không đủ cô lập
+### Exercise 5 — Same-Origin Sandbox Insufficient Isolation
 
-Parent nhúng trang HTML do người dùng upload dưới `/uploads/page.html` và đặt `sandbox="allow-scripts allow-same-origin"` để tiện lưu cookie.
+A parent embeds user-uploaded HTML served at `/uploads/page.html` with `sandbox="allow-scripts allow-same-origin"` so cookies still work.
 
-**Gợi ý:** Tổ hợp đó không phải isolation boundary an toàn cho same-origin untrusted content. Đổi sang origin chuyên biệt không chia sẻ RP cookie, CSP/sandbox chặt, không render active content cùng RP origin; áp validation/Content-Disposition cho file tải xuống.
+**Guided solution:** That combination is not a safe isolation boundary for untrusted same-origin content. Move untrusted uploads onto an isolated origin sharing no RP cookies, apply strict CSP/sandbox, never render untrusted active content on the RP origin, and enforce validation plus `Content-Disposition` for downloads.
 
-### Bài 6 — Popup OAuth mất opener
+### Exercise 6 — OAuth Popup Loses `opener`
 
-Ứng dụng thêm `rel=noopener`/`COOP: same-origin` cho mọi trang. Popup vẫn hoàn tất OIDC login nhưng `window.opener === null`, parent không nhận `LOGIN_COMPLETE`.
+An application adds `rel=noopener` / `COOP: same-origin` site-wide. The popup completes OIDC login, yet `window.opener === null` so the parent never receives `LOGIN_COMPLETE`.
 
-**Gợi ý:** Tách opener là hành vi bảo vệ có thể xung đột popup handshake. Kiểm COOP/noopener và thiết kế fallback top-level redirect hoặc kênh trao đổi đã review; **không bỏ state, nonce, PKCE** hoặc gửi ID token qua query để chữa.
+**Guided solution:** Severing `opener` is an intentional isolation behavior that conflicts with opener-based popup handshakes. Evaluate COOP/`noopener` and implement a top-level redirect fallback or reviewed alternative channel; **never strip `state`, `nonce`, or PKCE** or pass ID tokens in query strings as a workaround.
 
-### Bài 7 — SRI không còn khớp sau CDN release
+### Exercise 7 — SRI Mismatch After CDN Release
 
-`widget.min.js` ở URL v3 được cập nhật nội dung nhưng HTML vẫn giữ integrity hash cũ. Browser không tải script.
+`widget.min.js` at a `v3` URL is updated by the vendor while the HTML still carries the previous integrity hash. The browser refuses to load the script.
 
-**Gợi ý:** Đây là hoạt động bảo vệ SRI. Pin asset version/bytes, review release rồi cập nhật digest trong build; không bỏ `integrity` hoặc mở script-src mọi origin để tiện deploy.
+**Guided solution:** This is SRI doing its job. Pin exact versioned artifact bytes, review releases, and update the digest in your build pipeline; never remove `integrity` or open `script-src` globally for deployment convenience.
 
-### Bài 8 — Script vendor và HttpOnly cookie
+### Exercise 8 — Vendor Scripts and `HttpOnly` Cookies
 
-Developer cho rằng vendor analytics script không thể gây yêu cầu đổi email vì cookie `HttpOnly`.
+A developer claims a vendor analytics script cannot submit an email-change request because session cookies are `HttpOnly`.
 
-**Gợi ý:** HttpOnly ngăn JS đọc cookie, nhưng script chạy trong origin của RP có thể phát same-origin request mà browser tự đính kèm cookie và có thể đọc CSRF token/DOM. Cần giảm trust/scope vendor script, CSP/SRI, kiểm business authorization và chống XSS.
+**Guided solution:** `HttpOnly` prevents JS from reading cookie bytes, yet a script executing in the RP origin can issue same-origin requests carrying ambient cookies and read DOM/CSRF tokens. Minimize vendor scripts and scope, apply CSP/SRI, enforce business authorization, and defend against XSS.
 
-### Bài 9 — SameSite=Lax iframe mất session
+### Exercise 9 — `SameSite=Lax` Iframe Loses Session
 
-Một partner nhúng iframe báo cáo riêng tư. User đã đăng nhập RP ở tab khác, nhưng iframe trả 401. Developer đề xuất `permitAll()` trên toàn `/embed/**`.
+A partner embeds a private report iframe. Although the user is logged into the RP in another tab, the iframe returns 401. A developer proposes `.permitAll()` across `/embed/**`.
 
-**Gợi ý:** Lax cookie thường không đi cross-site iframe. Không bỏ auth; thiết kế top-level authentication, token/capability có scope/TTL và ACL, hoặc giải pháp browser cookie partition/Storage Access có hỗ trợ/đánh giá. Test trên browsers thật.
+**Guided solution:** `Lax` cookies normally are not sent inside cross-site iframes. Never disable auth; adopt top-level authentication, scoped TTL-bounded capability tokens with ACLs, or evaluated browser cookie partitioning / Storage Access solutions. Test in real browsers.
 
-### Bài 10 — Payment webhook bị coi là CSRF
+### Exercise 10 — Payment Webhook Blocked by CSRF
 
-Provider gửi POST server-to-server không có Spring CSRF token, nhận 403. Developer tắt CSRF toàn ứng dụng.
+A provider sends server-to-server POSTs without a Spring CSRF token and receives 403. A developer disables CSRF application-wide.
 
-**Gợi ý:** CSRF exception chỉ cho **đúng webhook POST endpoint** được bảo vệ bằng provider signature/timestamp/replay/idempotency. Browser forms/account/delete vẫn cần Spring CSRF. Payment return query không được coi là bằng chứng paid.
+**Guided solution:** Exempt **only the specific webhook POST endpoint** backed by provider signature/timestamp/replay/idempotency verification. Browser forms and account/delete endpoints must keep Spring CSRF enabled. Payment return queries must never mark orders paid.
 
-### Bài 11 — COEP làm tất cả ảnh CDN biến mất
+### Exercise 11 — COEP Hides All CDN Images
 
-Team bật `Cross-Origin-Embedder-Policy: require-corp` để dùng tính năng cần cross-origin isolation, nhưng CDN/vendor image không có CORS/CORP opt-in.
+A team enables `Cross-Origin-Embedder-Policy: require-corp` for cross-origin isolation, causing CDN/vendor images lacking CORS/CORP opt-in to disappear.
 
-**Gợi ý:** Cần vendor/server asset opt-in hoặc thiết kế khác: host asset hợp lệ, dùng CORS/CORP phù hợp, tách isolation route nếu có thể. Không bỏ mọi CSP/COEP một cách mù quáng; xác minh yêu cầu bảo mật/tính năng.
+**Guided solution:** Obtain vendor/server opt-in via proper CORS/CORP headers, re-host approved assets, or isolate COEP onto specific routes if possible. Never drop all CSP/COEP blindly; verify actual security and feature requirements.
 
-### Bài 12 — Báo cáo CSP chỉ ghi nhận nhưng không chặn
+### Exercise 12 — CSP Reports Logged Without Blocking
 
-Production gửi `Content-Security-Policy-Report-Only`, thấy report về script lạ nhưng script vẫn chạy.
+Production emits `Content-Security-Policy-Report-Only`, logging alerts for unknown scripts while those scripts continue executing.
 
-**Gợi ý:** Report-Only chỉ quan sát; chuyển sang enforcement sau khi fix vi phạm thật và test. Báo cáo có thể chứa URLs nhạy cảm, cần privacy/retention controls.
+**Guided solution:** Report-Only only observes violations; migrate to enforcing CSP once genuine violations are resolved and tested. Violation reports can contain sensitive URLs, so enforce privacy and retention controls on the report collector.
 
-### Bài 13 — Nested iframe đi qua trang đối tác
+### Exercise 13 — Nested Iframe Through Partner Site
 
-`frame-ancestors https://partner.example.net` cho phép partner nhúng RP. Nhưng attacker nhúng parent partner vào iframe của mình, khiến RP thành nested grandchild.
+`frame-ancestors https://partner.example.net` lets the partner embed the RP. However, an attacker embeds the partner page inside an attacker iframe, making the RP a nested grandchild.
 
-**Gợi ý:** Browser đánh giá **mọi ancestors** đối với `frame-ancestors`. Nếu attacker origin không được allow, RP bị chặn. Kiểm browser E2E, không chỉ test immediate parent.
+**Guided solution:** Browsers evaluate **every ancestor** against `frame-ancestors`. Because the attacker origin is excluded, the RP iframe is blocked. Test nested chains in browser E2E, not solely the immediate parent.
 
-### Bài 14 — Third-party image rò thông tin
+### Exercise 14 — Third-Party Image Leaks URL Data
 
-Trang RP chứa URL `/account?sessionToken=SECRET` và tải `<img src="https://tracking.vendor.example/pixel">`.
+An RP page uses `/account?sessionToken=SECRET` and loads `<img src="https://tracking.vendor.example/pixel">`.
 
-**Gợi ý:** Đừng đưa session/access token vào URL; dùng Referrer-Policy phù hợp để hạn chế Referer, kiểm analytics/tracking privacy và cookie policy. `img-src` không ngăn vendor thu thập telemetry đã được browser gửi nếu cho phép.
+**Guided solution:** Never put session or access tokens in URLs; apply a restrictive `Referrer-Policy` and audit tracking privacy and cookies. `img-src` cannot stop allowed image fetches from exposing permitted headers once configured.
 
-### Bài 15 — Video iframe được phép nhưng postMessage chứa access token
+### Exercise 15 — Allowed Video Iframe Receives Access Token via `postMessage`
 
-Parent gửi `postMessage({type:"INIT", accessToken: "Bearer ..." }, "*")` vào vendor iframe cho “tiện”.
+A parent sends `postMessage({type:"INIT", accessToken: "Bearer ..." }, "*")` to a vendor iframe "for convenience."
 
-**Gợi ý:** Không gửi credential/tokens qua message nếu không có authorization channel được review. Dùng exact `targetOrigin`, hạn chế payload, backend exchange/capability có scope và TTL khi cần; parent phải kiểm source/origin khi nhận.
+**Guided solution:** Never send credentials or tokens over `postMessage` without a reviewed authorization channel. Specify an exact `targetOrigin`, minimize payloads, and use backend-issued scoped/TTL capabilities where needed; receivers must validate `source` and `origin`.
 
-## 28. Câu hỏi tự đánh giá
+## 28. Self-Assessment Questions
 
-**Câu 1.** Header nào hạn chế một trang RP được nhúng bởi origin nào?
+**Question 1.** Which header restricts which origins may embed an RP page?
 
-**Đáp án:** CSP `frame-ancestors` trên response của **document RP được nhúng**. `X-Frame-Options` có DENY/SAMEORIGIN nhưng không cấp được allowlist partner linh hoạt như CSP.
+**Answer:** CSP `frame-ancestors` on the response of the **embedded RP document**. `X-Frame-Options` supports `DENY` and `SAMEORIGIN` but lacks flexible partner origin allowlists like CSP.
 
-**Câu 2.** `frame-src` và `frame-ancestors` khác nhau thế nào?
+**Question 2.** How do `frame-src` and `frame-ancestors` differ?
 
-**Đáp án:** `frame-src` kiểm nguồn iframe mà **trang parent tải**; `frame-ancestors` kiểm các **ancestors được phép frame child document**. Hai chiều kiểm độc lập.
+**Answer:** `frame-src` governs which iframe sources **a parent page may load**; `frame-ancestors` governs which **ancestors may frame a child document**. Both directions are enforced independently.
 
-**Câu 3.** Vì sao không dùng `X-Frame-Options: ALLOW-FROM https://partner.example` để cấp quyền?
+**Question 3.** Why shouldn't you use `X-Frame-Options: ALLOW-FROM https://partner.example` for authorization?
 
-**Đáp án:** ALLOW-FROM lỗi thời/không được browser hiện đại hỗ trợ nhất quán. Dùng CSP `frame-ancestors` exact origin trên route được nhúng; tránh XFO xung đột và xác định browser support contract.
+**Answer:** `ALLOW-FROM` is obsolete and inconsistently supported across modern browsers. Use exact-origin CSP `frame-ancestors` on the embedded route, avoid conflicting XFO headers, and define your browser support contract.
 
-**Câu 4.** Một trang được cho phép nhúng bằng frame-ancestors có tự được đọc dữ liệu private không?
+**Question 4.** Does allowing a page to be framed via `frame-ancestors` grant permission to read private data?
 
-**Đáp án:** Không. CSP chỉ kiểm rendering, còn backend phải xác thực principal và kiểm object/tenant ACL.
+**Answer:** No. CSP controls rendering only; the backend must still authenticate the principal and verify object/tenant ACLs.
 
-**Câu 5.** Khi iframe vendor khác origin, parent có thể đọc DOM của child bằng `contentWindow.document` không?
+**Question 5.** When a vendor iframe is cross-origin, can the parent read its DOM via `contentWindow.document`?
 
-**Đáp án:** Thông thường không, do Same-Origin Policy. Dùng postMessage cho hợp đồng trao đổi tối thiểu được kiểm origin/source/schema.
+**Answer:** Normally no, due to the Same-Origin Policy. Use `postMessage` with a minimal contract validating `origin`, `source`, and schema.
 
-**Câu 6.** Vì sao `event.origin.includes("vendor.example")` không đủ an toàn?
+**Question 6.** Why is `event.origin.includes("vendor.example")` unsafe?
 
-**Đáp án:** Substring có thể khớp domain attacker; phải so exact origin (scheme, hostname, port), kiểm `event.source` và shape/action/transaction.
+**Answer:** Substring matching admits attacker-controlled domains; enforce exact equality on scheme, hostname, and port, check `event.source`, and validate payload shape, action, and transaction ID.
 
-**Câu 7.** Có nên gửi CSRF token hoặc session cookie sang iframe vendor qua postMessage không?
+**Question 7.** Should you send CSRF tokens or session cookies to a vendor iframe over `postMessage`?
 
-**Đáp án:** Không mặc định. Đó là secret/credential hoặc token nhạy cảm của RP; nếu integration cần dữ liệu, dùng cơ chế cấp quyền riêng có scope/TTL và threat model.
+**Answer:** Not by default. Those are sensitive RP secrets/credentials; if the integration requires data access, design a scoped, short-lived capability under a reviewed threat model.
 
-**Câu 8.** Nguy hiểm gì với iframe same-origin untrusted content và `allow-scripts allow-same-origin`?
+**Question 8.** What is the hazard of using `allow-scripts allow-same-origin` on untrusted same-origin iframe content?
 
-**Đáp án:** Sandbox có thể mất tác dụng cô lập khi script chạy với quyền same-origin và tương tác với parent/sandbox element. Tách nội dung sang origin riêng, không cấp đồng thời hai quyền một cách tùy tiện.
+**Answer:** Sandboxing can lose isolation because same-origin scripts can interact with the parent/sandbox attribute. Isolate untrusted content onto a dedicated origin instead of combining both tokens casually.
 
-**Câu 9.** `SameSite=Lax` có tự gửi cookie trong cross-site iframe không?
+**Question 9.** Does `SameSite=Lax` automatically send cookies in cross-site iframes?
 
-**Đáp án:** Thông thường không, dù có thể gửi trên top-level cross-site safe GET. Còn cần thỏa Domain/Path/Secure và browser privacy policy.
+**Answer:** Usually no, even though it can send on top-level cross-site safe GETs. Delivery also depends on `Domain`, `Path`, `Secure`, and browser privacy rules.
 
-**Câu 10.** `SameSite=None; Secure` bảo đảm third-party iframe cookies hoạt động trên mọi browser chứ?
+**Question 10.** Does `SameSite=None; Secure` guarantee third-party iframe cookies work in all browsers?
 
-**Đáp án:** Không. Third-party cookie blocking/partitioning vẫn có thể áp; cần kiểm browser thật và có fallback/kiến trúc auth phù hợp.
+**Answer:** No. Third-party cookie blocking or partitioning can still apply; verify in real browsers and maintain compatible auth flows/fallbacks.
 
-**Câu 11.** Một external `<script src>` chạy dưới quyền origin nào?
+**Question 11.** Under which origin's privileges does an external `<script src>` execute?
 
-**Đáp án:** Dưới quyền origin **document đã nhúng script**, không được sandbox chỉ vì file JS được tải từ CDN khác origin.
+**Answer:** Under the **origin of the document embedding the script**—loading a file from an external CDN does not sandbox it.
 
-**Câu 12.** SRI bảo vệ điều gì và chưa bảo vệ điều gì?
+**Question 12.** What does SRI protect, and what does it leave unprotected?
 
-**Đáp án:** SRI so bytes tải với digest đã pin; nó không bảo đảm code đã duyệt không có bug/malware, không sandbox script và không tự kiểm dependency tải động.
+**Answer:** SRI verifies downloaded bytes against a pinned digest; it does not prove approved code lacks bugs or malice, does not sandbox scripts, and does not cover dynamic secondary dependencies by itself.
 
-**Câu 13.** Khi dùng SRI cross-origin, cần xét gì thêm?
+**Question 13.** What extra requirements apply to cross-origin SRI?
 
-**Đáp án:** `crossorigin` và CORS-enabled resource response theo browser, cùng đúng bytes/hash/version. CDN đổi file mà hash cũ thì browser chặn là hành vi đúng.
+**Answer:** `crossorigin` attributes and CORS-enabled CDN responses per browser rules, alongside matching exact bytes, hash, and version. Blocking a file whose CDN bytes changed without updating the hash is expected protection.
 
-**Câu 14.** Popup link ngoài không cần callback nên dùng thuộc tính gì?
+**Question 14.** What attributes should non-callback external popup links use?
 
-**Đáp án:** `rel="noopener noreferrer"` cho `target="_blank"` khi phù hợp, hoặc `window.open` với noopener/noreferrer, để giảm opener/tabnabbing và Referer leakage.
+**Answer:** `rel="noopener noreferrer"` on `target="_blank"` links where appropriate, or `window.open` with `noopener,noreferrer`, to prevent reverse tabnabbing and `Referer` leakage.
 
-**Câu 15.** Vì sao popup OAuth có thể không dùng noopener như link thông thường?
+**Question 15.** Why might an OAuth popup not use `noopener` like an ordinary link?
 
-**Đáp án:** Một số flow cần `window.opener.postMessage` từ same-origin completion page. Noopener/COOP có thể làm kênh đó biến mất; cần thiết kế kênh/fallback riêng và vẫn kiểm OAuth state/nonce/PKCE.
+**Answer:** Some flows require `window.opener.postMessage` from a same-origin completion page. `noopener` or COOP can sever that channel; design dedicated fallbacks while preserving OAuth `state`/`nonce`/PKCE.
 
-**Câu 16.** Parent nhận `LOGIN_COMPLETE` từ popup có nên tự coi đã đăng nhập không?
+**Question 16.** Should a parent receiving `LOGIN_COMPLETE` immediately assume the user is logged in?
 
-**Đáp án:** Không. Kiểm event.origin/source và gọi endpoint RP authenticated như `/api/me` để xác minh session sau server-side OAuth validation.
+**Answer:** No. Verify `event.origin` and `event.source`, then query an authenticated RP endpoint like `/api/me` to confirm the session established by server-side OAuth validation.
 
-**Câu 17.** CORS có cấp quyền nhúng iframe không?
+**Question 17.** Does CORS grant permission to frame an iframe?
 
-**Đáp án:** Không. Parent `frame-src` và child `frame-ancestors`/XFO mới liên quan tới framing; CORS liên quan chủ yếu tới JS cross-origin response reading.
+**Answer:** No. Framing is controlled by parent `frame-src` and child `frame-ancestors`/XFO; CORS controls cross-origin JS response reading.
 
-**Câu 18.** COOP khác COEP thế nào?
+**Question 18.** How does COOP differ from COEP?
 
-**Đáp án:** COOP điều chỉnh opener/browsing context isolation; COEP yêu cầu subresources cross-origin opt-in theo cơ chế được hỗ trợ. Cả hai không thay authentication/CSRF.
+**Answer:** COOP controls opener and browsing context group isolation; COEP requires cross-origin subresources to opt in via supported headers. Neither replaces authentication or CSRF.
 
-**Câu 19.** CORP có phải user authorization của file không?
+**Question 19.** Is CORP a user file authorization control?
 
-**Đáp án:** Không. CORP giới hạn một số cross-origin no-cors resource loads; backend vẫn phải kiểm user/tenant/file ACL.
+**Answer:** No. CORP restricts certain cross-origin `no-cors` resource loads; the backend must still enforce user, tenant, and file ACLs.
 
-**Câu 20.** Vì sao một webhook có thể miễn CSRF nhưng không được để public POST không bảo vệ?
+**Question 20.** Why can a webhook be exempted from CSRF yet never left as an unprotected public POST?
 
-**Đáp án:** Webhook là server-to-server nên thường không có browser session cookie; có thể miễn CSRF đúng endpoint, nhưng phải verify signature, timestamp, replay/idempotency và quyền nhà cung cấp.
+**Answer:** Webhooks are server-to-server requests lacking browser session cookies, justifying narrow CSRF exemptions on the webhook path; however, requests must verify signatures, timestamps, replay protection, idempotency, and provider authenticity.
 
-**Câu 21.** Browser return từ cổng thanh toán có status=success có thể cập nhật order thành paid ngay không?
+**Question 21.** Can a payment gateway return URL with `status=success` immediately mark an order paid?
 
-**Đáp án:** Không. Tham số browser có thể bị sửa; server cần xác minh giao dịch qua provider API/webhook đáng tin và đối chiếu order/amount/currency.
+**Answer:** No. Browser parameters can be forged; the backend must verify transaction status via trusted provider APIs or webhooks and reconcile order ID, amount, and currency.
 
-**Câu 22.** CSP Report-Only khác CSP enforce như thế nào?
+**Question 22.** How does CSP Report-Only differ from enforcing CSP?
 
-**Đáp án:** Report-Only thu thập thông tin vi phạm, không bảo đảm chặn. Enforcement bằng `Content-Security-Policy` thực tế và test browser.
+**Answer:** Report-Only records violation reports without blocking execution. Enforcement requires `Content-Security-Policy` plus real browser verification.
 
-**Câu 23.** Vì sao cấu hình XFO/CSP cần kiểm trên public URL thay vì chỉ Spring response nội bộ?
+**Question 23.** Why verify XFO/CSP against the public URL rather than only internal Spring responses?
 
-**Đáp án:** Proxy/CDN có thể thêm, bỏ hoặc đổi headers, redirect/cookie và cache policy; browser thực thi **response cuối cùng** nhận được.
+**Answer:** Proxies and CDNs can inject, strip, or rewrite headers, redirects, cookies, and caching; browsers enforce whatever **final response** arrives at the edge.
 
-**Câu 24.** Một user có CSRF token hợp lệ có mặc nhiên được xóa report khác tenant không?
+**Question 24.** Does a user holding a valid CSRF token automatically have permission to delete another tenant's report?
 
-**Đáp án:** Không. CSRF bảo vệ request giả mạo, không cấp business authorization; phải kiểm ACL theo report/tenant.
+**Answer:** No. CSRF defends against forged cross-site requests, not unauthorized business actions; always enforce per-report and per-tenant ACLs.
 
-**Câu 25.** Cách phân biệt iframe bị CSP chặn với iframe tải thành công nhưng không có cookie?
+**Question 25.** How can you tell whether an iframe was blocked by CSP or loaded without cookies?
 
-**Đáp án:** Kiểm Console/Network: CSP/XFO framing violation thường chặn rendering; thiếu cookie có thể khiến server trả 401/302/login HTML. Cần xem response headers child, Cookie request, SameSite/3PC và auth route.
+**Answer:** Inspect Console and Network: CSP/XFO framing violations block rendering with console errors, whereas missing cookies let the server respond with 401, 302, or login HTML. Inspect child response headers, `Cookie` headers, `SameSite`/3PC behavior, and auth routing.
 
-## Kết luận
+## Conclusion
 
-**Trang nhúng, popup và tài nguyên bên thứ ba** kết hợp nhiều lớp phòng vệ HTTP/trình duyệt khác nhau. Một **iframe** có origin riêng và thường bị SOP hạn chế DOM access; **script tải từ CDN** lại thực thi bằng quyền của trang đã nhúng; **popup** có browsing-context/opener behavior riêng; **webhook** là server-to-server và không chịu browser CORS/CSRF theo cùng threat model.
+**Embedded pages, popups, and third-party resources** span distinct HTTP and browser defense layers. An **iframe** runs in its own origin with DOM reads typically constrained by SOP; **CDN scripts** execute directly with the embedding page's full privileges; **popups** introduce browsing-context and `opener` rules; and **webhooks** run server-to-server outside browser CORS/CSRF threat models.
 
-Trong Spring Security:
+In Spring Security:
 
-- Giữ **X-Frame-Options DENY** và CSP `frame-ancestors 'none'` cho các trang không cần nhúng, nhất là account/admin. Khi cần partner nhúng, tạo **route chuyên biệt** với CSP `frame-ancestors` exact-origin allowlist và không phát XFO xung đột ở route đó.
-- Khi RP là **parent** nhúng widget, kiểm `frame-src` của parent và `frame-ancestors`/XFO của **widget child**, rồi mới xét sandbox, Permissions Policy, SameSite/third-party cookies và message protocol.
-- Với `postMessage`, chỉ xử lý nguồn có `event.origin`/`event.source` khớp, schema/action được allowlist, không thực thi HTML/script do message cung cấp hay truyền credentials dài hạn.
-- Với popup OAuth/OIDC, dùng state/nonce/PKCE và server-side callback validation; parent chỉ nhận notification và xác minh session với backend. Noopener và COOP tăng isolation nhưng có thể phá kênh opener, vì vậy cần kiểm browser và fallback.
-- Với third-party assets, kiểm inventory vendor, CSP, SRI/version pinning, CORS/CORP/COEP/COOP đúng cơ chế; không bật `*` hoặc tắt headers toàn app để chữa một vendor.
-- Với iframe dùng session cookie, **SameSite=Lax không bảo đảm cookie đến embedded third-party context**. Không hạ authentication hoặc CSRF để iframe “chạy”; thiết kế auth/session/capability riêng và luôn kiểm object-level authorization.
-- Với payment webhook, có thể miễn Spring CSRF **chỉ đúng protocol POST endpoint**, nhưng chữ ký, chống replay và idempotency là bắt buộc.
+- Maintain **`X-Frame-Options: DENY`** and CSP `frame-ancestors 'none'` on pages not meant for framing, especially account and admin screens. When partner embedding is required, expose a **dedicated route** with an exact-origin CSP `frame-ancestors` allowlist and suppress conflicting XFO headers on that route alone.
+- When the RP acts as a **parent** embedding a widget, verify parent `frame-src` and child **widget `frame-ancestors`/XFO**, followed by sandboxing, Permissions Policy, `SameSite`/third-party cookies, and messaging protocols.
+- For `postMessage`, process messages only when `event.origin` and `event.source` match exact allowlists, validate schemas and allowlisted actions, and never execute message-supplied HTML/scripts or leak long-lived credentials.
+- For OAuth/OIDC popups, enforce `state`/`nonce`/PKCE and server-side callback validation; let the parent receive only a notification and verify session state with the backend. Because `noopener` and COOP strengthen isolation at the cost of severing opener channels, test across browsers and support fallbacks.
+- For third-party assets, maintain a vendor inventory, strict CSP, SRI/version pinning, and properly scoped CORS/CORP/COEP/COOP—never rely on `*` or disable headers site-wide to fix a single vendor.
+- For session cookies in iframes, **`SameSite=Lax` does not ensure cookies reach cross-site embedded contexts**. Never weaken authentication or CSRF to make an iframe work; adopt an explicit auth/session/capability model and always enforce object-level authorization.
+- For payment webhooks, narrow Spring CSRF exemptions to **the exact protocol POST endpoint**, backed by mandatory signature, anti-replay, and idempotency checks.
 
-Trên **Servlet/Spring MVC**, cấu hình `SecurityFilterChain`/`HttpSecurity` và kiểm thử `MockMvc`; trên **Reactive/WebFlux**, dùng `SecurityWebFilterChain`/`ServerHttpSecurity` và `WebTestClient`. Cả hai chỉ chứng minh server phát đúng headers và filters hoạt động; **browser E2E tại public origin** mới kiểm thêm clickjacking protection, sandbox, popup, SameSite và subresource enforcement.
+On **Servlet/Spring MVC**, configure `SecurityFilterChain`/`HttpSecurity` and test with `MockMvc`; on **Reactive/WebFlux**, use `SecurityWebFilterChain`/`ServerHttpSecurity` and `WebTestClient`. Both verify server-side headers and filter logic, while **browser E2E testing against public origins** confirms actual clickjacking defense, sandboxing, popups, `SameSite` cookies, and subresource enforcement.
 
-Nguyên tắc của **SPRING_SECURITY_HTTP_PROTECTION** trong chương **Tích hợp ứng dụng** là: **chỉ mở quyền nhúng, tương tác và tải resource đúng chỗ cần, với quyền nhỏ nhất có thể kiểm chứng; không thay xác thực và phân quyền bằng chính sách trình duyệt**.
+The core principle of **SPRING_SECURITY_HTTP_PROTECTION** in the **Application Integration** chapter is: **grant embedding, messaging, and resource-loading privileges strictly where needed with verifiable least privilege, and never substitute browser policies for server-side authentication and authorization.**
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Security — Servlet Security HTTP Response Headers](https://docs.spring.io/spring-security/reference/servlet/exploits/headers.html): X-Frame-Options, CSP, HSTS và response header configuration.
-- [Spring Security — Reactive Security HTTP Response Headers](https://docs.spring.io/spring-security/reference/reactive/exploits/headers.html): Reactive header writers và SecurityWebFilterChain.
-- [Spring Security — Servlet CSRF](https://docs.spring.io/spring-security/reference/servlet/exploits/csrf.html): CSRF token với browser session và unsafe requests.
-- [Spring Security — Reactive CSRF](https://docs.spring.io/spring-security/reference/reactive/exploits/csrf.html): CsrfWebFilter/WebSession.
-- [Spring Security — Servlet CORS](https://docs.spring.io/spring-security/reference/servlet/integrations/cors.html): CORS preflight, filter ordering và browser credentials.
-- [MDN — Content-Security-Policy: frame-ancestors](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Content-Security-Policy/frame-ancestors): ai được phép nhúng document.
-- [MDN — Content-Security-Policy: frame-src](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Content-Security-Policy/frame-src): nguồn iframe được phép tải.
-- [MDN — X-Frame-Options](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/X-Frame-Options): DENY, SAMEORIGIN và hạn chế ALLOW-FROM.
-- [MDN — HTML iframe element](https://developer.mozilla.org/en-US/docs/Web/HTML/Reference/Elements/iframe): sandbox, allow, loading và referrerpolicy.
-- [MDN — Window.postMessage](https://developer.mozilla.org/en-US/docs/Web/API/Window/postMessage): targetOrigin, event.origin/source và security notes.
-- [MDN — Window.open](https://developer.mozilla.org/en-US/docs/Web/API/Window/open): popup, opener và browsing context.
-- [MDN — Content Security Policy](https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/CSP): script-src, nonce/hash, reporting và directives.
-- [MDN — Subresource Integrity](https://developer.mozilla.org/en-US/docs/Web/Security/Subresource_Integrity): integrity digest và crossorigin/CORS.
-- [MDN — Cross-Origin-Opener-Policy](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Cross-Origin-Opener-Policy): COOP và opener/browsing context isolation.
-- [MDN — Cross-Origin-Embedder-Policy](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Cross-Origin-Embedder-Policy): COEP và embedded resources.
-- [MDN — Cross-Origin-Resource-Policy](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Cross-Origin-Resource-Policy): CORP và no-cors resource loads.
-- [MDN — Set-Cookie](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Set-Cookie): SameSite, Secure, Partitioned và cookie scope.
-- [MDN — Storage Access API](https://developer.mozilla.org/en-US/docs/Web/API/Storage_Access_API): giới hạn truy cập storage trong third-party contexts.
-- [MDN — Permissions Policy](https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/Permissions_Policy): kiểm quyền browser capabilities.
-- [OWASP — Clickjacking Defense Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Clickjacking_Defense_Cheat_Sheet.html): frame-ancestors, XFO và UI redressing.
-- [OWASP — HTML5 Security Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/HTML5_Security_Cheat_Sheet.html): postMessage và web platform security.
-- [OWASP — Third Party JavaScript Management Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Third_Party_Javascript_Management_Cheat_Sheet.html): supply-chain risk và vendor controls.
-- [OWASP — Cross-Site Request Forgery Prevention Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Cross-Site_Request_Forgery_Prevention_Cheat_Sheet.html): CSRF, SameSite và defense-in-depth.
-- [RFC 9110 — HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110): HTTP safe methods và response semantics.
+- [Spring Security — Servlet Security HTTP Response Headers](https://docs.spring.io/spring-security/reference/servlet/exploits/headers.html): `X-Frame-Options`, CSP, HSTS, and response header configuration.
+- [Spring Security — Reactive Security HTTP Response Headers](https://docs.spring.io/spring-security/reference/reactive/exploits/headers.html): Reactive header writers and `SecurityWebFilterChain`.
+- [Spring Security — Servlet CSRF](https://docs.spring.io/spring-security/reference/servlet/exploits/csrf.html): CSRF tokens for browser sessions and unsafe requests.
+- [Spring Security — Reactive CSRF](https://docs.spring.io/spring-security/reference/reactive/exploits/csrf.html): `CsrfWebFilter`/`WebSession`.
+- [Spring Security — Servlet CORS](https://docs.spring.io/spring-security/reference/servlet/integrations/cors.html): CORS preflight, filter ordering, and browser credentials.
+- [MDN — Content-Security-Policy: frame-ancestors](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Content-Security-Policy/frame-ancestors): who may embed a document.
+- [MDN — Content-Security-Policy: frame-src](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Content-Security-Policy/frame-src): allowed iframe sources.
+- [MDN — X-Frame-Options](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/X-Frame-Options): `DENY`, `SAMEORIGIN`, and `ALLOW-FROM` limitations.
+- [MDN — HTML iframe element](https://developer.mozilla.org/en-US/docs/Web/HTML/Reference/Elements/iframe): `sandbox`, `allow`, `loading`, and `referrerpolicy`.
+- [MDN — Window.postMessage](https://developer.mozilla.org/en-US/docs/Web/API/Window/postMessage): `targetOrigin`, `event.origin`/`source`, and security notes.
+- [MDN — Window.open](https://developer.mozilla.org/en-US/docs/Web/API/Window/open): popups, `opener`, and browsing contexts.
+- [MDN — Content Security Policy](https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/CSP): `script-src`, nonce/hash, reporting, and directives.
+- [MDN — Subresource Integrity](https://developer.mozilla.org/en-US/docs/Web/Security/Subresource_Integrity): integrity digests and `crossorigin`/CORS.
+- [MDN — Cross-Origin-Opener-Policy](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Cross-Origin-Opener-Policy): COOP and opener/browsing context isolation.
+- [MDN — Cross-Origin-Embedder-Policy](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Cross-Origin-Embedder-Policy): COEP and embedded resources.
+- [MDN — Cross-Origin-Resource-Policy](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Cross-Origin-Resource-Policy): CORP and `no-cors` resource loads.
+- [MDN — Set-Cookie](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Set-Cookie): `SameSite`, `Secure`, `Partitioned`, and cookie scope.
+- [MDN — Storage Access API](https://developer.mozilla.org/en-US/docs/Web/API/Storage_Access_API): scoped storage access in third-party contexts.
+- [MDN — Permissions Policy](https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/Permissions_Policy): controlling browser capabilities.
+- [OWASP — Clickjacking Defense Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Clickjacking_Defense_Cheat_Sheet.html): `frame-ancestors`, XFO, and UI redressing.
+- [OWASP — HTML5 Security Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/HTML5_Security_Cheat_Sheet.html): `postMessage` and web platform security.
+- [OWASP — Third Party JavaScript Management Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Third_Party_Javascript_Management_Cheat_Sheet.html): supply-chain risk and vendor controls.
+- [OWASP — Cross-Site Request Forgery Prevention Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Cross_Site_Request_Forgery_Prevention_Cheat_Sheet.html): CSRF, `SameSite`, and defense-in-depth.
+- [RFC 9110 — HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110): HTTP safe methods and response semantics.

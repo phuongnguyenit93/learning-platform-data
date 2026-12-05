@@ -1,14 +1,14 @@
-# Module base package, display name và identifier
+# Module Base Package, Display Name, and Identifier
 
-Khi Spring Modulith phát hiện một application module, nó tạo ra một đối tượng mô hình `ApplicationModule` để mô tả module đó. Đối tượng này cung cấp nhiều thông tin hữu ích, trong đó có **base package**, **display name** và **identifier**.
+When Spring Modulith discovers an application module, it creates an `ApplicationModule` model object to describe that module. This object provides several useful pieces of information, including the **base package**, **display name**, and **identifier**.
 
-Ba thông tin này trả lời ba câu hỏi khác nhau: module quản lý package nào, nên được gọi bằng tên gì khi hiển thị cho con người, và được nhận diện bằng định danh kỹ thuật nào trong mô hình kiến trúc. Hiểu rõ chúng giúp ta đọc mô hình module, tạo tài liệu kiến trúc và cấu hình các quy tắc phụ thuộc chính xác.
+These three properties answer three different questions: which package the module owns, what name it should be called when displayed to humans, and what technical identifier identifies it in the architecture model. Understanding them clearly helps you read the module model, generate architecture documentation, and configure dependency rules accurately.
 
-## 1. Module base package là gì?
+## 1. What is a Module Base Package?
 
-`base package` là package gốc đại diện cho một application module. Nó bao gồm các lớp nằm trực tiếp trong package đó và những package con thuộc phạm vi triển khai của module.
+A `base package` is the root package representing an application module. It includes the classes located directly in that package as well as any subpackages within the module's implementation scope.
 
-Ví dụ, ứng dụng có package gốc `com.example.shop` và cấu trúc sau:
+For example, suppose an application has the root package `com.example.shop` and the following structure:
 
 ```text
 com.example.shop
@@ -27,60 +27,60 @@ com.example.shop
         └── StockRepository.java
 ```
 
-Các base package của ba module lần lượt là:
+The base packages of the three modules are:
 
 - `com.example.shop.catalog`
 - `com.example.shop.orders`
 - `com.example.shop.inventory`
 
-Chú ý phân biệt **package gốc của ứng dụng** với **base package của module**. `com.example.shop` là điểm bắt đầu để Spring Modulith khám phá ứng dụng; `com.example.shop.orders` là base package của riêng module `orders`.
+Be careful to distinguish the **application root package** from a **module's base package**. `com.example.shop` is the starting point for Spring Modulith to discover the application; `com.example.shop.orders` is the base package specific to the `orders` module.
 
-Spring Modulith dùng base package để xác định những lớp và package thuộc module. Chẳng hạn, `com.example.shop.orders.internal` vẫn nằm dưới base package của `orders`, vì vậy nó thuộc phạm vi triển khai của module `orders`. Module khác nên tương tác qua API mà `orders` công khai thay vì phụ thuộc vào chi tiết bên trong package con này.
+Spring Modulith uses the base package to determine which classes and packages belong to a module. For instance, `com.example.shop.orders.internal` still resides beneath the base package of `orders`, so it falls within the implementation scope of the `orders` module. Other modules should interact through the API that `orders` exposes rather than depending on details inside this subpackage.
 
-## 2. Display name dùng để làm gì?
+## 2. What is Display Name Used For?
 
-`display name` là tên thân thiện dành cho con người. Tên package thường ngắn, phù hợp với mã nguồn và cấu hình; display name có thể diễn đạt rõ hơn trách nhiệm nghiệp vụ của module.
+A `display name` is a human-friendly name. Package names are typically short and suited for source code and configuration; a display name can express the module's business responsibility more clearly.
 
-Ta có thể khai báo display name bằng `@ApplicationModule` trong file `package-info.java` ở base package của module:
+You can declare a display name using `@ApplicationModule` in the `package-info.java` file in the module's base package:
 
 ```java
 @org.springframework.modulith.ApplicationModule(
-    displayName = "Quản lý đơn hàng"
+    displayName = "Order Management"
 )
 package com.example.shop.orders;
 ```
 
-Với khai báo này, module vẫn có base package `com.example.shop.orders`, nhưng tên hiển thị được đặt là `Quản lý đơn hàng`. Ta có thể đặt display name tương tự cho các module khác:
+With this declaration, the module still has the base package `com.example.shop.orders`, while its display name is set to `Order Management`. You can set similar display names for the other modules:
 
 | Module | Base package | Display name |
 |---|---|---|
-| `catalog` | `com.example.shop.catalog` | Danh mục sản phẩm |
-| `orders` | `com.example.shop.orders` | Quản lý đơn hàng |
-| `inventory` | `com.example.shop.inventory` | Quản lý tồn kho |
+| `catalog` | `com.example.shop.catalog` | Product Catalog |
+| `orders` | `com.example.shop.orders` | Order Management |
+| `inventory` | `com.example.shop.inventory` | Inventory Management |
 
-Display name hữu ích khi tạo sơ đồ, báo cáo hoặc tài liệu kiến trúc cho nhóm phát triển và người đọc không cần biết quy ước package. Nếu không khai báo tên hiển thị riêng, Spring Modulith sử dụng tên mặc định dựa trên tên module.
+Display names are useful when generating diagrams, reports, or architecture documentation for development teams and readers who do not need to know package conventions. If no explicit display name is declared, Spring Modulith uses a default name based on the module name.
 
-Display name là nhãn trình bày. Không nên dùng nó làm căn cứ để import package, khai báo dependency hoặc nhận diện module trong mã nguồn, vì nội dung hiển thị có thể thay đổi theo cách diễn đạt hoặc ngôn ngữ tài liệu.
+A display name is a presentation label. You should not use it as the basis for importing packages, declaring dependencies, or identifying modules in source code, because display text may change depending on phrasing or documentation language.
 
-## 3. Identifier là gì?
+## 3. What is an Identifier?
 
-`identifier` là định danh kỹ thuật mà mô hình Spring Modulith gắn với application module. Nó giúp phân biệt và tham chiếu module trong mô hình kiến trúc, ví dụ khi đọc danh sách module hoặc các quan hệ phụ thuộc giữa chúng.
+An `identifier` is the technical identifier that the Spring Modulith model associates with an application module. It helps distinguish and reference a module within the architecture model, for example when reading the list of modules or the dependency relationships between them.
 
-Trong cấu trúc đơn giản, module `orders` thường có định danh gắn với tên module được suy ra từ package. Identifier thuộc về mô hình module và được tạo theo cấu trúc nhận diện của Spring Modulith. Khi làm việc với identifier, hãy lấy giá trị từ đối tượng `ApplicationModule` thay vì tự tạo chuỗi từ display name.
+In a simple structure, the `orders` module typically has an identifier tied to the module name derived from the package. The identifier belongs to the module model and is generated according to Spring Modulith's identification structure. When working with identifiers, retrieve the value from the `ApplicationModule` object rather than constructing a string manually from the display name.
 
-Điều quan trọng là không đồng nhất ba giá trị:
+It is important not to conflate these three values:
 
-| Thuộc tính | Ý nghĩa | Ví dụ với module đơn hàng |
+| Property | Meaning | Example for the orders module |
 |---|---|---|
-| Base package | Package gốc sở hữu mã nguồn của module | `com.example.shop.orders` |
-| Display name | Tên dễ đọc dành cho tài liệu và giao diện | `Quản lý đơn hàng` |
-| Identifier | Định danh kỹ thuật trong mô hình module | Định danh của module `orders` |
+| Base package | The root package that owns the module's source code | `com.example.shop.orders` |
+| Display name | A readable name for documentation and UI | `Order Management` |
+| Identifier | The technical identifier in the module model | The identifier of the `orders` module |
 
-Nếu đổi display name từ `Quản lý đơn hàng` thành `Xử lý đơn hàng`, package và định danh module vẫn cần được giữ nhất quán với cấu trúc mã nguồn. Việc đổi nhãn hiển thị không phải là cách đổi tên hoặc di chuyển module.
+If you change the display name from `Order Management` to `Order Processing`, the module's package and identifier still need to remain consistent with the source code structure. Changing a display label is not a way to rename or move a module.
 
-## 4. Đọc thông tin từ ApplicationModule
+## 4. Reading Information from ApplicationModule
 
-Sau khi khởi tạo `ApplicationModules`, ta có thể duyệt các module được phát hiện và đọc ba thuộc tính trên:
+After initializing `ApplicationModules`, you can iterate through the discovered modules and read those three properties:
 
 ```java
 import org.springframework.modulith.core.ApplicationModule;
@@ -98,35 +98,35 @@ for (ApplicationModule module : modules) {
 }
 ```
 
-Trong ví dụ:
+In this example:
 
-- `getBasePackage()` trả về đối tượng package mà module sở hữu; `getName()` lấy tên đầy đủ của package đó.
-- `getDisplayName()` trả về tên hiển thị của module, bao gồm giá trị đã cấu hình hoặc giá trị mặc định.
-- `getIdentifier()` trả về định danh module trong mô hình Spring Modulith.
+- `getBasePackage()` returns the package object owned by the module; `getName()` retrieves the full name of that package.
+- `getDisplayName()` returns the module's display name, including the configured value or the default value.
+- `getIdentifier()` returns the module's identifier in the Spring Modulith model.
 
-Đoạn mã trên có thể dùng để quan sát mô hình trong lúc phát triển hoặc làm đầu vào cho một công cụ tạo báo cáo nội bộ. Khi viết logic phụ thuộc vào module, hãy ưu tiên các API và cơ chế cấu hình mà Spring Modulith cung cấp thay vì tự phân tích chuỗi in ra từ ví dụ.
+The snippet above can be used to inspect the model during development or serve as input to an internal report-generation tool. When writing logic that depends on modules, prefer the APIs and configuration mechanisms provided by Spring Modulith instead of parsing strings printed by an example.
 
-## 5. Những nhầm lẫn thường gặp
+## 5. Common Misconceptions
 
-| Nhầm lẫn | Vì sao không chính xác | Cách hiểu đúng |
+| Misconception | Why It Is Incorrect | Correct Understanding |
 |---|---|---|
-| Base package của module chính là package gốc của ứng dụng | Một ứng dụng có thể chứa nhiều application module | Package gốc ứng dụng là điểm bắt đầu khám phá; mỗi module có base package riêng |
-| Display name là tên package | Display name có thể chứa khoảng trắng, dấu tiếng Việt và thay đổi theo nhu cầu tài liệu | Base package là địa chỉ cấu trúc trong mã nguồn; display name là nhãn dễ đọc |
-| Identifier và display name có thể dùng thay thế cho nhau | Một giá trị phục vụ nhận diện kỹ thuật, giá trị kia phục vụ trình bày | Dùng identifier từ mô hình cho mục đích kỹ thuật và display name cho mục đích hiển thị |
-| Package con luôn là một application module độc lập | Package con có thể chỉ là phần triển khai của module cha | Xác định ranh giới module theo chiến lược khám phá và cấu hình Spring Modulith |
+| A module's base package is the application root package | A single application can contain multiple application modules | The application root package is the starting point for discovery; each module has its own base package |
+| A display name is a package name | A display name can contain spaces, diacritics, and change based on documentation needs | The base package is the structural address in source code; the display name is a human-readable label |
+| Identifier and display name can be used interchangeably | One value serves technical identification, while the other serves presentation | Use the identifier from the model for technical purposes and the display name for display purposes |
+| A subpackage is always an independent application module | A subpackage may simply be part of the parent module's implementation | Determine module boundaries according to Spring Modulith's discovery strategy and configuration |
 
-Khi một module có nhiều package con, không nên tự suy ra mỗi package con là một module riêng. Hãy xem mô hình `ApplicationModules` đã phát hiện và kiểm tra cấu trúc package thực tế.
+When a module has multiple subpackages, you should not assume each subpackage is a separate module. Inspect the discovered `ApplicationModules` model and verify the actual package structure.
 
-## 6. Kết hợp các thuộc tính khi đọc mô hình kiến trúc
+## 6. Combining Properties When Reading the Architecture Model
 
-Ba thuộc tính có thể được dùng cùng nhau để trình bày module theo cách vừa chính xác với mã nguồn vừa dễ hiểu với người đọc. Ví dụ, một dòng trong bảng kiến trúc có thể hiển thị:
+The three properties can be used together to present a module in a way that is both accurate to the source code and easy for readers to understand. For example, an entry in an architecture table might display:
 
 ```text
-Quản lý đơn hàng
+Order Management
   Base package: com.example.shop.orders
   Identifier:   orders
 ```
 
-Ở đây, display name giúp người đọc hiểu trách nhiệm nghiệp vụ; base package cho biết vị trí mã nguồn; identifier giúp tham chiếu module trong mô hình. Giá trị identifier minh họa cần được lấy từ `getIdentifier()` của mô hình thực tế, không nên giả định chuỗi hiển thị luôn có cùng dạng trong mọi cấu trúc module.
+Here, the display name helps readers understand the business responsibility; the base package shows the source code location; and the identifier lets you reference the module in the model. Illustrative identifier values should be obtained from `getIdentifier()` on the actual model rather than assuming the printed string always has the same form across every module structure.
 
-Khi thiết kế ứng dụng Spring Boot với Spring Modulith, hãy giữ base package ổn định theo ranh giới nghiệp vụ, đặt display name ngắn gọn và có ý nghĩa, đồng thời sử dụng identifier do Spring Modulith cung cấp. Cách làm này giúp mô hình module dễ đọc, dễ kiểm chứng và ít phụ thuộc vào các quy ước tên tự đặt trong từng phần của ứng dụng.
+When designing a Spring Boot application with Spring Modulith, keep base packages stable along business boundaries, choose concise and meaningful display names, and use the identifiers provided by Spring Modulith. Doing so keeps the module model readable, verifiable, and less dependent on ad-hoc naming conventions across different parts of the application.

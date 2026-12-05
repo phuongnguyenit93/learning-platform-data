@@ -1,14 +1,14 @@
-# Quản lý phiên bản bằng Spring Boot BOM hoặc Spring Data BOM
+# Managing Versions with Spring Boot BOM or Spring Data BOM
 
-Trong module **SPRING_DATA_KEY_VALUE**, ứng dụng làm việc với Spring Data KeyValue thông qua entity, keyspace, `KeyValueTemplate` và repository. Để các API này hoạt động ổn định, những thư viện Spring liên quan cần có các phiên bản tương thích. Khi dự án dùng nhiều module Spring Data, khai báo phiên bản riêng cho từng dependency dễ dẫn đến việc các module thuộc những release train khác nhau.
+In the **SPRING_DATA_KEY_VALUE** module, applications work with Spring Data KeyValue through entities, keyspaces, `KeyValueTemplate`, and repositories. For these APIs to function reliably, the related Spring libraries must have compatible versions. When a project uses multiple Spring Data modules, declaring individual versions for each dependency can easily result in modules belonging to different release trains.
 
-BOM (Bill of Materials) giải quyết vấn đề quản lý phiên bản tập trung. Thay vì gắn version vào từng dependency, dự án nhập một BOM để nhận bộ phiên bản đã được quản lý, sau đó chỉ khai báo những thư viện thực sự cần dùng. Với ứng dụng Spring Boot, lựa chọn thông thường là **Spring Boot BOM**. Với ứng dụng dùng Spring Data mà không dựa trên Spring Boot để quản lý dependency, có thể dùng **Spring Data BOM**.
+A BOM (Bill of Materials) solves centralized version management. Instead of attaching a version to every dependency, the project imports a BOM to receive a managed set of versions, and then declares only the libraries it actually needs. For Spring Boot applications, the standard choice is the **Spring Boot BOM**. For applications using Spring Data without relying on Spring Boot for dependency management, you can use the **Spring Data BOM**.
 
-## 1. BOM quản lý điều gì?
+## 1. What Does a BOM Manage?
 
-BOM là một POM Maven có phần `dependencyManagement` mô tả phiên bản của các thư viện. Khi một dự án import BOM, các dependency được BOM quản lý có thể được khai báo mà không cần chỉ định version ở từng nơi.
+A BOM is a Maven POM with a `dependencyManagement` section that describes library versions. When a project imports a BOM, dependencies managed by that BOM can be declared without specifying a version in each place.
 
-Ví dụ, thay vì khai báo phiên bản riêng cho từng module:
+For example, instead of declaring separate versions for each module:
 
 ```xml
 <dependencies>
@@ -25,50 +25,50 @@ Ví dụ, thay vì khai báo phiên bản riêng cho từng module:
 </dependencies>
 ```
 
-Ta import một BOM rồi bỏ version khỏi các dependency được BOM quản lý. Nhờ vậy, các module Spring Data có thể được giữ cùng một release train thay vì vô tình trộn các phiên bản khác nhau.
+You import a BOM and omit the version from the BOM-managed dependencies. As a result, Spring Data modules can be kept on the same release train instead of accidentally mixing different versions.
 
-Một điểm cần nhớ: BOM **quản lý phiên bản**, không tự thêm tất cả thư viện vào classpath. Dự án vẫn phải khai báo `spring-data-keyvalue` hoặc module cần sử dụng trong phần `dependencies`.
+One point to remember: a BOM **manages versions**; it does not automatically add every library to the classpath. The project still has to declare `spring-data-keyvalue` or the modules it uses in `dependencies`.
 
-## 2. Phân biệt Spring Boot BOM và Spring Data BOM
+## 2. Distinguishing Spring Boot BOM and Spring Data BOM
 
 ### Spring Boot BOM
 
-Spring Boot BOM có tọa độ Maven:
+The Spring Boot BOM has the Maven coordinates:
 
 ```text
 org.springframework.boot:spring-boot-dependencies
 ```
 
-BOM này quản lý một tập hợp rộng các dependency mà ứng dụng Spring Boot thường dùng, bao gồm Spring Framework, các module Spring Data và nhiều thư viện tích hợp khác. Bộ phiên bản được lựa chọn để hoạt động cùng release của Spring Boot.
+This BOM manages a broad set of dependencies commonly used by Spring Boot applications, including Spring Framework, Spring Data modules, and many other integration libraries. The version set is curated to work together with that Spring Boot release.
 
-Vì vậy, nếu dự án là ứng dụng Spring Boot, dùng Spring Boot BOM thường là cách đơn giản và nhất quán nhất. Dự án nhận được bộ phiên bản tương thích với Spring Boot đang chọn, thay vì phải tự ghép phiên bản Spring Framework, Spring Data và các thư viện liên quan.
+Therefore, if your project is a Spring Boot application, using the Spring Boot BOM is usually the simplest and most consistent approach. Your project receives a version set compatible with the selected Spring Boot version instead of having to manually match Spring Framework, Spring Data, and related libraries.
 
 ### Spring Data BOM
 
-Spring Data BOM có tọa độ Maven:
+The Spring Data BOM has the Maven coordinates:
 
 ```text
 org.springframework.data:spring-data-bom
 ```
 
-BOM này quản lý phiên bản của các module thuộc hệ sinh thái Spring Data theo cùng một release train, trong đó có `spring-data-keyvalue`. Nó phù hợp khi xây dựng ứng dụng hoặc thư viện Spring Data độc lập, chẳng hạn ứng dụng không dùng Spring Boot làm nền tảng quản lý dependency.
+This BOM manages versions of modules in the Spring Data ecosystem along the same release train, including `spring-data-keyvalue`. It is suitable when building standalone Spring Data applications or libraries—for example, applications that do not use Spring Boot as their dependency management foundation.
 
-Spring Data BOM tập trung vào các module Spring Data. Dự án vẫn cần quản lý Spring Framework, logging, JSON và những thư viện ngoài phạm vi BOM này bằng cơ chế tương ứng.
+The Spring Data BOM focuses on Spring Data modules. The project still needs to manage Spring Framework, logging, JSON, and libraries outside the scope of this BOM using an appropriate mechanism.
 
-| Tình huống | BOM nên chọn | Lý do |
+| Scenario | Recommended BOM | Reason |
 |---|---|---|
-| Ứng dụng Spring Boot sử dụng Spring Data KeyValue | Spring Boot BOM | Nhận bộ phiên bản đã được Spring Boot kiểm thử và quản lý cùng nhau |
-| Ứng dụng không dùng Spring Boot nhưng dùng nhiều module Spring Data | Spring Data BOM | Giữ các module Spring Data cùng release train |
-| Dự án nhiều module Maven có chung nền tảng Spring Boot | Import Spring Boot BOM ở POM cha | Các module con dùng chung một nguồn quản lý phiên bản |
-| Thư viện độc lập cần tích hợp Spring Data | Spring Data BOM, cùng cơ chế quản lý các dependency còn lại | Không buộc người dùng thư viện phải theo một release Spring Boot cụ thể |
+| Spring Boot application using Spring Data KeyValue | Spring Boot BOM | Receives a version set tested and managed together by Spring Boot |
+| Non-Spring Boot application using multiple Spring Data modules | Spring Data BOM | Keeps Spring Data modules on the same release train |
+| Multi-module Maven project sharing a Spring Boot foundation | Import Spring Boot BOM in the parent POM | Child modules share a single version management source |
+| Standalone library needing Spring Data integration | Spring Data BOM, along with management for remaining dependencies | Avoids forcing library consumers onto a specific Spring Boot release |
 
-Không nên import đồng thời hai BOM chỉ vì dự án có cả Spring Boot và Spring Data. Spring Boot BOM đã quản lý các phiên bản Spring Data phù hợp với release Boot. Nếu cố tình ghi đè phiên bản Spring Data bằng một release train khác, cần xác minh tương thích và hiểu rõ dependency nào sẽ được chọn.
+Do not import both BOMs simultaneously just because a project uses both Spring Boot and Spring Data. The Spring Boot BOM already manages Spring Data versions aligned with the Boot release. If you intentionally override Spring Data versions with a different release train, you must verify compatibility and understand which dependencies will be selected.
 
-## 3. Cấu hình với Maven
+## 3. Configuring with Maven
 
-### Dùng Spring Boot parent
+### Using the Spring Boot Parent
 
-Nếu dự án có thể kế thừa từ `spring-boot-starter-parent`, parent này đã cung cấp dependency management dựa trên Spring Boot BOM cùng nhiều cấu hình Maven mặc định của Spring Boot.
+If the project can inherit from `spring-boot-starter-parent`, this parent already provides dependency management based on the Spring Boot BOM along with many default Spring Boot Maven configurations.
 
 ```xml
 <parent>
@@ -86,11 +86,11 @@ Nếu dự án có thể kế thừa từ `spring-boot-starter-parent`, parent n
 </dependencies>
 ```
 
-Thay `3.x.y` bằng phiên bản Spring Boot cụ thể mà dự án đã chọn. Vì parent đã quản lý phiên bản dependency, khai báo `spring-data-keyvalue` không cần có phần tử `version`.
+Replace `3.x.y` with the specific Spring Boot version selected for your project. Because the parent already manages dependency versions, the `spring-data-keyvalue` declaration does not need a `version` element.
 
-### Import Spring Boot BOM khi đã có parent khác
+### Importing the Spring Boot BOM When Another Parent Is Used
 
-Một dự án doanh nghiệp có thể phải kế thừa POM cha nội bộ. Maven chỉ cho phép một parent trực tiếp, nhưng dự án vẫn có thể import Spring Boot BOM trong `dependencyManagement`:
+An enterprise project may have to inherit from an internal parent POM. Maven allows only one direct parent, but the project can still import the Spring Boot BOM in `dependencyManagement`:
 
 ```xml
 <properties>
@@ -117,11 +117,11 @@ Một dự án doanh nghiệp có thể phải kế thừa POM cha nội bộ. M
 </dependencies>
 ```
 
-Thay `3.x.y` bằng phiên bản Spring Boot cụ thể. Cách import BOM giúp dự án dùng dependency management của Spring Boot mà vẫn giữ được parent nội bộ. Tuy nhiên, nó không tự thêm các cấu hình build plugin mà `spring-boot-starter-parent` cung cấp; nếu cần, dự án phải khai báo các cấu hình đó riêng.
+Replace `3.x.y` with the specific Spring Boot version. Importing the BOM lets the project use Spring Boot's dependency management while keeping its internal parent. However, it does not automatically add the build plugin configurations provided by `spring-boot-starter-parent`; if needed, the project must declare those configurations separately.
 
-### Dùng Spring Data BOM trong dự án không dựa trên Spring Boot
+### Using the Spring Data BOM in Projects Not Based on Spring Boot
 
-Với ứng dụng Spring Data độc lập, import BOM của Spring Data:
+For standalone Spring Data applications, import the Spring Data BOM:
 
 ```xml
 <properties>
@@ -148,11 +148,11 @@ Với ứng dụng Spring Data độc lập, import BOM của Spring Data:
 </dependencies>
 ```
 
-Thay `202x.x.x` bằng phiên bản release train Spring Data có thật và phù hợp với các dependency nền tảng của dự án. Không lấy số phiên bản Spring Boot để điền vào `spring-data.release`: hai hệ thống phát hành có quy ước phiên bản riêng.
+Replace `202x.x.x` with an actual Spring Data release train version that is compatible with your project's foundational dependencies. Do not put a Spring Boot version number into `spring-data.release`: the two release systems have separate versioning conventions.
 
-### Đặt BOM ở POM cha trong dự án nhiều module
+### Placing the BOM in the Parent POM for Multi-Module Projects
 
-Nếu nhiều module Maven cùng dùng một bộ dependency, đặt phần `dependencyManagement` trong POM cha mà các module con kế thừa. POM cha có thể là parent nội bộ import Spring Boot BOM hoặc Spring Data BOM. Các module con chỉ khai báo dependency chúng thực sự sử dụng:
+If multiple Maven modules share a dependency set, place `dependencyManagement` in the parent POM inherited by the child modules. The parent POM can be an internal parent that imports either the Spring Boot BOM or the Spring Data BOM. Child modules declare only the dependencies they actually use:
 
 ```xml
 <dependencies>
@@ -163,13 +163,13 @@ Nếu nhiều module Maven cùng dùng một bộ dependency, đặt phần `dep
 </dependencies>
 ```
 
-Cách này giúp cập nhật phiên bản tại một nơi và giảm nguy cơ mỗi module chọn một release train khác nhau. Cần phân biệt `dependencyManagement` với `dependencies`: phần đầu quản lý phiên bản mặc định, còn phần sau mới thêm thư viện vào module.
+This lets you update versions in a single place and reduces the risk of each module picking a different release train. Distinguish `dependencyManagement` from `dependencies`: the former manages default versions, while the latter actually adds libraries to the module.
 
-## 4. Cấu hình với Gradle
+## 4. Configuring with Gradle
 
-Gradle có thể đọc Maven BOM bằng dependency platform. Cách này không yêu cầu phải thêm dependency management plugin.
+Gradle can consume a Maven BOM via a platform dependency. This approach does not require adding a dependency management plugin.
 
-### Dùng Spring Boot BOM
+### Using the Spring Boot BOM
 
 ```groovy
 dependencies {
@@ -179,9 +179,9 @@ dependencies {
 }
 ```
 
-`platform(...)` đưa các dependency constraints từ Spring Boot BOM vào quá trình phân giải dependency. Thay `3.x.y` bằng phiên bản Spring Boot mà dự án sử dụng.
+`platform(...)` brings dependency constraints from the Spring Boot BOM into dependency resolution. Replace `3.x.y` with the Spring Boot version your project uses.
 
-### Dùng Spring Data BOM
+### Using the Spring Data BOM
 
 ```groovy
 dependencies {
@@ -191,41 +191,41 @@ dependencies {
 }
 ```
 
-Thay `202x.x.x` bằng release train Spring Data phù hợp. Dự án vẫn phải quản lý riêng phiên bản Spring Framework và các dependency không thuộc Spring Data BOM.
+Replace `202x.x.x` with the appropriate Spring Data release train. The project must still manage the Spring Framework version and dependencies outside the Spring Data BOM separately.
 
-Gradle cũng hỗ trợ `enforcedPlatform(...)`, nhưng cơ chế này áp đặt các phiên bản trong platform mạnh hơn và có thể ảnh hưởng đến dependency resolution của các thành phần phụ thuộc. Với cấu hình thông thường, ưu tiên `platform(...)`; chỉ dùng `enforcedPlatform(...)` khi thực sự muốn áp đặt bộ phiên bản và đã hiểu tác động của nó.
+Gradle also supports `enforcedPlatform(...)`, but this mechanism enforces platform versions more aggressively and can affect dependency resolution for transitive components. For typical setups, prefer `platform(...)`; only use `enforcedPlatform(...)` when you genuinely want to force a version set and understand its impact.
 
-Nếu dự án đang dùng Spring Boot Gradle plugin kết hợp plugin `io.spring.dependency-management`, có thể import Spring Boot BOM trong khối `dependencyManagement` thay cho native platform. Hãy chọn một cách quản lý nhất quán trong dự án và tránh khai báo phiên bản lặp lại ở nhiều nơi.
+If the project uses the Spring Boot Gradle plugin together with the `io.spring.dependency-management` plugin, you can import the Spring Boot BOM inside a `dependencyManagement` block instead of using a native platform. Choose one consistent management mechanism across the project and avoid repeating version declarations in multiple places.
 
-## 5. Chọn phiên bản tương thích
+## 5. Choosing Compatible Versions
 
-Chọn BOM là bước đầu; phiên bản cụ thể phải phù hợp với nền tảng của ứng dụng. Khi chọn, hãy kiểm tra:
+Selecting a BOM is the first step; the specific version must fit the application's platform. When choosing, check:
 
-1. **Phiên bản Java:** Spring Boot và Spring Data release train có yêu cầu Java tối thiểu riêng. Phiên bản JDK của dự án phải đáp ứng yêu cầu của toàn bộ stack.
-2. **Spring Boot đang dùng:** Nếu dự án chạy Spring Boot, ưu tiên phiên bản Spring Data được Spring Boot BOM quản lý. Không tự nâng riêng `spring-data-keyvalue` chỉ vì có phiên bản mới hơn.
-3. **Các module Spring Data:** Nếu dùng thêm Spring Data Commons hoặc module khác, giữ chúng cùng release train thông qua BOM phù hợp.
-4. **Spring Framework và thư viện nền:** Khi không dùng Spring Boot BOM, phải kiểm tra tương thích của Spring Framework và các thư viện liên quan với Spring Data release train đã chọn.
-5. **Tài liệu phát hành:** Đối chiếu ma trận tương thích, yêu cầu nâng cấp và ghi chú phát hành chính thức trước khi thay đổi phiên bản.
+1. **Java version:** Spring Boot and Spring Data release trains have their own minimum Java requirements. Your project's JDK version must satisfy the requirements of the entire stack.
+2. **Active Spring Boot version:** If the project runs on Spring Boot, prefer the Spring Data version managed by the Spring Boot BOM. Do not upgrade `spring-data-keyvalue` on its own just because a newer version exists.
+3. **Spring Data modules:** If you also use Spring Data Commons or other modules, keep them on the same release train through the appropriate BOM.
+4. **Spring Framework and core libraries:** When not using the Spring Boot BOM, verify compatibility between Spring Framework, related libraries, and the selected Spring Data release train.
+5. **Release documentation:** Consult the official compatibility matrix, upgrade requirements, and release notes before changing versions.
 
-Ví dụ, một dự án Spring Boot đang dùng BOM của Boot không nên thêm version thủ công cho `spring-data-keyvalue` để lấy một bản thuộc release train khác. Việc ghi đè có thể làm module KeyValue và Spring Data Commons lệch nhau, hoặc làm stack Spring Data không còn khớp với phiên bản Spring Framework mà Boot quản lý.
+For example, a Spring Boot project using Boot's BOM should not add a manual version to `spring-data-keyvalue` to pull a release from a different train. Overriding it can cause the KeyValue module and Spring Data Commons to diverge, or cause the Spring Data stack to stop matching the Spring Framework version managed by Boot.
 
-## 6. Kiểm tra dependency sau khi cấu hình
+## 6. Verifying Dependencies After Configuration
 
-Sau khi thêm BOM, cần xác nhận build thực sự chọn đúng phiên bản. Đừng chỉ nhìn vào file cấu hình vì dependency có thể được khai báo gián tiếp bởi module khác.
+After adding a BOM, confirm that the build actually selects the intended versions. Do not rely solely on reading the configuration file, because dependencies may also be declared transitively by other modules.
 
-Với Maven, xem dependency tree của các module Spring Data:
+With Maven, inspect the dependency tree for Spring Data modules:
 
 ```bash
 mvn dependency:tree -Dincludes=org.springframework.data
 ```
 
-Để kiểm tra POM hiệu lực sau khi kế thừa parent và import BOM:
+To inspect the effective POM after parent inheritance and BOM imports:
 
 ```bash
 mvn help:effective-pom
 ```
 
-Với Gradle, xem dependency đã được phân giải:
+With Gradle, inspect the resolved dependency:
 
 ```bash
 ./gradlew dependencyInsight \
@@ -233,38 +233,38 @@ Với Gradle, xem dependency đã được phân giải:
   --configuration runtimeClasspath
 ```
 
-Hoặc liệt kê toàn bộ runtime dependency:
+Or list all runtime dependencies:
 
 ```bash
 ./gradlew dependencies --configuration runtimeClasspath
 ```
 
-Kết quả cần được kiểm tra để chắc chắn `spring-data-keyvalue` và các module Spring Data liên quan dùng phiên bản thuộc cùng release train đã chọn. Nếu một dependency có phiên bản khác dự kiến, hãy xem đường dẫn phụ thuộc và quy tắc conflict resolution để tìm nguồn đưa phiên bản đó vào.
+Check the output to be sure `spring-data-keyvalue` and related Spring Data modules use versions from the chosen release train. If a dependency resolves to an unexpected version, inspect the dependency path and conflict resolution rules to find what brought that version in.
 
-## 7. Những lỗi quản lý phiên bản thường gặp
+## 7. Common Version Management Mistakes
 
-| Lỗi | Hệ quả có thể gặp | Cách xử lý |
+| Mistake | Possible Consequence | How to Fix |
 |---|---|---|
-| Khai báo version thủ công cho từng module Spring Data | Các module lệch release train | Dùng một BOM quản lý chung |
-| Dùng Spring Data BOM không tương thích với Spring Boot hiện tại | Stack Spring Data và Spring Framework có thể không tương thích | Ưu tiên Spring Boot BOM trong ứng dụng Boot |
-| Nghĩ rằng import BOM tự thêm dependency | Thiếu class khi biên dịch hoặc chạy | Khai báo dependency cần dùng trong `dependencies` |
-| Dùng version Spring Boot làm version Spring Data BOM | Không tìm thấy BOM hoặc chọn sai release | Chọn version theo quy ước release train Spring Data |
-| Import nhiều BOM cùng quản lý một artifact mà không xem thứ tự ưu tiên | Phiên bản cuối cùng khác kỳ vọng | Dùng một nguồn quản lý chính và kiểm tra effective POM/dependency insight |
-| Chỉ kiểm tra compile classpath | Lỗi có thể chỉ xuất hiện khi chạy | Kiểm tra cả runtime dependency và chạy test phù hợp |
+| Manually declaring versions for individual Spring Data modules | Modules drift across release trains | Use a single shared BOM for management |
+| Using a Spring Data BOM incompatible with the current Spring Boot version | Spring Data and Spring Framework stacks may be incompatible | Prefer the Spring Boot BOM in Boot applications |
+| Assuming importing a BOM automatically adds dependencies | Missing classes at compile or runtime | Declare required dependencies in `dependencies` |
+| Using a Spring Boot version as the Spring Data BOM version | BOM not found or wrong release selected | Choose a version following Spring Data release train conventions |
+| Importing multiple BOMs managing the same artifact without checking precedence | Final resolved version differs from expectations | Use one primary management source and check effective POM / dependency insight |
+| Checking only the compile classpath | Errors may only appear at runtime | Check runtime dependencies as well and run appropriate tests |
 
-Các lỗi lệch phiên bản có thể biểu hiện thành lỗi phân giải dependency, `NoSuchMethodError`, `NoClassDefFoundError` hoặc hành vi không tương thích khi chạy. Khi gặp lỗi, hãy xem dependency tree trước khi thêm một version override tùy ý.
+Version mismatch issues can manifest as dependency resolution failures, `NoSuchMethodError`, `NoClassDefFoundError`, or incompatible runtime behavior. When encountering errors, inspect the dependency tree before adding arbitrary version overrides.
 
-## 8. Quy trình đề xuất cho dự án Spring Data KeyValue
+## 8. Recommended Workflow for a Spring Data KeyValue Project
 
-Khi khởi tạo dự án, thực hiện theo trình tự sau:
+When initializing a project, follow this sequence:
 
-1. Xác định dự án có dùng Spring Boot hay chỉ dùng Spring Data độc lập.
-2. Chọn Spring Boot BOM cho ứng dụng Boot; chọn Spring Data BOM khi cần quản lý các module Spring Data mà không dùng Boot BOM.
-3. Chốt phiên bản BOM theo yêu cầu Java và ma trận tương thích của nền tảng.
-4. Khai báo `org.springframework.data:spring-data-keyvalue` mà không ghi version nếu BOM đang quản lý artifact đó.
-5. Nếu dự án có nhiều module, đặt dependency management ở POM cha hoặc cấu hình platform chung để các module kế thừa.
-6. Kiểm tra dependency tree hoặc dependency insight để xác nhận phiên bản được phân giải.
+1. Determine whether the project uses Spring Boot or standalone Spring Data.
+2. Choose the Spring Boot BOM for Boot applications; choose the Spring Data BOM when managing Spring Data modules without Boot's BOM.
+3. Lock the BOM version according to Java requirements and the platform's compatibility matrix.
+4. Declare `org.springframework.data:spring-data-keyvalue` without a version if the BOM manages that artifact.
+5. For multi-module projects, place dependency management in the parent POM or shared platform configuration so modules inherit it.
+6. Inspect the dependency tree or dependency insight to confirm the resolved versions.
 
-Ví dụ, một ứng dụng Spring Boot thực hành `KeyValueTemplate` và repository có thể dùng Spring Boot BOM để quản lý toàn bộ stack, sau đó khai báo `spring-data-keyvalue` như một dependency bình thường. Một thư viện dùng Spring Data KeyValue độc lập có thể import Spring Data BOM để đồng bộ các module Spring Data, đồng thời tự quản lý phiên bản Spring Framework và những thư viện khác.
+For example, a Spring Boot application practicing `KeyValueTemplate` and repositories can use the Spring Boot BOM to manage the entire stack, and then declare `spring-data-keyvalue` as a regular dependency. A standalone library using Spring Data KeyValue can import the Spring Data BOM to keep Spring Data modules aligned while managing Spring Framework and other libraries itself.
 
-Quản lý phiên bản tập trung giúp dự án nâng cấp có kiểm soát và giảm lỗi do các module không tương thích. BOM cung cấp bộ phiên bản mặc định; dependency tree và các kiểm tra build xác nhận bộ phiên bản đó thực sự được dùng trong ứng dụng.
+Centralized version management allows controlled upgrades and reduces errors caused by incompatible modules. The BOM provides the default version set; the dependency tree and build checks confirm that version set is actually used by the application.

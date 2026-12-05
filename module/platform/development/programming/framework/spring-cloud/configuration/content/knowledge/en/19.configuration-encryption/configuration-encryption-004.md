@@ -1,85 +1,85 @@
-# Mã hóa đối xứng bằng `encrypt.key`
+# Symmetric Encryption with `encrypt.key`
 
-Spring Cloud Config cho phép lưu giá trị cấu hình nhạy cảm dưới dạng ciphertext trong repository hoặc backend từ xa. Với mã hóa đối xứng, Config Server dùng cùng một bí mật để mã hóa và giải mã. Thuộc tính `encrypt.key` cung cấp bí mật đó; biến môi trường `ENCRYPT_KEY` là cách thuận tiện để cấp khóa khi triển khai mà không ghi nó vào file cấu hình.
+Spring Cloud Config allows storing sensitive configuration values as ciphertext in a repository or remote backend. With symmetric encryption, the Config Server uses the same secret to encrypt and decrypt. The `encrypt.key` property supplies that secret; the `ENCRYPT_KEY` environment variable is a convenient way to provide the key at deployment time without writing it into configuration files.
 
-Khi repository chứa một property bắt đầu bằng `{cipher}`, Config Server mặc định giải mã giá trị trước khi trả property source cho Config Client. Nhờ vậy, Git chỉ lưu ciphertext, còn ứng dụng nhận giá trị rõ qua kết nối HTTP được bảo vệ. Cơ chế này bảo vệ dữ liệu khi lưu trữ trong repository; nó không thay thế TLS, xác thực, phân quyền hoặc một hệ thống quản lý secret chuyên dụng.
+When a repository contains a property starting with `{cipher}`, the Config Server decrypts the value by default before returning the property source to the Config Client. Thus, Git stores only ciphertext while the application receives plaintext over a protected HTTP connection. This mechanism protects data at rest in the repository; it does not replace TLS, authentication, authorization, or a dedicated secret management system.
 
-## Mục tiêu học tập
+## Learning objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích cách mã hóa đối xứng dùng chung một khóa trong Spring Cloud Config.
-- Cấu hình `encrypt.key` hoặc cấp khóa qua `ENCRYPT_KEY`.
-- Mã hóa và giải mã giá trị bằng endpoint `/encrypt` và `/decrypt`.
-- Đặt tiền tố `{cipher}` đúng cách trong YAML và properties.
-- Hiểu Config Server giải mã property source trước khi gửi cho client.
-- Nhận biết phản hồi khi giải mã thất bại và kiểm tra giá trị fallback.
-- Bảo vệ khóa, endpoint mã hóa/giải mã và quy trình luân chuyển khóa.
+- Explain how symmetric encryption shares a single key in Spring Cloud Config.
+- Configure `encrypt.key` or supply the key via `ENCRYPT_KEY`.
+- Encrypt and decrypt values using the `/encrypt` and `/decrypt` endpoints.
+- Place the `{cipher}` prefix properly in YAML and properties files.
+- Understand how Config Server decrypts property sources before sending them to clients.
+- Recognize responses when decryption fails and inspect fallback values.
+- Protect keys, encrypt/decrypt endpoints, and key rotation workflows.
 
-## Mã hóa đối xứng hoạt động như thế nào?
+## How does symmetric encryption work?
 
-Mã hóa đối xứng sử dụng cùng một bí mật cho cả hai chiều:
+Symmetric encryption uses the same secret for both directions:
 
-- Khi mã hóa, hệ thống dùng khóa bí mật và plaintext để tạo ciphertext.
-- Khi giải mã, hệ thống dùng chính khóa đó và ciphertext để khôi phục plaintext.
+- When encrypting, the system uses the secret key and plaintext to produce ciphertext.
+- When decrypting, the system uses that exact same key and ciphertext to recover plaintext.
 
-Trong Spring Cloud Config, Config Server giữ `encrypt.key`. Người có khóa có thể giải mã dữ liệu đã mã hóa bằng khóa đó, vì vậy khóa cần được bảo vệ như một credential có quyền đọc tất cả giá trị ciphertext được mã hóa bằng nó.
+In Spring Cloud Config, the Config Server holds `encrypt.key`. Anyone who holds the key can decrypt data encrypted with that key, so the key must be protected like a credential with read access to all ciphertext encrypted with it.
 
 ```mermaid
 flowchart TD
-    P[Plaintext: giá trị cấu hình nhạy cảm] --> E[Config Server /encrypt]
-    K[encrypt.key: khóa bí mật] --> E
+    P[Plaintext: sensitive configuration value] --> E[Config Server /encrypt]
+    K[encrypt.key: secret key] --> E
     E --> C[Ciphertext]
-    C --> R[Git hoặc repository cấu hình]
-    R --> S[Config Server đọc property {cipher}...]
-    K --> D[Config Server giải mã]
+    C --> R[Git or configuration repository]
+    R --> S[Config Server reads {cipher}... property]
+    K --> D[Config Server decrypts]
     S --> D
-    D --> H[Plaintext trong phản hồi Config Server]
-    H --> L[Config Client qua HTTPS]
+    D --> H[Plaintext in Config Server response]
+    H --> L[Config Client over HTTPS]
 ```
 
-Khóa không được lưu cùng ciphertext trong Git. Nếu người đọc repository đồng thời lấy được `encrypt.key`, lớp bảo vệ dữ liệu khi lưu trữ không còn ý nghĩa. Cũng không dùng `encrypt.key` làm mật khẩu database, token dịch vụ hoặc khóa TLS; mỗi mục đích cần credential riêng.
+The key must not be stored alongside ciphertext in Git. If a repository reader can also obtain `encrypt.key`, encryption at rest loses its purpose. Also do not use `encrypt.key` as a database password, service token, or TLS key; each purpose requires its own credential.
 
-## Cấu hình `encrypt.key`
+## Configuring `encrypt.key`
 
-Trên Config Server, `encrypt.key` là một chuỗi bí mật. Có thể khai báo qua placeholder:
+On the Config Server, `encrypt.key` is a secret string. It can be declared via a placeholder:
 
 ```yaml
 encrypt:
   key: ${ENCRYPT_KEY}
 ```
 
-Khi triển khai, nền tảng cấp `ENCRYPT_KEY` từ secret manager, Kubernetes Secret được bảo vệ, workload secret injection hoặc cơ chế tương đương. Không thay placeholder bằng giá trị khóa thật rồi commit file vào Git.
+At deployment time, the platform supplies `ENCRYPT_KEY` from a secret manager, a protected Kubernetes Secret, workload secret injection, or an equivalent mechanism. Do not replace the placeholder with the real key value and commit the file to Git.
 
-Spring Boot cũng ánh xạ trực tiếp biến môi trường `ENCRYPT_KEY` thành thuộc tính `encrypt.key`; do đó có thể chỉ cấp biến môi trường mà không cần khai báo thuộc tính trong YAML. Ví dụ tên biến:
+Spring Boot also maps the `ENCRYPT_KEY` environment variable directly to the `encrypt.key` property; therefore, you can simply supply the environment variable without declaring the property in YAML. Example variable name:
 
 ```text
-ENCRYPT_KEY=<secret được cấp tại runtime>
+ENCRYPT_KEY=<secret provided at runtime>
 ```
 
-Hãy dùng một giá trị ngẫu nhiên có entropy cao được tạo và lưu bởi hệ thống quản lý bí mật. Không dùng câu dễ đoán, mật khẩu dùng lại, tên công ty hoặc chuỗi có trong repository. Ví dụ dưới đây chỉ là lệnh tạo giá trị ngẫu nhiên để tham khảo, không phải khóa để đưa vào tài liệu hoặc commit:
+Use a high-entropy random value generated and stored by a secret management system. Do not use predictable phrases, reused passwords, company names, or strings present in the repository. The command below is an example for generating a random value for reference only, not a key to put into documentation or commits:
 
 ```bash
 openssl rand -base64 32
 ```
 
-Giới hạn quyền đọc secret ở tài khoản chạy Config Server và nhóm vận hành có trách nhiệm. Bảo vệ cả pipeline, deployment manifest, log và nơi lưu backup; việc dùng biến môi trường chỉ tránh hard-code trong file, không tự động làm cho mọi nơi trong runtime đều an toàn.
+Restrict secret read access to the account running Config Server and responsible operations staff. Protect pipelines, deployment manifests, logs, and backup locations as well; using environment variables only avoids hardcoding in files and does not automatically secure everywhere at runtime.
 
-### Trường hợp dùng bootstrap legacy
+### Legacy bootstrap case
 
-Nếu Config Server bật bootstrap context bằng `spring-cloud-starter-bootstrap` hoặc `spring.cloud.bootstrap.enabled=true`, tài liệu Spring Cloud Config yêu cầu đặt `encrypt.key` trong `bootstrap.properties` để khóa có sẵn ở giai đoạn bootstrap. Nếu server dùng Config Data API hiện đại, cấp thuộc tính theo cơ chế cấu hình khởi động tương ứng của phiên bản đang chạy.
+If the Config Server enables the bootstrap context via `spring-cloud-starter-bootstrap` or `spring.cloud.bootstrap.enabled=true`, Spring Cloud Config documentation requires placing `encrypt.key` in `bootstrap.properties` so the key is available during the bootstrap phase. If the server uses the modern Config Data API, supply the property using the corresponding startup configuration mechanism of the running version.
 
-Điểm này áp dụng cho chính ứng dụng Config Server. Không nhầm file bootstrap của Config Client với nơi lưu khóa mã hóa phía server.
+This applies to the Config Server application itself. Do not confuse the Config Client's bootstrap file with the place to store the server-side encryption key.
 
-## Mã hóa một giá trị bằng `/encrypt`
+## Encrypting a value with `/encrypt`
 
-Config Server cung cấp endpoint:
+Config Server exposes the endpoint:
 
 ```text
 POST /encrypt
 ```
 
-Endpoint nhận plaintext trong request body và trả ciphertext. Ví dụ với một giá trị giả lập không nhạy cảm:
+The endpoint accepts plaintext in the request body and returns ciphertext. Example with a non-sensitive dummy value:
 
 ```bash
 curl --fail --silent --show-error \
@@ -88,21 +88,21 @@ curl --fail --silent --show-error \
   http://localhost:8888/encrypt
 ```
 
-Phản hồi là ciphertext, thường được biểu diễn bằng chuỗi ký tự Base64. Endpoint không tự sửa repository, không tự thêm `{cipher}` vào file và không commit kết quả. Người phát hành cấu hình cần lấy ciphertext rồi đặt nó vào đúng property trong file cấu hình.
+The response is ciphertext, usually represented as a Base64 character string. The endpoint does not edit the repository, does not automatically prepend `{cipher}` in files, and does not commit the result. The configuration publisher must take the ciphertext and place it in the target property inside the configuration file.
 
-Nếu plaintext chứa dấu `+`, `&`, ký tự Unicode hoặc ký tự có ý nghĩa đặc biệt trong form encoding, hãy bảo đảm request body được gửi như `text/plain` hoặc dùng `--data-urlencode` theo hướng dẫn curl. Không để curl trộn thống kê tiến trình vào ciphertext; dùng `--silent` và `--show-error` để output chỉ chứa dữ liệu cần xử lý.
+If the plaintext contains `+`, `&`, Unicode characters, or characters with special meaning in form encoding, ensure the request body is sent as `text/plain` or use `--data-urlencode` per curl guidelines. Do not let curl mix progress statistics into the ciphertext; use `--silent` and `--show-error` so the output contains only the data to process.
 
-Không đưa secret production trực tiếp vào command line hoặc shell history trên máy dùng chung. Ví dụ trên dùng giá trị giả. Trong quy trình thật, hãy dùng công cụ nội bộ có kiểm soát quyền, truyền dữ liệu qua kênh được bảo vệ và hạn chế nơi ciphertext/plaintext xuất hiện.
+Do not pass production secrets directly on the command line or into shell history on shared machines. The example above uses a dummy value. In real workflows, use access-controlled internal tooling, transmit data over protected channels, and limit where ciphertext/plaintext appears.
 
-## Giải mã bằng `/decrypt`
+## Decrypting with `/decrypt`
 
-Endpoint tương ứng:
+The corresponding endpoint:
 
 ```text
 POST /decrypt
 ```
 
-Ví dụ với ciphertext giả lập:
+Example with dummy ciphertext:
 
 ```bash
 curl --fail --silent --show-error \
@@ -111,17 +111,17 @@ curl --fail --silent --show-error \
   http://localhost:8888/decrypt
 ```
 
-Nếu ciphertext được tạo bằng khóa hiện tại và đúng định dạng, Config Server trả plaintext. Nếu khóa không khớp, ciphertext bị hỏng hoặc thuật toán/định dạng không tương thích, thao tác giải mã thất bại.
+If the ciphertext was created with the current key and is properly formatted, Config Server returns the plaintext. If the key does not match, the ciphertext is corrupted, or the algorithm/format is incompatible, decryption fails.
 
-`/decrypt` nhạy cảm hơn `/encrypt`: người gọi có thể gửi ciphertext và nhận lại dữ liệu rõ. Chỉ cho phép nhóm phát hành hoặc vận hành được ủy quyền sử dụng endpoint này. Trong nhiều môi trường production, có thể không cần mở endpoint `/decrypt` cho người dùng; hãy giới hạn bằng Spring Security, gateway và network policy.
+`/decrypt` is more sensitive than `/encrypt`: callers can submit ciphertext and get back plaintext. Only authorized release or operations teams should be permitted to use this endpoint. In many production environments, `/decrypt` may not need to be exposed to users at all; restrict it using Spring Security, gateways, and network policies.
 
-## Đưa ciphertext vào repository bằng `{cipher}`
+## Storing ciphertext in the repository with `{cipher}`
 
-Sau khi mã hóa, thêm tiền tố `{cipher}` vào trước ciphertext. Config Server nhận biết tiền tố này để giải mã property khi đọc nguồn cấu hình.
+After encrypting, prepend the `{cipher}` prefix before the ciphertext. Config Server recognizes this prefix to decrypt the property when reading configuration sources.
 
-### Trong YAML
+### In YAML
 
-Giá trị cần đặt trong dấu nháy vì `{...}` có ý nghĩa cú pháp trong YAML:
+The value must be placed in quotes because `{...}` has syntactic meaning in YAML:
 
 ```yaml
 spring:
@@ -130,40 +130,40 @@ spring:
     password: '{cipher}AQB...ciphertext...'
 ```
 
-### Trong `.properties`
+### In `.properties`
 
-Không đặt giá trị mã hóa trong dấu nháy. Tài liệu Spring Cloud Config lưu ý dấu nháy có thể khiến property không được nhận diện để giải mã:
+Do not wrap the encrypted value in quotes. Spring Cloud Config documentation notes that quotes may prevent the property from being recognized for decryption:
 
 ```properties
 spring.datasource.username=app_user
 spring.datasource.password={cipher}AQB...ciphertext...
 ```
 
-Ciphertext trong ví dụ chỉ là phần giữ chỗ. Khi phát hành, phải thay bằng toàn bộ kết quả trả về từ `/encrypt`; không tự cắt chuỗi, thêm khoảng trắng hoặc xuống dòng vào giữa ciphertext.
+The ciphertext in these examples is only a placeholder. For real releases, replace it with the entire output returned by `/encrypt`; do not truncate the string, add spaces, or insert line breaks inside the ciphertext.
 
-Sau đó commit file đã chứa ciphertext vào repository theo quy trình review bình thường. Người đọc repository nhìn thấy ciphertext thay vì plaintext, nhưng vẫn cần bảo vệ repository vì nó có thể chứa metadata, endpoint nội bộ và các cấu hình không mã hóa khác.
+Then commit the file containing the ciphertext to the repository through the normal review process. Repository readers see ciphertext instead of plaintext, though the repository still needs access protection because it may contain metadata, internal endpoints, and other unencrypted settings.
 
-## Config Server giải mã trước khi trả cho Config Client
+## Config Server decrypts before returning to Config Client
 
-Theo mặc định, khi remote property source chứa giá trị bắt đầu bằng `{cipher}`, Config Server giải mã trước khi gửi phản hồi HTTP. Client nhận giá trị rõ trong `Environment` và có thể bind nó vào `@ConfigurationProperties` hoặc dùng trong auto-configuration.
+By default, when a remote property source contains a value starting with `{cipher}`, Config Server decrypts it before sending the HTTP response. The client receives the plaintext value in `Environment` and can bind it into `@ConfigurationProperties` or use it in auto-configuration.
 
-Luồng mặc định:
+Default flow:
 
-1. Nhóm phát hành mã hóa secret bằng `/encrypt`.
-2. Ciphertext có tiền tố `{cipher}` được commit vào Git.
-3. Config Server đọc file theo application, profile và label.
-4. Config Server giải mã property bằng `encrypt.key`.
-5. Config Server gửi property source đã giải mã cho Config Client qua kết nối HTTP/TLS.
-6. Ứng dụng dùng plaintext trong runtime; không cần biết `encrypt.key`.
+1. The release team encrypts the secret using `/encrypt`.
+2. Ciphertext prefixed with `{cipher}` is committed to Git.
+3. Config Server reads files by application, profile, and label.
+4. Config Server decrypts properties using `encrypt.key`.
+5. Config Server sends the decrypted property sources to the Config Client over an HTTP/TLS connection.
+6. The application uses the plaintext at runtime without needing to know `encrypt.key`.
 
-Điều này tập trung quyền giải mã ở Config Server và tránh phân phối cùng một khóa đối xứng đến tất cả client. Tuy nhiên, plaintext vẫn tồn tại trong bộ nhớ client và được truyền từ server đến client; vì vậy phải bật TLS, xác thực client, phân quyền theo application/profile và tránh ghi giá trị vào log.
+This centralizes decryption privileges at the Config Server and avoids distributing the same symmetric key to all clients. However, plaintext still exists in client memory and is transmitted from server to client; therefore, you must enable TLS, authenticate clients, authorize per application/profile, and avoid logging the value.
 
-### Trường hợp client tự giải mã
+### Client-side decryption case
 
-Spring Cloud Config có thể được cấu hình để server giữ ciphertext khi trả property source, để client giải mã cục bộ. Khi dùng mô hình này, cần đặt:
+Spring Cloud Config can be configured so that the server keeps ciphertext when returning property sources, leaving the client to decrypt locally. When using this model, set:
 
 ```yaml
-# bootstrap.yml của Config Server khi dùng bootstrap context
+# Config Server's bootstrap.yml when using bootstrap context
 spring:
   cloud:
     config:
@@ -172,15 +172,15 @@ spring:
           enabled: false
 ```
 
-Theo tài liệu Spring Cloud Config hiện hành, đặt thuộc tính này trong `bootstrap.yml` hoặc `bootstrap.properties` của Config Server. Kiểm tra hướng dẫn của release train đang dùng nếu ứng dụng đã chuyển hoàn toàn sang Config Data.
+Per current Spring Cloud Config documentation, place this property in the Config Server's `bootstrap.yml` or `bootstrap.properties`. Check the guidance for your release train if the application has migrated fully to Config Data.
 
-Thuộc tính này tắt giải mã các property gửi đi; nó không có nghĩa là mã hóa đầu vào hoặc endpoint `/encrypt` và `/decrypt` tự động bị tắt. Client phải có khả năng truy cập khóa để giải mã. Với mã hóa đối xứng, điều đó đồng nghĩa phải phân phối cùng secret đến các client, làm tăng số nơi có quyền giải mã. Chỉ chọn mô hình này khi có yêu cầu kiến trúc rõ ràng và có kế hoạch bảo vệ khóa trên từng workload.
+This property disables decryption of outgoing properties; it does not mean incoming encryption or the `/encrypt` and `/decrypt` endpoints are automatically disabled. Clients must have access to the key to decrypt. With symmetric encryption, that means distributing the same secret to clients, increasing the number of places with decryption capability. Only choose this model when there is a clear architectural requirement and a plan to protect keys on each workload.
 
-## Xử lý lỗi giải mã
+## Handling decryption errors
 
-Nếu Config Server không giải mã được property, nó loại property gốc khỏi property source và thêm một property có tên được đặt tiền tố `invalid`. Giá trị thường là `<n/a>`. Cách xử lý này nhằm tránh việc ciphertext vô tình được dùng như password hoặc credential trong ứng dụng.
+If Config Server cannot decrypt a property, it removes the original property from the property source and adds a property whose name is prefixed with `invalid`. Its value is typically `<n/a>`. This prevents ciphertext from accidentally being used as a password or credential in the application.
 
-Ví dụ phản hồi rút gọn:
+Abbreviated response example:
 
 ```json
 {
@@ -201,9 +201,9 @@ Ví dụ phản hồi rút gọn:
 }
 ```
 
-Nếu client có một property cùng tên ở nguồn có độ ưu tiên thấp hơn, ứng dụng có thể nhận giá trị đó thay vì ciphertext bị lỗi. Vì vậy, một ứng dụng vẫn khởi động được không chứng minh secret đã được giải mã đúng. Cần kiểm tra property source và giá trị hiệu lực trong môi trường thử nghiệm.
+If the client has a property with the same name in a lower-precedence source, the application may pick up that value instead of the failing ciphertext. Thus, an application successfully starting up does not prove the secret was decrypted properly. Inspect property sources and effective values in a staging environment.
 
-Có thể tắt hành vi thêm tiền tố `invalid` bằng:
+You can disable the `invalid` prefix behavior with:
 
 ```yaml
 spring:
@@ -214,92 +214,92 @@ spring:
           prefix-invalid-properties: false
 ```
 
-Khi tắt, Config Server có thể gửi ciphertext dưới tên property gốc. Điều này dễ khiến ứng dụng dùng chuỗi mã hóa như password thật; vì vậy chỉ thay đổi hành vi mặc định khi đã hiểu rõ tác động và có cơ chế phát hiện lỗi phù hợp.
+When disabled, Config Server may send the ciphertext under the original property name. This can easily cause the application to use the encrypted string as a real password; therefore, only change the default behavior when you fully understand the impact and have appropriate error detection in place.
 
-### Các nguyên nhân giải mã thất bại
+### Causes of decryption failures
 
-| Hiện tượng | Nguyên nhân có thể gặp | Cách kiểm tra |
+| Symptom | Possible cause | How to check |
 |---|---|---|
-| Property xuất hiện dưới tên `invalid.*` | Khóa server không khớp ciphertext hoặc ciphertext hỏng | Kiểm tra `ENCRYPT_KEY`, giá trị ciphertext và log server |
-| `/decrypt` trả lỗi | Gửi nhầm plaintext, sai body encoding hoặc khóa không đúng | Kiểm tra Content-Type, ký tự đặc biệt và key đang nạp |
-| Client nhận chuỗi mã hóa thay vì secret | Prefix sai, file properties đặt dấu nháy hoặc server không giải mã | Kiểm tra `{cipher}`, cú pháp file và `server.encrypt.enabled` |
-| Server khởi động nhưng không có chức năng giải mã | Khóa chưa được cấp đúng thời điểm hoặc cấu hình bootstrap không đúng | Kiểm tra property `encrypt.key` trong context khởi động của Config Server |
-| Một instance giải mã được, instance khác không | Các Config Server replica đang dùng khóa khác nhau | Đồng bộ secret version và restart/rollout tất cả replica theo kế hoạch |
+| Property appears under `invalid.*` | Server key does not match ciphertext or ciphertext is corrupted | Check `ENCRYPT_KEY`, ciphertext value, and server logs |
+| `/decrypt` returns an error | Sent plaintext by mistake, wrong body encoding, or wrong key | Check Content-Type, special characters, and loaded key |
+| Client receives encrypted string instead of secret | Wrong prefix, quotes in `.properties` file, or server not decrypting | Check `{cipher}`, file syntax, and `server.encrypt.enabled` |
+| Server starts but has no decryption capability | Key was not supplied at the right phase or bootstrap config is wrong | Check `encrypt.key` property in Config Server's startup context |
+| One instance decrypts while another fails | Config Server replicas are using different keys | Synchronize secret version and restart/roll out all replicas on schedule |
 
-## Bảo vệ khóa và endpoint
+## Protecting keys and endpoints
 
-Mã hóa chỉ có ích khi khóa được bảo vệ tốt hơn ciphertext. Các nguyên tắc sau cần được áp dụng:
+Encryption only helps when the key is protected better than the ciphertext. Apply the following principles:
 
-- **Không commit khóa:** không lưu `encrypt.key`, `ENCRYPT_KEY` hoặc bản sao khóa trong Git, image, Dockerfile hay manifest công khai.
-- **Cấp từ secret manager:** chỉ workload Config Server được quyền đọc khóa; hạn chế quyền truy cập thủ công và audit việc lấy secret.
-- **Đồng bộ replica:** mọi Config Server instance phục vụ cùng một tập ciphertext phải dùng khóa tương thích. Quản lý version khóa thống nhất trong rollout.
-- **Bảo vệ `/encrypt` và `/decrypt`:** yêu cầu TLS, xác thực, phân quyền và giới hạn mạng. Đặc biệt giới hạn `/decrypt` vì endpoint trả plaintext.
-- **Bảo vệ API cấu hình:** Config Client chỉ được đọc đúng application/profile cần thiết; không cho mọi client truy cập toàn bộ cấu hình production.
-- **Không log plaintext:** tránh log request body, response body, exception chứa secret hoặc dump `Environment`.
-- **Giới hạn quyền đọc repository:** ciphertext vẫn cần kiểm soát truy cập và kiểm tra lịch sử commit.
-- **Bảo vệ backup:** bản sao lưu chứa khóa và repository phải được bảo vệ riêng, không gom khóa vào cùng nơi với ciphertext.
+- **Do not commit the key:** never store `encrypt.key`, `ENCRYPT_KEY`, or key copies in Git, images, Dockerfiles, or public manifests.
+- **Supply from a secret manager:** only the Config Server workload should have permission to read the key; restrict manual access and audit secret retrieval.
+- **Synchronize replicas:** every Config Server instance serving the same set of ciphertexts must use compatible keys. Manage key versions consistently across rollouts.
+- **Protect `/encrypt` and `/decrypt`:** require TLS, authentication, authorization, and network restrictions. Restrict `/decrypt` especially tightly since it returns plaintext.
+- **Protect the configuration API:** Config Clients should only read their required application/profile; never let every client access all production configuration.
+- **Do not log plaintext:** avoid logging request bodies, response bodies, exceptions containing secrets, or `Environment` dumps.
+- **Restrict repository read access:** ciphertext still requires access control and commit history review.
+- **Protect backups:** backups containing keys and repositories must be protected separately, never bundling keys in the same place as ciphertext.
 
-Endpoint `/encrypt` và `/decrypt` không nên được xem như API công khai cho mọi developer. Tạo một quy trình phát hành secret có kiểm soát: người được phép gửi giá trị, nhận ciphertext và cập nhật repository; người đọc repository không mặc nhiên có quyền gọi `/decrypt`.
+The `/encrypt` and `/decrypt` endpoints should not be treated as public APIs for all developers. Establish a controlled secret-publishing workflow: authorized individuals submit values, receive ciphertext, and update the repository; repository readers do not implicitly have permission to call `/decrypt`.
 
-Nếu một secret từng được commit ở dạng plaintext, mã hóa commit mới không xóa plaintext khỏi lịch sử Git, clone, fork, cache CI hoặc backup. Hãy coi credential đó là đã lộ: rotate credential tại hệ thống đích trước, sau đó làm sạch lịch sử repository nếu chính sách yêu cầu và rà soát các bản sao có thể đã nhận nội dung.
+If a secret was ever committed in plaintext, encrypting a new commit does not remove plaintext from Git history, clones, forks, CI caches, or backups. Treat that credential as compromised: rotate the credential at the target system first, then scrub repository history if policy requires, and audit copies that may have received the content.
 
-## Một khóa cho nhiều ứng dụng và profile
+## One key across multiple applications and profiles
 
-Mặc định, `TextEncryptorLocator` của Config Server dùng cùng một key cho các lần mã hóa. Endpoint `/encrypt` và `/decrypt` hỗ trợ path có application và profile để thiết kế mã hóa theo context, nhưng muốn dùng encryptor khác nhau cho từng ứng dụng/profile thì cần cung cấp bean `TextEncryptorLocator` tùy chỉnh.
+By default, Config Server's `TextEncryptorLocator` uses the same key for encryption operations. The `/encrypt` and `/decrypt` endpoints support paths with application and profile to design context-based encryption, but using different encryptors per application/profile requires providing a custom `TextEncryptorLocator` bean.
 
-Ví dụ endpoint có context:
+Examples of context-aware endpoints:
 
 ```text
 POST /encrypt/{application}/{profiles}
 POST /decrypt/{application}/{profiles}
 ```
 
-Để các endpoint theo application/profile thực sự chọn encryptor riêng, hãy cung cấp bean `TextEncryptorLocator` tùy chỉnh. Locator mặc định vẫn dùng cùng một khóa cho mọi application/profile. Nếu cần tách khóa theo môi trường hoặc ứng dụng, hãy triển khai locator có quy tắc rõ ràng, quản lý từng khóa bằng secret manager và kiểm thử việc chọn đúng key trước khi phát hành.
+For application/profile-scoped endpoints to actually select separate encryptors, provide a custom `TextEncryptorLocator` bean. The default locator still uses the same key for all applications/profiles. If you need separate keys per environment or application, implement a locator with explicit rules, manage each key in a secret manager, and test key selection before release.
 
-Tách khóa giúp giới hạn phạm vi ảnh hưởng khi một khóa bị lộ, nhưng tăng độ phức tạp vận hành: phải quản lý version, quyền truy cập, mapping application/profile, backup và rotation cho từng key.
+Separating keys limits the blast radius if a key is compromised, but increases operational complexity: you must manage versions, access permissions, application/profile mappings, backups, and rotation for each key.
 
-## Luân chuyển khóa đối xứng
+## Rotating symmetric keys
 
-Với cấu hình `encrypt.key` đơn giản, Config Server có một khóa đối xứng đang hoạt động. Thay khóa ngay lập tức trong khi repository còn ciphertext tạo bằng khóa cũ sẽ khiến server không thể giải mã các giá trị đó. Không đổi `ENCRYPT_KEY` tùy tiện rồi chờ hệ thống tự chuyển đổi.
+With a simple `encrypt.key` setup, Config Server has one active symmetric key. Replacing the key immediately while the repository still holds ciphertext encrypted with the old key prevents the server from decrypting those values. Do not change `ENCRYPT_KEY` arbitrarily and expect the system to convert automatically.
 
-Một quy trình rotation có kiểm soát có thể gồm:
+A controlled rotation procedure can include:
 
-1. **Chuẩn bị khóa mới:** tạo secret ngẫu nhiên mới trong secret manager, phân quyền và ghi nhận version; không đưa khóa vào Git.
-2. **Kiểm kê ciphertext:** xác định mọi property đang có `{cipher}` trong các repository, branch, tag và profile mà Config Server phục vụ.
-3. **Tạo ciphertext mới:** dùng công cụ migration được bảo vệ để giải mã bằng khóa cũ trong bộ nhớ và mã hóa bằng khóa mới. Không ghi plaintext ra file tạm hoặc log.
-4. **Kiểm thử trước rollout:** kiểm tra ciphertext mới giải mã được bằng khóa mới, xác nhận không bỏ sót application/profile và có bản sao lưu repository phù hợp.
-5. **Chuyển đổi đồng bộ:** phối hợp thời điểm cập nhật repository và secret version của toàn bộ Config Server replica để không có instance dùng khóa mới trong khi còn property cũ.
-6. **Xác minh:** gọi API cấu hình trong môi trường kiểm thử, kiểm tra không còn `invalid.*` và ứng dụng nhận đúng giá trị.
-7. **Thu hồi khóa cũ:** chỉ thu hồi sau khi xác nhận mọi ciphertext đã chuyển và không còn workload cần khóa cũ.
+1. **Prepare the new key:** generate a new random secret in the secret manager, set permissions, and record its version; do not put the key in Git.
+2. **Inventory ciphertexts:** identify every property containing `{cipher}` across repositories, branches, tags, and profiles served by Config Server.
+3. **Generate new ciphertexts:** use a protected migration tool to decrypt with the old key in memory and encrypt with the new key. Do not write plaintext to temporary files or logs.
+4. **Test before rollout:** verify the new ciphertexts decrypt with the new key, confirm no application/profile was missed, and ensure appropriate repository backups exist.
+5. **Switch over synchronously:** coordinate the timing of repository updates and secret versions across all Config Server replicas so no instance uses the new key while old properties remain.
+6. **Verify:** call the configuration API in a test environment, confirm no `invalid.*` properties appear, and verify applications receive the right values.
+7. **Revoke the old key:** revoke only after confirming all ciphertexts have been migrated and no workload still needs the old key.
 
-Nếu cần chuyển đổi không gián đoạn, có thể cần một `TextEncryptorLocator` tùy chỉnh hỗ trợ nhiều key trong giai đoạn chuyển tiếp hoặc một cơ chế versioned key khác đã được thiết kế và kiểm thử. Không giả định một `encrypt.key` đơn lẻ tự hỗ trợ giải mã đồng thời ciphertext cũ và mới.
+If a zero-downtime transition is needed, you may need a custom `TextEncryptorLocator` supporting multiple keys during the transition window or another designed and tested versioned-key mechanism. Do not assume a single `encrypt.key` automatically supports decrypting both old and new ciphertexts concurrently.
 
-Nếu khóa bị lộ, chỉ rotate khóa mã hóa là chưa đủ. Hãy xem ciphertext có thể đã bị giải mã và thay luôn các credential thực tế được bảo vệ, ví dụ database password, API token hoặc private key. Đồng thời rà soát quyền đọc repository, log, backup và các bản clone có thể đã nhận ciphertext.
+If a key is compromised, rotating the encryption key alone is not enough. Assume the ciphertext may have been decrypted and rotate the actual protected credentials as well, such as database passwords, API tokens, or private keys. Also audit repository read permissions, logs, backups, and clones that may have received the ciphertext.
 
-## Kiểm thử quy trình mã hóa
+## Testing the encryption workflow
 
-Trước khi đưa cơ chế vào production, kiểm tra các bước sau trong môi trường thử nghiệm:
+Before putting the mechanism into production, verify the following steps in a test environment:
 
-1. Cấp `ENCRYPT_KEY` từ secret manager và xác nhận Config Server nhận đúng thuộc tính mà không in giá trị khóa.
-2. Gửi một chuỗi giả lập qua `/encrypt`, lưu ciphertext và xác nhận output không chứa plaintext.
-3. Gửi ciphertext qua `/decrypt`, xác nhận nhận lại đúng chuỗi giả lập.
-4. Đặt `{cipher}` trước ciphertext trong YAML có dấu nháy đơn và trong `.properties` không có dấu nháy.
-5. Gọi Environment API của Config Server, xác nhận property source đã giải mã và không chứa ciphertext.
-6. Khởi động Config Client, xác nhận ứng dụng bind đúng giá trị và không ghi secret vào log.
-7. Thử sai khóa hoặc ciphertext hỏng, xác nhận xuất hiện `invalid.*` theo mặc định và cảnh báo được phát hiện.
-8. Kiểm tra `/encrypt` và `/decrypt` bị chặn với danh tính không được phép.
-9. Với nhiều Config Server replica, xác nhận tất cả replica dùng cùng key version.
-10. Thực hành rotation trong môi trường thử nghiệm và xác minh rollback nếu một bước chuyển đổi thất bại.
+1. Supply `ENCRYPT_KEY` from the secret manager and verify Config Server picks up the property without printing the key value.
+2. Send a dummy string through `/encrypt`, save the ciphertext, and verify the output does not contain plaintext.
+3. Send the ciphertext through `/decrypt` and verify the exact dummy string is returned.
+4. Place `{cipher}` before the ciphertext in YAML with single quotes and in `.properties` without quotes.
+5. Call Config Server's Environment API and confirm the property source is decrypted and contains no ciphertext.
+6. Start the Config Client, verify the application binds the expected value, and verify no secret is written to logs.
+7. Test with a wrong key or corrupted ciphertext, verify `invalid.*` appears by default, and confirm alerts detect it.
+8. Verify `/encrypt` and `/decrypt` are blocked for unauthorized identities.
+9. With multiple Config Server replicas, verify all replicas use the same key version.
+10. Practice rotation in a test environment and verify rollback if a migration step fails.
 
-Không dùng secret production để kiểm thử round-trip. Không đưa plaintext hoặc khóa thật vào issue, chat, tài liệu, test fixture hay pipeline log.
+Do not use production secrets for round-trip testing. Do not place plaintext or real keys into issues, chats, documentation, test fixtures, or pipeline logs.
 
-## Kết luận
+## Conclusion
 
-`encrypt.key` cấu hình một bí mật đối xứng để Spring Cloud Config mã hóa và giải mã giá trị cấu hình. Cấp khóa qua `ENCRYPT_KEY` hoặc secret manager, mã hóa plaintext bằng `/encrypt`, thêm tiền tố `{cipher}` vào ciphertext rồi lưu trong repository. Theo mặc định, Config Server giải mã trước khi trả cấu hình cho Config Client; client không cần biết khóa đối xứng.
+`encrypt.key` configures a symmetric secret for Spring Cloud Config to encrypt and decrypt configuration values. Supply the key via `ENCRYPT_KEY` or a secret manager, encrypt plaintext via `/encrypt`, prepend the `{cipher}` prefix to ciphertext, and store it in the repository. By default, Config Server decrypts before returning configuration to Config Clients; clients do not need to know the symmetric key.
 
-Mã hóa này bảo vệ secret khi lưu trong repository nhưng không thay thế TLS, xác thực hoặc phân quyền. Bảo vệ `/decrypt`, giữ khóa ngoài Git, đồng bộ khóa giữa các replica, phát hiện `invalid.*` và luân chuyển khóa có kế hoạch là các phần bắt buộc của vận hành. Nếu cần tách khóa theo ứng dụng/profile, phải thiết kế `TextEncryptorLocator` phù hợp thay vì cho rằng endpoint context tự động tạo khóa riêng.
+This encryption protects secrets at rest in the repository, but it does not replace TLS, authentication, or authorization. Protecting `/decrypt`, keeping keys out of Git, synchronizing keys across replicas, detecting `invalid.*`, and performing planned key rotation are mandatory operational practices. If keys must be separated by application/profile, design an appropriate `TextEncryptorLocator` rather than assuming context endpoints automatically create separate keys.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Cloud Config – Encryption and Decryption](https://docs.spring.io/spring-cloud-config/reference/server/encryption-and-decryption.html)
 - [Spring Cloud Config – Key Management](https://docs.spring.io/spring-cloud-config/reference/server/key-management.html)

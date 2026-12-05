@@ -1,25 +1,25 @@
-# Giữ đúng kiểu principal cho `@AuthenticationPrincipal`
+# Preserving the Exact Principal Type for `@AuthenticationPrincipal`
 
-Trong Spring Security, controller thường cần đọc danh tính hiện tại để biết người gửi request là ai, thuộc tổ chức nào hoặc có mã tài khoản nào. Annotation `@AuthenticationPrincipal` giúp lấy **principal nằm bên trong `Authentication` hiện tại** và đưa vào tham số handler. Điều kiện quan trọng là kiểu tham số phải phù hợp với kiểu principal mà cơ chế xác thực thực sự cung cấp.
+In Spring Security, controllers frequently need to read the current identity to know who sent the request, which tenant they belong to, or which account ID they have. The `@AuthenticationPrincipal` annotation retrieves **the principal inside the current `Authentication`** and injects it into a handler parameter. The key requirement is that the parameter type must match the principal type actually supplied by the authentication mechanism.
 
-Một test có thể trả về `200` nhưng vẫn không kiểm tra đúng principal nếu fixture tạo sai kiểu. Ví dụ, `@WithMockUser` thường tạo principal chuẩn kiểu `User` của Spring Security; nếu controller yêu cầu `AccountPrincipal` tùy chỉnh, test phải cung cấp đúng đối tượng đó. Bài này thuộc chương **Danh tính trên yêu cầu** của module `SPRING_SECURITY_TESTING`, tập trung vào hợp đồng kiểu dữ liệu giữa authentication, principal, controller và fixture kiểm thử.
+A test can return `200` and still fail to test the right principal if the fixture supplies the wrong type. For example, `@WithMockUser` typically creates a standard Spring Security `User` principal; if the controller requires a custom `AccountPrincipal`, the test must supply that exact object. This lesson belongs to the **Request Identity** chapter of the `SPRING_SECURITY_TESTING` module, focusing on the data-type contract between authentication, principal, controller, and test fixtures.
 
-## 1. `@AuthenticationPrincipal` lấy gì từ request?
+## 1. What Does `@AuthenticationPrincipal` Extract from a Request?
 
-`@AuthenticationPrincipal` nằm trong package `org.springframework.security.core.annotation`. Nó đánh dấu tham số handler để Spring Security lấy principal từ `Authentication.getPrincipal()` trong `SecurityContext` hiện hành.
+`@AuthenticationPrincipal` resides in package `org.springframework.security.core.annotation`. It marks a handler parameter so Spring Security extracts the principal from `Authentication.getPrincipal()` in the current `SecurityContext`.
 
-Luồng xử lý khái quát:
+Overview of the resolution flow:
 
 ```mermaid
 flowchart TD
     A["HTTP request"] --> B["Security filter chain"]
-    B --> C["SecurityContext chứa Authentication"]
+    B --> C["SecurityContext containing Authentication"]
     C --> D["Authentication.getPrincipal()"]
     D --> E["AuthenticationPrincipalArgumentResolver"]
-    E --> F["Tham số controller @AuthenticationPrincipal"]
+    E --> F["Controller parameter @AuthenticationPrincipal"]
 ```
 
-Ví dụ controller nhận username theo principal chuẩn:
+Example controller reading the username from a standard principal:
 
 ```java
 @GetMapping("/api/me")
@@ -28,7 +28,7 @@ String me(@AuthenticationPrincipal UserDetails user) {
 }
 ```
 
-Ở đây tham số `user` là principal, không phải toàn bộ đối tượng `Authentication`. Nếu controller cần cả trạng thái xác thực hoặc danh sách authority, hãy nhận trực tiếp `Authentication`:
+Here the `user` parameter is the principal, not the entire `Authentication` object. If the controller also needs authentication status or the authority list, accept `Authentication` directly:
 
 ```java
 @GetMapping("/api/auth-info")
@@ -40,37 +40,37 @@ Map<String, Object> authInfo(Authentication authentication) {
 }
 ```
 
-Phân biệt này quan trọng:
+This distinction matters:
 
-| Tham số handler | Giá trị được nhận |
+| Handler parameter | Value received |
 | --- | --- |
-| `@AuthenticationPrincipal UserDetails user` | `Authentication.getPrincipal()` nếu tương thích kiểu `UserDetails` |
-| `@AuthenticationPrincipal Jwt jwt` | Principal là đối tượng `Jwt` khi dùng JWT Resource Server |
-| `Authentication authentication` | Toàn bộ đối tượng authentication hiện hành |
-| `Principal principal` (không có `@AuthenticationPrincipal`) | Đối tượng đại diện danh tính theo cơ chế argument resolution của Spring MVC; nếu cần principal bên trong authentication, dùng annotation tường minh |
+| `@AuthenticationPrincipal UserDetails user` | `Authentication.getPrincipal()` if compatible with `UserDetails` |
+| `@AuthenticationPrincipal Jwt jwt` | Principal as a `Jwt` object when using a JWT Resource Server |
+| `Authentication authentication` | The entire current authentication object |
+| `Principal principal` (without `@AuthenticationPrincipal`) | Identity object per Spring MVC argument resolution; use the explicit annotation when you need the principal inside authentication |
 
-`@AuthenticationPrincipal` không tự đăng nhập người dùng, không gọi `UserDetailsService` và không xác thực token. Nó chỉ đọc principal đã có trong context của request.
+`@AuthenticationPrincipal` does not log a user in, does not call `UserDetailsService`, and does not validate tokens. It only reads the principal already present in the request context.
 
-## 2. Kiểu tham số phải khớp kiểu principal
+## 2. The Parameter Type Must Match the Principal Type
 
-Principal không có một kiểu duy nhất cho mọi cơ chế xác thực. Nó phụ thuộc cách ứng dụng tạo `Authentication`:
+Principals do not share a single type across all authentication mechanisms. The type depends on how the application creates `Authentication`:
 
-| Cơ chế/dữ liệu xác thực | Kiểu principal thường gặp |
+| Mechanism/authentication source | Common principal type |
 | --- | --- |
-| `user("alice")` trong MockMvc test | `org.springframework.security.core.userdetails.User` |
-| `user(customUserDetails)` | Đối tượng `UserDetails` tùy chỉnh đã truyền vào |
-| `@WithMockUser` | `User` chuẩn do Spring Security Test tạo |
-| `@WithUserDetails` | Đối tượng `UserDetails` do `UserDetailsService` trả về |
-| `UsernamePasswordAuthenticationToken` tùy chỉnh | Principal do ứng dụng đặt vào token |
-| OAuth2 Login | `OAuth2User` (thường là implementation như `DefaultOAuth2User`) |
+| `user("alice")` in a MockMvc test | `org.springframework.security.core.userdetails.User` |
+| `user(customUserDetails)` | The custom `UserDetails` object passed in |
+| `@WithMockUser` | Standard `User` created by Spring Security Test |
+| `@WithUserDetails` | The `UserDetails` object returned by `UserDetailsService` |
+| Custom `UsernamePasswordAuthenticationToken` | Principal placed inside the token by the application |
+| OAuth2 Login | `OAuth2User` (often an implementation like `DefaultOAuth2User`) |
 | OpenID Connect Login | `OidcUser` |
-| OAuth2 Resource Server với JWT | `Jwt` bên trong `JwtAuthenticationToken` |
+| OAuth2 Resource Server with JWT | `Jwt` inside `JwtAuthenticationToken` |
 
-Vì vậy, controller yêu cầu `AccountPrincipal` cần một authentication có principal đúng là `AccountPrincipal`. Chỉ đặt username giống nhau là chưa đủ; **kiểu Java của principal cũng là một phần của hợp đồng**.
+Consequently, a controller requiring `AccountPrincipal` needs an authentication whose principal is specifically an `AccountPrincipal`. Matching the username string alone is not enough; **the Java type of the principal is also part of the contract**.
 
-## 3. Tạo một principal tùy chỉnh dùng trong ứng dụng
+## 3. Creating a Custom Principal Used by the Application
 
-Giả sử ứng dụng đa tổ chức cần username, mã tài khoản và `tenantId`. Ta định nghĩa `AccountPrincipal` triển khai `UserDetails`:
+Suppose a multi-tenant application needs a username, account ID, and `tenantId`. We define `AccountPrincipal` implementing `UserDetails`:
 
 ```java
 import java.util.Collection;
@@ -146,7 +146,7 @@ public final class AccountPrincipal implements UserDetails {
 
     @Override
     public String toString() {
-        // Không để password xuất hiện trong log từ principal.
+        // Prevent password from appearing in logs when printing principal.
         return "AccountPrincipal[accountId=" + accountId
                 + ", tenantId=" + tenantId
                 + ", username=" + username + "]";
@@ -154,13 +154,13 @@ public final class AccountPrincipal implements UserDetails {
 }
 ```
 
-Các trường `accountId` và `tenantId` là dữ liệu nghiệp vụ bổ sung. `getUsername()`, `getPassword()`, `getAuthorities()` và các phương thức trạng thái đáp ứng hợp đồng `UserDetails`. Constructor sao chép danh sách quyền để fixture không bị thay đổi ngoài ý muốn; `toString()` được ghi đè để không in password.
+The `accountId` and `tenantId` fields are additional domain data. `getUsername()`, `getPassword()`, `getAuthorities()`, and the status methods satisfy the `UserDetails` contract. The constructor copies the authority list so fixtures cannot be mutated accidentally; `toString()` is overridden so the password is never printed.
 
-Trong production, password phải được xử lý theo cơ chế bảo mật phù hợp và không được trả về response. Trong test dùng request post-processor, password có thể là giá trị giả lập vì test không thực hiện xác thực mật khẩu.
+In production, passwords must be handled through proper security mechanisms and never returned in responses. In tests using a request post-processor, the password can be a placeholder value because the test does not perform password authentication.
 
-## 4. Controller yêu cầu đúng kiểu principal
+## 4. Controller Requiring the Exact Principal Type
 
-Dùng `@AuthenticationPrincipal` với `errorOnInvalidType = true` để làm rõ hợp đồng:
+Use `@AuthenticationPrincipal` with `errorOnInvalidType = true` to make the contract explicit:
 
 ```java
 import java.util.Map;
@@ -186,17 +186,17 @@ class AccountController {
 }
 ```
 
-Khi tham số có kiểu `AccountPrincipal`, Spring Security lấy `Authentication.getPrincipal()` rồi kiểm tra khả năng gán vào kiểu tham số. Nếu principal đúng kiểu, controller nhận được đối tượng đầy đủ. Nếu sai kiểu, thuộc tính `errorOnInvalidType = true` yêu cầu resolver báo lỗi kiểu thay vì âm thầm trả về `null`.
+When the parameter has type `AccountPrincipal`, Spring Security takes `Authentication.getPrincipal()` and checks assignability to the parameter type. If the principal has the right type, the controller receives the full object. If the type does not match, `errorOnInvalidType = true` tells the resolver to fail with a type error rather than silently returning `null`.
 
-### Mặc định khi kiểu không khớp
+### Default behavior on type mismatch
 
-`errorOnInvalidType` mặc định là `false`. Nếu principal không tương thích kiểu tham số, resolver trả `null`. Điều đó có thể khiến controller phát sinh `NullPointerException` khi truy cập thuộc tính, hoặc tạo một response sai nếu code xử lý null không đúng.
+`errorOnInvalidType` defaults to `false`. If the principal is incompatible with the parameter type, the resolver returns `null`. That can cause a `NullPointerException` when the controller accesses fields, or produce a misleading response if null-handling code behaves unexpectedly.
 
-Với `errorOnInvalidType = true`, resolver ném `ClassCastException` khi principal không tương thích kiểu. Đây là lỗi **hợp đồng principal giữa authentication và controller**, không phải kết quả authorization `401` hoặc `403`. Khi thiết kế test, nên kiểm tra riêng trường hợp principal sai kiểu để lỗi được nhận diện tại đúng ranh giới.
+With `errorOnInvalidType = true`, the resolver throws a `ClassCastException` when the principal type is incompatible. This is a **principal contract error between authentication and controller**, not a `401` or `403` authorization result. When designing tests, test a mismatched principal type separately so errors are caught at the exact boundary.
 
-### Dùng expression khi chỉ cần một thuộc tính
+### Using an expression when only one attribute is needed
 
-Không phải lúc nào controller cũng cần nhận cả đối tượng principal. `@AuthenticationPrincipal` có thuộc tính `expression` để trích xuất một thuộc tính từ principal:
+A controller does not always need the entire principal object. `@AuthenticationPrincipal` has an `expression` attribute to extract a single property from the principal:
 
 ```java
 @GetMapping("/api/my-tenant")
@@ -207,11 +207,11 @@ String myTenant(
 }
 ```
 
-Với `AccountPrincipal` có getter `getTenantId()`, biểu thức `tenantId` đọc thuộc tính đó. Có thể dùng expression để lấy một phần dữ liệu, nhưng khi controller phụ thuộc nhiều trường hoặc cần type safety mạnh, nhận trực tiếp `AccountPrincipal` thường rõ ràng hơn.
+With `AccountPrincipal` exposing `getTenantId()`, the expression `tenantId` reads that property. Expressions work well for extracting a single value, though when a controller relies on multiple fields or needs stronger type safety, accepting `AccountPrincipal` directly is usually clearer.
 
-## 5. Cấu hình security và MockMvc để kiểm tra controller
+## 5. Security and MockMvc Configuration for Testing the Controller
 
-Ví dụ này yêu cầu người dùng đã xác thực có authority `profile:read` mới được gọi endpoint:
+This example requires an authenticated user with the `profile:read` authority to call the endpoint:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -240,7 +240,7 @@ class AccountSecurityConfiguration {
 }
 ```
 
-Dependency kiểm thử Maven:
+Maven test dependency:
 
 ```xml
 <dependency>
@@ -250,7 +250,7 @@ Dependency kiểm thử Maven:
 </dependency>
 ```
 
-Với Spring Boot, dùng `@SpringBootTest` và `@AutoConfigureMockMvc` để request đi qua servlet filter chain:
+With Spring Boot, use `@SpringBootTest` and `@AutoConfigureMockMvc` so requests flow through the servlet filter chain:
 
 ```java
 @SpringBootTest
@@ -262,11 +262,11 @@ class AccountControllerSecurityTest {
 }
 ```
 
-Nếu tự dựng `MockMvc` từ `WebApplicationContext`, áp dụng `springSecurity()`. Không tắt filter bằng `addFilters = false` khi mục tiêu là kiểm tra authorization HTTP.
+If building `MockMvc` manually from `WebApplicationContext`, apply `springSecurity()`. Do not disable filters with `addFilters = false` when the goal is testing HTTP authorization.
 
-## 6. Test phải cung cấp đúng principal type
+## 6. Tests Must Supply the Exact Principal Type
 
-Fixture có thể tạo một `AccountPrincipal` cho mỗi request:
+A fixture helper can create an `AccountPrincipal` per request:
 
 ```java
 import java.util.List;
@@ -287,7 +287,7 @@ private static AccountPrincipal account(
 }
 ```
 
-Dùng overload `user(UserDetails)` để đặt principal đúng kiểu:
+Use the `user(UserDetails)` overload to attach the exact principal type:
 
 ```java
 import static org.springframework.security.test.web.servlet.request
@@ -306,27 +306,27 @@ void customPrincipalIsInjectedIntoController() throws Exception {
 }
 ```
 
-`user(alice)` dùng chính instance `AccountPrincipal` làm principal. Nhờ vậy `@AuthenticationPrincipal(errorOnInvalidType = true) AccountPrincipal` nhận được đúng kiểu và controller có thể đọc các trường nghiệp vụ.
+`user(alice)` uses the `AccountPrincipal` instance itself as the principal. As a result, `@AuthenticationPrincipal(errorOnInvalidType = true) AccountPrincipal` receives the exact type and the controller can read all domain fields.
 
-### Vì sao `user("alice")` có thể không phù hợp?
+### Why might `user("alice")` be unsuitable?
 
-`user("alice")` tạo principal `UserDetails` chuẩn của Spring Security Test. Dù principal đó cũng triển khai `UserDetails`, nó không phải `AccountPrincipal`. Nếu controller khai báo `AccountPrincipal`, test nên dùng `user(alice)` hoặc một `Authentication` có principal đúng kiểu.
+`user("alice")` creates Spring Security Test's standard `UserDetails` principal. Even though that principal also implements `UserDetails`, it is not an `AccountPrincipal`. If the controller declares `AccountPrincipal`, the test should use `user(alice)` or an `Authentication` carrying the right principal type.
 
-Đây là khác biệt giữa kiểm tra “có người dùng đã xác thực” và kiểm tra “controller nhận đúng principal domain”. Test chỉ dùng username đơn giản không chứng minh rằng mapping principal tùy chỉnh đang hoạt động.
+This is the difference between testing "an authenticated user is present" and testing "the controller receives the expected domain principal." Tests using only a plain username do not prove custom principal mapping works.
 
-## 7. So sánh `@WithMockUser`, `@WithUserDetails` và `user(customUserDetails)`
+## 7. Comparing `@WithMockUser`, `@WithUserDetails`, and `user(customUserDetails)`
 
-| Cách chuẩn bị | Principal thường nhận được | Khi nào dùng |
+| Setup approach | Principal typically received | When to use |
 | --- | --- | --- |
-| `@WithMockUser(username = "alice")` | `org.springframework.security.core.userdetails.User` | Endpoint chỉ cần username/authorities chuẩn |
-| `.with(user("alice"))` | `User` chuẩn | Danh tính riêng cho một request, không cần principal domain |
-| `.with(user(accountPrincipal))` | `AccountPrincipal` tùy chỉnh | Request cần principal đúng kiểu domain |
-| `@WithUserDetails("alice")` | Principal do `UserDetailsService` trả về | Muốn test dùng principal được tải từ service |
-| `.with(authentication(auth))` | Principal nằm trong `Authentication` tự tạo | Principal không triển khai `UserDetails` hoặc cần loại token cụ thể |
+| `@WithMockUser(username = "alice")` | `org.springframework.security.core.userdetails.User` | Endpoint only needs standard username/authorities |
+| `.with(user("alice"))` | Standard `User` | Per-request identity without needing a domain principal |
+| `.with(user(accountPrincipal))` | Custom `AccountPrincipal` | Request needs the exact domain principal type |
+| `@WithUserDetails("alice")` | Principal returned by `UserDetailsService` | Want tests to use the principal loaded from the service |
+| `.with(authentication(auth))` | Principal inside a custom-built `Authentication` | Principal does not implement `UserDetails` or requires a specific token class |
 
-### `@WithMockUser` không tự tạo custom principal
+### `@WithMockUser` does not automatically build a custom principal
 
-Ví dụ sau phù hợp với controller nhận `UserDetails` hoặc username thông thường:
+The example below works for a controller expecting `UserDetails` or a standard username:
 
 ```java
 @Test
@@ -337,14 +337,14 @@ void standardPrincipalCanAccessEndpoint() throws Exception {
 }
 ```
 
-Nếu dùng annotation đó cho controller yêu cầu `AccountPrincipal` với `errorOnInvalidType = true`, principal chuẩn không tương thích kiểu. Test phải chuyển sang một trong hai cách:
+If that annotation is used on a controller requiring `AccountPrincipal` with `errorOnInvalidType = true`, the standard principal is type-incompatible. The test must switch to one of two options:
 
-- `@WithUserDetails("alice")` nếu `UserDetailsService` trong test context trả về `AccountPrincipal`.
-- `.with(user(accountPrincipal))` nếu muốn dựng principal trực tiếp cho request.
+- `@WithUserDetails("alice")` if `UserDetailsService` in the test context returns `AccountPrincipal`.
+- `.with(user(accountPrincipal))` if you want to construct the principal directly per request.
 
-### `@WithUserDetails` khi muốn dùng dữ liệu do service tải
+### `@WithUserDetails` when using service-loaded data
 
-`@WithUserDetails` yêu cầu test context có `UserDetailsService` trả về principal phù hợp:
+`@WithUserDetails` requires the test context to have a `UserDetailsService` returning an appropriate principal:
 
 ```java
 @Test
@@ -355,11 +355,11 @@ void principalLoadedByUserDetailsServiceHasDomainType() throws Exception {
 }
 ```
 
-Trong ví dụ này, service phải trả về `AccountPrincipal` và principal đó phải có authority `profile:read`. Annotation gọi service để tải `UserDetails` và chuẩn bị context cho test; nó **không gửi password qua HTTP hoặc thực hiện login**. Nếu có nhiều bean `UserDetailsService`, annotation hỗ trợ chỉ định tên bean qua `userDetailsServiceBeanName`.
+In this example, the service must return `AccountPrincipal` and that principal must hold the `profile:read` authority. The annotation calls the service to load `UserDetails` and prepare the test context; it **does not send a password over HTTP or perform login**. If multiple `UserDetailsService` beans exist, the annotation supports selecting one via `userDetailsServiceBeanName`.
 
-### `authentication(...)` khi principal không triển khai `UserDetails`
+### `authentication(...)` when the principal does not implement `UserDetails`
 
-Nếu ứng dụng sử dụng principal chỉ triển khai `Principal` hoặc một kiểu domain riêng, có thể tạo `Authentication` trực tiếp:
+If the application uses a principal that only implements `Principal` or a custom domain class, build the `Authentication` directly:
 
 ```java
 Authentication auth =
@@ -374,22 +374,22 @@ mockMvc.perform(get("/api/tenant-profile")
     .andExpect(status().isOk());
 ```
 
-Trong trường hợp này, `@AuthenticationPrincipal TenantActor` có thể nhận principal đúng kiểu. `authentication(...)` không đòi principal phải là `UserDetails`; nó sử dụng chính đối tượng `Authentication` mà test cung cấp.
+In this case, `@AuthenticationPrincipal TenantActor` receives the exact principal type. `authentication(...)` does not require the principal to be `UserDetails`; it uses the exact `Authentication` instance provided by the test.
 
-## 8. Principal từ JWT, OAuth2 Login và OIDC có kiểu riêng
+## 8. Principals from JWT, OAuth2 Login, and OIDC Have Distinct Types
 
-Một lỗi phổ biến là dùng `@AuthenticationPrincipal UserDetails` cho mọi cơ chế xác thực. Với OAuth2 và Resource Server, principal thường không phải `UserDetails`:
+A common mistake is using `@AuthenticationPrincipal UserDetails` for every authentication mechanism. With OAuth2 and Resource Server, the principal is usually not `UserDetails`:
 
-| Cơ chế | Kiểu principal phù hợp |
+| Mechanism | Appropriate principal type |
 | --- | --- |
 | OAuth2 Login | `OAuth2User` |
 | OpenID Connect Login | `OidcUser` |
 | JWT Resource Server | `Jwt` |
-| Username/password với custom service | `AccountPrincipal` hoặc implementation `UserDetails` của ứng dụng |
+| Username/password with custom service | `AccountPrincipal` or the application's `UserDetails` implementation |
 
 ### JWT Resource Server
 
-Ví dụ controller nhận `Jwt`:
+Example controller accepting `Jwt`:
 
 ```java
 @GetMapping("/api/jwt-profile")
@@ -402,7 +402,7 @@ Map<String, String> jwtProfile(
 }
 ```
 
-Trong test Servlet, `jwt()` tạo JWT authentication giả lập cho request:
+In Servlet tests, `jwt()` creates a mocked JWT authentication for the request:
 
 ```java
 mockMvc.perform(get("/api/jwt-profile")
@@ -414,11 +414,11 @@ mockMvc.perform(get("/api/jwt-profile")
     .andExpect(jsonPath("$.tenantId").value("acme"));
 ```
 
-Ở đây principal là `Jwt`, không phải `UserDetails`. Test này kiểm tra controller đọc claims đúng cách sau khi authentication đã được chuẩn bị. Nó không kiểm tra chữ ký, issuer, audience hoặc decoder của JWT thật.
+Here the principal is `Jwt`, not `UserDetails`. This test verifies that the controller reads claims properly after authentication has been prepared. It does not check the signature, issuer, audience, or real JWT decoder.
 
 ### OAuth2 Login
 
-Controller có thể nhận `OAuth2User`:
+A controller may accept `OAuth2User`:
 
 ```java
 @GetMapping("/api/oauth-profile")
@@ -427,7 +427,7 @@ String oauthProfile(@AuthenticationPrincipal OAuth2User user) {
 }
 ```
 
-Request post-processor `oauth2Login()` tạo một OAuth2 user đã đăng nhập cho test:
+The `oauth2Login()` request post-processor creates a logged-in OAuth2 user for the test:
 
 ```java
 mockMvc.perform(get("/api/oauth-profile")
@@ -439,7 +439,7 @@ mockMvc.perform(get("/api/oauth-profile")
 
 ### OpenID Connect
 
-Nếu controller cần `OidcUser`, dùng principal đúng kiểu:
+If the controller requires `OidcUser`, use the matching principal type:
 
 ```java
 @GetMapping("/api/oidc-email")
@@ -448,7 +448,7 @@ String oidcEmail(@AuthenticationPrincipal OidcUser user) {
 }
 ```
 
-Trong MockMvc, `oidcLogin()` chuẩn bị principal OIDC cho test:
+In MockMvc, `oidcLogin()` prepares the OIDC principal for the test:
 
 ```java
 mockMvc.perform(get("/api/oidc-email")
@@ -458,11 +458,11 @@ mockMvc.perform(get("/api/oidc-email")
     .andExpect(content().string("alice@example.test"));
 ```
 
-Các post-processor này giả lập principal sau đăng nhập. Chúng không chạy redirect, authorization code flow, trao đổi token hay xác minh chữ ký ID Token từ provider.
+These post-processors simulate a post-login principal. They do not run redirects, the authorization code flow, token exchange, or ID Token signature verification from a provider.
 
-## 9. Dùng expression để lấy thuộc tính principal mà không lộ cả đối tượng
+## 9. Using `expression` to Extract a Principal Property Without Exposing the Whole Object
 
-Nếu controller chỉ cần một thuộc tính, `@AuthenticationPrincipal(expression = "...")` có thể trích xuất giá trị:
+If a controller only needs one property, `@AuthenticationPrincipal(expression = "...")` can extract that value:
 
 ```java
 @GetMapping("/api/current-tenant")
@@ -473,7 +473,7 @@ String currentTenant(
 }
 ```
 
-Với `AccountPrincipal` có getter `getTenantId()`, expression `tenantId` đọc giá trị tenant. Với JWT, có thể lấy claim:
+With `AccountPrincipal` having `getTenantId()`, the `tenantId` expression reads the tenant value. With JWT, you can extract a claim:
 
 ```java
 @GetMapping("/api/current-subject")
@@ -484,7 +484,7 @@ String currentSubject(
 }
 ```
 
-Hoặc lấy claim theo map:
+Or read a claim from the map:
 
 ```java
 @GetMapping("/api/current-tenant")
@@ -495,44 +495,44 @@ String currentTenantFromJwt(
 }
 ```
 
-Expression hữu ích khi controller chỉ cần một trường đơn giản, nhưng có một số lưu ý:
+Expressions are convenient when a controller needs just one simple field, though keep several points in mind:
 
-- Expression được đánh giá trên principal, không phải trên toàn bộ `Authentication`.
-- Nếu principal không có thuộc tính/claim tương ứng, kết quả có thể là `null`.
-- Kiểu kết quả expression cũng phải tương thích kiểu tham số.
-- Với logic nghiệp vụ phụ thuộc nhiều thuộc tính, nhận principal có kiểu cụ thể thường dễ đọc và an toàn kiểu hơn.
+- The expression is evaluated against the principal, not the outer `Authentication`.
+- If the principal lacks that property/claim, the result can be `null`.
+- The expression's return type must also be compatible with the parameter type.
+- For business logic depending on multiple attributes, accepting a strongly typed principal is usually clearer and more type-safe.
 
-Không dùng expression để che giấu một principal sai kiểu. Nếu endpoint bắt buộc nhận `AccountPrincipal`, hãy khai báo đúng kiểu và kiểm thử principal đó trực tiếp.
+Do not use `expression` to mask a mismatched principal type. If an endpoint must receive `AccountPrincipal`, declare that exact type and test that principal directly.
 
-## 10. Kiểm tra trường hợp principal sai kiểu và anonymous
+## 10. Testing Wrong Principal Type and Anonymous Cases
 
-Có hai nhóm lỗi cần phân biệt:
+Distinguish two categories of errors:
 
-1. **Không được phép truy cập:** filter chain từ chối vì request chưa xác thực hoặc thiếu authority; thường là `401` hoặc `403` tùy entry point/handler.
-2. **Principal không đúng kiểu:** request đã qua authorization nhưng argument resolver không thể đưa principal vào tham số controller; với `errorOnInvalidType = true`, đây là lỗi kiểu trong bước resolve tham số, không phải lỗi quyền.
+1. **Access denied:** the filter chain rejects the request because it is unauthenticated or lacks authority; typically `401` or `403` depending on the entry point/handler.
+2. **Incompatible principal type:** the request passed authorization, but the argument resolver cannot bind the principal to the controller parameter; with `errorOnInvalidType = true`, this is a parameter-resolution type error, not an authorization error.
 
-Ví dụ test cần tránh gán `@WithMockUser` cho endpoint bắt buộc `AccountPrincipal`. Thay vào đó, hãy kiểm tra rõ:
+For example, avoid assigning `@WithMockUser` to an endpoint requiring `AccountPrincipal`. Instead, test explicitly:
 
-| Tình huống | Cách chuẩn bị | Kỳ vọng |
+| Scenario | Setup | Expectation |
 | --- | --- | --- |
-| Principal đúng kiểu, đủ quyền | `user(accountPrincipal)` | Controller nhận được `AccountPrincipal` |
-| Principal đúng kiểu, thiếu quyền | `user(accountPrincipalWithoutPermission)` | `403` từ authorization |
-| Anonymous | `anonymous()` | `401` với HTTP Basic hoặc redirect theo entry point |
-| Principal chuẩn nhưng controller yêu cầu custom type | `user("alice")` hoặc `@WithMockUser` | Lỗi type resolution nếu `errorOnInvalidType = true`; nếu mặc định false, resolver trả `null` |
-| JWT principal | `jwt()` | Controller nhận `Jwt`, không phải `UserDetails` |
+| Right principal type, sufficient permission | `user(accountPrincipal)` | Controller receives `AccountPrincipal` |
+| Right principal type, missing permission | `user(accountPrincipalWithoutPermission)` | `403` from authorization |
+| Anonymous | `anonymous()` | `401` with HTTP Basic or redirect per entry point |
+| Standard principal when controller requires custom type | `user("alice")` or `@WithMockUser` | Type resolution error if `errorOnInvalidType = true`; if default `false`, resolver returns `null` |
+| JWT principal | `jwt()` | Controller receives `Jwt`, not `UserDetails` |
 
-Đối với test principal sai kiểu, nên xác nhận exception cụ thể được ném ra ở tầng MVC theo cách test harness của ứng dụng xử lý; không gán một mã `401`/`403` cho lỗi kiểu nếu authorization đã thành công.
+For wrong-principal-type tests, assert the specific exception thrown at the MVC layer according to how the application's test harness handles it; do not expect a `401`/`403` for a type error once authorization has already succeeded.
 
-## 11. Đảm bảo Spring Security đăng ký argument resolver
+## 11. Ensuring Spring Security Registers the Argument Resolver
 
-`@AuthenticationPrincipal` cần `AuthenticationPrincipalArgumentResolver` của Spring Security tham gia xử lý tham số controller. Trong cấu hình ứng dụng Spring MVC/Spring Boot tích hợp Spring Security thông thường, resolver được đăng ký bởi phần tích hợp MVC của Spring Security.
+`@AuthenticationPrincipal` requires Spring Security's `AuthenticationPrincipalArgumentResolver` to participate in resolving controller parameters. In standard Spring MVC/Spring Boot applications integrated with Spring Security, this resolver is registered by Spring Security's MVC integration.
 
-Với `MockMvc`, hãy kiểm tra hai điều kiện:
+With `MockMvc`, verify two conditions:
 
-- Spring Security filter chain được bật để request có `SecurityContext` đúng.
-- Spring Security MVC integration có mặt để tham số `@AuthenticationPrincipal` được resolve.
+- The Spring Security filter chain is enabled so the request receives the proper `SecurityContext`.
+- Spring Security MVC integration is active so `@AuthenticationPrincipal` parameters are resolved.
 
-Ví dụ test context tiêu chuẩn:
+Standard test context example:
 
 ```java
 @SpringBootTest
@@ -543,15 +543,15 @@ class PrincipalResolutionTests {
 }
 ```
 
-Nếu tự dựng `MockMvc` với `standaloneSetup(...)`, phải đăng ký các thành phần MVC cần thiết cho controller, bao gồm argument resolver Spring Security nếu cấu hình standalone không cung cấp resolver đó. Nếu không, test có thể thất bại ở bước resolve tham số dù authentication đã được chuẩn bị đúng.
+If manually setting up `MockMvc` with `standaloneSetup(...)`, register the required MVC components for the controller, including Spring Security's argument resolver if standalone setup does not provide it. Otherwise, a test can fail during parameter resolution even when authentication was properly populated.
 
-Không tắt filter chain bằng `@AutoConfigureMockMvc(addFilters = false)` nếu mục tiêu là kiểm chứng principal trong luồng HTTP security thực tế.
+Do not disable the filter chain via `@AutoConfigureMockMvc(addFilters = false)` when the goal is verifying principals inside the real HTTP security flow.
 
-## 12. Ranh giới Servlet và Reactive
+## 12. Servlet and Reactive Boundary
 
-`@AuthenticationPrincipal` cũng có thể được dùng trong handler WebFlux; điểm khác biệt là context xác thực Reactive được truyền qua Reactor Context, và test dùng `WebTestClient` cùng `SecurityMockServerConfigurers`. Không dùng `SecurityMockMvcRequestPostProcessors` trực tiếp trong WebFlux.
+`@AuthenticationPrincipal` can also be used in WebFlux handlers; the difference is that the Reactive authentication context travels through the Reactor Context, and tests use `WebTestClient` with `SecurityMockServerConfigurers`. Do not use `SecurityMockMvcRequestPostProcessors` directly in WebFlux.
 
-Ví dụ kiểm thử Reactive với người dùng giả lập:
+Example Reactive test with a mocked user:
 
 ```java
 WebTestClient securedClient = WebTestClient
@@ -569,18 +569,18 @@ securedClient
     .expectStatus().isOk();
 ```
 
-`mockUser("alice")` cung cấp principal chuẩn phù hợp với người dùng giả lập. Nếu handler Reactive cần principal domain hoặc JWT, hãy chọn configurer Reactive tạo đúng loại principal/token và xác nhận kiểu tham số tương ứng. Với JWT, dùng `mockJwt()`; không giả định principal JWT là `UserDetails`.
+`mockUser("alice")` supplies a standard principal suitable for a mocked user. If a Reactive handler needs a domain principal or JWT, choose the Reactive configurer that produces the matching principal/token type and assert the parameter type accordingly. For JWT, use `mockJwt()`; do not assume a JWT principal is `UserDetails`.
 
-## 13. Bài tập: kiểm thử hợp đồng kiểu principal
+## 13. Exercise: Testing the Principal Type Contract
 
-Giả sử `GET /api/tenants/{tenantId}/profile` nhận `AccountPrincipal` qua `@AuthenticationPrincipal(errorOnInvalidType = true)` và chỉ cho phép authority `profile:read`. Hãy viết các ca:
+Suppose `GET /api/tenants/{tenantId}/profile` accepts `AccountPrincipal` via `@AuthenticationPrincipal(errorOnInvalidType = true)` and permits only the `profile:read` authority. Write test cases for:
 
-1. Dùng `user(account("alice", "acme", "profile:read"))`; kiểm tra username, accountId và tenant trong response.
-2. Dùng principal đúng kiểu nhưng chỉ có `profile:write`; xác nhận `403` từ authorization.
-3. Dùng `user("alice").roles("USER")`; giải thích vì sao principal chuẩn không thỏa hợp đồng `AccountPrincipal`.
-4. Dùng `@WithMockUser` trên test method rồi quan sát lỗi khi endpoint bắt buộc custom principal.
-5. Dùng `@WithUserDetails("alice")` với `UserDetailsService` trả về `AccountPrincipal`; kiểm tra principal được tải đúng kiểu.
-6. Tạo test JWT với `jwt()` cho một endpoint nhận `@AuthenticationPrincipal Jwt`; assert subject và claim tenant.
-7. Thử `@AuthenticationPrincipal(expression = "tenantId") String tenantId` và xác nhận kết quả đúng.
+1. `user(account("alice", "acme", "profile:read"))`: verify username, accountId, and tenant in the response.
+2. Right principal type with only `profile:write`: confirm `403` from authorization.
+3. `user("alice").roles("USER")`: explain why the standard principal does not satisfy the `AccountPrincipal` contract.
+4. `@WithMockUser` on a test method, then observe the failure when the endpoint mandates the custom principal.
+5. `@WithUserDetails("alice")` with a `UserDetailsService` returning `AccountPrincipal`: verify the loaded principal has the expected type.
+6. A JWT test using `jwt()` for an endpoint accepting `@AuthenticationPrincipal Jwt`: assert subject and tenant claim.
+7. `@AuthenticationPrincipal(expression = "tenantId") String tenantId` and verify the expected output.
 
-Một test principal tốt phải kiểm chứng đồng thời **kiểu Java**, **dữ liệu principal**, **authority** và **quy tắc HTTP**. `@AuthenticationPrincipal` là điểm nối trực tiếp giữa danh tính đã có trong `SecurityContext` và tham số controller; giữ đúng kiểu principal giúp test phản ánh chính xác hợp đồng mà ứng dụng đang sử dụng.
+A strong principal test verifies **Java type**, **principal data**, **authorities**, and **HTTP rules** together. `@AuthenticationPrincipal` is the direct bridge between the identity stored in `SecurityContext` and controller parameters; preserving the right principal type ensures tests accurately reflect the contract the application uses.

@@ -1,138 +1,138 @@
-# Ngân sách token cho chỉ dẫn, lịch sử, tài liệu và đầu ra
+# Token Budgets for Instructions, History, Documents, and Output
 
-Một request RAG không chỉ chứa câu hỏi người dùng. Trước khi chat model tạo câu trả lời, ứng dụng có thể gửi system instruction, quy tắc định dạng, lịch sử hội thoại, các đoạn tài liệu được truy xuất, mô tả tool và metadata bổ sung. Tất cả những phần này đều tiêu thụ context. Nếu chỉ kiểm soát số lượng chunk hoặc độ dài câu hỏi mà không tính tổng token, request có thể vượt giới hạn model, bị cắt nội dung hoặc phát sinh lỗi từ provider.
+A RAG request does not contain only the user's question. Before the chat model generates an answer, the application may send system instructions, formatting rules, conversation history, retrieved document passages, tool descriptions, and additional metadata. All of these consume context. If you only control the number of chunks or question length without accounting for total tokens, the request can exceed the model limit, get truncated, or trigger provider errors.
 
-Ngân sách token là cách phân bổ trước dung lượng cho từng thành phần của prompt. Ứng dụng cần dành chỗ cho chỉ dẫn, câu hỏi, lịch sử, tài liệu và phần đầu ra dự kiến; đồng thời chừa khoảng dự phòng cho khác biệt tokenizer, message framing và metadata do framework/provider thêm vào. Ngân sách tốt giúp giữ lại bằng chứng quan trọng, duy trì hội thoại cần thiết và kiểm soát chi phí.
+A token budget is a way of pre-allocating capacity for each component of the prompt. The application must reserve space for instructions, question, history, documents, and expected output; while also leaving a buffer for tokenizer differences, message framing, and metadata added by the framework or provider. A solid budget preserves key evidence, maintains necessary conversation continuity, and controls cost.
 
-Bài học thuộc chương **Bổ sung ngữ cảnh** của module **SPRING_AI_RAG**. Module hướng dẫn xây dựng ứng dụng Retrieval-Augmented Generation bằng Spring AI, kết hợp nạp và chia nhỏ tài liệu, embedding, vector store, truy xuất và bổ sung ngữ cảnh cho mô hình ngôn ngữ. Nội dung chú trọng đánh giá chất lượng câu trả lời, dẫn nguồn, bảo vệ dữ liệu, quan sát pipeline và tối ưu chi phí.
+This lesson belongs to the **Context Enrichment** chapter of the **SPRING_AI_RAG** module. The module teaches how to build Retrieval-Augmented Generation applications with Spring AI, combining document loading and splitting, embeddings, vector stores, retrieval, and context enrichment for language models. The content emphasizes answer quality evaluation, source citation, data protection, pipeline observability, and cost optimization.
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-- Phân biệt context window, input token, output token và token thực tế được tính phí.
-- Tính ngân sách cho system instruction, câu hỏi, lịch sử, tài liệu, tool và đầu ra.
-- Chọn và cắt lịch sử hội thoại theo mức độ liên quan thay vì chỉ giữ một số lượt cố định.
-- Chọn tài liệu RAG theo token budget, độ liên quan và độ đa dạng nguồn.
-- Ước lượng token bằng tokenizer phù hợp và hiệu chỉnh bằng usage thực tế.
-- Tích hợp ngân sách vào luồng `ChatClient` và context augmentation của Spring AI.
-- Xử lý prompt vượt giới hạn, câu trả lời bị cắt và thay đổi ngân sách theo model.
+- Distinguish context window, input tokens, output tokens, and actual billed tokens.
+- Calculate budgets for system instructions, questions, history, documents, tools, and output.
+- Select and prune conversation history by relevance instead of keeping only a fixed number of turns.
+- Select RAG documents by token budget, relevance, and source diversity.
+- Estimate tokens with an appropriate tokenizer and calibrate against actual usage.
+- Integrate budgets into Spring AI's `ChatClient` and context augmentation flows.
+- Handle over-budget prompts, truncated answers, and model-specific budget changes.
 
-## 1. Context window không chỉ là phần văn bản người dùng nhìn thấy
+## 1. The Context Window Is More Than Just Visible User Text
 
-Context window là dung lượng ngữ cảnh mà model có thể xử lý trong một lần gọi. Cách provider tính giới hạn cụ thể có thể khác nhau: có model tính cả input và output trong một cửa sổ chung; có API công bố riêng giới hạn input, output hoặc giới hạn theo loại request. Vì vậy, cần đọc giới hạn của model và endpoint thực tế.
+The context window is the total context capacity a model can process in a single call. How providers calculate specific limits can vary: some models count both input and output within a single shared window; some APIs publish separate input, output, or request-type limits. Therefore, always check the limits of the actual model and endpoint.
 
-Trong một request hội thoại, input có thể gồm:
+In a conversational request, input may include:
 
-- System message và developer instruction.
-- Quy tắc an toàn, định dạng JSON hoặc output schema.
-- Lịch sử hội thoại được giữ lại.
-- Câu hỏi hiện tại và nội dung người dùng đính kèm.
-- Các `Document` được truy xuất và ghép vào context.
-- Mô tả tool/function, tham số và kết quả tool trước đó.
-- Message framing, tên role, metadata hoặc cấu trúc multimodal do API thêm vào.
+- System messages and developer instructions.
+- Safety rules, JSON formatting, or output schemas.
+- Retained conversation history.
+- The current question and user-attached content.
+- Retrieved `Document` objects merged into context.
+- Tool/function descriptions, parameters, and prior tool results.
+- Message framing, role names, metadata, or multimodal structures added by the API.
 
-Phần output gồm câu trả lời của model và có thể cả nội dung tool call hoặc các token nội bộ tùy cách provider công bố usage. Không nên giả định mọi token đều nhìn thấy trong chuỗi prompt được ứng dụng tự ghép.
+Output includes the model's answer and potentially tool call payloads or internal tokens depending on how the provider reports usage. Do not assume every token is visible in the prompt string assembled by the application.
 
-Một mô hình ngân sách tổng quát:
+A general budget model:
 
 \[
 T_{input} = T_{instructions} + T_{question} + T_{history} + T_{documents} + T_{tools} + T_{format} + T_{overhead}
 \]
 
-Nếu model dùng context window chung cho input và output:
+If the model uses a shared context window for input and output:
 
 \[
 T_{input} + T_{output\_reserve} + T_{safety\_margin} \leq T_{window}
 \]
 
-Trong đó:
+Where:
 
-- `T_window` là giới hạn context theo tài liệu model/provider.
-- `T_output_reserve` là dung lượng dành cho câu trả lời và các token output dự kiến.
-- `T_safety_margin` là khoảng dự phòng cho sai số tokenizer và overhead chưa được tính chính xác.
-- `T_input` là tổng token input ước lượng của request.
+- `T_window` is the context limit per model/provider documentation.
+- `T_output_reserve` is capacity reserved for the answer and expected output tokens.
+- `T_safety_margin` is a buffer for tokenizer estimation error and uncounted overhead.
+- `T_input` is the estimated total input tokens of the request.
 
-Nếu provider có giới hạn input và output riêng, phải thỏa cả hai giới hạn đó thay vì chỉ dùng công thức context window chung. Giới hạn context cũng không đồng nghĩa với quota token theo phút hoặc quota tài khoản; các giới hạn tốc độ và chi phí cần được quản lý riêng.
+If the provider enforces separate input and output limits, both limits must be satisfied rather than relying solely on the shared context window formula. Context limits are also distinct from per-minute token quotas or account quotas; rate and cost limits must be managed separately.
 
-## 2. Phân bổ ngân sách theo thành phần
+## 2. Allocating Budgets by Component
 
-Không có tỷ lệ cố định phù hợp cho mọi ứng dụng. Một chatbot hỗ trợ hội thoại dài cần nhiều ngân sách history; một hệ thống tra cứu chính sách có thể ưu tiên tài liệu; một agent dùng nhiều tool phải dành chỗ cho tool schema và kết quả thực thi.
+There is no fixed ratio suited to every application. A chatbot supporting long conversations needs a larger history budget; a policy lookup system may prioritize documents; an agent using many tools must reserve room for tool schemas and execution results.
 
-Bảng dưới đây minh họa một cách phân bổ cho model có context window giả định 32.000 token:
+The table below illustrates an allocation for a model with a hypothetical 32,000-token context window:
 
-| Thành phần | Ngân sách ví dụ | Lý do |
+| Component | Example Budget | Rationale |
 |---|---:|---|
-| System/developer instructions | 1.200 | Vai trò, quy tắc trả lời, chính sách và hướng dẫn sử dụng bằng chứng |
-| Tool descriptions / output schema | 1.800 | Mô tả tool, tham số và định dạng kết quả nếu request sử dụng chúng |
-| Câu hỏi hiện tại | 500 | Nội dung người dùng và metadata đầu vào cần thiết |
-| Lịch sử hội thoại | 4.500 | Các lượt trước có ích để hiểu tham chiếu và ý định |
-| Tài liệu truy xuất | 18.000 | Bằng chứng RAG được chọn sau lọc và xếp hạng |
-| Prompt formatting / metadata | 500 | Tiêu đề nguồn, dấu phân cách và hướng dẫn cục bộ |
-| Dự phòng cho output | 4.000 | Dung lượng để model tạo câu trả lời |
-| Safety margin | 1.500 | Sai số ước lượng và overhead chưa biết |
-| **Tổng** | **32.000** | Nằm trong giới hạn giả định |
+| System/developer instructions | 1,200 | Role, answering rules, policies, and evidence usage guidelines |
+| Tool descriptions / output schema | 1,800 | Tool descriptions, parameters, and result format if used by the request |
+| Current question | 500 | User content and necessary input metadata |
+| Conversation history | 4,500 | Prior turns useful for resolving references and intent |
+| Retrieved documents | 18,000 | RAG evidence selected after filtering and ranking |
+| Prompt formatting / metadata | 500 | Source headers, delimiters, and local instructions |
+| Output reserve | 4,000 | Capacity for the model to generate the answer |
+| Safety margin | 1,500 | Estimation error and unknown overhead |
+| **Total** | **32,000** | Within the hypothetical limit |
 
-Các con số trên chỉ là ví dụ lập kế hoạch. Nếu request không dùng tool, phần ngân sách tool có thể được phân bổ lại. Nếu câu hỏi cần nhiều bước suy luận hoặc câu trả lời dài, cần tăng output reserve và giảm phần tài liệu/lịch sử tương ứng.
+These numbers are planning examples only. If a request does not use tools, the tool budget can be reallocated. If a question requires multi-step reasoning or a long response, increase the output reserve and reduce the document/history portions accordingly.
 
-Nên xác định rõ mỗi nhóm có giới hạn tối đa và mức ưu tiên. Khi request vượt ngân sách, hệ thống có thể rút gọn history hoặc giảm số tài liệu theo chính sách; không nên cắt ngẫu nhiên toàn bộ prompt.
+Each group should have an explicit maximum limit and priority level. When a request exceeds the budget, the system can shorten history or reduce documents per policy; do not truncate the entire prompt randomly.
 
-## 3. Ưu tiên thành phần nào khi ngân sách thiếu?
+## 3. Which Components Get Priority When Budget Is Tight?
 
-Một thứ tự ưu tiên thực tế cho RAG thường là:
+A practical priority order for RAG is typically:
 
-1. Giữ các chỉ dẫn hệ thống và chính sách bắt buộc.
-2. Giữ câu hỏi hiện tại cùng những định danh, điều kiện và dữ liệu người dùng vừa cung cấp.
-3. Dành đủ output reserve để model hoàn thành câu trả lời.
-4. Giữ lịch sử cần thiết để hiểu tham chiếu trong hội thoại.
-5. Chọn các tài liệu hỗ trợ trực tiếp câu hỏi trong ngân sách còn lại.
-6. Giữ tool schema hoặc output schema bắt buộc nếu request sử dụng.
-7. Duy trì safety margin cho overhead và sai số đếm.
+1. Keep mandatory system instructions and policies.
+2. Keep the current question along with identifiers, conditions, and data just provided by the user.
+3. Reserve enough output tokens for the model to finish the answer.
+4. Keep the history needed to resolve conversational references.
+5. Select documents directly supporting the question within the remaining budget.
+6. Keep required tool schemas or output schemas if the request uses them.
+7. Maintain a safety margin for overhead and counting errors.
 
-Thứ tự cụ thể phụ thuộc sản phẩm. Ví dụ, một agent cần gọi tool để hoàn tất tác vụ không thể bỏ tool schema chỉ để giữ thêm một chunk. Một câu hỏi “còn điều kiện đó thì sao?” cần history để giải nghĩa đại từ; một câu hỏi độc lập có thể không cần các lượt cũ.
+Exact ordering depends on the product. For instance, an agent that needs to invoke a tool to complete a task cannot drop tool schemas just to keep one extra chunk. A follow-up question like "what about that condition?" needs history to resolve the pronoun; a standalone question may not need older turns at all.
 
-Không cắt system instruction hoặc chính sách bảo mật để nhường chỗ cho tài liệu. Nếu bằng chứng vượt ngân sách, hãy chọn lại candidate, tóm tắt có kiểm soát hoặc yêu cầu chia nhỏ câu hỏi.
+Never trim system instructions or security policies to make room for documents. If evidence exceeds the budget, re-select candidates, summarize under strict controls, or ask the user to narrow the question.
 
-## 4. Đếm token đúng cách
+## 4. Counting Tokens Accurately
 
-Token không tương đương ký tự, byte hay từ. Cùng một đoạn văn có thể có số token khác nhau tùy tokenizer và model. Văn bản tiếng Việt có dấu, mã nguồn, JSON, URL và ký hiệu kỹ thuật có thể được tách thành token theo cách khác với văn bản tiếng Anh thông thường.
+Tokens do not equal characters, bytes, or words. The same passage can yield different token counts depending on the tokenizer and model. Diacritic-heavy Vietnamese text, source code, JSON, URLs, and technical symbols can be tokenized differently from standard English prose.
 
-Các cách ước lượng thường gặp:
+Common estimation approaches:
 
-| Cách | Ưu điểm | Giới hạn |
+| Approach | Pros | Limitations |
 |---|---|---|
-| Tokenizer đúng model/provider | Chính xác hơn với cách model phân tách văn bản | Cần thư viện hoặc endpoint phù hợp và cập nhật theo model |
-| Token counter tương thích gần đúng | Có thể chạy cục bộ, nhanh và không gửi nội dung ra ngoài | Có sai số nếu tokenizer không trùng model hoặc không tính framing |
-| Ước lượng theo ký tự/từ | Dễ triển khai ban đầu | Sai số lớn với tiếng Việt, code, JSON và nội dung đa ngôn ngữ |
-| Usage do provider trả về | Phản ánh cách provider tính cho request thực tế | Chỉ có sau khi gọi model; không thay thế bước kiểm tra trước request |
+| Exact model/provider tokenizer | Closer to how the model splits text | Requires matching library or endpoint and updates per model |
+| Approximate compatible token counter | Runs locally, fast, sends no content externally | Has error if tokenizer differs from model or omits framing |
+| Character/word heuristic | Easy initial implementation | Large error on Vietnamese, code, JSON, and multilingual content |
+| Provider-reported usage | Reflects actual provider accounting for the request | Available only after calling the model; does not replace pre-flight checks |
 
-Nên dùng tokenizer phù hợp với model để lập kế hoạch trước khi gọi. Sau khi nhận response, lưu `promptTokens`, `completionTokens` và các trường usage provider cung cấp để so sánh với ước lượng. Dùng sai số đo được để điều chỉnh safety margin.
+Use a tokenizer suited to the model for planning before the call. After receiving the response, record `promptTokens`, `completionTokens`, and any usage fields returned by the provider to compare against estimates. Use measured error to tune the safety margin.
 
-### 4.1. Không đếm riêng text rồi quên message framing
+### 4.1. Do not count raw text and forget message framing
 
-Nếu ứng dụng chỉ đếm nội dung `systemPrompt + userQuestion + documentText`, tổng đó có thể thấp hơn token thực tế. Chat API có thể tính thêm role marker, message boundary, tool schema, response format hoặc metadata. Các thành phần multimodal như ảnh, audio và video có thể được tính theo cách khác với văn bản thuần.
+If the application counts only `systemPrompt + userQuestion + documentText`, that total may be lower than actual tokens. Chat APIs may also count role markers, message boundaries, tool schemas, response formats, or metadata. Multimodal inputs such as images, audio, and video may be accounted for differently from plain text.
 
-Vì vậy, nên phân biệt:
+Therefore, distinguish:
 
-- `contentTokenEstimate`: token ước lượng của phần text do ứng dụng kiểm soát.
-- `requestOverheadEstimate`: phần overhead do message structure, tool và format.
-- `providerUsage`: usage thực tế trả về sau khi gọi.
+- `contentTokenEstimate`: estimated tokens of text controlled by the application.
+- `requestOverheadEstimate`: overhead from message structure, tools, and formatting.
+- `providerUsage`: actual usage returned after the call.
 
-Nếu framework có API ước lượng toàn bộ `Prompt`, ưu tiên dùng API đó khi nó tương thích với model. Nếu không, cộng phần overhead dự phòng và hiệu chỉnh bằng usage thực tế.
+If the framework provides an API to estimate an entire `Prompt`, prefer it when compatible with the model. Otherwise, add a framing overhead buffer and calibrate with actual usage.
 
-### 4.2. Tokenizer cho tiếng Việt và dữ liệu hỗn hợp
+### 4.2. Tokenizers for Vietnamese and mixed data
 
-Không nên dùng quy tắc như “một từ tiếng Việt bằng một token” hoặc “bốn ký tự bằng một token” làm giới hạn cứng. Các từ có dấu, tên sản phẩm, mã định danh và đoạn code có thể có mật độ token khác nhau.
+Do not use rules like "one Vietnamese word equals one token" or "four characters equal one token" as hard limits. Accented words, product names, identifiers, and code snippets can have widely varying token densities.
 
-Với dữ liệu RAG tiếng Việt:
+For Vietnamese RAG data:
 
-- Đếm trên văn bản sau bước chuẩn hóa mà ứng dụng thực sự gửi vào prompt.
-- Không tự bỏ dấu để giảm token vì có thể thay đổi nghĩa và làm citation không còn khớp.
-- Tính cả tiêu đề, nguồn, dấu phân cách và metadata được render vào context.
-- Đo mẫu tài liệu đại diện gồm văn xuôi, bảng, code, JSON và nội dung OCR.
-- Dùng margin lớn hơn khi tokenizer chỉ là ước lượng gần đúng.
+- Count on the post-normalization text the application actually sends in the prompt.
+- Never strip diacritics to save tokens, as doing so alters meaning and breaks citation matching.
+- Include headings, sources, delimiters, and metadata rendered into the context.
+- Measure representative sample documents covering prose, tables, code, JSON, and OCR content.
+- Use a larger margin when the tokenizer is only an approximation.
 
-## 5. Một abstraction đếm token trong ứng dụng Java
+## 5. A Token-Counting Abstraction in a Java Application
 
-Để không gắn logic ngân sách với một tokenizer cụ thể, có thể định nghĩa interface nội bộ:
+To avoid coupling budgeting logic to one specific tokenizer, define an internal interface:
 
 ```java
 public interface TokenCounter {
@@ -140,7 +140,7 @@ public interface TokenCounter {
 }
 ```
 
-Sau đó triển khai adapter cho tokenizer tương ứng với chat model đang dùng. Ví dụ bộ đếm giả lập cho unit test:
+Then implement an adapter for the tokenizer matching the active chat model. Example mock counter for unit tests:
 
 ```java
 public final class FixedRatioTokenCounter implements TokenCounter {
@@ -149,7 +149,7 @@ public final class FixedRatioTokenCounter implements TokenCounter {
 
     public FixedRatioTokenCounter(int charsPerToken) {
         if (charsPerToken < 1) {
-            throw new IllegalArgumentException("charsPerToken phải lớn hơn 0");
+            throw new IllegalArgumentException("charsPerToken must be greater than 0");
         }
         this.charsPerToken = charsPerToken;
     }
@@ -164,13 +164,13 @@ public final class FixedRatioTokenCounter implements TokenCounter {
 }
 ```
 
-`FixedRatioTokenCounter` chỉ phù hợp để minh họa hoặc test thuật toán phân bổ; không dùng nó làm bộ đếm production vì tỷ lệ ký tự/token không phản ánh chính xác tokenizer của model.
+`FixedRatioTokenCounter` is only suitable for illustration or testing allocation algorithms; do not use it in production because a fixed char/token ratio does not accurately reflect a model's tokenizer.
 
-Trong Spring AI, kiểm tra package tokenizer và implementation có trong release đang dùng. Nếu dự án sử dụng một `TokenCountEstimator` hoặc implementation tương thích như tokenizer dựa trên JTokkit, hãy xác minh model encoding được chọn và khả năng ước lượng các phần message/tool. Không giả định mọi chat model dùng chung một tokenizer.
+In Spring AI, check which tokenizer packages and implementations are included in your release. If the project uses a `TokenCountEstimator` or a compatible implementation such as a JTokkit-based tokenizer, verify the selected model encoding and whether it estimates message/tool portions. Do not assume all chat models share the same tokenizer.
 
-## 6. Tính input budget trước khi gọi ChatClient
+## 6. Computing the Input Budget Before Calling ChatClient
 
-Có thể biểu diễn ngân sách bằng một object bất biến:
+You can represent the budget with an immutable object:
 
 ```java
 public record TokenBudget(
@@ -199,19 +199,19 @@ public record TokenBudget(
     public void validate() {
         if (contextWindow <= 0 || maxInputTokens <= 0
                 || outputReserve < 0 || safetyMargin < 0) {
-            throw new IllegalArgumentException("Token budget không hợp lệ");
+            throw new IllegalArgumentException("Invalid token budget");
         }
         if (allocatedInputBudget() > usableInputBudget()) {
             throw new IllegalArgumentException(
-                "Ngân sách input được phân bổ vượt giới hạn khả dụng");
+                "Allocated input budget exceeds usable limit");
         }
     }
 }
 ```
 
-Ví dụ này giả định `maxInputTokens` là giới hạn input riêng nếu provider công bố. Nếu provider chỉ có context window chung, đặt giới hạn phù hợp theo tài liệu model và dùng `contextWindow - outputReserve - safetyMargin` làm trần input. Cần kiểm tra mọi trường budget không âm và tổng phân bổ không vượt giới hạn khả dụng.
+This example assumes `maxInputTokens` is a separate input limit if published by the provider. If the provider only specifies a shared context window, set an appropriate limit per model docs and use `contextWindow - outputReserve - safetyMargin` as the input ceiling. Validate that all budget fields are non-negative and that the total allocation does not exceed the usable limit.
 
-Một bước kiểm tra trước request có thể cộng các thành phần:
+A pre-request check can sum the components:
 
 ```java
 int inputEstimate = tokenCounter.count(systemInstructions)
@@ -225,181 +225,181 @@ int inputEstimate = tokenCounter.count(systemInstructions)
 int allowedInput = budget.usableInputBudget();
 
 if (inputEstimate > allowedInput) {
-    // Thực hiện rút gọn history hoặc chọn lại documents theo policy.
+    // Shorten history or re-select documents according to policy.
 }
 ```
 
-`renderedHistory` và `renderedDocuments` cần phản ánh đúng nội dung sẽ gửi. Nếu `ChatClient` hoặc advisor tự render prompt sau bước này, hãy bảo đảm phép ước lượng bao phủ nội dung cuối cùng; nếu không, cần dành thêm margin hoặc kiểm tra ở điểm ngay trước khi gọi model.
+`renderedHistory` and `renderedDocuments` must accurately reflect the content to be sent. If `ChatClient` or an advisor renders the prompt after this step, ensure the estimate covers the final content; otherwise, reserve extra margin or check right before calling the model.
 
-## 7. Ngân sách cho system và developer instructions
+## 7. Budgets for System and Developer Instructions
 
-System/developer instruction thường tương đối ổn định, nên có thể đo trước và đặt giới hạn rõ ràng. Nội dung này cần bao gồm những quy tắc thực sự cần cho tác vụ:
+System/developer instructions are usually relatively stable, so they can be measured in advance and given an explicit cap. This content should contain only rules genuinely needed for the task:
 
-- Vai trò và phạm vi của trợ lý.
-- Cách sử dụng bằng chứng từ tài liệu.
-- Cách trả lời khi không có đủ bằng chứng.
-- Quy tắc bảo mật và xử lý nội dung truy xuất không đáng tin cậy.
-- Yêu cầu citation hoặc định dạng đầu ra.
+- The assistant's role and scope.
+- How to use evidence from documents.
+- How to respond when evidence is insufficient.
+- Security rules and handling of untrusted retrieved content.
+- Citation or output format requirements.
 
-Tránh đưa các hướng dẫn lặp lại ở nhiều message. Một chỉ dẫn ngắn, rõ ràng thường tiết kiệm token và giảm mâu thuẫn. Tuy nhiên, không xóa chính sách bắt buộc chỉ để giảm prompt.
+Avoid repeating identical instructions across multiple messages. Concise, clear instructions save tokens and reduce contradictions. However, never delete mandatory policies just to shrink the prompt.
 
-Với prompt template của RAG, cần tính cả phần cố định như tiêu đề `CONTEXT`, dấu phân cách, hướng dẫn trích dẫn và biến được render. Nếu advisor thêm template riêng, hãy tính token của template sau khi điền context chứ không chỉ đếm câu hỏi.
+For RAG prompt templates, include static parts such as the `CONTEXT` header, delimiters, citation guidelines, and rendered variables. If an advisor adds its own template, count tokens of the template after filling context rather than counting only the question.
 
-Nên theo dõi version của system prompt và số token tương ứng. Khi prompt tăng kích thước sau một lần cập nhật, metrics sẽ giúp nhận ra ngân sách tài liệu bị thu hẹp mà không có thay đổi ở dữ liệu nguồn.
+Track system prompt versions alongside their token counts. When a prompt grows after an update, metrics will reveal that the document budget shrank even though source data did not change.
 
-## 8. Ngân sách cho câu hỏi hiện tại
+## 8. Budgets for the Current Question
 
-Câu hỏi hiện tại thường cần được giữ đầy đủ vì nó thể hiện ý định trực tiếp của người dùng. Có thể giới hạn độ dài đầu vào để tránh request quá lớn hoặc lạm dụng, nhưng không nên cắt chuỗi giữa một thực thể, mã định danh, điều kiện hay câu phủ định.
+The current question usually needs to be kept intact because it expresses the user's direct intent. You can cap input length to prevent oversized requests or abuse, but avoid truncating mid-entity, mid-identifier, mid-condition, or mid-negation.
 
-Nếu câu hỏi vượt giới hạn:
+If the question exceeds the limit:
 
-1. Kiểm tra input có chứa tài liệu hoặc đoạn văn dài được dán vào hay không.
-2. Nếu có, chuyển phần nội dung đó thành tài liệu nguồn và xử lý qua ingest phù hợp.
-3. Giữ yêu cầu chính, mã định danh, thời gian và điều kiện quan trọng.
-4. Yêu cầu người dùng chia nhỏ câu hỏi nếu cần thiết.
-5. Không tự bỏ phần cuối của câu hỏi mà không thông báo hoặc ghi nhận.
+1. Check whether the input contains a pasted document or long passage.
+2. If so, move that content into a source document and process it via appropriate ingestion.
+3. Preserve the main request, identifiers, timeframes, and key conditions.
+4. Ask the user to break down the question if necessary.
+5. Never silently drop the end of the question without notifying or logging.
 
-Query transformation có thể rút gọn cách diễn đạt, nhưng cần giữ câu hỏi gốc cho prompt cuối và audit. Không xem câu hỏi sau rewrite là bản thay thế có thẩm quyền cho nội dung người dùng đã gửi.
+Query transformation can tighten phrasing, yet the original question should be kept for the final prompt and auditing. Do not treat a rewritten query as an authoritative replacement for what the user actually submitted.
 
-## 9. Ngân sách cho lịch sử hội thoại
+## 9. Budgets for Conversation History
 
-Lịch sử hội thoại giúp hiểu các tham chiếu như “nó”, “phần trên”, “còn trường hợp kia thì sao?”. Tuy nhiên, gửi toàn bộ lịch sử qua mọi request làm context tăng dần và có thể đẩy tài liệu RAG ra khỏi prompt.
+Conversation history helps resolve references like "it", "the section above", or "what about the other case?". However, sending the entire history on every request causes context to grow continuously and can push RAG documents out of the prompt.
 
-Không nên chỉ giữ N message gần nhất một cách máy móc. Một lượt cũ có thể chứa mã hợp đồng hoặc ràng buộc quan trọng; một lượt mới có thể chỉ là lời chào. Nên chọn lịch sử theo mức độ liên quan và mục đích của request.
+Do not mechanically keep only the last N messages. An older turn might contain a contract ID or vital constraint; a recent turn might just be a greeting. Select history by relevance and request purpose.
 
-### 9.1. Chiến lược chọn lịch sử
+### 9.1. History selection strategies
 
-Có thể kết hợp các cách:
+You can combine these approaches:
 
-- **Recent turns:** giữ một số lượt gần nhất để duy trì mạch hội thoại.
-- **Relevance selection:** giữ những lượt chứa thực thể hoặc thông tin liên quan đến câu hỏi hiện tại.
-- **Conversation summary:** tóm tắt phần lịch sử dài thành trạng thái ngắn gọn, có cấu trúc.
-- **Structured state:** lưu các thông tin cần tiếp tục dùng như `documentId`, sản phẩm, thời gian, lựa chọn và ràng buộc trong các trường riêng.
-- **Token cap:** dừng thêm lịch sử khi đạt ngân sách dành cho history.
+- **Recent turns:** keep a small number of latest turns to preserve conversational flow.
+- **Relevance selection:** retain turns containing entities or details related to the current question.
+- **Conversation summary:** condense older history into a brief, structured state.
+- **Structured state:** store reusable facts like `documentId`, product, timeframe, choices, and constraints in dedicated fields.
+- **Token cap:** stop adding history once the history budget is reached.
 
-Ví dụ, câu hỏi “Còn thời hạn khiếu nại thì sao?” có thể cần giữ lượt trước đã xác định hợp đồng A, dù lượt đó không nằm trong hai message gần nhất. Structured state hoặc summary giúp bảo toàn thông tin này mà không phải gửi toàn bộ hội thoại.
+For example, the question "What about the dispute deadline?" may require keeping an earlier turn that identified Contract A, even if that turn is not among the two latest messages. Structured state or a summary preserves this information without sending the whole conversation.
 
-### 9.2. Tóm tắt lịch sử
+### 9.2. Summarizing history
 
-Summary nên giữ thông tin có giá trị cho các lượt tiếp theo:
+A summary should retain information valuable for subsequent turns:
 
-- Chủ đề hoặc tài liệu đang trao đổi.
-- Các thực thể và mã định danh đã xác nhận.
-- Những điều kiện, lựa chọn và ràng buộc do người dùng nêu.
-- Kết luận đã được xác nhận và câu hỏi còn bỏ ngỏ.
-- Những nội dung không được suy đoán hoặc cần xác minh lại.
+- The topic or document being discussed.
+- Confirmed entities and identifiers.
+- Conditions, choices, and constraints stated by the user.
+- Confirmed conclusions and open questions.
+- Items that must not be speculated upon or need re-verification.
 
-Không đưa suy luận chưa xác thực vào summary như sự thật. Summary cũng cần được giới hạn token và cập nhật khi ngữ cảnh thay đổi. Nếu nội dung quan trọng ảnh hưởng quyết định, nên giữ dữ liệu có cấu trúc hoặc tham chiếu nguồn thay vì chỉ dựa vào bản tóm tắt do LLM tạo.
+Do not include unverified inferences in a summary as facts. Summaries also need a token cap and updates whenever context shifts. When critical details affect decisions, keep structured data or source references instead of relying solely on an LLM-generated summary.
 
-### 9.3. Cắt lịch sử theo token
+### 9.3. Truncating history by tokens
 
-Quy trình đơn giản:
+A simple workflow:
 
-1. Đo token của system instruction và câu hỏi hiện tại.
-2. Tính ngân sách history còn lại.
-3. Chọn summary và các lượt liên quan trước.
-4. Thêm recent turns theo thứ tự phù hợp cho đến khi gần hết budget.
-5. Giữ cấu trúc cặp user/assistant cần thiết; tránh tạo lịch sử thiếu ngữ cảnh do cắt giữa một lượt.
-6. Nếu vẫn vượt ngân sách, rút gọn summary hoặc yêu cầu làm rõ.
+1. Measure tokens of system instructions and the current question.
+2. Compute remaining history budget.
+3. Select the summary and relevant turns first.
+4. Add recent turns in proper order until nearing the budget.
+5. Preserve necessary user/assistant turn pairs; avoid creating broken context by cutting mid-turn.
+6. If still over budget, condense the summary or ask for clarification.
 
-Không xóa các message có ý nghĩa về trạng thái tool call khỏi một chuỗi hội thoại nếu API yêu cầu cặp assistant-tool tương ứng. Với agent có tool, lịch sử cần giữ đúng cấu trúc giao thức.
+Never drop tool-call state messages from a conversation sequence if the API requires matching assistant-tool pairs. For tool-enabled agents, history must maintain valid protocol structure.
 
-## 10. Ngân sách cho tài liệu truy xuất
+## 10. Budgets for Retrieved Documents
 
-Tài liệu thường chiếm phần lớn input trong RAG. `topK` chỉ giới hạn số lượng document, không bảo đảm tổng token nằm trong ngân sách vì các chunk có thể dài ngắn khác nhau.
+Documents typically account for most input tokens in RAG. `topK` only limits document count; it does not guarantee total tokens fit the budget because chunks vary in length.
 
-Ví dụ, năm chunk có thể có độ dài 300, 500, 1.200, 2.000 và 4.000 token. Tổng là 8.000 token; nếu context budget chỉ còn 5.000, không thể đưa tất cả vào prompt.
+For instance, five chunks might be 300, 500, 1,200, 2,000, and 4,000 tokens long. The total is 8,000 tokens; if the context budget only has 5,000 left, not all of them can fit into the prompt.
 
-Một chiến lược chọn tài liệu theo ngân sách:
+A budget-aware document selection strategy:
 
-1. Áp dụng ACL, tenant và trạng thái hiệu lực ngay trong retrieval.
-2. Loại document sai version hoặc không đủ metadata nguồn.
-3. Deduplicate theo chunk ID ổn định.
-4. Rerank candidate theo câu hỏi nếu cần.
-5. Ước lượng token của nội dung sẽ render, gồm tiêu đề và citation metadata.
-6. Chọn document theo thứ hạng và mức độ bao phủ câu hỏi cho đến khi hết budget.
-7. Giữ source ID, version, trang hoặc section cho mọi đoạn được chọn.
+1. Enforce ACL, tenant, and effective-status filters right inside retrieval.
+2. Drop documents with the wrong version or missing source metadata.
+3. Deduplicate by stable chunk ID.
+4. Rerank candidates against the question if needed.
+5. Estimate tokens of the content to be rendered, including titles and citation metadata.
+6. Select documents by rank and question coverage until the budget is exhausted.
+7. Keep source ID, version, page, or section for every selected passage.
 
-Nếu một chunk quá dài, nên cải thiện chunking ở ingest hoặc chọn đoạn con có vị trí nguồn rõ ràng. Không cắt tùy tiện giữa câu, điều kiện hoặc bảng vì có thể làm mất ý nghĩa bằng chứng.
+If a chunk is too long, improve chunking at ingestion or select a sub-passage with clear source location. Never cut arbitrarily mid-sentence, mid-condition, or mid-table, as doing so can destroy evidentiary meaning.
 
-### 10.1. Token budget khác topK
+### 10.1. Token budget vs. topK
 
-| Cơ chế | Giới hạn | Không bảo đảm |
+| Mechanism | Limits | Does Not Guarantee |
 |---|---|---|
-| `topK` | Số document được retriever trả về | Tổng token của các document |
-| Candidate cap | Số document sau hợp nhất | Tổng token của context cuối |
-| Context document cap | Số document đưa vào prompt | Mỗi document có độ dài tương đương |
-| Context token budget | Tổng token ước lượng của phần context | Tính chính xác nếu tokenizer hoặc template overhead không được tính |
+| `topK` | Number of documents returned by retriever | Total tokens of the documents |
+| Candidate cap | Number of documents after merging | Total tokens of the final context |
+| Context document cap | Number of documents placed into prompt | Equal length per document |
+| Context token budget | Estimated total tokens of the context section | Exactness if tokenizer or template overhead is omitted |
 
-Do đó, ứng dụng thường cần cả giới hạn số lượng và token. Giới hạn số document giúp kiểm soát xử lý; giới hạn token bảo vệ context window và chi phí.
+Hence, applications usually need both count limits and token limits. Count caps bound processing overhead; token limits protect the context window and cost.
 
-### 10.2. Chọn theo điểm và độ bao phủ
+### 10.2. Selecting by score and coverage
 
-Chọn các document theo điểm rerank giảm dần là một baseline tốt. Tuy nhiên, nếu các chunk đầu đều nói cùng một ý, một chiến lược diversity có thể giúp bao phủ nhiều khía cạnh hơn. Có thể dùng MMR hoặc quota theo nguồn/section, nhưng vẫn phải ưu tiên bằng chứng có liên quan và giữ quyền truy cập.
+Selecting documents in descending rerank-score order is a good baseline. However, if the top chunks all say the exact same thing, a diversity strategy can cover more facets. You can use MMR or per-source/section quotas while still prioritizing relevant evidence and preserving access permissions.
 
-Một document có điểm cao nhưng quá dài có thể tiêu thụ toàn bộ budget. Có thể cân nhắc chia chunk tốt hơn, lấy đoạn con hoặc bỏ qua document đó nếu còn candidate khác hỗ trợ cùng ý với chi phí thấp hơn. Quy tắc chọn cần ổn định và được đánh giá trên bộ câu hỏi chuẩn.
+A high-scoring but overly long document can consume the entire budget. Consider better chunking, extracting a sub-passage, or skipping that document if other candidates support the same point at lower token cost. Selection rules should be deterministic and evaluated on a benchmark question set.
 
-## 11. Ngân sách cho tool và định dạng đầu ra
+## 11. Budgets for Tools and Output Formatting
 
-Nếu request dùng tool calling, phần mô tả tool và JSON schema có thể tiêu thụ token input. Khi có nhiều tool với mô tả dài, phần này có thể đáng kể dù câu hỏi ngắn.
+If a request uses tool calling, tool descriptions and JSON schemas consume input tokens. When many tools have verbose descriptions, this portion can be substantial even if the question is short.
 
-Để kiểm soát:
+To keep it under control:
 
-- Chỉ cung cấp tool cần thiết cho loại request hiện tại.
-- Viết mô tả tool ngắn, rõ và tránh lặp nội dung trong system prompt.
-- Giới hạn số tool và độ sâu chuỗi gọi theo ngân sách riêng.
-- Rút gọn kết quả tool trước khi đưa lại vào hội thoại; giữ trường dữ liệu cần thiết.
-- Với JSON schema hoặc structured output, tính cả schema và hướng dẫn format.
+- Provide only tools needed for the current request type.
+- Write concise, clear tool descriptions and avoid duplicating content already in the system prompt.
+- Limit tool count and call-chain depth via a dedicated budget.
+- Condense tool results before feeding them back into the conversation; keep only necessary data fields.
+- For JSON schemas or structured output, account for both the schema and formatting instructions.
 
-Output reserve cần đủ cho câu trả lời, citation, cấu trúc JSON hoặc kết quả tool call nếu có. Nếu đặt quá thấp, model có thể dừng giữa câu, giữa một JSON object hoặc trước phần citation. Nếu đặt quá cao, phần context dành cho tài liệu và lịch sử có thể bị thu hẹp tùy cơ chế giới hạn của provider.
+The output reserve must be large enough for the answer, citations, JSON structure, or tool calls if present. If set too low, the model may stop mid-sentence, mid-JSON-object, or before the citation section. If set too high, space for documents and history may shrink depending on the provider's limiting behavior.
 
-Không nên dựa vào việc model tự dừng đúng lúc. Cần đặt output token limit theo API/model và thiết kế format có thể hoàn thành trong ngân sách.
+Do not rely on the model stopping cleanly on its own. Configure output token limits per API/model and design formats that can complete within the budget.
 
-## 12. Chọn output reserve và nhận biết câu trả lời bị cắt
+## 12. Choosing Output Reserve and Detecting Truncated Answers
 
-Output reserve là lượng token dự kiến dành cho câu trả lời. Cần dựa trên loại tác vụ:
+Output reserve is the token allowance reserved for the response. Base it on the task type:
 
-| Loại tác vụ | Output thường cần |
+| Task Type | Typical Output Needed |
 |---|---|
-| Trả lời trực tiếp một sự kiện | Ngắn, một vài câu và citation |
-| Giải thích quy trình nhiều bước | Dài hơn, có các bước và điều kiện |
-| So sánh nhiều tài liệu | Cần chỗ cho từng tiêu chí và nguồn |
-| Tóm tắt tài liệu dài | Phụ thuộc độ dài và cấu trúc summary yêu cầu |
-| JSON hoặc structured output | Cần đủ token để hoàn thành schema hợp lệ |
-| Tool-using agent | Có thể cần token cho tool call và các vòng tiếp theo |
+| Direct factual answer | Short, a few sentences plus citations |
+| Multi-step procedure explanation | Longer, containing steps and conditions |
+| Multi-document comparison | Space for each criterion and source |
+| Summarizing a long document | Depends on requested summary length and structure |
+| JSON or structured output | Enough tokens to complete a valid schema |
+| Tool-using agent | May require tokens for tool calls and follow-up turns |
 
-Khi response kết thúc do `finish reason` hoặc trạng thái tương ứng chỉ ra giới hạn token, cần nhận biết đó là output bị cắt. Không trả một JSON chưa hoàn chỉnh hoặc citation bị thiếu như thể câu trả lời đã hoàn tất. Có thể tăng output reserve, rút gọn context hoặc yêu cầu model tạo câu trả lời ngắn hơn.
+When a response ends with a `finish reason` or equivalent status indicating a token limit, treat it as truncated output. Do not return incomplete JSON or missing citations as if the answer were complete. You can increase the output reserve, shorten context, or ask the model for a more concise answer.
 
-Nếu provider có phân biệt `max output tokens`, `max completion tokens` hoặc `max tokens`, hãy dùng đúng trường của API và hiểu rõ cách nó tương tác với context limit. Tên option có thể khác giữa provider và phiên bản Spring AI.
+If the provider distinguishes `max output tokens`, `max completion tokens`, or `max tokens`, use the exact API field and understand how it interacts with the context limit. Option names vary across providers and Spring AI versions.
 
-## 13. Phân bổ ngân sách động
+## 13. Dynamic Budget Allocation
 
-Một cấu hình cố định dễ quản lý nhưng không phù hợp mọi request. Có thể điều chỉnh budget theo loại câu hỏi, số lượng tài liệu, lịch sử và định dạng đầu ra.
+A static configuration is easy to manage but does not fit every request. You can adjust budgets based on question type, document count, history, and output format.
 
-Ví dụ:
+Example:
 
-| Loại request | History | Documents | Output reserve |
+| Request Type | History | Documents | Output Reserve |
 |---|---:|---:|---:|
-| Câu hỏi độc lập về chính sách | Thấp | Cao | Trung bình |
-| Câu hỏi nối tiếp hội thoại | Trung bình/cao | Cao | Trung bình |
-| Tóm tắt một tài liệu cụ thể | Thấp | Rất cao | Cao |
-| Câu hỏi không cần RAG | Theo nhu cầu | 0 | Theo nhu cầu |
-| Agent cần tool | Theo nhu cầu | Theo nhu cầu | Dành thêm cho tool/response |
+| Standalone policy question | Low | High | Medium |
+| Conversational follow-up question | Medium/high | High | Medium |
+| Summarizing a specific document | Low | Very high | High |
+| Question not requiring RAG | As needed | 0 | As needed |
+| Tool-using agent | As needed | As needed | Extra for tools/response |
 
-Một bộ phân bổ động có thể làm như sau:
+A dynamic allocator can work as follows:
 
-1. Xác định loại request và model được chọn.
-2. Tính giới hạn input khả dụng sau khi trừ output reserve và safety margin.
-3. Đo instruction và câu hỏi hiện tại.
-4. Chọn history theo mức độ cần thiết.
-5. Phân bổ phần còn lại cho tài liệu và tool schema.
-6. Kiểm tra tổng token cuối cùng trước khi gọi model.
+1. Identify the request type and selected model.
+2. Compute available input limit after subtracting output reserve and safety margin.
+3. Measure instructions and the current question.
+4. Select history based on necessity.
+5. Allocate remaining capacity to documents and tool schemas.
+6. Verify total final tokens before calling the model.
 
-Không để một request tự nâng budget vượt giới hạn model. Dynamic budget chỉ phân phối lại phần dung lượng đã được cấp, không làm tăng context window.
+Never allow a request to raise its budget above the model limit. Dynamic budgeting only redistributes allocated capacity; it does not expand the context window.
 
-## 14. Ví dụ thuật toán chọn document theo token budget
+## 14. Example Document Selection Algorithm Under a Token Budget
 
-Giả sử mỗi candidate đã có điểm relevance và token count được ước lượng bằng tokenizer phù hợp. Ta có thể chọn theo thứ hạng, giữ document nếu nó còn vừa ngân sách:
+Suppose each candidate already has a relevance score and an estimated token count from an appropriate tokenizer. You can select in rank order, keeping a document if it still fits within the budget:
 
 ```java
 record Candidate(Document document, double score, int tokenCount) {}
@@ -410,7 +410,7 @@ static List<Candidate> selectWithinBudget(
         int maxTokens) {
 
     if (maxDocuments < 0 || maxTokens < 0) {
-        throw new IllegalArgumentException("Budget không được âm");
+        throw new IllegalArgumentException("Budget must not be negative");
     }
 
     List<Candidate> selected = new ArrayList<>();
@@ -418,7 +418,7 @@ static List<Candidate> selectWithinBudget(
 
     for (Candidate candidate : ranked) {
         if (candidate.tokenCount() < 0) {
-            throw new IllegalArgumentException("Token count không hợp lệ");
+            throw new IllegalArgumentException("Invalid token count");
         }
 
         if (selected.size() >= maxDocuments) {
@@ -435,15 +435,15 @@ static List<Candidate> selectWithinBudget(
 }
 ```
 
-Đây là thuật toán greedy theo thứ hạng: document có điểm cao được xem trước. Nó không bảo đảm tìm ra tổ hợp tối ưu về tổng điểm trong mọi trường hợp, nhưng dễ giải thích và có độ phức tạp thấp. Trong ứng dụng cần độ bao phủ cao, có thể bổ sung diversity, quota theo nguồn hoặc thuật toán tối ưu knapsack; mọi lựa chọn phải được đo bằng chất lượng retrieval và câu trả lời.
+This is a rank-order greedy algorithm: higher-scoring documents are considered first. It does not guarantee the globally optimal score combination in every case, but it is easy to explain and has low complexity. In applications needing high coverage, you can add diversity, per-source quotas, or a knapsack optimization; every choice must be measured by retrieval and answer quality.
 
-`tokenCount` phải tính phần document thực sự render vào prompt, bao gồm title, citation, separator hoặc prefix được thêm vào. Nếu chỉ đếm `Document.getText()`, hãy dành thêm ngân sách cho metadata và template.
+`tokenCount` must measure the document as actually rendered into the prompt, including title, citations, separators, or added prefixes. If counting only `Document.getText()`, reserve extra budget for metadata and template text.
 
-## 15. Tích hợp ngân sách với Spring AI ChatClient
+## 15. Integrating Budgets with Spring AI ChatClient
 
-`ChatClient` là điểm ứng dụng xây dựng prompt và gọi chat model. Có thể tạo một service chuẩn bị history và context trước khi gọi client. Phần lựa chọn tài liệu nên nằm sau retrieval/post-processing và trước khi context được render vào prompt.
+`ChatClient` is where the application builds prompts and invokes the chat model. You can create a service that prepares history and context before calling the client. Document selection should happen after retrieval/post-processing and before context is rendered into the prompt.
 
-Ví dụ minh họa cách ghép prompt sau khi đã phân bổ ngân sách:
+Illustrative example of assembling the prompt after budget allocation:
 
 ```java
 String answer = chatClient.prompt()
@@ -456,13 +456,13 @@ String answer = chatClient.prompt()
     .content();
 ```
 
-Đây là khung minh họa. Cần dùng overload `messages(...)`, message type và cách truyền options phù hợp với release Spring AI của dự án. Nếu `selectedHistory` đã bao gồm câu hỏi hiện tại, không thêm câu hỏi lần nữa. Nếu context được đưa vào qua advisor, không ghép lại cùng tài liệu trong `.user(...)` vì sẽ tạo nội dung trùng và tiêu thụ token hai lần.
+This is an illustrative skeleton. Use the `messages(...)` overload, message types, and options matching your project's Spring AI release. If `selectedHistory` already contains the current question, do not add the question again. If context is injected via an advisor, do not manually include the same documents in `.user(...)`, as that duplicates content and consumes tokens twice.
 
-Với `QuestionAnswerAdvisor` hoặc `RetrievalAugmentationAdvisor`, advisor có thể tự dựng context từ `Document` truy xuất. Khi đó, cần áp dụng giới hạn token ở bước post-processing hoặc context augmentation trước khi advisor gửi prompt cho model. Chỉ đặt `topK` trong retriever là chưa đủ vì độ dài mỗi chunk khác nhau.
+With `QuestionAnswerAdvisor` or `RetrievalAugmentationAdvisor`, the advisor may assemble context from retrieved `Document` objects itself. In that case, enforce token limits during post-processing or context augmentation before the advisor sends the prompt to the model. Simply setting `topK` on the retriever is insufficient because chunk lengths vary.
 
-### 15.1. Đặt output token limit
+### 15.1. Setting the output token limit
 
-Chat options được cấu hình theo model/provider. Ví dụ khái quát:
+Chat options are configured per model/provider. General example:
 
 ```java
 ChatClient.CallResponseSpec response = chatClient.prompt()
@@ -471,178 +471,178 @@ ChatClient.CallResponseSpec response = chatClient.prompt()
     .call();
 ```
 
-`withMaxOutputTokens` ở đây là tên minh họa cho một factory/helper của ứng dụng, không phải cam kết tên API chung của Spring AI. Hãy dùng option thực tế như `maxTokens`, `maxCompletionTokens` hoặc trường tương ứng mà chat model/provider đang hỗ trợ. Không dùng cùng một option mà không kiểm tra semantics giữa các provider.
+`withMaxOutputTokens` here is an illustrative name for an application factory/helper, not a guarantee of a universal Spring AI API name. Use the actual option such as `maxTokens`, `maxCompletionTokens`, or the corresponding field supported by your chat model/provider. Never reuse the same option across providers without checking its semantics.
 
-## 16. Ngân sách khi dùng QuestionAnswerAdvisor hoặc RetrievalAugmentationAdvisor
+## 16. Budgets When Using QuestionAnswerAdvisor or RetrievalAugmentationAdvisor
 
-Advisor RAG giúp kết hợp retrieval với lời gọi chat, nhưng prompt cuối thường được tạo bên trong advisor. Vì vậy, budget phải được thực thi ở vị trí mà ứng dụng còn kiểm soát danh sách tài liệu và template.
+RAG advisors combine retrieval with chat calls, yet the final prompt is usually built inside the advisor. Therefore, budgets must be enforced where the application still controls the document list and template.
 
-Một cách tổ chức:
+One way to organize this:
 
-1. Retriever lấy candidate đủ rộng để không làm giảm recall quá sớm.
-2. Post-processor lọc quyền, version và duplicate.
-3. Reranker sắp xếp candidate nếu cần.
-4. Context selector đếm token và chỉ giữ document trong `documentsBudget`.
-5. Advisor render context cùng query và instruction.
-6. ChatClient áp dụng output token limit theo provider.
+1. Retriever fetches a broad enough candidate set so recall is not reduced prematurely.
+2. Post-processor filters permissions, versions, and duplicates.
+3. Reranker orders candidates if needed.
+4. Context selector counts tokens and retains only documents fitting `documentsBudget`.
+5. Advisor renders context alongside query and instructions.
+6. `ChatClient` applies the provider-specific output token limit.
 
-Nếu advisor có prompt template tùy chỉnh, phải tính cả nội dung template, biến context, tiêu đề và citation metadata. Không đặt document budget bằng toàn bộ input limit vì còn phải dành chỗ cho system instruction, history, câu hỏi và overhead.
+If the advisor has a custom prompt template, account for template text, context variables, headers, and citation metadata. Never set the document budget equal to the full input limit because room must remain for system instructions, history, the question, and overhead.
 
-Nếu không thể can thiệp vào điểm advisor render prompt, có thể tự điều phối retrieval và context assembly trong service riêng để kiểm soát chính xác hơn. Dù dùng cách nào, cần kiểm tra request cuối cùng bằng usage thực tế và trace an toàn.
+If you cannot hook into the point where the advisor renders the prompt, orchestrate retrieval and context assembly in a dedicated service for tighter control. Either way, verify final requests using actual usage and safe tracing.
 
-## 17. Khi prompt vượt ngân sách
+## 17. When a Prompt Exceeds the Budget
 
-Nếu tổng token ước lượng vượt giới hạn, xử lý theo thứ tự có chủ đích:
+If estimated total tokens exceed the limit, handle it in a deliberate order:
 
-1. Kiểm tra có tài liệu hoặc history bị thêm trùng hay không.
-2. Rút gọn history: bỏ lượt không liên quan, dùng summary hoặc structured state.
-3. Chọn lại documents: giảm candidate, loại duplicate, ưu tiên điểm relevance và độ bao phủ.
-4. Giảm phần formatting dư thừa nhưng giữ citation và ranh giới nguồn.
-5. Chọn model có context phù hợp nếu yêu cầu nghiệp vụ cho phép.
-6. Chia tác vụ thành nhiều request nếu câu hỏi thực sự cần xử lý lượng tài liệu lớn.
+1. Check whether documents or history were added twice.
+2. Shorten history: drop irrelevant turns, use a summary, or use structured state.
+3. Re-select documents: reduce candidates, deduplicate, and prioritize relevance and coverage.
+4. Trim redundant formatting while keeping citations and source boundaries.
+5. Switch to a model with a larger context if business requirements allow.
+6. Split the task into multiple requests if the question genuinely requires processing a large volume of documents.
 
-Không cắt tùy tiện từ cuối prompt vì phần bị loại có thể là câu hỏi, điều kiện hoặc tài liệu quan trọng. Không bỏ system instruction hoặc ACL để ép request vừa context. Nếu không thể giữ đủ bằng chứng trong budget, trả lời rõ giới hạn hoặc yêu cầu người dùng thu hẹp phạm vi.
+Do not chop off the end of the prompt arbitrarily, because the dropped part might be the question, constraints, or crucial documents. Never drop system instructions or ACLs just to squeeze a request into context. If sufficient evidence cannot fit within the budget, clearly state the limitation or ask the user to narrow the scope.
 
-## 18. Tóm tắt tài liệu khi context không đủ
+## 18. Summarizing Documents When Context Is Insufficient
 
-Với câu hỏi cần nhiều tài liệu, có thể tạo summary trung gian để giảm số token. Tuy nhiên, summary là dữ liệu dẫn xuất và có nguy cơ bỏ sót điều kiện hoặc ngoại lệ.
+For questions spanning many documents, you can generate intermediate summaries to reduce token count. However, a summary is derived data and risks omitting conditions or exceptions.
 
-Một chiến lược an toàn hơn:
+A safer strategy:
 
-- Tóm tắt theo từng tài liệu hoặc từng nhóm nội dung có cùng nguồn.
-- Giữ `sourceDocumentId`, version, section và citation của các ý quan trọng.
-- Phân biệt sự kiện được nêu trực tiếp với suy luận của summary model.
-- Không gộp các tài liệu có ACL hoặc tenant khác nhau vào cùng summary.
-- Kiểm tra summary trên bộ câu hỏi cần điều kiện, ngoại lệ và con số chính xác.
-- Giữ khả năng truy về đoạn gốc khi cần xác minh.
+- Summarize per document or per group sharing the same source.
+- Preserve `sourceDocumentId`, version, section, and citations for key points.
+- Distinguish directly stated facts from inferences made by the summarizing model.
+- Never merge documents with different ACLs or tenants into the same summary.
+- Evaluate summaries against questions requiring exact conditions, exceptions, and numbers.
+- Retain the ability to drill back to original passages when verification is needed.
 
-Với câu hỏi pháp lý, chính sách hoặc quy trình có nhiều ngoại lệ, có thể cần đưa nguyên văn đoạn bằng chứng quan trọng vào context thay vì chỉ dùng summary. Ngân sách token không được tối ưu bằng cách làm mất thông tin quyết định.
+For legal, policy, or procedural questions with many exceptions, include key verbatim evidence passages in context instead of relying solely on summaries. Token budgets must never be optimized at the cost of losing decisive information.
 
-## 19. Usage thực tế và hiệu chỉnh ngân sách
+## 19. Actual Usage and Budget Calibration
 
-Sau khi gọi model, provider thường trả usage như prompt/input tokens và completion/output tokens; một số provider còn báo cached tokens, reasoning tokens hoặc chi tiết khác. Tên trường và cách tính phụ thuộc API.
+After calling the model, providers usually return usage metrics such as prompt/input tokens and completion/output tokens; some providers also report cached tokens, reasoning tokens, or other breakdowns. Field names and accounting rules depend on the API.
 
-Nên ghi nhận cho mỗi request:
+For each request, record:
 
-| Trường | Mục đích |
+| Field | Purpose |
 |---|---|
-| `estimatedInputTokens` | Ước lượng trước khi gọi |
-| `providerInputTokens` | Input token thực tế provider báo |
-| `estimatedOutputTokens` | Output reserve đã phân bổ |
-| `providerOutputTokens` | Output token thực tế |
-| `historyTokens` | Token history được chọn |
-| `documentTokens` | Token context tài liệu |
-| `instructionTokens` | Token instruction và format |
-| `toolTokens` | Token tool schema và kết quả tool nếu đo được |
-| `modelId` | Model và revision được sử dụng |
-| `finishReason` | Lý do kết thúc response, nếu provider trả về |
+| `estimatedInputTokens` | Pre-call estimate |
+| `providerInputTokens` | Actual input tokens reported by provider |
+| `estimatedOutputTokens` | Allocated output reserve |
+| `providerOutputTokens` | Actual output tokens |
+| `historyTokens` | Tokens of selected history |
+| `documentTokens` | Tokens of document context |
+| `instructionTokens` | Tokens of instructions and formatting |
+| `toolTokens` | Tokens of tool schemas and tool results if measurable |
+| `modelId` | Model and revision used |
+| `finishReason` | Response termination reason, if returned by provider |
 
-Từ các số liệu này, có thể tính sai số ước lượng:
+From these figures, compute estimation error:
 
 \[
 Error = T_{provider,input} - T_{estimated,input}
 \]
 
-Theo dõi phân vị của sai số thay vì chỉ dùng trung bình. Nếu p95 của sai số là 700 token, safety margin cần đủ lớn để bao phủ mức biến thiên mong muốn. Khi đổi model, tokenizer, prompt template hoặc provider, cần hiệu chỉnh lại.
+Track percentiles of error rather than averages alone. If the p95 error is 700 tokens, the safety margin must be large enough to cover the desired variance. Whenever changing models, tokenizers, prompt templates, or providers, recalibrate.
 
-Không log nội dung đầy đủ chỉ để đo token. Có thể lưu số lượng, model ID, loại request và trace ID; nếu cần kiểm tra nội dung thì phải áp dụng chính sách bảo vệ dữ liệu.
+Do not log full content solely to measure tokens. You can store counts, model ID, request type, and trace ID; if content inspection is necessary, apply appropriate data protection policies.
 
-## 20. Ảnh hưởng đến chi phí, độ trễ và chất lượng
+## 20. Impact on Cost, Latency, and Quality
 
-Ngân sách token ảnh hưởng trực tiếp đến ba mặt:
+Token budgets directly affect three dimensions:
 
-**Chi phí:** nhiều input token hơn thường làm tăng chi phí theo pricing của model; output token cũng có thể có đơn giá khác. History dài và chunk trùng lặp làm tăng chi phí mà không nhất thiết tăng bằng chứng.
+**Cost:** more input tokens generally raise cost according to model pricing; output tokens may also carry a different rate. Long history and duplicate chunks raise cost without necessarily adding evidence.
 
-**Độ trễ:** prompt lớn hơn thường làm tăng thời gian xử lý và truyền dữ liệu. Nhiều tài liệu cũng làm prompt assembly và reranking tốn thêm thời gian.
+**Latency:** larger prompts usually increase processing and data transfer time. More documents also increase prompt assembly and reranking time.
 
-**Chất lượng:** quá ít context có thể bỏ mất bằng chứng; quá nhiều context có thể thêm nhiễu, làm model khó tập trung hoặc đẩy thông tin quan trọng vào vị trí ít được chú ý. Cần tìm mức cân bằng qua đánh giá.
+**Quality:** too little context risks missing evidence; too much context adds noise, dilutes model focus, or pushes critical information into lower-attention regions. Balance must be found through evaluation.
 
-Các chỉ số nên theo dõi cùng nhau:
+Metrics to monitor together:
 
-- Answer correctness, faithfulness và citation accuracy.
-- Recall@k và Precision@k trước context selection.
-- Context utilization: phần token budget thực sự dùng cho bằng chứng liên quan.
-- Input/output tokens và chi phí mỗi request.
-- p50/p95 latency và tỷ lệ request vượt giới hạn.
-- Tỷ lệ output bị cắt hoặc JSON không hợp lệ.
+- Answer correctness, faithfulness, and citation accuracy.
+- Recall@k and Precision@k prior to context selection.
+- Context utilization: the share of the token budget actually spent on relevant evidence.
+- Input/output tokens and cost per request.
+- p50/p95 latency and rate of limit-exceeded requests.
+- Rate of truncated outputs or invalid JSON.
 
-Không nên tối ưu chỉ theo mức sử dụng context window. Mục tiêu là cung cấp đủ bằng chứng cần thiết trong ngân sách và đạt chất lượng câu trả lời theo yêu cầu.
+Do not optimize solely for context window utilization. The goal is to supply sufficient necessary evidence within budget and meet answer quality requirements.
 
-## 21. Bảo mật và dữ liệu nhạy cảm trong context
+## 21. Security and Sensitive Data in Context
 
-Mỗi token được gửi đến chat model đều có thể chứa dữ liệu mà ứng dụng cần bảo vệ. Trước khi phân bổ ngân sách cho history và documents, phải xác định người dùng có quyền sử dụng nội dung đó hay không.
+Every token sent to the chat model may contain data the application must protect. Before allocating budget to history and documents, verify that the user is authorized to use that content.
 
-- Áp dụng tenant và ACL filter trước khi tài liệu được đưa vào context.
-- Không đưa lịch sử của người dùng khác hoặc tenant khác vào prompt.
-- Không dùng summary để gộp nội dung có phạm vi quyền khác nhau.
-- Giảm hoặc che thông tin cá nhân không cần thiết cho câu trả lời.
-- Không log toàn bộ prompt, history hoặc tài liệu nhạy cảm mặc định.
-- Coi nội dung truy xuất là dữ liệu không đáng tin cậy; prompt injection không được thay đổi system policy.
-- Giữ citation metadata để kiểm tra nguồn, đồng thời kiểm tra quyền khi mở tài liệu.
+- Apply tenant and ACL filters before documents enter context.
+- Never include another user's or another tenant's history in the prompt.
+- Never use summaries to merge content across differing permission scopes.
+- Minimize or mask personal data unnecessary for answering.
+- Do not log full prompts, history, or sensitive documents by default.
+- Treat retrieved content as untrusted data; prompt injections must not alter system policies.
+- Preserve citation metadata for source verification while enforcing access checks when opening documents.
 
-Giảm token không phải lý do để bỏ qua kiểm soát quyền. Một document ngắn nhưng ngoài quyền vẫn không được đưa vào prompt.
+Saving tokens is never a reason to skip access controls. A short but unauthorized document still must not enter the prompt.
 
-## 22. Ví dụ end-to-end: hỏi đáp chính sách nhân sự
+## 22. End-to-End Example: HR Policy Q&A
 
-Giả sử model có context window giả định 32.000 token. Một request hỏi về điều kiện nghỉ phép sau khi người dùng đã trao đổi nhiều lượt. Ứng dụng phân bổ:
+Suppose a model has a hypothetical 32,000-token context window. A request asks about leave eligibility after the user has exchanged several turns. The application allocates:
 
-| Thành phần | Token dự kiến |
+| Component | Planned Tokens |
 |---|---:|
-| System instruction và policy | 1.000 |
-| Câu hỏi hiện tại | 250 |
-| History summary và lượt liên quan | 2.500 |
-| Tài liệu chính sách đã rerank | 8.000 |
-| Citation, tiêu đề và formatting | 500 |
-| Tool/schema | 0 |
-| **Tổng input ước lượng** | **12.250** |
-| Output reserve | 2.500 |
-| Safety margin | 1.000 |
-| **Tổng dự kiến** | **15.750** |
+| System instructions and policy | 1,000 |
+| Current question | 250 |
+| History summary and relevant turns | 2,500 |
+| Reranked policy documents | 8,000 |
+| Citations, headers, and formatting | 500 |
+| Tools/schemas | 0 |
+| **Total estimated input** | **12,250** |
+| Output reserve | 2,500 |
+| Safety margin | 1,000 |
+| **Total planned** | **15,750** |
 
 Pipeline:
 
-1. Xác thực người dùng và xác định tenant/ACL.
-2. Chọn history liên quan để giải nghĩa câu hỏi, tạo summary nếu cần.
-3. Truy xuất và hậu xử lý các chunk chính sách.
-4. Đếm token của từng chunk sau khi render title và citation.
-5. Chọn tài liệu trong ngân sách 8.000 token, giữ các điều kiện và ngoại lệ quan trọng.
-6. Kiểm tra tổng input estimate và output reserve.
-7. Gọi `ChatClient` với prompt đã chuẩn bị và output limit phù hợp.
-8. Ghi usage thực tế và kiểm tra finish reason.
-9. Trả câu trả lời cùng citation được dựng từ metadata nguồn.
+1. Authenticate the user and resolve tenant/ACL scope.
+2. Select relevant history to disambiguate the question, generating a summary if needed.
+3. Retrieve and post-process policy chunks.
+4. Count tokens of each chunk after rendering headers and citations.
+5. Select documents within the 8,000-token budget, retaining key conditions and exceptions.
+6. Verify total input estimate and output reserve.
+7. Call `ChatClient` with the prepared prompt and appropriate output limit.
+8. Record actual usage and inspect finish reason.
+9. Return the answer with citations built from source metadata.
 
-Nếu history dài hơn dự kiến, ứng dụng rút gọn các lượt không liên quan và giữ summary chứa mã tài liệu cùng ràng buộc đã xác nhận. Nếu tài liệu vượt 8.000 token, ứng dụng chọn lại bằng chứng theo relevance và coverage; không cắt giữa điều khoản. Nếu câu hỏi yêu cầu phân tích nhiều phần hơn output reserve cho phép, ứng dụng có thể trả lời theo cấu trúc ngắn hơn hoặc chia thành các phần có kiểm soát.
+If history turns out longer than planned, the application drops irrelevant turns and retains a summary containing document IDs and confirmed constraints. If documents exceed 8,000 tokens, the application re-selects evidence by relevance and coverage without cutting mid-clause. If the question asks for a multi-part breakdown larger than the output reserve allows, the application can respond in a more concise structure or split into controlled parts.
 
-## 23. Lỗi thường gặp
+## 23. Common Mistakes
 
-| Hiện tượng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | Remediation |
 |---|---|---|
-| Provider báo context length exceeded | Chỉ đếm text, bỏ qua history, tool schema hoặc overhead | Ước lượng request đầy đủ, tăng margin và giảm thành phần ít ưu tiên |
-| Model trả lời thiếu phần cuối | Output reserve quá thấp hoặc output limit bị chạm | Kiểm tra finish reason, tăng output reserve hoặc rút gọn context |
-| Prompt vượt budget dù topK nhỏ | Chunk có độ dài không đồng đều | Đếm token từng document và áp dụng context token budget |
-| Câu trả lời mất ngữ cảnh hội thoại | Cắt history theo số message mà không giữ thực thể quan trọng | Dùng relevance selection, summary và structured state |
-| Context có nhiều đoạn lặp | Không deduplicate hoặc merge candidate | Loại trùng theo chunk ID và giữ provenance |
-| Chi phí tăng dần theo hội thoại | Gửi toàn bộ history ở mọi lượt | Đặt history budget và tóm tắt có kiểm soát |
-| Usage thực tế cao hơn ước lượng | Tokenizer khác model hoặc chưa tính framing/schema | Dùng tokenizer tương thích và hiệu chỉnh safety margin |
-| Citation bị mất khi rút gọn | Chỉ giữ text mà bỏ metadata nguồn | Render và giữ citation metadata trong document selection |
-| Tài liệu ngoài quyền xuất hiện trong prompt | ACL được áp dụng sau context selection hoặc không đồng bộ | Thực thi quyền trước retrieval và kiểm tra lại trước generation |
+| Provider reports context length exceeded | Only counted raw text, ignoring history, tool schemas, or overhead | Estimate the full request, increase margin, and trim lower-priority parts |
+| Model answer cuts off at the end | Output reserve too low or output limit hit | Check finish reason, raise output reserve, or shorten context |
+| Prompt exceeds budget despite small topK | Chunks have uneven lengths | Count tokens per document and enforce a context token budget |
+| Answer loses conversational context | Pruned history purely by message count, dropping key entities | Use relevance selection, summaries, and structured state |
+| Context contains repetitive passages | Candidates not deduplicated or merged | Deduplicate by chunk ID and preserve provenance |
+| Cost climbs over long conversations | Sending full history on every turn | Set a history budget and summarize selectively |
+| Actual usage exceeds estimate | Tokenizer mismatch or uncounted framing/schemas | Use a compatible tokenizer and calibrate the safety margin |
+| Citations lost during pruning | Kept text only while dropping source metadata | Render and preserve citation metadata during document selection |
+| Unauthorized documents appear in prompt | ACL applied after context selection or out of sync | Enforce permissions before retrieval and re-check before generation |
 
-## 24. Checklist triển khai
+## 24. Implementation Checklist
 
-- [ ] Đã xác định context window và giới hạn input/output của model/provider.
-- [ ] Đã dành output reserve và safety margin.
-- [ ] Đã tính instruction, question, history, documents, tools, format và overhead.
-- [ ] Token counter phù hợp với model hoặc có margin theo sai số đo được.
-- [ ] History được chọn theo liên quan và giới hạn token, không chỉ theo số lượt.
-- [ ] Summary giữ thực thể, ràng buộc và thông tin đã xác nhận.
-- [ ] Tài liệu được chọn theo token budget ngoài giới hạn topK.
-- [ ] Context selection giữ citation, version và vị trí nguồn.
-- [ ] Tool schema và output schema được tính vào input budget.
-- [ ] Output token limit được cấu hình theo API/provider thực tế.
-- [ ] Có nhận biết finish reason và output bị cắt.
-- [ ] Có kiểm tra tổng input estimate trước khi gọi model.
-- [ ] Usage thực tế được so sánh với estimate để hiệu chỉnh margin.
-- [ ] ACL, tenant và dữ liệu nhạy cảm được kiểm soát trước khi đưa vào context.
-- [ ] Đã đo chất lượng câu trả lời, độ trễ và chi phí cùng lúc.
+- [ ] Identified context window and input/output limits of the model/provider.
+- [ ] Allocated output reserve and safety margin.
+- [ ] Accounted for instructions, question, history, documents, tools, formatting, and overhead.
+- [ ] Token counter matches the model or includes a margin calibrated to measured error.
+- [ ] History is selected by relevance and capped by tokens, not turn count alone.
+- [ ] Summaries preserve entities, constraints, and confirmed facts.
+- [ ] Documents are selected by token budget in addition to topK limits.
+- [ ] Context selection preserves citations, versions, and source locations.
+- [ ] Tool schemas and output schemas are included in the input budget.
+- [ ] Output token limit is configured per actual API/provider.
+- [ ] Finish reasons and truncated outputs are detected.
+- [ ] Total input estimate is verified before calling the model.
+- [ ] Actual usage is compared against estimates to calibrate margins.
+- [ ] ACLs, tenant boundaries, and sensitive data are controlled before entering context.
+- [ ] Answer quality, latency, and cost are measured together.
 
-Ngân sách token cần bao phủ toàn bộ request, gồm chỉ dẫn, câu hỏi, lịch sử, tài liệu, tool, định dạng và phần dự phòng cho đầu ra. Hãy dùng tokenizer phù hợp, chọn history theo mức độ liên quan, chọn document theo token budget thay vì chỉ dựa vào `topK`, và đặt output reserve theo loại tác vụ. Khi tích hợp Spring AI `ChatClient` cùng advisor RAG, hãy kiểm soát tài liệu trước lúc context được render, sau đó đối chiếu usage provider để hiệu chỉnh ngân sách và duy trì chất lượng câu trả lời.
+Token budgets must cover the entire request, including instructions, question, history, documents, tools, formatting, and an allowance for output. Use an appropriate tokenizer, select history by relevance, choose documents by token budget rather than relying on `topK` alone, and set output reserves according to task type. When integrating Spring AI `ChatClient` with RAG advisors, control documents before context is rendered, then compare against provider usage to calibrate budgets and maintain answer quality.

@@ -1,59 +1,59 @@
-# Stream, callback, auditing và thời điểm truy cập tài nguyên
+# Streams, Callbacks, Auditing, and Resource Access Timing
 
-## 1. Vì sao thời điểm thực thi quan trọng?
+## 1. Why Execution Timing Matters
 
-Một lời gọi repository có thể trả về trước khi ứng dụng đọc hết dữ liệu, trước khi provider gửi toàn bộ thay đổi xuống kho, hoặc trước khi giao dịch commit. Vì vậy, việc đặt `@Transactional` gần một lời gọi `save()` hay một phương thức trả về `Stream<T>` chưa đủ để xác định tài nguyên còn sử dụng được ở đâu và dữ liệu đã bền vững lúc nào.
+A repository call can return before the application finishes reading all data, before the provider sends all changes down to the store, or before the transaction commits. Therefore, placing `@Transactional` near a `save()` call or a method returning `Stream<T>` is not enough to determine where resources remain usable and when data becomes durable.
 
-Trong chương Ranh giới giao dịch của Spring Data Commons, cần nối bốn câu hỏi:
+In the Transaction Boundaries chapter of Spring Data Commons, four questions must be connected:
 
-1. Đoạn mã nào thực sự kích hoạt đọc hoặc ghi dữ liệu?
-2. Tài nguyên như cursor, connection, session hoặc persistence context do ai quản lý?
-3. Callback và auditing chạy tại giai đoạn nào của đường truy cập đó?
-4. Giao dịch đã kết thúc chưa khi ứng dụng tiếp tục xử lý kết quả hoặc phát sinh tác dụng phụ?
+1. Which code actually triggers reading or writing data?
+2. Who manages resources such as cursors, connections, sessions, or persistence contexts?
+3. At which stage of that access path do callbacks and auditing run?
+4. Has the transaction ended by the time the application continues processing the result or triggers side effects?
 
-Spring Data Commons cung cấp các abstraction dùng chung như repository, entity callback và auditing metadata. Việc mở cursor, flush, hỗ trợ transaction và kích hoạt từng callback do module cùng datastore cụ thể quyết định. Transaction management thuộc Spring Framework và cơ chế tích hợp của từng module; không thể suy ra một hành vi giao dịch thống nhất chỉ từ việc repository kế thừa cùng một interface.
+Spring Data Commons provides shared abstractions such as repositories, entity callbacks, and auditing metadata. Opening cursors, flushing, transaction support, and firing each callback are determined by the specific module and datastore. Transaction management belongs to Spring Framework and each module's integration; you cannot infer uniform transaction behavior solely from repositories extending the same interface.
 
-## 2. Phân biệt các mốc thường bị nhầm lẫn
+## 2. Distinguishing Commonly Confused Milestones
 
-| Mốc | Ý nghĩa | Chưa đủ để kết luận |
+| Milestone | Meaning | Not enough to conclude |
 | --- | --- | --- |
-| Gọi phương thức repository | Bắt đầu một thao tác theo hợp đồng của repository | Toàn bộ dữ liệu đã được tải vào bộ nhớ |
-| Nhận `Stream<T>` | Có đối tượng để duyệt kết quả | Mọi phần tử đã được đọc và tài nguyên đã được đóng |
-| Callback trước chuyển đổi hoặc trước lưu | Đang ở một bước của quy trình mapping/ghi được module hỗ trợ | Có thể thực hiện mọi truy vấn phụ hoặc đã có commit |
-| `save()` trả về | Lời gọi lưu đã trả kết quả theo semantics của module | Giao dịch ngoài cùng đã commit |
-| Flush trong JPA | Đồng bộ các thay đổi đang chờ xuống cơ sở dữ liệu | Giao dịch đã commit và không thể rollback |
-| Commit thành công | Transaction manager hoàn tất commit cho các tài nguyên tham gia | Email, HTTP hoặc kho dữ liệu khác cũng thành công |
-| Đóng stream | Kết thúc sử dụng và giải phóng tài nguyên stream theo implementation | Transaction chắc chắn đã commit |
+| Calling a repository method | Begins an operation per the repository contract | All data has been loaded into memory |
+| Receiving `Stream<T>` | Provides an object to iterate over results | All elements have been read and resources have been closed |
+| Before-convert or before-save callback | Currently at a step in the module-supported mapping/write pipeline | Arbitrary extra queries can be run or commit has already occurred |
+| `save()` returns | The save call returned a result per the module's semantics | The outermost transaction has committed |
+| Flush in JPA | Synchronizes pending changes to the database | The transaction has committed and cannot roll back |
+| Successful commit | The transaction manager completed commit for participating resources | Email, HTTP, or another datastore also succeeded |
+| Closing the stream | Ends usage and releases stream resources per the implementation | The transaction has definitely committed |
 
-Flush là khái niệm nổi bật trong JPA. Không nên áp nguyên mô hình persistence context và flush của JPA cho MongoDB, JDBC, Redis hoặc các module reactive.
+Flush is a prominent concept in JPA. Do not apply JPA's persistence context and flush model directly to MongoDB, JDBC, Redis, or reactive modules.
 
-Cũng cần phân biệt **vòng đời đối tượng Java** với **vòng đời tài nguyên lưu trữ**. Entity hoặc đối tượng stream vẫn còn được tham chiếu không có nghĩa session, cursor hoặc connection phía dưới còn dùng được.
+You must also distinguish **Java object lifetime** from **storage resource lifetime**. An entity or stream object still being referenced does not mean the underlying session, cursor, or connection is still usable.
 
-## 3. `Stream<T>`: xử lý trì hoãn có thể kéo dài nhu cầu tài nguyên
+## 3. `Stream<T>`: Deferred Processing Can Extend Resource Lifetime
 
-### 3.1. Tạo pipeline chưa phải duyệt hết dữ liệu
+### 3.1. Building a Pipeline Is Not Reading All Data
 
-Với Java Stream, các thao tác trung gian như `filter()` và `map()` xây dựng pipeline. Việc duyệt diễn ra khi có terminal operation như `forEach()`, `count()` hoặc `collect()`; mức độ duyệt còn phụ thuộc thao tác và khả năng tối ưu của nguồn stream.
+With Java Streams, intermediate operations such as `filter()` and `map()` build a pipeline. Traversal occurs when a terminal operation such as `forEach()`, `count()`, or `collect()` runs; the extent of traversal also depends on the operation and the stream source's optimization capabilities.
 
-Khi nguồn dữ liệu đến từ repository, tùy module, stream có thể gắn với cursor hoặc các tài nguyên của cơ chế truy cập dữ liệu. Một phần công việc có thể được thực hiện ngay khi gọi phương thức, phần còn lại diễn ra lúc đọc phần tử. Vì vậy, không được mặc định rằng truy vấn chỉ bắt đầu tại terminal operation hoặc luôn hoàn tất trước khi repository trả về.
+When the data source comes from a repository, depending on the module, the stream may be backed by a cursor or data-access resources. Part of the work may happen immediately when calling the method, and the rest when reading elements. Therefore, never assume queries only start at the terminal operation or always finish before the repository returns.
 
 ```text
-Mở phạm vi tài nguyên/giao dịch nếu cần
-    -> gọi repository
-    -> nhận Stream
-    -> gắn filter/map
-    -> terminal operation đọc các phần tử
-    -> đóng Stream
-    -> hoàn tất giao dịch ở ranh giới sở hữu nó
+Open resource/transaction scope if needed
+    -> call repository
+    -> receive Stream
+    -> attach filter/map
+    -> terminal operation reads elements
+    -> close Stream
+    -> complete transaction at its owning boundary
 ```
 
-Một số module không hỗ trợ repository method trả về `Stream<T>`, hoặc hỗ trợ nhưng có yêu cầu khác về transaction và cursor. Khả năng này phải được xác nhận cho module đang dùng; khai báo chữ ký Java không tự tạo ra hỗ trợ từ datastore.
+Some modules do not support repository methods returning `Stream<T>`, or support them with different requirements for transactions and cursors. This capability must be confirmed for the module in use; declaring a Java method signature does not automatically create datastore support.
 
-### 3.2. Terminal operation không tự đóng stream
+### 3.2. Terminal Operations Do Not Auto-Close the Stream
 
-Không nên kỳ vọng `count()`, `findFirst()` hoặc `forEach()` tự gọi `close()` cho stream tài nguyên. Đặc biệt, thao tác dừng sớm như `findFirst()` có thể chỉ đọc một phần kết quả nhưng tài nguyên vẫn cần được giải phóng.
+Do not expect `count()`, `findFirst()`, or `forEach()` to call `close()` on a resource-backed stream. In particular, short-circuiting operations such as `findFirst()` may read only part of the results while the resource still needs to be released.
 
-Dùng `try-with-resources` để thể hiện rõ chủ sở hữu:
+Use `try-with-resources` to make ownership explicit:
 
 ```java
 try (Stream<Customer> customers = repository.streamAllByActiveTrue()) {
@@ -64,13 +64,13 @@ try (Stream<Customer> customers = repository.streamAllByActiveTrue()) {
 }
 ```
 
-Đoạn mã minh họa việc đóng tài nguyên, chưa tự xác lập transaction. Nếu module yêu cầu giao dịch khi duyệt stream, cần đặt toàn bộ khối này trong ranh giới giao dịch phù hợp.
+This snippet illustrates closing the resource; it does not establish a transaction on its own. If the module requires a transaction while iterating the stream, place this entire block inside an appropriate transaction boundary.
 
-Stream thường chỉ được tiêu thụ một lần. Muốn thực hiện một truy vấn khác sau đó thì gọi lại repository hoặc thiết kế truy vấn khác; không tái sử dụng stream đã đóng.
+Streams are typically single-use. If you want to run another query afterward, call the repository again or design a different query; do not reuse a closed stream.
 
-### 3.3. Ranh giới giao dịch phải bao quanh việc tiêu thụ
+### 3.3. The Transaction Boundary Must Enclose Consumption
 
-Ví dụ sau dành cho một ứng dụng **Spring Data JPA** có repository streaming được hỗ trợ. Ví dụ lược bỏ import và mapping của `Customer`:
+The following example is for a **Spring Data JPA** application with supported repository streaming. Imports and `Customer` mapping are omitted:
 
 ```java
 interface CustomerRepository extends Repository<Customer, Long> {
@@ -100,15 +100,15 @@ class CustomerScanService {
 }
 ```
 
-Giả định phương thức được gọi từ một bean khác qua transaction proxy, transaction manager đúng đã được chọn và repository tham gia cùng transaction đó. Với cấu hình mặc định và khi không tham gia giao dịch ngoài, trình tự thường là mở giao dịch, gọi thân phương thức, duyệt và đóng stream, rồi hoàn tất giao dịch.
+Assume the method is called from another bean through a transaction proxy, the right transaction manager is selected, and the repository participates in that transaction. With default configuration and no outer transaction, the usual sequence is: open transaction, run method body, iterate and close stream, then complete the transaction.
 
-Nếu đã có giao dịch ngoài và phương thức tham gia giao dịch đó, commit thực sự có thể xảy ra sau khi phương thức này trả về. Nếu gọi nội bộ trong cùng đối tượng khi dùng cơ chế proxy thông thường, annotation có thể không được áp dụng như mong đợi.
+If an outer transaction already exists and this method joins it, actual commit may occur after this method returns. If called internally within the same object under standard proxy mode, the annotation may not be applied as expected.
 
-Ví dụ đếm ở trên nhằm minh họa vòng đời. Với yêu cầu chỉ cần đếm dữ liệu theo điều kiện có thể biểu diễn bằng truy vấn, một count query tại datastore thường phù hợp hơn việc tải từng entity về Java.
+The counting example above illustrates lifecycle. When you only need to count records matching queryable conditions, a datastore count query is usually more appropriate than loading each entity into Java.
 
-`readOnly = true` thể hiện mục đích và có thể được transaction manager/provider sử dụng để tối ưu. Nó không phải cơ chế bất biến đối tượng Java hay bảo đảm thống nhất rằng mọi kho dữ liệu đều cấm ghi.
+`readOnly = true` expresses intent and may be used by the transaction manager/provider for optimization. It is not a Java object immutability mechanism or a universal guarantee that every datastore blocks writes.
 
-### 3.4. Bẫy trả stream ra khỏi service
+### 3.4. Pitfall of Returning a Stream from a Service
 
 ```java
 @Transactional(readOnly = true)
@@ -117,42 +117,42 @@ public Stream<Customer> openActiveCustomers() {
 }
 ```
 
-Trong quản lý transaction imperative theo proxy, giao dịch do phương thức này mở thường được hoàn tất khi phương thức trả về. Caller tiêu thụ stream sau đó có thể gặp tài nguyên đã đóng hoặc lỗi yêu cầu transaction đang hoạt động. Rủi ro còn tồn tại dù caller có đóng stream sau khi dùng.
+In proxy-based imperative transaction management, the transaction opened by this method typically completes when the method returns. A caller consuming the stream afterward may encounter closed resources or an error requiring an active transaction. The risk remains even if the caller closes the stream after use.
 
-Trường hợp có transaction ngoài bao quanh cả lời gọi lẫn việc duyệt có thể khác. Vì vậy, vấn đề là hợp đồng sở hữu không rõ: ai giữ transaction và ai đóng stream?
+The case where an outer transaction encloses both the call and iteration can behave differently. Thus, the core issue is an unclear ownership contract: who owns the transaction and who closes the stream?
 
-Các cách thiết kế thường dễ kiểm soát hơn:
+More manageable designs:
 
-- Tiêu thụ stream trong service sở hữu giao dịch và trả về kết quả đã tính.
-- Trả DTO hoặc một trang dữ liệu đã materialize, đồng thời cân nhắc kích thước bộ nhớ và truy vấn phát sinh.
-- Với API cố ý trả stream, mô tả và thực thi rõ trách nhiệm transaction cùng trách nhiệm đóng ở caller.
+- Consume the stream inside the service that owns the transaction and return the computed result.
+- Return DTOs or a materialized page of data, while considering memory footprint and generated queries.
+- For APIs that intentionally return a stream, clearly document and enforce both transaction responsibility and closing responsibility on the caller.
 
-Đối với `Page<T>` hoặc `Slice<T>`, phần kết quả truy vấn trang thường đã được lấy khi trả về, nhưng thuộc tính lazy của entity bên trong vẫn có thể cần persistence context. Chuyển sang DTO trong ranh giới thích hợp giúp tránh việc serializer vô tình truy cập lazy data sau đó; cách này vẫn cần chọn đúng các trường và truy vấn phù hợp.
+With `Page<T>` or `Slice<T>`, the page's query results are generally fetched upon return, but lazy properties on entities inside may still require a persistence context. Converting to DTOs inside the appropriate boundary avoids serializers accidentally accessing lazy data afterward; this still requires selecting the right fields and queries.
 
-## 4. Không chuyển tài nguyên transaction sang thread khác một cách ngầm định
+## 4. Do Not Implicitly Hand Off Transactional Resources to Another Thread
 
-Một stream repository không nên bị đổi sang `.parallel()` chỉ để tăng tốc mà chưa xem xét khả năng thread safety và vòng đời tài nguyên. Connection, cursor hoặc persistence context không mặc nhiên dùng an toàn giữa nhiều thread. Trong mô hình imperative phổ biến, transaction context được gắn với thread thực thi và không tự lan sang executor hoặc `CompletableFuture` mới.
+A repository stream should not be switched to `.parallel()` just for speed without evaluating thread safety and resource lifecycle. Connections, cursors, or persistence contexts are not implicitly safe for concurrent multi-thread use. In the common imperative model, the transaction context is bound to the executing thread and does not automatically propagate to an executor or new `CompletableFuture`.
 
 ```java
-// Mẫu dễ gây lỗi nếu các tác vụ cần session/transaction của caller.
+// Error-prone pattern if tasks require the caller's session/transaction.
 try (Stream<Customer> stream = customers.streamAllByActiveTrue()) {
     stream.forEach(customer -> executor.submit(() -> process(customer)));
 }
 ```
 
-Khi khối `try` kết thúc, stream có thể đã đóng trong khi các tác vụ vẫn chưa chạy xong. Nếu `process()` truy cập quan hệ lazy hoặc dùng entity gắn với persistence context ban đầu, tài nguyên cần thiết có thể không còn hợp lệ.
+When the `try` block finishes, the stream may already close while tasks have not finished running. If `process()` accesses lazy relationships or uses entities attached to the original persistence context, the required resources may no longer be valid.
 
-Nếu cần xử lý song song, có thể đọc ID hoặc DTO độc lập theo lô, rồi để mỗi tác vụ mở phạm vi truy cập riêng qua một service phù hợp. Cần giới hạn số tác vụ theo sức chứa connection pool và datastore; việc tạo nhiều thread không làm tăng vô hạn khả năng phục vụ của kho dữ liệu.
+If parallel processing is needed, read independent IDs or DTOs in batches, then let each task open its own access scope through an appropriate service. Bound the number of tasks according to connection pool and datastore capacity; spawning more threads does not infinitely scale datastore throughput.
 
-Đọc theo stream cũng không tự bảo đảm bộ nhớ không tăng. Trong JPA, persistence context có thể giữ các entity đã đọc. Khi xử lý dữ liệu lớn, cần xem fetch size, quản lý persistence context, phân lô hoặc truy vấn theo mốc khóa tùy provider và yêu cầu. Không áp dụng việc clear/detach tùy tiện nếu còn thay đổi đang chờ hoặc đối tượng vẫn cần được quản lý.
+Streaming reads also do not automatically guarantee flat memory usage. In JPA, the persistence context may retain read entities. When processing large datasets, consider fetch size, persistence context management, batching, or keyset pagination depending on the provider and requirements. Do not call clear/detach arbitrarily if pending changes remain or objects still need to be managed.
 
-## 5. Entity callback: mốc trong quy trình lưu, không phải mốc commit
+## 5. Entity Callbacks: A Save-Pipeline Milestone, Not a Commit Milestone
 
-### 5.1. Callback phụ thuộc module và đường thao tác
+### 5.1. Callbacks Depend on the Module and Operation Path
 
-Spring Data có cơ chế entity callback để tham gia các giai đoạn như chuyển đổi, lưu hoặc đọc ở những module có tích hợp. Tên interface, chữ ký và thời điểm được hỗ trợ phải xét theo module cụ thể.
+Spring Data provides an entity callback mechanism to participate in stages such as conversion, saving, or loading in integrating modules. Supported interface names, signatures, and timing must be checked per specific module.
 
-Ví dụ dưới đây dành riêng cho **Spring Data MongoDB**, sử dụng `BeforeConvertCallback` trong gói `org.springframework.data.mongodb.core.mapping.event`:
+The example below is specific to **Spring Data MongoDB**, using `BeforeConvertCallback` in package `org.springframework.data.mongodb.core.mapping.event`:
 
 ```java
 @Component
@@ -168,47 +168,47 @@ class CustomerCodeNormalizer implements BeforeConvertCallback<Customer> {
 }
 ```
 
-Ví dụ giả định `Customer` là đối tượng mutable có getter/setter phù hợp. Callback chuẩn hóa mã trước khi chuyển đối tượng sang dạng lưu trữ. Nó không tạo unique index, không xác nhận quyền của người dùng và không chứng minh transaction đã commit.
+The example assumes `Customer` is a mutable object with appropriate getters/setters. The callback normalizes the code before converting the object into storage form. It does not create a unique index, does not verify user permissions, and does not prove the transaction has committed.
 
-Với đối tượng immutable, callback có thể cần trả về một đối tượng thay thế theo hợp đồng của interface. Không nên chỉ tính một bản sao mới rồi bỏ qua giá trị trả về mà đường ghi cần sử dụng.
+For immutable objects, the callback may need to return a replacement object per the interface contract. Do not compute a new copy and ignore the return value that the write path needs to use.
 
-Spring Data JPA có đường tích hợp lifecycle của JPA và auditing listener; không nên lấy interface callback của MongoDB gắn vào entity JPA rồi kỳ vọng nó được gọi tương tự.
+Spring Data JPA has JPA lifecycle and auditing listener integration; do not attach a MongoDB callback interface to a JPA entity expecting it to be invoked similarly.
 
-### 5.2. `BeforeSave` và `AfterSave` cần được hiểu theo phạm vi của thao tác
+### 5.2. `BeforeSave` and `AfterSave` Must Be Understood Within the Operation Scope
 
-Một callback sau lưu, nếu module hỗ trợ, thể hiện một mốc sau bước lưu trong đường xử lý đó. Nếu vẫn đang nằm trong transaction ngoài, một thao tác sau callback vẫn có thể thất bại và làm giao dịch rollback.
+An after-save callback, if supported by the module, marks a point after the save step in that processing path. If still inside an outer transaction, an operation after the callback can still fail and cause the transaction to roll back.
 
 ```text
-Bắt đầu giao dịch ngoài
-    -> repository thực hiện đường ghi
-    -> callback sau lưu chạy
-    -> xử lý nghiệp vụ tiếp theo thất bại
-    -> giao dịch rollback theo quy tắc áp dụng
+Start outer transaction
+    -> repository executes write path
+    -> after-save callback runs
+    -> subsequent business processing fails
+    -> transaction rolls back per applicable rules
 ```
 
-Vì vậy, gửi email hoặc gọi HTTP từ callback sau lưu có thể khiến hệ thống bên ngoài nhận thông tin về một thay đổi cuối cùng không được commit. Những tác dụng phụ đó thường không tham gia transaction của datastore.
+Therefore, sending an email or making an HTTP call from an after-save callback can notify an external system about a change that ultimately never commits. Those side effects typically do not participate in the datastore transaction.
 
-Các lệnh cập nhật trực tiếp, bulk update hoặc thao tác thấp hơn tầng repository có thể không đi qua cùng chuỗi callback và lifecycle. Ví dụ, bulk update trong JPA không hoạt động như việc tải từng entity rồi sửa từng đối tượng. Không nên đặt một bất biến quan trọng vào callback rồi giả định mọi đường ghi đều tuân thủ mà không kiểm tra.
+Direct update commands, bulk updates, or operations below the repository layer may bypass the same callback and lifecycle chain. For example, a bulk update in JPA does not behave like loading each entity and modifying each object. Do not place a critical invariant inside a callback and assume every write path obeys it without verification.
 
-### 5.3. Tránh làm callback phụ thuộc quá nhiều vào truy cập tài nguyên
+### 5.3. Avoid Making Callbacks Heavily Dependent on Resource Access
 
-Một callback gọi thêm repository có thể gây:
+A callback calling additional repositories can cause:
 
-- Nhiều truy vấn phụ khi đang duyệt hoặc ghi hàng loạt.
-- Vòng lặp nếu callback lưu lại chính kiểu entity đang xử lý.
-- Flush hoặc truy vấn phát sinh tại thời điểm khó dự đoán, tùy provider.
-- Tranh chấp connection, khóa hoặc transaction khi mở thêm công việc.
-- Khác biệt hành vi giữa thao tác có transaction và thao tác không có transaction.
+- Many extra queries during iteration or batch writes.
+- Infinite loops if the callback re-saves the same entity type being processed.
+- Flushes or queries occurring at hard-to-predict times, depending on the provider.
+- Connection, lock, or transaction contention when opening extra work.
+- Behavioral differences between transactional and non-transactional executions.
 
-Callback phù hợp với thay đổi nhỏ, có phạm vi rõ trên đối tượng, chẳng hạn chuẩn hóa trường hoặc gắn metadata đã có sẵn. Nếu cần truy vấn nghiệp vụ phức tạp, nên điều phối ở service để ranh giới và thứ tự tài nguyên được thể hiện rõ.
+Callbacks are well suited for small, well-scoped object mutations, such as normalizing a field or setting already-available metadata. If complex business queries are needed, orchestrate them in the service so resource boundaries and ordering are explicit.
 
-Khi nhiều callback cùng sửa một trường, cần xác định thứ tự bằng cơ chế ordering được module hỗ trợ. Không nên dựa vào thứ tự khởi tạo bean ngẫu nhiên. Auditing cũng có thể tham gia đường callback hoặc lifecycle, vì vậy việc tự sửa cùng các field audit phải có chính sách nhất quán.
+When multiple callbacks modify the same field, establish order via the ordering mechanism supported by the module. Do not rely on arbitrary bean initialization order. Auditing can also participate in callbacks or lifecycle hooks, so custom edits to audit fields must follow a consistent policy.
 
-## 6. Auditing ghi nhận tại lifecycle, không phải bằng chứng commit
+## 6. Auditing Records Lifecycle Points, Not Proof of Commit
 
-### 6.1. Ý nghĩa của metadata
+### 6.1. Meaning of the Metadata
 
-Các annotation thường gặp của Spring Data auditing gồm:
+Common Spring Data auditing annotations include:
 
 ```java
 class Customer {
@@ -225,26 +225,26 @@ class Customer {
     @LastModifiedBy
     private String lastModifiedBy;
 
-    // Các field nghiệp vụ và phần mapping phụ thuộc datastore.
+    // Business fields and datastore-dependent mapping.
 }
 ```
 
-Đây là minh họa metadata, không phải entity chạy độc lập. Cần bật auditing và cấu hình mapping/listener/callback phù hợp với module. Chỉ thêm annotation chưa bảo đảm các giá trị được tự động điền.
+This illustrates metadata, not a standalone runnable entity. Auditing must be enabled and mapping/listeners/callbacks configured as appropriate for the module. Adding annotations alone does not ensure values are populated automatically.
 
-| Metadata | Câu hỏi nó hướng tới | Điều không nên suy ra |
+| Metadata | Question it addresses | What must not be inferred |
 | --- | --- | --- |
-| `@CreatedDate` | Đối tượng được ghi nhận là tạo mới vào lúc nào? | Đây là thời điểm commit chính xác của cơ sở dữ liệu |
-| `@LastModifiedDate` | Lần ghi nhận sửa đổi trong lifecycle là lúc nào? | Mọi thay đổi trực tiếp ngoài đường auditing đều được theo dõi |
-| `@CreatedBy` | Chủ thể tạo được auditing xác định là ai? | Chủ thể đó đã được kiểm tra đầy đủ quyền nghiệp vụ |
-| `@LastModifiedBy` | Chủ thể sửa được auditing xác định là ai? | Có một lịch sử bất biến của mọi phiên bản dữ liệu |
+| `@CreatedDate` | When was the object recorded as newly created? | That this is the exact database commit timestamp |
+| `@LastModifiedDate` | When was the modification recorded in the lifecycle? | That every direct change outside the auditing path is tracked |
+| `@CreatedBy` | Who did auditing identify as the creating actor? | That the actor was thoroughly checked for business authorization |
+| `@LastModifiedBy` | Who did auditing identify as the modifying actor? | That an immutable history of every data version exists |
 
-Việc xác định entity mới ảnh hưởng đến nhánh xử lý tạo/sửa và các field được điền. Cấu hình auditing cũng có thể ảnh hưởng việc điền metadata sửa đổi ngay khi tạo. Entity có ID gán trước, trường version hoặc cơ chế `Persistable.isNew()` cần được hiểu theo module và cấu hình thực tế.
+Determining whether an entity is new affects the create/modify branch and which fields are populated. Auditing configuration can also affect whether modification metadata is populated upon creation. Pre-assigned IDs, version fields, or `Persistable.isNew()` must be understood according to the actual module and configuration.
 
-Auditing hiện tại trên entity thường chỉ giữ một số metadata gần nhất. Nó không tự thay thế event log, bảng lịch sử hoặc hệ thống audit trail đầy đủ.
+Current entity auditing typically retains only the latest metadata. It does not automatically replace an event log, history table, or full audit trail system.
 
-### 6.2. Lấy chủ thể thực hiện từ ngữ cảnh phù hợp
+### 6.2. Obtaining the Actor from an Appropriate Context
 
-Một `AuditorAware<String>` có thể cung cấp định danh người thực hiện. Ví dụ sau dùng abstraction của ứng dụng để tránh ràng buộc bài học vào một thư viện xác thực cụ thể:
+An `AuditorAware<String>` can supply the current actor's identifier. The example below uses an application abstraction to avoid tying the lesson to a specific authentication library:
 
 ```java
 interface CurrentActor {
@@ -259,37 +259,37 @@ AuditorAware<String> auditorAware(CurrentActor currentActor) {
 }
 ```
 
-Kiểu `String` cần tương thích với field `@CreatedBy` và `@LastModifiedBy`. Khi không có người dùng đăng nhập, ứng dụng cần quyết định có chủ thể kỹ thuật cho batch job hay cho phép không có auditor. Không nên tự gán một tài khoản người dùng bất kỳ để lấp chỗ trống.
+The `String` type must match the `@CreatedBy` and `@LastModifiedBy` fields. When there is no logged-in user, the application must decide whether to provide a technical actor for batch jobs or allow a missing auditor. Do not assign an arbitrary user account just to fill the field.
 
-Dùng định danh ổn định đã có trong ngữ cảnh thường dễ kiểm soát hơn việc mỗi lần auditing lại tải toàn bộ entity người dùng từ repository. Truy vấn thêm ngay trong auditing có thể gây chi phí, phụ thuộc vòng đời hoặc tương tác khó lường với đường lưu đang diễn ra.
+Using a stable identifier already present in context is usually easier to control than loading an entire user entity from a repository on every auditing run. Extra queries inside auditing can introduce overhead, lifecycle dependencies, or unpredictable interactions with the ongoing save path.
 
-`AuditorAware` cung cấp thông tin chủ thể, không thay thế authorization. Service vẫn phải kiểm tra quyền thực hiện nghiệp vụ trước khi ghi dữ liệu.
+`AuditorAware` provides actor information, not authorization. Services must still check business permissions before writing data.
 
-### 6.3. Thời gian audit và kết quả giao dịch có thể khác nhau
+### 6.3. Audit Time and Transaction Outcome Can Differ
 
-Một giao dịch có thể diễn ra như sau:
+A transaction may unfold as follows:
 
 ```text
-T1: logic ứng dụng sửa đối tượng
-T2: lifecycle/auditing gắn thời gian hoặc người sửa
-T3: provider thực hiện ghi/flush theo cơ chế của nó
-T4: thao tác khác thất bại
-T5: rollback nếu quy tắc giao dịch yêu cầu
+T1: application logic modifies object
+T2: lifecycle/auditing assigns timestamp or actor
+T3: provider performs write/flush per its mechanism
+T4: another operation fails
+T5: rollback if required by transaction rules
 ```
 
-Thời điểm và thứ tự chi tiết giữa callback với ghi phụ thuộc module; sơ đồ chỉ nhấn mạnh rằng auditing có thể xảy ra trước kết quả cuối cùng của transaction.
+Exact timing and ordering between callbacks and writes depend on the module; the diagram only highlights that auditing can happen before the transaction's final outcome.
 
-Sau rollback, đối tượng Java mà ứng dụng còn giữ có thể vẫn chứa timestamp hoặc auditor đã được gán. Rollback dữ liệu trong kho không tự phục hồi mọi field trong bộ nhớ về giá trị trước đó. Không dùng việc một field audit đã có giá trị để kết luận lưu thành công.
+After a rollback, a Java object still held by the application may retain the assigned timestamp or auditor. Rolling back data in the store does not automatically revert every in-memory field to its prior value. Do not use an audit field having a value to conclude that saving succeeded.
 
-Trong JPA, SQL có thể được trì hoãn đến flush. `save()` trả về chưa đồng nghĩa callback cập nhật, kiểm tra ràng buộc tại cơ sở dữ liệu và commit đều đã hoàn tất. Nếu provider hỗ trợ flush chủ động, flush giúp bộc lộ một số lỗi ghi sớm hơn nhưng vẫn không thay thế commit.
+In JPA, SQL may be deferred until flush. `save()` returning does not mean update callbacks, database constraint checks, and commit have all completed. If the provider supports explicit flushing, flushing surfaces certain write errors earlier, but still does not replace commit.
 
-## 7. Domain event và sự kiện sau commit có phạm vi khác callback
+## 7. Domain Events and After-Commit Events Have a Different Scope from Callbacks
 
-Callback entity, lifecycle event, domain event của aggregate và transaction event listener là các cơ chế khác nhau. Chúng có thể xuất hiện trong cùng một luồng xử lý nhưng không có cùng cam kết thời điểm.
+Entity callbacks, lifecycle events, aggregate domain events, and transactional event listeners are distinct mechanisms. They can appear in the same processing flow but do not share the same timing guarantee.
 
-Việc một aggregate công bố sự kiện qua cơ chế `@DomainEvents` không tự làm listener trở thành listener sau commit. Nếu yêu cầu chỉ xử lý sau commit thành công, cần dùng cơ chế phù hợp với transaction đang quản lý.
+An aggregate publishing events via `@DomainEvents` does not automatically make a listener an after-commit listener. If handling must run only after a successful commit, use a mechanism tied to the active transaction manager.
 
-Ví dụ trong ứng dụng imperative dùng transaction manager thích hợp:
+Example in an imperative application using an appropriate transaction manager:
 
 ```java
 @Component
@@ -297,79 +297,79 @@ class CustomerRegisteredListener {
 
     @TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT)
     public void on(CustomerRegistered event) {
-        // Dùng dữ liệu đã chụp trong event để xử lý sau commit.
+        // Use the snapshot data in the event for post-commit processing.
     }
 }
 ```
 
-Ví dụ giả định sự kiện được publish trong transaction Spring mà listener có thể tham gia theo cơ chế được hỗ trợ. Với cấu hình mặc định, khi không có transaction phù hợp, listener loại này không được gọi; hành vi có thể thay đổi nếu bật `fallbackExecution`.
+The example assumes the event is published within a Spring transaction that the listener can bind to via a supported mechanism. With default configuration, when no suitable transaction is active, such a listener is not invoked; behavior can change if `fallbackExecution` is enabled.
 
-Event nên mang ID và các giá trị cần thiết đã được chụp, tránh mang entity rồi kỳ vọng truy cập lazy relationship sau commit. Tài nguyên giao dịch ở giai đoạn này không nên được dùng như một transaction ghi còn mở. Nếu cần ghi dữ liệu mới sau commit, phải xác định ranh giới transaction mới rõ ràng ở một service khác; ví dụ `REQUIRES_NEW` khi phù hợp với transaction manager và yêu cầu thực tế.
+Events should carry captured IDs and required values rather than carrying entities and expecting lazy relationship access after commit. Transactional resources at this stage should not be used as if a write transaction were still open. If new data must be written after commit, define a clear new transaction boundary in another service; for example `REQUIRES_NEW` when appropriate for the transaction manager and actual requirements.
 
-`AFTER_COMMIT` cũng không tự bảo đảm giao sự kiện bền vững. Tiến trình có thể dừng sau commit nhưng trước khi email hoặc message được gửi. Nếu thông báo bắt buộc phải được phát lại và theo dõi, có thể dùng transactional outbox: ghi thay đổi nghiệp vụ cùng bản ghi outbox trong một transaction có khả năng bao phủ cả hai, rồi dùng tiến trình riêng gửi và retry. Consumer vẫn cần xử lý khả năng nhận lặp.
+`AFTER_COMMIT` also does not guarantee durable event delivery on its own. The process can crash after commit but before an email or message is sent. If notifications must be reliably replayed and tracked, consider a transactional outbox: write business changes and an outbox record in a transaction capable of covering both, then use a separate process to send and retry. Consumers still need to handle potential duplicate deliveries.
 
-## 8. Reactive: vòng đời gắn với subscription và Reactor context
+## 8. Reactive: Lifecycle Tied to Subscription and Reactor Context
 
-Không đồng nhất `Stream<T>` của Java với `Flux<T>` hoặc `Mono<T>`. Với repository reactive, công việc thường được mô tả bằng publisher và được thực hiện khi có subscription; ranh giới transaction phải bao quanh pipeline thực sự chạy bằng transaction manager reactive phù hợp.
+Do not equate Java's `Stream<T>` with `Flux<T>` or `Mono<T>`. With reactive repositories, work is typically described via publishers and executed upon subscription; the transaction boundary must enclose the executing pipeline using an appropriate reactive transaction manager.
 
-Các điểm cần chú ý:
+Key points to watch:
 
-- Trả publisher khỏi một phương thức transactional reactive có thể là thiết kế đúng; mô hình kết thúc giao dịch không giống phương thức imperative trả `Stream`.
-- Không gọi `subscribe()` thủ công trong service chỉ để kích hoạt một nhánh công việc rồi trả về publisher khác. Nhánh đó có thể tách khỏi vòng đời và ngữ cảnh giao dịch dự kiến.
-- Không dùng `block()` như cách mặc định để đưa repository reactive vào callback đồng bộ. Nó có thể phá mô hình thực thi và gây vấn đề trên thread không cho phép blocking.
-- Dùng callback reactive và `ReactiveAuditorAware` nếu module hỗ trợ và đường truy cập đang dùng cần chúng. Thông tin chủ thể thường cần đi qua Reactor context hoặc cơ chế tích hợp phù hợp, không chỉ dựa vào thread-local.
-- Việc hoàn tất, lỗi hoặc hủy subscription phải được xem xét khi đánh giá rollback và giải phóng tài nguyên. Chi tiết phụ thuộc operator, transaction manager và driver.
+- Returning a publisher from a reactive transactional method can be a valid design; the transaction-completion model differs from an imperative method returning `Stream`.
+- Do not call `subscribe()` manually inside a service merely to trigger one branch of work while returning another publisher. That branch can detach from the intended lifecycle and transaction context.
+- Do not use `block()` as a default way to force a reactive repository into synchronous callbacks. It can break the execution model and cause issues on threads that forbid blocking.
+- Use reactive callbacks and `ReactiveAuditorAware` if the module supports them and the active access path requires them. Actor information generally needs to flow through the Reactor context or an appropriate integration mechanism, rather than relying solely on thread-locals.
+- Completion, error, or cancellation of a subscription must be considered when evaluating rollback and resource cleanup. Details depend on operators, transaction managers, and drivers.
 
-Một subscription kết thúc không có nghĩa mọi tác vụ bất đồng bộ đã tự tách khỏi pipeline cũng hoàn tất. Công việc cần nằm trong cùng vòng đời nên được ghép bằng các operator phù hợp để kết quả và lỗi được quan sát.
+A subscription completing does not mean asynchronous tasks detached from the pipeline have also finished. Work that needs to share the same lifecycle should be composed with appropriate operators so outcomes and errors remain observable.
 
-## 9. Các mẫu lỗi và hướng sửa
+## 9. Common Anti-Patterns and Design Fixes
 
-| Mẫu dễ sai | Nguyên nhân | Hướng thiết kế |
+| Error-prone pattern | Root cause | Design direction |
 | --- | --- | --- |
-| Service transactional trả stream để controller duyệt | Việc duyệt xảy ra sau ranh giới transaction của service | Tiêu thụ trong service hoặc đặt hợp đồng sở hữu ở caller rõ ràng |
-| Dùng `findFirst()` rồi bỏ stream | Dừng sớm không tự đóng tài nguyên | Dùng `try-with-resources` |
-| Dùng `.parallel()` trên stream gắn datastore | Tài nguyên và ngữ cảnh không mặc nhiên an toàn giữa thread | Tách dữ liệu độc lập, giới hạn song song và transaction từng tác vụ |
-| Gửi email trong callback sau lưu | Lưu xong một bước chưa đồng nghĩa commit | Xử lý sau commit; dùng outbox khi cần khả năng phát lại bền vững |
-| Thấy field audit đã được gán và báo lưu thành công | Auditing có thể chạy trước lỗi ghi hoặc rollback | Dựa vào kết quả của ranh giới giao dịch và phản hồi lỗi |
-| Bulk update nhưng kỳ vọng đầy đủ callback/auditing từng entity | Đường ghi có thể bỏ qua lifecycle tương ứng | Quản lý metadata rõ trong lệnh hoặc chọn đường ghi phù hợp |
-| Listener sau commit truy cập entity lazy | Entity phụ thuộc tài nguyên đã hết phạm vi sử dụng | Chụp payload cần thiết hoặc đọc lại trong transaction riêng |
-| Nhiều repository ở các kho khác nhau nhưng chỉ chọn một manager | Manager không tự bao phủ mọi tài nguyên | Xác định từng phạm vi; thiết kế phối hợp hoặc bù trừ khi cần |
+| Transactional service returns a stream for controller iteration | Iteration occurs after the service's transaction boundary | Consume in the service or establish an explicit caller ownership contract |
+| Calling `findFirst()` and discarding the stream | Short-circuiting does not auto-close resources | Use `try-with-resources` |
+| Using `.parallel()` on a datastore-backed stream | Resources and context are not implicitly thread-safe | Separate independent data, bound concurrency, and scope each task's transaction |
+| Sending email inside an after-save callback | Finishing a save step does not mean commit | Handle after commit; use an outbox when durable replay is needed |
+| Seeing an audit field populated and reporting save success | Auditing can run before a write error or rollback | Rely on the transaction boundary outcome and error propagation |
+| Bulk update expecting full per-entity callbacks/auditing | Write path may bypass the corresponding lifecycle | Manage metadata explicitly in the statement or pick the appropriate write path |
+| After-commit listener accessing a lazy entity | Entity depends on resources whose scope has ended | Capture needed payload or re-read in a separate transaction |
+| Multiple repositories on different stores with only one manager | Manager does not automatically cover every resource | Identify each scope; design coordination or compensation when needed |
 
-## 10. Phân tích một luồng nghiệp vụ hoàn chỉnh
+## 10. Analyzing a Complete Business Flow
 
-Giả sử ứng dụng cần kích hoạt khách hàng và gửi thông báo:
+Suppose the application needs to activate a customer and send a notification:
 
-1. Service được gọi qua transaction proxy phù hợp.
-2. Repository đọc khách hàng trong transaction đó.
-3. Service kiểm tra quyền và điều kiện nghiệp vụ.
-4. Entity được thay đổi; đường lưu/lifecycle cập nhật metadata audit theo cấu hình.
-5. Nếu cần giao thông báo bền vững, service ghi bản ghi outbox trong cùng transaction được hỗ trợ.
-6. Provider gửi thay đổi xuống datastore theo cơ chế của nó; các lỗi có thể xuất hiện ở thao tác ghi, flush hoặc commit.
-7. Chỉ khi commit thành công mới coi thay đổi nghiệp vụ đã hoàn tất trong phạm vi kho tham gia.
-8. Tiến trình outbox đọc thông báo, gửi ra ngoài và ghi nhận kết quả bằng phạm vi giao dịch riêng.
+1. The service is invoked through an appropriate transaction proxy.
+2. The repository reads the customer inside that transaction.
+3. The service checks permissions and business conditions.
+4. The entity is modified; the save/lifecycle path updates audit metadata per configuration.
+5. If durable notification delivery is needed, the service writes an outbox record in the same supported transaction.
+6. The provider sends changes to the datastore via its mechanism; errors can appear during write, flush, or commit.
+7. Only when commit succeeds are business changes considered complete within the participating store's scope.
+8. An outbox processor reads the notification, sends it externally, and records the result in its own transaction scope.
 
-Nếu bước 6 thất bại và rollback được áp dụng, thay đổi khách hàng cùng bản ghi outbox phải cùng rollback khi chúng thật sự nằm trong một transaction bao phủ cả hai. Nếu nằm ở hai datastore mà transaction manager không điều phối chung, bảo đảm này không còn tự động đúng.
+If step 6 fails and rollback is applied, both the customer change and outbox record must roll back together when they truly sit in one transaction covering both. If they live in two datastores that the transaction manager does not coordinate together, this guarantee no longer holds automatically.
 
-Để đọc một số lượng lớn khách hàng cho công việc đối soát khác, service có thể dùng stream hoặc phân lô. Không nên giữ một stream và transaction đọc mở suốt thời gian chờ từng email hoặc từng HTTP response nếu không có nhu cầu và giới hạn vận hành rõ ràng.
+To read a large number of customers for a separate reconciliation task, the service can use streaming or batching. Avoid keeping a stream and read transaction open while waiting on individual emails or HTTP responses unless there is an explicit operational need and clear limits.
 
-## 11. Cách xác định ranh giới trong thiết kế
+## 11. How to Identify Boundaries in Design
 
-Khi đọc một đoạn mã repository, hãy đánh dấu các mốc thay vì chỉ nhìn annotation:
+When reading repository code, mark the milestones rather than looking only at annotations:
 
-1. **Điểm vào:** lời gọi có đi qua proxy hoặc transaction operator dự kiến không?
-2. **Chủ sở hữu:** ai mở và hoàn tất transaction; ai đóng stream/cursor?
-3. **Tiêu thụ:** dữ liệu được đọc trong phương thức, trong serializer, trong thread khác hay khi có subscription?
-4. **Đường ghi:** thao tác có đi qua mapping, callback và auditing mà thiết kế đang dựa vào không?
-5. **Kết quả cuối:** lỗi có thể xuất hiện khi gọi repository, khi duyệt, khi flush hay khi commit?
-6. **Tác dụng phụ:** email, message hoặc HTTP có được phối hợp bằng cơ chế phù hợp hay đang xảy ra trước kết quả giao dịch?
+1. **Entry point:** does the call pass through the expected proxy or transaction operator?
+2. **Ownership:** who opens and completes the transaction; who closes the stream/cursor?
+3. **Consumption:** is data read inside the method, inside a serializer, on another thread, or upon subscription?
+4. **Write path:** does the operation go through the mapping, callbacks, and auditing the design relies on?
+5. **Final outcome:** can errors surface when calling the repository, while iterating, at flush, or at commit?
+6. **Side effects:** are emails, messages, or HTTP calls coordinated properly, or happening before transaction outcome?
 
-Những kịch bản hữu ích để kiểm chứng thiết kế gồm duyệt hết stream, dừng sớm, lỗi giữa lúc duyệt, rollback sau callback, truy cập dữ liệu lazy ngoài service và thao tác batch không đi qua auditing thông thường. Đối với reactive, bổ sung trường hợp lỗi và hủy subscription.
+Useful scenarios to verify a design include full stream iteration, early termination, mid-iteration errors, rollback after a callback, lazy data access outside the service, and batch operations bypassing standard auditing. For reactive code, add error and subscription cancellation scenarios.
 
-Đây là hướng dẫn kiểm chứng cho người áp dụng, không phải giả định rằng mọi module sẽ có cùng kết quả. Kết quả mong đợi phải xuất phát từ transaction manager, provider, driver và API cụ thể được lựa chọn.
+This is verification guidance for practitioners, not an assumption that every module yields identical results. Expected outcomes must derive from the chosen transaction manager, provider, driver, and API.
 
-## 12. Bài tập tự phân tích
+## 12. Self-Analysis Exercise
 
-Xét phương thức sau trong một service imperative:
+Consider the following method in an imperative service:
 
 ```java
 @Transactional(readOnly = true)
@@ -378,20 +378,20 @@ public Stream<Customer> customersForReport() {
 }
 ```
 
-Controller nhận stream, duyệt nó để xuất báo cáo rồi chuyển từng entity sang executor để bổ sung dữ liệu liên quan. Một callback sau lưu ở tác vụ khác đồng thời gửi email và dùng trường `lastModifiedAt` làm bằng chứng thao tác đã hoàn tất.
+The controller receives the stream, iterates it to export a report, and passes each entity to an executor to enrich related data. Meanwhile, an after-save callback in another task sends an email and treats the `lastModifiedAt` field as proof that the operation completed.
 
-Hãy xác định:
+Identify:
 
-- Transaction nào bao quanh việc duyệt báo cáo và ai đóng stream.
-- Những tài nguyên nào các tác vụ executor có thể đang truy cập sau khi service trả về.
-- Vì sao callback sau lưu và timestamp auditing chưa chứng minh commit.
-- Cách đổi sang DTO/phân lô hoặc tiêu thụ trong service để làm rõ vòng đời.
-- Khi nào listener sau commit là đủ và khi nào cần outbox có khả năng retry.
+- Which transaction encloses report iteration and who closes the stream.
+- Which resources the executor tasks might access after the service returns.
+- Why the after-save callback and auditing timestamp do not prove commit.
+- How to switch to DTOs/batching or consume inside the service to clarify lifecycle.
+- When an after-commit listener suffices and when a retryable outbox is required.
 
-Một lời giải tốt phải mô tả cả đường thành công lẫn đường lỗi. Việc thêm annotation mà không chỉ ra thời điểm thực thi và quyền sở hữu tài nguyên chưa giải quyết được bài toán.
+A solid answer must describe both the success path and the failure path. Adding annotations without specifying execution timing and resource ownership does not solve the problem.
 
-## 13. Điểm cần nhớ
+## 13. Key Points to Remember
 
-`Stream` có thể giữ tài nguyên cho đến khi được đóng, nên phạm vi tiêu thụ phải phù hợp với phạm vi truy cập datastore. Callback và auditing thuộc các giai đoạn của đường xử lý, không tự đại diện cho commit. Flush, khi có trong JPA, vẫn khác commit.
+A `Stream` can hold resources until closed, so its consumption scope must match the datastore access scope. Callbacks and auditing belong to stages in the processing pipeline and do not by themselves represent commit. Flush, when present in JPA, still differs from commit.
 
-Thiết kế repository an toàn bắt đầu từ việc xác định module thực tế, chủ sở hữu transaction, thời điểm dữ liệu được tiêu thụ và nơi phát sinh tác dụng phụ. Các abstraction dùng chung của Spring Data giúp tổ chức mã, còn bảo đảm tài nguyên và giao dịch phải được kiểm tra theo khả năng của từng loại kho dữ liệu.
+Safe repository design starts by identifying the actual module, transaction owner, when data is consumed, and where side effects occur. Spring Data's shared abstractions help structure code, while resource and transaction guarantees must always be verified against each datastore's capabilities.

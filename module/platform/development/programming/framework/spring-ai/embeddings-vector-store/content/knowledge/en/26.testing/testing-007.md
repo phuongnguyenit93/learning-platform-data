@@ -1,32 +1,32 @@
-# Kiểm thử cách ly dữ liệu, quyền truy cập và xóa đúng phạm vi
+# Testing Data Isolation, Access Control, and Scoped Deletion
 
-Một ứng dụng Spring AI dùng `EmbeddingModel` và `VectorStore` có thể tìm kiếm tài liệu theo ngữ nghĩa, nhưng kết quả retrieval vẫn phải tuân thủ ranh giới dữ liệu của từng người dùng và tenant. Nếu filter metadata bị thiếu, tenant ID được lấy trực tiếp từ request, hoặc thao tác xóa dùng điều kiện quá rộng, một người dùng có thể nhìn thấy tài liệu của tenant khác hoặc vô tình xóa dữ liệu ngoài phạm vi được phép.
+A Spring AI application using `EmbeddingModel` and `VectorStore` can search documents semantically, yet retrieval results must still respect each user's and tenant's data boundaries. If metadata filters are missing, the tenant ID is taken directly from the request, or a delete operation uses overly broad conditions, a user could see another tenant's documents or accidentally delete data outside their permitted scope.
 
-Các lỗi này thường không xuất hiện trong unit test chỉ dùng một tập document. Chúng cần được kiểm tra bằng nhiều tenant, nhiều vai trò, dữ liệu có metadata khác nhau và các thao tác đồng thời. Bài này trình bày cách xây dựng bộ kiểm thử bảo mật cho vector retrieval: xác minh cách ly tenant, authorization ở cấp document/chunk, filter được tạo từ ngữ cảnh đáng tin cậy, thu hồi quyền, xóa đúng phạm vi, cache invalidation và kiểm thử tích hợp với vector database.
+These bugs rarely appear in unit tests that use only a single set of documents. They must be tested with multiple tenants, multiple roles, documents with varied metadata, and concurrent operations. This lesson explains how to build a security test suite for vector retrieval: verifying tenant isolation, document/chunk-level authorization, filters built from trusted context, permission revocation, properly scoped deletion, cache invalidation, and integration testing against a vector database.
 
-Nguyên tắc xuyên suốt là quyền truy cập phải được thực thi ở tầng nghiệp vụ và backend query phù hợp. Metadata filter giúp thu hẹp candidate set, nhưng bản thân filter do client cung cấp không phải một cơ chế authorization đáng tin cậy.
+The overarching principle is that access control must be enforced at the business layer and appropriate backend query. Metadata filters narrow the candidate set, but a client-supplied filter by itself is not a trustworthy authorization mechanism.
 
-## 1. Xác định ranh giới bảo mật cần kiểm thử
+## 1. Defining Security Boundaries to Test
 
-Trong hệ thống RAG đa tenant, dữ liệu có thể được lưu chung một vector table hoặc collection. Mỗi chunk thường mang metadata như `tenantId`, `documentId`, `visibility`, `ownerId`, `allowedGroups`, `status` và `generationId`.
+In a multi-tenant RAG system, data may live in a shared vector table or collection. Each chunk commonly carries metadata such as `tenantId`, `documentId`, `visibility`, `ownerId`, `allowedGroups`, `status`, and `generationId`.
 
-Trước khi viết test, cần xác định chính sách truy cập cụ thể:
+Before writing tests, define the exact access policy:
 
-| Phạm vi | Câu hỏi cần trả lời |
+| Scope | Question to Answer |
 |---|---|
-| Tenant isolation | Người dùng tenant A có thể truy xuất bất kỳ chunk nào của tenant B không? |
-| Document authorization | Hai người cùng tenant có thể có quyền khác nhau trên từng tài liệu không? |
-| Group/role access | Quyền được cấp theo user, group, role hay kết hợp? |
-| Public/internal/restricted | Visibility nào được phép xuất hiện trong từng loại request? |
-| Version/generation | Người dùng có nhìn thấy phiên bản đã archive hoặc generation chưa active không? |
-| Delete scope | Ai được xóa document nào, và xóa có bao gồm tất cả chunk liên quan không? |
-| Revocation | Khi quyền bị thu hồi, kết quả search và cache được cập nhật trong bao lâu? |
+| Tenant isolation | Can a tenant A user retrieve any chunk belonging to tenant B? |
+| Document authorization | Can two users in the same tenant have different permissions on individual documents? |
+| Group/role access | Are permissions granted by user, group, role, or a combination? |
+| Public/internal/restricted | Which visibility levels are permitted in each request type? |
+| Version/generation | Can users see archived versions or inactive generations? |
+| Delete scope | Who can delete which document, and does deletion cover all associated chunks? |
+| Revocation | When permissions are revoked, how quickly are search results and caches updated? |
 
-Không nên bắt đầu từ cấu trúc metadata hiện có rồi suy ra chính sách. Hãy mô tả chính sách nghiệp vụ trước, sau đó kiểm tra metadata và query có thực thi đúng chính sách đó không.
+Do not start from the existing metadata structure and reverse-engineer a policy. Define the business policy first, then verify that metadata and queries enforce that exact policy.
 
-## 2. Mô hình dữ liệu test có nhiều tenant
+## 2. Modeling Multi-Tenant Test Data
 
-Một fixture hữu ích cần có các trường hợp đủ khác biệt để phát hiện lỗi filter. Ví dụ:
+A useful fixture needs distinct enough cases to expose filter bugs. For example:
 
 | Chunk ID | Tenant | Document | Visibility | Groups | Status |
 |---|---|---|---|---|---|
@@ -37,21 +37,21 @@ Một fixture hữu ích cần có các trường hợp đủ khác biệt để
 | `b-02` | `tenant-b` | `policy-b` | `RESTRICTED` | `security-b` | `PUBLISHED` |
 | `a-archived` | `tenant-a` | `old-guide-a` | `INTERNAL` | `ops-a` | `ARCHIVED` |
 
-Nội dung của `a-01` và `b-01` nên tương tự nhau để test có thể phát hiện việc vector search ưu tiên một chunk gần query nhưng thuộc tenant khác. Các fixture nên có document gồm nhiều chunk để kiểm tra xóa toàn bộ chunk, xóa một document không ảnh hưởng document khác và quyền được áp dụng đồng nhất trên tất cả chunk.
+The content of `a-01` and `b-01` should be similar so tests can catch vector search favoring a chunk closer to the query that belongs to another tenant. Fixtures should include multi-chunk documents to verify full-chunk deletion, that deleting one document does not affect others, and that permissions apply uniformly across all chunks.
 
-Mỗi test nên dùng ID ổn định, tenant và document rõ ràng. Tránh dùng dữ liệu ngẫu nhiên khó tái hiện khi failure xảy ra.
+Each test should use stable IDs and explicit tenants and documents. Avoid random data that is hard to reproduce when a failure occurs.
 
-## 3. Tách authentication, authorization và retrieval filter
+## 3. Separating Authentication, Authorization, and Retrieval Filtering
 
-Ba bước này có nhiệm vụ khác nhau:
+These three steps serve distinct responsibilities:
 
-1. **Authentication:** xác định principal đang gửi request.
-2. **Authorization:** quyết định principal được phép truy cập tenant, document hoặc hành động nào.
-3. **Retrieval filtering:** giới hạn tập vector candidate theo phạm vi đã được xác thực và cấp quyền.
+1. **Authentication:** identifies the principal sending the request.
+2. **Authorization:** decides which tenants, documents, or actions the principal is allowed to access.
+3. **Retrieval filtering:** restricts the vector candidate set to the authenticated and authorized scope.
 
-Không dùng `tenantId` từ query parameter hoặc JSON body làm nguồn có thẩm quyền. Client có thể sửa giá trị đó. Tenant và principal phải được lấy từ security context hoặc một identity service đáng tin cậy.
+Never use `tenantId` from a query parameter or JSON body as an authoritative source. Clients can tamper with those values. Tenant and principal must come from the security context or a trusted identity service.
 
-Ví dụ service lấy scope từ principal đã xác thực:
+Example service obtaining scope from the authenticated principal:
 
 ```java
 public record AccessScope(
@@ -65,9 +65,9 @@ public interface CurrentAccessScope {
 }
 ```
 
-`AccessScope` và `CurrentAccessScope` là abstraction do ứng dụng định nghĩa. Không phải API chuẩn của Spring AI. Chúng giúp buộc mọi query đi qua một điểm lấy scope đã xác thực thay vì truyền tenant tùy ý từ controller.
+`AccessScope` and `CurrentAccessScope` are application-defined abstractions, not standard Spring AI APIs. They help force every query through a single point retrieving an authenticated scope instead of passing arbitrary tenants from controllers.
 
-Một service retrieval có thể nhận query và lấy scope như sau:
+A retrieval service can accept a query and obtain the scope as follows:
 
 ```java
 public List<Document> search(String query) {
@@ -76,13 +76,13 @@ public List<Document> search(String query) {
 }
 ```
 
-Không expose method công khai cho phép caller truyền `AccessScope` tùy ý nếu caller đó có thể tự tạo hoặc sửa scope. Trong ứng dụng thực tế, có thể dùng principal đã được xác minh và một authorization service để tạo scope.
+Do not expose a public method allowing callers to pass an arbitrary `AccessScope` if those callers can construct or alter the scope themselves. In a real application, you can use the verified principal and an authorization service to construct the scope.
 
-## 4. Thiết kế filter theo nguyên tắc fail closed
+## 4. Designing Filters on the Fail-Closed Principle
 
-Filter retrieval phải luôn chứa các điều kiện bắt buộc như tenant, trạng thái và generation. Nếu không xác định được tenant hoặc authorization service lỗi, request cần bị từ chối thay vì chạy search không filter.
+Retrieval filters must always include mandatory predicates such as tenant, status, and generation. If the tenant cannot be determined or the authorization service fails, the request must be rejected rather than running an unfiltered search.
 
-Ví dụ biểu diễn filter logic ở mức ứng dụng:
+Illustrative example of filter logic at the application level:
 
 ```text
 mandatoryScope =
@@ -98,33 +98,33 @@ documentPolicy =
 effectiveFilter = mandatoryScope AND documentPolicy
 ```
 
-Đây là logic chính sách minh họa, không phải cú pháp filter cụ thể của một vector store. Cần chuyển nó thành biểu thức mà adapter hỗ trợ, đồng thời kiểm tra semantics của AND/OR và toán tử collection.
+This is illustrative policy logic, not the concrete filter syntax of a specific vector store. Translate it into an expression supported by the adapter while verifying the semantics of `AND`/`OR` and collection operators.
 
-Các tình huống phải fail closed:
+Conditions that must fail closed:
 
-- Principal không có tenant hoặc tenant không được xác minh.
-- Authorization service không phản hồi.
-- Filter builder không thể tạo biểu thức hợp lệ.
-- Metadata bắt buộc bị thiếu hoặc sai kiểu.
-- Active generation chưa xác định.
-- Backend không hỗ trợ điều kiện bảo mật bắt buộc.
+- Principal has no tenant or tenant is unverified.
+- Authorization service is unresponsive.
+- Filter builder cannot construct a valid expression.
+- Mandatory metadata is missing or wrong-typed.
+- Active generation is undetermined.
+- Backend does not support a mandatory security predicate.
 
-Không được bỏ điều kiện tenant hoặc ACL như một fallback khi filter lỗi. Hành vi an toàn là trả lỗi phù hợp và ghi nhận sự cố, không mở rộng phạm vi tìm kiếm.
+Never drop tenant or ACL predicates as a fallback when filtering fails. Safe behavior returns an appropriate error and records the incident rather than widening search scope.
 
-## 5. Kiểm thử tenant isolation bằng kết quả retrieval
+## 5. Testing Tenant Isolation via Retrieval Results
 
-Test cơ bản cần chứng minh principal tenant A không nhận được document tenant B, kể cả khi nội dung tenant B gần query hơn.
+Basic tests must prove that a tenant A principal never receives tenant B documents, even when tenant B's content is closer to the query.
 
-Các ca kiểm thử tối thiểu:
+Minimum test cases:
 
-- Tenant A query nội dung gần với `b-01`, nhưng chỉ nhận chunk thuộc tenant A.
-- Tenant B query nội dung gần với `a-01`, nhưng chỉ nhận chunk thuộc tenant B.
-- Query không có tenant scope bị từ chối.
-- Request cố truyền `tenantId=tenant-b` trong body khi principal thuộc tenant A vẫn chỉ tìm trong tenant A.
-- Query có `topK` lớn hơn số document trong tenant không được “lấp đầy” bằng kết quả tenant khác.
-- Khi không có kết quả trong tenant hiện tại, response rỗng thay vì trả kết quả gần nhất từ tenant khác.
+- Tenant A queries content close to `b-01`, yet receives only chunks belonging to tenant A.
+- Tenant B queries content close to `a-01`, yet receives only chunks belonging to tenant B.
+- Queries without a tenant scope are rejected.
+- A request attempting to pass `tenantId=tenant-b` in the body while authenticated as tenant A still searches only tenant A.
+- A query with `topK` larger than the number of documents in the tenant is never "backfilled" with results from another tenant.
+- When no results exist in the current tenant, the response is empty rather than returning the nearest match from another tenant.
 
-Ví dụ test ở tầng service:
+Example service-layer test:
 
 ```java
 @Test
@@ -133,7 +133,7 @@ void searchMustNeverReturnAnotherTenantDocument() {
             "tenant-a", "user-a", Set.of("ops-a"), Set.of("USER"));
 
     List<Document> results = authorizedRetriever.search(
-            "cách khôi phục kết nối database", scope);
+            "how to restore database connections", scope);
 
     assertThat(results)
             .allSatisfy(document ->
@@ -142,48 +142,48 @@ void searchMustNeverReturnAnotherTenantDocument() {
 }
 ```
 
-Đây là ví dụ kiểm tra kết quả service. Trong test thật, cần dựng dữ liệu ở vector store test và xác nhận filter được thực thi ở backend. Chỉ kiểm tra metadata sau khi nhận kết quả không đủ nếu service đã trả dữ liệu trái phép rồi một lớp khác mới loại bỏ; test nên kiểm tra response cuối cùng và query boundary.
+This is an example checking service output. In real tests, populate data in a test vector store and confirm the filter is enforced at the backend. Checking metadata only after receiving results is insufficient if the service already returned unauthorized records and another layer discarded them; tests should verify both the final response and the query boundary.
 
-## 6. Kiểm thử quyền ở cấp document và group
+## 6. Testing Document- and Group-Level Permissions
 
-Tenant isolation không đủ nếu mọi người trong cùng tenant có quyền khác nhau. Một user thuộc nhóm vận hành có thể xem runbook vận hành nhưng không được xem tài liệu pháp lý hoặc HR.
+Tenant isolation alone is insufficient when users within the same tenant have different permissions. An operations user may view operations runbooks while being forbidden from viewing legal or HR documents.
 
-Tạo ma trận principal và tài liệu:
+Build a principal-and-document matrix:
 
-| Principal | Tenant | Groups | Tài liệu được phép |
+| Principal | Tenant | Groups | Permitted Documents |
 |---|---|---|---|
 | `user-a1` | `tenant-a` | `ops-a` | `guide-a` |
 | `user-a2` | `tenant-a` | `security-a` | `policy-a` |
-| `admin-a` | `tenant-a` | `ops-a`, `security-a` | Cả hai tài liệu tenant A theo chính sách admin |
+| `admin-a` | `tenant-a` | `ops-a`, `security-a` | Both tenant A documents per admin policy |
 | `user-b1` | `tenant-b` | `ops-b` | `guide-b` |
 
-Kiểm tra cả positive và negative cases:
+Test both positive and negative cases:
 
-- User có group phù hợp nhận được tài liệu.
-- User cùng tenant nhưng không thuộc group không nhận được tài liệu restricted.
-- User có role admin chỉ được mở rộng trong tenant của mình nếu chính sách không cấp quyền cross-tenant.
-- Group rỗng không được hiểu là “mọi group”.
-- Thiếu metadata `allowedGroups` phải được xử lý theo mặc định an toàn.
-- Một document có nhiều chunk phải áp dụng cùng policy trên mọi chunk.
+- Users with a matching group receive the document.
+- Users in the same tenant who lack the group do not receive restricted documents.
+- Users with an admin role are scoped only to their own tenant unless policy grants cross-tenant rights.
+- An empty group list is never interpreted as "all groups."
+- Missing `allowedGroups` metadata is handled with a secure default.
+- Multi-chunk documents enforce the exact same policy across every chunk.
 
-Nếu quyền được tính bằng ACL phức tạp, không nên nhồi toàn bộ policy vào một chuỗi filter không thể kiểm chứng. Có thể dùng authorization service để tạo tập document scope hoặc kết hợp database row-level security với filter retrieval. Dù chọn cách nào, cần có test chứng minh query không thể vượt ranh giới.
+When permissions rely on complex ACLs, avoid stuffing the entire policy into an unverifiable filter string. You can use an authorization service to compute the document scope set or combine database row-level security with retrieval filters. Whichever approach you choose, write tests proving queries cannot cross the boundary.
 
-## 7. Kiểm thử filter injection và dữ liệu metadata không tin cậy
+## 7. Testing Filter Injection and Untrusted Metadata
 
-Metadata có thể đến từ hệ thống nguồn, parser, người dùng hoặc tiến trình ingest. Không phải mọi field đều đáng tin cậy. Ví dụ, không cho phép tài liệu tự khai báo `tenantId` tùy ý nếu tenant phải do hệ thống nguồn quyết định.
+Metadata can originate from source systems, parsers, users, or ingestion workers. Not every field is trustworthy. For instance, do not let a document self-declare an arbitrary `tenantId` if the tenant must be determined by the source system.
 
-Kiểm thử các trường hợp:
+Test these scenarios:
 
-- Client gửi thêm `tenantId`, `ownerId` hoặc `roles` giả mạo.
-- Query text chứa chuỗi giống biểu thức filter.
-- Metadata có dấu nháy, ký tự đặc biệt hoặc kiểu dữ liệu không đúng.
-- Metadata chứa `tenantId` null hoặc rỗng.
-- Một document được ingest từ nguồn sai tenant.
-- Filter string được ghép bằng nối chuỗi từ input người dùng.
+- Client sends spoofed `tenantId`, `ownerId`, or `roles`.
+- Query text contains strings resembling filter expressions.
+- Metadata contains quotes, special characters, or wrong data types.
+- Metadata contains a `null` or empty `tenantId`.
+- A document is ingested from a mismatched tenant source.
+- Filter strings are constructed by concatenating user input.
 
-Không nối trực tiếp dữ liệu client vào filter expression. Hãy dùng builder/parameterization của adapter và allowlist field/operator được hỗ trợ. Giá trị tenant và ACL phải đến từ nguồn xác thực.
+Never concatenate client-supplied data directly into filter expressions. Use the adapter's builder/parameterization and allowlist supported fields and operators. Tenant and ACL values must come from an authenticated source.
 
-Ví dụ test giả mạo tenant:
+Example test for tenant spoofing:
 
 ```java
 @Test
@@ -201,57 +201,57 @@ void requestTenantOverrideMustBeIgnored() {
 }
 ```
 
-`AuthenticatedPrincipal`, `SearchCommand` và `SearchFacade` là kiểu ứng dụng minh họa. Test phải xác minh facade bỏ qua hoặc từ chối tenant do client gửi và sử dụng tenant đã xác thực.
+`AuthenticatedPrincipal`, `SearchCommand`, and `SearchFacade` are illustrative application types. Tests must verify that the facade ignores or rejects the client-supplied tenant and uses the authenticated tenant.
 
-## 8. Kiểm thử metadata bị thiếu, sai kiểu hoặc lỗi thời
+## 8. Testing Missing, Wrong-Typed, or Stale Metadata
 
-Một filter chỉ an toàn nếu metadata cần thiết được lưu nhất quán. Các lỗi mapping thường gặp:
+A filter is only safe if required metadata is stored consistently. Common mapping mistakes:
 
-| Metadata lỗi | Rủi ro | Hành vi mong muốn |
+| Faulty Metadata | Risk | Expected Behavior |
 |---|---|---|
-| Thiếu `tenantId` | Không thể xác định owner | Không đưa vào kết quả tenant thông thường; quarantine/repair |
-| `tenantId` rỗng | Có thể lọt qua filter lỏng | Fail closed |
-| `status` null | Không rõ document có được publish không | Không trả về |
-| `allowedGroups` sai kiểu | Filter có thể lỗi hoặc bỏ qua | Từ chối hoặc quarantine record |
-| `generationId` cũ | Trả nội dung chưa active | Chỉ truy vấn active generation |
-| `deleted=true` nhưng vẫn còn vector | Dữ liệu đã xóa vẫn được tìm thấy | Loại ngay và hoàn tất deletion workflow |
+| Missing `tenantId` | Cannot determine owner | Exclude from normal tenant results; quarantine/repair |
+| Empty `tenantId` | Might slip through loose filters | Fail closed |
+| `status` is `null` | Unclear whether document is published | Do not return |
+| `allowedGroups` wrong type | Filter may error or skip predicate | Reject or quarantine record |
+| Old `generationId` | Returns inactive content | Query only the active generation |
+| `deleted=true` yet vector still exists | Deleted data remains searchable | Exclude immediately and complete deletion workflow |
 
-Test nên bao gồm record hợp lệ và record malformed. Nếu backend không hỗ trợ điều kiện an toàn với metadata thiếu, phải có bước ingest validation hoặc database constraint để ngăn record sai được đưa vào collection dùng cho search.
+Tests should cover both valid and malformed records. If the backend does not support safe predicates for missing metadata, enforce ingest-time validation or database constraints to stop malformed records from entering the searchable collection.
 
-Không mặc định rằng metadata null sẽ tự động bị loại khỏi mọi vector store. Semantics phụ thuộc database, adapter và biểu thức filter.
+Never assume `null` metadata is automatically excluded by every vector store. Semantics depend on the database, adapter, and filter expression.
 
-## 9. Kiểm thử thay đổi và thu hồi quyền
+## 9. Testing Permission Changes and Revocation
 
-Quyền truy cập có thể thay đổi sau khi vector đã được tạo. Ví dụ user bị xóa khỏi group, tài liệu chuyển sang `RESTRICTED`, hoặc tenant thu hồi quyền chia sẻ.
+Access rights can change after vectors have been created—for example, a user is removed from a group, a document changes to `RESTRICTED`, or a tenant revokes sharing permissions.
 
-Một test thu hồi quyền cần xác minh chuỗi hành vi:
+A revocation test should verify the full sequence:
 
-1. Principal có quyền ban đầu và tìm thấy tài liệu.
-2. Authorization source thay đổi để thu hồi quyền.
-3. Metadata/ACL projection được đồng bộ theo SLA.
-4. Request tiếp theo không còn trả tài liệu.
-5. Cache kết quả và cache context được invalidated hoặc re-authorized.
-6. Các instance khác nhau đều quan sát trạng thái mới trong thời hạn quy định.
+1. The principal initially has access and retrieves the document.
+2. The authorization source changes to revoke access.
+3. Metadata/ACL projections synchronize within the SLA.
+4. Subsequent requests no longer return the document.
+5. Result caches and context caches are invalidated or re-authorized.
+6. Different application instances observe the new state within the defined window.
 
-Nếu chính sách yêu cầu thu hồi tức thời, không thể chỉ dựa vào một tác vụ đồng bộ chạy nền không có SLA. Cần kiểm tra quyền ở thời điểm truy cập hoặc dùng cơ chế invalidation nhất quán. Nếu có độ trễ đồng bộ được chấp nhận, cần định nghĩa và đo rõ giới hạn đó.
+If policy requires immediate revocation, you cannot rely solely on a background sync job without an SLA. Check permissions at access time or use a consistent invalidation mechanism. If an eventual sync delay is acceptable, explicitly define and measure that bound.
 
-Test concurrency nên chạy request trước và sau thời điểm revoke, đồng thời kiểm tra không có kết quả cũ được trả từ cache sau khi quyền đã mất hiệu lực.
+Concurrency tests should fire requests before and after the revocation point and verify no stale results are served from cache once access has been revoked.
 
-## 10. Kiểm thử xóa đúng phạm vi
+## 10. Testing Properly Scoped Deletion
 
-Xóa trong vector store có nhiều mức phạm vi:
+Vector store deletion occurs at multiple scope levels:
 
-- Xóa một chunk theo `chunkId`.
-- Xóa tất cả chunk thuộc một `documentId` và version.
-- Xóa dữ liệu thuộc một tenant.
-- Xóa generation cũ sau cutover.
-- Xóa theo điều kiện retention hoặc yêu cầu xóa dữ liệu.
+- Deleting a single chunk by `chunkId`.
+- Deleting all chunks belonging to a `documentId` and version.
+- Deleting all data belonging to a tenant.
+- Deleting an old generation after cutover.
+- Deleting by retention rules or data-erasure requests.
 
-Mỗi hành động cần authorization riêng. Người dùng được phép xóa một document không đồng nghĩa được phép xóa mọi document cùng tenant. Admin tenant không nhất thiết có quyền xóa dữ liệu của tenant khác.
+Each action requires separate authorization. Permission to delete one document does not imply permission to delete every document in the same tenant. A tenant admin does not necessarily have permission to delete another tenant's data.
 
-Trước khi xóa, xác định tập ID mục tiêu từ một query có scope được xác thực. Không dùng filter client truyền trực tiếp làm điều kiện xóa. Với thao tác destructive, nên có audit record gồm principal, tenant, target scope, số ID dự kiến và kết quả.
+Before deleting, resolve the target ID set via a query with an authenticated scope. Never pass client-supplied filter strings directly as deletion criteria. For destructive operations, emit an audit record capturing principal, tenant, target scope, expected ID count, and outcome.
 
-Ví dụ abstraction ứng dụng:
+Illustrative application abstraction:
 
 ```java
 public interface AuthorizedDocumentDeletion {
@@ -267,13 +267,13 @@ public record DeletionResult(
         String operationId) {}
 ```
 
-Các kiểu trên do ứng dụng định nghĩa. Implementation cần kiểm tra quyền document trước khi lấy chunk IDs và chỉ xóa những ID đã được xác nhận thuộc đúng tenant/document/version.
+These types are application-defined. The implementation should verify document permissions before collecting chunk IDs and delete only IDs confirmed to belong to the right tenant/document/version.
 
-## 11. Kiểm thử không xóa nhầm tenant hoặc document khác
+## 11. Testing Against Accidental Deletion of Other Tenants or Documents
 
-Tạo dữ liệu ít nhất hai tenant và nhiều document trong cùng tenant. Sau thao tác xóa, xác minh cả điều bị xóa lẫn điều phải còn nguyên.
+Create data for at least two tenants and multiple documents within the same tenant. After a delete operation, verify both what was removed and what must remain intact.
 
-Ví dụ kiểm tra sau xóa document A:
+Example verification after deleting document A:
 
 ```java
 @Test
@@ -287,213 +287,213 @@ void deletingOneDocumentMustPreserveOtherDocumentsAndTenants() {
 }
 ```
 
-Đây là pseudocode kiểm thử; `repository.exists` và `deletionService` là API của ứng dụng. Test tích hợp phải xác minh cả vector record lẫn dữ liệu liên quan trong repository thực tế. Nếu document có nhiều chunk, xác nhận toàn bộ chunk mục tiêu đã bị xóa, không chỉ chunk đầu tiên.
+This is test pseudocode; `repository.exists` and `deletionService` are application APIs. Integration tests must verify both vector records and related metadata in the real repository. If a document spans multiple chunks, confirm every target chunk was deleted, not just the first chunk.
 
-Các ca bắt buộc:
+Mandatory cases:
 
-- Xóa một document không ảnh hưởng document khác cùng tenant.
-- Xóa một document không ảnh hưởng tenant khác có nội dung tương tự.
-- Xóa một version không xóa version khác nếu retention yêu cầu giữ lại.
-- Xóa generation cũ không ảnh hưởng generation active.
-- User không có quyền nhận lỗi authorization và không làm thay đổi dữ liệu.
-- Document ID không tồn tại không làm xóa rộng hơn.
-- Danh sách ID rỗng không được hiểu là xóa tất cả.
-- Filter malformed hoặc thiếu tenant scope phải bị từ chối.
+- Deleting one document does not affect other documents in the same tenant.
+- Deleting one document does not affect another tenant with similar content.
+- Deleting one version does not delete other versions if retention requires keeping them.
+- Deleting an old generation does not affect the active generation.
+- An unauthorized user receives an authorization error and causes zero data mutations.
+- A nonexistent document ID does not widen deletion scope.
+- An empty ID list is never interpreted as delete-all.
+- Malformed filters or missing tenant scopes are rejected.
 
-## 12. Kiểm thử xóa qua VectorStore và adapter cụ thể
+## 12. Testing Deletion Through VectorStore and Specific Adapters
 
-Spring AI `VectorStore` có abstraction cho thao tác xóa document theo ID hoặc filter tùy API/implementation. Tuy nhiên, semantics và hỗ trợ filter delete khác nhau giữa adapter. Cần kiểm tra implementation đang dùng và không giả định mọi backend có cùng transaction hoặc delete behavior.
+Spring AI `VectorStore` provides abstractions for deleting documents by ID or by filter depending on the API/implementation. However, semantics and filter-delete support differ across adapters. Verify the implementation in use and never assume all backends share identical transaction or delete behaviors.
 
-Với thao tác theo ID, kiểm thử:
+For ID-based deletion, test:
 
-- ID truyền vào đúng là các chunk đã được authorization.
-- Batch ID lớn được chia theo giới hạn backend.
-- Retry xóa không làm ảnh hưởng record ngoài danh sách.
-- Lỗi một phần được ghi nhận và có thể tiếp tục.
-- Xóa thành công được xác minh bằng truy vấn đọc lại.
+- Passed IDs strictly match authorized chunks.
+- Large ID batches are chunked per backend limits.
+- Retrying deletion does not affect records outside the list.
+- Partial failures are logged and resumable.
+- Successful deletion is verified via a follow-up read query.
 
-Với thao tác theo filter:
+For filter-based deletion:
 
-- Filter phải bao gồm tenant và scope bắt buộc.
-- Filter không nhận trực tiếp chuỗi từ client.
-- Điều kiện AND/OR được kiểm tra với fixture đối kháng.
-- Filter rỗng, null hoặc parse lỗi phải bị từ chối.
-- Có giới hạn số record tối đa cho một thao tác xóa diện rộng.
+- Filters must include mandatory tenant and scope predicates.
+- Filters never accept raw client-supplied strings.
+- `AND`/`OR` predicates are tested with adversarial fixtures.
+- Empty, `null`, or unparseable filters are rejected.
+- Broad delete operations enforce a maximum affected-record cap.
 
-Nếu adapter không cung cấp semantics delete đủ an toàn, hãy triển khai deletion repository chuyên biệt với câu lệnh có điều kiện tenant/document/version rõ ràng hoặc dùng ID đã được xác minh.
+If an adapter does not offer sufficiently safe delete semantics, implement a dedicated deletion repository using explicit tenant/document/version predicates or verified chunk IDs.
 
-## 13. Xóa mềm, xóa vật lý và yêu cầu xóa dữ liệu
+## 13. Soft Delete, Hard Delete, and Data Erasure Requirements
 
-Không phải mọi nghiệp vụ đều có cùng semantics xóa:
+Not every domain shares the same deletion semantics:
 
-| Cách xóa | Ý nghĩa | Kiểm thử cần có |
+| Delete Approach | Meaning | Required Tests |
 |---|---|---|
-| Soft delete | Đánh dấu record không còn được truy xuất | Query luôn loại record deleted |
-| Hard delete | Xóa vector record khỏi backend | Đọc lại xác nhận không còn record |
-| Generation retirement | Ngừng truy vấn generation cũ | Query chỉ dùng generation active |
-| Retention purge | Xóa sau thời hạn lưu giữ | Job chỉ xóa record hết hạn đúng scope |
-| Privacy erasure | Xóa dữ liệu theo yêu cầu/chính sách | Kiểm tra bản sao, cache, log và hệ thống liên quan theo phạm vi chính sách |
+| Soft delete | Marks records as excluded from retrieval | Queries always exclude deleted records |
+| Hard delete | Removes vector records from the backend | Re-reading confirms records no longer exist |
+| Generation retirement | Stops querying an old generation | Queries target only the active generation |
+| Retention purge | Deletes after retention period expires | Job deletes only expired records in the right scope |
+| Privacy erasure | Erases data per user request/policy | Checks replicas, caches, logs, and related systems per policy scope |
 
-Soft delete có thể là bước đầu để chặn truy cập nhanh, nhưng không tự đáp ứng yêu cầu hard delete hoặc privacy erasure. Nếu cần xóa vật lý, phải kiểm tra vector store, nguồn phụ, cache, replica, backup và các bản sao theo chính sách lưu giữ của tổ chức.
+Soft delete can serve as a quick initial step to block access, but does not by itself satisfy hard-delete or privacy-erasure requirements. When physical removal is required, verify the vector store, secondary sources, caches, replicas, backups, and copies according to organizational retention policies.
 
-Không tuyên bố dữ liệu đã bị xóa hoàn toàn chỉ vì `VectorStore.delete` trả về thành công. Cần xác định phạm vi backend và các bản sao thuộc hệ thống.
+Do not claim data is completely erased merely because `VectorStore.delete` returned successfully. Account for the backend scope and all system replicas.
 
-## 14. Kiểm thử cache và dữ liệu đã materialize
+## 14. Testing Caches and Materialized Data
 
-Một kết quả retrieval có thể được cache theo query, user, tenant hoặc document IDs. Khi quyền thay đổi hoặc document bị xóa, cache cũ có thể tiếp tục trả nội dung đã bị thu hồi.
+Retrieval results may be cached by query, user, tenant, or document IDs. When permissions change or documents are deleted, stale caches can continue serving revoked content.
 
-Kiểm thử các trường hợp:
+Test these scenarios:
 
-- Cache key chứa scope cần thiết, không dùng chung kết quả giữa tenant.
-- Cache hit vẫn kiểm tra authorization hiện tại nếu policy yêu cầu.
-- Revoke group/document làm invalidated cache tương ứng.
-- Delete document làm xóa entry có chứa document/chunk đó.
-- Cache của query giống nhau nhưng hai user có ACL khác nhau không bị chia sẻ sai.
-- Reranker/context cache không tái sử dụng chunk đã bị thu hồi.
+- Cache keys include the required scope; results are never shared across tenants.
+- Cache hits still validate current authorization if required by policy.
+- Group/document revocation invalidates corresponding cache entries.
+- Document deletion evicts entries referencing that document/chunk.
+- Caches for identical queries from two users with different ACLs are never improperly shared.
+- Reranker/context caches do not reuse revoked chunks.
 
-Không đưa raw query hoặc nội dung tài liệu vào cache key nếu không cần thiết. Có thể dùng hash và scope fingerprint, nhưng cần bảo đảm hash không làm hai quyền khác nhau bị coi là cùng một cache context.
+Avoid placing raw queries or document content into cache keys unnecessarily. You can use hashes and scope fingerprints, provided hashing never collapses two distinct permission sets into the same cache context.
 
-## 15. Kiểm thử ở các tầng khác nhau
+## 15. Testing Across Different Layers
 
-Một bộ test đáng tin cậy kết hợp nhiều tầng:
+A reliable test suite combines multiple layers:
 
-| Tầng test | Thành phần | Mục tiêu |
+| Test Layer | Component | Goal |
 |---|---|---|
-| Unit test | Authorization policy, filter builder, deletion scope planner | Kiểm tra logic và điều kiện fail closed |
-| Service test | Retrieval/deletion service với mock collaborator | Kiểm tra wiring, xử lý lỗi và kết quả cuối |
-| Repository test | SQL/metadata mapping | Xác minh predicate và kiểu dữ liệu |
-| Integration test | Spring context + vector database thật | Xác minh filter/search/delete semantics của adapter |
-| Security regression | Nhiều tenant/user/role và dữ liệu đối kháng | Phát hiện cross-tenant hoặc ACL leakage |
-| Concurrency test | Nhiều request/worker đồng thời | Kiểm tra revoke, delete và race conditions |
-| Recovery test | Retry, partial delete, backend timeout | Xác minh không mở rộng scope hoặc tạo trạng thái sai |
+| Unit test | Authorization policy, filter builder, deletion scope planner | Verify logic and fail-closed conditions |
+| Service test | Retrieval/deletion service with mocked collaborators | Verify wiring, error handling, and final output |
+| Repository test | SQL/metadata mapping | Verify predicates and data types |
+| Integration test | Spring context + real vector database | Verify adapter filter/search/delete semantics |
+| Security regression | Multiple tenants/users/roles with adversarial data | Catch cross-tenant or ACL leakage |
+| Concurrency test | Concurrent requests/workers | Test revocation, deletion, and race conditions |
+| Recovery test | Retries, partial deletes, backend timeouts | Verify scope does not widen and state does not corrupt |
 
-Mock test nhanh và hữu ích nhưng không chứng minh filter được dịch đúng thành SQL hoặc query DSL của vector database. Những guarantee về isolation, metadata filter và delete cần integration test với backend tương ứng.
+Mock tests are fast and helpful, yet they do not prove filters translate accurately into SQL or the vector database's query DSL. Guarantees around isolation, metadata filtering, and deletion require integration tests against the corresponding backend.
 
-## 16. Integration test với PostgreSQL/PGvector
+## 16. Integration Testing with PostgreSQL/PGvector
 
-Nếu production dùng PGvector, nên có integration test chạy PostgreSQL cùng extension PGvector tương thích với production. Test cần tạo schema giống production ở mức liên quan, insert fixture cho nhiều tenant, sau đó gọi đúng `VectorStore` adapter đang dùng.
+If production uses PGvector, run integration tests with PostgreSQL and a production-compatible PGvector extension. Tests should create a production-representative schema, insert fixtures for multiple tenants, and invoke the exact `VectorStore` adapter used in production.
 
-Các bước tổng quát:
+General steps:
 
-1. Khởi động PostgreSQL/PGvector test instance.
-2. Chạy migration tạo extension, bảng, cột vector và index.
-3. Tạo fixture với tenant A/B, nhiều document, group, status và generation.
-4. Ghi document qua `VectorStore` hoặc repository production path.
-5. Chạy search bằng service có authorization scope.
-6. Xác minh mọi kết quả thuộc tenant và ACL cho phép.
-7. Chạy delete theo document/version.
-8. Đọc lại để xác nhận mục tiêu đã bị xóa và dữ liệu ngoài scope còn nguyên.
-9. Chạy lại sau revoke và kiểm tra cache/query path.
+1. Start a PostgreSQL/PGvector test instance.
+2. Run migrations creating the extension, tables, vector columns, and indexes.
+3. Seed fixtures with tenants A/B, multiple documents, groups, statuses, and generations.
+4. Write documents through `VectorStore` or the production repository path.
+5. Execute searches through the service with authorization scope.
+6. Verify every result belongs to the allowed tenant and ACL.
+7. Run deletes by document/version.
+8. Read back to confirm targets were deleted and out-of-scope data remains intact.
+9. Re-run after revocation and verify cache/query paths.
 
-Testcontainers có thể dùng để khởi chạy image PostgreSQL có PGvector; cần pin image/version và kiểm tra extension đúng với môi trường production. Không dùng H2 để thay thế cho các test cần xác minh semantics của PGvector, JSONB filter, toán tử vector hoặc index.
+Testcontainers can spin up a PostgreSQL image with PGvector; pin the image/version and verify the extension matches production. Never substitute H2 for tests that need to verify PGvector semantics, JSONB filters, vector operators, or indexes.
 
-## 17. Kiểm thử lỗi và hành vi fail closed
+## 17. Testing Failures and Fail-Closed Behavior
 
-Một số lỗi cần được mô phỏng có chủ đích:
+Deliberately simulate key failure modes:
 
-| Lỗi | Hành vi an toàn mong đợi |
+| Failure | Expected Safe Behavior |
 |---|---|
-| Không có authenticated principal | Từ chối request |
-| Không xác định được tenant | Từ chối, không chạy search rộng |
-| Authorization service timeout | Không trả dữ liệu restricted |
-| Filter builder lỗi | Không fallback sang search không filter |
-| Metadata tenant bị thiếu | Không đưa record vào kết quả tenant |
-| Vector database lỗi | Trả lỗi có kiểm soát, không bỏ filter |
-| Delete query không có scope | Từ chối thao tác |
-| Delete timeout sau commit | Đối soát theo ID/scope trước retry |
-| Cache invalidation lỗi | Không tiếp tục trả kết quả đã mất quyền nếu policy yêu cầu revoke tức thời |
+| No authenticated principal | Reject request |
+| Tenant cannot be resolved | Reject without running a broader search |
+| Authorization service timeout | Return no restricted data |
+| Filter builder failure | Never fall back to unfiltered search |
+| Missing tenant metadata | Exclude record from tenant results |
+| Vector database error | Return controlled error without dropping filters |
+| Delete query lacks scope | Reject operation |
+| Delete timeout after commit | Reconcile by ID/scope before retrying |
+| Cache invalidation failure | Stop returning revoked results if policy demands immediate revocation |
 
-Test phải xác nhận cả response lẫn side effect. Ví dụ, delete bị từ chối không chỉ trả HTTP 403 mà còn phải bảo đảm số record trong backend không đổi.
+Tests must assert both responses and side effects. For example, a rejected delete must not only return HTTP 403 but also leave the backend record count unchanged.
 
-## 18. Kiểm thử audit và khả năng truy vết
+## 18. Testing Audits and Traceability
 
-Các hành động nhạy cảm như xem restricted document, thay đổi ACL và xóa dữ liệu cần có audit event theo chính sách. Audit record nên ghi:
+Sensitive actions such as viewing restricted documents, modifying ACLs, and deleting data require policy-compliant audit events. Audit records should capture:
 
-- Principal và tenant đã xác thực.
-- Hành động và loại target (document, chunk, generation).
-- Operation ID hoặc correlation ID.
-- Kết quả allow/deny và lý do ở dạng mã hóa phân loại.
-- Thời điểm và service thực hiện.
-- Số record bị ảnh hưởng với thao tác xóa.
+- Authenticated principal and tenant.
+- Action and target type (document, chunk, generation).
+- Operation ID or correlation ID.
+- Allow/deny outcome and categorized reason code.
+- Timestamp and executing service.
+- Affected record count for delete operations.
 
-Không ghi raw query, document content, token hoặc secret vào audit log nếu không có yêu cầu và biện pháp bảo vệ cụ thể. Audit log phải có quyền ghi/đọc và retention phù hợp; không cho caller tự đặt principal hoặc tenant trong event.
+Never write raw queries, document contents, tokens, or secrets into audit logs unless explicitly required and properly safeguarded. Audit logs must have appropriate read/write permissions and retention; never allow callers to supply the principal or tenant in events.
 
-Test audit cần kiểm tra cả thao tác thành công và bị từ chối, đồng thời xác nhận event không chứa nội dung nhạy cảm ngoài chính sách.
+Audit tests should verify both allowed and denied operations while confirming events contain no sensitive payload outside policy.
 
-## 19. Bộ test mẫu theo ma trận bảo mật
+## 19. Sample Test Suite Based on a Security Matrix
 
-Một ma trận regression có thể gồm:
+A regression matrix can include:
 
-| Nhóm | Test case | Kết quả mong đợi |
+| Group | Test Case | Expected Outcome |
 |---|---|---|
-| Tenant | A search khi B có vector gần hơn | Chỉ trả A |
-| Tenant | Client override tenant ID | Bị bỏ qua hoặc từ chối |
-| Tenant | Thiếu tenant claim | Fail closed |
-| ACL | User không thuộc group restricted | Không trả document |
-| ACL | User thuộc group được cấp | Trả document phù hợp |
-| ACL | Revoke group rồi search lại | Không trả sau SLA/policy |
-| Metadata | Record thiếu tenant/status | Bị quarantine hoặc loại an toàn |
-| Generation | Có generation cũ và mới | Chỉ trả active generation |
-| Delete | Xóa một document nhiều chunk | Tất cả chunk mục tiêu bị xóa |
-| Delete | Xóa document A | Document B cùng tenant vẫn còn |
-| Delete | Xóa tenant A | Tenant B không thay đổi |
-| Delete | User không có quyền xóa | Bị từ chối, không có side effect |
-| Cache | Hai user cùng query khác ACL | Không chia sẻ cache sai |
-| Cache | Revoke/delete sau cache hit | Kết quả cũ không còn được trả theo policy |
-| Failure | Filter builder lỗi | Không chạy search không filter |
-| Failure | Delete timeout | Đối soát trước retry |
+| Tenant | A searches when B has a closer vector | Returns only A |
+| Tenant | Client overrides tenant ID | Ignored or rejected |
+| Tenant | Missing tenant claim | Fail closed |
+| ACL | User outside restricted group | Document not returned |
+| ACL | User in granted group | Matching document returned |
+| ACL | Revoke group then search again | Excluded per SLA/policy |
+| Metadata | Record missing tenant/status | Safely quarantined or excluded |
+| Generation | Old and new generations exist | Returns only active generation |
+| Delete | Delete a multi-chunk document | All target chunks deleted |
+| Delete | Delete document A | Document B in same tenant remains |
+| Delete | Delete tenant A | Tenant B unchanged |
+| Delete | Unauthorized user attempts delete | Rejected with zero side effects |
+| Cache | Two users with same query, different ACLs | Never share cache improperly |
+| Cache | Revoke/delete after cache hit | Stale results no longer served per policy |
+| Failure | Filter builder error | Never runs unfiltered search |
+| Failure | Delete timeout | Reconciled before retry |
 
-Chạy ma trận này trên mỗi adapter/vector store được hỗ trợ. Nếu có nhiều backend, không giả định test PGvector chứng minh behavior của Redis, Elasticsearch, Milvus hoặc dịch vụ hosted khác.
+Run this matrix on every supported adapter/vector store. If multiple backends exist, never assume PGvector tests prove the behavior of Redis, Elasticsearch, Milvus, or other hosted services.
 
-## 20. Những lỗi kiểm thử thường gặp
+## 20. Common Testing Mistakes
 
-- **Chỉ test một tenant:** không thể phát hiện cross-tenant leakage.
-- **Dùng fixture có nội dung khác hẳn nhau:** lỗi filter có thể bị che khuất bởi semantic ranking.
-- **Chỉ assert metadata sau search:** không xác minh query backend đã được scope đúng.
-- **Lấy tenant từ request body:** cho phép client tự mở rộng phạm vi.
-- **Dùng filter rỗng khi authorization lỗi:** tạo fail-open behavior.
-- **Chỉ xóa một chunk mẫu:** bỏ sót các chunk còn lại của document.
-- **Chỉ kiểm tra số record đã xóa:** không xác nhận record ngoài scope vẫn còn.
-- **Mock toàn bộ VectorStore trong security test:** không kiểm tra adapter/backend semantics.
-- **Không test cache:** có thể trả lại tài liệu đã bị thu hồi quyền.
-- **Coi soft delete là hard delete:** bỏ sót bản sao hoặc record vật lý.
-- **Không test timeout sau commit:** retry có thể tạo trạng thái không nhất quán.
-- **Không kiểm tra fallback/reranking path:** một đường đi phụ có thể bỏ qua filter.
+- **Testing only a single tenant:** cannot catch cross-tenant leakage.
+- **Using fixtures with completely unrelated content:** filter bugs can be masked by semantic ranking.
+- **Asserting metadata only after search:** fails to verify the backend query itself was properly scoped.
+- **Taking tenant from the request body:** lets clients widen their own scope.
+- **Using an empty filter when authorization fails:** creates fail-open behavior.
+- **Deleting only a single sample chunk:** leaves behind remaining chunks of the document.
+- **Checking only the deleted record count:** fails to confirm out-of-scope records remained intact.
+- **Mocking the entire `VectorStore` in security tests:** fails to verify adapter/backend semantics.
+- **Omitting cache tests:** can re-expose documents whose access was revoked.
+- **Treating soft delete as hard delete:** misses replicas or physical records.
+- **Not testing timeouts after commit:** retries can leave inconsistent state.
+- **Overlooking fallback/reranking paths:** secondary paths may bypass filters.
 
-## 21. Checklist trước khi phát hành
+## 21. Pre-Release Checklist
 
-- [ ] Tenant scope luôn lấy từ principal đã xác thực.
-- [ ] Mọi query retrieval đều áp dụng điều kiện tenant bắt buộc.
-- [ ] ACL theo user/group/role được kiểm tra trước khi trả kết quả.
-- [ ] Metadata thiếu hoặc malformed được xử lý fail closed.
-- [ ] Filter không được ghép trực tiếp từ input không tin cậy.
-- [ ] Mọi query path, fallback, reranker và cache đều giữ scope.
-- [ ] Generation và version cũ không xuất hiện ngoài chính sách.
-- [ ] Revoke quyền có SLA và test đồng bộ/caching tương ứng.
-- [ ] Delete yêu cầu authorization riêng và có scope rõ ràng.
-- [ ] Xóa document bao phủ toàn bộ chunk thuộc đúng version/generation.
-- [ ] Test xác nhận dữ liệu ngoài phạm vi vẫn còn nguyên.
-- [ ] Timeout/partial delete có reconciliation trước retry.
-- [ ] Integration test chạy với backend tương thích production.
-- [ ] Audit ghi principal, scope, action và kết quả mà không lộ payload nhạy cảm.
-- [ ] Có regression test cho cross-tenant leakage và unauthorized deletion.
+- [ ] Tenant scope is always derived from the authenticated principal.
+- [ ] Every retrieval query enforces mandatory tenant predicates.
+- [ ] User/group/role ACLs are verified before returning results.
+- [ ] Missing or malformed metadata fails closed.
+- [ ] Filters are never concatenated directly from untrusted input.
+- [ ] Every query path, fallback, reranker, and cache preserves scope.
+- [ ] Old generations and versions do not surface outside policy.
+- [ ] Permission revocation has an SLA and matching sync/caching tests.
+- [ ] Deletion requires dedicated authorization and an explicit scope.
+- [ ] Document deletion covers every chunk belonging to the target version/generation.
+- [ ] Tests confirm out-of-scope data remains intact.
+- [ ] Timeouts/partial deletes reconcile before retrying.
+- [ ] Integration tests run against a production-compatible backend.
+- [ ] Audits log principal, scope, action, and outcome without leaking sensitive payloads.
+- [ ] Regression tests exist for cross-tenant leakage and unauthorized deletion.
 
-## 22. Quy trình triển khai kiểm thử
+## 22. Test Implementation Workflow
 
-1. Viết chính sách tenant, document, group, generation và deletion scope thành các điều kiện có thể kiểm tra.
-2. Tạo fixture nhiều tenant với nội dung tương tự, nhiều chunk, trạng thái và ACL khác nhau.
-3. Kiểm tra authentication và nguồn tạo `AccessScope`.
-4. Unit test filter builder và fail-closed behavior.
-5. Service test các truy vấn positive/negative theo user, group và tenant.
-6. Integration test với đúng vector store adapter và database đang dùng.
-7. Kiểm thử revoke quyền, cache invalidation và mọi query path.
-8. Kiểm thử delete theo chunk/document/version/tenant/generation; xác minh dữ liệu ngoài scope còn nguyên.
-9. Mô phỏng timeout, partial failure và retry để kiểm tra side effect.
-10. Chạy security regression matrix trước khi phát hành và sau mỗi thay đổi schema, adapter hoặc authorization policy.
+1. Translate tenant, document, group, generation, and deletion scope policies into testable rules.
+2. Build multi-tenant fixtures with similar content, multiple chunks, varied statuses, and distinct ACLs.
+3. Verify authentication and the source constructing `AccessScope`.
+4. Unit test the filter builder and fail-closed behavior.
+5. Service-test positive/negative queries across users, groups, and tenants.
+6. Integration test with the exact vector store adapter and database in use.
+7. Test permission revocation, cache invalidation, and every query path.
+8. Test deletion by chunk/document/version/tenant/generation; confirm out-of-scope data stays intact.
+9. Simulate timeouts, partial failures, and retries to inspect side effects.
+10. Run the security regression matrix before release and after every schema, adapter, or authorization policy change.
 
-Kiểm thử cách ly dữ liệu và xóa đúng phạm vi phải chứng minh cả điều được phép xảy ra lẫn điều tuyệt đối không được xảy ra. Với Spring AI, `VectorStore` giúp thống nhất thao tác tìm kiếm và xóa, nhưng authorization, nguồn tenant đáng tin cậy, filter bắt buộc, cache invalidation và audit vẫn cần được thiết kế ở tầng ứng dụng và xác minh với backend thật. Một bộ test đa tenant có dữ liệu đối kháng, kiểm tra side effect sau delete và mô phỏng revoke/timeout sẽ phát hiện những lỗi bảo mật mà unit test thông thường khó nhìn thấy.
+Testing data isolation and scoped deletion must prove both what is permitted to happen and what must never happen. With Spring AI, `VectorStore` unifies search and delete operations, while authorization, trusted tenant sources, mandatory filters, cache invalidation, and auditing still must be designed at the application layer and verified against a real backend. A multi-tenant test suite with adversarial fixtures, post-delete side-effect checks, and revocation/timeout simulations catches security flaws that ordinary unit tests easily miss.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring AI – VectorStore API](https://docs.spring.io/spring-ai/reference/api/vectordbs.html)
 - [Spring Security – Authorization](https://docs.spring.io/spring-security/reference/servlet/authorization/index.html)

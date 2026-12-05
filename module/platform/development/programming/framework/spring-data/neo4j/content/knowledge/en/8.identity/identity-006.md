@@ -1,32 +1,32 @@
-# Sinh UUID bằng UUIDStringGenerator
+# Generating UUIDs with UUIDStringGenerator
 
-Trong Spring Data Neo4j (SDN), mỗi node entity cần một thuộc tính định danh để repository và cơ chế ánh xạ nhận diện đúng thực thể. Neo4j có định danh nội bộ riêng cho node, nhưng định danh nội bộ đó không nên trở thành mã tham chiếu lâu dài của ứng dụng. Khi muốn dùng UUID được lưu thành thuộc tính trên node, SDN cung cấp **UUIDStringGenerator**.
+In Spring Data Neo4j (SDN), each node entity needs an identifier property so the repository and mapping mechanism can identify the right entity. Neo4j has its own internal identifier for nodes, but that internal identifier should not become a long-lived application reference code. When you want to use a UUID stored as a property on the node, SDN provides **UUIDStringGenerator**.
 
-Generator này phù hợp khi ứng dụng cần một ID dạng chuỗi, độc lập với ID nội bộ của Neo4j và có thể dùng trong API, thông điệp hoặc tham chiếu giữa các dịch vụ. **UUIDStringGenerator** tạo UUID ở phía ứng dụng trong quá trình SDN lưu entity; SDN ghi giá trị đó vào property được đánh dấu **@Id**. Bài học tập trung vào cách khai báo generator, lưu entity, truy vấn theo UUID và duy trì quy tắc định danh nhất quán.
+This generator is suitable when the application needs a string ID that is independent of Neo4j's internal ID and can be used in APIs, messages, or cross-service references. **UUIDStringGenerator** creates a UUID on the application side while SDN saves the entity; SDN writes that value to the property annotated with **@Id**. This lesson focuses on how to declare the generator, save entities, query by UUID, and maintain consistent identity rules.
 
-## UUIDStringGenerator giải quyết điều gì?
+## What Does UUIDStringGenerator Solve?
 
-UUID (Universally Unique Identifier) là định danh có không gian giá trị rất lớn, thường được biểu diễn dưới dạng chuỗi 36 ký tự gồm các nhóm hex và dấu gạch nối, ví dụ:
+A UUID (Universally Unique Identifier) is an identifier with a very large value space, commonly represented as a 36-character string of hex groups and hyphens, for example:
 
 ~~~text
 7d9f5a31-8a42-4b0c-9a18-1c5d7e2f4b60
 ~~~
 
-UUID giúp ứng dụng tạo ra định danh khó trùng lặp mà không cần lấy số thứ tự từ một database trung tâm. **UUIDStringGenerator** sử dụng bộ sinh UUID của Java và trả về giá trị chuỗi để SDN gán cho thuộc tính định danh của entity.
+UUIDs help applications generate identifiers unlikely to collide without requesting sequential numbers from a central database. **UUIDStringGenerator** uses Java's UUID generator and returns a string value for SDN to assign to the entity's identifier property.
 
-Khai báo generator tường minh giúp phân biệt hai cách dùng ID:
+Declaring the generator explicitly distinguishes two ways of using IDs:
 
-| Cách khai báo | Ý nghĩa |
+| Declaration | Meaning |
 |---|---|
-| **@Id @GeneratedValue** | Dùng generator mặc định của SDN, thường gắn với định danh nội bộ do Neo4j quản lý |
-| **@Id @GeneratedValue(UUIDStringGenerator.class)** | Yêu cầu SDN sinh UUID dạng String và lưu vào thuộc tính ID của node |
-| **@Id** không có **@GeneratedValue** | Ứng dụng phải cung cấp giá trị ID trước khi lưu |
+| **@Id @GeneratedValue** | Uses SDN's default generator, typically tied to the Neo4j-managed internal identifier |
+| **@Id @GeneratedValue(UUIDStringGenerator.class)** | Instructs SDN to generate a String UUID and store it in the node's ID property |
+| **@Id** without **@GeneratedValue** | The application must supply the ID value before saving |
 
-UUID được lưu như một property của node, chẳng hạn **p.id**. Neo4j vẫn có định danh nội bộ của node ở tầng lưu trữ; hai loại định danh này tồn tại song song. Khi repository dùng UUID làm ID, các thao tác của SDN dựa trên property được đánh dấu **@Id**.
+The UUID is stored as a property on the node, such as **p.id**. Neo4j still maintains the node's internal identifier at the storage layer; the two kinds of identifiers coexist. When a repository uses a UUID as its ID, SDN operations rely on the property annotated with **@Id**.
 
-## Khai báo UUIDStringGenerator trong entity
+## Declaring UUIDStringGenerator in an Entity
 
-Để dùng generator, thuộc tính ID cần có kiểu **String**, được đánh dấu bằng cả **@Id** và **@GeneratedValue(UUIDStringGenerator.class)**.
+To use the generator, the identifier property must have type **String** and be annotated with both **@Id** and **@GeneratedValue(UUIDStringGenerator.class)**.
 
 ~~~java
 import org.springframework.data.neo4j.core.schema.GeneratedValue;
@@ -45,7 +45,7 @@ public class Person {
     private String email;
 
     protected Person() {
-        // Dành cho cơ chế ánh xạ của Spring Data Neo4j.
+        // Required by the Spring Data Neo4j mapping mechanism.
     }
 
     public Person(String fullName, String email) {
@@ -67,19 +67,19 @@ public class Person {
 }
 ~~~
 
-Các điểm cần chú ý:
+Key points to note:
 
-- **@Node("Person")** ánh xạ entity vào node có label **Person**.
-- **@Id** xác định thuộc tính mà SDN dùng làm định danh entity.
-- **@GeneratedValue(UUIDStringGenerator.class)** chỉ định generator tạo UUID dạng chuỗi khi entity được lưu.
-- **id** có kiểu **String**, phù hợp với giá trị do generator cung cấp.
-- Constructor tạo mới không nhận tham số **id**. Ứng dụng để generator cấp ID khi lưu entity.
+- **@Node("Person")** maps the entity to a node with the **Person** label.
+- **@Id** specifies the property that SDN uses as the entity identifier.
+- **@GeneratedValue(UUIDStringGenerator.class)** specifies the generator that creates a string UUID when the entity is saved.
+- **id** has type **String**, matching the value supplied by the generator.
+- The creation constructor does not accept an **id** parameter. The application lets the generator assign the ID when saving the entity.
 
-Không tự gán UUID vào **id** khi đang dùng generator này. Nếu ứng dụng chủ động gán ID, hãy bỏ **@GeneratedValue** và chọn chiến lược định danh do ứng dụng quản lý. Tránh kết hợp hai cơ chế sinh ID trên cùng một thuộc tính vì sẽ khiến vòng đời định danh khó dự đoán.
+Do not manually assign a UUID to **id** while using this generator. If the application explicitly assigns IDs, remove **@GeneratedValue** and choose an application-managed identity strategy. Avoid combining two ID generation mechanisms on the same property because it makes the identity lifecycle unpredictable.
 
-## Lưu entity và nhận ID được sinh
+## Saving an Entity and Receiving the Generated ID
 
-Khai báo repository với kiểu ID là **String**, vì kiểu generic thứ hai của **Neo4jRepository** phải khớp với kiểu thuộc tính **@Id**:
+Declare the repository with **String** as the ID type, because the second generic type parameter of **Neo4jRepository** must match the type of the **@Id** property:
 
 ~~~java
 import java.util.Optional;
@@ -91,7 +91,7 @@ public interface PersonRepository extends Neo4jRepository<Person, String> {
 }
 ~~~
 
-Khi tạo entity, truyền các thuộc tính nghiệp vụ vào constructor rồi gọi **save**:
+When creating an entity, pass the business properties into the constructor and call **save**:
 
 ~~~java
 import org.springframework.stereotype.Service;
@@ -114,7 +114,7 @@ public class PersonService {
 }
 ~~~
 
-Trong quá trình **save**, SDN gọi **UUIDStringGenerator** ở phía ứng dụng, sau đó ghi giá trị UUID vào property ID của node. Giá trị này có thể đọc từ entity được trả về bởi **save**. Vì vậy, hãy dùng đối tượng trả về để lấy ID sau khi lưu:
+During **save**, SDN invokes **UUIDStringGenerator** on the application side, then writes the UUID value to the node's ID property. This value can be read from the entity returned by **save**. Therefore, use the returned object to get the ID after saving:
 
 ~~~java
 Person saved = personService.create("Lan Nguyen", "lan@example.test");
@@ -125,18 +125,18 @@ if (personId == null || personId.isBlank()) {
 }
 ~~~
 
-Không dùng ID trước khi entity được lưu. Trước thao tác **save**, đối tượng mới chưa có giá trị **id** do generator cấp. Sau khi lưu thành công, có thể dùng UUID để tra cứu:
+Do not use the ID before the entity is saved. Prior to **save**, the new object does not yet have a generator-assigned **id** value. After saving succeeds, you can use the UUID for lookups:
 
 ~~~java
 Person person = people.findById(personId)
     .orElseThrow(() -> new PersonNotFoundException(personId));
 ~~~
 
-Với kiểu ID **String**, các phương thức kế thừa như **findById**, **existsById** và **deleteById** nhận UUID dạng chuỗi. Chúng không nhận ID nội bộ của Neo4j và cũng không tự tra cứu theo email hay mã nghiệp vụ.
+With ID type **String**, inherited methods such as **findById**, **existsById**, and **deleteById** accept a string UUID. They do not accept Neo4j's internal ID and do not automatically search by email or business code.
 
-## Bảo vệ tính duy nhất bằng constraint
+## Protecting Uniqueness with a Constraint
 
-UUID có xác suất trùng rất thấp, nhưng quy tắc duy nhất vẫn nên được thực thi ở database. Tạo uniqueness constraint cho thuộc tính ID:
+UUIDs have a very low probability of collision, yet the uniqueness rule should still be enforced in the database. Create a uniqueness constraint for the ID property:
 
 ~~~cypher
 CREATE CONSTRAINT person_id_unique IF NOT EXISTS
@@ -144,9 +144,9 @@ FOR (p:Person)
 REQUIRE p.id IS UNIQUE;
 ~~~
 
-Constraint này bảo đảm không có hai node **Person** cùng mang một giá trị **id** khác null. Nó cũng bảo vệ dữ liệu khi có nhiều ứng dụng hoặc nhiều đường ghi cùng truy cập database.
+This constraint ensures that no two **Person** nodes share the same non-null **id** value. It also protects data when multiple applications or multiple write paths access the database concurrently.
 
-Nếu node có thêm mã nghiệp vụ, hãy tạo constraint riêng cho thuộc tính đó khi quy tắc nghiệp vụ yêu cầu duy nhất:
+If the node also has a business code, create a separate constraint for that property when business rules require uniqueness:
 
 ~~~cypher
 CREATE CONSTRAINT person_employee_code_unique IF NOT EXISTS
@@ -154,33 +154,33 @@ FOR (p:Person)
 REQUIRE p.employeeCode IS UNIQUE;
 ~~~
 
-**id** và **employeeCode** có ý nghĩa khác nhau. UUID là khóa kỹ thuật ổn định của entity; mã nhân viên là khóa nghiệp vụ có thể được dùng trong quy trình tổ chức. Không dùng một constraint thay cho constraint còn lại.
+**id** and **employeeCode** have different meanings. The UUID is the entity's stable technical key; the employee code is a business key that may be used in organizational workflows. Do not use one constraint as a substitute for the other.
 
-Trước khi tạo constraint trên dữ liệu đã tồn tại, cần kiểm tra các node thiếu ID hoặc có giá trị trùng. Neo4j sẽ từ chối tạo uniqueness constraint nếu dữ liệu hiện tại vi phạm quy tắc. Với database mới, nên đưa câu lệnh constraint vào migration hoặc quy trình khởi tạo schema để môi trường phát triển, kiểm thử và production dùng cùng quy tắc.
+Before creating a constraint on existing data, check for nodes missing an ID or having duplicate values. Neo4j will reject creating a uniqueness constraint if existing data violates the rule. For a new database, place constraint statements in migrations or the schema initialization process so development, testing, and production environments use the same rules.
 
-## Tra cứu entity theo UUID
+## Querying Entities by UUID
 
-Khi đã có UUID, repository có thể tra cứu trực tiếp bằng **findById(String id)** được kế thừa từ **Neo4jRepository**; không cần khai báo lại phương thức này. Nếu cần tra cứu theo một thuộc tính khác, khai báo query method riêng, chẳng hạn **findByEmail(String email)** như trong ví dụ repository ở trên.
+Once you have the UUID, the repository can look up directly with **findById(String id)** inherited from **Neo4jRepository**; there is no need to redeclare this method. If you need to look up by another property, declare a dedicated query method, such as **findByEmail(String email)** in the repository example above.
 
-Ví dụ sử dụng:
+Usage example:
 
 ~~~java
 Person person = people.findById("7d9f5a31-8a42-4b0c-9a18-1c5d7e2f4b60")
     .orElseThrow(() -> new PersonNotFoundException("Person not found"));
 ~~~
 
-Không chuyển UUID thành số hoặc cắt bớt chuỗi để tạo khóa rút gọn. Hãy giữ nguyên giá trị chuỗi đã được sinh và truyền nó qua các tầng ứng dụng dưới dạng cùng một định dạng.
+Do not convert a UUID into a number or truncate the string to create a shorter key. Keep the generated string value intact and pass it across application layers in the same format.
 
-Nếu dùng Cypher tùy chỉnh, truy vấn theo property UUID:
+If using custom Cypher, query by the UUID property:
 
 ~~~cypher
 MATCH (p:Person {id: $id})
 RETURN p;
 ~~~
 
-Trong Spring Data Neo4j, tham số của truy vấn tùy chỉnh phải được truyền bằng cơ chế bind parameter của repository hoặc **Neo4jClient**. Không nối UUID vào chuỗi Cypher bằng phép ghép chuỗi.
+In Spring Data Neo4j, parameters for custom queries must be passed through the repository's parameter binding mechanism or **Neo4jClient**. Do not interpolate UUIDs into Cypher strings via string concatenation.
 
-Nếu muốn viết truy vấn tường minh thay cho query method dẫn xuất, bổ sung phương thức sau vào **PersonRepository**. Hai import được dùng cho annotation và tham số:
+If you want to write an explicit query instead of a derived query method, add the following method to **PersonRepository**. Two imports are used for the annotation and parameter:
 
 ~~~java
 import java.util.Optional;
@@ -191,13 +191,13 @@ import org.springframework.data.repository.query.Param;
 Optional<Person> findPersonByUuid(@Param("id") String id);
 ~~~
 
-Tên property trong Cypher phải khớp với property được lưu trên node. Nếu đổi tên thuộc tính ID hoặc dùng mapping tùy chỉnh, cần đồng bộ lại truy vấn Cypher và schema.
+The property name in Cypher must match the property stored on the node. If you rename the ID property or use custom mapping, synchronize the Cypher queries and schema accordingly.
 
-## Kết hợp UUID với relationship
+## Combining UUIDs with Relationships
 
-Khi mô hình hóa đồ thị, UUID nhận diện từng node entity. Relationship kết nối các node đó theo ý nghĩa miền nghiệp vụ. SDN quản lý quan hệ thông qua thuộc tính được đánh dấu **@Relationship**; không cần tự chèn UUID của hai node vào relationship chỉ để SDN nhận diện hai đầu mối.
+When modeling a graph, UUIDs identify individual node entities. Relationships connect those nodes according to domain semantics. SDN manages relationships through properties annotated with **@Relationship**; you do not need to manually embed both nodes' UUIDs into the relationship just for SDN to recognize the endpoints.
 
-Ví dụ một người thuộc về một phòng ban:
+Example of a person belonging to a department:
 
 ~~~java
 import org.springframework.data.neo4j.core.schema.GeneratedValue;
@@ -231,22 +231,22 @@ public class Department {
 }
 ~~~
 
-Trong entity **Person**, import **org.springframework.data.neo4j.core.schema.Relationship** và có thể ánh xạ quan hệ tới **Department**:
+In the **Person** entity, import **org.springframework.data.neo4j.core.schema.Relationship** and map the relationship to **Department**:
 
 ~~~java
 @Relationship(type = "WORKS_IN")
 private Department department;
 ~~~
 
-Khi lưu một graph gồm nhiều entity mới, SDN xử lý ID cho các node theo generator đã khai báo trên từng entity. Nếu **Person** và **Department** đều dùng **UUIDStringGenerator**, mỗi node sẽ nhận UUID riêng. Nếu chỉ một entity khai báo generator, không được giả định entity còn lại cũng tự động có UUID.
+When saving a graph consisting of multiple new entities, SDN handles IDs for the nodes according to the generator declared on each entity. If both **Person** and **Department** use **UUIDStringGenerator**, each node receives its own UUID. If only one entity declares the generator, do not assume the other entity will automatically get a UUID as well.
 
-Khi cần lưu thuộc tính trên relationship, có thể dùng **@RelationshipProperties** và **@TargetNode** theo mô hình SDN. UUID của node đầu và node đích vẫn thuộc về hai entity; thuộc tính định danh của relationship là vấn đề riêng tùy loại mô hình. Với một quan hệ có vòng đời độc lập như hợp đồng hoặc lần phân công, cân nhắc biểu diễn quan hệ đó thành node trung gian có UUID riêng.
+When properties need to be stored on a relationship, you can use **@RelationshipProperties** and **@TargetNode** following the SDN model. The UUIDs of the start and target nodes still belong to the two entities; relationship identity properties are a separate matter depending on the model type. For a relationship with an independent lifecycle such as a contract or assignment, consider representing that relationship as an intermediate node with its own UUID.
 
-## Dùng UUID nhất quán khi ghi bằng Cypher
+## Using UUIDs Consistently When Writing with Cypher
 
-Repository **save** biết cách dùng generator đã khai báo trong entity. Tuy nhiên, lệnh Cypher viết tay, script import hoặc dịch vụ khác không tự động chạy annotation của SDN. Những đường ghi này phải tuân theo cùng quy tắc định danh.
+Repository **save** knows how to invoke the generator declared on the entity. However, hand-written Cypher statements, import scripts, or other services do not automatically run SDN annotations. Those write paths must follow the same identity rules.
 
-Nếu tạo node trực tiếp bằng Cypher, có thể dùng hàm **randomUUID()** của Neo4j:
+If creating nodes directly with Cypher, you can use Neo4j's **randomUUID()** function:
 
 ~~~cypher
 MERGE (p:Person {employeeCode: $employeeCode})
@@ -259,13 +259,13 @@ SET
 RETURN p;
 ~~~
 
-Ở đây, **randomUUID()** tạo UUID trong database khi node được tạo mới. **MERGE** dựa trên khóa nghiệp vụ ổn định để tránh tạo node mới khi cập nhật tên hoặc email. Constraint trên **id** bảo vệ thuộc tính định danh kỹ thuật; constraint trên **employeeCode** bảo vệ quy tắc duy nhất của mã nghiệp vụ.
+Here, **randomUUID()** generates a UUID in the database when the node is newly created. **MERGE** matches on the stable business key to avoid creating a new node when updating a name or email. A constraint on **id** protects the technical identifier property; a constraint on **employeeCode** protects the uniqueness rule of the business code.
 
-Không tạo UUID mới trong phần **SET** chạy mỗi lần cập nhật, vì điều đó sẽ thay đổi ID của entity và làm hỏng các tham chiếu đã lưu. Chỉ sinh ID khi tạo node lần đầu. Với các đường ghi kết hợp repository và Cypher, hãy thống nhất tên property ID, kiểu dữ liệu và quy tắc tạo mới để mọi entity đều có thể được SDN ánh xạ.
+Do not generate a new UUID inside the **SET** clause that runs on every update, as that would change the entity's ID and break existing stored references. Only generate the ID when creating the node for the first time. Across write paths combining repositories and Cypher, standardize the ID property name, data type, and creation rules so all entities can be mapped by SDN.
 
-## Kiểm thử hành vi sinh UUID
+## Testing UUID Generation Behavior
 
-Một integration test với Neo4j thực tế hoặc Testcontainers có thể xác nhận generator hoạt động với phiên bản SDN và Neo4j mà dự án đang sử dụng. Ví dụ dưới đây minh họa các điều cần kiểm tra; cấu hình Testcontainers và dependency kiểm thử được bổ sung theo dự án:
+An integration test with a real Neo4j instance or Testcontainers can verify that the generator works with the SDN and Neo4j versions your project uses. The example below illustrates what to assert; Testcontainers configuration and test dependencies are added per project:
 
 ~~~java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -295,66 +295,65 @@ class PersonRepositoryTest {
 }
 ~~~
 
-Test này cần database Neo4j có thể truy cập và schema phù hợp. Nếu dùng uniqueness constraint, hãy khởi tạo constraint trong môi trường kiểm thử trước khi chạy test. Không nên chỉ kiểm tra UUID có đúng 36 ký tự rồi kết luận generator hoạt động: cần xác nhận ID được ghi vào node, được trả về entity và dùng lại được trong repository.
+This test requires an accessible Neo4j database and an appropriate schema. If using a uniqueness constraint, initialize the constraint in the test environment before running the test. Do not merely check that the UUID has 36 characters and conclude the generator works: verify that the ID is written to the node, returned on the entity, and usable for lookups in the repository.
 
-## Khi nào nên dùng UUIDStringGenerator?
+## When Should You Use UUIDStringGenerator?
 
-**UUIDStringGenerator** phù hợp khi:
+**UUIDStringGenerator** is suitable when:
 
-- Muốn thuộc tính ID của entity có kiểu **String** và được sinh tự động khi lưu.
-- Cần định danh không phụ thuộc vào ID nội bộ của một Neo4j instance.
-- Cần đưa ID vào API, event hoặc tham chiếu giữa các thành phần ứng dụng.
-- Muốn nhiều node cùng loại có thể được tạo từ nhiều luồng xử lý mà không phải cấp số thứ tự tập trung.
+- You want the entity's ID property to be of type **String** and generated automatically on save.
+- You need an identifier independent of the internal ID of a single Neo4j instance.
+- You need to include the ID in APIs, events, or references across application components.
+- You want multiple nodes of the same type to be created across concurrent workers without centralized sequence allocation.
 
-Cần cân nhắc các điểm sau:
+Consider the following points:
 
-- UUID dạng chuỗi chiếm nhiều dung lượng hơn một số nguyên nhỏ; index trên thuộc tính ID cũng cần dung lượng tương ứng.
-- UUID ngẫu nhiên không thể hiện thứ tự tạo. Không dùng UUID làm căn cứ sắp xếp theo thời gian; hãy lưu thuộc tính thời gian riêng.
-- UUID khó đọc và không mang ý nghĩa nghiệp vụ. Nếu cần mã dễ nhớ cho người dùng, lưu thêm business key.
-- **UUIDStringGenerator** tạo giá trị ở phía ứng dụng; Neo4j lưu UUID thành property trên node. Nếu ghi node bằng Cypher trực tiếp, đường ghi đó phải tự cung cấp ID, chẳng hạn dùng tham số từ ứng dụng hoặc hàm **randomUUID()** của Neo4j.
-- Generator không tự thay thế uniqueness constraint hoặc quy tắc xác thực dữ liệu của ứng dụng.
+- String UUIDs take more storage than a small integer; indexes on the ID property also consume corresponding space.
+- Random UUIDs do not reflect creation order. Do not use UUIDs as a basis for chronological sorting; store a dedicated timestamp property.
+- UUIDs are hard to read and carry no business meaning. If users need a memorable code, store an additional business key.
+- **UUIDStringGenerator** generates values on the application side; Neo4j stores the UUID as a property on the node. If writing nodes directly with Cypher, that write path must supply the ID itself, such as via an application parameter or Neo4j's **randomUUID()** function.
+- The generator does not replace uniqueness constraints or application data validation rules.
 
-Nếu cần tạo ID trước khi gửi một lệnh ghi hoặc phát hành event, UUID có thể được sinh ở tầng ứng dụng bằng **java.util.UUID**. Đó là một chiến lược khác: ứng dụng sở hữu việc tạo ID và entity chỉ dùng **@Id** mà không dùng **@GeneratedValue**. Không trộn cách sinh ID ở Java với **UUIDStringGenerator** trên cùng thuộc tính.
+If you need to create the ID before sending a write command or publishing an event, a UUID can be generated in the application layer using **java.util.UUID**. That is a different strategy: the application owns ID creation and the entity uses only **@Id** without **@GeneratedValue**. Do not mix Java-side ID generation with **UUIDStringGenerator** on the same property.
 
-## Chuyển entity đang dùng ID nội bộ sang UUID
+## Migrating an Entity from Internal IDs to UUIDs
 
-Nếu entity hiện đang dùng **@GeneratedValue** mặc định hoặc ID kiểu số, việc đổi sang UUID cần được thực hiện như một thay đổi schema và hợp đồng dữ liệu:
+If an entity currently uses the default **@GeneratedValue** or numeric IDs, switching to UUIDs must be carried out as a schema and data contract change:
 
-1. **Kiểm kê nơi dùng ID cũ.** Tìm các repository, Cypher query, API, message, cache và hệ thống tích hợp đang giữ ID nội bộ hoặc kiểu ID cũ.
-2. **Bổ sung property UUID cho dữ liệu hiện có.** Sinh một UUID cho mỗi node còn thiếu giá trị, bảo đảm mỗi node giữ nguyên UUID sau các lần chạy migration.
-3. **Kiểm tra dữ liệu trước khi thêm constraint.** Đảm bảo không có node thiếu UUID và không có hai node cùng UUID.
-4. **Tạo uniqueness constraint.** Tạo constraint trên property UUID sau khi dữ liệu đã được backfill và xác minh.
-5. **Cập nhật entity và repository.** Đổi thuộc tính **@Id** sang **String** với **@GeneratedValue(UUIDStringGenerator.class)** nếu các node mới sẽ được SDN cấp UUID; đổi kiểu ID generic của repository từ kiểu cũ sang **String**.
-6. **Chuyển consumer sang ID mới.** Cập nhật API, event và dữ liệu tham chiếu. Có thể duy trì ánh xạ ID cũ sang UUID trong giai đoạn chuyển tiếp.
-7. **Xác minh rồi mới ngừng dùng ID cũ.** Chỉ loại bỏ cơ chế tương thích sau khi mọi consumer đã chuyển đổi.
+1. **Inventory where the old ID is used.** Locate repositories, Cypher queries, APIs, messages, caches, and integrated systems holding internal IDs or the old ID type.
+2. **Add the UUID property to existing data.** Generate a UUID for every node missing a value, ensuring each node retains the same UUID across migration runs.
+3. **Check data before adding the constraint.** Ensure no node lacks a UUID and no two nodes share the same UUID.
+4. **Create the uniqueness constraint.** Create the constraint on the UUID property after data has been backfilled and verified.
+5. **Update the entity and repository.** Change the **@Id** property to **String** with **@GeneratedValue(UUIDStringGenerator.class)** if new nodes will receive UUIDs from SDN; change the repository's generic ID type from the old type to **String**.
+6. **Migrate consumers to the new ID.** Update APIs, events, and reference data. You can maintain a mapping from old IDs to UUIDs during the transition period.
+7. **Verify before retiring the old ID.** Only remove compatibility mechanisms after all consumers have migrated.
 
-Không áp dụng generator mới lên dữ liệu cũ rồi kỳ vọng SDN tự điền UUID cho mọi node đã tồn tại. Generator phục vụ việc tạo ID cho entity mới; dữ liệu cũ cần được migration rõ ràng. Nếu một node đang có property ID, không ghi đè UUID mới trong mỗi lần cập nhật.
+Do not apply the new generator to legacy data and expect SDN to automatically populate UUIDs for all existing nodes. The generator serves ID creation for new entities; legacy data requires an explicit migration. If a node already has an ID property, do not overwrite it with a new UUID on every update.
 
-## Lỗi thường gặp
+## Common Mistakes
 
-| Lỗi | Hậu quả | Cách xử lý |
+| Mistake | Consequence | Resolution |
 |---|---|---|
-| Khai báo thuộc tính ID kiểu **Long** với **UUIDStringGenerator** | Kiểu dữ liệu không khớp với UUID dạng chuỗi | Dùng **String** cho thuộc tính ID |
-| Quên **@GeneratedValue(UUIDStringGenerator.class)** | SDN không biết phải dùng UUID generator | Khai báo generator trên thuộc tính **@Id** |
-| Vừa gán ID thủ công vừa dùng generator | Quy tắc tạo ID không nhất quán | Chọn một cơ chế sinh ID duy nhất |
-| Gọi **getId()** trước khi lưu entity mới | ID chưa được generator cấp | Lấy ID từ entity trả về sau **save** |
-| Repository khai báo generic ID sai kiểu | Lệnh tìm/xóa theo ID không khớp entity | Dùng **Neo4jRepository<Person, String>** |
-| Không tạo uniqueness constraint | Đường ghi khác có thể tạo ID trùng do lỗi hoặc dữ liệu sai | Tạo constraint trên property ID |
-| Script Cypher không gán property ID | Node không theo quy tắc ánh xạ của entity | Dùng **randomUUID()** khi tạo node trực tiếp |
-| Sinh lại UUID khi cập nhật node | Các tham chiếu cũ trỏ tới ID không còn tồn tại | Chỉ sinh ID khi tạo mới và giữ ổn định suốt vòng đời |
-| Dùng UUID để biểu diễn mã nghiệp vụ hoặc thời gian | ID khó hiểu và không có thứ tự thời gian | Lưu business key và timestamp thành thuộc tính riêng |
+| Declaring an ID property of type **Long** with **UUIDStringGenerator** | Data type mismatches the string UUID | Use **String** for the ID property |
+| Forgetting **@GeneratedValue(UUIDStringGenerator.class)** | SDN does not know to use the UUID generator | Declare the generator on the **@Id** property |
+| Both assigning an ID manually and using a generator | Inconsistent ID generation rules | Choose a single ID generation mechanism |
+| Calling **getId()** before saving a new entity | ID has not been assigned by the generator yet | Read the ID from the entity returned after **save** |
+| Repository declares the wrong generic ID type | Find/delete-by-ID operations mismatch the entity | Use **Neo4jRepository<Person, String>** |
+| Not creating a uniqueness constraint | Another write path may create duplicate IDs due to bugs or bad data | Create a constraint on the ID property |
+| Cypher scripts do not assign the ID property | Nodes do not follow the entity mapping rules | Use **randomUUID()** when creating nodes directly |
+| Regenerating UUIDs when updating a node | Old references point to an ID that no longer exists | Generate the ID only on creation and keep it stable throughout the lifecycle |
+| Using UUIDs to encode business codes or timestamps | IDs are hard to interpret and lack chronological order | Store business keys and timestamps as separate properties |
 
-## Tự kiểm tra
+## Self-Check
 
-Với entity **Person** có thuộc tính **String id** được đánh dấu **@Id** và **@GeneratedValue(UUIDStringGenerator.class)**, hãy trả lời:
+Given a **Person** entity with a **String id** property annotated with **@Id** and **@GeneratedValue(UUIDStringGenerator.class)**, answer the following:
 
-1. Vì sao thuộc tính **id** phải có kiểu **String**?
-2. Ở thời điểm nào entity mới có giá trị ID được sinh?
-3. Repository cần khai báo kiểu ID generic nào?
-4. Vì sao nên tạo uniqueness constraint trên property ID dù UUID rất khó trùng?
-5. Khi tạo node bằng Cypher trực tiếp, làm thế nào để bảo đảm node vẫn có ID tương thích với entity?
-6. Vì sao không nên sinh lại UUID khi cập nhật một node đã tồn tại?
-7. Nếu API cần một mã nhân viên dễ đọc, có nên thay UUID bằng mã nhân viên không? Hãy giải thích cách lưu hai giá trị theo hai mục đích riêng.
+1. Why must the **id** property have type **String**?
+2. At what point does a new entity receive its generated ID value?
+3. Which generic ID type must the repository declare?
+4. Why should a uniqueness constraint be created on the ID property even though UUIDs rarely collide?
+5. When creating nodes directly with Cypher, how do you ensure the node still has an ID compatible with the entity?
+6. Why should you not regenerate a UUID when updating an existing node?
+7. If an API needs a human-readable employee code, should you replace the UUID with the employee code? Explain how to store both values for their separate purposes.
 
-Khi dùng **UUIDStringGenerator**, hãy khai báo generator tường minh trên thuộc tính **@Id**, để SDN tạo ID ở phía ứng dụng khi lưu entity và giữ nguyên giá trị đó trong suốt vòng đời node. Kết hợp uniqueness constraint, repository có kiểu ID **String** và quy tắc ghi Cypher thống nhất để định danh hoạt động đúng trong toàn bộ tầng dữ liệu đồ thị.
-
+When using **UUIDStringGenerator**, declare the generator explicitly on the **@Id** property, let SDN generate the ID on the application side when saving the entity, and keep that value unchanged throughout the node's lifecycle. Combine a uniqueness constraint, a repository with ID type **String**, and consistent Cypher write rules so identity works reliably across the entire graph data layer.

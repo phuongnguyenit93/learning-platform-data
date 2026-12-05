@@ -1,28 +1,28 @@
-# Ánh xạ tài liệu lồng nhau và bộ chuyển đổi tiền tệ hoặc thời gian trong Spring Data Couchbase
+# Nested Document Mapping and Money or Time Converters in Spring Data Couchbase
 
-> **Chương:** Bài thực hành  
-> **Học phần:** `SPRING_DATA_COUCHBASE` — xây dựng tầng truy cập Couchbase bằng Spring Data với document mapping, repository, `CouchbaseTemplate` và SQL++; áp dụng bucket/scope/collection, chỉ mục, TTL, CAS, giao dịch và API reactive để kiểm soát hiệu năng, tính nhất quán và khả năng vận hành.
+> **Chapter:** Hands-on Exercises  
+> **Module:** `SPRING_DATA_COUCHBASE` — building the Couchbase access layer with Spring Data using document mapping, repository, `CouchbaseTemplate`, and SQL++; applying buckets/scopes/collections, indexes, TTL, CAS, transactions, and reactive APIs to control performance, consistency, and operability.
 
-## 1. Mục tiêu và kết quả đầu ra
+## 1. Objectives and Deliverables
 
-Bài lab xây dựng **dịch vụ đặt hàng** có một document gốc chứa **khách hàng tại thời điểm mua**, **địa chỉ giao hàng**, **danh sách dòng hàng**, **giá tiền**, **tổng tiền** và **thời điểm tạo đơn**. Trọng tâm là cách Spring Data Couchbase ánh xạ **cây đối tượng Java** sang JSON lồng nhau, đồng thời sử dụng **custom converters** khi kiểu Java và biểu diễn lưu trữ khác nhau.
+This lab builds an **order placement service** with a root document containing the **customer at purchase time**, **shipping address**, **line items list**, **unit prices**, **total amount**, and **order placement timestamp**. The focus is how Spring Data Couchbase maps a **Java object graph** to nested JSON while using **custom converters** when Java types and storage representations differ.
 
-Hoàn thành bài, bạn sẽ có thể:
+Upon completing this exercise, you will be able to:
 
-1. Phân biệt root document với embedded object, nested array và liên kết tham chiếu bằng ID.
-2. Thiết kế aggregate `PurchaseOrderDocument` chứa `CustomerSnapshot`, `ShippingAddress` và `List<OrderLine>`.
-3. Ánh xạ `@Id`, `@Version`, `@Document`, `@Scope`, `@Collection` và `@Field` đúng cấp.
-4. Thiết kế value object `Money` với `BigDecimal`, `Currency` và quy tắc làm tròn **không mất dữ liệu**.
-5. Xây dựng hai chiều `@WritingConverter` và `@ReadingConverter` cho `Money ↔ String`.
-6. Cân nhắc custom conversion `OffsetDateTime ↔ String` theo chính sách **UTC** và ISO-8601.
-7. Đăng ký các converter trong `CouchbaseCustomConversions` và kiểm tra round-trip khi đọc/ghi.
-8. Tạo đơn, đọc lại theo ID, cập nhật với CAS, so JSON stored và Java object.
-9. Tìm theo trường nested và array bằng SQL++, hiểu điều kiện về GSI và scan consistency.
-10. Viết unit test, integration test, migration test, phân loại lỗi converter, currency/time-zone.
-11. Nhận biết giới hạn của embedded snapshots, thay đổi schema, precision, TTL và business invariants.
-12. Chuyển bài thực hành thành checklist nghiệm thu an toàn trước production.
+1. Distinguish a root document from embedded objects, nested arrays, and ID-based references.
+2. Design a `PurchaseOrderDocument` aggregate containing `CustomerSnapshot`, `ShippingAddress`, and `List<OrderLine>`.
+3. Apply `@Id`, `@Version`, `@Document`, `@Scope`, `@Collection`, and `@Field` at the right levels.
+4. Design a `Money` value object with `BigDecimal`, `Currency`, and **lossless** rounding rules.
+5. Implement bidirectional `@WritingConverter` and `@ReadingConverter` for `Money ↔ String`.
+6. Apply custom `OffsetDateTime ↔ String` conversion under a **UTC** and ISO-8601 policy.
+7. Register converters in `CouchbaseCustomConversions` and verify read/write round-trips.
+8. Create orders, read by ID, update with CAS, and compare stored JSON against Java objects.
+9. Query nested fields and arrays using SQL++, understanding GSI and scan consistency requirements.
+10. Write unit tests, integration tests, and migration tests, and classify converter, currency, and time-zone errors.
+11. Recognize the limits of embedded snapshots, schema changes, precision, TTL, and business invariants.
+12. Turn this exercise into a safe pre-production acceptance checklist.
 
-### 1.1. Những gì sẽ xuất hiện trong Couchbase
+### 1.1. What Will Appear in Couchbase
 
 ~~~json
 {
@@ -57,23 +57,23 @@ Hoàn thành bài, bạn sẽ có thể:
 }
 ~~~
 
-Document ID được lưu ở Couchbase metadata, ví dụ `po::LAB1::PO-20261125-001`. Spring Data có thể thêm discriminator `_class` và các trường hệ thống tùy cấu hình; JSON trên là **biểu diễn nghiệp vụ mục tiêu**, không phải dump byte-for-byte đã xác nhận từ một cluster đang chạy.
+The Document ID is stored in Couchbase metadata, e.g., `po::LAB1::PO-20261125-001`. Spring Data may add a `_class` discriminator and system fields depending on configuration; the JSON above is the **target business representation**, not a byte-for-byte dump verified from a running cluster.
 
-Giá `unit_price` và `total` được converter thành **chuỗi canonical**. `placed_at` lưu thời điểm tuyệt đối theo UTC; `placed_at_epoch_ms` là trường số phục vụ lọc/sắp xếp thời gian có chính sách rõ. Vì tiền đã lưu dạng chuỗi, không dùng SQL++ `SUM(total)` trực tiếp; phần sau phân tích khi nào nên đổi schema.
+The `unit_price` and `total` amounts are converted into **canonical strings**. `placed_at` stores the absolute UTC instant; `placed_at_epoch_ms` is a numeric field for time-based filtering/sorting under a clear policy. Because money is stored as a string, you cannot run SQL++ `SUM(total)` directly; a later section analyzes when to adjust the schema.
 
-### 1.2. Phạm vi cố ý giới hạn
+### 1.2. Intentionally Bounded Scope
 
-- Dùng **bucket riêng cho lab**, không chạy vào production.
-- Không lấy giá sản phẩm hoặc tỷ giá từ request người dùng một cách thiếu kiểm chứng.
-- Một order là một document/aggregate: sửa nhiều embedded lines cùng một lần replace root.
-- Chỉ tính tổng các dòng **cùng currency**; không tự quy đổi USD và VND.
-- Không làm payment, inventory reservation hoặc event publishing thật trong bài này.
-- Không khẳng định snippets đã được build: cần kiểm tra chính xác Spring Boot, Spring Data Couchbase, Java SDK và Couchbase Server version trong dự án.
-- Thực hành với Java 21 hoặc JDK đáp ứng Spring Boot version được chọn.
+- Use a **dedicated lab bucket**, never run against production.
+- Never accept product prices or exchange rates from user requests without verification.
+- One order is one document/aggregate: editing multiple embedded lines shares a single root replace.
+- Sum only lines of the **same currency**; do not convert between USD and VND automatically.
+- Do not implement real payment, inventory reservation, or event publishing in this exercise.
+- Do not claim the snippets have been built: verify exact Spring Boot, Spring Data Couchbase, Java SDK, and Couchbase Server versions in your project.
+- Practice with Java 21 or a JDK matching your chosen Spring Boot version.
 
-## 2. Tài liệu lồng nhau và aggregate boundary
+## 2. Nested Documents and Aggregate Boundaries
 
-Trong Couchbase, document JSON có thể chứa objects, arrays, numbers, strings và booleans. Spring Data Couchbase mapping biến nested POJOs thành nested JSON, không tự tạo một collection mới cho mỗi lớp.
+In Couchbase, a JSON document can contain objects, arrays, numbers, strings, and booleans. Spring Data Couchbase mapping turns nested POJOs into nested JSON rather than automatically creating a new collection per class.
 
 ~~~mermaid
 flowchart TB
@@ -94,36 +94,36 @@ flowchart TB
     Items --> L2
 ~~~
 
-Với một document root:
+For a root document:
 
-- `@Id` áp dụng cho **root key**, không tự cấp Couchbase ID cho `OrderLine`.
-- `@Version` bảo vệ CAS của **toàn root document**, không cấp CAS độc lập từng dòng.
-- Nested objects được lưu **cùng document**; một KV replace root có tính atomic đối với document đó.
-- Update một phần dữ liệu có thể làm bằng **sub-document operations** khi phù hợp, nhưng bài đầu tiên dùng mapping root để hiểu converter và CAS.
-- Nếu order có vài chục lines, embed thường hợp lý. Nếu có hàng trăm nghìn lines, tài liệu phình lớn, hot-document và contention có thể khiến thiết kế không phù hợp.
+- `@Id` applies to the **root key**; it does not assign a Couchbase ID to `OrderLine`.
+- `@Version` guards CAS for the **entire root document**, not per line independently.
+- Nested objects live in the **same document**; a root KV replace is atomic for that document.
+- Partial updates can use **sub-document operations** when appropriate, but this first exercise uses root mapping to clarify converters and CAS.
+- If an order has dozens of lines, embedding is usually fine. If it has hundreds of thousands of lines, document bloat, hot-document contention, and size limits make embedding unsuitable.
 
-### 2.1. Khi nào snapshot thay vì tham chiếu?
+### 2.1. When to Snapshot vs. Reference?
 
-`CustomerSnapshot` lưu tên/mã khách **tại lúc tạo đơn**. Nếu khách đổi tên sau một tháng, order cũ vẫn thể hiện thông tin đã dùng trong giao dịch.
+`CustomerSnapshot` records the customer's name/code **at order creation time**. If the customer changes their name a month later, historical orders still reflect the details used during that transaction.
 
-Nếu muốn mỗi lần hiển thị phải lấy **hồ sơ khách hàng hiện tại**, có thể giữ `customerId` tham chiếu đến collection khách hàng; việc cập nhật nhiều documents không có join tự động kiểu ORM quan hệ. Có thể dùng KV multi-get hoặc SQL++ JOIN tùy use case/index, nhưng đó là lựa chọn thiết kế khác.
+If displaying an order must always show the **current customer profile**, store a `customerId` referencing a customer collection; cross-document updates have no automatic relational ORM join. You can use KV multi-get or SQL++ JOIN depending on use case and indexes, which is a different design trade-off.
 
-| Thiết kế | Ưu điểm | Đánh đổi |
+| Design | Advantage | Trade-off |
 |---|---|---|
-| Embedded snapshot | Đọc order theo ID lấy đủ thông tin một lần; trạng thái lịch sử ổn định | Dữ liệu lặp, thay đổi hồ sơ không tự cập nhật order cũ |
-| ID reference | Dữ liệu hồ sơ tập trung | Nhiều reads/joins; phải xử lý liên kết hỏng |
-| Kết hợp snapshot + ID | Có lịch sử và biết entity nguồn | Cần quy tắc khi nguồn bị xóa/đổi |
+| Embedded snapshot | Reading an order by ID retrieves all info in one call; historical state stays stable | Duplicated data; profile updates do not propagate to past orders |
+| ID reference | Centralized profile data | Multiple reads/joins; must handle broken links |
+| Combined snapshot + ID | Preserves history and identifies source entity | Requires rules when source is deleted or altered |
 
-### 2.2. Giới hạn document size và hot key
+### 2.2. Document Size Limits and Hot Keys
 
-Couchbase có giới hạn kích thước document và ràng buộc hiệu năng; không nhúng lịch sử vô hạn vào một document. Khi nhiều writers cùng sửa các dòng của một order, cả root dùng chung CAS, nên tần suất conflict tăng. Chọn ranh giới aggregate theo **nhu cầu đọc/ghi nguyên tử** và khối lượng thực tế, không chỉ vì JSON hỗ trợ lồng nhau.
+Couchbase enforces document size limits and performance constraints; never embed unbounded history in a single document. When multiple writers concurrently edit lines of the same order, the entire root shares one CAS, increasing conflict rates. Choose aggregate boundaries based on **atomic read/write needs** and actual volume—not merely because JSON allows nesting.
 
-## 3. Sơ đồ luồng chuyển đổi Java ↔ JSON
+## 3. Java ↔ JSON Conversion Flow Diagram
 
 ~~~mermaid
 flowchart LR
     HTTP["POST /orders"]
-    Service["OrderService<br/>Validate/tính tiền"]
+    Service["OrderService<br/>Validate/calculate total"]
     Mapping["Spring Data<br/>MappingCouchbaseConverter"]
     Converter["CustomConversions<br/>Money / OffsetDateTime"]
     KV["Couchbase Data Service<br/>JSON document"]
@@ -131,29 +131,29 @@ flowchart LR
     Mapping -->|"Money ↔ String"| Converter
     Converter --> Mapping
     Mapping --> KV
-    KV -->|"Get theo @Id"| Mapping
+    KV -->|"Get by @Id"| Mapping
     Mapping --> Service
 ~~~
 
-Hai hành vi cần phân biệt:
+Two behaviors must be distinguished:
 
-1. **Object mapping mặc định:** `CustomerSnapshot`, `ShippingAddress`, `OrderLine` thành JSON object/array tương ứng.
-2. **Custom conversion:** trường kiểu `Money` trở thành một **scalar string**, không được mapper tự ghi thành object `{currency, amount}`.
+1. **Default object mapping:** `CustomerSnapshot`, `ShippingAddress`, and `OrderLine` become nested JSON objects/arrays.
+2. **Custom conversion:** a `Money` field becomes a **scalar string** rather than being serialized by the mapper as an object `{currency, amount}`.
 
-Nếu register converter sai hoặc quên reading converter, có thể ghi được nhưng đọc lại bị lỗi. Vì vậy test **round-trip với dữ liệu thật trong lab** là acceptance criterion bắt buộc, không chỉ compile.
+If you misregister a converter or forget the reading converter, writes may succeed while reads fail. Therefore, **round-trip testing against real lab data** is a mandatory acceptance criterion, not just compilation.
 
-## 4. Chuẩn bị môi trường Spring Boot và Couchbase
+## 4. Setting Up Spring Boot and Couchbase
 
 ### 4.1. Project
 
-Qua Spring Initializr, chọn:
+In Spring Initializr, select:
 
 - Spring Web.
 - Spring Data Couchbase.
 - Jakarta Bean Validation.
 - Spring Boot Starter Test.
 
-Ví dụ dependencies trong `pom.xml` do Initializr tạo (giữ nguyên parent/BOM của phiên bản Spring Boot đã chọn):
+Example dependencies in `pom.xml` generated by Initializr (keep the parent/BOM of your chosen Spring Boot version intact):
 
 ~~~xml
 <dependencies>
@@ -177,9 +177,9 @@ Ví dụ dependencies trong `pom.xml` do Initializr tạo (giữ nguyên parent/
 </dependencies>
 ~~~
 
-Đây là **fragment**, không phải POM build được độc lập. Chọn đúng Spring Boot BOM để tránh ép phiên bản Spring Data/SDK không tương thích.
+This is a **fragment**, not a standalone buildable POM. Use the right Spring Boot BOM to avoid forcing incompatible Spring Data/SDK versions.
 
-### 4.2. Cấu trúc source đề xuất
+### 4.2. Suggested Source Structure
 
 ~~~text
 src/main/java/com/example/po/
@@ -208,24 +208,24 @@ src/test/java/com/example/po/
   PurchaseOrderMappingIT.java
 ~~~
 
-Các snippets Java dùng package `com.example.po`. Lớp public/record public cần được đặt vào tệp đúng tên theo quy tắc Java.
+Java snippets belong to package `com.example.po`. Each public class/record must reside in a properly named file per Java rules.
 
-### 4.3. Tạo keyspace ở lab
+### 4.3. Creating the Keyspace in the Lab
 
 ~~~text
 Bucket: commerce_lab
 Scope: sales
 Collection: purchase_orders
 
-Một document key:
+Sample document key:
 po::LAB1::PO-20261125-001
 ~~~
 
-Dùng Couchbase Web Console hoặc công cụ quản trị được cho phép để tạo bucket/scope/collection. Chỉ cần Data Service để CRUD KV theo ID. Nếu muốn tìm theo `status`, `sku` hay thời điểm qua SQL++, cần Query/Index Service và GSI.
+Use the Couchbase Web Console or an authorized admin tool to create the bucket/scope/collection. Only the Data Service is required for KV CRUD by ID. To query by `status`, `sku`, or timestamp via SQL++, you need the Query/Index Service and a GSI.
 
-Không tự động chạy DDL hoặc tạo primary index khi mỗi Spring Boot instance khởi động. Quy trình triển khai index nên tách khỏi quyền runtime.
+Never auto-run DDL or create a primary index every time a Spring Boot instance starts. Index deployment should stay separate from runtime permissions.
 
-### 4.4. Cấu hình `application.yml`
+### 4.4. Configuring `application.yml`
 
 ~~~yaml
 spring:
@@ -241,7 +241,7 @@ server:
   port: 8080
 ~~~
 
-Ví dụ `CB_CONNECTION_STRING=couchbase://127.0.0.1` ở local. Với Capella, sử dụng `couchbases://...`, cấu hình TLS/certificate chain đúng cách. Tài khoản Spring Boot chỉ cần quyền Data Reader/Writer và Query phù hợp keyspace của ứng dụng; **không dùng admin credentials production**.
+For example, `CB_CONNECTION_STRING=couchbase://127.0.0.1` locally. For Capella, use `couchbases://...` and configure TLS/certificate chains properly. The Spring Boot account only needs Data Reader/Writer and Query permissions for the app's keyspace; **never use production admin credentials**.
 
 ~~~java
 package com.example.po;
@@ -257,33 +257,33 @@ public class PurchaseOrderApplication {
 }
 ~~~
 
-## 5. Vì sao không dùng `double` cho tiền?
+## 5. Why Not Use `double` for Money?
 
-`double` lưu số thực nhị phân, không biểu diễn chính xác tất cả số thập phân. Những phép cộng tiền có thể dẫn tới sai số hoặc cách làm tròn thiếu kiểm soát.
+`double` stores binary floating-point numbers and cannot represent all decimal fractions exactly. Monetary additions can accumulate rounding errors or produce uncontrolled precision drift.
 
 ~~~java
-// Minh họa đặc tính floating point; KHÔNG dùng làm tiền:
+// Demonstrates floating-point behavior; NEVER use for money:
 System.out.println(0.1d + 0.2d == 0.3d); // false
 ~~~
 
-Dùng `BigDecimal`, khởi tạo từ **chuỗi** chứ không `new BigDecimal(0.1)`. Ngoài số tiền cần có **đơn vị tiền tệ**; `12.30 USD` khác `12.30 EUR`.
+Use `BigDecimal` initialized from a **string**, never `new BigDecimal(0.1)`. Beyond the numeric amount, you also need a **currency unit**; `12.30 USD` is not `12.30 EUR`.
 
-### 5.1. Lựa chọn biểu diễn tiền khi lưu JSON
+### 5.1. Choosing a JSON Representation for Money
 
-| Biểu diễn JSON | Ví dụ | Lợi ích | Hạn chế |
+| JSON Representation | Example | Pros | Cons |
 |---|---|---|---|
-| JSON number | `12.30` | Dễ truy vấn numeric | Parser/client có thể mất precision; cần ràng buộc scale |
-| JSON string | `"USD|12.30"` | Giữ decimal chính xác, gọn; custom conversion rõ | Không trực tiếp làm numeric range/SUM |
-| Object có amount string | `{"currency":"USD","amount":"12.30"}` | Dễ đọc, mở rộng schema | Vẫn phải parse amount thành decimal |
-| Object minor units | `{"currency":"USD","minorUnits":1230}` | Integer arithmetic và numeric query theo minor units | Phải xử lý fraction digits từng currency, giới hạn `long` và scale |
+| JSON number | `12.30` | Easy numeric querying | Parsers/clients can lose precision; requires scale constraints |
+| JSON string | `"USD|12.30"` | Exact decimal preservation, compact; clear custom conversion | Cannot directly run numeric range queries or `SUM` |
+| Object with amount string | `{"currency":"USD","amount":"12.30"}` | Readable, extensible schema | Still requires parsing `amount` as decimal |
+| Object with minor units | `{"currency":"USD","minorUnits":1230}` | Integer arithmetic and numeric queries on minor units | Must handle currency fraction digits, `long` bounds, and scale |
 
-Bài chọn **Money ↔ String** để làm rõ cơ chế custom conversions. Đối với báo cáo giá, lọc khoảng tiền hoặc tổng hợp SQL++ quy mô lớn, thiết kế object có numeric minor units **có thể tốt hơn**. Không coi chuỗi `USD|12.30` là cấu trúc lưu trữ duy nhất đúng.
+This exercise chooses **Money ↔ String** to highlight custom conversions clearly. For price reporting, range filtering, or large-scale SQL++ aggregations, an object with numeric minor units **may be preferable**. Do not treat `"USD|12.30"` as the single universally correct storage layout.
 
-### 5.2. `Currency` không phải dịch vụ tỷ giá
+### 5.2. `Currency` Is Not an Exchange Rate Service
 
-`Currency.getInstance("USD")` chỉ biểu diễn mã tiền tệ và thông tin fraction digits; nó **không** cho tỷ giá USD/VND. Custom converter cũng chỉ **serialize/deserialize**, không quy đổi tiền. Giao dịch ngoại tệ cần nguồn FX rate, thời điểm lấy tỷ giá, rounding và audit riêng.
+`Currency.getInstance("USD")` only represents the currency code and default fraction digits; it does **not** supply a USD/VND exchange rate. Likewise, a custom converter only **serializes/deserializes**—it never converts currencies. Foreign-exchange transactions require a separate FX rate source, rate timestamp, rounding policy, and audit trail.
 
-## 6. Value object `Money` kiểm soát scale, currency và phép cộng
+## 6. `Money` Value Object Enforcing Scale, Currency, and Addition Rules
 
 ~~~java
 package com.example.po;
@@ -302,21 +302,21 @@ public record Money(Currency currency, BigDecimal amount) {
         int digits = currency.getDefaultFractionDigits();
         if (digits < 0) {
             throw new IllegalArgumentException(
-                "Currency không có fraction digits xác định");
+                "Currency has no defined fraction digits");
         }
 
-        // Không tự làm tròn giá được gửi vào.
-        // Chỉ cho phép các số có thể biểu diễn đúng ở scale đó.
+        // Do not silently round incoming prices.
+        // Allow only numbers representable exactly at this scale.
         amount = amount.setScale(
             digits, RoundingMode.UNNECESSARY);
 
         if (amount.signum() < 0) {
             throw new IllegalArgumentException(
-                "Giá đơn vị không được âm trong lab này");
+                "Unit price cannot be negative in this lab");
         }
         if (amount.precision() > 18) {
             throw new IllegalArgumentException(
-                "Số tiền vượt giới hạn precision của lab");
+                "Amount exceeds lab precision limit");
         }
     }
 
@@ -331,7 +331,7 @@ public record Money(Currency currency, BigDecimal amount) {
     public Money multiply(int quantity) {
         if (quantity < 1) {
             throw new IllegalArgumentException(
-                "quantity phải dương");
+                "quantity must be positive");
         }
         return new Money(
             currency,
@@ -343,7 +343,7 @@ public record Money(Currency currency, BigDecimal amount) {
         Objects.requireNonNull(other, "other");
         if (!currency.equals(other.currency)) {
             throw new IllegalArgumentException(
-                "Không cộng hai currency khác nhau");
+                "Cannot add two different currencies");
         }
         return new Money(currency, amount.add(other.amount));
     }
@@ -354,13 +354,13 @@ public record Money(Currency currency, BigDecimal amount) {
 }
 ~~~
 
-### 6.1. Nguyên tắc không làm tròn ngầm
+### 6.1. Principle of No Implicit Rounding
 
-`Money.of("USD","12.345")` phải lỗi vì USD có hai fraction digits và `12.345` không thể được biểu diễn chính xác ở scale 2. `Money.of("USD","12.300")` được chấp nhận vì phần dư chỉ là các chữ số 0; `RoundingMode.UNNECESSARY` chứng minh không mất giá trị.
+`Money.of("USD","12.345")` must fail because USD has two fraction digits and `12.345` cannot be represented exactly at scale 2. `Money.of("USD","12.300")` succeeds because the trailing digits are zeros; `RoundingMode.UNNECESSARY` proves no precision is lost.
 
-Nếu nghiệp vụ cần làm tròn VAT/khuyến mãi, bước làm tròn phải **tường minh trước khi khởi tạo Money**, kèm policy `HALF_EVEN`/`HALF_UP` do business quyết định. Không cài một quy tắc rounding ngầm trong reading converter.
+If the business needs VAT or promotional rounding, perform rounding **explicitly before constructing `Money`**, using a business-approved policy such as `HALF_EVEN` or `HALF_UP`. Never hide implicit rounding inside a reading converter.
 
-### 6.2. Ví dụ USD và VND
+### 6.2. USD and VND Examples
 
 ~~~java
 Money usd = Money.of("USD", "12.30");
@@ -370,50 +370,50 @@ Money line = usd.multiply(2); // 24.60 USD
 Money total = line.add(Money.of("USD", "1.40"));
 // 26.00 USD
 
-// Không hợp lệ: currency khác nhau.
+// Invalid: different currencies.
 total.add(vnd); // IllegalArgumentException
 ~~~
 
-Currency có 0 fraction digits như VND không đồng nghĩa mọi giá trong thực tế phải được mô tả bằng số nguyên theo tất cả hệ thống, nhưng **đây là policy lab** dựa trên ISO default fraction digits. Nếu cần tài khoản kế toán có scale tùy từng tiền, hãy định nghĩa policy khác và migration tests.
+A currency with 0 default fraction digits like VND does not mean every real-world price in all accounting systems is an integer, but **this is the lab policy** based on ISO default fraction digits. If accounting ledgers require custom scales per currency, define an explicit policy and write migration tests.
 
-### 6.3. Cẩn trọng tràn số và định dạng đầu vào
+### 6.3. Guarding Against Overflow and Input Formatting Abuse
 
-`BigDecimal` chính xác nhưng không có giới hạn độ lớn mặc định; vì thế lab hạn chế `precision <= 18`. Production còn cần giới hạn giá mỗi dòng, số lượng, tổng đơn và chống người dùng gửi chuỗi cực dài (DoS). Khi đọc JSON, không parse chuỗi decimal bằng `double` rồi chuyển sang `BigDecimal`.
+`BigDecimal` is exact but has no default magnitude bound; hence this lab restricts `precision <= 18`. Production systems also need limits on line prices, quantities, and order totals to defend against users sending huge strings (DoS). When reading JSON, never parse a decimal string through `double` before creating a `BigDecimal`.
 
-## 7. Chọn wire format ổn định cho Money
+## 7. Choosing a Stable Wire Format for Money
 
-Converter sử dụng định dạng:
+The converter uses the format:
 
 ~~~text
 <ISO_4217_CURRENCY_CODE>|<PLAIN_DECIMAL_AMOUNT>
 
-Ví dụ:
+Examples:
 USD|12.30
 VND|150000
 EUR|4.50
 ~~~
 
-Giả sử cả hai chiều dùng format cố định. Không lưu ký hiệu `$`, dấu phân cách hàng nghìn, dấu phẩy locale hoặc chuỗi dịch như “12,30 USD”.
+Both directions assume a fixed canonical format. Never store `$` symbols, thousands separators, locale commas, or localized strings like `"12,30 USD"`.
 
-| Thuộc tính | Chính sách |
+| Property | Policy |
 |---|---|
-| Currency | `Currency.getCurrencyCode()`, không lấy ký hiệu địa phương |
-| Decimal | `BigDecimal.toPlainString()`, không qua floating point |
-| Separator | Ký tự `|`, một lần duy nhất |
-| Scale | Chuẩn hóa theo currency fraction digits của lab |
-| Lỗi parse | Báo lỗi có nguyên nhân, không thay bằng 0 |
-| Version format | Coi `USD|12.30` là schema v1; thay đổi phải có migration |
-| Query | Chuỗi không được dùng trực tiếp cho tính toán numeric SQL++ |
+| Currency | `Currency.getCurrencyCode()`, never localized symbols |
+| Decimal | `BigDecimal.toPlainString()`, bypassing floating point |
+| Separator | `|` character, appearing exactly once |
+| Scale | Normalized to the lab's currency fraction digits |
+| Parse error | Throw an error with cause, never fall back to 0 |
+| Format version | Treat `USD|12.30` as schema v1; changes require migration |
+| Querying | Strings must not be used directly for numeric SQL++ math |
 
-### 7.1. Tránh việc format phụ thuộc locale
+### 7.1. Avoid Locale-Dependent Formatting
 
-`String.format(Locale.US,...)` hoặc `NumberFormat` có thể thêm dấu nhóm/số thập phân theo locale. Dữ liệu lưu trữ nên dùng **canonical machine format**, còn giao diện người dùng mới format cho người xem theo `Locale`.
+`String.format(Locale.US,...)` or `NumberFormat` can insert grouping characters or locale-specific decimal separators. Stored data must use a **canonical machine format**, while the UI layer formats values for human display according to `Locale`.
 
-### 7.2. Chuyển đổi không nên có business side effects
+### 7.2. Conversions Must Have No Business Side Effects
 
-Converter không được gọi API tỷ giá, đọc trạng thái khác trong database, ghi log có PII hoặc tạo timestamp mới. Nó phải là phép biến đổi **thuần và có tính quyết định** đối với cùng một giá trị.
+A converter must never call an FX rate API, read other database state, log PII, or generate new timestamps. It must be a **pure, deterministic** transformation for any given value.
 
-## 8. Viết converter `Money → String`
+## 8. Writing the `Money → String` Converter
 
 ~~~java
 package com.example.po;
@@ -433,7 +433,7 @@ public final class MoneyToStringConverter
 }
 ~~~
 
-Ví dụ:
+Example:
 
 ~~~java
 Money price = Money.of("USD", "12.30");
@@ -441,13 +441,13 @@ String stored = new MoneyToStringConverter().convert(price);
 // "USD|12.30"
 ~~~
 
-Không ép `source.amount().doubleValue()`; thao tác đó có thể mất precision. Converter cũng không làm tròn lại, vì constructor `Money` đã thực thi policy.
+Never call `source.amount().doubleValue()`; that risks precision loss. The converter also performs no rounding because the `Money` constructor already enforces scale rules.
 
-### 8.1. Vì sao cần `@WritingConverter`?
+### 8.1. Why Is `@WritingConverter` Needed?
 
-Spring Data có hai hướng chuyển đổi: Java domain → JSON store và JSON store → Java domain. Annotation giúp framework nhận biết ý định, đặc biệt khi có nhiều converter cho các kiểu có thể xem là đơn giản. Nó **không** tự đăng ký converter; vẫn cần cung cấp `CouchbaseCustomConversions` ở cấu hình.
+Spring Data supports two conversion directions: Java domain → JSON store and JSON store → Java domain. The annotation clarifies intent for the framework, especially when multiple converters involve simple types. It does **not** auto-register the converter; you must still provide `CouchbaseCustomConversions` in configuration.
 
-## 9. Đọc converter `String → Money`
+## 9. Reading the `String → Money` Converter
 
 ~~~java
 package com.example.po;
@@ -463,14 +463,14 @@ public final class StringToMoneyConverter
     public Money convert(String source) {
         if (source == null) {
             throw new IllegalArgumentException(
-                "Không thể đọc Money từ null");
+                "Cannot read Money from null");
         }
 
         int separator = source.indexOf('|');
         if (separator != 3 ||
                 separator != source.lastIndexOf('|')) {
             throw new IllegalArgumentException(
-                "Money phải có dạng CCC|amount");
+                "Money must have format CCC|amount");
         }
 
         String code = source.substring(0, separator);
@@ -479,64 +479,64 @@ public final class StringToMoneyConverter
         if (!code.matches("[A-Z]{3}") ||
                 !decimal.matches("[0-9]+(\\.[0-9]+)?")) {
             throw new IllegalArgumentException(
-                "Money lưu trữ không đúng định dạng");
+                "Stored Money has invalid format");
         }
 
-        // Không fallback thành zero nếu dữ liệu cũ/corrupt.
+        // Never fall back to zero on old/corrupt data.
         return Money.of(code, decimal);
     }
 }
 ~~~
 
-Một số trường hợp:
+Sample cases:
 
 ~~~text
 "USD|12.30"      -> Money(USD, 12.30)
 "VND|150000"     -> Money(VND, 150000)
-"USD|12.345"     -> Lỗi scale
-"usd|12.30"      -> Lỗi code không canonical
-"USD|-12.30"     -> Lỗi theo policy giá không âm
-"USD|NaN"        -> Lỗi
-"USD|1,234.56"   -> Lỗi (không chứa locale separator)
-"USD|12.30|BAD"  -> Lỗi
+"USD|12.345"     -> Scale error
+"usd|12.30"      -> Non-canonical code error
+"USD|-12.30"     -> Negative-price policy error
+"USD|NaN"        -> Error
+"USD|1,234.56"   -> Error (contains locale separator)
+"USD|12.30|BAD"  -> Error
 ~~~
 
-### 9.1. Vì sao phải từ chối dữ liệu sai?
+### 9.1. Why Reject Malformed Data?
 
-Nếu database chứa `"USD|abc"`, converter im lặng trả `Money.zero(USD)` sẽ tạo **sai lệch tài chính rất khó phát hiện**. Lỗi mapping phải được ghi nhận, phân loại và xử lý theo data migration/repair. API có thể trả 5xx với correlation ID an toàn; không tiết lộ toàn bộ document cho người dùng.
+If the database contains `"USD|abc"`, silently returning `Money.zero(USD)` creates **hard-to-detect financial discrepancies**. Mapping errors must be logged, classified, and resolved via data migration/repair. The API can return 5xx with a safe correlation ID without exposing the raw document to users.
 
-### 9.2. Null, missing và backward compatibility
+### 9.2. Null, Missing Fields, and Backward Compatibility
 
-Một legacy document có thể thiếu trường `unit_price`. Với Spring Data mapping, field missing/null có thể không gọi converter mà tạo giá trị null trên property. Vì vậy:
+A legacy document may lack `unit_price`. Under Spring Data mapping, a missing or null field may bypass the converter and populate `null` on the property. Therefore:
 
-- Service phải kiểm tra required nested fields trước tính tiền.
-- Migration phải bổ sung dữ liệu thiếu hoặc đặt business default có kiểm soát.
-- Không giả định converter chạy với mọi null.
-- Trong bài, `Money` bắt buộc không-null khi tạo và đọc OrderLine mới.
+- The service must validate required nested fields before calculating totals.
+- Migrations must backfill missing fields or apply controlled business defaults.
+- Never assume converters run on every `null`.
+- In this exercise, `Money` is required non-null when creating and reading a new `OrderLine`.
 
-## 10. Thời điểm: `OffsetDateTime`, `Instant` và múi giờ
+## 10. Timestamps: `OffsetDateTime`, `Instant`, and Time Zones
 
-Khi API nói “đặt lúc 10 giờ”, cần phân biệt:
+When an API says "placed at 10 o'clock," distinguish:
 
-- **Instant:** một mốc thời gian tuyệt đối trên trục UTC.
-- **OffsetDateTime:** ngày/giờ kèm UTC offset như `+07:00`.
-- **ZonedDateTime:** ngày/giờ kèm `ZoneId` (ví dụ `Asia/Ho_Chi_Minh`) và quy tắc DST nếu vùng có áp dụng.
-- **LocalDateTime:** không chứa múi giờ/offset; **không đủ** để xác định một instant trên toàn cầu.
-- **Long epoch milliseconds:** số mili-giây từ epoch UTC; có độ chính xác mili-giây, không lưu đủ nanoseconds.
+- **Instant:** an absolute point on the UTC timeline.
+- **OffsetDateTime:** date/time with a UTC offset such as `+07:00`.
+- **ZonedDateTime:** date/time with a `ZoneId` (e.g., `Asia/Ho_Chi_Minh`) and DST rules where applicable.
+- **LocalDateTime:** carries no time zone/offset; **insufficient** to identify an instant globally.
+- **Long epoch milliseconds:** milliseconds since the UTC epoch; millisecond precision, cannot store full nanoseconds.
 
-Bài chọn giữ một `OffsetDateTime` trong Java nhưng persist **ISO-8601 UTC** khi ghi. Tức hai values `2026-11-25T10:00:00+07:00` và `2026-11-25T03:00:00Z` là **cùng một instant**, sau write/read sẽ đều trả về offset `Z`.
+This exercise holds `OffsetDateTime` in Java while persisting **ISO-8601 UTC** on write. Thus `2026-11-25T10:00:00+07:00` and `2026-11-25T03:00:00Z` represent the **same instant**, and after write/read both return with offset `Z`.
 
-Nếu sản phẩm cần bảo toàn **offset gốc** hoặc timezone do người dùng chọn, phải lưu thêm `originalOffset`/`zoneId` riêng. Converter UTC ở đây chủ đích **không bảo toàn offset hiển thị ban đầu**.
+If a product must preserve the **original offset** or user-selected time zone, store `originalOffset`/`zoneId` separately. The UTC converter here intentionally **does not preserve the original display offset**.
 
-### 10.1. Đừng nhầm định dạng hiển thị với thứ tự thời gian
+### 10.1. Do Not Confuse Display Formatting with Chronological Order
 
-ISO-8601 strings có thể có số chữ số fraction khác nhau; sort theo chuỗi không phải lúc nào cũng tương đương sort theo instant nếu biểu diễn không đồng nhất. Trong JSON mục tiêu, `placed_at_epoch_ms` hỗ trợ lọc/sắp xếp theo time numeric ở độ chính xác mili-giây, còn `placed_at` giữ timestamp ISO.
+ISO-8601 strings can vary in fractional second digits; lexicographical sorting does not always match chronological order when formatting varies. In the target JSON, `placed_at_epoch_ms` supports numeric time filtering/sorting at millisecond precision, while `placed_at` preserves the ISO timestamp.
 
-Nếu cần nanosecond precision trong query, lưu riêng `epochSecond` và `nanoAdjustment` hoặc biểu diễn numeric có quy ước hơn, không hứa epoch milliseconds giữ đủ precision.
+If queries require nanosecond precision, store `epochSecond` and `nanoAdjustment` separately or adopt a standardized numeric encoding—never promise millisecond epochs preserve full precision.
 
-## 11. `OffsetDateTime ↔ String` với canonical UTC
+## 11. `OffsetDateTime ↔ String` with Canonical UTC
 
-### 11.1. Writing converter
+### 11.1. Writing Converter
 
 ~~~java
 package com.example.po;
@@ -558,9 +558,9 @@ public final class OffsetDateTimeToStringConverter
 }
 ~~~
 
-`ISO_INSTANT` sinh UTC string, giữ nanosecond precision của `Instant` khi biểu diễn cần thiết. Nó không giữ nguyên input offset, đúng theo chính sách bài.
+`ISO_INSTANT` emits a UTC string, preserving nanosecond precision from `Instant` when present. It drops the input offset, matching this exercise's policy.
 
-### 11.2. Reading converter
+### 11.2. Reading Converter
 
 ~~~java
 package com.example.po;
@@ -583,7 +583,7 @@ public final class StringToOffsetDateTimeConverter
 }
 ~~~
 
-### 11.3. Test hai input tương đương offset
+### 11.3. Testing Two Inputs with Equivalent Instants
 
 ~~~java
 OffsetDateTime vietnam = OffsetDateTime.parse(
@@ -604,15 +604,15 @@ assert restored.toInstant().equals(vietnam.toInstant());
 assert restored.getOffset().equals(ZoneOffset.UTC);
 ~~~
 
-Đây là **minh họa Java assertions**, chưa phải test JUnit hoàn chỉnh. Kiểm tra round-trip theo `toInstant()`, không yêu cầu offset ban đầu bằng offset sau khi canonicalize.
+This is an **illustrative Java assertion snippet**, not a complete JUnit test. Compare round-trips via `toInstant()`, rather than asserting the restored offset equals the original input offset after canonicalization.
 
-### 11.4. Có luôn cần custom converter cho thời gian?
+### 11.4. Are Custom Time Converters Always Required?
 
-Không. Một số phiên bản Spring Data Couchbase/SDK hỗ trợ các kiểu ngày giờ nhất định thông qua built-in conversions. Nếu mapping mặc định đã đáp ứng chính sách storage của dự án, không cần custom converter. Bài dùng custom converter **để khóa rõ UTC string representation**, và yêu cầu kiểm chứng nó thực sự được chọn qua `CouchbaseCustomConversions`.
+No. Some Spring Data Couchbase/SDK versions support certain date/time types via built-in conversions. If the default mapping already matches your project's storage policy, no custom converter is needed. This exercise uses custom converters **to lock down the UTC string representation** and verify it is actually picked up through `CouchbaseCustomConversions`.
 
-## 12. Đăng ký `CouchbaseCustomConversions` ở Spring Boot
+## 12. Registering `CouchbaseCustomConversions` in Spring Boot
 
-Tạo một bean quản lý các bộ chuyển đổi:
+Create a configuration bean providing the converters:
 
 ~~~java
 package com.example.po;
@@ -638,21 +638,21 @@ public class CouchbaseMappingConfiguration {
 }
 ~~~
 
-**Kiểm tra tương thích:** với cấu hình Spring Boot/Spring Data Couchbase cụ thể, xem bean custom conversions có được đưa vào `MappingCouchbaseConverter` đang dùng không. Nếu dự án đã tự kế thừa `AbstractCouchbaseConfiguration` và override `customConversions()`, hãy **tích hợp vào đúng một cấu hình**, tránh đăng ký bean/converters trùng.
+**Compatibility check:** in your concrete Spring Boot/Spring Data Couchbase setup, verify that this custom conversions bean is wired into the active `MappingCouchbaseConverter`. If your project extends `AbstractCouchbaseConfiguration` and overrides `customConversions()`, **consolidate into a single configuration** to avoid duplicate converter beans.
 
-### 12.1. Cảnh báo “converter quá rộng”
+### 12.1. Warning Against Overly Broad Converters
 
-Một `Converter<String, Object>` có thể can thiệp quá nhiều kiểu đích và gây lỗi khó tìm. Các converter trong bài được khóa rõ `Money ↔ String` và `OffsetDateTime ↔ String`.
+A `Converter<String, Object>` can intercept too many target types and cause subtle bugs. The converters in this lesson are strictly scoped to `Money ↔ String` and `OffsetDateTime ↔ String`.
 
-Đặc biệt, `StringToMoneyConverter` chỉ nên chạy khi **kiểu property đích thực sự là Money**. Bài integration test sẽ kiểm tra các thuộc tính String khác như `sku`, `city`, `status` không bị biến thành Money.
+Specifically, `StringToMoneyConverter` should run only when the **target property type is actually `Money`**. The integration test verifies that other String properties like `sku`, `city`, and `status` are not affected.
 
-### 12.2. Đăng ký đúng nhưng dữ liệu sai vẫn có thể lỗi
+### 12.2. Valid Registration Can Still Fail on Corrupt or Legacy Data
 
-Nếu trường `unit_price` trong JSON cũ là object `{"currency":"USD","amount":12.3}`, converter `String → Money` **không** thể tự hiểu object đó. Phải có migration hoặc adapter đọc legacy schema; không ngầm giả định framework tự đổi mọi dạng JSON sang String.
+If `unit_price` in an old JSON document is an object `{"currency":"USD","amount":12.3}`, `StringToMoneyConverter` **cannot** automatically parse that object. You need a migration or a legacy-aware reader; never assume the framework converts arbitrary JSON shapes into `String`.
 
 ## 13. Embedded POJO: `CustomerSnapshot`
 
-Một snapshot không có `@Document` hoặc `@Id` riêng. Nó nằm trong root JSON, không được lưu thành document độc lập.
+A snapshot carries no `@Document` or `@Id` of its own. It lives inside the root JSON rather than being stored as a standalone document.
 
 ~~~java
 package com.example.po;
@@ -686,7 +686,7 @@ public class CustomerSnapshot {
 }
 ~~~
 
-Tương ứng JSON:
+Corresponding JSON:
 
 ~~~json
 {
@@ -695,11 +695,11 @@ Tương ứng JSON:
 }
 ~~~
 
-Nếu một customer đổi tên, snapshot trong đơn cũ **không tự cập nhật**. Đây là mục đích của snapshot lịch sử, không phải dấu hiệu mapping lỗi.
+If a customer changes their name, snapshots in past orders **do not update automatically**. That is the intended behavior of a historical snapshot, not a mapping bug.
 
-### 13.1. `@Field` chỉ đổi tên property trong JSON
+### 13.1. `@Field` Only Renames the Property in JSON
 
-`@Field("display_name")` ánh xạ `displayName` sang key `display_name`. Nó không yêu cầu SQL++ join và không cấp một document ID mới. Tránh đổi alias tùy tiện sau khi đã có dữ liệu: nếu tài liệu cũ chứa `display_name`, bản code mới chỉ đọc `name` mà không có migration thì giá trị có thể null.
+`@Field("display_name")` maps `displayName` to the JSON key `display_name`. It does not trigger a SQL++ join or create a separate document ID. Avoid renaming aliases casually once data exists: if older documents store `display_name` while new code reads `name` without a migration, the field may read back as null.
 
 ## 14. Embedded `ShippingAddress`
 
@@ -745,7 +745,7 @@ public class ShippingAddress {
 }
 ~~~
 
-Tương ứng:
+Corresponding JSON:
 
 ~~~json
 {
@@ -755,15 +755,15 @@ Tương ứng:
 }
 ~~~
 
-### 14.1. Địa chỉ là dữ liệu nhạy cảm
+### 14.1. Addresses Are Sensitive Data
 
-Dữ liệu mẫu dùng địa chỉ giả. Trên production, cần phân quyền khi đọc, hạn chế log/trace, áp retention policy và cân nhắc mã hóa, masking theo quy định. Embedded object không mặc nhiên an toàn hơn tham chiếu.
+Sample data uses fake addresses. In production, enforce read permissions, minimize logging/tracing, apply retention policies, and consider encryption or masking as required by regulations. Embedded objects are not inherently safer than references.
 
-### 14.2. Không biến địa chỉ thành key
+### 14.2. Do Not Put Addresses into Document Keys
 
-Document ID của purchase order là định danh nghiệp vụ ổn định. Địa chỉ có thể thay đổi và chứa PII, nên không nên nhúng vào ID. Việc cập nhật địa chỉ trong một order document là một mutation của root aggregate.
+A purchase order's document ID should be a stable business identifier. Addresses can change and contain PII, so keep them out of the key. Updating an address on an order document is a mutation of the root aggregate.
 
-## 15. Array embedded `List<OrderLine>` và converter Money
+## 15. Embedded Array `List<OrderLine>` and the Money Converter
 
 ~~~java
 package com.example.po;
@@ -815,7 +815,7 @@ public class OrderLine {
 }
 ~~~
 
-Với hai lines, JSON:
+With two lines, the JSON is:
 
 ~~~json
 [
@@ -834,17 +834,17 @@ Với hai lines, JSON:
 ]
 ~~~
 
-**Điểm đáng quan sát:** Spring Data mặc định map `OrderLine` thành object trong array; nhưng trường `unitPrice` kiểu `Money` được chuyển qua converter thành **string** `USD|12.30`.
+**Key observation:** Spring Data maps `OrderLine` to objects inside a JSON array by default, while the `Money` field `unitPrice` passes through the custom converter to become the **string** `USD|12.30`.
 
-### 15.1. Không tạo document riêng cho từng line
+### 15.1. Do Not Create Separate Documents per Line
 
-Một list bên trong root là một mảng JSON, không phải một tập các Couchbase documents với IDs tách biệt. `lineNo` là số thứ tự nghiệp vụ, không phải `@Id`. Những operations trên root phải tuân thủ document-level CAS nếu nhiều writers có thể sửa danh sách.
+A list inside the root is a JSON array, not a set of separate Couchbase documents with independent IDs. `lineNo` is a business sequence number, not `@Id`. Operations on the root must honor document-level CAS if multiple writers can modify the list.
 
-### 15.2. Null và nested collection
+### 15.2. Nulls and Nested Collections
 
-Nếu một dòng có `unitPrice == null`, một số luồng mapping có thể lưu null hoặc bỏ property tùy config; converter có thể không được gọi. Trong service, validate trước khi insert. Tránh cho phép `items = null` nếu business yêu cầu tối thiểu một sản phẩm.
+If a line has `unitPrice == null`, some mapping paths may store `null` or omit the property depending on configuration; the converter might not be invoked. Validate in the service before inserting. Avoid allowing `items = null` when business rules require at least one item.
 
-## 16. Root `PurchaseOrderDocument` ánh xạ toàn bộ aggregate
+## 16. Root `PurchaseOrderDocument` Mapping the Entire Aggregate
 
 ~~~java
 package com.example.po;
@@ -948,32 +948,32 @@ public class PurchaseOrderDocument {
 }
 ~~~
 
-### 16.1. Phân biệt field name Java và tên JSON
+### 16.1. Distinguishing Java Field Names from JSON Names
 
-| Java property | JSON key | Kiểu JSON |
+| Java Property | JSON Key | JSON Type |
 |---|---|---|
-| `id` | KV document ID (metadata) | Không mặc định là field business trong body |
-| `version` | CAS metadata | Không mặc định là field JSON thường |
+| `id` | KV document ID (metadata) | Not a regular business field in the body by default |
+| `version` | CAS metadata | Not a regular JSON field by default |
 | `orderNumber` | `order_no` | String |
 | `customer` | `customer` | Object |
 | `shippingAddress` | `shipping_address` | Object |
 | `items` | `items` | Array |
-| `unitPrice` trong line | `unit_price` | String do converter |
-| `total` | `total` | String do converter |
-| `placedAt` | `placed_at` | UTC ISO string do converter |
+| `unitPrice` in line | `unit_price` | String via converter |
+| `total` | `total` | String via converter |
+| `placedAt` | `placed_at` | UTC ISO string via converter |
 | `placedAtEpochMs` | `placed_at_epoch_ms` | Number |
 
-### 16.2. Vì sao `@Version Long` không phải integer counter?
+### 16.2. Why Is `@Version Long` Not an Integer Counter?
 
-Spring Data Couchbase sử dụng CAS (compare-and-swap) token từ Couchbase để optimistic locking. Nó là **opaque version** của document, không phải số cập nhật cộng một. Không tự gán `version=1,2,3` hoặc tự tăng tại service. Nếu REST trả CAS cho JavaScript client, dùng **String** thay vì JSON number để tránh mất precision với số 64-bit.
+Spring Data Couchbase uses Couchbase's CAS (compare-and-swap) token for optimistic locking. It is an **opaque document version**, not a sequentially incremented update counter. Never assign `version=1,2,3` or increment it manually in the service. When returning CAS to JavaScript clients over REST, use a **String** instead of a JSON number to prevent 64-bit precision loss.
 
-### 16.3. Một lỗi mapping thường gặp
+### 16.3. A Common Mapping Mistake
 
-Nếu quên `@Collection("purchase_orders")`, Entity có thể được truy cập từ collection mặc định khác theo configuration; write có thể thành công nhưng SQL++ query vào collection mong muốn không thấy document. Kiểm tra bucket/scope/collection ở mỗi đường Repository, Template và SDK direct.
+If you forget `@Collection("purchase_orders")`, the entity may be read/written in a different default collection depending on configuration; writes might succeed while SQL++ queries against the intended collection find no documents. Verify bucket/scope/collection across Repository, Template, and direct SDK paths.
 
-## 17. DTO đầu vào: không cho caller định giá tùy ý
+## 17. Input DTO: Never Let Callers Choose Arbitrary Prices
 
-Để tập trung vào nested mapping, API nhận SKU/quantity; giá lấy từ **catalog do server kiểm soát**.
+To keep focus on nested mapping, the API accepts SKU and quantity; unit prices come from a **server-controlled catalog**.
 
 ~~~java
 package com.example.po;
@@ -1023,17 +1023,17 @@ record LineInput(
 ) {}
 ~~~
 
-### 17.1. Bean Validation là lớp ngoài, service vẫn cần domain validation
+### 17.1. Bean Validation Is Only the Outer Layer; the Service Still Needs Domain Validation
 
-`@Valid` kiểm tra cơ bản của HTTP JSON; business logic phải kiểm tra số dòng, trùng SKU, currency và tổng tiền. Nếu code được gọi từ batch/consumer không qua Spring MVC, validation ở controller không tự động bảo vệ. Không tin client gửi `total` hay `unitPrice`.
+`@Valid` covers basic HTTP JSON checks; business logic must validate line count, duplicate SKUs, currency consistency, and order totals. If code is invoked from a batch job or message consumer bypassing Spring MVC, controller validation will not protect it. Never trust client-supplied `total` or `unitPrice`.
 
-### 17.2. Số lượng và tổng giá
+### 17.2. Quantities and Total Prices
 
-Để tránh overflow/business bypass, giới hạn `quantity` và số lines. Trong lab, tổng là `Money.zero(USD)` cộng từng `unitPrice.multiply(quantity)`. Production có thể cần giảm giá, thuế, shipping fee, phân bổ rounding; đây là những thành phần nghiệp vụ có policy riêng.
+To prevent overflows and business rule bypasses, bound `quantity` and line counts. In this lab, `total` starts at `Money.zero(USD)` and sums each `unitPrice.multiply(quantity)`. Production systems may include discounts, taxes, shipping fees, and rounding allocation—each requiring explicit business rules.
 
-## 18. Catalog giả lập và phép tính tổng đúng currency
+## 18. Simulated Catalog and Currency-Safe Total Calculation
 
-Một catalog nhỏ nằm trong Java code để buổi lab không cần gọi hệ thống giá bên ngoài:
+A small in-memory catalog keeps the lab independent of an external pricing service:
 
 ~~~java
 package com.example.po;
@@ -1054,14 +1054,14 @@ public class LabPriceCatalog {
         Money value = prices.get(normalizedSku);
         if (value == null) {
             throw new IllegalArgumentException(
-                "SKU không tồn tại trong catalog lab");
+                "SKU does not exist in lab catalog");
         }
         return value;
     }
 }
 ~~~
 
-Với hai BOOK001 và một PEN001:
+With two BOOK001 and one PEN001:
 
 ~~~text
 2 × USD 12.30 = USD 24.60
@@ -1069,15 +1069,15 @@ Với hai BOOK001 và một PEN001:
 Total          = USD 26.00
 ~~~
 
-### 18.1. Tại sao tính tổng ở service, không phải converter?
+### 18.1. Why Compute Totals in the Service Rather Than a Converter?
 
-Converter chỉ thực hiện **đổi biểu diễn**, không nên biết chính sách về giá, promotion hoặc discount. Tổng tiền nên tính từ data đã được business kiểm tra, sau đó dùng converter để lưu. Trộn logic vào converter khiến việc đọc lại document có thể vô tình tính tổng khác với lúc ghi.
+Converters only perform **representation translation**; they must know nothing about pricing, promotions, or discount rules. Totals should be computed from business-validated data first, then persisted via converters. Mixing calculation logic into converters risks reading back a different total than what was written.
 
-### 18.2. Snapshot giá khác catalog giá hiện tại
+### 18.2. Price Snapshots vs. Current Catalog Prices
 
-Nếu sau một tuần giá BOOK001 tăng, order đã lưu vẫn phải giữ unitPrice **tại thời điểm tạo**, không tự tính lại từ catalog khi đọc. Đó là lý do lưu snapshot unitPrice trong từng line.
+If BOOK001 increases in price a week later, already-stored orders must retain the `unitPrice` **from creation time** rather than recalculating from the catalog on read. That is why each line stores a snapshot `unitPrice`.
 
-## 19. Repository và Template theo root entity
+## 19. Repository and Template on the Root Entity
 
 ~~~java
 package com.example.po;
@@ -1089,7 +1089,7 @@ public interface PurchaseOrderRepository
 }
 ~~~
 
-Với KV theo ID:
+KV lookup by ID:
 
 ~~~java
 PurchaseOrderDocument current = repository
@@ -1097,9 +1097,9 @@ PurchaseOrderDocument current = repository
     .orElseThrow();
 ~~~
 
-Đường này lấy nguyên aggregate document; Spring Data mapping converter sẽ giải mã nested objects/arrays, Money và timestamp.
+This retrieves the entire aggregate document; Spring Data's mapping converter decodes nested objects/arrays, `Money`, and timestamps.
 
-Muốn biểu đạt create-only rõ ràng:
+To express create-only intent explicitly:
 
 ~~~java
 PurchaseOrderDocument saved = template
@@ -1107,7 +1107,7 @@ PurchaseOrderDocument saved = template
     .one(candidate);
 ~~~
 
-Muốn cập nhật đã có với CAS:
+To update an existing record with CAS:
 
 ~~~java
 PurchaseOrderDocument current = repository
@@ -1115,18 +1115,18 @@ PurchaseOrderDocument current = repository
 
 current.setStatus("CONFIRMED");
 
-// @Version đã được ánh xạ từ CAS khi đọc.
+// @Version was populated from CAS on read.
 PurchaseOrderDocument confirmed =
     repository.save(current);
 ~~~
 
-### 19.1. `repository.save` có semantics phụ thuộc state
+### 19.1. `repository.save` Has State-Dependent Semantics
 
-Entity mới với `version == null` và entity đã lưu có version khác nhau đối với new-entity detection. Bài chọn Template `insertById` cho Create vì thể hiện **không ghi đè** nếu ID đã tồn tại; dùng Repository `save` cho update đã đọc cùng CAS. Cả hai đường cần integration tests theo dependency version thực tế.
+New entities with `version == null` and loaded entities with a version behave differently under new-entity detection. This lesson selects Template `insertById` for Create because it explicitly **refuses to overwrite** if the ID already exists, and uses Repository `save` for updates loaded with CAS. Both paths require integration tests against your actual dependency versions.
 
-### 19.2. Template operation-level controls
+### 19.2. Template Operation-Level Controls
 
-Nếu môi trường có đủ Data nodes/replicas cho synchronous durability, có thể chọn trên một operation:
+When your environment has enough Data nodes/replicas for synchronous durability, you can specify it per operation:
 
 ~~~java
 import com.couchbase.client.core.msg.kv.DurabilityLevel;
@@ -1137,11 +1137,11 @@ PurchaseOrderDocument saved = template
     .one(candidate);
 ~~~
 
-Điều này chỉ quyết định điều kiện xác nhận mutation, **không tạo replica tự động** và không bảo đảm chống mọi failure modes. Một-node lab/0 replica không chứng minh HA.
+This only specifies mutation acknowledgment requirements—it **does not create replicas automatically** and does not protect against all failure modes. A single-node/0-replica lab does not demonstrate HA.
 
-## 20. PurchaseOrderService: dựng nested graph, tính tiền và ghi nguyên tử
+## 20. PurchaseOrderService: Building the Nested Graph, Calculating Totals, and Writing Atomically
 
-Service phía dưới cố ý giữ mọi input normalization, validation và calculation **trước** lệnh KV insert; converter vẫn chỉ làm đổi biểu diễn.
+The service below deliberately performs all input normalization, validation, and calculation **before** the KV insert; converters remain strictly responsible for representation conversion.
 
 ~~~java
 package com.example.po;
@@ -1184,17 +1184,17 @@ public class PurchaseOrderService {
 
         if (!tenant.matches("[A-Z0-9_-]{2,32}")) {
             throw new IllegalArgumentException(
-                "Tenant ID không hợp lệ");
+                "Invalid Tenant ID");
         }
         if (request.address() == null ||
                 request.items() == null ||
                 request.items().isEmpty()) {
             throw new IllegalArgumentException(
-                "Thiếu địa chỉ hoặc danh sách hàng");
+                "Missing shipping address or line items");
         }
         if (request.items().size() > 50) {
             throw new IllegalArgumentException(
-                "Có quá nhiều dòng hàng");
+                "Too many line items");
         }
 
         Set<String> seenSkus = new HashSet<>();
@@ -1215,7 +1215,7 @@ public class PurchaseOrderService {
                     input.quantity() > 1000 ||
                     !seenSkus.add(sku)) {
                 throw new IllegalArgumentException(
-                    "SKU/quantity không hợp lệ hoặc trùng");
+                    "Invalid or duplicate SKU/quantity");
             }
 
             Money unitPrice = catalog.priceOf(sku);
@@ -1251,7 +1251,7 @@ public class PurchaseOrderService {
         candidate.setPlacedAtEpochMs(
             placedAt.toInstant().toEpochMilli());
 
-        // Atomic INSERT một root document bao gồm embedded content.
+        // Atomic INSERT of one root document including embedded content.
         return template
             .insertById(PurchaseOrderDocument.class)
             .one(candidate);
@@ -1264,9 +1264,9 @@ public class PurchaseOrderService {
         String id = "po::" + tenant + "::" + no;
         PurchaseOrderDocument found =
             repository.findById(id).orElseThrow(() ->
-                new NotFound("Không tìm thấy đơn hàng"));
+                new NotFound("Order not found"));
 
-        // Chỉ là cross-check; không thay authorization.
+        // Cross-check only; not a substitute for authorization.
         if (!id.equals(found.getId())) {
             throw new IllegalStateException(
                 "Document ID mismatch");
@@ -1283,15 +1283,15 @@ public class PurchaseOrderService {
         if (!String.valueOf(current.getVersion())
                 .equals(expectedVersion)) {
             throw new Conflict(
-                "Phiên bản đơn hàng đã đổi");
+                "Order version has changed");
         }
         if (!"CREATED".equals(current.getStatus())) {
             throw new Conflict(
-                "Trạng thái không cho phép confirm");
+                "Status does not allow confirmation");
         }
 
         current.setStatus("CONFIRMED");
-        // Repository save dùng @Version/CAS theo mapping.
+        // Repository save uses @Version/CAS via mapping.
         return repository.save(current);
     }
 
@@ -1306,33 +1306,33 @@ public class PurchaseOrderService {
     private static String normalizeCode(String input) {
         if (input == null) {
             throw new IllegalArgumentException(
-                "Mã không được null");
+                "Code cannot be null");
         }
         return input.trim().toUpperCase(Locale.ROOT);
     }
 }
 ~~~
 
-### 20.1. Vì sao dùng `insertById` cho cả graph?
+### 20.1. Why Use `insertById` for the Entire Graph?
 
-Tất cả fields của order nằm trong cùng **một document** nên một KV insert tạo nguyên body một cách atomic. Không cần “insert customer snapshot rồi insert items” bằng nhiều mutations độc lập. Nhưng **tính đúng đắn của tổng tiền** vẫn do service bảo đảm; Couchbase không tự so `total` với từng line.
+All order fields live inside **one document**, so a single KV insert writes the entire payload atomically. There is no need to "insert customer snapshot then insert items" via separate mutations. However, **correctness of the total amount** remains the service's responsibility; Couchbase does not automatically verify `total` against the lines.
 
-### 20.2. CAS bảo vệ hai writers trên root
+### 20.2. CAS Guards Concurrent Writers on the Root
 
-Hai requests cùng đọc phiên bản A, cùng muốn thay status. Khi một request đã commit, request còn lại dùng CAS cũ sẽ bị optimistic locking conflict (hoặc exception được framework dịch). Không bỏ CAS rồi `upsert` nếu muốn ngăn lost update. `@Version` chỉ bảo vệ root; một array item không có CAS riêng.
+Suppose two requests read version A and both attempt to update status. Once one commits, the other carrying the stale CAS hits an optimistic locking conflict (or framework-translated exception). Never strip CAS and call `upsert` if you want to prevent lost updates. `@Version` protects only the root; array items have no independent CAS.
 
-### 20.3. Giới hạn của mã service minh họa
+### 20.3. Limitations of the Sample Service Code
 
-- Chưa có authorization; tenantId từ HTTP không được tin trong production.
-- Chưa có tax, discount, shipping fee, refund hoặc price version.
-- `customerName` và `addressLine` cần validation ở service nếu gọi ngoài MVC; ở đây có DTO annotations nhưng service chỉ kiểm tra một số ràng buộc.
-- Service đã dùng `Conflict` và `NotFound` cho hai nhóm lỗi trạng thái/không tìm thấy; production vẫn cần kiểm chứng error mapping và HTTP 409/404 trên đường REST thực tế.
-- Thời gian mặc định `OffsetDateTime.now(UTC)` phụ thuộc clock node. Muốn integration tests deterministic nên inject `java.time.Clock`.
-- Không có idempotent HTTP create: orderNo ổn định và insert-only ngăn overwrite cùng ID, nhưng muốn replay cùng payload trả 200 cần bổ sung fingerprint/command policy riêng.
+- No authorization yet; `tenantId` from HTTP must not be trusted in production.
+- No taxes, discounts, shipping fees, refunds, or price versions yet.
+- `customerName` and `addressLine` need service-level validation if called outside MVC; here DTO annotations cover MVC, while the service validates only a subset of constraints.
+- The service uses `Conflict` and `NotFound` for state/missing errors; production code still needs to verify error mapping and HTTP 409/404 responses on the live REST path.
+- Default `OffsetDateTime.now(UTC)` depends on the node clock. Inject `java.time.Clock` for deterministic integration tests.
+- No idempotent HTTP create: a deterministic `orderNo` and insert-only prevent overwriting the same ID, but returning 200 on matching payload replays requires a separate fingerprint/command policy.
 
-## 21. Response DTO và mapper: chuyển Money ra HTTP an toàn
+## 21. Response DTO and Mapper: Exposing Money Safely over HTTP
 
-Không trả nguyên `PurchaseOrderDocument` như một public REST contract. Với số tiền, response dùng decimal **String**, tách currency để client không phải parse `USD|26.00` và không vô tình đi qua `double`.
+Do not return `PurchaseOrderDocument` directly as a public REST contract. For monetary amounts, expose a decimal **String** with a separate currency field so clients neither have to parse `USD|26.00` nor accidentally pass through `double`.
 
 ~~~java
 package com.example.po;
@@ -1414,15 +1414,15 @@ public final class PurchaseOrderPresenter {
 }
 ~~~
 
-### 21.1. Vì sao version là String?
+### 21.1. Why Is `version` a String?
 
-`@Version Long` đại diện CAS 64-bit từ Couchbase. JavaScript `Number` không biểu diễn chính xác mọi 64-bit integer. REST nên trả CAS dưới dạng String để caller chuyển lại **nguyên văn** khi cập nhật, không làm `version+1`.
+`@Version Long` represents Couchbase's 64-bit CAS. JavaScript `Number` cannot represent every 64-bit integer accurately. REST responses should return CAS as a String so callers pass it back **verbatim** on updates rather than computing `version+1`.
 
-### 21.2. Vì sao không trả luôn `Money` ra JSON?
+### 21.2. Why Not Return `Money` Directly in JSON?
 
-Converter của Spring Data Couchbase áp dụng cho **persistence mapping**; Jackson serializer của Spring Web **không tự dùng cùng CouchbaseCustomConversions**. Nếu trả entity/Money trực tiếp, HTTP JSON có thể có shape khác JSON trong Couchbase. Tách DTO làm rõ hợp đồng giữa database và API.
+Spring Data Couchbase converters apply to **persistence mapping**; Spring Web's Jackson serializer **does not automatically use `CouchbaseCustomConversions`**. Returning the entity or `Money` directly can yield an HTTP JSON shape different from the JSON in Couchbase. Separating DTOs keeps the contract between database and API explicit.
 
-## 22. Controller và kết quả REST
+## 22. Controller and REST Responses
 
 ~~~java
 package com.example.po;
@@ -1475,7 +1475,7 @@ public class PurchaseOrderController {
 }
 ~~~
 
-Một handler minh họa ánh xạ lỗi domain:
+An illustrative handler mapping domain errors:
 
 ~~~java
 package com.example.po;
@@ -1515,35 +1515,35 @@ public class PurchaseOrderExceptionHandler {
             HttpStatus status, String code) {
         ProblemDetail body =
             ProblemDetail.forStatusAndDetail(
-                status, "Yêu cầu không thể hoàn tất.");
+                status, "Request could not be completed.");
         body.setProperty("code", code);
         return ResponseEntity.status(status).body(body);
     }
 }
 ~~~
 
-**Giới hạn:** Spring Data có thể dịch/bọc SDK exceptions; cần chạy integration tests để kiểm tra duplicate và optimistic-lock mapping thực tế. Đừng catch mọi database exception thành 409. Một `IllegalArgumentException` từ legacy converter bị bọc trong lỗi mapping phải được xem là lỗi dữ liệu/5xx, không phải 400 của caller; production cần domain-specific exception phân loại rõ.
+**Limitation:** Spring Data may translate or wrap SDK exceptions; run integration tests to confirm actual duplicate and optimistic-lock exception mapping. Never catch all database exceptions as 409. An `IllegalArgumentException` from a legacy converter wrapped inside a mapping error must be treated as a data/5xx failure rather than a caller 400; production systems need clearly categorized domain-specific exceptions.
 
-### 22.1. HTTP status kỳ vọng
+### 22.1. Expected HTTP Statuses
 
-| Thao tác | HTTP | Ý nghĩa |
+| Operation | HTTP | Meaning |
 |---|---:|---|
-| Create hợp lệ | 201 | Insert một root có nested fields |
-| Get theo ID | 200 | Trả DTO qua mapping/read converters |
-| Confirm với CAS hiện hành | 200 | Status được update |
-| Order ID trùng | 409 | Insert-only, không upsert |
-| CAS cũ | 409 | Writer phải đọc lại |
-| Không thấy order | 404 | KV ID không có |
-| Input sai | 400 | Bean Validation/domain checks |
-| Converter đọc dữ liệu cũ sai | 5xx/triage | Không trả zero money hoặc false 404 |
+| Valid create | 201 | Inserted a root document with nested fields |
+| Get by ID | 200 | Returned DTO via mapping/read converters |
+| Confirm with current CAS | 200 | Status updated |
+| Duplicate order ID | 409 | Insert-only, not upserted |
+| Stale CAS | 409 | Writer must reload |
+| Order not found | 404 | KV ID does not exist |
+| Invalid input | 400 | Bean Validation/domain checks |
+| Converter fails reading bad legacy data | 5xx/triage | Never return zero money or fake 404 |
 
-### 22.2. Kiểm tra tenant ở production
+### 22.2. Tenant Checks in Production
 
-Lab dùng tenant từ URL để tạo key và chỉ làm cross-check khi đọc. Ở production, tenant phải được xác thực từ principal và áp quyền ở cả KV paths, SQL++ filters và các endpoints. Một ID có prefix tenant **không phải** cơ chế authorization hoàn chỉnh.
+The lab uses `tenant` from the URL to build keys and performs only a read cross-check. In production, derive `tenant` from the authenticated principal and enforce authorization across KV paths, SQL++ filters, and endpoints. A tenant-prefixed ID is **not** a complete authorization mechanism.
 
-## 23. Thử HTTP và so raw JSON với POJO
+## 23. Testing HTTP and Comparing Raw JSON Against POJOs
 
-### 23.1. POST tạo order
+### 23.1. POST to Create an Order
 
 ~~~http
 POST /tenants/LAB1/purchase-orders HTTP/1.1
@@ -1566,7 +1566,7 @@ Content-Type: application/json
 }
 ~~~
 
-Kỳ vọng `201 Created` và response có:
+Expect `201 Created` and a response containing:
 
 ~~~json
 {
@@ -1580,33 +1580,33 @@ Kỳ vọng `201 Created` và response có:
 }
 ~~~
 
-Response mẫu chỉ trích một số fields; API thực tế còn `address`, `items`, customer, epoch milliseconds. Timestamp/CAS thật do lúc chạy server quyết định, không hardcode từ ví dụ.
+The sample response shows only a subset of fields; the actual API also returns `address`, `items`, `customer`, and epoch milliseconds. The real timestamp and CAS are determined at runtime by the server—never hardcode them from examples.
 
-### 23.2. GET theo ID
+### 23.2. GET by ID
 
 ~~~http
 GET /tenants/LAB1/purchase-orders/PO-20261125-001 HTTP/1.1
 Host: localhost:8080
 ~~~
 
-Kỳ vọng `200 OK`, nested address/items được tái dựng và `unitPrice`/`total` qua reading converter không mất scale.
+Expect `200 OK`, with nested `address`/`items` reconstructed and `unitPrice`/`total` retaining full scale through the reading converter.
 
-### 23.3. Quan sát raw document trong Couchbase lab
+### 23.3. Inspecting the Raw Document in the Couchbase Lab
 
-Tìm key `po::LAB1::PO-20261125-001` ở bucket `commerce_lab`, scope `sales`, collection `purchase_orders`. Kiểm tra:
+Look up key `po::LAB1::PO-20261125-001` in bucket `commerce_lab`, scope `sales`, collection `purchase_orders`. Verify:
 
-- `shipping_address` là JSON object.
-- `items` là JSON array gồm đúng hai embedded objects.
-- `unit_price` là string `"USD|12.30"`, không phải object.
-- `total` là string `"USD|26.00"`.
-- `placed_at` có UTC ISO string.
-- `placed_at_epoch_ms` là JSON number.
-- `id` và CAS là metadata, không bắt buộc xuất hiện như fields trong body.
-- `_class` có thể được Spring Data thêm để lưu type information.
+- `shipping_address` is a JSON object.
+- `items` is a JSON array of exactly two embedded objects.
+- `unit_price` is the string `"USD|12.30"`, not an object.
+- `total` is the string `"USD|26.00"`.
+- `placed_at` contains a UTC ISO string.
+- `placed_at_epoch_ms` is a JSON number.
+- `id` and CAS are metadata and do not have to appear as body fields.
+- `_class` may be added by Spring Data to store type information.
 
-Không chỉ assert HTTP response: Jackson có serialization riêng, nên **phải xem đúng raw storage representation** để chứng minh custom Couchbase converters được sử dụng.
+Do not assert only HTTP responses: Jackson has its own serialization, so **you must inspect the raw storage representation** to prove your custom Couchbase converters were used.
 
-### 23.4. Confirm với version nhận được
+### 23.4. Confirm with the Received Version
 
 ~~~http
 POST /tenants/LAB1/purchase-orders/PO-20261125-001/confirm HTTP/1.1
@@ -1614,13 +1614,13 @@ Host: localhost:8080
 If-Match: <VERSION_FROM_GET>
 ~~~
 
-Kỳ vọng status `CONFIRMED` và CAS mới. Gửi lại version cũ phải bị từ chối; không bỏ CAS để ghi đè root.
+Expect status `CONFIRMED` and a new CAS. Resending the old version must be rejected; never bypass CAS to overwrite the root.
 
-## 24. SQL++ query theo nested object và array
+## 24. SQL++ Queries on Nested Objects and Arrays
 
-KV `repository.findById` đọc theo ID không cần GSI. Nhưng tìm theo thành phố hoặc SKU trong `items` là SQL++ query cần index tương ứng.
+KV `repository.findById` reads by ID without needing a GSI. However, searching by city or SKU inside `items` is a SQL++ query requiring matching indexes.
 
-### 24.1. Chỉ mục theo thành phố
+### 24.1. Index by City
 
 ~~~sql
 CREATE INDEX ix_po_city_status
@@ -1637,9 +1637,9 @@ WHERE o.shipping_address.city = "Da Nang"
 LIMIT 20;
 ~~~
 
-Lưu ý SQL++ dùng **field JSON** `shipping_address.city`, không phải Java `shippingAddress.city`. Đừng tự tạo primary index trên production chỉ vì thiếu index phù hợp.
+Notice SQL++ uses the **JSON field** `shipping_address.city`, not Java `shippingAddress.city`. Never create a primary index in production simply because an appropriate secondary index is missing.
 
-### 24.2. Chỉ mục và truy vấn ANY trong array
+### 24.2. Index and `ANY` Query on Arrays
 
 ~~~sql
 CREATE INDEX ix_po_items_sku
@@ -1656,9 +1656,9 @@ WHERE ANY i IN o.items
 LIMIT 20;
 ~~~
 
-Đây là **array index** tương ứng với một số predicate `ANY`. Kiểm tra `EXPLAIN` và planner ở version cụ thể; không hứa chỉ mục được chọn tự động trong mọi câu query/biến thể.
+This is an **array index** matching certain `ANY` predicates. Check `EXPLAIN` and the query planner on your specific server version; never assume an index is chosen automatically across all query variants.
 
-### 24.3. UNNEST để đọc từng line
+### 24.3. `UNNEST` to Read Individual Lines
 
 ~~~sql
 SELECT o.order_no,
@@ -1670,20 +1670,20 @@ WHERE item.sku = "BOOK001"
 LIMIT 20;
 ~~~
 
-`UNNEST` có thể tạo nhiều kết quả từ một order. Không tự map projection này thành một `PurchaseOrderDocument` đầy đủ nếu không reconstruct nested items.
+`UNNEST` can produce multiple rows from one order. Do not map this projection directly to a full `PurchaseOrderDocument` without reconstructing nested items.
 
-### 24.4. Cần phân biệt đường KV và SQL++
+### 24.4. Distinguishing KV and SQL++ Paths
 
-- `findById`: đọc toàn aggregate theo document key.
-- Query theo `status`/`city`: SQL++ Query Service + GSI, cần index và scan consistency.
-- `REQUEST_PLUS`: đợi index theo mốc query, có thể tăng p99/timeout.
-- Durability: điều kiện majority/persistence của mutation, **không** tự buộc GSI mới.
+- `findById`: reads the entire aggregate by document key.
+- Queries by `status`/`city`: SQL++ Query Service + GSI, requiring indexes and scan consistency.
+- `REQUEST_PLUS`: waits for the index up to the query timestamp, potentially increasing p99 latency or timeouts.
+- Durability: mutation majority/persistence condition—does **not** force GSI freshness.
 
-## 25. Khi cần truy vấn giá tiền hoặc thời điểm
+## 25. When You Need to Query Amounts or Timestamps
 
-### 25.1. Thời gian lưu string và epoch millis
+### 25.1. Storing Time as String and Epoch Millis
 
-Để lọc theo thời gian trong lab, chỉ mục numeric:
+To filter by time in the lab, create a numeric index:
 
 ~~~sql
 CREATE INDEX ix_po_status_time
@@ -1702,17 +1702,17 @@ ORDER BY o.placed_at_epoch_ms
 LIMIT 100;
 ~~~
 
-Mốc epoch ở ví dụ là cửa sổ UTC minh họa. Với yêu cầu từ múi giờ địa phương, dùng `ZoneId` và Java time API tính instant boundaries, không cộng giờ thủ công qua DST.
+The epoch bounds above illustrate a UTC window. For local time-zone requests, use `ZoneId` and the `java.time` API to compute instant boundaries—never add hours manually across DST transitions.
 
-**Đánh đổi:** `placedAtEpochMs` là field dư thừa, cần được sinh từ **cùng một instant** với `placedAt`. Nó không lưu nanoseconds; nếu business cần precision cao hơn, thiết kế schema riêng.
+**Trade-off:** `placedAtEpochMs` is a redundant field that must be derived from **the exact same instant** as `placedAt`. It does not retain nanoseconds; if business queries need higher precision, design a dedicated schema.
 
-### 25.2. Money string không thích hợp cho SQL++ numeric aggregation
+### 25.2. Money Strings Are Unsuitable for Numeric SQL++ Aggregation
 
 ~~~text
-total = "USD|26.00"   // string, không phải JSON number
+total = "USD|26.00"   // string, not a JSON number
 ~~~
 
-Không dùng `SUM(o.total)` hoặc so chuỗi `"USD|9.00" > "USD|100.00"` để tính tiền. Nếu báo cáo/sort/range quan trọng, cân nhắc schema:
+Never use `SUM(o.total)` or lexicographical string comparisons like `"USD|9.00" > "USD|100.00"` for money calculations. When reporting, sorting, or range queries matter, consider a schema like:
 
 ~~~json
 {
@@ -1723,15 +1723,15 @@ Không dùng `SUM(o.total)` hoặc so chuỗi `"USD|9.00" > "USD|100.00"` để 
 }
 ~~~
 
-Trong USD minor units 2600 tương ứng 26.00; với currency fraction digits khác thì phép đổi khác. Cần chỉ mục và không được cộng số của hai currencies khác nhau.
+In USD, `2600` minor units equal `26.00`; other currencies with different fraction digits convert differently. Build an appropriate index and never sum numbers across different currencies.
 
-### 25.3. Custom conversion không phải duy nhất lựa chọn
+### 25.3. Custom Scalar Conversion Is Not the Only Option
 
-Nếu cần query sâu vào `money.currency` và `money.minorUnits`, thay vì scalar converter, có thể tạo embedded `MoneyJson` với fields rõ ràng hoặc converter đến store-native object đã được version kiểm chứng. Chọn schema theo **cách sẽ truy vấn**, không chỉ theo sự tiện lợi của Java value object.
+If you need deep queries on `money.currency` and `money.minorUnits`, instead of a scalar converter you can model an embedded `MoneyJson` with explicit fields or convert to a version-verified store-native object. Choose your schema based on **how it will be queried**, not merely Java value-object convenience.
 
-## 26. Schema evolution và đọc legacy documents
+## 26. Schema Evolution and Reading Legacy Documents
 
-Một deploy trước có thể lưu:
+An earlier deployment might have stored:
 
 ~~~json
 {
@@ -1739,7 +1739,7 @@ Một deploy trước có thể lưu:
 }
 ~~~
 
-Deploy mới muốn:
+A new deployment expects:
 
 ~~~json
 {
@@ -1747,51 +1747,51 @@ Deploy mới muốn:
 }
 ~~~
 
-`StringToMoneyConverter` không tự biến object cũ thành string. Quy trình migration an toàn:
+`StringToMoneyConverter` will not automatically convert an old object into a string. A safe migration procedure:
 
-1. Inventory những schema versions và field types hiện có.
-2. Quy định canonical representation chính thức.
-3. Thêm reader có khả năng xử lý legacy, **nếu** cần rolling upgrade.
-4. Backfill dữ liệu theo runbook, không parse qua double gây sai số.
-5. Test round-trip các records cũ/mới và malformed.
-6. Giám sát conversion exceptions trong deploy.
-7. Chỉ gỡ tương thích sau khi xác minh migration và rollback.
+1. Inventory existing schema versions and field types.
+2. Define the official canonical representation.
+3. Add a reader capable of handling legacy formats **if** rolling upgrades are needed.
+4. Backfill existing data via a runbook without passing numbers through `double`.
+5. Test round-trips on old, new, and malformed records.
+6. Monitor conversion exceptions during rollout.
+7. Remove legacy compatibility only after verifying migration and rollback readiness.
 
-### 26.1. Đừng sửa alias mà quên dữ liệu cũ
+### 26.1. Do Not Rename Aliases Without Checking Existing Data
 
-Đổi `@Field("unit_price")` thành `@Field("price")` không tự rename field trong Couchbase documents. Tương tự, thay package/class hoặc type discriminator có thể ảnh hưởng mapping. Schema evolution cần test với dữ liệu tồn tại, không chỉ các documents vừa được tạo mới.
+Changing `@Field("unit_price")` to `@Field("price")` does not rename fields inside existing Couchbase documents. Likewise, changing package/class names or type discriminators can break mapping. Schema evolution must be tested against existing documents, not only freshly inserted ones.
 
-### 26.2. Không biến dữ liệu hỏng thành tiền bằng 0
+### 26.2. Never Turn Corrupt Data into Zero Money
 
-Nếu đọc `"USD|abc"`, converter nên fail; tự trả `Money.zero(USD)` có thể biến dữ liệu bị lỗi thành đơn hàng “miễn phí”. Có thể cô lập record, alert, data repair có audit; không sửa lén trong read path.
+If reading `"USD|abc"`, the converter must fail; returning `Money.zero(USD)` silently could turn corrupted orders into "free" orders. Quarantine affected records, alert, and perform audited data repair—never patch silently on the read path.
 
-### 26.3. Legacy timestamp
+### 26.3. Legacy Timestamps
 
-Một số records cũ có offset khác Z, hoặc ngày giờ địa phương không kèm zone. Với format có offset, có thể parse rồi canonicalize về UTC khi biết instant. Với `LocalDateTime` không có zone, không tự gắn UTC nếu không biết timezone nguồn; cần quy tắc migration từ business.
+Some older records may carry non-Z offsets or local date-times without a zone. Formats with offsets can be parsed and canonicalized to UTC once the instant is known. For `LocalDateTime` values lacking a zone, never attach UTC arbitrarily if the source time zone is unknown; obtain a business migration rule first.
 
-## 27. Null, missing và sai kiểu ở nested JSON
+## 27. Null, Missing, and Mismatched Types in Nested JSON
 
-| Dữ liệu lưu trữ | Điều có thể xảy ra | Phản ứng đúng |
+| Stored Data | What Can Happen | Correct Response |
 |---|---|---|
-| Thiếu `customer` | Java field null | Không trả thành công cho order bắt buộc có customer |
-| `items: []` | Empty list | Business validation từ chối |
-| `unit_price: null` | Converter có thể không chạy | Reject/triage, không default 0 |
-| `unit_price: "USD|abc"` | Parse failure | Fail rõ, giữ evidence |
-| `unit_price` cũ là object | Kiểu không khớp String converter | Migration/legacy reader |
-| `placed_at` thiếu | Timestamp null | Quyết định migration policy |
-| `placed_at_epoch_ms` không khớp | Sort/filter time sai | Kiểm tra/recompute |
-| Field lạ thêm trong JSON | Mapper có thể bỏ qua | Quyết định forward compatibility |
-| `_class` khác kỳ vọng | Type resolution có thể sai | Test mapping theo version |
+| Missing `customer` | Java field is null | Do not return success for orders requiring a customer |
+| `items: []` | Empty list | Reject via business validation |
+| `unit_price: null` | Converter may not run | Reject/triage, never default to 0 |
+| `unit_price: "USD|abc"` | Parse failure | Fail explicitly, preserve evidence |
+| Old `unit_price` is an object | Type mismatches String converter | Migration/legacy reader |
+| Missing `placed_at` | Null timestamp | Decide migration policy |
+| Mismatched `placed_at_epoch_ms` | Wrong time sort/filter | Validate/recompute |
+| Extra unknown JSON field | Mapper may ignore it | Decide forward-compatibility policy |
+| Unexpected `_class` | Type resolution may fail | Test mapping per version |
 
-### 27.1. Validation MVC không bảo vệ SDK direct writes
+### 27.1. MVC Validation Does Not Protect Direct SDK Writes
 
-Một API khác dùng Java SDK trực tiếp có thể ghi document không tuân theo annotation Bean Validation của DTO. Cần hạn chế write paths và quy định schema contract, không trông chờ database tự enforce các business invariants.
+Another API using the Java SDK directly can write a document violating DTO Bean Validation annotations. Restrict write paths and enforce schema contracts rather than expecting the database to enforce business invariants automatically.
 
-### 27.2. CAS áp dụng cho cả root
+### 27.2. CAS Applies to the Entire Root
 
-Hai writers cùng đọc root rồi sửa các nested fields khác nhau vẫn có thể gặp CAS conflict. Đó là trade-off của aggregate một document. Nếu document quá “hot”, cân nhắc command routing hoặc tách aggregate; không tự bật upsert để khỏi thấy conflict.
+Two writers reading the same root and modifying different nested fields will still encounter a CAS conflict. That is an inherent trade-off of a single-document aggregate. If a document becomes too "hot," consider command routing or splitting the aggregate—never enable unconditional `upsert` just to hide conflicts.
 
-## 28. Unit test converters: Round-trip và lỗi tài chính
+## 28. Unit Testing Converters: Round-Trips and Financial Errors
 
 ~~~java
 package com.example.po;
@@ -1891,22 +1891,22 @@ class TimeConversionTest {
 }
 ~~~
 
-Các test trên chứng minh **hàm Java converter**; chưa chứng minh MappingCouchbaseConverter thực sự áp chúng vào từng nested property. Phần tiếp theo cần test với **bucket Couchbase lab thật**.
+These tests prove the **Java converter functions** work, not that `MappingCouchbaseConverter` actually applies them to every nested property. The next section tests against a **real Couchbase lab bucket**.
 
-## 29. Integration test: Spring Data round-trip và raw Couchbase JSON
+## 29. Integration Test: Spring Data Round-Trip and Raw Couchbase JSON
 
-Unit test converter không phát hiện được các lỗi như:
+Unit tests on converters cannot catch failures such as:
 
-- Bean `CouchbaseCustomConversions` không được MappingCouchbaseConverter sử dụng.
-- `@Field` alias bị viết sai, dữ liệu nằm ở key khác.
-- List embedded objects không được map như mong đợi.
-- Một trường `Money` bị lưu dưới dạng object thay vì String.
-- `OffsetDateTime` dùng built-in conversion khác custom converter.
-- `@Scope`/`@Collection` trỏ sai keyspace.
+- The `CouchbaseCustomConversions` bean is not picked up by `MappingCouchbaseConverter`.
+- A `@Field` alias is misspelled, writing data under a different key.
+- A list of embedded objects is mapped unexpectedly.
+- A `Money` field is serialized as an object instead of a String.
+- `OffsetDateTime` uses a built-in conversion instead of the custom converter.
+- `@Scope`/`@Collection` points to the wrong keyspace.
 
-Vì thế cần chạy integration test **chỉ trên bucket Couchbase lab**, đọc qua cả Spring Data và Java SDK raw JSON.
+Therefore, run integration tests **strictly on a Couchbase lab bucket**, reading back through both Spring Data and raw Java SDK JSON.
 
-### 29.1. Test mapping từ object sang JSON và ngược lại
+### 29.1. Testing Object-to-JSON and JSON-to-Object Mapping
 
 ~~~java
 package com.example.po;
@@ -1968,7 +1968,7 @@ class PurchaseOrderMappingIT {
             .collection("purchase_orders");
 
         try {
-            // 1. Spring Data đọc round-trip:
+            // 1. Spring Data round-trip read:
             PurchaseOrderDocument loaded =
                 repository.findById(id).orElseThrow();
 
@@ -1986,7 +1986,7 @@ class PurchaseOrderMappingIT {
                 loaded.getPlacedAtEpochMs()
             );
 
-            // 2. SDK đọc nguyên JSON để xác minh wire format:
+            // 2. Raw SDK JSON read to verify wire format:
             JsonObject raw = sdkCollection
                 .get(id)
                 .contentAsObject();
@@ -2012,48 +2012,48 @@ class PurchaseOrderMappingIT {
             try {
                 sdkCollection.remove(id);
             } catch (DocumentNotFoundException ignored) {
-                // Test cleanup khi document đã bị xóa.
+                // Test cleanup when document was already deleted.
             }
         }
     }
 }
 ~~~
 
-**Đây là code mẫu chưa được thực thi trong STEP 4.** Để chạy, cần cluster/credentials/bucket/scope/collection thật của môi trường thử nghiệm, Java SDK và Spring Data versions tương thích. `@EnabledIfEnvironmentVariable` tránh bật test theo mặc định, nhưng không thay environment allowlist hoặc RBAC.
+**This sample code was not executed in STEP 4.** Running it requires a real test cluster, credentials, bucket/scope/collection, and compatible Java SDK and Spring Data versions. `@EnabledIfEnvironmentVariable` keeps the test off by default, but it does not replace environment allowlists or RBAC.
 
-### 29.2. Vì sao đọc raw qua SDK?
+### 29.2. Why Read Raw JSON via the SDK?
 
-Khi đi qua Spring Data, cả reading và writing converters có thể che một lỗi tương thích trong lưu trữ: Java object vẫn “trông đúng” sau một số fallback nhưng dữ liệu ngoài hệ thống lại thấy shape khác. Đọc raw JSON giúp assert chính xác rằng `unit_price` là **string** và `placed_at` là string UTC, đúng hợp đồng schema.
+Going solely through Spring Data can mask storage compatibility issues because the reading and writing converters can cancel out quirks—the Java object "looks right" after fallback logic while external consumers see an unexpected JSON shape. Reading raw JSON proves `unit_price` is stored as a **string** and `placed_at` as a UTC string, matching the schema contract.
 
-### 29.3. Thêm test legacy/corruption vào lab riêng
+### 29.3. Add Legacy/Corruption Tests in a Dedicated Lab
 
-Seed một document giả có `unit_price="USD|bad"`. Khi Repository đọc, hệ thống phải báo conversion error thay vì trả 0. Test cần cô lập data và cleanup dù mapper lỗi; không bơm dữ liệu hỏng vào production để chứng minh exception.
+Seed a synthetic document with `unit_price="USD|bad"`. When the Repository reads it, the system must throw a conversion error rather than returning 0. Isolate test data and clean up even when the mapper throws; never inject corrupt data into production just to verify an exception.
 
-### 29.4. Không đồng nhất HTTP/Jackson với Couchbase mapping
+### 29.4. Do Not Conflate HTTP/Jackson with Couchbase Mapping
 
-Một HTTP controller có thể trả `Money` dưới dạng `{"currency": "...", "amount": ...}` khi dùng Jackson, trong khi raw DB là `"USD|12.30"`. Đây là hai contracts khác nhau. Test `MockMvc`/HTTP có thể cần thêm để bảo đảm DTO ngoài mạng ổn định, nhưng không thay raw storage test.
+An HTTP controller might serialize `Money` as `{"currency": "...", "amount": ...}` via Jackson while the raw DB stores `"USD|12.30"`. These are two separate contracts. `MockMvc`/HTTP tests ensure network DTOs stay stable, but they cannot replace raw storage tests.
 
-## 30. CAS và concurrency test trên root aggregate
+## 30. CAS and Concurrency Testing on the Root Aggregate
 
-Hai writers cùng đọc một order version `V1`:
+Two writers both read order version `V1`:
 
 ~~~text
-A: đọc V1, đổi status thành CONFIRMED.
-B: đọc V1, đổi shipping_address.city thành Hanoi.
-A: save với CAS V1 -> thành công, root có CAS V2.
-B: save với CAS V1 -> phải bị từ chối, không ghi đè A.
+A: reads V1, sets status to CONFIRMED.
+B: reads V1, sets shipping_address.city to Hanoi.
+A: saves with CAS V1 -> succeeds, root now has CAS V2.
+B: saves with CAS V1 -> must be rejected, never overwriting A.
 ~~~
 
-Bài chọn root aggregate một document: CAS dùng ở cấp root, bất kể writer sửa nested property nào.
+This lesson models a single-document root aggregate: CAS applies at the root level regardless of which nested property a writer modifies.
 
-### 30.1. JUnit test optimistic locking
+### 30.1. JUnit Optimistic Locking Test
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.*;
 import org.springframework.dao.OptimisticLockingFailureException;
 
-// Giả sử repo và ID được tạo ở lab.
-// Chạy trong integration test có cleanup và data isolation.
+// Assumes repo and ID exist in the lab.
+// Run inside an isolated integration test with cleanup.
 PurchaseOrderDocument writerA =
     repository.findById(id).orElseThrow();
 PurchaseOrderDocument writerB =
@@ -2069,23 +2069,23 @@ assertThrows(OptimisticLockingFailureException.class, () ->
 );
 ~~~
 
-Tên exception cụ thể có thể được framework dịch/bọc tùy version; integration test phải xác nhận lỗi thực tế. Đừng bỏ CAS hoặc chuyển sang `upsert` để “làm test xanh”.
+Exact exception names may be translated/wrapped by the framework depending on version; integration tests must confirm the observed exception. Never remove CAS or switch to `upsert` just to "make the test pass."
 
-### 30.2. Chọn cách sửa khi conflict
+### 30.2. Resolving Conflicts
 
-- Đọc root document mới nhất.
-- So trạng thái và business invariants.
-- Quyết định có merge bản địa chỉ mới vào trạng thái đã `CONFIRMED` hay không.
-- Nếu hợp lệ, dùng CAS mới trong **một mutation mới**; không tự động cập nhật cả body stale.
-- Đặt retry budget và giới hạn concurrency với hot order.
+- Reload the latest root document.
+- Check current state and business invariants.
+- Decide whether the new address update is valid on an already `CONFIRMED` order.
+- If valid, apply the change with the fresh CAS in a **new mutation**; never blindly re-save the stale body.
+- Bound retry budgets and limit concurrency on hot orders.
 
-### 30.3. Sub-document operations không tự miễn CAS
+### 30.3. Sub-Document Operations Do Not Bypass CAS
 
-Couchbase hỗ trợ thay đổi một đường dẫn JSON bên trong document qua sub-document APIs. Chúng có thể giảm kích thước payload và cho phép một số update paths hiệu quả hơn, nhưng vẫn phải hiểu atomicity/last-writer/CAS và logic tiền. Không dùng sub-document tùy tiện để sửa `items[0].unit_price` mà quên cập nhật `total`.
+Couchbase supports modifying specific JSON paths inside a document via sub-document APIs. They can reduce payload size and optimize certain updates, yet you must still reason about atomicity, last-writer wins, CAS, and monetary invariants. Never use a sub-document mutation casually to edit `items[0].unit_price` while forgetting to update `total`.
 
-## 31. Reactive extension: cùng schema, khác execution model
+## 31. Reactive Extension: Same Schema, Different Execution Model
 
-Trong ứng dụng reactive, có thể dùng `ReactiveCouchbaseRepository` hoặc `ReactiveCouchbaseTemplate` nếu Spring Data version hỗ trợ. Những converters cần được áp vào **mapping layer** của pipeline tương ứng.
+In a reactive application, you can use `ReactiveCouchbaseRepository` or `ReactiveCouchbaseTemplate` if supported by your Spring Data version. Converters must be wired into the **mapping layer** of that reactive pipeline.
 
 ~~~java
 package com.example.po;
@@ -2098,45 +2098,45 @@ public interface ReactivePurchaseOrderRepository
 }
 ~~~
 
-Ví dụ readback reactive:
+Reactive readback example:
 
 ~~~java
 reactiveRepository.findById(id)
     .map(PurchaseOrderPresenter::from);
 ~~~
 
-### 31.1. Không gọi `block()` trên event loop
+### 31.1. Never Call `block()` on the Event Loop
 
-Nếu Controller dùng WebFlux và vẫn gọi `CouchbaseTemplate` blocking, có thể gây block event loop. Chọn stack đồng nhất hoặc tách scheduler/adapter cẩn thận; tốt hơn dùng API reactive từ đầu khi yêu cầu throughput/latency đòi hỏi.
+If a Controller uses WebFlux while calling blocking `CouchbaseTemplate`, it can block event-loop threads. Choose a consistent stack or isolate blocking schedulers carefully; better yet, use the reactive API end-to-end when throughput/latency demands it.
 
-### 31.2. Retry không làm dữ liệu tự hợp lệ
+### 31.2. Retries Do Not Automatically Keep Data Valid
 
-`Mono.retryWhen` có thể resubscribe và thực hiện mutation lại. Khi mutation bị timeout ambiguous, operation có thể đã commit dù response mất. Không tạo `orderNo`/document ID mới ở mỗi retry và không viết side effects trong callback có thể replay. Converter vẫn phải thuần, không call FX API hoặc tạo timestamp lúc đọc.
+`Mono.retryWhen` can resubscribe and re-execute a mutation. When a mutation hits an ambiguous timeout, the operation may already have committed even though the response was lost. Never mint a new `orderNo`/document ID per retry, and never place side effects inside callbacks that may replay. Converters must remain pure—no FX API calls or read-time timestamps.
 
-### 31.3. Reactive mapping cũng cần integration test
+### 31.3. Reactive Mapping Also Needs Integration Tests
 
-Một unit test `MoneyToStringConverter` không chứng minh reactive repository path sử dụng cùng custom conversions nếu dự án có nhiều `CouchbaseMappingContext`/converter beans tùy chỉnh. Test đường thật trên lab, kiểm tra raw JSON như synchronous path.
+A unit test of `MoneyToStringConverter` does not prove the reactive repository path uses the same custom conversions if a project configures multiple `CouchbaseMappingContext`/converter beans. Test the real reactive path on the lab and inspect raw JSON just as in the synchronous path.
 
-## 32. Observability, bảo mật và tác động vận hành
+## 32. Observability, Security, and Operational Impact
 
-### 32.1. Metrics đề xuất
+### 32.1. Recommended Metrics
 
-| Nhóm | Metric/quan sát | Câu hỏi |
+| Group | Metric / Observation | Question |
 |---|---|---|
-| Mapping | `po_mapping_error_total` | Dữ liệu nào đọc không được? |
-| Conversion | `po_money_parse_error_total` | Có malformed hoặc legacy money? |
-| Validation | `po_invalid_input_total` | SKU/quantity/address sai? |
-| CAS | `po_optimistic_conflict_total` | Root document có bị hot không? |
-| Latency | KV `insert/get/replace` p95/p99 | Data Service có chậm không? |
-| SQL++ | Query p95/p99 và index state | GSI/index plan có vấn đề không? |
-| Payload | Document bytes, item count | Aggregate có phình lớn không? |
-| Time | Epoch mismatch count | Có writer bỏ cập nhật derived field không? |
-| Business | Tổng tiền không bằng lines | Có path ghi bypass service không? |
-| Durability | Errors/ambiguous outcomes | Có vấn đề quorum/persistence không? |
+| Mapping | `po_mapping_error_total` | Which documents failed to deserialize? |
+| Conversion | `po_money_parse_error_total` | Are there malformed or legacy money values? |
+| Validation | `po_invalid_input_total` | Are SKU/quantity/address inputs invalid? |
+| CAS | `po_optimistic_conflict_total` | Is a root document becoming hot? |
+| Latency | KV `insert/get/replace` p95/p99 | Is the Data Service slow? |
+| SQL++ | Query p95/p99 and index state | Is there a GSI or query plan issue? |
+| Payload | Document bytes, item count | Is the aggregate bloating? |
+| Time | Epoch mismatch count | Did a writer skip updating the derived field? |
+| Business | Total differs from line sum | Did a write path bypass the service? |
+| Durability | Errors/ambiguous outcomes | Are there quorum/persistence issues? |
 
-Đây là **tên metric do ứng dụng có thể đặt**, không khẳng định Couchbase Server tự phát những tên trên.
+These are **application-defined metric names**, not built-in metrics emitted automatically by Couchbase Server.
 
-### 32.2. Log thông tin đủ chẩn đoán nhưng không lộ PII
+### 32.2. Logging Diagnostic Info Without Leaking PII
 
 ~~~text
 event=PURCHASE_ORDER_READ_FAILED
@@ -2150,230 +2150,224 @@ sdkVersion=observed
 action=REQUIRES_DATA_REPAIR
 ~~~
 
-Không log customer display name, địa chỉ, raw document body hoặc credentials. Phần field path/error category đủ cho SRE biết lỗi conversion nằm ở giá tiền, không nhầm với thiếu Index Service.
+Never log customer display names, street addresses, raw document bodies, or credentials. `fieldPath` and `errorCategory` give SREs enough context to pinpoint a money-conversion error without mistaking it for an Index Service outage.
 
 ### 32.3. Security
 
-- Runtime account RBAC giới hạn bucket/scope/collection.
-- TLS và secret manager, không đưa credential vào source.
-- Tenant authorization bắt buộc trên cả KV và SQL++ paths.
-- API response dùng DTO hạn chế thông tin khách hàng/địa chỉ theo role.
-- Converter đọc string có kiểm tra độ dài/format, tránh parse input vô hạn.
-- Không expose lỗi parser raw cho caller như một JSON data leak.
-- Dữ liệu snapshot có thể nằm trong nhiều orders, cần retention/masking/erasure policy phù hợp.
+- Restrict runtime account RBAC to the required bucket/scope/collection.
+- Use TLS and a secret manager; never store credentials in source control.
+- Enforce tenant authorization across both KV and SQL++ paths.
+- Use response DTOs to filter customer/address fields by role.
+- Enforce length/format checks in string-reading converters to avoid unbounded parsing.
+- Never expose raw parser errors to callers as a JSON data leak.
+- Snapshot data may live across many orders, requiring appropriate retention, masking, and erasure policies.
 
-### 32.4. Quản lý thời gian và business clock
+### 32.4. Time Management and Business Clocks
 
-- Khi cần deterministic test, inject `Clock` thay cho gọi `now()` trực tiếp.
-- Nên lưu UTC instant cho sự kiện đã xảy ra.
-- Nếu muốn lên lịch cho 09:00 ở timezone người dùng, cần giữ `ZoneId` và xử lý DST.
-- Một bảng lưu `placedAtEpochMs` dư phải được kiểm chứng khớp `placedAt`.
-- Không đồng nhất server time và business source-of-truth time trong hệ thống có clocks lệch lớn.
+- For deterministic tests, inject `Clock` instead of calling `now()` directly.
+- Store UTC instants for events that have already occurred.
+- When scheduling for 09:00 in a user's time zone, retain `ZoneId` and handle DST properly.
+- Any redundant `placedAtEpochMs` field must be verified to match `placedAt`.
+- Do not conflate server wall-clock time with business source-of-truth timestamps in systems with clock skew.
 
-## 33. Chẩn đoán các lỗi thường gặp
+## 33. Troubleshooting Common Errors
 
-| Triệu chứng | Nguyên nhân khả dĩ | Cách kiểm tra |
+| Symptom | Likely Cause | How to Check |
 |---|---|---|
-| `unit_price` thành object thay vì string | Converter chưa được register/chọn | Read raw JSON; bean `CouchbaseCustomConversions` |
-| Ghi thành công nhưng đọc lỗi | Thiếu ReadingConverter hoặc legacy format | Unit + integration round-trip |
-| Tiền bị `12.299999...` | Dùng double trước BigDecimal | Kiểm tra đầu vào và phép tính |
-| Giá 12.345 bị reject | Scale vượt USD policy | Xác minh rounding rule thay vì bỏ validation |
-| Tổng 25.99 thay vì 26.00 | Tính floating point hoặc thiếu một line | Dùng Money.multiply/add và assert |
-| VND bị ghi `150000.00` | Scale policy không theo currency | Kiểm tra normalized Money |
-| `placed_at` sai giờ 7 tiếng | Parse/format không thống nhất timezone | So `toInstant()` và UTC |
-| Dữ liệu gốc offset +07:00 nhưng đọc ra Z | Canonical UTC cố ý | Nếu cần offset gốc, lưu riêng |
-| SQL++ tìm SKU không thấy | Index lag, sai ARRAY index, sai field alias | Raw KV, `EXPLAIN`, index state |
-| `findById` không tìm thấy | Sai bucket/scope/collection/key | So `@Scope`/`@Collection` và key |
-| CAS mismatch khi confirm | Writer khác đã thay root | Reload/re-evaluate state machine |
-| Spring đọc legacy object thành lỗi Money | Converter chỉ nhận string | Backfill hoặc reader tương thích |
-| Index scan consistency timeout | GSI đang chậm/catch-up | Query metrics, không tăng KV durability mù |
-| UI thấy sai decimal formatting | HTTP formatter/locale | Không sửa wire/storage format vì UI |
-| Report giá không SUM được | `total` lưu String | Thiết kế numeric minor-units field |
-| App chạy nhưng không dùng converter | Đăng ký sai config/multiple contexts | Raw JSON IT và bean inspection |
+| `unit_price` written as object instead of string | Converter not registered/picked up | Read raw JSON; inspect `CouchbaseCustomConversions` bean |
+| Write succeeds but read fails | Missing `ReadingConverter` or legacy format | Unit + integration round-trip tests |
+| Price becomes `12.299999...` | Used `double` before `BigDecimal` | Inspect input parsing and arithmetic |
+| Price `12.345` rejected | Exceeds USD scale policy | Verify rounding policy rather than dropping validation |
+| Total is `25.99` instead of `26.00` | Floating-point math or missing line | Use `Money.multiply`/`add` and assert |
+| VND saved as `150000.00` | Scale policy ignores currency | Check `Money` normalization |
+| `placed_at` off by 7 hours | Inconsistent time-zone parsing/formatting | Compare `toInstant()` and UTC |
+| Original `+07:00` reads back as `Z` | Intentional UTC canonicalization | Store original offset separately if required |
+| SQL++ SKU query finds nothing | Index lag, wrong `ARRAY` index, wrong `@Field` alias | Raw KV, `EXPLAIN`, index state |
+| `findById` returns not found | Wrong bucket/scope/collection/key | Check `@Scope`/`@Collection` and key |
+| CAS mismatch on confirm | Another writer updated the root | Reload/re-evaluate state machine |
+| Reading legacy object throws Money error | Converter expects string | Backfill or legacy-compatible reader |
+| Index scan consistency times out | GSI lagging/catching up | Check query metrics; do not blindly raise KV durability |
+| UI shows wrong decimal formatting | HTTP formatter/locale | Do not alter wire/storage format for UI |
+| Price reports cannot `SUM` | `total` stored as String | Design a numeric `minor_units` field |
+| App starts without using converters | Wrong config/multiple contexts | Raw JSON IT and bean inspection |
 
-### 33.1. Phân loại lỗi mapping với lỗi hạ tầng
+### 33.1. Separating Mapping Errors from Infrastructure Errors
 
-Một `DataAccessException` bọc conversion error không có nghĩa Data node down. Một 404 theo KV ID không đồng nghĩa Index Service lag. Phân tách errors theo path: validation, conversion, KV, query/index, CAS và durability.
+A `DataAccessException` wrapping a conversion error does not mean a Data node is down. A 404 on KV ID does not mean the Index Service is lagging. Categorize errors by layer: validation, conversion, KV, query/index, CAS, and durability.
 
-## 34. Năm case studies
+## 34. Five Case Studies
 
-### 34.1. Case A — Giá bị sai do dùng double
+### 34.1. Case A — Wrong Totals Caused by `double`
 
-**Bối cảnh:** code tính tổng bằng `double` rồi tạo `new BigDecimal(doubleValue)`, báo cáo xuất số thập phân dài.
+**Context:** Code summed totals using `double` and passed `new BigDecimal(doubleValue)`, producing long decimal artifacts in reports.
 
-**Lỗi:** nhầm floating point nhị phân với decimal chính xác.
+**Bug:** Confusing binary floating point with exact decimal arithmetic.
 
-**Sửa:** nguồn giá là chuỗi decimal hoặc minor units; `Money.of("USD", "12.30")` và phép cộng `BigDecimal`. Chỉ round khi business đã có policy.
+**Fix:** Source prices from decimal strings or minor units; use `Money.of("USD", "12.30")` and `BigDecimal` addition. Apply rounding only per explicit business policy.
 
-**Test:** tổng hai BOOK001 và một PEN001 phải chính xác `USD|26.00`.
+**Test:** Two BOOK001 plus one PEN001 must total exactly `USD|26.00`.
 
-### 34.2. Case B — Converter ghi được nhưng không đọc được
+### 34.2. Case B — Converter Writes Successfully but Fails to Read
 
-**Bối cảnh:** team đăng ký `MoneyToStringConverter` nhưng quên `StringToMoneyConverter` hoặc bean không được mapper dùng.
+**Context:** The team registered `MoneyToStringConverter` but forgot `StringToMoneyConverter`, or the mapper did not pick up the bean.
 
-**Lỗi:** có code write, không có đường read/round-trip tương thích.
+**Bug:** Write path works, but compatible read/round-trip path is missing.
 
-**Sửa:** đăng ký cả hai converters, unit test mỗi chiều và raw JSON integration test, bao gồm nested `items[0].unit_price`.
+**Fix:** Register both converters, unit-test each direction, and run raw JSON integration tests including nested `items[0].unit_price`.
 
-**Test:** Repository `findById` trả `Money.of("USD","12.30")`, raw SDK thấy `"USD|12.30"`.
+**Test:** Repository `findById` returns `Money.of("USD","12.30")`, and raw SDK sees `"USD|12.30"`.
 
-### 34.3. Case C — Sai giờ khi chuyển giữa UTC và local
+### 34.3. Case C — Seven-Hour Offset Error Between UTC and Local Time
 
-**Bối cảnh:** yêu cầu tạo lúc 10:00 +07 nhưng lưu/đọc lại như 10:00Z, lệch bảy tiếng.
+**Context:** A request created at 10:00 +07 was saved/read back as 10:00Z—off by seven hours.
 
-**Lỗi:** xử lý `LocalDateTime` không kèm zone như thể là instant.
+**Bug:** Treating a zone-less `LocalDateTime` as an instant.
 
-**Sửa:** dùng `OffsetDateTime.toInstant()` rồi ISO UTC khi lưu; lúc hiển thị theo timezone người dùng mới convert.
+**Fix:** Convert `OffsetDateTime.toInstant()` to ISO UTC when saving; convert to the user's time zone only for display.
 
-**Test:** `2026-11-25T10:00:00+07:00` và `2026-11-25T03:00:00Z` phải có cùng instant.
+**Test:** `2026-11-25T10:00:00+07:00` and `2026-11-25T03:00:00Z` must produce the exact same instant.
 
-### 34.4. Case D — Đổi alias làm dữ liệu “biến mất”
+### 34.4. Case D — Renaming an Alias Makes Data "Disappear"
 
-**Bối cảnh:** deploy mới đổi `@Field("shipping_address")` thành `@Field("shippingAddress")` nhưng không migrate documents cũ.
+**Context:** A new release changed `@Field("shipping_address")` to `@Field("shippingAddress")` without migrating older documents.
 
-**Lỗi:** framework đọc từ key JSON mới, trong khi dữ liệu lịch sử nằm ở key cũ.
+**Bug:** The framework reads from the new JSON key while historical documents use the old key.
 
-**Sửa:** giữ alias, hoặc triển khai version-aware reader/backfill có test. Không kết luận document mất khi KV ID vẫn tồn tại.
+**Fix:** Preserve aliases, or deploy a version-aware reader/backfill with tests. Never assume a document is lost when its KV ID still exists.
 
-**Test:** đọc được cả record cũ và mới trong giai đoạn rollout được phê duyệt.
+**Test:** Both old and new records read properly during the approved rollout window.
 
-### 34.5. Case E — Hai writers làm mất thay đổi nested
+### 34.5. Case E — Two Writers Lose Nested Updates
 
-**Bối cảnh:** A sửa địa chỉ, B sửa items dựa trên cùng snapshot; B save root stale, ghi đè thay đổi A.
+**Context:** Writer A edits the address while writer B edits items from the same snapshot; B saves the stale root and overwrites A's change.
 
-**Lỗi:** bỏ `@Version` hoặc dùng `upsert` không điều kiện.
+**Bug:** Omitting `@Version` or using unconditional `upsert`.
 
-**Sửa:** CAS/optimistic locking, reload/merge theo state machine, kiểm tra invariants khi sửa line và total.
+**Fix:** Use CAS/optimistic locking, reload/merge per the state machine, and revalidate invariants when updating lines and totals.
 
-**Test:** hai writers cùng CAS cũ không thể cùng âm thầm thành công và làm mất cập nhật đã commit.
+**Test:** Two writers sharing an old CAS cannot both silently succeed and drop committed updates.
 
-## 35. Bài tập nâng cao
+## 35. Advanced Exercises
 
-### Bài A — Vẽ object graph
+### Exercise A — Diagramming the Object Graph
 
-Vẽ PurchaseOrderDocument và ba embedded classes. Annotation nào đặt ở root, annotation nào đặt trên field nested? `@Id` của line có ý nghĩa gì?
+Diagram `PurchaseOrderDocument` and its three embedded classes. Which annotations go on the root, and which go on nested fields? What would `@Id` on a line item mean?
 
-### Bài B — Nested mapping
+### Exercise B — Nested Mapping
 
-Từ POJO `shippingAddress.city`, xác định JSON path và SQL++ expression cần dùng để query. Vì sao phải tôn trọng `@Field` alias?
+From POJO path `shippingAddress.city`, determine the JSON path and SQL++ expression needed for queries. Why must `@Field` aliases be respected?
 
-### Bài C — Tiền chính xác
+### Exercise C — Exact Money
 
-Vì sao `new BigDecimal(0.1)` không phù hợp? Viết test `2 × 12.30 + 1 × 1.40 = 26.00 USD`.
+Why is `new BigDecimal(0.1)` unsuitable? Write a test verifying `2 × 12.30 + 1 × 1.40 = 26.00 USD`.
 
-### Bài D — Currency conflict
+### Exercise D — Currency Conflict
 
-Cho `Money(USD,12.30)` và `Money(VND,150000)`. Có được cộng trực tiếp không? Nếu cần FX conversion, cần những thông tin audit nào?
+Given `Money(USD,12.30)` and `Money(VND,150000)`, can they be added directly? If FX conversion is required, what audit metadata must be recorded?
 
-### Bài E — Converter hai chiều
+### Exercise E — Bidirectional Converter
 
-Viết `MoneyToStringConverter` và `StringToMoneyConverter`, test malformed `USD|abc` và `USD|12.345`. Tại sao không default thành zero?
+Write `MoneyToStringConverter` and `StringToMoneyConverter`, testing malformed inputs `USD|abc` and `USD|12.345`. Why never default to zero?
 
-### Bài F — Thời điểm và offset
+### Exercise F — Instants and Offsets
 
-Viết hai timestamp cùng instant với offset khác nhau. Giải thích vì sao canonical UTC không giữ offset gốc và cách lưu `ZoneId` nếu cần.
+Write two timestamps with different offsets representing the same instant. Explain why canonical UTC drops the original offset and how to store `ZoneId` if needed.
 
-### Bài G — Bean wiring
+### Exercise G — Bean Wiring
 
-Custom converter unit test pass nhưng raw JSON vẫn là object; bạn cần kiểm tra những bean/configuration và đường write nào?
+Converter unit tests pass, yet raw JSON still contains an object; which beans/configurations and write paths should you inspect?
 
-### Bài H — Legacy schema
+### Exercise H — Legacy Schema
 
-Dữ liệu cũ có `unit_price={"currency":"USD","amount":12.3}`; bản mới mong đợi `"USD|12.30"`. Hãy thiết kế migration có fallback/rollback.
+Old documents have `unit_price={"currency":"USD","amount":12.3}`; the new release expects `"USD|12.30"`. Design a migration with fallback and rollback.
 
-### Bài I — Array SQL++
+### Exercise I — Array SQL++
 
-Viết query tìm order chứa SKU BOOK001 dùng `ANY ... SATISFIES`; đề xuất index phù hợp và kiểm tra `EXPLAIN`.
+Write a query finding orders containing SKU `BOOK001` using `ANY ... SATISFIES`; propose an appropriate index and inspect `EXPLAIN`.
 
-### Bài J — Time range
+### Exercise J — Time Ranges
 
-Nếu UI chọn một ngày theo `Asia/Ho_Chi_Minh`, hãy dùng `ZoneId` tạo start/end instants rồi query `placed_at_epoch_ms`. Vì sao không hardcode +07 trong logic dùng cho mọi vùng?
+If the UI selects a calendar day in `Asia/Ho_Chi_Minh`, use `ZoneId` to compute start/end instants and query `placed_at_epoch_ms`. Why never hardcode `+07` across regions?
 
-### Bài K — CAS
+### Exercise K — CAS
 
-Hai writers sửa các fields nested khác nhau nhưng dùng cùng CAS. Vì sao vẫn conflict? Chọn retry/merge strategy phù hợp.
+Two writers edit different nested fields using the same CAS. Why does it still conflict? Choose an appropriate retry/merge strategy.
 
-### Bài L — Tiền trong analytics
+### Exercise L — Money in Analytics
 
-Thiết kế JSON object có `currency` và `minor_units` để SQL++ sum/filter. Kiểm tra cách biểu diễn VND, USD và overflow.
+Design a JSON object with `currency` and `minor_units` for SQL++ `SUM`/filtering. Check how VND, USD, and overflow are handled.
 
-### Bài M — Query freshness
+### Exercise M — Query Freshness
 
-Một KV `get` thấy order mới nhưng SQL++ `NOT_BOUNDED` chưa thấy. Đây có phải durability failure? Khi nào dùng `REQUEST_PLUS`?
+A KV `get` sees the new order while `NOT_BOUNDED` SQL++ does not. Is this a durability failure? When should you use `REQUEST_PLUS`?
 
-### Bài N — Test fixture
+### Exercise N — Test Fixtures
 
-Viết `@SpringBootTest` có cờ `RUN_CB_IT`, tạo nested order, đọc qua repository và SDK raw JSON, cleanup theo ID. Vì sao chỉ unit test converters chưa đủ?
+Write a `@SpringBootTest` gated by `RUN_CB_IT` that creates a nested order, reads it via repository and raw SDK JSON, and cleans up by ID. Why are converter unit tests alone insufficient?
 
-### Bài O — Domain validation
+### Exercise O — Domain Validation
 
-Thêm luật không cho duplicate SKU trong một order và giới hạn tổng tiền. Phải đặt ở converter hay service? Vì sao?
+Add rules forbidding duplicate SKUs within an order and capping the order total. Should they live in converters or the service? Why?
 
-### Bài P — Security
+### Exercise P — Security
 
-Thiết kế tenant isolation cho cả KV ID, SQL++ query và HTTP authorization; tại sao prefix ID không thay security policy?
+Design tenant isolation across KV IDs, SQL++ queries, and HTTP authorization; why is an ID prefix not a security policy?
 
-## 36. Checklist nghiệm thu
+## 36. Acceptance Checklist
 
-- [ ] Lab Couchbase riêng, bucket/scope/collection được cấp đúng quyền.
-- [ ] Spring Boot BOM/SDK/Spring Data version tương thích.
-- [ ] Không có credential hoặc PII thật trong source/test data.
-- [ ] Root `PurchaseOrderDocument` có `@Document`, `@Id`, `@Version`, `@Scope`, `@Collection`.
-- [ ] Embedded POJOs không bị nhầm là documents độc lập.
-- [ ] `@Field` aliases đúng với JSON contract và SQL++ paths.
-- [ ] `items` là JSON array, `shipping_address` là JSON object.
-- [ ] `Money` dùng `BigDecimal` và `Currency`, không dùng double.
-- [ ] Scale và rounding policy rõ, không làm tròn ngầm.
-- [ ] Không cộng các đơn vị tiền tệ khác nhau khi chưa có FX policy.
-- [ ] `@WritingConverter` Money → String được register.
-- [ ] `@ReadingConverter` String → Money được register.
-- [ ] `OffsetDateTime` lưu UTC có parser/writer nhất quán.
-- [ ] Kiểm tra việc canonical UTC không giữ original offset.
-- [ ] `placed_at_epoch_ms` được sinh từ cùng instant với `placed_at`.
-- [ ] Bean `CouchbaseCustomConversions` thực sự được mapping layer dùng.
-- [ ] Unit test round-trip, malformed value, scale và currency mismatch pass khi chạy.
-- [ ] Integration test đọc lại qua Repository/Template và raw SDK JSON pass khi chạy.
-- [ ] Giá unitPrice trong nested array lưu đúng `USD|...`.
-- [ ] Tổng tiền bằng phép cộng từng dòng cùng currency.
-- [ ] Create-only không bị upsert overwrite đơn cùng ID.
-- [ ] Update/confirm sử dụng CAS, không bỏ kiểm tra version.
-- [ ] SQL++ nested path và ARRAY index được kiểm tra `EXPLAIN` trên lab.
-- [ ] Không dùng SQL++ `NOT_BOUNDED` để kết luận KV insert chưa tồn tại.
-- [ ] Không cố `SUM` trực tiếp trên field Money string.
-- [ ] Có kế hoạch schema migration cho legacy nested formats.
-- [ ] Lỗi converter không bị biến thành zero hoặc che bằng catch-all.
-- [ ] DTO/Controller không lộ raw entity, CAS dưới dạng JSON number hoặc PII tùy ý.
-- [ ] Tenant authorization áp dụng trên cả read/write/query.
-- [ ] Metrics nhận diện conversion, CAS, KV và Query errors riêng.
-- [ ] Không tự thao tác production để chạy thí nghiệm, build/test thuộc bước thực thi sau.
+- [ ] Dedicated Couchbase lab exists with properly scoped bucket/scope/collection permissions.
+- [ ] Spring Boot BOM, SDK, and Spring Data versions are compatible.
+- [ ] No real credentials or PII exist in source code or test data.
+- [ ] Root `PurchaseOrderDocument` has `@Document`, `@Id`, `@Version`, `@Scope`, and `@Collection`.
+- [ ] Embedded POJOs are not mistaken for independent documents.
+- [ ] `@Field` aliases match the JSON contract and SQL++ paths.
+- [ ] `items` is a JSON array and `shipping_address` is a JSON object.
+- [ ] `Money` uses `BigDecimal` and `Currency`, never `double`.
+- [ ] Scale and rounding policies are explicit with no silent rounding.
+- [ ] Different currencies are never summed without an explicit FX policy.
+- [ ] `@WritingConverter` `Money → String` is registered.
+- [ ] `@ReadingConverter` `String → Money` is registered.
+- [ ] `OffsetDateTime` persists in UTC with consistent writer/reader converters.
+- [ ] Verified that canonical UTC intentionally drops the original offset.
+- [ ] `placed_at_epoch_ms` is generated from the exact same instant as `placed_at`.
+- [ ] The `CouchbaseCustomConversions` bean is actually used by the mapping layer.
+- [ ] Unit tests for round-trips, malformed values, scale, and currency mismatch pass when run.
+- [ ] Integration tests reading back via Repository/Template and raw SDK JSON pass when run.
+- [ ] `unitPrice` values inside the nested array are stored as `USD|...`.
+- [ ] Total equals the sum of same-currency line items.
+- [ ] Create-only prevents `upsert` from overwriting orders with the same ID.
+- [ ] Updates/confirmations use CAS without skipping version checks.
+- [ ] SQL++ nested paths and `ARRAY` indexes are checked with `EXPLAIN` in the lab.
+- [ ] `NOT_BOUNDED` SQL++ is never used to conclude a KV insert does not exist.
+- [ ] No attempts are made to run `SUM` directly on Money string fields.
+- [ ] A schema migration plan exists for legacy nested formats.
+- [ ] Converter errors are never turned into zero or hidden behind catch-alls.
+- [ ] DTOs/Controllers do not expose raw entities, CAS as JSON numbers, or arbitrary PII.
+- [ ] Tenant authorization applies across reads, writes, and queries.
+- [ ] Metrics distinguish conversion, CAS, KV, and Query errors separately.
+- [ ] Production is never touched for experiments; builds/tests belong to a subsequent execution step.
 
-## 37. Tổng kết
+## 37. Summary
 
-**Spring Data Couchbase ánh xạ một document JSON lồng nhau thành một object graph Java**, với `@Document`/`@Id`/`@Version` ở root và các POJO embedded nằm trong cùng aggregate. `@Field` giúp đổi tên JSON keys, còn `@Scope`/`@Collection` chọn đúng keyspace. Một KV insert/replace của root áp dụng cho cả nested object/array, trong khi CAS giúp phát hiện ghi đè cạnh tranh.
+**Spring Data Couchbase maps a nested JSON document to a Java object graph**, with `@Document`/`@Id`/`@Version` at the root and embedded POJOs sharing the same aggregate. `@Field` customizes JSON key names, while `@Scope`/`@Collection` select the keyspace. A root KV insert/replace applies atomically to all nested objects/arrays, while CAS detects concurrent overwrites.
 
-Custom converters là cầu nối khi domain type không phù hợp trực tiếp với JSON storage schema. Bài dùng `Money(BigDecimal, Currency)` lưu thành string canonical `"USD|12.30"`, và `OffsetDateTime` lưu theo UTC ISO-8601. Để đúng, phải có **cả writing và reading converters**, đăng ký ở `CouchbaseCustomConversions`, giữ format deterministic và **kiểm thử raw JSON lẫn round-trip entity**. Không dùng double hoặc default giá lỗi thành zero.
+Custom converters bridge the gap when domain types do not map directly to the JSON storage schema. This exercise stores `Money(BigDecimal, Currency)` as canonical strings `"USD|12.30"` and `OffsetDateTime` as UTC ISO-8601 strings. To get this right, you need **both writing and reading converters**, registered in `CouchbaseCustomConversions`, deterministic formatting, and **tests verifying both raw JSON and entity round-trips**. Never use `double` or default invalid prices to zero.
 
-Một schema dùng chuỗi Money dễ bảo toàn decimal nhưng không thích hợp cho numeric SQL++ aggregation; thời gian UTC string bảo vệ instant nhưng không giữ offset người dùng và có thể cần epoch field để query range. Việc chọn định dạng phải dựa vào **nghiệp vụ, truy vấn, precision, migration và vận hành**, không chỉ vào khả năng serialize.
+A Money-string schema preserves decimals cleanly but is unsuitable for numeric SQL++ aggregation; UTC timestamp strings protect instants but drop user offsets and may require an epoch field for range queries. Choose formats based on **business rules, query patterns, precision, migration, and operations**—not merely serialization convenience.
 
-## Tài liệu tham khảo chính thức
+## Official References
 
-1. [Spring Data Couchbase — Entity Mapping](https://docs.spring.io/spring-data/couchbase/reference/couchbase/entity.html): `@Document`, `@Id`, `@Field`, `@Version` và mapping rules.
-2. [Spring Data Couchbase — Collection Support](https://docs.spring.io/spring-data/couchbase/reference/couchbase/collections.html): `@Scope`, `@Collection` và keyspace selection.
-3. [Spring Data Couchbase — Template and Direct Operations](https://docs.spring.io/spring-data/couchbase/reference/couchbase/template.html): KV insert/find/replace, operation overrides.
-4. [Spring Data Couchbase — CouchbaseCustomConversions API](https://docs.spring.io/spring-data/couchbase/docs/current/api/org/springframework/data/couchbase/core/convert/CouchbaseCustomConversions.html): cấu hình converters.
-5. [Spring Data Commons — ReadingConverter](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/convert/ReadingConverter.html): hướng đọc từ store.
-6. [Spring Data Commons — WritingConverter](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/convert/WritingConverter.html): hướng ghi ra store.
-7. [Couchbase Java SDK — KV Operations](https://docs.couchbase.com/java-sdk/current/howtos/kv-operations.html): document ID, CAS, mutation options và raw JsonObject.
-8. [Couchbase Java SDK — SQL++ Queries](https://docs.couchbase.com/java-sdk/current/howtos/sqlpp-queries-with-sdk.html): Index Service/Query Service và consistency.
-9. [Couchbase Server — SQL++ Array Indexing](https://docs.couchbase.com/server/current/n1ql/n1ql-language-reference/indexing-arrays.html): `ANY`, `UNNEST` và array indexes.
-10. [Spring Boot — Couchbase Configuration](https://docs.spring.io/spring-boot/reference/data/nosql.html): application properties và auto-configuration.
+1. [Spring Data Couchbase — Entity Mapping](https://docs.spring.io/spring-data/couchbase/reference/couchbase/entity.html): `@Document`, `@Id`, `@Field`, `@Version`, and mapping rules.
+2. [Spring Data Couchbase — Collection Support](https://docs.spring.io/spring-data/couchbase/reference/couchbase/collections.html): `@Scope`, `@Collection`, and keyspace selection.
+3. [Spring Data Couchbase — Template and Direct Operations](https://docs.spring.io/spring-data/couchbase/reference/couchbase/template.html): KV insert/find/replace and operation overrides.
+4. [Spring Data Couchbase — CouchbaseCustomConversions API](https://docs.spring.io/spring-data/couchbase/docs/current/api/org/springframework/data/couchbase/core/convert/CouchbaseCustomConversions.html): configuring converters.
+5. [Spring Data Commons — ReadingConverter](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/convert/ReadingConverter.html): store-to-domain reading direction.
+6. [Spring Data Commons — WritingConverter](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/convert/WritingConverter.html): domain-to-store writing direction.
+7. [Couchbase Java SDK — KV Operations](https://docs.couchbase.com/java-sdk/current/howtos/kv-operations.html): document IDs, CAS, mutation options, and raw `JsonObject`.
+8. [Couchbase Java SDK — SQL++ Queries](https://docs.couchbase.com/java-sdk/current/howtos/sqlpp-queries-with-sdk.html): Index Service/Query Service and consistency.
+9. [Couchbase Server — SQL++ Array Indexing](https://docs.couchbase.com/server/current/n1ql/n1ql-language-reference/indexing-arrays.html): `ANY`, `UNNEST`, and array indexes.
+10. [Spring Boot — Couchbase Configuration](https://docs.spring.io/spring-boot/reference/data/nosql.html): application properties and auto-configuration.
 11. [Java SE — BigDecimal](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/math/BigDecimal.html): precision, scale, rounding.
-12. [Java SE — OffsetDateTime](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/time/OffsetDateTime.html): UTC offset và absolute instant.
+12. [Java SE — OffsetDateTime](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/time/OffsetDateTime.html): UTC offset and absolute instant.
 
-**Phạm vi:** STEP 4 là viết Markdown và kiểm tra ghi/đọc kỹ thuật. Snippets Java/JUnit/SQL++ chưa được build hoặc chạy trên cluster thật. Cần kiểm chứng đúng SDK/Spring Data/Server versions, converter bean wiring, legacy compatibility và security trước khi áp dụng; vòng Content QA/refactor chuyên môn thuộc STEP 6 riêng.
-
-
-
-
-
-
+**Scope:** STEP 4 covers authoring Markdown and technical review of reading/writing logic. Java/JUnit/SQL++ snippets have not been built or run on a real cluster. Verify exact SDK/Spring Data/Server versions, converter bean wiring, legacy compatibility, and security before applying them; specialized Content QA/refactoring belongs to a separate STEP 6 phase.

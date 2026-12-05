@@ -1,34 +1,34 @@
-# Tránh instrumentation trùng khi kết hợp thư viện và Java agent
+# Avoiding Duplicate Instrumentation When Combining Libraries and a Java Agent
 
-Một ứng dụng Spring AI có thể đồng thời dùng Spring Boot Actuator/Micrometer, Micrometer Tracing, OpenTelemetry SDK, OpenTelemetry Java Agent, instrumentation của HTTP client/JDBC và các observations do Spring AI phát ra. Mỗi thành phần đều có thể tạo spans, metrics hoặc propagate trace context. Nếu không xác định ranh giới sở hữu, một HTTP request có thể xuất hiện thành hai hoặc ba spans gần như giống nhau, một SQL query bị ghi nhiều lần, metrics bị đếm đôi và trace tree trở nên khó đọc.
+A Spring AI application can simultaneously use Spring Boot Actuator/Micrometer, Micrometer Tracing, the OpenTelemetry SDK, the OpenTelemetry Java Agent, HTTP client/JDBC instrumentations, and observations emitted by Spring AI. Every layer can create spans, emit metrics, or propagate trace context. Without clear ownership boundaries, a single HTTP request can show up as two or three near-identical spans, a single SQL query gets recorded multiple times, metrics are double-counted, and trace trees become unreadable.
 
-Bài học thuộc chương **Thiết kế trace** của module `SPRING_AI_EVALUATION_OBSERVABILITY`. Module này đánh giá chất lượng ứng dụng Spring AI bằng dataset, relevance, fact checking và kiểm thử RAG/tool calling; đồng thời đo metrics, traces, chi phí và độ trễ để phát hiện suy giảm qua các phiên bản prompt, model và pipeline. Do đó, instrumentation phải phản ánh đúng số operation thực tế, cho thấy quan hệ parent-child rõ ràng và giữ được provenance cần thiết cho evaluation.
+This lesson belongs to the **Trace Design** chapter of the `SPRING_AI_EVALUATION_OBSERVABILITY` module. This module evaluates Spring AI application quality with datasets, relevance, fact checking, and RAG/tool-calling tests, while measuring metrics, traces, cost, and latency to detect regressions across prompt, model, and pipeline versions. Therefore, instrumentation must reflect exact real operation counts, show clean parent-child relationships, and preserve provenance needed for evaluation.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt Micrometer Observation, Micrometer Tracing, OpenTelemetry SDK, Java agent và library instrumentation.
-- Nhận diện duplicate spans, duplicate metrics, context propagation conflict và exporter trùng.
-- Chọn một instrumentation owner cho từng ranh giới operation.
-- Kết hợp Spring Boot/Spring AI với Java agent mà không instrument cùng HTTP/JDBC/model call hai lần.
-- Bổ sung custom spans ở business boundaries còn thiếu.
-- Tắt hoặc giới hạn một instrumentation cụ thể theo package/library khi cần.
-- Kiểm thử trace tree, span count, parent IDs, metric counts và propagation sau thay đổi.
+- Distinguish Micrometer Observation, Micrometer Tracing, OpenTelemetry SDK, Java agents, and library instrumentation.
+- Spot duplicate spans, duplicate metrics, context propagation conflicts, and duplicate exporters.
+- Assign a single instrumentation owner for each operation boundary.
+- Combine Spring Boot/Spring AI with a Java agent without instrumenting the same HTTP/JDBC/model call twice.
+- Add custom spans only at missing business boundaries.
+- Disable or scope down specific instrumentation by package/library when needed.
+- Verify trace trees, span counts, parent IDs, metric counts, and propagation after changes.
 
-## 1. Vì sao instrumentation trùng xảy ra?
+## 1. Why does duplicate instrumentation happen?
 
-Instrumentation là cơ chế quan sát một operation và phát telemetry. Có thể được thêm từ nhiều nơi:
+Instrumentation is the mechanism that observes an operation and emits telemetry. It can be introduced from several places:
 
-1. **Framework instrumentation:** Spring MVC/WebFlux, Spring Data, Spring AI hoặc Micrometer Observation tạo observations cho các operation framework quản lý.
-2. **Tracing bridge:** Micrometer Tracing kết nối Observation với tracing implementation như Brave hoặc OpenTelemetry.
-3. **OpenTelemetry SDK instrumentation:** code hoặc thư viện dùng OpenTelemetry API/SDK trực tiếp để tạo spans và export.
-4. **Java agent instrumentation:** agent dùng bytecode instrumentation để tự động quan sát HTTP clients, JDBC, messaging, executors và nhiều thư viện khác.
-5. **Manual instrumentation:** nhóm phát triển tự tạo spans quanh business operations, retry loops, RAG stages hoặc tool execution.
+1. **Framework instrumentation:** Spring MVC/WebFlux, Spring Data, Spring AI, or Micrometer Observation emits observations for framework-managed operations.
+2. **Tracing bridge:** Micrometer Tracing connects Observation to a tracing implementation such as Brave or OpenTelemetry.
+3. **OpenTelemetry SDK instrumentation:** code or libraries use the OpenTelemetry API/SDK directly to create and export spans.
+4. **Java agent instrumentation:** the agent uses bytecode instrumentation to automatically observe HTTP clients, JDBC, messaging, executors, and many other libraries.
+5. **Manual instrumentation:** the engineering team creates explicit spans around business operations, retry loops, RAG stages, or tool execution.
 
-Mỗi lớp có mục đích hợp lệ. Vấn đề xuất hiện khi hai lớp cùng instrument **một operation, cùng một boundary và cùng một lần thực thi** mà không có quan hệ cha-con có ý nghĩa.
+Each layer serves a valid purpose. Trouble arises when two layers instrument **the same operation, the same boundary, and the same execution** without a meaningful parent-child distinction.
 
-### 1.1. Ví dụ một HTTP request bị instrument hai lần
+### 1.1. Example: an HTTP request instrumented twice
 
-Giả sử Spring Boot tạo server observation cho endpoint và Java agent cũng instrument servlet server:
+Suppose Spring Boot creates a server observation for an endpoint while the Java agent also instruments the servlet server:
 
 ```text
 SERVER POST /api/answers              [Spring Boot / Micrometer]
@@ -37,9 +37,9 @@ SERVER POST /api/answers              [Spring Boot / Micrometer]
         └── CLIENT POST /v1/chat      [agent HTTP client span]
 ```
 
-Hai server spans đầu có thể có cùng route, method, status và duration gần giống nhau. Nếu chúng cùng biểu diễn một inbound request, trace bị nhân đôi. Điều này không có nghĩa mọi parent-child spans cùng tên đều sai; cần xác định chúng có đo hai operation khác nhau hay chỉ lặp lại cùng boundary.
+The first two server spans may share the same route, method, status, and nearly identical durations. When both represent the same inbound request, the trace is duplicated. That does not mean every parent-child pair with similar names is wrong; determine whether they measure two distinct operations or repeat the exact same boundary.
 
-### 1.2. Ví dụ HTTP client bị instrument bởi nhiều lớp
+### 1.2. Example: an HTTP client instrumented by multiple layers
 
 ```text
 app.ai.model.generate
@@ -48,137 +48,137 @@ app.ai.model.generate
   └── gen_ai chat operation          [Spring AI instrumentation]
 ```
 
-Nếu HTTP client observation và agent span cùng đo một outbound request, hai spans đó là duplicate. Span GenAI có thể vẫn cần thiết vì nó biểu diễn logical model operation và có attributes như model/provider/token usage. Hãy phân biệt **logical model operation** với **transport request**.
+If both the HTTP client observation and the agent span measure the exact same outbound request, those two spans are duplicates. The GenAI span may still be needed because it represents the logical model operation carrying attributes like model/provider/token usage. Distinguish a **logical model operation** from a **transport request**.
 
-### 1.3. Duplicate không chỉ là hai spans cùng tên
+### 1.3. Duplicates are more than just two spans with identical names
 
-Các dấu hiệu cần điều tra:
+Signals worth investigating:
 
-- Hai spans có cùng trace ID, cùng parent ID, start/end gần nhau và cùng attributes.
-- Một operation xuất hiện hai lần ở hai instrumentation scopes khác nhau.
-- Một HTTP request thực tế nhưng có hai client spans tương đương.
-- Một SQL statement được ghi hai lần bởi datasource instrumentation và agent JDBC instrumentation.
-- Một request count tăng gấp đôi sau khi bật agent.
-- Trace ID bị đổi giữa các phần của cùng request do nhiều SDK/propagators không thống nhất.
-- Hai exporters gửi cùng spans tới backend, khiến trace bị duplicate dù chỉ có một span được tạo ở process.
+- Two spans sharing a trace ID, parent ID, near-identical start/end times, and matching attributes.
+- One operation appearing twice under two different instrumentation scopes.
+- One real HTTP request producing two equivalent client spans.
+- One SQL statement recorded twice by datasource instrumentation and agent JDBC instrumentation.
+- Request counts doubling after enabling the agent.
+- Trace IDs changing midway through one request due to conflicting SDKs/propagators.
+- Two exporters shipping identical spans to the backend, duplicating traces even though only one span was created in-process.
 
-Không kết luận chỉ dựa vào tên span. So sánh trace/span IDs, parent IDs, timestamps, instrumentation scope, resource attributes, span kind và số request thật ở server/provider.
+Do not judge solely by span name. Compare trace/span IDs, parent IDs, timestamps, instrumentation scopes, resource attributes, span kinds, and actual request counts at the server/provider.
 
-## 2. Phân biệt các lớp trong hệ sinh thái Spring
+## 2. Distinguishing layers in the Spring ecosystem
 
 ### 2.1. Micrometer Observation
 
-Micrometer Observation là API instrumentation cấp ứng dụng. Một Observation biểu diễn operation và có thể được xử lý bởi các handlers khác nhau:
+Micrometer Observation is an application-level instrumentation API. An `Observation` models an operation and can be processed by multiple handlers:
 
-- Metrics handler có thể ghi timer/counter.
-- Tracing handler có thể tạo span.
-- Logging hoặc handler tùy chỉnh có thể bổ sung metadata.
+- A metrics handler can record timers/counters.
+- A tracing handler can create spans.
+- A logging or custom handler can enrich metadata.
 
-Một Observation không nhất thiết luôn tạo span; điều đó phụ thuộc registry và handlers được đăng ký. Khi dùng Spring Boot Actuator, nhiều framework observations được cấu hình tự động.
+An `Observation` does not automatically create a span; that depends on the registry and registered handlers. With Spring Boot Actuator, many framework observations are auto-configured.
 
 ### 2.2. Micrometer Tracing
 
-Micrometer Tracing cung cấp abstraction cho tracing và kết nối với tracer implementation/bridge. Trong Spring Boot, Observation có thể tạo spans thông qua tracing handler. Không nên giả định chỉ thêm Micrometer Tracing dependency là mọi thư viện đều được instrument; cần kiểm tra auto-configuration và các instrumentations đang bật.
+Micrometer Tracing provides a tracing abstraction bridging Observation to a tracer implementation. In Spring Boot, Observations emit spans through a tracing handler. Never assume simply adding a Micrometer Tracing dependency instruments every library; inspect auto-configuration and active instrumentations.
 
-### 2.3. OpenTelemetry API và SDK
+### 2.3. OpenTelemetry API and SDK
 
-OpenTelemetry API là API để tạo spans, context và propagation. SDK cung cấp tracer provider, sampler, processors và exporters. Một thư viện có thể phụ thuộc OTel API nhưng ứng dụng cần cấu hình SDK hoặc bridge để spans thực sự được record/export.
+The OpenTelemetry API creates spans, context, and propagation. The SDK provides the tracer provider, samplers, processors, and exporters. A library may depend on the OTel API while the application still needs an SDK or bridge configured so spans are actually recorded and exported.
 
-Nếu ứng dụng đã dùng Micrometer Tracing với OpenTelemetry bridge, việc tự khởi tạo thêm một OpenTelemetry SDK độc lập có thể tạo hai tracer providers, hai context managers hoặc hai exporters. Điều này dễ làm spans bị tách trace hoặc export hai lần.
+If an app already uses Micrometer Tracing with the OpenTelemetry bridge, initializing a second standalone OpenTelemetry SDK can create two tracer providers, two context managers, or two exporters—splitting traces or exporting spans twice.
 
 ### 2.4. OpenTelemetry Java Agent
 
-Java agent tự động instrument nhiều thư viện bằng bytecode instrumentation. Agent có thể tạo spans mà không cần sửa code ứng dụng. Nó cũng có thể cấu hình exporter, propagators, resource attributes và sampler.
+The Java agent automatically instruments many libraries via bytecode manipulation. It emits spans without modifying application code and can also configure exporters, propagators, resource attributes, and samplers.
 
-Agent không tự động biết mọi business operation của ứng dụng. Nó thường rất hữu ích ở các ranh giới thư viện như servlet, HTTP client, JDBC, messaging. Business spans cho `app.ai.answer`, `app.rag.retrieve` hoặc `app.ai.evaluation.case` vẫn có thể cần được tạo bằng Observation hoặc API phù hợp.
+The agent does not automatically understand every business operation in your app. It excels at library boundaries like servlets, HTTP clients, JDBC, and messaging. Business spans such as `app.ai.answer`, `app.rag.retrieve`, or `app.ai.evaluation.case` may still need to be created via Observation or compatible APIs.
 
-### 2.5. Instrumentation bên trong thư viện
+### 2.5. Library-internal instrumentation
 
-Spring AI, Spring Framework, HTTP client hoặc database library có thể phát Observation hoặc spans riêng. Một số integration hoạt động thông qua Micrometer; một số dùng OTel instrumentation hoặc agent. Hành vi phụ thuộc phiên bản thư viện và cấu hình.
+Spring AI, Spring Framework, HTTP clients, or database libraries may emit their own Observations or spans. Some integrations go through Micrometer; others use OTel instrumentation or the agent. Exact behavior depends on library versions and configuration.
 
-Không suy ra một library chắc chắn đã instrument chỉ vì nó có dependency tracing. Hãy chạy một request đại diện và xem instrumentation scope/span thực tế.
+Never assume a library is instrumented merely because tracing dependencies exist. Run a representative request and inspect the actual instrumentation scopes and spans.
 
-### 2.6. Bảng phân vai
+### 2.6. Responsibility table
 
-| Thành phần | Vai trò chính | Có thể tạo spans? | Có thể tạo metrics? |
+| Component | Primary role | Can emit spans? | Can emit metrics? |
 |---|---|---:|---:|
-| Micrometer Observation | Business/framework observation API | Qua tracing handler | Qua metrics handler |
-| Micrometer Tracing bridge | Kết nối Observation với tracer | Có | Không phải vai trò chính |
-| OpenTelemetry API | API tạo spans/context | Qua SDK/provider | Qua metrics API |
-| OpenTelemetry SDK | Record, sample, process và export | Có | Có |
-| OpenTelemetry Java Agent | Auto-instrumentation runtime | Có | Tùy instrumentation/config |
-| Spring AI/framework instrumentation | Quan sát các AI/framework operations | Có thể | Có thể |
-| HTTP/JDBC library instrumentation | Quan sát transport/database operations | Có thể | Có thể |
-| Manual instrumentation | Business boundaries riêng | Có thể | Qua Observation/metrics API |
+| Micrometer Observation | Business/framework observation API | Via tracing handler | Via metrics handler |
+| Micrometer Tracing bridge | Connects Observation to a tracer | Yes | Not primary role |
+| OpenTelemetry API | API for creating spans/context | Via SDK/provider | Via metrics API |
+| OpenTelemetry SDK | Records, samples, processes, and exports | Yes | Yes |
+| OpenTelemetry Java Agent | Runtime auto-instrumentation | Yes | Depends on instrumentation/config |
+| Spring AI/framework instrumentation | Observes AI/framework operations | Possibly | Possibly |
+| HTTP/JDBC library instrumentation | Observes transport/database operations | Possibly | Possibly |
+| Manual instrumentation | Custom business boundaries | Possibly | Via Observation/metrics API |
 
-Các vai trò có thể chồng lấn. Cần xem cấu hình runtime, không chỉ nhìn dependency tree.
+Roles can overlap. Inspect runtime configuration, not only the dependency tree.
 
-## 3. Chọn một owner cho từng operation boundary
+## 3. Assign one owner per operation boundary
 
-Nguyên tắc thực tế là **mỗi operation boundary có một instrumentation owner chính**. Các spans lồng nhau vẫn hợp lệ nếu chúng đo các operation khác nhau.
+The practical rule is **one primary instrumentation owner per operation boundary**. Nested spans remain valid whenever they measure distinct operations.
 
-### 3.1. Ma trận ownership đề xuất
+### 3.1. Suggested ownership matrix
 
-| Boundary | Owner ưu tiên | Owner khác có thể bổ sung | Tránh |
+| Boundary | Preferred owner | Optional complementary span | Avoid |
 |---|---|---|---|
-| HTTP server request | Spring Boot/Micrometer hoặc Java agent | Business span cho answer operation | Hai server spans cho cùng request |
-| HTTP client request | Java agent hoặc Micrometer HTTP observation | Logical provider/model span | Hai client spans cho cùng outbound call |
-| JDBC query | Agent JDBC instrumentation hoặc datasource instrumentation | Business retrieval span | Hai DB client spans cùng SQL execution |
-| Spring AI ChatClient | Spring AI/Micrometer observation nếu version phát ra | Business answer span | Thêm wrapper trùng một ChatClient operation |
-| GenAI provider call | Spring AI/provider instrumentation hoặc một OTel GenAI instrumentation | HTTP client span cho transport | Hai logical GenAI spans cho cùng invocation |
-| RAG retrieval | Custom Observation ở business boundary | Vector DB/HTTP child spans | Nhiều retrieval spans cùng đo toàn pipeline |
-| Tool execution | Custom Observation quanh tool callback | HTTP/DB spans bên trong tool | Ghi tool execution dù callback chưa chạy |
-| Evaluation case | Custom Observation/job instrumentation | Judge model span và persistence span | Để trace sampling quyết định có chạy evaluator |
+| HTTP server request | Spring Boot/Micrometer or Java agent | Business span for answer operation | Two server spans for the same request |
+| HTTP client request | Java agent or Micrometer HTTP observation | Logical provider/model span | Two client spans for the same outbound call |
+| JDBC query | Agent JDBC instrumentation or datasource instrumentation | Business retrieval span | Two DB client spans for the same SQL execution |
+| Spring AI ChatClient | Spring AI/Micrometer observation if emitted by version | Business answer span | Adding a duplicate wrapper around the same ChatClient call |
+| GenAI provider call | Spring AI/provider instrumentation or one OTel GenAI instrumentation | HTTP client span for transport | Two logical GenAI spans for one invocation |
+| RAG retrieval | Custom Observation at business boundary | Vector DB/HTTP child spans | Multiple retrieval spans measuring the exact same pipeline |
+| Tool execution | Custom Observation around tool callback | HTTP/DB spans inside tool | Recording tool execution when callback never ran |
+| Evaluation case | Custom Observation/job instrumentation | Judge model span and persistence span | Letting trace sampling decide whether evaluator runs |
 
-Đây là điểm xuất phát, không phải cấu hình cứng cho mọi phiên bản. Owner cuối cùng cần dựa trên spans thực tế được phát ra trong ứng dụng.
+This is a starting point, not a rigid setup for every release. Final ownership must reflect actual spans emitted by your application.
 
-### 3.2. Phân biệt logical span và transport span
+### 3.2. Distinguish logical spans from transport spans
 
-Một model call có thể hợp lệ với hai spans:
+A single model call can legitimately produce two spans:
 
 ```text
 app.ai.model.generate                 [logical model invocation]
 └── CLIENT POST /v1/chat/completions   [one HTTP request]
 ```
 
-Span cha có thể chứa prompt version, provider, model alias, token usage và final model outcome. Span con chứa HTTP method/route/status và transport duration. Hai spans không duplicate vì phạm vi khác nhau.
+The parent span can carry prompt version, provider, model alias, token usage, and final model outcome. The child span carries HTTP method/route/status and transport duration. Neither is duplicate because their scopes differ.
 
-Ngược lại, nếu hai client spans đều đo cùng POST request với cùng start/end và cùng route/status, một instrumentation cần được tắt hoặc điều chỉnh.
+Conversely, if two client spans both measure the same POST request with identical start/end times and route/status, one instrumentation must be disabled or adjusted.
 
-### 3.3. Business span không phải wrapper mặc định cho mọi method
+### 3.3. Business spans are not default wrappers for every method
 
-Custom span hữu ích khi nó tạo ranh giới có ý nghĩa:
+Custom spans add value when establishing meaningful boundaries:
 
-- Toàn bộ answer pipeline.
-- Retrieval stage bao gồm rewrite, search và merge.
+- The entire answer pipeline.
+- A retrieval stage spanning rewrite, search, and merge.
 - Tool dispatch/execution.
-- Evaluation run/case.
-- Một workflow có retry/fallback/parallel branches.
+- Evaluation runs/cases.
+- Workflows with retries, fallbacks, or parallel branches.
 
-Không cần custom span cho mọi service method. Nếu một method chỉ chuyển tiếp tới một library call đã có span và không bổ sung ngữ nghĩa mới, span wrapper có thể làm trace sâu nhưng không hữu ích hơn.
+You do not need custom spans on every service method. If a method merely forwards to an already-instrumented library call without adding semantics, a wrapper span deepens the tree without adding insight.
 
-## 4. Nhận diện duplicate spans trong trace
+## 4. Identifying duplicate spans in traces
 
-### 4.1. So sánh các trường định danh
+### 4.1. Comparing identifying fields
 
-Khi hai spans có vẻ trùng, kiểm tra:
+When two spans look redundant, inspect:
 
-| Trường | Dấu hiệu cần xem |
+| Field | Signal to check |
 |---|---|
-| Trace ID | Có thuộc cùng trace không? |
-| Span ID | Hai span riêng biệt hay cùng span bị export hai lần? |
-| Parent span ID | Cùng parent thường gợi ý sibling instrumentation cho một boundary |
-| Span kind | SERVER/CLIENT/INTERNAL có phù hợp không? |
-| Start/end timestamps | Hai spans có thời gian gần như trùng nhau không? |
-| Attributes | Method, route, DB system, statement operation có giống nhau không? |
-| Instrumentation scope | Tên/version library nào tạo span? |
-| Resource | Service name/version có giống nhau không? |
+| Trace ID | Do they belong to the same trace? |
+| Span ID | Two distinct spans, or the exact same span exported twice? |
+| Parent span ID | Sharing a parent often indicates sibling instrumentation of one boundary |
+| Span kind | Are SERVER/CLIENT/INTERNAL accurate? |
+| Start/end timestamps | Do both spans cover nearly identical intervals? |
+| Attributes | Are method, route, DB system, and statement operation identical? |
+| Instrumentation scope | Which library name/version emitted each span? |
+| Resource | Do service name/version match? |
 
-Hai bản ghi có cùng Span ID nhưng xuất hiện hai lần ở backend thường gợi ý export/ingestion duplicate. Hai Span IDs khác nhau với timestamps/attributes tương đương thường gợi ý hai instrumentations cùng tạo spans.
+Two records sharing the same Span ID appearing twice in the backend typically indicate export/ingestion duplication. Two different Span IDs with matching timestamps and attributes typically indicate two instrumentations emitting spans for the same boundary.
 
-### 4.2. Instrumentation scope là bằng chứng quan trọng
+### 4.2. Instrumentation scope is key evidence
 
-OpenTelemetry span thường mang instrumentation scope (tên và có thể cả version của instrumentation library). Ví dụ:
+OpenTelemetry spans normally carry an instrumentation scope (name and potentially version of the instrumentation library). For example:
 
 ```text
 instrumentation scope:
@@ -188,148 +188,148 @@ instrumentation scope:
   org.springframework.ai
 ```
 
-Tên scope cụ thể thay đổi theo agent/library version. Dùng scope để tìm nguồn tạo span thay vì chỉ nhìn span name.
+Exact scope names vary by agent/library version. Use scope to identify which layer emitted a span rather than guessing from span names alone.
 
 ### 4.3. Duplicate server spans
 
-Một inbound request có thể có:
+An inbound request might produce:
 
-- Server span từ Spring Boot/Micrometer.
-- Server span từ servlet/Spring Web instrumentation của Java agent.
-- Custom controller span do ứng dụng tự tạo.
+- A server span from Spring Boot/Micrometer.
+- A server span from the Java agent's servlet/Spring Web instrumentation.
+- A custom controller span created by the app.
 
-Nếu cả ba đều đo cùng request, chọn một owner cho server boundary. Giữ business span nếu nó mô tả operation khác như `app.ai.answer`, nhưng không bọc controller chỉ để sao chép HTTP method/route/status.
+If all three measure the same request, pick one owner for the server boundary. Keep a business span if it models a distinct operation like `app.ai.answer`, but never wrap a controller merely to mirror HTTP method/route/status.
 
 ### 4.4. Duplicate client spans
 
-Kiểm tra khi:
+Inspect when:
 
-- Spring HTTP client observation đang bật và Java agent cũng instrument cùng client library.
-- Một wrapper RestClient/WebClient tạo span, trong khi agent instrument underlying Apache HttpClient/Netty.
-- Provider SDK tạo client span và agent instrument HTTP transport bên dưới.
+- Spring HTTP client observations are enabled while the Java agent instruments the same client library.
+- A `RestClient`/`WebClient` wrapper emits a span while the agent instruments underlying Apache HttpClient/Netty.
+- A provider SDK emits a client span while the agent instruments the underlying HTTP transport.
 
-Một logical GenAI span + một HTTP client span có thể hợp lệ. Hai HTTP client spans cho cùng socket request thường không.
+One logical GenAI span plus one HTTP client span can be completely valid. Two HTTP client spans for the same socket request usually are not.
 
 ### 4.5. Duplicate JDBC spans
 
-Các nguồn có thể gồm:
+Possible sources include:
 
 - OpenTelemetry Java agent JDBC instrumentation.
-- Datasource proxy/p6spy hoặc datasource decorator có tracing.
-- Micrometer/ORM instrumentation tạo span query.
-- Custom span quanh repository method.
+- Datasource proxies/p6spy or tracing datasource decorators.
+- Micrometer/ORM instrumentation emitting query spans.
+- Custom spans around repository methods.
 
-Một business span `app.rag.vector.search` bao quanh một DB span là hợp lệ. Hai DB spans cùng đại diện một SQL execution là dấu hiệu cần xử lý.
+A business span `app.rag.vector.search` wrapping one DB span is valid. Two DB spans representing a single SQL execution require cleanup.
 
-### 4.6. Span count tăng bất thường
+### 4.6. Unexpected span count jumps
 
-Theo dõi số spans trên mỗi logical request theo route/feature. Nếu sau khi bật agent, span count tăng từ 8 lên 18 mà business behavior không đổi, điều tra:
+Track spans per logical request by route/feature. If enabling the agent jumps span count from 8 to 18 with no business change, check:
 
-- Hai instrumentation cho cùng boundary.
-- Agent instrument cả client wrapper và underlying transport.
-- Retry instrumentation đang tạo attempt spans ở cả SDK và app.
-- Spring AI và custom code cùng tạo một model invocation span.
-- Async instrumentation tạo span cho submit và execution nhưng không phân biệt hai operation.
+- Two instrumentations covering the same boundary.
+- Agent instrumenting both client wrapper and underlying transport.
+- Retry instrumentation emitting attempt spans at both SDK and app layers.
+- Spring AI and custom code both emitting a model invocation span.
+- Async instrumentation emitting separate spans for submission and execution without distinguishing them.
 
-Không đặt một ngưỡng span count cố định cho mọi ứng dụng; dùng baseline theo operation và version.
+Do not enforce one universal span count across all apps; establish baselines per operation and version.
 
-## 5. Duplicate metrics và double counting
+## 5. Duplicate metrics and double counting
 
-Instrumentation trùng có thể làm metric bị đếm đôi dù trace tree trông hợp lý.
+Duplicate instrumentation can double-count metrics even when the trace tree looks clean.
 
-### 5.1. Hai timer cho cùng request
+### 5.1. Two timers for the same request
 
-Ví dụ:
+For example:
 
-- Spring Boot Observation ghi timer cho server request.
-- Agent hoặc custom filter ghi thêm timer cho cùng endpoint.
-- Dashboard cộng cả hai metrics vì tên hoặc tag khác nhau.
+- Spring Boot Observation records a server request timer.
+- An agent or custom filter records another timer on the same endpoint.
+- Dashboards sum both metrics across differing names or tags.
 
-Kết quả là request volume/latency có thể bị hiểu sai. Một metric đo server request và một metric đo business answer operation có thể cùng tồn tại nếu tên và semantics khác nhau. Đừng cộng chúng như hai requests.
+Request volume and latency become skewed. One metric for server requests and one for business answer operations can coexist if named and scoped distinctly—just never sum them as two requests.
 
-### 5.2. Metrics được ghi ở cả logical operation và attempt
+### 5.2. Metrics recorded at both logical operation and attempt levels
 
-Đối với retry:
+For retries:
 
-- `model.logical.calls` đếm một lần cho một logical invocation.
-- `model.http.attempts` đếm mỗi outbound request.
-- `model.failures` có thể đếm failures theo attempt.
-- `model.logical.failures` chỉ đếm operation cuối cùng thất bại.
+- `model.logical.calls` counts once per logical invocation.
+- `model.http.attempts` counts every outbound request.
+- `model.failures` can count per-attempt failures.
+- `model.logical.failures` counts only operations whose final outcome failed.
 
-Đây là các metric khác nhau, không phải duplicate. Đặt tên và mô tả semantics rõ để dashboard không cộng nhầm.
+These are distinct metrics, not duplicates. Name and document semantics clearly so dashboards never add them together mistakenly.
 
-### 5.3. Không tạo metrics từ sampled traces
+### 5.3. Never derive metrics from sampled traces
 
-Metrics phải độc lập với trace sampling. Nếu metrics handler chỉ chạy khi span được sample, request counters và latency histograms có thể thấp hơn traffic thật. Micrometer Observation có thể có nhiều handlers; cần xác nhận metrics handler nhận mọi observation theo cấu hình mong muốn, kể cả khi tracing sampler drop span.
+Metrics must stay independent of trace sampling. If a metrics handler only fires when a span is sampled, request counters and latency histograms under-report real traffic. Micrometer Observation can run multiple handlers; verify the metrics handler receives all observations as configured even when the tracing sampler drops spans.
 
-### 5.4. Kiểm tra metric identity
+### 5.4. Checking metric identity
 
-Để phát hiện duplicate:
+To spot duplicates:
 
-- So tên metric, unit, type và tag keys.
-- So `service.name`, `service.instance.id`, environment và version.
-- Kiểm tra một request thực tế tăng counter bao nhiêu lần.
-- Kiểm tra scrape/export pipelines có nhận cùng registry từ hai đường không.
-- Kiểm tra Prometheus scrape cùng endpoint nhiều lần hoặc collector nhận duplicate OTLP metrics.
+- Compare metric names, units, types, and tag keys.
+- Compare `service.name`, `service.instance.id`, environment, and version.
+- Check how many times one real request increments a counter.
+- Check whether scrape/export pipelines pull from the same registry via two paths.
+- Check whether Prometheus scrapes the same endpoint twice or a collector receives duplicate OTLP metrics.
 
-Hai metrics có tên khác nhau nhưng cùng ý nghĩa có thể vẫn gây double counting ở dashboard. Chuẩn hóa metric catalog và ghi rõ owner.
+Two differently named metrics with identical semantics can still cause dashboard double-counting. Standardize a metric catalog with explicit owners.
 
-## 6. Context propagation và nhiều TracerProvider
+## 6. Context propagation and multiple TracerProviders
 
-Instrumentation trùng đôi khi không tạo hai spans giống nhau mà tạo ra **hai trace rời nhau** cho cùng một request.
+Conflicting instrumentation sometimes creates **two disconnected traces** for one request rather than duplicate spans.
 
-### 6.1. Hai SDK độc lập trong cùng process
+### 6.1. Two independent SDKs in the same process
 
-Một lỗi cấu hình có thể xảy ra khi:
+A misconfiguration occurs when:
 
-- Spring Boot dùng Micrometer Tracing với OpenTelemetry bridge.
-- Ứng dụng tự khởi tạo thêm OpenTelemetry SDK và exporter.
-- Java agent cũng cung cấp global OpenTelemetry instance.
-- Một thư viện lấy global tracer, thư viện khác lấy tracer từ Micrometer bridge.
+- Spring Boot uses Micrometer Tracing with the OpenTelemetry bridge.
+- Application code initializes another OpenTelemetry SDK and exporter.
+- A Java agent also registers a global OpenTelemetry instance.
+- One library pulls the global tracer while another pulls Micrometer's bridged tracer.
 
-Khi đó, spans có thể:
+Spans may then:
 
-- Không cùng trace ID dù thuộc cùng request.
-- Không có parent-child relation như mong đợi.
-- Được export qua hai pipeline.
-- Dùng resource attributes hoặc sampler khác nhau.
+- Carry different trace IDs despite serving the same request.
+- Lack expected parent-child links.
+- Export through two separate pipelines.
+- Carry differing resource attributes or samplers.
 
-Không khởi tạo SDK/provider thứ hai chỉ để thêm một custom span. Hãy dùng tracing abstraction đã được ứng dụng cấu hình, hoặc xác định rõ một SDK owner và cách bridge tương thích.
+Never initialize a second SDK/provider just to add a custom span. Use the application's configured tracing abstraction, or establish one clear SDK owner and compatible bridge.
 
-### 6.2. Context propagation qua HTTP
+### 6.2. Context propagation over HTTP
 
-Trong distributed tracing, service gọi inject trace context vào carrier, service nhận extract context. Với W3C Trace Context, header phổ biến là `traceparent` và có thể có `tracestate`.
+In distributed tracing, the calling service injects trace context into a carrier and the receiving service extracts it. With W3C Trace Context, standard headers are `traceparent` and optionally `tracestate`.
 
-Các điều cần kiểm tra:
+Verify:
 
-- Propagator thống nhất giữa Spring Boot, OTel SDK/agent và downstream services.
-- HTTP client instrumentation chỉ inject một context nhất quán.
-- Proxy/gateway không xóa hoặc ghi đè tracing headers ngoài ý muốn.
-- Không tự tạo trace ID mới giữa một request đang active.
-- Không tin trace headers như cơ chế xác thực, authorization hoặc tenant selection.
+- Consistent propagators across Spring Boot, OTel SDK/agent, and downstream services.
+- HTTP client instrumentation injects one consistent context.
+- Proxies/gateways do not accidentally strip or overwrite tracing headers.
+- Nothing creates a fresh trace ID midway through an active request.
+- Trace headers are never trusted as authentication, authorization, or tenant selection.
 
-### 6.3. Context propagation qua executor và Reactor
+### 6.3. Context propagation across executors and Reactor
 
-Async execution có thể mất context hoặc khôi phục context sai:
+Async execution can drop context or restore stale context:
 
-- Một child span trở thành root vì ThreadLocal/context không được propagate.
-- Một task kế thừa context cũ do ThreadLocal không được clear.
-- Hai instrumentation cùng wrap executor và tạo duplicate spans.
-- Reactor context và ThreadLocal được bridge hai lần, gây parent không như mong muốn.
+- A child span becomes a detached root because ThreadLocal/context failed to propagate.
+- A task inherits stale context because ThreadLocal was not cleared.
+- Two instrumentations wrap the same executor and emit duplicate spans.
+- Reactor context and ThreadLocal are bridged twice, yielding unexpected parents.
 
-Chọn một cơ chế context propagation tương thích với Spring Boot/Micrometer/agent version. Kiểm tra trace thực tế trước và sau thread switch, `publishOn`, `subscribeOn`, `@Async` và executor submission.
+Pick one context propagation mechanism compatible with your Spring Boot/Micrometer/agent versions. Inspect real traces across thread hops, `publishOn`, `subscribeOn`, `@Async`, and executor submissions.
 
-### 6.4. Parent-child và span links
+### 6.4. Parent-child vs. span links
 
-Không tạo parent-child giả chỉ để nối hai operation độc lập. Ví dụ answer request hoàn tất rồi evaluation worker chạy sau đó có thể là trace riêng với span link tới answer context. Dùng link/correlation phù hợp thay vì giữ HTTP span mở để bao trùm một job kéo dài.
+Never fabricate parent-child links merely to tie independent operations together. When an answer request finishes and an evaluation worker runs later, give the worker its own trace with a span link to the answer context. Use links/correlations instead of holding HTTP spans open over long background jobs.
 
-## 7. Cách kết hợp Spring Boot, Spring AI và Java agent
+## 7. Combining Spring Boot, Spring AI, and a Java agent
 
-Không có một cấu hình duy nhất đúng cho mọi ứng dụng. Hãy chọn một trong các mô hình triển khai sau và kiểm chứng bằng trace.
+No single configuration fits every app. Choose one deployment model below and verify with real traces.
 
-### 7.1. Mô hình A: Spring Boot/Micrometer làm tracing owner
+### 7.1. Model A: Spring Boot/Micrometer as tracing owner
 
-Phù hợp khi ứng dụng đã dùng Spring Boot Actuator, Micrometer Observation và Micrometer Tracing:
+Fits when the application already uses Spring Boot Actuator, Micrometer Observation, and Micrometer Tracing:
 
 ```text
 Spring MVC/WebFlux observations
@@ -349,16 +349,16 @@ Tracer implementation + exporter
 Collector / backend
 ```
 
-Trong mô hình này:
+In this model:
 
-- Dùng Observation cho business spans.
-- Dùng framework observations sẵn có cho HTTP/server/client khi đã được hỗ trợ.
-- Dùng auto-instrumentation bổ sung có chọn lọc nếu có boundary chưa được quan sát.
-- Tránh tạo thêm SDK/provider độc lập.
+- Use `Observation` for business spans.
+- Rely on built-in framework observations for HTTP/server/client where supported.
+- Add selective auto-instrumentation only for unobserved boundaries.
+- Avoid creating a separate standalone SDK/provider.
 
-### 7.2. Mô hình B: OpenTelemetry Java agent làm auto-instrumentation owner
+### 7.2. Model B: OpenTelemetry Java agent as auto-instrumentation owner
 
-Phù hợp khi muốn agent instrument servlet, HTTP client, JDBC, messaging và các thư viện được hỗ trợ:
+Fits when you want the agent to instrument servlets, HTTP clients, JDBC, messaging, and supported libraries:
 
 ```text
 Application code
@@ -366,7 +366,7 @@ Application code
   └── Manual business spans
           |
           v
-Micrometer/OTel API bridge (nếu dùng)
+Micrometer/OTel API bridge (if used)
           |
           v
 OpenTelemetry Java Agent SDK/provider
@@ -379,89 +379,90 @@ OpenTelemetry Java Agent SDK/provider
 OTLP exporter -> Collector -> backend
 ```
 
-Trong mô hình này:
+In this model:
 
-- Agent sở hữu các library boundaries mà nó instrument.
-- Business code vẫn tạo spans qua API tương thích với agent/global provider hoặc Micrometer bridge đã cấu hình.
-- Không khởi tạo exporter/SDK thứ hai trong application nếu agent đã sở hữu pipeline.
-- Chỉ disable agent instrumentation cụ thể khi framework/library instrumentation khác đã sở hữu cùng boundary.
+- The agent owns the library boundaries it instruments.
+- Business code emits spans through APIs compatible with the agent/global provider or configured Micrometer bridge.
+- Do not initialize a second exporter/SDK in the app when the agent owns the pipeline.
+- Disable specific agent instrumentations only where framework/library instrumentation already owns that boundary.
 
-### 7.3. Mô hình C: Hybrid có kiểm soát
+### 7.3. Model C: Controlled hybrid
 
-Hybrid có thể là lựa chọn hợp lý:
+A hybrid approach can work well:
 
-- Spring Boot/Micrometer tạo server observation.
-- Java agent instrument JDBC hoặc một HTTP client chưa có instrumentation.
-- Spring AI tạo logical model observation.
-- Custom code tạo business spans cho RAG/tool/evaluation.
+- Spring Boot/Micrometer creates server observations.
+- The Java agent instruments JDBC or an otherwise uninstrumented HTTP client.
+- Spring AI emits logical model observations.
+- Custom code emits business spans for RAG/tools/evaluation.
 
-Điều kiện là có ownership map và test xác nhận không trùng. Hybrid không có nghĩa bật mọi instrumentation cùng lúc.
+This requires an explicit ownership map and tests confirming zero duplication. Hybrid never means turning everything on simultaneously.
 
-## 8. Tắt hoặc giới hạn instrumentation trùng
+## 8. Disabling or scoping overlapping instrumentation
 
-Nếu đã xác định hai instrumentation cùng tạo một boundary, hãy tắt đúng instrumentation không cần thiết. Tránh tắt toàn bộ tracing chỉ vì một loại span bị trùng.
+Once you confirm two instrumentations cover the same boundary, disable only the redundant one. Avoid turning off all tracing just because one span type is duplicated.
 
 ### 8.1. OpenTelemetry Java Agent per-instrumentation controls
 
-Java agent hỗ trợ cấu hình bật/tắt nhiều instrumentations theo tên. Mẫu cấu hình thường có dạng:
+The Java agent lets you toggle individual instrumentations by name. Configuration typically looks like:
 
 ```bash
 OTEL_INSTRUMENTATION_SERVLET_ENABLED=false
 OTEL_INSTRUMENTATION_JDBC_ENABLED=true
 OTEL_INSTRUMENTATION_APACHE_HTTPCLIENT_ENABLED=true
+OTEL_EXPORTER_OTLP_ENDPOINT=http://otel-collector:4317
 ```
 
-Các tên instrumentation được hỗ trợ và tên biến chính xác phụ thuộc agent version và thư viện. Hãy tra danh sách configuration options của đúng agent artifact/version đang triển khai; không copy tên ví dụ nếu agent không nhận diện nó.
+Supported instrumentation names and exact variable names depend on the agent version and libraries. Check the configuration reference for your exact agent artifact/version; never copy example names your agent does not recognize.
 
-Có thể dùng property tương ứng dạng `otel.instrumentation.<name>.enabled` trong cấu hình agent. Nếu muốn tắt mặc định và bật chọn lọc, kiểm tra option `otel.instrumentation.common.default-enabled` và các ngoại lệ được hỗ trợ trong version cụ thể.
+Equivalent properties like `otel.instrumentation.<name>.enabled` can be used in agent config. If disabling by default and selectively enabling, check `otel.instrumentation.common.default-enabled` and supported exceptions in your specific version.
 
-### 8.2. Chọn tắt ở đâu?
+### 8.2. Where should you disable?
 
-| Tình huống | Hướng xử lý |
+| Scenario | Approach |
 |---|---|
-| Spring Boot server observation và agent server span trùng | Chọn một server instrumentation owner; tắt agent instrumentation hoặc Observation cụ thể sau khi xác minh |
-| HTTP client observation và agent client span trùng | Chọn một client instrumentation; giữ logical model span nếu có ý nghĩa |
-| JDBC agent span và datasource proxy span trùng | Giữ một DB instrumentation |
-| Spring AI đã tạo model observation và custom model wrapper trùng | Bỏ wrapper custom hoặc chỉ giữ business-level answer span |
-| Hai exporters gửi cùng SDK spans | Chỉ cấu hình một export path hoặc phân chia signal rõ |
-| Metrics timer bị ghi đôi | Tắt một metrics handler/filter hoặc đổi semantics/tên metric nếu đo operation khác |
+| Spring Boot server observation and agent server span overlap | Pick one server owner; disable the agent instrumentation or specific Observation after verifying |
+| HTTP client observation and agent client span overlap | Pick one client instrumentation; keep logical model spans if meaningful |
+| JDBC agent span and datasource proxy span overlap | Keep one DB instrumentation |
+| Spring AI emits model observation overlapping custom model wrapper | Remove custom wrapper or keep only business-level answer span |
+| Two exporters ship the same SDK spans | Configure a single export path or partition signals explicitly |
+| Metrics timer double-recorded | Disable one metrics handler/filter or distinguish metric names/semantics |
 
 ### 8.3. Spring Boot Observation controls
 
-Spring Boot có thể cung cấp observation enable/disable controls theo observation name qua cấu hình `management.observations.enable.*` ở các phiên bản hỗ trợ. Tên observation và hành vi cụ thể phụ thuộc Spring Boot/framework version.
+Spring Boot can enable/disable observations by name via `management.observations.enable.*` in supported versions. Exact observation names and behavior depend on Spring Boot/framework versions.
 
-Trước khi disable:
+Before disabling:
 
-1. Xác định observation name thực tế từ registry/trace.
-2. Kiểm tra observation đó đang tạo metrics, spans hay cả hai.
-3. Xác định việc tắt observation có làm mất metric timer mà dashboard đang dùng không.
-4. Nếu chỉ muốn bỏ tracing handler cho một observation nhưng vẫn giữ metrics, cân nhắc ObservationPredicate/handler filtering phù hợp thay vì tắt toàn bộ observation.
+1. Identify the exact observation name from the registry/trace.
+2. Check whether that observation emits metrics, spans, or both.
+3. Verify disabling it will not drop a metric timer used by dashboards.
+4. To suppress only tracing while keeping metrics, consider an `ObservationPredicate`/handler filter instead of disabling the entire observation.
 
-### 8.4. Không disable propagation cùng instrumentation
+### 8.4. Do not disable propagation along with instrumentation
 
-Tắt một auto-instrumentation span không nhất thiết phải tắt context propagation. Một HTTP client vẫn cần inject trace context để downstream spans nối được với parent. Kiểm tra riêng:
+Turning off an auto-instrumented span does not necessarily mean disabling context propagation. An HTTP client may still need to inject trace context so downstream spans attach to the parent. Inspect separately:
 
 - Span creation.
 - Context extraction/injection.
 - Metrics instrumentation.
 - Exporter pipeline.
 
-Đừng tắt propagation toàn cục chỉ để loại bỏ duplicate spans.
+Never disable propagation globally merely to eliminate duplicate spans.
 
-## 9. Áp dụng cho Spring AI: answer, model, RAG và tool
+## 9. Applying to Spring AI: answer, model, RAG, and tools
 
-Spring AI có nhiều lớp operation:
+Spring AI involves multiple operation layers:
 
-- ChatClient/ChatModel logical interaction.
-- Provider HTTP request.
-- Advisor chain.
-- Retrieval và vector store calls.
-- Tool dispatch và callback execution.
+- Logical `ChatClient`/`ChatModel` interaction.
+- Provider HTTP requests.
+- Advisor chains.
+- Retrieval and vector store calls.
+- Tool dispatch and callback execution.
 - Evaluation/judge orchestration.
 
-Một trace hữu ích có thể chứa nhiều lớp này, nhưng mỗi lớp phải có semantics riêng.
+A helpful trace contains several of these layers, each with distinct semantics.
 
-### 9.1. Cây trace tham chiếu
+### 9.1. Reference trace tree
 
 ```text
 SERVER POST /api/answers                [one server instrumentation]
@@ -475,54 +476,54 @@ SERVER POST /api/answers                [one server instrumentation]
         └── CLIENT GET /orders/{id}     [one HTTP client instrumentation]
 ```
 
-Đây là cấu trúc tham chiếu, không phải yêu cầu tạo mọi span bằng tay. Nếu Spring AI version hiện tại đã tạo observation cho ChatClient/model/retrieval, dùng chúng và chỉ thêm những business boundaries còn thiếu.
+This is a reference structure, not a mandate to create every span manually. Where your current Spring AI version already emits `ChatClient`/model/retrieval observations, use them and add only missing business boundaries.
 
-### 9.2. ChatClient và ChatModel
+### 9.2. ChatClient and ChatModel
 
-Trước khi thêm custom span quanh `chatClient.prompt().call()`:
+Before wrapping `chatClient.prompt().call()` in a custom span:
 
-1. Xem Spring AI version đang dùng có Observation instrumentation cho ChatClient/ChatModel hay không.
-2. Bật tracing ở môi trường thử nghiệm và quan sát span tree.
-3. Xác định observation nào biểu diễn ChatClient operation và observation nào biểu diễn provider/model invocation.
-4. Chỉ tạo `app.ai.answer` nếu cần business boundary bao gồm retrieval, tool loop, answer assembly hoặc các bước ngoài ChatClient.
-5. Không tạo thêm `app.ai.model.generate` nếu span tương đương đã tồn tại.
+1. Check whether your Spring AI version provides Observation instrumentation for `ChatClient`/`ChatModel`.
+2. Enable tracing in a test environment and inspect the span tree.
+3. Identify which observation represents `ChatClient` and which represents the provider/model invocation.
+4. Add `app.ai.answer` only if you need a business boundary covering retrieval, tool loops, answer assembly, or steps outside `ChatClient`.
+5. Never add `app.ai.model.generate` if an equivalent span already exists.
 
-Tên observations, attributes và mức instrument có thể đổi theo Spring AI release. Hãy dựa vào instrumentation scope và trace runtime, không hardcode assumption từ bài viết này.
+Observation names, attributes, and instrumentation depth vary across Spring AI releases. Rely on runtime instrumentation scopes and traces rather than hardcoding assumptions from this guide.
 
-### 9.3. RAG và VectorStore
+### 9.3. RAG and VectorStore
 
-Một RAG pipeline có thể gồm query rewrite, embedding, vector search, rerank, context assembly và generation. Có thể instrument:
+A RAG pipeline can include query rewrite, embedding, vector search, rerank, context assembly, and generation. You can instrument:
 
 - `app.rag.retrieve`: logical retrieval stage.
-- `app.rag.vector.search`: một lần query vector store nếu chưa có span phù hợp.
-- HTTP/JDBC client span: transport/database call thực tế.
+- `app.rag.vector.search`: one vector store query if no suitable span exists yet.
+- HTTP/JDBC client spans: real transport/database calls.
 
-Nếu VectorStore implementation tự gọi embedding model và có instrumentation riêng, không tạo thêm span embedding giả hoặc gọi embedding lần thứ hai chỉ để đo. Ghi attributes topK, index version, hit count và filter policy ở operation sở hữu chúng; không ghi raw query/document content.
+If the `VectorStore` implementation calls the embedding model itself with its own instrumentation, never add a fake embedding span or invoke embedding a second time just to measure it. Attach topK, index version, hit count, and filter policy on the owning operation; never log raw queries or document contents.
 
 ### 9.4. Tool calling
 
-Tool dispatch và tool execution là hai operation khác nhau:
+Tool dispatch and tool execution are distinct operations:
 
-- Dispatch kiểm tra tool name, schema và permission.
-- Execution chạy callback thực tế.
-- HTTP/DB spans bên trong callback đo downstream operations.
+- Dispatch validates tool name, schema, and permissions.
+- Execution runs the actual callback.
+- HTTP/DB spans inside the callback measure downstream calls.
 
-Nếu Spring AI instrumentation đã tạo span cho tool callback, không bọc một span cùng ý nghĩa. Có thể thêm business span nếu cần ghi policy decision, idempotency outcome hoặc kết quả tool đã chuẩn hóa.
+If Spring AI instrumentation already emits a span for the tool callback, do not wrap an identical span around it. Add a business span only to record policy decisions, idempotency outcomes, or normalized tool results.
 
-Không tạo HTTP client span nếu tool bị policy chặn trước khi gửi request.
+Never emit an HTTP client span when policy blocked the tool before sending any request.
 
-### 9.5. Evaluation worker
+### 9.5. Evaluation workers
 
-Evaluation worker có thể dùng trace riêng với span cho case, judge model call và persistence. Nếu job async link với answer trace:
+Evaluation workers can use separate traces with spans for cases, judge model calls, and persistence. When an async job links to an answer trace:
 
-- Link biểu diễn quan hệ giữa hai traces độc lập.
-- Worker trace có sampling policy riêng.
-- Result store giữ run/case/answerTraceId/judgeTraceId và verdict.
-- Không thêm span wrapper trùng model/judge call đã được instrument.
+- The link expresses the relationship between two independent traces.
+- Worker traces have their own sampling policy.
+- The result store holds run/case/`answerTraceId`/`judgeTraceId` and verdicts.
+- Never wrap already-instrumented model/judge calls in redundant spans.
 
-## 10. Ví dụ custom Observation không trùng framework spans
+## 10. Example custom Observation without duplicating framework spans
 
-Mục tiêu của custom Observation nên là một business boundary mà framework không cung cấp. Ví dụ `app.ai.answer` bao trùm orchestration của ứng dụng, trong khi ChatClient, HTTP client và database observations tiếp tục được tạo bởi instrumentation owner tương ứng.
+Custom `Observation`s should establish business boundaries frameworks do not provide. For instance, `app.ai.answer` wraps application orchestration while `ChatClient`, HTTP client, and database observations continue coming from their respective owners.
 
 ```java
 import io.micrometer.observation.Observation;
@@ -556,23 +557,23 @@ final class AnswerOrchestrator {
 }
 ```
 
-`ExistingAnswerPipeline` là service orchestration của ứng dụng trong ví dụ. Custom span chỉ bao business operation; pipeline tiếp tục dùng observations có sẵn của Spring AI và client instrumentation. Không thêm span quanh mỗi method con nếu chúng đã có spans phù hợp.
+`ExistingAnswerPipeline` represents the application's orchestration service here. The custom span wraps only the business operation; the pipeline keeps using Spring AI's built-in observations and client instrumentation. Avoid wrapping every inner helper method that already emits appropriate spans.
 
-### 10.1. Thêm custom span chỉ khi boundary còn thiếu
+### 10.1. Add custom spans only when a boundary is missing
 
-Nếu trace cho thấy pipeline chỉ có HTTP span và model span, nhưng cần biết RAG stage mất bao lâu, có thể thêm Observation cho `app.rag.retrieve` quanh toàn retrieval orchestration. Không tạo thêm span cho underlying HTTP/DB call nếu chúng đã được instrument.
+If traces show only an HTTP span and a model span, yet you need to know how long the RAG stage took, add an `app.rag.retrieve` Observation around retrieval orchestration. Do not add extra spans around underlying HTTP/DB calls that are already instrumented.
 
-### 10.2. Đừng tạo hai ObservationRegistry
+### 10.2. Never create two ObservationRegistry instances
 
-Dùng registry do Spring Boot quản lý và inject vào service. Tránh tự tạo `ObservationRegistry.create()` trong từng service/bean để tạo registry riêng, vì handlers và tracing context có thể khác registry chính.
+Inject the Spring Boot-managed registry into services. Avoid calling `ObservationRegistry.create()` inside services/beans to create isolated registries, as their handlers and tracing contexts will diverge from the main registry.
 
-### 10.3. Đừng tự tạo SDK trong custom span helper
+### 10.3. Never instantiate a new SDK inside a custom span helper
 
-Custom instrumentation không nên tự khởi tạo `OpenTelemetrySdk`, `SdkTracerProvider`, `BatchSpanProcessor` hoặc OTLP exporter mới nếu application/agent đã sở hữu pipeline. Dùng API/bridge hiện có và xác minh span xuất hiện trong đúng trace.
+Custom instrumentation must not instantiate a new `OpenTelemetrySdk`, `SdkTracerProvider`, `BatchSpanProcessor`, or OTLP exporter when the app or agent already owns the pipeline. Use the existing API/bridge and verify spans land in the right trace.
 
-## 11. Exporter trùng và pipeline telemetry
+## 11. Duplicate exporters and telemetry pipelines
 
-Một span có thể được export hai lần dù chỉ được tạo một lần:
+A single span can be exported twice even if created once:
 
 ```text
 One TracerProvider
@@ -586,11 +587,11 @@ Collector
       +---- exporter -> Backend
 ```
 
-Nếu cùng một SDK export trực tiếp tới backend và đồng thời gửi qua collector, backend có thể nhận duplicate data hoặc dữ liệu hai đường có cấu hình khác nhau. Không phải mọi fan-out exporter đều sai; vấn đề là cùng signal được gửi tới cùng backend qua hai đường mà không có deduplication/partition rõ.
+If one SDK exports directly to the backend and simultaneously ships through a collector, the backend receives duplicates or inconsistently configured data. Not every exporter fan-out is wrong; trouble occurs when the same signal reaches the same backend via two paths without deduplication or partitioning.
 
-### 11.1. Chọn một export path
+### 11.1. Choose a single export path
 
-Mô hình phổ biến:
+Common topology:
 
 ```text
 Application / Java Agent
@@ -600,86 +601,86 @@ Application / Java Agent
 OpenTelemetry Collector
           |
           +--> trace backend
-          +--> metrics backend (nếu pipeline cấu hình)
+          +--> metrics backend (if configured by pipeline)
 ```
 
-Nếu có yêu cầu export trực tiếp từ process tới backend khác, ghi rõ signal, endpoint, resource và mục đích để tránh gửi cùng spans hai lần.
+If you must export directly from the process to another backend, document the exact signal, endpoint, resource, and purpose so identical spans are never sent twice.
 
-### 11.2. Phân biệt duplicate spans và duplicate ingestion
+### 11.2. Distinguish duplicate spans from duplicate ingestion
 
-- Cùng Span ID xuất hiện hai lần: kiểm tra exporter retry, collector routing, backend ingestion và fan-out.
-- Hai Span IDs khác nhau nhưng cùng operation/timestamps: kiểm tra hai instrumentations.
-- Hai traces khác trace ID cho cùng request: kiểm tra SDK/provider/context propagation.
-- Một trace có parent và child cùng operation: kiểm tra wrapper/auto-instrumentation và span ownership.
+- Same Span ID appearing twice: check exporter retries, collector routing, backend ingestion, and fan-out.
+- Two distinct Span IDs with identical operation/timestamps: check for two instrumentations.
+- Two traces with different trace IDs for one request: check SDKs/providers/context propagation.
+- One trace having parent and child for the same operation: check wrappers/auto-instrumentation and span ownership.
 
-### 11.3. Retry của exporter không phải retry của business operation
+### 11.3. Exporter retries are not business operation retries
 
-Exporter có thể retry gửi batch khi collector/backend unavailable. Đây là telemetry delivery retry, không phải model/tool operation retry. Theo dõi exporter queue, send failures, dropped spans và collector receive counts riêng; không đưa exporter attempts vào metrics model calls.
+Exporters may retry sending batches when collectors/backends are unreachable. Those are telemetry delivery retries, not model/tool operation retries. Monitor exporter queues, send failures, dropped spans, and collector receive counts separately; never mix exporter attempts into model call metrics.
 
-## 12. Quy trình điều tra instrumentation trùng
+## 12. Workflow for investigating duplicate instrumentation
 
-Khi thấy trace có spans trùng, không tắt ngẫu nhiên một dependency. Dùng quy trình có thể lặp lại để tìm đúng owner.
+When a trace shows redundant spans, never randomly turn off dependencies. Follow a repeatable process to find the true owner.
 
-### Bước 1: Chụp baseline trước khi thay đổi
+### Step 1: Capture a baseline before changing anything
 
-Chạy một request đại diện trong môi trường dev/staging và lưu:
+Run a representative request in dev/staging and save:
 
-- Trace đầy đủ.
-- Span count theo trace.
-- Span name, kind, parent ID, start/end và instrumentation scope.
+- The full trace.
+- Span count per trace.
+- Each span's name, kind, parent ID, start/end, and instrumentation scope.
 - Resource attributes.
-- Metric samples liên quan.
-- Request count ở server/mock provider/database test fixture.
+- Related metric samples.
+- Request counts at the server, mock provider, or test database fixture.
 
-Dùng một request có thể tái lập để so sánh trước/sau. Tránh bật/tắt nhiều instrumentation cùng lúc vì sẽ khó xác định thay đổi nào tạo ra kết quả.
+Use a reproducible request for before/after comparisons. Avoid toggling multiple instrumentations at once, which obscures which change caused the effect.
 
-### Bước 2: Lập bảng spans theo boundary
+### Step 2: Map spans by boundary
 
-| Boundary | Span hiện tại | Instrumentation scope | Có duplicate? | Owner mong muốn |
+| Boundary | Current span | Instrumentation scope | Duplicate? | Desired owner |
 |---|---|---|---|---|
-| HTTP server | SERVER /api/answers | Micrometer | Có thể | Chọn một |
-| HTTP server | SERVER /api/answers | Java agent | Có thể | Chọn một |
-| Answer business | app.ai.answer | Application | Không nếu distinct | Application |
-| Model logical call | GenAI/chat span | Spring AI | Không nếu distinct | Spring AI |
-| Provider HTTP | CLIENT /chat | Java agent | Kiểm tra | Agent hoặc Micrometer |
-| Vector DB | DB query span | JDBC agent | Kiểm tra | Agent hoặc datasource |
+| HTTP server | SERVER /api/answers | Micrometer | Possible | Pick one |
+| HTTP server | SERVER /api/answers | Java agent | Possible | Pick one |
+| Answer business | app.ai.answer | Application | No if distinct | Application |
+| Model logical call | GenAI/chat span | Spring AI | No if distinct | Spring AI |
+| Provider HTTP | CLIENT /chat | Java agent | Check | Agent or Micrometer |
+| Vector DB | DB query span | JDBC agent | Check | Agent or datasource |
 
-Đây là mẫu điền, không phải dự đoán về spans mặc định. Ghi đúng scope/name thực tế từ trace của ứng dụng.
+This is a worksheet template, not a prediction of default spans. Fill in actual scopes and names from your app's traces.
 
-### Bước 3: Xác minh operation thực tế
+### Step 3: Verify real operations
 
-Một HTTP call thực tế có thể được đếm bằng mock server/access log hoặc request counter ở provider stub. Nếu trace hiển thị hai client spans nhưng server nhận một request, nhiều khả năng là duplicate instrumentation. Nếu server nhận hai requests, có thể là retry hoặc code thực sự gọi hai lần; không nên tắt một span trước khi xác minh.
+Count real HTTP calls via a mock server, access logs, or a provider stub's request counter. If the trace shows two client spans while the server saw one request, duplicate instrumentation is likely. If the server saw two requests, retries or real duplicate calls occurred—never silence a span before verifying.
 
-### Bước 4: Chọn owner và thay đổi một cấu hình
+### Step 4: Choose the owner and change one configuration
 
-Quyết định boundary thuộc:
+Assign each boundary to:
 
 - Framework/Micrometer.
 - Java agent.
 - Library instrumentation.
 - Manual business instrumentation.
 
-Sau đó chỉ thay đổi đúng instrumentation liên quan, giữ context propagation và các spans khác cần thiết.
+Then adjust only the redundant instrumentation while preserving context propagation and all other required spans.
 
-### Bước 5: So sánh trace và metrics sau thay đổi
+### Step 5: Compare traces and metrics after the change
 
-Kiểm tra:
+Verify:
 
-- Số spans giảm đúng phần duplicate.
-- Parent/child relation vẫn hợp lệ.
-- Downstream trace vẫn nối với upstream.
-- HTTP/DB requests thực tế không đổi ngoài dự kiến.
-- Metrics request/error/latency không bị mất.
-- Token/cost/evaluation records vẫn đầy đủ.
-- Không phát sinh trace rời hoặc root spans ngoài ý muốn.
+- Span count dropped by exactly the duplicate portion.
+- Parent/child links remain valid.
+- Downstream traces still connect to upstream.
+- Actual HTTP/DB request counts did not change unexpectedly.
+- Request/error/latency metrics remain intact.
+- Token, cost, and evaluation records remain complete.
+- No detached traces or unexpected root spans appeared.
 
-## 13. Cấu hình và kiểm soát theo môi trường
+## 13. Environment-specific configuration and controls
 
-Instrumentation nên được cấu hình rõ theo môi trường và có thể thay đổi mà không sửa business logic.
+Instrumentation should be configured clearly per environment and adjustable without altering business logic.
 
-### 13.1. Ví dụ agent options theo môi trường
+### 13.1. Example environment-level agent options
 
-Một cấu hình staging có thể giữ server spans từ Spring Boot và dùng agent cho JDBC/HTTP client:
+A staging config might keep server spans from Spring Boot while letting the agent instrument JDBC/HTTP clients:
 
 ```bash
 OTEL_INSTRUMENTATION_SERVLET_ENABLED=false
@@ -688,11 +689,11 @@ OTEL_INSTRUMENTATION_APACHE_HTTPCLIENT_ENABLED=true
 OTEL_EXPORTER_OTLP_ENDPOINT=http://otel-collector:4317
 ```
 
-Ví dụ này chỉ minh họa ý tưởng selective instrumentation. Agent version, framework stack và instrumentation name quyết định biến nào hợp lệ. Nếu app dùng WebFlux, Jetty, Tomcat hoặc một HTTP client khác, tên instrumentation có thể khác. Xem startup logs/config diagnostics để xác nhận agent đã nhận option.
+This only illustrates selective instrumentation. Agent versions, framework stacks, and instrumentation names determine valid variables. WebFlux, Jetty, Tomcat, or different HTTP clients use different names. Check startup logs/config diagnostics to confirm the agent picked up options.
 
-### 13.2. Cấu hình Spring Boot
+### 13.2. Spring Boot configuration
 
-Spring Boot có thể bật/tắt observations theo tên trong các phiên bản hỗ trợ:
+Spring Boot can toggle observations by name in supported versions:
 
 ```yaml
 management:
@@ -701,48 +702,48 @@ management:
       http.server.requests: true
 ```
 
-Tên ở ví dụ là minh họa; dùng đúng observation name của Spring Boot/framework version. Trước khi tắt một observation để loại span trùng, kiểm tra nó có đồng thời cung cấp metric timer mà dashboard đang dùng không.
+Example names are illustrative; use exact observation names for your Spring Boot/framework version. Before disabling an observation to remove a duplicate span, verify it is not also feeding a dashboard metric timer.
 
-### 13.3. Không tắt mọi instrumentation mặc định trong production
+### 13.3. Never disable all instrumentation by default in production
 
-Tắt toàn bộ agent instrumentation có thể làm mất HTTP/JDBC/messaging visibility và khiến điều tra khó hơn. Thay đổi nên có:
+Disabling the entire agent eliminates HTTP/JDBC/messaging visibility and hampers investigations. Changes should specify:
 
-- Scope cụ thể (service, library, operation).
-- Lý do và evidence về duplicate.
-- Owner phê duyệt cấu hình theo quy trình team.
-- Validation trước/sau.
-- Rollback config.
+- Exact scope (service, library, operation).
+- Reason and evidence of duplication.
+- Team approval owner.
+- Before/after validation.
+- Rollback configuration.
 
-### 13.4. Resource attributes và service identity
+### 13.4. Resource attributes and service identity
 
-Nếu Micrometer và Java agent cùng export, chúng cần dùng service identity nhất quán:
+When both Micrometer and the Java agent export, they must share a consistent service identity:
 
 - `service.name`
 - `service.version`
 - `deployment.environment.name`
-- service namespace/instance identity nếu cần
+- Service namespace/instance identity if needed
 
-Nếu cùng process xuất spans với resource khác nhau, backend có thể hiển thị hai service hoặc tách trace search. Đừng gắn cùng một resource attribute khác giá trị ở hai pipeline nếu đó thực sự là cùng service instance.
+If the same process exports spans under different resource identities, backends display two separate services or split trace searches. Never assign different values to the same resource attribute across two pipelines for the same service instance.
 
-## 14. Kiểm thử để ngăn instrumentation trùng quay lại
+## 14. Testing to prevent duplicate instrumentation from returning
 
-Instrumentation configuration là một phần của hợp đồng vận hành. Nên có smoke/integration tests ở mức đủ kiểm soát để phát hiện duplicate sau khi nâng Spring Boot, Spring AI, agent hoặc HTTP client.
+Instrumentation configuration is part of your operational contract. Maintain controlled smoke/integration tests to catch duplicates after upgrading Spring Boot, Spring AI, agents, or HTTP clients.
 
-### 14.1. Test một request có thể tái lập
+### 14.1. Test a reproducible request
 
-Tạo endpoint test thực hiện:
+Build a test endpoint that:
 
-1. Nhận một HTTP request.
-2. Gọi một ChatClient fake/stub.
-3. Gọi một vector store fake hoặc test database.
-4. Thực thi một tool callback.
-5. Trả response.
+1. Receives an HTTP request.
+2. Calls a fake/stub `ChatClient`.
+3. Calls a fake vector store or test database.
+4. Executes a tool callback.
+5. Returns a response.
 
-Thu spans qua test exporter/collector hoặc backend test. Xác nhận mỗi boundary chỉ có số spans mong đợi.
+Collect spans via a test exporter/collector or test backend. Assert each boundary emits only the expected number of spans.
 
-### 14.2. Hợp đồng span tree
+### 14.2. Span tree contract
 
-Một assertion tham chiếu:
+Reference assertions:
 
 ```text
 one SERVER span for the inbound HTTP request
@@ -754,255 +755,255 @@ one tool execution span for each callback execution
 all children have the expected parent/trace context
 ```
 
-Không cố định span count tổng nếu framework version thêm spans có ý nghĩa. Test theo operation boundary và instrumentation owner, không test snapshot tuyệt đối dễ vỡ.
+Do not hardcode a brittle total span count if framework versions add meaningful spans. Assert by operation boundary and instrumentation owner instead of fragile exact snapshots.
 
-### 14.3. Kiểm thử duplicate detection
+### 14.3. Duplicate detection checks
 
-Có thể định nghĩa heuristic cho cùng boundary:
+You can define heuristics for same-boundary candidates:
 
-- Cùng trace.
-- Cùng span kind.
-- Cùng normalized route/DB operation.
-- Cùng parent hoặc parent relation không có ý nghĩa nghiệp vụ.
-- Thời gian overlap gần như hoàn toàn.
-- Hai instrumentation scopes khác nhau.
+- Same trace.
+- Same span kind.
+- Same normalized route/DB operation.
+- Same parent or a parent relationship lacking business meaning.
+- Near-complete time overlap.
+- Two different instrumentation scopes.
 
-Heuristic này tạo candidate để review, không tự động xóa spans. Một logical span có thể bao transport span hợp lệ dù duration overlap.
+Heuristics flag candidates for review rather than auto-deleting spans. A logical span validly wraps a transport span even though their durations overlap.
 
-### 14.4. Test metrics
+### 14.4. Testing metrics
 
-Với một request:
+For a single request:
 
-- Server request counter tăng đúng một.
-- Business answer counter tăng đúng một.
-- Outbound HTTP attempt counter tăng theo số requests thực tế.
-- DB operation counter tăng theo số SQL executions.
-- Trace sampling không làm thay đổi metrics counts.
+- Server request counter increments by exactly one.
+- Business answer counter increments by exactly one.
+- Outbound HTTP attempt counter increments by actual outbound requests.
+- DB operation counter increments by actual SQL executions.
+- Trace sampling never alters metric counts.
 
-Không gộp business answer count và HTTP server request count nếu chúng có semantics khác nhau.
+Do not merge business answer counts with HTTP server request counts when their semantics differ.
 
-### 14.5. Test propagation
+### 14.5. Testing propagation
 
-Gửi request qua hai service test và xác nhận:
+Send a request across two test services and verify:
 
-- Downstream trace ID bằng upstream trace ID.
-- Downstream parent span ID trỏ tới client/server boundary phù hợp theo propagator.
-- Không sinh trace root mới ngoài ý muốn.
-- Async child giữ đúng context hoặc dùng span link khi lifecycle độc lập.
-- Tắt một instrumentation không làm mất propagation cần thiết.
+- Downstream trace ID equals upstream trace ID.
+- Downstream parent span ID points to the matching client/server boundary per propagator.
+- No unintended new root trace spawns.
+- Async children keep accurate context or use span links when lifecycles are independent.
+- Disabling one span instrumentation does not break required propagation.
 
-## 15. Nâng cấp thư viện và Java agent an toàn
+## 15. Upgrading libraries and Java agents safely
 
-Một bản nâng cấp có thể thêm instrumentation mới hoặc đổi span names/attributes. Ví dụ framework bắt đầu phát Observation mà trước đây chỉ Java agent tạo span; sau upgrade có thể xuất hiện duplicate.
+Upgrades can introduce new instrumentation or rename spans/attributes. For example, a framework release may begin emitting Observations where only the Java agent previously emitted spans, introducing duplicates right after upgrading.
 
-### 15.1. Quy trình nâng cấp
+### 15.1. Upgrade workflow
 
-1. Ghi lại Spring Boot, Spring AI, Micrometer, OTel SDK/bridge, Java agent và HTTP/JDBC client versions.
-2. Lưu baseline trace cho các operation đại diện.
-3. Đọc release notes/config options của các instrumentation liên quan.
-4. Nâng cấp trong staging với traffic/test case có thể tái lập.
-5. So span tree, instrumentation scopes, attributes và metrics.
-6. Điều chỉnh owner/config nếu instrumentation mới tạo overlap.
-7. Chạy smoke tests trước khi rollout production.
+1. Record Spring Boot, Spring AI, Micrometer, OTel SDK/bridge, Java agent, and HTTP/JDBC client versions.
+2. Save baseline traces for representative operations.
+3. Read release notes and configuration options for relevant instrumentations.
+4. Upgrade in staging using reproducible traffic/test cases.
+5. Compare span trees, instrumentation scopes, attributes, and metrics.
+6. Adjust owners/configurations where new instrumentation creates overlaps.
+7. Run smoke tests before rolling out to production.
 
-### 15.2. Version pinning và configuration drift
+### 15.2. Version pinning and configuration drift
 
-Không để agent version tự thay đổi ngoài dependency/runtime manifest. Ghi:
+Never let the agent version float outside dependency/runtime manifests. Track:
 
 - Agent artifact/version.
 - Application dependency versions.
-- Instrumentation enable/disable options.
-- Exporter endpoint và protocol.
-- Sampler/propagator.
+- Instrumentation enable/disable flags.
+- Exporter endpoint and protocol.
+- Samplers/propagators.
 - Resource attributes.
 
-Configuration này có thể nằm trong deployment manifest hoặc secret/config management; không ghi credentials/token vào tài liệu hoặc trace.
+Keep these in deployment manifests or config/secrets management; never store credentials/tokens in docs or traces.
 
-### 15.3. Canary sau nâng cấp
+### 15.3. Post-upgrade canary
 
-Triển khai một nhóm nhỏ instances trước:
+Roll out to a small canary group first:
 
-- So span count per request.
-- So duplicate candidates.
-- So HTTP/DB request counts.
-- So trace completeness và error rate.
-- So metrics cardinality và exporter drops.
+- Compare spans per request.
+- Check duplicate candidates.
+- Compare HTTP/DB request counts.
+- Compare trace completeness and error rates.
+- Check metric cardinality and exporter drops.
 
-Chỉ rollout rộng khi không mất visibility cần thiết và không có double counting.
+Proceed to broad rollout only once visibility holds steady with zero double counting.
 
-## 16. Chẩn đoán theo triệu chứng
+## 16. Diagnosing by symptom
 
-| Triệu chứng | Nguyên nhân có thể | Cách xác minh |
+| Symptom | Likely cause | How to verify |
 |---|---|---|
-| Hai SERVER spans cùng route và duration | Spring Boot + agent cùng instrument server | So instrumentation scope, parent ID và một request test |
-| Hai CLIENT spans cùng HTTP route | Micrometer/client library + agent | So Span IDs, timestamps và mock server request count |
-| Hai DB spans cùng SQL operation | JDBC agent + datasource proxy/ORM instrumentation | So scope và số SQL executions thực tế |
-| Hai trace IDs trong một request | Hai TracerProviders/context managers hoặc context bị mất | Kiểm tra active span, propagator và exporter/provider config |
-| Cùng Span ID xuất hiện hai lần ở backend | Exporter fan-out, collector routing hoặc ingestion duplicate | So raw OTLP/export path và collector pipeline |
-| Span count tăng sau upgrade | Framework mới thêm observations hoặc agent instrumentation đổi | So version/scope trước và sau |
-| Metrics tăng gấp đôi nhưng spans không đổi | Hai metrics handlers/filters hoặc scrape duplication | Kiểm tra registry, scrape targets và metric identity |
-| Metrics giảm sau khi tắt observation | Observation chứa cả metrics handler và tracing handler | Xem handler chain; lọc tracing riêng nếu cần |
-| Trace mất downstream spans sau khi disable agent | Tắt propagation hoặc client instrumentation sở hữu inject/extract | Kiểm tra trace headers và downstream context |
-| Một business span và một HTTP span overlap | Có thể là logical operation + transport call hợp lệ | Kiểm tra semantics/attributes khác nhau |
-| Trace bị chia thành nhiều roots khi dùng async | Context propagation không hoạt động | Kiểm tra executor/Reactor context và parent IDs |
-| Provider nhận hai requests nhưng trace có một client span | Một retry layer chưa được instrument | So provider stub/access logs với retry metrics |
+| Two SERVER spans with same route and duration | Spring Boot + agent both instrument server | Check instrumentation scopes, parent IDs, and one test request |
+| Two CLIENT spans for same HTTP route | Micrometer/client library + agent | Check Span IDs, timestamps, and mock server request count |
+| Two DB spans for same SQL operation | JDBC agent + datasource proxy/ORM instrumentation | Check scopes and real SQL execution count |
+| Two trace IDs in one request | Two TracerProviders/context managers or lost context | Inspect active span, propagator, and exporter/provider config |
+| Same Span ID appears twice in backend | Exporter fan-out, collector routing, or ingestion duplicate | Inspect raw OTLP/export path and collector pipeline |
+| Span count jumps after upgrade | New framework observations or changed agent instrumentation | Compare versions/scopes before and after |
+| Metrics double while spans stay unchanged | Two metrics handlers/filters or duplicate scraping | Inspect registry, scrape targets, and metric identity |
+| Metrics drop after disabling observation | Observation fed both metrics and tracing handlers | Inspect handler chain; filter tracing only if needed |
+| Downstream spans lost after disabling agent | Disabled propagation or client instrumentation owning inject/extract | Check trace headers and downstream context |
+| Business span and HTTP span overlap | Likely valid logical operation + transport call | Verify distinct semantics and attributes |
+| Trace splits into multiple roots on async | Context propagation broken | Inspect executor/Reactor context and parent IDs |
+| Provider saw two requests while trace shows one client span | An uninstrumented retry layer | Cross-check provider stub/access logs with retry metrics |
 
-### 16.1. Log chẩn đoán của agent
+### 16.1. Agent diagnostic logs
 
-Trong staging, có thể bật diagnostic logging của agent theo tài liệu đúng version để xem:
+In staging, enable agent diagnostic logging per your version's docs to inspect:
 
-- Agent version và instrumentation modules được cài.
-- Instrumentation nào enabled/disabled.
-- Config option nào được nhận diện.
-- Exporter và propagator đang hoạt động.
-- Warning về class transformation hoặc exporter initialization.
+- Agent version and loaded instrumentation modules.
+- Which instrumentations are enabled/disabled.
+- Which config options were recognized.
+- Active exporters and propagators.
+- Warnings on class transformation or exporter initialization.
 
-Không để verbose agent debug logging bật lâu trong production nếu gây overhead hoặc phát ra dữ liệu nhạy cảm.
+Do not leave verbose agent debug logging on long-term in production if it adds overhead or logs sensitive data.
 
-### 16.2. Không sửa duplicate bằng cách rename span
+### 16.2. Never "fix" duplicates by renaming spans
 
-Đổi một span name từ `HTTP POST` thành `custom-http` không loại bỏ instrumentation trùng. Nó chỉ che dấu sự giống nhau. Hãy xác định boundary, owner và cấu hình tạo span.
+Renaming one span from `HTTP POST` to `custom-http` does not remove duplicate instrumentation—it merely hides the similarity. Fix the boundary, owner, and configuration emitting the span.
 
-## 17. Bảo mật và chất lượng dữ liệu telemetry
+## 17. Security and telemetry data quality
 
-Khi kết hợp nhiều instrumentation, tập attributes có thể lớn hơn dự kiến. Agent có thể tự thêm URL, DB metadata hoặc exception details; custom code có thể thêm prompt/model/evaluation fields.
+Combining multiple instrumentations can bloat attributes unexpectedly. Agents may automatically attach URLs, DB metadata, or exception details; custom code may attach prompt/model/evaluation fields.
 
 ### 17.1. Allowlist attributes
 
-Chỉ xuất metadata cần cho chẩn đoán:
+Export only metadata needed for diagnostics:
 
-- Operation name/route template.
-- Provider/model alias đã chuẩn hóa.
-- Prompt/pipeline/index/rubric version.
-- Retry attempt/outcome và latency.
-- Tool name đã allowlist.
-- Token usage và cost theo policy.
+- Operation names/route templates.
+- Normalized provider/model aliases.
+- Prompt/pipeline/index/rubric versions.
+- Retry attempts/outcomes and latencies.
+- Allowlisted tool names.
+- Token usage and cost per policy.
 
-Tránh:
+Avoid:
 
-- Raw prompt, answer hoặc conversation transcript.
+- Raw prompts, answers, or conversation transcripts.
 - Authorization headers, API keys, cookies.
-- SQL bind values và raw query parameters.
-- Tool arguments chứa account/order/customer data.
-- User IDs hoặc document IDs nếu không có mục đích và policy rõ.
+- SQL bind values and raw query parameters.
+- Tool arguments containing account/order/customer data.
+- User IDs or document IDs without clear purpose and policy.
 
-### 17.2. Redaction ở mọi nguồn instrumentation
+### 17.2. Redact across every instrumentation source
 
-Redaction phải áp dụng cho:
+Apply redaction across:
 
 - Manual Observation attributes/events.
 - Spring/framework instrumentation.
 - Java agent instrumentation.
 - HTTP/JDBC instrumentation.
-- Logs và exporter processors.
+- Logs and exporter processors.
 
-Chỉ redact custom spans là chưa đủ nếu agent vẫn export headers, SQL statements hoặc exception messages. Kiểm tra payload sau khi qua collector, không chỉ UI đã che field.
+Redacting only custom spans is insufficient if the agent still exports headers, SQL statements, or exception messages. Inspect payloads after the collector, not only UI-masked views.
 
-### 17.3. Cardinality và kích thước spans
+### 17.3. Cardinality and span size
 
-Khi hai instrumentation cùng ghi attributes, span có thể phình lớn. Giữ:
+When two instrumentations write attributes, spans can bloat. Maintain:
 
-- Tên span ổn định.
-- Attributes có kiểu và namespace rõ.
+- Stable span names.
+- Properly typed, namespaced attributes.
 - Low-cardinality metric dimensions.
-- High-cardinality identifiers chỉ ở trace/result store khi được phép.
-- Không serialize object lớn hoặc document content vào span.
+- High-cardinality identifiers only in traces/result stores when allowed.
+- No large serialized objects or document content on spans.
 
-## 18. Những sai lầm thường gặp
+## 18. Common pitfalls
 
-| Sai lầm | Hậu quả | Cách sửa |
+| Pitfall | Consequence | Fix |
 |---|---|---|
-| Bật mọi instrumentation cùng lúc mà không kiểm tra | Duplicate spans và metrics | Lập ownership map và baseline |
-| Coi hai spans cùng tên luôn là duplicate | Xóa nhầm logical/transport spans khác nhau | So semantics, scope và operation boundary |
-| Coi mọi parent-child overlap là sai | Làm mất business span hợp lệ | Phân biệt logical operation với I/O |
-| Tạo OTel SDK thứ hai trong ứng dụng đã có bridge/agent | Trace bị tách và export trùng | Dùng một tracing provider/export path |
-| Tự tạo span cho mọi method | Trace quá sâu, khó đọc | Chỉ instrument meaningful boundaries |
-| Bọc ChatClient khi Spring AI đã tạo observation tương đương | Model operation bị ghi đôi | Xem trace trước khi thêm custom span |
-| Tắt toàn bộ Java agent để sửa một duplicate | Mất JDBC/HTTP visibility | Tắt đúng instrumentation module |
-| Tắt Observation để bỏ span mà không kiểm tra metrics | Dashboard mất timer/counter | Lọc tracing handler hoặc predicate phù hợp |
-| Tắt context propagation cùng auto-instrumentation | Downstream trace bị tách | Kiểm tra span creation và propagation riêng |
-| Export trực tiếp và qua collector tới cùng backend | Duplicate ingestion | Chọn một export path |
-| Không kiểm tra agent config có được nhận | Tưởng đã disable nhưng spans vẫn xuất hiện | Xem startup diagnostics và trace scope |
-| Không kiểm thử sau nâng version | Duplicate quay lại khi framework thêm instrumentation | Smoke test và canary |
-| Đổi span name để che duplicate | Vấn đề ownership vẫn còn | Sửa instrumentation source |
-| Dùng metric labels có trace/case IDs | Cardinality bùng nổ | Dùng metrics tổng hợp và traces chi tiết |
-| Dựa vào trace count để đếm request | Sai mẫu số do sampling/duplicate | Dùng request metrics độc lập |
+| Enabling every instrumentation at once unchecked | Duplicate spans and metrics | Build an ownership map and baseline |
+| Assuming two same-named spans are always duplicates | Deleting distinct logical/transport spans | Check semantics, scope, and boundary |
+| Assuming all parent-child overlap is wrong | Losing valid business spans | Distinguish logical operations from I/O |
+| Creating a second OTel SDK alongside bridge/agent | Split traces and duplicate exports | Use one tracing provider/export path |
+| Wrapping every method in custom spans | Deep, noisy traces | Instrument meaningful boundaries only |
+| Wrapping `ChatClient` when Spring AI already observes it | Double-recorded model operations | Inspect traces before adding custom spans |
+| Disabling the whole Java agent to fix one duplicate | Losing JDBC/HTTP visibility | Disable only the specific instrumentation module |
+| Disabling Observation to drop a span without checking metrics | Dashboards lose timers/counters | Filter tracing handler or use a predicate |
+| Disabling context propagation alongside auto-instrumentation | Downstream traces detach | Manage span creation and propagation separately |
+| Exporting both directly and via collector to same backend | Duplicate ingestion | Pick a single export path |
+| Not verifying whether agent config took effect | Thinking modules are disabled while spans persist | Check startup diagnostics and trace scopes |
+| Skipping tests after upgrades | Duplicates return as frameworks add instrumentation | Smoke tests and canary rollouts |
+| Renaming spans to hide duplicates | Underlying ownership issue remains | Fix the instrumentation source |
+| Putting trace/case IDs in metric labels | Cardinality explosion | Aggregated metrics + detailed traces |
+| Using trace counts as request counts | Wrong denominators from sampling/duplicates | Independent request metrics |
 
-## 19. Bài thực hành: hợp nhất instrumentation cho Spring AI service
+## 19. Hands-on exercise: consolidating instrumentation for a Spring AI service
 
-**Bối cảnh:** Một answer API dùng Spring Boot Actuator, Spring AI ChatClient, PGvector và một tool tra cứu đơn hàng. Service được chạy với OpenTelemetry Java Agent. Trace hiện có hai server spans, hai HTTP client spans cho model call và một số request metrics tăng gần gấp đôi sau khi bật agent.
+**Context:** An answer API uses Spring Boot Actuator, Spring AI `ChatClient`, PGvector, and an order-lookup tool. The service runs with the OpenTelemetry Java Agent. Traces currently show two server spans, two HTTP client spans per model call, and request metrics nearly doubled after enabling the agent.
 
-### Phần A — Lập inventory
+### Part A — Take inventory
 
-1. Ghi versions của Spring Boot, Spring AI, Micrometer, tracing bridge, Java agent, HTTP client và JDBC driver.
-2. Thu một trace đại diện cho answer request.
-3. Lập bảng span name/kind/parent/scope/resource.
-4. Đếm outbound requests thực tế bằng mock provider và DB fixture.
-5. Xác định boundary nào đang được hai instrumentation sở hữu.
+1. Record versions of Spring Boot, Spring AI, Micrometer, tracing bridge, Java agent, HTTP client, and JDBC driver.
+2. Capture a representative trace for an answer request.
+3. Tabulate every span's name, kind, parent, scope, and resource.
+4. Count actual outbound requests using a mock provider and DB fixture.
+5. Identify which boundaries are owned by two instrumentations.
 
-### Phần B — Chọn ownership
+### Part B — Assign ownership
 
-1. Chọn một owner cho HTTP server boundary.
-2. Chọn một owner cho model provider HTTP transport.
-3. Giữ logical GenAI span nếu nó có semantics khác HTTP span.
-4. Chọn một JDBC instrumentation.
-5. Giữ business spans cho answer/RAG/tool/evaluation nếu framework chưa cung cấp boundary tương đương.
+1. Choose one owner for the HTTP server boundary.
+2. Choose one owner for model provider HTTP transport.
+3. Keep the logical GenAI span if its semantics differ from the HTTP span.
+4. Choose one JDBC instrumentation.
+5. Keep business spans for answer/RAG/tool/evaluation where the framework lacks equivalent boundaries.
 
-### Phần C — Thay đổi cấu hình có kiểm soát
+### Part C — Apply controlled configuration changes
 
-1. Disable đúng agent instrumentation hoặc observation bị trùng ở staging.
-2. Không tạo SDK/provider thứ hai.
-3. Giữ context propagation và exporter path thống nhất.
-4. Xác minh resource/service identity giống nhau giữa các spans.
-5. Lưu config diff và rollback option.
+1. Disable the overlapping agent instrumentation or Observation in staging.
+2. Avoid creating a second SDK/provider.
+3. Keep context propagation and the exporter path unified.
+4. Verify resource/service identity matches across all spans.
+5. Save the config diff and rollback plan.
 
-### Phần D — Kiểm thử sau thay đổi
+### Part D — Test after changes
 
-1. Một inbound request chỉ có một server span cho boundary đã chọn.
-2. Một outbound HTTP request có một transport client span.
-3. Model logical span vẫn xuất hiện nếu framework cung cấp.
-4. Một SQL execution có một DB span.
-5. Downstream trace vẫn cùng trace ID và parent relation đúng.
-6. Request/latency metrics vẫn ghi đúng một lần.
-7. Token usage, cost và evaluation records không bị thay đổi.
-8. Không có raw prompt/tool arguments/API keys trong exported telemetry.
+1. One inbound request produces one server span for the chosen boundary.
+2. One outbound HTTP request produces one transport client span.
+3. Logical model spans still appear if provided by the framework.
+4. One SQL execution produces one DB span.
+5. Downstream traces share the trace ID and proper parent links.
+6. Request/latency metrics record exactly once.
+7. Token usage, cost, and evaluation records remain unaffected.
+8. Zero raw prompts/tool arguments/API keys appear in exported telemetry.
 
-### Câu hỏi tự kiểm tra
+### Self-check questions
 
-**1. Có phải span logical model và HTTP client span là duplicate?**  
-Không nhất thiết. Logical span đo model invocation; HTTP client span đo một transport request. Chúng có thể là parent-child hợp lệ nếu mỗi span có semantics riêng.
+**1. Are a logical model span and an HTTP client span duplicates?**  
+Not necessarily. The logical span measures the model invocation; the HTTP client span measures a single transport request. They can form a valid parent-child pair when each carries distinct semantics.
 
-**2. Hai spans cùng tên có chắc chắn duplicate không?**  
-Không. So instrumentation scope, IDs, parent, timing, kind và operation semantics. Tên giống nhau có thể đại diện hai attempts hoặc hai nhánh hợp lệ.
+**2. Are two spans with the same name always duplicates?**  
+No. Compare instrumentation scopes, IDs, parents, timing, span kinds, and operation semantics. Identical names can represent two valid attempts or two parallel branches.
 
-**3. Cùng Span ID xuất hiện hai lần khác gì hai Span IDs khác nhau với cùng timing?**  
-Cùng Span ID thường gợi ý duplicate export/ingestion. Hai Span IDs khác nhau thường gợi ý hai instrumentations đã tạo hai spans cho một boundary.
+**3. How does the same Span ID appearing twice differ from two different Span IDs with identical timing?**  
+Same Span ID usually points to duplicate export/ingestion. Two distinct Span IDs usually point to two instrumentations emitting spans for one boundary.
 
-**4. Có thể tắt toàn bộ Java agent để loại duplicate server span không?**  
-Không nên làm vậy nếu chỉ server instrumentation bị trùng. Chọn đúng instrumentation module và kiểm tra các HTTP/JDBC spans khác vẫn hoạt động.
+**4. Should we disable the entire Java agent to remove duplicate server spans?**  
+Not if only server instrumentation overlaps. Disable the specific instrumentation module and verify other HTTP/JDBC spans keep working.
 
-**5. Vì sao không nên tạo OTel SDK riêng trong một helper class?**  
-Ứng dụng/agent có thể đã sở hữu TracerProvider, context manager và exporter. SDK thứ hai có thể tạo trace rời, resource khác hoặc export trùng.
+**5. Why shouldn't a helper class create its own OTel SDK?**  
+The application/agent likely already owns the `TracerProvider`, context manager, and exporter. A second SDK creates detached traces, mismatched resources, or duplicate exports.
 
-**6. Tắt Observation có thể làm mất gì ngoài tracing?**  
-Observation có thể được xử lý bởi metrics handler và tracing handler. Tắt observation có thể làm mất cả timer/counter; cần kiểm tra handler chain hoặc lọc riêng tracing.
+**6. What else might break besides tracing if you disable an Observation?**  
+An Observation can feed both a metrics handler and a tracing handler. Disabling it can drop timers/counters; check the handler chain or filter tracing separately.
 
-**7. Nếu disable agent instrumentation nhưng downstream trace không còn parent thì cần kiểm tra gì?**  
-Kiểm tra context injection/extraction và propagator. Span creation và propagation là hai cơ chế liên quan nhưng không đồng nhất.
+**7. If disabling an agent instrumentation causes downstream traces to lose their parent, what should you check?**  
+Check context injection/extraction and propagators. Span creation and propagation are related but distinct mechanisms.
 
-## 20. Ghi nhớ
+## 20. Key takeaways
 
-- **Instrumentation trùng** xảy ra khi nhiều lớp cùng tạo telemetry cho một operation boundary; không phải mọi spans lồng nhau đều duplicate.
-- **Micrometer Observation** là API instrumentation; **Micrometer Tracing** kết nối Observation với tracer; **OTel SDK** record/process/export; **Java agent** tự động instrument thư viện.
-- **Một operation boundary cần một owner chính**; các logical/business spans và transport spans vẫn có thể cùng tồn tại khi semantics khác nhau.
-- **Instrumentation scope, Span ID, parent ID, span kind, timestamps và attributes** giúp xác định nguồn tạo span.
-- **Cùng Span ID bị lặp** thường gợi ý duplicate export/ingestion; hai Span IDs khác nhau với cùng boundary thường gợi ý duplicate instrumentation.
-- **Duplicate metrics** cần được kiểm tra riêng với duplicate spans; metrics logical calls và dependency attempts có thể khác semantics hợp lệ.
-- **Không khởi tạo OTel SDK/provider/exporter thứ hai** nếu agent hoặc Spring Boot bridge đã sở hữu pipeline.
-- **Tắt selective instrumentation** theo đúng library/boundary; giữ context propagation và metrics cần thiết.
-- **Spring AI** có thể phát observations cho ChatClient/model/retrieval tùy version; xem trace runtime trước khi thêm custom spans.
-- **Exporter pipeline** nên rõ ràng; tránh gửi cùng spans tới cùng backend qua hai đường.
-- **Kiểm thử sau nâng cấp** để phát hiện instrumentation mới và configuration drift.
-- **Redaction/cardinality** phải áp dụng cho cả framework, agent, library và manual instrumentation.
+- **Duplicate instrumentation** happens when multiple layers emit telemetry for the same operation boundary; not all nested spans are duplicates.
+- **Micrometer Observation** is the instrumentation API; **Micrometer Tracing** bridges Observation to a tracer; the **OTel SDK** records/processes/exports; the **Java agent** auto-instruments libraries.
+- **Each operation boundary needs one primary owner**; logical/business spans and transport spans can still coexist when their semantics differ.
+- **Instrumentation scope, Span ID, parent ID, span kind, timestamps, and attributes** reveal which layer produced each span.
+- **Repeated identical Span IDs** suggest duplicate export/ingestion; two different Span IDs on one boundary suggest duplicate instrumentation.
+- **Duplicate metrics** must be checked independently of duplicate spans; metrics for logical calls and dependency attempts validly capture different semantics.
+- **Never initialize a second OTel SDK/provider/exporter** when an agent or Spring Boot bridge already owns the pipeline.
+- **Disable instrumentation selectively** per library/boundary while preserving context propagation and needed metrics.
+- **Spring AI** may emit observations for `ChatClient`/models/retrieval depending on version; inspect runtime traces before adding custom spans.
+- **Keep the exporter pipeline unambiguous**; never ship identical spans to the same backend via two paths.
+- **Test after upgrades** to catch newly introduced instrumentation and configuration drift.
+- **Redaction and cardinality controls** must cover framework, agent, library, and manual instrumentation alike.
 
-Tránh instrumentation trùng giúp trace Spring AI thể hiện đúng số operation, đúng quan hệ và đúng nguồn tạo telemetry. Khi mỗi boundary có owner rõ, logical model/RAG/tool spans được phân biệt với HTTP/JDBC transport spans, exporter có một đường đi thống nhất và metrics được kiểm tra độc lập, nhóm phát triển có thể tin vào latency, error, token/cost và evaluation provenance qua từng phiên bản prompt, model và pipeline.
+Avoiding duplicate instrumentation ensures Spring AI traces reflect true operation counts, accurate relationships, and clear telemetry origins. When every boundary has an explicit owner, logical model/RAG/tool spans stay distinct from HTTP/JDBC transport spans, exporters follow one unified path, and metrics are verified independently, engineering teams can trust latency, error, token/cost, and evaluation provenance across every prompt, model, and pipeline version.

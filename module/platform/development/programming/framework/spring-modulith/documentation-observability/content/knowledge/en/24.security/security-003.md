@@ -1,75 +1,75 @@
-# Che thông tin event và payload nhạy cảm
+# Masking sensitive event information and payloads
 
-## 1. Vì sao payload event cần được bảo vệ?
+## 1. Why do event payloads need protection?
 
-Trong ứng dụng Spring Boot dùng **Spring Modulith**, các application module có thể giao tiếp bằng application event. Ví dụ, module ordering phát sự kiện `OrderPlaced`, module payment tiếp tục xử lý thanh toán và module notification gửi thông báo. Event giúp các module giảm phụ thuộc trực tiếp, nhưng payload của event có thể đi qua nhiều thành phần hơn một lời gọi method thông thường.
+In a Spring Boot application using **Spring Modulith**, application modules can communicate via application events. For example, the ordering module publishes an `OrderPlaced` event, the payment module proceeds to process payment, and the notification module sends a notification. Events help modules reduce direct dependencies, but an event's payload can travel through more components than an ordinary method call.
 
-Một event có thể được nhiều listener đọc, được xử lý bất đồng bộ, được ghi nhận trong publication registry, được externalize sang broker hoặc được đưa vào log và trace nếu developer ghi toàn bộ object để debug. Nếu payload chứa tên, email, địa chỉ, thông tin tài khoản, access token hoặc dữ liệu thanh toán, mỗi bản sao có thể mở rộng phạm vi truy cập và thời gian lưu trữ.
+An event may be read by multiple listeners, processed asynchronously, recorded in the publication registry, externalized to a broker, or written into logs and traces if a developer logs the entire object for debugging. If the payload contains a name, email, address, account details, access token, or payment data, every copy can widen the access scope and extend retention time.
 
-Rủi ro không chỉ nằm ở việc một listener có quyền đọc event. Dữ liệu có thể bị sao chép sang:
+The risk is not limited to whether a listener has permission to read the event. Data can be copied into:
 
-- Log ứng dụng, log agent và hệ thống tìm kiếm.
-- Span attributes, span events, baggage và tracing backend.
-- Exception message, dead-letter record và retry metadata.
-- Cơ sở dữ liệu lưu publication state hoặc event payload.
-- Message broker, queue, backup và bản export phục vụ phân tích.
-- Dashboard, alert notification, ticket và ảnh chụp màn hình hỗ trợ.
+- Application logs, log agents, and search systems.
+- Span attributes, span events, baggage, and tracing backends.
+- Exception messages, dead-letter records, and retry metadata.
+- Databases storing publication state or event payloads.
+- Message brokers, queues, backups, and analytics exports.
+- Dashboards, alert notifications, tickets, and support screenshots.
 
-**Che dữ liệu nhạy cảm phải bắt đầu từ lúc thiết kế payload và instrumentation.** Redaction tại collector hoặc log backend chỉ là lớp phòng vệ bổ sung; nếu dữ liệu thô đã được ghi ra nguồn thì bản sao đó có thể đã rời khỏi vùng kiểm soát.
+**Masking sensitive data must start when designing the payload and instrumentation.** Redaction at the collector or log backend is only an additional defense layer; if raw data has already been written at the source, that copy may have already left your control boundary.
 
-Bài học thuộc chương **Bảo mật** của module **SPRING_MODULITH_DOCUMENTATION_OBSERVABILITY**. Module này hướng dẫn dùng Spring Modulith để sinh tài liệu ranh giới application module và quan sát tương tác giữa các phần trong ứng dụng Spring Boot, bao gồm module graph, Actuator, event metrics, tracing và context propagation.
+This lesson belongs to the **Security** chapter of the **SPRING_MODULITH_DOCUMENTATION_OBSERVABILITY** module. This module guides you in using Spring Modulith to generate application module boundary documentation and observe interactions between parts of a Spring Boot application, including the module graph, Actuator, event metrics, tracing, and context propagation.
 
-### Mục tiêu học tập
+### Learning objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Nhận diện dữ liệu nhạy cảm trong event payload và telemetry.
-2. Thiết kế event DTO chỉ chứa dữ liệu tối thiểu cần cho listener.
-3. Tránh ghi payload, token và exception chứa dữ liệu cá nhân vào logs/traces.
-4. Dùng allowlist, masking, tokenization hoặc mã hóa đúng vị trí.
-5. Kiểm soát dữ liệu đi qua MDC, trace attributes, baggage và metric tags.
-6. Đánh giá rủi ro khi event được persist hoặc externalize.
-7. Thiết lập quyền truy cập, retention và quy trình xử lý dữ liệu.
-8. Viết test phát hiện rò rỉ dữ liệu qua log, span, metric, database và broker.
+1. Identify sensitive data in event payloads and telemetry.
+2. Design event DTOs containing only the minimal data needed by listeners.
+3. Avoid logging payloads, tokens, and exceptions containing personal data into logs/traces.
+4. Apply allowlisting, masking, tokenization, or encryption in the right places.
+5. Control data flowing through MDC, trace attributes, baggage, and metric tags.
+6. Assess risks when events are persisted or externalized.
+7. Establish access controls, retention, and data handling procedures.
+8. Write tests to detect data leaks through logs, spans, metrics, databases, and brokers.
 
-## 2. Phân loại dữ liệu trước khi tạo event
+## 2. Classify data before creating an event
 
-Trước khi định nghĩa event, hãy xác định payload chứa loại dữ liệu nào và listener nào thực sự cần chúng.
+Before defining an event, determine what categories of data the payload contains and which listeners actually need them.
 
-| Nhóm dữ liệu | Ví dụ | Cách xử lý mặc định |
+| Data category | Examples | Default handling |
 | --- | --- | --- |
-| Bí mật xác thực | Password, access token, refresh token, API key, private key, session cookie. | Không đưa vào event hoặc telemetry. Truyền credential qua secret manager hoặc cơ chế xác thực riêng. |
-| Dữ liệu cá nhân | Họ tên, email, số điện thoại, địa chỉ, ngày sinh, mã định danh. | Chỉ dùng khi có mục đích nghiệp vụ rõ; ưu tiên reference/token và hạn chế người nhận. |
-| Dữ liệu thanh toán | PAN, CVV, tài khoản ngân hàng, payment credential. | Không phát dữ liệu thẻ nhạy cảm; dùng token từ payment provider và tuân thủ chính sách thanh toán. |
-| Dữ liệu nghiệp vụ nhạy cảm | Giá trị đơn hàng, hạn mức, hợp đồng, thông tin nội bộ. | Phân loại theo mức độ nhạy cảm, giới hạn listener và thời gian lưu. |
-| Dữ liệu kỹ thuật | Trace ID, span ID, module identifier, event type. | Thường phù hợp cho correlation nếu không chứa định danh người dùng; vẫn cần kiểm soát access và retention. |
+| Authentication secrets | Passwords, access tokens, refresh tokens, API keys, private keys, session cookies. | Do not include in events or telemetry. Pass credentials via a secret manager or dedicated authentication mechanism. |
+| Personal data | Full name, email, phone number, address, date of birth, identification numbers. | Use only when there is a clear business purpose; prefer references/tokens and restrict recipients. |
+| Payment data | PAN, CVV, bank account, payment credentials. | Do not emit sensitive card data; use tokens from the payment provider and comply with payment policies. |
+| Sensitive business data | Order value, credit limits, contracts, internal information. | Classify by sensitivity, restrict listeners, and limit retention time. |
+| Technical data | Trace ID, span ID, module identifier, event type. | Generally suitable for correlation if it contains no user identifier; still requires access and retention controls. |
 
-Không phải mọi mã định danh đều vô hại. Customer ID, order ID hoặc IP address có thể liên kết tới một cá nhân khi kết hợp với dữ liệu khác. Hash một email hoặc số điện thoại cũng không tự động biến dữ liệu thành vô danh, nhất là khi miền giá trị có thể đoán được.
+Not every identifier is harmless. Customer ID, order ID, or IP address can be linked to an individual when combined with other data. Hashing an email or phone number does not automatically make data anonymous either, especially when the value domain is guessable.
 
-### 2.1. Áp dụng nguyên tắc data minimization
+### 2.1. Apply the principle of data minimization
 
-Với mỗi field, đặt câu hỏi:
+For each field, ask:
 
-- Listener nào cần field này?
-- Listener cần giá trị đầy đủ hay chỉ cần biết có/không, loại hoặc trạng thái?
-- Có thể dùng opaque reference thay cho dữ liệu gốc không?
-- Field có cần tồn tại sau khi listener hoàn tất không?
-- Field có bị log, serialize, retry hoặc gửi sang broker không?
-- Ai có quyền đọc bản lưu và trong bao lâu?
+- Which listener needs this field?
+- Does the listener need the full value, or only existence, type, or status?
+- Can an opaque reference be used instead of the original data?
+- Does the field need to exist after the listener finishes?
+- Will the field be logged, serialized, retried, or sent to a broker?
+- Who has permission to read the stored copy and for how long?
 
-Ví dụ, listener notification có thể chỉ cần `orderReference` và `notificationType`. Nó thường không cần password, access token, số thẻ hay toàn bộ địa chỉ thanh toán. Nếu cần email để gửi thông báo, hãy lấy dữ liệu qua một service có kiểm tra quyền truy cập tại thời điểm xử lý, hoặc dùng một delivery destination đã được quản lý riêng theo chính sách.
+For example, a notification listener may only need `orderReference` and `notificationType`. It usually does not need a password, access token, card number, or full billing address. If an email is required to send a notification, fetch it through an access-controlled service at processing time, or use a delivery destination managed separately under policy.
 
-### 2.2. Event payload là một bản sao dữ liệu
+### 2.2. An event payload is a copy of data
 
-Một khi dữ liệu được đặt vào event, nó có thể sống lâu hơn request đã tạo ra nó. Listener async có thể xử lý sau vài giây hoặc vài giờ; retry có thể giữ publication chưa hoàn tất; broker có thể giữ message theo retention policy. Vì vậy, không coi event là object tạm thời chỉ vì nó được publish trong cùng JVM.
+Once data is placed into an event, it can outlive the request that created it. Async listeners may process it seconds or hours later; retries can keep an incomplete publication alive; brokers can retain messages per retention policy. Therefore, do not treat an event as a transient object simply because it is published within the same JVM.
 
-Nếu event phải mang snapshot để bảo đảm semantics tại thời điểm phát, chỉ đưa vào những facts cần thiết. Khi snapshot có field nhạy cảm, cần xác định rõ nơi lưu, mã hóa, quyền đọc và thời điểm xóa. Không thay snapshot bằng lookup hiện tại nếu điều đó làm sai ý nghĩa nghiệp vụ của event.
+If an event must carry a snapshot to preserve semantics at publish time, include only the necessary facts. When a snapshot contains sensitive fields, clearly define where it is stored, encryption, read permissions, and deletion timing. Do not replace a snapshot with a current lookup if doing so breaks the business meaning of the event.
 
-## 3. Thiết kế event an toàn
+## 3. Designing safe events
 
-### 3.1. Ưu tiên event DTO tối thiểu
+### 3.1. Prefer minimal event DTOs
 
-Ví dụ event chỉ mang reference và dữ liệu nghiệp vụ cần thiết:
+Example event carrying only a reference and required business data:
 
 ~~~java
 public record OrderPlaced(
@@ -80,9 +80,9 @@ public record OrderPlaced(
 ) {}
 ~~~
 
-`orderReference` cần là mã opaque không tiết lộ thông tin cá nhân và không thể suy ra trực tiếp từ email/số điện thoại. `salesChannel` phải thuộc tập giá trị giới hạn. Nếu listener cần thêm thông tin, nó dùng `orderReference` để gọi application service có kiểm soát quyền.
+`orderReference` should be an opaque code that does not reveal personal data and cannot be inferred directly from an email/phone number. `salesChannel` must belong to a bounded set of values. If a listener needs additional details, it uses `orderReference` to call an access-controlled application service.
 
-Ví dụ publisher:
+Example publisher:
 
 ~~~java
 public class OrderApplicationService {
@@ -94,7 +94,7 @@ public class OrderApplicationService {
     }
 
     public void placeOrder(Order order) {
-        // Persist order và hoàn tất các bước nghiệp vụ cần thiết.
+        // Persist order and complete required business steps.
         events.publishEvent(new OrderPlaced(
             UUID.randomUUID(),
             order.publicReference(),
@@ -105,44 +105,44 @@ public class OrderApplicationService {
 }
 ~~~
 
-Ví dụ chỉ minh họa cấu trúc; thời gian nên được cung cấp qua `Clock` để dễ kiểm thử. Không đưa entity JPA đầy đủ vào event vì entity có thể chứa quan hệ, lazy fields, credential hoặc dữ liệu không dành cho consumer.
+This example only illustrates structure; timestamps should be supplied via a `Clock` for easier testing. Do not put a full JPA entity into an event because the entity may contain relationships, lazy fields, credentials, or data not intended for consumers.
 
-### 3.2. Không publish entity hoặc request object nguyên trạng
+### 3.2. Do not publish entities or request objects as-is
 
-Tránh các kiểu payload:
+Avoid payload patterns like:
 
 ~~~java
-// Không nên: entity có thể chứa nhiều field nhạy cảm và quan hệ.
+// Avoid: entity may contain sensitive fields and relationships.
 events.publishEvent(orderEntity);
 
-// Không nên: request có thể mang token, địa chỉ và thông tin thanh toán.
+// Avoid: request may carry tokens, addresses, and payment details.
 events.publishEvent(new OrderCreatedEvent(httpRequest));
 ~~~
 
-Tạo event DTO tường minh giúp reviewer thấy chính xác dữ liệu nào rời module. Nếu cần serialize, schema của DTO trở thành một phần contract cần được review.
+Creating explicit event DTOs helps reviewers see exactly what data leaves the module. If serialization is needed, the DTO schema becomes part of the contract that must be reviewed.
 
-### 3.3. Tránh đưa secret vào event rồi trông chờ @JsonIgnore
+### 3.3. Avoid putting secrets into events and relying on @JsonIgnore
 
-`@JsonIgnore` có thể ảnh hưởng Jackson serialization trong một số cấu hình, nhưng không bảo vệ mọi đường đi. Java record `toString()`, logger, serializer khác, reflection, debugger hoặc custom mapper vẫn có thể làm lộ field. Annotation không thay thế việc loại bỏ dữ liệu khỏi payload.
+`@JsonIgnore` can affect Jackson serialization in certain configurations, but it does not protect every path. Java record `toString()`, loggers, other serializers, reflection, debuggers, or custom mappers can still expose the field. An annotation is no substitute for removing the data from the payload.
 
-Nếu một secret không cần cho consumer, không đưa nó vào event. Nếu nghiệp vụ bắt buộc truyền một credential, hãy xem đó là một luồng secret riêng với encryption, access control, expiry và audit; không coi event bus là secret manager.
+If a secret is not needed by consumers, do not put it in the event. If business logic strictly requires passing a credential, treat it as a separate secret flow with encryption, access control, expiry, and auditing; do not treat the event bus as a secret manager.
 
-## 4. Bảo vệ listener và ranh giới module
+## 4. Protecting listeners and module boundaries
 
-Spring Modulith giúp tổ chức application module và event listener theo ranh giới rõ ràng. Tuy nhiên, ranh giới module không tự động là ranh giới bảo mật. Mọi listener nhận event cần được xem như một consumer có quyền đọc payload.
+Spring Modulith helps organize application modules and event listeners along clear boundaries. However, a module boundary is not automatically a security boundary. Every listener receiving an event must be treated as a consumer permitted to read its payload.
 
-### 4.1. Kiểm tra nhu cầu dữ liệu của từng listener
+### 4.1. Review the data needs of each listener
 
-Ví dụ:
+Example:
 
-| Listener | Dữ liệu tối thiểu | Không nên nhận |
+| Listener | Minimal data | Should not receive |
 | --- | --- | --- |
-| Inventory listener | Order reference, item references, quantities cần giữ chỗ. | Customer password, payment token, full profile. |
-| Notification listener | Order reference, notification type hoặc destination reference. | Payment credential, toàn bộ entity order. |
-| Reporting listener | Event type, timestamp, dimension đã được phê duyệt. | Raw email, address hoặc payload không cần thiết. |
-| Payment listener | Order reference, amount/currency nếu cần, payment intent reference. | Password, session cookie, CVV. |
+| Inventory listener | Order reference, item references, quantities to reserve. | Customer password, payment token, full profile. |
+| Notification listener | Order reference, notification type, or destination reference. | Payment credentials, entire order entity. |
+| Reporting listener | Event type, timestamp, approved dimensions. | Raw email, address, or unnecessary payload. |
+| Payment listener | Order reference, amount/currency if needed, payment intent reference. | Password, session cookie, CVV. |
 
-### 4.2. Ví dụ listener dùng application service
+### 4.2. Example listener using an application service
 
 ~~~java
 @Component
@@ -168,27 +168,27 @@ class OrderNotificationListener {
 }
 ~~~
 
-Trong ví dụ, listener không cần nhận trực tiếp email hoặc địa chỉ từ event. `OrderQueryService` chịu trách nhiệm kiểm tra quyền và trả về projection tối thiểu. Nếu listener chạy bất đồng bộ, cần xác định quyền được đánh giá ở thời điểm publish hay thời điểm consume; đây là quyết định nghiệp vụ và bảo mật cần ghi tài liệu.
+In this example, the listener does not need to receive an email or address directly from the event. `OrderQueryService` is responsible for checking permissions and returning a minimal projection. If the listener runs asynchronously, determine whether permissions are evaluated at publish time or consume time; this is a business and security decision that must be documented.
 
-### 4.3. Không coi mọi module trong cùng ứng dụng đều đáng tin như nhau
+### 4.3. Do not treat all modules in the same application as equally trusted
 
-Một module có thể bị lỗi hoặc bị khai thác. Giới hạn dữ liệu theo nguyên tắc least privilege:
+A module can have bugs or be compromised. Restrict data according to the principle of least privilege:
 
-- Chỉ expose event cần thiết cho consumer.
-- Không dùng event chung chứa toàn bộ customer/order profile cho mọi module.
-- Tách event theo mục đích và quyền dữ liệu.
-- Giữ application service/API module làm điểm kiểm tra quyền truy cập.
-- Review listener mới như một thay đổi về data access.
+- Expose only the events needed by consumers.
+- Do not use a shared event containing the entire customer/order profile for every module.
+- Split events by purpose and data permissions.
+- Keep module application services/APIs as access-control enforcement points.
+- Review new listeners as a data access change.
 
-Module graph giúp nhận diện dependency, nhưng không thay thế access-control review. Khi một module mới subscribe event, hãy kiểm tra xem dữ liệu trong event có vượt quá nhu cầu của module đó không.
+The module graph helps identify dependencies, but it does not replace an access-control review. When a new module subscribes to an event, verify whether the data in the event exceeds that module's needs.
 
-## 5. Không ghi event payload vào log
+## 5. Do not write event payloads to logs
 
-Log thường là nơi rò rỉ dữ liệu nhanh nhất vì developer có thể thêm một dòng debug trong lúc xử lý sự cố.
+Logs are often the fastest leak vector because developers may add a debug line while troubleshooting an incident.
 
-### 5.1. Tránh log toàn bộ event hoặc entity
+### 5.1. Avoid logging entire events or entities
 
-Không nên:
+Avoid:
 
 ~~~java
 log.info("Received event: {}", event);
@@ -196,9 +196,9 @@ log.debug("Order payload: {}", objectMapper.writeValueAsString(event));
 log.error("Failed to process event " + event, exception);
 ~~~
 
-Record Java tự sinh `toString()` có thể in tất cả component. JSON serialization cũng có thể đưa field nhạy cảm vào log. Exception message đôi khi chứa URL, query parameter, request body hoặc thông tin do upstream trả về.
+Auto-generated Java record `toString()` methods can print all components. JSON serialization can also write sensitive fields into logs. Exception messages sometimes contain URLs, query parameters, request bodies, or details returned by upstream services.
 
-Nên log một allowlist metadata:
+Instead, log an allowlist of metadata:
 
 ~~~java
 log.info(
@@ -209,11 +209,11 @@ log.info(
 );
 ~~~
 
-Chỉ log `orderReference` nếu đây là reference opaque đã được phê duyệt cho log search. Nếu reference vẫn có thể liên kết tới một cá nhân, cần giới hạn quyền và retention hoặc dùng correlation key riêng.
+Only log `orderReference` if it is an opaque reference approved for log search. If the reference can still be linked to an individual, restrict access and retention or use a separate correlation key.
 
-### 5.2. Structured logging theo allowlist
+### 5.2. Allowlist-based structured logging
 
-Với structured logging, tạo object log riêng chỉ gồm field được phép:
+With structured logging, construct a dedicated log object containing only permitted fields:
 
 ~~~java
 Map<String, Object> fields = Map.of(
@@ -229,30 +229,30 @@ log.atInfo()
     .log("Application event received");
 ~~~
 
-Đây là ví dụ dùng structured logging API của SLF4J phiên bản hỗ trợ fluent logging. Nếu logger hoặc encoder không hỗ trợ, dùng DTO log-safe và encoder tương ứng. Không serialize event gốc rồi cố xóa một vài field sau đó.
+This example uses SLF4J's fluent structured logging API. If your logger or encoder does not support it, use a log-safe DTO and matching encoder. Do not serialize the original event and try to strip a few fields afterward.
 
-### 5.3. Masking là lớp phòng vệ bổ sung
+### 5.3. Masking is an additional defense layer
 
-Nếu hệ thống bắt buộc nhận log record có thể chứa dữ liệu nhạy cảm, có thể bổ sung masking tại logging encoder, appender hoặc collector. Ví dụ:
+If the system must handle log records that could contain sensitive data, masking can be added at the logging encoder, appender, or collector. For example:
 
-- Mask email thành dạng rút gọn chỉ để hỗ trợ nhận diện.
-- Chỉ giữ bốn chữ số cuối của một định danh nếu chính sách cho phép.
-- Loại bỏ header `Authorization`, cookie và query parameter nhạy cảm.
-- Thay payload bằng kích thước, content type hoặc checksum không thể đảo ngược theo threat model.
+- Mask emails into a shortened form solely to aid recognition.
+- Retain only the last four digits of an identifier if policy permits.
+- Strip `Authorization` headers, cookies, and sensitive query parameters.
+- Replace payloads with size, content type, or an irreversible checksum per threat model.
 
-Masking bằng regex trên chuỗi log dễ bỏ sót JSON lồng nhau, encoding khác nhau, tên field mới hoặc dữ liệu đã escape. Ưu tiên structured logging với allowlist ở nguồn; kiểm thử masking trên nhiều dạng payload và lỗi.
+Regex-based masking on log strings easily misses nested JSON, varying encodings, new field names, or escaped data. Prefer allowlist-based structured logging at the source; test masking across diverse payload shapes and error cases.
 
-### 5.4. Exception message cũng là dữ liệu đầu vào không tin cậy
+### 5.4. Exception messages are also untrusted input
 
-Không log nguyên exception message nếu nó có thể chứa dữ liệu từ request hoặc upstream. Có thể ghi exception class, error code đã chuẩn hóa, module và trace ID; giữ stack trace theo chính sách truy cập. Khi cần chi tiết nhạy cảm để hỗ trợ, dùng kho sự cố có quyền hạn chế và thời gian lưu ngắn, không phát tán vào log chung.
+Do not log raw exception messages if they might contain request or upstream data. You can record the exception class, standardized error code, module, and trace ID; keep stack traces under access policy. When sensitive details are needed for support, use an incident store with restricted permissions and short retention rather than broadcasting them into general logs.
 
-## 6. Bảo vệ traces, span attributes và baggage
+## 6. Protecting traces, span attributes, and baggage
 
-Tracing thường được chia sẻ rộng giữa developer, SRE và nhiều service. Một span attribute có thể được index và truy vấn lâu dài, nên không đưa payload nghiệp vụ vào span chỉ để tiện debug.
+Traces are often widely shared across developers, SREs, and multiple services. A span attribute can be indexed and queried long-term, so do not put business payloads into spans merely for debugging convenience.
 
-### 6.1. Chỉ thêm attributes có ích và được phê duyệt
+### 6.1. Only add useful, approved attributes
 
-Ví dụ attributes phù hợp:
+Examples of suitable attributes:
 
 - `module.identifier=payment`
 - `module.invocation-type=BEAN`
@@ -260,15 +260,15 @@ Ví dụ attributes phù hợp:
 - `payment.outcome=DECLINED`
 - `service.name=shop-service`
 
-Các giá trị trên cần tuân theo taxonomy có giới hạn và không tiết lộ lý do nhạy cảm. Không gắn:
+These values must follow a bounded taxonomy and not disclose sensitive reasons. Do not attach:
 
-- Full event JSON hoặc request/response body.
-- Access token, cookie, API key, password.
-- Email, số điện thoại, địa chỉ hoặc payment credential.
-- Query SQL chứa dữ liệu khách hàng.
-- Exception message thô có thể chứa payload.
+- Full event JSON or request/response bodies.
+- Access tokens, cookies, API keys, passwords.
+- Emails, phone numbers, addresses, or payment credentials.
+- SQL queries containing customer data.
+- Raw exception messages that may contain payloads.
 
-### 6.2. Ví dụ tạo span an toàn
+### 6.2. Example of creating a safe span
 
 ~~~java
 Span span = tracer.nextSpan().name("order.notification").start();
@@ -286,32 +286,32 @@ try (Tracer.SpanInScope scope = tracer.withSpan(span)) {
 }
 ~~~
 
-Ví dụ sử dụng API của Micrometer Tracing. Hãy kiểm tra bridge và convention của phiên bản đang dùng; `span.error(exception)` có thể ghi exception message/stack tùy implementation. Nếu exception chứa dữ liệu nhạy cảm, cần xử lý ở nguồn hoặc cấu hình exception recording phù hợp, không chỉ dựa vào tag tự tạo.
+This example uses the Micrometer Tracing API. Check the bridge and conventions of your version; `span.error(exception)` may record exception messages/stacks depending on the implementation. If an exception contains sensitive data, sanitize it at the source or configure exception recording appropriately rather than relying only on custom tags.
 
-### 6.3. Baggage có thể lan qua nhiều service
+### 6.3. Baggage can propagate across multiple services
 
-Baggage được thiết kế để truyền context qua ranh giới service. Vì vậy, một field nhạy cảm được đưa vào baggage có thể lan sang downstream service và instrumentation khác.
+Baggage is designed to propagate context across service boundaries. Consequently, a sensitive field placed in baggage can spread to downstream services and other instrumentation.
 
-Chỉ cho phép các baggage key có mục đích rõ, giá trị không nhạy cảm và kích thước nhỏ. Không truyền email, token, customer profile hoặc payment data qua baggage. Nếu cần correlation, dùng trace ID hoặc một opaque correlation key có chính sách truy cập phù hợp.
+Allow only baggage keys with a clear purpose, non-sensitive values, and small size. Do not propagate emails, tokens, customer profiles, or payment data via baggage. If correlation is needed, use the trace ID or an opaque correlation key with an appropriate access policy.
 
-### 6.4. Kiểm soát span events và exception recording
+### 6.4. Control span events and exception recording
 
-Span event cũng có thể chứa attributes và payload. Không gọi `recordException` một cách máy móc nếu exception message có thể chứa dữ liệu nhạy cảm. Đánh giá:
+Span events can also carry attributes and payloads. Do not call `recordException` mechanically if exception messages can contain sensitive data. Evaluate:
 
-- Có cần lưu exception message không?
-- Có thể ghi error code đã chuẩn hóa thay thế không?
-- Stack trace có thể tiết lộ SQL, path hoặc input không?
-- Ai có quyền đọc trace và retention bao lâu?
+- Is storing the exception message necessary?
+- Can a standardized error code be recorded instead?
+- Could the stack trace reveal SQL, paths, or inputs?
+- Who has permission to read traces and what is the retention period?
 
-Sampling không phải biện pháp bảo mật. Trace bị sampling loại ở một lần chạy khác vẫn có thể được ghi ở lần tiếp theo; dữ liệu nhạy cảm phải được loại bỏ trước khi tạo/export span.
+Sampling is not a security control. A trace dropped by sampling in one run can still be recorded on the next; sensitive data must be removed before creating/exporting spans.
 
-## 7. Không đưa dữ liệu nhạy cảm vào metric tags
+## 7. Do not put sensitive data into metric tags
 
-Metrics thường được giữ lâu, được aggregate và được nhiều dashboard truy vấn. Metric labels có cardinality cao vừa tăng chi phí vừa làm lộ dữ liệu.
+Metrics are typically retained long-term, aggregated, and queried by many dashboards. High-cardinality metric labels both increase cost and leak data.
 
-### 7.1. Tag an toàn có miền giá trị nhỏ
+### 7.1. Safe tags with small value domains
 
-Ví dụ:
+Example:
 
 ~~~java
 Counter.builder("shop.module.event.processed")
@@ -323,128 +323,128 @@ Counter.builder("shop.module.event.processed")
     .increment();
 ~~~
 
-Các tag `module`, `event_type` và `outcome` cần lấy từ danh sách có kiểm soát. Không dùng giá trị do người dùng nhập trực tiếp nếu nó có thể tạo vô số series.
+The tags `module`, `event_type`, and `outcome` should come from controlled lists. Do not use direct user-supplied values if they can create unbounded series.
 
-### 7.2. Không dùng các giá trị sau làm metric label
+### 7.2. Do not use the following values as metric labels
 
 - `email`, `phone`, `customer_id`, `order_id`.
 - `trace_id`, `span_id`, session ID.
-- Access token, API key, cookie hoặc authorization header.
-- Raw URL, query string hoặc exception message.
-- Nội dung event, tên file tùy ý hoặc giá trị nhập tự do.
+- Access tokens, API keys, cookies, or authorization headers.
+- Raw URLs, query strings, or exception messages.
+- Event contents, arbitrary filenames, or free-form input values.
 
-Một giá trị đã hash vẫn có thể tạo cardinality rất cao và có thể bị dò ngược nếu miền đầu vào nhỏ. Hash không biến customer ID thành label an toàn.
+A hashed value can still create very high cardinality and can be brute-forced if the input domain is small. Hashing does not turn a customer ID into a safe label.
 
-### 7.3. Giới hạn dimension cho event metrics
+### 7.3. Limit dimensions for event metrics
 
-Spring Modulith event metrics thường dùng module và event type làm chiều quan sát. Nếu tùy biến tag cho per-event counter, chỉ thêm dimension có tập giá trị nhỏ như channel hoặc outcome đã chuẩn hóa. Không thêm `customerId`, `orderReference` hoặc payload field.
+Spring Modulith event metrics typically use module and event type as observation dimensions. If customizing tags for per-event counters, only add dimensions with small value sets such as channel or standardized outcome. Do not add `customerId`, `orderReference`, or payload fields.
 
-Metrics chỉ cần trả lời câu hỏi tổng hợp: event nào tăng, module nào phát nhiều, outcome nào lỗi. Để điều tra một event cụ thể, dùng trace/log với quyền kiểm soát thích hợp.
+Metrics only need to answer aggregate questions: which events are rising, which module publishes most, which outcomes are failing. To investigate a specific event, use traces/logs with appropriate access controls.
 
-### 7.4. Kiểm tra cardinality trước khi phát hành
+### 7.4. Check cardinality before release
 
-Đánh giá số tổ hợp tag tối đa. Ví dụ 8 module × 6 event type × 4 outcome = 192 series cho một metric. Thêm 100.000 customer ID có thể đẩy số tổ hợp lý thuyết lên hàng chục triệu. Đây là lý do không đưa ID duy nhất vào metric labels, ngay cả khi nó không phải PII trực tiếp.
+Estimate the maximum number of tag combinations. For example, 8 modules × 6 event types × 4 outcomes = 192 series for one metric. Adding 100,000 customer IDs can push theoretical combinations into the tens of millions. This is why unique IDs must not be placed in metric labels, even if they are not direct PII.
 
-## 8. Event publication persistence và externalization
+## 8. Event publication persistence and externalization
 
-Spring Modulith event flow có thể đi qua nhiều cơ chế lưu trữ và truyền tải. Hãy xem mỗi nơi là một data store hoặc data processor có trách nhiệm bảo vệ payload.
+Spring Modulith event flows can pass through multiple storage and transport mechanisms. Treat each place as a data store or data processor responsible for protecting the payload.
 
 ### 8.1. Event Publication Registry
 
-Event Publication Registry theo dõi publication tới transactional listeners và trạng thái xử lý theo cấu hình. Khi dùng implementation có persistence, cần kiểm tra chính xác dữ liệu publication nào được lưu, serializer nào được sử dụng, thời gian giữ bản ghi và ai có quyền truy cập database.
+The Event Publication Registry tracks publications to transactional listeners and processing status according to configuration. When using a persistent implementation, verify exactly what publication data is stored, which serializer is used, how long records are retained, and who has database access.
 
-Không giả định mọi cấu hình Spring Modulith đều lưu nguyên event payload theo cùng một cách. Hành vi phụ thuộc phiên bản, registry implementation và serializer. Hãy kiểm tra schema/database thực tế của dự án và xác định liệu serialized event có chứa field nhạy cảm hay không.
+Do not assume every Spring Modulith setup persists the raw event payload the same way. Behavior depends on the version, registry implementation, and serializer. Inspect your project's actual schema/database and verify whether serialized events contain sensitive fields.
 
-Nếu payload được lưu:
+If payloads are stored:
 
-- Giới hạn quyền đọc database và bảng publication.
-- Mã hóa storage/backup theo chính sách.
-- Không ghi payload ra SQL logs hoặc debug logs.
-- Xác định retention và quy trình cleanup publication đã hoàn tất.
-- Xác định cách xử lý bản ghi lỗi, retry và dead-letter.
+- Restrict read access to the database and publication tables.
+- Encrypt storage/backups per policy.
+- Do not write payloads to SQL logs or debug logs.
+- Define retention and cleanup procedures for completed publications.
+- Define handling for failed records, retries, and dead letters.
 
-### 8.2. Event externalization và message broker
+### 8.2. Event externalization and message brokers
 
-Nếu event được externalize sang Kafka, RabbitMQ hoặc broker khác, payload trở thành dữ liệu truyền qua ranh giới process. Cần:
+If events are externalized to Kafka, RabbitMQ, or another broker, payloads become data crossing process boundaries. You should:
 
-- Chỉ externalize event được phép chia sẻ.
-- Dùng schema/DTO có allowlist field.
-- Bật TLS và xác thực producer/consumer.
-- Áp dụng ACL theo topic/queue và consumer group.
-- Mã hóa field nhạy cảm ở cấp payload nếu threat model yêu cầu.
-- Kiểm soát retention, replay, dead-letter queue và backup.
-- Không ghi raw message vào broker client logs.
+- Externalize only events approved for sharing.
+- Use schemas/DTOs with field allowlists.
+- Enable TLS and authenticate producers/consumers.
+- Apply ACLs per topic/queue and consumer group.
+- Encrypt sensitive fields at the payload level if the threat model requires it.
+- Control retention, replay, dead-letter queues, and backups.
+- Do not log raw messages in broker client logs.
 
-Mã hóa đường truyền không ngăn consumer được cấp quyền đọc payload; ACL không ngăn một consumer hợp lệ ghi payload vào log. Cần kết hợp minimization, authorization và kiểm soát downstream.
+Transport encryption does not prevent an authorized consumer from reading the payload; ACLs do not prevent a legitimate consumer from logging the payload. Combine minimization, authorization, and downstream controls.
 
-### 8.3. Retry và dead-letter có thể kéo dài thời gian lưu
+### 8.3. Retries and dead letters can extend retention time
 
-Một event lỗi có thể bị retry nhiều lần hoặc được chuyển vào dead-letter queue. Hãy tính cả các bản sao này trong data inventory. Khi sửa/xóa dữ liệu theo yêu cầu retention hoặc privacy, cần xác định cách xử lý message đã retry, dead-letter, backup và replay archive.
+A failed event may be retried repeatedly or moved into a dead-letter queue. Include these copies in your data inventory. When updating/deleting data for retention or privacy requirements, define how retried messages, dead letters, backups, and replay archives are handled.
 
-### 8.4. Event metrics không cần payload
+### 8.4. Event metrics do not need payloads
 
-Event publication metrics có thể theo dõi module và event type mà không cần lưu business payload. Không thêm raw event content vào metric tag hoặc custom metric description. Nếu cần đo outcome listener, phát counter với outcome đã chuẩn hóa và cardinality thấp.
+Event publication metrics can track modules and event types without storing business payloads. Do not add raw event content to metric tags or custom metric descriptions. If listener outcomes must be measured, emit counters with standardized, low-cardinality outcomes.
 
-## 9. Masking, pseudonymization và encryption
+## 9. Masking, pseudonymization, and encryption
 
-Ba kỹ thuật này giải quyết các mục tiêu khác nhau. Không dùng chúng thay thế cho data minimization.
+These three techniques address different goals. Do not use them as a substitute for data minimization.
 
-| Kỹ thuật | Mục tiêu | Ví dụ | Giới hạn |
+| Technique | Goal | Example | Limitations |
 | --- | --- | --- | --- |
-| Masking | Che một phần giá trị khi hiển thị. | Hiển thị email ở dạng rút gọn hoặc chỉ bốn số cuối. | Giá trị gốc vẫn có thể tồn tại ở nguồn; phần còn lại vẫn có thể nhận diện. |
-| Pseudonymization/tokenization | Thay định danh trực tiếp bằng reference khác. | Customer reference ngẫu nhiên hoặc token do vault quản lý. | Có thể liên kết lại nếu có mapping; vẫn cần bảo vệ như dữ liệu có khả năng nhận diện. |
-| Hash/HMAC | Tạo giá trị dẫn xuất để so khớp/correlation. | HMAC một identifier với secret key được quản lý riêng. | Hash thường có thể bị dò nếu input dễ đoán; HMAC vẫn là pseudonymous data và key phải được bảo vệ. |
-| Encryption | Bảo vệ confidentiality khi lưu/truyền. | Mã hóa field payload trước khi persist. | Consumer có key vẫn đọc được; key management và authorization vẫn cần thiết. |
+| Masking | Partially obscure a value when displayed. | Display an email in shortened form or only the last four digits. | The original value may still exist at the source; the remaining part may still be identifying. |
+| Pseudonymization/tokenization | Replace direct identifiers with another reference. | Random customer reference or vault-managed token. | Can be re-linked if the mapping exists; must still be protected as identifiable data. |
+| Hash/HMAC | Produce derived values for matching/correlation. | HMAC an identifier with a separately managed secret key. | Plain hashes can be guessed if inputs are predictable; HMAC remains pseudonymous data and the key must be protected. |
+| Encryption | Protect confidentiality at rest/in transit. | Encrypt payload fields before persisting. | Consumers holding the key can still read it; key management and authorization remain necessary. |
 
-### 9.1. Masking ở nguồn
+### 9.1. Masking at the source
 
-Nếu một field không cần cho consumer, loại bỏ field khỏi event. Nếu chỉ cần hiển thị một phần, tạo một projection đã mask trước khi log hoặc đưa vào giao diện hỗ trợ. Đừng dựa vào masking ở Grafana hoặc log UI vì dữ liệu gốc có thể vẫn được truy vấn qua API hoặc export.
+If a field is not needed by consumers, remove it from the event. If only partial display is needed, create a masked projection before logging or sending it to a support UI. Do not rely on masking in Grafana or a log UI because the raw data may still be queryable via API or export.
 
-Ví dụ hàm mask email chỉ nên được dùng khi policy cho phép hiển thị một phần:
+For example, an email-masking function should only be used when policy permits partial display:
 
 ~~~java
 String masked = emailMasker.mask(customerEmail);
 log.info("Notification destination selected: {}", masked);
 ~~~
 
-Không tự viết regex mask đơn giản rồi coi đó là kiểm soát privacy hoàn chỉnh. Dùng thư viện/policy đã được review, test Unicode, email format, dữ liệu lỗi và trường hợp null.
+Do not write a simple regex masker yourself and treat it as a complete privacy control. Use a reviewed library/policy and test Unicode, email formats, malformed inputs, and null cases.
 
-### 9.2. Pseudonymization cho correlation
+### 9.2. Pseudonymization for correlation
 
-Nếu cần liên kết nhiều record của cùng một customer mà không lưu email trực tiếp, có thể dùng reference ngẫu nhiên hoặc HMAC có key:
+If multiple records for the same customer must be linked without storing email directly, you can use a random reference or keyed HMAC:
 
 ~~~java
 String correlationKey = hmacService.sign(customerId);
 ~~~
 
-Giá trị này vẫn có thể liên kết các hoạt động của cùng người dùng và có thể là dữ liệu cá nhân giả danh theo chính sách áp dụng. Giới hạn nơi được dùng, thời gian lưu và quyền truy cập. Không dùng plain SHA-256 trên email/phone làm “ẩn danh”; attacker có thể thử từ điển các giá trị phổ biến.
+This value can still link activities of the same user and may constitute pseudonymous personal data under applicable policy. Restrict where it is used, retention duration, and access permissions. Do not use plain SHA-256 on emails/phones as "anonymization"; attackers can run dictionary attacks against common values.
 
-### 9.3. Encryption cho payload thật sự cần thiết
+### 9.3. Encryption for genuinely necessary payloads
 
-Nếu event phải chứa dữ liệu nhạy cảm vì consumer cần snapshot chính xác, cân nhắc mã hóa field hoặc payload trước khi persist/transport:
+If an event must contain sensitive data because consumers require an exact snapshot, consider encrypting fields or payloads before persisting/transporting:
 
-- Dùng envelope encryption hoặc dịch vụ quản lý khóa phù hợp.
-- Lưu key encryption material tách khỏi database/broker chứa ciphertext.
-- Xác định consumer nào được phép decrypt.
-- Hỗ trợ key rotation và version metadata.
-- Không ghi plaintext trước hoặc sau bước encrypt vào log/trace.
-- Có kế hoạch xử lý replay, backup và key revocation.
+- Use envelope encryption or an appropriate key management service.
+- Store key encryption material separately from the database/broker holding ciphertext.
+- Define which consumers are permitted to decrypt.
+- Support key rotation and version metadata.
+- Do not write plaintext before or after the encryption step into logs/traces.
+- Plan for replay, backups, and key revocation.
 
-Mã hóa toàn bộ event bằng một key dùng chung cho mọi module có thể làm mất ý nghĩa least privilege. Nếu mọi consumer đều có cùng key, một module bị xâm nhập có thể giải mã mọi payload. Cần tách key/permission theo data domain và consumer khi threat model yêu cầu.
+Encrypting all events with a single key shared by every module can defeat least privilege. If every consumer holds the same key, one compromised module can decrypt every payload. Separate keys/permissions by data domain and consumer when the threat model demands it.
 
-### 9.4. TLS và encryption at rest
+### 9.4. TLS and encryption at rest
 
-TLS bảo vệ dữ liệu trên đường truyền giữa service, broker, collector và backend. Encryption at rest bảo vệ storage/backup khi bị truy cập vật lý hoặc ở tầng lưu trữ. Cả hai đều không ngăn người dùng hợp lệ truy vấn dữ liệu plaintext qua ứng dụng.
+TLS protects data in transit between services, brokers, collectors, and backends. Encryption at rest protects storage/backups against physical or storage-layer access. Neither prevents an authorized user from querying plaintext data through the application.
 
-Vì vậy, vẫn phải giảm payload, giới hạn quyền đọc, quản lý key, audit truy cập và đặt retention. Không xem “đã bật TLS” là đủ để event payload an toàn.
+Therefore, you still must minimize payloads, restrict read permissions, manage keys, audit access, and set retention. Do not treat "TLS is enabled" as sufficient to keep event payloads safe.
 
-## 10. Bảo vệ Actuator và observability backends
+## 10. Protecting Actuator and observability backends
 
-Telemetry có thể tiết lộ cấu trúc hệ thống, tên module, trạng thái dependency, lưu lượng nghiệp vụ và thông tin lỗi. Endpoint quản trị cần được bảo vệ như một bề mặt truy cập nội bộ.
+Telemetry can reveal system structure, module names, dependency health, business traffic, and error details. Administrative endpoints must be protected as an internal access surface.
 
-### 10.1. Chỉ expose endpoint cần thiết
+### 10.1. Expose only necessary endpoints
 
-Ví dụ cấu hình giới hạn endpoint:
+Example endpoint restriction configuration:
 
 ~~~yaml
 management:
@@ -457,76 +457,76 @@ management:
       show-details: when-authorized
 ~~~
 
-Danh sách trên là ví dụ. Chỉ expose `/actuator/modulith` nếu đội vận hành thực sự cần xem module structure qua endpoint. Không expose công khai các endpoint có thể tiết lộ environment, configuration, heap hoặc thông tin nội bộ.
+The list above is an example. Only expose `/actuator/modulith` if operations genuinely need to view module structure via the endpoint. Do not publicly expose endpoints that can reveal environment, configuration, heap, or internal details.
 
-### 10.2. Phân quyền theo vai trò
+### 10.2. Role-based authorization
 
-Một cách triển khai phổ biến:
+A common deployment approach:
 
-- Prometheus scrape account chỉ đọc endpoint metrics cần thiết.
-- Người vận hành có quyền truy cập health và module information theo vai trò.
-- Developer truy cập traces/logs theo service/team và môi trường được cấp.
-- Người quản trị bảo mật quản lý credential, key và audit policy.
-- Dashboard dùng service account có quyền đọc đúng datasource và folder.
+- Prometheus scrape account only reads required metrics endpoints.
+- Operators have role-based access to health and module information.
+- Developers access traces/logs scoped by assigned service/team and environment.
+- Security administrators manage credentials, keys, and audit policies.
+- Dashboards use service accounts with read permissions to the exact datasource and folder.
 
-Không dùng một tài khoản admin dùng chung cho ứng dụng, Prometheus, Grafana và tracing backend. Dùng service identity riêng, credential rotation và network policy.
+Do not share a single admin account across the application, Prometheus, Grafana, and the tracing backend. Use separate service identities, credential rotation, and network policies.
 
-### 10.3. Bảo vệ trace/log backend
+### 10.3. Protect trace/log backends
 
-Thiết lập RBAC theo team, service và environment; giới hạn export/download; bật audit log cho truy vấn nhạy cảm; đặt retention theo phân loại dữ liệu. Nếu backend hỗ trợ field-level redaction hoặc tenant isolation, cấu hình như defense in depth và kiểm thử bằng tài khoản có quyền khác nhau.
+Configure RBAC by team, service, and environment; restrict exports/downloads; enable audit logging for sensitive queries; set retention per data classification. If the backend supports field-level redaction or tenant isolation, configure it as defense in depth and test with accounts holding different permissions.
 
-### 10.4. Tránh đưa payload vào dashboard và alert
+### 10.4. Avoid putting payloads in dashboards and alerts
 
-Dashboard/alert notification có thể được gửi qua email, chat hoặc incident platform. Chỉ đưa service, module, event type, outcome, trace link và mã tham chiếu đã được phê duyệt. Không chèn raw exception, request body, email hoặc payload vào alert annotation.
+Dashboard/alert notifications may be sent over email, chat, or an incident platform. Include only service, module, event type, outcome, trace link, and approved reference IDs. Do not inject raw exceptions, request bodies, emails, or payloads into alert annotations.
 
-Một trace link cũng cần quyền truy cập tương ứng; người nhận alert không tự động có quyền đọc mọi span của trace đó.
+A trace link also requires corresponding access permissions; alert recipients do not automatically have permission to read every span in that trace.
 
-## 11. Retention, deletion và audit
+## 11. Retention, deletion, and auditing
 
-Payload nhạy cảm cần lifecycle rõ từ lúc publish đến lúc mọi bản sao được xóa hoặc hết hạn.
+Sensitive payloads require a clear lifecycle from publish time until all copies are deleted or expire.
 
-### 11.1. Lập data inventory
+### 11.1. Build a data inventory
 
-Ghi lại event type và các nơi dữ liệu có thể xuất hiện:
+Document event types and every place data can appear:
 
-| Nơi lưu/truyền | Câu hỏi cần trả lời |
+| Storage/transport location | Question to answer |
 | --- | --- |
-| Application memory | Event sống trong bao lâu và có thể dump heap không? |
-| Event Publication Registry | Publication payload/metadata nào được persist? |
-| Database backup | Bản sao lưu có cùng retention và access policy không? |
-| Message broker | Topic/queue retention, replay và ACL thế nào? |
-| Dead-letter/retry | Message lỗi được giữ bao lâu và ai được đọc? |
-| Application logs | Có payload hoặc exception nhạy cảm không? |
-| Trace backend | Attributes/events có dữ liệu nhận diện không? |
-| Analytics/export | Có bản sao ở data lake, report hoặc file tải xuống không? |
+| Application memory | How long does the event live and can it be heap-dumped? |
+| Event Publication Registry | What publication payload/metadata is persisted? |
+| Database backup | Do backups share the same retention and access policy? |
+| Message broker | What are topic/queue retention, replay, and ACLs? |
+| Dead-letter/retry | How long are failed messages kept and who can read them? |
+| Application logs | Are there sensitive payloads or exceptions? |
+| Trace backend | Do attributes/events contain identifying data? |
+| Analytics/export | Are there copies in data lakes, reports, or downloaded files? |
 
-### 11.2. Đặt retention theo mục đích
+### 11.2. Set retention by purpose
 
-Không giữ mọi telemetry cùng một thời hạn. Metrics tổng hợp không chứa PII có thể có retention dài hơn; logs và traces chi tiết thường cần retention ngắn hơn; payload event persist phải theo yêu cầu nghiệp vụ và chính sách dữ liệu. Quy định thời gian cho cả primary store, replica, backup, dead-letter và export.
+Do not keep all telemetry for the same duration. Aggregated metrics without PII can have longer retention; detailed logs and traces usually need shorter retention; persisted event payloads must follow business requirements and data policies. Specify timeframes for primary stores, replicas, backups, dead letters, and exports.
 
-### 11.3. Xóa dữ liệu và quyền được yêu cầu
+### 11.3. Data deletion and requested rights
 
-Nếu có yêu cầu xóa hoặc sửa dữ liệu cá nhân, cần xác định:
+If there is a request to delete or correct personal data, identify:
 
-- Event nào chứa hoặc tham chiếu dữ liệu đó.
-- Publication record, retry và dead-letter nào còn tồn tại.
-- Broker replay/archive và backup có thể giữ bản sao không.
-- Log/trace backend có hỗ trợ deletion hoặc retention policy phù hợp không.
-- Có thể xóa mapping token/reference mà không phá audit nghiệp vụ không.
+- Which events contain or reference that data.
+- Which publication records, retries, and dead letters still exist.
+- Whether broker replay/archives and backups may hold copies.
+- Whether log/trace backends support deletion or appropriate retention policies.
+- Whether token/reference mappings can be deleted without breaking business audits.
 
-Không hứa xóa hoàn toàn ngay lập tức nếu backup immutable hoặc retention bắt buộc tồn tại. Ghi rõ quy trình, thời hạn và ngoại lệ pháp lý theo chính sách của tổ chức.
+Do not promise immediate complete deletion if immutable backups or mandatory retention exist. Document procedures, timelines, and legal exceptions according to organizational policy.
 
-### 11.4. Audit truy cập
+### 11.4. Access auditing
 
-Ghi nhận ai đã truy cập payload nhạy cảm, khi nào, qua ứng dụng hoặc backend nào và mục đích hợp lệ. Audit log cũng phải được thiết kế không chứa chính secret/payload đang cần bảo vệ. Không ghi token hoặc dữ liệu đầy đủ vào audit record chỉ để chứng minh có truy cập.
+Record who accessed sensitive payloads, when, through which application or backend, and for what valid purpose. Audit logs must themselves be designed not to contain the very secrets/payloads being protected. Do not write tokens or full data into audit records merely to prove access occurred.
 
-## 12. Kiểm thử để phát hiện rò rỉ payload
+## 12. Testing to detect payload leaks
 
-Chính sách bảo mật cần được kiểm chứng bằng test. Một event có thể an toàn trong đường thành công nhưng bị lộ trong log exception, retry hoặc dead-letter.
+Security policies must be verified with tests. An event can be safe on the happy path yet leak inside exception logs, retries, or dead letters.
 
-### 12.1. Dùng synthetic sentinel values
+### 12.1. Use synthetic sentinel values
 
-Tạo dữ liệu giả có chuỗi dễ nhận diện, không dùng dữ liệu khách hàng thật:
+Create fake data with easily recognizable strings rather than real customer data:
 
 ~~~java
 static final String SECRET_SENTINEL =
@@ -535,11 +535,11 @@ static final String EMAIL_SENTINEL =
     "privacy-test@example.invalid";
 ~~~
 
-Sau khi publish event và chạy listener, tìm các sentinel trong những bề mặt cần bảo vệ. Nếu sentinel xuất hiện trong log, span, metric tag hoặc payload không được phép, test phải fail.
+After publishing an event and running the listener, search for sentinels across protected surfaces. If a sentinel appears in unauthorized logs, spans, metric tags, or payloads, the test must fail.
 
-### 12.2. Test log không chứa secret
+### 12.2. Test that logs contain no secrets
 
-Với Logback, có thể dùng `ListAppender` trong test để thu log event:
+With Logback, you can use `ListAppender` in tests to capture log events:
 
 ~~~java
 ListAppender<ILoggingEvent> appender = new ListAppender<>();
@@ -563,18 +563,18 @@ try {
 }
 ~~~
 
-Đây là ví dụ cho Logback; nếu ứng dụng dùng logging implementation khác, dùng test appender tương ứng. Kiểm tra cả formatted message và structured arguments/MDC fields vì secret có thể nằm ngoài message text.
+This is a Logback example; if the application uses another logging implementation, use the corresponding test appender. Check both formatted messages and structured arguments/MDC fields because secrets may sit outside the message text.
 
-### 12.3. Test span không chứa payload nhạy cảm
+### 12.3. Test that spans contain no sensitive payloads
 
-Sau khi thu span bằng in-memory exporter, kiểm tra:
+After collecting spans with an in-memory exporter, check:
 
-- Span attributes không có key hoặc value nhạy cảm.
-- Span events không chứa exception message có sentinel.
-- Baggage không chứa secret hoặc PII.
-- Resource attributes không chứa user/customer identifier.
+- Span attributes contain no sensitive keys or values.
+- Span events contain no exception messages with sentinels.
+- Baggage contains no secrets or PII.
+- Resource attributes contain no user/customer identifiers.
 
-Ví dụ kiểm tra attribute values:
+Example checking attribute values:
 
 ~~~java
 SpanData span = exporter.getFinishedSpanItems().get(0);
@@ -584,9 +584,9 @@ assertThat(attributes).doesNotContain(SECRET_SENTINEL);
 assertThat(attributes).doesNotContain(EMAIL_SENTINEL);
 ~~~
 
-Trong test đầy đủ, duyệt thêm `span.getEvents()` và resource attributes; không chỉ kiểm tra attribute map. Tránh serialize toàn bộ `SpanData` vào assertion message nếu test failure có thể làm lộ sentinel trong CI logs.
+In a complete test, also iterate over `span.getEvents()` and resource attributes; do not check only the attribute map. Avoid serializing the entire `SpanData` into an assertion failure message if test failures could expose sentinels in CI logs.
 
-### 12.4. Test metric không có tag nhạy cảm
+### 12.4. Test that metrics have no sensitive tags
 
 ~~~java
 for (Meter meter : meterRegistry.getMeters()) {
@@ -597,11 +597,11 @@ for (Meter meter : meterRegistry.getMeters()) {
 }
 ~~~
 
-Có thể kiểm tra thêm tag key thuộc allowlist và cardinality của các meter nghiệp vụ không vượt ngưỡng dự kiến. Không cần quét tất cả meter nội bộ của framework bằng một allowlist cứng nếu chúng có convention riêng; tập trung vào meter do ứng dụng sở hữu.
+You can also verify that tag keys belong to an allowlist and that cardinality of business meters does not exceed expected thresholds. You do not need to scan all internal framework meters with a rigid allowlist if they follow their own conventions; focus on application-owned meters.
 
-### 12.5. Test serialized event và publication persistence
+### 12.5. Test serialized events and publication persistence
 
-Kiểm tra serialization của event:
+Test event serialization:
 
 ~~~java
 String json = objectMapper.writeValueAsString(event);
@@ -610,153 +610,153 @@ assertThat(json).doesNotContain(SECRET_SENTINEL);
 assertThat(json).doesNotContain(EMAIL_SENTINEL);
 ~~~
 
-Nếu ứng dụng dùng persistent Event Publication Registry, viết integration test với đúng registry/serializer đang chạy để kiểm tra dữ liệu thực sự được lưu. Đừng chỉ test `ObjectMapper` mặc định nếu production dùng serializer khác.
+If the application uses a persistent Event Publication Registry, write integration tests with the actual registry/serializer running to verify what data is actually persisted. Do not test only the default `ObjectMapper` if production uses a different serializer.
 
-### 12.6. Test broker và dead-letter
+### 12.6. Test brokers and dead letters
 
-Với event externalized, dùng broker test container hoặc fake broker để kiểm tra message body, headers và dead-letter record. Xác nhận:
+For externalized events, use a broker test container or fake broker to inspect message bodies, headers, and dead-letter records. Confirm:
 
-- Chỉ field được phép xuất hiện.
-- Secret không bị đưa vào header hoặc message key.
-- Log producer/consumer không ghi raw message.
-- Retry/dead-letter không làm phát sinh bản sao plaintext ngoài policy.
-- ACL và TLS được kiểm tra trong integration environment phù hợp.
+- Only permitted fields appear.
+- Secrets are not placed into headers or message keys.
+- Producer/consumer logs do not record raw messages.
+- Retries/dead letters do not generate plaintext copies outside policy.
+- ACLs and TLS are verified in an appropriate integration environment.
 
-### 12.7. Kiểm tra cả đường lỗi
+### 12.7. Test failure paths as well
 
-Tạo test cho:
+Create tests for:
 
-- Listener ném exception có message chứa sentinel.
-- Retry publication nhiều lần.
-- Serialization failure.
-- Externalization/broker failure.
-- Timeout khi gọi downstream service.
-- Logging ở catch block và global exception handler.
+- Listeners throwing exceptions whose message contains a sentinel.
+- Repeated publication retries.
+- Serialization failures.
+- Externalization/broker failures.
+- Timeouts when calling downstream services.
+- Logging in catch blocks and global exception handlers.
 
-Một test chỉ kiểm tra đường thành công chưa đủ. Rò rỉ thường xuất hiện khi log lỗi hoặc dump payload để chẩn đoán.
+A test checking only the happy path is insufficient. Leaks frequently happen when logging errors or dumping payloads for diagnosis.
 
-## 13. Quy trình xử lý khi phát hiện dữ liệu bị lộ
+## 13. Procedure when data exposure is detected
 
-Nếu sentinel hoặc dữ liệu nhạy cảm xuất hiện ở telemetry, xử lý theo quy trình incident của tổ chức:
+If a sentinel or sensitive data appears in telemetry, follow your organization's incident process:
 
-1. Xác định field, event type, service, module và thời gian bắt đầu.
-2. Tìm mọi nơi đã nhận bản sao: logs, traces, metrics, registry database, broker, dead-letter, backup và export.
-3. Ngăn phát sinh thêm bằng cách loại field khỏi payload/instrumentation hoặc tạm dừng đường export bị ảnh hưởng theo kế hoạch vận hành.
-4. Hạn chế quyền truy cập tới bản ghi đã phát tán.
-5. Đánh giá có cần rotate/revoke credential nếu secret thực sự bị lộ.
-6. Xóa hoặc rút ngắn retention theo quy trình được phê duyệt và khả năng của từng backend.
-7. Ghi audit và thông báo cho owner/privacy/security team theo chính sách.
-8. Thêm regression test để ngăn lỗi tái diễn.
+1. Identify the field, event type, service, module, and start time.
+2. Locate every place that received a copy: logs, traces, metrics, registry database, broker, dead letters, backups, and exports.
+3. Stop further generation by removing the field from payloads/instrumentation or pausing affected export paths per operational plan.
+4. Restrict access to already-emitted records.
+5. Assess whether credentials need rotation/revocation if a real secret was exposed.
+6. Delete or shorten retention per approved procedures and each backend's capabilities.
+7. Record an audit entry and notify owner/privacy/security teams per policy.
+8. Add regression tests to prevent recurrence.
 
-Không chỉ xóa log trên dashboard rồi coi sự cố đã kết thúc. Cần xác định replica, backup, archive, dead-letter và downstream export có còn bản sao không.
+Do not merely delete logs in a dashboard and consider the incident closed. Verify whether replicas, backups, archives, dead letters, and downstream exports still hold copies.
 
-## 14. Những hiểu lầm cần tránh
+## 14. Misconceptions to avoid
 
-**“Event chỉ chạy trong cùng JVM nên payload không nhạy cảm.”** Sai. Event có thể được log, persist, retry, externalize hoặc serialize bởi listener.
+**"Events only run in the same JVM so the payload isn't sensitive."** False. Events can be logged, persisted, retried, externalized, or serialized by listeners.
 
-**“Module boundary là security boundary.”** Không. Spring Modulith giúp cấu trúc module; quyền đọc event phải được đánh giá theo listener và data domain.
+**"Module boundaries are security boundaries."** No. Spring Modulith helps structure modules; event read permissions must be evaluated by listener and data domain.
 
-**“Dùng `@JsonIgnore` là đủ.”** Không. Logger, `toString()`, serializer khác hoặc custom mapper vẫn có thể lộ field.
+**"Using `@JsonIgnore` is enough."** No. The annotation only affects certain serializers; `toString()`, loggers, and other serializers can still expose fields.
 
-**“Masking ở collector giải quyết mọi rủi ro.”** Không. Dữ liệu thô có thể đã tồn tại ở application logs, exporter buffers hoặc đường truyền trước collector.
+**"Collector masking solves all risks."** No. Raw data may already exist in application logs, exporter buffers, or transit before reaching the collector.
 
-**“Hash customer ID thì có thể dùng làm metric label.”** Không. Hash vẫn có cardinality cao và có thể bị dò; metric labels không phải kho định danh.
+**"If we hash the customer ID, we can use it as a metric label."** No. Hashes still have high cardinality and can be brute-forced; metric labels are not an identifier store.
 
-**“Trace sampling giúp bảo vệ dữ liệu.”** Không. Sampling không bảo đảm trace có dữ liệu nhạy cảm sẽ luôn bị loại; phải loại dữ liệu trước khi tạo span.
+**"Trace sampling protects data."** No. Sampling does not guarantee traces containing sensitive data will always be dropped; data must be removed before creating spans.
 
-**“TLS và encryption at rest là đủ.”** Không. Người dùng hợp lệ hoặc consumer có key vẫn có thể đọc plaintext; cần minimization, RBAC, audit và retention.
+**"TLS and encryption at rest are enough."** No. Authorized users or consumers with keys can still read plaintext; minimization, RBAC, auditing, and retention are required.
 
-**“Event publication metric cho biết payload an toàn.”** Không. Metric publication chỉ đo hoạt động được instrument; nó không kiểm tra nội dung payload.
+**"Event publication metrics show the payload is safe."** No. Publication metrics only measure instrumented activity; they do not inspect payload contents.
 
-## 15. Checklist bảo mật trước khi phát hành
+## 15. Pre-release security checklist
 
-1. **Data inventory:** event type và field đã được phân loại theo sensitivity.
-2. **Minimization:** mỗi listener chỉ nhận field thực sự cần.
-3. **Event DTO:** không publish entity, HTTP request hoặc object có credential.
-4. **Logging:** không log event/entity nguyên trạng; exception message được kiểm soát.
-5. **Tracing:** span attributes, events và baggage không chứa secret/PII.
-6. **Metrics:** labels chỉ dùng dimension có miền giá trị nhỏ; không chứa ID duy nhất.
-7. **Persistence:** đã kiểm tra Event Publication Registry, serializer, database và backup.
-8. **Externalization:** topic/queue ACL, TLS, schema, retry và dead-letter được bảo vệ.
-9. **Masking/tokenization:** thực hiện ở nguồn theo policy; pseudonymous data vẫn được bảo vệ.
-10. **Encryption:** key tách khỏi ciphertext, có rotation và quyền decrypt theo consumer.
-11. **Actuator:** chỉ expose endpoint cần thiết và bảo vệ bằng network/authentication.
-12. **Backend access:** RBAC, tenant isolation, audit và retention được cấu hình.
-13. **Alert/dashboard:** không đưa payload hoặc exception nhạy cảm vào notification.
-14. **Tests:** sentinel không xuất hiện trong log, span, metric, database hoặc broker ngoài allowlist.
-15. **Failure paths:** retry, exception, dead-letter và serialization failure đã được kiểm tra.
-16. **Incident response:** có owner và quy trình thu hồi/rotate/xóa khi phát hiện leak.
+1. **Data inventory:** event types and fields are classified by sensitivity.
+2. **Minimization:** each listener receives only the fields it genuinely needs.
+3. **Event DTOs:** no entities, HTTP requests, or objects containing credentials are published.
+4. **Logging:** events/entities are not logged verbatim; exception messages are controlled.
+5. **Tracing:** span attributes, events, and baggage contain no secrets/PII.
+6. **Metrics:** labels only use low-cardinality dimensions; no unique IDs.
+7. **Persistence:** Event Publication Registry, serializers, database, and backups are inspected.
+8. **Externalization:** topic/queue ACLs, TLS, schemas, retries, and dead letters are protected.
+9. **Masking/tokenization:** performed at the source per policy; pseudonymous data remains protected.
+10. **Encryption:** keys separated from ciphertext, rotation enabled, and decrypt permissions scoped per consumer.
+11. **Actuator:** only necessary endpoints exposed and protected via network/authentication.
+12. **Backend access:** RBAC, tenant isolation, auditing, and retention are configured.
+13. **Alerts/dashboards:** no sensitive payloads or exceptions injected into notifications.
+14. **Tests:** sentinels do not appear in logs, spans, metrics, databases, or brokers outside allowlists.
+15. **Failure paths:** retries, exceptions, dead letters, and serialization failures have been tested.
+16. **Incident response:** owners and procedures exist for revocation/rotation/deletion upon leak detection.
 
-## 16. Bài tập thực hành
+## 16. Practice exercises
 
-### Bài 1 — Thiết kế event an toàn
+### Exercise 1 — Design a safe event
 
-Cho một event `OrderPlaced` ban đầu chứa toàn bộ Customer entity, địa chỉ giao hàng, email, payment token và danh sách sản phẩm. Thiết kế lại DTO tối thiểu cho inventory, payment và notification. Giải thích field nào cần reference và field nào không được đưa vào event.
+Given an initial `OrderPlaced` event containing the full Customer entity, shipping address, email, payment token, and item list, redesign minimal DTOs for inventory, payment, and notification. Explain which fields should be references and which fields must not be placed in the event.
 
-### Bài 2 — Phát hiện log leak
+### Exercise 2 — Detect a log leak
 
-Tạo một test listener nhận event có sentinel email/token. Cố tình log event bằng `toString()`, chạy test với ListAppender và quan sát test fail. Sửa logger thành allowlist metadata rồi chạy lại.
+Create a test listener receiving an event with sentinel email/token values. Intentionally log the event with `toString()`, run the test with ListAppender, and observe the test fail. Fix the logger to use allowlisted metadata and re-run.
 
-### Bài 3 — Trace attributes và baggage
+### Exercise 3 — Trace attributes and baggage
 
-Tạo span cho module notification. Thử thêm email vào attribute và baggage trong test, sau đó viết assertion phát hiện sentinel. Thay bằng event type và opaque correlation reference đã được phê duyệt.
+Create a span for the notification module. Try adding an email to attributes and baggage in a test, then write assertions to detect the sentinel. Replace it with the event type and an approved opaque correlation reference.
 
-### Bài 4 — Metric cardinality
+### Exercise 4 — Metric cardinality
 
-Tạo counter theo module/event type/outcome. Thử thêm customer ID làm tag và tính số series. Viết test kiểm tra tag keys/values thuộc allowlist.
+Create a counter by module/event type/outcome. Try adding customer ID as a tag and calculate the number of series. Write a test verifying that tag keys/values belong to an allowlist.
 
-### Bài 5 — Publication persistence
+### Exercise 5 — Publication persistence
 
-Trong test environment, bật Event Publication Registry có persistence theo cấu hình dự án. Publish event và kiểm tra dữ liệu được lưu/serialize. Xác nhận payload không chứa secret ngoài policy và quyền đọc database được giới hạn.
+In a test environment, enable the persistent Event Publication Registry per project configuration. Publish an event and inspect the stored/serialized data. Confirm the payload contains no out-of-policy secrets and database read access is restricted.
 
-### Bài 6 — Externalized event
+### Exercise 6 — Externalized events
 
-Externalize một event test tới broker. Kiểm tra message body, headers, TLS/ACL, retry và dead-letter. Xác nhận producer/consumer logs không ghi raw message.
+Externalize a test event to a broker. Inspect the message body, headers, TLS/ACLs, retries, and dead letters. Confirm producer/consumer logs do not write raw messages.
 
-### Bài 7 — Incident tabletop
+### Exercise 7 — Incident tabletop
 
-Giả lập phát hiện access token trong log backend. Lập danh sách bản sao, cách ngăn phát sinh mới, cách revoke credential, xóa dữ liệu theo retention và regression test cần bổ sung.
+Simulate discovering an access token in the log backend. List all copies, how to stop new occurrences, how to revoke credentials, retention-based deletion steps, and regression tests to add.
 
-### Câu hỏi tự kiểm tra
+### Self-check questions
 
-**Câu 1.** Vì sao không nên publish toàn bộ entity JPA làm application event?
+**Question 1.** Why should a full JPA entity not be published as an application event?
 
-**Đáp án:** Entity có thể chứa dữ liệu vượt nhu cầu listener, quan hệ lazy, credential và field nhạy cảm. DTO tường minh giúp giới hạn payload và review contract.
+**Answer:** An entity may contain data beyond listener needs, lazy relationships, credentials, and sensitive fields. Explicit DTOs restrict the payload and make contract reviews possible.
 
-**Câu 2.** `@JsonIgnore` có bảo đảm field không xuất hiện trong log không?
+**Question 2.** Does `@JsonIgnore` guarantee a field will not appear in logs?
 
-**Đáp án:** Không. Annotation chỉ tác động một số serializer; `toString()`, logger và serializer khác vẫn có thể lộ field.
+**Answer:** No. The annotation only affects certain serializers; `toString()`, loggers, and other serializers can still expose the field.
 
-**Câu 3.** Vì sao không thêm email hoặc customer ID vào metric tags?
+**Question 3.** Why should emails or customer IDs not be added to metric tags?
 
-**Đáp án:** Chúng có thể nhận diện người dùng và tạo cardinality rất cao; metrics nên dùng dimension tổng hợp có miền giá trị nhỏ.
+**Answer:** They can identify users and create very high cardinality; metrics should use aggregated dimensions with small value domains.
 
-**Câu 4.** Baggage có rủi ro gì?
+**Question 4.** What risk does baggage carry?
 
-**Đáp án:** Baggage có thể được truyền qua nhiều service và instrumentation. Một giá trị nhạy cảm có thể lan rộng ngoài service ban đầu.
+**Answer:** Baggage can propagate across multiple services and instrumentation. A sensitive value can spread beyond the originating service.
 
-**Câu 5.** Collector redaction có thay thế data minimization ở nguồn không?
+**Question 5.** Does collector redaction replace data minimization at the source?
 
-**Đáp án:** Không. Dữ liệu có thể đã được ghi hoặc truyền trước khi tới collector; redaction chỉ là lớp phòng vệ bổ sung.
+**Answer:** No. Data may already have been written or transmitted before reaching the collector; redaction is only an additional defense layer.
 
-**Câu 6.** Event Publication Registry có luôn lưu nguyên payload không?
+**Question 6.** Does the Event Publication Registry always store the full raw payload?
 
-**Đáp án:** Không thể giả định như vậy. Cần kiểm tra registry implementation, serializer, phiên bản và database schema thực tế.
+**Answer:** You cannot assume so. You must check the actual registry implementation, serializer, version, and database schema.
 
-**Câu 7.** Encryption có thay thế authorization không?
+**Question 7.** Does encryption replace authorization?
 
-**Đáp án:** Không. Consumer có key vẫn giải mã được; cần giới hạn ai có key, ai được đọc và audit truy cập.
+**Answer:** No. Consumers holding the key can still decrypt; you still need to restrict who holds keys, who can read, and audit access.
 
-## 17. Tài liệu tham khảo
+## 17. References
 
-- [Spring Modulith — Application Events](https://docs.spring.io/spring-modulith/reference/events.html): application events và Event Publication Registry.
-- [Spring Modulith — Production-ready Features](https://docs.spring.io/spring-modulith/reference/production-ready.html): module-entry observations và event metrics.
-- [Spring Boot — Actuator Endpoints](https://docs.spring.io/spring-boot/reference/actuator/endpoints.html): expose và bảo vệ management endpoints.
-- [Spring Boot — Tracing](https://docs.spring.io/spring-boot/reference/actuator/tracing.html): tracing, propagation và correlation.
-- [OpenTelemetry — Security](https://opentelemetry.io/docs/security/): các cân nhắc bảo mật khi thu thập và truyền telemetry.
-- [OpenTelemetry — Trace API](https://opentelemetry.io/docs/specs/otel/trace/api/): spans, attributes, events và links.
-- [OpenTelemetry — Baggage](https://opentelemetry.io/docs/concepts/signals/baggage/): truyền baggage qua các service.
-- [OWASP — Logging Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html): dữ liệu cần tránh ghi log và bảo vệ log.
-- [OWASP — Cryptographic Storage Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Cryptographic_Storage_Cheat_Sheet.html): nguyên tắc bảo vệ dữ liệu lưu trữ.
+- [Spring Modulith — Application Events](https://docs.spring.io/spring-modulith/reference/events.html): application events and the Event Publication Registry.
+- [Spring Modulith — Production-ready Features](https://docs.spring.io/spring-modulith/reference/production-ready.html): module-entry observations and event metrics.
+- [Spring Boot — Actuator Endpoints](https://docs.spring.io/spring-boot/reference/actuator/endpoints.html): exposing and securing management endpoints.
+- [Spring Boot — Tracing](https://docs.spring.io/spring-boot/reference/actuator/tracing.html): tracing, propagation, and correlation.
+- [OpenTelemetry — Security](https://opentelemetry.io/docs/security/): security considerations when collecting and transmitting telemetry.
+- [OpenTelemetry — Trace API](https://opentelemetry.io/docs/specs/otel/trace/api/): spans, attributes, events, and links.
+- [OpenTelemetry — Baggage](https://opentelemetry.io/docs/concepts/signals/baggage/): propagating baggage across services.
+- [OWASP — Logging Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html): data to avoid logging and securing logs.
+- [OWASP — Cryptographic Storage Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Cryptographic_Storage_Cheat_Sheet.html): principles for protecting stored data.
 
-**Ghi nhớ:** bảo vệ event payload bằng cách chỉ phát dữ liệu listener thực sự cần, không log hoặc gắn payload vào span/metric, kiểm soát persistence và externalization, rồi bổ sung masking, encryption, RBAC, audit và retention. Với Spring Modulith, module graph và event listener giúp xác định ai có thể nhận event; chúng không tự cấp quyền hay tự loại bỏ dữ liệu nhạy cảm. Hãy kiểm thử bằng sentinel trên cả đường thành công lẫn đường lỗi để phát hiện rò rỉ trước khi phát hành.
+**Key takeaway:** protect event payloads by emitting only the data listeners genuinely need, never logging or attaching payloads to spans/metrics, controlling persistence and externalization, and adding masking, encryption, RBAC, auditing, and retention. With Spring Modulith, the module graph and event listeners help identify who can receive an event; they do not automatically grant permissions or strip sensitive data. Test with sentinels across both happy paths and failure paths to detect leaks before release.

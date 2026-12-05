@@ -1,12 +1,12 @@
-# Đọc bằng `findById`, `findAll` và `findAllById`
+# Reading with `findById`, `findAll`, and `findAllById`
 
-Spring Data KeyValue cung cấp các thao tác đọc cơ bản thông qua repository để ứng dụng lấy entity theo định danh hoặc duyệt một tập entity. Ba phương thức thường dùng là `findById`, `findAll` và `findAllById`. Chúng có kiểu kết quả và hợp đồng khác nhau: tìm một ID trả về `Optional`, đọc toàn bộ trả về `Iterable`, còn đọc theo nhiều ID cũng trả về `Iterable` và có thể không tìm thấy đủ mọi ID được yêu cầu.
+Spring Data KeyValue provides basic read operations through repositories so applications can retrieve entities by identifier or iterate over a collection of entities. The three commonly used methods are `findById`, `findAll`, and `findAllById`. They have different return types and contracts: looking up a single ID returns `Optional`, reading all returns `Iterable`, and reading by multiple IDs also returns `Iterable` and may not find every requested ID.
 
-Với Spring Data KeyValue, repository làm việc trên kiểu entity đã khai báo. Mapping metadata xác định keyspace và thuộc tính `@Id`; adapter thực hiện việc đọc dữ liệu từ store. Vì vậy, `findById("p-101")` trong `PersonRepository` tìm entity `Person` có ID tương ứng trong keyspace của `Person`, không phải tìm một chuỗi ID trên toàn bộ mọi keyspace.
+With Spring Data KeyValue, a repository operates on its declared entity type. Mapping metadata determines the keyspace and `@Id` property; the adapter performs the actual data read from the store. Therefore, `findById("p-101")` in `PersonRepository` looks up the `Person` entity with that ID inside `Person`'s keyspace, rather than searching a string ID across all keyspaces.
 
-## 1. Chuẩn bị entity và repository
+## 1. Preparing the Entity and Repository
 
-Ví dụ sử dụng một entity `Person` được lưu trong keyspace `people`:
+The example uses a `Person` entity stored in the `people` keyspace:
 
 ```java
 import org.springframework.data.annotation.Id;
@@ -44,7 +44,7 @@ public class Person {
 }
 ```
 
-Khai báo repository:
+Repository declaration:
 
 ```java
 import org.springframework.data.keyvalue.repository.KeyValueRepository;
@@ -53,13 +53,13 @@ public interface PersonRepository extends KeyValueRepository<Person, String> {
 }
 ```
 
-Tham số generic đầu tiên là kiểu entity (`Person`), tham số thứ hai là kiểu ID (`String`). Repository cần được Spring Data KeyValue phát hiện thông qua cấu hình repository, ví dụ `@EnableMapRepositories` khi dùng Map repository.
+The first generic parameter is the entity type (`Person`), and the second is the ID type (`String`). The repository must be discovered by Spring Data KeyValue through repository configuration, such as `@EnableMapRepositories` when using Map repositories.
 
-`@KeySpace("people")` xác định vùng logic chứa các Person. `@Id` đánh dấu thuộc tính dùng làm key trong vùng đó. Khi repository đọc theo ID, metadata entity cho phép adapter xác định đúng keyspace trước khi tra cứu ID.
+`@KeySpace("people")` defines the logical region holding `Person` records. `@Id` marks the property used as the key within that region. When the repository reads by ID, entity metadata allows the adapter to locate the right keyspace before looking up the ID.
 
-## 2. Đọc một entity bằng `findById`
+## 2. Reading a Single Entity with `findById`
 
-`findById(ID id)` tìm một entity theo định danh và trả về `Optional<T>`:
+`findById(ID id)` looks up a single entity by identifier and returns `Optional<T>`:
 
 ```java
 import java.util.Optional;
@@ -72,29 +72,29 @@ if (result.isPresent()) {
 }
 ```
 
-`Optional` biểu diễn hai khả năng rõ ràng:
+`Optional` expresses two clear outcomes:
 
-- `Optional` có giá trị: tìm thấy entity có ID được yêu cầu.
-- `Optional.empty()`: không có entity tương ứng với ID đó.
+- Present `Optional`: an entity with the requested ID was found.
+- `Optional.empty()`: no entity corresponds to that ID.
 
-Có thể xử lý trường hợp không tìm thấy bằng `orElse`, `orElseGet` hoặc `orElseThrow` tùy yêu cầu của use case:
+You can handle the not-found case with `orElse`, `orElseGet`, or `orElseThrow` depending on the use case requirements:
 
 ```java
 Person person = personRepository.findById("p-101")
-    .orElseThrow(() -> new IllegalArgumentException("Không tìm thấy Person"));
+    .orElseThrow(() -> new IllegalArgumentException("Person not found"));
 ```
 
-Nếu việc không tìm thấy là tình huống bình thường, có thể giữ kết quả `Optional` để tầng gọi tự quyết định cách phản hồi. Nếu use case yêu cầu entity bắt buộc tồn tại, `orElseThrow` giúp chuyển trạng thái thiếu dữ liệu thành lỗi nghiệp vụ hoặc lỗi ứng dụng phù hợp.
+If not finding a record is a normal condition, you can keep the `Optional` result so the caller decides how to respond. If the use case requires the entity to exist, `orElseThrow` converts the missing-data state into an appropriate domain or application exception.
 
-### Hợp đồng đầu vào
+### Input Contract
 
-ID truyền vào phải khác `null`. Phương thức tìm theo ID cần một định danh cụ thể; `null` không phải cách biểu diễn “không có điều kiện” hoặc “lấy tất cả”. Nếu cần đọc nhiều entity, dùng `findAll` hoặc `findAllById`.
+The passed ID must not be `null`. Lookup by ID requires a concrete identifier; `null` is not a way to express "no filter" or "fetch all". If you need to read multiple entities, use `findAll` or `findAllById`.
 
-`findById` không làm thay đổi dữ liệu. Nó chỉ đọc entity tại địa chỉ logic gồm keyspace và ID. Kết quả không tìm thấy không có nghĩa repository đã tạo một entity mới.
+`findById` does not mutate data. It only reads the entity at the logical address consisting of keyspace and ID. A not-found result does not mean the repository created a new entity.
 
-## 3. Đọc toàn bộ bằng `findAll`
+## 3. Reading All Entities with `findAll`
 
-`findAll()` trả về `Iterable<T>` chứa các entity thuộc repository:
+`findAll()` returns an `Iterable<T>` containing the entities belonging to the repository:
 
 ```java
 Iterable<Person> people = personRepository.findAll();
@@ -104,9 +104,9 @@ for (Person person : people) {
 }
 ```
 
-Kết quả có thể rỗng nếu keyspace chưa có dữ liệu. Kiểu trả về là `Iterable`, vì vậy nên xử lý bằng vòng lặp hoặc chuyển đổi sang collection khi use case thực sự cần các thao tác collection.
+The result can be empty if the keyspace has no data yet. The return type is `Iterable`, so process it by iterating or converting to a collection when the use case truly needs collection operations.
 
-Ví dụ chuyển kết quả thành `List`:
+Example converting the result into a `List`:
 
 ```java
 import java.util.ArrayList;
@@ -116,17 +116,17 @@ List<Person> result = new ArrayList<>();
 personRepository.findAll().forEach(result::add);
 ```
 
-`findAll()` không nhận tiêu chí lọc. Nó yêu cầu repository trả về toàn bộ entity thuộc phạm vi của repository. Nếu chỉ cần một số bản ghi, nên cân nhắc truy vấn có điều kiện hoặc `findAllById` thay vì đọc toàn bộ rồi lọc ở tầng ứng dụng.
+`findAll()` takes no filtering criteria. It asks the repository to return every entity within the repository's scope. If you only need a subset of records, consider a conditional query or `findAllById` instead of reading everything and filtering in the application layer.
 
-### Cẩn trọng với số lượng dữ liệu
+### Caution About Data Volume
 
-Đọc toàn bộ có thể tốn bộ nhớ và thời gian khi keyspace lớn. Với Map adapter, dữ liệu vốn đã được giữ trong bộ nhớ của JVM; việc tạo thêm danh sách kết quả có thể làm tăng mức sử dụng heap. Không nên gọi `findAll()` trên mỗi request nếu dữ liệu có thể tăng không giới hạn.
+Reading everything can consume significant memory and time when the keyspace is large. With the Map adapter, data is already held in JVM memory; building an additional result list can increase heap usage. Avoid calling `findAll()` on every request if the dataset can grow unbounded.
 
-Kiểu trả về `Iterable` không tự bảo đảm rằng dữ liệu được đọc lười, phân trang hoặc truyền theo luồng. Cách materialize kết quả phụ thuộc implementation repository và adapter. Nếu cần giới hạn số bản ghi hoặc sắp xếp, hãy kiểm tra abstraction và khả năng truy vấn mà adapter đang dùng hỗ trợ.
+The `Iterable` return type does not itself guarantee lazy reading, pagination, or streaming. How results are materialized depends on the repository implementation and adapter. If you need record limits or sorting, check the abstractions and query capabilities supported by the adapter in use.
 
-## 4. Đọc nhiều entity bằng `findAllById`
+## 4. Reading Multiple Entities with `findAllById`
 
-`findAllById(Iterable<ID> ids)` nhận một tập ID và trả về các entity được tìm thấy:
+`findAllById(Iterable<ID> ids)` accepts a collection of IDs and returns the entities found:
 
 ```java
 import java.util.List;
@@ -139,49 +139,49 @@ for (Person person : people) {
 }
 ```
 
-Phương thức này phù hợp khi use case đã biết những ID cần đọc. Nó thể hiện ý định truy xuất theo một tập định danh thay vì yêu cầu toàn bộ dữ liệu.
+This method fits when the use case already knows which IDs need to be read. It expresses intent to retrieve by a set of identifiers rather than requesting the entire dataset.
 
-### ID không tồn tại
+### Missing IDs
 
-Nếu một hoặc nhiều ID không có trong store, phương thức trả về những entity tìm thấy; các ID không tồn tại không tạo ra entity giả và không làm phương thức thất bại chỉ vì bị thiếu. Do đó, số entity trả về có thể nhỏ hơn số ID đầu vào.
+If one or more IDs are not present in the store, the method returns the entities that were found; missing IDs do not produce dummy entities and do not cause the method to fail solely because they are absent. Therefore, the number of returned entities may be smaller than the number of input IDs.
 
-Ví dụ:
+Example:
 
 ```text
-IDs đầu vào:       [p-101, p-102, p-103]
-Trong store có:    [p-101, p-103]
-Kết quả tìm thấy:  [Person(p-101), Person(p-103)]
+Input IDs:         [p-101, p-102, p-103]
+Present in store:  [p-101, p-103]
+Found results:     [Person(p-101), Person(p-103)]
 ```
 
-Nếu nghiệp vụ yêu cầu tất cả ID phải tồn tại, ứng dụng cần tự so sánh tập ID yêu cầu với các entity trả về và xử lý phần thiếu. `findAllById` không trả về một `Optional` riêng cho từng ID và không tự báo lỗi chỉ vì có ID không được tìm thấy.
+If business rules require all IDs to exist, the application must compare the requested ID set against the returned entities and handle the missing ones. `findAllById` does not return a separate `Optional` per ID and does not raise an error just because an ID was not found.
 
-### Hợp đồng đầu vào
+### Input Contract
 
-Iterable ID truyền vào không được là `null` và không được chứa phần tử `null`. Nếu không có ID nào cần tìm, truyền một iterable rỗng để nhận kết quả rỗng.
+The passed `Iterable` of IDs must not be `null` and must not contain `null` elements. If there are no IDs to look up, pass an empty iterable to receive an empty result.
 
-### Thứ tự kết quả
+### Result Order
 
-Không có bảo đảm rằng thứ tự entity trả về khớp với thứ tự ID đầu vào. Ví dụ, truyền `[p-103, p-101]` không có nghĩa kết quả nhất thiết phải là `[Person(p-103), Person(p-101)]`. Cũng không nên dựa vào thứ tự nội bộ của Map hoặc adapter.
+There is no guarantee that the order of returned entities matches the order of input IDs. For example, passing `[p-103, p-101]` does not mean the result must be `[Person(p-103), Person(p-101)]`. You should also not rely on the internal iteration order of a Map or adapter.
 
-Nếu nghiệp vụ cần giữ thứ tự yêu cầu, hãy tái sắp xếp kết quả ở tầng ứng dụng dựa trên ID sau khi đọc.
+If business logic requires preserving the requested order, reorder the results in the application layer by ID after reading.
 
-## 5. So sánh ba phương thức
+## 5. Comparing the Three Methods
 
-| Phương thức | Đầu vào | Kiểu kết quả | Phạm vi |
+| Method | Input | Return Type | Scope |
 |---|---|---|---|
-| `findById(id)` | Một ID khác `null` | `Optional<T>` | Tối đa một entity |
-| `findAll()` | Không có | `Iterable<T>` | Tất cả entity của repository |
-| `findAllById(ids)` | Iterable ID không null và không chứa null | `Iterable<T>` | Những entity tìm thấy trong tập ID |
+| `findById(id)` | A non-`null` ID | `Optional<T>` | At most one entity |
+| `findAll()` | None | `Iterable<T>` | All entities in the repository |
+| `findAllById(ids)` | Non-null `Iterable` of IDs containing no `null` | `Iterable<T>` | Entities found among the given IDs |
 
-Một cách chọn nhanh:
+A quick guide to choosing:
 
-- Đã có một ID và muốn biết entity có tồn tại không: dùng `findById`.
-- Cần liệt kê toàn bộ dữ liệu trong phạm vi repository và tập dữ liệu được kiểm soát: dùng `findAll`.
-- Đã có một danh sách ID và chỉ muốn lấy những entity tương ứng: dùng `findAllById`.
+- Have a single ID and need to know whether the entity exists: use `findById`.
+- Need to list all data in the repository scope and dataset size is controlled: use `findAll`.
+- Already have a list of IDs and only want the matching entities: use `findAllById`.
 
-## 6. Dùng các phương thức đọc trong service
+## 6. Using Read Methods in a Service
 
-Tầng service có thể đóng gói các thao tác repository thành các use case rõ ràng:
+The service layer can encapsulate repository operations into clear use cases:
 
 ```java
 import java.util.ArrayList;
@@ -217,13 +217,13 @@ public class PersonQueryService {
 }
 ```
 
-Service không cần biết cấu trúc Map bên trong adapter. Nó sử dụng hợp đồng repository để đọc entity. Nếu sau này thay Map adapter bằng một adapter khác, mã gọi repository có thể giữ nguyên trong khi đặc tính hiệu năng và khả năng truy vấn có thể thay đổi.
+The service does not need to know the internal Map structure inside the adapter. It uses the repository contract to read entities. If you later replace the Map adapter with another adapter, repository-calling code can stay the same while performance characteristics and query capabilities may change.
 
-## 7. Giữ thứ tự theo danh sách ID yêu cầu
+## 7. Preserving Order According to the Requested ID List
 
-Vì `findAllById` không cam kết thứ tự, một use case cần hiển thị kết quả theo đúng thứ tự đầu vào phải chủ động sắp xếp lại.
+Because `findAllById` does not guarantee ordering, a use case that needs to display results in the exact input order must explicitly reorder them.
 
-Ví dụ:
+Example:
 
 ```java
 import java.util.ArrayList;
@@ -252,13 +252,13 @@ public List<Person> findInRequestedOrder(List<String> requestedIds) {
 }
 ```
 
-Trong ví dụ, các ID không tồn tại được bỏ qua. Nếu nghiệp vụ cần báo lỗi khi thiếu bất kỳ ID nào, hãy kiểm tra danh sách kết quả sau khi sắp xếp và trả về lỗi chứa các ID thiếu. Cách này cũng giữ lần xuất hiện lặp lại của một ID trong danh sách yêu cầu; nếu không muốn kết quả lặp, hãy chuẩn hóa danh sách ID đầu vào trước khi truy vấn.
+In this example, missing IDs are skipped. If business rules require reporting an error when any ID is missing, check the result list after reordering and return an error listing the missing IDs. This approach also preserves duplicate occurrences of an ID in the requested list; if you do not want duplicate results, normalize the input ID list before querying.
 
-## 8. Xác định ID không tìm thấy
+## 8. Identifying Missing IDs
 
-`findById` biểu diễn rõ trạng thái không tìm thấy bằng `Optional.empty()`. Với `findAllById`, kết quả chỉ chứa entity tìm thấy. Nếu cần xác định chính xác ID nào bị thiếu, có thể so sánh tập ID đầu vào với ID trong kết quả.
+`findById` explicitly represents the not-found state with `Optional.empty()`. With `findAllById`, the result contains only the entities found. If you need to identify exactly which IDs are missing, you can compare the input ID set against the IDs in the result.
 
-Ví dụ:
+Example:
 
 ```java
 import java.util.HashSet;
@@ -274,24 +274,24 @@ requested.removeAll(found);
 Set<String> missingIds = requested;
 ```
 
-Sau đoạn mã, `missingIds` chứa các ID không có kết quả. Nếu cần giữ thứ tự hoặc số lần lặp của ID đầu vào, hãy dùng `List` thay cho `Set` và xây dựng phép đối chiếu phù hợp.
+After this snippet, `missingIds` holds the IDs that had no result. If you need to preserve the order or duplicate counts of input IDs, use `List` instead of `Set` and build an appropriate comparison.
 
-Không nên suy luận rằng số entity trả về luôn bằng số ID đầu vào. Một ID có thể không tồn tại; iterable đầu vào cũng có thể có ID lặp. Hãy xác định quy tắc nghiệp vụ rõ ràng trước khi kiểm tra số lượng kết quả.
+Do not infer that the number of returned entities always equals the number of input IDs. An ID may not exist; the input iterable may also contain duplicate IDs. Establish clear business rules before asserting on result counts.
 
-## 9. Quan hệ giữa repository, keyspace và adapter
+## 9. Relationship Between Repository, Keyspace, and Adapter
 
-Với `PersonRepository`, mapping metadata của `Person` cho biết keyspace `people`, còn thuộc tính `id` xác định key trong keyspace. Các thao tác đọc có thể hình dung như sau:
+With `PersonRepository`, `Person`'s mapping metadata specifies the `people` keyspace, while the `id` property determines the key inside that keyspace. Read operations can be visualized as follows:
 
 ```mermaid
 flowchart TD
-    A["PersonRepository"] --> B["Mapping metadata của Person"]
+    A["PersonRepository"] --> B["Mapping metadata of Person"]
     B --> C["Keyspace: people"]
     C --> D["Adapter / KeyValue store"]
-    D --> E["Tra cứu theo ID"]
-    E --> F["Person hoặc kết quả rỗng"]
+    D --> E["Lookup by ID"]
+    E --> F["Person or empty result"]
 ```
 
-Với Map adapter, có thể hình dung store như một Map bao ngoài ánh xạ tên keyspace tới Map con. Map con chứa cặp ID và value:
+With the Map adapter, you can think of the store as an outer Map mapping keyspace names to inner Maps. Each inner Map holds ID-to-value pairs:
 
 ```text
 store["people"]
@@ -300,26 +300,26 @@ store["people"]
   └── "p-103" -> Person(...)
 ```
 
-`findById("p-101")` cần tìm Map `people` rồi đọc entry `p-101`. `findAll()` cần lấy các entity trong phạm vi keyspace của repository. `findAllById(ids)` yêu cầu adapter tìm những ID được cung cấp trong cùng phạm vi đó.
+`findById("p-101")` needs to locate the `people` Map and read the `p-101` entry. `findAll()` needs to retrieve entities within the repository's keyspace scope. `findAllById(ids)` asks the adapter to find the supplied IDs within that same scope.
 
-Đây là mô hình logic; chi tiết triển khai và chi phí của mỗi phương thức phụ thuộc adapter cùng query engine. API repository thống nhất cách gọi, nhưng không bảo đảm mọi backend dùng cùng thuật toán hoặc có cùng độ phức tạp.
+This is a logical model; implementation details and the cost of each method depend on the adapter and query engine. The repository API unifies how calls are written, but does not guarantee every backend uses the same algorithm or has the same complexity.
 
-## 10. Giới hạn khi dùng Map trong bộ nhớ
+## 10. Limitations When Using an In-Memory Map
 
-Map adapter hữu ích cho học tập, thử nghiệm và dữ liệu tạm thời. Tuy nhiên, khi dữ liệu được giữ trong bộ nhớ của JVM:
+The Map adapter is useful for learning, testing, and temporary data. However, when data is kept in JVM memory:
 
-- `findAll()` có thể trả về tập kết quả lớn và làm tăng áp lực bộ nhớ.
-- `findAllById` thể hiện một yêu cầu đọc theo nhiều ID, nhưng không bảo đảm luôn được backend xử lý bằng một lần truy cập hoặc nhanh hơn vòng lặp trên mọi adapter.
-- Truy vấn theo ID và truy vấn theo thuộc tính có chi phí khác nhau; query engine có thể cần duyệt dữ liệu cho điều kiện không có index.
-- Dữ liệu thường mất khi tiến trình dừng hoặc khởi động lại.
-- Các instance ứng dụng riêng biệt có Map riêng, trừ khi có cơ chế chia sẻ khác.
-- Không nên suy ra có giao dịch, snapshot nhất quán hoặc bảo đảm đồng thời chỉ từ việc dùng `ConcurrentHashMap`.
+- `findAll()` can return a large result set and increase memory pressure.
+- `findAllById` expresses a multi-ID read request, but is not guaranteed to be handled in a single access or faster than a loop on every adapter.
+- Lookups by ID and queries by property have different costs; the query engine may need to scan data for unindexed conditions.
+- Data is normally lost when the process stops or restarts.
+- Separate application instances each have their own Map unless another sharing mechanism is used.
+- You should not infer transactions, consistent snapshots, or concurrency guarantees merely from the use of `ConcurrentHashMap`.
 
-Vì vậy, hãy cân nhắc số lượng entity và tần suất đọc trước khi dùng `findAll`. Nếu dữ liệu lớn hoặc cần phân trang, hãy chọn abstraction và backend hỗ trợ giới hạn kết quả, phân trang hoặc truy vấn phù hợp; đừng giả định `Iterable` đồng nghĩa với streaming có bộ nhớ hằng định.
+Therefore, consider entity count and read frequency before calling `findAll`. If the dataset is large or needs pagination, choose abstractions and backends that support result limits, pagination, or suitable queries; do not assume `Iterable` implies constant-memory streaming.
 
-## 11. Kiểm thử các thao tác đọc
+## 11. Testing Read Operations
 
-Một repository test nên xác minh cả trường hợp tìm thấy và không tìm thấy:
+A repository test should verify both found and not-found cases:
 
 ```java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -363,40 +363,40 @@ class PersonRepositoryTest {
 }
 ```
 
-Ví dụ minh họa dùng Spring Boot test cùng Map repository đã được cấu hình. Nếu thêm nhiều test dùng chung store trong cùng application context, cần dọn dữ liệu hoặc dùng ID riêng để test không phụ thuộc thứ tự chạy.
+The example demonstrates a Spring Boot test with a configured Map repository. If you add multiple tests sharing the store in the same application context, clean up data or use distinct IDs so tests do not depend on execution order.
 
-Ngoài các trường hợp trong ví dụ, nên kiểm tra:
+Beyond the cases in the example, you should test:
 
-1. `findAll()` trả về tập rỗng khi chưa có dữ liệu và tập entity phù hợp sau khi lưu.
-2. `findAllById` xử lý iterable rỗng.
-3. `findAllById` trả về kết quả thiếu khi một số ID không tồn tại.
-4. Ứng dụng xử lý rõ ID đầu vào `null` theo hợp đồng API.
-5. Use case cần thứ tự kết quả tự sắp xếp dựa trên ID yêu cầu.
-6. Các thao tác đọc được thực hiện trên đúng keyspace của entity.
+1. `findAll()` returns an empty collection when there is no data and the matching entities after saving.
+2. `findAllById` handles an empty iterable.
+3. `findAllById` returns partial results when some IDs do not exist.
+4. The application properly handles `null` input IDs per the API contract.
+5. Use cases requiring ordered results reorder them based on the requested IDs.
+6. Read operations run against the entity's intended keyspace.
 
-## 12. Lỗi thường gặp
+## 12. Common Mistakes
 
-**Dùng `findById` như thể nó trả trực tiếp entity.** Phương thức trả về `Optional<T>`, vì vậy cần xử lý cả trường hợp có và không có giá trị.
+**Using `findById` as if it returned the entity directly.** The method returns `Optional<T>`, so you must handle both present and empty cases.
 
-**Giả định `findAll` luôn trả về `List`.** Kiểu hợp đồng là `Iterable<T>`. Nếu cần `List`, hãy chuyển đổi rõ ràng và cân nhắc chi phí bộ nhớ.
+**Assuming `findAll` always returns a `List`.** The contract type is `Iterable<T>`. If you need a `List`, convert explicitly and weigh the memory cost.
 
-**Giả định `findAllById` trả đủ số entity như số ID.** Các ID không tồn tại bị bỏ qua trong kết quả. Nếu nghiệp vụ yêu cầu tất cả phải có, ứng dụng phải đối chiếu và báo phần thiếu.
+**Assuming `findAllById` returns as many entities as input IDs.** Missing IDs are omitted from the result. If business logic requires all to exist, the application must cross-check and report missing items.
 
-**Dựa vào thứ tự của `findAllById`.** API không bảo đảm kết quả theo thứ tự iterable đầu vào. Hãy sắp xếp lại nếu thứ tự là một phần của yêu cầu.
+**Relying on the order of `findAllById`.** The API does not guarantee results follow the input iterable's order. Reorder them if order is part of the requirement.
 
-**Gọi `findAll` để lọc một tập ID nhỏ.** Dùng `findAllById` khi đã có danh sách ID; dùng query có điều kiện khi cần tìm theo thuộc tính.
+**Calling `findAll` to filter a small set of IDs.** Use `findAllById` when you already have the ID list; use conditional queries when searching by properties.
 
-**Cho rằng các phương thức đọc có hiệu năng như nhau trên mọi adapter.** Repository abstraction thống nhất API, còn thuật toán và chi phí phụ thuộc adapter, query engine và kích thước dữ liệu.
+**Assuming read methods perform identically across all adapters.** The repository abstraction unifies the API, while algorithms and costs depend on the adapter, query engine, and data size.
 
-## 13. Checklist chọn API đọc
+## 13. Read API Selection Checklist
 
-- Một ID cụ thể và cần biết có tồn tại hay không: `findById`.
-- Cần đọc toàn bộ entity trong phạm vi repository và dữ liệu có quy mô phù hợp: `findAll`.
-- Đã có tập ID và chỉ cần các entity tìm thấy: `findAllById`.
-- Đã xác định cách xử lý ID không tồn tại.
-- Không phụ thuộc thứ tự kết quả của `findAllById` nếu chưa tự sắp xếp.
-- Không truyền ID `null` hoặc iterable chứa phần tử `null`.
-- Đã đánh giá chi phí bộ nhớ và truy vấn của adapter.
-- Đã kiểm thử keyspace, trường hợp rỗng và dữ liệu không tìm thấy.
+- A specific ID and need to know whether it exists: `findById`.
+- Need to read all entities in repository scope and dataset size is appropriate: `findAll`.
+- Already have a set of IDs and only need the found entities: `findAllById`.
+- Decided how to handle non-existent IDs.
+- Not relying on `findAllById` result order without explicit reordering.
+- Not passing `null` IDs or iterables containing `null` elements.
+- Evaluated the adapter's memory and query costs.
+- Tested the keyspace, empty case, and missing-data cases.
 
-Ba phương thức `findById`, `findAll` và `findAllById` là nền tảng để đọc dữ liệu qua repository của Spring Data KeyValue. Chọn đúng phương thức theo phạm vi ID cần đọc, xử lý rõ kết quả thiếu và hiểu giới hạn của adapter sẽ giúp tầng ứng dụng có hành vi dự đoán được.
+The three methods `findById`, `findAll`, and `findAllById` form the foundation for reading data through Spring Data KeyValue repositories. Choosing the right method for the ID scope to be read, explicitly handling missing results, and understanding adapter limitations will give the application layer predictable behavior.

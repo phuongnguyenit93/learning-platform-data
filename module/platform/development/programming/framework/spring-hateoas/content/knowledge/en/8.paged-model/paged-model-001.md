@@ -1,25 +1,25 @@
-# PagedModel là gì
+# What is PagedModel
 
-`PagedModel<T>` trong Spring HATEOAS biểu diễn một tập hợp tài nguyên được chia thành nhiều trang. Ngoài các phần tử của trang hiện tại, model còn có thể mang metadata phân trang và các liên kết để client đi tới trang đầu, trang trước, trang hiện tại, trang tiếp theo hoặc trang cuối.
+`PagedModel<T>` in Spring HATEOAS represents a collection of resources split across multiple pages. In addition to the elements of the current page, the model can carry pagination metadata and links for the client to navigate to the first, previous, current, next, or last page.
 
-Khi xây dựng REST API với Spring HATEOAS, `PagedModel` giúp trả danh sách lớn theo từng phần và công bố cách điều hướng ngay trong response. Client đọc các liên kết phân trang do server cung cấp, thay vì tự ghép query parameter hoặc đoán trang tiếp theo.
+When building a REST API with Spring HATEOAS, `PagedModel` helps return large lists in chunks and advertises how to navigate right inside the response. The client reads the pagination links provided by the server, rather than constructing query parameters itself or guessing the next page.
 
-## Mục tiêu
+## Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích vai trò của `PagedModel<T>` và metadata phân trang.
-- Phân biệt `PagedModel`, `CollectionModel` và `Page<T>` của Spring Data.
-- Tạo `PagedModel` thủ công từ content, metadata và links.
-- Dùng `PagedResourcesAssembler` để chuyển `Page<T>` thành `PagedModel`.
-- Tích hợp phân trang vào Spring MVC controller và trả HAL.
-- Kiểm thử metadata, nội dung và các liên kết điều hướng của trang.
+- Explain the role of `PagedModel<T>` and pagination metadata.
+- Distinguish between `PagedModel`, `CollectionModel`, and Spring Data's `Page<T>`.
+- Manually create a `PagedModel` from content, metadata, and links.
+- Use `PagedResourcesAssembler` to convert `Page<T>` into `PagedModel`.
+- Integrate pagination into a Spring MVC controller and return HAL.
+- Test page metadata, content, and navigation links.
 
-## Vì sao API cần phân trang?
+## Why does an API need pagination?
 
-Giả sử hệ thống có hàng trăm nghìn đơn hàng. Nếu endpoint `GET /orders` trả tất cả bản ghi trong một response, server phải đọc và serialize lượng dữ liệu lớn, mạng truyền nhiều dữ liệu, còn client phải xử lý một tập hợp có thể vượt quá nhu cầu hiển thị.
+Suppose a system has hundreds of thousands of orders. If the `GET /orders` endpoint returns all records in a single response, the server has to read and serialize a large amount of data, the network transfers a lot of data, and the client has to process a collection that may exceed its display needs.
 
-Phân trang giới hạn mỗi response vào một phần của tập hợp. Ví dụ, client yêu cầu trang đầu với 20 đơn hàng:
+Pagination limits each response to a portion of the collection. For example, a client requests the first page with 20 orders:
 
 ```http
 GET /orders?page=0&size=20 HTTP/1.1
@@ -27,19 +27,19 @@ Host: api.example.test
 Accept: application/hal+json
 ```
 
-Trang tiếp theo có thể được yêu cầu bằng `page=1`. Tuy nhiên, client không cần tự suy ra URI đó nếu response đã cung cấp relation `next`. Server có thể thay đổi cách xây URL, giới hạn kích thước trang hoặc thêm tham số lọc mà client vẫn điều hướng theo liên kết.
+The next page can be requested using `page=1`. However, the client does not need to infer that URI if the response already provides the `next` relation. The server can change how URLs are built, cap page sizes, or add filter parameters while the client still navigates by following links.
 
-## `PagedModel<T>` là gì?
+## What is `PagedModel<T>`?
 
-`PagedModel<T>` là một kiểu representation của Spring HATEOAS dành cho tập hợp có phân trang. Nó kế thừa `CollectionModel<T>`, vì vậy ngoài các phần tử còn có thể mang links. Điểm bổ sung quan trọng là metadata mô tả trang hiện tại và toàn bộ tập hợp.
+`PagedModel<T>` is a Spring HATEOAS representation type for a paginated collection. It extends `CollectionModel<T>`, so in addition to elements it can also carry links. The key addition is metadata describing the current page and the entire collection.
 
-Một `PagedModel` thường chứa ba phần:
+A `PagedModel` typically contains three parts:
 
-- **Content:** các phần tử thuộc trang hiện tại. Mỗi phần tử có thể là `EntityModel<T>` để mang liên kết riêng.
-- **Page metadata:** kích thước trang, chỉ số trang hiện tại, tổng số phần tử và tổng số trang.
-- **Pagination links:** các liên kết điều hướng như `first`, `prev`, `self`, `next` và `last`.
+- **Content:** the elements belonging to the current page. Each element can be an `EntityModel<T>` to carry its own links.
+- **Page metadata:** page size, current page index, total number of elements, and total number of pages.
+- **Pagination links:** navigation links such as `first`, `prev`, `self`, `next`, and `last`.
 
-Ví dụ cấu trúc metadata:
+Example metadata structure:
 
 ```json
 {
@@ -52,24 +52,24 @@ Ví dụ cấu trúc metadata:
 }
 ```
 
-Trong Spring Data, chỉ số `page` thường bắt đầu từ `0`. Với 53 phần tử và kích thước trang 20, server có 3 trang: trang 0 chứa tối đa 20 phần tử, trang 1 chứa tối đa 20 phần tử và trang 2 chứa 13 phần tử.
+In Spring Data, the `page` index usually starts at `0`. With 53 elements and a page size of 20, the server has 3 pages: page 0 contains up to 20 elements, page 1 contains up to 20 elements, and page 2 contains 13 elements.
 
-## Phân biệt `Page`, `PagedModel` và `CollectionModel`
+## Distinguishing `Page`, `PagedModel`, and `CollectionModel`
 
-Các kiểu này có vai trò liên quan nhưng thuộc những lớp trách nhiệm khác nhau:
+These types have related roles but belong to different layers of responsibility:
 
-| Kiểu | Vai trò | Thường dùng ở đâu |
+| Type | Role | Where typically used |
 |---|---|---|
-| `Page<T>` | Kết quả truy vấn có content và metadata phân trang của Spring Data | Repository và tầng service |
-| `PagedModel<T>` | Representation hypermedia có content, page metadata và links | API response |
-| `CollectionModel<T>` | Representation cho một tập hợp có links, không bắt buộc có metadata phân trang | API response cho tập hợp |
-| `Slice<T>` | Một lát dữ liệu, thường cho biết còn trang tiếp theo mà không cần tổng số phần tử | Tầng truy vấn khi không cần tổng số trang |
+| `Page<T>` | Query result containing content and Spring Data pagination metadata | Repository and service layer |
+| `PagedModel<T>` | Hypermedia representation containing content, page metadata, and links | API response |
+| `CollectionModel<T>` | Representation for a collection with links, not requiring pagination metadata | API response for a collection |
+| `Slice<T>` | A slice of data, typically indicating whether a next page exists without requiring total element count | Query layer when total page count is not needed |
 
-`Page<T>` là kết quả truy vấn dữ liệu. `PagedModel<T>` là cách công bố kết quả đó qua API hypermedia. `PagedResourcesAssembler` kết nối hai lớp này. Không nên dùng `CollectionModel` khi client cần biết tổng số trang hoặc cần liên kết điều hướng phân trang.
+`Page<T>` is a data query result. `PagedModel<T>` is how that result is exposed over a hypermedia API. `PagedResourcesAssembler` bridges these two layers. Do not use `CollectionModel` when the client needs to know the total number of pages or needs pagination navigation links.
 
-## Tạo `PagedModel` thủ công
+## Creating `PagedModel` manually
 
-Khi đã có danh sách content và metadata, có thể tạo model bằng `PagedModel.of(...)`:
+Once you have a content list and metadata, you can create a model using `PagedModel.of(...)`:
 
 ```java
 import java.util.List;
@@ -88,10 +88,10 @@ List<OrderView> content = List.of(
 );
 
 PagedModel.PageMetadata metadata = new PagedModel.PageMetadata(
-    2,   // size: số phần tử tối đa trên một trang
-    0,   // number: chỉ số trang hiện tại, bắt đầu từ 0
-    4,   // totalElements: tổng số phần tử
-    2    // totalPages: tổng số trang
+    2,   // size: maximum number of elements per page
+    0,   // number: current page index, starting from 0
+    4,   // totalElements: total number of elements
+    2    // totalPages: total number of pages
 );
 
 PagedModel<OrderView> model = PagedModel.of(
@@ -103,13 +103,13 @@ PagedModel<OrderView> model = PagedModel.of(
 );
 ```
 
-Constructor `PageMetadata` nhận lần lượt `size`, `number`, `totalElements` và `totalPages`. Mỗi `Link` cung cấp một URI cùng relation. Ví dụ này có hai phần tử trên trang đầu, bốn phần tử toàn bộ và hai trang. Đây là cách tạo model thủ công; ứng dụng phải tự bảo đảm metadata chính xác và chỉ thêm các liên kết hợp lệ. Ví dụ trên đang ở trang đầu nên không có `prev`.
+The `PageMetadata` constructor takes `size`, `number`, `totalElements`, and `totalPages` in that order. Each `Link` provides a URI together with a relation. This example has two elements on the first page, four elements in total, and two pages. This is the manual way of creating a model; the application must ensure the metadata is accurate and only add valid links. The example above is on the first page, so there is no `prev`.
 
-Trong ứng dụng có Spring Data, thường nên lấy metadata trực tiếp từ `Page<T>` và dùng `PagedResourcesAssembler` để tạo các liên kết phân trang. Cách này giảm nguy cơ tự tính sai số trang hoặc bỏ sót query parameter.
+In applications using Spring Data, you should generally obtain metadata directly from `Page<T>` and use `PagedResourcesAssembler` to generate pagination links. This reduces the risk of miscalculating page counts or omitting query parameters.
 
-## Tích hợp Spring Data và `PagedResourcesAssembler`
+## Integrating Spring Data and `PagedResourcesAssembler`
 
-Với Spring Boot, thêm dependency HATEOAS và một starter Spring Data phù hợp với kho dữ liệu. Ví dụ dùng JPA:
+With Spring Boot, add the HATEOAS dependency and a Spring Data starter matching your datastore. For example, using JPA:
 
 ```groovy
 dependencies {
@@ -118,11 +118,11 @@ dependencies {
 }
 ```
 
-Spring Data cung cấp `Page<T>`, `Pageable`, `PageRequest` và `PagedResourcesAssembler`. Tích hợp web của Spring Data đăng ký cơ chế phân tích tham số `page`, `size`, `sort` và cung cấp assembler cho controller. Spring Boot thường tự cấu hình phần này khi có starter tương ứng; ứng dụng Spring MVC tự cấu hình có thể cần bật `@EnableSpringDataWebSupport`.
+Spring Data provides `Page<T>`, `Pageable`, `PageRequest`, and `PagedResourcesAssembler`. Spring Data web integration registers the mechanism for parsing `page`, `size`, and `sort` parameters and provides the assembler to controllers. Spring Boot usually auto-configures this when the corresponding starter is present; manually configured Spring MVC applications may need to enable `@EnableSpringDataWebSupport`.
 
-### Khai báo entity, DTO và assembler cho ví dụ
+### Declaring the entity, DTO, and assembler for the example
 
-Ví dụ tiếp theo dùng một entity JPA có các trường `id`, `status`, `createdAt` và `total`. DTO được gắn `@Relation` để đặt tên collection trong HAL. Assembler chuyển entity thành `EntityModel<OrderView>` và tạo liên kết chi tiết cho từng đơn hàng.
+The following example uses a JPA entity with fields `id`, `status`, `createdAt`, and `total`. The DTO is annotated with `@Relation` to name the collection in HAL. The assembler converts the entity into `EntityModel<OrderView>` and builds the detail link for each order.
 
 ```java
 import java.time.Instant;
@@ -188,9 +188,9 @@ class OrderModelAssembler
 }
 ```
 
-### Repository trả về `Page<T>`
+### Repository returning `Page<T>`
 
-Ví dụ repository:
+Example repository:
 
 ```java
 import org.springframework.data.domain.Page;
@@ -202,11 +202,11 @@ interface OrderRepository extends JpaRepository<Order, Long> {
 }
 ```
 
-Spring Data nhận `Pageable` để truy vấn một phần dữ liệu. Đối tượng `Page<Order>` chứa content của trang hiện tại, số trang, kích thước trang, tổng số phần tử và tổng số trang. Với truy vấn JPA, việc lấy tổng số phần tử thường cần thêm count query.
+Spring Data accepts `Pageable` to query a portion of the data. The `Page<Order>` object contains the content of the current page, page number, page size, total number of elements, and total number of pages. With JPA queries, retrieving the total number of elements usually requires an additional count query.
 
-### Chuyển `Page<T>` thành `PagedModel<T>`
+### Converting `Page<T>` into `PagedModel<T>`
 
-`PagedResourcesAssembler<T>` nằm trong package `org.springframework.data.web`. Tên lớp vẫn là `PagedResourcesAssembler` dù kiểu representation hiện tại là `PagedModel`.
+`PagedResourcesAssembler<T>` resides in the `org.springframework.data.web` package. The class name remains `PagedResourcesAssembler` even though the current representation type is `PagedModel`.
 
 ```java
 import org.springframework.data.domain.Page;
@@ -249,13 +249,13 @@ class OrderController {
 }
 ```
 
-`OrderModelAssembler` là một `RepresentationModelAssembler<Order, EntityModel<OrderView>>`: nó chuyển từng `Order` thành `EntityModel<OrderView>` và tạo liên kết `self` cho từng đơn hàng. `PagedResourcesAssembler` nhận `Page<Order>`, gọi assembler cho từng phần tử, giữ metadata phân trang và thêm các liên kết điều hướng.
+`OrderModelAssembler` is a `RepresentationModelAssembler<Order, EntityModel<OrderView>>`: it converts each `Order` into an `EntityModel<OrderView>` and creates a `self` link for each order. `PagedResourcesAssembler` takes `Page<Order>`, invokes the assembler for each element, preserves pagination metadata, and adds navigation links.
 
-`@PageableDefault` đặt giá trị mặc định cho request không truyền tham số. Client vẫn có thể yêu cầu trang khác, ví dụ `/orders?page=1&size=10`. Nếu cần lọc theo trạng thái, có thể nhận thêm `status` rồi gọi `findByStatus(status, pageable)`.
+`@PageableDefault` sets default values for requests that omit parameters. Clients can still request a different page, for example `/orders?page=1&size=10`. If filtering by status is needed, you can accept an additional `status` parameter and call `findByStatus(status, pageable)`.
 
-### Cấu trúc response HAL
+### HAL response structure
 
-Response của trang đầu có thể có cấu trúc như sau (tên collection relation phụ thuộc cấu hình relation của model):
+The response for the first page might have the following structure (the collection relation name depends on the model's relation configuration):
 
 ```json
 {
@@ -292,64 +292,64 @@ Response của trang đầu có thể có cấu trúc như sau (tên collection 
 }
 ```
 
-Ở trang đầu, response không có `prev`; ở trang cuối, response không có `next`. Các liên kết `first`, `prev`, `self`, `next` và `last` được tạo theo vị trí trang hiện tại. Tên relation trong `_embedded` có thể được tùy chỉnh bằng annotation `@Relation` trên kiểu representation hoặc bằng cấu hình relation phù hợp.
+On the first page, the response does not have `prev`; on the last page, the response does not have `next`. The `first`, `prev`, `self`, `next`, and `last` links are generated based on the current page position. The relation name inside `_embedded` can be customized with the `@Relation` annotation on the representation type or with appropriate relation configuration.
 
-Ví dụ định nghĩa relation cho DTO:
+Example relation definition for the DTO:
 
-DTO `OrderView` đã được gắn `@Relation(itemRelation = "order", collectionRelation = "orders")` ở phần tạo model thủ công. Vì vậy collection relation được công bố là `orders`, giúp client đọc phần tử trong `_embedded.orders` một cách ổn định.
+The `OrderView` DTO was already annotated with `@Relation(itemRelation = "order", collectionRelation = "orders")` in the manual model creation section. Therefore, the collection relation is advertised as `orders`, allowing clients to read elements in `_embedded.orders` consistently.
 
-## Cách client điều hướng các trang
+## How clients navigate pages
 
-Client nên bắt đầu từ điểm vào hoặc URI danh sách đã được cung cấp, sau đó đọc relation `next` để lấy trang kế tiếp. Khi server đổi cấu trúc URI hoặc bổ sung query parameter, client vẫn dùng liên kết mà server trả về.
+Clients should start from the entry point or the provided list URI, and then read the `next` relation to fetch the subsequent page. When the server changes URI structure or adds query parameters, the client still uses the links returned by the server.
 
 ```mermaid
 sequenceDiagram
     participant C as Client
     participant S as Spring API
     C->>S: GET /orders?page=0&size=20
-    S-->>C: PagedModel với self, next, last và page metadata
-    C->>S: GET href của next
-    S-->>C: PagedModel trang tiếp theo với prev, self, next (nếu còn)
-    C->>S: GET href của next
-    S-->>C: PagedModel trang cuối với prev, self và last
+    S-->>C: PagedModel with self, next, last, and page metadata
+    C->>S: GET href of next
+    S-->>C: PagedModel of next page with prev, self, next (if more)
+    C->>S: GET href of next
+    S-->>C: PagedModel of last page with prev, self, and last
 ```
 
-Client không nên giả định mọi response đều có `next` hoặc `prev`. Nếu không có liên kết `next`, không còn trang kế tiếp theo kết quả hiện tại. Nếu không có `prev`, client đang ở trang đầu hoặc server không công bố liên kết đó.
+Clients should not assume every response has `next` or `prev`. If there is no `next` link, there are no further pages for the current result. If there is no `prev` link, the client is on the first page or the server does not advertise that link.
 
-## Tham số phân trang và sắp xếp
+## Pagination and sorting parameters
 
-Spring Data Web thường ánh xạ các query parameter:
+Spring Data Web typically maps the following query parameters:
 
-| Tham số | Ý nghĩa | Ví dụ |
+| Parameter | Meaning | Example |
 |---|---|---|
-| `page` | Chỉ số trang, bắt đầu từ 0 | `page=2` |
-| `size` | Số phần tử yêu cầu trên một trang | `size=25` |
-| `sort` | Trường và hướng sắp xếp | `sort=createdAt,desc` |
+| `page` | Page index, starting from 0 | `page=2` |
+| `size` | Requested number of elements per page | `size=25` |
+| `sort` | Sort field and direction | `sort=createdAt,desc` |
 
-Có thể truyền nhiều tham số `sort`, ví dụ `sort=status,asc&sort=createdAt,desc`. Thứ tự sắp xếp ổn định rất quan trọng: nếu nhiều bản ghi có cùng `createdAt`, nên thêm trường phân biệt như `id` làm tiêu chí phụ để hạn chế bản ghi nhảy giữa các trang.
+Multiple `sort` parameters can be passed, for example `sort=status,asc&sort=createdAt,desc`. Stable sort order is very important: if multiple records share the same `createdAt`, you should add a discriminating field like `id` as a secondary criterion to prevent records from jumping between pages.
 
-Server cần giới hạn kích thước trang tối đa để client không yêu cầu một trang quá lớn. Có thể cấu hình `PageableHandlerMethodArgumentResolver` hoặc thiết lập `spring.data.web.pageable.max-page-size` theo phiên bản Spring Boot đang dùng. Chỉ cho phép sắp xếp theo các trường mà API hỗ trợ; không đưa tên thuộc tính tùy ý của client trực tiếp vào truy vấn động nếu chưa kiểm soát.
+The server needs to cap the maximum page size so clients cannot request an excessively large page. You can configure `PageableHandlerMethodArgumentResolver` or set `spring.data.web.pageable.max-page-size` depending on the Spring Boot version in use. Only allow sorting by fields supported by the API; do not pass arbitrary client-supplied property names directly into dynamic queries without validation.
 
-Ví dụ request có lọc và sắp xếp:
+Example request with filtering and sorting:
 
 ```http
 GET /orders?status=NEW&page=0&size=10&sort=createdAt,desc&sort=id,desc
 Accept: application/hal+json
 ```
 
-Khi theo liên kết `next`, client nên dùng nguyên URI server cung cấp để giữ các tham số lọc và sắp xếp. Không tự dựng lại URI chỉ từ `page` và `size`, vì có thể làm mất điều kiện truy vấn khác.
+When following the `next` link, the client should use the exact URI provided by the server to preserve filter and sort parameters. Do not rebuild the URI from only `page` and `size`, as that can drop other query criteria.
 
-## `Page<T>` hay `Slice<T>`?
+## `Page<T>` or `Slice<T>`?
 
-`Page<T>` thường cung cấp tổng số phần tử và tổng số trang. Để có các con số đó, cơ sở dữ liệu thường cần thực hiện count query. Với bảng rất lớn hoặc truy vấn phức tạp, count query có thể tốn chi phí đáng kể.
+`Page<T>` typically provides the total number of elements and total number of pages. To obtain those numbers, the database usually needs to execute a count query. For very large tables or complex queries, a count query can incur significant cost.
 
-`Slice<T>` thường chỉ cần biết có phần dữ liệu tiếp theo hay không. Nó phù hợp khi giao diện chỉ cần nút “Tải thêm” hoặc “Tiếp theo”, không cần hiển thị “trang 2 trên 30”. Vì `PagedModel` có metadata tổng trang, không nên tự điền tổng số giả khi nguồn dữ liệu chỉ trả `Slice`. Có thể công bố một collection model với liên kết `next` tự tạo, hoặc thiết kế representation phân trang theo cursor phù hợp với nhu cầu.
+`Slice<T>` usually only needs to know whether a next slice of data exists. It fits well when the UI only needs a "Load more" or "Next" button, without displaying "page 2 of 30". Because `PagedModel` has total page metadata, do not fill in a fake total count when the data source only returns `Slice`. You can expose a collection model with a manually built `next` link, or design a cursor-based pagination representation suited to your needs.
 
-Phân trang theo offset (`page`, `size`) dễ tích hợp và điều hướng tới trang bất kỳ, nhưng dữ liệu thay đổi giữa các lần truy vấn có thể khiến phần tử bị lặp hoặc bị bỏ qua. Với luồng dữ liệu thay đổi liên tục hoặc tập hợp rất lớn, cursor/keyset pagination có thể phù hợp hơn. Khi đó cursor là điểm tiếp tục do server cấp và client tiếp tục dùng URI liên kết mà server trả về.
+Offset pagination (`page`, `size`) is easy to integrate and navigate to any page, but data changes between queries can cause elements to be duplicated or skipped. For continuously changing data streams or very large datasets, cursor/keyset pagination may be more suitable. In that case, the cursor is a server-issued continuation token and the client continues using the link URI returned by the server.
 
-## Kiểm thử `PagedModel` bằng MockMvc
+## Testing `PagedModel` with MockMvc
 
-Kiểm thử endpoint phân trang nên xác nhận metadata, content và links. Ví dụ dưới đây giả định test application đã nạp 53 đơn hàng và endpoint dùng relation `orders`:
+Testing a paginated endpoint should verify metadata, content, and links. The example below assumes the test application has loaded 53 orders and the endpoint uses the `orders` relation:
 
 ```java
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -391,23 +391,23 @@ class OrderPaginationIntegrationTest {
 }
 ```
 
-Đây là kiểm thử tích hợp; fixture của test phải nạp đúng 53 đơn hàng trước khi request được thực hiện và cấu hình collection relation là `orders`. Nên kiểm thử thêm trang giữa và trang cuối: trang giữa có `prev` và `next`, trang cuối không có `next`, còn trang đầu không có `prev`. Nếu dữ liệu được nạp qua repository, hãy cô lập fixture để kết quả không phụ thuộc dữ liệu từ môi trường khác.
+This is an integration test; the test fixture must load exactly 53 orders before the request is made and configure the collection relation as `orders`. You should also test middle and last pages: a middle page has both `prev` and `next`, the last page has no `next`, and the first page has no `prev`. If data is loaded via a repository, isolate the fixture so results do not depend on data from other environments.
 
-Một kiểm thử điều hướng đầy đủ có thể đọc URI của `next` từ response đầu, gửi request đến URI đó và xác nhận metadata `number` tăng lên. Cách này kiểm tra client có thể đi theo liên kết hypermedia, thay vì chỉ kiểm tra một chuỗi URL cố định.
+A full navigation test can read the `next` URI from the first response, send a request to that URI, and assert that the `number` metadata increments. This tests that the client can follow hypermedia links, rather than just checking a hardcoded URL string.
 
-## Lỗi thường gặp
+## Common pitfalls
 
-| Lỗi | Hệ quả | Cách xử lý |
+| Pitfall | Consequence | How to handle |
 |---|---|---|
-| Trả toàn bộ tập hợp trong một response | Response lớn, tốn bộ nhớ và băng thông | Phân trang từ tầng truy vấn |
-| Nhầm `Page<T>` với `PagedModel<T>` | Trộn kết quả truy vấn với representation API | Dùng `PagedResourcesAssembler` để chuyển Page thành PagedModel |
-| Tự tính `totalPages` không nhất quán | Metadata không khớp số phần tử thực tế | Dùng metadata từ `Page<T>` |
-| Tạo liên kết `next` ở trang cuối | Client điều hướng tới trang rỗng ngoài dự kiến | Chỉ công bố links hợp lệ cho trang hiện tại |
-| Bỏ query filter khi tạo link trang tiếp theo | Client mất điều kiện tìm kiếm | Dùng `PagedResourcesAssembler` hoặc giữ nguyên query parameters |
-| Cho phép `size` quá lớn | Truy vấn và response có thể quá nặng | Đặt giới hạn kích thước trang |
-| Sắp xếp không ổn định | Bản ghi có thể lặp hoặc bị bỏ qua giữa các trang | Thêm tiêu chí sắp xếp duy nhất làm tie-breaker |
-| Dùng `Page` khi không cần tổng số trang | Phát sinh count query không cần thiết | Cân nhắc `Slice` hoặc cursor pagination |
+| Returning the entire collection in one response | Large response, high memory and bandwidth usage | Paginate from the query layer |
+| Confusing `Page<T>` with `PagedModel<T>` | Mixing query results with API representation | Use `PagedResourcesAssembler` to convert Page into PagedModel |
+| Calculating `totalPages` inconsistently by hand | Metadata does not match actual element count | Use metadata from `Page<T>` |
+| Generating a `next` link on the last page | Client navigates to an unexpectedly empty page | Only advertise valid links for the current page |
+| Dropping query filters when building the next page link | Client loses search criteria | Use `PagedResourcesAssembler` or preserve query parameters |
+| Allowing an excessively large `size` | Queries and responses can become too heavy | Enforce a page size limit |
+| Unstable sorting | Records may be duplicated or skipped across pages | Add a unique sort criterion as a tie-breaker |
+| Using `Page` when total page count is not needed | Unnecessary count query is executed | Consider `Slice` or cursor pagination |
 
-## Ghi nhớ
+## Key takeaways
 
-`PagedModel<T>` là representation hypermedia cho một trang dữ liệu, gồm content, metadata và các liên kết điều hướng. `Page<T>` của Spring Data chứa kết quả truy vấn và thông tin phân trang; `PagedResourcesAssembler` chuyển kết quả đó thành `PagedModel`, tạo liên kết cho các trang và dùng assembler riêng để biểu diễn từng phần tử. Client nên theo `first`, `prev`, `self`, `next` và `last` từ response, đồng thời giữ nguyên các bộ lọc và thứ tự sắp xếp. Hãy giới hạn kích thước trang, chọn thứ tự ổn định và cân nhắc `Slice` hoặc cursor khi không cần tổng số trang hoặc dữ liệu thay đổi liên tục.
+`PagedModel<T>` is the hypermedia representation for a page of data, consisting of content, metadata, and navigation links. Spring Data's `Page<T>` holds the query result and pagination info; `PagedResourcesAssembler` converts that result into `PagedModel`, creates page links, and uses a dedicated assembler to represent each element. Clients should follow `first`, `prev`, `self`, `next`, and `last` from the response, while preserving filters and sort order. Cap page sizes, choose a stable sort order, and consider `Slice` or cursor pagination when total page counts are unnecessary or data changes continuously.

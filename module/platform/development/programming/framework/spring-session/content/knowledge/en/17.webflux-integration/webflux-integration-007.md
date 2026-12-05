@@ -1,45 +1,45 @@
-# Thuộc tính, thời gian truy cập, đổi định danh và invalidate
+# Attributes, Access Time, Identifier Rotation, and Invalidation
 
-Trong ứng dụng Spring WebFlux, session được biểu diễn bằng WebSession và được thao tác theo mô hình reactive. Thay vì gọi API Servlet đồng bộ như HttpSession, mã WebFlux nhận một Mono<WebSession> từ ServerWebExchange rồi đọc hoặc cập nhật trạng thái trong chuỗi reactive. Spring Session có thể lưu WebSession vào kho chia sẻ như Redis để nhiều instance cùng truy cập phiên.
+In a Spring WebFlux application, a session is represented by `WebSession` and manipulated in a reactive model. Instead of calling a synchronous Servlet API like `HttpSession`, WebFlux code receives a `Mono<WebSession>` from `ServerWebExchange` and reads or updates state inside the reactive chain. Spring Session can persist `WebSession` to a shared store such as Redis so multiple instances can access the same session.
 
-Các thao tác vòng đời thường gặp gồm đọc và ghi thuộc tính, kiểm tra thời gian truy cập gần nhất, đặt idle timeout, đổi session ID và vô hiệu hóa phiên. Những thao tác này ảnh hưởng đến xác thực, bảo mật và trạng thái người dùng. Vì vậy, cần hiểu cả ý nghĩa của API WebSession lẫn cách các thao tác reactive được thực thi và lưu xuống repository.
+Common lifecycle operations include reading and writing attributes, inspecting the last accessed time, setting an idle timeout, changing the session ID, and invalidating the session. These operations affect authentication, security, and user state. Therefore, it is necessary to understand both the semantics of the `WebSession` API and how reactive operations are executed and persisted to the repository.
 
-## 1. WebSession trong WebFlux
+## 1. WebSession in WebFlux
 
-WebSession là abstraction session của Spring WebFlux. Một WebSession có:
+`WebSession` is Spring WebFlux's session abstraction. A `WebSession` has:
 
-- ID dùng để nhận diện phiên.
-- Creation time ghi nhận thời điểm tạo.
-- Last access time ghi nhận lần truy cập gần nhất.
-- Max idle time quy định khoảng không hoạt động tối đa.
-- Map attributes lưu trạng thái ứng dụng.
-- Các thao tác reactive để đổi ID, invalidate và lưu phiên.
+- An ID used to identify the session.
+- A creation time recording when it was created.
+- A last access time recording the most recent access.
+- A max idle time specifying the maximum period of inactivity.
+- An attributes map holding application state.
+- Reactive operations to rotate the ID, invalidate, and save the session.
 
-Trong WebFlux, ServerWebExchange cung cấp session thông qua exchange.getSession(), trả về Mono<WebSession>. Mã ứng dụng cần tiếp tục xử lý trong các toán tử reactive như map, flatMap, doOnNext hoặc then.
+In WebFlux, `ServerWebExchange` provides the session via `exchange.getSession()`, returning `Mono<WebSession>`. Application code must continue processing inside reactive operators such as `map`, `flatMap`, `doOnNext`, or `then`.
 
-Luồng cơ bản:
+Basic flow:
 
 ~~~mermaid
 flowchart TD
-    A["HTTP request mang cookie session ID"] --> B["WebSessionManager"]
-    B --> C["WebSessionIdResolver đọc ID"]
+    A["HTTP request carrying session ID cookie"] --> B["WebSessionManager"]
+    B --> C["WebSessionIdResolver reads ID"]
     C --> D["WebSessionStore / Spring Session repository"]
     D --> E["Mono<WebSession>"]
-    E --> F["Controller hoặc WebFilter"]
-    F --> G["Đọc hoặc cập nhật attributes"]
-    F --> H["Đổi ID hoặc invalidate"]
-    G --> I["WebSessionManager lưu khi response hoàn tất"]
+    E --> F["Controller or WebFilter"]
+    F --> G["Read or update attributes"]
+    F --> H["Rotate ID or invalidate"]
+    G --> I["WebSessionManager saves when response completes"]
     H --> I
-    I --> J["Response và cookie session"]
+    I --> J["Response and session cookie"]
 ~~~
 
-Spring Session WebFlux tích hợp với WebSessionManager và WebSessionStore. Repository cụ thể có thể là kho trong bộ nhớ để thử nghiệm hoặc repository Redis reactive để chia sẻ dữ liệu giữa nhiều instance. Trình duyệt vẫn gửi session ID qua cookie; repository giữ dữ liệu phiên phía server.
+Spring Session WebFlux integrates with `WebSessionManager` and `WebSessionStore`. The concrete repository can be an in-memory store for experimentation or a reactive Redis repository to share data across multiple instances. The browser still sends the session ID via a cookie; the repository holds server-side session data.
 
-Không dùng HttpSession hoặc SessionRepositoryFilter kiểu Servlet trong WebFlux thuần. Hai stack có API và vòng đời xử lý khác nhau. Ứng dụng cần dùng WebSession và cơ chế reactive tương ứng.
+Do not use Servlet-style `HttpSession` or `SessionRepositoryFilter` in pure WebFlux. The two stacks have different APIs and processing lifecycles. Applications must use `WebSession` and the corresponding reactive mechanisms.
 
-## 2. Truy cập session mà không chặn luồng
+## 2. Accessing the session without blocking the flow
 
-Ví dụ đọc một số thuộc tính và thời điểm truy cập:
+Example reading several attributes and access timestamps:
 
 ~~~java
 import java.util.Map;
@@ -65,15 +65,15 @@ class SessionInfoController {
 }
 ~~~
 
-Không trả session ID cho frontend chỉ để hiển thị thông tin phiên. ID là credential nhạy cảm và nên được trình duyệt quản lý qua cookie HttpOnly.
+Do not return the session ID to the frontend just to display session information. The ID is a sensitive credential and should be managed by the browser via an `HttpOnly` cookie.
 
-exchange.getSession() trả về Mono nên phần truy cập session chỉ chạy khi chuỗi reactive được subscribe. Trong controller WebFlux, framework subscribe vào publisher trả về từ handler. Không gọi block() để lấy WebSession bên trong controller hoặc WebFilter; block có thể chặn event loop và làm giảm khả năng xử lý đồng thời.
+`exchange.getSession()` returns a `Mono`, so accessing the session only runs when the reactive chain is subscribed to. In a WebFlux controller, the framework subscribes to the publisher returned from the handler. Do not call `block()` to obtain `WebSession` inside a controller or `WebFilter`; blocking can stall the event loop and reduce concurrency.
 
-Một endpoint chỉ gọi exchange.getSession() có thể yêu cầu WebFlux tìm hoặc tạo một WebSession. Tuy nhiên, việc lấy session chưa nhất thiết đồng nghĩa phiên mới đã được lưu hoặc cookie mới đã được phát hành. Session thường được lưu khi nó được bắt đầu hoặc có thay đổi cần lưu theo cơ chế của WebSessionManager. Nếu endpoint không cần trạng thái, tránh tạo hoặc làm thay đổi session không cần thiết.
+An endpoint that merely calls `exchange.getSession()` may ask WebFlux to find or create a `WebSession`. However, obtaining a session does not necessarily mean a new session has been saved or a new cookie has been issued. A session is typically saved once it is started or has changes needing persistence per `WebSessionManager`'s mechanism. If an endpoint needs no state, avoid creating or mutating sessions unnecessarily.
 
-## 3. Đọc và ghi thuộc tính session
+## 3. Reading and writing session attributes
 
-WebSession cung cấp Map thông qua getAttributes(). Có thể lấy giá trị bằng key và đặt giá trị mới bằng put:
+`WebSession` exposes a `Map` via `getAttributes()`. You can read values by key and set new values with `put`:
 
 ~~~java
 import org.springframework.web.bind.annotation.PostMapping;
@@ -97,7 +97,7 @@ Mono<Void> updatePreferences(
 }
 ~~~
 
-Khi cần xóa một thuộc tính, dùng remove:
+When you need to remove an attribute, use `remove`:
 
 ~~~java
 return exchange.getSession()
@@ -105,26 +105,26 @@ return exchange.getSession()
     .then();
 ~~~
 
-Các thuộc tính session là trạng thái phía server. Chỉ lưu dữ liệu nhỏ, cần thiết và có thể serialize bằng repository đã cấu hình. Với Redis, kiểu dữ liệu cần tương thích với serializer; nếu các instance chạy nhiều phiên bản, dữ liệu phải đọc được giữa những phiên bản đó.
+Session attributes are server-side state. Store only small, necessary data that can be serialized by the configured repository. With Redis, data types must be compatible with the serializer; if instances run multiple versions, data must remain readable across those versions.
 
-Không lưu trực tiếp ServerWebExchange, ServerHttpRequest, ServerHttpResponse, DataBuffer, Flux, Mono, Netty channel, connection hoặc đối tượng gắn với một request. Những đối tượng này thường có vòng đời ngắn, không phù hợp để lưu qua nhiều request và có thể không serialize được.
+Do not directly store `ServerWebExchange`, `ServerHttpRequest`, `ServerHttpResponse`, `DataBuffer`, `Flux`, `Mono`, Netty channels, connections, or objects tied to a single request. Such objects typically have short lifecycles, are unsuitable for persisting across requests, and may not be serializable.
 
-Đối với dữ liệu có cấu trúc, nên dùng DTO nhỏ với tên field và kiểu dữ liệu ổn định. Dữ liệu nghiệp vụ quan trọng như đơn hàng, quyền tài khoản hoặc số dư phải được lưu trong kho dữ liệu nghiệp vụ; session chỉ nên giữ tham chiếu hoặc trạng thái tạm thời phù hợp.
+For structured data, use small DTOs with stable field names and data types. Critical business data such as orders, account permissions, or balances must live in the business data store; the session should hold only references or appropriate temporary state.
 
-## 4. Creation time và last access time
+## 4. Creation time and last access time
 
-WebSession cung cấp hai mốc thời gian:
+`WebSession` provides two timestamps:
 
-- getCreationTime(): thời điểm session được tạo.
-- getLastAccessTime(): thời điểm gần nhất session được hệ thống ghi nhận là đã được truy cập.
+- `getCreationTime()`: when the session was created.
+- `getLastAccessTime()`: the most recent time the system recorded that the session was accessed.
 
-Last access time được dùng để đánh giá idle timeout. Khi một request lấy session qua WebSessionManager, thời điểm truy cập được cập nhật theo vòng đời session. Nếu session không được truy cập trong khoảng max idle time, nó có thể hết hạn và không còn được xem là hợp lệ.
+Last access time is used to evaluate idle timeouts. When a request retrieves a session via `WebSessionManager`, the access timestamp is updated according to the session lifecycle. If the session is not accessed within the max idle time, it can expire and no longer be considered valid.
 
-Không nên tự cập nhật last access time bằng cách lưu một thuộc tính do ứng dụng đặt. WebSessionManager và repository chịu trách nhiệm theo dõi thời gian truy cập. Một endpoint kiểm tra trạng thái session cũng có thể được xem là một lần truy cập và làm mới idle timeout, tùy cách request lấy session và repository triển khai.
+Do not update last access time manually by storing an application-defined attribute. `WebSessionManager` and the repository are responsible for tracking access time. Even a session-status endpoint may count as an access and refresh the idle timeout, depending on how the request obtains the session and how the repository is implemented.
 
-Last access time không phải thời điểm xác thực thành công gần nhất và cũng không phải absolute lifetime. Nếu nghiệp vụ yêu cầu đăng nhập lại sau một khoảng thời gian tuyệt đối, ứng dụng cần lưu mốc xác thực riêng và kiểm tra chính sách đó độc lập với idle timeout.
+Last access time is neither the most recent successful authentication timestamp nor an absolute lifetime. If business rules require re-authentication after an absolute period, the application must store a separate authentication timestamp and enforce that policy independently of the idle timeout.
 
-Ví dụ ghi nhận thời gian để trả về thông tin phiên:
+Example recording the timestamp to return session information:
 
 ~~~java
 Mono<String> lastAccessTime(ServerWebExchange exchange) {
@@ -133,11 +133,11 @@ Mono<String> lastAccessTime(ServerWebExchange exchange) {
 }
 ~~~
 
-Tránh dùng last access time làm căn cứ duy nhất cho các quyết định bảo mật có yêu cầu chính xác cao. Đồng hồ hệ thống, độ trễ request, cách repository cập nhật và thời điểm response được lưu đều có thể ảnh hưởng quan sát thực tế.
+Avoid relying on last access time as the sole basis for security decisions requiring high precision. System clocks, request latency, how the repository updates timestamps, and when the response is saved can all affect actual observations.
 
-## 5. Đặt max idle time cho một session
+## 5. Setting max idle time for a session
 
-WebSession cho phép đặt thời gian không hoạt động tối đa bằng setMaxIdleTime(Duration):
+`WebSession` allows setting the maximum inactive interval with `setMaxIdleTime(Duration)`:
 
 ~~~java
 import java.time.Duration;
@@ -151,9 +151,9 @@ Mono<Void> shortenSessionTimeout(ServerWebExchange exchange) {
 }
 ~~~
 
-Trong ví dụ, session được đặt idle timeout 15 phút. Nếu session không được truy cập trong khoảng thời gian đó, repository có thể coi phiên đã hết hạn. Giá trị này có thể được lưu cùng session tùy repository và integration.
+In this example, the session is given a 15-minute idle timeout. If the session is not accessed during that interval, the repository can treat the session as expired. This value can be persisted with the session depending on the repository and integration.
 
-Có thể đọc lại giá trị qua getMaxIdleTime():
+You can read the value back via `getMaxIdleTime()`:
 
 ~~~java
 Mono<Duration> currentIdleTimeout(ServerWebExchange exchange) {
@@ -162,25 +162,25 @@ Mono<Duration> currentIdleTimeout(ServerWebExchange exchange) {
 }
 ~~~
 
-Đối với chính sách chung, nên cấu hình timeout mặc định ở cấu hình Spring Boot/Spring Session nếu phiên bản đang dùng hỗ trợ. Timeout riêng trên WebSession phù hợp khi một nhóm luồng nghiệp vụ cần chính sách ngắn hơn hoặc dài hơn, ví dụ một quy trình nhạy cảm.
+For global policy, configure the default timeout in Spring Boot/Spring Session configuration if supported by your version. Per-`WebSession` timeouts are suitable when a specific business flow needs a shorter or longer policy, such as a sensitive workflow.
 
-Khi đặt timeout:
+When setting timeouts:
 
-- Chọn khoảng thời gian phù hợp với độ nhạy của dữ liệu và trải nghiệm người dùng.
-- Không đặt thời hạn vô hạn nếu không có chính sách thu hồi và dọn phiên rõ ràng.
-- Không nhầm idle timeout với thời hạn tuyệt đối của phiên.
-- Kiểm thử việc truy cập session làm mới last access time theo mong đợi.
-- Kiểm tra TTL thực tế trong repository reactive đang sử dụng.
+- Choose a duration aligned with data sensitivity and user experience.
+- Do not set an infinite duration without a clear revocation and cleanup policy.
+- Do not confuse idle timeout with the absolute lifetime of the session.
+- Test that accessing a session refreshes `lastAccessTime` as expected.
+- Verify the actual TTL in the reactive repository being used.
 
-Nếu một session có thời hạn ngắn hơn timeout mặc định, hãy kiểm thử trên mọi instance để bảo đảm chính sách được áp dụng nhất quán. Không để mỗi replica tự đặt timeout khác nhau cho cùng một loại session.
+If a session uses a shorter duration than the default timeout, test across all instances to ensure the policy applies consistently. Do not let individual replicas set different timeouts for the same session type.
 
-## 6. Đổi session ID bằng changeSessionId
+## 6. Rotating the session ID with changeSessionId
 
-WebSession cung cấp changeSessionId() để thay ID của phiên hiện tại. Đây là thao tác quan trọng sau khi xác thực thành công hoặc tại một thời điểm cần giảm rủi ro session fixation.
+`WebSession` provides `changeSessionId()` to replace the current session's ID. This is an important operation after successful authentication or at a point where session fixation risk must be reduced.
 
-Session fixation xảy ra khi kẻ tấn công biết hoặc kiểm soát được session ID trước khi nạn nhân đăng nhập, rồi tìm cách tiếp tục sử dụng ID đó sau khi người dùng đã xác thực. Đổi ID sau xác thực giúp tách phiên trước đăng nhập khỏi phiên đã xác thực.
+Session fixation occurs when an attacker knows or controls the session ID before the victim logs in, and then attempts to keep using that ID after the user authenticates. Rotating the ID after authentication separates the pre-login session from the authenticated session.
 
-Ví dụ:
+Example:
 
 ~~~java
 import org.springframework.web.server.ServerWebExchange;
@@ -193,21 +193,21 @@ Mono<Void> rotateSessionId(ServerWebExchange exchange) {
 }
 ~~~
 
-changeSessionId() trả về Mono<Void>. Phải đưa publisher này vào chuỗi reactive được trả về hoặc được compose; nếu chỉ gọi method mà không subscribe/compose, thao tác có thể không được thực thi.
+`changeSessionId()` returns `Mono<Void>`. This publisher must be included in the returned or composed reactive chain; merely calling the method without subscribing/composing may prevent the operation from running.
 
-Sau khi ID thay đổi, WebSessionManager cùng WebSessionIdResolver cập nhật cookie trong response theo cơ chế tích hợp. Frontend không cần tự đọc ID mới từ Set-Cookie. JavaScript không được phép đọc header Set-Cookie và không nên lưu session ID vào localStorage hoặc sessionStorage.
+After the ID changes, `WebSessionManager` and `WebSessionIdResolver` update the cookie in the response per the integration mechanism. The frontend does not need to read the new ID from `Set-Cookie` itself. JavaScript should not be permitted to read `Set-Cookie` headers and should not store session IDs in `localStorage` or `sessionStorage`.
 
-Đổi ID không đồng nghĩa với đổi người dùng, xác thực lại hoặc thay đổi quyền. Nó chỉ thay định danh phiên. Ứng dụng vẫn phải xác thực danh tính và kiểm tra quyền ở backend.
+Rotating the ID does not mean changing the user, re-authenticating, or changing permissions. It only changes the session identifier. The application must still verify identity and check permissions on the backend.
 
-### Kết hợp với Spring Security
+### Combining with Spring Security
 
-Nếu dùng Spring Security WebFlux, cơ chế quản lý session fixation của security stack có thể đã thực hiện đổi session ID trong quá trình xác thực. Hãy kiểm tra chiến lược session fixation và logout đang cấu hình trước khi tự gọi changeSessionId thêm lần nữa.
+If using Spring Security WebFlux, the security stack's session fixation management mechanism may already perform session ID rotation during authentication. Check the configured session fixation and logout strategy before calling `changeSessionId` again manually.
 
-Không nên xoay ID tùy tiện ở mọi request. Đổi ID tại các ranh giới bảo mật có ý nghĩa, như sau đăng nhập hoặc nâng cấp mức xác thực, và kiểm thử để tránh cookie hoặc session state bị cập nhật hai lần ngoài dự kiến.
+Do not rotate the ID arbitrarily on every request. Rotate IDs at meaningful security boundaries, such as after login or privilege elevation, and test to avoid updating cookies or session state twice unexpectedly.
 
-## 7. Invalidate session
+## 7. Invalidating a session
 
-invalidate() làm phiên hiện tại không còn hợp lệ. Đây là thao tác cần thực hiện khi người dùng đăng xuất hoặc khi ứng dụng thu hồi một phiên:
+`invalidate()` makes the current session no longer valid. This operation should run when a user logs out or when the application revokes a session:
 
 ~~~java
 Mono<Void> invalidateSession(ServerWebExchange exchange) {
@@ -216,20 +216,20 @@ Mono<Void> invalidateSession(ServerWebExchange exchange) {
 }
 ~~~
 
-Đây là API reactive, vì vậy phải compose Mono<Void> vào response pipeline. Không gọi invalidate() rồi bỏ qua publisher. Khi invalidate hoàn tất, session không còn được sử dụng như một phiên hợp lệ.
+This is a reactive API, so `Mono<Void>` must be composed into the response pipeline. Do not call `invalidate()` and discard the publisher. Once invalidation completes, the session can no longer be used as a valid session.
 
-WebSessionManager và WebSessionIdResolver phối hợp để xử lý session ID ở response. Cookie phía trình duyệt cần được hết hạn/xóa theo phạm vi cookie đã phát hành. Nếu ứng dụng tự cấu hình resolver, cần kiểm tra cookie name, Path và Domain để thao tác logout xóa đúng cookie.
+`WebSessionManager` and `WebSessionIdResolver` collaborate to handle the session ID on the response. The browser-side cookie must be expired/deleted matching the scope of the issued cookie. If the application customizes the resolver, verify cookie name, `Path`, and `Domain` so logout clears the right cookie.
 
-Invalidate session phía server và xóa cookie phía trình duyệt là hai phần của logout:
+Invalidating the server-side session and deleting the browser-side cookie are two halves of logout:
 
-1. Repository xóa hoặc vô hiệu hóa dữ liệu session.
-2. Response làm hết hạn cookie chứa session ID.
+1. The repository deletes or invalidates the session data.
+2. The response expires the cookie containing the session ID.
 
-Chỉ xóa cookie mà không vô hiệu hóa session phía server có thể để lại phiên còn hiệu lực nếu ID bị lộ. Ngược lại, nếu server đã invalidate nhưng cookie cũ còn trong browser, request tiếp theo vẫn có thể gửi ID cũ; repository phải từ chối ID đó và ứng dụng có thể tạo phiên mới nếu luồng xử lý yêu cầu.
+Deleting only the cookie without invalidating the server-side session can leave a valid session alive if the ID was exposed. Conversely, if the server invalidates the session while the old cookie remains in the browser, subsequent requests may still send the old ID; the repository must reject that ID and the application may create a new session if the request flow asks for one.
 
-### Logout với Spring Security WebFlux
+### Logout with Spring Security WebFlux
 
-Trong ứng dụng có Spring Security, nên cấu hình logout handler để xóa SecurityContext và invalidate WebSession theo đúng security flow. Ví dụ:
+In an application with Spring Security, configure a logout handler to clear `SecurityContext` and invalidate `WebSession` according to the security flow. Example:
 
 ~~~java
 import org.springframework.context.annotation.Bean;
@@ -255,13 +255,13 @@ class SecurityConfiguration {
 }
 ~~~
 
-Đây là cấu hình khung minh họa; xác thực, CSRF, CORS và các quyền truy cập cần được cấu hình theo ứng dụng. Spring Security WebFlux có logout handler tích hợp để xử lý session và security context. Không xây dựng endpoint logout thủ công nếu nó bỏ qua các handler bảo mật đang có.
+This is an illustrative skeleton configuration; authentication, CSRF, CORS, and authorization rules must be configured for your application. Spring Security WebFlux has built-in logout handlers to clean up the session and security context. Do not build a manual logout endpoint if it bypasses existing security handlers.
 
-## 8. Cookie và WebSessionIdResolver
+## 8. Cookies and WebSessionIdResolver
 
-WebSessionIdResolver quyết định cách lấy session ID từ request và cách ghi/xóa ID trên response. Với cookie, Spring Session WebFlux cung cấp CookieWebSessionIdResolver.
+`WebSessionIdResolver` determines how the session ID is extracted from the request and written/cleared on the response. For cookies, Spring Session WebFlux provides `CookieWebSessionIdResolver`.
 
-Ví dụ:
+Example:
 
 ~~~java
 import org.springframework.context.annotation.Bean;
@@ -288,90 +288,90 @@ class WebSessionCookieConfiguration {
 }
 ~~~
 
-Ví dụ dùng cookie tên SESSION, Path /, HttpOnly, Secure và SameSite=Lax. Chỉ bật Secure khi request production đi qua HTTPS; môi trường local HTTP cần cấu hình riêng. Chọn SameSite theo luồng điều hướng và xác thực cross-site của ứng dụng.
+This example uses a cookie named `SESSION`, `Path` `/`, `HttpOnly`, `Secure`, and `SameSite=Lax`. Only enable `Secure` when production requests travel over HTTPS; local HTTP environments need separate configuration. Choose `SameSite` according to the application's navigation and cross-site authentication flows.
 
-Không đưa session ID vào URL hoặc query parameter. Cookie nên được bảo vệ bằng HTTPS, HttpOnly và chính sách SameSite phù hợp. Nếu frontend gọi API cross-origin bằng cookie, cần cấu hình CORS credentials và cookie theo đúng origin/site; CORS không thay thế CSRF protection.
+Do not place session IDs in URLs or query parameters. Cookies should be protected with HTTPS, `HttpOnly`, and an appropriate `SameSite` policy. If a frontend makes cross-origin API calls with cookies, configure CORS credentials and cookies for the exact origin/site; CORS does not replace CSRF protection.
 
-## 9. Lưu session và vòng đời response
+## 9. Saving the session and response lifecycle
 
-WebSession hoạt động theo mô hình reactive. WebSessionManager thường điều phối việc tải session trước khi xử lý request và lưu các thay đổi khi response hoàn tất. Ứng dụng thường chỉ cần cập nhật attributes trong reactive chain; không cần tự gọi save() sau mọi lần put.
+`WebSession` operates in a reactive model. `WebSessionManager` typically coordinates loading the session before request handling and saving changes when the response completes. Applications normally only need to update attributes inside the reactive chain; there is no need to call `save()` manually after every `put`.
 
-WebSession có API save() trả về Mono<Void> cho trường hợp cần yêu cầu lưu tường minh theo hợp đồng của phiên bản. Tuy nhiên, không gọi save() tùy tiện trong mọi controller vì WebSessionManager đã quản lý vòng đời lưu thông thường. Nếu cần save tường minh, phải compose publisher và hiểu tác động của repository, response commit và trạng thái session.
+`WebSession` exposes a `save()` API returning `Mono<Void>` for cases where explicit saving is required per the version's contract. However, do not call `save()` arbitrarily in every controller since `WebSessionManager` already manages the standard save lifecycle. If explicit `save()` is needed, compose the publisher and understand its effects on the repository, response commit, and session state.
 
-Một số trạng thái cần phân biệt:
+Several states to distinguish:
 
-- isStarted(): cho biết session đã được bắt đầu theo trạng thái WebSession.
-- isExpired(): cho biết session đã hết hạn theo thời gian idle.
-- save(): yêu cầu lưu session theo implementation.
-- invalidate(): kết thúc phiên.
+- `isStarted()`: indicates whether the session has started per `WebSession` state.
+- `isExpired()`: indicates whether the session has expired based on idle time.
+- `save()`: requests saving the session per the implementation.
+- `invalidate()`: terminates the session.
 
-Không dựa vào việc gọi getSession() là bằng chứng session mới đã được ghi vào kho. Session mới có thể chưa được bắt đầu nếu chưa có thuộc tính hoặc thao tác làm nó cần lưu. Hãy kiểm thử cookie và repository thay vì suy luận từ việc Mono<WebSession> đã phát giá trị.
+Do not treat calling `getSession()` as proof that a new session has been written to the store. A new session may not yet be started if no attributes or operations have marked it for persistence. Test cookies and the repository rather than inferring persistence from `Mono<WebSession>` emitting a value.
 
-## 10. Xử lý cập nhật đồng thời
+## 10. Handling concurrent updates
 
-Session có thể được đọc và cập nhật bởi nhiều request cùng lúc. Ví dụ người dùng mở hai tab, cả hai request cùng đọc một thuộc tính cart, thay đổi rồi ghi lại. Nếu thao tác không được điều phối, cập nhật sau có thể ghi đè cập nhật trước.
+A session can be read and updated by multiple requests at the same time. For example, a user opens two tabs, and both requests read a `cart` attribute, modify it, and write it back. If operations are not coordinated, the later update can overwrite the earlier update.
 
-Reactive không tự động làm cho session mutable trở nên thread-safe. Tránh chạy nhiều nhánh song song cùng sửa một WebSession hoặc cùng một object mutable trong attributes. Nếu cần cập nhật dữ liệu có tính nhất quán cao, nên đặt dữ liệu đó trong service/repository nghiệp vụ có transaction hoặc cơ chế đồng bộ thích hợp.
+Reactivity does not automatically make a mutable session thread-safe. Avoid running multiple parallel branches mutating the same `WebSession` or the same mutable object inside attributes. When data needs strong update consistency, place that data in a business service/repository with transactions or an appropriate synchronization mechanism.
 
-Một số nguyên tắc:
+A few principles:
 
-- Giữ thao tác đọc/ghi session ngắn và tuần tự trong một pipeline khi có thể.
-- Không chia sẻ mutable session object giữa các publisher chạy song song.
-- Không dùng session làm nơi lưu bộ đếm giao dịch cần tính chính xác khi có request đồng thời.
-- Với dữ liệu quan trọng, dùng database nghiệp vụ và optimistic locking/transaction phù hợp.
-- Kiểm thử hai request đồng thời cập nhật cùng thuộc tính để phát hiện lost update.
+- Keep session reads/writes short and sequential within a single pipeline when possible.
+- Do not share mutable session objects across parallel publishers.
+- Do not use the session to store transactional counters requiring strict accuracy under concurrent requests.
+- For critical data, use a business database and appropriate optimistic locking/transactions.
+- Test two concurrent requests updating the same attribute to uncover lost updates.
 
-## 11. Kiểm thử thuộc tính, thời gian truy cập và invalidate
+## 11. Testing attributes, access time, and invalidation
 
-Nên dùng WebTestClient để kiểm thử endpoint reactive và xác nhận cookie được phát hành, gửi lại, đổi ID hoặc xóa khi cần.
+Use `WebTestClient` to test reactive endpoints and verify that cookies are issued, resent, rotated, or deleted as needed.
 
-Các kịch bản chính:
+Key scenarios:
 
-| Kịch bản | Thao tác | Kết quả mong đợi |
+| Scenario | Action | Expected result |
 | --- | --- | --- |
-| Đọc session mới | Gọi endpoint chỉ đọc session | Không có thuộc tính nghiệp vụ nếu chưa được đặt |
-| Ghi thuộc tính | Gửi request cập nhật theme hoặc locale | Request sau đọc lại được giá trị |
-| Last access time | Gửi nhiều request có cùng cookie | Thời gian truy cập được cập nhật theo chính sách repository |
-| Idle timeout | Đặt timeout ngắn rồi chờ quá hạn | Session không còn hợp lệ |
-| Đổi ID | Gọi endpoint rotate sau xác thực | Response cấp cookie session ID mới |
-| Invalidate | Gọi logout | Repository không còn session hợp lệ và cookie được xóa |
-| Nhiều instance | Ghi ở instance A, đọc ở instance B | Cùng repository trả về cùng trạng thái |
-| Request đồng thời | Hai request cập nhật cùng thuộc tính | Hành vi không tạo mất cập nhật ngoài dự kiến |
+| Read new session | Call an endpoint that only reads the session | No business attributes present unless previously set |
+| Write attribute | Send a request updating theme or locale | Subsequent request reads back the value |
+| Last access time | Send multiple requests with the same cookie | Access time updates according to repository policy |
+| Idle timeout | Configure a short timeout and wait past expiration | Session is no longer valid |
+| Rotate ID | Call rotate endpoint after authentication | Response issues a new session ID cookie |
+| Invalidate | Call logout | Repository no longer holds a valid session and cookie is deleted |
+| Multiple instances | Write on instance A, read on instance B | Shared repository returns the same state |
+| Concurrent requests | Two requests update the same attribute | Behavior does not cause unexpected lost updates |
 
-Khi kiểm thử cookie:
+When testing cookies:
 
-1. Đọc cookie từ response đầu tiên.
-2. Gửi cookie đó trong request tiếp theo.
-3. Sau changeSessionId, xác nhận response phát cookie mới và ID cũ không còn được chấp nhận.
-4. Sau invalidate, xác nhận response hết hạn cookie và repository không tìm thấy phiên cũ.
+1. Read the cookie from the first response.
+2. Send that cookie in the follow-up request.
+3. After `changeSessionId`, confirm the response issues a new cookie and the old ID is no longer accepted.
+4. After `invalidate`, confirm the response expires the cookie and the repository no longer finds the old session.
 
-Không ghi giá trị cookie hoặc session ID thật vào log kiểm thử dùng chung. Dùng dữ liệu giả và repository test riêng.
+Do not log real cookie values or session IDs in shared test logs. Use synthetic data and an isolated test repository.
 
-## 12. Lỗi thường gặp
+## 12. Common errors
 
-| Biểu hiện | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible cause | Resolution |
 | --- | --- | --- |
-| Thuộc tính vừa đặt không xuất hiện ở request sau | Publisher không được compose, session chưa được lưu hoặc serializer lỗi | Trả về publisher đúng cách và kiểm tra repository |
-| WebFlux bị chậm hoặc treo | Gọi block() trong event loop | Dùng flatMap/map/then và API non-blocking |
-| Session ID không đổi sau đăng nhập | Không compose changeSessionId hoặc security strategy chưa cấu hình | Kiểm tra publisher và Spring Security session fixation |
-| Logout xong vẫn có cookie | Resolver không xóa cookie đúng Path/Domain hoặc logout handler chưa chạy | Kiểm tra response Set-Cookie và cấu hình resolver |
-| Session hết hạn sớm | Max idle time quá ngắn hoặc TTL repository không đồng nhất | Kiểm tra timeout toàn cục và timeout theo session |
-| Một instance thấy dữ liệu, instance khác không thấy | Các instance không dùng cùng repository hoặc serializer | Kiểm tra Redis endpoint, namespace và serializer |
-| Thuộc tính bị mất khi hai request đồng thời | Lost update do cùng sửa trạng thái mutable | Dùng cập nhật tuần tự hoặc kho nghiệp vụ có đồng bộ |
+| Newly set attribute does not appear in the next request | Publisher was not composed, session was not saved, or serializer failed | Return the publisher properly and inspect the repository |
+| WebFlux slows down or hangs | Calling `block()` on the event loop | Use `flatMap`/`map`/`then` and non-blocking APIs |
+| Session ID does not change after login | `changeSessionId` not composed or security strategy unconfigured | Inspect the publisher and Spring Security session fixation settings |
+| Cookie still remains after logout | Resolver did not clear cookie with matching `Path`/`Domain` or logout handler did not run | Check response `Set-Cookie` and resolver configuration |
+| Session expires too early | Max idle time too short or inconsistent repository TTL | Check global timeout and per-session timeout |
+| One instance sees data, another does not | Instances do not share the same repository or serializer | Check Redis endpoint, namespace, and serializer |
+| Attribute lost during two concurrent requests | Lost update from mutating shared mutable state | Use sequential updates or a synchronized business store |
 
-Khi điều tra, kiểm tra cả reactive chain và repository. Một thao tác trả về Mono nhưng không được compose có thể chưa bao giờ chạy. Đồng thời, kiểm tra cookie thực tế ở request/response, timeout và cấu hình store; không chỉ xem trạng thái trong một instance.
+When investigating, inspect both the reactive chain and the repository. An operation returning `Mono` that is never composed may never run at all. Also inspect actual cookies in requests/responses, timeouts, and store configuration rather than looking only at state inside one instance.
 
-## 13. Nguyên tắc sử dụng
+## 13. Usage principles
 
-- Dùng WebSession và ServerWebExchange trong WebFlux thay vì HttpSession Servlet.
-- Lấy session qua exchange.getSession() và tiếp tục trong Mono/WebFlux pipeline.
-- Đọc, ghi hoặc xóa thuộc tính qua getAttributes().
-- Dùng getCreationTime và getLastAccessTime để quan sát vòng đời; không nhầm idle timeout với absolute lifetime.
-- Đặt timeout bằng setMaxIdleTime(Duration) khi cần chính sách riêng.
-- Dùng changeSessionId sau ranh giới xác thực phù hợp và compose Mono<Void>.
-- Dùng invalidate khi kết thúc phiên; kết hợp logout handler của Spring Security nếu có.
-- Để WebSessionManager và WebSessionIdResolver quản lý lưu session và cookie.
-- Không gọi block() hoặc đưa session ID vào JavaScript storage.
-- Kiểm thử cookie, timeout, đổi ID, invalidate và cập nhật đồng thời trên repository thực.
+- Use `WebSession` and `ServerWebExchange` in WebFlux instead of Servlet `HttpSession`.
+- Obtain the session via `exchange.getSession()` and continue inside the `Mono`/WebFlux pipeline.
+- Read, write, or remove attributes via `getAttributes()`.
+- Use `getCreationTime` and `getLastAccessTime` to observe lifecycle; do not confuse idle timeout with absolute lifetime.
+- Set timeout with `setMaxIdleTime(Duration)` when a custom policy is needed.
+- Use `changeSessionId` after appropriate authentication boundaries and compose `Mono<Void>`.
+- Use `invalidate` when ending a session; integrate Spring Security's logout handler if present.
+- Let `WebSessionManager` and `WebSessionIdResolver` manage session saving and cookies.
+- Never call `block()` or place session IDs in JavaScript storage.
+- Test cookies, timeouts, ID rotation, invalidation, and concurrent updates against a real repository.
 
-WebSession cung cấp các thao tác vòng đời phiên theo mô hình reactive: attributes giữ trạng thái ứng dụng, last access time và max idle time quản lý thời gian không hoạt động, changeSessionId thay định danh để hỗ trợ chống session fixation, còn invalidate kết thúc phiên. Khi các publisher được compose đúng cách và repository reactive được dùng chung giữa các instance, Spring WebFlux có thể quản lý session phân tán mà không chặn event loop và vẫn duy trì hành vi xác thực nhất quán.
+`WebSession` provides session lifecycle operations in a reactive model: attributes hold application state, last access time and max idle time manage inactivity, `changeSessionId` rotates identifiers to mitigate session fixation, and `invalidate` terminates the session. When publishers are properly composed and a reactive repository is shared across instances, Spring WebFlux can manage distributed sessions without blocking the event loop while maintaining consistent authentication behavior.

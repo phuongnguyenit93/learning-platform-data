@@ -1,40 +1,40 @@
-# Không để static state rò giữa các test trong Spring Modulith
+# Preventing Static State Leakage Between Tests in Spring Modulith
 
-## 1. Bối cảnh: vì sao test chạy riêng PASS nhưng chạy cả suite FAIL?
+## 1. Context: Why Does a Test PASS Alone Yet FAIL in the Full Suite?
 
-Giả sử module `payments` công bố sự kiện `PaymentCaptured`, còn module `orders` nhận sự kiện và chuyển đơn hàng sang trạng thái `PAID`. Một bài kiểm thử cần khẳng định rằng mỗi đơn hàng được cập nhật đúng giao dịch sau khi listener xử lý.
+Suppose the `payments` module publishes the `PaymentCaptured` event, while the `orders` module handles it and transitions the order to `PAID`. A test needs to verify that each order is updated with the exact transaction after the listener runs.
 
-Một developer tạo một tập `static` để tránh xử lý sự kiện hai lần:
+A developer creates a `static` set to avoid handling an event twice:
 
 ```java
-// Anti-pattern: tập ID tồn tại trong toàn bộ JVM/class loader.
+// Anti-pattern: the ID set lives across the entire JVM/class loader.
 private static final Set<String> PROCESSED_TRANSACTIONS =
         ConcurrentHashMap.newKeySet();
 ```
 
-Bài test A phát sự kiện với mã `CAPTURE-001`. Listener thêm mã đó vào tập và lưu đơn hàng. Bài test B dùng lại mã `CAPTURE-001`, nhưng tạo một đơn hàng khác. Listener thấy mã đã tồn tại, bỏ qua sự kiện; đơn hàng B không chuyển sang `PAID`. Khi chạy riêng test B, tập ban đầu rỗng nên B lại PASS.
+Test A publishes an event with code `CAPTURE-001`. The listener adds that code to the set and saves the order. Test B reuses code `CAPTURE-001`, but creates a different order. The listener sees the code already exists and skips the event; order B never becomes `PAID`. When test B runs alone, the set starts empty so B PASSES.
 
-Đổi thứ tự hai bài test có thể đảo kết quả. `@DirtiesContext` có thể khởi động lại Spring context nhưng **không mặc nhiên xóa tập static**. `@Transactional` có thể rollback database của test nhưng **không rollback bộ nhớ static**. Đó chính là hiện tượng *static state leakage*.
+Reordering the two tests can flip the result. `@DirtiesContext` can restart the Spring context, yet **does not automatically clear static sets**. `@Transactional` can roll back the test's database changes, yet **does not roll back static memory**. That is *static state leakage*.
 
-**Không để static state rò giữa các test** nghĩa là: không để trạng thái được thay đổi ở một scenario tồn tại ngoài vòng đời có chủ đích của scenario đó và ảnh hưởng đến kịch bản khác; đặc biệt chú ý những trạng thái dùng chung ở cấp JVM/class loader thay vì cấp đối tượng hoặc transaction.
+**Preventing static state leakage between tests** means ensuring state modified in one scenario does not outlive that scenario's intentional lifecycle and affect another scenario; pay special attention to state shared at the JVM/class-loader level rather than the object or transaction level.
 
-Bài thuộc chương *Test isolation* trong học phần `SPRING_MODULITH_VERIFICATION_TESTING`. Bối cảnh học phần là kiểm chứng ranh giới Spring Modulith bằng `ApplicationModules` và quy tắc phụ thuộc giữa module; thực hành `@ApplicationModuleTest`, event, database và tích hợp, đồng thời xây quality gate CI để ngăn phụ thuộc sai và hồi quy.
+This lesson belongs to the *Test isolation* chapter of the `SPRING_MODULITH_VERIFICATION_TESTING` unit. The unit's context is verifying Spring Modulith boundaries with `ApplicationModules` and cross-module dependency rules; practicing `@ApplicationModuleTest`, events, databases, and integration testing, while building CI quality gates to prevent invalid dependencies and regressions.
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-1. Phân biệt lifetime của biến `static` với test instance, Spring bean, `ApplicationContext` và database.
-2. Nhận diện các dạng mutable static state gây lỗi ở event listener, fixture, cache, test double và helper.
-3. Hiểu vì sao `static final` không đồng nghĩa một object không thể bị thay đổi.
-4. Thiết kế scenario độc lập với ID riêng, trạng thái baseline rõ, fixture commit và state assertion đúng.
-5. Chọn giữa loại bỏ state global, chuyển sang instance/test scope, reset có điều kiện hoặc cách ly JVM.
-6. Kiểm tra tác động của async executor, `ThreadLocal`, mock static, context cache và test chạy song song.
-7. Đưa kiểm tra isolation cùng `ApplicationModules.verify()` vào CI.
+1. Distinguish the lifetime of `static` fields from test instances, Spring beans, `ApplicationContext`, and databases.
+2. Recognize forms of mutable static state causing bugs in event listeners, fixtures, caches, test doubles, and helpers.
+3. Understand why `static final` does not mean an object is immutable.
+4. Design independent scenarios with distinct IDs, clear baselines, committed fixtures, and proper state assertions.
+5. Choose among removing global state, moving to instance/test scope, conditional resets, or JVM isolation.
+6. Examine interactions with async executors, `ThreadLocal`, static mocks, context caching, and parallel test runs.
+7. Include isolation checks alongside `ApplicationModules.verify()` in CI.
 
-## 2. Static state có vòng đời như thế nào?
+## 2. What Is the Lifecycle of Static State?
 
-Trong Java, một field `static` gắn với **class** khi được nạp bởi một class loader. Nó không thuộc về một object cụ thể và không tự được tạo mới mỗi lần JUnit chạy một phương thức.
+In Java, a `static` field belongs to the **class** loaded by a class loader. It does not belong to a specific object and is not automatically recreated every time JUnit runs a test method.
 
-Hãy hình dung:
+Visualize it:
 
 ```mermaid
 flowchart TD
@@ -46,41 +46,41 @@ flowchart TD
     C2 --> T2["Test scenario B"]
     T1 --> ST
     T2 --> ST
-    T1 --> DB[("Database test")]
+    T1 --> DB[("Test database")]
     T2 --> DB
 ```
 
-Hai context có thể chứa bean khác nhau nhưng vẫn chạy trong **cùng JVM và class loader**, nên cùng truy cập một field static. Một biến static cũng không được Spring TestContext quản lý như bean để tự reset theo lifecycle test.
+Two contexts may contain different beans yet still run inside **the same JVM and class loader**, so they access the same static field. Nor is a static variable managed by Spring TestContext like a bean to be reset per test lifecycle.
 
-| Phạm vi state | Ví dụ | Có tự tạo mới ở mỗi test method? |
+| State Scope | Example | Recreated Fresh per Test Method? |
 | --- | --- | --- |
-| **Biến local trong method** | `UUID orderId = UUID.randomUUID()` | Có, khi method chạy lại. |
-| **JUnit test instance** | `private List<Event> seen = ...` | Mặc định JUnit Jupiter tạo instance mới cho mỗi test method; có ngoại lệ cấu hình. |
-| **Spring singleton bean** | `@Service OrderService` có field mutable | Không; có thể tồn tại xuyên nhiều method/class khi context được reuse. |
-| **Static field** | `static Set<UUID> processed` | Không; tồn tại trong lifetime class loader/JVM tương ứng. |
-| **Database đã commit** | Bảng `orders`, `event_publication` | Không; độc lập với lifetime class/JVM. |
-| **Broker / external system** | Kafka topic, RabbitMQ queue, API fake server | Không; cần chiến lược isolation riêng. |
+| **Local method variable** | `UUID orderId = UUID.randomUUID()` | Yes, when the method runs again. |
+| **JUnit test instance** | `private List<Event> seen = ...` | By default JUnit Jupiter creates a new instance per test method; configurable exceptions exist. |
+| **Spring singleton bean** | `@Service OrderService` with mutable field | No; can persist across methods/classes when the context is reused. |
+| **Static field** | `static Set<UUID> processed` | No; lives for the corresponding class loader/JVM lifetime. |
+| **Committed database** | `orders`, `event_publication` tables | No; independent of class/JVM lifetime. |
+| **Broker / external system** | Kafka topics, RabbitMQ queues, fake API server | No; requires its own isolation strategy. |
 
-Cũng cần phân biệt **static field theo một class loader** với “biến chung toàn hệ thống”: nhiều JVM hoặc nhiều class loader riêng có thể có các bản sao static khác nhau. Chính vì vậy static cache cũng không phải cơ chế bảo đảm idempotency hay coordination tin cậy khi ứng dụng được triển khai nhiều instance.
+Also distinguish a **static field per class loader** from a "system-wide global variable": multiple JVMs or separate class loaders can hold separate static copies. That is another reason a static cache is not a reliable idempotency or coordination mechanism when an application is deployed across multiple instances.
 
-### 2.1. JUnit tạo test instance mới không giải quyết static state
+### 2.1. JUnit Creating a Fresh Test Instance Does Not Solve Static State
 
-JUnit Jupiter mặc định dùng lifecycle `PER_METHOD`: tạo một instance test class mới cho mỗi test method. Nhưng một field:
+JUnit Jupiter defaults to the `PER_METHOD` lifecycle: creating a new test class instance for each test method. Yet a field:
 
 ```java
 private static int completedEvents = 0;
 ```
 
-vẫn tồn tại qua nhiều instance của cùng class. Đổi từ `@TestInstance(PER_CLASS)` về mặc định giúp hạn chế **instance-field leakage** của test class, **không reset static field**.
+still survives across multiple instances of the same class. Switching from `@TestInstance(PER_CLASS)` back to the default curbs **instance-field leakage** on the test class; it **does not reset static fields**.
 
-Với `@TestInstance(TestInstance.Lifecycle.PER_CLASS)`, ngay cả **instance fields** của test class cũng có thể được giữ xuyên các method. Đây là lựa chọn có chủ đích khi cần non-static `@BeforeAll` hoặc chi phí tạo fixture đặc biệt, không phải mẹo để cô lập static.
+With `@TestInstance(TestInstance.Lifecycle.PER_CLASS)`, even **instance fields** of the test class can survive across methods. This is a deliberate choice when needing non-static `@BeforeAll` or special fixture setup costs, not a trick for isolating static state.
 
-### 2.2. `@BeforeAll` không phải mỗi scenario một lần
+### 2.2. `@BeforeAll` Is Not Once per Scenario
 
-`@BeforeAll` chạy trước các test của class theo lifecycle JUnit, không có nghĩa dữ liệu khởi tạo ở đó sẽ tự reset sau từng test.
+`@BeforeAll` runs once before the class's tests per the JUnit lifecycle, which does not mean data initialized there automatically resets after each test.
 
 ```java
-// Anti-pattern cho workflow stateful:
+// Anti-pattern for stateful workflows:
 private static UUID sharedOrderId;
 
 @BeforeAll
@@ -89,57 +89,57 @@ static void createSharedOrder() {
 }
 ```
 
-Nếu bài A chuyển `sharedOrderId` sang `PAID`, bài B đọc cùng order sẽ không còn baseline `AWAITING_PAYMENT`. Có thể dùng `@BeforeAll` cho các tài nguyên **bất biến hoặc được chia sẻ có chủ đích**, nhưng không nên dùng một aggregate mutable làm fixture chung cho các scenario độc lập.
+If test A moves `sharedOrderId` to `PAID`, test B reading the same order no longer sees the `AWAITING_PAYMENT` baseline. `@BeforeAll` can be used for **immutable or intentionally shared** resources, but should not share one mutable aggregate as a fixture across independent scenarios.
 
-## 3. Không phải mọi static đều là vấn đề
+## 3. Not Every `static` Is a Problem
 
-Câu “không dùng static” quá cực đoan. Điểm cần kiểm tra là **tính thay đổi được, quyền sở hữu và phạm vi sử dụng**.
+Saying "never use static" is too extreme. What needs inspection is **mutability, ownership, and usage scope**.
 
-| Khai báo | Nguy cơ | Vì sao |
+| Declaration | Risk | Why |
 | --- | --- | --- |
-| `static final int MAX_RETRIES = 3;` | Thường thấp | Giá trị primitive bất biến. |
-| `static final String TOPIC = "orders-test";` | Thấp với hằng số; tên topic vẫn có thể bị dùng chung | Reference và nội dung String bất biến, nhưng tài nguyên broker mang tên đó có state riêng. |
-| `static final Duration TIMEOUT = Duration.ofSeconds(5);` | Thấp | `Duration` bất biến. |
-| `static final List<String> STATES = List.of(...)` | Thấp nếu phần tử cũng bất biến | Danh sách không hỗ trợ mutation qua API thông thường. |
-| `static final ArrayList<Event> EVENTS = new ArrayList<>();` | Cao | Reference không đổi nhưng nội dung collection có thể thay đổi. |
-| `static final AtomicInteger COUNT = new AtomicInteger();` | Cao | Object có thể được tăng/giảm dù reference là `final`. |
-| `static final ConcurrentMap<UUID, Event> CACHE = ...` | Cao | Thread-safe không đồng nghĩa test-scoped. |
-| `static ThreadLocal<Context> CURRENT = ...` | Cao | State trên từng thread sống qua những task dùng thread pool. |
-| `static final Clock FIXED_CLOCK = Clock.fixed(...)` | Thường thấp | Clock cố định/bất biến, nếu dùng đúng một cấu hình không bị mutate. |
-| `static final Testcontainer CONTAINER = ...` | Phụ thuộc thiết kế | Một container được chia sẻ có chủ đích; **dữ liệu trong container** vẫn cần reset/cô lập. |
+| `static final int MAX_RETRIES = 3;` | Usually low | Immutable primitive value. |
+| `static final String TOPIC = "orders-test";` | Low for the constant; topic resource may still be shared | String reference and content are immutable, though the broker resource with that name has its own state. |
+| `static final Duration TIMEOUT = Duration.ofSeconds(5);` | Low | `Duration` is immutable. |
+| `static final List<String> STATES = List.of(...)` | Low if elements are also immutable | Unmodifiable list through standard APIs. |
+| `static final ArrayList<Event> EVENTS = new ArrayList<>();` | High | Reference is fixed, but collection contents can mutate. |
+| `static final AtomicInteger COUNT = new AtomicInteger();` | High | Object can be incremented/decremented despite the `final` reference. |
+| `static final ConcurrentMap<UUID, Event> CACHE = ...` | High | Thread-safe does not mean test-scoped. |
+| `static ThreadLocal<Context> CURRENT = ...` | High | Per-thread state survives across tasks using a thread pool. |
+| `static final Clock FIXED_CLOCK = Clock.fixed(...)` | Usually low | Fixed/immutable clock, provided it uses a single non-mutated config. |
+| `static final Testcontainer CONTAINER = ...` | Design-dependent | Container intentionally shared; **data inside the container** still needs reset/isolation. |
 
-**`final` chỉ hạn chế gán lại reference; nó không đóng băng object được tham chiếu.**
+**`final` only prevents reassigning the reference; it does not freeze the referenced object.**
 
 ```java
 static final List<String> IDS = new ArrayList<>();
 
-IDS.add("CAPTURE-001"); // Vẫn thay đổi nội dung List.
+IDS.add("CAPTURE-001"); // Still mutates the List contents.
 ```
 
-Tương tự, dùng `ConcurrentHashMap` để tránh data race ở cấu trúc Map không giải quyết lỗi **dữ liệu cũ của test A được test B nhìn thấy**.
+Similarly, using `ConcurrentHashMap` to avoid data races on the Map structure does not fix **test A's old data being visible to test B**.
 
-## 4. Những nguồn static state ẩn trong một ứng dụng Modulith
+## 4. Hidden Sources of Static State in a Modulith Application
 
-Không phải mọi state rò rỉ đều xuất hiện dưới tên `cache`. Những nguồn cần rà soát gồm:
+Not every state leak is named `cache`. Sources to audit include:
 
-| Nguồn | Ví dụ | Sai lệch có thể gặp |
+| Source | Example | Possible Distortion |
 | --- | --- | --- |
-| Static collection | `PROCESSED_EVENT_IDS`, `RECORDED_EVENTS` | Test bỏ qua event hoặc đếm cả event cũ. |
-| Static counter | `AtomicLong SEQUENCE`, `AtomicInteger CALLS` | Assertion số lần gọi phụ thuộc thứ tự test. |
-| Static random generator | `Random(42)` dùng chung | Thứ tự sinh dữ liệu thay đổi giữa method/parallel run. |
-| Static mutable clock | `AdjustableClock.INSTANCE` | Test khác nhận thời gian giả đã được đổi. |
-| Static test fixture ID | `sharedOrderId`, `sharedTransactionId` | Trùng key, false positive khi chờ state. |
-| Static mock/stub | `static Mockito.mock(...)`, scoped static mock bị quên đóng | Stubbing/call history hoặc method interception lan sang scenario khác. |
-| Static ThreadLocal | `CURRENT_TENANT`, `MDC`, `SecurityContextHolder` strategy | Async worker xử lý sai tenant/correlation. |
-| Static application registry | Tập listener, callback, hook, global singleton custom | Callback được gọi lặp hoặc vẫn giữ reference tới context cũ. |
-| Static memoization | Cache kết quả dựa trên property/profile hoặc thời gian | Context mới vẫn nhận giá trị cache từ cấu hình cũ. |
-| Thư viện bên ngoài | Global registry, metrics holder hoặc SDK singleton | Context thay đổi nhưng client/global state vẫn cũ. |
+| Static collection | `PROCESSED_EVENT_IDS`, `RECORDED_EVENTS` | Tests skip events or count old events too. |
+| Static counter | `AtomicLong SEQUENCE`, `AtomicInteger CALLS` | Call-count assertions depend on test order. |
+| Static random generator | Shared `Random(42)` | Generated input sequence shifts across methods/parallel runs. |
+| Static mutable clock | `AdjustableClock.INSTANCE` | Another test observes mutated fake time. |
+| Static test fixture ID | `sharedOrderId`, `sharedTransactionId` | Key collisions, false positives when waiting for state. |
+| Static mock/stub | `static Mockito.mock(...)`, unclosed scoped static mock | Stubbing/call history or method interception leaks into another scenario. |
+| Static `ThreadLocal` | `CURRENT_TENANT`, `MDC`, `SecurityContextHolder` strategy | Async worker processes with wrong tenant/correlation. |
+| Static application registry | Listener sets, callbacks, hooks, custom global singletons | Callbacks fire repeatedly or retain references to stale contexts. |
+| Static memoization | Cached results keyed only on nothing or old profile/time | New context receives cached values from old config. |
+| External libraries | Global registries, metrics holders, or SDK singletons | Context changes while client/global state stays stale. |
 
-Một số Spring infrastructure có static factory/cache được thư viện quản lý; không nên tự ý clear chúng. Phạm vi bài này là **những mutable global states mà code ứng dụng hoặc test sở hữu/có quyền thiết kế lại**. Nếu gặp registry của thư viện thứ ba, phải dùng API lifecycle mà thư viện công bố thay vì sửa reflection vào field private.
+Some Spring infrastructure has library-managed static factories/caches; do not clear those arbitrarily. This lesson focuses on **mutable global state owned or redesignable by application or test code**. For third-party registries, use the library's documented lifecycle API rather than mutating private fields via reflection.
 
-## 5. Anti-pattern đặc biệt nguy hiểm: static idempotency cache trong listener
+## 5. Especially Dangerous Anti-Pattern: Static Idempotency Cache in a Listener
 
-Giả sử module `orders` nhận `PaymentCaptured` từ `payments`:
+Suppose the `orders` module receives `PaymentCaptured` from `payments`:
 
 ```java
 import java.util.Set;
@@ -171,65 +171,65 @@ class UnsafePaymentCapturedListener {
         Order order = orders.findById(event.orderId())
                 .orElseThrow();
         order.markPaid(event.transactionId(), event.amount());
-        // Commit có thể xảy ra sau khi static set đã được cập nhật.
+        // Commit can occur after the static set has already been updated.
     }
 }
 ```
 
-Các kiểu `PaymentCaptured`, `OrderRepository` và `Order.markPaid(...)` là domain implementation **minh họa**. Đoạn code này được đưa ra như **anti-pattern**, không phải giải pháp.
+`PaymentCaptured`, `OrderRepository`, and `Order.markPaid(...)` are **illustrative** domain implementations. This snippet is presented as an **anti-pattern**, not a solution.
 
-Có ít nhất bốn lỗi:
+There are at least four flaws:
 
-1. **Test leakage:** lần test sau dùng lại mã giao dịch sẽ bị bỏ qua dù context hoặc database đã reset.
-2. **Không transaction-safe:** thêm mã vào static set xảy ra **trước commit**. Nếu DB transaction rollback, set vẫn giữ mã, retry bị coi là duplicate sai.
-3. **Không bền vững:** restart process xóa set, vì vậy event có thể được xử lý lại mà không có bằng chứng idempotency.
-4. **Không nhất quán nhiều instance:** mỗi JVM/pod có một set riêng; hai instance khác nhau có thể xử lý cùng event.
+1. **Test leakage:** a later test reusing the transaction ID is skipped even if the context or database was reset.
+2. **Not transaction-safe:** adding the ID to the static set happens **before commit**. If the DB transaction rolls back, the set keeps the ID and retries are falsely treated as duplicates.
+3. **Not durable:** process restarts wipe the set, so events can be reprocessed without idempotency proof.
+4. **Inconsistent across instances:** each JVM/pod holds its own set; two different instances can process the same event.
 
-Chỉ thay `Set` bằng `ConcurrentHashMap` hoặc bọc `synchronized` không giải quyết 3 vấn đề còn lại.
+Simply switching `Set` to `ConcurrentHashMap` or adding `synchronized` leaves the other 3 flaws unresolved.
 
-### 5.1. Thiết kế đúng hơn: idempotency gắn với dữ liệu bền vững
+### 5.1. Better Design: Idempotency Tied to Durable Storage
 
-Nếu yêu cầu nghiệp vụ là “một transaction capture chỉ được áp dụng một lần”, có thể lưu **khóa idempotency** vào database thuộc module sở hữu, kết hợp unique constraint và transaction hợp lệ:
+If the business requirement is "a capture transaction must be applied only once," store an **idempotency key** in the owning module's database, backed by unique constraints and a valid transaction:
 
 ```text
 UNIQUE(transaction_id)
-hoặc UNIQUE(consumer_name, event_id)
+or UNIQUE(consumer_name, event_id)
 
-Transaction xử lý event:
-  - đăng ký/kiểm tra khóa idempotency trong database;
-  - cập nhật trạng thái và business side effect cần thiết;
-  - commit hoặc rollback cùng nhau.
+Event-handling transaction:
+  - record/check idempotency key in the database;
+  - update state and required business side effects;
+  - commit or roll back together.
 ```
 
-Một giao thức triển khai phù hợp sẽ phụ thuộc DB, concurrent delivery và lỗi:
+A proper implementation protocol depends on the DB, concurrent delivery, and failures:
 
-- Unique constraint giúp DB phân xử hai worker concurrent cùng khóa.
-- Transaction bảo đảm không ghi nhận “đã xử lý” khi business write rollback.
-- Domain transition phải từ chối cập nhật sai và xử lý duplicate theo hợp đồng.
-- Retry còn cần điểm xác nhận hoàn tất của listener/broker/publication registry.
-- Nếu business side effect đi ra hệ thống ngoài, một DB transaction riêng không tự tạo atomicity xuyên broker/API; có thể cần outbox, inbox/idempotent consumer hoặc coordination khác.
+- Unique constraints let the DB arbitrate two concurrent workers with the same key.
+- Transactions ensure "processed" is never recorded if business writes roll back.
+- Domain transitions must reject invalid updates and handle duplicates per contract.
+- Retries also need completion checkpoints in the listener/broker/publication registry.
+- If business side effects reach external systems, a single DB transaction does not create atomicity across brokers/APIs; an outbox, inbox/idempotent consumer, or other coordination may be needed.
 
-**Không biến static cache thành nguồn sự thật nghiệp vụ.** Có thể có cache như tối ưu hiệu năng nhưng cần cơ chế durable correctness độc lập và chính sách invalidate theo lifecycle.
+**Never turn a static cache into the business source of truth.** Caching may exist as a performance optimization, but requires independent durable correctness and lifecycle-aware invalidation.
 
-### 5.2. Event Publication Registry cũng không được thay bằng static list
+### 5.2. The Event Publication Registry Must Not Be Replaced by a Static List Either
 
-Spring Modulith có Event Publication Registry để theo dõi publication tới listener phù hợp theo provider/cấu hình. Một static `List<Event>` trong test **không** chứng minh durable publication được ghi/complete hay có thể resubmit sau restart.
+Spring Modulith provides the Event Publication Registry to track publications to eligible listeners per provider/configuration. A static `List<Event>` in a test **does not** prove durable publications were recorded/completed or can be resubmitted after a restart.
 
-Phân biệt rõ:
+Distinguish clearly:
 
-- `PublishedEvents`: quan sát event được publish trong test context.
-- Registry: theo dõi lifecycle publication/target theo cơ chế Spring Modulith và provider.
-- Public query API: quan sát business state đã commit.
-- Static list tự tạo: state in-memory do test sở hữu, dễ rò nếu không được cô lập.
+- `PublishedEvents`: observes events published within a test context.
+- Registry: tracks publication/target lifecycles via Spring Modulith and its configured provider.
+- Public query API: observes committed business state.
+- Custom static list: test-owned in-memory state, easily leaked if unisolated.
 
-Đừng dùng một trong bốn nguồn làm bằng chứng thay thế cho ba nguồn còn lại.
+Never substitute one of these four sources as proof for the other three.
 
-## 6. Static event recorder gây false positive
+## 6. Static Event Recorders Cause False Positives
 
-Một recorder hay được đưa vào test để đếm sự kiện:
+A recorder commonly added to tests to count events:
 
 ```java
-// Anti-pattern: dùng chung mọi test method cùng class loader.
+// Anti-pattern: shared across all test methods in the same class loader.
 public final class EventTestRecorder {
 
     public static final List<Object> EVENTS =
@@ -243,9 +243,9 @@ public final class EventTestRecorder {
 }
 ```
 
-Ngay cả `CopyOnWriteArrayList` cũng chỉ giải quyết một số vấn đề concurrent access. Nếu test A ghi một `OrderPaid`, test B assert `EVENTS.stream().anyMatch(e -> e instanceof OrderPaid)`, B có thể pass dù nghiệp vụ của B không hề phát event.
+Even `CopyOnWriteArrayList` solves only certain concurrent-access issues. If test A records an `OrderPaid` and test B asserts `EVENTS.stream().anyMatch(e -> e instanceof OrderPaid)`, B can pass even if B's logic never emitted an event.
 
-Những cách kiểm tra dễ sai:
+Error-prone checks:
 
 ```java
 assertThat(EventTestRecorder.EVENTS).isNotEmpty();
@@ -253,11 +253,11 @@ assertThat(EventTestRecorder.EVENTS).anyMatch(
         event -> event instanceof OrderPaid);
 ```
 
-Cách tốt hơn là dùng tính năng ghi nhận event của Spring Modulith khi mục tiêu là publication contract, hoặc một recorder **instance-scoped và được reset sau khi work đã hoàn tất**, luôn lọc theo `eventId`/`orderId` của kịch bản.
+A better approach is using Spring Modulith's event capture feature when testing publication contracts, or an **instance-scoped recorder reset after work completes**, always filtering by the scenario's `eventId`/`orderId`.
 
-### 6.1. `PublishedEvents` cho producer contract
+### 6.1. `PublishedEvents` for Producer Contracts
 
-Ví dụ producer test (trích đoạn; các biến/service do fixture ứng dụng cung cấp):
+Producer test example (snippet; variables/services provided by application fixtures):
 
 ```java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -282,13 +282,13 @@ class PaymentPublicationTests {
 }
 ```
 
-`fixture`, `paymentService` và `PaymentCaptured` là các thành phần **giả định** cần được khai báo/inject trong test thực tế. Test trên kiểm tra publication cho **đúng order** trong phạm vi test; không tự khẳng định listener consumer đã commit hoặc registry đã completed.
+`fixture`, `paymentService`, and `PaymentCaptured` are **hypothetical** components that must be declared/injected in a real test. The test verifies publication for **the specific order** within test scope; it does not prove consumer listeners committed or the registry marked completion.
 
-Với một publisher hoàn tất bất đồng bộ sau khi method trả về, cần dùng cách chờ event phù hợp với phiên bản Spring Modulith đang dùng, không assert ngay theo timing không được bảo đảm.
+For a publisher that completes asynchronously after the method returns, use waiting mechanisms suited to your Spring Modulith version rather than asserting immediately with unguaranteed timing.
 
-## 7. Tái lập mỗi scenario bằng dữ liệu local, không bằng static fixture
+## 7. Reproducing Each Scenario with Local Data, Not Static Fixtures
 
-Giả sử module `orders` cần phản ứng với `PaymentCaptured`, ta có contract công khai:
+Suppose the `orders` module needs to react to `PaymentCaptured`; we have the public contract:
 
 ```java
 // File: com/example/shop/payments/events/PaymentCaptured.java
@@ -353,12 +353,12 @@ public interface OrderQueries {
 }
 ```
 
-Mỗi kiểu `public` ở trên nằm trong file Java riêng. Các API này thuộc **ứng dụng ví dụ**, không phải class được Spring Modulith sinh tự động.
+Each `public` type above lives in its own Java file. These APIs belong to the **example application**, not classes automatically generated by Spring Modulith.
 
-Fixture test support có nhiệm vụ tạo một aggregate riêng:
+The test-support fixture creates a dedicated aggregate:
 
 ```java
-// File: test-support OrderFixture.java (minh họa)
+// File: test-support OrderFixture.java (illustrative)
 import java.math.BigDecimal;
 import java.util.UUID;
 
@@ -367,9 +367,9 @@ public interface OrderFixture {
 }
 ```
 
-Tên `AndCommit` chỉ đúng nếu implementation **thực sự hoàn thành transaction ghi** trước khi trả về. Với listener async/after-commit, `saveAndFlush(...)` trong transaction chưa commit không đủ. Fixture có thể dùng `TransactionTemplate` hoặc một bean transactional được gọi qua proxy và kết thúc giao dịch trước stimulus.
+The `AndCommit` name is accurate only if the implementation **genuinely finishes the write transaction** before returning. For async/after-commit listeners, `saveAndFlush(...)` inside an uncommitted transaction is insufficient. The fixture can use `TransactionTemplate` or a proxied transactional bean that ends its transaction before the stimulus.
 
-### 7.1. Test module không giữ ID ở field static
+### 7.1. Module Test Without Holding IDs in Static Fields
 
 ```java
 package com.example.shop.orders;
@@ -395,12 +395,12 @@ class PaymentScenarioIsolationTests {
     void processesPaymentForFreshOrder(Scenario scenario) {
         BigDecimal amount = new BigDecimal("125000.00");
 
-        // Mỗi invocation tự có một aggregate và logical event.
+        // Each invocation gets its own aggregate and logical event.
         UUID orderId = fixture.awaitingPaymentAndCommit(amount);
         UUID eventId = UUID.randomUUID();
         String transactionId = "TX-" + eventId;
 
-        // Baseline phải đúng trước khi kích hoạt event.
+        // Baseline must be valid before triggering the event.
         OrderPaymentView before = orders.paymentOf(orderId)
                 .orElseThrow();
         assertThat(before.status())
@@ -429,29 +429,29 @@ class PaymentScenarioIsolationTests {
 }
 ```
 
-Ví dụ là **khung test**: để chạy được, dự án phải có listener `PaymentCaptured`, fixture bean, repository/query adapter và transaction infrastructure trong phạm vi `@ApplicationModuleTest`. Không nhất thiết bootstrap module producer thật khi test chỉ kiểm tra phản ứng của consumer với event contract.
+The example is a **test skeleton**: to run it, the project must include the `PaymentCaptured` listener, fixture bean, repository/query adapter, and transaction infrastructure within `@ApplicationModuleTest` scope. You do not necessarily bootstrap the real producer module when the test only verifies the consumer's reaction to an event contract.
 
-Bài test có nhiều hàng rào chống false positive:
+This test puts up several guardrails against false positives:
 
-1. `orderId` và `eventId` là **biến local mới**, không dùng một static ID chung.
-2. Fixture đã commit dữ liệu xuất phát; test xác nhận baseline `AWAITING_PAYMENT`.
-3. Event tham chiếu đúng order và giao dịch của scenario.
-4. Supplier đọc state bằng public query API qua từng lần poll.
-5. Predicate đòi state `PAID` **và đúng event/transaction/amount**, không chỉ `Optional.isPresent()`.
-6. `andVerify(...)` đưa ra assertion nghiệp vụ rõ ràng.
-7. Timeout hữu hạn tránh treo CI khi handler không chạy hoặc rollback.
+1. `orderId` and `eventId` are **fresh local variables**, not a shared static ID.
+2. The fixture committed starting data; the test confirms the `AWAITING_PAYMENT` baseline.
+3. The event references the scenario's exact order and transaction.
+4. The supplier reads state through the public query API on every poll.
+5. The predicate requires `PAID` **plus matching event/transaction/amount**, not just `Optional.isPresent()`.
+6. `andVerify(...)` makes explicit business assertions.
+7. A finite timeout prevents CI hangs if the handler fails to run or rolls back.
 
-**Quan trọng:** cách này hạn chế nhiễm static trong **test code**, nhưng nếu production listener vẫn dùng static dedup cache ở mục 5, lỗi vẫn tồn tại. Khi phát hiện production static state có thể thay đổi hành vi, phải sửa thiết kế production chứ không chỉ tăng số UUID.
+**Important:** this prevents static leakage in **test code**, yet if the production listener still uses the static dedup cache from Section 5, the bug remains. When production static state can alter behavior, fix the production design rather than merely generating more UUIDs.
 
-### 7.2. Không nhầm ID riêng với isolation của mọi tài nguyên
+### 7.2. Do Not Confuse Distinct IDs with Isolation of All Resources
 
-Hai scenario dùng `orderId` khác nhau vẫn có thể tranh một SKU, tài khoản, quota hoặc Kafka consumer group. Static leakage là một chiều isolation; DB, cache, executor, broker và Event Publication Registry còn cần cách quản lý riêng.
+Two scenarios using different `orderId` values can still contend for the same SKU, account, quota, or Kafka consumer group. Static leakage is one isolation dimension; DBs, caches, executors, brokers, and the Event Publication Registry each require their own management.
 
-Nếu test có chủ đích phát **cùng logical event hai lần** để kiểm tra idempotency, hai lần phát **trong cùng một scenario** phải giữ nguyên event ID/transaction key. Giữa các scenario độc lập, ID nên khác nhau.
+When a test intentionally publishes **the same logical event twice** to verify idempotency, both emissions **within that same scenario** must keep the exact same event ID / transaction key. Across independent scenarios, IDs should differ.
 
-## 8. Dùng state theo đối tượng hoặc bean thay cho static khi phù hợp
+## 8. Using Object or Bean State Instead of Static When Appropriate
 
-Một class thuần Java có thể giữ state trong **instance** của nó:
+A pure Java class can hold state inside its **instance**:
 
 ```java
 import java.util.ArrayList;
@@ -471,7 +471,7 @@ final class PaymentEventRecorder {
 }
 ```
 
-Unit test tạo recorder mới mỗi method:
+A unit test instantiates a fresh recorder per method:
 
 ```java
 @Test
@@ -487,18 +487,18 @@ void recordsOnlyTheCurrentScenario() {
 }
 ```
 
-Cách này cô lập tốt **khi recorder thực sự được tạo mới** cho mỗi test. Nhưng nếu `PaymentEventRecorder` trở thành một singleton bean trong Spring context được reuse, nó lại là mutable state dùng chung mặc dù không có `static`.
+This isolates well **when the recorder is genuinely created fresh** per test. However, if `PaymentEventRecorder` becomes a singleton bean in a reused Spring context, it turns back into shared mutable state even without `static`.
 
-Đây là phân biệt quan trọng:
+This distinction is essential:
 
-- **Bỏ static** loại bỏ một nguồn global state cấp class loader.
-- **Test instance scope / fixture scope** mới bảo đảm dữ liệu test không bị reuse.
-- **Spring singleton** có thể vẫn rò state giữa các test reuse context.
-- **Immutable object** và các phép đọc không tác động phụ thường dễ chia sẻ hơn.
+- **Removing `static`** eliminates one source of class-loader-wide global state.
+- **Test-instance scope / fixture scope** is what ensures test data is not reused.
+- **Spring singletons** can still leak state across tests that reuse a context.
+- **Immutable objects** and side-effect-free reads are generally safer to share.
 
-### 8.1. Test-only fake trong Spring context
+### 8.1. Test-Only Fakes in the Spring Context
 
-Một test double có thể dùng `ConcurrentMap<UUID, Event>` dưới dạng **instance field** để thu các event theo ID của scenario:
+A test double can use a `ConcurrentMap<UUID, Event>` as an **instance field** to collect events by scenario ID:
 
 ```java
 import java.util.UUID;
@@ -525,16 +525,16 @@ final class RecordingPaymentPort implements PaymentNotificationPort {
 }
 ```
 
-`PaymentNotificationPort` là port **giả định của ứng dụng**. Fake này không dùng static, và kết quả được lọc theo event ID. Dù vậy, nếu fake là singleton test bean, các entry của test trước **vẫn có thể tồn tại** cho đến khi được dọn hoặc context bị hủy; không đọc tổng số entry để suy ra một event mới đã được xử lý.
+`PaymentNotificationPort` is a **hypothetical application port**. This fake avoids `static`, and lookups filter by event ID. Even so, if the fake is a singleton test bean, entries from earlier tests **can still remain** until cleaned up or the context is destroyed; never read total entry count to infer a new event was processed.
 
-Nếu async listener ghi vào fake, cần chờ **đúng completion signal** trước khi assert và cleanup. `ConcurrentMap` không tự bảo đảm rằng producer đã chạy xong hay side effect khác không còn tiếp diễn.
+If an async listener writes into the fake, wait for the **right completion signal** before asserting and cleaning up. `ConcurrentMap` does not guarantee the producer finished or other side effects have ceased.
 
-## 9. Reset static state: chỉ là giải pháp tạm khi có kiểm soát
+## 9. Resetting Static State: Only a Controlled Temporary Workaround
 
-Trong legacy tests, đôi khi chưa thể thay đổi global static state ngay. Có thể cần reset để giảm nhiễm trong ngắn hạn:
+In legacy tests, global static state sometimes cannot be refactored immediately. Resetting may be needed short-term to reduce pollution:
 
 ```java
-// Test-support nội bộ cho legacy code, chỉ khi đã kiểm soát concurrency.
+// Internal test-support for legacy code, only when concurrency is controlled.
 final class LegacyRecorder {
 
     static final List<String> EVENTS = new ArrayList<>();
@@ -545,7 +545,7 @@ final class LegacyRecorder {
 }
 ```
 
-Và trong test:
+And in the test:
 
 ```java
 @BeforeEach
@@ -559,40 +559,40 @@ void cleanup() {
 }
 ```
 
-**Không coi đây là giải pháp mặc định.** Có các vấn đề:
+**Do not treat this as a default solution.** Problems include:
 
-1. Nếu test A và B chạy song song, A có thể clear dữ liệu B đang kiểm tra.
-2. Nếu một task async từ A vẫn chạy sau `@AfterEach`, nó có thể ghi lại vào static state sau khi đã clear.
-3. Reset không rollback side effect đã commit vào DB/broker.
-4. Một static map có callback/listener reference có thể tạo memory leak ngay cả khi test state đã “pass”.
-5. Nếu production dùng static cache làm logic nghiệp vụ, reset trong test có thể **che bug thực tế** về lifecycle, crash/restart và nhiều JVM.
+1. If test A and test B run in parallel, A may clear data B is inspecting.
+2. If an async task from A keeps running after `@AfterEach`, it can write back into static state after the reset.
+3. Resetting does not roll back side effects already committed to a DB/broker.
+4. A static map holding callback/listener references can cause memory leaks even when tests "pass."
+5. If production uses a static cache as business logic, resetting in tests can **mask real bugs** across lifecycles, crash/restarts, and multiple JVMs.
 
-Có thể chấp nhận reset khi tất cả điều kiện sau đều đúng: state chỉ phục vụ test, không có worker còn sử dụng, các test liên quan được chạy tuần tự hoặc cô lập process, và có kế hoạch thay bằng fixture/recorder scoped.
+Resetting is acceptable only when all of these hold: the state is test-only, no workers are still using it, affected tests run sequentially or in isolated processes, and there is a plan to replace it with scoped fixtures/recorders.
 
-### 9.1. Reset trước hay sau test?
+### 9.1. Reset Before or After the Test?
 
-- Reset **trước test** giúp tạo baseline cho bài hiện tại nhưng có thể phá work của bài khác còn chạy.
-- Reset **sau test** giúp hạn chế dữ liệu tồn dư nhưng có thể xảy ra trước một callback bất đồng bộ.
-- Reset cả trước lẫn sau **không** sửa một race giữa test methods chạy song song.
+- Resetting **before the test** establishes a baseline for the current test, yet can break still-running work from another test.
+- Resetting **after the test** limits leftover data, yet may happen before an asynchronous callback finishes.
+- Resetting both before and after **does not** fix a race between test methods running in parallel.
 
-Muốn reset an toàn, trước hết phải biết rằng không còn task nào có thể ghi/đọc state đó, có quyền sở hữu tài nguyên, và không có test khác cùng dùng. Trong nhiều trường hợp, **tạo instance riêng** đơn giản hơn cố đồng bộ global reset.
+To reset safely, you must first know no tasks can still read/write that state, own the resource, and have no other tests sharing it. In many cases, **instantiating a fresh instance** is simpler than trying to synchronize a global reset.
 
-## 10. `@DirtiesContext` không reset static field
+## 10. `@DirtiesContext` Does Not Reset Static Fields
 
-Spring TestContext cache có thể tái sử dụng application context giữa test classes có cấu hình tương đương. `@DirtiesContext` cho phép báo context không còn an toàn để reuse, nhưng phạm vi của nó là **Spring application context**.
+The Spring TestContext cache can reuse application contexts across test classes with equivalent configuration. `@DirtiesContext` marks a context as no longer safe to reuse, yet its scope is the **Spring application context**.
 
-Ví dụ:
+Example:
 
 ```java
 @ApplicationModuleTest
 @DirtiesContext(
         classMode = DirtiesContext.ClassMode.AFTER_CLASS)
 class ContextResetTests {
-    // Spring context bị loại khỏi cache sau class.
+    // Spring context is evicted from the cache after the class.
 }
 ```
 
-Ngay cả sau annotation này:
+Even after this annotation:
 
 ```java
 final class GlobalCache {
@@ -601,22 +601,22 @@ final class GlobalCache {
 }
 ```
 
-thì `GlobalCache.VALUES` **không tự bị clear**, bởi class có thể vẫn được nạp trong JVM/class loader đó.
+`GlobalCache.VALUES` **is not automatically cleared**, because the class can remain loaded in the same JVM/class loader.
 
-| Biện pháp | Reset bean instance? | Reset static fields? | Reset DB/broker? |
+| Measure | Resets Bean Instances? | Resets Static Fields? | Resets DB/Broker? |
 | --- | --- | --- | --- |
-| New test object (JUnit `PER_METHOD`) | Không tự reset Spring singleton | Không | Không |
-| `@DirtiesContext` | Tạo lại context/beans khi cần | Không | Không |
-| Reset static explicitly | Không | Chỉ field/cấu trúc được reset | Không |
-| Mỗi test một JVM/fork riêng | Các bean/class được tạo trong JVM mới | Có theo process/class loader mới | Không nếu dùng external resource chung |
-| DB schema/container mới | Không tự reset bean/static | Không | Cô lập DB của phạm vi mới; broker còn tùy thiết kế |
-| Fixture ID riêng + cleanup | Không tự reset toàn bean | Không | Tách/dọn dữ liệu liên quan theo scope |
+| New test object (JUnit `PER_METHOD`) | Does not reset Spring singletons | No | No |
+| `@DirtiesContext` | Recreates context/beans when needed | No | No |
+| Explicit static reset | No | Only the fields/structures explicitly reset | No |
+| Separate JVM/fork per test | Beans/classes created in new JVM | Yes, per new process/class loader | No if sharing an external resource |
+| Fresh DB schema/container | Does not reset beans/statics | No | Isolates DB for the new scope; broker depends on design |
+| Distinct fixture IDs + cleanup | Does not reset whole beans | No | Separates/cleans related data by scope |
 
-**Fork JVM riêng** có thể là một biện pháp cách ly dành cho legacy tests khó sửa, nhưng đắt hơn và có nguy cơ che lỗi production. Nó không thay thế thiết kế đúng cho code ứng dụng, nhất là khi production chạy nhiều instance hoặc xử lý lại event.
+**Forking a separate JVM** can isolate hard-to-fix legacy tests, though it is costlier and risks masking production bugs. It does not replace proper application design, especially when production runs multiple instances or replays events.
 
-### 10.1. Testcontainers static field: ngoại lệ cần hiểu rõ
+### 10.1. Testcontainers Static Fields: An Exception to Understand Clearly
 
-Nhiều hướng dẫn Testcontainers dùng:
+Many Testcontainers guides use:
 
 ```java
 @Container
@@ -624,13 +624,13 @@ static PostgreSQLContainer<?> postgres =
         new PostgreSQLContainer<>("postgres:16-alpine");
 ```
 
-`static` ở đây có thể là **chủ đích quản lý vòng đời container theo test class**, không phải anti-pattern mặc định. Nhưng một PostgreSQL container được chia sẻ có **dữ liệu mutable bên trong**; hai method có thể vẫn nhìn thấy row của nhau.
+Here `static` can be **intentional container lifecycle management scoped to the test class**, not a default anti-pattern. Still, a shared PostgreSQL container holds **mutable internal data**; two methods can still see each other's rows.
 
-Nếu Spring TestContext cache reuse một DataSource trỏ container đã dừng sau class A, test B có thể lỗi kết nối. Hãy phối hợp lifecycle container, context và dữ liệu fixture. Không sửa bằng cách clear một static field container tùy tiện khi context vẫn dùng nó.
+If the Spring TestContext cache reuses a DataSource pointing to a container stopped after class A, test B can hit connection errors. Coordinate container, context, and fixture data lifecycles. Do not "fix" it by arbitrarily clearing a static container field while a context still uses it.
 
-## 11. Static `ThreadLocal`: dạng rò rỉ khó thấy trong async tests
+## 11. Static `ThreadLocal`: A Subtle Leak in Async Tests
 
-`ThreadLocal` cho phép mỗi thread giữ một giá trị riêng, nhưng thread trong executor pool **được tái sử dụng**. Vì vậy, một `static final ThreadLocal<String> CURRENT_TENANT` không phải “mỗi task một scope”.
+`ThreadLocal` lets each thread hold its own value, yet threads in an executor pool **are reused**. Therefore, a `static final ThreadLocal<String> CURRENT_TENANT` is not "one scope per task."
 
 Anti-pattern:
 
@@ -641,17 +641,17 @@ final class TenantContext {
 }
 ```
 
-Trong worker:
+In a worker:
 
 ```java
 TenantContext.CURRENT.set("tenant-A");
 processEvent(event);
-// Quên remove: task sau chạy trên cùng worker thấy tenant-A.
+// Forgot remove(): the next task on the same worker sees tenant-A.
 ```
 
-Hậu quả có thể rất nghiêm trọng: event của tenant B được xử lý với metadata của tenant A. Test chạy riêng có thể pass, nhưng test sau khi executor reuse cùng thread lại fail hoặc tệ hơn là pass giả.
+The consequences can be severe: tenant B's event is processed with tenant A's metadata. Tests running alone may pass, whereas a test after the executor reuses the same thread fails—or worse, passes falsely.
 
-Nếu bắt buộc dùng ThreadLocal, luôn dọn bằng `finally` trên **chính thread đã set**:
+If `ThreadLocal` must be used, always clean up in `finally` on **the exact thread that set it**:
 
 ```java
 String previous = TenantContext.CURRENT.get();
@@ -668,24 +668,24 @@ try {
 }
 ```
 
-Đây là ví dụ pattern. Tùy semantics context, có thể cần bảo đảm dữ liệu được restore ở đúng mức lồng nhau. Với `MDC`, `SecurityContextHolder` hoặc tracing context, dùng API scope/clear/restore mà thư viện khuyến nghị. Không set context trong test thread rồi mặc định async thread sẽ nhận cùng ThreadLocal.
+This is an illustrative pattern. Depending on context semantics, you may need proper restoration across nested scopes. For `MDC`, `SecurityContextHolder`, or tracing contexts, use the scope/clear/restore APIs recommended by those libraries. Never set context on the test thread assuming async threads automatically inherit the same `ThreadLocal`.
 
-### 11.1. Lý tưởng hơn: truyền correlation qua event
+### 11.1. Better: Pass Correlation via the Event
 
-Một event record có `eventId`, `orderId` và `transactionId` rõ ràng giúp consumer xử lý đúng dữ liệu không cần nhờ static context:
+An event record with explicit `eventId`, `orderId`, and `transactionId` lets consumers handle the right data without relying on static context:
 
 ```java
 PaymentCaptured event = new PaymentCaptured(
         eventId, orderId, transactionId, amount);
 ```
 
-Nếu cần tenant ID cho nghiệp vụ, có thể thêm nó vào **contract event phù hợp với privacy/security** và kiểm tra ownership ở consumer; không nên tin mù quáng header do client không đáng tin gửi. Những metadata chỉ dùng để log/trace có thể được truyền qua chuẩn context propagation, nhưng phải thiết lập và dọn lifecycle phù hợp.
+If a tenant ID is required for business logic, include it in a **privacy/security-appropriate event contract** and validate ownership in the consumer; do not blindly trust headers sent by untrusted clients. Log/trace-only metadata can travel via standard context propagation, provided lifecycles are configured and cleaned up properly.
 
-## 12. Static mock và test double: phải đóng đúng scope
+## 12. Static Mocks and Test Doubles: Must Close in the Right Scope
 
-Một static mock có thể làm những lời gọi tới method static bị intercept. Nếu cấu hình còn tồn tại sau test, bài khác có thể nhận hành vi đã stub ngoài ý định.
+A static mock intercepts calls to static methods. If its configuration outlives a test, another test can receive unintended stubbed behavior.
 
-Ví dụ với Mockito static mocking (nếu dự án có phiên bản/dependency hỗ trợ):
+Example with Mockito static mocking (if your project's version/dependencies support it):
 
 ```java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -704,21 +704,21 @@ void mockStaticOnlyInsideExplicitScope() {
 
         assertThat(LegacyClock.nowEpochMillis())
                 .isEqualTo(123456789L);
-    } // MockedStatic được close ngay tại đây.
+    } // MockedStatic is closed right here.
 }
 ```
 
-`LegacyClock` là class minh họa; ví dụ cần khai báo class có static method phù hợp và bộ dependency Mockito. Mockito static mocking có cơ chế scope theo thread trong nhiều trường hợp; nó **không** đảm bảo stub trên test thread sẽ tự áp dụng cho listener ở worker thread. Đừng dùng static mocking như một giải pháp điều khiển thời gian xuyên async.
+`LegacyClock` is an illustrative class; the example requires a class with an appropriate static method and Mockito dependencies. Mockito static mocking is thread-scoped in many cases; it **does not** guarantee a stub on the test thread automatically applies to listeners on worker threads. Do not use static mocking to control time across async boundaries.
 
-Tốt hơn cho code có thể refactor là inject `Clock`, `IdGenerator` hoặc một port thay vì phụ thuộc direct static utility.
+For refactorable code, it is far better to inject `Clock`, `IdGenerator`, or a port instead of depending directly on static utilities.
 
-### 12.1. Test listener không dùng mock static để xác minh side effect
+### 12.1. Do Not Use Static Mocks to Verify Listener Side Effects
 
-Nếu cần kiểm chứng listener gửi notification, hãy inject một interface/adapter test trong Spring context hoặc dùng integration test của broker. Static mocking một publisher toàn cục thường làm test phụ thuộc implementation detail và khó kiểm soát thread/transaction.
+To verify a listener sends a notification, inject a test interface/adapter in the Spring context or use a broker integration test. Static mocking a global publisher tightly couples tests to implementation details and is hard to control across threads/transactions.
 
-## 13. Random generator, clock và ID cũng có thể rò qua static
+## 13. Random Generators, Clocks, and IDs Can Also Leak via Static
 
-Một số biến static tưởng là “test convenience”:
+Several static variables disguised as "test conveniences":
 
 ```java
 static final Random RANDOM = new Random(42);
@@ -726,37 +726,37 @@ static final AtomicLong IDS = new AtomicLong();
 static final AdjustableClock CLOCK = new AdjustableClock(...);
 ```
 
-đều chứa **mutable state**. Chúng tạo ra những lỗi khác nhau:
+all contain **mutable state**. They cause different failures:
 
-| Static helper | Triệu chứng | Cách thiết kế tốt hơn |
+| Static Helper | Symptom | Better Design |
 | --- | --- | --- |
-| `Random(42)` dùng chung | Đổi thứ tự test làm input khác. | Tạo PRNG mới theo scenario, ghi seed để tái hiện. |
-| `AtomicLong` ID generator | Test kỳ vọng ID = 1 nhưng nhận 14. | Generator instance riêng; integration test dùng UUID mới/DB ID đúng contract. |
-| Mutable clock singleton | Test B thấy thời gian từ A. | Clock immutable per test, hoặc test context riêng có điểm reset an toàn. |
-| Static cached profile | Context B đọc flag đã cache từ A. | Bind config theo Spring context/bean instance. |
-| Static aggregator | Event của scenario trước tồn tại. | Recorder scoped, query theo event ID và cleanup sau completion. |
+| Shared `Random(42)` | Reordering tests changes inputs. | Create a fresh PRNG per scenario, log seed to reproduce. |
+| `AtomicLong` ID generator | Test expects ID = 1, gets 14. | Dedicated generator instance; integration tests use fresh UUIDs/DB IDs per contract. |
+| Mutable clock singleton | Test B sees A's time. | Immutable clock per test, or separate test context with safe reset points. |
+| Static cached profile | Context B reads flags cached by A. | Bind config per Spring context/bean instance. |
+| Static aggregator | Events from previous scenarios persist. | Scoped recorder, query by event ID, clean up after completion. |
 
-Cần phân biệt **determinism** với **isolation**: một seed cố định riêng cho mỗi test giúp lặp lại đầu vào; còn cùng một `Random` static có seed cố định thì không. Tương tự, hai integration tests dùng chung một ID cố định trên cùng database vẫn gây xung đột, dù giá trị ID hoàn toàn deterministic.
+Distinguish **determinism** from **isolation**: a fixed seed dedicated to each test reproduces inputs; a single shared static `Random` with a fixed seed does not. Similarly, two integration tests sharing one fixed ID on the same database still collide, even though the ID value is completely deterministic.
 
-### 13.1. Không dùng timestamp cố định làm unique ID
+### 13.1. Do Not Use a Fixed Timestamp as a Unique ID
 
-Nếu code tạo ID từ clock:
+If code derives IDs from a clock:
 
 ```java
 String orderId = "ORDER-" + clock.instant().toEpochMilli();
 ```
 
-hai scenario dùng `Clock.fixed(...)` sẽ tạo cùng ID. Kể cả dùng clock thật, hai lời gọi có thể cùng mili-giây.
+two scenarios using `Clock.fixed(...)` produce the same ID. Even with a live clock, two calls can fall in the same millisecond.
 
-Dùng một ID generator có hợp đồng uniqueness phù hợp. Trong integration test chia sẻ DB, `UUID.randomUUID()` mới cho mỗi scenario thường là một cách đơn giản. Sau đó ghi ID vào log failure và dùng nhất quán trong fixture, event và assertions.
+Use an ID generator with an appropriate uniqueness contract. In integration tests sharing a DB, a fresh `UUID.randomUUID()` per scenario is usually simple and effective. Log the ID on failure and use it consistently across fixtures, events, and assertions.
 
-### 13.2. Không đưa static ID generator giả vào production để test dễ viết
+### 13.2. Do Not Put Fake Static ID Generators in Production Just to Make Tests Easy
 
-Nếu production cần ID unique bền vững, hãy để database, UUID hoặc cơ chế distributed ID phù hợp chịu trách nhiệm. Một static `AtomicLong` chỉ chạy trong một JVM không bảo đảm unique xuyên restart/multiple instances.
+If production requires durable unique IDs, let the database, UUIDs, or an appropriate distributed ID mechanism handle it. A static `AtomicLong` running inside a single JVM cannot guarantee uniqueness across restarts or multiple instances.
 
-## 14. Dữ liệu đã commit và event đang xử lý: static reset không đủ
+## 14. Committed Data and In-Flight Events: Static Reset Is Not Enough
 
-Một module test event-driven thường có nhiều vòng đời:
+An event-driven module test often spans multiple lifecycles:
 
 ```mermaid
 sequenceDiagram
@@ -770,38 +770,38 @@ sequenceDiagram
     Test->>Publisher: Publish event E-A
     Publisher-->>Listener: Schedule/dispatch async
     Test->>Static: clear()
-    Test-->>Next: A kết thúc
-    Next->>Static: Khởi tạo trạng thái B
-    Listener->>DB: COMMIT cho event E-A
-    Listener->>Static: Ghi lại kết quả E-A
-    Next->>Static: Đọc thấy dữ liệu A!
+    Test-->>Next: A finishes
+    Next->>Static: Initialize state for B
+    Listener->>DB: COMMIT for event E-A
+    Listener->>Static: Record result of E-A
+    Next->>Static: Reads A's data!
 ```
 
-Thậm chí khi test A có `@AfterEach` gọi reset, listener A vẫn có thể ghi vào static state sau đó. Điều này tạo race đặc biệt khó tái hiện vì phụ thuộc scheduling.
+Even when test A calls reset in `@AfterEach`, listener A can still write into static state afterward. This creates races that are particularly hard to reproduce because they depend on scheduling.
 
-Một test muốn cleanup cần:
+A test performing cleanup must:
 
-1. Xác định **các tác vụ** có quyền ghi vào recorder/cache.
-2. Bảo đảm chúng đã đi qua **điểm hoàn tất phù hợp**, không chỉ một field state vừa thay đổi.
-3. Ngăn stimulus mới trong giai đoạn cleanup.
-4. Reset hoặc hủy state đúng scope (ưu tiên hủy instance fixture riêng).
-5. Không xóa database/broker khi worker vẫn còn truy cập.
-6. Nếu timeout, giữ môi trường cô lập hoặc dừng/đồng bộ worker theo lifecycle; không tùy tiện clear global state của test khác.
+1. Identify **which tasks** can write to the recorder/cache.
+2. Ensure they have passed an **appropriate completion point**, not just a single mutated state field.
+3. Stop new stimuli during the cleanup phase.
+4. Reset or discard state at the right scope (prefer discarding separate fixture instances).
+5. Never delete database/broker state while workers are still accessing it.
+6. On timeout, preserve the isolated environment or stop/synchronize workers per lifecycle; never arbitrarily clear global state of other tests.
 
-**Không dùng `Thread.sleep(...)` cố định** làm bằng chứng task đã xong. Với Spring Modulith, `Scenario.andWaitForStateChange(...)` đợi state nghiệp vụ; nếu còn side effect ngoài state, cần tín hiệu completion/ack độc lập.
+**Never use a fixed `Thread.sleep(...)`** as proof that tasks finished. With Spring Modulith, `Scenario.andWaitForStateChange(...)` awaits business state; if there are side effects beyond that state, require an independent completion/ack signal.
 
-## 15. JUnit parallel tests làm static leak rõ hơn
+## 15. JUnit Parallel Tests Expose Static Leaks Faster
 
-JUnit Jupiter có thể chạy tests song song theo cấu hình. Mutable static state có hai nhóm nguy cơ:
+JUnit Jupiter can run tests in parallel per configuration. Mutable static state carries two risk categories:
 
-- **Thứ tự:** test nào chạy trước làm thay đổi đầu vào của test khác.
-- **Đồng thời:** test A clear static collection trong lúc B ghi hoặc đang assert; race làm kết quả không ổn định.
+- **Ordering:** whichever test runs first alters the inputs of another test.
+- **Concurrency:** test A clears a static collection while B is writing or asserting; races make outcomes unstable.
 
-Ngay cả một `ConcurrentHashMap` cũng không giải quyết việc **test A vô tình xóa dữ liệu test B**.
+Not even a `ConcurrentHashMap` stops **test A from accidentally deleting test B's data**.
 
-### 15.1. `@ResourceLock` cho legacy state bắt buộc dùng chung
+### 15.1. `@ResourceLock` for Legacy State That Must Be Shared
 
-JUnit Jupiter có annotation `@ResourceLock` để khai báo tài nguyên logic mà những test không được truy cập xung đột khi thực thi song song theo scheduler của engine:
+JUnit Jupiter provides `@ResourceLock` to declare logical resources that tests must not access concurrently under the engine's parallel scheduler:
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -815,52 +815,52 @@ class LegacyRecorderCompatibilityTests {
 
     @Test
     void isolatedAccessWithinJupiterScheduling() {
-        // Dùng legacy recorder dưới một resource lock chung.
+        // Uses legacy recorder under a shared resource lock.
     }
 }
 ```
 
-Đây là **biện pháp giảm rủi ro**, không phải sửa thiết kế. Mọi test khác cùng đụng recorder phải tuân thủ **cùng tên resource lock**; lock của JUnit không điều khiển những background tasks do executor tạo ra sau khi test kết thúc, và không điều phối giữa các JVM hoặc job CI khác nhau.
+This is a **risk-mitigation measure**, not a design fix. Every other test touching the recorder must honor **the exact same resource lock name**; JUnit's lock does not govern background tasks spawned on executors after a test finishes, nor does it coordinate across separate JVMs or CI jobs.
 
-### 15.2. `@Isolated` hoặc chạy tuần tự khi thật cần
+### 15.2. `@Isolated` or Sequential Execution When Truly Necessary
 
-JUnit Jupiter cung cấp những cơ chế isolation/parallel configuration như `@Isolated` ở mức test class hoặc `@Execution(SAME_THREAD)` theo ngữ nghĩa của engine/version. Chúng giúp một nhóm tests tránh concurrent execution trong một engine, **không reset static data** và không tự ngừng async worker.
+JUnit Jupiter provides isolation/parallel controls such as `@Isolated` at the test class level or `@Execution(SAME_THREAD)` per engine/version semantics. These prevent concurrent execution for a group of tests within an engine; they **do not reset static data** and do not stop async workers automatically.
 
-Với legacy code chưa sửa được, có thể tách test thành một JVM fork riêng và chạy tuần tự. Nhưng đây nên là **ngoại lệ được ghi nhận**, không phải cách đánh bóng suite để bỏ qua static-state bug trong production.
+For unrefactorable legacy code, you can split tests into a dedicated JVM fork and run sequentially. Treat this as a **documented exception**, not a way to polish the suite while ignoring static-state bugs in production.
 
-### 15.3. Chạy đúng một test riêng là phép thử quan trọng
+### 15.3. Running One Test in Isolation Is a Key Diagnostic Probe
 
-Một lỗi điển hình:
+A classic failure signature:
 
 ```text
 Run one test method: PASS
 Run class: FAIL
-Run full suite: FAIL ngẫu nhiên
-Reverse order: có thể đổi method bị lỗi
-Parallel CI: lỗi tăng tần suất
+Run full suite: random FAIL
+Reverse order: may change which method fails
+Parallel CI: failure frequency rises
 ```
 
-Đó là chỉ dấu mạnh của state leakage hoặc tài nguyên dùng chung, nhưng chưa đủ kết luận chắc chắn là static: database, Spring singleton, broker, registry, system property cũng có thể gây cùng triệu chứng. Cần phân loại nguồn state trước khi sửa.
+This is a strong indicator of state leakage or shared resources, though not conclusive proof that static state is the culprit: databases, Spring singletons, brokers, registries, and system properties can produce the exact same symptoms. Classify the state source before fixing.
 
-## 16. Các trạng thái global khác: system properties, locale và security
+## 16. Other Global State: System Properties, Locale, and Security
 
-Một số giá trị không nằm trong field `static` của code ứng dụng nhưng cũng có **global JVM state**:
+Some values do not live in application `static` fields yet still constitute **global JVM state**:
 
-- `System.setProperty(...)` làm thay đổi Java system properties.
-- `TimeZone.setDefault(...)` hoặc `Locale.setDefault(...)` thay đổi default dùng chung.
-- `SecurityContextHolder` có strategy và thread-bound state cần cleanup theo Spring Security.
-- Các SDK client có global singleton registry hoặc static caches.
-- Global MDC/tracing context có thể còn trên worker thread.
+- `System.setProperty(...)` alters Java system properties.
+- `TimeZone.setDefault(...)` or `Locale.setDefault(...)` alters shared defaults.
+- `SecurityContextHolder` has strategies and thread-bound state needing Spring Security cleanup.
+- SDK clients may hold global singleton registries or static caches.
+- Global MDC/tracing contexts can linger on worker threads.
 
-Một test đổi system property rồi restore trong `finally` vẫn có **khoảng thời gian** mà test khác thấy giá trị tạm. Thay bằng `@TestPropertySource`, `@ActiveProfiles` hoặc `@DynamicPropertySource` khi mục tiêu là cấu hình Spring context; khi bắt buộc test legacy Java global API, dùng process isolation hoặc serialization có chủ đích.
+A test changing a system property and restoring it in `finally` still leaves a **time window** where other tests observe the temporary value. Replace it with `@TestPropertySource`, `@ActiveProfiles`, or `@DynamicPropertySource` when configuring a Spring context; when genuinely forced to test legacy Java global APIs, use process isolation or intentional serialization.
 
-Cũng không nên dùng reflection để sửa `System.getenv(...)` trong JVM nhằm tạo env giả. Với code đọc môi trường thật, cấp env lúc khởi chạy test process; với business logic, inject một config adapter và dùng fake.
+Nor should you use reflection to mutate `System.getenv(...)` in the JVM to fake environment variables. For code reading real env vars, pass them when launching the test process; for business logic, inject a config adapter and supply a fake.
 
-**Cô lập static state và cô lập process-global configuration là cùng một nguyên tắc về ownership/lifecycle, nhưng cần công cụ khác nhau tùy nguồn.**
+**Isolating static state and isolating process-global configuration follow the same ownership/lifecycle principle, though they require different tools depending on the source.**
 
-## 17. Kiểm thử module boundaries vẫn cần thiết
+## 17. Testing Module Boundaries Remains Essential
 
-Giả sử `orders` nhận event contract từ `payments.events`. Để giữ API rõ ràng:
+Suppose `orders` receives an event contract from `payments.events`. To keep APIs explicit:
 
 ```java
 // File: com/example/shop/payments/events/package-info.java
@@ -875,9 +875,9 @@ package com.example.shop.payments.events;
 package com.example.shop.orders;
 ```
 
-Tên module và named interface phải tương ứng cấu trúc thực tế. Test của `orders` nên dùng `OrderQueries` để đọc state consumer-visible, không import `payments.internal.*` hoặc repository của module khác.
+Module and named interface names must match your real structure. `orders` tests should use `OrderQueries` to read consumer-visible state, rather than importing `payments.internal.*` or another module's repository.
 
-Kiểm chứng kiến trúc:
+Architecture verification:
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -892,132 +892,132 @@ class ModuleArchitectureTests {
 }
 ```
 
-`ShopApplication` là class ứng dụng Spring Boot minh họa. `ApplicationModules.verify()` giúp phát hiện dependency trái quy tắc; **nó không phát hiện mọi mutable static field hoặc race**, nên cần kết hợp test hành vi và kiểm tra isolation.
+`ShopApplication` is an illustrative Spring Boot application class. `ApplicationModules.verify()` catches invalid dependencies; **it does not catch every mutable static field or race**, so pair it with behavioral tests and isolation checks.
 
-Không nên tạo một static bridge để “vượt ranh giới” (ví dụ `GlobalContext.getBean(OrderRepository.class)`) chỉ vì test không inject được repository của module khác. Cách đó vừa làm logic phụ thuộc global state, vừa che kiến trúc module không hợp lệ. Hãy xác định public port/API hoặc scope integration test đúng.
+Never create a static bridge to "cross boundaries" (e.g., `GlobalContext.getBean(OrderRepository.class)`) just because a test cannot inject another module's repository. That both couples logic to global state and masks invalid module architecture. Define public ports/APIs or use the right integration test scope instead.
 
-## 18. Quy trình tìm nguyên nhân static leak
+## 18. Workflow for Hunting Down Static Leaks
 
-Khi một test chỉ fail ở full suite:
+When a test fails only in the full suite:
 
-**Bước 1 — tái hiện theo thứ tự.** Chạy riêng test nghi lỗi, chạy cặp test A→B và B→A, rồi full suite. Không sửa thứ tự test để che bug.
+**Step 1 — Reproduce by order.** Run the suspected test alone, run pairs A→B and B→A, then run the full suite. Never reorder tests just to hide a bug.
 
-**Bước 2 — kiểm tra baseline.** Test có dùng ID/transaction key mới, đã commit fixture và xác nhận state chưa được xử lý trước stimulus không?
+**Step 2 — Check the baseline.** Does the test generate fresh IDs/transaction keys, commit fixtures, and verify state is unprocessed prior to the stimulus?
 
-**Bước 3 — rà soát state trong test/support.** Tìm `static List/Map/Set`, counter, random, mutable clock, shared ID, fake recorder, static mock, `ThreadLocal` và global system property mutation.
+**Step 3 — Audit test/support state.** Look for `static List/Map/Set`, counters, randoms, mutable clocks, shared IDs, fake recorders, static mocks, `ThreadLocal`, and global system property mutations.
 
-**Bước 4 — rà soát production.** Có listener/cache/dedup/registry tự tạo dùng static mutable state không? Có side effect bị ghi trước commit hoặc không transactional không?
+**Step 4 — Audit production code.** Do any custom listeners, caches, dedup structures, or registries use mutable static state? Are side effects written before commit or non-transactionally?
 
-**Bước 5 — xem Spring context cache.** Bean test double/singleton có được reuse không? Có static data nằm ngoài context nên `@DirtiesContext` không tác dụng không?
+**Step 5 — Inspect the Spring context cache.** Are test-double/singleton beans reused? Does static data live outside the context so `@DirtiesContext` has no effect?
 
-**Bước 6 — xem async.** Task nào còn chạy sau test? Predicate `PAID` có đạt trước khi các side effect khác hoàn tất không? Cleanup có đua với worker không?
+**Step 6 — Inspect async work.** Which tasks keep running after the test? Does the `PAID` predicate succeed before other side effects finish? Does cleanup race with workers?
 
-**Bước 7 — xem DB/broker/registry.** Row đã commit, publication pending, consumer offsets hoặc topic/queue có còn từ bài trước không?
+**Step 7 — Inspect DB/brokers/registries.** Are committed rows, pending publications, consumer offsets, or topics/queues left over from an earlier test?
 
-**Bước 8 — sửa theo ownership.** Ưu tiên instance-scoped state, event ID riêng, transaction/DB idempotency và lifecycle-aware cleanup. Chỉ dùng lock/fork tạm khi chưa thể refactor.
+**Step 8 — Fix by ownership.** Prefer instance-scoped state, distinct event IDs, transactional/DB idempotency, and lifecycle-aware cleanup. Use locks/forks only temporarily when refactoring is not yet feasible.
 
-**Bước 9 — kiểm chứng lại.** Chạy đơn lẻ, đảo thứ tự, full suite và parallel theo chính sách. Ghi seed, event ID, order ID và last observed state khi lỗi.
+**Step 9 — Re-verify.** Run standalone, in reversed order, in the full suite, and in parallel per policy. Log seeds, event IDs, order IDs, and last observed state on failure.
 
-### 18.1. Bảng chẩn đoán
+### 18.1. Diagnostic Table
 
-| Triệu chứng | Nguồn cần nghi ngờ | Hành động |
+| Symptom | Suspect Source | Action |
 | --- | --- | --- |
-| Test B thấy event của A | Static recorder hoặc singleton recorder | Lọc theo ID, instance scope, kiểm soát async completion |
-| Listener bỏ qua event mới | Static `PROCESSED_IDS` hoặc idempotency key dùng lại | Bỏ static dedup, dùng DB idempotency; ID đúng phạm vi |
-| `@DirtiesContext` không sửa được lỗi | Static field vẫn tồn tại, DB/broker còn state | Rà soát classloader/global resources |
-| Chạy parallel mới fail | Static clear/append race, pool/DB dùng chung | Loại state global hoặc lock/cô lập phù hợp |
-| Test kỳ vọng counter = 1 nhưng nhận 7 | Static `AtomicInteger` không reset | Counter instance-scoped theo scenario |
-| Unit test random không tái hiện | Static RNG bị gọi từ nhiều tests | Generator per-test với seed ghi lại |
-| Clock ở test B lệch | Mutable static clock hoặc global timezone | Clock bất biến/test-specific; tránh global mutation |
-| `ThreadLocal` trả tenant cũ | Worker thread được reuse và quên remove | Cleanup trong finally, propagation rõ ràng |
-| Static mock làm test khác sai | Scope mock không đóng hoặc phụ thuộc thread | try-with-resources, inject dependency |
-| Test chỉ timeout trên CI | Listener chưa commit, static dedup hoặc stale JPA reader | Trace event → commit → query, kiểm tra predicate |
-| Duplicate event tạo hai receipt | Static dedup không bền hoặc nhiều JVM | DB unique constraint/transaction/idempotency |
-| Context khác nhau nhưng dữ liệu vẫn nhiễm | DB, broker, registry hoặc static chung class loader | Cô lập đúng loại tài nguyên |
+| Test B sees A's events | Static recorder or singleton recorder | Filter by ID, instance-scope, synchronize async completion |
+| Listener skips new events | Static `PROCESSED_IDS` or reused idempotency key | Remove static dedup, use DB idempotency; scope IDs properly |
+| `@DirtiesContext` fails to fix it | Static fields survive; DB/broker still holds state | Audit classloader/global resources |
+| Fails only under parallel runs | Static clear/append race, shared pool/DB | Remove global state or add appropriate locks/isolation |
+| Test expects counter = 1, gets 7 | Unreset static `AtomicInteger` | Instance-scoped counter per scenario |
+| Random unit test not reproducible | Static RNG called by multiple tests | Per-test generator with logged seed |
+| Clock in test B drifts | Mutable static clock or global timezone | Immutable/test-specific clock; avoid global mutation |
+| `ThreadLocal` returns old tenant | Reused worker thread missing `remove()` | Clean up in `finally`, explicit context propagation |
+| Static mock breaks other tests | Unclosed mock scope or thread sensitivity | `try-with-resources`, inject dependencies |
+| Test times out only in CI | Uncommitted listener, static dedup, or stale JPA reader | Trace event → commit → query, inspect predicate |
+| Duplicate event creates two receipts | Non-durable static dedup or multiple JVMs | DB unique constraints/transactions/idempotency |
+| Different contexts still share pollution | DB, broker, registry, or classloader-wide statics | Isolate the right resource tier |
 
-## 19. CI quality gate: ngăn rò state trước khi merge
+## 19. CI Quality Gate: Blocking State Leaks Before Merge
 
-Một quality gate cho `SPRING_MODULITH_VERIFICATION_TESTING` nên có các tầng:
+A quality gate for `SPRING_MODULITH_VERIFICATION_TESTING` should include these layers:
 
-1. **Architecture verification:** `ApplicationModules.of(...).verify()` để chặn phụ thuộc trái module boundary.
-2. **Unit/domain tests:** logic được tạo từ instance mới, fake dependency và ID local; không dựa vào global recorder.
-3. **Producer event tests:** sử dụng `PublishedEvents` hoặc test port để kiểm tra event thuộc đúng scenario.
-4. **Consumer module tests:** `@ApplicationModuleTest` + `Scenario` chờ state và invariant qua public API, fixture có commit rõ ràng.
-5. **Static leak checks:** review những mutable static fields trong test/production event handlers, caches và helpers; yêu cầu ownership/reset chính xác nếu có ngoại lệ.
-6. **Async/transaction tests:** kiểm tra cleanup sau handler completion, replay/idempotency và rollback behavior.
-7. **Isolation checks:** chạy test độc lập, theo nhiều thứ tự và trong cả suite; kiểm tra parallel ở nhóm được hỗ trợ.
-8. **Infrastructure tests:** database, Event Publication Registry, Testcontainers hoặc broker khi mục tiêu là durability/transport thật.
-9. **Failure reporting:** timeout, duplicate event, stale state, sai dependency hoặc state rò đều làm CI fail; log correlation IDs để điều tra.
+1. **Architecture verification:** `ApplicationModules.of(...).verify()` to block module-boundary violations.
+2. **Unit/domain tests:** logic instantiated freshly with fake dependencies and local IDs; no reliance on global recorders.
+3. **Producer event tests:** use `PublishedEvents` or test ports to verify events belonging to the right scenario.
+4. **Consumer module tests:** `@ApplicationModuleTest` + `Scenario` waiting on state and invariants via public APIs, with explicitly committed fixtures.
+5. **Static leak checks:** review mutable static fields in test/production event handlers, caches, and helpers; require strict ownership/reset if exceptions exist.
+6. **Async/transaction tests:** verify cleanup after handler completion, replay/idempotency, and rollback behavior.
+7. **Isolation checks:** run tests standalone, in varied orders, and across the full suite; verify parallelism on supported groups.
+8. **Infrastructure tests:** databases, Event Publication Registry, Testcontainers, or brokers when durability/real transport is under test.
+9. **Failure reporting:** timeouts, duplicate events, stale state, invalid dependencies, or leaked state fail CI; log correlation IDs for investigation.
 
-Lệnh Gradle minh họa cho dự án đã cấu hình test task:
+Illustrative Gradle command for a project with configured test tasks:
 
 ```bash
 ./gradlew test
 ```
 
-Nếu integration tests nằm trong task riêng, CI phải chạy cả task đó. Bài học này không chạy Gradle và không giả định lệnh `test` tự động chạy mọi suite. Không nên bật retry vô điều kiện chỉ để che những bài test bị rò static.
+If integration tests live in a separate task, CI must run that task too. This lesson does not execute Gradle and does not assume `test` automatically runs every suite. Never turn on unconditional retries just to mask tests suffering from static leakage.
 
-### 19.1. Checklist review
+### 19.1. Review Checklist
 
-- [ ] Không có mutable static field giữ dữ liệu nghiệp vụ của scenario độc lập.
-- [ ] `static final` chỉ dùng cho hằng số/immutable object hoặc lifecycle có chủ đích.
-- [ ] Event listener không dùng static cache làm idempotency source of truth.
-- [ ] Unit test tạo mới recorder/generator/clock khi có state mutable.
-- [ ] Bean singleton test double có kế hoạch isolate/reset theo event ID và completion.
-- [ ] Không dùng `@BeforeAll` để seed một aggregate mutable dùng chung toàn class.
-- [ ] Test xác nhận baseline trước stimulus và dùng IDs riêng.
-- [ ] Fixture commit trước async listener khi cần.
-- [ ] Supplier của `Scenario` chỉ đọc state, không tạo side effect.
-- [ ] `ThreadLocal`, MDC và static mocks được cleanup đúng scope.
-- [ ] `@DirtiesContext` không bị hiểu nhầm là static reset.
-- [ ] Tests có thể chạy riêng, trong suite và parallel theo tài nguyên thật.
-- [ ] Architecture test vẫn chặn phụ thuộc vào package `internal` của module khác.
+- [ ] Are there no mutable static fields holding business data across independent scenarios?
+- [ ] Is `static final` restricted to constants/immutable objects or intentional lifecycles?
+- [ ] Do event listeners avoid using static caches as an idempotency source of truth?
+- [ ] Do unit tests instantiate fresh recorders/generators/clocks whenever mutable state exists?
+- [ ] Do singleton test-double beans have isolation/reset plans keyed by event ID and completion?
+- [ ] Is `@BeforeAll` never used to seed a single mutable aggregate shared across the whole class?
+- [ ] Do tests verify baselines before the stimulus and use distinct IDs?
+- [ ] Do fixtures commit before async listeners run when needed?
+- [ ] Are `Scenario` suppliers read-only without side effects?
+- [ ] Are `ThreadLocal`, MDC, and static mocks cleaned up in the right scope?
+- [ ] Is `@DirtiesContext` never mistaken for a static reset?
+- [ ] Can tests run standalone, in the full suite, and in parallel according to real resources?
+- [ ] Do architecture tests still block dependencies on other modules' `internal` packages?
 
-## 20. Bài tập thực hành
+## 20. Hands-on Exercises
 
-**Bài A — `static final` không bất biến:** tạo `static final ArrayList<String>`, cho test A thêm một phần tử và test B assert list rỗng. Chạy A→B và B→A. Chuyển sang list local mới trong từng test.
+**Exercise A — `static final` is not immutable:** Create a `static final ArrayList<String>`, have test A add an element, and have test B assert the list is empty. Run A→B and B→A. Refactor to a fresh local list inside each test.
 
-**Bài B — static counter:** dùng `static AtomicInteger` để đếm event trong hai scenario. Giải thích vì sao thread-safety không giải quyết isolation; thay bằng counter instance riêng hoặc test recorder có correlation ID.
+**Exercise B — Static counters:** Use a `static AtomicInteger` to count events across two scenarios. Explain why thread-safety does not solve isolation; replace it with an instance counter or a correlation-ID-keyed test recorder.
 
-**Bài C — idempotency bug:** triển khai một listener thử nghiệm dùng static `PROCESSED_IDS`. Cho handler fail/rollback sau khi thêm ID; replay event. Quan sát sự kiện bị bỏ qua sai. Chuyển idempotency sang cơ chế durable/transactional phù hợp.
+**Exercise C — Idempotency bug:** Implement an experimental listener using a static `PROCESSED_IDS` set. Make the handler fail/roll back after adding the ID; replay the event. Observe the event being wrongly skipped. Move idempotency to an appropriate durable/transactional mechanism.
 
-**Bài D — module test với `Scenario`:** tạo fixture order mới đã commit, phát `PaymentCaptured` với event ID riêng, chờ `PAID` qua `OrderQueries`. Thêm assertion đúng transaction/amount. Không khai báo static `orderId`.
+**Exercise D — Module test with `Scenario`:** Create a fresh committed order fixture, emit `PaymentCaptured` with a distinct event ID, and await `PAID` via `OrderQueries`. Add assertions for transaction/amount. Never declare a static `orderId`.
 
-**Bài E — recorder và `PublishedEvents`:** so sánh một `static List<Object>` tự tạo với kiểm tra event theo ID qua `PublishedEvents`. Thử chạy hai test khác thứ tự; phân tích sự khác biệt về scope và giới hạn của event publication test.
+**Exercise E — Recorders vs. `PublishedEvents`:** Compare a custom `static List<Object>` against checking events by ID via `PublishedEvents`. Run two tests in reversed order; analyze scope differences and the boundaries of event-publication tests.
 
-**Bài F — Spring context reset:** viết test dùng một static cache và `@DirtiesContext(AFTER_CLASS)`. Quan sát cache có thể còn state dù bean/context thay mới; sửa bằng cách loại static hoặc tách state theo instance.
+**Exercise F — Spring context reset:** Write a test using a static cache and `@DirtiesContext(AFTER_CLASS)`. Observe that the cache retains state even though beans/context are rebuilt; fix it by removing `static` or scoping state per instance.
 
-**Bài G — `ThreadLocal` trên executor:** hai task dùng cùng một thread pool nhỏ. Task đầu set tenant mà không remove; task sau quan sát giá trị cũ. Thêm `try/finally` cleanup và thiết kế context propagation đúng.
+**Exercise G — `ThreadLocal` on executors:** Run two tasks on the same small thread pool. Have the first set a tenant without removing it; have the second observe the stale value. Add `try/finally` cleanup and design proper context propagation.
 
-**Bài H — mock static:** với Mockito hỗ trợ `mockStatic(...)`, tạo scoped static mock trong `try-with-resources`. So sánh với cách không đóng scope; thảo luận vì sao async worker không tự nhận mock của thread test.
+**Exercise H — Static mocking:** With Mockito supporting `mockStatic(...)`, create a scoped static mock inside `try-with-resources`. Compare with leaving the scope unclosed; discuss why async workers do not automatically inherit the test thread's mock.
 
-**Bài I — random/clock:** tạo `static Random(42)` hoặc static adjustable clock, chạy tests theo thứ tự khác nhau. Tách thành instance/seed cho từng test và clock bất biến để kết quả tái hiện.
+**Exercise I — Random/clock:** Create a `static Random(42)` or a static adjustable clock and run tests in different orders. Refactor to per-test instances/seeds and immutable clocks so results become reproducible.
 
-**Bài J — parallel và legacy lock:** thử chạy một nhóm tests có static recorder với JUnit parallel. Dùng `@ResourceLock` làm biện pháp tạm; sau đó refactor để không cần shared recorder và chứng minh lock không còn cần thiết.
+**Exercise J — Parallelism and legacy locks:** Run a group of tests with a static recorder under JUnit parallel execution. Apply `@ResourceLock` as a temporary measure; then refactor away the shared recorder and verify the lock is no longer needed.
 
-**Bài K — Testcontainers và static lifecycle:** dùng một PostgreSQL container static theo test class nhưng mỗi method tạo ID riêng. Chứng minh static container không tương đương static business data, và context cache phải phù hợp vòng đời container.
+**Exercise K — Testcontainers and static lifecycles:** Use a class-level static PostgreSQL container while generating fresh IDs in each test method. Prove that a static container does not equate to static business data, and that the context cache must match the container lifecycle.
 
-**Bài L — architecture gate:** giữ `payments.events` thành named interface; cố ý import `payments.internal` từ `orders` trong nhánh học tập, chạy `ApplicationModules.verify()` để kiểm chứng chặn sai ranh giới, rồi hoàn nguyên.
+**Exercise L — Architecture gate:** Keep `payments.events` as a named interface; intentionally import `payments.internal` from `orders` on a learning branch, run `ApplicationModules.verify()` to confirm boundary enforcement, then revert.
 
-**Tiêu chí đạt:** học viên xác định đúng static lifetime, loại bỏ mutable global test state, biết xử lý trường hợp legacy/async, thiết kế fixture và event ID riêng, phân biệt reset context với reset static/DB, và kiểm chứng cấu trúc Modulith cùng hành vi trong CI.
+**Completion criteria:** Learners accurately identify static lifetimes, eliminate mutable global test state, handle legacy/async cases properly, design dedicated fixtures and event IDs, distinguish context resets from static/DB resets, and verify Modulith structure alongside behavior in CI.
 
-## 21. Tổng kết và tài liệu tham khảo
+## 21. Summary and References
 
-**Static state rò giữa các test thường là lỗi vòng đời, không phải lỗi một dòng assertion.** Spring `ApplicationContext` có thể được dựng lại, JUnit có thể tạo test object mới, database có thể rollback, nhưng một mutable static field của class vẫn sống trong JVM/class loader và có thể tiếp tục ảnh hưởng những scenario khác.
+**Static state leaking between tests is usually a lifecycle bug, not a single bad assertion.** A Spring `ApplicationContext` can be rebuilt, JUnit can instantiate fresh test objects, and a database can roll back, yet a mutable static field on a class stays alive in the JVM/class loader and can keep affecting other scenarios.
 
-Cách xử lý bền vững là **không dùng static mutable state làm nguồn dữ liệu nghiệp vụ hay test oracle**. Tạo recorder/fixture/clock/random generator đúng scope, sinh event/aggregate ID riêng, chờ công việc bất đồng bộ hoàn tất trước cleanup, đặt idempotency dựa trên dữ liệu bền vững và transaction phù hợp. Dùng `@DirtiesContext` hoặc JUnit resource lock như công cụ có phạm vi rõ, không thay thế thiết kế đó.
+The durable fix is **never using mutable static state as a business data source or test oracle**. Scope recorders, fixtures, clocks, and random generators properly, generate distinct event/aggregate IDs, wait for async work to complete before cleanup, and build idempotency on durable storage and proper transactions. Use `@DirtiesContext` or JUnit resource locks as scoped tools, not substitutes for that design.
 
-Kết hợp `@ApplicationModuleTest`, `Scenario` và `ApplicationModules.verify()` giúp kiểm tra cả **hành vi xuyên sự kiện, tính độc lập scenario và ranh giới kiến trúc**. CI quality gate cần phát hiện lỗi chạy theo thứ tự hoặc parallel, thay vì chỉ nhìn một test method chạy đơn lẻ.
+Combining `@ApplicationModuleTest`, `Scenario`, and `ApplicationModules.verify()` verifies **cross-event behavior, scenario independence, and architectural boundaries**. CI quality gates must catch ordering or parallel failures rather than testing only one method in isolation.
 
-Tài liệu tham khảo:
+References:
 
-- [JUnit 5 User Guide — Test Instance Lifecycle](https://junit.org/junit5/docs/current/user-guide/#writing-tests-test-instance-lifecycle): `PER_METHOD`, `PER_CLASS` và lifetime của test instances.
-- [JUnit 5 User Guide — Parallel Execution](https://junit.org/junit5/docs/current/user-guide/#writing-tests-parallel-execution): parallel mode, resource locks và isolation.
-- [Spring Framework — Context Caching](https://docs.spring.io/spring-framework/reference/testing/testcontext-framework/ctx-management/caching.html): vòng đời và khả năng reuse Spring context.
-- [Spring Framework — DirtiesContext](https://docs.spring.io/spring-framework/reference/testing/annotations/integration-spring/annotation-dirtiescontext.html): đánh dấu context bị bẩn.
-- [Spring Modulith — Testing Application Modules](https://docs.spring.io/spring-modulith/reference/testing.html): `@ApplicationModuleTest`, `PublishedEvents` và `Scenario`.
-- [Spring Modulith — Working with Application Events](https://docs.spring.io/spring-modulith/reference/events.html): listener và Event Publication Registry.
-- [Spring Modulith — Verifying Application Module Structure](https://docs.spring.io/spring-modulith/reference/verification.html): `ApplicationModules.verify()` và module boundaries.
+- [JUnit 5 User Guide — Test Instance Lifecycle](https://junit.org/junit5/docs/current/user-guide/#writing-tests-test-instance-lifecycle): `PER_METHOD`, `PER_CLASS`, and test instance lifetimes.
+- [JUnit 5 User Guide — Parallel Execution](https://junit.org/junit5/docs/current/user-guide/#writing-tests-parallel-execution): parallel mode, resource locks, and isolation.
+- [Spring Framework — Context Caching](https://docs.spring.io/spring-framework/reference/testing/testcontext-framework/ctx-management/caching.html): lifecycle and reusability of Spring contexts.
+- [Spring Framework — DirtiesContext](https://docs.spring.io/spring-framework/reference/testing/annotations/integration-spring/annotation-dirtiescontext.html): marking contexts dirty.
+- [Spring Modulith — Testing Application Modules](https://docs.spring.io/spring-modulith/reference/testing.html): `@ApplicationModuleTest`, `PublishedEvents`, and `Scenario`.
+- [Spring Modulith — Working with Application Events](https://docs.spring.io/spring-modulith/reference/events.html): listeners and the Event Publication Registry.
+- [Spring Modulith — Verifying Application Module Structure](https://docs.spring.io/spring-modulith/reference/verification.html): `ApplicationModules.verify()` and module boundaries.
 - [Java SE — ThreadLocal](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/ThreadLocal.html): thread-bound state, `get/set/remove`.
-- [Mockito — MockedStatic](https://javadoc.io/doc/org.mockito/mockito-core/latest/org/mockito/MockedStatic.html): quản lý scope/close của static mocking.
-- [Testcontainers for Java](https://java.testcontainers.org/): lifecycle container và dữ liệu dùng chung trong integration tests.
+- [Mockito — MockedStatic](https://javadoc.io/doc/org.mockito/mockito-core/latest/org/mockito/MockedStatic.html): managing scope/closing of static mocks.
+- [Testcontainers for Java](https://java.testcontainers.org/): container lifecycles and shared data in integration tests.

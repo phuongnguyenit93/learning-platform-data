@@ -1,12 +1,12 @@
-# Kiểm tra module được phát hiện bằng ApplicationModules
+# Inspecting Discovered Modules with ApplicationModules
 
-Sau khi tổ chức package cho một modular monolith, ta cần biết Spring Modulith đã nhận diện những application module nào. `ApplicationModules` là điểm bắt đầu để tạo mô hình từ package gốc của ứng dụng, duyệt danh sách module được phát hiện và đọc thông tin như tên module, display name, base package cùng các named interface.
+After organizing packages for a modular monolith, you need to know which application modules Spring Modulith has recognized. `ApplicationModules` is the starting point for constructing the model from the application's root package, iterating over the list of discovered modules, and reading details such as module name, display name, base package, and named interfaces.
 
-Việc kiểm tra danh sách module giúp phát hiện sớm cấu trúc package không đúng ý định. Ví dụ, một package kỹ thuật như `service` hoặc `repository` vô tình nằm trực tiếp dưới application root có thể được nhận diện thành module riêng. Ngược lại, module nghiệp vụ đặt ngoài phạm vi package gốc có thể không xuất hiện trong mô hình.
+Inspecting the module list helps catch unintended package structures early. For example, a technical package like `service` or `repository` accidentally placed directly beneath the application root may be recognized as its own module. Conversely, a business module placed outside the root package scope may be missing from the model.
 
-## 1. Tạo mô hình từ application root package
+## 1. Building the Model from the Application Root Package
 
-Giả sử lớp khởi động Spring Boot nằm trong package `com.example.shop`:
+Suppose the Spring Boot startup class resides in the package `com.example.shop`:
 
 ```java
 package com.example.shop;
@@ -23,7 +23,7 @@ public class ShopApplication {
 }
 ```
 
-Ta tạo mô hình module bằng cách truyền lớp khởi động cho `ApplicationModules.of(...)`:
+You build the module model by passing the startup class to `ApplicationModules.of(...)`:
 
 ```java
 package com.example.shop;
@@ -33,9 +33,9 @@ import org.springframework.modulith.core.ApplicationModules;
 ApplicationModules modules = ApplicationModules.of(ShopApplication.class);
 ```
 
-Spring Modulith sử dụng package của lớp được truyền vào làm application root package để khám phá các module bên dưới. Theo cách tổ chức mặc định, các package con trực tiếp của package gốc là các application module.
+Spring Modulith uses the package of the passed class as the application root package to discover modules beneath it. Under the default organization, direct sub-packages of the root package are the application modules.
 
-Ví dụ package tree:
+Example package tree:
 
 ```text
 com.example.shop                  # Application root package
@@ -51,11 +51,11 @@ com.example.shop                  # Application root package
     └── internal
 ```
 
-Trong ví dụ, mô hình kỳ vọng có ba application module: `catalog`, `orders` và `inventory`. Các package con sâu hơn như `orders.internal` thuộc phạm vi của module `orders`, không tự trở thành module ngang hàng.
+In this example, the expected model has three application modules: `catalog`, `orders`, and `inventory`. Deeper sub-packages like `orders.internal` belong to the scope of the `orders` module and do not automatically become sibling modules.
 
-## 2. Duyệt danh sách module đã được phát hiện
+## 2. Iterating Over the List of Discovered Modules
 
-`ApplicationModules` cho phép duyệt các `ApplicationModule` trong mô hình. Ta có thể in tên module, tên hiển thị và base package để kiểm tra kết quả discovery:
+`ApplicationModules` lets you iterate over the `ApplicationModule` instances in the model. You can print the module name, display name, and base package to inspect discovery results:
 
 ```java
 package com.example.shop;
@@ -74,17 +74,17 @@ for (ApplicationModule module : modules) {
 }
 ```
 
-Ba thông tin có ý nghĩa khác nhau:
+These three pieces of information have distinct meanings:
 
-- `getName()` trả về tên kỹ thuật dùng để nhận diện module trong mô hình và trong các khai báo dependency.
-- `getDisplayName()` trả về tên thân thiện dành cho tài liệu hoặc báo cáo.
-- `getBasePackage().getName()` cho biết package gốc mà module sở hữu.
+- `getName()` returns the technical name used to identify the module in the model and in dependency declarations.
+- `getDisplayName()` returns a human-friendly name for documentation or reporting.
+- `getBasePackage().getName()` indicates the root package owned by the module.
 
-Ví dụ, module có thể có tên kỹ thuật `orders`, display name `Quản lý đơn hàng` và base package `com.example.shop.orders`. Không nên dùng display name thay cho tên kỹ thuật khi khai báo `allowedDependencies`.
+For example, a module might have the technical name `orders`, display name `Order Management`, and base package `com.example.shop.orders`. Do not use the display name instead of the technical name when declaring `allowedDependencies`.
 
-## 3. Đọc named interface của từng module
+## 3. Reading Each Module's Named Interfaces
 
-Ngoài base package, mỗi module còn có thể công khai các named interface. `ApplicationModule.getNamedInterfaces()` trả về tập hợp named interface thuộc module đó. Ta có thể duyệt chúng để biết module đang công khai những nhóm API nào:
+In addition to its base package, each module can expose named interfaces. `ApplicationModule.getNamedInterfaces()` returns the collection of named interfaces belonging to that module. You can iterate over them to see which API groups the module exposes:
 
 ```java
 package com.example.shop;
@@ -107,13 +107,13 @@ for (ApplicationModule module : modules) {
 }
 ```
 
-Named interface có thể được khai báo bằng `@NamedInterface` trên package hoặc type. Các type trực tiếp ở base package thuộc unnamed interface mặc định. Với module `inventory`, kết quả có thể cho thấy default interface cùng các interface được đặt tên như `api` hoặc `reservation`.
+A named interface can be declared via `@NamedInterface` on a package or type. Types directly in the base package belong to the default unnamed interface. For the `inventory` module, the output might show the default interface along with named interfaces such as `api` or `reservation`.
 
-Việc đọc danh sách này giúp kiểm tra xem annotation đã được đặt đúng package chưa và module có đang công khai đúng nhóm hợp đồng dự định không. Nếu một type cần được caller sử dụng nhưng chỉ xuất hiện trong package nội bộ, hãy xem lại vị trí package và khai báo named interface.
+Reading this list helps verify whether annotations were placed on the right packages and whether the module exposes the intended contract groups. If a type needs to be used by callers but only appears in an internal package, review its package location and named interface declaration.
 
-## 4. Xác định module sở hữu một type cụ thể
+## 4. Determining Which Module Owns a Specific Type
 
-Khi biết một type cụ thể, ta có thể hỏi mô hình module nào sở hữu type đó bằng `getModuleByType(Class<?>)`:
+When you know a specific type, you can ask the model which module owns that type using `getModuleByType(Class<?>)`:
 
 ```java
 package com.example.shop;
@@ -132,12 +132,12 @@ Optional<ApplicationModule> owner =
 
 owner.ifPresentOrElse(
         module -> System.out.println("Owner: " + module.getName()),
-        () -> System.out.println("Type không thuộc module được phát hiện"));
+        () -> System.out.println("Type does not belong to a detected module"));
 ```
 
-Nếu `owner` có giá trị, type thuộc module tương ứng trong mô hình. Nếu kết quả rỗng, hãy kiểm tra package của type, application root package và cấu trúc discovery. Một type nằm trực tiếp trong application root package hoặc ngoài phạm vi module có thể không được gán cho application module nào.
+If `owner` has a value, the type belongs to the corresponding module in the model. If the result is empty, check the type's package, the application root package, and the discovery structure. A type located directly in the application root package or outside the module scope may not be assigned to any application module.
 
-Sau khi tìm thấy module sở hữu, ta có thể kiểm tra named interface chứa type bằng `contains(Class<?>)`:
+After finding the owning module, you can check which named interface contains the type using `contains(Class<?>)`:
 
 ```java
 ApplicationModule module = modules.getModuleByType(StockReservation.class)
@@ -148,13 +148,13 @@ module.getNamedInterfaces().stream()
         .forEach(namedInterface -> System.out.println(namedInterface.getName()));
 ```
 
-Nếu type thuộc unnamed interface, có thể dùng `isUnnamed()` để nhận diện trường hợp đó. Nếu không có named interface nào chứa type, type có thể là chi tiết nội bộ của module.
+If the type belongs to the unnamed interface, you can use `isUnnamed()` to identify that case. If no named interface contains the type, the type may be an internal detail of the module.
 
-## 5. Phân biệt discovery với verification
+## 5. Distinguishing Discovery from Verification
 
-Tạo `ApplicationModules` và duyệt module trả lời câu hỏi: **Spring Modulith đã phát hiện những module nào?** Việc này chưa chứng minh các module tuân thủ mọi quy tắc kiến trúc.
+Building `ApplicationModules` and iterating over modules answers the question: **Which modules did Spring Modulith detect?** This does not yet prove that the modules comply with all architectural rules.
 
-Để kiểm tra dependency, package nội bộ và các quy tắc module, hãy gọi `verify()`:
+To check dependencies, internal packages, and module rules, call `verify()`:
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -169,20 +169,20 @@ class ModularityTests {
 }
 ```
 
-Hai bước có thể cho kết quả khác nhau:
+The two steps can yield different outcomes:
 
-| Thao tác | Điều được kiểm tra |
+| Operation | What Is Checked |
 |---|---|
-| `ApplicationModules.of(ShopApplication.class)` | Tạo mô hình và khám phá module từ package gốc |
-| Duyệt `ApplicationModules` | Quan sát module, base package, tên hiển thị và named interface |
-| `getModuleByType(...)` | Tìm module sở hữu một type |
-| `verify()` | Kiểm tra các quy tắc kiến trúc như dependency, chu trình và truy cập package nội bộ |
+| `ApplicationModules.of(ShopApplication.class)` | Builds the model and discovers modules from the root package |
+| Iterating `ApplicationModules` | Inspects modules, base packages, display names, and named interfaces |
+| `getModuleByType(...)` | Finds the module owning a type |
+| `verify()` | Checks architectural rules such as dependencies, cycles, and internal package access |
 
-Một module có thể được phát hiện đúng nhưng vẫn có dependency sai. Ví dụ, `orders` và `catalog` đều xuất hiện trong danh sách, nhưng `orders` lại import trực tiếp type trong `catalog.internal`. Discovery thành công không làm cho tham chiếu đó trở nên hợp lệ; `verify()` mới kiểm tra vi phạm ranh giới.
+A module can be detected properly yet still have invalid dependencies. For example, both `orders` and `catalog` appear in the list, yet `orders` directly imports a type in `catalog.internal`. Successful discovery does not make that reference valid; `verify()` is what checks boundary violations.
 
-## 6. Đưa việc quan sát module vào kiểm thử
+## 6. Putting Module Observation into Tests
 
-Ta có thể kiểm tra một type quan trọng được gán vào đúng module dự kiến:
+You can verify that an important type is assigned to the expected module:
 
 ```java
 package com.example.shop;
@@ -214,29 +214,29 @@ class ModuleDiscoveryTests {
 }
 ```
 
-Test đầu tiên xác nhận `OrderManagement` thuộc module có tên kỹ thuật `orders`. Test thứ hai xác nhận các quy tắc kiến trúc mà Spring Modulith áp dụng. Có thể bổ sung kiểm tra named interface nếu API công khai của module là một phần quan trọng của hợp đồng.
+The first test confirms that `OrderManagement` belongs to the module with technical name `orders`. The second test confirms the architectural rules enforced by Spring Modulith. You can add named interface checks if a module's public API is a critical part of its contract.
 
-## 7. Những dấu hiệu cho thấy discovery chưa đúng ý định
+## 7. Signs That Discovery Does Not Match Intent
 
-| Kết quả quan sát | Nguyên nhân cần xem xét |
+| Observed Result | Cause to Investigate |
 |---|---|
-| Có module `controller`, `service` hoặc `repository` | Các package kỹ thuật đang nằm trực tiếp dưới application root package |
-| Không thấy module `orders` | Package `orders` có thể nằm ngoài application root package hoặc lớp neo được chọn chưa đúng |
-| Type nghiệp vụ không có module sở hữu | Type có thể nằm trực tiếp trong application root package hoặc ngoài phạm vi discovery |
-| Module có base package đúng nhưng API hiển thị thiếu | Kiểm tra package gốc, sub-package và các khai báo `@NamedInterface` |
-| Module được phát hiện nhưng `verify()` thất bại | Có thể tồn tại dependency không hợp lệ, chu trình hoặc truy cập package nội bộ |
+| Modules `controller`, `service`, or `repository` appear | Technical packages are sitting directly beneath the application root package |
+| The `orders` module is missing | The `orders` package may lie outside the application root package or the wrong anchor class was chosen |
+| A business type has no owning module | The type may reside directly in the application root package or outside the discovery scope |
+| Module has the right base package, but expected API is missing | Check the root package, sub-packages, and `@NamedInterface` declarations |
+| Modules are detected, yet `verify()` fails | Invalid dependencies, cycles, or internal package accesses may exist |
 
-Khi gặp kết quả không mong đợi, hãy quay lại package tree trước khi thêm annotation. Đảm bảo application root package là tổ tiên chung của các module, package con trực tiếp phản ánh năng lực nghiệp vụ và các sub-package thể hiện đúng API hoặc implementation.
+When encountering unexpected results, revisit the package tree before adding annotations. Ensure the application root package is a common ancestor of the modules, direct sub-packages reflect business capabilities, and sub-packages accurately represent APIs or implementations.
 
-## 8. Quy trình kiểm tra trong dự án
+## 8. Verification Workflow in a Project
 
-Khi bắt đầu một module model hoặc sau khi thay đổi package, có thể dùng trình tự sau:
+When starting a module model or after changing packages, you can follow this sequence:
 
-1. Chọn lớp khởi động nằm ở application root package.
-2. Tạo mô hình bằng `ApplicationModules.of(ShopApplication.class)`.
-3. Duyệt module để xem `getName()`, `getDisplayName()` và `getBasePackage()`.
-4. Duyệt `getNamedInterfaces()` để kiểm tra các nhóm API được công khai.
-5. Dùng `getModuleByType()` để xác nhận các type quan trọng thuộc đúng module.
-6. Gọi `verify()` trong một bài kiểm thử kiến trúc để bảo vệ các quy tắc dependency.
+1. Select the startup class located in the application root package.
+2. Build the model using `ApplicationModules.of(ShopApplication.class)`.
+3. Iterate through modules to inspect `getName()`, `getDisplayName()`, and `getBasePackage()`.
+4. Iterate through `getNamedInterfaces()` to verify exposed API groups.
+5. Use `getModuleByType()` to confirm key types belong to the right modules.
+6. Call `verify()` in an architectural test to safeguard dependency rules.
 
-Khi đưa các bước này vào kiểm thử tự động, nhóm có thể nhận ra sớm package bị đặt sai cấp, module bị bỏ sót hoặc API được công khai ngoài dự kiến. `ApplicationModules` vì vậy vừa là công cụ quan sát mô hình module, vừa là nền tảng để xây dựng các kiểm thử kiến trúc cho modular monolith.
+By embedding these steps into automated tests, the team can catch misplaced packages, missing modules, or unintentionally exposed APIs early. `ApplicationModules` thus serves both as a tool for observing the module model and as the foundation for building architectural tests in a modular monolith.

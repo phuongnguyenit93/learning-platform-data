@@ -1,40 +1,40 @@
-# Đầu ra có cấu trúc
+# Structured Output
 
-## Đầu ra có cấu trúc do nhà cung cấp hỗ trợ trực tiếp
+## Provider-Native Structured Output
 
-Khi ứng dụng cần đọc một trường, lưu dữ liệu hoặc rẽ nhánh theo kết quả của mô hình, văn bản tự do thường chưa đủ. Ứng dụng cần một đối tượng có kiểu và cấu trúc rõ ràng, chẳng hạn một bản phân loại yêu cầu hỗ trợ gồm `category`, `priority` và `needsHumanReview`.
+When an application needs to read a field, store data, or branch based on a model's output, free text is usually not enough. The application needs an object with an explicit type and structure, such as a support ticket classification containing `category`, `priority`, and `needsHumanReview`.
 
-Spring AI hỗ trợ chuyển phản hồi của model thành kiểu Java qua `.entity(...)`. Ở cách mặc định, Spring AI tạo JSON Schema từ kiểu đích, đưa hướng dẫn định dạng vào prompt rồi phân tích JSON do model trả về. Với **provider-native structured output**, schema được gửi trực tiếp trong request API của nhà cung cấp. Provider và model dùng cơ chế ràng buộc đầu ra của mình để giới hạn phản hồi theo schema thay vì chỉ đọc hướng dẫn trong prompt.
+Spring AI supports converting model responses into Java types via `.entity(...)`. By default, Spring AI generates a JSON Schema from the target type, includes format instructions in the prompt, and then parses the JSON returned by the model. With **provider-native structured output**, the schema is sent directly in the provider's API request. The provider and model use their own output-constraining mechanism to restrict the response to the schema rather than merely reading prompt instructions.
 
 ```mermaid
 flowchart TD
-    A[Định nghĩa Java record và schema] --> B[ChatClient.entity]
+    A[Define Java record and schema] --> B[ChatClient.entity]
     B --> C[useProviderStructuredOutput]
-    C --> D[Spring AI chuyển schema vào provider options]
-    D --> E[Provider API áp dụng ràng buộc schema]
-    E --> F[Model sinh phản hồi có cấu trúc]
-    F --> G[Spring AI parse thành Java object]
-    G --> H[Ứng dụng validate kiểu và quy tắc nghiệp vụ]
-    H --> I[Đưa kết quả vào domain logic]
+    C --> D[Spring AI passes schema into provider options]
+    D --> E[Provider API enforces schema constraints]
+    E --> F[Model generates structured response]
+    F --> G[Spring AI parses into Java object]
+    G --> H[Application validates types and business rules]
+    H --> I[Feed result into domain logic]
 ```
 
-### 1. Phân biệt prompt-based và provider-native
+### 1. Distinguishing Prompt-Based and Provider-Native
 
-Hai cách đều có thể trả về một đối tượng Java, nhưng cơ chế ràng buộc khác nhau:
+Both approaches can return a Java object, but their enforcement mechanisms differ:
 
-| Cách | Cơ chế | Mức bảo đảm |
+| Approach | Mechanism | Level of Guarantee |
 | --- | --- | --- |
-| Structured output mặc định | Schema được chuyển thành chỉ dẫn văn bản trong prompt; sau đó converter parse nội dung trả về | Model được yêu cầu tuân thủ, nhưng có thể trả sai cấu trúc hoặc thêm lời giải thích |
-| Provider-native structured output | Schema được gửi trong trường API dành riêng cho structured output/JSON Schema | Provider áp dụng ràng buộc ở tầng request và model runtime; độ hỗ trợ phụ thuộc model và tập schema provider chấp nhận |
-| JSON mode | Yêu cầu phản hồi là JSON hợp lệ | Bảo đảm cú pháp JSON theo API, nhưng không nhất thiết bảo đảm các trường, kiểu và quy tắc của schema ứng dụng |
+| Default structured output | Schema is converted into text instructions in the prompt; a converter then parses the returned content | The model is asked to comply, but may return wrong structure or add prose |
+| Provider-native structured output | Schema is sent in the dedicated API field for structured output/JSON Schema | The provider enforces constraints at the request and model runtime layer; support depends on the model and accepted schema subset |
+| JSON mode | Requests the response to be valid JSON | Guarantees JSON syntax per the API, but not necessarily application schema fields, types, and rules |
 
-Ví dụ, yêu cầu “trả JSON” không nói rõ `priority` phải thuộc `LOW`, `MEDIUM` hay `HIGH`. JSON mode có thể tạo ra JSON hợp lệ nhưng vẫn có giá trị `priority: "URGENT"`. JSON Schema có thể giới hạn enum này nếu provider hỗ trợ phần schema tương ứng.
+For example, saying "return JSON" does not specify that `priority` must belong to `LOW`, `MEDIUM`, or `HIGH`. JSON mode might produce valid JSON yet still emit `priority: "URGENT"`. JSON Schema can restrict this enum if the provider supports that schema feature.
 
-Provider-native không thay thế kiểm tra nghiệp vụ. Schema có thể ràng buộc một trường là số nguyên, nhưng không tự xác minh rằng số đó đúng với dữ liệu trong hệ thống. Ứng dụng vẫn phải kiểm tra quyền, tính hợp lệ, nguồn dữ liệu và các quan hệ giữa trường.
+Provider-native does not replace business checks. A schema can constrain a field to an integer, yet cannot verify on its own that the number matches records in the system. The application must still validate permissions, validity, data provenance, and cross-field relationships.
 
-### 2. Khai báo kiểu Java làm hợp đồng đầu ra
+### 2. Declaring a Java Type as the Output Contract
 
-Bắt đầu bằng một kiểu Java thể hiện chính xác dữ liệu mà phần còn lại của ứng dụng cần. Ví dụ phân loại yêu cầu hỗ trợ:
+Start with a Java type representing the exact data needed by the rest of the application. Example support ticket classification:
 
 ```java
 import java.util.List;
@@ -62,69 +62,69 @@ public record TicketClassification(
 ) {}
 ```
 
-Record thể hiện tên trường và kiểu dữ liệu rõ ràng. Enum giúp thu hẹp tập giá trị hợp lệ của `category` và `priority`; `boolean` biểu diễn cờ kiểm tra; danh sách `evidenceIds` chứa mã nguồn tham chiếu mà ứng dụng đã cung cấp.
+The record explicitly states field names and data types. Enums narrow the valid value sets for `category` and `priority`; `boolean` represents a review flag; the `evidenceIds` list holds reference IDs provided by the application.
 
-Không thêm trường chỉ vì model có thể tạo ra chúng. Mỗi trường nên phục vụ một quyết định hoặc quy trình cụ thể trong ứng dụng. Tránh đưa các trường như `isAuthorized`, `canRefund` hoặc `approved` vào đầu ra rồi dùng trực tiếp để cấp quyền hoặc phê duyệt giao dịch. Model có thể đề xuất hoặc phân loại; quyền quyết định phải nằm ở logic nghiệp vụ.
+Do not add fields just because the model can generate them. Each field should serve a concrete decision or workflow in the application. Avoid putting fields like `isAuthorized`, `canRefund`, or `approved` in the output and using them directly to grant permissions or approve transactions. The model may propose or classify; decision authority must live in business logic.
 
-### 3. Yêu cầu provider-native qua ChatClient
+### 3. Requesting Provider-Native via ChatClient
 
-Với API Spring AI hiện hành, `EntityParamSpec.useProviderStructuredOutput()` bật chế độ structured output do provider hỗ trợ cho lần gọi đó:
+With the current Spring AI API, `EntityParamSpec.useProviderStructuredOutput()` enables provider-supported structured output for that call:
 
 ```java
 TicketClassification result = chatClient.prompt()
     .system("""
-        Bạn phân loại yêu cầu hỗ trợ khách hàng.
-        Chỉ sử dụng nội dung yêu cầu và mã bằng chứng được cung cấp.
-        Nếu chưa đủ căn cứ, đặt needsHumanReview thành true.
-        Không tự tạo evidence ID.
+        You classify customer support requests.
+        Use only the request content and the provided evidence IDs.
+        If facts are insufficient, set needsHumanReview to true.
+        Do not invent evidence IDs.
         """)
     .user("""
-        Phân loại yêu cầu sau:
-        Khách hàng chưa nhận được đơn hàng ORD-2048 dù trạng thái
-        hiển thị là đã giao. Khách hàng đề nghị kiểm tra lại.
+        Classify the following request:
+        The customer has not received order ORD-2048 even though the status
+        shows delivered. The customer asks for a re-check.
 
-        Mã bằng chứng được phép tham chiếu: [ORDER-2048, DELIVERY-LOG-17]
+        Allowed evidence IDs to reference: [ORDER-2048, DELIVERY-LOG-17]
         """)
     .call()
     .entity(TicketClassification.class,
         spec -> spec.useProviderStructuredOutput());
 ```
 
-Trong luồng này, Spring AI tạo schema từ `TicketClassification`, sau đó gửi schema tới provider qua options hỗ trợ structured output. Khi provider và model không hỗ trợ native structured output, Spring AI có thể bỏ qua cờ này và quay về cách mặc định dựa trên prompt. Vì vậy, cần xác minh đúng provider, model ID, API version và release Spring AI trước khi dựa vào tính năng native.
+In this flow, Spring AI generates the schema from `TicketClassification`, then sends the schema to the provider via options supporting structured output. When the provider and model do not support native structured output, Spring AI may ignore this flag and fall back to the default prompt-based path. Therefore, verify the exact provider, model ID, API version, and Spring AI release before relying on native capabilities.
 
-`.entity(...)` là thao tác đồng bộ sau `.call()`. Nó trả về đối tượng Java đã parse; nếu chỉ cần kết quả có kiểu thì đây là API tiện dụng hơn việc tự lấy chuỗi JSON rồi parse bằng Jackson.
+`.entity(...)` is a synchronous operation after `.call()`. It returns the parsed Java object; when only the typed result is needed, this API is more convenient than retrieving a raw JSON string and parsing it manually with Jackson.
 
-### 4. Kết hợp ràng buộc provider với validateSchema()
+### 4. Combining Provider Constraints with validateSchema()
 
-Provider-native và `validateSchema()` giải quyết hai lớp khác nhau:
+Provider-native and `validateSchema()` address two different layers:
 
-- `useProviderStructuredOutput()` gửi schema đến provider để ràng buộc định dạng ngay tại API.
-- `validateSchema()` kiểm tra dữ liệu sau khi nhận và có thể yêu cầu model sửa phản hồi nếu không đạt schema.
+- `useProviderStructuredOutput()` sends the schema to the provider to constrain formatting directly at the API level.
+- `validateSchema()` validates the received data and can ask the model to repair its response if it fails schema checks.
 
-Có thể kết hợp cả hai:
+Both can be combined:
 
 ```java
 TicketClassification result = chatClient.prompt()
-    .user("Phân loại yêu cầu hỗ trợ: Khách hàng không đăng nhập được.")
+    .user("Classify support request: Customer cannot log in.")
     .call()
     .entity(TicketClassification.class, spec -> spec
         .useProviderStructuredOutput()
         .validateSchema());
 ```
 
-Theo cấu hình mặc định của Spring AI 2.1.0, vòng tự sửa schema thử lại tối đa ba lần. Có thể phát sinh thêm request, độ trễ và chi phí. Cần xem xét giới hạn retry của ứng dụng, timeout và loại lỗi; không dùng retry để che lỗi schema không được provider hỗ trợ hoặc request sai.
+Under Spring AI 2.1.0 defaults, the schema self-correction loop retries up to three times. This can incur additional requests, latency, and cost. Review application retry limits, timeouts, and error types; do not use retries to mask schemas unsupported by the provider or invalid requests.
 
-`validateSchema()` kiểm tra cấu trúc theo schema được sinh ra. Nó không chứng minh nội dung đúng về mặt thực tế. Ví dụ `evidenceIds` có thể là một danh sách chuỗi hợp lệ về kiểu nhưng chứa mã không tồn tại. Ứng dụng phải đối chiếu từng ID với danh sách nguồn thực tế.
+`validateSchema()` checks structure against the generated schema. It does not prove factual accuracy. For example, `evidenceIds` may be a type-valid list of strings yet contain nonexistent IDs. The application must cross-check each ID against the actual source list.
 
-### 5. Lấy cả đối tượng đã parse và ChatResponse
+### 5. Retrieving Both the Parsed Object and ChatResponse
 
-`.entity(...)` trả về kiểu đích. Khi cần cả kết quả có cấu trúc lẫn metadata của lần gọi, dùng `.responseEntity(...)`:
+`.entity(...)` returns the target type. When you need both the structured result and call metadata, use `.responseEntity(...)`:
 
 ```java
 import org.springframework.ai.chat.model.ChatResponse;
 
 var response = chatClient.prompt()
-    .user("Phân loại yêu cầu: Khách hàng cần cập nhật địa chỉ giao hàng.")
+    .user("Classify request: Customer needs to update shipping address.")
     .call()
     .responseEntity(TicketClassification.class,
         spec -> spec.useProviderStructuredOutput());
@@ -133,53 +133,53 @@ TicketClassification classification = response.entity();
 ChatResponse rawResponse = response.response();
 ```
 
-Đối tượng `ChatResponse` cho phép đọc metadata như model và token usage nếu provider trả về. Đây là dữ liệu hữu ích để quan sát chi phí, độ trễ và model đã xử lý request. Metadata có thể không đầy đủ ở mọi provider hoặc mọi chế độ, vì vậy cần xử lý trường hợp thiếu thay vì giả định mọi trường luôn tồn tại.
+The `ChatResponse` object lets you inspect metadata such as model and token usage if returned by the provider. This data is useful for observing cost, latency, and which model handled the request. Metadata may be incomplete on some providers or modes, so handle missing fields rather than assuming all fields are always present.
 
-### 6. JSON mode khác JSON Schema
+### 6. JSON Mode vs. JSON Schema
 
-Một số provider có nhiều chế độ định dạng đầu ra. Cần chọn đúng mức ràng buộc:
+Some providers offer multiple output formatting modes. Choose the right level of constraint:
 
-| Chế độ | Mục tiêu | Ví dụ |
+| Mode | Goal | Example |
 | --- | --- | --- |
-| Text | Văn bản tự do | Một câu giải thích hoặc đoạn tóm tắt |
-| JSON mode / `JSON_OBJECT` | JSON hợp lệ về cú pháp | `{ "category": "DELIVERY" }` |
-| JSON Schema / `JSON_SCHEMA` | JSON phù hợp với schema được cung cấp | `category` chỉ nhận enum cho phép, `needsHumanReview` phải là boolean |
+| Text | Free-form prose | An explanation sentence or summary paragraph |
+| JSON mode / `JSON_OBJECT` | Syntactically valid JSON | `{ "category": "DELIVERY" }` |
+| JSON Schema / `JSON_SCHEMA` | JSON conforming to a supplied schema | `category` accepts only allowed enums, `needsHumanReview` must be boolean |
 
-JSON mode hữu ích khi chỉ cần JSON có thể parse. Khi downstream cần một hợp đồng trường và kiểu ổn định, hãy ưu tiên JSON Schema nếu model/provider hỗ trợ. Cả hai vẫn cần parse và kiểm tra dữ liệu sau khi nhận.
+JSON mode is useful when you only need parseable JSON. When downstream consumers need a stable field and type contract, prefer JSON Schema if supported by the model/provider. Both still require parsing and data verification after receipt.
 
-Với OpenAI, Spring AI có các tùy chọn `response-format.type` như `JSON_OBJECT` và `JSON_SCHEMA`; chế độ JSON Schema cần schema đi kèm. Khi dùng API portable `.entity(..., spec -> spec.useProviderStructuredOutput())`, Spring AI sẽ dùng options của model để chuyển schema theo tích hợp provider. Không cấu hình JSON mode riêng rồi giả định rằng nó tự mang theo schema của DTO.
+For OpenAI, Spring AI provides `response-format.type` options such as `JSON_OBJECT` and `JSON_SCHEMA`; `JSON_SCHEMA` mode requires an accompanying schema. When using the portable API `.entity(..., spec -> spec.useProviderStructuredOutput())`, Spring AI uses the model's options to pass the schema according to the provider integration. Do not configure JSON mode alone and assume it automatically carries the DTO's schema.
 
-### 7. Khác biệt và điều kiện hỗ trợ theo provider
+### 7. Provider-Specific Differences and Support Conditions
 
-Native structured output không phải tính năng đồng nhất ở mọi model. Tài liệu Spring AI 2.1.0 liệt kê các tích hợp hỗ trợ, nhưng model cụ thể và tập JSON Schema được chấp nhận vẫn cần được kiểm tra:
+Native structured output is not uniform across all models. Spring AI 2.1.0 documentation lists supported integrations, yet specific models and accepted JSON Schema subsets still need verification:
 
-| Provider | Cơ chế native | Điểm cần xác minh |
+| Provider | Native Mechanism | Items to Verify |
 | --- | --- | --- |
-| OpenAI | Structured Outputs với JSON Schema; có JSON mode riêng | Model hỗ trợ schema, API và subset JSON Schema; không hỗ trợ top-level array trong native structured output |
-| Anthropic Claude | Structured output extension, cấu hình schema qua API | Tài liệu Spring AI 2.1.0 yêu cầu `claude-sonnet-4-6` hoặc mới hơn; object schema cần `additionalProperties: false` |
-| Google GenAI | `responseSchema` | Model Gemini cụ thể và các kiểu schema được API chấp nhận |
-| Mistral AI | `response_format` với JSON object hoặc JSON Schema | Model và API hỗ trợ JSON Schema |
-| Ollama | JSON Schema/format theo model | Khả năng khác nhau theo model local; cần thử với chính model và phiên bản đã cài |
+| OpenAI | Structured Outputs with JSON Schema; separate JSON mode available | Model schema support, API, and JSON Schema subset; top-level arrays not supported in native structured output |
+| Anthropic Claude | Structured output extension, schema configured via API | Spring AI 2.1.0 docs require `claude-sonnet-4-6` or newer; object schemas require `additionalProperties: false` |
+| Google GenAI | `responseSchema` | Specific Gemini model and schema types accepted by the API |
+| Mistral AI | `response_format` with JSON object or JSON Schema | Model and API support for JSON Schema |
+| Ollama | Per-model JSON Schema/format | Capabilities vary by local model; must test with the exact installed model and version |
 
-Tài liệu native structured output của Spring AI 2.1.0 cũng mô tả hỗ trợ cho Qxotic jinfer, nơi schema có thể được biên dịch thành grammar. Danh sách provider và model thay đổi theo release; hãy tra tài liệu đúng phiên bản của dự án trước khi bật.
+Spring AI 2.1.0 native structured output docs also describe support for Qxotic jinfer, where schemas can be compiled into grammars. Provider and model lists evolve across releases; consult the documentation for your project's exact version before enabling.
 
-Ví dụ, tài liệu Anthropic hiện hành yêu cầu `claude-sonnet-4-6` trở lên cho JSON Schema output và yêu cầu `additionalProperties: false` cho mọi object trong schema. Điều kiện này minh họa vì sao không thể lấy một schema chung rồi mặc định mọi provider sẽ chấp nhận nguyên trạng.
+For example, current Anthropic documentation requires `claude-sonnet-4-6` or higher for JSON Schema output and requires `additionalProperties: false` on every object in the schema. This requirement illustrates why you cannot take a generic schema and assume every provider accepts it unmodified.
 
-### 8. Thiết kế schema để tương thích nhiều provider
+### 8. Designing Schemas for Cross-Provider Compatibility
 
-JSON Schema là một tập tính năng rộng, nhưng provider thường chỉ hỗ trợ một phần. Để tăng khả năng tương thích:
+JSON Schema is a broad specification, but providers typically support only a subset. To improve compatibility:
 
-1. Dùng object làm schema gốc khi provider yêu cầu object ở top level.
-2. Khai báo rõ các trường cần thiết và kiểu dữ liệu của từng trường.
-3. Dùng enum cho tập giá trị hữu hạn.
-4. Khai báo required fields theo đúng hợp đồng của provider.
-5. Đặt `additionalProperties: false` nếu provider yêu cầu hoặc ứng dụng không chấp nhận trường ngoài schema.
-6. Hạn chế schema lồng nhau quá sâu và các cấu trúc phức tạp nếu không cần thiết.
-7. Kiểm tra cách biểu diễn nullable/optional theo API của provider.
+1. Use an object as the root schema when providers require a top-level object.
+2. Explicitly declare required fields and each field's data type.
+3. Use enums for finite value sets.
+4. Declare required fields according to the provider's contract.
+5. Set `additionalProperties: false` if required by the provider or if the application rejects out-of-schema fields.
+6. Avoid overly deep nesting and complex constructs when unnecessary.
+7. Check how nullable/optional fields are represented in the provider's API.
 
-Một số giới hạn thường gặp trong native schema là `$ref`, mảng lồng sâu, `allOf`/`anyOf`/`oneOf`, regex pattern và kiểu đệ quy. Mức hỗ trợ khác nhau theo provider. Nếu schema phức tạp, cân nhắc làm phẳng cấu trúc, chia tác vụ thành các bước nhỏ hoặc dùng prompt-based conversion khi phù hợp.
+Common limitations in native schemas include `$ref`, deeply nested arrays, `allOf`/`anyOf`/`oneOf`, regex patterns, and recursive types. Support varies by provider. If a schema is complex, consider flattening the structure, splitting the task into smaller steps, or falling back to prompt-based conversion where appropriate.
 
-Ví dụ OpenAI Structured Outputs không nhận một JSON array ở cấp cao nhất làm response schema. Nếu cần trả nhiều bản ghi, bọc danh sách trong một record:
+For instance, OpenAI Structured Outputs does not accept a top-level JSON array as a response schema. If multiple records must be returned, wrap the list inside a record:
 
 ```java
 import java.util.List;
@@ -187,37 +187,37 @@ import java.util.List;
 public record TicketBatch(List<TicketClassification> tickets) {}
 
 TicketBatch batch = chatClient.prompt()
-    .user("Phân loại ba yêu cầu hỗ trợ được cung cấp.")
+    .user("Classify the three provided support requests.")
     .call()
     .entity(TicketBatch.class,
         spec -> spec.useProviderStructuredOutput());
 ```
 
-Schema gốc giờ là object có trường `tickets` chứa mảng, phù hợp với yêu cầu top-level object của OpenAI native structured output. Nếu provider khác hỗ trợ top-level array, khả năng đó vẫn cần được kiểm tra theo tài liệu riêng.
+The root schema is now an object with a `tickets` field containing an array, matching OpenAI native structured output's top-level object requirement. If another provider supports top-level arrays, that capability must still be checked against its own documentation.
 
-### 9. Xử lý refusal, truncation và lỗi parse
+### 9. Handling Refusals, Truncation, and Parse Errors
 
-Schema không bảo đảm mọi request đều trả về một object sử dụng được. Model có thể từ chối yêu cầu, provider có thể trả lỗi, response có thể bị cắt do giới hạn token hoặc schema có thể bị từ chối trước khi sinh nội dung.
+A schema does not guarantee every request returns a usable object. The model may refuse the request, the provider may return an error, the response may be truncated due to token limits, or the schema may be rejected before generation.
 
-| Tình huống | Biểu hiện | Cách xử lý |
+| Scenario | Symptom | Mitigation |
 | --- | --- | --- |
-| Schema không được hỗ trợ | Provider từ chối request hoặc báo lỗi schema | Đơn giản hóa schema hoặc dùng model/API hỗ trợ |
-| Model không hỗ trợ native output | Cờ native không được áp dụng, request rơi về prompt-based | Xác minh capability; không giả định native đã bật |
-| Refusal | Model từ chối nội dung yêu cầu | Xử lý như trạng thái nghiệp vụ riêng, không parse như kết quả thành công |
-| Output bị cắt | Thiếu phần JSON cuối hoặc lỗi parse | Tăng giới hạn output phù hợp, kiểm tra finish reason và retry có kiểm soát |
-| Lỗi deserialize | JSON không ánh xạ được vào kiểu Java | Kiểm tra schema, converter, enum, kiểu số và trường bắt buộc |
-| Schema hợp lệ nhưng dữ liệu sai | ID không tồn tại, số ngoài miền hoặc quan hệ trường không hợp lệ | Chạy validation nghiệp vụ sau parse |
+| Unsupported schema | Provider rejects request or reports schema error | Simplify schema or use a supported model/API |
+| Model lacks native output support | Native flag is not applied, request falls back to prompt-based | Verify capability; do not assume native is active |
+| Refusal | Model declines the request content | Handle as a distinct business state; do not parse as a successful result |
+| Truncated output | Trailing JSON missing or parse failure | Increase output limits appropriately, check finish reason, and retry with control |
+| Deserialization error | JSON cannot map into Java type | Inspect schema, converter, enums, numeric types, and required fields |
+| Valid schema but wrong data | Nonexistent ID, out-of-range number, or invalid field relationship | Run business validation after parsing |
 
-Không retry mọi lỗi. Lỗi xác thực, schema sai hoặc model không hỗ trợ thường không được khắc phục bằng việc gửi lại cùng request. Retry cần có số lần giới hạn, backoff và theo dõi chi phí.
+Do not retry every error. Authentication errors, invalid schemas, or unsupported models are rarely fixed by resending the same request. Retries must have bounded attempts, backoff, and cost tracking.
 
-### 10. Kiểm tra kiểu Java và quy tắc nghiệp vụ sau parse
+### 10. Checking Java Types and Business Rules After Parsing
 
-Provider-native tập trung vào hình dạng dữ liệu. Ứng dụng cần kiểm tra ít nhất hai lớp sau khi nhận đối tượng:
+Provider-native focuses on data shape. Applications should validate at least two layers after receiving the object:
 
-- **Validation cấu trúc:** trường bắt buộc không null, độ dài chuỗi, miền giá trị số, enum và giới hạn số phần tử.
-- **Validation nghiệp vụ:** ID có tồn tại, nguồn có thuộc request, ngày có hợp lệ, trạng thái có phù hợp và người dùng có quyền thực hiện hành động tiếp theo hay không.
+- **Structural validation:** required fields non-null, string lengths, numeric ranges, enums, and element count limits.
+- **Business validation:** whether IDs exist, sources belong to the request, dates are valid, statuses are appropriate, and the user has permission to perform the next action.
 
-Nếu muốn thêm kiểm tra cấu trúc ở tầng Java, có thể dùng Jakarta Bean Validation. Đây là phiên bản có annotation của record ở ví dụ trên:
+To add structural checks at the Java layer, you can use Jakarta Bean Validation. Here is an annotated version of the record from the earlier example:
 
 ```java
 import jakarta.validation.constraints.NotBlank;
@@ -234,62 +234,62 @@ public record TicketClassification(
 ) {}
 ```
 
-Việc gắn annotation không có nghĩa đối tượng trả về từ `.entity(...)` tự động được validate. Gọi `Validator` hoặc một lớp validation của ứng dụng sau khi parse. Tiếp theo, kiểm tra `evidenceIds` có nằm trong danh sách nguồn đã cung cấp và người dùng có quyền xem những nguồn đó hay không.
+Adding annotations does not mean objects returned from `.entity(...)` are automatically validated. Invoke `Validator` or an application validation layer after parsing. Next, verify that `evidenceIds` belong to the supplied source list and that the user is permitted to view those sources.
 
-Không dùng giá trị model sinh ra làm quyết định phân quyền hoặc phê duyệt tự động. Ví dụ `needsHumanReview = false` chỉ là một kết quả phân loại; ứng dụng vẫn có thể bắt buộc review theo chính sách rủi ro, số tiền hoặc loại yêu cầu.
+Never use model-generated values for authorization or automatic approval decisions. For example, `needsHumanReview = false` is only a classification output; the application may still require human review based on risk policies, monetary thresholds, or request types.
 
-### 11. Structured output và streaming
+### 11. Structured Output and Streaming
 
-Trong Spring AI 2.1.0, `.entity(...)` cần toàn bộ phản hồi để parse thành kiểu Java, vì vậy đây là API dùng với `.call()`. `.stream()` trả về các phần nội dung theo thời gian và không cung cấp đối tượng typed entity theo cách này.
+In Spring AI 2.1.0, `.entity(...)` needs the full response to parse into a Java type, making it an API for `.call()`. `.stream()` emits content chunks over time and does not provide typed entity objects in this manner.
 
-Nếu nghiệp vụ cần streaming, ứng dụng có thể nhận chunk, chờ stream hoàn tất rồi parse/validate kết quả cuối. Không nên parse mỗi chunk riêng như một JSON object hoàn chỉnh, vì ranh giới chunk không nhất thiết trùng với ranh giới JSON. Nếu cần cập nhật giao diện từng phần, có thể hiển thị trạng thái tiến trình và chỉ công bố object có cấu trúc sau khi hoàn tất, parse và validate.
+If the business flow requires streaming, the application can collect chunks, wait for the stream to finish, and then parse/validate the final output. Avoid parsing each chunk individually as a complete JSON object, because chunk boundaries do not necessarily align with JSON boundaries. When incremental UI updates are needed, display progress status and publish the structured object only after completion, parsing, and validation.
 
-### 12. Phân biệt structured output với tool calling
+### 12. Distinguishing Structured Output from Tool Calling
 
-Tool calling và structured output đều có dữ liệu có cấu trúc, nhưng mục đích khác nhau:
+Tool calling and structured output both involve structured data, but serve different purposes:
 
-| Structured output | Tool calling |
+| Structured Output | Tool Calling |
 | --- | --- |
-| Trả dữ liệu theo schema để ứng dụng đọc hoặc lưu | Model yêu cầu ứng dụng thực thi một công cụ đã đăng ký |
-| Ví dụ: phân loại ticket thành enum và summary | Ví dụ: gọi `lookupOrder(orderId)` |
-| Ứng dụng parse và kiểm tra kết quả | Ứng dụng xác thực tên tool, tham số, quyền và thực thi |
-| Không tự tạo tác động bên ngoài | Có thể tạo tác động nếu tool cho phép, nên cần kiểm soát quyền và xác nhận |
+| Returns schema-conforming data for the application to read or store | Model asks the application to execute a registered tool |
+| Example: classifying a ticket into an enum and summary | Example: calling `lookupOrder(orderId)` |
+| Application parses and validates the result | Application validates tool name, arguments, permissions, and executes |
+| Does not directly trigger external side effects | Can cause side effects if the tool allows, requiring access control and confirmation |
 
-Không dùng structured output như một cách thay thế cơ chế tool execution. Ngược lại, không nên tạo tool chỉ để nhận một DTO nếu tác vụ thực chất chỉ cần model trả dữ liệu có cấu trúc.
+Do not use structured output as a substitute for tool execution. Conversely, do not define a tool just to receive a DTO when the task simply needs the model to return structured data.
 
-### 13. Kiểm thử native structured output
+### 13. Testing Native Structured Output
 
-Kiểm thử nên tách logic ứng dụng khỏi phụ thuộc provider:
+Tests should isolate application logic from provider dependencies:
 
-| Loại kiểm thử | Nội dung cần xác minh |
+| Test Type | What to Verify |
 | --- | --- |
-| Unit test | Validation DTO, kiểm tra enum, giới hạn và quy tắc nghiệp vụ bằng object cố định |
-| Context test | Bean `ChatClient` và provider options được cấu hình đúng |
-| Provider integration test | Model cụ thể chấp nhận schema, trả output parse được và hỗ trợ các trường yêu cầu |
-| Compatibility test | Schema hoạt động với từng provider/model dự kiến trong hệ thống |
-| Failure test | Refusal, schema không hỗ trợ, output bị cắt, lỗi parse và timeout được xử lý đúng |
-| Cost test | Đo token usage và số lần retry khi bật `validateSchema()` |
+| Unit tests | DTO validation, enums, bounds, and business rules using fixed objects |
+| Context tests | `ChatClient` bean and provider options are configured properly |
+| Provider integration tests | Specific model accepts the schema, returns parseable output, and supports required fields |
+| Compatibility tests | Schema works across every provider/model planned in the system |
+| Failure tests | Refusals, unsupported schemas, truncated outputs, parse errors, and timeouts are handled properly |
+| Cost tests | Measure token usage and retry counts when `validateSchema()` is enabled |
 
-Không nên chỉ kiểm tra rằng code gọi `.useProviderStructuredOutput()` rồi kết luận native constraint đã được bật. Cần một integration test với provider/model thật hoặc kiểm tra request/response ở mức adapter để xác nhận schema được gửi qua API. Khi Spring AI không phát hiện `StructuredOutputChatOptions`, cờ native có thể bị bỏ qua và luồng mặc định vẫn hoạt động.
+Do not simply assert that code calls `.useProviderStructuredOutput()` and conclude native constraints are active. You need an integration test with a real provider/model or adapter-level request/response inspection to verify the schema is sent over the API. When Spring AI does not detect `StructuredOutputChatOptions`, the native flag may be ignored while the default path continues working.
 
-Do nội dung mô hình không tất định, test không nên yêu cầu một câu trả lời văn bản cố định. Hãy kiểm tra schema, trường bắt buộc, enum, miền giá trị, source ID và các quy tắc nghiệp vụ có thể xác minh.
+Because model content is non-deterministic, tests should not expect a fixed text answer. Assert schema compliance, required fields, enums, value ranges, source IDs, and verifiable business rules.
 
-### 14. Checklist trước khi dùng provider-native
+### 14. Pre-Flight Checklist for Provider-Native
 
-- [ ] Đã chọn provider, model ID và API version có hỗ trợ native structured output.
-- [ ] Đã xác nhận release Spring AI có `useProviderStructuredOutput()`.
-- [ ] Java type thể hiện đúng hợp đồng mà downstream cần.
-- [ ] Schema dùng các kiểu và cấu trúc provider hỗ trợ.
-- [ ] Đã chọn object gốc nếu provider không nhận top-level array.
-- [ ] Đã kiểm tra yêu cầu `required`, nullable và `additionalProperties`.
-- [ ] Đã phân biệt JSON mode với JSON Schema.
-- [ ] Đã quyết định có cần `validateSchema()` và giới hạn retry không.
-- [ ] Đã validate DTO và quy tắc nghiệp vụ sau khi parse.
-- [ ] Đã xử lý refusal, truncation, schema error và provider không hỗ trợ.
-- [ ] Đã xác minh native constraint bằng kiểm thử với model cụ thể.
-- [ ] Không dùng trường do model sinh để tự cấp quyền hoặc phê duyệt giao dịch.
+- [ ] Selected a provider, model ID, and API version that support native structured output.
+- [ ] Confirmed the Spring AI release includes `useProviderStructuredOutput()`.
+- [ ] Java type accurately models the contract needed downstream.
+- [ ] Schema uses types and constructs supported by the provider.
+- [ ] Chose a root object if the provider rejects top-level arrays.
+- [ ] Checked `required`, nullable, and `additionalProperties` requirements.
+- [ ] Distinguished JSON mode from JSON Schema.
+- [ ] Decided whether `validateSchema()` and retry limits are needed.
+- [ ] Validated DTO and business rules after parsing.
+- [ ] Handled refusals, truncation, schema errors, and unsupported providers.
+- [ ] Verified native enforcement via tests against the target model.
+- [ ] Avoided using model-generated fields to grant permissions or approve transactions.
 
-### Tài liệu tham khảo
+### References
 
 - [Spring AI 2.1.0 — Provider-Native Structured Output](https://docs.spring.io/spring-ai/reference/api/structured-output/native.html)
 - [Spring AI 2.1.0 — Structured Output](https://docs.spring.io/spring-ai/reference/api/structured-output.html)
@@ -297,6 +297,6 @@ Do nội dung mô hình không tất định, test không nên yêu cầu một 
 - [Spring AI 2.1.0 — Anthropic Chat / Structured Output](https://docs.spring.io/spring-ai/reference/api/chat/anthropic-chat.html)
 - [Spring AI 2.1.0 — Output Converters](https://docs.spring.io/spring-ai/reference/api/structured-output/converters.html)
 
-### Tóm tắt
+### Summary
 
-Provider-native structured output đưa JSON Schema vào request API để provider và model ràng buộc hình dạng phản hồi. Trong Spring AI, dùng `.entity(Type.class, spec -> spec.useProviderStructuredOutput())`; kết hợp `.validateSchema()` khi cần kiểm tra và tự sửa cấu trúc không hợp lệ. Cơ chế này mạnh hơn việc chỉ ghi “hãy trả JSON” trong prompt, nhưng hỗ trợ schema khác nhau theo provider và model. Sau khi parse thành Java object, ứng dụng vẫn phải validate dữ liệu, quyền và quy tắc nghiệp vụ trước khi sử dụng.
+Provider-native structured output sends a JSON Schema in the API request so the provider and model constrain the response shape. In Spring AI, use `.entity(Type.class, spec -> spec.useProviderStructuredOutput())`; combine with `.validateSchema()` when checking and self-correcting invalid structure is needed. This mechanism is stronger than merely writing "return JSON" in the prompt, though schema support varies across providers and models. After parsing into a Java object, the application must still validate data, permissions, and business rules before use.

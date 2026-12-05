@@ -1,12 +1,12 @@
-# Phân biệt đối tượng mẫu của truy vấn với entity được phép ghi
+# Distinguishing Query Probe Objects from Writable Entities
 
-Query by Example (QBE) dùng một đối tượng mẫu, gọi là **probe**, để diễn tả các giá trị cần tìm. Probe thường có cùng kiểu Java với entity mà repository quản lý. Chính sự giống nhau về kiểu này dễ dẫn đến một nhầm lẫn nguy hiểm: đối tượng dùng để tìm kiếm có thể được đưa vào luồng ghi như thể nó là một entity đầy đủ, hợp lệ và đã được cấp quyền cập nhật.
+Query by Example (QBE) uses a sample object, called a **probe**, to express the values to search for. The probe typically shares the same Java type as the entity managed by the repository. This exact type similarity easily leads to a dangerous mistake: an object meant for searching gets passed into a write path as if it were a complete, valid entity authorized for update.
 
-Trong Spring Data Commons, `Example<T>` và `ExampleMatcher` mô tả truy vấn. Chúng không xác nhận tính hợp lệ của một thao tác ghi, không cấp quyền sửa dữ liệu và không biến probe thành một đối tượng chỉ đọc. Bài học này làm rõ ranh giới đó để tổ chức luồng tìm kiếm và luồng ghi qua repository đúng trách nhiệm, có tính đến vòng đời đối tượng của từng store.
+In Spring Data Commons, `Example<T>` and `ExampleMatcher` describe queries. They do not validate a write operation, do not grant permission to modify data, and do not turn the probe into a read-only object. This lesson clarifies that boundary so search and write flows through repositories are structured with proper responsibilities, accounting for each store's object lifecycle.
 
-## 1. Cùng kiểu Java nhưng khác vai trò
+## 1. Same Java Type, Different Roles
 
-Giả sử repository quản lý `Customer`. Một yêu cầu tìm kiếm chỉ có tên và trạng thái hoạt động có thể được chuyển thành:
+Suppose the repository manages `Customer`. A search request carrying only name and active status can be turned into:
 
 ```java
 Customer probe = new Customer();
@@ -16,24 +16,24 @@ probe.setActive(Boolean.TRUE);
 Example<Customer> example = Example.of(probe);
 ```
 
-Đối tượng này có thể thiếu định danh, thông tin bắt buộc khi tạo mới, phiên bản dùng cho optimistic locking hoặc những giá trị phải giữ nguyên khi cập nhật. Việc thiếu những thông tin đó có thể hoàn toàn hợp lý đối với một truy vấn.
+This object may lack an identifier, fields required at creation time, a version used for optimistic locking, or values that must be preserved during updates. Missing those details can be completely reasonable for a query.
 
-Trong khi đó, entity đưa vào luồng ghi phải đáp ứng yêu cầu của thao tác cụ thể. Tạo mới và cập nhật cũng có những yêu cầu khác nhau.
+Meanwhile, an entity entering a write flow must satisfy the requirements of that specific operation. Creation and update also have different requirements.
 
-| Đối tượng hoặc vai trò | Mục đích | Điều không thể tự suy ra |
+| Object or Role | Purpose | What Cannot Be Inferred Automatically |
 | --- | --- | --- |
-| DTO bộ lọc | Nhận các tiêu chí tìm kiếm được cho phép | Không phải dữ liệu đủ để tạo hay cập nhật entity |
-| Probe kiểu `Customer` | Cung cấp giá trị mẫu cho QBE | Không chứng minh entity hợp lệ để ghi |
-| `Example<Customer>` | Kết hợp probe với cách đối sánh | Không cấp quyền ghi và không khóa probe |
-| Entity đọc từ repository | Biểu diễn dữ liệu đã đọc theo mapping của store | Không tự chứng minh người gọi được phép sửa |
-| Entity chuẩn bị để tạo mới | Chứa trạng thái ban đầu theo nghiệp vụ | Không hợp lệ chỉ vì được khởi tạo bằng `new` |
-| Entity được cập nhật có kiểm soát | Chứa thay đổi đã qua kiểm tra phù hợp | Vẫn cần cơ chế ghi và kiểm soát đồng thời của store |
+| Filter DTO | Receives permitted search criteria | Not sufficient data to create or update an entity |
+| Probe of type `Customer` | Supplies sample values for QBE | Does not prove the entity is valid to write |
+| `Example<Customer>` | Combines probe with matching rules | Does not grant write permission or lock the probe |
+| Entity read from repository | Represents data read per store mapping | Does not automatically prove caller is allowed to modify it |
+| Entity prepared for creation | Holds initial business state | Not valid merely because it was instantiated with `new` |
+| Entity updated under control | Holds changes verified appropriately | Still requires store write and concurrency mechanisms |
 
-“Được phép ghi” bao gồm ít nhất ba khía cạnh: thao tác được nghiệp vụ cho phép, người gọi có quyền thực hiện và trạng thái đối tượng phù hợp với cơ chế lưu trữ. Compiler không kiểm tra ba điều này chỉ qua kiểu `Customer`.
+"Allowed to be written" covers at least three aspects: the operation is permitted by business rules, the caller has authorization to perform it, and the object's state fits the storage mechanism. The compiler checks none of these three merely through the `Customer` type.
 
-## 2. `Example` không tạo bản sao sâu và không bảo vệ probe
+## 2. `Example` Neither Deep-Copies Nor Protects the Probe
 
-Có thể xem `Example` như một cấu hình truy vấn gồm probe và matcher. Không được coi `Example.of(...)` là thao tác tạo snapshot sâu của toàn bộ entity.
+Think of `Example` as a query configuration consisting of a probe and a matcher. Do not treat `Example.of(...)` as taking a deep snapshot of the entire entity.
 
 ```java
 Customer probe = new Customer();
@@ -41,25 +41,25 @@ probe.setCity("Hà Nội");
 
 Example<Customer> example = Example.of(probe);
 
-// Làm thay đổi chính đối tượng mà example giữ tham chiếu.
+// Mutates the very object referenced by example.
 probe.setCity("Đà Nẵng");
 ```
 
-Trong API `Example`, `getProbe()` cho phép lấy lại probe. Vì vậy, dù cấu hình `Example` và `ExampleMatcher` có tính bất biến, một probe mutable vẫn có thể bị thay đổi thông qua tham chiếu của nó. Việc thay đổi giá trị trước khi repository dựng truy vấn có thể làm thay đổi tiêu chí thực tế.
+In the `Example` API, `getProbe()` exposes the probe again. Therefore, even though `Example` and `ExampleMatcher` configurations are immutable, a mutable probe can still be modified through its reference. Changing values before the repository builds the query can change the effective criteria.
 
-Thực hành phù hợp là:
+Good practice is:
 
-- Tạo probe riêng cho mỗi lần tìm kiếm.
-- Hoàn tất việc gán giá trị trước khi tạo và thực thi `Example`.
-- Không dùng probe như một đối tượng trạng thái dùng chung giữa các request.
-- Không đưa probe sang service tạo mới hoặc cập nhật.
-- Chỉ tái sử dụng matcher khi cấu hình và các callback của nó an toàn để dùng chung.
+- Create a dedicated probe for each search.
+- Finish assigning values before creating and executing the `Example`.
+- Do not use a probe as a stateful object shared across requests.
+- Do not pass a probe over to a creation or update service.
+- Reuse a matcher only when its configuration and callbacks are safe to share.
 
-Không nên tìm cách “đánh dấu read-only” bằng cách bọc entity trong `Example`. Abstraction này không có mục đích bảo vệ các setter hay ngăn `save(...)` nhận entity.
+Do not try to "mark read-only" by wrapping an entity in `Example`. That abstraction is not meant to guard setters or prevent `save(...)` from accepting an entity.
 
-## 3. Vì sao `save(probe)` có thể gây hậu quả khác dự định?
+## 3. Why `save(probe)` Can Cause Unintended Consequences
 
-Xét đoạn mã:
+Consider the snippet:
 
 ```java
 Customer probe = new Customer();
@@ -67,125 +67,125 @@ probe.setCity("Đà Nẵng");
 
 Iterable<Customer> matches = repository.findAll(Example.of(probe));
 
-// Sai trách nhiệm: probe chỉ chứa một tiêu chí tìm kiếm.
+// Wrong responsibility: probe only holds a search criterion.
 repository.save(probe);
 ```
 
-Lời gọi `save` không biết rằng biến có tên `probe` và được tạo ra cho tìm kiếm. Nó nhận một entity có kiểu phù hợp với repository rồi xử lý theo mapping, cơ chế xác định trạng thái mới và hành vi lưu của implementation.
+The `save` call does not know the variable is named `probe` or that it was created for searching. It accepts an entity matching the repository's type and processes it according to mapping, new-state detection, and the implementation's save behavior.
 
-Các hậu quả có thể gặp gồm:
+Possible consequences include:
 
-- Chèn một bản ghi mới chỉ có vài giá trị tìm kiếm.
-- Bị từ chối do thiếu trường bắt buộc hoặc vi phạm ràng buộc.
-- Cập nhật hay thay thế dữ liệu hiện có nếu đối tượng mang định danh tương ứng.
-- Làm mất dữ liệu ở những thuộc tính không có trong biểu mẫu tìm kiếm, tùy cơ chế ghi của store.
+- Inserting a new record containing only a few search values.
+- Being rejected for missing required fields or violating constraints.
+- Updating or overwriting existing data if the object carries a matching identifier.
+- Losing data on properties absent from the search form, depending on the store's write mechanism.
 
-Không được giả định rằng thuộc tính `null` trong một entity đưa vào `save(...)` luôn có nghĩa “giữ nguyên giá trị cũ”. `save(...)` không phải một hợp đồng chung cho thao tác PATCH theo các trường khác null. Cách xử lý null, aggregate và các đối tượng liên quan phụ thuộc store cùng mapping.
+Do not assume that `null` properties on an entity passed to `save(...)` always mean "keep the old value." `save(...)` is not a universal PATCH contract over non-null fields. How nulls, aggregates, and related objects are handled depends on the store and mapping.
 
-### 3.1. Có định danh không đồng nghĩa được cấp quyền cập nhật
+### 3.1. Having an Identifier Does Not Equal Update Authorization
 
-Định danh là dữ liệu phục vụ nhận diện entity. Nó không chứng minh rằng:
+An identifier serves to identify an entity. It does not prove that:
 
-- Bản ghi vẫn tồn tại tại thời điểm ghi.
-- Người gọi thuộc đúng phạm vi dữ liệu của bản ghi.
-- Người gọi có quyền sửa các thuộc tính đang thay đổi.
-- Trạng thái nghiệp vụ hiện tại cho phép cập nhật.
-- Đối tượng có phiên bản phù hợp để tránh ghi đè thay đổi đồng thời.
+- The record still exists at write time.
+- The caller belongs to the record's authorized data scope.
+- The caller has permission to modify the changed properties.
+- The current business state allows updates.
+- The object holds the right version to prevent overwriting concurrent changes.
 
-Tương tự, `id == null` không tự chứng minh entity là một yêu cầu tạo mới hợp lệ.
+Similarly, `id == null` does not by itself prove an entity is a valid creation request.
 
-Spring Data có các abstraction và chiến lược để xác định entity mới, bao gồm những cơ chế liên quan đến metadata, định danh, phiên bản hoặc `Persistable.isNew()`. Cách dùng cụ thể thuộc từng module và cấu hình. Không xây quy tắc quyền ghi dựa trên một công thức chung như “có ID thì chắc chắn update được”.
+Spring Data has abstractions and strategies for detecting new entities, including mechanisms involving metadata, identifiers, versions, or `Persistable.isNew()`. Exact usage belongs to each module and configuration. Do not build write-authorization rules on a blanket formula like "has an ID so it is definitely an authorized update."
 
-### 3.2. Bỏ qua ID khi đối sánh không xóa ID khỏi entity
+### 3.2. Ignoring ID During Matching Does Not Strip ID from the Entity
 
 ```java
 ExampleMatcher matcher = ExampleMatcher.matchingAll()
     .withIgnorePaths("id", "version");
 ```
 
-Cấu hình trên chỉ nói rằng các property path đó không tham gia đối sánh QBE. Nó không xóa giá trị `id`, không bỏ phiên bản khỏi đối tượng và không thay đổi cách một lời gọi `save(probe)` sẽ xử lý entity.
+The configuration above only says those property paths do not participate in QBE matching. It does not clear the `id` value, does not remove the version from the object, and does not change how a `save(probe)` call will handle the entity.
 
-Cùng nguyên tắc này áp dụng cho những trường bị bỏ qua khác: “không tham gia truy vấn” là cấu hình đọc, không phải chính sách bảo vệ ghi.
+The same principle applies to other ignored fields: "exclude from query" is a read configuration, not a write-protection policy.
 
-## 4. Cảnh giác khi dùng entity đã đọc làm probe
+## 4. Be Careful Using a Loaded Entity as a Probe
 
-Một cách tái sử dụng đối tượng có vẻ tiện lợi là đọc entity rồi thay vài trường để dùng làm mẫu:
+A seemingly convenient way to reuse an object is to load an entity and modify a few fields to use it as a probe:
 
 ```java
 Customer customer = repository.findById(customerId)
-    .orElseThrow(() -> new IllegalArgumentException("Không tìm thấy"));
+    .orElseThrow(() -> new IllegalArgumentException("Not found"));
 
-// Thay đổi một entity đã đọc chỉ để chuẩn bị bộ lọc.
+// Mutating a loaded entity just to prepare a filter.
 customer.setCity("Đà Nẵng");
 
 Example<Customer> example = Example.of(customer);
 ```
 
-Cách làm này có hai vấn đề độc lập.
+This approach has two independent problems.
 
-Thứ nhất, probe có thể mang quá nhiều tiêu chí: ID, phiên bản, tên, tenant, trạng thái và các giá trị khác được đọc từ kho dữ liệu. Kết quả tìm kiếm sẽ chịu những thuộc tính có giá trị mà matcher chưa loại bỏ.
+First, the probe may carry too many criteria: ID, version, name, tenant, status, and other values loaded from the data store. Search results will be affected by every populated property not excluded by the matcher.
 
-Thứ hai, việc gọi setter có thể tác động đến cơ chế theo dõi thay đổi của store.
+Second, calling setters can interact with the store's change-tracking mechanism.
 
-| Bối cảnh | Điều cần hiểu |
+| Context | What to Understand |
 | --- | --- |
-| JPA với entity còn managed trong persistence context | Sửa thuộc tính có thể được dirty checking phát hiện và được ghi khi flush hoặc commit, dù không gọi `save` riêng |
-| JPA với entity detached | Không có cùng hành vi tự flush của entity managed; đưa entity vào luồng merge hoặc save vẫn có thể mang theo thay đổi ngoài ý muốn |
-| Store thường trả về đối tượng materialized như MongoDB | Không suy ra cơ chế dirty checking giống JPA; vẫn có rủi ro nếu đối tượng sửa đổi bị truyền tiếp vào thao tác ghi |
-| Module khác hoặc custom repository | Phải hiểu hợp đồng vòng đời và lưu của implementation thực tế |
+| JPA with entity still managed in persistence context | Mutating properties can be detected by dirty checking and written on flush or commit, even without an explicit `save` |
+| JPA with detached entity | Lacks the same auto-flush behavior of a managed entity; passing the entity into merge or save can still carry unintended changes |
+| Stores typically returning materialized objects like MongoDB | Do not assume JPA-like dirty checking; risk remains if the mutated object is passed onward into a write operation |
+| Other modules or custom repositories | Must understand the lifecycle and save contract of the actual implementation |
 
-Đối với JPA, chú ý phạm vi giao dịch và persistence context khi xác định entity còn managed hay không. Chỉ nhìn vào việc “đối tượng vừa được repository trả về” chưa đủ để kết luận trong mọi cấu hình ứng dụng.
+For JPA, pay attention to transaction and persistence context scope when determining whether an entity is still managed. Looking only at "the object was just returned by a repository" is not enough to draw conclusions across every application setup.
 
-Một giao dịch được khai báo `readOnly` cũng không phải cơ chế cấp quyền ghi dùng chung cho mọi store. Hiệu quả của nó phụ thuộc transaction manager, provider và cấu hình; không dùng nó để biện minh cho việc sửa entity nhằm dựng bộ lọc.
+Nor is a transaction marked `readOnly` a universal write-permission gate across all stores. Its effect depends on the transaction manager, provider, and configuration; do not use it to excuse mutating an entity to build a filter.
 
-Giải pháp rõ ràng hơn là tạo một probe mới từ bộ lọc được cho phép, thay vì biến entity đang dùng cho nghiệp vụ thành đối tượng tìm kiếm.
+A cleaner solution is constructing a fresh probe from permitted filters instead of turning a business entity into a search object.
 
-## 5. Tách bộ lọc, probe và lệnh ghi trong thiết kế
+## 5. Separating Filters, Probes, and Write Commands in Design
 
-Một luồng dễ kiểm soát có thể tổ chức như sau:
+A controllable flow can be structured as follows:
 
 ```text
-Yêu cầu tìm kiếm
-    -> DTO bộ lọc
-    -> tạo probe riêng + matcher
+Search request
+    -> filter DTO
+    -> create dedicated probe + matcher
     -> Example
-    -> repository hỗ trợ QBE
-    -> kết quả đọc
+    -> QBE-capable repository
+    -> read results
 
-Yêu cầu thay đổi dữ liệu
-    -> DTO lệnh ghi
-    -> kiểm tra quyền và quy tắc nghiệp vụ
-    -> tạo entity mới hoặc nạp entity cần sửa
-    -> thay đổi những thuộc tính được cho phép
-    -> thao tác ghi theo cơ chế của store
+Data change request
+    -> write command DTO
+    -> check permissions and business rules
+    -> create new entity or load entity to modify
+    -> mutate allowed properties
+    -> write operation via store mechanism
 ```
 
-DTO bộ lọc và DTO lệnh ghi có thể chứa một số trường giống nhau, nhưng không nên bị đồng nhất chỉ để tái sử dụng một lớp.
+The filter DTO and write command DTO may share some field names, yet they should not be unified merely to reuse a single class.
 
-Ví dụ, `active = null` trong bộ lọc có thể nghĩa là không lọc theo trạng thái. Trong lệnh cập nhật, `active = null` cần một hợp đồng riêng: từ chối, giữ nguyên hay xóa giá trị nếu miền nghiệp vụ cho phép. Không sao chép ngữ nghĩa của QBE sang thao tác ghi.
+For example, `active = null` in a filter can mean do not filter by status. In an update command, `active = null` needs its own contract: reject, preserve existing value, or clear the value if business rules allow. Do not copy QBE semantics into write operations.
 
-Việc dùng kiểu DTO riêng cũng giúp giới hạn các trường được nhận từ người dùng. Tuy nhiên, DTO không thay thế kiểm tra quyền, validation hay ràng buộc dữ liệu. Nếu một hàm vẫn sao chép mọi trường từ DTO vào entity một cách thiếu kiểm soát, ranh giới trách nhiệm vẫn bị phá vỡ.
+Using a dedicated DTO type also helps restrict which fields are accepted from users. However, a DTO does not replace authorization checks, validation, or data constraints. If a method still copies every field from the DTO onto an entity unchecked, the responsibility boundary is broken all the same.
 
-## 6. Ví dụ: dựng probe riêng cho màn hình tìm khách hàng
+## 6. Example: Building a Dedicated Probe for a Customer Search Screen
 
-Ví dụ dưới đây minh họa API chung của Spring Data Commons. Khi sử dụng với store cụ thể, cần bổ sung mapping và các yêu cầu về entity mà module đó quy định.
+The example below illustrates the shared Spring Data Commons API. When using a concrete store, add the mapping and entity requirements mandated by that module.
 
-### 6.1. Entity và các giá trị được phép lọc
+### 6.1. Entity and Filterable Values
 
-Giả sử mô hình `Customer` có các thuộc tính sau:
+Suppose the `Customer` model has these properties:
 
-| Thuộc tính | Kiểu | Vai trò trong ví dụ |
+| Property | Type | Role in Example |
 | --- | --- | --- |
-| `id` | `String` | Định danh do luồng ghi quản lý |
-| `version` | `Long` | Giá trị dành cho cơ chế phiên bản nếu store được cấu hình hỗ trợ |
-| `tenantId` | `String` | Phạm vi dữ liệu lấy từ ngữ cảnh tin cậy |
-| `name` | `String` | Tiêu chí tìm theo tiền tố |
-| `city` | `String` | Tiêu chí đối sánh chính xác |
-| `active` | `Boolean` | `null` là không lọc, `true` hoặc `false` là có lọc |
+| `id` | `String` | Identifier managed by write flow |
+| `version` | `Long` | Value for versioning mechanism if configured and supported by store |
+| `tenantId` | `String` | Data scope obtained from trusted context |
+| `name` | `String` | Prefix search criterion |
+| `city` | `String` | Exact matching criterion |
+| `active` | `Boolean` | `null` means no filter, `true` or `false` filters |
 
-Tên thuộc tính `version` tự nó không kích hoạt optimistic locking. Mapping hoặc annotation tương ứng phải được store hỗ trợ và cấu hình đúng.
+The property name `version` does not enable optimistic locking on its own. The corresponding mapping or annotation must be supported and configured properly for the store.
 
-Phần Java tối thiểu để hiểu các đoạn mã tiếp theo:
+Minimal Java code needed to follow the snippets below:
 
 ```java
 public class Customer {
@@ -217,9 +217,9 @@ public class Customer {
 }
 ```
 
-Các setter dùng để minh họa việc gán probe. Một domain model thực tế có thể hạn chế setter và cung cấp phương thức nghiệp vụ để bảo vệ các bất biến khi ghi.
+Setters illustrate populating the probe. A real domain model may restrict setters and expose business methods to protect write invariants.
 
-Bộ lọc chỉ nhận ba giá trị người dùng được phép điều khiển:
+The filter accepts only the three values users are allowed to control:
 
 ```java
 public final class CustomerFilter {
@@ -240,9 +240,9 @@ public final class CustomerFilter {
 }
 ```
 
-Không có `id`, `version` hay `tenantId` trong DTO bộ lọc này. Đây là lựa chọn cho màn hình đang xét, không phải quy tắc rằng mọi truy vấn QBE đều phải bỏ ID. Nếu một trường hợp sử dụng cho phép tìm theo ID, cần thiết kế tiêu chí đó một cách tường minh.
+There is no `id`, `version`, or `tenantId` in this filter DTO. That is a choice for the screen at hand, not a rule that every QBE query must exclude ID. If a use case allows searching by ID, design that criterion explicitly.
 
-### 6.2. Factory chỉ tạo `Example`, không ghi dữ liệu
+### 6.2. Factory Creates Only `Example`, Never Writes Data
 
 ```java
 import java.util.Objects;
@@ -260,10 +260,10 @@ public final class CustomerExamples {
             CustomerFilter filter,
             String trustedTenantId) {
 
-        Objects.requireNonNull(filter, "filter không được null");
+        Objects.requireNonNull(filter, "filter must not be null");
 
         if (trustedTenantId == null || trustedTenantId.trim().isEmpty()) {
-            throw new IllegalArgumentException("Thiếu tenant tin cậy");
+            throw new IllegalArgumentException("Missing trusted tenant");
         }
 
         Customer probe = new Customer();
@@ -296,26 +296,26 @@ public final class CustomerExamples {
 }
 ```
 
-Factory có một số đặc điểm có chủ ý:
+The factory has several intentional traits:
 
-- Mỗi lần gọi tạo một `Customer` mới, không sửa entity lấy từ repository.
-- Chỉ các trường trong danh sách cho phép được sao chép vào probe.
-- `Boolean` giữ được ba trạng thái: không lọc, lọc `true` và lọc `false`.
-- Những chuỗi trống sau trim được chuyển thành `null`, kết hợp với chính sách bỏ qua null.
-- `id` và `version` bị bỏ qua khi đối sánh, đồng thời không được gán từ đầu vào tìm kiếm.
-- `tenantId` được yêu cầu từ ngữ cảnh tin cậy và tham gia đối sánh cùng các tiêu chí khác.
+- Each call constructs a new `Customer`, never modifying an entity fetched from the repository.
+- Only allowlisted fields are copied onto the probe.
+- `Boolean` preserves all three states: unfiltered, filter `true`, and filter `false`.
+- Blank strings after trimming become `null`, pairing with the null-ignoring policy.
+- `id` and `version` are ignored during matching and are never populated from search input.
+- `tenantId` is required from a trusted context and participates in matching alongside other criteria.
 
-Tham số có tên `trustedTenantId` chỉ mô tả hợp đồng. Code gọi phải thực sự lấy nó từ nguồn đáng tin, chẳng hạn ngữ cảnh xác thực của ứng dụng. Đổi tên một tham số người dùng gửi lên thành “trusted” không làm nó trở nên tin cậy.
+The parameter named `trustedTenantId` only states the contract. Calling code must genuinely obtain it from a trustworthy source, such as the application's authentication context. Renaming a user-submitted parameter to "trusted" does not make it trustworthy.
 
-Không thay `matchingAll()` bằng `matchingAny()` một cách máy móc. Nếu tenant là một tiêu chí QBE bình thường, cách ghép OR có thể tạo ý nghĩa như:
+Do not switch `matchingAll()` to `matchingAny()` mechanically. When tenant is a regular QBE criterion, OR combination can produce a meaning like:
 
 ```text
-thuộc tenant hiện tại HOẶC có tên bắt đầu bằng "Linh"
+belongs to current tenant OR name starts with "Linh"
 ```
 
-Điều đó khác hẳn yêu cầu giới hạn dữ liệu theo tenant rồi mới lọc tên. Nếu nghiệp vụ cần nhóm điều kiện phức tạp mà QBE không diễn đạt đúng, phải chọn cơ chế truy vấn khác của store. Kiểm soát phạm vi dữ liệu cần được áp dụng nhất quán trên các đường truy cập, không chỉ trong một factory.
+That differs completely from restricting data by tenant and then filtering by name. If business logic needs complex condition groups that QBE cannot express properly, choose another query mechanism from the store. Data-scope controls must be enforced consistently across access paths, not just inside one factory.
 
-### 6.3. Chỉ chuyển `Example` vào thao tác đọc
+### 6.3. Pass `Example` Only to Read Operations
 
 ```java
 import org.springframework.data.repository.CrudRepository;
@@ -327,7 +327,7 @@ public interface CustomerRepository
 }
 ```
 
-Cách dùng trong luồng tìm kiếm:
+Usage in the search flow:
 
 ```java
 CustomerFilter filter = new CustomerFilter(
@@ -344,21 +344,21 @@ Example<Customer> example = CustomerExamples.fromFilter(
 Iterable<Customer> customers = repository.findAll(example);
 ```
 
-`repository` là repository do ứng dụng cung cấp, còn `currentTenantId` đã được xác định từ ngữ cảnh tin cậy. Store phải hỗ trợ QBE và các cách đối sánh được dùng; chỉ khai báo interface không tự bổ sung khả năng cho một implementation chưa hỗ trợ.
+`repository` is a repository provided by the application, and `currentTenantId` has been resolved from a trusted context. The store must support QBE and the matching modes used; merely declaring the interface does not add capability to an implementation that lacks support.
 
-Trong ví dụ này, `active = false` là một tiêu chí có chủ ý. Nếu DTO dùng primitive `boolean`, giá trị mặc định `false` có thể vô tình trở thành bộ lọc ngay cả khi người dùng không chọn trạng thái.
+In this example, `active = false` is an intentional criterion. If the DTO used primitive `boolean`, the default value `false` could unintentionally become a filter even when the user chose no status.
 
-Nếu ba tiêu chí tùy chọn đều vắng mặt, truy vấn vẫn còn phạm vi tenant. Nó có thể trả nhiều bản ghi trong tenant đó. Ứng dụng cần quyết định có cho phép tìm rộng như vậy không và dùng phân trang hoặc giới hạn thích hợp theo khả năng của store.
+If all three optional criteria are absent, the query still carries the tenant scope. It may return many records within that tenant. The application must decide whether such broad searches are allowed and apply pagination or limits per the store's capabilities.
 
-## 7. Luồng cập nhật phải có hợp đồng riêng
+## 7. Update Flows Must Have Their Own Contract
 
-Xét một yêu cầu đổi thành phố của khách hàng. Luồng cập nhật cần nhận định danh mục tiêu và giá trị thay đổi qua một lệnh riêng, thay vì tái sử dụng `CustomerFilter` hay lấy probe từ `Example`.
+Consider a request to change a customer's city. The update flow must accept the target identifier and new value through a dedicated command rather than reusing `CustomerFilter` or extracting the probe from an `Example`.
 
-Mã dưới đây minh họa trình tự ở tầng service; các biến `command`, `actor` và `writePolicy` đại diện cho DTO lệnh, ngữ cảnh người gọi và chính sách ghi của ứng dụng:
+The code below illustrates the sequence at the service layer; `command`, `actor`, and `writePolicy` represent the command DTO, caller context, and application write policy:
 
 ```java
 Customer customer = repository.findById(command.getCustomerId())
-    .orElseThrow(() -> new IllegalArgumentException("Không tìm thấy"));
+    .orElseThrow(() -> new IllegalArgumentException("Not found"));
 
 writePolicy.requireCanEdit(actor, customer);
 
@@ -368,27 +368,27 @@ customer.setCity(newCity);
 Customer saved = repository.save(customer);
 ```
 
-Ở đây `validateAndNormalizeCity(...)` phải thực thi hợp đồng của lệnh cập nhật, chẳng hạn từ chối thành phố trống nếu nghiệp vụ không cho phép. Không mặc định dùng helper `trimToNull(...)` của bộ lọc, vì hai trường hợp có thể có quy tắc hoàn toàn khác nhau.
+Here `validateAndNormalizeCity(...)` must enforce the update command's contract, such as rejecting an empty city if business rules forbid it. Do not automatically reuse the filter's `trimToNull(...)` helper, since the two cases can have completely different rules.
 
-Những yêu cầu quan trọng của luồng này gồm:
+Key requirements of this flow include:
 
-- Nạp đúng mục tiêu và kiểm tra quyền trên dữ liệu thực tế trước khi sửa.
-- Chỉ thay đổi thuộc tính mà lệnh được phép điều khiển.
-- Giữ những dữ liệu khác của entity theo quy tắc nghiệp vụ.
-- Đặt phạm vi giao dịch phù hợp với store và tính nhất quán cần đạt.
-- Dùng cơ chế kiểm soát đồng thời như optimistic locking nếu store hỗ trợ và bài toán yêu cầu.
+- Load the exact target and verify authorization against actual data before modifying.
+- Mutate only the properties the command is permitted to control.
+- Preserve other entity data according to business rules.
+- Define transaction boundaries suitable for the store and required consistency.
+- Use concurrency controls such as optimistic locking if supported by the store and required by the domain.
 
-Đọc entity rồi gọi `save` không tự giải quyết mọi xung đột đồng thời. Một kiểm tra phiên bản đơn thuần ở Java cũng không thay thế điều kiện cập nhật có kiểm soát hoặc cơ chế phiên bản của store.
+Reading an entity and calling `save` does not solve all concurrency conflicts by itself. Nor does a plain version check in Java replace conditional updates or the store's versioning mechanism.
 
-Hợp đồng `CrudRepository.save(...)` cho phép kết quả trả về khác instance đầu vào. Vì vậy, sử dụng `saved` cho dữ liệu cần trả về hoặc xử lý tiếp, thay vì giả định rằng `customer` luôn được cập nhật đầy đủ định danh, phiên bản và các giá trị do cơ chế lưu tạo ra.
+The `CrudRepository.save(...)` contract allows the returned instance to differ from the input instance. Therefore, use `saved` for data to return or process further, rather than assuming `customer` is always updated in place with generated identifiers, versions, and store-assigned values.
 
-Trong JPA, entity managed còn có thể được đồng bộ bằng dirty checking trong giao dịch. Chi tiết việc có cần lời gọi `save` tường minh ở một luồng cụ thể thuộc thiết kế và cơ chế của module JPA; Spring Data Commons không định nghĩa một vòng đời managed entity chung cho mọi store.
+In JPA, a managed entity can also be synchronized via dirty checking within a transaction. Details on whether an explicit `save` call is needed in a specific flow belong to the JPA module's design and mechanics; Spring Data Commons does not define a single managed-entity lifecycle across all stores.
 
-## 8. Kết quả tìm kiếm cũng không tự mang quyền ghi
+## 8. Query Results Do Not Carry Write Authorization Either
 
-Probe và kết quả truy vấn là hai nhóm đối tượng khác nhau. Không dùng probe để ghi là chưa đủ nếu code lại sửa trực tiếp mọi entity trả về từ truy vấn mà không có một lệnh nghiệp vụ rõ ràng.
+Probes and query results are two distinct groups of objects. Avoiding writing a probe is not enough if code directly mutates every entity returned from a query without a clear business command.
 
-Ví dụ:
+For example:
 
 ```java
 for (Customer customer : repository.findAll(example)) {
@@ -396,40 +396,40 @@ for (Customer customer : repository.findAll(example)) {
 }
 ```
 
-Trong một persistence context JPA còn quản lý các entity này, vòng lặp có thể tạo ra thay đổi được flush. Với store không có cùng cơ chế theo dõi, nó vẫn sửa các đối tượng trong bộ nhớ và có thể bị lưu ở một bước sau.
+In a JPA persistence context still managing these entities, the loop can create changes that get flushed. With stores lacking the same tracking mechanism, it still mutates objects in memory that might be persisted in a subsequent step.
 
-Nếu màn hình chỉ cần hiển thị, có thể chuyển kết quả sang DTO đầu ra hoặc dùng projection mà store hỗ trợ. Điều đó giảm việc đưa entity có setter xuyên qua nhiều tầng, nhưng không thay thế kiểm soát truy cập tại luồng ghi.
+If a screen only needs display data, map results to an output DTO or use a projection supported by the store. That reduces passing entities with setters across layers, though it does not replace access control in the write flow.
 
-Tương tự, `exists(example)` chỉ trả lời sự tồn tại theo điều kiện truy vấn tại thời điểm thực thi. Nó không cấp quyền sửa, không khóa bản ghi và không bảo đảm một điều kiện duy nhất vẫn còn đúng ở thời điểm ghi. Tính duy nhất cần được bảo vệ bằng cơ chế dữ liệu và giao dịch phù hợp.
+Similarly, `exists(example)` only reports existence under the query condition at execution time. It does not grant modification rights, does not lock records, and does not guarantee a uniqueness condition still holds at write time. Uniqueness must be protected by appropriate database and transaction mechanisms.
 
-## 9. Các nhầm lẫn cần tránh
+## 9. Misconceptions to Avoid
 
-| Nhầm lẫn | Cách hiểu phù hợp |
+| Misconception | Accurate Understanding |
 | --- | --- |
-| “Probe là entity nên có thể save luôn” | Kiểu Java chỉ giúp repository nhận đối tượng; tính hợp lệ và quyền ghi thuộc luồng ghi |
-| “Bọc bằng `Example` sẽ làm đối tượng chỉ đọc” | Example giữ probe để truy vấn, không khóa setter hay cấm save |
-| “Bỏ qua trường trong matcher thì trường đó không thể bị ghi” | `withIgnorePaths` chỉ ảnh hưởng điều kiện QBE |
-| “Probe thiếu dữ liệu thì save sẽ bỏ qua các trường null” | Save không có ngữ nghĩa PATCH chung như vậy |
-| “Không gọi save thì chắc chắn không có ghi dữ liệu” | Có thể sai với entity JPA đang managed và được dirty checking |
-| “Đã tìm thấy entity thì người gọi được quyền sửa” | Đọc được dữ liệu không tự cấp quyền cập nhật |
-| “Entity có ID là entity cập nhật hợp lệ” | Định danh không thay thế kiểm tra tồn tại, quyền, nghiệp vụ và phiên bản |
-| “DTO riêng tự giải quyết toàn bộ vấn đề” | Vẫn phải kiểm soát mapping, quyền, validation và giao dịch |
-| “Thêm tenant vào probe là luôn đủ” | Phải giữ đúng cách ghép điều kiện và áp dụng phạm vi trên các đường truy cập liên quan |
-| “Mọi Spring Data store theo dõi thay đổi như JPA” | Vòng đời đối tượng và thao tác lưu thuộc implementation của từng store |
+| "Probe is an entity so it can be saved directly" | Java type only lets the repository accept the object; validity and write permission belong to the write flow |
+| "Wrapping in `Example` makes the object read-only" | Example holds the probe for querying; it does not lock setters or forbid save |
+| "Ignoring a field in the matcher prevents writing it" | `withIgnorePaths` affects only QBE conditions |
+| "Probe lacks fields so save will skip nulls" | Save has no universal PATCH semantics like that |
+| "Not calling save guarantees no data write" | Can be false with managed JPA entities under dirty checking |
+| "Finding the entity means caller can edit it" | Being able to read data does not grant update permission |
+| "Entity with an ID is a valid update" | Identifier does not replace existence, authorization, business, and version checks |
+| "A separate DTO solves everything by itself" | Mapping, authorization, validation, and transactions must still be enforced |
+| "Adding tenant to probe is always enough" | Condition combination and scope must be applied consistently across relevant access paths |
+| "Every Spring Data store tracks changes like JPA" | Object lifecycle and save behavior belong to each store's implementation |
 
-## 10. Bài tập đối chiếu ranh giới đọc và ghi
+## 10. Exercise to Verify Read/Write Boundaries
 
-Có thể thực hành trên một store hỗ trợ QBE với bộ dữ liệu nhỏ và những tình huống sau:
+You can practice on a QBE-capable store with a small dataset and the following scenarios:
 
-| Tình huống | Điều cần xác nhận |
+| Scenario | What to Verify |
 | --- | --- |
-| Tìm theo tên và `active = null` | Chỉ các tiêu chí được chọn tham gia truy vấn |
-| Tìm theo `active = false` | Không nhầm với trạng thái không lọc |
-| Đầu vào tìm kiếm có trường ID ngoài DTO được phép | Không có đường sao chép ngầm ID vào probe hoặc lệnh ghi |
-| Tạo Example rồi sửa probe trước khi thực thi | Nhận biết Example không tạo bản sao sâu của probe |
-| Chạy tìm kiếm bằng probe mới | Không phát sinh thao tác ghi chỉ vì chuẩn bị bộ lọc |
-| Sửa entity managed trong một thí nghiệm JPA có kiểm soát | Phân biệt được dirty checking với lời gọi save tường minh |
-| Thử cập nhật bản ghi thuộc phạm vi người gọi không được sửa | Luồng ghi từ chối theo chính sách của ứng dụng |
-| Hai người cùng cập nhật một bản ghi | Cơ chế xử lý xung đột của store được xác định rõ |
+| Search by name with `active = null` | Only selected criteria enter the query |
+| Search by `active = false` | Not confused with the unfiltered state |
+| Search input includes an ID field outside allowed DTO | No hidden path copies ID into probe or write command |
+| Create Example then mutate probe before execution | Observe that Example does not deep-copy the probe |
+| Run search with a fresh probe | No write operation occurs just from preparing a filter |
+| Mutate managed entity in a controlled JPA experiment | Distinguish dirty checking from explicit save calls |
+| Attempt to update a record outside caller's allowed scope | Write flow rejects per application policy |
+| Two users update the same record concurrently | Store's conflict-handling mechanism is clearly defined |
 
-Khi rà soát code, lần theo nơi tạo probe, nơi thực thi `Example` và nơi gọi các thao tác ghi. Probe nên dừng lại ở luồng truy vấn. Một entity chỉ bước vào luồng ghi sau khi được chuẩn bị cho đúng lệnh, đúng quyền và đúng cơ chế lưu trữ; sự trùng kiểu với probe không thay thế những điều kiện đó.
+When reviewing code, trace where probes are created, where `Example` is executed, and where write operations are called. A probe should stop at the query flow. An entity enters a write flow only after being prepared for the right command, under the right authorization, and through the right storage mechanism; sharing a Java type with a probe does not substitute for those conditions.

@@ -1,45 +1,45 @@
-# ApplicationListener, @EventListener và xử lý sự kiện
+# ApplicationListener, @EventListener, and Event Handling
 
-## 1. Mục tiêu và phạm vi
+## 1. Objectives and scope
 
-Trong chương **Sự kiện aggregate** của module **Spring Data Commons**, bài này tập trung vào phía nhận sự kiện: đăng ký listener, chọn đúng kiểu dữ liệu và xử lý sự kiện theo yêu cầu nghiệp vụ.
+In the **Aggregate Events** chapter of the **Spring Data Commons** module, this lesson focuses on the event-receiving side: registering listeners, selecting the right data type, and handling events according to business requirements.
 
-Sau bài học, bạn cần làm được các việc sau:
+After this lesson, you should be able to:
 
-- Viết listener bằng interface `ApplicationListener` hoặc annotation `@EventListener`.
-- Nhận đúng payload khi aggregate phát một object hoặc record thông thường.
-- Phân biệt publication, xử lý đồng bộ, xử lý bất đồng bộ và xử lý sau commit.
-- Kiểm soát điều kiện lọc, thứ tự gọi và lỗi của listener.
-- Kiểm tra việc định tuyến sự kiện bằng một Spring context nhỏ.
+- Write listeners using the `ApplicationListener` interface or the `@EventListener` annotation.
+- Receive the proper payload when an aggregate publishes a plain object or record.
+- Distinguish publication, synchronous handling, asynchronous handling, and post-commit handling.
+- Control filtering conditions, invocation order, and listener errors.
+- Verify event routing using a small Spring context.
 
-Ví dụ xuyên suốt là sự kiện xác nhận đơn hàng. Việc aggregate tạo sự kiện thuộc trách nhiệm domain; việc nhận sự kiện và gọi tác vụ ứng dụng thuộc trách nhiệm listener.
+The running example is the order confirmation event. Creating the event inside the aggregate is the domain's responsibility; receiving the event and invoking application tasks is the listener's responsibility.
 
-Các kiểu listener trong bài thuộc **Spring Framework**. Spring Data Commons cung cấp điểm tích hợp phát sự kiện từ aggregate qua repository. Mapping, khả năng repository và transaction vẫn phụ thuộc store.
+The listener mechanisms in this lesson belong to **Spring Framework**. Spring Data Commons provides the integration point for publishing events from aggregates via repositories. Mapping, repository capabilities, and transactions still depend on the store.
 
-## 2. Đặt listener vào đúng luồng xử lý
+## 2. Placing listeners in the right processing flow
 
-Có thể hình dung đường đi của một domain event như sau:
+You can picture a domain event's path as follows:
 
 ~~~text
-Aggregate thực hiện hành vi
-    -> đăng ký sự kiện chờ
-    -> repository đi qua điểm tích hợp phát sự kiện
+Aggregate executes behavior
+    -> registers pending event
+    -> repository passes through event-publishing integration point
     -> ApplicationEventPublisher
-    -> multicaster định tuyến tới các listener phù hợp
-    -> listener gọi tác vụ ứng dụng
+    -> multicaster routes to matching listeners
+    -> listener invokes application task
 ~~~
 
-Một phương thức `@DomainEvents` cung cấp sự kiện cho hạ tầng repository; `@AfterDomainEventPublication` có thể dọn danh sách sau publication. Không cần đặt listener bên trong entity chỉ để nhận sự kiện đó.
+A `@DomainEvents` method supplies events to repository infrastructure; `@AfterDomainEventPublication` can clear the list after publication. You do not need to put listeners inside the entity just to receive that event.
 
-Các điểm phát qua repository được mô tả trong [Spring Data Commons: Publishing Events from Aggregate Roots](https://docs.spring.io/spring-data/commons/reference/repositories/core-domain-events.html).
+Repository publication points are documented in [Spring Data Commons: Publishing Events from Aggregate Roots](https://docs.spring.io/spring-data/commons/reference/repositories/core-domain-events.html).
 
-Để chẩn đoán một listener không chạy, cần tách hai câu hỏi: sự kiện đã được publication chưa, và listener có được đăng ký với kiểu phù hợp không.
+To diagnose why a listener is not running, separate two questions: was the event published, and is the listener registered with the right type?
 
-Không phải mọi thay đổi ở database đều tạo domain event. Ví dụ, một query update trực tiếp không tự gọi phương thức nghiệp vụ trên aggregate.
+Not every change in the database produces a domain event. For example, a direct update query does not automatically invoke business methods on the aggregate.
 
-## 3. Payload dùng trong các ví dụ
+## 3. Payloads used in the examples
 
-Các public type dưới đây được đặt trong file Java riêng khi đưa vào project. Ví dụ dùng Java 17 trở lên.
+Each public type below goes in its own Java file when added to a project. Examples target Java 17 or newer.
 
 ~~~java
 package com.example.orderevents;
@@ -68,9 +68,9 @@ public record OrderConfirmed(
 }
 ~~~
 
-Payload có đủ dữ liệu cho các ví dụ: id sự kiện, id đơn, kênh bán và thời điểm nghiệp vụ. Nó không chứa một entity mutable hoặc một quan hệ lazy.
+The payload carries enough data for the examples: event ID, order ID, sales channel, and business timestamp. It does not hold a mutable entity or a lazy association.
 
-Tác vụ được listener gọi có hợp đồng:
+The task invoked by the listener has this contract:
 
 ~~~java
 package com.example.orderevents;
@@ -81,23 +81,23 @@ public interface OrderConfirmationHandler {
 }
 ~~~
 
-Ứng dụng cần cung cấp một bean triển khai interface này. Nó có thể cập nhật dữ liệu phục vụ đọc hoặc thực hiện tác vụ khác theo thiết kế. Phần kiểm tra ở cuối bài cung cấp một implementation ghi nhận lời gọi, nên có thể chạy độc lập với database.
+The application must provide a bean implementing this interface. It may update read-side data or perform another task by design. The test section at the end of the lesson provides a call-recording implementation so it can run independently of a database.
 
-Cách tách này giúp listener tập trung vào tiếp nhận sự kiện; logic xử lý nằm trong một thành phần có thể kiểm tra riêng.
+This separation keeps the listener focused on event intake; processing logic lives in a component that can be tested independently.
 
-## 4. Cách một: triển khai ApplicationListener
+## 4. Approach one: implementing ApplicationListener
 
-### 4.1. Hiểu ràng buộc kiểu
+### 4.1. Understanding the type constraint
 
-`ApplicationListener<E>` yêu cầu `E` kế thừa `ApplicationEvent`. Nếu tự định nghĩa một class sự kiện kế thừa `ApplicationEvent`, có thể dùng class đó trực tiếp làm tham số kiểu.
+`ApplicationListener<E>` requires `E` to extend `ApplicationEvent`. If you define a custom event class extending `ApplicationEvent`, you can use that class directly as the type argument.
 
-Nhưng `OrderConfirmed` ở trên là record thông thường. Vì vậy, khai báo `ApplicationListener<OrderConfirmed>` không thỏa ràng buộc generic.
+However, `OrderConfirmed` above is a plain record. Therefore, declaring `ApplicationListener<OrderConfirmed>` does not satisfy the generic bound.
 
-Xem [ApplicationListener API](https://docs.spring.io/spring-framework/docs/current/javadoc-api/org/springframework/context/ApplicationListener.html).
+See [ApplicationListener API](https://docs.spring.io/spring-framework/docs/current/javadoc-api/org/springframework/context/ApplicationListener.html).
 
-Khi publication một object không kế thừa `ApplicationEvent`, Spring bọc nó trong `PayloadApplicationEvent`. Listener theo interface có thể nhận wrapper với kiểu payload cụ thể.
+When publishing an object that does not extend `ApplicationEvent`, Spring wraps it in a `PayloadApplicationEvent`. Interface-based listeners can accept the wrapper with the concrete payload type.
 
-### 4.2. Listener cho payload dạng record
+### 4.2. Listener for record payloads
 
 ~~~java
 package com.example.orderevents;
@@ -127,17 +127,17 @@ public class InterfaceOrderListener
 }
 ~~~
 
-Generic cụ thể giúp Spring định tuyến theo loại sự kiện. Không cần nhận mọi `ApplicationEvent` rồi tự ép kiểu trong thân method.
+The concrete generic parameter lets Spring route by event type. There is no need to accept all `ApplicationEvent` instances and cast manually inside the method body.
 
-`getPayload()` trả về `OrderConfirmed`. Trong khi đó, `getSource()` thuộc wrapper và không có hợp đồng rằng nó là aggregate đã xác nhận đơn.
+`getPayload()` returns `OrderConfirmed`. Meanwhile, `getSource()` belongs to the wrapper and carries no contract that it is the aggregate that confirmed the order.
 
-Tương tự, thời gian của wrapper không thay cho `occurredAt` do domain cung cấp. Hai mốc có thể đại diện cho hai thời điểm khác nhau.
+Similarly, the wrapper's timestamp does not replace `occurredAt` provided by the domain. Those two timestamps can represent two different moments.
 
-Xem [PayloadApplicationEvent API](https://docs.spring.io/spring-framework/docs/current/javadoc-api/org/springframework/context/PayloadApplicationEvent.html).
+See [PayloadApplicationEvent API](https://docs.spring.io/spring-framework/docs/current/javadoc-api/org/springframework/context/PayloadApplicationEvent.html).
 
-## 5. Cách hai: dùng @EventListener
+## 5. Approach two: using @EventListener
 
-Với annotation, method có thể nhận trực tiếp payload:
+With the annotation, a method can receive the payload directly:
 
 ~~~java
 package com.example.orderevents;
@@ -164,35 +164,35 @@ public class AnnotatedOrderListener {
 }
 ~~~
 
-Không cần tự lấy `PayloadApplicationEvent` trong method này. Spring hỗ trợ listener nhận object được publication dù object đó không kế thừa `ApplicationEvent`.
+You do not need to unwrap `PayloadApplicationEvent` manually in this method. Spring allows listeners to receive published objects even when those objects do not extend `ApplicationEvent`.
 
-Một method nhận một loại sự kiện dùng một tham số sự kiện. Dependency khác, như repository hoặc service, nên được inject vào bean thay vì thêm tùy ý vào danh sách tham số của method nhận sự kiện.
+A method handling one event type takes one event parameter. Other dependencies, such as repositories or services, should be injected into the bean rather than added arbitrarily to the listener method's parameter list.
 
-Xem [EventListener API](https://docs.spring.io/spring-framework/docs/current/javadoc-api/org/springframework/context/event/EventListener.html).
+See [EventListener API](https://docs.spring.io/spring-framework/docs/current/javadoc-api/org/springframework/context/event/EventListener.html).
 
-### 5.1. Điều kiện để method được đăng ký
+### 5.1. Conditions for method registration
 
-Class phải là bean được Spring quản lý, chẳng hạn được component scan hoặc khai báo trong cấu hình. Đặt annotation trên một object tự tạo bằng `new` rồi không đăng ký vào context chưa tạo được listener.
+The class must be a Spring-managed bean, such as via component scanning or configuration declaration. Putting the annotation on an object created manually with `new` and never registered in the context does not create a listener.
 
-Tên method có thể tùy chọn; kiểu tham số mới là một phần của hợp đồng định tuyến.
+The method name is arbitrary; the parameter type is part of the routing contract.
 
-### 5.2. Chọn cách viết cho cùng một tác vụ
+### 5.2. Choosing a style for the same task
 
-| Tiêu chí | ApplicationListener | @EventListener |
+| Criterion | ApplicationListener | @EventListener |
 | --- | --- | --- |
-| Hợp đồng Java | Triển khai interface | Đánh dấu method trên bean |
-| Method tiếp nhận | `onApplicationEvent` | Tên method tùy chọn |
-| Record trong ví dụ | Nhận qua wrapper có kiểu | Nhận trực tiếp record |
-| Nhiều loại sự kiện | Cần thiết kế kiểu listener phù hợp | Có thể tổ chức nhiều method |
-| Điều khiển transaction, executor | Cần xét cấu hình liên quan | Cần xét cấu hình liên quan |
+| Java contract | Implement interface | Annotate method on bean |
+| Receiving method | `onApplicationEvent` | Arbitrary method name |
+| Record in example | Received via typed wrapper | Received directly as record |
+| Multiple event types | Must design suitable listener types | Can organize multiple methods |
+| Transaction and executor control | Must inspect relevant configuration | Must inspect relevant configuration |
 
-Hai class trong bài là **hai phương án thay thế cho cùng một vai trò**. Nếu cùng đăng ký cả hai và cùng trỏ tới một handler, handler sẽ được gọi hai lần cho một publication phù hợp.
+The two classes in this lesson are **two alternatives for the same role**. If you register both and point both at the same handler, the handler will be invoked twice for a single matching publication.
 
-Có nhiều listener độc lập cho một sự kiện là hợp lệ. Điều cần tránh là vô tình đăng ký trùng cùng một tác vụ rồi cho rằng framework tự chọn một listener.
+Having multiple independent listeners for one event is valid. What to avoid is accidentally registering duplicates for the exact same task and assuming the framework picks only one.
 
-## 6. Phát thử sự kiện và nối với aggregate
+## 6. Testing event publication and connecting to aggregates
 
-Trong một bean đã inject `ApplicationEventPublisher publisher`, có thể phát thử:
+In a bean with `ApplicationEventPublisher publisher` injected, you can test publishing:
 
 ~~~java
 publisher.publishEvent(new OrderConfirmed(
@@ -202,52 +202,52 @@ publisher.publishEvent(new OrderConfirmed(
         Instant.parse("2026-02-10T08:30:00Z")));
 ~~~
 
-Đoạn này kiểm tra đường tiếp nhận của listener, chưa chứng minh đường repository đã tạo và phát đúng domain event.
+This snippet tests the listener's intake path, not that the repository path created and published the right domain event.
 
-`publishEvent` chuyển giao cho hạ tầng multicaster; bản thân hợp đồng publisher không cam kết mọi cấu hình đều thực thi đồng bộ hoặc ngay lập tức. Object thông thường được bọc thành payload event. Xem [ApplicationEventPublisher API](https://docs.spring.io/spring-framework/docs/current/javadoc-api/org/springframework/context/ApplicationEventPublisher.html).
+`publishEvent` hands off to the multicaster infrastructure; the publisher contract itself does not promise that every configuration runs synchronously or immediately. Plain objects are wrapped as payload events. See [ApplicationEventPublisher API](https://docs.spring.io/spring-framework/docs/current/javadoc-api/org/springframework/context/ApplicationEventPublisher.html).
 
-Trong luồng dùng aggregate events, một phương thức nghiệp vụ có thể đăng ký `OrderConfirmed`, sau đó service lưu root qua repository phù hợp. Listener ở mục 4 hoặc 5 nhận cùng kiểu payload.
+In a flow using aggregate events, a business method can register `OrderConfirmed`, and then the service saves the root through an appropriate repository. The listener in section 4 or 5 receives the same payload type.
 
-Không phát thủ công lại cùng sự kiện sau `repository.save` nếu repository đã publication nó. Nếu làm vậy, lỗi xử lý hai lần nằm ở thiết kế nguồn phát chứ không phải ở bộ lọc kiểu của listener.
+Do not manually re-publish the same event after `repository.save` if the repository already published it. Doing so introduces a double-processing bug in the event source design rather than in listener type filtering.
 
-## 7. Đồng bộ: thời gian chạy và lỗi cùng ảnh hưởng caller
+## 7. Synchronous execution: runtime and errors both affect the caller
 
-Với `SimpleApplicationEventMulticaster` mặc định, listener được gọi trên thread publication. Khi không có executor hay cấu hình bất đồng bộ khác, công việc của listener góp vào thời gian chờ của caller.
+With the default `SimpleApplicationEventMulticaster`, listeners are called on the publishing thread. Without an executor or other asynchronous configuration, listener work contributes to the caller's wait time.
 
 ~~~text
-Caller publication
+Caller publishes
     -> listener A
     -> listener B
-    -> publication trả về
+    -> publish call returns
 ~~~
 
-Sơ đồ chỉ minh họa xử lý tuần tự theo cấu hình đồng bộ, chưa chỉ định thứ tự A/B nếu chưa có quy tắc sắp xếp.
+This diagram only illustrates sequential execution under synchronous configuration; it does not prescribe A/B order without an explicit ordering rule.
 
-Theo cấu hình mặc định không có error handler tùy biến, exception của listener có thể dừng lượt multicast và truyền về publisher. Xem [SimpleApplicationEventMulticaster API](https://docs.spring.io/spring-framework/docs/current/javadoc-api/org/springframework/context/event/SimpleApplicationEventMulticaster.html).
+Under default configuration without a custom error handler, an exception from a listener can stop the multicast pass and propagate back to the publisher. See [SimpleApplicationEventMulticaster API](https://docs.spring.io/spring-framework/docs/current/javadoc-api/org/springframework/context/event/SimpleApplicationEventMulticaster.html).
 
-Ví dụ handler từ chối xử lý một xác nhận do dữ liệu không hợp lệ. Với listener đồng bộ, caller có thể nhận lỗi từ publication. Nếu publication đang nằm trong một transaction, kết quả rollback còn chịu quy tắc transaction áp dụng cho lỗi đó.
+For instance, the handler rejects processing a confirmation due to invalid data. With synchronous listeners, the caller may receive the exception from publication. If publication runs inside a transaction, rollback behavior also follows the transaction rules for that exception.
 
-Không giả định tất cả listener luôn được chạy hết sau khi một listener trước đã ném lỗi. Cũng không cho rằng một tác động ngoài database, như một request HTTP đã thành công, sẽ tự được hoàn tác khi transaction database rollback.
+Do not assume all listeners always finish running after an earlier listener throws an error. Also do not assume an external side effect, such as an already succeeded HTTP request, is automatically undone when the database transaction rolls back.
 
-Listener nên có trách nhiệm và chính sách lỗi rõ ràng:
+Listeners should have clear responsibilities and error policies:
 
-| Loại xử lý | Câu hỏi cần trả lời |
+| Processing type | Question to answer |
 | --- | --- |
-| Tác vụ là điều kiện của thao tác hiện tại | Lỗi có phải làm thao tác hiện tại thất bại không? |
-| Tác vụ phụ, có thể chạy sau | Caller có cần chờ kết quả không? |
-| Giao tiếp tới hệ thống khác | Cần lưu ý định gửi, retry và chống trùng thế nào? |
+| Task is a precondition of the current operation | Should its failure cause the current operation to fail? |
+| Secondary task that can run later | Does the caller need to wait for the result? |
+| Communicating with external systems | How should send intent, retries, and deduplication be persisted? |
 
-## 8. Lọc sự kiện và kiểm soát thứ tự
+## 8. Filtering events and controlling order
 
-### 8.1. Dùng kiểu cụ thể trước
+### 8.1. Use specific types first
 
-Method nhận `OrderConfirmed` thể hiện rõ sự quan tâm. Method nhận `Object` rộng hơn nhiều và có thể nhận những sự kiện ngoài nghiệp vụ đơn hàng.
+A method accepting `OrderConfirmed` clearly expresses its interest. A method accepting `Object` is far broader and can receive events outside the ordering domain.
 
-Chọn kiểu đủ cụ thể giúp tránh kiểm tra và ép kiểu thủ công ở nhiều nơi.
+Choosing a sufficiently specific type avoids manual type checks and casts in multiple places.
 
-### 8.2. Dùng condition cho điều kiện đơn giản
+### 8.2. Use condition for simple predicates
 
-Một phương án thay cho listener không có điều kiện:
+An alternative to an unconditional listener:
 
 ~~~java
 @EventListener(condition = "#a0.channel() == 'WEB'")
@@ -258,17 +258,17 @@ public void onWebOrderConfirmed(
 }
 ~~~
 
-`#a0` chỉ tham số đầu tiên, nên không phụ thuộc tên tham số có được giữ trong bytecode hay không. Method record `channel()` trả về kênh của payload.
+`#a0` refers to the first parameter, so it does not depend on whether parameter names are preserved in bytecode. The record accessor `channel()` returns the payload's channel.
 
-Với payload thông thường, `#root.event` là sự kiện Spring nền bên dưới; nó không luôn là cùng object với tham số payload của method. Dùng `#a0` làm cho ý định lọc payload rõ hơn.
+For plain payloads, `#root.event` is the underlying Spring event; it is not always the same object as the method's payload parameter. Using `#a0` makes the payload-filtering intent clearer.
 
-Cơ chế điều kiện được mô tả trong [Spring Framework: Annotation-based Event Listeners](https://docs.spring.io/spring-framework/reference/core/beans/context-introduction.html#context-functionality-events-annotation).
+The condition mechanism is described in [Spring Framework: Annotation-based Event Listeners](https://docs.spring.io/spring-framework/reference/core/beans/context-introduction.html#context-functionality-events-annotation).
 
-Nếu quy tắc có nhiều nhánh, cần tra cứu dữ liệu hoặc có ý nghĩa nghiệp vụ quan trọng, hãy đặt nó trong mã xử lý có thể kiểm tra trực tiếp. Một chuỗi SpEL dài khiến việc theo dõi quyết định xử lý khó hơn.
+If a rule has many branches, requires data lookups, or carries significant business meaning, put it inside directly testable handler code. A long SpEL expression makes processing decisions harder to trace.
 
-### 8.3. Order là thứ tự gọi, không phải workflow bền vững
+### 8.3. Order is invocation order, not a durable workflow
 
-Có thể đặt thứ tự cho method listener:
+You can assign order to a listener method:
 
 ~~~java
 import org.springframework.core.annotation.Order;
@@ -282,15 +282,15 @@ public void observeConfirmation(
 }
 ~~~
 
-Giá trị order nhỏ hơn có độ ưu tiên trước. Với listener theo interface, có thể triển khai `Ordered` để cung cấp thứ tự.
+Lower order values have higher priority. For interface-based listeners, implement `Ordered` to supply order.
 
-Thứ tự gọi không tự bảo đảm thứ tự hoàn tất khi công việc được chuyển sang executor. Nó cũng không tạo thứ tự toàn cục giữa nhiều request hoặc nhiều instance ứng dụng.
+Invocation order does not guarantee completion order once work is handed to an executor. It also creates no global ordering across multiple requests or multiple application instances.
 
-Nếu bước B bắt buộc dùng kết quả của bước A trong cùng một nghiệp vụ, service điều phối tường minh thường giúp thể hiện quan hệ đó rõ hơn là phụ thuộc ngầm giữa hai listener.
+If step B strictly requires step A's output within the same business flow, an explicit orchestrating service usually expresses that relationship more clearly than implicit coupling between two listeners.
 
-## 9. Cẩn thận với giá trị trả về của @EventListener
+## 9. Be careful with @EventListener return values
 
-Một listener thường có kiểu trả về khác `void` có thể tạo sự kiện tiếp theo từ kết quả trả về. Ví dụ, với record:
+A regular listener with a non-`void` return type can produce a follow-up event from its return value. For example, with a record:
 
 ~~~java
 public record OrderConfirmationHandled(
@@ -299,7 +299,7 @@ public record OrderConfirmationHandled(
 }
 ~~~
 
-Một phương án listener đồng bộ:
+A synchronous listener alternative:
 
 ~~~java
 @EventListener
@@ -314,17 +314,17 @@ public OrderConfirmationHandled onConfirmed(
 }
 ~~~
 
-Đây là phương án thay cho method `void` của cùng vai trò, không phải method cần đăng ký thêm để xử lý lại cùng tác vụ.
+This is an alternative to the `void` method for the same role, not an extra method to register on top of it and run the same task twice.
 
-Dùng kết quả trả về như một giá trị đáp ứng HTTP thông thường sẽ gây hiểu nhầm: ở đây kết quả tham gia cơ chế event. Array hoặc collection trả về có thể được publication thành từng sự kiện riêng.
+Treating the return value like an ordinary HTTP response is misleading: here the return value participates in the event mechanism. Returning an array or collection may cause each element to be published as a separate event.
 
-Đặc biệt, nếu listener nhận một loại sự kiện rồi trả lại chính sự kiện đó, có thể tạo vòng publication lặp. Chỉ trả về sự kiện tiếp theo khi đó là chủ đích thiết kế; dùng `void` khi chỉ cần thực hiện tác vụ.
+In particular, if a listener receives one event type and returns that same event, it can create a publication loop. Only return a follow-up event when intentionally designed; use `void` when you only need to perform a task.
 
-Cơ chế phát qua giá trị trả về này không áp dụng cho method listener bất đồng bộ. Nếu cần phát tiếp trong công việc bất đồng bộ, phải dùng publisher tường minh và thiết kế vòng đời riêng.
+This return-value publishing mechanism does not apply to asynchronous listener methods. If asynchronous work needs to publish further events, use an explicit publisher and design the lifecycle separately.
 
-## 10. Bất đồng bộ là một lựa chọn thực thi riêng
+## 10. Asynchronous execution is a separate execution choice
 
-Để method chạy qua hạ tầng `@Async`, ứng dụng cần bật hỗ trợ async và cung cấp executor phù hợp. Cấu hình minh họa:
+To run a method through `@Async` infrastructure, the application must enable async support and provide a suitable executor. Illustrative configuration:
 
 ~~~java
 package com.example.orderevents;
@@ -353,9 +353,9 @@ public class OrderEventsAsyncConfiguration {
 }
 ~~~
 
-Các con số ở đây chỉ minh họa pool và queue có giới hạn; ứng dụng cần chọn theo tải và thời gian xử lý. Spring quản lý lifecycle của executor bean.
+The numbers here merely illustrate a bounded pool and queue; applications must size them according to load and processing duration. Spring manages the executor bean's lifecycle.
 
-Một phiên bản method listener bất đồng bộ:
+An asynchronous listener method variant:
 
 ~~~java
 import org.springframework.scheduling.annotation.Async;
@@ -369,28 +369,28 @@ public void onOrderConfirmed(
 }
 ~~~
 
-Dùng method này thay cho bản đồng bộ tương ứng. Nó cần đi qua bean/proxy được Spring quản lý; gọi nội bộ trực tiếp một method không tương đương với việc đi qua hạ tầng async.
+Use this method instead of its synchronous counterpart. It must go through a Spring-managed bean/proxy; calling a method internally on `this` does not go through async infrastructure.
 
-Xem [Spring Framework: Task Execution and Scheduling](https://docs.spring.io/spring-framework/reference/integration/scheduling.html).
+See [Spring Framework: Task Execution and Scheduling](https://docs.spring.io/spring-framework/reference/integration/scheduling.html).
 
-Các câu hỏi mới cần giải quyết:
+New questions to resolve:
 
-- Khi task bị từ chối do executor không nhận thêm, caller và hệ thống giám sát phản ứng thế nào?
-- Lỗi trong thân method `void` bất đồng bộ được ghi nhận ở đâu?
-- Các dependency của handler có an toàn khi nhiều sự kiện được xử lý đồng thời không?
-- Có cần giữ thứ tự xử lý cho cùng một đơn không?
+- When a task is rejected because the executor cannot accept more work, how do the caller and monitoring react?
+- Where are errors inside the body of an async `void` method recorded?
+- Are the handler's dependencies thread-safe when multiple events are processed concurrently?
+- Does processing order need to be preserved for the same order?
 
-Lỗi xảy ra trong thân task bất đồng bộ không truyền ngược như lời gọi đồng bộ. Có thể cấu hình `AsyncUncaughtExceptionHandler` cho lỗi của method async trả `void`; lỗi lúc submit task là một tình huống khác cần xem xét.
+Errors inside an asynchronous task body do not propagate back like synchronous calls. You can configure `AsyncUncaughtExceptionHandler` for errors in async `void` methods; failures during task submission are a separate case to handle.
 
-Không dựa vào ThreadLocal của request hoặc transaction ở caller để xử lý trên worker thread. Payload cần mang dữ liệu cần thiết, và thành phần xử lý phải có ranh giới truy cập dữ liệu phù hợp.
+Do not rely on the caller's request or transaction `ThreadLocal` when executing on a worker thread. The payload must carry the needed data, and the handler must have appropriate data-access boundaries.
 
-Chuyển thread cũng không tự lưu event xuống database. Queue trong bộ nhớ của executor có vòng đời khác với một hàng đợi thông điệp bền vững.
+Switching threads also does not automatically persist events to the database. An executor's in-memory queue has a very different lifecycle from a durable message queue.
 
-## 11. Transaction: @EventListener không mặc định chờ commit
+## 11. Transactions: @EventListener does not wait for commit by default
 
-Một listener đồng bộ thông thường có thể chạy khi transaction lưu aggregate vẫn chưa commit. Nếu nó gửi một thông báo ra ngoài rồi transaction rollback, bên ngoài có thể đã nhận thông tin cho một thay đổi chưa được lưu thành công.
+A regular synchronous listener can run while the aggregate-saving transaction has not yet committed. If it sends an external notification and the transaction then rolls back, external parties may have received information for a change that was never persisted.
 
-Khi yêu cầu là xử lý sau commit, có thể dùng method sau trong một Spring bean:
+When execution must happen after commit, use this method in a Spring bean:
 
 ~~~java
 import org.springframework.transaction.event.TransactionPhase;
@@ -405,28 +405,28 @@ public void onCommitted(
 }
 ~~~
 
-Method này thay thế lựa chọn tiếp nhận của cùng tác vụ. Nếu giữ cả listener thường và listener sau commit cùng gọi handler, cần chủ đích về việc xử lý hai lần.
+This method replaces the intake option for the same task. If you keep both a regular listener and a post-commit listener invoking the handler, be intentional about running twice.
 
-`AFTER_COMMIT` là phase mặc định. Nếu publication không có transaction đang hoạt động, listener theo transaction bị bỏ qua theo cấu hình mặc định; `fallbackExecution` có thể thay đổi quy tắc đó.
+`AFTER_COMMIT` is the default phase. If publication happens without an active transaction, transactional listeners are skipped by default; `fallbackExecution` can change that rule.
 
-Sau commit, nếu handler cần ghi database, hãy thiết kế một transaction mới phù hợp. Tài nguyên cũ có thể còn truy cập được nhưng không đồng nghĩa thay đổi mới sẽ được commit trong transaction đã kết thúc. Xem [TransactionalEventListener API](https://docs.spring.io/spring-framework/docs/current/javadoc-api/org/springframework/transaction/event/TransactionalEventListener.html).
+After commit, if the handler needs to write to the database, design a suitable new transaction. Old resources may still be accessible, but that does not mean new changes will commit inside the already finished transaction. See [TransactionalEventListener API](https://docs.spring.io/spring-framework/docs/current/javadoc-api/org/springframework/transaction/event/TransactionalEventListener.html).
 
-Hai lựa chọn transaction và async trả lời hai câu hỏi khác nhau:
+Transaction and async options answer two different questions:
 
-| Lựa chọn | Câu hỏi được giải quyết |
+| Option | Question addressed |
 | --- | --- |
-| `@EventListener` thường | Nhận sự kiện theo publication thông thường |
-| `@Async` | Chuyển công việc sang executor theo cấu hình |
-| `@TransactionalEventListener` | Gắn việc xử lý với một phase của transaction |
-| Lưu ý định gửi vào outbox | Giữ dữ liệu để có thể gửi lại theo thiết kế |
+| Regular `@EventListener` | Receive events upon normal publication |
+| `@Async` | Hand off work to a configured executor |
+| `@TransactionalEventListener` | Bind execution to a transaction phase |
+| Saving send intent in an outbox | Persist data so it can be resent by design |
 
-`@Async` không tự có nghĩa “sau commit”. Listener sau commit cũng không tự có nghĩa “gửi thành công dù tiến trình dừng”.
+`@Async` does not automatically mean "after commit". A post-commit listener also does not automatically mean "delivered reliably even if the process crashes".
 
-Ví dụ transaction ở đây là luồng đồng bộ với transaction gắn thread. Với transaction reactive, cần kiểm tra thêm cách truyền transaction context và khả năng của API đang dùng.
+The transaction examples here follow synchronous thread-bound transactions. For reactive transactions, verify transaction context propagation and API capabilities separately.
 
-## 12. Kiểm tra định tuyến bằng context nhỏ
+## 12. Testing routing with a minimal context
 
-Các phép kiểm tra dưới đây dùng JUnit Jupiter và Spring context. Chúng xác minh hai cách đăng ký nhận cùng record, đồng thời bỏ qua payload không liên quan. Không cần database.
+The tests below use JUnit Jupiter and a Spring context. They verify both registration approaches receiving the same record while ignoring unrelated payloads. No database is required.
 
 ~~~java
 package com.example.orderevents;
@@ -495,65 +495,65 @@ class OrderListenerRoutingTest {
 }
 ~~~
 
-Context trong mỗi test chỉ đăng ký **một** listener. Test dùng cấu hình đồng bộ cơ bản, nên kiểm tra ngay sau publication là phù hợp với phạm vi đó. `ArrayList` trong recorder cũng chỉ phục vụ tình huống đồng bộ này.
+Each test's context registers only **one** listener. The test uses basic synchronous configuration, so asserting right after publication matches that scope. `ArrayList` in the recorder is also strictly for this synchronous scenario.
 
-Không dùng nguyên test trên để kết luận listener `@Async` đã hoàn tất. Với async, cần recorder an toàn cho nhiều thread và cơ chế chờ theo điều kiện có thời hạn.
+Do not use the exact test above to conclude an `@Async` listener has finished. For async, you need a thread-safe recorder and conditional waiting with timeouts.
 
-Các test cũng chưa chứng minh aggregate tạo đúng payload hoặc repository thực hiện publication. Đó là các kết quả cần kiểm tra riêng trong luồng tích hợp của store.
+These tests also do not prove the aggregate constructs the right payload or the repository performs publication. Those outcomes require separate verification in your store's integration flow.
 
-## 13. Kiểm tra lỗi và chẩn đoán thực tế
+## 13. Testing errors and practical diagnostics
 
-Ngoài việc định tuyến, hãy chọn các tình huống phản ánh hợp đồng ứng dụng:
+Beyond routing, select scenarios reflecting your application contract:
 
-| Tình huống | Điều cần quan sát |
+| Scenario | What to observe |
 | --- | --- |
-| Cả hai listener thay thế cùng được đăng ký | Handler được gọi hai lần, nếu đó là cấu hình đã chọn |
-| Listener có điều kiện `WEB` nhận sự kiện kênh khác | Handler không chạy cho sự kiện bị lọc |
-| Handler đồng bộ ném lỗi | Caller nhận lỗi theo cấu hình multicaster |
-| Transaction commit hoặc rollback | Listener theo phase chạy đúng thời điểm |
-| Publication không có transaction | Listener theo transaction tuân thủ cấu hình fallback |
-| Task async thất bại | Có cơ chế ghi nhận lỗi thay vì chỉ nhìn kết quả caller |
-| Cùng sự kiện được publication lại | Tác vụ quan trọng có chính sách xử lý lặp |
-| Nhiều event cho cùng đơn chạy đồng thời | Không vô tình ghi đè hoặc đảo thứ tự nghiệp vụ |
+| Both alternative listeners registered together | Handler runs twice, if that is the active configuration |
+| Listener conditioned on `WEB` receives another channel's event | Handler does not run for filtered-out events |
+| Synchronous handler throws an error | Caller receives error per multicaster configuration |
+| Transaction commits or rolls back | Phase-bound listener runs at the proper time |
+| Publication without a transaction | Transactional listener follows fallback configuration |
+| Async task fails | Error-recording mechanism exists instead of looking only at caller return |
+| Same event published again | Critical tasks have duplicate-handling policies |
+| Multiple events for the same order run concurrently | Business ordering is not accidentally overwritten or inverted |
 
-Các dấu hiệu thường gặp:
+Common symptoms:
 
-| Hiện tượng | Điểm cần kiểm tra |
+| Symptom | What to inspect |
 | --- | --- |
-| Method có annotation nhưng không chạy | Bean registration, component scan, đúng context và đúng loại payload |
-| Không biên dịch được `ApplicationListener<Record>` | Ràng buộc `ApplicationEvent`; cần wrapper cho record thường |
-| Bị ép kiểu sai từ `getSource()` | Nhầm source của wrapper với dữ liệu domain trong payload |
-| Tác vụ chạy hai lần | Hai listener cùng vai trò, hai nguồn phát hoặc lần retry |
-| Caller chậm hơn sau khi thêm listener | Công việc đồng bộ đang nằm trên đường phản hồi |
-| `@Async` không có tác dụng như mong đợi | Hạ tầng async, proxy và cách gọi method |
-| Listener sau commit không chạy trong test | Test có thực sự commit transaction hay chỉ rollback |
-| Trạng thái database rollback nhưng tác động ngoài vẫn xảy ra | Tác động đã thực hiện trước commit hoặc ngoài transaction database |
+| Annotated method never runs | Bean registration, component scan, right context, and right payload type |
+| `ApplicationListener<Record>` fails to compile | `ApplicationEvent` type bound; need wrapper for plain records |
+| ClassCastException from `getSource()` | Confusing wrapper source with domain data inside payload |
+| Task executes twice | Two listeners for the same role, two publishers, or retry |
+| Caller becomes slower after adding a listener | Synchronous work is on the response path |
+| `@Async` does not behave as expected | Async infrastructure, proxy, and self-invocation |
+| Post-commit listener does not run in tests | Whether the test actually commits the transaction or rolls back |
+| Database state rolls back but external side effect occurred | Side effect executed before commit or outside the database transaction |
 
-Không giải quyết mọi lỗi bằng cách thêm annotation. Trước hết hãy xác định sự kiện được phát ở đâu, bean nào nhận, thời điểm nào chạy và lỗi được chuyển về đâu.
+Do not fix every error by adding more annotations. First identify where the event is published, which bean receives it, when it runs, and where errors propagate.
 
-## 14. Xử lý lặp và mức bảo đảm
+## 14. Duplicate handling and delivery guarantees
 
-Một lần publication có thể hợp lệ với nhiều listener. Đồng thời, cùng một thông tin nghiệp vụ cũng có thể xuất hiện lại do caller thực hiện lại yêu cầu hoặc do một cơ chế retry.
+One publication pass may legitimately reach multiple listeners. At the same time, the same business information can appear again because a caller re-submits a request or due to a retry mechanism.
 
-Nếu handler cộng điểm thưởng cho đơn hàng, việc cộng hai lần là lỗi nghiệp vụ. Handler cần cơ chế nhận diện đã xử lý, chẳng hạn một khóa duy nhất được lưu cùng kết quả thay đổi trong transaction phù hợp.
+If a handler awards loyalty points for an order, awarding them twice is a business bug. The handler needs a mechanism to recognize prior execution, such as a unique key saved together with the state update inside an appropriate transaction.
 
-Chỉ có `eventId` trong record chưa tạo ra cơ chế đó. Việc giữ một tập id trong singleton memory cũng không bảo vệ được sau khi ứng dụng restart hoặc khi có nhiều instance.
+Having `eventId` in the record alone does not create that mechanism. Keeping a set of IDs in singleton memory also does not protect across application restarts or multiple instances.
 
-Một thiết kế cần giao sự kiện ra ngoài có thể lưu ý định gửi cùng thay đổi nghiệp vụ, sau đó để bộ gửi riêng thực hiện retry và theo dõi kết quả. Listener và outbox có thể là các thành phần của thiết kế, nhưng Spring application events không tự cấu hình toàn bộ quy trình này.
+A design that must deliver events externally can persist the send intent alongside business state changes, then let a separate sender perform retries and track results. Listeners and an outbox can be components of that design, but Spring application events do not automatically configure this entire pipeline.
 
-Hãy chọn trách nhiệm rõ ràng cho từng listener, tránh việc nhiều listener sửa cùng aggregate rồi tạo chuỗi sự kiện quay lại nhau mà không có điểm kết thúc.
+Assign clear responsibilities to each listener, avoiding multiple listeners mutating the same aggregate and triggering circular event chains with no end.
 
-## 15. Bài thực hành
+## 15. Practice exercise
 
-Hoàn thiện luồng nhận sự kiện xác nhận đơn hàng:
+Complete the order confirmation event intake flow:
 
-1. Định nghĩa record bất biến có id sự kiện và id đơn.
-2. Cài đặt hai phương án listener và chọn một phương án cho cùng một vai trò.
-3. Kiểm tra nhận đúng payload, bỏ qua loại không liên quan.
-4. Thêm điều kiện kênh `WEB` và kiểm tra cả hai nhánh điều kiện.
-5. Gây một lỗi trong handler đồng bộ, quan sát caller và transaction.
-6. Tách riêng trường hợp cần sau commit với trường hợp cần chạy bất đồng bộ.
-7. Kiểm tra việc vô tình đăng ký cả hai listener để hiểu nguyên nhân xử lý lặp.
-8. Nêu cơ chế cần thêm nếu tác vụ phải tiếp tục được xử lý sau khi ứng dụng khởi động lại.
+1. Define an immutable record containing event ID and order ID.
+2. Implement both listener approaches and pick one approach for the single role.
+3. Verify receiving the right payload and ignoring unrelated types.
+4. Add a `WEB` channel condition and test both branches of the condition.
+5. Throw an error inside a synchronous handler, observing the caller and transaction.
+6. Separate cases requiring post-commit execution from cases requiring asynchronous execution.
+7. Test accidentally registering both listeners to understand the cause of duplicate processing.
+8. Identify what mechanism must be added if the task must continue processing after an application restart.
 
-Bài thực hành đạt yêu cầu khi bạn lần theo được **nguồn publication**, **kiểu payload**, **bean nhận**, **thời điểm chạy**, **đường truyền lỗi** và **mức bảo đảm của tác vụ**, thay vì chỉ thấy một method có annotation được gọi.
+The exercise is complete when you can trace the **publication source**, **payload type**, **receiving bean**, **execution timing**, **error propagation path**, and **task guarantees**, rather than merely seeing an annotated method get invoked.

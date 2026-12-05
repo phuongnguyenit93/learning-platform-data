@@ -1,35 +1,35 @@
-# Scenario state và phạm vi giữa các test
+# Scenario State and Scope Across Tests
 
-## 1. “State của Scenario” gồm những gì?
+## 1. What Does "Scenario State" Include?
 
-Trong học phần **SPRING_MODULITH_VERIFICATION_TESTING**, người học dùng `ApplicationModules.verify()` để bảo vệ ranh giới kiến trúc và sử dụng `@ApplicationModuleTest`, `Scenario`, kiểm thử sự kiện, database và tích hợp để phát hiện hồi quy trong CI.
+In the **SPRING_MODULITH_VERIFICATION_TESTING** module, learners use `ApplicationModules.verify()` to protect architectural boundaries and `@ApplicationModuleTest`, `Scenario`, event tests, database tests, and integration tests to catch regressions in CI.
 
-Ở chương **Scenario**, đề bài **“Scenario state và phạm vi giữa các test”** đặt ra một câu hỏi rất thực tế:
+In the **Scenario** chapter, the topic **"Scenario state and scope across tests"** raises a very practical question:
 
-> Khi test A đã phát event, cập nhật database hoặc thay đổi một Spring bean, test B có bắt đầu từ một hệ thống hoàn toàn mới không?
+> When test A has published an event, updated the database, or mutated a Spring bean, does test B start from a completely fresh system?
 
-**Không nhất thiết.** Cần phân biệt nhiều lớp trạng thái có **vòng đời khác nhau**. Một phương thức test JUnit kết thúc không đồng nghĩa mọi thành phần Spring, DB, thread pool, event registry hoặc hệ thống ngoài đều được khởi tạo lại.
+**Not necessarily.** You must distinguish multiple layers of state that have **different lifecycles**. A JUnit test method finishing does not mean every Spring component, DB, thread pool, event registry, or external system is reinitialized.
 
-Ví dụ hai test đều kiểm tra `OrderPaid` dẫn tới `ShipmentReady`. Test A tạo shipment cho `orderId = A`. Nếu dữ liệu chưa dọn sạch, test B có thể:
+For example, two tests both verify that `OrderPaid` leads to `ShipmentReady`. Test A creates a shipment for `orderId = A`. If data is not cleaned up properly, test B may:
 
-- Đọc nhầm shipment của A, nhất là khi truy vấn không lọc ID;
-- Bị lỗi unique constraint do dùng lại cùng ID;
-- Quan sát sự kiện của A đến muộn từ một listener bất đồng bộ;
-- Pass giả vì singleton bean vẫn giữ một cờ `ready = true`;
-- Timeout do test A còn giữ DB connection, lock hoặc task chưa hoàn tất.
+- Mistakenly read A's shipment, especially if the query does not filter by ID;
+- Hit a unique constraint violation by reusing the same ID;
+- Observe A's delayed event arriving from an asynchronous listener;
+- Falsely pass because a singleton bean still holds a `ready = true` flag;
+- Time out because test A still holds DB connections, locks, or unfinished tasks.
 
-Đây là **test-state leakage**: trạng thái của một bài kiểm thử vô tình ảnh hưởng bài khác. Để nhận diện và khắc phục, ta cần xác định **trạng thái nằm ở đâu** và **ai sở hữu quyền dọn nó**.
+This is **test-state leakage**: state from one test accidentally affects another. To identify and fix it, you must determine **where the state lives** and **who owns cleaning it up**.
 
-## 2. Bốn lớp state cần phân biệt
+## 2. Four Layers of State to Distinguish
 
-| Lớp trạng thái | Ví dụ | Vòng đời cần hiểu | Cách cô lập |
+| State Layer | Example | Lifecycle to Understand | How to Isolate |
 | --- | --- | --- | --- |
-| **1. Scenario / event observation** | Stimulus, predicate, matcher, `PublishedEvents` được inject vào phương thức test | Được sử dụng để xác định kết quả trong phạm vi phép thử; có thể quan sát event bất đồng bộ, kể cả từ thread khác tùy cấu hình | Khởi tạo kịch bản trong từng test; dùng correlation ID; kiểm soát test song song |
-| **2. Spring `ApplicationContext`** | Singleton repository, cache, service, in-memory map, mock, executor | TestContext có thể **cache và tái sử dụng context** giữa phương thức/lớp test có cùng cấu hình | Dọn bean state, reset fixture; chỉ dùng `@DirtiesContext` khi thực sự cần |
-| **3. Database / transaction** | Bảng `shipments`, `orders`, outbox, event publication registry | Dữ liệu đã commit tồn tại độc lập với vòng đời phương thức test và Spring context | ID riêng, commit Given đúng cách, cleanup theo khóa, schema/database test độc lập |
-| **4. Tác vụ và hệ thống ngoài** | Listener `@ApplicationModuleListener`, thread pool, broker, HTTP stub, file, cache ngoài | Có thể tiếp tục xử lý sau lúc JUnit trả về hoặc nằm ngoài transaction của test | Chờ điều kiện hoàn tất thực sự, reset stub, kiểm thử tích hợp riêng, hạn chế chạy song song khi cần |
+| **1. Scenario / event observation** | Stimulus, predicate, matcher, `PublishedEvents` injected into the test method | Used to determine outcomes within the test's scope; may observe async events, including from other threads depending on configuration | Initialize Scenario per test; use correlation IDs; control parallel test execution |
+| **2. Spring `ApplicationContext`** | Singleton repository, cache, service, in-memory map, mock, executor | TestContext can **cache and reuse the context** across test methods/classes sharing the same configuration | Clean bean state, reset fixtures; use `@DirtiesContext` only when genuinely necessary |
+| **3. Database / transaction** | `shipments`, `orders`, outbox, event publication registry tables | Committed data persists independently of the test method and Spring context lifecycles | Unique IDs, properly committed Given, key-scoped cleanup, isolated test schema/database |
+| **4. Tasks and external systems** | `@ApplicationModuleListener`, thread pools, brokers, HTTP stubs, files, external caches | May continue processing after JUnit returns or live outside test transactions | Wait for true completion conditions, reset stubs, separate integration tests, restrict parallelism when needed |
 
-**Quy tắc cần nhớ:** giải quyết state leakage **ở đúng lớp**. Làm mới `ApplicationContext` không tự xóa database bên ngoài. Xóa một record DB không tự hủy task async đang chạy. Tạo một `UUID` mới không reset một singleton counter toàn cục.
+**Rule of thumb:** resolve state leakage **at the right layer**. Refreshing `ApplicationContext` does not wipe an external database. Deleting a DB row does not cancel a running async task. Generating a new `UUID` does not reset a global singleton counter.
 
 ```mermaid
 flowchart TB
@@ -37,10 +37,10 @@ flowchart TB
         A1["Scenario A / PublishedEvents A"] --> A2["Publish OrderPaid(A)"]
     end
     subgraph S["Spring TestContext cache"]
-        C1["ApplicationContext có thể tái sử dụng"]
+        C1["Reusable ApplicationContext"]
         C2["Singleton beans, caches, executor"]
     end
-    subgraph D["Hạ tầng dùng chung"]
+    subgraph D["Shared infrastructure"]
         D1[("Database / event registry")]
         D2["Async workers / external services"]
     end
@@ -52,15 +52,15 @@ flowchart TB
         B1["Scenario B / PublishedEvents B"] --> B2["Publish OrderPaid(B)"]
     end
     B2 --> C1
-    D1 -. "Dữ liệu A còn sót" .-> B2
-    D2 -. "Event A đến muộn" .-> B1
+    D1 -. "Leftover data from A" .-> B2
+    D2 -. "Delayed event from A" .-> B1
 ```
 
-Sơ đồ minh họa nguy cơ, **không có nghĩa mọi test đều chắc chắn chia sẻ một context**. Spring xác định cache key từ cấu hình context; những test khác cấu hình có thể có context khác, nhưng vẫn có khả năng dùng **cùng database hay broker**.
+The diagram illustrates the risk; it **does not mean every test necessarily shares one context**. Spring derives the cache key from context configuration; tests with different configurations may get different contexts, yet still share **the same database or broker**.
 
-## 3. `Scenario` là DSL của một test, không phải nơi lưu business state lâu dài
+## 3. `Scenario` Is a Per-Test DSL, Not Long-Lived Business State Storage
 
-Spring Modulith cho phép nhận `Scenario` qua **tham số phương thức test**:
+Spring Modulith injects `Scenario` via **test method parameters**:
 
 ```java
 @ApplicationModuleTest
@@ -88,26 +88,26 @@ class ShippingTests {
 }
 ```
 
-Đây là ví dụ hình thức; các event và listener được định nghĩa ở phần sau. Mỗi method thiết lập **stimulus, matcher và terminal operation riêng**. Không giữ một `Scenario.When<?>` dưới dạng field `static` rồi dùng lại giữa test: nó chứa cấu hình cho một lần kích hoạt cụ thể, không phải một state machine dùng chung cả suite.
+This is a structural example; the events and listeners are defined later. Each method sets up its **own stimulus, matcher, and terminal operation**. Never store a `Scenario.When<?>` in a `static` field and reuse it across tests: it holds configuration for one specific trigger, not a suite-wide shared state machine.
 
-Trong `Scenario`:
+In `Scenario`:
 
-- `publish(...)` hoặc `stimulate(...)` là **stimulus**.
-- `andWaitForEventOfType(...)` và `andWaitForStateChange(...)` là **điều kiện quan sát**.
-- `matching(...)` và state predicate lọc **kết quả của tình huống hiện tại**.
-- `toArrive...()` hoặc `andVerify(...)` là **terminal operation** thực thi và xác minh kịch bản.
-- `andCleanup(...)` đăng ký tác vụ dọn sau kịch bản khi có side effect.
+- `publish(...)` or `stimulate(...)` is the **stimulus**.
+- `andWaitForEventOfType(...)` and `andWaitForStateChange(...)` are **observation criteria**.
+- `matching(...)` and state predicates filter **outcomes of the current scenario**.
+- `toArrive...()` or `andVerify(...)` is the **terminal operation** executing and verifying the scenario.
+- `andCleanup(...)` registers post-scenario cleanup when side effects occur.
 
-**Đừng hiểu nhầm** việc inject một `Scenario` ở test B là cơ chế xóa mọi dữ liệu do test A tạo. `Scenario` chỉ hỗ trợ định nghĩa và thực thi tình huống; database hoặc singleton bean vẫn phải được dọn/cô lập theo trách nhiệm của test.
+**Do not misunderstand** injecting a `Scenario` in test B as a mechanism that erases all data created by test A. `Scenario` only helps define and execute the scenario; databases or singleton beans must still be cleaned up or isolated by the test.
 
-## 4. `PublishedEvents` và phạm vi quan sát event
+## 4. `PublishedEvents` and Event Observation Scope
 
-`@ApplicationModuleTest` cũng cho phép inject `PublishedEvents` hay `AssertablePublishedEvents` vào phương thức test để xác nhận những **Spring application events được ghi nhận trong quá trình kiểm thử**:
+`@ApplicationModuleTest` also lets you inject `PublishedEvents` or `AssertablePublishedEvents` as a test method parameter to assert on **Spring application events recorded during the test**:
 
 ```java
 @Test
 void observesEvent(PublishedEvents events) {
-    // Kích hoạt nghiệp vụ trong bài test này.
+    // Trigger business logic inside this test.
     var matching = events.ofType(ShipmentReady.class)
             .matching(ShipmentReady::orderId, orderId);
 
@@ -115,11 +115,11 @@ void observesEvent(PublishedEvents events) {
 }
 ```
 
-Đây là **mẫu ngắn**: biến `orderId` và stimulus phải được định nghĩa trong method thực tế. `PublishedEvents` trả tập event phù hợp **tại thời điểm đọc**, không phải phương thức đợi bất đồng bộ. Với `@ApplicationModuleListener`, dùng `Scenario` chờ event hoặc trạng thái trước khi khẳng định.
+This is a **short pattern**: `orderId` and the stimulus must be defined in the actual method. `PublishedEvents` returns matching events **at query time**, rather than waiting asynchronously. With `@ApplicationModuleListener`, use `Scenario` to wait for events or state before asserting.
 
-### 4.1. Đừng coi event type là khóa cách ly
+### 4.1. Never Treat Event Type as an Isolation Key
 
-Hai bài test có thể cùng phát `ShipmentReady`. Nếu chỉ dùng:
+Two tests can both publish `ShipmentReady`. If you only write:
 
 ```java
 scenario.publish(new OrderPaid(orderId))
@@ -127,9 +127,9 @@ scenario.publish(new OrderPaid(orderId))
         .toArrive();
 ```
 
-test có thể nhận **một event cùng type không thuộc đơn đang kiểm tra**, đặc biệt nếu task của bài khác hoàn thành muộn hoặc nhiều test chạy song song.
+the test may accept **an event of the same type not belonging to the order under test**, especially if another test's task finishes late or multiple tests run in parallel.
 
-Hãy luôn lọc theo khóa nghiệp vụ:
+Always filter by business key:
 
 ```java
 scenario.publish(new OrderPaid(orderId))
@@ -139,32 +139,32 @@ scenario.publish(new OrderPaid(orderId))
                 assertThat(event.status()).isEqualTo("READY"));
 ```
 
-`UUID.randomUUID()` giúp tránh trùng khóa; matcher theo ID mới là điều **chứng minh event quan sát thuộc stimulus của test**. Việc chỉ đặt ID mới nhưng không lọc event có thể vẫn dẫn đến pass giả.
+`UUID.randomUUID()` avoids key collisions; matching by ID is what **proves the observed event belongs to this test's stimulus**. Generating unique IDs without filtering events can still lead to false passes.
 
-### 4.2. Cấu hình `thread-bound-published-events`
+### 4.2. Configuring `thread-bound-published-events`
 
-Spring Modulith công bố thuộc tính:
+Spring Modulith exposes the property:
 
 ```properties
 spring.modulith.test.thread-bound-published-events=true
 ```
 
-Theo tài liệu cấu hình, **giá trị mặc định là `false`**. Khi bật `true`, `Scenario` và `PublishedEvents` được giới hạn quan sát các event từ **thread đang chạy test và các thread con do thread đó tạo ra**.
+According to the configuration documentation, **the default value is `false`**. When set to `true`, `Scenario` and `PublishedEvents` are restricted to observing events from **the thread running the test and child threads spawned by that thread**.
 
-Cần cân nhắc kỹ:
+Consider carefully:
 
-- **Khi `false`:** việc quan sát không bị ràng buộc bởi quan hệ thread cha/con theo tùy chọn này. Test chạy song song cần correlation ID để tránh bắt nhầm sự kiện.
-- **Khi `true`:** có thể hạn chế event của thread không liên quan, nhưng một `@Async` listener chạy trong **thread pool đã tồn tại từ trước** không nhất thiết là “thread con được tạo từ test thread”. Test có thể không quan sát được event hợp lệ và timeout.
-- Thuộc tính này **không thay thế matcher theo `orderId`** và không phải công tắc bảo đảm mọi luồng async đều được cách ly tự động.
-- Tùy phiên bản Spring Modulith và cách cấu hình executor, nên xác minh bằng một test nhỏ trước khi bật cho cả suite.
+- **When `false`:** observation is not constrained by parent/child thread relationships under this option. Parallel tests require correlation IDs to avoid capturing each other's events.
+- **When `true`:** it can filter out events from unrelated threads, yet an `@Async` listener running on a **pre-existing thread pool** is not necessarily a "child thread spawned from the test thread". Tests might fail to observe valid events and time out.
+- This property **does not replace matching by `orderId`** and is not a switch guaranteeing every async flow is automatically isolated.
+- Depending on your Spring Modulith version and executor setup, verify with a small test before enabling it suite-wide.
 
-**Khuyến nghị cơ bản:** giữ bài test độc lập bằng correlation ID và dữ liệu riêng trước; chỉ thay đổi ràng buộc thread khi hiểu rõ mô hình executor của ứng dụng. Không dùng thuộc tính này để che nhiễu do fixture hoặc state dùng chung.
+**Baseline recommendation:** keep tests independent with correlation IDs and isolated data first; change thread binding only when you clearly understand the application's executor model. Do not use this property to hide noise from shared fixtures or shared state.
 
-## 5. Context caching: vì sao singleton vẫn còn giữa hai test?
+## 5. Context Caching: Why Do Singletons Persist Between Two Tests?
 
-Spring TestContext framework **cache `ApplicationContext`** theo cấu hình. Các test với cùng cache key có thể sử dụng **cùng bean singleton**, dù mặc định JUnit Jupiter tạo test class instance mới cho từng phương thức.
+The Spring TestContext framework **caches `ApplicationContext`** by configuration. Tests sharing the same cache key can share **the same singleton beans**, even though JUnit Jupiter creates a new test class instance per method by default.
 
-Ví dụ bean có state trong bộ nhớ:
+Example of a bean holding in-memory state:
 
 ```java
 package com.acme.shipping;
@@ -195,9 +195,9 @@ class InMemoryShipmentView {
 }
 ```
 
-Nếu test A gọi `markReady(idA)` và không dọn, test B có thể nhìn thấy dữ liệu đó qua cùng singleton trong context cache. Việc khởi tạo lại **JUnit test instance** không khởi tạo lại singleton map.
+If test A calls `markReady(idA)` without cleaning up, test B can see that entry via the same singleton in the context cache. Re-instantiating the **JUnit test instance** does not reset the singleton map.
 
-### 5.1. Dọn theo khóa, không xóa toàn bộ map đang dùng chung
+### 5.1. Clean by Key, Do Not Wipe the Entire Shared Map
 
 ```java
 @Test
@@ -211,37 +211,37 @@ void checksInMemoryState(Scenario scenario) {
 }
 ```
 
-Đoạn này giả định listener trong **cùng context** cập nhật `shipmentView`, thay vì repository JDBC. `shipmentView` cần inject vào test. Dọn đúng `orderId` cho phép tránh xóa dữ liệu mà test khác đang dùng.
+This snippet assumes a listener in **the same context** updates `shipmentView`, instead of a JDBC repository. `shipmentView` must be injected into the test. Cleaning only `orderId` avoids deleting data currently in use by another test.
 
-**Không nên** viết `shipmentView.clearAll()` trong `@AfterEach` khi suite có nhiều bài test chạy song song trên cùng context: một test có thể xóa dữ liệu của test khác ngay trong lúc nó đang chờ.
+**Avoid** writing `shipmentView.clearAll()` inside `@AfterEach` when multiple tests in a suite run concurrently against the same context: one test could wipe another test's data mid-wait.
 
-### 5.2. Khi nào dùng `@DirtiesContext`?
+### 5.2. When to Use `@DirtiesContext`?
 
-Spring có `@DirtiesContext` để đánh dấu context đã bị sửa theo cách **không còn an toàn để tái sử dụng**:
+Spring provides `@DirtiesContext` to mark a context as mutated in a way that **is no longer safe to reuse**:
 
 ```java
 @DirtiesContext(methodMode = DirtiesContext.MethodMode.AFTER_METHOD)
 @Test
 void changesGlobalBeanConfiguration() {
-    // Test cố ý thay đổi state singleton không có reset API an toàn.
+    // Test intentionally mutates singleton state lacking a safe reset API.
 }
 ```
 
-Context đó sẽ bị loại khỏi cache và được xây dựng lại khi cần. **Không nên dùng `@DirtiesContext` cho mọi bài test** vì bootstrap Spring Boot/Modulith, migration và kết nối hạ tầng có thể tốn thời gian.
+That context is evicted from the cache and rebuilt when needed. **Do not apply `@DirtiesContext` to every test** because bootstrapping Spring Boot/Modulith, migrations, and infrastructure connections can be expensive.
 
-Và quan trọng hơn: **`@DirtiesContext` không phải lệnh `TRUNCATE` database**. Nó cũng không tự xóa message đã gửi tới broker hoặc trạng thái ở hệ thống ngoài. Ưu tiên cleanup có mục tiêu; `@DirtiesContext` là công cụ dành cho context thực sự bị làm bẩn.
+More importantly: **`@DirtiesContext` is not a `TRUNCATE` database command**. Nor does it erase messages sent to a broker or state in external systems. Prefer targeted cleanup; `@DirtiesContext` is reserved for contexts that are truly dirtied.
 
-## 6. Transaction của `Scenario` không tuân theo rollback test như nhiều người tưởng
+## 6. `Scenario` Transactions Do Not Follow Test Rollback as Many Expect
 
-Đây là nguồn state leakage lớn nhất trong kiểm thử module có database.
+This is the largest source of state leakage in database-backed module tests.
 
-Spring Modulith mô tả `Scenario.publish(...)` và `Scenario.stimulate(...)` chạy stimulus trong **transaction mới**, kể cả khi phương thức test đang có transaction. Điều đó nhằm kích hoạt đúng `@TransactionalEventListener` và `@ApplicationModuleListener` sau commit.
+Spring Modulith specifies that `Scenario.publish(...)` and `Scenario.stimulate(...)` execute the stimulus in a **new transaction**, even when the test method already has a transaction. That ensures `@TransactionalEventListener` and `@ApplicationModuleListener` receive proper commit timing.
 
-Hệ quả:
+Consequence:
 
-> **Dữ liệu do stimulus commit không tự rollback theo transaction bao ngoài của JUnit.** Những thay đổi của listener chạy trong transaction khác cũng cần quản lý riêng.
+> **Data committed by the stimulus does not automatically roll back with JUnit's outer transaction.** Changes made by listeners running in separate transactions also require separate management.
 
-Ví dụ có thể gây hiểu lầm:
+Misleading example:
 
 ```java
 @Transactional
@@ -253,11 +253,11 @@ void assumesEverythingRollsBack(Scenario scenario) {
 }
 ```
 
-`@Transactional` trên test chỉ quản lý **test-managed transaction** theo quy tắc Spring TestContext, thường rollback sau test. Nó **không** phủ nhận commit đã xảy ra trong transaction độc lập của `Scenario` hay listener. Test trên cũng chỉ kiểm tra có bản ghi, không đảm bảo status đích hay cleanup.
+`@Transactional` on the test only manages the **test-managed transaction** per Spring TestContext rules, usually rolling back after the test. It **does not** undo commits that already occurred in the independent transaction of `Scenario` or a listener. The test above also only checks record existence, without verifying target status or cleanup.
 
-### 6.1. Given có thể không nhìn thấy từ listener async
+### 6.1. Given May Be Invisible to Async Listeners
 
-Nếu fixture được tạo trong transaction test chưa commit, listener chạy ở thread/transaction khác có thể đọc `Optional.empty()`:
+If fixtures are inserted inside an uncommitted test transaction, a listener running in another thread/transaction may read `Optional.empty()`:
 
 ```java
 @Transactional
@@ -271,9 +271,9 @@ void fixtureMayBeInvisible(Scenario scenario) {
 }
 ```
 
-Đây là một **anti-pattern minh họa**; `orders` và `OrderRow` là phần tử nghiệp vụ giả định. Listener không nhìn thấy dữ liệu chưa commit theo isolation thông thường, từ đó có thể lỗi hoặc timeout.
+This is an **illustrative anti-pattern**; `orders` and `OrderRow` are hypothetical business types. Under normal isolation, the listener cannot see uncommitted rows and may fail or time out.
 
-Khi cần Given đã commit, tạo fixture trong transaction độc lập trước stimulus:
+When a committed Given is required, create fixtures in an independent transaction before the stimulus:
 
 ```java
 transactions.executeWithoutResult(tx ->
@@ -285,15 +285,15 @@ scenario.publish(new OrderPaid(orderId))
         .toArrive();
 ```
 
-Lưu ý `TransactionTemplate` với propagation mặc định `REQUIRED` có thể **tham gia transaction bao ngoài nếu đã có**. Ví dụ trên giả định không có `@Transactional` bao quanh. Nếu bắt buộc đang ở một transaction, cần cấu hình `REQUIRES_NEW` phù hợp hoặc sắp xếp setup để commit trước. Sau đó phải dọn cả fixture đã commit.
+Note that `TransactionTemplate` with its default `REQUIRED` propagation can **join an enclosing transaction if one exists**. The snippet above assumes no outer `@Transactional`. If you must be inside a transaction, configure `REQUIRES_NEW` appropriately or structure setup to commit first. Afterward, clean up the committed fixture too.
 
-## 7. Ví dụ hoàn chỉnh: hai test độc lập dùng cùng module shipping
+## 7. Complete Example: Two Independent Tests Sharing the Shipping Module
 
-Ví dụ dưới đây kiểm tra cùng một contract qua **hai test khác nhau**: sau `OrderPaid(orderId)`, listener tạo một bản ghi shipment `READY`. Cách tổ chức phải bảo đảm cả hai test chạy **theo thứ tự bất kỳ** và chạy lại nhiều lần đều cho kết quả đúng.
+The example below checks the same contract across **two separate tests**: after `OrderPaid(orderId)`, the listener creates a `READY` shipment record. The organization must guarantee both tests pass in **any execution order** and across repeated runs.
 
-### 7.1. Dependency test và schema
+### 7.1. Test Dependency and Schema
 
-Test starter của Spring Modulith (Maven):
+Spring Modulith test starter (Maven):
 
 ```xml
 <dependency>
@@ -303,7 +303,7 @@ Test starter của Spring Modulith (Maven):
 </dependency>
 ```
 
-Schema minh họa do migration tạo:
+Illustrative schema created by migrations:
 
 ```sql
 CREATE TABLE shipments (
@@ -312,9 +312,9 @@ CREATE TABLE shipments (
 );
 ```
 
-Trong dự án thật, Spring Boot cần datasource, JDBC/JPA và transaction manager phù hợp. Database test nên được khởi tạo từ migration để không phụ thuộc dữ liệu của máy cá nhân.
+In a real project, Spring Boot needs a datasource, JDBC/JPA, and an appropriate transaction manager. Test databases should be initialized from migrations so they never depend on local developer data.
 
-### 7.2. Event đầu vào — API công khai module order
+### 7.2. Input Event — Public API of the Order Module
 
 `com/acme/order/OrderPaid.java`:
 
@@ -326,9 +326,9 @@ import java.util.UUID;
 public record OrderPaid(UUID orderId) {}
 ```
 
-Event đặt ở package gốc module `order` (API công khai theo mô hình Spring Modulith mặc định). Nếu contract nằm trong subpackage, dùng named interface/công bố API thích hợp; tránh import lớp nội bộ không được phép.
+The event resides in the root package of `order` (public API under the default Spring Modulith module model). If the contract is placed in a subpackage, use an appropriate named interface/API declaration; avoid disallowed internal imports.
 
-### 7.3. Read model shipping
+### 7.3. Shipping Read Model
 
 `com/acme/shipping/ShipmentView.java`:
 
@@ -386,9 +386,9 @@ class ShippingReadModel {
 }
 ```
 
-`findByOrderId` trả `Optional.empty()` khi chưa có bản ghi. Điều này phù hợp với polling; mỗi lần gọi đọc trạng thái hiện tại, không giữ một snapshot bất biến trước stimulus.
+`findByOrderId` returns `Optional.empty()` when no row exists yet. This works well with polling; each call reads the current state instead of holding an immutable pre-stimulus snapshot.
 
-### 7.4. Listener async sau commit
+### 7.4. Async After-Commit Listener
 
 `com/acme/shipping/ShippingHandler.java`:
 
@@ -415,9 +415,9 @@ class ShippingHandler {
 }
 ```
 
-`@ApplicationModuleListener` xử lý sự kiện sau commit, bất đồng bộ và trong transaction mới. Test **phải chờ trạng thái DB quan sát được**, chứ không assume gọi `publish` xong là listener đã commit.
+`@ApplicationModuleListener` handles events after commit, asynchronously, and in a new transaction. Tests **must wait for observable DB state**, rather than assuming `publish` returning means the listener committed.
 
-### 7.5. Lớp test có hai method độc lập
+### 7.5. Test Class with Two Independent Methods
 
 `src/test/java/com/acme/shipping/ShippingIsolationTests.java`:
 
@@ -454,10 +454,10 @@ class ShippingIsolationTests {
 
     private void verifyReadyShipment(UUID orderId, Scenario scenario) {
 
-        // GIVEN: không có dữ liệu trước của ID hiện tại.
+        // GIVEN: no pre-existing data for the current ID.
         assertThat(shipments.findByOrderId(orderId)).isEmpty();
 
-        // WHEN: phát đúng một stimulus cho ID hiện tại.
+        // WHEN: publish exactly one stimulus for the current ID.
         scenario.publish(new OrderPaid(orderId))
                 .andCleanup(() -> transactions.executeWithoutResult(tx ->
                         shipments.deleteByOrderId(orderId)))
@@ -476,29 +476,29 @@ class ShippingIsolationTests {
 }
 ```
 
-**Vì sao hai test độc lập?**
+**Why are these two tests independent?**
 
-1. Mỗi test nhận tham số `Scenario` ở method của mình, không dùng field `static` để giữ DSL.
-2. Mỗi test tạo `UUID.randomUUID()` độc lập, không dùng ID hoặc entity do test khác tạo.
-3. `assertThat(...).isEmpty()` kiểm tra **tiền điều kiện cho ID hiện tại**, phát hiện sớm dữ liệu cũ/trùng ID.
-4. `Scenario.publish(...)` phát event đầu vào **đúng một lần**.
-5. Predicate đợi bản ghi thực sự đạt `READY`, giúp phân biệt “đã insert” và “đã hoàn tất”.
-6. `andCleanup(...)` chỉ xóa record của **orderId hiện tại**, thông qua transaction phù hợp.
-7. Không test nào cần chạy trước test còn lại. Có thể đổi thứ tự, lặp lại hoặc chạy một test độc lập.
+1. Each test receives its own `Scenario` parameter in its method, without storing the DSL in a `static` field.
+2. Each test generates an independent `UUID.randomUUID()`, never reusing IDs or entities created by another test.
+3. `assertThat(...).isEmpty()` verifies the **precondition for the current ID**, catching stale data or ID collisions early.
+4. `Scenario.publish(...)` emits the input event **exactly once**.
+5. The predicate waits until the record actually reaches `READY`, distinguishing "inserted" from "completed".
+6. `andCleanup(...)` deletes only the record for **the current `orderId`**, inside an appropriate transaction.
+7. Neither test depends on running before the other. You can reorder, repeat, or run a single test in isolation.
 
-**Giới hạn:** listener trong ví dụ chỉ ghi một bảng, và query `READY` là tín hiệu đủ mạnh để dọn record sau commit. Nếu handler còn làm các tác vụ async **sau** khi ghi `READY`, cần thay tín hiệu hoàn tất hoặc chờ các tác vụ đó trước cleanup. Khi có nhiều bảng/khóa ngoại, cleanup phải dọn tất cả side effect theo thứ tự phù hợp.
+**Limitation:** the listener in this example writes to a single table, so querying `READY` is a strong enough signal to clean up after commit. If a handler performs additional async work **after** writing `READY`, switch to a stronger completion signal or wait for those tasks before cleanup. When multiple tables/foreign keys exist, cleanup must delete all side effects in proper order.
 
-## 8. Cleanup phải bao phủ đúng dữ liệu đã commit
+## 8. Cleanup Must Cover All Committed Data
 
-`Scenario.andCleanup(...)` cho phép đăng ký dọn sau kịch bản, kể cả khi điều kiện chờ hoặc assertion thất bại. Tuy nhiên, cần nhận biết ba loại dữ liệu:
+`Scenario.andCleanup(...)` registers post-scenario cleanup, even when wait conditions or assertions fail. However, you must recognize three categories of data:
 
-| Loại | Ví dụ | Gợi ý dọn |
+| Category | Example | Cleanup Suggestion |
 | --- | --- | --- |
-| **Given đã commit** | `OrderRow` hoặc `ProductRow` test tạo trước stimulus | `@AfterEach`, helper cleanup có transaction hoặc database fixture reset |
-| **Stimulus đã commit** | Service `placeOrder` ghi order và phát event | `andCleanup(...)` theo result/ID hoặc helper dọn sau test |
-| **Listener đã commit** | Shipment, stock reservation, projection, event publication entry | Chờ tín hiệu hoàn tất rồi dọn theo aggregate ID hoặc reset DB test |
+| **Committed Given** | `OrderRow` or `ProductRow` created before stimulus | `@AfterEach`, transactional cleanup helper, or database fixture reset |
+| **Committed Stimulus** | `placeOrder` service saves order and emits event | `andCleanup(...)` using result/ID or post-test helper |
+| **Committed Listener** | Shipment, stock reservation, projection, event publication entry | Wait for completion signal, then delete by aggregate ID or reset test DB |
 
-Một ví dụ cleanup nhiều bảng:
+Multi-table cleanup example:
 
 ```java
 scenario.publish(new OrderPaid(orderId))
@@ -512,32 +512,32 @@ scenario.publish(new OrderPaid(orderId))
         .andVerify(ready -> assertThat(ready).isTrue());
 ```
 
-`shipmentItems`, `shipments`, `orders` và `shipmentQuery` trong đoạn này là các bean do dự án định nghĩa. Thứ tự xóa tùy ràng buộc khóa ngoại; không xóa cả bảng khi có test chạy song song.
+`shipmentItems`, `shipments`, `orders`, and `shipmentQuery` here are project-defined beans. Deletion order depends on foreign-key constraints; never wipe entire tables when tests run in parallel.
 
-### 8.1. Trường hợp cleanup cũng có thể thất bại
+### 8.1. Ways Cleanup Itself Can Fail
 
-- Listener chưa commit khi event kết quả đã xuất hiện; cleanup xóa quá sớm hoặc bị khóa.
-- Thao tác `DELETE` vi phạm foreign key do dọn sai thứ tự.
-- Cleanup dùng transaction ngoài đã bị rollback-only.
-- Fixture Given được tạo **trước Scenario** nhưng lỗi xảy ra trước khi đăng ký `andCleanup`, nên helper không được gọi.
-- Listener retry sau khi cleanup, tái tạo dữ liệu đã xóa.
+- The listener had not committed yet when an outcome event appeared; cleanup deletes too early or hits locks.
+- `DELETE` statements violate foreign keys due to wrong deletion order.
+- Cleanup runs inside an outer transaction already marked rollback-only.
+- Given fixtures were created **before Scenario**, yet an error occurred before registering `andCleanup`, so the helper never runs.
+- The listener retries after cleanup, recreating deleted rows.
 
-Cách xử lý phụ thuộc phạm vi: chờ state cuối đủ mạnh, dùng `TransactionTemplate` thích hợp, tách test database, hoặc có `@AfterEach`/reset hạ tầng.
+Resolution depends on scope: wait on a strong enough final state, use an appropriate `TransactionTemplate`, isolate test databases, or add `@AfterEach`/infrastructure resets.
 
-### 8.2. Đừng xóa cả event publication registry một cách tùy tiện
+### 8.2. Never Blindly Wipe the Event Publication Registry
 
-Nếu ứng dụng dùng **Event Publication Registry** của Spring Modulith, các publication record có thể được lưu trong database, có trạng thái completed/failed/pending tùy phiên bản và cấu hình. Chúng không tự biến mất chỉ vì test method kết thúc.
+If the application uses Spring Modulith's **Event Publication Registry**, publication records may be persisted in the database with completed/failed/pending statuses depending on version and config. They do not vanish automatically when a test method finishes.
 
-Trong test cô lập, cân nhắc database/schema riêng và cơ chế reset có kiểm soát. Không xóa bừa toàn bộ bảng publication của môi trường chia sẻ với test khác; điều này có thể làm mất thông tin retry của những task còn chạy.
+In isolated tests, consider dedicated databases/schemas and controlled resets. Never truncate the entire publication table in an environment shared with other tests; doing so can erase retry state for still-running tasks.
 
-## 9. Event trễ và test chạy song song: nguồn nhiễu khó thấy
+## 9. Delayed Events and Parallel Tests: A Subtle Source of Interference
 
-Giả sử:
+Suppose:
 
-- Test A phát `OrderPaid(A)` và chờ `ShipmentReady(A)`.
-- Listener A bận nên event của A đến muộn.
-- Test B bắt đầu trong khi listener A vẫn đang chạy.
-- Test B phát `OrderPaid(B)`, và cả hai event đều có cùng class `ShipmentReady`.
+- Test A publishes `OrderPaid(A)` and waits for `ShipmentReady(A)`.
+- Listener A is busy, so A's event arrives late.
+- Test B starts while listener A is still running.
+- Test B publishes `OrderPaid(B)`, and both events share the `ShipmentReady` class.
 
 ```mermaid
 sequenceDiagram
@@ -546,140 +546,140 @@ sequenceDiagram
     participant EA as Listener A
     participant EB as Listener B
     TA->>EA: OrderPaid(A)
-    TA-->>TA: Timeout hoặc test kết thúc
+    TA-->>TA: Timeout or test ends
     TB->>EB: OrderPaid(B)
-    EA-->>TB: ShipmentReady(A) xuất hiện lúc B đang chạy
-    Note over TB: Nếu chỉ lọc theo type, B có thể pass sai
-    EB-->>TB: ShipmentReady(B) xuất hiện sau đó
+    EA-->>TB: ShipmentReady(A) arrives while B is running
+    Note over TB: If filtered only by type, B may falsely pass
+    EB-->>TB: ShipmentReady(B) arrives later
 ```
 
-`@ApplicationModuleTest` **không mặc nhiên tạo một executor/DB mới cho mỗi test**. Spring context được cache theo cấu hình và các task đã lên lịch có thể tiếp tục chạy trong lúc test khác đang thực thi.
+`@ApplicationModuleTest` **does not automatically create a fresh executor/DB per test**. Spring contexts are cached by configuration, and already-scheduled tasks can continue running while another test executes.
 
-Biện pháp:
+Countermeasures:
 
-1. **Matcher theo ID**: `matchingMappedValue(ShipmentReady::orderId, orderId)`.
-2. **Dữ liệu riêng**: ID ngẫu nhiên, fixture tên duy nhất, không dùng khóa cố định như `orderId = 1`.
-3. **Điều kiện hoàn tất có ý nghĩa**: nếu có DB, chờ `READY` đã commit thay vì chỉ một event trước commit.
-4. **Cleanup theo ID**: không gọi `deleteAll()` trên dữ liệu được chia sẻ với test chạy song song.
-5. **Không mặc định song song** cho các test dùng tài nguyên toàn cục không thể cô lập; cân nhắc `@ResourceLock` của JUnit cho tài nguyên thật sự chia sẻ.
-6. **Kiểm tra thread/executor** và cấu hình `spring.modulith.test.thread-bound-published-events` khi có vấn đề giao thoa event.
+1. **ID matchers**: `matchingMappedValue(ShipmentReady::orderId, orderId)`.
+2. **Isolated data**: random IDs, uniquely named fixtures, no fixed keys like `orderId = 1`.
+3. **Meaningful completion conditions**: when using a DB, wait for committed `READY` rather than a pre-commit event.
+4. **Key-scoped cleanup**: never call `deleteAll()` on data shared with parallel tests.
+5. **Do not parallelize by default** for tests touching global resources that cannot be isolated; consider JUnit's `@ResourceLock` for genuinely shared resources.
+6. **Check threads/executors** and `spring.modulith.test.thread-bound-published-events` when event cross-talk occurs.
 
-### `@ResourceLock` khi thật sự không thể cô lập resource
+### `@ResourceLock` When a Resource Truly Cannot Be Isolated
 
-Ví dụ hai test bắt buộc thay đổi cùng một cấu hình global:
+For instance, two tests must mutate the same global configuration:
 
 ```java
 @ResourceLock(value = "shared-carrier-stub",
               mode = ResourceAccessMode.READ_WRITE)
 @Test
 void usesSharedStub(Scenario scenario) {
-    // Không chạy đồng thời với test giữ cùng resource lock.
+    // Does not run concurrently with tests holding the same resource lock.
 }
 ```
 
-Đây là annotation của **JUnit Jupiter**, không phải Spring Modulith. Dùng lock cùng tên cho tất cả test tranh chấp resource đó. Lock giảm concurrency, vì vậy ưu tiên fixture/instance riêng nếu có thể.
+This is a **JUnit Jupiter** annotation, not Spring Modulith. Use the same lock name on all tests contending for that resource. Locks reduce concurrency, so prefer isolated fixtures/instances whenever possible.
 
-**Lưu ý:** `@ResourceLock` chỉ đồng bộ những test tuân thủ cùng lock trong một test engine. Nó không ngăn một ứng dụng ngoài hoặc một process CI khác truy cập broker/DB dùng chung.
+**Note:** `@ResourceLock` only synchronizes tests honoring the same lock inside one test engine. It does not prevent external applications or separate CI processes from accessing a shared broker/DB.
 
-## 10. Tại sao `@DirtiesContext` không phải giải pháp mặc định?
+## 10. Why `@DirtiesContext` Is Not the Default Solution
 
-Nếu singleton bean có state không thể reset, `@DirtiesContext` có thể giúp xây lại Spring context. Nhưng nó có chi phí:
+If a singleton bean holds state that cannot be reset, `@DirtiesContext` can rebuild the Spring context. However, it carries costs:
 
-- Bootstrap lại Spring context, tạo bean, migration và kết nối hạ tầng.
-- Làm giảm hiệu quả TestContext cache.
-- Có thể khiến cả suite chậm đáng kể.
-- **Không** hoàn tác dữ liệu đã commit trong database hay side effect ngoài.
-- Có thể gây thêm race nếu task async cũ vẫn đang xử lý khi context được đóng.
+- Re-bootstraps the Spring context, bean creation, migrations, and infrastructure connections.
+- Reduces TestContext cache efficiency.
+- Can slow down the entire test suite significantly.
+- **Does not** undo committed DB data or external side effects.
+- Can introduce extra races if old async tasks are still running while the context shuts down.
 
-Ưu tiên phân cấp:
+Prioritize in order:
 
-1. **Dùng stateless service** hoặc scope phù hợp nếu thiết kế production cho phép.
-2. **Dùng ID riêng**, reset cache/fixture theo business key.
-3. **Dùng cleanup** trong transaction phù hợp.
-4. **Dùng database/schema/container test cô lập** khi cần reset toàn bộ state bền vững.
-5. **Chỉ cuối cùng** đánh dấu `@DirtiesContext` khi Spring singleton/context thực sự bị thay đổi không thể phục hồi an toàn.
+1. **Use stateless services** or appropriate scopes where production design allows.
+2. **Use unique IDs**, resetting caches/fixtures by business key.
+3. **Use cleanup** inside appropriate transactions.
+4. **Use isolated test databases/schemas/containers** when all durable state must be reset.
+5. **Only as a last resort**, mark `@DirtiesContext` when Spring singletons/context were genuinely mutated without a safe reset path.
 
-Một test **có thể pass khi chạy riêng nhưng fail khi chạy cả suite** là dấu hiệu mạnh cần kiểm tra state leakage. Tuy nhiên, lỗi cũng có thể đến từ thứ tự database migration, timeout CI hoặc khác biệt cấu hình; không mặc định quy mọi flaky test cho context cache.
+A test that **passes alone but fails in the full suite** is a strong signal to check for state leakage. Still, failures can also stem from database migration ordering, CI timeouts, or config differences; never automatically blame every flaky test on context caching.
 
-## 11. `@Transactional`, `TestTransaction` và fixture: cần đúng ranh giới
+## 11. `@Transactional`, `TestTransaction`, and Fixtures: Getting Boundaries Right
 
-Spring TestContext thường rollback transaction của một test gắn `@Transactional` sau khi method kết thúc. Điều đó rất hữu ích với các lệnh repository **tham gia cùng test-managed transaction**.
+Spring TestContext normally rolls back a `@Transactional` test's transaction after the method finishes. That is great for repository calls **participating in the same test-managed transaction**.
 
-Nhưng có ba ranh giới khác:
+Yet there are three distinct boundaries:
 
-1. **Test-managed transaction:** do Spring TestContext quản lý cho `@Transactional` test.
-2. **Spring/application transaction:** do service hoặc `Scenario` mở, có thể dùng `REQUIRES_NEW`.
-3. **Async listener transaction:** do `@ApplicationModuleListener` xử lý sau commit, thường trên thread khác.
+1. **Test-managed transaction:** managed by Spring TestContext for `@Transactional` tests.
+2. **Spring/application transaction:** opened by a service or `Scenario`, possibly using `REQUIRES_NEW`.
+3. **Async listener transaction:** run by `@ApplicationModuleListener` after commit, typically on another thread.
 
-Chúng không tự hợp nhất thành một transaction bao trùm mọi tác vụ.
+They do not automatically merge into one overarching transaction.
 
-Khi muốn chủ động commit phần Given của `@Transactional` test, Spring TestContext có API `TestTransaction`:
+When you intentionally want to commit the Given portion of a `@Transactional` test, Spring TestContext offers the `TestTransaction` API:
 
 ```java
-// Chỉ minh họa cho test thực sự đang chạy trong test-managed transaction.
+// Illustrative only for tests actually running in a test-managed transaction.
 orders.insert(new OrderRow(orderId, "PAID"));
 
 TestTransaction.flagForCommit();
 TestTransaction.end();
 
-// Từ đây, phần Given đã commit trước khi phát event.
+// From here on, Given is committed before publishing the event.
 scenario.publish(new OrderPaid(orderId))
         .andWaitForEventOfType(ShipmentReady.class)
         .matching(e -> e.orderId().equals(orderId))
         .toArrive();
 ```
 
-Đoạn này yêu cầu đúng import của `TestTransaction` và ứng dụng đã cấu hình `PlatformTransactionManager`. Sau khi `end()`, test-managed transaction kết thúc; muốn mở lại phải dùng `TestTransaction.start()` nếu quy trình test cần. Khi không có `@Transactional` bao ngoài, `TransactionTemplate` đơn giản và dễ hiểu hơn.
+This requires importing `TestTransaction` and having a configured `PlatformTransactionManager`. After `end()`, the test-managed transaction ends; call `TestTransaction.start()` to reopen one if needed. Without an outer `@Transactional`, `TransactionTemplate` is simpler and clearer.
 
-**Lựa chọn tốt nhất:** xác định rõ *Given phải commit hay không*, rồi dùng ít transaction lồng nhau nhất có thể. Đừng thêm `@Transactional` theo thói quen cho một test vốn phải quan sát listener chạy trong transaction khác.
+**Best practice:** decide explicitly *whether Given must commit*, then use as few nested transactions as possible. Never slap `@Transactional` onto a test out of habit when it must observe listeners running in other transactions.
 
-## 12. Mock, clock, cache và state ngoài database
+## 12. Mocks, Clocks, Caches, and Non-Database State
 
-Không phải mọi state leakage đều liên quan SQL.
+Not all state leakage involves SQL.
 
-### 12.1. Mock được dùng qua context
+### 12.1. Mocks Shared Through the Context
 
-`@MockitoBean` hoặc cơ chế mock tương ứng phiên bản Spring Boot/Spring Framework cho phép thay dependency ngoài của module trong `@ApplicationModuleTest`. Test framework có cơ chế quản lý vòng đời mock, nhưng bài test vẫn cần:
+`@MockitoBean` (or the equivalent mock mechanism for your Spring Boot/Spring Framework version) replaces external module dependencies inside `@ApplicationModuleTest`. The test framework manages mock lifecycles, yet tests still need to:
 
-- Không dựa vào **stubbing của test khác**.
-- Thiết lập stub trong chính test hoặc setup phù hợp.
-- Xác nhận số lần gọi theo `orderId`/argument của test hiện tại.
-- Tránh chia sẻ một mock mutable giữa các test chạy song song mà không có chiến lược cô lập.
+- Never rely on **stubbing from another test**.
+- Set up stubs inside the test itself or dedicated setup.
+- Verify invocation counts scoped to the current test's `orderId`/arguments.
+- Avoid sharing mutable mocks across parallel tests without an isolation strategy.
 
-Chỉ mock **biên ngoài**; đừng mock luôn listener hoặc repository nội bộ mà kịch bản định kiểm, vì test có thể pass mà không chạy code nghiệp vụ thật.
+Mock only **external boundaries**; never mock the very listener or internal repository the scenario intends to verify, or tests will pass without running real business code.
 
-### 12.2. Clock và dữ liệu thời gian
+### 12.2. Clocks and Time-Dependent Data
 
-`Clock.systemUTC()` phụ thuộc thời gian thực; test gần nửa đêm hoặc DST có thể cho kết quả khác nhau. Nếu logic module phụ thuộc thời gian, inject một `Clock` kiểm soát được trong context test. Tuy nhiên, **đổi một mutable singleton Clock trong test A** có thể ảnh hưởng test B nếu context được cache. Ưu tiên cấu hình clock cố định theo test context hoặc reset có kiểm soát.
+`Clock.systemUTC()` depends on real wall-clock time; tests near midnight or DST transitions can yield different results. If module logic depends on time, inject a controllable `Clock` in the test context. However, **mutating a mutable singleton Clock in test A** can affect test B if the context is cached. Prefer fixed clocks per context or controlled resets.
 
-### 12.3. Static field và external cache
+### 12.3. Static Fields and External Caches
 
-Một `static Map`, Redis test, file hệ thống, queue hoặc test HTTP stub có state **nằm ngoài vòng đời `Scenario` và có thể ngoài Spring context**. `@DirtiesContext` không giải quyết chúng. Dùng namespace/key riêng hoặc reset resource rõ ràng.
+A `static Map`, test Redis instance, filesystem paths, queues, or test HTTP stubs hold state **outside `Scenario`'s lifecycle and potentially outside the Spring context**. `@DirtiesContext` does not reset them. Use unique namespaces/keys or explicit resource resets.
 
-### 12.4. Event registry và retry
+### 12.4. Event Registry and Retries
 
-Với `@ApplicationModuleListener`, event có thể được resubmit khi ứng dụng dùng event publication registry và cơ chế retry/recovery phù hợp. Một listener của test A có thể tạo side effect sau khi test A kết thúc nếu xử lý chưa được cô lập.
+With `@ApplicationModuleListener`, events can be resubmitted when the application uses the Event Publication Registry and retry/recovery mechanisms. A listener from test A could create side effects after test A finishes if processing isn't isolated.
 
-Dùng business key idempotent, unique constraint và test recovery riêng. `Scenario.toArrive()` thường chỉ xác nhận **ít nhất một** event phù hợp, không chứng minh không còn retry hoặc exactly-once effect.
+Use idempotent business keys, unique constraints, and dedicated recovery tests. `Scenario.toArrive()` normally asserts **at least one** matching event, not that no retries remain or effects occurred exactly once.
 
-## 13. Bảng chẩn đoán state leakage
+## 13. State Leakage Diagnostic Table
 
-| Triệu chứng | State có thể bị rò rỉ | Cách xác minh | Hướng sửa |
+| Symptom | Potentially Leaking State | How to Verify | Fix Direction |
 | --- | --- | --- | --- |
-| Test B pass dù listener đã tắt. | Event của A đến muộn hoặc map global còn `READY`. | Matcher theo ID; kiểm tra event payload và bean state. | ID riêng, điều kiện chờ đúng, cleanup map. |
-| Test A pass, B lỗi duplicate key. | Database còn record với khóa cố định. | Query `order_id` trước B. | UUID riêng, delete theo ID, database test độc lập. |
-| Test pass riêng, fail khi chạy cả suite. | Context cache, DB fixture, static cache hoặc executor. | Đổi thứ tự test, chạy lặp lại, bật log tương ứng. | Giảm shared state, cleanup, kiểm soát parallel. |
-| DB vẫn còn shipment sau test `@Transactional`. | `Scenario`/listener commit transaction riêng. | Kiểm tra propagation và query DB sau test. | `andCleanup(...)` hoặc reset DB. |
-| Listener không tìm thấy Given. | Given chưa commit trong test-managed transaction. | Đọc Given từ transaction độc lập. | Commit fixture trước stimulus. |
-| Test state timeout dù DB đã có `READY`. | Supplier giữ snapshot/cached value. | Log query mỗi lần poll, kiểm tra isolation. | Đọc lại bằng supplier mới, transaction phù hợp. |
-| Test B thấy giá trị singleton từ A. | Spring context được tái sử dụng. | In/log bean identity hoặc đọc state trước B. | Reset bean theo khóa; `@DirtiesContext` khi bắt buộc. |
-| Dọn dữ liệu làm test song song khác fail. | Cleanup quá rộng, `deleteAll()`. | Chạy suite song song, kiểm tra khóa bị xóa. | Cleanup theo ID, test isolation hoặc lock. |
-| Event test pass nhưng DB chưa commit. | Listener phát event trước commit. | Quan sát transaction và query DB độc lập. | Chờ state bền vững sau commit. |
-| Bật thread-bound rồi mất event async. | Listener dùng executor thread pool không phải descendant thread. | Kiểm tra cách tạo thread và cấu hình property. | Giữ ID matcher; điều chỉnh config có kiểm chứng. |
+| Test B passes even with listener disabled. | Delayed event from A or global map still has `READY`. | Filter by ID; inspect event payload and bean state. | Unique IDs, proper wait criteria, map cleanup. |
+| Test A passes, B hits duplicate key. | Database still holds row with fixed key. | Query `order_id` before B. | Unique UUIDs, delete by ID, isolated test database. |
+| Passes alone, fails in full suite. | Context cache, DB fixtures, static cache, or executor. | Reorder tests, run repeatedly, enable targeted logs. | Reduce shared state, clean up, control parallelism. |
+| DB still has shipment after `@Transactional` test. | `Scenario`/listener committed separate transactions. | Inspect propagation and query DB after test. | `andCleanup(...)` or DB reset. |
+| Listener cannot find Given. | Given uncommitted in test-managed transaction. | Read Given from a separate transaction. | Commit fixtures before stimulus. |
+| State test times out though DB has `READY`. | Supplier holds a snapshot/cached value. | Log query per poll, inspect isolation. | Re-query in a fresh supplier with proper transaction. |
+| Test B observes singleton value from A. | Spring context was reused. | Log bean identity or inspect state before B. | Reset bean by key; `@DirtiesContext` when unavoidable. |
+| Cleanup causes another parallel test to fail. | Overly broad cleanup, `deleteAll()`. | Run suite in parallel, trace deleted keys. | Key-scoped cleanup, test isolation, or locks. |
+| Event test passes yet DB is uncommitted. | Listener emitted event before commit. | Inspect transactions and query DB independently. | Wait for durable post-commit state. |
+| Enabling thread-bound drops async events. | Listener uses a pre-created thread pool, not a descendant thread. | Check thread creation and property config. | Keep ID matchers; verify config changes carefully. |
 
-## 14. Quality gate CI cần kiểm soát state theo phạm vi
+## 14. CI Quality Gate Needs Scope-Aware State Control
 
-Một pipeline Spring Modulith nên có cả **kiểm tra kiến trúc** và **kiểm tra hành vi**:
+A Spring Modulith pipeline should include both **architectural checks** and **behavioral checks**:
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -694,66 +694,66 @@ class ArchitectureVerificationTests {
 }
 ```
 
-`Application.class` là lớp Spring Boot application của dự án. `ApplicationModules.verify()` giúp phát hiện truy cập vào package nội bộ, phụ thuộc vòng và vi phạm ràng buộc module. Nó không kiểm tra được dữ liệu DB bị rò giữa các test.
+`Application.class` is your project's Spring Boot application class. `ApplicationModules.verify()` detects internal package accesses, cyclic dependencies, and violated module constraints. It cannot detect DB data leaking between tests.
 
-Ngược lại, `Scenario` chứng minh hành vi theo stimulus và điều kiện chờ, nhưng không tự phát hiện import nội bộ sai.
+Conversely, `Scenario` proves behavior given stimuli and wait conditions, yet does not automatically detect invalid internal imports.
 
-**Đề xuất quality gate:**
+**Quality gate recommendations:**
 
-- Chạy test bằng `./mvnw test` hoặc `./gradlew test`, tùy build tool.
-- Kiểm tra test qua **một lần chạy cả suite**, không chỉ từng test riêng.
-- Có phép chạy lặp lại và chạy song song **khi hạ tầng/fixture được thiết kế để hỗ trợ**.
-- Dùng migration/test database rõ ràng; cân nhắc Testcontainers để gần engine production.
-- Dùng `UUID`/business key riêng, không mặc định ID cố định.
-- Với async listener, chờ điều kiện cuối có nghĩa nghiệp vụ, không dùng `Thread.sleep` cố định.
-- Cleanup theo khóa, dọn cả Given lẫn side effect đã commit.
-- Chỉ bật `@DirtiesContext` ở những test làm bẩn context thật sự.
-- Có log correlation ID và thông tin lỗi listener để chẩn đoán timeout.
-- Không che flaky test bằng việc tăng timeout vô hạn hoặc retry build cho tới khi xanh.
+- Run tests via `./mvnw test` or `./gradlew test`, per build tool.
+- Validate tests via **a full-suite run**, not just running tests individually.
+- Test repeatable runs and parallel execution **when infrastructure and fixtures are designed to support it**.
+- Use explicit migrations/test databases; consider Testcontainers to match production engines closely.
+- Use unique `UUID`/business keys instead of hardcoded fixed IDs.
+- For async listeners, wait for business-meaningful final conditions instead of fixed `Thread.sleep`.
+- Clean up by key, removing both committed Given data and committed side effects.
+- Enable `@DirtiesContext` only on tests that genuinely dirty the context.
+- Log correlation IDs and listener error details to diagnose timeouts.
+- Never mask flaky tests by raising timeouts indefinitely or retrying builds until green.
 
-### Checklist phân biệt các phạm vi
+### Checklist for Distinguishing Scopes
 
-- [ ] Có nêu rõ scope của `Scenario` và `PublishedEvents` trong từng method.
-- [ ] Không dùng lại DSL hay fixture mutable `static` giữa test.
-- [ ] Biết context có thể được cache và singleton không tự reset.
-- [ ] Mỗi test có `orderId` độc lập; event matcher lọc theo đúng ID.
-- [ ] Given mà listener cần đọc đã commit trước stimulus.
-- [ ] Đã xác định transaction nào commit và vì sao rollback JUnit chưa đủ.
-- [ ] Có `andCleanup(...)` hoặc chiến lược dọn DB/test container đúng phạm vi.
-- [ ] Supplier của state query đọc dữ liệu mới, predicate kiểm tra trạng thái đích.
-- [ ] Tác vụ async không thể sửa dữ liệu sau khi cleanup hoàn tất, hoặc đã có biện pháp cô lập.
-- [ ] Nếu test chạy song song, không dùng cleanup toàn cục trên resource chia sẻ.
-- [ ] Cấu hình `thread-bound-published-events` được lựa chọn dựa trên executor thực tế.
-- [ ] Có test `ApplicationModules.verify()` song song với test hành vi.
+- [ ] Explicitly understand the scope of `Scenario` and `PublishedEvents` per method.
+- [ ] Do not reuse DSL objects or mutable `static` fixtures across tests.
+- [ ] Aware that contexts can be cached and singletons do not auto-reset.
+- [ ] Each test has an independent `orderId`; event matchers filter by that exact ID.
+- [ ] Given data needed by listeners commits before the stimulus.
+- [ ] Know which transactions commit and why JUnit rollback is insufficient.
+- [ ] Have `andCleanup(...)` or an appropriately scoped DB/test-container reset strategy.
+- [ ] State query supplier reads fresh data, and predicate checks target state.
+- [ ] Async tasks cannot mutate data after cleanup finishes, or isolation prevents interference.
+- [ ] If tests run in parallel, avoid global cleanup on shared resources.
+- [ ] `thread-bound-published-events` setting is chosen based on actual executor behavior.
+- [ ] Run `ApplicationModules.verify()` alongside behavioral tests.
 
-## 15. Bài tập thực hành
+## 15. Practice Exercises
 
-Sử dụng module `shipping` và test ở mục 7.
+Use the `shipping` module and test from section 7.
 
-1. **Hai test cùng khóa:** Thay `UUID.randomUUID()` bằng `UUID.fromString("00000000-0000-0000-0000-000000000001")` ở cả hai method và bỏ cleanup. Dự đoán test nào lỗi khi chạy lần đầu và khi chạy lại suite.
-2. **Singleton rò state:** Viết một `InMemoryShipmentView` lưu `Map<UUID,String>` rồi cho test A ghi `READY` mà không dọn. Giải thích vì sao test B thấy state A dù JUnit tạo instance test class mới.
-3. **Rollback tưởng tượng:** Đặt `@Transactional` lên lớp test shipping. Giải thích vì sao bản ghi do `@ApplicationModuleListener` tạo vẫn có thể tồn tại sau test.
-4. **Given chưa commit:** Listener đọc bảng `orders` sau commit, còn Given được insert trong transaction của JUnit. Hãy thay bằng cách chuẩn bị fixture đã commit để listener nhìn thấy.
-5. **Event đến muộn:** Test A tạo `ShipmentReady(A)` trễ, test B đợi `ShipmentReady(B)`. Viết matcher để B không pass nhầm vì A.
-6. **Dọn theo khóa:** Viết `andCleanup(...)` xóa shipment, reservation và order của một `orderId` cụ thể, theo thứ tự khóa ngoại.
-7. **DirtiesContext:** Phân tích trường hợp nào cần `@DirtiesContext` và tại sao nó không xóa record DB đã commit hoặc message ở Kafka.
-8. **Thread-bound:** Theo mô hình listener dùng thread pool đã tạo trước, bật `spring.modulith.test.thread-bound-published-events=true` có thể tác động ra sao đến test chờ event? Vì sao vẫn cần correlation ID?
-9. **State predicate:** Một query trả `Optional.of(ShipmentView(orderId, "PENDING"))`. Tại sao overload `andWaitForStateChange(supplier)` chưa đủ để chờ `READY`?
-10. **Song song:** Hai test cùng gọi `deleteAll()` trong `@AfterEach` trên chung database. Chỉ ra race condition và đề xuất thiết kế an toàn hơn.
-11. **Event registry:** Khi listener retry sau timeout, giải thích khả năng dữ liệu test A quay trở lại dù cleanup đã chạy; đề xuất điều kiện hoàn tất hoặc cách cô lập database.
-12. **CI và kiến trúc:** Module shipping import `com.acme.order.internal.OrderRepositoryImpl`. Bài `Scenario` có thể pass nhưng phép kiểm nào phát hiện sai kiến trúc?
+1. **Two tests sharing a key:** Replace `UUID.randomUUID()` with `UUID.fromString("00000000-0000-0000-0000-000000000001")` in both methods and remove cleanup. Predict which test fails on the first run and on repeated suite runs.
+2. **Leaking singleton:** Write an `InMemoryShipmentView` storing `Map<UUID,String>` and have test A record `READY` without cleaning up. Explain why test B sees A's state even though JUnit creates a new test class instance.
+3. **Illusory rollback:** Annotate the shipping test class with `@Transactional`. Explain why rows created by `@ApplicationModuleListener` can still persist after the test.
+4. **Uncommitted Given:** The listener reads the `orders` table after commit, while Given inserts inside JUnit's transaction. Replace this with committed fixture setup so the listener sees it.
+5. **Delayed event:** Test A produces `ShipmentReady(A)` late while test B waits for `ShipmentReady(B)`. Write a matcher so B cannot falsely pass from A.
+6. **Key-scoped cleanup:** Write `andCleanup(...)` deleting shipment, reservation, and order rows for a specific `orderId` in foreign-key order.
+7. **DirtiesContext:** Analyze when `@DirtiesContext` is needed and why it does not erase committed DB records or Kafka messages.
+8. **Thread-bound:** Under a listener using a pre-existing thread pool, how might enabling `spring.modulith.test.thread-bound-published-events=true` affect event-waiting tests? Why are correlation IDs still necessary?
+9. **State predicate:** A query returns `Optional.of(ShipmentView(orderId, "PENDING"))`. Why is `andWaitForStateChange(supplier)` insufficient to wait for `READY`?
+10. **Parallelism:** Two tests both call `deleteAll()` inside `@AfterEach` on a shared database. Point out the race condition and propose a safer design.
+11. **Event registry:** When a listener retries after a timeout, explain how test A's data might reappear even after cleanup ran; propose completion criteria or database isolation.
+12. **CI and architecture:** Module `shipping` imports `com.acme.order.internal.OrderRepositoryImpl`. `Scenario` tests may still pass, yet which check catches the architectural violation?
 
-**Định hướng đáp án:** (1) duplicate key hoặc false-positive phụ thuộc thứ tự; (2) singleton thuộc context cache; (3) Scenario và listener có transaction commit riêng; (4) commit Given trước stimulus; (5) `matchingMappedValue(ShipmentReady::orderId, orderId)`; (6) cleanup theo aggregate ID và FK; (7) chỉ làm mới Spring context; (8) pool có thể ngoài cây thread test; (9) cần predicate `status == READY`; (10) tránh cleanup toàn bảng, dùng ID/namespace riêng; (11) chờ kết quả thực và idempotency; (12) `ApplicationModules.verify()`.
+**Answer hints:** (1) duplicate key or order-dependent false positive; (2) singleton belongs to the context cache; (3) Scenario and listener commit in separate transactions; (4) commit Given before stimulus; (5) `matchingMappedValue(ShipmentReady::orderId, orderId)`; (6) cleanup by aggregate ID and FK order; (7) refreshes only the Spring context; (8) pool threads may sit outside the test's thread hierarchy; (9) requires `status == READY` predicate; (10) avoid full-table cleanup, use unique IDs/namespaces; (11) wait for real completion and ensure idempotency; (12) `ApplicationModules.verify()`.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Modulith — Integration Testing Application Modules](https://docs.spring.io/spring-modulith/reference/testing.html): `Scenario`, transaction mới, cleanup, `@ApplicationModuleTest` và bootstrap mode.
-- [Spring Modulith — Working with Application Events](https://docs.spring.io/spring-modulith/reference/events.html): `PublishedEvents`, `@ApplicationModuleListener` và Event Publication Registry.
-- [Spring Modulith — Appendix / Configuration Properties](https://docs.spring.io/spring-modulith/reference/appendix.html): `spring.modulith.test.thread-bound-published-events` và các tùy chọn test.
-- [Spring Modulith — Scenario API](https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/test/Scenario.html): `publish` và `stimulate`.
-- [Spring Modulith — Scenario.When API](https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/test/Scenario.When.html): `andWaitForStateChange`, `andWaitForEventOfType` và `andCleanup`.
-- [Spring Framework — TestContext Context Caching](https://docs.spring.io/spring-framework/reference/testing/testcontext-framework/ctx-management/caching.html): context cache và cơ chế tái sử dụng singleton bean.
-- [Spring Framework — TestContext Transaction Management](https://docs.spring.io/spring-framework/reference/testing/testcontext-framework/tx.html): rollback test, transaction propagation và `TestTransaction`.
-- [Spring Framework — @DirtiesContext](https://docs.spring.io/spring-framework/reference/testing/annotations/integration-spring/annotation-dirtiescontext.html): làm mới context đã bị thay đổi.
-- [JUnit Jupiter — Parallel Execution](https://junit.org/junit5/docs/current/user-guide/#writing-tests-parallel-execution): `@ResourceLock` và các cơ chế bảo vệ tài nguyên dùng chung.
-- [Spring Modulith — Verifying Application Module Structure](https://docs.spring.io/spring-modulith/reference/verification.html): `ApplicationModules.verify()` kiểm soát ranh giới module.
+- [Spring Modulith — Integration Testing Application Modules](https://docs.spring.io/spring-modulith/reference/testing.html): `Scenario`, new transactions, cleanup, `@ApplicationModuleTest`, and bootstrap modes.
+- [Spring Modulith — Working with Application Events](https://docs.spring.io/spring-modulith/reference/events.html): `PublishedEvents`, `@ApplicationModuleListener`, and Event Publication Registry.
+- [Spring Modulith — Appendix / Configuration Properties](https://docs.spring.io/spring-modulith/reference/appendix.html): `spring.modulith.test.thread-bound-published-events` and test options.
+- [Spring Modulith — Scenario API](https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/test/Scenario.html): `publish` and `stimulate`.
+- [Spring Modulith — Scenario.When API](https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/test/Scenario.When.html): `andWaitForStateChange`, `andWaitForEventOfType`, and `andCleanup`.
+- [Spring Framework — TestContext Context Caching](https://docs.spring.io/spring-framework/reference/testing/testcontext-framework/ctx-management/caching.html): context caching and singleton bean reuse.
+- [Spring Framework — TestContext Transaction Management](https://docs.spring.io/spring-framework/reference/testing/testcontext-framework/tx.html): test rollback, transaction propagation, and `TestTransaction`.
+- [Spring Framework — @DirtiesContext](https://docs.spring.io/spring-framework/reference/testing/annotations/integration-spring/annotation-dirtiescontext.html): refreshing a mutated context.
+- [JUnit Jupiter — Parallel Execution](https://junit.org/junit5/docs/current/user-guide/#writing-tests-parallel-execution): `@ResourceLock` and mechanisms protecting shared resources.
+- [Spring Modulith — Verifying Application Module Structure](https://docs.spring.io/spring-modulith/reference/verification.html): `ApplicationModules.verify()` enforcing module boundaries.

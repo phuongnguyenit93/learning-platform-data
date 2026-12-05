@@ -1,25 +1,25 @@
-# Giới hạn đồng thời và tránh làm đầy hàng đợi SDK
+# Limiting Concurrency and Avoiding SDK Queue Saturation
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Hoàn thành bài này, bạn có thể:
+After completing this lesson, you will be able to:
 
-1. Phân biệt **số request đến**, **tác vụ đang thực thi**, **request chờ ở ứng dụng**, **request SDK chưa được dispatch**, **request đã dispatch** và **hàng đợi phía Couchbase Server**; không nhầm các tầng hàng đợi.
-2. Dùng nguyên lý Little's Law và dữ liệu đo tải để lập **ngân sách concurrency**, deadline, queue capacity và giới hạn theo loại KV/SQL++/transaction, theo instance và toàn cụm.
-3. Triển khai **admission control**/bulkhead với `Semaphore`, `ThreadPoolExecutor` và `RejectedExecutionException` ở đường blocking, release permit chắc chắn khi success/error.
-4. Giới hạn số SDK operations đang chạy với `CompletableFuture` và API reactive của Spring Data Couchbase/Couchbase Java SDK mà **không block event loop**.
-5. Kiểm soát Reactor `flatMap(..., concurrency, prefetch)`, demand/backpressure, batch size, memory, timeout, cancellation và phương án trả kết quả khi quá tải.
-6. Không giải quyết backlog bằng retry không giới hạn, tăng connection pool mù hoặc kéo dài timeout; phân biệt `AmbiguousTimeoutException` với `UnambiguousTimeoutException` cho mutation.
-7. Theo dõi latency, active permits, rejection, waiter time, retry, SDK threshold/orphan logs, network/Query Service, và chứng minh tính ổn định bằng load/fault tests.
-8. Chọn policy phù hợp cho nhiều tenant, nhiều pod, read-after-write, cache stampede, SQL++ count, transaction và khả năng hoạt động sau lỗi.
+1. Distinguish **incoming requests**, **executing tasks**, **application-queued requests**, **un-dispatched SDK requests**, **dispatched requests**, and **Couchbase Server-side queues**; never conflate queue layers.
+2. Apply Little's Law and load measurements to establish **concurrency budgets**, deadlines, queue capacities, and limits per KV/SQL++/transaction type, per instance and cluster-wide.
+3. Implement **admission control**/bulkheads with `Semaphore`, `ThreadPoolExecutor`, and `RejectedExecutionException` on blocking paths, reliably releasing permits on both success and error.
+4. Bound in-flight SDK operations with `CompletableFuture` and Spring Data Couchbase / Couchbase Java SDK reactive APIs **without blocking the event loop**.
+5. Control Reactor `flatMap(..., concurrency, prefetch)`, demand/backpressure, batch sizes, memory, timeouts, cancellation, and overload fallback responses.
+6. Avoid "fixing" backlogs with unbounded retries, blind connection pool expansion, or longer timeouts; distinguish `AmbiguousTimeoutException` from `UnambiguousTimeoutException` for mutations.
+7. Monitor latency, active permits, rejections, waiter times, retries, SDK threshold/orphan logs, and network/Query Service metrics, and prove stability with load and fault tests.
+8. Choose sound policies across multi-tenant, multi-pod, read-after-write, cache stampede, SQL++ count, transaction, and post-fault recovery scenarios.
 
-**Bối cảnh:** Module `SPRING_DATA_COUCHBASE` xây dựng tầng truy cập Couchbase bằng Spring Data với document mapping, repository, `CouchbaseTemplate` và SQL++; học thiết kế bucket/scope/collection, chỉ mục, TTL, CAS, giao dịch, hiệu năng, nhất quán và reactive API. Trong chương **Hiệu năng**, mục tiêu của bài là giới hạn **lượng công việc đang đồng thời tranh tài nguyên** trước khi nó bùng thành backlog SDK/Query Service, chứ không chỉ làm cho một request riêng lẻ nhanh hơn.
+**Context:** The `SPRING_DATA_COUCHBASE` module builds a Couchbase access layer in Spring Data using document mapping, repositories, `CouchbaseTemplate`, and SQL++; and covers bucket/scope/collection design, indexes, TTL, CAS, transactions, performance, consistency, and reactive APIs. In the **Performance** chapter, this lesson aims to cap **concurrent resource-contending work** before it explodes into SDK/Query Service backlogs, rather than merely speeding up an isolated request.
 
-> **Nguyên tắc vận hành:** Khi đạt ngưỡng tải, **từ chối sớm hoặc chờ có giới hạn** thường tốt hơn nhận vô hạn request rồi để chúng đồng loạt timeout. Giới hạn nên dựa vào **capacity có đo đạc**, kèm deadline, metrics và cách phục hồi; không có một số permit mặc định dùng tốt cho mọi cluster.
+> **Operational Principle:** Once capacity limits are reached, **failing fast or waiting boundedly** is usually far better than accepting unbounded requests only to have them time out en masse. Limits should be grounded in **measured capacity**, paired with deadlines, metrics, and recovery paths; no single default permit count works for every cluster.
 
-## 1. Một request đi qua những hàng đợi nào?
+## 1. Which Queues Does a Request Traverse?
 
-Giả sử ứng dụng có endpoint lấy thông tin sản phẩm từ Couchbase KV:
+Suppose an application exposes an endpoint reading product data from Couchbase KV:
 
 ```text
 HTTP incoming request
@@ -28,148 +28,148 @@ HTTP incoming request
   |
   +-- Security + argument validation
   |
-  +-- Application admission / bulkhead   <--- Chủ động điều khiển tại đây
+  +-- Application admission / bulkhead   <--- Actively control here
   |
   +-- Spring Data repository / CouchbaseTemplate / SDK API
   |
-  +-- SDK operation orchestration, retry và pre-dispatch
+  +-- SDK operation orchestration, retries, and pre-dispatch
   |
   +-- SDK KV endpoint / Query HTTP connection
   |
   +-- Network -> Couchbase Data / Query / Index Service
   |
-  +-- Response, mapping DTO, trả permit và HTTP response
+  +-- Response, DTO mapping, permit release, and HTTP response
 ```
 
-Cùng một request có thể phải chờ **nhiều hàng đợi liên tiếp**. Hàng đợi web server, semaphore của ứng dụng, executor queue, SDK internal pending requests và Query Service server queue **không phải một hàng đợi duy nhất**. Mỗi tầng có giới hạn và metric riêng.
+A single request can wait across **multiple consecutive queues**. The web server queue, application semaphore, executor queue, internal SDK pending requests, and Query Service server queue are **not one unified queue**. Each layer has its own bounds and metrics.
 
-### 1.1. Sơ đồ khi không có giới hạn tải ở ứng dụng
+### 1.1. Diagram Without Application-Level Load Limits
 
 ```mermaid
 flowchart TD
-    A["Traffic tăng đột ngột"] --> B["Tạo rất nhiều SDK operations"]
-    B --> C["Endpoint/network/server không theo kịp"]
-    C --> D["Request chờ / retry / timeout tăng"]
-    D --> E["Latency p99 tăng"]
-    E --> F["Client retry và upstream gửi thêm"]
+    A["Sudden traffic spike"] --> B["Spawns huge number of SDK operations"]
+    B --> C["Endpoint/network/server falls behind"]
+    C --> D["Wait times / retries / timeouts climb"]
+    D --> E["p99 latency spikes"]
+    E --> F["Clients retry and upstream sends more"]
     F --> A
-    D --> G["Memory, connections, CPU tăng"]
+    D --> G["Memory, connections, CPU surge"]
     G --> C
 ```
 
-Vòng phản hồi này có thể làm **timeout trở thành hậu quả của overload**, không phải nguyên nhân ban đầu. Nếu chỉ đổi timeout từ 2 giây thành 20 giây, bạn có thể giữ thêm nhiều request trong hệ thống lâu hơn và làm đỉnh memory/queue nghiêm trọng hơn.
+This feedback loop turns **timeouts into a symptom of overload**, not the root cause. Simply raising a timeout from 2 seconds to 20 seconds keeps even more requests trapped inside the system longer, worsening peak memory and queue depth.
 
-### 1.2. Những thuật ngữ cần phân biệt
+### 1.2. Key Terms to Distinguish
 
-| Thuật ngữ | Ý nghĩa | Điều không được mặc định |
+| Term | Meaning | What Must Not Be Assumed |
 | --- | --- | --- |
-| Admission control | Quyết định nhận/từ chối công việc trước khi chiếm tài nguyên đắt | Không bảo đảm server luôn nhanh |
-| In-flight | Operation đang thực thi/chờ kết quả trong một phạm vi đo | Không luôn bằng số TCP connections |
-| Queue depth | Số công việc đang chờ ở **một hàng đợi xác định** | Không suy từ CPU hoặc thread count |
-| Bulkhead | Tách ngân sách tài nguyên theo workload/phụ thuộc | Không thay idempotency/transaction |
-| Rate limit | Giới hạn tốc độ nhận công việc theo thời gian | Không trực tiếp giới hạn số đang chạy |
-| Semaphore | Giới hạn đồng thời nhờ permit | Không tự có hàng đợi bền vững hoặc QoS |
-| Circuit breaker | Tạm ngừng gọi dependency đang lỗi/quá chậm | Không tự bảo đảm kết quả nghiệp vụ |
-| Backpressure | Consumer báo mức demand để upstream không phát vô hạn | Không giới hạn toàn bộ workload nếu có nhiều subscriptions |
-| SDK retry | Thử lại request theo các retry reasons phù hợp | Không nên cộng thêm app retry vô hạn |
-| Orphaned response | SDK nhận response khi caller không còn chờ (thường timeout/cancel) | Không nhất thiết là request bị server bỏ qua |
-| Cache stampede | Nhiều concurrent miss cùng load một key | Không giải quyết chỉ bằng tăng connections |
+| Admission control | Deciding to accept or reject work before claiming expensive resources | Does not guarantee the server stays fast |
+| In-flight | Operations executing or awaiting results within a measured scope | Does not always equal TCP connection count |
+| Queue depth | Pending work items waiting in **one specific queue** | Cannot be inferred from CPU or thread count |
+| Bulkhead | Isolating resource budgets per workload or dependency | Does not replace idempotency or transactions |
+| Rate limit | Capping request acceptance rate over time | Does not directly bound concurrent in-flight count |
+| Semaphore | Capping concurrency via permits | Does not provide durable queueing or QoS alone |
+| Circuit breaker | Temporarily halting calls to a failing or overly slow dependency | Does not guarantee business fallback correctness |
+| Backpressure | Consumer signaling demand so upstream does not emit unboundedly | Does not cap global workload across many subscriptions |
+| SDK retry | Retrying requests for eligible retry reasons | Should not stack with unbounded app-level retries |
+| Orphaned response | SDK receives a response after the caller stopped waiting (timeout/cancel) | Does not mean the server skipped executing the request |
+| Cache stampede | Many concurrent misses loading the same key simultaneously | Cannot be solved simply by adding connections |
 
-### 1.3. Tách concurrency khỏi throughput
+### 1.3. Separate Concurrency from Throughput
 
-- **Concurrency**: tại một thời điểm có bao nhiêu request đang làm việc/chờ kết quả.
-- **Throughput**: mỗi giây hoàn thành bao nhiêu request.
-- **Latency**: mỗi request trải qua bao lâu.
+- **Concurrency:** how many requests are actively working or awaiting results at an instant.
+- **Throughput:** how many requests complete per second.
+- **Latency:** how long each request takes.
 
-Tăng concurrency có thể tăng throughput lúc còn capacity; sau điểm bão hòa, nó thường làm queue/latency tăng nhưng throughput không tăng đáng kể. Tìm **điểm bão hòa bằng đo tải**, không tăng permits theo cảm giác.
+Increasing concurrency can boost throughput while headroom remains; past saturation, it drives up queueing and latency without meaningful throughput gains. Find the **saturation point through load testing**, never by guessing permit counts.
 
-## 2. Lập ngân sách concurrency bằng Little's Law
+## 2. Budgeting Concurrency with Little's Law
 
-Trong một hệ thống tương đối ổn định, ước lượng:
+In a relatively stable system, approximate:
 
 \[
 L \approx \lambda W
 \]
 
-Trong đó:
+Where:
 
-- \(L\): lượng công việc trung bình đồng thời nằm trong phạm vi hệ thống đang xét.
-- \(\lambda\): throughput hoàn tất trung bình (requests/giây).
-- \(W\): thời gian trung bình mỗi request nằm trong phạm vi ấy (giây).
+- \(L\): average concurrent work inside the measured system boundary.
+- \(\lambda\): average completed throughput (requests/second).
+- \(W\): average time each request spends inside that boundary (seconds).
 
-Ví dụ một instance đạt 400 KV reads/giây, với latency trung bình của **đoạn SDK load** 0,025 giây:
-
-\[
-L \approx 400 \times 0{,}025 = 10
-\]
-
-Tức trung bình xấp xỉ 10 operations KV đang thực hiện. **Không** suy ra cứ đặt semaphore=10 là tối ưu: p95/p99, retries, burst, connection health, multi-tenancy và hiệu năng nguồn còn phải được kiểm chứng.
-
-### 2.1. Khi dependency chậm hơn, số in-flight sẽ tăng
-
-Giữ QPS=400 nhưng KV latency tăng từ 25ms lên 250ms:
+For example, an instance serving 400 KV reads/second with an average **SDK load segment** latency of 0.025 seconds:
 
 \[
-L \approx 400 \times 0{,}25 = 100
+L \approx 400 \times 0.025 = 10
 \]
 
-Nếu application tiếp tục nhận tải vô hạn, số request pending tăng nhanh. Một **bounded permit budget** biến vấn đề thành chờ ngắn/từ chối có kiểm soát trước khi SDK và server bị đẩy đến điểm nguy hiểm.
+Meaning roughly 10 KV operations are in flight on average. **Do not** conclude that setting `semaphore = 10` is optimal: p95/p99, retries, bursts, connection health, multi-tenancy, and source performance still require verification.
 
-### 2.2. Đừng ghép nhầm trung bình và p99
+### 2.1. When Dependencies Slow Down, In-Flight Count Climbs
 
-Little's Law dùng **giá trị trung bình của cùng hệ thống trong trạng thái ổn định**. Không thay \(W\) bằng p99 rồi tuyên bố đây là công thức dự đoán chính xác concurrency. Có thể dùng p95/p99 và load test làm **biên kiểm tra SLO**, nhưng permit count cần được chỉnh theo measured throughput/latency/queueing và failure behavior.
+Holding QPS = 400 while KV latency rises from 25 ms to 250 ms:
 
-### 2.3. Ngân sách theo instance và toàn deployment
+\[
+L \approx 400 \times 0.25 = 100
+\]
 
-Ví dụ:
+If the application keeps accepting unbounded load, pending requests surge rapidly. A **bounded permit budget** converts the overload into short waits or controlled rejections before the SDK and server hit dangerous saturation.
+
+### 2.2. Do Not Mix Averages and p99
+
+Little's Law uses **steady-state averages over the same system boundary**. Never plug p99 into \(W\) and claim it predicts exact concurrency. Use p95/p99 and load tests as **SLO guardrails**, while tuning permit counts from measured throughput, latency, queueing, and failure behavior.
+
+### 2.3. Per-Instance vs. Deployment-Wide Budgets
+
+Example:
 
 ```text
-App replicas                  = 8 pod
+App replicas                  = 8 pods
 KV read limit per pod         = 32 concurrent operations
 SQL++ expensive-query limit   = 4 concurrent operations/pod
 
-Upper bound ứng dụng (giả sử workload thuần):
+Application upper bound (assuming isolated workload):
   KV:    8 x 32 = 256 concurrent
   SQL++: 8 x 4  = 32 concurrent
 ```
 
-Đây là **upper bound của những đường có dùng limiter**, không phải giới hạn thực của Couchbase cluster. Nếu có job khác, nhiều ứng dụng hoặc SDK raw call không qua limiter, tổng công việc tại cluster có thể cao hơn nhiều. Autoscaling từ 8 lên 40 pod có thể tăng ngân sách toàn cụm gấp 5 lần nếu mỗi pod giữ cùng một số permit.
+This is the **upper bound for paths gated by the limiter**, not the true total load on the Couchbase cluster. Other jobs, services, or ungated raw SDK calls can push actual cluster work much higher. Autoscaling from 8 to 40 pods multiplies the deployment-wide budget by 5x if each pod keeps the same permit count.
 
-### 2.4. Đặt budget theo loại thao tác
+### 2.4. Budget by Operation Type
 
-| Workload | Ví dụ | Vì sao nên tách? |
+| Workload | Example | Why Separate? |
 | --- | --- | --- |
-| KV read nhẹ | `repository.findById`, `CouchbaseTemplate.findById` | Latency thấp, QPS cao |
-| KV write có durability/CAS | `save`, `replaceById` | Tốn nguồn ghi và cần tránh retry mù |
-| SQL++ search/filter | `findByQuery` / raw `cluster.query` | Query Service, Index Service và scan cost |
-| SQL++ COUNT/aggregate | `COUNT(1)`, `GROUP BY` | Có thể cần scan lớn, tốn CPU |
-| Multi-document transaction | Cập nhật nhiều documents + audit | Lifetime/timeout và xung đột khác KV read |
-| Cache miss load | Nạp aggregate sau `@Cacheable` miss | Có stampede; cần single-flight cùng key |
-| Batch import | Hàng nghìn upserts | Có thể lấn traffic online nếu chung budget |
+| Lightweight KV read | `repository.findById`, `CouchbaseTemplate.findById` | Low latency, high QPS |
+| KV write with durability/CAS | `save`, `replaceById` | Uses write resources; must avoid blind retries |
+| SQL++ search/filter | `findByQuery` / raw `cluster.query` | Query Service, Index Service, and scan costs |
+| SQL++ COUNT/aggregate | `COUNT(1)`, `GROUP BY` | Can involve heavy scans and CPU |
+| Multi-document transaction | Update multiple documents + audit | Lifetimes, timeouts, and conflicts differ from KV reads |
+| Cache miss load | Load aggregate on `@Cacheable` miss | Prone to stampedes; needs per-key single-flight |
+| Batch import | Thousands of upserts | Can starve online traffic if sharing one budget |
 
-Không nên để 200 COUNT requests chiếm hết ngân sách khiến một trang cần 1 KV GET cũng bị chậm tương tự. Dùng **bulkhead per-workload**, timeout/QPS theo priority và đường công việc của từng service.
+Never let 200 `COUNT` queries exhaust the budget and stall a page needing one KV GET. Use **per-workload bulkheads**, plus timeouts and QPS aligned to each service's priority and work profile.
 
-## 3. Spring Data và Java SDK có các cách gọi khác nhau
+## 3. Spring Data and the Java SDK Have Distinct Invocation Models
 
-Cùng một `ProductRepository` có thể làm việc với Couchbase SDK theo blocking hoặc reactive, nhưng cơ chế tạo công việc khác nhau:
+The same `ProductRepository` or Couchbase SDK works in blocking or reactive styles, but each generates work differently:
 
-| API | Dạng gọi | Rủi ro nếu không giới hạn |
+| API | Call Style | Risk If Unbounded |
 | --- | --- | --- |
-| `CouchbaseRepository.findById(id)` | Blocking caller thread | Nhiều servlet threads kẹt chờ SDK |
-| `CouchbaseTemplate.findById(...)` | Blocking | Kết hợp mapper/SDK; request nhiều tạo queue |
-| `cluster.query(...)` | Blocking Query API | COUNT/aggregate có thể kéo dài và chiếm Query Service |
-| `collection.async().get(id)` | `CompletableFuture<GetResult>` | Tạo hàng nghìn futures/SDK ops rất nhanh |
-| `collection.reactive().get(id)` | `Mono<GetResult>` | Nhiều subscriptions có thể bắn rất nhiều ops |
-| `Flux.flatMap(...)` | Nhiều async subscriptions | Concurrency mặc định có thể quá cao nếu không đặt rõ |
-| `ReactiveCouchbaseRepository` | Nonblocking return | Reactive không có nghĩa không cần concurrency budget |
+| `CouchbaseRepository.findById(id)` | Blocks caller thread | Servlet threads pile up waiting on SDK |
+| `CouchbaseTemplate.findById(...)` | Blocking | Combines mapper + SDK; spikes build queues |
+| `cluster.query(...)` | Blocking Query API | COUNT/aggregates can stall and occupy Query Service |
+| `collection.async().get(id)` | `CompletableFuture<GetResult>` | Easily fires thousands of futures/SDK ops instantly |
+| `collection.reactive().get(id)` | `Mono<GetResult>` | Many concurrent subscriptions fire huge op volumes |
+| `Flux.flatMap(...)` | Multiple async subscriptions | Default concurrency can be far too high if unspecified |
+| `ReactiveCouchbaseRepository` | Non-blocking return | Reactive does not eliminate the need for concurrency budgets |
 
-**Nguyên tắc:** SDK không thể hiểu business priority, tenant fairness, request deadline tổng hoặc mức quan trọng của query COUNT. Ứng dụng phải chủ động giới hạn tại boundary phù hợp, **trước khi khởi tạo/fan-out** các operations tốn kém.
+**Principle:** The SDK has no knowledge of business priority, tenant fairness, total request deadlines, or whether a `COUNT` query is optional. The application must enforce bounds at the proper boundary **before creating or fanning out** expensive operations.
 
-### 3.1. Dùng Cluster/Bucket/Collection được quản lý
+### 3.1. Reuse Managed `Cluster`/`Bucket`/`Collection` Handles
 
-Spring Data Couchbase dùng `CouchbaseClientFactory`/`CouchbaseOperations` để quản lý kết nối, scope/collection và mapping. Một `Cluster`/SDK environment nên được tái sử dụng theo lifecycle ứng dụng, không gọi `Cluster.connect()` trong mỗi HTTP request. Tạo nhiều cluster không giới hạn cũng tạo thêm connection pools, thread/event-loop resources và đường queue riêng.
+Spring Data Couchbase uses `CouchbaseClientFactory`/`CouchbaseOperations` to manage connections, scopes/collections, and mapping. Reuse a single `Cluster` and SDK environment across the application lifecycle—never call `Cluster.connect()` per HTTP request. Spawning unbounded `Cluster` instances duplicates connection pools, thread/event-loop resources, and internal queues.
 
-Ví dụ lấy SDK handle từ Spring-managed factory:
+Example obtaining an SDK handle from the Spring-managed factory:
 
 ```java
 package com.example.catalog;
@@ -194,68 +194,68 @@ public class ManagedSdkHandles {
 }
 ```
 
-Nếu đã dùng Spring Data repository/Template, ưu tiên giữ mapping, auditing, @Version/CAS và lifecycle thuộc Spring Data. SDK raw query/KV chỉ dùng khi cần capability cấp thấp, và phải giữ admission/timeout/metrics nhất quán.
+When using Spring Data repositories or templates, preserve Spring Data mapping, auditing, `@Version`/CAS, and lifecycle hooks. Drop down to raw SDK KV/query only when low-level capabilities are needed, keeping admission, timeouts, and metrics consistent.
 
-## 4. Phân biệt overload, lỗi quyền, lỗi dữ liệu và timeout
+## 4. Distinguishing Overload, Auth Errors, Data Errors, and Timeouts
 
-### 4.1. Những tín hiệu thường gặp
+### 4.1. Common Diagnostic Signals
 
-| Dấu hiệu | Nguyên nhân có thể | Cần kiểm tra |
+| Signal | Possible Cause | What to Check |
 | --- | --- | --- |
-| p99 KV GET tăng, in-flight tăng | Overload, network, node chậm, endpoint không sẵn | SDK timeout context, node/network metrics |
-| SQL++ query p99 tăng, CPU Query Service cao | Count/scan/aggregate, index không phù hợp | `EXPLAIN`, Query Profile, concurrency |
-| App thread pool queue tăng | Quá nhiều blocking jobs | Executor capacity và queue wait |
-| SDK pre-dispatch kéo dài | Endpoint/connection chưa thể nhận dispatch | SDK error context và threshold logging |
-| `UnambiguousTimeoutException` | SDK biết operation chưa gây side effect | Xem `context()`, retry reasons, network |
-| `AmbiguousTimeoutException` | Mutation có thể đã xảy ra | Xác minh kết quả/idempotency trước retry |
-| `DocumentNotFoundException` | KV document ID không tồn tại | Không báo là SDK queue overload |
-| `DocumentExistsException` / CAS mismatch | Xung đột nghiệp vụ | Retry có policy hoặc 409; không tăng pool |
-| Thường xuyên có orphaned responses | Caller timeout/cancel trước response | Độ trễ server/network, timeout, overload |
-| Cache misses tăng cùng SQL++ load | Hot key expiry/stampede | Single-flight + bulkhead + TTL/invalidation |
-| Server trả resource/temporary errors | Nguồn đang stress hoặc unavailable | Query/Data Service, node, cluster health |
+| KV GET p99 and in-flight rising | Overload, network, slow node, endpoint unavailable | SDK timeout context, node/network metrics |
+| SQL++ p99 rising, Query CPU high | Count/scan/aggregate, poor index | `EXPLAIN`, Query Profile, concurrency |
+| App thread pool queue growing | Too many blocking jobs | Executor capacity and queue wait |
+| Long SDK pre-dispatch times | Endpoint/connection not ready to dispatch | SDK error context and threshold logging |
+| `UnambiguousTimeoutException` | SDK knows operation caused no side effects | Inspect `context()`, retry reasons, network |
+| `AmbiguousTimeoutException` | Mutation may already have taken effect | Verify outcome/idempotency before retrying |
+| `DocumentNotFoundException` | KV document ID does not exist | Never report as SDK queue overload |
+| `DocumentExistsException` / CAS mismatch | Business concurrency conflict | Policy-driven retry or 409; do not enlarge pools |
+| Frequent orphaned responses | Caller timed out/cancelled before response arrived | Server/network latency, timeouts, overload |
+| Cache misses rising with SQL++ load | Hot key expiry / stampede | Single-flight + bulkhead + TTL/invalidation |
+| Server resource/temporary errors | Backend stressed or unavailable | Query/Data Service, node, cluster health |
 
-**Không** dùng một khối `catch (RuntimeException e) { return Optional.empty(); }` để gom timeout, thiếu quyền và not-found thành “không có dữ liệu”. Một lỗi quota/bulkhead nên trả 429/503/đẩy vào hàng đợi có kiểm soát tùy API contract, không giả một `404`.
+**Never** write `catch (RuntimeException e) { return Optional.empty(); }` collapsing timeouts, auth errors, and not-found into "no data." Quota or bulkhead rejections should return 429/503 or enter controlled queueing per API contract—never a fake `404`.
 
-### 4.2. Timeout là triệu chứng, không phải cách tăng thông lượng
+### 4.2. Timeouts Are Symptoms, Not a Throughput Lever
 
-Couchbase Java SDK phân biệt giai đoạn **pre-dispatch**, **dispatch** và **response**. SDK có retry logic cho những lý do có thể retry. Timeout có thể xuất hiện trước khi request thật sự gửi hoặc sau khi gửi mà caller không nhận được response trong deadline.
+The Couchbase Java SDK distinguishes **pre-dispatch**, **dispatch**, and **response** phases, and applies built-in retry logic for retryable reasons. A timeout can occur before a request is even dispatched or after dispatch when no response arrives within the deadline.
 
-Thay timeout từ 2s → 20s có thể khiến các công việc chờ lâu hơn, tạo backlog lớn hơn. Phải đo tại sao thời gian tăng: index scan, nhiều concurrent requests, retry, slow node, socket/endpoint, decode hoặc thread starvation.
+Extending timeouts from 2s → 20s keeps tasks lingering longer and swells backlogs. Measure why duration grew: index scans, high concurrency, retries, slow nodes, sockets/endpoints, decoding, or thread starvation.
 
-### 4.3. Không retry mutation ambiguous vô điều kiện
+### 4.3. Never Blindly Retry Ambiguous Mutations
 
-Ví dụ một `insert`/`increment`/giao dịch nhiều document đã đến server nhưng response timeout: không thể từ một exception kết luận mutation chưa xảy ra. SDK có `AmbiguousTimeoutException` và `UnambiguousTimeoutException` để diễn tả mức độ chắc chắn. Với update có side effect không idempotent, cần **idempotency key**, kiểm tra source/transaction status và policy retry phù hợp.
+Suppose an `insert`, `increment`, or multi-document transaction reached the server but the response timed out: an exception alone does not mean the mutation never ran. The SDK provides `AmbiguousTimeoutException` and `UnambiguousTimeoutException` to signal certainty. For non-idempotent side-effecting updates, use **idempotency keys**, verify source/transaction state, and enforce appropriate retry policies.
 
-Một retry app-level trong khi SDK đã retry nội bộ có thể khuếch đại tải. Ngân sách retry phải tính vào tổng deadline và quota nguồn.
+Stacking app-level retries on top of internal SDK retries amplifies load. Retry budgets must fit inside total deadlines and backend quotas.
 
-### 4.4. Threshold và orphan logs khác queue depth
+### 4.4. Threshold and Orphan Logs Are Not Queue Depth
 
-- **Threshold logging**: SDK ghi nhận operations chậm hơn threshold để giúp thấy service/node/op nào đang chậm.
-- **Orphaned requests logging**: SDK ghi nhận response sau khi caller đã thôi chờ (thường timeout/cancel), hỗ trợ điều tra.
-- **SDK metrics**: latency/count theo service/node thông qua LoggingMeter, Micrometer hoặc OpenTelemetry integration.
-- **Application active permits/queue**: phải tự instrument bulkhead hoặc executor; không suy ra tự động từ orphan log.
+- **Threshold logging:** SDK logs operations slower than a threshold to highlight slow services, nodes, or ops.
+- **Orphaned requests logging:** SDK logs responses arriving after the caller stopped waiting (timeout/cancel) to aid investigation.
+- **SDK metrics:** latency/counts per service/node via `LoggingMeter`, Micrometer, or OpenTelemetry integration.
+- **Application active permits/queue:** must be instrumented explicitly on your bulkhead/executor; never inferred from orphan logs.
 
-Một orphan log nhiều dòng không phải số pending operation trong một hàng đợi **tại một thời điểm**. Phải định nghĩa chính xác metric/nguồn dữ liệu trước khi vẽ dashboard.
+A noisy orphan log does not measure pending operations in a queue **at a point in time**. Define exact metric sources before building dashboards.
 
-## 5. Chọn chính sách admission, queue và overload trước khi viết code
+## 5. Choose Admission, Queue, and Overload Policies Before Coding
 
-Một concurrency limiter chỉ có ý nghĩa khi chính sách cho **request không được nhận** được xác định trước.
+A concurrency limiter is only effective when behavior for **rejected requests** is decided upfront.
 
-### 5.1. Ba lựa chọn khi hết capacity
+### 5.1. Options When Capacity Is Exhausted
 
-| Policy | Hành vi | Khi nào phù hợp |
+| Policy | Behavior | When Appropriate |
 | --- | --- | --- |
-| **Fail fast** | Không tạo operation SDK, trả lỗi quota/service busy ngay | API online latency-sensitive, phần lớn read requests |
-| **Bounded wait** | Chờ một thời gian rất ngắn để lấy permit; hết hạn thì reject | Traffic burst vừa phải, đủ request deadline |
-| **Bounded queue** | Đưa vào queue có **capacity** và consumer cố định | Job/batch, export hoặc dịch vụ chấp nhận chờ |
-| **Durable queue** | Ghi command/event vào broker/outbox, xử lý bất đồng bộ | Công việc phải có retry, không thể bỏ |
-| **Degrade** | Trả cached/stale value có giới hạn hoặc bỏ exact count | Chỉ khi SLA/bảo mật cho phép |
+| **Fail fast** | Skip creating SDK op; immediately return quota/busy error | Latency-sensitive online APIs, most reads |
+| **Bounded wait** | Wait briefly for a permit; reject on expiry | Moderate traffic bursts with headroom in deadline |
+| **Bounded queue** | Enqueue into fixed-capacity queue with dedicated consumers | Batch/export jobs or services tolerating wait |
+| **Durable queue** | Persist command/event to broker/outbox for async processing | Work requiring guaranteed retries without dropping |
+| **Degrade** | Return bounded cached/stale data or omit exact count | Only when SLA and security rules permit |
 
-Không có lựa chọn **unbounded wait** hoặc **unbounded in-memory queue** cho endpoint chịu tải không kiểm soát.
+There is no valid option for **unbounded waits** or **unbounded in-memory queues** on endpoints facing uncontrolled traffic.
 
-### 5.2. Mỗi request có deadline tổng, không phải cộng timeout từng chặng
+### 5.2. Give Every Request an End-to-End Deadline, Not Summed Stage Timeouts
 
-Giả sử SLA endpoint là 400ms:
+Suppose the endpoint SLA is 400 ms:
 
 ```text
 HTTP deadline                   400ms
@@ -266,28 +266,28 @@ HTTP deadline                   400ms
   remaining safety margin        50ms
 ```
 
-Đây là ví dụ budget, **không** phải thông số mặc định. Nếu chờ permit hết 20ms, operation còn ít thời gian hơn để hoàn tất. Không dùng một query timeout 5 giây bên trong request deadline 400ms rồi mong SDK queue tự giải phóng ngay khi caller ngắt.
+This is an illustrative budget, **not** a universal default. If waiting for a permit consumes 20 ms, less time remains for execution. Never place a 5-second query timeout inside a 400 ms HTTP deadline expecting the SDK queue to magically free itself the moment the caller disconnects.
 
-### 5.3. Bảo đảm reject không chạm tới nguồn
+### 5.3. Ensure Rejections Happen Before Touching the Backend
 
-Một reject đúng phải xảy ra **trước** `repository.findById`/`cluster.query`/`collection.async().get`. Nếu code đã gửi operation rồi mới quyết định quá tải, bạn chỉ thay đổi cách trả response, **không giảm lượng công việc đang làm SDK bận**.
+Proper rejection happens **before** calling `repository.findById`/`cluster.query`/`collection.async().get`. If code dispatches the operation first and only checks overload afterward, you change the HTTP response without **reducing SDK load**.
 
-### 5.4. Giới hạn công việc đủ nhỏ để kiểm soát nhưng không quá nhỏ
+### 5.4. Tune Bounds Carefully—Neither Too Loose Nor Too Tight
 
-- Permits quá cao: overload chuyển xuống SDK/Server.
-- Permits quá thấp: reject dù cluster còn capacity.
-- Queue quá dài: request nằm chờ lâu, timeout và client retry.
-- Queue quá nhỏ: giảm khả năng hấp thụ burst hợp lệ.
-- Timeout quá dài: backlog tồn tại lâu hơn.
-- Timeout quá ngắn: nhiều orphan/ambiguous operations và retries.
+- Permits too high: overload spills straight into SDK/Server.
+- Permits too low: requests rejected while cluster headroom exists.
+- Queue too long: stale requests wait, time out, and trigger client retries.
+- Queue too small: fails to absorb benign micro-bursts.
+- Timeout too long: backlogs linger longer.
+- Timeout too short: triggers orphan/ambiguous errors and retries.
 
-Hãy lựa chọn bằng load test và dữ liệu thực; **một số permit riêng không phải bảo đảm throughput/SLO**.
+Choose values using load tests and real telemetry; **a permit number alone never guarantees throughput or SLO compliance**.
 
-## 6. Chặn KV read blocking bằng Semaphore
+## 6. Protecting Blocking KV Reads with a Semaphore
 
-Một `Semaphore` Java là bulkhead cục bộ theo JVM. Mỗi request được nhận lấy một permit trước khi gọi repository, trả permit trong `finally` dù đọc thành công, exception, bị interrupt hay timeout.
+A Java `Semaphore` acts as a JVM-local bulkhead. Each accepted request acquires a permit before calling the repository and releases it in `finally`, regardless of success, exception, interruption, or timeout.
 
-### 6.1. Implementation có giới hạn thời gian chờ
+### 6.1. Implementation with Bounded Wait Time
 
 ```java
 package com.example.catalog.limits;
@@ -308,7 +308,7 @@ public final class BlockingBulkhead {
     public BlockingBulkhead(int maxConcurrent, Duration maxWait) {
         if (maxConcurrent <= 0 || maxWait.isNegative()) {
             throw new IllegalArgumentException(
-                    "Concurrency/wait budget không hợp lệ");
+                    "Invalid concurrency/wait budget");
         }
         this.permits = new Semaphore(maxConcurrent);
         this.maxWait = maxWait;
@@ -322,7 +322,7 @@ public final class BlockingBulkhead {
 
             if (!acquired) {
                 throw new RejectedExecutionException(
-                        "Couchbase bulkhead đã đầy");
+                        "Couchbase bulkhead is full");
             }
 
             active.incrementAndGet();
@@ -331,14 +331,14 @@ public final class BlockingBulkhead {
         } catch (InterruptedException interrupted) {
             Thread.currentThread().interrupt();
             throw new IllegalStateException(
-                    "Bị ngắt khi chờ permit", interrupted);
+                    "Interrupted while waiting for permit", interrupted);
 
         } catch (RuntimeException runtime) {
             throw runtime;
 
         } catch (Exception checked) {
             throw new IllegalStateException(
-                    "Couchbase operation thất bại", checked);
+                    "Couchbase operation failed", checked);
 
         } finally {
             if (acquired) {
@@ -358,18 +358,18 @@ public final class BlockingBulkhead {
 }
 ```
 
-Các điểm cần hiểu:
+Key details:
 
-1. `tryAcquire(wait, unit)` chờ **hữu hạn** trên một blocking thread, không dùng trong WebFlux event loop.
-2. `try/finally` giữ invariant: permit được trả sau khi code trong `operation.call()` kết thúc, kể cả khi ném exception.
-3. Nếu chưa lấy được permit, `acquired=false` nên không release nhầm (tránh permit count vượt max).
-4. `active()` là gauge số lời gọi đã lấy permit nhưng chưa xong; không phải SDK internal queue depth.
-5. `Semaphore` trong ví dụ mặc định non-fair; nếu có yêu cầu fairness giữa tenants, semaphore đơn giản chưa đủ.
-6. `maxWait.toNanos()` cần giới hạn cấu hình hợp lý để tránh Duration cực lớn/tràn số; ví dụ production dùng vài đến vài chục millisecond.
-7. Không gọi nested `call` của **cùng bulkhead** từ một operation đang giữ permit nếu không có ngân sách cấp thêm: khi max=1 có thể tự deadlock hoặc timeout.
-8. Không giữ permit trong khi làm việc CPU/HTTP không liên quan sau khi SDK read đã xong, vì nó làm giới hạn đọc nguồn nghiêm ngặt hơn cần thiết.
+1. `tryAcquire(wait, unit)` waits **boundedly** on a blocking thread—never use it on a WebFlux event loop.
+2. `try/finally` upholds the invariant: the permit is released once `operation.call()` exits, even on exceptions.
+3. If acquisition failed (`acquired == false`), `release()` is skipped so permits never exceed the configured maximum.
+4. `active()` gauges calls currently holding a permit, not internal SDK queue depth.
+5. `Semaphore` defaults to non-fair; if strict tenant fairness is required, a bare semaphore is not enough.
+6. Cap `maxWait.toNanos()` reasonably to prevent huge durations or overflow; production values are typically single-digit to tens of milliseconds.
+7. Never make nested `call` invocations against **the same bulkhead** from inside an operation already holding a permit without separate budget: at `max=1`, that deadlocks or times out immediately.
+8. Do not hold permits across unrelated CPU/HTTP work after the SDK read finishes, as that needlessly tightens backend concurrency.
 
-### 6.2. Bean ngân sách KV và COUNT khác nhau
+### 6.2. Separate Budget Beans for KV and COUNT
 
 ```java
 package com.example.catalog.limits;
@@ -396,9 +396,9 @@ public class CouchbaseLimitConfiguration {
 }
 ```
 
-Các giá trị 32, 4 và 20ms là **giả định để học**. Không tự copy vào production mà chưa đo QPS, cluster size, page/query complexity, p95/p99, retries và số replicas.
+Numbers 32, 4, and 20 ms are **illustrative teaching values**. Never copy them straight to production without measuring QPS, cluster size, page/query complexity, p95/p99, retries, and replica counts.
 
-### 6.3. Entity + repository theo Spring Data Couchbase
+### 6.3. Spring Data Couchbase Entity and Repository
 
 ```java
 package com.example.catalog;
@@ -460,7 +460,7 @@ public interface CatalogAuthorization {
 }
 ```
 
-### 6.4. Service thực thi admission trước repository
+### 6.4. Service Enforcing Admission Before Repository Calls
 
 ```java
 package com.example.catalog;
@@ -490,7 +490,7 @@ public class ProductReadService {
     public ProductDocument read(
             String authenticatedTenantId, String sku) {
 
-        // Authentication/authorization trước cả admission + cache.
+        // Authenticate/authorize before admission and caching.
         auth.requireRead(authenticatedTenantId);
 
         String id = "product::" + authenticatedTenantId
@@ -501,7 +501,7 @@ public class ProductReadService {
                     .orElseThrow(NoSuchElementException::new);
 
             if (!authenticatedTenantId.equals(doc.getTenantId())) {
-                throw new SecurityException("Sai tenant");
+                throw new SecurityException("Tenant mismatch");
             }
             return doc;
         });
@@ -509,24 +509,24 @@ public class ProductReadService {
 }
 ```
 
-**Giới hạn của demo:** Mã ID nguồn có dấu `::` nên tenant/SKU phải được validate/canonicalize để tránh collision; trong production dùng ID formatter thống nhất. Interface `CatalogAuthorization` cần implementation dựa vào security context thật. Đừng cache raw entity có CAS/fields nội bộ cho public endpoints, nên mapping thành DTO nhỏ.
+**Demo limitations:** Since the key uses `::`, tenant and SKU must be validated/canonicalized to prevent delimiter collisions; in production use a dedicated ID formatter. `CatalogAuthorization` needs a real implementation backed by the security context. Avoid exposing raw entities with internal CAS/metadata fields on public endpoints—map to a narrow DTO instead.
 
-### 6.5. Reject nên map HTTP thế nào?
+### 6.5. How Should Rejections Map to HTTP Statuses?
 
-Một controller có thể map `RejectedExecutionException` của bulkhead sang **503 Service Unavailable** cùng `Retry-After` hợp lý khi hệ thống đang bão hòa tạm thời. Trong policy khác, **429 Too Many Requests** phù hợp với hạn mức caller/tenant. Không có một status đúng cho mọi tình huống; contract phải phân biệt:
+A controller may map bulkhead `RejectedExecutionException` to **503 Service Unavailable** with an appropriate `Retry-After` when temporarily saturated. Under a caller-quota policy, **429 Too Many Requests** fits per-caller/tenant limits. No single status fits every case; contracts should clearly separate:
 
-- 429: caller vượt rate/concurrency quota đã công bố.
-- 503: dependency/service tạm không thể nhận thêm công việc.
-- 400: page/size/filter không hợp lệ.
-- 404: document thực sự không tồn tại.
-- 409: xung đột CAS/business state.
-- 5xx/timeout khác: tình trạng nguồn và outcome chưa rõ.
+- 429: caller exceeded published rate/concurrency quota.
+- 503: dependency/service temporarily unable to accept more work.
+- 400: invalid page, size, or filter parameters.
+- 404: document genuinely does not exist.
+- 409: CAS or business-state conflict.
+- Other 5xx/timeouts: ambiguous backend state or failure.
 
-Client retry phải có backoff/jitter và deadline, **không** retry đồng loạt ngay lập tức khi nhận 503.
+Client retries must use backoff with jitter and deadlines—**never** retry immediately in lockstep upon receiving 503.
 
-## 7. Executor queue hữu hạn cho background/batch work
+## 7. Bounded Executor Queues for Background and Batch Work
 
-Semaphore giới hạn concurrent operations nhưng không tự quyết định **thread nào chạy task**. Với background job cần thread pool, hãy dùng **bounded queue** và rejection policy rõ ràng:
+A semaphore limits concurrent operations without dictating **which thread executes tasks**. For background jobs needing a thread pool, pair a **bounded queue** with an explicit rejection policy:
 
 ```java
 package com.example.catalog.limits;
@@ -553,42 +553,42 @@ public class ExportExecutorConfiguration {
 }
 ```
 
-Với 8 worker threads và queue 64 jobs:
+With 8 worker threads and a 64-job queue:
 
-- Khi queue đầy, `AbortPolicy` ném `RejectedExecutionException` cho task mới; task chưa được nhận **không âm thầm tích lũy trong memory**.
-- Worker threads chỉ nên gọi SDK blocking API nếu chúng không nằm trong Netty/Reactor event loop.
-- `submit` chỉ chấp nhận công việc đưa vào executor; **không** đồng nghĩa KV/query operation đã hoàn tất.
-- Một job có thể fan-out 1.000 SDK requests → executor 8 threads **không đủ** để giới hạn 1.000 async operations nếu mỗi job tự tạo futures. Cần limiter ở **ngay trước SDK call**.
-- Shutdown/restart cần policy drain/cancel và idempotency của job; ThreadPoolExecutor mặc định không phải durable queue.
+- When full, `AbortPolicy` throws `RejectedExecutionException` for new tasks so unaccepted work **does not silently accumulate in memory**.
+- Worker threads may call blocking SDK APIs only when outside Netty/Reactor event loops.
+- `submit` only queues work into the executor; it does **not** mean the KV/query operation has completed.
+- One job might fan out 1,000 SDK requests → an 8-thread executor is **not enough** to bound 1,000 async operations if each job spawns futures. Place a limiter **right before SDK calls**.
+- Shutdown/restart requires drain/cancel policies and job idempotency; `ThreadPoolExecutor` is not a durable queue.
 
-### 7.1. Đừng tạo hai hàng đợi dài nối tiếp
+### 7.1. Avoid Chaining Two Deep Queues in Series
 
 ```text
-HTTP threads chờ
-  -> executor queue 10.000
+HTTP threads waiting
+  -> executor queue 10,000
      -> semaphore wait 10s
         -> SDK pending requests
            -> Query Service queue
 ```
 
-Mỗi tầng giữ memory và time budget. Thiết kế đơn giản hơn:
+Every layer holds memory and eats into time budgets. A cleaner structure:
 
-1. Admission tại API/request boundary.
-2. Executor queue nhỏ (nếu thực sự cần).
-3. Permit tại operation boundary trước khi SDK tạo request.
-4. Không lồng chờ blocking không giới hạn.
-5. Monitor thời gian từ **request arrival → permit acquisition → SDK completion**.
-6. Deadline chung và bounded retries.
+1. Admission at the API/request boundary.
+2. Small executor queue (only where genuinely needed).
+3. Permit at the operation boundary right before the SDK creates the request.
+4. No nested unbounded blocking waits.
+5. Monitor timings from **request arrival → permit acquisition → SDK completion**.
+6. End-to-end deadlines and bounded retries.
 
-### 7.2. Khi nào không nên chuyển mọi call qua executor?
+### 7.2. When Should You Avoid Routing Calls Through an Extra Executor?
 
-Với Spring MVC, repository blocking đã dùng request worker thread; thêm executor rồi ngay lập tức `future.get()` ở cùng request chỉ tạo một queue nữa, thậm chí thêm context switching. Đặt semaphore quanh call có thể đủ. Với WebFlux, không được chạy blocking repository trực tiếp trên event loop: cân nhắc **reactive repository/SDK**, hoặc tách blocking work sang bounded scheduler theo kiến trúc được kiểm thử.
+In Spring MVC, blocking repository calls already run on the servlet request thread; offloading to an executor only to immediately call `future.get()` adds another queue and extra context switching. Wrapping the call with a semaphore is often sufficient. In WebFlux, never run blocking repositories on the event loop: prefer **reactive repositories/SDK**, or offload blocking calls to a bounded scheduler verified by architecture tests.
 
-## 8. CompletableFuture: giới hạn trước khi gọi SDK async
+## 8. `CompletableFuture`: Acquire Permits Before Calling Async SDK Methods
 
-Async API trả `CompletableFuture` rất nhanh, nên một vòng lặp tạo 20.000 futures có thể gửi 20.000 operations mà không có thread nào bị block tương ứng. Hãy lấy permit **trước khi gọi** `collection.async().get`.
+Async APIs return `CompletableFuture` almost instantaneously, so a loop spawning 20,000 futures can fire 20,000 operations without blocking any caller thread. Acquire permits **before calling** `collection.async().get`.
 
-### 8.1. Một AsyncKvGate theo số in-flight operations
+### 8.1. An `AsyncKvGate` Bounding In-Flight Operations
 
 ```java
 package com.example.catalog.limits;
@@ -616,15 +616,15 @@ public final class AsyncKvGate {
         if (!permits.tryAcquire()) {
             return CompletableFuture.failedFuture(
                     new RejectedExecutionException(
-                            "Async KV capacity đã đầy"));
+                            "Async KV capacity is full"));
         }
 
         final CompletableFuture<T> actual;
         try {
-            // Supplier chỉ chạy SAU KHI permit đã được lấy.
+            // Supplier runs ONLY AFTER the permit is acquired.
             actual = Objects.requireNonNull(
                     sendSdkRequest.get(),
-                    "SDK future không được null");
+                    "SDK future must not be null");
         } catch (RuntimeException failure) {
             permits.release();
             return CompletableFuture.failedFuture(failure);
@@ -633,7 +633,7 @@ public final class AsyncKvGate {
             throw error;
         }
 
-        // Permit trả khi actual SDK future hoàn tất.
+        // Release permit when the actual SDK future completes.
         return actual.whenComplete(
                 (value, failure) -> permits.release());
     }
@@ -644,51 +644,51 @@ public final class AsyncKvGate {
 }
 ```
 
-Sử dụng:
+Usage:
 
 ```java
 import com.couchbase.client.java.Collection;
 import com.couchbase.client.java.kv.GetResult;
 
 AsyncKvGate gate = new AsyncKvGate(32);
-Collection collection = /* SDK handle đã được Spring quản lý */;
+Collection collection = /* Spring-managed SDK handle */;
 
 CompletableFuture<GetResult> result = gate.call(
         () -> collection.async().get("product::tenant-42::P1001"));
 ```
 
-**Đây là snippet tại call site:** cần import `CompletableFuture`, cấu hình SDK handle, bean gate chung và authorization trước call. Trong production không `new AsyncKvGate(32)` ở mỗi request; làm thế mỗi request có 32 permits riêng và không còn giới hạn toàn instance.
+**Call-site snippet:** requires `CompletableFuture` import, configured SDK handle, shared gate bean, and pre-call authorization. Never instantiate `new AsyncKvGate(32)` per request in production; doing so gives each request 32 private permits and eliminates instance-wide bounding.
 
-### 8.2. Tại sao release trên actual future?
+### 8.2. Why Release on the Actual Future?
 
-Nếu permit được trả ngay sau khi `collection.async().get(id)` **trả về future**, hàng nghìn operations vẫn đang chờ response nhưng limiter tưởng đã xong. Vì vậy release phải đặt trong callback completion của **future đại diện cho SDK request**.
+If you release the permit immediately once `collection.async().get(id)` **returns the future**, thousands of operations remain in flight awaiting responses while the limiter thinks capacity is idle. Release must sit inside the completion callback of **the future representing the SDK request**.
 
-Cần lưu ý cancellation:
+Watch out for cancellation:
 
-- Hủy future trả về cho caller **không chắc hủy I/O đã dispatch**; đừng tự release permit chỉ vì HTTP caller bỏ đi nếu operation vẫn chạy.
-- Ở code trên, callback gắn với `actual`; nếu caller cancel **derived future** thì permit thường vẫn được giữ tới khi actual hoàn tất. Đây là lựa chọn tránh quá cấp phát trong lúc I/O còn hoạt động.
-- Nếu SDK future gốc bị cancel và complete sớm trong khi remote work vẫn đang tiến hành, dấu hiệu orphan có thể đến muộn; phải đo thực tế semantics của SDK/version.
-- Không dùng callback blocking/CPU nặng trong Netty completion thread; đưa phần nặng sang executor được giới hạn riêng.
+- Cancelling the returned future **may not immediately cancel dispatched I/O**; do not release permits just because an HTTP caller disconnected if the operation is still running.
+- Above, the callback attaches to `actual`; if a caller cancels a **derived future**, the permit stays held until `actual` finishes—preventing over-admission while I/O is still active.
+- If the underlying SDK future completes early on cancel while remote work continues, orphan signals may arrive later; verify exact semantics for your SDK version.
+- Never run blocking or CPU-heavy work inside Netty completion callbacks; hand heavy work off to a bounded executor.
 
-### 8.3. Bulk batch cần admission theo từng operation
+### 8.3. Bulk Batches Need Per-Operation Admission
 
-Không tạo một `List<CompletableFuture<?>>` cho 100.000 IDs rồi `allOf`; ngay cả gate 32 permits sẽ tạo vô số failed futures nếu tất cả submit đồng thời. Nên dùng **bounded producer**:
+Do not allocate a `List<CompletableFuture<?>>` of 100,000 IDs and call `allOf`; even a 32-permit gate would instantly produce nearly 100,000 failed futures if all are submitted at once. Use a **bounded producer**:
 
 ```text
-Lấy tối đa 32 IDs
-  -> tạo tối đa 32 async operations qua gate
-  -> chờ hoàn tất/batch kết quả (không block event loop)
-  -> nạp batch 32 IDs tiếp theo
-  -> repeat đến khi hết input
+Take up to 32 IDs
+  -> launch up to 32 async operations through gate
+  -> await batch completion (without blocking event loop)
+  -> feed next batch of 32 IDs
+  -> repeat until input exhausted
 ```
 
-Hoặc dùng Reactor `flatMap(concurrency)` như phần sau. Một queue producer giới hạn + per-request fanout budget giúp không giữ hàng trăm nghìn futures trong heap.
+Or use Reactor `flatMap(concurrency)` as shown next. A bounded producer queue plus a per-request fan-out budget keeps heap free of hundreds of thousands of futures.
 
-## 9. Reactive: dùng backpressure và concurrency bound theo subscription
+## 9. Reactive: Use Backpressure and Per-Subscription Concurrency Bounds
 
-Một `Mono` mô tả công việc thường **chưa gửi request tới SDK cho đến khi subscribe**. Khi `Flux.flatMap` subscribe nhiều Monos, nhiều operations có thể được gửi cùng lúc. Cần đặt giới hạn rõ ràng.
+A `Mono` representing work typically **does not send an SDK request until subscribed**. When `Flux.flatMap` subscribes to many `Mono`s concurrently, many operations hit the wire at once. Set explicit bounds.
 
-### 9.1. Bulk KV reads với flatMap concurrency
+### 9.1. Bulk KV Reads with `flatMap` Concurrency
 
 ```java
 package com.example.catalog.limits;
@@ -711,32 +711,32 @@ public final class ReactiveBatchReader {
     public Mono<List<GetResult>> getBatch(List<String> ids) {
         if (ids.size() > 500) {
             return Mono.error(new IllegalArgumentException(
-                    "Batch vượt giới hạn 500 IDs"));
+                    "Batch exceeds 500 IDs limit"));
         }
 
         return Flux.fromIterable(ids)
                 .flatMap(
                     collection::get,
-                    16, // tối đa 16 inner subscriptions trong pipeline
-                    1)  // prefetch hint của inner publishers
+                    16, // max 16 active inner subscriptions in this pipeline
+                    1)  // prefetch hint for inner publishers
                 .collectList();
     }
 }
 ```
 
-Giải thích:
+Explanation:
 
-- `flatMap(mapper, concurrency, prefetch)` đặt **độ song song ở pipeline đó**; nhiều người dùng cùng gọi `getBatch` vẫn có thể tạo tổng hàng nghìn operations.
-- `flatMap` có thể **đảo thứ tự result** so với input; nếu business cần giữ vị trí, dùng `flatMapSequential` với giới hạn, gắn index hoặc reassemble theo ID.
-- `prefetch=1` không phải “bật một KV request trên toàn ứng dụng”. Nó điều khiển demand cho các inner publishers, còn concurrency=16 quản lý số inner publishers hoạt động.
-- `collectList` cần upper bound 500 IDs, nếu không có thể giữ toàn bộ kết quả rất lớn trong memory.
-- `Mono.error` khi quá limit là reject trước subscribe nguồn; không tự sửa thành 500 rồi bỏ dữ liệu mà caller không biết.
-- Các operations **không có snapshot transaction** chỉ vì nằm trong cùng `Flux`.
-- Nếu một `get(id)` ném DocumentNotFound, pipeline có thể lỗi; xử lý not-found per-item nếu policy cho phép, nhưng không biến timeout/permission thành empty.
+- `flatMap(mapper, concurrency, prefetch)` caps **concurrency within that single pipeline**; many concurrent callers invoking `getBatch` can still sum to thousands of active operations.
+- `flatMap` can **reorder results** relative to input; if ordering matters, use bounded `flatMapSequential`, attach indexes, or reassemble by ID.
+- `prefetch=1` does not mean "one KV request app-wide." It controls inner-publisher demand, while `concurrency=16` bounds active inner subscriptions.
+- `collectList` needs the 500-ID cap; otherwise, unbounded results accumulate in heap.
+- Returning `Mono.error` when over the limit rejects before subscribing upstream—never silently truncate to 500 and drop caller items without notice.
+- Operations inside one `Flux` do **not form a transactional snapshot**.
+- If one `get(id)` throws `DocumentNotFoundException`, the pipeline errors; handle per-item not-found only where policy allows, and never turn timeouts or permission errors into empty results.
 
-### 9.2. Global reactive gate không block event loop
+### 9.2. Global Reactive Gate Without Blocking the Event Loop
 
-Để hạn chế đồng thời **trên cả JVM**, dùng một bean gate chia sẻ giữa mọi HTTP requests:
+To cap concurrency **across the entire JVM**, share a singleton gate bean across all HTTP requests:
 
 ```java
 package com.example.catalog.limits;
@@ -762,11 +762,11 @@ public final class ReactiveSdkGate {
         return Mono.defer(() -> {
             if (!permits.tryAcquire()) {
                 return Mono.error(new RejectedExecutionException(
-                        "Reactive SDK capacity đã đầy"));
+                        "Reactive SDK capacity is full"));
             }
 
-            // Mono.defer tạo source chỉ sau khi đã lấy permit.
-            // doFinally release trên complete/error/cancel.
+            // Mono.defer invokes source only after acquiring permit.
+            // doFinally releases on complete/error/cancel.
             return Mono.defer(source)
                     .doFinally(signal -> permits.release());
         });
@@ -778,7 +778,7 @@ public final class ReactiveSdkGate {
 }
 ```
 
-Sử dụng ở bên trong `flatMap`:
+Usage inside `flatMap`:
 
 ```java
 Flux.fromIterable(ids)
@@ -788,30 +788,30 @@ Flux.fromIterable(ids)
         16, 1);
 ```
 
-**Chú ý:** `sharedReactiveGate` phải là một singleton/bean dùng chung. Mỗi subscription lấy permit bằng `tryAcquire()` **không block**; khi đầy, nó phát error. Nếu business muốn chờ, phải thiết kế bounded async queue/scheduling có timeout, không thay bằng `tryAcquire(5, SECONDS)` trên Netty event loop.
+**Note:** `sharedReactiveGate` must be a shared singleton/bean. Each subscription uses non-blocking `tryAcquire()`, emitting an error when full. If business rules require waiting, design a bounded async queue/scheduler with timeouts—never call blocking `tryAcquire(5, SECONDS)` on a Netty event loop.
 
-### 9.3. Cancellation và backpressure không thay thế quota server
+### 9.3. Cancellation and Backpressure Do Not Replace Server Quotas
 
-`doFinally` release khi downstream cancel. Tuy nhiên, một request đã dispatch có thể vẫn được server xử lý sau cancellation hoặc tạo orphan response, tùy SDK/protocol. Khi load cao, đo riêng **SDK pending/late responses** và đặt SDK timeout phù hợp; không suy từ `permits.availablePermits()` rằng server không còn I/O nào đang chạy.
+`doFinally` releases permits on downstream cancellation. Yet an already-dispatched request may still be processed by the server or produce an orphan response depending on SDK and protocol behavior. Under heavy load, track **SDK pending/late responses** separately and set appropriate SDK timeouts; never assume `permits.availablePermits()` guarantees zero server-side I/O remains active.
 
-Thêm giới hạn ở request boundary nếu một request có thể mở nhiều reactive flows. Nhiều Flux có `concurrency=16` vẫn có thể đưa tới 1.600 operations nếu 100 requests cùng subscribe. Gate toàn JVM đảm bảo tổng operations đi qua gate bị chặn bởi max concurrency về mặt pipeline, nhưng không thay được cluster-level budget khi nhiều pod cùng hoạt động.
+Add request-boundary caps when a single request can trigger multiple reactive flows. Many `Flux` pipelines each capped at `concurrency=16` still total 1,600 operations if 100 requests subscribe simultaneously. A JVM-wide gate caps pipeline operations per instance, yet does not replace cluster-wide budgeting across multiple pods.
 
-### 9.4. Không trộn blocking work vào reactive pipeline
+### 9.4. Never Mix Blocking Work into a Reactive Pipeline
 
-Không làm:
+Do not do this:
 
 ```java
-// SAI trên event loop: block thread phản ứng.
+// WRONG on event loop: blocks reactive thread.
 return Mono.just(repository.findById(id).orElseThrow());
 ```
 
-Nếu phải gọi API blocking từ WebFlux, chuyển sang `Schedulers.boundedElastic()` (vẫn cần global bulkhead và bounded admission), hoặc tốt hơn dùng ReactiveCouchbaseRepository/ReactiveCouchbaseOperations. `boundedElastic` có giới hạn nhưng không phải một ngân sách riêng cho Couchbase Query Service; không phó mặc toàn bộ capacity cho scheduler.
+If WebFlux must invoke a blocking API, offload to `Schedulers.boundedElastic()` (still protected by a global bulkhead and bounded admission), or better yet use `ReactiveCouchbaseRepository`/`ReactiveCouchbaseOperations`. `boundedElastic` has thread caps, not a Couchbase Query Service budget—never delegate capacity governance solely to a scheduler.
 
-## 10. SQL++/COUNT cần ngân sách riêng với KV
+## 10. SQL++/COUNT Needs a Separate Budget from KV
 
-SQL++ Query Service có profile tải khác KV get: filter, sort, aggregate, index lookup và những HTTP requests có thể đắt. Một hệ thống xử lý hàng nghìn KV reads/giây chưa chắc chịu được vài chục COUNT queries lớn chạy đồng thời.
+The SQL++ Query Service has a different load profile from KV gets: filters, sorts, aggregates, index lookups, and HTTP query execution can be heavy. A cluster serving thousands of KV reads/sec may struggle under a few dozen concurrent large `COUNT` queries.
 
-### 10.1. LIMIT/size không tự bảo vệ COUNT
+### 10.1. `LIMIT`/Size Alone Does Not Protect `COUNT`
 
 ```sql
 SELECT p.sku, p.title
@@ -822,7 +822,7 @@ ORDER BY p.createdAt DESC, p.sku ASC
 LIMIT 20;
 ```
 
-Một data query có `LIMIT 20` có thể nhẹ nếu index hỗ trợ filter/sort; nhưng:
+A `LIMIT 20` data query can be lightweight when an index supports its filter and sort; meanwhile:
 
 ```sql
 SELECT COUNT(1) AS total
@@ -831,9 +831,9 @@ WHERE p.tenantId = $tenantId
   AND p.published = TRUE;
 ```
 
-vẫn có thể phải duyệt rất nhiều index entries. Nên dùng `Slice`/cursor khi UI chỉ cần Load More, chỉ COUNT khi thật sự cần và giới hạn **đồng thời riêng** cho COUNT.
+may still traverse vast numbers of index entries. Prefer `Slice`/cursor pagination when UI only needs Load More, run `COUNT` only when genuinely required, and enforce a **separate concurrency limit** for `COUNT`.
 
-### 10.2. ProductCountService dùng bulkhead riêng
+### 10.2. `ProductCountService` with Its Own Bulkhead
 
 ```java
 package com.example.catalog;
@@ -888,7 +888,7 @@ public class ProductCountService {
             var rows = result.rowsAsObject();
             if (rows.size() != 1) {
                 throw new IllegalStateException(
-                    "COUNT phải trả đúng một row");
+                    "COUNT must return exactly one row");
             }
             return rows.get(0).getLong("total");
         });
@@ -896,60 +896,60 @@ public class ProductCountService {
 }
 ```
 
-Lưu ý:
+Notes:
 
-- 800ms là giá trị minh họa; phải chọn theo deadline/SLO và data có thực.
-- Filter tenant từ security context, dùng named parameter và RBAC đúng; không nối raw SQL.
-- Query cần secondary index và EXPLAIN phù hợp; limiter không sửa query plan kém.
-- `getLong` yêu cầu JSON numeric mapping phù hợp với SDK version.
-- Khi countGate đầy, không tạo SQL++ request; caller nhận rejection theo API policy.
-- Không lồng gọi lại cùng countGate khi đã giữ permit; dễ tạo self-deadlock.
-- Nếu count optional thất bại, chỉ có thể trả countStatus=unavailable khi contract cho phép, không tự đưa total=0.
+- `800ms` is illustrative; choose based on endpoint deadlines, SLOs, and real data.
+- Filter tenant from the security context using named parameters and RBAC—never concatenate raw SQL.
+- The query still needs a proper secondary index and `EXPLAIN`; a limiter cannot fix a bad query plan.
+- `getLong` relies on numeric JSON mapping compatible with your SDK version.
+- When `countGate` is full, no SQL++ request is created; callers receive rejection per API policy.
+- Never make nested calls back into the same `countGate` while holding a permit; that risks self-deadlock.
+- If an optional count fails, return `countStatus=unavailable` only when allowed by contract—never fabricate `total=0`.
 
-### 10.3. Phải kết hợp concurrency với query design
+### 10.3. Pair Concurrency Control with Query Design
 
-1. Dùng `EXPLAIN`/Query Profile cho query shape thường gặp.
-2. Secondary index theo tenant, filter, sort; tránh scan toàn scope.
-3. Projection nhỏ, không lấy entity payload lớn khi chỉ cần list.
-4. Giới hạn page size, maxOffset và dùng keyset ở trang sâu.
-5. Thử `REQUEST_PLUS` khi freshness cần và đo chi phí chờ index.
-6. COUNT on-demand/async thay vì mỗi request đều đếm toàn bộ.
-7. Đặt timeout/request budget và đo p95/p99 tách data vs count.
+1. Inspect `EXPLAIN`/Query Profile for frequent query shapes.
+2. Index by tenant, filter, and sort; avoid full-scope scans.
+3. Keep projections narrow instead of loading full entities for lists.
+4. Cap page size and `maxOffset`, using keyset pagination for deep pages.
+5. Evaluate `REQUEST_PLUS` only when freshness requires it, and measure index wait cost.
+6. Run `COUNT` on-demand or asynchronously rather than counting on every page request.
+7. Enforce timeouts/request budgets and measure data vs. count p95/p99 separately.
 
-### 10.4. Hai query trong một HTTP request
+### 10.4. Two Queries in One HTTP Request
 
-Khi endpoint chạy data query và COUNT tuần tự, hai query có thể cùng deadline chứ không phải mỗi câu có timeout tùy ý rồi cộng dồn. Cần xác định nếu COUNT không được nhận thì có được trả data với total=null hay không. Nếu exact total bắt buộc, phải trả lỗi phù hợp; không giữ KV/data permit để chờ COUNT lâu.
+When an endpoint executes a data query and a `COUNT` sequentially, both must share one end-to-end deadline rather than summing arbitrary per-query timeouts. Decide upfront whether a failed `COUNT` allows returning data with `total=null`. If an exact total is mandatory, fail cleanly; never hold a KV/data permit while waiting on a slow `COUNT`.
 
-## 11. Timeout, retry và circuit breaker dùng cùng ngân sách
+## 11. Timeouts, Retries, and Circuit Breakers Share One Budget
 
-### 11.1. Các tầng deadline
+### 11.1. Deadline Layers
 
-| Deadline | Kiểm soát | Không thể thay thế |
+| Deadline | What It Controls | What It Cannot Replace |
 | --- | --- | --- |
-| HTTP request deadline | Tổng thời gian caller chờ | Không bảo đảm đã hủy I/O được dispatch |
-| Admission wait | Chờ permit tại ứng dụng | Không thay SDK operation timeout |
-| SDK KV timeout | Thời gian một KV op | Không chữa overload/node lỗi |
-| SDK Query timeout | Thời gian Query op | Không giới hạn tổng nhiều queries |
-| Reactor `timeout` | Deadline của publisher | Có thể phát sinh late/orphan response |
-| Retry budget | Attempts, backoff, tổng thời gian | Không được kéo dài vô hạn |
-| Transaction timeout | Work trong transaction | Không thay CAS/durability semantics |
+| HTTP request deadline | Total time the caller waits | Does not guarantee dispatched I/O was cancelled |
+| Admission wait | Waiting for an app permit | Does not replace SDK operation timeout |
+| SDK KV timeout | Duration of one KV operation | Does not cure overload or broken nodes |
+| SDK Query timeout | Duration of a Query operation | Does not cap cumulative multi-query time |
+| Reactor `timeout` | Publisher completion deadline | Can still leave late/orphan SDK responses |
+| Retry budget | Max attempts, backoff, total duration | Must never extend unboundedly |
+| Transaction timeout | Total work inside transaction | Does not replace CAS or durability semantics |
 
-Timeout nhiều tầng phải khớp nhau: thời gian chờ admission được trừ vào tổng deadline, rồi mới gửi SDK operation.
+Multi-layer timeouts must compose cleanly: subtract admission wait time from the overall deadline before issuing the SDK operation.
 
-### 11.2. Retry có thể nhân tải
+### 11.2. Retries Can Multiply Load
 
-Khi ứng dụng có 1.000 requests/s, 20% gặp lỗi transient và mọi caller ngay lập tức retry 3 lần, attempts tại nguồn có thể tăng đột ngột. SDK đã có retry logic cho một số retryable reasons. App-level retry thêm vào phải:
+If an app handles 1,000 req/s, 20% hit transient errors, and every caller immediately retries 3 times, backend attempts surge abruptly. The SDK already retries eligible transient reasons. Any added app-level retries must:
 
-- Chỉ retry khi error/action được **phân loại**.
-- Có max attempts và deadline tổng.
-- Exponential backoff + jitter, không đồng loạt retry.
-- Đi qua limiter **mỗi attempt**, không bypass để “cứu” request.
-- Không giữ permit suốt thời gian backoff nếu permit đại diện cho in-flight SDK operation.
-- Không retry mutation ambiguous nếu không có idempotency/outcome verification.
+- Retry only explicitly **classified** safe errors/actions.
+- Enforce max attempts and an overall deadline.
+- Apply exponential backoff + jitter—never synchronized immediate retries.
+- Pass through the limiter **on every attempt**, never bypassing gates to "rescue" a request.
+- Release permits during backoff waits if permits represent active in-flight SDK operations.
+- Never retry ambiguous mutations without idempotency or outcome verification.
 
-### 11.3. Reactive retry ở phía ngoài gate
+### 11.3. Reactive Retries Outside the Gate
 
-Ví dụ dành cho một KV read idempotent, không áp dụng nguyên xi cho writes:
+Example for an idempotent KV read (not to be copied verbatim for writes):
 
 ```java
 import java.time.Duration;
@@ -967,148 +967,148 @@ var mono = sharedReactiveGate.guard(
     .timeout(Duration.ofSeconds(1));
 ```
 
-Đây là snippet tại call site với reactive collection và ID đã validate. Phần lớn read operations có thể **không cần app-level retry** vì SDK đã retry khi hợp lý. `retryWhen` đặt ngoài gate giúp mỗi lần subscribe phải lấy permit riêng; `timeout` bao toàn flow nhưng cancellation vẫn có thể cho response muộn tại SDK. Hãy đo hiệu quả/độ trễ thực trước khi áp dụng.
+This is a call-site snippet assuming a validated ID and reactive collection. Most read paths **do not need app-level retries** because the SDK already retries appropriately. Placing `retryWhen` outside the gate ensures each attempt re-acquires a permit; `.timeout(...)` bounds the overall flow, though late SDK responses can still occur on cancel. Measure real benefit and tail latency before enabling.
 
-### 11.4. Circuit breaker tách theo workload
+### 11.4. Isolate Circuit Breakers by Workload
 
-Một circuit breaker mở khi Query Service lỗi không nhất thiết phải ngừng mọi KV read: chúng sử dụng dịch vụ khác trong cluster. Cân nhắc breaker theo workload/endpoint, có fallback đúng SLA. Khi breaker open, reject/degrade **trước SDK** và ghi metric riêng, không biến thành 404 hoặc cache miss.
+A circuit breaker tripping because the Query Service is degraded need not halt healthy KV reads served by the Data Service. Scope breakers per workload or endpoint with SLA-compliant fallbacks. When open, reject or degrade **before the SDK** and record dedicated metrics—never disguise open circuits as 404 or cache misses.
 
-## 12. Batch import, transaction và cache miss storm
+## 12. Batch Imports, Transactions, and Cache Miss Storms
 
-### 12.1. Batch có fan-out budget
+### 12.1. Batching with a Fan-Out Budget
 
-Thay vì tạo một triệu `CompletableFuture` rồi `allOf`, xử lý thành batches:
+Instead of launching one million `CompletableFuture`s with `allOf`, process in bounded batches:
 
 ```text
 Bounded queue / 100 records per batch
-  -> tối đa 16 SDK operations đang chạy
-  -> ack/checkpoint outcome đã xử lý
-  -> batch tiếp theo
+  -> max 16 active SDK operations
+  -> ack/checkpoint processed outcomes
+  -> next batch
 ```
 
-Các số chỉ minh họa. Java SDK Couchbase khuyến nghị reactive APIs để xây batching phù hợp business; cần đo document sizes, write durability, QPS và memory. Một job có thể có queue bounded 64 tasks nhưng **mỗi task tự phát 1000 async operations**: phải chặn ngay tại SDK call.
+Numbers are illustrative. The Couchbase Java SDK recommends reactive APIs for business-appropriate batching; size batches based on document bytes, write durability, QPS, and memory. A job executor might bound its queue to 64 tasks while **each task launches 1,000 async operations**—enforce limits right at the SDK call.
 
-### 12.2. Transaction permit phải bao cả commit
+### 12.2. Transaction Permits Must Span the Commit
 
-Nếu một transaction cập nhật ProductDocument và audit/outbox, chỉ chặn từng KV call rồi thả permit trước commit có thể đánh giá thiếu số transactions thực sự đang hoạt động. Có thể giới hạn **toàn transaction lifetime**:
+If a transaction updates `ProductDocument` plus an audit/outbox record, gating only individual KV calls and releasing permits before commit undercounts active transactions. Bound the **entire transaction lifetime**:
 
 ```java
-// Snippet kiến trúc; transactionTemplate phải do Spring quản lý
-// và được cấu hình với transaction manager Couchbase phù hợp.
+// Architectural snippet; transactionTemplate must be Spring-managed
+// and configured with the appropriate Couchbase transaction manager.
 return transactionBulkhead.call(() ->
     transactionTemplate.execute(status -> {
-        // Các operations repository/Template có tham gia
-        // cùng transaction context.
+        // Repository/Template operations participating in
+        // the same transaction context.
         // Update product + insert audit/outbox.
         return result;
     }));
 ```
 
-Permit được giữ qua `execute`, bao gồm commit/rollback theo transaction manager. Nếu code dùng raw SDK mutation **ngoài** Spring transaction context, rollback không tự làm nó biến mất. Tránh nested bulkhead acquisition với thứ tự khác nhau giữa transactions vì có thể deadlock.
+The permit stays held across `execute`, covering commit or rollback via the transaction manager. Any raw SDK mutation executed **outside** the Spring transaction context will not roll back automatically. Never acquire nested bulkheads in conflicting orders across transactions, or deadlocks can result.
 
-### 12.3. Writes cần xử lý conflict/idempotency riêng
+### 12.3. Writes Require Dedicated Conflict and Idempotency Handling
 
-- `insert` gặp DocumentExists: business conflict, không phải queue overload.
-- `save`/`replace` có `@Version` gặp CAS mismatch: optimistic locking, không phải thiếu connections.
-- `increment` hoặc mutation có side effect không được retry mù khi outcome ambiguous.
-- Partial successes trong bulk write cần checkpoint/replay/compensation phù hợp.
-- Durability level cao có thể kéo dài latency, cần thử tải và ngân sách writes riêng.
-- Không để bulk import của một tenant chiếm hết KV reads online.
+- `insert` hitting `DocumentExists`: business conflict, not queue overload.
+- `save`/`replace` with `@Version` hitting CAS mismatch: optimistic locking, not connection exhaustion.
+- `increment` or side-effecting mutations: never blind-retry on ambiguous outcomes.
+- Partial bulk-write failures: need checkpoints, replays, or compensation.
+- High durability levels lengthen write latency: load-test and budget writes separately.
+- Never let a single tenant's bulk import starve online KV reads.
 
-### 12.4. Cache stampede cần hai lớp kiểm soát
+### 12.4. Cache Stampedes Need Two Layers of Defense
 
-Nhiều request cùng miss một key có thể cùng gửi SQL++ aggregate. **Single-flight** làm nhiều caller cùng key chia một loader (trong phạm vi cụ thể), còn **bulkhead** giới hạn tổng số source loads với nhiều key. TTL jitter/prewarm giảm burst, nhưng khi eviction xảy ra bất ngờ, phải vẫn có admission. Nếu cache/source cùng Couchbase cluster, fail-open cache GET mà không giới hạn source SQL++ có thể khiến cluster quá tải.
+Concurrent cache misses on the same hot key can send a burst of identical SQL++ aggregate queries. **Single-flight** coalesces concurrent callers for the same key onto one loader (within scope), while a **bulkhead** caps total concurrent backend loads across all distinct keys. TTL jitter and prewarming soften bursts, yet admission control remains vital when unexpected evictions hit. If cache and source share the same Couchbase cluster, failing open on cache GET without gating backend SQL++ can overwhelm the cluster.
 
-## 13. Không tăng SDK connections/timeouts trước khi chẩn đoán
+## 13. Do Not Raise SDK Connections or Timeouts Before Diagnosing
 
-Java SDK có cấu hình I/O, endpoints, timeout và HTTP/KV connections, nhưng tuning **không sửa được** query plan kém hoặc fan-out vô hạn.
+The Java SDK exposes settings for I/O, endpoints, timeouts, and HTTP/KV connections, yet tuning knobs **cannot fix** poor query plans or unbounded fan-out.
 
-### 13.1. Thứ tự điều tra
+### 13.1. Investigation Order
 
-1. Xem mỗi HTTP request tạo bao nhiêu SDK operations: repository N+1, cache miss, COUNT, retries và batch.
-2. Giới hạn page size/fan-out, bỏ COUNT không cần, kiểm tra index/EXPLAIN.
-3. Đo SDK pre-dispatch/dispatch, retry reasons, orphan responses và server CPU/queue.
-4. Đặt admission tại application boundary theo loại workload, queue hữu hạn.
-5. Đo throughput, p95/p99, rejects, heap/GC và node/network metrics dưới tải đại diện.
-6. Chỉ sau đó cân nhắc SDK KV endpoint count, Query HTTP connections hoặc timeouts theo Javadoc/version được khóa.
-7. Thử tải lại sau mỗi thay đổi để không chuyển bottleneck từ app xuống server.
+1. Count how many SDK operations each HTTP request triggers: repository N+1s, cache misses, `COUNT`, retries, and batches.
+2. Cap page sizes and fan-out, drop unnecessary `COUNT`s, and inspect indexes/`EXPLAIN`.
+3. Measure SDK pre-dispatch/dispatch times, retry reasons, orphan responses, and server CPU/queues.
+4. Add workload-scoped admission control with bounded queues at the application boundary.
+5. Measure throughput, p95/p99, rejections, heap/GC, and node/network metrics under representative load.
+6. Only then tune SDK KV endpoints, Query HTTP connections, or timeouts against your locked Javadoc/version.
+7. Re-test under load after each change to verify you did not merely push the bottleneck onto the server.
 
-### 13.2. Tăng sockets có thể làm quá tải nặng hơn
+### 13.2. Adding Sockets Can Worsen Overload
 
-Nếu COUNT aggregate đang chiếm CPU Query Service, tăng HTTP connections có thể giúp nhiều COUNT requests đến cùng lúc nhưng không làm từng query ít tốn CPU hơn. Với mạng lỗi, thêm endpoints có thể tạo thêm retries/orphan thay vì khắc phục network.
+If heavy `COUNT` aggregations are saturating Query Service CPU, adding HTTP connections lets more `COUNT` requests hit the server simultaneously without making any single query cheaper. On a lossy network, adding endpoints can amplify retries and orphans instead of fixing connectivity.
 
-Khi mỗi pod có Cluster environment riêng, số connections và operations **nhân theo số replicas**. Tăng connections/pod rồi autoscale mạnh có thể khiến cluster chịu nhiều sockets/in-flight requests hơn dự kiến.
+When every pod runs its own `Cluster` environment, total connections and operations **multiply by replica count**. Raising connections per pod combined with aggressive autoscaling can flood the cluster with far more sockets and in-flight requests than planned.
 
-### 13.3. Reporter queue khác request queue
+### 13.3. Reporter Queues Are Not Request Queues
 
-`OrphanReporterConfig.queueLength` và threshold logging sample queue dùng để lưu/chọn mẫu **sự kiện chẩn đoán**, không phải hard limit SDK business requests. Không copy property `maxSdkQueue=100` không có contract/Javadoc rồi coi đó là admission control.
+`OrphanReporterConfig.queueLength` and threshold-logging sample queues buffer **diagnostic events**, not hard limits on business SDK requests. Never invent undocumented settings like `maxSdkQueue=100` expecting admission control.
 
-Hãy đo active operations do chính adapter tạo qua limiter, đồng thời đọc SDK metrics/error context để phân biệt pre-dispatch, dispatch và server. Active permits không phải internal SDK queue depth tuyệt đối.
+Measure active operations issued by your own adapter through your limiter, and inspect SDK metrics/error contexts to distinguish pre-dispatch, dispatch, and server time. Active permits are not an exact mirror of internal SDK queue depth.
 
-### 13.4. Tái sử dụng Spring-managed Cluster
+### 13.4. Reuse the Spring-Managed Cluster
 
-Không tạo `Cluster.connect()` cho từng HTTP call và không tự `disconnect()` Cluster thuộc Spring sau method. Nhiều Cluster instances làm tăng IO/resources/connection pools. Ưu tiên repository, `CouchbaseTemplate` và `CouchbaseClientFactory` có lifecycle được quản lý.
+Never call `Cluster.connect()` per HTTP request or call `disconnect()` on the Spring-managed `Cluster` after a method. Multiple `Cluster` instances multiply I/O threads, resources, and connection pools. Prefer Spring-managed repositories, `CouchbaseTemplate`, and `CouchbaseClientFactory`.
 
-## 14. Multi-pod, tenant fairness và lane ưu tiên
+## 14. Multi-Pod Scale, Tenant Fairness, and Priority Lanes
 
-### 14.1. Local Semaphore không giới hạn cluster
+### 14.1. A Local Semaphore Does Not Cap the Cluster Globally
 
 ```text
-8 pods × 32 KV permits  = tối đa khoảng 256 KV ops qua limiter
-24 pods × 32 KV permits = tối đa khoảng 768 KV ops qua limiter
+8 pods × 32 KV permits  = up to ~256 KV ops through limiter
+24 pods × 32 KV permits = up to ~768 KV ops through limiter
 ```
 
-Đây chỉ là upper bound của **các đường đi qua limiter**, chưa kể app khác, external writers, background jobs. HPA có thể tăng số pods khi latency cao, qua đó tăng tổng ops được phép đúng lúc Couchbase đang suy yếu.
+This bounds only **paths passing through the limiter**, excluding other apps, external writers, and background jobs. HPA scaling up pods during latency spikes expands total allowed operations right when Couchbase is already strained.
 
-### 14.2. Các chiến lược toàn deployment
+### 14.2. Deployment-Wide Strategies
 
-| Phương án | Lợi thế | Giới hạn |
+| Strategy | Advantage | Limitation |
 | --- | --- | --- |
-| Cấp per-pod permits theo replicas | Đơn giản | HPA làm tổng biến động |
-| Gateway rate-limit per tenant | Chặn trước ứng dụng | Không trực tiếp giới hạn SDK concurrency |
-| Per-tenant fair queue/budget | Giảm noisy neighbor | Cần quota identity và scheduling |
-| Tách batch worker pool/queue | Bảo vệ traffic online | Có chi phí vận hành/durable jobs |
-| Distributed quota/coordinator | Gần cluster-wide hơn | Latency, availability, lease complexity |
-| HPA cộng server admission/quotas | Có thể mở rộng app có kiểm soát | Couchbase capacity không tự mở rộng theo HPA |
-| Circuit breaker per workload | Giảm gửi request xuống nguồn lỗi | Không luôn có fallback đúng nghiệp vụ |
+| Per-pod permits sized to replicas | Simple | HPA makes global total fluctuate |
+| Gateway per-tenant rate limit | Sheds load before app | Doesn't directly cap SDK concurrency |
+| Per-tenant fair queue/budget | Prevents noisy neighbors | Needs tenant identity and scheduling |
+| Isolated batch worker pool/queue | Protects online traffic | Operational overhead / durable job infra |
+| Distributed quota/coordinator | Closer to cluster-wide cap | Latency, availability, lease complexity |
+| HPA paired with server admission/quotas | Controlled app scaling | Couchbase capacity doesn't auto-scale with HPA |
+| Per-workload circuit breaker | Cuts calls to failing backend | Not every path has a clean fallback |
 
-Tenant phải được lấy từ **security context tin cậy**. Không gắn raw tenant/SKU/user ID làm metric tags hoặc log query payload nhạy cảm.
+Always obtain tenant identity from a **trusted security context**. Never use raw tenant IDs, SKUs, or user IDs as metric tags, and never log sensitive query payloads.
 
-### 14.3. Chia lane cho những tải khác nhau
+### 14.3. Separate Lanes for Different Workloads
 
-- KV read online: ngân sách riêng để giữ latency thấp.
-- KV write/durability/CAS: throughput/timeout khác KV read.
-- SQL++ filter/search: giới hạn query, page size và index phù hợp.
-- COUNT/analytics/export: lane thấp ưu tiên; có thể làm bất đồng bộ.
-- Multi-document transactions: budget theo transaction lifetime.
-- Batch import/ETL: queue có capacity/checkpoint/retry riêng.
+- Online KV reads: dedicated budget to keep latency low.
+- KV writes/durability/CAS: distinct throughput and timeout profile from reads.
+- SQL++ filters/searches: bounded queries, page sizes, and tuned indexes.
+- `COUNT`/analytics/exports: lower-priority lane; offload asynchronously where possible.
+- Multi-document transactions: budgeted across transaction lifetime.
+- Batch imports/ETL: isolated queue with capacity caps, checkpoints, and retries.
 
-Tránh giữ hai permits theo thứ tự không nhất quán: workflow A giữ KV permit rồi chờ COUNT, workflow B giữ COUNT rồi chờ KV có thể tạo deadlock. Hãy quy định thứ tự acquisition hoặc không giữ permit qua bước không còn dùng nguồn.
+Never acquire two permits in inconsistent orders: workflow A holding a KV permit while waiting on `COUNT` and workflow B holding `COUNT` while waiting on KV can deadlock. Establish a strict acquisition order or release the first permit before starting an unrelated backend phase.
 
-## 15. Quan sát bulkhead cùng SDK và server
+## 15. Observing Bulkheads Alongside SDK and Server Metrics
 
-### 15.1. Metrics cần đặt cạnh nhau
+### 15.1. Metrics to Correlate Side by Side
 
-| Tín hiệu | Ý nghĩa |
+| Signal | Meaning |
 | --- | --- |
-| `catalog_bulkhead_active{workload}` | Operations đã giữ permit |
-| `catalog_bulkhead_available{workload}` | Permits còn rảnh |
-| `catalog_bulkhead_rejected_total{workload,reason}` | Từ chối **trước** SDK |
-| `catalog_bulkhead_wait_seconds{workload}` | Thời gian chờ admission |
-| `catalog_sdk_operation_seconds{workload}` | Latency bên trong limiter |
-| `catalog_http_response_total{status}` | 2xx/429/503 và service impact |
-| `catalog_source_inflight{workload}` | Active source calls qua adapter |
-| `catalog_retry_total{workload,reason}` | App retries, tách SDK retries nếu đo được |
-| `catalog_batch_queue_depth` | Queue của executor (không phải SDK queue) |
-| SDK KV/Query timings | Latency per service/node |
-| SDK timeout context / orphan / threshold logs | Pre-dispatch, retry, late responses |
-| Couchbase Query Service CPU/queue/index scans | Nguồn bị bão hòa, query plan |
-| JVM heap/GC/threads | Thread/future/queue pressure |
-| Cache miss + source load spikes | Cache stampede |
+| `catalog_bulkhead_active{workload}` | Operations currently holding a permit |
+| `catalog_bulkhead_available{workload}` | Permits currently free |
+| `catalog_bulkhead_rejected_total{workload,reason}` | Rejections **before** reaching the SDK |
+| `catalog_bulkhead_wait_seconds{workload}` | Time spent waiting for admission |
+| `catalog_sdk_operation_seconds{workload}` | Latency inside the limiter |
+| `catalog_http_response_total{status}` | 2xx/429/503 mix and user impact |
+| `catalog_source_inflight{workload}` | Active backend calls via adapter |
+| `catalog_retry_total{workload,reason}` | App retries, distinct from SDK retries |
+| `catalog_batch_queue_depth` | Executor queue depth (not SDK queue) |
+| SDK KV/Query timings | Latency per service and node |
+| SDK timeout context / orphan / threshold logs | Pre-dispatch, retries, late responses |
+| Couchbase Query Service CPU/queue/index scans | Backend saturation and query plans |
+| JVM heap/GC/threads | Thread, future, and queue pressure |
+| Cache miss + backend load spikes | Cache stampedes |
 
-Các meter `catalog_*` là **đề xuất tự instrument**, không mặc nhiên có sẵn. Không dùng raw SQL text, tenant, document ID, exception message làm metric label.
+The `catalog_*` names are **custom instrumentation suggestions**, not built-in defaults. Never use raw SQL text, tenant IDs, document IDs, or exception messages as metric labels.
 
-### 15.2. Đăng ký Gauge của application limiter
+### 15.2. Registering a Gauge for the Application Limiter
 
 ```java
 package com.example.catalog.limits;
@@ -1136,36 +1136,36 @@ public class BulkheadMetricsConfiguration {
 }
 ```
 
-Gauge này là số active calls **qua BlockingBulkhead**, không phải số operations nội bộ đang pending trong Java SDK. Nếu cần rejection count, thêm Counter tại nhánh acquire fail hoặc wrapper có contract, không tính mọi RuntimeException là reject.
+This gauge tracks active calls **inside `BlockingBulkhead`**, not internal operations pending inside the Java SDK. To count rejections, increment a Counter explicitly on acquire failure or in a contract wrapper—never count every `RuntimeException` as a rejection.
 
-### 15.3. Kết hợp observability từ SDK
+### 15.3. Combining Observability from the SDK
 
-Theo tài liệu Couchbase Java SDK:
+Per Couchbase Java SDK documentation:
 
-- `LoggingMeter` có thể phát operation duration theo service/node nếu cấu hình bật; có thể tích hợp Micrometer/OpenTelemetry.
-- `ThresholdLoggingTracer` ghi các request chậm hơn threshold để tìm encode/dispatch/server delays.
-- `OrphanReporter` báo responses đến khi caller không còn chờ, hỗ trợ điều tra timeout/cancel.
-- `TimeoutException.context()` giúp tìm operation type, retry reasons, timing và endpoint.
+- `LoggingMeter` emits operation durations by service/node when enabled, and integrates with Micrometer/OpenTelemetry.
+- `ThresholdLoggingTracer` records requests exceeding latency thresholds to pinpoint encode, dispatch, or server delays.
+- `OrphanReporter` logs responses arriving after callers stopped waiting, aiding timeout/cancel investigations.
+- `TimeoutException.context()` exposes operation type, retry reasons, timings, and endpoints.
 
-Một orphan log **không phải** queue depth tại thời điểm đó; một timeout có thể do Query Service chậm hoặc mạng, không nhất thiết do pending queue SDK. Tránh ghi raw document IDs/queries từ error context nếu có dữ liệu nhạy cảm.
+An orphan log is **not** instantaneous queue depth; a timeout can stem from slow Query Service execution or network issues rather than a full SDK pending queue. Scrub raw document IDs or queries from error contexts if they contain sensitive data.
 
-### 15.4. Dashboard tối thiểu
+### 15.4. Minimum Dashboard
 
-1. QPS, p50/p95/p99 API và **tỷ lệ 429/503**.
-2. Active/available permits, reject ratio và wait time theo workload.
-3. SDK KV/Query timings, timeout/retryReasons, orphan/threshold counts.
-4. Couchbase Data/Query/Index Service CPU, queue, scanned/fetched rows.
-5. Executor queue, threads, JVM heap/GC và async in-flight operations.
-6. Cache miss/source load spikes, COUNT QPS và transaction lifetime.
-7. Replica count và tổng permit budget ước lượng trên deployment.
+1. QPS, API p50/p95/p99, and **429/503 rates**.
+2. Active/available permits, rejection ratios, and wait times per workload.
+3. SDK KV/Query timings, timeouts/retryReasons, orphan and threshold counts.
+4. Couchbase Data/Query/Index Service CPU, queues, and scanned/fetched rows.
+5. Executor queues, threads, JVM heap/GC, and async in-flight counts.
+6. Cache miss/backend load spikes, `COUNT` QPS, and transaction lifetimes.
+7. Replica count and estimated deployment-wide permit budget.
 
-Không chỉ báo cáo p95 của **những request được chấp nhận**: nếu 70% requests bị reject, p95 của 30% còn lại có thể đẹp nhưng availability/SLO đã suy giảm.
+Never report only the p95 of **accepted requests**: if 70% of requests are rejected, the remaining 30% may look fast while availability and SLOs have collapsed.
 
-## 16. Kiểm thử blocking bulkhead: reject và trả permit khi lỗi
+## 16. Testing Blocking Bulkheads: Rejections and Permit Release on Failure
 
-Cần chứng minh **không có request SDK mới nào được tạo** khi gate đã đầy, và permit không bị leak khi loader ném exception.
+Prove that **no new SDK request is initiated** when the gate is full, and no permits leak when the loader throws.
 
-### 16.1. JUnit test có điều phối bằng CountDownLatch
+### 16.1. JUnit Test Coordinated with `CountDownLatch`
 
 ```java
 package com.example.catalog.limits;
@@ -1212,7 +1212,7 @@ class BlockingBulkheadTest {
             assertThat(gate.active()).isEqualTo(2);
             assertThat(gate.available()).isEqualTo(0);
 
-            // Thao tác thứ ba không chạy Callable nguồn.
+            // Third operation never invokes the source Callable.
             assertThatThrownBy(() -> gate.call(() -> 33))
                     .isInstanceOf(RejectedExecutionException.class);
 
@@ -1246,24 +1246,24 @@ class BlockingBulkheadTest {
 }
 ```
 
-Bài test trên chạy với fake operation (không cần Couchbase), nhưng vẫn kiểm tra logic gate thật và thứ tự threads. `CountDownLatch` tránh phụ thuộc ngẫu nhiên vào `Thread.sleep()`. Với lỗi test, cleanup trong `finally` phải nhả latch để không để worker treo.
+This test uses fake operations (no Couchbase server needed) while thoroughly verifying gate logic and thread coordination. `CountDownLatch` avoids flaky `Thread.sleep()` timings. Always release latches inside `finally` so failed tests never leave worker threads hanging.
 
-### 16.2. Test interruption và caller timeout
+### 16.2. Testing Interruption and Caller Timeouts
 
-Bổ sung tests:
+Add tests for:
 
-- Thread đang `tryAcquire(wait)` bị interrupt → flag được khôi phục, không release permit chưa lấy.
-- `Callable` ném RuntimeException hoặc checked Exception → permits được trả.
-- Source đọc bị timeout SDK rồi throw → permits được trả.
-- Nhiều requests đến khi đủ permits, wait queue hữu hạn theo budget → không có thread chờ vô hạn.
-- Với maxConcurrent=1, thử nested gate acquisition để thấy vì sao không được thiết kế deadlock.
-- Kiểm tra method không gọi repository khi `RejectedExecutionException` được ném.
+- Thread waiting in `tryAcquire(wait)` gets interrupted → interrupt flag restored, unacquired permit not released.
+- `Callable` throws `RuntimeException` or checked `Exception` → permits released.
+- Backend read hits SDK timeout and throws → permits released.
+- Many requests arrive when permits are full with bounded wait → no thread waits indefinitely.
+- With `maxConcurrent=1`, verify why nested gate acquisition deadlocks and must be avoided.
+- Verify repository is never invoked when `RejectedExecutionException` is thrown.
 
-**Không** coi test gate bằng fake operation là bằng chứng Couchbase server luôn tốt khi production có nhiều pod. Cần integration/load tests ở phần 18.
+**Never** treat fake-operation gate tests as proof Couchbase Server handles multi-pod production loads; run the integration and load tests in Section 18.
 
-## 17. Kiểm thử async/reactive: completion, cancellation và queue admission
+## 17. Testing Async/Reactive: Completion, Cancellation, and Queue Admission
 
-### 17.1. AsyncKvGate với một actual future chưa hoàn tất
+### 17.1. `AsyncKvGate` with an Uncompleted Actual Future
 
 ```java
 package com.example.catalog.limits;
@@ -1288,7 +1288,7 @@ class AsyncKvGateTest {
 
         assertThat(gate.available()).isZero();
 
-        // Supplier của request thứ hai không được gọi.
+        // Second request's supplier is never invoked.
         var next = gate.call(() -> {
             throw new AssertionError("SDK call must not start");
         });
@@ -1319,11 +1319,11 @@ class AsyncKvGateTest {
 }
 ```
 
-Cần test thêm supplier ném exception **trước khi trả future**; gate phải release permit. Nếu downstream cancel future trả về, kiểm tra SDK future actual và orphan logs trong integration test: API cancellation không đồng nghĩa remote work kết thúc tức thì.
+Also test a supplier throwing **before returning a future**; the gate must release the permit. When downstream cancels a returned future, inspect the actual SDK future and orphan logs in integration tests: API cancellation does not instantly halt remote work.
 
-### 17.2. ReactiveSdkGate và StepVerifier
+### 17.2. `ReactiveSdkGate` and `StepVerifier`
 
-Thêm dependency test phù hợp, ví dụ `reactor-test` qua Spring Boot dependency management:
+Add the appropriate test dependency, e.g., `reactor-test` via Spring Boot dependency management:
 
 ```groovy
 dependencies {
@@ -1364,7 +1364,7 @@ class ReactiveSdkGateTest {
             active.dispose();
         }
 
-        // doFinally release khi cancel ở pipeline này.
+        // doFinally releases when this pipeline cancels.
         assertThat(gate.available()).isEqualTo(1);
     }
 
@@ -1391,206 +1391,206 @@ class ReactiveSdkGateTest {
 }
 ```
 
-**Quan trọng:** Đây là test reactive gate, không phải chứng minh một request SDK đã bị ngắt ở server khi subscriber cancel. `doFinally(CANCEL)` giải phóng quota pipeline; late SDK responses có thể vẫn xảy ra. Với SDK version đang dùng, kiểm tra cancellation, timeout và pending requests bằng integration/observability.
+**Important:** This tests the reactive gate, not whether an SDK request was aborted on the server upon subscriber cancellation. `doFinally(CANCEL)` frees pipeline quota; late SDK responses may still arrive. Verify cancellation, timeouts, and pending requests for your SDK version via integration tests and observability.
 
-### 17.3. Concurrency=16 chưa là global bound
+### 17.3. `concurrency=16` Is Not a Global Bound
 
-Nếu 100 subscribers cùng chạy `Flux.flatMap(...,16,1)` thì về mặt pipeline có thể tạo tới khoảng 1600 inner subscriptions. Test 100 independent pipelines với **một sharedReactiveGate** để kiểm tra tổng source subscriptions đi qua gate không vượt giá trị đặt trước khi SDK call.
+If 100 subscribers run `Flux.flatMap(..., 16, 1)` concurrently, pipelines can launch roughly 1,600 inner subscriptions. Test 100 independent pipelines sharing **one `sharedReactiveGate`** to prove total active backend subscriptions never exceed the configured gate limit before SDK calls start.
 
-Bài test nên đo số source calls **đang active**, không chỉ số thread Netty vì reactive API có thể xử lý nhiều requests trên ít threads.
+Measure **currently active backend calls**, not just Netty thread count, because reactive APIs multiplex many requests across a few threads.
 
-## 18. Integration/load/fault tests trên Couchbase đại diện
+## 18. Integration, Load, and Fault Tests on Representative Couchbase
 
-Cần chạy trên Couchbase cluster thử nghiệm với dữ liệu đủ lớn, bucket/scope/collection/secondary index và tài nguyên gần môi trường triển khai. Không chạy stress hoặc fault injection trên production khi không có kế hoạch và sự chấp thuận vận hành.
+Run against a test Couchbase cluster with realistic data volumes, buckets/scopes/collections/secondary indexes, and resources matching production. Never run stress or fault injection against production without an approved operational plan.
 
-### 18.1. Ma trận tải đề xuất
+### 18.1. Suggested Load Matrix
 
-| Scenario | Setup | Kiểm chứng |
+| Scenario | Setup | Verification |
 | --- | --- | --- |
-| KV baseline | 1 replica, 10–200 QPS, không gate | Throughput/latency/SDK timeouts |
-| KV có gate | max 8/16/32/64, cùng traffic | Điểm throughput bão hòa và reject ratio |
-| Count aggregate | 100+ concurrent COUNT trên tenant lớn | Query Service p99/CPU, count lane |
-| Nhiều tenant | Một tenant tải gấp 10× người khác | Fairness/quotas, không starvation |
-| 8 pods | Mỗi pod 32 permits | Tổng SDK operations và cluster capacity |
-| HPA tăng replicas | Từ 8 lên 24 pods | Tổng permit budget và node latency |
-| Nhiều unique keys | Không cache, fan-out rộng | Bulkhead vs single-flight |
-| Hot cache key expiry | 1 key bị miss đồng thời | Stampede và source inflight |
-| Batch import | 1 triệu documents qua chunks | Queue depth, write p99, impact online |
-| Cache unavailable | GET cache fail-open | Source QPS không vượt budget |
-| Một Query node chậm | Fault simulation | Threshold/orphan logs, retries, 503 |
-| Network delay/loss | Tăng latency giữa app/cluster | Timeouts, retries, memory/futures |
-| Query plan regression | Bỏ/thay index ở test | Limiter ngăn overload nhưng không chữa query |
-| Spring transaction nhiều doc | Audit/outbox transaction | Permit giữ hết commit/rollback |
-| Ambiguous timeout write | Inject khi response mất | Verify idempotency, không retry mù |
-| Reactive cancel | Caller hủy khi SDK đã dispatch | Gate release và late responses |
-| Shutdown/redeploy | Pod bị stop với inflight operations | Đóng admission, drain, timeout, restart |
+| KV baseline | 1 replica, 10–200 QPS, ungated | Throughput, latency, SDK timeouts |
+| Gated KV | max 8/16/32/64, identical traffic | Saturation throughput and rejection ratio |
+| Count aggregate | 100+ concurrent COUNTs on large tenant | Query Service p99/CPU, count lane |
+| Multi-tenant | One tenant sends 10x load of others | Fairness/quotas, zero starvation |
+| 8 pods | 32 permits per pod | Total SDK ops and cluster capacity |
+| HPA scale-out | Scale from 8 to 24 pods | Total permit budget and node latency |
+| Many unique keys | Uncached, wide fan-out | Bulkhead vs. single-flight |
+| Hot cache key expiry | 1 key misses concurrently | Stampede control and backend in-flight |
+| Batch import | 1 million docs in chunks | Queue depth, write p99, online impact |
+| Cache unavailable | Cache GET fails open | Backend QPS stays within budget |
+| Slow Query node | Fault simulation | Threshold/orphan logs, retries, 503s |
+| Network delay/loss | Added app-to-cluster latency | Timeouts, retries, memory/futures |
+| Query plan regression | Drop/alter test index | Limiter prevents overload, doesn't fix query |
+| Multi-doc Spring transaction | Audit/outbox transaction | Permit held through commit/rollback |
+| Ambiguous write timeout | Inject dropped response | Verify idempotency, zero blind retries |
+| Reactive cancel | Caller cancels post-dispatch | Gate release and late responses |
+| Shutdown/redeploy | Stop pod with in-flight ops | Stop admission, drain, timeout, restart |
 
-### 18.2. Cách chọn giới hạn ban đầu qua load test
+### 18.2. Sizing Initial Limits via Load Testing
 
-1. Bắt đầu từ baseline với QPS thấp và bật SDK/Query Service metrics.
-2. Đo per-operation mean/p95/p99 cho KV, SQL++ search, COUNT và writes riêng.
-3. Ước lượng concurrency trung bình qua QPS×mean latency; xác định biên an toàn ban đầu.
-4. Đặt max permits nhỏ, tăng dần trong test; ghi throughput, p99, reject ratio, GC, node CPU/queue.
-5. Khi tăng permits mà throughput không tăng nhưng p99/timeout tăng, đã gần/quá điểm bão hòa.
-6. Chọn value cho latency SLO có **capacity margin**, không lấy cực đại throughput ở điều kiện lý tưởng.
-7. Thử burst, timeout/retry và outage; kiểm tra hệ thống giảm tải thay vì tích lũy queue.
-8. Lặp lại với số replicas/pod theo deployment; điều chỉnh tổng ngân sách.
-9. Đo ảnh hưởng lên các workloads khác (KV reads online vs COUNT/batch).
-10. Ghi kết quả theo version SDK/Spring/Server, index DDL, data size, network, hardware để có cơ sở khi nâng cấp.
+1. Start from a low-QPS baseline with SDK and Query Service metrics enabled.
+2. Measure per-operation mean/p95/p99 separately for KV, SQL++ search, `COUNT`, and writes.
+3. Estimate mean concurrency via QPS × mean latency to establish a safe starting bound.
+4. Start with small max permits and step upward in tests, recording throughput, p99, rejection ratio, GC, and node CPU/queues.
+5. Once raising permits stops lifting throughput while p99/timeouts climb, you have reached or passed saturation.
+6. Pick a value satisfying the latency SLO with **headroom margin**, never peak ideal-condition throughput.
+7. Inject bursts, timeouts/retries, and outages; verify graceful load shedding instead of queue accumulation.
+8. Repeat across production-like pod counts and adjust total budgets.
+9. Measure cross-workload impact (online KV reads vs. `COUNT`/batch).
+10. Document results alongside SDK/Spring/Server versions, index DDLs, data size, network, and hardware for future upgrades.
 
-### 18.3. Những tiêu chí thất bại cần coi là blocker
+### 18.3. Failure Criteria Treated as Release Blockers
 
-- Queue executor tăng mãi hoặc memory dùng bởi futures không có giới hạn.
-- Gate báo full nhưng vẫn tạo SDK operations từ chính code path phải bị chặn.
-- Permit không trả khi lỗi/cancel, dẫn tới availability giảm theo thời gian.
-- Một tenant tải nặng khiến tenant khác bị từ chối hoàn toàn ngoài quota policy.
-- Retry storm: QPS SDK tăng nhiều lần so với incoming QPS và p99 suy giảm.
-- Các writes ambiguous timeout bị retry rồi tạo side effect trùng.
-- Client trả 404/empty result khi thực ra bulkhead reject hoặc SDK timeout.
-- Reactive pipeline block event loop do dùng `.block()`/chờ semaphore.
-- HPA làm tổng operations tăng quá budget của cluster.
-- “Giải pháp” chỉ kéo dài timeout và giảm tỷ lệ lỗi ngắn hạn nhưng heap/queue tiếp tục tăng.
+- Unbounded executor queue growth or unbounded heap usage from pending futures.
+- Full gate still allowing SDK operations from the protected code path.
+- Permit leaks on error/cancellation, degrading availability over time.
+- Heavy load from one tenant completely starving other tenants outside quota policy.
+- Retry storms multiplying SDK QPS several-fold over incoming QPS and cratering p99.
+- Ambiguous-timeout writes retried blindly, causing duplicate side effects.
+- Clients receiving 404/empty results when a bulkhead rejected or the SDK timed out.
+- Reactive pipelines blocking the event loop via `.block()` or blocking semaphore waits.
+- HPA pushing total deployment operations past cluster capacity budgets.
+- "Fixes" that merely lengthen timeouts—masking errors briefly while heap and queues grow unchecked.
 
-### 18.4. So sánh kết quả trước/sau
+### 18.4. Before/After Comparison
 
-| Chỉ số giả định | Trước admission | Sau bounded admission |
+| Hypothetical Metric | Before Admission Control | After Bounded Admission |
 | --- | ---: | ---: |
-| HTTP request throughput thành công | 700/s | 680/s |
+| Successful HTTP throughput | 700/s | 680/s |
 | SDK Query p99 | 4.0s | 350ms |
-| Java heap pending futures | Tăng liên tục | Ổn định |
-| Executor queue depth | Không giới hạn | Không quá capacity |
-| 503/rejection | 0 (sau đó timeout 30%) | 5% lúc burst |
-| Source timeout | 30% lúc burst | 1% lúc burst |
-| Backlog phục hồi sau burst | Nhiều phút | Vài giây |
+| Java heap pending futures | Climbing continuously | Stable |
+| Executor queue depth | Unbounded | Capped at capacity |
+| 503 / rejections | 0 (followed by 30% timeouts) | 5% during burst |
+| Backend timeouts | 30% during burst | 1% during burst |
+| Backlog recovery post-burst | Several minutes | A few seconds |
 
-**Các số hoàn toàn minh họa**, không phải benchmark thực. Lợi ích chính là **sức khỏe hệ thống và khả năng phục hồi**; một admission tốt có thể từ chối một phần tải để giữ chất lượng cho số request được nhận. Phải theo dõi user SLO và chính sách ưu tiên để không lạm dụng reject.
+**Numbers are purely illustrative**, not real benchmarks. The primary win is **system health and fast recovery**; effective admission control sheds excess load to protect quality of service for accepted requests. Monitor user SLOs and priority policies so rejections are never overused.
 
-## 19. Vận hành: playbook khi SDK timeout/queue tăng
+## 19. Operations: Playbook When SDK Timeouts or Queues Spike
 
-### 19.1. Đường điều tra
+### 19.1. Investigation Path
 
-1. Xác nhận tăng **incoming QPS**, page size, query count hay đổi traffic mix?
-2. Xác định lỗi tập trung ở KV/Query/transactions hay toàn SDK.
-3. Kiểm tra active/available permits, reject count, admission wait time.
-4. Kiểm tra application executor queue, heap/GC và pending future count.
-5. Phân tích SDK TimeoutException context: pre-dispatch, retries, endpoint, latency; xem threshold/orphan logs.
-6. So Couchbase Data/Query/Index Service CPU, query plan, index scan/fetch và network.
-7. Tìm N+1, huge fan-out, count trên mọi page, cache stampede hoặc batch import trùng giờ.
-8. Nếu nguồn gần bão hòa, hạ admission/batch concurrency có kiểm soát, giới hạn retries và bảo vệ online traffic.
-9. Nếu một node/network hỏng, ưu tiên xử lý cluster health/connection sự cố hơn tăng timeout toàn bộ.
-10. Nếu scaling làm tổng permits tăng, điều chỉnh per-pod quotas/hệ thống autoscale.
-11. Khi lỗi đã hết, tăng capacity dần và theo dõi p99, errors, heap, rejection.
-12. Bổ sung regression/fault test tái tạo được để không tái phát.
+1. Confirm whether **incoming QPS**, page size, `COUNT` volume, or traffic mix shifted.
+2. Isolate whether errors cluster in KV, Query, transactions, or across the whole SDK.
+3. Inspect active/available permits, rejection counts, and admission wait times.
+4. Inspect application executor queues, heap/GC, and pending future counts.
+5. Analyze SDK `TimeoutException` context: pre-dispatch, retries, endpoints, latencies; check threshold and orphan logs.
+6. Check Couchbase Data/Query/Index Service CPU, query plans, index scans/fetches, and networking.
+7. Hunt for N+1 calls, huge fan-outs, `COUNT` on every page, cache stampedes, or overlapping batch imports.
+8. If the backend nears saturation, throttle admission and batch concurrency cleanly, cap retries, and shield online traffic.
+9. If a node or network link is degraded, prioritize cluster/network remediation over globally raising timeouts.
+10. If autoscaling inflated total permits, adjust per-pod quotas or autoscaling ceilings.
+11. Once errors clear, ramp capacity back up gradually while watching p99, errors, heap, and rejections.
+12. Add reproducible regression/fault tests to prevent recurrence.
 
-### 19.2. Không nhầm timeout với not-found
+### 19.2. Never Confuse Timeouts with Not-Found
 
-Một SDK `DocumentNotFoundException` sau KV get khác SDK `TimeoutException`, `RejectedExecutionException` của limiter, `SecurityException` từ auth và optimistic locking conflict. Mỗi loại lỗi có semantics khác và HTTP/API mapping khác; việc trả `Optional.empty()`/404 cho mọi lỗi sẽ che vấn đề overload.
+An SDK `DocumentNotFoundException` on KV get differs fundamentally from an SDK `TimeoutException`, a limiter `RejectedExecutionException`, an auth `SecurityException`, and an optimistic-locking conflict. Each has distinct semantics and HTTP/API mappings; returning `Optional.empty()`/404 for every failure masks overload.
 
-### 19.3. Triển khai và rollback limiter
+### 19.3. Rolling Out and Rolling Back Limiters
 
-- Bật metrics trước khi đổi policy, xác định baseline.
-- Dùng feature flag/config quản lý giá trị max permits, không hardcode số ngẫu nhiên.
-- Tăng/reduce từng bước, theo dõi source p99 và reject ratio.
-- Cấu hình default khi config lỗi phải **fail safely**, không tạo semaphore với permits vô hạn.
-- Có runbook rollback policy nếu reject quá nhiều trong khi server còn capacity.
-- Kiểm tra grace period/drain khi pod shutdown và công việc đã accepted còn chạy.
-- Không dùng volatile config thay đổi semaphore trực tiếp bằng cách “release thêm” khi không giữ invariant; nếu cần dynamic resizing, dùng limiter chuyên dụng được kiểm thử.
+- Enable metrics before changing policies to capture a baseline.
+- Externalize max-permit values via feature flags/config rather than hardcoding magic numbers.
+- Step limits up or down incrementally while monitoring backend p99 and rejection ratios.
+- Invalid configs must **fail safely**, never creating a semaphore with near-infinite permits.
+- Keep a policy rollback runbook ready if rejections spike while the server still has headroom.
+- Verify graceful shutdown/drain periods for in-flight accepted work on pod termination.
+- Never tweak a live semaphore via ad-hoc extra `.release()` calls that break permit invariants; if dynamic resizing is needed, use a tested purpose-built limiter.
 
-## 20. Checklist và bài thực hành
+## 20. Checklist and Practice Exercises
 
-### 20.1. Checklist production
+### 20.1. Production Checklist
 
-- [ ] Biết concurrency, throughput, latency và queue depth là các metric khác nhau.
-- [ ] Đã vẽ request path từ HTTP → app gate → SDK → Couchbase service.
-- [ ] Có budget riêng cho KV read/write, SQL++/COUNT, transaction và background jobs.
-- [ ] Trước khi gửi SDK operation, code đã lấy permit hoặc reject có chủ đích.
-- [ ] Không có queue/futures/list async operations unbounded.
-- [ ] Blocking gate dùng bounded wait; reactive gate không block event loop.
-- [ ] Permit được release trong finally/whenComplete/doFinally theo lifecycle phù hợp.
-- [ ] Async future callback không trả permit ngay sau khi submit.
-- [ ] Reactor flatMap concurrency chỉ là per-subscription bound; có global gate nếu cần.
-- [ ] Batch có chunk size và max in-flight, không lưu toàn bộ rows/futures trong heap.
-- [ ] COUNT/page size/deep offset được kiểm soát ở API boundary.
-- [ ] Timeout được đặt theo request deadline; retries có max/backoff/jitter.
-- [ ] Không retry writes ambiguous không có idempotency/outcome verification.
-- [ ] Không lồng bulkheads theo thứ tự mâu thuẫn gây deadlock.
-- [ ] Transaction permit bao lifecycle commit/rollback nếu budget theo transaction.
-- [ ] Tenant quotas/fairness dựa trên authenticated identity; không làm leak dữ liệu.
-- [ ] HPA/replicas đã được tính vào tổng concurrent SDK operations.
-- [ ] Không tăng connections/timeouts khi chưa đo bottleneck.
-- [ ] SDK threshold/orphan logs, error context và server metrics đã được giám sát.
-- [ ] Dashboard có active/rejected/error/p95/p99 và user SLO, không chỉ p99 success.
-- [ ] Test success, error, interrupt, cancel, timeout, outage, queue full, many pods.
-- [ ] Có runbook shed load, phục hồi và rollback limiter config.
+- [ ] Distinguished concurrency, throughput, latency, and queue depth metrics.
+- [ ] Mapped the full request path: HTTP → app gate → SDK → Couchbase service.
+- [ ] Separate budgets for KV reads/writes, SQL++/COUNT, transactions, and background jobs.
+- [ ] Permits acquired (or requests cleanly rejected) before creating SDK operations.
+- [ ] Zero unbounded queues, futures, or async operation lists.
+- [ ] Blocking gates use bounded waits; reactive gates never block the event loop.
+- [ ] Permits released in `finally`/`whenComplete`/`doFinally` matching exact operation lifecycle.
+- [ ] Async future callbacks do not release permits right at submission time.
+- [ ] Reactor `flatMap` concurrency treated as per-subscription only; global gate added where needed.
+- [ ] Batches enforce chunk sizes and max in-flight caps without holding all rows/futures in heap.
+- [ ] `COUNT`, page sizes, and deep offsets bounded at the API boundary.
+- [ ] Timeouts fit request deadlines; retries use max attempts, backoff, and jitter.
+- [ ] Ambiguous-timeout writes never retried without idempotency or outcome checks.
+- [ ] No conflicting bulkhead nesting orders that could deadlock.
+- [ ] Transaction-level permits span full commit/rollback lifecycles.
+- [ ] Tenant quotas and fairness tied to authenticated identities without leaking data.
+- [ ] HPA and replica counts factored into total concurrent SDK operations.
+- [ ] Connections and timeouts never raised without first measuring bottlenecks.
+- [ ] SDK threshold/orphan logs, error contexts, and server metrics actively monitored.
+- [ ] Dashboards track active, rejected, errors, p95/p99, and user SLOs—not just success p99.
+- [ ] Tested success, failure, interruption, cancellation, timeouts, outages, full queues, and multi-pod scale.
+- [ ] Runbooks ready for load shedding, recovery, and limiter config rollback.
 
-### 20.2. Bài thực hành
+### 20.2. Practice Exercises
 
-Chỉ thực hành trên Couchbase test cluster với bucket/scope/collection đã cấu hình; không stress hoặc fail network production.
+Practice only on a test Couchbase cluster with configured buckets/scopes/collections; never stress-test or inject network faults in production.
 
-1. Vẽ tất cả hàng đợi trên đường từ HTTP request tới KV/Query Service; chú thích hàng đợi do ai quản lý.
-2. Với 400 req/s và mean SDK latency 25ms, dùng Little's Law ước lượng in-flight trung bình.
-3. Tăng latency lên 250ms, tính lại và giải thích nguy cơ backlog.
-4. Tạo `BlockingBulkhead(max=2)` với fake source, dùng latch để ba callers cùng tranh permits; request thứ ba phải reject.
-5. Cho fake source throw; xác minh `active=0` và permits được trả.
-6. Interrupt thread đang chờ permit; xác minh không leak.
-7. Đặt gate ở trước `repository.findById`; chứng minh repository không bị gọi khi reject.
-8. Cấu hình riêng gates cho KV read và SQL++ COUNT; kiểm tra COUNT hết permit không chặn KV đọc.
-9. Tạo `ThreadPoolExecutor(8 threads, 64 queue)`; submit quá capacity và xác minh `AbortPolicy`.
-10. Thử queue unbounded trong môi trường giả lập có giới hạn; quan sát memory/latency và ghi vì sao không dùng production.
-11. Viết `AsyncKvGate` với `CompletableFuture` pending; test completion/error/cancel và release policy.
-12. Tạo producer 10.000 IDs; thay one-shot futures bằng bounded batches/flatMap concurrency.
-13. Dùng Reactor `flatMap(..., 16, 1)` và đo active SDK source operations.
-14. Khởi động 100 reactive subscriptions cùng lúc; chứng minh per-Flux limit không phải global.
-15. Thêm singleton `ReactiveSdkGate` và StepVerifier test error/cancellation.
-16. Thử `Mono.timeout` với SDK get chậm và quan sát late response/orphan logs trên cluster test.
-17. Thiết lập COUNT aggregate có index và không index phù hợp; đo Query Service CPU/p99.
-18. Giảm concurrent COUNT từ 32 xuống 4, so throughput, p99, reject ratio và KV impact.
-19. Thực hiện retry có jitter chỉ cho safe KV read; đo attempts trước/sau và total deadline.
-20. Mô phỏng `AmbiguousTimeoutException` ở write, thiết kế idempotency verification trước retry.
-21. Chạy batch import chung cluster với online reads; tách queue/permits để kiểm tra QoS.
-22. Chạy transaction Product+Audit với transaction-level permit, so thời gian commit/rollback.
-23. Tạo hot-cache-key expiry, kết hợp single-flight + source bulkhead, đo source QPS.
-24. Chạy 8 pod với 32 permits/pod rồi tăng thành 24 pod; ghi tổng budget và p99 cluster.
-25. Thiết kế per-tenant fairness để tenant hot không chiếm hết permits.
-26. Thiết lập Micrometer gauges/counters cho active/reject/wait, đối chiếu SDK metrics.
-27. Dùng SDK threshold/orphan logs và ErrorContext để phân biệt server query chậm với pre-dispatch.
-28. Viết dashboard admission/SDK/server ba lớp, có rejection và error budget.
-29. Viết runbook khi COUNT timeout tăng sau một rollout query/index.
-30. So sánh các phương án: tăng KV connections, tăng timeout, giảm concurrency, cải thiện index; chọn theo bằng chứng đo tải.
+1. Map every queue along the path from HTTP request to KV/Query Service; annotate which component owns each queue.
+2. At 400 req/s and 25 ms mean SDK latency, apply Little's Law to estimate average in-flight count.
+3. Raise latency to 250 ms, recalculate, and explain the backlog risk.
+4. Build `BlockingBulkhead(max=2)` over a fake source using latches so three callers contend for permits; verify the third rejects.
+5. Make the fake source throw; verify `active=0` and permits are restored.
+6. Interrupt a thread waiting for a permit; verify no permit leaks.
+7. Place the gate ahead of `repository.findById`; prove the repository is never invoked upon rejection.
+8. Configure separate gates for KV reads and SQL++ `COUNT`; verify exhausting `COUNT` permits does not block KV reads.
+9. Create `ThreadPoolExecutor(8 threads, 64 queue)`; submit past capacity and verify `AbortPolicy`.
+10. Test an unbounded queue in a constrained sandbox; observe memory/latency growth and document why it is unsafe for production.
+11. Write `AsyncKvGate` with a pending `CompletableFuture`; test completion, failure, cancellation, and release behavior.
+12. Create a 10,000-ID producer; replace one-shot futures with bounded batches or `flatMap` concurrency.
+13. Use Reactor `flatMap(..., 16, 1)` and measure active SDK backend operations.
+14. Start 100 concurrent reactive subscriptions; prove a per-`Flux` limit is not global.
+15. Add a singleton `ReactiveSdkGate` and `StepVerifier` tests for errors and cancellation.
+16. Test `Mono.timeout` with a slow SDK get and observe late responses/orphan logs on the test cluster.
+17. Run aggregate `COUNT` with and without a matching index; measure Query Service CPU/p99.
+18. Lower concurrent `COUNT` permits from 32 to 4; compare throughput, p99, rejection ratio, and KV impact.
+19. Implement jittered retries strictly for safe KV reads; measure attempts before/after and total deadline compliance.
+20. Simulate `AmbiguousTimeoutException` on a write and design idempotency verification before retrying.
+21. Run a batch import sharing a cluster with online reads; isolate queues/permits to verify QoS.
+22. Run a Product + Audit transaction with a transaction-level permit, measuring across commit/rollback.
+23. Trigger hot-cache-key expiry combining single-flight + backend bulkhead; measure backend QPS.
+24. Run 8 pods at 32 permits/pod, then scale to 24 pods; record total budget and cluster p99.
+25. Design per-tenant fairness so a hot tenant cannot monopolize all permits.
+26. Register Micrometer gauges/counters for active/rejected/wait metrics and correlate with SDK metrics.
+27. Use SDK threshold/orphan logs and `ErrorContext` to separate slow server queries from pre-dispatch delays.
+28. Build a three-layer admission/SDK/server dashboard including rejections and error budgets.
+29. Write a runbook for rising `COUNT` timeouts following a query/index rollout.
+30. Compare raising KV connections, raising timeouts, lowering concurrency, and fixing indexes using load-test evidence.
 
-### 20.3. Câu hỏi tự kiểm tra
+### 20.3. Self-Check Questions
 
-1. Queue ở HTTP worker khác gì với pre-dispatch pending requests của SDK?
-2. Little's Law dùng throughput, latency và concurrency theo điều kiện nào?
-3. Tại sao tăng timeout có thể làm queue và memory lớn hơn?
-4. Semaphore khác rate limiter, circuit breaker và single-flight như thế nào?
-5. Vì sao phải lấy permit **trước SDK operation**?
-6. Trong code blocking, `finally` bảo vệ invariant nào?
-7. Tại sao dùng `tryAcquire(5s)` trên Reactor event loop là sai?
-8. Một ThreadPoolExecutor queue=64 có ngăn job tạo 10.000 async operations không?
-9. Vì sao `AsyncKvGate` release trên actual future completion thay vì khi submit xong?
-10. Cancellation của caller có chắc server đã dừng xử lý request không?
-11. `flatMap(concurrency=16)` của 100 subscribers có giới hạn toàn app bằng 16 không?
-12. Tại sao `Flux.collectList` cần upper bound kích thước dữ liệu?
-13. Query COUNT khác KV get ở những nguồn tài nguyên nào?
-14. Khi nào nên dùng `Slice` thay exact COUNT để giảm tải?
-15. Vì sao timeout hoặc 503 không nên được chuyển thành Optional.empty()?
-16. Ambiguous timeout mutation cần policy gì trước retry?
-17. Tại sao SDK retry và app retry cộng nhau có thể tạo retry storm?
-18. Khi nào permit phải bao cả transaction commit?
-19. Vì sao HPA có thể làm overload Couchbase nặng hơn dù app tăng replicas?
-20. Có thể suy ra SDK internal queue depth từ active permits không?
-21. Orphaned responses và threshold logging cho biết điều gì?
-22. Vì sao nên tách lane KV, SQL++ COUNT, transaction và batch?
-23. Khi CPU Query Service đã bão hòa, tăng HTTP connections có ích chắc chắn không?
-24. Phải báo cáo những metric nào để chứng minh admission control đạt SLO?
+1. How does an HTTP worker queue differ from SDK pre-dispatch pending requests?
+2. Under what conditions does Little's Law relate throughput, latency, and concurrency?
+3. Why can raising timeouts swell queues and memory consumption?
+4. How does a semaphore differ from a rate limiter, circuit breaker, and single-flight?
+5. Why must permits be acquired **before the SDK operation**?
+6. In blocking code, what invariant does `finally` protect?
+7. Why is `tryAcquire(5s)` wrong on a Reactor event loop?
+8. Does a `ThreadPoolExecutor` with `queue=64` prevent a job from spawning 10,000 async operations?
+9. Why does `AsyncKvGate` release on actual future completion rather than immediately after submission?
+10. Does caller cancellation guarantee the server stopped processing the request?
+11. Does `flatMap(concurrency=16)` across 100 subscribers cap the whole app at 16?
+12. Why does `Flux.collectList` require an upper bound on data size?
+13. Which backend resources does a `COUNT` query consume differently from a KV get?
+14. When should you use `Slice` instead of exact `COUNT` to cut load?
+15. Why must timeouts or 503s never be converted into `Optional.empty()`?
+16. What policy is required before retrying a mutation after an ambiguous timeout?
+17. Why can combining SDK retries and app retries trigger a retry storm?
+18. When must a permit span the entire transaction commit?
+19. Why can HPA worsen Couchbase overload even as app replicas scale up?
+20. Can internal SDK queue depth be inferred directly from active permits?
+21. What do orphaned responses and threshold logs indicate?
+22. Why should KV, SQL++ `COUNT`, transactions, and batch work use separate lanes?
+23. When Query Service CPU is already saturated, will adding HTTP connections help?
+24. Which metrics must you report to prove admission control meets SLOs?
 
-## Tài liệu tham khảo chính thức
+## Official References
 
 - [Spring Data Couchbase — Reference Documentation](https://docs.spring.io/spring-data/couchbase/reference/).
 - [Spring Data Couchbase — Repositories](https://docs.spring.io/spring-data/couchbase/reference/couchbase/repository.html).
 - [Spring Data Couchbase — Template](https://docs.spring.io/spring-data/couchbase/reference/couchbase/template.html).
-- [Spring Data Couchbase — Reactive Couchbase repository](https://docs.spring.io/spring-data/couchbase/reference/couchbase/reactiverepository.html).
+- [Spring Data Couchbase — Reactive Couchbase Repository](https://docs.spring.io/spring-data/couchbase/reference/couchbase/reactiverepository.html).
 - [Couchbase Java SDK — Async and Reactive APIs / Batching](https://docs.couchbase.com/java-sdk/current/howtos/concurrent-async-apis.html).
 - [Couchbase Java SDK — Client Settings (timeouts, connections)](https://docs.couchbase.com/java-sdk/current/ref/client-settings.html).
 - [Couchbase Java SDK — Handling Errors, Retry Strategies and Timeout Context](https://docs.couchbase.com/java-sdk/current/howtos/error-handling.html).
@@ -1602,4 +1602,4 @@ Chỉ thực hành trên Couchbase test cluster với bucket/scope/collection đ
 - [Reactor Reference — Backpressure and Operators](https://projectreactor.io/docs/core/release/reference/).
 - [Micrometer — Instrumentation / Metrics Concepts](https://docs.micrometer.io/micrometer/reference/concepts.html).
 
-> **Giới hạn version và phạm vi:** Các snippets minh họa kiến trúc Spring Data Couchbase, Java SDK, Reactor, Java concurrency và Micrometer. API/timeout mặc định, retry strategy, cancellation semantics, Query Service performance và transaction participation cần kiểm tra trên dependency/cluster version được khóa. Một gate đúng không bảo đảm query plan đúng hay strong consistency cho dữ liệu. Bài được soạn ở **Knowledge STEP 4**, chưa chạy Gradle/benchmark/integration test hoặc vòng **Content QA STEP 6**; những công việc đó thuộc giai đoạn kiểm thử và đánh giá tiếp theo.
+> **Version and scope limitations:** Snippets illustrate Spring Data Couchbase, Java SDK, Reactor, Java concurrency, and Micrometer architecture. Default APIs/timeouts, retry strategies, cancellation semantics, Query Service performance, and transaction participation must be verified against locked dependency and cluster versions. A sound gate does not guarantee an optimal query plan or strong data consistency. This lesson was authored at **Knowledge STEP 4**; Gradle runs, benchmarks, integration tests, and **Content QA STEP 6** have not yet been executed and belong to the subsequent testing and evaluation phase.

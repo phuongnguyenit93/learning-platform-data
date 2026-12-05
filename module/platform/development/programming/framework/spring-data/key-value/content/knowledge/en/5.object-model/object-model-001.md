@@ -1,8 +1,8 @@
-# Thiết kế POJO cho dữ liệu khóa–giá trị
+# Designing POJOs for Key-Value Data
 
-Trong Spring Data KeyValue, đối tượng miền là giá trị mà ứng dụng lưu dưới một định danh thuộc một keyspace. Vì vậy, một POJO tốt cần thể hiện rõ dữ liệu nghiệp vụ, có định danh ổn định và có cấu trúc mà Spring Data cùng adapter đang dùng có thể đọc, ghi. Thiết kế lớp miền nên bắt đầu từ ý nghĩa của dữ liệu và vòng đời của nó, sau đó mới chọn cách ánh xạ phù hợp.
+In Spring Data KeyValue, a domain object is the value that an application stores under an identifier within a keyspace. Therefore, a good POJO should clearly represent business data, have a stable identifier, and follow a structure that Spring Data and the adapter in use can read and write. Domain class design should start from the meaning of the data and its lifecycle, and only then choose an appropriate mapping approach.
 
-Một mô hình đơn giản có thể biểu diễn như sau:
+A simple model can be represented as follows:
 
 ```text
 KeyValue store
@@ -19,45 +19,45 @@ Product
 └── details
 ```
 
-Trong mô hình này, `products` xác định phạm vi dữ liệu, `id` định vị một sản phẩm trong phạm vi đó, còn các thuộc tính còn lại mô tả trạng thái của sản phẩm. Ta sẽ xây dựng POJO `Product` theo cách này và tìm hiểu các quyết định thiết kế ảnh hưởng đến mapping, truy vấn và khả năng thay adapter.
+In this model, `products` defines the data scope, `id` locates a product within that scope, and the remaining properties describe the product's state. We will build the `Product` POJO following this approach and explore the design decisions that affect mapping, querying, and adapter portability.
 
-## 1. POJO trong Spring Data KeyValue
+## 1. POJOs in Spring Data KeyValue
 
-POJO (Plain Old Java Object) là một lớp Java thông thường dùng để biểu diễn dữ liệu. Một POJO miền không cần kế thừa lớp nền đặc biệt của Spring Data. Spring Data nhận diện các thuộc tính và metadata của lớp thông qua mapping context cùng các annotation mà ứng dụng khai báo.
+A POJO (Plain Old Java Object) is an ordinary Java class used to represent data. A domain POJO does not need to extend a special Spring Data base class. Spring Data recognizes the class's properties and metadata through the mapping context and the annotations declared by the application.
 
-Với Spring Data KeyValue, các annotation thường gặp trong mô hình cơ bản là:
+With Spring Data KeyValue, the commonly used annotations in a basic model are:
 
-| Annotation | Gói | Mục đích |
+| Annotation | Package | Purpose |
 |---|---|---|
-| `@Id` | `org.springframework.data.annotation` | Đánh dấu thuộc tính định danh của đối tượng |
-| `@KeySpace` | `org.springframework.data.keyvalue.annotation` | Khai báo keyspace gắn với kiểu miền |
-| `@Transient` | `org.springframework.data.annotation` | Đánh dấu thuộc tính không tham gia mapping lưu trữ |
+| `@Id` | `org.springframework.data.annotation` | Marks the identifier property of the object |
+| `@KeySpace` | `org.springframework.data.keyvalue.annotation` | Declares the keyspace associated with the domain type |
+| `@Transient` | `org.springframework.data.annotation` | Marks a property that does not participate in persistence mapping |
 
-`@Id` và `@KeySpace` thuộc hệ thống annotation của Spring Data. Không cần dùng `@Entity`, `@Table`, `@Column` hoặc các annotation quan hệ của JPA để mô tả một đối tượng KeyValue thuần túy. Các annotation JPA thuộc mô hình persistence khác và không tự định nghĩa keyspace cho Spring Data KeyValue.
+`@Id` and `@KeySpace` belong to Spring Data's annotation system. You do not need `@Entity`, `@Table`, `@Column`, or JPA relationship annotations to describe a pure KeyValue object. JPA annotations belong to a different persistence model and do not automatically define a keyspace for Spring Data KeyValue.
 
-Một POJO cơ bản thường có các thành phần:
+A basic POJO typically has the following components:
 
-- Thuộc tính ID ổn định để xác định bản ghi.
-- Các thuộc tính mô tả trạng thái nghiệp vụ.
-- Constructor và accessor phù hợp với chiến lược tạo đối tượng, đọc và ghi thuộc tính.
-- Kiểu dữ liệu rõ ràng, có thể được adapter hỗ trợ hoặc chuyển đổi.
-- Quy tắc kiểm tra dữ liệu để đối tượng không rơi vào trạng thái không hợp lệ.
+- A stable ID property to identify the record.
+- Properties describing the business state.
+- Constructors and accessors suited to the object instantiation, property reading, and property writing strategy.
+- Clear data types that can be supported or converted by the adapter.
+- Validation rules so the object does not enter an invalid state.
 
-## 2. Xác định ID và keyspace
+## 2. Defining the ID and Keyspace
 
-Địa chỉ logic của một đối tượng KeyValue có thể xem là cặp `(keyspace, id)`. Keyspace cho biết nhóm dữ liệu; ID xác định bản ghi trong nhóm đó. Do vậy, ID chỉ cần duy nhất trong keyspace tương ứng, còn các keyspace khác nhau có thể sử dụng cùng một giá trị ID.
+The logical address of a KeyValue object can be viewed as the pair `(keyspace, id)`. The keyspace indicates the group of data; the ID identifies the record within that group. Accordingly, the ID only needs to be unique within its corresponding keyspace, while different keyspaces can use the same ID value.
 
-Ví dụ:
+For example:
 
-| Keyspace | ID | Đối tượng |
+| Keyspace | ID | Object |
 |---|---|---|
-| `products` | `P-100` | Sản phẩm bàn phím |
-| `products` | `P-200` | Sản phẩm chuột |
-| `customers` | `P-100` | Khách hàng có mã `P-100` |
+| `products` | `P-100` | Keyboard product |
+| `products` | `P-200` | Mouse product |
+| `customers` | `P-100` | Customer with code `P-100` |
 
-Hai bản ghi có ID `P-100` ở hai keyspace khác nhau không phải cùng một vị trí dữ liệu. Nhưng nếu hai sản phẩm cùng được ghi vào keyspace `products` với ID `P-100`, chúng sẽ cùng nhắm tới một vị trí định danh.
+Two records with ID `P-100` in two different keyspaces are not at the same data location. However, if two products are both written to the `products` keyspace with ID `P-100`, they target the same identifier slot.
 
-Khai báo keyspace tường minh giúp người đọc hiểu ngay kiểu miền thuộc vùng dữ liệu nào:
+Declaring the keyspace explicitly helps readers immediately understand which data area the domain type belongs to:
 
 ```java
 import org.springframework.data.annotation.Id;
@@ -69,26 +69,26 @@ public class Product {
     @Id
     private String id;
 
-    // Các thuộc tính khác...
+    // Other properties...
 }
 ```
 
-Chọn ID theo các tiêu chí sau:
+Choose an ID according to the following criteria:
 
-- **Ổn định:** ID không thay đổi khi tên, giá hoặc trạng thái của đối tượng thay đổi.
-- **Không rỗng:** đối tượng được lưu cần có ID hợp lệ theo quy tắc của ứng dụng và adapter.
-- **Có kiểu rõ ràng:** `String`, `UUID` hoặc kiểu số thường dễ dùng và dễ kiểm thử.
-- **Có phạm vi:** xác định ID duy nhất trong keyspace nào, đặc biệt khi dữ liệu đến từ nhiều hệ thống.
+- **Stable:** The ID does not change when the object's name, price, or status changes.
+- **Non-empty:** A stored object needs a valid ID according to the application's and adapter's rules.
+- **Clearly typed:** `String`, `UUID`, or numeric types are usually easy to use and test.
+- **Scoped:** Define which keyspace the ID is unique within, especially when data comes from multiple systems.
 
-Trong ví dụ thực hành, ứng dụng tự cấp mã như `P-100`. Với hệ thống thực tế, ID có thể được tạo từ UUID, mã nghiệp vụ hoặc một dịch vụ cấp số. Dù chọn cách nào, hãy thống nhất quy tắc tạo ID ở tầng nghiệp vụ thay vì để mỗi nơi ghi dữ liệu tự tạo một định dạng khác nhau.
+In the hands-on example, the application assigns codes such as `P-100` itself. In real-world systems, IDs may be generated from a UUID, a business code, or a sequence/numbering service. Whichever approach you choose, standardize the ID generation rule at the business layer instead of letting each write site invent a different format.
 
-Không nên dùng tên sản phẩm hoặc một thuộc tính có thể chỉnh sửa làm ID nếu thuộc tính đó không thực sự là định danh ổn định. Đổi tên sản phẩm khi đó sẽ tương đương với việc thay đổi địa chỉ bản ghi, khiến ứng dụng phải xử lý di chuyển hoặc xóa dữ liệu cũ.
+Avoid using the product name or an editable property as the ID if that property is not truly a stable identifier. Renaming a product would then be equivalent to changing the record's address, forcing the application to handle migrating or deleting the old data.
 
-## 3. Thiết kế một POJO Product hoàn chỉnh
+## 3. Designing a Complete Product POJO
 
-Giả sử ứng dụng quản lý danh mục sản phẩm. Một sản phẩm có mã, tên, giá, trạng thái, các nhãn và thông tin chi tiết. Ta dùng các kiểu dữ liệu Java rõ nghĩa để biểu diễn những trường này.
+Suppose the application manages a product catalog. A product has a code, name, price, status, tags, and detailed information. We use meaningful Java data types to represent these fields.
 
-Tạo `ProductStatus.java`:
+Create `ProductStatus.java`:
 
 ```java
 package com.example.keyvalue.product;
@@ -100,7 +100,7 @@ public enum ProductStatus {
 }
 ```
 
-Tạo `ProductDetails.java`:
+Create `ProductDetails.java`:
 
 ```java
 package com.example.keyvalue.product;
@@ -136,7 +136,7 @@ public class ProductDetails {
 }
 ```
 
-Tạo `Product.java`:
+Create `Product.java`:
 
 ```java
 package com.example.keyvalue.product;
@@ -253,62 +253,62 @@ public class Product {
 }
 ```
 
-Lớp này minh họa một JavaBean có constructor không tham số và getter/setter. Đây là phong cách dễ hiểu, tương thích với nhiều cách mapping và thuận tiện cho bài thực hành. Các quy tắc kiểm tra dữ liệu được đặt trong constructor và setter để những đường tạo hoặc cập nhật đối tượng đều tuân theo cùng một giới hạn cơ bản.
+This class demonstrates a JavaBean with a no-arg constructor and getters/setters. This is an easy-to-understand style, compatible with many mapping approaches, and convenient for hands-on exercises. Validation rules are placed in both the constructor and setters so that all paths for creating or updating the object follow the same baseline constraints.
 
-`displayLabel` là dữ liệu phụ trợ không cần lưu. `@Transient` đánh dấu thuộc tính này không tham gia mapping của Spring Data. Phương thức `formattedLabel()` tạo nhãn từ các trường nghiệp vụ khi cần, còn `displayLabel` chỉ là field tạm nếu giao diện muốn giữ một giá trị đã định dạng.
+`displayLabel` is auxiliary data that does not need to be stored. `@Transient` marks this property so it does not participate in Spring Data mapping. The `formattedLabel()` method builds a label from the business fields when needed, while `displayLabel` is merely a temporary field if the UI wants to hold a formatted value.
 
-Ví dụ dùng `String.isBlank()`, API có từ Java 11. Nếu dự án dùng Java cũ hơn, thay bằng kiểm tra `trim().isEmpty()` hoặc một hàm validation phù hợp với phiên bản Java.
+The example uses `String.isBlank()`, an API available since Java 11. If the project uses an older Java version, replace it with a `trim().isEmpty()` check or a validation helper suitable for that Java version.
 
-## 4. Chọn kiểu dữ liệu cho thuộc tính
+## 4. Choosing Data Types for Properties
 
-Kiểu dữ liệu ảnh hưởng đến cách dữ liệu được biểu diễn, chuyển đổi và truy vấn. Hãy chọn kiểu thể hiện đúng ý nghĩa nghiệp vụ, đồng thời kiểm tra adapter có hỗ trợ kiểu đó hay cần converter.
+Data types affect how data is represented, converted, and queried. Choose types that accurately express the business meaning, while checking whether the adapter supports those types or requires converters.
 
-| Nhu cầu | Kiểu thường dùng | Lưu ý |
+| Need | Commonly Used Type | Notes |
 |---|---|---|
-| Mã định danh | `String`, `UUID` | Giữ ổn định trong suốt vòng đời bản ghi |
-| Số lượng | `int`, `long`, `Integer`, `Long` | Chọn kiểu theo miền giá trị và khả năng vắng mặt |
-| Giá tiền | `BigDecimal` | Tránh sai số số thực nhị phân |
-| Thời điểm | `Instant` | Biểu diễn một thời điểm thống nhất theo UTC |
-| Ngày nghiệp vụ | `LocalDate` | Không gắn ngày lịch với múi giờ nếu nghiệp vụ không yêu cầu |
-| Trạng thái hữu hạn | `enum` | Có quy tắc chuyển đổi rõ khi tên trạng thái thay đổi |
-| Danh sách nhãn | `List<String>` hoặc `Set<String>` | Xác định có cần thứ tự hoặc loại trùng hay không |
-| Thông tin nhóm | POJO lồng nhau | Giữ các trường có cùng ý nghĩa trong một value object |
+| Identifier | `String`, `UUID` | Keep stable throughout the record's lifecycle |
+| Quantity | `int`, `long`, `Integer`, `Long` | Choose the type based on value range and nullability |
+| Monetary price | `BigDecimal` | Avoids binary floating-point rounding errors |
+| Instant in time | `Instant` | Represents a consistent point in time in UTC |
+| Business date | `LocalDate` | Do not tie a calendar date to a time zone unless business rules require it |
+| Finite states | `enum` | Have clear migration rules when state names change |
+| Tag list | `List<String>` or `Set<String>` | Determine whether ordering or deduplication is needed |
+| Grouped information | Nested POJO | Keep fields that share the same meaning in a value object |
 
-Với số liệu có thể không có giá trị, wrapper như `Integer` hoặc `Long` biểu đạt được trạng thái `null`; kiểu nguyên thủy như `int` hoặc `long` luôn có giá trị mặc định. Chọn theo quy tắc nghiệp vụ, không chỉ theo thói quen.
+For numeric values that may be absent, wrapper types like `Integer` or `Long` can express a `null` state; primitive types like `int` or `long` always have a default value. Choose based on business rules, not mere habit.
 
-Với `enum`, cân nhắc tính ổn định của tên hằng. Nếu adapter chuyển enum thành chuỗi, đổi tên hằng có thể ảnh hưởng dữ liệu đã lưu. Khi dữ liệu có vòng đời dài, có thể dùng converter hoặc một mã lưu trữ ổn định để tách tên hiển thị trong Java khỏi giá trị lưu trữ.
+With `enum`, consider the stability of constant names. If the adapter converts enums to strings, renaming a constant can affect already-stored data. When data has a long lifecycle, you can use a converter or a stable storage code to decouple the Java display name from the stored value.
 
-## 5. Dùng value object và cấu trúc lồng nhau
+## 5. Using Value Objects and Nested Structures
 
-Không phải mọi thuộc tính đều cần nằm trực tiếp trên entity. Khi một nhóm trường luôn mô tả cùng một khái niệm, hãy gom chúng vào một value object. Ví dụ `ProductDetails` chứa nhà sản xuất và mô tả sản phẩm.
+Not every property needs to live directly on the entity. When a group of fields always describes the same concept, group them into a value object. For example, `ProductDetails` holds the manufacturer and product description.
 
 ```java
 Product product = new Product(
         "P-100",
-        "Ban phim co",
+        "Mechanical keyboard",
         new BigDecimal("1290000.00"),
         ProductStatus.ACTIVE,
-        new ProductDetails("KeyLab", "Ban phim co ket noi USB-C")
+        new ProductDetails("KeyLab", "USB-C mechanical keyboard")
 );
 
 product.setTags(List.of("keyboard", "accessory"));
 ```
 
-Cấu trúc này giúp entity giữ được ý nghĩa nghiệp vụ và giảm số lượng thuộc tính rời rạc. Một value object thường không cần ID riêng nếu nó chỉ tồn tại như một phần của entity cha và không có vòng đời độc lập.
+This structure helps the entity preserve business meaning and reduces the number of scattered properties. A value object usually does not need its own ID if it exists only as part of the parent entity and has no independent lifecycle.
 
-Tuy nhiên, cần phân biệt object lồng nhau với một entity độc lập. Nếu một khách hàng có thể được cập nhật và truy cập độc lập với đơn hàng, khách hàng có thể cần keyspace và ID riêng. Nếu địa chỉ giao hàng chỉ là ảnh chụp tại thời điểm đặt đơn, địa chỉ có thể là value object nằm trong đơn hàng để giữ nguyên lịch sử.
+However, distinguish a nested object from an independent entity. If a customer can be updated and accessed independently of an order, the customer may need its own keyspace and ID. If a shipping address is merely a snapshot at the time the order was placed, the address can be a value object embedded inside the order to preserve history.
 
-Không nên tạo object graph quá sâu hoặc có tham chiếu vòng như `Product` chứa `Category`, trong khi `Category` lại chứa danh sách `Product`. Một cấu trúc vòng có thể gây khó khăn cho converter, serializer, so sánh đối tượng và hiển thị dữ liệu. Với adapter cần chuyển object graph sang định dạng tuần tự, vòng tham chiếu còn có thể gây lỗi chuyển đổi. Ưu tiên cấu trúc có hướng rõ ràng hoặc lưu ID tham chiếu tới entity độc lập.
+Avoid creating overly deep object graphs or circular references such as `Product` containing `Category` while `Category` contains a list of `Product`. A circular structure can cause difficulties for converters, serializers, object comparison, and data rendering. For adapters that convert the object graph into a serialized format, circular references can even cause conversion errors. Prefer a clearly directed structure or store reference IDs pointing to independent entities.
 
-## 6. Mutable POJO và immutable object
+## 6. Mutable POJOs and Immutable Objects
 
-Một POJO có setter là mutable: trạng thái có thể thay đổi sau khi tạo. Cách này dễ bắt đầu và phù hợp với ví dụ JavaBean. Tuy nhiên, nhiều nơi trong ứng dụng có thể giữ cùng tham chiếu tới đối tượng, khiến một thay đổi ở nơi này ảnh hưởng nơi khác.
+A POJO with setters is mutable: its state can change after creation. This approach is easy to start with and fits JavaBean examples. However, multiple parts of the application may hold the same reference to the object, causing a mutation in one place to affect another.
 
-Một immutable object không cho phép thay đổi trạng thái sau khi khởi tạo. Nó thường dùng field `final`, không có setter và nhận dữ liệu qua constructor. Cách này giúp đối tượng dễ suy luận hơn, đặc biệt khi chia sẻ giữa nhiều thành phần hoặc xử lý đồng thời.
+An immutable object does not allow its state to change after initialization. It typically uses `final` fields, has no setters, and receives its data via a constructor. This makes the object easier to reason about, especially when shared across components or processed concurrently.
 
-Spring Data hỗ trợ tạo đối tượng thông qua constructor mapping trong các phiên bản hiện đại. Khi chọn immutable model, cần bảo đảm metadata constructor được nhận diện đúng theo phiên bản Spring Data đang dùng, chẳng hạn qua constructor phù hợp và cấu hình biên dịch giữ tên tham số. Với dự án cũ hoặc adapter có yêu cầu riêng, hãy kiểm thử việc đọc và ghi trước khi chuẩn hóa toàn bộ mô hình theo hướng immutable.
+Spring Data supports object instantiation via constructor mapping in modern versions. When choosing an immutable model, ensure constructor metadata is properly recognized for the Spring Data version in use, such as through an appropriate constructor and compiler configuration that preserves parameter names. For older projects or adapters with specific requirements, test both reading and writing before standardizing the entire model as immutable.
 
-Ví dụ immutable đơn giản bằng Java record:
+A simple immutable example using a Java record:
 
 ```java
 package com.example.keyvalue.product;
@@ -327,43 +327,43 @@ public record ProductSnapshot(
 }
 ```
 
-Record phù hợp với dữ liệu dạng snapshot khi phiên bản Java và Spring Data được sử dụng hỗ trợ record mapping. Đây là một lựa chọn thiết kế; không nên thay toàn bộ POJO hiện có bằng record trước khi xác nhận tương thích của toolchain và adapter.
+Records work well for snapshot-style data when the Java and Spring Data versions in use support record mapping. This is a design choice; do not replace all existing POJOs with records before verifying toolchain and adapter compatibility.
 
-### Lưu ý khi dùng Map adapter
+### Notes When Using the Map Adapter
 
-Map adapter lưu dữ liệu trong bộ nhớ. Khi làm việc với adapter này, cần kiểm tra hành vi tham chiếu của đối tượng: liệu adapter trả về cùng instance, có sao chép dữ liệu hay có bước chuyển đổi nào. Không nên mặc định rằng `save` tạo một bản sao độc lập hoặc `findById` trả về một object mới.
+The Map adapter stores data in memory. When working with this adapter, check the object reference behavior: whether the adapter returns the same instance, copies the data, or performs any conversion step. Do not assume that `save` creates an independent copy or that `findById` returns a new object.
 
-Nếu cùng một object mutable được giữ ở nhiều nơi, việc sửa field sau khi lưu có thể làm thay đổi dữ liệu quan sát được qua tham chiếu đang giữ. Một bài kiểm thử nên xác nhận hành vi thực tế của adapter đang dùng. Dùng immutable object hoặc tạo bản sao ở ranh giới phù hợp có thể giảm lỗi do chia sẻ tham chiếu.
+If the same mutable object is held in multiple places, modifying a field after saving can alter the data observed through existing references. A test should confirm the actual behavior of the adapter in use. Using immutable objects or creating copies at appropriate boundaries can reduce bugs caused by shared references.
 
-## 7. Quy tắc cho thuộc tính và accessor
+## 7. Rules for Properties and Accessors
 
-Spring Data mapping có thể làm việc với field hoặc property tùy metadata và cách khai báo lớp. Để POJO dễ hiểu và ít bất ngờ:
+Spring Data mapping can work with fields or properties depending on metadata and how the class is declared. To keep POJOs easy to understand and free of surprises:
 
-- Dùng tên field thể hiện ý nghĩa nghiệp vụ, tránh tên quá ngắn hoặc phụ thuộc giao diện.
-- Giữ kiểu trả về của getter nhất quán với kiểu field.
-- Nếu có setter, đặt validation tại một nơi dùng chung để constructor và setter không áp dụng quy tắc khác nhau.
-- Không đặt logic gọi mạng, truy vấn kho khác hoặc tính toán tốn kém trong getter được mapping đọc.
-- Đánh dấu thuộc tính phụ trợ bằng `@Transient` khi không muốn Spring Data lưu thuộc tính đó.
-- Không dựa vào thứ tự field trong lớp để suy ra thứ tự dữ liệu trong adapter.
+- Use field names that express business meaning; avoid overly short or UI-coupled names.
+- Keep getter return types consistent with field types.
+- If setters exist, place validation in a shared place so constructors and setters do not apply different rules.
+- Do not put network calls, queries to other stores, or expensive computations inside getters that mapping reads.
+- Mark auxiliary properties with `@Transient` when you do not want Spring Data to persist them.
+- Do not rely on field declaration order in the class to infer data order in the adapter.
 
-Không phải mọi field Java đều cần getter và setter công khai. Có thể dùng field access hoặc constructor mapping theo nhu cầu. Tuy nhiên, hãy kiểm tra khả năng tạo và đọc lại entity với adapter thật, đặc biệt khi dùng field `final`, constructor riêng hoặc lớp lồng nhau.
+Not every Java field needs a public getter and setter. You can use field access or constructor mapping as needed. However, verify entity instantiation and retrieval with the real adapter, especially when using `final` fields, private constructors, or nested classes.
 
-`@Transient` của Spring Data khác với từ khóa `transient` của Java. Annotation Spring Data diễn đạt trực tiếp ý định bỏ qua thuộc tính trong mapping của Spring Data. Từ khóa Java thường liên quan đến cơ chế tuần tự hóa Java; nó không nên được xem là thay thế phổ quát cho annotation mapping.
+Spring Data's `@Transient` differs from Java's `transient` keyword. The Spring Data annotation directly expresses the intent to exclude the property from Spring Data mapping. The Java keyword relates to Java serialization; it should not be treated as a universal replacement for the mapping annotation.
 
-## 8. Entity không phải là DTO hay cấu trúc lưu trữ vật lý
+## 8. Entities Are Neither DTOs Nor Physical Storage Structures
 
-Entity biểu diễn trạng thái nghiệp vụ được lưu. DTO biểu diễn dữ liệu trao đổi ở biên ứng dụng, chẳng hạn request và response của REST API. Cấu trúc lưu trữ vật lý lại do adapter hoặc hệ thống lưu trữ quyết định.
+An entity represents persisted business state. A DTO represents data exchanged at the application boundary, such as REST API requests and responses. The physical storage structure is determined by the adapter or underlying store.
 
-| Loại đối tượng | Trách nhiệm | Ví dụ |
+| Object Type | Responsibility | Example |
 |---|---|---|
-| Entity/POJO miền | Biểu diễn trạng thái nghiệp vụ và định danh | `Product` |
-| DTO | Định dạng dữ liệu đầu vào/đầu ra của API | `CreateProductRequest` |
-| Value object | Nhóm dữ liệu có ý nghĩa, thường không có ID độc lập | `ProductDetails` |
-| Cấu trúc adapter | Ánh xạ dữ liệu xuống kho cụ thể | Map lồng nhau hoặc cấu trúc do adapter quản lý |
+| Domain Entity/POJO | Represents business state and identity | `Product` |
+| DTO | Shapes API input/output data | `CreateProductRequest` |
+| Value object | Groups meaningful data, usually without an independent ID | `ProductDetails` |
+| Adapter structure | Maps data down to a specific store | Nested Map or adapter-managed structure |
 
-Không nên để entity phụ thuộc trực tiếp vào định dạng JSON, tên cột của một database hoặc chi tiết nội bộ của adapter nếu không có lý do rõ ràng. Khi cần định dạng API khác mô hình miền, hãy dùng DTO và mapper ở ranh giới ứng dụng.
+Do not let entities depend directly on JSON formatting, database column names, or internal adapter details without a clear reason. When an API format differs from the domain model, use DTOs and mappers at the application boundary.
 
-Ví dụ DTO có thể bỏ qua một số trường nội bộ:
+For example, a DTO can omit certain internal fields:
 
 ```java
 public record ProductResponse(
@@ -375,26 +375,26 @@ public record ProductResponse(
 }
 ```
 
-Service có thể chuyển `Product` sang `ProductResponse` trước khi trả về controller. Nhờ đó, thay đổi cấu trúc lưu trữ không nhất thiết làm thay đổi hợp đồng API.
+A service can convert `Product` to `ProductResponse` before returning it to the controller. As a result, storage structure changes do not necessarily break the API contract.
 
-## 9. Tránh các phụ thuộc vào adapter
+## 9. Avoiding Adapter Coupling
 
-Spring Data KeyValue tạo ra một abstraction chung, nhưng adapter vẫn quyết định các đặc tính cụ thể như chuyển đổi kiểu, tính bền vững, transaction, đồng bộ và cách lưu object graph. POJO nên giữ mức độc lập cao để có thể chuyển adapter với ít thay đổi nhất.
+Spring Data KeyValue provides a common abstraction, yet the adapter still determines concrete characteristics such as type conversion, durability, transactions, concurrency, and how object graphs are stored. POJOs should maintain high independence so adapters can be switched with minimal changes.
 
-Một số thực hành hữu ích:
+Useful practices include:
 
-1. Dùng kiểu Java phổ biến hoặc cung cấp converter rõ ràng cho kiểu đặc thù.
-2. Không lưu trực tiếp resource đang mở như `InputStream`, socket, thread hoặc handle hệ điều hành trong entity.
-3. Không phụ thuộc vào object identity hoặc thứ tự duyệt của Map nếu nghiệp vụ không yêu cầu.
-4. Tránh dùng đối tượng mutable làm khóa của một Map tự quản lý; nếu `equals` hoặc `hashCode` thay đổi sau khi đưa vào map, việc tra cứu có thể thất bại.
-5. Không giả định mọi adapter đều giữ dữ liệu qua lần khởi động lại.
-6. Xác minh hành vi converter, collection và object lồng nhau bằng kiểm thử với adapter mục tiêu.
+1. Use standard Java types or provide explicit converters for specialized types.
+2. Do not store open resources such as `InputStream`, sockets, threads, or OS handles directly inside an entity.
+3. Do not depend on object identity or Map iteration order unless business logic requires it.
+4. Avoid using mutable objects as keys in a self-managed Map; if `equals` or `hashCode` changes after insertion, lookups may fail.
+5. Do not assume every adapter persists data across restarts.
+6. Verify converter, collection, and nested object behavior with tests against the target adapter.
 
-Với Map adapter trong bộ nhớ, dữ liệu thường gắn với vòng đời tiến trình và không tự có độ bền sau khi ứng dụng dừng. Khi chuyển sang adapter bền vững, cần kiểm tra thêm kiểu dữ liệu nào được hỗ trợ, cách lưu collection và value object, cùng chính sách migration cho dữ liệu đã có.
+With the in-memory Map adapter, data is generally tied to the process lifecycle and does not inherently survive application shutdown. When moving to a durable adapter, additionally check which data types are supported, how collections and value objects are stored, and what migration policy applies to existing data.
 
-## 10. Sử dụng POJO với KeyValueRepository
+## 10. Using the POJO with KeyValueRepository
 
-Sau khi định nghĩa entity, có thể khai báo repository với kiểu miền và kiểu ID tương ứng:
+After defining the entity, you can declare a repository with the corresponding domain type and ID type:
 
 ```java
 package com.example.keyvalue.product;
@@ -406,15 +406,15 @@ public interface ProductRepository
 }
 ```
 
-Tạo và lưu một sản phẩm:
+Create and save a product:
 
 ```java
 Product product = new Product(
         "P-100",
-        "Ban phim co",
+        "Mechanical keyboard",
         new BigDecimal("1290000.00"),
         ProductStatus.ACTIVE,
-        new ProductDetails("KeyLab", "Ban phim ket noi USB-C")
+        new ProductDetails("KeyLab", "USB-C keyboard")
 );
 
 product.setTags(List.of("keyboard", "accessory"));
@@ -425,13 +425,13 @@ Product loaded = products.findById("P-100")
         .orElseThrow();
 ```
 
-Repository sử dụng metadata của `Product` để xác định keyspace và thuộc tính `@Id` để định vị bản ghi. Tham số kiểu ID của repository (`String`) cần khớp với kiểu của thuộc tính `id`.
+The repository uses `Product` metadata to determine the keyspace and the `@Id` property to locate the record. The repository's ID type parameter (`String`) must match the type of the `id` property.
 
-Việc lưu và đọc thành công với Map adapter xác nhận luồng repository cơ bản. Nếu ứng dụng sau này dùng adapter khác, hãy giữ cùng các kiểm thử hành vi của POJO để phát hiện khác biệt trong mapping hoặc conversion.
+Successfully saving and reading with the Map adapter confirms the basic repository flow. If the application later uses another adapter, keep the same POJO behavior tests to catch differences in mapping or conversion.
 
-## 11. Kiểm thử mô hình đối tượng
+## 11. Testing the Object Model
 
-Kiểm thử POJO nên bao gồm cả quy tắc nghiệp vụ trong lớp và khả năng mapping qua repository. Một bài unit test cho validation có thể kiểm tra ID rỗng hoặc giá âm:
+POJO testing should cover both the business rules inside the class and mapping through the repository. A unit test for validation can verify blank IDs or negative prices:
 
 ```java
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -446,7 +446,7 @@ class ProductTest {
     void rejectsBlankId() {
         assertThatThrownBy(() -> new Product(
                 " ",
-                "Ban phim",
+                "Keyboard",
                 new BigDecimal("100.00"),
                 ProductStatus.ACTIVE,
                 null
@@ -457,7 +457,7 @@ class ProductTest {
     void rejectsNegativePrice() {
         assertThatThrownBy(() -> new Product(
                 "P-100",
-                "Ban phim",
+                "Keyboard",
                 new BigDecimal("-1.00"),
                 ProductStatus.ACTIVE,
                 null
@@ -466,17 +466,17 @@ class ProductTest {
 }
 ```
 
-Kiểm thử repository nên xác nhận các thuộc tính quan trọng được đọc lại đúng:
+Repository tests should verify that key properties are read back accurately:
 
 ```java
 @Test
 void storesProductWithNestedDetailsAndTags() {
     Product product = new Product(
             "P-200",
-            "Chuot khong day",
+            "Wireless mouse",
             new BigDecimal("450000.00"),
             ProductStatus.ACTIVE,
-            new ProductDetails("Pointer", "Chuot ket noi Bluetooth")
+            new ProductDetails("Pointer", "Bluetooth mouse")
     );
     product.setTags(List.of("mouse", "wireless"));
 
@@ -484,7 +484,7 @@ void storesProductWithNestedDetailsAndTags() {
 
     Product loaded = products.findById("P-200").orElseThrow();
 
-    assertThat(loaded.getName()).isEqualTo("Chuot khong day");
+    assertThat(loaded.getName()).isEqualTo("Wireless mouse");
     assertThat(loaded.getPrice()).isEqualByComparingTo("450000.00");
     assertThat(loaded.getStatus()).isEqualTo(ProductStatus.ACTIVE);
     assertThat(loaded.getTags()).containsExactly("mouse", "wireless");
@@ -492,67 +492,67 @@ void storesProductWithNestedDetailsAndTags() {
 }
 ```
 
-Đây là ví dụ kiểm thử tích hợp; `products` cần được inject từ Spring test context có cấu hình Map repository. Với adapter có serialization hoặc conversion riêng, nên bổ sung kiểm thử khởi tạo lại adapter hoặc đọc dữ liệu sau khi chuyển đổi để xác nhận dữ liệu thực sự có thể phục hồi theo cách adapter cam kết.
+This is an integration test example; `products` needs to be injected from a Spring test context configured with a Map repository. For adapters with custom serialization or conversion, add tests that reinitialize the adapter or read data back after conversion to confirm that data can genuinely be recovered as promised by the adapter.
 
-Các trường hợp nên được kiểm tra gồm:
+Cases that should be tested include:
 
-| Trường hợp | Điều cần xác nhận |
+| Case | What to Verify |
 |---|---|
-| ID hợp lệ và ID rỗng | Validation thực hiện đúng quy tắc |
-| Hai keyspace có cùng ID | Hai loại dữ liệu vẫn độc lập |
-| Collection rỗng hoặc null | Quy tắc mặc định được áp dụng nhất quán |
-| Value object lồng nhau | Các trường con được giữ đúng theo khả năng adapter |
-| Thuộc tính `@Transient` | Không được coi là dữ liệu lưu trữ |
-| Thay đổi object sau `save` | Hành vi tham chiếu hoặc sao chép của adapter được hiểu rõ |
-| Đọc lại qua adapter khác | Kiểu dữ liệu và converter tương thích với cấu hình mới |
+| Valid ID and blank ID | Validation enforces the rules properly |
+| Two keyspaces with the same ID | The two data types remain independent |
+| Empty or null collection | Default rules are applied consistently |
+| Nested value object | Sub-fields are preserved according to adapter capabilities |
+| `@Transient` property | Not treated as persisted data |
+| Mutating object after `save` | Adapter reference or copy behavior is clearly understood |
+| Reading back via another adapter | Data types and converters are compatible with the new configuration |
 
-## 12. Các lỗi thiết kế POJO thường gặp
+## 12. Common POJO Design Mistakes
 
-### Không khai báo ID hoặc dùng ID không ổn định
+### Omitting an ID or Using an Unstable ID
 
-Nếu entity không có thuộc tính định danh phù hợp, repository không thể thực hiện các thao tác theo ID như mong đợi. Nếu dùng tên hoặc giá trị có thể thay đổi làm ID, việc cập nhật thuộc tính có thể trở thành thay đổi địa chỉ bản ghi. Hãy chọn ID riêng, ổn định và khai báo bằng `@Id`.
+If an entity lacks a proper identifier property, the repository cannot perform ID-based operations as expected. If a mutable name or value is used as the ID, updating that property can turn into changing the record's address. Choose a dedicated, stable ID and declare it with `@Id`.
 
-### Nhầm keyspace với ID
+### Confusing Keyspace with ID
 
-Keyspace xác định nhóm dữ liệu, còn ID định vị một đối tượng trong nhóm đó. Không nên ghép tên loại dữ liệu vào ID một cách tùy tiện nếu đã có keyspace riêng. Nếu chủ ý dùng chung một keyspace cho nhiều loại đối tượng, cần thiết kế namespace trong ID và quy tắc phân biệt kiểu rõ ràng.
+The keyspace identifies the group of data, while the ID locates an object within that group. Avoid arbitrarily prepending the data type name to the ID when a separate keyspace already exists. If you intentionally share a single keyspace across multiple object types, design clear ID namespacing and type-discrimination rules.
 
-### Lưu mọi thứ trong một chuỗi JSON tự tạo
+### Storing Everything in a Hand-Rolled JSON String
 
-Đóng gói toàn bộ entity thành JSON trong một field làm giảm khả năng làm việc với thuộc tính ở tầng mapping và truy vấn. Chỉ chọn cách này khi adapter hoặc hợp đồng dữ liệu yêu cầu lưu payload nguyên khối và ứng dụng chấp nhận tự chịu trách nhiệm chuyển đổi, versioning và kiểm tra dữ liệu.
+Packing the entire entity into JSON inside a single field reduces the ability to work with properties at the mapping and query layers. Only choose this approach when the adapter or data contract requires storing a monolithic payload and the application accepts responsibility for conversion, versioning, and validation.
 
-### Đưa logic nghiệp vụ nặng vào getter
+### Putting Heavy Business Logic in Getters
 
-Getter có thể được gọi trong quá trình mapping hoặc hiển thị dữ liệu. Getter thực hiện truy vấn, gọi dịch vụ ngoài hoặc tính toán tốn kém sẽ khiến hành vi đọc entity khó dự đoán. Hãy giữ accessor đơn giản và đặt nghiệp vụ cần phối hợp nhiều thành phần ở service hoặc domain method thích hợp.
+Getters may be invoked during mapping or data rendering. A getter that performs queries, calls external services, or runs expensive computations makes entity reading behavior unpredictable. Keep accessors simple and place business logic that coordinates multiple components in an appropriate service or domain method.
 
-### Dùng chung entity làm request và response
+### Reusing the Entity as Both Request and Response
 
-Để controller nhận trực tiếp entity có thể khiến dữ liệu nội bộ hoặc field không được phép cập nhật bị phơi bày. Dùng DTO để xác định rõ dữ liệu API chấp nhận và trả về.
+Allowing controllers to accept entities directly can expose internal data or fields that must not be updated. Use DTOs to clearly define what the API accepts and returns.
 
-### Giả định `Serializable` là điều kiện bắt buộc
+### Assuming `Serializable` Is Mandatory
 
-Không phải mọi adapter KeyValue đều lưu đối tượng bằng Java serialization. Map adapter có thể giữ object trong bộ nhớ; adapter khác có thể dùng converter hoặc định dạng riêng. Chỉ triển khai `Serializable` khi cơ chế lưu trữ thực tế yêu cầu, và vẫn cần kiểm tra versioning cùng tính tương thích dữ liệu.
+Not every KeyValue adapter stores objects using Java serialization. The Map adapter can hold objects in memory; other adapters may use converters or custom formats. Only implement `Serializable` when the actual storage mechanism requires it, and still verify versioning and data compatibility.
 
-## 13. Checklist trước khi đưa POJO vào sử dụng
+## 13. Pre-Release POJO Checklist
 
-- [ ] Lớp biểu diễn đúng một khái niệm nghiệp vụ và có tên rõ ràng.
-- [ ] Có một thuộc tính ID được đánh dấu `@Id` với kiểu phù hợp repository.
-- [ ] Keyspace được đặt rõ ràng khi cần một tên ổn định.
-- [ ] ID không rỗng, không đổi tùy tiện và duy nhất trong phạm vi keyspace.
-- [ ] Kiểu dữ liệu của field phù hợp nghiệp vụ và adapter.
-- [ ] Constructor, field access hoặc getter/setter tương thích với mapping đã chọn.
-- [ ] Các thuộc tính phụ trợ được loại khỏi mapping bằng `@Transient` khi cần.
-- [ ] Value object và collection có cấu trúc rõ, không tạo vòng tham chiếu khó xử lý.
-- [ ] Validation bảo vệ các bất biến của đối tượng.
-- [ ] Có kiểm thử lưu, đọc, nested object, collection và hành vi riêng của adapter.
+- [ ] The class represents a single business concept and has a clear name.
+- [ ] There is an ID property annotated with `@Id` of a type matching the repository.
+- [ ] The keyspace is set explicitly when a stable name is needed.
+- [ ] The ID is non-empty, not changed arbitrarily, and unique within the keyspace scope.
+- [ ] Field data types fit both the business domain and the adapter.
+- [ ] Constructors, field access, or getters/setters are compatible with the chosen mapping strategy.
+- [ ] Auxiliary properties are excluded from mapping with `@Transient` when needed.
+- [ ] Value objects and collections have clear structures without creating problematic circular references.
+- [ ] Validation protects object invariants.
+- [ ] Tests cover saving, reading, nested objects, collections, and adapter-specific behavior.
 
-## 14. Bài tập tự kiểm tra
+## 14. Self-Check Exercises
 
-1. Vì sao một `Product` nên có ID ổn định thay vì dùng `name` làm ID?
-2. Hai entity `Product` và `Customer` có thể cùng dùng ID `P-100` trong trường hợp nào?
-3. Khi nào một nhóm thuộc tính nên được tách thành value object? Khi nào nó cần trở thành entity có keyspace và ID riêng?
-4. `@Transient` của Spring Data có vai trò gì? Vì sao không nên mặc định từ khóa `transient` của Java có cùng ý nghĩa mapping?
-5. Map adapter giữ object trong bộ nhớ có thể tạo ra vấn đề gì khi nhiều thành phần cùng giữ tham chiếu tới một POJO mutable?
-6. Vì sao không nên giả định mọi adapter đều yêu cầu entity triển khai `Serializable`?
-7. Nếu đổi tên một hằng `enum` đang được lưu dưới dạng chuỗi, dữ liệu cũ có thể bị ảnh hưởng như thế nào?
+1. Why should a `Product` have a stable ID instead of using `name` as the ID?
+2. Under what circumstances can two entities, `Product` and `Customer`, share the same ID `P-100`?
+3. When should a group of properties be extracted into a value object? When does it need to become an entity with its own keyspace and ID?
+4. What is the role of Spring Data's `@Transient`? Why should you not assume Java's `transient` keyword has the same mapping meaning?
+5. What issues can the in-memory Map adapter cause when multiple components hold references to a mutable POJO?
+6. Why should you not assume every adapter requires entities to implement `Serializable`?
+7. If you rename an `enum` constant that is being stored as a string, how can existing data be affected?
 
-**Gợi ý:** Với mỗi câu hỏi, hãy xác định phần nào thuộc mô hình nghiệp vụ, phần nào thuộc metadata Spring Data và phần nào phụ thuộc adapter. Phân biệt ba lớp trách nhiệm này sẽ giúp POJO dễ bảo trì và dễ chuyển đổi khi yêu cầu lưu trữ thay đổi.
+**Hint:** For each question, identify which part belongs to the business model, which part belongs to Spring Data metadata, and which part depends on the adapter. Distinguishing these three layers of responsibility keeps POJOs maintainable and easier to migrate when storage requirements change.

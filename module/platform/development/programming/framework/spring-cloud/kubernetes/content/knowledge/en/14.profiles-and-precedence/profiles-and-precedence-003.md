@@ -1,65 +1,65 @@
-# Thứ tự ưu tiên giữa file đóng gói, nguồn Kubernetes và biến môi trường
+# Precedence Order Between Packaged Files, Kubernetes Sources, and Environment Variables
 
-Trong chương **Profile và ưu tiên** của module **Spring Cloud Kubernetes**, một lỗi cấu hình thường gặp là sửa ConfigMap nhưng ứng dụng vẫn dùng giá trị cũ. Nguyên nhân có thể là một biến môi trường đang ghi đè cùng thuộc tính. Để giải thích được giá trị cuối cùng, cần biết cả **nguồn nào được nạp** và **nguồn nào có ưu tiên cao hơn**.
+In the **Profiles and Precedence** chapter of the **Spring Cloud Kubernetes** module, a common configuration pitfall is editing a ConfigMap yet seeing the application still use the old value. The cause may be an environment variable overriding the same property. To explain the final value, you must know both **which sources were loaded** and **which source has higher precedence**.
 
-Bài này dùng `catalog-service` với thuộc tính không nhạy cảm `catalog.client.timeout`. Ví dụ chính có ba giá trị: `30s` trong file đóng gói, `12s` trong ConfigMap và `5s` trong biến môi trường. Các ví dụ lấy **Spring Boot 3.5.x**, **Spring Cloud Kubernetes 3.3.x**, **Fabric8** và cơ chế **Config Data** làm mốc.
+This lesson uses `catalog-service` with the non-sensitive property `catalog.client.timeout`. The main example uses three values: `30s` in the packaged file, `12s` in the ConfigMap, and `5s` in an environment variable. Examples target **Spring Boot 3.5.x**, **Spring Cloud Kubernetes 3.3.x**, **Fabric8**, and the **Config Data** mechanism.
 
-## 1. Thứ tự cần nhớ và điều kiện áp dụng
+## 1. The Order to Remember and When It Applies
 
-Trong ví dụ dùng `spring.config.import: "kubernetes:"` ở `application.yaml` đóng gói, không có profile hay nguồn ghi đè khác:
+In the example using `spring.config.import: "kubernetes:"` in the packaged `application.yaml`, with no profiles or other overriding sources:
 
 ```text
-Ưu tiên cao
-    Biến môi trường của tiến trình
-    Nguồn Kubernetes được import bởi application.yaml
-    application.yaml đóng gói trong JAR
-Ưu tiên thấp
+High precedence
+    Process environment variables
+    Kubernetes source imported by application.yaml
+    application.yaml packaged inside the JAR
+Low precedence
 ```
 
-Nguồn import có ưu tiên cao hơn **document khai báo import**. Biến môi trường tiếp tục có ưu tiên cao hơn nhóm Config Data. Đây là quy tắc của cơ chế nạp cấu hình, không phải vì Kubernetes biết một giá trị nào đó là “cấu hình production”. [Quy tắc ưu tiên của Kubernetes PropertySource](https://docs.spring.io/spring-cloud-kubernetes/reference/property-source-config.html#property-source-precedence).
+Imported sources take higher precedence than **the document declaring the import**. Environment variables in turn take higher precedence than the Config Data group. This is a rule of the configuration loading mechanism, not because Kubernetes knows a given value is "production configuration". [Kubernetes PropertySource Precedence Rules](https://docs.spring.io/spring-cloud-kubernetes/reference/property-source-config.html#property-source-precedence).
 
-Mô hình ba lớp này có điều kiện: không có tham số dòng lệnh, Java system property, JSON cấu hình hoặc nguồn bổ sung làm thay đổi kết quả. Với ứng dụng Spring Boot thông thường, một thứ tự rút gọn từ thấp đến cao là:
+This three-layer model comes with a condition: no command-line arguments, Java system properties, JSON config, or additional sources alter the outcome. For a typical Spring Boot application, a simplified order from lowest to highest is:
 
-| Nguồn | Ví dụ |
+| Source | Example |
 |---|---|
-| Config Data | File application và cấu hình được import |
-| Biến môi trường | `CATALOG_CLIENT_TIMEOUT=5s` |
-| Java system property | `-Dcatalog.client.timeout=4s` |
-| SPRING_APPLICATION_JSON | JSON chứa thuộc tính tương ứng |
-| Tham số dòng lệnh | `--catalog.client.timeout=3s` |
+| Config Data | Application files and imported configuration |
+| Environment variables | `CATALOG_CLIENT_TIMEOUT=5s` |
+| Java system properties | `-Dcatalog.client.timeout=4s` |
+| SPRING_APPLICATION_JSON | JSON containing the corresponding property |
+| Command-line arguments | `--catalog.client.timeout=3s` |
 
-Bảng rút gọn không liệt kê các nguồn dành cho servlet container, kiểm thử hoặc tùy biến Environment. Khi có nguồn khác, cần xem toàn bộ thứ tự thực tế. [Externalized Configuration của Spring Boot 3.5](https://docs.spring.io/spring-boot/3.5/reference/features/external-config.html).
+This simplified table omits sources specific to servlet containers, testing, or `Environment` customization. When other sources are involved, consult the full effective order. [Spring Boot 3.5 Externalized Configuration](https://docs.spring.io/spring-boot/3.5/reference/features/external-config.html).
 
-## 2. Ưu tiên được giải quyết theo từng thuộc tính
+## 2. Precedence Is Resolved Per Property
 
-Spring tập hợp các PropertySource vào Environment. Với một thuộc tính đơn như timeout, nguồn có ưu tiên cao nhất **có cung cấp thuộc tính đó** quyết định giá trị được đọc.
+Spring aggregates `PropertySource` instances into `Environment`. For a single property such as timeout, the highest-precedence source **that provides that property** determines the value read.
 
-Giả sử:
+Suppose:
 
-| Thuộc tính | File trong JAR | ConfigMap | Biến môi trường | Giá trị hiệu lực |
+| Property | File in JAR | ConfigMap | Environment variable | Effective value |
 |---|---|---|---|---|
 | `catalog.client.timeout` | 30s | 12s | 5s | 5s |
-| `catalog.client.retries` | 2 | 4 | Không có | 4 |
-| `catalog.display.title` | Catalog | Không có | Không có | Catalog |
+| `catalog.client.retries` | 2 | 4 | Absent | 4 |
+| `catalog.display.title` | Catalog | Absent | Absent | Catalog |
 
-Biến môi trường của timeout không xóa các thuộc tính khác trong ConfigMap hoặc file. Nó chỉ cung cấp giá trị thắng cho thuộc tính tương ứng.
+The environment variable for timeout does not erase other properties in the ConfigMap or packaged file. It only supplies the winning value for that corresponding key.
 
 ```mermaid
 flowchart TD
-    A["Cần catalog.client.timeout"] --> B{"Có biến môi trường tương ứng?"}
-    B -->|Có: 5s| C["Dùng 5s"]
-    B -->|Không| D{"Nguồn Kubernetes đã nạp có key?"}
-    D -->|Có: 12s| E["Dùng 12s"]
-    D -->|Không| F["Dùng 30s từ file đóng gói"]
+    A["Need catalog.client.timeout"] --> B{"Matching environment variable exists?"}
+    B -->|Yes: 5s| C["Use 5s"]
+    B -->|No| D{"Loaded Kubernetes source has key?"}
+    D -->|Yes: 12s| E["Use 12s"]
+    D -->|No| F["Use 30s from packaged file"]
 ```
 
-Sơ đồ chỉ mô tả ba nguồn của ví dụ, sau khi chúng đã được nạp thành công. Nếu nạp Kubernetes gặp lỗi, chính sách `fail-fast` có thể làm ứng dụng dừng; không được đồng nhất lỗi nạp nguồn với việc nguồn không có một key.
+The diagram describes only the three example sources after they have loaded successfully. If loading from Kubernetes fails, a `fail-fast` policy can halt the application; do not equate a source-loading failure with a source merely lacking a key.
 
-## 3. Ví dụ hoàn chỉnh với file đóng gói và ConfigMap
+## 3. Complete Example with Packaged File and ConfigMap
 
-### 3.1. Dependency và file trong JAR
+### 3.1. Dependency and File in the JAR
 
-Ứng dụng cần starter để đọc ConfigMap qua API:
+The application needs the starter to read ConfigMaps via the API:
 
 ```xml
 <dependency>
@@ -68,9 +68,9 @@ Sơ đồ chỉ mô tả ba nguồn của ví dụ, sau khi chúng đã được
 </dependency>
 ```
 
-Phiên bản được quản lý bằng Spring Cloud BOM tương thích với Spring Boot của dự án. Chỉ dùng một họ Kubernetes client.
+The version is managed by the Spring Cloud BOM compatible with the project's Spring Boot version. Use only one Kubernetes client family.
 
-File `src/main/resources/application.yaml` của ứng dụng mẫu:
+The sample application's `src/main/resources/application.yaml` file:
 
 ```yaml
 spring:
@@ -97,13 +97,13 @@ catalog:
     title: Catalog
 ```
 
-Ví dụ cố định một ConfigMap và tắt Secret PropertySource để dễ quan sát. `include-profile-specific-sources: false` tránh đọc thêm ConfigMap theo profile. Đây không phải cờ tắt profile của Spring Boot.
+The example fixes a single ConfigMap and disables the Secret PropertySource for clear observation. `include-profile-specific-sources: false` avoids reading additional profile-suffixed ConfigMaps. This is not a flag that disables Spring Boot profiles.
 
-Bài dùng Config Data; không đồng thời bật bootstrap cũ bằng `spring-cloud-starter-bootstrap` hoặc `spring.cloud.bootstrap.enabled`. [Kubernetes PropertySource 3.3](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/property-source-config.html).
+This lesson uses Config Data; do not simultaneously enable legacy bootstrap via `spring-cloud-starter-bootstrap` or `spring.cloud.bootstrap.enabled`. [Kubernetes PropertySource 3.3](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/property-source-config.html).
 
-### 3.2. Nguồn Kubernetes
+### 3.2. Kubernetes Source
 
-ConfigMap dùng dữ liệu không nhạy cảm:
+The ConfigMap stores non-sensitive data:
 
 ```yaml
 apiVersion: v1
@@ -116,15 +116,15 @@ data:
   catalog.client.retries: "4"
 ```
 
-Namespace và ConfigMap phải tồn tại. ServiceAccount của Pod cần quyền đọc phù hợp với client đang dùng, thường cần kiểm tra cả `get` và `list`. Ứng dụng phải nạp được nguồn trước khi bàn đến ưu tiên của các giá trị bên trong.
+The namespace and ConfigMap must exist. The Pod's ServiceAccount needs read permissions suited to the client in use, typically requiring verification of both `get` and `list`. The application must be able to load the source before precedence among values inside it even comes into play.
 
-Spring Cloud Kubernetes có thể đưa key trực tiếp của ConfigMap hoặc nội dung tệp cấu hình nhúng vào PropertySource. Với ví dụ trên, key `catalog.client.timeout` trở thành thuộc tính cùng tên. [ConfigMap PropertySource 3.3](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/property-source-config/configmap-propertysource.html).
+Spring Cloud Kubernetes can expose direct ConfigMap keys or embedded configuration file contents in a `PropertySource`. In the example above, the `catalog.client.timeout` key becomes a property with the same name. [ConfigMap PropertySource 3.3](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/property-source-config/configmap-propertysource.html).
 
-Nếu không có nguồn cao hơn, kết quả là timeout `12s`, retries `4`, title `Catalog`.
+With no higher-precedence source, the result is timeout `12s`, retries `4`, title `Catalog`.
 
-### 3.3. Ghi đè bằng biến môi trường
+### 3.3. Overriding with an Environment Variable
 
-Đoạn sau là phần `env` của container chạy ứng dụng:
+The following snippet is the `env` section of the container running the application:
 
 ```yaml
 env:
@@ -132,40 +132,40 @@ env:
     value: "5s"
 ```
 
-Khi container mới chạy với biến này, timeout hiệu lực là `5s`. ConfigMap vẫn chứa `12s`; giá trị đó vẫn là một ứng viên trong Environment nhưng không thắng cho key này.
+When the new container starts with this variable, the effective timeout is `5s`. The ConfigMap still contains `12s`; that value remains a candidate in `Environment`, just not the winning one for this key.
 
-Nếu đổi ConfigMap thành `18s` mà giữ biến môi trường `5s`, timeout vẫn là `5s` sau khi nguồn đã được nạp lại. Muốn ConfigMap điều khiển timeout, cần bỏ giá trị ghi đè ở môi trường của tiến trình mới, rồi thực hiện quy trình cập nhật ứng dụng phù hợp.
+If you change the ConfigMap to `18s` while keeping the `5s` environment variable, the timeout remains `5s` after the sources reload. For the ConfigMap to control the timeout, remove the override from the new process's environment, then execute the appropriate application update workflow.
 
-## 4. Tên biến môi trường phải ánh xạ đúng
+## 4. Environment Variable Names Must Map Correctly
 
-Với cấu hình chuẩn của Spring Boot, đổi tên thuộc tính sang biến môi trường theo các bước: thay dấu chấm bằng gạch dưới, bỏ dấu gạch ngang và chuyển sang chữ hoa.
+With standard Spring Boot configuration, convert a property name to an environment variable name in these steps: replace dots with underscores, remove dashes, and convert to uppercase.
 
-| Thuộc tính | Biến môi trường dùng khi bind |
+| Property | Environment variable used during binding |
 |---|---|
 | `catalog.client.timeout` | `CATALOG_CLIENT_TIMEOUT` |
 | `catalog.client.max-retries` | `CATALOG_CLIENT_MAXRETRIES` |
 | `spring.profiles.active` | `SPRING_PROFILES_ACTIVE` |
 
-Không tự thêm gạch dưới cho mọi ranh giới từ trong tên Java. Đặc biệt, tên trường camelCase trong Java không phải quy tắc trực tiếp để đặt tên biến môi trường. [Binding từ biến môi trường](https://docs.spring.io/spring-boot/3.5/reference/features/external-config.html#features.external-config.typesafe-configuration-properties.relaxed-binding.environment-variables).
+Do not automatically insert underscores for every word boundary in a Java name. Specifically, camelCase field names in Java are not a direct rule for naming environment variables. [Binding from Environment Variables](https://docs.spring.io/spring-boot/3.5/reference/features/external-config.html#features.external-config.typesafe-configuration-properties.relaxed-binding.environment-variables).
 
-Nên dùng tên thuộc tính chuẩn, chẳng hạn `catalog.client.max-retries`, khi khai báo trong YAML và khi mô tả hợp đồng cấu hình.
+You should use canonical property names, such as `catalog.client.max-retries`, when declaring them in YAML and documenting configuration contracts.
 
-Một biến môi trường có giá trị không hợp lệ cũng không có nghĩa Spring sẽ tự bỏ qua để thử ConfigMap. Chẳng hạn, nếu `catalog.client.timeout` được bind sang `Duration`, giá trị `CATALOG_CLIENT_TIMEOUT=not-a-duration` có thể làm bind thất bại; không nên kỳ vọng nó tự quay về `12s`.
+An environment variable with an invalid value also does not mean Spring will skip it and fall back to the ConfigMap. For instance, if `catalog.client.timeout` binds to a `Duration`, `CATALOG_CLIENT_TIMEOUT=not-a-duration` can cause binding to fail; do not expect it to silently fall back to `12s`.
 
-## 5. Nguồn gốc Kubernetes khác với lớp ưu tiên trong Spring
+## 5. Kubernetes Origin Differs from Spring Precedence Layer
 
-Cùng một ConfigMap có thể đến ứng dụng qua nhiều đường:
+The same ConfigMap can reach an application through multiple paths:
 
-| Cách đưa dữ liệu vào ứng dụng | Spring nhìn thấy gì? | Điều quyết định ưu tiên |
+| How data enters the application | What Spring sees | What determines precedence |
 |---|---|---|
-| Spring Cloud Kubernetes đọc ConfigMap qua API với Config Data | PropertySource từ import Kubernetes | Quy tắc Config Data và vị trí import |
-| Pod dùng configMapKeyRef để tạo biến môi trường | Biến môi trường của tiến trình | Lớp ưu tiên của biến môi trường |
-| Pod mount ConfigMap thành file và Spring đọc file đó | Config Data từ file | Vị trí file/location/import trong cấu hình |
-| Pod mount file nhưng Spring không đọc file | Không có thuộc tính tương ứng | Chưa có nguồn tham gia Environment |
+| Spring Cloud Kubernetes reads ConfigMap via API with Config Data | `PropertySource` from Kubernetes import | Config Data rules and import position |
+| Pod uses `configMapKeyRef` to create an environment variable | Process environment variable | Environment variable precedence layer |
+| Pod mounts ConfigMap as a file and Spring reads that file | Config Data from file | File/location/import position in configuration |
+| Pod mounts file but Spring does not read it | No corresponding property | No source added to `Environment` |
 
-Kubernetes hỗ trợ dùng ConfigMap qua biến môi trường, tham số, volume hoặc đọc API. Vì vậy, tên tài nguyên ConfigMap không tự quyết định ưu tiên của dữ liệu trong Spring. [Các cách sử dụng ConfigMap](https://kubernetes.io/docs/concepts/configuration/configmap/).
+Kubernetes supports consuming ConfigMaps via environment variables, arguments, volumes, or API reads. Therefore, the ConfigMap resource name alone does not determine the data's precedence inside Spring. [Ways to Use a ConfigMap](https://kubernetes.io/docs/concepts/configuration/configmap/).
 
-Ví dụ thay vì đọc timeout trực tiếp qua API, Pod có thể lấy một key của ConfigMap để tạo biến môi trường:
+For example, instead of reading timeout directly via the API, a Pod can pull a ConfigMap key into an environment variable:
 
 ```yaml
 env:
@@ -176,19 +176,19 @@ env:
         key: catalog.client.timeout
 ```
 
-Ở đây, dữ liệu có nguồn gốc từ ConfigMap nhưng đến Spring dưới dạng `CATALOG_CLIENT_TIMEOUT`. Nó tham gia lớp biến môi trường, không phải lớp import Kubernetes.
+Here, the data originates from the ConfigMap yet arrives in Spring as `CATALOG_CLIENT_TIMEOUT`. It enters the environment variable layer, not the Kubernetes import layer.
 
-Nếu cấu hình đồng thời cả hai đường, ứng dụng có hai bản cung cấp cùng thuộc tính ở hai lớp ưu tiên. Việc thay đổi đường đọc phải được xem là thay đổi kiến trúc cấu hình, dù tên ConfigMap vẫn giữ nguyên.
+If both paths are configured simultaneously, the application has two providers of the same property at two different precedence layers. Changing the reading path must be treated as a configuration architecture change, even if the ConfigMap name stays identical.
 
-Các giá trị trong `env` và `envFrom` là cấu hình môi trường của container. Cần kiểm tra Pod thực tế và entrypoint chạy Java, không chỉ giá trị trong terminal của người triển khai. [Khai báo biến môi trường cho container](https://kubernetes.io/docs/tasks/inject-data-application/define-environment-variable-container/).
+Values in `env` and `envFrom` belong to the container's environment configuration. Inspect the actual Pod and the Java launch entrypoint, not merely variables in the deployer's terminal. [Define Environment Variables for a Container](https://kubernetes.io/docs/tasks/inject-data-application/define-environment-variable-container/).
 
-## 6. Profile và vị trí import ảnh hưởng đến các nguồn Config Data
+## 6. Profiles and Import Placement Affect Config Data Sources
 
-### 6.1. Profile chọn thêm cấu hình, không vượt mọi lớp ưu tiên
+### 6.1. Profiles Select Additional Config, Not Above All Precedence Layers
 
-Bật `prod` có thể làm Spring đọc thêm `application-prod.yaml`. Điều đó không đưa file profile lên trên biến môi trường hoặc tham số dòng lệnh.
+Enabling `prod` can make Spring also read `application-prod.yaml`. That does not elevate the profile file above environment variables or command-line arguments.
 
-`spring.profiles.active` cũng là một thuộc tính chịu quy tắc ưu tiên của Environment. Khi cần chọn profile triển khai, có thể dùng:
+`spring.profiles.active` is itself a property subject to `Environment` precedence rules. When you need to select a deployment profile, you can use:
 
 ```yaml
 env:
@@ -196,18 +196,18 @@ env:
     value: prod
 ```
 
-Không đặt `spring.profiles.active` trong chính file profile như `application-prod.yaml` để tự kích hoạt file đó. [Profiles của Spring Boot 3.5](https://docs.spring.io/spring-boot/3.5/reference/features/profiles.html).
+Do not place `spring.profiles.active` inside a profile file itself such as `application-prod.yaml` to self-activate that file. [Spring Boot 3.5 Profiles](https://docs.spring.io/spring-boot/3.5/reference/features/profiles.html).
 
-### 6.2. Ví dụ có vị trí import được xác định rõ
+### 6.2. Example with Explicit Import Placement
 
-Đây là **phương án thay thế** cho ví dụ chính:
+This is an **alternative approach** to the main example:
 
-1. Giữ các giá trị mặc định và cấu hình chọn `catalog-runtime` trong `application.yaml`.
-2. Chuyển khai báo `spring.config.import` khỏi file đó sang `application-prod.yaml`.
-3. Bật profile `prod`.
-4. Giữ `include-profile-specific-sources: false` để chỉ đọc một ConfigMap đã chỉ định.
+1. Keep default values and settings selecting `catalog-runtime` in `application.yaml`.
+2. Move the `spring.config.import` declaration out of that file into `application-prod.yaml`.
+3. Enable the `prod` profile.
+4. Keep `include-profile-specific-sources: false` so only the specified ConfigMap is read.
 
-Nội dung `application-prod.yaml` đóng gói:
+Contents of the packaged `application-prod.yaml`:
 
 ```yaml
 spring:
@@ -219,53 +219,53 @@ catalog:
     timeout: 25s
 ```
 
-Trong phương án này:
+In this approach:
 
-| Nguồn | Timeout |
+| Source | Timeout |
 |---|---|
-| application.yaml đóng gói | 30s |
-| application-prod.yaml khai báo import | 25s |
-| ConfigMap được import từ document prod | 12s |
-| Biến môi trường, nếu có | 5s |
+| Packaged `application.yaml` | 30s |
+| `application-prod.yaml` declaring the import | 25s |
+| ConfigMap imported from the prod document | 12s |
+| Environment variable, if present | 5s |
 
-Nếu chỉ có ba nguồn Config Data nêu trên, kết quả là `12s` vì import có ưu tiên cao hơn document khai báo nó. Nếu thêm biến môi trường thì kết quả là `5s`.
+With only the three Config Data sources above, the result is `12s` because an import has higher precedence than the document declaring it. If the environment variable is added, the result becomes `5s`.
 
-Không suy ra “profile luôn thắng Kubernetes” hoặc “Kubernetes luôn thắng mọi file” chỉ từ tên nguồn. Muốn so sánh các Config Data, phải xác định document khai báo import và những document/file khác được nạp. Với nhiều địa chỉ trong một `spring.config.import`, địa chỉ import phía sau có ưu tiên cao hơn phía trước. [Ưu tiên giữa các import](https://docs.spring.io/spring-cloud-kubernetes/reference/property-source-config.html#property-source-precedence).
+Do not generalize "profiles always beat Kubernetes" or "Kubernetes always beats every file" based solely on source names. To compare Config Data entries, identify the document declaring the import and all other loaded documents/files. With multiple locations in a single `spring.config.import`, later imported entries take higher precedence than earlier ones. [Precedence Between Imports](https://docs.spring.io/spring-cloud-kubernetes/reference/property-source-config.html#property-source-precedence).
 
-### 6.3. File ngoài JAR cần được tính riêng
+### 6.3. Files Outside the JAR Must Be Evaluated Separately
 
-Một file được mount vào `/etc/catalog/application.yaml` không tự động được đọc chỉ vì nó nằm trong Pod. Spring phải tìm thấy nó qua location được hỗ trợ hoặc một khai báo import.
+A file mounted at `/etc/catalog/application.yaml` is not read automatically simply because it sits inside the Pod. Spring must discover it through a supported location or an import declaration.
 
-Trong các location mặc định của Spring Boot, file application bên ngoài JAR có thể ghi đè file đóng gói. Tuy nhiên, không nên gộp mọi file ngoài JAR vào một hàng ưu tiên tuyệt đối rồi bỏ qua vị trí import. Với nhiều location, profile và import, cần xem thứ tự Config Data đã hình thành.
+Among Spring Boot's default locations, an application file outside the JAR can override the packaged file. However, do not lump every external file into one absolute precedence tier while ignoring import placement. With multiple locations, profiles, and imports, inspect the actual Config Data order that was constructed.
 
-Để tránh nhầm lẫn khi vận hành, nên ghi lại đường dẫn file đang được đọc và nơi khai báo import, thay vì chỉ ghi “cấu hình từ Kubernetes”.
+To avoid operational confusion, record the exact file paths being read and where imports are declared, rather than merely writing "config from Kubernetes".
 
-## 7. Ưu tiên giữa ConfigMap và Secret là một câu hỏi riêng
+## 7. Precedence Between ConfigMap and Secret Is a Separate Question
 
-Ví dụ chính tắt Secret để chỉ so sánh ba lớp. Nếu đồng thời bật ConfigMap và Secret PropertySource, cần xem thêm thứ tự bên trong nhóm nguồn Kubernetes.
+The main example disables Secrets to compare only three layers. If both ConfigMap and Secret `PropertySource`s are enabled simultaneously, also inspect the ordering within the Kubernetes source group.
 
-Tài liệu Spring Cloud Kubernetes 3.3 quy định khi cả hai cùng cung cấp một thuộc tính, giá trị từ ConfigMap có ưu tiên cao hơn Secret. Không giả định Secret luôn thắng vì dữ liệu của nó nhạy cảm hơn. [Order of ConfigMaps and Secrets 3.3](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/property-source-config/order_of_configMaps_and_secrets.html).
+Spring Cloud Kubernetes 3.3 documentation specifies that when both provide the same property, the value from the ConfigMap takes higher precedence than the Secret. Do not assume a Secret always wins just because its data is more sensitive. [Order of ConfigMaps and Secrets 3.3](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/property-source-config/order_of_configMaps_and_secrets.html).
 
-Ví dụ chỉ dùng một giá trị không nhạy cảm để minh họa:
+The example uses only a non-sensitive value for illustration:
 
-| Nguồn | catalog.client.timeout |
+| Source | `catalog.client.timeout` |
 |---|---|
-| File đóng gói khai báo import | 30s |
+| Packaged file declaring import | 30s |
 | Secret PropertySource | 18s |
 | ConfigMap PropertySource | 12s |
-| Biến môi trường | 5s |
+| Environment variable | 5s |
 
-Với cách nạp Config Data của ví dụ, `5s` vẫn thắng. Khi bỏ biến môi trường, ConfigMap thắng Secret cho key này.
+With the example's Config Data loading setup, `5s` still wins. Once the environment variable is removed, the ConfigMap beats the Secret for this key.
 
-Quy tắc trên nói về PropertySource của Spring Cloud Kubernetes. Nếu Secret được dùng để tạo biến môi trường cho Pod, dữ liệu đó lại tham gia lớp biến môi trường như đã phân tích ở phần 5.
+This rule applies to Spring Cloud Kubernetes `PropertySource`s. If a Secret is used to populate Pod environment variables, that data enters the environment variable layer as analyzed in section 5.
 
-Với dữ liệu thật, nên tách phạm vi key: thông tin đăng nhập ở Secret, cấu hình không nhạy cảm ở ConfigMap. Tránh khai báo cùng tên thuộc tính bí mật ở cả hai nguồn rồi dựa vào ưu tiên để che một giá trị.
+With real data, separate key scopes: credentials in Secrets, non-sensitive configuration in ConfigMaps. Avoid declaring the same secret property name in both sources and relying on precedence to mask one value.
 
-## 8. Quan sát giá trị hiệu lực và các nguồn có cùng key
+## 8. Observing Effective Values and Sources Sharing a Key
 
-Đọc ConfigMap bằng `kubectl` chỉ chứng minh giá trị đang lưu trong Kubernetes. Nó chưa chứng minh ứng dụng đã nạp giá trị đó hoặc giá trị đó thắng trong Environment.
+Reading a ConfigMap with `kubectl` only proves what is stored in Kubernetes. It does not prove the application loaded that value or that it won in `Environment`.
 
-Đoạn Java sau dùng thuộc tính timeout không nhạy cảm để quan sát lúc khởi động. Đặt lớp trong phạm vi component scan:
+The following Java snippet uses the non-sensitive timeout property for startup observation. Place the class within component scan scope:
 
 ```java
 import java.time.Duration;
@@ -306,7 +306,7 @@ public class PrecedenceProbe {
                     continue;
                 }
                 if (source.containsProperty(KEY)) {
-                    log.info("PropertySource có key: {}", source.getName());
+                    log.info("PropertySource contains key: {}", source.getName());
                 }
             }
         };
@@ -318,86 +318,85 @@ public class PrecedenceProbe {
 }
 ```
 
-Với biến môi trường `5s`, giá trị Duration được log thường có dạng `PT5S`. Các nguồn có key được liệt kê theo thứ tự Environment, giúp nhận ra `systemEnvironment` và nguồn Kubernetes đang cùng tham gia.
+With the `5s` environment variable, the logged `Duration` value typically formats as `PT5S`. Sources containing the key are listed in `Environment` order, making it easy to see `systemEnvironment` and the Kubernetes source both participating.
 
-Nguồn tổng hợp `configurationProperties` được bỏ qua trong vòng lặp vì nó là lớp hỗ trợ tra cứu, không phải nơi khai báo dữ liệu gốc. Một PropertySource khác cũng có thể chứa nhiều nguồn con; khi cần truy nguyên chi tiết hơn, dùng cơ chế origin hoặc công cụ chẩn đoán cấu hình phù hợp.
+The composite `configurationProperties` source is skipped in the loop because it is a lookup helper layer rather than a raw data source. Another `PropertySource` may also wrap multiple child sources; when finer-grained tracing is needed, use origin metadata or an appropriate configuration diagnostic tool.
 
-Mẫu chỉ log một key đã biết là không nhạy cảm, không duyệt và in mọi giá trị. Actuator `env` và `configprops` có thể hỗ trợ chẩn đoán, nhưng cần bảo vệ quyền truy cập và giữ cơ chế che giá trị; không mở chúng công khai để xử lý một lỗi timeout. [Actuator endpoints của Spring Boot 3.5](https://docs.spring.io/spring-boot/3.5/reference/actuator/endpoints.html).
+This sample logs only a single key known to be non-sensitive, rather than iterating and printing every value. Actuator `env` and `configprops` can assist diagnostics, but access must be secured and value masking preserved; do not expose them publicly just to debug a timeout issue. [Spring Boot 3.5 Actuator Endpoints](https://docs.spring.io/spring-boot/3.5/reference/actuator/endpoints.html).
 
-Nếu mã ứng dụng gọi thẳng `System.getenv()` hoặc tự đọc một file thay vì dùng Environment/binding, cần xem logic đó riêng. Nó có thể bỏ qua thứ tự ưu tiên mà bài đang mô tả.
+If application code calls `System.getenv()` directly or reads a file manually instead of using `Environment`/binding, examine that logic separately. It can bypass the precedence order described in this lesson.
 
-## 9. Sửa nguồn chưa chắc đã thay đổi giá trị đang sử dụng
+## 9. Editing a Source Does Not Guarantee the In-Use Value Changed
 
-Có ba câu hỏi khác nhau khi ConfigMap thay đổi:
+Three distinct questions arise when a ConfigMap changes:
 
-1. Giá trị trong Kubernetes đã đổi chưa?
-2. PropertySource trong tiến trình đã được cập nhật chưa?
-3. Bean hoặc client đang hoạt động đã nhận giá trị mới chưa?
+1. Has the value in Kubernetes changed?
+2. Has the `PropertySource` inside the process been updated?
+3. Have the active beans or clients received the new value?
 
-Ví dụ đổi timeout ConfigMap từ `12s` thành `18s`:
+For example, changing the ConfigMap timeout from `12s` to `18s`:
 
-| Trạng thái | Điều có thể quan sát |
+| State | What can be observed |
 |---|---|
-| PropertySource chưa nạp lại | Ứng dụng vẫn thấy bản dữ liệu đã nạp trước đó |
-| Đã nạp lại nhưng còn biến môi trường 5s | Environment vẫn chọn 5s |
-| Đã nạp lại, bỏ biến môi trường trong container mới | ConfigMap có thể quyết định 18s |
-| Environment đổi nhưng client giữ timeout cũ | Hành vi client chưa thay đổi |
+| `PropertySource` not reloaded yet | Application still sees the previously loaded data |
+| Reloaded, but `5s` env var still exists | `Environment` still selects `5s` |
+| Reloaded, env var removed in new container | ConfigMap can dictate `18s` |
+| `Environment` changed, but client keeps old timeout | Client behavior has not changed yet |
 
-ConfigMap dùng làm biến môi trường không tự cập nhật giá trị trong container đang chạy. File từ ConfigMap volume có cơ chế cập nhật, nhưng ứng dụng vẫn cần đọc lại dữ liệu và áp dụng thay đổi. [Cập nhật ConfigMap](https://kubernetes.io/docs/concepts/configuration/configmap/).
+ConfigMaps consumed as environment variables do not auto-update inside a running container. Files from a ConfigMap volume have an update mechanism, yet the application still needs to re-read the data and apply changes. [Updating ConfigMaps](https://kubernetes.io/docs/concepts/configuration/configmap/).
 
-Tương tự, Configuration Watcher hoặc refresh không đảo thứ tự ưu tiên. Nếu một nguồn cao hơn vẫn cung cấp key, cập nhật nguồn thấp hơn sẽ không làm nó thắng.
+Similarly, Configuration Watcher or refresh does not invert precedence order. If a higher-precedence source still defines the key, updating a lower-precedence source will not make it win.
 
-Mẫu `PrecedenceProbe` chạy khi startup, không phải bộ theo dõi thay đổi. Nếu muốn quan sát sau cập nhật, thực hiện quy trình refresh hoặc rollout đã thiết kế và xác minh cả Environment lẫn client phụ thuộc cấu hình.
+The `PrecedenceProbe` sample runs at startup rather than acting as a change watcher. To observe post-update values, follow your designed refresh or rollout workflow and verify both `Environment` and the configuration-dependent clients.
 
-## 10. Chẩn đoán các kết quả ngoài dự kiến
+## 10. Diagnosing Unexpected Outcomes
 
-| Hiện tượng | Nguyên nhân cần kiểm tra | Hành động |
+| Symptom | Cause to check | Action |
 |---|---|---|
-| ConfigMap là 12s nhưng ứng dụng dùng 5s | Biến môi trường cùng key | Kiểm tra env/envFrom của container thực tế |
-| Đã bỏ env nhưng vẫn dùng 4s | Java system property hoặc nguồn cao hơn | Kiểm tra cách entrypoint khởi chạy JVM |
-| Bật prod nhưng timeout không như file prod | Nguồn khác có ưu tiên cao hơn | Xem vị trí import và danh sách PropertySource |
-| Không thấy nguồn Kubernetes | Thiếu starter/import, sai tên/namespace, lỗi quyền | Xác minh việc nạp nguồn trước khi phân tích ưu tiên |
-| Mount file nhưng giá trị không đổi | File chưa được Spring đọc | Kiểm tra location/import và đường dẫn mount |
-| Đổi ConfigMap nhưng giá trị vẫn cũ | Chưa cập nhật PropertySource hoặc bean | Kiểm tra quy trình refresh/rollout |
-| Bind Duration thất bại | Nguồn thắng cung cấp chuỗi không hợp lệ | Sửa giá trị ở nguồn thắng, không chỉ ở ConfigMap |
-| Giá trị trong kiểm thử khác Pod | Kiểm thử thêm nguồn ưu tiên riêng | Đối chiếu nguồn cấu hình của hai môi trường |
+| ConfigMap is `12s` but app uses `5s` | Environment variable with same key | Inspect `env`/`envFrom` of the actual container |
+| Env var removed yet still uses `4s` | Java system property or higher source | Check how the entrypoint launches the JVM |
+| `prod` enabled yet timeout differs from prod file | Another source has higher precedence | Inspect import placement and `PropertySource` list |
+| Kubernetes source not seen | Missing starter/import, wrong name/namespace, permission error | Verify source loading before analyzing precedence |
+| File mounted yet value unchanged | File not read by Spring | Check `location`/`import` and mount path |
+| ConfigMap edited yet value remains old | `PropertySource` or bean not updated | Check refresh/rollout workflow |
+| `Duration` binding fails | Winning source provides an invalid string | Fix the value in the winning source, not only in ConfigMap |
+| Value in tests differs from Pod | Tests add their own precedence source | Compare configuration sources across both environments |
 
-Một Java system property có dạng:
+A Java system property looks like:
 
 ```shell
 java -Dcatalog.client.timeout=4s -jar catalog-service.jar
 ```
 
-`-D` nằm trước `-jar` vì đó là tùy chọn JVM. Nếu còn biến môi trường `5s`, giá trị system property `4s` thắng trong môi trường chuẩn. [Thứ tự system properties và biến môi trường](https://docs.spring.io/spring-framework/docs/6.2.x/javadoc-api/org/springframework/core/env/StandardEnvironment.html).
+`-D` precedes `-jar` because it is a JVM option. If the `5s` environment variable is still present, the `4s` system property wins in a standard environment. [System Properties and Environment Variable Ordering](https://docs.spring.io/spring-framework/docs/6.2.x/javadoc-api/org/springframework/core/env/StandardEnvironment.html).
 
-Tham số ứng dụng có dạng:
+An application argument looks like:
 
 ```shell
 java -jar catalog-service.jar --catalog.client.timeout=3s
 ```
 
-Theo thứ tự rút gọn ở đầu bài, tham số này tiếp tục ghi đè các nguồn thấp hơn khi cơ chế nhận tham số dòng lệnh mặc định được giữ nguyên.
+Following the simplified order at the start of this lesson, this argument overrides lower sources when default command-line argument handling is enabled.
 
-Khi ghi nhận kết quả, cần có: profile đang bật, tên key chuẩn, nguồn được nạp, nguồn thắng và thời điểm đọc. Với key nhạy cảm, chỉ ghi metadata nguồn và trạng thái kiểm tra, không ghi giá trị.
+When recording findings, capture: active profiles, canonical key name, loaded sources, winning source, and observation timestamp. For sensitive keys, record only source metadata and verification status—never record the value.
 
-## 11. Thực hành dự đoán trước khi chạy
+## 11. Practice: Predicting Outcomes Before Running
 
-Dùng cùng một image ứng dụng và ConfigMap lab, không thay nhiều yếu tố trong một lần thử:
+Use the same application image and lab ConfigMap, changing only one variable per run:
 
-| Lần thử | Điều kiện | Timeout dự kiến |
+| Run | Condition | Expected timeout |
 |---|---|---|
-| 1 | File JAR 30s, ConfigMap 12s, không env hay nguồn cao hơn | 12s |
-| 2 | Như lần 1, thêm env 5s | 5s |
-| 3 | ConfigMap đổi 18s, env vẫn 5s, ứng dụng đã nạp lại nguồn | 5s |
-| 4 | ConfigMap 18s, bỏ env trong container mới, không nguồn cao hơn | 18s |
-| 5 | Như lần 4, thêm system property 4s | 4s |
-| 6 | Như lần 5, thêm tham số ứng dụng 3s | 3s |
-| 7 | Nguồn Kubernetes được nạp nhưng không có key timeout; không nguồn cao hơn | 30s |
-| 8 | Phương án import trong file prod ở phần 6, ConfigMap 12s, env 5s | 5s |
+| 1 | JAR file 30s, ConfigMap 12s, no env or higher source | 12s |
+| 2 | Same as run 1, add env 5s | 5s |
+| 3 | ConfigMap changed to 18s, env still 5s, app reloaded sources | 5s |
+| 4 | ConfigMap 18s, env removed in new container, no higher source | 18s |
+| 5 | Same as run 4, add system property 4s | 4s |
+| 6 | Same as run 5, add application argument 3s | 3s |
+| 7 | Kubernetes source loaded but lacks timeout key; no higher source | 30s |
+| 8 | Import-in-prod-file approach from section 6, ConfigMap 12s, env 5s | 5s |
 
-Ở lần 7, phân biệt “nguồn đã nạp nhưng thiếu key” với “nạp nguồn thất bại”. Các lỗi API hoặc `fail-fast` không được coi là một phép rơi về mặc định thông thường.
+In run 7, distinguish "source loaded but missing key" from "source loading failed". API errors or `fail-fast` failures must not be treated as a normal fallback to defaults.
 
-Sau mỗi lần, đối chiếu giá trị dự đoán với giá trị bind và danh sách nguồn có key. Nếu kết quả khác, kiểm tra đường cấp dữ liệu và các nguồn cao hơn trước khi sửa lại thứ tự các dòng YAML.
+After each run, compare your predicted value against the bound value and the list of sources containing the key. If the result differs, inspect data delivery paths and higher-precedence sources before rearranging YAML lines.
 
-Trong triển khai thực tế, file đóng gói nên chứa giá trị mặc định, ConfigMap chứa cấu hình theo môi trường, còn biến môi trường ghi đè nên có mục đích rõ ràng. Một giá trị ghi đè tạm thời bị bỏ quên có thể khiến các lần cập nhật ConfigMap sau đó tiếp tục không có tác dụng.
-
+In real deployments, packaged files should hold defaults, ConfigMaps should hold environment configuration, and environment variable overrides should have an explicit purpose. A forgotten temporary override can silently render subsequent ConfigMap updates ineffective.

@@ -1,42 +1,42 @@
-# Tùy chọn số lượng, kích thước, chất lượng và định dạng khi được hỗ trợ
+# Options for Count, Dimensions, Quality, and Format When Supported
 
-Khi tích hợp sinh ảnh vào ứng dụng Spring Boot, một prompt chỉ mô tả nội dung mong muốn. Ứng dụng còn có thể cần quyết định số ảnh được tạo, kích thước đầu ra, chất lượng và cách nhận dữ liệu ảnh. Spring AI biểu diễn những thiết lập này qua `ImageOptions`, `ImagePrompt` và implementation tương ứng của provider, chẳng hạn `OpenAiImageOptions`.
+When integrating image generation into a Spring Boot application, a prompt only describes the desired content. The application may also need to decide how many images are generated, the output dimensions, quality, and how image data is delivered. Spring AI represents these settings via `ImageOptions`, `ImagePrompt`, and provider-specific implementations such as `OpenAiImageOptions`.
 
-Các tùy chọn không phải lúc nào cũng có cùng ý nghĩa hoặc cùng miền giá trị giữa các model. Một model có thể chỉ cho phép một số kích thước cố định, giới hạn số ảnh mỗi request hoặc không hỗ trợ một response format cụ thể. Vì vậy, ứng dụng cần chọn options dựa trên model/provider thực tế và kiểm tra kết quả trước khi lưu hoặc phân phối ảnh.
+Options do not always share the same meaning or value domains across models. One model may only permit a fixed set of dimensions, cap the number of images per request, or not support a particular response format. Therefore, the application must choose options based on the actual model/provider and validate the results before storing or distributing images.
 
-## 1. Các thành phần chính của API sinh ảnh
+## 1. Key Components of the Image Generation API
 
-Spring AI cung cấp một abstraction riêng cho image generation:
+Spring AI provides a dedicated abstraction for image generation:
 
-| Thành phần | Vai trò |
+| Component | Role |
 | --- | --- |
-| `ImageModel` | Abstraction thực hiện request sinh ảnh đến provider |
-| `ImagePrompt` | Mang nội dung prompt và options của một lần sinh ảnh |
-| `ImageOptions` | Hợp đồng chung cho các tùy chọn như model, số lượng, chiều rộng, chiều cao và response format |
-| `OpenAiImageOptions` | Options chuyên biệt cho tích hợp OpenAI, có thể chứa thêm tham số riêng của API đó |
-| `ImageResponse` | Response chứa các generation và thông tin liên quan |
-| `Image` | Đại diện cho ảnh đầu ra, có thể chứa URL hoặc dữ liệu ảnh mã hóa tùy response format |
+| `ImageModel` | Abstraction that executes the image generation request to the provider |
+| `ImagePrompt` | Carries the prompt content and options for a single image generation call |
+| `ImageOptions` | Common contract for options such as model, count, width, height, and response format |
+| `OpenAiImageOptions` | Specialized options for the OpenAI integration, which may contain additional parameters specific to that API |
+| `ImageResponse` | Response containing generations and related information |
+| `Image` | Represents an output image, which may contain a URL or encoded image data depending on the response format |
 
-Luồng cơ bản:
+Basic flow:
 
 ```mermaid
 flowchart TD
-    A[Use case chọn cấu hình] --> B[Tạo ImageOptions]
-    A --> C[Viết prompt mô tả ảnh]
+    A[Use case selects configuration] --> B[Create ImageOptions]
+    A --> C[Write image description prompt]
     B --> D[ImagePrompt: prompt + options]
     C --> D
     D --> E[ImageModel.call]
-    E --> F[Provider và model sinh ảnh]
+    E --> F[Provider and image generation model]
     F --> G[ImageResponse]
-    G --> H[Kiểm tra số lượng và dữ liệu ảnh]
-    H --> I[Lưu trữ hoặc phân phối ảnh]
+    G --> H[Verify image count and data]
+    H --> I[Store or distribute images]
 ```
 
-`ImageModel` thường được auto-configure khi ứng dụng thêm starter của provider và cấu hình credential hợp lệ. Nếu ứng dụng dùng nhiều provider hoặc model, nên tạo và inject đúng bean theo use case, chẳng hạn một image model dành cho ảnh sản phẩm và một model khác dành cho hình minh họa.
+`ImageModel` is typically auto-configured when the application adds the provider starter and configures valid credentials. If the application uses multiple providers or models, create and inject the appropriate bean per use case, such as one image model for product photos and another model for illustrations.
 
-## 2. Tạo ImagePrompt với options riêng cho request
+## 2. Creating an ImagePrompt with Per-Request Options
 
-Với OpenAI integration, có thể tạo `OpenAiImageOptions` rồi truyền vào `ImagePrompt`. Ví dụ sau minh họa các tùy chọn thường gặp trong API hỗ trợ chúng:
+With the OpenAI integration, you can build `OpenAiImageOptions` and pass it into `ImagePrompt`. The following example illustrates common options in APIs that support them:
 
 ```java
 import org.springframework.ai.image.ImageOptions;
@@ -61,15 +61,15 @@ ImagePrompt imagePrompt = new ImagePrompt(
 ImageResponse response = imageModel.call(imagePrompt);
 ```
 
-Tên builder method và model ID có thể thay đổi theo phiên bản Spring AI/provider. Hãy kiểm tra API reference của đúng starter đang dùng. Ví dụ minh họa cách gắn options cho một lần gọi; nó không khẳng định mọi model OpenAI đều chấp nhận cùng số lượng, kích thước hoặc chất lượng.
+Builder method names and model IDs may vary across Spring AI/provider versions. Check the API reference for the exact starter in use. This example illustrates how to attach options to a single call; it does not assert that all OpenAI models accept the same count, dimensions, or quality.
 
-Options được gắn vào `ImagePrompt`, do đó mỗi request có thể dùng một cấu hình riêng. Không cần thay đổi trạng thái cấu hình dùng chung của `ImageModel` trước mỗi request.
+Options are attached to `ImagePrompt`, so each request can use its own configuration. There is no need to mutate shared configuration state on `ImageModel` before each request.
 
-## 3. Chọn số lượng ảnh với n
+## 3. Choosing the Number of Images with n
 
-Tùy chọn số lượng thường được biểu diễn bằng `n`: số ảnh mà ứng dụng yêu cầu provider tạo trong một request.
+The image count option is commonly represented by `n`: the number of images the application asks the provider to generate in a single request.
 
-Ví dụ:
+Example:
 
 ```java
 ImageOptions options = OpenAiImageOptions.builder()
@@ -79,7 +79,7 @@ ImageOptions options = OpenAiImageOptions.builder()
         .build();
 ```
 
-Nếu provider/model hỗ trợ `n = 3`, response có thể chứa nhiều generation. Ứng dụng cần đọc danh sách kết quả thay vì chỉ lấy một ảnh đầu tiên:
+If the provider/model supports `n = 3`, the response may contain multiple generations. The application needs to read the result list rather than only taking the first image:
 
 ```java
 var images = response.getResults().stream()
@@ -87,27 +87,27 @@ var images = response.getResults().stream()
         .toList();
 
 if (images.size() != 3) {
-    // Ghi nhận số lượng thực tế và áp dụng chính sách của use case.
+    // Record the actual count and apply the use case policy.
 }
 ```
 
-Không giả định `n` có cùng giới hạn ở mọi model. Một số model/API chỉ cho phép một ảnh mỗi request; một số khác cho phép nhiều ảnh nhưng có giới hạn trên. Cũng cần lưu ý rằng yêu cầu nhiều ảnh thường làm tăng chi phí và thời gian xử lý. Nếu cần số lượng lớn, có thể phải chia thành nhiều request theo giới hạn provider.
+Do not assume `n` has the same limit across all models. Some models/APIs only allow one image per request; others allow multiple images with an upper limit. Also note that requesting multiple images usually increases cost and processing time. If a large quantity is needed, you may need to split it into multiple requests within provider limits.
 
-Khi chia request, hãy kiểm soát concurrency và ngân sách tổng. Không gửi đồng thời quá nhiều request chỉ để tạo đủ số ảnh vì điều đó có thể chạm rate limit hoặc quota.
+When splitting requests, control concurrency and total budget. Do not send too many concurrent requests just to produce the required image count, as that can hit rate limits or quotas.
 
-## 4. Chọn kích thước bằng width và height
+## 4. Choosing Dimensions with width and height
 
-Kích thước ảnh thường được biểu diễn bằng chiều rộng (`width`) và chiều cao (`height`), tính theo pixel. Tỷ lệ giữa hai giá trị quyết định khung hình vuông, ngang hoặc dọc:
+Image dimensions are typically expressed as `width` and `height` in pixels. The ratio between the two values determines a square, landscape, or portrait frame:
 
-| Hướng ảnh | Ví dụ kích thước minh họa | Tình huống thường gặp |
+| Orientation | Illustrative Dimensions | Common Scenarios |
 | --- | --- | --- |
-| Vuông | 1024 × 1024 | Ảnh sản phẩm, avatar, hình minh họa chung |
-| Ngang | 1536 × 1024 | Banner, ảnh bìa, minh họa bài viết |
-| Dọc | 1024 × 1536 | Poster, ảnh story, bìa tài liệu |
+| Square | 1024 × 1024 | Product photos, avatars, general illustrations |
+| Landscape | 1536 × 1024 | Banners, cover images, article illustrations |
+| Portrait | 1024 × 1536 | Posters, story images, document covers |
 
-Các con số trên chỉ minh họa tỷ lệ và không phải danh sách kích thước được mọi model hỗ trợ. Provider có thể yêu cầu một tập kích thước cố định, giới hạn tổng pixel hoặc chỉ chấp nhận một vài tỷ lệ. Một số API dùng trường `size` dạng chuỗi thay vì hai trường `width` và `height`; provider integration sẽ ánh xạ theo hợp đồng riêng.
+The numbers above only illustrate aspect ratios and are not a list of dimensions supported by every model. A provider may require a fixed set of sizes, cap total pixels, or only accept a few ratios. Some APIs use a string `size` field instead of separate `width` and `height` fields; the provider integration maps them according to its own contract.
 
-Ví dụ đặt kích thước vuông:
+Example setting square dimensions:
 
 ```java
 ImageOptions options = OpenAiImageOptions.builder()
@@ -116,15 +116,15 @@ ImageOptions options = OpenAiImageOptions.builder()
         .build();
 ```
 
-Không nên tự truyền kích thước bất kỳ rồi kỳ vọng provider tự resize. Nếu kích thước yêu cầu không hợp lệ, API có thể từ chối request. Hãy kiểm tra model, chọn một kích thước được hỗ trợ và thực hiện resize/crop ở backend nếu giao diện cần kích thước khác.
+Do not pass arbitrary dimensions expecting the provider to resize automatically. If the requested dimensions are invalid, the API may reject the request. Check the model, pick a supported size, and perform resize/crop on the backend if the UI requires different dimensions.
 
-Kích thước sinh ảnh cũng cần phù hợp nơi sử dụng. Thumbnail có thể được tạo từ ảnh gốc bằng pipeline xử lý ảnh; không nhất thiết yêu cầu model sinh nhiều phiên bản độ phân giải thấp nếu điều đó làm tăng chi phí.
+Generation dimensions should also fit where the image is used. Thumbnails can be produced from the original image via an image processing pipeline; there is no need to ask the model to generate multiple low-resolution versions if doing so increases cost.
 
-## 5. Chọn chất lượng ảnh
+## 5. Choosing Image Quality
 
-Một số API cung cấp tùy chọn chất lượng như `standard` hoặc `hd`, hoặc các mức chất lượng khác tùy model. Chất lượng có thể ảnh hưởng độ chi tiết, thời gian sinh và chi phí.
+Some APIs offer a quality option such as `standard` or `hd`, or other quality levels depending on the model. Quality can affect detail level, generation time, and cost.
 
-Ví dụ với một API có hỗ trợ giá trị `hd`:
+Example with an API that supports the `hd` value:
 
 ```java
 ImageOptions options = OpenAiImageOptions.builder()
@@ -132,25 +132,25 @@ ImageOptions options = OpenAiImageOptions.builder()
         .build();
 ```
 
-Không coi `hd` là một giá trị chuẩn chung. Provider khác có thể dùng các mức như `low`, `medium`, `high`, hoặc không có tham số quality. Ngay cả trong cùng một provider, các model khác nhau có thể hỗ trợ tập giá trị khác nhau.
+Do not treat `hd` as a universal standard value. Other providers may use levels such as `low`, `medium`, `high`, or have no quality parameter at all. Even within the same provider, different models may support different value sets.
 
-Chọn chất lượng theo mục đích:
+Choose quality based on purpose:
 
-- **Bản xem trước:** ưu tiên thời gian và chi phí; dùng mức thấp hoặc mặc định nếu model hỗ trợ.
-- **Ảnh sản phẩm hoặc nội dung xuất bản:** đánh giá mức chi tiết cần thiết và chọn chất lượng phù hợp.
-- **Ảnh có chữ nhỏ hoặc chi tiết quan trọng:** kiểm tra khả năng đọc và độ rõ; quality cao không bảo đảm chữ được tạo chính xác.
-- **Sinh nhiều biến thể:** có thể dùng mức tiết kiệm để chọn ý tưởng trước, sau đó sinh lại bản cuối với chất lượng cao hơn nếu provider hỗ trợ.
+- **Previews:** prioritize latency and cost; use lower or default levels if supported by the model.
+- **Product photos or published content:** assess the needed level of detail and select an appropriate quality.
+- **Images with small text or critical details:** check readability and clarity; high quality does not guarantee text is rendered accurately.
+- **Generating multiple variations:** consider using an economical level to select concepts first, then regenerating the final version at higher quality if the provider supports it.
 
-Chất lượng ảnh do model tạo không giống độ phân giải. Một ảnh có nhiều pixel chưa chắc có chi tiết chính xác hoặc nội dung đúng. Cần đánh giá bằng tiêu chí của sản phẩm, không chỉ dựa trên nhãn quality.
+Model-generated image quality is not the same as resolution. An image with more pixels does not necessarily have accurate details or correct content. Evaluate against product criteria rather than relying solely on the quality label.
 
-## 6. Phân biệt response format và định dạng file ảnh
+## 6. Distinguishing Response Format from Image File Format
 
-Từ “định dạng” có thể chỉ hai lớp khác nhau:
+The word "format" can refer to two different layers:
 
-1. **Response format:** cách API trả dữ liệu ảnh về cho ứng dụng, ví dụ URL hoặc chuỗi Base64/JSON.
-2. **Image file format:** định dạng mã hóa thực tế của file ảnh, ví dụ PNG, JPEG hoặc WebP.
+1. **Response format:** how the API returns image data to the application, e.g. a URL or a Base64/JSON string.
+2. **Image file format:** the actual encoding format of the image file, e.g. PNG, JPEG, or WebP.
 
-Trong một số API OpenAI, `response_format` có thể nhận `url` hoặc `b64_json`:
+In some OpenAI APIs, `response_format` can accept `url` or `b64_json`:
 
 ```java
 ImageOptions urlOptions = OpenAiImageOptions.builder()
@@ -162,26 +162,26 @@ ImageOptions base64Options = OpenAiImageOptions.builder()
         .build();
 ```
 
-Đây là lựa chọn cách nhận ảnh trong response, không tự động có nghĩa là chọn PNG hay JPEG. Định dạng file thực tế phụ thuộc model và API. Một số model/provider có trường hoặc endpoint riêng để chọn encoding; một số không cho phép tùy chỉnh.
+This selects how the image is delivered in the response, and does not automatically mean selecting PNG or JPEG. The actual file format depends on the model and API. Some models/providers expose a dedicated field or endpoint to select encoding; others do not allow customization.
 
-### Nhận ảnh qua URL
+### Receiving Images via URL
 
-Khi response chứa URL, ứng dụng có thể tải ảnh về storage do mình quản lý. URL do provider trả về có thể chỉ tồn tại trong thời gian giới hạn. Không nên dùng URL tạm thời làm đường dẫn lưu trữ lâu dài hoặc trả nó cho người dùng nếu ứng dụng cần kiểm soát quyền truy cập.
+When the response contains a URL, the application can download the image into storage it manages. Provider-returned URLs may only remain valid for a limited time. Do not use temporary URLs as permanent storage paths or return them to users if the application needs to enforce access control.
 
-Quy trình thường dùng:
+Common workflow:
 
-1. Đọc URL từ `Image`.
-2. Kiểm tra host theo provider và chính sách cho phép.
-3. Tải dữ liệu trong thời gian giới hạn, kiểm tra HTTP status và kích thước.
-4. Xác minh nội dung thực tế là ảnh hợp lệ.
-5. Lưu vào object storage hoặc kho file của ứng dụng.
-6. Phân phối qua URL do ứng dụng quản lý, có quyền truy cập hoặc thời hạn phù hợp.
+1. Read the URL from `Image`.
+2. Validate the host against the provider and allowlist policy.
+3. Download the data within a timeout, checking HTTP status and size.
+4. Verify the actual content is a valid image.
+5. Save to object storage or the application's file store.
+6. Serve via an application-managed URL with appropriate access controls or expiration.
 
-Không tải URL tùy ý do người dùng cung cấp trong cùng luồng này. Nếu backend tải URL, cần allowlist host và bảo vệ SSRF.
+Do not download arbitrary user-supplied URLs in this same flow. If the backend fetches URLs, enforce host allowlisting and SSRF protection.
 
-### Nhận ảnh dưới dạng Base64
+### Receiving Images as Base64
 
-Với `b64_json`, response có thể chứa dữ liệu Base64. Ứng dụng giải mã thành byte rồi xác thực trước khi lưu:
+With `b64_json`, the response can contain Base64 data. The application decodes it into bytes and validates it before saving:
 
 ```java
 import java.util.Base64;
@@ -190,14 +190,14 @@ var generatedImage = response.getResult().getOutput();
 String encoded = generatedImage.getB64Json();
 
 byte[] imageBytes = Base64.getDecoder().decode(encoded);
-// Kiểm tra kích thước và chữ ký file trước khi lưu imageBytes.
+// Check size and file signature before saving imageBytes.
 ```
 
-Base64 làm tăng kích thước payload so với byte gốc và có thể làm response JSON rất lớn. Tránh ghi Base64 vào log hoặc giữ nhiều bản sao trong bộ nhớ. Nếu ứng dụng chỉ cần lưu ảnh, hãy giải mã và chuyển trực tiếp vào storage sau khi kiểm tra.
+Base64 increases payload size compared to raw bytes and can make JSON responses very large. Avoid logging Base64 strings or keeping multiple copies in memory. If the application only needs to store the image, decode and stream it straight into storage after validation.
 
-## 7. Đọc các ảnh được sinh trong ImageResponse
+## 7. Reading Generated Images in ImageResponse
 
-`ImageResponse` có thể chứa nhiều generation. Mỗi generation cung cấp output `Image`:
+`ImageResponse` can contain multiple generations. Each generation provides an `Image` output:
 
 ```java
 import org.springframework.ai.image.Image;
@@ -213,26 +213,26 @@ List<Image> generatedImages = response.getResults().stream()
 for (Image image : generatedImages) {
     String url = image.getUrl();
     String base64 = image.getB64Json();
-    // Tùy response format, thường chỉ một trong hai trường có dữ liệu.
+    // Depending on response format, typically only one of the two fields is populated.
 }
 ```
 
-Nếu use case chỉ yêu cầu một ảnh, có thể đọc generation đầu tiên sau khi kiểm tra danh sách không rỗng. Nếu yêu cầu nhiều ảnh, kiểm tra số lượng thực tế và xử lý trường hợp ít hơn dự kiến.
+If the use case only requests one image, you can read the first generation after confirming the list is non-empty. If multiple images are requested, check the actual count and handle cases where fewer than expected are returned.
 
-Một số provider có thể trả prompt đã được điều chỉnh hoặc metadata khác. Nếu API cung cấp revised prompt, có thể lưu để phục vụ truy vết, nhưng không nên coi đó là bằng chứng ảnh tuân thủ đầy đủ yêu cầu.
+Some providers may return a revised prompt or other metadata. If the API provides a revised prompt, you can store it for traceability, but do not treat it as proof that the image fully complied with the request.
 
-## 8. Tổ chức options theo use case
+## 8. Organizing Options by Use Case
 
-Ứng dụng thường có nhiều nhu cầu sinh ảnh. Không nên rải các giá trị model, kích thước và quality tùy ý trong controller. Có thể định nghĩa chính sách theo use case:
+Applications often have multiple image generation needs. Do not scatter arbitrary model, dimension, and quality values across controllers. You can define policies by use case:
 
-| Use case | Số lượng | Kích thước | Chất lượng | Response format |
+| Use Case | Count | Dimensions | Quality | Response Format |
 | --- | --- | --- | --- | --- |
-| Thumbnail xem trước | Ít ảnh | Kích thước nhỏ được hỗ trợ | Tiết kiệm hoặc mặc định | URL hoặc Base64 tùy pipeline |
-| Ảnh sản phẩm | Một hoặc vài ảnh | Theo khung hình catalog | Mức đã kiểm tra chất lượng | Thường lưu về storage của ứng dụng |
-| Banner bài viết | Một ảnh | Khung ngang được hỗ trợ | Mức phù hợp nội dung xuất bản | URL hoặc Base64 tùy provider |
-| Nhiều ý tưởng sáng tạo | Nhiều biến thể nếu API cho phép | Cùng tỷ lệ để so sánh | Có thể ưu tiên tốc độ/chi phí | Tùy pipeline review |
+| Preview thumbnail | Few images | Small supported size | Economical or default | URL or Base64 depending on pipeline |
+| Product photo | One or a few images | Matching catalog aspect ratio | Quality-verified level | Usually saved to application storage |
+| Article banner | One image | Supported landscape frame | Level suited for published content | URL or Base64 depending on provider |
+| Creative brainstorming | Multiple variations if API allows | Same aspect ratio for comparison | Can prioritize speed/cost | Depends on review pipeline |
 
-Có thể viết factory tạo options theo loại tác vụ. Giá trị model và các giới hạn phải được quản lý trong cấu hình có kiểm soát, không nhận trực tiếp từ request bên ngoài.
+You can write a factory that constructs options by task type. Model values and limits must be managed in controlled configuration, never accepted directly from external requests.
 
 ```java
 ImageOptions optionsForPreview() {
@@ -247,90 +247,90 @@ ImageOptions optionsForPreview() {
 }
 ```
 
-Đây là cấu hình minh họa cho một model/API có hỗ trợ các giá trị trên. Hãy kiểm tra model thực tế và điều chỉnh theo capability của phiên bản provider. Nếu model không hỗ trợ `n`, `quality` hoặc `response_format` đã chọn, factory phải chọn cấu hình thay thế được kiểm thử hoặc từ chối use case.
+This is an illustrative configuration for a model/API that supports these values. Check the actual model and adjust according to the capabilities of your provider version. If the model does not support the chosen `n`, `quality`, or `response_format`, the factory should select a tested fallback configuration or reject the use case.
 
-## 9. Giới hạn theo provider và model
+## 9. Provider and Model Limitations
 
-Không có một bộ quy tắc chung áp dụng cho mọi image model. Trước khi triển khai, cần lập capability matrix cho từng đích:
+There is no single universal rule set across all image models. Before implementing, build a capability matrix for each target:
 
-| Thuộc tính | Câu hỏi cần xác minh |
+| Property | Questions to Verify |
 | --- | --- |
-| Số lượng (`n`) | Có hỗ trợ nhiều ảnh không? Giá trị tối đa là bao nhiêu? Có model chỉ nhận một ảnh mỗi request không? |
-| Kích thước | Chấp nhận width/height tùy ý hay chỉ các cặp size cố định? Có giới hạn tỷ lệ hoặc tổng pixel không? |
-| Chất lượng | Có trường quality không? Những giá trị nào được chấp nhận? Có ảnh hưởng giá và thời gian không? |
-| Response format | Trả URL, Base64 hay cả hai? URL tồn tại bao lâu? Có giới hạn payload không? |
-| File encoding | Định dạng ảnh đầu ra thực tế là gì? Có tùy chọn chọn PNG/JPEG/WebP không? |
-| Prompt | Có giới hạn độ dài, hỗ trợ negative prompt, style hoặc tham số riêng nào không? |
-| Vận hành | Rate limit, quota, vùng xử lý, thời gian timeout và chính sách lưu dữ liệu là gì? |
+| Count (`n`) | Are multiple images supported? What is the maximum? Does a model accept only one image per request? |
+| Dimensions | Are arbitrary width/height accepted or only fixed size pairs? Are there aspect ratio or total pixel limits? |
+| Quality | Is there a quality field? Which values are accepted? Does it affect price and latency? |
+| Response format | Returns URL, Base64, or both? How long do URLs last? Are there payload limits? |
+| File encoding | What is the actual output image format? Is there an option to select PNG/JPEG/WebP? |
+| Prompt | Are there length limits, negative prompt support, style, or provider-specific parameters? |
+| Operations | What are the rate limits, quotas, processing regions, timeouts, and data retention policies? |
 
-Capability matrix nên được kiểm tra lại khi đổi model ID, deployment, provider hoặc phiên bản starter. Việc code biên dịch thành công không chứng minh API đích hỗ trợ mọi options.
+The capability matrix should be re-verified whenever changing model ID, deployment, provider, or starter version. Code compiling cleanly does not prove the target API supports all options.
 
-## 10. Kiểm tra và lưu trữ ảnh đầu ra
+## 10. Validating and Storing Output Images
 
-Ảnh do model tạo vẫn là dữ liệu cần kiểm tra. Trước khi sử dụng, backend nên:
+Model-generated images are still untrusted data that must be validated. Before using them, the backend should:
 
-- Kiểm tra response có generation và output không rỗng.
-- Xác nhận số lượng ảnh thực tế phù hợp với use case.
-- Kiểm tra URL hoặc Base64 theo response format đã chọn.
-- Xác minh byte thực tế, MIME type, kích thước file và định dạng ảnh.
-- Giới hạn kích thước file và xử lý lỗi giải mã.
-- Quét nội dung hoặc áp dụng moderation nếu quy trình sản phẩm yêu cầu.
-- Kiểm tra quyền sử dụng và điều kiện lưu/phân phối theo chính sách của tổ chức.
-- Lưu metadata như model, options, prompt version và thời điểm sinh để truy vết.
+- Verify the response contains non-empty generations and outputs.
+- Confirm the actual image count fits the use case.
+- Check URL or Base64 according to the selected response format.
+- Verify actual bytes, MIME type, file size, and image format.
+- Enforce file size limits and handle decoding errors.
+- Scan content or apply moderation if required by product workflows.
+- Verify usage rights and storage/distribution terms per organizational policy.
+- Persist metadata such as model, options, prompt version, and generation timestamp for traceability.
 
-Không nên đặt tên file chỉ dựa trên prompt hoặc tin URL provider là một tài nguyên vĩnh viễn. Dùng ID do ứng dụng tạo, lưu ảnh vào storage được quản lý và phân phối bằng quyền truy cập phù hợp.
+Do not name files solely based on the prompt or trust a provider URL as a permanent resource. Use application-generated IDs, store images in managed storage, and distribute them with appropriate access controls.
 
-## 11. Ảnh hưởng đến chi phí và hiệu năng
+## 11. Impact on Cost and Performance
 
-Số lượng, kích thước và quality thường ảnh hưởng trực tiếp đến tài nguyên sử dụng:
+Count, dimensions, and quality usually impact resource consumption directly:
 
-- Tăng `n` có thể làm tăng số ảnh được tính phí và tổng thời gian chờ.
-- Kích thước lớn hoặc độ chi tiết cao có thể có mức giá cao hơn.
-- Chất lượng cao có thể tăng thời gian sinh hoặc chi phí theo chính sách provider.
-- Base64 làm tăng kích thước response truyền qua mạng và bộ nhớ cần dùng.
-- Nhiều request đồng thời có thể làm tăng rate limit, timeout và áp lực lên storage.
+- Increasing `n` can increase billable images and total wait time.
+- Larger dimensions or high detail levels may carry higher pricing tiers.
+- High quality may increase generation time or cost depending on provider policy.
+- Base64 increases network response size and memory footprint.
+- High concurrent requests can increase rate-limit errors, timeouts, and storage pressure.
 
-Đặt ngân sách theo user/tenant, giới hạn số lượng và kích thước, timeout, concurrency và quota. Ghi nhận usage/chi phí theo thông tin provider trả về; nếu provider không cung cấp usage chi tiết, dùng dữ liệu billing chính thức để đối soát thay vì tự suy ra con số chính xác từ số ảnh.
+Set per-user/tenant budgets, cap count and dimensions, and configure timeouts, concurrency limits, and quotas. Record usage/cost based on provider-reported information; if the provider does not return detailed usage data, use official billing records for reconciliation rather than inferring exact figures solely from image count.
 
-## 12. Xử lý lỗi cấu hình
+## 12. Handling Configuration Errors
 
-| Triệu chứng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | Resolution |
 | --- | --- | --- |
-| Provider từ chối `n` | Model không hỗ trợ số lượng yêu cầu | Giảm số lượng hoặc chọn model hỗ trợ; không retry cùng request không hợp lệ |
-| Kích thước không hợp lệ | Width/height hoặc size không nằm trong tập được hỗ trợ | Chọn cặp kích thước hợp lệ theo tài liệu model |
-| Quality bị từ chối | Giá trị quality không được model hỗ trợ | Bỏ tùy chọn hoặc dùng giá trị hợp lệ |
-| Response thiếu URL | Đã chọn Base64 hoặc provider trả format khác | Đọc trường tương ứng và kiểm tra response format thực tế |
-| Base64 không giải mã được | Response bị lỗi, bị cắt hoặc dữ liệu không phải Base64 hợp lệ | Đánh dấu response lỗi và không lưu file |
-| URL hết hạn | URL chỉ có thời gian sống ngắn | Tải và lưu vào storage của ứng dụng ngay sau khi nhận |
-| Ảnh không phải định dạng mong đợi | Provider/model trả encoding khác hoặc metadata không chính xác | Kiểm tra nội dung byte và chuyển đổi bằng thư viện ảnh nếu cần |
+| Provider rejects `n` | Model does not support the requested count | Lower count or choose a supporting model; do not retry the same invalid request |
+| Invalid dimensions | Width/height or size outside supported set | Pick a valid dimension pair from model docs |
+| Quality rejected | Quality value not supported by model | Omit option or use a valid value |
+| Response missing URL | Base64 was selected or provider returns another format | Read the corresponding field and check actual response format |
+| Base64 fails to decode | Corrupted/truncated response or invalid Base64 data | Mark response as failed and do not save file |
+| URL expired | URL has a short lifespan | Download and save to application storage immediately upon receipt |
+| Image not in expected format | Provider/model returned a different encoding or inaccurate metadata | Inspect raw bytes and convert via an image library if needed |
 
-Phân biệt lỗi cấu hình với lỗi tạm thời. Model không hỗ trợ một kích thước hoặc quality là lỗi request; retry không thay đổi options sẽ tiếp tục thất bại. Với timeout hoặc lỗi mạng tạm thời, có thể retry có giới hạn, nhưng cần tính đến chi phí sinh ảnh có thể đã phát sinh ở provider.
+Distinguish configuration errors from transient errors. A model not supporting a given size or quality is a request error; retrying without changing options will keep failing. For timeouts or transient network errors, bounded retries can be used, keeping in mind that generation costs may already have been incurred at the provider.
 
-## 13. Kiểm thử options sinh ảnh
+## 13. Testing Image Generation Options
 
-Unit test có thể kiểm tra factory tạo đúng options theo use case và service xử lý `ImageResponse` đúng cách. Không cần gọi provider thật cho mọi trường hợp.
+Unit tests can verify that the factory builds the right options per use case and that the service handles `ImageResponse` properly. Calling a real provider is unnecessary for every case.
 
-Các trường hợp nên kiểm tra:
+Cases to test:
 
-1. `n` được giới hạn theo capability và chính sách ứng dụng.
-2. Width/height chỉ nhận cặp kích thước được phép.
-3. Quality và response format được chọn theo model.
-4. Response có một ảnh hoặc nhiều ảnh được đọc đúng.
-5. Response URL và Base64 được xử lý theo hai nhánh riêng.
-6. URL hết hạn, Base64 lỗi, output rỗng và định dạng file không hợp lệ được phát hiện.
-7. Provider từ chối options không được retry vô hạn.
-8. Chi phí và concurrency nằm trong ngân sách.
+1. `n` is bounded by capabilities and application policy.
+2. Width/height only accept permitted dimension pairs.
+3. Quality and response format are chosen according to the model.
+4. Responses with a single image or multiple images are parsed accurately.
+5. URL and Base64 responses are handled via their separate branches.
+6. Expired URLs, invalid Base64, empty outputs, and invalid file formats are caught.
+7. Options rejected by the provider are not retried infinitely.
+8. Cost and concurrency stay within budget.
 
-Integration test với provider thật cần dùng credential dành cho môi trường kiểm thử, model đã xác nhận hỗ trợ và giới hạn số ảnh để kiểm soát chi phí. Nên đánh giá chất lượng hình ảnh bằng bộ tiêu chí phù hợp với use case, không chỉ kiểm tra request trả về thành công.
+Integration tests against a real provider should use test-environment credentials, a confirmed supported model, and a capped image count to control cost. Visual quality should be evaluated using a use-case-appropriate rubric, not just checking that the request succeeded.
 
-## 14. Tự kiểm tra
+## 14. Self-Check
 
-1. `ImagePrompt` kết hợp những thành phần nào trong một lần sinh ảnh?
-2. Tùy chọn `n` có ý nghĩa gì và vì sao không thể giả định mọi model đều hỗ trợ cùng giới hạn?
-3. Width/height ảnh hưởng tỷ lệ và giới hạn request như thế nào?
-4. Vì sao quality không đồng nghĩa với độ phân giải?
-5. Phân biệt `response_format` URL/Base64 với định dạng file PNG/JPEG/WebP.
-6. Khi provider trả URL tạm thời, ứng dụng nên xử lý ra sao để lưu trữ lâu dài?
-7. Những kiểm tra nào cần thực hiện trước khi phân phối ảnh do model sinh ra?
+1. Which components does `ImagePrompt` combine in a single image generation call?
+2. What does the `n` option mean and why can't you assume every model supports the same limit?
+3. How do width and height affect aspect ratio and request constraints?
+4. Why is quality not synonymous with resolution?
+5. Distinguish `response_format` URL/Base64 from PNG/JPEG/WebP file formats.
+6. When a provider returns a temporary URL, how should the application handle it for long-term storage?
+7. What checks must be performed before distributing a model-generated image?
 
-Các tùy chọn số lượng, kích thước, chất lượng và định dạng giúp điều chỉnh kết quả sinh ảnh theo nhu cầu sản phẩm. Hãy gắn options vào từng `ImagePrompt`, xác minh capability của model/provider, kiểm tra `ImageResponse` và lưu ảnh trong storage do ứng dụng quản lý. Không giả định một tùy chọn được hỗ trợ giống nhau trên mọi model.
+Options for count, dimensions, quality, and format help tailor image generation results to product requirements. Attach options to each `ImagePrompt`, verify model/provider capabilities, validate `ImageResponse`, and store images in application-managed storage. Never assume an option is supported identically across all models.

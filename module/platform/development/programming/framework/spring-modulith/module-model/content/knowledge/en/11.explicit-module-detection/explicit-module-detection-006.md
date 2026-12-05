@@ -1,12 +1,12 @@
-# Biểu diễn metadata khi ngôn ngữ thiếu package-info.java
+# Representing metadata when a language lacks package-info.java
 
-Bài này thuộc chương **Explicit detection** của module **SPRING_MODULITH_MODULE_MODEL**. Spring Modulith dùng metadata gắn với package để mô tả application module, named interface và các quy tắc phụ thuộc. Trong Java, metadata cấp package thường được khai báo bằng file `package-info.java`. Tuy nhiên, một số ngôn ngữ JVM như Kotlin không hỗ trợ cách khai báo file đó.
+This lesson belongs to the **Explicit detection** chapter of the **SPRING_MODULITH_MODULE_MODEL** module. Spring Modulith uses metadata attached to packages to describe application modules, named interfaces, and dependency rules. In Java, package-level metadata is typically declared using a `package-info.java` file. However, some JVM languages such as Kotlin do not support that file declaration mechanism.
 
-Spring Modulith cung cấp annotation **`@PackageInfo`** để dùng một kiểu Java/Kotlin làm nơi mang metadata thay cho `package-info.java`. Kiểu này được đặt ngay trong package cần mô tả và được đánh dấu bằng `@PackageInfo`, sau đó gắn thêm annotation tương ứng như `@ApplicationModule` hoặc `@NamedInterface`.
+Spring Modulith provides the **`@PackageInfo`** annotation to designate a Java/Kotlin type as a metadata carrier in place of `package-info.java`. This type is placed directly inside the package to be described and annotated with `@PackageInfo`, then combined with the corresponding annotation such as `@ApplicationModule` or `@NamedInterface`.
 
-## 1. Vấn đề khi ngôn ngữ không có package-info.java
+## 1. The problem when a language lacks package-info.java
 
-Trong Java, ta có thể khai báo metadata module ở cấp package:
+In Java, you can declare module metadata at the package level:
 
 ~~~java
 @org.springframework.modulith.ApplicationModule(
@@ -15,17 +15,17 @@ Trong Java, ta có thể khai báo metadata module ở cấp package:
 package example.inventory;
 ~~~
 
-Tệp này thường được lưu ở `src/main/java/example/inventory/package-info.java`. Annotation mô tả package `example.inventory`, không mô tả riêng một lớp nghiệp vụ.
+This file is typically saved at `src/main/java/example/inventory/package-info.java`. The annotation describes the `example.inventory` package, not an individual business class.
 
-Kotlin không có cơ chế tương đương với Java `package-info.java`. Nếu chỉ dựa vào cách khai báo package annotation của Java, nhóm sẽ không có vị trí phù hợp để đặt metadata cho module hoặc named interface.
+Kotlin has no mechanism equivalent to Java's `package-info.java`. If you relied solely on Java's package annotation declaration style, the team would have no suitable place to put metadata for modules or named interfaces.
 
-Vấn đề không nằm ở việc Spring Modulith không hỗ trợ Kotlin. Framework cung cấp một cách biểu diễn khác: đặt một kiểu metadata trong package và đánh dấu kiểu đó bằng `@PackageInfo`.
+The issue is not that Spring Modulith lacks Kotlin support. The framework provides an alternative representation: place a metadata type in the package and annotate that type with `@PackageInfo`.
 
-## 2. @PackageInfo là gì?
+## 2. What is @PackageInfo?
 
-`@PackageInfo` là annotation của Spring Modulith dùng để đánh dấu một kiểu như **đại diện thay thế cho package-info.java**. Khi tìm annotation trên package, Spring Modulith cũng xem xét những kiểu được đánh dấu bằng `@PackageInfo`.
+`@PackageInfo` is a Spring Modulith annotation used to mark a type as a **substitute representative for package-info.java**. When looking up package annotations, Spring Modulith also inspects types annotated with `@PackageInfo`.
 
-Một metadata carrier thường có dạng:
+A metadata carrier typically looks like this:
 
 ~~~kotlin
 package example.inventory
@@ -36,19 +36,19 @@ import org.springframework.modulith.PackageInfo
 class ModuleMetadata
 ~~~
 
-Trong ví dụ này:
+In this example:
 
-- `ModuleMetadata` là một kiểu nằm trong package `example.inventory`.
-- `@PackageInfo` cho Spring Modulith biết kiểu này mang metadata của package chứa nó.
-- Các annotation mô tả module có thể được đặt cùng trên kiểu đó.
+- `ModuleMetadata` is a type residing in the `example.inventory` package.
+- `@PackageInfo` tells Spring Modulith that this type carries metadata for its containing package.
+- Module-describing annotations can be placed alongside it on that type.
 
-`ModuleMetadata` là tên lớp theo quy ước dễ hiểu; nhóm có thể chọn tên khác. Điều quan trọng là kiểu phải nằm đúng package cần mô tả và được đánh dấu bằng `@PackageInfo`.
+`ModuleMetadata` is an intuitive class name by convention; the team can choose another name. What matters is that the type resides in the exact package to be described and is annotated with `@PackageInfo`.
 
-Annotation `@PackageInfo` có retention ở runtime và được giới thiệu từ Spring Modulith 1.2. Vì vậy, nếu dự án dùng phiên bản cũ hơn, hãy kiểm tra phiên bản dependency trước khi áp dụng mẫu này.
+The `@PackageInfo` annotation has runtime retention and was introduced in Spring Modulith 1.2. Therefore, if the project uses an older version, check your dependency version before applying this pattern.
 
-## 3. Biểu diễn metadata của application module
+## 3. Representing application module metadata
 
-Giả sử module inventory cần khai báo các dependency được phép. Trong Java, metadata có thể đặt ở `package-info.java`:
+Suppose the inventory module needs to declare its allowed dependencies. In Java, the metadata can be placed in `package-info.java`:
 
 ~~~java
 @org.springframework.modulith.ApplicationModule(
@@ -57,7 +57,7 @@ Giả sử module inventory cần khai báo các dependency được phép. Tron
 package example.inventory;
 ~~~
 
-Trong Kotlin, đặt một kiểu metadata ngay tại package gốc của module:
+In Kotlin, place a metadata type right in the module's root package:
 
 ~~~kotlin
 package example.inventory
@@ -70,9 +70,9 @@ import org.springframework.modulith.PackageInfo
 class ModuleMetadata
 ~~~
 
-Hai cách biểu diễn trên mô tả cùng một package metadata. Với Kotlin, `@PackageInfo` đánh dấu kiểu `ModuleMetadata` là nơi thay thế cho `package-info.java`, còn `@ApplicationModule` cung cấp metadata của application module.
+Both representations above describe the same package metadata. In Kotlin, `@PackageInfo` marks the `ModuleMetadata` type as the substitute for `package-info.java`, while `@ApplicationModule` supplies the application module's metadata.
 
-Ví dụ khác, module có thể khai báo là OPEN:
+As another example, a module can declare itself as OPEN:
 
 ~~~kotlin
 package example.inventory
@@ -85,22 +85,22 @@ import org.springframework.modulith.PackageInfo
 class ModuleMetadata
 ~~~
 
-Annotation `@ApplicationModule` vẫn có cùng ý nghĩa kiến trúc như khi đặt trên package trong Java. Khác biệt nằm ở nơi lưu annotation: Java dùng package declaration, còn Kotlin dùng một kiểu trong package được đánh dấu `@PackageInfo`.
+The `@ApplicationModule` annotation carries the same architectural meaning as when placed on a package in Java. The difference lies in where the annotation is stored: Java uses a package declaration, whereas Kotlin uses a type in the package annotated with `@PackageInfo`.
 
-## 4. Biểu diễn metadata cho named interface
+## 4. Representing metadata for a named interface
 
-Named interface mô tả một package con được module công khai cho module khác sử dụng. Nếu package đó không có `package-info.java`, có thể đặt một kiểu metadata ngay trong package con.
+A named interface describes a sub-package exposed by a module for other modules to use. If that package has no `package-info.java`, a metadata type can be placed directly inside the sub-package.
 
-Ví dụ module order muốn công khai package `example.order.spi` với tên `spi`.
+For example, suppose the order module wants to expose the `example.order.spi` package under the name `spi`.
 
-Cách khai báo trong Java:
+Declaration in Java:
 
 ~~~java
 @org.springframework.modulith.NamedInterface("spi")
 package example.order.spi;
 ~~~
 
-Cách khai báo trong Kotlin:
+Declaration in Kotlin:
 
 ~~~kotlin
 package example.order.spi
@@ -113,13 +113,13 @@ import org.springframework.modulith.PackageInfo
 class ModuleMetadata
 ~~~
 
-Ở đây:
+Here:
 
-- Package được mô tả là `example.order.spi`.
-- `@PackageInfo` đánh dấu `ModuleMetadata` là metadata carrier của package đó.
-- `@NamedInterface("spi")` đặt tên phần API công khai là `spi`.
+- The package being described is `example.order.spi`.
+- `@PackageInfo` marks `ModuleMetadata` as the metadata carrier for that package.
+- `@NamedInterface("spi")` names the public API segment `spi`.
 
-Các kiểu hợp đồng nằm trong cùng package, ví dụ:
+The contract types reside in the same package, for example:
 
 ~~~kotlin
 package example.order.spi
@@ -129,13 +129,13 @@ interface OrderEventPublisher {
 }
 ~~~
 
-Module khác có thể phụ thuộc vào named interface `spi` theo cú pháp `order::spi`. Các package nội bộ khác của order vẫn tuân theo quy tắc encapsulation của module.
+Other modules can depend on the `spi` named interface using the syntax `order::spi`. Other internal packages of order remain subject to the module's encapsulation rules.
 
-## 5. Khai báo dependency tới named interface
+## 5. Declaring dependencies on a named interface
 
-Khi provider đã công khai named interface, consumer có thể khai báo dependency cụ thể trong metadata của chính module đó.
+Once the provider has exposed a named interface, the consumer can declare a specific dependency in its own module metadata.
 
-Ví dụ module inventory cần dùng SPI của order:
+For example, suppose the inventory module needs to use the order module's SPI:
 
 ~~~kotlin
 package example.inventory
@@ -150,27 +150,27 @@ import org.springframework.modulith.PackageInfo
 class ModuleMetadata
 ~~~
 
-Cú pháp `order :: spi` gồm:
+The `order :: spi` syntax consists of:
 
-- `order`: tên application module cung cấp.
-- `spi`: tên named interface được công khai bởi module order.
-- `::`: dấu phân cách giữa tên module và tên named interface.
+- `order`: the name of the providing application module.
+- `spi`: the name of the named interface exposed by the order module.
+- `::`: the separator between the module name and the named interface name.
 
-Trong cấu hình Kotlin, Spring Modulith minh họa cú pháp có khoảng trắng quanh `::`; điều quan trọng là tên module và named interface phải khớp với metadata phía provider.
+In the Kotlin configuration, Spring Modulith illustrates the syntax with spaces around `::`; what matters is that the module name and named interface name match the provider's metadata.
 
-Consumer cần đặt metadata carrier trong package gốc của chính nó. Provider đặt metadata carrier của named interface trong package con được công khai. Hai vị trí này mô tả hai phía khác nhau của hợp đồng.
+The consumer must place its metadata carrier in its own root package. The provider places the named interface's metadata carrier in the exposed sub-package. These two locations describe the two sides of the contract.
 
-## 6. Phân biệt @PackageInfo với @ApplicationModule và @NamedInterface
+## 6. Distinguishing @PackageInfo from @ApplicationModule and @NamedInterface
 
-Các annotation có nhiệm vụ riêng, dù thường xuất hiện cùng nhau:
+Each annotation has a distinct role, even though they often appear together:
 
-| Annotation | Vai trò |
+| Annotation | Role |
 |---|---|
-| `@PackageInfo` | Đánh dấu một kiểu là nơi thay thế `package-info.java` khi Spring Modulith tra cứu metadata của package. |
-| `@ApplicationModule` | Khai báo metadata hoặc quy tắc của application module, ví dụ loại module và dependency được phép. |
-| `@NamedInterface` | Đặt tên cho một package con được module công khai. |
+| `@PackageInfo` | Marks a type as the substitute for `package-info.java` when Spring Modulith looks up package metadata. |
+| `@ApplicationModule` | Declares metadata or rules for an application module, such as module type and allowed dependencies. |
+| `@NamedInterface` | Names a sub-package exposed by a module. |
 
-Có thể hình dung:
+You can visualize it as:
 
 ~~~text
 example.inventory
@@ -184,21 +184,21 @@ example.order.spi
     └── @NamedInterface("spi")
 ~~~
 
-`@PackageInfo` không tự biến mọi package thành application module và cũng không tự công khai package con. Nó chỉ chỉ ra kiểu nào đại diện cho metadata của package. Ý nghĩa cụ thể đến từ annotation đi kèm.
+`@PackageInfo` does not automatically turn every package into an application module, nor does it automatically expose sub-packages. It merely indicates which type represents the package's metadata. The specific semantics come from the accompanying annotation.
 
-Tương tự, chỉ thêm `@PackageInfo` vào một lớp mà không gắn `@ApplicationModule` hoặc `@NamedInterface` thì không tự khai báo các quy tắc module hay named interface tương ứng.
+Similarly, merely adding `@PackageInfo` to a class without attaching `@ApplicationModule` or `@NamedInterface` does not declare the corresponding module or named interface rules.
 
-## 7. Liên hệ với chiến lược explicit module detection
+## 7. Relation to the explicit module detection strategy
 
-Spring Modulith mặc định phát hiện module từ các package con trực tiếp của package chứa lớp `@SpringBootApplication`. Khi muốn chỉ phát hiện những package được đánh dấu tường minh, có thể cấu hình chiến lược:
+By default, Spring Modulith detects modules from direct sub-packages of the package containing the `@SpringBootApplication` class. When you want to detect only explicitly annotated packages, you can configure the strategy:
 
 ~~~properties
 spring.modulith.detection-strategy=explicitly-annotated
 ~~~
 
-Chiến lược này xem các package được đánh dấu bằng Spring Modulith `@ApplicationModule` hoặc jMolecules `@Module` là module base package.
+This strategy treats packages annotated with Spring Modulith's `@ApplicationModule` or jMolecules' `@Module` as module base packages.
 
-Trong Kotlin, metadata carrier của module có thể cung cấp annotation đó:
+In Kotlin, the module's metadata carrier can provide that annotation:
 
 ~~~kotlin
 package example.inventory
@@ -211,18 +211,18 @@ import org.springframework.modulith.PackageInfo
 class ModuleMetadata
 ~~~
 
-Khi dùng chiến lược `explicitly-annotated`, package inventory được đánh dấu rõ ràng qua `@ApplicationModule` trên kiểu metadata đại diện cho package.
+When using the `explicitly-annotated` strategy, the inventory package is explicitly marked via `@ApplicationModule` on the metadata type representing the package.
 
-Cần phân biệt hai cơ chế:
+It is important to distinguish the two mechanisms:
 
-- **`@PackageInfo`** giải quyết cách biểu diễn metadata package trong ngôn ngữ không có `package-info.java`.
-- **`spring.modulith.detection-strategy=explicitly-annotated`** thay đổi cách Spring Modulith lựa chọn package nào là module.
+- **`@PackageInfo`** solves how to represent package metadata in languages without `package-info.java`.
+- **`spring.modulith.detection-strategy=explicitly-annotated`** changes how Spring Modulith selects which packages are modules.
 
-Có thể dùng metadata carrier mà vẫn giữ chiến lược phát hiện mặc định. Nếu dùng `explicitly-annotated`, cần bảo đảm mọi module muốn được phát hiện đều có khai báo `@ApplicationModule` hoặc `@Module` phù hợp.
+You can use a metadata carrier while keeping the default detection strategy. If you use `explicitly-annotated`, ensure every module you want detected has the appropriate `@ApplicationModule` or `@Module` declaration.
 
-## 8. Tổ chức metadata carrier trong dự án Kotlin
+## 8. Organizing metadata carriers in a Kotlin project
 
-Một ứng dụng có thể đặt metadata carrier theo từng package:
+An application can place metadata carriers per package:
 
 ~~~text
 src/main/kotlin
@@ -241,32 +241,32 @@ src/main/kotlin
             └── OrderEventPublisher.kt
 ~~~
 
-Mỗi `ModuleMetadata.kt` nằm trong package mà nó mô tả:
+Each `ModuleMetadata.kt` resides in the package it describes:
 
-- `example.inventory.ModuleMetadata` mô tả package gốc module inventory.
-- `example.order.ModuleMetadata` mô tả package gốc module order.
-- `example.order.spi.ModuleMetadata` mô tả named interface trong package order.spi.
+- `example.inventory.ModuleMetadata` describes the root package of the inventory module.
+- `example.order.ModuleMetadata` describes the root package of the order module.
+- `example.order.spi.ModuleMetadata` describes the named interface in the `order.spi` package.
 
-Có thể dùng cùng tên lớp `ModuleMetadata` ở nhiều package vì tên đầy đủ của chúng khác nhau. Cách đặt tên thống nhất giúp người đọc nhanh chóng nhận ra các lớp này chỉ phục vụ metadata kiến trúc.
+You can use the same class name `ModuleMetadata` across multiple packages because their fully qualified names differ. Consistent naming helps readers quickly recognize that these classes serve purely as architectural metadata.
 
-Không đặt metadata carrier trong một package chung như `example.metadata` rồi mong annotation áp dụng cho các package khác. Kiểu được đánh dấu phải nằm trong package cần mô tả để Spring Modulith tra cứu metadata đúng phạm vi.
+Do not place metadata carriers in a shared package like `example.metadata` expecting the annotations to apply to other packages. The annotated type must reside in the package being described so Spring Modulith looks up metadata in the right scope.
 
-## 9. Những lỗi thường gặp
+## 9. Common errors
 
-| Lỗi | Nguyên nhân | Cách xử lý |
+| Error | Cause | Resolution |
 |---|---|---|
-| Annotation trên metadata carrier không được nhận diện | Thiếu `@PackageInfo`. | Đánh dấu kiểu metadata bằng `@PackageInfo`. |
-| Module không được phát hiện khi dùng explicit strategy | Package không có `@ApplicationModule` hoặc `@Module` phù hợp. | Thêm metadata module ở package gốc. |
-| Named interface không được nhận diện | Metadata carrier nằm sai package hoặc thiếu `@NamedInterface`. | Đặt carrier trong package con và khai báo tên interface. |
-| Dependency `module::interface` không hợp lệ | Tên module hoặc tên named interface không khớp. | Đối chiếu tên với metadata phía provider. |
-| Metadata của module bị gắn vào package khác | Carrier được đặt ngoài package cần mô tả. | Di chuyển carrier vào đúng package. |
-| Dùng `@PackageInfo` như annotation phát hiện module | Nhầm vai trò của marker metadata với annotation module. | Kết hợp `@PackageInfo` với `@ApplicationModule` khi cần khai báo module. |
+| Annotations on the metadata carrier are not recognized | Missing `@PackageInfo`. | Annotate the metadata type with `@PackageInfo`. |
+| Module is not detected when using the explicit strategy | Package lacks a matching `@ApplicationModule` or `@Module`. | Add module metadata in the root package. |
+| Named interface is not recognized | Metadata carrier is in the wrong package or missing `@NamedInterface`. | Place the carrier in the sub-package and declare the interface name. |
+| `module::interface` dependency is invalid | Module name or named interface name does not match. | Cross-check names against the provider's metadata. |
+| Module metadata is attached to a different package | The carrier was placed outside the package to be described. | Move the carrier into the exact target package. |
+| Using `@PackageInfo` as a module detection annotation | Confusing the role of the metadata marker with a module annotation. | Combine `@PackageInfo` with `@ApplicationModule` when declaring a module. |
 
-Khi một package không được nhận diện như mong muốn, hãy kiểm tra lần lượt vị trí package của metadata carrier, annotation `@PackageInfo`, annotation mô tả module/interface và chiến lược detection đang được cấu hình.
+When a package is not recognized as expected, check in turn the package location of the metadata carrier, the `@PackageInfo` annotation, the module/interface annotation, and the configured detection strategy.
 
-## 10. Kiểm chứng metadata sau khi khai báo
+## 10. Verifying metadata after declaration
 
-Sau khi đặt metadata carrier, có thể yêu cầu Spring Modulith tạo mô hình và xác minh cấu trúc:
+After placing metadata carriers, you can ask Spring Modulith to build the model and verify the structure:
 
 ~~~kotlin
 import org.junit.jupiter.api.Test
@@ -281,36 +281,36 @@ class ModularityTests {
 }
 ~~~
 
-Nếu dự án dùng Java cho lớp ứng dụng, có thể truyền `Application.class`; nếu dùng Kotlin, cú pháp `Application::class.java` chuyển Kotlin class reference thành Java `Class`.
+If the project uses Java for the application class, you can pass `Application.class`; if using Kotlin, the `Application::class.java` syntax converts the Kotlin class reference into a Java `Class`.
 
-Ngoài `verify()`, có thể in các module được phát hiện để kiểm tra tên và package base:
+Besides `verify()`, you can print the detected modules to inspect their names and base packages:
 
 ~~~kotlin
 val modules = ApplicationModules.of(Application::class.java)
 modules.forEach { println(it) }
 ~~~
 
-Kết quả giúp nhóm xác nhận module nào đã được phát hiện và package nào đang được xem là base package. Khi kiểm tra thất bại, hãy đọc thông báo vi phạm và đối chiếu với metadata carrier ở đúng package.
+The output helps the team confirm which modules were detected and which packages are treated as base packages. When verification fails, read the violation message and cross-check it with the metadata carrier in the corresponding package.
 
-## 11. Quy trình áp dụng
+## 11. Adoption workflow
 
-1. **Xác định package cần mô tả.** Phân biệt package gốc của application module và package con cần công khai.
-2. **Tạo metadata carrier.** Đặt một lớp như `ModuleMetadata` ngay trong package đó.
-3. **Đánh dấu `@PackageInfo`.** Cho Spring Modulith biết kiểu này thay thế `package-info.java`.
-4. **Thêm annotation có ý nghĩa.** Dùng `@ApplicationModule` cho metadata module hoặc `@NamedInterface` cho package API được công khai.
-5. **Chọn detection strategy phù hợp.** Giữ mặc định nếu cấu trúc package đã phù hợp; dùng `explicitly-annotated` nếu muốn chỉ phát hiện package được đánh dấu.
-6. **Khai báo dependency.** Dùng tên module và named interface đã công khai.
-7. **Kiểm chứng mô hình.** Chạy `ApplicationModules.verify()` và kiểm tra danh sách module được phát hiện.
+1. **Identify the packages to describe.** Distinguish between an application module's root package and sub-packages to expose.
+2. **Create a metadata carrier.** Place a class such as `ModuleMetadata` directly inside that package.
+3. **Annotate with `@PackageInfo`.** Tell Spring Modulith that this type substitutes for `package-info.java`.
+4. **Add the meaningful annotation.** Use `@ApplicationModule` for module metadata or `@NamedInterface` for an exposed API package.
+5. **Choose an appropriate detection strategy.** Keep the default if the package structure already fits; use `explicitly-annotated` if you want to detect only annotated packages.
+6. **Declare dependencies.** Use the exposed module names and named interfaces.
+7. **Verify the model.** Run `ApplicationModules.verify()` and inspect the list of detected modules.
 
-Hãy giữ metadata carrier nhỏ, đặt đúng package và chỉ khai báo những thông tin cần thiết. Nếu package có nhiều trách nhiệm khác nhau, hãy xem lại ranh giới module hoặc named interface trước khi bổ sung thêm annotation.
+Keep metadata carriers small, place them in the right package, and declare only necessary information. If a package has multiple distinct responsibilities, review the module or named interface boundaries before adding more annotations.
 
-## Ghi nhớ
+## Takeaways
 
-Khi ngôn ngữ như Kotlin không có `package-info.java`, Spring Modulith cho phép dùng một kiểu trong package làm metadata carrier. Đánh dấu kiểu đó bằng `@PackageInfo`, sau đó kết hợp `@ApplicationModule` để mô tả application module hoặc `@NamedInterface` để mô tả API có tên.
+When a language such as Kotlin lacks `package-info.java`, Spring Modulith lets you use a type in the package as a metadata carrier. Annotate that type with `@PackageInfo`, then combine it with `@ApplicationModule` to describe an application module or `@NamedInterface` to describe a named API.
 
-`@PackageInfo` giải quyết vị trí lưu metadata; detection strategy quyết định package nào được chọn làm module. Phân biệt hai trách nhiệm này, đặt metadata carrier đúng package và kiểm chứng bằng `ApplicationModules.verify()` giúp duy trì ranh giới module rõ ràng trong ứng dụng Kotlin/Spring Boot.
+`@PackageInfo` solves where metadata is stored; the detection strategy decides which packages are selected as modules. Separating these two responsibilities, placing metadata carriers in the right packages, and verifying with `ApplicationModules.verify()` helps maintain clear module boundaries in Kotlin/Spring Boot applications.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Modulith — Fundamentals](https://docs.spring.io/spring-modulith/reference/fundamentals.html)
 - [Spring Modulith API — PackageInfo](https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/PackageInfo.html)

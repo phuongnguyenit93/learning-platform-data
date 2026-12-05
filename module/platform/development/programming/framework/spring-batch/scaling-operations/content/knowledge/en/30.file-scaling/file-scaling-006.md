@@ -1,81 +1,81 @@
-# Process indicator cho file
+# Process Indicator for Files
 
-Một Spring Batch job xử lý 50.000 file CSV thường cần trả lời những câu hỏi tưởng đơn giản: **file nào đã sẵn sàng, file nào đang được một worker xử lý, file nào thực sự hoàn tất, file nào lỗi và có thể chạy lại?** Nếu chỉ liệt kê `inbox/*.csv` rồi cho nhiều tiến trình đọc, hai worker có thể xử lý trùng file. Nếu chuyển file sang thư mục `processed` ngay khi đọc hết dòng cuối, transaction ghi database vẫn có thể rollback hoặc worker khác còn đang xử lý. **Process indicator cho file** là cơ chế gắn **trạng thái tiến độ và kết quả xử lý** với **danh tính một file bất biến**, giúp điều phối, quan sát và khôi phục công việc một cách có căn cứ.
+A Spring Batch job processing 50,000 CSV files routinely needs to answer deceptively simple questions: **which files are ready, which are currently being processed by a worker, which are genuinely complete, and which failed and can be retried?** Simply listing `inbox/*.csv` and letting multiple processes read causes two workers to process the same file twice. Moving a file to `processed/` as soon as its last line is read leaves you vulnerable if the database write transaction still rolls back or another worker is active. A **process indicator for files** attaches **progress and processing-outcome state** to an **immutable file identity**, enabling coordinated, observable, and evidence-backed recovery.
 
-Bài học thuộc chương **File scaling** của module **SPRING_BATCH_SCALING_OPERATIONS**. Module hướng đến mở rộng Spring Batch cho workload dữ liệu lớn qua multi-threaded step, parallel steps, partitioning và mô hình phân tán, cùng việc đo nút thắt, bảo đảm thread safety, retry/restart, vận hành job và chọn kiến trúc theo nguồn lực thực tế. Nội dung này tập trung vào **process indicator cấp file**: marker file, bảng manifest, state machine, claim/lease, liên hệ với `JobRepository` và `ExecutionContext`, cách ngăn ghi trùng khi worker lỗi và cách kiểm thử đa tiến trình.
+This lesson belongs to the **File scaling** chapter of the **SPRING_BATCH_SCALING_OPERATIONS** module. The module covers scaling Spring Batch for large data workloads via multi-threaded steps, parallel steps, partitioning, and distributed patterns, alongside measuring bottlenecks, ensuring thread safety, handling retry/restart, operating jobs, and choosing architectures based on real-world resources. This lesson focuses on **file-level process indicators**: marker files, manifest tables, state machines, claims/leases, relationships with `JobRepository` and `ExecutionContext`, preventing duplicate writes when workers fail, and multi-process testing.
 
-> **Điều cần ghi nhớ ngay:** process indicator là **bằng chứng trạng thái theo một protocol được thống nhất**, không tự động là transaction, file lock hay chứng nhận exactly-once. Một cờ `PROCESSED` chỉ đáng tin khi ứng dụng xác định **ai được đổi cờ, dựa trên điều kiện nào, và phải làm gì nếu output đã commit nhưng cờ chưa kịp cập nhật**.
+> **Keep in mind immediately:** a process indicator is **state evidence under an agreed protocol**, not automatically a transaction, a file lock, or an exactly-once guarantee. A `PROCESSED` flag is trustworthy only when the application defines **who is permitted to flip it, under what preconditions, and what happens if outputs committed before the flag updated**.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Định nghĩa process indicator, phân biệt indicator **trên file**, **trong database**, **trong object metadata** và **trong JobRepository**.
-2. Thiết kế trạng thái `READY → PROCESSING → PROCESSED` cùng các nhánh `FAILED`, `RETRYABLE` và `QUARANTINED` có ý nghĩa rõ.
-3. Giải thích **file identity** theo `batchKey`, `fileId`, `version/checksum` và vì sao filename đơn thuần không đủ.
-4. Phân biệt **marker file, OS FileLock, atomic move, DB claim, lease và fencing**.
-5. Cài đặt claim/heartbeat/completion nguyên tử bằng PostgreSQL, bao gồm kiểm tra `workerId` và `leaseEpoch`.
-6. Kết hợp reader theo `@StepScope`, `ExecutionContext`, `StepExecution` và checkpoints của Spring Batch 5.x.
-7. Xử lý chính xác trường hợp commit business DB thành công nhưng cập nhật process indicator thất bại.
-8. Ngăn stale worker sau lease expiry, duplicate business effects và tình trạng indicator được đánh dấu thành công quá sớm.
-9. Thiết kế archive/publish, kiểm tra record coverage, checksum, skip/retry và đối soát.
-10. Xây test đa JVM/process, crash injection, recovery/replay và runbook vận hành.
+1. Define a process indicator and distinguish indicators **on the filesystem**, **in a database**, **in object metadata**, and **in `JobRepository`**.
+2. Design a `READY → PROCESSING → PROCESSED` state lifecycle with clear `FAILED`, `RETRYABLE`, and `QUARANTINED` branches.
+3. Explain **file identity** by `batchKey`, `fileId`, and `version/checksum`, and why a bare filename is insufficient.
+4. Distinguish **marker files, OS `FileLock`, atomic moves, DB claims, leases, and fencing**.
+5. Implement atomic claim/heartbeat/completion operations in PostgreSQL, including `workerId` and `leaseEpoch` checks.
+6. Combine `@StepScope` readers, `ExecutionContext`, `StepExecution`, and Spring Batch 5.x checkpoints.
+7. Correctly handle cases where the business DB commit succeeds while updating the process indicator fails.
+8. Prevent stale workers after lease expiry, duplicate business effects, and premature success indicators.
+9. Design archiving/publishing, record coverage checks, checksums, skip/retry rules, and reconciliation.
+10. Build multi-JVM/multi-process tests, crash injection, recovery/replay, and operational runbooks.
 
-**Tình huống xuyên suốt:** mỗi ngày có 12.000 file CSV bất biến trong `/data/ready/`. Hai Spring Batch managers và tám worker JVM có thể cùng nhìn thấy một vùng lưu trữ. Mỗi file chứa vài nghìn giao dịch cần import vào PostgreSQL. Nếu `orders-042.csv` được xử lý bởi worker A, worker B phải biết nó đã có owner; nếu A chết sau khi commit 70% dữ liệu, B phải khôi phục an toàn thay vì nhập trùng hoặc đánh dấu sai rằng file hoàn tất.
+**Running scenario:** every day, 12,000 immutable CSV files arrive in `/data/ready/`. Two Spring Batch managers and eight worker JVMs share visibility into the storage. Each file holds several thousand transactions to import into PostgreSQL. If `orders-042.csv` is picked up by Worker A, Worker B must know it is already owned; if A dies after committing 70% of the data, B must recover safely instead of importing duplicates or falsely marking the file complete.
 
-## 2. Process indicator là gì?
+## 2. What Is a Process Indicator?
 
-**Process indicator** là thông tin biểu diễn **trạng thái đã/đang/chưa xử lý** của một đơn vị công việc. Ở mức file, đơn vị ấy phải là **một logical file version**, không chỉ một đường dẫn có thể đổi nội dung.
+A **process indicator** records whether a unit of work is **unprocessed, in progress, or processed**. At the file level, that unit must be **a logical file version**, never just a mutable path whose contents can change.
 
-Các hình thức thường dùng:
+Common implementations:
 
-| Hình thức | Ví dụ | Điểm mạnh | Giới hạn |
+| Form | Example | Strengths | Limitations |
 | --- | --- | --- | --- |
-| **Marker file (sidecar)** | `file.csv.ready`, `file.csv.processing`, `file.csv.done` | Trực quan, dễ tích hợp shell/legacy | Race, stale marker, không có transaction chung với DB |
-| **Đổi thư mục/trạng thái file** | `ready/file.csv → processing/file.csv → archive/file.csv` | Dễ quan sát, có thể dùng rename nguyên tử | Cross-filesystem, stale owner, không nói gì về DB commit |
-| **Database manifest** | Hàng `file_ingestion` có `state=PROCESSING` | Query/CAS/claim nguyên tử, audit, chung giữa JVM | Cần DB khỏe; state khác business commit nếu resource khác |
-| **Object metadata/tag** | `status=processed`, object version | Hữu ích trên cloud object store | Tag/metadata update không mặc định là CAS/transaction với DB |
-| **JobRepository** | `JobExecution`, `StepExecution`, `ExecutionContext` | Framework quản lý step, checkpoint, restart | Không tự là catalog trạng thái của mọi file trên inbox |
+| **Marker file (sidecar)** | `file.csv.ready`, `file.csv.processing`, `file.csv.done` | Intuitive, easy shell/legacy integration | Races, stale markers, no shared transaction with DB |
+| **Directory/state move** | `ready/file.csv → processing/file.csv → archive/file.csv` | Easy to inspect; can use atomic rename | Cross-filesystem issues, stale owners, reveals nothing about DB commit |
+| **Database manifest** | `file_ingestion` row with `state=PROCESSING` | Atomic query/CAS/claim, auditable, shared across JVMs | Requires healthy DB; state diverges from business commit if separate resources |
+| **Object metadata/tag** | `status=processed`, object version | Useful on cloud object stores | Tag/metadata updates are not atomic CAS/transactions with a DB by default |
+| **`JobRepository`** | `JobExecution`, `StepExecution`, `ExecutionContext` | Framework tracks steps, checkpoints, restarts | Not a full status catalog of all inbox files on its own |
 
-**Indicator không phải nguồn chân lý duy nhất cho mọi thứ.** Khi business output nằm trong DB còn file nằm trên NFS/S3, trạng thái tối ưu là **indicator + transaction/checkpoint + input snapshot + business reconciliation**.
+**An indicator is not the sole source of truth for everything.** When business output lives in a DB and files live on NFS/S3, the optimal truth model combines **indicator + transactions/checkpoints + input snapshot + business reconciliation**.
 
-## 3. Khác biệt giữa indicator, lock và completion
+## 3. Differences Between Indicators, Locks, and Completion
 
-| Công cụ | Câu hỏi được trả lời | Không được suy ra |
+| Tool | Question answered | What must NOT be inferred |
 | --- | --- | --- |
-| `state=READY` | File đủ điều kiện được lấy theo policy? | Chưa process nào đã bắt đầu nếu claim không nguyên tử |
-| `state=PROCESSING` | Một owner được ghi nhận đang/đã nhận file? | Process chắc chắn còn sống và có quyền vô hạn |
-| `state=PROCESSED` | File đã đạt tiêu chí xử lý được quy định? | Mọi event/API ngoài DB được gửi đúng một lần |
-| `state=FAILED` | Lần xử lý hiện tại không đạt? | Toàn bộ chunk đã commit trước đó rollback |
-| `FileLock` | Có process đang giữ OS lock? | File đã processed, DB đã commit |
-| `ATOMIC_MOVE` | Tên file chuyển như một thao tác atomic theo FS hỗ trợ? | Ranh giới commit chung với JobRepository |
-| `leaseEpoch` | Phiên ownership nào mới hơn? | Stale worker không thể ghi nếu sink không kiểm epoch |
-| `BatchStatus.COMPLETED` | Framework hoàn thành execution theo flow? | Tập business keys chắc chắn được đối soát |
+| `state=READY` | Is the file eligible to be picked up per policy? | That no process started if claiming is non-atomic |
+| `state=PROCESSING` | Is an owner recorded as holding/processing the file? | That the process is definitely alive with unbounded authority |
+| `state=PROCESSED` | Has the file met defined processing criteria? | That every external event/API ran exactly once |
+| `state=FAILED` | Did the current attempt fail? | That all previously committed chunks rolled back |
+| `FileLock` | Is a process holding an OS lock? | That the file was processed or DB committed |
+| `ATOMIC_MOVE` | Did the filename transition atomically where FS supports it? | A shared commit boundary with `JobRepository` |
+| `leaseEpoch` | Which ownership generation is newer? | That stale workers cannot write if the sink ignores epochs |
+| `BatchStatus.COMPLETED` | Did the framework finish execution per flow? | That all business keys are reconciled |
 
-Điểm tinh tế: một file có thể ở trạng thái **PROCESSING** trong manifest nhưng worker đã chết; hoặc có thể **business output hoàn tất** nhưng manifest vẫn **PROCESSING** vì worker chết trước khi update. Đây không nhất thiết là dữ liệu bị hỏng — đó là **khoảng hở giữa các resource** cần được xử lý bằng recovery protocol.
+Subtlety: a file can show **PROCESSING** in the manifest after the worker died; or **business output can be complete** while the manifest still shows **PROCESSING** because the worker died before updating it. That is not necessarily data corruption—it is a **cross-resource gap** that recovery protocols must resolve.
 
-## 4. Hai mức độ indicator: file và record
+## 4. Two Indicator Levels: File vs. Record
 
-Trong hệ sinh thái Spring Batch, từ *process indicator* đôi khi dùng cho **cờ xử lý trên từng record** trong database, ví dụ `processed_flag` hoặc `status` trên bảng nguồn. Bài này tập trung vào **indicator cho cả file**, nhưng phải hiểu sự khác nhau:
+In the Spring Batch ecosystem, the term *process indicator* is sometimes used for **per-record processing flags** in a database, such as `processed_flag` or `status` on a source table. This lesson focuses on **file-level indicators**, though you should understand the distinction:
 
 ~~~text
 File indicator:
   file-42.csv  PROCESSING
 
-Record indicators bên trong file:
+Record indicators inside the file:
   record-001  COMMITTED
   record-002  COMMITTED
   record-003  BAD_RECORD
   record-004  PENDING
 ~~~
 
-**File PROCESSING** không cho biết chính xác bao nhiêu record đã commit. **File PROCESSED** phải là kết quả **kiểm tra toàn bộ tập record** theo policy: output hợp lệ + filtered hợp lệ + quarantined được phép, hoặc một tập kết quả khác đã định nghĩa rõ.
+**File `PROCESSING`** does not tell you exactly how many records committed. **File `PROCESSED`** must result from **verifying the entire record set** per policy: valid outputs + valid filtered records + approved quarantined records, or another explicitly defined outcome set.
 
-Khi một file chứa hàng triệu record, indicator cấp file thường phối hợp với **Spring Batch checkpoint** của reader, **unique keys ở sink**, và có thể với **record-level ledger** nếu nghiệp vụ yêu cầu. Không tạo hàng triệu cờ record chỉ để thay thế reader checkpoint khi không có nhu cầu.
+When a file holds millions of records, a file-level indicator typically pairs with **Spring Batch reader checkpoints**, **unique keys at the sink**, and optionally a **record-level ledger** if business rules demand it. Do not generate millions of per-record flags merely to replace reader checkpoints when unnecessary.
 
-## 5. Định nghĩa state machine của một logical file
+## 5. Defining the State Machine of a Logical File
 
-Một bộ trạng thái minh họa:
+An illustrative set of states:
 
 ~~~mermaid
 stateDiagram-v2
@@ -93,34 +93,34 @@ stateDiagram-v2
     PROCESSED --> ARCHIVED: move/retention completed
 ~~~
 
-Đây là **state machine của ứng dụng**, không phải enum hay cơ chế tự động của Spring Batch.
+This is an **application state machine**, not a built-in Spring Batch enum or automatic mechanism.
 
-| State | Hợp đồng tối thiểu | Ai được chuyển trạng thái? |
+| State | Minimum contract | Who may transition? |
 | --- | --- | --- |
-| `DISCOVERED` | Đã thấy metadata/file, producer có thể còn ghi | Ingestion coordinator |
-| `READY` | Nguồn bất biến, đã được publish và có identity/version | Producer/ingestion service sau verify |
-| `PROCESSING` | Đã claim owner/lease; có thể commit từng chunk | Worker được cấp quyền |
-| `VERIFYING` | Xử lý kết thúc, đang đối soát | Worker/coordinator được ủy quyền |
-| `PROCESSED` | Toàn file đạt policy về output, skip và coverage | Verifier/coordinator |
-| `RETRYABLE` | Có thể thử lại cùng snapshot mà không mất tính đúng | Recovery coordinator |
-| `FAILED` | Không được coi hoàn tất; cần điều tra | Worker/coordinator |
-| `QUARANTINED` | File bị cách ly do integrity/security/schema issue | Operator/workflow có quyền |
-| `ARCHIVED` | File đã được archive và target đã xác minh | Archive coordinator |
+| `DISCOVERED` | Metadata/file seen; producer might still be writing | Ingestion coordinator |
+| `READY` | Immutable source published with identity/version | Producer/ingestion service after verification |
+| `PROCESSING` | Owner/lease claimed; chunks may commit | Authorized worker |
+| `VERIFYING` | Processing ended; undergoing reconciliation | Authorized worker/coordinator |
+| `PROCESSED` | Entire file satisfies output, skip, and coverage policy | Verifier/coordinator |
+| `RETRYABLE` | Can be retried against same snapshot without losing correctness | Recovery coordinator |
+| `FAILED` | Must not be treated as complete; needs investigation | Worker/coordinator |
+| `QUARANTINED` | Isolated due to integrity/security/schema issues | Authorized operator/workflow |
+| `ARCHIVED` | File archived and target verified | Archive coordinator |
 
-**Không tự đánh dấu `PROCESSED` khi reader gặp EOF**. EOF có thể xuất hiện trước khi chunk cuối commit, trước khi worker reply đến manager, trước khi skip policy được đánh giá hoặc trước khi report validation đạt.
+**Never mark `PROCESSED` merely when the reader hits EOF**. EOF can occur before the final chunk commits, before the worker replies to the manager, before skip policy evaluation, or before report validation passes.
 
-## 6. Danh tính file phải bất biến và đủ phân biệt
+## 6. File Identity Must Be Immutable and Distinguishable
 
-Ví dụ hai file cùng tên có thể được producer gửi vào hai ngày:
+For example, two same-named files can arrive from a producer on consecutive days:
 
 ~~~text
 2026-11-26 /tenant-a/orders.csv  sha256=aaa...
 2026-11-27 /tenant-a/orders.csv  sha256=bbb...
 ~~~
 
-Nếu indicator chỉ có key `orders.csv`, status `PROCESSED` của hôm qua có thể làm hệ thống **bỏ qua file hôm nay**. Tương tự, hai tenant có thể có file cùng tên.
+If the indicator keys only on `orders.csv`, yesterday's `PROCESSED` status can cause the system to **skip today's file**. Likewise, two tenants may submit files with identical names.
 
-Nên mô hình hóa:
+Model it explicitly:
 
 ~~~json
 {
@@ -134,13 +134,13 @@ Nên mô hình hóa:
 }
 ~~~
 
-Đây là **metadata envelope ứng dụng**. Với object store, dùng object version/generation (và checksum nếu cần), không coi ETag luôn đồng nghĩa SHA-256 nội dung. Với CSV nhiều dòng trong một field, `expectedLogicalRecords` khác số dòng vật lý.
+This is an **application metadata envelope**. On object stores, include object version/generation (and checksum where needed), never assuming ETag always equals content SHA-256. In CSVs with multiline quoted fields, `expectedLogicalRecords` differs from physical line count.
 
-**Quy tắc:** cùng một fileId phải tham chiếu **một immutable source version** theo hợp đồng. Nếu bytes đã thay đổi, cần sourceVersion/fileId hoặc correction batch mới, không sửa ngầm sau khi StepExecution đã checkpoint.
+**Rule:** a given `fileId` must reference **one immutable source version** by contract. If bytes change, assign a new `sourceVersion`/`fileId` or correction batch—never mutate silently after a `StepExecution` has checkpointed.
 
-## 7. Marker file: cách đơn giản nhất nhưng dễ sai
+## 7. Marker Files: Simplest Approach, Easy to Get Wrong
 
-Một hệ thống legacy có thể dùng sidecar:
+A legacy system might use sidecars:
 
 ~~~text
 inbox/orders-42.csv
@@ -150,44 +150,44 @@ inbox/orders-42.csv.done
 inbox/orders-42.csv.failed
 ~~~
 
-Không có nghĩa mọi marker đều cùng tồn tại. Cần một **protocol rõ về sự tồn tại và chuyển trạng thái**:
+Not all markers coexist at once. You need an **explicit protocol for existence and state transitions**:
 
-- `.ready`: producer đã đóng file, checksum/manifest có thể xác minh, consumer mới được claim.
-- `.processing`: có worker đang/đã nhận file theo giao thức claim.
-- `.done`: file thỏa điều kiện **business processing hoàn tất**, không chỉ “đã đọc hết”.
-- `.failed`: file chưa xử lý thành công; có reason và owner/attempt để điều tra.
+- `.ready`: producer closed the file and checksum/manifest can be verified; consumers may now claim it.
+- `.processing`: a worker is holding/processing the file under the claim protocol.
+- `.done`: the file satisfied **completed business processing**, not merely "finished reading."
+- `.failed`: processing did not succeed; carries reason and owner/attempt for investigation.
 
-**Hai vấn đề quan trọng:**
+**Two critical pitfalls:**
 
-1. Kiểm tra `Files.exists(processingMarker)` rồi tạo file **không nguyên tử**; hai worker có thể cùng thấy marker chưa có.
-2. Sự tồn tại của `.processing` sau worker crash **không chứng minh worker vẫn đang sống**. Tự xóa theo tuổi file có thể tạo hai owners khi worker cũ chỉ bị tạm dừng.
+1. Checking `Files.exists(processingMarker)` then creating the file **is not atomic**; two workers can both see the marker absent.
+2. `.processing` existing after a worker crash **does not prove the worker is still alive**. Blindly deleting by file age can create two owners when an old worker merely stalled.
 
-### Ví dụ tối thiểu để claim bằng CREATE_NEW
+### Minimal Example Claiming with `CREATE_NEW`
 
 ~~~java
 Path marker = Path.of("/data/markers/orders-42.processing");
 try {
-    Files.createFile(marker); // Atomic create nếu filesystem provider hỗ trợ.
-    // Có được marker chưa đồng nghĩa business file đã xử lý xong.
+    Files.createFile(marker); // Atomic create if supported by the filesystem provider.
+    // Acquiring the marker does not mean the business file has finished processing.
 } catch (FileAlreadyExistsException alreadyClaimed) {
-    // Worker khác đã tạo marker hoặc marker stale cần recovery.
+    // Another worker already created the marker, or a stale marker requires recovery.
 }
 ~~~
 
-`Files.createFile` có hành vi **kiểm tra-và-tạo nguyên tử theo API/provider**, tốt hơn `if (!Files.exists(...)) Files.createFile(...)`. Nhưng `CREATE_NEW` **không có lease/fencing/recovery tự động**, không được giả định semantics trên mọi remote FS/object storage. Nếu process chết, marker có thể còn và giữ file ở trạng thái chờ vô thời hạn.
+`Files.createFile` performs an **atomic check-and-create per API/provider**, which is better than `if (!Files.exists(...)) Files.createFile(...)`. Yet `CREATE_NEW` provides **no automatic lease, fencing, or recovery**, and its semantics must not be assumed across all remote FSs/object stores. If a process dies, the marker remains and blocks the file indefinitely.
 
-## 8. Marker .done phải được publish như artifact hoàn chỉnh
+## 8. `.done` Markers Must Be Published as Complete Artifacts
 
-Nếu dùng sidecar `.done` chứa status, checksum, số record và version, **đừng ghi trực tiếp vào tên .done** để downstream đọc ngay khi mới ghi một nửa.
+If a `.done` sidecar holds status, checksum, record count, and version, **never write directly to the `.done` filename** where downstream could read a half-written file.
 
 ~~~text
 orders-42.done.tmp.attempt-17
-   -> ghi đầy đủ JSON
+   -> write complete JSON
    -> close/verify
    -> Files.move(temp, orders-42.done, ATOMIC_MOVE)
 ~~~
 
-Mẫu JSON minh họa:
+Illustrative JSON payload:
 
 ~~~json
 {
@@ -201,27 +201,27 @@ Mẫu JSON minh họa:
 }
 ~~~
 
-**Lưu ý:** `ATOMIC_MOVE` chỉ cung cấp atomic visibility trên filesystem có hỗ trợ; **khi target đã tồn tại, replace/fail có thể phụ thuộc provider** và không tự có no-clobber/CAS. Nếu hai attempts đồng thời có thể publish cùng `.done`, phải có **single owner/publisher**, target version riêng và content verification. Cũng không có transaction chung giữa file .done và database business output.
+**Note:** `ATOMIC_MOVE` only provides atomic visibility on filesystems that support it; **when the target already exists, replace/fail behavior is provider-dependent** and lacks automatic no-clobber/CAS. If two concurrent attempts could publish the same `.done`, enforce a **single owner/publisher**, per-version targets, and content verification. Nor is there a shared transaction between `.done` files and database business outputs.
 
-## 9. Trước khi dùng marker, quyết định nguồn sự thật
+## 9. Before Using Markers, Decide the Source of Truth
 
-Nếu chỉ một batch script trên local filesystem và chấp nhận xử lý lại thủ công, sidecar marker có thể đủ đơn giản. Với nhiều JVM/pod, lease/restart và yêu cầu đối soát, **database manifest** thường dễ kiểm soát hơn.
+For a single batch script on a local filesystem where manual reprocessing is acceptable, sidecar markers may be simple enough. With multiple JVMs/pods, leases/restarts, and reconciliation requirements, a **database manifest** is usually far easier to govern.
 
-| Yêu cầu | Chọn marker file | Chọn DB manifest |
+| Requirement | Choose marker files | Choose DB manifest |
 | --- | --- | --- |
-| Một process, local folder nhỏ | Có thể hợp lý | Có thể quá nhiều overhead |
-| Nhiều process trên cùng host | Chỉ khi create/lock/recovery protocol đã test | Thường dễ quản lý hơn |
-| Nhiều managers/pods | Không dùng sự tồn tại marker đơn thuần | CAS claim chung, lease/epoch |
-| File trên NFS/SMB/CSI | Phải kiểm thử semantics create/rename/lock | DB claim + file identity ổn định |
-| S3/Blob | Không dùng Java FileLock như POSIX | Versioned object + manifest hoặc conditional requests |
-| Cần truy vấn SLA/đối soát | Phải quét và parse rất nhiều marker | Query index, audit trạng thái |
-| Cần strong stale-worker protection | Marker không tự có fencing | Manifest kết hợp sink fencing |
+| Single process, small local folder | May be reasonable | May be unnecessary overhead |
+| Multiple processes on same host | Only if create/lock/recovery protocol is tested | Usually easier to manage |
+| Multiple managers/pods | Never rely on bare marker existence | Shared CAS claims, leases/epochs |
+| Files on NFS/SMB/CSI | Must test create/rename/lock semantics | DB claims + stable file identity |
+| S3/Blob | Never use Java `FileLock` as POSIX | Versioned objects + manifest or conditional requests |
+| Need SLA/reconciliation queries | Must scan and parse many markers | Indexed queries, status auditing |
+| Need strong stale-worker protection | Markers have no built-in fencing | Manifest combined with sink fencing |
 
-Đừng duy trì **hai nguồn chân lý độc lập** (`.done` và database state) mà không có reconciliation protocol. Có thể dùng DB làm authoritative state, marker làm **projection** cho legacy consumer; nếu projection cập nhật chậm, hệ thống phải biết phục hồi/sửa trạng thái thay vì suy ra một tài nguyên luôn khớp tài nguyên kia.
+Never maintain **two independent sources of truth** (`.done` and database state) without a reconciliation protocol. You can keep the DB authoritative and emit markers as a **projection** for legacy consumers; if projection updates lag, the system must repair/reconcile rather than assuming one resource always matches the other.
 
-## 10. Schema process indicator bằng PostgreSQL
+## 10. PostgreSQL Schema for a Process Indicator
 
-Một bảng minh họa hỗ trợ file identity, ownership và vận hành:
+An illustrative table supporting file identity, ownership, and operations:
 
 ~~~sql
 CREATE TABLE file_processing (
@@ -255,23 +255,23 @@ CREATE INDEX idx_file_processing_batch
     ON file_processing (batch_key, state);
 ~~~
 
-**Điều kiện dữ liệu:** `tenant_id` trong unique key có thể `NULL`; PostgreSQL thường coi nhiều NULL là khác nhau trong unique constraints theo mặc định. Nếu cần ngăn duplicate khi tenant thiếu, dùng một **tenant scope không-null được xác thực** hoặc unique index/`NULLS NOT DISTINCT` theo phiên bản DB và business contract, không tin mù unique constraint trên cột nullable.
+**Data caveat:** `tenant_id` in the unique key is nullable; PostgreSQL treats multiple `NULL` values as distinct in unique constraints by default. If you need duplicate prevention when tenant is absent, enforce a **validated non-null tenant scope** or a unique index/`NULLS NOT DISTINCT` appropriate to your DB version and business contract—never blindly trust unique constraints over nullable columns.
 
-Schema này là **hợp đồng ví dụ**, không do Spring Batch tự tạo. `processed_count` và `skip_count` chỉ là bằng chứng bổ sung; **không đủ** để chứng minh mọi business key đúng. Với workload lớn, tách bảng audit event để lưu từng lần claim/transition thay vì overwrite toàn bộ lịch sử ở một row.
+This schema is an **example contract**, not auto-generated by Spring Batch. `processed_count` and `skip_count` are supporting evidence, **not sufficient** to prove every business key is right. For high-volume workloads, add a separate audit event table recording every claim/transition instead of overwriting history in a single row.
 
-## 11. Claim file phải là thao tác nguyên tử
+## 11. Claiming a File Must Be Atomic
 
-**Sai về concurrency:**
+**Broken under concurrency:**
 
 ~~~text
 Worker A: SELECT state = READY
 Worker B: SELECT state = READY
 Worker A: UPDATE state = PROCESSING
 Worker B: UPDATE state = PROCESSING
-Hai worker cùng nghĩ mình có quyền.
+Both workers believe they hold ownership.
 ~~~
 
-Thay bằng một thao tác **compare-and-set (CAS) trên database**:
+Replace it with an **atomic database compare-and-set (CAS)**:
 
 ~~~sql
 UPDATE file_processing
@@ -286,19 +286,19 @@ RETURNING file_id, batch_key, source_uri,
           lease_epoch, lease_until;
 ~~~
 
-Hai workers cùng giành một row `READY` sẽ được PostgreSQL xử lý với locking/đánh giá điều kiện UPDATE; chỉ **một transition hợp lệ từ READY sang PROCESSING** trả kết quả cho claim ấy. Worker không nhận row từ `RETURNING` phải **không xử lý file**, chứ không được coi đó là file đã hoàn tất.
+When two workers race for one `READY` row, PostgreSQL serializes row locking and predicate evaluation; only **one valid transition from `READY` to `PROCESSING`** returns a row for that claim. A worker receiving zero rows from `RETURNING` must **not process the file**, nor treat it as already completed.
 
-**Điều kiện vận hành:**
+**Operational rules:**
 
-- Chỉ ứng dụng có quyền mới được đưa file vào `READY`/`RETRYABLE` sau khi kiểm chứng input.
-- Các worker chỉ dùng claim metadata do database trả về; không tự thay `sourceUri` hoặc `sourceVersion`.
-- `claimed_by` đại diện cho **attempt/owner cụ thể**, không dùng một giá trị hostname cố định cho mọi lần khởi động.
-- `lease_epoch` tăng mỗi lần ownership chuyển; nó có ý nghĩa cho fencing nếu sink **thực sự kiểm tra** token.
-- Không tự chọn worker thứ hai chỉ vì lần đầu thấy `PROCESSING` hơn một phút; cần một recovery decision.
+- Only authorized components may move a file into `READY`/`RETRYABLE` after validating inputs.
+- Workers use only claim metadata returned by the database; never substitute `sourceUri` or `sourceVersion` independently.
+- `claimed_by` identifies a **specific attempt/owner**, not a static hostname reused across restarts.
+- `lease_epoch` increments on every ownership transfer; it provides real fencing when the sink **actually validates** the token.
+- Never launch a second worker just because a file stayed `PROCESSING` for over a minute; make an explicit recovery decision.
 
-## 12. Tìm work với FOR UPDATE SKIP LOCKED
+## 12. Discovering Work with `FOR UPDATE SKIP LOCKED`
 
-Nếu có hàng nghìn file, worker không nên quét toàn thư mục rồi cùng cố claim `file-001`. Database có thể **phân phát các row READY khác nhau** cho workers:
+With thousands of files, workers should not scan the whole directory and all race to claim `file-001`. The database can **hand out distinct `READY` rows** to workers:
 
 ~~~sql
 WITH candidate AS (
@@ -320,17 +320,17 @@ RETURNING f.file_id, f.source_uri, f.source_version,
           f.batch_key, f.lease_epoch;
 ~~~
 
-`FOR UPDATE SKIP LOCKED` giúp concurrent workers **bỏ qua row đang bị khóa** thay vì chờ cùng một file. Đây là pattern chọn công việc kiểu queue trên PostgreSQL; nó không phải reader API mặc định của Spring Batch.
+`FOR UPDATE SKIP LOCKED` lets concurrent workers **skip already-locked rows** instead of blocking on the same file. This is a PostgreSQL queue-style work-claiming pattern, not a built-in Spring Batch reader API.
 
-Nên thực hiện trong **transaction ngắn**: claim và commit rồi mới xử lý file. Đừng giữ DB transaction chứa `FOR UPDATE` mở hàng giờ khi đọc một CSV rất lớn; nó giữ connection/lock và làm những worker khác nghẽn.
+Run it inside a **short transaction**: claim and commit before starting long file processing. Never hold a DB transaction with `FOR UPDATE` open for hours while reading a huge CSV; that pins connections/locks and stalls other workers.
 
-### Lỗi có thể xảy ra sau claim
+### Failures Right After Claiming
 
-Nếu claim commit xong mà worker crash **trước khi đọc file**, manifest sẽ ở `PROCESSING` với `lease_until` cũ. Recovery coordinator phải xác minh liveness/worker ownership hoặc áp dụng **fencing protocol**, rồi mới đưa file trở lại `RETRYABLE`/cấp epoch mới. Không xóa thẳng row manifest để “cho scan lại”.
+If the claim commits and the worker crashes **before opening the file**, the manifest sits in `PROCESSING` with an aging `lease_until`. The recovery coordinator must check liveness/worker ownership or enforce **fencing** before returning the file to `RETRYABLE`/issuing a new epoch. Never delete manifest rows to "let it scan again."
 
-## 13. Heartbeat và lease: quyền xử lý có hạn
+## 13. Heartbeat and Lease: Time-Bounded Authority
 
-Một worker xử lý file 50 GiB có thể cần hàng giờ. Lease 120 giây chỉ có tác dụng nếu worker **gia hạn định kỳ**, phát hiện khi mất quyền và ngừng những write không được bảo vệ.
+A worker processing a 50 GiB file can take hours. A 120-second lease works only if the worker **renews it periodically**, detects ownership loss, and stops unprotected writes.
 
 ~~~sql
 UPDATE file_processing
@@ -342,25 +342,25 @@ WHERE file_id = :fileId
   AND lease_until >= CURRENT_TIMESTAMP;
 ~~~
 
-Nếu kết quả update bằng **0 row**, worker không còn chứng minh được ownership: có thể lease đã hết, state bị chuyển, hoặc epoch đã đổi. Nó phải **ngừng ghi theo protocol**; không kéo dài công việc rồi tùy tiện mark `PROCESSED`.
+If the update affects **0 rows**, the worker can no longer prove ownership: the lease may have expired, state transitioned, or epoch advanced. It must **halt writes per protocol**—never keep running and arbitrarily mark `PROCESSED`.
 
-### Tại sao lease expiry chưa chứng minh worker cũ đã chết?
+### Why Lease Expiry Does Not Prove the Old Worker Is Dead
 
 ~~~text
-T0: Worker A claim file-42, epoch = 7.
-T1: Worker A xử lý và commit 20 chunks.
-T2: A GC pause 4 phút hoặc tạm mất kết nối coordinator.
-T3: Lease A hết hạn.
-T4: Worker B được cấp quyền mới, epoch = 8.
-T5: A phục hồi, vẫn cầm dữ liệu và DB connection.
-T6: Nếu sink không có fencing, cả A lẫn B có thể ghi.
+T0: Worker A claims file-42, epoch = 7.
+T1: Worker A processes and commits 20 chunks.
+T2: A enters a 4-minute GC pause or temporarily loses coordinator connectivity.
+T3: A's lease expires.
+T4: Worker B is granted new authority, epoch = 8.
+T5: A recovers, still holding buffered data and a DB connection.
+T6: If the sink lacks fencing, both A and B can write.
 ~~~
 
-**Không chỉ dùng một heartbeat thread để bảo vệ data correctness.** Khi A bị pause/mạng lỗi, heartbeat có thể thất bại nhưng business thread vẫn ghi dữ liệu nếu không kiểm quyền; lease là một **hợp đồng giữa coordinator và worker**, muốn mạnh phải có **fencing tại resource nhận write**.
+**Never rely on a background heartbeat thread alone for data correctness.** When A pauses or drops connectivity, heartbeats fail while its business thread can keep writing unless writes check authority; a lease is a **coordinator-worker contract** that requires **fencing at the write-accepting resource** to be strong.
 
-## 14. Fencing token: ngăn worker cũ sau khi đổi owner
+## 14. Fencing Tokens: Blocking Old Workers After Ownership Changes
 
-`lease_epoch` là một **fencing token tăng đơn điệu**: epoch 8 phải thay thế epoch 7 đối với **cùng fileId**. Nhưng có token trong manifest chưa đủ. Mọi operation cần chặn stale worker phải được sink kiểm tra.
+`lease_epoch` is a **monotonically increasing fencing token**: epoch 8 supersedes epoch 7 for **the same `fileId`**. Yet storing a token in the manifest is insufficient. Every operation that must block stale workers must be checked by the sink.
 
 ~~~mermaid
 sequenceDiagram
@@ -369,14 +369,14 @@ sequenceDiagram
     participant B as Worker B epoch=8
     participant O as Business sink
     A->>M: claim epoch 7
-    Note over A: pause / mất mạng
+    Note over A: pause / network loss
     B->>M: recovery claim epoch 8
     B->>O: write authorized epoch 8
     A->>O: stale write epoch 7
     O-->>A: REJECT / transaction rollback
 ~~~
 
-**Một cách đơn giản khi manifest và output dùng cùng PostgreSQL database:** mọi transaction chunk cần ghi sẽ khóa row file manifest và xác minh owner/epoch **trong cùng transaction** trước khi ghi output.
+**A straightforward approach when manifest and output share the same PostgreSQL database:** every chunk write transaction locks the manifest row and verifies owner/epoch **within the same transaction** before writing outputs.
 
 ~~~sql
 BEGIN;
@@ -386,53 +386,53 @@ FROM file_processing
 WHERE file_id = :fileId
 FOR UPDATE;
 
--- Trong cùng transaction của ứng dụng:
+-- Within the same application transaction:
 -- VERIFY state='PROCESSING'
 --    AND claimed_by=:workerId
 --    AND lease_epoch=:epoch
 --    AND lease_until >= CURRENT_TIMESTAMP
--- Nếu invalid: ROLLBACK/throw; KHÔNG ghi business data.
+-- If invalid: ROLLBACK/throw; DO NOT write business data.
 
--- Ghi các business effects của chunk dưới cùng transaction.
+-- Write the chunk's business effects within the same transaction.
 
 COMMIT;
 ~~~
 
-Một worker B muốn đổi epoch phải UPDATE cùng row và chờ transaction đang giữ row lock kết thúc. Worker A trong **transaction kế tiếp** sẽ thấy quyền mới và phải dừng. Giữ mỗi chunk ngắn; thiết kế lock ordering và timeout để tránh biến manifest row thành bottleneck dài hạn.
+A Worker B bumping the epoch must `UPDATE` that same row and wait for any active write transaction holding the row lock to finish. In its **next transaction**, Worker A sees the newer authority and must stop. Keep chunks short, and manage lock ordering and timeouts so the manifest row does not become a long-lived bottleneck.
 
-**Giới hạn:** nếu business sink ở DB khác, API hoặc file output, row lock PostgreSQL trên manifest **không trực tiếp chặn write ở tài nguyên đó**. Cần chính sink kiểm tra epoch hoặc dùng một publisher/coordinator được serialize, immutable result/manifest và idempotency tương ứng. Fencing không thay thế business dedup.
+**Limitation:** if the business sink lives in another DB, API, or output file, a PostgreSQL row lock on the manifest **does not directly block writes to that external resource**. The sink itself must check epochs, or use a serialized publisher/coordinator, immutable versioned outputs, and idempotency. Fencing does not replace business deduplication.
 
-## 15. Đổi indicator sang PROCESSED khi nào?
+## 15. When Should the Indicator Transition to `PROCESSED`?
 
-Đừng chỉ dùng `reader.read() == null` hay `processor.process()` thành công để tuyên bố hoàn tất. Một điều kiện tốt cho file:
+Never rely solely on `reader.read() == null` or `processor.process()` succeeding to declare completion. Sound completion conditions for a file:
 
-1. Worker được cấp owner đúng `fileId/sourceVersion` và owner hợp lệ khi chuyển trạng thái.
-2. Reader đã xử lý nguồn **bất biến**, không bị append/replace giữa các lần checkpoint.
-3. **Mọi transaction chunk đã commit** hoặc có outcome phục hồi an toàn; không còn chunk pending/unknown.
-4. `StepExecution` tương ứng đạt trạng thái hoàn tất phù hợp hoặc có bằng chứng orchestration tương đương.
-5. Các record bị filter/skip có policy và audit; không có lỗi hạ tầng bị skip nhầm.
-6. Business output được đối soát **theo tập khóa và giá trị** — không chỉ một biến `writeCount`.
-7. Không còn stale worker được phép sửa output của file sau validation.
-8. Chuyển `PROCESSED` bằng CAS/transaction với owner/epoch và evidence đã xác minh.
+1. The worker held valid ownership for the exact `fileId/sourceVersion` throughout and when transitioning state.
+2. The reader processed an **immutable** source never appended to or replaced across checkpoints.
+3. **Every chunk transaction committed** or has a safely recovered outcome; zero chunks remain pending/unknown.
+4. The corresponding `StepExecution` reached the expected completed state or equivalent orchestration proof.
+5. Filtered/skipped records follow policy and audit rules; infrastructure errors were not mistakenly skipped.
+6. Business output is reconciled **by key set and values**—not merely a `writeCount` counter.
+7. No stale worker retains permission to modify the file's output after validation.
+8. Transition to `PROCESSED` via CAS/transaction with owner/epoch and verified evidence.
 
-Quy trình:
+Workflow:
 
 ~~~mermaid
 flowchart TD
-    A["Worker processing chunks"] --> B{"Worker StepExecution thành công?"}
-    B -- "Không" --> F["FAILED / RETRYABLE, giữ bằng chứng commit"]
-    B -- "Có" --> C["VERIFYING: đối soát input/output/filter/skip"]
-    C --> D{"Đủ record, đúng dữ liệu?"}
-    D -- "Không" --> F
-    D -- "Có" --> E["PROCESSED: CAS owner/epoch + durable evidence"]
-    E --> G["Archive/publish theo protocol riêng"]
+    A["Worker processing chunks"] --> B{"Worker StepExecution succeeded?"}
+    B -- "No" --> F["FAILED / RETRYABLE, preserve commit evidence"]
+    B -- "Yes" --> C["VERIFYING: reconcile input/output/filter/skip"]
+    C --> D{"Full records, accurate data?"}
+    D -- "No" --> F
+    D -- "Yes" --> E["PROCESSED: owner/epoch CAS + durable evidence"]
+    E --> G["Archive/publish per separate protocol"]
 ~~~
 
-Nếu nghiệp vụ yêu cầu **chỉ công bố khi toàn batch đủ file**, `file.state=PROCESSED` mới có nghĩa file đã hoàn thành; batch còn cần **global publication barrier**.
+If business rules require **publishing only when the entire batch is complete**, `file.state=PROCESSED` means only that the individual file is complete; the batch still needs a **global publication barrier**.
 
-## 16. SQL chuyển VERIFYING → PROCESSED
+## 16. SQL Transition from `VERIFYING` to `PROCESSED`
 
-Chỉ verifier/coordinator đã được cấp quyền mới nên ghi status cuối:
+Only an authorized verifier/coordinator should write the final status:
 
 ~~~sql
 UPDATE file_processing
@@ -449,17 +449,17 @@ WHERE file_id = :fileId
 RETURNING file_id, processed_at;
 ~~~
 
-**CAS thành công là điều kiện cần, không phải điều kiện đủ.** Validation phải hoàn tất đúng và **writer không còn được phép thay đổi output** trước lúc chuyển trạng thái. Nếu validator đã check xong nhưng writer khác có thể ghi vào output giữa check và UPDATE, hệ thống có race. Cần **writer quiescence hoặc locking/publication protocol** được chứng minh.
+**A succeeding CAS is necessary, not sufficient.** Validation must complete cleanly and **writers must no longer be able to mutate output** before the transition runs. If validation checked output while another writer modified it between the check and the `UPDATE`, you have a race. Enforce proven **writer quiescence or locking/publication protocols**.
 
-### Tại sao không cập nhật PROCESSED trong ChunkListener.afterChunk?
+### Why Not Update `PROCESSED` Inside `ChunkListener.afterChunk`?
 
-`afterChunk` diễn ra sau một chunk, **không phải sau toàn file**. Một file có 2.000.000 record và chunk 200 cần hàng nghìn chunk; callback chunk đầu thành công không có nghĩa toàn file xong.
+`afterChunk` runs after one chunk, **not after the whole file**. A 2,000,000-record file with chunk size 200 has ten thousand chunks; the first chunk succeeding does not mean the file is finished.
 
-`ItemReadListener.afterRead` hay `ItemWriteListener.afterWrite` còn dễ bị dùng sai hơn vì diễn ra trong logic xử lý item/chunk, trước khi hệ thống có thể chứng minh toàn step đã hoàn thành. Chọn **step/flow cuối + validation** hoặc coordinator quản lý file completion theo metadata của Spring Batch, thay vì tùy ý sửa indicator từ bất kỳ listener nào.
+`ItemReadListener.afterRead` and `ItemWriteListener.afterWrite` are even easier to misuse because they fire mid-item or mid-chunk before the step can prove overall completion. Place completion updates in a **post-step/flow validation step** or coordinator driven by Spring Batch metadata rather than updating indicators from arbitrary listeners.
 
-## 17. Spring Batch 5.x: reader theo @StepScope và ExecutionContext
+## 17. Spring Batch 5.x: `@StepScope` Readers and `ExecutionContext`
 
-Trong partitioning theo file, manager có thể tạo một `ExecutionContext` cho mỗi file (hoặc file group). Worker step dùng reader riêng cho file được giao.
+In file partitioning, the manager creates one `ExecutionContext` per file (or file group). The worker step instantiates an isolated reader for its assigned file.
 
 ~~~java
 record FileWork(String fileId, String sourceUri, String sourceVersion) {}
@@ -488,9 +488,9 @@ final class FileManifestPartitioner implements Partitioner {
 }
 ~~~
 
-**Giới hạn của ví dụ:** một `StepExecution` cho **mỗi file**, không nhất thiết đúng bằng `gridSize` partitions. Với 50.000 file, 50.000 StepExecutions có thể tăng overhead JobRepository; cân nhắc group file theo một số partitions ổn định hoặc sử dụng manifest claim loop. File IDs phải được chuẩn hóa để partition names ổn định và không xung đột.
+**Limitation of this example:** one `StepExecution` per **file**, not bounded to `gridSize` partitions. With 50,000 files, 50,000 `StepExecution` rows add `JobRepository` overhead; consider grouping files into a stable number of partitions or using a manifest claim loop. File IDs must be normalized so partition names stay stable and collision-free.
 
-### Reader theo StepScope
+### `@StepScope` Reader
 
 ~~~java
 @Bean
@@ -506,7 +506,7 @@ FlatFileItemReader<OrderInput> fileReader(
             .name("fileReader-" + fileId)
             .resource(new FileSystemResource(file))
             .linesToSkip(1)
-            .lineMapper(orderLineMapper())  // Bean ứng dụng cung cấp.
+            .lineMapper(orderLineMapper())  // Bean provided by the application.
             .saveState(true)
             .build();
 }
@@ -527,13 +527,13 @@ Step importFileWorkerStep(
 }
 ~~~
 
-Đây là **bộ khung** cần `OrderInput`/`OrderOutput`/`orderLineMapper`, datasource/JobRepository, imports, Job flow và ownership integration do ứng dụng cung cấp. `@StepScope` tạo reader per StepExecution, **không** phải distributed lock. Nếu cùng file được giao cho hai StepExecutions, step scope vẫn tạo **hai reader**; cần manifest claim/partition uniqueness.
+This is a **skeleton** requiring `OrderInput`/`OrderOutput`/`orderLineMapper`, datasource/`JobRepository`, imports, Job flow, and ownership wiring from the application. `@StepScope` creates one reader per `StepExecution`—it is **not** a distributed lock. If the same file is mistakenly assigned to two `StepExecution` instances, step scope happily creates **two readers**; you still need manifest claims/unique partitions.
 
-**Reader checkpoint** trong `ExecutionContext` phản ánh vị trí đọc/trạng thái `ItemStream` khi restart theo Spring Batch contract, trong khi process indicator phản ánh **toàn file**. Chúng giải quyết hai cấp độ khác nhau; `saveState(true)` không cứu được restart nếu source content bị sửa hoặc không giữ thứ tự.
+**Reader checkpoints** in `ExecutionContext` track read position/`ItemStream` state for restarts per the Spring Batch contract, whereas the process indicator tracks **the whole file**. They operate at different granularities; `saveState(true)` cannot salvage a restart if source contents mutated or changed order.
 
-## 18. JobRepository và process indicator không phải cùng một transaction
+## 18. `JobRepository` and the Process Indicator Do Not Share One Transaction
 
-Spring Batch quản lý `JobInstance`, `JobExecution`, `StepExecution`, counts và `ExecutionContext` qua `JobRepository`. Database chứa business output và bảng `file_processing` có thể trùng hoặc khác với metadata database.
+Spring Batch manages `JobInstance`, `JobExecution`, `StepExecution`, counters, and `ExecutionContext` in `JobRepository`. The business output DB and `file_processing` table may or may not share a database with metadata.
 
 ~~~mermaid
 sequenceDiagram
@@ -545,47 +545,47 @@ sequenceDiagram
     M-->>W: Owner/epoch
     W->>B: Chunk 1 COMMIT
     W->>B: Chunk 2 COMMIT
-    W->>J: Checkpoint và state theo Batch
-    W->>B: Chunk cuối COMMIT
+    W->>J: Batch checkpoint and state
+    W->>B: Final chunk COMMIT
     W->>J: StepExecution COMPLETED
     W->>M: VERIFYING -> PROCESSED
 ~~~
 
-Sơ đồ là **mô hình logic**. Trong một setup cụ thể, JobRepository có thể tham gia một số transaction với business writer nếu cùng resource/manager đúng cấu hình, nhưng **không được giả định** tất cả update metadata, commit của mọi chunk và process indicator là một ACID transaction toàn job.
+This diagram is a **logical model**. In a given setup, `JobRepository` may share some transactions with the business writer when configured on the same resource/transaction manager, yet **never assume** all metadata updates, chunk commits, and process indicator transitions form one job-wide ACID transaction.
 
-### Phân biệt status
+### Distinguishing Statuses
 
-| Quan sát | Có thể kết luận gì? | Không được kết luận |
+| Observation | What you can conclude | What you must NOT conclude |
 | --- | --- | --- |
-| `JobExecution FAILED` | Luồng điều phối thất bại | Những chunks trước đó rollback toàn bộ |
-| Worker `StepExecution COMPLETED` | Step xong theo framework | Mọi input/output đã đối soát nghiệp vụ |
-| `file_processing.PROCESSING` | Claim đang được ghi nhận | Owner chắc chắn còn sống |
-| `file_processing.PROCESSED` | Protocol ứng dụng đã đánh dấu file hoàn tất | Broker/API ngoài DB exactly-once |
-| `archive/*.csv` tồn tại | Có artifact ở đích | Business processing file ấy chắc chắn đạt |
+| `JobExecution FAILED` | Orchestration flow failed | All earlier chunks rolled back |
+| Worker `StepExecution COMPLETED` | Step finished per framework | All inputs/outputs reconciled in business terms |
+| `file_processing.PROCESSING` | A claim is recorded | Owner is definitely still alive |
+| `file_processing.PROCESSED` | Application protocol marked file complete | External broker/API ran exactly once |
+| `archive/*.csv` exists | An artifact exists at destination | Business processing of that file succeeded |
 
-Không tự sửa bảng `BATCH_STEP_EXECUTION` thành `COMPLETED` để “khớp” với một process indicator có vẻ đúng. Cần một recovery/reconciliation step hoặc kế hoạch vận hành có hiểu trạng thái thực.
+Never manually edit `BATCH_STEP_EXECUTION` to `COMPLETED` to "match" an apparently done process indicator. Run a recovery/reconciliation step or operational procedure grounded in actual state.
 
-## 19. Chống trùng khi indicator chưa cập nhật sau commit
+## 19. Preventing Duplicates When the Indicator Lags Behind a Commit
 
-Kịch bản nguy hiểm:
+Dangerous scenario:
 
 ~~~text
 T0: file-42 PROCESSING, worker A epoch 7
-T1: chunk 1..20 COMMIT vào PostgreSQL
-T2: worker A crash trước cập nhật VERIFYING/PROCESSED
-T3: Recovery worker B tiếp quản cùng file/version
-T4: B có thể đọc lại một phần hoặc toàn bộ file
+T1: chunks 1..20 COMMIT to PostgreSQL
+T2: worker A crashes before updating VERIFYING/PROCESSED
+T3: Recovery worker B takes over the same file/version
+T4: B may re-read part or all of the file
 ~~~
 
-**Giải pháp không phải đơn giản “nếu PROCESSING thì bỏ qua mãi”.** Cần bảo toàn dữ liệu khi partial processing và replay:
+**The fix is not simply "if PROCESSING, skip forever."** Preserve correctness across partial runs and replays:
 
-1. **Snapshot input bất biến** với cùng fileId/version và partition mapping.
-2. **Chunk checkpoint** cùng JobInstance khi khả thi, nhưng thiết kế chịu được tình huống metadata trễ so với business DB.
-3. **Writer idempotent theo business operation**, không dựa `leaseEpoch` hay hostname.
-4. **Fencing** để worker cũ không tiếp tục ghi sau khi B nhận ownership.
-5. **Business reconciliation** trước khi mark `PROCESSED`; không chỉ đếm chunks đã chạy.
+1. **Immutable input snapshot** with fixed `fileId`/version and partition mapping.
+2. **Chunk checkpoints** tied to the `JobInstance` when feasible, designed to tolerate metadata lagging behind the business DB.
+3. **Writer idempotent by business operation**, never keyed only on `leaseEpoch` or hostname.
+4. **Fencing** so old workers cannot keep writing after B acquires ownership.
+5. **Business reconciliation** before marking `PROCESSED`, never just counting executed chunks.
 
-Ví dụ PostgreSQL:
+PostgreSQL example:
 
 ~~~sql
 CREATE TABLE imported_order (
@@ -604,11 +604,11 @@ VALUES (
 ON CONFLICT (batch_key, order_id) DO NOTHING;
 ~~~
 
-Unique key ngăn tạo **hai rows** cho một order trong batch, nhưng `DO NOTHING` có thể che giấu record mới **khác amount/source hash**. Production cần xác minh dữ liệu hiện có khớp kỳ vọng hoặc **fail/alert** nếu conflict khác nội dung. Với hiệu ứng cộng/trừ tiền, dùng ledger `operationId` và update business effect trong **cùng transaction**; một atomic increment đơn lẻ vẫn có thể áp dụng hai lần khi replay.
+The primary key prevents **two rows** for one order within a batch, yet `DO NOTHING` can mask a new record with a **different amount or source hash**. Production code must verify existing data matches expectations or **fail/alert** on conflicting payloads. For balance credit/debit operations, record a ledger `operationId` and update the balance in **the same transaction**; an unguarded atomic increment can still apply twice on replay.
 
-## 20. Khi nào nên dùng Process Indicator Pattern ở mức record?
+## 20. When to Use the Process Indicator Pattern at the Record Level?
 
-Nếu nguồn của job là **bảng database** chứ không phải file, có thể có cột `process_indicator`/`processed` trên từng row để worker claim record, xử lý và đánh dấu hoàn tất. Nó có một số điểm tương tự:
+When the job source is a **database table** rather than files, a `process_indicator`/`processed` column on each row lets workers claim, process, and mark rows complete. There are similarities:
 
 ~~~sql
 CREATE TABLE staged_record (
@@ -621,13 +621,13 @@ CREATE TABLE staged_record (
 );
 ~~~
 
-Process Indicator Pattern ở mức row có thể giảm phụ thuộc vào checkpoint vị trí đọc **nếu reader luôn query những row chưa xử lý và state được cập nhật đúng transaction/claim**. Tuy nhiên, `SELECT WHERE processed=false` rồi update thiếu locking vẫn có race; nguồn mutable và transaction boundaries vẫn quan trọng.
+A row-level Process Indicator Pattern can reduce reliance on read-position checkpoints **if the reader consistently queries unprocessed rows and state updates atomically with proper claims**. Still, unlocked `SELECT WHERE processed=false` followed by `UPDATE` has races; mutable sources and transaction boundaries remain critical.
 
-Với **file input**, không thể chỉ đặt một cột `PROCESSED` ở manifest mà mặc nhiên biết dòng nào đã ghi. File-level indicator cần **checkpoint hoặc per-record ledger** cho khả năng phục hồi partial work. Khi thiết kế, hãy xác định **đơn vị replay thực sự**: toàn file, chunk, range hay từng record.
+With **file inputs**, a single `PROCESSED` manifest column cannot tell you which lines were written. File-level indicators require **checkpoints or a per-record ledger** for partial recovery. When designing, identify the **actual unit of replay**: whole file, chunk, range, or individual record.
 
-## 21. Mã Java: claim file bằng NamedParameterJdbcTemplate
+## 21. Java Code: Claiming a File with `NamedParameterJdbcTemplate`
 
-Ví dụ sử dụng Java 17+, Spring JDBC và PostgreSQL. Đây là một **adapter ứng dụng**, không phải API mặc định của Spring Batch:
+Example using Java 17+, Spring JDBC, and PostgreSQL. This is an **application adapter**, not a built-in Spring Batch API:
 
 ~~~java
 record ClaimedFile(
@@ -674,64 +674,64 @@ final class FileClaimRepository {
 }
 ~~~
 
-**Lưu ý:**
+**Notes:**
 
-- `Optional.empty()` là **claim không thành công**, không chứng minh file đã PROCESSED.
-- `workerId` phải định danh attempt/caller, không sử dụng tùy tiện một ID trùng nhau trên các instance đang chạy.
-- API dùng parameterized SQL, tránh nối chuỗi `fileId` vào câu lệnh.
-- Transaction claim nên **ngắn**; chỉ sau khi commit claim mới bắt đầu xử lý dài.
-- Claim được cấp quyền không thay thế **source checksum/version validation**.
+- `Optional.empty()` means **claim failed**, not that the file is already `PROCESSED`.
+- `workerId` must uniquely identify the attempt/caller, never reusing identical static IDs across live instances.
+- Uses parameterized SQL—never concatenate `fileId` into SQL strings.
+- Keep the claim transaction **short**; start long processing only after the claim commits.
+- Winning a claim never replaces **source checksum/version validation**.
 
-Trong môi trường có scheduler và lease, mã còn cần heartbeat, transition CAS, failure handling, metrics và cấu hình quyền DB. Đừng dùng adapter ví dụ này một mình rồi tuyên bố đã có đầy đủ failover.
+In production with schedulers and leases, this adapter also needs heartbeats, CAS transitions, failure handling, metrics, and DB permissions. Never deploy this snippet alone and claim full failover readiness.
 
-## 22. Xử lý quá trình nhiều bước: reader EOF ≠ PROCESSING xong
+## 22. Handling Multi-Step Progress: Reader EOF ≠ `PROCESSING` Finished
 
-Với một file 10 triệu records, reader có thể đã đọc tới EOF nhưng một vài chunks vẫn đang chờ ghi DB hoặc thực hiện side effect. Quy trình an toàn:
+In a 10-million-record file, the reader may hit EOF while several chunks are still awaiting DB commits or side effects. Safe workflow:
 
 ~~~text
 Worker CLAIM PROCESSING
-  - mở đúng immutable file version
-  - đọc + process + write theo chunks
-  - mọi chunk có outcome commit rõ hoặc được recovery
-  - Spring Batch worker step hoàn tất theo contract
-  - xác minh input/output/skip/filter
+  - open exact immutable file version
+  - read + process + write in chunks
+  - every chunk has an explicit commit outcome or recovery
+  - Spring Batch worker step finishes per contract
+  - verify input/output/skip/filter
 
 Coordinator/Verifier:
   PROCESSING -> VERIFYING
-  VERIFYING -> PROCESSED (CAS owner/epoch)
+  VERIFYING -> PROCESSED (owner/epoch CAS)
 ~~~
 
-Không dùng file size, offset cuối, reader `read()==null` hoặc `StepContribution.writeCount` riêng lẻ để đánh dấu PROCESSED. Một file có nhiều record filtered/skipped hợp lệ và số `writeCount` không bằng expected input count; ngược lại một số count đúng vẫn có thể giấu lỗi dữ liệu **trùng và thiếu business key bù trừ**.
+Never use file size, final byte offset, `reader.read() == null`, or `StepContribution.writeCount` alone to mark `PROCESSED`. A file may legitimately filter/skip records so `writeCount` does not equal expected input count; conversely, matching counts can hide **duplicate keys cancelling out missing keys**.
 
-### Khi StepExecution thành công nhưng file status chưa đổi
+### When `StepExecution` Succeeds but File Status Has Not Changed
 
-Một worker có thể hoàn thành step và commit metadata nhưng mất mạng với manifest DB trước khi update `PROCESSED`. Recovery coordinator nên nhận biết **outcome được xác minh**, rồi **hoàn tất status transition** nếu owner/epoch và source version vẫn hợp lệ; không bắt buộc chạy lại reader nếu không cần.
+A worker may finish the step and commit metadata, then lose connectivity to the manifest DB before updating `PROCESSED`. The recovery coordinator should recognize the **verified outcome** and **complete the status transition** if owner/epoch and source version are still valid—no need to re-run the reader needlessly.
 
-## 23. Producer handoff và input bất biến
+## 23. Producer Handoff and Immutable Inputs
 
-Process indicator `READY` phải có ý nghĩa hơn “nhìn thấy path”.
+A `READY` process indicator must mean more than "a path appeared."
 
 ~~~text
-Producer ghi: incoming/file-42.csv.part
-  -> flush/close, kiểm chứng định dạng/size/checksum
-  -> chuyển sang immutable ready file/version hoặc publish manifest
-  -> cập nhật file_processing READY
+Producer writes: incoming/file-42.csv.part
+  -> flush/close, verify format/size/checksum
+  -> promote to immutable ready file/version or publish manifest
+  -> update file_processing READY
 
-Worker chỉ claim từ READY
-  -> đọc đúng fileId/sourceVersion
+Worker claims only from READY
+  -> reads exact fileId/sourceVersion
 ~~~
 
-Nếu producer append thêm dữ liệu sau `READY`, checkpoint của `FlatFileItemReader` có thể mất ý nghĩa, và hai worker đọc ở thời điểm khác nhau có thể thấy tập record khác nhau.
+If the producer appends data after `READY`, `FlatFileItemReader` checkpoints lose validity and workers reading at different times observe different record sets.
 
-**Đừng dùng “file không đổi size trong 2 giây” để chứng minh producer đã xong.** Producer có thể tạm ngừng I/O hoặc ghi từng đợt. Tốt hơn là **ready marker/immutable snapshot/versioned object** do producer công bố theo hợp đồng.
+**Never use "file size unchanged for 2 seconds" to prove a producer is done.** Producers can pause I/O or flush intermittently. Prefer a **ready marker / immutable snapshot / versioned object** published by the producer per contract.
 
-### Quy tắc trên object storage
+### Rules on Object Storage
 
-Với S3/Blob/GCS, một object key có thể trỏ tới nhiều versions nếu được overwrite. File indicator phải giữ **version/generation ID** đúng. “File tồn tại” không đủ để khẳng định reader đang mở cùng bytes mà producer đã verify. Object metadata/tag update không tự là transaction của business DB hay Spring Batch JobRepository.
+On S3/Blob/GCS, one object key can point to different versions if overwritten. The file indicator must track the exact **version/generation ID**. "Object exists" is not enough to prove a reader opens the same bytes the producer verified. Object metadata/tag updates do not share transactions with business DBs or Spring Batch `JobRepository`.
 
-## 24. Indicator và atomic move/archive là hai bước khác nhau
+## 24. Indicator Updates and Atomic Move/Archive Are Separate Steps
 
-Một pipeline có thể dùng state:
+A pipeline may progress through:
 
 ~~~text
 READY
@@ -741,7 +741,7 @@ READY
   -> ARCHIVED
 ~~~
 
-**PROCESSED**: nội dung file đã được xử lý và đối soát theo policy. **ARCHIVED**: source artifact đã chuyển/lưu đến vị trí archive theo retention contract. Nếu move thất bại, file vẫn có thể **PROCESSED nhưng chưa ARCHIVED**; không được vì lỗi archive mà import lại một cách mù quáng.
+**`PROCESSED`**: file contents were processed and reconciled per policy. **`ARCHIVED`**: source artifact was moved/stored in the archive location per retention contract. If moving fails, a file can remain **`PROCESSED` but not yet `ARCHIVED`**; never blindly re-import a file because archiving failed.
 
 ~~~mermaid
 sequenceDiagram
@@ -753,18 +753,18 @@ sequenceDiagram
     W->>M: VERIFYING
     W->>B: Reconcile output
     W->>M: PROCESSED
-    W->>F: Atomic move ready -> archive (nếu hỗ trợ)
+    W->>F: Atomic move ready -> archive (if supported)
     W->>M: ARCHIVED
-    Note over W,M: Crash có thể xảy ra giữa mọi thao tác
+    Note over W,M: Crash can happen between any operations
 ~~~
 
-Lưu ý: sơ đồ là **trình tự logic** và chưa mô tả một transaction chung giữa DB và FS. Nếu worker chết sau move nhưng trước cập nhật ARCHIVED, recovery phải nhận ra **source mất, target tồn tại, checksum/version khớp**, rồi hoàn tất status; không tự import lại.
+Note: this diagram depicts a **logical sequence**, not a shared transaction across DB and FS. If a worker dies after moving but before updating `ARCHIVED`, recovery must recognize **source missing, target exists, checksum/version matches**, then complete the status rather than re-importing.
 
-**Đừng phát hành marker .done chỉ vì đã move file vào archive.** Move có thể xảy ra nhầm/từ process khác, trong khi output chưa đạt. Downstream phải dựa vào source of truth có evidence verified.
+**Never emit a `.done` marker solely because a file moved into the archive.** Another process might have moved it erroneously before outputs passed validation. Downstream must rely on an authoritative source of truth backed by verified evidence.
 
-## 25. Indicator khi nhiều file cần được công bố theo một batch
+## 25. Indicators When Multiple Files Publish as One Batch
 
-Trong một batch có 4 files, có thể xảy ra:
+In a 4-file batch, you can encounter:
 
 ~~~text
 file-A PROCESSED
@@ -772,25 +772,25 @@ file-B PROCESSED
 file-C PROCESSED
 file-D FAILED
 
-=> Cả batch CHƯA HOÀN THÀNH theo hợp đồng all-or-nothing.
+=> Whole batch is NOT COMPLETE under the all-or-nothing contract.
 ~~~
 
-File indicator cấp file hữu ích cho recovery **từng file**, nhưng downstream muốn toàn batch nhất quán cần **global quality/publication gate**:
+File-level indicators handle **per-file** recovery, while downstream consistency across the whole batch needs a **global quality/publication gate**:
 
-- Số file trong manifest đúng **snapshot kỳ vọng**; không chỉ đếm `state='PROCESSED'`.
-- Mọi file expected có final state phù hợp và không còn worker hoạt động ghi vào output.
-- Source records của từng file được đối soát với business output, filtered/quarantined được phép.
-- Không còn lỗi consistency/security nghiêm trọng chưa giải quyết.
-- Business totals, references và rule version đúng toàn batch.
-- Chỉ khi đủ, batch manifest/pointer mới được chuyển sang `PUBLISHED` theo cơ chế CAS/transaction kiểm soát.
+- File count in the manifest matches the **expected snapshot**—never just `COUNT(*) WHERE state='PROCESSED'`.
+- Every expected file holds a valid final state and no active writer is still mutating outputs.
+- Source records of every file reconcile against business outputs plus allowed filtered/quarantined records.
+- No unresolved critical consistency/security errors remain.
+- Batch-wide business totals, references, and rule versions validate cleanly.
+- Only then does the batch manifest/pointer transition to `PUBLISHED` via controlled CAS/transaction.
 
-Một **per-file .done marker** không tự tạo atomic visibility cho toàn bộ batch. Nếu downstream quét những file .done và kết hợp báo cáo ngay, có thể đọc một tập chưa đủ; nên query **batch publication state** hoặc một immutable manifest version đã công bố.
+**Per-file `.done` markers** do not create atomic visibility for an entire batch. If downstream scans `.done` files and builds reports right away, it may read a partial batch; query the **batch publication state** or a published immutable manifest version instead.
 
-## 26. Kiểm soát skip/retry và dead-letter theo file
+## 26. Per-File Skip/Retry Control and Dead-Lettering
 
-Trong Spring Batch, một file có thể chứa record lỗi và step vẫn `COMPLETED` khi lỗi được **skip theo chính sách**. Vì vậy `file.state=PROCESSED` không nên đồng nghĩa **100% input đều tạo output** nếu business policy cho phép quarantine.
+In Spring Batch, a file can contain bad records while the step still finishes `COMPLETED` if errors are **skipped per policy**. Therefore `file.state=PROCESSED` should not mean **100% of input rows produced output rows** when business rules permit quarantine.
 
-Ví dụ:
+Example:
 
 ~~~text
 Expected logical records = 25,000
@@ -799,66 +799,66 @@ Approved filtered        = 5
 Approved quarantined     = 5
 Total coverage           = 25,000
 
-Nếu business cho phép 5 quarantined -> file có thể PROCESSED
-theo policy; nhưng batch vẫn có thể bị quality gate chặn.
+If business rules allow 5 quarantined -> file can become PROCESSED
+per policy; yet the batch may still be blocked by a quality gate.
 ~~~
 
-Nếu policy cấm skip hoặc số skip vượt budget, state phải `FAILED`/`QUARANTINED` theo kết quả xác minh. `skipLimit` của Spring Batch là **per StepExecution**; nếu một file trải trên nhiều worker steps, cần tổng hợp đúng, không đọc riêng một counter rồi suy ra budget toàn file.
+If policy forbids skipping or skips exceed budget, set state to `FAILED`/`QUARANTINED` per verification outcome. Spring Batch's `skipLimit` is **per `StepExecution`**; if one file spans multiple worker steps, aggregate across them rather than reading one counter and assuming it reflects the whole file's budget.
 
-**Không phân loại DB timeout thành bad record chỉ để file sớm chuyển PROCESSED.** Lỗi hạ tầng thuộc retry/fail, còn data quality skip phải có reason code và durable quarantine record.
+**Never classify DB timeouts as bad records just to push a file to `PROCESSED` faster.** Infrastructure errors belong to retry/fail policies, while data-quality skips require reason codes and durable quarantine records.
 
-## 27. File status không đủ cho recovery từng chunk
+## 27. File Status Alone Is Insufficient for Chunk-Level Recovery
 
-Giả sử file có 40.000 records, chunk size 200; worker đã commit 120 chunks rồi chết.
+Suppose a file has 40,000 records at chunk size 200; the worker commits 120 chunks and crashes.
 
 ~~~text
 File indicator: PROCESSING
-JobRepository: checkpoint có thể ở chunk 120 hoặc trễ hơn
-Business DB: dữ liệu của một số chunks đã commit
+JobRepository: checkpoint may sit at chunk 120 or lag behind
+Business DB: data for several chunks already committed
 ~~~
 
-Nếu restart chỉ đọc từ đầu mà writer cộng dồn, kết quả sai. Nếu bỏ qua file vì đã có `PROCESSED` giả, dữ liệu thiếu. Phải kết hợp:
+If restart re-reads from the beginning with an additive writer, results corrupt. If it skips the file because of a premature `PROCESSED` flag, data is lost. Combine:
 
-1. Reader state trong `ExecutionContext` và source snapshot bất biến.
-2. Business unique key/idempotent operation ledger.
-3. StepExecution/JobExecution metadata theo đúng JobInstance.
-4. File indicator như **đơn vị scheduling**, không dùng thay checkpoint.
-5. Per-file reconciliation trước final status.
+1. Reader state in `ExecutionContext` paired with an immutable source snapshot.
+2. Business unique keys / idempotent operation ledgers.
+3. `StepExecution`/`JobExecution` metadata scoped to the right `JobInstance`.
+4. File indicators as **scheduling units**, not checkpoint replacements.
+5. Per-file reconciliation before final status transitions.
 
-Khi lựa chọn checkpoint là offset của CSV, lưu ý record separator, encoding và thứ tự đầu vào; nếu file bị viết lại, cùng offset có thể chỉ sang record khác. Nếu thiếu source snapshot, **fail/quarantine** tốt hơn tự cố tiếp tục.
+When checkpoints track CSV offsets, watch record separators, encodings, and input ordering; if the file is rewritten, the same offset points to different data. If the source snapshot is compromised, **fail/quarantine** rather than blindly resuming.
 
-## 28. Remote partitioning và remote chunking đặt indicator ở đâu?
+## 28. Where Do Indicators Live in Remote Partitioning vs. Remote Chunking?
 
-| Nội dung | Remote partitioning | Remote chunking |
+| Aspect | Remote partitioning | Remote chunking |
 | --- | --- | --- |
-| ItemReader chính | Thường ở worker | Thường ở manager |
-| File identity | Trong worker `ExecutionContext`/manifest | Trong reader/manager source manifest |
-| Chỗ cập nhật file indicator | Worker/coordinator theo completion toàn file | Manager/coordinator sau khi đủ chunk outcomes |
-| Rủi ro khi mất reply | Worker đã commit nhưng manager chưa nhận status | Worker chunk đã commit nhưng reply mất |
-| Điều không được làm | Dispatch lại cùng partition khi owner cũ có thể còn ghi | Mark file PROCESSED khi mới gửi hết chunks |
+| Primary `ItemReader` | Typically on worker | Typically on manager |
+| File identity | In worker `ExecutionContext`/manifest | In manager's reader/source manifest |
+| Where file indicator updates | Worker/coordinator upon whole-file completion | Manager/coordinator once all chunk outcomes arrive |
+| Risk when reply is lost | Worker committed, manager unaware | Worker chunk committed, reply lost |
+| What never to do | Re-dispatch same partition while old owner may write | Mark file `PROCESSED` merely upon sending all chunks |
 
-**Remote partitioning:** worker StepExecution nhận một hoặc nhiều file, xử lý và commit theo chunk. Một broker timeout không chứng minh worker chết; coordinator không được tự cấp owner mới nếu không có quiescence/fencing. File indicator trong DB chung cho phép các JVM nhìn cùng trạng thái, nhưng **không tự tạo distributed lock** nếu UPDATE claim sai.
+**Remote partitioning:** a worker `StepExecution` receives one or more files, processes them, and commits in chunks. A broker timeout does not prove the worker died; the coordinator must not assign a new owner without quiescence/fencing. File indicators in a shared DB give JVMs visibility into shared state, yet **do not act as a distributed lock** if claim `UPDATE`s are flawed.
 
-**Remote chunking:** manager thường đọc file và gửi `ChunkRequest` tới workers. Khi manager đã đọc tới EOF, vẫn có thể còn chunk in-flight chưa nhận `ChunkResponse`. File indicator chỉ nên PROCESSED sau khi **tất cả chunk của file có outcome hợp lệ**, các business effects đã đối soát và metadata phù hợp. Worker chỉ nhận một chunk không nên tự đổi trạng thái toàn file.
+**Remote chunking:** the manager reads the file and dispatches `ChunkRequest` messages to workers. Even after the manager hits EOF, chunks may still be in flight awaiting `ChunkResponse`. Mark a file `PROCESSED` only after **every chunk for that file returns a valid outcome**, business effects reconcile, and metadata aligns. A worker processing one random chunk should never flip the whole file's status.
 
-## 29. Hai manager chạy cùng lúc: process indicator phải là global
+## 29. Two Concurrent Managers: Process Indicators Must Be Global
 
-Giả sử scheduler vô tình chạy **JobExecution 845** và **JobExecution 846** cùng batch, cả hai đều quét cùng `/ready`. Nếu mỗi manager tạo một `HashMap<fileId,status>` riêng hoặc chỉ kiểm `StepExecution` của job mình, hai manager vẫn có thể tạo partitions chứa cùng file.
+Suppose a scheduler accidentally launches **JobExecution 845** and **JobExecution 846** for the same batch, both scanning `/ready`. If each manager keeps a private `HashMap<fileId,status>` or inspects only its own job's `StepExecution`s, both managers can build partitions containing the exact same file.
 
-**Cần:**
+**Required:**
 
-- Một **catalog chung** của logical file identities (manifest DB hoặc coordination store).
-- Claim nguyên tử ở cấp file, **không phụ thuộc JobExecution ID** làm key duy nhất khi cả hai jobs cùng nguồn.
-- Stable `batchKey`, tenant scope, immutable `sourceVersion`.
-- Một policy xử lý duplicate launches: fail, chờ hoặc skip **với bằng chứng đã processed**, không đánh dấu success giả.
-- Worker ownership/lease/fencing khi recovery; mỗi process sử dụng identity khác nhau cho claim attempts.
-- Business writer idempotent để bảo vệ khi job bị phát lại hợp lệ.
+- A **shared catalog** of logical file identities (manifest DB or coordination store).
+- File-level atomic claiming, **never keyed solely on `JobExecution` ID** when two jobs share the same source.
+- Stable `batchKey`, tenant scope, and immutable `sourceVersion`.
+- A duplicate-launch policy: fail, wait, or skip **only with verified processed proof**—never emit fake success.
+- Worker ownership/lease/fencing on recovery; each process uses a distinct caller identity for claim attempts.
+- Idempotent business writers to stay safe across legitimate replays.
 
-**Nhắc lại:** `synchronized`, `ConcurrentHashMap`, `@StepScope` hoặc local `FileLock` không tự bảo vệ các JVM ở những host khác nhau; cần coordination đã được kiểm thử trên topology thực tế.
+**Reminder:** `synchronized`, `ConcurrentHashMap`, `@StepScope`, and local `FileLock` do not protect JVMs on different hosts; use coordination tested on your real topology.
 
-## 30. Trường hợp marker file bị stale hoặc mâu thuẫn
+## 30. Stale or Conflicting Marker Files
 
-Khi dùng sidecar, có thể thấy:
+With sidecars, you might observe:
 
 ~~~text
 orders-42.csv.ready      EXISTS
@@ -866,22 +866,22 @@ orders-42.csv.processing EXISTS
 orders-42.csv.done       MISSING
 ~~~
 
-Không kết luận ngay rằng worker đang chạy. Cần **worker heartbeat/status**, **JobRepository**, **manifest owner**, **business DB** và source version.
+Never immediately assume the worker is still running. Inspect **worker heartbeats/status**, **`JobRepository`**, **manifest owner**, **business DB**, and source version.
 
-| Dấu hiệu | Các khả năng | Hành động an toàn |
+| Symptom | Possibilities | Safe action |
 | --- | --- | --- |
-| `.processing` còn lâu | Worker chết, pause hoặc lock sidecar stale | Kiểm liveness/ownership; không xóa theo tuổi mù quáng |
-| `.done` có, manifest PROCESSING | Marker công bố xong trước DB update hoặc ghi nhầm | Verify marker content + DB output, CAS reconciliation |
-| Manifest PROCESSED, `.done` không có | Projection marker chưa gửi, lỗi filesystem | Regenerate marker **idempotent** sau verification |
-| `.done` có nhưng checksum sai | File khác version/corruption | Quarantine/alert, không mark success |
-| `.failed` có và `.done` có | Attempts khác hoặc marker cleanup sai | So fileId/version/epoch và audit history |
-| File source biến mất | Đã archive, move lỗi hoặc bị xóa | Kiểm archive/backup, không tự tạo input trống |
+| `.processing` lingers long | Worker died, paused, or stale sidecar lock | Check liveness/ownership; never delete blindly by age |
+| `.done` exists, manifest `PROCESSING` | Marker published before DB update, or written in error | Verify marker payload + DB output; CAS reconcile |
+| Manifest `PROCESSED`, `.done` missing | Projection marker unsent, filesystem error | **Idempotently** regenerate marker after verification |
+| `.done` exists with wrong checksum | Different file version or corruption | Quarantine/alert; never mark success |
+| Both `.failed` and `.done` exist | Different attempts or broken marker cleanup | Compare `fileId`/version/epoch and audit trail |
+| Source file disappeared | Archived, failed move, or deleted | Check archive/backups; never fabricate empty inputs |
 
-Nếu marker là projection của DB, **nguồn chân lý được xác định từ trước** phải thắng khi có lệch; việc cập nhật lại projection cần cẩn trọng để không ghi đè marker version mới.
+When markers are projections of the DB, **the designated source of truth** must win on conflict; repair projections carefully so you never overwrite a newer marker version.
 
-## 31. Đối soát record theo file trước PROCESSED
+## 31. Reconciling Per-File Records Before `PROCESSED`
 
-Định nghĩa tập input snapshot cố định và tập output chứa business key/source identity. Ví dụ:
+Define a fixed input snapshot and an output set carrying business keys and source identities. Example:
 
 ~~~sql
 CREATE TABLE file_source_record (
@@ -891,11 +891,11 @@ CREATE TABLE file_source_record (
     PRIMARY KEY (batch_key, file_id, record_id)
 );
 
--- Ví dụ này giả định imported_order có batch_key, order_id
--- và source_file như phần idempotent writer.
+-- This example assumes imported_order has batch_key, order_id,
+-- and source_file as in the idempotent writer section.
 ~~~
 
-Kiểm tra **input chưa có output**:
+Check **inputs missing outputs**:
 
 ~~~sql
 SELECT s.record_id
@@ -909,7 +909,7 @@ WHERE s.batch_key = :batchKey
   AND o.order_id IS NULL;
 ~~~
 
-Kiểm tra **output không thuộc file input snapshot**:
+Check **outputs not in the input file snapshot**:
 
 ~~~sql
 SELECT o.order_id
@@ -923,17 +923,17 @@ WHERE o.batch_key = :batchKey
   AND s.record_id IS NULL;
 ~~~
 
-**Giới hạn minh họa:** giả định `record_id` trong file tương ứng với `order_id` đầu ra và mỗi input sinh đúng một output; schema thực có thể khác. Nếu nghiệp vụ cho phép **filter/quarantine**, đối soát phải tính đầy đủ những tập được phép ấy, và bảo đảm mỗi input thuộc **đúng một trạng thái cuối hợp lệ**. Khi một record sinh nhiều outputs, khóa và phép kiểm cũng phải thể hiện cardinality đó.
+**Illustration limit:** this assumes `record_id` in the file maps 1:1 to `order_id` in the output; real schemas may vary. If business rules allow **filtering/quarantining**, reconciliation must account for those sets too, ensuring every input lands in **exactly one valid final state**. When one record fans out to multiple outputs, keys and checks must model that cardinality.
 
-### Không chỉ kiểm COUNT(*)
+### Never Check Only `COUNT(*)`
 
-Input có 25.000 keys và output cũng 25.000 rows không bảo đảm tập khóa bằng nhau. Có thể một source record bị mất còn record khác bị ghi vào file/tenant sai; số lượng vẫn khớp. Do đó kết hợp **set difference, source version hash, value/checksum, business totals và ownership**.
+25,000 input keys and 25,000 output rows do not prove the key sets match. One source record may be missing while another was written under the wrong file/tenant—the totals still tie. Combine **set differences, source version hashes, values/checksums, business totals, and ownership**.
 
-**Quarantine record-level** cũng phải bền vững và có reason code. Không coi tất cả `skipCount` là đã giải trình khi store dead-letter gặp lỗi hoặc khi listener không tham gia đúng transaction chunk.
+**Record-level quarantine** must also be durable with reason codes. Never assume `skipCount` accounts for everything if the dead-letter store failed or listeners did not participate in chunk transactions.
 
-## 32. Lưu lịch sử transition để phục hồi có bằng chứng
+## 32. Persisting Transition History for Evidence-Based Recovery
 
-Chỉ lưu state mới nhất khiến incident khó giải thích: một file có thể đã bị claim 3 lần, worker đầu chết sau 800 chunks, worker thứ hai gặp source mismatch, worker thứ ba hoàn tất. Một bảng event/audit giúp xem **ai đã đổi trạng thái và vì sao**.
+Storing only the latest state makes incidents hard to explain: a file might have been claimed 3 times, the first worker died after 800 chunks, the second hit a source mismatch, and the third succeeded. An event/audit table shows **who changed state and why**.
 
 ~~~sql
 CREATE TABLE file_processing_event (
@@ -952,19 +952,19 @@ CREATE INDEX idx_file_event_timeline
     ON file_processing_event(file_id, observed_at);
 ~~~
 
-Nên ghi **state change và audit event trong cùng DB transaction**. Nếu ghi audit lên broker khác resource, dùng outbox hoặc reconciliation; không đánh mất sự kiện cấp quyền hoặc completion trong những lúc network fail. `event_id` có thể là UUID của transition nếu mỗi transition thực sự chỉ commit một lần, nhưng audit dedup/retry vẫn cần một policy rõ nếu request update outcome không chắc chắn.
+Persist **the state change and audit event in the same DB transaction**. If auditing publishes to a separate broker resource, use an outbox or reconciliation so ownership grants or completions are never lost during network blips. `event_id` can be a transition UUID if each transition truly commits once, though audit dedup/retry still needs a clear policy when update outcomes are uncertain.
 
-**Audit không thay thế authoritative state.** Một consumer đọc event stream có thể trễ; worker muốn claim file vẫn phải dùng phép CAS trên nguồn trạng thái được chọn.
+**Audit trails do not replace authoritative state.** An event-stream consumer can lag; workers claiming files must still execute CAS against the authoritative state store.
 
-## 33. Unit/integration test claim đúng dưới concurrency
+## 33. Unit/Integration Testing Concurrent Claims
 
-Một test concurrency có giá trị cần hai worker bắt đầu gần đồng thời, nhưng assertion dựa trên **DB claim atomic**, không dựa `Thread.sleep`:
+A worthwhile concurrency test starts two workers simultaneously, asserting against **atomic DB claims** rather than `Thread.sleep`:
 
 ~~~java
 @Test
 void onlyOneWorkerCanClaimReadyFile() throws Exception {
     // Arrange: file_processing(file_id='f42', state='READY')
-    // với DB thật/Testcontainers PostgreSQL.
+    // against a real DB / Testcontainers PostgreSQL.
     CountDownLatch start = new CountDownLatch(1);
     ExecutorService executor = Executors.newFixedThreadPool(2);
 
@@ -994,34 +994,34 @@ void onlyOneWorkerCanClaimReadyFile() throws Exception {
 }
 ~~~
 
-Đây là ví dụ JUnit 5/Java 17, cần `fileClaimRepository` và fixture DB được cung cấp bởi test. Nên xác nhận thêm **state=PROCESSING, epoch tăng đúng một lần, claimed_by thuộc winner**, không có business write từ loser. PostgreSQL Testcontainers giúp kiểm tra row locking và `UPDATE RETURNING` sát thực hơn H2 nếu production dùng PostgreSQL.
+This is a JUnit 5 / Java 17 example requiring `fileClaimRepository` and a DB fixture from the test setup. Also assert **`state=PROCESSING`, `epoch` incremented by exactly 1, `claimed_by` set to the winner**, and zero business writes from the loser. PostgreSQL Testcontainers tests row locking and `UPDATE RETURNING` far more faithfully than H2 when targeting PostgreSQL in production.
 
-### Test marker CREATE_NEW không đủ cho restart
+### `CREATE_NEW` Marker Tests Are Insufficient for Restarts
 
-Test hai processes cùng `Files.createFile(processingMarker)` có thể cho một winner, nhưng khi kill winner sau khi tạo marker thì marker vẫn còn. Từ đó chứng minh **marker tồn tại không bằng worker còn sống** và cần recovery. Thử nghiệm trên local filesystem không thay kiểm thử trên NFS/SMB/CSI nếu production dùng các loại storage ấy.
+Testing two processes calling `Files.createFile(processingMarker)` yields one winner, yet killing that winner leaves the marker behind. That proves **marker existence does not equal a live worker** and recovery is mandatory. Local filesystem tests do not substitute for testing on NFS/SMB/CSI when production uses those storage types.
 
-## 34. Failure injection: khoảng hở commit và indicator
+## 34. Failure Injection: Commit-to-Indicator Gaps
 
-| Kịch bản | Điểm gây lỗi | Kết quả phải xác minh |
+| Scenario | Injection point | Outcome to verify |
 | --- | --- | --- |
-| A. Crash trước claim | Worker chưa đổi READY | File vẫn claim được |
-| B. Crash sau claim, trước read | Manifest PROCESSING, chưa output | Recovery lease/owner an toàn |
-| C. Crash giữa chunks | Đã commit một số chunks | Restart/replay không duplicate business effect |
-| D. DB business commit, indicator update fail | Output đủ, manifest PROCESSING/VERIFYING | Reconcile rồi transition, không import lại mù quáng |
-| E. Indicator PROCESSED quá sớm | Vẫn còn chunk pending | Test phải phát hiện, chặn publication |
-| F. Source file thay nội dung | Checksum/version khác | Fail/quarantine, không resume checkpoint cũ |
-| G. Hai workers tranh claim | Concurrent SQL | Một owner, loser không ghi |
-| H. Lease expired khi owner A pause | B claim epoch mới | Stale A không được commit sau khi phục hồi |
-| I. Broker reply mất | Worker đã commit nhưng manager không biết | Correlation/restart và business dedup |
-| J. Marker .done publish rồi DB update fail | .done tồn tại, DB state cũ | Đối soát và sửa projection/manifest |
-| K. Marker viết dở | Kill trước atomic rename | Downstream không thấy .done hoàn chỉnh giả |
-| L. Archive move xong, manifest chưa ARCHIVED | Source missing/target exists | Verify target rồi CAS, không import lại |
-| M. Quarantine DB lỗi | Skip được định nhưng không lưu bằng chứng | Step fail/rollback theo hợp đồng, không fake PROCESSED |
-| N. Global quality gate không đạt | File steps đã COMPLETED | Batch vẫn không PUBLISHED |
+| A. Crash before claim | Worker has not left `READY` | File remains claimable |
+| B. Crash after claim, before read | Manifest `PROCESSING`, no output | Safe lease/owner recovery |
+| C. Crash mid-chunks | Some chunks committed | Restart/replay produces zero duplicate business effects |
+| D. Business DB committed, indicator update fails | Output complete, manifest `PROCESSING`/`VERIFYING` | Reconcile then transition; no blind re-import |
+| E. Premature `PROCESSED` indicator | Chunks still pending | Test catches it and blocks publication |
+| F. Source file content mutated | Checksum/version changed | Fails/quarantines; never resumes old checkpoint |
+| G. Two workers race to claim | Concurrent SQL | Single owner; loser writes nothing |
+| H. Lease expires while owner A pauses | B claims new epoch | Stale A cannot commit after resuming |
+| I. Broker reply lost | Worker committed, manager unaware | Correlation/restart + business dedup |
+| J. `.done` marker published, DB update fails | `.done` present, DB state stale | Reconcile and repair projection/manifest |
+| K. Partial marker written | Killed before atomic rename | Downstream never sees fake complete `.done` |
+| L. Archive move done, manifest not `ARCHIVED` | Source missing / target exists | Verify target then CAS; no re-import |
+| M. Quarantine DB failure | Skip triggered but evidence unsaved | Step fails/rolls back per contract; no fake `PROCESSED` |
+| N. Global quality gate fails | File steps `COMPLETED` | Batch remains un-`PUBLISHED` |
 
-Các điểm dừng test nên được tạo bằng **hook sau transaction commit thực**, `CountDownLatch` (khi cùng JVM) hoặc handshake giữa processes; một callback `writer.write()` trả về **chưa** chứng minh commit thành công.
+Create test pauses using **hooks after actual transaction commits**, `CountDownLatch` (same JVM), or inter-process handshakes; `writer.write()` returning **does not** prove a commit succeeded.
 
-### Probe trước khi cập nhật PROCESSED
+### Probe Before Updating `PROCESSED`
 
 ~~~java
 final class CompletionProbe {
@@ -1040,73 +1040,73 @@ final class CompletionProbe {
 }
 ~~~
 
-Test runner đợi `businessCommitConfirmed`, kiểm tra DB output ở một transaction khác, rồi kill worker hoặc làm manifest update fail. Sau restart, assertion phải kiểm tra **đúng tập business keys** và indicator cuối cùng, không chỉ `BatchStatus.COMPLETED`. Phải release latch trong `finally` khi test không crash process thật.
+The test runner awaits `businessCommitConfirmed`, inspects DB output in a separate transaction, and then kills the worker or fails the manifest update. After restart, assert **exact business keys** and the final indicator—not merely `BatchStatus.COMPLETED`. Always release latches in `finally` when the test does not kill the real process.
 
-## 35. Kiểm thử hai JVM/manager thật
+## 35. Testing Two Real JVMs/Managers
 
-Với workload phân tán, test hai thread trong một JVM không đủ chứng minh tác dụng của manifest/global indicator. Một integration test nên:
+For distributed workloads, two threads in one JVM do not prove manifest/global indicators work. An integration test should:
 
-1. Chuẩn bị immutable file version, PostgreSQL manifest/JobRepository/business DB và broker nếu kiến trúc cần.
-2. Khởi động **hai JVM workers/managers** với cùng `batchKey` và `fileId` trên shared storage.
-3. Bắt đầu cùng lúc bằng barrier ngoài process hoặc test coordinator.
-4. Assert **một claim thắng**, worker còn lại không đụng business writer.
-5. Worker A commit nhiều chunks; kill A trước process indicator final update.
-6. Khôi phục JobInstance/ownership theo protocol; verify idempotent records và status cuối.
-7. Tạo scenario A mất kết nối chỉ trong thời gian lease expiry, B nhận epoch cao hơn; A phục hồi và **sink từ chối write epoch cũ**.
-8. Khi có remote messaging, inject reply duplicate/late hoặc broker redelivery; status file không bị cập nhật hai lần/đánh dấu file khác.
-9. Kiểm tra marker .done projection và archive path nếu những cơ chế này được dùng.
+1. Prepare an immutable file version, PostgreSQL manifest/`JobRepository`/business DB, and a broker if used by the architecture.
+2. Start **two worker/manager JVMs** with identical `batchKey` and `fileId` against shared storage.
+3. Release both simultaneously via an external barrier or test coordinator.
+4. Assert **one claim wins** and the losing worker never invokes the business writer.
+5. Have Worker A commit several chunks, then kill A before the final process indicator update.
+6. Recover `JobInstance`/ownership per protocol; verify idempotent records and final status.
+7. Force A to disconnect just long enough for lease expiry while B receives a higher epoch; restore A and verify **the sink rejects stale-epoch writes**.
+8. With remote messaging, inject duplicate/late replies or broker redeliveries; file status must never update twice or flip the wrong file.
+9. Verify `.done` marker projections and archive paths if used.
 
-**Một test dùng `DirectChannel` trong cùng JVM không mô phỏng được ACK/durability/redelivery của broker thật**. Nếu production dùng RabbitMQ/Kafka/JMS hoặc NFS, phải có test tương ứng loại transport/storage, không suy diễn từ mock.
+**A same-JVM `DirectChannel` test does not simulate real broker ACKs, durability, or redelivery**. If production uses RabbitMQ/Kafka/JMS or NFS, test against that transport/storage rather than extrapolating from mocks.
 
-### Điều kiện pass quan trọng hơn số lần retry
+### Passing Criteria Matter More Than Retry Counts
 
-Không cần giả định message sẽ redeliver đúng **một lần** trên mọi broker. Điều bắt buộc là **dù replay bao nhiêu lần trong policy**, hiệu ứng nghiệp vụ cuối cùng và process indicator vẫn nhất quán. Test tốt cố tình tạo duplicate requests và outcome commit chưa rõ.
+Never assume brokers redeliver at most **once**. What is mandatory is that **across any number of policy-allowed replays**, final business effects and process indicators stay consistent. Good tests intentionally inject duplicate requests and ambiguous commit outcomes.
 
-## 36. Performance: số file lớn và overhead manifest
+## 36. Performance: Large File Counts and Manifest Overhead
 
-Với 50.000 file, tạo một StepExecution cho từng file, một row manifest, nhiều audit events và heartbeat định kỳ có chi phí đáng kể. Một số dấu hiệu:
+With 50,000 files, creating a `StepExecution` per file, a manifest row, audit events, and periodic heartbeats carries measurable cost. Common symptoms:
 
-- JobRepository quá nhiều StepExecutions và ExecutionContext updates.
-- Manifest DB CPU tăng do hàng nghìn workers liên tục poll cùng `READY` rows.
-- `FOR UPDATE SKIP LOCKED` giúp phân phối nhưng query/index/transaction vẫn có overhead.
-- Lease heartbeat quá dày làm tăng write IOPS và lock contention.
-- File size skew khiến nhiều workers rảnh dù một file khổng lồ vẫn chạy.
-- Marker file sidecar làm tăng directory entries và metadata I/O trên NFS.
-- Full checksum của hàng nghìn file lớn tiêu thụ I/O; phiên bản/chứng cứ từ producer phải được tin cậy theo đúng SLA.
+- `JobRepository` flooded with `StepExecution` and `ExecutionContext` updates.
+- Manifest DB CPU rising as thousands of workers poll the same `READY` rows.
+- `FOR UPDATE SKIP LOCKED` improves distribution, yet queries/indexes/transactions still add overhead.
+- Overly frequent lease heartbeats drive write IOPS and lock contention.
+- File size skew leaves workers idle while one giant file grinds on.
+- Sidecar marker files inflate directory entries and metadata I/O on NFS.
+- Full checksums on thousands of huge files consume I/O; trust producer-provided version/checksum proof according to SLA.
 
-| Cách tổ chức | Khi phù hợp | Tradeoff |
+| Organization | Best suited when | Trade-offs |
 | --- | --- | --- |
-| Một StepExecution / file | Hàng trăm, vài nghìn file vừa phải | Restart rõ, metadata nhiều |
-| Một partition / file group | Rất nhiều file nhỏ | Ít StepExecution hơn, per-file checkpoint/indicator phức tạp hơn |
-| Dynamic manifest claim loop | File đến liên tục, workers lấy work linh hoạt | Cần ownership/lease/recovery rõ |
-| Pre-shard file lớn | Vài file rất lớn | Cần record-boundary index, source snapshot |
-| Remote partitioning | Worker tự đọc file/region | Coordinator/network/JobRepository complexity |
-| Remote chunking | Manager đọc file, worker xử lý/ghi | Chunk request/reply, broker, replay semantics |
+| One `StepExecution` / file | Hundreds to a few thousand medium files | Clear restarts, high metadata volume |
+| One partition / file group | Huge numbers of tiny files | Fewer `StepExecution`s, trickier per-file checkpoints/indicators |
+| Dynamic manifest claim loop | Continuous arrivals, flexible worker pulling | Requires clear ownership/lease/recovery |
+| Pre-shard large files | A few massive files | Requires record-boundary indexing and source snapshots |
+| Remote partitioning | Workers read files/regions themselves | Coordinator/network/`JobRepository` complexity |
+| Remote chunking | Manager reads files, workers process/write | Chunk request/reply, broker, replay semantics |
 
-**Đo đúng chỉ số:** không chỉ `records/second` mà là **thời gian từ READY đến PROCESSED/PUBLISHED**, số files stuck, DB commit latency, indicator contention, retry overhead và thời gian khôi phục sau worker crash.
+**Measure the right metrics:** not just `records/second`, but **latency from `READY` to `PROCESSED`/`PUBLISHED`**, stuck file count, DB commit latency, indicator contention, retry overhead, and recovery time after worker crashes.
 
-## 37. Monitoring và alerting
+## 37. Monitoring and Alerting
 
-| Metric | Câu hỏi vận hành | Dấu hiệu cảnh báo |
+| Metric | Operational question | Warning sign |
 | --- | --- | --- |
-| `files_ready_total` | Backlog file đủ điều kiện xử lý? | Tăng liên tục so với ingestion SLA |
-| `files_processing_total` | Bao nhiêu file đã có owner? | Vượt concurrency budget, treo lâu |
-| `files_processing_oldest_age` | File lâu nhất ở PROCESSING bao lâu? | Quá ngưỡng tương ứng file size |
-| `lease_renew_failure_total` | Worker có đang mất ownership? | Spike khi DB/network sự cố |
-| `file_claim_conflict_total` | Có quá nhiều workers tranh một file? | Tăng do polling/manager trùng |
-| `files_verifying_total` | Bao nhiêu file chờ quality check? | Tích tụ do validation bottleneck |
-| `files_processed_total` | Bao nhiêu logical files đã được xác minh? | Lệch khỏi expected manifest |
-| `files_failed_total` | File nào thất bại theo reason? | Lỗi đồng loạt hoặc source-specific |
-| `stale_owner_write_rejected_total` | Fencing đang chặn epoch cũ? | Bất kỳ spike nào cần điều tra |
-| `indicator_cas_failure_total` | Status update bị từ chối do owner/state không còn phù hợp? | Race/retry storm |
-| `source_version_mismatch_total` | Input bị thay sau handoff? | Bất kỳ mismatch trái hợp đồng |
-| `reconciliation_mismatch_total` | Input/output có thiếu/trùng/sai? | Chặn PROCESSED/PUBLISHED |
-| `archive_pending_total` | File đã PROCESSED nhưng chưa ARCHIVED? | Vượt archive SLA |
-| `job_restart_recovery_lag` | Crash bao lâu thì workload hội tụ? | Vượt recovery objective |
+| `files_ready_total` | What is the eligible backlog? | Continuously growing relative to ingestion SLA |
+| `files_processing_total` | How many files currently have owners? | Exceeds concurrency budget or stays stuck |
+| `files_processing_oldest_age` | How long has the oldest file been `PROCESSING`? | Exceeds threshold for its file size |
+| `lease_renew_failure_total` | Are workers losing ownership? | Spikes during DB/network incidents |
+| `file_claim_conflict_total` | Are too many workers fighting over one file? | Rising due to polling or duplicate managers |
+| `files_verifying_total` | How many files await quality checks? | Accumulating from validation bottlenecks |
+| `files_processed_total` | How many logical files are verified? | Deviates from expected manifest |
+| `files_failed_total` | Which files failed by reason? | Systemic or source-specific spikes |
+| `stale_owner_write_rejected_total` | Is fencing blocking old epochs? | Any spike warrants investigation |
+| `indicator_cas_failure_total` | Are status updates rejected due to stale owner/state? | Races or retry storms |
+| `source_version_mismatch_total` | Was an input modified after handoff? | Any uncontracted mismatch |
+| `reconciliation_mismatch_total` | Are inputs/outputs missing, duplicated, or wrong? | Blocks `PROCESSED`/`PUBLISHED` |
+| `archive_pending_total` | Files `PROCESSED` but not `ARCHIVED`? | Exceeds archive SLA |
+| `job_restart_recovery_lag` | How fast does workload converge after a crash? | Exceeds recovery objective |
 
-**Cardinality:** không dùng `fileId`, source path hoặc ID hàng triệu input files làm metric tags. Chúng phù hợp với log/tracing/manifests có quyền truy cập, còn metric tổng hợp theo batch, source class, tenant group, worker pool, state và reason code được kiểm soát.
+**Cardinality:** never use `fileId`, source paths, or IDs of millions of input files as metric tags. Keep those in secured logs/traces/manifests, and aggregate metrics by batch, source class, tenant group, worker pool, state, and controlled reason codes.
 
-### Log/trace nên tách các mốc
+### Logs/Traces Should Separate Milestones
 
 ~~~text
 FILE_READY       fileId=f042 sourceVersion=v3
@@ -1118,44 +1118,44 @@ FILE_PROCESSED   fileId=f042 epoch=7
 ARCHIVE_OK       fileId=f042 archiveVersion=av1
 ~~~
 
-**Không log `FILE_PROCESSED` chỉ vì đã gọi SQL nhưng transaction chưa commit**, cũng không tăng `CHUNK_COMMITTED` lúc processor trả về khi transaction còn mở.
+**Never log `FILE_PROCESSED` just because SQL was invoked before transaction commit**, and never increment `CHUNK_COMMITTED` when the processor returns while the transaction is still open.
 
-## 38. Security, tenant isolation và retention
+## 38. Security, Tenant Isolation, and Retention
 
-Process indicator là dữ liệu điều phối có quyền lực: ai được chuyển `PROCESSED` hoặc đổi source URI có thể làm job **bỏ qua dữ liệu chưa xử lý** hoặc đưa dữ liệu tenant này sang tenant khác.
+Process indicators are privileged orchestration data: anyone able to flip `PROCESSED` or alter source URIs can make a job **skip unprocessed data** or route one tenant's data into another tenant.
 
-**Yêu cầu bảo vệ:**
+**Protection requirements:**
 
-1. Validate `fileId`, `batchKey`, `tenantId` và nguồn từ manifest; không nhận absolute path do bên ngoài nhập trực tiếp.
-2. DB role cho worker chỉ nên có quyền **claim/renew/transition được giới hạn**; quyền operator sửa `FAILED → READY` phải audit.
-3. Source URI phải nằm trong **root/namespace đã phê duyệt**. Chống `..`, symlink và TOCTOU khi path không tin cậy.
-4. Marker file nên ở directory quyền chặt, tránh world-writable `.processing`/`.done` có thể bị process lạ giả mạo.
-5. Không lưu token, signed URL, mật khẩu, raw PII hoặc full exception message có secret trong indicator/marker/log.
-6. Tách namespace tenant trong logical file ID; file cùng tên ở hai tenant không được chia chung status.
-7. File DONE/PUBLISHED có retention, backup và quy trình correction; không cho worker tự xóa/ghi đè immutable artifact đã công bố.
-8. Audit mọi thay đổi state do người vận hành, nhất là `PROCESSED`, `ARCHIVED` và `QUARANTINED`.
-9. Với object storage, dùng version/generation và quyền bucket/container phù hợp; không coi tag write là authorization hoặc fencing.
+1. Validate `fileId`, `batchKey`, `tenantId`, and sources from the manifest; never accept raw external absolute paths.
+2. Worker DB roles should hold only **restricted claim/renew/transition privileges**; operator overrides like `FAILED → READY` must be audited.
+3. Source URIs must reside inside **approved roots/namespaces**. Guard against `..`, symlinks, and TOCTOU on untrusted paths.
+4. Store marker files in tightly permissioned directories—avoid world-writable `.processing`/`.done` folders where rogue processes can forge markers.
+5. Never store tokens, signed URLs, passwords, raw PII, or secret-bearing full exception messages in indicators, markers, or logs.
+6. Namespace tenant scope inside logical file IDs; same-named files across two tenants must never share status.
+7. Apply retention, backups, and correction workflows to `DONE`/`PUBLISHED` files; never allow workers to delete or overwrite published immutable artifacts.
+8. Audit all operator-driven state changes, especially `PROCESSED`, `ARCHIVED`, and `QUARANTINED`.
+9. On object storage, enforce version/generation and proper bucket/container IAM; never treat tag writes as authorization or fencing.
 
-**Indicator status không phải cơ chế xác thực quyền truy cập.** Một worker có claim hợp lệ chưa đủ để được đọc dữ liệu tenant bất kỳ; authorization là lớp độc lập phải kiểm soát.
+**Indicator status is not access authorization.** A worker holding a valid claim is not automatically authorized to read arbitrary tenant data; authorization is an independent layer that must be enforced.
 
-## 39. Runbook khi file kẹt PROCESSING
+## 39. Runbook When a File Is Stuck in `PROCESSING`
 
-Một tình huống thường gặp: dashboard báo file `f042` PROCESSING hơn hai giờ, worker cũ không gửi heartbeat, nhưng DB đã có 70% kết quả.
+A common incident: the dashboard shows file `f042` in `PROCESSING` for over two hours, the old worker stopped sending heartbeats, yet the DB already holds 70% of the results.
 
-1. **Khoanh vùng:** `fileId`, `batchKey`, tenant, `sourceVersion`, JobInstance/JobExecution, worker StepExecution, owner/epoch.
-2. **Kiểm tra input:** producer đã bàn giao immutable file chưa, checksum/size có đúng, source vẫn đọc được không?
-3. **Xác minh liveness:** worker cũ đang chạy hay chỉ mất network/GC pause? Có instance khác cùng xử lý file không?
-4. **Xác minh ownership:** `state`, `claimed_by`, `lease_epoch`, `lease_until`; có recovery attempt nào đã nhận epoch mới?
-5. **Kiểm tra DB output và JobRepository:** chunk nào đã commit, checkpoint nào bền vững, StepExecution có COMPLETED/FAILED/STARTED/UNKNOWN?
-6. **Xem marker sidecar nếu dùng:** `.processing` tồn tại không có nghĩa worker còn giữ OS lock; `.done` có cũng chưa đủ nếu checksum/DB chưa khớp.
-7. **Đối soát record coverage:** source keys vs output/filter/quarantine, business totals, rule/snapshot version.
-8. **Phân loại tình huống:** cần tiếp tục checkpoint, reprocess idempotent, reconcile và mark PROCESSED, hay quarantine vì source mismatch?
-9. **Chống stale owner:** không cấp quyền cho worker mới khi worker cũ vẫn có thể ghi nếu chưa có fencing/quiescence protocol.
-10. **Thực hiện recovery:** thông qua coordinator/state transition CAS có audit; giữ nguyên snapshot/identifying JobParameters của JobInstance khi restart.
-11. **Xác nhận kết quả:** một owner hợp lệ, dữ liệu đúng, StepExecution/indicator final state phù hợp; nếu cần mới archive/publish.
-12. **Đóng incident:** ghi root cause, recovery latency, số replay, duplicate conflicts, lỗ hổng lock/lease và test cần bổ sung.
+1. **Scope it:** collect `fileId`, `batchKey`, tenant, `sourceVersion`, `JobInstance`/`JobExecution`, worker `StepExecution`, and owner/epoch.
+2. **Inspect input:** did the producer hand off an immutable file, do checksum/size match, and is the source still readable?
+3. **Verify liveness:** is the old worker alive, merely disconnected, or in a GC pause? Is another instance also processing the file?
+4. **Verify ownership:** inspect `state`, `claimed_by`, `lease_epoch`, `lease_until`; has any recovery attempt acquired a higher epoch?
+5. **Inspect DB output and `JobRepository`:** which chunks committed, which checkpoints are durable, and is `StepExecution` `COMPLETED`/`FAILED`/`STARTED`/`UNKNOWN`?
+6. **Inspect sidecar markers if used:** `.processing` existing does not prove an OS lock is held; `.done` existing is insufficient if checksum/DB disagree.
+7. **Reconcile record coverage:** source keys vs. output/filter/quarantine, business totals, and rule/snapshot versions.
+8. **Classify the case:** resume from checkpoint, idempotently reprocess, reconcile and mark `PROCESSED`, or quarantine due to source mismatch?
+9. **Block stale owners:** never grant ownership to a new worker while an old worker can still write unless fencing/quiescence is enforced.
+10. **Execute recovery:** use audited coordinator/state CAS transitions; preserve the `JobInstance`'s snapshot and identifying `JobParameters` on restart.
+11. **Confirm outcome:** single valid owner, accurate data, aligned `StepExecution`/indicator final states; only then archive/publish if applicable.
+12. **Close the incident:** document root cause, recovery latency, replay count, duplicate conflicts, lock/lease gaps, and missing tests to add.
 
-### Tình huống A — đã commit đủ, chỉ indicator trễ
+### Scenario A — Full Commit Completed, Only Indicator Lagged
 
 ~~~text
 manifest state = VERIFYING
@@ -1164,11 +1164,11 @@ source version = match
 business output = all expected keys and values
 no active stale writer
 
-=> Recovery coordinator có thể transition tới PROCESSED
-   bằng CAS hợp lệ; không chạy lại file chỉ để đổi cờ.
+=> Recovery coordinator can transition to PROCESSED
+   via valid CAS; do not re-run the file just to flip a flag.
 ~~~
 
-### Tình huống B — output một phần, owner đã chết
+### Scenario B — Partial Output, Previous Owner Dead
 
 ~~~text
 manifest state = PROCESSING
@@ -1177,83 +1177,83 @@ output = partial committed chunks
 source version = match
 old worker confirmed stopped or sink fencing active
 
-=> Recovery theo JobRepository/checkpoint và idempotent writer.
-   Chỉ PROCESSED sau khi mọi record đạt policy và đối soát.
+=> Recover via JobRepository/checkpoint and idempotent writer.
+   Mark PROCESSED only after all records satisfy policy and reconcile.
 ~~~
 
-**Không xóa marker stale theo tuổi, không reset tất cả file PROCESSING thành READY, không sửa trực tiếp JobRepository thành COMPLETED, và không DELETE toàn bộ business output** khi chưa xác định side effects nào đã commit. Những thao tác đó có thể tạo duplicate hoặc làm mất bằng chứng khôi phục.
+**Never delete stale markers by age, bulk-reset all `PROCESSING` files to `READY`, force `JobRepository` rows to `COMPLETED`, or `DELETE` all business output** before determining which side effects already committed. Those shortcuts create duplicates or destroy recovery evidence.
 
-## 40. Các lỗi thiết kế phổ biến
+## 40. Common Design Pitfalls
 
-| Triệu chứng | Nguyên nhân | Cách sửa |
+| Symptom | Root cause | Fix |
 | --- | --- | --- |
-| File bị xử lý hai lần | Hai workers kiểm `state=READY` rồi cùng UPDATE | Atomic CAS claim/`RETURNING`, owner epoch |
-| File kẹt PROCESSING mãi | Marker `.processing` không có recovery | Lease/liveness/recovery coordinator |
-| Worker cũ vẫn ghi sau timeout | Lease hết nhưng sink không fencing | Sink-level epoch enforcement/quiescence |
-| PROCESSED nhưng thiếu record | Đổi cờ khi reader EOF hoặc chỉ nhìn count | Step completion + coverage/value validation |
-| DB đủ nhưng state PROCESSING | Crash sau commit trước indicator update | Reconcile, transition idempotent |
-| Job FAILED, output còn | Tưởng JobExecution là transaction toàn file | Chấp nhận chunk commits, idempotent replay |
-| File mới bị bỏ qua | Chỉ dùng filename làm key | FileId + immutable version + batch/tenant |
-| Marker DONE có nội dung nửa chừng | Ghi trực tiếp `.done` | Temp + atomic publish/manifest |
-| Hai manager cùng lấy một file | Indicator chỉ có trong HashMap/JVM | Global manifest/coordination store |
-| Restart đọc sai record | Source CSV bị sửa hoặc partition map đổi | Immutable snapshot, stable ExecutionContext |
-| Writer tăng tiền hai lần | Replay không có operation ledger | Business idempotency + unique constraint |
-| Skip count thấp nhưng nhiều file lỗi | Chỉ kiểm một StepExecution | Per-file và global quality gate |
-| Processed file chưa archive nhưng bị import lại | Quét theo thư mục thay vì authoritative state | PROCESSED → ARCHIVED riêng, recovery |
-| Broker message DLQ nhưng file PROCESSED | Mark sau dispatch/ACK thay vì outcome | Correlation/reply, per-file completion barrier |
-| File của tenant khác được mark done | Identity/authorization không chứa tenant scope | Validated owner and namespaced keys |
-| Indicator DB và sidecar lệch mãi | Hai nguồn chân lý không có reconcile | Authoritative state + projection repair |
+| File processed twice | Two workers checked `state=READY` then both updated | Atomic CAS claim/`RETURNING` and owner epochs |
+| File stuck `PROCESSING` forever | `.processing` marker with no recovery | Leases, liveness checks, and recovery coordinator |
+| Stale worker writes after timeout | Lease expired without sink fencing | Sink-level epoch enforcement / quiescence |
+| `PROCESSED` yet missing records | Flag flipped at reader EOF or bare counts | Step completion + coverage/value validation |
+| DB complete while state `PROCESSING` | Crash after commit before indicator update | Reconcile and idempotently transition |
+| Job `FAILED` yet outputs remain | Assumed `JobExecution` wraps whole file in one tx | Accept chunk commits; use idempotent replay |
+| New file silently skipped | Keyed only on filename | `fileId` + immutable version + batch/tenant |
+| `.done` marker contains partial content | Written directly to `.done` | Temp write + atomic publish / manifest |
+| Two managers grab the same file | Indicator kept only in in-JVM `HashMap` | Global manifest/coordination store |
+| Restart reads wrong records | Source CSV edited or partition map changed | Immutable snapshots, stable `ExecutionContext` |
+| Writer doubles monetary amounts | Replay without operation ledger | Business idempotency + unique constraints |
+| Low skip count despite many bad files | Checked only one `StepExecution` | Per-file and global quality gates |
+| Processed unarchived file re-imported | Scanned folder instead of authoritative state | Separate `PROCESSED` → `ARCHIVED` and recovery |
+| Broker message in DLQ yet file `PROCESSED` | Marked on dispatch/ACK instead of outcome | Correlation/replies, per-file completion barrier |
+| Wrong tenant's file marked done | Identity/authorization lacked tenant scope | Validated owners and namespaced keys |
+| DB indicator and sidecars permanently diverge | Two sources of truth without reconciliation | Authoritative state + projection repair |
 
-## 41. Bài thực hành tổng hợp
+## 41. Capstone Hands-On Exercise
 
-Xây một pipeline nhập **100 file CSV bất biến** (tổng khoảng 1 triệu records), chia công việc cho **bốn worker**. Mỗi logical file có `fileId`, `batchKey`, `sourceVersion`, expected record count và indicator row trong PostgreSQL. Output được ghi theo unique business key, và downstream chỉ đọc batch đã PUBLISHED.
+Build a pipeline ingesting **100 immutable CSV files** (~1,000,000 records total) split across **four workers**. Each logical file has `fileId`, `batchKey`, `sourceVersion`, expected record count, and an indicator row in PostgreSQL. Outputs use unique business keys, and downstream reads only `PUBLISHED` batches.
 
-**Bài A — State và claim**
+**Part A — State and Claiming**
 
-1. Producer publish file bất biến và tạo indicator `READY`.
-2. Hai workers cố claim cùng file bằng một câu `UPDATE ... RETURNING`; assert một owner được cấp quyền.
-3. Worker mất heartbeat; recovery coordinator xác minh và chuyển ownership theo protocol.
-4. Tạo stale worker epoch cũ; xác minh business sink từ chối write sau khi owner mới được cấp.
+1. Producer publishes immutable files and creates `READY` indicators.
+2. Two workers race to claim the same file via `UPDATE ... RETURNING`; assert only one owner wins.
+3. Worker drops heartbeats; recovery coordinator verifies and transfers ownership per protocol.
+4. Inject a stale worker with an old epoch; verify the business sink rejects writes once a new owner takes over.
 
-**Bài B — Spring Batch và completion**
+**Part B — Spring Batch and Completion**
 
-5. Giao mỗi worker `fileId/sourceUri/sourceVersion` qua `ExecutionContext`; reader `@StepScope` đọc đúng file.
-6. Dùng chunk size 200; ghi output idempotent. Kill worker sau khi một số chunks đã commit.
-7. Restart cùng JobInstance và input snapshot, kiểm tra không có business effect trùng.
-8. Thiết lập verifier: input keys phải thuộc output/filter/quarantine đúng policy, giá trị business khớp.
-9. Chỉ chuyển `PROCESSED` sau StepExecution thành công và validation; đồng thời thử test âm mark quá sớm.
+5. Pass `fileId/sourceUri/sourceVersion` to each worker via `ExecutionContext`; `@StepScope` reader reads the assigned file.
+6. Use chunk size 200 and idempotent writes. Kill a worker after several chunks commit.
+7. Restart the same `JobInstance` and input snapshot; verify zero duplicate business effects.
+8. Build a verifier: input keys must map to output/filter/quarantine per policy with matching business values.
+9. Transition to `PROCESSED` only after `StepExecution` succeeds and validation passes; include negative tests against premature marking.
 
-**Bài C — Marker, archive và monitoring**
+**Part C — Markers, Archiving, and Monitoring**
 
-10. Ghi `.done` qua temp + atomic move trên filesystem có hỗ trợ, phát hiện duplicate target.
-11. Mô phỏng crash sau business commit nhưng trước `PROCESSED`; recovery thực hiện reconciliation thay vì import lại mù quáng.
-12. Mô phỏng crash sau archive nhưng trước `ARCHIVED`; verify target rồi cập nhật state.
-13. Chạy hai manager JVM cùng nhìn một file; confirm global claim không overlap.
-14. Đo claim success/conflict, lease renew failure, PROCESSING age, per-file validation latency và toàn batch publication latency.
+10. Write `.done` via temp + atomic move on a supported filesystem, detecting duplicate targets.
+11. Simulate a crash after business commit before `PROCESSED`; recovery reconciles instead of blindly re-importing.
+12. Simulate a crash after archiving before `ARCHIVED`; verify target then update state.
+13. Run two manager JVMs observing the same file; confirm global claims never overlap.
+14. Measure claim success/conflicts, lease renewal failures, `PROCESSING` age, per-file validation latency, and full batch publication latency.
 
-**Tiêu chí đạt:** mỗi logical file có trạng thái đúng với bằng chứng durable; một file có thể được replay nhưng **không nhân đôi business effect**, dữ liệu được đối soát đầy đủ, stale owner bị chặn, và batch không được công bố chỉ vì các marker `.done` cùng xuất hiện.
+**Passing criteria:** every logical file's state matches durable evidence; a file can replay **without duplicating business effects**, data reconciles completely, stale owners are blocked, and batches never publish merely because `.done` markers exist.
 
-## 42. Checklist trước production
+## 42. Pre-Production Checklist
 
-- [ ] Đã định nghĩa **process indicator cấp file** và phân biệt với record-level indicator/checkpoint.
-- [ ] FileId, batch/tenant scope, source version và checksum/manifest bất biến qua restart.
-- [ ] `READY` chỉ xuất hiện sau producer handoff/validation; không đọc file đang được ghi.
-- [ ] Claim file bằng phép **nguyên tử** ở coordination store, không `SELECT` rồi `UPDATE` rời rạc.
-- [ ] Marker `.processing` không được coi là lock mạnh nếu thiếu atomic create, recovery và liveness.
-- [ ] Marker `.done` được công bố hoàn chỉnh, tránh overwrite bằng stale attempt.
-- [ ] Có owner/lease/epoch và policy reclaim; không coi timeout là chứng cứ worker đã chết.
-- [ ] Fencing được **sink thực sự kiểm tra** khi cần strong stale-worker protection.
-- [ ] Reader `@StepScope`, `ExecutionContext` và JobRepository không bị dùng nhầm làm distributed lock.
-- [ ] Không mark `PROCESSED` lúc reader EOF, writer callback hoặc chunk đầu thành công.
-- [ ] Completion dựa trên **committed outcomes, StepExecution và reconciliation** rõ ràng.
-- [ ] Writer idempotent theo logical business key, phát hiện duplicate khác content/value.
-- [ ] Có trạng thái riêng cho `PROCESSED` và `ARCHIVED`, không import lại chỉ vì archive lỗi.
-- [ ] Remote chunking/partitioning giữ correlation đúng và chịu được duplicate/late replies.
-- [ ] Global quality/publication gate không chỉ dựa per-file done marker.
-- [ ] Recovery có phân biệt complete-but-indicator-lag, partial-committed và source-mismatch.
-- [ ] Có test hai JVM/process, crash giữa commit và indicator, lease expiry, stale writer, source change.
-- [ ] Có metric per state, oldest age, claim failures, reconciliation mismatch và recovery SLA.
-- [ ] Có bảo mật tenant/path, audit state transitions và retention phù hợp.
-- [ ] Runbook cấm reset/xóa indicator/JobRepository hoặc business output mù quáng.
+- [ ] Defined **file-level process indicators** and separated them from record-level indicators/checkpoints.
+- [ ] `fileId`, batch/tenant scope, source version, and checksum/manifest remain immutable across restarts.
+- [ ] `READY` appears only after producer handoff/validation; never read files still being written.
+- [ ] Files claimed via **atomic operations** in the coordination store, never separate `SELECT` then `UPDATE`.
+- [ ] `.processing` markers are not treated as strong locks without atomic creation, recovery, and liveness checks.
+- [ ] `.done` markers published atomically and protected against stale-attempt overwrites.
+- [ ] Owner/lease/epoch and reclaim policies defined; timeouts never treated as proof a worker died.
+- [ ] Fencing **actually enforced by the sink** where strong stale-worker protection is required.
+- [ ] `@StepScope` readers, `ExecutionContext`, and `JobRepository` never misused as distributed locks.
+- [ ] Never mark `PROCESSED` on reader EOF, writer callbacks, or first chunk success.
+- [ ] Completion grounded in **committed outcomes, `StepExecution`, and explicit reconciliation**.
+- [ ] Writer idempotent by logical business key and detects duplicates with differing content/values.
+- [ ] Separate states for `PROCESSED` and `ARCHIVED`; never re-import merely because archiving failed.
+- [ ] Remote chunking/partitioning preserves correlation and tolerates duplicate/late replies.
+- [ ] Global quality/publication gate does not rely solely on per-file `.done` markers.
+- [ ] Recovery distinguishes complete-but-lagging-indicator, partial-committed, and source-mismatch cases.
+- [ ] Tested two JVMs/processes, crashes between commits and indicators, lease expiry, stale writers, and source mutations.
+- [ ] Metrics track per-state counts, oldest age, claim failures, reconciliation mismatches, and recovery SLA.
+- [ ] Tenant/path security, audited state transitions, and retention policies enforced.
+- [ ] Runbook forbids blindly resetting/deleting indicators, `JobRepository`, or business outputs.
 
-**Ghi nhớ:** **process indicator cho file** giúp hệ thống file scaling biết **ai đang xử lý và outcome của từng logical file**, nhưng chỉ đáng tin khi **định danh input bất biến, claim nguyên tử, owner/lease/fencing, transaction-boundary rõ và validation trước completion**. Spring Batch cung cấp JobRepository/ExecutionContext cho checkpoint và restart; indicator là lớp điều phối **cấp file** bổ sung, không thay thế. Khi process chết sau business commit nhưng trước khi đổi cờ, hệ thống phải **đối soát, replay an toàn và chuyển trạng thái có điều kiện**, thay vì dùng sự tồn tại của marker hoặc một status đơn lẻ để suy ra dữ liệu đã hoàn tất.
+**Key takeaway:** **a file process indicator** tells a file-scaling system **who owns each logical file and what outcome it reached**, yet is trustworthy only with **immutable input identities, atomic claims, owner/lease/fencing, clear transaction boundaries, and pre-completion validation**. Spring Batch provides `JobRepository`/`ExecutionContext` for checkpoints and restarts; the indicator is a complementary **file-level** coordination layer, not a replacement. When a process dies after committing business writes but before flipping the flag, the system must **reconcile, replay safely, and transition conditionally**, rather than inferring completion from marker existence or a lone status flag.

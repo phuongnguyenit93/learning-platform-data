@@ -1,23 +1,23 @@
-# @RabbitHandler và phân phối theo kiểu payload trong Spring AMQP
+# @RabbitHandler and Payload-Type Dispatch in Spring AMQP
 
-Một queue RabbitMQ có thể chứa nhiều **loại sự kiện**: `OrderCreated`, `OrderCancelled`, `OrderPaid`... Nếu viết một listener với tham số `Object` rồi tự kiểm tra hàng loạt `instanceof`, code sẽ nhanh chóng trở thành bộ định tuyến nghiệp vụ khó bảo trì. Spring AMQP cung cấp `@RabbitListener` đặt **trên class** kết hợp nhiều method `@RabbitHandler` để phân phối message theo **kiểu Java của payload sau chuyển đổi**.
+A RabbitMQ queue can carry multiple **event types**: `OrderCreated`, `OrderCancelled`, `OrderPaid`, and so on. If you write a single listener taking an `Object` parameter and chain together `instanceof` checks, the code quickly becomes a hard-to-maintain business router. Spring AMQP provides class-level `@RabbitListener` combined with multiple `@RabbitHandler` methods to dispatch messages based on the **Java type of the converted payload**.
 
-Bài này thuộc chương **Listener khai báo** của module **SPRING_AMQP**: tích hợp RabbitMQ qua `RabbitTemplate`, `@RabbitListener`, exchange, queue, binding và xây dựng xử lý bất đồng bộ có định tuyến, xác nhận giao nhận, retry, dead-letter, giao dịch, quan sát hệ thống. Bạn sẽ học cách chọn đúng handler, cấu hình message conversion để Spring nhận biết kiểu payload, xử lý trường hợp không khớp hoặc khớp mơ hồ, và tránh nhầm `@RabbitHandler` với routing của broker.
+This lesson belongs to the **Declarative Listeners** chapter of the **SPRING_AMQP** module: integrating RabbitMQ via `RabbitTemplate`, `@RabbitListener`, exchanges, queues, and bindings, and building asynchronous processing with routing, acknowledgements, retries, dead-lettering, transactions, and observability. You will learn how to pick the right handler, configure message conversion so Spring recognizes the payload type, handle unmatched or ambiguous cases, and avoid confusing `@RabbitHandler` with broker routing.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt `@RabbitListener` ở cấp **method** với `@RabbitListener` ở cấp **class** cùng nhiều `@RabbitHandler`.
-2. Giải thích **kiểu payload sau conversion** mới là căn cứ để Spring chọn handler; routing key và tên exchange không tự quyết định method.
-3. Tạo listener cho nhiều DTO cụ thể, thêm `@Header`, `@Payload` và một default handler khi thích hợp.
-4. Cấu hình JSON `MessageConverter` và type metadata để class-level listener biết payload là `OrderCreated` hay `OrderCancelled`.
-5. Xử lý các lỗi không tìm thấy handler, nhiều handler cùng khớp, sai type headers, JSON không hợp lệ và fallback không mong muốn.
-6. Kiểm chứng handler nào chạy, kết quả ack/retry/DLQ và tính idempotent của consumer.
+1. Distinguish **method-level** `@RabbitListener` from **class-level** `@RabbitListener` with multiple `@RabbitHandler` methods.
+2. Explain why the **converted payload type** is the basis for Spring's handler selection—routing keys and exchange names do not pick the method.
+3. Build a listener for multiple concrete DTOs, adding `@Header`, `@Payload`, and a default handler when appropriate.
+4. Configure a JSON `MessageConverter` and type metadata so a class-level listener knows whether a payload is `OrderCreated` or `OrderCancelled`.
+5. Handle missing-handler errors, ambiguous handler matches, bad type headers, invalid JSON, and unintended fallbacks.
+6. Verify which handler runs, ACK/retry/DLQ outcomes, and consumer idempotency.
 
-## 2. Vị trí của @RabbitHandler trong đường đi của message
+## 2. Where `@RabbitHandler` Sits in the Message Path
 
-Message được producer publish tới exchange, RabbitMQ định tuyến tới queue bằng binding, sau đó listener container nhận **delivery**. Spring AMQP chuyển đổi body thành một object Java và lựa chọn method `@RabbitHandler` phù hợp với **kiểu object đó**.
+A message is published by a producer to an exchange, routed by RabbitMQ to a queue via bindings, and received by a listener container as a **delivery**. Spring AMQP converts the body into a Java object and selects the `@RabbitHandler` method matching **that object's type**.
 
 ~~~mermaid
 flowchart LR
@@ -27,22 +27,22 @@ flowchart LR
     C --> S{"Payload type?"}
     S -->|"OrderCreated"| H1["@RabbitHandler<br/>onCreated"]
     S -->|"OrderCancelled"| H2["@RabbitHandler<br/>onCancelled"]
-    S -->|"Không có handler phù hợp"| H3["@RabbitHandler(isDefault=true)<br/>onUnknown, nếu có"]
+    S -->|"No matching handler"| H3["@RabbitHandler(isDefault=true)<br/>onUnknown, if present"]
 ~~~
 
-| Thành phần | Vai trò | Không đảm nhận |
+| Component | Role | Does Not Handle |
 |---|---|---|
-| Exchange và binding | Chọn queue nhận message | Không chọn method `@RabbitHandler` |
-| `@RabbitListener` trên class | Đăng ký một listener endpoint cho các queue được chỉ định | Không tự suy luận mọi kiểu DTO của các handler |
-| AMQP `MessageConverter` | Biến body bytes/properties thành Java payload | Không tự tạo business handler |
-| `@RabbitHandler` trên method | Xử lý payload có kiểu phù hợp | Không tạo thêm queue/consumer riêng cho từng method |
-| Error handler/ack mode | Xử lý lỗi listener, ack/reject/requeue theo cấu hình | Không biến một payload lỗi thành schema đúng |
+| Exchange and binding | Selects which queue receives the message | Does not select the `@RabbitHandler` method |
+| Class-level `@RabbitListener` | Registers one listener endpoint for the specified queues | Does not automatically infer all handler DTO types |
+| AMQP `MessageConverter` | Turns body bytes/properties into a Java payload | Does not invoke business handlers |
+| Method-level `@RabbitHandler` | Processes payloads of a matching type | Does not create extra queues/consumers per method |
+| Error handler / ack mode | Handles listener errors and ack/reject/requeue per config | Does not fix a malformed payload into a valid schema |
 
-**Điểm trọng tâm:** Một class-level `@RabbitListener(queues = "orders.events.q")` là **một endpoint listener**, không phải mỗi `@RabbitHandler` là một subscription RabbitMQ riêng. Các method cùng nhận delivery từ endpoint đó; Spring quyết định method sau bước conversion. Với nhiều instance ứng dụng cùng nghe một queue, chúng vẫn là **competing consumers**, không phải mỗi method đều nhận một bản message.
+**Core point:** A class-level `@RabbitListener(queues = "orders.events.q")` is **a single listener endpoint**—each `@RabbitHandler` is not a separate RabbitMQ subscription. All methods receive deliveries from that endpoint; Spring picks the method after conversion. With multiple application instances listening on the same queue, they remain **competing consumers**, rather than every method receiving a copy of each message.
 
-## 3. Hai cách sử dụng @RabbitListener
+## 3. Two Ways to Use `@RabbitListener`
 
-### 3.1. Đặt trên method: một method là endpoint
+### 3.1. Method-Level: One Method Is the Endpoint
 
 ~~~java
 import org.springframework.amqp.rabbit.annotation.RabbitListener;
@@ -53,14 +53,14 @@ public class SingleOrderListener {
 
     @RabbitListener(queues = "orders.created.q")
     public void onCreated(OrderCreated event) {
-        // Xử lý một loại message.
+        // Handle a single message type.
     }
 }
 ~~~
 
-Ở đây, framework biết method đích **trước khi** chuyển đổi message, nên có thể dùng kiểu tham số `OrderCreated` để hỗ trợ suy luận kiểu đích khi JSON không có type header, tùy converter và phiên bản.
+Here, the framework knows the target method **before** converting the message, so it can use the `OrderCreated` parameter type to help infer the target type when JSON lacks a type header, depending on the converter and version.
 
-### 3.2. Đặt trên class: nhiều @RabbitHandler
+### 3.2. Class-Level: Multiple `@RabbitHandler` Methods
 
 ~~~java
 import org.springframework.amqp.rabbit.annotation.RabbitHandler;
@@ -73,34 +73,34 @@ public class MultiOrderListener {
 
     @RabbitHandler
     public void onCreated(OrderCreated event) {
-        // Xử lý OrderCreated.
+        // Handle OrderCreated.
     }
 
     @RabbitHandler
     public void onCancelled(OrderCancelled event) {
-        // Xử lý OrderCancelled.
+        // Handle OrderCancelled.
     }
 }
 ~~~
 
-Ở kiểu này, listener container **chưa biết** phải chọn `onCreated` hay `onCancelled` khi bắt đầu chuyển body. Vì vậy, message converter cần xác định được kiểu payload (ví dụ dựa vào type headers, class mapper hoặc metadata được thỏa thuận). Sau khi conversion thành object, framework mới chọn đúng handler.
+In this style, the listener container **does not yet know** whether to call `onCreated` or `onCancelled` when it begins converting the body. Thus the message converter needs a way to determine the payload type (for example via type headers, a class mapper, or agreed metadata). Only after conversion produces an object does the framework select the matching handler.
 
-| Tiêu chí | Method-level `@RabbitListener` | Class-level `@RabbitListener` + `@RabbitHandler` |
+| Criterion | Method-level `@RabbitListener` | Class-level `@RabbitListener` + `@RabbitHandler` |
 |---|---|---|
-| Số method xử lý mỗi endpoint | Một method đích | Nhiều handler trong một class |
-| Thời điểm biết method đích | Trước bước conversion | Sau conversion, dựa trên Java payload type |
-| Suy ra target DTO từ method | Có thể, khi đủ điều kiện | **Không** dùng suy luận từ một method cụ thể trước conversion |
-| Header kiểu JSON có vai trò | Có thể không bắt buộc với concrete DTO | Thường quan trọng để converter ra đúng các DTO khác nhau |
-| Chọn theo routing key | Không, trừ khi code/endpoint thiết kế riêng | Không; handler chọn theo payload type |
-| Dùng raw AMQP `Message` làm payload chính | Phù hợp | Với raw message nên dùng method-level listener |
+| Processing methods per endpoint | One target method | Multiple handlers in one class |
+| When target method is known | Before conversion | After conversion, based on Java payload type |
+| Inferring target DTO from method | Possible when conditions allow | **Does not** infer from a single method before conversion |
+| Role of JSON type headers | May be optional for a concrete DTO | Usually crucial so the converter produces distinct DTOs |
+| Selection by routing key | No, unless custom code/endpoint design handles it | No; handler is chosen by payload type |
+| Using raw AMQP `Message` as primary payload | Supported | For raw messages, use a method-level listener |
 
-Không trộn kiểu `@RabbitListener` đặt riêng trên **mỗi** `@RabbitHandler` chỉ để tạo “nhiều handler của một listener”. Nếu muốn những queue hoàn toàn độc lập, nên tạo các method-level listeners hoặc bean riêng cho mỗi endpoint.
+Do not mix styles by placing `@RabbitListener` separately on **each** `@RabbitHandler` just to simulate "multiple handlers of one listener." If you want completely independent queues, create separate method-level listeners or separate beans per endpoint.
 
-## 4. Quy tắc chọn method @RabbitHandler
+## 4. Rules for Selecting a `@RabbitHandler` Method
 
-Theo cơ chế multi-method listeners của Spring AMQP, sau khi payload được chuyển đổi, hệ thống tìm **một method phù hợp duy nhất** với kiểu payload. Kiểu được so với **một tham số không có annotation**, hoặc **một tham số đánh dấu `@Payload`**. Những tham số metadata như `@Header` không phải là tiêu chí chọn method.
+Under Spring AMQP's multi-method listener mechanism, once the payload is converted, the framework searches for **a single unique method matching** the payload type. The type is matched against **a single unannotated parameter**, or **a parameter annotated with `@Payload`**. Metadata parameters like `@Header` are not method selection criteria.
 
-Ví dụ:
+Example:
 
 ~~~java
 import org.springframework.amqp.support.AmqpHeaders;
@@ -116,19 +116,19 @@ public void onCreated(
 }
 ~~~
 
-Handler ở đây vẫn được chọn vì payload là `OrderCreated`, **không phải** vì giá trị của `routingKey`. `@Header` bổ sung dữ liệu cho method sau khi method đã được chọn.
+The handler here is still chosen because the payload is `OrderCreated`, **not** because of the `routingKey` value. `@Header` supplies extra data to the method after the method has been selected.
 
-Những quy tắc cần nhớ:
+Rules to remember:
 
-1. **Kiểu của payload sau conversion** phải tương thích với tham số payload của handler.
-2. **Một handler phù hợp duy nhất** mới có thể được gọi. Nhiều handler khớp mơ hồ là lỗi cần giải quyết ở thiết kế chữ ký.
-3. Nếu không có handler phù hợp, một handler `@RabbitHandler(isDefault = true)` có thể được dùng làm fallback.
-4. Nếu cả handler thông thường lẫn fallback đều không xử lý được message, lỗi đi qua cơ chế error handling của listener container.
-5. Không dựa vào **thứ tự khai báo method** trong source Java để ưu tiên một handler.
+1. **The converted payload type** must be compatible with the handler's payload parameter.
+2. **A single unique matching handler** must be resolved to be invoked. Multiple ambiguous matches represent a signature design error to fix.
+3. If no handler matches, a `@RabbitHandler(isDefault = true)` method can serve as a fallback.
+4. If neither normal handlers nor a fallback can handle the message, the error flows into the listener container's error handling.
+5. Never rely on **method declaration order** in Java source code to prioritize one handler over another.
 
-### Không chọn theo routing key, eventType hoặc method name
+### Not Selected by Routing Key, `eventType`, or Method Name
 
-Giả sử hai message có cùng kiểu Java `OrderEvent`, nhưng routing key lần lượt là `order.created` và `order.cancelled`. Viết hai method:
+Suppose two messages share the same Java type `OrderEvent`, with routing keys `order.created` and `order.cancelled`. Writing two methods:
 
 ~~~java
 @RabbitHandler
@@ -138,19 +138,19 @@ public void created(OrderEvent event) { /* ... */ }
 public void cancelled(OrderEvent event) { /* ... */ }
 ~~~
 
-**Không phải** là cách phân luồng hợp lệ: cả hai cùng khai báo một payload type, dù tên method khác nhau. Spring không thể dựa vào tên method hay routing key để chọn. Bạn cần tạo **hai kiểu payload riêng** (`OrderCreated`, `OrderCancelled`) hoặc một handler duy nhất tự dispatch theo `eventType`, hoặc tách queue/listener ở tầng topology.
+Is **not** valid dispatch logic: both declare the exact same payload type, regardless of differing method names. Spring cannot pick based on method name or routing key. You need **two distinct payload types** (`OrderCreated`, `OrderCancelled`), a single handler that dispatches on `eventType`, or separate queues/listeners in your topology.
 
-### Kiểu kế thừa và ambiguity
+### Inheritance and Ambiguity
 
-Ví dụ nếu payload là `String` mà một handler nhận `CharSequence`, handler khác nhận `java.io.Serializable`, cả hai interface đều có thể gán được từ String. Không nên kỳ vọng Spring tự chọn đúng ý nghiệp vụ. Thiết kế kiểu handler không chồng lấp, và kiểm thử payload thực tế để bảo đảm phương thức được chọn duy nhất.
+For instance, if the payload is `String` while one handler accepts `CharSequence` and another accepts `java.io.Serializable`, both interfaces are assignable from `String`. Do not expect Spring to guess your business intent. Design non-overlapping handler types and test with real payloads to ensure a single method is selected unambiguously.
 
-## 5. Ví dụ hoàn chỉnh với hai DTO
+## 5. Complete Example with Two DTOs
 
-Giả sử cùng queue `orders.events.q` nhận hai loại event. Một service dùng `RabbitTemplate` phát DTO, class-level listener xử lý tùy loại.
+Suppose a single queue `orders.events.q` receives two event types. A service uses `RabbitTemplate` to publish DTOs, and a class-level listener handles each by type.
 
-### 5.1. Định nghĩa hợp đồng event
+### 5.1. Defining the Event Contracts
 
-Ví dụ dưới đây dùng Java `record`; có thể thay bằng POJO nếu phiên bản Java/Jackson của dự án chưa phù hợp. Đặt mỗi `public record` trong **một file Java riêng**.
+The example below uses Java `record`; you can substitute POJOs if your Java/Jackson version does not fit. Place each `public record` in **a separate Java file**.
 
 ~~~java
 // OrderCreated.java
@@ -178,9 +178,9 @@ public record OrderCancelled(
 }
 ~~~
 
-Lựa chọn hai Java types riêng có ý nghĩa quan trọng: **đây là thứ Spring dùng để phân phối tới `@RabbitHandler`** sau conversion. Trường `schemaVersion` giúp quản trị hợp đồng JSON, còn `eventId` giúp consumer xử lý trùng theo logic nghiệp vụ. Hai trường này **không tự thay thế** type mapping.
+Choosing two distinct Java types is crucial: **this is what Spring uses to dispatch to `@RabbitHandler`** after conversion. `schemaVersion` helps govern the JSON contract, while `eventId` helps the consumer deduplicate business logic. These two fields **do not replace** type mapping on their own.
 
-### 5.2. Định tuyến RabbitMQ: một queue, hai binding
+### 5.2. RabbitMQ Routing: One Queue, Two Bindings
 
 ~~~java
 import org.springframework.amqp.core.Binding;
@@ -222,13 +222,13 @@ public class OrdersTopology {
 }
 ~~~
 
-Đây là **routing của broker**: direct exchange chọn queue khi routing key khớp một trong hai binding. Hai key đều dẫn vào **cùng** queue. Việc chọn `onCreated` hay `onCancelled` diễn ra **sau đó trong Java**, không xảy ra ở RabbitMQ.
+This is **broker routing**: the direct exchange selects the queue when the routing key matches either binding. Both keys lead into the **same** queue. Choosing `onCreated` vs. `onCancelled` happens **later in Java**, not in RabbitMQ.
 
-Bean `Queue`, `DirectExchange`, `Binding` chỉ được khai báo lên broker khi có hạ tầng khai báo phù hợp như `RabbitAdmin`, cùng vhost và quyền cấu hình. Nếu topology đã có do IaC quản lý, không tạo các bean mâu thuẫn chỉ để listener khởi động.
+`Queue`, `DirectExchange`, and `Binding` beans are only declared on the broker when declaration infrastructure such as `RabbitAdmin`, the right vhost, and configure permissions are present. If topology is already managed by IaC, do not define conflicting beans just to start a listener.
 
-### 5.3. JSON converter dùng chung cho producer và listener
+### 5.3. Shared JSON Converter for Producer and Listener
 
-Với **Spring AMQP 3.x / Jackson 2**, có thể khai báo converter:
+With **Spring AMQP 3.x / Jackson 2**, you can declare a converter:
 
 ~~~java
 import org.springframework.amqp.support.converter.Jackson2JsonMessageConverter;
@@ -246,11 +246,11 @@ public class AmqpMessageConfig {
 }
 ~~~
 
-Trong ứng dụng Spring Boot được auto-configure theo cách thông thường, `MessageConverter` bean phù hợp có thể được gắn vào `RabbitTemplate` và listener factory. Nếu tự tạo `RabbitTemplate` hoặc listener factory, phải **kiểm tra converter thực tế trên cả hai phía**, tránh để publisher dùng JSON mà listener vẫn dùng `SimpleMessageConverter`.
+In a standard auto-configured Spring Boot app, an appropriate `MessageConverter` bean is automatically wired into `RabbitTemplate` and the listener factory. If you manually instantiate `RabbitTemplate` or the listener factory, **verify the actual converter on both sides** so the publisher does not send JSON while the listener still uses `SimpleMessageConverter`.
 
-Với **Spring AMQP 4.0+ / Jackson 3**, converter tương ứng là `JacksonJsonMessageConverter`; không copy import Jackson 2 hoặc constructor mapper Jackson 2 sang nhánh Jackson 3. Các ví dụ khác của bài dùng API `MessageConverter` chung, nhưng class cụ thể cần được chọn theo phiên bản Spring AMQP thực sự được resolve bởi BOM/dependency graph.
+With **Spring AMQP 4.0+ / Jackson 3**, the corresponding converter is `JacksonJsonMessageConverter`; do not copy Jackson 2 imports or Jackson 2 mapper constructors into a Jackson 3 setup. Other examples in this lesson use the general `MessageConverter` API, so choose the concrete class matching the Spring AMQP version resolved by your BOM/dependency graph.
 
-### 5.4. Producer phát hai kiểu object
+### 5.4. Producer Publishing Two Object Types
 
 ~~~java
 import com.example.orders.events.OrderCancelled;
@@ -284,9 +284,9 @@ public class OrdersPublisher {
 }
 ~~~
 
-`convertAndSend` dùng converter của template để biến DTO thành JSON bytes/properties khi converter JSON được cấu hình. Spring JSON converter thường gửi metadata kiểu như `__TypeId__` theo cách mapper hoạt động; consumer dùng thông tin đó để dựng lại Java type **trước khi chọn handler**. Không coi tên DTO trong Java là một phần bắt buộc của giao thức RabbitMQ; đây là chi tiết thỏa thuận serialization phía ứng dụng.
+`convertAndSend` uses the template's converter to turn DTOs into JSON bytes/properties when a JSON converter is configured. Spring's JSON converter typically sends type metadata like `__TypeId__` via its mapper; the consumer uses that metadata to reconstruct the Java type **before selecting the handler**. Do not treat Java DTO class names as a mandatory part of the RabbitMQ protocol; this is an application-level serialization agreement.
 
-### 5.5. Class-level listener và hai handler
+### 5.5. Class-Level Listener and Two Handlers
 
 ~~~java
 import com.example.orders.events.OrderCancelled;
@@ -308,24 +308,24 @@ public class OrdersMultiHandler {
             @Header(AmqpHeaders.RECEIVED_ROUTING_KEY) String key) {
         System.out.printf(
                 "CREATED id=%s key=%s%n", event.eventId(), key);
-        // Ghi nhận eventId để xử lý trùng trước khi tác động nghiệp vụ.
+        // Record eventId for deduplication before applying business changes.
     }
 
     @RabbitHandler
     public void onCancelled(OrderCancelled event) {
         System.out.printf("CANCELLED id=%s%n", event.eventId());
-        // Quy trình hủy đơn hàng.
+        // Order cancellation flow.
     }
 }
 ~~~
 
-Với JSON converter đã xác định đúng `OrderCreated`, Spring gọi `onCreated`; với `OrderCancelled`, gọi `onCancelled`. `@Header(AmqpHeaders.RECEIVED_ROUTING_KEY)` lấy metadata của delivery để log/kiểm tra, **không phải** điều kiện Spring dùng để chọn handler.
+Once the JSON converter resolves `OrderCreated`, Spring invokes `onCreated`; for `OrderCancelled`, it invokes `onCancelled`. `@Header(AmqpHeaders.RECEIVED_ROUTING_KEY)` retrieves delivery metadata for logging/checking, **not** as a condition Spring uses to pick the handler.
 
-**Vấn đề dễ bỏ qua:** `@RabbitListener(id = "orders-multi", queues = "orders.events.q")` chỉ đăng ký một listener endpoint. Nếu cần tăng throughput, có thể điều chỉnh concurrency của container theo yêu cầu, nhưng mỗi replica/consumer vẫn chỉ nhận từng delivery rồi phân phối tới **một** handler tương ứng.
+**Easy-to-miss detail:** `@RabbitListener(id = "orders-multi", queues = "orders.events.q")` registers only one listener endpoint. To increase throughput, you can tune container concurrency as needed, yet each replica/consumer still receives one delivery at a time and dispatches it to **one** matching handler.
 
-## 6. Default handler: @RabbitHandler(isDefault = true)
+## 6. Default Handler: `@RabbitHandler(isDefault = true)`
 
-Nếu không có method nào phù hợp với kiểu payload, bạn có thể khai báo **một** fallback handler:
+If no method matches the payload type, you can declare **one** fallback handler:
 
 ~~~java
 @RabbitHandler(isDefault = true)
@@ -339,54 +339,54 @@ public void onUnknown(Object payload) {
 }
 ~~~
 
-Handler này có thể bổ sung vào class `OrdersMultiHandler`. Tính năng `isDefault` có từ Spring AMQP **2.0.3**; chỉ được khai báo **tối đa một default method** trong tập handler. Fallback chạy khi không tìm thấy method phù hợp từ các handler thông thường; đừng coi nó là giải pháp giải quyết **hai handler cùng khớp** một kiểu payload. Trường hợp mơ hồ cần sửa chữ ký hoặc conversion, không thể dựa vào default để chọn ngẫu nhiên.
+This handler can be added to `OrdersMultiHandler`. The `isDefault` feature has been available since Spring AMQP **2.0.3**; **at most one default method** may be declared in the handler set. The fallback runs when no regular handler matches; do not treat it as a workaround for **two handlers matching** the same payload type. Ambiguities must be fixed in signatures or conversion rather than relying on a default.
 
-### Chọn hành vi fallback theo nghiệp vụ
+### Choosing Fallback Behavior by Business Need
 
-| Hành vi fallback | Tác động | Khi nào dùng? |
+| Fallback Behavior | Effect | When to Use |
 |---|---|---|
-| Log ngắn rồi trả về bình thường | Container có thể ack delivery theo chế độ AUTO | Chỉ khi message lạ **được phép bỏ qua** theo hợp đồng |
-| Ném exception | Đi vào error handler/requeue/retry/DLQ theo cấu hình | Khi cần báo lỗi dữ liệu/đưa vào quarantine |
-| Ghi lại event lạ vào hệ thống riêng rồi trả về | Có thể lưu dấu vết nhưng phải thiết kế transaction/idempotency | Khi cần kiểm tra schema mới mà không làm nghẽn queue |
-| Dispatch thủ công theo field `eventType` | Fallback trở thành bộ chọn nghiệp vụ thứ hai | Khi payload cố ý là envelope và không thể dùng typed handlers |
+| Log briefly and return normally | Container may ack delivery in AUTO mode | Only when unknown messages **are allowed to be ignored** by contract |
+| Throw an exception | Enters configured error handler/requeue/retry/DLQ | When data errors must be reported or quarantined |
+| Persist unknown event elsewhere and return | Preserves trace, though requires transaction/idempotency design | When inspecting new schemas without stalling the queue |
+| Manually dispatch by `eventType` field | Fallback becomes a secondary business router | When payload is intentionally an envelope and typed handlers cannot be used |
 
-Trong ví dụ, ném `IllegalArgumentException` nhằm thể hiện lỗi dữ liệu không được hỗ trợ. **Không mặc định** exception này tự đi vào DLQ: việc requeue, retry, reject và dead-letter còn phụ thuộc `AcknowledgeMode`, error handler, retry interceptor, DLX/binding và policy thực tế. Với message “poison” có thể gây lỗi lặp đi lặp lại, hãy cấu hình điểm dừng rõ ràng.
+In the example, throwing `IllegalArgumentException` signals an unsupported data error. **Do not assume** this exception goes straight to the DLQ: requeuing, retries, rejections, and dead-lettering still depend on `AcknowledgeMode`, the error handler, retry interceptors, DLX/bindings, and active policies. For poison messages that fail repeatedly, configure an explicit stop condition.
 
-Nếu muốn xử lý raw `org.springframework.amqp.core.Message` mà không convert body, tài liệu Spring AMQP khuyến nghị dùng **method-level `@RabbitListener`** thay vì dựa vào `@RabbitHandler` của class-level listener. Default handler nhận payload **đã chuyển đổi**, không phải một raw AMQP message được bảo đảm.
+If you want to process a raw `org.springframework.amqp.core.Message` without converting its body, Spring AMQP documentation recommends using a **method-level `@RabbitListener`** instead of relying on `@RabbitHandler` in a class-level listener. The default handler receives the **converted** payload, not a guaranteed raw AMQP message.
 
-## 7. Tại sao JSON converter quyết định việc chọn handler?
+## 7. Why the JSON Converter Governs Handler Selection
 
-Đây là phần khó nhất của multi-method listener. Khi một message đến, Spring thực hiện theo thứ tự:
+This is the trickiest part of multi-method listeners. When a message arrives, Spring executes in sequence:
 
 ~~~mermaid
 flowchart TD
     M["AMQP Message<br/>JSON body + headers"] --> A{"AMQP MessageConverter"}
-    A -->|"Tạo OrderCreated"| C["Payload type = OrderCreated"]
-    A -->|"Tạo OrderCancelled"| D["Payload type = OrderCancelled"]
-    A -->|"Thiếu type mapping<br/>tạo Map/byte[]/String"| U["Payload type khác"]
+    A -->|"Produces OrderCreated"| C["Payload type = OrderCreated"]
+    A -->|"Produces OrderCancelled"| D["Payload type = OrderCancelled"]
+    A -->|"Missing type mapping<br/>produces Map/byte[]/String"| U["Other payload type"]
     C --> H1["@RabbitHandler(OrderCreated)"]
     D --> H2["@RabbitHandler(OrderCancelled)"]
-    U --> F{"Có default handler?"}
-    F -->|Có| HD["@RabbitHandler(isDefault=true)"]
-    F -->|Không| ERR["Lỗi không tìm thấy handler phù hợp"]
+    U --> F{"Has default handler?"}
+    F -->|Yes| HD["@RabbitHandler(isDefault=true)"]
+    F -->|No| ERR["No matching handler found error"]
 ~~~
 
-### 7.1. Method-level listener có lợi thế suy luận type
+### 7.1. Method-Level Listeners Have a Type Inference Advantage
 
-Khi `@RabbitListener` đặt trực tiếp trên một method có **một** tham số payload kiểu cụ thể, framework có thể đưa inferred argument type cho converter. Khi `@RabbitListener` đặt trên class có nhiều `@RabbitHandler`, framework **không biết handler đích trước khi conversion**, nên không thể suy inferred type từ một method như trường hợp một handler.
+When `@RabbitListener` sits directly on a method with **one** typed payload parameter, the framework can pass the inferred argument type to the converter. When `@RabbitListener` sits on a class with multiple `@RabbitHandler` methods, the framework **does not know the target handler before conversion**, so it cannot infer a target type from a single method as in the single-handler case.
 
-Vì vậy, chỉ tạo DTO `OrderCreated` và viết:
+Therefore, merely creating the `OrderCreated` DTO and writing:
 
 ~~~java
 @RabbitHandler
 public void handle(OrderCreated event) { /* ... */ }
 ~~~
 
-không đủ nếu incoming body là JSON nhưng converter chỉ trả `LinkedHashMap` do **thiếu type header và không có type mapping**. Handler `OrderCreated` không được chọn chỉ vì JSON có các key `orderId` và `totalAmount`.
+is not enough if the incoming body is JSON and the converter only returns a `LinkedHashMap` due to **missing type headers and no type mapping**. The `OrderCreated` handler will not be picked just because the JSON happens to contain `orderId` and `totalAmount` keys.
 
-### 7.2. Tình huống JSON từ producer Spring
+### 7.2. JSON from a Spring Producer
 
-Một producer `RabbitTemplate` với Jackson JSON converter phù hợp có thể gửi:
+A `RabbitTemplate` producer with an appropriate Jackson JSON converter might send:
 
 ~~~text
 body: {"eventId":"evt-101","orderId":"O-101",...}
@@ -395,11 +395,11 @@ headers:
   __TypeId__: com.example.orders.events.OrderCreated
 ~~~
 
-Đây là **ví dụ minh họa**, không phải yêu cầu bắt buộc mọi producer JSON phải gửi Java class name. Bên nhận cần có class tương ứng và quyền type mapping thích hợp. Nếu class/package khác nhau, hãy ánh xạ type alias thay vì phụ thuộc tên class Java.
+This is an **illustration**, not a requirement that every JSON producer must send Java class names. The receiver must have the matching class and proper type-mapping permissions. If class/package names differ, map type aliases instead of coupling to Java class names.
 
-### 7.3. Tình huống JSON từ producer không phải Java
+### 7.3. JSON from a Non-Java Producer
 
-Một producer viết bằng Node.js/Go/Python thường chỉ gửi JSON body và `contentType = application/json`:
+A producer written in Node.js, Go, or Python typically sends only a JSON body and `contentType = application/json`:
 
 ~~~json
 {
@@ -410,22 +410,22 @@ Một producer viết bằng Node.js/Go/Python thường chỉ gửi JSON body v
 }
 ~~~
 
-Nếu không có type headers và converter không có thông tin khác, việc deserialize JSON thành `Map` thường là hành vi bình thường. Khi ấy không thể tự động chọn `@RabbitHandler(OrderCreated)` chỉ dựa trên `eventType` nằm trong JSON.
+Without type headers or additional converter configuration, deserializing JSON into a `Map` is normal behavior. In that case, Spring cannot automatically pick `@RabbitHandler(OrderCreated)` solely from `eventType` inside the JSON body.
 
-Các hướng thiết kế hợp lý:
+Reasonable design approaches:
 
-1. **Thống nhất type alias trong AMQP headers** (ví dụ `__TypeId__ = order.created.v1`) và ánh xạ alias → DTO ở consumer.
-2. **Dùng method-level listener** với DTO cụ thể trên các queue tách biệt, khi routing topology cho phép.
-3. **Dùng một envelope type** (ví dụ `EventEnvelope`) và một handler phân nhánh bằng `eventType`, nếu chủ ý giữ một wire contract độc lập Java types.
-4. **Dùng custom converter** có hợp đồng ánh xạ `eventType` hoặc application header đến DTO an toàn trước khi handler selection.
+1. **Agree on a type alias in AMQP headers** (e.g., `__TypeId__ = order.created.v1`) and map alias → DTO on the consumer.
+2. **Use method-level listeners** with concrete DTOs on separate queues, when routing topology allows.
+3. **Use an envelope type** (e.g., `EventEnvelope`) and a single handler branching on `eventType`, if you intentionally want a Java-independent wire contract.
+4. **Use a custom converter** with a contract mapping `eventType` or an application header safely to DTOs before handler selection.
 
-Không nên dựa vào class name do producer không tin cậy gửi để tự ý instantiate các class tùy ý trong JVM.
+Never trust arbitrary class names sent by untrusted producers to instantiate arbitrary classes in the JVM.
 
-## 8. Ánh xạ logical type ID thay cho tên class Java
+## 8. Mapping Logical Type IDs Instead of Java Class Names
 
-Nếu nhiều service triển khai bằng Java nhưng có package khác nhau, logical type IDs giúp giảm coupling. Ví dụ producer ghi `__TypeId__: order.created.v1`, consumer ánh xạ alias này thành `OrderCreated.class`.
+When multiple Java services use different package layouts, logical type IDs reduce coupling. For example, the producer sets `__TypeId__: order.created.v1`, and the consumer maps that alias to `OrderCreated.class`.
 
-Với nhánh **Spring AMQP 3.x / Jackson 2**, có thể cấu hình `DefaultClassMapper`:
+With **Spring AMQP 3.x / Jackson 2**, you can configure `DefaultClassMapper`:
 
 ~~~java
 import com.example.orders.events.OrderCancelled;
@@ -457,20 +457,20 @@ public class EventTypeMappingConfig {
 }
 ~~~
 
-Đây là **phương án thay thế** bean converter đơn giản ở mục 5.3, **không** thêm cả hai bean cùng mục đích vào một cấu hình mà không xác định converter nào đang được dùng. Khi mapper được dùng ở producer và consumer, alias có thể được ghi/đọc tương ứng; với producer khác ngôn ngữ, cần bảo đảm header thực tế trùng alias đã định nghĩa.
+This is an **alternative** to the simple converter bean in Section 5.3—**do not** place both beans serving the same role in one configuration without knowing which converter is active. When the mapper is shared by producer and consumer, aliases are written/read consistently; for non-Java producers, ensure the header matches the defined aliases.
 
-**Cẩn trọng với version:** API cụ thể của class mapper, constructor, trusted packages và Jackson mapper thay đổi theo nhánh Spring AMQP. Với Spring AMQP 4.0+/Jackson 3, hãy dùng converter và type mapper tương thích, không gắn bừa `ObjectMapper` Jackson 2 vào class mới. Nếu muốn chuyển alias mapping sang nhánh 4.x, kiểm tra Javadoc cho `JacksonJsonMessageConverter`, `DefaultJacksonJavaTypeMapper` hoặc mapper tương ứng trong phiên bản thực tế.
+**Watch out for version differences:** specific APIs for class mappers, constructors, trusted packages, and Jackson mappers change across Spring AMQP lines. For Spring AMQP 4.0+/Jackson 3, use compatible converters and type mappers rather than passing a Jackson 2 `ObjectMapper` into newer classes. When migrating alias mapping to 4.x, check the Javadoc for `JacksonJsonMessageConverter`, `DefaultJacksonJavaTypeMapper`, or the equivalent mapper in your exact version.
 
-### Trách nhiệm bảo mật của type mapping
+### Security Responsibilities of Type Mapping
 
-- Dùng alias được quản lý tập trung và giới hạn class DTO có thể deserialize.
-- Kiểm tra trusted packages/class mapper khi producer không tin cậy; tránh cho phép `*` một cách tùy tiện.
-- `__TypeId__` chỉ là metadata do producer gửi, **không phải chứng minh danh tính producer**.
-- Nếu dùng hai class khác nhau có cùng schema, thỏa thuận rõ `schemaVersion`, unknown fields và thời gian duy trì tương thích.
+- Use centrally managed aliases and restrict which DTO classes may be deserialized.
+- Lock down trusted packages/class mappers when producers are untrusted; avoid blindly allowing `*`.
+- `__TypeId__` is merely producer-supplied metadata, **not proof of producer identity**.
+- When separate classes share a schema, agree explicitly on `schemaVersion`, unknown fields, and compatibility windows.
 
-## 9. Tham số method: payload, headers và metadata
+## 9. Method Parameters: Payload, Headers, and Metadata
 
-`@RabbitHandler` có thể nhận thêm metadata mà không thay đổi tiêu chí chọn handler.
+`@RabbitHandler` can accept additional metadata without changing handler selection criteria.
 
 ~~~java
 import org.springframework.amqp.support.AmqpHeaders;
@@ -489,73 +489,73 @@ public void onCancelled(
 }
 ~~~
 
-Lưu ý:
+Notes:
 
-- Một tham số payload không có annotation thường được hiểu là payload; đặt `@Payload` giúp mã nguồn rõ ý định.
-- `@Header` đọc application/AMQP metadata sau conversion và selection; header bị thiếu có thể gây lỗi binding argument nếu bạn khai báo nó là bắt buộc.
-- Thêm **hai tham số không được đánh dấu rõ vai trò** có thể khiến framework không xác định được payload parameter.
-- Không trộn `org.springframework.messaging.Message` với `org.springframework.amqp.core.Message`; các type phục vụ những tầng xử lý khác nhau.
-- Nếu muốn kiểm tra route-specific business invariant, đọc received routing key **sau khi handler đã được chọn**.
+- A single unannotated payload parameter is normally treated as the payload; adding `@Payload` makes intent explicit.
+- `@Header` reads application/AMQP metadata after conversion and selection; a missing header causes an argument binding failure if declared as required.
+- Adding **two unmarked parameters** can prevent the framework from identifying the payload parameter.
+- Do not confuse `org.springframework.messaging.Message` with `org.springframework.amqp.core.Message`; they serve different processing layers.
+- If you need to enforce route-specific business invariants, inspect the received routing key **after the handler has been selected**.
 
-Không cố sử dụng `@RabbitHandler` như annotation định tuyến động theo một header hoặc exchange name. Cần chọn một chiến lược rõ ràng: broker route tới queue; converter chọn Java type; handler xử lý nghiệp vụ.
+Do not try to use `@RabbitHandler` as a dynamic routing annotation based on a header or exchange name. Keep responsibilities clear: the broker routes to a queue; the converter determines the Java type; the handler executes business logic.
 
-## 10. Handler không khớp, ambiguity và exception
+## 10. Unmatched Handlers, Ambiguity, and Exceptions
 
-| Hiện tượng | Nguyên nhân thường gặp | Cách xử lý |
+| Symptom | Common Cause | Resolution |
 |---|---|---|
-| Không có handler phù hợp | Converted payload là `Map` nhưng chỉ có handler DTO | Kiểm tra JSON converter, type header hoặc class mapper |
-| Handler khác dự kiến được chọn | Payload thực tế khác kiểu kỳ vọng | Log class name/ID an toàn; kiểm tra serializer và alias |
-| Có nhiều handler cùng khớp | Hai method nhận cùng type hoặc các interface/supertype chồng lấp | Thiết kế tập type không mơ hồ, bỏ method dư |
-| `@RabbitHandler(isDefault=true)` chạy thường xuyên | Message không được chuyển thành DTO cụ thể | Điều tra converter thay vì dùng fallback để che lỗi |
-| Lỗi parse JSON | Body sai cú pháp, content type/charset khác hợp đồng | Chặn poison message; phân loại lỗi vĩnh viễn |
-| Lỗi trusted packages | Header type trỏ đến class/package không được phép | Kiểm tra nguồn gửi, mapping và policy tin cậy |
-| Fallback ném exception rồi message requeue liên tục | Error handler/requeue mặc định chưa phù hợp | Thiết kế retry giới hạn và DLX/DLQ |
-| Routing key đúng nhưng handler không chạy | Routing chỉ đưa message tới queue; conversion/dispatch hỏng | Kiểm tra container logs và queue unacked/DLQ |
+| No matching handler | Converted payload is a `Map`, while handlers expect DTOs | Check JSON converter, type header, or class mapper |
+| Unexpected handler runs | Actual payload has a different type than expected | Log class name/ID safely; check serializer and aliases |
+| Multiple handlers match | Two methods accept the same type or overlapping interfaces/supertypes | Design unambiguous types and remove redundant methods |
+| `@RabbitHandler(isDefault=true)` runs frequently | Messages are not converting to concrete DTOs | Investigate the converter instead of hiding errors with fallback |
+| JSON parse error | Malformed body or mismatched content type/charset | Block poison messages; classify as permanent error |
+| Trusted packages error | Type header points to a disallowed class/package | Verify sender, mapping, and trust policy |
+| Fallback throws exception and message requeues endlessly | Default error handler/requeue setting inappropriate | Configure bounded retries and DLX/DLQ |
+| Right routing key, but handler does not run | Routing only delivers to the queue; conversion/dispatch failed | Inspect container logs and queue unacked/DLQ |
 
-### Tại sao không nên thêm @RabbitHandler(Object) tùy tiện?
+### Why You Shouldn't Arbitrarily Add `@RabbitHandler(Object)`
 
-Một method thường (không `isDefault=true`) nhận `Object` có thể match rất rộng vì phần lớn payload Java đều gán được cho `Object`. Kết hợp nó với nhiều handler cụ thể dễ tạo lựa chọn khó hiểu. Khi cần fallback, hãy **đánh dấu `isDefault = true`** để truyền đạt rõ ý định và kiểm thử với payload unknown.
+A regular (non-`isDefault=true`) method accepting `Object` matches almost everything since nearly any Java payload is assignable to `Object`. Mixing it with specific handlers easily creates confusing match conflicts. When you need a fallback, **mark it with `isDefault = true`** to communicate clear intent and test with unknown payloads.
 
-### Khi không có default handler
+### When No Default Handler Exists
 
-Nếu converted payload không khớp handler nào, framework có thể báo lỗi chọn method trước khi vào business handler. Exception được xử lý bởi listener container/error handler, không phải tự động bởi một method không mang `@RabbitHandler`. Hãy kiểm tra log đầy đủ của listener endpoint và không đoán rằng message đã đến DLQ.
+If the converted payload matches no handler, the framework raises a method-selection error before entering any business handler. The exception is handled by the listener container/error handler, not automatically caught by an unannotated method. Check complete listener endpoint logs rather than assuming the message landed in a DLQ.
 
-### Khi lỗi xảy ra trước dispatch
+### When Failures Happen Before Dispatch
 
-Nếu JSON body sai cú pháp hoặc bị chặn vì type header không hợp lệ, **conversion có thể thất bại trước khi Spring chọn bất kỳ `@RabbitHandler` nào**. Default handler cũng không thể “bắt” mọi conversion exception. Những lỗi này phải được xử lý qua container error handling, retry/reject/DLX hoặc công cụ quản trị lỗi đã thiết kế.
+If the JSON body is malformed or blocked by an invalid type header, **conversion fails before Spring selects any `@RabbitHandler`**. Even a default handler cannot "catch" pre-dispatch conversion exceptions. Handle those via container error handling, retry/reject/DLX, or dedicated error management tools.
 
-## 11. Ack, retry, dead-letter và tính đúng một lần
+## 11. Ack, Retry, Dead-Lettering, and Deduplication
 
-Đổi `@RabbitListener` từ method-level sang class-level **không** tự thay đổi semantics ack. Container vẫn quyết định nhận delivery, điều phối method, gửi acknowledgement và xử lý exception theo cấu hình.
+Switching `@RabbitListener` from method-level to class-level **does not** automatically change ack semantics. The container still manages delivery reception, method dispatch, acknowledgements, and exception handling per configuration.
 
 ~~~mermaid
 flowchart TD
     Q["RabbitMQ queue<br/>delivery"] --> C["MessageConverter"]
-    C -->|"Conversion lỗi"| X["Listener error handling"]
-    C -->|"Conversion thành Java object"| D{"Handler selection"}
-    D -->|"Chọn duy nhất"| H["@RabbitHandler được gọi"]
-    D -->|"Không khớp / mơ hồ"| X
-    H -->|"Business xử lý thành công"| ACK["Ack theo container ack mode"]
-    H -->|"Business ném exception"| X
-    X --> POLICY["Retry/requeue/reject/DLX<br/>theo cấu hình"]
+    C -->|"Conversion fails"| X["Listener error handling"]
+    C -->|"Converted to Java object"| D{"Handler selection"}
+    D -->|"Unique match"| H["@RabbitHandler invoked"]
+    D -->|"No match / ambiguous"| X
+    H -->|"Business processing succeeds"| ACK["Ack per container ack mode"]
+    H -->|"Business throws exception"| X
+    X --> POLICY["Retry/requeue/reject/DLX<br/>per configuration"]
 ~~~
 
-| Chủ đề | Ý nghĩa khi dùng @RabbitHandler |
+| Topic | Meaning When Using `@RabbitHandler` |
 |---|---|
-| `AcknowledgeMode.AUTO` | Container thường ack sau khi listener xử lý thành công; có xử lý lỗi nếu thất bại |
-| `AcknowledgeMode.MANUAL` | Ứng dụng chịu trách nhiệm ack/nack trên channel của delivery |
-| Retry | Có thể retry ở listener/container hoặc dùng topology retry riêng |
-| Dead-letter | Message chỉ được đưa tới DLX khi broker nhận các điều kiện dead-letter phù hợp, với topology đã khai báo |
-| Idempotency | Mỗi logical event nên có ID ổn định; consumer có thể nhận lại sau disconnect |
-| Publisher confirms | Xác nhận broker xử lý publish, không xác nhận handler nào chạy hay nghiệp vụ thành công |
+| `AcknowledgeMode.AUTO` | Container normally acks after listener succeeds; invokes error handling on failure |
+| `AcknowledgeMode.MANUAL` | Application is responsible for ack/nack on the delivery's channel |
+| Retry | Retries can happen at the listener/container level or via dedicated retry topology |
+| Dead-letter | Messages only reach a DLX when broker dead-letter conditions are met with declared topology |
+| Idempotency | Every logical event should carry a stable ID; consumers may redeliver after disconnects |
+| Publisher confirms | Confirms the broker accepted the publish, not which handler ran or that business logic succeeded |
 
-Nếu một handler cập nhật database rồi exception trước khi ack, message có thể được redeliver. Nếu business method được gọi hai lần, `@RabbitHandler` không giúp chống trùng. Cần lưu/deduplicate `eventId` trong phạm vi dữ liệu nghiệp vụ thích hợp, và hiểu transaction boundary giữa database với RabbitMQ.
+If a handler updates the database and then throws before acking, the message can be redelivered. When the business method runs a second time, `@RabbitHandler` does not prevent duplicates. Persist/deduplicate `eventId` within the appropriate business boundary and understand the transaction boundary between your database and RabbitMQ.
 
-**Không giả định “một queue + nhiều handler” là một transaction cho tất cả loại event.** Mỗi delivery được tiêu thụ và xác nhận theo cơ chế bình thường; các handler là nhánh xử lý cho từng message.
+**Do not assume "one queue + multiple handlers" acts as a single cross-event transaction.** Each delivery is consumed and acknowledged individually; handlers are simply per-message processing branches.
 
-## 12. Dùng @RabbitHandler với nhiều queue hay nhiều service?
+## 12. Using `@RabbitHandler` Across Multiple Queues or Multiple Services
 
-Một class-level listener có thể chỉ định nhiều queue, ví dụ:
+A class-level listener can specify multiple queues, for example:
 
 ~~~java
 @RabbitListener(queues = { "orders.events.q", "orders.audit.q" })
@@ -568,55 +568,55 @@ public class SharedHandlers {
 }
 ~~~
 
-Spring vẫn chọn handler theo **payload type**. Tên queue nào vừa giao message **không** tự chọn method. Dù cấu hình được, việc nghe nhiều queue có thể làm trách nhiệm nghiệp vụ/khả năng quan sát khó rõ ràng. Chỉ gom khi chúng có **hợp đồng message và chính sách xử lý tương thích**.
+Spring still chooses handlers by **payload type**. Which queue delivered the message **does not** pick the method. While supported, listening to multiple queues in one class can blur business responsibilities and observability. Only group them if they share **compatible message contracts and processing policies**.
 
-Nếu hai service cùng lắng nghe một **queue cố định**, RabbitMQ phân phối message cho các consumer cạnh tranh — mỗi message thường được giao cho một consumer, không phải phát cho cả hai service. Nếu cả audit và fulfillment cần một bản riêng, nên có hai queue với binding thích hợp tới exchange; mỗi service có listener riêng.
+If two services listen to the **same fixed queue**, RabbitMQ distributes messages across competing consumers—each message goes to one consumer rather than being broadcast to both services. If both audit and fulfillment need independent copies, create two queues with appropriate bindings to the exchange and give each service its own listener.
 
-### Một class hay nhiều class?
+### One Class or Multiple Classes?
 
-Ưu tiên class-level listener có nhiều handler khi:
+Prefer a class-level listener with multiple handlers when:
 
-- Các event thuộc **cùng một nhóm nghiệp vụ** và dùng chung chính sách consumer.
-- JSON converter xác định được **kiểu DTO cụ thể** trước dispatch.
-- Các method tương đối độc lập, ít xảy ra mơ hồ khi mở rộng type hierarchy.
+- Events belong to **the same business domain** and share consumer policies.
+- The JSON converter resolves **concrete DTO types** before dispatch.
+- Methods remain clean and unlikely to collide as type hierarchies grow.
 
-Ưu tiên các method-level listeners hoặc class riêng khi:
+Prefer method-level listeners or separate classes when:
 
-- Cần **concurrency, prefetch, retry, DLQ hoặc quyền truy cập khác nhau** cho từng loại sự kiện.
-- Các event có **schema và ownership khác nhau** giữa các đội.
-- Producer không cung cấp type metadata, trong khi routing key mới là khóa phân loại ổn định.
-- Cần nhận **raw AMQP Message** hoặc tự đọc headers/body trước khi giải mã.
+- Different event types need **different concurrency, prefetch, retries, DLQs, or permissions**.
+- Events have **separate schemas and ownership** across teams.
+- Producers supply no type metadata, making routing keys the stable classifier.
+- You need raw **AMQP `Message`** access or custom header/body inspection before decoding.
 
-Không vì giảm số class Java mà gom tất cả sự kiện của hệ thống vào một multi-method endpoint.
+Never cram every event in the system into one multi-method endpoint just to reduce the number of Java classes.
 
-## 13. Quan sát và kiểm thử handler được chọn
+## 13. Observing and Testing Which Handler Was Selected
 
-Để kiểm chứng, cần xác định **message nào đến queue**, **được converter tạo thành class gì**, rồi **method nào được gọi**.
+To verify behavior, track **which message reached the queue**, **which class the converter produced**, and **which method executed**.
 
-### 13.1. Chuẩn bị integration test
+### 13.1. Preparing an Integration Test
 
-1. Sử dụng broker RabbitMQ test riêng và topology ở mục 5, không dùng queue chung với production.
-2. Xác nhận queue `orders.events.q` nhận hai routing keys `order.created` và `order.cancelled`.
-3. Producer và listener dùng JSON converter thích hợp; kiểm tra message có type headers/alias tương ứng.
-4. Tạm dừng các consumer khác để tránh một message bị instance khác lấy trước trong lúc kiểm thử.
-5. Trong hai handler, ghi `eventId` vào một test collector/thread-safe queue hoặc đếm latch; tránh assert chỉ dựa trên `System.out`.
+1. Use a dedicated test RabbitMQ broker and the topology from Section 5; never share queues with production.
+2. Verify `orders.events.q` receives both `order.created` and `order.cancelled` routing keys.
+3. Ensure producer and listener use compatible JSON converters and messages carry expected type headers/aliases.
+4. Stop any stray consumers so another instance does not steal test messages.
+5. Inside both handlers, record `eventId` in a test collector/thread-safe queue or countdown latch; avoid asserting solely on `System.out`.
 
-### 13.2. Ma trận phép thử
+### 13.2. Test Matrix
 
-| Kịch bản | Input/metadata | Handler mong đợi | Điều cần quan sát |
+| Scenario | Input / Metadata | Expected Handler | What to Observe |
 |---|---|---|---|
-| A | `OrderCreated` được JSON-convert và có type metadata đúng | `onCreated` | DTO và `eventId` đúng |
-| B | `OrderCancelled` được JSON-convert | `onCancelled` | Có đúng một handler được gọi |
-| C | JSON hợp lệ nhưng không có type header, converter trả `Map` | Default handler, nếu có | Không tự vào `onCreated` |
-| D | Type header không nhận diện được | Có thể lỗi conversion hoặc fallback tùy cấu hình | Error handler/DLQ thực tế |
-| E | Hai handlers có type chồng lấp | Phải phát hiện sự mơ hồ | Không “đoán” method theo thứ tự source |
-| F | JSON bị cắt hoặc sai cú pháp | Conversion lỗi trước handler | Không có business method được gọi |
-| G | Handler ném exception | Listener xử lý theo ack/retry policy | Redelivery/requeue/DLX và số lần xử lý |
-| H | Hai routing keys cùng tạo **một Java type** | Không có phân luồng method theo key | Cần đổi DTO, queue hoặc dispatch strategy |
+| A | `OrderCreated` JSON-converted with valid type metadata | `onCreated` | Correct DTO and `eventId` |
+| B | `OrderCancelled` JSON-converted | `onCancelled` | Exactly one handler invoked |
+| C | Valid JSON without type header; converter returns `Map` | Default handler, if present | Does not enter `onCreated` |
+| D | Unrecognized type header | Conversion failure or fallback depending on config | Actual error handler / DLQ |
+| E | Two handlers with overlapping types | Ambiguity detected | Never "guess" by source order |
+| F | Truncated or invalid JSON | Conversion fails before handler | No business method invoked |
+| G | Handler throws exception | Listener follows ack/retry policy | Redelivery/requeue/DLX and attempt count |
+| H | Two routing keys produce **one Java type** | No method branching by key | Change DTOs, queues, or dispatch strategy |
 
-### 13.3. Test một nhánh bằng RabbitTemplate
+### 13.3. Testing One Path with `RabbitTemplate`
 
-Ví dụ trong một Spring Boot integration test có `RabbitTemplate` và đúng topology:
+Example inside a Spring Boot integration test with `RabbitTemplate` and matching topology:
 
 ~~~java
 import java.math.BigDecimal;
@@ -629,138 +629,138 @@ rabbitTemplate.convertAndSend(
 );
 ~~~
 
-Sau publish, chờ bất đồng bộ bằng latch hoặc cơ chế await phù hợp (không kiểm tra ngay lập tức rồi kết luận fail). Assert `onCreated` nhận `evt-test-1` và `onCancelled` không nhận sự kiện đó. Sau đó publish `OrderCancelled` và đảo assertions.
+After publishing, await asynchronously using a latch or await utility (do not check immediately and assume failure). Assert `onCreated` received `evt-test-1` and `onCancelled` did not. Then publish `OrderCancelled` and invert the assertions.
 
-Nếu muốn kiểm thử không có type metadata, tạo một AMQP `Message` chứa JSON UTF-8 cùng `contentType = application/json`, nhưng không có `__TypeId__`, rồi publish bằng `RabbitTemplate.send(...)`. Test xem default handler hay error handler chạy theo converter thực tế; không giả định JSON field name tự chọn DTO.
+To test missing type metadata, construct an AMQP `Message` with UTF-8 JSON and `contentType = application/json` without `__TypeId__`, then send via `RabbitTemplate.send(...)`. Verify whether the default handler or error handler runs according to your actual converter; do not assume JSON field names select DTOs automatically.
 
-### 13.4. Đo kết quả, không chỉ đếm log
+### 13.4. Measure Outcomes, Not Just Logs
 
-Những trường nên log (không lộ dữ liệu nhạy cảm):
+Fields worth logging (without leaking sensitive data):
 
-- `eventId`, `eventType`/schema version được thỏa thuận.
-- Handler đã được gọi (`onCreated`, `onCancelled`, fallback).
-- Converted payload class name chỉ trong môi trường kiểm tra có kiểm soát.
-- Routing key nhận được, vhost/queue và message headers cần thiết.
-- Thời gian xử lý, exception category, retries, DLQ count, unacked count.
+- `eventId`, `eventType` / agreed schema version.
+- Invoked handler (`onCreated`, `onCancelled`, fallback).
+- Converted payload class name (in controlled test environments only).
+- Received routing key, vhost/queue, and essential message headers.
+- Processing duration, exception category, retries, DLQ count, unacked count.
 
-Publisher confirm `ack=true` không chứng minh `@RabbitHandler` đã xử lý. Phải xem metric của consumer, tác động nghiệp vụ hoặc điểm xác nhận xử lý hợp lệ.
+A publisher confirm `ack=true` does not prove `@RabbitHandler` processed the message. Check consumer metrics, business side effects, or valid processing checkpoints.
 
-## 14. Các lỗi thiết kế thường gặp
+## 14. Common Design Mistakes
 
-### Lỗi 1 — Chọn method theo routing key
+### Mistake 1 — Selecting Methods by Routing Key
 
 ~~~java
-// Không hợp lệ về ý nghĩa dispatch: cả hai nhận cùng một kiểu.
+// Invalid for dispatch semantics: both accept the same type.
 @RabbitHandler public void created(OrderEvent event) { }
 @RabbitHandler public void cancelled(OrderEvent event) { }
 ~~~
 
-**Sửa:** tạo hai payload types riêng, dùng một handler tự phân loại bằng `eventType`, hoặc tách queue/listener theo routing key.
+**Fix:** create two separate payload types, use one handler branching on `eventType`, or split queues/listeners per routing key.
 
-### Lỗi 2 — Không cấu hình JSON converter
+### Mistake 2 — Missing JSON Converter Configuration
 
-Producer gửi object JSON nhưng consumer dùng converter trả `byte[]`. Handler DTO không match.
+Producer sends JSON objects while consumer uses a converter returning `byte[]`. DTO handlers never match.
 
-**Sửa:** xác nhận `RabbitTemplate` và listener container dùng `Jackson2JsonMessageConverter` với Jackson 2/Spring AMQP 3.x hoặc `JacksonJsonMessageConverter` với Jackson 3/Spring AMQP 4.x tương ứng.
+**Fix:** confirm both `RabbitTemplate` and listener container use `Jackson2JsonMessageConverter` (Jackson 2/Spring AMQP 3.x) or `JacksonJsonMessageConverter` (Jackson 3/Spring AMQP 4.x).
 
-### Lỗi 3 — Tưởng method parameter có thể giúp infer kiểu trước dispatch
+### Mistake 3 — Assuming Method Parameters Infer Types Before Dispatch
 
-Class-level listener có hai handlers, producer gửi JSON không type metadata. Converter tạo `Map` và không handler DTO nào được chọn.
+Class-level listener has two handlers, and producer sends JSON without type metadata. Converter produces `Map`, and no DTO handler matches.
 
-**Sửa:** cung cấp type ID/alias mapper, custom conversion hoặc thay bằng method-level listener trong topology cho phép.
+**Fix:** supply type IDs/alias mappers, custom conversion, or switch to method-level listeners where topology permits.
 
-### Lỗi 4 — Bắt mọi sự kiện bằng Object rồi bỏ qua
+### Mistake 4 — Catching Everything as `Object` and Ignoring It
 
-Default handler `Object` chỉ log “unknown” rồi return, khiến container có thể ack và **bỏ message nghiệp vụ mới** mà chưa có handler.
+A default `Object` handler just logs "unknown" and returns, causing the container to ack and **silently drop new business messages** that lack a handler.
 
-**Sửa:** xem unknown event là quyết định chính sách: quarantine, reject/DLQ, alert hoặc bỏ qua có chủ đích và quan sát được.
+**Fix:** treat unknown events as a policy decision: quarantine, reject/DLQ, alert, or intentionally skip with observability.
 
-### Lỗi 5 — Mở trustedPackages quá rộng
+### Mistake 5 — Opening `trustedPackages` Too Broadly
 
-Message header có thể chứa Java class name do bên gửi chỉ định. Chấp nhận mọi package không cần thiết làm mở rộng rủi ro deserialization.
+Message headers can carry sender-specified Java class names. Trusting unnecessary packages widens deserialization risk.
 
-**Sửa:** giới hạn mapping/nguồn tin cậy và sử dụng logical event IDs, không mặc định tin metadata bên ngoài.
+**Fix:** restrict mappings/trusted sources and use logical event IDs rather than blindly trusting external metadata.
 
-### Lỗi 6 — Nghĩ handler nào cũng có consumer riêng
+### Mistake 6 — Thinking Every Handler Gets Its Own Consumer
 
-Một queue với ba `@RabbitHandler` không tự tạo ba subscriptions tới broker.
+One queue with three `@RabbitHandler` methods does not create three broker subscriptions.
 
-**Sửa:** xem class-level listener là **một endpoint**; nếu cần khác biệt concurrency/retry, tách endpoints hoặc cấu hình container theo trách nhiệm.
+**Fix:** treat a class-level listener as **one endpoint**; if different concurrency or retry settings are needed, split endpoints or configure containers by responsibility.
 
-## 15. Bài tập tự kiểm tra
+## 15. Self-Check Exercises
 
-### Bài 1 — @RabbitHandler chọn dựa trên gì?
+### Exercise 1 — What Drives `@RabbitHandler` Selection?
 
-Một message có routing key `order.cancelled` nhưng converter tạo ra object `OrderCreated`. Handler nào có khả năng chạy?
+A message arrives with routing key `order.cancelled`, yet the converter produces an `OrderCreated` object. Which handler will likely run?
 
-**Gợi ý:** handler nhận `OrderCreated`, vì method selection dựa trên Java payload type sau conversion, không dựa trên routing key. Nếu đây là bất thường, kiểm tra type header và validation của ứng dụng.
+**Hint:** the handler accepting `OrderCreated`, because method selection depends on the converted Java payload type, not the routing key. If this is unexpected, inspect type headers and application validation.
 
-### Bài 2 — Vì sao Map không match DTO?
+### Exercise 2 — Why Didn't a `Map` Match the DTO?
 
-JSON body có `orderId` và `schemaVersion`, nhưng `onCreated(OrderCreated)` không chạy; fallback nhận `LinkedHashMap`.
+The JSON body has `orderId` and `schemaVersion`, yet `onCreated(OrderCreated)` does not run; the fallback receives a `LinkedHashMap`.
 
-**Gợi ý:** class-level listener không thể infer target DTO từ một method duy nhất trước khi chọn handler. Hãy cung cấp type metadata/mapping hoặc thay đổi thiết kế converter.
+**Hint:** a class-level listener cannot infer a target DTO from a single method before selecting the handler. Provide type metadata/mappings or adjust converter design.
 
-### Bài 3 — Một default hay nhiều default?
+### Exercise 3 — One Default or Multiple Defaults?
 
-Có thể khai báo `@RabbitHandler(isDefault=true)` cho cả `Object` và `String` không?
+Can you declare `@RabbitHandler(isDefault=true)` on both `Object` and `String`?
 
-**Đáp án:** không; chỉ tối đa một default method. Nếu muốn xử lý String đặc biệt, tạo `@RabbitHandler(String)` thông thường và để default xử lý các trường hợp còn lại.
+**Answer:** no; at most one default method is allowed. To handle `String` specially, add a regular `@RabbitHandler` for `String` and leave the default for everything else.
 
-### Bài 4 — Hai method cùng kiểu
+### Exercise 4 — Two Methods with the Same Type
 
-Hai handlers đều nhận `OrderEvent` nhưng method names khác nhau. Có được phân phối ngẫu nhiên hoặc theo thứ tự khai báo?
+Two handlers both take `OrderEvent` with different method names. Will Spring dispatch randomly or by declaration order?
 
-**Đáp án:** không được dựa vào hai giả định đó. Tập handler không xác định được một method duy nhất; cần tách kiểu hoặc tự phân loại trong một handler.
+**Answer:** never rely on either assumption. The handler set fails to resolve a unique method; use distinct types or branch manually inside a single handler.
 
-### Bài 5 — Producer không phải Spring
+### Exercise 5 — Non-Spring Producer
 
-Producer Go gửi JSON với `contentType=application/json`, không gửi `__TypeId__`. Consumer có hai DTO handlers. Đề xuất hai thiết kế giúp message được xử lý đúng.
+A Go producer sends JSON with `contentType=application/json` and no `__TypeId__`. The consumer has two DTO handlers. Propose two designs so messages are processed cleanly.
 
-**Gợi ý:** dùng logical type ID trong header và class mapper; hoặc một envelope DTO để listener tự dispatch bằng `eventType`; hoặc tách queue và method-level listeners theo routing.
+**Hint:** use a logical type ID in headers paired with a class mapper; or use an envelope DTO and branch by `eventType` inside one handler; or split into separate queues and method-level listeners per routing key.
 
-### Bài 6 — Handler lỗi có tự vào DLQ?
+### Exercise 6 — Does a Failing Handler Go Straight to the DLQ?
 
-`onCancelled` ném exception vì database timeout. Message có chắc vào DLQ ngay không?
+`onCancelled` throws an exception due to a database timeout. Is the message guaranteed to enter the DLQ immediately?
 
-**Đáp án:** không. Phụ thuộc ack mode, error handler, requeue policy, retry interceptor và DLX/binding thực tế. Với lỗi tạm thời cần retry có giới hạn và idempotency.
+**Answer:** no. It depends on ack mode, error handler, requeue policy, retry interceptor, and actual DLX/bindings. Transient errors need bounded retries and idempotency.
 
-### Bài 7 — Class-level hay method-level?
+### Exercise 7 — Class-Level or Method-Level?
 
-Bạn có 3 nghiệp vụ khác nhau: thanh toán (cần hạn chế concurrency), gửi email (retry dài) và audit (cho phép bỏ qua). Có nên gom cùng class-level listener một queue?
+You have three distinct flows: payments (needs strict concurrency limits), emails (long retries), and auditing (safe to drop on error). Should you group them in one class-level listener on a single queue?
 
-**Gợi ý:** không nên chỉ vì code ngắn. Chúng cần chính sách tiêu thụ/ack/retry/concurrency khác nhau; cân nhắc tách queue và listener endpoints.
+**Hint:** do not combine them just for shorter code. They need different consumption/ack/retry/concurrency policies; split them into separate queues and listener endpoints.
 
-### Bài 8 — Viết test handler selection
+### Exercise 8 — Writing a Handler-Selection Test
 
-Với hai DTO `OrderCreated` và `OrderCancelled`, thiết kế test bảo đảm mỗi input chỉ gọi đúng một handler và unknown JSON không bị mất âm thầm.
+Given `OrderCreated` and `OrderCancelled` DTOs, design a test proving each input calls only its intended handler and unknown JSON is never silently lost.
 
-**Gợi ý:** dùng RabbitMQ test, latch/collector thread-safe, publish hai types có ID riêng; kiểm tra type headers và method được gọi. Gửi message không type metadata để xác nhận default/error handler đúng hợp đồng, và kiểm tra DLQ nếu cấu hình.
+**Hint:** use a test RabbitMQ broker and thread-safe latch/collector, publish both types with distinct IDs, and verify type headers and invoked methods. Send a message without type metadata to confirm the default/error handler follows the contract, and inspect the DLQ if configured.
 
-## 16. Checklist khi dùng @RabbitHandler
+## 16. Checklist When Using `@RabbitHandler`
 
-- [ ] `@RabbitListener` đặt **trên class** và các method xử lý có `@RabbitHandler` phù hợp.
-- [ ] Mỗi method có một tham số payload xác định được, không chồng lấp kiểu gây ambiguity.
-- [ ] Không dùng method name, routing key hoặc thứ tự khai báo để suy ra handler được chọn.
-- [ ] Phân biệt **routing của RabbitMQ** (exchange/binding/queue) với **dispatch trong Spring** (converted payload type).
-- [ ] Cấu hình đúng Spring AMQP JSON converter cho cả publisher và listener container.
-- [ ] Nếu dùng JSON multi-method listener, xác định rõ type metadata/class mapper/alias hoặc chiến lược custom converter.
-- [ ] Không dựa vào type inference của một method khi `@RabbitListener` ở cấp class.
-- [ ] Nếu có fallback, chỉ khai báo một `@RabbitHandler(isDefault = true)` và xác định rõ chính sách unknown events.
-- [ ] Không cố biến default handler thành nơi bắt mọi lỗi **trước conversion**.
-- [ ] Giới hạn trusted packages/class mapping, kiểm tra schema version và nguồn producer.
-- [ ] Đặt ack/retry/error handler/DLX cho lỗi conversion, unknown type và business exception một cách chủ đích.
-- [ ] Dùng event ID ổn định và consumer idempotent để tránh xử lý trùng khi redelivery.
-- [ ] Test cả trường hợp match, no match, ambiguous, malformed JSON, sai type headers và rolling schema changes.
-- [ ] Đọc Reference/Javadoc theo phiên bản Spring AMQP thật của dự án thay vì copy class/behavior của nhánh mới hơn.
+- [ ] `@RabbitListener` is placed **on the class** and processing methods have matching `@RabbitHandler` annotations.
+- [ ] Each method has a single identifiable payload parameter with no overlapping types causing ambiguity.
+- [ ] Never rely on method names, routing keys, or declaration order to infer handler selection.
+- [ ] Distinguish **RabbitMQ routing** (exchange/binding/queue) from **Spring dispatch** (converted payload type).
+- [ ] Configure the right Spring AMQP JSON converter on both publisher and listener container.
+- [ ] For JSON multi-method listeners, define clear type metadata/class mappers/aliases or a custom converter strategy.
+- [ ] Do not depend on single-method type inference when `@RabbitListener` is at the class level.
+- [ ] If using a fallback, declare at most one `@RabbitHandler(isDefault = true)` and define a clear unknown-event policy.
+- [ ] Do not try to use a default handler to catch **pre-conversion** errors.
+- [ ] Restrict trusted packages/class mappings and validate schema versions and producer origins.
+- [ ] Explicitly configure ack/retry/error handler/DLX for conversion failures, unknown types, and business exceptions.
+- [ ] Use stable event IDs and idempotent consumers to avoid duplicate processing on redelivery.
+- [ ] Test match, no-match, ambiguity, malformed JSON, bad type headers, and rolling schema changes.
+- [ ] Check the Reference/Javadoc for your project's exact Spring AMQP version instead of copying classes/behaviors from newer branches.
 
-## 17. Tài liệu tham khảo chính thức
+## 17. Official References
 
-- [Spring AMQP — Multi-method Listeners](https://docs.spring.io/spring-amqp/reference/amqp/receiving-messages/async-annotation-driven/method-selection.html): `@RabbitListener` ở cấp class, nhiều `@RabbitHandler`, method selection và default handler.
-- [Spring AMQP — Message Conversion for Annotated Methods](https://docs.spring.io/spring-amqp/reference/amqp/receiving-messages/async-annotation-driven/conversion.html): thứ tự chuyển đổi message và phân phối theo payload đã convert.
-- [Spring AMQP — Message Converters](https://docs.spring.io/spring-amqp/reference/amqp/message-converters.html): JSON type mapping, Jackson và thông tin inferred type.
-- [Spring AMQP 3.2 — Message Converters](https://docs.spring.io/spring-amqp/reference/3.2/amqp/message-converters.html): quy tắc của nhánh Jackson 2/Spring AMQP 3.x.
-- [Spring AMQP — @RabbitHandler Javadoc](https://docs.spring.io/spring-amqp/docs/3.2.5/api/org/springframework/amqp/rabbit/annotation/RabbitHandler.html): `isDefault`, điều kiện khớp tham số payload và phiên bản giới thiệu.
-- [Spring AMQP — Annotation-driven Listener Endpoints](https://docs.spring.io/spring-amqp/reference/amqp/receiving-messages/async-annotation-driven.html): khai báo endpoint và topology bằng annotations.
+- [Spring AMQP — Multi-method Listeners](https://docs.spring.io/spring-amqp/reference/amqp/receiving-messages/async-annotation-driven/method-selection.html): class-level `@RabbitListener`, multiple `@RabbitHandler` methods, method selection, and default handlers.
+- [Spring AMQP — Message Conversion for Annotated Methods](https://docs.spring.io/spring-amqp/reference/amqp/receiving-messages/async-annotation-driven/conversion.html): message conversion ordering and dispatch by converted payload.
+- [Spring AMQP — Message Converters](https://docs.spring.io/spring-amqp/reference/amqp/message-converters.html): JSON type mapping, Jackson, and inferred type info.
+- [Spring AMQP 3.2 — Message Converters](https://docs.spring.io/spring-amqp/reference/3.2/amqp/message-converters.html): rules for the Jackson 2/Spring AMQP 3.x branch.
+- [Spring AMQP — @RabbitHandler Javadoc](https://docs.spring.io/spring-amqp/docs/3.2.5/api/org/springframework/amqp/rabbit/annotation/RabbitHandler.html): `isDefault`, payload parameter matching rules, and version introduced.
+- [Spring AMQP — Annotation-driven Listener Endpoints](https://docs.spring.io/spring-amqp/reference/amqp/receiving-messages/async-annotation-driven.html): declaring endpoints and topology via annotations.
 
-**Ghi nhớ:** `@RabbitHandler` không định tuyến bằng routing key hay header; nó chọn **một method phù hợp duy nhất với Java payload sau message conversion** trong class có `@RabbitListener`. Để hoạt động đúng với nhiều loại JSON, hãy thiết kế DTO riêng, converter/type mapping đáng tin cậy và fallback có chính sách xử lý lỗi rõ ràng. Khi đã hiểu ranh giới giữa routing, conversion, handler selection và acknowledgement, bạn sẽ xây consumer Spring AMQP dễ mở rộng và kiểm chứng hơn.
+**Key takeaway:** `@RabbitHandler` does not route by routing key or header; it picks **a single unique method matching the Java payload after message conversion** inside a `@RabbitListener` class. To work reliably with multiple JSON types, design distinct DTOs, reliable converters/type mappings, and a fallback with explicit error policies. Once you understand the boundary between routing, conversion, handler selection, and acknowledgements, you can build Spring AMQP consumers that are far easier to scale and verify.

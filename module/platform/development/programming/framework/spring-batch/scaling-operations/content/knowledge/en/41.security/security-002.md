@@ -1,24 +1,24 @@
-# Credential middleware và broker
+# Middleware and Broker Credentials
 
-## 1. Tổng quan: vì sao cần credential khi scale Spring Batch?
+## 1. Overview: Why Are Credentials Needed When Scaling Spring Batch?
 
-Trong Spring Batch, một `multi-threaded step` hoặc `parallel steps` có thể chạy hoàn toàn trong cùng JVM, không cần message broker. Nhưng khi chuyển sang **remote chunking**, **remote partitioning** hoặc một số cách triển khai **remote step execution**, manager và worker phải trao đổi yêu cầu xử lý qua middleware như RabbitMQ, Apache Kafka hoặc JMS.
+In Spring Batch, a `multi-threaded step` or `parallel steps` can run completely within the same JVM, requiring no message broker. However, when moving to **remote chunking**, **remote partitioning**, or certain **remote step execution** implementations, the manager and workers must exchange processing requests through middleware such as RabbitMQ, Apache Kafka, or JMS.
 
-**Credential middleware/broker** là thông tin chứng minh danh tính ứng dụng khi kết nối broker: username/password, chứng chỉ client, token hoặc cơ chế SASL. Sau khi xác thực, broker cần kiểm tra **quyền** của danh tính đó trên queue, exchange, topic, consumer group hay virtual host. Kết nối còn cần TLS để hạn chế nghe lén và xác minh broker.
+**Middleware/broker credentials** are the information proving an application's identity when connecting to the broker: username/password, client certificates, tokens, or SASL mechanisms. After authentication, the broker must check that identity's **permissions** on queues, exchanges, topics, consumer groups, or virtual hosts. Connections also require TLS to prevent eavesdropping and verify the broker.
 
-Ba khái niệm khác nhau:
+Three distinct concepts:
 
-| Khái niệm | Trả lời câu hỏi | Ví dụ |
+| Concept | Answers the Question | Examples |
 | --- | --- | --- |
-| Authentication | Tiến trình này là ai? | RabbitMQ user/password, Kafka SASL/SCRAM, mTLS |
-| Authorization | Nó được làm gì ở đâu? | Publish exchange, consume queue, read topic/group |
-| TLS | Nó đang nói chuyện với endpoint đúng và dữ liệu có được bảo vệ trên đường truyền? | CA/trust store, hostname verification |
+| Authentication | Who is this process? | RabbitMQ user/password, Kafka SASL/SCRAM, mTLS |
+| Authorization | What is it allowed to do and where? | Publish exchange, consume queue, read topic/group |
+| TLS | Is it talking to the right endpoint and is data protected in transit? | CA/trust store, hostname verification |
 
-> **Phạm vi:** Bài này tập trung credential broker trong kiến trúc Spring Batch xử lý workload lớn. Credential cho `JobRepository` hoặc database nghiệp vụ là một hệ thống quyền **riêng**. Có quyền dùng broker không đồng nghĩa có quyền đọc/ghi metadata batch.
+> **Scope:** This lesson focuses on broker credentials in high-volume Spring Batch architectures. Credentials for `JobRepository` or the business database are a **separate** permission system. Having broker access does not imply having read/write permissions on batch metadata.
 
-Sau bài học, bạn có thể thiết kế danh tính manager/worker, cấu hình Spring Boot kết nối broker, phân quyền tối thiểu, luân chuyển secret và chẩn đoán lỗi auth ảnh hưởng tới retry/restart và throughput.
+After this lesson, you will be able to design manager/worker identities, configure Spring Boot broker connections, apply least-privilege authorization, rotate secrets, and diagnose auth errors affecting retry/restart and throughput.
 
-## 2. Luồng manager–worker và các điểm cần kiểm soát
+## 2. Manager–Worker Flow and Control Points
 
 ```mermaid
 sequenceDiagram
@@ -26,67 +26,67 @@ sequenceDiagram
     participant B as Broker / middleware
     participant W as Worker
     participant R as JobRepository
-    Note over M,B: Manager dùng credential riêng, TLS + ACL
+    Note over M,B: Manager uses separate credential, TLS + ACL
     M->>B: Publish request/chunk/partition
-    Note over B,W: Worker dùng credential riêng, TLS + ACL
+    Note over B,W: Worker uses separate credential, TLS + ACL
     B->>W: Deliver request
-    W->>W: Xử lý, ghi dữ liệu
-    W->>R: Cập nhật metadata nếu mô hình yêu cầu
-    opt Mô hình có reply message
+    W->>W: Process, write data
+    W->>R: Update metadata if model requires
+    opt Model with reply messages
         W->>B: Publish reply
         B->>M: Consume reply
     end
-    opt Mô hình repository polling
+    opt Repository polling model
         M->>R: Poll StepExecution
     end
 ```
 
-Không phải mô hình nào cũng có reply queue:
+Not every model has a reply queue:
 
-| Mô hình scaling | Broker cần không? | Quyền cần phân tích |
+| Scaling Model | Broker Needed? | Permissions to Analyze |
 | --- | --- | --- |
-| Single-threaded/multi-threaded step trong JVM | Không bắt buộc | Không phát sinh broker credential chỉ vì dùng `TaskExecutor` |
-| Parallel steps trong JVM | Không bắt buộc | Không phát sinh kết nối mới theo mô hình |
-| Remote chunking | Thường có middleware | Manager gửi chunk và nhận kết quả; worker nhận chunk và gửi kết quả |
-| Remote partitioning | Có transport giữa manager/worker | Request; reply nếu aggregation qua message, hoặc repository polling |
-| Remote step execution | Tùy triển khai/version | Gửi yêu cầu và theo dõi trạng thái; không giả định mọi mô hình đều có reply queue |
+| Single-threaded/multi-threaded step in JVM | Not required | No broker credentials introduced just by using `TaskExecutor` |
+| Parallel steps in JVM | Not required | No new broker connections introduced by the model |
+| Remote chunking | Usually has middleware | Manager sends chunks and receives results; worker receives chunks and sends results |
+| Remote partitioning | Has transport between manager/worker | Request; reply if aggregating via messages, or repository polling |
+| Remote step execution | Depends on implementation/version | Sends requests and tracks status; do not assume every model has a reply queue |
 
-Một lỗi phổ biến: manager **gửi request thành công**, worker xử lý xong, nhưng manager thiếu quyền **consume reply** nên job chờ timeout. Vì vậy phải kiểm tra **hai chiều** message nếu cấu hình dùng replies.
+A common mistake: the manager **publishes requests successfully**, the worker finishes processing, yet the manager lacks permission to **consume replies**, causing the job to time out. Therefore, you must verify **both directions** of messaging if the setup uses replies.
 
-Ngoài ra, message có thể chứa ID đơn hàng, danh sách item, thông tin phân vùng hoặc dữ liệu nhạy cảm. TLS chỉ bảo vệ trên đường truyền; broker và consumer đã được cấp quyền vẫn có thể đọc nội dung. Quản lý payload, retention, dead-letter queue (DLQ) và audit là một phần của bảo vệ dữ liệu.
+Additionally, messages may contain order IDs, item lists, partition metadata, or sensitive data. TLS only protects data in transit; the broker and authorized consumers can still read message contents. Payload management, retention, dead-letter queues (DLQs), and auditing are part of data protection.
 
-## 3. Nguyên tắc service account và least privilege
+## 3. Service Account and Least-Privilege Principles
 
-Giả sử ứng dụng dùng RabbitMQ với:
+Suppose an application uses RabbitMQ with:
 
 - Request exchange `batch.requests`; request queue `batch.requests.q`.
 - Reply exchange `batch.replies`; reply queue `batch.replies.q`.
-- Vhost production `batch-prod`.
+- Production vhost `batch-prod`.
 
-Tạo các danh tính riêng theo **vai trò** và **môi trường**:
+Create separate identities by **role** and **environment**:
 
-| Service account | Publish | Consume | Cấu hình topology |
+| Service Account | Publish | Consume | Configure Topology |
 | --- | --- | --- | --- |
-| `batch-manager-prod` | Exchange `batch.requests` | Queue `batch.replies.q` (nếu dùng reply) | Không, nếu đã provision |
-| `batch-worker-prod` | Exchange `batch.replies` (nếu dùng reply) | Queue `batch.requests.q` | Không, nếu đã provision |
-| `batch-topology-admin` | Chỉ khi cần setup | Chỉ khi cần setup | Khai báo exchange/queue/binding đúng phạm vi |
+| `batch-manager-prod` | Exchange `batch.requests` | Queue `batch.replies.q` (if using replies) | No, if already provisioned |
+| `batch-worker-prod` | Exchange `batch.replies` (if using replies) | Queue `batch.requests.q` | No, if already provisioned |
+| `batch-topology-admin` | Only when setup requires | Only when setup requires | Declare exchanges/queues/bindings in proper scope |
 
-Vì sao tách danh tính? Khi secret của worker bị lộ, người dùng nó không mặc nhiên được publish request giả dưới quyền manager. Có thể thu hồi account worker độc lập, audit theo vai trò và rotation từng nhóm pod.
+Why separate identities? If a worker's secret leaks, whoever holds it cannot automatically publish forged requests under the manager's privileges. The worker account can be revoked independently, audited by role, and rotated per pod group.
 
-**Không dùng** tài khoản administrator hoặc `guest/guest` cho production; không chia sẻ một secret giữa nhiều ứng dụng không liên quan. Đặc biệt, tạo hai username khác nhau nhưng đều cấp toàn quyền `.*` không đạt least privilege.
+**Never use** administrator accounts or `guest/guest` in production; never share a single secret across unrelated applications. In particular, creating two different usernames that both have full `.*` permissions does not achieve least privilege.
 
-## 4. Quyền RabbitMQ: vhost, exchange, queue
+## 4. RabbitMQ Permissions: Vhost, Exchange, Queue
 
-RabbitMQ áp quyền theo vhost với ba loại chính: `configure`, `write`, `read`. Với AMQP 0-9-1, publish thường cần `write` trên **exchange**; consume cần `read` trên **queue**. Khai báo, xóa exchange/queue và tạo binding có những điều kiện quyền riêng. Ngoài resource permission còn có thể có topic permission theo routing key.
+RabbitMQ applies permissions per vhost with three primary types: `configure`, `write`, and `read`. With AMQP 0-9-1, publishing typically requires `write` on the **exchange**; consuming requires `read` on the **queue**. Declaring/deleting exchanges/queues and creating bindings carry their own permission requirements. Beyond resource permissions, topic permissions by routing key may also apply.
 
-Với topology đã được provision bởi hạ tầng và runtime chỉ publish/consume, ta có thể giới hạn như sau:
+With topology pre-provisioned by infrastructure and runtime only publishing/consuming, we can restrict permissions as follows:
 
-| Runtime identity | Configure | Write | Read |
+| Runtime Identity | Configure | Write | Read |
 | --- | --- | --- | --- |
-| Manager | Không | `batch.requests` | `batch.replies.q` |
-| Worker | Không | `batch.replies` | `batch.requests.q` |
+| Manager | None | `batch.requests` | `batch.replies.q` |
+| Worker | None | `batch.replies` | `batch.requests.q` |
 
-Ví dụ lệnh dành cho **operator của broker** (chỉ áp dụng đúng topology minh họa):
+Example commands for the **broker operator** (applies only to the exact illustrative topology):
 
 ```bash
 rabbitmqctl set_permissions -p batch-prod batch-manager-prod \
@@ -96,13 +96,13 @@ rabbitmqctl set_permissions -p batch-prod batch-worker-prod \
   '^$' '^batch\.replies$' '^batch\.requests\.q$'
 ```
 
-Thứ tự ba regex là **configure → write → read**. `^$` không khớp tên resource thông thường. Biểu thức có `^` và `$` nhằm chỉ khớp đúng tên, tránh cấp quyền sang resource khác. Nếu không có reply messages (ví dụ manager poll `JobRepository`), hãy bỏ quyền reply không cần thiết.
+The order of the three regexes is **configure → write → read**. `^$` does not match normal resource names. Anchoring with `^` and `$` ensures an exact name match, avoiding granting permissions to other resources. If there are no reply messages (e.g., manager polls `JobRepository`), omit unnecessary reply permissions.
 
-**Lưu ý về tự khởi tạo topology:** `RabbitAdmin` hoặc Spring AMQP có thể khai báo queue, exchange hay binding lúc startup. Nếu chỉ cấp quyền runtime ở bảng, thao tác khai báo sẽ bị từ chối. Cách bền vững là cho hệ thống triển khai provision topology bằng danh tính riêng rồi để manager/worker chỉ publish/consume; nếu bắt buộc runtime tự tạo resource, phải cấp chính xác quyền tương ứng.
+**Note on automatic topology initialization:** `RabbitAdmin` or Spring AMQP may declare queues, exchanges, or bindings at startup. If only the runtime permissions in the table are granted, declaration operations will be rejected. A sustainable approach is having the deployment system provision topology using a separate identity while manager/worker only publish/consume; if runtime must auto-create resources, grant the exact corresponding permissions.
 
-## 5. Ví dụ cấu hình RabbitMQ trong Spring Boot
+## 5. RabbitMQ Configuration Examples in Spring Boot
 
-Đây là **mẫu property của Spring Boot 3.x** cho kết nối RabbitMQ, không phải một ứng dụng remote chunking có thể chạy ngay khi chưa cấu hình Spring Integration adapters và broker topology.
+These are **Spring Boot 3.x property templates** for RabbitMQ connections, not a runnable remote chunking application without configuring Spring Integration adapters and broker topology.
 
 ### 5.1. Manager
 
@@ -134,15 +134,15 @@ spring:
       verify-hostname: true
 ```
 
-`BATCH_AMQP_ADDRESSES` trỏ tới endpoint TLS phù hợp, ví dụ `amqps://mq-batch.internal.example:5671`. Nếu tổ chức dùng CA nội bộ, ứng dụng cần trust store hoặc SSL bundle tương thích. Nếu broker dùng mTLS, phải bổ sung chứng chỉ client/key store và quản lý hạn dùng.
+`BATCH_AMQP_ADDRESSES` points to the appropriate TLS endpoint, e.g., `amqps://mq-batch.internal.example:5671`. If the organization uses an internal CA, the application needs a compatible trust store or SSL bundle. If the broker uses mTLS, add a client certificate/key store and manage expiration.
 
-Không giải quyết lỗi kết nối bằng cách tắt `validate-server-certificate` hoặc `verify-hostname`. Cần sửa CA chain, SAN trong chứng chỉ, hostname và endpoint cho đúng.
+Do not resolve connection errors by disabling `validate-server-certificate` or `verify-hostname`. Fix the CA chain, SAN in the certificate, hostname, and endpoint properly.
 
-Spring Boot placeholder `${BATCH_MANAGER_AMQP_PASSWORD}` giữ secret ngoài source code; secret thật phải được inject ở runtime từ hệ thống quản lý bí mật. Không hard-code password trong `application.yml` hay thử login production bằng tài khoản quản trị.
+The Spring Boot placeholder `${BATCH_MANAGER_AMQP_PASSWORD}` keeps secrets outside source code; the real secret must be injected at runtime from a secret management system. Never hardcode passwords in `application.yml` or attempt production logins with admin accounts.
 
-## 6. Kafka: SASL_SSL và quyền topic/consumer group
+## 6. Kafka: SASL_SSL and Topic/Consumer Group Permissions
 
-Kafka không có virtual host/exchange/queue theo mô hình RabbitMQ. Broker có thể dùng SASL/SCRAM qua TLS, ví dụ `SASL_SSL` + `SCRAM-SHA-512`. Cấu hình Spring Boot client tham khảo:
+Kafka does not have virtual hosts/exchanges/queues like RabbitMQ's model. The broker can use SASL/SCRAM over TLS, such as `SASL_SSL` + `SCRAM-SHA-512`. Reference Spring Boot client configuration:
 
 ```yaml
 spring:
@@ -157,30 +157,30 @@ spring:
         password="${BATCH_KAFKA_PASSWORD}";
 ```
 
-Đây là mẫu **kết nối**, còn Kafka producer/consumer và Spring Integration flow cần khai báo riêng. Kafka cluster của tổ chức có thể chọn OAuth, mTLS hoặc cơ chế khác; cần đối chiếu listener, client version và trust store với hạ tầng thực tế.
+This is a **connection** template; Kafka producers/consumers and Spring Integration flows must be declared separately. Your organization's Kafka cluster might use OAuth, mTLS, or another mechanism; verify listeners, client versions, and trust stores against actual infrastructure.
 
-| Client | Topic ACL cần xét | Consumer group cần xét |
+| Client | Topic ACLs to Consider | Consumer Group to Consider |
 | --- | --- | --- |
-| Manager gửi request | `WRITE` topic `batch.work.requests`, quyền metadata client cần | Không cần group chỉ để publish |
-| Worker nhận request | `READ` topic `batch.work.requests` | `READ` group `batch-worker-group` |
-| Worker gửi reply (nếu có) | `WRITE` topic `batch.work.replies` | Không cần group chỉ để publish |
-| Manager nhận reply (nếu có) | `READ` topic `batch.work.replies` | `READ` group `batch-manager-replies` |
+| Manager sending requests | `WRITE` on topic `batch.work.requests`, required client metadata permissions | No group needed just to publish |
+| Worker receiving requests | `READ` on topic `batch.work.requests` | `READ` on group `batch-worker-group` |
+| Worker sending replies (if any) | `WRITE` on topic `batch.work.replies` | No group needed just to publish |
+| Manager receiving replies (if any) | `READ` on topic `batch.work.replies` | `READ` on group `batch-manager-replies` |
 
-Tùy Kafka ACL provider và loại client, có thể cần thêm `DESCRIBE` hoặc quyền cho idempotent producer. Kiểm thử **thao tác thực tế** của ứng dụng, không chỉ một lệnh login. Kafka group partition assignment và rebalance cũng ảnh hưởng tiến độ xử lý, redelivery/replay, ordering và throughput.
+Depending on the Kafka ACL provider and client type, `DESCRIBE` or idempotent producer permissions may also be needed. Test **actual application operations**, not just a login command. Kafka group partition assignment and rebalancing also affect processing progress, redelivery/replay, ordering, and throughput.
 
-**Chú ý:** `sasl.jaas.config` trở thành chuỗi có chứa password sau khi Spring giải quyết placeholder. Không dump Spring Environment hoặc Kafka client properties ra log; sanitize các lỗi cấu hình.
+**Note:** `sasl.jaas.config` becomes a string containing the password after Spring resolves placeholders. Never dump the Spring Environment or Kafka client properties to logs; sanitize configuration errors.
 
-## 7. Lưu giữ và cung cấp secret
+## 7. Storing and Delivering Secrets
 
-| Nơi cung cấp | Cách dùng phù hợp | Rủi ro |
+| Provisioning Source | Appropriate Usage | Risks |
 | --- | --- | --- |
-| Vault/cloud secret manager | Policy đọc theo service identity, audit và rotation | Quyền đọc secret rộng, refresh không hoạt động |
-| Kubernetes Secret | Mount file hoặc `secretKeyRef` cho pod đúng namespace | RBAC, quyền pod, encryption at rest, secret lộ qua debug |
-| Environment variables do deployment inject | Bind vào Spring placeholder | Process inspection, dump env và log |
-| File chỉ đọc được mount | Cấp CA/trust store, certificate, key | Quyền file, rotation, stale data |
-| `application.yml` trong Git | Chỉ chứa tên biến và cấu hình không nhạy cảm | Không được chứa secret thật |
+| Vault/cloud secret manager | Service-identity read policies, auditing, and rotation | Broad secret read permissions, refresh not working |
+| Kubernetes Secret | File mount or `secretKeyRef` for pods in the right namespace | RBAC, pod permissions, encryption at rest, secret exposed via debug |
+| Deployment-injected environment variables | Bound to Spring placeholders | Process inspection, env dumps, and logs |
+| Read-only mounted files | Supplying CA/trust stores, certificates, keys | File permissions, rotation, stale data |
+| `application.yml` in Git | Contains only variable names and non-sensitive config | Must never contain real secrets |
 
-Ví dụ trích đoạn `Deployment` Kubernetes tham chiếu một secret **đã tồn tại**:
+Example Kubernetes `Deployment` snippet referencing an **existing** secret:
 
 ```yaml
 env:
@@ -196,113 +196,113 @@ env:
         key: password
 ```
 
-Worker dùng secret riêng, chỉ được mount đúng vào workload của worker.
+Workers use their own secret, mounted strictly onto the worker workload.
 
-**Tuyệt đối không lưu credential** trong `JobParameters`, `ExecutionContext`, payload chunk/partition, reply, DLQ, tracing, `MDC`, log lỗi, metrics labels hoặc script deploy. Spring Batch có thể persist `ExecutionContext`/`JobParameters` trong `JobRepository`; nếu đưa token vào đó, token có thể bị lưu lại và đọc bởi các bên có quyền với metadata.
+**Never store credentials** in `JobParameters`, `ExecutionContext`, chunk/partition payloads, replies, DLQs, tracing, `MDC`, error logs, metrics labels, or deploy scripts. Spring Batch may persist `ExecutionContext`/`JobParameters` in `JobRepository`; putting tokens there allows them to be stored and read by anyone with metadata access.
 
-Env var cũng **không tự động an toàn**: giới hạn quyền xem pod, secret, diagnostics và error report; thử với dữ liệu giả để xác nhận log/trace đã redact.
+Env vars are also **not automatically safe**: restrict access to viewing pods, secrets, diagnostics, and error reports; test with dummy data to confirm logs/traces redact them.
 
-## 8. Xoay credential khi batch đang chạy
+## 8. Rotating Credentials While a Batch Is Running
 
-Một job xử lý hàng triệu bản ghi có thể chạy vài giờ. Đổi mật khẩu broker trong lúc manager/worker còn kết nối cần được kiểm soát:
+A job processing millions of records can run for several hours. Changing broker passwords while managers/workers remain connected must be controlled:
 
-1. **Tạo credential mới** với ACL tối thiểu, kiểm thử TLS và publish/consume đủ hai chiều.
-2. **Cho phép giai đoạn chồng lấp** cũ/mới nếu broker hỗ trợ; nếu không thể đổi password cùng account mà không làm lỗi reconnect, tạo account mới có quyền tương đương để chuyển dần.
-3. **Phân phối secret** qua secret manager và rolling deployment. Nhớ rằng pod dùng env vars thường phải restart để nhận giá trị mới.
-4. **Theo dõi** reconnect errors, auth deny, queue depth/Kafka lag, số consumer, job timeout và trạng thái trong `JobRepository`.
-5. **Thu hồi secret cũ** sau khi không còn tiến trình dùng; kiểm tra log/audit và cập nhật runbook.
+1. **Create the new credential** with least-privilege ACLs; test TLS and bidirectional publish/consume.
+2. **Allow an overlap period** for old/new if the broker supports it; if rotating the same account's password breaks reconnects, create a new account with equivalent permissions to transition gradually.
+3. **Distribute the secret** via secret manager and rolling deployment. Remember that pods using env vars typically require a restart to pick up new values.
+4. **Monitor** reconnect errors, auth denials, queue depth/Kafka lag, consumer counts, job timeouts, and `JobRepository` status.
+5. **Revoke the old secret** once no processes use it anymore; inspect logs/audits and update runbooks.
 
-Với client certificate hoặc CA rotation, kiểm tra trust chain, hostname, certificate expiry và cơ chế load lại key store. Với token ngắn hạn, cần refresh trước hạn và thử khi secret provider/network tạm lỗi.
+For client certificate or CA rotation, verify trust chains, hostnames, certificate expiry, and key store reload behavior. For short-lived tokens, refresh before expiration and test behavior during transient secret-provider/network failures.
 
-Một kết nối đang mở không nhất thiết nhận credential mới ngay khi secret store cập nhật. Phải kiểm thử hành vi restart/reconnect của phiên bản thư viện đang chạy.
+An open connection does not necessarily pick up new credentials immediately when the secret store updates. You must test the restart/reconnect behavior of the library version in use.
 
-## 9. Security, throughput và retry/restart liên quan ra sao?
+## 9. How Are Security, Throughput, and Retry/Restart Related?
 
-| Hiện tượng | Tác động | Cách xử lý |
+| Symptom | Impact | Mitigation |
 | --- | --- | --- |
-| Mỗi chunk mở TLS connection mới | Handshake nhiều, CPU cao, throughput giảm | Tái sử dụng client/connection, giới hạn pool |
-| Tất cả worker dùng một secret chung bị revoke | Hàng loạt worker ngừng reconnect | Tách theo vai trò, thiết kế rollout rotation |
-| Thiếu quyền reply | Manager chờ dù worker đã xử lý | Kiểm tra request/reply ACL và correlation |
-| Mật khẩu sai nhưng retry vô hạn | Bão log, broker quá tải | Phân loại lỗi cấu hình/quyền với lỗi network tạm thời |
-| Token hết hạn giữa job | Consumer dừng, backlog tăng | Token refresh và alert |
-| Broker redeliver sau ngắt kết nối | Một chunk/partition có thể chạy lại | Unique key, idempotency, transaction phù hợp |
-| Message chứa secret bị đưa vào DLQ | Secret nằm trong message store lâu | Không gửi secret vào message, giới hạn retention và quyền đọc DLQ |
+| Opening a new TLS connection per chunk | Frequent handshakes, high CPU, lower throughput | Reuse clients/connections, bound pools |
+| Shared secret revoked for all workers at once | Mass worker reconnect failures | Separate by role, design rollout rotation |
+| Missing reply permissions | Manager waits even though worker finished | Verify request/reply ACLs and correlation |
+| Wrong password with infinite retries | Log storms, broker overload | Distinguish config/permission errors from transient network failures |
+| Token expires mid-job | Consumers stall, backlog grows | Token refresh and alerting |
+| Broker redelivers after disconnect | A chunk/partition may execute again | Unique keys, idempotency, proper transactions |
+| Message containing secret sent to DLQ | Secret persists in message store | Never put secrets in messages; limit DLQ retention and read access |
 
-Credential và TLS **không bảo đảm exactly-once**. Worker có thể đã commit side effect vào database nhưng bị ngắt kết nối trước reply/ack; broker sau đó redeliver. Cần idempotency key, upsert/unique constraint, giới hạn retry, kiểm tra `StepExecution` và thiết kế restart từ metadata đáng tin cậy.
+Credentials and TLS **do not guarantee exactly-once**. A worker may commit side effects to the database and disconnect before replying/acking; the broker then redelivers. You need idempotency keys, upserts/unique constraints, retry limits, `StepExecution` inspection, and reliable metadata-driven restarts.
 
-Khi scale 5 lên 30 worker, đo cùng lúc throughput item/s, publish latency, consumer lag, broker connections/channels, CPU/heap, DB connection pool, transaction locks và auth errors. Nếu database là nút thắt, tăng worker sẽ không tự giúp job nhanh hơn.
+When scaling from 5 to 30 workers, measure item/s throughput, publish latency, consumer lag, broker connections/channels, CPU/heap, DB connection pools, transaction locks, and auth errors simultaneously. If the database is the bottleneck, adding more workers will not automatically speed up the job.
 
-## 10. Chẩn đoán sự cố credential/broker
+## 10. Diagnosing Credential/Broker Incidents
 
-| Dấu hiệu | Khả năng cần kiểm tra | Hướng xử lý |
+| Symptom | Likely Checks Needed | Resolution Path |
 | --- | --- | --- |
-| Startup không kết nối được broker | DNS/port/firewall, user/password, vhost | Kiểm tra endpoint và log đã masking secret |
-| TLS handshake fail | CA chưa tin, certificate hết hạn, hostname/SAN không khớp | Sửa trust store/chứng chỉ/hostname; không tắt verification |
-| Login được nhưng publish thất bại | Thiếu `write` exchange/topic | Kiểm tra resource ACL cho đúng danh tính runtime |
-| Worker không nhận request | Thiếu `read` queue/topic/group; listener sai resource | Đối chiếu queue/topic, group ID và ACL |
-| Manager timeout khi chờ reply | Thiếu ACL reply, routing/binding sai, correlation header mất | Kiểm tra adapter/header và repository polling nếu dùng |
-| Chỉ vài pod lỗi sau rotation | Pod chưa reload, reconnect bằng secret cũ | Kiểm tra rollout, credential version và connection state |
-| Dữ liệu ghi lặp khi broker hồi phục | Redelivery, replay offset, thiếu idempotency | Kiểm tra ack/offset, transaction, unique key và đối soát |
+| Fails to connect to broker at startup | DNS/port/firewall, user/password, vhost | Check endpoint and secret-masked logs |
+| TLS handshake failure | Untrusted CA, expired certificate, hostname/SAN mismatch | Fix trust store/certificate/hostname; do not disable verification |
+| Login succeeds but publish fails | Missing `write` on exchange/topic | Check resource ACLs for the exact runtime identity |
+| Worker receives no requests | Missing `read` on queue/topic/group; listener targeting wrong resource | Cross-check queue/topic, group ID, and ACLs |
+| Manager times out waiting for reply | Missing reply ACL, wrong routing/binding, lost correlation header | Check adapters/headers and repository polling if used |
+| Only some pods fail after rotation | Pods not reloaded, reconnecting with old secret | Check rollout, credential version, and connection state |
+| Duplicate writes after broker recovery | Redelivery, offset replay, missing idempotency | Check ack/offset, transactions, unique keys, and reconciliation |
 
-Quy trình xử lý:
+Troubleshooting workflow:
 
-1. Xác định rõ **mô hình** remote chunking, remote partitioning hay remote step và có reply channel không.
-2. Kiểm tra TLS, endpoint, identity và ACL theo từng hướng publish/consume; chỉ ghi **tên account**, không ghi secret.
-3. Kiểm tra trạng thái queues/topics, redelivery, DLQ, backlog/lag, correlation ID và `JobRepository`.
-4. Sửa lỗi cấu hình hay ACL thay vì retry vô hạn; lỗi kết nối tạm thời có thể cần backoff.
-5. Chạy job thử nhỏ rồi xác minh dữ liệu **duy nhất** ở sink trước khi tăng tải.
+1. Clearly identify the **model**—remote chunking, remote partitioning, or remote step—and whether a reply channel exists.
+2. Check TLS, endpoint, identity, and ACLs along both publish and consume directions; log only **account names**, never secrets.
+3. Inspect queue/topic state, redeliveries, DLQs, backlog/lag, correlation IDs, and `JobRepository`.
+4. Fix configuration or ACL errors rather than retrying infinitely; transient connection failures may need backoff.
+5. Run a small test job and verify **unique** data at the sink before increasing load.
 
-## 11. Tình huống thực tế: mở rộng xử lý hóa đơn
+## 11. Real-World Scenario: Scaling Invoice Processing
 
-Một hệ thống remote chunking dùng manager gửi 200.000 chunk qua RabbitMQ cho 10 worker. Để tăng lên 30 worker nhưng vẫn vận hành được:
+A remote chunking system uses a manager sending 200,000 chunks via RabbitMQ to 10 workers. To scale up to 30 workers while remaining operable:
 
-1. Cấu hình service accounts manager và worker riêng, TLS xác minh CA/hostname và ACL theo resource.
-2. Dùng identity khác để provision request/reply exchange/queue, runtime không có quyền xóa/tạo tùy ý.
-3. Lưu credential trong secret manager; không đẩy token vào `JobParameters`, `ExecutionContext` hay message.
-4. Benchmark độ trễ publish/consume, connection/channel count, prefetch, số consumer, DB locks và throughput.
-5. Chủ động ngắt một worker sau khi ghi dữ liệu để xem message có redeliver và sink có chống ghi trùng hay không.
-6. Thử xoay secret bằng rolling deployment khi job đang xử lý; quan sát reconnect, lag và completion.
-7. Chọn concurrency thỏa mục tiêu thời gian cùng với tính đúng của dữ liệu và khả năng khôi phục.
+1. Configure separate manager and worker service accounts, TLS verifying CA/hostname, and resource-scoped ACLs.
+2. Use a separate identity to provision request/reply exchanges/queues; runtime has no arbitrary create/delete permissions.
+3. Store credentials in a secret manager; never push tokens into `JobParameters`, `ExecutionContext`, or messages.
+4. Benchmark publish/consume latency, connection/channel counts, prefetch, consumer count, DB locks, and throughput.
+5. Intentionally kill a worker after it writes data to verify whether the message redelivers and whether the sink prevents duplicate writes.
+6. Test secret rotation via rolling deployment while a job is processing; observe reconnects, lag, and completion.
+7. Choose concurrency that meets runtime targets alongside data correctness and recoverability.
 
-Nếu 30 worker khiến database hết connection, đó là điểm cần tối ưu trước khi tăng thêm worker hoặc cấp tài nguyên broker.
+If 30 workers exhaust database connections, that is the bottleneck to optimize before adding more workers or provisioning more broker resources.
 
-## 12. Tự kiểm tra hiểu bài
+## 12. Self-Check Questions
 
-**Câu 1.** Vì sao manager publish thành công không có nghĩa remote chunking đã đủ quyền?
+**Question 1.** Why does successful publishing by the manager not mean remote chunking has all required permissions?
 
-*Đáp án:* Mô hình còn có reply. Worker cần gửi reply và manager cần consume reply; thiếu ACL ở chiều này có thể làm job timeout.
+*Answer:* The model also includes replies. Workers must publish replies and the manager must consume them; missing ACLs in this direction can cause the job to time out.
 
-**Câu 2.** Đã bật TLS nhưng tất cả worker vẫn dùng account quản trị. Có đạt least privilege không?
+**Question 2.** TLS is enabled, yet all workers still share an admin account. Does this achieve least privilege?
 
-*Đáp án:* Chưa. TLS bảo vệ đường truyền; ACL và phân tách danh tính mới hạn chế quyền truy cập tài nguyên.
+*Answer:* No. TLS protects data in transit; ACLs and identity separation are what restrict resource access permissions.
 
-**Câu 3.** Vì sao không nên đặt broker password trong `ExecutionContext`?
+**Question 3.** Why should broker passwords not be placed in `ExecutionContext`?
 
-*Đáp án:* Context có thể được persist trong `JobRepository`, tồn tại lâu, lộ qua backup hoặc hệ thống theo dõi metadata.
+*Answer:* Context can be persisted in `JobRepository`, remain stored long-term, and leak via backups or metadata monitoring systems.
 
-**Câu 4.** Sau reconnect, broker giao lại một chunk đã commit. Credential mới có ngăn ghi trùng không?
+**Question 4.** After a reconnect, the broker redelivers a chunk that was already committed. Do fresh credentials prevent duplicate writes?
 
-*Đáp án:* Không. Cần idempotency, khóa nghiệp vụ/unique constraint, transaction và restart strategy đáng tin.
+*Answer:* No. You need idempotency, business keys/unique constraints, transactions, and a reliable restart strategy.
 
-## 13. Checklist trước khi production
+## 13. Pre-Production Checklist
 
-- [ ] Có sơ đồ luồng request, reply (nếu có), repository và danh tính ở từng đầu kết nối.
-- [ ] Manager/worker có account riêng và ACL tối thiểu theo môi trường/resource.
-- [ ] Topology được provision bởi account phù hợp; runtime không có quyền quản trị thừa.
-- [ ] TLS được bật, xác minh server certificate/hostname và trust material.
-- [ ] Secret được inject an toàn; không có trong Git, image, log, DLQ, payload hoặc metadata batch.
-- [ ] Có rotation/reconnect strategy và kiểm thử rolling deployment trong lúc job chạy.
-- [ ] Theo dõi authentication/authorization failure, connection churn, backlog/lag và job timeout.
-- [ ] Đã thử worker crash, broker reconnect, redelivery, retry/restart và idempotent sink.
-- [ ] Số worker được quyết định dựa trên throughput, CPU, DB pool, network và giới hạn broker.
+- [ ] Have a diagram of request flows, replies (if any), repository, and identities at every connection endpoint.
+- [ ] Manager/worker have separate accounts and least-privilege ACLs per environment/resource.
+- [ ] Topology is provisioned by an appropriate account; runtime holds no excessive admin privileges.
+- [ ] TLS is enabled, verifying server certificates/hostnames and trust material.
+- [ ] Secrets are injected securely; absent from Git, images, logs, DLQs, payloads, and batch metadata.
+- [ ] Rotation/reconnect strategy exists and rolling deployments have been tested during active jobs.
+- [ ] Monitoring covers authentication/authorization failures, connection churn, backlog/lag, and job timeouts.
+- [ ] Tested worker crashes, broker reconnects, redelivery, retry/restart, and idempotent sinks.
+- [ ] Worker count is sized based on throughput, CPU, DB pool, network, and broker limits.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Batch — Scaling and Parallel Processing](https://docs.spring.io/spring-batch/reference/scalability.html): tổng quan các phương án scale và remote chunking.
-- [Spring Batch Integration — Externalizing Batch Process Execution](https://docs.spring.io/spring-batch/reference/spring-batch-integration/externalizing-execution.html): remote chunking/partitioning và middleware.
-- [Spring Boot 3.5 — Common Application Properties](https://docs.spring.io/spring-boot/3.5/appendix/application-properties/index.html): các thuộc tính RabbitMQ/Kafka/TLS.
-- [RabbitMQ — Authentication, Authorisation, Access Control](https://www.rabbitmq.com/docs/access-control): resource ACL, vhost và quyền publish/consume.
-- [RabbitMQ — TLS Support](https://www.rabbitmq.com/docs/ssl): cấu hình và kiểm tra chứng chỉ.
-- [Apache Kafka — SASL Authentication](https://kafka.apache.org/44/security/authentication-using-sasl/): SCRAM và SASL_SSL.
+- [Spring Batch — Scaling and Parallel Processing](https://docs.spring.io/spring-batch/reference/scalability.html): overview of scaling options and remote chunking.
+- [Spring Batch Integration — Externalizing Batch Process Execution](https://docs.spring.io/spring-batch/reference/spring-batch-integration/externalizing-execution.html): remote chunking/partitioning and middleware.
+- [Spring Boot 3.5 — Common Application Properties](https://docs.spring.io/spring-boot/3.5/appendix/application-properties/index.html): RabbitMQ/Kafka/TLS properties.
+- [RabbitMQ — Authentication, Authorisation, Access Control](https://www.rabbitmq.com/docs/access-control): resource ACLs, vhosts, and publish/consume permissions.
+- [RabbitMQ — TLS Support](https://www.rabbitmq.com/docs/ssl): certificate configuration and verification.
+- [Apache Kafka — SASL Authentication](https://kafka.apache.org/44/security/authentication-using-sasl/): SCRAM and SASL_SSL.
 
-**Ghi nhớ:** credential broker là một phần của hợp đồng vận hành hệ thống Spring Batch phân tán. Chỉ khi **xác thực đúng danh tính, cấp đúng quyền, bảo vệ đường truyền, quản lý secret và khôi phục an toàn khi gặp lỗi** thì việc tăng concurrency hoặc số worker mới thực sự bền vững.
+**Remember:** broker credentials are part of the operational contract of a distributed Spring Batch system. Only when **identities are properly authenticated, permissions are properly scoped, transport is protected, secrets are managed, and failures recover safely** does increasing concurrency or worker counts truly become sustainable.

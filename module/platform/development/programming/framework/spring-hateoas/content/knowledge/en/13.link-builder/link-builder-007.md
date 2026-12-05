@@ -1,18 +1,18 @@
-# Query parameter
+# Query parameters
 
-Query parameter là phần dữ liệu nằm sau dấu `?` trong URI. Trong REST API, chúng thường mô tả cách client muốn lọc, tìm kiếm, sắp xếp hoặc phân trang một collection. Khi tạo hypermedia link bằng Spring HATEOAS, các query parameter giúp server công bố một URI có đủ ngữ cảnh để client tiếp tục truy cập đúng tập kết quả.
+Query parameters are the data following the `?` mark in a URI. In a REST API, they typically describe how a client wants to filter, search, sort, or paginate a collection. When creating hypermedia links with Spring HATEOAS, query parameters allow the server to publish a URI with enough context for the client to continue accessing the exact result set.
 
-Ví dụ, một cửa hàng có endpoint tìm sản phẩm:
+For example, a store has a product search endpoint:
 
 ```text
 GET /api/products/search?q=keyboard&status=ACTIVE&page=0&size=20
 ```
 
-Các giá trị `q`, `status`, `page` và `size` không phải các tài nguyên riêng. Chúng mô tả cách truy vấn collection sản phẩm. Nếu response chứa link `self` với cùng các tham số, client có thể tải lại đúng tập kết quả hiện tại. Nếu response có link `next`, server có thể giữ nguyên bộ lọc và sắp xếp, đồng thời thay `page` để client đi đến trang kế tiếp.
+The values `q`, `status`, `page`, and `size` are not separate resources. They describe how to query the product collection. If the response includes a `self` link with the same parameters, the client can reload the exact current result set. If the response includes a `next` link, the server can keep the filter and sort criteria intact while updating `page` so the client moves to the next page.
 
-## Query parameter trong hợp đồng REST
+## Query parameters in the REST contract
 
-Một URI thường có các phần:
+A URI typically consists of these parts:
 
 ```text
 https://shop.example/api/products/search?q=keyboard&status=ACTIVE&page=0
@@ -20,23 +20,23 @@ https://shop.example/api/products/search?q=keyboard&status=ACTIVE&page=0
    origin             path                         query
 ```
 
-Path thường xác định tài nguyên hoặc endpoint; query mô tả cách chọn representation hoặc collection từ endpoint đó. Các query parameter thường dùng gồm:
+The path generally identifies the resource or endpoint; the query describes how to select a representation or collection from that endpoint. Common query parameters include:
 
-| Mục đích | Ví dụ | Ý nghĩa |
+| Purpose | Example | Meaning |
 | --- | --- | --- |
-| Tìm kiếm | `q=keyboard` | Từ khóa tìm sản phẩm. |
-| Lọc | `status=ACTIVE` | Chỉ lấy sản phẩm đang hoạt động. |
-| Sắp xếp | `sort=price,asc` | Sắp xếp theo giá tăng dần. |
-| Phân trang | `page=1&size=20` | Lấy trang thứ hai, tối đa 20 phần tử. |
-| Chọn trường | `fields=id,name,price` | Yêu cầu một tập trường nếu API hỗ trợ projection. |
+| Search | `q=keyboard` | Keyword for searching products. |
+| Filter | `status=ACTIVE` | Only retrieve active products. |
+| Sort | `sort=price,asc` | Sort by ascending price. |
+| Pagination | `page=1&size=20` | Retrieve the second page, up to 20 items. |
+| Field selection | `fields=id,name,price` | Request a subset of fields if the API supports projections. |
 
-Query parameter là một phần của URI và thường ảnh hưởng đến kết quả GET, cache key và liên kết mà client có thể chia sẻ. Hãy định nghĩa tên, kiểu, giá trị mặc định và cách kết hợp của chúng thành hợp đồng rõ ràng. Ví dụ `page` bắt đầu từ 0 hay 1, `size` tối đa bao nhiêu, `sort` chấp nhận tên trường nào và nhiều giá trị filter được truyền theo dạng lặp hay phân tách bằng dấu phẩy đều cần thống nhất.
+Query parameters are part of the URI and typically affect GET results, cache keys, and links clients can share. Define their names, types, default values, and combination rules as an explicit contract. For instance, whether `page` is 0- or 1-based, the maximum allowed `size`, which field names `sort` accepts, and whether multi-value filters are passed by repeating keys or comma separation must all be agreed upon.
 
-## Tạo link từ method controller
+## Creating links from controller methods
 
-`WebMvcLinkBuilder` có thể đọc mapping của controller và các tham số được chú thích bằng Spring MVC. Khi method có `@RequestParam`, giá trị truyền qua `methodOn(...)` được đưa vào query string của link.
+`WebMvcLinkBuilder` can read controller mappings and parameters annotated with Spring MVC annotations. When a method has `@RequestParam`, values passed through `methodOn(...)` are placed into the link's query string.
 
-Giả sử controller khai báo endpoint tìm kiếm:
+Suppose the controller declares a search endpoint:
 
 ```java
 import static org.springframework.hateoas.server.mvc.WebMvcLinkBuilder.linkTo;
@@ -84,7 +84,7 @@ class ProductController {
 }
 ```
 
-Trong ví dụ, các tham số được khai báo rõ bằng `@RequestParam`. Spring MVC đọc chúng từ query string khi nhận request. Khi tạo link đến method này, Spring HATEOAS dùng cùng mapping và tham số để dựng URI.
+In this example, the parameters are explicitly declared with `@RequestParam`. Spring MVC reads them from the query string when receiving a request. When creating a link to this method, Spring HATEOAS uses the same mapping and parameters to build the URI.
 
 ```java
 import static org.springframework.hateoas.server.mvc.WebMvcLinkBuilder.linkTo;
@@ -102,9 +102,9 @@ Link searchLink = linkTo(methodOn(ProductController.class)
         .withRel("search");
 ```
 
-Link được tạo theo mapping của `ProductController.search(...)`, đồng thời chứa các giá trị query. Client có thể theo relation `search` để mở đúng tập kết quả mà server công bố. Cách làm này tránh tự ghép chuỗi như `"/api/products/search?q=" + query`, vốn dễ sai khi route thay đổi hoặc giá trị cần URL encoding.
+The link is generated from the `ProductController.search(...)` mapping while including the query values. Clients can follow the `search` relation to open the exact result set advertised by the server. This avoids manual string concatenation like `"/api/products/search?q=" + query`, which breaks easily when routes change or values require URL encoding.
 
-Đối với link tự trỏ đến truy vấn hiện tại, dùng `withSelfRel()`:
+For a link pointing back to the current query itself, use `withSelfRel()`:
 
 ```java
 Link self = linkTo(methodOn(ProductController.class)
@@ -112,11 +112,11 @@ Link self = linkTo(methodOn(ProductController.class)
         .withSelfRel();
 ```
 
-`self` biểu thị representation collection đang được trả về với bộ lọc và trang hiện tại. `search` có thể biểu thị quan hệ đến endpoint tìm kiếm. Chọn relation theo ý nghĩa của link trong hợp đồng API; query parameter không quyết định relation.
+`self` represents the collection representation currently being returned with its active filters and page. `search` can represent a relation pointing to the search endpoint. Choose the relation based on the link's meaning in the API contract; query parameters do not dictate the relation.
 
-## Gắn self và next link vào collection
+## Attaching self and next links to a collection
 
-Ví dụ đầy đủ hơn dùng kết quả phân trang từ service, tạo self link và next link. Giả sử service trả về một đối tượng `ProductPage` có `content`, `page`, `size` và `hasNext()`:
+A fuller example uses paginated results from a service to create self and next links. Suppose the service returns a `ProductPage` object with `content`, `page`, `size`, and `hasNext()`:
 
 ```java
 import static org.springframework.hateoas.server.mvc.WebMvcLinkBuilder.linkTo;
@@ -155,13 +155,13 @@ CollectionModel<ProductModel> toCollectionModel(
 }
 ```
 
-Đoạn này minh họa logic assembler; `ProductPage` là kiểu kết quả do ứng dụng định nghĩa. Khi tạo link `next`, các bộ lọc `query` và `status`, cùng `size`, được giữ nguyên; chỉ `page` tăng lên. Client không cần tự xây URI cho trang kế tiếp hoặc tự đoán tham số cần giữ.
+This snippet illustrates assembler logic; `ProductPage` is an application-defined result type. When generating the `next` link, the `query` and `status` filters, along with `size`, are preserved; only `page` is incremented. Clients do not have to construct the next page URI themselves or guess which parameters must be retained.
 
-Nếu dùng Spring Data, có thể lấy `Page<Product>` và `Pageable` thay cho `ProductPage`. Spring HATEOAS còn có `PagedResourcesAssembler` để chuyển `Page` thành `PagedModel` và tạo các link điều hướng trang. Dù dùng cách nào, nguyên tắc vẫn là giữ các query filter và sort hiện hành khi tạo link trang mới.
+If using Spring Data, you can accept `Page<Product>` and `Pageable` instead of `ProductPage`. Spring HATEOAS also provides `PagedResourcesAssembler` to convert a `Page` into a `PagedModel` and generate page navigation links. Whichever approach you use, the principle remains keeping active query filters and sort order intact when generating links to new pages.
 
-## Tham số tùy chọn và giá trị mặc định
+## Optional parameters and default values
 
-Nhiều endpoint có tham số tùy chọn. Ví dụ, `category` có thể không được truyền; `page` và `size` có giá trị mặc định. Controller nên thể hiện rõ hợp đồng:
+Many endpoints have optional parameters. For instance, `category` might be omitted; `page` and `size` have default values. The controller should express the contract clearly:
 
 ```java
 @GetMapping("/search")
@@ -170,13 +170,13 @@ CollectionModel<ProductModel> search(
         @RequestParam(name = "category", required = false) String category,
         @RequestParam(name = "page", defaultValue = "0") int page,
         @RequestParam(name = "size", defaultValue = "20") int size) {
-    // Tìm kiếm theo các tham số đã được chuẩn hóa.
+    // Search using normalized parameters.
 }
 ```
 
-Khi tạo link từ method, hãy dùng các giá trị thực sự thuộc ngữ cảnh response. Tham số không có giá trị không nên được biến thành chuỗi `"null"` hoặc một filter rỗng không có ý nghĩa. Quy tắc xử lý tham số thiếu phải thống nhất với controller và service: bỏ qua filter, áp dụng default, hoặc trả lỗi validation nếu tham số bắt buộc.
+When creating links from a method, use values that genuinely belong to the response context. Absent parameters should not turn into the string `"null"` or a meaningless empty filter. Rules for handling missing parameters must stay consistent across the controller and service: omit the filter, apply defaults, or return a validation error if required.
 
-Nếu muốn công bố một link tìm kiếm mà client tự điền các tham số sau, hãy dùng URI template. Ví dụ:
+If you want to publish a search link where clients fill in parameters later, use a URI template. For example:
 
 ```java
 import org.springframework.hateoas.Link;
@@ -186,21 +186,21 @@ Link searchTemplate = Link.of(
         "search");
 ```
 
-Biểu thức `{?q,category,page,size}` là query expansion theo URI Template. Khi serialize HAL, link có thể được đánh dấu `templated: true`, báo cho client biết URI còn các biến cần điền. Đây là cách khác với link đã có giá trị cụ thể: link cụ thể dùng khi server đã biết truy vấn; template dùng khi client cần cung cấp giá trị.
+The `{?q,category,page,size}` expression is query expansion according to URI Templates. When serialized as HAL, the link can be marked `templated: true`, signaling to the client that the URI still has variables to fill in. This differs from a link with concrete values: concrete links are used when the server already knows the query; templates are used when the client needs to supply values.
 
-Không nên tự dựng template bằng cách nối chuỗi tùy ý nếu có nhiều biến hoặc quy tắc encoding phức tạp. Hãy dùng cú pháp URI Template đúng chuẩn và kiểm thử URI template mà response thực tế công bố.
+Avoid constructing templates via ad-hoc string concatenation when there are multiple variables or complex encoding rules. Use standard URI Template syntax and test the actual URI templates published in responses.
 
-## Encoding query parameter
+## Encoding query parameters
 
-Giá trị query có thể chứa khoảng trắng, dấu `&`, `+`, dấu tiếng Việt hoặc ký tự dành riêng của URI. Các ký tự này cần được encode đúng để không bị hiểu nhầm là dấu phân tách hay cú pháp URI.
+Query values may contain spaces, `&`, `+`, Vietnamese diacritics, or URI reserved characters. These characters must be properly encoded so they are not misinterpreted as delimiters or URI syntax.
 
-Ví dụ, từ khóa:
+For example, the keyword:
 
 ```text
 mechanical keyboard & mouse
 ```
 
-cần được URL encode trước khi đặt vào query string. Dùng Spring HATEOAS link builder giúp Spring xử lý việc mở rộng URI theo cơ chế URI components. Khi tự dùng `UriComponentsBuilder`, hãy gọi `encode()` trước khi tạo URI:
+must be URL-encoded before being placed into the query string. Using the Spring HATEOAS link builder lets Spring handle URI expansion through its URI components mechanism. When using `UriComponentsBuilder` directly, call `encode()` before building the URI:
 
 ```java
 import java.net.URI;
@@ -215,51 +215,51 @@ URI uri = UriComponentsBuilder.fromPath("/api/products/search")
         .toUri();
 ```
 
-Ví dụ này hữu ích khi URI được dựng từ một base path đã biết. Trong code controller, ưu tiên tạo link từ mapping bằng `linkTo(methodOn(...))` để route không bị lặp lại ở nhiều nơi.
+This example is useful when a URI is built from a known base path. Inside controller code, prefer building links from mappings via `linkTo(methodOn(...))` so routes are not duplicated in multiple places.
 
-Không encode giá trị hai lần. Nếu giá trị đã chứa `%20` do được encode trước, rồi builder tiếp tục encode, dấu `%` có thể thành `%25` và client nhận dữ liệu sai. Cũng không nên tự nối chuỗi query bằng dấu `&`; dùng builder hoặc link API để mã hóa và phân tách tham số.
+Do not double-encode values. If a value already contains `%20` from prior encoding and the builder encodes it again, `%` can turn into `%25` and the client receives corrupted data. Also avoid manually joining query strings with `&`; use builders or link APIs to encode and separate parameters.
 
-## Query parameter nhiều giá trị
+## Multi-value query parameters
 
-Một filter có thể nhận nhiều giá trị, ví dụ nhiều tag hoặc trạng thái. API cần xác định rõ cách biểu diễn:
+A filter can accept multiple values, such as multiple tags or statuses. The API must clearly define the representation:
 
 ```text
 ?tag=sale&tag=new
 ```
 
-hoặc:
+or:
 
 ```text
 ?tag=sale,new
 ```
 
-Hai dạng trên không phải lúc nào cũng tương đương. Spring MVC có thể bind nhiều giá trị lặp vào `List<String>` hoặc mảng. Nếu API chọn dạng phân tách bằng dấu phẩy, cần quy định cách escape khi một giá trị tự chứa dấu phẩy. Khi tạo link, bảo đảm cách serialize phù hợp với cách controller bind và client đọc.
+These two forms are not always equivalent. Spring MVC can bind repeated keys into a `List<String>` or an array. If an API chooses comma separation, it must specify how to escape values that themselves contain commas. When generating links, ensure the serialization format matches how the controller binds and how clients read them.
 
-Không nên để client phải đoán cách truyền nhiều giá trị. Hãy ghi rõ dạng lặp hay dạng phân tách trong hợp đồng và kiểm thử với ít nhất hai giá trị.
+Do not leave clients guessing how to pass multiple values. Document whether repeated or delimited form is used in the contract and test with at least two values.
 
-## Bảo toàn filter và sort khi điều hướng
+## Preserving filters and sorting during navigation
 
-Khi server tạo link `next`, `prev` hoặc `first`, các tham số ảnh hưởng đến kết quả cần được giữ nguyên. Ví dụ truy vấn:
+When the server generates `next`, `prev`, or `first` links, parameters affecting the results must be preserved. For example, for the query:
 
 ```text
 /api/products/search?q=keyboard&status=ACTIVE&sort=price,asc&page=0&size=20
 ```
 
-Link `next` nên giữ `q`, `status`, `sort`, `size` và chỉ đổi `page=1`. Nếu bỏ mất `sort` hoặc filter, client có thể nhận một tập kết quả khác khi đi tiếp.
+The `next` link should retain `q`, `status`, `sort`, and `size` and only change `page=1`. If `sort` or filters are dropped, the client may receive a different result set when navigating forward.
 
-Hãy chuẩn hóa tham số trước khi tạo link. Ví dụ, nếu API chấp nhận nhiều alias cho thứ tự sắp xếp, server có thể chuyển về một biểu diễn chuẩn trong response. Giữ nguyên ngữ nghĩa truy vấn quan trọng hơn việc sao chép mọi chuỗi đầu vào của client.
+Normalize parameters before building links. For example, if the API accepts multiple aliases for sort order, the server can normalize to a canonical representation in the response. Preserving query semantics matters more than copying every raw client input string verbatim.
 
-## Bảo mật và thiết kế query
+## Security and query design
 
-Query string có thể xuất hiện trong browser history, access log, proxy log, analytics và header `Referer` tùy chính sách trình duyệt. Không đặt mật khẩu, access token, session secret hoặc dữ liệu nhạy cảm vào query parameter. Dùng cơ chế xác thực phù hợp như Authorization header hoặc cookie an toàn.
+Query strings can appear in browser history, access logs, proxy logs, analytics, and the `Referer` header depending on browser policy. Never put passwords, access tokens, session secrets, or sensitive data into query parameters. Use proper authentication mechanisms such as Authorization headers or secure cookies.
 
-Query parameter phù hợp để mô tả cách đọc tài nguyên: filter, search, sort, page, projection. Không dùng query để thực hiện thay đổi trạng thái như xóa, thanh toán hoặc cập nhật dữ liệu. Các thao tác thay đổi nên dùng HTTP method và request body phù hợp, đồng thời được bảo vệ bằng xác thực, phân quyền và kiểm tra nghiệp vụ.
+Query parameters are suitable for describing how to read resources: filtering, searching, sorting, paging, and projections. Never use query parameters to trigger state changes such as deletion, payment, or data updates. Mutating operations should use appropriate HTTP methods and request bodies, protected by authentication, authorization, and business validation.
 
-Giới hạn `size`, độ dài từ khóa, số lượng filter và các giá trị sort được phép. Không nhận tên cột tùy ý rồi ghép thẳng vào SQL. Hãy ánh xạ các trường sort được phép sang thuộc tính đã định nghĩa trong ứng dụng.
+Enforce bounds on `size`, keyword length, number of filters, and allowed sort values. Never accept arbitrary column names and concatenate them directly into SQL. Map allowed sort fields to predefined properties in the application.
 
-## Kiểm thử query parameter trong link
+## Testing query parameters in links
 
-MockMvc có thể xác minh link trong HAL chứa các query parameter phù hợp với request hiện tại. Ví dụ:
+MockMvc can verify that links in HAL contain query parameters matching the current request. Example:
 
 ```java
 import static org.hamcrest.Matchers.containsString;
@@ -304,36 +304,36 @@ class ProductSearchLinkTest {
 }
 ```
 
-Test giả định endpoint trả HAL collection có self link được tạo từ các giá trị request. Nếu API chuẩn hóa giá trị trước khi tạo link, hãy kiểm tra URI chuẩn hóa mà server công bố. Với từ khóa có khoảng trắng hoặc ký tự đặc biệt, nên parse URI và kiểm tra giá trị query sau khi decode thay vì khóa test vào một cách encode cụ thể.
+The test assumes the endpoint returns a HAL collection with a self link built from the request values. If the API normalizes values before creating links, assert the normalized URI published by the server. For keywords with spaces or special characters, parse the URI and assert decoded query values rather than locking tests to one specific encoding style.
 
-Các trường hợp nên có thêm test:
+Additional cases worth testing:
 
-- Tham số tùy chọn bị bỏ qua không tạo ra filter giả như `category=null`.
-- Giá trị có dấu cách, dấu `&`, dấu `+` hoặc ký tự Unicode được encode và decode đúng.
-- Nhiều giá trị được biểu diễn theo đúng quy ước của API.
-- Link `next` giữ filter và sort, chỉ thay số trang.
-- Giá trị `size` vượt giới hạn được chuẩn hóa hoặc từ chối theo hợp đồng.
-- URI template công bố đúng tên biến và được đánh dấu `templated`.
+- Omitted optional parameters do not produce bogus filters such as `category=null`.
+- Values with spaces, `&`, `+`, or Unicode characters are encoded and decoded properly.
+- Multiple values are represented according to the API convention.
+- The `next` link preserves filters and sorting, changing only the page number.
+- Out-of-bounds `size` values are clamped or rejected according to the contract.
+- URI templates advertise the exact variable names and are marked `templated`.
 
-## Lỗi thường gặp
+## Common Mistakes
 
-| Vấn đề | Hệ quả | Cách xử lý |
+| Issue | Consequence | Fix |
 | --- | --- | --- |
-| Tự nối chuỗi query | Sai encoding, thiếu dấu phân tách hoặc lỗi khi giá trị có ký tự đặc biệt. | Dùng `linkTo(methodOn(...))` hoặc `UriComponentsBuilder`. |
-| Bỏ filter khi tạo link trang tiếp theo | Kết quả ở trang sau không còn cùng truy vấn. | Giữ filter, sort và size khi tạo `next`/`prev`. |
-| Truyền `null` thành chuỗi | Client nhận filter không hợp lệ như `status=null`. | Chuẩn hóa và bỏ tham số không có giá trị. |
-| Không thống nhất nhiều giá trị | Client và server diễn giải query khác nhau. | Chọn dạng lặp hoặc phân tách và kiểm thử. |
-| Encode hai lần | Server nhận giá trị khác với đầu vào. | Chỉ encode tại ranh giới tạo URI. |
-| Đưa token vào query | Thông tin có thể xuất hiện trong log hoặc lịch sử trình duyệt. | Dùng header/cơ chế xác thực thích hợp. |
+| Manually concatenating query strings | Broken encoding, missing separators, or bugs when values have special characters. | Use `linkTo(methodOn(...))` or `UriComponentsBuilder`. |
+| Dropping filters when creating next-page links | Subsequent pages no longer reflect the same query. | Preserve filter, sort, and size when creating `next`/`prev`. |
+| Passing `null` as a string | Clients receive invalid filters such as `status=null`. | Normalize and omit absent parameters. |
+| Inconsistent multi-value handling | Client and server interpret queries differently. | Choose repeated or delimited format and test it. |
+| Double encoding | Server receives values different from the input. | Encode only once at the URI-building boundary. |
+| Putting tokens in query strings | Credentials may leak into logs or browser history. | Use appropriate headers/authentication mechanisms. |
 
-## Nguyên tắc thiết kế
+## Design Principles
 
-- Dùng query parameter cho filter, search, sort, paging và các tùy chọn đọc tài nguyên.
-- Khai báo `@RequestParam` tường minh để mapping và link builder hiểu đúng tên tham số.
-- Tạo link bằng `linkTo(methodOn(...))` để query được dựng theo method controller.
-- Dùng URI template khi client cần tự cung cấp giá trị query sau đó.
-- Encode giá trị đúng một lần và kiểm thử cả dữ liệu đơn giản lẫn ký tự đặc biệt.
-- Giữ filter/sort khi tạo link điều hướng trang.
-- Không đặt bí mật hoặc thao tác thay đổi trạng thái trong query string.
+- Use query parameters for filtering, searching, sorting, paging, and resource read options.
+- Declare `@RequestParam` explicitly so mappings and link builders understand parameter names properly.
+- Create links with `linkTo(methodOn(...))` so queries are built from controller methods.
+- Use URI templates when clients need to supply query values later.
+- Encode values exactly once and test both simple inputs and special characters.
+- Preserve filters/sorting when generating page navigation links.
+- Never place secrets or state-mutating operations in query strings.
 
-Khi query parameter được mô hình hóa rõ ràng trong controller và link, response HATEOAS có thể dẫn client đến đúng tập kết quả mà không buộc client phải tự ghép URI. Server kiểm soát cách truy vấn được công bố, còn client dựa vào link và relation để tiếp tục điều hướng.
+When query parameters are modeled clearly in controllers and links, HATEOAS responses can guide clients to the exact result set without forcing clients to manually assemble URIs. The server controls how queries are advertised, while clients rely on links and relations to continue navigating.

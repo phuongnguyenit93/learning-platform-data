@@ -1,58 +1,58 @@
-# Remote step so với remote chunking
+# Remote Step vs. Remote Chunking
 
-## 1. Bối cảnh: cùng chạy từ xa nhưng giao việc ở hai cấp khác nhau
+## 1. Context: Both Run Remotely, but Delegate at Two Different Granularities
 
-Trong chương **Remote Step** của module **SPRING_BATCH_SCALING_OPERATIONS**, yêu cầu đặt ra là mở rộng Spring Batch cho khối lượng dữ liệu lớn bằng multi-threaded step, parallel steps, partitioning và những mô hình phân tán phù hợp với tài nguyên thực tế. Hai thuật ngữ thường bị nhầm lẫn là **remote step execution** và **remote chunking**. Chúng đều có thể dùng messaging để chuyển công việc từ một tiến trình manager sang worker, nhưng **đơn vị công việc được chuyển đi khác nhau**:
+In the **Remote Step** chapter of the **SPRING_BATCH_SCALING_OPERATIONS** module, the requirement is to scale Spring Batch for large data volumes using multi-threaded steps, parallel steps, partitioning, and distributed patterns matched to real resources. Two commonly confused terms are **remote step execution** and **remote chunking**. Both can use messaging to offload work from a manager process to workers, yet **the unit of work transferred differs**:
 
-- **Remote step execution:** manager ủy quyền **toàn bộ một lần thực thi step** cho worker từ xa. Reader, processor và writer của step thật được thực thi tại worker.
-- **Remote chunking:** manager **giữ reader và tạo chunk**, thay writer ghi dữ liệu bằng **message writer** để gửi từng chunk đến worker; worker xử lý và ghi dữ liệu nghiệp vụ.
+- **Remote step execution:** the manager delegates **an entire step execution** to a remote worker. The real step's reader, processor, and writer all execute on the worker.
+- **Remote chunking:** the manager **keeps the reader and forms chunks**, replacing the data-writing writer with a **message writer** to send each chunk to workers; workers process and write the business data.
 
-Sự khác biệt này quyết định vị trí đọc dữ liệu, nơi tạo checkpoint, tài nguyên bị nghẽn, cách retry/restart và cơ chế quan sát. **`RemoteStep` là một API cụ thể được giới thiệu từ Spring Batch 6.0**, trong khi remote chunking đã có ở những nhánh Spring Batch trước đó. Vì vậy, khi đọc ví dụ trên mạng cần kiểm tra cả **mô hình kiến trúc** lẫn **phiên bản API**.
+This difference determines where data is read, where checkpoints live, which resources bottleneck, how retry/restart works, and how observability is implemented. **`RemoteStep` is a specific API introduced in Spring Batch 6.0**, whereas remote chunking already existed in earlier Spring Batch branches. Therefore, when reading examples online, check both the **architectural pattern** and the **API version**.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt remote step execution, remote chunking và remote partitioning.
-2. Chỉ ra nơi chạy `ItemReader`, `ItemProcessor`, `ItemWriter` và cách quản lý `StepExecution` trong từng mô hình.
-3. Hiểu quan hệ giữa `RemoteStep`, `StepExecutionRequestHandler`, `JobRepository` và các messaging channel.
-4. Đọc cấu hình remote chunking sử dụng `ChunkMessageChannelItemWriter`, request/reply và worker chunk processor.
-5. Phân tích ranh giới transaction, lỗi mạng, redelivery, checkpoint, retry/restart và tính idempotent.
-6. Lựa chọn kiến trúc dựa vào bottleneck thật, năng lực worker, database, broker và yêu cầu vận hành.
+1. Distinguish remote step execution, remote chunking, and remote partitioning.
+2. Identify where `ItemReader`, `ItemProcessor`, and `ItemWriter` execute and how `StepExecution` is managed in each pattern.
+3. Explain the relationship between `RemoteStep`, `StepExecutionRequestHandler`, `JobRepository`, and messaging channels.
+4. Read a remote chunking configuration using `ChunkMessageChannelItemWriter`, request/reply channels, and a worker chunk processor.
+5. Analyze transaction boundaries, network failures, redelivery, checkpoints, retry/restart, and idempotency.
+6. Choose an architecture based on actual bottlenecks, worker capacity, database, broker, and operational requirements.
 
-> **Ghi nhớ ngay:** Remote step chuyển **cả step execution**; remote chunking chuyển **nhiều chunk item** của một step. Remote step **không tự tạo nhiều partition**, còn remote chunking **không tự biến mỗi chunk thành một `StepExecution` riêng**.
+> **Key takeaway upfront:** Remote step transfers **an entire step execution**; remote chunking transfers **many item chunks** of one step. Remote step **does not automatically create multiple partitions**, and remote chunking **does not automatically turn each chunk into a separate `StepExecution`**.
 
-## 2. Cùng một bài toán, hai sơ đồ thực thi
+## 2. Same Problem, Two Execution Diagrams
 
-Giả sử một job xử lý 5 triệu hóa đơn. Mỗi hóa đơn cần đọc từ database, tính phí và ghi kết quả. Có một ứng dụng manager điều phối job và nhiều ứng dụng worker có CPU, thư viện hoặc kết nối hệ thống đích.
+Suppose a job processes 5 million invoices. Each invoice must be read from a database, have fees calculated, and have results written. There is one manager application orchestrating the job and multiple worker applications with CPU, libraries, or target-system connectivity.
 
-### 2.1. Remote step: worker chạy nguyên step
+### 2.1. Remote Step: Worker Runs the Entire Step
 
 ```mermaid
 flowchart LR
-    J["Job ở manager"] --> RS["RemoteStep<br/>đại diện step"]
+    J["Job on manager"] --> RS["RemoteStep<br/>proxy step"]
     RS --> MQ["Request channel / broker"]
-    MQ --> SW["Worker: step thực"]
-    subgraph W["Trong worker"]
+    MQ --> SW["Worker: actual step"]
+    subgraph W["Inside worker"]
         R["ItemReader"] --> P["ItemProcessor"]
         P --> I["ItemWriter"]
     end
     SW --> R
-    I --> DB[("Dữ liệu đích")]
-    SW --> JR[("JobRepository chung")]
+    I --> DB[("Target data")]
+    SW --> JR[("Shared JobRepository")]
     RS -. "poll StepExecution" .-> JR
 ```
 
-Manager tạo/điều phối `StepExecution` của một step trong job, gửi yêu cầu để worker thực thi step tương ứng. Worker tìm step theo tên, thực hiện logic đọc/xử lý/ghi và cập nhật metadata trong `JobRepository` dùng chung. Manager theo dõi tiến độ của remote execution để biết lúc nào job có thể đi tiếp.
+The manager creates/orchestrates the `StepExecution` of a step in the job and sends a request for the worker to execute the corresponding step. The worker locates the step by name, executes read/process/write logic, and updates metadata in the shared `JobRepository`. The manager monitors progress of the remote execution to know when the job can proceed.
 
-**Một `RemoteStep` không tương đương “chia step ra N worker”.** Nó chuyển một đơn vị thực thi sang worker. Nếu mục tiêu là chia 5 triệu bản ghi cho 16 worker đồng thời, cần thêm chiến lược chia công việc như partitioning hoặc nhiều step độc lập trong flow.
+**One `RemoteStep` does not equal "split the step across N workers".** It offloads one execution unit to a worker. If the goal is splitting 5 million records across 16 workers concurrently, you need another work-splitting strategy such as partitioning or multiple independent steps in a flow.
 
-### 2.2. Remote chunking: manager đọc, worker xử lý/ghi
+### 2.2. Remote Chunking: Manager Reads, Workers Process/Write
 
 ```mermaid
 flowchart LR
     subgraph M["Manager"]
-        R["ItemReader"] --> C["Gom chunk"]
+        R["ItemReader"] --> C["Assemble chunk"]
         C --> MW["ChunkMessageChannelItemWriter"]
-        RE["Reply / kết quả chunk"] --> A["Tổng hợp tiến độ step"]
+        RE["Reply / chunk results"] --> A["Aggregate step progress"]
     end
     MW --> Q["Request broker"]
     Q --> W1["Worker 1:<br/>process + write"]
@@ -64,76 +64,76 @@ flowchart LR
     RP --> RE
 ```
 
-Manager liên tục đọc item, gom thành chunk và gửi các `ChunkRequest` qua message writer. Các worker nhận chunk, xử lý và ghi kết quả, rồi phát `ChunkResponse`. Manager theo dõi phản hồi để tổng hợp tình trạng step. **Reader vẫn ở manager**, nên tốc độ đọc và publish request có thể trở thành nút thắt dù có rất nhiều worker.
+The manager continuously reads items, groups them into chunks, and sends `ChunkRequest`s through a message writer. Workers receive chunks, process and write results, and emit `ChunkResponse`s. The manager tracks responses to aggregate step status. **The reader remains on the manager**, so read speed and request publishing can become the bottleneck even with many workers.
 
-Hai sơ đồ đều là mô hình logic. Để chạy qua nhiều JVM cần triển khai middleware/adapter thực sự, nhất quán về hợp đồng message và cơ chế quản lý lỗi.
+Both diagrams are logical models. Running across multiple JVMs requires real middleware/adapters, consistent message contracts, and failure handling.
 
-## 3. Bảng so sánh kiến trúc
+## 3. Architectural Comparison Table
 
-| Tiêu chí | Remote step execution | Remote chunking |
+| Criterion | Remote step execution | Remote chunking |
 | --- | --- | --- |
-| **Đơn vị giao việc** | Một lần thực thi **toàn bộ step** | Từng **chunk item** |
-| **Thành phần tại manager** | `RemoteStep` làm đại diện, gửi request và theo dõi trạng thái | Reader, chunk-oriented step và `ChunkMessageChannelItemWriter` |
-| **Reader nằm ở đâu?** | Trong worker thực thi step thật | **Trong manager** |
-| **Processor nằm ở đâu?** | Trong worker | Thường trong worker |
-| **Writer nghiệp vụ nằm ở đâu?** | Trong worker | Trong worker; manager dùng message writer |
-| **Thông điệp chủ yếu** | Yêu cầu thực thi step, định danh execution/worker step | `ChunkRequest` mang item và `ChunkResponse` |
-| **Theo dõi hoàn tất** | Worker cập nhật `StepExecution` trong `JobRepository`; manager theo dõi trạng thái | Manager thu/tổng hợp phản hồi chunk và metadata step |
-| **Checkpoint nguồn đọc** | Gắn với step thực ở worker | Gắn với reader/step ở manager |
-| **Mở rộng số worker** | Một remote step riêng lẻ không tự tạo parallelism | Nhiều worker có thể tiêu thụ nhiều chunk của cùng manager step |
-| **Nút thắt dễ gặp** | Worker đơn lẻ, nguồn đọc/ghi tại worker, repository/polling | Reader manager, serialization, broker, worker hoặc đích ghi |
-| **Retry/restart** | Phục hồi step execution và trạng thái của reader/writer tại worker | Phục hồi reader manager, xử lý request/reply mất/trùng và tác dụng phụ tại worker |
-| **API phiên bản** | `RemoteStep` từ Spring Batch **6.0** | Remote chunking đã có ở các đời **trước 6.0**, ví dụ 5.2 |
+| **Unit of delegation** | One execution of **an entire step** | Individual **item chunks** |
+| **Manager-side components** | `RemoteStep` proxy, sends request and polls status | Reader, chunk-oriented step, and `ChunkMessageChannelItemWriter` |
+| **Where does the reader run?** | Inside the worker executing the actual step | **Inside the manager** |
+| **Where does the processor run?** | Inside the worker | Typically inside the worker |
+| **Where does the business writer run?** | Inside the worker | Inside the worker; manager uses a message writer |
+| **Primary messages** | Step execution request, identifying execution/worker step | `ChunkRequest` carrying items and `ChunkResponse` |
+| **Completion tracking** | Worker updates `StepExecution` in `JobRepository`; manager monitors status | Manager collects/aggregates chunk responses and step metadata |
+| **Read source checkpoint** | Tied to the actual step on the worker | Tied to the reader/step on the manager |
+| **Scaling worker count** | A single remote step does not automatically create parallelism | Multiple workers can consume chunks from the same manager step |
+| **Likely bottlenecks** | Single worker, worker read/write sources, repository/polling | Manager reader, serialization, broker, workers, or write destination |
+| **Retry/restart** | Recover step execution and worker reader/writer state | Recover manager reader, handle lost/duplicate requests/replies and worker side effects |
+| **API version** | `RemoteStep` since Spring Batch **6.0** | Remote chunking already existed in **pre-6.0** releases, e.g. 5.2 |
 
-Trong cả hai mô hình, cách cấu hình Spring Integration, broker, database, transaction manager và framework version ảnh hưởng hành vi thực tế. Bảng mô tả **trách nhiệm chính**, không phải cam kết “đúng một lần” hay throughput cố định.
+In both patterns, how Spring Integration, the broker, database, transaction manager, and framework version are configured affects runtime behavior. The table describes **primary responsibilities**, not an "exactly-once" guarantee or fixed throughput.
 
-## 4. RemoteStep hoạt động cụ thể như thế nào?
+## 4. How Does `RemoteStep` Work in Detail?
 
-### 4.1. Yêu cầu thực thi theo StepExecution
+### 4.1. Execution Requests by `StepExecution`
 
-Ở Spring Batch 6.x, `RemoteStep` đại diện một step trong job tại manager. Nó gửi yêu cầu thực thi đến worker bằng cơ chế messaging đã cấu hình. Worker nhận yêu cầu, dùng `StepLocator` để tìm step thật, sau đó chạy nó theo định danh execution. `StepExecutionRequestHandler` là thành phần tích hợp quen thuộc cho việc xử lý yêu cầu thực thi step.
+In Spring Batch 6.x, `RemoteStep` represents a step in the manager's job. It sends an execution request to a worker via the configured messaging mechanism. The worker receives the request, uses `StepLocator` to find the real step, and runs it under the execution identifier. `StepExecutionRequestHandler` is the standard integration component for handling step execution requests.
 
 ```mermaid
 sequenceDiagram
-    participant J as Job tại manager
+    participant J as Job on manager
     participant R as RemoteStep
     participant B as Request broker
     participant H as Worker request handler
     participant S as Worker Step
     participant JR as JobRepository
     J->>R: execute(stepExecution)
-    R->>B: yêu cầu chạy workerStep
-    B->>H: chuyển yêu cầu
-    H->>JR: tìm StepExecution/context
-    H->>S: thực thi step thật
+    R->>B: request to run workerStep
+    B->>H: deliver request
+    H->>JR: look up StepExecution/context
+    H->>S: execute real step
     S->>S: read / process / write
-    S->>JR: cập nhật status, counts, checkpoint
-    loop Manager theo dõi
-        R->>JR: truy vấn trạng thái execution
-        JR-->>R: trạng thái mới nhất
+    S->>JR: update status, counts, checkpoint
+    loop Manager monitors
+        R->>JR: query execution status
+        JR-->>R: latest status
     end
-    R-->>J: hoàn thành hoặc lỗi theo kết quả
+    R-->>J: complete or fail based on outcome
 ```
 
-Trong sơ đồ, **kết quả được xác nhận thông qua metadata `StepExecution`**, vì vậy yêu cầu chính là manager và worker phải truy cập được cùng kho metadata logic và dùng tổ hợp phiên bản tương thích. Việc message được broker chấp nhận không chứng minh worker đã thực thi xong.
+In the diagram, **results are confirmed through `StepExecution` metadata**, so the main requirement is that manager and worker access the same logical metadata store and use compatible versions. Broker acceptance of a message does not prove the worker finished executing.
 
-### 4.2. Các thành phần tối thiểu
+### 4.2. Minimal Components
 
-| Thành phần | Manager | Worker |
+| Component | Manager | Worker |
 | --- | --- | --- |
-| `Job` và flow cần chạy | Có | Thường chỉ cần step thực và hạ tầng xử lý request |
-| `RemoteStep` đại diện | Có | Không bắt buộc |
-| Bean `Step` nghiệp vụ với tên worker rõ ràng | Có thể không có | **Có** |
-| Adapter và channel truyền request | Outbound | Inbound |
-| `StepExecutionRequestHandler` và `StepLocator` | Không phải thành phần chính | Có |
-| Kho `JobRepository`/schema phù hợp | Truy cập metadata | Truy cập metadata |
-| Đọc, xử lý, ghi dữ liệu nghiệp vụ | Không nằm trong proxy | **Trong worker step thật** |
+| `Job` and flow to run | Yes | Typically only needs the actual step and request-handling infrastructure |
+| `RemoteStep` proxy | Yes | Not required |
+| Business `Step` bean with explicit worker name | May not exist | **Yes** |
+| Request adapters and channels | Outbound | Inbound |
+| `StepExecutionRequestHandler` and `StepLocator` | Not a primary component | Yes |
+| Compatible `JobRepository`/schema | Reads/writes metadata | Reads/writes metadata |
+| Business data read, process, write | Not inside proxy | **Inside the real worker step** |
 
-Nếu worker chạy ở máy khác, `DirectChannel` của Spring Integration tại manager **không tự truyền qua mạng** đến `DirectChannel` của worker. Cần JMS, AMQP hoặc một cơ chế transport hỗ trợ truyền request với adapter phù hợp.
+If the worker runs on another machine, Spring Integration's `DirectChannel` on the manager **does not automatically cross the network** to the worker's `DirectChannel`. JMS, AMQP, or another transport supporting request delivery with appropriate adapters is needed.
 
-### 4.3. Ví dụ mã cấu hình lõi RemoteStep 6.x
+### 4.3. Core `RemoteStep` 6.x Configuration Code Example
 
-Ví dụ minh họa sau chỉ tập trung vào **cấu hình phía manager**. Giả sử `outboundStepRequests` đã được nối với broker và `JobRepository` đã chuẩn bị:
+The following illustrative example focuses only on **manager-side configuration**. Assume `outboundStepRequests` is wired to a broker and `JobRepository` is prepared:
 
 ```java
 import org.springframework.batch.core.Step;
@@ -156,15 +156,15 @@ Step normalizeRemoteStep(
         JobRepository jobRepository,
         MessagingTemplate remoteStepMessagingTemplate) {
     return new RemoteStep(
-        "normalizeRemoteStep", // tên step trong job manager
-        "normalizeWorkerStep", // tên step thật tại worker
+        "normalizeRemoteStep", // step name in manager job
+        "normalizeWorkerStep", // actual step name on worker
         jobRepository,
         remoteStepMessagingTemplate
     );
 }
 ```
 
-Tại worker cần có bean step mang đúng tên `normalizeWorkerStep` và một inbound IntegrationFlow chuyển request cho `StepExecutionRequestHandler`. Ví dụ lõi để đăng ký handler:
+On the worker, you need a step bean named `normalizeWorkerStep` and an inbound `IntegrationFlow` forwarding requests to `StepExecutionRequestHandler`. Core example for registering the handler:
 
 ```java
 import org.springframework.batch.core.repository.JobRepository;
@@ -193,37 +193,37 @@ StepExecutionRequestHandler remoteStepRequestHandler(
 }
 ```
 
-**Phạm vi của ví dụ:** Chưa có bean `normalizeWorkerStep`, adapter broker, worker inbound flow, cách kiểm soát duplicate request hoặc chính sách timeout. Cần đối chiếu constructor/method của **đúng Spring Batch 6.x đang dùng**; không sao chép API này vào Spring Batch 5.x. Khi worker đọc/ghi dữ liệu, quản lý `ItemStream`, transaction và checkpoint như một step bình thường.
+**Scope of the example:** Omitted are the `normalizeWorkerStep` bean, broker adapters, worker inbound flow, duplicate request controls, and timeout policies. Check constructors/methods against the **exact Spring Batch 6.x version in use**; do not copy this API into Spring Batch 5.x. When the worker reads/writes data, manage `ItemStream`, transactions, and checkpoints just like a normal step.
 
-## 5. Remote chunking: vì sao manager vẫn có ItemWriter?
+## 5. Remote Chunking: Why Does the Manager Still Have an `ItemWriter`?
 
-Trong một step chunk-oriented bình thường:
+In a standard chunk-oriented step:
 
 ```text
-reader -> processor -> writer ghi database
+reader -> processor -> writer writing to database
 ```
 
-Khi dùng remote chunking:
+When using remote chunking:
 
 ```text
-Manager: reader -> gom chunk -> message writer -> request queue
+Manager: reader -> assemble chunk -> message writer -> request queue
 Worker : request queue -> processor -> business writer -> database
                                 |
                                 +-> response queue -> manager
 ```
 
-`ChunkMessageChannelItemWriter<T>` vẫn triển khai hợp đồng writer ở manager, nhưng nhiệm vụ của nó là **đóng gói và gửi yêu cầu xử lý chunk**, đồng thời phối hợp tiếp nhận kết quả. **Writer nghiệp vụ không biến mất**: nó nằm ở worker.
+`ChunkMessageChannelItemWriter<T>` still implements the writer contract on the manager, but its job is to **package and send chunk processing requests** while coordinating receipt of results. **The business writer has not disappeared**: it lives on the worker.
 
-Các đối tượng cần phân biệt:
+Objects to distinguish:
 
-- `ChunkRequest<T>`: mang chunk item và thông tin cần để worker xử lý yêu cầu.
-- `ChunkResponse`: phản ánh kết quả xử lý chunk để manager đối chiếu/tổng hợp.
-- `RemoteChunkingManagerStepBuilder`: hỗ trợ tạo manager step và tự cấu hình message writer theo API nhánh phù hợp.
-- `RemoteChunkingWorkerBuilder`: hỗ trợ tạo worker flow nhận request, chạy processor/writer và gửi phản hồi.
+- `ChunkRequest<T>`: carries chunk items and information needed for the worker to process the request.
+- `ChunkResponse`: reflects chunk processing outcomes for manager reconciliation/aggregation.
+- `RemoteChunkingManagerStepBuilder`: helps build the manager step and auto-configures the message writer according to the branch's API.
+- `RemoteChunkingWorkerBuilder`: helps build the worker flow that receives requests, runs processor/writer, and sends replies.
 
-### 5.1. Ví dụ manager theo API Spring Batch 5.2
+### 5.1. Manager Example Using Spring Batch 5.2 API
 
-Giả sử `invoiceReader` là reader đã cấu hình ở manager. `managerRequests` và `managerReplies` là hai channel được nối với broker bằng adapter; mã sau **chưa bao gồm cấu hình broker**:
+Assume `invoiceReader` is configured on the manager. `managerRequests` and `managerReplies` are two channels wired to the broker via adapters; the snippet below **omits broker configuration**:
 
 ```java
 import org.springframework.batch.core.Step;
@@ -252,11 +252,11 @@ Step invoiceManagerStep(
 }
 ```
 
-Điểm quyết định là **không có `.writer(businessWriter)` tại manager**: builder remote chunking sử dụng message writer. Trong Spring Batch 5.2, cố thay writer của builder bằng một writer thường có thể dẫn đến `UnsupportedOperationException` vì builder kiểm soát writer theo giao thức remote chunking.
+The decisive point is **there is no `.writer(businessWriter)` on the manager**: the remote chunking builder uses the message writer. In Spring Batch 5.2, trying to replace the builder's writer with a normal writer can throw `UnsupportedOperationException` because the builder controls the writer per the remote chunking protocol.
 
-`<Invoice, Invoice>` mô tả kiểu item mà manager đọc và gửi; worker có thể chuyển `Invoice` thành một kiểu đầu ra khác. DTO/payload phải được serialize tương thích giữa tiến trình.
+`<Invoice, Invoice>` describes the item types read and sent by the manager; the worker can transform `Invoice` into another output type. DTOs/payloads must serialize compatibly across processes.
 
-### 5.2. Ví dụ worker theo API Spring Batch 5.2
+### 5.2. Worker Example Using Spring Batch 5.2 API
 
 ```java
 import org.springframework.batch.integration.chunk.RemoteChunkingWorkerBuilder;
@@ -280,191 +280,191 @@ IntegrationFlow invoiceWorkerFlow(
 }
 ```
 
-`businessWriter` mới là writer ghi database hoặc dịch vụ đích. `workerRequests` phải nhận message từ request destination; `workerReplies` phải được nối với outbound adapter để gửi `ChunkResponse` trở lại manager. Trong hệ thống thực, bổ sung transaction/ack, broker consumer configuration, serialization, xử lý lỗi và cơ chế chống trùng.
+`businessWriter` is the writer that writes to the target database or service. `workerRequests` must receive messages from the request destination; `workerReplies` must connect to an outbound adapter to return `ChunkResponse` to the manager. In production, add transactions/acks, broker consumer configuration, serialization, error handling, and deduplication.
 
-**Chú ý phiên bản:** Các builder của Spring Batch Integration có thay đổi giữa các đời API. Ví dụ `RemoteChunkingManagerBuilder` được sử dụng trong các tài liệu nhánh mới hơn; không được giả định nó có mặt ở 5.2. Với code sản xuất, luôn kiểm tra Javadoc đúng phiên bản.
+**Version note:** Spring Batch Integration builders change across API generations. For example, `RemoteChunkingManagerBuilder` appears in newer branch docs; do not assume it exists in 5.2. For production code, always check Javadocs for the exact version.
 
-## 6. Sự khác nhau về trạng thái và JobRepository
+## 6. Differences in State and `JobRepository`
 
-### 6.1. RemoteStep: metadata cho cả một lần thực thi step
+### 6.1. `RemoteStep`: Metadata for One Whole Step Execution
 
-`RemoteStep` đại diện một step execution có tên và định danh trong job; worker thực thi step nghiệp vụ và cập nhật `StepExecution`/`ExecutionContext` trong `JobRepository`. Manager theo dõi trạng thái để quyết định job có chuyển tiếp được không.
+`RemoteStep` represents a named, identified step execution in the job; the worker executes the business step and updates `StepExecution`/`ExecutionContext` in `JobRepository`. The manager tracks status to decide whether the job can advance.
 
-Ví dụ step tại worker đọc từ `orders` và ghi `order_result` theo chunk 100. Mỗi lần commit của worker có thể cập nhật vị trí đọc qua `ItemStream`/`ExecutionContext`. Nếu job lỗi, restart phải xét metadata của **step này**, tài nguyên nguồn và dữ liệu đích.
+For example, a worker step reads from `orders` and writes `order_result` in chunks of 100. Each worker commit can update read position via `ItemStream`/`ExecutionContext`. If the job fails, restart must consider **this step's** metadata, source resources, and target data.
 
-Một remote step **không tạo riêng `StepExecution` cho từng item hoặc từng chunk**. Nó là một step từ góc nhìn flow.
+A remote step **does not create a separate `StepExecution` for each item or chunk**. From the flow perspective, it is one step.
 
-### 6.2. Remote chunking: manager giữ tiến độ đọc và tổng hợp kết quả chunk
+### 6.2. Remote Chunking: Manager Holds Read Progress and Aggregates Chunk Results
 
-Trong remote chunking, manager là chủ của step chunk-oriented và reader tại manager. Các worker nhận `ChunkRequest`, xử lý rồi trả về `ChunkResponse`. Mỗi message chunk **không mặc định tạo một worker `StepExecution` riêng** như mô hình partitioning.
+In remote chunking, the manager owns the chunk-oriented step and the reader. Workers receive `ChunkRequest`s, process them, and return `ChunkResponse`s. Each chunk message **does not by default create a separate worker `StepExecution`** like partitioning does.
 
-Ví dụ manager đã gửi chunk 27 và 28:
+Suppose the manager has sent chunks 27 and 28:
 
-| Trạng thái | RemoteStep | Remote chunking |
+| State | `RemoteStep` | Remote chunking |
 | --- | --- | --- |
-| Đã đọc tới item thứ 2.800 | Checkpoint thuộc reader đang chạy ở worker step | Checkpoint reader tại manager |
-| Worker ghi thành công một chunk | Step thực tại worker quản lý commit và counts | Worker xử lý request chunk, gửi response về manager |
-| Manager muốn biết đã xong chưa | Theo dõi status `StepExecution` qua repository | Theo dõi/tổng hợp response các chunk còn pending |
-| Một response bị thất lạc | Không phụ thuộc reply cho mỗi chunk theo mô hình `RemoteStep` | Có thể dẫn tới timeout/tình trạng kết quả chunk chưa rõ |
-| Restart | Cần khôi phục step execution tại worker theo metadata | Cần phối hợp checkpoint reader manager với giao việc, response và ghi idempotent ở worker |
+| Read up to item 2,800 | Checkpoint belongs to the reader running in the worker step | Reader checkpoint on the manager |
+| Worker successfully writes a chunk | Actual step on worker manages commits and counts | Worker handles chunk request, sends response back to manager |
+| Manager checks whether done | Polls `StepExecution` status via repository | Tracks/aggregates responses for outstanding chunks |
+| A response is lost | Does not rely on per-chunk replies in the `RemoteStep` model | Can lead to timeout / uncertain chunk outcome state |
+| Restart | Recover step execution on worker from metadata | Coordinate manager reader checkpoint with dispatch, replies, and idempotent worker writes |
 
-**Không suy ra tất cả transaction đã được commit chỉ từ việc publish message.** Đối với cả hai mô hình, metadata cần được đối chiếu với kết quả nghiệp vụ thật nếu có rủi ro ghi trùng, mất dữ liệu hoặc tác dụng phụ ngoài transaction.
+**Do not deduce that all transactions committed just from publishing a message.** In both models, metadata must be reconciled with real business results whenever duplicate writes, lost data, or non-transactional side effects are possible.
 
-## 7. Retry, lỗi mạng và ranh giới transaction
+## 7. Retries, Network Failures, and Transaction Boundaries
 
-Phân tán batch không tự tạo một transaction ACID bao phủ manager, broker, worker và database nghiệp vụ. Mỗi đoạn đường có ranh giới thực thi khác nhau.
+Distributing batch jobs does not automatically create an ACID transaction spanning manager, broker, workers, and business database. Each leg has distinct execution boundaries.
 
-### 7.1. Remote step: manager mất kết nối trong khi worker còn chạy
+### 7.1. Remote Step: Manager Loses Connection While Worker Continues Running
 
-Kịch bản:
+Scenario:
 
-1. Manager gửi yêu cầu thực thi `normalizeWorkerStep`.
-2. Worker nhận request và bắt đầu xử lý; một số chunk đã được commit.
-3. Manager timeout hoặc mất kết nối với `JobRepository`/broker.
-4. Worker **có thể vẫn đang chạy**, hoặc đã hoàn tất mà manager chưa quan sát được.
-5. Nếu operator gửi lại request hoặc restart quá sớm, cần tránh hai tác nhân đồng thời xử lý cùng phạm vi và ghi đích xung đột.
+1. Manager sends an execution request for `normalizeWorkerStep`.
+2. Worker receives the request and begins processing; several chunks commit.
+3. Manager times out or loses connectivity to `JobRepository`/broker.
+4. The worker **may still be running**, or may have finished without the manager observing it.
+5. If an operator resends the request or restarts too early, prevent two agents from concurrently processing the same scope and colliding on writes.
 
-Lưu ý **timeout không đồng nghĩa hủy execution thành công**. Khi khôi phục, kiểm tra trạng thái `StepExecution`, log worker, transaction đích và broker trước khi replay. Nếu worker đã ghi ra dịch vụ ngoài transaction, cần idempotency key hoặc cơ chế đối soát/bù.
+Note that **a timeout does not mean execution was cancelled cleanly**. During recovery, inspect `StepExecution` status, worker logs, target transactions, and the broker before replaying. If the worker wrote to services outside the transaction, use idempotency keys or reconciliation/compensation.
 
-### 7.2. Remote chunking: worker ghi xong nhưng response biến mất
+### 7.2. Remote Chunking: Worker Commits but Response Vanishes
 
-Kịch bản:
+Scenario:
 
-1. Manager gửi `ChunkRequest #42` đến broker.
-2. Worker nhận, xử lý và commit dữ liệu đích.
-3. Worker crash hoặc mất mạng trước khi manager nhận `ChunkResponse #42`.
-4. Broker/ứng dụng có thể redeliver request, hoặc manager timeout vì chưa đủ phản hồi.
-5. Worker có thể thấy chunk 42 **lần thứ hai**, dù dữ liệu lần đầu đã được ghi.
+1. Manager sends `ChunkRequest #42` to the broker.
+2. Worker receives, processes, and commits target data.
+3. Worker crashes or loses network before the manager receives `ChunkResponse #42`.
+4. The broker/application may redeliver the request, or the manager may time out waiting for replies.
+5. A worker may see chunk 42 **a second time**, even though the first run already wrote the data.
 
-Nếu writer chỉ thực hiện `INSERT` và không có chiến lược chống trùng, lần phát lại có thể sinh bản ghi trùng hoặc lỗi unique constraint. Cần bảo vệ theo **business key**, transaction và, khi cần, bảng ghi nhận request đã xử lý với ID ổn định.
+If the writer only runs `INSERT` without duplicate protection, replay can create duplicate rows or unique constraint errors. Guard using **business keys**, transactions, and where needed, a processed-request table keyed by stable IDs.
 
-### 7.3. Bảng các sự cố cần thử
+### 7.3. Failure Matrix to Test
 
-| Sự cố | Remote step | Remote chunking |
+| Failure | Remote step | Remote chunking |
 | --- | --- | --- |
-| Manager gửi request nhưng broker không nhận | Worker step chưa được kích hoạt; cần kiểm tra status trước khi phát lại | Chunk chưa đến worker; ảnh hưởng hàng đợi và checkpoint manager |
-| Worker crash giữa transaction | Cần phục hồi step/reader/writer tại worker | Cần redelivery/retry chunk theo cấu hình transport và business writer |
-| Broker redeliver request | Phải tránh thực thi trùng cùng `StepExecution` | Phải xử lý chunk lặp an toàn |
-| Manager mất trạng thái tạm thời | Dựa vào `JobRepository` và log worker để xác định thực tế | Dựa vào request/response, metadata manager, broker và đích ghi |
-| Worker đã ghi DB nhưng thông tin hoàn tất thất lạc | Manager có thể vẫn đợi/timeout | Manager có thể thiếu `ChunkResponse` |
-| Muốn restart đúng phần dữ liệu chưa xong | Reader/step checkpoint ở worker | Checkpoint manager và idempotency của chunk ở worker |
+| Manager sends request but broker misses it | Worker step not triggered; verify status before re-sending | Chunk never reaches worker; affects queues and manager checkpoint |
+| Worker crashes mid-transaction | Recover step/reader/writer on worker | Transport redelivery/chunk retry combined with business writer |
+| Broker redelivers request | Prevent duplicate execution of same `StepExecution` | Handle repeated chunk safely |
+| Manager loses transient state | Rely on `JobRepository` and worker logs for truth | Rely on requests/replies, manager metadata, broker, and target |
+| Worker wrote DB but completion signal lost | Manager may keep waiting/time out | Manager may miss `ChunkResponse` |
+| Restart only unfinished data | Reader/step checkpoint on worker | Manager checkpoint and worker chunk idempotency |
 
-**Hệ quả chung:** Middleware đảm bảo delivery theo một chính sách nào đó không tự chứng minh **exactly-once business effect**. Chính sách ghi trùng, xác nhận giao dịch, retry, dead-letter queue và reconciliation vẫn phải được thiết kế riêng.
+**General consequence:** Middleware guaranteeing delivery under some policy does not prove **exactly-once business effects**. Duplicate-write policies, transaction confirmation, retries, dead-letter queues, and reconciliation must still be designed explicitly.
 
-## 8. Thread safety và phạm vi scale
+## 8. Thread Safety and Scaling Scope
 
-### 8.1. RemoteStep không tự song song hóa một step
+### 8.1. `RemoteStep` Does Not Parallelize a Step Automatically
 
-Nếu `normalizeWorkerStep` là chunk step chạy một luồng ở worker, chuyển nó sang máy khác **không làm read/process/write bên trong step trở thành nhiều luồng**. Để tăng tốc thực sự có thể:
+If `normalizeWorkerStep` is a single-threaded chunk step on the worker, moving it to another machine **does not make read/process/write inside the step multi-threaded**. To actually speed up execution, you can:
 
-- Tối ưu tài nguyên của máy worker, giảm cạnh tranh với manager.
-- Dùng multi-threaded step **trong worker** nếu reader/writer hỗ trợ concurrency và restart được kiểm chứng.
-- Tổ chức nhiều step độc lập với parallel flows, mỗi flow có thể dùng remote step riêng.
-- Dùng **remote partitioning** để chia dữ liệu thành nhiều `StepExecution` với reader/writer riêng theo partition.
+- Optimize worker hardware resources and eliminate contention with the manager.
+- Use a multi-threaded step **inside the worker** if reader/writer support concurrency and restarts are verified.
+- Organize multiple independent steps into parallel flows, each potentially using its own remote step.
+- Use **remote partitioning** to split data into multiple `StepExecution`s with dedicated readers/writers per partition.
 
-Không có lựa chọn nào là miễn phí: nhiều worker có thể làm quá tải connection pool, storage hoặc API ngoài hệ thống.
+No option is free: more workers can overload connection pools, storage, or external APIs.
 
-### 8.2. Remote chunking có thể khai thác nhiều consumer cho cùng stream chunk
+### 8.2. Remote Chunking Can Leverage Multiple Consumers on One Chunk Stream
 
-Remote chunking thường thích hợp khi:
+Remote chunking typically fits when:
 
-- Manager đọc dữ liệu nguồn tương đối nhanh.
-- `process()` và `write()` tốn nhiều CPU/I/O, có thể thực hiện độc lập theo chunk.
-- Có nhiều worker đọc request queue theo cơ chế competing consumers.
-- Hệ thống chịu được chunk hoàn tất **không theo thứ tự gửi** hoặc có bước xử lý thứ tự riêng.
+- The manager reads source data relatively quickly.
+- `process()` and `write()` are CPU/I/O-heavy and can run independently per chunk.
+- Multiple workers consume from the request queue as competing consumers.
+- The system tolerates chunks completing **out of send order** or has a separate ordering step.
 
-Nhưng nếu manager đọc tối đa 2.000 item/s thì việc có 20 worker xử lý được tổng 10.000 item/s **không thể tự làm manager tạo ra hơn 2.000 item/s**. Ngoài ra, broker và database đích phải còn công suất.
+However, if the manager reads at most 2,000 items/s, having 20 workers capable of 10,000 items/s total **cannot make the manager produce more than 2,000 items/s**. Additionally, the broker and target database must have remaining headroom.
 
-### 8.3. Cả hai đều khác remote partitioning
+### 8.3. Both Differ from Remote Partitioning
 
-Trong remote partitioning, manager chia dataset thành các partition theo dải ID, ngày, tenant... rồi giao **mỗi partition như một worker `StepExecution`**. Mỗi worker partition tự đọc, xử lý và ghi phạm vi của mình, có `ExecutionContext`/checkpoint riêng.
+In remote partitioning, the manager splits a dataset into partitions by ID range, date, tenant, etc., and assigns **each partition as a worker `StepExecution`**. Each partition worker independently reads, processes, and writes its slice with its own `ExecutionContext`/checkpoint.
 
-| Câu hỏi lựa chọn | RemoteStep | Remote chunking | Remote partitioning |
+| Decision Question | `RemoteStep` | Remote chunking | Remote partitioning |
 | --- | --- | --- | --- |
-| Muốn đưa **một step nguyên vẹn** sang máy chuyên dụng? | **Có** | Không phải mục tiêu chính | Có thể, nhưng chia partition là trọng tâm |
-| Muốn **một reader trung tâm** phân phối item? | Không phải đặc trưng | **Có** | Thường không |
-| Muốn **mỗi worker đọc vùng dữ liệu riêng**? | Không tự cung cấp | Không | **Có** |
-| Muốn checkpoint riêng cho từng vùng dữ liệu? | Không tự chia vùng | Không có `StepExecution` riêng cho mỗi chunk | **Có** |
-| Muốn tăng số consumer xử lý nhiều chunk? | Không tự động | **Có**, nếu broker và worker hỗ trợ | Tăng concurrency qua số partition/worker |
+| Move **one intact step** to a specialized machine? | **Yes** | Not the primary goal | Possible, though splitting partitions is central |
+| Have **one central reader** distribute items? | Not characteristic | **Yes** | Usually not |
+| Have **each worker read its own data slice**? | Not provided automatically | No | **Yes** |
+| Dedicated checkpoints per data slice? | Does not split slices | No separate `StepExecution` per chunk | **Yes** |
+| Scale consumers across many chunks? | Not automatic | **Yes**, if broker and workers support it | Scale concurrency via partition/worker count |
 
-## 9. Đo nút thắt trước khi chọn
+## 9. Measure Bottlenecks Before Choosing
 
-Với workload dữ liệu lớn, nên đo ít nhất:
+For large data workloads, measure at least:
 
-| Nhóm chỉ số | RemoteStep | Remote chunking |
+| Metric Group | `RemoteStep` | Remote chunking |
 | --- | --- | --- |
-| Đọc dữ liệu | Reader latency và item/s tại **worker** | Reader latency và item/s tại **manager** |
-| Xử lý/ghi | CPU, process/write duration, DB wait của worker step | Process/write duration của worker chunk consumers |
-| Messaging | Thời gian publish yêu cầu step, số request bị redelivery | Chunk/s gửi, size message, request/reply latency, backlog |
-| Repository | `StepExecution`, checkpoint, thời gian poll và kết thúc | Step manager, response aggregation, checkpoint reader |
-| Đồng thời | Số remote steps/worker steps đang chạy thực | Số worker consumer, số chunk outstanding, queue age |
-| Đúng dữ liệu | Business keys, idempotency, retry/restart trên worker step | Business keys, chunk deduplication, response/replay |
+| Data reading | Reader latency and items/s on **worker** | Reader latency and items/s on **manager** |
+| Processing/writing | CPU, process/write duration, DB wait of worker step | Process/write duration of worker chunk consumers |
+| Messaging | Step request publish time, redelivered request count | Chunks/s sent, message size, request/reply latency, backlog |
+| Repository | `StepExecution`, checkpoints, poll and completion time | Manager step, response aggregation, reader checkpoints |
+| Concurrency | Actual active remote steps/worker steps | Active worker consumers, outstanding chunks, queue age |
+| Data correctness | Business keys, idempotency, retry/restart on worker step | Business keys, chunk deduplication, response/replay |
 
-Một mô hình gần đúng cho remote chunking là:
+An approximate upper-bound model for remote chunking is:
 
 \[
 R_{\text{chunking}} \lesssim
 \min(R_{\text{read-manager}}, R_{\text{publish}}, R_{\text{workers}}, R_{\text{destination}})
 \]
 
-Các tốc độ được tính cùng đơn vị item/s. Đó chỉ là mô hình giới hạn lý tưởng, chưa kể serialization, queueing, retry và startup/shutdown.
+All rates are in the same items/s unit. This is only an idealized ceiling model, excluding serialization, queueing, retries, and startup/shutdown.
 
-Ví dụ giả định:
+Hypothetical example:
 
-| Nút xử lý | Thông lượng tối đa có thể duy trì |
+| Processing Stage | Maximum Sustainable Throughput |
 | --- | ---: |
-| Manager đọc nguồn | 3.000 item/s |
-| Broker truyền request | 2.500 item/s |
-| Sáu worker xử lý tổng | 6.000 item/s |
-| Database đích ghi | 2.200 item/s |
+| Manager reading source | 3,000 items/s |
+| Broker transporting requests | 2,500 items/s |
+| Six workers processing total | 6,000 items/s |
+| Target database writing | 2,200 items/s |
 
-Remote chunking có **trần theo các thành phần đã biết khoảng 2.200 item/s**. Thêm worker trong ví dụ này không tăng trần nếu database vẫn là giới hạn. Với một remote step chạy trên một worker, tốc độ phụ thuộc **toàn chu trình read/process/write của chính worker ấy**; chỉ có một remote execution không tự sử dụng cả sáu worker.
+Remote chunking has a **known-component ceiling around 2,200 items/s**. Adding workers in this example does not raise the ceiling if the database remains the limit. With one remote step running on one worker, throughput depends on **the full read/process/write cycle of that worker alone**; a single remote execution does not utilize all six workers automatically.
 
-### Khác biệt về độ trễ hoàn tất
+### Differences in Completion Latency
 
-`RemoteStep` thường giao một request cho cả step, rồi manager đợi execution ở worker kết thúc. `Remote chunking` liên tục giao nhiều chunk, nên có chi phí tạo/gửi/nhận response trên mỗi chunk. Nếu chunk quá nhỏ, overhead messaging có thể lớn; chunk quá to làm message lớn và tăng chi phí replay sau lỗi.
+`RemoteStep` usually sends one request for the entire step, and the manager waits for the worker execution to finish. `Remote chunking` continuously dispatches many chunks, incurring per-chunk creation/sending/response-handling overhead. Too-small chunks inflate messaging overhead; too-large chunks create oversized messages and increase replay cost on failure.
 
-Hãy kiểm thử nhiều `chunkSize`, số consumer và cấu hình broker trên dữ liệu đại diện. Đừng chỉ so CPU; quan sát thời gian toàn job, P95 latency, connection wait, queue depth, số retry và độ đúng của dữ liệu.
+Test multiple `chunkSize` values, consumer counts, and broker configurations on representative data. Do not compare CPU alone; observe end-to-end job duration, p95 latency, connection wait, queue depth, retry counts, and data correctness.
 
-## 10. Một kịch bản chọn mô hình cụ thể
+## 10. Concrete Pattern-Selection Scenarios
 
-### Tình huống A: chuyển bước sang hệ thống có tài nguyên đặc biệt
+### Scenario A: Offloading a Step to a System with Special Resources
 
-Job có ba bước:
+A job has three steps:
 
 ```text
 downloadManifest -> normalizeWithSpecialLibrary -> publish
 ```
 
-`normalizeWithSpecialLibrary` cần một thư viện và cấu hình chỉ cài tại worker, phải đọc/ghi dữ liệu ở mạng nội bộ của worker. Không cần chia nó thành nhiều phần. Với Spring Batch 6.x, `RemoteStep` là ứng viên hợp lý để **ủy quyền toàn bộ step**.
+`normalizeWithSpecialLibrary` requires a library and configuration installed only on the worker, and must read/write data inside the worker's internal network. There is no need to split it into multiple slices. With Spring Batch 6.x, `RemoteStep` is a reasonable fit to **delegate the whole step**.
 
-Lý do là vị trí thực thi và khả năng quản trị step quan trọng hơn số lượng chunk được gửi. Job tại manager vẫn theo dõi step qua metadata.
+The reason is that execution placement and step manageability matter more than shipping chunks. The manager job still tracks the step via metadata.
 
-### Tình huống B: một reader nhanh, tính toán từng chunk rất nặng
+### Scenario B: One Fast Reader, Very Heavy Per-Chunk Computation
 
-Manager quét 5 triệu bản ghi từ một nguồn tập trung và gom chunk. Sáu worker độc lập có CPU mạnh; mỗi chunk tính toán 1–2 giây rồi ghi một batch. **Remote chunking** có thể phù hợp vì reader tập trung không phải nút thắt và workload có thể phân phối theo chunk.
+The manager scans 5 million records from a centralized source and assembles chunks. Six independent workers have strong CPUs; each chunk takes 1–2 seconds of computation and writes a batch. **Remote chunking** can fit because the centralized reader is not the bottleneck and the workload distributes cleanly by chunk.
 
-Phải dự trù độ bền message, correlation, number of outstanding chunks, retry/replay và ghi idempotent.
+Plan for message durability, correlation, max outstanding chunks, retry/replay, and idempotent writes.
 
-### Tình huống C: bảng dữ liệu cực lớn chia tốt theo dải ID
+### Scenario C: Huge Table Partitioned Cleanly by ID Range
 
-Có 100 triệu bản ghi trong database sharded, mỗi worker có thể đọc một dải khóa độc lập và cần restart riêng từng dải. **Remote partitioning** thường hợp hơn: mỗi worker nhận `ExecutionContext` với dải ID, tự đọc và ghi, checkpoint theo partition. Remote chunking với reader manager dễ tạo nút thắt tại một điểm tập trung.
+There are 100 million records in a sharded database; each worker can read an independent key range and needs per-range restarts. **Remote partitioning** usually fits better: each worker receives an `ExecutionContext` with an ID range, reads and writes independently, and checkpoints per partition. Remote chunking with a manager reader easily bottlenecks at a single central point.
 
-Ba tình huống cho thấy chọn kiến trúc theo **vị trí tài nguyên và cách phân rã dữ liệu**, không chỉ theo tên “remote”.
+These three scenarios show that architecture should be chosen by **resource placement and data decomposition**, not just by the word "remote".
 
-## 11. Những điều phải kiểm tra trước khi triển khai
+## 11. Things to Verify Before Deployment
 
-### 11.1. Phiên bản và dependency
+### 11.1. Versions and Dependencies
 
-`RemoteStep` được giới thiệu từ **Spring Batch 6.0** và thuộc module `spring-batch-integration`, với tên class:
+`RemoteStep` was introduced in **Spring Batch 6.0** and resides in the `spring-batch-integration` module under the class name:
 
 ```java
 org.springframework.batch.integration.remote.RemoteStep
 ```
 
-Remote chunking đã có ở **Spring Batch 5.x**, nhưng API builder/constructor có thể thay đổi khi nâng cấp. Đảm bảo `spring-batch-core`, `spring-batch-integration`, Spring Integration và phiên bản Spring Boot/BOM tương thích với nhau. **Không trộn một artifact 6.x vào nền tảng 5.x** chỉ để import được `RemoteStep`.
+Remote chunking already existed in **Spring Batch 5.x**, though builder/constructor APIs may change across upgrades. Ensure `spring-batch-core`, `spring-batch-integration`, Spring Integration, and Spring Boot/BOM versions are compatible. **Never mix a 6.x artifact into a 5.x stack** just to import `RemoteStep`.
 
-Ví dụ kiểm tra dependency:
+Dependency check examples:
 
 ```bash
 # Maven
@@ -475,59 +475,59 @@ mvn dependency:tree -Dincludes=org.springframework.batch
 ./gradlew dependencyInsight --dependency spring-batch-integration --configuration runtimeClasspath
 ```
 
-Trong Windows có thể dùng `gradlew.bat`. Việc kiểm tra version **runtime** quan trọng ngang compile: class/method có mặt lúc biên dịch không bảo đảm artifact thực thi có cùng bộ dependency.
+On Windows, you can use `gradlew.bat`. Verifying **runtime** versions is as important as compile time: classes/methods present at compile time do not guarantee the runtime artifact ships the exact same dependency set.
 
-### 11.2. Checklist thiết kế
+### 11.2. Design Checklist
 
-1. **Nguồn dữ liệu:** manager hay worker cần truy cập reader? Có snapshot/watermark để restart ổn định không?
-2. **Đơn vị công việc:** cả step, chunk hay partition? Mỗi loại có metadata và retry khác nhau.
-3. **Broker:** request destination, queue durability, payload serializer, worker concurrency, ack/requeue/DLQ và tracing.
-4. **Repository:** mọi node có truy cập metadata phù hợp và schema đúng phiên bản không?
-5. **Transaction:** commit ở worker gắn với ack/reply ra sao; điều gì xảy ra giữa commit và mất kết nối?
-6. **Idempotency:** dữ liệu đích có unique business key, upsert hoặc cơ chế deduplication nào?
-7. **Restart:** thao tác nào được chạy lại, checkpoint đặt ở đâu, trạng thái nào chưa rõ khi timeout?
-8. **Tài nguyên:** CPU, database pool, giới hạn I/O, tốc độ broker và số worker thực sự hoạt động.
+1. **Data source:** does the manager or worker need reader access? Is there a snapshot/watermark for stable restarts?
+2. **Work unit:** entire step, chunk, or partition? Each has distinct metadata and retry semantics.
+3. **Broker:** request destination, queue durability, payload serializer, worker concurrency, ack/requeue/DLQ, and tracing.
+4. **Repository:** do all nodes access compatible metadata and the right schema version?
+5. **Transaction:** how worker commits relate to acks/replies; what happens between commit and disconnect?
+6. **Idempotency:** does target data have unique business keys, upserts, or deduplication?
+7. **Restart:** which operations rerun, where do checkpoints live, and what states are ambiguous on timeout?
+8. **Resources:** CPU, database pools, I/O limits, broker throughput, and truly active worker count.
 
-### 11.3. Sai lầm cần tránh
+### 11.3. Mistakes to Avoid
 
-| Nhận định sai | Điều chỉnh |
+| Misconception | Correction |
 | --- | --- |
-| “RemoteStep chính là remote chunking với tên khác.” | Một bên chuyển **cả step execution**, bên kia chuyển **chunk item**. |
-| “Thêm `RemoteStep` sẽ tự dùng mười worker.” | Một remote step không tự phân vùng hoặc tự tạo song song. |
-| “Remote chunking không còn ItemWriter.” | Manager có **message writer**; worker vẫn dùng **writer nghiệp vụ**. |
-| “Manager của remote chunking cũng chạy processor như step thường.” | Theo mô hình chuẩn, manager giữ reader và gửi chunk; processor/writer nghiệp vụ ở worker. |
-| “Gửi message thành công là DB đã commit.” | Chỉ xác nhận đã publish/nhận message theo transport, chưa xác nhận tác dụng phụ nghiệp vụ. |
-| “Một chunk tương đương một worker StepExecution.” | Remote chunking giao `ChunkRequest`; partitioning mới giao worker `StepExecution` theo partition. |
-| “Timeout nghĩa là worker đã dừng.” | Worker có thể vẫn chạy hoặc đã commit; phải kiểm tra trạng thái thực tế. |
-| “Có JobRepository nên khỏi cần idempotency.” | Metadata không thay thế transaction, unique key và kiểm tra dữ liệu đích. |
-| “Code RemoteStep 6.x chạy được trên Spring Batch 5.2.” | Phải kiểm tra API/version; `RemoteStep` xuất hiện từ 6.0. |
+| "`RemoteStep` is just remote chunking by another name." | One transfers **an entire step execution**; the other transfers **item chunks**. |
+| "Adding `RemoteStep` automatically uses ten workers." | One remote step does not partition data or create parallelism automatically. |
+| "Remote chunking eliminates `ItemWriter`." | The manager has a **message writer**; workers still use a **business writer**. |
+| "The remote chunking manager also runs the processor like a normal step." | In the standard model, the manager keeps the reader and sends chunks; business processor/writer live on workers. |
+| "Message sent successfully means DB committed." | It only confirms transport publish/receipt, not business side effects. |
+| "One chunk equals one worker `StepExecution`." | Remote chunking sends `ChunkRequest`; partitioning assigns worker `StepExecution`s per partition. |
+| "Timeout means the worker stopped." | The worker may still be running or already committed; verify actual state. |
+| "With `JobRepository`, idempotency isn't needed." | Metadata does not replace transactions, unique keys, and target-data verification. |
+| "`RemoteStep` 6.x code runs on Spring Batch 5.2." | Check API/version; `RemoteStep` starts in 6.0. |
 
-## 12. Bài thực hành và câu hỏi tự kiểm tra
+## 12. Practice Lab and Self-Check Questions
 
-**Bài toán:** Một job nhập 8 triệu giao dịch từ database nguồn. Việc đọc có thể diễn ra ở manager hoặc tại worker. Phần xử lý gồm áp dụng quy tắc chống gian lận tốn CPU, sau đó ghi kết quả vào bảng có ràng buộc unique theo transaction ID. Hệ thống có sáu worker và một broker.
+**Problem:** A job ingests 8 million transactions from a source database. Reading can happen on either the manager or workers. Processing applies CPU-intensive anti-fraud rules, then writes results to a table with a unique constraint on transaction ID. The system has six workers and one broker.
 
-Thực hiện:
+Tasks:
 
-1. Thiết kế hai phương án trên giấy: (a) `RemoteStep` đưa cả reader, processor, writer sang worker; (b) remote chunking giữ reader ở manager, chuyển processor/writer sang sáu consumer.
-2. Xác định ở mỗi phương án: **ai giữ checkpoint**, đâu là source of truth cho kết quả, message nào bị phát lại khi lỗi.
-3. Đo baseline item/s của reader, process, write, broker và connection pool. Đánh giá mô hình nào dễ đạt mục tiêu throughput hơn.
-4. Với remote chunking, cố ý cho worker ghi thành công nhưng không gửi reply; thiết kế unique key/upsert và kiểm chứng chunk phát lại không tạo kết quả trùng.
-5. Với remote step, cố ý làm mất kết nối manager khi worker đang chạy; mô tả cách kiểm tra `StepExecution`/worker trước khi restart để không kích hoạt cùng công việc hai lần.
-6. Thay đổi dữ liệu nguồn thành bốn shard độc lập. Đánh giá vì sao remote partitioning có thể phù hợp hơn hai phương án ban đầu.
-7. Thiết kế dashboard riêng cho manager, broker, worker và dữ liệu đích; xác định cảnh báo khi thiếu phản hồi hoặc một worker chậm bất thường.
+1. Design two options on paper: (a) `RemoteStep` moving reader, processor, and writer to a worker; (b) remote chunking keeping the reader on the manager and moving processor/writer to six consumers.
+2. Identify for each option: **who holds checkpoints**, where the source of truth for results resides, and which messages replay on failure.
+3. Measure baseline items/s for reader, processor, writer, broker, and connection pools. Evaluate which pattern hits the throughput goal more easily.
+4. For remote chunking, intentionally let a worker commit but suppress its reply; design unique keys/upserts and verify replayed chunks do not duplicate results.
+5. For remote step, intentionally disconnect the manager while the worker runs; describe how to inspect `StepExecution`/worker before restarting so the same work is not triggered twice.
+6. Change the source data into four independent shards. Explain why remote partitioning may suit better than both initial options.
+7. Design separate dashboards for manager, broker, workers, and target data; define alerts for missing replies or an unusually slow worker.
 
-**Câu hỏi tự kiểm tra:**
+**Self-check questions:**
 
-1. Trong `RemoteStep`, `ItemReader` và `ItemWriter` nghiệp vụ chạy ở tiến trình nào?
-2. Trong remote chunking, tại sao manager vẫn cần `ItemReader` và một `ItemWriter` đặc biệt?
-3. Vì sao `RemoteStep` không tương đương remote partitioning?
-4. Khi worker đã commit DB nhưng manager không nhận phản hồi, nguy cơ khác nhau giữa hai mô hình là gì?
-5. `RemoteStep` được giới thiệu từ phiên bản Spring Batch nào? Điều gì xảy ra nếu cố dùng class đó với 5.x?
-6. Nếu reader manager chỉ đạt 1.000 item/s, tăng số worker chunking lên 20 có tự vượt được giới hạn đọc này không?
-7. Nếu muốn checkpoint riêng cho từng vùng ID và nhiều worker tự đọc nguồn, mô hình nào phù hợp?
-8. Tại sao phải kiểm tra cả `BatchStatus`, `ExitStatus`, metadata và business key ở đích trước khi công bố kết quả?
+1. In `RemoteStep`, in which process do the business `ItemReader` and `ItemWriter` run?
+2. In remote chunking, why does the manager still need an `ItemReader` and a special `ItemWriter`?
+3. Why is `RemoteStep` not equivalent to remote partitioning?
+4. When a worker commits to the DB but the manager misses the response, how do the risks differ between the two patterns?
+5. In which Spring Batch version was `RemoteStep` introduced? What happens if you try to use that class with 5.x?
+6. If the manager reader reaches only 1,000 items/s, does increasing chunking workers to 20 break past that read limit?
+7. If you want separate checkpoints per ID range and multiple workers reading the source directly, which pattern fits?
+8. Why must you check `BatchStatus`, `ExitStatus`, metadata, and business keys at the destination before announcing results?
 
-## 13. Tài liệu tham khảo theo phiên bản
+## 13. Versioned References
 
 - [Spring Batch 6.0 — Scaling and Parallel Processing](https://docs.spring.io/spring-batch/reference/6.0/scalability.html).
 - [Spring Batch 6.0 — Externalizing Batch Process Execution](https://docs.spring.io/spring-batch/reference/6.0/spring-batch-integration/externalizing-execution.html).
@@ -535,4 +535,4 @@ Thực hiện:
 - [Spring Batch 5.2 — Scaling and Parallel Processing](https://docs.spring.io/spring-batch/reference/5.2/scalability.html).
 - [Spring Batch — Remote Chunking](https://docs.spring.io/spring-batch/reference/spring-batch-integration/externalizing-execution.html).
 
-**Ghi nhớ:** Remote step dùng `RemoteStep` từ Spring Batch 6.0 để **ủy quyền cả step execution** cho worker; remote chunking để **manager đọc và gửi từng chunk** qua `ChunkMessageChannelItemWriter`, còn worker xử lý/ghi và phản hồi. Cả hai cần transport, transaction, checkpoint, retry/restart và idempotency được thiết kế rõ. Nếu dữ liệu phải chia thành nhiều vùng để worker tự đọc và quản lý riêng, hãy cân nhắc remote partitioning. Chọn kiến trúc theo điểm nghẽn và tài nguyên đo được, thay vì chỉ theo số máy có sẵn.
+**Remember:** Remote step uses `RemoteStep` from Spring Batch 6.0 to **delegate an entire step execution** to a worker; remote chunking lets **the manager read and send chunks** via `ChunkMessageChannelItemWriter`, while workers process/write and reply. Both require clearly designed transport, transactions, checkpoints, retry/restart, and idempotency. If data must be split into multiple ranges for workers to read and manage independently, consider remote partitioning. Choose the architecture based on measured bottlenecks and resources rather than just the number of available machines.

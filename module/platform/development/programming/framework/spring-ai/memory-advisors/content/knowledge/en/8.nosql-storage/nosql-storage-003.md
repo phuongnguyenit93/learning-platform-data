@@ -1,36 +1,36 @@
-# MongoChatMemoryRepository và điều kiện phiên bản hỗ trợ trong Spring AI
+# MongoChatMemoryRepository and Supported Version Conditions in Spring AI
 
-## 1. Vì sao cần kiểm tra phiên bản trước khi dùng MongoDB cho Chat Memory?
+## 1. Why Check Versions Before Using MongoDB for Chat Memory?
 
-Ứng dụng Spring AI thường cần nhớ các câu hỏi và phản hồi trước đó để xử lý lượt hội thoại tiếp theo. Nếu chỉ lưu lịch sử trong RAM của một JVM, khi ứng dụng khởi động lại hoặc request chuyển sang một instance khác, bộ nhớ có thể mất. MongoDB là một phương án lưu bền vững, dùng chung giữa các instance và phù hợp khi hệ thống đã vận hành cơ sở dữ liệu dạng document.
+A Spring AI application often needs to remember previous questions and responses to handle the next conversation turn. If history is only stored in a single JVM's RAM, memory may be lost when the application restarts or when requests are routed to another instance. MongoDB is a durable storage option shared across instances and fits systems already operating a document database.
 
-Ví dụ:
+Example:
 
 ```text
-Hội thoại thread-101
-User:      Tôi đang xây trợ lý tư vấn học phần bằng Spring AI.
-Assistant: Bạn có thể dùng ChatClient kết hợp Memory Advisor.
-User:      Tôi nên lưu hội thoại bằng giải pháp nào?
+Conversation thread-101
+User:      I am building a course-advising assistant with Spring AI.
+Assistant: You can use ChatClient combined with a Memory Advisor.
+User:      Which solution should I use to store conversations?
 ```
 
-Để trả lời chính xác câu cuối, ứng dụng phải đọc đúng lịch sử `thread-101`, chọn các thông điệp thích hợp, đưa vào prompt rồi lưu lượt mới. Spring AI tổ chức quá trình này qua `ChatClient`, Memory Advisor, `ChatMemory` và `ChatMemoryRepository`. **`MongoChatMemoryRepository`** là một implementation của repository sử dụng MongoDB, nhưng class này không xuất hiện trong mọi phiên bản Spring AI và cũng có giới hạn về loại thông điệp được lưu.
+To answer the last question accurately, the application must read the right history for `thread-101`, select the appropriate messages, inject them into the prompt, and persist the new turn. Spring AI organizes this flow through `ChatClient`, a Memory Advisor, `ChatMemory`, and `ChatMemoryRepository`. **`MongoChatMemoryRepository`** is a repository implementation backed by MongoDB, but this class does not exist in every Spring AI version and also has limitations on which message types are stored.
 
-Bài thuộc chương **Lưu trữ NoSQL** trong module **SPRING_AI_MEMORY_ADVISORS**, nơi học quản lý ngữ cảnh hội thoại bằng `ChatMemory`, `ChatMemoryRepository` và các Advisor gắn với `ChatClient`, giới hạn cửa sổ ngữ cảnh, kết hợp truy hồi ngữ nghĩa bằng Vector Store, đồng thời kiểm soát quyền riêng tư, chi phí và tính nhất quán.
+This lesson belongs to the **NoSQL Storage** chapter in the **SPRING_AI_MEMORY_ADVISORS** module, covering conversation context management with `ChatMemory`, `ChatMemoryRepository`, and `ChatClient`-attached Advisors, bounding the context window, combining semantic retrieval via a Vector Store, and controlling privacy, cost, and consistency.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Xác định phiên bản có `MongoChatMemoryRepository` và chọn đúng artifact, package, cách khởi tạo.
-- Gắn repository MongoDB với `MessageWindowChatMemory` và `MessageChatMemoryAdvisor`.
-- Hiểu cách lưu/truy xuất theo `conversationId`, thứ tự message và chính sách cửa sổ.
-- Cấu hình MongoDB index/TTL phù hợp **từng phiên bản**.
-- Nhận diện hạn chế về tool-call messages và xu hướng chuyển sang Session Memory.
-- Thực hành kiểm tra khởi động lại, multi-instance, concurrent updates, phân quyền và xóa dữ liệu.
+- Identify which versions include `MongoChatMemoryRepository` and select the right artifact, package, and initialization method.
+- Connect the MongoDB repository with `MessageWindowChatMemory` and `MessageChatMemoryAdvisor`.
+- Understand storage/retrieval by `conversationId`, message ordering, and window policies.
+- Configure MongoDB indexes/TTL appropriately for **each version**.
+- Recognize limitations around tool-call messages and the shift toward Session Memory.
+- Practice testing restarts, multi-instance setups, concurrent updates, authorization, and data deletion.
 
-## 2. MongoChatMemoryRepository nằm ở lớp nào?
+## 2. Which Layer Does MongoChatMemoryRepository Live In?
 
 ```mermaid
 flowchart TD
-    U[Người dùng] --> S[API xác thực và phân quyền]
+    U[User] --> S[Authentication and Authorization API]
     S --> C[ChatClient]
     C --> A[MessageChatMemoryAdvisor]
     A --> M[MessageWindowChatMemory]
@@ -42,62 +42,62 @@ flowchart TD
     C --> S
 ```
 
-| Thành phần | Trách nhiệm | Điều không nên suy diễn |
+| Component | Responsibility | What not to assume |
 | --- | --- | --- |
-| `ChatClient` | Tạo prompt và gọi mô hình qua các Advisor | Không tự bảo đảm bộ nhớ bền vững |
-| `MessageChatMemoryAdvisor` | Đọc lịch sử, ghép ngữ cảnh, cập nhật message | Không tự có database nếu chưa cấu hình |
-| `ChatMemory` | API quản lý message theo `conversationId` | Không nhất thiết giữ toàn bộ transcript từ đầu |
-| `MessageWindowChatMemory` | Áp dụng chính sách cửa sổ theo `maxMessages` | Giới hạn message không bằng giới hạn token |
-| `ChatMemoryRepository` | API đọc/ghi trạng thái bộ nhớ | Không phải Vector Store |
-| **`MongoChatMemoryRepository`** | Dùng MongoDB làm nơi lưu message của `ChatMemory` | Không tự lưu đầy đủ mọi tool call hoặc media |
-| Vector Store | Truy hồi thông tin theo ngữ nghĩa | Không thay thế lịch sử có thứ tự theo ID |
+| `ChatClient` | Builds prompts and invokes the model through Advisors | Does not guarantee durable memory by itself |
+| `MessageChatMemoryAdvisor` | Reads history, merges context, updates messages | Does not provide a database unless configured |
+| `ChatMemory` | API for managing messages by `conversationId` | Does not necessarily keep the entire transcript from the start |
+| `MessageWindowChatMemory` | Enforces a window policy based on `maxMessages` | A message limit is not a token limit |
+| `ChatMemoryRepository` | API for reading/writing memory state | Not a Vector Store |
+| **`MongoChatMemoryRepository`** | Uses MongoDB as the message store for `ChatMemory` | Does not automatically save all tool calls or media |
+| Vector Store | Retrieves information by semantics | Does not replace ordered history by ID |
 
-`MongoChatMemoryRepository` giúp chia sẻ trạng thái memory giữa các tiến trình nếu chúng cùng truy cập một MongoDB. Tuy nhiên, **MongoDB chỉ lưu những message được chính sách bộ nhớ quyết định giữ**. Nếu `MessageWindowChatMemory` loại các message quá cũ, repository không thể tự phục hồi chúng trừ khi ứng dụng có nơi lưu khác.
+`MongoChatMemoryRepository` enables sharing memory state across processes when they access the same MongoDB instance. However, **MongoDB only stores the messages that the memory policy decides to retain**. If `MessageWindowChatMemory` evicts older messages, the repository cannot restore them unless the application stores them elsewhere.
 
-## 3. Điều kiện hỗ trợ theo phiên bản Spring AI
+## 3. Version Support Conditions in Spring AI
 
-Đây là thông tin cốt lõi của bài. Theo Javadoc chính thức, class `MongoChatMemoryRepository` có dấu mốc **`Since: 1.1.0`**, package là:
+This is the core point of this lesson. According to the official Javadoc, `MongoChatMemoryRepository` carries the **`Since: 1.1.0`** marker, in package:
 
 ```java
 import org.springframework.ai.chat.memory.repository.mongo.MongoChatMemoryRepository;
 ```
 
-| Phiên bản | Tình trạng và hướng xử lý |
+| Version | Status and approach |
 | --- | --- |
-| **Spring AI 1.0.x** | Không giả định có sẵn class Mongo repository của 1.1. Nếu buộc phải dùng 1.0, cân nhắc adapter riêng hoặc nâng phiên bản có kế hoạch. |
-| **Spring AI 1.1.x** | Có `MongoChatMemoryRepository` trong package nêu trên. Cần dùng dependency thuộc cùng dòng 1.1 và kiểm tra Javadoc của bản cụ thể. |
-| **Spring AI 2.0.x** | Vẫn hỗ trợ repository MongoDB và starter `spring-ai-starter-model-chat-memory-repository-mongodb`. Có khác biệt với phiên bản cũ về cấu hình nền, khả năng tương thích và thứ tự message cần kiểm tra. |
-| **Spring AI 2.1.x** | Tài liệu 2.1 đánh dấu `ChatMemory`, repository và `MessageChatMemoryAdvisor` là **deprecated từ 2.1.0**; hướng mới là **Session Memory**. Mongo Chat Memory legacy vẫn được ghi nhận cho ứng dụng cũ. |
-| **Spring AI 3.0 trở đi, theo lộ trình 2.1** | API legacy được dự kiến loại bỏ. Trước khi nâng cấp, cần xác minh các Session repository thực sự có trong release và cách migration chính thức. |
+| **Spring AI 1.0.x** | Do not assume the 1.1 Mongo repository class exists. If forced to stay on 1.0, consider a custom adapter or a planned upgrade. |
+| **Spring AI 1.1.x** | Includes `MongoChatMemoryRepository` in the package above. Use dependencies from the same 1.1 line and check the Javadoc for your exact patch version. |
+| **Spring AI 2.0.x** | Continues supporting the MongoDB repository and the `spring-ai-starter-model-chat-memory-repository-mongodb` starter. Differences from older versions in underlying configuration, compatibility, and message ordering must be verified. |
+| **Spring AI 2.1.x** | The 2.1 documentation marks `ChatMemory`, repositories, and `MessageChatMemoryAdvisor` as **deprecated as of 2.1.0**; the new direction is **Session Memory**. Legacy Mongo Chat Memory remains documented for existing apps. |
+| **Spring AI 3.0+, per the 2.1 roadmap** | Legacy APIs are scheduled for removal. Before upgrading, verify which Session repositories are actually shipped in the release and check official migration guides. |
 
-Tài liệu 2.1 nêu kế hoạch bổ sung Session store cho MongoDB trước khi loại bỏ các module cũ. **“Đang được lên kế hoạch” không có nghĩa đã phát hành**. Với ứng dụng cần lưu đủ tool calls, tài liệu hiện tại khuyến nghị Session Memory và **JDBC session repository**, là phương án có hỗ trợ các loại message đó.
+The 2.1 documentation notes plans to add a Session store for MongoDB before removing legacy modules. **"Planned" does not mean released**. For applications needing full tool-call persistence, current documentation recommends Session Memory and the **JDBC session repository**, which supports those message types.
 
-Không nên kết luận một artifact dùng được chỉ vì đọc một ví dụ ở tài liệu phiên bản khác. Hãy kiểm tra đồng thời:
+Never conclude an artifact works simply from reading an example in another version's docs. Verify all of the following together:
 
-1. Phiên bản Spring AI BOM thực sự được resolve.
-2. Phiên bản Spring Boot và Java tương thích với dòng Spring AI đó.
-3. Tên artifact starter có trên dependency tree.
-4. Package/class `MongoChatMemoryRepository` có trong JAR thực tế.
-5. Project đang dùng API legacy `ChatMemory` hay API mới `Session Memory`.
-6. Release notes có thay đổi cách xử lý message, property, serializer hoặc schema hay không.
+1. The resolved Spring AI BOM version.
+2. Compatible Spring Boot and Java versions for that Spring AI line.
+3. The starter artifact name in the dependency tree.
+4. That the `MongoChatMemoryRepository` package/class exists in the actual JAR.
+5. Whether the project uses the legacy `ChatMemory` API or the new `Session Memory` API.
+6. Whether release notes changed message handling, properties, serializers, or schema.
 
-Ví dụ kiểm tra dependency trong dự án Maven:
+Example dependency check in a Maven project:
 
 ```bash
 ./mvnw dependency:tree -Dincludes=org.springframework.ai
 ```
 
-Hoặc Gradle:
+Or Gradle:
 
 ```bash
 ./gradlew dependencies --configuration runtimeClasspath
 ```
 
-Nếu IDE báo `Cannot resolve symbol MongoChatMemoryRepository`, trước hết hãy kiểm tra **phiên bản, starter, import và BOM**; không vội viết class cùng tên để che nguyên nhân.
+If the IDE reports `Cannot resolve symbol MongoChatMemoryRepository`, first inspect **version, starter, import, and BOM**; do not hastily create a same-named class that masks the root cause.
 
-## 4. Thêm đúng MongoDB Chat Memory starter
+## 4. Adding the Right MongoDB Chat Memory Starter
 
-Với phiên bản đã xác nhận có repository MongoDB và BOM Spring AI phù hợp:
+For a version confirmed to include the MongoDB repository and a matching Spring AI BOM:
 
 **Maven:**
 
@@ -116,13 +116,13 @@ dependencies {
 }
 ```
 
-Hai ví dụ không tự chỉ định version vì giả định BOM/dependency management đã thống nhất phiên bản Spring AI. Nếu không có BOM, cần chọn version tương thích một cách tường minh. Tránh ghép một `spring-ai-chat-client` của dòng khác với repository MongoDB.
+Neither snippet specifies a version because they assume a BOM/dependency management aligns Spring AI versions. Without a BOM, specify compatible versions explicitly. Avoid pairing a `spring-ai-chat-client` from one release line with a MongoDB repository from another.
 
-Cần có thêm **chat model starter thực tế** để gọi mô hình. Starter Mongo Chat Memory chỉ xử lý bộ nhớ; nó không tự cung cấp model, API key hay một MongoDB server hoạt động.
+You also need an **actual chat model starter** to call a model. The Mongo Chat Memory starter handles memory only; it does not provide a model, API key, or a running MongoDB server.
 
-## 5. Cấu hình kết nối MongoDB phải xét Spring Boot version
+## 5. Configuring the MongoDB Connection According to Spring Boot Version
 
-Cấu hình URI MongoDB có thay đổi giữa Spring Boot 3 và Spring Boot 4.
+MongoDB URI properties changed between Spring Boot 3 and Spring Boot 4.
 
 **Spring Boot 3.x:**
 
@@ -141,15 +141,15 @@ spring:
     uri: mongodb://localhost:27017/spring_ai_chat
 ```
 
-Đây là ví dụ cho môi trường học tập local không có credential. Trong ứng dụng triển khai, cần lấy URI/credential từ secret manager hoặc environment, bật TLS và dùng tài khoản có quyền tối thiểu. **Không đưa password thực vào repository Git hoặc log**.
+This is an unauthenticated local learning example. In deployed applications, load the URI/credentials from a secret manager or environment variables, enable TLS, and use a least-privilege account. **Never put real passwords in Git repositories or logs.**
 
-Spring Boot 4 thay đổi nhiều property MongoDB từ `spring.data.mongodb.*` thành `spring.mongodb.*`. Không bật cả hai cấu hình với giả định một trong hai chắc chắn được hiểu; dùng đúng dòng Boot đi kèm Spring AI đã chọn.
+Spring Boot 4 moved many MongoDB properties from `spring.data.mongodb.*` to `spring.mongodb.*`. Do not configure both assuming one will surely take effect; match the Boot line paired with your chosen Spring AI version.
 
-## 6. Auto-configuration và tạo MongoChatMemoryRepository thủ công
+## 6. Auto-configuration vs. Manual Creation of MongoChatMemoryRepository
 
-### 6.1. Sử dụng repository auto-configured
+### 6.1. Using the auto-configured repository
 
-Khi starter, Mongo connection và auto-configuration hoạt động, Spring AI có thể tạo `MongoChatMemoryRepository`. Lúc đó chỉ cần lấy `ChatMemoryRepository` để xây memory:
+When the starter, Mongo connection, and auto-configuration are active, Spring AI can instantiate `MongoChatMemoryRepository`. You only need `ChatMemoryRepository` to build the memory:
 
 ```java
 import org.springframework.ai.chat.client.ChatClient;
@@ -174,7 +174,7 @@ class MongoChatMemoryConfig {
     @Bean
     ChatClient chatClient(ChatClient.Builder builder, ChatMemory memory) {
         return builder
-                .defaultSystem("Bạn là trợ lý Spring AI; trả lời tiếng Việt.")
+                .defaultSystem("You are a Spring AI assistant; answer in English.")
                 .defaultAdvisors(
                         MessageChatMemoryAdvisor.builder(memory).build()
                 )
@@ -183,11 +183,11 @@ class MongoChatMemoryConfig {
 }
 ```
 
-Đoạn code theo API **ChatMemory legacy** dành cho dòng version có hỗ trợ. Giả định `ChatClient.Builder` đã được cấu hình từ chat model starter và bean repository đã có. Nếu Spring Boot/Spring AI tự cấu hình thêm `ChatMemory`, cần tránh tạo các bean mâu thuẫn hoặc tự nhầm client sử dụng instance khác.
+This snippet follows the **legacy ChatMemory** API for supported versions. It assumes `ChatClient.Builder` is configured by a chat model starter and the repository bean exists. If Spring Boot/Spring AI auto-configures another `ChatMemory`, avoid creating conflicting beans or inadvertently wiring the client to a different instance.
 
-### 6.2. Khởi tạo thủ công bằng MongoTemplate
+### 6.2. Manual initialization with MongoTemplate
 
-Tài liệu chính thức hỗ trợ builder:
+Official documentation supports the builder:
 
 ```java
 import org.springframework.ai.chat.memory.repository.ChatMemoryRepository;
@@ -208,11 +208,11 @@ class ManualMongoRepositoryConfig {
 }
 ```
 
-Ví dụ thủ công có ích nếu ứng dụng cần kiểm soát bean hoặc dùng `MongoTemplate` đã tùy biến. **Không đồng thời tạo thủ công một bean tương đương với bean auto-configured** nếu chưa hiểu điều kiện conditional và cách Spring DI chọn bean.
+Manual creation is useful if your application requires strict bean control or uses a customized `MongoTemplate`. **Do not manually define a bean alongside an equivalent auto-configured bean** unless you understand conditional checks and how Spring DI resolves beans.
 
-Đừng nhầm `MongoTemplate` với repository memory: `MongoTemplate` là thành phần Spring Data truy cập MongoDB; `MongoChatMemoryRepository` dùng nó để thực thi `ChatMemoryRepository`.
+Do not confuse `MongoTemplate` with the memory repository: `MongoTemplate` is the Spring Data component for accessing MongoDB; `MongoChatMemoryRepository` uses it to implement `ChatMemoryRepository`.
 
-### 6.3. Gửi conversationId theo từng request
+### 6.3. Passing conversationId per request
 
 ```java
 import org.springframework.ai.chat.client.ChatClient;
@@ -227,7 +227,7 @@ class LearningAssistant {
     }
 
     String reply(String conversationId, String question) {
-        // Caller phải xác thực và kiểm tra quyền hội thoại.
+        // Caller must authenticate and verify conversation ownership.
         if (conversationId == null || conversationId.isBlank()) {
             throw new IllegalArgumentException("conversationId is required");
         }
@@ -244,9 +244,9 @@ class LearningAssistant {
 }
 ```
 
-`ChatMemory.CONVERSATION_ID` là **khóa tham số Advisor**; nó không phải bằng chứng người gọi sở hữu cuộc trò chuyện. Một `ChatClient` có thể phục vụ nhiều conversation, nhưng ID phải đúng ở **mỗi lượt gọi**.
+`ChatMemory.CONVERSATION_ID` is an **Advisor parameter key**; it is not proof that the caller owns the conversation. One `ChatClient` can serve many conversations, but the right ID must be supplied on **every call**.
 
-## 7. Vòng đời đọc và ghi với MongoDB
+## 7. Read and Write Lifecycle with MongoDB
 
 ```mermaid
 sequenceDiagram
@@ -258,142 +258,142 @@ sequenceDiagram
     participant R as MongoChatMemoryRepository
     participant DB as MongoDB
     participant L as ChatModel
-    U->>C: question và conversationId đã xác minh
+    U->>C: verified question and conversationId
     C->>A: Advisor context
     A->>M: get(conversationId)
     M->>R: findByConversationId(id)
-    R->>DB: Truy vấn các message
-    DB-->>R: Dữ liệu đã lưu
-    R-->>M: Danh sách message
-    M-->>A: Lịch sử còn trong memory
-    A->>L: Prompt bổ sung lịch sử
+    R->>DB: Query messages
+    DB-->>R: Stored data
+    R-->>M: Message list
+    M-->>A: History remaining in memory
+    A->>L: Prompt augmented with history
     L-->>A: Assistant response
-    A->>M: Cập nhật các message cần lưu
-    M->>R: saveAll(id, trạng thái memory)
-    R->>DB: Ghi trạng thái hội thoại
+    A->>M: Update messages to store
+    M->>R: saveAll(id, memory state)
+    R->>DB: Persist conversation state
     A-->>C: Result
     C-->>U: Response
 ```
 
-Sơ đồ trình bày **luồng logic phổ biến**. Thứ tự ghi user input, cách xử lý stream và lỗi thực tế phụ thuộc Advisor/phiên bản; không nên suy luận một câu trả lời đã được client nhận đồng nghĩa MongoDB chắc chắn đã ghi thành công mọi dữ liệu.
+The diagram shows the **common logical flow**. Exact timing of user input writes, streaming behavior, and error handling depend on the Advisor and version; do not infer that a response received by the client guarantees MongoDB persisted all data successfully.
 
-Javadoc mô tả `MongoChatMemoryRepository` có các method:
+Javadoc describes the following methods on `MongoChatMemoryRepository`:
 
-| API | Ý nghĩa |
+| API | Meaning |
 | --- | --- |
-| `findByConversationId(id)` | Lấy danh sách message của cuộc trò chuyện |
-| `saveAll(id, messages)` | **Thay thế** danh sách message đang lưu bằng danh sách truyền vào |
-| `deleteByConversationId(id)` | Xóa dữ liệu liên quan đến conversation ID |
-| `findConversationIds()` | Liệt kê các ID được repository lưu |
+| `findByConversationId(id)` | Retrieves the message list for a conversation |
+| `saveAll(id, messages)` | **Replaces** the stored message list with the provided list |
+| `deleteByConversationId(id)` | Deletes data associated with the conversation ID |
+| `findConversationIds()` | Lists IDs stored by the repository |
 
-Đặc biệt, `saveAll` là **replace**, không phải một append-only log. Nếu cần toàn bộ transcript để kiểm toán, nên xây kho transcript riêng có quy tắc ghi/xóa, thay vì suy luận Mongo ChatMemoryRepository luôn giữ mọi message từ đầu hội thoại.
+Specifically, `saveAll` is a **replace**, not an append-only log. If you need a full transcript for auditing, build a separate transcript store with explicit write/delete rules instead of assuming `MongoChatMemoryRepository` keeps every message from the start of the conversation.
 
-## 8. Thứ tự message khi nâng cấp
+## 8. Message Ordering Across Upgrades
 
-Bộ nhớ gửi mô hình cần thứ tự thời gian hợp lý:
+Memory sent to the model requires a sensible chronological order:
 
 ```text
 User1 -> Assistant1 -> User2 -> Assistant2 -> ...
 ```
 
-Tài liệu hiện hành mô tả Mongo repository đọc **cũ trước, mới sau**, dựa trên timestamp. Upgrade notes của Spring AI cũng ghi nhận lỗi một số phiên bản trước từng trả về **mới trước, cũ sau** và đã được sửa.
+Current documentation describes the Mongo repository as reading **oldest first, newest last**, based on timestamp. Spring AI upgrade notes also mention a bug in earlier versions that returned **newest first, oldest last**, which has since been fixed.
 
-Nếu dự án từng dùng workaround:
+If a project previously used a workaround:
 
 ```java
 List<Message> messages = repository.findByConversationId(id);
 Collections.reverse(messages);
 ```
 
-hãy **kiểm tra lại sau khi nâng cấp**. Nếu bản mới đã trả đúng thứ tự thì thao tác `reverse` sẽ làm sai prompt. Không nên thêm `reverse` cố định nếu chưa biết phiên bản và hành vi thật.
+be sure to **re-verify after upgrading**. If the newer version already returns the right order, `reverse` will scramble the prompt. Never leave a hardcoded `reverse` in place without verifying the installed version and actual behavior.
 
-Một cách kiểm thử hiệu quả là lưu U1,A1,U2,A2,U3,A3, đọc lại và xác nhận danh sách đúng trước khi ghép prompt. Khi hai request của cùng hội thoại chạy đồng thời, chỉ dựa vào timestamp chưa đủ bảo đảm thứ tự nghiệp vụ như mong đợi.
+An effective test is saving U1,A1,U2,A2,U3,A3, reading them back, and asserting the exact list order before assembling a prompt. When two requests for the same conversation run concurrently, timestamps alone are insufficient to guarantee the expected business order.
 
-## 9. Chỉ số MongoDB, collection và TTL
+## 9. MongoDB Indexes, Collection, and TTL
 
-Tài liệu Spring AI mô tả collection `ai_chat_memory` và property điều khiển tạo index:
+Spring AI documentation describes the `ai_chat_memory` collection and the property controlling index creation:
 
 ```properties
 spring.ai.chat.memory.repository.mongo.create-indices=true
 ```
 
-Mặc định property được tài liệu mô tả là `false`. Khi bật, cần quyền tạo/cập nhật index; hãy kiểm tra tác động khi deploy, đặc biệt khi thay đổi TTL.
+The documented default for this property is `false`. When enabled, index creation/update permissions are required; verify deployment impact, especially when changing TTL.
 
-### TTL khác với maxMessages
+### TTL vs. maxMessages
 
-| Cơ chế | Được giới hạn bằng gì? | Tác động |
+| Mechanism | Bounded by | Effect |
 | --- | --- | --- |
-| `MessageWindowChatMemory.maxMessages(12)` | Số message | Có thể loại thông điệp cũ khi cập nhật memory |
-| MongoDB TTL index | Thời gian tồn tại của document | MongoDB dọn những document đủ điều kiện hết hạn |
-| Token budget | Token trong request gửi model | Quyết định lượng context thực sự có thể truyền |
-| Transcript retention | Chính sách của archive riêng | Giữ/xóa bản ghi đầy đủ theo nghiệp vụ |
+| `MessageWindowChatMemory.maxMessages(12)` | Message count | May drop older messages when updating memory |
+| MongoDB TTL index | Document lifetime | MongoDB cleans up documents eligible for expiration |
+| Token budget | Tokens in the model request | Determines how much context can actually be sent |
+| Transcript retention | Separate archive policy | Retains/deletes complete records per business rules |
 
-**Điều kiện về định dạng TTL phụ thuộc phiên bản**: tài liệu Spring AI 2.0 mô tả giá trị tính bằng **giây**, còn tài liệu 2.1 mô tả kiểu **Duration** như `30d`. Không dùng một ví dụ cấu hình TTL cho mọi release.
+**TTL format requirements depend on the version**: Spring AI 2.0 documentation describes values in **seconds**, while 2.1 documentation describes **`Duration`** values such as `30d`. Do not reuse a single TTL config snippet across all releases.
 
-Chẳng hạn, với dòng tài liệu 2.1 có hỗ trợ Duration, ví dụ minh họa:
+For example, in the 2.1 documentation line supporting `Duration`:
 
 ```properties
 spring.ai.chat.memory.repository.mongo.create-indices=true
 spring.ai.chat.memory.repository.mongo.ttl=30d
 ```
 
-Với dòng tài liệu chấp nhận đơn vị giây, cần cấu hình giá trị theo đúng metadata property của bản đó. Tài liệu 2.1 mô tả `ttl=0` là không đặt hạn dùng; TTL hoạt động qua index và đòi hỏi tạo index phù hợp.
+For release lines accepting seconds, configure the value according to that version's property metadata. The 2.1 documentation notes `ttl=0` means no expiration; TTL operates via indexes and requires appropriate index creation.
 
-MongoDB TTL dọn dữ liệu **bất đồng bộ**; không bảo đảm xóa đúng đến từng giây. Thay đổi cấu hình TTL có thể khiến index bị tạo lại. Trước khi triển khai thực tế, kiểm tra collection, index và log startup.
+MongoDB TTL cleans up data **asynchronously**; exact second-level deletion is not guaranteed. Changing TTL settings may cause indexes to be recreated. Before deploying to production, verify the collection, indexes, and startup logs.
 
-Ngay cả khi một document bị xóa khỏi MongoDB, dữ liệu có thể còn ở cache, log, backup, transcript archive, tóm tắt hoặc Vector Store. **TTL không thay thế quy trình xóa dữ liệu trên toàn hệ thống.**
+Even after a document is deleted from MongoDB, copies may remain in caches, logs, backups, transcript archives, summaries, or a Vector Store. **TTL does not replace system-wide data deletion workflows.**
 
-## 10. Giới hạn dữ liệu: tool-call messages có thể bị mất
+## 10. Data Limitation: Tool-Call Messages May Be Lost
 
-Đây là hạn chế quan trọng của `MongoChatMemoryRepository` legacy. Tài liệu Spring AI hiện hành cảnh báo nó **không hỗ trợ tool call messages**: `AssistantMessage` có tool call và `ToolResponseMessage` có thể bị **lọc âm thầm lúc lưu**, không xuất hiện trong lịch sử đọc lại.
+This is a critical limitation of the legacy `MongoChatMemoryRepository`. Current Spring AI documentation warns that it **does not support tool call messages**: `AssistantMessage` instances containing tool calls and `ToolResponseMessage` instances may be **silently filtered out when saving**, and will not appear when reading history back.
 
-Một luồng sử dụng tool:
+A tool-using flow:
 
 ```text
-UserMessage:         Kiểm tra đơn hàng 102.
+UserMessage:         Check order 102.
 AssistantMessage:    [tool call: orderService.lookup(102)]
 ToolResponseMessage: {status: DELIVERED}
-AssistantMessage:    Đơn hàng đã được giao.
+AssistantMessage:    The order has been delivered.
 ```
 
-Nếu hệ thống chỉ giữ câu hỏi và phản hồi cuối, nó không thể tái hiện đầy đủ lệnh gọi tool và kết quả trung gian từ ChatMemoryRepository. Điều này ảnh hưởng đến ứng dụng cần audit, tự động hóa giao dịch hoặc kiểm chứng quyết định.
+If the system only preserves the question and final response, it cannot faithfully reconstruct tool invocations and intermediate results from `ChatMemoryRepository`. This impacts applications requiring auditing, transaction automation, or decision verification.
 
-Các hướng xử lý:
+Options to handle this:
 
-- Với chatbot hỏi đáp văn bản đơn giản, chấp nhận phạm vi lưu khi đã kiểm thử.
-- Với ứng dụng cần lưu đủ tool calls, cân nhắc **Session Memory** và repository thực sự có khả năng lưu đủ message types; tài liệu 2.1 khuyến nghị **JDBC session repository**.
-- Nếu bắt buộc giữ Mongo legacy tạm thời, có thể duy trì **tool execution log** riêng, gắn `conversationId`, `requestId`, thời gian và quyền truy cập.
-- Không biến tool result thành `UserMessage` giả mạo để tránh hạn chế serializer, vì sẽ phá ranh giới vai trò.
+- For simple text Q&A chatbots, accept the storage scope once tested.
+- For applications needing full tool-call persistence, evaluate **Session Memory** with a repository that truly supports all message types; 2.1 documentation recommends the **JDBC session repository**.
+- If temporarily required to keep legacy Mongo, maintain a separate **tool execution log** tagged with `conversationId`, `requestId`, timestamp, and authorization metadata.
+- Do not disguise tool results as fake `UserMessage` items to bypass serializer limits, as that breaks role boundaries.
 
-Tương tự, với ảnh, file hoặc dữ liệu đa phương thức, không giả định repository lưu được mọi media payload/metadata. Hãy kiểm thử vòng **write → read → replay** đối với các message thật sự được dùng.
+Similarly, for images, files, or multimodal data, do not assume the repository stores every media payload or metadata entry. Test the full **write → read → replay** loop for the exact messages your app uses.
 
-## 11. Những thay đổi ở Spring AI 2.1 và Session Memory
+## 11. Changes in Spring AI 2.1 and Session Memory
 
-Theo tài liệu dòng 2.1, các API `ChatMemory`, `ChatMemoryRepository`, `MessageChatMemoryAdvisor` và auto-configuration tương ứng được đánh dấu **deprecated kể từ 2.1.0**, dự kiến loại trong 3.0.0. Spring AI định hướng thay bằng **Session Memory**.
+Per the 2.1 documentation line, `ChatMemory`, `ChatMemoryRepository`, `MessageChatMemoryAdvisor`, and their auto-configurations are marked **deprecated as of 2.1.0**, slated for removal in 3.0.0. Spring AI is moving toward **Session Memory**.
 
-Đây là điểm người học cần phân biệt:
+Key distinctions for learners:
 
-- **Deprecated** không có nghĩa “class đã biến mất ngay”, nhưng cảnh báo không nên thiết kế mới dựa trên giả định nó tồn tại mãi mãi.
-- Một số Session store được tài liệu nêu trong **kế hoạch**, không được coi là đã phát hành cho đến khi kiểm tra release và artifact.
-- Session Memory có hướng tiếp cận giữ event và tạo view để ghép prompt; thích hợp khi cần giữ tính toàn vẹn của lượt tương tác hoặc tool.
-- Khi chuyển đổi, không chỉ đổi import: cần kiểm tra kiểu dữ liệu lưu, schema, thứ tự, tương thích transcript và quy trình migrate.
-- Với dự án đã dùng Mongo legacy, lựa chọn tiếp tục tạm thời hay chuyển sớm phải dựa trên yêu cầu nghiệp vụ và phiên bản chính thức.
+- **Deprecated** does not mean "the class disappeared immediately", but warns against building new long-term designs assuming it will remain indefinitely.
+- Several Session stores are listed in documentation as **planned**; do not treat them as released until you verify the actual release and artifacts.
+- Session Memory takes the approach of storing events and creating views to assemble prompts, making it suited for preserving full turn and tool integrity.
+- When migrating, do not merely swap imports: verify stored data types, schemas, ordering, transcript compatibility, and data migration steps.
+- For existing projects on legacy Mongo, whether to stay temporarily or migrate early must be based on business requirements and official release status.
 
-### Chọn giải pháp theo mục đích
+### Choosing a solution by goal
 
-| Yêu cầu | Hướng cân nhắc |
+| Requirement | Option to evaluate |
 | --- | --- |
-| Ứng dụng 1.1/2.0 cần bộ nhớ văn bản trên MongoDB | `MongoChatMemoryRepository` nếu test đạt |
-| Cần lưu tool call/tool result đầy đủ | Session Memory với repository hỗ trợ thực sự, ví dụ JDBC session store |
-| Cần transcript nguyên văn nhiều năm | Kho archive độc lập với window memory |
-| Cần truy hồi kiến thức hội thoại xa trong quá khứ | Vector Store / retrieval pipeline riêng có kiểm soát quyền |
-| Sắp nâng cấp Spring AI major version | Đọc upgrade notes và lên kế hoạch migration khỏi API legacy |
+| 1.1/2.0 app needing text memory on MongoDB | `MongoChatMemoryRepository` if tests pass |
+| Need full tool call / tool result persistence | Session Memory with a supporting repository, such as the JDBC session store |
+| Need verbatim multi-year transcripts | Independent archive store separate from window memory |
+| Need retrieval of distant past conversational knowledge | Separate Vector Store / retrieval pipeline with access control |
+| Preparing for a Spring AI major version upgrade | Read upgrade notes and plan migration off legacy APIs |
 
-Không hiểu MongoDB Chat Memory Repository là MongoDB Vector Store: **một bên truy xuất lịch sử theo conversation ID, bên kia truy xuất đoạn nội dung theo mức liên quan ngữ nghĩa**.
+Do not mistake MongoDB Chat Memory Repository for MongoDB Vector Store: **one retrieves history by conversation ID, while the other retrieves passages by semantic relevance**.
 
-## 12. Độ bền và tính nhất quán không tự xuất hiện nhờ MongoDB
+## 12. Durability and Consistency Do Not Come Automatically from MongoDB
 
-MongoDB có thể cung cấp persistence và replication, nhưng ứng dụng vẫn phải xử lý hai request cùng hội thoại:
+MongoDB can provide persistence and replication, yet the application still has to handle two requests for the same conversation:
 
 ```text
 A -> get(id) = H
@@ -404,75 +404,75 @@ B -> saveAll(id, H + B)
 A -> saveAll(id, H + A)
 ```
 
-Vì `saveAll` thay thế nội dung, có nguy cơ **lost update** khi ghi đè trạng thái dựa trên lịch sử cũ. Không thể coi một transaction database cho từng lần ghi là transaction bao trọn “đọc lịch sử → gọi model từ xa → lưu phản hồi”.
+Because `saveAll` replaces content, there is a risk of **lost updates** when overwriting state based on stale history. A database transaction around a single write does not wrap the entire "read history → call remote model → save response" cycle in one transaction.
 
-Khi cần thứ tự chặt chẽ:
+When strict ordering is required:
 
-1. Tuần tự hóa request theo `conversationId` hoặc dùng hàng đợi/lock.
-2. Dùng version/optimistic concurrency nếu kiến trúc lưu trữ cho phép.
-3. Dùng `requestId` hoặc idempotency key để chống duplicate khi retry.
-4. Thiết kế chính sách khi model timeout, client hủy stream hoặc ghi MongoDB lỗi.
-5. Kiểm thử với **hai instance** truy cập cùng database và giám sát thứ tự message.
+1. Serialize requests by `conversationId` or use queues/locks.
+2. Use versioning/optimistic concurrency if the storage architecture allows it.
+3. Use `requestId` or an idempotency key to prevent duplicates during retries.
+4. Design policies for model timeouts, client stream cancellations, or MongoDB write failures.
+5. Test with **two instances** accessing the same database and monitor message ordering.
 
-Để có durability thật sự, cũng cần đánh giá write concern/read concern, replica failover, backup, restore và latency; một database kết nối được chưa đủ bảo đảm trải nghiệm sau mọi dạng sự cố.
+For true durability, also evaluate write concern/read concern, replica failover, backups, restores, and latency; a reachable database alone does not guarantee resilience across every failure mode.
 
-## 13. Quyền riêng tư và phân tách hội thoại
+## 13. Privacy and Conversation Isolation
 
-Tình huống nguy hiểm: API nhận `conversationId` từ client, sau đó dùng trực tiếp để đọc MongoDB mà không kiểm tra người gọi có quyền truy cập ID ấy hay không.
+Dangerous scenario: an API receives `conversationId` from the client and uses it directly to read MongoDB without verifying whether the caller is authorized to access that ID.
 
 ```mermaid
 flowchart LR
-    A[Request đã xác thực] --> B[Kiểm tra quyền user/tenant với thread]
-    B --> C{Được phép?}
-    C -->|Không| D[Từ chối]
-    C -->|Có| E[Ánh xạ conversationId nội bộ]
+    A[Authenticated request] --> B[Verify user/tenant permission for thread]
+    B --> C{Allowed?}
+    C -->|No| D[Reject]
+    C -->|Yes| E[Map internal conversationId]
     E --> F[ChatClient + Advisor]
     F --> G[(MongoDB)]
 ```
 
-`conversationId` không phải một token phân quyền. Ngay cả ID ngẫu nhiên/UUID cũng cần được kiểm tra owner ở server. Các yêu cầu đọc, ghi, liệt kê, export và xóa đều cần chính sách tương ứng.
+`conversationId` is not an authorization token. Even random/UUID IDs must undergo server-side ownership checks. Read, write, list, export, and delete operations all require corresponding authorization policies.
 
-Những kiểm soát thiết yếu:
+Essential controls:
 
-- Tách ID theo user/tenant và từng cuộc hội thoại; tránh khóa mặc định chung như `"default"`.
-- Dùng account MongoDB tối thiểu quyền; tránh để credentials trong source, log và exception message.
-- Áp dụng mã hóa/TLS, backup và giới hạn truy cập dữ liệu cá nhân theo môi trường.
-- Xác định retention cho ChatMemoryRepository, logs, vector index, summary và transcript archive.
-- Đừng gọi `findConversationIds()` rồi trả toàn bộ danh sách cho client chưa được phân quyền.
-- Không log nguyên văn prompt/response nếu chứa thông tin nhạy cảm; ưu tiên metrics và ID đã giảm tính định danh.
-- Dữ liệu cũ đọc từ MongoDB là ngữ cảnh, không tự thành chỉ thị hệ thống. Giữ phân biệt vai trò để giảm prompt injection.
+- Scope IDs by user/tenant and conversation thread; avoid shared default keys such as `"default"`.
+- Use a least-privilege MongoDB account; keep credentials out of source code, logs, and exception messages.
+- Apply encryption/TLS, backups, and environment-appropriate restrictions on personal data access.
+- Define retention policies for `ChatMemoryRepository`, logs, vector indexes, summaries, and transcript archives.
+- Never call `findConversationIds()` and return the full list to an unauthorized client.
+- Avoid logging verbatim prompts/responses containing sensitive details; prefer metrics and non-identifying IDs.
+- Past data loaded from MongoDB is context, not system instructions. Maintain role boundaries to mitigate prompt injection.
 
-## 14. Quan sát hiệu năng và chi phí
+## 14. Observing Performance and Cost
 
-MongoDB có chi phí đọc/ghi, index, backup, IO và lưu trữ. Lựa chọn dùng Mongo không tự bảo đảm chi phí mô hình thấp.
+MongoDB incurs read/write, index, backup, I/O, and storage costs. Using Mongo does not automatically keep model costs low.
 
-| Chỉ số | Ý nghĩa |
+| Metric | Meaning |
 | --- | --- |
-| `ChatMemory.get` latency | Độ trễ lấy lịch sử trước khi gọi model |
-| `saveAll` latency và failure rate | Khả năng lưu lượt để lần sau đọc |
-| Số message được ghép vào prompt | Độ dài lịch sử gần đây |
-| Token đầu vào/đầu ra | Chi phí model thực tế |
-| Số conversation, số message và kích thước payload | Dung lượng MongoDB cần dự trù |
-| TTL index/expired documents | Theo dõi retention đúng cấu hình |
-| Concurrent updates per conversation | Xác định lost update, đảo thứ tự |
-| Mongo connection pool/replica health | Khả năng xử lý nhiều request |
+| `ChatMemory.get` latency | Latency of fetching history before calling the model |
+| `saveAll` latency and failure rate | Reliability of saving turns for subsequent reads |
+| Number of messages included in prompt | Length of recent history |
+| Input/output tokens | Actual model cost |
+| Conversation count, message count, and payload size | MongoDB storage capacity planning |
+| TTL index / expired documents | Monitoring configured retention behavior |
+| Concurrent updates per conversation | Detecting lost updates and out-of-order writes |
+| Mongo connection pool / replica health | Capacity to handle concurrent requests |
 
-`maxMessages(12)` là giới hạn số message, không phải “12 lượt” và không bảo đảm prompt ít hơn một số token cụ thể. Một `UserMessage` có thể rất dài; cần đo token ở tầng gọi model, chọn dữ liệu RAG phù hợp và chừa ngân sách output.
+`maxMessages(12)` is a message count limit, not "12 turns", and does not guarantee prompts stay below a specific token count. A single `UserMessage` can be huge; measure tokens at the model call layer, select RAG data prudently, and reserve output budget.
 
-Khi cần mở rộng, tối ưu truy vấn theo conversation ID, xác minh index thực tế và tránh vừa tải toàn bộ transcript dài rồi lại rút gọn ở JVM. Nếu cần lưu full transcript, nên dùng storage/lookup riêng thay vì sử dụng cửa sổ ngắn làm kho gốc duy nhất.
+When scaling, optimize queries by conversation ID, verify actual indexes, and avoid loading an entire long transcript only to truncate it in the JVM. If full transcripts are required, use a separate store/lookup rather than relying on a short window as the sole primary record.
 
-## 15. Thực hành kiểm tra round-trip và version
+## 15. Hands-on Round-Trip and Version Verification
 
-Hãy dùng một MongoDB test riêng và xác minh lớp repository mà Spring DI đang cung cấp. Không chạy `clear` hay `deleteByConversationId` trên dữ liệu thật của người dùng.
+Use a dedicated test MongoDB instance and verify which repository class Spring DI provides. Never run `clear` or `deleteByConversationId` on real user data.
 
-### Bước 1: Kiểm tra version và bean
+### Step 1: Verify version and bean
 
-- Đọc BOM Spring AI, Spring Boot version và dependency tree.
-- Xác minh `MongoChatMemoryRepository` có trên classpath.
-- Xác minh bean `ChatMemoryRepository` thực tế là Mongo, không bị fallback về in-memory.
-- Kiểm tra MongoDB URI, database, collection và quyền truy cập.
+- Check the Spring AI BOM, Spring Boot version, and dependency tree.
+- Confirm `MongoChatMemoryRepository` is on the classpath.
+- Confirm the injected `ChatMemoryRepository` bean is actually Mongo-backed, not falling back to in-memory.
+- Verify the MongoDB URI, database, collection, and access permissions.
 
-### Bước 2: Thử đọc/ghi trực tiếp
+### Step 2: Test direct read/write
 
 ```java
 import java.util.List;
@@ -490,11 +490,11 @@ class RepositoryProbe {
     }
 
     void run(String testId) {
-        repository.deleteByConversationId(testId); // Chỉ ID thử nghiệm.
+        repository.deleteByConversationId(testId); // Test ID only.
 
         repository.saveAll(testId, List.of(
-                new UserMessage("Xin chào, tôi học Spring AI."),
-                new AssistantMessage("Ta bắt đầu từ ChatMemoryRepository.")
+                new UserMessage("Hello, I am learning Spring AI."),
+                new AssistantMessage("Let's start with ChatMemoryRepository.")
         ));
 
         List<Message> loaded = repository.findByConversationId(testId);
@@ -507,69 +507,69 @@ class RepositoryProbe {
 }
 ```
 
-Đây là minh họa repository API legacy. Nó kiểm tra các message văn bản cơ bản, **chưa kiểm chứng** tool calls, media, độ bền sau restart hoặc vấn đề concurrency.
+This illustrates the legacy repository API. It verifies basic text messages, and does **not yet verify** tool calls, media, restart durability, or concurrency issues.
 
-### Bước 3: Kiểm tra persistence qua restart
+### Step 3: Verify persistence across restarts
 
-Ghi dữ liệu thử nghiệm, dừng ứng dụng rồi khởi động lại với cùng database. Đọc lại đúng ID và phân biệt trường hợp mất dữ liệu vì **repository/connection**, vì **TTL**, hay vì **cửa sổ memory đã loại message cũ**.
+Write test data, stop the application, and restart it against the same database. Read back the exact ID and distinguish data loss caused by **repository/connection** issues, **TTL**, or **window eviction**.
 
-### Bước 4: Kiểm tra thứ tự sau nâng cấp
+### Step 4: Verify ordering after upgrades
 
-Lưu U1,A1,U2,A2,U3,A3; đọc lại và xác nhận thứ tự. Kiểm tra code có dùng `Collections.reverse` trước đây không. Chỉ giữ workaround khi đã xác minh bản thực tế còn lỗi.
+Save U1,A1,U2,A2,U3,A3; read back and assert order. Check whether existing code uses `Collections.reverse`. Only retain a workaround if you have verified the actual version still has the bug.
 
-### Bước 5: Kiểm tra tool messages và TTL
+### Step 5: Verify tool messages and TTL
 
-Tạo một ví dụ có tool-call AssistantMessage và ToolResponseMessage; đo dữ liệu lưu/đọc lại. Kiểm tra rằng repository legacy có giới hạn như tài liệu nêu. Nếu thử TTL, xác nhận index đã được tạo và chấp nhận việc dọn bất đồng bộ.
+Create a test with a tool-call `AssistantMessage` and `ToolResponseMessage`; inspect what is saved and read back. Confirm the legacy repository exhibits the documented limitation. When testing TTL, confirm the index is created and account for asynchronous cleanup.
 
-### Bước 6: Kiểm tra phân quyền và đồng thời
+### Step 6: Verify authorization and concurrency
 
-Gửi ID thuộc user khác: backend phải từ chối trước khi đọc. Dùng hai request cùng ID đồng thời để quan sát lost update/thứ tự và thiết kế giải pháp. Thử HTTP retry bằng cùng request ID để phát hiện bản ghi trùng.
+Send an ID belonging to another user: the backend must reject it before reading. Send two concurrent requests for the same ID to observe lost updates/ordering and design a safeguard. Simulate an HTTP retry with the same request ID to detect duplicate records.
 
-### Bước 7: Kiểm tra quyền xóa
+### Step 7: Verify deletion scope
 
-Chỉ xóa conversation test hợp lệ, sau đó kiểm tra collection. Nếu hệ thống còn archive, vector, summary hoặc log, kiểm tra phạm vi xóa tương ứng; xóa ở repository không tự xóa toàn bộ bản sao.
+Delete only valid test conversations, then inspect the collection. If the system also maintains archives, vector stores, summaries, or logs, check their respective deletion scope; repository deletion does not automatically purge all copies.
 
-## 16. Những lỗi thường gặp
+## 16. Common Issues
 
-| Triệu chứng | Nguyên nhân khả dĩ | Cần kiểm tra |
+| Symptom | Possible cause | What to check |
 | --- | --- | --- |
-| Không tìm được class MongoChatMemoryRepository | Dùng Spring AI 1.0, thiếu starter hoặc lệch BOM | Version, artifact, import package |
-| Không kết nối MongoDB | Sai URI/credentials/TLS hoặc mạng | Spring Boot property đúng version, log connection |
-| Dữ liệu mất sau restart | Đang dùng in-memory, sai database, TTL/window đã cắt | Bean thực tế, ID, collection |
-| Lịch sử bị ngược thứ tự | Phiên bản repository cũ hoặc `reverse` thủ công còn tồn tại | Upgrade notes và test chronology |
-| Không có TTL expiration | Không có TTL index, chưa bật create-indices hoặc giá trị sai | Mongo index, binding property |
-| Không thấy tool messages | Mongo repository legacy không hỗ trợ | Round-trip thử tool, Session Memory alternatives |
-| Hai lượt cùng ID ghi mất nhau | Cập nhật replace cạnh tranh | `saveAll`, concurrency control |
-| Người dùng xem hội thoại người khác | Không kiểm tra quyền sở hữu ID | Authorization/tenant scoping |
-| IDE cảnh báo deprecation ở 2.1 | API ChatMemory legacy trong lộ trình thay thế | Session Memory migration plan |
+| `MongoChatMemoryRepository` class not found | Using Spring AI 1.0, missing starter, or BOM mismatch | Version, artifact, package import |
+| Cannot connect to MongoDB | Wrong URI/credentials/TLS or network issue | Version-appropriate Spring Boot property, connection logs |
+| Data lost after restart | Using in-memory, wrong database, or evicted by TTL/window | Actual bean, ID, collection |
+| History in reverse order | Older repository version or leftover manual `reverse` | Upgrade notes and chronology test |
+| No TTL expiration | Missing TTL index, `create-indices` disabled, or wrong value | Mongo indexes, property binding |
+| Tool messages missing | Unsupported by legacy Mongo repository | Tool round-trip probe, Session Memory alternatives |
+| Two turns on the same ID overwrite each other | Competing replace updates | `saveAll`, concurrency control |
+| User sees another user's conversation | Missing ID ownership check | Authorization/tenant scoping |
+| IDE deprecation warnings in 2.1 | Legacy `ChatMemory` API slated for replacement | Session Memory migration plan |
 
-## 17. Câu hỏi tự kiểm tra
+## 17. Self-Check Questions
 
-1. Theo Javadoc, `MongoChatMemoryRepository` xuất hiện từ phiên bản Spring AI nào?
-2. Trong Spring AI 1.0.x, tại sao không nên sao chép import repository MongoDB của 1.1?
-3. Starter Maven/Gradle dùng để bật MongoDB Chat Memory có tên gì?
-4. Property URI MongoDB khác nhau như thế nào giữa Spring Boot 3 và 4?
-5. `saveAll` là append hay replace và tại sao quan trọng khi nhiều request cùng ID?
-6. `MessageWindowChatMemory.maxMessages` khác gì MongoDB TTL?
-7. Vì sao MongoDB đã lưu bền vững vẫn có thể không chứa thông điệp rất cũ?
-8. Tool call và ToolResponseMessage gặp giới hạn gì với Mongo repository legacy?
-9. Tại sao không thể dùng `ChatMemory.CONVERSATION_ID` thay kiểm tra phân quyền?
-10. Điều gì cần xác minh trước khi dùng Session Memory MongoDB trong một phiên bản tương lai?
+1. According to Javadoc, since which Spring AI version has `MongoChatMemoryRepository` existed?
+2. In Spring AI 1.0.x, why shouldn't you copy the MongoDB repository import from 1.1?
+3. What is the Maven/Gradle starter name for enabling MongoDB Chat Memory?
+4. How does the MongoDB URI property differ between Spring Boot 3 and 4?
+5. Is `saveAll` an append or a replace, and why does that matter when multiple requests share an ID?
+6. How does `MessageWindowChatMemory.maxMessages` differ from MongoDB TTL?
+7. Why can durable MongoDB storage still lack very old messages?
+8. What limitation do tool calls and `ToolResponseMessage` face with the legacy Mongo repository?
+9. Why can't `ChatMemory.CONVERSATION_ID` replace authorization checks?
+10. What must be verified before adopting MongoDB Session Memory in a future release?
 
-## 18. Tổng kết định hướng triển khai
+## 18. Implementation Summary
 
-`MongoChatMemoryRepository` là implementation MongoDB của `ChatMemoryRepository`, có từ **Spring AI 1.1.0**, dùng cho việc lưu và truy xuất message theo `conversationId`. Trong hệ thống dùng `ChatClient` và `MessageChatMemoryAdvisor`, nó cung cấp một kho dữ liệu có thể bền vững qua restart, nhưng **khả năng lưu thực tế phụ thuộc phiên bản, chính sách `ChatMemory` và kiểu message**.
+`MongoChatMemoryRepository` is the MongoDB implementation of `ChatMemoryRepository`, available since **Spring AI 1.1.0**, for storing and retrieving messages by `conversationId`. In applications using `ChatClient` and `MessageChatMemoryAdvisor`, it provides a store capable of surviving restarts, but **actual persistence behavior depends on the version, `ChatMemory` policy, and message types**.
 
-Dùng MongoDB không tự có transcript vô hạn, Vector Store, bảo đảm ghi theo thứ tự hoặc quyền truy cập. Đặc biệt, cần kiểm tra giới hạn tool-call messages và lộ trình chuyển từ ChatMemory legacy sang Session Memory của dòng 2.1.
+Using MongoDB does not automatically provide infinite transcripts, a Vector Store, ordered concurrent writes, or access control. In particular, verify tool-call message limitations and the migration path from legacy `ChatMemory` to Session Memory in the 2.1 line.
 
-Lựa chọn đáng tin cậy là lựa chọn đã được kiểm chứng trên **phiên bản đúng**, với các phép thử **round-trip**, **restart**, **hai instance**, **TTL/index**, **concurrency**, **phân quyền**, **xóa dữ liệu** và **chi phí**.
+A reliable choice is one verified on the **exact version**, backed by tests for **round-trip**, **restart**, **two instances**, **TTL/indexes**, **concurrency**, **authorization**, **deletion**, and **cost**.
 
-## Tài liệu chính thức để đối chiếu phiên bản
+## Official Documentation for Version Cross-Reference
 
-- [Spring AI – Chat Memory](https://docs.spring.io/spring-ai/reference/api/chat-memory.html): Mongo repository, giới hạn tool calls và lưu ý deprecated của 2.1.
+- [Spring AI – Chat Memory](https://docs.spring.io/spring-ai/reference/api/chat-memory.html): Mongo repository, tool-call limitations, and 2.1 deprecation notes.
 - [Spring AI Javadoc – MongoChatMemoryRepository (1.1.4)](https://docs.spring.io/spring-ai/docs/1.1.4/api/org/springframework/ai/chat/memory/repository/mongo/MongoChatMemoryRepository.html): package, API, `Since: 1.1.0`.
-- [Spring AI – Upgrade Notes](https://docs.spring.io/spring-ai/reference/upgrade-notes.html): thay đổi hành vi, thứ tự message và migration.
-- [Spring AI – Chat Memory Repositories, dòng 2.1](https://docs.spring.io/spring-ai/reference/2.1-SNAPSHOT/integrations/stores/chat-memory-repositories.html): TTL dạng Duration và chỉ số MongoDB.
-- [Spring Boot 4.0 Migration Guide](https://github.com/spring-projects/spring-boot/wiki/Spring-Boot-4.0-Migration-Guide): đổi tiền tố property MongoDB.
+- [Spring AI – Upgrade Notes](https://docs.spring.io/spring-ai/reference/upgrade-notes.html): behavior changes, message ordering, and migration.
+- [Spring AI – Chat Memory Repositories, 2.1 line](https://docs.spring.io/spring-ai/reference/2.1-SNAPSHOT/integrations/stores/chat-memory-repositories.html): Duration-based TTL and MongoDB indexes.
+- [Spring Boot 4.0 Migration Guide](https://github.com/spring-projects/spring-boot/wiki/Spring-Boot-4.0-Migration-Guide): MongoDB property prefix changes.
 
-*Ví dụ mã dùng API ChatMemory legacy của các dòng hỗ trợ. Khi nâng cấp, hãy đối chiếu lại với API và tài liệu chính thức của phiên bản cài đặt trước khi chạy trong production.*
+*Code examples use the legacy ChatMemory API of supported lines. Before running in production or upgrading, verify against the official API and documentation of your installed version.*

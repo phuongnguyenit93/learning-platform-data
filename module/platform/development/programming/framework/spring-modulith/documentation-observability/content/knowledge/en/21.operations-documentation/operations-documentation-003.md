@@ -1,30 +1,30 @@
-# Document dependency type trong module graph
+# Documenting dependency types in the module graph
 
-## 1. Vì sao cần ghi rõ loại dependency?
+## 1. Why document dependency types explicitly?
 
-Trong ứng dụng Spring Boot sử dụng **Spring Modulith**, module **order** có thể cung cấp API để module **inventory** gọi trực tiếp, đồng thời phát event `OrderPlaced` để module **notification** xử lý. Cả hai cách đều tạo quan hệ giữa module, nhưng ý nghĩa kiến trúc khác nhau: một bên phụ thuộc vào Spring component của module khác, bên kia phụ thuộc vào hợp đồng event.
+In a Spring Boot application using **Spring Modulith**, the **order** module might expose an API for the **inventory** module to call directly, while simultaneously publishing an `OrderPlaced` event for the **notification** module to handle. Both approaches create a relationship between modules, but their architectural meanings differ: one depends on a Spring component of another module, while the other depends on an event contract.
 
-Nếu module graph chỉ ghi một mũi tên `inventory → order`, người đọc chưa biết đó là lời gọi component đồng bộ, tham chiếu entity hay quan hệ event listener. **Dependency type** giúp mô tả bản chất cạnh trong graph, từ đó hỗ trợ review coupling, xác định thứ tự bootstrap, đánh giá khả năng tách module và giải thích luồng tương tác cho nhóm vận hành.
+If the module graph only draws an arrow `inventory → order`, readers cannot tell whether it is a synchronous component call, an entity reference, or an event listener relationship. **Dependency type** describes the nature of each edge in the graph, thereby supporting coupling reviews, bootstrap ordering analysis, module extraction assessment, and explaining interaction flows to operations teams.
 
-Bài thuộc chương **Tài liệu vận hành** của **SPRING_MODULITH_DOCUMENTATION_OBSERVABILITY**. Module học này dùng Spring Modulith để sinh tài liệu ranh giới application module và quan sát tương tác giữa các phần trong Spring Boot thông qua module graph, Actuator, event metrics, tracing và context propagation. Chủ đề trực tiếp là **document dependency type trong module graph**: hiểu các loại cạnh, đọc chiều dependency, tạo component diagram bằng `Documenter`, lọc graph theo loại quan hệ và kết hợp tài liệu với kiểm chứng kiến trúc.
+This lesson belongs to the **Operations Documentation** chapter of **SPRING_MODULITH_DOCUMENTATION_OBSERVABILITY**. This learning module uses Spring Modulith to generate documentation for application module boundaries and observe interactions across parts of Spring Boot through module graphs, Actuator, event metrics, tracing, and context propagation. The direct topic here is **documenting dependency types in the module graph**: understanding edge types, reading dependency direction, generating component diagrams with `Documenter`, filtering graphs by relationship type, and combining documentation with architecture verification.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích chiều source → target của một module dependency.
-2. Phân biệt `DEFAULT`, `ENTITY`, `EVENT_LISTENER` và `USES_COMPONENT`.
-3. Đọc loại dependency cùng source type, target type và target module.
-4. Sinh C4/UML component diagrams bằng Spring Modulith `Documenter`.
-5. Lọc diagram để chỉ hiển thị một hoặc một nhóm dependency type.
-6. Kết hợp module graph, Application Module Canvas và `ApplicationModules.verify()` thành tài liệu có thể review và tái tạo.
+1. Explain the source → target direction of a module dependency.
+2. Distinguish `DEFAULT`, `ENTITY`, `EVENT_LISTENER`, and `USES_COMPONENT`.
+3. Read the dependency type together with source type, target type, and target module.
+4. Generate C4/UML component diagrams using Spring Modulith `Documenter`.
+5. Filter diagrams to show only a single dependency type or a subset of dependency types.
+6. Combine the module graph, Application Module Canvas, and `ApplicationModules.verify()` into reviewable, reproducible documentation.
 
-## 2. Module graph biểu diễn quan hệ theo chiều nào?
+## 2. In what direction does the module graph represent relationships?
 
-Một module dependency được hiểu từ **module nguồn** đến **module đích**:
+A module dependency is read from the **source module** to the **target module**:
 
-- **Source module:** module có code tạo ra quan hệ phụ thuộc.
-- **Target module:** module chứa type mà source đang tham chiếu hoặc module công bố event mà source lắng nghe.
+- **Source module:** the module whose code creates the dependency relationship.
+- **Target module:** the module containing the type referenced by the source, or the module publishing the event listened to by the source.
 
-Ví dụ, `inventory` lắng nghe `OrderPlaced` do `order` công bố. Cạnh được đọc theo hướng `inventory → order`, vì `inventory` phụ thuộc vào event contract do `order` cung cấp.
+For example, `inventory` listens to `OrderPlaced` published by `order`. The edge is read as `inventory → order`, because `inventory` depends on the event contract provided by `order`.
 
 ~~~mermaid
 flowchart LR
@@ -35,30 +35,30 @@ flowchart LR
     Inventory -->|"USES_COMPONENT"| Customer
 ~~~
 
-Chiều cạnh là một quy ước quan trọng khi đọc graph. Không đảo mũi tên thành “order gọi inventory” chỉ vì event được phát từ order. Với event listener, module nhận event là source của dependency; module công bố event là target.
+Edge direction is an important convention when reading the graph. Do not flip the arrow to “order calls inventory” just because the event is published from order. For event listeners, the module receiving the event is the dependency source; the module publishing the event is the target.
 
-Một cặp module có thể có nhiều quan hệ cùng lúc. Ví dụ `inventory` vừa inject một component từ `order`, vừa khai báo listener cho event của `order`. Khi đó graph có thể chứa hai cạnh khác loại giữa cùng hai module. Đừng gộp chúng thành một quan hệ duy nhất nếu mục tiêu là tài liệu hóa dependency type.
+A pair of modules can have multiple relationships at once. For instance, `inventory` might both inject a component from `order` and declare a listener for an `order` event. In that case, the graph can contain two edges of different types between the same two modules. Do not collapse them into a single relationship if the goal is to document dependency types.
 
-## 3. Bốn loại DependencyType trong Spring Modulith
+## 3. Four DependencyType values in Spring Modulith
 
-Spring Modulith biểu diễn loại quan hệ bằng enum `org.springframework.modulith.core.DependencyType`. API hiện hành có bốn giá trị:
+Spring Modulith represents relationship types with the enum `org.springframework.modulith.core.DependencyType`. The current API has four values:
 
-| Dependency type | Ý nghĩa | Cách đọc kiến trúc |
+| Dependency type | Meaning | Architectural interpretation |
 | --- | --- | --- |
-| `DEFAULT` | Quan hệ dependency tổng quát, không được phân loại thành một loại chuyên biệt trong các loại còn lại. | Module nguồn phụ thuộc vào type/module đích. |
-| `ENTITY` | Module nguồn tham chiếu một entity thuộc module đích. | Có liên kết trực tiếp tới mô hình dữ liệu/domain entity của module khác. |
-| `EVENT_LISTENER` | Module nguồn khai báo event listener cho event được module đích công bố. | Quan hệ theo event contract; module đích không cần được bootstrap như một Spring component dependency để chạy source module. |
-| `USES_COMPONENT` | Module nguồn phụ thuộc vào component của module đích. | Module đích cần được bootstrap để module nguồn hoạt động với component dependency đó. |
+| `DEFAULT` | General dependency relationship not classified into one of the more specific types. | The source module depends on the target type/module. |
+| `ENTITY` | The source module references an entity belonging to the target module. | There is a direct link to another module's data model/domain entity. |
+| `EVENT_LISTENER` | The source module declares an event listener for an event published by the target module. | Relationship via an event contract; the target module does not need to be bootstrapped as a Spring component dependency to run the source module. |
+| `USES_COMPONENT` | The source module depends on a component of the target module. | The target module must be bootstrapped for the source module to operate with that component dependency. |
 
-### 3.1. DEFAULT — dependency tổng quát
+### 3.1. DEFAULT — general dependency
 
-`DEFAULT` là loại tổng quát trong mô hình dependency. Trong component diagram, quan hệ tổng quát thường được diễn đạt bằng nhãn như `depends on`. Khi đọc một cạnh loại này, hãy xem thêm source type và target type để hiểu code reference cụ thể.
+`DEFAULT` is the general type in the dependency model. In component diagrams, a general relationship is typically labeled as `depends on`. When reading an edge of this type, also inspect the source type and target type to understand the concrete code reference.
 
-Không nên tự gán `DEFAULT` cho mọi lời gọi method. Spring Modulith phân tích cấu trúc code và có thể phân loại một quan hệ thành `USES_COMPONENT`, `ENTITY` hoặc `EVENT_LISTENER` khi nó thỏa ngữ nghĩa tương ứng.
+Do not manually label every method call as `DEFAULT`. Spring Modulith analyzes code structure and classifies a relationship as `USES_COMPONENT`, `ENTITY`, or `EVENT_LISTENER` whenever it satisfies the corresponding semantics.
 
-### 3.2. ENTITY — tham chiếu entity của module khác
+### 3.2. ENTITY — referencing another module's entity
 
-Ví dụ module `reporting` tham chiếu entity `Customer` thuộc module `customer`:
+Example where module `reporting` references the `Customer` entity in module `customer`:
 
 ~~~java
 package com.example.shop.reporting;
@@ -73,15 +73,15 @@ class CustomerReport {
 }
 ~~~
 
-Khi type `Customer` được nhận diện là entity thuộc module `customer`, quan hệ có thể được phân loại `ENTITY`. Đây là dấu hiệu cần review vì module nguồn đang phụ thuộc trực tiếp vào mô hình entity của module khác.
+When the `Customer` type is recognized as an entity belonging to the `customer` module, the relationship can be classified as `ENTITY`. This is a signal worth reviewing because the source module depends directly on another module's entity model.
 
-Tham chiếu entity có thể làm tăng coupling giữa schema/persistence model và consumer. Nếu module khác chỉ cần một phần dữ liệu, cân nhắc cung cấp API hoặc projection/DTO phù hợp thay vì để nhiều module cùng phụ thuộc vào entity nội bộ.
+Entity references can increase coupling between the schema/persistence model and consumers. If another module only needs a subset of the data, consider exposing an appropriate API or projection/DTO instead of letting multiple modules depend directly on internal entities.
 
-Ví dụ trên minh họa code reference; để Spring Modulith phân loại cụ thể thành `ENTITY`, target type phải được nhận diện là entity theo metadata/abstraction mà phiên bản và stack đang dùng. Hãy kiểm tra `getDependencyType()` của graph thực tế thay vì suy loại chỉ từ tên class.
+The example above illustrates the code reference; for Spring Modulith to specifically classify it as `ENTITY`, the target type must be recognized as an entity according to the metadata/abstraction used by the version and stack. Check `getDependencyType()` on the actual graph rather than inferring the type solely from the class name.
 
-### 3.3. EVENT_LISTENER — phụ thuộc qua event contract
+### 3.3. EVENT_LISTENER — depending via an event contract
 
-Ví dụ module `inventory` lắng nghe event do module `order` công bố:
+Example where module `inventory` listens to an event published by module `order`:
 
 ~~~java
 package com.example.shop.order;
@@ -106,20 +106,20 @@ class InventoryOrderListener {
     }
 
     private void reserveItems(String orderId) {
-        // Xử lý reservation trong module inventory.
+        // Handle reservation inside the inventory module.
     }
 }
 ~~~
 
-Quan hệ được đọc là `inventory → order` với loại `EVENT_LISTENER`. `inventory` phụ thuộc vào event contract `OrderPlaced`, nhưng không cần inject một Spring bean của `order` để xử lý event.
+The relationship is read as `inventory → order` with type `EVENT_LISTENER`. `inventory` depends on the `OrderPlaced` event contract, without needing to inject a Spring bean from `order` to handle the event.
 
-Các listener được nhận diện từ Spring event listener APIs, gồm `@EventListener`, `@TransactionalEventListener` và bean triển khai `ApplicationListener`; `@ApplicationModuleListener` là shortcut của Spring Modulith cho transactional application module listener.
+Listeners are detected from Spring event listener APIs, including `@EventListener`, `@TransactionalEventListener`, and beans implementing `ApplicationListener`; `@ApplicationModuleListener` is Spring Modulith's shortcut for a transactional application module listener.
 
-`EVENT_LISTENER` chỉ mô tả quan hệ cấu trúc trong code. Nó không chứng minh event đã được publish trong production, listener đã chạy hoặc publication đã hoàn tất. Muốn biết runtime execution, cần kết hợp event publication metrics/registry, logs và traces.
+`EVENT_LISTENER` only describes a structural relationship in code. It does not prove that the event was published in production, that the listener ran, or that the publication completed. For runtime execution visibility, combine it with event publication metrics/registry, logs, and traces.
 
-### 3.4. USES_COMPONENT — phụ thuộc Spring component
+### 3.4. USES_COMPONENT — depending on a Spring component
 
-Ví dụ module `inventory` inject component API từ module `customer`:
+Example where module `inventory` injects a component API from module `customer`:
 
 ~~~java
 package com.example.shop.customer;
@@ -154,33 +154,33 @@ class ReservationService {
         if (!customers.isActive(customerId)) {
             throw new IllegalStateException("Customer is inactive");
         }
-        // Tiếp tục reservation.
+        // Proceed with reservation.
     }
 }
 ~~~
 
-Quan hệ `inventory → customer` được phân loại `USES_COMPONENT` khi dependency được nhận diện là component dependency. Module `customer` phải được bootstrap để component đó có mặt khi `inventory` chạy.
+The `inventory → customer` relationship is classified as `USES_COMPONENT` when the dependency is detected as a component dependency. The `customer` module must be bootstrapped so that the component is available when `inventory` runs.
 
-Đây thường là lời gọi trực tiếp giữa các module. Khi thiết kế ranh giới, cần kiểm tra consumer đang phụ thuộc vào API được expose hay một implementation type thuộc package nội bộ.
+This is usually a direct call between modules. When designing boundaries, check whether the consumer depends on an exposed API or an implementation type inside an internal package.
 
-## 4. DependencyType được suy ra từ code, không phải nhãn tự đặt
+## 4. DependencyType is inferred from code, not manually assigned labels
 
-Spring Modulith xây dựng `ApplicationModules` từ cấu trúc package và các quan hệ type mà nó phân tích được. Một dependency có thể được truy cập qua `ApplicationModuleDependency`, với các thông tin:
+Spring Modulith builds `ApplicationModules` from the package structure and type relationships it analyzes. A dependency can be accessed through `ApplicationModuleDependency`, which provides:
 
-| API | Ý nghĩa |
+| API | Meaning |
 | --- | --- |
-| `getDependencyType()` | Loại dependency. |
-| `getSourceType()` | Java type tạo ra dependency. |
-| `getTargetType()` | Java type được tham chiếu. |
-| `getTargetModule()` | Application module chứa target type. |
+| `getDependencyType()` | Dependency type. |
+| `getSourceType()` | Java type creating the dependency. |
+| `getTargetType()` | Referenced Java type. |
+| `getTargetModule()` | Application module containing the target type. |
 
-Điều này giúp truy từ cạnh ở cấp module về đúng class/type tạo ra quan hệ. Khi một cạnh cần review, đừng chỉ ghi “inventory phụ thuộc order”; hãy lưu cả `InventoryOrderListener → OrderPlaced` hoặc `ReservationService → CustomerLookup`.
+This lets you trace a module-level edge back to the exact classes/types creating the relationship. When an edge needs review, do not just write “inventory depends on order”; also record `InventoryOrderListener → OrderPlaced` or `ReservationService → CustomerLookup`.
 
-`@ApplicationModule` và `@NamedInterface` phục vụ khai báo ranh giới/contract được expose; chúng không phải annotation để gắn thủ công `DependencyType` lên từng cạnh. Loại quan hệ được suy ra từ cấu trúc code mà Spring Modulith phát hiện.
+`@ApplicationModule` and `@NamedInterface` serve to declare boundaries/exposed contracts; they are not annotations for manually tagging a `DependencyType` onto individual edges. The relationship type is inferred from the code structure detected by Spring Modulith.
 
-## 5. Tạo ApplicationModules model để đọc graph
+## 5. Building the ApplicationModules model to read the graph
 
-Điểm bắt đầu là `ApplicationModules.of(...)`, truyền vào class ứng dụng Spring Boot:
+The starting point is `ApplicationModules.of(...)`, passing in the Spring Boot application class:
 
 ~~~java
 package com.example.shop;
@@ -192,7 +192,7 @@ class Application {
 }
 ~~~
 
-Tạo model:
+Build the model:
 
 ~~~java
 import com.example.shop.Application;
@@ -204,20 +204,20 @@ class ModuleGraphInspection {
 }
 ~~~
 
-Theo mặc định, Spring Modulith phát hiện application modules từ các package con trực tiếp bên dưới package chứa application class. Nếu dùng nested modules, explicit detection hoặc additional packages, kết quả phụ thuộc arrangement/configuration tương ứng.
+By default, Spring Modulith detects application modules from the direct sub-packages under the package containing the application class. If using nested modules, explicit detection, or additional packages, the result depends on the corresponding arrangement/configuration.
 
-Có thể in arrangement để xem module và các component được phát hiện:
+You can print the arrangement to inspect detected modules and components:
 
 ~~~java
 ApplicationModules modules = ApplicationModules.of(Application.class);
 modules.forEach(System.out::println);
 ~~~
 
-Đây là bước kiểm tra đầu vào trước khi sinh diagram. Nếu package detection sai, module graph sinh ra cũng sẽ thiếu hoặc gộp module không đúng ý định.
+This is an input sanity check before generating diagrams. If package detection is wrong, the generated module graph will also miss or merge modules unintentionally.
 
-## 6. Đọc danh sách dependency cùng source/target type
+## 6. Reading the dependency list with source/target types
 
-Để tạo báo cáo chi tiết theo từng cạnh, dùng `getDirectDependencies(modules)` và duyệt `ApplicationModuleDependency`:
+To produce an edge-by-edge detailed report, use `getDirectDependencies(modules)` and iterate over `ApplicationModuleDependency`:
 
 ~~~java
 import com.example.shop.Application;
@@ -244,7 +244,7 @@ class DependencyInventory {
 }
 ~~~
 
-Output minh họa:
+Illustrative output:
 
 ~~~text
 inventory --EVENT_LISTENER--> order
@@ -260,20 +260,20 @@ reporting --ENTITY--> customer
   -> com.example.shop.customer.Customer
 ~~~
 
-Tên class/package ở trên là ví dụ. Trong ứng dụng thật, kết quả phụ thuộc các type được phát hiện và cách code tham chiếu chúng.
+The class/package names above are examples. In a real application, the output depends on the detected types and how the code references them.
 
-### Direct dependency và transitive dependency
+### Direct dependencies vs. transitive dependencies
 
-- `getDirectDependencies(modules)` trả các quan hệ trực tiếp của module hiện tại.
-- `getAllDependencies(modules, ...)` có thể bao gồm cả dependency bắc cầu.
-- `ApplicationModuleDependencies.stream()` giữ từng dependency edge, gồm source/target type và dependency type.
-- `uniqueModules()` chỉ lấy module đích duy nhất; nếu một cặp module có nhiều dependency type, thao tác này sẽ làm mất chi tiết từng cạnh.
+- `getDirectDependencies(modules)` returns direct relationships of the current module.
+- `getAllDependencies(modules, ...)` can include transitive dependencies as well.
+- `ApplicationModuleDependencies.stream()` preserves every dependency edge, including source/target type and dependency type.
+- `uniqueModules()` returns only unique target modules; if a pair of modules has multiple dependency types, this operation loses per-edge detail.
 
-Khi làm tài liệu dependency type, ưu tiên duyệt `stream()` để giữ đầy đủ các edge. Chỉ dùng `uniqueModules()` khi câu hỏi thực sự là “module này phụ thuộc vào những module nào?” mà không cần phân biệt cách phụ thuộc.
+When documenting dependency types, prefer iterating `stream()` to preserve all edges. Only use `uniqueModules()` when the question is strictly “which modules does this module depend on?” without needing to distinguish how they depend.
 
-## 7. Sinh component diagram bằng Documenter
+## 7. Generating component diagrams with Documenter
 
-Spring Modulith cung cấp `Documenter` để sinh PlantUML component diagrams từ `ApplicationModules`. Đặt đoạn gọi trong test hoặc task tài liệu hóa:
+Spring Modulith provides `Documenter` to generate PlantUML component diagrams from `ApplicationModules`. Place the invocation inside a test or documentation task:
 
 ~~~java
 package com.example.shop;
@@ -295,14 +295,14 @@ class ModuleDocumentationTests {
 }
 ~~~
 
-Hai lệnh tạo ra:
+These two calls produce:
 
-1. **Overview diagram:** một component diagram chứa toàn bộ application modules và quan hệ giữa chúng.
-2. **Individual diagrams:** một diagram cho mỗi module, tập trung vào module đó và các module nó phụ thuộc trực tiếp theo options đang dùng.
+1. **Overview diagram:** one component diagram containing all application modules and the relationships between them.
+2. **Individual diagrams:** one diagram per module, focusing on that module and the modules it directly depends on according to the active options.
 
-Mặc định, `Documenter` ghi tài liệu vào thư mục `spring-modulith-docs` bên trong build output. Ví dụ với Maven, thư mục thường nằm dưới `target`; với Gradle, nằm dưới build directory của project.
+By default, `Documenter` writes documentation into the `spring-modulith-docs` directory inside the build output. For example, with Maven it is typically under `target`; with Gradle, under the project's build directory.
 
-`Documenter` hỗ trợ C4 và UML component diagram. Spring Modulith 2.x chuyển style mặc định sang C4; nếu cần UML truyền thống, đặt style rõ ràng để tài liệu ổn định giữa các phiên bản:
+`Documenter` supports C4 and UML component diagrams. Spring Modulith 2.x switched the default style to C4; if traditional UML is desired, specify the style explicitly to keep documentation consistent across versions:
 
 ~~~java
 import org.springframework.modulith.docs.Documenter;
@@ -317,13 +317,13 @@ new Documenter(modules)
         .writeIndividualModulesAsPlantUml(umlOptions);
 ~~~
 
-## 8. Lọc module graph theo dependency type
+## 8. Filtering the module graph by dependency type
 
-`DiagramOptions.withDependencyTypes(...)` chọn loại dependency được đưa vào diagram. Mặc định `DiagramOptions.defaults()` dùng **tất cả dependency types**.
+`DiagramOptions.withDependencyTypes(...)` selects which dependency types are included in the diagram. By default, `DiagramOptions.defaults()` uses **all dependency types**.
 
-### 8.1. Chỉ hiển thị event listener edges
+### 8.1. Showing only event listener edges
 
-Khi review kiến trúc event-driven, chỉ hiển thị `EVENT_LISTENER`:
+When reviewing an event-driven architecture, show only `EVENT_LISTENER`:
 
 ~~~java
 import org.springframework.modulith.core.DependencyType;
@@ -338,13 +338,13 @@ new Documenter(modules)
         .writeIndividualModulesAsPlantUml(eventOptions);
 ~~~
 
-Diagram kết quả giúp trả lời:
+The resulting diagram helps answer:
 
-- Module nào phát event contract mà module khác lắng nghe?
-- Một module có đang nhận event từ quá nhiều module nguồn không?
-- Có module nào chỉ kết nối với phần còn lại qua event không?
+- Which modules publish event contracts that other modules listen to?
+- Is one module receiving events from too many source modules?
+- Is there any module connected to the rest only via events?
 
-Nếu diagram lọc chỉ còn một số module có event relationship, các module không có cạnh liên quan có thể bị ẩn theo mặc định. Có thể yêu cầu giữ các module cô lập:
+If filtering leaves only a few modules with event relationships, modules without relevant edges may be hidden by default. You can request keeping isolated modules visible:
 
 ~~~java
 DiagramOptions eventOptions = DiagramOptions.defaults()
@@ -353,9 +353,9 @@ DiagramOptions eventOptions = DiagramOptions.defaults()
                 DiagramOptions.ElementsWithoutRelationships.VISIBLE);
 ~~~
 
-### 8.2. Chỉ hiển thị component/entity dependencies
+### 8.2. Showing only component/entity dependencies
 
-Để xem các quan hệ trực tiếp hơn giữa các module:
+To inspect more direct relationships between modules:
 
 ~~~java
 DiagramOptions componentOptions = DiagramOptions.defaults()
@@ -367,11 +367,11 @@ new Documenter(modules)
         .writeModulesAsPlantUml(componentOptions);
 ~~~
 
-Diagram này hữu ích khi review coupling do component injection hoặc tham chiếu entity. Nếu một module chỉ có quan hệ event listener, nó sẽ không xuất hiện như một cạnh trong view này.
+This diagram is useful when reviewing coupling caused by component injection or entity references. If a module only has event listener relationships, it will not appear with an edge in this view.
 
-### 8.3. Hiển thị mọi loại dependency
+### 8.3. Showing all dependency types
 
-Để xem graph tổng thể, dùng mặc định hoặc khai báo tường minh:
+To inspect the overall graph, use the defaults or declare explicitly:
 
 ~~~java
 DiagramOptions allDependencyTypes = DiagramOptions.defaults()
@@ -385,19 +385,19 @@ new Documenter(modules)
         .writeModulesAsPlantUml(allDependencyTypes);
 ~~~
 
-Lọc graph không thay đổi module model hoặc code. Nó chỉ thay đổi các cạnh được render trong diagram.
+Filtering the graph does not alter the module model or code. It only changes which edges are rendered in the diagram.
 
-## 9. Đọc nhãn quan hệ trong component diagram
+## 9. Reading relationship labels in component diagrams
 
-Diagram do Spring Modulith sinh có thể hiển thị các nhãn dễ đọc như `depends on`, `uses` và `listens to`. Nhãn giúp người đọc hiểu nhanh quan hệ, còn enum `DependencyType` là thông tin có cấu trúc để filter và kiểm tra.
+Diagrams generated by Spring Modulith may display human-readable labels such as `depends on`, `uses`, and `listens to`. Labels help readers grasp relationships quickly, while the `DependencyType` enum provides structured data for filtering and verification.
 
-| Nhãn thường gặp | Cách diễn giải |
+| Common label | Interpretation |
 | --- | --- |
-| `depends on` | Quan hệ dependency tổng quát. Xem thêm source/target type để hiểu code reference. |
-| `uses` | Quan hệ sử dụng component hoặc type/entity được expose từ module đích. Kiểm tra `DependencyType` để biết loại cụ thể. |
-| `listens to` | Module nguồn khai báo listener cho event do module đích expose; tương ứng `EVENT_LISTENER`. |
+| `depends on` | General dependency relationship. Inspect source/target types for the code reference. |
+| `uses` | Uses a component or type/entity exposed by the target module. Check `DependencyType` for the exact kind. |
+| `listens to` | Source module declares a listener for an event exposed by the target module; corresponds to `EVENT_LISTENER`. |
 
-Ví dụ:
+Example:
 
 ~~~text
 inventory -> order : listens to
@@ -405,11 +405,11 @@ inventory -> customer : uses
 reporting -> customer : depends on
 ~~~
 
-Không nên suy luận toàn bộ semantics chỉ từ nhãn ngắn trên hình. Khi cần review chi tiết, đọc dependency inventory bằng `ApplicationModuleDependency.getDependencyType()`, `getSourceType()` và `getTargetType()`.
+Do not infer full semantics solely from short labels on a diagram. When detailed review is needed, inspect the dependency inventory using `ApplicationModuleDependency.getDependencyType()`, `getSourceType()`, and `getTargetType()`.
 
-## 10. Một cặp module có thể có nhiều loại cạnh
+## 10. A module pair can have multiple edge types
 
-Giả sử `inventory` vừa inject `OrderQuery` từ `order`, vừa lắng nghe `OrderPlaced`:
+Suppose `inventory` both injects `OrderQuery` from `order` and listens to `OrderPlaced`:
 
 ~~~mermaid
 flowchart LR
@@ -419,57 +419,57 @@ flowchart LR
     Inventory -->|"EVENT_LISTENER"| Order
 ~~~
 
-Đây là hai dependency khác nhau:
+These are two distinct dependencies:
 
-- `USES_COMPONENT`: `inventory` gọi component của `order`.
-- `EVENT_LISTENER`: `inventory` nhận event contract từ `order`.
+- `USES_COMPONENT`: `inventory` calls a component of `order`.
+- `EVENT_LISTENER`: `inventory` receives an event contract from `order`.
 
-Tài liệu nên giữ hai cạnh để người review thấy cả coupling trực tiếp lẫn event-based integration. Nếu chỉ lưu danh sách module đích duy nhất, thông tin quan trọng này sẽ biến mất.
+Documentation should keep both edges so reviewers can see both direct coupling and event-based integration. If you only store a deduplicated list of target modules, this important distinction disappears.
 
-## 11. Module graph và Application Module Canvas bổ sung cho nhau
+## 11. Module graph and Application Module Canvas complement each other
 
-Component diagram trả lời **module nào phụ thuộc module nào và qua loại quan hệ gì**. Application Module Canvas trả lời **module cung cấp những gì và chứa các thành phần quan trọng nào**.
+Component diagrams answer **which module depends on which module and through what kind of relationship**. Application Module Canvases answer **what a module provides and which key components it contains**.
 
-Canvas do `Documenter.writeModuleCanvases()` sinh có thể liệt kê:
+Canvases generated by `Documenter.writeModuleCanvases()` can list:
 
-- Base package của module.
-- Spring components được expose, nhóm theo stereotype.
-- Aggregate roots được nhận diện.
-- Application events được publish.
-- Event listeners và event types chúng lắng nghe.
-- Configuration properties được expose.
+- The module's base package.
+- Exposed Spring components, grouped by stereotype.
+- Identified aggregate roots.
+- Published application events.
+- Event listeners and the event types they listen to.
+- Exposed configuration properties.
 
-Ví dụ:
+Example:
 
 ~~~java
 new Documenter(modules)
         .writeModuleCanvases();
 ~~~
 
-Canvas không thay thế dependency diagram. Khi đọc một cạnh `EVENT_LISTENER`, mở canvas của source module để tìm listener và event type; mở canvas của target module để tìm event được publish. Kết hợp hai tài liệu giúp kiểm tra quan hệ từ cả hai phía.
+Canvases do not replace dependency diagrams. When reading an `EVENT_LISTENER` edge, open the source module's canvas to find the listener and event type; open the target module's canvas to find the published event. Combining both documents allows checking the relationship from both sides.
 
-Có thể sinh toàn bộ tài liệu và file tổng hợp:
+You can generate all documentation and an aggregating document:
 
 ~~~java
 new Documenter(modules)
         .writeDocumentation();
 ~~~
 
-`writeDocumentation()` tạo overview diagram, individual diagrams, canvases và file tổng hợp `all-docs.adoc`. Nếu trước đó đã sinh riêng diagram/canvas, có thể gọi `writeAggregatingDocument()` để tạo lại file tổng hợp. Nếu chưa có diagram/canvas nào, file tổng hợp có thể không được tạo.
+`writeDocumentation()` generates the overview diagram, individual diagrams, canvases, and the aggregating file `all-docs.adoc`. If diagrams/canvases were generated separately beforehand, you can call `writeAggregatingDocument()` to regenerate the aggregating file. If no diagrams/canvases exist yet, the aggregating file may not be created.
 
-## 12. Phân biệt dependency type với allowed dependency và named interface
+## 12. Distinguishing dependency type from allowed dependency and named interface
 
-Ba khái niệm này liên quan nhưng không đồng nghĩa:
+These three concepts are related but not synonymous:
 
-| Khái niệm | Trả lời câu hỏi |
+| Concept | Question answered |
 | --- | --- |
-| **Dependency type** | Code đang phụ thuộc theo cách nào: component, entity, event listener hay quan hệ tổng quát? |
-| **Allowed dependency** | Module được phép phụ thuộc vào module/named interface nào? |
-| **Named interface** | Module expose package/API nào để module khác được phép sử dụng? |
+| **Dependency type** | In what way does the code depend: component, entity, event listener, or general relationship? |
+| **Allowed dependency** | Which modules/named interfaces is a module permitted to depend on? |
+| **Named interface** | Which package/API does a module expose for other modules to use? |
 
-### 12.1. Khai báo allowed dependencies
+### 12.1. Declaring allowed dependencies
 
-Ví dụ chỉ cho module `inventory` phụ thuộc vào module `order`:
+Example allowing module `inventory` to depend only on module `order`:
 
 ~~~java
 @org.springframework.modulith.ApplicationModule(
@@ -478,18 +478,18 @@ Ví dụ chỉ cho module `inventory` phụ thuộc vào module `order`:
 package com.example.shop.inventory;
 ~~~
 
-Khai báo này đặt giới hạn cho dependency được phép. Nó không tạo dependency edge nếu code không thực sự tham chiếu `order`, và cũng không biến edge hiện có thành một `DependencyType` cụ thể.
+This declaration sets a constraint on permitted dependencies. It does not create a dependency edge if the code does not actually reference `order`, nor does it turn an existing edge into a specific `DependencyType`.
 
-### 12.2. Dùng named interface để expose SPI
+### 12.2. Using named interfaces to expose an SPI
 
-Ví dụ module `order` expose package SPI:
+Example where module `order` exposes an SPI package:
 
 ~~~java
 @org.springframework.modulith.NamedInterface("spi")
 package com.example.shop.order.spi;
 ~~~
 
-Module `inventory` có thể giới hạn dependency tới named interface đó:
+Module `inventory` can restrict its dependency to that named interface:
 
 ~~~java
 @org.springframework.modulith.ApplicationModule(
@@ -498,11 +498,11 @@ Module `inventory` có thể giới hạn dependency tới named interface đó:
 package com.example.shop.inventory;
 ~~~
 
-Named interface giúp làm rõ contract công khai. Dependency type vẫn được suy ra từ code thực tế sử dụng interface hoặc component được expose.
+Named interfaces clarify the public contract. The dependency type is still inferred from the actual code using the exposed interface or component.
 
-## 13. Kiểm chứng module graph bằng verify()
+## 13. Verifying the module graph with verify()
 
-Diagram là tài liệu để con người đọc. Để kiểm tra các ràng buộc cấu trúc, gọi:
+Diagrams are documentation for humans to read. To enforce structural constraints, call:
 
 ~~~java
 import com.example.shop.Application;
@@ -518,26 +518,26 @@ class ModuleStructureTests {
 }
 ~~~
 
-Việc verify bao gồm các quy tắc chính:
+Verification checks key rules including:
 
-1. Không có chu trình dependency ở cấp application module; graph phải là directed acyclic graph.
-2. Module khác chỉ truy cập API packages/named interfaces được expose, theo quy tắc module arrangement.
-3. Nếu module khai báo `allowedDependencies`, các dependency thực tế phải nằm trong tập được phép.
+1. No dependency cycles at the application module level; the graph must be a directed acyclic graph.
+2. Other modules only access exposed API packages/named interfaces, according to module arrangement rules.
+3. If a module declares `allowedDependencies`, actual dependencies must be within the allowed set.
 
-`verify()` không phải runtime test và không chứng minh event đã được giao thành công. Nó kiểm tra cấu trúc code và các quy tắc kiến trúc đã khai báo.
+`verify()` is not a runtime test and does not prove events were delivered successfully. It verifies code structure and declared architectural rules.
 
-## 14. Quy trình review dependency type
+## 14. Dependency type review workflow
 
-Khi cập nhật module graph, thực hiện theo thứ tự:
+When updating the module graph, follow this sequence:
 
-1. **Tạo model:** dùng `ApplicationModules.of(Application.class)` với đúng root package.
-2. **Liệt kê cạnh:** lấy direct dependencies và ghi source type, target type, target module, dependency type.
-3. **Sinh overview diagram:** gọi `writeModulesAsPlantUml()` để nhìn toàn cảnh.
-4. **Sinh focused diagrams:** lọc `EVENT_LISTENER` hoặc `USES_COMPONENT` khi cần review từng kiểu coupling.
-5. **Đối chiếu Canvas:** kiểm tra event listener, event được publish, bean và named interfaces của module liên quan.
-6. **Verify:** chạy `ApplicationModules.verify()` để phát hiện cycle, access nội bộ và dependency ngoài allowlist.
-7. **Review thay đổi:** so sánh graph trước/sau thay đổi package, constructor injection, event listener hoặc entity reference.
-8. **Lưu tài liệu:** đưa output generated vào quy trình build/docs phù hợp; không chỉnh sửa thủ công các diagram được sinh lại tự động.
+1. **Build the model:** use `ApplicationModules.of(Application.class)` with the right root package.
+2. **List edges:** retrieve direct dependencies and record source type, target type, target module, and dependency type.
+3. **Generate overview diagram:** call `writeModulesAsPlantUml()` to see the big picture.
+4. **Generate focused diagrams:** filter by `EVENT_LISTENER` or `USES_COMPONENT` when reviewing specific coupling types.
+5. **Cross-check Canvas:** inspect event listeners, published events, beans, and named interfaces of the involved modules.
+6. **Verify:** run `ApplicationModules.verify()` to detect cycles, internal access, and dependencies outside the allowlist.
+7. **Review changes:** compare the graph before/after changes to packages, constructor injection, event listeners, or entity references.
+8. **Store docs:** integrate generated output into the appropriate build/docs pipeline; do not manually edit auto-regenerated diagrams.
 
 ~~~mermaid
 flowchart TD
@@ -552,24 +552,24 @@ flowchart TD
     G -->|Yes| I["Publish generated docs"]
 ~~~
 
-## 15. Các lỗi đọc và ghi tài liệu thường gặp
+## 15. Common reading and documentation mistakes
 
-| Triệu chứng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible cause | How to resolve |
 | --- | --- | --- |
-| Mũi tên bị đọc ngược | Nhầm source module với target module. | Đọc cạnh từ module có source type sang module chứa target type. |
-| Event listener bị hiểu là lời gọi đồng bộ | Chỉ nhìn thấy hai module có quan hệ. | Xem `EVENT_LISTENER`; đây là event contract, không phải component injection. |
-| Không thấy module trong event-only diagram | Module không có event edge hoặc node không có relationship bị ẩn. | Bật `ElementsWithoutRelationships.VISIBLE` nếu cần hiển thị node cô lập. |
-| Hai module chỉ có một cạnh trong báo cáo tùy chỉnh | Dùng `uniqueModules()` và làm mất các dependency edge khác loại. | Duyệt `ApplicationModuleDependencies.stream()`. |
-| Diagram quá dày | Hiển thị mọi loại dependency và mọi module cùng lúc. | Tách overview, event-only, component/entity-only và individual diagrams. |
-| Module có trong diagram nhưng verify thất bại | Diagram mô tả dependency thực tế, còn allowedDependencies giới hạn dependency được phép. | Đối chiếu `@ApplicationModule(allowedDependencies = …)` và named interfaces. |
-| Canvas không liệt kê event mong đợi | Event type chưa được nhận diện theo quy ước hoặc listener không thuộc tập API được scan. | Kiểm tra event/listener declaration và package arrangement. |
-| Diagram cũ sau khi đổi code | Tài liệu chưa được generate lại. | Chạy lại task/test tạo `Documenter` và kiểm tra output build. |
-| Event edge xuất hiện nhưng không thấy event trong production | Graph là phân tích cấu trúc code, không phải bằng chứng runtime. | Kiểm tra event publication registry, logs, metrics và traces. |
-| Diagram thiếu module không liên quan | Mặc định ẩn elements không có relationships. | Dùng `withElementsWithoutRelationships(VISIBLE)` hoặc điều chỉnh filter. |
+| Arrow read backwards | Confusing source module with target module. | Read the edge from the module containing the source type to the module containing the target type. |
+| Event listener mistaken for synchronous call | Only seeing that two modules have a relationship. | Check `EVENT_LISTENER`; this is an event contract, not component injection. |
+| Module missing in event-only diagram | Module has no event edges or nodes without relationships are hidden. | Enable `ElementsWithoutRelationships.VISIBLE` if isolated nodes should be shown. |
+| Two modules only show one edge in custom report | Using `uniqueModules()` loses edges of different types. | Iterate `ApplicationModuleDependencies.stream()`. |
+| Diagram is too dense | Showing all dependency types and all modules at once. | Separate overview, event-only, component/entity-only, and individual diagrams. |
+| Module appears in diagram but verify fails | Diagram depicts actual dependencies, whereas `allowedDependencies` restricts permitted ones. | Cross-check `@ApplicationModule(allowedDependencies = …)` and named interfaces. |
+| Canvas does not list expected event | Event type not recognized by convention or listener outside scanned API set. | Check event/listener declarations and package arrangement. |
+| Diagram is stale after code changes | Documentation was not regenerated. | Re-run the task/test invoking `Documenter` and check build output. |
+| Event edge appears but no events seen in production | Graph is static code structure analysis, not runtime proof. | Check event publication registry, logs, metrics, and traces. |
+| Diagram omits unrelated modules | Default hides elements without relationships. | Use `withElementsWithoutRelationships(VISIBLE)` or adjust filters. |
 
-## 16. Tự động hóa tài liệu trong build
+## 16. Automating documentation in the build
 
-Một cách phổ biến là đặt việc sinh tài liệu trong test class để có thể chạy cùng CI:
+A common pattern is placing documentation generation in a test class so it runs in CI:
 
 ~~~java
 package com.example.shop;
@@ -590,7 +590,7 @@ class GenerateModuleDocumentation {
 }
 ~~~
 
-Artifact cần cho `Documenter` là `spring-modulith-docs`, thường khai báo ở test scope:
+The artifact needed for `Documenter` is `spring-modulith-docs`, usually declared in test scope:
 
 ~~~groovy
 dependencies {
@@ -598,46 +598,46 @@ dependencies {
 }
 ~~~
 
-Quản lý version bằng Spring Modulith BOM tương thích với Spring Boot của ứng dụng. Không trộn các module Spring Modulith khác version trong cùng classpath.
+Manage versions with the Spring Modulith BOM compatible with the application's Spring Boot version. Do not mix Spring Modulith modules of different versions on the same classpath.
 
-### Tổ chức output
+### Organizing output
 
-- Giữ generated diagrams trong build output như `spring-modulith-docs`.
-- Nếu cần đưa vào developer portal hoặc Asciidoc site, dùng `all-docs.adoc` làm entry point.
-- Lưu source của tài liệu vận hành và cấu hình generator trong repository; tái tạo diagram từ code thay vì sửa tay file PlantUML generated.
-- Có thể tạo overview diagram cho tài liệu kiến trúc và focused diagrams cho từng module trong cùng pipeline.
+- Keep generated diagrams in build output such as `spring-modulith-docs`.
+- If publishing to a developer portal or AsciiDoc site, use `all-docs.adoc` as the entry point.
+- Store operational documentation sources and generator configuration in the repository; regenerate diagrams from code rather than hand-editing generated PlantUML files.
+- You can generate the overview diagram for architecture docs and focused diagrams per module in the same pipeline.
 
-## 17. Checklist review dependency type
+## 17. Dependency type review checklist
 
-- [ ] `ApplicationModules` được tạo từ đúng application root class.
-- [ ] Package arrangement phát hiện đúng module và nested modules.
-- [ ] Mỗi dependency edge được ghi source module, target module, source type và target type.
-- [ ] Đã phân biệt `DEFAULT`, `ENTITY`, `EVENT_LISTENER`, `USES_COMPONENT`.
-- [ ] Đã kiểm tra chiều source → target, nhất là cạnh `EVENT_LISTENER`.
-- [ ] Không gộp nhiều dependency edges giữa cùng một cặp module.
-- [ ] Overview diagram hiển thị đủ loại dependency cần review.
-- [ ] Có focused diagram cho event listener hoặc component/entity coupling khi cần.
-- [ ] Đã xem xét các module cô lập bị ẩn khỏi diagram mặc định.
-- [ ] Đã đối chiếu dependency với named interfaces và allowed dependencies.
-- [ ] Đã đọc Module Canvas của các module liên quan.
-- [ ] Đã chạy `ApplicationModules.verify()`.
-- [ ] Đã phân biệt static dependency graph với runtime traces/events.
-- [ ] Generated docs được tái tạo trong build/CI và không chỉnh sửa thủ công.
-- [ ] `all-docs.adoc` được tạo nếu cần tài liệu tổng hợp.
+- [ ] `ApplicationModules` is built from the correct application root class.
+- [ ] Package arrangement detects modules and nested modules accurately.
+- [ ] Every dependency edge records source module, target module, source type, and target type.
+- [ ] `DEFAULT`, `ENTITY`, `EVENT_LISTENER`, and `USES_COMPONENT` are clearly distinguished.
+- [ ] Source → target direction is verified, especially for `EVENT_LISTENER` edges.
+- [ ] Multiple dependency edges between the same module pair are not collapsed.
+- [ ] Overview diagram shows all dependency types needing review.
+- [ ] Focused diagrams exist for event listener or component/entity coupling when needed.
+- [ ] Isolated modules hidden from default diagrams have been accounted for.
+- [ ] Dependencies are cross-checked against named interfaces and allowed dependencies.
+- [ ] Module Canvases of relevant modules have been reviewed.
+- [ ] `ApplicationModules.verify()` has been executed.
+- [ ] Static dependency graph is distinguished from runtime traces/events.
+- [ ] Generated docs are regenerated in build/CI and not manually edited.
+- [ ] `all-docs.adoc` is generated if aggregated documentation is needed.
 
-## 18. Tài liệu tham khảo chính thức
+## 18. Official references
 
-- **Spring Modulith — Documenting Application Modules:** https://docs.spring.io/spring-modulith/reference/documentation.html — `Documenter`, C4/UML component diagrams, Module Canvas và tài liệu tổng hợp.
-- **Spring Modulith — DependencyType API:** https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/core/DependencyType.html — các loại `DEFAULT`, `ENTITY`, `EVENT_LISTENER`, `USES_COMPONENT`.
-- **Spring Modulith — ApplicationModuleDependency API:** https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/core/ApplicationModuleDependency.html — source type, target type, target module và dependency type.
-- **Spring Modulith — ApplicationModule API:** https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/core/ApplicationModule.html — direct/transitive dependencies và API của module model.
-- **Spring Modulith — Documenter.DiagramOptions API:** https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/docs/Documenter.DiagramOptions.html — lọc dependency types, dependency depth, style và isolated elements.
-- **Spring Modulith — Fundamentals:** https://docs.spring.io/spring-modulith/reference/fundamentals.html — application modules, allowed dependencies và named interfaces.
-- **Spring Modulith — Verifying Application Module Structure:** https://docs.spring.io/spring-modulith/reference/verification.html — cycle detection, API access và allowed dependency verification.
-- **Spring Modulith — Appendix:** https://docs.spring.io/spring-modulith/reference/appendix.html — artifact `spring-modulith-docs` và output folder.
+- **Spring Modulith — Documenting Application Modules:** https://docs.spring.io/spring-modulith/reference/documentation.html — `Documenter`, C4/UML component diagrams, Module Canvas, and aggregating documentation.
+- **Spring Modulith — DependencyType API:** https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/core/DependencyType.html — `DEFAULT`, `ENTITY`, `EVENT_LISTENER`, and `USES_COMPONENT`.
+- **Spring Modulith — ApplicationModuleDependency API:** https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/core/ApplicationModuleDependency.html — source type, target type, target module, and dependency type.
+- **Spring Modulith — ApplicationModule API:** https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/core/ApplicationModule.html — direct/transitive dependencies and module model API.
+- **Spring Modulith — Documenter.DiagramOptions API:** https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/docs/Documenter.DiagramOptions.html — filtering dependency types, dependency depth, style, and isolated elements.
+- **Spring Modulith — Fundamentals:** https://docs.spring.io/spring-modulith/reference/fundamentals.html — application modules, allowed dependencies, and named interfaces.
+- **Spring Modulith — Verifying Application Module Structure:** https://docs.spring.io/spring-modulith/reference/verification.html — cycle detection, API access, and allowed dependency verification.
+- **Spring Modulith — Appendix:** https://docs.spring.io/spring-modulith/reference/appendix.html — `spring-modulith-docs` artifact and output folder.
 
-## 19. Tổng kết
+## 19. Summary
 
-Dependency type cho biết **module nguồn phụ thuộc module đích theo cách nào**. Spring Modulith phân loại các quan hệ thành `DEFAULT`, `ENTITY`, `EVENT_LISTENER` và `USES_COMPONENT`; `ApplicationModuleDependency` còn cung cấp source type, target type và target module để truy nguyên cạnh về code cụ thể.
+Dependency types indicate **how a source module depends on a target module**. Spring Modulith classifies relationships into `DEFAULT`, `ENTITY`, `EVENT_LISTENER`, and `USES_COMPONENT`; `ApplicationModuleDependency` also provides source type, target type, and target module to trace an edge back to specific code.
 
-Dùng `Documenter` để sinh overview và individual component diagrams, rồi dùng `DiagramOptions.withDependencyTypes(...)` để tạo focused views theo từng loại quan hệ. Kết hợp diagram với Module Canvas và `ApplicationModules.verify()` để vừa giải thích dependency vừa kiểm tra ranh giới. Hãy nhớ module graph là tài liệu cấu trúc tĩnh; khi cần biết event đã chạy hoặc component được gọi trong production, hãy đối chiếu thêm metrics, Event Publication Registry, logs và traces.
+Use `Documenter` to generate overview and individual component diagrams, and `DiagramOptions.withDependencyTypes(...)` to produce focused views for each relationship type. Combine diagrams with Module Canvases and `ApplicationModules.verify()` to both explain dependencies and enforce boundaries. Remember that the module graph is static structural documentation; when you need to confirm whether events ran or components were invoked in production, cross-check metrics, the Event Publication Registry, logs, and traces.

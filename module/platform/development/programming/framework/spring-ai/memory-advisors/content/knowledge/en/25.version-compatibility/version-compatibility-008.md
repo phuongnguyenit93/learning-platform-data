@@ -1,34 +1,34 @@
-# Lập kế hoạch chuyển dữ liệu và kiểm thử khi nâng cấp cơ chế bộ nhớ
+# Planning Data Migration and Testing When Upgrading Memory Mechanisms
 
-> **Chương:** Tương thích phiên bản  
-> **Module:** `SPRING_AI_MEMORY_ADVISORS` — học quản lý ngữ cảnh hội thoại trong Spring AI bằng `ChatMemory`, `ChatMemoryRepository` và các Advisor gắn với `ChatClient`; thực hành lưu/truy xuất thông điệp, giới hạn cửa sổ ngữ cảnh, kết hợp bộ nhớ ngữ nghĩa với Vector Store, kiểm soát quyền riêng tư, chi phí và tính nhất quán.
+> **Chapter:** Version Compatibility  
+> **Module:** `SPRING_AI_MEMORY_ADVISORS` — learning conversation context management in Spring AI with `ChatMemory`, `ChatMemoryRepository`, and Advisors wired to `ChatClient`; practicing message persistence/retrieval, context window limits, combining semantic memory with Vector Store, and controlling privacy, cost, and consistency.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **nâng phiên bản thư viện**, **nâng schema của cùng repository** và **chuyển hẳn cơ chế bộ nhớ**; biết trường hợp nào cần di chuyển dữ liệu.
-2. Lập bảng kiểm kê các nguồn: Chat Memory, transcript, Session event log, Vector Store, summary, metadata, khóa phân vùng và chính sách xóa.
-3. Giải thích thay đổi `sequence_id` trong JDBC Chat Memory Spring AI 2.0, vì sao dữ liệu 1.x cần migration và vấn đề thứ tự khi timestamp trùng.
-4. Lập phương án chuyển `MessageChatMemoryAdvisor`/`ChatMemoryRepository` sang Session Memory của Spring AI 2.1+ mà không giả định hệ mới tự đọc bảng cũ.
-5. Chuyển đổi message theo đúng **role, thứ tự, identity, thời gian, metadata có thể khôi phục**; ghi rõ những thông tin nguồn đã mất và không thể tự tái tạo.
-6. Thiết kế mapping `publicConversationId` → `internalMemoryKey`/`sessionId`, phân quyền chủ sở hữu/tenant, idempotency và tombstone để không đọc hoặc ghi chéo.
-7. Lựa chọn giữa cutover có đóng băng ghi, snapshot + change capture và dual-write có điều phối; giải thích rollback khi hai hệ tiếp tục có dữ liệu mới.
-8. Xây kiểm thử từ đơn vị đến tích hợp hai JVM/replica: readback, schema, mapping, tool events, compaction, streaming, concurrency, bảo mật, latency và token budget.
-9. Định nghĩa tiêu chí **go/no-go**, canary, metrics, đối soát trước/sau, backup, thời gian giữ rollback và quy trình xử lý sự cố.
-10. Phân biệt chuyển dữ liệu kỹ thuật với đánh giá chất lượng câu hỏi nối tiếp; một model trả lời đúng không phải bằng chứng dữ liệu đã được lưu hoặc chuyển đầy đủ.
+1. Distinguish **library version upgrades**, **same-repository schema upgrades**, and **full memory mechanism migrations**; know when data migration is required.
+2. Build an inventory of all sources: Chat Memory, transcripts, Session event logs, Vector Store, summaries, metadata, partitioning keys, and deletion policies.
+3. Explain the `sequence_id` change in Spring AI 2.0 JDBC Chat Memory, why 1.x data needs migration, and ordering issues when timestamps collide.
+4. Plan migration from `MessageChatMemoryAdvisor`/`ChatMemoryRepository` to Spring AI 2.1+ Session Memory without assuming the new system reads legacy tables automatically.
+5. Convert messages while preserving **roles, order, identity, timestamps, and recoverable metadata**; document source data already lost that cannot be fabricated.
+6. Design `publicConversationId` → `internalMemoryKey`/`sessionId` mappings, owner/tenant authorization, idempotency, and tombstones to prevent cross-tenant reads or writes.
+7. Choose among freeze-and-backfill cutovers, snapshot + change capture, and coordinated dual-writes; explain rollback when both stores receive new writes.
+8. Build tests from unit level through dual-JVM/replica integration: readback, schema, mapping, tool events, compaction, streaming, concurrency, security, latency, and token budgets.
+9. Define **go/no-go** criteria, canaries, metrics, pre/post reconciliation, backups, rollback retention windows, and incident runbooks.
+10. Separate technical data migration from follow-up question quality evaluation; a model answering correctly is not proof that data was stored or migrated completely.
 
-**Nguyên tắc:** Nâng cấp bộ nhớ không chỉ là thay tên Advisor hay dependency. Đây là thay đổi **hợp đồng dữ liệu và hành vi**: nguồn nào có thẩm quyền, điều gì được lưu, ai được đọc, history nào đi vào prompt và có thể khôi phục ra sao.
+**Core principle:** Upgrading memory is not just swapping Advisor names or dependencies. It changes **data and behavioral contracts**: which source is authoritative, what gets stored, who may read it, which history enters prompts, and how recovery works.
 
-**Phạm vi phiên bản:** Nội dung tập trung Spring AI 1.x → 2.0.x và Chat Memory → Session Memory từ 2.1.0. Theo tài liệu chính thức của Spring AI 2.1.0, `ChatMemory`, các repository cũ và `MessageChatMemoryAdvisor` bị deprecated, dự kiến gỡ ở 3.0.0. `VectorStoreChatMemoryAdvisor` **không** nằm trong nhóm deprecated này. Với 2.1.0, Session JDBC hỗ trợ PostgreSQL, MySQL, MariaDB, SQL Server và H2; không tự giả định mọi backend Chat Memory cũ đều có Session counterpart. **Luôn kiểm tra bản Spring AI và Spring Boot đang resolve**, không dùng đoạn mã 2.1 trên runtime 1.x.
+**Version scope:** This lesson covers Spring AI 1.x → 2.0.x and Chat Memory → Session Memory from 2.1.0 onward. Per official Spring AI 2.1.0 docs, `ChatMemory`, legacy repositories, and `MessageChatMemoryAdvisor` are deprecated and planned for removal in 3.0.0. `VectorStoreChatMemoryAdvisor` is **not** in that deprecated group. In 2.1.0, Session JDBC supports PostgreSQL, MySQL, MariaDB, SQL Server, and H2; do not assume every legacy Chat Memory backend has a Session counterpart. **Always verify resolved Spring AI and Spring Boot versions**; never run 2.1 code on a 1.x runtime.
 
 ---
 
-## 2. Nhận diện đúng ba loại thay đổi
+## 2. Identifying the Three Types of Changes Correctly
 
-### 2.1. Nâng dependency, giữ nguyên Chat Memory
+### 2.1. Upgrading Dependencies While Keeping Chat Memory
 
-Ví dụ từ một bản 1.x sang bản 2.0.x mà ứng dụng vẫn có:
+For example, moving from 1.x to 2.0.x while keeping:
 
 ~~~text
 ChatClient
@@ -38,19 +38,19 @@ ChatClient
   -> SPRING_AI_CHAT_MEMORY
 ~~~
 
-Vấn đề chính có thể là **schema và semantic thay đổi**. Spring AI 2.0 thêm `sequence_id` cho thứ tự ổn định theo hội thoại; cột `timestamp` vẫn được giữ làm dấu thời gian tạo message. Nếu bảng 1.x thiếu cột, chỉ thay JAR mà không migrate schema sẽ khiến repository không đọc/ghi đúng.
+The main issues are **schema and semantic changes**. Spring AI 2.0 adds `sequence_id` for stable per-conversation ordering; `timestamp` remains as message creation time. If 1.x tables lack that column, bumping the JAR without migrating schema breaks repository reads/writes.
 
-Không cần chuyển ngay sang Session Memory chỉ vì app được nâng từ 1.x lên 2.0.x; nhưng phải đánh giá cả package, artifact, config và Advisor order.
+You do not need to jump straight to Session Memory merely because you upgraded 1.x → 2.0.x; still, audit packages, artifacts, configuration, and Advisor ordering.
 
-### 2.2. Chuyển từ Chat Memory sang Session Memory
+### 2.2. Migrating from Chat Memory to Session Memory
 
 ~~~text
-TRƯỚC (Chat Memory):
+BEFORE (Chat Memory):
   ChatMemoryRepository
   -> SPRING_AI_CHAT_MEMORY
-  -> Danh sách Message hiện hành / cửa sổ
+  -> Current / windowed message list
 
-SAU (Session Memory):
+AFTER (Session Memory):
   SessionService + SessionRepository
   -> AI_SESSION
   -> AI_SESSION_INDEX
@@ -58,41 +58,41 @@ SAU (Session Memory):
   -> Event log + active view / compaction
 ~~~
 
-Hai hệ **không chia sẻ bảng**. Việc thêm `spring-ai-starter-model-session-jdbc` rồi đổi sang `SessionAdvisors` không tự chép hàng từ `SPRING_AI_CHAT_MEMORY`. Nếu cùng `conversationId` mà session mới chưa được import, assistant có thể như “quên” dù bảng cũ còn đủ các message đã lưu.
+The two systems **do not share tables**. Adding `spring-ai-starter-model-session-jdbc` and switching to `SessionAdvisors` does not copy rows from `SPRING_AI_CHAT_MEMORY`. Using the same `conversationId` before importing makes the assistant appear to "forget" even though old messages still sit in the legacy table.
 
-### 2.3. Thay backend nhưng giữ API
+### 2.3. Changing Storage Backends While Keeping the API
 
-Chẳng hạn từ `InMemoryChatMemoryRepository` sang JDBC, hoặc từ Redis Chat Memory sang Session JDBC. Lúc này dữ liệu có thể chỉ ở heap (không khôi phục sau JVM chết), có TTL, eviction, serializer hoặc định dạng riêng. Kế hoạch phải tính **khả năng trích xuất có thật** của nguồn.
+For instance, moving from `InMemoryChatMemoryRepository` to JDBC, or from Redis Chat Memory to Session JDBC. Existing data may live only in JVM heap (unrecoverable if the JVM died), or carry TTLs, evictions, custom serializers, or distinct formats. Planning must verify **actual extractability** from the source.
 
-Chuyển backend không đồng nghĩa chuyển toàn bộ lịch sử. `MessageWindowChatMemory` chỉ giữ cửa sổ hiện hành; nếu cần transcript đầy đủ, phải lấy từ **kho transcript** có thẩm quyền, không sáng tạo message cũ chưa từng được lưu.
+Switching backends does not mean migrating full history. `MessageWindowChatMemory` retains only the active window; if a full transcript is required, extract it from an authoritative **transcript store** rather than inventing unstored messages.
 
-### 2.4. Bảng quyết định đầu tiên
+### 2.4. Initial Decision Table
 
-| Tình huống | Nguồn hiện tại | Đích | Việc tối thiểu |
+| Scenario | Current Source | Target | Minimum Work |
 | --- | --- | --- | --- |
-| 1.x JDBC → 2.0.x JDBC | `SPRING_AI_CHAT_MEMORY` | Cùng bảng, schema mới | Backup, thêm/backfill `sequence_id`, test order, metadata timestamp, rollback. |
-| Chat Memory JDBC → Session JDBC 2.1 | Bảng Chat Memory | Ba bảng Session | Mapping ID, chuyển message thành session events, xác minh active view, cutover/rollback. |
-| Chat Memory Redis/Neo4j/Mongo → Session JDBC | Kho Chat Memory khác | Session JDBC | Export theo API/source, kiểm tra fidelity/TTL/tool limitations, import theo event model. |
-| InMemory → JDBC/Session | Heap JVM | DB bền | Nếu tiến trình còn sống, export có quyền; đã chết thì dữ liệu RAM thường không khôi phục. |
-| Message window → memory có summary | Cửa sổ messages | Event log + compaction | Định nghĩa retention, source of truth, recall và đánh giá chất lượng. |
-| Nâng Advisor chỉ để thay cách đặt order | Cùng repository | Cùng repository | Kiểm tra prompt/tool-loop behavior; không mặc nhiên là migration dữ liệu. |
+| 1.x JDBC → 2.0.x JDBC | `SPRING_AI_CHAT_MEMORY` | Same table, new schema | Backup, add/backfill `sequence_id`, test ordering, timestamp metadata, rollback. |
+| Chat Memory JDBC → Session JDBC 2.1 | Chat Memory table | Three Session tables | ID mapping, convert messages to session events, verify active view, cutover/rollback. |
+| Chat Memory Redis/Neo4j/Mongo → Session JDBC | Other Chat Memory store | Session JDBC | Export via API/source, audit fidelity/TTL/tool gaps, import as event model. |
+| InMemory → JDBC/Session | JVM heap | Durable DB | If process is alive, authorized export; once stopped, RAM data is normally lost. |
+| Message window → summarized memory | Message window | Event log + compaction | Define retention, source of truth, recall, and quality evaluation. |
+| Upgrading Advisor solely for order changes | Same repository | Same repository | Test prompt/tool-loop behavior; do not treat automatically as data migration. |
 
 ---
 
-## 3. Lập bản đồ tất cả nơi chứa ký ức
+## 3. Mapping Every Place Where Memory Lives
 
-### 3.1. Khảo sát luồng dữ liệu trước khi viết migration script
+### 3.1. Trace Data Flows Before Writing Migration Scripts
 
 ~~~mermaid
 flowchart TD
-    U["User/tenant + publicConversationId"] --> ACL["Service kiểm tra quyền"]
+    U["User/tenant + publicConversationId"] --> ACL["Service authorization check"]
     ACL --> Key["internalMemoryKey / sessionId"]
-    Key --> Old["ChatMemoryRepository hiện tại"]
-    Key --> New["SessionService đích"]
-    Old --> W["Window messages hiện có"]
+    Key --> Old["Current ChatMemoryRepository"]
+    Key --> New["Target SessionService"]
+    Old --> W["Existing window messages"]
     New --> E["Session events + active view"]
-    W --> T["Transcript riêng nếu có"]
-    W --> S["Summary/job lập chỉ mục"]
+    W --> T["Separate transcript if any"]
+    W --> S["Summary / indexing job"]
     E --> S
     S --> V["Vector Store / semantic memory"]
     ACL --> D["Retention / delete / tombstone"]
@@ -102,102 +102,101 @@ flowchart TD
     D --> V
 ~~~
 
-Một hệ thống có thể có nhiều bản sao dữ liệu:
+An application can hold multiple copies of conversation data:
 
-- `ChatMemoryRepository` chứa các message mà Advisor/ChatMemory ghi.
-- `TranscriptStore` do ứng dụng xây để hiển thị lịch sử đầy đủ.
-- `SessionRepository` chứa session metadata và event log.
-- Vector Store lưu `Document`, embeddings, chunks và metadata nguồn.
-- Summary/long-term memory lưu những fact rút gọn, có thể khác transcript.
-- Cache, queue/outbox, tool execution log, traces và backup có vòng đời riêng.
+- `ChatMemoryRepository` stores messages written by Advisors/`ChatMemory`.
+- Application-built `TranscriptStore` for displaying full chat history.
+- `SessionRepository` stores session metadata and event logs.
+- Vector Store stores `Document` entries, embeddings, chunks, and source metadata.
+- Summary/long-term memory stores distilled facts that may diverge from transcripts.
+- Caches, queues/outboxes, tool execution logs, traces, and backups with separate lifecycles.
 
-**Không** gọi mọi kho này là “memory” rồi chuyển chúng bằng một SQL duy nhất. Mỗi kho có mục đích, dữ liệu, quyền, retention, cách xóa và tiêu chí fidelity riêng.
+**Never** lump all of these together as "memory" and try to migrate them with one SQL statement. Each store has its own purpose, data model, permissions, retention, deletion method, and fidelity criteria.
 
-### 3.2. Bảng kiểm kê migration manifest
+### 3.2. Migration Manifest Inventory Table
 
-| Trường nên thống kê | Ví dụ | Lý do |
+| Field to Catalog | Example | Why |
 | --- | --- | --- |
-| Source/target version | `1.1.x → 2.1.0` | Xác định API và schema. |
-| Repository type + location | JDBC PostgreSQL / Redis | Xác định khả năng export, backup. |
-| Schema migration version | Flyway `V...` | Biết DB đã lên phiên bản nào. |
-| Số conversation còn hiệu lực | Theo tenant/quyền | Định lượng phạm vi. |
-| Số message/event | Tổng và theo conversation | Đối chiếu coverage. |
-| Message types | USER/ASSISTANT/SYSTEM/TOOL | Phát hiện loại không hỗ trợ. |
-| Thứ tự hiện có | `timestamp`/`sequence_id` | Dựng lại hội thoại đúng thứ tự. |
-| Timestamps & metadata | Created at, redaction policy | Xác định có thể khôi phục gì. |
-| TTL/retention | 30 ngày / xóa theo yêu cầu | Không hồi sinh dữ liệu đã hết hạn. |
-| Dữ liệu dẫn xuất | Vector IDs, summary source IDs | Đối chiếu/xóa sau migration. |
-| Cutover state | Old-only / migrating / new-only | Ngăn ghi hai hệ không kiểm soát. |
-| Quyền & chủ sở hữu | ACL, tenant, share roles | Chống đọc chéo và mất quyền. |
+| Source/target version | `1.1.x → 2.1.0` | Identifies APIs and schemas. |
+| Repository type + location | JDBC PostgreSQL / Redis | Determines export and backup methods. |
+| Schema migration version | Flyway `V...` | Tracks current DB version. |
+| Active conversation count | By tenant / permissions | Quantifies migration scope. |
+| Message/event count | Total and per conversation | Coverage reconciliation. |
+| Message types | USER/ASSISTANT/SYSTEM/TOOL | Flags unsupported types. |
+| Existing ordering | `timestamp` / `sequence_id` | Reconstructs conversation order accurately. |
+| Timestamps & metadata | Created at, redaction policy | Determines what is recoverable. |
+| TTL / retention | 30 days / on-demand delete | Prevents resurrecting expired data. |
+| Derived data | Vector IDs, summary source IDs | Reconciliation / cleanup post-migration. |
+| Cutover state | Old-only / migrating / new-only | Prevents uncoordinated dual writes. |
+| Ownership & permissions | ACL, tenant, sharing roles | Prevents cross-reads and lost permissions. |
 
-Manifest nên là bảng **metadata kỹ thuật** được quản lý có quyền, không phải file chứa nguyên văn prompt hoặc secret. Nếu cần checksum để đối chiếu, tính từ dữ liệu trong môi trường được kiểm soát và tránh xuất giá trị có thể suy ngược nội dung nhạy cảm.
-
----
-
-## 4. Xác định hợp đồng đích và mức độ “mất dữ liệu” chấp nhận được
-
-### 4.1. Bốn chiều thành công
-
-1. **Data fidelity:** Message được phép giữ đúng role, thứ tự, nội dung đã được chính sách cho phép, nguồn, thời gian và quan hệ giữa các lượt khi nguồn có đủ dữ liệu.
-2. **Behavior fidelity:** Câu hỏi nối tiếp, lựa chọn active window và tool loop hoạt động đúng theo ý định, dù cách xây prompt thay đổi.
-3. **Security fidelity:** Không thể đọc/ghi chéo tenant; không hồi sinh data đã xóa; metadata/vector cũng đúng quyền.
-4. **Operational fidelity:** Sau restart/đổi replica, đọc lại dữ liệu đúng; latency, token, storage, lỗi và khả năng rollback nằm trong giới hạn.
-
-Đừng đặt tiêu chí “mọi câu trả lời của model giống 100% bản cũ”. LLM có tính biến động. Tách **tính toàn vẹn dữ liệu** (so sánh deterministic) khỏi **chất lượng hội thoại** (evaluation dataset/tiêu chí semantic).
-
-### 4.2. Điều không thể khôi phục nếu nguồn chưa từng lưu
-
-Ví dụ:
-
-- `MessageWindowChatMemory` đã evict các lượt cũ mà không có transcript riêng.
-- Repository Chat Memory cũ không lưu assistant tool calls/`ToolResponseMessage` trong backend nhất định.
-- Timestamp 1.x có độ chính xác thấp, hai message cùng thời điểm không có thứ tự xác định.
-- Metadata hoặc media không được serializer cũ round-trip.
-- Cache đã hết TTL, key in-memory đã mất sau restart.
-- Message đã bị xóa theo yêu cầu hợp lệ.
-
-Không tạo một event giả như thể tool call thật đã xảy ra chỉ để đạt “100% event count”. Ghi phạm vi **historical loss** và lý do vào báo cáo migration, không bịa dữ liệu hoặc phục hồi nội dung bị xóa trái policy.
-
-### 4.3. Chọn nguồn có thẩm quyền
-
-Nếu ứng dụng có transcript đầy đủ và Chat Memory chỉ giữ cửa sổ, cân nhắc dựng Session history từ transcript hợp lệ — **sau khi xác minh** cả hai nguồn có cùng conversation ownership và thứ tự. Khi transcript không ghi tool calls hoặc thông tin quan trọng, cần chính sách cho phần thiếu.
-
-Với một lượt đã xảy ra trước đây, không nên nhập cả bản trong transcript lẫn bản trong Chat Memory thành hai sự kiện trùng nhau. Chọn **một nguồn canonical cho mỗi loại dữ liệu**, quy tắc hợp nhất ổn định, rồi đối chiếu.
-
+The manifest should be an authorized **technical metadata table**, not a file dumping raw prompts or secrets. If checksums are needed for reconciliation, compute them inside a controlled environment and avoid exposing values vulnerable to dictionary attacks against sensitive content.
 
 ---
 
-## 5. Nâng JDBC Chat Memory 1.x → 2.0 mà giữ dữ liệu
+## 4. Defining the Target Contract and Acceptable "Data Loss"
 
-### 5.1. Thay đổi thực tế cần kiểm tra
+### 4.1. Four Dimensions of Success
 
-Tài liệu Spring AI 2.0 nêu:
+1. **Data fidelity:** Permitted messages preserve roles, ordering, policy-allowed contents, provenance, timestamps, and cross-turn links where the source provides them.
+2. **Behavior fidelity:** Follow-up questions, active window selection, and tool loops behave as intended even though prompt assembly changed.
+3. **Security fidelity:** Zero cross-tenant reads/writes; zero resurrection of deleted data; metadata and vectors obey permissions.
+4. **Operational fidelity:** Data reads back cleanly after restarts/replica switches; latency, tokens, storage, error rates, and rollback stay within bounds.
 
-- Bảng `SPRING_AI_CHAT_MEMORY` có thêm cột `sequence_id` kiểu số nguyên 64 bit (kiểu SQL phụ thuộc dialect) và index theo conversation/thứ tự.
-- Thứ tự đọc được xác định bằng `sequence_id`, không còn dựa trực tiếp vào `timestamp`.
-- `timestamp` vẫn được giữ và được đưa vào metadata khi đọc theo khóa `JdbcChatMemoryRepository.CONVERSATION_TS` dưới dạng `Instant`.
-- Một message được đọc lại có metadata timestamp khác message vừa tạo từ code, nên phép so sánh `Message.equals` có thể cho kết quả khác dù cùng text/role.
-- Bảng từ 1.x chưa có cột mới **phải được migrate** trước khi code repository mới sử dụng.
+Never set a pass criterion like "100% identical model answers to the legacy system." LLMs are stochastic. Separate **deterministic data integrity** from **conversational quality** (evaluation datasets / semantic rubrics).
 
-Đây là **schema migration cùng kiểu repository**, không phải chuyển sang Session Memory. Nếu ứng dụng đồng thời nâng Spring Boot/Spring AI, kiểm tra thay đổi artifact, Java package và cấu hình property, không chỉ DDL.
+### 4.2. What Cannot Be Recovered If the Source Never Stored It
 
-### 5.2. Các bước migration có kiểm soát
+Examples:
 
-1. Chốt phiên bản nguồn/đích, DB dialect, migration tool và tập replica sẽ triển khai.
-2. Ngừng hoặc điều phối write trong khoảng backfill để tránh insert mới thiếu `sequence_id` hoặc chạy hai phiên bản schema không tương thích.
-3. Backup và kiểm tra khôi phục trên DB thử nghiệm.
-4. Thêm cột `sequence_id` ở bước DDL có kiểm soát, **chưa** bật `NOT NULL` trước khi backfill dữ liệu cũ.
-5. Xác định thứ tự theo từng conversation với dữ liệu thực có sẵn.
-6. Backfill giá trị sequence, kiểm tra không null, uniqueness/order theo conversation.
-7. Tạo index và ràng buộc theo script version đích; thử rollback application **trên bản sao**.
-8. Deploy code tương thích và test read/write/response sau restart trên nhiều replica.
-9. Chỉ đánh dấu migration hoàn tất khi đối soát không phát hiện lỗi.
+- Turns evicted by `MessageWindowChatMemory` when no separate transcript existed.
+- Assistant tool calls / `ToolResponseMessage` entries dropped by legacy Chat Memory backends.
+- Low-precision 1.x timestamps leaving multiple messages with indistinguishable ordering.
+- Metadata or media unsupported by legacy serializers.
+- Expired cache entries or in-memory keys lost after a restart.
+- Messages deleted under valid user/retention requests.
 
-### 5.3. SQL PostgreSQL minh họa từ hướng dẫn nâng cấp
+Never fabricate fake events pretending a tool call occurred just to hit "100% event count." Document **historical loss** scope and rationale in the migration report instead of inventing data or restoring deleted content unlawfully.
+
+### 4.3. Choosing the Authoritative Source
+
+If the app has a complete transcript while Chat Memory held only a window, consider populating Session history from the valid transcript — **after confirming** both share identical conversation ownership and ordering. Where transcripts omit tool calls or critical fields, define an explicit policy for the gap.
+
+For any historical turn, never import both the transcript copy and the Chat Memory copy as duplicate events. Pick **one canonical source per data type**, establish deterministic merge rules, and reconcile.
+
+---
+
+## 5. Upgrading JDBC Chat Memory 1.x → 2.0 Without Losing Data
+
+### 5.1. Concrete Changes to Verify
+
+Spring AI 2.0 docs specify:
+
+- `SPRING_AI_CHAT_MEMORY` gains a 64-bit integer `sequence_id` column (SQL type dialect-dependent) and a conversation/order index.
+- Read ordering uses `sequence_id` rather than relying directly on `timestamp`.
+- `timestamp` is retained and exposed in metadata on read under key `JdbcChatMemoryRepository.CONVERSATION_TS` as an `Instant`.
+- Read-back messages carry timestamp metadata absent from newly instantiated code objects, so `Message.equals` can return false despite identical text/roles.
+- Legacy 1.x tables lacking the new column **must be migrated** before the new repository code runs.
+
+This is a **same-repository schema migration**, not a switch to Session Memory. If upgrading Spring Boot / Spring AI concurrently, also verify artifacts, Java packages, and properties — not just DDL.
+
+### 5.2. Controlled Migration Steps
+
+1. Lock source/target versions, DB dialect, migration tooling, and target replicas.
+2. Pause or coordinate writes during backfill so new inserts never lack `sequence_id` or hit incompatible schemas.
+3. Back up and verify restore in a test database.
+4. Add `sequence_id` in a controlled DDL step **without** `NOT NULL` until legacy rows are backfilled.
+5. Determine per-conversation ordering from available source data.
+6. Backfill `sequence_id`; verify zero nulls and valid per-conversation uniqueness/ordering.
+7. Create indexes and constraints per target script; rehearse application rollback **on a clone**.
+8. Deploy compatible code and test reads/writes/responses across restarts and multiple replicas.
+9. Mark migration complete only after reconciliation finds zero errors.
+
+### 5.3. Illustrative PostgreSQL SQL from Upgrade Guidance
 
 ~~~sql
--- MINH HỌA cho cơ sở dữ liệu thử nghiệm/bản sao đã backup.
--- Không tự chạy trên production chưa có kế hoạch locking/migration.
+-- ILLUSTRATIVE for backed-up test/clone databases.
+-- Do not run directly in production without a locking/migration plan.
 
 ALTER TABLE SPRING_AI_CHAT_MEMORY
     ADD COLUMN sequence_id BIGINT;
@@ -223,14 +222,14 @@ CREATE INDEX SPRING_AI_CHAT_MEMORY_CONVERSATION_ID_SEQUENCE_ID_IDX
     ON SPRING_AI_CHAT_MEMORY (conversation_id, sequence_id);
 ~~~
 
-Script theo tài liệu là **mẫu một lần cho PostgreSQL**, không idempotent nếu chạy lại và không phải migration áp dụng nguyên vẹn cho MySQL/Oracle/SQLite. `ctid` là định danh vị trí dòng vật lý trong PostgreSQL dùng trong một thao tác, không phải khóa nghiệp vụ bền vững; khi backfill có write đồng thời, plan phải khóa/đóng băng phạm vi cần thiết.
+This documented script is a **one-shot PostgreSQL sample**: it is not idempotent if re-run and does not apply verbatim to MySQL/Oracle/SQLite. `ctid` is PostgreSQL's physical tuple locator within a single operation, not a durable business key; if concurrent writes occur during backfill, the plan must lock or freeze the affected scope.
 
-**Điểm khó về timestamp:** Nếu nhiều message có cùng timestamp (đặc biệt DB có precision thấp), chỉ `ORDER BY "timestamp"` không thể phục hồi **thứ tự thời gian thực** đã mất. Thêm thứ tự phụ theo một ID/source sequence đáng tin nếu dữ liệu nguồn có nó; nếu không, ghi rõ các trường hợp `ORDER_AMBIGUOUS` và chấp nhận thứ tự xác định mang tính quy ước khi được phê duyệt, **không** khẳng định đã tái tạo chính xác lịch sử.
+**Timestamp pitfall:** If multiple rows share identical timestamps (especially on low-precision DBs), `ORDER BY "timestamp"` alone cannot recover lost **true chronological order**. Add a secondary tie-breaker using a reliable ID/source sequence if available; otherwise flag cases as `ORDER_AMBIGUOUS` and accept an approved deterministic convention rather than claiming exact historical reconstruction.
 
-### 5.4. Các truy vấn đối chiếu read-only
+### 5.4. Read-Only Reconciliation Queries
 
 ~~~sql
--- Thống kê trước/sau khi backfill, dùng tài khoản đã cấp quyền.
+-- Before/after backfill stats, using an authorized account.
 SELECT COUNT(*) AS total_rows
 FROM SPRING_AI_CHAT_MEMORY;
 
@@ -243,18 +242,18 @@ FROM SPRING_AI_CHAT_MEMORY
 GROUP BY conversation_id, sequence_id
 HAVING COUNT(*) > 1;
 
--- Chỉ trên bản sao/test; xác định conversation có timestamp trùng.
+-- Only on clone/test; identify conversations with tied timestamps.
 SELECT conversation_id, "timestamp", COUNT(*) AS same_time
 FROM SPRING_AI_CHAT_MEMORY
 GROUP BY conversation_id, "timestamp"
 HAVING COUNT(*) > 1;
 ~~~
 
-Nếu lần kiểm tra chạy **trước khi thêm cột**, query `missing_sequence` không thể thực thi; sắp xếp test theo từng bước migration. Không in raw `content` và toàn bộ conversation IDs ra console/log sản xuất. Tính tỷ lệ/đếm ở phạm vi được phép; với một conversation cụ thể chỉ dùng ID sau authorization.
+If checks run **before adding the column**, querying `missing_sequence` fails; sequence checks per migration stage. Never print raw `content` or full conversation IDs to production consoles/logs. Aggregate counts within authorized scopes; inspect individual conversations only after authorization.
 
-### 5.5. Thay đổi artifacts, packages và settings
+### 5.5. Artifact, Package, and Settings Changes
 
-Trong các mốc nâng cấp, tên module repository được chuẩn hóa. Ví dụ phù hợp 2.0.x:
+During upgrades, repository module names were standardized. Suitable 2.0.x example:
 
 ~~~xml
 <dependency>
@@ -267,86 +266,86 @@ Trong các mốc nâng cấp, tên module repository được chuẩn hóa. Ví 
 spring.ai.chat.memory.repository.jdbc.initialize-schema=never
 ~~~
 
-Lựa chọn `never` trong production giả định Flyway/Liquibase đã quản lý schema. Mặc định `embedded` chỉ tự init embedded DB, không đủ để tự tạo bảng PostgreSQL. Không tự chuyển `always` trên DB production chứa dữ liệu chỉ để vượt lỗi thiếu cột.
+Choosing `never` in production assumes Flyway/Liquibase manages schemas. The default `embedded` only initializes embedded DBs and will not create PostgreSQL tables. Never flip to `always` on a populated production DB merely to bypass missing-column errors.
 
-Kiểm tra import đúng nhánh, ví dụ `JdbcChatMemoryRepository` ở `org.springframework.ai.chat.memory.repository.jdbc` trong các bản 2.0.x. Các class/package từng được đổi chỗ; dependency “trông tương tự” có thể gây compile error hoặc tạo bean khác.
+Verify branch-specific imports, e.g. `JdbcChatMemoryRepository` in `org.springframework.ai.chat.memory.repository.jdbc` on 2.0.x. Classes/packages moved across versions; similar-looking dependencies can cause compile errors or instantiate the wrong bean.
 
-### 5.6. Hợp đồng test cho nhánh 1.x → 2.0
+### 5.6. Test Contract for 1.x → 2.0
 
-| Kiểm tra | Tiêu chí đạt |
+| Check | Passing Criterion |
 | --- | --- |
-| Schema | Có cột/index `sequence_id`, không còn null trong dữ liệu đã migrate. |
-| Readback | Message theo conversation giữ count và thứ tự khả dụng, không lẫn tenant. |
-| Timestamp | Thời gian nguồn không bị gán lại hàng loạt thành ngày migration. |
-| Message metadata | Test so sánh bằng role/text/source thay vì mặc định `Message.equals`. |
-| Advisor | ChatClient vẫn truyền đúng conversation ID, không sinh ID mới mỗi request. |
-| Restart | Instance mới đọc được cùng dữ liệu đã commit. |
-| Cùng lúc nhiều bản | Không để writer cũ và mới tranh nhau schema mà không có kế hoạch. |
-| Rollback | Đã thử boot code cũ với schema mới trên bản sao; không tự giả định tương thích ngược. |
+| Schema | `sequence_id` column/index present; zero nulls across migrated rows. |
+| Readback | Per-conversation counts and usable order preserved; zero cross-tenant mixing. |
+| Timestamp | Source timestamps not overwritten en masse with migration date. |
+| Message metadata | Assertions compare role/text/source rather than naive `Message.equals`. |
+| Advisor | `ChatClient` passes valid conversation IDs; no fresh ID minted per request. |
+| Restart | Fresh instance reads identical committed data. |
+| Multi-version overlap | Old and new writers never contend on schema without coordination. |
+| Rollback | Tested booting old code against new schema on a clone; never assume backward compatibility. |
 
 ---
 
-## 6. Khi chuyển sang Session Memory: thiết kế dữ liệu đích
+## 6. When Moving to Session Memory: Designing Target Data
 
-### 6.1. Cấu trúc ba bảng Session JDBC
+### 6.1. Three JDBC Session Tables
 
 ~~~text
 AI_SESSION
   session_id / id, created_at, expires_at, metadata JSON,
-  event_version và dữ liệu session.
+  event_version, and session data.
 
 AI_SESSION_INDEX
-  session_id, attr_name, attr_value cho metadata được index.
+  session_id, attr_name, attr_value for indexed metadata.
 
 AI_SESSION_EVENT
   event_id, session_id, seq, event_type, message_type,
-  message_content, payload JSON, timestamp/metadata theo schema.
+  message_content, payload JSON, timestamp/metadata per schema.
 ~~~
 
-Tên cột chi tiết phụ thuộc script SQL **của version đang deploy**. Đừng viết DDL thủ công dựa vào sơ đồ minh họa này; dùng script chính thức hoặc migration copy đúng phiên bản để không thiếu constraint/index.
+Exact column names depend on the SQL script **of the version you deploy**. Never hand-write DDL from this conceptual diagram; use the official version script or reviewed migration so constraints and indexes are complete.
 
-`AI_SESSION_EVENT` là **append-only** trong quá trình sử dụng bình thường: compact thêm boundary event chứ không sửa/xóa các event cũ. Khi xóa cả session hoặc hết hạn theo policy, repository có thể xóa cả event log. Session metadata và index phục vụ tra cứu; chúng **không tự chứng minh quyền sở hữu** khi caller truyền một session ID trái quyền.
+`AI_SESSION_EVENT` is **append-only** during normal operation: compaction appends a boundary event instead of editing or deleting older events. On full session deletion or policy expiry, the repository can delete the event log. Session metadata and indexes enable lookups; they **do not prove ownership** if a caller passes an unauthorized session ID.
 
-### 6.2. Hai lớp view của Session
+### 6.2. Two Session Views
 
 ~~~mermaid
 flowchart TD
-    T["Session event log toàn bộ"] --> A["getEvents(id, EventFilter.all())"]
+    T["Full session event log"] --> A["getEvents(id, EventFilter.all())"]
     T --> V["EventFilter.active() / getActiveMessages(id)"]
-    V --> P["Prompt cho mô hình"]
-    T --> R["Recall / audit / transcript có quyền"]
+    V --> P["Prompt for model"]
+    T --> R["Authorized recall / audit / transcript"]
     C["COMPACTION boundary"] --> V
     C -.-> T
 ~~~
 
-- `getEvents(id, EventFilter.all())` giúp truy cập toàn log (theo quyền), kể cả các events được compaction che khỏi active view.
-- `getActiveMessages(id)` trả các message hiện tại để xây prompt.
-- Window của Session có thể là `EventFilter.lastN` hoặc compaction theo turn; không thể coi `maxMessages(20)` của Chat Memory là tương đương tuyệt đối với “20 events” trong Session.
-- `COMPACTION` và synthetic summary được Session tạo khi cần. **Không tự nhập các sự kiện này từ Chat Memory cũ** nếu nguồn chưa hề có chúng.
+- `getEvents(id, EventFilter.all())` accesses the full log (with authorization), including events hidden from the active view by compaction.
+- `getActiveMessages(id)` returns current messages for prompt assembly.
+- Session windows may use `EventFilter.lastN` or turn-based compaction; never equate legacy `maxMessages(20)` 1:1 with "20 events" in Session.
+- `COMPACTION` and synthetic summaries are generated by Session as needed. **Never fabricate these from legacy Chat Memory** if the source never had them.
 
-### 6.3. Bảng ánh xạ loại message/event
+### 6.3. Message/Event Type Mapping Table
 
-| Nguồn | Đích gợi ý | Cần lưu ý |
+| Source | Suggested Target | Notes |
 | --- | --- | --- |
-| `UserMessage` | MESSAGE event mang UserMessage | Dữ liệu user đầu một turn, giữ đúng thứ tự. |
-| `AssistantMessage` văn bản | MESSAGE event mang AssistantMessage | Một turn có thể có nhiều response/tool rounds; không tự ghép bừa. |
-| `SystemMessage` | Thường đưa về cấu hình application; chỉ lưu nếu policy cho phép | Session Service mặc định không cho lưu SystemMessage; có opt-in. |
-| Assistant có tool calls | MESSAGE event với message parts/tool call schema thích hợp | Chỉ nhập nếu nguồn thật sự có message loại đó. |
-| `ToolResponseMessage` | MESSAGE event có tool correlation còn nguyên | Tránh tạo tool result giả hoặc lẻ cặp. |
-| Summary đang có | Document/provenance hoặc sự kiện ứng dụng riêng | Không nhập như synthetic compaction mặc định nếu không rõ semantics. |
-| Legacy metadata | Metadata session/event được allowlist | Không mặc định mọi metadata cũ được repository round-trip. |
-| Source time | `SessionEvent.timestamp` khi có bằng chứng đáng tin | Thứ tự append dựa vào seq, không dựa vào timestamp. |
+| `UserMessage` | `MESSAGE` event carrying `UserMessage` | Starts a turn; preserve exact ordering. |
+| Text `AssistantMessage` | `MESSAGE` event carrying `AssistantMessage` | One turn may have multiple responses/tool rounds; never merge arbitrarily. |
+| `SystemMessage` | Usually move to app config; store only if policy allows | `SessionService` rejects `SystemMessage` by default; requires opt-in. |
+| Assistant with tool calls | `MESSAGE` event with appropriate message parts / tool-call schema | Import only if the source actually persisted such messages. |
+| `ToolResponseMessage` | `MESSAGE` event preserving tool correlation | Never invent fake tool results or orphaned pairs. |
+| Existing summary | Document/provenance or custom app event | Do not import as synthetic compaction by default unless semantics match. |
+| Legacy metadata | Allowlisted session/event metadata | Never assume every legacy metadata entry round-trips automatically. |
+| Source time | `SessionEvent.timestamp` when backed by reliable evidence | Append order relies on `seq`, not `timestamp`. |
 
-`SessionEvent` có ID, timestamp, session ID và metadata. `JdbcSessionRepository` serialize message content/payload gồm `MessagePart` và những loại tool/media mới tốt hơn Chat Memory cũ, nhưng **nó không thể khôi phục tool events mà backend cũ chưa từng lưu**.
+`SessionEvent` has an ID, timestamp, session ID, and metadata. `JdbcSessionRepository` serializes message contents/payloads including `MessagePart` and newer tool/media types better than legacy Chat Memory, yet **cannot recover tool events that the legacy backend never stored**.
 
-### 6.4. Chọn chiến lược session ID
+### 6.4. Choosing a Session ID Strategy
 
-Hai lựa chọn hợp lệ:
+Two valid options:
 
-1. Dùng lại internal conversation key cũ làm session ID, **nếu** không có va chạm xuyên tenant, policy cho phép và app có mapping/ACL đúng.
-2. Sinh session ID mới và lưu mapping versioned giữa public conversation, legacy key và target session ID.
+1. Reuse the legacy internal conversation key as session ID, **if** no cross-tenant collisions exist, policy allows it, and the app enforces proper mapping/ACLs.
+2. Mint new session IDs and store a versioned mapping between public conversation, legacy key, and target session ID.
 
-Ví dụ schema mapping **do ứng dụng tự tạo**, không phải bảng Spring AI:
+Example **application-defined** mapping schema (not a Spring AI table):
 
 ~~~sql
 CREATE TABLE app_memory_migration_mapping (
@@ -362,32 +361,31 @@ CREATE TABLE app_memory_migration_mapping (
 );
 ~~~
 
-Nếu đã có bảng conversation với ID mapping chuẩn, nên **mở rộng bảng/bản ghi hiện có** hoặc dùng bảng migration có lifecycle riêng, không duy trì hai nguồn quyền mâu thuẫn. Trường `tenant_id` là điều kiện phân vùng, còn quyền owner/membership phải được kiểm tra ở service khi đọc/ghi. Bảng trên là minh họa để thảo luận, cần constraint/index/rollback theo DB thực tế.
-
+If an existing conversation table already tracks canonical IDs, **extend that table/record** or manage a dedicated migration table with its own lifecycle rather than maintaining two conflicting authorization sources. `tenant_id` partitions scope, while owner/membership permissions must still be checked in the service on every read/write. This table is illustrative; add real DB constraints, indexes, and rollback DDL.
 
 ---
 
-## 7. Xây trình chuyển đổi có thể kiểm thử và chạy lại an toàn
+## 7. Building a Testable, Safely Re-Runnable Importer
 
-### 7.1. Tách export, normalize, import và verify
+### 7.1. Separate Export, Normalize, Import, and Verify
 
 ~~~mermaid
 flowchart LR
-    S["Nguồn có quyền / snapshot"] --> E["Exporter"]
-    E --> N["Normalizer: thứ tự, role, policy"]
+    S["Authorized source / snapshot"] --> E["Exporter"]
+    E --> N["Normalizer: order, role, policy"]
     N --> V{"Validate"}
-    V -->|FAIL| Q["Quarantine + báo cáo, không import mù"]
-    V -->|PASS| I["Importer: tạo session + append events"]
-    I --> R["Readback toàn event log"]
-    R --> C["Compare source snapshot vs target"]
-    C --> M["Mark migrated / retry có kiểm soát"]
+    V -->|FAIL| Q["Quarantine + report; no blind import"]
+    V -->|PASS| I["Importer: create session + append events"]
+    I --> R["Read back full event log"]
+    R --> C["Compare source snapshot vs. target"]
+    C --> M["Mark migrated / controlled retry"]
 ~~~
 
-Mỗi giai đoạn cần input/output có schema, version và checksum/manifest. Chỉ chuyển **các message đã được phép giữ** vào target. Không log raw user text dưới dạng `INFO` để hỗ trợ debugging. Trong một sự cố, chạy lại một conversation phải **không** nhân đôi event đã chuyển.
+Each stage needs schema-defined, versioned inputs/outputs and checksums/manifests. Only import **policy-permitted messages** into the target. Never log raw user text at `INFO` level for debugging. On incident recovery, re-running a conversation must **never** duplicate already-imported events.
 
-### 7.2. Chuẩn hóa một record nguồn
+### 7.2. Normalizing a Source Record
 
-Một record trung gian **minh họa**:
+An **illustrative** intermediate record:
 
 ~~~text
 tenantId        = "tenant-test"
@@ -398,15 +396,15 @@ sourceStore     = "jdbc-chat-memory"
 sourceVersion   = "2.0.2"
 sourceOrdinal   = 17
 sourceRole      = "ASSISTANT"
-sourceCreatedAt = "2026-01-15T08:30:10Z" (chỉ nếu có nguồn tin cậy)
-message         = Message object đã deserialize/được phép
+sourceCreatedAt = "2026-01-15T08:30:10Z" (only if a trusted source exists)
+message         = deserialized/permitted Message object
 policyVersion   = "privacy-v3"
 deleted         = false
 ~~~
 
-`sourceOrdinal` phải là thứ tự có thể xác nhận theo từng hội thoại, không tự lấy timestamp ngẫu nhiên để gán thứ tự. Record của source không hỗ trợ media/tool hoặc đã hết hạn phải được **loại đúng chính sách** và ghi lý do không kèm nội dung thô.
+`sourceOrdinal` must reflect verifiable per-conversation ordering, never invented from arbitrary timestamps. Source records with unsupported media/tools or expired retention must be **excluded per policy** with a reason code logged without raw content.
 
-### 7.3. Java minh họa import message vào SessionService 2.1
+### 7.3. Illustrative Java Importing Messages into SessionService 2.1
 
 ~~~java
 import java.time.Duration;
@@ -420,7 +418,7 @@ import org.springframework.ai.session.SessionAttributes;
 import org.springframework.ai.session.SessionEvent;
 import org.springframework.ai.session.SessionService;
 
-// Các record/service dưới đây thuộc ứng dụng, không phải Spring AI.
+// The records/services below belong to the application, not Spring AI.
 record ImportedMessage(
         String stableEventId,
         Instant createdAt,
@@ -445,8 +443,8 @@ final class SessionHistoryImporter {
     void importVerifiedSnapshot(AuthorizedMigration source) {
         Objects.requireNonNull(source);
 
-        // Chỉ caller migration đã kiểm tra owner/tenant mới tạo
-        // AuthorizedMigration; không lấy session ID từ user payload.
+        // Only a migration caller that already verified owner/tenant creates
+        // AuthorizedMigration; never take session ID from user payload.
         sessions.findOrCreate(
                 CreateSessionRequest.builder()
                         .id(source.targetSessionId())
@@ -462,8 +460,8 @@ final class SessionHistoryImporter {
                         .build()
         );
 
-        // Đầu vào ĐÃ được validate có thứ tự, loại Message và
-        // không chứa các dữ liệu bị policy cấm persist.
+        // Input HAS ALREADY been validated for order, Message types, and
+        // absence of policy-prohibited data.
         for (ImportedMessage item : source.messages()) {
             SessionEvent event = SessionEvent.builder()
                     .id(item.stableEventId())
@@ -479,33 +477,33 @@ final class SessionHistoryImporter {
 }
 ~~~
 
-**Đây là ví dụ về API nhập event**, không phải công cụ migration production hoàn chỉnh. `AuthorizedMigration` và `ImportedMessage` là kiểu của ứng dụng, còn pipeline phía trước phải xác thực mapping, nguồn thời gian, role, dữ liệu nhạy cảm, trạng thái xóa, thứ tự và quyền. Nếu source không có timestamp tin cậy, không nên chế một thời điểm lịch sử có độ chính xác giả; dùng thời điểm import có gắn provenance hoặc một chiến lược rõ ràng và test.
+**This illustrates the event-import API**, not a complete production migration tool. `AuthorizedMigration` and `ImportedMessage` are application types, and the upstream pipeline must verify mappings, timestamps, roles, sensitive data, deletion status, ordering, and permissions. If the source lacks trustworthy timestamps, never synthesize fake historical precision; use import time tagged with provenance or an explicit tested strategy.
 
-**Lưu ý hiệu lực TTL:** `CreateSessionRequest.timeToLive(Duration.ofDays(30))` ở đây chỉ minh họa, **không** có nghĩa mọi hội thoại được phép tăng retention thêm 30 ngày khi import. Trong triển khai thật, tính thời hạn còn lại từ chính sách và thời điểm nguồn đã được phép; trường hợp hết hạn phải bỏ qua/xóa theo policy, không được tạo session mới sống lâu hơn vô căn cứ.
+**TTL warning:** `CreateSessionRequest.timeToLive(Duration.ofDays(30))` here is illustrative — it does **not** mean every conversation should have its retention extended by 30 days on import. In production, compute remaining TTL from policy and authorized source timestamps; skip or purge expired sessions rather than extending lifetimes unjustifiably.
 
-### 7.4. Event ID ổn định cho idempotent retry
+### 7.4. Stable Event IDs for Idempotent Retries
 
-`JdbcSessionRepository` trong Spring AI 2.1 có cơ chế: append một `SessionEvent` với **cùng event ID** đã commit trong cùng session sẽ là no-op; dùng ID đó ở session khác phải bị từ chối. Nhưng nếu mỗi lần chạy import lại gọi `SessionEvent.builder()` với ID UUID ngẫu nhiên mới, retry vẫn tạo **event trùng nội dung**.
+`JdbcSessionRepository` in Spring AI 2.1 provides this contract: appending a `SessionEvent` with **the same event ID** already committed in the same session is a no-op; reusing that ID in a different session must be rejected. However, if each import retry calls `SessionEvent.builder()` with a brand-new random UUID, retries will still create **duplicate content events**.
 
-Cần xây `stableEventId` từ source identity + ordinal đã được đảm bảo không đổi, hoặc quản lý một bảng mapping migration cấp ID trước lần append đầu:
+Derive `stableEventId` deterministically from immutable source identity + ordinal, or store issued IDs in a migration mapping table before the first append:
 
 ~~~text
 source = ("jdbc-legacy", legacyKey, sourceOrdinal=17)
   -> stableEventId = "migration-generated-uuid-stored-once"
 
-retry cùng sourceOrdinal
-  -> đọc lại stableEventId đã cấp
-  -> appendEvent với đúng ID đó
-  -> repository xử lý như replay/no-op.
+retry with same sourceOrdinal
+  -> look up issued stableEventId
+  -> appendEvent with that exact ID
+  -> repository handles as replay/no-op.
 ~~~
 
-Không tính UUID theo raw prompt, không dùng hash message text làm khóa duy nhất: hai message hợp lệ có thể có cùng nội dung, và hash raw text tạo thêm dữ liệu nhạy cảm. Nếu dùng UUIDv5 từ một namespace, nguồn gồm stable ID + ordinal phải được đánh giá không rò identity, và vẫn cần kiểm soát va chạm/nguồn quyền.
+Never compute UUIDs from raw prompts or hash message text as a unique key: two legitimate turns can share identical text, and hashing raw text creates additional sensitive artifacts. If using UUIDv5 under a namespace, verify the inputs (stable ID + ordinal) leak no identity and check for collisions/scope.
 
-### 7.5. Không coi append idempotent là toàn bộ transaction
+### 7.5. Do Not Mistake Idempotent Appends for Whole-Import Transactions
 
-Từng `appendEvent` trong vòng lặp có thể commit trước khi event sau gặp lỗi. Với ID ổn định, retry có thể tiếp tục; tuy nhiên, một session **một nửa đã import** không nên được mở cho traffic mới.
+Individual `appendEvent` calls inside a loop can commit before a later event fails. Stable IDs let retries resume; still, a **half-imported** session must never be exposed to live user traffic.
 
-Giữ state ở bảng mapping hoặc migration control:
+Track state in a mapping or migration-control table:
 
 ~~~text
 DISCOVERED
@@ -516,265 +514,264 @@ DISCOVERED
   -> NEW_ACTIVE
   -> FINALIZED
 
-Bất kỳ lỗi:
-  -> FAILED_NEEDS_REVIEW (không route user vào session dở dang)
+Any error:
+  -> FAILED_NEEDS_REVIEW (never route users into an incomplete session)
 ~~~
 
-Cần transition nguyên tử ở service DB/lock theo conversation, không chỉ lưu một flag trong RAM. Khi retry, kiểm tra session metadata/ownership hiện hữu trước append; `findOrCreate` trả session đã tồn tại, **không tự xác minh** nó đúng tenant. Nếu target session ID đã thuộc actor khác, dừng và báo vi phạm nghiêm trọng.
+Perform state transitions atomically in the service DB with per-conversation locks, not in-memory flags. On retry, verify existing session metadata/ownership before appending; `findOrCreate` returns an existing session **without verifying** tenant match. If the target session ID already belongs to another actor, halt and raise a critical security alert.
 
-### 7.6. Batch append và optimistic concurrency
+### 7.6. Batch Append and Optimistic Concurrency
 
-SessionService 2.1 có `getEventVersion(sessionId)` và `appendEvents(sessionId, events, expectedVersion)`. Batch append yêu cầu version chưa thay đổi và trả `false` nếu có concurrent writer (theo contract). Nếu import dùng batch:
+Spring AI 2.1 `SessionService` exposes `getEventVersion(sessionId)` and `appendEvents(sessionId, events, expectedVersion)`. Batch append requires the version to remain unchanged and returns `false` on concurrent modification (per contract). When using batches:
 
-1. Đọc version.
-2. Đọc trạng thái session/ACL và các event ID đã có.
-3. Chuẩn bị batch gồm event IDs ổn định.
-4. Append với expected version.
-5. Nếu trả `false`, đọc lại và tính batch còn thiếu, không tự retry mù với danh sách có thể đã lỗi thời.
+1. Read the current version.
+2. Read session/ACL state and existing event IDs.
+3. Assemble the batch with stable event IDs.
+4. Append with `expectedVersion`.
+5. If `false` returns, reload and recompute the remaining batch rather than blindly retrying a stale list.
 
-Đừng tự tách một transaction batch thành nhiều write mà vẫn báo “nguyên tử toàn bộ”. Với khối lượng lớn, có thể import theo batch có checkpoint; phải định nghĩa cách xử lý trạng thái partial và readback sau từng batch.
+Never split a batch across multiple separate writes while claiming "whole-batch atomicity." For large histories, checkpointed sub-batches can work provided partial states and post-batch readbacks are explicitly handled.
 
 ---
 
-## 8. Phân quyền, riêng tư và chính sách xóa trong migration
+## 8. Authorization, Privacy, and Deletion Policies During Migration
 
-### 8.1. ID không phải bằng chứng quyền
+### 8.1. An ID Is Not Proof of Authorization
 
-`ChatMemory.CONVERSATION_ID` và `MemoryAdvisor.CONVERSATION_ID` là khóa định danh history. Không đưa trực tiếp giá trị từ request JSON hoặc từ mô hình vào API đọc kho mới.
+`ChatMemory.CONVERSATION_ID` and `MemoryAdvisor.CONVERSATION_ID` are history identifier keys. Never pass raw values from JSON payloads or model outputs directly into target-store reads.
 
-Một tầng ứng dụng:
+Application layer:
 
 ~~~text
 AuthenticatedPrincipal + tenant
   -> ConversationAccessService.requireReadable/requireWritable(publicId)
   -> app_conversation (owner, members, status)
-  -> internalLegacyKey hoặc targetSessionId
+  -> internalLegacyKey or targetSessionId
   -> ChatMemory / SessionService
 ~~~
 
-Chuyển đổi mapping không được vô tình cấp một user mới quyền đọc lịch sử cũ chỉ vì ID giống nhau. Với chat được chia sẻ, xác minh READ/WRITE/DELETE tách riêng, nhất là khi Advisor ghi User/Assistant messages ở lượt mới.
+Migration mappings must never accidentally grant a new user access to someone else's old history due to ID reuse. For shared chats, enforce `READ`/`WRITE`/`DELETE` separately, especially because Advisors write new User/Assistant messages on follow-up turns.
 
-### 8.2. Metadata không thay authorization
+### 8.2. Metadata Does Not Replace Authorization
 
-Session JDBC index `SessionAttributes.PRINCIPAL_NAME`; ứng dụng có thể cấu hình index thêm `tenantId` để tìm session. Nhưng truy vấn theo metadata **không phải ACL hoàn chỉnh**. Nếu actor thuộc nhiều tenant, quyền có thể bị thu hồi, hoặc một session được share, phải kiểm tra nguồn quyền nghiệp vụ trước khi đọc event log hay active view.
+Session JDBC indexes `SessionAttributes.PRINCIPAL_NAME`, and apps can index `tenantId` for lookups. Yet metadata queries **are not full ACLs**. If an actor spans multiple tenants, has permissions revoked, or accesses a shared session, verify business-level permissions before reading the event log or active view.
 
 ~~~text
-Session metadata có:
+Session metadata has:
   principalName = "user-123"
   tenantId      = "tenant-A"
 
-Điều đó KHÔNG thay thế:
-  actor hiện tại có quyền READ/WRITE trên publicConversationId?
-  session còn ACTIVE, chưa bị delete/tombstone?
+That DOES NOT replace:
+  does the current actor have READ/WRITE permission on publicConversationId?
+  is the session still ACTIVE, not deleted/tombstoned?
 ~~~
 
-### 8.3. Không được hồi sinh dữ liệu đã xóa
+### 8.3. Never Resurrect Deleted Data
 
-Một snapshot tạo hôm qua có thể chứa conversation mà người dùng vừa yêu cầu xóa. Một worker import chạy hôm nay nếu chỉ đọc snapshot sẽ **hồi sinh** dữ liệu bị xóa trong Session mới.
+A snapshot taken yesterday might include a conversation the user asked to delete today. An import worker reading only that snapshot will **resurrect** deleted data in the new Session store.
 
-Giải pháp:
+Mitigation:
 
-- Xác định watermark snapshot và chuỗi delete/tombstone events đến thời điểm cutover.
-- Trước mỗi import và trước publish session, kiểm tra trạng thái conversation tại nguồn có thẩm quyền.
-- Khi delete đang cạnh tranh với import, dùng version fencing hoặc lock để quyết định ai thắng.
-- Chặn write của indexing job đến muộn vào Vector Store/summary.
-- Xóa mọi bản dẫn xuất theo source/version khi policy yêu cầu.
-- Không phục hồi message đã bị retention policy loại bỏ chỉ để đạt tỷ lệ đếm cao.
+- Track snapshot watermarks and delete/tombstone events all the way to cutover.
+- Before importing and before publishing a session, check authoritative conversation status.
+- When deletes race against imports, use version fencing or locks to decide the winner deterministically.
+- Block late indexing jobs from writing into Vector Stores or summaries.
+- Purge all derived artifacts by source/version whenever policy requires.
+- Never restore messages removed by retention policies merely to boost import counts.
 
-### 8.4. Không sửa nội dung lịch sử để “tối ưu” bí mật một cách âm thầm
+### 8.4. Never Silently Alter History Content to "Optimize" Secrets
 
-Trong quá trình import, có thể áp dụng `MemoryWritePolicy`/DLP để loại/redact dữ liệu không nên lưu ở target. Nhưng việc này là **chuyển đổi có chủ đích**, không phải sao chép byte-for-byte. Cần lưu:
+During import, you may apply `MemoryWritePolicy`/DLP to strip or redact disallowed content. Recognize this as a **deliberate transformation**, not a byte-for-byte copy. Record:
 
-- Version policy đã dùng.
-- Số lượng allowed/redacted/dropped/rejected theo kiểu dữ liệu.
-- Trạng thái cần người có quyền review khi message không hỗ trợ.
-- Tác động tới chất lượng câu hỏi nối tiếp.
-- Cơ chế xóa bản gốc nếu phạm vi/chính sách đòi hỏi.
+- The policy version applied.
+- Counts of allowed, redacted, dropped, and rejected records by type.
+- Review status when messages are unsupported.
+- Impact on follow-up question quality.
+- Mechanisms to purge originals if scope/policy requires.
 
-Không log bản trước/sau với raw secret. Tránh dùng một LLM tóm tắt lịch sử nhạy cảm để migration mà chưa có phê duyệt về dữ liệu được gửi provider.
+Never log before/after diffs containing raw secrets. Avoid sending sensitive histories through an LLM summarizer during migration without explicit data-processing approval.
 
-### 8.5. Mã hóa, sao lưu và quyền vận hành
+### 8.5. Encryption, Backups, and Operational Access
 
-Backup, snapshot hoặc export trung gian là **bản sao của dữ liệu người dùng**. Phải mã hóa lúc lưu và truyền khi chính sách yêu cầu, giới hạn quyền migration account, TTL ngắn, audit truy cập và kế hoạch purge sau khi hoàn tất.
+Backups, snapshots, and staging exports are **copies of user data**. Encrypt at rest and in transit per policy, scope migration account privileges tightly, set short TTLs, audit access, and schedule post-migration purging.
 
-Một tài khoản DBA có quyền đọc bảng không tự cho phép nhóm vận hành export toàn bộ cuộc trò chuyện sang CI log. Khi dùng dataset thật trong staging, cần kiểm soát dữ liệu hoặc ẩn danh theo chính sách.
-
+A DBA account with table read access does not automatically authorize copying full user conversations into CI logs. When testing with realistic datasets in staging, apply strict data governance or anonymization per policy.
 
 ---
 
-## 9. Chọn chiến lược cutover và đồng bộ dữ liệu
+## 9. Choosing Cutover and Data Sync Strategies
 
-### 9.1. Phương án A — Đóng băng write, backfill rồi đổi tuyến
+### 9.1. Option A — Freeze Writes, Backfill, Then Switch Routing
 
 ~~~mermaid
 flowchart LR
-    F["Tạm dừng write theo conversation"] --> S["Snapshot nhất quán"]
-    S --> I["Import vào Session"]
-    I --> V["Readback + so sánh"]
-    V --> C{"Đạt ngưỡng?"}
-    C -->|Có| N["Route conversation sang Session"]
-    C -->|Không| O["Giữ tuyến cũ, điều tra"]
-    N --> W["Mở write trên target"]
+    F["Pause writes per conversation"] --> S["Consistent snapshot"]
+    S --> I["Import into Session"]
+    I --> V["Readback + compare"]
+    V --> C{"Meets thresholds?"}
+    C -->|Yes| N["Route conversation to Session"]
+    C -->|No| O["Keep legacy route; investigate"]
+    N --> W["Open writes on target"]
 ~~~
 
-**Ưu điểm:** Dễ lập luận nhất về thứ tự và không mất các messages phát sinh trong lúc migration.
+**Pros:** Simplest ordering guarantees and zero messages lost mid-migration.
 
-**Nhược điểm:** Có cửa sổ read-only hoặc tạm gián đoạn chat; phải xử lý stream/tool loops và job đang chạy trước khi chốt snapshot.
+**Cons:** Introduces a brief read-only window or chat pause; requires draining active streams, tool loops, and background jobs before snapshotting.
 
-Phù hợp khi downtime nhỏ có thể chấp nhận, conversation count vừa phải, hoặc muốn giảm rủi ro hơn tối ưu thời gian chuyển.
+Best when short downtime is acceptable, conversation counts are moderate, or minimizing risk outweighs zero-downtime complexity.
 
-### 9.2. Phương án B — Snapshot + change capture/outbox
+### 9.2. Option B — Snapshot + Change Capture / Outbox
 
 ~~~text
-T0: ghi nhận migration watermark W0
-T1: chụp dữ liệu source đúng snapshot
-T2: backfill đến W0
-T3: nhận các writes/deletes sau W0 qua outbox/CDC đáng tin
-T4: replay phần delta vào Session theo thứ tự/idempotency
-T5: chặn write ngắn, drain delta đến cutover watermark W1
-T6: verify, rồi chuyển tuyến
+T0: record migration watermark W0
+T1: capture source data matching snapshot
+T2: backfill up to W0
+T3: receive writes/deletes after W0 via reliable outbox/CDC
+T4: replay deltas into Session in order/idempotency
+T5: briefly fence writes, drain deltas up to cutover watermark W1
+T6: verify, then switch routing
 ~~~
 
-Kế hoạch này chỉ đúng nếu **có nguồn delta** cung cấp đủ dữ liệu và thứ tự. `ChatMemoryRepository.saveAll` theo hợp đồng thay toàn bộ danh sách message; bảng legacy có thể chỉ giữ window, không phải append-only event log. Một CDC ghi nhận thay đổi rows có thể không đủ để dựng **tất cả user turns đã từng xảy ra**, đặc biệt với eviction hoặc xóa/ghi lại window.
+This works only if a **reliable delta source** captures complete payloads and ordering. `ChatMemoryRepository.saveAll` replaces whole message lists by contract; legacy tables may hold only windows rather than append-only logs. Row-level CDC may fail to reconstruct **all historical user turns**, especially under eviction or window rewrites.
 
-Nếu yêu cầu full history, cần outbox/transcript event source được thiết kế từ trước. Không gọi “CDC sẽ phục hồi mọi lịch sử” khi source không lưu mọi message.
+If full history is required, build an outbox or transcript event source upfront. Never claim "CDC will recover all history" when the source table never retained every message.
 
-### 9.3. Phương án C — Dual-write có điều phối
+### 9.3. Option C — Coordinated Dual-Write
 
-Một luồng user mới đi qua **một** service kiểm soát ghi, rồi ghi cả old và new:
+New user turns pass through **one** authoritative write-control service that writes to both old and new stores:
 
 ~~~mermaid
 flowchart TD
-    U["Một user turn có turnId/idempotency"] --> A["AuthorizedConversationService"]
+    U["Single user turn with turnId/idempotency"] --> A["AuthorizedConversationService"]
     A --> O["Old ChatMemory write"]
     A --> N["Session event append"]
-    O --> J["Write journal / trạng thái đối soát"]
+    O --> J["Write journal / reconciliation state"]
     N --> J
-    J --> C["Đối soát và retry phần thiếu"]
+    J --> C["Reconcile and retry gaps"]
 ~~~
 
-**Cảnh báo:** Dual-write vào hai database/kiểu lưu trữ thường không có một transaction ACID bao cả model call và hai writes. Một bên có thể thành công, bên kia fail. Không mặc định gọi hai API và tiếp tục trả success là đã đồng bộ hoàn toàn.
+**Warning:** Dual-writing across two databases/models rarely shares a single ACID transaction covering both the model call and both writes. One write can succeed while the other fails. Never call both APIs and return success blindly assuming full sync.
 
-Thiết kế cần:
+Design requirements:
 
-- `turnId`/`eventId` ổn định, lưu từ tầng ứng dụng trước khi ghi.
-- Journal/outbox ghi trạng thái theo từng backend.
-- Chính sách một nguồn authoritative tại mỗi giai đoạn.
-- Retry phía đích có idempotency và thứ tự.
-- Quy tắc khi old/new khác nhau, nhất là eviction và tool events.
-- Hành động xóa/thu hồi quyền được truyền và xử lý **ưu tiên** để tránh data resurrection.
-- Giới hạn thời gian dual-write; không để “chạy song song mãi” vì khó audit và tăng chi phí.
+- Stable `turnId`/`eventId` persisted at the app layer before writing.
+- Journal/outbox tracking per-backend status.
+- Clear policy designating one authoritative source at each stage.
+- Idempotent, ordered retries toward the secondary target.
+- Explicit rules when old and new diverge, especially for eviction and tool events.
+- Deletions and permission revocations propagated with **priority** to prevent data resurrection.
+- Time-boxed dual-write period; never leave "running both forever," which complicates audits and doubles cost.
 
-### 9.4. Cẩn thận với replay câu trả lời của mô hình
+### 9.4. Beware of Replaying Model Replies
 
-Để chuyển history, **không** gọi lại ChatModel cho các câu hỏi cũ nhằm “tạo lại phản hồi”. Điều đó:
+To migrate history, **never** re-invoke `ChatModel` on past user prompts to "regenerate replies." Doing so:
 
-- Có thể sinh câu trả lời khác lịch sử thật.
-- Có thể chạy lại tool gây side effects như gửi email, chuyển tiền, ghi DB.
-- Có chi phí token và quyền dữ liệu không cần thiết.
-- Làm mất provenance: dữ liệu mới tạo bị giả như lời đã nói trước đây.
+- Produces answers differing from actual history.
+- Re-executes side-effecting tools (emails, payments, DB mutations).
+- Incurs unnecessary token costs and data-exposure risks.
+- Breaks provenance by pretending newly generated text was spoken earlier.
 
-Migration nên **chuyển sự kiện đã được lưu**, không tái chạy nghiệp vụ. Chỉ dùng fake model và nguồn dữ liệu giả cho kiểm thử hành vi của hệ mới.
+Migration must **transfer stored events**, not replay live business execution. Reserve fake models and synthetic fixtures for testing the new system's behavior.
 
-### 9.5. So sánh ba phương án
+### 9.5. Comparing the Three Options
 
-| Tiêu chí | Freeze + backfill | Snapshot + CDC/outbox | Dual-write |
+| Criterion | Freeze + Backfill | Snapshot + CDC/Outbox | Dual-Write |
 | --- | --- | --- | --- |
-| Độ phức tạp | Thấp–trung bình | Cao | Cao |
-| Cửa sổ gián đoạn | Có | Thường ngắn | Có thể rất ngắn |
-| Yêu cầu nguồn delta | Không | Có, đầy đủ và có thứ tự | Journal và idempotency |
-| Rủi ro trùng/mất event | Thấp nếu kiểm soát writer | Phụ thuộc delta & watermark | Phụ thuộc xử lý partial write |
-| Khả năng rollback | Dễ hơn trước khi mở write mới | Cần replay delta ngược | Cần xác định nguồn authoritative |
-| Phù hợp | Lần chuyển đầu, tải vừa | Nhiều conversation, cần ít downtime | Hệ có outbox/observability tốt |
+| Complexity | Low–medium | High | High |
+| Disruption window | Yes | Usually short | Potentially minimal |
+| Delta source needed | No | Yes, complete and ordered | Journal and idempotency |
+| Duplicate/lost event risk | Low if writers fenced | Depends on delta & watermark | Depends on partial-write handling |
+| Rollback ease | Easier before opening target writes | Needs reverse delta replay | Needs clear authoritative source |
+| Best fit | First migration, moderate load | Many conversations, tight downtime | Systems with strong outboxes & observability |
 
-Không có chiến lược “tốt nhất” độc lập với sản phẩm. Ưu tiên phương án ít rủi ro nhất đáp ứng SLO gián đoạn, khả năng backfill và chính sách dữ liệu.
-
----
-
-## 10. Lập playbook theo pha và checkpoint
-
-### Pha 0 — Khảo sát và chốt phạm vi
-
-- Ghi version Spring AI, Spring Boot, Java, JDBC driver, starter, các bean Memory/Session/Vector Store.
-- Chốt backend/source schema và nơi lưu transcript có hay không.
-- Kiểm kê các writer: ChatClient, ChatModel trực tiếp, tool callbacks, batch jobs, summary/index workers.
-- Phân loại dữ liệu: private, shareable, expired, tombstoned, tool-only, media và nội dung chưa được policy hỗ trợ.
-- Chốt cấp quyền: ai duyệt migration, ai có quyền đọc/ghi, ai có quyền khôi phục.
-- Chốt SLO: downtime, tỷ lệ lỗi, latency, token/cost và thời hạn rollback.
-
-**Checkpoint:** Có migration manifest, bộ data fixtures và tiêu chí go/no-go được duyệt.
-
-### Pha 1 — Chuẩn bị target và dự phòng
-
-- Tạo backup/restore drill trên DB nguồn; xác nhận backup **có thể khôi phục** chứ không chỉ file tồn tại.
-- Áp dụng schema Session JDBC theo script version đích bằng Flyway/Liquibase.
-- Đặt `spring.ai.session.repository.jdbc.initialize-schema=never` trong production sau migration.
-- Kiểm tra `JdbcSessionRepository` được Boot auto-config từ đúng `DataSource`, không vô tình sử dụng `InMemorySessionRepository` hoặc custom bean.
-- Kiểm tra SessionService TTL mặc định 60 ngày có phù hợp retention không; nếu không, truyền policy cụ thể.
-- Tạo mapping/journal/tombstone service và metric chẩn đoán không lưu raw content.
-
-**Checkpoint:** Một session giả có thể tạo, append, readback, xóa, và sống qua restart/đổi replica.
-
-### Pha 2 — Dry-run trên bản sao
-
-- Snapshot dữ liệu nguồn theo quyền và chính sách.
-- Dùng importer chuyển một tập conversation đại diện, bao gồm nhiều tenant, lịch sử dài, timestamp trùng, dữ liệu thiếu trường và message types khác nhau.
-- Kiểm tra role/order, event IDs, metadata, TTL, active view và các trường hợp không thể chuyển.
-- Chạy lại importer trên cùng snapshot; không được tăng số event sau lần thứ hai.
-- Thử rollback schema/app **trên bản sao**, không thay production.
-- Chạy bài test câu hỏi nối tiếp với fake model/evaluation corpus.
-
-**Checkpoint:** Các chỉ số coverage, mismatch và latency nằm trong ngưỡng đã định.
-
-### Pha 3 — Backfill production có giới hạn
-
-- Chọn cohort canary (ví dụ các conversation test do tổ chức sở hữu, được phép xử lý).
-- Giới hạn batch size/rate để tránh làm cạn DB pool hoặc áp lực I/O.
-- Khóa theo conversation khi cần để không trộn backfill với live write.
-- Checkpoint sau từng batch, retry bằng stable event IDs và trạng thái migration.
-- Ưu tiên tombstone/deletion events; không ghi thêm vào session đã bị xóa.
-- Không mở route người dùng tới target đang ở `IMPORTING`.
-
-**Checkpoint:** Có readback và trạng thái `READY_FOR_CUTOVER` cho từng conversation thuộc cohort.
-
-### Pha 4 — Canary và chuyển tuyến
-
-- Feature flag dựa trên **conversation migration state**, không random theo request.
-- Nếu conversation đang old-only, mọi lượt của nó tiếp tục dùng old backend.
-- Chỉ chuyển cùng một conversation sang new-only khi đã xác minh snapshot/delta.
-- Sau cutover, tạo/đọc đúng `sessionId` có quyền; test memory và tool loop thật với dữ liệu giả/canary.
-- Giám sát error, storage, cost, latency, chất lượng câu nối tiếp, cross-tenant denials.
-- Tăng tỷ lệ canary theo cohort sau mỗi lần review metrics.
-
-**Checkpoint:** Không có data-loss/security regression, rollback còn khả thi.
-
-### Pha 5 — Hoàn tất hoặc rollback có kiểm soát
-
-- Chốt watermark final, xác minh mọi conversation thuộc phạm vi đã chuyển hoặc có báo cáo ngoại lệ.
-- Không xóa source/backup vội; giữ theo thời hạn rollback và retention hợp lệ.
-- Nếu rollback cần khôi phục event mới từ Session, hãy dùng **reverse migration** có thiết kế/test, không chỉ đổi feature flag.
-- Đóng dual-write/outbox khi không còn dùng, để tránh event đến muộn ghi lại source đã xóa.
-- Cập nhật runbook vận hành và tests regression sau khi deployment ổn định.
-
-**Checkpoint:** Báo cáo release có bằng chứng đối soát, quyết định go/no-go, số ngoại lệ, tình trạng backup/xóa và chủ sở hữu vận hành.
+There is no universally "best" strategy independent of the product. Pick the lowest-risk option satisfying disruption SLOs, backfill feasibility, and data policies.
 
 ---
 
-## 11. Chuyển tuyến an toàn bằng trạng thái conversation
+## 10. Building a Phased Playbook with Checkpoints
 
-### 11.1. Không random theo từng request
+### Phase 0 — Discovery and Scope Lock
 
-Một lỗi nghiêm trọng:
+- Record versions of Spring AI, Spring Boot, Java, JDBC drivers, starters, and Memory/Session/Vector Store beans.
+- Lock backend/source schemas and verify whether a separate transcript store exists.
+- Inventory all writers: `ChatClient`, direct `ChatModel`, tool callbacks, batch jobs, summary/index workers.
+- Classify data: private, shareable, expired, tombstoned, tool-only, media, and policy-unsupported content.
+- Lock governance: who approves migration, who holds read/write access, and who authorizes restores.
+- Lock SLOs: downtime, error rates, latency, token/cost caps, and rollback deadlines.
+
+**Checkpoint:** Approved migration manifest, test fixture suite, and go/no-go criteria.
+
+### Phase 1 — Target and Backup Readiness
+
+- Run a backup/restore drill on the source DB; confirm backups **actually restore**, not merely that files exist.
+- Apply target Session JDBC schema via Flyway/Liquibase using the exact target script.
+- Set `spring.ai.session.repository.jdbc.initialize-schema=never` in production post-migration.
+- Verify Boot auto-configures `JdbcSessionRepository` against the right `DataSource`, not accidentally `InMemorySessionRepository` or a stray custom bean.
+- Check whether `SessionService`'s 60-day default TTL fits retention; override explicitly if not.
+- Build mapping/journal/tombstone services and privacy-safe diagnostic metrics (no raw content).
+
+**Checkpoint:** A synthetic session can be created, appended, read back, deleted, and survives restarts / replica switches.
+
+### Phase 2 — Dry-Run on a Clone
+
+- Snapshot source data under proper authorization and policy.
+- Run the importer across a representative subset: multiple tenants, long histories, tied timestamps, missing fields, and varied message types.
+- Verify roles/order, event IDs, metadata, TTLs, active views, and unmigratable cases.
+- Re-run the importer on the exact same snapshot; event counts must not grow on the second pass.
+- Rehearse schema/app rollback **on the clone**, never in production.
+- Run follow-up question tests using a fake model / evaluation corpus.
+
+**Checkpoint:** Coverage, mismatch, and latency metrics meet predefined thresholds.
+
+### Phase 3 — Bounded Production Backfill
+
+- Select a canary cohort (such as internally owned, authorized test conversations).
+- Throttle batch sizes and rates to avoid exhausting DB pools or I/O.
+- Lock per conversation when necessary to avoid interleaving backfill with live writes.
+- Checkpoint each batch; retry using stable event IDs and migration states.
+- Prioritize tombstone/deletion events; never append into deleted sessions.
+- Never route users to a target in `IMPORTING` state.
+
+**Checkpoint:** Verified readback and `READY_FOR_CUTOVER` status for every conversation in the cohort.
+
+### Phase 4 — Canary and Routing Cutover
+
+- Drive feature flags from **conversation migration state**, never randomly per request.
+- While a conversation is `old-only`, all its turns keep hitting the legacy backend.
+- Switch a conversation to `new-only` only after snapshot/delta verification passes.
+- Post-cutover, read/create authorized `sessionId` values and test real memory and tool loops with synthetic/canary data.
+- Monitor errors, storage, cost, latency, follow-up quality, and cross-tenant denials.
+- Expand canary cohorts after each metric review.
+
+**Checkpoint:** Zero data-loss or security regressions; rollback remains viable.
+
+### Phase 5 — Finalization or Controlled Rollback
+
+- Seal the final watermark and verify every in-scope conversation migrated or has an approved exception report.
+- Do not rush to delete sources/backups; honor rollback windows and legal retention.
+- If rollback must preserve new events written to Session, execute a designed and tested **reverse migration** rather than flipping a feature flag blindly.
+- Decommission dual-writes/outboxes once obsolete so delayed events never resurrect deleted sources.
+- Update operational runbooks and regression suites once deployment stabilizes.
+
+**Checkpoint:** Release report documenting reconciliation evidence, go/no-go sign-off, exception counts, backup/deletion status, and operational owners.
+
+---
+
+## 11. Safe Routing by Conversation State
+
+### 11.1. Never Randomize Per Request
+
+A critical bug:
 
 ~~~text
 Request 1 conversation-X -> old ChatMemory
 Request 2 conversation-X -> new SessionMemory
 Request 3 conversation-X -> old ChatMemory
 
-Hai kho không có cùng lịch sử; bot lúc nhớ lúc quên.
+Both stores lack the same history; the bot alternates between remembering and forgetting.
 ~~~
 
-Cách phù hợp hơn:
+A sounder model:
 
 ~~~text
 app_conversation:
@@ -788,12 +785,12 @@ app_conversation:
   deletedAt
 ~~~
 
-Cấu hình route **sticky theo conversation** và có version/fencing ở server, không phụ thuộc cookie hay load balancer. Nếu một request bắt đầu ở OLD nhưng trong lúc nó gọi model, route chuyển NEW, callback ghi OLD đến muộn có thể làm sai watermark. Vì vậy phải drain/đóng băng các lượt đang chạy trước cutover hoặc có journal và fencing cho writes sau đó.
+Keep routing **sticky per conversation** with server-side versioning/fencing — never rely on client cookies or load-balancer stickiness. If a request starts on `OLD` and routing flips to `NEW` mid-call, a late `OLD` write callback can invalidate watermarks. Drain/freeze in-flight turns before cutover or enforce journals and commit fencing.
 
-### 11.2. Ví dụ pseudocode của router
+### 11.2. Illustrative Router Pseudocode
 
 ~~~java
-// PSEUDOCODE: các class là nghiệp vụ của ứng dụng.
+// PSEUDOCODE: classes belong to application domain.
 Answer reply(AuthenticatedActor actor, PublicConversationId id,
              String question) {
 
@@ -811,36 +808,35 @@ Answer reply(AuthenticatedActor actor, PublicConversationId id,
 }
 ~~~
 
-`AuthorizedRoute` phải bất biến cho phạm vi request, nhưng muốn chặn write đến muộn cần một version/state check có thẩm quyền trước commit. Không đưa lựa chọn backend vào prompt hoặc cho model quyết định “đọc DB nào”.
+`AuthorizedRoute` should stay immutable for the request, while preventing late writes requires an authoritative version/state check right before commit. Never put backend routing choices into prompts or let the model pick "which DB to read."
 
-### 11.3. Rollback không phải chỉ đổi flag
+### 11.3. Rollback Is Not Simply Flipping a Flag
 
-Sau cutover, Session có thể đã nhận:
+Post-cutover, Session may already have recorded new turns:
 
 ~~~text
-Old snapshot đến W0:
+Old snapshot up to W0:
   User #1, Assistant #1, ... User #10, Assistant #10
 
-New Session sau W0:
+New Session after W0:
   User #11, ToolCall, ToolResult, Assistant #11
   User #12, Assistant #12
 ~~~
 
-Nếu chỉ đổi backend từ NEW về OLD, hai lượt 11–12 không tồn tại ở legacy Chat Memory; nếu cố chuyển ngược có thể không giữ đủ tool messages. Do đó:
+Flipping routing from `NEW` back to `OLD` drops turns 11–12 from legacy Chat Memory, and reverse-migrating them may fail to preserve full tool messages. Therefore:
 
-- **Rollback trước mở write mới:** có thể đơn giản hơn nếu source vẫn nguyên và đã ngăn live writes.
-- **Rollback sau mở write mới:** cần reverse replay cho dữ liệu có thể biểu diễn và chính sách cho tool events không hỗ trợ, hoặc giữ NEW và sửa lỗi thay vì quay lại OLD.
-- **Rollback schema:** không được tự động drop các bảng/cột chứa dữ liệu mới; dùng migration đảo được kiểm thử.
-- **Rollback quyền/retention:** không hồi sinh source đã bị delete.
+- **Rollback before opening new writes:** simpler when the source stayed intact and live writes were fenced.
+- **Rollback after opening new writes:** requires reverse-replaying representable data with a policy for unsupported tool events, or keeping `NEW` and fixing forward instead of reverting to `OLD`.
+- **Schema rollback:** never auto-drop tables/columns holding new writes; use tested reversible migrations.
+- **Permission/retention rollback:** never resurrect deleted sources.
 
-Nếu không có reverse path đáng tin, ghi rõ “no automatic rollback after cutover” và chọn chiến lược giảm thiểu khác, ví dụ read-only/sửa forward.
-
+When no reliable reverse path exists, explicitly document "no automatic rollback after cutover" and rely on alternative mitigations such as read-only mode or fix-forward.
 
 ---
 
-## 12. Cấu hình ứng dụng đích theo đúng Spring AI 2.1
+## 12. Configuring the Target Application for Spring AI 2.1
 
-### 12.1. Starter Session JDBC
+### 12.1. Session JDBC Starter
 
 ~~~xml
 <dependency>
@@ -849,14 +845,14 @@ Nếu không có reverse path đáng tin, ghi rõ “no automatic rollback after
 </dependency>
 ~~~
 
-`spring-ai-starter-model-session-jdbc` bao gồm Session API/Advisor, JDBC session repository và Spring Boot JDBC integration theo tài liệu 2.1.0. Nó **không** làm bảng Chat Memory legacy trở thành Session events. App cũng cần database driver và `DataSource` đúng backend.
+Per 2.1.0 docs, `spring-ai-starter-model-session-jdbc` pulls in Session APIs/Advisors, JDBC session repository, and Spring Boot JDBC auto-configuration. It **does not** turn legacy Chat Memory rows into Session events. Your app also needs the matching DB driver and `DataSource`.
 
-Spring AI 2.1 được phát hành cùng dòng tương thích Spring Boot 4.2 theo upgrade notes, còn Spring AI 2.0 tương ứng Spring Boot 4.1; vì vậy kiểm tra cả Java/Spring Boot/bom thay vì nâng một dependency Spring AI riêng lẻ.
+Spring AI 2.1 targets Spring Boot 4.2 per upgrade notes (while Spring AI 2.0 targets Spring Boot 4.1); verify Java, Spring Boot, and BOM alignment rather than bumping one Spring AI dependency alone.
 
-### 12.2. Cấu hình schema và retention tách biệt
+### 12.2. Separate Schema and Retention Configuration
 
 ~~~yaml
-# application-prod.yml: sau khi migration schema đã được kiểm chứng.
+# application-prod.yml: after schema migration has been verified.
 spring:
   datasource:
     url: ${DB_URL}
@@ -870,17 +866,17 @@ spring:
           initialize-schema: never
 ~~~
 
-**Giải thích:**
+**Explanation:**
 
-- `spring.ai.session.repository.jdbc.initialize-schema` mặc định `embedded`. Trên PostgreSQL/MySQL không thể mặc định tin rằng bảng tự xuất hiện.
-- `always` phù hợp khởi tạo môi trường development khi đã kiểm tra script; production dùng migration versioned và `never`.
-- `spring.ai.session.time-to-live` mặc định là 60 ngày cho session được service tạo nếu không có TTL riêng. Ví dụ `30d` là lựa chọn **minh họa**, không phải yêu cầu Spring AI hoặc tiêu chuẩn privacy.
-- Session được tạo mới có thời hạn; một job `deleteExpiredSessions(...)` cần được ứng dụng lập lịch nếu muốn quét session hết hạn, không suy rằng tất cả tự động biến mất đúng phút hết hạn.
-- Legacy property `spring.ai.chat.memory.repository.jdbc.initialize-schema` **không** cấu hình Session JDBC.
+- `spring.ai.session.repository.jdbc.initialize-schema` defaults to `embedded`. On PostgreSQL/MySQL, never assume tables appear automatically.
+- `always` suits dev initialization after verifying scripts; production should use versioned migrations and `never`.
+- `spring.ai.session.time-to-live` defaults to 60 days for service-created sessions unless specified. `30d` here is **illustrative**, not a Spring AI mandate or universal privacy standard.
+- Newly created sessions receive an expiry timestamp; schedule `deleteExpiredSessions(...)` if you want expired rows purged, rather than assuming instant automatic removal.
+- Legacy property `spring.ai.chat.memory.repository.jdbc.initialize-schema` does **not** configure Session JDBC.
 
-Không in password, toàn bộ `Environment` hoặc connection string chứa credentials trong log khi xác minh.
+Never print passwords, full `Environment` dumps, or credentialed connection strings into logs during verification.
 
-### 12.3. ChatClient trước và sau
+### 12.3. ChatClient Before and After
 
 ~~~java
 // BEFORE — Spring AI Chat Memory 1.x/2.0.x
@@ -891,7 +887,7 @@ ChatClient oldClient = ChatClient.builder(chatModel)
         .build();
 
 String oldAnswer = oldClient.prompt()
-        .user("Nhắc lại câu hỏi trước.")
+        .user("Repeat the previous question.")
         .advisors(a -> a.param(
                 ChatMemory.CONVERSATION_ID, legacyMemoryKey
         ))
@@ -900,7 +896,7 @@ String oldAnswer = oldClient.prompt()
 ~~~
 
 ~~~java
-// AFTER — Spring AI 2.1; SessionService được auto-config từ JDBC.
+// AFTER — Spring AI 2.1; SessionService auto-configured from JDBC.
 import org.springframework.ai.chat.client.ChatClient;
 import org.springframework.ai.chat.model.ChatModel;
 import org.springframework.ai.session.SessionService;
@@ -921,67 +917,67 @@ ChatClient sessionChatClient(
 ~~~
 
 ~~~java
-// Đã kiểm tra quyền và mapping trước khi gọi:
+// Ownership and mapping verified before calling:
 String sessionId = conversationAccessService
         .requireAuthorizedSessionId(actor, publicConversationId);
 
 String answer = sessionChatClient.prompt()
-        .user("Nhắc lại câu hỏi trước.")
+        .user("Repeat the previous question.")
         .advisors(SessionAdvisors.session(sessionId))
         .call()
         .content();
 ~~~
 
-`conversationAccessService` thuộc ứng dụng, phải truy vấn owner/tenant/capability và trạng thái migration. `SessionAdvisors.session(sessionId)` chỉ truyền context, **không** tự chứng minh user có quyền trên session.
+`conversationAccessService` belongs to the application and must verify owner, tenant, capabilities, and migration state. `SessionAdvisors.session(sessionId)` only passes context; it **does not** prove user authorization on the session.
 
-Nếu đã có session ID hợp lệ, cần xác minh SessionService đọc đúng target. Nếu dùng ID mới chưa tồn tại, Session Advisor có thể tạo session rỗng ngay lần đầu, khiến bot quên mà không báo “migration chưa xong”. Không để một ID target chưa có state `ACTIVE` đi tới endpoint người dùng.
+When an existing session ID is mapped, verify `SessionService` reads the right target. Passing an uninitialized new ID lets Session Advisor auto-create an empty session on first call, making the bot forget without throwing "migration incomplete." Never expose a target ID whose state is not yet `ACTIVE` to user endpoints.
 
-### 12.4. Kiểm soát custom beans và auto-configuration
+### 12.4. Auditing Custom Beans and Auto-Configuration
 
-Một ứng dụng có thể đã tự tạo `SessionService`/`SessionRepository`, khiến auto-configuration JDBC nhường quyền. Vì vậy, smoke test phải xác nhận:
+An app may define a custom `SessionService` or `SessionRepository`, causing JDBC auto-configuration to back off. Smoke tests must confirm:
 
-- `SessionService` bean nào đang được inject vào `ChatClient`.
-- `SessionRepository` có phải backend JDBC dự kiến hay in-memory.
-- `DataSource`/database/schema/tenant configuration đúng.
-- Các decorator `SessionService` về privacy/authorization có thực sự được áp dụng.
-- `SessionTurnAdvisor`/`SessionMemoryAdvisor` được lắp theo đúng thứ tự với `ToolCallingAdvisor`; không đăng ký hai bộ advisor ghi trùng event.
-- Streaming path, controller khác, background job có dùng cùng policy không.
+- Which `SessionService` bean is injected into `ChatClient`.
+- Whether `SessionRepository` is the intended JDBC backend rather than in-memory.
+- That `DataSource`, database, schema, and tenant configuration match expectations.
+- That privacy/authorization `SessionService` decorators are actually active.
+- That `SessionTurnAdvisor`/`SessionMemoryAdvisor` sit in the right order relative to `ToolCallingAdvisor`, with no duplicate Advisor pairs.
+- That streaming endpoints, secondary controllers, and background jobs share the same policy.
 
-Tương tự, có dependency JDBC cũ cũng không đảm bảo `MessageWindowChatMemory.builder()` sẽ dùng repository JDBC nếu ứng dụng dựng một instance với default in-memory.
+Likewise, having a legacy JDBC dependency on the classpath does not guarantee `MessageWindowChatMemory.builder()` uses JDBC if code constructs an instance with the default in-memory repo.
 
-### 12.5. Trường hợp backend chưa có Session counterpart
+### 12.5. When the Current Backend Has No Session Counterpart
 
-Trong 2.1.0, Session JDBC có hỗ trợ các database được công bố; các Session repository cho Redis, Cassandra, Neo4j, MongoDB hoặc dialect chưa được hỗ trợ trong bản đó là **kế hoạch**, không phải API đã chắc chắn sẵn có.
+In 2.1.0, Session JDBC supports the published relational databases; Session repositories for Redis, Cassandra, Neo4j, MongoDB, or unsupported dialects are **planned**, not guaranteed built-in APIs.
 
-Nếu hệ cũ dùng backend chưa có đích:
+If your legacy system runs on an unbacked store:
 
-1. Chuyển Session sang JDBC được hỗ trợ, có kế hoạch vận hành DB.
-2. Hoặc tự triển khai `SessionRepository` tuân contract và kiểm thử repository SPI.
-3. Hoặc trì hoãn chuyển sang Session cho đến khi backend cần thiết có hỗ trợ ổn định và được xác minh.
+1. Migrate sessions to a supported JDBC backend with proper DB operations.
+2. Or implement a contract-compliant `SessionRepository` and pass repository SPI tests.
+3. Or defer moving to Session until the needed backend gains stable, verified support.
 
-Không giả định một artifact “dự kiến trước 3.0” đã có ở bản 2.1.0 đang chạy.
+Never assume an artifact marked "planned before 3.0" already ships in 2.1.0.
 
 ---
 
-## 13. Kiểm chứng dữ liệu: coverage, thứ tự và semantic
+## 13. Validating Data: Coverage, Ordering, and Semantics
 
-### 13.1. Đừng chỉ so tổng số message
+### 13.1. Never Compare Total Message Counts Alone
 
-Một import có 100% tổng số message vẫn có thể:
+An import reporting 100% total message count can still:
 
-- Gán messages của tenant A vào session tenant B.
-- Đảo thứ tự user/assistant trong cùng conversation.
-- Lưu lặp một message và bỏ sót một message khác (tổng count vẫn bằng).
-- Tạo session mới hết TTL hoặc có owner sai.
-- Nhân đôi nội dung transcript + memory ở cùng lượt.
-- Import nội dung đã yêu cầu xóa.
-- Đưa system prompt cũ chứa secret vào log/Session không phù hợp policy.
+- Assign tenant A's messages to tenant B's session.
+- Invert user/assistant order inside a conversation.
+- Duplicate one message and drop another (leaving the sum unchanged).
+- Create target sessions with expired TTLs or wrong owners.
+- Double-inject transcript + memory for the same turn.
+- Import content already marked for deletion.
+- Persist old system prompts containing secrets against policy.
 
-Vì vậy, đối soát theo **tenant + conversation + source ordinal/ID + role + provenance + trạng thái** trước khi xem count tổng.
+Always reconcile by **tenant + conversation + source ordinal/ID + role + provenance + status** rather than checking aggregate counts alone.
 
-### 13.2. Canonical snapshot và fingerprint
+### 13.2. Canonical Snapshot and Fingerprint
 
-Một record canonical dùng để so sánh trong môi trường migration có quyền:
+A canonical comparison record inside an authorized migration environment:
 
 ~~~text
 CanonicalMessage {
@@ -990,70 +986,70 @@ CanonicalMessage {
     publicConversationId
     sourceOrdinal
     sourceMessageType
-    sourceCreatedAt?        // chỉ nếu đáng tin
-    normalizedAllowedBody  // chỉ lưu tạm trong vùng an toàn
+    sourceCreatedAt?        // only if reliable
+    normalizedAllowedBody  // stored temporarily only inside secure zone
     sourceVersion
     redactionPolicyVersion
 }
 ~~~
 
-Hàm normalize phải thống nhất handling Unicode, xuống dòng, metadata được phép, tool payload và media. Đừng dùng `Message.toString()` cho canonicalization vì có thể thay theo version, rò content hoặc không ổn định. Có thể dùng checksum/HMAC bên trong vùng xử lý dữ liệu có quyền để so sánh; chỉ xuất **kết quả match/mismatch**, tránh đưa raw content hoặc hash có thể bị dictionary attack của dữ liệu nhạy cảm vào metrics công khai.
+Normalization must standardize Unicode, line endings, allowlisted metadata, tool payloads, and media. Never use `Message.toString()` for canonicalization, as it can change across versions, leak content, or be unstable. Compute checksums/HMACs inside the authorized zone for comparison; emit only **match/mismatch booleans**, keeping raw content and dictionary-attackable hashes of sensitive data out of public metrics.
 
-### 13.3. Một công thức đối soát theo conversation
+### 13.3. Per-Conversation Reconciliation Formula
 
 ~~~text
-expected = số record nguồn đã được policy cho phép chuyển
-actual   = số message events đã import tương ứng source IDs
+expected = count of source records permitted for migration by policy
+actual   = count of imported message events matching source IDs
 
-missing   = expected source IDs không có ở target
-extra     = target imported IDs không có ở manifest
-duplicate = cùng source ID có nhiều target events
-orderBad  = sourceOrdinal tăng nhưng target seq không tăng
-roleBad   = MessageType không đúng theo mapping
-contentBad= fingerprint normalized allowed content khác
-securityBad = owner/tenant hoặc trạng thái xóa không khớp
+missing   = expected source IDs absent from target
+extra     = target imported IDs absent from manifest
+duplicate = same source ID has multiple target events
+orderBad  = sourceOrdinal increases while target seq does not
+roleBad   = MessageType violates mapping
+contentBad= fingerprint of normalized allowed content differs
+securityBad = owner/tenant or deletion status mismatches
 ~~~
 
-Không đếm `COMPACTION` events và synthetic summary như “message nguồn đã chuyển” khi tính coverage. Những events do target sinh sau cutover cần phân loại riêng bằng provenance và watermark, nếu không số event mới làm sai tỷ lệ import.
+Exclude `COMPACTION` events and synthetic summaries when counting migrated source messages for coverage. Post-cutover target events must be segregated by provenance and watermark so new traffic does not skew import ratios.
 
-### 13.4. Sample evidence có phân tầng
+### 13.4. Stratified Sample Evidence
 
-Nên có ít nhất:
+Include at least:
 
-- Conversation chỉ một user message, chưa có assistant response.
-- Một hội thoại có nhiều lượt dài, bị legacy window cắt.
-- Hai conversations có nội dung giống hệt nhưng khác owner/tenant.
-- Timestamp trùng từ nguồn JDBC 1.x.
-- SystemMessage nếu nguồn thực sự lưu.
-- Assistant lặp nội dung; bảo đảm stable event ID dựa trên source ordinal chứ không hash text.
-- History có tool calls và tool results **nếu có nguồn full transcript đáng tin**.
-- Source event đã deleted hoặc retention expired.
-- Session được target compaction sau import.
-- Request đang stream, bị cancel hoặc lỗi ghi trong cutover.
-- Hai request đồng thời cùng conversation, hai replica khác nhau.
+- A conversation with a single user message and no assistant reply yet.
+- A long multi-turn conversation truncated by the legacy window.
+- Two conversations with identical text belonging to different owners/tenants.
+- Tied timestamps from a 1.x JDBC source.
+- A `SystemMessage` when the source genuinely stored one.
+- Repeated identical assistant text, verifying stable event IDs derive from source ordinal rather than text hashes.
+- History containing tool calls and tool results **when backed by a trusted full transcript**.
+- Deleted or retention-expired source events.
+- A session compacted on the target after import.
+- A stream active, cancelled, or failing to write during cutover.
+- Two concurrent requests on the same conversation hitting two different replicas.
 
-Sampling chỉ là một lớp; phải có **báo cáo coverage đầy đủ** theo metadata toàn cohort và kiểm thử bất biến quan trọng. Không thể dựa vào “20 hội thoại ngẫu nhiên trả lời trông ổn” để cam kết migration an toàn.
+Sampling is only one layer; maintain **full cohort metadata coverage reports** and invariant checks. Never trust "20 random chats sounded fine" as proof of a safe migration.
 
-### 13.5. Readback sau commit và từ JVM khác
+### 13.5. Post-Commit Readback from a Second JVM
 
-Để xác nhận persistence thật:
+To prove real persistence:
 
-1. Import conversation giả K vào JDBC Session.
-2. Đọc lại từ `SessionService.getEvents(K, EventFilter.all())`.
-3. Dừng JVM importer/app A, giữ nguyên PostgreSQL.
-4. Khởi động app B mới trỏ cùng datasource/schema.
-5. Đọc lại events bằng `SessionService`/`SessionRepository` instance mới.
-6. Kiểm tra event IDs, order, message types và marker giả.
-7. Gọi ChatClient B với SessionAdvisors và cùng K; kiểm tra prompt có history hợp lệ.
-8. Test conversation khác/tenant khác không thể truy xuất K dù biết ID.
+1. Import synthetic conversation K into JDBC Session.
+2. Read back via `SessionService.getEvents(K, EventFilter.all())`.
+3. Shut down importer/app JVM A while keeping PostgreSQL running.
+4. Boot fresh app B pointing at the same datasource/schema.
+5. Read events via B's fresh `SessionService`/`SessionRepository`.
+6. Verify event IDs, order, message types, and fake markers.
+7. Invoke ChatClient B with `SessionAdvisors` and K; verify prompt history is valid.
+8. Confirm another conversation/tenant cannot access K even knowing its ID.
 
-**Không** dùng cùng object `InMemorySessionRepository` xuyên “restart giả” để tuyên bố JDBC bền.
+**Never** reuse one `InMemorySessionRepository` object across a "simulated restart" and claim JDBC durability.
 
 ---
 
-## 14. Unit test và integration test importer
+## 14. Importer Unit and Integration Tests
 
-### 14.1. Unit test idempotent append trong Spring AI 2.1
+### 14.1. Idempotent Append Unit Test in Spring AI 2.1
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -1094,7 +1090,7 @@ class SessionEventReplayTest {
                 .build();
 
         service.appendEvent(event);
-        service.appendEvent(event); // Cùng event ID.
+        service.appendEvent(event); // Same event ID.
 
         assertEquals(
                 1,
@@ -1104,202 +1100,200 @@ class SessionEventReplayTest {
 }
 ~~~
 
-Test này chứng minh **semantics retry bằng cùng event ID** của `InMemorySessionRepository` theo API 2.1. Nó **không chứng minh** JDBC transaction, thứ tự multi-turn, permission checks hoặc idempotency của tool side effects; cần integration tests khác.
+This test verifies `InMemorySessionRepository`'s **same-event-ID retry semantics** under 2.1. It **does not prove** JDBC transactions, multi-turn ordering, permission checks, or tool side-effect idempotency; add dedicated integration tests for those.
 
-### 14.2. Test target session ownership
+### 14.2. Testing Target Session Ownership
 
-Một test service nên thử:
+Service tests should verify:
 
 ~~~text
 actor A / tenant A:
   resolve(publicId-A) -> session-A
-  getActiveMessages(session-A) -> chỉ A
+  getActiveMessages(session-A) -> A only
 
 actor B / tenant A:
-  resolve(publicId-A) -> DENY nếu không được share
+  resolve(publicId-A) -> DENY unless shared
 
 actor C / tenant B:
   resolve(publicId-A) -> DENY
 
-migration worker tạo session target:
-  session metadata tenant == nguồn
-  mapping lookup == owner/tenant đã kiểm tra
-  session target ID không đụng session khác
+migration worker creates target session:
+  session metadata tenant == source
+  mapping lookup == verified owner/tenant
+  target session ID does not collide with another session
 ~~~
 
-Không gọi trực tiếp `SessionService.getEvents(untrustedId)` từ controller. Nếu một session được chia sẻ read-only, cần kiểm tra WRITE riêng khi người dùng muốn tiếp tục chat vì advisor có thể ghi event mới.
+Never expose `SessionService.getEvents(untrustedId)` directly from controllers. If a session is shared read-only, enforce `WRITE` separately when a user tries to continue chatting, since Advisors append new events.
 
-### 14.3. Test thứ tự và mạch turn
+### 14.3. Testing Ordering and Turn Flow
 
-Với fixture:
+Given fixture:
 
 ~~~text
 Turn 1:
-  USER "Hãy giải thích JDBC"
-  ASSISTANT "JDBC là..."
+  USER "Explain JDBC"
+  ASSISTANT "JDBC is..."
 
 Turn 2:
-  USER "Cho ví dụ PostgreSQL"
+  USER "Give a PostgreSQL example"
   ASSISTANT (tool call #X)
-  TOOL_RESPONSE (đúng tool call #X)
-  ASSISTANT "Đây là ví dụ..."
+  TOOL_RESPONSE (matching tool call #X)
+  ASSISTANT "Here is an example..."
 ~~~
 
-Kỳ vọng:
+Expectations:
 
-- Events được đọc theo `seq` của target, không sắp theo `timestamp`.
-- `UserMessage` mở đầu turn.
-- Tool result không đứng trước assistant tool call tương ứng.
-- Không có assistant/tool event giả nếu nguồn thiếu.
-- Compaction/window không cắt giữa một tool call và kết quả trong active view.
-- Bộ câu hỏi nối tiếp sau cutover có thể truy xuất antecedent phù hợp policy.
+- Events read back in target `seq` order, not sorted by `timestamp`.
+- `UserMessage` opens each turn.
+- Tool result never precedes its matching assistant tool call.
+- Zero fabricated assistant/tool events when missing from the source.
+- Compaction/windowing never splits a tool call from its response in the active view.
+- Post-cutover follow-up questions retrieve antecedents per policy.
 
-Nếu nguồn legacy chỉ chứa hai message text mỗi turn, target phải thể hiện chính sự thật đó, không tự thêm tool calls vì model hiện nay có khả năng dùng tool.
+If the legacy source had only two text messages per turn, the target must reflect that exact truth without inventing tool calls just because the modern model supports tools.
 
-### 14.4. Test dữ liệu thiếu và lỗi
+### 14.4. Testing Missing Data and Failure Modes
 
-| Đầu vào/lỗi | Kỳ vọng của importer |
+| Input / Error | Expected Importer Behavior |
 | --- | --- |
-| Message null hoặc role không nhận diện | REJECT/quarantine, không ghi raw dưới role bất kỳ. |
-| Source timestamp vắng | Dùng chính sách provenance, không tạo timestamp “lịch sử” giả. |
-| Timestamp cùng giá trị, thứ tự mơ hồ | Gắn trạng thái ambiguous; xác định thứ tự theo nguồn khác nếu có. |
-| Event ID trùng với session khác | Fail/alert, không lặng lẽ coi là replay. |
-| Session target đã tồn tại thuộc owner khác | Dừng, không append. |
-| Một event không serialize được | Dừng batch/checkpoint; không ghi payload thô vào log. |
-| JDBC timeout sau một số event | Retry có stable IDs, readback và checkpoint. |
-| Delete xảy ra trong import | Tombstone thắng; không publish session. |
-| Re-run importer toàn snapshot | Không tăng số imported message events. |
-| Compaction chạy trong import | Theo policy, không làm mất thứ tự/event nguồn; tốt nhất chặn trước publish. |
-
+| Null message or unrecognized role | REJECT/quarantine; never write raw content under any role. |
+| Missing source timestamp | Apply provenance policy; never invent fake "historical" timestamps. |
+| Tied timestamps, ambiguous order | Flag ambiguous state; resolve via secondary source if available. |
+| Event ID collides with another session | Fail/alert; never silently treat as replay. |
+| Target session already exists under another owner | Abort; never append. |
+| Single event fails serialization | Halt batch/checkpoint; never dump raw payload to logs. |
+| JDBC timeout after partial events | Retry with stable IDs, readback, and checkpoint. |
+| Delete occurs mid-import | Tombstone wins; never publish session. |
+| Re-running importer on full snapshot | Imported message event count stays constant. |
+| Compaction runs during import | Per policy, never breaks source order/events; preferably block until post-publish. |
 
 ---
 
-## 15. Ma trận kiểm thử trước khi chuyển lưu lượng
+## 15. Pre-Cutover Test Matrix
 
-### 15.1. Phủ đủ các ranh giới
+### 15.1. Covering Every Boundary
 
-| Nhóm | Kịch bản | Tiêu chí đạt |
+| Group | Scenario | Passing Criterion |
 | --- | --- | --- |
-| Build | Bản Spring AI/Boot target và imports | Compile đúng API/Starter của phiên bản đích. |
-| Schema 1.x → 2.0 | Backfill `sequence_id` | Không null/trùng thứ tự trong conversation; timestamp còn đúng. |
-| Schema Session 2.1 | Chạy migration ba bảng target | Đúng constraints/index, không tự xóa bảng legacy. |
-| Runtime | Các bean repository và datasource | Đúng JDBC backend, không fallback in-memory. |
-| Conversation mapping | Public ID và key ở hai replica | Cùng hội thoại → cùng session, khác tenant → khác scope. |
-| Import cơ bản | User/assistant text | Role, thứ tự và content được phép khớp manifest. |
-| Timestamps | Vắng, trùng hoặc precision thấp | Có đánh dấu ambiguity, không tự bịa chronology. |
-| Tool events | Có nguồn dữ liệu cấu trúc | Giữ tool-call/response correlation; không tạo event giả. |
-| Legacy tool limitation | Chỉ có text window | Không báo đã phục hồi tool calls chưa từng lưu. |
-| System messages | Có system prompt | Không lưu tự động khi policy chưa opt-in. |
-| Retry importer | Chạy lại cùng snapshot | Event count không tăng, không xuất hiện ID trùng. |
-| Partial import | Hỏng sau event N | Không publish session chưa hoàn tất; retry từ checkpoint. |
-| Concurrency | Hai writes cùng session | Không lost update trái contract; expectedVersion được xử lý. |
-| Security | Cross-user và cross-tenant | Từ chối trước khi đọc memory; metadata đúng quyền. |
-| Delete race | Snapshot cũ có session đã xóa | Tombstone chặn import/reindex và publish. |
-| TTL | Session mới có retention phù hợp | Không gia hạn dữ liệu không được phép. |
-| Compaction | Active view ngắn hơn full log | Full log còn các events cần; không cắt giữa một turn. |
-| Streaming | Hoàn tất, lỗi, hủy | Không báo message đã commit khi chưa có readback. |
-| Replica/restart | Process A nhập, process B đọc | Cùng DB + key trả đúng event IDs/thứ tự. |
-| Rollback | Trước và sau target writes | Phục hồi theo kế hoạch, không mất lượt mới. |
-| Semantic memory | Vector Store, embedding/index version | Không double-index, không lộ nguồn ngoài quyền. |
-| Chi phí | Token, p95 latency, storage | Trong budget của release. |
+| Build | Target Spring AI/Boot versions & imports | Compiles cleanly against target APIs/starters. |
+| Schema 1.x → 2.0 | Backfill `sequence_id` | Zero nulls/duplicates per conversation; timestamps preserved. |
+| Schema Session 2.1 | Run three-table target migration | Constraints/indexes match; legacy tables untouched. |
+| Runtime | Repository beans & datasource | Real JDBC backend active; no in-memory fallback. |
+| Conversation mapping | Public IDs and keys across two replicas | Same conversation → same session; different tenant → isolated scope. |
+| Basic import | User/assistant text | Roles, order, and allowed content match manifest. |
+| Timestamps | Missing, tied, or low precision | Ambiguity flagged; chronology never fabricated. |
+| Tool events | Structured source available | Tool-call/response correlation intact; zero fake events. |
+| Legacy tool limits | Text-only window source | Never claims unstored tool calls were recovered. |
+| System messages | System prompts present | Not persisted automatically unless policy opts in. |
+| Retry importer | Re-run same snapshot | Event count unchanged; zero duplicate IDs. |
+| Partial import | Fails after event N | Incomplete session never published; resumes from checkpoint. |
+| Concurrency | Two writes to same session | No lost updates contrary to contract; `expectedVersion` handled. |
+| Security | Cross-user and cross-tenant | Denied before reading memory; metadata matches ACLs. |
+| Delete race | Stale snapshot contains deleted session | Tombstone blocks import, reindex, and publish. |
+| TTL | New session retention | Never extends unauthorized data lifetimes. |
+| Compaction | Active view shorter than full log | Full log retains needed events; never cuts mid-turn. |
+| Streaming | Complete, error, cancel | Never reports committed message without readback. |
+| Replica/restart | Process A imports, process B reads | Same DB + key yields identical event IDs and order. |
+| Rollback | Before and after target writes | Recovers per plan without losing new turns. |
+| Semantic memory | Vector Store, embedding/index versions | No double-indexing; no unauthorized source leaks. |
+| Cost | Tokens, p95 latency, storage | Within release budget. |
 
-### 15.2. Fault injection trên dữ liệu giả lập
+### 15.2. Fault Injection on Synthetic Data
 
-1. JDBC Session timeout sau khi đã commit một số events: retry dùng ID cũ, không nhân đôi.
-2. Worker import bị kill và restart: checkpoint cho phép tiếp tục.
-3. Hai worker lấy cùng conversation: lock/fencing chặn double-publish.
-4. Một target session ID đã thuộc user khác: fail security, không append.
-5. Xóa xảy ra sau snapshot nhưng trước publish: target không ACTIVE.
-6. Phần delta từ outbox bị trễ: không route nếu chưa qua cutover watermark.
-7. Stream còn chạy khi route chuyển: drain/fence để tránh write đến kho cũ sau cutover.
-8. Một replica trỏ sai schema hoặc in-memory: smoke test không đạt.
-9. Một message có media/metadata không serialize được: quarantine, không ghi raw vào log.
-10. Compaction chạy giữa import: không làm mất thứ tự; tốt hơn chặn đến sau publish.
+1. JDBC Session times out after committing partial events: retry reuses stable IDs with zero duplicates.
+2. Import worker is killed and restarted: checkpoint resumes cleanly.
+3. Two workers pick up the same conversation: lock/fencing prevents double-publish.
+4. Target session ID already belongs to another user: fails security check without appending.
+5. Delete arrives after snapshot but before publish: target never becomes `ACTIVE`.
+6. Outbox delta arrives late: blocked until cutover watermark clears.
+7. Stream still active during route switch: drained/fenced so no late writes hit the legacy store post-cutover.
+8. One replica points to wrong schema or in-memory store: smoke test fails immediately.
+9. Message carries unserializable media/metadata: quarantined without logging raw payload.
+10. Compaction fires mid-import: ordering preserved; preferably blocked until post-publish.
 
-### 15.3. Hai phép thử độc lập: persistence và hành vi
+### 15.3. Two Independent Checks: Persistence and Behavior
 
-**Kiểm thử persistence:** Ghi/import vào JDBC Session rồi đọc lại bằng `getEvents(sessionId, EventFilter.all())` từ một **JVM khác** sau khi process trước đã dừng; so sánh type, role, ordered source IDs, timestamp và metadata.
+**Persistence check:** Write/import into JDBC Session, shut down that JVM, and read back via `getEvents(sessionId, EventFilter.all())` from a **separate JVM**; compare types, roles, ordered source IDs, timestamps, and metadata.
 
-**Kiểm thử hành vi:** Với `ChatClient` mới có `SessionAdvisors`, dùng fake ChatModel để xác minh active history được đưa vào prompt đúng; sau đó chạy bộ câu hỏi nối tiếp có đáp án nhãn.
+**Behavioral check:** With a new `ChatClient` using `SessionAdvisors`, use a fake `ChatModel` to assert active history enters prompts properly, then run a follow-up question suite with labeled answers.
 
-Một model trả lời đúng không chứng minh database bền, còn database có events không chứng minh đúng Memory Advisor đã được lắp. Cần cả hai phép thử.
+A model answering correctly does not prove DB durability, and a DB holding events does not prove the right Memory Advisor is wired. Both checks are mandatory.
 
-### 15.4. Corpus câu hỏi nối tiếp
+### 15.4. Follow-Up Question Corpus
 
 ~~~text
-Turn 1: "Tôi học PostgreSQL với JdbcTemplate."
-Turn 2: "Hãy giải thích rollback."
-Turn 3: "Ví dụ trước đang dùng DB nào?"
+Turn 1: "I am learning PostgreSQL with JdbcTemplate."
+Turn 2: "Please explain rollback."
+Turn 3: "Which DB did the previous example use?"
 Expected: "PostgreSQL".
 
-Turn 1: "Ứng dụng của tôi lưu ngữ cảnh bằng ChatMemory."
-Turn 2: "Cửa sổ chỉ giữ 10 message."
-Turn 3: "Điều gì xảy ra khi vượt 10?"
-Expected: "Eviction theo policy, không tự lưu full transcript".
+Turn 1: "My application stores context with ChatMemory."
+Turn 2: "The window keeps only 10 messages."
+Turn 3: "What happens when exceeding 10?"
+Expected: "Policy-based eviction; full transcript is not automatically kept".
 ~~~
 
-Chạy cùng test fixtures ở bản cũ/mới; đo groundedness, precision của tham chiếu, phản hồi sai ngữ cảnh và token usage. LLM có thể cho output khác; đánh giá semantic theo ngưỡng, không bắt byte-for-byte bằng nhau.
+Run identical fixtures on legacy and target setups; measure groundedness, reference precision, off-context replies, and token usage. LLMs vary in wording; evaluate semantics against thresholds rather than requiring byte-for-byte equality.
 
 ---
 
-## 16. Canary, metric và điều kiện go/no-go
+## 16. Canaries, Metrics, and Go/No-Go Criteria
 
-### 16.1. Những metric cần theo dõi
+### 16.1. Metrics to Monitor
 
-| Tín hiệu | Mục đích |
+| Signal | Purpose |
 | --- | --- |
-| `migration_conversations_total{state}` | Tiến độ theo cohort và trạng thái. |
-| `migration_imported_events_total` | Số events đã ghi và readback. |
-| `migration_replay_noop_total` | Số event ID được retry thành công, không trùng. |
-| `migration_mismatch_total{type}` | Count/role/order/metadata/security mismatch. |
-| `memory_write_error_total` | Ghi Session/ChatMemory thất bại. |
-| `session_append_conflict_total` | ExpectedVersion conflict. |
-| `memory_read_latency` | p95/p99 legacy so với target. |
-| `chat_model_token_usage` | Chi phí do context và tool rounds. |
-| `cross_tenant_violation_total` | Truy xuất dữ liệu trái quyền. |
-| `deleted_data_resurrection_total` | Dữ liệu đã xóa xuất hiện lại. |
+| `migration_conversations_total{state}` | Progress by cohort and state. |
+| `migration_imported_events_total` | Events written and verified via readback. |
+| `migration_replay_noop_total` | Event IDs retried cleanly without duplication. |
+| `migration_mismatch_total{type}` | Count/role/order/metadata/security mismatches. |
+| `memory_write_error_total` | Failed Session/ChatMemory writes. |
+| `session_append_conflict_total` | `ExpectedVersion` conflicts. |
+| `memory_read_latency` | p95/p99 legacy vs. target. |
+| `chat_model_token_usage` | Cost driven by context and tool rounds. |
+| `cross_tenant_violation_total` | Unauthorized data access attempts. |
+| `deleted_data_resurrection_total` | Previously deleted data reappearing. |
 
-Không gắn conversationId, user email, prompt hoặc text chunk thành metric labels. Các lỗi nghiêm trọng như cross-tenant violation và hồi sinh dữ liệu đã xóa là **tín hiệu stop rollout**, không được trung bình hóa với tỷ lệ thành công chung.
+Never attach conversationId, user email, prompts, or text chunks as metric labels. Severe failures like cross-tenant violations and deleted-data resurrection are **immediate halt signals**, never averaged into overall success percentages.
 
-### 16.2. Mẫu tiêu chí release
+### 16.2. Sample Release Criteria
 
-| Điều kiện | GO | NO-GO |
+| Dimension | GO | NO-GO |
 | --- | --- | --- |
-| Security | Không đọc/ghi trái quyền trong test và canary. | Một vi phạm ACL hoặc retention. |
-| Data | 100% record bắt buộc chuyển đã readback; ngoại lệ được duyệt. | Missing/extra/duplicated events không giải thích được. |
-| Order | Đúng source ordinal; ambiguity được báo rõ. | Sai turn/tool correlation. |
-| Idempotence | Import lại không tăng imported count. | Replay sinh duplicate. |
-| Availability | Error rate đáp ứng SLO đã chốt. | Mất kết nối/timeout vượt ngưỡng. |
-| Latency | p95 dưới ngưỡng của service. | Tăng mà không có giải pháp. |
-| Cost | Token/DB/storage trong budget. | Tool loop/compaction làm chi phí bùng tăng. |
-| Rollback | Đã thử cho đúng giai đoạn cutover. | Không biết xử lý events mới trên target. |
+| Security | Zero unauthorized reads/writes in tests and canary. | Any ACL or retention breach. |
+| Data | 100% of required records read back; exceptions approved. | Unexplained missing, extra, or duplicate events. |
+| Order | Source ordinals preserved; ambiguity explicitly flagged. | Broken turn or tool correlations. |
+| Idempotence | Re-import leaves imported count unchanged. | Replay creates duplicates. |
+| Availability | Error rate meets agreed SLO. | Connection drops/timeouts exceed threshold. |
+| Latency | p95 under service threshold. | Regression without mitigation. |
+| Cost | Tokens/DB/storage within budget. | Tool loops or compaction cause cost spikes. |
+| Rollback | Tested for exact cutover stage. | No plan for new target-side events. |
 
-Các ngưỡng p95, lỗi và chi phí là **do sản phẩm đặt**, không phải giá trị mặc định Spring AI. Canary nên theo **conversation cố định**, không random một request sang OLD rồi request tiếp sang NEW. Thứ tự rollout gợi ý: fixtures → hội thoại nội bộ được phép → cohort nhỏ → nhóm tenant đã review → toàn bộ dữ liệu còn hiệu lực.
-
+Latency, error, and cost thresholds are **product-defined**, not Spring AI defaults. Route canaries by **fixed conversation**, never randomly sending one request to `OLD` and the next to `NEW`. Recommended progression: fixtures → authorized internal chats → small cohort → reviewed tenant group → full active dataset.
 
 ---
 
-## 17. Kiểm tra riêng semantic memory và Vector Store
+## 17. Checking Semantic Memory and Vector Store Separately
 
-### 17.1. Session Memory không di chuyển embeddings
+### 17.1. Session Memory Does Not Migrate Embeddings
 
-`VectorStoreChatMemoryAdvisor` không thuộc nhóm deprecated `MessageChatMemoryAdvisor` ở Spring AI 2.1. Khi chuyển Chat Memory sang Session, những `Document`, embeddings, summaries và metadata trong Vector Store **vẫn thuộc vòng đời riêng**.
+`VectorStoreChatMemoryAdvisor` was not deprecated alongside `MessageChatMemoryAdvisor` in Spring AI 2.1. When moving Chat Memory to Session, existing `Document` records, embeddings, summaries, and metadata in the Vector Store **keep their own separate lifecycle**.
 
 ~~~mermaid
 flowchart TD
     L["Legacy Chat Memory"] --> M["Session migration"] --> S["Session events"]
-    L --> V[("Vector Store đang có")]
-    S --> I["Index worker có policy"] --> N[("Vector Store phiên bản mới")]
-    V --> C["Đối chiếu sourceId/sourceVersion"]
+    L --> V[("Existing Vector Store")]
+    S --> I["Policy-aware indexing worker"] --> N[("New Vector Store version")]
+    V --> C["Reconcile sourceId/sourceVersion"]
     N --> C
-    C --> R["Retriever với ACL + indexVersion"]
+    C --> R["Retriever with ACL + indexVersion"]
 ~~~
 
-Nếu hai pipeline cũ/mới đều index cùng một message trong giai đoạn dual-write, kết quả similarity search có thể chứa **hai bản trùng**, chiếm `topK` và tăng token cost.
+If both old and new pipelines index the same message during dual-write, similarity searches can return **duplicates**, wasting `topK` slots and increasing token costs.
 
-### 17.2. Provenance cho semantic memory
+### 17.2. Provenance for Semantic Memory
 
-Các trường **do ứng dụng tự quy định**:
+**Application-defined** fields:
 
 ~~~text
 tenantId
@@ -1313,295 +1307,294 @@ embeddingModelVersion
 indexVersion
 ~~~
 
-Không giả định mọi backend Spring AI tự tạo các trường này. Nếu vector documents cũ thiếu source IDs, không thể suy ngược chính xác event gốc từ embedding; phải reindex từ nguồn text đã được phép hoặc ghi rõ hạn chế.
+Never assume Spring AI backends auto-populate these fields. If legacy vector documents lack source IDs, you cannot invert embeddings back to original events; reindex from authorized text sources or document the limitation.
 
-### 17.3. Chuyển embedding model là migration khác
+### 17.3. Switching Embedding Models Is a Separate Migration
 
-Đổi embedding model có thể thay dimension, normalization và similarity score. Không trộn vector không tương thích trong cùng index. Nếu cần reindex:
+Changing embedding models alters dimensions, normalization, and similarity scores. Never mix incompatible vectors in one index. To reindex:
 
-1. Tạo collection/index version mới, đúng chiều vector và metric.
-2. Reindex **chỉ** dữ liệu chưa xóa, có quyền và metadata nguồn.
-3. Ghi idempotency theo sourceId + indexVersion.
-4. Chạy shadow retrieval và đo Recall@K/groundedness bằng corpus đã cho phép.
-5. Xác minh tenant filter và deleted-source handling ở cả hai indexes.
-6. Chuyển retriever sang index mới theo cohort, có cách quay về.
-7. Dọn index cũ theo retention/rollback policy.
+1. Create a new collection/index version with matching dimensions and distance metric.
+2. Reindex **only** non-deleted, authorized data carrying source metadata.
+3. Enforce idempotency by `sourceId + indexVersion`.
+4. Run shadow retrieval and measure Recall@K and groundedness on an authorized corpus.
+5. Verify tenant filters and deleted-source handling on both indexes.
+6. Cut over retrievers per cohort with a revert path.
+7. Clean up the old index per retention/rollback policy.
 
-### 17.4. Không nhập summary thành lời người dùng
+### 17.4. Never Import Summaries as Original User Utterances
 
-Summary hay fact trong Vector Store **không phải** UserMessage/AssistantMessage nguyên văn. Nếu lấy summary đưa thành USER event, target có thể trình bày thông tin tóm tắt như một lời user thật đã nói. Giữ provenance và xử lý semantic memory qua retriever phù hợp, không làm sai transcript.
+Summaries or distilled facts in a Vector Store **are not** verbatim `UserMessage`/`AssistantMessage` turns. Importing a summary as a `USER` event makes the target present summarized prose as actual user speech. Preserve provenance and feed semantic memories via the appropriate retriever without corrupting transcripts.
 
 ---
 
-## 18. Runbook xử lý lỗi sau cutover
+## 18. Post-Cutover Incident Runbook
 
-### 18.1. Bot báo “quên cuộc hội thoại”
+### 18.1. Bot Reports "Forgot the Conversation"
 
 ~~~mermaid
 flowchart TD
-    A["User báo mất context"] --> B["Xác minh quyền + publicConversationId"]
-    B --> C{"Route OLD hay NEW?"}
-    C -->|OLD| D["Kiểm tra legacy repository/key"]
-    C -->|NEW| E{"Session đã ACTIVE và mapping đúng?"}
-    E -->|Không| F["Dừng route tới target chưa sẵn sàng"]
-    E -->|Có| G{"Full event log có imported events?"}
-    G -->|Không| H["Đối chiếu importer/checkpoint/datasource"]
-    G -->|Có| I{"Active view có đủ messages?"}
-    I -->|Không| J["Kiểm tra window/compaction/TTL"]
-    I -->|Có| K["Kiểm tra SessionAdvisors/tool loop/prompt"]
+    A["User reports lost context"] --> B["Verify permissions + publicConversationId"]
+    B --> C{"Routed OLD or NEW?"}
+    C -->|OLD| D["Check legacy repository/key"]
+    C -->|NEW| E{"Session ACTIVE and mapping valid?"}
+    E -->|No| F["Stop routing to unready target"]
+    E -->|Yes| G{"Full event log has imported events?"}
+    G -->|No| H["Check importer/checkpoint/datasource"]
+    G -->|Yes| I{"Active view has expected messages?"}
+    I -->|No| J["Check window/compaction/TTL"]
+    I -->|Yes| K["Check SessionAdvisors/tool loop/prompt"]
 ~~~
 
-Không restore database trước khi biết route dùng ID nào, source là gì và Session có event hay chưa. Một target session trống và một legacy DB còn dữ liệu là bằng chứng migration/routing chưa đầy đủ, không phải tự động là mất bản gốc.
+Never restore a database before verifying which ID the route used, which source applied, and whether Session holds events. An empty target session alongside a populated legacy DB signals incomplete migration or routing, not necessarily lost source data.
 
-### 18.2. Duplicate sau retry
+### 18.2. Duplicates After Retry
 
-**Triệu chứng:** Run importer lần hai làm số message events tăng.
+**Symptom:** Running the importer a second time increases message event counts.
 
-**Nguyên nhân có thể:** Importer sinh `SessionEvent.id` mới, dùng source ordinal không ổn định hoặc merge từ hai nguồn bị chồng lấn.
+**Likely causes:** Importer generated fresh `SessionEvent.id` values, used unstable source ordinals, or merged overlapping sources.
 
-**Cách xử lý:** Dừng publish cohort ảnh hưởng, kiểm tra stable ID mapping và journal, đối soát với manifest. Không xóa ngẫu nhiên một event đã nằm trong append-only log có compaction references. Với target chưa active, có thể thiết kế tái tạo session từ snapshot đúng sau review; với target đã active, cần chiến lược sửa forward bảo vệ những lượt mới.
+**Resolution:** Halt publishing the affected cohort, inspect stable ID mappings and journals, and reconcile against the manifest. Never delete arbitrary rows from an append-only log referenced by compaction boundaries. For unactivated targets, rebuild sessions cleanly from verified snapshots; for active targets, design a fix-forward repair protecting new turns.
 
-### 18.3. Sai thứ tự sau backfill 1.x → 2.0
+### 18.3. Out-of-Order Messages After 1.x → 2.0 Backfill
 
-Nếu timestamp nguồn có độ chính xác thấp và bị trùng, SQL không thể đoán chính xác ai nói trước. Ưu tiên tìm source ordinal/transcript; nếu không có, ghi `ORDER_AMBIGUOUS`, chọn chính sách xử lý đã duyệt, không dùng LLM tự diễn giải thứ tự và gắn nhãn “đã khôi phục nguyên trạng”.
+When low-precision source timestamps collided, SQL cannot guess who spoke first. Look for a secondary source ordinal or transcript; if none exists, mark `ORDER_AMBIGUOUS` and apply an approved policy rather than asking an LLM to guess chronology and labeling it "restored verbatim."
 
-### 18.4. Rollback sau khi NEW đã có lượt mới
+### 18.4. Rollback After NEW Received Fresh Turns
 
-Quay flag về OLD mà không replay các lượt mới sẽ tạo “mất lịch sử” lần hai. Nếu legacy không lưu đầy đủ tool call/result, reverse migration có thể không toàn vẹn. Có thể giữ target read-only và sửa forward thay vì rollback; quyết định này cần nằm trong kế hoạch phát hành trước khi bật canary.
+Flipping a flag back to `OLD` without replaying new turns causes a second "lost history" incident. When legacy stores lack full tool calls/results, reverse migration will be lossy. Keeping the target read-only and fixing forward may be safer than reverting; decide this in the release plan before turning on canaries.
 
-### 18.5. Báo cáo sự cố không chứa raw nội dung
+### 18.5. Incident Reports Without Raw Content
 
-Giữ: version app, repository class, schema version, manifest ID, checkpoint, counts, mismatch types, cutover watermark, route state, retry count, loại lỗi và quyết định xử lý. Không dump toàn bộ prompt, event payload hoặc secrets vào logging/incident chat không đủ quyền.
-
----
-
-## 19. Tám bài thực hành
-
-### Bài A — Kiểm kê trước migration
-
-Tạo hai tenant giả, mỗi tenant hai conversations, một hội thoại hết hạn và một hội thoại bị xóa. Lập manifest có source, owner/tenant, retention, số messages được phép, target, trạng thái.
-
-**Đạt khi:** Báo cáo phạm vi có thể đối soát mà không cần thông tin người dùng thật.
-
-### Bài B — Backfill sequence_id
-
-Dùng PostgreSQL test với schema nguồn Spring AI 1.x và timestamp trùng. Backup, thêm/backfill `sequence_id` theo migration 2.0, kiểm tra null/duplicate/order và tình huống không thể tái dựng chronology.
-
-**Đạt khi:** Không tự xóa dữ liệu hoặc tuyên bố timestamp trùng có thứ tự chắc chắn.
-
-### Bài C — Import một conversation sang Session
-
-Chuẩn bị `SessionService` JDBC và mapping target. Chuyển các User/Assistant messages của fixture thành `SessionEvent` có ID ổn định; readback theo `EventFilter.all()` và so role/order, kiểm tra owner/TTL.
-
-**Đạt khi:** Chạy import hai lần không sinh duplicate.
-
-### Bài D — Retry sau partial failure
-
-Giả lập 5 messages, importer chết sau 3 events. Restart và retry bằng journal cùng stable IDs, kiểm tra count cuối = 5. Thử target ID trùng session của tenant khác.
-
-**Đạt khi:** Session chưa hoàn tất không được public và không trộn dữ liệu.
-
-### Bài E — Canary có target writes và rollback
-
-Chuyển một conversation giả OLD → NEW, gửi thêm hai lượt mới, sau đó giả lập quyết định rollback. Lập cách reverse replay hoặc repair-forward mà không chạy lại tool.
-
-**Đạt khi:** Không đổi flag mù và làm mất messages mới.
-
-### Bài F — Tool, compaction và streaming
-
-Dùng nguồn transcript thật sự có tool call/result giả lập; import đúng thứ tự, chạy compaction và so full log/active view. Thử stream cancel trước final message.
-
-**Đạt khi:** Không tạo tool events giả, không báo assistant response đã persist khi chưa commit.
-
-### Bài G — Vector Store và yêu cầu quên
-
-Index hai phiên bản của một nguồn với `sourceEventId`. Phát hiện duplicate, thử query cross-tenant, xóa conversation khi index job còn chạy và xác minh tombstone chặn upsert đến muộn.
-
-**Đạt khi:** Không có tài liệu ngoài quyền và không hồi sinh dữ liệu đã xóa.
-
-### Bài H — Hai JVM, một PostgreSQL
-
-Import ở process A, tắt A, khởi động B với cùng DB, đọc lại event IDs/roles/thứ tự và chạy câu nối tiếp qua SessionAdvisors. Thử profile B trỏ sai DB để kiểm chứng smoke test thất bại.
-
-**Đạt khi:** Tính bền được chứng minh bằng vòng đời app khác nhau, không dùng chung in-memory bean.
-
+Include: app version, repository class, schema version, manifest ID, checkpoint, counts, mismatch types, cutover watermark, route state, retry counts, error categories, and remediation decisions. Never dump full prompts, event payloads, or secrets into logs or unauthorized incident channels.
 
 ---
 
-## 20. Các sai lầm nâng cấp dễ gây mất dữ liệu
+## 19. Eight Hands-On Exercises
 
-**“Đổi dependency là dữ liệu tự chuyển.”**  
-Không. `spring-ai-starter-model-session-jdbc` tạo repository/SessionService mới; nó không tự import từ `SPRING_AI_CHAT_MEMORY`.
+### Exercise A — Pre-Migration Inventory
 
-**“JDBC là bền, migration chắc chắn không mất dữ liệu.”**  
-Backend bền vẫn có thể bị ghi vào schema khác, table chưa đúng DDL, transaction rollback, lỗi `sequence_id` hoặc xóa do script/retention.
+Create two synthetic tenants with two conversations each, plus one expired conversation and one deleted conversation. Build a manifest listing source, owner/tenant, retention, permitted message counts, target, and state.
 
-**“Có `sequence_id` là thứ tự quá khứ đã được khôi phục chính xác.”**  
-Không khi nguồn chỉ có timestamp trùng và không có ordinal đáng tin. Backfill tạo một thứ tự cho target, không thể tái tạo dữ kiện chưa được lưu.
+**Pass when:** scope reconciles cleanly without exposing real user data.
 
-**“`MessageWindowChatMemory` là kho transcript đầy đủ.”**  
-Không. Nó quản lý ngữ cảnh cửa sổ; messages cũ bị evict có thể đã biến mất khỏi repository. Nếu cần full transcript, tìm nguồn riêng.
+### Exercise B — Backfilling sequence_id
 
-**“Mọi tool call sẽ được Session import lại.”**  
-Không nếu repository legacy đã bỏ qua chúng. Session hỗ trợ lưu dạng event nhưng không tạo được sự kiện chưa từng tồn tại ở nguồn.
+Use a test PostgreSQL DB with Spring AI 1.x schema and tied timestamps. Back up, add and backfill `sequence_id` per 2.0 migration guidance, check for nulls/duplicates/ordering, and handle ambiguous chronology.
 
-**“Có thể nhập summary như một UserMessage gốc.”**  
-Không. Summary là dữ liệu dẫn xuất, cần provenance riêng; biến nó thành lời user nguyên văn là làm sai lịch sử.
+**Pass when:** zero data is dropped and tied timestamps are never falsely claimed to have guaranteed true order.
 
-**“Session mới có cùng ID là được phép truy cập.”**  
-Không. Conversation ID/session ID chỉ là khóa. Tầng service vẫn phải kiểm tra principal, tenant, owner/membership, READ/WRITE và trạng thái.
+### Exercise C — Importing a Conversation to Session
 
-**“Gọi `findOrCreate` nghĩa là session hiện hữu đúng owner.”**  
-Không. Nếu target ID đã tồn tại, service có thể trả session đó; importer phải kiểm tra metadata/mapping và quyền trước append.
+Set up JDBC `SessionService` and a target mapping. Convert fixture User/Assistant messages into `SessionEvent` records with stable IDs; read back via `EventFilter.all()` and verify roles, ordering, owner, and TTL.
 
-**“Mỗi lần retry có random event ID vẫn idempotent.”**  
-Không. `appendEvent` no-op chỉ khi ID đã commit **và ID được tái sử dụng** đúng session; event ID mới sẽ là một event mới.
+**Pass when:** running the import twice produces zero duplicates.
 
-**“Đọc active view không thấy tức full log đã xóa.”**  
-Không. Compaction che các event khỏi prompt nhưng giữ chúng trong event log cho đến khi session bị xóa/expired theo policy.
+### Exercise D — Retrying After Partial Failure
 
-**“Dual-write có transaction tự động giữa hai kho và model.”**  
-Không. Cần journal/checkpoint và xử lý partial writes; các hệ khác nhau không mặc nhiên có một distributed transaction.
+Simulate 5 messages where the importer crashes after 3 events. Restart and retry using the journal and stable IDs, verifying final count = 5. Also test a target ID colliding with another tenant's session.
 
-**“Feature flag chia 50% request là canary thích hợp.”**  
-Không với hội thoại nhiều lượt: cùng một conversation có thể nhảy giữa old/new và “quên”. Route theo conversation/cohort cố định.
+**Pass when:** incomplete sessions are never published and data never mixes.
 
-**“Rollback chỉ cần chuyển route về old.”**  
-Sai nếu target đã nhận các lượt mới. Cần reverse replay hoặc phương án sửa forward/read-only phù hợp.
+### Exercise E — Canary with Target Writes and Rollback
 
-**“Có thể tái chạy model để tạo lại câu trả lời cũ.”**  
-Không. Câu trả lời có thể khác và tool có thể thực hiện side effect lần nữa.
+Move a synthetic conversation `OLD → NEW`, send two new turns, then simulate a rollback decision. Design a reverse replay or fix-forward path without re-running tools.
 
-**“Chuyển Session là Vector Store tự chuyển theo.”**  
-Không. Semantic indexing, embeddings, version, ACL và yêu cầu xóa là pipeline riêng.
+**Pass when:** flags never flip blindly and new messages are not lost.
 
-**“Import dữ liệu đã bị xóa để đạt đủ 100%.”**  
-Đây là vi phạm chính sách. Data coverage chỉ tính những records **còn được phép chuyển**, và tombstone phải chặn tác vụ đến muộn.
+### Exercise F — Tools, Compaction, and Streaming
 
-**“Unit test InMemorySessionRepository đủ chứng minh production persistence.”**  
-Không. Cần JDBC integration test với JVM/replica mới đọc cùng dữ liệu đã commit.
+Use a realistic transcript fixture containing synthetic tool calls/results; import in order, run compaction, and compare full log vs. active view. Test stream cancellation before final commit.
 
-**“Chất lượng câu trả lời giống trước là đã chuyển thành công.”**  
-Chưa chắc. LLM có thể đoán đúng khi không có history; phải readback source/target deterministic và test ACL.
+**Pass when:** zero fake tool events are invented and uncommitted streams are never reported as persisted.
+
+### Exercise G — Vector Store and Erasure Requests
+
+Index two versions of a source carrying `sourceEventId`. Detect duplicates, run cross-tenant query tests, delete a conversation while an indexing job is running, and verify tombstones block late upserts.
+
+**Pass when:** zero unauthorized documents leak and deleted data never resurrects.
+
+### Exercise H — Two JVMs, One PostgreSQL
+
+Import in process A, stop A, boot B against the same DB, read back event IDs/roles/order, and run a follow-up turn through `SessionAdvisors`. Point a test profile for B at the wrong DB to verify smoke tests catch it.
+
+**Pass when:** durability is proven across distinct app lifecycles rather than a shared in-memory bean.
 
 ---
 
-## 21. Checklist phát hành migration
+## 20. Common Upgrade Mistakes That Lose Data
 
-### 21.1. Trước khi viết code
+**"Changing dependencies moves the data automatically."**  
+No. `spring-ai-starter-model-session-jdbc` creates a new repository/`SessionService`; it does not import from `SPRING_AI_CHAT_MEMORY`.
 
-- [ ] Đã chốt nguồn và target versions của Spring AI, Spring Boot, JDK, database driver và BOM.
-- [ ] Biết rõ là nâng schema Chat Memory hay chuyển hẳn sang Session.
-- [ ] Xác định đúng legacy starter, Session starter, Java packages và properties theo phiên bản.
-- [ ] Đã kiểm kê mọi repository, transcript, Vector Store, summary, cache, queue và backup.
-- [ ] Có manifest conversation, source/target IDs, counts, version và trạng thái.
-- [ ] Có owner/tenant/ACL và quy định READ/WRITE/DELETE/SHARE.
-- [ ] Chọn canonical source cho từng kiểu event, không nhập trùng transcript và memory.
-- [ ] Ghi rõ lịch sử đã evict, tool events thiếu, timestamp mơ hồ và media không hỗ trợ.
-- [ ] Chốt retention, deleted/tombstoned records, policy redaction, consent/căn cứ xử lý.
-- [ ] Xác định downtime, budget, SLO và rollback window có người phê duyệt.
+**"JDBC is durable, so migration cannot lose data."**  
+Durable backends still lose data via mismatched schemas, missing DDL, transaction rollbacks, `sequence_id` bugs, or erroneous retention/cleanup scripts.
 
-### 21.2. Chuẩn bị schema và importer
+**"Having `sequence_id` means historical order was restored accurately."**  
+Not when the source had tied timestamps and no reliable ordinal. Backfilling creates a deterministic target order; it cannot reconstruct unrecorded history.
 
-- [ ] Backup nguồn đã được thử restore, không chỉ kiểm tra file backup tồn tại.
-- [ ] 1.x → 2.0: backfill `sequence_id` đã kiểm tra null/duplicate/order theo conversation.
-- [ ] Session JDBC có đúng `AI_SESSION`, `AI_SESSION_INDEX` và `AI_SESSION_EVENT` theo migration version.
-- [ ] Không bật schema init `always` bừa bãi trên production chứa dữ liệu.
-- [ ] Runtime `SessionService` trỏ đúng `JdbcSessionRepository`, không fallback in-memory.
-- [ ] Mapping public conversation → legacy key/target session ID bền, không va chạm tenant.
-- [ ] Importer xác minh owner, tenant, TTL, trạng thái xóa trước khi tạo/ghi.
-- [ ] Chuẩn hóa role/order/timestamp/metadata có provenance; không bịa tool events.
-- [ ] Stable event IDs được cấp và lưu bền, retry không nhân đôi.
-- [ ] Quản lý partial import bằng checkpoint/journal, không public session dở.
-- [ ] Đã đánh giá `SystemMessage`: để cấu hình hay opt-in lưu đúng policy.
-- [ ] Đã kiểm tra serializer và các message/media/tool types thực tế.
-- [ ] Có cơ chế ngăn live writes/compaction hoặc version fencing trong lúc import.
+**"`MessageWindowChatMemory` is a full transcript archive."**  
+No. It manages a context window; evicted older messages may already be gone from the repository. Use a dedicated archive for full transcripts.
 
-### 21.3. Kiểm thử và cutover
+**"Session will re-import every historical tool call."**  
+Not if the legacy repository filtered them out. Session supports storing tool events, yet cannot invent events missing from the source.
 
-- [ ] Có unit test importer, replay, lỗi input, cross-tenant và deletion race.
-- [ ] Có integration test JDBC và hai JVM/replica khác nhau.
-- [ ] So sánh role, source ordinal, event IDs, counts, metadata và version.
-- [ ] Phân biệt full event log với active view khi kiểm tra Session.
-- [ ] Có fake ChatModel test việc lắp Advisor và prompt assembly.
-- [ ] Có corpus câu hỏi nối tiếp để đánh giá chất lượng thực tế.
-- [ ] Đã thử tool loop, concurrent appends, stream cancel/error và compaction.
-- [ ] Vector Store metadata/filter/sourceVersion được kiểm tra riêng.
-- [ ] Có kế hoạch không double-index khi cả old/new pipeline hoạt động.
-- [ ] Cutover theo conversation cố định, không random request.
-- [ ] Drain hoặc fence các requests đang chạy trước chuyển tuyến.
-- [ ] Canary chỉ tăng sau khi đạt data/security/performance thresholds.
-- [ ] Vi phạm quyền hoặc hồi sinh dữ liệu đã xóa là tín hiệu stop-release.
+**"Summaries can be imported as original `UserMessage` turns."**  
+No. Summaries are derived data requiring provenance; turning them into user messages falsifies history.
 
-### 21.4. Sau khi cutover
+**"A new session with the same ID grants access automatically."**  
+No. Conversation/session IDs are keys only. Services must still verify principal, tenant, owner/membership, `READ`/`WRITE`, and status.
 
-- [ ] Đã đối soát mọi conversation thuộc phạm vi và báo cáo ngoại lệ.
-- [ ] Theo dõi latency p95/p99, token usage, DB storage, errors và import mismatch.
-- [ ] Không ghi raw prompt/history/metadata nhạy cảm vào metrics hoặc debug logs.
-- [ ] Đã thử rollback sau khi target có events mới hoặc ghi rõ không hỗ trợ auto rollback.
-- [ ] Bản cũ còn được bảo vệ/quản lý theo retention trong khoảng rollback.
-- [ ] Sau deadline, dọn legacy jobs/index/caches/exports theo chính sách.
-- [ ] Đã xác nhận xóa các bản backup/export trung gian đúng thời hạn.
-- [ ] Cập nhật runbook, sơ đồ nguồn dữ liệu và test hồi quy cho lần nâng tiếp theo.
-- [ ] Không tuyên bố dữ liệu đã “hoàn toàn xóa” nếu vẫn còn bản sao theo retention có hiệu lực.
+**"Calling `findOrCreate` guarantees the existing session belongs to the right owner."**  
+No. If the target ID already exists, the service returns it; the importer must verify metadata/mappings and ownership before appending.
+
+**"Retrying with a fresh random event ID is still idempotent."**  
+No. `appendEvent` is a no-op only when the **same committed ID is reused** in the same session; a new ID writes a new event.
+
+**"Missing from active view means deleted from the full log."**  
+No. Compaction hides events from prompts while keeping them in the event log until deletion or expiry per policy.
+
+**"Dual-write automatically wraps both stores and the model in one ACID transaction."**  
+No. You need journals/checkpoints and partial-write handling; separate stores and LLM calls do not share a distributed transaction.
+
+**"A 50% random request feature flag makes a good canary."**  
+Not for multi-turn chats: one conversation bounces between old and new and "forgets." Route consistently by fixed conversation/cohort.
+
+**"Rollback just means switching routing back to old."**  
+False once the target recorded new turns. You need reverse replay or a fix-forward / read-only plan.
+
+**"We can re-run the model to regenerate old replies."**  
+No. Replies can diverge and tools can fire side effects a second time.
+
+**"Migrating to Session migrates the Vector Store too."**  
+No. Semantic indexing, embeddings, versions, ACLs, and deletion requests are separate pipelines.
+
+**"Import deleted records too so counts reach 100%."**  
+That violates policy. Coverage counts only **eligible** records, and tombstones must block late workers.
+
+**"InMemorySessionRepository unit tests prove production persistence."**  
+No. You need JDBC integration tests where a fresh JVM/replica reads back committed data.
+
+**"Identical answer quality proves the migration succeeded."**  
+Not necessarily. LLMs can guess right without history; run deterministic source/target readbacks and ACL tests.
 
 ---
 
-## 22. Câu hỏi tự đánh giá
+## 21. Migration Release Checklist
 
-1. Phân biệt nâng schema 1.x → 2.0 với đổi ChatMemory → Session Memory 2.1 theo vị trí lưu trữ.
-2. `sequence_id` giải quyết vấn đề gì của cột `timestamp` trong JDBC Chat Memory?
-3. Tại sao backfill từ timestamp trùng không thể cam kết thứ tự thực đã xảy ra?
-4. Bảng `SPRING_AI_CHAT_MEMORY` có tự được `JdbcSessionRepository` đọc hay không?
-5. Session JDBC 2.1 cần ba bảng chính nào?
-6. `SessionEvent` khác `Message` về ID, timestamp, event type và metadata ra sao?
-7. Sự khác biệt giữa `getActiveMessages` và `getEvents(id, EventFilter.all())` là gì?
-8. Compaction có xóa message đã lưu trong Session event log không?
-9. Vì sao không nên dùng window Chat Memory làm nguồn full transcript?
-10. Vì sao tool calls bị loại trong legacy repository không thể được tái tạo bằng migration?
-11. Một import record có thể chứa những trường nào để giữ provenance, quyền và thứ tự?
-12. `findOrCreate` có chứng minh session tồn tại thuộc tenant đúng không?
-13. Vì sao stable event ID quan trọng khi importer retry?
-14. Khi `appendEvents` trả false do version thay đổi, nên làm gì?
-15. Làm sao ngăn target session đang `IMPORTING` được đưa vào ChatClient?
-16. Snapshot + CDC liệu có khôi phục các messages đã bị window eviction hay không?
-17. Dual-write hai kho có tự có một transaction ACID bao model call không?
-18. Vì sao rollback sau khi Session đã nhận events mới khó hơn trước cutover?
-19. Tại sao không gọi lại model để tạo ra assistant responses lịch sử?
-20. Cách nào phát hiện một conversation của tenant B bị nhập vào session của tenant A?
-21. Vì sao cần tách data fidelity khỏi behavioral fidelity?
-22. Kế hoạch test nào chứng minh dữ liệu sống qua restart một JVM thật?
-23. Làm sao kiểm thử một stream bị hủy giữa chừng mà không báo write success giả?
-24. Dữ liệu đã tombstone sau snapshot có được import để đạt đủ count không?
-25. `VectorStoreChatMemoryAdvisor` có tự bị deprecated khi Session Memory thay Chat Memory không?
-26. Chuyển embedding model có cần reindex và đánh giá lại retrieval không?
-27. Trong canary nên route theo request ngẫu nhiên hay theo conversation? Vì sao?
-28. Metric label nào nên tránh vì có PII hoặc cardinality rất cao?
-29. Một trường hợp vi phạm cross-tenant trong canary có thể bỏ qua vì tỷ lệ nhỏ không?
-30. Khi không thể reverse migrate tool events mới về legacy backend, nên chọn rollback thế nào?
+### 21.1. Before Writing Code
 
-**Gợi ý đối chiếu:** (1) thêm cột cùng bảng so với đổi sang ba bảng Session; (2) thứ tự ổn định theo conversation; (3) nguồn thiếu thông tin; (4) không; (5) `AI_SESSION`, `AI_SESSION_INDEX`, `AI_SESSION_EVENT`; (6) event có identity, session, time và type; (7) active prompt view so với full log; (8) không; (9) eviction; (10) dữ liệu chưa từng được lưu; (11) source ID, ordinal, role, time đáng tin, policy; (12) không; (13) replay no-op; (14) read/recalculate/retry có giới hạn; (15) trạng thái bền và router kiểm tra; (16) không nếu nguồn không lưu; (17) không; (18) dữ liệu mới chỉ ở target; (19) có thể khác và tool side effects; (20) ACL + mapping test; (21) dữ liệu khác chất lượng model; (22) hai process khác nhau cùng DB; (23) terminal signal + readback; (24) không; (25) không; (26) có thể, tùy dimension/model; (27) theo conversation để không đổi backend giữa các lượt; (28) email/UUID/prompt; (29) không, stop signal; (30) sửa forward/readonly hoặc reverse replay được thiết kế, không đổi flag mù.
+- [ ] Locked source and target versions of Spring AI, Spring Boot, JDK, DB drivers, and BOM.
+- [ ] Clarified whether upgrading Chat Memory schema or migrating fully to Session.
+- [ ] Verified exact legacy starter, Session starter, Java packages, and properties per version.
+- [ ] Inventoried all repositories, transcripts, Vector Stores, summaries, caches, queues, and backups.
+- [ ] Built manifest of conversations, source/target IDs, counts, versions, and states.
+- [ ] Defined owner/tenant/ACL rules for `READ`/`WRITE`/`DELETE`/`SHARE`.
+- [ ] Selected canonical source per event type, avoiding duplicate transcript/memory imports.
+- [ ] Documented evicted history, missing tool events, ambiguous timestamps, and unsupported media.
+- [ ] Locked retention, deleted/tombstoned records, redaction policies, and consent/legal bases.
+- [ ] Approved downtime, budgets, SLOs, and rollback windows.
+
+### 21.2. Schema and Importer Readiness
+
+- [ ] Verified source backup actually restores, not just file existence.
+- [ ] 1.x → 2.0: `sequence_id` backfill passed per-conversation null/duplicate/order checks.
+- [ ] Session JDBC has `AI_SESSION`, `AI_SESSION_INDEX`, and `AI_SESSION_EVENT` per target migration version.
+- [ ] `initialize-schema=always` is NOT enabled on populated production DBs.
+- [ ] Runtime `SessionService` binds to `JdbcSessionRepository`, with no silent in-memory fallback.
+- [ ] Public conversation → legacy key / target session ID mapping is durable and tenant-safe.
+- [ ] Importer validates owner, tenant, TTL, and deletion status before creating/writing.
+- [ ] Normalized roles, order, timestamps, and metadata with provenance; zero fabricated tool events.
+- [ ] Stable event IDs issued and persisted durably; retries produce zero duplicates.
+- [ ] Partial imports tracked via checkpoints/journals; incomplete sessions never published.
+- [ ] Evaluated `SystemMessage`: kept in app config or persisted under explicit opt-in policy.
+- [ ] Verified serializers across real message, media, and tool types.
+- [ ] Enforced write/compaction blocking or version fencing during import.
+
+### 21.3. Testing and Cutover
+
+- [ ] Unit tests cover importer, replay, bad input, cross-tenant isolation, and deletion races.
+- [ ] Integration tests cover JDBC and two distinct JVMs/replicas.
+- [ ] Reconciled roles, source ordinals, event IDs, counts, metadata, and versions.
+- [ ] Verified full event log separately from active view in Session tests.
+- [ ] Fake `ChatModel` tests verify Advisor wiring and prompt assembly.
+- [ ] Follow-up corpus tests evaluate real conversational behavior.
+- [ ] Tested tool loops, concurrent appends, stream cancel/error, and compaction.
+- [ ] Verified Vector Store metadata, filters, and `sourceVersion` independently.
+- [ ] Prevented double-indexing while both old and new pipelines exist.
+- [ ] Cutover routes deterministically per conversation, never randomly per request.
+- [ ] Drained or fenced in-flight requests prior to routing switch.
+- [ ] Canary ramps only after passing data, security, and performance thresholds.
+- [ ] ACL violations or deleted-data resurrection treated as hard stop-release triggers.
+
+### 21.4. Post-Cutover
+
+- [ ] Reconciled every in-scope conversation and documented approved exceptions.
+- [ ] Monitored p95/p99 latency, token usage, DB storage, errors, and import mismatches.
+- [ ] Verified zero raw prompts, histories, or sensitive metadata leak into metrics or debug logs.
+- [ ] Tested rollback after target-side events exist, or explicitly documented no auto-rollback.
+- [ ] Protected legacy data under retention during the rollback window.
+- [ ] Retired legacy jobs, indexes, caches, and exports once past deadline per policy.
+- [ ] Confirmed intermediate backups/exports were purged on schedule.
+- [ ] Updated runbooks, data-lineage diagrams, and regression tests for future upgrades.
+- [ ] Never claimed data is "fully erased" while valid retention copies remain.
 
 ---
 
-## 23. Tài liệu chính thức để đối chiếu theo phiên bản
+## 22. Self-Assessment Questions
 
-- [Spring AI — Upgrade Notes](https://docs.spring.io/spring-ai/reference/upgrade-notes.html): biến động API, dependency, Boot compatibility, thông báo deprecated.
-- [Spring AI — 2.0 Upgrade Notes](https://docs.spring.io/spring-ai/reference/2.0/upgrade-notes.html): `sequence_id`, timestamp metadata, schema migration PostgreSQL, thay đổi module/package và Advisor order.
-- [Spring AI — Migrating to Session Memory](https://docs.spring.io/spring-ai/reference/2.1-SNAPSHOT/upgrading/session-memory.html): bảng ánh xạ Chat Memory → Session, tên starter/API, lưu ý các kho không chia sẻ bảng. Đường dẫn bản SNAPSHOT chỉ làm tài liệu tham khảo; hãy chọn nhánh 2.1.0 ổn định tương ứng build.
-- [Spring AI — Chat Memory](https://docs.spring.io/spring-ai/reference/api/chat-memory.html): `ChatMemoryRepository`, `MessageWindowChatMemory`, JDBC/Redis và các giới hạn tool messages.
-- [Spring AI — Session Memory](https://docs.spring.io/spring-ai/reference/api/session.html): event log, active view, SessionService và SessionAdvisors.
-- [Spring AI — Session Concepts](https://docs.spring.io/spring-ai/reference/api/session/concepts.html): `SessionEvent`, ordering, TTL, turn, idempotency và optimistic concurrency.
-- [Spring AI — Session JDBC Repository](https://docs.spring.io/spring-ai/reference/api/session/jdbc.html): ba bảng, dialect/schema scripts, `initialize-schema`, constraints và append semantics.
-- [Spring AI — Session ChatClient Integration](https://docs.spring.io/spring-ai/reference/api/session/chat-client.html): `SessionAdvisors`, context key, tool-loop behavior.
-- [Spring AI — Session Extension Points](https://docs.spring.io/spring-ai/reference/api/session/extending.html): custom events, decorators, ứng dụng SessionService.
-- [Spring AI — Vector Databases](https://docs.spring.io/spring-ai/reference/api/vectordbs.html): document/index, metadata filter, cleanup và lưu trữ embedding.
-- [Spring AI — Tool Calling](https://docs.spring.io/spring-ai/reference/api/tools.html): vòng tool và lịch sử hội thoại.
-- [Spring Boot — Externalized Configuration](https://docs.spring.io/spring-boot/reference/features/external-config.html): profile, precedence, secrets và environment.
-- [Spring Boot — Database Initialization](https://docs.spring.io/spring-boot/reference/how-to/data-initialization.html): quản lý schema, migration Flyway/Liquibase.
-- [Spring Boot — Testcontainers](https://docs.spring.io/spring-boot/reference/testing/testcontainers.html): tích hợp DB test tách khỏi JVM app.
-- [OWASP — Broken Object Level Authorization](https://owasp.org/API-Security/editions/2023/en/0xa1-broken-object-level-authorization/): kiểm tra quyền theo object trước khi đọc hoặc chuyển hội thoại.
+1. Distinguish a 1.x → 2.0 schema upgrade from a ChatMemory → 2.1 Session Memory migration in terms of storage location.
+2. What problem with `timestamp` in JDBC Chat Memory does `sequence_id` solve?
+3. Why can backfilling from tied timestamps not guarantee true chronological order?
+4. Does `JdbcSessionRepository` automatically read `SPRING_AI_CHAT_MEMORY`?
+5. Which three core tables does 2.1 Session JDBC require?
+6. How does `SessionEvent` differ from `Message` in ID, timestamp, event type, and metadata?
+7. What is the difference between `getActiveMessages` and `getEvents(id, EventFilter.all())`?
+8. Does compaction delete stored messages from the Session event log?
+9. Why should a windowed Chat Memory not be used as a full transcript source?
+10. Why cannot tool calls omitted by a legacy repository be reconstructed during migration?
+11. Which fields can an import record carry to preserve provenance, authorization, and order?
+12. Does `findOrCreate` prove an existing session belongs to the right tenant?
+13. Why are stable event IDs critical when an importer retries?
+14. What should you do when `appendEvents` returns false due to a version change?
+15. How do you prevent a target session in `IMPORTING` state from reaching `ChatClient`?
+16. Can Snapshot + CDC recover messages already evicted by a window?
+17. Does dual-writing to two stores automatically wrap the model call in one ACID transaction?
+18. Why is rollback harder after Session receives new events than before cutover?
+19. Why must you never re-call the model to regenerate historical assistant replies?
+20. How do you detect that tenant B's conversation was mistakenly imported into tenant A's session?
+21. Why must you separate data fidelity from behavioral fidelity?
+22. What test design proves data survives a real JVM restart?
+23. How do you test an interrupted mid-stream request without reporting false write success?
+24. Should data tombstoned after a snapshot be imported to reach 100% count?
+25. Is `VectorStoreChatMemoryAdvisor` automatically deprecated when Session Memory replaces Chat Memory?
+26. Does switching embedding models require reindexing and re-evaluating retrieval?
+27. During canary rollout, should routing randomize per request or stay fixed per conversation? Why?
+28. Which metric labels must be avoided due to PII or high cardinality?
+29. Can a single cross-tenant violation in canary be ignored because the rate is small?
+30. When new tool events cannot be reverse-migrated to a legacy backend, how should rollback be handled?
 
-### Ghi nhớ trọng tâm
+**Reference answers:** (1) adding a column in the same table vs. moving to three Session tables; (2) deterministic per-conversation ordering; (3) source lacks ordering information; (4) no; (5) `AI_SESSION`, `AI_SESSION_INDEX`, `AI_SESSION_EVENT`; (6) events carry identity, session, time, and type; (7) active prompt view vs. full log; (8) no; (9) eviction; (10) data was never stored; (11) source ID, ordinal, role, trusted timestamp, policy; (12) no; (13) replay no-op; (14) reload, recompute, bounded retry; (15) durable state + router check; (16) no if source did not keep them; (17) no; (18) new writes live only in target; (19) answers may diverge and tools can fire side effects; (20) ACL + mapping tests; (21) stored data vs. model quality; (22) two separate processes sharing one DB; (23) terminal signals + readback; (24) no; (25) no; (26) likely yes, depending on dimensions/model; (27) per conversation, to avoid bouncing backends mid-chat; (28) email/UUID/prompt; (29) no — immediate halt signal; (30) fix forward / read-only or designed reverse replay, never blind flag flips.
 
-**Một đợt nâng cấp cơ chế bộ nhớ chỉ hoàn thành khi có bằng chứng dữ liệu đã chuyển đúng, được đọc đúng và vẫn thuộc đúng người có quyền.** Với Spring AI, 1.x → 2.0 JDBC cần migration `sequence_id`, còn Chat Memory → Session Memory 2.1 là chuyển dữ liệu giữa **hai mô hình lưu trữ khác nhau**, không chỉ đổi tên Advisor. Hãy kiểm kê nguồn canonical, giữ provenance/role/thứ tự, không bịa những events đã mất, dùng event IDs ổn định và checkpoint để retry, kiểm tra retention/tombstone, triển khai cutover theo conversation, đo canary và chuẩn bị rollback **trước** khi mở ghi lên target. Cuối cùng, tách kiểm thử readback/restart, bảo mật và chất lượng câu hỏi nối tiếp; đừng lấy một câu trả lời đúng của model làm bằng chứng duy nhất.
+---
+
+## 23. Official Version-Specific Documentation
+
+- [Spring AI — Upgrade Notes](https://docs.spring.io/spring-ai/reference/upgrade-notes.html): API changes, dependencies, Boot compatibility, and deprecation notices.
+- [Spring AI — 2.0 Upgrade Notes](https://docs.spring.io/spring-ai/reference/2.0/upgrade-notes.html): `sequence_id`, timestamp metadata, PostgreSQL schema migration, module/package changes, and Advisor order.
+- [Spring AI — Migrating to Session Memory](https://docs.spring.io/spring-ai/reference/2.1-SNAPSHOT/upgrading/session-memory.html): Chat Memory → Session mapping table, starter/API names, and note that stores do not share tables. SNAPSHOT paths serve as reference only; match the stable 2.1.0 branch of your build.
+- [Spring AI — Chat Memory](https://docs.spring.io/spring-ai/reference/api/chat-memory.html): `ChatMemoryRepository`, `MessageWindowChatMemory`, JDBC/Redis, and tool-message limits.
+- [Spring AI — Session Memory](https://docs.spring.io/spring-ai/reference/api/session.html): event logs, active views, `SessionService`, and `SessionAdvisors`.
+- [Spring AI — Session Concepts](https://docs.spring.io/spring-ai/reference/api/session/concepts.html): `SessionEvent`, ordering, TTLs, turns, idempotency, and optimistic concurrency.
+- [Spring AI — Session JDBC Repository](https://docs.spring.io/spring-ai/reference/api/session/jdbc.html): three tables, dialect/schema scripts, `initialize-schema`, constraints, and append semantics.
+- [Spring AI — Session ChatClient Integration](https://docs.spring.io/spring-ai/reference/api/session/chat-client.html): `SessionAdvisors`, context keys, and tool-loop behavior.
+- [Spring AI — Session Extension Points](https://docs.spring.io/spring-ai/reference/api/session/extending.html): custom events, decorators, and `SessionService` customization.
+- [Spring AI — Vector Databases](https://docs.spring.io/spring-ai/reference/api/vectordbs.html): documents/indexes, metadata filters, cleanup, and embedding storage.
+- [Spring AI — Tool Calling](https://docs.spring.io/spring-ai/reference/api/tools.html): tool loops and conversation history.
+- [Spring Boot — Externalized Configuration](https://docs.spring.io/spring-boot/reference/features/external-config.html): profiles, precedence, secrets, and environment handling.
+- [Spring Boot — Database Initialization](https://docs.spring.io/spring-boot/reference/how-to/data-initialization.html): schema management and Flyway/Liquibase migrations.
+- [Spring Boot — Testcontainers](https://docs.spring.io/spring-boot/reference/testing/testcontainers.html): DB integration tests isolated from the app JVM.
+- [OWASP — Broken Object Level Authorization](https://owasp.org/API-Security/editions/2023/en/0xa1-broken-object-level-authorization/): object-level permission checks before reading or migrating conversations.
+
+### Key Takeaway
+
+**A memory mechanism upgrade is complete only with proof that data migrated accurately, reads back accurately, and stays scoped to authorized users.** For Spring AI, 1.x → 2.0 JDBC requires a `sequence_id` migration, while Chat Memory → Session Memory 2.1 migrates data between **two distinct storage models**, not just renaming Advisors. Inventory canonical sources, preserve provenance/roles/ordering, never fabricate lost events, use stable event IDs and checkpoints for retries, honor retention/tombstones, roll out cutovers per conversation, measure canaries, and prepare rollback **before** opening writes on the target. Finally, keep persistence/restart readbacks, security tests, and follow-up question quality separate — never treat a single plausible model reply as sole proof.

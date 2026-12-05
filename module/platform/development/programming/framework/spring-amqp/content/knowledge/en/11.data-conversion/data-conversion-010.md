@@ -1,53 +1,53 @@
-# ContentTypeDelegatingMessageConverter và nhiều định dạng nội dung
+# ContentTypeDelegatingMessageConverter and Multiple Content Formats
 
-**Chương:** Chuyển đổi dữ liệu
+**Chapter:** Data Conversion
 
-**Phạm vi:** Spring AMQP (`spring-rabbit`) với RabbitMQ; sử dụng `RabbitTemplate`, `@RabbitListener` và `MessageConverter` trong hệ thống có nhiều loại payload.
+**Scope:** Spring AMQP (`spring-rabbit`) with RabbitMQ; using `RabbitTemplate`, `@RabbitListener`, and `MessageConverter` in systems with multiple payload formats.
 
-Một hệ thống RabbitMQ có thể nhận sự kiện đơn hàng bằng JSON, thông báo đơn giản dưới dạng chuỗi văn bản, tệp đính kèm ở dạng nhị phân và đôi khi cả XML từ hệ thống cũ. Nếu mọi message đều được giải mã bằng một converter duy nhất, dữ liệu dễ bị đọc sai hoặc gây exception. **`ContentTypeDelegatingMessageConverter`** cho phép cấu hình **một bộ phân phối converter**: dựa vào trường `contentType` trong `MessageProperties` để chọn converter thực sự cho từng message.
+A RabbitMQ system may receive order events as JSON, simple notifications as plain text, attachments as binary bytes, and occasionally XML from a legacy system. If every message is decoded by a single converter, data can easily be misread or throw exceptions. **`ContentTypeDelegatingMessageConverter`** lets you configure **a converter dispatcher**: inspecting the `contentType` field in `MessageProperties` to choose the actual converter for each message.
 
-Bài học này giải thích cơ chế hoạt động ở cả producer và consumer, cách nối với Spring Boot/Spring AMQP, giới hạn của định tuyến theo MIME, lưu ý bảo mật khi giải mã dữ liệu không đáng tin cậy và cách xử lý message sai định dạng để không gây vòng retry vô hạn.
+This lesson explains how it works on both producer and consumer sides, how to wire it into Spring Boot/Spring AMQP, the limits of MIME-based routing, security considerations when decoding untrusted data, and how to handle malformed messages without causing infinite retry loops.
 
-**Sau khi học, bạn có thể:**
+**After this lesson, you will be able to:**
 
-1. Phân biệt `contentType`, `contentEncoding`, payload và những header như `__TypeId__`.
-2. Cấu hình `ContentTypeDelegatingMessageConverter` cho `application/json`, `application/xml`, `text/plain` và `application/octet-stream`.
-3. Biết cách **đặt content type trước khi chuyển đổi outbound**; không phụ thuộc vào thao tác gắn header quá muộn.
-4. Tích hợp converter với `RabbitTemplate`, listener container và `@RabbitListener`.
-5. Chọn fallback an toàn, kiểm soát schema/type mapping, retry/DLQ và giám sát các lỗi chuyển đổi.
+1. Distinguish `contentType`, `contentEncoding`, payload, and headers such as `__TypeId__`.
+2. Configure `ContentTypeDelegatingMessageConverter` for `application/json`, `application/xml`, `text/plain`, and `application/octet-stream`.
+3. Know how to **set content type before outbound conversion** rather than relying on attaching the header too late.
+4. Integrate the converter with `RabbitTemplate`, listener containers, and `@RabbitListener`.
+5. Choose safe fallbacks, govern schema/type mappings, configure retries/DLQ, and monitor conversion failures.
 
-> Bài này dùng API `spring-rabbit` của Spring AMQP với giao thức RabbitMQ AMQP 0.9.1. Các client AMQP 1.0 tổng quát có bộ converter và mô hình metadata khác; không bê nguyên cấu hình sang `spring-amqp-client`.
+> This lesson uses Spring AMQP's `spring-rabbit` API with RabbitMQ's AMQP 0-9-1 protocol. Generic AMQP 1.0 clients have a different converter set and metadata model; do not copy this configuration verbatim to `spring-amqp-client`.
 
-## 1. Vì sao cần phân phối converter theo `contentType`?
+## 1. Why Dispatch Converters by `contentType`?
 
-Giả sử một exchange `integration.events` định tuyến các message đến queue `integration.inbox`. Producer từ những hệ thống khác nhau sử dụng định dạng riêng:
+Suppose an `integration.events` exchange routes messages to the `integration.inbox` queue. Producers from different systems emit their own formats:
 
-| Producer | `contentType` trên message | Ví dụ body | Java object mong muốn |
+| Producer | `contentType` on message | Sample body | Desired Java object |
 | --- | --- | --- | --- |
 | Order service | `application/json` | `{"orderId":"O-100","amount":75000}` | DTO/`Map` |
-| Legacy ERP | `application/xml` | `<order><id>O-100</id></order>` | DTO/`Map` theo cấu hình XML |
+| Legacy ERP | `application/xml` | `<order><id>O-100</id></order>` | DTO/`Map` per XML config |
 | Monitoring agent | `text/plain` | `payment gateway recovered` | `String` |
-| Document service | `application/octet-stream` | Các byte của tệp PDF | `byte[]` |
+| Document service | `application/octet-stream` | Raw PDF bytes | `byte[]` |
 
-Một `JacksonJsonMessageConverter` chỉ nên được dùng để phân tích cú pháp JSON. Nếu cố dùng nó cho XML hoặc PDF, consumer có thể giải mã sai, nhận lại `byte[]` hoặc ném lỗi. Ngược lại, `SimpleMessageConverter` xử lý chuỗi và byte tốt nhưng **không tự biến JSON thành DTO**.
+A `JacksonJsonMessageConverter` should only parse JSON. Trying to apply it to XML or a PDF can make the consumer misread data, receive raw `byte[]`, or throw errors. Conversely, `SimpleMessageConverter` handles strings and bytes well yet **cannot automatically turn JSON into DTOs**.
 
-Có hai thiết kế phổ biến:
+There are two common designs:
 
-- **Tách queue theo định dạng/hợp đồng:** mỗi queue dùng một converter cố định. Dễ vận hành và là lựa chọn tốt khi có thể phân tuyến theo routing key.
-- **Một queue phải hỗ trợ nhiều định dạng:** chọn converter dựa trên `contentType`, đặc biệt hữu ích khi cần tương thích dần trong quá trình migration hoặc nhận dữ liệu từ nhiều producer chung endpoint.
+- **Separate queues by format/contract:** each queue uses one fixed converter. Easy to operate and the right choice when you can route by routing key.
+- **One queue must support multiple formats:** select the converter based on `contentType`, especially useful during gradual migrations or when receiving from multiple producers sharing an endpoint.
 
-`ContentTypeDelegatingMessageConverter` giải quyết tình huống thứ hai mà không buộc mã xử lý gọi `if/else` để parse từng định dạng ở mọi nơi.
+`ContentTypeDelegatingMessageConverter` solves the second scenario without forcing business handlers to write `if/else` format-parsing branches everywhere.
 
 ```mermaid
 flowchart LR
-    P[Producer nhiều hệ thống]
+    P[Producers from multiple systems]
     X{{RabbitMQ exchange}}
     Q[(integration.inbox)]
     D{ContentTypeDelegatingMessageConverter}
     J[Jackson JSON converter]
     XML[Jackson XML converter]
-    TXT[SimpleMessageConverter cho text]
-    BIN[SimpleMessageConverter cho binary]
+    TXT[SimpleMessageConverter for text]
+    BIN[SimpleMessageConverter for binary]
     H[Business handler]
     P --> X --> Q --> D
     D -->|application/json| J --> H
@@ -56,11 +56,11 @@ flowchart LR
     D -->|application/octet-stream| BIN --> H
 ```
 
-**Điểm mấu chốt:** RabbitMQ **không tự chuyển JSON thành Java object**. Broker lưu và chuyển body cùng properties; lựa chọn converter do **Spring AMQP ở phía ứng dụng** thực hiện.
+**Key takeaway:** RabbitMQ **does not convert JSON into Java objects itself**. The broker stores and forwards bodies and properties; selecting the converter is performed by **Spring AMQP on the application side**.
 
-## 2. Hiểu đúng `Message`, `MessageProperties` và metadata
+## 2. Understanding `Message`, `MessageProperties`, and Metadata
 
-Ở lớp Spring AMQP:
+At the Spring AMQP layer:
 
 ```java
 org.springframework.amqp.core.Message
@@ -68,21 +68,21 @@ org.springframework.amqp.core.MessageProperties
 org.springframework.amqp.support.converter.MessageConverter
 ```
 
-`Message` chứa `byte[] body` và `MessageProperties`. `MessageConverter` định nghĩa hai chiều:
+`Message` holds `byte[] body` and `MessageProperties`. `MessageConverter` defines two directions:
 
 ```java
 Message toMessage(Object object, MessageProperties properties);
 Object fromMessage(Message message);
 ```
 
-- **`toMessage` (outbound):** Java object → body bytes và message properties trước khi gửi.
-- **`fromMessage` (inbound):** body bytes cùng properties → Java object sau khi nhận.
-- **`contentType`:** định dạng payload, ví dụ `application/json` hay `text/plain`.
-- **`contentEncoding`:** thường dùng để chỉ mã hóa ký tự, ví dụ `UTF-8`. Một `contentType` có thể chứa tham số `charset=...`; cách diễn giải tùy converter.
-- **`__TypeId__` hoặc type headers:** metadata do Jackson converter có thể dùng để suy Java type; **khác `contentType`**, không phải định dạng MIME.
-- **`messageId`, `correlationId`, `headers`:** dùng truy vết, tương quan request/reply hay thông tin nghiệp vụ, không tự quyết định converter của `ContentTypeDelegatingMessageConverter`.
+- **`toMessage` (outbound):** Java object → body bytes and message properties before sending.
+- **`fromMessage` (inbound):** body bytes plus properties → Java object upon receipt.
+- **`contentType`:** payload format, such as `application/json` or `text/plain`.
+- **`contentEncoding`:** typically specifies character encoding, such as `UTF-8`. A `contentType` may include a `charset=...` parameter; exact interpretation depends on the converter.
+- **`__TypeId__` or type headers:** metadata that Jackson converters may use to infer Java types; **distinct from `contentType`**, not a MIME format.
+- **`messageId`, `correlationId`, `headers`:** used for tracing, request/reply correlation, or business metadata; they do not drive delegate selection in `ContentTypeDelegatingMessageConverter`.
 
-Ví dụ một message JSON:
+Example JSON message:
 
 ```text
 AMQP properties:
@@ -92,17 +92,17 @@ AMQP properties:
   headers:
     eventType      = order.created
     schemaVersion  = 2
-    __TypeId__     = ... (tùy cấu hình Jackson)
+    __TypeId__     = ... (depending on Jackson configuration)
 
 body (UTF-8 bytes):
   {"orderId":"O-100","amount":75000}
 ```
 
-Producer **cần phát content type đúng với body thật**. Thêm `contentType=application/json` vào một payload thực chất là Java-serialized object không khiến dữ liệu đó trở thành JSON.
+Producers **must emit a `contentType` matching the actual body**. Attaching `contentType=application/json` to a payload that is actually a Java-serialized object does not turn that data into JSON.
 
-### 2.1. `contentType` không phải routing key
+### 2.1. `contentType` Is Not a Routing Key
 
-Exchange của RabbitMQ route dựa trên exchange type, routing key và binding. `ContentTypeDelegatingMessageConverter` không tự đổi exchange, routing key hoặc queue:
+RabbitMQ exchanges route based on exchange type, routing key, and bindings. `ContentTypeDelegatingMessageConverter` does not alter exchanges, routing keys, or queues:
 
 ```text
 RabbitTemplate.publish(exchange, routingKey, message)
@@ -116,113 +116,113 @@ RabbitTemplate.publish(exchange, routingKey, message)
                       Handler
 ```
 
-Nếu muốn mỗi format đi một queue khác nhau, hãy khai báo exchange và binding tương ứng. Nếu muốn **cùng queue** hỗ trợ nhiều format, mới cân nhắc delegating converter.
+If you want each format to land in a different queue, declare separate exchanges/queues and bindings. Only consider a delegating converter when **the same queue** must carry multiple formats.
 
-## 3. `ContentTypeDelegatingMessageConverter` hoạt động như thế nào?
+## 3. How Does `ContentTypeDelegatingMessageConverter` Work?
 
-Lớp `org.springframework.amqp.support.converter.ContentTypeDelegatingMessageConverter` xuất hiện từ **Spring AMQP 1.4.2** và triển khai giao diện `MessageConverter`. Nó nắm một bản đồ:
+`org.springframework.amqp.support.converter.ContentTypeDelegatingMessageConverter` has been available since **Spring AMQP 1.4.2** and implements `MessageConverter`. It maintains a map:
 
 ```text
 content-type string -> MessageConverter
 ```
 
-Một số API quan trọng:
+Key APIs:
 
-| API | Ý nghĩa |
+| API | Meaning |
 | --- | --- |
-| `new ContentTypeDelegatingMessageConverter()` | Tạo composite với **fallback `SimpleMessageConverter`** |
-| `new ContentTypeDelegatingMessageConverter(defaultConverter)` | Tạo composite với fallback tùy chọn; có thể truyền `null` để yêu cầu match chặt |
-| `addDelegate("application/json", jsonConverter)` | Gán converter cho một content type |
-| `setDelegates(map)` | Cấu hình nhiều delegate từ map |
-| `removeDelegate(contentType)` | Bỏ một delegate |
-| `getDelegates()` | Xem các delegate hiện tại |
-| `fromMessage(message)` | Chọn delegate bằng content type của message nhận vào |
-| `toMessage(object, properties)` | Chọn delegate bằng content type **đang có trên input properties** rồi thực hiện mã hóa |
+| `new ContentTypeDelegatingMessageConverter()` | Creates a composite with **a `SimpleMessageConverter` fallback** |
+| `new ContentTypeDelegatingMessageConverter(defaultConverter)` | Creates a composite with a custom fallback; pass `null` to enforce strict matching |
+| `addDelegate("application/json", jsonConverter)` | Registers a converter for a specific content type |
+| `setDelegates(map)` | Configures multiple delegates from a map |
+| `removeDelegate(contentType)` | Removes a delegate |
+| `getDelegates()` | Inspects current delegates |
+| `fromMessage(message)` | Picks a delegate using the incoming message's content type |
+| `toMessage(object, properties)` | Picks a delegate using the content type **already on the input properties**, then encodes |
 
-Theo mặc định, nếu `contentType` không có hoặc không khớp delegate, composite dùng `SimpleMessageConverter`. Điều này giúp tương thích dữ liệu cũ nhưng có thể **che giấu producer gửi sai định dạng**.
+By default, if `contentType` is missing or matches no delegate, the composite falls back to `SimpleMessageConverter`. That helps compatibility with legacy data yet can **mask producers sending the wrong format**.
 
-### 3.1. Sơ đồ luồng inbound
+### 3.1. Inbound Flow Diagram
 
 ```mermaid
 flowchart TD
-    A[Message nhận từ RabbitMQ]
-    CT[Đọc MessageProperties.contentType]
-    M{Có delegate khớp?}
+    A[Message received from RabbitMQ]
+    CT[Read MessageProperties.contentType]
+    M{Matching delegate exists?}
     J[JSON converter]
     X[XML converter]
     T[Text converter]
     B[Binary converter]
-    F{Có default converter?}
+    F{Default converter exists?}
     DF[Default converter]
-    E[Lỗi định dạng không được hỗ trợ]
-    O[Payload Java]
+    E[Unsupported format error]
+    O[Java payload]
     A --> CT --> M
     M -->|application/json| J --> O
     M -->|application/xml| X --> O
     M -->|text/plain| T --> O
     M -->|application/octet-stream| B --> O
-    M -->|Không khớp| F
-    F -->|Có| DF --> O
-    F -->|Không| E
+    M -->|No match| F
+    F -->|Yes| DF --> O
+    F -->|No| E
 ```
 
-Trong lớp composite, tra cứu delegate dựa trên **chuỗi `contentType`**. Khi quản lý nhiều MIME types, đừng tự giả định map `"application/json"` nhận mọi biến thể như `"application/json; charset=utf-8"` hay `"application/vnd.company+json"`. Cần **kiểm thử chính xác cách khớp của phiên bản dùng** hoặc chủ động chuẩn hóa/đăng ký khóa cần hỗ trợ. Việc Jackson JSON converter có thể nhận nhiều subtype tương thích không tự làm **bảng ánh xạ của composite** trở thành wildcard MIME router.
+Inside the composite, delegate lookup matches on the **`contentType` string**. When managing multiple MIME types, never assume mapping `"application/json"` automatically catches variants like `"application/json; charset=utf-8"` or `"application/vnd.company+json"`. **Test exact matching behavior in your version** or normalize/register the supported keys explicitly. The fact that a Jackson JSON converter accepts compatible subtypes does not turn **the composite's map** into a wildcard MIME router.
 
-### 3.2. Delegate có quyền thay đổi metadata sau chuyển đổi
+### 3.2. Delegates Can Update Metadata After Conversion
 
-Đối với outbound, composite dùng `contentType` ban đầu để **chọn delegate**, nhưng delegate có thể **đặt lại `contentType`/encoding** theo định dạng thực sự nó tạo ra.
+On the outbound path, the composite uses the initial `contentType` to **select a delegate**, while the delegate may **update `contentType`/encoding** to match what it actually produced.
 
-Ví dụ:
+For example:
 
 1. Input `MessageProperties.contentType="application/json"`.
-2. Composite chọn `JacksonJsonMessageConverter`.
-3. Jackson mã hóa Java object ra JSON và cập nhật properties cần thiết.
-4. `RabbitTemplate` gửi body cùng properties cuối cùng.
+2. The composite picks `JacksonJsonMessageConverter`.
+3. Jackson encodes the Java object into JSON and updates properties as needed.
+4. `RabbitTemplate` sends the body along with the final properties.
 
-Không nên trông đợi composite giữ nguyên 100% mọi property được cung cấp nếu delegate cần hiệu chỉnh nội dung cho phù hợp.
+Do not expect the composite to leave every supplied property 100% untouched if a delegate needs to adjust content metadata accordingly.
 
-## 4. Các converter phù hợp cho từng định dạng
+## 4. Choosing the Right Converter per Format
 
-| Định dạng | Converter gợi ý | Điều cần lưu ý |
+| Format | Suggested Converter | Points to Watch |
 | --- | --- | --- |
-| JSON | `JacksonJsonMessageConverter` (Spring AMQP 4.x) | JSON → DTO/Map cần kiểm soát type mapping và schema |
-| XML | `JacksonXmlMessageConverter` (Spring AMQP 4.x) | Cần dependency Jackson XML và cấu hình type mapping an toàn |
-| Văn bản | `SimpleMessageConverter` | `text/plain` thường được giải mã thành `String`; chú ý charset |
-| Byte nhị phân | `SimpleMessageConverter` hoặc converter tự viết | Với `application/octet-stream` thường trả `byte[]` |
-| Định dạng khác như Avro, Protobuf | Converter tự viết dựa trên schema/serializer phù hợp | Không có auto-conversion chỉ vì khai `contentType`; cần code, schema registry/compatibility tương ứng |
+| JSON | `JacksonJsonMessageConverter` (Spring AMQP 4.x) | JSON → DTO/Map requires controlling type mapping and schemas |
+| XML | `JacksonXmlMessageConverter` (Spring AMQP 4.x) | Requires Jackson XML dependency and safe type-mapping config |
+| Plain text | `SimpleMessageConverter` | `text/plain` typically decodes to `String`; watch charsets |
+| Binary bytes | `SimpleMessageConverter` or custom converter | `application/octet-stream` typically returns `byte[]` |
+| Other formats like Avro, Protobuf | Custom converter backed by proper schema/serializer | No auto-conversion merely from setting `contentType`; requires custom codec and schema registry/compatibility |
 
-**Khác biệt phiên bản:** từ Spring AMQP 4.0, `JacksonJsonMessageConverter` và `JacksonXmlMessageConverter` dựa trên **Jackson 3** là các lựa chọn mới. Trong nhánh Spring AMQP 3.x, các lớp tương ứng là `Jackson2JsonMessageConverter` và `Jackson2XmlMessageConverter` (Jackson 2). Không trộn tùy tiện các class của các thế hệ và dependency Jackson khác nhau.
+**Version differences:** starting in Spring AMQP 4.0, `JacksonJsonMessageConverter` and `JacksonXmlMessageConverter` built on **Jackson 3** are the new choices. On the Spring AMQP 3.x branch, the matching classes are `Jackson2JsonMessageConverter` and `Jackson2XmlMessageConverter` (Jackson 2). Never mix classes across different Jackson generations and dependencies.
 
-### 4.1. `SimpleMessageConverter` làm gì?
+### 4.1. What Does `SimpleMessageConverter` Do?
 
-Nếu nhận message có `contentType` bắt đầu bằng `text/`, converter thường giải mã byte thành `String` theo `contentEncoding` hoặc charset mặc định. Với các content type không được nó nhận biết, thường trả `byte[]`.
+When receiving a message whose `contentType` starts with `text/`, the converter typically decodes bytes into `String` using `contentEncoding` or its default charset. For unrecognized content types, it normally returns `byte[]`.
 
-Khi gửi, nó chọn cách mã hóa dựa trên kiểu Java, như `String` hoặc `byte[]`, và có thể thiết lập `contentType` phù hợp.
+When sending, it selects encoding based on the Java type (`String`, `byte[]`, etc.) and sets a matching `contentType`.
 
-**Cảnh báo quan trọng:** `SimpleMessageConverter` còn có nhánh **Java deserialization** cho `application/x-java-serialized-object`. Deserialization các byte do bên không đáng tin cậy tạo ra có thể gây rủi ro bảo mật. Production nên ưu tiên JSON/Protobuf/Avro với DTO hoặc schema được kiểm soát, và kiểm soát chặt những type được phép nếu phải dùng Java serialization.
+**Important warning:** `SimpleMessageConverter` also has a **Java deserialization** branch for `application/x-java-serialized-object`. Deserializing bytes produced by untrusted parties introduces security vulnerabilities. Production systems should prefer JSON/Protobuf/Avro with controlled DTOs or schemas, and tightly restrict allowed types if Java serialization must remain.
 
-### 4.2. Jackson converter không tự bảo đảm hợp đồng dữ liệu
+### 4.2. Jackson Converters Do Not Automatically Enforce Data Contracts
 
-Một JSON object có thể hợp lệ về cú pháp nhưng vi phạm schema nghiệp vụ:
+A JSON object can be syntactically valid yet violate the business schema:
 
 ```json
 {"orderId":"","amount":-1}
 ```
 
-`JacksonJsonMessageConverter` có thể vẫn chuyển được sang Java object. **Validation và semantic checks** vẫn thuộc ứng dụng:
+`JacksonJsonMessageConverter` may still convert it into a Java object. **Validation and semantic checks** remain the application's responsibility:
 
-- Bắt buộc `orderId` không rỗng.
-- Số tiền dương, đơn vị tiền hợp lệ.
-- `schemaVersion` được hỗ trợ.
-- Không xử lý lặp cùng `eventId`.
+- Ensure `orderId` is non-blank.
+- Ensure amounts are positive with valid currency units.
+- Ensure `schemaVersion` is supported.
+- Prevent duplicate processing of the same `eventId`.
 
-Đừng đánh đồng “deserialize thành công” với “message hợp lệ cho nghiệp vụ”.
+Never equate "deserialization succeeded" with "the message is valid for business logic."
 
-## 5. Cấu hình Java cho nhiều định dạng
+## 5. Java Configuration for Multiple Formats
 
-Ví dụ dưới đây sử dụng **Spring AMQP 4.x** và các lớp Jackson 3. Ứng dụng cần có các dependency tương thích, gồm `spring-rabbit` và Jackson JSON/XML tương ứng với phiên bản Spring Boot/Spring AMQP.
+The examples below target **Spring AMQP 4.x** and Jackson 3 classes. The application requires compatible dependencies, including `spring-rabbit` and Jackson JSON/XML modules matching your Spring Boot/Spring AMQP version.
 
-### 5.1. Tạo composite converter
+### 5.1. Creating the Composite Converter
 
 ```java
 import org.springframework.amqp.support.converter.ContentTypeDelegatingMessageConverter;
@@ -238,7 +238,7 @@ class MultiFormatConverterConfig {
 
     @Bean("mixedConverter")
     ContentTypeDelegatingMessageConverter mixedConverter() {
-        // Strict mode: không cho message lạ rơi về default Java deserialization.
+        // Strict mode: prevent unknown messages from falling back to default Java deserialization.
         ContentTypeDelegatingMessageConverter converter =
                 new ContentTypeDelegatingMessageConverter((MessageConverter) null);
 
@@ -259,23 +259,23 @@ class MultiFormatConverterConfig {
 }
 ```
 
-Chế độ strict (`defaultConverter = null`) có nghĩa **không có fallback cho MIME không được khai báo**. Nếu hệ thống bắt buộc nhận một định dạng mới, cần đăng ký delegate trước khi chuyển lưu lượng. Tùy cách triển khai/phiên bản, unrecognized content type sẽ dẫn tới lỗi chuyển đổi; ứng dụng cần cơ chế ghi nhận/đưa vào luồng xử lý lỗi thay vì retry vô hạn.
+Strict mode (`defaultConverter = null`) means **there is no fallback for undeclared MIME types**. If the system must accept a new format, register its delegate before sending traffic. Depending on implementation/version, unrecognized content types trigger conversion errors; the application needs logging/error handling rather than infinite retries.
 
-Ví dụ **tương thích ngược** nếu muốn giữ hành vi mặc định:
+**Backward-compatible** example if you want to retain the default fallback behavior:
 
 ```java
 ContentTypeDelegatingMessageConverter converter =
         new ContentTypeDelegatingMessageConverter();
 
 converter.addDelegate("application/json", new JacksonJsonMessageConverter());
-// Các contentType chưa đăng ký sẽ được xử lý bởi SimpleMessageConverter.
+// Unregistered contentTypes will be handled by SimpleMessageConverter.
 ```
 
-**Khuyến nghị:** với nguồn dữ liệu không đáng tin cậy, đừng để fallback âm thầm deserialize Java object. Thay vào đó, dùng strict mode hoặc một **default converter do bạn kiểm soát** trả về bytes/đưa vào quarantine; giới hạn các content type và kích thước payload được phép.
+**Recommendation:** for untrusted data sources, do not let the fallback silently deserialize Java objects. Instead, use strict mode or a **controlled default converter** that returns bytes or quarantines messages; restrict allowed content types and payload sizes.
 
-### 5.2. Cấu hình trên `RabbitTemplate`
+### 5.2. Wiring onto `RabbitTemplate`
 
-Khi tự cấu hình `RabbitTemplate`:
+When configuring `RabbitTemplate` explicitly:
 
 ```java
 import org.springframework.amqp.rabbit.connection.ConnectionFactory;
@@ -299,11 +299,11 @@ class RabbitProducerConfig {
 }
 ```
 
-Nếu Spring Boot đã cung cấp `RabbitTemplate`, có thể cấu hình/customize nó thay vì tạo thêm bean. Mục tiêu là producer đang dùng **đúng converter**, không phải số lượng `RabbitTemplate` càng nhiều càng tốt.
+If Spring Boot already supplies `RabbitTemplate`, customize it instead of creating extra beans. The goal is ensuring the producer uses **the right converter**, not proliferating `RabbitTemplate` beans.
 
-### 5.3. Cấu hình listener container
+### 5.3. Configuring the Listener Container
 
-Ở phía consumer, `SimpleRabbitListenerContainerFactory` được cấu hình để **bước chuyển đổi đầu tiên** dùng composite:
+On the consumer side, `SimpleRabbitListenerContainerFactory` is configured so **the first conversion step** uses the composite:
 
 ```java
 import org.springframework.amqp.rabbit.connection.ConnectionFactory;
@@ -325,23 +325,23 @@ class RabbitConsumerConfig {
 
         factory.setConnectionFactory(connectionFactory);
         factory.setMessageConverter(mixedConverter);
-        factory.setDefaultRequeueRejected(false); // chỉ khi đã có kế hoạch DLQ
+        factory.setDefaultRequeueRejected(false); // only when a DLQ plan is in place
         return factory;
     }
 }
 ```
 
-**Cẩn trọng với `setDefaultRequeueRejected(false)`:** đoạn này có chủ đích tránh vòng lặp message không hợp lệ, nhưng chỉ nên áp dụng khi đã thiết kế DLX/DLQ hoặc kênh xử lý lỗi thích hợp. Nếu không có DLX, reject không requeue có thể dẫn đến message bị loại bỏ. Không coi cấu hình này là “bật lên là đáng tin cậy”.
+**Caution with `setDefaultRequeueRejected(false)`:** this deliberately prevents looping invalid messages, but should only be applied when a DLX/DLQ or dedicated error channel is configured. Without a DLX, rejecting without requeue can drop messages. Never treat this setting alone as "toggle on for instant reliability."
 
-**Quan trọng:** cấu hình converter ở `RabbitTemplate` **không mặc nhiên bảo đảm mọi `@RabbitListener` đang dùng cùng converter**. Hãy cấu hình listener factory/endpoint thật sự hoạt động. Nếu đặt nhiều factory, một listener có thể chỉ rõ `containerFactory = "..."` hoặc chỉ định bean converter bằng `messageConverter` khi phiên bản hỗ trợ.
+**Important:** configuring a converter on `RabbitTemplate` **does not automatically ensure every `@RabbitListener` uses the same converter**. Configure the actual listener factory or endpoint in use. When multiple factories exist, a listener can specify `containerFactory = "..."` or pick a converter bean with `messageConverter` where supported by the version.
 
-## 6. Outbound: phải đặt `contentType` **trước khi** composite chuyển đổi
+## 6. Outbound: Set `contentType` **Before** Composite Conversion
 
-Đây là lỗi tinh vi nhất khi sử dụng `ContentTypeDelegatingMessageConverter` ở producer.
+This is the subtlest bug when using `ContentTypeDelegatingMessageConverter` on a producer.
 
-### 6.1. Vì sao `MessagePostProcessor` không luôn phù hợp?
+### 6.1. Why `MessagePostProcessor` Is Not Always Suitable
 
-Đoạn mã tưởng đúng:
+Code that looks right at first glance:
 
 ```java
 rabbitTemplate.convertAndSend(
@@ -355,17 +355,17 @@ rabbitTemplate.convertAndSend(
         });
 ```
 
-Trong các overload `convertAndSend(..., MessagePostProcessor)`, `RabbitTemplate` **chuyển đổi object thành `Message` trước**, sau đó mới gọi postprocessor lên message đã được tạo. Nếu composite cần `contentType` để **chọn converter ngay từ đầu**, việc đặt nó trong postprocessor là **quá muộn**.
+In `convertAndSend(..., MessagePostProcessor)` overloads, `RabbitTemplate` **converts the object into a `Message` first**, and only afterward invokes the post-processor on the already-created message. When the composite needs `contentType` to **choose a converter upfront**, setting it inside the post-processor is **too late**.
 
-Hệ quả:
+Consequences:
 
-- Composite đã chọn fallback hoặc nhánh khác dựa vào content type ban đầu.
-- Postprocessor đổi nhãn content type thành JSON nhưng **body thực tế có thể không phải JSON**.
-- Consumer chọn Jackson vì header JSON rồi lỗi parse.
+- The composite already picked a fallback or another branch based on the initial content type.
+- The post-processor relabels the content type as JSON while **the actual body may not be JSON**.
+- The consumer selects Jackson because of the JSON header and fails to parse.
 
-**Quy tắc:** chọn converter **trước** khi chuyển đổi, hoặc tạo `MessageProperties` với content type mong muốn rồi gọi `toMessage` trước khi `RabbitTemplate.send(...)`.
+**Rule:** select the converter **before** conversion, or build `MessageProperties` with the desired content type and call `toMessage` before `RabbitTemplate.send(...)`.
 
-### 6.2. Cách gửi JSON đúng
+### 6.2. Sending JSON Properly
 
 ```java
 import java.util.Map;
@@ -402,11 +402,11 @@ class MixedEventPublisher {
 }
 ```
 
-Ở đây converter biết `application/json` **trước khi tạo body**, nên chọn Jackson. `RabbitTemplate.send(...)` nhận một `Message` đã có bytes và properties, **không gọi `convertAndSend` để chuyển đổi body thêm lần nữa**.
+Here the converter sees `application/json` **before constructing the body**, so it picks Jackson. `RabbitTemplate.send(...)` receives a `Message` that already holds bytes and properties, and **does not invoke `convertAndSend` to convert the body again**.
 
-Đặt `messageId` giúp truy vết; với thực tế cần thêm `eventId` có tính duy nhất/ổn định và schema version theo hợp đồng nghiệp vụ.
+Setting `messageId` aids tracing; in production, also include a unique, stable `eventId` and `schemaVersion` per the business contract.
 
-### 6.3. Gửi văn bản và binary
+### 6.3. Sending Text and Binary
 
 ```java
 void publishText(
@@ -437,9 +437,9 @@ void publishBinary(
 }
 ```
 
-Với binary, `SimpleMessageConverter` nhận `byte[]` và trả byte body. Nếu thực chất đây là PDF, media type `application/pdf` là mô tả chính xác hơn, nhưng **phải đăng ký delegate** hoặc gửi bằng `Message` trực tiếp trong hệ thống strict, đồng thời kiểm tra giới hạn kích thước message và chính sách lưu trữ.
+For binary payloads, `SimpleMessageConverter` takes `byte[]` and emits body bytes. If the payload is actually a PDF, `application/pdf` is a more accurate media type, though **you must register a delegate** or send a `Message` directly in strict setups while enforcing message size limits and storage policies.
 
-### 6.4. Gửi XML
+### 6.4. Sending XML
 
 ```java
 MessageProperties props = new MessageProperties();
@@ -451,16 +451,16 @@ Message outbound =
 rabbitTemplate.send("integration.events", "event.xml", outbound);
 ```
 
-Ở đây `JacksonXmlMessageConverter` yêu cầu kiểu `orderEvent` được Jackson XML biểu diễn phù hợp và producer/consumer thống nhất schema. Không nên giả định XML có thể tự chuyển sang mọi DTO chỉ nhờ content type.
+Here `JacksonXmlMessageConverter` requires `orderEvent` to be cleanly representable by Jackson XML and producer/consumer to agree on schema. Never assume XML automatically converts into any arbitrary DTO solely from the content type.
 
-## 7. Inbound: chuyển đổi trước khi listener chạy
+## 7. Inbound: Conversion Before the Listener Runs
 
-Với `@RabbitListener`, Spring AMQP thường có **hai lớp chuyển đổi**:
+With `@RabbitListener`, Spring AMQP typically has **two conversion layers**:
 
-1. **AMQP message conversion:** `org.springframework.amqp.core.Message` chứa body bytes được `MessageConverter` chuyển thành payload Java. `ContentTypeDelegatingMessageConverter` thuộc tầng này.
-2. **Method argument conversion:** Spring Messaging chuyển hoặc gán payload sang kiểu tham số mà phương thức listener khai báo, thông qua `HandlerMethodArgumentResolver`/`ConversionService` khi cần.
+1. **AMQP message conversion:** `org.springframework.amqp.core.Message` carrying body bytes is converted into a Java payload by `MessageConverter`. `ContentTypeDelegatingMessageConverter` operates at this layer.
+2. **Method argument conversion:** Spring Messaging adapts or binds that payload to the listener method's declared parameter type via `HandlerMethodArgumentResolver`/`ConversionService` when needed.
 
-Hai lớp này khác nhau. Một message có `contentType=application/json` chọn đúng Jackson converter nhưng vẫn có thể lỗi vì payload không ánh xạ được tới kiểu tham số hoặc vi phạm validation của listener.
+These two layers are distinct. A message with `contentType=application/json` can select the right Jackson converter yet still fail because the payload cannot bind to the parameter type or violates listener validation.
 
 ```mermaid
 flowchart LR
@@ -473,9 +473,9 @@ flowchart LR
     Q --> AMQP --> CT --> PAYLOAD --> ARG --> LISTENER
 ```
 
-### 7.1. Một listener nhận nhiều định dạng
+### 7.1. One Listener Handling Multiple Formats
 
-Với một queue có nhiều định dạng, có thể nhận **payload đã được converter biến đổi**:
+For a queue carrying multiple formats, a listener can accept **the payload already converted by the converter**:
 
 ```java
 import java.util.Map;
@@ -507,13 +507,13 @@ class MixedInboxConsumer {
 }
 ```
 
-**Đây là ví dụ minh họa logic phân loại payload.** Kiểu kết quả thực tế của Jackson phụ thuộc type headers, class mapper, schema và suy luận kiểu từ listener. Với dữ liệu không tin cậy, **không cho phép producer tùy ý quyết định lớp Java được tạo** qua `__TypeId__`. Nên dùng DTO/schema đã kiểm soát, alias/type mapper với danh sách lớp cho phép và validation.
+**This example illustrates payload dispatch logic.** The actual Java type returned by Jackson depends on type headers, class mappers, schemas, and listener type inference. For untrusted inputs, **never allow producers to arbitrarily dictate instantiated Java classes** via `__TypeId__`. Use controlled DTOs/schemas, aliases/type mappers with allowlisted classes, and validation.
 
-Nếu cần đọc chính xác `contentType` ngay cả trước khi giải mã, có thể nhận trực tiếp `org.springframework.amqp.core.Message` ở một listener có nhiệm vụ làm cổng vào (ingress), kiểm tra danh sách MIME được phép, rồi **tự gọi `converter.fromMessage(raw)`**. Khi chọn cách đó, tránh chuyển đổi tự động thêm lần nữa hoặc mất metadata cần ghi log.
+If you need to inspect `contentType` even before decoding, you can accept raw `org.springframework.amqp.core.Message` in an ingress listener, validate against an allowed MIME list, and **call `converter.fromMessage(raw)` explicitly**. When doing so, avoid running automatic conversion a second time or losing metadata needed for logging.
 
-### 7.2. Nhiều listener/queue chuyên biệt
+### 7.2. Dedicated Listeners and Queues
 
-Đôi khi không cần một listener với `Object` và nhiều nhánh xử lý. Nếu publisher biết routing key:
+Often you do not need one `Object` listener with many branches. If the publisher sets routing keys:
 
 ```text
 exchange integration.events
@@ -522,28 +522,28 @@ exchange integration.events
     |-- routing key event.text --> integration.text.q
 ```
 
-Mỗi listener có thể khai báo tham số cụ thể (`OrderEvent`, `String`...), converter phù hợp. Cách này dễ áp SLO, retry, DLQ và giới hạn tài nguyên riêng cho từng loại dữ liệu.
+Each listener can then declare a concrete parameter (`OrderEvent`, `String`, etc.) and an appropriate converter. This makes it easy to apply separate SLOs, retries, DLQs, and resource limits per data format.
 
-**Lưu ý:** một queue được nhiều phương thức `@RabbitListener` đăng ký không có nghĩa mỗi phương thức chỉ nhận format phù hợp của mình. Đó là **competing consumers**; message có thể rơi vào listener không xử lý format tương ứng. Cần một ingress consumer duy nhất hoặc định tuyến sang queue riêng từ exchange.
+**Note:** registering multiple `@RabbitListener` methods on the same queue does not mean each method receives only its matching format. They act as **competing consumers**; a message may be delivered to a listener that cannot handle its format. Use a single ingress consumer or route to dedicated queues from the exchange.
 
-### 7.3. `messageConverter` trên `@RabbitListener`
+### 7.3. `messageConverter` on `@RabbitListener`
 
-Các phiên bản Spring AMQP hỗ trợ chỉ định converter bean cho listener:
+Supported Spring AMQP versions let you specify a converter bean directly on the listener:
 
 ```java
 @RabbitListener(
         queues = "integration.inbox",
         messageConverter = "mixedConverter")
 public void receive(Object event) {
-    // Payload đã qua converter của endpoint này.
+    // Payload has passed through this endpoint's converter.
 }
 ```
 
-Ví dụ trên tránh việc đổi converter chung của toàn bộ listener container, phù hợp khi chỉ một endpoint cần nhiều format. Khi kết hợp `containerFactory` riêng với `messageConverter`, cần đọc precedence của phiên bản Spring AMQP đang dùng để tránh hai nơi cấu hình mâu thuẫn.
+This avoids changing the shared converter across the entire listener container, fitting cases where only one endpoint handles multiple formats. When combining a custom `containerFactory` with `messageConverter`, check the precedence rules for your Spring AMQP version so the two settings do not conflict.
 
-### 7.4. Request/reply và `replyContentType`
+### 7.4. Request/Reply and `replyContentType`
 
-Khi phương thức listener **trả về một object** để Spring AMQP tự gửi reply, composite cũng cần biết **content type mong muốn của reply**. `@RabbitListener` hỗ trợ `replyContentType`:
+When a listener method **returns an object** for Spring AMQP to send as a reply, the composite also needs to know **the desired content type of the reply**. `@RabbitListener` supports `replyContentType`:
 
 ```java
 @RabbitListener(
@@ -555,40 +555,40 @@ public OrderReply handle(OrderRequest request) {
 }
 ```
 
-Ví dụ giả định `OrderRequest` và `OrderReply` là DTO đã được định nghĩa, converter hỗ trợ JSON và hạ tầng request/reply đã được cấu hình.
+This assumes `OrderRequest` and `OrderReply` are defined DTOs, the converter supports JSON, and request/reply infrastructure is configured.
 
-Trường `replyContentType` cung cấp đầu vào giúp composite **chọn đúng delegate outbound**. Thuộc tính `converterWinsContentType` của listener điều khiển cách content type do delegate tạo ra được ưu tiên hoặc bị ghi đè bởi giá trị cấu hình reply; khi reply là `String` có sẵn nội dung JSON, đây là một điểm dễ tạo header `text/plain` không như mong muốn.
+`replyContentType` feeds into the composite so it **picks the right outbound delegate**. The listener's `converterWinsContentType` attribute governs whether the content type produced by the delegate takes precedence or gets overridden by the configured reply value; when returning a `String` already containing JSON, this is a common spot where an unwanted `text/plain` header can appear.
 
-Các thuộc tính này không thay việc quản lý `replyTo`, correlation, reply timeout và idempotency của RPC.
+These attributes do not replace managing `replyTo`, correlation, reply timeouts, and RPC idempotency.
 
-## 8. MIME type không phải “hợp đồng API” hoàn chỉnh
+## 8. A MIME Type Is Not a Complete "API Contract"
 
-`ContentTypeDelegatingMessageConverter` lựa chọn **kiểu biểu diễn bytes**, không phải version hay ngữ nghĩa nghiệp vụ. Hai message cùng `application/json` có thể có schema khác:
+`ContentTypeDelegatingMessageConverter` selects **a byte-representation codec**, not schema versions or business semantics. Two messages both marked `application/json` can have completely different schemas:
 
 ```json
 {"orderId":"O-100","amount":75000}
 ```
 
-và:
+and:
 
 ```json
 {"id":"O-100","total":{"value":75000,"currency":"VND"}}
 ```
 
-Cả hai đều hợp lệ về mặt JSON, nhưng có thể không chuyển được sang cùng một DTO hoặc có ý nghĩa khác nhau.
+Both are valid JSON, yet they may not deserialize into the same DTO or carry identical meanings.
 
-Vì vậy cần quy ước thêm:
+Therefore, also standardize:
 
-- **`eventType`**: `order.created`, `order.cancelled`,...
-- **`schemaVersion`**: version của payload nghiệp vụ.
-- **`eventId`/`messageId`**: định danh để theo dõi và chống xử lý trùng.
-- **Charset**: ví dụ UTF-8 cho text/JSON.
-- **Type mapping**: alias/DTO được phê duyệt, không dựa vào tên class Java do producer bên ngoài tùy ý gửi.
-- **Schema validation**: kiểm tra trường bắt buộc, giá trị, kích thước và tương thích ngược.
+- **`eventType`**: `order.created`, `order.cancelled`, etc.
+- **`schemaVersion`**: business payload version.
+- **`eventId`/`messageId`**: identifiers for tracing and deduplication.
+- **Charset**: e.g., UTF-8 for text/JSON.
+- **Type mapping**: approved aliases/DTOs, rather than trusting arbitrary Java class names sent by external producers.
+- **Schema validation**: required fields, value bounds, payload size, and backward compatibility.
 
-### 8.1. `application/*+json` và vendor media types
+### 8.1. `application/*+json` and Vendor Media Types
 
-Một producer có thể gửi:
+A producer might send:
 
 ```text
 application/vnd.rental.order+json
@@ -596,9 +596,9 @@ application/json; charset=utf-8
 application/cloudevents+json
 ```
 
-Jackson JSON converter có thể hỗ trợ nhiều JSON-compatible MIME types, nhưng **bảng định tuyến của composite phải được cấu hình để chọn Jackson cho các khóa đó**.
+A Jackson JSON converter can support several JSON-compatible MIME types, yet **the composite's dispatch table must be configured to route those keys to Jackson**.
 
-Ví dụ muốn hỗ trợ vendor type cố định:
+To support a fixed vendor type:
 
 ```java
 ContentTypeDelegatingMessageConverter converter =
@@ -610,60 +610,60 @@ converter.addDelegate("application/json", json);
 converter.addDelegate("application/vnd.rental.order+json", json);
 ```
 
-Nếu producer dùng thêm tham số charset, cần có chính sách **chuẩn hóa content type và kiểm thử thực tế**. Không tự tuyên bố composite tự áp `*+json` wildcard. Với số format lớn, có thể cần một adapter/custom converter chuẩn hóa theo `MimeType` và ánh xạ allowlist trước khi chọn delegate, thay vì thêm hàng trăm chuỗi không quản lý.
+If producers include charset parameters, adopt a **content-type normalization policy and test with real payloads**. Never claim the composite automatically matches `*+json` wildcards. For large numbers of formats, you may need an adapter/custom converter that normalizes via `MimeType` and checks an allowlist before choosing a delegate, instead of registering hundreds of unmanaged strings.
 
-### 8.2. Không chỉ dựa vào tên định dạng để tin tưởng dữ liệu
+### 8.2. Never Trust Data Based Solely on Format Name
 
-Kể cả `contentType=application/json` cũng có thể kèm payload sai cú pháp, sai encoding hoặc cố tình rất lớn. Cần kiểm tra:
+Even `contentType=application/json` can carry invalid syntax, wrong encoding, or maliciously oversized payloads. Enforce:
 
-- Giới hạn kích thước body, số phần tử và độ sâu lồng nhau.
-- Charset và khả năng phát hiện dữ liệu không hợp lệ.
-- Danh sách content type được phép cho từng producer.
-- Schema validation/JSON parser constraints/XML parser security.
-- Phân quyền vhost, exchange, routing key và xác thực producer.
-- Không cho dữ liệu đầu vào không tin cậy kích hoạt **Java deserialization**.
+- Limits on body size, element counts, and nesting depth.
+- Charset validation and malformed-data detection.
+- Allowed content types per producer.
+- Schema validation, JSON parser constraints, and XML parser hardening.
+- Permissions per vhost, exchange, routing key, and producer authentication.
+- Prevention of untrusted inputs triggering **Java deserialization**.
 
-Khi dùng XML, cần cấu hình parser bảo mật (ví dụ không cho entity ngoài/XXE khi có liên quan), thử nghiệm thư viện và cấm các kiểu mở rộng không cần thiết.
+When using XML, harden the parser (for instance, disabling external entities/XXE where applicable), test the library behavior, and disallow unnecessary polymorphic extensions.
 
-## 9. Xử lý lỗi conversion, ACK, retry và dead-letter
+## 9. Handling Conversion Errors, ACKs, Retries, and Dead-Lettering
 
-### 9.1. Lỗi có thể xảy ra trước khi phương thức listener được gọi
+### 9.1. Errors Can Happen Before the Listener Method Is Called
 
-Ví dụ message mang `contentType=application/json` nhưng body là:
+Suppose a message carries `contentType=application/json` with body:
 
 ```text
 {orderId: O-100, missing quote}
 ```
 
-Jackson có thể ném `MessageConversionException`. Khi converter chạy trong listener container, **handler nghiệp vụ có thể chưa được gọi**. Bắt `try/catch` chỉ bên trong `@RabbitListener` không đảm bảo chặn được lỗi của bước chuyển đổi trước đó.
+Jackson may throw `MessageConversionException`. When the converter runs inside the listener container, **the business handler may never be invoked**. Putting a `try/catch` solely inside `@RabbitListener` is not guaranteed to catch errors from the preceding conversion step.
 
-Phải thiết kế cơ chế ở hạ tầng listener/error handler cho những trường hợp:
+Build handling at the listener/error-handler infrastructure level for cases like:
 
-- Content type không được phép.
-- JSON/XML không parse được.
-- Type headers trỏ tới class không được phép hoặc class không tồn tại.
-- Payload không thể chuyển sang tham số listener.
-- Validation thất bại.
+- Disallowed content types.
+- Unparseable JSON/XML.
+- Type headers pointing to disallowed or non-existent classes.
+- Payloads that cannot bind to the listener parameter.
+- Failed validation.
 
-### 9.2. Không retry vô hạn với lỗi không thể tự phục hồi
+### 9.2. Never Retry Unrecoverable Format Errors Infinitely
 
-Một message không parse được sẽ thường **tiếp tục không parse được** sau mỗi lần giao lại, nếu không có code/schema mới. Retry ngay vô hạn tạo **poison message loop**, tiêu tốn CPU, connection/channel và cản trở các message hợp lệ.
+An unparseable message will usually **keep failing to parse** on every redelivery unless code or schema changes. Infinite immediate retries create a **poison message loop**, burning CPU, connections/channels, and blocking valid messages.
 
-Chiến lược cơ bản:
+Baseline strategy:
 
-| Loại lỗi | Phản ứng đề xuất |
+| Error Type | Recommended Response |
 | --- | --- |
-| Sai cú pháp JSON/XML, MIME chưa được hỗ trợ | Phân loại lỗi vĩnh viễn; reject không requeue hoặc đưa vào quarantine/DLQ |
-| Thiếu schema version hoặc type mapping không hợp lệ | Ghi eventId/contentType/schemaVersion; DLQ để phân tích |
-| Timeout DB/HTTP dependency | Retry có giới hạn, backoff, cuối cùng DLQ nếu quá ngưỡng |
-| Message hợp lệ nhưng business rule từ chối | Ghi mã lỗi nghiệp vụ, không retry như lỗi mạng |
-| Lỗi deploy converter mới | Cân nhắc dừng tiêu thụ/rollback rồi replay từ DLQ có kiểm soát |
+| JSON/XML syntax error, unsupported MIME | Classify as permanent error; reject without requeue or route to quarantine/DLQ |
+| Missing `schemaVersion` or invalid type mapping | Log `eventId`/`contentType`/`schemaVersion`; route to DLQ for analysis |
+| DB/HTTP dependency timeout | Bounded retry with backoff, eventually DLQ if threshold exceeded |
+| Valid message rejected by business rule | Record business error code; do not retry like a network glitch |
+| Buggy new converter deployment | Consider pausing consumption/rolling back, then replaying from DLQ in a controlled manner |
 
-Spring AMQP có cơ chế error handler và `ConditionalRejectingErrorHandler` để phân loại một số lỗi fatal ở listener; hành vi chính xác tùy cấu hình container, retry advice và phiên bản. Cần **kiểm thử** để xác nhận message lỗi đi vào DLQ, không bị drop ngoài dự kiến.
+Spring AMQP offers error handlers and `ConditionalRejectingErrorHandler` to classify certain fatal listener exceptions; exact behavior depends on container settings, retry advice, and version. Always **test** to confirm failed messages actually enter the DLQ rather than being silently dropped.
 
-### 9.3. Topology DLQ và tính bất biến của payload
+### 9.3. DLQ Topology and Payload Immutability
 
-Luồng lỗi gợi ý:
+Recommended error flow:
 
 ```mermaid
 flowchart LR
@@ -674,71 +674,71 @@ flowchart LR
     DLX{{integration.dlx}}
     DLQ[(integration.dlq)]
     P --> X --> Q --> C
-    C -->|ACK khi xử lý thành công| OK[Done]
-    C -->|Reject/NACK không requeue theo policy| DLX --> DLQ
+    C -->|ACK on success| OK[Done]
+    C -->|Reject/NACK without requeue per policy| DLX --> DLQ
 ```
 
-DLQ thường giữ lại body/properties và bổ sung metadata dead-letter theo broker, giúp phân tích. Tuy nhiên việc chuyển đến DLQ có bảo đảm ở mức nào còn phụ thuộc queue type, dead-letter configuration, quyền và trạng thái broker. Không suy ra “DLQ tồn tại” đồng nghĩa mọi message lỗi chắc chắn được lưu bền.
+A DLQ typically retains body/properties and adds broker dead-letter metadata to aid analysis. Still, how reliably messages reach a DLQ depends on queue type, dead-letter configuration, permissions, and broker state. Never equate "a DLQ exists" with "every failed message is guaranteed to be durably stored."
 
-Khi replay từ DLQ sau khi sửa converter:
+When replaying from a DLQ after fixing a converter:
 
-1. Kiểm tra format, schema và nguyên nhân lỗi ban đầu.
-2. Giữ **`eventId`** để bảo vệ idempotency.
-3. Xem lại `contentType`/`contentEncoding` đúng với body thực tế.
-4. Replay có giới hạn tốc độ và quan sát số lỗi lặp lại.
-5. Không tự xóa toàn bộ DLQ trước khi đối soát.
+1. Inspect format, schema, and the original root cause.
+2. Preserve **`eventId`** to protect idempotency.
+3. Verify `contentType`/`contentEncoding` match the actual body.
+4. Replay with rate limits and watch repeat-error counts.
+5. Never purge the entire DLQ before reconciling.
 
-### 9.4. Converter không thay ACK và publisher confirms
+### 9.4. Converters Do Not Replace ACKs and Publisher Confirms
 
-`ContentTypeDelegatingMessageConverter` chỉ giải/mã hóa body; các tính năng sau vẫn độc lập:
+`ContentTypeDelegatingMessageConverter` only encodes/decodes bodies; the following remain independent:
 
-- `RabbitTemplate` dùng exchange/routing key/binding để publish.
-- Publisher confirms/returns giúp phát hiện một số tình huống broker chưa xác nhận hoặc message không được route.
-- Listener ACK/NACK quyết định kết quả delivery khi thành công/thất bại.
-- Retry/backoff, dead-letter và idempotency giải quyết redelivery.
-- Transactional outbox giúp xử lý khoảng trống giữa DB commit và publish.
-- Metrics queue depth/age, conversion failures và DLQ chứng minh dịch vụ có đang vận hành đáng tin cậy.
+- `RabbitTemplate` publishes using exchanges, routing keys, and bindings.
+- Publisher confirms/returns detect cases where the broker has not confirmed or a message is unroutable.
+- Listener ACK/NACK settles delivery outcomes on success/failure.
+- Retries/backoff, dead-lettering, and idempotency handle redeliveries.
+- Transactional outbox bridges the gap between DB commits and publishing.
+- Queue depth/age metrics, conversion failures, and DLQ counts demonstrate whether the service operates reliably.
 
-Nếu Java object đã convert thành công nhưng publish không được xác nhận, cần xử lý lỗi gửi. Nếu publish được xác nhận nhưng consumer không thể decode, đó là lỗi **schema/content contract** chứ không phải lỗi TCP.
+If a Java object converts cleanly yet publishing is unconfirmed, address the send failure. If publishing is confirmed yet the consumer cannot decode it, that is a **schema/content contract** bug, not a TCP issue.
 
-## 10. Quan sát vận hành và cách chẩn đoán
+## 10. Operational Observability and Diagnostics
 
-Đặt một vài chỉ số và structured logs cho đường chuyển đổi:
+Add metrics and structured logs around the conversion path:
 
-| Tín hiệu | Ý nghĩa |
+| Signal | Meaning |
 | --- | --- |
-| `message_conversion_success_total{contentType, direction}` | Số lần mã hóa/giải mã thành công theo format |
-| `message_conversion_failure_total{contentType, cause}` | MIME lạ, lỗi parse, type mapping hoặc schema |
-| `unknown_content_type_total` | Producer phát format chưa được phê duyệt |
-| `message_body_size_bytes` | Payload quá lớn hoặc bất thường theo loại format |
-| `queue_ready`, `queue_unacked`, `queue_age` | Backlog/consumer nghẽn, không chỉ riêng converter |
-| `dlq_messages_total`, `redelivery_count` | Poison messages hoặc retry vô hạn |
-| `publish_confirm_latency`, `publisher_returns` | Khả năng broker chấp nhận/routing message |
+| `message_conversion_success_total{contentType, direction}` | Count of successful encodes/decodes per format |
+| `message_conversion_failure_total{contentType, cause}` | Unknown MIME, parse errors, type mapping, or schema failures |
+| `unknown_content_type_total` | Producer emitted an unapproved format |
+| `message_body_size_bytes` | Oversized or anomalous payloads by format |
+| `queue_ready`, `queue_unacked`, `queue_age` | Backlog/consumer bottlenecks beyond just conversion |
+| `dlq_messages_total`, `redelivery_count` | Poison messages or infinite retry loops |
+| `publish_confirm_latency`, `publisher_returns` | Broker acceptance and routability health |
 
-Các tên metric trên là **đề xuất**, không khẳng định Spring AMQP tự phát tất cả tên đó mặc định. Có thể dùng Micrometer/Observation hoặc interceptor của ứng dụng để đo.
+These metric names are **suggestions**, not claims that Spring AMQP emits those exact names out of the box. Use Micrometer/Observation or custom application interceptors to record them.
 
-Log lỗi nên gồm `messageId`, `correlationId`, `eventType`, `schemaVersion`, `contentType`, queue/routing key và **mã lỗi**, nhưng **không ghi tràn body nhạy cảm** (PII, token, nội dung file). Giới hạn số lượng nhãn metric: đừng dùng messageId làm label vì cardinality rất lớn.
+Error logs should include `messageId`, `correlationId`, `eventType`, `schemaVersion`, `contentType`, queue/routing key, and **error code**, while **never dumping sensitive bodies** (PII, tokens, file contents). Keep metric label cardinality bounded: never use `messageId` as a metric tag.
 
-### 10.1. Bảng tình huống lỗi thường gặp
+### 10.1. Common Failure Scenarios Table
 
-| Triệu chứng | Nguyên nhân hay gặp | Cách kiểm tra |
+| Symptom | Common Cause | How to Check |
 | --- | --- | --- |
-| Payload JSON tới listener dưới dạng `byte[]` | Composite không chọn JSON delegate, MIME không khớp | Log `getContentType()` thật, xem `getDelegates()` |
-| `convertAndSend` phát body không đúng format | Producer chỉ set content type trong postprocessor sau bước conversion | Tạo `MessageProperties` trước `toMessage` hoặc chọn converter trực tiếp |
-| Có Jackson JSON nhưng bị lỗi object type | Sai `__TypeId__`, type không trust, DTO/schema khác | Kiểm tra type mapper, inferred type, contract producer-consumer |
-| Dữ liệu XML không parse | Thiếu Jackson XML, schema không khớp, thiếu type hint | Kiểm tra dependency, XML mapper và trusted packages |
-| Text thành ký tự lỗi | Sai `contentEncoding`/charset | Đồng nhất UTF-8 và kiểm thử chuỗi Unicode |
-| MIME mới bị xử lý như bytes | Đang dùng default `SimpleMessageConverter` hoặc thiếu delegate | Đăng ký MIME hoặc bật strict policy |
-| Listener không chạy nhưng queue vẫn có message | Lỗi conversion trước handler, exception bị retry liên tục | Xem container logs, redelivery và DLQ |
-| Nội dung `application/json` vẫn lỗi parse | Producer ghi sai content type hoặc body không phải JSON | So sánh bytes đầu vào và thông điệp đầu ra từ converter |
-| Trả RPC reply sai `contentType` | Chưa đặt `replyContentType` hoặc bị converter ghi đè | Kiểm tra cấu hình listener và header reply |
-| DLQ không có message lỗi | DLX/binding/permission thiếu hoặc policy reject không như dự kiến | Kiểm tra topology, `defaultRequeueRejected` và error handler |
+| JSON payload arrives at listener as `byte[]` | Composite did not pick JSON delegate, MIME mismatch | Log actual `getContentType()`, inspect `getDelegates()` |
+| `convertAndSend` sends body in wrong format | Producer only set content type inside post-processor after conversion | Build `MessageProperties` before `toMessage` or pick converter directly |
+| Jackson JSON active yet object type fails | Wrong `__TypeId__`, untrusted type, DTO/schema mismatch | Inspect type mapper, inferred type, and producer–consumer contract |
+| XML payload fails to parse | Missing Jackson XML, schema mismatch, missing type hint | Check dependencies, XML mapper, and trusted packages |
+| Text turns into garbled characters | Mismatched `contentEncoding`/charset | Standardize UTF-8 and test Unicode strings |
+| New MIME handled as raw bytes | Default `SimpleMessageConverter` active or missing delegate | Register MIME or enable strict mode |
+| Listener inactive yet queue holds messages | Pre-handler conversion failure, exception retrying endlessly | Check container logs, redeliveries, and DLQ |
+| `application/json` content still fails parsing | Producer sent wrong content type or non-JSON body | Compare input bytes with converter output |
+| RPC reply returns wrong `contentType` | `replyContentType` unset or overridden by converter | Inspect listener config and reply headers |
+| Failed messages missing from DLQ | Missing DLX/binding/permissions or unexpected reject policy | Inspect topology, `defaultRequeueRejected`, and error handler |
 
-## 11. Thực hành từng bước
+## 11. Step-by-Step Practice
 
-### Bài A — Test converter không cần broker
+### Exercise A — Testing the Converter Without a Broker
 
-Mục tiêu là chứng minh composite chọn đúng delegate và thực hiện round-trip.
+The goal is proving the composite chooses the right delegate and performs round-trip conversion.
 
 ```java
 import java.util.Map;
@@ -781,84 +781,84 @@ class MultiFormatConverterTest {
 }
 ```
 
-Bài test này kiểm tra cấu hình hoạt động, chưa xác nhận schema/type mapping production. Nếu Jackson chọn một DTO thay vì `Map` tùy type headers và type mapper, hãy đặt assertion phù hợp với hợp đồng của hệ thống.
+This test checks wiring behavior, not production schema/type mappings. If Jackson resolves a DTO instead of `Map` based on type headers and type mappers, adjust assertions to match your system's contract.
 
-**Mở rộng:** thử `application/xml`, `application/octet-stream`, MIME không hỗ trợ, `application/json; charset=utf-8` và `application/vnd.rental.order+json`. Ghi lại format nào khớp delegate, format nào bị từ chối.
+**Extension:** test `application/xml`, `application/octet-stream`, an unsupported MIME type, `application/json; charset=utf-8`, and `application/vnd.rental.order+json`. Record which formats match a delegate and which are rejected.
 
-### Bài B — Producer gửi nhiều format qua cùng exchange
+### Exercise B — Producer Sending Multiple Formats Through One Exchange
 
-1. Tạo exchange `integration.events` loại topic hoặc direct.
-2. Tạo queue `integration.inbox` và binding cho các routing key muốn nhận.
-3. Tạo `mixedConverter` với JSON/text/binary; chỉ thêm XML nếu có dependency và DTO đã chuẩn bị.
-4. Publish một JSON bằng cách tạo `MessageProperties` **trước** `converter.toMessage`.
-5. Publish text và byte[] bằng các MIME phù hợp.
-6. Quan sát body và content type tại RabbitMQ Management UI/debug logs.
-7. Thử cố ý dùng `convertAndSend` rồi set content type trong postprocessor; phân tích vì sao có thể sai format.
+1. Create a topic or direct exchange `integration.events`.
+2. Create queue `integration.inbox` and bind the routing keys you want to receive.
+3. Build `mixedConverter` with JSON/text/binary; add XML only if the dependency and DTO are prepared.
+4. Publish a JSON message by setting `MessageProperties` **before** calling `converter.toMessage`.
+5. Publish text and `byte[]` with matching MIME types.
+6. Inspect body and content type in the RabbitMQ Management UI or debug logs.
+7. Intentionally call `convertAndSend` and set content type inside a post-processor; analyze why the wire format can go wrong.
 
-### Bài C — Consumer nhận hỗn hợp và xử lý lỗi
+### Exercise C — Consumer Handling Mixed Formats and Errors
 
-1. Đặt converter trên `SimpleRabbitListenerContainerFactory`.
-2. Cho một `@RabbitListener` nhận payload đa định dạng hoặc nhận raw `Message` rồi convert theo whitelist.
-3. Gửi JSON hợp lệ, text UTF-8 và một message `contentType=application/json` nhưng body không hợp lệ.
-4. Theo dõi lỗi trước khi handler chạy; xác định `MessageConversionException`/handler tương ứng.
-5. Cấu hình DLX/DLQ và reject không requeue theo chiến lược đã kiểm chứng.
-6. Xem DLQ chứa message lỗi, sửa nguyên nhân và replay có giới hạn.
+1. Wire the converter onto `SimpleRabbitListenerContainerFactory`.
+2. Configure an `@RabbitListener` accepting multi-format payloads or accepting raw `Message` and converting via an allowlist.
+3. Send valid JSON, UTF-8 text, and a message with `contentType=application/json` whose body is invalid.
+4. Observe the pre-handler failure and inspect `MessageConversionException` and the error handler.
+5. Configure DLX/DLQ and non-requeuing rejection per your verified strategy.
+6. Inspect the failed message in the DLQ, fix the root cause, and perform a rate-limited replay.
 
-### Bài D — Migration nhiều định dạng
+### Exercise D — Multi-Format Migration
 
-Một hệ thống cũ phát XML, trong khi dịch vụ mới chuyển sang JSON:
+A legacy system emits XML while a new service transitions to JSON:
 
-1. Tài liệu hóa hai schema và version payload.
-2. Đăng ký cả `application/xml` và `application/json` trong composite.
-3. Cho consumer mới chạy song song, log conversion theo format.
-4. Chuyển producer dần sang JSON; theo dõi tỷ lệ XML/JSON và lỗi schema.
-5. Chỉ bỏ XML delegate khi không còn message XML trong backlog/DLQ và producer cũ đã được cắt hẳn.
-6. Xác định rollback: nếu producer JSON lỗi, có thể quay lại XML mà consumer vẫn tương thích không?
+1. Document both schemas and payload versions.
+2. Register both `application/xml` and `application/json` in the composite.
+3. Run the updated consumer handling both side by side and log conversions by format.
+4. Gradually shift producers to JSON; monitor XML/JSON ratios and schema errors.
+5. Remove the XML delegate only after zero XML messages remain in backlogs/DLQs and legacy producers are decommissioned.
+6. Define rollback: if the JSON producer fails, can it revert to XML while the consumer stays compatible?
 
-**Bài học:** delegating converter hỗ trợ quá trình **chuyển đổi định dạng** từng bước, nhưng không giải quyết giúp bạn việc **thay đổi schema nghiệp vụ** nếu thiếu hợp đồng và migration.
+**Lesson learned:** a delegating converter assists incremental **wire-format transitions**, yet it cannot handle **business schema evolution** for you without explicit contracts and migration planning.
 
-## 12. Checklist thiết kế production
+## 12. Production Design Checklist
 
-Trước khi đưa hệ thống multi-format vào vận hành:
+Before taking a multi-format messaging system to production:
 
-1. **Hợp đồng:** Mỗi event type sử dụng những `contentType` nào? Có schema version và charset chuẩn không?
-2. **Routing:** Có thật sự cần nhiều format trên cùng một queue hay nên tách queue qua exchange/binding?
-3. **Outbound:** Producer đã đặt `contentType` trước `toMessage`, hay đang gắn nhãn sau conversion?
-4. **Inbound:** `RabbitTemplate` và listener factory/endpoint có đúng converter? Có hai tầng conversion cần theo dõi không?
-5. **Security:** Đã kiểm soát Java deserialization, type headers, Jackson trusted packages và XML parsing chưa?
-6. **Fail-fast:** MIME không hỗ trợ có bị chặn hoặc đưa vào quarantine? Có fallback nào âm thầm trả `byte[]` làm sai nghiệp vụ không?
-7. **Reliability:** Publisher confirms/returns, ACK/NACK, retry giới hạn, DLX/DLQ và idempotency đã được thử cùng dữ liệu lỗi chưa?
-8. **Versioning:** Đã pin version Spring AMQP/Jackson và kiểm tra thay đổi `Jackson2*` ↔ `Jackson*` nếu nâng 3.x lên 4.x?
-9. **Observability:** Có metric conversion error theo MIME/schema, giới hạn kích thước payload và correlationId trong logs không?
-10. **Rollout:** Có cách để đồng thời nhận format cũ/mới, đối soát backlog/DLQ và rollback nếu producer mới phát lỗi không?
+1. **Contract:** Which `contentType` values does each event type use? Are `schemaVersion` and charset standardized?
+2. **Routing:** Do multiple formats truly need the same queue, or should queues be separated via exchanges/bindings?
+3. **Outbound:** Does the producer set `contentType` before `toMessage`, or is it attaching labels post-conversion?
+4. **Inbound:** Do `RabbitTemplate` and listener factories/endpoints use the right converter? Are both conversion layers accounted for?
+5. **Security:** Are Java deserialization, type headers, Jackson trusted packages, and XML parsing hardened?
+6. **Fail-fast:** Are unsupported MIME types blocked or quarantined? Could any fallback silently return `byte[]` and corrupt business logic?
+7. **Reliability:** Have publisher confirms/returns, ACK/NACK, bounded retries, DLX/DLQ, and idempotency been tested with malformed payloads?
+8. **Versioning:** Are Spring AMQP/Jackson versions pinned, and have `Jackson2*` ↔ `Jackson*` changes been checked if upgrading 3.x to 4.x?
+9. **Observability:** Are conversion error metrics tracked by MIME/schema, with payload size limits and `correlationId` in logs?
+10. **Rollout:** Can you support old/new formats concurrently, reconcile backlogs/DLQs, and roll back if the new producer emits errors?
 
-## 13. Câu hỏi tự kiểm tra
+## 13. Self-Check Questions
 
-1. `ContentTypeDelegatingMessageConverter` chọn delegate dựa trên routing key, Java class hay `MessageProperties.contentType`?
-2. Vì sao `MessagePostProcessor` trong `convertAndSend` có thể quá muộn để quyết định dùng JSON converter?
-3. Khi nào nên dùng constructor fallback `SimpleMessageConverter` và khi nào nên bật strict mode?
-4. Content type `application/vnd.rental.order+json` có tự khớp key `application/json` trong composite không?
-5. `contentEncoding` khác gì `contentType`? Nếu đọc tiếng Việt thành ký tự lạ, nên kiểm tra gì?
-6. Vì sao type header `__TypeId__` cần được quản lý riêng với định dạng MIME?
-7. Một listener nhận `Object` có ưu và nhược điểm gì so với tách queue/listener theo từng event type?
-8. Nếu JSON sai cú pháp làm converter ném lỗi trước khi `@RabbitListener` chạy, đặt `try/catch` trong listener đã đủ chưa?
-9. Lý do nào khiến một message bị dead-letter dù producer đã nhận publisher confirm thành công?
-10. Trong quá trình migration XML → JSON, cần kiểm tra gì trước khi xóa XML delegate?
+1. Does `ContentTypeDelegatingMessageConverter` pick a delegate based on routing key, Java class, or `MessageProperties.contentType`?
+2. Why can a `MessagePostProcessor` inside `convertAndSend` be too late to choose the JSON converter?
+3. When should you use the `SimpleMessageConverter` fallback constructor vs. strict mode?
+4. Does `application/vnd.rental.order+json` automatically match the `application/json` key in the composite?
+5. How does `contentEncoding` differ from `contentType`? If Vietnamese text renders as garbled characters, what should you inspect?
+6. Why must the `__TypeId__` header be governed separately from MIME format?
+7. What are the pros and cons of one listener taking `Object` vs. separate queues/listeners per event type?
+8. If malformed JSON makes the converter throw before `@RabbitListener` executes, is a `try/catch` inside the listener sufficient?
+9. Why can a message land in a DLQ even after the producer received a successful publisher confirm?
+10. During an XML → JSON migration, what must you verify before removing the XML delegate?
 
-## 14. Ghi nhớ
+## 14. Takeaways
 
-**`ContentTypeDelegatingMessageConverter` là bộ định tuyến converter ở tầng ứng dụng:** nó đọc **`MessageProperties.contentType`** và giao việc mã hóa/giải mã cho `MessageConverter` đã đăng ký tương ứng. Hệ thống có thể dùng JSON, XML, text và binary trong cùng một mô-đun Spring AMQP.
+**`ContentTypeDelegatingMessageConverter` is an application-layer converter router:** it reads **`MessageProperties.contentType`** and delegates encoding/decoding to the corresponding registered `MessageConverter`. An application can handle JSON, XML, text, and binary within the same Spring AMQP module.
 
-Nhưng **MIME routing khác business routing**: exchange/queue/binding vẫn quyết định message đi đâu; `contentType` chỉ giúp giải mã body. Với outbound, hãy **chọn `contentType` trước khi composite tạo `Message`**. Với inbound, phải hiểu hai tầng conversion của `@RabbitListener` và quản lý class/schema được phép. Đối với production, ưu tiên fallback được kiểm soát, không deserialize Java từ nguồn không tin cậy và tránh retry vô hạn khi payload sai định dạng.
+However, **MIME routing is not business routing**: exchanges, queues, and bindings still decide where messages travel; `contentType` only guides how the body is decoded. On the outbound path, **set `contentType` before the composite builds the `Message`**. On the inbound path, understand `@RabbitListener`'s two conversion layers and restrict allowed classes and schemas. For production, prefer controlled fallbacks, never allow Java deserialization from untrusted sources, and avoid infinite retries on malformed payloads.
 
-Kết hợp message conversion với publisher confirms/returns, ACK, retry/DLQ, idempotency, transactional outbox và metrics để hệ thống RabbitMQ/Spring AMQP xử lý bất đồng bộ **đúng định dạng, đúng nghiệp vụ và có thể quan sát khi lỗi**.
+Combine message conversion with publisher confirms/returns, ACKs, retries/DLQ, idempotency, transactional outbox, and metrics so your RabbitMQ/Spring AMQP system handles asynchronous workflows **in the right format, with accurate business logic, and full visibility when errors occur**.
 
-### Tài liệu tham khảo chính thức
+### Official References
 
-- [Spring AMQP — Message Converters](https://docs.spring.io/spring-amqp/reference/amqp/message-converters.html): `SimpleMessageConverter`, Jackson JSON/XML, `ContentTypeDelegatingMessageConverter` và Java deserialization.
-- [Spring AMQP — `ContentTypeDelegatingMessageConverter` Javadoc](https://docs.spring.io/spring-amqp/docs/3.1.x/api/org/springframework/amqp/support/converter/ContentTypeDelegatingMessageConverter.html): constructors, fallback, `addDelegate` và `toMessage`/`fromMessage`.
-- [Spring AMQP — Message Conversion for Annotated Methods](https://docs.spring.io/spring-amqp/reference/amqp/receiving-messages/async-annotation-driven/conversion.html): hai giai đoạn chuyển đổi và cấu hình converter trên listener.
-- [Spring AMQP — Reply ContentType](https://docs.spring.io/spring-amqp/reference/amqp/receiving-messages/async-annotation-driven/reply-content-type.html): `replyContentType`, `converterWinsContentType` khi trả reply bằng delegating converter.
-- [Spring AMQP — Sending Messages](https://docs.spring.io/spring-amqp/reference/amqp/sending-messages.html): `RabbitTemplate`, `send`, `convertAndSend` và message post-processing.
-- [Spring AMQP 4.0 — Message Converters](https://docs.spring.io/spring-amqp/reference/4.0/amqp/message-converters.html): sự khác biệt `JacksonJsonMessageConverter`/`JacksonXmlMessageConverter` với thế hệ Jackson 2.
-- [RabbitMQ — Dead Letter Exchanges](https://www.rabbitmq.com/docs/dlx): routing message bị reject/hết hạn sang DLX/DLQ.
+- [Spring AMQP — Message Converters](https://docs.spring.io/spring-amqp/reference/amqp/message-converters.html): `SimpleMessageConverter`, Jackson JSON/XML, `ContentTypeDelegatingMessageConverter`, and Java deserialization.
+- [Spring AMQP — `ContentTypeDelegatingMessageConverter` Javadoc](https://docs.spring.io/spring-amqp/docs/3.1.x/api/org/springframework/amqp/support/converter/ContentTypeDelegatingMessageConverter.html): constructors, fallback, `addDelegate`, and `toMessage`/`fromMessage`.
+- [Spring AMQP — Message Conversion for Annotated Methods](https://docs.spring.io/spring-amqp/reference/amqp/receiving-messages/async-annotation-driven/conversion.html): two-stage conversion and listener converter configuration.
+- [Spring AMQP — Reply ContentType](https://docs.spring.io/spring-amqp/reference/amqp/receiving-messages/async-annotation-driven/reply-content-type.html): `replyContentType` and `converterWinsContentType` when replying with a delegating converter.
+- [Spring AMQP — Sending Messages](https://docs.spring.io/spring-amqp/reference/amqp/sending-messages.html): `RabbitTemplate`, `send`, `convertAndSend`, and message post-processing.
+- [Spring AMQP 4.0 — Message Converters](https://docs.spring.io/spring-amqp/reference/4.0/amqp/message-converters.html): differences between `JacksonJsonMessageConverter`/`JacksonXmlMessageConverter` and the Jackson 2 generation.
+- [RabbitMQ — Dead Letter Exchanges](https://www.rabbitmq.com/docs/dlx): routing rejected/expired messages to DLX/DLQ.

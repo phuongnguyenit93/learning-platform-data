@@ -1,12 +1,12 @@
-# Dashboard vận hành
+# Operations dashboard
 
-Application events giúp các module Spring Modulith giao tiếp mà không cần phụ thuộc trực tiếp vào implementation của nhau. Khi số lượng event, listener và luồng externalization tăng lên, đội vận hành cần một nơi để biết event có được publish, xử lý và chuyển tiếp đúng tiến độ hay không. Dashboard vận hành tập hợp các chỉ số, trạng thái và dấu vết cần thiết để phát hiện backlog, tìm listener lỗi và xác định event đang dừng ở ranh giới nào.
+Application events allow Spring Modulith modules to communicate without depending directly on each other's implementations. As the volume of events, listeners, and externalization flows grows, operations teams need a single place to see whether events are published, processed, and forwarded on schedule. An operations dashboard brings together the indicators, states, and traces needed to spot backlogs, locate failing listeners, and identify which boundary an event stopped at.
 
-Dashboard không chỉ hiển thị số lượng event. Nó phải giúp trả lời các câu hỏi: publication nào đang chờ, listener nào xử lý chậm, lỗi có tăng không, broker có nhận message không, consumer có bị lag không và tác động tới nghiệp vụ là gì. Với Spring Modulith, cần phân biệt trạng thái publication trong ứng dụng với trạng thái xử lý ở hệ thống bên ngoài.
+A dashboard does more than display event counts. It must help answer these questions: which publications are pending, which listeners are running slowly, are errors rising, is the broker receiving messages, are consumers lagging, and what is the business impact? With Spring Modulith, distinguish publication state inside the application from processing state in external systems.
 
-## 1. Dashboard vận hành cần quan sát điều gì?
+## 1. What does an operations dashboard need to observe?
 
-Một event có thể đi qua nhiều chặng: module nghiệp vụ publish event, Event Publication Registry theo dõi publication tới listener, listener cập nhật dữ liệu hoặc externalize event, broker nhận message và consumer ở hệ thống khác xử lý. Mỗi chặng có tín hiệu vận hành riêng.
+An event can pass through multiple stages: a business module publishes the event, the Event Publication Registry tracks publications to listeners, listeners update data or externalize the event, the broker receives the message, and consumers in other systems process it. Each stage emits distinct operational signals.
 
 ~~~mermaid
 flowchart LR
@@ -23,111 +23,111 @@ flowchart LR
     G -. metrics / traces .-> H
 ~~~
 
-Dashboard nên giúp phân biệt ít nhất bốn trạng thái:
+The dashboard should help distinguish at least four states:
 
-- **Đã publish:** ứng dụng đã phát event và publication được đăng ký theo cơ chế đang dùng.
-- **Listener đã hoàn tất:** listener nội bộ hoặc externalization listener đã hoàn thành công việc của nó.
-- **Đã gửi tới broker:** message đã được adapter/broker xác nhận theo cơ chế gửi được cấu hình.
-- **Consumer đã xử lý:** hệ thống nhận đã hoàn tất nghiệp vụ hoặc cập nhật read model.
+- **Published:** the application emitted the event and publications were registered according to the active mechanism.
+- **Listener completed:** an internal listener or externalization listener finished its work.
+- **Sent to broker:** the message was acknowledged by the adapter/broker per the configured delivery mechanism.
+- **Consumer processed:** the receiving system completed its business work or updated its read model.
 
-Không suy ra trạng thái ở chặng sau chỉ từ trạng thái ở chặng trước. Ví dụ, externalization listener hoàn tất không chứng minh consumer Kafka đã xử lý message.
+Do not infer a downstream stage's state solely from an upstream stage's state. For instance, an externalization listener completing does not prove a Kafka consumer has processed the message.
 
-## 2. Nguồn dữ liệu cho dashboard
+## 2. Data sources for the dashboard
 
-Có thể kết hợp nhiều nguồn để tạo bức tranh đầy đủ:
+Multiple sources can be combined to form a complete picture:
 
-| Nguồn | Dữ liệu hữu ích | Mục đích |
+| Source | Useful data | Purpose |
 | --- | --- | --- |
-| Event Publication Registry | Publication đang chờ, đã hoàn tất, thời điểm tạo và trạng thái xử lý theo listener | Theo dõi giao event bên trong ứng dụng và phục hồi publication chưa hoàn tất |
-| Micrometer metrics | Counter, timer, gauge và trạng thái xử lý do ứng dụng ghi nhận | Đo thông lượng, lỗi, độ trễ và backlog |
-| Application logs | Event ID, event type, listener, correlation ID, exception và attempt | Điều tra một event hoặc một lần xử lý cụ thể |
-| Distributed tracing | Span từ use case phát event qua listener và lời gọi dependency | Xem event chậm ở bước nào và dependency nào gây chậm |
-| Message broker | Producer send result, consumer lag, partition, retry topic và DLT | Theo dõi chặng giao message và consumer bên ngoài |
-| Business read model | Trạng thái đơn hàng, thanh toán hoặc quy trình nghiệp vụ | Hiểu tác động nghiệp vụ của event bị trễ hoặc lỗi |
+| Event Publication Registry | Pending and completed publications, creation timestamps, and per-listener processing status | Track internal event delivery and recover incomplete publications |
+| Micrometer metrics | Counters, timers, gauges, and processing statuses recorded by the application | Measure throughput, errors, latency, and backlogs |
+| Application logs | Event ID, event type, listener, correlation ID, exceptions, and attempts | Investigate a specific event or execution attempt |
+| Distributed tracing | Spans from the publishing use case through listeners and dependency calls | Identify which step is slow and which dependency causes delays |
+| Message broker | Producer send results, consumer lag, partitions, retry topics, and DLT | Monitor message delivery and external consumers |
+| Business read model | Order, payment, or workflow state | Understand business impact of delayed or failed events |
 
-Spring Modulith cung cấp Event Publication Registry để theo dõi publication. Tuy nhiên, không nên giả định mọi chỉ số mong muốn đều tự xuất hiện trong dashboard sau khi thêm dependency. Cần xác định dữ liệu nào registry hoặc persistence adapter cung cấp, sau đó bổ sung Micrometer metrics, log, trace và broker metrics cho các khoảng trống.
+Spring Modulith provides the Event Publication Registry to track publications. However, do not assume every desired metric appears automatically on dashboards simply by adding the dependency. Identify which data the registry or persistence adapter provides, then fill gaps with Micrometer metrics, logs, traces, and broker metrics.
 
-Với Spring Boot Actuator và Micrometer, ứng dụng có thể xuất metrics tới hệ thống giám sát như Prometheus hoặc nền tảng quan sát tương đương. Dashboard như Grafana đọc dữ liệu từ backend metrics; log và trace thường được truy vấn qua các hệ thống tương ứng. Tên metric và cách export phụ thuộc cấu hình và phiên bản ứng dụng.
+With Spring Boot Actuator and Micrometer, applications can export metrics to a monitoring system such as Prometheus or an equivalent observability platform. Dashboards like Grafana query data from the metrics backend; logs and traces are typically queried via their respective systems. Metric names and export behavior depend on configuration and application version.
 
-## 3. Các chỉ số cốt lõi
+## 3. Core metrics
 
-Dashboard nên bắt đầu bằng một bộ chỉ số nhỏ có định nghĩa rõ ràng:
+A dashboard should start with a small set of clearly defined indicators:
 
-| Chỉ số | Cách hiểu | Ý nghĩa vận hành |
+| Metric | Interpretation | Operational meaning |
 | --- | --- | --- |
-| Published events | Số event được publish trong khoảng thời gian | Đo lưu lượng đầu vào |
-| Completed publications | Số publication listener hoàn tất | Đo lượng công việc đã xử lý xong ở ứng dụng |
-| Pending publications | Số publication chưa hoàn tất tại thời điểm đo | Phát hiện backlog |
-| Oldest pending age | Tuổi của publication chưa hoàn tất lâu nhất | Phát hiện event bị mắc kẹt lâu |
-| Listener processing duration | Thời gian từ lúc listener bắt đầu đến khi hoàn tất | Tìm listener xử lý chậm |
-| Listener failure rate | Tỷ lệ lần xử lý listener thất bại | Phát hiện lỗi code hoặc dependency |
-| Retry attempts | Số lần thử lại theo listener hoặc loại lỗi | Phát hiện dependency không ổn định |
-| Externalization send failures | Số lần gửi integration event thất bại | Theo dõi ranh giới ra broker/API |
-| Consumer lag | Chênh lệch giữa message đã ghi và offset consumer đã xử lý | Theo dõi mức bắt kịp của consumer |
-| Dead-letter count | Số message được chuyển vào DLT/quarantine | Phát hiện message cần điều tra |
+| Published events | Number of events published in a time window | Measures incoming traffic |
+| Completed publications | Number of listener publications completed | Measures completed work inside the application |
+| Pending publications | Number of incomplete publications at measurement time | Detects backlogs |
+| Oldest pending age | Age of the oldest incomplete publication | Detects events stuck for a long time |
+| Listener processing duration | Time from listener start to completion | Finds slow listeners |
+| Listener failure rate | Ratio of failed listener executions | Detects code bugs or dependency errors |
+| Retry attempts | Number of retries by listener or error type | Detects unstable dependencies |
+| Externalization send failures | Number of failed integration event sends | Monitors broker/API boundaries |
+| Consumer lag | Difference between written messages and committed consumer offsets | Tracks how well consumers keep up |
+| Dead-letter count | Number of messages routed to DLT/quarantine | Flags messages needing investigation |
 
-Định nghĩa đơn vị và cửa sổ đo nhất quán. `Pending publications` là số bản ghi tại một thời điểm; `Published events` là số phát sinh trong một cửa sổ. Không đặt hai số này cạnh nhau rồi coi chênh lệch của chúng là backlog nếu chưa tính các trạng thái và listener target tương ứng.
+Define consistent units and measurement windows. `Pending publications` is a point-in-time record count; `Published events` is a rate/count within a window. Do not place these two numbers side by side and treat their difference as backlog without accounting for states and target listeners.
 
-## 4. Bố cục dashboard đề xuất
+## 4. Recommended dashboard layout
 
-Một dashboard vận hành có thể chia thành các hàng sau:
+An operations dashboard can be organized into the following rows:
 
-### Hàng 1 — Tình trạng tổng thể
+### Row 1 — Overall health
 
-Hiển thị trạng thái hệ thống và các tín hiệu quan trọng nhất:
+Display system status and the highest-priority signals:
 
-- Số event publish trong 5 phút, 1 giờ và 24 giờ.
-- Pending publication hiện tại.
-- Tuổi của publication pending lâu nhất.
-- Tỷ lệ listener thành công và thất bại.
-- Độ trễ xử lý p50, p95 và p99.
-- Số message trong DLT và consumer lag lớn nhất.
+- Events published over 5 minutes, 1 hour, and 24 hours.
+- Current pending publications.
+- Age of the oldest pending publication.
+- Listener success and failure rates.
+- Processing latency p50, p95, and p99.
+- Messages in DLT and highest consumer lag.
 
-Đặt các tín hiệu cần hành động ở vị trí dễ nhìn. Mỗi con số cần có đơn vị, cửa sổ thời gian và liên kết tới trang chi tiết để tránh hiểu sai.
+Place actionable signals in prominent positions. Every number should show its unit, time window, and a link to detail views to prevent misinterpretation.
 
-### Hàng 2 — Publication Registry
+### Row 2 — Publication Registry
 
-Hiển thị số publication theo trạng thái và listener target. Dùng biểu đồ thời gian để xem pending có tăng liên tục hay giảm sau khi phục hồi. Một bảng chi tiết có thể hiển thị:
+Display publication counts by status and listener target. Use time-series charts to see whether pending counts grow steadily or drain after recovery. A detail table can display:
 
-| Trường | Nội dung |
+| Field | Content |
 | --- | --- |
-| Event type | Loại application event |
-| Listener | Listener target cần xử lý |
-| Created at | Thời điểm publication được tạo |
-| Pending age | Thời gian publication còn chưa hoàn tất |
-| Last failure | Loại lỗi gần nhất nếu có |
-| Attempts | Số lần xử lý/thử lại nếu hệ thống có ghi nhận |
-| Correlation ID | Khóa liên kết với luồng nghiệp vụ |
+| Event type | Application event type |
+| Listener | Target listener responsible for processing |
+| Created at | Timestamp when the publication was created |
+| Pending age | How long the publication has remained incomplete |
+| Last failure | Most recent error category if available |
+| Attempts | Execution/retry count if tracked by the system |
+| Correlation ID | Key linking to the business workflow |
 
-Không phải mọi persistence adapter đều lưu đủ mọi trường trên. Chỉ hiển thị dữ liệu có nguồn thực tế; nếu attempt hoặc last failure không được lưu, hãy instrument ở listener hoặc hệ thống retry tương ứng.
+Not every persistence adapter stores all of the fields above. Only display data backed by a real source; if attempts or last failure are not persisted, instrument them at the listener or corresponding retry system.
 
-### Hàng 3 — Listener
+### Row 3 — Listeners
 
-Đặt thông lượng, độ trễ và lỗi cạnh nhau theo listener. Một listener có thể chậm do truy vấn database, xử lý CPU hoặc gọi dependency ngoài. Phân tách theo listener giúp nhận biết một module đang gặp vấn đề trong khi các listener khác vẫn bình thường.
+Place throughput, latency, and errors side by side per listener. A listener can be slow due to database queries, CPU processing, or external dependency calls. Breaking out by listener highlights when one module has trouble while others remain healthy.
 
-Các biểu đồ nên gồm:
+Charts should include:
 
-- Số lần xử lý thành công/thất bại theo listener.
+- Successful/failed executions per listener.
 - Processing duration p50/p95/p99.
-- Retry theo exception class hoặc nhóm lỗi.
-- Số publication pending theo listener.
-- Thời gian xử lý và backlog theo event type.
+- Retries by exception class or error category.
+- Pending publications per listener.
+- Processing time and backlog by event type.
 
-### Hàng 4 — Externalization và broker
+### Row 4 — Externalization and broker
 
-Đối với event được externalize, hiển thị kết quả gửi tới từng destination, lỗi producer, thời gian gửi và số lần retry. Ở phía broker, theo dõi consumer lag, throughput, partition mất cân bằng, retry topic và DLT.
+For externalized events, display send outcomes per destination, producer errors, send latency, and retry counts. On the broker side, monitor consumer lag, throughput, partition skew, retry topics, and DLT.
 
-Giữ rõ ranh giới giữa metrics của ứng dụng phát và metrics của broker/consumer. Nếu publisher gửi thành công nhưng consumer lag tăng, vấn đề có thể nằm ở consumer hoặc broker. Nếu publication externalization pending, vấn đề có thể nằm trước hoặc trong thao tác gửi.
+Keep a clear boundary between publishing-application metrics and broker/consumer metrics. If the producer sends successfully while consumer lag climbs, the issue likely lies in the consumer or broker. If externalization publications are pending, the issue likely lies before or during the send operation.
 
-### Hàng 5 — Tác động nghiệp vụ và liên kết điều tra
+### Row 5 — Business impact and investigation links
 
-Cho phép điều hướng từ event type hoặc correlation ID tới trace, log và bản ghi nghiệp vụ phù hợp. Ví dụ, nếu `OrderConfirmed` bị trễ, operator cần biết đơn hàng nào bị ảnh hưởng và listener nào đang chờ.
+Enable navigation from event type or correlation ID to matching traces, logs, and business records. For example, if `OrderConfirmed` is delayed, operators need to know which orders are affected and which listeners are waiting.
 
-Chỉ hiển thị dữ liệu nghiệp vụ tối thiểu cần thiết. Dashboard chung không nên hiển thị địa chỉ, thông tin thanh toán hoặc payload nhạy cảm chỉ để thuận tiện điều tra.
+Display only the minimal necessary business data. General dashboards should not display addresses, payment details, or sensitive payloads merely for investigation convenience.
 
-## 5. Ví dụ instrument listener bằng Micrometer
+## 5. Example instrumenting a listener with Micrometer
 
-Micrometer có thể ghi counter cho kết quả xử lý và timer cho thời gian chạy listener. Ví dụ dưới đây minh họa cách ghi nhận một listener cụ thể:
+Micrometer can record counters for processing outcomes and timers for listener execution duration. The example below illustrates instrumenting a specific listener:
 
 ~~~java
 import io.micrometer.core.instrument.MeterRegistry;
@@ -175,151 +175,151 @@ class InventoryProjectionListener {
 }
 ~~~
 
-Ví dụ dùng tag cố định cho listener và event type đã biết. Trong hệ thống thật, hãy chuẩn hóa tên metric và tag theo quy ước chung; không tạo metric mới cho từng event ID hoặc aggregate ID.
+This example uses fixed tags for a known listener and event type. In a real system, standardize metric names and tags under shared conventions; do not create new metrics per event ID or aggregate ID.
 
-Với listener bất đồng bộ, timer đo thời gian thực thi listener. Nếu muốn đo end-to-end lag, cần có timestamp phát sinh event và timestamp hoàn tất, sau đó ghi một metric riêng. Không dùng processing duration thay cho event age hoặc publication lag.
+With asynchronous listeners, the timer measures listener execution time. If you want to measure end-to-end lag, you need the event creation timestamp and completion timestamp, then record a separate metric. Do not use processing duration as a substitute for event age or publication lag.
 
-## 6. Đo backlog và độ trễ đúng cách
+## 6. Measuring backlog and latency accurately
 
-Backlog và latency trả lời hai câu hỏi khác nhau:
+Backlog and latency answer two different questions:
 
-- **Backlog:** có bao nhiêu publication/message đang chờ xử lý?
-- **Age/latency:** công việc chờ lâu đến mức nào?
+- **Backlog:** how many publications/messages are waiting to be processed?
+- **Age/latency:** how long has the work been waiting?
 
-Một backlog 100 event có thể bình thường nếu listener xử lý nhanh và lưu lượng đang tăng; một publication pending duy nhất trong nhiều giờ có thể nghiêm trọng nếu nó chặn một quy trình quan trọng.
+A backlog of 100 events may be normal if listeners process quickly during rising traffic; a single publication pending for hours can be critical if it blocks an important workflow.
 
-Định nghĩa các phép đo:
+Define the measurements:
 
-1. `pending_count`: số publication chưa hoàn tất tại thời điểm scrape.
-2. `oldest_pending_age_seconds`: thời điểm hiện tại trừ thời điểm tạo của publication pending lâu nhất.
-3. `listener_duration_seconds`: thời gian từ lúc listener bắt đầu tới lúc kết thúc một lần xử lý.
-4. `event_processing_lag_seconds`: thời điểm listener hoàn tất trừ thời điểm event phát sinh.
-5. `consumer_lag`: chênh lệch offset/log end và offset consumer đã commit theo cách broker định nghĩa.
+1. `pending_count`: incomplete publications at scrape time.
+2. `oldest_pending_age_seconds`: current time minus creation time of the oldest pending publication.
+3. `listener_duration_seconds`: time from listener start to finish for one execution.
+4. `event_processing_lag_seconds`: listener completion time minus event occurrence time.
+5. `consumer_lag`: difference between log-end offset and committed consumer offset as defined by the broker.
 
-Không cộng pending publication của nhiều listener thành số event nghiệp vụ duy nhất nếu một event được gửi tới nhiều listener. Một event có thể tạo nhiều publication target; dashboard phải nói rõ đang đếm event hay publication.
+Do not sum pending publications across multiple listeners into a count of unique business events when one event targets multiple listeners. One event can produce multiple publication targets; dashboards must state clearly whether they count events or publications.
 
-## 7. Thiết kế tag và tránh cardinality cao
+## 7. Designing tags and avoiding high cardinality
 
-Metrics cần chiều phân tích hữu ích nhưng số lượng time series phải được kiểm soát. Các tag thường phù hợp:
+Metrics need useful analytical dimensions, yet time-series counts must stay controlled. Typically appropriate tags:
 
-- `listener`: tên listener ổn định.
-- `event.type`: tên event đã chuẩn hóa hoặc thuộc allowlist.
-- `outcome`: success, failure, retry hoặc skipped theo định nghĩa rõ.
-- `destination`: tên logic của destination đã cấu hình.
-- `exception`: nhóm exception ổn định, không dùng message đầy đủ.
+- `listener`: stable listener name.
+- `event.type`: standardized or allowlisted event name.
+- `outcome`: success, failure, retry, or skipped per clear definitions.
+- `destination`: logical name of the configured destination.
+- `exception`: stable exception category, not the full message.
 
-Không dùng các giá trị có thể thay đổi liên tục hoặc có số lượng lớn làm tag:
+Do not use values that change continuously or have large cardinalities as tags:
 
 - `eventId`, `orderId`, `customerId`, `correlationId`.
-- Email, số điện thoại, tenant ID không giới hạn hoặc dữ liệu cá nhân.
-- Exception message chứa giá trị động.
-- URL đầy đủ có query string hoặc request body.
+- Emails, phone numbers, unbounded tenant IDs, or personal data.
+- Exception messages containing dynamic values.
+- Full URLs with query strings or request bodies.
 
-Đặt các định danh duy nhất trong structured log hoặc trace attribute có kiểm soát thay vì metric label. Nếu cần lọc theo event ID, operator có thể tìm log/trace theo ID sau khi mở dashboard chi tiết.
+Place unique identifiers in controlled structured logs or trace attributes instead of metric labels. When filtering by event ID is needed, operators can query logs/traces by ID after opening the detail view from the dashboard.
 
-## 8. Alert theo SLO và ngưỡng vận hành
+## 8. Alerting based on SLOs and operational thresholds
 
-Alert nên gắn với tác động và khả năng hành động. Tránh gửi cảnh báo chỉ vì một lần xử lý thất bại nếu hệ thống tự retry và phục hồi trong SLA.
+Alerts should tie to impact and actionability. Avoid paging on a single processing failure if the system automatically retries and recovers within SLA.
 
-| Tín hiệu | Ví dụ điều kiện cảnh báo | Hành động ban đầu |
+| Signal | Example alert condition | Initial action |
 | --- | --- | --- |
-| Oldest pending age | Vượt thời gian xử lý cho phép của luồng nghiệp vụ | Kiểm tra listener, dependency và retry backlog |
-| Pending count | Tăng liên tục qua nhiều cửa sổ đo | Xác định listener gây backlog và khả năng xử lý |
-| Listener failure rate | Vượt ngưỡng trong một khoảng thời gian đủ dài | Phân loại exception và xem trace/log mẫu |
-| Processing latency | p95/p99 vượt SLO | Tìm bước chậm, database hoặc dependency ngoài |
-| Externalization failure | Producer send lỗi kéo dài | Kiểm tra kết nối broker, ACL, serializer và adapter |
-| Consumer lag | Tăng và không giảm theo thời gian | Kiểm tra consumer health, throughput và partition assignment |
-| DLT/quarantine growth | Có message mới hoặc số lượng tăng bất thường | Phân loại lỗi, kiểm tra payload và quy trình replay |
+| Oldest pending age | Exceeds allowed processing time for the business flow | Inspect listener, dependencies, and retry backlog |
+| Pending count | Rises steadily across multiple measurement windows | Identify bottlenecked listener and processing capacity |
+| Listener failure rate | Exceeds threshold over a sustained window | Classify exceptions and inspect sample traces/logs |
+| Processing latency | p95/p99 breaches SLO | Locate slow step, database, or external dependency |
+| Externalization failure | Persistent producer send errors | Check broker connectivity, ACLs, serializer, and adapter |
+| Consumer lag | Grows without draining over time | Check consumer health, throughput, and partition assignment |
+| DLT/quarantine growth | New messages arrive or count grows abnormally | Classify errors, inspect payloads, and review replay process |
 
-Ngưỡng phải dựa trên SLA/SLO của từng luồng. Ví dụ, một event cập nhật dashboard báo cáo có thể chấp nhận độ trễ dài hơn event khởi tạo giao hàng. Không có một ngưỡng pending hoặc latency chung phù hợp với mọi event.
+Thresholds must be based on each flow's SLA/SLO. For example, a reporting dashboard update event can tolerate longer latency than a fulfillment-initiating event. No single pending or latency threshold fits every event.
 
-Alert cần có owner, mức độ ưu tiên, runbook và liên kết tới dashboard/trace. Dùng cửa sổ đánh giá và điều kiện kéo dài phù hợp để giảm cảnh báo chập chờn. Có thể dùng multi-window alerting để phát hiện cả lỗi tăng đột biến lẫn suy giảm kéo dài.
+Alerts require an owner, priority, runbook, and links to dashboards/traces. Use evaluation windows and sustained-duration conditions to reduce flapping alerts. Multi-window alerting can detect both sudden error spikes and prolonged degradation.
 
-## 9. Liên kết metrics, logs và traces
+## 9. Correlating metrics, logs, and traces
 
-Metrics cho biết vấn đề xảy ra ở đâu và có quy mô thế nào. Log giải thích một lần xử lý cụ thể. Trace cho thấy đường đi qua các thành phần và thời gian ở từng bước.
+Metrics show where a problem is occurring and its scale. Logs explain a specific execution. Traces show the path across components and time spent in each step.
 
-Mỗi lần xử lý nên ghi các trường phù hợp:
+Each execution should record appropriate fields:
 
-- `event.id`: định danh event ổn định.
-- `event.type`: loại event.
-- `listener`: tên listener xử lý.
-- `aggregate.id` và `aggregate.version`: đối tượng nghiệp vụ và phiên bản nếu có.
-- `correlation.id`: liên kết các thao tác thuộc cùng một quy trình.
-- `causation.id`: event hoặc command dẫn tới event hiện tại nếu hệ thống có theo dõi.
-- `attempt`: lần xử lý hoặc retry.
-- `outcome`: success/failure và nhóm lỗi.
+- `event.id`: stable event identifier.
+- `event.type`: event type.
+- `listener`: handling listener name.
+- `aggregate.id` and `aggregate.version`: business entity and version if available.
+- `correlation.id`: links operations belonging to the same workflow.
+- `causation.id`: event or command that led to the current event if tracked by the system.
+- `attempt`: execution or retry attempt.
+- `outcome`: success/failure and error category.
 
-Không đặt các ID này thành metric label có cardinality cao. Dùng structured logging và tracing để tìm theo ID. Khi event đi qua broker, truyền trace context qua header theo chuẩn tracing mà các service cùng hỗ trợ.
+Do not turn these IDs into high-cardinality metric labels. Use structured logging and tracing to look up by ID. When events pass through a broker, propagate trace context via headers using a tracing standard shared across services.
 
-## 10. Dashboard cho Event Publication Registry
+## 10. Dashboard for the Event Publication Registry
 
-Registry là nguồn quan trọng để quan sát publication tới listener. Dashboard có thể trình bày:
+The registry is an essential source for observing publications to listeners. Dashboards can present:
 
-1. Tổng publication đang pending và đã hoàn tất theo khoảng thời gian.
-2. Pending publication theo listener và event type.
-3. Tuổi publication pending lâu nhất.
-4. Xu hướng pending tăng/giảm.
-5. Danh sách publication cũ cần điều tra nếu persistence adapter cung cấp thông tin chi tiết.
+1. Total pending and completed publications over time windows.
+2. Pending publications by listener and event type.
+3. Age of the oldest pending publication.
+4. Pending growth/drain trends.
+5. List of aged publications needing investigation if the persistence adapter provides detailed fields.
 
-Không truy vấn bảng nội bộ của registry bằng SQL tự viết nếu chưa hiểu schema và phiên bản persistence adapter. Ưu tiên API hoặc cơ chế truy vấn được Spring Modulith và adapter đang dùng hỗ trợ. Nếu cần dashboard chi tiết hơn, có thể xây dựng một read model vận hành từ dữ liệu được công bố hoặc từ persistence abstraction ổn định.
+Do not query internal registry tables with handwritten SQL without understanding the schema and persistence adapter version. Prefer APIs or query mechanisms supported by Spring Modulith and the active adapter. If richer dashboards are needed, build an operational read model from published data or a stable persistence abstraction.
 
-Publication đã hoàn tất có thể được dọn theo retention. Dashboard lịch sử dài hạn vì thế cần metrics được lưu ở hệ thống monitoring hoặc audit riêng; không dựa vào việc giữ mọi publication hoàn tất vô thời hạn trong registry.
+Completed publications can be purged per retention policies. Long-term historical dashboards therefore need metrics stored in a dedicated monitoring or audit system; do not rely on retaining every completed publication indefinitely inside the registry.
 
-## 11. Quy trình điều tra từ dashboard
+## 11. Investigation workflow from the dashboard
 
-Khi alert xuất hiện, operator có thể đi theo trình tự:
+When an alert fires, operators can follow this sequence:
 
-1. **Xác định phạm vi:** event type, listener, destination và thời điểm bắt đầu bất thường.
-2. **Kiểm tra backlog:** pending count, oldest pending age và xu hướng tăng/giảm.
-3. **Phân loại lỗi:** xem exception class, status code, retry attempt và trace mẫu.
-4. **Xác định ranh giới lỗi:** publisher/registry, listener nội bộ, externalization adapter, broker hay consumer.
-5. **Kiểm tra dependency:** database, HTTP service, KMS, broker, credential hoặc network.
-6. **Chọn hành động:** chờ retry, khôi phục dependency, điều chỉnh capacity hoặc chuyển message lỗi vào quarantine theo quy trình.
-7. **Xác minh phục hồi:** pending giảm, processing latency trở lại SLO, consumer lag giảm và nghiệp vụ đạt trạng thái mong đợi.
+1. **Determine scope:** event type, listener, destination, and when the anomaly started.
+2. **Inspect backlog:** pending count, oldest pending age, and growth/drain trend.
+3. **Classify errors:** inspect exception classes, status codes, retry attempts, and sample traces.
+4. **Pinpoint the failing boundary:** publisher/registry, internal listener, externalization adapter, broker, or consumer.
+5. **Check dependencies:** database, HTTP services, KMS, broker, credentials, or network.
+6. **Choose an action:** wait for retry, restore dependency, scale capacity, or move failing messages to quarantine per procedure.
+7. **Verify recovery:** pending drains, processing latency returns to SLO, consumer lag drops, and business state reaches the expected outcome.
 
-Không xóa publication pending hoặc DLT chỉ để làm dashboard xanh. Trước khi resubmit/replay, xác định listener hoặc consumer đã tạo side effect chưa và bảo đảm idempotency để tránh xử lý trùng.
+Do not delete pending publications or DLT messages simply to make dashboards green. Before resubmitting/replaying, determine whether the listener or consumer already created partial side effects and ensure idempotency to avoid duplicate processing.
 
-## 12. Kiểm thử dashboard và dữ liệu quan sát
+## 12. Testing dashboards and observability data
 
-Dashboard cần được kiểm thử cùng instrumentation để bảo đảm số liệu có ý nghĩa:
+Dashboards should be tested alongside instrumentation to guarantee numbers are meaningful:
 
-- Publish event và xác minh counter tăng đúng một lần theo định nghĩa.
-- Listener thành công và thất bại ghi outcome tương ứng.
-- Listener chậm làm duration và lag tăng theo cách dự kiến.
-- Publication pending làm pending count/age phản ánh đúng.
-- Retry làm attempt tăng nhưng không làm số event nghiệp vụ bị đếm thành nhiều event mới.
-- Externalization gửi thành công không tự làm consumer lag bằng 0.
-- Event ID và correlation ID xuất hiện trong log/trace nhưng không trở thành metric tag.
-- Alert kích hoạt theo SLO và có liên kết runbook.
+- Publish an event and verify counters increment once according to definition.
+- Successful and failed listeners record their respective outcomes.
+- Slow listeners raise duration and lag as expected.
+- Pending publications are accurately reflected in pending count/age.
+- Retries increment attempts without counting the business event as multiple new events.
+- Successful externalization sends do not automatically force consumer lag to zero.
+- Event ID and correlation ID appear in logs/traces without becoming metric tags.
+- Alerts fire according to SLOs and link to runbooks.
 
-Kiểm thử nên xác minh metric name, tag và đơn vị; tránh chỉ so sánh chuỗi dashboard. Khi thay đổi listener hoặc event type, cập nhật quy ước instrumentation để biểu đồ không bị chia thành nhiều series không cần thiết.
+Tests should verify metric names, tags, and units; avoid fragile string comparisons of dashboard text. When renaming listeners or event types, update instrumentation conventions so charts do not split unnecessarily across multiple series.
 
-## 13. Bảo mật dashboard vận hành
+## 13. Securing operations dashboards
 
-Dashboard có thể tiết lộ cấu trúc hệ thống, loại nghiệp vụ, tần suất giao dịch và trạng thái dependency. Vì vậy:
+Dashboards can reveal system topology, business types, transaction frequencies, and dependency states. Therefore:
 
-- Yêu cầu xác thực và phân quyền theo vai trò operator.
-- Tách quyền xem metrics tổng hợp khỏi quyền xem log/trace chi tiết.
-- Che hoặc loại payload, thông tin cá nhân, token và credential.
-- Giới hạn quyền truy vấn DLT và publication detail.
-- Audit thao tác resubmit, replay, purge hoặc thay đổi trạng thái.
-- Bảo vệ endpoint Actuator; chỉ expose những endpoint cần thiết qua mạng quản trị.
+- Require authentication and role-based authorization for operators.
+- Separate permission to view aggregate metrics from permission to inspect detailed logs/traces.
+- Mask or omit payloads, personal data, tokens, and credentials.
+- Restrict access to DLT queries and publication details.
+- Audit resubmission, replay, purge, or state-modifying operations.
+- Protect Actuator endpoints; expose only necessary endpoints over administrative networks.
 
-Dashboard chỉ nên hỗ trợ quan sát theo quyền được cấp. Hành động thay đổi dữ liệu hoặc replay event cần quy trình riêng, xác nhận và audit phù hợp.
+Dashboards should only support observation according to granted permissions. Actions that alter data or replay events require separate workflows, confirmations, and proper auditing.
 
-## 14. Những sai lầm cần tránh
+## 14. Mistakes to avoid
 
-- Coi publication hoàn tất là consumer bên ngoài đã xử lý xong.
-- Chỉ hiển thị tổng số event mà không tách listener, destination và consumer.
-- Dùng event ID, order ID hoặc tenant ID làm metric label.
-- Đo processing duration rồi gọi nhầm là end-to-end event lag.
-- Đếm một event nhiều listener thành nhiều event nghiệp vụ mà không ghi rõ đơn vị.
-- Dùng một ngưỡng alert cho mọi loại event.
-- Đọc trực tiếp schema nội bộ của registry mà không xét adapter/version.
-- Đưa payload nhạy cảm vào dashboard, log hoặc trace.
-- Xóa pending/DLT để làm sạch số liệu thay vì xử lý nguyên nhân.
+- Treating a completed publication as proof that external consumers have finished processing.
+- Displaying only total event counts without breaking down by listener, destination, and consumer.
+- Using event ID, order ID, or tenant ID as metric labels.
+- Measuring processing duration and mislabeling it as end-to-end event lag.
+- Counting one event with multiple listeners as multiple business events without stating the unit.
+- Using a single alert threshold for all event types.
+- Reading internal registry schemas directly without considering adapter/version differences.
+- Putting sensitive payloads into dashboards, logs, or traces.
+- Deleting pending/DLT items to clean up metrics instead of fixing root causes.
 
-## Kết luận
+## Conclusion
 
-Dashboard vận hành cho Spring Modulith cần cho thấy event đang ở đâu trong vòng đời: publication, listener, externalization, broker hay consumer. Kết hợp Event Publication Registry với Micrometer, logs, traces, broker metrics và trạng thái nghiệp vụ để đo backlog, tuổi publication, processing latency, lỗi, retry và consumer lag. Dùng tag có cardinality thấp, alert theo SLO và runbook rõ ràng để operator có thể tìm đúng ranh giới lỗi, phục hồi an toàn và xác minh hệ thống đã hội tụ.
+An operations dashboard for Spring Modulith must show where events sit in their lifecycle: publication, listener, externalization, broker, or consumer. Combine the Event Publication Registry with Micrometer, logs, traces, broker metrics, and business state to measure backlog, publication age, processing latency, errors, retries, and consumer lag. Use low-cardinality tags, SLO-based alerts, and clear runbooks so operators can pinpoint the failing boundary, recover safely, and verify system convergence.

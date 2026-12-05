@@ -1,89 +1,89 @@
-# Điều phối worker theo lịch trong Spring Batch
+# Time-Based Worker Orchestration in Spring Batch
 
-> **Chương:** Scheduling
+> **Chapter:** Scheduling
 >
-> **Module:** SPRING_BATCH_SCALING_OPERATIONS — Mở rộng Spring Batch cho workload dữ liệu lớn qua multi-threaded step, parallel steps, partitioning và các mô hình phân tán phù hợp. Bài học tập trung vào lịch khởi chạy, thời điểm cấp việc cho worker, giới hạn tài nguyên, thread safety, retry/restart và vận hành job an toàn khi nhiều tiến trình phối hợp.
+> **Module:** SPRING_BATCH_SCALING_OPERATIONS — Scaling Spring Batch for high-volume data workloads via multi-threaded steps, parallel steps, partitioning, and appropriate distributed models. This lesson focuses on launch schedules, when workers receive new work, resource limits, thread safety, retry/restart, and safe job operation when multiple processes coordinate.
 
-Khi một job xử lý 30 triệu bản ghi bằng 20 worker, câu hỏi không chỉ là **“chạy job lúc mấy giờ?”**. Ta còn phải quyết định **khi nào cho phép worker nhận việc mới**, mỗi thời điểm có bao nhiêu worker, khi nào dừng nhận việc vì OLTP đang cao tải, xử lý công việc tồn đọng ra sao nếu lỡ một kỳ và cách tránh một partition bị hai worker cùng thực thi sau timeout.
+When a job processes 30 million records across 20 workers, the question is not just **"what time does the job start?"** You must also decide **when workers are allowed to accept new work**, how many workers run at each hour, when to stop intake due to peak OLTP load, how to handle backlogs from missed periods, and how to stop two workers from executing the same partition after a timeout.
 
-Trong Spring Batch, **scheduler**, **JobLauncher**, **manager step**, **PartitionHandler**, **JobRepository** và **remote worker** có trách nhiệm khác nhau. Điều phối worker theo lịch là thiết kế các ranh giới phối hợp đó; **không phải gắn `@Scheduled` lên từng worker rồi gọi `JobLauncher.run(...)` tùy ý**.
+In Spring Batch, the **scheduler**, **`JobLauncher`**, **manager step**, **`PartitionHandler`**, **`JobRepository`**, and **remote workers** hold distinct responsibilities. Time-based worker orchestration is about designing those coordination boundaries—**not attaching `@Scheduled` to every worker and calling `JobLauncher.run(...)` indiscriminately**.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau khi học xong, bạn có thể:
+After finishing this lesson, you will be able to:
 
-1. Phân biệt **lịch kích hoạt JobInstance**, **lịch phân phối partition/chunk**, **lịch cấp tài nguyên worker** và **lịch publish kết quả**.
-2. Thiết kế một coordinator có `JobParameters` ổn định, không khởi chạy trùng logical job khi có nhiều scheduler replicas hoặc cron bị kích hoạt lại.
-3. Chọn giữa **local partitioning**, **remote partitioning**, **remote chunking** và **work queue tự quản** theo yêu cầu điều phối theo giờ.
-4. Hiểu `gridSize`, số partition, worker concurrency, số chunks đồng thời và capacity database là những khái niệm **khác nhau**.
-5. Áp dụng khung giờ hoạt động, admission control, backpressure, autoscaling và graceful shutdown mà không phá checkpoint của job.
-6. Thiết kế claim/lease/fencing cho **work queue tự quản** khi cần cấp việc động; phân biệt nó với cơ chế `StepExecution` của partitioning.
-7. Vận hành miss schedule, backfill, retry/restart, trạng thái không rõ sau timeout và publish gate theo business date/snapshot.
-8. Xây metrics, log, kiểm thử concurrency/fault injection và runbook cho hệ thống nhiều worker.
+1. Distinguish **`JobInstance` trigger schedules**, **partition/chunk dispatch schedules**, **worker capacity schedules**, and **output publication schedules**.
+2. Design a coordinator with stable `JobParameters` that never launches duplicate logical jobs across multiple scheduler replicas or re-fired crons.
+3. Choose among **local partitioning**, **remote partitioning**, **remote chunking**, and **custom durable work queues** based on hourly orchestration needs.
+4. Understand that `gridSize`, partition count, worker concurrency, concurrent chunks, and database capacity are **distinct concepts**.
+5. Enforce operating time windows, admission control, backpressure, autoscaling, and graceful shutdown without breaking job checkpoints.
+6. Design claims, leases, and fencing for **custom work queues** when dynamic dispatch is required, distinguishing them from partitioning's `StepExecution` model.
+7. Operate missed schedules, backfills, retries/restarts, ambiguous timeout states, and publish gates keyed by business date/snapshot.
+8. Build metrics, logs, concurrency/fault-injection tests, and runbooks for multi-worker systems.
 
-## 1. Tình huống thực tế: worker không thể chạy tối đa cả ngày
+## 1. Real-World Scenario: Workers Cannot Run at Max Capacity All Day
 
-Một hệ thống bán lẻ có:
+A retail platform has:
 
-- Job tổng hợp giao dịch ngày hôm trước, input khoảng **30 triệu records**.
-- **24 remote workers** có thể chạy trên các pods độc lập.
-- Database nghiệp vụ phải ưu tiên người dùng từ 08:00 đến 22:00.
-- Nhà cung cấp API chỉ cho tối đa một số request/s.
-- Công việc cần hoàn tất trước thời điểm công bố báo cáo lúc 07:00.
-- Một số partitions lớn hơn các partitions khác; có thể có worker crash.
+- A daily transaction aggregation job processing ~**30 million records** from the previous day.
+- **24 remote workers** able to run on independent pods.
+- A business database that must prioritize online users from 08:00 to 22:00.
+- An API provider enforcing a strict cluster-wide requests/s cap.
+- A business requirement to finish before report publication at 07:00.
+- Skewed partition sizes plus occasional worker crashes.
 
-Kịch bản điều phối ban đầu:
+Initial orchestration timeline:
 
 ~~~text
-00:30  Input snapshot được chốt.
-01:00  Scheduler yêu cầu launch manager job.
-01:00  Manager phân chia partitions theo manifest bất biến.
-01:05  Workers nhận phần việc trong giới hạn capacity.
-04:00  Worker lỗi được retry/restart theo policy, không tạo input mới.
-06:00  Reconcile output/quarantine và kiểm tra publish gate.
-07:00  Publish nếu đủ điều kiện; nếu không, alert và chặn công bố.
-08:00  Giảm hoặc ngừng cấp workload batch mới để ưu tiên OLTP.
+00:30  Input snapshot is finalized.
+01:00  Scheduler requests launching the manager job.
+01:00  Manager splits partitions from an immutable manifest.
+01:05  Workers claim work units within capacity limits.
+04:00  Failed workers retry/restart per policy without altering inputs.
+06:00  Reconcile outputs/quarantine and evaluate the publish gate.
+07:00  Publish if eligible; otherwise alert and block publication.
+08:00  Throttle or stop admitting new batch work to protect OLTP.
 ~~~
 
-Đây là **chính sách ví dụ**, không phải chức năng tự động có sẵn trong Spring Batch. Muốn thực hiện đúng cần các thành phần orchestration, resource control, trạng thái bền vững và quan sát.
+This is an **illustrative policy**, not built-in Spring Batch magic. Implementing it accurately requires orchestration, resource controls, durable state, and observability.
 
-### Điều gì xảy ra khi chỉ có @Scheduled?
+### What Happens with `@Scheduled` Alone?
 
 ~~~java
-// Anti-pattern khi cài trên mọi worker pod:
+// Anti-pattern if deployed on every worker pod:
 @Scheduled(cron = "0 0 1 * * *")
 public void runEverything() {
     jobLauncher.run(importJob, new JobParameters());
 }
 ~~~
 
-Nếu 24 pods đều chứa bean này, mỗi pod có thể cùng gọi launcher lúc 01:00. Dùng `new JobParameters()` rỗng cũng không diễn đạt business date/snapshot; sau lần hoàn tất đầu, cùng `JobInstance` có thể không chạy lại theo ý định kỳ sau. Nếu mỗi pod thêm identifying timestamp để né lỗi, nhiều `JobInstance` cùng input có thể xuất hiện, dẫn tới nhân đôi side effect.
+If all 24 pods carry this bean, all 24 pods call the launcher at 01:00. Passing an empty `new JobParameters()` also fails to express business date/snapshot; after the first completion, the same `JobInstance` will not re-run on subsequent days as intended. If each pod adds an identifying timestamp to dodge that error, multiple `JobInstance`s process the same input and duplicate side effects.
 
-**Nguyên tắc đầu tiên:** Có **một logical manager launch cho mỗi kỳ dữ liệu**, còn scale worker thuộc **tầng phân công/tiêu thụ việc và capacity**.
+**First principle:** Have **one logical manager launch per data period**, while scaling workers at **the dispatch/consumption and capacity layer**.
 
-## 2. Bốn loại lịch không được đánh đồng
+## 2. Four Schedule Types You Must Not Conflate
 
-| Lịch hoặc chính sách | Đơn vị được điều khiển | Ví dụ | Lưu trạng thái chính ở đâu? |
+| Schedule or Policy | Unit Controlled | Example | Primary State Store |
 | --- | --- | --- | --- |
-| **Job trigger schedule** | Một `JobInstance`/`JobExecution` | 01:00 mỗi ngày | Scheduler/run registry + `JobRepository` |
-| **Work dispatch/admission** | Partition/chunk/work item được cấp | Không cấp thêm work khi DB bão hòa | Manager/handler/broker/queue |
-| **Worker capacity schedule** | Số worker/consumer đang chạy | 24 replicas ban đêm, 4 ban ngày | Orchestrator/HPA/KEDA/worker pool |
-| **Publication schedule/gate** | Bộ kết quả được công bố | Chỉ publish sau reconciliation | Business manifest/run registry |
+| **Job trigger schedule** | One `JobInstance`/`JobExecution` | 01:00 daily | Scheduler/run registry + `JobRepository` |
+| **Work dispatch/admission** | Partition/chunk/work unit granted | Stop dispatching work when DB saturates | Manager/handler/broker/queue |
+| **Worker capacity schedule** | Active worker/consumer count | 24 replicas overnight, 4 daytime | Orchestrator/HPA/KEDA/worker pool |
+| **Publication schedule/gate** | Released output revision | Publish only after reconciliation | Business manifest/run registry |
 
-Một scheduler có thể làm tốt loại thứ nhất nhưng không tự cung cấp ba loại còn lại.
+A scheduler may handle the first category well without providing the other three.
 
-### Phân biệt thời điểm và tính chất
+### Distinguishing Time Points and Controls
 
-- **Cron schedule** xác định *thời điểm kích hoạt*, không xác định job chạy bao lâu.
-- **Time window** xác định *khoảng thời gian được phép nhận công việc mới*.
-- **Concurrency limit** xác định *tối đa bao nhiêu việc được xử lý đồng thời*.
-- **SLA deadline** xác định *khi nào phải có kết quả hoặc cảnh báo*.
-- **Retry/backoff policy** xác định *khi nào thử lại một công việc lỗi*.
-- **Restart policy** xác định *khi nào tạo execution mới cho cùng JobInstance*.
+- **Cron schedule** defines *when to trigger*, not how long the job runs.
+- **Time window** defines *when new work may be admitted*.
+- **Concurrency limit** defines *at most how many units run concurrently*.
+- **SLA deadline** defines *when results or alerts are due*.
+- **Retry/backoff policy** defines *when to retry a failed unit*.
+- **Restart policy** defines *when to create a new execution for the same `JobInstance`*.
 
-Không dùng một cron expression duy nhất để thay thế tất cả các quyết định trên.
+Never try to replace all of those decisions with a single cron expression.
 
-## 3. Sơ đồ coordinator, manager và workers
+## 3. Coordinator, Manager, and Workers Diagram
 
 ~~~mermaid
 flowchart TB
@@ -93,8 +93,8 @@ flowchart TB
     JL --> MAN["Manager JobExecution"]
     MAN --> PAR["Partitioner / chunk manager"]
     PAR --> ADM{"Admission & capacity<br/>within allowed window?"}
-    ADM -- "Có" --> MSG["TaskExecutor / broker"]
-    ADM -- "Chưa" --> HOLD["Hold/backpressure<br/>durable pending work"]
+    ADM -- "Yes" --> MSG["TaskExecutor / broker"]
+    ADM -- "No" --> HOLD["Hold/backpressure<br/>durable pending work"]
     MSG --> W1["Worker A"]
     MSG --> W2["Worker B"]
     MSG --> W3["Worker C"]
@@ -108,68 +108,68 @@ flowchart TB
     BD --> REC["Reconciliation & publish gate"]
 ~~~
 
-Sơ đồ ghép các **trách nhiệm logic**; không phải mọi kiến trúc Spring Batch có một class `AdmissionController` tích hợp. Với remote partitioning, có thể điều chỉnh worker consumer concurrency, broker dispatch và kích thước pool; với work queue tự quản thì admission áp dụng ngay ở bước claim.
+This diagram groups **logical responsibilities**; not every Spring Batch setup includes a built-in `AdmissionController` class. With remote partitioning, you adjust worker consumer concurrency, broker dispatch, and pool sizing; with custom work queues, admission happens directly at claim time.
 
-### Nguồn chân lý cho mỗi nhiệm vụ
+### Source of Truth for Each Question
 
-| Câu hỏi | Nguồn nên tra |
+| Question | Authoritative Source |
 | --- | --- |
-| Kỳ dữ liệu nào phải xử lý? | Business schedule/run registry + sealed input manifest |
-| Job này đã chạy/đang chạy chưa? | `JobRepository` với identifying `JobParameters` |
-| Worker step nào COMPLETED/FAILED? | `StepExecution` và `ExecutionContext` |
-| Request đã tới worker chưa? | Middleware delivery/ACK/correlation |
-| Tác dụng nghiệp vụ đã xảy ra chưa? | Business output/ledger/provider có thẩm quyền |
-| Có nên nhận việc mới lúc này? | Admission policy + capacity telemetry |
-| Có được publish không? | Reconciliation và quality gate |
+| Which data period must run? | Business schedule/run registry + sealed input manifest |
+| Has this job run or is it running? | `JobRepository` with identifying `JobParameters` |
+| Which worker steps are `COMPLETED`/`FAILED`? | `StepExecution` and `ExecutionContext` |
+| Did the request reach a worker? | Middleware delivery/ACK/correlation |
+| Did the business side effect occur? | Authoritative business output/ledger/provider |
+| Should new work be admitted right now? | Admission policy + capacity telemetry |
+| May outputs be published? | Reconciliation and quality gate |
 
-**Không** suy ra output đã commit chỉ vì scheduler ghi “đã trigger”, manager nhận reply hay một pod chuyển `Ready`.
+**Never** assume outputs committed merely because the scheduler logged "triggered", the manager got a reply, or a pod turned `Ready`.
 
-## 4. Chọn mô hình điều phối phù hợp Spring Batch
+## 4. Choosing the Right Spring Batch Orchestration Model
 
-### 4.1. Local partitioning
+### 4.1. Local Partitioning
 
-Manager `PartitionStep` chia input thành các `ExecutionContext`, `TaskExecutorPartitionHandler` hoặc builder tương ứng chạy các worker `StepExecution` trên thread pool trong **cùng JVM**.
+The manager `PartitionStep` splits inputs into `ExecutionContext`s, and `TaskExecutorPartitionHandler` (or its builder) runs worker `StepExecution`s on a thread pool inside **the same JVM**.
 
-- Phù hợp khi một host đủ CPU/RAM/I/O và không cần nhiều máy.
-- Điều phối lịch ở **manager** và giới hạn worker pool.
-- Không tạo `JobExecution` riêng cho mỗi partition.
-- Không giả định `@StepScope` làm reader stateful thread-safe trong **multi-threaded chunks**.
+- Fits when one host has sufficient CPU/RAM/I/O and multi-node scaling is unnecessary.
+- Schedule at **the manager** and bound the worker pool.
+- Never create separate `JobExecution`s per partition.
+- Never assume `@StepScope` makes a stateful reader thread-safe inside **multi-threaded chunks**.
 
-### 4.2. Remote partitioning
+### 4.2. Remote Partitioning
 
-Manager phát **partition execution requests** qua middleware; workers chạy **worker step** trên JVM/pod khác.
+The manager sends **partition execution requests** over middleware; workers run **worker steps** on remote JVMs/pods.
 
-- Tốt khi mỗi partition có input range/file/object rõ ràng.
-- Worker có `StepExecution` và `ExecutionContext` riêng, metadata repository được chia sẻ theo kiến trúc.
-- Có thể scale số consumers theo giờ hoặc backlog, nhưng thay worker count không đồng nghĩa được phép thay **partition mapping** trong cùng JobInstance.
-- Một worker timeout có thể vẫn đang ghi dữ liệu; cần kiểm tra liveness, lease/fencing khi thích hợp, và writer idempotent.
+- Fits when each partition owns a clear input range, file, or object.
+- Workers own separate `StepExecution`s and `ExecutionContext`s backed by a shared metadata repository per architecture.
+- Consumer counts can scale by hour or backlog, yet changing worker counts never authorizes changing **partition mappings** within the same `JobInstance`.
+- A timed-out worker may still be writing; check liveness, enforce leases/fencing where needed, and use idempotent writers.
 
-### 4.3. Remote chunking
+### 4.3. Remote Chunking
 
-Manager thông thường **đọc input**, chia chunk requests, gửi worker để process/write và nhận replies.
+Typically the manager **reads inputs**, splits chunk requests, sends them to workers for processing/writing, and collects replies.
 
-- Worker capacity theo giờ có thể điều chỉnh số consumers và outstanding requests.
-- Manager/reader là một nguồn tải riêng; worker thiếu capacity có thể làm **inflight/backlog** tăng.
-- Broker requeue/ACK loss có thể khiến chunk được giao lại.
-- Worker không cần tự gọi `JobLauncher` cho mỗi chunk.
+- Hourly worker capacity adjusts consumer counts and outstanding request caps.
+- Manager/reader load is separate; under-provisioned workers inflate **in-flight/backlog** counts.
+- Broker requeues or lost ACKs can redeliver chunks.
+- Workers never call `JobLauncher` per chunk.
 
-### 4.4. Work queue tự quản
+### 4.4. Custom Durable Work Queue
 
-Nếu cần hàng triệu work units nhỏ, có độ ưu tiên, lease, scheduling per tenant hoặc reroute động, ứng dụng có thể dùng một bảng queue/transport có **claim** bền vững.
+When you need millions of fine-grained work units with priorities, leases, per-tenant scheduling, or dynamic rerouting, the application can use a queue table/transport with durable **claims**.
 
-Đây là **một mô hình bổ sung/tùy biến**, không đồng nghĩa tự động với remote partitioning của Spring Batch. Nếu đã dùng Spring Batch remote partitioning và `JobRepository` để quản lý worker step executions, **không tạo thêm scheduler/lease độc lập cho cùng partition mà không có một mô hình ownership duy nhất**.
+This is **a custom/complementary model**, not automatic Spring Batch remote partitioning. If you already use Spring Batch remote partitioning and `JobRepository` for worker `StepExecution`s, **never layer an independent scheduler/lease over the same partitions without one unified ownership model**.
 
-| Nhu cầu | Cách tiếp cận thường hợp lý |
+| Need | Typically Suitable Approach |
 | --- | --- |
-| Ít partitions cố định, workload gần tương đương | Static partition plan + worker pool |
-| Nhiều file/object khác kích thước | Partition theo file với grouping phù hợp, có theo dõi skew |
-| Chunks chứa item payload và worker process/write độc lập | Remote chunking |
-| Dữ liệu có thể chia theo tenant/range và đọc ngay tại worker | Remote partitioning |
-| Nhiều nhiệm vụ nhỏ, claim/lease/retry tùy nghiệp vụ | Durable work queue/dispatcher có quyền sở hữu rõ |
+| Few fixed partitions, balanced workload | Static partition plan + worker pool |
+| Many files/objects of varying sizes | Partition by file with grouping and skew tracking |
+| Chunks carry payloads; workers process/write independently | Remote chunking |
+| Data splits cleanly by tenant/range and workers read directly | Remote partitioning |
+| Many small tasks with custom business claims/leases/retries | Durable work queue/dispatcher with clear ownership |
 
-## 5. Identifying JobParameters: lịch lặp không có nghĩa công việc mới
+## 5. Identifying `JobParameters`: Recurring Schedules Do Not Mean New Logical Work
 
-Giả sử mỗi ngày chạy một lần trên snapshot ngày hôm trước:
+Suppose a job runs once per day on yesterday's snapshot:
 
 ~~~text
 jobName       = settlementImport
@@ -178,7 +178,7 @@ manifestId    = settlement-2026-11-25-v1
 triggeredBy   = SCHEDULER
 ~~~
 
-`JobInstance` được xác định bởi **job name + identifying JobParameters**; `JobExecution` là một lần chạy/restart của instance đó.
+A `JobInstance` is defined by **job name + identifying `JobParameters`**; a `JobExecution` is one run/restart attempt of that instance.
 
 ~~~text
 JobInstance 100:
@@ -186,19 +186,19 @@ JobInstance 100:
   + manifestId=settlement-2026-11-25-v1
 
   JobExecution 501 FAILED
-  JobExecution 502 COMPLETED (restart cùng JobInstance)
+  JobExecution 502 COMPLETED (restart of same JobInstance)
 ~~~
 
-Đối với cùng logical period/snapshot:
+For the same logical period/snapshot:
 
-- Lịch chạy lại, scheduler retry sau network timeout hoặc operator kích hoạt lại **không** tự tạo identifying timestamp mới.
-- `triggeredBy`/request correlation có thể là **non-identifying**.
-- Snapshot/manifest phải được **sealed**, không gọi LIST rồi đổi bộ input mỗi lần launch/restart.
-- Khi `COMPLETED`, launch với cùng identifying parameters có thể bị từ chối bằng `JobInstanceAlreadyCompleteException`.
-- Khi đang chạy, launch trùng có thể bị từ chối bằng `JobExecutionAlreadyRunningException`.
-- Một instance `FAILED/STOPPED` có thể được restart nếu policy cho phép và trạng thái hợp lệ.
+- Recurring ticks, scheduler retries after network timeouts, or operator re-triggers **must not** mint a fresh identifying timestamp.
+- `triggeredBy`/request correlation can be **non-identifying**.
+- Snapshots/manifests must be **sealed**—never `LIST` and swap inputs across launches or restarts.
+- Once `COMPLETED`, launching with identical identifying parameters is rejected via `JobInstanceAlreadyCompleteException`.
+- While running, duplicate launches are rejected via `JobExecutionAlreadyRunningException`.
+- A `FAILED`/`STOPPED` instance can restart if policy permits and state is valid.
 
-### Anti-pattern: phát sinh UUID mỗi cron tick
+### Anti-Pattern: Generating a UUID on Every Cron Tick
 
 ~~~java
 new JobParametersBuilder()
@@ -207,11 +207,11 @@ new JobParametersBuilder()
     .toJobParameters();
 ~~~
 
-Mỗi `runId` identifying mới tạo **JobInstance khác**, cho dù input giống hệt. Điều đó có thể hợp lý với job ad-hoc độc lập có chủ đích, nhưng không nên được dùng để **lách trạng thái restart** của một kỳ dữ liệu.
+Every new identifying `runId` creates **a distinct `JobInstance`**, even for identical inputs. That works for intentionally independent ad-hoc jobs, but must never be used to **bypass restart states** for a scheduled data period.
 
-## 6. Ví dụ scheduler kích hoạt manager một lần
+## 6. Example: Scheduler Triggering the Manager Once
 
-Ví dụ Spring Batch 5.x / Java 17, sử dụng `@Scheduled` ở **dịch vụ coordinator chuyên trách**, không đặt cùng bean schedule trên mọi worker pod.
+Spring Batch 5.x / Java 17 example running `@Scheduled` in a **dedicated coordinator service**, never duplicated across all worker pods.
 
 ~~~java
 import java.time.Clock;
@@ -262,8 +262,8 @@ public final class SettlementCoordinator {
         LocalDate day = LocalDate.now(clock.withZone(BUSINESS_ZONE))
                 .minusDays(1);
 
-        // Registry phải bảo đảm cùng businessDate nhận cùng
-        // immutable manifest, hoặc từ chối run chưa được seal.
+        // Registry must guarantee the same businessDate resolves to the same
+        // immutable manifest, or reject unsealed runs.
         String manifestId = manifests.requireSealed(day);
 
         JobParameters parameters = new JobParametersBuilder()
@@ -288,13 +288,13 @@ public final class SettlementCoordinator {
         } catch (JobRestartException | JobParametersInvalidException ex) {
             log.error("event=job_launch_rejected businessDate={}",
                     day, ex);
-            // Chuyển alert/ticket cho operator theo policy ứng dụng.
+            // Route alert/ticket to operators per application policy.
         }
     }
 }
 ~~~
 
-`SealedManifestRegistry` là interface ứng dụng cần triển khai, ví dụ:
+`SealedManifestRegistry` is an application interface to implement, for example:
 
 ~~~java
 import java.time.LocalDate;
@@ -304,85 +304,85 @@ public interface SealedManifestRegistry {
 }
 ~~~
 
-Các public types ở snippets phải được đặt trong các file Java riêng. `Clock` cần được cấu hình thành bean và injected, tránh phụ thuộc giờ máy khi test. Bean scheduler cần được kích hoạt bằng `@EnableScheduling` và vận hành **chỉ trong coordinator deployment** hoặc dưới clustered scheduling/leader election có chủ đích.
+Public top-level types in these snippets belong in separate Java files. Configure and inject `Clock` as a bean instead of relying on system clocks during tests. Enable the scheduler via `@EnableScheduling` and run it **only in the coordinator deployment** or under deliberate clustered scheduling/leader election.
 
-**Không coi log `job_launch_accepted` là `COMPLETED`** nếu `JobLauncher` chạy bất đồng bộ. `TaskExecutorJobLauncher` có thể giao job sang executor và trả về khi execution còn `STARTING/STARTED`. Cần `JobExplorer`, `JobOperator` hoặc monitoring của orchestration để quan sát trạng thái cuối.
+**Never treat `job_launch_accepted` as `COMPLETED`** when `JobLauncher` is asynchronous. `TaskExecutorJobLauncher` can hand the job to an executor and return while status is `STARTING`/`STARTED`. Use `JobExplorer`, `JobOperator`, or orchestrator monitoring to observe terminal states.
 
-### Đồng bộ hay bất đồng bộ?
+### Synchronous vs. Asynchronous?
 
-| Launcher | Khi nào phù hợp | Điều cần tránh |
+| Launcher | When Appropriate | Pitfall to Avoid |
 | --- | --- | --- |
-| **Đồng bộ** | Một command/container Batch chạy rồi thoát theo kết quả cuối | Scheduler tưởng job thành công khi process chưa kiểm tra status/exit |
-| **Bất đồng bộ** | Web/API/coordinator cần trả lời nhanh rồi theo dõi execution | Tuyên bố hoàn tất ngay sau `run(...)` |
+| **Synchronous** | Single Batch command/container running and exiting with outcome | Scheduler assuming success without checking status/exit code |
+| **Asynchronous** | Web/API/coordinator responding quickly and polling execution | Declaring completion right after `run(...)` |
 
-JobLauncher executor **không** phải worker executor/consumer pool. Tăng launcher threads chỉ có thể tăng số JobExecutions cùng được khởi phát, không làm một worker xử lý nhanh hơn.
+The `JobLauncher` executor is **not** the worker executor/consumer pool. Raising launcher threads only lets more `JobExecution`s start concurrently; it never speeds up an individual worker.
 
-## 7. Hai scheduler replicas: không dùng check-then-run như khóa phân tán
+## 7. Two Scheduler Replicas: Never Use Check-Then-Run as a Distributed Lock
 
 ~~~mermaid
 sequenceDiagram
     participant A as Scheduler A
     participant B as Scheduler B
     participant R as Shared JobRepository
-    A->>R: findRunning... trả rỗng
-    B->>R: findRunning... trả rỗng
+    A->>R: findRunning... returns empty
+    B->>R: findRunning... returns empty
     A->>R: run(job, same identifying params)
     B->>R: run(job, same identifying params)
-    R-->>A: Xử lý theo identity/status repository
-    R-->>B: Đã chạy/đã hoàn tất hoặc lỗi phù hợp
+    R-->>A: Proceeds per repository identity/status
+    R-->>B: Already running / completed or matching error
 ~~~
 
-`JobExplorer.findRunningJobExecutions(...)` chỉ đọc dữ liệu tại thời điểm truy vấn. Hai replicas có thể cùng đọc “chưa có execution” rồi cùng launch. Đây là race **time-of-check-to-time-of-use**.
+`JobExplorer.findRunningJobExecutions(...)` only reads point-in-time data. Two replicas can both read "none running" and both launch. This is a **time-of-check-to-time-of-use (TOCTOU)** race.
 
-### Các hàng rào cần phối hợp
+### Guardrails to Combine
 
-1. **Scheduler leader/cluster lock**: giảm việc nhiều coordinator cùng phát một trigger.
-2. **Shared JobRepository**: bảo vệ JobInstance identity và execution lifecycle theo transaction/schema framework.
-3. **Identifying JobParameters ổn định**: cùng kỳ/snapshot phải trỏ về một logical job instance.
-4. **Business operation idempotency**: chống double effect khi worker request được phát lại hoặc có execution bị lỗi.
-5. **Run registry và policy**: giải quyết backfill, cùng một kỳ nhiều snapshots, approval và publish.
+1. **Scheduler leader/cluster lock:** minimizes multiple coordinators firing the same trigger.
+2. **Shared `JobRepository`:** protects `JobInstance` identity and execution lifecycles via framework transactions/schema.
+3. **Stable identifying `JobParameters`:** ensures the same period/snapshot maps to one logical job instance.
+4. **Business operation idempotency:** stops double effects when worker requests replay or executions fail.
+5. **Run registry and policy:** governs backfills, multi-snapshot periods, approvals, and publication.
 
-Một lock TTL hết hạn **không chứng minh** manager hoặc workers của lượt trước đã dừng. Nếu lease được chuyển cho coordinator mới, cần phân biệt **quyền schedule** với **quyền business commit**; fencing/idempotency có thể vẫn cần ở đích.
+An expired lock TTL **does not prove** the prior manager or workers stopped. If a lease transfers to a new coordinator, separate **scheduling authority** from **business commit authority**; fencing and idempotency may still be needed at the destination.
 
-## 8. Lịch gửi việc không phụ thuộc hoàn toàn vào cron
+## 8. Work Dispatch Schedules Should Not Rely Solely on Cron
 
-Ví dụ hệ thống cho phép batch dùng database tối đa 8 connections từ 08:00 đến 22:00, và 24 connections ngoài giờ. Nếu manager khởi động 01:00 nhưng job chưa xong lúc 08:00, cron ngày hôm sau **không quyết định** việc 08:00 có nên tiếp tục nhận thêm partitions.
+Suppose the system lets batch workloads use up to 8 DB connections from 08:00 to 22:00, and 24 outside business hours. If the manager launches at 01:00 and is still running at 08:00, tomorrow's cron **does not control** whether new partitions should keep dispatching at 08:00.
 
-### Admission control
+### Admission Control
 
 ~~~text
-schedule_allowed = nằm trong cửa sổ nhận việc
-resource_allowed = DB/API/broker còn capacity
-job_allowed      = JobInstance/snapshot hợp lệ, chưa bị stop
+schedule_allowed = inside work-intake window
+resource_allowed = DB/API/broker capacity available
+job_allowed      = JobInstance/snapshot valid, not stopped
 
 dispatch_allowed = schedule_allowed AND
                    resource_allowed AND
                    job_allowed
 ~~~
 
-Đây là **chính sách ứng dụng**, không phải method `StepBuilder.dispatchAllowed()`. Khi một điều kiện sai, cần:
+This is an **application policy**, not a `StepBuilder.dispatchAllowed()` method. When any condition turns false:
 
-- **Ngừng cấp thêm work unit**, nếu kiến trúc hỗ trợ hold/backpressure.
-- Giữ trạng thái **durable pending** để công việc không biến mất khi process restart.
-- Cho phép in-flight work hoàn tất/rollback tại boundary an toàn tùy policy.
-- Không tự skip item chỉ vì “hết giờ”.
+- **Stop dispatching new work units** via hold/backpressure controls supported by your architecture.
+- Keep work in **durable pending state** so nothing vanishes across process restarts.
+- Allow in-flight work to commit or roll back at safe boundaries per policy.
+- Never silently skip items just because "time ran out".
 
-### Ngừng cấp việc khác stop toàn job
+### Stopping New Intake vs. Stopping the Whole Job
 
-| Hành động | Hiệu quả | Rủi ro |
+| Action | Effect | Risk |
 | --- | --- | --- |
-| Giảm consumer concurrency | Giảm số request/chunk đang xử lý mới | Inflight vẫn cần được hoàn tất |
-| Dừng dispatcher/queue claim | Giữ pending work bền vững | Manager có thể đang chờ reply |
-| `JobOperator.stop(executionId)` | Yêu cầu dừng job theo lifecycle Batch | Cooperative; worker bị block trong I/O có thể chưa dừng ngay |
-| Kill manager pod | Chấm dứt process manager | Remote workers vẫn có thể đang chạy; trạng thái có thể không rõ |
-| Scale worker replicas về 0 | Tạm ngừng khả năng tiêu thụ | Có thể làm treo outstanding replies; có thể mất state trên local disk |
-| Đặt `skipLimit` rất cao | Không phải phương án điều phối | Có thể làm mất dữ liệu hợp lệ |
+| Lower consumer concurrency | Reduces newly processed requests/chunks | In-flight work still needs to finish |
+| Pause dispatcher/queue claims | Preserves pending work durably | Manager may still await replies |
+| `JobOperator.stop(executionId)` | Requests stop along Batch lifecycle | Cooperative; I/O-blocked workers may lag |
+| Kill manager pod | Terminates manager process | Remote workers may keep running; status unclear |
+| Scale worker replicas to 0 | Halts consumption capacity | Can strand outstanding replies; risks losing local-disk state |
+| Set huge `skipLimit` | Not an orchestration strategy | Silently drops valid business data |
 
-Không được coi `JobOperator.stop` là một API **pause/resume không phá trạng thái** cho mọi kiến trúc: stop là yêu cầu kết thúc execution có kiểm soát; tiếp tục thường yêu cầu restart phù hợp và xử lý các ràng buộc liên quan.
+Never treat `JobOperator.stop` as a universal **non-destructive pause/resume API**: stop is a controlled termination request; resuming normally requires proper restart handling and satisfying restart constraints.
 
-## 9. Thiết kế time window và SLA theo timezone nghiệp vụ
+## 9. Designing Time Windows and SLAs in the Business Timezone
 
-Với workload ban đêm, nên ghi rõ:
+For overnight workloads, specify explicitly:
 
 ~~~text
 businessTimezone = Asia/Ho_Chi_Minh
@@ -393,18 +393,18 @@ publishDeadline   = 07:00
 maxActiveWorkers  = 24
 ~~~
 
-**Ba mốc khác nhau:**
+**Four distinct milestones:**
 
-- `launchAt`: bắt đầu yêu cầu job.
-- `admissionWindow`: khoảng thời gian được phép cấp **việc mới**.
-- `processingDeadline`: nếu còn pending/inflight, cần cảnh báo hoặc áp chính sách dừng.
-- `publishDeadline`: thời hạn nghiệp vụ; **không** tự publish dữ liệu chưa đối soát.
+- `launchAt`: when the job launch is requested.
+- `admissionWindow`: interval allowing **new work** intake.
+- `processingDeadline`: if pending/in-flight work remains, alert or enforce stop policies.
+- `publishDeadline`: business deadline; **never** publish unreconciled data.
 
-### LocalDate từ lúc pod chạy có thể sai khi miss schedule
+### `LocalDate` at Pod Runtime Can Be Wrong After Missed Schedules
 
-Một pod được khởi động bù lúc 10:00 ngày 27 có thể vẫn phải xử lý **businessDate ngày 25**, chứ không phải “ngày hôm qua tính tại thời điểm pod thực thi”.
+A pod spun up for catch-up at 10:00 on the 27th may still need to process **`businessDate` 25**, not "yesterday relative to when the pod finally ran".
 
-Với backfill/misfire, schedule event nên mang:
+For backfills and misfires, schedule events should carry:
 
 ~~~text
 scheduledBusinessDate
@@ -413,30 +413,30 @@ triggerRequestId
 sealedManifestId
 ~~~
 
-Các trường này phân biệt **kỳ dữ liệu dự kiến** với **thời điểm thực tế** nhận trigger. `LocalDate.now()` chỉ phù hợp khi chính sách businessDate thực sự “ngày hôm trước của thời điểm khởi chạy”; không phù hợp cho mọi ca backfill.
+These fields separate **the intended data period** from **the wall-clock time** the trigger arrived. `LocalDate.now()` only fits when `businessDate` strictly means "yesterday relative to launch time"—never for general backfills.
 
 ### DST
 
-Timezone khác Việt Nam có thể có giờ 02:00 không tồn tại hoặc lặp khi chuyển daylight saving time. Lựa chọn scheduler (Quartz, Kubernetes CronJob, Spring `@Scheduled`, external orchestration) có quy tắc riêng. Cần test lịch trong timezone nghiệp vụ, không suy rằng cron local luôn chạy đúng một lần mỗi ngày.
+Timezones outside Vietnam can have missing or repeated `02:00` hours on DST transitions. Schedulers (Quartz, Kubernetes CronJob, Spring `@Scheduled`, external orchestrators) apply differing rules. Test schedules in the real business timezone rather than assuming local cron always fires once daily.
 
-## 10. Partition plan bất biến, capacity có thể thay đổi
+## 10. Partition Plans Stay Immutable While Capacity Scales
 
-Một câu hỏi thường gặp: **giảm workers từ 24 xuống 8 có làm thay đổi gridSize và các partition không?**
+A frequent question: **does scaling workers from 24 down to 8 alter `gridSize` and partitions?**
 
-Không nên đánh đồng:
+Do not equate these concepts:
 
-| Khái niệm | Ý nghĩa |
+| Concept | Meaning |
 | --- | --- |
-| `gridSize` | Tham số gợi ý/điều phối của partition step theo handler/partitioner |
-| **Số partitions logic** | Số work units `Partitioner` thực sự tạo, phụ thuộc implementation |
-| **Worker concurrency** | Số worker StepExecutions/consumer tasks đang chạy đồng thời |
-| **Chunk size** | Số items mỗi chunk transaction ở worker |
-| **JobLauncher pool** | Số jobs có thể khởi phát/đang thực thi trên executor |
-| **DB pool** | Số connections có thể cùng phục vụ SQL |
+| `gridSize` | Partition-step split/dispatch hint passed to handler/`Partitioner` |
+| **Logical partition count** | Work units actually produced by `Partitioner` per implementation |
+| **Worker concurrency** | Active worker `StepExecution`s / consumer tasks executing together |
+| **Chunk size** | Items per worker chunk transaction |
+| **`JobLauncher` pool** | Jobs able to launch/run concurrently on the launcher executor |
+| **DB pool** | Connections available concurrently for SQL |
 
-Khi restart một `JobInstance`, **mapping partitionName → source range/file/snapshot phải giữ nguyên**. Có thể điều chỉnh số consumers/capacity theo kiến trúc và khả năng restart đã kiểm thử, nhưng **không** thay nguồn của `partition-0007` từ file A sang file B chỉ vì tối hôm sau có ít pods hơn.
+When restarting a `JobInstance`, **the `partitionName → source range/file/snapshot` mapping must stay identical**. You can adjust consumer counts/capacity per architecture and tested restartability, yet **never** remap `partition-0007` from file A to file B simply because fewer pods ran the next night.
 
-### Ví dụ local partition manager
+### Local Partition Manager Example
 
 ~~~java
 import org.springframework.batch.core.Step;
@@ -464,38 +464,38 @@ Step settlementManagerStep(
 }
 ~~~
 
-Đây là **ví dụ local partitioning** cho Spring Batch 5.x, không phải cấu hình remote messaging. `manifestPartitioner` phải xây dựng partitions dựa trên manifest bất biến, không dựa vào danh sách input thay đổi lúc restart. `partitionTaskExecutor` là executor cho worker steps, **không phải** launcher executor. Mã còn cần job, worker step, beans và transaction managers đầy đủ.
+This is a **local partitioning example** for Spring Batch 5.x, not remote messaging configuration. `manifestPartitioner` must build partitions from an immutable manifest, never a mutable directory listing across restarts. `partitionTaskExecutor` executes worker steps—it is **not** the launcher executor. A full application still needs the `Job`, worker step, beans, and transaction managers.
 
-## 11. Lịch theo năng lực: giới hạn tốc độ và backpressure
+## 11. Capacity-Based Scheduling: Rate Limits and Backpressure
 
-### Ví dụ capacity budget
+### Capacity Budget Example
 
-Giả sử API downstream cho phép 300 requests/s và DB chỉ chịu khoảng 12 concurrent transactions batch trước khi tăng lock wait:
+Suppose the downstream API allows 300 requests/s and the DB tolerates ~12 concurrent batch transactions before lock waits spike:
 
 ~~~text
-Worker pool max = 12 (ban đầu để benchmark)
-API rate limit  = 300 requests/s toàn cụm
-DB pool budget  = đo theo thực tế, dành headroom cho OLTP
-Chunk size      = 100 records, tùy workload
+Worker pool max = 12 (initial benchmark target)
+API rate limit  = 300 requests/s cluster-wide
+DB pool budget  = empirically sized, preserving OLTP headroom
+Chunk size      = 100 records, workload-dependent
 ~~~
 
-Không thể lấy `12 workers × 100 items` rồi suy ra đúng 1.200 DB connections. Mỗi worker có thể giữ connection trong thời gian khác nhau, service khác có pool riêng, và một worker có thể thực hiện nhiều HTTP requests cho một item.
+You cannot multiply `12 workers × 100 items` and conclude you need 1,200 DB connections. Workers hold connections for varying intervals, external services have separate pools, and one worker may make multiple HTTP calls per item.
 
-### Backpressure đúng chỗ
+### Applying Backpressure in the Right Place
 
-| Nút thắt | Tín hiệu | Điều chỉnh ưu tiên |
+| Bottleneck | Signal | First Adjustment |
 | --- | --- | --- |
-| DB pool hết slot | Connection wait/timeout | Giảm worker/chunk concurrency; sửa transaction dài |
-| DB lock contention | Lock wait, deadlock, rollback | Phân vùng theo hot key, giảm writes đồng thời |
-| API trả 429 | Retry/latency tăng | Token bucket/rate limit chung; bounded backoff |
-| Broker backlog lớn | Queue depth/consumer lag | Xem worker capacity, network, message size |
-| JobRepository chậm | Step metadata updates kéo dài | Giảm quá nhiều tiny partitions, tối ưu metadata IO |
-| Object storage 503 | Request retries/latency | Giới hạn parallel GET/PUT và backoff |
-| Worker CPU 100% | Processing latency | Scale CPU hoặc tăng workers khi downstream còn headroom |
+| DB pool exhausted | Connection waits/timeouts | Reduce worker/chunk concurrency; shorten long transactions |
+| DB lock contention | Lock waits, deadlocks, rollbacks | Partition by hot keys; lower concurrent writes |
+| API returning 429 | Rising retries/latency | Cluster-wide token bucket/rate limit; bounded backoff |
+| Large broker backlog | Queue depth/consumer lag | Check worker capacity, network, message size |
+| Slow `JobRepository` | Prolonged step metadata updates | Avoid excessive tiny partitions; optimize metadata I/O |
+| Object storage 503 | Request retries/latency | Cap parallel GET/PUT calls and back off |
+| Worker CPU 100% | Processing latency | Scale CPU or add workers if downstream has headroom |
 
-**Không tăng worker chỉ vì queue depth lớn** khi database, API hoặc repository đã đạt giới hạn. Tăng concurrency trong outage còn có thể tạo retry storm.
+**Never add workers solely because queue depth is high** when the DB, API, or repository is already saturated. Adding concurrency during outages amplifies retry storms.
 
-### Retry lồng nhau
+### Nested Retries
 
 ~~~text
 Spring Batch item/chunk retry
@@ -503,69 +503,69 @@ Spring Batch item/chunk retry
     × broker redelivery
     × JobExecution restart
 
-Tổng attempts thực có thể lớn hơn rất nhiều
-so với một con số retryLimit trong cấu hình.
+Real total attempts can far exceed
+any single retryLimit setting in config.
 ~~~
 
-Điều phối theo lịch nên có **retry budget**, timeout, exponential backoff và jitter phù hợp tầng chịu trách nhiệm; tránh mọi worker cùng thức dậy và gọi downstream một lúc.
+Scheduled orchestration needs cross-layer **retry budgets**, timeouts, exponential backoff, and jitter—avoiding synchronized wakeups hammering downstream together.
 
-## 12. Worker theo cửa sổ: khi nào giữ job chạy, khi nào stop?
+## 12. Windowed Workers: When to Keep Running vs. When to Stop
 
-Có ít nhất hai kiến trúc phù hợp khác nhau.
+At least two architectural patterns fit well:
 
-### Kiến trúc A: một JobExecution hoàn tất trong một cửa sổ
+### Architecture A: One `JobExecution` Finishes Inside One Window
 
 ~~~text
 01:00 launch job
-01:00..05:30 process tất cả partitions
+01:00..05:30 process all partitions
 05:30 reconcile
 06:00 publish
 ~~~
 
-Nếu quá deadline, phát alert và yêu cầu stop/restart có kiểm soát. Kiến trúc đơn giản khi đa số lần chạy hoàn tất trong cửa sổ và không cần pause qua nhiều ngày.
+If past deadline, alert and execute a controlled stop/restart. Simple when most runs finish inside the window and do not pause across days.
 
-### Kiến trúc B: công việc bền vững tồn tại qua nhiều cửa sổ
+### Architecture B: Durable Work Spanning Multiple Windows
 
 ~~~text
-Ngày 1: claim/process một phần work queue
-22:00: ngừng nhận việc mới, pending được giữ
-Ngày 2: resume claim những work còn hợp lệ
-Sau khi hoàn tất: reconcile và publish
+Day 1: claim/process part of the work queue
+22:00: stop claiming new work; pending items remain persisted
+Day 2: resume claiming eligible work
+Once finished: reconcile and publish
 ~~~
 
-Phù hợp với backlogs dài, input đã sealed và một **durable work queue** có owner/lease. Cần quyết định ranh giới **một JobInstance dài**, **nhiều JobInstances xử lý các batch slice**, hoặc một **orchestrated workflow** bao nhiều JobInstances; không được coi một StepExecution đã `STOPPED` là worker tự resume nguyên trạng qua ngày nếu không có cơ chế restart phù hợp.
+Fits long backlogs with sealed inputs and a **durable work queue** using owners/leases. Decide explicitly between **one long `JobInstance`**, **multiple `JobInstance`s per batch slice**, or an **orchestrated workflow** spanning instances—never treat a `STOPPED` `StepExecution` as resuming transparently across days without proper restart mechanisms.
 
-### Điều gì nên đứng ngoài chunk?
+### What Belongs Outside Chunks?
 
-Chính sách giờ làm việc, tenant priority, quota và autoscaling thường được điều phối ở **coordinator/worker pool/queue**, thay vì ném exception “ngoài giờ” trong processor cho mọi item rồi dựa vào skip/retry. Lỗi “không thuộc cửa sổ thời gian” không phải lỗi dữ liệu của từng record.
+Operating hours, tenant priorities, quotas, and autoscaling belong in **the coordinator, worker pool, or queue**—not inside `ItemProcessor` throwing "off-hours" exceptions per item to trigger skips/retries. "Outside time window" is not a per-record data error.
 
-## 13. Durable work queue: một lựa chọn điều phối theo lịch
+## 13. Durable Work Queue: An Option for Time-Based Orchestration
 
-Phần này trình bày **mô hình tự quản lý work units** khi cần nhận việc động, không phải một schema tự động do Spring Batch tạo.
+This section describes **a self-managed work-unit model** for dynamic task claiming—not a schema automatically created by Spring Batch.
 
-### 13.1. Trạng thái queue
+### 13.1. Queue States
 
 ~~~text
 PENDING -> CLAIMED -> DONE
              |
              +--> RETRYABLE -> PENDING
-             +--> QUARANTINED (lỗi item được xác nhận)
-             +--> UNKNOWN (external effect cần reconcile)
+             +--> QUARANTINED (confirmed item error)
+             +--> UNKNOWN (external effect needs reconciliation)
 ~~~
 
-Các trường tối thiểu:
+Minimum fields:
 
-- `work_id`: logical work unit ID duy nhất, không đổi qua retry.
-- `manifest_id`: snapshot nguồn.
-- `state`: trạng thái xử lý.
-- `available_at`: khi nào được phép claim (retry delay/schedule).
-- `lease_until`, `worker_id`: hạn sở hữu tạm thời.
-- `claim_generation`: fencing token tăng khi đổi owner.
-- `attempt_count`: số attempts được quản lý bền vững.
-- `priority` và `tenant_id` khi cần fairness.
-- `updated_at`, `last_error_code` cho vận hành.
+- `work_id`: unique logical work unit ID, unchanged across retries.
+- `manifest_id`: source snapshot.
+- `state`: processing state.
+- `available_at`: earliest eligible claim time (retry delay/schedule).
+- `lease_until`, `worker_id`: temporary ownership expiry.
+- `claim_generation`: fencing token incremented on owner change.
+- `attempt_count`: durably tracked attempts.
+- `priority` and `tenant_id` for fairness.
+- `updated_at`, `last_error_code` for operations.
 
-### 13.2. Schema PostgreSQL minh họa
+### 13.2. Illustrative PostgreSQL Schema
 
 ~~~sql
 CREATE TABLE batch_work_queue (
@@ -593,18 +593,18 @@ CREATE INDEX idx_batch_queue_ready
        (state, available_at, priority DESC, work_id);
 ~~~
 
-**Không dùng work_id là JobExecutionId hoặc StepExecutionId** nếu work unit logic cần sống qua restart. Những execution IDs có thể thay đổi; business work ID phải ổn định và có liên hệ với manifest.
+**Never use `JobExecutionId` or `StepExecutionId` as `work_id`** if logical work units must survive restarts. Execution IDs change across restarts; business work IDs must remain stable and tied to the manifest.
 
-### Khi nào không nên làm queue riêng?
+### When Should You Not Build a Separate Queue?
 
-Nếu bạn đang dùng **Spring Batch remote partitioning chuẩn**, `JobRepository` đã có khái niệm worker `StepExecution` và checkpoint. Một bảng `batch_work_queue` khác chỉ nên được thêm khi có **phân định ownership rõ**: ai tạo work units, ai cập nhật DONE, làm sao đối soát với StepExecution? Nếu không, hệ thống sẽ có hai trạng thái “đã xong” có thể mâu thuẫn và khó restart.
+If you already use **standard Spring Batch remote partitioning**, `JobRepository` manages worker `StepExecution`s and checkpoints. Add a separate `batch_work_queue` table only with **explicit ownership separation**: who creates work units, who marks `DONE`, and how it reconciles with `StepExecution`. Otherwise you end up with two conflicting definitions of "done" that break restarts.
 
-## 14. Claim atomically bằng FOR UPDATE SKIP LOCKED
+## 14. Atomic Claims via `FOR UPDATE SKIP LOCKED`
 
-PostgreSQL hỗ trợ `FOR UPDATE SKIP LOCKED` để nhiều consumers claim các rows khác nhau trong cùng bảng queue. Ví dụ claim tối đa `:batchSize` work units đã đến giờ:
+PostgreSQL supports `FOR UPDATE SKIP LOCKED` so multiple consumers claim distinct rows from the same queue table. Example claiming up to `:batchSize` due work units:
 
 ~~~sql
--- PostgreSQL, chạy trong transaction claim ngắn.
+-- PostgreSQL, executed inside a short claim transaction.
 WITH picked AS (
     SELECT work_id
     FROM batch_work_queue
@@ -628,15 +628,15 @@ RETURNING
     q.claim_generation, q.lease_until;
 ~~~
 
-Đây là **PostgreSQL-specific SQL**; `:batchSize`/`:workerId` là placeholders của tầng ứng dụng, không phải cú pháp SQL thuần được chạy trực tiếp. Một transaction claim nên **commit sớm**, rồi worker xử lý ở transaction khác phù hợp.
+This is **PostgreSQL-specific SQL**; `:batchSize`/`:workerId` are application-layer bind placeholders, not standalone SQL literals. A claim transaction should **commit quickly**, with the worker processing in subsequent appropriate transactions.
 
-### Ba lưu ý quan trọng
+### Three Crucial Caveats
 
-1. `SKIP LOCKED` giúp giảm tranh chấp khi **claim**, không bảo đảm FIFO tuyệt đối và có thể khiến một row bị bỏ qua nhiều lần nếu liên tục bị lock.
-2. Khi claim transaction commit, hàng đã có `state='CLAIMED'`; worker chết sau đó khiến work **mắc kẹt** nếu không có lease recovery.
-3. `claim_generation` chỉ hữu ích để chống stale owner nếu **mọi commit quan trọng** hoặc trạng thái hoàn tất kiểm tra fencing token; ghi một token vào DB mà writer bỏ qua nó thì không tạo ra an toàn.
+1. `SKIP LOCKED` lowers contention during **claim**, does not guarantee strict FIFO, and can skip a row repeatedly while locked.
+2. Once the claim transaction commits, the row is `CLAIMED`; a subsequent worker crash **strands** work unless lease recovery exists.
+3. `claim_generation` prevents stale owners only if **every critical commit** or completion checks the fencing token; recording a token that writers ignore provides zero safety.
 
-### Complete có kiểm tra owner generation
+### Completing with Owner Generation Checks
 
 ~~~sql
 UPDATE batch_work_queue
@@ -651,31 +651,31 @@ WHERE work_id = :workId
   AND lease_until > NOW();
 ~~~
 
-Ứng dụng phải kiểm tra **update count**:
+The application must verify **update count**:
 
-- `1`: worker còn quyền sở hữu tại thời điểm cập nhật.
-- `0`: lease hết, token/owner không khớp hoặc công việc đã chuyển trạng thái. **Không** ghi đè thành DONE mù.
+- `1`: worker still held ownership at update time.
+- `0`: lease expired, token/owner mismatched, or work already transitioned. **Never** overwrite to `DONE` blindly.
 
-Nếu business output và queue cùng database, cập nhật business row + DONE nên nằm **trong một transaction phù hợp**, đồng thời kiểm tra owner/fencing **trước khi tạo effect**. Nếu effect là HTTP/API khác DB, câu UPDATE này **không thể thu hồi** request mà worker cũ đã gửi. Dùng provider-side idempotency key, durable intent/outbox và reconciliation.
+If business outputs and the queue live in the same database, update the business rows + `DONE` **in one appropriate transaction**, checking owner/fencing **before causing effects**. For external HTTP/API effects outside the DB, this `UPDATE` **cannot revoke** requests an old worker already sent. Use provider-side idempotency keys, durable intents/outboxes, and reconciliation.
 
-### Lease expiry không tự chứng minh worker đã chết
+### Lease Expiry Does Not Prove a Worker Died
 
-Worker A có lease đến 02:10, bị pause do GC đến 02:12. Worker B reclaims work, A tỉnh lại:
+Worker A holds a lease until 02:10 and pauses for GC until 02:12. Worker B reclaims the work, then A wakes up:
 
 ~~~text
 02:09 Worker A: claim_generation = 7
-02:10 lease A hết hạn
+02:10 A's lease expires
 02:11 Worker B: claim_generation = 8
-02:12 Worker A: tiếp tục thực thi công việc cũ
+02:12 Worker A: resumes old work
 ~~~
 
-Nếu A không kiểm tra generation tại ranh giới ghi, cả A và B có thể phát side effects. **Stale owner** là một vấn đề độc lập với scheduler time window.
+If A does not check generation at the write boundary, both A and B emit side effects. **Stale owners** are an independent hazard from scheduler time windows.
 
-## 15. Lease renewal, reclaim và công việc chưa rõ kết quả
+## 15. Lease Renewal, Reclaim, and Uncertain Work Outcomes
 
 ### Heartbeat
 
-Worker có thể gia hạn lease khi vẫn khỏe và đang xử lý:
+Healthy workers renew leases while processing:
 
 ~~~sql
 UPDATE batch_work_queue
@@ -688,11 +688,11 @@ WHERE work_id = :workId
   AND lease_until > NOW();
 ~~~
 
-Heartbeat là **tín hiệu còn giữ quyền**, không phải bằng chứng đã commit mọi business records. Nếu update count = 0, worker phải nhận ra mình đã mất ownership và dừng tạo effects mới theo chính sách.
+A heartbeat signals **active ownership**, not that all business rows committed. If update count is 0, the worker lost ownership and must halt new side effects per policy.
 
-### Reclaim có kiểm soát
+### Controlled Reclaim
 
-Một reaper/dispatcher riêng có thể tìm `CLAIMED` quá hạn:
+A separate reaper/dispatcher can scan expired `CLAIMED` rows:
 
 ~~~sql
 SELECT work_id, manifest_id, claim_generation
@@ -702,73 +702,73 @@ WHERE state = 'CLAIMED'
 ORDER BY lease_until;
 ~~~
 
-**Không nhất thiết đưa mọi row hết lease về PENDING ngay**:
+**Do not immediately reset every expired row to `PENDING`**:
 
-- Work unit có thể đã commit business output nhưng status reply chưa tới.
-- Worker cũ có thể vẫn đang xử lý.
-- Remote API có thể đã thực thi nhưng client timeout.
-- Một job `STOPPING` có thể đang cần drain thay vì requeue.
+- The work unit may have committed business output while the status reply dropped.
+- The old worker may still be processing.
+- A remote API may have executed while the client timed out.
+- A `STOPPING` job may need draining instead of requeueing.
 
-Khi effect không rõ, chuyển sang **UNKNOWN** hoặc workflow reconcile tùy thiết kế, tra theo stable business operation ID trước khi retry. Với work thuần idempotent và tác dụng nằm trong cùng transaction DB, có thể reclaim có điều kiện, nhưng vẫn cần giới hạn attempts/backoff.
+When outcomes are ambiguous, transition to **`UNKNOWN`** or a reconciliation workflow, querying by stable business operation ID before retrying. Purely idempotent work within the same DB transaction can be conditionally reclaimed, still bounded by attempt limits and backoff.
 
-### Không đặt lease quá ngắn
+### Never Set Leases Too Short
 
-Nếu chunk/operation bình thường chạy 3 phút, lease 30 giây không có heartbeat đúng sẽ gây reclaims giả. Đo P95/P99 task duration, GC pauses, API latency và network jitter; lease window, heartbeat cadence, timeout và recovery SLA phải tương thích.
+If normal chunks take 3 minutes, a 30-second lease without proper heartbeats triggers false reclaims. Measure p95/p99 task durations, GC pauses, API latency, and network jitter; align lease windows, heartbeat intervals, timeouts, and recovery SLAs.
 
-## 16. Điều phối bằng worker autoscaling theo giờ và backlog
+## 16. Orchestrating via Time-Based and Backlog-Based Worker Autoscaling
 
-Trong Kubernetes, có thể điều chỉnh số replicas của **remote worker deployment** theo:
+In Kubernetes, you can scale replicas of a **remote worker Deployment** by:
 
-- Thời điểm ban đêm/ban ngày;
-- Broker queue depth hoặc consumer lag;
-- CPU/memory;
+- Time of day (night vs. day);
+- Broker queue depth or consumer lag;
+- CPU/memory usage;
 - API/backend capacity;
-- Những công việc còn pending và deadline.
+- Pending work and deadlines.
 
-Ví dụ chiến lược:
+Example strategy:
 
 ~~~text
 01:00-06:00:
   max worker replicas = 24
-  scale theo queue lag và DB health
+  scale by queue lag and DB health
 
 06:00-08:00:
-  không dispatch task mới loại không khẩn cấp
-  giữ đủ workers để drain các requests đang chạy
+  stop dispatching non-urgent new tasks
+  keep enough workers to drain in-flight requests
 
 08:00-22:00:
-  min workers = 2 (hoặc 0 nếu kiến trúc an toàn)
-  chỉ xử lý workloads được ưu tiên
+  min workers = 2 (or 0 if architecture safely supports it)
+  serve prioritized workloads only
 ~~~
 
-Các giá trị là **ví dụ policy**, không phải kích thước phù hợp mọi cluster.
+Values are **policy examples**, not universal cluster sizes.
 
-### Autoscaling không bảo đảm correctness
+### Autoscaling Does Not Guarantee Correctness
 
-| Chuyển đổi capacity | Rủi ro | Điều kiện an toàn |
+| Capacity Transition | Risk | Safety Requirement |
 | --- | --- | --- |
-| 24 → 4 workers | Đang có 20 requests inflight | Graceful drain/ACK và termination grace |
-| 4 → 24 workers | DB/API chưa đủ headroom | Rate limiter/connection pool/admission |
-| Scale to zero | Manager vẫn chờ chunk reply | Durable messages, timeout và resume/monitor |
-| Restart pod | Local staging/cache bị mất | Input immutable, checkpoint bền vững |
-| Worker mới nhận task của worker cũ | Duplicate execution | Claim/fencing/idempotent writer |
-| Scale tăng khi queue depth cao | Sequencer/DB có thể đang nghẽn | Scale theo bottleneck, không chỉ backlog |
+| 24 → 4 workers | 20 in-flight requests active | Graceful drain/ACK and termination grace period |
+| 4 → 24 workers | DB/API lacks headroom | Rate limiters, connection pools, admission controls |
+| Scale to zero | Manager still awaits chunk replies | Durable messaging, timeouts, and resume/monitoring |
+| Pod restart | Local staging/cache lost | Immutable inputs and durable checkpoints |
+| New worker picks up old worker's task | Duplicate execution | Claims/fencing and idempotent writers |
+| Scaling up on high queue depth | Sequencer/DB may be the bottleneck | Scale the bottleneck, not blindly the backlog |
 
-Không coi HPA/KEDA worker replica count là số `JobInstance` hay partition identity. Worker instance là **năng lực thực thi**, có thể thay đổi; logical work vẫn cố định.
+Never equate HPA/KEDA worker replica counts with `JobInstance`s or partition identities. Worker instances are **mutable execution capacity**; logical work stays fixed.
 
-### Về KEDA/Cron scaler
+### About KEDA / Cron Scalers
 
-KEDA có thể tích hợp với các nguồn metrics/queue hoặc lịch theo khung giờ tùy loại scaler/version. Khi dùng chính sách scale theo giờ:
+KEDA integrates with metrics/queues or time-based cron scalers depending on scaler type and version. When using time-based scaling:
 
-1. Kiểm tra timezone và phiên bản controller.
-2. Đảm bảo ngoài giờ vẫn có cách xử lý in-flight work.
-3. Định nghĩa priority/urgent work nếu không được phép chờ đến ca sau.
-4. Không chỉ dùng một scaler cron để khẳng định đủ capacity; quan sát backlog/latency/DB.
-5. Thử scale-down, pod termination, broker reconnect và recovery trong môi trường gần production.
+1. Verify timezone and controller version.
+2. Ensure off-hours capacity can still drain in-flight work.
+3. Define priority/urgent work rules if tasks cannot wait until the next shift.
+4. Never rely on a cron scaler alone to prove capacity; watch backlog, latency, and DB health.
+5. Test scale-down, pod termination, broker reconnects, and recovery in staging.
 
-## 17. Kubernetes CronJob chỉ nên launch manager phù hợp
+## 17. Kubernetes CronJob Should Only Launch the Right Manager
 
-Nếu hệ thống chọn một container manager ngắn hạn cho mỗi kỳ, có thể dùng Kubernetes CronJob:
+When using a short-lived manager container per period, a Kubernetes CronJob can fit:
 
 ~~~yaml
 apiVersion: batch/v1
@@ -794,98 +794,98 @@ spec:
                 - "--spring.batch.job.enabled=false"
 ~~~
 
-Đây là **manifest minh họa**:
+This is an **illustrative manifest**:
 
-- `app.batch.run-once` là flag **do ứng dụng tự định nghĩa**; cần một command runner/ApplicationRunner gọi launcher và kiểm tra terminal status.
-- `spring.batch.job.enabled=false` có thể tránh cơ chế tự launch jobs lúc startup trong Spring Boot phù hợp; nó không tự khởi chạy job.
-- Với launcher async, process **không được thoát 0 ngay sau khi submit** nếu muốn Kubernetes Job phản ánh việc thực thi Batch thực sự.
-- `spec.timeZone` yêu cầu Kubernetes/controller có hỗ trợ tương ứng.
-- `concurrencyPolicy: Forbid` tác động đến các Jobs thuộc **cùng CronJob resource**, không phải mọi manual triggers/replicas khác hoặc remote workers.
-- Nếu job trước chạy lâu, `Forbid` có thể làm lịch mới bị bỏ/miss; cần backfill policy.
+- `app.batch.run-once` is an **application-defined flag**; you need an `ApplicationRunner`/command runner that calls the launcher and checks terminal status.
+- `spring.batch.job.enabled=false` disables Spring Boot's startup auto-launch where applicable; it does not run the job by itself.
+- With an async launcher, the process **must not exit 0 right after submitting** if Kubernetes Job status must reflect actual Batch execution.
+- `spec.timeZone` requires compatible Kubernetes/controller support.
+- `concurrencyPolicy: Forbid` applies only to Jobs of **this single CronJob resource**, not manual triggers, other replicas, or remote workers.
+- If a prior job runs long, `Forbid` can skip/miss the next schedule; maintain a backfill policy.
 
-**Không tạo 24 CronJobs riêng**, mỗi cái tự launch cùng manager job chỉ vì muốn có 24 workers. Dùng remote worker Deployment/consumer pool và điều phối từ một manager.
+**Never create 24 separate CronJobs**, each launching the same manager job, just to get 24 workers. Use a remote worker Deployment/consumer pool coordinated by one manager.
 
-## 18. Graceful shutdown và dừng trước giờ cao tải
+## 18. Graceful Shutdown and Stopping Before Peak Hours
 
-Một yêu cầu kiểu “06:00 dừng workers ngay” có thể gây mất reply hoặc commit không rõ.
+A blunt rule like "halt all workers at 06:00 immediately" risks lost replies or ambiguous commits.
 
-### Trình tự an toàn
+### Safe Sequence
 
 ~~~mermaid
 flowchart TD
-    T["Đến giờ đóng admission window"] --> A["Không nhận work mới"]
-    A --> D["Cho in-flight chunk/partition drain"]
-    D --> C{"Hoàn tất trong grace period?"}
-    C -- "Có" --> S["Ghi status/ACK/checkpoint theo hợp đồng"]
-    C -- "Không" --> U["Phân loại UNKNOWN/STOPPING<br/>xác minh worker/broker/business output"]
-    S --> W["Giảm worker capacity"]
+    T["Admission window closes"] --> A["Stop accepting new work"]
+    A --> D["Drain in-flight chunks/partitions"]
+    D --> C{"Finished within grace period?"}
+    C -- "Yes" --> S["Record status/ACK/checkpoint per contract"]
+    C -- "No" --> U["Classify UNKNOWN/STOPPING<br/>verify worker/broker/business output"]
+    S --> W["Scale down worker capacity"]
     U --> R["Reconcile + controlled stop/restart"]
-    W --> M["Giám sát pending work kỳ sau"]
+    W --> M["Monitor pending work for next shift"]
 ~~~
 
-### Worker đang ở giữa transaction
+### Worker Mid-Transaction
 
-Nếu worker hoàn tất một chunk rồi mới dừng, checkpoint và output có thể nhất quán. Nếu kill giữa chunk, business transaction chưa commit cần rollback; nhưng **external HTTP/Kafka side effects đã xảy ra** không tự rollback cùng DB.
+If a worker finishes a chunk before stopping, checkpoints and outputs stay consistent. If killed mid-chunk, uncommitted DB transactions roll back, yet **external HTTP/Kafka side effects that already fired** do not roll back with the DB.
 
-Do đó:
+Therefore:
 
-- Tạo deadline/thời gian chờ lớn hơn thời gian hoàn tất một work unit hợp lý.
-- Có timeout cho HTTP/DB/network; tránh thread treo vô hạn.
-- Ngừng cấp requests mới ở broker/coordinator trước khi scale-down.
-- Cho worker hoàn thành/ACK khi an toàn; nếu dừng cưỡng bức, cần recovery path.
-- Không coi pod `Terminated` là `StepExecution.STOPPED` chắc chắn.
+- Size deadlines/wait windows larger than a reasonable single work-unit duration.
+- Configure HTTP/DB/network timeouts to avoid hung threads.
+- Stop dispatching new requests at broker/coordinator layers before scaling down.
+- Let workers finish and ACK safely; if forced to stop, follow a recovery path.
+- Never equate pod `Terminated` with `StepExecution.STOPPED`.
 
-### JobOperator.stop
+### `JobOperator.stop`
 
-`JobOperator.stop(executionId)` gửi yêu cầu stop theo cơ chế Spring Batch; đây thường là **cooperative stop**, không cam kết interrupt tức thì tất cả remote processes. Với remote partitioning, phải kiểm tra adapter/transport và worker stop propagation thực tế; có trường hợp worker vẫn chạy sau khi manager đã mất liên lạc.
+`JobOperator.stop(executionId)` issues a Spring Batch stop request; it is typically **cooperative** and does not guarantee instant interruption of all remote processes. With remote partitioning, verify actual adapter/transport stop propagation—workers can keep running even after losing manager contact.
 
-## 19. Missed schedule, backfill và thứ tự các kỳ
+## 19. Missed Schedules, Backfills, and Period Ordering
 
-Giả sử coordinator ngừng hoạt động hai ngày:
+Suppose the coordinator is down for two days:
 
 ~~~text
-Đáng lẽ chạy:
+Should have run:
   2026-11-24
   2026-11-25
 
-Ngày 2026-11-26 coordinator khôi phục.
+On 2026-11-26 the coordinator recovers.
 ~~~
 
-Không chỉ chạy `businessDate = yesterday` rồi bỏ mặc ngày 24. Hệ thống nên có **durable run registry**:
+Do not just run `businessDate = yesterday` and abandon the 24th. Maintain a **durable run registry**:
 
-| Business date | Manifest | Run state | Hành động |
+| Business Date | Manifest | Run State | Action |
 | --- | --- | --- | --- |
-| 2026-11-24 | `m-24-v1` | `PENDING` | Backfill khi tài nguyên cho phép |
-| 2026-11-25 | `m-25-v1` | `FAILED` | Xem xét restart đúng JobInstance |
-| 2026-11-26 | Chưa seal | `WAITING_INPUT` | Chờ snapshot sẵn sàng |
+| 2026-11-24 | `m-24-v1` | `PENDING` | Backfill when capacity permits |
+| 2026-11-25 | `m-25-v1` | `FAILED` | Evaluate restarting the right `JobInstance` |
+| 2026-11-26 | Unsealed | `WAITING_INPUT` | Wait for finalized snapshot |
 
-### Coalesce hay chạy từng kỳ?
+### Coalesce or Run Each Period?
 
-- Nếu mỗi ngày có **báo cáo độc lập**, có thể backfill từng kỳ theo thứ tự hoặc song song nếu không xung đột.
-- Nếu kỳ sau **phụ thuộc kết quả kỳ trước**, cần dependency gate; không publish ngày 25 trước khi ngày 24 được xác nhận.
-- Nếu workload cho phép tính lại từ snapshot mới, có thể coalesce theo policy rõ, nhưng phải giải thích **kỳ nào đã được thay thế**.
+- If each day produces **independent reports**, backfill periods sequentially or concurrently without conflicts.
+- If a later period **depends on the prior period's output**, enforce a dependency gate—never publish the 25th before the 24th is verified.
+- If the workload allows recomputing from a fresh snapshot, you may coalesce under an explicit policy, clearly documenting **which periods were superseded**.
 
-Một scheduler miss-fire policy đơn thuần **không biết business dependencies**. Tầng workflow/run registry cần quản lý chúng.
+A basic scheduler misfire policy **knows nothing about business dependencies**. The workflow/run registry layer must enforce them.
 
-### Một logical input không nên tự đổi trong backfill
+### One Logical Input Must Not Mutate During Backfill
 
-Khi backfill cùng businessDate, dùng `manifestId` đã sealed theo kỳ, không LIST “prefix ngày 24” sau khi upstream đã thêm/sửa file. Nếu muốn xử lý snapshot sửa đổi, tạo version mới với policy rõ và đối soát kết quả trước đó.
+When backfilling a `businessDate`, use its period-sealed `manifestId` rather than `LIST`ing "prefix day 24" after upstream added or edited files. To process an updated snapshot, issue a new version under explicit policy and reconcile prior results.
 
-## 20. Stop, restart và lỗi chưa rõ trên nhiều workers
+## 20. Stop, Restart, and Ambiguous Failures Across Multiple Workers
 
-### State machine ở cấp JobExecution
+### `JobExecution`-Level State Machine
 
 ~~~text
 Launch request
    -> STARTING / STARTED
    -> COMPLETED
    -> FAILED / STOPPED
-   -> (nếu restart được) execution mới cùng JobInstance
+   -> (if restartable) new execution on same JobInstance
 ~~~
 
-Các status cụ thể và transition phụ thuộc Spring Batch lifecycle và lỗi thực tế; `UNKNOWN` trong bài là **trạng thái nghiệp vụ ngoài framework** dùng khi external outcome chưa xác nhận, không phải `BatchStatus.UNKNOWN` được tự động hiểu như một hàng đợi cần replay. Không tự thay đổi JobRepository metadata để biến một execution stuck thành completed.
+Exact statuses and transitions depend on Spring Batch lifecycles and real faults; `UNKNOWN` here is **an application-level operational state** used when external outcomes remain unverified—not `BatchStatus.UNKNOWN` treated automatically as a retry queue. Never mutate `JobRepository` metadata to turn a stuck execution into completed.
 
-### Worker timeout không chứng minh worker chưa commit
+### A Worker Timeout Does Not Prove the Worker Failed to Commit
 
 ~~~mermaid
 sequenceDiagram
@@ -895,31 +895,31 @@ sequenceDiagram
     participant D as Business DB
     M->>B: Dispatch partition P-7
     B->>W: Deliver P-7
-    W->>D: Ghi output, COMMIT
-    W--xM: Reply mất / worker mạng chậm
+    W->>D: Write output, COMMIT
+    W--xM: Reply lost / slow worker network
     M->>M: Timeout/uncertain
-    Note over M: Chưa được coi P-7 là dữ liệu xấu
+    Note over M: Do not assume P-7 is failed/dirty yet
     M->>D: Reconcile business operation keys
-    M->>M: Quyết định restart/resume theo chứng cứ
+    M->>M: Decide restart/resume from evidence
 ~~~
 
-Các broker có behavior ACK/redelivery khác nhau. Có hệ thống redeliver request, có hệ thống cần operator retry; không giả định adapter luôn tự chữa mọi timeout.
+Brokers differ in ACK/redelivery behavior. Some redeliver automatically, while others require operator retries; never assume an adapter automatically heals every timeout.
 
-### Restart đúng
+### Proper Restart
 
-1. Kiểm tra `JobInstance` + identifying parameters đúng snapshot.
-2. Xác minh StepExecutions nào `COMPLETED`, `FAILED`, `STOPPED` hoặc chưa rõ.
-3. Kiểm tra old worker process/lease/claim, xử lý stale owner.
-4. Đối soát business effects đã commit và message/HTTP outcomes.
-5. Restart cùng JobInstance khi hợp lệ, giữ partition mapping và checkpoint.
-6. Đảm bảo writer idempotent nếu một phần work được replay.
-7. Không tạo identifying `run.id` mới để “né” worker đang chạy.
+1. Verify `JobInstance` + identifying parameters match the exact snapshot.
+2. Check which `StepExecution`s are `COMPLETED`, `FAILED`, `STOPPED`, or ambiguous.
+3. Check old worker processes/leases/claims and resolve stale owners.
+4. Reconcile committed business effects and message/HTTP outcomes.
+5. Restart the same `JobInstance` when valid, preserving partition mappings and checkpoints.
+6. Ensure writers are idempotent in case partial work replays.
+7. Never mint a new identifying `run.id` to "dodge" an active worker.
 
-## 21. Bảo vệ tác dụng nghiệp vụ khỏi trùng do schedule/retry
+## 21. Protecting Business Side Effects from Schedule/Retry Duplicates
 
-**Chống launch trùng không tương đương chống business effect trùng.** Dù chỉ có một JobInstance hợp lệ, crash/restart hoặc broker redelivery vẫn có thể đưa cùng item tới writer nhiều lần.
+**Preventing duplicate launches does not automatically prevent duplicate business effects.** Even with one valid `JobInstance`, crashes, restarts, or broker redeliveries can send the same item to a writer multiple times.
 
-### Bốn lớp identity
+### Four Identity Layers
 
 ~~~text
 Logical job:
@@ -935,9 +935,9 @@ Business operation:
   (tenantId, operationId)
 ~~~
 
-Mỗi lớp có mục đích khác nhau; `StepExecutionId` và `deliveryId` thay đổi theo attempt **không nên dùng** làm business operation ID.
+Each layer serves a distinct purpose; `StepExecutionId` and `deliveryId` change across attempts and **must not be used** as the business operation ID.
 
-### Ví dụ unique operation ledger
+### Example Unique Operation Ledger
 
 ~~~sql
 CREATE TABLE settlement_operation (
@@ -950,42 +950,42 @@ CREATE TABLE settlement_operation (
 );
 ~~~
 
-Khi replay, writer:
+On replay, the writer:
 
-- Kiểm tra key đã tồn tại và payload tương đương → no-op/đọc kết quả đã xác nhận.
-- Nếu cùng key khác payload → **conflict** cần điều tra.
-- Nếu operation chưa hoàn tất → retry theo state machine/transaction.
-- Nếu external provider timeout → giữ `UNKNOWN` cho đến khi provider xác nhận.
+- Sees existing key + matching payload → no-op / read confirmed result.
+- Sees existing key + different payload → **conflict** requiring investigation.
+- Sees incomplete operation → retry per state machine/transaction.
+- Sees external provider timeout → keep `UNKNOWN` until provider confirms.
 
-Với transaction DB và event publish, cân nhắc **transactional outbox**. Outbox làm việc gửi event trở nên bền vững nhưng vẫn có thể phát lặp, nên consumer cần dedupe/idempotency.
+Across DB transactions and event publishing, consider a **transactional outbox**. An outbox makes publishing durable yet still at-least-once, so consumers still require deduplication/idempotency.
 
-## 22. Fairness: worker không nên luôn ưu tiên một tenant
+## 22. Fairness: Workers Should Not Starve Other Tenants
 
-Nếu một tenant có 10 triệu work units ưu tiên cao, một queue chỉ `ORDER BY priority DESC` có thể khiến các tenant khác **không bao giờ được chạy**.
+If one tenant submits 10 million high-priority work units, a queue using only `ORDER BY priority DESC` can **starve** all other tenants indefinitely.
 
-### Chính sách có thể cân nhắc
+### Policies to Consider
 
-- **Per-tenant quotas:** giới hạn active tasks/requests cho từng tenant.
-- **Weighted fair scheduling:** chia capacity theo trọng số nhưng có phần tối thiểu cho nhóm nhỏ.
-- **Aging priority:** work chờ lâu có thể được nâng ưu tiên theo policy.
-- **Deadline-aware:** ưu tiên công việc gần SLA nhưng vẫn giữ dependency order.
-- **Resource classes:** tasks I/O-heavy và CPU-heavy có pool khác nhau.
-- **Hot-key routing:** những operations cùng aggregate cần serial order thì vào một lane thích hợp.
+- **Per-tenant quotas:** cap active tasks/requests per tenant.
+- **Weighted fair scheduling:** allocate capacity by weight with a minimum share for smaller tenants.
+- **Aging priority:** boost priority of long-waiting work per policy.
+- **Deadline-aware:** prioritize work near SLA while respecting dependencies.
+- **Resource classes:** separate pools for I/O-heavy vs. CPU-heavy tasks.
+- **Hot-key routing:** serialize operations targeting the same aggregate onto a single lane.
 
-Các chính sách trên là **tầng orchestration/queue tùy biến**, không tự có khi đặt `gridSize`. Nếu chia work theo range/file tĩnh, fairness có thể đến từ **partition sizing và worker placement** thay vì dynamic claim queue.
+These policies live in **custom orchestration/queue layers**, not in `gridSize`. With static range/file partitioning, fairness comes from **partition sizing and worker placement** rather than dynamic claim queues.
 
-### Khi nào work stealing phù hợp?
+### When Is Work Stealing Appropriate?
 
-Work stealing giảm straggler nếu nhiều tasks độc lập có thể chuyển owner. Nhưng không được tự “cướp” phần việc của một worker vẫn đang commit:
+Work stealing reduces stragglers when independent tasks can safely change owners. Never "steal" work from a worker still committing:
 
-- Claim cần lease/fencing hoặc cơ chế đảm bảo một owner hợp lệ.
-- Side effect cần business idempotency.
-- Input/operation identity phải giữ ổn định.
-- Work đang có transaction dài hoặc stateful reader checkpoint phức tạp có thể **không thích hợp** để tách/chuyển tùy ý.
+- Claims require leases/fencing or single-valid-owner guarantees.
+- Side effects require business idempotency.
+- Input/operation identities must stay stable.
+- Long transactions or complex stateful reader checkpoints are typically **unsuitable** for arbitrary task stealing.
 
-## 23. Observability: theo dõi cả lịch và worker
+## 23. Observability: Tracking Both Schedules and Workers
 
-### Structured event names
+### Structured Event Names
 
 ~~~text
 schedule_trigger_received
@@ -1003,7 +1003,7 @@ backfill_enqueued
 publish_blocked
 ~~~
 
-Ví dụ event:
+Example event:
 
 ~~~json
 {
@@ -1020,65 +1020,65 @@ Ví dụ event:
 }
 ~~~
 
-Đây là **schema log của ứng dụng**, không phải fields Spring Batch tự tạo. `partitionName`, `manifestId` và worker/correlation IDs cần được truyền qua `ExecutionContext`/message envelope phù hợp, rồi bind vào structured logger/MDC ở worker.
+This is an **application log schema**, not native Spring Batch output. Propagate `partitionName`, `manifestId`, and worker/correlation IDs through `ExecutionContext` or message headers and bind them to worker MDC/structured loggers.
 
-### Metric và cảnh báo
+### Metrics and Alerts
 
-| Metric | Ý nghĩa |
+| Metric | Meaning |
 | --- | --- |
-| `scheduled_runs_expected_total` | Kỳ dữ liệu đến lịch cần xử lý |
-| `scheduled_runs_missed_total` | Lịch bị miss mà chưa có run hợp lệ |
-| `job_launch_duplicate_total` | Trigger lặp (không nhất thiết là incident) |
-| `active_job_executions` | Số executions đang chạy |
-| `active_worker_executions` | Worker thực sự đang xử lý |
-| `pending_work_units` | Backlog work chưa claim/dispatch |
-| `oldest_pending_age_seconds` | SLA backlog |
-| `worker_lease_expired_total` | Workers mất quyền theo lease |
-| `worker_retry_exhausted_total` | Attempts vượt retry budget |
-| `step_rollback_total` | Chỉ báo DB/transaction issue |
-| `broker_queue_depth` / `reply_latency` | Bottleneck remote transport |
-| `db_connection_pool_wait_seconds` | DB capacity constraint |
-| `business_output_mismatch_total` | Thiếu/trùng so với manifest |
-| `publish_gate_blocked_total` | Không công bố do dữ liệu chưa đạt |
+| `scheduled_runs_expected_total` | Expected data periods due for processing |
+| `scheduled_runs_missed_total` | Missed schedules lacking a valid run |
+| `job_launch_duplicate_total` | Duplicate triggers (not necessarily an incident) |
+| `active_job_executions` | Active running job executions |
+| `active_worker_executions` | Workers actively processing |
+| `pending_work_units` | Unclaimed/undispatched work backlog |
+| `oldest_pending_age_seconds` | Backlog SLA age |
+| `worker_lease_expired_total` | Workers losing ownership via lease expiry |
+| `worker_retry_exhausted_total` | Attempts exceeding retry budget |
+| `step_rollback_total` | Indicator of DB/transaction issues |
+| `broker_queue_depth` / `reply_latency` | Remote transport bottlenecks |
+| `db_connection_pool_wait_seconds` | DB capacity constraints |
+| `business_output_mismatch_total` | Missing/duplicate records vs. manifest |
+| `publish_gate_blocked_total` | Publication blocked due to failing data checks |
 
-**Không gắn từng `workId`, `StepExecutionId` hoặc source record ID làm metric label** nếu cardinality cao. Dùng logs/audit cho chi tiết, metrics cho tổng hợp.
+**Never use individual `workId`, `StepExecutionId`, or source record IDs as metric labels** when cardinality is high. Put granular details in logs/audits and keep metrics aggregated.
 
-### Dashboard vận hành nên trả lời
+### Questions an Operations Dashboard Should Answer
 
-1. Hôm nay có bao nhiêu business periods cần xử lý, đã trigger và chưa trigger?
-2. Job nào đang chạy, đã failed hoặc chưa xác định terminal status?
-3. Mỗi job có bao nhiêu partitions expected, running, completed, failed?
-4. Worker capacity đang bằng bao nhiêu; có đang ở ngoài admission window?
-5. Job đang bottleneck ở DB, broker, API, CPU hay thiếu workers?
-6. Có leases expired, retries exhausted, duplicate claims/outputs?
-7. Kỳ nào sắp trễ deadline hoặc chưa đạt publish gate?
+1. How many business periods are due today, how many triggered, and how many did not?
+2. Which jobs are running, failed, or stuck in non-terminal states?
+3. For each job, how many partitions are expected, running, completed, or failed?
+4. What is current worker capacity, and are we inside or outside the admission window?
+5. Is the bottleneck in the DB, broker, API, CPU, or worker count?
+6. Are there expired leases, exhausted retries, or duplicate claims/outputs?
+7. Which periods risk missing deadlines or failed the publish gate?
 
-## 24. Kiểm thử concurrency và lỗi theo lịch
+## 24. Testing Concurrency and Time-Based Faults
 
-Unit test scheduler tick đúng lúc không đủ. Cần kiểm tra repository, DB, broker và worker processes thật nếu mô hình phân tán.
+Unit testing that a scheduler ticks on time is insufficient. Test against real repositories, DBs, brokers, and worker processes when distributed.
 
-### 24.1. Test JobParameters/định danh kỳ
+### 24.1. Testing `JobParameters` and Period Identity
 
-Với cùng `businessDate` và `manifestId`:
+For the same `businessDate` and `manifestId`:
 
-- Hai scheduled triggers có cùng **identifying** JobParameters.
-- `triggeredBy=SCHEDULER`/`OPERATOR` là non-identifying nếu dùng cho metadata.
-- Không sinh `run.id` identifying khi retrigger cùng snapshot.
-- Một businessDate có manifest chưa seal phải không được launch.
-- Khi miss schedule rồi backfill, businessDate phải là **kỳ được yêu cầu**, không mặc nhiên ngày hôm qua của pod.
+- Two scheduled triggers emit identical **identifying** `JobParameters`.
+- `triggeredBy=SCHEDULER`/`OPERATOR` stays non-identifying for metadata.
+- Retriggering the same snapshot never mints an identifying `run.id`.
+- A `businessDate` lacking a sealed manifest fails to launch.
+- When backfilling missed schedules, `businessDate` reflects **the requested period**, not blindly the pod's yesterday.
 
-### 24.2. Test hai coordinators launch cùng job
+### 24.2. Testing Two Coordinators Launching the Same Job
 
-1. Dùng database `JobRepository` giống production.
-2. Hai threads/processes đồng thời gửi `JobLauncher.run(job, sameParams)`.
-3. Dùng latch để giữ JobExecution đầu chưa kết thúc.
-4. Xác minh không có **hai active executions hợp lệ cho cùng JobInstance** theo framework config.
-5. Xác minh request còn lại nhận duplicate/restart-related status thay vì tự tạo JobInstance mới.
-6. Kết thúc job, kiểm tra business effects không trùng.
+1. Use a production-like database `JobRepository`.
+2. Have two threads/processes call `JobLauncher.run(job, sameParams)` concurrently.
+3. Hold the first `JobExecution` open with a latch.
+4. Assert **never two active valid executions for the same `JobInstance`** per framework configuration.
+5. Assert the second request gets a duplicate/restart-related rejection instead of creating a new `JobInstance`.
+6. Release and verify zero duplicate business side effects.
 
-Một test chỉ dùng `synchronized` singleton trong cùng JVM **không chứng minh** an toàn giữa hai scheduler pods.
+A single-JVM `synchronized` singleton test **does not prove** safety across two scheduler pods.
 
-### 24.3. Test cửa sổ giờ và deadline bằng Clock
+### 24.3. Testing Time Windows and Deadlines with `Clock`
 
 ~~~java
 import java.time.Clock;
@@ -1102,7 +1102,7 @@ public final class AdmissionWindow {
         this.until = until;
     }
 
-    // Ví dụ đơn giản chỉ cho window nằm trong cùng một ngày.
+    // Simple example assuming a window within a single calendar day.
     public boolean allowNewWork() {
         LocalTime now = ZonedDateTime.now(clock.withZone(zone))
                 .toLocalTime();
@@ -1111,148 +1111,148 @@ public final class AdmissionWindow {
 }
 ~~~
 
-Đây là **logic thuần ví dụ**, thích hợp test bằng `Clock.fixed(...)` và các trường hợp 00:59/01:00/05:59/06:00. Với window **qua nửa đêm** (như 22:00–06:00), predicate trên **không áp dụng** và phải viết/test logic khác. Kiểm thử còn cần timezone/DST nếu hệ thống chạy đa quốc gia.
+This **illustrative pure logic** is ideal for testing with `Clock.fixed(...)` across boundaries 00:59/01:00/05:59/06:00. For **overnight windows** (such as 22:00–06:00), this predicate **does not apply**—implement and test wrap-around logic. Also test timezones/DST in multi-region setups.
 
-**Không nhúng `allowNewWork()` trực tiếp vào `ItemProcessor` để mỗi item ngoài giờ ném exception rồi skip.** Nó phải được dùng ở lớp admission/dispatcher hay điểm kiểm soát nhận việc mới đúng kiến trúc.
+**Never call `allowNewWork()` inside `ItemProcessor` to throw and skip off-hours items.** Place it in the admission/dispatcher layer or proper work-intake boundary.
 
-### 24.4. Test atomic claim và fencing
+### 24.4. Testing Atomic Claims and Fencing
 
-Hai worker connections cùng claim từ work queue:
+Two worker connections claiming from the work queue concurrently:
 
-- Một `work_id` chỉ có **một owner/generation hợp lệ** tại thời điểm claim.
-- Worker A mất lease, worker B reclaim generation mới; A không được hoàn tất bằng token cũ.
-- Heartbeat của owner cũ sau khi generation đổi trả update count = 0.
-- Worker crash ngay sau claim commit có đường reclaim theo policy.
-- Nếu business output đã commit nhưng ACK/queue state chưa update, replay không tạo effect kép.
-- Claim transaction rollback không làm mất `PENDING` work.
+- A `work_id` has **at most one valid owner/generation** upon claim.
+- Worker A loses its lease and Worker B reclaims a newer generation; A cannot complete with its stale token.
+- Heartbeats from the old owner after generation changes return update count = 0.
+- Worker crash immediately after claim commit follows lease recovery policy.
+- If business output committed before ACK/queue update, replay produces zero duplicate effects.
+- Claim transaction rollback leaves the row cleanly `PENDING`.
 
-Test phải chạy trên DBMS thực và concurrency thật; mock in-memory không chứng minh `SKIP LOCKED` hay lock semantics.
+Run tests on a real DBMS under real concurrency; in-memory mocks do not prove `SKIP LOCKED` or lock semantics.
 
-### 24.5. Test worker autoscaling và drain
+### 24.5. Testing Worker Autoscaling and Draining
 
 ~~~text
-Given: 12 workers, 50 partitions pending, 8 in-flight.
-When : policy giảm capacity xuống 3.
+Given: 12 workers, 50 pending partitions, 8 in-flight.
+When : policy scales capacity down to 3.
 Then :
-  - không mất pending partitions;
-  - in-flight hoàn tất/rollback theo timeout/grace;
-  - không bị ghi hai business effects sau redelivery;
-  - manager không tự đánh dấu các requests chưa xác nhận COMPLETED;
-  - sau scale-up, worker mới tiếp tục từ trạng thái bền vững.
+  - zero pending partitions lost;
+  - in-flight units commit or roll back within timeout/grace period;
+  - zero duplicate business effects after redelivery;
+  - manager never marks unconfirmed requests COMPLETED;
+  - after scaling back up, new workers resume from durable state.
 ~~~
 
-Thử kill/pause worker, broker disconnect, DB outage và scaling trong lúc commit để bắt đúng crash windows.
+Test killing/pausing workers, broker disconnects, DB outages, and scaling mid-commit to exercise crash windows.
 
-### 24.6. Ma trận fault injection
+### 24.6. Fault-Injection Matrix
 
-| Kịch bản | Kết quả kỳ vọng |
+| Scenario | Expected Outcome |
 | --- | --- |
-| Hai cron triggers cùng kỳ | Cùng JobInstance identity; không chạy business work hai lần |
-| Async launcher trả ngay | Coordinator không báo `COMPLETED` trước status terminal |
-| JobRepository outage | Launch fail/alert, không tạo run ID khác để lách |
-| Cron miss một ngày | Run registry phát hiện, có backfill |
-| Ngày có DST chuyển giờ | Không bỏ/nhân kỳ dữ liệu ngoài policy |
-| Job kéo dài qua admission window | Không cấp work mới; in-flight được quản lý an toàn |
-| Scale worker 20 → 4 | Không mất outstanding requests |
-| Worker crash sau claim | Lease/recovery và idempotency |
-| Worker cũ chạy sau lease expiry | Fencing token chống DONE sai; external effects có idempotency |
-| Manager mất reply nhưng worker đã commit | Reconcile trước redelivery/restart |
-| Worker rollback một chunk | Không báo business output đã commit |
-| Source manifest đổi khi restart | Phát hiện conflict, không đổi input âm thầm |
-| Requeue nhiều lần cùng work | Retry budget/available_at bền vững |
-| Broker 429/backlog tăng | Backpressure và đo lag, không tăng worker mù |
-| API downstream rate limit | Giới hạn requests toàn cụm và bounded retry |
-| Partition skew lớn | Theo dõi straggler, không đổi mapping restart |
-| Publish deadline đến khi còn pending | Chặn publish, alert thiếu dữ liệu |
-| Job đa tenant | Fairness/quota không để tenant nhỏ starvation |
+| Two cron triggers for same period | Same `JobInstance` identity; business work runs once |
+| Async launcher returns early | Coordinator never logs `COMPLETED` before terminal status |
+| `JobRepository` outage | Launch fails/alerts; never mints a different run ID to bypass |
+| Cron misses one day | Run registry detects gap and backfills |
+| DST clock shift day | Never skips or duplicates periods outside policy |
+| Job outlasts admission window | New work paused; in-flight work managed safely |
+| Scale workers 20 → 4 | Zero lost outstanding requests |
+| Worker crashes after claim | Lease recovery and idempotency hold |
+| Stale worker runs past lease expiry | Fencing token blocks invalid `DONE`; external effects idempotent |
+| Manager loses reply after worker commits | Reconciles before redelivery/restart |
+| Worker rolls back a chunk | Never reports business output as committed |
+| Source manifest mutates on restart | Conflict detected; never silently swaps inputs |
+| Repeatedly requeued work unit | Durable retry budget and `available_at` backoff |
+| Broker 429 / rising backlog | Backpressure and lag tracking, not blindly adding workers |
+| Downstream API rate limit | Cluster-wide rate cap and bounded retries |
+| Heavy partition skew | Stragglers monitored; partition map unchanged on restart |
+| Publish deadline arrives with work pending | Blocks publish; alerts missing data |
+| Multi-tenant job | Fairness/quotas prevent small-tenant starvation |
 
-### 24.7. Kiểm thử kết quả nghiệp vụ
+### 24.7. Verifying Business Outcomes
 
-Sau bất kỳ fault injection nào, không chỉ assert `BatchStatus`:
+After any fault injection, assert more than `BatchStatus`:
 
-- Set source business keys thuộc sealed manifest.
-- Set outputs/operations đã xác nhận **duy nhất**.
-- Set filtered/quarantined/pending/unknown theo hợp đồng.
-- Không thiếu source key bắt buộc, không duplicate external operation.
-- Các StepExecutions có status và checkpoint phù hợp với output đã commit.
-- Những snapshots chưa đạt quality gate không được publish.
+- Set of source business keys in the sealed manifest.
+- Set of **unique** confirmed outputs/operations.
+- Set of filtered, quarantined, pending, or unknown items per contract.
+- Zero missing mandatory source keys and zero duplicate external operations.
+- `StepExecution` statuses and checkpoints match committed outputs.
+- Snapshots failing the quality gate are never published.
 
-## 25. Runbook khi lịch và worker bị lệch nhau
+## 25. Runbook When Schedules and Workers Drift Out of Sync
 
-Một operator nhận cảnh báo: “Job chạy từ 01:00, đến 07:00 còn 200 partitions; một số pods đã scale về 0.”
+An operator receives an alert: "Job started at 01:00; at 07:00, 200 partitions remain and some pods scaled to 0."
 
-1. **Chốt identity:** Job name, identifying JobParameters, businessDate, sealed manifestId.
-2. **Kiểm tra scheduler:** Có miss/duplicate trigger, leader failover hoặc CronJob overlap?
-3. **Tra JobRepository:** `JobInstance`/`JobExecution` nào thực sự chạy; `StepExecution` nào `COMPLETED/FAILED/STARTED/STOPPED`?
-4. **Đo backlog:** Expected partitions/chunks, pending, inflight, retrying, unknown.
-5. **Xem admission:** Có đang ngoài window hoặc gate chặn do DB/API degraded?
-6. **Xem worker capacity:** Replica count thực, readiness, broker connectivity, executor queue và scale-down events.
-7. **Xác minh worker cũ:** Pod vừa chết có hoàn tất business commit chưa? Lease/fencing đã đổi owner chưa?
-8. **Khoanh vùng bottleneck:** DB pool, lock wait, broker lag, object storage, API 429, CPU hoặc file skew.
-9. **Tránh sửa sai:** Không tăng skipLimit để bỏ qua backlog; không tạo JobInstance mới bằng run ID khác.
-10. **Khôi phục dependency/capacity:** Mở work admission có kiểm soát, điều chỉnh rate limit và pool theo headroom.
-11. **Stop/restart hợp lệ:** Khi cần, dùng API lifecycle được hỗ trợ và xác minh old workers, metadata, checkpoint.
-12. **Đối soát:** Unique business operations, output/checksum, quarantine, pending/unknown và retry effects.
-13. **Quyết định publish:** Chỉ công bố sau khi quality gate và deadline policy được xét rõ; nếu trễ, báo trạng thái thật.
-14. **Hậu kiểm:** Bổ sung regression tests cho cron miss, concurrency, scale-down, expiry và reply loss.
+1. **Pin down identity:** job name, identifying `JobParameters`, `businessDate`, sealed `manifestId`.
+2. **Check scheduler:** any missed/duplicate triggers, leader failovers, or CronJob overlaps?
+3. **Query `JobRepository`:** which `JobInstance`/`JobExecution` actually ran; which `StepExecution`s are `COMPLETED`/`FAILED`/`STARTED`/`STOPPED`?
+4. **Measure backlog:** expected partitions/chunks, pending, in-flight, retrying, unknown.
+5. **Inspect admission:** are we outside the window or gated due to degraded DB/API?
+6. **Inspect worker capacity:** real replica counts, readiness, broker connectivity, executor queues, scale-down events.
+7. **Verify old workers:** did recently terminated pods finish business commits? Did leases/fencing transfer ownership?
+8. **Isolate bottlenecks:** DB pool, lock waits, broker lag, object storage, API 429s, CPU, or file skew.
+9. **Avoid bad fixes:** never raise `skipLimit` to discard backlog; never spawn a new `JobInstance` via a different run ID.
+10. **Restore dependencies/capacity:** reopen work admission gradually, tuning rate limits and pools to headroom.
+11. **Proper stop/restart:** when needed, use supported lifecycle APIs and verify old workers, metadata, and checkpoints.
+12. **Reconcile:** unique business operations, output/checksums, quarantine, pending/unknown items, and retry side effects.
+13. **Decide publication:** publish only once quality gates and deadline policies are evaluated; report real lateness if delayed.
+14. **Postmortem:** add regression tests for cron misses, concurrency, scale-down, lease expiry, and lost replies.
 
-### Các anti-pattern cần tránh
+### Anti-Patterns to Avoid
 
-- Mỗi remote worker tự bật `@Scheduled` rồi gọi `JobLauncher.run(...)` với timestamp khác.
-- Thay đổi partition key → input range giữa các lần restart để phù hợp số pods mới.
-- Coi `gridSize=24` là cam kết luôn có 24 worker active.
-- Coi broker queue đã trống là mọi external side effects đã được xác nhận.
-- Tắt worker pods ngay khi hết giờ mà không drain outstanding work.
-- Coi lease expiry là bằng chứng worker cũ không còn chạy.
-- Chỉ dùng `JobExplorer.findRunning...` làm distributed mutex.
-- Tự sửa status trong bảng `BATCH_*` để unblock launcher.
-- Chạy lại thanh toán với operation ID mới khi mất reply.
-- Publish file/report trước khi đối soát những partitions chưa hoàn tất.
+- Enabling `@Scheduled` on every remote worker calling `JobLauncher.run(...)` with distinct timestamps.
+- Altering partition-key → input-range mappings across restarts to match new pod counts.
+- Treating `gridSize=24` as a guarantee of 24 active workers.
+- Treating an empty broker queue as confirmation of all external side effects.
+- Terminating worker pods at cutoff without draining outstanding work.
+- Treating lease expiry as proof the old worker stopped running.
+- Using `JobExplorer.findRunning...` alone as a distributed mutex.
+- Editing statuses directly in `BATCH_*` tables to unblock launchers.
+- Re-submitting payments under a new operation ID after a lost reply.
+- Publishing files/reports before reconciling incomplete partitions.
 
-## 26. Bài tập tình huống
+## 26. Case Study Exercise
 
-Một nền tảng xử lý **18 triệu giao dịch** mỗi đêm. Spring Batch manager sử dụng remote partitioning với 40 partitions và tối đa 20 worker pods, còn scheduler kích hoạt lúc 00:30. Từ 06:00 đến 22:00 phải giảm tải Batch; mỗi tenant có quota riêng.
+A platform processes **18 million transactions** nightly. The Spring Batch manager uses remote partitioning with 40 partitions and up to 20 worker pods, triggered at 00:30. From 06:00 to 22:00 batch load must throttle down, and each tenant has its own quota.
 
-Thiết kế ban đầu có các vấn đề:
+The initial design has these flaws:
 
-- Cả 3 manager replicas cùng bật `@Scheduled` và thêm identifying `run.id=System.currentTimeMillis()`.
-- Hệ thống set `gridSize=40` và kỳ vọng có 40 workers dù cluster chỉ có 20 pods.
-- KEDA scale workers về 0 đúng 06:00 trong lúc một số partitions chưa gửi reply.
-- Reaper thấy lease quá hạn và ngay lập tức cấp partition cho worker mới; worker cũ vẫn đang thực thi.
-- Writer cập nhật balance qua DB và gửi payment API với idempotency key sinh mới mỗi lần retry.
-- Một kỳ dữ liệu bị lỡ vì scheduler downtime, và operator chỉ chạy `businessDate=yesterday`.
-- Báo cáo được publish khi manager `COMPLETED`, dù còn operation ở trạng thái `UNKNOWN` tại provider.
+- All 3 manager replicas enable `@Scheduled` and add identifying `run.id=System.currentTimeMillis()`.
+- The system sets `gridSize=40` expecting 40 concurrent workers despite a 20-pod cluster cap.
+- KEDA scales workers to 0 at 06:00 sharp while some partitions still have unreturned replies.
+- A reaper sees expired leases and immediately assigns partitions to new workers while old workers are still executing.
+- Writers update balances in the DB and call a payment API using a newly generated idempotency key on every retry.
+- One period was missed due to scheduler downtime, and the operator simply ran `businessDate=yesterday`.
+- Reports are published whenever the manager reports `COMPLETED`, even if provider operations remain `UNKNOWN`.
 
-**Câu hỏi:**
+**Questions:**
 
-1. Vì sao có thể sinh ba JobInstances cho cùng businessDate?
-2. Phân biệt `gridSize`, số partitions và worker concurrency trong tình huống này.
-3. Khi 06:00 đến, nên đóng admission, drain và stop/restart theo trình tự nào?
-4. Lease hết hạn có đủ chứng minh worker cũ đã dừng? Cần token/guard gì?
-5. Làm sao tránh thanh toán hai lần sau timeout và replay?
-6. Lịch bị lỡ phải được backfill bằng businessDate/manifest nào?
-7. Làm sao bảo đảm tenant nhỏ không bị queue của tenant lớn chặn mãi?
-8. Những nguồn nào cho biết một worker đã commit: broker reply, StepExecution hay business ledger?
-9. Khi nào được publish báo cáo?
-10. Bạn sẽ thêm những concurrency/fault-injection tests và metrics nào trước production?
+1. Why can three `JobInstance`s be created for the exact same `businessDate`?
+2. Distinguish `gridSize`, partition count, and worker concurrency in this scenario.
+3. At 06:00, in what order should you close admission, drain, and stop/restart?
+4. Does an expired lease prove the old worker stopped? What tokens/guards are needed?
+5. How do you prevent double payments across timeouts and replays?
+6. Which `businessDate`/manifest must be used to backfill the missed schedule?
+7. How do you stop large tenants' queues from starving small tenants?
+8. Which sources prove a worker committed: broker reply, `StepExecution`, or business ledger?
+9. When is report publication allowed?
+10. Which concurrency/fault-injection tests and metrics would you add before production?
 
-**Định hướng trả lời:** Scheduler leader hoặc clustered orchestration giảm trigger trùng; identifying parameters dùng businessDate và sealed manifest ổn định để `JobRepository` nhận diện cùng JobInstance. Manager chia 40 logical partitions, nhưng chỉ cấp work theo capacity 20 workers và admission window. Khi đóng window, dừng phân phối mới và drain các work đang chạy; kiểm tra ownership/lease trước retry, dùng fencing + stable business operation ID và provider idempotency. Không tạo payment key mới sau timeout; giữ `UNKNOWN` cho tới reconciliation. Run registry bảo lưu các kỳ bị miss để backfill. Fair scheduling/quotas áp theo tenant. Publish gate phải kiểm tra manifest, outcomes và external effects, không chỉ manager status.
+**Answer guidance:** Leader election or clustered orchestration cuts duplicate triggers; identifying parameters use stable `businessDate` and sealed manifests so `JobRepository` recognizes one `JobInstance`. The manager splits 40 logical partitions, dispatching within the 20-worker capacity and admission window. When closing the window, halt new intake and drain active work; check ownership/leases before retrying, using fencing + stable business operation IDs and provider idempotency. Never mint new payment keys after timeouts; keep `UNKNOWN` until reconciled. A run registry tracks missed periods for backfill. Fair scheduling/quotas govern per-tenant intake. The publish gate must verify manifests, outcomes, and external effects—not merely manager status.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Batch Reference — Running a Job](https://docs.spring.io/spring-batch/reference/job/running.html): `JobLauncher`, `JobParameters`, JobInstance và JobExecution.
-- [Spring Batch Reference — Configuring a JobRepository](https://docs.spring.io/spring-batch/reference/job/configuring-repository.html): metadata, transaction và concurrent launches.
-- [Spring Batch Reference — Advanced Metadata Usage](https://docs.spring.io/spring-batch/reference/job/advanced-meta-data.html): `JobExplorer`, `JobOperator` và vận hành.
-- [Spring Batch Reference — Scaling and Parallel Processing](https://docs.spring.io/spring-batch/reference/scalability.html): multi-threaded step, partitioning và parallel workers.
-- [Spring Batch Reference — Remote Partitioning / Chunking](https://docs.spring.io/spring-batch/reference/spring-batch-integration.html): mô hình message-driven manager/worker.
-- [Spring Batch Reference — Configuring a Step for Restart](https://docs.spring.io/spring-batch/reference/step/chunk-oriented-processing/restart.html): checkpoint, restart và `ItemStream`.
-- [Spring Batch Reference — Metadata Schema](https://docs.spring.io/spring-batch/reference/schema-appendix.html): status/counters và `StepExecution`.
-- [Spring Framework Reference — Scheduling](https://docs.spring.io/spring-framework/reference/integration/scheduling.html): `@Scheduled`, cron, executor và scheduler.
-- [Kubernetes Documentation — CronJob](https://kubernetes.io/docs/concepts/workloads/controllers/cron-jobs/): concurrencyPolicy, timezone và missed schedules.
-- [Kubernetes Documentation — Pod Lifecycle](https://kubernetes.io/docs/concepts/workloads/pods/pod-lifecycle/): shutdown và termination.
-- [KEDA Documentation — Scalers](https://keda.sh/docs/latest/scalers/): worker scaling dựa trên sự kiện/metrics và các scaler theo lịch.
+- [Spring Batch Reference — Running a Job](https://docs.spring.io/spring-batch/reference/job/running.html): `JobLauncher`, `JobParameters`, `JobInstance`, and `JobExecution`.
+- [Spring Batch Reference — Configuring a JobRepository](https://docs.spring.io/spring-batch/reference/job/configuring-repository.html): metadata, transactions, and concurrent launches.
+- [Spring Batch Reference — Advanced Metadata Usage](https://docs.spring.io/spring-batch/reference/job/advanced-meta-data.html): `JobExplorer`, `JobOperator`, and operations.
+- [Spring Batch Reference — Scaling and Parallel Processing](https://docs.spring.io/spring-batch/reference/scalability.html): multi-threaded steps, partitioning, and parallel workers.
+- [Spring Batch Reference — Remote Partitioning / Chunking](https://docs.spring.io/spring-batch/reference/spring-batch-integration.html): message-driven manager/worker models.
+- [Spring Batch Reference — Configuring a Step for Restart](https://docs.spring.io/spring-batch/reference/step/chunk-oriented-processing/restart.html): checkpoints, restarts, and `ItemStream`.
+- [Spring Batch Reference — Metadata Schema](https://docs.spring.io/spring-batch/reference/schema-appendix.html): statuses, counters, and `StepExecution`.
+- [Spring Framework Reference — Scheduling](https://docs.spring.io/spring-framework/reference/integration/scheduling.html): `@Scheduled`, cron, executors, and schedulers.
+- [Kubernetes Documentation — CronJob](https://kubernetes.io/docs/concepts/workloads/controllers/cron-jobs/): `concurrencyPolicy`, timezones, and missed schedules.
+- [Kubernetes Documentation — Pod Lifecycle](https://kubernetes.io/docs/concepts/workloads/pods/pod-lifecycle/): shutdown and termination.
+- [KEDA Documentation — Scalers](https://keda.sh/docs/latest/scalers/): event/metric-driven scaling and cron scalers.
 - [PostgreSQL Documentation — SELECT](https://www.postgresql.org/docs/current/sql-select.html): `FOR UPDATE SKIP LOCKED`.
-- [PostgreSQL Documentation — Explicit Locking](https://www.postgresql.org/docs/current/explicit-locking.html): row locking và transaction boundaries.
-- [Spring Framework Reference — Transaction Management](https://docs.spring.io/spring-framework/reference/data-access/transaction.html): commit, rollback và external resource boundaries.
+- [PostgreSQL Documentation — Explicit Locking](https://www.postgresql.org/docs/current/explicit-locking.html): row locking and transaction boundaries.
+- [Spring Framework Reference — Transaction Management](https://docs.spring.io/spring-framework/reference/data-access/transaction.html): commits, rollbacks, and external resource boundaries.
 
-> **Ghi nhớ:** **Lịch kích hoạt manager không phải lịch cho mỗi worker tự tạo JobInstance.** Hãy dùng identifying parameters và sealed input manifest ổn định, để manager/partition handler điều phối đúng worker executions, còn worker capacity và admission được điều chỉnh bằng schedule, backlog, quotas và sức chịu tải thực. Khi worker được dừng hoặc cấp lại việc, phải giữ checkpoint, ownership/fencing và business idempotency; khi có timeout hay side effect chưa rõ, cần **reconciliation trước restart/publish**. Tăng số pods mà không kiểm soát các ranh giới này chỉ làm rủi ro mất/trùng dữ liệu lớn hơn.
+> **Key Takeaway:** **A schedule triggering the manager is not a license for every worker to spawn its own `JobInstance`.** Use stable identifying parameters and sealed input manifests so the manager/partition handler coordinates worker executions properly, while adjusting worker capacity and admission by schedule, backlog, quotas, and real headroom. Whenever workers stop or reassign work, preserve checkpoints, ownership/fencing, and business idempotency; on timeouts or uncertain side effects, **reconcile before restarting or publishing**. Scaling pod counts without guarding these boundaries only multiplies the risk of lost or duplicated data.

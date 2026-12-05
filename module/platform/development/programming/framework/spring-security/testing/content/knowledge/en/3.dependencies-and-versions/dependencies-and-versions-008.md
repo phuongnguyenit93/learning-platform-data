@@ -1,127 +1,127 @@
-# `@MockitoBean` và `@MockitoSpyBean` khi phiên bản hỗ trợ
+# `@MockitoBean` and `@MockitoSpyBean` When Supported by Version
 
-Từ Spring Framework 6.2, Spring Test cung cấp `@MockitoBean` và `@MockitoSpyBean` để thay thế hoặc bọc bean trong `ApplicationContext` bằng Mockito mock/spy. Hai annotation này hữu ích khi kiểm thử controller, service và chính sách Spring Security: ta có thể thay repository hoặc dịch vụ bên ngoài để cô lập test, đồng thời giữ lại bean thật đang cần kiểm tra.
+Starting in Spring Framework 6.2, Spring Test provides `@MockitoBean` and `@MockitoSpyBean` to replace or wrap beans in `ApplicationContext` with Mockito mocks/spies. These two annotations are useful when testing controllers, services, and Spring Security policies: we can swap out repositories or external services to isolate a test while keeping the real bean under inspection intact.
 
-Tuy nhiên, không phải mọi phiên bản Spring đều có các annotation này. Spring Boot 3.4 là thế hệ đầu tiên đưa Spring Framework 6.2 vào hệ sinh thái Boot; Boot 3.0–3.3 vẫn dùng Framework 6.0/6.1 và cần API cũ hoặc cách tạo mock khác. Boot 3.4 cũng đánh dấu `@MockBean`/`@SpyBean` của Boot là deprecated để chuyển sang annotation Framework mới; Boot 4 đã loại bỏ hai annotation cũ.
+However, not every Spring version includes these annotations. Spring Boot 3.4 was the first generation to bring Spring Framework 6.2 into the Boot ecosystem; Boot 3.0–3.3 still used Framework 6.0/6.1 and required the legacy APIs or other mock-creation patterns. Boot 3.4 also deprecated Boot's `@MockBean`/`@SpyBean` to transition toward the new Framework annotations; Boot 4 removed both legacy annotations.
 
-Bài thuộc chương **Phụ thuộc và phiên bản** của mô-đun **SPRING_SECURITY_TESTING**. Mô-đun hướng dẫn kiểm chứng xác thực, phân quyền và bảo vệ HTTP thực tế bằng `spring-security-test` trên ứng dụng Servlet và Reactive, sử dụng `MockMvc`, `WebTestClient`, `@WithMockUser`, `SecurityContext`, JWT/OAuth2/OIDC giả lập và các ca được phép hoặc bị từ chối.
+This lesson belongs to the **Dependencies and Versions** chapter of the **SPRING_SECURITY_TESTING** module. The module guides you through verifying real authentication, authorization, and HTTP protection using `spring-security-test` on Servlet and Reactive applications, using `MockMvc`, `WebTestClient`, `@WithMockUser`, `SecurityContext`, mocked JWT/OAuth2/OIDC, and permitted or denied cases.
 
-Mục tiêu của bài là giúp bạn **xác định phiên bản có hỗ trợ**, chọn đúng cách khai báo mock/spy, và tránh làm mất cơ chế bảo mật mà test đang muốn chứng minh.
+The goal of this lesson is to help you **identify supported versions**, choose the right mock/spy declaration style, and avoid stripping away the security mechanisms your test is meant to prove.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, you will be able to:
 
-1. Xác định khi nào `@MockitoBean` và `@MockitoSpyBean` có mặt trong classpath.
-2. Chọn đúng annotation theo Spring Boot/Spring Framework đang dùng.
-3. Phân biệt mock thay thế bean với spy bọc bean thật.
-4. Sử dụng field-level và type-level declaration, `@Qualifier`, bean name, `types`, `enforceOverride` và `contextName` đúng với patch version hỗ trợ.
-5. Dùng mock/spy trong test Servlet hoặc Reactive mà vẫn giữ Security filter chain.
-6. Hiểu tác động của bean override lên Spring AOP, `@PreAuthorize`, `@Transactional`, `@Cacheable` và context cache.
-7. Chuyển dần từ `@MockBean`/`@SpyBean` mà không giả định hai thế hệ có toàn bộ semantics giống nhau.
+1. Determine when `@MockitoBean` and `@MockitoSpyBean` are available on the classpath.
+2. Choose the right annotations based on the Spring Boot/Spring Framework version in use.
+3. Distinguish a mock replacing a bean from a spy wrapping a real bean.
+4. Use field-level and type-level declarations, `@Qualifier`, bean names, `types`, `enforceOverride`, and `contextName` accurately for the supported patch version.
+5. Use mocks/spies in Servlet or Reactive tests while keeping the Security filter chain intact.
+6. Understand the impact of bean overrides on Spring AOP, `@PreAuthorize`, `@Transactional`, `@Cacheable`, and context caching.
+7. Migrate incrementally from `@MockBean`/`@SpyBean` without assuming the two generations share identical semantics.
 
-## 2. Kiểm tra phiên bản trước khi import
+## 2. Check the Version Before Importing
 
-Các annotation mới thuộc **Spring Framework Test**, không thuộc `spring-security-test` và cũng không phải annotation riêng của Spring Boot.
+The new annotations belong to **Spring Framework Test**, not to `spring-security-test` and not as Boot-specific annotations.
 
-| Nền tảng | Spring Framework thường đi kèm | API có thể sử dụng |
+| Platform | Typical Bundled Spring Framework | Usable API |
 |---|---|---|
-| Spring Boot 3.0–3.3 | Framework 6.0–6.1 | Chưa có `@MockitoBean`/`@MockitoSpyBean`; dùng `@MockBean`/`@SpyBean` của Boot hoặc Mockito thủ công |
-| Spring Boot 3.4–3.5 | Framework 6.2.x | Có `@MockitoBean`/`@MockitoSpyBean`; `@MockBean`/`@SpyBean` deprecated từ Boot 3.4.0 |
-| Spring Boot 4.0 | Framework 7.0.x | Dùng `@MockitoBean`/`@MockitoSpyBean`; annotation Boot cũ đã bị loại bỏ |
-| Spring Framework thuần 6.2+ | Framework 6.2.x | Có annotation mới trong `spring-test`, không cần Spring Boot |
-| Spring Framework thuần 6.0/6.1 | Framework 6.0/6.1 | Chưa có bean override annotations mới |
+| Spring Boot 3.0–3.3 | Framework 6.0–6.1 | No `@MockitoBean`/`@MockitoSpyBean`; use Boot's `@MockBean`/`@SpyBean` or manual Mockito |
+| Spring Boot 3.4–3.5 | Framework 6.2.x | `@MockitoBean`/`@MockitoSpyBean` available; `@MockBean`/`@SpyBean` deprecated since Boot 3.4.0 |
+| Spring Boot 4.0 | Framework 7.0.x | Use `@MockitoBean`/`@MockitoSpyBean`; legacy Boot annotations removed |
+| Plain Spring Framework 6.2+ | Framework 6.2.x | New annotations available in `spring-test`, no Spring Boot needed |
+| Plain Spring Framework 6.0/6.1 | Framework 6.0/6.1 | New bean override annotations not yet available |
 
-Bảng cho biết **dòng tương thích**, không thay thế việc kiểm tra dependency đã resolve. Một dự án có thể tự override `spring-test` hoặc dùng BOM riêng; hãy xác minh version thực tế thay vì chỉ nhìn số phiên bản trong plugin Boot.
+The table indicates **compatibility lines**, which do not replace checking resolved dependencies. A project may override `spring-test` itself or use a custom BOM; verify the actual resolved version rather than looking solely at the Boot plugin version.
 
-### 2.1. Package và artifact
+### 2.1. Package and Artifact
 
-Hai annotation nằm trong package:
+The two annotations live in package:
 
 ```java
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 ```
 
-Artifact cung cấp chúng là:
+The artifact providing them is:
 
 ```text
 org.springframework:spring-test
 ```
 
-Trong dự án Boot, `spring-boot-starter-test` thường kéo Spring Test và Mockito vào test classpath. Với dự án Framework thuần, cần khai báo `spring-test` và Mockito phù hợp bằng dependency management của dự án. `spring-security-test` là dependency riêng cho `@WithMockUser`, `jwt()`, `mockJwt()`, CSRF và các tiện ích security.
+In a Boot project, `spring-boot-starter-test` typically pulls Spring Test and Mockito onto the test classpath. In a plain Framework project, declare `spring-test` and Mockito appropriately via project dependency management. `spring-security-test` is a separate dependency for `@WithMockUser`, `jwt()`, `mockJwt()`, CSRF, and security utilities.
 
-**Không tìm hai annotation này trong package** `org.springframework.security.test...`. Chúng là cơ chế thay bean của Spring TestContext; Spring Security Test chỉ tham gia khi test cần tạo authentication hoặc mô phỏng request bảo mật.
+**Do not look for these two annotations in** `org.springframework.security.test...`. They are Spring TestContext's bean replacement mechanism; Spring Security Test participates only when tests need to create authentication or simulate secured requests.
 
-### 2.2. Mốc API theo patch version của Framework 6.2
+### 2.2. API Milestones by Framework 6.2 Patch Version
 
-Các annotation cơ bản có từ **Spring Framework 6.2.0**. Tuy vậy, một số thuộc tính được bổ sung ở các bản maintenance sau:
+The core annotations were introduced in **Spring Framework 6.2.0**. However, several attributes were added in subsequent maintenance releases:
 
-| API/thuộc tính | `@MockitoBean` | `@MockitoSpyBean` | Ý nghĩa |
+| API/Attribute | `@MockitoBean` | `@MockitoSpyBean` | Meaning |
 |---|---:|---:|---|
-| Annotation cơ bản | 6.2.0 | 6.2.0 | Khai báo mock/spy trên field hoặc type |
-| `types` cho type-level declaration | 6.2.2 | 6.2.3 | Chỉ rõ kiểu bean khi annotation đặt trên class/interface |
-| `contextName` | 6.2.6 | 6.2.6 | Giới hạn override vào một tầng trong `@ContextHierarchy` |
-| Đặt annotation trên constructor parameter | Không có trong 6.2.x | Không có trong 6.2.x | Được hỗ trợ trong Spring Framework 7.1; không áp dụng mặc định cho Boot 4.0 dùng Framework 7.0 |
+| Core annotation | 6.2.0 | 6.2.0 | Declare mock/spy on field or type |
+| `types` for type-level declaration | 6.2.2 | 6.2.3 | Explicitly specify bean types when placed on class/interface |
+| `contextName` | 6.2.6 | 6.2.6 | Scope the override to one level in `@ContextHierarchy` |
+| Placing annotation on constructor parameter | Not in 6.2.x | Not in 6.2.x | Supported in Spring Framework 7.1; do not assume available on Boot 4.0 running Framework 7.0 |
 
-Điều này có ý nghĩa thực tế: một dự án Boot 3.4.0 có thể đang quản lý Framework 6.2.0, do đó **không thể mặc định** dùng thuộc tính `types` hoặc `contextName`. Các bản Boot maintenance sau có thể quản lý Framework 6.2.x mới hơn; hãy xem version của `spring-test` trước khi copy ví dụ.
+This has practical implications: a Boot 3.4.0 project may manage Framework 6.2.0, so you **cannot assume** `types` or `contextName` are available. Later Boot maintenance releases may manage newer `6.2.x` releases; check the resolved `spring-test` version before copying examples.
 
-Trong Spring Framework 7.x, các annotation tiếp tục được hỗ trợ. API có thể mở rộng theo minor release; ví dụ tài liệu Framework 7.1 bổ sung khả năng đặt annotation trên constructor parameter. Không áp dụng khả năng của 7.1 cho mọi dự án Boot 4.0 đang dùng Framework 7.0.
+In Spring Framework 7.x, the annotations continue to be supported. APIs may expand in minor releases; for instance, Framework 7.1 documentation adds placing annotations on constructor parameters. Do not assume 7.1 features exist in all Boot 4.0 projects running Framework 7.0.
 
-## 3. Phân biệt `@MockitoBean` và `@MockitoSpyBean`
+## 3. Distinguishing `@MockitoBean` and `@MockitoSpyBean`
 
-| Tiêu chí | `@MockitoBean` | `@MockitoSpyBean` |
+| Criterion | `@MockitoBean` | `@MockitoSpyBean` |
 |---|---|---|
-| Đối tượng được tạo | Mockito mock | Mockito spy bọc instance thật |
-| Chiến lược override | `REPLACE_OR_CREATE` | `WRAP` |
-| Khi bean chưa tồn tại | Mặc định tạo mock mới | Không thể wrap nếu không có bean thật |
-| Khi có nhiều candidate | Chọn bằng type, qualifier hoặc tên | Phải xác định đúng một candidate để wrap |
-| Hành vi method chưa stub | Trả kết quả theo cấu hình mock/Mockito answer | Chạy logic thật của bean |
-| Dùng để | Cô lập collaborator, đặt kết quả trả về | Quan sát lời gọi hoặc stub một phần bean thật |
-| Rủi ro chính | Thay mất logic/AOP của bean thật | Method thật có thể gây side effect; stubbing qua proxy cần cẩn trọng |
+| Created object | Mockito mock | Mockito spy wrapping real instance |
+| Override strategy | `REPLACE_OR_CREATE` | `WRAP` |
+| When bean does not exist | Creates a new mock by default | Cannot wrap if no real bean exists |
+| When multiple candidates exist | Selects by type, qualifier, or name | Must identify a single candidate to wrap |
+| Behavior of unstubbed methods | Returns default per mock/Mockito answer config | Runs the real bean's logic |
+| Used for | Isolating collaborators, controlling return values | Observing calls or partially stubbing a real bean |
+| Primary risk | Replaces real bean's logic/AOP | Real methods may have side effects; stubbing through proxies requires care |
 
-### 3.1. Mock: thay bean bằng một đối tượng giả lập
+### 3.1. Mock: Replacing a Bean with a Simulated Object
 
 ```java
 @MockitoBean
 private ReportRepository reportRepository;
 ```
 
-Spring tìm bean theo kiểu field `ReportRepository`. Nếu tìm được bean phù hợp, bean đó được thay bằng Mockito mock. Nếu không có bean phù hợp, mặc định Spring tạo mock mới và đăng ký trong context.
+Spring searches for a bean by the field type `ReportRepository`. If a matching bean is found, it is replaced by a Mockito mock. If no matching bean exists, Spring creates a new mock by default and registers it in the context.
 
-Đây là lựa chọn phù hợp khi test controller hoặc service cần một collaborator có kết quả do test kiểm soát:
+This fits when testing a controller or service that needs a collaborator returning test-controlled data:
 
 ```java
 when(reportRepository.findAll()).thenReturn(List.of("Q4"));
 ```
 
-Test không gọi logic truy cập database thật. Nó chỉ xác nhận lớp đang kiểm thử sử dụng collaborator đúng cách và phản hồi theo dữ liệu được cung cấp.
+The test does not invoke real database access logic. It verifies that the class under test uses the collaborator properly and responds appropriately to the supplied data.
 
-### 3.2. Spy: giữ logic thật và theo dõi lời gọi
+### 3.2. Spy: Keeping Real Logic While Observing Calls
 
 ```java
 @MockitoSpyBean
 private ReportPolicy reportPolicy;
 ```
 
-Spring lấy instance bean thật và bọc nó bằng Mockito spy. Những method chưa được stub tiếp tục chạy logic thật; test có thể xác minh lời gọi:
+Spring retrieves the real bean instance and wraps it in a Mockito spy. Unstubbed methods continue executing real logic; the test can verify calls:
 
 ```java
 verify(reportPolicy).canRead("annual-report");
 ```
 
-Spy chỉ phù hợp khi bean thật đã được đăng ký trong context và có đúng một candidate phù hợp. Nếu bean không tồn tại hoặc có nhiều bean cùng kiểu mà không có qualifier/name đủ rõ, quá trình tạo context sẽ thất bại.
+A spy is only appropriate when the real bean is already registered in the context and there is a single matching candidate. If the bean does not exist or multiple beans share the type without a clear qualifier/name, context creation fails.
 
-Khi stub một spy, `when(spy.method()).thenReturn(...)` có thể gọi method thật ngay trong lúc cấu hình stub. Nếu method có side effect, dùng:
+When stubbing a spy, `when(spy.method()).thenReturn(...)` can invoke the real method while configuring the stub. If the method has side effects, use:
 
 ```java
 doReturn(true).when(reportPolicy).canRead("annual-report");
 doThrow(new IllegalStateException()).when(reportPolicy).refresh();
 ```
 
-## 4. Khai báo trên field: lựa chọn dễ dùng nhất
+## 4. Field-Level Declaration: The Easiest Option
 
-Field-level declaration được hỗ trợ từ Framework 6.2.0 và là cách đơn giản nhất để bắt đầu:
+Field-level declarations are supported from Framework 6.2.0 onward and are the simplest way to get started:
 
 ```java
 @SpringJUnitConfig(TestConfig.class)
@@ -135,7 +135,7 @@ class ReportServiceTest {
 }
 ```
 
-Spring suy ra kiểu bean từ kiểu field. Nếu có nhiều candidate, dùng `@Qualifier`:
+Spring infers the bean type from the field type. If multiple candidates exist, use `@Qualifier`:
 
 ```java
 @MockitoBean
@@ -143,22 +143,22 @@ Spring suy ra kiểu bean từ kiểu field. Nếu có nhiều candidate, dùng 
 private ReportRepository repository;
 ```
 
-Khi không có `@Qualifier`, **tên field** có thể được dùng làm qualifier dự phòng. Có thể chọn bean bằng tên rõ ràng:
+When `@Qualifier` is absent, **the field name** can serve as a fallback qualifier. You can also choose a bean explicitly by name:
 
 ```java
 @MockitoBean(name = "archiveRepository")
 private ReportRepository repository;
 ```
 
-Với annotation trên field, không khai báo `types`; kiểu field đã cho biết bean type. Nếu một test suite có nhiều lớp test cùng override một bean, hãy giữ tên field và qualifier nhất quán. Qualifier tham gia tạo context cache key; tên khác nhau không cần thiết có thể khiến Spring tạo thêm context và làm suite chậm hơn.
+With field-level annotations, do not declare `types`; the field type already identifies the bean type. If a test suite has multiple test classes overriding the same bean, keep field names and qualifiers consistent. Qualifiers contribute to the context cache key; unnecessary name differences can cause Spring to spin up extra contexts and slow the suite down.
 
-## 5. Type-level declaration: chỉ dùng khi patch version hỗ trợ
+## 5. Type-Level Declaration: Use Only When Supported by the Patch Version
 
-Đặt annotation ở cấp class hữu ích khi nhiều test cần cùng một tập mock. Tuy nhiên, type-level declaration phải chỉ rõ loại bean qua thuộc tính `types`, và thuộc tính này được bổ sung sau bản 6.2.0.
+Placing the annotation at the class level is handy when many tests need the same set of mocks. However, type-level declarations must specify bean types via the `types` attribute, which was added after `6.2.0`.
 
 ### 5.1. `@MockitoBean(types = ...)`
 
-Từ **Spring Framework 6.2.2**:
+Available since **Spring Framework 6.2.2**:
 
 ```java
 @SpringJUnitConfig(TestConfig.class)
@@ -167,11 +167,11 @@ Từ **Spring Framework 6.2.2**:
     AuditClient.class
 })
 class ReportControllerTest {
-    // Hai bean mock được đăng ký cho context của lớp test.
+    // Two mock beans are registered for this test class's context.
 }
 ```
 
-Nếu muốn chọn một bean theo tên:
+If you want to select a bean by name:
 
 ```java
 @MockitoBean(
@@ -182,11 +182,11 @@ class ArchiveControllerTest {
 }
 ```
 
-Khi chỉ định `name`, `types` chỉ được chứa **một kiểu**. Type-level declaration cũng có thể dùng lặp lại nhiều lần hoặc được đóng gói thành meta-annotation để tái sử dụng.
+When specifying `name`, `types` may contain only **a single type**. Type-level declarations can also be repeated multiple times or packaged into a reusable meta-annotation.
 
 ### 5.2. `@MockitoSpyBean(types = ...)`
 
-Thuộc tính `types` của `@MockitoSpyBean` có từ **Spring Framework 6.2.3**:
+The `types` attribute on `@MockitoSpyBean` is available from **Spring Framework 6.2.3**:
 
 ```java
 @SpringJUnitConfig(TestConfig.class)
@@ -198,11 +198,11 @@ class ReportPolicyTest {
 }
 ```
 
-Khác với mock, mỗi kiểu spy phải tương ứng với bean thật có trong context. Không dùng type-level spy để tạo một bean chưa tồn tại. Nếu có nhiều bean cùng kiểu, cung cấp tên bean rõ ràng và đảm bảo chỉ có một candidate phù hợp.
+Unlike mocks, each spied type must correspond to a real bean present in the context. Do not use a type-level spy to create a nonexistent bean. If multiple beans share the type, provide an explicit bean name and ensure a single matching candidate.
 
-### 5.3. Dùng meta-annotation để chia sẻ cấu hình
+### 5.3. Using Meta-Annotations to Share Configuration
 
-Khi các lớp test có cùng tập mock, có thể tạo annotation riêng:
+When test classes share the same set of mocks, you can define a custom annotation:
 
 ```java
 @Target(ElementType.TYPE)
@@ -215,7 +215,7 @@ public @interface SharedReportMocks {
 }
 ```
 
-Sau đó:
+Then use it:
 
 ```java
 @SpringJUnitConfig(TestConfig.class)
@@ -224,35 +224,35 @@ class ReportApiTest {
 }
 ```
 
-Cách này phù hợp với Framework 6.2.2 trở lên vì cần thuộc tính `types`. Nếu project chỉ có Framework 6.2.0/6.2.1, dùng field-level annotation hoặc nâng Framework lên patch có hỗ trợ; không copy ví dụ type-level rồi chỉ thêm dependency Mockito.
+This requires Framework 6.2.2 or later because it relies on the `types` attribute. If your project only has Framework 6.2.0/6.2.1, use field-level annotations or upgrade Framework to a supporting patch; do not copy type-level examples and only add Mockito dependencies.
 
-## 6. `enforceOverride`: bắt buộc bean thật phải tồn tại
+## 6. `enforceOverride`: Requiring the Real Bean to Exist
 
-Mặc định `@MockitoBean` dùng chiến lược `REPLACE_OR_CREATE`: nếu bean tồn tại thì thay thế, nếu chưa tồn tại thì tạo mock mới. Điều này rất tiện với test slice, nơi một số service/repository bị loại khỏi context.
+By default, `@MockitoBean` uses the `REPLACE_OR_CREATE` strategy: replace the bean if it exists, or create a new mock if it does not. This is very convenient in test slices where certain services/repositories are excluded from the context.
 
-Khi muốn bảo đảm test đang thay đúng một bean production đã được cấu hình, dùng:
+When you want to guarantee that the test replaces an actual configured production bean, use:
 
 ```java
 @MockitoBean(enforceOverride = true)
 private ReportRepository reportRepository;
 ```
 
-Với `enforceOverride = true`, chiến lược là `REPLACE`: nếu không tìm thấy bean cần thay, Spring báo lỗi thay vì âm thầm tạo mock mới.
+With `enforceOverride = true`, the strategy is `REPLACE`: if no bean is found to replace, Spring throws an error instead of silently creating a new mock.
 
-| Tình huống | Nên chọn |
+| Situation | Recommended Choice |
 |---|---|
-| `@WebMvcTest` không nạp repository nhưng controller cần dependency để khởi tạo | Mặc định `@MockitoBean` để tạo mock |
-| Full application context phải có repository production | `@MockitoBean(enforceOverride = true)` để phát hiện thiếu bean |
-| Muốn quan sát logic thật của policy bean | `@MockitoSpyBean` và bean thật phải tồn tại |
-| Muốn kiểm tra cấu hình bean bị thiếu | `enforceOverride = true` trong context có chủ đích nạp bean |
+| `@WebMvcTest` does not load the repository, yet the controller needs the dependency to start | Default `@MockitoBean` to create the mock |
+| Full application context must already have the production repository | `@MockitoBean(enforceOverride = true)` to catch missing beans |
+| Want to observe real logic of a policy bean | `@MockitoSpyBean`, and the real bean must exist |
+| Want to verify missing bean configuration | `enforceOverride = true` in a context intended to load that bean |
 
-`enforceOverride` thuộc `@MockitoBean`; không áp dụng cho `@MockitoSpyBean`, vì spy vốn đòi hỏi bean thật để wrap.
+`enforceOverride` belongs to `@MockitoBean`; it does not apply to `@MockitoSpyBean`, since a spy inherently requires a real bean to wrap.
 
-## 7. `contextName` khi dùng context hierarchy
+## 7. `contextName` When Using a Context Hierarchy
 
-Trong test có `@ContextHierarchy`, một số cấu hình tạo nhiều tầng `ApplicationContext`. Theo mặc định, bean override có thể được áp dụng lên các tầng context trong hierarchy. Điều này đôi khi khiến mock xuất hiện ở tầng không mong muốn.
+In tests using `@ContextHierarchy`, some configurations create multiple `ApplicationContext` layers. By default, bean overrides may apply across context layers in the hierarchy. This can sometimes inject a mock into an unintended layer.
 
-Từ **Spring Framework 6.2.6**, cả `@MockitoBean` và `@MockitoSpyBean` hỗ trợ `contextName`. Giá trị phải khớp với tên khai báo ở `@ContextConfiguration(name = "...")`:
+Starting in **Spring Framework 6.2.6**, both `@MockitoBean` and `@MockitoSpyBean` support `contextName`. Its value must match the name declared in `@ContextConfiguration(name = "...")`:
 
 ```java
 @ContextHierarchy({
@@ -267,13 +267,13 @@ class WebSecurityTest {
 }
 ```
 
-Ví dụ minh họa cách gắn mock vào tầng `root`; cấu trúc test thực tế cần khai báo hierarchy và bootstrap phù hợp với dự án. Nếu Framework đang ở 6.2.0–6.2.5, không dùng thuộc tính `contextName`; cân nhắc tổ chức test context khác hoặc nâng Framework patch.
+The example illustrates scoping a mock to the `root` layer; actual test setups must declare a hierarchy and bootstrap appropriate for the project. If Framework is on 6.2.0–6.2.5, do not use the `contextName` attribute; consider organizing the test context differently or upgrading the Framework patch.
 
-## 8. Ví dụ Spring Security: mock collaborator nhưng giữ bean được bảo vệ
+## 8. Spring Security Example: Mock Collaborators While Keeping Protected Beans Intact
 
-Đây là quy tắc quan trọng nhất khi dùng mock/spy trong test bảo mật: **mock dependency mà bean đang dựa vào; giữ nguyên bean có chính sách Security cần kiểm chứng**.
+This is the most important rule when using mocks/spies in security tests: **mock the dependencies a bean relies on; keep the bean carrying the Security policy you want to verify intact**.
 
-Giả sử `ReportService` có `@PreAuthorize` và gọi `ReportRepository`:
+Suppose `ReportService` has `@PreAuthorize` and calls `ReportRepository`:
 
 ```java
 public class ReportService {
@@ -290,7 +290,7 @@ public class ReportService {
 }
 ```
 
-Test method security có thể dùng `@MockitoBean` cho repository, trong khi inject `ReportService` thật từ Spring context:
+A method security test can use `@MockitoBean` for the repository while injecting the real `ReportService` from the Spring context:
 
 ```java
 import java.util.List;
@@ -354,23 +354,23 @@ class ReportServiceSecurityTest {
 }
 ```
 
-Trong ví dụ này:
+In this example:
 
-1. `@SpringJUnitConfig` tạo Spring TestContext và tích hợp JUnit Jupiter.
-2. `@EnableMethodSecurity` bật xử lý `@PreAuthorize`.
-3. `ReportService` vẫn là bean thật do Spring quản lý và được proxy theo cấu hình method security.
-4. `@MockitoBean(enforceOverride = true)` thay đúng bean repository có trong cấu hình.
-5. `@WithMockUser` tạo authentication cho test; authority đúng được phép, authority sai bị từ chối.
+1. `@SpringJUnitConfig` creates the Spring TestContext and integrates JUnit Jupiter.
+2. `@EnableMethodSecurity` enables `@PreAuthorize` processing.
+3. `ReportService` remains a real Spring-managed bean proxied according to method security configuration.
+4. `@MockitoBean(enforceOverride = true)` replaces the exact repository bean defined in the configuration.
+5. `@WithMockUser` provides authentication for the test; the valid authority is allowed and the wrong authority is denied.
 
-Nếu thay chính `ReportService` bằng `@MockitoBean`, method thật có thể không chạy và Spring AOP advice như `@PreAuthorize` không còn được kiểm chứng. Test khi ấy chỉ đang gọi Mockito mock, không chứng minh chính sách method security.
+If you replace `ReportService` itself with `@MockitoBean`, the real method may not execute and Spring AOP advice such as `@PreAuthorize` is no longer tested. The test would only invoke a Mockito mock without proving the method security policy.
 
-## 9. Dùng trong test MVC và WebFlux
+## 9. Using in MVC and WebFlux Tests
 
-Các annotation bean override thuộc Spring TestContext, do đó không có phiên bản Servlet riêng và Reactive riêng. Chúng thay bean trong `ApplicationContext`; phần khác biệt nằm ở HTTP test client và security mutator.
+Bean override annotations belong to Spring TestContext, so there are no separate Servlet and Reactive versions of them. They replace beans in `ApplicationContext`; what differs is the HTTP test client and security mutators.
 
-### 9.1. MVC với `@WebMvcTest` và `MockMvc`
+### 9.1. MVC with `@WebMvcTest` and `MockMvc`
 
-Với controller slice, service thường không được nạp. Có thể mock service để controller được khởi tạo, đồng thời import Security configuration cần kiểm tra:
+In controller slices, services are typically not loaded. You can mock the service so the controller can instantiate while importing the Security configuration under test:
 
 Boot 3.4/3.5:
 
@@ -384,7 +384,7 @@ Boot 4.x:
 import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
 ```
 
-Chỉ dùng một import phù hợp với phiên bản đang chạy. Đoạn test bên dưới là phần thân minh họa; các import Mockito, MockMvc request builder, matcher và Spring Security Test được bổ sung theo ứng dụng.
+Use only the import matching your running version. The test snippet below shows the illustrative body; add Mockito, MockMvc request builder, matcher, and Spring Security Test imports per your application.
 
 ```java
 @WebMvcTest(ReportController.class)
@@ -408,11 +408,11 @@ class ReportControllerTest {
 }
 ```
 
-Ở đây controller và security chain được giữ lại, còn service được mock vì mục tiêu là kiểm tra HTTP mapping/authorization ở lớp web. Nếu cần kiểm tra `@PreAuthorize` trên chính `ReportService`, hãy viết một test khác với service thật như mục 8.
+Here the controller and security chain are preserved, while the service is mocked because the goal is to verify HTTP mapping/authorization at the web layer. To test `@PreAuthorize` on `ReportService` itself, write another test with the real service as in section 8.
 
-### 9.2. Reactive với `@WebFluxTest` và `WebTestClient`
+### 9.2. Reactive with `@WebFluxTest` and `WebTestClient`
 
-Cùng nguyên tắc áp dụng cho WebFlux:
+The same principle applies to WebFlux:
 
 Boot 3.4/3.5:
 
@@ -426,7 +426,7 @@ Boot 4.x:
 import org.springframework.boot.webflux.test.autoconfigure.WebFluxTest;
 ```
 
-Chỉ dùng một import theo phiên bản; ví dụ dưới đây dùng một WebFlux controller:
+Use only the version-appropriate import; the example below tests a WebFlux controller:
 
 ```java
 @WebFluxTest(ReportController.class)
@@ -451,92 +451,92 @@ class ReportControllerTest {
 }
 ```
 
-Đoạn code minh họa cho WebFlux: `ReportController` và `ReportService` là các kiểu của ứng dụng; thêm import Reactor/Mockito/Spring Security Test phù hợp. `@MockitoBean` thay service trong context, còn `mockUser()` là mutator Reactive gắn danh tính vào request. Nếu muốn kiểm tra JWT scope, dùng `mockJwt()` theo đúng cấu hình `SecurityWebFilterChain`.
+This snippet illustrates WebFlux: `ReportController` and `ReportService` are application types; add appropriate Reactor/Mockito/Spring Security Test imports. `@MockitoBean` replaces the service in the context, while `mockUser()` is a Reactive mutator attaching an identity to the request. To test JWT scopes, use `mockJwt()` matching your `SecurityWebFilterChain` configuration.
 
-**Lưu ý khi dùng Boot 4:** package của các annotation test slice và starter MVC/WebFlux đã được tách theo module; tra Boot Reference/Javadoc của phiên bản đang dùng. Điều đó không làm thay đổi package của `@MockitoBean`, vốn vẫn thuộc `org.springframework.test.context.bean.override.mockito`.
+**Note for Boot 4:** packages for test slice annotations and MVC/WebFlux starters were split by module; check the Boot Reference/Javadoc of your version. This does not change `@MockitoBean`'s package, which remains `org.springframework.test.context.bean.override.mockito`.
 
-## 10. AOP proxy, method security và spy
+## 10. AOP Proxies, Method Security, and Spies
 
-Bean override có tác động khác nhau đến Spring AOP:
+Bean overrides affect Spring AOP differently:
 
-- **`@MockitoBean`:** thay trực tiếp bean bằng mock. Mock là đối tượng thay thế và không được bọc bởi các bean post-processor như bean gốc. Vì thế các advice như `@PreAuthorize`, `@Transactional`, `@Cacheable` có thể không còn hiện diện trên bean mock.
-- **`@MockitoSpyBean`:** wrap instance thật bằng spy. Nếu bean bình thường được Spring AOP proxy, proxy vẫn có thể được tạo và bọc quanh spy. Test thường nhận proxy, không nhất thiết nhận trực tiếp đối tượng spy bên trong.
+- **`@MockitoBean`:** directly replaces the bean with a mock. The mock acts as a substitute object and is not wrapped by bean post-processors like the original bean. Consequently, advice such as `@PreAuthorize`, `@Transactional`, and `@Cacheable` may no longer exist on the mocked bean.
+- **`@MockitoSpyBean`:** wraps the real instance with a spy. If the bean is normally proxied by Spring AOP, the proxy can still be created around the spy. The test typically receives the proxy rather than the underlying spy object directly.
 
-Với method security, cách an toàn thường là **giữ service thật và mock repository/client**. Nếu cần spy service thật để kiểm tra lời gọi, xác minh test vẫn đi qua proxy và `@PreAuthorize` vẫn có tác dụng.
+For method security, the safe approach is usually **keeping the real service and mocking repositories/clients**. If you need to spy on the real service to verify invocations, confirm the test still passes through the proxy and `@PreAuthorize` remains effective.
 
-### 10.1. Stub spy có thể kích hoạt logic thật
+### 10.1. Stubbing a Spy Can Trigger Real Logic
 
-Khi dùng:
+When using:
 
 ```java
 when(auditService.record(any())).thenReturn(true);
 ```
 
-Mockito có thể gọi method thật trong lúc cấu hình stub. Nếu method ghi log, ghi database hoặc gửi request, side effect có thể xảy ra trước khi test bắt đầu.
+Mockito may invoke the real method while setting up the stub. If the method writes logs, writes to a database, or sends requests, side effects can occur before the test even runs.
 
-Dùng `doReturn` hoặc `doThrow` để tránh gọi method thật lúc stubbing:
+Use `doReturn` or `doThrow` to avoid calling the real method during stubbing:
 
 ```java
 doReturn(true).when(auditService).record(any());
 doThrow(new IllegalStateException()).when(auditService).flush();
 ```
 
-### 10.2. Spy nằm sau proxy có advice cache
+### 10.2. Spies Behind Proxies with Cache Advice
 
-Nếu bean có `@Cacheable`, việc stubbing trên proxy có thể khiến caching advice lưu kết quả rỗng trong lúc Mockito thiết lập stub. Khi đó các lời gọi sau có thể nhận giá trị cache thay vì đi tới spy.
+If a bean carries `@Cacheable`, stubbing through the proxy may cause caching advice to store an empty result while Mockito configures the stub. Subsequent calls may then receive the cached value instead of reaching the spy.
 
-Nếu gặp tình huống này:
+If you encounter this situation:
 
-1. Kiểm tra bean test đang inject là proxy hay spy target.
-2. Cân nhắc vô hiệu hóa cache trong test bằng `NoOpCacheManager` hoặc test configuration.
-3. Nếu cần stub trực tiếp target, có thể dùng `AopTestUtils.getUltimateTargetObject(...)` theo hướng dẫn Spring Framework.
-4. Chỉ làm vậy khi thực sự hiểu advisor đang bọc bean; không bỏ proxy nếu mục tiêu test là method security hoặc transaction behavior.
+1. Check whether the bean injected into the test is a proxy or the spy target.
+2. Consider disabling caching in tests using `NoOpCacheManager` or test configuration.
+3. If you need to stub the target directly, `AopTestUtils.getUltimateTargetObject(...)` can be used per Spring Framework guidance.
+4. Only do so when you fully understand the advisors wrapping the bean; do not strip proxies if the test targets method security or transaction behavior.
 
-## 11. Scope bean, FactoryBean và reset
+## 11. Bean Scope, FactoryBean, and Reset
 
-### 11.1. Bean không phải singleton
+### 11.1. Non-Singleton Beans
 
-Hành vi với bean prototype/scoped có khác biệt giữa các thế hệ Framework:
+Behavior with prototype/scoped beans differs across Framework generations:
 
-| Phiên bản | `@MockitoBean` | `@MockitoSpyBean` |
+| Version | `@MockitoBean` | `@MockitoSpyBean` |
 |---|---|---|
-| Spring Framework 6.2.x | Chỉ override singleton bean; cố override non-singleton có thể phát sinh exception | Chỉ spy singleton bean; non-singleton không được hỗ trợ |
-| Spring Framework 7.0.x | Non-singleton được thay bằng mock singleton; bean definition được chuyển thành singleton trong test | Non-singleton được chuyển thành singleton khi spy; không thể spy trực tiếp scoped proxy |
+| Spring Framework 6.2.x | Overrides singleton beans only; attempting to override non-singletons may throw an exception | Spies singleton beans only; non-singletons are unsupported |
+| Spring Framework 7.0.x | Non-singletons are replaced with a singleton mock; the bean definition is converted to singleton in the test | Non-singletons are converted to singleton when spied; scoped proxies cannot be spied directly |
 
-Vì vậy, nếu ứng dụng có request/session/prototype scoped bean, không suy luận rằng vòng đời của bean trong test vẫn giống production. Trong Framework 7.0, mock/spy non-singleton có thể bị chuyển thành singleton trong context test; riêng scoped proxy không thể được spy trực tiếp. Đọc đúng Reference/Javadoc theo Framework version và thiết kế test không phụ thuộc vào scope ngoài ý muốn.
+Therefore, if the application has request/session/prototype-scoped beans, do not assume a bean's lifecycle in tests matches production. In Framework 7.0, non-singleton mocks/spies may be converted to singletons in the test context; scoped proxies specifically cannot be spied directly. Read the Reference/Javadoc matching your Framework version and design tests without relying on unintended scopes.
 
-### 11.2. Bean tạo bởi `FactoryBean`
+### 11.2. Beans Created by `FactoryBean`
 
-Khi mock bean do `FactoryBean` tạo ra, Spring thay `FactoryBean` bằng singleton mock có kiểu của **đối tượng do factory tạo ra**. Khi spy, spy được tạo cho object do factory tạo ra, không phải bản thân `FactoryBean`. Điều này quan trọng khi test các client/adapter được tạo qua factory.
+When mocking a bean produced by a `FactoryBean`, Spring replaces the `FactoryBean` with a singleton mock of the type of **the object produced by the factory**. When spying, the spy is created for the factory-produced object, not the `FactoryBean` itself. This matters when testing clients/adapters built via factories.
 
-### 11.3. Reset mock/spy giữa các test
+### 11.3. Resetting Mocks/Spies Between Tests
 
-Mặc định, thuộc tính `reset` dùng `MockReset.AFTER`: mock/spy được reset sau mỗi test method. Việc reset giúp stub và invocation của test trước không rò sang test sau. Chỉ thay đổi reset mode khi có lý do rõ ràng; không viết test phụ thuộc vào lịch sử lời gọi của test khác.
+By default, the `reset` attribute uses `MockReset.AFTER`: mocks/spies are reset after each test method. Resetting prevents stubs and invocations from a previous test from leaking into the next test. Only change the reset mode for a clear reason; never write tests that depend on another test's call history.
 
-## 12. Context cache, nested tests và context hierarchy
+## 12. Context Cache, Nested Tests, and Context Hierarchies
 
-Hai annotation hỗ trợ khai báo trên field và type-level, có thể kế thừa qua superclass, enclosing class của `@Nested`, hoặc dùng như meta-annotation. Type-level declarations có thể lặp lại để đăng ký nhiều bean.
+Both annotations support field-level and type-level declarations, can be inherited from superclasses or enclosing `@Nested` classes, or used as meta-annotations. Type-level declarations are repeatable to register multiple beans.
 
-Các lưu ý:
+Guidelines:
 
-- Dùng tên field và qualifier nhất quán giữa các test class để tránh tạo context cache key khác nhau không cần thiết.
-- Khi dùng `@Nested`, kiểm tra chính sách `@NestedTestConfiguration` để biết annotation được kế thừa hay không.
-- Khi dùng `@ContextHierarchy`, mặc định bean override có thể được áp dụng lên mọi tầng. Dùng `contextName` (Framework 6.2.6+) để giới hạn tầng phù hợp.
-- Nếu cấu hình context thay đổi theo mock/qualifier, cache có thể tạo context mới. Tránh dùng nhiều biến thể tên bean chỉ để đặt tên field khác nhau.
+- Keep field names and qualifiers consistent across test classes to avoid generating unnecessary distinct context cache keys.
+- When using `@Nested`, check `@NestedTestConfiguration` policy to know whether annotations are inherited.
+- When using `@ContextHierarchy`, bean overrides may apply to all levels by default. Use `contextName` (Framework 6.2.6+) to restrict overrides to the right layer.
+- If context configuration varies by mock/qualifier, the cache may create new contexts. Avoid varying bean names merely for different field naming.
 
-## 13. Chuyển từ Boot `@MockBean`/`@SpyBean`
+## 13. Migrating from Boot `@MockBean`/`@SpyBean`
 
-Spring Boot 3.4 đánh dấu `@MockBean` và `@SpyBean` là deprecated từ 3.4.0, với mục tiêu chuyển sang API của Spring Framework. Spring Boot 4 loại bỏ hỗ trợ annotation Boot cũ.
+Spring Boot 3.4 marked `@MockBean` and `@SpyBean` as deprecated since 3.4.0, aiming to transition to Spring Framework's APIs. Spring Boot 4 removes support for the legacy Boot annotations.
 
-| Phiên bản | Hướng xử lý |
+| Version | Migration Path |
 |---|---|
-| Boot 3.0–3.3 | Giữ `@MockBean`/`@SpyBean` hoặc Mockito thủ công; Framework chưa có API mới |
-| Boot 3.4–3.5 | Ưu tiên `@MockitoBean`/`@MockitoSpyBean`; API Boot cũ vẫn tồn tại nhưng deprecated |
-| Boot 4.x | Bắt buộc chuyển sang annotation Framework mới hoặc giải pháp bean override khác |
+| Boot 3.0–3.3 | Keep `@MockBean`/`@SpyBean` or manual Mockito; Framework does not have the new API yet |
+| Boot 3.4–3.5 | Prefer `@MockitoBean`/`@MockitoSpyBean`; legacy Boot API remains available but deprecated |
+| Boot 4.x | Must migrate to the new Framework annotations or another bean override mechanism |
 
-Một khác biệt quan trọng: annotation cũ của Boot từng được dùng trên `@Configuration`/`@TestConfiguration` để khai báo tập mock dùng chung. Annotation Framework mới **không hỗ trợ cách đặt đó**. Thay vào đó, khai báo mock ở type-level trên test class bằng `types` (Framework 6.2.2+) hoặc tạo meta-annotation dùng `@MockitoBean`.
+An important difference: legacy Boot annotations were sometimes placed on `@Configuration`/`@TestConfiguration` to declare shared mock sets. The new Framework annotations **do not support that placement**. Instead, declare mocks at type level on the test class using `types` (Framework 6.2.2+) or create a meta-annotation using `@MockitoBean`.
 
-Ví dụ cấu hình mock dùng chung:
+Example shared mock configuration:
 
 ```java
 @Target(ElementType.TYPE)
@@ -546,7 +546,7 @@ public @interface SharedReportMocks {
 }
 ```
 
-Sau đó dùng:
+Then apply it:
 
 ```java
 @SpringBootTest
@@ -555,7 +555,7 @@ class ReportIntegrationTest {
 }
 ```
 
-Trước khi migrate, tìm các import:
+Before migrating, search for these imports:
 
 ```text
 org.springframework.boot.test.mock.mockito.MockBean
@@ -564,13 +564,13 @@ org.springframework.boot.test.mock.mockito.MockBeans
 org.springframework.boot.test.mock.mockito.SpyBeans
 ```
 
-Rà từng chỗ dùng annotation trên field, class hoặc configuration class. Nếu code cũ khai báo trên configuration class, phải thiết kế lại thành type-level declaration hoặc meta-annotation trên test class; không chỉ đổi tên import.
+Review every usage on fields, classes, or configuration classes. Where legacy code placed declarations on configuration classes, redesign them as type-level declarations or meta-annotations on test classes; do not merely rename imports.
 
-## 14. Dependency và cách xác minh phiên bản
+## 14. Dependencies and Version Verification
 
-Trong dự án Spring Boot, `spring-boot-starter-test` thường cung cấp Spring Test, JUnit Jupiter và Mockito. Với Boot 3.4+ hoặc Boot 4, dùng API Framework mới nếu version `spring-test` hỗ trợ. Với Boot 3.0–3.3, dùng API Boot cũ hoặc Mockito thủ công.
+In Spring Boot projects, `spring-boot-starter-test` normally provides Spring Test, JUnit Jupiter, and Mockito. For Boot 3.4+ or Boot 4, use the new Framework APIs if supported by the `spring-test` version. For Boot 3.0–3.3, use legacy Boot APIs or manual Mockito.
 
-Dự án Framework thuần cần dependency test tương ứng:
+Plain Framework projects need the corresponding test dependencies:
 
 ```kotlin
 dependencies {
@@ -581,7 +581,7 @@ dependencies {
 }
 ```
 
-Các version phải được quản lý bằng BOM/dependency constraints tương thích. Để xác minh version thật:
+Versions must be managed via compatible BOMs/dependency constraints. To verify actual versions:
 
 ```bash
 # Maven
@@ -592,54 +592,54 @@ Các version phải được quản lý bằng BOM/dependency constraints tươn
 ./gradlew dependencyInsight --dependency spring-security-test --configuration testRuntimeClasspath
 ```
 
-Nếu `spring-test` thấp hơn 6.2, import `MockitoBean` sẽ không tồn tại. Nếu `spring-test` là 6.2.0 nhưng code dùng `types` hoặc `contextName`, kiểm tra mốc patch tương ứng ở mục 2.2.
+If `spring-test` is below 6.2, the `MockitoBean` import will not exist. If `spring-test` is 6.2.0 yet the code uses `types` or `contextName`, check the corresponding patch milestones in section 2.2.
 
-## 15. Lỗi thường gặp và cách xử lý
+## 15. Common Errors and Remedies
 
-| Triệu chứng | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible Cause | Remedy |
 |---|---|---|
-| Không tìm thấy `MockitoBean` | Framework dưới 6.2 hoặc `spring-test` không có trong test classpath | Kiểm tra dependency tree; Boot 3.0–3.3 chưa hỗ trợ |
-| Không nhận thuộc tính `types` | Framework patch cũ hơn mốc hỗ trợ | Dùng field-level declaration hoặc nâng lên 6.2.2/6.2.3 tương ứng |
-| Không nhận `contextName` | Framework dưới 6.2.6 | Bỏ thuộc tính hoặc nâng patch |
-| Spy không tạo được | Bean thật chưa tồn tại hoặc có nhiều candidate | Nạp đúng context, qualifier/name, chỉ rõ bean duy nhất |
-| Mock không thay bean production | Dependency được đăng ký trực tiếp chứ không phải bean, hoặc type/qualifier sai | Kiểm tra ApplicationContext và bean definition |
-| Mock xuất hiện cạnh dependency hiện có | Dependency không phải bean được quản lý | Dùng bean registration phù hợp hoặc mock đúng abstraction |
-| Method security không chạy | Đã mock chính service có `@PreAuthorize` | Giữ service thật, mock repository/client |
-| Spy gây side effect khi stub | Dùng `when(spy.method())` | Dùng `doReturn`/`doThrow` hoặc thiết kế collaborator an toàn |
-| Mock/spy làm context cache tăng | Field name/qualifier khác nhau giữa test class | Chuẩn hóa tên và qualifier |
-| Boot 4 báo không tìm thấy `@MockBean` | Annotation Boot cũ đã bị loại bỏ | Dùng `@MockitoBean` từ Spring Test |
-| Scoped bean test có hành vi khác production | Semantics non-singleton khác theo Framework version | Đọc tài liệu đúng version; không phụ thuộc scope trong test override |
+| Cannot find `MockitoBean` | Framework below 6.2 or `spring-test` missing from test classpath | Inspect dependency tree; Boot 3.0–3.3 does not support it |
+| `types` attribute unrecognized | Framework patch older than supporting milestone | Use field-level declarations or upgrade to 6.2.2/6.2.3 accordingly |
+| `contextName` unrecognized | Framework below 6.2.6 | Remove attribute or upgrade patch |
+| Spy cannot be created | Real bean does not exist or multiple candidates exist | Load right context, add qualifier/name, specify unique bean |
+| Mock does not replace production bean | Dependency registered directly rather than as a bean, or wrong type/qualifier | Inspect ApplicationContext and bean definitions |
+| Mock appears alongside existing dependency | Dependency is not a managed bean | Use proper bean registration or mock the right abstraction |
+| Method security does not execute | Mocked the `@PreAuthorize` service itself | Keep the real service, mock repositories/clients |
+| Spy triggers side effects when stubbed | Used `when(spy.method())` | Use `doReturn`/`doThrow` or design safe collaborators |
+| Mocks/spies inflate context cache | Different field names/qualifiers across test classes | Standardize names and qualifiers |
+| Boot 4 reports `@MockBean` not found | Legacy Boot annotation was removed | Use `@MockitoBean` from Spring Test |
+| Scoped bean behaves differently from production | Non-singleton semantics differ across Framework versions | Read version-matched docs; avoid relying on scopes in test overrides |
 
-## 16. Bài tập thực hành
+## 16. Practice Exercise
 
-Giả sử một dịch vụ báo cáo có:
+Suppose a reporting service has:
 
-- `ReportService.findAll()` được bảo vệ bởi `@PreAuthorize("hasAuthority('SCOPE_reports.read')")`.
-- `ReportRepository` truy xuất dữ liệu.
-- `AuditTrail` ghi nhận hoạt động.
-- API MVC và WebFlux đều dùng chung service layer.
+- `ReportService.findAll()` protected by `@PreAuthorize("hasAuthority('SCOPE_reports.read')")`.
+- `ReportRepository` accessing data.
+- `AuditTrail` recording activity.
+- Both MVC and WebFlux APIs sharing the service layer.
 
-Thực hiện:
+Complete the following:
 
-1. Xác định version `spring-test` của dự án. Nếu dưới 6.2, giải thích vì sao không thể import `@MockitoBean`.
-2. Với Framework 6.2.0, viết field-level `@MockitoBean` cho repository và kiểm thử method security bằng service thật.
-3. Với Framework 6.2.2+, tạo type-level mock bằng `types`; với 6.2.6+, thử `contextName` trong context hierarchy.
-4. Dùng `@MockitoSpyBean` cho `AuditTrail`, xác minh method được gọi và dùng `doReturn` nếu cần stub.
-5. Viết một MVC slice dùng mock service để kiểm tra HTTP authorization; viết một Reactive test dùng `mockUser()` hoặc `mockJwt()`.
-6. Thay thử `ReportService` thật bằng mock và giải thích tại sao test không còn chứng minh được `@PreAuthorize`.
-7. Nếu dự án nâng từ Boot 3.3 lên 3.4 hoặc Boot 4, liệt kê import, annotation target và dependency cần thay đổi.
+1. Check your project's `spring-test` version. If below 6.2, explain why `@MockitoBean` cannot be imported.
+2. On Framework 6.2.0, write a field-level `@MockitoBean` for the repository and test method security using the real service.
+3. On Framework 6.2.2+, create a type-level mock using `types`; on 6.2.6+, experiment with `contextName` in a context hierarchy.
+4. Use `@MockitoSpyBean` for `AuditTrail`, verify a method invocation, and use `doReturn` when stubbing is needed.
+5. Write an MVC slice using a mocked service to check HTTP authorization; write a Reactive test using `mockUser()` or `mockJwt()`.
+6. Try replacing the real `ReportService` with a mock and explain why the test no longer proves `@PreAuthorize`.
+7. If the project upgrades from Boot 3.3 to 3.4 or Boot 4, list the imports, annotation targets, and dependencies that must change.
 
-**Tiêu chí hoàn thành:** người học xác định đúng API theo version, chọn mock hay spy theo mục đích, giữ nguyên bean security cần kiểm chứng và phân biệt test HTTP với test method security.
+**Completion criteria:** the learner selects the right API for the version, chooses mock vs. spy purposefully, preserves the security beans under verification, and distinguishes HTTP tests from method security tests.
 
-## 17. Tài liệu tham khảo chính thức
+## 17. Official References
 
-- [Spring Framework 6.2 — `@MockitoBean` và `@MockitoSpyBean`](https://docs.spring.io/spring-framework/reference/6.2/testing/annotations/integration-spring/annotation-mockitobean.html): cách khai báo, chọn bean, override strategy và giới hạn.
-- [Spring Framework 6.2 — `@MockitoBean` Javadoc](https://docs.spring.io/spring-framework/docs/6.2.x/javadoc-api/org/springframework/test/context/bean/override/mockito/MockitoBean.html): thuộc tính và mốc `Since` của `types`/`contextName`.
-- [Spring Framework 6.2 — `@MockitoSpyBean` Javadoc](https://docs.spring.io/spring-framework/docs/6.2.x/javadoc-api/org/springframework/test/context/bean/override/mockito/MockitoSpyBean.html): spy candidate, thuộc tính và mốc patch.
-- [Spring Framework 7.0 — Bean overriding in tests](https://docs.spring.io/spring/reference/7.0/testing/testcontext-framework/bean-overriding.html): cơ chế bean override trong Framework 7.
-- [Spring Framework 7.0 — `@MockitoBean`/`@MockitoSpyBean`](https://docs.spring.io/spring/reference/7.0/testing/annotations/integration-spring/annotation-mockitobean.html): AOP proxy và semantics scoped bean ở Framework 7.
-- [Spring Boot 3.4 Release Notes](https://github.com/spring-projects/spring-boot/wiki/Spring-Boot-3.4-Release-Notes): deprecated `@MockBean`/`@SpyBean`.
-- [Spring Boot 4.0 Migration Guide](https://github.com/spring-projects/spring-boot/wiki/Spring-Boot-4.0-Migration-Guide): loại bỏ annotation Boot cũ và cách chuyển sang API Framework.
-- [Spring Security — Servlet Testing](https://docs.spring.io/spring-security/reference/servlet/test/index.html) và [Reactive Testing](https://docs.spring.io/spring-security/reference/reactive/test/index.html): kết hợp mock bean với authentication/authorization test.
+- [Spring Framework 6.2 — `@MockitoBean` and `@MockitoSpyBean`](https://docs.spring.io/spring-framework/reference/6.2/testing/annotations/integration-spring/annotation-mockitobean.html): declaration styles, bean selection, override strategies, and limitations.
+- [Spring Framework 6.2 — `@MockitoBean` Javadoc](https://docs.spring.io/spring-framework/docs/6.2.x/javadoc-api/org/springframework/test/context/bean/override/mockito/MockitoBean.html): attributes and `Since` milestones for `types`/`contextName`.
+- [Spring Framework 6.2 — `@MockitoSpyBean` Javadoc](https://docs.spring.io/spring-framework/docs/6.2.x/javadoc-api/org/springframework/test/context/bean/override/mockito/MockitoSpyBean.html): spy candidates, attributes, and patch milestones.
+- [Spring Framework 7.0 — Bean overriding in tests](https://docs.spring.io/spring/reference/7.0/testing/testcontext-framework/bean-overriding.html): bean override mechanics in Framework 7.
+- [Spring Framework 7.0 — `@MockitoBean`/`@MockitoSpyBean`](https://docs.spring.io/spring/reference/7.0/testing/annotations/integration-spring/annotation-mockitobean.html): AOP proxies and scoped bean semantics in Framework 7.
+- [Spring Boot 3.4 Release Notes](https://github.com/spring-projects/spring-boot/wiki/Spring-Boot-3.4-Release-Notes): deprecation of `@MockBean`/`@SpyBean`.
+- [Spring Boot 4.0 Migration Guide](https://github.com/spring-projects/spring-boot/wiki/Spring-Boot-4.0-Migration-Guide): removal of legacy Boot annotations and migration to Framework APIs.
+- [Spring Security — Servlet Testing](https://docs.spring.io/spring-security/reference/servlet/test/index.html) and [Reactive Testing](https://docs.spring.io/spring-security/reference/reactive/test/index.html): combining bean mocks with authentication/authorization testing.
 
-> **Ghi nhớ:** chỉ dùng `@MockitoBean`/`@MockitoSpyBean` khi `spring-test` trong test classpath đã hỗ trợ chúng. Mock collaborator để cô lập test; giữ bean có `@PreAuthorize` hoặc logic cần kiểm chứng ở dạng Spring-managed bean thật.
+> **Remember:** only use `@MockitoBean`/`@MockitoSpyBean` when `spring-test` on the test classpath already supports them. Mock collaborators to isolate tests; keep beans with `@PreAuthorize` or logic under verification as real Spring-managed beans.

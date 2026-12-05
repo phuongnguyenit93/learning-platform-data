@@ -1,18 +1,18 @@
-# Thu thập node và relationship bằng COLLECT
+# Collecting Nodes and Relationships with COLLECT
 
-Trong Cypher, `collect()` gom các giá trị từ nhiều dòng kết quả thành một danh sách. Với đồ thị Neo4j, giá trị được gom có thể là property, node, relationship, path hoặc map do truy vấn tạo ra. Đây là cách hữu ích để tạo một kết quả tổng hợp cho một node gốc, ví dụ hồ sơ tác giả kèm danh sách sách đã viết và giải thưởng đã nhận.
+In Cypher, `collect()` gathers values from multiple result rows into a list. For a Neo4j graph, the collected values can be properties, nodes, relationships, paths, or maps constructed by the query. This is a useful way to produce an aggregated result for a root node, such as an author profile together with a list of written books and received awards.
 
-Khi dùng Spring Data Neo4j (SDN), cần chú ý rằng `collect()` thay đổi hình dạng kết quả: thay vì một dòng cho mỗi relationship, truy vấn có thể trả một dòng chứa các danh sách. Nếu cần ánh xạ danh sách đó thành DTO hoặc cấu trúc đọc riêng, `Neo4jClient` cho phép chuyển từng phần tử trong record. Nếu cần SDN ánh xạ entity graph, hãy trả về đúng các node và relationship mà mapping cần; đừng giả định mọi cột list do `collect()` tạo ra sẽ tự động trở thành thuộc tính `@Relationship` của entity.
+When using Spring Data Neo4j (SDN), note that `collect()` changes the shape of the result: instead of one row per relationship, the query can return a single row containing lists. If you need to map that list to a DTO or a custom read structure, `Neo4jClient` lets you convert each element in the record. If you want SDN to map an entity graph, return the exact nodes and relationships that the mapping expects; do not assume every list column produced by `collect()` will automatically become an `@Relationship` property on an entity.
 
-## 1. collect() gom dữ liệu theo nhóm
+## 1. collect() Aggregates Data by Group
 
-Giả sử một tác giả viết nhiều sách:
+Suppose an author wrote multiple books:
 
 ~~~text
 (Author)-[:WROTE]->(Book)
 ~~~
 
-Truy vấn cơ bản:
+Basic query:
 
 ~~~cypher
 MATCH (author:Author)-[:WROTE]->(book:Book)
@@ -20,13 +20,13 @@ RETURN author.id AS authorId,
        collect(book.title) AS bookTitles
 ~~~
 
-Cypher trả về một dòng cho mỗi `authorId`, trong đó `bookTitles` là danh sách tên sách của tác giả đó. Những biểu thức không nằm trong hàm tổng hợp, như `author.id`, trở thành khóa nhóm. Nếu truy vấn chỉ trả `collect(book.title)` mà không có biểu thức thường khác, tất cả dòng phù hợp được gom thành một danh sách.
+Cypher returns one row per `authorId`, where `bookTitles` is the list of book titles for that author. Expressions outside aggregate functions, such as `author.id`, become grouping keys. If the query returns only `collect(book.title)` with no other regular expressions, all matching rows are gathered into a single list.
 
-`collect(expression)` bỏ qua giá trị `null`. Nếu không có giá trị nào để gom trong một nhóm tổng hợp, kết quả danh sách là rỗng. Hành vi này hữu ích khi muốn trả danh sách rỗng thay vì một phần tử null.
+`collect(expression)` ignores `null` values. If there are no values to collect in an aggregation group, the resulting list is empty. This behavior is helpful when you want to return an empty list instead of a null element.
 
-## 2. Thu thập node và relationship riêng biệt
+## 2. Collecting Nodes and Relationships Separately
 
-Có thể gom node đích và relationship thành hai danh sách riêng:
+You can collect target nodes and relationships into two separate lists:
 
 ~~~cypher
 MATCH (author:Author {id: $authorId})-[written:WROTE]->(book:Book)
@@ -35,15 +35,15 @@ RETURN author,
        collect(written) AS writingRelationships
 ~~~
 
-Trong kết quả:
+In the result:
 
-- `author` là node gốc.
-- `books` là danh sách các node `Book` ở đầu đích.
-- `writingRelationships` là danh sách relationship `WROTE`, bao gồm các property trên relationship nếu có.
+- `author` is the root node.
+- `books` is the list of `Book` nodes at the target end.
+- `writingRelationships` is the list of `WROTE` relationships, including properties on the relationships if present.
 
-Nếu có thể tồn tại nhiều relationship cùng kiểu giữa cùng một cặp node, `collect(book)` có thể chứa cùng một node nhiều lần vì mỗi dòng được tạo bởi một relationship. Khi chỉ cần mỗi node một lần, dùng `collect(DISTINCT book)`. Với relationship, chỉ dùng `DISTINCT` khi muốn loại bỏ các relationship trùng theo định danh graph; hai relationship khác nhau có cùng property vẫn là hai relationship riêng.
+If multiple relationships of the same type can exist between the same pair of nodes, `collect(book)` may include the same node multiple times because each row is produced by a relationship. When you only need each node once, use `collect(DISTINCT book)`. For relationships, use `DISTINCT` only when you want to remove duplicate relationships by graph identity; two distinct relationships with identical properties are still two separate relationships.
 
-Ví dụ:
+Example:
 
 ~~~cypher
 MATCH (author:Author {id: $authorId})-[written:WROTE]->(book:Book)
@@ -51,24 +51,24 @@ RETURN collect(DISTINCT book) AS distinctBooks,
        collect(written) AS allWritingRelationships
 ~~~
 
-Truy vấn này thể hiện rõ hai khái niệm: số node sách khác nhau và số relationship viết sách thực tế. Chúng không nhất thiết bằng nhau.
+This query clearly distinguishes two concepts: the number of distinct book nodes and the actual number of writing relationships. They are not necessarily equal.
 
-## 3. Thu thập path khi cần giữ cấu trúc đường đi
+## 3. Collecting Paths When Preserving Traversal Structure
 
-Nếu cần giữ cả chuỗi node và relationship theo đúng thứ tự trên đường đi, có thể gom path:
+If you need to preserve the sequence of nodes and relationships in order along a traversal, you can collect paths:
 
 ~~~cypher
 MATCH path = (author:Author {id: $authorId})-[:WROTE]->(book:Book)
 RETURN collect(path) AS writingPaths
 ~~~
 
-Mỗi phần tử trong `writingPaths` là một path gồm node và relationship theo thứ tự. Path hữu ích khi kết quả cần giữ cấu trúc của tuyến đi, thay vì chỉ cần danh sách node hoặc relationship tách rời.
+Each element in `writingPaths` is a path containing nodes and relationships in sequence. Paths are useful when the result must preserve the structure of the traversal rather than just separate lists of nodes or relationships.
 
-Path có thể chứa nhiều dữ liệu hơn DTO tóm tắt. Nếu giao diện chỉ cần mã và tên sách, hãy trả `collect({id: book.id, title: book.title})` hoặc projection tương đương thay vì thu thập toàn bộ path.
+Paths can contain more data than a summary DTO needs. If the UI only requires book IDs and titles, return `collect({id: book.id, title: book.title})` or an equivalent projection instead of collecting full paths.
 
-## 4. Gom map để tạo DTO cho một use case
+## 4. Collecting Maps to Build a DTO for a Use Case
 
-Một cách phổ biến là gom các map chứa đúng trường cần thiết. Ví dụ hồ sơ tác giả cần danh sách sách kèm vai trò trên relationship:
+A common pattern is collecting maps that contain only the required fields. For example, an author profile needs a list of books along with each role from the relationship:
 
 ~~~cypher
 MATCH (author:Author {id: $authorId})-[written:WROTE]->(book:Book)
@@ -81,9 +81,9 @@ RETURN author.id AS authorId,
        }) AS works
 ~~~
 
-Mỗi phần tử của `works` là một map được tạo trong kết quả truy vấn. Map không tự trở thành property lồng nhau trên node `Author`; nó chỉ là cấu trúc trả về của câu Cypher.
+Each element of `works` is a map constructed in the query result. The map does not become a nested property on the `Author` node; it is simply the return structure of the Cypher query.
 
-Có thể dùng `Neo4jClient` để ánh xạ danh sách map này thành DTO có kiểu rõ ràng:
+You can use `Neo4jClient` to map this list of maps into a strongly typed DTO:
 
 ~~~java
 import java.util.List;
@@ -133,13 +133,13 @@ public class AuthorReadService {
 }
 ~~~
 
-`asList(...)` chuyển từng phần tử của list Cypher thành `WorkView`. Alias ở phần `RETURN` phải khớp với những trường mà mapper đọc. Ví dụ giả định `authorId`, `authorName`, `bookId`, `title` và `role` luôn có giá trị; nếu property có thể vắng mặt, hãy kiểm tra null trước khi gọi `asString()` hoặc `asLong()`.
+`asList(...)` converts each element of the Cypher list into a `WorkView`. The aliases in `RETURN` must match the fields read by the mapper. This example assumes `authorId`, `authorName`, `bookId`, `title`, and `role` always have values; if any property can be absent, check for null before calling `asString()` or `asLong()`.
 
-Nếu cần nhiều tác giả, có thể đổi truy vấn để trả nhiều hàng và dùng `.all()` thay cho `.one()`, đồng thời đổi kiểu trả về thành `List<AuthorWorksView>`. Nếu một tác giả không có sách và vẫn cần một hồ sơ với `works` rỗng, cần thiết kế truy vấn để giữ lại node gốc.
+If you need multiple authors, you can adjust the query to return multiple rows and use `.all()` instead of `.one()`, while changing the return type to `List<AuthorWorksView>`. If an author has no books and you still want a profile with an empty `works` list, design the query to preserve the root node.
 
-## 5. Dùng OPTIONAL MATCH để giữ node gốc không có quan hệ
+## 5. Using OPTIONAL MATCH to Keep a Root Node Without Relationships
 
-Với `MATCH` thông thường, tác giả không có relationship `WROTE` sẽ không xuất hiện trong kết quả. Nếu muốn trả hồ sơ tác giả với danh sách sách rỗng, dùng `OPTIONAL MATCH`:
+With a regular `MATCH`, an author without any `WROTE` relationships will not appear in the result. If you want to return the author profile with an empty book list, use `OPTIONAL MATCH`:
 
 ~~~cypher
 MATCH (author:Author {id: $authorId})
@@ -152,9 +152,9 @@ RETURN author.id AS authorId,
        }) AS books
 ~~~
 
-`OPTIONAL MATCH` giữ dòng tác giả và đặt các biến `written`, `book` thành null khi không có quan hệ. `collect()` bỏ qua biểu thức null, nhưng map literal có các trường null vẫn là một map không-null. Do đó, ví dụ trên có thể tạo danh sách chứa một map mà `bookId` và `title` đều null.
+`OPTIONAL MATCH` keeps the author row and sets `written` and `book` to null when no relationship exists. `collect()` skips null expressions, but a map literal whose fields are null is still a non-null map. Therefore, the example above can produce a list containing one map where both `bookId` and `title` are null.
 
-Để tránh phần tử giả đó, dùng điều kiện lọc trong biểu thức được gom hoặc lọc danh sách sau khi thu thập. Một cách rõ ràng là:
+To avoid that dummy element, filter inside the collected expression or filter the list after collecting. A clear way is:
 
 ~~~cypher
 MATCH (author:Author {id: $authorId})
@@ -172,11 +172,11 @@ RETURN author.id AS authorId,
        works
 ~~~
 
-`CASE` trả về null khi không có sách; `collect()` bỏ qua null, nên `works` là danh sách rỗng. Cách viết này giúp kết quả có hình dạng nhất quán dù node gốc không có relationship.
+`CASE` returns null when there is no book; `collect()` ignores null, so `works` is an empty list. This approach ensures a consistent result shape even when the root node has no relationships.
 
-## 6. Tránh nhân chéo khi thu thập nhiều loại relationship
+## 6. Avoiding Cross Multiplication When Collecting Multiple Relationship Types
 
-Một lỗi thường gặp là khớp nhiều nhánh quan hệ trong cùng một `MATCH`. Ví dụ một tác giả có ba sách và hai giải thưởng:
+A common mistake is matching multiple relationship branches in the same `MATCH`. For example, an author has three books and two awards:
 
 ~~~cypher
 MATCH (author:Author {id: $authorId})-[:WROTE]->(book:Book)
@@ -185,9 +185,9 @@ RETURN collect(book) AS books,
        collect(award) AS awards
 ~~~
 
-Hai nhánh được khớp đồng thời tạo ra tối đa sáu dòng (3 sách × 2 giải). Vì thế, danh sách `books` có thể lặp mỗi sách hai lần và `awards` có thể lặp mỗi giải ba lần. `collect(DISTINCT ...)` có thể loại bỏ bản ghi lặp nếu chỉ cần các node khác nhau, nhưng nó không giải quyết mọi trường hợp khi relationship song song có ý nghĩa riêng.
+Matching both branches simultaneously produces up to six rows (3 books × 2 awards). As a result, `books` may repeat each book twice and `awards` may repeat each award three times. `collect(DISTINCT ...)` can eliminate duplicates if you only need distinct nodes, but it does not solve every case when parallel relationships carry their own meaning.
 
-Cách tách từng nhánh bằng subquery giúp mỗi danh sách được tổng hợp độc lập:
+Splitting each branch into a subquery lets each list be aggregated independently:
 
 ~~~cypher
 MATCH (author:Author {id: $authorId})
@@ -214,11 +214,11 @@ RETURN author.id AS authorId,
        awards
 ~~~
 
-Mỗi subquery tổng hợp một nhánh và trả về một hàng cho tác giả. Vì thế, `works` và `awards` không nhân chéo với nhau. Các subquery dùng `MATCH` bên trong vẫn trả về danh sách rỗng khi không có kết quả do phép tổng hợp không có grouping key; nếu truy vấn con còn trả thêm biểu thức không tổng hợp, cần xem lại cách nhóm để không làm mất dòng tác giả.
+Each subquery aggregates one branch and returns one row for the author. Thus, `works` and `awards` do not cross-multiply each other. The subqueries using `MATCH` inside still return an empty list when there are no matches because the aggregation has no grouping key; if a subquery also returns non-aggregated expressions, review the grouping so you do not drop the author row.
 
-## 7. Sắp xếp phần tử trước khi collect
+## 7. Sorting Elements Before Collecting
 
-Thứ tự của danh sách thu thập cần được xác định rõ. Nếu thứ tự có ý nghĩa nghiệp vụ, sắp xếp các dòng trước bước `collect()`:
+The order of a collected list should be clearly defined. If ordering has business meaning, sort rows before the `collect()` step:
 
 ~~~cypher
 MATCH (author:Author {id: $authorId})-[written:WROTE]->(book:Book)
@@ -233,13 +233,13 @@ WITH author,
 RETURN author.id AS authorId, works
 ~~~
 
-`ORDER BY` trên `WITH` sắp xếp các dòng đầu vào của bước tổng hợp tiếp theo. Nhờ vậy, list được gom theo thứ tự position rồi title. Không dựa vào thứ tự ngẫu nhiên của kết quả Neo4j nếu danh sách cần ổn định giữa các lần chạy.
+`ORDER BY` on `WITH` sorts the input rows for the next aggregation step. As a result, the list is collected in order of position and then title. Do not rely on arbitrary Neo4j result ordering if the list must remain deterministic across runs.
 
-Nếu `position` có thể trùng, hãy thêm tiêu chí phụ ổn định như `book.id` để thứ tự xác định.
+If `position` can collide, add a stable tie-breaker such as `book.id` so the order is deterministic.
 
-## 8. Thu thập node và relationship qua Neo4jClient
+## 8. Collecting Nodes and Relationships via Neo4jClient
 
-Khi cần giữ các phần tử graph gốc thay vì biến chúng thành map scalar, có thể dùng `Neo4jClient` và đọc từng phần tử list bằng kiểu của Neo4j Driver:
+When you need to preserve the raw graph elements rather than turning them into scalar maps, you can use `Neo4jClient` and read each list element using Neo4j Driver types:
 
 ~~~java
 import java.util.List;
@@ -270,22 +270,22 @@ public Optional<AuthorGraphParts> loadGraphParts(String authorId) {
 }
 ~~~
 
-Đoạn mã này trả về các kiểu graph của Driver (`Node`, `Relationship`), không phải entity SDN `Book` hay `Author`. Nó phù hợp với lớp adapter hoặc công cụ phân tích cần truy cập trực tiếp dữ liệu graph. Nếu service nghiệp vụ cần domain object, hãy ánh xạ các property cần thiết sang DTO hoặc dùng cơ chế mapping của SDN với hình dạng kết quả tương thích.
+This snippet returns Driver graph types (`Node`, `Relationship`), not SDN entities `Book` or `Author`. It is well suited for adapter layers or analysis tools that need direct access to graph data. If the business service needs domain objects, map the required properties into a DTO or use SDN's mapping mechanism with a compatible result shape.
 
-## 9. Khi nào không nên dùng collect()?
+## 9. When Should You Avoid collect()?
 
-`collect()` gom tất cả phần tử của mỗi nhóm vào bộ nhớ để tạo một list. Với node có hàng chục nghìn relationship, một danh sách lớn có thể làm tăng bộ nhớ, thời gian truy vấn và kích thước response.
+`collect()` gathers every element of each group into memory to build a list. For nodes with tens of thousands of relationships, a large list can increase memory usage, query latency, and response size.
 
-Nên cân nhắc:
+Consider the following:
 
-- Dùng `count()` nếu chỉ cần số lượng.
-- Dùng `collect(DISTINCT ...)` nếu thực sự cần các giá trị duy nhất.
-- Lọc node và relationship trước khi gom.
-- Giới hạn số dòng trước bước tổng hợp nếu use case chỉ cần top-N, đồng thời đặt `ORDER BY` rõ ràng.
-- Phân trang danh sách lớn bằng truy vấn riêng thay vì trả toàn bộ collection trong một hồ sơ.
-- Chia các nhánh quan hệ bằng subquery để tránh nhân chéo và dữ liệu lặp.
+- Use `count()` if you only need the count.
+- Use `collect(DISTINCT ...)` when you genuinely need unique values.
+- Filter nodes and relationships before collecting.
+- Limit the number of rows before aggregation if the use case only needs top-N, and specify an explicit `ORDER BY`.
+- Paginate large lists with a separate query instead of returning the entire collection inside one profile.
+- Split relationship branches using subqueries to avoid cross multiplication and duplicate data.
 
-Ví dụ chỉ lấy năm cuốn sách mới nhất theo năm xuất bản:
+Example returning only the five newest books by publication year:
 
 ~~~cypher
 MATCH (author:Author {id: $authorId})-[:WROTE]->(book:Book)
@@ -299,15 +299,15 @@ RETURN collect({
 }) AS latestBooks
 ~~~
 
-Danh sách này là top năm theo tiêu chí đã sắp xếp, không phải toàn bộ sách của tác giả. Không dùng nó làm trạng thái đầy đủ để đồng bộ collection relationship của entity.
+This list is the top five according to the sort criteria, not all of the author's books. Do not use it as the complete state for synchronizing an entity's relationship collection.
 
-## 10. Bài tập tự kiểm tra
+## 10. Self-Check Exercises
 
-1. `collect(book)` khác `collect(book.title)` ở kiểu dữ liệu và mục đích ra sao?
-2. Vì sao `collect(DISTINCT book)` có thể có số phần tử ít hơn `collect(book)`?
-3. Khi dùng `OPTIONAL MATCH`, vì sao `collect({id: book.id})` có thể tạo một map chứa null thay vì list rỗng?
-4. Hai nhánh relationship trong cùng một `MATCH` có thể làm nhân chéo kết quả như thế nào?
-5. Làm thế nào để giữ thứ tự phần tử trong list được gom?
-6. Khi nào nên dùng `Neo4jClient` để ánh xạ list node/relationship sang DTO thay vì cố ánh xạ trực tiếp thành entity?
+1. How do `collect(book)` and `collect(book.title)` differ in data type and purpose?
+2. Why can `collect(DISTINCT book)` have fewer elements than `collect(book)`?
+3. When using `OPTIONAL MATCH`, why can `collect({id: book.id})` produce a map containing nulls instead of an empty list?
+4. How can two relationship branches in the same `MATCH` cross-multiply results?
+5. How can you preserve element ordering in a collected list?
+6. When should you use `Neo4jClient` to map lists of nodes/relationships to a DTO instead of trying to map them directly to an entity?
 
-Khi hoàn thành bài học, bạn cần biết cách gom node, relationship, path hoặc map bằng `collect()`, hiểu grouping và xử lý null/duplicate, đồng thời chọn cách ánh xạ kết quả phù hợp với SDN. Điều đó giúp tạo các kết quả đồ thị tổng hợp rõ ràng mà vẫn kiểm soát được kích thước dữ liệu và chi phí truy vấn.
+After completing this lesson, you should know how to collect nodes, relationships, paths, or maps using `collect()`, understand grouping and null/duplicate handling, and choose the right result mapping approach for SDN. This helps produce clean aggregated graph results while keeping data size and query cost under control.

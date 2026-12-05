@@ -1,27 +1,27 @@
-# Cache hoặc snapshot graph khi cần
+# Caching or Snapshotting the Graph When Needed
 
-## 1. Bài toán: không phải request nào cũng cần phân tích lại module graph
+## 1. Problem: Not Every Request Needs to Re-Analyze the Module Graph
 
-Spring Modulith có thể xuất cấu trúc application module qua Actuator endpoint `/actuator/modulith`. Graph này mô tả các module được phát hiện, package gốc và dependency giữa chúng. Trong một ứng dụng Spring Boot, cấu trúc đó chủ yếu được suy ra từ mã nguồn, annotation và cấu hình phát hiện module.
+Spring Modulith can expose the application module structure via the `/actuator/modulith` Actuator endpoint. This graph describes detected modules, their base packages, and dependencies between them. In a Spring Boot application, that structure is primarily derived from source code, annotations, and module detection configuration.
 
-Giả sử `shop-service` có các module `order`, `payment`, `inventory` và `notification`. Nhóm kiến trúc muốn hiển thị module graph trên trang vận hành; hệ thống giám sát có thể đọc graph nhiều lần; một pipeline triển khai muốn lưu lại snapshot để so sánh giữa các phiên bản.
+Suppose `shop-service` has `order`, `payment`, `inventory`, and `notification` modules. The architecture team wants to display the module graph on an operations dashboard; monitoring systems may read the graph repeatedly; a deployment pipeline wants to archive snapshots to compare across versions.
 
-Nếu mỗi lần đọc lại quét classpath và dựng mô hình từ đầu, thao tác có thể tốn thời gian và tài nguyên hơn cần thiết. Nhưng nếu cache không có quy tắc hết hạn hoặc snapshot không gắn với phiên bản artifact, người xem có thể đọc nhầm graph cũ sau khi code đã thay đổi.
+Scanning the classpath and building the model from scratch on every read can consume more time and resources than necessary. Yet if a cache lacks expiration rules or snapshots are not tagged with the artifact version, viewers can end up reading a stale graph after the code has changed.
 
-Bài **“Cache hoặc snapshot graph khi cần”** thuộc chương **Actuator và vận hành** của **SPRING_MODULITH_DOCUMENTATION_OBSERVABILITY**. Module này hướng dẫn dùng Spring Modulith tạo tài liệu ranh giới application module và quan sát tương tác giữa các phần trong Spring Boot qua module graph, Actuator, event metrics, tracing và context propagation.
+The lesson **"Caching or Snapshotting the Graph When Needed"** belongs to the **Actuator and Operations** chapter of **SPRING_MODULITH_DOCUMENTATION_OBSERVABILITY**. This module guides you through using Spring Modulith to document application module boundaries and observe interactions across parts of a Spring Boot application via module graphs, Actuator, event metrics, tracing, and context propagation.
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-1. Hiểu khi nào nên dùng mô hình module được khởi tạo và giữ trong runtime.
-2. Phân biệt cache đối tượng `ApplicationModules` với snapshot JSON của graph.
-3. Biết Spring Modulith cung cấp sẵn `ApplicationModulesRuntime` và `ApplicationModulesEndpoint.precomputed(...)`.
-4. Xuất graph bằng `ApplicationModulesExporter` để lưu snapshot hoặc so sánh phiên bản.
-5. Hiểu vai trò của AOT metadata `META-INF/spring-modulith/application-modules.json`.
-6. Thiết kế cache key, thời điểm tạo snapshot và quy tắc làm mới mà không hiển thị graph lỗi thời.
+1. Understand when to use a module model initialized and held at runtime.
+2. Distinguish caching an `ApplicationModules` object from a JSON snapshot of the graph.
+3. Know that Spring Modulith provides `ApplicationModulesRuntime` and `ApplicationModulesEndpoint.precomputed(...)`.
+4. Export the graph with `ApplicationModulesExporter` to store snapshots or compare versions.
+5. Understand the role of AOT metadata `META-INF/spring-modulith/application-modules.json`.
+6. Design cache keys, snapshot creation timing, and refresh rules without serving stale graphs.
 
-## 2. Module graph được tạo từ đâu?
+## 2. Where Does the Module Graph Come From?
 
-Spring Modulith xây dựng `ApplicationModules` từ cấu trúc package, kiểu Java, annotation module và các quy tắc phát hiện module. Ví dụ:
+Spring Modulith builds `ApplicationModules` from package structure, Java types, module annotations, and module detection rules. For example:
 
 ```text
 com.example.shop
@@ -36,75 +36,75 @@ com.example.shop
     └── NotificationService.java
 ```
 
-Với cấu trúc và quy tắc phát hiện mặc định, Spring Modulith phân tích các package module và dependency tĩnh giữa chúng. Mô hình có thể được tạo bằng:
+With default structure and detection rules, Spring Modulith analyzes module packages and static dependencies between them. The model can be constructed via:
 
 ```java
 ApplicationModules modules = ApplicationModules.of(ShopApplication.class);
 ```
 
-Graph phản ánh **cấu trúc được phân tích từ code**, không phải thống kê hành vi thực tế. Nó không tự thay đổi chỉ vì một request vừa gọi module `payment` hoặc một event vừa được publish.
+The graph reflects **structure analyzed from code**, not runtime behavior statistics. It does not change just because a request called the `payment` module or an event was published.
 
-Các thay đổi có thể làm graph khác đi:
+Changes that can alter the graph include:
 
-- Thêm, xóa hoặc chuyển package/class sang module khác.
-- Thay đổi `@ApplicationModule`, named interface hoặc allowed dependencies.
-- Thay đổi chiến lược phát hiện module hay các package bổ sung.
-- Thêm nguồn module thông qua cơ chế mở rộng phù hợp.
-- Thay đổi mã nguồn hoặc dependency làm phát sinh dependency mới giữa module.
+- Adding, removing, or moving packages/classes to another module.
+- Changing `@ApplicationModule`, named interfaces, or allowed dependencies.
+- Changing the module detection strategy or additional packages.
+- Adding module sources via an appropriate extension mechanism.
+- Source code or dependency changes introducing new dependencies between modules.
 
-Vì vậy, graph phù hợp với **cache theo vòng đời ứng dụng/artifact**. Nó ít phù hợp với cache TTL ngắn như dữ liệu giá hoặc số dư tài khoản, bởi bản thân cấu trúc module không được thiết kế để thay đổi liên tục trong lúc một process đang chạy.
+Therefore, the graph fits **application/artifact lifecycle caching**. It is poorly suited to short-TTL caches like product prices or account balances, since the module structure itself is not designed to mutate continuously within a running process.
 
-## 3. Phân biệt ba lớp: runtime cache, JSON snapshot và AOT metadata
+## 3. Distinguishing Three Layers: Runtime Cache, JSON Snapshot, and AOT Metadata
 
-Ba cơ chế dưới đây có mục đích liên quan nhưng không giống nhau:
+The three mechanisms below have related purposes yet differ from one another:
 
-| Cơ chế | Dữ liệu được giữ | Thời điểm | Dùng khi nào? |
+| Mechanism | Held Data | Timing | When to Use? |
 | --- | --- | --- | --- |
-| `ApplicationModulesRuntime` | Đối tượng mô hình `ApplicationModules` | Trong runtime của ứng dụng | Dùng chung mô hình module thay vì khởi tạo lặp lại |
-| JSON snapshot | Nội dung graph đã xuất thành chuỗi JSON | Khi startup, build hoặc theo quy trình triển khai | Phục vụ dashboard, so sánh phiên bản, lưu hồ sơ kiến trúc |
-| AOT metadata | Metadata module được sinh trong bước xử lý AOT | Build/AOT | Hỗ trợ runtime và initializer theo metadata đã tạo |
+| `ApplicationModulesRuntime` | `ApplicationModules` model object | During application runtime | Share the module model instead of initializing repeatedly |
+| JSON snapshot | Graph exported as a JSON string | At startup, build, or via deployment workflow | Dashboards, version comparisons, architecture archiving |
+| AOT metadata | Module metadata generated during AOT processing | Build/AOT | Support runtime and initializers from generated metadata |
 
 ```mermaid
 flowchart TD
-    A["Mã nguồn + cấu hình phát hiện module"] --> B["ApplicationModules"]
+    A["Source code + module detection config"] --> B["ApplicationModules"]
     B --> C["ApplicationModulesRuntime"]
     B --> D["ApplicationModulesExporter"]
     D --> E["JSON snapshot"]
     B --> F["AOT processor"]
     F --> G["META-INF/spring-modulith/application-modules.json"]
     C --> H["Actuator endpoint"]
-    E --> I["Lưu trữ / so sánh / dashboard"]
+    E --> I["Storage / comparison / dashboard"]
     G --> J["Runtime metadata"]
 ```
 
-**Không nên gọi cả ba là một cache.** Runtime object cache giảm việc khởi tạo mô hình trong process; JSON snapshot giữ một biểu diễn bất biến của graph; AOT metadata là tài nguyên được tạo trong quá trình build ahead-of-time.
+**Do not lump all three together as one cache.** Runtime object caching reduces model construction inside the process; a JSON snapshot holds an immutable representation of the graph; AOT metadata is a resource generated during ahead-of-time builds.
 
-## 4. Dùng ApplicationModulesRuntime mặc định
+## 4. Using the Default `ApplicationModulesRuntime`
 
-Spring Modulith có runtime support với `ApplicationModulesRuntime`. API này triển khai `Supplier<ApplicationModules>` và bảo đảm việc khởi tạo một instance `ApplicationModules` chỉ diễn ra một lần cho mỗi application class trong runtime support.
+Spring Modulith provides runtime support via `ApplicationModulesRuntime`. This API implements `Supplier<ApplicationModules>` and guarantees that constructing an `ApplicationModules` instance happens only once per application class within runtime support.
 
-Khi dùng dependency Actuator hoặc Insight starter, runtime support được kéo vào theo dependency tương ứng. Không cần tự tạo một `ApplicationModules.of(...)` mới mỗi lần endpoint được gọi.
+When using the Actuator or Insight starter dependency, runtime support is pulled in automatically. There is no need to invoke `ApplicationModules.of(...)` anew each time the endpoint is called.
 
-Dependency Gradle mẫu với Spring Modulith 2.2.x:
+Sample Gradle dependencies with Spring Modulith 2.2.x:
 
 ```groovy
 dependencies {
-    // Chỉ cần module graph qua Actuator:
+    // Module graph via Actuator only:
     runtimeOnly "org.springframework.boot:spring-boot-starter-actuator"
     runtimeOnly "org.springframework.modulith:spring-modulith-actuator"
 
-    // Hoặc dùng Insight nếu cần cả module observability:
+    // Or use Insight if module observability is also needed:
     // runtimeOnly "org.springframework.modulith:spring-modulith-starter-insight"
 }
 ```
 
-Ví dụ trên giả định BOM Spring Modulith và Spring Boot đã được quản lý tương thích trong dự án. Chọn một phương án dependency phù hợp; Insight starter đã bao gồm hỗ trợ Actuator và observability, nên không cần khai báo lại chỉ để có cùng endpoint.
+The example above assumes compatible Spring Modulith and Spring Boot BOMs are managed in the project. Choose one dependency option; the Insight starter already includes Actuator and observability support, so do not redeclare Actuator just for the same endpoint.
 
-### 4.1. Endpoint dùng runtime model
+### 4.1. Endpoint Using the Runtime Model
 
-Actuator endpoint có ID `modulith` và đường dẫn HTTP mặc định `/actuator/modulith`. Auto-configuration của Spring Modulith tạo `ApplicationModulesEndpoint` dựa trên runtime support. Factory `ApplicationModulesEndpoint.ofApplicationModules(Supplier<ApplicationModules>)` cũng cho phép cung cấp mô hình được khởi tạo lazy.
+The Actuator endpoint has ID `modulith` and default HTTP path `/actuator/modulith`. Spring Modulith's auto-configuration creates `ApplicationModulesEndpoint` backed by runtime support. The `ApplicationModulesEndpoint.ofApplicationModules(Supplier<ApplicationModules>)` factory also lets you supply a lazily initialized model.
 
-Với cấu hình mặc định:
+With default configuration:
 
 ```yaml
 management:
@@ -114,38 +114,38 @@ management:
         include: "health,modulith"
 ```
 
-Đọc graph:
+Read the graph:
 
 ```http
 GET http://localhost:8080/actuator/modulith
 ```
 
-Lợi ích của runtime model cache:
+Benefits of runtime model caching:
 
-- Cùng một process có thể dùng lại mô hình module đã khởi tạo.
-- Endpoint và các thành phần runtime khác có thể chia sẻ nguồn mô hình.
-- Không cần tạo một bộ quét classpath mới cho mỗi request.
-- Vòng đời cache gắn với vòng đời application context/process, dễ hiểu khi deploy.
+- The same process can reuse the initialized module model.
+- The endpoint and other runtime components can share a single model source.
+- No new classpath scan is triggered on every request.
+- Cache lifetime aligns with the application context/process lifecycle, making deployment reasoning straightforward.
 
-Đây là hành vi cache theo runtime của Spring Modulith; **không đồng nghĩa** JSON HTTP response được cache ở reverse proxy, browser hoặc CDN. Nếu cần cache response ở tầng HTTP, hãy cấu hình riêng và xem xét quyền truy cập, version và header cache.
+This is Spring Modulith's runtime caching behavior; it **does not mean** the HTTP JSON response is cached in reverse proxies, browsers, or CDNs. If HTTP-layer response caching is needed, configure it separately while accounting for access permissions, versioning, and cache headers.
 
-## 5. Khi nào nên tạo JSON snapshot?
+## 5. When Should You Create a JSON Snapshot?
 
-Snapshot là bản chụp graph tại một thời điểm. Thay vì phân tích object model khi cần đọc ở một hệ thống khác, ta xuất JSON và lưu cùng thông tin phiên bản.
+A snapshot is a point-in-time capture of the graph. Instead of parsing the object model whenever another system needs to read it, export JSON and store it alongside version metadata.
 
-Các tình huống phù hợp:
+Suitable scenarios:
 
-1. Dashboard kiến trúc muốn hiển thị graph của release hiện tại.
-2. Pipeline triển khai muốn lưu graph để so sánh trước/sau khi phát hành.
-3. Nhóm kiểm toán cần lưu hồ sơ cấu trúc module theo artifact đã phát hành.
-4. Một công cụ bên ngoài chỉ cần JSON, không cần chạy Spring Modulith trong process của nó.
-5. Endpoint được đọc rất thường xuyên và muốn trả về một nội dung JSON đã chuẩn bị trước.
+1. An architecture dashboard wants to display the current release's graph.
+2. A deployment pipeline wants to archive the graph for pre/post-release diffs.
+3. An audit team needs module structure records tied to released artifacts.
+4. An external tool only consumes JSON and does not need to run Spring Modulith in its own process.
+5. The endpoint is read very frequently and you want to return pre-built JSON content.
 
-Snapshot không phù hợp nếu mục tiêu là quan sát lời gọi module vừa diễn ra. Với câu hỏi runtime như “module nào đang được gọi nhiều?”, hãy dùng tracing/metrics. Module graph là cấu trúc tĩnh, còn trace và metrics phản ánh hoạt động.
+Snapshots are unsuitable if your goal is to observe recent module invocations. For runtime questions such as "which module is called most often?", use tracing/metrics. The module graph captures static structure, whereas traces and metrics reflect live activity.
 
-### 5.1. Xuất JSON bằng ApplicationModulesExporter
+### 5.1. Exporting JSON with `ApplicationModulesExporter`
 
-Spring Modulith cung cấp `ApplicationModulesExporter` để xuất mô hình module thành JSON:
+Spring Modulith provides `ApplicationModulesExporter` to export the module model as JSON:
 
 ```java
 import org.springframework.modulith.core.ApplicationModules;
@@ -157,12 +157,12 @@ String graphJson = new ApplicationModulesExporter(modules).toJson();
 String fullGraphJson = new ApplicationModulesExporter(modules).toFullJson();
 ```
 
-- `toJson()` xuất cấu trúc application module.
-- `toFullJson()` xuất thêm chi tiết đầy đủ hơn, chẳng hạn named interfaces.
+- `toJson()` exports the application module structure.
+- `toFullJson()` exports fuller details, such as named interfaces.
 
-Chọn dạng JSON theo người tiêu thụ. Dashboard đơn giản thường chỉ cần graph cơ bản; công cụ kiến trúc cần chi tiết named interface có thể dùng full JSON.
+Pick the JSON format based on the consumer. Simple dashboards usually only need the basic graph; architecture tools requiring named interface details can use full JSON.
 
-Nếu snapshot được lưu ở artifact hoặc object storage, nên đặt cạnh metadata:
+If snapshots are saved in artifacts or object storage, wrap or store them alongside metadata:
 
 ```json
 {
@@ -186,28 +186,28 @@ Nếu snapshot được lưu ở artifact hoặc object storage, nên đặt c�
 }
 ```
 
-Đây là **envelope minh họa cho hệ thống lưu trữ snapshot riêng**, không phải JSON response nguyên bản của `/actuator/modulith`. Không bọc thêm trường `application` hoặc `generatedAt` vào response Actuator nếu client đang mong đợi schema Modulith chuẩn.
+This is an **illustrative envelope for an external snapshot storage system**, not the raw JSON response of `/actuator/modulith`. Do not wrap extra fields like `application` or `generatedAt` into the Actuator response if clients expect the standard Modulith schema.
 
-### 5.2. Không ghi snapshot thiếu dấu phiên bản
+### 5.2. Never Store Snapshots Without Version Markers
 
-Hai snapshot có thể cùng tên file nhưng thuộc hai build khác nhau. Hãy lưu metadata phiên bản để biết snapshot nào đang được phục vụ:
+Two snapshots can share the same filename while belonging to different builds. Store version metadata to know which snapshot is being served:
 
-| Metadata | Mục đích |
+| Metadata | Purpose |
 | --- | --- |
-| Application/service name | Xác định ứng dụng |
-| Artifact version | Phân biệt release |
-| Git commit/build ID | Truy về source code |
-| Thời điểm tạo | Xác định snapshot cũ hay mới |
-| Spring Modulith version | Giải thích khác biệt schema/API |
-| Hash JSON | Phát hiện nội dung graph thay đổi |
+| Application/service name | Identify the application |
+| Artifact version | Distinguish releases |
+| Git commit/build ID | Trace back to source code |
+| Creation timestamp | Determine snapshot age |
+| Spring Modulith version | Explain schema/API differences |
+| JSON hash | Detect graph content changes |
 
-Không dùng timestamp làm cache key duy nhất nếu hệ thống cần truy xuất đúng snapshot của release. Ưu tiên artifact version hoặc commit ID kết hợp service name và môi trường.
+Do not use a timestamp as the sole cache key when systems must fetch the exact snapshot of a release. Prefer artifact version or commit ID combined with service name and environment.
 
-## 6. Dùng snapshot đã tính trước cho Actuator endpoint
+## 6. Using a Precomputed Snapshot for the Actuator Endpoint
 
-Spring Modulith cung cấp factory `ApplicationModulesEndpoint.precomputed(Supplier<String>)` từ phiên bản 1.1. Factory này tạo endpoint từ nội dung Actuator đã được tính trước. Auto-configuration endpoint sử dụng `@ConditionalOnMissingBean`, vì vậy ứng dụng có thể cung cấp bean endpoint tùy chỉnh nếu thật sự cần thay hành vi mặc định.
+Spring Modulith provides the `ApplicationModulesEndpoint.precomputed(Supplier<String>)` factory since version 1.1. This factory creates the endpoint from precomputed Actuator content. Auto-configuration uses `@ConditionalOnMissingBean`, so an application can supply a custom endpoint bean if overriding default behavior is truly warranted.
 
-Ví dụ cho một ứng dụng muốn chuẩn bị JSON một lần khi Spring context khởi tạo:
+Example for an application that prepares JSON once when the Spring context initializes:
 
 ```java
 package com.example.shop.config;
@@ -233,96 +233,96 @@ class ModulithSnapshotConfiguration {
 }
 ```
 
-Luồng hoạt động:
+How it works:
 
-1. Spring khởi tạo bean endpoint.
-2. `ApplicationModulesRuntime` cung cấp mô hình module runtime đã được khởi tạo.
-3. `ApplicationModulesExporter.toJson()` tạo chuỗi JSON một lần.
-4. Supplier của `precomputed(...)` trả lại cùng chuỗi snapshot cho các lần đọc endpoint.
+1. Spring initializes the endpoint bean.
+2. `ApplicationModulesRuntime` provides the initialized runtime module model.
+3. `ApplicationModulesExporter.toJson()` builds the JSON string once.
+4. The `precomputed(...)` supplier returns the same snapshot string on subsequent endpoint reads.
 
-Với cách này, mỗi lần gọi endpoint không cần tạo lại JSON từ object graph. Tuy nhiên, lợi ích hiệu năng phụ thuộc kích thước graph và tần suất truy cập; với ứng dụng nhỏ, endpoint mặc định đã có runtime model được tái sử dụng nên chưa chắc cần tùy biến.
+With this approach, each endpoint call avoids re-serializing the object graph to JSON. However, the performance benefit depends on graph size and request frequency; for small applications, the default endpoint already reuses the runtime model and may not need customization.
 
-**Lưu ý quan trọng:** bean trên thay thế endpoint auto-configured. Chỉ dùng khi có lý do rõ ràng và kiểm thử schema response trên đúng phiên bản Spring Modulith. `ApplicationModulesExporter.toJson()` là API xuất graph JSON; hãy xác nhận JSON mà client nhận được tương thích với contract Actuator mà hệ thống của bạn đang sử dụng.
+**Important note:** the bean above replaces the auto-configured endpoint. Use it only with a clear rationale and test the response schema on your exact Spring Modulith version. `ApplicationModulesExporter.toJson()` is the graph JSON export API; verify that the JSON received by clients matches the Actuator contract your system expects.
 
-### 6.1. Snapshot là bất biến trong vòng đời process
+### 6.1. Snapshots Are Immutable for the Process Lifetime
 
-Trong ví dụ, biến `snapshot` là chuỗi được tạo khi bean khởi tạo. Nếu file cấu hình, module detection hoặc classpath thay đổi trong lúc process đang chạy, chuỗi này không tự cập nhật.
+In the example, `snapshot` is a string created during bean initialization. If config files, module detection, or the classpath somehow changed while the process was running, this string would not update automatically.
 
-Với cấu trúc module được suy ra từ artifact, hành vi này thường phù hợp: muốn graph mới thì build artifact mới và triển khai process mới. Nếu hệ thống có cơ chế module source động đặc biệt, phải thiết kế refresh riêng và xác định rõ khi nào snapshot hợp lệ.
+For module structures derived from an artifact, this behavior is usually desirable: to get a new graph, build a new artifact and deploy a new process. If a system uses a special dynamic module source mechanism, design an explicit refresh and define when snapshots remain valid.
 
-Không gọi `ApplicationModules.of(ShopApplication.class)` trong Supplier của `precomputed(...)` ở mỗi request. Làm vậy sẽ biến snapshot thành một lần quét lặp lại, mất mục tiêu tối ưu.
+Never call `ApplicationModules.of(ShopApplication.class)` inside the `precomputed(...)` supplier on every request. Doing so turns the snapshot back into a repeated scan, defeating the optimization.
 
-## 7. AOT metadata và file application-modules.json
+## 7. AOT Metadata and `application-modules.json`
 
-Từ Spring Modulith 1.4, có `ApplicationModulesFileGeneratingProcessor` triển khai `BeanFactoryInitializationAotProcessor`. Processor này render mô tả application module thành resource:
+Since Spring Modulith 1.4, `ApplicationModulesFileGeneratingProcessor` implements `BeanFactoryInitializationAotProcessor`. This processor renders application module descriptions into the resource:
 
 ```text
 META-INF/spring-modulith/application-modules.json
 ```
 
-File được tạo trong bước xử lý ahead-of-time khi build AOT được bật. Runtime support có thể đọc metadata này thông qua `ApplicationModuleMetadata`; nội dung bao gồm thông tin định danh module và tên các type triển khai `ApplicationModuleInitializer`.
+The file is generated during ahead-of-time processing when AOT builds are enabled. Runtime support can read this metadata via `ApplicationModuleMetadata`; its contents include module identifiers and the names of types implementing `ApplicationModuleInitializer`.
 
-Phân biệt:
+Distinction:
 
-- **AOT metadata** được tạo ở build time, gắn với artifact.
-- **Runtime model** là đối tượng `ApplicationModules` được dùng trong process.
-- **Actuator JSON snapshot** là biểu diễn graph mà endpoint trả về hoặc snapshot ứng dụng tự lưu.
+- **AOT metadata** is generated at build time and tied to the artifact.
+- **Runtime model** is the `ApplicationModules` object used inside the process.
+- **Actuator JSON snapshot** is the graph representation returned by the endpoint or a snapshot saved by the application.
 
-Không sửa thủ công file trong `META-INF/spring-modulith/application-modules.json`. Đây là resource được sinh bởi quá trình build/AOT; thay đổi mã nguồn hoặc cấu hình phát hiện module cần chạy lại build tương ứng để metadata được cập nhật.
+Never manually edit `META-INF/spring-modulith/application-modules.json`. This resource is generated by the build/AOT process; changing source code or module detection config requires re-running the corresponding build to update metadata.
 
-Không giả định chỉ vì resource AOT tồn tại thì mọi endpoint response đã tự động chuyển sang một cache JSON tùy chỉnh. Endpoint và runtime support có API riêng; hãy xem API/documentation đúng phiên bản đang dùng.
+Do not assume that merely having the AOT resource automatically switches every endpoint response to a custom JSON cache. Endpoints and runtime support have their own APIs; consult the API/documentation for your exact version.
 
-## 8. Cache ở đâu và cache theo khóa nào?
+## 8. Where to Cache and Which Key to Use?
 
-Tùy nhu cầu, graph có thể được giữ ở các tầng:
+Depending on requirements, the graph can be held at different layers:
 
-| Tầng | Nội dung | Vòng đời | Phù hợp |
+| Layer | Content | Lifecycle | Suitable For |
 | --- | --- | --- | --- |
-| Runtime object | `ApplicationModules` | Application context/process | Phân tích và sử dụng nội bộ |
-| In-memory JSON | Chuỗi graph JSON | Application context/process | Endpoint snapshot, tránh serialize lặp |
-| Build artifact | `META-INF/spring-modulith/application-modules.json` hoặc file export | Theo artifact | AOT/runtime metadata, hồ sơ release |
-| External object storage | JSON + build metadata | Theo chính sách retention | Lịch sử graph và so sánh release |
-| HTTP/reverse proxy cache | Response endpoint | TTL/cache headers | Chỉ khi nhiều client đọc cùng response và chính sách bảo mật cho phép |
+| Runtime object | `ApplicationModules` | Application context/process | Internal analysis and consumption |
+| In-memory JSON | Graph JSON string | Application context/process | Endpoint snapshots, avoiding repeated serialization |
+| Build artifact | `META-INF/spring-modulith/application-modules.json` or export file | Tied to artifact | AOT/runtime metadata, release records |
+| External object storage | JSON + build metadata | Per retention policy | Graph history and release comparisons |
+| HTTP/reverse proxy cache | Endpoint response | TTL/cache headers | Only when many clients read the same response and security policy permits |
 
-Nếu lưu ở external cache, khóa nên phản ánh danh tính artifact:
+When storing in an external cache, keys should reflect artifact identity:
 
 ```text
 modulith-graph:{service-name}:{artifact-version}:{environment}
 ```
 
-Hoặc dùng commit ID nếu pipeline cần so sánh theo source revision:
+Or use the commit ID if the pipeline compares by source revision:
 
 ```text
 modulith-graph:shop-service:7ac91e2:staging
 ```
 
-Không dùng một khóa cố định như `modulith-graph:latest` mà không có cơ chế cập nhật nguyên tử. Khi rollout nhiều replica, một pod mới và một pod cũ có thể cùng ghi đè graph nếu không gắn version.
+Never use a mutable key like `modulith-graph:latest` without atomic update semantics. During multi-replica rollouts, an old pod and a new pod can overwrite each other's graph if keys are unversioned.
 
-## 9. Khi nào cần refresh hoặc invalidate snapshot?
+## 9. When to Refresh or Invalidate Snapshots?
 
-Module graph là dữ liệu có vòng đời gắn với artifact. Một chính sách đơn giản:
+The module graph has a lifecycle tied to the artifact. A straightforward policy:
 
-1. Build artifact mới.
-2. Tạo module graph từ cùng source/config được dùng cho production.
-3. Chạy kiểm tra kiến trúc và kiểm tra schema JSON.
-4. Lưu snapshot với version/commit ID.
-5. Triển khai artifact.
-6. Chỉ định snapshot mới là phiên bản hiện hành sau khi rollout thành công.
-7. Giữ snapshot cũ theo retention để so sánh hoặc rollback.
+1. Build the new artifact.
+2. Generate the module graph from the same sources/config used in production.
+3. Run architecture verification and JSON schema checks.
+4. Save the snapshot with version/commit ID.
+5. Deploy the artifact.
+6. Promote the new snapshot as current only after rollout succeeds.
+7. Retain older snapshots per retention policy for comparisons or rollbacks.
 
-Invalidate hoặc tạo snapshot mới khi:
+Invalidate or regenerate snapshots when:
 
-- Thay đổi package/module hoặc annotation module.
-- Thay đổi allowed dependencies, named interfaces hoặc detection strategy.
-- Thay đổi cấu hình package bổ sung hay module source factory.
-- Nâng phiên bản Spring Modulith làm thay đổi cách biểu diễn graph.
-- Thay đổi build profile khiến classpath hoặc metadata module khác.
+- Packages/modules or module annotations change.
+- Allowed dependencies, named interfaces, or detection strategies change.
+- Additional package config or module source factories change.
+- Upgrading Spring Modulith alters graph representation.
+- Build profiles change classpath contents or module metadata.
 
-**Không cần refresh theo mỗi request hoặc mỗi phút** nếu cấu trúc module chỉ thay đổi khi phát hành artifact. TTL ngắn không giúp graph tĩnh chính xác hơn; nó chỉ làm tăng công việc tạo và ghi cache.
+**There is no need to refresh every request or every minute** when module structure changes only on artifact releases. Short TTLs do not make a static graph more accurate; they only increase cache generation and write work.
 
-### 9.1. Dùng hash để phát hiện graph thay đổi
+### 9.1. Using Hashes to Detect Graph Changes
 
-Sau khi xuất JSON, có thể tính SHA-256 và lưu cùng metadata:
+After exporting JSON, you can compute SHA-256 and store it alongside metadata:
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -337,26 +337,26 @@ static String sha256(String value) throws Exception {
 }
 ```
 
-Hash giúp phát hiện nội dung graph khác giữa hai build, ngay cả khi artifact version hoặc tên file chưa được cập nhật đúng. Nếu JSON có thứ tự phần tử không ổn định giữa phiên bản/serializer, hãy chuẩn hóa dữ liệu trước khi hash hoặc chỉ dùng hash để so sánh snapshot được sinh bởi cùng phiên bản serializer.
+Hashes detect graph content differences between two builds even when an artifact version or filename was not updated properly. If JSON element ordering varies across versions/serializers, normalize the data before hashing or only compare hashes generated by the same serializer version.
 
-Hash không thay thế commit ID hoặc chữ ký artifact; nó chỉ là dấu kiểm tra nội dung.
+A hash does not replace a commit ID or artifact signature; it is purely a content checksum.
 
-## 10. Đảm bảo snapshot phản ánh đúng production
+## 10. Ensuring Snapshots Accurately Reflect Production
 
-Spring Modulith nhấn mạnh rằng nếu ứng dụng tùy biến cách phát hiện module, các tùy biến đó phải nằm trong production sources để những tính năng production-ready như Actuator và observability cùng nhìn thấy một mô hình nhất quán.
+Spring Modulith emphasizes that if an application customizes module detection, those customizations must reside in production sources so production-ready features like Actuator and observability see one consistent model.
 
-Ví dụ, test có thể dùng một detection strategy hoặc predicate bỏ qua package khác với production. Nếu tạo snapshot từ test model nhưng deploy runtime model khác, graph được lưu có thể không trùng với endpoint thực tế.
+For instance, tests might use a different detection strategy or package exclusion predicate than production. Generating a snapshot from the test model while deploying a different runtime model means the archived graph will not match the live endpoint.
 
-Checklist trước khi snapshot:
+Pre-snapshot checklist:
 
-- Dùng đúng application main class của artifact.
-- Dùng cùng module detection strategy với production.
-- Đặt các annotation và metadata module trong production source.
-- Không lấy graph từ test-only classpath nếu mục tiêu là snapshot production.
-- Xác định profile/build variant có làm thay đổi package/module source hay không.
-- Kiểm tra dependency graph bằng `ApplicationModules.verify()` trong pipeline nếu đó là chính sách dự án.
+- Use the artifact's actual application main class.
+- Use the same module detection strategy as production.
+- Place module annotations and metadata in production sources.
+- Do not extract graphs from a test-only classpath when targeting production snapshots.
+- Verify whether build profiles/variants alter packages or module sources.
+- Verify the dependency graph with `ApplicationModules.verify()` in the pipeline if required by project policy.
 
-Ví dụ kiểm tra kiến trúc trước khi export:
+Example architecture verification before exporting:
 
 ```java
 ApplicationModules modules = ApplicationModules.of(ShopApplication.class);
@@ -366,43 +366,43 @@ modules.verify();
 String snapshot = new ApplicationModulesExporter(modules).toJson();
 ```
 
-`verify()` kiểm tra các quy tắc module được cấu hình và ném lỗi khi có vi phạm. Chỉ export snapshot sau khi kiểm tra thành công nếu pipeline yêu cầu graph phải hợp lệ. Không coi việc export thành công là bằng chứng dependency hợp lệ; export mô tả graph, còn verify thực hiện kiểm tra quy tắc.
+`verify()` checks configured module rules and throws an error on violations. Export snapshots only after verification passes if the pipeline requires a valid graph. Do not treat a successful export as proof of valid dependencies; exporting describes the graph, whereas `verify` enforces rules.
 
-## 11. Kiểm chứng endpoint và snapshot
+## 11. Verifying the Endpoint and Snapshot
 
-### 11.1. Kiểm tra endpoint mặc định
+### 11.1. Checking the Default Endpoint
 
-Với endpoint được expose:
+With the endpoint exposed:
 
 ```powershell
 curl.exe -i http://localhost:8080/actuator/modulith
 ```
 
-Kiểm tra:
+Verify:
 
-- HTTP status là `200` đối với caller có quyền.
-- JSON có các module identifier mong đợi.
-- Mỗi module có `basePackage` và `displayName` phù hợp.
-- `dependencies[].target` trỏ đến module identifier hợp lệ.
-- `dependencies[].types` thể hiện đúng loại dependency.
+- HTTP status is `200` for authorized callers.
+- JSON contains the expected module identifiers.
+- Each module has the right `basePackage` and `displayName`.
+- `dependencies[].target` points to valid module identifiers.
+- `dependencies[].types` reflects the expected dependency types.
 
-### 11.2. So sánh snapshot với endpoint
+### 11.2. Comparing the Snapshot Against the Endpoint
 
-Trong pipeline hoặc integration test:
+In a pipeline or integration test:
 
-1. Sinh JSON snapshot từ cùng artifact.
-2. Gọi endpoint Modulith trên ứng dụng đã khởi chạy.
-3. Parse cả hai JSON thành cấu trúc.
-4. So sánh danh sách module, package, display name và dependency.
-5. Báo lỗi nếu snapshot của build không khớp graph runtime.
+1. Generate the JSON snapshot from the same artifact.
+2. Call the Modulith endpoint on the running application.
+3. Parse both JSON payloads into structured objects.
+4. Compare module lists, packages, display names, and dependencies.
+5. Fail the check if the build snapshot disagrees with the runtime graph.
 
-So sánh JSON theo cấu trúc thay vì so sánh chuỗi nguyên văn để tránh sai khác do thứ tự key hoặc khoảng trắng.
+Compare JSON structurally rather than by raw string equality to avoid false diffs from key order or whitespace.
 
-### 11.3. Theo dõi phiên bản graph
+### 11.3. Tracking Graph Versions
 
-Dashboard hoặc công cụ đọc snapshot nên hiển thị:
+Dashboards or snapshot readers should display:
 
-| Trường | Giá trị ví dụ |
+| Field | Example Value |
 | --- | --- |
 | Service | `shop-service` |
 | Artifact | `1.8.0` |
@@ -411,59 +411,59 @@ Dashboard hoặc công cụ đọc snapshot nên hiển thị:
 | Graph hash | `sha256:ab12...` |
 | Module count | `4` |
 
-Nhờ vậy người xem biết graph đang xem thuộc release nào. Không nên chỉ hiển thị “Latest graph” nếu hệ thống có rollout nhiều phiên bản cùng lúc.
+This lets viewers know which release the displayed graph belongs to. Avoid showing only "Latest graph" when multiple versions are rolling out concurrently.
 
-## 12. Các lỗi thường gặp
+## 12. Common Pitfalls
 
-| Triệu chứng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | Resolution |
 | --- | --- | --- |
-| Mỗi lần đọc endpoint đều tốn thời gian khởi tạo graph | Tự gọi `ApplicationModules.of(...)` trong request path | Dùng `ApplicationModulesRuntime` hoặc cache model ở application scope |
-| Snapshot không thay đổi sau khi deploy code mới | Dùng khóa cache cố định hoặc không tạo snapshot theo artifact | Gắn artifact version/commit và cập nhật snapshot khi release |
-| Endpoint trả graph khác file snapshot | Snapshot được tạo từ test model/profile khác production | Dùng cùng main class, detection strategy và production source |
-| Endpoint không có dữ liệu precomputed | Custom bean chưa được đăng ký hoặc auto-configuration vẫn tạo endpoint mặc định | Kiểm tra bean override, dependency và endpoint exposure |
-| JSON snapshot thiếu named interfaces | Dùng `toJson()` trong khi consumer cần đầy đủ chi tiết | Cân nhắc `toFullJson()` và xác minh schema |
-| Graph cũ vẫn được dashboard hiển thị | External cache chưa invalidate hoặc client cache response | Dùng versioned key và cập nhật pointer hiện hành nguyên tử |
-| Pod cũ ghi đè snapshot của pod mới | Nhiều version dùng chung cache key | Đưa artifact version/commit vào key |
-| Snapshot AOT không được cập nhật | Build AOT chưa chạy lại sau khi đổi module | Chạy lại quy trình build/AOT và đóng gói resource mới |
-| Có snapshot nhưng dependency sai | Export không thực hiện architecture verification | Chạy `ApplicationModules.verify()` trước khi export |
-| Snapshot khác endpoint do khác phiên bản Modulith | Serializer/schema hoặc detection behavior đổi theo version | Lưu version Modulith và kiểm tra tương thích schema |
+| Every endpoint read takes long graph initialization time | Calling `ApplicationModules.of(...)` in the request path | Use `ApplicationModulesRuntime` or cache the model at application scope |
+| Snapshot stays unchanged after deploying new code | Fixed cache key or snapshots not generated per artifact | Tag with artifact version/commit and update snapshots on release |
+| Endpoint returns a different graph from snapshot file | Snapshot generated from a test model/profile differing from production | Use the same main class, detection strategy, and production sources |
+| Endpoint lacks precomputed data | Custom bean not registered or auto-configuration still creates default endpoint | Check bean override, dependencies, and endpoint exposure |
+| JSON snapshot misses named interfaces | Used `toJson()` while consumer expects full details | Consider `toFullJson()` and verify schema |
+| Dashboard still displays old graph | External cache not invalidated or client cached response | Use versioned keys and update current pointer atomically |
+| Old pod overwrites new pod's snapshot | Multiple versions share one cache key | Include artifact version/commit in the key |
+| AOT snapshot is stale | AOT build was not re-run after changing modules | Re-run the build/AOT process and package updated resources |
+| Snapshot exists yet dependencies are invalid | Export ran without architecture verification | Run `ApplicationModules.verify()` before exporting |
+| Snapshot differs from endpoint across Modulith versions | Serializer/schema or detection behavior changed across versions | Record Modulith version and check schema compatibility |
 
-### Quy trình điều tra
+### Troubleshooting Flow
 
 ```mermaid
 flowchart TD
-    A["Graph cache/snapshot không khớp"] --> B{"Artifact version và commit có giống?"}
-    B -- "Không" --> C["Đọc đúng snapshot theo release"]
-    B -- "Có" --> D{"Detection strategy có giống production?"}
-    D -- "Không" --> E["Tạo lại snapshot từ production model"]
-    D -- "Có" --> F{"Runtime model có được khởi tạo một lần?"}
-    F -- "Không" --> G["Dùng ApplicationModulesRuntime"]
-    F -- "Có" --> H{"Endpoint đang dùng snapshot hay model?"}
-    H -- "Snapshot" --> I["Kiểm tra custom endpoint bean và cache invalidation"]
-    H -- "Model" --> J["So sánh ApplicationModules với JSON exporter"]
+    A["Cached/snapshot graph mismatch"] --> B{"Do artifact version and commit match?"}
+    B -- "No" --> C["Read the right snapshot for the release"]
+    B -- "Yes" --> D{"Does detection strategy match production?"}
+    D -- "No" --> E["Regenerate snapshot from production model"]
+    D -- "Yes" --> F{"Is runtime model initialized once?"}
+    F -- "No" --> G["Use ApplicationModulesRuntime"]
+    F -- "Yes" --> H{"Is endpoint using snapshot or model?"}
+    H -- "Snapshot" --> I["Check custom endpoint bean and cache invalidation"]
+    H -- "Model" --> J["Compare ApplicationModules with JSON exporter"]
 ```
 
-## 13. Checklist thực hành
+## 13. Practice Checklist
 
-- [ ] Hiểu graph được suy ra từ mã nguồn và cấu hình phát hiện module.
-- [ ] Phân biệt runtime model cache, JSON snapshot và AOT metadata.
-- [ ] Dùng `ApplicationModulesRuntime` thay vì khởi tạo lại mô hình theo từng request.
-- [ ] Biết `ApplicationModulesEndpoint.precomputed(Supplier<String>)` dùng cho nội dung endpoint đã chuẩn bị.
-- [ ] Dùng `ApplicationModulesExporter.toJson()` hoặc `toFullJson()` theo nhu cầu.
-- [ ] Không nhầm JSON snapshot tùy chỉnh với response schema nguyên bản của Actuator.
-- [ ] Lưu artifact version, commit ID, thời điểm tạo và hash cùng snapshot.
-- [ ] Invalidate snapshot khi module structure hoặc detection config thay đổi.
-- [ ] Hiểu vai trò của AOT resource `META-INF/spring-modulith/application-modules.json`.
-- [ ] Tạo graph từ production sources/configuration thay vì test-only model.
-- [ ] Chạy `ApplicationModules.verify()` trước khi export nếu cần kiểm tra kiến trúc.
-- [ ] Kiểm thử JSON snapshot và endpoint runtime có cùng module/dependency.
+- [ ] Understood that the graph is derived from source code and module detection configuration.
+- [ ] Distinguished runtime model cache, JSON snapshot, and AOT metadata.
+- [ ] Used `ApplicationModulesRuntime` instead of re-initializing the model per request.
+- [ ] Knew `ApplicationModulesEndpoint.precomputed(Supplier<String>)` is for prebuilt endpoint content.
+- [ ] Used `ApplicationModulesExporter.toJson()` or `toFullJson()` as needed.
+- [ ] Did not confuse a custom JSON snapshot envelope with Actuator's raw response schema.
+- [ ] Stored artifact version, commit ID, creation timestamp, and hash with snapshots.
+- [ ] Invalidated snapshots whenever module structure or detection config changes.
+- [ ] Understood the role of AOT resource `META-INF/spring-modulith/application-modules.json`.
+- [ ] Generated graphs from production sources/configuration rather than test-only models.
+- [ ] Ran `ApplicationModules.verify()` before exporting when architecture verification is required.
+- [ ] Tested that the JSON snapshot and runtime endpoint report identical modules/dependencies.
 
-## 14. Tài liệu tham khảo
+## 14. References
 
-- [Spring Modulith — Production-ready Features](https://docs.spring.io/spring-modulith/reference/production-ready.html): endpoint Modulith, schema JSON và cách bật Actuator/Insight.
-- [Spring Modulith — ApplicationModulesEndpoint API](https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/actuator/ApplicationModulesEndpoint.html): `ofApplicationModules(...)` và `precomputed(...)`.
-- [Spring Modulith — ApplicationModulesRuntime API](https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/runtime/ApplicationModulesRuntime.html): khởi tạo mô hình module một lần cho mỗi application class.
-- [Spring Modulith — ApplicationModulesExporter API](https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/core/util/ApplicationModulesExporter.html): xuất graph JSON cơ bản và đầy đủ.
-- [Spring Modulith — Runtime Support](https://docs.spring.io/spring-modulith/reference/runtime.html): runtime module support và application module initializer.
-- [Spring Modulith — ApplicationModulesFileGeneratingProcessor API](https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/runtime/autoconfigure/ApplicationModulesFileGeneratingProcessor.html): tạo AOT resource `META-INF/spring-modulith/application-modules.json`.
-- [Spring Modulith — ApplicationModules API](https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/core/ApplicationModules.html): tạo và xác minh application module model.
+- [Spring Modulith — Production-ready Features](https://docs.spring.io/spring-modulith/reference/production-ready.html): Modulith endpoint, JSON schema, and enabling Actuator/Insight.
+- [Spring Modulith — ApplicationModulesEndpoint API](https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/actuator/ApplicationModulesEndpoint.html): `ofApplicationModules(...)` and `precomputed(...)`.
+- [Spring Modulith — ApplicationModulesRuntime API](https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/runtime/ApplicationModulesRuntime.html): initializing the module model once per application class.
+- [Spring Modulith — ApplicationModulesExporter API](https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/core/util/ApplicationModulesExporter.html): exporting basic and full JSON graphs.
+- [Spring Modulith — Runtime Support](https://docs.spring.io/spring-modulith/reference/runtime.html): runtime module support and application module initializers.
+- [Spring Modulith — ApplicationModulesFileGeneratingProcessor API](https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/runtime/autoconfigure/ApplicationModulesFileGeneratingProcessor.html): generating the AOT resource `META-INF/spring-modulith/application-modules.json`.
+- [Spring Modulith — ApplicationModules API](https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/core/ApplicationModules.html): creating and verifying the application module model.

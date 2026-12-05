@@ -1,47 +1,47 @@
-# Các lớp trừu tượng Model, ModelRequest, ModelResponse và ModelOptions
+# Model, ModelRequest, ModelResponse, and ModelOptions Abstractions
 
-Spring AI định nghĩa một hợp đồng chung để ứng dụng gửi dữ liệu tới mô hình AI và nhận kết quả về. Hợp đồng đó được tổ chức quanh bốn abstraction: **`Model`** thực hiện lời gọi, **`ModelRequest`** mô tả đầu vào, **`ModelOptions`** biểu diễn các tùy chọn điều khiển, và **`ModelResponse`** chuẩn hóa đầu ra. Nhờ cách phân chia này, mã nghiệp vụ có thể làm việc với các kiểu Java quen thuộc trong khi integration của từng provider chịu trách nhiệm chuyển đổi sang giao thức riêng.
+Spring AI defines a common contract for applications to send data to an AI model and receive results back. That contract is organized around four abstractions: **`Model`** performs the invocation, **`ModelRequest`** describes the input, **`ModelOptions`** represents the control options, and **`ModelResponse`** standardizes the output. With this separation, business code can work with familiar Java types while each provider's integration takes responsibility for converting to its proprietary protocol.
 
-Bốn abstraction thuộc phần nền tảng của Spring AI Core. Chúng không chỉ dành cho hội thoại văn bản: cùng một mô hình thiết kế còn được dùng cho embedding, sinh ảnh, kiểm duyệt nội dung, chuyển giọng nói thành văn bản và tổng hợp giọng nói. Khi hiểu quan hệ giữa chúng, ta có thể đọc API của Spring AI, biết dữ liệu nào cần tạo, tùy chọn nào cần cấu hình và thông tin nào cần kiểm tra sau khi model trả lời.
+These four abstractions belong to the foundation of Spring AI Core. They are not limited to text conversations: the same design pattern is also used for embeddings, image generation, content moderation, speech-to-text, and text-to-speech. Understanding the relationships among them lets us read Spring AI APIs, know what data needs to be created, which options to configure, and what information to inspect after the model responds.
 
-Các chữ ký generic trong bài minh họa API Spring AI 2.0.x. Một số phiên bản cũ có thể khác ở tham số generic, package hoặc accessor; khi áp dụng vào dự án, hãy đối chiếu dependency và Javadoc của đúng phiên bản đang dùng.
+The generic signatures in this article illustrate the Spring AI 2.0.x API. Some earlier versions may differ in generic parameters, packages, or accessors; when applying them to a project, verify against the dependencies and Javadoc of the exact version in use.
 
-## 1. Bức tranh tổng thể
+## 1. The Big Picture
 
-Có thể đọc một lần gọi model như một hợp đồng gồm ba phần: request mang nội dung và tùy chọn; model xử lý request; response mang kết quả cùng metadata.
+A model invocation can be read as a three-part contract: the request carries content and options; the model processes the request; the response carries the results along with metadata.
 
 ```mermaid
 flowchart LR
-    A[Ứng dụng Spring Boot] --> B[Model]
+    A[Spring Boot Application] --> B[Model]
     B --> C[Provider integration]
-    C --> D[API của provider / runtime]
+    C --> D[Provider / runtime API]
     D --> C
     C --> B
     B --> E[ModelResponse]
-    A -. tạo .-> F[ModelRequest]
-    F -. chứa .-> G[Instructions]
-    F -. chứa .-> H[ModelOptions]
+    A -. creates .-> F[ModelRequest]
+    F -. contains .-> G[Instructions]
+    F -. contains .-> H[ModelOptions]
     E --> I[ModelResult]
     E --> J[ResponseMetadata]
     A --> E
 ```
 
-Trong sơ đồ, `ModelRequest` và `ModelOptions` là dữ liệu do ứng dụng chuẩn bị. `Model` là abstraction gọi mô hình. Implementation cụ thể của provider chuyển đổi request sang định dạng mà dịch vụ AI yêu cầu, gửi qua mạng hoặc tới runtime nội bộ, rồi chuyển kết quả thành `ModelResponse`. Ứng dụng nhận kiểu Java đã được chuẩn hóa thay vì phải tự phân tích JSON riêng của từng dịch vụ.
+In the diagram, `ModelRequest` and `ModelOptions` are data prepared by the application. `Model` is the abstraction that invokes the model. A provider-specific implementation converts the request into the format required by the AI service, sends it over the network or to an internal runtime, and converts the result into a `ModelResponse`. The application receives standardized Java types instead of having to manually parse each service's custom JSON.
 
-Bốn thành phần trả lời bốn câu hỏi khác nhau:
+The four components answer four different questions:
 
-| Abstraction | Vai trò | Câu hỏi cần trả lời |
+| Abstraction | Role | Question to Answer |
 |---|---|---|
-| `Model` | Hợp đồng thực thi | Gọi mô hình bằng cách nào? |
-| `ModelRequest` | Hợp đồng đầu vào | Cần gửi nội dung hoặc chỉ dẫn nào? |
-| `ModelOptions` | Hợp đồng tùy chọn | Muốn điều khiển quá trình suy luận ra sao? |
-| `ModelResponse` | Hợp đồng đầu ra | Mô hình trả về kết quả và metadata nào? |
+| `Model` | Execution contract | How do we invoke the model? |
+| `ModelRequest` | Input contract | What content or instructions need to be sent? |
+| `ModelOptions` | Options contract | How do we want to control the inference process? |
+| `ModelResponse` | Output contract | What results and metadata did the model return? |
 
-## 2. `Model`: hợp đồng gọi mô hình tổng quát
+## 2. `Model`: The General Model Invocation Contract
 
-`Model` là interface generic đại diện cho thao tác gọi một mô hình AI. Thay vì định nghĩa một phương thức riêng cho từng nhà cung cấp, Spring AI dùng kiểu generic để gắn một loại request với một loại response tương ứng.
+`Model` is a generic interface representing the operation of invoking an AI model. Instead of defining a separate method for each provider, Spring AI uses generics to bind a request type to its corresponding response type.
 
-Lược trích chữ ký của API tổng quát:
+Excerpt of the generic API signature:
 
 ```java
 public interface Model<
@@ -52,34 +52,34 @@ public interface Model<
 }
 ```
 
-`TReq` là kiểu request mà model chấp nhận; `TRes` là kiểu response mà model trả về. Ràng buộc generic đảm bảo request tuân theo hợp đồng `ModelRequest` và response tuân theo hợp đồng `ModelResponse`. Vì thế, một `EmbeddingModel` không vô tình nhận `Prompt` của chat nếu các kiểu request không tương thích.
+`TReq` is the request type that the model accepts; `TRes` is the response type that the model returns. The generic constraints ensure that the request follows the `ModelRequest` contract and the response follows the `ModelResponse` contract. As a result, an `EmbeddingModel` cannot accidentally accept a chat `Prompt` if the request types are incompatible.
 
-Một implementation có thể đại diện cho model được phục vụ qua API cloud, một gateway hoặc runtime chạy trong hạ tầng nội bộ. `Model` không quy định HTTP endpoint, API key hay cấu trúc JSON của provider. Những chi tiết đó nằm trong integration cụ thể.
+An implementation may represent a model served via a cloud API, a gateway, or a runtime running in internal infrastructure. `Model` does not dictate HTTP endpoints, API keys, or the provider's JSON structure. Those details belong in the specific integration.
 
-### 2.1. Vì sao dùng generic?
+### 2.1. Why Use Generics?
 
-Các tác vụ AI cần dữ liệu đầu vào và đầu ra khác nhau. Chat cần danh sách message và trả về generation hội thoại; embedding nhận văn bản hoặc tài liệu và trả về vector; image generation nhận chỉ dẫn tạo ảnh và trả về thông tin ảnh. Nếu mọi tác vụ dùng một kiểu `String` duy nhất, ứng dụng sẽ phải tự quy ước dữ liệu và khó kiểm tra kiểu khi biên dịch.
+AI tasks require different input and output data. Chat requires a list of messages and returns conversational generations; embedding takes text or documents and returns vectors; image generation takes image creation instructions and returns image information. If every task used a single `String` type, the application would have to define its own data conventions and would struggle with compile-time type checking.
 
-Generic type cho phép Spring AI biểu diễn mối quan hệ rõ ràng:
+Generic types allow Spring AI to express clear relationships:
 
-- Model chat nhận `Prompt` và trả `ChatResponse`.
-- Model embedding nhận request embedding và trả `EmbeddingResponse`.
-- Model tạo ảnh nhận `ImagePrompt` và trả `ImageResponse`.
-- Các model âm thanh hoặc moderation có request và response chuyên biệt.
+- A chat model accepts a `Prompt` and returns a `ChatResponse`.
+- An embedding model accepts an embedding request and returns an `EmbeddingResponse`.
+- An image generation model accepts an `ImagePrompt` and returns an `ImageResponse`.
+- Audio or moderation models have specialized request and response types.
 
-Nhờ đó, API chung vẫn giữ được tính nhất quán mà không làm mất cấu trúc riêng của từng tác vụ.
+As a result, the common API maintains consistency without losing the specific structure of each task.
 
-### 2.2. `call` và xử lý đồng bộ
+### 2.2. `call` and Synchronous Processing
 
-`call(request)` biểu diễn một lần gọi theo kiểu đồng bộ: ứng dụng gửi một request và nhận response khi thao tác hoàn tất. Với chat, cách gọi này phù hợp khi ứng dụng cần câu trả lời đầy đủ trước khi tiếp tục xử lý.
+`call(request)` represents a synchronous invocation: the application sends a request and receives a response when the operation completes. For chat, this invocation style is suitable when the application needs the full answer before continuing processing.
 
-Spring AI còn có abstraction streaming riêng. `StreamingModel` cho phép nhận một luồng các response chunk thay vì đợi toàn bộ kết quả. Đây là cách tổ chức khác của cùng hợp đồng request, hữu ích khi muốn hiển thị nội dung dần dần cho người dùng. Mỗi chunk có thể chỉ chứa một phần kết quả, vì vậy không nên xử lý một chunk như thể nó luôn là response cuối cùng.
+Spring AI also has a separate streaming abstraction. `StreamingModel` allows receiving a stream of response chunks instead of waiting for the entire result. This is an alternative organization of the same request contract, useful when displaying content incrementally to the user. Each chunk may contain only part of the result, so a single chunk should not be treated as if it were always the final response.
 
-## 3. `ModelRequest`: đóng gói đầu vào
+## 3. `ModelRequest`: Encapsulating Input
 
-`ModelRequest<T>` mô tả dữ liệu cần thiết để gọi model. `T` biểu diễn kiểu instructions hoặc input của tác vụ. Ngoài instructions, request còn có thể mang `ModelOptions` để tùy chỉnh cách model xử lý đầu vào.
+`ModelRequest<T>` describes the data needed to invoke a model. `T` represents the instructions or input type of the task. Besides instructions, the request can also carry `ModelOptions` to customize how the model processes the input.
 
-Lược trích hợp đồng:
+Excerpt of the contract:
 
 ```java
 public interface ModelRequest<T> {
@@ -90,19 +90,19 @@ public interface ModelRequest<T> {
 }
 ```
 
-`getInstructions()` trả về nội dung chính mà model cần xử lý. Nội dung này phụ thuộc loại tác vụ: hội thoại có thể là danh sách message; một tác vụ khác có thể nhận văn bản, tài liệu, nội dung đa phương thức hoặc chỉ dẫn tạo ảnh.
+`getInstructions()` returns the main content that the model needs to process. This content depends on the task type: conversation may be a list of messages; another task may take text, documents, multimodal content, or image generation instructions.
 
-`getOptions()` trả về nhóm tùy chọn của request. Giá trị này có thể là `null`, nghĩa là request không chỉ định tùy chọn riêng và implementation có thể sử dụng cấu hình mặc định của model. Quy tắc hợp nhất giữa tùy chọn mặc định và tùy chọn theo request có thể phụ thuộc abstraction cấp cao hơn và integration cụ thể.
+`getOptions()` returns the request's options group. This value can be `null`, meaning the request does not specify custom options and the implementation can use the model's default configuration. The merging rules between default options and per-request options may depend on higher-level abstractions and the specific integration.
 
-### 3.1. Request không phải là HTTP request
+### 3.1. A Request Is Not an HTTP Request
 
-`ModelRequest` là đối tượng Java trong ứng dụng. Nó không đồng nghĩa với `HttpRequest`, không chứa sẵn toàn bộ header mạng và không buộc ứng dụng tự tạo JSON theo API của provider.
+`ModelRequest` is a Java object in the application. It is not synonymous with `HttpRequest`, does not contain full network headers out of the box, and does not force the application to manually construct JSON according to the provider's API.
 
-Provider integration đọc nội dung và options từ request, kiểm tra khả năng hỗ trợ, rồi chuyển chúng sang cấu trúc native của dịch vụ đích. Khi response quay về, integration ánh xạ dữ liệu ngược lại thành kiểu Spring AI. Đây là ranh giới giúp mã nghiệp vụ ít phụ thuộc vào giao thức bên ngoài.
+The provider integration reads the content and options from the request, checks for support, and converts them into the target service's native structure. When the response comes back, the integration maps the data back into Spring AI types. This is the boundary that keeps business code decoupled from external protocols.
 
-### 3.2. Ví dụ `Prompt` là một `ModelRequest`
+### 3.2. Example: `Prompt` as a `ModelRequest`
 
-Trong API chat, `Prompt` là kiểu request cụ thể. Nó đóng gói danh sách `Message` cùng các tùy chọn chat nếu có.
+In the chat API, `Prompt` is the concrete request type. It encapsulates a list of `Message` objects along with chat options if provided.
 
 ```java
 import org.springframework.ai.chat.prompt.Prompt;
@@ -111,54 +111,54 @@ import org.springframework.ai.chat.messages.UserMessage;
 import java.util.List;
 
 Prompt prompt = new Prompt(List.of(
-    new SystemMessage("Bạn là trợ lý giải thích kiến thức Java."),
-    new UserMessage("Giải thích interface generic bằng một ví dụ ngắn.")
+    new SystemMessage("You are an assistant explaining Java concepts."),
+    new UserMessage("Explain generic interfaces with a short example.")
 ));
 ```
 
-Prompt có thể gồm nhiều message với vai trò khác nhau, chẳng hạn system, user và assistant. Nhờ đó, request giữ được cấu trúc hội thoại thay vì ghép mọi nội dung thành một chuỗi không phân biệt vai trò.
+A prompt can consist of multiple messages with different roles, such as system, user, and assistant. Thanks to this, the request preserves the conversation structure instead of concatenating all content into a single role-less string.
 
-## 4. `ModelOptions`: tùy chỉnh hành vi model
+## 4. `ModelOptions`: Customizing Model Behavior
 
-`ModelOptions` là interface đánh dấu (marker interface) cho các tùy chọn có thể truyền tới model. Nó tạo một kiểu chung để các request chứa những cấu hình liên quan, trong khi từng tác vụ có thể định nghĩa bộ options chuyên biệt.
+`ModelOptions` is a marker interface for options that can be passed to a model. It establishes a common type for requests to hold related configurations, while each task can define a specialized set of options.
 
 ```java
 public interface ModelOptions {
 }
 ```
 
-Bản thân `ModelOptions` không áp đặt danh sách thuộc tính như `temperature` hay `maxTokens`. Các interface hoặc class chuyên biệt mới định nghĩa các thuộc tính mà một loại model hỗ trợ. Ví dụ, `ChatOptions` mở rộng `ModelOptions` và có thể biểu diễn model id, temperature, giới hạn token, top-p, top-k hoặc stop sequence.
+`ModelOptions` itself does not impose a list of properties such as `temperature` or `maxTokens`. Specialized interfaces or classes define the properties that a model type supports. For example, `ChatOptions` extends `ModelOptions` and can represent model id, temperature, token limits, top-p, top-k, or stop sequences.
 
-### 4.1. Vì sao options được tách khỏi instructions?
+### 4.1. Why Are Options Separated from Instructions?
 
-Instructions mô tả nội dung cần xử lý; options mô tả cách model nên xử lý nội dung đó. Tách hai phần giúp ứng dụng thay đổi cách sinh kết quả mà không phải sửa nội dung prompt.
+Instructions describe the content to be processed; options describe how the model should process that content. Separating the two parts lets the application change how results are generated without having to modify the prompt content.
 
-Ví dụ, cùng một câu hỏi có thể được gửi với cấu hình ưu tiên câu trả lời ổn định hoặc cấu hình cho phép đầu ra đa dạng hơn. Nội dung câu hỏi vẫn giữ nguyên, trong khi các options có thể thay đổi.
+For example, the same question can be sent with a configuration prioritizing stable answers or one allowing more diverse output. The question content stays the same, while the options can vary.
 
-Một số nhóm options thường gặp:
+Some common groups of options:
 
-| Nhóm tùy chọn | Ý nghĩa | Lưu ý |
+| Option Group | Meaning | Notes |
 |---|---|---|
-| Model hoặc deployment | Chọn model/deployment cần gọi | Tên được chấp nhận do provider quy định |
-| `temperature` | Điều chỉnh mức độ ngẫu nhiên trong quá trình sinh | Không phải model nào cũng hỗ trợ hoặc diễn giải giống nhau |
-| `topP`, `topK` | Điều khiển cách chọn token tiếp theo | Phạm vi và khả năng hỗ trợ phụ thuộc model |
-| `maxTokens` | Giới hạn lượng token đầu ra | Tên trường và giới hạn có thể khác theo provider |
-| Stop sequences | Các chuỗi có thể khiến quá trình sinh dừng | Không phải API nào cũng hỗ trợ giống nhau |
-| Tùy chọn riêng provider | Tham số mở rộng của dịch vụ | Có thể làm giảm tính di động giữa các provider |
+| Model or deployment | Select the model/deployment to invoke | Accepted names are determined by the provider |
+| `temperature` | Adjusts the level of randomness during generation | Not all models support or interpret this the same way |
+| `topP`, `topK` | Controls how the next token is selected | Ranges and support depend on the model |
+| `maxTokens` | Limits the amount of output tokens | Field names and limits may vary by provider |
+| Stop sequences | Sequences that can cause generation to stop | Not all APIs support this the same way |
+| Provider-specific options | Extended service parameters | May reduce portability across providers |
 
-Không nên giả định rằng mọi implementation đều hỗ trợ toàn bộ options chung. Một integration có thể bỏ qua, từ chối hoặc chuyển đổi một tùy chọn theo quy tắc của provider. Hãy kiểm tra tài liệu của model cụ thể và đánh giá kết quả thực tế.
+You should not assume that every implementation supports all common options. An integration may ignore, reject, or transform an option according to the provider's rules. Check the documentation for the specific model and evaluate actual results.
 
-### 4.2. Options mặc định và options theo request
+### 4.2. Default Options and Per-Request Options
 
-Ứng dụng thường cấu hình một số giá trị mặc định khi khởi tạo model, sau đó có thể truyền options riêng cho từng request. Ví dụ, dịch vụ hỗ trợ khách hàng có thể đặt temperature thấp cho câu trả lời nghiệp vụ, nhưng một chức năng sáng tạo nội dung có thể dùng cấu hình khác.
+Applications often configure some default values when initializing a model, and can then pass specific options for each request. For instance, a customer support service might set a low temperature for business answers, whereas a content creation feature might use a different configuration.
 
-Cần hiểu rõ quy tắc ưu tiên của API đang sử dụng. Với lời gọi trực tiếp `ChatModel.call(Prompt)`, tùy chọn có trong `Prompt` có thể được dùng như một bộ cấu hình đầy đủ và thay thế options mặc định của model; nếu muốn dùng cấu hình mặc định thì có thể để options trong `Prompt` là `null`. `ChatClient` có cơ chế cấu hình mặc định và tùy chỉnh theo request ở mức fluent API. Đừng giả định hai cách gọi hợp nhất options giống hệt nhau.
+It is important to understand the precedence rules of the API being used. With a direct `ChatModel.call(Prompt)` call, the options present in the `Prompt` may be used as a complete configuration set that replaces the model's default options; if you want to use the default configuration, you can leave the options in `Prompt` as `null`. `ChatClient` has its own mechanism for default configuration and per-request customization at the fluent API level. Do not assume both invocation methods merge options identically.
 
-## 5. `ModelResponse`: chuẩn hóa đầu ra
+## 5. `ModelResponse`: Standardizing Output
 
-`ModelResponse<T>` biểu diễn kết quả trả về từ model. Nó cho phép truy cập một kết quả, danh sách kết quả và metadata của toàn bộ response.
+`ModelResponse<T>` represents the result returned by the model. It provides access to a single result, a list of results, and metadata for the entire response.
 
-Lược trích hợp đồng:
+Excerpt of the contract:
 
 ```java
 public interface ModelResponse<T extends ModelResult<?>> {
@@ -171,37 +171,37 @@ public interface ModelResponse<T extends ModelResult<?>> {
 }
 ```
 
-`getResult()` cung cấp kết quả đầu tiên nếu có. `getResults()` cho phép duyệt tất cả kết quả mà model trả về. `getMetadata()` cung cấp thông tin ở cấp response, chẳng hạn thông tin usage hoặc dữ liệu vận hành do integration hỗ trợ.
+`getResult()` provides the first result if available. `getResults()` lets you iterate over all results returned by the model. `getMetadata()` provides response-level information, such as usage info or operational data supported by the integration.
 
-Trong một số tình huống, model có thể không trả về kết quả nội dung như ứng dụng mong đợi, vì vậy cần kiểm tra null hoặc danh sách rỗng trước khi truy cập kết quả. Response metadata cũng có thể thiếu một số trường nếu provider không cung cấp chúng.
+In some situations, the model may not return the content results the application expects, so you should check for null or an empty list before accessing results. Response metadata may also omit certain fields if the provider does not supply them.
 
-### 5.1. Phân biệt `ModelResponse` và `ModelResult`
+### 5.1. Distinguishing `ModelResponse` and `ModelResult`
 
-`ModelResponse` là lớp bao ngoài cho một lần gọi. `ModelResult` đại diện cho từng kết quả riêng lẻ và metadata gắn với kết quả đó.
+`ModelResponse` is the outer wrapper for a single call. `ModelResult` represents each individual result and the metadata attached to that result.
 
-Ví dụ với chat:
+For example, with chat:
 
-- `ChatResponse` là response của một lần gọi chat.
-- `Generation` là một kết quả sinh ra từ response.
-- `Generation` triển khai `ModelResult<AssistantMessage>`; nội dung assistant nằm trong output của generation.
-- `ChatResponseMetadata` chứa metadata của response, trong khi `ChatGenerationMetadata` có thể chứa metadata riêng của từng generation, chẳng hạn finish reason.
+- `ChatResponse` is the response of a chat invocation.
+- `Generation` is one generated result in the response.
+- `Generation` implements `ModelResult<AssistantMessage>`; the assistant content resides in the generation's output.
+- `ChatResponseMetadata` contains response-level metadata, while `ChatGenerationMetadata` can contain metadata specific to each generation, such as finish reason.
 
-Một request có thể sinh nhiều generation nếu cấu hình model yêu cầu nhiều lựa chọn. Khi đó, `getResult()` chỉ giúp lấy kết quả đầu tiên; nếu ứng dụng cần so sánh hoặc hiển thị tất cả lựa chọn thì phải duyệt `getResults()`.
+A single request can produce multiple generations if the model configuration asks for multiple choices. In that case, `getResult()` only retrieves the first result; if the application needs to compare or display all choices, it must iterate over `getResults()`.
 
-### 5.2. Response không chỉ là nội dung văn bản
+### 5.2. A Response Is More Than Text Content
 
-Ứng dụng thường chỉ hiển thị phần text, nhưng response có thể mang thêm thông tin quan trọng:
+Applications often only display the text portion, but a response can carry additional important information:
 
-- Số token đầu vào và đầu ra hoặc thông tin usage tương đương.
-- Lý do model kết thúc quá trình sinh, ví dụ hoàn tất bình thường, chạm giới hạn token hoặc yêu cầu gọi tool.
-- Metadata do provider cung cấp, có thể dùng cho quan sát, tính chi phí hoặc xử lý tiếp.
-- Nhiều generation nếu model được cấu hình trả về nhiều lựa chọn.
+- Input and output token counts or equivalent usage information.
+- The reason the model finished generating, such as normal completion, hitting the token limit, or requesting a tool call.
+- Provider-supplied metadata, which can be used for observability, cost calculation, or further processing.
+- Multiple generations if the model is configured to return multiple choices.
 
-Vì vậy, nếu chỉ gọi accessor lấy text và bỏ toàn bộ response, ứng dụng có thể mất dữ liệu cần thiết cho logging, kiểm soát chi phí, chẩn đoán lỗi hoặc quyết định bước tiếp theo.
+Therefore, simply calling an accessor to extract text and discarding the entire response may cause the application to lose data needed for logging, cost control, error diagnosis, or deciding the next step.
 
-## 6. Kết nối bốn abstraction qua ví dụ ChatModel
+## 6. Connecting the Four Abstractions Through a ChatModel Example
 
-API chat là ví dụ trực quan để thấy các abstraction liên hệ với nhau. `ChatModel` là specialization của `Model`, nhận `Prompt` và trả `ChatResponse`.
+The chat API is an intuitive example for seeing how the abstractions relate to one another. `ChatModel` is a specialization of `Model` that accepts a `Prompt` and returns a `ChatResponse`.
 
 ```java
 public interface ChatModel
@@ -211,17 +211,17 @@ public interface ChatModel
 }
 ```
 
-Trong quan hệ này:
+In this relationship:
 
-| API chat | Abstraction tổng quát | Vai trò |
+| Chat API | General Abstraction | Role |
 |---|---|---|
-| `ChatModel` | `Model<Prompt, ChatResponse>` | Gọi model chat |
-| `Prompt` | `ModelRequest<List<Message>>` | Chứa message và options của request |
-| `ChatOptions` | `ModelOptions` | Chứa các tùy chọn dành cho chat |
-| `ChatResponse` | `ModelResponse<Generation>` | Chứa generation và metadata của response |
-| `Generation` | `ModelResult<AssistantMessage>` | Chứa output assistant và metadata của generation |
+| `ChatModel` | `Model<Prompt, ChatResponse>` | Invokes the chat model |
+| `Prompt` | `ModelRequest<List<Message>>` | Holds the request's messages and options |
+| `ChatOptions` | `ModelOptions` | Holds options specific to chat |
+| `ChatResponse` | `ModelResponse<Generation>` | Holds generations and response metadata |
+| `Generation` | `ModelResult<AssistantMessage>` | Holds the assistant output and generation metadata |
 
-Luồng xử lý có thể biểu diễn như sau:
+The processing flow can be represented as follows:
 
 ```mermaid
 sequenceDiagram
@@ -231,19 +231,19 @@ sequenceDiagram
     participant Provider as Provider integration
     participant AI as Model runtime
     participant Res as ChatResponse
-    App->>Req: Tạo messages và ChatOptions
+    App->>Req: Create messages and ChatOptions
     App->>Model: call(prompt)
-    Model->>Provider: Chuyển request
-    Provider->>AI: Gửi request theo API native
-    AI-->>Provider: Kết quả model
-    Provider-->>Res: Ánh xạ thành Generation + metadata
-    Res-->>App: Trả response chuẩn hóa
-    App->>App: Kiểm tra kết quả và xử lý nghiệp vụ
+    Model->>Provider: Forward request
+    Provider->>AI: Send request via native API
+    AI-->>Provider: Model result
+    Provider-->>Res: Map to Generation + metadata
+    Res-->>App: Return standardized response
+    App->>App: Validate result and execute business logic
 ```
 
-### 6.1. Ví dụ gọi trực tiếp
+### 6.1. Direct Call Example
 
-Ví dụ dưới đây tập trung vào kiểu request và response. Provider cụ thể được Spring Boot cấu hình thông qua starter và bean `ChatModel` tương ứng.
+The example below focuses on the request and response types. The specific provider is configured by Spring Boot through the corresponding starter and `ChatModel` bean.
 
 ```java
 import org.springframework.ai.chat.model.ChatModel;
@@ -267,7 +267,7 @@ class KnowledgeAnswerService {
 
         Generation result = response.getResult();
         if (result == null) {
-            throw new IllegalStateException("Model không trả về generation");
+            throw new IllegalStateException("Model did not return a generation");
         }
 
         return result.getOutput().getText();
@@ -275,117 +275,117 @@ class KnowledgeAnswerService {
 }
 ```
 
-Ở đây, `Prompt` là request cụ thể; `ChatModel` là abstraction thực thi; `ChatResponse` là response tổng thể; `Generation` là một kết quả trong response. Trong ứng dụng thực tế, service còn cần xử lý timeout, lỗi provider, validation nội dung và chính sách dữ liệu.
+Here, `Prompt` is the concrete request; `ChatModel` is the execution abstraction; `ChatResponse` is the overall response; `Generation` is a result within the response. In a real-world application, the service also needs to handle timeouts, provider errors, content validation, and data policies.
 
-Nếu cần metadata, có thể giữ lại toàn bộ `ChatResponse` thay vì chỉ trả về chuỗi text. Điều đó cho phép service hoặc một lớp quan sát đọc usage và finish reason khi provider cung cấp.
+If metadata is needed, you can retain the entire `ChatResponse` instead of returning only a text string. That allows the service or an observability layer to read usage and finish reason when provided by the provider.
 
-### 6.2. ChatClient nằm ở đâu?
+### 6.2. Where Does ChatClient Fit?
 
-`ChatClient` là abstraction cấp cao hơn dành cho trải nghiệm gọi chat theo kiểu fluent. Nó giúp xây dựng prompt, truyền thông tin theo ngữ cảnh và chọn cách lấy nội dung hoặc response. `ChatClient` sử dụng `ChatModel` ở phía dưới; nó không thay thế `ModelRequest` hay `ModelResponse` trong hợp đồng generic.
+`ChatClient` is a higher-level abstraction designed for a fluent chat invocation experience. It helps build prompts, pass contextual information, and choose how to retrieve content or the response. `ChatClient` uses `ChatModel` underneath; it does not replace `ModelRequest` or `ModelResponse` in the generic contract.
 
 ```java
 String answer = chatClient.prompt()
-    .user("Giải thích ModelOptions trong Spring AI.")
+    .user("Explain ModelOptions in Spring AI.")
     .call()
     .content();
 ```
 
-Khi cần kiểm soát chi tiết request hoặc đọc metadata đầy đủ, có thể làm việc với `Prompt`, `ChatModel` và `ChatResponse`. Khi cần API dễ đọc cho logic ứng dụng, `ChatClient` thường là lựa chọn thuận tiện.
+When you need detailed control over the request or need to read full metadata, you can work with `Prompt`, `ChatModel`, and `ChatResponse`. When you want a readable API for application logic, `ChatClient` is often the convenient choice.
 
-## 7. Mẫu thiết kế này áp dụng cho nhiều loại model
+## 7. This Design Pattern Applies to Multiple Model Types
 
-Bốn abstraction tạo ra một cấu trúc dùng chung cho nhiều tác vụ. Mỗi tác vụ cung cấp kiểu request, options và response phù hợp:
+The four abstractions establish a shared structure across many tasks. Each task provides appropriate request, options, and response types:
 
-| Tác vụ | Model abstraction | Request thường gặp | Response thường gặp |
+| Task | Model Abstraction | Typical Request | Typical Response |
 |---|---|---|---|
-| Hội thoại | `ChatModel` | `Prompt` | `ChatResponse` |
+| Conversation | `ChatModel` | `Prompt` | `ChatResponse` |
 | Vector embedding | `EmbeddingModel` | `EmbeddingRequest` | `EmbeddingResponse` |
-| Sinh ảnh | `ImageModel` | `ImagePrompt` | `ImageResponse` |
-| Kiểm duyệt | `ModerationModel` | `ModerationPrompt` | `ModerationResponse` |
-| Chuyển âm thanh thành văn bản | `TranscriptionModel` | Prompt/request phiên âm | Response phiên âm |
-| Tổng hợp văn bản thành giọng nói | `TextToSpeechModel` | Prompt/request tổng hợp | Response âm thanh |
+| Image generation | `ImageModel` | `ImagePrompt` | `ImageResponse` |
+| Moderation | `ModerationModel` | `ModerationPrompt` | `ModerationResponse` |
+| Speech to text | `TranscriptionModel` | Transcription prompt/request | Transcription response |
+| Text to speech | `TextToSpeechModel` | Synthesis prompt/request | Audio response |
 
-Tên interface hoặc lớp cụ thể có thể khác theo phiên bản và integration. Điểm chung là mỗi model chuyên biệt vẫn tuân theo cấu trúc request, options, model call và response.
+Specific interface or class names may differ by version and integration. What they share is that each specialized model still follows the request, options, model call, and response structure.
 
-Ví dụ, ứng dụng RAG có thể dùng `EmbeddingModel` để chuyển tài liệu thành vector và `ChatModel` để tạo câu trả lời. Hai model có request và response khác nhau, nhưng cách tổ chức code vẫn quen thuộc: tạo request đúng kiểu, gọi model tương ứng, đọc response và kiểm tra metadata.
+For example, a RAG application can use `EmbeddingModel` to convert documents into vectors and `ChatModel` to generate answers. The two models have different requests and responses, but the code organization remains familiar: create the right request type, invoke the corresponding model, read the response, and inspect metadata.
 
-## 8. Tùy biến provider mà giữ hợp đồng ứng dụng
+## 8. Customizing Providers While Preserving the Application Contract
 
-Một trong những lợi ích của abstraction là ứng dụng có thể đổi implementation mà không phải viết lại toàn bộ logic nghiệp vụ. Chẳng hạn, service phụ thuộc vào `ChatModel` có thể được cấp một implementation kết nối provider cloud hoặc runtime nội bộ.
+One benefit of these abstractions is that an application can swap implementations without rewriting all of its business logic. For example, a service depending on `ChatModel` can be supplied with an implementation connecting to a cloud provider or an internal runtime.
 
-Tuy nhiên, hợp đồng Java chung không có nghĩa mọi provider có hành vi giống nhau. Những khác biệt có thể xuất hiện ở:
+However, a shared Java contract does not mean all providers behave identically. Differences can appear in:
 
-- Options được hỗ trợ và cách diễn giải chúng.
-- Giới hạn context, token, kích thước media hoặc số generation.
-- Cấu trúc metadata, finish reason và thông tin usage.
-- Hỗ trợ streaming, tool calling, structured output và đa phương thức.
-- Quy tắc xác thực, timeout, rate limit và lỗi từ dịch vụ.
+- Supported options and how they are interpreted.
+- Context limits, token limits, media size limits, or number of generations.
+- Metadata structure, finish reason, and usage information.
+- Support for streaming, tool calling, structured output, and multimodality.
+- Authentication rules, timeouts, rate limits, and service errors.
 
-Do đó, phần nghiệp vụ nên dựa trên những khả năng chung mà ứng dụng thực sự cần. Nếu cần một tính năng riêng của provider, hãy đặt phần phụ thuộc đó tại ranh giới integration hoặc cấu hình, ghi nhận rõ và kiểm thử khi thay implementation.
+Therefore, business logic should rely on the common capabilities that the application genuinely needs. If a provider-specific feature is required, place that dependency at the integration or configuration boundary, document it clearly, and test it when switching implementations.
 
-## 9. Kiểm tra và xử lý response có trách nhiệm
+## 9. Inspecting and Handling Responses Responsibly
 
-Response đã được chuyển thành kiểu Java không có nghĩa nội dung bên trong luôn đúng hoặc phù hợp với nghiệp vụ. Ứng dụng cần kiểm tra cả tính đầy đủ của response lẫn ý nghĩa của kết quả.
+Having a response converted into Java types does not mean the content inside is always accurate or appropriate for the business domain. The application must verify both the completeness of the response and the validity of the result.
 
-Một số kiểm tra nên có:
+Some checks that should be in place:
 
-- Response có được trả về hay không; `getResult()` có thể không có giá trị.
-- Danh sách `getResults()` có số phần tử như mong đợi hay không.
-- Nội dung output có rỗng, vượt giới hạn hoặc sai định dạng hay không.
-- Finish reason có cho biết kết quả bị cắt do giới hạn token hoặc cần gọi tool hay không.
-- Usage và metadata có sẵn để đo chi phí, latency và chẩn đoán hay không.
-- Kết quả có vượt quyền, tiết lộ dữ liệu hoặc đề xuất hành động trái quy tắc nghiệp vụ hay không.
+- Whether a response was returned; `getResult()` may have no value.
+- Whether `getResults()` contains the expected number of elements.
+- Whether output content is empty, exceeds limits, or is malformed.
+- Whether the finish reason indicates the result was truncated due to a token limit or requires a tool call.
+- Whether usage and metadata are available for measuring cost, latency, and diagnostics.
+- Whether the result exceeds permissions, leaks data, or suggests actions violating business rules.
 
-Đối với structured output, bước parse thành Java object mới chỉ là bước chuyển đổi. Ứng dụng vẫn phải xác thực schema, kiểm tra miền giá trị và áp dụng quy tắc nghiệp vụ trước khi lưu hoặc thực thi dữ liệu.
+For structured output, parsing into a Java object is only the conversion step. The application must still validate the schema, check value domains, and apply business rules before saving or executing the data.
 
-Đối với streaming, cần phân biệt chunk trung gian với response đã được tổng hợp. Một chunk có thể chứa phần văn bản chưa hoàn chỉnh hoặc phần dữ liệu của một tool call; không nên thực thi hành động chỉ từ một phần dữ liệu chưa hoàn tất.
+For streaming, distinguish intermediate chunks from the assembled response. A chunk may contain incomplete text or partial data for a tool call; actions should not be executed from incomplete data alone.
 
-## 10. Kiểm thử các abstraction
+## 10. Testing the Abstractions
 
-Có thể kiểm thử theo ranh giới của từng abstraction để tránh phụ thuộc vào dịch vụ AI thật trong mọi bài test.
+Testing can follow the boundaries of each abstraction to avoid depending on a real AI service in every test.
 
-### 10.1. Unit test ở tầng nghiệp vụ
+### 10.1. Unit Testing at the Business Layer
 
-Mock `ChatModel` hoặc một interface ứng dụng bọc quanh nó để xác minh service tạo prompt đúng, xử lý response rỗng, xử lý lỗi và áp dụng quy tắc nghiệp vụ. Unit test không cần gọi provider thật.
+Mock `ChatModel` or an application interface wrapping it to verify that the service constructs prompts correctly, handles empty responses, handles errors, and applies business rules. Unit tests do not need to call a real provider.
 
-### 10.2. Test mapping request/response
+### 10.2. Request/Response Mapping Tests
 
-Với integration tùy chỉnh, kiểm tra việc chuyển `ModelRequest` sang payload native và ánh xạ payload trả về thành `ModelResponse`. Đặc biệt kiểm tra options không được hỗ trợ, metadata thiếu và nhiều kết quả.
+For custom integrations, test converting `ModelRequest` into the native payload and mapping the returned payload into `ModelResponse`. Specifically test unsupported options, missing metadata, and multiple results.
 
-### 10.3. Integration test với provider
+### 10.3. Integration Tests with a Provider
 
-Dùng môi trường kiểm thử và credentials được quản lý để xác minh cấu hình, endpoint, xác thực và khả năng tương thích của model. Không đưa API key vào mã test hoặc log.
+Use a test environment and managed credentials to verify configuration, endpoints, authentication, and model compatibility. Do not include API keys in test code or logs.
 
-### 10.4. Kiểm thử lỗi và tính không tất định
+### 10.4. Testing Errors and Non-Determinism
 
-Mô phỏng timeout, rate limit, response rỗng, lỗi chuyển đổi và nội dung không đạt validation. Khi đánh giá chất lượng model, kiểm tra tiêu chí và ràng buộc của kết quả thay vì yêu cầu một chuỗi văn bản luôn giống hệt nhau.
+Simulate timeouts, rate limits, empty responses, conversion errors, and content failing validation. When evaluating model quality, check criteria and constraints on the output rather than requiring an identical text string every time.
 
-## 11. Những nhầm lẫn thường gặp
+## 11. Common Misconceptions
 
-- **`Model` là một model cụ thể.** Đây là interface tổng quát; implementation mới kết nối tới model hoặc runtime cụ thể.
-- **`ModelRequest` chính là HTTP request.** Đây là đối tượng Java biểu diễn instructions và options; provider integration mới chuyển đổi nó thành request mạng.
-- **`ModelOptions` chứa sẵn mọi tham số.** Đây là marker interface; options chuyên biệt mới khai báo thuộc tính và khả năng hỗ trợ.
-- **`ModelResponse` chỉ chứa một chuỗi text.** Response có thể chứa nhiều result, metadata và thông tin kết thúc.
-- **`getResult()` luôn có giá trị.** Cần kiểm tra kết quả trước khi truy cập output.
-- **`ModelResponse` và `ModelResult` là một.** Response bao ngoài một hoặc nhiều result; mỗi result có output và metadata riêng.
-- **Mọi provider hỗ trợ options như nhau.** Hợp đồng chung không xóa bỏ khác biệt về tính năng của model và provider.
-- **Dùng `ChatClient` là không cần hiểu `ChatModel`.** `ChatClient` là API cấp cao xây trên `ChatModel`; hiểu lớp bên dưới giúp kiểm soát request và response tốt hơn.
+- **`Model` is a concrete model.** It is a general interface; the implementation connects to a specific model or runtime.
+- **`ModelRequest` is the HTTP request itself.** It is a Java object representing instructions and options; the provider integration converts it into a network request.
+- **`ModelOptions` already contains all parameters.** It is a marker interface; specialized options declare properties and supported capabilities.
+- **`ModelResponse` only contains a text string.** A response can contain multiple results, metadata, and termination info.
+- **`getResult()` always has a value.** You must check the result before accessing the output.
+- **`ModelResponse` and `ModelResult` are the same.** The response wraps one or more results; each result has its own output and metadata.
+- **Every provider supports options identically.** A shared contract does not eliminate differences in model and provider capabilities.
+- **Using `ChatClient` means you do not need to understand `ChatModel`.** `ChatClient` is a high-level API built on top of `ChatModel`; understanding the underlying layer helps you better control requests and responses.
 
-## 12. Tự kiểm tra kiến thức
+## 12. Self-Check Questions
 
-1. Vì sao `Model` dùng hai tham số generic cho request và response? Lợi ích của cách này so với một interface chỉ nhận và trả về `String` là gì?
-2. `ModelRequest` chứa những phần dữ liệu nào? Vì sao instructions và options nên được tách biệt?
-3. `ModelOptions` là marker interface có ý nghĩa gì? Vì sao không nên cho rằng mọi provider hỗ trợ tất cả options?
-4. Phân biệt `ModelResponse`, `ModelResult` và metadata ở cấp response với metadata ở cấp từng result.
-5. Trong API chat, `ChatModel`, `Prompt`, `ChatOptions`, `ChatResponse` và `Generation` tương ứng với abstraction tổng quát nào?
-6. Vì sao ứng dụng cần kiểm tra `getResult()` và finish reason trước khi sử dụng nội dung trả về?
-7. Nếu chuyển từ một provider cloud sang runtime nội bộ, những phần nào của ứng dụng có thể giữ nguyên và những phần nào cần kiểm thử lại?
+1. Why does `Model` use two generic parameters for request and response? What is the benefit of this approach compared to an interface that only accepts and returns `String`?
+2. What pieces of data does `ModelRequest` contain? Why should instructions and options be separated?
+3. What does `ModelOptions` being a marker interface mean? Why should you not assume every provider supports all options?
+4. Distinguish between `ModelResponse`, `ModelResult`, response-level metadata, and per-result metadata.
+5. In the chat API, which general abstractions do `ChatModel`, `Prompt`, `ChatOptions`, `ChatResponse`, and `Generation` correspond to?
+6. Why does an application need to check `getResult()` and the finish reason before using the returned content?
+7. If migrating from a cloud provider to an internal runtime, which parts of the application can remain unchanged and which parts need to be retested?
 
-## Kết luận
+## Conclusion
 
-`Model` định nghĩa thao tác gọi AI bằng kiểu request và response rõ ràng. `ModelRequest` đóng gói instructions cùng options; `ModelOptions` cung cấp kiểu chung cho các tùy chọn chuyên biệt; `ModelResponse` chuẩn hóa danh sách kết quả và metadata. Trong chat, quan hệ đó hiện ra qua `ChatModel`, `Prompt`, `ChatOptions` và `ChatResponse`. Nắm được các lớp này giúp xây dựng tích hợp Spring AI có cấu trúc, dễ kiểm thử và có thể thay implementation theo nhu cầu vận hành.
+`Model` defines AI invocation using explicit request and response types. `ModelRequest` encapsulates instructions along with options; `ModelOptions` provides a common type for specialized options; `ModelResponse` standardizes the list of results and metadata. In chat, that relationship appears through `ChatModel`, `Prompt`, `ChatOptions`, and `ChatResponse`. Understanding these classes helps you build Spring AI integrations that are well-structured, easy to test, and adaptable across implementations according to operational needs.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring AI Reference: Generic Model API](https://docs.spring.io/spring-ai/reference/api/generic-model.html)
 - [Spring AI Reference: Chat Model API](https://docs.spring.io/spring-ai/reference/api/chatmodel.html)

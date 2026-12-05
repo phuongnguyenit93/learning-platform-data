@@ -1,14 +1,14 @@
-# Giới hạn số dạng câu lệnh và chi phí chuẩn bị quá nhiều truy vấn
+# Limiting Query Shape Count and Avoiding Excessive Preparation Costs
 
-## 1. Vấn đề không nằm ở số lần thực thi mà ở số dạng câu lệnh
+## 1. The problem is not execution count, it is query shape count
 
-Trong **Spring Data Cassandra**, repository, `CassandraTemplate`, `CqlTemplate` và `CqlSession` đều có thể đưa truy vấn CQL đến Apache Cassandra. **Prepared statement** giúp tách **cấu trúc CQL** khỏi **giá trị tham số**, nhờ đó cùng một câu truy vấn được dùng cho nhiều request.
+In **Spring Data Cassandra**, repositories, `CassandraTemplate`, `CqlTemplate`, and `CqlSession` can all dispatch CQL queries to Apache Cassandra. **Prepared statements** separate **CQL structure** from **parameter values**, allowing the same query to serve many requests.
 
-Tuy nhiên, nhiều ứng dụng lại chuẩn bị hàng nghìn mẫu CQL gần giống nhau vì nhúng tenant ID, ngày, UUID, `LIMIT`, điều kiện lọc hoặc comment riêng của request vào chuỗi truy vấn. Cache prepared statement lúc đó dễ trở thành một nguồn tiêu thụ tài nguyên thay vì giúp tiết kiệm.
+Yet many applications prepare thousands of nearly identical CQL templates by embedding tenant IDs, dates, UUIDs, `LIMIT`s, filter predicates, or per-request comments directly into the query string. The prepared statement cache then becomes a resource drain instead of a savings.
 
-**Query shape** (dạng câu lệnh) là cấu trúc truy vấn gồm tên bảng/cột, mệnh đề, toán tử và vị trí các bind markers. Hai request có **giá trị bind khác nhau** nhưng dùng cùng một cấu trúc có thể tái sử dụng một `PreparedStatement`.
+A **query shape** is the structural form of a query: table/column names, clauses, operators, and bind marker positions. Two requests with **different bound values** using the exact same structure can reuse one `PreparedStatement`.
 
-Ví dụ không nên chuẩn bị các câu mang giá trị riêng:
+Example of statements carrying per-request values that should not be prepared separately:
 
 ```sql
 SELECT event_id, occurred_at
@@ -24,7 +24,7 @@ WHERE device_id = 22222222-2222-4222-8222-222222222222
 LIMIT 50;
 ```
 
-Thay bằng **một mẫu**:
+Replace them with **one template**:
 
 ```sql
 SELECT event_id, occurred_at
@@ -34,19 +34,19 @@ WHERE device_id = ?
 LIMIT ?;
 ```
 
-Chẳng hạn một API phục vụ 100 thiết bị, 365 ngày và hai mức `LIMIT` có thể sinh tới **100 × 365 × 2 = 73.000 chuỗi CQL khác nhau** nếu ghép literal cho từng tổ hợp. Nếu bind các giá trị, chỉ cần **một dạng CQL**. Con số 73.000 minh họa số tổ hợp tiềm năng, không phải đo đếm các cache entries chắc chắn tồn tại cùng lúc.
+For example, an API serving 100 devices, 365 days, and two `LIMIT` values could produce up to **100 × 365 × 2 = 73,000 distinct CQL strings** if literals are concatenated for every combination. When values are bound, only **one CQL shape** is needed. The figure 73,000 illustrates the potential combination space, not a guarantee that all cache entries reside simultaneously.
 
-> **Mục tiêu:** giữ số mẫu truy vấn hợp lệ theo nghiệp vụ **hữu hạn, rõ ràng và được tái sử dụng**; không cố ép mọi use case vào một biểu thức CQL duy nhất rồi đánh đổi bằng quét dữ liệu hoặc query không phù hợp partition key.
+> **Goal:** keep the number of business-valid query templates **bounded, explicit, and reusable**; never force every use case into a single CQL expression at the cost of wide scans or queries lacking proper partition keys.
 
-## 2. Vòng đời PREPARE → BIND → EXECUTE
+## 2. The PREPARE → BIND → EXECUTE lifecycle
 
-Java Driver 4.x có ba đối tượng chính:
+Java Driver 4.x has three primary objects:
 
-| Đối tượng | Trách nhiệm | Cách dùng |
+| Object | Responsibility | Usage |
 | --- | --- | --- |
-| `CqlSession` | Quản lý kết nối, topology, prepare và execute | Tái sử dụng trong ứng dụng; không tạo cho mỗi HTTP request |
-| `PreparedStatement` | Mẫu CQL đã được chuẩn bị, metadata các bind markers | Giữ lại để tái sử dụng cho những request cùng dạng |
-| `BoundStatement` | Mẫu đã được gắn giá trị và request options | Tạo mới cho từng lần thực thi |
+| `CqlSession` | Manages connections, topology, prepare, and execute | Reused across the application; never created per HTTP request |
+| `PreparedStatement` | Prepared CQL template and bind marker metadata | Retained for reuse by requests of the same shape |
+| `BoundStatement` | Template bound with concrete values and request options | Created fresh for each execution |
 
 ```mermaid
 sequenceDiagram
@@ -54,7 +54,7 @@ sequenceDiagram
     participant Driver as Java Driver
     participant Node as Cassandra node
     participant Api as API request
-    App->>Driver: prepare(CQL có ?)
+    App->>Driver: prepare(CQL with ?)
     Driver->>Node: PREPARE
     Node-->>Driver: Prepared ID / metadata
     Driver-->>App: PreparedStatement
@@ -62,28 +62,28 @@ sequenceDiagram
     Driver->>Node: EXECUTE + bound values
     Node-->>Driver: Rows
     Driver-->>Api: ResultSet
-    Api->>Driver: prepared.bind(values khác)
-    Driver->>Node: EXECUTE + values khác
+    Api->>Driver: prepared.bind(other values)
+    Driver->>Node: EXECUTE + other values
 ```
 
-Sơ đồ là mô hình logic: trong cluster nhiều node, driver có thể phải prepare hoặc **reprepare ở các node khác nhau**. Không nên hiểu PREPARE là một thao tác chỉ thực hiện đúng một lần cho mọi node và tồn tại vĩnh viễn.
+This diagram is a logical model: in a multi-node cluster, the driver may need to prepare or **re-prepare on different nodes**. Do not think of `PREPARE` as an operation executed strictly once for all nodes and lasting forever.
 
-### Những chi phí cần nhớ
+### Costs to keep in mind
 
-1. **Độ trễ và network:** prepare có thể cần round trip đến Cassandra.
-2. **CPU:** phân tích cú pháp, kiểm tra bảng/cột, tạo metadata kiểu tham số và xử lý CQL.
-3. **Bộ nhớ/cache:** driver và các node Cassandra phải quản lý các thông tin liên quan đến câu lệnh.
-4. **Reprepare:** node restart, cache eviction, schema change hoặc topology thay đổi có thể làm mẫu cần được chuẩn bị lại.
-5. **Khả năng vận hành:** nhiều câu CQL mang literal riêng làm metrics và log khó phân nhóm theo use case.
+1. **Latency and network:** preparing can require a round-trip to Cassandra.
+2. **CPU:** parsing syntax, checking tables/columns, generating parameter type metadata, and processing CQL.
+3. **Memory/cache:** both the driver and Cassandra nodes must track statement metadata.
+4. **Re-preparation:** node restarts, cache evictions, schema changes, or topology shifts can require statements to be re-prepared.
+5. **Observability:** many CQL strings carrying bespoke literals make metrics and logs hard to group by use case.
 
-Driver có thể cache prepared statements và tránh lặp lại một số công việc chuẩn bị cho **cùng câu CQL**. Do đó, không nên khẳng định mọi lời gọi `prepare(sameCql)` đều tạo một cache entry mới. Nhưng gọi `prepare` theo từng request vẫn làm vòng đời code khó kiểm soát, và **cache không giúp hợp nhất các chuỗi CQL khác nhau** do nhúng literal.
+The driver can cache prepared statements and avoid repeating some preparation work for the **same CQL text**. Hence you should not claim every `prepare(sameCql)` call creates a new cache entry. Even so, calling `prepare` per request obscures code lifecycle, and **caching cannot unify distinct CQL strings** produced by embedding literals.
 
-## 3. Bảng ví dụ và hai dạng truy vấn cần chuẩn bị
+## 3. Sample table and two query shapes to prepare
 
-Giả sử dịch vụ thu thập sự kiện thiết bị. API cần xem sự kiện mới nhất trong một ngày hoặc trong một khoảng thời gian:
+Suppose a service collects device telemetry events. The API needs the newest events on a day or within a time window:
 
 ```sql
--- Chỉ dùng replication factor 1 cho Cassandra local đơn node.
+-- Use replication factor 1 only for local single-node Cassandra.
 CREATE KEYSPACE IF NOT EXISTS telemetry
 WITH replication = {
     'class': 'SimpleStrategy',
@@ -101,18 +101,18 @@ CREATE TABLE IF NOT EXISTS telemetry.events_by_device_day (
 ) WITH CLUSTERING ORDER BY (occurred_at DESC, event_id ASC);
 ```
 
-**Partition key** là `(device_id, day_bucket)`; **clustering columns** là `(occurred_at, event_id)`. Cột `event_type` không phải một phần của primary key và không tự cho phép lọc toàn bảng bằng `WHERE event_type = ?`.
+The **partition key** is `(device_id, day_bucket)`; the **clustering columns** are `(occurred_at, event_id)`. `event_type` is not part of the primary key and does not allow whole-table filtering with `WHERE event_type = ?`.
 
-Ta định nghĩa hai mẫu cố định:
+We define two fixed templates:
 
 ```sql
--- Q1: Mới nhất trong một partition.
+-- Q1: Latest within one partition.
 SELECT event_id, occurred_at, event_type
 FROM telemetry.events_by_device_day
 WHERE device_id = ? AND day_bucket = ?
 LIMIT ?;
 
--- Q2: Khoảng thời gian trong một partition.
+-- Q2: Time window within one partition.
 SELECT event_id, occurred_at, event_type
 FROM telemetry.events_by_device_day
 WHERE device_id = ? AND day_bucket = ?
@@ -120,16 +120,16 @@ WHERE device_id = ? AND day_bucket = ?
 LIMIT ?;
 ```
 
-Cả Q1 lẫn Q2 đều biết **đầy đủ partition key**; Q2 thêm điều kiện trên clustering column. Một request thay đổi `deviceId`, ngày, thời gian và giới hạn **không yêu cầu mẫu prepared mới**. Nếu đọc nhiều ngày, service xác định những `day_bucket` cần thiết rồi gọi lặp lại query tương ứng, **không sinh một câu CQL chứa ngày dạng literal**.
+Both Q1 and Q2 supply the **full partition key**; Q2 adds a range filter on a clustering column. Changing `deviceId`, date, time range, or limit across requests **does not require a new prepared template**. When reading multiple days, the service computes the needed `day_bucket` values and re-invokes the matching query, **never generating a CQL string containing literal dates**.
 
-Lưu ý phân biệt: ít mẫu CQL chưa chắc ít partition. Một API đọc bảy ngày có thể cần bảy partition và ghép kết quả; prepared statement không giải quyết thay việc thiết kế bucket, fan-out hay cursor cấp API.
+Note the distinction: fewer CQL templates does not automatically mean fewer partitions. Reading seven days may require seven partitions and merging results; prepared statements do not replace bucketing, fan-out control, or API-level cursors.
 
-## 4. Anti-pattern: một câu CQL mới cho mỗi request
+## 4. Anti-pattern: a new CQL string per request
 
-Ví dụ không nên dùng:
+Example you should not use:
 
 ```java
-// Ví dụ sai: không nội suy giá trị request vào câu CQL.
+// Incorrect example: do not interpolate request values into CQL.
 public void badRead(UUID deviceId, LocalDate day, int limit) {
     String cql = "SELECT event_id FROM telemetry.events_by_device_day "
         + "WHERE device_id = " + deviceId
@@ -141,20 +141,20 @@ public void badRead(UUID deviceId, LocalDate day, int limit) {
 }
 ```
 
-Rủi ro:
+Risks:
 
-- Ngày, UUID và `LIMIT` khác nhau làm **CQL text khác nhau**.
-- Mỗi mẫu có thể làm phát sinh chi phí prepare/cache trên phía client và các node server.
-- Nối chuỗi từ input có nguy cơ sai cú pháp, escaping và injection.
-- Hệ thống quan sát vô số câu CQL gần giống nhau thay vì một query family.
+- Different dates, UUIDs, and `LIMIT` values produce **different CQL text**.
+- Each variant can incur prepare/cache overhead on the client and server nodes.
+- Concatenating input risks syntax errors, escaping bugs, and injection.
+- Monitoring sees countless near-identical CQL strings instead of one query family.
 
-Chuyển `prepare(cql)` lên startup **vẫn không hiệu quả** nếu startup chuẩn bị trước một mẫu riêng cho mỗi ngày/tenant. Phải thay phần **giá trị** bằng bind markers.
+Moving `prepare(cql)` to startup **remains ineffective** if startup prepares a separate template per day or tenant. You must replace **values** with bind markers.
 
-Không nên phản ứng bằng cách đổi tất cả sang `SimpleStatement` để tránh cache; cách đó chỉ chuyển chi phí sang việc phân tích/thực thi câu CQL không được chuẩn bị, không cải thiện partition key hoặc truy vấn nghiệp vụ. Chọn simple hay prepared dựa vào tần suất lặp và yêu cầu driver, không dựa vào mẹo né vấn đề thiết kế query shape.
+Do not react by switching everything to `SimpleStatement` merely to avoid caching; that simply shifts cost onto parsing/executing unprepared CQL without improving partition keys or business queries. Choose simple vs. prepared based on repetition frequency and driver requirements, not as a workaround for query-shape design flaws.
 
-## 5. Pattern tốt: query catalog hữu hạn trong persistence adapter
+## 5. Good pattern: a bounded query catalog in the persistence adapter
 
-Ví dụ Java 17+ với Java Driver 4.x. `CqlSession` nên là session dùng chung do Spring Boot quản lý:
+Java 17+ example with Java Driver 4.x. `CqlSession` should be the shared session managed by Spring Boot:
 
 ```java
 import java.time.Instant;
@@ -213,7 +213,7 @@ public class DeviceEventReader {
             int limit) {
         checkLimit(limit);
         if (!fromInclusive.isBefore(toExclusive)) {
-            throw new IllegalArgumentException("Khoảng thời gian không hợp lệ");
+            throw new IllegalArgumentException("Invalid time range");
         }
 
         BoundStatement bound = range.bind(
@@ -225,7 +225,7 @@ public class DeviceEventReader {
 
     private static void checkLimit(int limit) {
         if (limit < 1 || limit > 200) {
-            throw new IllegalArgumentException("limit phải từ 1 đến 200");
+            throw new IllegalArgumentException("limit must be between 1 and 200");
         }
     }
 
@@ -246,60 +246,60 @@ record EventSummary(UUID eventId, Instant occurredAt, String eventType) {
 }
 ```
 
-Ví dụ có đúng **hai templates** và hai trường `PreparedStatement`. Mỗi HTTP request tạo một `BoundStatement` mới, chứa các giá trị riêng. Field `PreparedStatement` được tái sử dụng, không chứa một bộ tham số request dùng chung.
+The example has exactly **two templates** and two `PreparedStatement` fields. Each HTTP request creates a new `BoundStatement` holding its own values. The `PreparedStatement` fields are reused without holding shared request parameters.
 
-`collect` chỉ phù hợp ở đây vì có `LIMIT` và giá trị `limit` bị chặn tối đa 200; nó có thể fetch thêm page nếu kết quả vượt page size. Nếu API phải trả từng trang, hãy quản lý paging state/cursor thay vì duyệt toàn bộ `ResultSet` như đoạn mã minh họa. Việc prepare trong constructor cũng có thể làm ứng dụng cần kết nối Cassandra thành công ở startup; cân nhắc readiness, retry có giới hạn hoặc cách khởi tạo phù hợp với kiến trúc.
+`collect` is only appropriate here because `LIMIT` is present and `limit` is capped at 200; it may fetch additional pages if results exceed page size. If an API must return one page at a time, manage paging state/cursors instead of iterating the whole `ResultSet` as in this illustration. Preparing in the constructor also assumes Cassandra connectivity at startup; design readiness probes, bounded retries, or initialization hooks to match your architecture.
 
-### Các quyết định thiết kế quan trọng
+### Key design decisions
 
-1. Chỉ có một `CqlSession` dùng chung do container quản lý, không tạo mới cho mỗi request.
-2. Mỗi **mẫu query** có một chuỗi CQL ổn định, dễ review và kiểm thử.
-3. Prepared template có thể tái sử dụng giữa nhiều thread/request; tạo **bound statement riêng** cho từng lần thực thi.
-4. Luôn validate `limit`, khoảng thời gian và authorization **trước khi** query.
-5. Đo chi phí query thật: page size, consistency, số partition đọc và p95/p99; không chỉ đếm số prepared statements.
+1. Maintain one shared container-managed `CqlSession`; never create one per request.
+2. Each **query template** has a stable CQL string that is easy to review and test.
+3. Prepared templates can be reused across threads and requests; create a **separate bound statement** per execution.
+4. Always validate `limit`, time ranges, and authorization **before** querying.
+5. Measure real query cost: page size, consistency, partitions read, and p95/p99—not just the count of prepared statements.
 
-## 6. Những nguồn tạo query shapes bùng nổ
+## 6. Sources of query shape explosion
 
-| Cách sinh query | Ví dụ điển hình | Biện pháp |
+| Query generation pattern | Typical example | Remedy |
 | --- | --- | --- |
 | Literal tenant/user/device | `WHERE device_id = <uuid>` | Bind `UUID` |
-| Literal ngày, giờ, bucket | `day_bucket = '2026-11-25'` | Bind `LocalDate`, `Instant` |
-| Thay `LIMIT` theo request | `LIMIT 10`, `LIMIT 20`, `LIMIT 200` | Dùng `LIMIT ?` và giới hạn đầu vào |
-| Giá trị TTL thay đổi | `USING TTL 300`, `USING TTL 600` | Dùng bind marker ở cú pháp CQL được hỗ trợ |
-| Danh sách `IN` với số placeholder thay đổi | `IN (?)`, `IN (?, ?)` | Giới hạn độ dài; kiểm tra cách bind collection được phiên bản hỗ trợ |
-| Filter điều kiện tùy ý | Ghép thêm các mệnh đề `WHERE`/`AND` | Thiết kế catalog hữu hạn các biến thể CQL hợp lệ |
-| Tên bảng theo tenant | `events_tenant_42` | Xem xét bảng chung và tenant trong khóa nếu đáp ứng isolation |
-| Comment hoặc whitespace động | Thêm request ID vào text CQL | Dùng log/tracing context, không sửa text query theo request |
-| Projection thay đổi tùy ý | Danh sách cột `SELECT` tùy tham số API | Dùng một số projection/read model có chủ đích |
-| `ORDER BY` ghép trực tiếp từ HTTP | Tên cột/chiều sắp xếp động | Whitelist các thứ tự được clustering key hỗ trợ |
+| Literal date, time, bucket | `day_bucket = '2026-11-25'` | Bind `LocalDate`, `Instant` |
+| Per-request `LIMIT` | `LIMIT 10`, `LIMIT 20`, `LIMIT 200` | Use `LIMIT ?` and validate input bounds |
+| Varying TTL values | `USING TTL 300`, `USING TTL 600` | Use bind markers in supported CQL syntax |
+| `IN` lists with varying placeholder counts | `IN (?)`, `IN (?, ?)` | Bound list length; verify version-supported collection binding |
+| Arbitrary conditional filters | Appending `WHERE`/`AND` clauses dynamically | Design a finite catalog of valid CQL variants |
+| Per-tenant table names | `events_tenant_42` | Consider shared table with tenant in key if isolation allows |
+| Dynamic comments or whitespace | Prepending request ID to CQL text | Use logging/tracing context instead of altering query text |
+| Arbitrary projections | Varying `SELECT` column lists per API param | Use a small set of intentional projections / read models |
+| `ORDER BY` concatenated from HTTP | Dynamic column name / sort direction | Whitelist orders supported by clustering keys |
 
-**Giá trị** có thể bind; **cấu trúc cú pháp, identifier và toán tử** không thể tùy ý thay bằng bind markers. Nếu có hai đường đọc thực sự khác nhau, **hai prepared templates hợp lệ** tốt hơn một query SQL-style cố gắng bao tất cả bộ lọc.
+**Values** can be bound; **syntactic structure, identifiers, and operators** cannot arbitrarily be replaced with bind markers. When two genuinely different read paths exist, **two valid prepared templates** are far better than a relational-SQL-style catch-all filter query.
 
-### Nhìn số dạng qua phép nhân các chiều
+### Seeing shape count via dimension multiplication
 
-Giả sử ứng dụng có 4 use cases × 3 filter variants × 2 projections × 50 tenant-specific table names. Số dạng tiềm năng lên đến **1.200** nếu mọi tổ hợp được sử dụng. Với mô hình bảng chung mà tenant được bind vào partition key, số dạng liên quan đến các chiều kia có thể còn **24**.
+Suppose an application has 4 use cases × 3 filter variants × 2 projections × 50 tenant-specific table names. Potential shapes reach **1,200** if every combination is used. With a shared-table model where tenant is bound in the partition key, the shapes across those dimensions shrink to **24**.
 
-Đây chỉ là ví dụ về độ lớn **không gian mẫu**, không bảo đảm 1.200 mẫu đang nằm trong cache. Đồng thời, không nên chọn bảng chung chỉ để giảm số câu prepare: isolation, replication, retention, giới hạn kích thước partition và quyền truy cập của từng tenant vẫn quan trọng.
+This only illustrates the **template space**, not a guarantee all 1,200 entries stay cached simultaneously. Also, do not choose a shared table solely to cut prepare counts: tenant isolation, replication, retention, partition size limits, and access control still matter.
 
-## 7. Bộ lọc động: thêm mẫu khi cần, đừng đánh đổi tính hợp lệ CQL
+## 7. Dynamic filters: add templates when needed without sacrificing CQL validity
 
-Giả sử một API cần tìm:
+Suppose an API needs to find:
 
-- Danh sách sự kiện gần nhất theo thiết bị và ngày.
-- Danh sách sự kiện **theo loại** trong ngày.
+- Latest events by device and day.
+- Events **by type** for a day.
 
-Không nên cố dùng một câu "tùy chọn filter" kiểu SQL quan hệ:
+Do not force a relational-SQL "optional filter" query:
 
 ```sql
--- Anti-pattern khái niệm, không phải câu CQL được khuyến nghị:
+-- Conceptual anti-pattern, not recommended CQL:
 -- WHERE device_id = ?
 --   AND day_bucket = ?
 --   AND (? IS NULL OR event_type = ?)
 ```
 
-Trên bảng `events_by_device_day`, `event_type` không thuộc đường truy cập chính. Không có đảm bảo một câu biểu thức boolean linh hoạt như trên được Cassandra hỗ trợ và thực thi hiệu quả.
+On `events_by_device_day`, `event_type` is not part of the primary access path. There is no guarantee a flexible boolean expression like that is supported or executed efficiently by Cassandra.
 
-Thiết kế **một read model riêng** nếu lọc loại sự kiện là yêu cầu thường xuyên:
+Design **a dedicated read model** if filtering by event type is a frequent requirement:
 
 ```sql
 CREATE TABLE IF NOT EXISTS telemetry.events_by_device_type_day (
@@ -312,7 +312,7 @@ CREATE TABLE IF NOT EXISTS telemetry.events_by_device_type_day (
 ) WITH CLUSTERING ORDER BY (occurred_at DESC, event_id ASC);
 ```
 
-Template thứ hai:
+Second template:
 
 ```sql
 SELECT event_id, occurred_at
@@ -323,13 +323,13 @@ WHERE device_id = ?
 LIMIT ?;
 ```
 
-Hai templates cho hai đường đọc hợp lệ là thiết kế **có kiểm soát**. Đổi lại, ứng dụng phải ghi dữ liệu tới hai bảng, xử lý write amplification, idempotency và tính nhất quán giữa các read models. Prepared statement không tự đồng bộ các bảng phi chuẩn hóa.
+Two templates for two valid read paths is a **controlled design**. The trade-off is that the application must write to both tables, managing write amplification, idempotency, and cross-read-model consistency. Prepared statements do not synchronize denormalized tables automatically.
 
-**Nguyên tắc:** thêm một dạng CQL khi có use case và schema hỗ trợ nó, không thêm biến thể cho mọi tham số tự do của API. `ALLOW FILTERING` cũng không phải cách né partition key cho những báo cáo lớn.
+**Rule of thumb:** add a CQL shape when a use case and schema support it—not a variant for every free-form API parameter. Nor is `ALLOW FILTERING` a substitute for partition keys in large reports.
 
-## 8. `IN`, danh sách ID và độ phức tạp không nằm riêng ở prepare
+## 8. `IN`, ID lists, and complexity beyond preparation
 
-Khi API nhận N phần tử, một số code sinh:
+When an API accepts N items, some code generates:
 
 ```text
 IN (?)
@@ -338,23 +338,23 @@ IN (?, ?, ?)
 ...
 ```
 
-N khác nhau làm CQL text thay đổi, có thể dẫn đến nhiều mẫu prepared. Ở một số câu CQL/phiên bản Cassandra, có thể sử dụng **bind collection cho `IN`** để hạn chế biến thể; nhưng phải **kiểm thử cú pháp cụ thể** theo bảng, kiểu khóa và Java Driver được dùng. Không giả định mọi kiểu `IN`, collection hoặc truy vấn đều chấp nhận cùng cách bind.
+Varying N alters the CQL text, potentially producing many prepared templates. In certain CQL statements and Cassandra versions, **binding a collection to `IN`** can curb variants; however, you must **test exact syntax** against your table, key types, and Java Driver version. Never assume every `IN`, collection, or query supports the same binding form.
 
-Ngay cả khi chỉ cần **một prepared statement**, một lệnh `IN` chứa hàng trăm partition keys vẫn có thể tạo fan-out, tải coordinator và latency lớn. Hãy:
+Even with **a single prepared statement**, an `IN` clause spanning hundreds of partition keys still triggers heavy fan-out, coordinator load, and high latency. Always:
 
-1. Validate số lượng ID; loại phần tử trùng; xác minh quyền truy cập theo tenant.
-2. Kiểm tra phép `IN` có hợp lệ với partition key/clustering key thực tế không.
-3. Giới hạn số partition một request được phép chạm tới.
-4. Cân nhắc các truy vấn đơn partition chạy với độ song song có giới hạn.
-5. Đo p95/p99, byte đọc, page size, timeout và mức tải trên replica.
+1. Validate ID count, deduplicate items, and verify tenant authorization.
+2. Confirm `IN` is valid on the actual partition/clustering key.
+3. Cap how many partitions a single request may touch.
+4. Consider issuing single-partition queries with bounded concurrency.
+5. Measure p95/p99, bytes read, page size, timeouts, and replica load.
 
-**Ít query shapes không có nghĩa ít dữ liệu phải đọc.** Tránh tối ưu cache trong khi câu CQL vẫn quét quá nhiều partition.
+**Fewer query shapes does not mean less data read.** Avoid optimizing cache entries while the CQL query still fans out across too many partitions.
 
-## 9. Cache driver, cache server và tình huống reprepare
+## 9. Driver cache, server cache, and re-preparation
 
-### 9.1. Cache tồn tại ở nhiều phía
+### 9.1. Caching exists on multiple sides
 
-**Java Driver** lưu metadata/cached prepared statements và hỗ trợ làm việc với trạng thái các node. **Cassandra node** cũng cần biết mẫu prepared tương ứng để thực thi ID đã được gửi. Mỗi node có vòng đời cache và trạng thái riêng.
+The **Java Driver** stores metadata/cached prepared statements and tracks node states. **Cassandra nodes** also need the corresponding prepared template to execute incoming prepared IDs. Each node maintains its own cache and state lifecycle.
 
 ```mermaid
 flowchart TD
@@ -365,44 +365,44 @@ flowchart TD
     F["Node restart / eviction / schema change"] --> C
     F --> D
     F --> E
-    C --> G["Prepare lại khi cần"]
+    C --> G["Re-prepare when needed"]
     D --> G
     E --> G
 ```
 
-Một catalog lớn có thể phát sinh chi phí trên **nhiều node**, nhất là khi có nhiều instance ứng dụng hoặc cluster thay đổi. Không nên tính chi phí chỉ bằng một lần prepare trên một client.
+A large catalog imposes costs across **multiple nodes**, especially with many application instances or cluster changes. Never estimate cost as a single prepare on a single client.
 
-### 9.2. `UNPREPARED` có nghĩa gì?
+### 9.2. What does `UNPREPARED` mean?
 
-Khi node nhận một prepared statement ID chưa có trong trạng thái của nó, Cassandra có thể trả tình huống **`UNPREPARED`**. Java Driver có cơ chế chuẩn bị lại và gửi request khi phù hợp. Một lần reprepare sau node restart có thể là hành vi bình thường; **reprepare liên tục** mới là dấu hiệu cần điều tra.
+When a node receives a prepared statement ID absent from its state, Cassandra can respond with **`UNPREPARED`**. The Java Driver can automatically re-prepare and retry when appropriate. Occasional re-preparation after a node restart can be normal; **continuous re-preparation** is a signal to investigate.
 
-Cần kiểm tra:
+Check whether:
 
-- Node có khởi động lại, mất kết nối hoặc bị thay thế thường xuyên không?
-- Catalog có sinh query shapes không giới hạn làm cache bị churn/eviction không?
-- Có schema migration trong lúc traffic cao không?
-- Khi nhiều app instances khởi động cùng lúc, có bùng nổ số lần prepare không?
-- Có thay đổi version driver, cấu hình cache hoặc topology trong đợt rollout không?
+- Nodes are restarting, disconnecting, or being replaced frequently.
+- The catalog generates unbounded query shapes causing cache churn/evictions.
+- Schema migrations are occurring during peak traffic.
+- Many app instances boot simultaneously, causing a burst of prepares.
+- Driver versions, cache configs, or topology changed during a rollout.
 
-Không tự viết vòng retry vô hạn cho lỗi `UNPREPARED`. Ưu tiên cơ chế driver hỗ trợ, bổ sung giới hạn retry và quan sát cụm.
+Never write your own infinite retry loop around `UNPREPARED` errors. Rely on built-in driver handling, bound retries, and monitor the cluster.
 
-### 9.3. Warm-up: hữu ích với catalog nhỏ, nguy hiểm khi catalog quá lớn
+### 9.3. Warm-up: helpful for small catalogs, risky for huge ones
 
-Prepare trước **các truy vấn hot path** lúc ứng dụng sẵn sàng kết nối có thể giảm latency của request đầu tiên. Nhưng nếu mỗi instance prepare hàng trăm biến thể, rollout đồng loạt có thể gây **thundering herd**:
+Pre-preparing **hot-path queries** once the application connects can reduce first-request latency. However, if each instance prepares hundreds of variants, a simultaneous rollout can trigger a **thundering herd**:
 
 ```text
 50 application instances
   x 500 query shapes / instance
-  = 25.000 lời gọi chuẩn bị tiềm năng
+  = 25,000 potential prepare calls
 ```
 
-Con số minh họa khối lượng phía ứng dụng, không nhất thiết bằng số PREPARE network thực gửi vì driver có cache/deduplication và các cơ chế khác.
+This number illustrates application-side volume, not necessarily exact network `PREPARE` count, since the driver performs caching, deduplication, and other optimizations.
 
-Giải pháp là giảm catalog, chuẩn bị những mẫu thực sự cần, phân giai đoạn deploy, giới hạn số công việc prepare đồng thời và theo dõi startup/readiness cùng p95/p99. Đừng để mỗi request đầu tiên khởi tạo session riêng rồi đồng loạt prepare.
+The remedy is shrinking the catalog, preparing only genuinely needed templates, staggering deployments, bounding concurrent prepares, and tracking startup/readiness alongside p95/p99. Never let first requests spawn separate sessions and prepare simultaneously.
 
-## 10. Request options có thể thay đổi mà không sinh query shape mới
+## 10. Request options can vary without creating new query shapes
 
-`PreparedStatement` là mẫu; `BoundStatement` chứa **giá trị và cấu hình cho một lần chạy**. Ví dụ:
+`PreparedStatement` is the template; `BoundStatement` carries **values and configuration for a single execution**. Example:
 
 ```java
 import com.datastax.oss.driver.api.core.DefaultConsistencyLevel;
@@ -415,154 +415,154 @@ BoundStatement bound = latest.bind(deviceId, day, limit)
 session.execute(bound);
 ```
 
-`deviceId`, `day`, `limit` là bind values; page size và consistency là request options. Thay page size hoặc consistency trên bound statement **không đòi hỏi sửa chuỗi CQL**.
+`deviceId`, `day`, and `limit` are bound values; page size and consistency are request options. Changing page size or consistency on a bound statement **does not require changing the CQL text**.
 
-| Đầu vào | Hướng xử lý | Điều cần bảo vệ |
+| Input | Handling approach | What to guard |
 | --- | --- | --- |
-| UUID/tenant ID | Bind parameters | Đúng CQL type; phân quyền tenant |
-| Ngày/bucket/thời gian | Bind parameters | Quy ước UTC và bucket chính xác |
-| `LIMIT` | Bind marker nếu câu CQL hỗ trợ | Giới hạn trên ở API |
-| TTL | Bind marker trong các dạng CQL hỗ trợ | Retention và tombstones |
-| Page size | Bound statement option | Không thay thế cursor/`LIMIT` |
-| Consistency | Request option hoặc cấu hình | Replication và SLO |
-| Timeout | Request option/config phù hợp | Deadline API và retry budget |
-| Tên bảng/cột | Catalog/whitelist | Không dùng marker thay identifier |
-| Chiều sắp xếp | Mẫu CQL hợp lệ được whitelist | Ràng buộc clustering columns |
+| UUID / tenant ID | Bind parameters | Right CQL type; tenant authorization |
+| Date / bucket / timestamp | Bind parameters | UTC conventions and exact bucketing |
+| `LIMIT` | Bind marker if supported by CQL | Upper bound enforced in API |
+| TTL | Bind marker in supported CQL forms | Retention and tombstones |
+| Page size | Bound statement option | Does not replace cursors or `LIMIT` |
+| Consistency | Request option or profile config | Replication and SLOs |
+| Timeout | Request option / config | API deadline and retry budget |
+| Table / column names | Catalog / whitelist | Never use markers for identifiers |
+| Sort direction | Whitelisted valid CQL templates | Clustering column constraints |
 
-**Prepared statement không tự bảo đảm tính idempotent.** Counter increment hoặc một lệnh tạo ID mới ở mỗi lần gửi lại vẫn có thể gây ghi trùng khi timeout. Retry phải tuân thủ ngữ nghĩa nghiệp vụ, không chỉ phụ thuộc cơ chế prepare.
+**Prepared statements do not automatically guarantee idempotency.** A counter increment or command generating a new ID per attempt can still duplicate writes after a timeout. Retries must obey business semantics, not just prepare mechanics.
 
-## 11. Ảnh hưởng với repository, `CassandraTemplate` và `CqlTemplate`
+## 11. Impact on repositories, `CassandraTemplate`, and `CqlTemplate`
 
-Không phải mọi thao tác cần tự viết lớp quản lý prepared statement. Các API có vai trò khác nhau:
+Not every operation needs a hand-written prepared statement manager. Each API has a distinct role:
 
-| Công cụ | Vai trò | Điểm chú ý về query shapes |
+| Tool | Role | Query shape considerations |
 | --- | --- | --- |
-| `CassandraRepository` | CRUD, derived query, `@Query` với entity | Hạn chế phương thức filter không khớp schema; ưu tiên query family ổn định |
-| `CassandraTemplate` | Query/update thông qua entity mapping | Tránh phát sinh tổ hợp điều kiện quá nhiều và thiếu partition key |
-| `CqlTemplate` | CQL tường minh, result mapping kiểu Spring | Bind tham số, không nội suy literal theo request |
-| `CqlSession` | Điều khiển `PreparedStatement`, `BoundStatement`, request options | Reuse prepared template theo vòng đời session |
+| `CassandraRepository` | CRUD, derived queries, `@Query` on entities | Avoid filter methods misaligned with schema; prefer stable query families |
+| `CassandraTemplate` | Entity-mapped queries and updates | Avoid generating excessive predicate combinations or missing partition keys |
+| `CqlTemplate` | Explicit CQL, Spring-style result mapping | Bind parameters; never interpolate per-request literals |
+| `CqlSession` | Direct `PreparedStatement`, `BoundStatement`, request options | Reuse prepared templates across the session lifecycle |
 
-Spring Data có hạ tầng binding và thực thi riêng. Chi tiết nó chuẩn bị/cache từng query ở đâu có thể khác giữa các thế hệ thư viện, vì vậy **không nên kết luận tất cả lời gọi repository đều prepare mới** hoặc tự bổ sung một vòng prepare bên ngoài mà chưa đo thực tế.
+Spring Data manages its own binding and execution pipeline. Exactly where and how it prepares/caches queries varies across library generations, so **do not assume every repository call re-prepares from scratch** or wrap it in an extra manual prepare layer without measuring.
 
-Với query đặc thù cần request options chi tiết, adapter inject `CqlSession` có prepared fields rõ ràng là phù hợp. Với CRUD/entity mapping thông thường, repository/`CassandraTemplate` dễ bảo trì hơn.
+For specialized queries needing fine-grained request options, an adapter injecting `CqlSession` with explicit prepared fields is appropriate. For routine CRUD/entity mapping, repositories/`CassandraTemplate` are easier to maintain.
 
-Đổi từ repository sang driver trực tiếp **không làm query sai partition key thành truy vấn tốt**. Chi phí truy vấn, data model và fan-out vẫn phải được xử lý ở đúng tầng.
+Switching from repositories to the raw driver **does not turn a query missing its partition key into a good query**. Query cost, data modeling, and fan-out must still be solved at the right layer.
 
-## 12. Đo đạc: phân biệt số lần execute và số mẫu được prepare
+## 12. Measurement: distinguishing execution count from prepared shape count
 
-Một hệ thống có **100.000 lần execute từ 5 mẫu** rất khác hệ thống cố prepare **100.000 mẫu gần như duy nhất**. Cần quan sát cả prepare lẫn query execution.
+A system running **100,000 executions from 5 templates** is completely different from one trying to prepare **100,000 near-unique templates**. Monitor both preparation and execution.
 
-| Chỉ số | Câu hỏi cần trả lời |
+| Metric | Question to answer |
 | --- | --- |
-| Số query families/catalog entries | Có bao nhiêu đường đọc/ghi có chủ đích? |
-| Số lần gọi prepare theo query family | Prepare có xảy ra trên đường request không? |
-| Cache hit/miss, cache size nếu hệ giám sát cung cấp | Cache có bị churn hoặc eviction? |
-| Reprepare / `UNPREPARED` | Node restart, schema change hay query shape quá nhiều? |
-| p50/p95/p99 latency của prepare và execute | Overhead nằm ở khâu chuẩn bị hay CQL thật? |
-| CPU/memory/GC của app và Cassandra nodes | Tác động tới tài nguyên |
-| Số partition/bucket và byte/hàng đọc | Query có đang quét phạm vi quá rộng? |
-| Tải khi rolling deploy/restart | Có bùng nổ prepare khi nhiều instance cùng khởi động? |
+| Query families / catalog entries | How many intentional read/write paths exist? |
+| Prepare call count per query family | Is preparation occurring on the request path? |
+| Cache hit/miss and size (if exposed) | Is the cache experiencing churn or evictions? |
+| Re-prepare / `UNPREPARED` | Node restarts, schema changes, or too many query shapes? |
+| Prepare vs. execute p50/p95/p99 latency | Is overhead in preparation or actual CQL execution? |
+| App and Cassandra CPU/memory/GC | Resource impact |
+| Partitions/buckets and bytes/rows read | Is the query scanning too broadly? |
+| Rolling deploy / restart load | Is startup causing a prepare spike across instances? |
 
-**Tên metric cụ thể phụ thuộc phiên bản driver, Spring Boot và hệ quan sát.** Không giả định mọi metric trong bảng đều có sẵn với một tên cố định. Có thể thêm counter ở adapter để đếm số mẫu CQL được khai báo hoặc số lần gọi prepare theo ID cố định như `events.latest` và `events.range`. Tránh log CQL đã nội suy dữ liệu nhạy cảm; không dùng request ID như một phần câu CQL chỉ để trace.
+**Exact metric names vary by driver version, Spring Boot version, and observability stack.** Do not assume every metric above exists under a fixed name. You can add adapter counters tracking declared CQL templates or prepare calls by fixed IDs like `events.latest` and `events.range`. Avoid logging CQL with interpolated sensitive data; never embed request IDs in CQL text just for tracing.
 
-### Vì sao không có công thức cố định cho chi phí prepare?
+### Why is there no fixed formula for preparation cost?
 
-Số ứng dụng (`A`), số mẫu (`Q`) và số Cassandra nodes (`N`) đều ảnh hưởng khối lượng chuẩn bị/reprepare, nhưng **không có công thức chính xác `A × Q × N` cho số PREPARE thực gửi** vì driver có caching, deduplication, routing, reprepare theo nhu cầu và các trạng thái node khác nhau.
+Application count (`A`), template count (`Q`), and Cassandra node count (`N`) all influence preparation/re-preparation volume, yet **there is no exact `A × Q × N` formula for actual `PREPARE` messages sent** because of driver caching, deduplication, routing, on-demand re-preparation, and varying node states.
 
-Dùng phép nhân để thấy **chiều tăng trưởng**, rồi đo bằng metrics và log thật. Quan trọng hơn, nếu đã giảm `Q` mà latency vẫn cao, hãy xem partition design, dữ liệu đọc, tombstone và tải trên replica thay vì tiếp tục tinh chỉnh prepared cache.
+Use multiplication to reason about **growth dimensions**, then verify with real metrics and logs. More importantly, if `Q` is already small while latency remains high, inspect partition design, read volume, tombstones, and replica load instead of endlessly tweaking the prepared cache.
 
-## 13. Quy trình kiểm soát số dạng câu lệnh trong dự án
+## 13. Process for controlling query shape count in a project
 
-Một quy trình thực dụng:
+A pragmatic workflow:
 
-1. **Liệt kê use cases:** endpoint nào cần query theo ID, ngày, trạng thái, khoảng thời gian?
-2. **Thiết kế bảng theo truy vấn:** kiểm tra partition key và clustering columns trước khi chọn cú pháp.
-3. **Tạo catalog tên cố định:** `events.latest`, `events.range`, `events.byType`; giới hạn số mẫu.
-4. **Bind các giá trị thay đổi:** UUID, ngày, `LIMIT`, timestamp, TTL theo cú pháp hỗ trợ.
-5. **Whitelist các cấu trúc cần thay đổi:** projection, tên bảng/cột, thứ tự hợp lệ; không ghép chuỗi tùy input.
-6. **Reuse prepared fields:** chuẩn bị theo vòng đời adapter, không tạo `CqlSession` hay prepare mới cho mỗi HTTP request.
-7. **Giới hạn dữ liệu:** page size, số bucket, fan-out, mức song song và timeout.
-8. **Quan sát:** query shapes, số prepare, reprepare, p95/p99 và tài nguyên.
-9. **Kiểm thử trên cluster đại diện:** concurrency, nhiều node, rolling restart và migration.
-10. **Review định kỳ:** xóa templates không còn dùng, tránh tạo biến thể “chỉ cho trường hợp hiếm” không được kiểm chứng.
+1. **Inventory use cases:** which endpoints query by ID, date, status, or time range?
+2. **Design tables around queries:** verify partition keys and clustering columns before writing CQL.
+3. **Create a fixed named catalog:** `events.latest`, `events.range`, `events.byType`; cap template count.
+4. **Bind varying values:** UUIDs, dates, `LIMIT`, timestamps, TTLs per supported syntax.
+5. **Whitelist varying structure:** projections, table/column names, valid sort orders; never concatenate raw input.
+6. **Reuse prepared fields:** prepare over the adapter lifecycle; never create `CqlSession` or re-prepare per HTTP request.
+7. **Bound data volume:** page size, bucket count, fan-out, concurrency, and timeouts.
+8. **Observe:** query shapes, prepare counts, re-prepares, p95/p99, and resource usage.
+9. **Test on a representative cluster:** concurrency, multi-node setups, rolling restarts, and migrations.
+10. **Review periodically:** remove unused templates and resist adding unverified "rare edge-case" variants.
 
-### Checklist cho một truy vấn mới
+### Checklist for a new query
 
-- Query phục vụ use case cụ thể nào?
-- Điều kiện `WHERE` có đầy đủ partition key không?
-- Các giá trị động có thể bind thay vì đưa vào text CQL không?
-- Template mới có thật sự cần thiết hay có thể dùng một mẫu hiện có?
-- `LIMIT`, page size, cursor và số partition đã được giới hạn chưa?
-- Cần thêm read model, consistency policy hoặc retry/idempotency logic không?
-- Integration test đã chạy câu CQL thực tế trên Cassandra chưa?
+- Which specific use case does this query serve?
+- Does the `WHERE` clause supply the full partition key?
+- Are all dynamic values bound rather than embedded in CQL text?
+- Is a new template genuinely needed, or can an existing template serve?
+- Are `LIMIT`, page size, cursors, and partition counts bounded?
+- Are additional read models, consistency policies, or retry/idempotency logic needed?
+- Have integration tests executed the real CQL against Cassandra?
 
-## 14. Kiểm thử với Java Driver và Cassandra thật
+## 14. Testing with the Java Driver and real Cassandra
 
-### 14.1. Unit test: ngăn tạo vô số templates
+### 14.1. Unit tests: preventing unbounded template creation
 
-Test các thuộc tính thiết kế:
+Test structural invariants:
 
-- Hai `deviceId` khác nhau vẫn chọn `LATEST_CQL` y hệt.
-- Hai ngày hoặc hai giới hạn khác nhau chỉ thay **bound values**.
-- Đầu vào limit không hợp lệ bị từ chối.
-- Không tạo query text bằng nối UUID/ngày/tenant.
-- Filter và order tùy ý ngoài whitelist bị từ chối.
-- `BoundStatement` không bị chia sẻ như state đã gắn tham số giữa nhiều request.
+- Two different `deviceId` values still select the exact same `LATEST_CQL`.
+- Different dates or limits only change **bound values**.
+- Invalid limit inputs are rejected.
+- No query text is constructed by concatenating UUIDs, dates, or tenants.
+- Non-whitelisted filters and sort orders are rejected.
+- `BoundStatement` is never shared as mutable parameter state across requests.
 
-Unit test không cần Cassandra để xác nhận catalog cố định, nhưng **không thể chứng minh CQL thật sự hợp lệ**.
+Unit tests do not need Cassandra to verify a fixed catalog, though **they cannot prove the CQL itself is valid on the server**.
 
-### 14.2. Integration test: kiểm chứng CQL và bind types
+### 14.2. Integration tests: verifying CQL and bind types
 
-Với bảng `telemetry.events_by_device_day` trên Cassandra test instance:
+With `telemetry.events_by_device_day` on a Cassandra test instance:
 
-1. Prepare các templates chính thức, xác nhận bảng/cột/kiểu marker hợp lệ.
-2. Bind `UUID`, `LocalDate`, `Instant`, `int` cho nhiều bộ giá trị khác nhau.
-3. Chèn hai sự kiện cùng timestamp nhưng khác `event_id`; xác nhận tính duy nhất và thứ tự clustering.
-4. Chạy query `LIMIT 120` với page size nhỏ hơn, quan sát việc fetch nhiều page.
-5. Test partition rỗng, ngày sai và phạm vi thời gian `[from, to)` tại ranh giới ngày.
-6. Test query `byType` trên đúng bảng read model, không lọc `event_type` từ bảng sai khóa.
-7. Thử rolling restart một node trong môi trường nhiều node để quan sát reprepare.
-8. Chạy nhiều request song song; so sánh số query shapes và p95/p99 trước/sau cải tiến.
+1. Prepare official templates and confirm table, columns, and marker types validate.
+2. Bind `UUID`, `LocalDate`, `Instant`, and `int` across multiple value sets.
+3. Insert two events with identical timestamps but distinct `event_id`; verify uniqueness and clustering order.
+4. Run a `LIMIT 120` query with a smaller page size and observe multi-page fetching.
+5. Test empty partitions, mismatched dates, and `[from, to)` windows across day boundaries.
+6. Test the `byType` query on its dedicated read-model table rather than filtering `event_type` on the wrong table.
+7. Perform a rolling restart of one node in a multi-node test cluster to observe re-preparation.
+8. Run concurrent requests; compare query shape counts and p95/p99 before/after improvements.
 
-Không tự coi integration test trên một Cassandra node là bằng chứng đầy đủ cho reprepare, consistency và failover của cụm phân tán.
+Do not treat a single-node Cassandra integration test as sufficient proof of distributed re-preparation, consistency, and failover.
 
-### 14.3. Tình huống điều tra
+### 14.3. Investigation scenario
 
-**Triệu chứng:** mỗi lần deploy, phút đầu có độ trễ cao; ứng dụng đã dùng `PreparedStatement` nhưng log cho thấy số lần prepare tăng rất nhanh.
+**Symptom:** after every deploy, the first minute shows high latency; the app uses `PreparedStatement`, yet logs show prepare counts climbing rapidly.
 
-**Nguyên nhân giả định:** trước khi prepare, mã thêm **comment mang request ID** hoặc tenant ID vào text CQL. Mỗi request tạo một chuỗi mới dù truy vấn nghiệp vụ không đổi.
+**Hypothesized cause:** before preparing, code prepends a **comment carrying the request ID** or tenant ID to the CQL text. Every request produces a new string even though the business query never changes.
 
-**Cách sửa:** giữ mẫu CQL tĩnh, đưa request ID vào tracing/log context; bind tenant và các tham số; thêm metric đếm mẫu, kiểm thử lại cả startup và p95/p99. Nếu vấn đề vẫn xuất hiện, điều tra reprepare ở node, cache churn, schema migration và load.
+**Fix:** keep the CQL template static and move request IDs into tracing/logging context; bind tenant and parameters; add template-count metrics; re-test startup and p95/p99. If the issue persists, investigate node re-preparation, cache churn, schema migrations, and load.
 
-## 15. Bài tập thực hành
+## 15. Hands-on exercises
 
-**Bài 1 — Sửa anti-pattern:** Một developer gọi `session.prepare("... day_bucket = '" + day + "' LIMIT " + limit)` trên mỗi request. Viết lại bằng một mẫu prepared CQL cố định và bind values. Giải thích lợi ích về an toàn và tài nguyên.
+**Exercise 1 — Fix the anti-pattern:** A developer calls `session.prepare("... day_bucket = '" + day + "' LIMIT " + limit)` on every request. Rewrite it using one fixed prepared CQL template and bound values. Explain the safety and resource benefits.
 
-**Bài 2 — Tính số mẫu:** Một ứng dụng có 6 báo cáo, 4 filter variants, 3 projections và 200 tenant IDs được ghép thành literal. Ước lượng số chuỗi CQL tiềm năng; so sánh với việc bind tenant ID. Vì sao đây chỉ là số tổ hợp lý thuyết?
+**Exercise 2 — Count templates:** An application has 6 reports, 4 filter variants, 3 projections, and 200 tenant IDs concatenated as literals. Estimate the potential CQL string count and compare it with binding tenant ID. Why is this only a theoretical combination count?
 
-**Bài 3 — Query catalog:** API có ba chế độ “mới nhất theo ngày”, “trong khoảng thời gian” và “theo loại sự kiện”. Thiết kế không quá ba templates hợp lệ và bảng CQL phục vụ từng dạng; đánh dấu phần nào dùng bind marker.
+**Exercise 3 — Query catalog:** An API has three modes: "latest by day," "within a time range," and "by event type." Design at most three valid templates and the CQL tables serving each form; mark which parts use bind markers.
 
-**Bài 4 — `IN` và fan-out:** API nhận 1.000 thiết bị. Vì sao giảm số template cho `IN` chưa đủ để query tốt? Đề xuất giới hạn số ID và cách triển khai nhiều truy vấn đơn partition với độ song song hữu hạn.
+**Exercise 4 — `IN` and fan-out:** An API receives 1,000 device IDs. Why is reducing `IN` template count not enough for a healthy query? Propose an ID cap and a way to run multiple single-partition queries with bounded concurrency.
 
-**Bài 5 — Node restart:** Sau restart một Cassandra node, một số request reprepare. Giải thích trường hợp bình thường và trường hợp cache churn kéo dài; chọn metrics/logs để phân biệt.
+**Exercise 5 — Node restart:** After restarting a Cassandra node, some requests re-prepare. Contrast normal recovery with sustained cache churn, and pick metrics/logs to tell them apart.
 
-**Bài 6 — Request đồng thời:** Hai request cùng dùng field `PreparedStatement` nhưng có device ID khác nhau. Vì sao có thể chia sẻ prepared template, và vì sao cần tạo `BoundStatement` riêng?
+**Exercise 6 — Concurrent requests:** Two requests share a `PreparedStatement` field with different device IDs. Why is sharing the prepared template safe, and why must each create its own `BoundStatement`?
 
-**Bài 7 — Paging:** Câu CQL có `LIMIT 200` và bound statement page size 50. Làm sao trả về từng trang 50 hàng với cursor, và tại sao một vòng lặp đọc hết `ResultSet` không phù hợp cho API chỉ cần một trang?
+**Exercise 7 — Paging:** A CQL query has `LIMIT 200` and the bound statement sets page size 50. How do you return 50 rows per page with a cursor, and why is looping through the entire `ResultSet` unsuitable for an API needing only one page?
 
-### Tự kiểm tra
+### Self-check
 
-1. “Query shape” khác “giá trị bind” thế nào?
-2. Vì sao nhúng ID hoặc ngày vào CQL làm tăng số prepared statements tiềm năng?
-3. Ai sở hữu `PreparedStatement` và ai tạo `BoundStatement`?
-4. `PreparedStatement` có làm thay đổi yêu cầu partition key Cassandra không?
-5. Bind marker có thay được tên bảng/cột và toán tử tùy ý không?
-6. Tình huống nào có thể kích hoạt reprepare?
-7. Khi nào warm-up prepared statements giúp ích, và khi nào tạo tải bùng nổ?
-8. Ít query shapes có đồng nghĩa với đọc ít partition không?
-9. Request option như page size hoặc consistency có cần sửa text CQL không?
-10. Những phép thử nào xác nhận tối ưu prepared statements thực sự có ích?
+1. How does a "query shape" differ from "bound values"?
+2. Why does embedding IDs or dates into CQL inflate potential prepared statements?
+3. Who owns `PreparedStatement` and who creates `BoundStatement`?
+4. Does `PreparedStatement` change Cassandra's partition key requirements?
+5. Can bind markers replace table/column names and arbitrary operators?
+6. What events can trigger re-preparation?
+7. When does warming up prepared statements help, and when does it create a load spike?
+8. Does having fewer query shapes mean reading fewer partitions?
+9. Do request options like page size or consistency require changing CQL text?
+10. What checks confirm that prepared statement optimization actually helps?
 
-## Kết luận
+## Conclusion
 
-**Prepared statements mang lại hiệu quả khi số mẫu CQL được giới hạn và các giá trị thay đổi được bind riêng cho mỗi lần thực thi.** `PreparedStatement` đại diện cho mẫu query, còn `BoundStatement` chứa giá trị và request options của từng request. Việc ghép literal tenant, ngày, UUID, `LIMIT` hay comment động tạo nhiều query shapes, làm tăng nguy cơ chi phí prepare, memory/cache churn và reprepare trong cluster. Hãy xây catalog truy vấn hữu hạn, dùng bind markers, kiểm soát biến thể cú pháp và đo cả phía Java Driver lẫn Cassandra nodes. Trong Spring Data Cassandra, **partition key, clustering columns, dữ liệu thực đọc, paging, consistency và retry** vẫn quyết định tính đúng và hiệu năng thực tế: tối ưu prepared cache không thể thay thế thiết kế bảng theo truy vấn.
+**Prepared statements deliver value when query templates are bounded and varying values are bound separately per execution.** `PreparedStatement` represents the query template, whereas `BoundStatement` holds values and request options for each call. Concatenating literal tenants, dates, UUIDs, `LIMIT`s, or dynamic comments multiplies query shapes, risking prepare overhead, memory/cache churn, and cluster re-preparation. Build a bounded query catalog, use bind markers, govern syntactic variants, and measure both the Java Driver and Cassandra nodes. In Spring Data Cassandra, **partition keys, clustering columns, actual bytes read, paging, consistency, and retries** still govern correctness and real-world performance: optimizing the prepared cache never replaces query-driven table design.

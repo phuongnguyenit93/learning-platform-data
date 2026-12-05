@@ -1,20 +1,20 @@
-# `ApplicationModules.of()` với predicate bỏ qua type
+# `ApplicationModules.of()` with a Predicate to Ignore Types
 
-`ApplicationModules.of()` có overload nhận thêm một predicate để bỏ qua các Java type hoặc package khi Spring Modulith phân tích cấu trúc module. Predicate này thuộc ArchUnit và có kiểu `DescribedPredicate<? super JavaClass>`. Khi predicate khớp một type, type đó được loại khỏi lần kiểm tra kiến trúc đang tạo.
+`ApplicationModules.of()` has an overload that accepts an additional predicate to ignore Java types or packages when Spring Modulith analyzes the module structure. This predicate belongs to ArchUnit and has the type `DescribedPredicate<? super JavaClass>`. When the predicate matches a type, that type is excluded from the architectural inspection being created.
 
-Tính năng này hữu ích khi một ứng dụng có lớp tương thích cũ, mã sinh tự động hoặc package kỹ thuật nằm ngoài phạm vi kiến trúc muốn kiểm tra. Ví dụ, bạn có thể bỏ qua một lớp adapter cũ hoặc toàn bộ package `com.acme.shop.legacy` khi gọi `ApplicationModules.of(ShopApplication.class, ignored)`.
+This feature is useful when an application has legacy compatibility classes, auto-generated code, or technical packages that fall outside the architecture you want to verify. For example, you can ignore a legacy adapter class or the entire `com.acme.shop.legacy` package when calling `ApplicationModules.of(ShopApplication.class, ignored)`.
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Dùng overload `ApplicationModules.of(Class, DescribedPredicate)` để bỏ qua type.
-- Phân biệt predicate chọn đối tượng bị bỏ qua với predicate chọn đối tượng cần kiểm tra.
-- Bỏ qua một type cụ thể, một package hoặc nhiều nhóm type kết hợp.
-- Chọn đúng package pattern khi cần bao gồm cả package con.
-- Hiểu giới hạn của exclusion và tránh che giấu vi phạm kiến trúc thật.
+- Use the `ApplicationModules.of(Class, DescribedPredicate)` overload to ignore types.
+- Distinguish a predicate that selects types to ignore from a predicate that selects types to inspect.
+- Ignore a specific type, a package, or a combination of multiple type groups.
+- Choose the right package pattern when subpackages need to be included.
+- Understand the limits of exclusion and avoid hiding real architectural violations.
 
-## 1. Overload nhận predicate
+## 1. The Overload Accepting a Predicate
 
-`ApplicationModules` cung cấp overload nhận lớp ứng dụng và predicate:
+`ApplicationModules` provides an overload that accepts the application class and a predicate:
 
 ```java
 ApplicationModules.of(
@@ -23,21 +23,21 @@ ApplicationModules.of(
 ).verify();
 ```
 
-Tham số thứ nhất là lớp ứng dụng dùng làm điểm bắt đầu để phát hiện module. Tham số thứ hai mô tả các `JavaClass` cần bỏ qua trong quá trình phân tích. Kiểu predicate là `DescribedPredicate<? super JavaClass>` của ArchUnit, không phải `java.util.function.Predicate<Class<?>>`.
+The first parameter is the application class used as the starting point for module discovery. The second parameter describes the `JavaClass` instances to ignore during analysis. The predicate type is ArchUnit's `DescribedPredicate<? super JavaClass>`, not `java.util.function.Predicate<Class<?>>`.
 
-Điều quan trọng là chiều ý nghĩa của predicate: **predicate trả về `true` cho type cần bỏ qua**. Ví dụ, `resideInAPackage("com.acme.shop.legacy")` khớp các type thuộc package đó, vì vậy những type ấy bị loại khỏi inspection.
+What matters is the direction of the predicate: **the predicate returns `true` for types to ignore**. For example, `resideInAPackage("com.acme.shop.legacy")` matches types belonging to that package, so those types are excluded from inspection.
 
 ```mermaid
 flowchart TD
-    classes["Các Java type được import"] --> predicate{"ignored predicate khớp type?"}
-    predicate -->|"true"| skip["Bỏ qua type khỏi inspection"]
-    predicate -->|"false"| inspect["Giữ type trong mô hình module"]
+    classes["Imported Java types"] --> predicate{"Does ignored predicate match type?"}
+    predicate -->|"true"| skip["Skip type from inspection"]
+    predicate -->|"false"| inspect["Keep type in module model"]
     inspect --> verify["ApplicationModules.verify()"]
 ```
 
-## 2. Bỏ qua một type cụ thể
+## 2. Ignoring a Specific Type
 
-Giả sử ứng dụng có lớp `LegacyAuditAdapter` được giữ lại để tương thích với một hệ thống cũ. Lớp này không thuộc phạm vi quy tắc module mà nhóm muốn xác minh trong bài kiểm tra hiện tại.
+Suppose the application has a `LegacyAuditAdapter` class kept for compatibility with a legacy system. This class does not belong to the scope of module rules that the team wants to verify in the current test.
 
 ```java
 package com.acme.shop.audit;
@@ -45,12 +45,12 @@ package com.acme.shop.audit;
 public class LegacyAuditAdapter {
 
     public void publish(String message) {
-        // Tích hợp với hệ thống audit cũ
+        // Integrate with the legacy audit system
     }
 }
 ```
 
-Bạn có thể tạo predicate bằng `JavaClass.Predicates.type(...)`:
+You can create the predicate using `JavaClass.Predicates.type(...)`:
 
 ```java
 import com.acme.shop.ShopApplication;
@@ -64,13 +64,13 @@ var modules = ApplicationModules.of(ShopApplication.class, ignored);
 modules.verify();
 ```
 
-Predicate `type(LegacyAuditAdapter.class)` khớp type được chỉ định. Các type khác vẫn được đưa vào quá trình phân tích bình thường.
+The `type(LegacyAuditAdapter.class)` predicate matches the specified type. Other types continue to be included in the analysis as normal.
 
-Nếu cần bỏ qua các lớp có cùng tên đơn giản, ArchUnit còn có `JavaClass.Predicates.simpleName("LegacyAuditAdapter")`. Tuy nhiên, cách này có thể khớp nhiều lớp ở các package khác nhau. Khi có thể tham chiếu lớp cụ thể, dùng `type(Class<?>)` sẽ thể hiện ý định rõ hơn.
+If you need to ignore classes sharing the same simple name, ArchUnit also provides `JavaClass.Predicates.simpleName("LegacyAuditAdapter")`. However, this can match multiple classes across different packages. When you can reference the specific class, using `type(Class<?>)` expresses intent more clearly.
 
-## 3. Bỏ qua toàn bộ package
+## 3. Ignoring an Entire Package
 
-Khi nhiều lớp trong một package đều nằm ngoài phạm vi cần kiểm tra, hãy dùng `resideInAPackage`:
+When multiple classes in a package are all outside the scope to verify, use `resideInAPackage`:
 
 ```java
 var ignored = JavaClass.Predicates.resideInAPackage("com.acme.shop.legacy");
@@ -78,15 +78,15 @@ var ignored = JavaClass.Predicates.resideInAPackage("com.acme.shop.legacy");
 ApplicationModules.of(ShopApplication.class, ignored).verify();
 ```
 
-ArchUnit dùng package identifier có cú pháp gần với AspectJ. Hai biểu thức sau có phạm vi khác nhau:
+ArchUnit uses package identifiers with syntax close to AspectJ. The following expressions have different scopes:
 
-| Package identifier | Phạm vi khớp |
+| Package identifier | Matching scope |
 |---|---|
-| `com.acme.shop.legacy` | Các type trong đúng package `com.acme.shop.legacy` |
-| `com.acme.shop.legacy..` | Các type trong package `legacy` và tất cả package con |
-| `..legacy..` | Các type trong một package có segment `legacy` ở bất kỳ vị trí nào trong cây package |
+| `com.acme.shop.legacy` | Types directly in the `com.acme.shop.legacy` package |
+| `com.acme.shop.legacy..` | Types in the `legacy` package and all subpackages |
+| `..legacy..` | Types in any package containing a `legacy` segment anywhere in the package tree |
 
-Ví dụ, nếu cây package là:
+For example, if the package tree is:
 
 ```text
 com.acme.shop
@@ -98,17 +98,17 @@ com.acme.shop
         └── ImportJob.java
 ```
 
-Predicate `resideInAPackage("com.acme.shop.legacy")` chỉ khớp type trực tiếp trong package `legacy`. Nếu muốn bỏ qua cả `persistence` và `migration`, hãy dùng:
+The predicate `resideInAPackage("com.acme.shop.legacy")` only matches types directly in the `legacy` package. If you want to ignore `persistence` and `migration` as well, use:
 
 ```java
 JavaClass.Predicates.resideInAPackage("com.acme.shop.legacy..");
 ```
 
-Đừng quên dấu `..` cuối biểu thức khi mục tiêu là bao gồm các package con. Nếu không, các lớp ở package con vẫn có thể tham gia inspection.
+Do not forget the trailing `..` in the expression when the goal is to include subpackages. Otherwise, classes in subpackages can still participate in inspection.
 
-## 4. Kết hợp nhiều điều kiện bỏ qua
+## 4. Combining Multiple Ignore Conditions
 
-ArchUnit cho phép kết hợp các `DescribedPredicate` bằng `or()` và `and()`. Ví dụ, bỏ qua một lớp adapter cụ thể cùng toàn bộ package chứa mã sinh tự động:
+ArchUnit allows combining `DescribedPredicate` instances with `or()` and `and()`. For example, ignore a specific adapter class along with an entire package containing auto-generated code:
 
 ```java
 import com.acme.shop.ShopApplication;
@@ -122,20 +122,20 @@ var ignored = JavaClass.Predicates.type(LegacyAuditAdapter.class)
 ApplicationModules.of(ShopApplication.class, ignored).verify();
 ```
 
-Ở đây, một type bị bỏ qua nếu nó là `LegacyAuditAdapter` **hoặc** nằm trong package `com.acme.shop.generated` hay bất kỳ package con nào của package đó.
+Here, a type is ignored if it is `LegacyAuditAdapter` **or** resides in the `com.acme.shop.generated` package or any of its subpackages.
 
-Nếu muốn bỏ qua một nhóm type theo tên, có thể dùng các predicate có sẵn:
+If you want to ignore a group of types by name, you can use built-in predicates:
 
 ```java
 var ignored = JavaClass.Predicates.simpleNameEndingWith("Generated")
         .or(JavaClass.Predicates.resideInAPackage("com.acme.shop.legacy.."));
 ```
 
-Các predicate được kết hợp theo đúng logic Boolean. `or()` phù hợp khi bất kỳ điều kiện nào cũng đủ để bỏ qua type; `and()` chỉ khớp khi tất cả điều kiện đều đúng. Hãy viết biểu thức sao cho người đọc có thể hiểu chính xác nhóm type nào bị loại khỏi inspection.
+Predicates are combined according to standard Boolean logic. `or()` fits when any single condition is enough to ignore the type; `and()` only matches when all conditions are true. Write expressions so that readers can understand the exact group of types excluded from inspection.
 
-## 5. Dùng predicate trong bài kiểm tra kiến trúc
+## 5. Using the Predicate in Architecture Tests
 
-Trong dự án thực tế, hãy gom logic exclusion vào một biến có tên rõ ràng và dùng nó khi tạo mô hình:
+In a real project, group the exclusion logic into a clearly named variable and pass it when building the model:
 
 ```java
 import com.acme.shop.ShopApplication;
@@ -158,40 +158,40 @@ class ModularityTests {
 }
 ```
 
-Khi test thất bại, thông báo vi phạm sẽ tập trung vào những type còn lại sau khi áp dụng predicate. Điều này có thể giúp tách các vấn đề kiến trúc mới khỏi một vùng mã cũ chưa được đưa vào phạm vi kiểm tra.
+When the test fails, violation messages focus on the types remaining after the predicate is applied. This can help separate new architectural issues from a legacy code area not yet brought into verification scope.
 
-Nếu ứng dụng có nhiều bài kiểm tra kiến trúc, có thể tái sử dụng predicate chung để các test có cùng phạm vi inspection. Hãy đặt tên và tài liệu cho predicate theo lý do nghiệp vụ hoặc kỹ thuật cụ thể, chẳng hạn `ignoredLegacyIntegrationTypes`, thay vì tên chung chung như `ignoreEverything`.
+If the application has multiple architecture tests, you can reuse a shared predicate so the tests have the same inspection scope. Name and document the predicate after its specific business or technical reason, such as `ignoredLegacyIntegrationTypes`, rather than a generic name like `ignoreEverything`.
 
-## 6. Exclusion không thay đổi ứng dụng
+## 6. Exclusion Does Not Modify the Application
 
-Predicate truyền vào `ApplicationModules.of()` chỉ điều chỉnh lần phân tích kiến trúc được tạo từ lời gọi đó. Nó không:
+The predicate passed to `ApplicationModules.of()` only adjusts the architectural analysis created by that call. It does not:
 
-- Xóa lớp khỏi source code hoặc bytecode.
-- Ngăn Spring Boot component scan hoặc tạo bean.
-- Thay đổi access modifier hay khả năng import của Java.
-- Tạo một ranh giới module mới hoặc chuyển package sang module khác.
-- Tự động áp dụng cho mọi lời gọi `ApplicationModules.of()` khác.
+- Delete classes from source code or bytecode.
+- Prevent Spring Boot component scanning or bean creation.
+- Change Java access modifiers or importability.
+- Create a new module boundary or move a package into another module.
+- Automatically apply to other `ApplicationModules.of()` calls.
 
-Ví dụ, nếu `LegacyAuditAdapter` vẫn được Spring Boot quét và đăng ký làm bean, nó tiếp tục hoạt động lúc runtime. Predicate chỉ khiến Spring Modulith bỏ qua type đó trong mô hình kiến trúc được tạo bằng overload tương ứng.
+For example, if `LegacyAuditAdapter` is still scanned by Spring Boot and registered as a bean, it continues to operate at runtime. The predicate only causes Spring Modulith to skip that type in the architectural model created by that overload call.
 
-Điều này cũng có nghĩa exclusion có thể che khuất vi phạm nếu dùng quá rộng. Nếu bỏ qua toàn bộ package nghiệp vụ chỉ vì đang có một lỗi phụ thuộc, bài kiểm tra có thể xanh trong khi ranh giới module vẫn chưa đúng. Chỉ loại những type hoặc package thực sự nằm ngoài phạm vi kiến trúc cần xác minh, và ghi rõ lý do.
+This also means exclusions can mask violations if used too broadly. If you ignore an entire business package just because of a dependency error, the test may pass while module boundaries remain broken. Only exclude types or packages that genuinely lie outside the architectural scope being verified, and document the reason clearly.
 
-## 7. Lỗi thường gặp
+## 7. Common Mistakes
 
-| Hiện tượng | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | Solution |
 |---|---|---|
-| Package con vẫn xuất hiện trong vi phạm | Chỉ dùng `com.acme.shop.legacy` nên không khớp package con | Dùng `com.acme.shop.legacy..` |
-| Bỏ qua nhầm nhiều lớp | Dùng `simpleName("Adapter")` hoặc pattern tên quá rộng | Ưu tiên `type(SomeClass.class)` hoặc package identifier cụ thể |
-| Predicate không biên dịch | Truyền `java.util.function.Predicate<Class<?>>` thay vì ArchUnit `DescribedPredicate<JavaClass>` | Dùng `JavaClass.Predicates` hoặc tạo `DescribedPredicate` phù hợp |
-| Vẫn thấy bean bị bỏ qua trong Spring context | Nhầm exclusion của Modulith với component scan | Nhớ rằng predicate chỉ ảnh hưởng module inspection |
-| Bài kiểm tra bỏ sót lỗi kiến trúc | Exclusion bao phủ cả package nghiệp vụ đang cần kiểm tra | Thu hẹp predicate và rà soát lại phạm vi type bị bỏ qua |
-| Một test bị bỏ qua nhưng test khác vẫn phân tích type đó | Mỗi lời gọi `ApplicationModules.of()` tạo mô hình với predicate riêng | Tái sử dụng predicate ở các test cần cùng phạm vi |
+| Subpackages still appear in violations | Used only `com.acme.shop.legacy`, which does not match subpackages | Use `com.acme.shop.legacy..` |
+| Multiple unintended classes are ignored | Used `simpleName("Adapter")` or an overly broad name pattern | Prefer `type(SomeClass.class)` or a specific package identifier |
+| Predicate does not compile | Passed `java.util.function.Predicate<Class<?>>` instead of ArchUnit's `DescribedPredicate<JavaClass>` | Use `JavaClass.Predicates` or construct an appropriate `DescribedPredicate` |
+| Ignored class still appears as a bean in the Spring context | Confused Modulith exclusion with component scanning | Remember that the predicate only affects module inspection |
+| Tests miss architectural errors | Exclusion covers a business package that should be verified | Narrow the predicate and review the scope of ignored types |
+| Ignored in one test, still analyzed in another | Each `ApplicationModules.of()` call builds a model with its own predicate | Reuse the predicate in tests that need the same scope |
 
-## 8. Ghi nhớ
+## 8. Key Takeaways
 
-Overload `ApplicationModules.of(ShopApplication.class, ignored)` nhận một `DescribedPredicate<? super JavaClass>` của ArchUnit. Predicate khớp với type hoặc package nào thì type đó bị bỏ qua khỏi lần inspection. Dùng `JavaClass.Predicates.type(...)` cho một type cụ thể, `resideInAPackage("...")` cho package, và thêm `..` cuối package identifier để bao gồm các package con. Kết hợp điều kiện bằng `or()` hoặc `and()` khi cần. Exclusion chỉ tác động đến mô hình kiến trúc được tạo bởi lời gọi đó; nó không thay đổi code, bean hay ranh giới runtime của ứng dụng.
+The `ApplicationModules.of(ShopApplication.class, ignored)` overload accepts an ArchUnit `DescribedPredicate<? super JavaClass>`. Whichever type or package the predicate matches is excluded from that inspection. Use `JavaClass.Predicates.type(...)` for a specific type, `resideInAPackage("...")` for a package, and append `..` to the package identifier to include subpackages. Combine conditions with `or()` or `and()` when needed. Exclusion only affects the architectural model created by that call; it does not alter application code, beans, or runtime boundaries.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Modulith Fundamentals – Excluding Packages](https://docs.spring.io/spring-modulith/reference/fundamentals.html#modules.excluding-packages)
 - [ApplicationModules API – overload `of(Class, DescribedPredicate)`](https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/core/ApplicationModules.html)

@@ -1,81 +1,81 @@
-# Quản lý khóa API, tài khoản kho vector và kết nối được mã hóa
+# Managing API Keys, Vector Store Accounts, and Encrypted Connections
 
-Ứng dụng Spring AI thường kết nối với ít nhất hai hệ thống bên ngoài: nhà cung cấp embedding model và vector store. Mỗi kết nối có danh tính, credential, quyền hạn và ranh giới tin cậy riêng. Một API key bị lộ có thể làm phát sinh chi phí hoặc cho phép người khác gọi model; một tài khoản database quá rộng có thể cho phép đọc, sửa hoặc xóa toàn bộ kho tri thức; một kết nối không xác minh chứng thư có thể bị chuyển hướng đến máy chủ giả mạo.
+Spring AI applications typically connect to at least two external systems: the embedding model provider and the vector store. Each connection has its own identity, credentials, permissions, and trust boundaries. An exposed API key can incur costs or allow unauthorized parties to invoke the model; an overly broad database account can allow reading, modifying, or deleting the entire knowledge base; and a connection without certificate verification can be redirected to a spoofed server.
 
-Vì vậy, bảo mật vector application cần được thiết kế xuyên suốt từ lúc lấy secret, xác thực provider, kết nối database, phân quyền truy cập Document đến lúc xoay vòng credential. Spring AI cung cấp abstraction để gọi EmbeddingModel và VectorStore, còn việc quản lý danh tính, secret và TLS vẫn phụ thuộc vào Spring Boot, client SDK và backend cụ thể.
+Therefore, vector application security must be designed end-to-end—from secret retrieval, provider authentication, database connectivity, and Document access authorization through to credential rotation. Spring AI provides abstractions for calling `EmbeddingModel` and `VectorStore`, while identity, secret, and TLS management still depend on Spring Boot, client SDKs, and the specific backend.
 
-Bài học tập trung vào ba nhóm tài sản: API key của embedding provider, tài khoản dịch vụ của vector store và vật liệu mật mã dùng để bảo vệ kết nối. Mục tiêu là để mỗi thành phần chỉ có quyền cần thiết, credential có vòng đời rõ ràng và dữ liệu không đi qua kết nối không được xác thực.
+This lesson focuses on three asset groups: embedding provider API keys, vector store service accounts, and cryptographic material used to protect connections. The goal is for each component to have only the permissions it needs, for credentials to have a clear lifecycle, and for data never to traverse unauthenticated connections.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Xác định tài sản và ranh giới tin cậy trong pipeline embedding và retrieval.
-- Tách API key của model khỏi tài khoản database và quyền quản trị.
-- Đưa secret ra khỏi source code và file cấu hình được commit.
-- Dùng Spring Boot externalized configuration và configuration tree để nạp secret.
-- Tạo database role theo nguyên tắc least privilege.
-- Bật TLS và xác minh chứng thư máy chủ cho kết nối vector store.
-- Xoay vòng, thu hồi và kiểm toán credential.
-- Bảo vệ nội dung, embedding, metadata và log trong hệ thống RAG.
-- Kiểm thử các trường hợp credential hết hạn, certificate sai và truy cập vượt quyền.
+- Identify assets and trust boundaries in the embedding and retrieval pipeline.
+- Separate model API keys from database accounts and administrative privileges.
+- Remove secrets from source code and committed configuration files.
+- Use Spring Boot externalized configuration and configuration trees to load secrets.
+- Create database roles following the principle of least privilege.
+- Enable TLS and verify server certificates for vector store connections.
+- Rotate, revoke, and audit credentials.
+- Protect content, embeddings, metadata, and logs in a RAG system.
+- Test scenarios involving expired credentials, invalid certificates, and over-privileged access.
 
-## 1. Xác định tài sản và ranh giới tin cậy
+## 1. Identifying Assets and Trust Boundaries
 
-Một pipeline thường có luồng:
+A typical pipeline follows this flow:
 
 ~~~mermaid
 flowchart LR
-    U[Người dùng hoặc hệ thống gọi API] --> A[Spring Boot application]
-    A -->|API key hoặc workload identity| E[Embedding provider]
-    A -->|DB account và TLS| V[VectorStore]
+    U[User or API caller] --> A[Spring Boot application]
+    A -->|API key or workload identity| E[Embedding provider]
+    A -->|DB account and TLS| V[VectorStore]
     A -->|Workload identity| S[Secret manager]
-    O[Operator / migration job] -->|Admin credential riêng| V
+    O[Operator / migration job] -->|Separate admin credential| V
 ~~~
 
-Các ranh giới cần đánh giá:
+Boundaries to evaluate:
 
-| Tài sản | Rủi ro khi bị lộ hoặc bị sửa | Biện pháp chính |
+| Asset | Risk if exposed or modified | Primary control |
 |---|---|---|
-| Provider API key | Gọi model trái phép, phát sinh chi phí, lộ quota | Secret manager, scope nhỏ, rotation, quota |
-| Database username/password hoặc token | Đọc, sửa, xóa dữ liệu vector | Role riêng, quyền tối thiểu, credential ngắn hạn |
-| TLS private key và client certificate | Giả mạo client hoặc giải mã/đánh chặn tùy loại khóa | Secret storage, ACL, rotation và thu hồi |
-| CA certificate/trust material | Tin nhầm máy chủ nếu trust store bị thay đổi | Quản lý nguồn phát hành và kiểm tra fingerprint |
-| Nội dung tài liệu gốc | Lộ dữ liệu cá nhân, bí mật kinh doanh hoặc thông tin nội bộ | Data classification, access control, encryption |
-| Embedding và metadata | Rò rỉ ngữ nghĩa, thực thể hoặc quan hệ nhạy cảm | Giới hạn quyền, giảm metadata, bảo vệ at-rest |
-| Query và retrieved context | Lộ thông tin qua log, trace hoặc telemetry | Redaction, retention và access policy |
-| Native client và admin API | Vượt qua giới hạn của VectorStore abstraction | Tách adapter, service account và audit |
+| Provider API key | Unauthorized model calls, unexpected costs, quota exhaustion | Secret manager, narrow scope, rotation, quota |
+| Database username/password or token | Reading, modifying, or deleting vector data | Dedicated role, least privilege, short-lived credentials |
+| TLS private key and client certificate | Client spoofing or traffic decryption/interception depending on key type | Secret storage, ACLs, rotation, and revocation |
+| CA certificate/trust material | Trusting a rogue server if the trust store is altered | Issuer management and fingerprint verification |
+| Original document content | Exposure of personal data, trade secrets, or internal information | Data classification, access control, encryption |
+| Embeddings and metadata | Leakage of sensitive semantics, entities, or relationships | Permission limits, metadata minimization, at-rest protection |
+| Queries and retrieved context | Information leakage via logs, traces, or telemetry | Redaction, retention, and access policy |
+| Native clients and admin APIs | Bypassing the boundaries of the VectorStore abstraction | Adapter separation, service accounts, and auditing |
 
-Embedding là dữ liệu dẫn xuất từ nội dung. Không nên xem vector là dữ liệu đã ẩn danh hoặc không nhạy cảm. Vector và metadata vẫn có thể tiết lộ chủ đề, thực thể, quan hệ hoặc thông tin về tài liệu gốc.
+Embeddings are derived data from content. Vectors should not be treated as anonymized or non-sensitive data. Vectors and metadata can still reveal topics, entities, relationships, or information about the original documents.
 
-### 1.1. Tách ba loại danh tính
+### 1.1. Separating Three Types of Identities
 
-Một hệ thống tối thiểu nên phân biệt:
+At a minimum, a system should distinguish between:
 
-1. **Danh tính gọi model**: API key hoặc workload identity được phép gọi embedding provider.
-2. **Danh tính runtime của vector store**: tài khoản ứng dụng dùng để tìm kiếm hoặc ghi Document.
-3. **Danh tính quản trị**: tài khoản migration hoặc operator được phép tạo index, schema, user và policy.
+1. **Model invocation identity**: the API key or workload identity permitted to call the embedding provider.
+2. **Vector store runtime identity**: the application account used to search or write Documents.
+3. **Administrative identity**: the migration or operator account permitted to create indexes, schemas, users, and policies.
 
-Không dùng một credential quản trị cho cả ba mục đích. Khi API key model bị lộ, kẻ tấn công không nên tự động có quyền truy cập database. Khi tài khoản runtime bị lộ, nó không nên có quyền tạo user, cấp quyền hoặc xóa database.
+Never use a single administrative credential for all three purposes. If a model API key is exposed, an attacker should not automatically gain database access. If a runtime account is compromised, it should not have permissions to create users, grant privileges, or drop databases.
 
-### 1.2. Xác định dữ liệu nào được gửi ra ngoài
+### 1.2. Determining What Data Is Sent Externally
 
-Trước khi gọi EmbeddingModel, xác định loại nội dung được phép gửi đến provider:
+Before calling `EmbeddingModel`, determine what types of content are permitted to be sent to the provider:
 
-- Tài liệu công khai có thể được xử lý theo chính sách thông thường.
-- Tài liệu nội bộ cần được phân loại và giới hạn theo hợp đồng, vùng dữ liệu và chính sách tổ chức.
-- Dữ liệu cá nhân, bí mật xác thực, access token và private key không nên được đưa vào embedding request nếu không có yêu cầu hợp lệ và biện pháp bảo vệ cụ thể.
-- Metadata cũng phải được xem xét; tên khách hàng, email, mã hợp đồng hoặc nhãn phân loại có thể nhạy cảm dù phần content đã được làm sạch.
+- Public documents may be processed under standard policies.
+- Internal documents must be classified and restricted according to contracts, data residency regions, and organizational policies.
+- Personal data, authentication secrets, access tokens, and private keys should not be included in embedding requests without a valid requirement and specific safeguards.
+- Metadata must also be reviewed; customer names, emails, contract IDs, or classification labels can be sensitive even if the content itself has been sanitized.
 
-Nên có bước redaction hoặc minimization trước khi tạo Document và embedding. Không dựa vào việc vector không đọc được như văn bản để bỏ qua kiểm soát dữ liệu.
+Include a redaction or minimization step before creating Documents and embeddings. Do not rely on vectors being unreadable as plain text to skip data controls.
 
-## 2. Quản lý API key của EmbeddingModel
+## 2. Managing EmbeddingModel API Keys
 
-Spring AI dùng các property theo từng provider. Ví dụ với OpenAI, property chung là spring.ai.openai.api-key; cấu hình embedding có thể dùng spring.ai.openai.embedding.api-key để override key chung. Nếu ứng dụng dùng nhiều provider, mỗi provider có credential và endpoint riêng.
+Spring AI uses provider-specific properties. For example, with OpenAI, the general property is `spring.ai.openai.api-key`; embedding configuration can use `spring.ai.openai.embedding.api-key` to override the shared key. If the application uses multiple providers, each provider has its own credentials and endpoint.
 
-Không đặt giá trị thật của API key trong application.yml, application.properties, source code, Dockerfile hoặc file được commit. File cấu hình chỉ nên chứa tên property hoặc placeholder.
+Never put actual API key values in `application.yml`, `application.properties`, source code, `Dockerfile`, or committed files. Configuration files should only contain property names or placeholders.
 
-### 2.1. Dùng biến môi trường cho môi trường triển khai
+### 2.1. Using Environment Variables for Deployment Environments
 
-Ví dụ application.yml:
+Example `application.yml`:
 
 ~~~yaml
 spring:
@@ -84,13 +84,13 @@ spring:
       api-key: ${OPENAI_API_KEY}
 ~~~
 
-Ứng dụng nhận OPENAI_API_KEY từ môi trường do platform cấp. Giá trị secret được thiết lập trong secret store của runtime hoặc pipeline triển khai. Không in giá trị biến môi trường trong log để debug.
+The application receives `OPENAI_API_KEY` from the environment provided by the platform. The secret value is configured in the runtime's secret store or deployment pipeline. Never print environment variable values in logs for debugging.
 
-Đối với môi trường local, dùng cơ chế secret riêng của máy phát triển hoặc secret manager. Không đưa file local chứa key vào Git; thêm file đó vào ignore rule và kiểm tra trước khi commit.
+For local environments, use the developer machine's dedicated secret mechanism or a secret manager. Never commit local files containing keys to Git; add those files to ignore rules and verify before committing.
 
-### 2.2. Nạp secret bằng Spring Boot configuration tree
+### 2.2. Loading Secrets with Spring Boot Configuration Trees
 
-Spring Boot hỗ trợ prefix configtree để đọc file secret được mount thành cây thư mục. Ví dụ:
+Spring Boot supports the `configtree` prefix to read secret files mounted as a directory tree. For example:
 
 ~~~yaml
 spring:
@@ -98,7 +98,7 @@ spring:
     import: "optional:configtree:/run/secrets/"
 ~~~
 
-Platform có thể mount các file:
+The platform can mount files such as:
 
 ~~~text
 /run/secrets/
@@ -107,114 +107,114 @@ Platform có thể mount các file:
   spring.datasource.password
 ~~~
 
-Tên file trở thành property key; nội dung file là giá trị. Cách này phù hợp với Kubernetes Secret volume, Docker secrets hoặc môi trường có cơ chế mount secret tương tự. Quyền đọc thư mục và file phải giới hạn cho process cần dùng.
+Each filename becomes a property key; the file contents become the value. This approach fits Kubernetes Secret volumes, Docker secrets, or environments with similar secret-mounting mechanisms. Read permissions on the directory and files must be restricted to the process that needs them.
 
-Nếu dùng configtree cho một secret, không cần khai báo thêm placeholder cho chính property đó. Hãy chọn một nguồn cấu hình rõ ràng để tránh vô tình ghi đè bằng giá trị cũ.
+If you use `configtree` for a secret, do not declare an extra placeholder for that same property. Choose a single clear configuration source to avoid accidentally overriding it with an old value.
 
-### 2.3. Dùng secret manager
+### 2.3. Using a Secret Manager
 
-Với môi trường production, ưu tiên dịch vụ quản lý secret chuyên dụng hoặc cơ chế workload identity của cloud platform. Secret manager cần hỗ trợ:
+For production environments, prefer a dedicated secret management service or the cloud platform's workload identity mechanism. A secret manager should support:
 
-- Phân quyền đọc theo từng secret hoặc secret version.
-- Audit ai hoặc workload nào đã đọc secret.
-- Rotation, expiration và revocation.
-- Phân tách môi trường development, staging và production.
-- Lấy secret khi runtime khởi động hoặc theo cơ chế refresh được hỗ trợ.
-- Quản lý metadata như owner, purpose, consumer và ngày cần rotation.
+- Fine-grained read permissions per secret or secret version.
+- Auditing which user or workload read a secret.
+- Rotation, expiration, and revocation.
+- Separation of development, staging, and production environments.
+- Retrieving secrets at runtime startup or via a supported refresh mechanism.
+- Managing metadata such as owner, purpose, consumer, and next rotation date.
 
-Spring Cloud Vault và các integration của cloud provider có thể đưa secret vào Spring Environment. Dù dùng công cụ nào, quyền truy cập secret phải được cấp cho workload identity, không cấp rộng cho mọi developer hoặc mọi service.
+Spring Cloud Vault and cloud provider integrations can inject secrets into the Spring `Environment`. Regardless of the tool used, secret access must be granted to the workload identity, not broadly to all developers or all services.
 
-### 2.4. Không nhầm externalized configuration với secret encryption
+### 2.4. Do Not Confuse Externalized Configuration with Secret Encryption
 
-Spring Boot hỗ trợ externalized configuration, nhưng bản thân Spring Boot không tự mã hóa mọi giá trị property được lưu trong file. Đưa password ra file ngoài JAR không tự động làm file đó an toàn. Cần bảo vệ nguồn cấu hình bằng filesystem ACL, secret manager, volume encryption và quyền truy cập của runtime.
+Spring Boot supports externalized configuration, but Spring Boot itself does not automatically encrypt every property value stored in a file. Moving a password to a file outside the JAR does not automatically make that file secure. You must protect configuration sources with filesystem ACLs, a secret manager, volume encryption, and runtime access controls.
 
-Tránh các cách truyền secret dễ bị lộ:
+Avoid ways of passing secrets that easily leak them:
 
-- Ghi API key trực tiếp trong YAML hoặc Java constant.
-- Đặt secret trong command-line argument có thể xuất hiện trong process list.
-- Đưa secret vào Docker build argument hoặc image layer.
-- In toàn bộ Environment, request header hoặc connection URL vào log.
-- Gửi secret qua ticket, chat hoặc email không được phê duyệt.
-- Lưu key trong test fixture, screenshot hoặc CI artifact.
+- Writing API keys directly in YAML or Java constants.
+- Placing secrets in command-line arguments that may appear in process lists.
+- Baking secrets into Docker build arguments or image layers.
+- Printing the full `Environment`, request headers, or connection URLs into logs.
+- Sending secrets through unapproved tickets, chats, or emails.
+- Storing keys in test fixtures, screenshots, or CI artifacts.
 
-## 3. Scope và vòng đời của API key
+## 3. API Key Scope and Lifecycle
 
-API key nên được tạo riêng theo ứng dụng, môi trường và mục đích. Ví dụ, key dùng cho embedding production không nên được dùng trong notebook thử nghiệm hoặc job batch không liên quan.
+API keys should be created separately per application, environment, and purpose. For example, a key used for production embeddings should not be used in experimental notebooks or unrelated batch jobs.
 
-Khi provider hỗ trợ, giới hạn:
+When supported by the provider, restrict:
 
-- Project, organization hoặc resource được phép sử dụng.
-- Model hoặc API operation cần thiết.
-- IP, network hoặc workload được phép gọi.
-- Quota và spending limit.
-- Thời hạn hiệu lực.
-- Người hoặc nhóm chịu trách nhiệm.
+- Allowed projects, organizations, or resources.
+- Required models or API operations.
+- Allowed IPs, networks, or workloads.
+- Quotas and spending limits.
+- Expiration validity periods.
+- Responsible owner or team.
 
-Không phải provider nào cũng hỗ trợ mọi loại giới hạn. Hãy áp dụng các control mà provider thực sự cung cấp và bổ sung egress policy, rate limit và quota ở tầng ứng dụng.
+Not every provider supports every type of restriction. Apply the controls the provider actually offers and supplement them with egress policies, rate limits, and quotas at the application layer.
 
-### 3.1. Vòng đời secret
+### 3.1. Secret Lifecycle
 
 ~~~mermaid
 flowchart TD
-    A[Tạo credential có scope nhỏ] --> B[Lưu vào secret manager]
-    B --> C[Workload nhận credential]
-    C --> D[Theo dõi sử dụng và expiry]
-    D --> E{Đến hạn hoặc có dấu hiệu lộ?}
-    E -->|Chưa| D
-    E -->|Có| F[Tạo credential mới]
-    F --> G[Cập nhật secret và rollout]
-    G --> H[Xác minh kết nối mới]
-    H --> I[Thu hồi credential cũ]
-    I --> J[Audit và đóng vòng đời]
+    A[Create narrowly scoped credential] --> B[Store in secret manager]
+    B --> C[Workload retrieves credential]
+    C --> D[Monitor usage and expiry]
+    D --> E{Due for rotation or signs of exposure?}
+    E -->|No| D
+    E -->|Yes| F[Create new credential]
+    F --> G[Update secret and roll out]
+    G --> H[Verify new connection]
+    H --> I[Revoke old credential]
+    I --> J[Audit and close lifecycle]
 ~~~
 
-Vòng đời gồm tạo, cấp phát, sử dụng, xoay vòng, thu hồi và hết hạn. Secret không còn được sử dụng phải bị thu hồi, không chỉ xóa khỏi file cấu hình.
+The lifecycle covers creation, provisioning, usage, rotation, revocation, and expiration. Secrets that are no longer used must be revoked, not merely deleted from configuration files.
 
-### 3.2. Quy trình xoay vòng API key
+### 3.2. API Key Rotation Procedure
 
-Khi provider cho phép nhiều key hoạt động đồng thời, có thể xoay vòng không gián đoạn:
+When a provider allows multiple active keys simultaneously, you can perform zero-downtime rotation:
 
-1. Tạo key mới với scope và quota tương đương hoặc nhỏ hơn.
-2. Ghi key mới vào secret manager dưới một version mới.
-3. Rollout application để các instance nhận key mới.
-4. Kiểm tra request embedding thành công và xác nhận provider ghi nhận key mới.
-5. Theo dõi lỗi xác thực, quota và latency trong khoảng chuyển tiếp.
-6. Thu hồi key cũ.
-7. Kiểm tra log audit và xác nhận không còn workload dùng key cũ.
+1. Create a new key with equivalent or narrower scope and quota.
+2. Write the new key to the secret manager under a new version.
+3. Roll out the application so instances pick up the new key.
+4. Verify embedding requests succeed and confirm the provider records the new key.
+5. Monitor authentication errors, quotas, and latency during the transition window.
+6. Revoke the old key.
+7. Review audit logs and confirm no workloads are still using the old key.
 
-Nếu provider không cho phép hai key hoạt động song song, lập kế hoạch chuyển đổi có kiểm soát và khả năng rollback. Không xóa key cũ trước khi xác nhận các instance đã dùng key mới.
+If the provider does not allow two keys to be active in parallel, plan a controlled cutover with rollback capability. Never delete the old key before confirming that all instances are using the new key.
 
-### 3.3. Xử lý khi key bị lộ
+### 3.3. Handling an Exposed Key
 
-Khi phát hiện key trong Git, log, ticket hoặc máy phát triển:
+When a key is discovered in Git, logs, tickets, or a developer machine:
 
-1. Thu hồi hoặc vô hiệu hóa key ở provider càng sớm càng tốt.
-2. Tạo key thay thế và cấp scope tối thiểu.
-3. Cập nhật secret manager, rollout và kiểm tra request.
-4. Tìm nơi key cũ từng xuất hiện: commit, build log, CI artifact, shell history, trace và bản backup.
-5. Xóa hoặc hạn chế truy cập bản sao theo quy trình incident response; việc xóa lịch sử Git phải được cân nhắc vì làm thay đổi commit và ảnh hưởng người dùng khác.
-6. Kiểm tra usage, IP, model, thời điểm và chi phí bất thường.
-7. Ghi lại nguyên nhân, phạm vi ảnh hưởng và biện pháp phòng ngừa.
+1. Revoke or disable the key at the provider as soon as possible.
+2. Create a replacement key with minimal scope.
+3. Update the secret manager, roll out, and verify requests.
+4. Search for everywhere the old key appeared: commits, build logs, CI artifacts, shell history, traces, and backups.
+5. Delete or restrict access to copies following the incident response procedure; rewriting Git history must be weighed carefully because it alters commits and affects other users.
+6. Audit usage, IPs, models, timestamps, and anomalous charges.
+7. Document the root cause, blast radius, and preventive measures.
 
-Xóa chuỗi key khỏi file hiện tại không làm key cũ mất hiệu lực. Chỉ provider mới có thể thu hồi credential ở phía họ.
+Deleting the key string from the current file does not invalidate the old key. Only the provider can revoke the credential on their side.
 
-## 4. Tách tài khoản vector store theo nhiệm vụ
+## 4. Separating Vector Store Accounts by Role
 
-Tài khoản kết nối database phải phản ánh đúng công việc của từng service.
+Database connection accounts must reflect the exact responsibilities of each service.
 
-| Danh tính | Quyền nên có | Quyền nên tránh |
+| Identity | Permissions to grant | Permissions to avoid |
 |---|---|---|
-| Retrieval runtime | SELECT hoặc quyền search cần thiết | CREATE ROLE, DROP, ALTER schema, quản trị index |
-| Ingestion runtime | INSERT, UPDATE, DELETE trên bảng/collection được chỉ định | SUPERUSER, quyền quản trị database |
-| Migration job | Tạo schema, extension, table và index trong phạm vi database | Dùng chung credential với API runtime |
-| Operator | Quản lý user, backup, index hoặc cluster theo nhiệm vụ | Dùng credential này trong ứng dụng |
-| Read-only analyst | Truy vấn dữ liệu đã được phê duyệt | Ghi hoặc xóa dữ liệu |
+| Retrieval runtime | SELECT or required search permissions | CREATE ROLE, DROP, ALTER schema, index administration |
+| Ingestion runtime | INSERT, UPDATE, DELETE on designated tables/collections | SUPERUSER, database admin privileges |
+| Migration job | Create schemas, extensions, tables, and indexes within database scope | Sharing credentials with the API runtime |
+| Operator | Manage users, backups, indexes, or clusters per task | Using this credential inside the application |
+| Read-only analyst | Query approved data | Writing or deleting data |
 
-Có thể gộp retrieval và ingestion nếu ứng dụng nhỏ và có lý do vận hành rõ ràng, nhưng vẫn nên tách quyền quản trị schema và cluster khỏi runtime.
+Retrieval and ingestion can be combined if the application is small and there is a clear operational reason, but schema and cluster administrative privileges should still be separated from the runtime.
 
-### 4.1. Ví dụ least privilege với PostgreSQL/PGvector
+### 4.1. Least-Privilege Example with PostgreSQL/PGvector
 
-Giả sử vector table nằm trong schema rag. Tài khoản retrieval chỉ cần đọc:
+Suppose the vector table resides in schema `rag`. The retrieval account only needs read access:
 
 ~~~sql
 CREATE ROLE vector_reader LOGIN;
@@ -223,7 +223,7 @@ GRANT USAGE ON SCHEMA rag TO vector_reader;
 GRANT SELECT ON TABLE rag.vector_store TO vector_reader;
 ~~~
 
-Tài khoản ingestion có thể cần quyền ghi:
+The ingestion account may need write permissions:
 
 ~~~sql
 CREATE ROLE vector_ingest LOGIN;
@@ -233,34 +233,34 @@ GRANT SELECT, INSERT, UPDATE, DELETE
     ON TABLE rag.vector_store TO vector_ingest;
 ~~~
 
-Credential được cấp riêng qua secret manager hoặc cơ chế xác thực database. Không đặt password trong script migration hoặc commit.
+Credentials are provisioned separately via a secret manager or database authentication mechanism. Do not place passwords in migration scripts or commits.
 
-Role runtime không nên là superuser, database owner hoặc role có quyền CREATE trên mọi schema. Nếu bảng dùng sequence hoặc function riêng, chỉ cấp quyền đúng object đó.
+Runtime roles should not be superusers, database owners, or roles with CREATE privileges across all schemas. If a table uses specific sequences or functions, grant permissions only on those exact objects.
 
-### 4.2. Tách schema migration khỏi ứng dụng runtime
+### 4.2. Separating Schema Migration from the Runtime Application
 
-PGvector integration có thể khởi tạo extension, table và index khi bật initialize-schema. Trong production, nên để migration job hoặc DBA tạo extension/schema/table/index bằng tài khoản quản trị có kiểm soát. Ứng dụng runtime dùng initialize-schema=false và chỉ nhận quyền đọc/ghi trên object đã tồn tại.
+The PGvector integration can initialize extensions, tables, and indexes when `initialize-schema` is enabled. In production, let a migration job or DBA create extensions/schemas/tables/indexes using a controlled administrative account. The runtime application uses `initialize-schema=false` and receives only read/write privileges on existing objects.
 
-Việc tách này giảm rủi ro khi một lỗ hổng ở API runtime bị lợi dụng để thay đổi schema hoặc cài extension. Nó cũng giúp schema change có review, audit và rollback rõ ràng.
+This separation reduces the risk that a vulnerability in the runtime API could be exploited to alter the schema or install extensions. It also ensures schema changes have clear review, auditing, and rollback.
 
-### 4.3. Redis ACL
+### 4.3. Redis ACLs
 
-Redis có thể dùng ACL user thay vì chia sẻ một password mặc định cho tất cả workload. Tạo user riêng cho ứng dụng và giới hạn:
+Redis can use ACL users instead of sharing a single default password across all workloads. Create dedicated users for the application and restrict:
 
-- Key pattern mà user được phép truy cập.
-- Command cần cho search, đọc và ghi.
-- Nhóm command quản trị không cần thiết.
-- Kết nối theo môi trường và service.
+- Key patterns the user is allowed to access.
+- Commands required for search, reads, and writes.
+- Unnecessary administrative command groups.
+- Connections by environment and service.
 
-Không cấp command quản trị như CONFIG, FLUSHALL hoặc thao tác user/ACL cho tài khoản retrieval. Danh sách command cần thiết phụ thuộc Redis version, Redis Search và kiểu dữ liệu Hash/JSON được sử dụng; hãy kiểm tra lệnh thực tế của integration trước khi áp ACL.
+Do not grant administrative commands such as `CONFIG`, `FLUSHALL`, or user/ACL manipulation to retrieval accounts. The required command list depends on the Redis version, Redis Search, and whether Hash or JSON data types are used; verify the actual commands used by the integration before applying ACLs.
 
-Redis AUTH không mã hóa password trên đường truyền. Phải bật TLS và xác minh peer; chỉ bật password mà không có TLS vẫn để credential có nguy cơ bị nghe lén trên mạng.
+Redis `AUTH` does not encrypt passwords in transit. You must enable TLS and peer verification; enabling a password without TLS still leaves credentials vulnerable to network eavesdropping.
 
-## 5. Cấu hình kết nối PGvector an toàn
+## 5. Configuring Secure PGvector Connections
 
-Spring AI PGVector dùng JDBC và Spring Boot DataSource. Credential phải được nạp từ secret source, còn URL cần bật TLS và xác minh server certificate.
+Spring AI PGVector uses JDBC and Spring Boot `DataSource`. Credentials must be loaded from a secret source, and the URL must enable TLS and verify the server certificate.
 
-Ví dụ application.yml:
+Example `application.yml`:
 
 ~~~yaml
 spring:
@@ -276,62 +276,62 @@ spring:
         table-name: vector_store
 ~~~
 
-Trong ví dụ này:
+In this example:
 
-- sslmode=verify-full yêu cầu TLS, xác minh certificate chain và hostname của máy chủ.
-- sslrootcert trỏ đến CA certificate được tin cậy.
-- Username/password được cấp từ secret source.
-- initialize-schema=false để runtime không tự tạo schema.
+- `sslmode=verify-full` requires TLS, verifies the certificate chain, and verifies the server hostname.
+- `sslrootcert` points to the trusted CA certificate.
+- Username/password are supplied from a secret source.
+- `initialize-schema=false` prevents the runtime from creating schemas automatically.
 
-Hostname trong JDBC URL phải khớp với tên được cấp trong certificate. Không đổi sang IP tùy tiện nếu certificate không có SAN phù hợp.
+The hostname in the JDBC URL must match the name issued in the certificate. Do not switch arbitrarily to an IP address if the certificate lacks a matching SAN.
 
-### 5.1. Phân biệt mã hóa với xác thực máy chủ
+### 5.1. Distinguishing Encryption from Server Authentication
 
-TLS có nhiều mức:
+TLS has multiple levels:
 
-| Cấu hình | Mã hóa | Xác minh CA | Xác minh hostname |
+| Configuration | Encryption | CA verification | Hostname verification |
 |---|---:|---:|---:|
-| Không TLS | Không | Không | Không |
-| TLS nhưng bỏ qua certificate validation | Có | Không | Không |
-| verify-ca | Có | Có | Không |
-| verify-full | Có | Có | Có |
+| No TLS | No | No | No |
+| TLS with certificate validation skipped | Yes | No | No |
+| verify-ca | Yes | Yes | No |
+| verify-full | Yes | Yes | Yes |
 
-Với pgJDBC, verify-full là lựa chọn phù hợp cho môi trường nhạy cảm vì kiểm tra cả CA và hostname. sslmode=require chỉ bảo đảm kết nối TLS được sử dụng; nếu không có CA validation phù hợp, nó không tương đương verify-full.
+With pgJDBC, `verify-full` is the appropriate choice for sensitive environments because it checks both the CA and the hostname. `sslmode=require` only ensures that a TLS connection is used; without proper CA validation, it is not equivalent to `verify-full`.
 
-### 5.2. Client certificate và mutual TLS
+### 5.2. Client Certificates and Mutual TLS
 
-Trong môi trường cần xác thực hai chiều, database có thể yêu cầu client certificate. Khi đó:
+In environments requiring two-way authentication, the database may require a client certificate. In that case:
 
-- Server certificate được kiểm tra bởi trust material của client.
-- Client certificate được server kiểm tra theo CA được tin cậy.
-- Private key của client phải được bảo vệ như một secret có giá trị cao.
-- Cần có quy trình cấp, gia hạn và thu hồi certificate.
+- The server certificate is verified against the client's trust material.
+- The client certificate is verified by the server against a trusted CA.
+- The client's private key must be protected as a high-value secret.
+- A certificate issuance, renewal, and revocation process is required.
 
-Mutual TLS không thay thế database authorization. Sau khi xác thực kết nối, PostgreSQL vẫn cần kiểm tra database role và quyền trên schema/table.
+Mutual TLS does not replace database authorization. After authenticating the connection, PostgreSQL still checks database roles and schema/table permissions.
 
-## 6. TLS cho các vector store khác
+## 6. TLS for Other Vector Stores
 
-Không có một property TLS chung áp dụng cho mọi integration. Mỗi backend có client library, cơ chế trust store và tên property riêng.
+There is no single TLS property that applies to every integration. Each backend has its own client library, trust store mechanism, and property names.
 
-| Backend | Cần cấu hình và xác minh |
+| Backend | What to configure and verify |
 |---|---|
-| Redis | TLS trên client connection, peer verification, ACL user và CA trust |
-| Elasticsearch/OpenSearch | HTTPS, CA trust, hostname verification, service account hoặc API key |
-| MongoDB Atlas | TLS theo cấu hình driver, certificate validation và database user |
-| Couchbase | TLS cho cluster connection, CA certificate và RBAC user |
-| Neo4j | Bolt TLS/encryption, trust strategy và database user |
-| Cassandra | Client-to-node TLS, truststore, tùy chọn client certificate và CQL role |
-| Pinecone/Weaviate Cloud | HTTPS endpoint, API key và quyền theo index/tenant nếu provider hỗ trợ |
-| Azure AI Search | HTTPS, API key hoặc Microsoft Entra identity và role phù hợp |
-| Amazon Bedrock | HTTPS/TLS và AWS IAM credentials hoặc API key được giới hạn |
+| Redis | TLS on client connections, peer verification, ACL users, and CA trust |
+| Elasticsearch/OpenSearch | HTTPS, CA trust, hostname verification, service account or API key |
+| MongoDB Atlas | Driver-configured TLS, certificate validation, and database users |
+| Couchbase | TLS for cluster connections, CA certificate, and RBAC user |
+| Neo4j | Bolt TLS/encryption, trust strategy, and database user |
+| Cassandra | Client-to-node TLS, truststore, optional client certificate, and CQL role |
+| Pinecone/Weaviate Cloud | HTTPS endpoint, API key, and per-index/tenant permissions if supported by provider |
+| Azure AI Search | HTTPS, API key or Microsoft Entra identity, and appropriate roles |
+| Amazon Bedrock | HTTPS/TLS and scoped AWS IAM credentials or API keys |
 
-Không tắt certificate validation để khắc phục lỗi kết nối. Hãy kiểm tra CA chain, hostname, thời hạn certificate, đồng hồ hệ thống và cấu hình trust store.
+Never disable certificate validation to work around connection errors. Check the CA chain, hostname, certificate expiration, system clock, and trust store configuration instead.
 
-### 6.1. Spring Boot SSL bundles
+### 6.1. Spring Boot SSL Bundles
 
-Spring Boot hỗ trợ SSL bundle dùng JKS, PKCS12 hoặc PEM để quản lý trust material và key material có tên. Bundle có thể được tham chiếu bởi các integration tương thích hoặc lấy ra dưới dạng SSLContext để cấu hình client.
+Spring Boot supports SSL bundles using JKS, PKCS12, or PEM to manage named trust material and key material. Bundles can be referenced by compatible integrations or retrieved as an `SSLContext` to configure clients.
 
-Ví dụ trust bundle PEM:
+Example PEM trust bundle:
 
 ~~~yaml
 spring:
@@ -343,107 +343,107 @@ spring:
             certificate: file:/run/secrets/vector-store-ca.crt
 ~~~
 
-Bundle trên chỉ định nghĩa trust material. Nó không tự động bật TLS cho mọi VectorStore hoặc mọi SDK. Phải kiểm tra integration/client cụ thể có hỗ trợ SSL bundle hoặc nhận SSLContext hay không, rồi cấu hình đúng cách.
+This bundle only defines trust material. It does not automatically enable TLS for every `VectorStore` or every SDK. Check whether the specific integration/client supports SSL bundles or accepts an `SSLContext`, and configure it accordingly.
 
-Tính năng reload SSL bundle cũng phụ thuộc consumer. Không giả định thay file certificate sẽ tự động cập nhật connection pool hoặc mọi client hiện có. Nếu client không hỗ trợ reload, cần quy trình tái tạo client/pool an toàn.
+SSL bundle reload support also depends on the consumer. Do not assume replacing a certificate file will automatically update connection pools or every existing client. If a client does not support reloading, establish a safe client/pool recreation procedure.
 
-### 6.2. TLS và mạng riêng
+### 6.2. TLS and Private Networks
 
-TLS bảo vệ dữ liệu trên đường truyền nhưng không thay thế network control. Nên:
+TLS protects data in transit, but it does not replace network controls. You should:
 
-- Đặt vector database trong private subnet hoặc private endpoint khi nền tảng hỗ trợ.
-- Chỉ cho phép application subnet kết nối đến database port cần thiết.
-- Giới hạn egress từ application đến embedding provider và secret manager.
-- Không expose Redis, PostgreSQL hoặc vector database trực tiếp ra Internet nếu không cần.
-- Tách management endpoint khỏi data endpoint.
-- Dùng DNS nội bộ ổn định để certificate hostname validation hoạt động.
+- Place vector databases in private subnets or behind private endpoints when supported by the platform.
+- Allow only the application subnet to connect to the required database ports.
+- Restrict egress from the application to the embedding provider and secret manager.
+- Never expose Redis, PostgreSQL, or vector databases directly to the Internet unnecessarily.
+- Separate management endpoints from data endpoints.
+- Use stable internal DNS so certificate hostname validation works reliably.
 
-## 7. Bảo vệ nội dung, embedding và metadata
+## 7. Protecting Content, Embeddings, and Metadata
 
-Khóa API và TLS chỉ bảo vệ danh tính và kết nối. Dữ liệu trong vector store vẫn cần phân loại và phân quyền.
+API keys and TLS only protect identities and connections. Data inside the vector store still requires classification and access control.
 
-### 7.1. Không đưa secret vào Document
+### 7.1. Never Put Secrets in Documents
 
-Trước khi gọi EmbeddingModel, phát hiện và loại bỏ hoặc mask:
+Before calling `EmbeddingModel`, detect and remove or mask:
 
-- API key, bearer token, session cookie.
-- Database password và connection string.
-- Private key, certificate private material.
-- Mật khẩu người dùng hoặc câu trả lời khôi phục.
-- Dữ liệu cá nhân không cần thiết cho mục đích truy xuất.
+- API keys, bearer tokens, session cookies.
+- Database passwords and connection strings.
+- Private keys and certificate private material.
+- User passwords or recovery answers.
+- Personal data unnecessary for retrieval purposes.
 
-Không đưa secret vào metadata để thuận tiện filter. Metadata thường được trả cùng Document và có thể được log hoặc gửi đến LLM context.
+Do not put secrets into metadata for convenient filtering. Metadata is commonly returned alongside Documents and can be logged or sent into LLM context.
 
-### 7.2. Authorization phải được áp dụng ở server
+### 7.2. Authorization Must Be Enforced on the Server
 
-Metadata filter như tenant_id hoặc department_id hữu ích để giới hạn retrieval, nhưng filter do client tự truyền không phải ranh giới bảo mật. Backend service phải lấy tenant và quyền từ authenticated principal hoặc policy engine, sau đó tự tạo filter.
+Metadata filters such as `tenant_id` or `department_id` are useful for scoping retrieval, but client-supplied filters are not a security boundary. The backend service must obtain the tenant and permissions from the authenticated principal or policy engine, then construct the filter itself.
 
-Không cho người dùng gửi raw filter expression hoặc native query DSL. Nếu ứng dụng dùng native client để truy vấn, adapter phải áp dụng cùng authorization policy như đường VectorStore thông thường.
+Do not allow users to submit raw filter expressions or native query DSLs. If the application uses a native client to query, the adapter must enforce the same authorization policy as the standard `VectorStore` path.
 
-Với dữ liệu có yêu cầu cô lập cao, cân nhắc database/schema/index/namespace riêng hoặc role riêng thay vì chỉ dựa vào metadata filter. Cần kiểm thử cả trường hợp truy vấn sai tenant, thiếu metadata và tài liệu không có tenant tag.
+For data with strict isolation requirements, consider separate databases, schemas, indexes, namespaces, or dedicated roles rather than relying solely on metadata filters. Test cross-tenant queries, missing metadata, and documents without tenant tags.
 
-### 7.3. Mã hóa dữ liệu lưu trữ
+### 7.3. Encryption at Rest
 
-Mã hóa at-rest thường được cung cấp bởi database, storage volume hoặc cloud KMS. Kiểm tra:
+Encryption at rest is typically provided by the database, storage volume, or cloud KMS. Verify:
 
-- Data files và volume snapshot có được mã hóa không.
-- Backup và replica có dùng cùng chính sách mã hóa không.
-- KMS key có quyền truy cập và quy trình rotation riêng không.
-- Log, export và temporary file có chứa content hoặc embedding không.
-- Bản sao dữ liệu ở môi trường test có được bảo vệ tương đương không.
+- Whether data files and volume snapshots are encrypted.
+- Whether backups and replicas use the same encryption policy.
+- Whether KMS keys have dedicated access controls and rotation procedures.
+- Whether logs, exports, and temporary files contain content or embeddings.
+- Whether data copies in test environments receive equivalent protection.
 
-Mã hóa at-rest không ngăn người có quyền truy vấn hợp lệ đọc dữ liệu. Vẫn cần database role, tenant authorization, audit và retention policy.
+Encryption at rest does not stop someone with valid query privileges from reading data. Database roles, tenant authorization, auditing, and retention policies are still required.
 
-## 8. Logging, tracing và quản lý lỗi
+## 8. Logging, Tracing, and Error Handling
 
-Không log API key, Authorization header, password, full JDBC URL có credential hoặc private key. Cần đặc biệt cẩn thận với debug log của HTTP client, JDBC driver, Redis client và exception chứa request details.
+Never log API keys, `Authorization` headers, passwords, full JDBC URLs containing credentials, or private keys. Pay special attention to debug logs from HTTP clients, JDBC drivers, Redis clients, and exceptions containing request details.
 
-Log vận hành nên ưu tiên:
+Operational logs should prioritize:
 
-- Provider/backend và tên model/index.
-- Request ID hoặc correlation ID.
-- Thời gian, latency, retry count và mã lỗi.
-- Identity/role đã được giả danh hóa.
-- Kết quả authorization và lý do bị từ chối.
-- Secret version ID hoặc credential reference, không phải secret value.
+- Provider/backend and model/index name.
+- Request ID or correlation ID.
+- Timestamp, latency, retry count, and error code.
+- Pseudonymized identity/role.
+- Authorization outcome and denial reason.
+- Secret version ID or credential reference, not the secret value.
 
-Nếu cần log query hoặc retrieved content để debug, áp dụng redaction, sampling, quyền truy cập riêng và retention ngắn. Không bật logging toàn bộ request body ở production nếu body có thể chứa tài liệu nội bộ.
+If you need to log queries or retrieved content for debugging, apply redaction, sampling, restricted access, and short retention. Do not enable full request-body logging in production if bodies may contain internal documents.
 
-Spring Boot Actuator và endpoint chẩn đoán cũng cần được bảo vệ. Không expose endpoint có thể hiển thị Environment, configuration properties, heap dump hoặc request data ra mạng công khai.
+Spring Boot Actuator and diagnostic endpoints must also be protected. Never expose endpoints that can reveal `Environment`, configuration properties, heap dumps, or request data to public networks.
 
-## 9. Quy trình rotation cho database credential và certificate
+## 9. Rotation Procedures for Database Credentials and Certificates
 
-### 9.1. Xoay vòng database password
+### 9.1. Rotating Database Passwords
 
-Nếu database hỗ trợ nhiều login role, dùng chuyển đổi theo hai danh tính:
+If the database supports multiple login roles, use a dual-identity cutover:
 
-1. Tạo role mới với quyền tối thiểu giống role cũ.
-2. Đưa credential mới vào secret manager.
-3. Rollout application hoặc tái tạo connection pool để mở kết nối bằng role mới.
-4. Kiểm tra health, truy vấn đọc và ingestion ghi.
-5. Theo dõi số connection còn dùng role cũ.
-6. Thu hồi role cũ sau khi connection cũ đã đóng.
-7. Ghi nhận thời điểm, người thực hiện và kết quả.
+1. Create a new role with the same least-privilege permissions as the old role.
+2. Put the new credentials into the secret manager.
+3. Roll out the application or recreate the connection pool to open connections with the new role.
+4. Verify health checks, read queries, and ingestion writes.
+5. Monitor the number of connections still using the old role.
+6. Revoke the old role once all old connections have closed.
+7. Record the timestamp, operator, and outcome.
 
-Đổi password của cùng một role có thể ảnh hưởng lần tạo connection mới trong khi connection pool hiện hữu vẫn giữ session cũ. Hãy kiểm tra semantics của database và pool; rotation phải bao gồm cả việc làm mới connection.
+Changing the password of the same role may affect new connection attempts while existing connection pools retain old sessions. Check the semantics of your database and pool; rotation must include refreshing connections.
 
-### 9.2. Gia hạn TLS certificate
+### 9.2. Renewing TLS Certificates
 
-Quy trình thay certificate:
+Certificate replacement procedure:
 
-1. Phát hành certificate mới với SAN/hostname đúng.
-2. Cập nhật trust store nếu CA thay đổi.
-3. Cài certificate mới lên server hoặc client theo kế hoạch.
-4. Kiểm thử handshake và hostname verification trong môi trường staging.
-5. Rollout client/server theo chiến lược tương thích.
-6. Xác nhận các kết nối mới dùng certificate mới.
-7. Thu hồi hoặc loại bỏ certificate cũ khi không còn phụ thuộc.
+1. Issue the new certificate with the correct SAN/hostname.
+2. Update the trust store if the CA changed.
+3. Install the new certificate on the server or client according to plan.
+4. Test the handshake and hostname verification in staging.
+5. Roll out clients/servers using a compatible strategy.
+6. Confirm new connections use the new certificate.
+7. Revoke or remove the old certificate once no dependencies remain.
 
-Nếu CA cũ và mới cần cùng tồn tại trong giai đoạn chuyển tiếp, trust store có thể tạm thời chứa cả hai. Sau khi toàn bộ workload đã chuyển, xóa CA cũ theo change record.
+If old and new CAs must coexist during a transition period, the trust store can temporarily contain both. Once all workloads have migrated, remove the old CA under a change record.
 
-## 10. Ví dụ cấu hình tổng hợp cho ứng dụng Spring AI
+## 10. Consolidated Configuration Example for a Spring AI Application
 
-Ví dụ sau minh họa cấu hình không chứa giá trị secret trực tiếp:
+The following example illustrates a configuration without inline secret values:
 
 ~~~yaml
 spring:
@@ -465,79 +465,79 @@ spring:
         table-name: vector_store
 ~~~
 
-Có thể dùng environment variables hoặc configtree cho từng property; tránh duy trì hai nguồn có thể ghi đè lẫn nhau. CA certificate không phải secret theo nghĩa credential, nhưng phải bảo vệ tính toàn vẹn vì thay CA có thể làm client tin một máy chủ giả.
+You can use environment variables or `configtree` for each property; avoid maintaining two sources that can override each other. CA certificates are not secrets in the credential sense, but their integrity must be protected because replacing a CA can trick a client into trusting a spoofed server.
 
-Trong production:
+In production:
 
-- OPENAI_API_KEY chỉ có quyền gọi model cần thiết.
-- VECTOR_DB_USERNAME và VECTOR_DB_PASSWORD thuộc role runtime, không phải role migration.
-- PostgreSQL yêu cầu TLS và xác minh hostname.
-- CA certificate được cung cấp qua nguồn tin cậy.
-- Schema được tạo bởi migration job có quyền riêng.
-- Egress và database ingress bị giới hạn ở network layer.
-- Log không chứa key, password hoặc document content nhạy cảm.
+- `OPENAI_API_KEY` only has permission to call the required models.
+- `VECTOR_DB_USERNAME` and `VECTOR_DB_PASSWORD` belong to a runtime role, not a migration role.
+- PostgreSQL requires TLS and hostname verification.
+- The CA certificate is provided from a trusted source.
+- The schema is created by a migration job with separate permissions.
+- Egress and database ingress are restricted at the network layer.
+- Logs do not contain keys, passwords, or sensitive document content.
 
-## 11. Checklist kiểm thử bảo mật
+## 11. Security Testing Checklist
 
-| Kiểm thử | Kết quả mong đợi |
+| Test | Expected result |
 |---|---|
-| Khởi động khi thiếu API key | Fail fast hoặc báo lỗi cấu hình rõ ràng; không dùng key mặc định không an toàn |
-| API key hết hạn hoặc bị thu hồi | Request bị từ chối; lỗi được xử lý mà không log key |
-| Key của staging được dùng ở production | Bị ngăn bởi scope, policy hoặc quota phù hợp |
-| Runtime DB user thử CREATE ROLE hoặc DROP TABLE | Bị từ chối |
-| Retrieval user thử INSERT/DELETE | Bị từ chối |
-| Kết nối PostgreSQL với certificate sai CA | TLS handshake thất bại |
-| Kết nối PostgreSQL với hostname không khớp | verify-full từ chối kết nối |
-| Redis không bật TLS trong môi trường yêu cầu TLS | Kết nối bị policy hoặc network control chặn |
-| Truy vấn chéo tenant | Không trả Document ngoài phạm vi quyền |
-| Native client bỏ qua metadata filter | Adapter vẫn áp dụng authorization bắt buộc |
-| Rotation API key | Instance mới dùng key mới trước khi key cũ bị thu hồi |
-| Rotation DB password | Connection pool được làm mới và role cũ không còn session |
-| Debug log hoặc Actuator | Không lộ secret, header hoặc nội dung nhạy cảm |
-| Backup và snapshot | Được mã hóa và giới hạn quyền truy cập |
+| Startup when API key is missing | Fail fast or report a clear configuration error; do not fall back to an insecure default key |
+| Expired or revoked API key | Request is rejected; error is handled without logging the key |
+| Staging key used in production | Blocked by appropriate scope, policy, or quota |
+| Runtime DB user attempts CREATE ROLE or DROP TABLE | Rejected |
+| Retrieval user attempts INSERT/DELETE | Rejected |
+| PostgreSQL connection with wrong CA certificate | TLS handshake fails |
+| PostgreSQL connection with mismatched hostname | `verify-full` rejects the connection |
+| Redis without TLS in a TLS-required environment | Connection is blocked by policy or network control |
+| Cross-tenant query | Does not return Documents outside authorized scope |
+| Native client bypassing metadata filter | Adapter still enforces mandatory authorization |
+| API key rotation | New instances use the new key before the old key is revoked |
+| DB password rotation | Connection pool is refreshed and the old role has no remaining sessions |
+| Debug logs or Actuator | No secrets, headers, or sensitive content exposed |
+| Backups and snapshots | Encrypted and access-restricted |
 
-Kiểm thử cả happy path và failure path. Một kết nối thành công không chứng minh TLS đã xác minh certificate; cần kiểm thử với CA hoặc hostname không hợp lệ để bảo đảm client thực sự từ chối.
+Test both happy paths and failure paths. A successful connection does not prove TLS verified the certificate; test with an invalid CA or hostname to ensure the client actually rejects it.
 
-## 12. Các lỗi thường gặp
+## 12. Common Pitfalls
 
-| Lỗi | Hậu quả | Cách xử lý |
+| Pitfall | Consequence | Mitigation |
 |---|---|---|
-| Commit API key vào application.yml | Key tồn tại trong Git history và bản build | Dùng secret manager, thu hồi key đã lộ |
-| Chỉ đổi key trong file nhưng không revoke key cũ | Credential cũ vẫn dùng được | Thu hồi ở provider và kiểm tra usage |
-| Dùng một key cho mọi môi trường | Khó khoanh vùng sự cố và chi phí | Tách key theo app, environment và purpose |
-| Dùng database admin account trong runtime | Một lỗi ứng dụng có thể gây ảnh hưởng toàn database | Tách runtime và migration roles |
-| Chỉ bật TLS nhưng bỏ kiểm tra certificate | Có thể mã hóa tới máy chủ giả | Xác minh CA và hostname |
-| Dùng Redis AUTH không có TLS | Password có thể bị nghe lén trên mạng | Bật TLS, peer verification và ACL |
-| Để ứng dụng tự tạo schema bằng quyền admin | Tăng blast radius khi runtime bị xâm nhập | Migration job riêng, initialize-schema=false |
-| Tin tenant filter do frontend gửi | Người dùng có thể sửa filter để đọc tenant khác | Tạo filter từ authenticated server context |
-| Xem embedding là dữ liệu vô hại | Rò rỉ thông tin suy ra từ vector/metadata | Phân loại và bảo vệ embedding như dữ liệu dẫn xuất |
-| Log toàn bộ request để debug | Secret và tài liệu nhạy cảm lọt vào log | Redaction và log metadata tối thiểu |
-| Xoay password nhưng không làm mới connection pool | Instance tiếp tục giữ session cũ hoặc lỗi khi reconnect | Kế hoạch rollout và pool lifecycle |
-| Thay CA mà không kiểm tra client reload | Kết nối mới có thể thất bại hoặc dùng trust cũ | Kiểm tra hỗ trợ reload và tái tạo client khi cần |
+| Committing API keys to application.yml | Key persists in Git history and build artifacts | Use a secret manager and revoke exposed keys |
+| Changing a key only in files without revoking the old key | Old credential remains usable | Revoke at the provider and audit usage |
+| Using one key across all environments | Hard to isolate incidents and costs | Separate keys by app, environment, and purpose |
+| Using a database admin account at runtime | One application bug can compromise the entire database | Separate runtime and migration roles |
+| Enabling TLS without certificate validation | Traffic may be encrypted to a spoofed server | Verify both CA and hostname |
+| Using Redis AUTH without TLS | Password can be sniffed over the network | Enable TLS, peer verification, and ACLs |
+| Letting the application create schemas with admin privileges | Increases blast radius if runtime is compromised | Separate migration job, `initialize-schema=false` |
+| Trusting tenant filters sent by the frontend | Users can alter filters to read other tenants | Build filters from authenticated server context |
+| Treating embeddings as harmless data | Information leakage inferred from vectors/metadata | Classify and protect embeddings as derived data |
+| Logging full requests for debugging | Secrets and sensitive documents leak into logs | Redaction and minimal metadata logging |
+| Rotating passwords without refreshing connection pools | Instances keep old sessions or fail on reconnect | Plan rollout and pool lifecycle |
+| Replacing a CA without checking client reload | New connections may fail or keep old trust | Check reload support and recreate clients when needed |
 
-## Ghi nhớ
+## Key Takeaways
 
-- Bảo vệ API key, database account, TLS private key, certificate, nội dung, embedding và metadata như các tài sản riêng.
-- Tách danh tính gọi model, runtime vector store và migration/operator.
-- Dùng secret manager, workload identity hoặc Spring Boot configtree để cấp secret; không commit secret.
-- API key phải có scope nhỏ, owner, expiry, quota và quy trình rotation/revocation.
-- Runtime database role chỉ có quyền cần cho thao tác thực tế; schema migration dùng danh tính riêng.
-- TLS cần xác minh CA và hostname. Với PostgreSQL, pgJDBC verify-full kiểm tra cả certificate chain và hostname.
-- Redis AUTH không mã hóa credential; cần TLS và ACL.
-- Spring Boot SSL bundles quản lý trust/key material nhưng từng client phải hỗ trợ bundle đó.
-- Metadata filter do server tạo; không xem filter do client gửi là ranh giới authorization.
-- Embedding và metadata vẫn có thể nhạy cảm; bảo vệ at-rest, backup, log và quyền truy cập.
-- Kiểm thử cả certificate sai, key bị thu hồi, role vượt quyền và rotation connection pool.
+- Protect API keys, database accounts, TLS private keys, certificates, content, embeddings, and metadata as distinct assets.
+- Separate identities for model calls, vector store runtime, and migrations/operators.
+- Use a secret manager, workload identity, or Spring Boot `configtree` to supply secrets; never commit secrets.
+- API keys must have narrow scope, an owner, expiry, quotas, and a rotation/revocation process.
+- Runtime database roles should only have permissions required for actual operations; schema migrations use a separate identity.
+- TLS must verify both CA and hostname. With PostgreSQL, pgJDBC `verify-full` checks both the certificate chain and hostname.
+- Redis `AUTH` does not encrypt credentials; TLS and ACLs are required.
+- Spring Boot SSL bundles manage trust/key material, but each client must explicitly support the bundle.
+- Metadata filters are generated by the server; never treat client-sent filters as an authorization boundary.
+- Embeddings and metadata can still be sensitive; protect them at rest, in backups, in logs, and via access control.
+- Test invalid certificates, revoked keys, over-privileged roles, and connection pool rotation.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring AI – OpenAI Embeddings](https://docs.spring.io/spring-ai/reference/api/embeddings/openai-embeddings.html): property API key, embedding-specific key và cấu hình provider.
-- [Spring AI – PGvector](https://docs.spring.io/spring-ai/reference/api/vectordbs/pgvector.html): cấu hình PGVectorStore và schema initialization.
-- [Spring Boot – Externalized Configuration](https://docs.spring.io/spring-boot/reference/features/external-config.html): environment variables, configtree và secret volume.
-- [Spring Boot – SSL](https://docs.spring.io/spring-boot/reference/features/ssl.html): SSL bundles, JKS/PEM trust material và SSLContext.
-- [OWASP Secrets Management Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Secrets_Management_Cheat_Sheet.html): least privilege, lifecycle, rotation, revocation và TLS.
-- [Redis Security](https://redis.io/docs/latest/management/security/): ACL, authentication và TLS.
-- [pgJDBC – Using SSL](https://jdbc.postgresql.org/documentation/ssl/): sslmode, verify-ca và verify-full.
-- [PostgreSQL – SSL Support](https://www.postgresql.org/docs/current/libpq-ssl.html): xác minh CA, hostname và client certificate.
-- [Amazon Bedrock – API Keys](https://docs.aws.amazon.com/bedrock/latest/userguide/api-keys-reference.html): loại API key, thời hạn và giới hạn API.
-- [Amazon Bedrock – Data Encryption](https://docs.aws.amazon.com/bedrock/latest/userguide/data-encryption.html): mã hóa dữ liệu khi truyền và khi lưu.
+- [Spring AI – OpenAI Embeddings](https://docs.spring.io/spring-ai/reference/api/embeddings/openai-embeddings.html): API key properties, embedding-specific keys, and provider configuration.
+- [Spring AI – PGvector](https://docs.spring.io/spring-ai/reference/api/vectordbs/pgvector.html): PGVectorStore configuration and schema initialization.
+- [Spring Boot – Externalized Configuration](https://docs.spring.io/spring-boot/reference/features/external-config.html): environment variables, configtree, and secret volumes.
+- [Spring Boot – SSL](https://docs.spring.io/spring-boot/reference/features/ssl.html): SSL bundles, JKS/PEM trust material, and SSLContext.
+- [OWASP Secrets Management Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Secrets_Management_Cheat_Sheet.html): least privilege, lifecycle, rotation, revocation, and TLS.
+- [Redis Security](https://redis.io/docs/latest/management/security/): ACLs, authentication, and TLS.
+- [pgJDBC – Using SSL](https://jdbc.postgresql.org/documentation/ssl/): sslmode, verify-ca, and verify-full.
+- [PostgreSQL – SSL Support](https://www.postgresql.org/docs/current/libpq-ssl.html): CA verification, hostname verification, and client certificates.
+- [Amazon Bedrock – API Keys](https://docs.aws.amazon.com/bedrock/latest/userguide/api-keys-reference.html): API key types, expiration, and API restrictions.
+- [Amazon Bedrock – Data Encryption](https://docs.aws.amazon.com/bedrock/latest/userguide/data-encryption.html): data encryption in transit and at rest.

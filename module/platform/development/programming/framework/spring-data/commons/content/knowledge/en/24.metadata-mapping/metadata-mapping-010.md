@@ -1,98 +1,98 @@
-# Ranh giới giữa mapping của Commons với mapping do ORM bên ngoài quản lý
+# Boundaries Between Commons Mapping and External ORM-Managed Mapping
 
-Trong Spring Data, từ “mapping” có thể chỉ metadata mô tả mô hình Java, quy tắc chuyển đổi giá trị, hoặc toàn bộ quá trình lưu và khôi phục đối tượng từ kho dữ liệu. Những nghĩa này liên quan đến nhau nhưng không thuộc cùng một thành phần.
+In Spring Data, the word "mapping" can refer to metadata describing the Java model, value conversion rules, or the full process of saving and reconstructing objects from a data store. These meanings are related, yet they do not belong to the same component.
 
-Spring Data Commons cung cấp các abstraction dùng chung để mô tả entity, property và thông tin kiểu. Một module tích hợp quyết định cách áp dụng các abstraction đó cho store cụ thể. Khi dùng Spring Data JPA, ORM provider còn quản lý một tập trách nhiệm riêng: ánh xạ entity sang bảng, persistence context, theo dõi thay đổi và thực thi SQL.
+Spring Data Commons provides shared abstractions for describing entities, properties, and type information. An integration module decides how to apply those abstractions to a specific store. When using Spring Data JPA, the ORM provider also manages a distinct set of responsibilities: mapping entities to tables, the persistence context, change tracking, and executing SQL.
 
-Hiểu ranh giới này giúp chọn đúng annotation, cấu hình đúng converter và xác định đúng nơi chịu trách nhiệm khi một repository lưu dữ liệu khác với dự kiến.
+Understanding this boundary helps you choose the right annotations, configure the right converters, and identify the responsible layer when a repository persists data differently from expectations.
 
-## 1. Ba lớp trách nhiệm cần phân biệt
+## 1. Three Layers of Responsibility to Distinguish
 
-Một repository JPA có thể được nhìn qua ba lớp:
+A JPA repository can be viewed across three layers:
 
 ```mermaid
 flowchart TD
-    A[Ứng dụng và domain model] --> B[Repository API và hạ tầng dùng chung]
+    A[Application and domain model] --> B[Repository API and shared infrastructure]
     B --> C[Spring Data JPA]
     C --> D[JPA EntityManager]
     D --> E[ORM provider]
-    E --> F[Cơ sở dữ liệu quan hệ]
-    B -. abstraction metadata .-> G[Spring Data Commons]
-    C -. metadata tích hợp JPA .-> G
+    E --> F[Relational database]
+    B -. metadata abstractions .-> G[Spring Data Commons]
+    C -. JPA integration metadata .-> G
 ```
 
-Sơ đồ thể hiện vai trò, không khẳng định mỗi lời gọi luôn đi qua từng ô như một chuỗi interceptor cố định.
+The diagram illustrates roles; it does not claim every call always passes through each box like a fixed interceptor chain.
 
-| Lớp | Câu hỏi chủ yếu | Ví dụ |
+| Layer | Primary Question | Examples |
 | --- | --- | --- |
-| Spring Data Commons | Có những kiểu, property và abstraction repository nào để hạ tầng cùng sử dụng? | `PersistentEntity`, `PersistentProperty`, `MappingContext`, `Repository` |
-| Module Spring Data của store | Repository dùng API truy cập dữ liệu nào? Metadata được diễn giải theo store ra sao? | Spring Data JPA, Spring Data MongoDB, Spring Data JDBC |
-| Công nghệ persistence bên dưới | Dữ liệu được ánh xạ, đọc, ghi và quản lý theo mô hình persistence nào? | JPA provider như Hibernate trong ứng dụng JPA |
+| Spring Data Commons | Which types, properties, and repository abstractions exist for shared infrastructure use? | `PersistentEntity`, `PersistentProperty`, `MappingContext`, `Repository` |
+| Store's Spring Data module | Which data-access API does the repository use? How is metadata interpreted for the store? | Spring Data JPA, Spring Data MongoDB, Spring Data JDBC |
+| Underlying persistence technology | Under which persistence model is data mapped, read, written, and managed? | JPA provider such as Hibernate in a JPA application |
 
-Không phải module Spring Data nào cũng đặt một ORM ở bên dưới. MongoDB có mô hình document; Spring Data JDBC có mô hình aggregate và ánh xạ quan hệ riêng. Việc cùng sử dụng Commons không làm các module có cùng lifecycle hay khả năng persistence.
+Not every Spring Data module places an ORM underneath. MongoDB has a document model; Spring Data JDBC has its own aggregate and relational mapping model. Sharing Commons does not give modules the same lifecycle or persistence capabilities.
 
-Trong bài này, “ORM bên ngoài” là ORM provider nằm ngoài Spring Data Commons. Ví dụ JPA dùng Hibernate hoặc một JPA provider tương thích khác; Spring Data JPA là lớp tích hợp repository với JPA, không phải chính ORM provider đó.
+In this lesson, "external ORM" refers to an ORM provider outside Spring Data Commons. For instance, JPA uses Hibernate or another compatible JPA provider; Spring Data JPA is the repository integration layer with JPA, not that ORM provider itself.
 
-## 2. Mapping metadata khác với mapping engine
+## 2. Mapping Metadata Differs from the Mapping Engine
 
-### 2.1. Metadata mô tả đối tượng Java
+### 2.1. Metadata Describes Java Objects
 
-Metadata có thể trả lời:
+Metadata can answer:
 
-- Kiểu Java nào đang được mô tả?
-- Nó có những persistent property nào?
-- Property nào đóng vai trò định danh theo mô hình metadata đang dùng?
-- Một property có kiểu đơn, collection hoặc kiểu lồng nhau?
-- Có annotation hoặc thông tin nào cần thiết cho hạ tầng xử lý property?
+- Which Java type is being described?
+- Which persistent properties does it have?
+- Which property serves as the identifier under the active metadata model?
+- Does a property have a simple type, collection type, or nested type?
+- Which annotations or details are needed by property-handling infrastructure?
 
-Metadata giúp nhiều tính năng của Spring Data cùng hiểu mô hình domain thay vì mỗi tính năng tự viết lại cơ chế phân tích class.
+Metadata lets multiple Spring Data features share an understanding of the domain model instead of each feature re-implementing class analysis.
 
-### 2.2. Mapping engine thực hiện persistence
+### 2.2. The Mapping Engine Executes Persistence
 
-Một ORM có thể phải trả lời thêm:
+An ORM may also have to answer:
 
-- Entity được lưu ở bảng nào?
-- Property tương ứng với cột, kiểu dữ liệu và chiến lược chuyển đổi nào?
-- Quan hệ nào là association, phía nào sở hữu quan hệ?
-- Khi nào cần tạo SQL `INSERT`, `UPDATE` hoặc `DELETE`?
-- Đối tượng hiện tại là managed hay detached?
-- Thay đổi nào cần được đồng bộ khi flush?
-- Phiên bản nào phải được kiểm tra để thực hiện optimistic locking?
+- Which table is the entity stored in?
+- Which column, data type, and conversion strategy does a property correspond to?
+- Which relationships are associations, and which side owns the relationship?
+- When should SQL `INSERT`, `UPDATE`, or `DELETE` be generated?
+- Is the current object managed or detached?
+- Which changes need to be synchronized on flush?
+- Which version must be checked to perform optimistic locking?
 
-Có metadata về một property không đồng nghĩa Commons sẽ tự sinh SQL hoặc theo dõi thay đổi của đối tượng chứa property đó.
+Having metadata about a property does not mean Commons will generate SQL or track changes on the object holding that property.
 
-Ví dụ, biết property `total` có kiểu `Money` chưa đủ để biết nó sẽ được lưu thành hai cột, một chuỗi JSON hay một document lồng nhau. Quyết định đó thuộc mô hình mapping và cấu hình của công nghệ persistence cụ thể.
+For example, knowing that property `total` has type `Money` is not enough to know whether it will be stored as two columns, a JSON string, or a nested document. That decision belongs to the mapping model and configuration of the specific persistence technology.
 
-### 2.3. Mapping context khác persistence context
+### 2.3. Mapping Context Differs from Persistence Context
 
-Hai khái niệm có tên gần giống nhưng mục đích khác hẳn:
+Two concepts with similar names have completely different purposes:
 
-| Khái niệm | Đối tượng được quản lý | Mục đích |
+| Concept | Managed Objects | Purpose |
 | --- | --- | --- |
-| Spring Data `MappingContext` | Metadata của kiểu và property | Cung cấp mô hình ánh xạ cho hạ tầng |
-| JPA persistence context | Các entity instance trong một ngữ cảnh persistence | Quản lý identity, trạng thái managed và đồng bộ thay đổi |
+| Spring Data `MappingContext` | Type and property metadata | Provides mapping model to infrastructure |
+| JPA persistence context | Entity instances within a persistence context | Manages identity, managed state, and change synchronization |
 
-Đưa một class vào một mapping context không làm các instance của class trở thành JPA managed entity. Đọc metadata cũng không tương đương với `EntityManager.find(...)`, `persist(...)` hay `merge(...)`.
+Registering a class into a mapping context does not turn instances of that class into JPA managed entities. Reading metadata is also not equivalent to `EntityManager.find(...)`, `persist(...)`, or `merge(...)`.
 
-## 3. Các abstraction metadata của Commons
+## 3. Commons Metadata Abstractions
 
 ### `PersistentEntity`
 
-`PersistentEntity` biểu diễn metadata của một kiểu persistent trong mô hình mapping đang sử dụng. Tùy implementation, nó cung cấp thông tin như kiểu Java, property định danh, property phiên bản và các persistent property.
+`PersistentEntity` represents metadata of a persistent type in the mapping model in use. Depending on the implementation, it provides information such as the Java type, identifier property, version property, and persistent properties.
 
-Nó mô tả một kiểu, không phải một bản ghi riêng lẻ trong cơ sở dữ liệu.
+It describes a type, not an individual record in the database.
 
 ### `PersistentProperty`
 
-`PersistentProperty` biểu diễn metadata của một property. Hạ tầng có thể dùng nó để tìm tên property, kiểu, thông tin annotation và các đặc điểm persistence được implementation hỗ trợ.
+`PersistentProperty` represents metadata of a single property. Infrastructure can use it to look up the property name, type, annotation details, and persistence characteristics supported by the implementation.
 
-Tên property Java không nhất thiết trùng với tên trường lưu trữ. Chẳng hạn, `status` có thể được ánh xạ sang cột `order_status`.
+The Java property name does not have to match the storage field name. For instance, `status` can be mapped to column `order_status`.
 
 ### `MappingContext`
 
-`MappingContext` cung cấp và liên kết metadata entity, property cho một mô hình mapping cụ thể. Các implementation do module cung cấp có thể bổ sung cách diễn giải phù hợp với store.
+`MappingContext` supplies and connects entity and property metadata for a specific mapping model. Module-provided implementations can add interpretations suited to the store.
 
-Đoạn sau minh họa việc đọc metadata đã được context hỗ trợ:
+The snippet below illustrates reading metadata supported by a context:
 
 ```java
 import org.springframework.data.mapping.PersistentEntity;
@@ -126,44 +126,44 @@ public final class MetadataInspector {
 }
 ```
 
-Các giới hạn của ví dụ:
+Limits of this example:
 
-- Phải truyền đúng mapping context của module và mô hình đang dùng. Không giả định ứng dụng có một mapping context duy nhất.
-- `getRequiredPersistentEntity(...)` yêu cầu context cung cấp được metadata; nó không phải công cụ khám phá schema cho mọi class tùy ý.
-- Metadata định danh phức hợp có thể cần API và cách diễn giải riêng của công nghệ tích hợp. Không nên kết luận mọi entity đều có một field `id` đơn giản.
-- Đoạn mã không chứng minh ORM đã ánh xạ được class, schema đã đúng hoặc cơ sở dữ liệu đã kết nối.
+- You must pass the exact mapping context of the active module and model. Do not assume an application has only one mapping context.
+- `getRequiredPersistentEntity(...)` requires the context to supply metadata; it is not a schema discovery tool for arbitrary classes.
+- Composite identifier metadata may require APIs and interpretations specific to the integrated technology. Do not assume every entity has a single simple `id` field.
+- This snippet does not prove the ORM has mapped the class, the schema is valid, or the database is connected.
 
-Với JPA, Spring Data JPA có metadata tích hợp với JPA metamodel, chẳng hạn qua `JpaMetamodelMappingContext`. Việc có abstraction chung không có nghĩa một context thuần Commons có thể thay thế toàn bộ metadata JPA.
+With JPA, Spring Data JPA integrates metadata with the JPA metamodel, such as via `JpaMetamodelMappingContext`. Having shared abstractions does not mean a pure Commons context can replace all JPA metadata.
 
-## 4. Quy tắc quan trọng: xác định thành phần đọc annotation
+## 4. Crucial Rule: Identify Which Component Reads an Annotation
 
-Annotation chỉ có tác dụng khi một thành phần có trách nhiệm đọc và áp dụng nó.
+An annotation takes effect only when a responsible component reads and applies it.
 
 ```java
 import jakarta.persistence.Id;
 ```
 
-và:
+and:
 
 ```java
 import org.springframework.data.annotation.Id;
 ```
 
-là hai kiểu annotation khác nhau. Việc cùng có tên đơn giản là `Id` không tạo ra một hợp đồng chung cho mọi store.
+are two different annotation types. Sharing the simple name `Id` does not create a universal contract across all stores.
 
-| Ý định | Trong entity JPA | Trong hệ sinh thái Spring Data khác |
+| Intent | In a JPA Entity | In Other Spring Data Ecosystems |
 | --- | --- | --- |
-| Khai báo định danh | `jakarta.persistence.Id` hoặc cơ chế JPA tương ứng | Có module dùng `org.springframework.data.annotation.Id` |
-| Bỏ qua một property | `jakarta.persistence.Transient` theo quy tắc JPA | Commons có `org.springframework.data.annotation.Transient`, tùy module diễn giải |
-| Khai báo phiên bản | `jakarta.persistence.Version` | Commons có `org.springframework.data.annotation.Version` cho tích hợp hỗ trợ |
-| Khởi tạo đối tượng khi đọc | Theo quy tắc JPA và khả năng provider | Một số mapping engine dùng `@PersistenceCreator` của Commons |
-| Ghi nhận thời gian/người thay đổi | Có thể dùng annotation auditing của Commons với tích hợp JPA | Cần hạ tầng auditing của module tương ứng |
+| Declare identifier | `jakarta.persistence.Id` or matching JPA mechanism | Modules may use `org.springframework.data.annotation.Id` |
+| Exclude a property | `jakarta.persistence.Transient` per JPA rules | Commons has `org.springframework.data.annotation.Transient`, interpreted per module |
+| Declare version | `jakarta.persistence.Version` | Commons has `org.springframework.data.annotation.Version` for supporting integrations |
+| Instantiate object on read | Per JPA rules and provider capabilities | Some mapping engines use Commons' `@PersistenceCreator` |
+| Record modifier/timestamps | Commons auditing annotations can be used with JPA integration | Requires auditing infrastructure of the corresponding module |
 
-Không dùng `org.springframework.data.annotation.Id` làm sự thay thế mặc định cho `jakarta.persistence.Id` trong JPA. Tương tự, annotation `@Version` của Commons không tự yêu cầu một JPA provider thực hiện optimistic locking như annotation JPA.
+Do not use `org.springframework.data.annotation.Id` as a default replacement for `jakarta.persistence.Id` in JPA. Similarly, Commons' `@Version` annotation does not instruct a JPA provider to perform optimistic locking the way JPA's annotation does.
 
-Các module có thể bổ sung hỗ trợ cho một số annotation chung. Khi đánh giá một annotation, cần biết đầy đủ package của nó và thành phần đọc nó.
+Modules may add support for certain shared annotations. When evaluating an annotation, know its full package and which component reads it.
 
-### Một lỗi import dễ bỏ sót
+### An Easy-to-Miss Import Mistake
 
 ```java
 import jakarta.persistence.Entity;
@@ -177,15 +177,15 @@ public class Product {
 }
 ```
 
-Nhìn nhanh có vẻ hợp lý, nhưng `@Id` ở đây không phải annotation định danh của JPA. Không nên dựa vào việc Commons nhận ra một dấu hiệu định danh để suy ra JPA provider sẽ chấp nhận entity này.
+At a quick glance this looks reasonable, but `@Id` here is not JPA's identifier annotation. Do not rely on Commons recognizing an identifier marker to assume the JPA provider will accept this entity.
 
-Đối với entity JPA, cần khai báo định danh theo JPA. Cũng không nên thêm hai annotation định danh khác hệ chỉ để làm lỗi khởi động biến mất: việc đó có thể che giấu mô hình metadata thiếu nhất quán.
+For JPA entities, declare identifiers according to JPA. Also do not add two identifier annotations from different frameworks just to make startup errors go away: that can mask an inconsistent metadata model.
 
-## 5. Ví dụ JPA: mỗi quy tắc mapping có một chủ thể quản lý
+## 5. JPA Example: Each Mapping Rule Has an Owning Component
 
-Giả định ứng dụng đã cấu hình Spring Data JPA, JPA provider, datasource, transaction manager và quét các class trong package `com.example.order`. Mỗi kiểu `public` dưới đây nằm trong file cùng tên. Ví dụ dùng namespace `jakarta.persistence` và Java hỗ trợ `record`.
+Assume the application has configured Spring Data JPA, a JPA provider, a datasource, a transaction manager, and component scanning for package `com.example.order`. Each `public` type below sits in a file of the same name. The example uses the `jakarta.persistence` namespace and Java with `record` support.
 
-### 5.1. Entity sử dụng mapping JPA
+### 5.1. Entity Using JPA Mapping
 
 ```java
 package com.example.order;
@@ -252,23 +252,23 @@ public enum OrderStatus {
 }
 ```
 
-Vì `@Id` nằm trên field, ví dụ sử dụng field access theo quy tắc JPA. ORM không cần setter công khai để truy cập các field persistent này.
+Because `@Id` is on a field, the example uses field access according to JPA rules. The ORM does not need public setters to access these persistent fields.
 
-Các trách nhiệm tương ứng:
+Corresponding responsibilities:
 
-| Khai báo | Ý nghĩa trong ví dụ | Thành phần thực hiện chính |
+| Declaration | Meaning in Example | Primary Executing Component |
 | --- | --- | --- |
-| `@Entity`, `@Table` | Kiểu là entity và tên bảng dự kiến | JPA provider |
-| `@Id`, `@GeneratedValue` | Định danh và chiến lược sinh định danh được cấu hình | JPA provider |
-| `@Version` | Trạng thái phục vụ optimistic locking | JPA provider |
-| `@Column` | Metadata cột và ràng buộc mapping | JPA provider |
-| `@Embedded` | Ánh xạ một value object theo embeddable | JPA provider |
-| `@Convert` | Dùng converter JPA cho `OrderCode` | JPA provider |
-| Repository interface | Cung cấp điểm truy cập persistence | Spring Data JPA trên nền các abstraction repository |
+| `@Entity`, `@Table` | Type is an entity and expected table name | JPA provider |
+| `@Id`, `@GeneratedValue` | Identifier and configured identifier generation strategy | JPA provider |
+| `@Version` | State serving optimistic locking | JPA provider |
+| `@Column` | Column metadata and mapping constraints | JPA provider |
+| `@Embedded` | Maps a value object as an embeddable | JPA provider |
+| `@Convert` | Uses a JPA converter for `OrderCode` | JPA provider |
+| Repository interface | Provides persistence entry point | Spring Data JPA built on repository abstractions |
 
-`@Column(nullable = false, unique = true)` không phải một chương trình migration. Tác động đến schema còn phụ thuộc cấu hình tạo/kiểm tra schema và cơ chế migration của ứng dụng. Cơ sở dữ liệu thực tế phải có ràng buộc phù hợp nếu cần bảo đảm tính toàn vẹn.
+`@Column(nullable = false, unique = true)` is not a migration program. Its effect on the schema also depends on schema generation/validation configuration and the application's migration mechanism. The actual database must carry matching constraints if integrity needs to be enforced.
 
-### 5.2. Value object được lưu thành nhiều cột
+### 5.2. Value Object Stored Across Multiple Columns
 
 ```java
 package com.example.order;
@@ -297,11 +297,11 @@ public class Money {
 }
 ```
 
-Trong ví dụ, ORM ánh xạ `Money` vào các cột của bảng chứa `PurchaseOrder`. Commons không tự quyết định một property kiểu `Money` phải được “trải phẳng” thành hai cột.
+In this example, the ORM maps `Money` into columns of the table storing `PurchaseOrder`. Commons does not decide on its own that a `Money` property must be "flattened" into two columns.
 
-Nếu dùng cùng một kiểu Java cho một store document, module đó có thể chọn một representation lồng nhau. Quy tắc JPA `@Embeddable` không tự trở thành quy tắc document của module khác.
+If the same Java type is used with a document store, that module may choose a nested representation. JPA's `@Embeddable` rule does not automatically become another module's document rule.
 
-### 5.3. Value object được chuyển thành một giá trị cột
+### 5.3. Value Object Converted to a Single Column Value
 
 ```java
 package com.example.order;
@@ -338,25 +338,25 @@ public class OrderCodeConverter
 }
 ```
 
-Ở đây, JPA provider sử dụng `AttributeConverter` vì field đã chỉ định `@Convert`. `OrderCode` là value object được chuyển đổi, không phải JPA entity và không cần tự có định danh persistence.
+Here, the JPA provider uses `AttributeConverter` because the field specifies `@Convert`. `OrderCode` is a converted value object, not a JPA entity, and does not need its own persistence identifier.
 
-Việc tạo một Spring `Converter<OrderCode, String>` hoặc đăng ký nó với một `ConversionService` bất kỳ không mặc nhiên khiến ORM gọi converter đó khi ghi cột.
+Creating a Spring `Converter<OrderCode, String>` or registering it with an arbitrary `ConversionService` does not automatically cause the ORM to invoke that converter when writing columns.
 
-## 6. Phân biệt ba luồng chuyển đổi kiểu
+## 6. Distinguishing Three Type Conversion Flows
 
-Một ứng dụng có thể đồng thời có nhiều cơ chế chuyển đổi:
+An application may simultaneously contain multiple conversion mechanisms:
 
-| Luồng | Ví dụ chuyển đổi | Hạ tầng áp dụng |
+| Flow | Example Conversion | Applicable Infrastructure |
 | --- | --- | --- |
-| Binding hoặc conversion của ứng dụng | Chuỗi đầu vào thành một kiểu Java | `ConversionService` được cấu hình cho luồng đó |
-| Mapping của một module Spring Data | Value object thành representation của store | Converter và custom conversions của module đó |
-| Mapping của JPA provider | `OrderCode` thành `VARCHAR` | `AttributeConverter`, `@Convert`, `@Converter` |
+| Application binding or conversion | Input string to a Java type | `ConversionService` configured for that flow |
+| Mapping of a Spring Data module | Value object to store representation | Converters and custom conversions of that module |
+| Mapping of the JPA provider | `OrderCode` to `VARCHAR` | `AttributeConverter`, `@Convert`, `@Converter` |
 
-Commons có các abstraction và annotation hỗ trợ conversion, bao gồm `@ReadingConverter` và `@WritingConverter`. Chúng có ý nghĩa khi converter được đăng ký và sử dụng trong mapping pipeline có hỗ trợ.
+Commons provides abstractions and annotations supporting conversion, including `@ReadingConverter` and `@WritingConverter`. They take effect when the converter is registered and used within a supporting mapping pipeline.
 
-Chỉ gắn một annotation chỉ hướng đọc/ghi lên class converter không làm nó tự tham gia mọi repository.
+Simply placing a read/write direction annotation on a converter class does not make it participate in every repository.
 
-Khi converter không được gọi, hãy xác định đường dữ liệu cụ thể:
+When a converter is not invoked, identify the exact data path:
 
 ```text
 HTTP input → binding → Java value
@@ -364,25 +364,25 @@ Java entity → ORM mapping → JDBC value
 Store representation → module mapping → Java object
 ```
 
-Đăng ký converter vào đường thứ nhất không thay thế việc cấu hình đường thứ hai hoặc thứ ba.
+Registering a converter in the first path does not replace configuring the second or third path.
 
-Đối với ứng dụng có nhiều store, một value object có thể có representation khác nhau ở từng store. Chẳng hạn, `Money` có thể là hai cột trong JPA và một document con trong MongoDB. Cần quyết định representation và converter theo từng pipeline.
+For applications with multiple stores, a value object may have different representations in each store. For instance, `Money` might be two columns in JPA and a subdocument in MongoDB. Choose representation and converters per pipeline.
 
-## 7. `save`, nhận diện entity mới và dirty checking thuộc các lớp khác nhau
+## 7. `save`, New-Entity Detection, and Dirty Checking Belong to Different Layers
 
-### 7.1. Repository phải quyết định cách lưu theo module
+### 7.1. The Repository Must Decide How to Save per Module
 
-Repository abstraction có phương thức `save`, nhưng không áp đặt cùng một thuật toán persistence cho mọi store.
+The repository abstraction has a `save` method, but it does not enforce the same persistence algorithm across every store.
 
-Trong Spring Data JPA, implementation repository sử dụng thông tin entity để quyết định gọi `EntityManager.persist(...)` hay `EntityManager.merge(...)`. Nhận diện entity mới mặc định thường xem xét property phiên bản không phải primitive trước, rồi đến identifier khi không có property phiên bản thích hợp.
+In Spring Data JPA, the repository implementation uses entity information to decide whether to call `EntityManager.persist(...)` or `EntityManager.merge(...)`. Default new-entity detection typically inspects a non-primitive version property first, and then the identifier when no suitable version property exists.
 
-Với `PurchaseOrder` ở trên, `version` có kiểu `Long`. Giá trị `null` của phiên bản có thể được dùng trong chiến lược nhận diện entity mới mặc định của Spring Data JPA.
+With `PurchaseOrder` above, `version` has type `Long`. A `null` version value can be used by Spring Data JPA's default new-entity detection strategy.
 
-Không tổng quát hóa điều này thành “mọi repository thấy ID khác null đều update”. Entity có ID do ứng dụng gán, entity triển khai `Persistable`, hoặc module khác có thể sử dụng chiến lược khác.
+Do not generalize this into "every repository that sees a non-null ID updates." Entities with application-assigned IDs, entities implementing `Persistable`, or other modules may use different strategies.
 
-`Persistable.isNew()` là một điểm mở rộng cho quyết định entity mới trong các tích hợp hỗ trợ. Nó không tự thay thế mapping định danh, chiến lược sinh ID hoặc quy tắc trạng thái managed/detached của ORM.
+`Persistable.isNew()` is an extension point for the new-entity decision in supporting integrations. It does not replace identifier mapping, ID generation strategies, or the ORM's managed/detached state rules.
 
-### 7.2. Dirty checking là trách nhiệm của ORM
+### 7.2. Dirty Checking Is the ORM's Responsibility
 
 ```java
 package com.example.order;
@@ -409,21 +409,21 @@ public class OrderPaymentService {
 }
 ```
 
-Nếu entity được tải và vẫn managed trong transaction JPA này, ORM có thể phát hiện thay đổi rồi đồng bộ khi flush. Không có một bộ dirty checking độc lập của Commons thực hiện việc đó.
+If the entity is loaded and remains managed within this JPA transaction, the ORM can detect changes and synchronize them on flush. There is no standalone Commons dirty-checking engine performing that work.
 
-Ví dụ phụ thuộc vào việc gọi service qua bean được quản lý và có transaction JPA phù hợp. Nó không chứng minh một đối tượng đã detached, hoặc một aggregate từ module khác, cũng sẽ được tự động lưu chỉ vì một field thay đổi.
+This example depends on invoking the service through a managed bean with an active JPA transaction. It does not prove that a detached object, or an aggregate from another module, will also be auto-saved just because a field changed.
 
-### 7.3. Thời điểm gọi `save` khác thời điểm SQL thực thi
+### 7.3. When `save` Is Called Differs from When SQL Executes
 
-`persist` hoặc `merge` không phải lúc nào cũng có nghĩa mọi câu SQL đã được gửi ngay. Thời điểm thực thi còn phụ thuộc flush, transaction, chiến lược sinh định danh và hành vi provider.
+`persist` or `merge` does not always mean every SQL statement has already been sent immediately. Execution timing also depends on flush, transactions, identifier generation strategies, and provider behavior.
 
-Với `merge`, đối tượng managed trả về có thể khác instance đầu vào. Khi cần tiếp tục dùng kết quả lưu, hãy sử dụng giá trị trả về của `save` theo hợp đồng repository.
+With `merge`, the returned managed object may differ from the input instance. When continuing to use the save result, use the return value of `save` per the repository contract.
 
-Những chi tiết này thuộc tích hợp JPA và ORM. Không dùng chúng làm giả định mặc định cho MongoDB, JDBC hoặc một repository tùy chỉnh.
+These details belong to JPA and ORM integration. Do not apply them as default assumptions for MongoDB, JDBC, or a custom repository.
 
-## 8. Property path của repository và tên lưu trữ
+## 8. Repository Property Paths and Storage Names
 
-Repository minh họa cho entity ở trên:
+Illustrative repository for the entity above:
 
 ```java
 package com.example.order;
@@ -442,7 +442,7 @@ public interface PurchaseOrderRepository
 }
 ```
 
-Một lời gọi:
+A call:
 
 ```java
 orders.findByStatus(
@@ -450,60 +450,60 @@ orders.findByStatus(
         Sort.by("total.amount").descending());
 ```
 
-Các tên như `status`, `code` và `total.amount` là tên property/path của mô hình Java trong ngữ cảnh truy vấn tương ứng.
+Names such as `status`, `code`, and `total.amount` are Java model property/path names in the corresponding query context.
 
-Trong khi đó:
+Meanwhile:
 
-- `order_status` là tên cột.
-- `order_code` là tên cột.
-- `total_amount` là tên cột bên trong mapping embeddable của ví dụ.
+- `order_status` is a column name.
+- `order_code` is a column name.
+- `total_amount` is a column name inside the example's embeddable mapping.
 
-Do đó, đổi tên cột thành `order_status` không làm phương thức derived query phải đổi thành `findByOrderStatus`.
+Therefore, renaming the column to `order_status` does not require the derived query method to be renamed to `findByOrderStatus`.
 
-JPQL sử dụng entity và attribute theo mô hình JPA; native SQL sử dụng bảng, cột và cú pháp của cơ sở dữ liệu. Không lấy một tên vật lý trong SQL rồi mặc định truyền nó vào mọi API `Sort`.
+JPQL uses entities and attributes per the JPA model; native SQL uses database tables, columns, and syntax. Do not take a physical SQL name and pass it into every `Sort` API by default.
 
-Việc Commons và module phân tích property path hỗ trợ repository diễn giải yêu cầu. ORM cùng lớp tích hợp truy vấn mới chịu trách nhiệm đưa yêu cầu đó vào mô hình truy vấn và SQL phù hợp.
+Commons and module property-path analysis assist the repository in interpreting the request. The ORM and query integration layer remain responsible for translating that request into the appropriate query model and SQL.
 
-## 9. Quan hệ và cách tạo đối tượng: không chuyển nguyên giả định giữa các store
+## 9. Relationships and Object Instantiation: Do Not Transfer Assumptions Directly Across Stores
 
-### Quan hệ JPA
+### JPA Relationships
 
-Các annotation như `@ManyToOne`, `@OneToMany`, `@JoinColumn` và cấu hình cascade thuộc mô hình JPA. ORM sử dụng chúng để quản lý association, fetch và đồng bộ quan hệ theo quy tắc của provider và JPA.
+Annotations such as `@ManyToOne`, `@OneToMany`, `@JoinColumn`, and cascade configuration belong to the JPA model. The ORM uses them to manage associations, fetching, and relationship synchronization according to provider and JPA rules.
 
-Một metadata abstraction biết property là một association không tự cung cấp:
+A metadata abstraction knowing a property is an association does not automatically provide:
 
-- Lazy-loading proxy.
-- Cascade persist hoặc remove theo JPA.
+- Lazy-loading proxies.
+- JPA cascade persist or remove.
 - Orphan removal.
-- Persistence context và identity map.
-- SQL join hay chiến lược batch fetching.
+- Persistence context and identity map.
+- SQL joins or batch fetching strategies.
 
-Tương tự, một reference được module document nhận diện không tự có tất cả ngữ nghĩa của một association JPA.
+Similarly, a reference recognized by a document module does not automatically carry all the semantics of a JPA association.
 
-### Khởi tạo và truy cập property
+### Instantiation and Property Access
 
-Commons có hạ tầng phục vụ materialization và truy cập property cho các mapping implementation sử dụng nó. Một số module có thể chọn constructor hoặc factory method dựa trên metadata và `@PersistenceCreator`.
+Commons has infrastructure for materialization and property access for mapping implementations that use it. Some modules can select a constructor or factory method based on metadata and `@PersistenceCreator`.
 
-JPA provider có quy tắc riêng về việc tạo entity, access strategy và enhancement. Đối với entity JPA thông thường, cần tuân thủ các yêu cầu JPA áp dụng, chẳng hạn constructor không tham số có mức truy cập phù hợp.
+A JPA provider has its own rules for entity instantiation, access strategies, and bytecode enhancement. For standard JPA entities, adhere to applicable JPA requirements, such as a no-arg constructor with appropriate visibility.
 
-Không thêm `@PersistenceCreator` rồi kết luận ORM sẽ bỏ qua các yêu cầu của JPA. Một kỹ thuật materialization hợp lệ trong module khác chưa chắc là một thiết kế entity JPA hợp lệ.
+Do not add `@PersistenceCreator` and conclude the ORM will ignore JPA requirements. A materialization technique valid in another module is not necessarily a valid JPA entity design.
 
-Trong ví dụ, `PurchaseOrder` và `Money` có constructor không tham số `protected`. `OrderCode` là record được sử dụng thông qua converter, nên vai trò persistence của nó khác với hai kiểu được JPA ánh xạ trực tiếp.
+In the example, `PurchaseOrder` and `Money` have `protected` no-arg constructors. `OrderCode` is a record used via a converter, so its persistence role differs from the two types mapped directly by JPA.
 
-## 10. Auditing là ví dụ của sự phối hợp giữa Commons và JPA
+## 10. Auditing as an Example of Coordination Between Commons and JPA
 
-Commons cung cấp các annotation như:
+Commons provides annotations such as:
 
 - `@CreatedDate`.
 - `@LastModifiedDate`.
 - `@CreatedBy`.
 - `@LastModifiedBy`.
 
-Chúng thể hiện ý định auditing. Để dữ liệu được gán khi entity JPA thay đổi, ứng dụng còn cần hạ tầng auditing và điểm tích hợp với lifecycle JPA.
+They express auditing intent. For data to be populated when a JPA entity changes, the application also needs auditing infrastructure and a JPA lifecycle integration point.
 
-Một cách cấu hình thường dùng là bật `@EnableJpaAuditing` và đăng ký `AuditingEntityListener` cho entity hoặc mapped superclass thích hợp. Nếu ghi nhận người thao tác, cần cung cấp `AuditorAware` phù hợp; chỉ dùng trường ngày giờ không nhất thiết cần thông tin người dùng.
+A common configuration enables `@EnableJpaAuditing` and registers `AuditingEntityListener` on the entity or an appropriate mapped superclass. If tracking the modifier/creator, provide a suitable `AuditorAware`; using timestamps alone does not require user information.
 
-Ví dụ mapped superclass cho thời gian:
+Example mapped superclass for timestamps:
 
 ```java
 package com.example.order;
@@ -530,77 +530,77 @@ public abstract class AuditedEntity {
 }
 ```
 
-Nếu chọn thiết kế này, entity có thể kế thừa `AuditedEntity`; phần cấu hình auditing JPA vẫn phải được bật và các dependency hỗ trợ phải sẵn có.
+If this design is chosen, entities can extend `AuditedEntity`; JPA auditing configuration must still be enabled and supporting dependencies must be present.
 
-Trong cùng một field:
+On the same field:
 
-- `@CreatedDate` được hạ tầng auditing của Spring Data dùng để xác định vai trò.
-- `@Column` được ORM dùng để xác định mapping cột.
-- Listener JPA kết nối lifecycle entity với việc gán metadata auditing.
+- `@CreatedDate` is used by Spring Data's auditing infrastructure to identify the role.
+- `@Column` is used by the ORM to specify column mapping.
+- The JPA listener connects the entity lifecycle with populating auditing metadata.
 
-Hai nhóm annotation bổ sung cho nhau vì có một cơ chế tích hợp cụ thể. Chúng không chứng minh mọi annotation của Commons đều có tác dụng với ORM.
+The two groups of annotations complement each other because a specific integration mechanism exists. They do not prove every Commons annotation takes effect with the ORM.
 
-Các cập nhật hàng loạt bằng query hoặc native SQL có thể bỏ qua lifecycle entity thông thường. Không mặc định rằng mọi thay đổi dữ liệu đi qua cơ sở dữ liệu đều kích hoạt cùng listener auditing.
+Bulk updates via queries or native SQL can bypass the standard entity lifecycle. Do not assume every data change through the database triggers the same auditing listener.
 
-## 11. Chẩn đoán theo chủ thể chịu trách nhiệm
+## 11. Diagnosing by Responsible Layer
 
-| Hiện tượng | Thành phần nên kiểm tra trước | Câu hỏi cụ thể |
+| Symptom | Component to Check First | Specific Questions |
 | --- | --- | --- |
-| JPA báo entity không có identifier | Mapping JPA của entity | Đúng import `jakarta.persistence.Id` chưa? Cấu hình ID phức hợp có đúng không? |
-| Repository không nhận diện đúng entity mới | Metadata entity của module và chiến lược new-state | Có version property, ID gán sẵn hoặc `Persistable` không? |
-| Cột, bảng hoặc association không như dự kiến | ORM metadata và schema thực tế | Tên vật lý, access strategy, converter và migration có thống nhất không? |
-| Converter không được gọi | Pipeline thực sự đọc/ghi giá trị | Đã đăng ký đúng converter của JPA hay của module store chưa? |
-| Object thay đổi nhưng không có SQL update | Persistence context và transaction JPA | Entity còn managed không? Có transaction, flush hoặc read-only setting nào liên quan không? |
-| `@CreatedDate` không có giá trị | Auditing integration | Đã bật auditing và đăng ký listener phù hợp chưa? |
-| Sort hoặc derived query không nhận property | Repository query mapping | Đang dùng tên property Java hay tên cột vật lý? |
-| Cùng domain type bị nhiều module nhận diện | Cấu hình repository của ứng dụng nhiều store | Có annotation chồng chéo hoặc phạm vi quét không tách rõ không? |
+| JPA reports entity lacks an identifier | Entity's JPA mapping | Is `jakarta.persistence.Id` imported? Is composite ID configuration correct? |
+| Repository misclassifies new entities | Module's entity metadata and new-state strategy | Is there a version property, pre-assigned ID, or `Persistable`? |
+| Column, table, or association differs from expectation | ORM metadata and actual schema | Do physical names, access strategies, converters, and migrations align? |
+| Converter is not invoked | Pipeline actually reading/writing values | Is the right JPA converter or store-module converter registered? |
+| Object changes yet no SQL update runs | JPA persistence context and transaction | Is the entity still managed? Are transactions, flush, or read-only settings involved? |
+| `@CreatedDate` stays null | Auditing integration | Is auditing enabled and the proper listener registered? |
+| Sort or derived query does not recognize property | Repository query mapping | Are Java property names or physical column names being used? |
+| Same domain type picked up by multiple modules | Multi-store application repository configuration | Are annotations overlapping or scan packages not clearly separated? |
 
-Một quy trình phân tích ngắn:
+A short analysis workflow:
 
-1. Xác định repository thuộc module nào.
-2. Xác định class đang được module đó và công nghệ bên dưới nhận diện ra sao.
-3. Kiểm tra package đầy đủ của annotation liên quan.
-4. Xác định pipeline đang tạo object, chuyển đổi giá trị hoặc thực hiện cập nhật.
-5. Kiểm tra metadata/schema/transaction tương ứng với pipeline đó.
+1. Identify which module the repository belongs to.
+2. Identify how the class is recognized by that module and the underlying technology.
+3. Check the full package of relevant annotations.
+4. Identify which pipeline instantiates objects, converts values, or performs updates.
+5. Inspect metadata/schema/transactions corresponding to that pipeline.
 
-Không cần tìm một lỗi trong Commons nếu vấn đề thực tế là cột chưa được migration tạo ra. Ngược lại, một lỗi phân tích property path ở repository không phải lúc nào cũng là SQL do ORM sinh sai.
+There is no need to hunt for a bug in Commons if the real issue is a column not yet created by migration. Conversely, a property-path parsing error at the repository layer is not always wrong SQL generated by the ORM.
 
-## 12. Thiết kế khi có nhiều store
+## 12. Designing with Multiple Stores
 
-Một hệ thống có thể dùng JPA cho giao dịch và một store document cho một mô hình đọc. Sự hiện diện của Commons giúp chia sẻ một số abstraction nhưng không tự giải quyết khác biệt representation.
+A system might use JPA for transactions and a document store for a read model. The presence of Commons helps share some abstractions, yet does not automatically resolve representation differences.
 
-Có hai lựa chọn cần cân nhắc:
+There are two options to weigh:
 
-| Cách thiết kế | Lợi ích | Chi phí cần kiểm soát |
+| Design Approach | Benefits | Costs to Control |
 | --- | --- | --- |
-| Tách persistence model theo store | Ranh giới mapping, ID và lifecycle rõ ràng | Cần ánh xạ giữa domain model và các persistence model |
-| Dùng chung một kiểu với nhiều mapping | Giảm số kiểu trong một số trường hợp đơn giản | Dễ chồng annotation, khác ID, constructor, converter và semantics quan hệ |
+| Separate persistence models per store | Clear boundaries for mapping, ID, and lifecycle | Requires mapping between the domain model and persistence models |
+| Share one type across multiple mappings | Fewer classes in some simple cases | Prone to overlapping annotations, differing IDs, constructors, converters, and relationship semantics |
 
-Không có yêu cầu rằng mọi domain class phải tách riêng. Tuy nhiên, khi hai store có mô hình dữ liệu và lifecycle khác nhau đáng kể, tách persistence model thường giúp diễn đạt đúng trách nhiệm hơn.
+There is no rule that every domain class must be split. However, when two stores have significantly different data models and lifecycles, separating persistence models usually expresses responsibilities more clearly.
 
-Nếu dùng chung một class, cần làm rõ:
+If sharing a single class, clarify:
 
-- Mỗi repository thuộc module nào và phạm vi quét của nó.
-- Identifier của từng store có cùng ý nghĩa hay không.
-- Annotation nào do thành phần nào đọc.
-- Representation của value object trong từng store.
-- Quy tắc version, auditing và transaction của từng đường ghi.
-- Cách giữ nhất quán dữ liệu giữa các store.
+- Which module each repository belongs to and its scan scope.
+- Whether identifiers in each store carry the same meaning.
+- Which annotation is read by which component.
+- Representation of value objects in each store.
+- Version, auditing, and transaction rules for each write path.
+- How data consistency between stores is maintained.
 
-Dùng chung `Repository`, `Pageable` hay `Sort` không tạo ra transaction phân tán. Dùng chung metadata cũng không đồng bộ dữ liệu giữa hai hệ lưu trữ.
+Sharing `Repository`, `Pageable`, or `Sort` does not create distributed transactions. Sharing metadata also does not synchronize data between two storage systems.
 
-## 13. Bài thực hành nhận diện ranh giới
+## 13. Practice Exercise on Identifying Boundaries
 
-Với ví dụ `PurchaseOrder`, hãy giải thích kết quả kỳ vọng của các tình huống sau trước khi triển khai thay đổi:
+Using the `PurchaseOrder` example, explain the expected outcome of the following scenarios before implementing changes:
 
-1. Đổi tên cột `order_status` thành `payment_status`, giữ nguyên tên field `status`. Phương thức `findByStatus` có cần đổi không? Schema cần được cập nhật bởi cơ chế nào?
-2. Thay import của `@Id` từ JPA sang Commons. Thành phần nào có thể không còn nhận ra định danh hợp lệ?
-3. Đăng ký một Spring `Converter<OrderCode, String>` nhưng bỏ `@Convert`. Vì sao chưa thể kết luận JPA sẽ tiếp tục lưu `OrderCode` như trước?
-4. Tải entity trong transaction, thay đổi trạng thái rồi kết thúc transaction. Thành phần nào có thể phát hiện thay đổi? Điều gì khác nếu object đã detached?
-5. Thêm `@CreatedDate` nhưng chưa bật auditing JPA. Annotation này có tự gán thời gian không?
-6. Chuyển cùng mô hình sang một store document. Những giả định về `@Embedded`, quan hệ và dirty checking nào cần thiết kế lại?
-7. Dùng `MappingContext` đọc được kiểu của `total`. Vì sao thông tin đó chưa chứng minh `total_amount` là một cột tồn tại trong cơ sở dữ liệu?
+1. Rename column `order_status` to `payment_status`, keeping field name `status`. Must method `findByStatus` change? Which mechanism must update the schema?
+2. Change the `@Id` import from JPA to Commons. Which component may no longer recognize a valid identifier?
+3. Register a Spring `Converter<OrderCode, String>` but remove `@Convert`. Why can you not conclude JPA will keep storing `OrderCode` as before?
+4. Load an entity inside a transaction, mutate state, then end the transaction. Which component can detect the change? What differs if the object is detached?
+5. Add `@CreatedDate` without enabling JPA auditing. Will this annotation populate the timestamp automatically?
+6. Move the same model to a document store. Which assumptions about `@Embedded`, relationships, and dirty checking must be redesigned?
+7. Use `MappingContext` to read the type of `total`. Why does that information not prove `total_amount` is an existing column in the database?
 
-Tiêu chí giải thích là chỉ ra đúng thành phần sở hữu mỗi hành vi: Commons mô tả abstraction chung; module Spring Data kết nối repository với store; ORM quản lý những quy tắc persistence thuộc hợp đồng của nó; cơ sở dữ liệu thực thi schema và ràng buộc vật lý.
+The criterion for explanation is pinpointing the exact component owning each behavior: Commons describes shared abstractions; the Spring Data module connects repositories to the store; the ORM manages persistence rules belonging to its contract; the database enforces the schema and physical constraints.
 
-Khi ranh giới này rõ ràng, có thể mở rộng repository, đọc metadata, dùng converter và auditing mà vẫn giữ đúng khả năng của từng công nghệ lưu trữ.
+When this boundary is clear, you can extend repositories, read metadata, and use converters and auditing while staying faithful to the capabilities of each storage technology.

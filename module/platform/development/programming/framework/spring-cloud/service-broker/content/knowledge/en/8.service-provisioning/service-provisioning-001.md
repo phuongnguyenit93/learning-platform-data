@@ -1,47 +1,47 @@
-# `PUT /v2/service_instances/{instance_id}` và hợp đồng cấp phát
+# `PUT /v2/service_instances/{instance_id}` and the Provisioning Contract
 
-## Vai trò của yêu cầu provision
+## Role of the Provision Request
 
-Trong Open Service Broker API (OSB API), **provision** là thao tác nền tảng yêu cầu service broker tạo một service instance mới theo một service offering và một service plan đã được công bố trong catalog. Ví dụ, một nhóm phát triển chọn plan PostgreSQL tiêu chuẩn cho ứng dụng `orders`; nền tảng gửi yêu cầu provision, còn broker chuyển yêu cầu đó thành việc tạo database, user, cấu hình mạng và các tài nguyên cần thiết ở hệ thống phía sau.
+In the Open Service Broker API (OSB API), **provision** is the operation where the platform asks the service broker to create a new service instance according to a service offering and a service plan published in the catalog. For example, a development team selects the standard PostgreSQL plan for the `orders` application; the platform sends a provision request, and the broker translates that request into creating a database, user, network configuration, and required resources in the backend system.
 
-Module `SPRING_CLOUD_SERVICE_BROKER` sử dụng Spring Cloud Open Service Broker để triển khai hợp đồng này bằng Spring. Broker cần hiểu cấu trúc request, xác thực service và plan, quản lý `instance_id`, xử lý tham số, quyết định thao tác đồng bộ hay bất đồng bộ và trả response mà nền tảng có thể tiếp tục sử dụng trong suốt vòng đời service instance.
+The `SPRING_CLOUD_SERVICE_BROKER` module uses Spring Cloud Open Service Broker to implement this contract with Spring. The broker needs to understand the request structure, validate the service and plan, manage `instance_id`, handle parameters, decide between synchronous and asynchronous execution, and return a response that the platform can continue using throughout the service instance lifecycle.
 
-Endpoint chuẩn để provision là:
+The standard endpoint for provisioning is:
 
 ```http
 PUT /v2/service_instances/{instance_id}
 ```
 
-Đây là yêu cầu có tính idempotent theo định danh instance. Nền tảng có thể gửi lại request khi không nhận được phản hồi do timeout hoặc lỗi mạng. Broker phải nhận diện lần gọi lặp và tránh tạo thêm tài nguyên cho cùng một service instance.
+This is an idempotent request keyed by the instance identifier. The platform may resend the request when it does not receive a response due to a timeout or network failure. The broker must recognize repeated calls and avoid creating additional resources for the same service instance.
 
-## Bốn thành phần chính của request
+## Four Main Components of the Request
 
-Request gồm định danh service instance trong path, các lựa chọn service/plan trong body và các tham số điều khiển ở query string hoặc header.
+The request consists of the service instance identifier in the path, service/plan selections in the body, and control parameters in the query string or headers.
 
-| Thành phần | Vị trí | Ý nghĩa |
+| Component | Location | Meaning |
 |---|---|---|
-| `instance_id` | Path | ID do nền tảng cấp để nhận diện service instance. |
-| `service_id` | JSON body | ID của service offering mà broker đã công bố trong catalog. |
-| `plan_id` | JSON body | ID của plan thuộc service được chọn. |
-| `accepts_incomplete` | Query string | Cho biết nền tảng cho phép broker tiếp nhận thao tác bất đồng bộ hay không. |
-| `X-Broker-API-Version` | HTTP header | Phiên bản OSB API mà nền tảng sử dụng. |
+| `instance_id` | Path | Platform-assigned ID identifying the service instance. |
+| `service_id` | JSON body | ID of the service offering published by the broker in the catalog. |
+| `plan_id` | JSON body | ID of the selected plan belonging to the service. |
+| `accepts_incomplete` | Query string | Indicates whether the platform allows the broker to accept an asynchronous operation. |
+| `X-Broker-API-Version` | HTTP header | Version of the OSB API used by the platform. |
 
-Các trường body thường gặp:
+Common body fields:
 
-| Trường | Bắt buộc | Mục đích |
+| Field | Required | Purpose |
 |---|---|---|
-| `service_id` | Có | Chọn service offering trong catalog. |
-| `plan_id` | Có | Chọn plan hợp lệ thuộc service đó. |
-| `context` | Tùy nền tảng | Cung cấp ngữ cảnh do nền tảng gửi, ví dụ thông tin platform instance hoặc dữ liệu tích hợp. |
-| `organization_guid` | Theo nền tảng | Định danh tổ chức chứa ứng dụng hoặc service instance. |
-| `space_guid` | Theo nền tảng | Định danh space hoặc vùng triển khai tương ứng. |
-| `parameters` | Không bắt buộc | Các tùy chọn do người dùng cung cấp, được mô tả hoặc giới hạn bởi schema của plan. |
+| `service_id` | Yes | Selects the service offering in the catalog. |
+| `plan_id` | Yes | Selects a valid plan belonging to that service. |
+| `context` | Platform-dependent | Provides platform-sent context, such as platform instance details or integration data. |
+| `organization_guid` | Platform-dependent | Identifier of the organization containing the application or service instance. |
+| `space_guid` | Platform-dependent | Identifier of the corresponding space or deployment region. |
+| `parameters` | Optional | User-provided options, described or constrained by the plan's schema. |
 
-Không phải nền tảng nào cũng gửi mọi trường tùy chọn. Broker nên xử lý đúng những trường được hợp đồng và nền tảng hỗ trợ, không phụ thuộc vào một giá trị `organization_guid` hay `space_guid` nếu môi trường triển khai không cung cấp chúng.
+Not every platform sends all optional fields. The broker should properly handle the fields supported by the contract and the platform, without relying on an `organization_guid` or `space_guid` value if the deployment environment does not provide them.
 
-## Ví dụ request provision
+## Provision Request Example
 
-Giả sử catalog của broker công bố service PostgreSQL có ID `svc-postgresql` và plan tiêu chuẩn có ID `plan-standard`. Nền tảng muốn tạo một instance với ID `inst-orders-001`:
+Suppose the broker's catalog publishes a PostgreSQL service with ID `svc-postgresql` and a standard plan with ID `plan-standard`. The platform wants to create an instance with ID `inst-orders-001`:
 
 ```http
 PUT /v2/service_instances/inst-orders-001 HTTP/1.1
@@ -69,43 +69,43 @@ Authorization: Basic <broker-credentials>
 }
 ```
 
-Các giá trị trong ví dụ chỉ để minh họa. Broker không được mặc định rằng `database_name`, `storage_gb` hoặc `backup_enabled` là tham số hợp lệ cho mọi plan. Nó phải kiểm tra schema và quy tắc riêng của service/plan đã chọn.
+The values in the example are for illustration only. The broker must not assume that `database_name`, `storage_gb`, or `backup_enabled` are valid parameters for every plan. It must validate against the schema and rules specific to the selected service/plan.
 
-`instance_id` nằm trên URL nên không lặp lại trong JSON body. Broker cần giữ nguyên ID này trong kho trạng thái để các yêu cầu retrieve, update, bind, unbind và deprovision sau đó có thể tham chiếu đúng tài nguyên.
+`instance_id` is in the URL, so it is not repeated in the JSON body. The broker must preserve this ID in its state store so subsequent retrieve, update, bind, unbind, and deprovision requests can reference the exact resource.
 
-## Xác thực và kiểm tra trước khi tạo tài nguyên
+## Validation and Checks Before Creating Resources
 
-Provision là thao tác có thể tạo chi phí và mở quyền truy cập vào hạ tầng. Broker nên hoàn thành các kiểm tra sau trước khi gọi hệ thống phía sau:
+Provisioning is an operation that can incur costs and grant access to infrastructure. The broker should complete the following checks before calling the backend system:
 
-1. Xác thực request đến từ nền tảng được phép và kiểm tra kết nối bảo mật.
-2. Đọc `instance_id` từ path, kiểm tra giá trị không rỗng và nằm trong giới hạn mà ứng dụng chấp nhận.
-3. Kiểm tra body có `service_id` và `plan_id` hợp lệ.
-4. Tìm service trong catalog và xác minh plan thuộc đúng service đó.
-5. Kiểm tra plan còn được cung cấp và có thể provision trong trạng thái hiện tại.
-6. Xác thực `parameters` theo schema, kiểu dữ liệu, giới hạn tài nguyên và chính sách nghiệp vụ.
-7. Kiểm tra `context`, `organization_guid` và `space_guid` theo khả năng của nền tảng; không dùng dữ liệu client gửi như bằng chứng phân quyền nếu chưa xác minh.
-8. Tra cứu `instance_id` để phát hiện request lặp hoặc xung đột trước khi tạo tài nguyên.
+1. Authenticate that the request comes from an authorized platform and verify the secure connection.
+2. Read `instance_id` from the path, checking that the value is non-empty and within the bounds accepted by the application.
+3. Verify that the body contains valid `service_id` and `plan_id`.
+4. Look up the service in the catalog and verify that the plan belongs to that exact service.
+5. Check that the plan is still offered and can be provisioned in the current state.
+6. Validate `parameters` against the schema, data types, resource limits, and business policies.
+7. Check `context`, `organization_guid`, and `space_guid` according to platform capabilities; do not treat client-supplied data as proof of authorization without verification.
+8. Look up `instance_id` to detect duplicate or conflicting requests before creating resources.
 
-Ví dụ, nếu `plan-standard` chỉ cho phép `storage_gb` từ 10 đến 100, request yêu cầu 500 GB phải bị từ chối trước khi gửi lệnh tạo database hoặc volume. Nếu plan không hỗ trợ backup, broker cần từ chối hoặc xử lý tham số theo chính sách đã công bố, không âm thầm tạo tài nguyên với cấu hình khác ý định của người dùng.
+For example, if `plan-standard` only allows `storage_gb` between 10 and 100, a request asking for 500 GB must be rejected before issuing a command to create a database or volume. If the plan does not support backups, the broker must reject or handle the parameter according to its published policy, rather than silently creating a resource with a configuration different from the user's intent.
 
-## Hợp đồng response
+## Response Contract
 
-Response phản ánh trạng thái thực tế của thao tác. Broker phải phân biệt tài nguyên đã được tạo xong với yêu cầu mới chỉ được tiếp nhận để xử lý sau.
+The response reflects the actual state of the operation. The broker must distinguish between a resource that has finished being created and a request that has only been accepted for later processing.
 
-| HTTP status | Ý nghĩa | Khi sử dụng |
+| HTTP status | Meaning | When to use |
 |---|---|---|
-| `201 Created` | Service instance vừa được tạo thành công. | Provision hoàn tất đồng bộ. |
-| `200 OK` | Service instance đã tồn tại và request được nhận diện là thao tác lặp phù hợp. | Nền tảng retry một request đã hoàn tất; broker trả kết quả nhất quán theo hợp đồng. |
-| `202 Accepted` | Broker đã tiếp nhận yêu cầu nhưng thao tác vẫn đang chạy. | Chỉ dùng khi nền tảng cho phép xử lý bất đồng bộ và broker có khả năng theo dõi tiến trình. |
-| `400 Bad Request` | Request thiếu hoặc sai cấu trúc. | JSON không hợp lệ hoặc thiếu trường bắt buộc. |
-| `401 Unauthorized` / `403 Forbidden` | Không xác thực được hoặc không được phép thực hiện. | Thông tin xác thực không hợp lệ hoặc caller không có quyền. |
-| `409 Conflict` | Request xung đột với trạng thái instance hiện tại. | Cùng `instance_id` nhưng request không tương thích với service/plan hoặc trạng thái đã lưu. |
-| `422 Unprocessable Entity` | Request không thể xử lý theo điều kiện hiện tại. | Tham số không hợp lệ hoặc broker cần async nhưng nền tảng không cho phép. |
-| `5xx` | Lỗi phía broker hoặc hệ thống phụ thuộc. | Lỗi không mong muốn khi xử lý request. |
+| `201 Created` | The service instance was just created successfully. | Provisioning completed synchronously. |
+| `200 OK` | The service instance already exists and the request is recognized as a matching duplicate operation. | The platform retries a completed request; the broker returns a consistent result per the contract. |
+| `202 Accepted` | The broker has accepted the request, but the operation is still running. | Used only when the platform allows asynchronous processing and the broker can track progress. |
+| `400 Bad Request` | Request is malformed or missing required structure. | Invalid JSON or missing required fields. |
+| `401 Unauthorized` / `403 Forbidden` | Unauthenticated or not permitted. | Invalid credentials or the caller lacks permission. |
+| `409 Conflict` | Request conflicts with the current instance state. | Same `instance_id` but the request is incompatible with the stored service/plan or state. |
+| `422 Unprocessable Entity` | Request cannot be processed under current conditions. | Invalid parameters or the broker requires async while the platform disallows it. |
+| `5xx` | Error on the broker or a dependent system. | Unexpected error while processing the request. |
 
-Các mã lỗi cụ thể phải tuân theo phiên bản OSB API và điều kiện của từng endpoint. Response lỗi nên có cấu trúc theo hợp đồng, thông tin đủ để nền tảng hiểu nguyên nhân và không làm lộ stack trace, credential hoặc dữ liệu nhạy cảm.
+Specific error codes must adhere to the OSB API version and the conditions of each endpoint. Error responses should be structured per the contract, providing enough information for the platform to understand the cause without exposing stack traces, credentials, or sensitive data.
 
-Ví dụ response khi tạo thành công đồng bộ:
+Example response on synchronous creation success:
 
 ```http
 HTTP/1.1 201 Created
@@ -118,34 +118,34 @@ Content-Type: application/json
 }
 ```
 
-`dashboard_url` là trường tùy chọn. Nếu broker không có giao diện quản trị cho instance, có thể bỏ trường này. Khi request được xử lý lặp và instance đã provision, broker phải phản hồi theo trạng thái đã lưu, tránh tạo tài nguyên thứ hai.
+`dashboard_url` is an optional field. If the broker has no management UI for the instance, this field can be omitted. When a request is retried and the instance is already provisioned, the broker must respond according to the stored state and avoid creating a second resource.
 
-## Đồng bộ và bất đồng bộ qua `accepts_incomplete`
+## Synchronous vs. Asynchronous via `accepts_incomplete`
 
-Một số tài nguyên có thể tạo nhanh, nhưng việc cấp phát database cluster, cấu hình mạng, tạo volume hoặc gọi API cloud có thể mất nhiều thời gian. OSB API cho phép nền tảng báo trước khả năng chấp nhận thao tác chưa hoàn tất bằng query parameter `accepts_incomplete`.
+Some resources can be created quickly, while provisioning a database cluster, configuring networking, creating volumes, or calling cloud APIs can take a long time. The OSB API lets the platform indicate upfront whether it accepts incomplete operations using the `accepts_incomplete` query parameter.
 
-### Provision đồng bộ
+### Synchronous Provisioning
 
-Nếu broker có thể hoàn thành trong thời gian xử lý request, nó thực hiện tạo tài nguyên và chỉ trả response thành công sau khi kết quả đã được xác nhận. Luồng đơn giản:
+If the broker can finish within the request processing window, it creates the resource and returns a success response only after the result is confirmed. Simple flow:
 
 ```mermaid
 sequenceDiagram
     participant P as Platform
     participant B as Service Broker
-    participant H as Hạ tầng
+    participant H as Infrastructure
     P->>B: PUT /v2/service_instances/{instance_id}
-    B->>B: Xác thực service, plan, parameters
-    B->>H: Tạo tài nguyên
-    H-->>B: Tài nguyên sẵn sàng
-    B->>B: Lưu trạng thái SUCCEEDED
+    B->>B: Validate service, plan, parameters
+    B->>H: Create resource
+    H-->>B: Resource ready
+    B->>B: Save SUCCEEDED state
     B-->>P: 201 Created
 ```
 
-Việc broker gọi được API tạo tài nguyên chưa đủ để kết luận thành công. Cần xác định rõ điều kiện “đã provision”: database đã tồn tại, endpoint có thể truy cập, quyền cần thiết đã được cấu hình hay chỉ mới có yêu cầu tạo được gửi đi.
+Being able to invoke the resource creation API is not enough to conclude success. The "provisioned" condition must be clearly defined: whether the database exists, the endpoint is reachable, required permissions are configured, or only a creation request was submitted.
 
-### Provision bất đồng bộ
+### Asynchronous Provisioning
 
-Nếu thao tác cần thời gian dài và nền tảng gửi `accepts_incomplete=true`, broker có thể nhận việc, lưu trạng thái và trả `202 Accepted`. Response có thể chứa một giá trị `operation` để nền tảng dùng khi hỏi trạng thái:
+If the operation takes a long time and the platform sends `accepts_incomplete=true`, the broker can accept the work, save state, and return `202 Accepted`. The response may include an `operation` value for the platform to use when polling status:
 
 ```http
 PUT /v2/service_instances/inst-orders-001?accepts_incomplete=true HTTP/1.1
@@ -173,36 +173,36 @@ Content-Type: application/json
 }
 ```
 
-`operation` là ID do broker quản lý để nhận diện lần thực hiện bất đồng bộ. Broker cần lưu nó cùng `instance_id`, loại thao tác, trạng thái và thời điểm cập nhật. Nền tảng tiếp tục hỏi endpoint `last_operation` cho instance đó cho đến khi nhận trạng thái hoàn tất hoặc thất bại.
+`operation` is a broker-managed ID identifying the asynchronous execution. The broker must store it alongside `instance_id`, the operation type, status, and update timestamp. The platform continues polling the `last_operation` endpoint for that instance until it receives a completed or failed state.
 
-Nếu broker cần xử lý bất đồng bộ nhưng request không cho phép (`accepts_incomplete` không được bật), broker phải trả lỗi phù hợp theo OSB API, thường là `422 Unprocessable Entity` với mã lỗi `AsyncRequired`. Broker không được trả `202` rồi kỳ vọng nền tảng polling trong khi nền tảng chưa chấp nhận mô hình này.
+If the broker requires asynchronous processing but the request does not allow it (`accepts_incomplete` is not enabled), the broker must return the appropriate error per the OSB API, typically `422 Unprocessable Entity` with error code `AsyncRequired`. The broker must not return `202` and expect the platform to poll when the platform has not accepted this model.
 
-Luồng bất đồng bộ:
+Asynchronous flow:
 
 ```mermaid
 sequenceDiagram
     participant P as Platform
     participant B as Service Broker
     participant Q as Job worker / queue
-    participant H as Hạ tầng
+    participant H as Infrastructure
     P->>B: PUT ...?accepts_incomplete=true
-    B->>B: Validate và lưu instance PROVISIONING
-    B->>Q: Ghi job bền vững
+    B->>B: Validate and save instance PROVISIONING
+    B->>Q: Persist job durably
     B-->>P: 202 Accepted + operation
-    Q->>H: Tạo database/cluster
-    H-->>Q: Kết quả
-    Q->>B: Cập nhật SUCCEEDED hoặc FAILED
+    Q->>H: Create database/cluster
+    H-->>Q: Result
+    Q->>B: Update SUCCEEDED or FAILED
     P->>B: GET .../last_operation?operation=...
-    B-->>P: State=success hoặc state=failed
+    B-->>P: State=success or state=failed
 ```
 
-Điểm quan trọng là job phải được lưu bền vững trước khi trả `202`. Nếu broker trả `202` nhưng làm mất job khi tiến trình khởi động lại, nền tảng sẽ polling mãi mà không có thao tác thực sự chạy. Có thể dùng transaction kết hợp outbox, hàng đợi bền vững hoặc một cơ chế điều phối công việc có khả năng phục hồi.
+The critical point is that the job must be persisted durably before returning `202`. If the broker returns `202` but loses the job on process restart, the platform will poll forever without any actual work running. You can use a transaction combined with an outbox, a durable queue, or a recoverable job orchestration mechanism.
 
-## Quản lý trạng thái service instance
+## Managing Service Instance State
 
-Provision không chỉ là một lệnh gọi API. Broker phải quản lý trạng thái xuyên suốt từ lúc nhận request đến khi tài nguyên được tạo xong hoặc thất bại.
+Provisioning is not just an API call. The broker must manage state all the way from receiving the request until the resource finishes creating or fails.
 
-Một state machine đơn giản:
+A simple state machine:
 
 ```mermaid
 stateDiagram-v2
@@ -210,20 +210,20 @@ stateDiagram-v2
     REQUESTED --> PROVISIONING
     PROVISIONING --> SUCCEEDED
     PROVISIONING --> FAILED
-    FAILED --> PROVISIONING: Retry có kiểm soát
+    FAILED --> PROVISIONING: Controlled retry
     SUCCEEDED --> [*]
 ```
 
-| Trạng thái | Ý nghĩa | Hành động phù hợp |
+| State | Meaning | Appropriate action |
 |---|---|---|
-| `REQUESTED` | Broker đã ghi nhận request. | Xác thực, chuẩn hóa dữ liệu và lên lịch xử lý. |
-| `PROVISIONING` | Hệ thống phía sau đang tạo tài nguyên. | Theo dõi job, timeout và retry. |
-| `SUCCEEDED` | Tài nguyên đáp ứng điều kiện sẵn sàng. | Trả kết quả thành công và cho phép các thao tác tiếp theo. |
-| `FAILED` | Provision thất bại. | Lưu lỗi an toàn, xử lý tài nguyên dở dang và cho phép retry theo chính sách. |
+| `REQUESTED` | The broker has recorded the request. | Validate, normalize data, and schedule processing. |
+| `PROVISIONING` | The backend system is creating the resource. | Track the job, timeouts, and retries. |
+| `SUCCEEDED` | The resource meets readiness criteria. | Return a success result and allow subsequent operations. |
+| `FAILED` | Provisioning failed. | Safely record the error, handle partial resources, and allow retries per policy. |
 
-Trạng thái trong bảng là mô hình nội bộ minh họa. Response `last_operation` phải ánh xạ các trạng thái này sang các giá trị OSB API quy định, chẳng hạn `in progress`, `succeeded` hoặc `failed`; không trả nguyên tên state nội bộ nếu không đúng hợp đồng.
+The states in the table are an illustrative internal model. The `last_operation` response must map these states to the OSB API-defined values, such as `in progress`, `succeeded`, or `failed`; do not return raw internal state names if they do not match the contract.
 
-Một bản ghi instance có thể lưu:
+An instance record might store:
 
 ```text
 instance_id
@@ -238,29 +238,29 @@ updated_at
 failure_code
 ```
 
-Không nhất thiết lưu nguyên văn mọi tham số nếu chúng chứa bí mật. Có thể lưu fingerprint để so sánh request lặp, còn thông tin nhạy cảm phải được mã hóa hoặc quản lý qua secret store.
+It is not always necessary to store every parameter verbatim if they contain secrets. A fingerprint can be stored to compare duplicate requests, while sensitive information must be encrypted or managed via a secret store.
 
-## Idempotency và xử lý request gửi lại
+## Idempotency and Handling Retried Requests
 
-HTTP `PUT` được thiết kế cho ngữ nghĩa idempotent: nhiều lần gửi cùng một yêu cầu tới cùng tài nguyên không được tạo ra nhiều hiệu ứng ngoài ý muốn. Trong OSB API, `instance_id` là định danh trọng tâm để broker nhận biết yêu cầu provision đang nhắm đến cùng service instance.
+HTTP `PUT` is designed for idempotent semantics: sending the same request multiple times to the same resource must not produce multiple unintended side effects. In the OSB API, `instance_id` is the central identifier for the broker to recognize that a provision request targets the same service instance.
 
-Broker nên xử lý ba tình huống:
+The broker should handle three scenarios:
 
-| Tình huống | Hành vi mong đợi |
+| Scenario | Expected behavior |
 |---|---|
-| `instance_id` chưa tồn tại | Ghi nhận request và bắt đầu provision. |
-| `instance_id` đã tồn tại với cùng service, plan và cấu hình tương thích | Không tạo tài nguyên lần nữa; trả kết quả hoặc trạng thái đang xử lý nhất quán với lần trước. |
-| `instance_id` đã tồn tại nhưng request có service, plan hoặc cấu hình xung đột | Trả lỗi xung đột phù hợp; không ghi đè dữ liệu instance một cách âm thầm. |
+| `instance_id` does not exist yet | Record the request and start provisioning. |
+| `instance_id` already exists with the same service, plan, and compatible configuration | Do not create the resource again; return a result or in-progress state consistent with the previous attempt. |
+| `instance_id` already exists, but the request has a conflicting service, plan, or configuration | Return an appropriate conflict error; do not silently overwrite instance data. |
 
-Một cách thực hiện là tạo unique constraint trên `instance_id`, sau đó xử lý việc insert cạnh tranh bằng cách đọc lại bản ghi đã tồn tại. Khi hai request cùng đến một lúc, không thể chỉ kiểm tra `findById` rồi mới insert vì cả hai tiến trình có thể cùng thấy “chưa tồn tại”. Ràng buộc duy nhất ở database, khóa theo instance hoặc optimistic locking giúp bảo vệ vùng tranh chấp.
+One way to implement this is to add a unique constraint on `instance_id`, then handle concurrent inserts by re-reading the existing record. When two requests arrive simultaneously, you cannot simply check `findById` and then insert, because both processes might simultaneously see "does not exist." A database unique constraint, instance-level locking, or optimistic locking helps protect the critical section.
 
-Ngoài ra, cần xét tình huống API phía sau đã tạo tài nguyên nhưng broker mất kết nối trước khi ghi `provider_resource_id`. Khi retry, broker phải đối soát bằng provider idempotency key, tên tài nguyên xác định từ `instance_id` hoặc thao tác tìm kiếm tài nguyên đã tạo. Nếu không có cơ chế này, retry có thể sinh database hoặc cluster trùng lặp.
+Additionally, consider the case where the backend API created the resource, but the broker lost connectivity before recording `provider_resource_id`. On retry, the broker must reconcile using a provider idempotency key, a resource name derived deterministically from `instance_id`, or a lookup operation for the created resource. Without this mechanism, retries can produce duplicate databases or clusters.
 
-## Triển khai luồng provision trong Spring Cloud Open Service Broker
+## Implementing the Provision Flow in Spring Cloud Open Service Broker
 
-Spring Cloud Open Service Broker cung cấp abstraction để ứng dụng triển khai nghiệp vụ tạo service instance. Tùy phiên bản thư viện, service thường triển khai hợp đồng `ServiceInstanceService` và xử lý request tạo instance qua `CreateServiceInstanceRequest`, sau đó trả `CreateServiceInstanceResponse`.
+Spring Cloud Open Service Broker provides an abstraction for applications to implement service instance creation business logic. Depending on the library version, a service typically implements the `ServiceInstanceService` contract and handles instance creation requests via `CreateServiceInstanceRequest`, returning `CreateServiceInstanceResponse`.
 
-Ví dụ dưới đây là pseudocode Java nhằm thể hiện ranh giới trách nhiệm; tên builder và chữ ký cụ thể cần đối chiếu với phiên bản dependency của ứng dụng:
+The example below is Java pseudocode illustrating responsibility boundaries; exact builder names and signatures should be verified against your application's dependency version:
 
 ```java
 @Service
@@ -294,52 +294,52 @@ public class PostgresInstanceService implements ServiceInstanceService {
 }
 ```
 
-Đây là cấu trúc minh họa, không phải đoạn mã có thể biên dịch nguyên trạng: `InvalidServiceException`, `InvalidPlanException`, repository và coordinator là thành phần ứng dụng; các getter, kiểu trả về và cách lấy catalog cần được xác nhận theo phiên bản framework. Ý chính là handler giao thức không nên ôm toàn bộ logic tạo database, quản lý retry và ghi trạng thái vào một phương thức duy nhất. Hãy tách nghiệp vụ provision vào service/coordinator để có thể kiểm thử và phục hồi độc lập.
+This is an illustrative structure, not code that compiles as-is: `InvalidServiceException`, `InvalidPlanException`, the repository, and the coordinator are application components; getters, return types, and how the catalog is retrieved must be confirmed against the framework version. The key idea is that the protocol handler should not bundle all database creation logic, retry management, and state persistence into a single method. Separate provisioning business logic into a service/coordinator so it can be tested and recovered independently.
 
-Một cách chia trách nhiệm thường gặp:
+A common division of responsibilities:
 
-- `CatalogService`: công bố service và plan mà broker hỗ trợ.
-- `ServiceInstanceService`: nhận yêu cầu tạo, đọc, cập nhật hoặc xóa instance theo hợp đồng framework.
-- `ProvisioningCoordinator`: điều phối đồng bộ/bất đồng bộ và state transition.
-- `InstanceRepository`: lưu trạng thái và ánh xạ ID.
-- `InfrastructureAdapter`: gọi API nhà cung cấp hoặc Kubernetes operator để tạo tài nguyên.
-- `OperationRepository`: lưu operation ID và kết quả polling.
+- `CatalogService`: publishes the services and plans supported by the broker.
+- `ServiceInstanceService`: receives create, read, update, or delete instance requests per the framework contract.
+- `ProvisioningCoordinator`: orchestrates synchronous/asynchronous execution and state transitions.
+- `InstanceRepository`: stores state and ID mappings.
+- `InfrastructureAdapter`: calls provider APIs or Kubernetes operators to create resources.
+- `OperationRepository`: stores operation IDs and polling results.
 
-## Bảo mật và xử lý dữ liệu đầu vào
+## Security and Input Handling
 
-`parameters` và `context` đến từ request của nền tảng, do đó phải được xem là dữ liệu đầu vào cần xác thực. Broker nên:
+`parameters` and `context` come from the platform request, so they must be treated as untrusted input requiring validation. The broker should:
 
-- Chỉ chấp nhận các trường được schema của service/plan cho phép.
-- Kiểm tra kích thước, kiểu dữ liệu, giá trị enum, giới hạn dung lượng và các ràng buộc chéo.
-- Xác thực quyền caller trước khi tạo tài nguyên hoặc tiêu thụ quota.
-- Mã hóa credential và secret khi lưu trữ; tránh đưa chúng vào log hoặc thông báo lỗi.
-- Giới hạn quyền của service account mà broker dùng để thao tác hạ tầng.
-- Kiểm soát URL hoặc địa chỉ endpoint do người dùng truyền để tránh gọi nhầm hệ thống nội bộ ngoài phạm vi cho phép.
+- Accept only fields permitted by the service/plan schema.
+- Validate sizes, data types, enum values, capacity limits, and cross-field constraints.
+- Verify caller permissions before creating resources or consuming quota.
+- Encrypt credentials and secrets at rest; avoid logging them or exposing them in error messages.
+- Restrict the permissions of the service account the broker uses to operate on infrastructure.
+- Validate user-supplied URLs or endpoint addresses to prevent unintended calls to out-of-scope internal systems.
 
-`organization_guid`, `space_guid` và `context` có thể giúp broker áp dụng quota, naming convention hoặc chính sách cô lập. Tuy nhiên, dữ liệu này phải được đối chiếu với danh tính nền tảng đã xác thực. Không tin một `organization_guid` do client tự gửi nếu broker chưa xác nhận caller được phép cấp tài nguyên cho tổ chức đó.
+`organization_guid`, `space_guid`, and `context` can help the broker apply quotas, naming conventions, or isolation policies. However, this data must be cross-checked against the authenticated platform identity. Do not trust a client-sent `organization_guid` if the broker has not verified that the caller is authorized to provision resources for that organization.
 
-## Quan sát, timeout và phục hồi
+## Observability, Timeouts, and Recovery
 
-Provision thường kéo theo nhiều bước ở hệ thống ngoài broker. Cần có log có cấu trúc và correlation ID để nối request HTTP, instance, operation và lệnh gọi provider. Những ID này hỗ trợ truy vết, nhưng log không được chứa password, token hoặc payload nhạy cảm.
+Provisioning often involves multiple steps in systems external to the broker. Structured logs and correlation IDs are needed to link the HTTP request, instance, operation, and provider calls. These IDs aid traceability, but logs must not contain passwords, tokens, or sensitive payloads.
 
-Các chỉ số hữu ích gồm số request provision theo status, thời gian tạo instance, số job đang chạy, số lần retry, tỷ lệ lỗi provider và số instance mắc kẹt ở trạng thái `PROVISIONING`. Cần đặt timeout cho lời gọi provider và có quy tắc retry theo loại lỗi; không retry vô hạn với lỗi cấu hình hoặc quyền truy cập.
+Useful metrics include provision request count by status, instance creation duration, active job count, retry count, provider error rate, and the number of instances stuck in `PROVISIONING`. Timeouts should be configured for provider calls, along with retry rules based on error type; do not retry infinitely on configuration or authorization errors.
 
-Khi broker khởi động lại, worker cần tìm các operation còn ở trạng thái đang chạy, kiểm tra trạng thái thực tế ở provider rồi tiếp tục hoặc kết thúc thao tác. Nếu không thể xác định kết quả do timeout không rõ ràng, broker cần reconciliation trước khi phát lệnh tạo lại.
+When the broker restarts, the worker needs to find operations still in a running state, check the actual status at the provider, and resume or finalize the operation. When the outcome cannot be determined due to an ambiguous timeout, the broker must perform reconciliation before issuing a create command again.
 
-## Checklist kiểm tra hợp đồng provision
+## Provision Contract Verification Checklist
 
-1. Request hợp lệ với `service_id`, `plan_id` và `instance_id` tạo đúng một service instance.
-2. Service ID không tồn tại hoặc plan không thuộc service bị từ chối trước khi gọi provider.
-3. Tham số ngoài schema hoặc vượt giới hạn plan được xử lý đúng.
-4. Request lặp với cùng instance và cấu hình không tạo tài nguyên trùng.
-5. Request lặp với cùng instance nhưng dữ liệu xung đột trả lỗi phù hợp.
-6. Provision đồng bộ chỉ trả thành công sau khi tài nguyên đạt điều kiện sẵn sàng.
-7. Provision bất đồng bộ chỉ trả `202` khi `accepts_incomplete=true` và operation đã được lưu bền vững.
-8. Request không cho phép async nhưng cần async trả lỗi `AsyncRequired` theo hợp đồng.
-9. `last_operation` trả đúng trạng thái cho operation đang chạy, thành công hoặc thất bại.
-10. Lỗi provider, timeout và restart không làm mất dấu instance hoặc tạo tài nguyên trùng.
-11. Response và log không làm lộ credential hay dữ liệu nhạy cảm.
+1. A valid request with `service_id`, `plan_id`, and `instance_id` creates exactly one service instance.
+2. A nonexistent service ID or a plan not belonging to the service is rejected before calling the provider.
+3. Parameters outside the schema or exceeding plan limits are handled properly.
+4. Repeated requests with the same instance and configuration do not create duplicate resources.
+5. Repeated requests with the same instance but conflicting data return an appropriate error.
+6. Synchronous provisioning returns success only after the resource meets readiness criteria.
+7. Asynchronous provisioning returns `202` only when `accepts_incomplete=true` and the operation has been durably persisted.
+8. A request that disallows async when async is required returns an `AsyncRequired` error per the contract.
+9. `last_operation` returns the correct status for in-progress, succeeded, or failed operations.
+10. Provider errors, timeouts, and restarts do not lose track of the instance or create duplicate resources.
+11. Responses and logs do not leak credentials or sensitive data.
 
-## Kết luận
+## Conclusion
 
-`PUT /v2/service_instances/{instance_id}` là điểm bắt đầu vòng đời service instance trong OSB API. Một broker đúng hợp đồng cần xác thực service/plan và tham số, quản lý định danh instance ổn định, thực hiện provision an toàn khi retry, chọn đồng bộ hoặc bất đồng bộ theo `accepts_incomplete`, và lưu trạng thái đủ để nền tảng tiếp tục theo dõi. Spring Cloud Open Service Broker cung cấp lớp tích hợp giao thức; logic tạo tài nguyên, quản lý trạng thái, idempotency và phục hồi vẫn cần được thiết kế rõ trong ứng dụng broker.
+`PUT /v2/service_instances/{instance_id}` is the starting point of the service instance lifecycle in the OSB API. A compliant broker must validate the service/plan and parameters, maintain stable instance identifiers, provision safely under retries, choose synchronous or asynchronous execution based on `accepts_incomplete`, and persist enough state for the platform to continue tracking. Spring Cloud Open Service Broker provides the protocol integration layer; resource creation logic, state management, idempotency, and recovery still need to be clearly designed in the broker application.

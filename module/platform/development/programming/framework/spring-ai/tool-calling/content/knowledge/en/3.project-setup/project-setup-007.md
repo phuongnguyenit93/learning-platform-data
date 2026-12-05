@@ -1,63 +1,63 @@
-# Ghi lại phiên bản và điều kiện tái lập các ví dụ
+# Documenting Versions and Reproducibility Conditions for Examples
 
-Một ví dụ Spring AI Tool Calling chỉ hữu ích khi người đọc có thể dựng lại môi trường, chạy đúng luồng và hiểu vì sao kết quả có thể khác. Vì vậy, phần thiết lập dự án cần ghi lại cả phiên bản phần mềm lẫn điều kiện thực thi: JDK, Spring Boot, Spring AI, công cụ build, thư viện phụ thuộc, cấu hình mô hình, schema công cụ, dữ liệu đầu vào và các dịch vụ bên ngoài.
+A Spring AI Tool Calling example is only useful when readers can rebuild the environment, run the exact flow, and understand why outcomes might differ. Therefore, project setup should record both software versions and execution conditions: JDK, Spring Boot, Spring AI, build tool, dependencies, model configuration, tool schemas, input data, and external services.
 
-Với ứng dụng AI, “chạy lại được” có nhiều mức. Có thể tái lập việc biên dịch và kiểm thử mã nguồn; có thể tái lập việc callback xử lý cùng một đầu vào; nhưng không phải lúc nào cũng có thể buộc một mô hình được cung cấp qua dịch vụ đám mây trả về từng token giống hệt lần trước. Cần ghi rõ mức tái lập mà ví dụ hướng tới để người học biết điều gì được bảo đảm và điều gì phụ thuộc nhà cung cấp mô hình.
+With AI applications, "reproducible" has multiple levels. You can reproduce compiling and testing the source code; you can reproduce a callback handling the same input; however, you cannot always force a cloud-hosted model to return the exact same tokens as a previous run. Clearly state the level of reproducibility an example targets so learners know what is guaranteed and what depends on the model provider.
 
-## Sau bài học, bạn có thể
+## After this lesson, you can
 
-- Lập bảng phiên bản cho JDK, Spring Boot, Spring AI, Maven hoặc Gradle và các thành phần quan trọng.
-- Khóa phiên bản dependency bằng BOM và wrapper, đồng thời lưu dấu vết các dependency thực tế đã resolve.
-- Ghi lại cấu hình runtime, provider, model, prompt, tool schema và dữ liệu thử nghiệm mà không làm lộ bí mật.
-- Tách khả năng tái lập build, tái lập logic công cụ và tái lập câu trả lời của mô hình.
-- Tạo manifest và bộ dữ liệu mẫu để người khác có thể dựng lại ví dụ một cách có kiểm soát.
+- Create a version matrix for JDK, Spring Boot, Spring AI, Maven or Gradle, and key components.
+- Lock dependency versions using BOMs and wrappers while recording the actual resolved dependencies.
+- Document runtime settings, providers, models, prompts, tool schemas, and test data without exposing secrets.
+- Separate build reproducibility, tool logic reproducibility, and model response reproducibility.
+- Create a manifest and sample dataset so others can rebuild the example in a controlled way.
 
-## Tái lập một ví dụ có nghĩa là gì?
+## What does reproducing an example mean?
 
-Một ví dụ Spring AI Tool Calling thường có ít nhất bốn lớp điều kiện:
+A Spring AI Tool Calling example typically involves at least four layers of conditions:
 
-1. **Môi trường build:** JDK, Maven hoặc Gradle, wrapper, plugin, Spring Boot, Spring AI và các dependency đã resolve.
-2. **Môi trường chạy:** hệ điều hành, kiến trúc CPU, encoding, locale, múi giờ, profile, biến môi trường và cấu hình ứng dụng.
-3. **Hợp đồng tool calling:** phiên bản mã nguồn, mô tả công cụ, tên phương thức, schema đầu vào, kiểu dữ liệu đầu ra và logic callback.
-4. **Môi trường AI và dữ liệu:** provider, model, API version, tham số sinh, prompt, dữ liệu đầu vào, trạng thái database và phản hồi của dịch vụ phụ thuộc.
+1. **Build environment:** JDK, Maven or Gradle, wrapper, plugins, Spring Boot, Spring AI, and resolved dependencies.
+2. **Runtime environment:** operating system, CPU architecture, encoding, locale, timezone, profile, environment variables, and application configuration.
+3. **Tool calling contract:** source code version, tool descriptions, method names, input schemas, output data types, and callback logic.
+4. **AI and data environment:** provider, model, API version, generation parameters, prompts, input data, database state, and responses from dependent services.
 
-Nếu chỉ ghi “dùng Spring Boot và Spring AI phiên bản mới nhất”, người khác không thể biết họ đã chạy cùng một ví dụ hay chưa. Một bản cập nhật framework có thể thay đổi API, cách tự động cấu hình, dependency bắc cầu hoặc hành vi chuyển đổi schema.
+If you only state "use the latest versions of Spring Boot and Spring AI," others cannot tell whether they are running the same example. A framework update can change APIs, auto-configuration behavior, transitive dependencies, or schema generation behavior.
 
-Cần phân biệt ba mức:
+Distinguish three levels:
 
-| Mức tái lập | Điều có thể kiểm soát | Ví dụ kiểm chứng |
+| Reproducibility level | What can be controlled | Verification example |
 |---|---|---|
-| Build | JDK, wrapper, plugin, dependency và mã nguồn | Cùng commit có thể chạy build và test trong môi trường đã ghi |
-| Thực thi nghiệp vụ | Đầu vào, dữ liệu, clock, quyền và dịch vụ phụ thuộc | Cùng yêu cầu gọi tool tạo ra cùng kết quả từ service hoặc fixture |
-| Hành vi mô hình | Model, prompt, tham số, schema và provider | Có thể so sánh lựa chọn tool, đối số và kết quả theo tiêu chí; không mặc định giống từng token |
+| Build | JDK, wrapper, plugins, dependencies, and source code | The same commit builds and passes tests in the documented environment |
+| Business execution | Inputs, data, clock, permissions, and dependent services | The same tool call request produces the same output from a service or fixture |
+| Model behavior | Model, prompts, parameters, schemas, and provider | Tool choice, arguments, and results can be evaluated against criteria; token-for-token identity is not assumed |
 
-Với mô hình chạy qua API bên ngoài, provider có thể cập nhật hạ tầng hoặc model alias mà không thay đổi mã ứng dụng. Temperature bằng 0 cũng không bảo đảm đầu ra giống tuyệt đối giữa mọi lần gọi. Vì vậy, hãy đặt mục tiêu là tái lập được điều kiện và kiểm chứng được hành vi quan trọng, thay vì hứa hẹn đầu ra văn bản luôn giống từng ký tự.
+For models accessed via external APIs, providers may update infrastructure or model aliases without any changes to your application code. Even a temperature of 0 does not guarantee strictly identical outputs across every call. Therefore, aim to reproduce the conditions and verify essential behavior rather than promising character-for-character identical text output.
 
-## Bảng phiên bản tối thiểu
+## Minimum version table
 
-Mỗi ví dụ nên có một bảng phiên bản nằm trong README hoặc file manifest. Bảng phải ghi phiên bản chính xác, nguồn xác định phiên bản và lý do thành phần đó quan trọng.
+Every example should include a version table in its README or a manifest file. The table must state the exact version, where the version is pinned, and why that component matters.
 
-| Thành phần | Cần ghi | Vì sao cần ghi |
+| Component | What to record | Why it matters |
 |---|---|---|
-| Java | Phiên bản JDK đầy đủ và nhà cung cấp JDK | Ảnh hưởng bytecode, compiler và runtime |
-| Spring Boot | Phiên bản release đầy đủ | Quyết định dependency được quản lý và auto-configuration |
-| Spring AI | Phiên bản release đầy đủ | Quyết định API Tool, ToolCallback, ToolContext và tích hợp model |
-| Maven hoặc Gradle | Phiên bản wrapper | Tránh phụ thuộc công cụ cài toàn máy |
-| Build plugin | Phiên bản plugin quan trọng | Tránh thay đổi hành vi compile, test và đóng gói |
-| Dependency | Phiên bản thực tế đã resolve | Phát hiện xung đột hoặc thay đổi dependency bắc cầu |
-| Model provider | Tên provider, endpoint, region và API version nếu có | Kết nối đúng dịch vụ và giao thức |
-| Model | Model snapshot hoặc định danh version cụ thể | Phân biệt snapshot cố định với alias có thể được cập nhật |
-| Dữ liệu và dịch vụ phụ thuộc | Phiên bản schema, migration, fixture hoặc stub | Đảm bảo đầu vào nghiệp vụ tương đương |
+| Java | Full JDK version and JDK vendor | Affects bytecode, compiler, and runtime |
+| Spring Boot | Full release version | Determines managed dependencies and auto-configuration |
+| Spring AI | Full release version | Determines `Tool`, `ToolCallback`, `ToolContext` APIs, and model integrations |
+| Maven or Gradle | Wrapper version | Avoids reliance on globally installed tools |
+| Build plugins | Versions of key plugins | Prevents shifts in compile, test, and packaging behavior |
+| Dependencies | Actual resolved versions | Surfaces conflicts or transitive dependency changes |
+| Model provider | Provider name, endpoint, region, and API version if applicable | Connects to the right service and protocol |
+| Model | Model snapshot or specific version identifier | Distinguishes pinned snapshots from updatable aliases |
+| Data and dependent services | Schema version, migrations, fixtures, or stubs | Ensures equivalent business inputs |
 
-Một bộ phiên bản minh họa có thể dùng Java 21, Spring Boot 3.4.4, Spring AI 1.0.0 và Maven 3.9.9. Đây là ví dụ về cách ghi các phiên bản release cụ thể, không phải khuyến nghị nâng cấp cho mọi dự án. Khi áp dụng, hãy kiểm tra ma trận tương thích của phiên bản Spring AI đã chọn, sau đó ghi lại chính xác bộ phiên bản đã build thành công.
+An illustrative version set might use Java 21, Spring Boot 3.4.4, Spring AI 1.0.0, and Maven 3.9.9. This is an example of how to record specific release versions, not an upgrade recommendation for every project. When applying it, check the compatibility matrix for your chosen Spring AI version, then record the exact set of versions that built cleanly.
 
-Không dùng các giá trị mơ hồ như `latest`, `RELEASE`, `SNAPSHOT`, version range hoặc tag container có thể thay đổi trong một ví dụ cần tái lập. Nếu phải dùng snapshot trong quá trình phát triển, hãy ghi cả timestamp hoặc commit nhận diện artifact, repository tải về và thời điểm sử dụng.
+Do not use ambiguous values like `latest`, `RELEASE`, `SNAPSHOT`, version ranges, or mutable container tags in an example meant to be reproducible. If you must use a snapshot during development, also record the timestamp or commit identifying the artifact, the download repository, and when it was used.
 
-## Quản lý phiên bản Spring Boot và Spring AI bằng BOM
+## Managing Spring Boot and Spring AI versions with a BOM
 
-Spring Boot quản lý một tập dependency tương thích thông qua dependency management. Spring AI cung cấp BOM riêng để quản lý phiên bản các module Spring AI cùng một bộ. Khai báo BOM giúp các starter và module Spring AI sử dụng cùng một release, tránh gán version riêng lẻ cho từng artifact.
+Spring Boot manages a compatible set of dependencies through dependency management. Spring AI provides its own BOM to manage Spring AI module versions as a unified set. Declaring the BOM ensures Spring AI starters and modules use the same release, avoiding per-artifact version pinning.
 
-Ví dụ Maven dưới đây khóa phiên bản Spring Boot và Spring AI. Bộ phiên bản minh họa ở đây là Java 21, Spring Boot 3.4.4 và Spring AI 1.0.0; trước khi dùng trong dự án thật, cần xác minh chúng phù hợp với ma trận hỗ trợ của dự án.
+The Maven example below locks Spring Boot and Spring AI versions. The illustrative set here is Java 21, Spring Boot 3.4.4, and Spring AI 1.0.0; before using them in a real project, verify they match your project's support matrix.
 
 ~~~xml
 <parent>
@@ -98,20 +98,20 @@ Ví dụ Maven dưới đây khóa phiên bản Spring Boot và Spring AI. Bộ 
 </dependencies>
 ~~~
 
-Dependency starter ở trên là ví dụ dùng OpenAI chat model. Nếu bài thực hành dùng provider hoặc module khác, thay starter bằng artifact tương ứng trong cùng release Spring AI. Không trộn module milestone, snapshot và stable trong cùng một ví dụ nếu chưa có lý do và kiểm tra tương thích rõ ràng.
+The starter dependency above is an example using the OpenAI chat model. If the exercise uses a different provider or module, substitute the corresponding artifact from the same Spring AI release. Do not mix milestone, snapshot, and stable modules in the same example without a clear reason and explicit compatibility verification.
 
-Một số nguyên tắc quản lý dependency:
+Several dependency management rules:
 
-- Khai báo version ở một nơi thông qua parent hoặc BOM, tránh lặp version trong từng dependency.
-- Không tự ghi đè một dependency do Spring Boot hoặc Spring AI BOM quản lý nếu chưa hiểu tác động tương thích.
-- Ghi rõ version của plugin build nếu plugin đó không được parent quản lý.
-- Không dùng dependency version range trong ví dụ cần tái lập.
-- Kiểm tra dependency tree sau khi thay BOM hoặc starter để phát hiện hai phiên bản cùng một thư viện.
-- Commit file cấu hình build và wrapper vào repository để người khác dùng đúng công cụ.
+- Declare versions in one place via the parent or BOM; avoid repeating versions on individual dependencies.
+- Do not manually override a dependency managed by Spring Boot or the Spring AI BOM unless you understand the compatibility impact.
+- Pin build plugin versions if they are not managed by the parent.
+- Do not use dependency version ranges in reproducible examples.
+- Inspect the dependency tree after changing a BOM or starter to detect two versions of the same library.
+- Commit build configuration files and wrappers to the repository so others use the exact same tools.
 
-### Nếu dự án dùng Gradle
+### If the project uses Gradle
 
-Gradle có thể import BOM bằng plugin quản lý dependency hoặc native platform. Ví dụ Kotlin DSL sau dùng phiên bản minh họa tương tự:
+Gradle can import a BOM using the dependency management plugin or native platform support. The following Kotlin DSL example uses a similar illustrative set of versions:
 
 ~~~kotlin
 plugins {
@@ -145,35 +145,35 @@ dependencies {
 }
 ~~~
 
-Hãy chọn Maven hoặc Gradle theo cấu trúc dự án và dùng wrapper tương ứng. Không duy trì hai cấu hình build khác nhau cho cùng một bài thực hành nếu không có yêu cầu cụ thể, vì điều đó tạo thêm một nguồn sai lệch cần kiểm tra.
+Choose Maven or Gradle according to the project structure and use the matching wrapper. Do not maintain two separate build configurations for the same exercise without a specific requirement, as doing so adds another potential source of drift to verify.
 
-## Dùng wrapper để cố định công cụ build
+## Using wrappers to pin the build tool
 
-Wrapper giúp người học không phải tự cài đúng phiên bản Maven hoặc Gradle trước khi chạy dự án. Repository cần chứa các file wrapper và cấu hình phân phối phiên bản.
+Wrappers save learners from having to manually install the exact Maven or Gradle version before running the project. The repository must include the wrapper scripts and version distribution configuration.
 
-Với Maven, commit các file như:
+For Maven, commit files such as:
 
-- `mvnw` và `mvnw.cmd`;
-- thư mục `.mvn/wrapper/`, gồm `maven-wrapper.properties` và các file wrapper cần thiết.
+- `mvnw` and `mvnw.cmd`;
+- the `.mvn/wrapper/` directory, containing `maven-wrapper.properties` and required wrapper files.
 
-Trong `maven-wrapper.properties`, cấu hình `distributionUrl` trỏ đến một bản Maven cụ thể. Khi hạ tầng hỗ trợ, ghi cả checksum phân phối để kiểm tra nội dung tải về. Với Gradle, commit `gradlew`, `gradlew.bat`, thư mục `gradle/wrapper/` và cấu hình `distributionUrl` cùng checksum nếu có.
+In `maven-wrapper.properties`, configure `distributionUrl` to point to a specific Maven release. When supported by your setup, also record the distribution checksum to verify downloaded content. For Gradle, commit `gradlew`, `gradlew.bat`, the `gradle/wrapper/` directory, and `distributionUrl` along with a checksum if available.
 
-Chạy lệnh qua wrapper thay vì dựa vào lệnh cài toàn máy:
+Run commands through the wrapper instead of relying on globally installed commands:
 
 ~~~bash
-# Linux hoặc macOS
+# Linux or macOS
 ./mvnw -version
 ./mvnw -B -ntp clean verify
 
-# Windows PowerShell hoặc Command Prompt
+# Windows PowerShell or Command Prompt
 .\mvnw.cmd -version
 .\mvnw.cmd -B -ntp clean verify
 ~~~
 
-Đối với Gradle:
+For Gradle:
 
 ~~~bash
-# Linux hoặc macOS
+# Linux or macOS
 ./gradlew --version
 ./gradlew clean test
 
@@ -182,21 +182,21 @@ Chạy lệnh qua wrapper thay vì dựa vào lệnh cài toàn máy:
 .\gradlew.bat clean test
 ~~~
 
-Kết quả `-version` hoặc `--version` cần được lưu trong log build hoặc manifest. Wrapper cố định phiên bản công cụ build; nó không tự cố định JDK, dependency, plugin, model provider hoặc dữ liệu bên ngoài. Các thành phần đó cần được khai báo riêng.
+Save the `-version` or `--version` output in the build log or manifest. A wrapper pins the build tool version; it does not pin the JDK, dependencies, plugins, model provider, or external data. Those components must be declared separately.
 
-## Ghi lại dependency thực tế đã resolve
+## Recording the actual resolved dependencies
 
-BOM cho biết phiên bản được quản lý, nhưng khi cần điều tra một build cụ thể, hãy lưu danh sách dependency thực tế. Dependency bắc cầu có thể đến từ nhiều module và có thể bị điều chỉnh bởi dependency management hoặc quy tắc resolution.
+A BOM shows managed versions, but when investigating a specific build, save the actual resolved dependency list. Transitive dependencies can originate from multiple modules and can be altered by dependency management or resolution rules.
 
-Với Maven, có thể xuất dependency tree:
+With Maven, you can export the dependency tree:
 
 ~~~bash
 ./mvnw -B -ntp org.apache.maven.plugins:maven-dependency-plugin:3.8.1:tree -DoutputFile=target/dependency-tree.txt
 ~~~
 
-Trên Windows, dùng `mvnw.cmd` thay cho `./mvnw`. File dependency tree giúp xác định module nào kéo một thư viện vào và phiên bản cuối cùng được chọn. Có thể lưu nó như artifact của CI hoặc đính kèm vào báo cáo phiên bản của lần phát hành ví dụ.
+On Windows, use `mvnw.cmd` instead of `./mvnw`. The dependency tree file identifies which module pulls in a library and which final version was selected. You can save it as a CI artifact or attach it to the release report of the example.
 
-Với Gradle, có thể bật dependency locking để lưu các phiên bản đã resolve:
+With Gradle, you can enable dependency locking to record resolved versions:
 
 ~~~kotlin
 dependencyLocking {
@@ -204,35 +204,35 @@ dependencyLocking {
 }
 ~~~
 
-Sau khi bật locking, resolve các cấu hình cần thiết và ghi lock state:
+After enabling locking, resolve the required configurations and write the lock state:
 
 ~~~bash
 ./gradlew dependencies --write-locks
 ~~~
 
-Gradle còn hỗ trợ dependency verification để kiểm tra checksum hoặc chữ ký artifact. Với dự án cần kiểm soát chuỗi cung ứng phần mềm, hãy lưu metadata xác minh cùng repository và cập nhật chúng qua quy trình review.
+Gradle also supports dependency verification to validate artifact checksums or signatures. For projects requiring software supply-chain controls, store verification metadata in the repository and update it through a review process.
 
-Maven và Gradle có cơ chế quản lý dependency khác nhau. Dù dùng công cụ nào, cần lưu ý rằng một file dependency tree là bằng chứng về lần resolve đã xảy ra; bản thân nó không thay thế cấu hình version, wrapper, plugin và repository cần thiết để tái tạo lần resolve đó.
+Maven and Gradle handle dependency resolution differently. Regardless of the tool, note that a dependency tree file is evidence of a resolution that occurred; by itself, it does not replace the version settings, wrappers, plugins, and repositories required to reproduce that resolution.
 
-## Cố định môi trường chạy
+## Pinning the runtime environment
 
-Cùng một mã nguồn có thể hoạt động khác nhau khi runtime hoặc cấu hình khác nhau. Hãy ghi các thông tin sau cho ví dụ:
+The same source code can behave differently when the runtime or configuration differs. Record the following details for each example:
 
-- JDK vendor và version đầy đủ, không chỉ ghi “Java 21”.
-- Hệ điều hành, kiến trúc CPU và image/container nếu dùng.
-- Locale, timezone và encoding mặc định.
-- Spring profile đang kích hoạt.
-- Các biến môi trường ảnh hưởng tới hành vi ứng dụng, chỉ ghi tên và giá trị không nhạy cảm.
-- Cấu hình database, phiên bản schema và migration đã áp dụng.
-- Các cổng, endpoint hoặc dịch vụ phụ thuộc có liên quan tới bài thực hành.
+- Full JDK vendor and version, not just "Java 21".
+- Operating system, CPU architecture, and container image if used.
+- Default locale, timezone, and encoding.
+- Active Spring profile.
+- Environment variables affecting application behavior, recording only names and non-sensitive values.
+- Database configuration, schema version, and applied migrations.
+- Ports, endpoints, or dependent services relevant to the exercise.
 
-Để giảm khác biệt giữa máy, có thể đặt timezone và encoding rõ ràng khi chạy ứng dụng hoặc trong container. Nếu ví dụ xử lý ngày giờ, hãy truyền `Clock` vào dịch vụ nghiệp vụ để test có thể dùng một thời điểm cố định thay vì gọi đồng hồ hệ thống ở nhiều nơi.
+To reduce cross-machine differences, set timezone and encoding explicitly when running the application or inside containers. If the example handles dates and times, inject a `Clock` into business services so tests can use a fixed point in time instead of calling the system clock in multiple places.
 
-Nếu dùng Docker, hãy ghi image cùng tag và digest. Tag như `latest` có thể trỏ tới image khác vào lần tải sau; digest nhận diện nội dung image cụ thể. Cũng cần ghi kiến trúc image khi build phụ thuộc kiến trúc CPU.
+If using Docker, record the image along with its tag and digest. A tag like `latest` can point to a different image on a later pull; the digest uniquely identifies the specific image contents. Also record the image architecture when builds depend on CPU architecture.
 
-## Ghi lại provider và model cho ví dụ Tool Calling
+## Recording provider and model details for Tool Calling examples
 
-Tool calling chịu ảnh hưởng bởi model provider và cấu hình sinh. Trong file cấu hình, có thể tách API key và tên model thành biến môi trường:
+Tool calling is influenced by the model provider and generation settings. In configuration files, separate API keys and model names into environment variables:
 
 ~~~yaml
 spring:
@@ -245,28 +245,28 @@ spring:
           temperature: 0
 ~~~
 
-Không commit API key thật vào Git, README, log hoặc fixture. Người học tạo biến môi trường riêng theo hướng dẫn của dự án hoặc dùng secret manager của môi trường chạy.
+Never commit real API keys to Git, READMEs, logs, or fixtures. Learners create their own environment variables following the project guide or use the runtime environment's secret manager.
 
-Ngoài cấu hình trên, manifest của ví dụ cần ghi:
+In addition to the configuration above, the example manifest should record:
 
-- Provider và endpoint hoặc region đã dùng.
-- API version nếu provider có khái niệm này.
-- Model ID chính xác; ưu tiên snapshot/version cố định nếu nhà cung cấp hỗ trợ.
-- Thời điểm chạy và thông tin nhận diện model mà provider trả về, nếu có.
-- Temperature, top-p, giới hạn token, seed nếu provider và model hỗ trợ, tool choice và chế độ gọi tool song song nếu được cấu hình.
-- Prompt hệ thống và prompt người dùng đã chuẩn hóa, hoặc mã phiên bản của prompt.
-- Danh sách tool được cung cấp, tên, mô tả, schema JSON và phiên bản mã callback.
-- Request ID hoặc trace ID do provider trả về để truy vết khi cần.
+- Provider and the endpoint or region used.
+- API version if the provider uses one.
+- Exact model ID; prefer a fixed snapshot/version if the provider supports it.
+- Execution timestamp and model identifier metadata returned by the provider, if present.
+- Temperature, top-p, token limits, seed if supported by the provider and model, tool choice, and parallel tool calling mode if configured.
+- Standardized system prompt and user prompt, or a prompt revision identifier.
+- List of provided tools, names, descriptions, JSON schemas, and callback code revision.
+- Request ID or trace ID returned by the provider for tracing when needed.
 
-Tên như `latest` hoặc một alias thân thiện có thể được nhà cung cấp ánh xạ sang model mới. Nếu chỉ có alias, hãy ghi rõ alias, thời điểm gọi và model version thực tế nếu response metadata cung cấp. Không giả định alias giữ nguyên hành vi theo thời gian.
+Names like `latest` or a friendly alias can be remapped by the provider to a newer model. If only an alias is available, explicitly record the alias, call timestamp, and actual model version if provided in response metadata. Do not assume an alias preserves identical behavior over time.
 
-Temperature bằng 0 có thể giảm tính ngẫu nhiên trong một số cấu hình nhưng không tạo ra bảo đảm đầu ra bất biến. Provider có thể thay đổi hạ tầng, model, thuật toán phục vụ hoặc cách xử lý tool call. Khi cần tái lập một lỗi, hãy lưu request và response đã loại bỏ thông tin nhạy cảm, đồng thời ghi provider metadata và thời điểm chạy.
+A temperature of 0 can reduce randomness in some configurations, but it does not guarantee immutable outputs. Providers can change infrastructure, models, serving algorithms, or tool call handling. When reproducing a bug, save sanitized requests and responses alongside provider metadata and the execution timestamp.
 
-## Ghi lại hợp đồng công cụ
+## Recording the tool contract
 
-Đối với Spring AI Tool Calling, chỉ ghi phiên bản framework là chưa đủ. Mô hình nhìn thấy mô tả và schema của các công cụ; thay đổi nhỏ ở tên, mô tả hoặc kiểu tham số có thể làm thay đổi cách mô hình lựa chọn và tạo đối số.
+For Spring AI Tool Calling, recording only the framework version is insufficient. The model sees tool descriptions and schemas; small changes in names, descriptions, or parameter types can alter how the model selects tools and constructs arguments.
 
-Ví dụ, công cụ tra cứu đơn hàng có thể được khai báo như sau:
+For example, an order lookup tool might be declared as follows:
 
 ~~~java
 @Component
@@ -278,9 +278,9 @@ class OrderTools {
         this.orderQueryService = orderQueryService;
     }
 
-    @Tool(description = "Tra cứu trạng thái của một đơn hàng mà khách hàng hiện tại được phép xem")
+    @Tool(description = "Look up the status of an order that the current user is permitted to view")
     public OrderStatus getOrderStatus(
-            @ToolParam(description = "Mã đơn hàng cần tra cứu") String orderId,
+            @ToolParam(description = "Order ID to look up") String orderId,
             ToolContext toolContext) {
 
         String customerId =
@@ -291,38 +291,38 @@ class OrderTools {
 }
 ~~~
 
-Để người khác hiểu và kiểm tra cùng hợp đồng, hãy lưu hoặc tạo được các thông tin:
+So others can understand and verify the exact same contract, save or generate the following details:
 
-1. Tên tool và mô tả chính xác tại thời điểm chạy.
-2. JSON schema đầu vào, gồm kiểu dữ liệu, trường bắt buộc và ràng buộc.
-3. Cấu trúc kết quả mà callback trả về.
-4. Commit chứa implementation của tool và dịch vụ nghiệp vụ được gọi.
-5. Quyền và ngữ cảnh được truyền qua ToolContext.
-6. Ví dụ đầu vào hợp lệ, đầu vào thiếu hoặc sai định dạng, và kết quả mong đợi.
+1. Exact tool name and description at runtime.
+2. Input JSON schema, including data types, required fields, and constraints.
+3. Structure of the result returned by the callback.
+4. Commit containing the tool implementation and the invoked business service.
+5. Permissions and context passed through `ToolContext`.
+6. Examples of valid inputs, missing or malformed inputs, and expected outputs.
 
-Nếu schema được Spring AI tạo tự động từ annotation, hãy kiểm tra schema thực tế đã gửi cho model thay vì chỉ dựa vào ý định của người viết mã. Việc đổi tên tham số, mô tả, kiểu dữ liệu hoặc annotation có thể ảnh hưởng đến hợp đồng mà model nhận được.
+If schemas are auto-generated by Spring AI from annotations, inspect the actual schema sent to the model rather than relying solely on code intent. Renaming parameters, descriptions, data types, or annotations can alter the contract received by the model.
 
-ToolContext thường mang dữ liệu do ứng dụng xác định như customerId, tenantId hoặc correlation id. Ghi lại tên các trường và nguồn tạo ra chúng; không ghi giá trị bí mật hoặc dữ liệu cá nhân thật vào tài liệu công khai. Dữ liệu phân quyền vẫn phải được kiểm tra trong dịch vụ nghiệp vụ.
+`ToolContext` typically carries application-determined values such as `customerId`, `tenantId`, or correlation IDs. Document the field names and where they originate; never record secret values or real personal data in public documentation. Authorization data must still be checked inside the business service.
 
-## Chuẩn hóa dữ liệu và dịch vụ phụ thuộc
+## Standardizing data and dependent services
 
-Ví dụ có thể gọi database, hệ thống vận chuyển, API thanh toán hoặc dịch vụ nội bộ. Nếu những nguồn này thay đổi giữa các lần chạy, kết quả cũng có thể thay đổi dù model và mã nguồn không đổi.
+Examples may call databases, shipping systems, payment APIs, or internal services. If these sources change between runs, results may also change even when the model and source code stay identical.
 
-Để kiểm soát:
+To keep them under control:
 
-- Dùng dữ liệu fixture nhỏ, có tên và phiên bản rõ ràng.
-- Ghi lại migration hoặc schema database cần áp dụng trước khi chạy.
-- Dùng mock server hoặc stub response cho test cần kết quả ổn định.
-- Cố định thời gian bằng Clock được inject vào dịch vụ.
-- Cố định random seed khi thư viện hỗ trợ và khi tính ngẫu nhiên thuộc phần mã do ứng dụng kiểm soát.
-- Ghi rõ các dịch vụ thật được gọi trong bài thực hành và dữ liệu mà chúng có thể thay đổi.
-- Không dùng tài khoản production hoặc dữ liệu khách hàng thật làm fixture.
+- Use small, clearly named and versioned fixture datasets.
+- Document database migrations or schemas that must be applied before running.
+- Use mock servers or stubbed responses for tests requiring deterministic outputs.
+- Pin time using an injected `Clock` in services.
+- Pin random seeds when supported by libraries and when randomness belongs to application-controlled code.
+- Explicitly document any real services called during the exercise and what data they may mutate.
+- Never use production accounts or real customer data as fixtures.
 
-Một điểm cần tách bạch: mock một dịch vụ ngoài giúp tái lập phản hồi của dịch vụ đó, nhưng không kiểm tra được kết nối thật với nhà cung cấp. Vì vậy, nên có test dùng stub cho hành vi xác định và một nhóm integration test riêng cho kết nối thật, có giới hạn và điều kiện chạy rõ ràng.
+One distinction to keep clear: mocking an external service makes that service's response reproducible, but it does not test live connectivity with the provider. Therefore, keep stub-based tests for deterministic behavior and a separate group of integration tests for live connectivity with clear limits and execution conditions.
 
-## Tạo manifest cho mỗi ví dụ
+## Creating a manifest for each example
 
-Một file manifest nhỏ giúp người học không phải suy luận phiên bản từ nhiều nơi. Ví dụ dưới đây là mẫu tài liệu; thay các giá trị `REPLACE_...` bằng giá trị thực tế đã dùng. Không đưa secret vào file này.
+A small manifest file saves learners from piecing together versions across multiple files. The example below is a documentation template; replace `REPLACE_...` values with the actual values used. Do not place secrets in this file.
 
 ~~~yaml
 example:
@@ -370,24 +370,24 @@ example:
     result: "PASS_OR_FAIL"
 ~~~
 
-Manifest có thể đặt trong thư mục ví dụ hoặc được tạo như artifact của CI. Nên thống nhất một schema manifest cho toàn bộ module để các bài học có thể được so sánh và cập nhật nhất quán.
+The manifest can live in the example directory or be generated as a CI artifact. Standardize on one manifest schema across the entire module so lessons can be compared and updated consistently.
 
-Không ghi API key, access token, cookie, mật khẩu database, dữ liệu cá nhân hoặc toàn bộ payload production. Nếu cần tham chiếu một secret, chỉ ghi tên biến môi trường hoặc tên secret trong secret manager, chẳng hạn `OPENAI_API_KEY`, không ghi giá trị.
+Do not record API keys, access tokens, cookies, database passwords, personal data, or full production payloads. If you need to reference a secret, write only the environment variable name or secret manager key name, such as `OPENAI_API_KEY`, never its value.
 
-## Quy trình chạy lại một ví dụ
+## Workflow for re-running an example
 
-Một quy trình có thể được dùng trong README của mỗi bài:
+A workflow like the following can be placed in each lesson's README:
 
-1. Checkout đúng Git commit hoặc tag của ví dụ.
-2. Cài JDK phù hợp và xác nhận bằng `java -version`.
-3. Dùng wrapper trong repository; xác nhận phiên bản bằng `./mvnw -version` hoặc `./gradlew --version`.
-4. Cấu hình các biến môi trường cần thiết theo file mẫu, không đưa secret vào source control.
-5. Khởi tạo database và áp dụng đúng migration hoặc nạp fixture đã ghi.
-6. Chạy test không cần provider trước để kiểm tra logic nghiệp vụ và callback.
-7. Nếu bài có gọi model thật, cấu hình provider/model đã ghi trong manifest và chạy integration test tương ứng.
-8. Lưu log, dependency tree, manifest thực tế và kết quả test để người khác đối chiếu.
+1. Check out the exact Git commit or tag for the example.
+2. Install an appropriate JDK and verify with `java -version`.
+3. Use the wrapper in the repository; confirm its version with `./mvnw -version` or `./gradlew --version`.
+4. Configure required environment variables according to the template file without putting secrets into source control.
+5. Initialize the database and apply the exact migrations or load the recorded fixtures.
+6. Run provider-independent tests first to verify business logic and callbacks.
+7. If the lesson calls a live model, configure the provider/model recorded in the manifest and run the corresponding integration tests.
+8. Save logs, the dependency tree, the actual manifest, and test results for comparison.
 
-Một số lệnh hữu ích khi dùng Git và Maven:
+Useful commands when working with Git and Maven:
 
 ~~~bash
 git rev-parse HEAD
@@ -398,65 +398,64 @@ java -version
 ./mvnw -B -ntp org.apache.maven.plugins:maven-dependency-plugin:3.8.1:tree -DoutputFile=target/dependency-tree.txt
 ~~~
 
-Trên Windows, thay `./mvnw` bằng `mvnw.cmd`. Nếu working tree có thay đổi chưa commit, ghi rõ những file đã thay đổi vì Git commit không đại diện đầy đủ cho trạng thái mã nguồn được chạy.
+On Windows, replace `./mvnw` with `mvnw.cmd`. If the working tree has uncommitted changes, clearly note which files were modified because the Git commit alone does not fully represent the executed source state.
 
-## Kiểm thử để biết phần nào đã tái lập được
+## Testing to know which parts are reproducible
 
-Không nên dùng một lần gọi model thành công làm bằng chứng rằng toàn bộ ví dụ đã tái lập. Hãy chia kiểm thử theo ranh giới:
+Do not use a single successful model call as proof that the entire example is reproducible. Split tests along boundaries:
 
-**Unit test dịch vụ nghiệp vụ:** Gọi trực tiếp service với dữ liệu cố định để kiểm tra quy tắc trạng thái, quyền truy cập và kết quả. Các test này không cần model provider.
+**Business service unit tests:** Call services directly with fixed data to verify state rules, access permissions, and outputs. These tests require no model provider.
 
-**Test callback và schema:** Kiểm tra tên tool, mô tả, tham số bắt buộc, kiểu dữ liệu, dữ liệu trả về và cách xử lý đầu vào sai. Nếu schema được framework tạo, kiểm tra schema thực tế được tạo.
+**Callback and schema tests:** Verify tool names, descriptions, required parameters, data types, return payloads, and invalid-input handling. If schemas are framework-generated, verify the actual generated schema.
 
-**Test lớp điều phối:** Dùng model giả hoặc phản hồi đã ghi nhận để kiểm tra ứng dụng xử lý đúng một yêu cầu gọi tool, nhiều yêu cầu, tool không được phép, kết quả lỗi và trường hợp model trả lời mà không gọi tool.
+**Orchestration layer tests:** Use a fake model or recorded responses to verify the application properly handles a single tool call, multiple calls, disallowed tools, error results, and cases where the model answers without calling a tool.
 
-**Test tích hợp với model thật:** Chạy có kiểm soát trên provider và model đã ghi trong manifest. Kiểm tra tiêu chí như tool được chọn thuộc tập cho phép, đối số hợp lệ, quyền được thực thi và kết quả nghiệp vụ chính xác. Tránh chỉ so sánh toàn bộ câu trả lời theo chuỗi tuyệt đối.
+**Live-model integration tests:** Run in a controlled manner against the provider and model recorded in the manifest. Verify criteria such as whether the chosen tool belongs to the allowed set, arguments are valid, permissions are enforced, and business results are accurate. Avoid asserting exact string equality over the entire prose answer.
 
-**Test tích hợp với dịch vụ ngoài:** Dùng stub cho test lặp lại thường xuyên; dành test kết nối thật cho môi trường phù hợp và ghi lại thời điểm, endpoint, dữ liệu thử nghiệm.
+**External service integration tests:** Use stubs for frequent repeated tests; reserve live connectivity tests for suitable environments and record timestamps, endpoints, and test data.
 
-Có thể lưu một bộ fixture đã làm sạch gồm input hội thoại, danh sách tool/schema, tool call do model trả về, kết quả callback và câu trả lời cuối. Replay tool call đã lưu giúp kiểm tra callback và lớp điều phối. Nó không chứng minh rằng model sẽ tự chọn cùng tool khi nhận lại câu hỏi; muốn đánh giá việc lựa chọn, vẫn cần test model và kiểm tra theo tiêu chí.
+You can store a sanitized fixture suite containing conversation inputs, tool/schema lists, model-returned tool calls, callback outputs, and final answers. Replaying saved tool calls tests callbacks and the orchestration layer. It does not prove the model will independently choose the same tool given the same question again; evaluating tool selection still requires testing the model against explicit criteria.
 
-## Xử lý khác biệt giữa các lần chạy
+## Troubleshooting differences across runs
 
-Khi một ví dụ chạy khác với tài liệu, hãy so sánh theo thứ tự:
+When an example behaves differently from the documentation, compare items in this order:
 
-- Git commit và trạng thái working tree có giống nhau không?
-- JDK, wrapper và phiên bản build tool có giống nhau không?
-- Spring Boot, Spring AI, plugin và dependency tree có giống nhau không?
-- Profile, locale, timezone và biến môi trường có giống nhau không?
-- Database, fixture, migration, thời gian và phản hồi dịch vụ ngoài có giống nhau không?
-- Provider, endpoint, model snapshot, API version và tham số sinh có giống nhau không?
-- Prompt, tool description, schema và implementation callback có thay đổi không?
+- Are the Git commit and working tree status identical?
+- Are the JDK, wrapper, and build tool version identical?
+- Are Spring Boot, Spring AI, plugins, and the dependency tree identical?
+- Are the profile, locale, timezone, and environment variables identical?
+- Are the database, fixtures, migrations, time, and external service responses identical?
+- Are the provider, endpoint, model snapshot, API version, and generation parameters identical?
+- Have prompts, tool descriptions, schemas, or callback implementations changed?
 
-Một số dấu hiệu thường gặp:
+Common symptoms:
 
-| Dấu hiệu | Nguyên nhân có thể | Cách kiểm tra |
+| Symptom | Possible cause | How to check |
 |---|---|---|
-| Không tìm thấy class hoặc method sau khi cập nhật | Module hoặc API không tương thích | So sánh Spring Boot, Spring AI và dependency tree |
-| Ứng dụng không tạo được ChatModel bean | Thiếu starter, cấu hình provider hoặc dependency bị lệch | Kiểm tra starter, profile và auto-configuration report |
-| Model không chọn tool như ví dụ | Model, prompt, mô tả hoặc schema khác | So sánh request, tool schema và model metadata |
-| Callback nhận đối số sai hoặc thiếu | Schema chưa rõ hoặc model tạo dữ liệu không hợp lệ | Kiểm tra JSON schema và validation ở ứng dụng |
-| Test cho kết quả khác theo thời gian | Clock, database hoặc API ngoài thay đổi | Dùng Clock cố định, fixture và stub |
-| Build khác nhau giữa máy | JDK, wrapper, plugin hoặc dependency resolve khác | So sánh version output và dependency tree |
+| Class or method not found after updating | Incompatible modules or APIs | Compare Spring Boot, Spring AI, and the dependency tree |
+| Application cannot create `ChatModel` bean | Missing starter, provider config, or drifted dependencies | Check starter, profile, and auto-configuration report |
+| Model does not select the tool as in the example | Different model, prompt, description, or schema | Compare request, tool schema, and model metadata |
+| Callback receives wrong or missing arguments | Unclear schema or model produced invalid data | Check JSON schema and application-side validation |
+| Tests produce different results over time | Clock, database, or external API changed | Use an injected fixed `Clock`, fixtures, and stubs |
+| Builds differ across machines | Different JDK, wrapper, plugins, or resolved dependencies | Compare version outputs and dependency trees |
 
-Khi nâng cấp phiên bản, thay đổi có kiểm soát từng nhóm: cập nhật Spring Boot hoặc Spring AI, kiểm tra ma trận tương thích, resolve dependency, chạy test, cập nhật manifest rồi mới chuyển sang thay đổi khác. Ghi ngày nâng cấp, lý do, thay đổi API và kết quả kiểm chứng để người học biết ví dụ đang dùng bộ phiên bản nào.
+When upgrading versions, make controlled changes one group at a time: update Spring Boot or Spring AI, verify the compatibility matrix, resolve dependencies, run tests, update the manifest, and only then move on to the next change. Record the upgrade date, rationale, API changes, and verification results so learners know which version set the example uses.
 
-## Checklist trước khi công bố ví dụ
+## Pre-publication checklist for examples
 
-- [ ] Đã ghi Git commit hoặc tag và trạng thái working tree.
-- [ ] Đã khóa JDK, Spring Boot, Spring AI và Maven/Gradle wrapper.
-- [ ] Đã lưu cấu hình build và dependency tree hoặc lockfile phù hợp.
-- [ ] Đã ghi provider, endpoint, model ID, API version và tham số sinh.
-- [ ] Đã ghi prompt, tool description, schema và phiên bản callback.
-- [ ] Đã cố định fixture, migration, clock và dịch vụ ngoài cần thiết.
-- [ ] Đã tách test nghiệp vụ, test callback, test điều phối và test model thật.
-- [ ] Đã loại bỏ secret và dữ liệu cá nhân khỏi tài liệu, log và fixture.
-- [ ] Đã ghi lệnh chạy lại và kết quả kiểm thử thực tế.
-- [ ] Đã nêu rõ phần nào tái lập được và phần nào còn phụ thuộc provider.
+- [ ] Recorded Git commit or tag and working tree status.
+- [ ] Locked JDK, Spring Boot, Spring AI, and Maven/Gradle wrapper.
+- [ ] Saved build configuration and matching dependency tree or lockfile.
+- [ ] Recorded provider, endpoint, model ID, API version, and generation parameters.
+- [ ] Recorded prompts, tool descriptions, schemas, and callback revision.
+- [ ] Fixed fixtures, migrations, clock, and external services as needed.
+- [ ] Separated business tests, callback tests, orchestration tests, and live-model tests.
+- [ ] Stripped secrets and personal data from docs, logs, and fixtures.
+- [ ] Recorded re-run commands and actual test results.
+- [ ] Clearly stated which parts are reproducible and which remain provider-dependent.
 
-## Ghi nhớ khi thiết lập dự án
+## Key takeaways for project setup
 
-Một ví dụ có thể tái lập cần mô tả chính xác trạng thái đã chạy: mã nguồn nào, JDK nào, framework và dependency nào, cấu hình nào, model nào, tool schema nào và dữ liệu nào. BOM và wrapper giúp kiểm soát phiên bản; manifest và fixture giúp lưu lại điều kiện; test theo từng ranh giới giúp xác định phần nào hoạt động ổn định.
+A reproducible example must describe the exact state that ran: which source code, which JDK, which framework and dependencies, which configuration, which model, which tool schemas, and which data. BOMs and wrappers control versions; manifests and fixtures preserve conditions; boundary-specific tests pinpoint which parts behave reliably.
 
-Với Spring AI Tool Calling, hãy đặc biệt lưu lại model metadata và schema tool tại thời điểm thực thi. Khi provider thay đổi model hoặc cách phục vụ, bạn vẫn có thể tái hiện phần xử lý nghiệp vụ, replay callback và so sánh hành vi theo tiêu chí rõ ràng. Đó là nền tảng để ví dụ có thể được học, kiểm tra và bảo trì qua nhiều lần cập nhật.
-
+For Spring AI Tool Calling, take special care to record model metadata and tool schemas at execution time. When providers update models or serving behavior, you can still reproduce business processing, replay callbacks, and compare behavior against clear criteria. That is the foundation enabling examples to be learned from, verified, and maintained across updates.

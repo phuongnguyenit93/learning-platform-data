@@ -1,12 +1,12 @@
-# Khóa trùng, ID null và khác biệt giữa kiểu nguyên thủy với kiểu bao
+# Duplicate Keys, Null IDs, and Differences Between Primitive and Wrapper Types
 
-Trong Spring Data KeyValue, ID của entity được dùng làm key để định vị value bên trong một keyspace. Vì vậy, hai entity có cùng ID trong cùng keyspace sẽ cạnh tranh cùng một vị trí lưu trữ. ID null cũng gây vấn đề vì hệ thống không có giá trị định danh ổn định để tạo key. Khi chọn kiểu ID, cần hiểu thêm khác biệt giữa kiểu nguyên thủy như `long` và kiểu bao như `Long`: kiểu nguyên thủy luôn có giá trị mặc định, còn kiểu bao có thể biểu diễn trạng thái chưa được gán.
+In Spring Data KeyValue, an entity's ID serves as the key to locate a value inside a keyspace. Therefore, two entities with the same ID in the same keyspace compete for the same storage slot. Null IDs also cause issues because the system lacks a stable identifier value to construct a key. When choosing an ID type, you also need to understand the difference between primitive types like `long` and wrapper types like `Long`: primitives always carry a default value, whereas wrapper types can represent an unassigned state.
 
-Với module `SPRING_DATA_KEY_VALUE`, các quy tắc này ảnh hưởng trực tiếp tới cách Repository xác định entity mới hay đã tồn tại, cách `save` lựa chọn thao tác ghi, và cách `KeyValueTemplate` cùng adapter xử lý trùng key. `MapKeyValueAdapter` lưu dữ liệu trong bộ nhớ, nhưng quy tắc định danh theo keyspace và ID vẫn cần được thiết kế rõ ràng.
+In the `SPRING_DATA_KEY_VALUE` module, these rules directly affect how a Repository determines whether an entity is new or existing, how `save` chooses the write operation, and how `KeyValueTemplate` and adapters handle duplicate keys. `MapKeyValueAdapter` stores data in memory, yet identity rules around keyspace and ID still require clear design.
 
-## 1. ID định danh một entity trong keyspace
+## 1. IDs Identify an Entity Within a Keyspace
 
-Spring Data nhận diện thuộc tính ID qua `@Id`. Keyspace xác định nhóm dữ liệu, còn ID xác định một value trong nhóm đó. Có thể hình dung địa chỉ của một entity là cặp `(keyspace, id)`:
+Spring Data recognizes the ID property via `@Id`. The keyspace identifies the data group, while the ID identifies a value within that group. You can picture an entity's address as the pair `(keyspace, id)`:
 
 ```text
 customers
@@ -17,9 +17,9 @@ orders
   C-100 -> Order(id=C-100, total=1250000)
 ```
 
-ID `C-100` xuất hiện ở cả `customers` và `orders` không nhất thiết là xung đột vì hai entity thuộc hai keyspace khác nhau. Nhưng hai `Customer` cùng dùng ID `C-100` trong keyspace `customers` sẽ trỏ tới cùng một vị trí logic.
+The ID `C-100` appearing in both `customers` and `orders` is not necessarily a conflict because the two entities belong to different keyspaces. However, two `Customer` instances sharing ID `C-100` in the `customers` keyspace point to the same logical slot.
 
-Ví dụ entity:
+Entity example:
 
 ```java
 import org.springframework.data.annotation.Id;
@@ -51,40 +51,40 @@ public class Customer {
 }
 ```
 
-`@KeySpace("customers")` xác định keyspace cho entity; `@Id` đánh dấu thuộc tính được dùng làm định danh. Nếu không chỉ định keyspace tường minh, quy tắc mặc định của mapping context/adapter sẽ quyết định keyspace. Không nên tự suy luận keyspace từ tên bảng SQL hay tên repository.
+`@KeySpace("customers")` defines the keyspace for the entity; `@Id` marks the property used as the identifier. If no explicit keyspace is specified, the mapping context/adapter's default rules determine the keyspace. Do not infer keyspaces from SQL table names or repository names.
 
-## 2. Hai entity cùng ID có thể ghi đè cùng một value
+## 2. Two Entities with the Same ID Can Overwrite the Same Value
 
-Xét hai đối tượng:
+Consider two objects:
 
 ```java
 Customer first = new Customer("C-100", "Linh");
 Customer second = new Customer("C-100", "Minh");
 ```
 
-Cả hai có cùng keyspace `customers` và cùng ID `C-100`. Nếu thao tác ghi là một phép cập nhật/đặt value theo key, lần ghi sau có thể thay value trước đó. Hệ thống không tự tạo một bản ghi thứ hai chỉ vì hai object Java khác nhau.
+Both share the `customers` keyspace and the ID `C-100`. If the write operation updates or puts a value by key, the second write can replace the previous value. The system does not automatically create a second record just because there are two distinct Java objects.
 
-Điều này đặc biệt quan trọng khi dùng `save`. Với repository KeyValue thông thường, `save` dựa vào thông tin entity để xác định entity mới hay đã tồn tại: entity mới được chuyển qua thao tác insert; entity đã có ID được chuyển qua thao tác update. Do đó, hai object có cùng ID khác null thường được xem là cùng một định danh và thao tác save sau có thể cập nhật value đang nằm ở key đó.
+This is especially important when using `save`. With a typical KeyValue repository, `save` relies on entity information to determine whether an entity is new or existing: new entities go through an insert operation; entities that already have an ID go through an update operation. Consequently, two objects sharing the same non-null ID are generally treated as the same identity, and a subsequent `save` may update the value sitting at that key.
 
-### Phân biệt `insert`, `update` và `save`
+### Distinguishing `insert`, `update`, and `save`
 
-| Thao tác | Ý nghĩa | Hành vi với key đã tồn tại |
+| Operation | Meaning | Behavior on an Existing Key |
 |---|---|---|
-| `insert` | Thêm một entity mới với định danh chưa được dùng | Theo hợp đồng insert của KeyValueTemplate, key đã tồn tại được xem là trùng và có thể phát sinh `DuplicateKeyException` |
-| `update` | Ghi nội dung mới cho định danh đã xác định | Value ở key tương ứng được thay bằng entity được cập nhật |
-| Repository `save` | Chọn insert hoặc update dựa trên trạng thái mới/cũ của entity | Nếu entity được nhận diện là cũ, save đi theo nhánh update; không phải cơ chế phát hiện hai object Java có cùng ID |
+| `insert` | Adds a new entity with an unused identifier | Per `KeyValueTemplate`'s insert contract, an existing key is treated as a duplicate and may throw `DuplicateKeyException` |
+| `update` | Writes new content for a known identifier | The value at the corresponding key is replaced with the updated entity |
+| Repository `save` | Chooses insert or update based on the entity's new/existing state | If the entity is recognized as existing, `save` takes the update branch; it is not a mechanism for detecting two Java objects with the same ID |
 
-Vì vậy, cần phân biệt hai tình huống: gọi `insert` vào một key đã có dữ liệu là vi phạm ngữ nghĩa thêm mới; gọi `save` với một entity có ID đã được gán thường là yêu cầu lưu/cập nhật value tại ID đó. Nếu nghiệp vụ cần từ chối mọi lần ghi trùng, hãy dùng thao tác thêm mới phù hợp và xác minh adapter/backend bảo đảm tính duy nhất theo yêu cầu.
+Therefore, distinguish two scenarios: calling `insert` on a key that already holds data violates insert semantics; calling `save` with an entity that already has an assigned ID is typically a request to store/update the value at that ID. If the business requires rejecting every duplicate write, use the appropriate insert operation and verify that the adapter/backend enforces uniqueness as required.
 
-Một bước `exists` hoặc `findById` trước khi ghi có thể giúp hiển thị thông báo thân thiện, nhưng kiểm tra rồi ghi là hai thao tác riêng. Khi có nhiều luồng cùng ghi, cả hai có thể cùng thấy key chưa tồn tại. Bảo đảm chống trùng trong môi trường đồng thời cần thao tác nguyên tử hoặc constraint do backend cung cấp; không nên coi một lần kiểm tra ở tầng service là ràng buộc duy nhất tuyệt đối.
+Running `exists` or `findById` before writing can help display a friendly error message, but check-then-write consists of two separate operations. Under concurrent writes, both threads may observe that the key does not exist yet. Preventing duplicates under concurrency requires atomic operations or backend-enforced constraints; do not treat a service-layer check as an absolute uniqueness guarantee.
 
-## 3. ID null không phải một chiến lược định danh
+## 3. A Null ID Is Not an Identity Strategy
 
-ID null có nghĩa entity chưa mang giá trị định danh. Khi Repository cần quyết định entity mới hay cũ, giá trị null thường được dùng để nhận diện entity mới. Nhưng điều đó không có nghĩa mọi adapter tự động sinh ID.
+A null ID means the entity does not yet carry an identifier value. When a Repository needs to decide whether an entity is new or existing, `null` is commonly used to detect a new entity. However, that does not mean every adapter automatically generates IDs.
 
-Với thao tác insert entity, Spring Data cần lấy ID để kết hợp với keyspace và xác định vị trí ghi. Nếu ID vẫn null, thao tác có thể bị từ chối vì không thể tạo key hợp lệ theo hợp đồng lưu trữ. `MapKeyValueAdapter` không nên được xem là bộ sinh ID chung cho mọi entity.
+For an entity insert operation, Spring Data needs an ID to combine with the keyspace and determine the write location. If the ID remains `null`, the operation may be rejected because a valid key cannot be formed under the storage contract. `MapKeyValueAdapter` should not be assumed to act as a universal ID generator for all entities.
 
-Một cách đơn giản là ứng dụng gán ID trước khi gọi `save`:
+A simple approach is for the application to assign the ID before calling `save`:
 
 ```java
 import java.util.UUID;
@@ -97,28 +97,28 @@ Customer customer = new Customer(
 customerRepository.save(customer);
 ```
 
-Với cách này, ID đã tồn tại trên entity trước khi Repository chọn nhánh insert/update. Nếu ứng dụng dùng một bộ sinh ID khác, cần bảo đảm ID được gán đúng thời điểm và không va chạm trong phạm vi keyspace.
+With this approach, the ID already exists on the entity before the Repository chooses between insert and update. If the application uses another ID generator, ensure the ID is assigned at the right time and does not collide within the keyspace.
 
-### Đừng nhầm ID null với chuỗi rỗng hoặc số 0
+### Do Not Confuse a Null ID with an Empty String or Zero
 
-`null`, `""`, `0` và `"0"` là các giá trị khác nhau. Nếu ID là chuỗi, chuỗi rỗng vẫn là một giá trị đã được gán; nếu ID là kiểu số, số 0 vẫn là một giá trị số. Việc một giá trị có được xem là “mới” hay không phụ thuộc kiểu ID và chiến lược xác định trạng thái mới của Spring Data.
+`null`, `""`, `0`, and `"0"` are different values. If the ID is a string, an empty string is still an assigned value; if the ID is numeric, `0` is still a numeric value. Whether a value is treated as "new" depends on the ID type and Spring Data's new-entity detection strategy.
 
-Không nên dùng chuỗi rỗng hoặc số 0 làm ký hiệu chưa gán ID trừ khi ứng dụng đã định nghĩa và kiểm soát rõ quy tắc đó. Hãy dùng `null` với kiểu bao khi cần biểu diễn trạng thái chưa có ID, rồi gán một ID hợp lệ trước khi lưu.
+Do not use an empty string or `0` as an unassigned-ID marker unless the application explicitly defines and controls that convention. Use `null` with wrapper types when representing an unassigned ID, then assign a valid ID before saving.
 
-## 4. Kiểu nguyên thủy và kiểu bao có trạng thái mặc định khác nhau
+## 4. Primitive and Wrapper Types Have Different Default States
 
-Trong Java, kiểu nguyên thủy không thể nhận `null`. Một thuộc tính `long` chưa được gán có giá trị mặc định `0`. Kiểu bao `Long` có thể là `null` cho đến khi ứng dụng gán giá trị.
+In Java, primitive types cannot hold `null`. An unassigned `long` property defaults to `0`. The wrapper type `Long` can remain `null` until the application assigns a value.
 
-| Khai báo ID | Giá trị mặc định của field | Có thể biểu diễn chưa gán bằng `null`? |
+| ID Declaration | Default Field Value | Can Represent Unassigned with `null`? |
 |---|---:|---|
-| `long id` | `0L` | Không |
-| `Long id` | `null` | Có |
-| `int id` | `0` | Không |
-| `Integer id` | `null` | Có |
-| `String id` | `null` | Có |
-| `UUID id` | `null` | Có |
+| `long id` | `0L` | No |
+| `Long id` | `null` | Yes |
+| `int id` | `0` | No |
+| `Integer id` | `null` | Yes |
+| `String id` | `null` | Yes |
+| `UUID id` | `null` | Yes |
 
-Ví dụ với kiểu nguyên thủy:
+Example with a primitive type:
 
 ```java
 @KeySpace("legacy-customers")
@@ -131,9 +131,9 @@ public class LegacyCustomer {
 }
 ```
 
-Một object mới tạo bằng constructor mặc định có `id == 0L`, dù ứng dụng chưa chủ động gán ID. Theo chiến lược xác định entity mới mặc định của Spring Data, giá trị số 0 trên thuộc tính ID nguyên thủy thường được xem là dấu hiệu entity mới.
+A newly constructed object using the default constructor has `id == 0L`, even though the application has not actively assigned an ID. Under Spring Data's default new-entity detection strategy, a value of `0` on a primitive ID property is typically treated as indicating a new entity.
 
-Với kiểu bao:
+With a wrapper type:
 
 ```java
 @KeySpace("customers")
@@ -146,19 +146,19 @@ public class CustomerRecord {
 }
 ```
 
-Object mới có `id == null`, nên trạng thái chưa được gán có thể được biểu diễn trực tiếp. Sau khi gán `id = 0L`, đây là một ID có giá trị; nó không còn tương đương với `null`.
+A new object has `id == null`, so the unassigned state can be represented directly. Once `id = 0L` is assigned, that is a populated ID; it is no longer equivalent to `null`.
 
-### Hệ quả khi ID bằng 0
+### Consequences When ID Equals 0
 
-Với ID kiểu nguyên thủy, `0` là giá trị mặc định và thường được Spring Data xem là dấu hiệu entity mới theo chiến lược mặc định. Nếu miền nghiệp vụ cho phép ID số 0 là một định danh hợp lệ, điều này có thể gây nhầm lẫn: entity có thể liên tục bị phân loại là mới thay vì đã tồn tại.
+With a primitive ID, `0` is the default value and is typically treated by Spring Data as indicating a new entity under the default strategy. If the business domain allows numeric ID `0` as a valid identifier, this can cause confusion: the entity may repeatedly be classified as new rather than existing.
 
-Kiểu bao `Long` cho phép phân biệt rõ `null` (chưa gán) với `0L` (ID hợp lệ). Đây là một lý do thực tế để ưu tiên kiểu bao khi ID có thể được sinh sau khi tạo object hoặc khi số 0 có ý nghĩa nghiệp vụ.
+The wrapper type `Long` clearly distinguishes `null` (unassigned) from `0L` (valid ID). This is a practical reason to prefer wrapper types when IDs may be generated after object construction or when `0` carries business meaning.
 
-Lưu ý: Spring Data có thể sử dụng `@Version` hoặc entity tự triển khai `Persistable` để xác định trạng thái mới theo chiến lược khác. Khi có các cơ chế này, cần kiểm tra chiến lược thực tế thay vì chỉ nhìn ID. Quy tắc ID null/primitive zero mô tả cách xác định phổ biến mặc định.
+Note: Spring Data can use `@Version` or an entity implementing `Persistable` to determine newness via a different strategy. When these mechanisms are present, check the active strategy rather than looking solely at the ID. The null/primitive-zero ID rule describes the common default detection behavior.
 
-## 5. Ví dụ Repository và cách ID ảnh hưởng đến `save`
+## 5. Repository Example and How IDs Affect `save`
 
-Repository có thể khai báo như sau:
+A repository can be declared as follows:
 
 ```java
 import org.springframework.data.repository.CrudRepository;
@@ -168,19 +168,19 @@ public interface CustomerRecordRepository
 }
 ```
 
-Với entity dùng `Long`:
+With an entity using `Long`:
 
 ```java
 CustomerRecord customer = new CustomerRecord();
 customer.setName("Linh");
 
-// id đang null: entity thường được nhận diện là mới.
-// Ứng dụng cần gán ID trước khi thao tác insert nếu không có cơ chế sinh ID.
+// id is currently null: the entity is typically recognized as new.
+// The application needs to assign an ID before the insert operation if no ID generator is configured.
 customer.setId(100L);
 customerRecordRepository.save(customer);
 ```
 
-Khi tải entity và thay đổi thuộc tính:
+When loading the entity and changing a property:
 
 ```java
 CustomerRecord existing = customerRecordRepository.findById(100L)
@@ -190,46 +190,45 @@ existing.setName("Linh Nguyen");
 customerRecordRepository.save(existing);
 ```
 
-ID vẫn là `100L`, nên Repository xem đây là entity đã có định danh và đi theo nhánh update. Nếu một object khác được tạo với ID `100L` rồi gọi `save`, nó cũng trỏ tới cùng keyspace/key. Nếu mục tiêu là thêm bản ghi mới, cần cấp ID mới.
+The ID remains `100L`, so the Repository sees this as an entity that already has an identifier and takes the update branch. If a different object is created with ID `100L` and passed to `save`, it also targets the same keyspace/key. If the goal is to add a new record, a new ID must be allocated.
 
-Các đoạn mã trên minh họa luồng khái niệm; constructor, getter/setter và cấu hình repository cần được bổ sung theo cấu trúc ứng dụng thực tế.
+The snippets above illustrate the conceptual flow; constructors, getters/setters, and repository configuration should be filled in according to your actual application structure.
 
-## 6. Quy tắc thiết kế ID an toàn
+## 6. Rules for Safe ID Design
 
-Khi thiết kế entity KeyValue, hãy xác định rõ các quy tắc sau:
+When designing a KeyValue entity, clearly define the following rules:
 
-1. **Phạm vi duy nhất:** ID có duy nhất trong một keyspace hay phải duy nhất trên toàn ứng dụng? KeyValue thường định vị theo cặp keyspace và ID; nếu cần phạm vi rộng hơn, phải thiết kế namespace hoặc quy tắc ID tương ứng.
-2. **Thời điểm sinh ID:** ID được tạo tại ứng dụng, tại một dịch vụ ID, hay bởi backend? Chỉ dựa vào cơ chế đã cấu hình và kiểm thử.
-3. **Giá trị chưa gán:** chọn kiểu bao nếu cần biểu diễn trạng thái chưa có ID; tránh dùng giá trị mặc định của primitive như một sentinel không được kiểm soát.
-4. **Hành vi khi trùng:** quyết định trường hợp trùng phải bị từ chối hay được cập nhật; chọn `insert` hoặc `save` theo ngữ nghĩa nghiệp vụ.
-5. **Tính đồng thời:** nếu nhiều tiến trình có thể cấp hoặc ghi cùng ID, cần cơ chế tạo ID ít va chạm và bảo đảm uniqueness nguyên tử ở backend nếu nghiệp vụ yêu cầu.
-6. **Tính ổn định:** sau khi lưu, không thay ID của entity một cách tùy tiện. Đổi ID thực chất là di chuyển value từ key cũ sang key mới và có thể cần cập nhật tham chiếu liên quan.
+1. **Uniqueness scope:** Is the ID unique within a single keyspace or across the entire application? KeyValue typically locates records by keyspace and ID; if a broader scope is needed, design namespaces or ID rules accordingly.
+2. **ID generation timing:** Is the ID created in the application, in an ID service, or by the backend? Rely only on mechanisms that are configured and tested.
+3. **Unassigned values:** Choose wrapper types if you need to represent an unassigned ID; avoid relying on primitive defaults as an unmanaged sentinel.
+4. **Duplicate behavior:** Decide whether duplicates should be rejected or updated; choose `insert` or `save` according to business semantics.
+5. **Concurrency:** If multiple processes can allocate or write the same ID, use a low-collision ID generation mechanism and atomic uniqueness enforcement in the backend if required by the business.
+6. **Stability:** After saving, do not arbitrarily change an entity's ID. Changing an ID effectively moves the value from an old key to a new key and may require updating related references.
 
-UUID thường phù hợp khi muốn sinh ID ở ứng dụng mà không cần bộ đếm trung tâm. ID số tăng dần có thể thuận tiện khi cần thứ tự hoặc hiển thị ngắn, nhưng việc cấp phát an toàn giữa nhiều instance cần một cơ chế phối hợp. Dù chọn kiểu nào, vẫn phải xác định phạm vi duy nhất và cách xử lý va chạm.
+UUIDs are usually suitable when you want to generate IDs in the application without a centralized counter. Incrementing numeric IDs can be convenient when ordering or short display values are needed, but safe allocation across multiple instances requires a coordination mechanism. Regardless of the type chosen, always define the uniqueness scope and collision handling.
 
-## 7. Kiểm thử khóa trùng, null và kiểu ID
+## 7. Testing Duplicate Keys, Nulls, and ID Types
 
-Nên kiểm thử các trường hợp sát với quy tắc định danh của ứng dụng:
+Test cases that align closely with your application's identity rules:
 
-| Trường hợp | Điều cần xác nhận |
+| Case | What to Verify |
 |---|---|
-| Hai entity cùng ID, cùng keyspace | Lần insert thứ hai được xử lý theo ngữ nghĩa duplicate; save/update có thể thay value hiện tại |
-| Hai entity cùng ID, khác keyspace | Không bị nhầm thành cùng một địa chỉ lưu trữ nếu adapter phân tách keyspace đúng |
-| Entity có ID null | Repository nhận diện trạng thái mới; thao tác insert không âm thầm tạo một định danh không mong muốn |
-| Entity có ID kiểu `Long` bằng `0L` | Giá trị 0 được xử lý như ID đã gán theo chiến lược mặc định |
-| Entity có ID kiểu `long` chưa gán | Giá trị mặc định 0 được tính đến trong chiến lược xác định entity mới |
-| Hai luồng cùng cấp một ID | Backend có bảo đảm chống ghi trùng nguyên tử theo yêu cầu không |
-| Đổi ID sau khi đã lưu | Ứng dụng xử lý key cũ, key mới và các tham chiếu liên quan ra sao |
+| Two entities with the same ID, same keyspace | Second insert is handled per duplicate semantics; save/update may replace the current value |
+| Two entities with the same ID, different keyspaces | Not confused as the same storage slot if the adapter isolates keyspaces properly |
+| Entity with a null ID | Repository detects the new state; insert does not silently fabricate an unintended identifier |
+| Entity with `Long` ID equal to `0L` | Value `0` is handled as an assigned ID under the default strategy |
+| Entity with unassigned `long` ID | Default value `0` is accounted for in the new-entity detection strategy |
+| Two threads allocating the same ID | Whether the backend enforces atomic duplicate-write protection as required |
+| Changing ID after saving | How the application handles the old key, new key, and related references |
 
-Với `MapKeyValueAdapter`, các bài kiểm thử có thể xác nhận hành vi trong bộ nhớ của adapter đang dùng. Chúng không chứng minh rằng một adapter khác có cùng cách xử lý duplicate, transaction hay đồng bộ giữa nhiều instance. Cần kiểm thử lại trên backend thực tế trước khi dựa vào các bảo đảm đó.
+With `MapKeyValueAdapter`, tests confirm the in-memory behavior of the adapter in use. They do not prove that another adapter handles duplicates, transactions, or multi-instance synchronization the same way. Re-test against the actual backend before relying on those guarantees.
 
-## 8. Ghi nhớ
+## 8. Key Takeaways
 
-- Địa chỉ logic của entity là cặp `(keyspace, id)`; trùng ID trong cùng keyspace có thể ghi vào cùng một vị trí.
-- `insert` mang ngữ nghĩa thêm mới và có thể báo `DuplicateKeyException` khi key đã tồn tại; `update` thay value; Repository `save` chọn nhánh dựa trên trạng thái mới/cũ.
-- ID null thường biểu thị entity mới, nhưng không có nghĩa mọi adapter tự sinh ID. Hãy cấp ID trước khi lưu nếu không cấu hình cơ chế sinh ID.
-- `long` và `int` không thể null, có giá trị mặc định 0; `Long` và `Integer` có thể null. Theo chiến lược mặc định, primitive numeric ID bằng 0 thường được xem là mới.
-- Kiểu bao giúp phân biệt rõ ID chưa gán với ID hợp lệ bằng 0. Cân nhắc dùng `Long`, `Integer`, `String` hoặc `UUID` khi cần trạng thái chưa gán.
-- `@Version` hoặc `Persistable` có thể thay đổi cách xác định entity mới; cần xác minh chiến lược đang áp dụng.
-- Kiểm tra tồn tại trước khi ghi không thay thế cho bảo đảm nguyên tử chống trùng của backend khi có ghi đồng thời.
-
+- An entity's logical address is the `(keyspace, id)` pair; duplicate IDs within the same keyspace can write to the same slot.
+- `insert` carries insert semantics and may throw `DuplicateKeyException` when a key already exists; `update` replaces the value; Repository `save` selects a branch based on new/existing state.
+- A null ID typically denotes a new entity, but that does not mean every adapter auto-generates IDs. Assign an ID before saving if no ID generation mechanism is configured.
+- `long` and `int` cannot be null and default to `0`; `Long` and `Integer` can be null. Under the default strategy, a primitive numeric ID of `0` is typically treated as new.
+- Wrapper types clearly distinguish an unassigned ID from a valid ID of `0`. Consider `Long`, `Integer`, `String`, or `UUID` when an unassigned state is needed.
+- `@Version` or `Persistable` can change how new entities are detected; verify which strategy is in effect.
+- Checking existence before writing is not a substitute for atomic duplicate protection in the backend under concurrent writes.

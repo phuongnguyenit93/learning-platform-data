@@ -1,76 +1,76 @@
-# Kiểm soát tăng trưởng số hội thoại và dung lượng kho lưu trữ
+# Controlling Growth of Conversation Count and Storage Capacity
 
-Một chatbot thử nghiệm có vài chục cuộc hội thoại thường hoạt động tốt với **ChatMemory** và repository lưu trong RAM. Nhưng khi triển khai cho hàng nghìn người dùng, số lượng conversation ID tăng mỗi ngày; ngoài Message của những lượt mới, hệ thống còn có thể lưu transcript đầy đủ, dữ kiện ngữ nghĩa trong **Vector Store**, sự kiện của **Session Memory**, log, trace và bản sao lưu. Nếu không đo lường và áp dụng vòng đời dữ liệu, ứng dụng có thể tăng chi phí lưu trữ ngay cả khi mỗi cuộc hội thoại chỉ giữ một cửa sổ nhỏ.
+A prototype chatbot with a few dozen conversations usually works fine with **ChatMemory** and an in-memory repository. Yet once deployed to thousands of users, the number of conversation IDs grows daily; beyond Messages from recent turns, the system may also persist full transcripts, semantic facts in a **Vector Store**, **Session Memory** events, logs, traces, and backups. Without measuring and enforcing data lifecycles, storage costs can escalate even when each conversation retains only a small window.
 
-Bài học thuộc chương **Hiệu năng và giám sát** của module **SPRING_AI_MEMORY_ADVISORS**. Chúng ta sẽ thiết kế chỉ số theo dõi **số hội thoại đang hoạt động, số hội thoại mới, số Message, dung lượng kho lưu trữ và tốc độ tăng trưởng**, thực hành ước lượng dung lượng, quản lý retention/TTL, và bảo vệ tính nhất quán khi dọn dữ liệu. Những nguyên tắc này áp dụng cho **ChatClient**, **MessageChatMemoryAdvisor**, **ChatMemoryRepository**, bộ nhớ ngữ nghĩa qua Vector Store và kiến trúc mới dùng Session Memory.
+This lesson belongs to the **Performance and Monitoring** chapter of the **SPRING_AI_MEMORY_ADVISORS** module. We will design metrics tracking **active conversations, new conversations, Message counts, storage footprint, and growth rate**, practice capacity estimation, manage retention/TTL, and protect consistency during data cleanup. These principles apply to **ChatClient**, **MessageChatMemoryAdvisor**, **ChatMemoryRepository**, semantic memory via Vector Store, and the newer Session Memory architecture.
 
-**Mục tiêu chính:** kiểm soát tăng trưởng ở **toàn hệ thống**, không chỉ giới hạn vài Message trong một Prompt; giảm chi phí nhưng vẫn giữ đúng quyền riêng tư, khả năng truy xuất, thứ tự lượt và yêu cầu xóa của người dùng.
+**Primary goal:** control growth **system-wide**, not merely capping a few Messages in a Prompt; lower costs while preserving privacy, retrievability, turn order, and user deletion requests.
 
-> **Bối cảnh phiên bản:** Spring AI 1.x dùng ChatMemory/ChatMemoryRepository và các Memory Advisor; theo tài liệu Spring AI hiện hành, nhóm API này được đánh dấu deprecated từ **2.1.0**, hướng thay thế là **Session Memory**. Session giữ event log và xây Prompt từ một active view. Bài trình bày cả hai mô hình và ghi rõ những chính sách không được mặc định là tính năng có sẵn của một repository.
+> **Version context:** Spring AI 1.x uses `ChatMemory`/`ChatMemoryRepository` and Memory Advisors; per current Spring AI documentation, this API group is marked deprecated as of **2.1.0**, replaced by **Session Memory**. Session stores an event log and builds Prompts from an active view. This lesson covers both models and clarifies which policies are not built-in features of a repository by default.
 
-## 1. Vấn đề tăng trưởng xuất hiện từ đâu?
+## 1. Where Does Growth Come From?
 
-Xét một ứng dụng hỗ trợ nhiều tổ chức:
+Consider a multi-organization support application:
 
 ~~~text
-Ngày 1:
-  100 người dùng
-  150 conversation
-  1.000 Message
+Day 1:
+  100 users
+  150 conversations
+  1,000 Messages
 
-Ngày 90:
-  15.000 người dùng
-  80.000 conversation
-  2.000.000 Message
-  350.000 Document/ký ức ngữ nghĩa
-  nhiều bản sao transcript, log, backup
+Day 90:
+  15,000 users
+  80,000 conversations
+  2,000,000 Messages
+  350,000 semantic memory Documents
+  multiple copies of transcripts, logs, and backups
 ~~~
 
-Những con số trên là **ví dụ giả định** để hình dung kích thước hệ thống, không phải benchmark của Spring AI.
+These figures are **hypothetical examples** to visualize system scale, not Spring AI benchmarks.
 
-Một lời gọi ChatClient có thể chạm nhiều nơi:
+One `ChatClient` call can touch many stores:
 
 ~~~mermaid
 flowchart TD
-    USER["User gửi câu hỏi"] --> API["API + quyền tenant/thread"]
+    USER["User sends question"] --> API["API + tenant/thread auth"]
     API --> CC["ChatClient / Advisor chain"]
-    CC --> SHORT["ChatMemory: Message gần nhất"]
+    CC --> SHORT["ChatMemory: recent Messages"]
     SHORT <--> REP[("ChatMemoryRepository RAM/JDBC")]
     CC --> VSEARCH["Semantic retrieval"]
     VSEARCH <--> VECTOR[("Vector Store")]
     CC --> MODEL["ChatModel"]
-    MODEL --> UI["Trả lời"]
-    CC --> TRANSCRIPT[("Transcript nghiệp vụ nếu có")]
-    CC --> EVENT[("Session event log nếu dùng")]
-    CC --> OBS[("Metric, trace, audit")]
-    REP --> BACKUP["Backup theo chính sách"]
+    MODEL --> UI["Reply"]
+    CC --> TRANSCRIPT[("Business transcript if any")]
+    CC --> EVENT[("Session event log if used")]
+    CC --> OBS[("Metrics, traces, audit")]
+    REP --> BACKUP["Backup per policy"]
     VECTOR --> BACKUP
     TRANSCRIPT --> BACKUP
 ~~~
 
-**Mỗi mũi tên lưu trữ là một phạm vi tăng trưởng và lưu giữ có thể khác nhau.** Chỉ nhìn kích thước bảng ChatMemory sẽ bỏ sót Vector Store và transcript; chỉ nhìn token của ChatModel sẽ không cho biết ổ đĩa còn bao lâu sẽ đầy.
+**Every storage arrow has its own growth rate and retention scope.** Looking solely at the `ChatMemory` table misses the Vector Store and transcripts; looking solely at `ChatModel` tokens will not tell you how soon disks will fill up.
 
-### Những kiểu tăng trưởng khác nhau
+### Different Types of Growth
 
-| Loại tăng trưởng | Nguyên nhân điển hình | Tác động |
+| Growth Type | Typical Cause | Impact |
 | --- | --- | --- |
-| **Số conversation** | Mỗi user tạo nhiều thread, các thread cũ không được đóng/xóa | Nhiều khóa, metadata, chỉ mục và quyền |
-| **Số Message** | Mỗi turn có UserMessage, AssistantMessage, đôi khi tool Message | Nhiều bản ghi và chi phí đọc/ghi |
-| **Dung lượng Message** | Prompt, câu trả lời, JSON tool và tài liệu dài | Tăng byte/Message dù số Message không tăng mạnh |
-| **Session event log** | Lưu sự kiện xuyên nhiều turn, compaction chỉ đổi active view | Event vẫn chiếm dung lượng nếu không có retention |
-| **Vector Store** | Lưu Message hoặc facts thành nhiều Document có embedding | Vector/index tăng, lưu trùng chunks, chi phí embedding |
-| **Transcript đầy đủ** | UI/audit lưu lịch sử riêng | Một nội dung có thể xuất hiện ở nhiều kho |
-| **Log/trace và backup** | Lưu dữ liệu thô hoặc snapshot trong thời gian dài | Dung lượng và phạm vi dữ liệu nhạy cảm tăng |
+| **Conversation count** | Each user spawns many threads; old threads never close or purge | More keys, metadata, indexes, and ACL rows |
+| **Message count** | Every turn adds UserMessage, AssistantMessage, sometimes tool Messages | More records and read/write overhead |
+| **Message payload size** | Long prompts, answers, tool JSON, and documents | Larger bytes/Message even if Message count grows slowly |
+| **Session event log** | Persisting events across many turns; compaction only changes active view | Events still occupy storage without retention |
+| **Vector Store** | Storing Messages or facts as embedded Documents | Vector/index growth, duplicate chunks, embedding cost |
+| **Full transcripts** | UI/audit stores separate history | Same content duplicated across multiple stores |
+| **Logs/traces and backups** | Storing raw data or snapshots long-term | Expanded storage and sensitive data exposure surface |
 
-Vì thế cần theo dõi **số lượng, tốc độ tăng, kích thước và thời hạn lưu** ở từng kho, thay vì dùng một chỉ số “memory size” chung chung.
+Hence you must track **counts, growth rates, sizes, and retention windows** per store, rather than a generic "memory size" metric.
 
-## 2. Phải phân biệt maxMessages với retention/TTL
+## 2. Distinguish maxMessages from Retention/TTL
 
-Đây là nhầm lẫn quan trọng nhất.
+This is the single most critical confusion.
 
-**MessageWindowChatMemory** giới hạn số Message được giữ trong **một conversation ID**. Với hành vi hiện hành được Spring AI mô tả, khi vượt ngưỡng, Message cũ được loại theo **ranh giới turn**, đồng thời SystemMessage có quy tắc bảo toàn riêng. Default maxMessages thường là **20** nếu không cấu hình khác.
+**MessageWindowChatMemory** caps the number of Messages retained for **a single conversation ID**. Under current Spring AI behavior, when the limit is exceeded, older Messages are evicted on **turn boundaries**, while `SystemMessage` follows preservation rules. Default `maxMessages` is typically **20** unless configured otherwise.
 
-Ví dụ:
+Example:
 
 ~~~java
 import org.springframework.ai.chat.memory.ChatMemory;
@@ -83,124 +83,124 @@ ChatMemory memory = MessageWindowChatMemory.builder()
         .build();
 ~~~
 
-Cấu hình này **không** đặt giới hạn:
+This configuration does **not** enforce:
 
-- Tối đa **20 cuộc hội thoại** trong hệ thống.
-- Tối đa **20 Message của toàn bộ tenant**.
-- Xóa một conversation sau **20 ngày** không hoạt động.
-- Tối đa **20 KB** hoặc **20.000 token**.
-- Tổng dung lượng database tối đa **20 MB**.
-- Tự xóa transcript, Vector Store hoặc backup.
+- At most **20 conversations** in the system.
+- At most **20 Messages across an entire tenant**.
+- Deleting a conversation after **20 days** of inactivity.
+- A **20 KB** or **20,000-token** cap.
+- A **20 MB** maximum total database size.
+- Automatic deletion of transcripts, Vector Stores, or backups.
 
-Nếu có **100.000 conversation** và mỗi cuộc giữ tối đa 20 Message, hệ thống vẫn có thể quản lý tới khoảng **2.000.000 Message** ở kho ChatMemory, trước khi tính Message hệ thống, kích thước thực tế và các kho khác.
+With **100,000 conversations** each keeping up to 20 Messages, the system can still hold roughly **2,000,000 Messages** in the `ChatMemory` store—before counting system messages, actual payload sizes, and secondary stores.
 
-### Ba chính sách phải đặt tên rõ ràng
+### Three Policies That Must Be Explicitly Named
 
-| Chính sách | Trả lời câu hỏi | Ví dụ |
+| Policy | Question Answered | Example |
 | --- | --- | --- |
-| **Window/active view** | Mô hình được đọc bao nhiêu lịch sử? | Tối đa 20 Message gần nhất |
-| **Retention/TTL** | Dữ liệu được lưu bao lâu? | Xóa thread sau 90 ngày không hoạt động theo chính sách |
-| **Quota/capacity** | Tenant hoặc hệ thống được dùng tối đa bao nhiêu? | Giới hạn số thread, dung lượng hoặc token |
-| **Compaction** | Làm ngắn ngữ cảnh mà vẫn giữ ý chính ra sao? | Tóm tắt các lượt cũ, bảo toàn nguồn |
-| **Archival** | Dữ liệu có được chuyển sang kho ít tốn kém? | Lưu transcript có quyền truy cập hạn chế |
-| **Deletion** | Khi yêu cầu xóa, những nơi nào phải xóa? | ChatMemory, transcript, Vector Store, cache, backup theo chính sách |
+| **Window/active view** | How much history may the model read? | Up to 20 most recent Messages |
+| **Retention/TTL** | How long is data stored? | Delete threads after 90 days of inactivity per policy |
+| **Quota/capacity** | How much may a tenant or system consume? | Cap threads, bytes, or tokens |
+| **Compaction** | How to shorten context while keeping key meaning? | Summarize older turns, preserving provenance |
+| **Archival** | Can data move to cheaper storage? | Store transcripts with restricted access |
+| **Deletion** | On delete request, which stores must purge? | ChatMemory, transcripts, Vector Store, caches, backups per policy |
 
-Một cửa sổ 20 Message có thể giữ nguyên không giới hạn thời gian **nếu không có TTL/cleanup**; ngược lại, một transcript lưu 30 ngày có thể chứa hàng nghìn Message dù active Prompt chỉ lấy 10.
+A 20-Message window can persist indefinitely **without TTL/cleanup**; conversely, a 30-day transcript can hold thousands of Messages even if the active Prompt only loads 10.
 
-### Session Memory càng cần phân biệt log và view
+### Session Memory Makes Distinguishing Log and View Even More Important
 
-Theo Spring AI 2.1, Session Memory lưu các **SessionEvent** trong event log và tạo **active view** cho Prompt. **EventFilter**, compaction hoặc giới hạn lượt làm ngắn phần được nạp vào mô hình nhưng **không đồng nghĩa xóa các event cũ khỏi log**. Vì vậy một session có thể có Prompt nhỏ trong khi event log vẫn tăng theo thời gian.
+In Spring AI 2.1, Session Memory stores **SessionEvent** records in an event log and builds an **active view** for Prompts. **EventFilter**, compaction, or turn limits shorten what gets loaded into the model, yet **do not automatically delete old events from the log**. Thus a session can have a small Prompt while its event log keeps growing over time.
 
-**Kết luận:** muốn kiểm soát dung lượng, cần retention trên **kho dữ liệu thật**, không chỉ một cấu hình giới hạn ngữ cảnh.
+**Conclusion:** to control storage capacity, apply retention to the **underlying data stores**, not just a context-window setting.
 
-## 3. Những chỉ số tối thiểu cần theo dõi
+## 3. Minimum Metrics to Track
 
-Một dashboard hữu ích trả lời ít nhất bốn câu hỏi:
+A useful dashboard answers at least four questions:
 
-1. **Có bao nhiêu hội thoại?**
-2. **Mỗi ngày có thêm bao nhiêu hội thoại và Message?**
-3. **Dữ liệu đang chiếm bao nhiêu byte?**
-4. **Với tốc độ hiện tại, khi nào sẽ chạm ngưỡng dung lượng/quota?**
+1. **How many conversations exist?**
+2. **How many new conversations and Messages arrive daily?**
+3. **How many bytes does the data occupy?**
+4. **At the current rate, when will storage/quotas hit capacity?**
 
-| Chỉ số | Đơn vị | Ý nghĩa |
+| Metric | Unit | Meaning |
 | --- | --- | --- |
-| conversations_total | conversation | Tổng thread chưa bị xóa theo chính sách ứng dụng |
-| conversations_active | conversation | Thread có hoạt động trong cửa sổ thời gian đã định |
-| conversations_created_daily | conversation/ngày | Tốc độ tạo thread mới |
-| conversations_deleted_daily | conversation/ngày | Tốc độ dọn/xóa thread |
-| messages_stored_total | Message | Quy mô Message ở kho được đo |
-| messages_added_daily | Message/ngày | Mức phát sinh dữ liệu hội thoại |
-| avg_messages_per_conversation | Message/conversation | Mật độ Message |
-| p95_messages_per_conversation | Message/conversation | Kiểm tra phần đuôi phân bố, phát hiện thread bất thường |
-| avg_bytes_per_message | byte/Message | Kích thước trung bình dữ liệu lưu |
-| storage_bytes | byte | Dung lượng thực tế của bảng, chỉ mục hoặc collection |
-| storage_growth_bytes_per_day | byte/ngày | Tốc độ tăng sau ghi mới và cleanup |
-| retention_backlog | conversation/Message | Số mục đã hết hạn nhưng chưa được xử lý |
-| deletion_failure_rate | tỷ lệ | Tần suất job xóa thất bại |
-| memory_read_latency | thời gian | Thời gian tải lịch sử theo conversation ID |
-| memory_write_latency | thời gian | Thời gian thêm/ghi Message |
-| prompt_tokens | token | Kích thước ngữ cảnh gửi ChatModel |
-| vector_documents_total | Document | Số mục được index trong Vector Store |
-| embedding_write_rate | Document/ngày | Tốc độ phát sinh ký ức ngữ nghĩa |
-| retrieval_latency | thời gian | Độ trễ tìm kiếm tương đồng |
+| conversations_total | conversation | Total non-deleted threads per application policy |
+| conversations_active | conversation | Threads active within the defined time window |
+| conversations_created_daily | conversation/day | Thread creation rate |
+| conversations_deleted_daily | conversation/day | Thread cleanup/deletion rate |
+| messages_stored_total | Message | Message volume in the measured store |
+| messages_added_daily | Message/day | Rate of conversational data generation |
+| avg_messages_per_conversation | Message/conversation | Message density |
+| p95_messages_per_conversation | Message/conversation | Inspects distribution tail, spots outlier threads |
+| avg_bytes_per_message | byte/Message | Average serialized payload size |
+| storage_bytes | byte | Actual size of tables, indexes, or collections |
+| storage_growth_bytes_per_day | byte/day | Net growth after new writes and cleanup |
+| retention_backlog | conversation/Message | Expired items awaiting purge |
+| deletion_failure_rate | ratio | Frequency of cleanup job failures |
+| memory_read_latency | duration | History load time by conversation ID |
+| memory_write_latency | duration | Message append/write time |
+| prompt_tokens | token | Context size sent to ChatModel |
+| vector_documents_total | Document | Items indexed in Vector Store |
+| embedding_write_rate | Document/day | Semantic memory generation rate |
+| retrieval_latency | duration | Similarity search latency |
 
-**Mọi chỉ số phải có định nghĩa:** “active” là có Message trong 24 giờ, 7 ngày hay 30 ngày? “deleted” là đã đánh dấu xóa, đã xóa ChatMemory hay xóa khỏi mọi kho? “storage bytes” là payload hay cả index/backup? Nếu các nhóm đo khác nhau, dashboard có thể báo “giảm dung lượng” dù vẫn còn bản sao trong Vector Store.
+**Every metric needs a strict definition:** does "active" mean activity in 24 hours, 7 days, or 30 days? Does "deleted" mean soft-deleted, cleared from `ChatMemory`, or purged from every store? Does "storage bytes" mean payload only or indexes/backups too? If teams measure differently, dashboards may report "shrinking storage" while copies linger in the Vector Store.
 
-### Phân phối quan trọng hơn một trung bình
+### Distributions Matter More Than Averages
 
-Một tenant có 10.000 thread nhỏ và một thread chứa transcript rất lớn có thể có **trung bình** thấp nhưng vẫn gặp thời gian đọc và chi phí cao. Nên xem percentiles hoặc phân nhóm theo kích thước:
+A tenant with 10,000 tiny threads and one massive transcript thread can show a low **average** yet still suffer slow reads and high costs. Monitor percentiles or size buckets:
 
 ~~~text
-0–10 Message
-11–50 Message
-51–200 Message
-201–1.000 Message
-Trên 1.000 Message
+0–10 Messages
+11–50 Messages
+51–200 Messages
+201–1,000 Messages
+Over 1,000 Messages
 ~~~
 
-Các nhóm này là ví dụ để theo dõi **kho transcript/event**, không phải ngưỡng mặc định của MessageWindowChatMemory. Đừng suy ra mỗi conversation trong ChatMemory đều có thể giữ số Message tùy ý khi cửa sổ 20 đang hoạt động.
+These buckets are examples for tracking **transcript/event stores**, not default `MessageWindowChatMemory` thresholds. Do not assume each conversation in `ChatMemory` can retain arbitrary Message counts when a 20-message window is active.
 
-## 4. Không biến conversationId thành nhãn metric
+## 4. Never Turn conversationId into a Metric Label
 
-Micrometer/Prometheus thường dùng **tags/labels** để phân nhóm chỉ số. Nếu đặt conversationId làm label, ứng dụng có thể tạo **một time series cho mỗi conversation**:
+Micrometer/Prometheus rely on **tags/labels** to slice metrics. Putting `conversationId` in a label creates **one time series per conversation**:
 
 ~~~text
-SAI:
+WRONG:
   chat_memory_messages{conversation_id="A", user_id="Lan"} 8
   chat_memory_messages{conversation_id="B", user_id="Lan"} 7
   chat_memory_messages{conversation_id="C", user_id="Minh"} 15
-  ... thêm hàng triệu series
+  ... millions more series
 
-TỐT HƠN:
+BETTER:
   app_memory_ops_total{operation="read", outcome="success"}
   app_memory_ops_total{operation="write", outcome="error"}
   app_memory_storage_bytes{backend="jdbc"}
 ~~~
 
-Đây là **bảo vệ hiệu năng và quyền riêng tư** cùng lúc:
+This protects **performance and privacy simultaneously**:
 
-- Conversation ID, user ID, email là **giá trị có cardinality cao**; label động có thể gây nổ số chuỗi thời gian, bộ nhớ và chi phí hệ thống giám sát.
-- Label có dữ liệu nhận dạng cũng dễ xuất hiện ở dashboard, truy vấn metrics, cảnh báo và export.
-- Thay bằng tag có **tập giá trị nhỏ, được kiểm soát** như operation, backend, outcome, policy tier.
+- Conversation IDs, user IDs, and emails are **high-cardinality values**; dynamic labels explode time-series counts, RAM, and monitoring costs.
+- Identifying labels also leak into dashboards, metric queries, alerts, and exports.
+- Replace them with **small, controlled value sets** such as operation, backend, outcome, and policy tier.
 
-Đối với theo dõi theo tenant, có thể ghi **bảng tổng hợp quota/capacity theo tenant trong database có quyền truy cập**, hoặc phát số liệu tổng hợp cho một nhóm tenant hữu hạn đã cấu hình. **Không mặc định dùng raw tenantId làm Prometheus label** khi số tenant lớn hoặc biến động.
+For per-tenant tracking, maintain an **access-controlled per-tenant quota/capacity summary table in the database**, or emit aggregated metrics for a bounded, configured tenant group. **Never use raw `tenantId` as a Prometheus label by default** when tenants are numerous or dynamic.
 
-### Phân biệt metrics và traces
+### Distinguish Metrics from Traces
 
-Spring AI cung cấp observability cho ChatClient/Advisor, ChatModel, EmbeddingModel và VectorStore thông qua hệ sinh thái Micrometer/Spring Boot. Các observation giúp đo thời gian và một số tham số của lời gọi, nhưng **không tự biến thành bộ giám sát dung lượng mọi kho memory**.
+Spring AI provides observability for `ChatClient`/Advisor, `ChatModel`, `EmbeddingModel`, and `VectorStore` via Micrometer/Spring Boot. Observations measure call durations and select parameters, yet **they do not automatically act as a capacity monitor across all memory stores**.
 
-Thực tế nên kết hợp:
+In practice, combine:
 
-1. **Built-in observations** cho độ trễ ChatClient/ChatModel/VectorStore.
-2. **Application metrics** cho số conversation, Message, cleanup và quota.
-3. **Database metrics** cho dung lượng bảng, index, kết nối và I/O.
-4. **Audit/trace giới hạn quyền** để điều tra một request cụ thể mà không đưa dữ liệu nhạy cảm vào label.
+1. **Built-in observations** for `ChatClient`/`ChatModel`/`VectorStore` latency.
+2. **Application metrics** for conversation counts, Messages, cleanup, and quotas.
+3. **Database metrics** for table sizes, indexes, connections, and I/O.
+4. **Access-restricted audit/traces** to investigate specific requests without placing sensitive data in labels.
 
-Không ghi nguyên văn UserMessage, AssistantMessage, Prompt, tool result hoặc retrieved Document vào metric hoặc trace theo mặc định.
+Never log verbatim `UserMessage`, `AssistantMessage`, Prompts, tool results, or retrieved Documents into metrics or traces by default.
 
-## 5. Công thức ước lượng dung lượng lưu trữ
+## 5. Storage Capacity Estimation Formula
 
-Mỗi kho có kích thước bản ghi khác nhau. Ta bắt đầu bằng một mô hình đơn giản để lập ngân sách:
+Each store has a different record footprint. Start with a simple budgeting model:
 
 ~~~text
 messagesPerDay = turnsPerDay × storedMessagesPerTurn
@@ -214,42 +214,42 @@ estimatedLiveStorage =
     estimatedStoragePerDay × retentionDays
 ~~~
 
-Trong đó:
+Where:
 
-- **turnsPerDay:** số lượt hỏi đáp mỗi ngày, không phải số HTTP request thất bại.
-- **storedMessagesPerTurn:** thường từ UserMessage và AssistantMessage cuối, nhưng có thể tăng vì tool calls hoặc SessionEvent.
-- **avgSerializedMessageBytes:** byte UTF-8 hoặc kích thước payload thực trên kho, không phải số ký tự.
-- **storageOverheadFactor:** hệ số chỉ mục, metadata, page/row overhead, phiên bản hoặc bản sao, cần đo thực tế.
-- **retentionDays:** thời gian lưu hiệu dụng nếu có cleanup hoạt động đúng.
+- **turnsPerDay:** completed Q&A turns per day, not failed HTTP requests.
+- **storedMessagesPerTurn:** usually `UserMessage` plus final `AssistantMessage`, though tool calls or `SessionEvent`s can increase this.
+- **avgSerializedMessageBytes:** UTF-8 bytes or actual persisted payload size, not character count.
+- **storageOverheadFactor:** factor for indexes, metadata, page/row overhead, versions, or replicas—must be measured in practice.
+- **retentionDays:** effective retention duration assuming cleanup operates reliably.
 
-Đây là **mô hình xấp xỉ**, không phải phép đo dung lượng vật lý. Một số DB giữ dung lượng cấp phát sau DELETE, có WAL/redo log, vacuum, replica và snapshot; lưu Vector Store còn cần tính kích thước vector, thuật toán index và nội dung Document.
+This is an **approximation model**, not a physical disk measurement. Databases often retain allocated pages after `DELETE` and maintain WAL/redo logs, vacuum overhead, replicas, and snapshots; Vector Stores also add vector dimensions, index structures, and Document text.
 
-### Bài toán giả định có số liệu
+### Hypothetical Numerical Exercise
 
-Giả sử:
+Assume:
 
 ~~~text
-50.000 lượt hoàn tất / ngày
-2 Message được ghi / lượt
-Trung bình 2 KB dữ liệu tuần tự hóa / Message
-Hệ số overhead giả định: 1,5
-Retention: 30 ngày
+50,000 completed turns / day
+2 Messages written / turn
+Average 2 KB serialized data / Message
+Assumed overhead factor: 1.5
+Retention: 30 days
 
-Message mới/ngày = 50.000 × 2 = 100.000
-Payload/ngày = 100.000 × 2 KB ≈ 200 MB
-Ước lượng sau overhead/ngày ≈ 300 MB
-Dung lượng live 30 ngày ≈ 9 GB
+New Messages/day = 50,000 × 2 = 100,000
+Payload/day = 100,000 × 2 KB ≈ 200 MB
+Estimated post-overhead/day ≈ 300 MB
+30-day live storage ≈ 9 GB
 ~~~
 
-Nếu giữ **180 ngày** thay vì 30 ngày ở tốc độ không đổi, ước lượng thành khoảng **54 GB**. Đó chỉ là tính cho **kho Message đã chọn**, chưa cộng Vector Store, event log, transcript, backup, WAL, replica hoặc dự phòng tăng trưởng.
+Retaining **180 days** instead of 30 days at the same rate grows the estimate to roughly **54 GB**. That covers only the **selected Message store**, before adding Vector Stores, event logs, transcripts, backups, WAL, replicas, or growth headroom.
 
-**Quan trọng:** giữ 30 ngày không có nghĩa phần ghi trước đó tự biến mất. Công thức giả định cleanup thực thi đúng và hoạt động ổn định; nếu không, storage có thể gần với tổng dữ liệu tạo từ ngày ứng dụng bắt đầu chạy.
+**Important:** a 30-day retention setting does not make older writes vanish automatically. The formula assumes cleanup executes correctly and steadily; otherwise storage approaches total cumulative writes since launch.
 
-## 6. Tăng trưởng số hội thoại và số Message không cùng tốc độ
+## 6. Conversation Count and Message Count Grow at Different Rates
 
-Giả sử sản phẩm mỗi ngày tạo 1.000 thread mới, nhưng chỉ 100 thread được sử dụng tiếp sau một tuần. Nếu không đóng hoặc xóa thread, **số khóa hội thoại** có thể tăng nhanh dù phần lớn không còn hoạt động.
+Suppose a product creates 1,000 new threads daily, yet only 100 remain active after a week. Without closing or deleting stale threads, **conversation key count** climbs rapidly even though most threads are idle.
 
-Một ước lượng đơn giản:
+A simple projection:
 
 ~~~text
 threadsEndOfDay =
@@ -259,27 +259,27 @@ threadsEndOfDay =
     - physicallyArchivedToday
 ~~~
 
-Nếu “archived” chỉ đổi trạng thái còn dữ liệu vẫn ở kho cũ, **không được trừ archivedToday khỏi tổng dung lượng**. Phải phân biệt số thread **hiển thị cho người dùng**, số thread **active**, số thread **được lưu**, và số thread **đã xóa vật lý**.
+If "archived" merely flips a status flag while data stays in the primary store, **do not subtract `archivedToday` from total storage**. Distinguish threads **visible to users**, **active** threads, **stored** threads, and **physically deleted** threads.
 
-### Nên đo theo cohort
+### Measure by Cohort
 
-Một cách phân tích hữu ích là gom theo **tháng tạo** rồi xem sau 7, 30 và 90 ngày còn bao nhiêu thread được dùng lại:
+A helpful analysis groups threads by **creation month** and checks how many remain active after 7, 30, and 90 days:
 
-| Nhóm cohort | Mục đích |
+| Cohort Group | Purpose |
 | --- | --- |
-| Conversation mới trong ngày | Đánh giá tốc độ sản sinh dữ liệu |
-| Không hoạt động 7 ngày | Xác định cơ hội đưa vào trạng thái inactive |
-| Không hoạt động 30 ngày | Dự báo retention/archival |
-| Không hoạt động 90 ngày | Đối chiếu chính sách lưu và compliance |
-| Active lâu năm | Phát hiện thread cực dài cần compaction hoặc phân kỳ |
+| New conversations today | Assess data generation velocity |
+| Inactive for 7 days | Identify candidates for inactive state |
+| Inactive for 30 days | Forecast retention/archival volume |
+| Inactive for 90 days | Reconcile against retention and compliance policy |
+| Long-lived active threads | Spot ultra-long threads needing compaction or splitting |
 
-Đừng tự xóa một thread chỉ vì nó “không hoạt động” nếu sản phẩm hoặc luật/hợp đồng yêu cầu lưu lâu hơn. Retention là **chính sách nghiệp vụ và pháp lý**, không phải chỉ một cron job.
+Never delete a thread solely because it is "inactive" if product rules, laws, or contracts require longer retention. Retention is a **business and legal policy**, not just a cron job.
 
-## 7. Đo số conversation bằng dữ liệu nghiệp vụ của chính ứng dụng
+## 7. Measuring Conversations via Application Business Data
 
-Không nên giả định ChatMemoryRepository cung cấp đầy đủ thống kê **theo tenant, user, thời điểm tạo, thời điểm hoạt động và trạng thái xóa**. Những thông tin đó thường thuộc **bảng thread nghiệp vụ** do ứng dụng tự quản lý.
+Do not assume `ChatMemoryRepository` provides full statistics **by tenant, user, creation time, last activity, and deletion state**. Those attributes typically belong in an **application-managed thread table**.
 
-Ví dụ schema PostgreSQL **do ứng dụng tự thiết kế**, không phải schema mặc định của JdbcChatMemoryRepository:
+Example **application-designed** PostgreSQL schema, not the built-in `JdbcChatMemoryRepository` schema:
 
 ~~~sql
 CREATE TABLE chat_thread (
@@ -301,23 +301,23 @@ CREATE INDEX idx_chat_thread_activity
 ON chat_thread (status, last_activity_at);
 ~~~
 
-Một hệ thống nhiều tenant còn cần bảng quyền thành viên/actor và cơ chế kiểm tra quyền trước khi tra memoryKey. Bảng ở đây chỉ minh họa phần **theo dõi vòng đời/capacity**, không phải giải pháp ACL đầy đủ.
+A multi-tenant system also needs membership/actor permission tables and authorization checks before resolving `memoryKey`. This table illustrates only **lifecycle/capacity tracking**, not a full ACL solution.
 
-### Một số truy vấn tổng hợp
+### Example Aggregation Queries
 
 ~~~sql
--- Tổng số thread còn được quản lý theo trạng thái.
+-- Total managed threads by status.
 SELECT status, COUNT(*) AS thread_count
 FROM chat_thread
 GROUP BY status;
 
--- Số thread có hoạt động trong 7 ngày gần nhất.
+-- Threads active in the last 7 days.
 SELECT COUNT(*) AS active_7d
 FROM chat_thread
 WHERE status = 'ACTIVE'
   AND last_activity_at >= CURRENT_TIMESTAMP - INTERVAL '7 days';
 
--- Số thread mới theo ngày (PostgreSQL).
+-- New threads per day (PostgreSQL).
 SELECT DATE_TRUNC('day', created_at) AS day_bucket,
        COUNT(*) AS created_count
 FROM chat_thread
@@ -325,7 +325,7 @@ WHERE created_at >= CURRENT_TIMESTAMP - INTERVAL '30 days'
 GROUP BY DATE_TRUNC('day', created_at)
 ORDER BY day_bucket;
 
--- Số thread đến hạn dọn theo chính sách lưu.
+-- Threads due for cleanup per retention policy.
 SELECT COUNT(*) AS retention_backlog
 FROM chat_thread
 WHERE status = 'ACTIVE'
@@ -333,13 +333,13 @@ WHERE status = 'ACTIVE'
   AND retention_until < CURRENT_TIMESTAMP;
 ~~~
 
-Không nên chạy những truy vấn aggregate nặng trực tiếp mỗi lần người dùng mở dashboard. Với bảng rất lớn, có thể tổng hợp theo chu kỳ vào một bảng capacity snapshot và dùng các phép đo giảm tần suất.
+Avoid running heavy aggregate queries directly every time someone opens a dashboard. On very large tables, aggregate periodically into a capacity snapshot table and use lower-frequency sampling.
 
-**Không lấy số thread bằng COUNT(DISTINCT conversationId) trên mỗi Prompt.** Đó vừa là thao tác tốn kém khi dữ liệu lớn vừa không đáp ứng nhu cầu theo dõi metadata/ACL chính xác.
+**Never count threads via `COUNT(DISTINCT conversationId)` on every Prompt.** It is expensive at scale and fails to capture lifecycle metadata or ACLs.
 
-## 8. Đo dung lượng vật lý thay vì chỉ đếm hàng
+## 8. Measuring Physical Storage Instead of Only Counting Rows
 
-Trong PostgreSQL, các hàm như **pg_relation_size** và **pg_total_relation_size** có thể dùng để đo dung lượng đã cấp phát cho một quan hệ. Ví dụ trên **bảng nghiệp vụ tự quản lý**:
+In PostgreSQL, functions like **`pg_relation_size`** and **`pg_total_relation_size`** measure allocated storage for a relation. Example on an **application-owned business table**:
 
 ~~~sql
 SELECT
@@ -350,21 +350,21 @@ SELECT
         AS total_bytes;
 ~~~
 
-Cần phân biệt:
+Distinguish clearly:
 
-- **Payload bytes:** tổng kích thước dữ liệu tuần tự hóa.
-- **Table bytes:** dung lượng quan hệ được database cấp phát.
-- **Index bytes:** chi phí chỉ mục để tăng tốc truy vấn.
-- **Total relation bytes:** bảng, index và một số storage phụ trợ theo semantics PostgreSQL.
-- **Database/cluster bytes:** nhiều bảng, WAL, replica, backup và filesystem.
+- **Payload bytes:** total size of serialized data.
+- **Table bytes:** relation space allocated by the database.
+- **Index bytes:** index overhead speeding up queries.
+- **Total relation bytes:** table, indexes, and auxiliary storage per PostgreSQL semantics.
+- **Database/cluster bytes:** all tables, WAL, replicas, backups, and filesystem overhead.
 
-Đo từ **cơ chế metrics/SQL dành cho backend được triển khai**, không giả định mọi hệ thống (Redis, MongoDB, Vector Store cloud) đều dùng câu SQL PostgreSQL.
+Measure via **metrics/SQL native to your deployed backend**—never assume Redis, MongoDB, or cloud Vector Stores use PostgreSQL SQL functions.
 
-Không dùng quyền DB sản xuất cao hơn mức cần thiết chỉ để cho một exporter đọc toàn bộ Message thô. Một service thống kê nên đọc **số liệu tổng hợp có quyền**.
+Do not grant an exporter excessive production DB privileges just to scan raw Messages. A statistics service should read **authorized aggregate metrics**.
 
-## 9. Micrometer: đo thao tác bộ nhớ nhưng tránh metric cardinality cao
+## 9. Micrometer: Measuring Memory Operations Without High-Cardinality Metrics
 
-Có thể tạo một lớp đo số thao tác và thời gian gọi ChatMemory. Ví dụ độc lập với ChatClient, sử dụng **MeterRegistry** từ Micrometer:
+You can build a component timing and counting `ChatMemory` calls. Example decoupled from `ChatClient`, using Micrometer's **`MeterRegistry`**:
 
 ~~~java
 import java.util.function.Supplier;
@@ -418,14 +418,14 @@ public final class MemoryOperationMetrics {
 }
 ~~~
 
-**Chú ý:**
+**Notes:**
 
-- **backend** phải là tập giá trị nhỏ do server kiểm soát, ví dụ “jdbc”, “redis”, “in_memory”; không nhận nguyên một URL kết nối động hoặc chuỗi tùy ý từ request.
-- Không gắn **conversationId, userId, tenantId, nội dung Message** vào các tag.
-- Đoạn code bắt RuntimeException là một quy tắc đơn giản; trong hệ thống thật cần xác định trạng thái timeout/cancellation, lỗi checked, và outcome phù hợp.
-- Timer đo thời gian thực hiện **action** được truyền vào; nó không tự đo tất cả Memory Advisor nếu code gọi ở vị trí không đúng.
+- **`backend`** must come from a small server-controlled value set such as `"jdbc"`, `"redis"`, or `"in_memory"`; never accept dynamic connection URLs or arbitrary request strings.
+- Never attach **`conversationId`, `userId`, `tenantId`, or Message contents** as tags.
+- Catching `RuntimeException` is a simplified rule; production systems should also classify timeouts/cancellations, checked errors, and appropriate outcomes.
+- The Timer measures the passed-in **`action`**; it does not automatically instrument all Memory Advisors if placed at the wrong call site.
 
-Một service có thể dùng:
+A service might use it like this:
 
 ~~~java
 import java.util.List;
@@ -445,7 +445,7 @@ public final class MeasuredMemoryReader {
     }
 
     public List<Message> get(String authorizedConversationId) {
-        // Tầng nghiệp vụ phải kiểm tra quyền trước khi gọi get().
+        // Business layer must verify authorization before calling get().
         return metrics.record(
                 MemoryOperationMetrics.Operation.READ,
                 "jdbc",
@@ -455,17 +455,17 @@ public final class MeasuredMemoryReader {
 }
 ~~~
 
-Nếu ChatClient dùng **MessageChatMemoryAdvisor tự gọi ChatMemory**, service sẽ không đi qua MeasuredMemoryReader. Muốn đo toàn bộ đường Advisor, cần dùng **instrumented ChatMemory/repository wrapper**, custom Advisor phù hợp hoặc những observation có sẵn và đọc thêm số liệu từ backend. Không được nhìn một metric ở service rồi tưởng nó đã bao phủ mọi lần memory.get.
+If `ChatClient` uses **`MessageChatMemoryAdvisor` calling `ChatMemory` directly**, traffic bypasses `MeasuredMemoryReader`. To instrument the entire Advisor path, use an **instrumented `ChatMemory`/repository wrapper**, a suitable custom Advisor, or built-in observations alongside backend metrics. Never inspect a service-level metric and assume it covers every `memory.get` call.
 
-### Đừng để metric phá nghiệp vụ
+### Never Let Metrics Break Business Logic
 
-Trong production, hệ thống giám sát không nên là điểm lỗi khiến ChatMemory không thể hoạt động, trừ khi có chính sách compliance/chargeback yêu cầu giao dịch phải ghi audit thành công. Cần thiết kế rõ hành vi khi metric exporter chậm hoặc registry gặp lỗi.
+In production, monitoring must not become a failure point that breaks `ChatMemory`, unless compliance/chargeback policy mandates strict audit persistence per transaction. Explicitly design fallback behavior when metric exporters slow down or registries fail.
 
-## 10. Gauge số conversation: tránh COUNT(*) ở mỗi lần scrape
+## 10. Conversation Count Gauges: Avoid COUNT(*) on Every Scrape
 
-Một Gauge trong Micrometer thường được đọc theo lịch thu thập của hệ thống giám sát. Nếu Gauge chạy **SELECT COUNT(*)** trên một bảng lớn trong từng lần scrape, số lượng instance và dashboard có thể vô tình tạo tải đáng kể cho database.
+A Micrometer `Gauge` is polled on the monitoring system's scrape interval. If a `Gauge` executes **`SELECT COUNT(*)`** on a large table per scrape, multiple instances and dashboards can accidentally overload the database.
 
-Cách phù hợp hơn là **tổng hợp định kỳ vào một snapshot** trong bộ nhớ tiến trình, rồi để Gauge đọc snapshot nhanh:
+A better approach **periodically refreshes an in-memory snapshot** and lets the `Gauge` read that snapshot cheaply:
 
 ~~~java
 import java.util.concurrent.atomic.AtomicLong;
@@ -528,160 +528,160 @@ public class ConversationCapacityMetrics {
 }
 ~~~
 
-**Phân biệt metric với nguồn sự thật:**
+**Distinguish metrics from the source of truth:**
 
-- Gauge trên chỉ là **bản chụp định kỳ**; có thể trễ theo lịch và thời gian truy vấn.
-- Nếu refresh thất bại, giá trị cũ vẫn còn. Cần metric riêng cho **thời điểm refresh thành công cuối cùng** và cảnh báo dữ liệu đo bị stale.
-- Mỗi instance dùng cùng database có thể cùng chạy truy vấn. Ứng dụng lớn nên cân nhắc **một aggregator chuyên trách** hoặc bảng tổng hợp.
-- Số thread từ bảng nghiệp vụ không phải số Message vật lý trong ChatMemoryRepository.
-- **@Scheduled** cần bật scheduling trong Spring Boot/Spring Framework; code không tự kích hoạt scheduler.
-- Với bảng lớn, cần đo kế hoạch truy vấn/độ trễ thay vì giả định COUNT(*) rẻ mãi.
+- The Gauge above is only a **periodic snapshot**; it lags behind by the schedule interval and query time.
+- If `refresh` fails, the stale prior value persists. Add a separate metric for **last successful refresh timestamp** and alert on stale readings.
+- Multiple instances sharing one database would all run the query. Large deployments should consider a **dedicated single aggregator** or summary table.
+- Thread counts from a business table are not physical Message counts in `ChatMemoryRepository`.
+- **`@Scheduled`** requires enabling scheduling in Spring Boot/Spring Framework; the snippet does not enable the scheduler by itself.
+- On large tables, measure query plans/latency rather than assuming `COUNT(*)` stays cheap forever.
 
-### Nếu có rất nhiều tenant
+### With Very Many Tenants
 
-Có thể duy trì một **bảng capacity_daily** với khóa (tenant_id, date_bucket) trong database có ACL; dashboard quản trị truy vấn số liệu tổng hợp theo tenant sau khi xác minh quyền. Nếu có hàng chục nghìn tenant, không nên đẩy mọi raw tenantId thành label Prometheus động.
+You can maintain a **`capacity_daily` table** keyed by `(tenant_id, date_bucket)` in an ACL-protected database; admin dashboards query per-tenant aggregates after checking permissions. With tens of thousands of tenants, never push every raw `tenantId` into a dynamic Prometheus label.
 
-Khi cần cảnh báo theo nhóm, dùng tier hoặc nhóm capacity có **số giá trị hữu hạn**. Dữ liệu chi tiết theo tenant phù hợp hơn với bảng tổng hợp có quyền đọc, không phải hàng triệu metric series.
+When alerting by tier, use tiers or capacity buckets with a **bounded value set**. Granular per-tenant numbers belong in an authorized summary table, not millions of metric series.
 
-## 11. Thiết kế vòng đời trước khi chạy cleanup
+## 11. Design the Lifecycle Before Running Cleanup
 
-Một chính sách retention cần nhiều điều kiện hơn câu “xóa mọi cuộc hội thoại cũ hơn 30 ngày”.
+A retention policy requires more rules than "delete every conversation older than 30 days".
 
-**Các câu hỏi phải trả lời:**
+**Questions you must answer:**
 
-1. Thời hạn tính từ **thời điểm tạo**, **lần hoạt động cuối**, hay **lần người dùng yêu cầu giữ lại**?
-2. Thread nhóm của nhiều thành viên có thời hạn khác thread cá nhân không?
-3. Dữ liệu cần giữ để kiểm toán hoặc theo quy định có ngoại lệ không?
-4. Người dùng có quyền **xuất dữ liệu** trước khi xóa không?
-5. Sau khi đóng thread, nội dung còn được đọc vào Prompt không?
-6. Thread đã xóa có thể được tạo lại với cùng ID không?
-7. Phải xóa ở **ChatMemory, transcript, Vector Store, Session event log, cache, log và backup** nào?
-8. Xóa ngay hay qua trạng thái **DELETING** có thể retry?
-9. Có stream hoặc tool call đang chạy sẽ ghi dữ liệu trở lại không?
-10. Kho có TTL gốc hay phải có application cleanup?
+1. Does expiration count from **creation time**, **last activity**, or **last user retention request**?
+2. Do multi-member group threads have different retention than personal threads?
+3. Are there exceptions for audit logs or regulatory requirements?
+4. Do users have the right to **export data** before deletion?
+5. Once a thread is closed, can its contents still be loaded into Prompts?
+6. Can a deleted thread be recreated with the same ID?
+7. Which **ChatMemory, transcripts, Vector Store, Session event log, caches, logs, and backups** must be purged?
+8. Delete immediately, or transition through a retryable **DELETING** state?
+9. Could an active stream or tool call write data back during cleanup?
+10. Does the store support native TTL, or must the application run cleanup?
 
-Một bảng chính sách minh họa:
+An illustrative policy table:
 
-| Loại hội thoại | Retention giả định | Sau thời hạn | Ngoại lệ |
+| Conversation Type | Hypothetical Retention | After Expiration | Exceptions |
 | --- | --- | --- | --- |
-| Session khách chưa đăng nhập | 1 ngày | Xóa dữ liệu tạm | Theo yêu cầu sản phẩm |
-| Chat cá nhân | 90 ngày không hoạt động | Đóng và xóa theo quy trình | Nếu được phép lưu lâu hơn |
-| Chat dự án tổ chức | 180 ngày sau khi đóng | Archive hoặc xóa | Theo chính sách quản trị |
-| Chat cần lưu phục vụ kiểm toán | Theo nghĩa vụ đã xác minh | Kho bảo quản có quyền kiểm soát | Legal hold hoặc thời hạn pháp lý |
-| Hội thoại thử nghiệm | 7–30 ngày | Dọn dữ liệu test | Không chứa dữ liệu production |
+| Unauthenticated guest session | 1 day | Delete temporary data | Per product requirements |
+| Personal chat | 90 days of inactivity | Close and delete per workflow | If user opts into longer retention |
+| Organization project chat | 180 days after closure | Archive or delete | Per governance policy |
+| Audit-required chat | Per verified obligation | Access-controlled retention store | Legal hold or statutory period |
+| Test conversations | 7–30 days | Purge test data | Must contain zero production data |
 
-**Các thời hạn chỉ là ví dụ sản phẩm, không phải quy định pháp lý hay mặc định Spring AI.** Chính sách thật phải được phê duyệt phù hợp mục đích lưu trữ, quyền xóa và yêu cầu sản phẩm.
+**Durations are product examples, not legal mandates or Spring AI defaults.** Real policies must be approved for storage purpose, deletion rights, and product requirements.
 
-### “Inactive”, “archived” và “deleted” là ba trạng thái khác nhau
+### "Inactive", "Archived", and "Deleted" Are Three Different States
 
 ~~~text
 ACTIVE:
-  Được phép gửi Message theo chính sách.
+  Allowed to send Messages per policy.
 
 INACTIVE:
-  Không có hoạt động gần đây, có thể còn được xem lịch sử.
+  No recent activity; history may still be readable.
 
 ARCHIVED:
-  Không tiếp tục chat; dữ liệu có thể đã chuyển sang kho lưu dài hạn.
+  Chat closed; data may have moved to long-term storage.
 
 DELETING:
-  Đang xóa qua nhiều kho; phải chặn request mới trái chính sách.
+  Purging across multiple stores; must block conflicting new requests.
 
 DELETED:
-  Đã hoàn thành các bước xóa theo phạm vi được cam kết.
-  Có thể vẫn có audit tối thiểu theo chính sách được phép.
+  Completed deletion steps within the committed scope.
+  Minimal audit records may remain if permitted by policy.
 ~~~
 
-**Một row được đặt trạng thái DELETED không chứng minh mọi byte đã biến mất.** Nếu bản sao ở Vector Store, snapshot hoặc backup còn tồn tại, cần báo đúng tình trạng và phạm vi đã xử lý.
+**Marking one row `DELETED` does not prove every byte has vanished.** If copies remain in the Vector Store, snapshots, or backups, report the true status and handled scope honestly.
 
-## 12. TTL của backend: khả năng và những điều phải kiểm chứng
+## 12. Backend TTL: Capabilities and What Must Be Verified
 
-Một số repository có tùy chọn hết hạn bản ghi hoặc khóa ở mức lưu trữ:
+Some repositories offer storage-level expiration for records or keys:
 
-- **InMemoryChatMemoryRepository** lưu trong tiến trình, không có ý nghĩa lưu bền vững sau restart.
-- **JdbcChatMemoryRepository** dùng database quan hệ; lifecycle theo tenant/thread thường do ứng dụng/DB quản lý.
-- **RedisChatMemoryRepository** có tùy chọn **timeToLive** trong các phiên bản hỗ trợ.
-- **MongoChatMemoryRepository** có cấu hình **ttl** và cơ chế index tương ứng.
-- **SessionRepository** giữ event log theo hợp đồng riêng; active view/compaction không tự là TTL.
+- **InMemoryChatMemoryRepository** lives in-process and provides no durability across restarts.
+- **JdbcChatMemoryRepository** uses a relational database; per-tenant/thread lifecycles are typically managed by the application/DB.
+- **RedisChatMemoryRepository** offers a **`timeToLive`** option in supported versions.
+- **MongoChatMemoryRepository** supports **`ttl`** configuration and corresponding index creation.
+- **SessionRepository** retains an event log per its own contract; active views/compaction are not TTL.
 
-Không nên mặc định TTL có cùng ngữ nghĩa: có backend hết hạn theo **khóa**, **Message/Document**, **thời gian tạo**, hoặc **thời gian cập nhật**. Đặc tính hết hạn cũng có thể bất đồng bộ.
+Never assume TTL shares identical semantics: backends may expire by **key**, **Message/Document**, **creation time**, or **update time**. Expiration may also run asynchronously.
 
-| Câu hỏi cần kiểm chứng | Rủi ro |
+| Question to Verify | Risk |
 | --- | --- |
-| TTL gia hạn khi đọc hay khi ghi? | Thread được dùng thường xuyên vẫn hết hạn, hoặc tồn tại quá lâu |
-| Xóa key hay từng Message? | Lịch sử có thể không đầy đủ |
-| Hết hạn có xóa ACL/thread metadata không? | ID mồ côi hoặc luồng truy xuất khác vẫn còn |
-| Vector Store được xóa theo không? | Ký ức ngữ nghĩa tồn tại ngoài ChatMemory |
-| Replica và backup giữ bản sao bao lâu? | Kỳ vọng xóa không khớp |
-| Đổi TTL khi deploy có hiệu lực ra sao? | Nhiều conversation hết hạn/được giữ bất ngờ |
+| Does TTL refresh on read or only on write? | Frequently read threads still expire, or linger too long |
+| Does it expire the whole key or individual Messages? | History may become partial/corrupted |
+| Does expiration clean up ACL/thread metadata? | Orphan IDs or secondary retrieval paths remain |
+| Is the Vector Store purged alongside it? | Semantic memories outlive ChatMemory |
+| How long do replicas and backups retain copies? | Deletion expectations mismatch reality |
+| How do TTL changes on deploy affect existing keys? | Conversations unexpectedly expire or persist |
 
-Nếu chưa có **integration test trên backend thật** cho các câu hỏi này, bật TTL chưa thể coi là một chiến lược retention hoàn chỉnh.
+Without **integration tests against the real backend** answering these questions, enabling TTL alone cannot be considered a complete retention strategy.
 
-## 13. Cleanup nhiều kho: trạng thái, retry và idempotency
+## 13. Multi-Store Cleanup: State, Retries, and Idempotency
 
-Một thao tác:
+This single call:
 
 ~~~java
 chatMemory.clear(conversationId);
 ~~~
 
-chỉ áp dụng cho **ChatMemory tương ứng**. Nó **không tự xóa** transcript nghiệp vụ, Vector Store, Session log, backup hoặc dữ liệu đã chuyển tới nhà cung cấp ChatModel.
+applies only to that **specific `ChatMemory` instance**. It **does not automatically delete** business transcripts, Vector Stores, Session logs, backups, or data already transmitted to ChatModel providers.
 
-Một quy trình nhiều kho có thể là:
+A multi-store workflow might look like:
 
 ~~~mermaid
 flowchart TD
-    POLICY["Retention/đề nghị xóa hợp lệ"] --> ELIGIBLE["Tìm thread đến hạn, không bị hold"]
-    ELIGIBLE --> MARK["Transaction: ACTIVE sang DELETING, tăng version"]
-    MARK --> REJECT["Chặn request mới và commit của request cũ"]
-    REJECT --> MEMORY["Xóa ChatMemory hoặc Session theo API"]
-    MEMORY --> VECTOR["Xóa Document và embedding theo ID"]
-    VECTOR --> TRANSCRIPT["Xóa transcript và cache theo chính sách"]
-    TRANSCRIPT --> VERIFY["Xác minh các kho chính"]
-    VERIFY --> DONE["Đánh dấu DELETED, ghi audit tối thiểu"]
-    MEMORY -. "Lỗi" .-> RETRY["Retry idempotent, có giới hạn"]
-    VECTOR -. "Lỗi" .-> RETRY
+    POLICY["Valid retention/delete request"] --> ELIGIBLE["Find due threads, not on hold"]
+    ELIGIBLE --> MARK["Transaction: ACTIVE to DELETING, bump version"]
+    MARK --> REJECT["Block new requests and stale commits"]
+    REJECT --> MEMORY["Delete ChatMemory or Session via API"]
+    MEMORY --> VECTOR["Delete Documents and embeddings by ID"]
+    VECTOR --> TRANSCRIPT["Delete transcript and cache per policy"]
+    TRANSCRIPT --> VERIFY["Verify primary stores"]
+    VERIFY --> DONE["Mark DELETED, write minimal audit"]
+    MEMORY -. "Error" .-> RETRY["Bounded idempotent retries"]
+    VECTOR -. "Error" .-> RETRY
     RETRY --> MEMORY
 ~~~
 
-Đây là **kiến trúc nghiệp vụ đề xuất**, không phải một transaction mặc định của Spring AI giữa JDBC, Redis, Vector Store và các nhà cung cấp bên ngoài.
+This is a **proposed business architecture**, not an automatic Spring AI distributed transaction across JDBC, Redis, Vector Stores, and external vendors.
 
-### Tại sao cần DELETING?
+### Why Is DELETING Necessary?
 
-Nếu worker xóa Message trong khi một stream còn đang chạy, stream đó có thể hoàn thành và **ghi Message trở lại sau clear**. Đặt DELETING trước bước xóa giúp:
+If a worker deletes Messages while a stream is still running, that stream can finish and **write Messages back after `clear`**. Setting `DELETING` beforehand helps:
 
-- Chặn những request **mới** đọc/ghi trái chính sách.
-- Tăng **epoch/version** để phát hiện request cũ không còn được commit.
-- Cho phép retry khi một backend tạm thời gặp sự cố.
-- Theo dõi tiến độ và lỗi ở từng kho dữ liệu.
+- Reject **new** requests that violate policy.
+- Increment **`epoch/version`** to detect stale in-flight requests trying to commit.
+- Allow retries when one backend temporarily fails.
+- Track progress and errors per data store.
 
-Tuy nhiên, kiểm tra epoch và commit phải dùng cơ chế đồng bộ/transaction phù hợp. **Một kiểm tra duy nhất ở đầu request không đủ** để chặn request đã chạy trước khi bắt đầu dọn dữ liệu.
+However, epoch and authorization checks must use proper synchronization/transactions at commit time. **A single check at request start is insufficient** to block a request that began before cleanup started.
 
-### Không tự viết SQL xóa schema do Spring AI quản lý theo phỏng đoán
+### Never Write Speculative DELETE SQL Against Spring AI-Managed Schemas
 
-Schema và cách lưu Message thay đổi theo repository/phiên bản. **Không nên trực tiếp DELETE trên một tên bảng/cột dự đoán** nếu ứng dụng không sở hữu và kiểm soát hợp đồng đó. Ưu tiên API ChatMemory.clear, SessionService hoặc API repository được hỗ trợ và kiểm tra kết quả.
+Schemas and message layouts evolve across repository types and versions. **Do not issue raw `DELETE` statements against guessed table/column names** if your application does not own and control that contract. Prefer `ChatMemory.clear`, `SessionService`, or supported repository APIs, and verify results.
 
-Với **bảng chat_thread hoặc transcript do chính ứng dụng quản lý**, có thể thiết kế SQL/xử lý transaction riêng. Việc dọn kho nào phải được xác nhận từ cấu hình thực tế thay vì suy từ tên class.
+For **application-owned `chat_thread` or transcript tables**, design dedicated SQL and transactions. Confirm exactly which stores are purged from actual runtime configuration rather than guessing from class names.
 
-## 14. Dọn theo batch để không khóa database quá lâu
+## 14. Batch Cleanup to Avoid Long Database Locks
 
-Một cleanup job xóa hàng trăm nghìn conversation trong một transaction lớn có thể gây lock, tăng WAL, kéo dài replication lag và làm chậm request thường. Nên ưu tiên **batch có giới hạn**, tiến độ bền vững và nhiều lần chạy nhỏ.
+A cleanup job deleting hundreds of thousands of conversations in one giant transaction causes lock contention, WAL spikes, replication lag, and slow user requests. Prefer **bounded batches**, durable progress checkpoints, and frequent small runs.
 
-Một quy trình có thể gồm:
+A workflow might include:
 
-1. Chọn số lượng thread đến hạn, dựa trên retention_until và index phù hợp.
-2. Xác minh thread không thuộc trạng thái bảo lưu dữ liệu.
-3. Đánh dấu DELETING và tăng policy_version trong transaction.
-4. Commit nhanh trước khi gọi các kho khác.
-5. Xóa theo danh sách memoryKey và Document ID đã được ứng dụng quản lý.
-6. Cập nhật trạng thái từng bước; retry nếu mất kết nối hoặc timeout.
-7. Xác minh và đánh dấu DELETED khi đã hoàn thành phạm vi cam kết.
+1. Select a batch of due threads using `retention_until` and an appropriate index.
+2. Verify threads are not under legal/retention hold.
+3. Mark `DELETING` and increment `policy_version` inside a transaction.
+4. Commit quickly before calling external stores.
+5. Delete using application-tracked `memoryKey` and Document IDs.
+6. Update step status; retry on connection drops or timeouts.
+7. Verify completion across committed scopes and mark `DELETED`.
 
-Với PostgreSQL, **FOR UPDATE SKIP LOCKED** có thể giúp nhiều worker không claim trùng cùng một row đang bị khóa:
+On PostgreSQL, **`FOR UPDATE SKIP LOCKED`** prevents multiple workers from claiming the same locked rows:
 
 ~~~sql
--- Truy vấn trên bảng chat_thread do ứng dụng sở hữu.
--- Chạy trong transaction, sau đó đổi trạng thái trước commit.
+-- Query on application-owned chat_thread table.
+-- Run in a transaction, then update status before committing.
 SELECT tenant_id, thread_id, memory_key, policy_version
 FROM chat_thread
 WHERE status = 'ACTIVE'
@@ -692,25 +692,25 @@ LIMIT 100
 FOR UPDATE SKIP LOCKED;
 ~~~
 
-**SELECT rồi commit mà không đổi trạng thái** sẽ khiến worker khác vẫn có thể chọn các row ấy sau khi khóa được thả. Cần claim atomically bằng transaction/row version. Nếu quy trình có bước gọi Vector Store qua network, **đừng giữ transaction DB dài** trong suốt cuộc gọi đó.
+**Running `SELECT` and committing without changing state** lets another worker claim the same rows once locks release. Claim rows atomically via transaction/row version. If the workflow calls a Vector Store over the network, **never hold a DB transaction open** during that remote call.
 
-### Legal hold và retention exception
+### Legal Hold and Retention Exceptions
 
-Schema ở mục 7 chưa có trường bảo lưu dữ liệu. Nếu cần, có thể mở rộng bằng migration trên **bảng do ứng dụng sở hữu**:
+The schema in section 7 lacks a hold field. If needed, add it via migration on your **application-owned table**:
 
 ~~~sql
 ALTER TABLE chat_thread
 ADD COLUMN legal_hold BOOLEAN NOT NULL DEFAULT FALSE;
 
--- Khi claim cleanup:
+-- When claiming for cleanup:
 -- AND legal_hold = FALSE
 ~~~
 
-Nếu có yêu cầu xóa của người dùng đồng thời có nghĩa vụ giữ hồ sơ, hệ thống cần áp dụng **chính sách đã được xác minh** và thông báo đúng những phần có thể xóa. Không tự chọn ngoại lệ pháp lý từ một ví dụ kỹ thuật.
+When a user deletion request coincides with a legal retention obligation, apply **verified organizational policy** and communicate accurately which parts can be deleted. Never invent legal exceptions from a technical example.
 
-### Theo dõi trạng thái job dọn dữ liệu
+### Tracking Cleanup Job State
 
-Một bảng job riêng có thể có:
+A dedicated job table might track:
 
 ~~~text
 job_id
@@ -726,46 +726,46 @@ created_at
 finished_at
 ~~~
 
-Không ghi nguyên văn Message trong last_error_code. Job cần **idempotent**, vì việc thử xóa một Document đã xóa hoặc memoryKey đã trống không nên gây lỗi nghiệp vụ hay xóa nhầm dữ liệu của thread khác.
+Never record verbatim Message text in `last_error_code`. Jobs must be **idempotent**, so retrying deletion on an already-removed Document or empty `memoryKey` neither throws business errors nor deletes another thread's data.
 
-## 15. DELETE không nhất thiết làm dung lượng ổ đĩa giảm ngay
+## 15. DELETE Does Not Immediately Shrink Disk Usage
 
-Database quan hệ có thể giải phóng row cho việc ghi mới nhưng không lập tức thu nhỏ file dữ liệu. PostgreSQL dùng VACUUM cùng các cơ chế quản lý page, WAL và replication; mức dung lượng trả về filesystem tùy loại thao tác bảo trì.
+Relational databases mark deleted rows reusable for future writes without immediately shrinking data files. PostgreSQL uses `VACUUM` alongside page management, WAL, and replication; space returned to the filesystem depends on maintenance operations.
 
-Với Vector Store, sau khi xóa Document còn có thể cần:
+With a Vector Store, after deleting Documents you may still wait for:
 
-- Xóa hoặc cập nhật những node trong index tìm kiếm gần đúng.
-- Đợi backend xử lý garbage collection/compaction.
-- Cập nhật replica và kiểm tra consistency của truy vấn.
-- Tách thời gian “không thể truy xuất” khỏi thời gian “giải phóng storage vật lý”.
-- Quản lý snapshot, backup và thời hạn bản sao.
+- Removing or updating nodes inside approximate nearest-neighbor indexes.
+- Backend garbage collection/compaction cycles.
+- Replica updates and query consistency convergence.
+- Separating "no longer retrievable" time from "physical storage reclaimed" time.
+- Snapshot, backup, and replica retention windows.
 
-Vì vậy cần đo đồng thời:
+Hence measure these together:
 
-| Chỉ số | Điều nó nói lên |
+| Metric | What It Reveals |
 | --- | --- |
-| live_records | Số bản ghi đang có hiệu lực |
-| expired_pending | Bao nhiêu bản ghi cần dọn |
-| delete_success_rate | Job có xử lý thành công không |
-| allocated_storage_bytes | Kho đã cấp phát bao nhiêu byte |
-| reclaimable_storage_bytes | Dung lượng có thể tái sử dụng hoặc thu hồi, nếu backend hỗ trợ |
-| query_no_longer_returns_deleted | Dữ liệu đã hết khả năng truy xuất theo phạm vi test |
-| replica_lag/compaction_lag | Vì sao byte/Document chưa giảm ngay |
+| live_records | Active records currently in force |
+| expired_pending | Records awaiting cleanup |
+| delete_success_rate | Whether cleanup jobs succeed |
+| allocated_storage_bytes | Bytes currently allocated by the store |
+| reclaimable_storage_bytes | Space available for reuse or reclamation, if backend reports it |
+| query_no_longer_returns_deleted | Data is no longer retrievable within test scopes |
+| replica_lag/compaction_lag | Why bytes/Documents have not dropped immediately |
 
-**Không nên kết luận cleanup thất bại chỉ vì file size chưa giảm ngay**, nhưng cũng không nên tuyên bố đã xóa hết chỉ vì ChatMemory.get trả rỗng trong khi Vector Store và transcript vẫn còn bản ghi.
+**Do not assume cleanup failed just because file size has not dropped immediately**, yet never claim full deletion solely because `ChatMemory.get` returns empty while the Vector Store and transcripts still hold records.
 
-## 16. Vector Store có tốc độ tăng trưởng riêng
+## 16. Vector Stores Have Their Own Growth Rate
 
-Bộ nhớ ngữ nghĩa có thể lưu:
+Semantic memory may store:
 
-- Message cũ được embedding để hồi tưởng theo nghĩa.
-- Sở thích/dữ kiện đã được user xác nhận.
-- Summary của những quyết định hoặc lượt hội thoại.
-- Tài liệu nội bộ chia thành nhiều chunk.
+- Older Messages embedded for semantic recall.
+- User-confirmed preferences/facts.
+- Summaries of decisions or conversation turns.
+- Internal documents split into chunks.
 
-Nếu tất cả Message được embedding mà không deduplicate, **số Document có thể tiếp tục tăng theo mọi lượt**, dù MessageWindowChatMemory đã loại Message cũ khỏi cửa sổ.
+If every Message is embedded without deduplication, **Document counts keep climbing on every turn**, even after `MessageWindowChatMemory` evicts older Messages from its window.
 
-### Công thức kích thước vector cơ bản
+### Basic Vector Size Formula
 
 ~~~text
 rawVectorBytes =
@@ -779,140 +779,140 @@ estimatedVectorStorage =
     + replicaAndSnapshotBytes
 ~~~
 
-Ví dụ nếu lưu vector float32 1.536 chiều:
+For example, storing 1,536-dimension float32 vectors:
 
 ~~~text
-1 vector:  1.536 × 4 = 6.144 byte
-100.000 vector: khoảng 614 MB tọa độ thô
-1.000.000 vector: khoảng 6,1 GB tọa độ thô
+1 vector:  1,536 × 4 = 6,144 bytes
+100,000 vectors: roughly 614 MB raw coordinates
+1,000,000 vectors: roughly 6.1 GB raw coordinates
 ~~~
 
-Đây chỉ là **kích thước của tọa độ float32** theo đơn vị thập phân, chưa tính metadata, text, index ANN, bản sao và định dạng backend. Một số Vector Store có thể dùng kiểu số/độ chính xác khác, nên dung lượng thật phải đo từ provider đang sử dụng.
+This covers only **decimal float32 coordinate size**, excluding metadata, text, ANN indexes, replicas, and backend formats. Some Vector Stores use other numeric types/precisions, so measure actual usage on your chosen provider.
 
-### Metric dành cho kho vector
+### Metrics for Vector Stores
 
-| Metric | Mục đích |
+| Metric | Purpose |
 | --- | --- |
-| vector_documents_total | Số Document đang có thể truy xuất |
-| embeddings_created_daily | Lượng ghi cần tạo embedding |
-| index_storage_bytes | Dung lượng index, nếu backend cung cấp |
-| avg_chunks_per_source | Phát hiện chunking quá mức |
-| duplicate_document_rate | Phát hiện dữ liệu trùng |
-| deleted_documents_pending | Theo dõi các thao tác xóa chưa hoàn tất |
-| retrieval_latency_p95 | Tác động của index lên tìm kiếm |
-| no_hit_rate | Tìm kiếm không có kết quả |
-| stale_memory_rate | Ký ức tìm được nhưng đã lỗi thời |
-| unauthorized_results_count | Phải bằng 0 theo bộ kiểm thử ACL |
+| vector_documents_total | Retrievable Document count |
+| embeddings_created_daily | Write volume requiring embeddings |
+| index_storage_bytes | Index size, if exposed by backend |
+| avg_chunks_per_source | Detects over-aggressive chunking |
+| duplicate_document_rate | Detects duplicate ingestion |
+| deleted_documents_pending | Tracks incomplete deletions |
+| retrieval_latency_p95 | Index impact on search latency |
+| no_hit_rate | Searches returning zero results |
+| stale_memory_rate | Retrieved memories that are outdated |
+| unauthorized_results_count | Must equal 0 in ACL test suites |
 
-**topK không giới hạn Document lưu trong index.** topK chỉ là giới hạn số kết quả mà một truy vấn tìm kiếm yêu cầu trả.
+**`topK` does not cap Documents stored in the index.** `topK` only limits how many results a single search query requests.
 
-### Giảm tăng trưởng ký ức ngữ nghĩa
+### Curbing Semantic Memory Growth
 
-- Chỉ lưu **facts được phép giữ lâu dài**; không index mọi câu do assistant đoán ra.
-- Không tạo embedding cho từng delta streaming.
-- Gắn sourceId, tenant, scope, owner, updatedAt và version để hỗ trợ lifecycle.
-- Dùng khóa định danh fact để thay thế hoặc xóa bản cũ khi user cập nhật.
-- Khử trùng lặp Document, chunk overlap và những nội dung giống nhau.
-- Lưu ID Document/vector từ khi ghi để có thể xóa **đúng phạm vi**.
-- Đo chất lượng retrieval, tránh lưu quá nhiều rồi tăng topK vô hạn.
+- Store only **facts approved for long-term retention**; avoid indexing every speculative assistant sentence.
+- Never generate embeddings on individual streaming deltas.
+- Attach `sourceId`, `tenant`, `scope`, `owner`, `updatedAt`, and `version` to support lifecycle management.
+- Use stable fact identifiers to replace or delete prior versions when users update preferences.
+- Deduplicate Documents, overlapping chunks, and redundant passages.
+- Persist Document/vector IDs at write time so deletion hits the **exact scope**.
+- Measure retrieval quality rather than hoarding everything and cranking up `topK`.
 
-Một Document có similarity score cao vẫn có thể lỗi thời hoặc không được phép xem. Giữ ít hơn nhưng **có nguồn và phân quyền rõ** thường có giá trị hơn chỉ tăng số embedding.
+A Document with a high similarity score can still be stale or unauthorized. Keeping less data with **clear provenance and authorization** usually beats endlessly inflating embeddings.
 
-## 17. Quota: ngăn tăng trưởng trước khi dữ liệu được ghi
+## 17. Quotas: Preventing Growth Before Data Is Written
 
-Retention dọn dữ liệu đã tồn tại. **Quota** giúp tránh tạo dữ liệu vượt giới hạn ngay từ đầu.
+Retention cleans up existing data. **Quotas** prevent unbounded creation in the first place.
 
-| Quota theo tenant/thread | Giá trị giả định | Kiểm tra tại |
+| Per-Tenant/Thread Quota | Hypothetical Value | Enforced At |
 | --- | --- | --- |
-| max_active_conversations | 5.000 thread | Tạo thread mới |
-| max_new_conversations_per_day | 300 thread/ngày | Tạo thread |
-| max_stored_bytes | 10 GB | Ghi/import và capacity ledger |
-| max_message_size | 64 KB text | Nhận Message mới |
-| max_vector_documents_per_thread | 1.000 Document | Lập chỉ mục |
-| max_retrieval_topK | 10 | Xây SearchRequest |
-| max_context_tokens | Theo model và tier | Trước ChatModel |
-| max_parallel_streams | 2–5 per user | Bắt đầu stream |
+| max_active_conversations | 5,000 threads | Creating new thread |
+| max_new_conversations_per_day | 300 threads/day | Creating thread |
+| max_stored_bytes | 10 GB | Writes/imports and capacity ledger |
+| max_message_size | 64 KB text | Receiving new Message |
+| max_vector_documents_per_thread | 1,000 Documents | Indexing |
+| max_retrieval_topK | 10 | Building `SearchRequest` |
+| max_context_tokens | By model and tier | Before `ChatModel` |
+| max_parallel_streams | 2–5 per user | Starting stream |
 
-Các giá trị là **ví dụ nghiệp vụ**, không phải mặc định của Spring AI.
+Values are **business examples**, not Spring AI defaults.
 
-### Quota cần tính đúng khi nhiều instance cùng ghi
+### Quotas Must Stay Accurate Under Multi-Instance Writes
 
-Nếu tenant đang có 4.999/5.000 thread, hai request đồng thời có thể cùng vượt qua SELECT COUNT(*) rồi cùng INSERT. Một kiểm tra không có cơ chế atomic có thể cho kết quả 5.001 thread.
+If a tenant sits at 4,999/5,000 threads, two concurrent requests can both pass `SELECT COUNT(*)` and both `INSERT`. A non-atomic check can yield 5,001 threads.
 
-Giải pháp có thể dùng:
+Possible solutions:
 
-- **Quota ledger/counter** được cập nhật trong transaction tạo thread.
-- Lock/compare-and-swap hoặc ràng buộc DB phù hợp.
-- **Idempotency key** để retry không tự tạo thêm thread.
-- Đối soát quota với thống kê thực tế khi có thất bại giữa chừng.
+- **Quota ledger/counter** updated inside the thread-creation transaction.
+- Locks/compare-and-swap or appropriate DB constraints.
+- **Idempotency keys** so retries never spawn extra threads.
+- Quota reconciliation against actual counts after partial failures.
 
-Không dùng biến AtomicLong trong một JVM làm nguồn quota chính của hệ thống nhiều instance.
+Never use an in-JVM `AtomicLong` as the primary quota guard in a multi-instance cluster.
 
-### Khi chạm quota không được tùy tiện xóa dữ liệu
+### Never Arbitrarily Delete Data When Hitting Quota
 
-Có thể từ chối tạo thread mới, đề nghị chủ sở hữu archive thread cũ, giảm lượng ký ức mới được index hoặc điều chỉnh gói dung lượng theo chính sách. **Không được xóa hội thoại của user khác** hoặc nới quyền truy xuất chỉ để hệ thống ở dưới ngưỡng.
+You can reject creating new threads, prompt the owner to archive older threads, reduce newly indexed memories, or upgrade capacity plans per policy. **Never delete another user's conversations** or weaken access controls just to stay under a threshold.
 
-Thay đổi **Prompt window** có thể giảm token nhưng không tương đương giảm dung lượng vật lý. Hãy chọn đúng biện pháp cho đúng loại quota.
+Shrinking the **Prompt window** reduces tokens but does not shrink physical database storage. Pick the right control for the right quota.
 
-## 18. Capacity planning: dự báo thời điểm chạm ngưỡng
+## 18. Capacity Planning: Forecasting When Limits Will Be Hit
 
-Giả sử kho lưu có ngân sách **80 GB** và hiện đã dùng **50 GB**; trong 14 ngày gần đây, mức tăng ròng trung bình là **0,75 GB/ngày** sau cleanup.
+Suppose a store has an **80 GB** budget and currently uses **50 GB**; over the past 14 days, average net growth after cleanup is **0.75 GB/day**.
 
 ~~~text
 headroom = 80 - 50 = 30 GB
 
-daysToLimit = 30 / 0,75 = 40 ngày
+daysToLimit = 30 / 0.75 = 40 days
 
-Nếu thêm safety buffer 10 GB:
+If adding a 10 GB safety buffer:
 usableHeadroom = (80 - 10) - 50 = 20 GB
-daysToSafetyLimit ≈ 26,7 ngày
+daysToSafetyLimit ≈ 26.7 days
 ~~~
 
-Ví dụ là phép dự báo tuyến tính **giản lược**. Thực tế, mức tăng có thể dao động theo onboarding, chiến dịch, chu kỳ hoạt động, sự kiện bất thường, compaction và đợt batch import.
+This is a **simplified linear forecast**. In reality, growth fluctuates with onboarding, campaigns, usage cycles, incidents, compaction, and batch imports.
 
-Nên xem **trung bình trượt 7 ngày**, **30 ngày**, percentiles theo ngày, và tốc độ tăng ròng theo từng kho. Không dùng một ngày cao đột biến làm dự báo dài hạn duy nhất.
+Inspect **7-day and 30-day rolling averages**, daily percentiles, and per-store net growth rates. Never base long-term forecasts on a single spike day.
 
-### Một bộ cảnh báo hợp lý
+### A Reasonable Alert Set
 
-| Cảnh báo | Ý nghĩa | Phản ứng gợi ý |
+| Alert | Meaning | Suggested Response |
 | --- | --- | --- |
-| Storage > 70% ngân sách | Cảnh báo sớm | Soát tăng trưởng và backlog |
-| Storage > 85% | Nguy cơ cao | Kiểm tra retention, kế hoạch mở rộng |
-| Days-to-capacity < 30 | Cần chuẩn bị | Dự báo lại theo cohort và quota |
-| Cleanup backlog tăng 3 ngày liên tục | Dọn dữ liệu không theo kịp | Xem lỗi, batch size, throughput |
-| Delete failure rate bất thường | Dữ liệu đến hạn có thể còn tồn tại | Điều tra backend và retry |
-| Memory read p95 tăng | Hiệu năng truy vấn giảm | Phân tích index, kích thước thread, I/O |
-| Vector index bytes tăng mạnh | Chunks/embedding có thể trùng | Kiểm tra duplicate và ingestion |
-| Metric snapshot stale | Dashboard không phản ánh thực tế | Khôi phục aggregator trước khi ra quyết định |
+| Storage > 70% of budget | Early warning | Review growth and backlogs |
+| Storage > 85% | High risk | Check retention, initiate scaling plan |
+| Days-to-capacity < 30 | Preparation needed | Re-forecast by cohort and quota |
+| Cleanup backlog rising 3 days straight | Cleanup falling behind | Check errors, batch sizes, throughput |
+| Abnormal delete failure rate | Expired data may linger | Investigate backend and retries |
+| Memory read p95 rising | Query performance degrading | Inspect indexes, thread sizes, I/O |
+| Vector index bytes surging | Possible duplicate chunks/embeddings | Audit deduplication and ingestion |
+| Metric snapshot stale | Dashboard no longer reflects reality | Restore aggregator before making decisions |
 
-**Ngưỡng chỉ mang tính minh họa.** Chọn ngưỡng dựa vào thời gian mở rộng hạ tầng, SLO, quy trình incident và tốc độ tăng thực tế. Không để hệ thống tự động xóa dữ liệu chưa hết hạn chỉ vì vượt 85% dung lượng.
+**Thresholds are illustrative.** Tune thresholds to infrastructure provisioning lead times, SLOs, incident workflows, and observed growth rates. Never auto-delete unexpired data merely because storage crossed 85%.
 
-### Phân biệt tăng trưởng gộp và tăng trưởng ròng
-
-~~~text
-grossWritesPerDay = mọi dữ liệu được ghi mới
-deletionsPerDay = dữ liệu hết hạn được dọn
-netGrowthPerDay = tăng thực tế sau ghi, dọn và hiệu ứng backend
-~~~
-
-Nếu gross write 1 GB/ngày còn cleanup chỉ xóa 0,3 GB/ngày, dung lượng hợp lệ có thể vẫn tăng. Nếu cleanup “xóa 1 GB payload” nhưng database chưa thu hồi không gian vật lý, **net allocated growth** vẫn có thể khác dự báo trên payload.
-
-Vì thế dashboard tốt nên có **logical data size** và **physical allocated size**, không chỉ một biểu đồ GB chung.
-
-## 19. Theo dõi độ trễ khi lượng dữ liệu tăng
-
-Dung lượng là vấn đề lưu trữ, nhưng tăng trưởng còn ảnh hưởng **độ trễ và chi phí** trong một lượt ChatClient:
+### Distinguish Gross Growth from Net Growth
 
 ~~~text
-1. Xác thực tenant/user và phân quyền thread.
-2. ChatMemory.get(conversationId) hoặc đọc Session active view.
-3. Vector Store similaritySearch nếu có.
-4. Ghép Prompt và gọi ChatModel.
-5. Ghi Message/SessionEvent mới.
-6. Ghi transcript/metric/audit theo chính sách.
+grossWritesPerDay = all newly written data
+deletionsPerDay = expired data purged
+netGrowthPerDay = actual growth after writes, purges, and backend effects
 ~~~
 
-Khi database có nhiều bản ghi, các bước đọc/ghi có thể chậm. Khi history hoặc retrieval dài, bước gọi ChatModel thường tốn thêm token.
+If gross writes are 1 GB/day while cleanup removes only 0.3 GB/day, valid volume keeps growing. Even if cleanup "deletes 1 GB of payload", if the database has not reclaimed physical pages, **net allocated growth** still diverges from payload estimates.
+
+A good dashboard therefore tracks both **logical data size** and **physical allocated size**, not a single generic GB chart.
+
+## 19. Monitoring Latency as Data Volume Grows
+
+Storage is a capacity concern, yet data growth also impacts **latency and cost** on every `ChatClient` turn:
+
+~~~text
+1. Authenticate tenant/user and authorize thread access.
+2. ChatMemory.get(conversationId) or read Session active view.
+3. Vector Store similaritySearch if enabled.
+4. Assemble Prompt and call ChatModel.
+5. Persist new Messages/SessionEvents.
+6. Write transcripts/metrics/audits per policy.
+~~~
+
+As database tables grow, reads/writes can slow down. When histories or retrieved contexts grow longer, `ChatModel` calls consume more tokens.
 
 ~~~mermaid
 sequenceDiagram
@@ -924,94 +924,94 @@ sequenceDiagram
     participant DB as Repository
 
     API->>API: authz_duration
-    API->>MEM: Đọc history
-    MEM->>DB: Query Message theo key
-    DB-->>MEM: Kết quả
+    API->>MEM: Read history
+    MEM->>DB: Query Messages by key
+    DB-->>MEM: Results
     MEM-->>API: memory_read_duration
-    API->>V: similaritySearch nếu cần
+    API->>V: similaritySearch if needed
     V-->>API: retrieval_duration
     API->>LLM: call/stream
     LLM-->>API: model_duration + usage
-    API->>DB: Ghi lượt mới
+    API->>DB: Write new turn
     DB-->>API: memory_write_duration
 ~~~
 
-Một Timer trên toàn bộ endpoint chỉ cho biết request chậm, **không chỉ ra bước nào chậm**. Đo riêng memory read, retrieval, model và write để xác định nút thắt.
+A single Timer around the whole endpoint only tells you the request was slow—**not which step was slow**. Measure memory reads, retrieval, model calls, and writes separately to isolate bottlenecks.
 
-| Dấu hiệu | Khả năng | Hướng điều tra |
+| Symptom | Likely Cause | Investigation Path |
 | --- | --- | --- |
-| memory_read p95 tăng | Index, query plan, connection pool | Kiểm tra I/O và index |
-| model latency tăng | Prompt dài hoặc provider chậm | Đo token, độ dài RAG/tool |
-| retrieval p95 tăng | Chỉ mục vector lớn/filter phức tạp | Kiểm tra backend và topK |
-| write p95 tăng | Transaction, lock hoặc job cleanup | Đo lock wait, WAL, throughput |
-| Chỉ một số thread chậm | Outlier trong transcript/history | Đo phân phối p95/p99 |
-| Sau deploy tăng độ trễ | Thay schema/window/index | So sánh baseline trước và sau |
+| memory_read p95 rises | Index, query plan, connection pool | Check I/O and indexes |
+| model latency rises | Long prompt or slow provider | Measure tokens, RAG/tool lengths |
+| retrieval p95 rises | Large vector index or complex filters | Check backend and topK |
+| write p95 rises | Transactions, locks, or cleanup jobs | Measure lock wait, WAL, throughput |
+| Only specific threads are slow | Outliers in transcripts/history | Inspect p95/p99 distributions |
+| Latency jumps after deploy | Schema/window/index change | Compare before/after baselines |
 
-**maxMessages nhỏ chỉ giảm một phần ngữ cảnh**, không sửa mọi vấn đề latency. Một Message đơn lẻ chứa JSON rất lớn vẫn có thể tốn token; số conversation lớn có thể làm database chậm dù Prompt của từng thread ngắn.
+**A small `maxMessages` only shrinks part of the context**, not every latency issue. One Message containing huge JSON still burns tokens; millions of conversations can slow a database even when individual thread Prompts are tiny.
 
-## 20. Quyền riêng tư trong metric, cleanup và backup
+## 20. Privacy Across Metrics, Cleanup, and Backups
 
-Observability phải giúp vận hành mà không tự biến thành kho dữ liệu dễ rò rỉ:
+Observability must aid operations without turning into a leaky data store:
 
-1. **Không dùng conversationId, userId, email và raw tenantId biến động làm metric label.**
-2. Không log nguyên văn Prompt, Message, kết quả tool hoặc Document retrieval chỉ để tính dung lượng.
-3. Khi cần số liệu theo tenant, dùng kho tổng hợp có **ACL và audit truy cập**.
-4. Dữ liệu cleanup phải đến từ mapping tenant/thread/memoryKey của server, không lấy khóa tự khai trong HTTP body.
-5. Không xóa conversation khác tenant chỉ vì cùng thread ID hiển thị.
-6. Đặt retention cho metrics, trace, audit và backup theo đúng mục đích.
-7. Dùng dữ liệu giả, thống kê aggregate hoặc byte count để kiểm thử, tránh đưa dữ liệu production vào môi trường test.
-8. Không đưa toàn bộ dữ liệu Message vào Prompt mô hình để “làm báo cáo dung lượng” nếu chưa xác minh quyền.
+1. **Never use `conversationId`, `userId`, email, or dynamic raw `tenantId` as metric labels.**
+2. Never log verbatim Prompts, Messages, tool outputs, or retrieved Documents just to measure byte size.
+3. When per-tenant figures are required, use an aggregate table with **ACLs and access audits**.
+4. Cleanup targets must come from server-side tenant/thread/memoryKey mappings, never unverified keys from HTTP bodies.
+5. Never delete another tenant's conversation merely because display thread IDs collide.
+6. Set retention windows on metrics, traces, audits, and backups aligned with purpose.
+7. Use synthetic data, aggregate counts, or byte counts in tests—avoid putting production data into test environments.
+8. Never dump full Message payloads into a model Prompt to "generate a storage report" without verified authorization.
 
-Khi người dùng yêu cầu xóa, cần xem xét phạm vi:
+When a user requests deletion, evaluate scope across:
 
 ~~~text
 Thread metadata
-  -> ChatMemoryRepository hoặc SessionRepository
-  -> Transcript của ứng dụng
-  -> Document và embedding trong Vector Store
-  -> Cache và dữ liệu tạm
-  -> Audit/log/backup theo retention được phép
+  -> ChatMemoryRepository or SessionRepository
+  -> Application transcripts
+  -> Documents and embeddings in Vector Store
+  -> Caches and temporary data
+  -> Audits/logs/backups per permitted retention
 ~~~
 
-**ChatMemory.clear** chỉ tác động tới kho ChatMemory tương ứng, không tự xóa tất cả các nguồn trên. Với Session Memory, việc giới hạn active view cũng không đồng nghĩa đã xóa event log.
+**`ChatMemory.clear` affects only that `ChatMemory` store**, not all sources above. With Session Memory, narrowing the active view does not delete the event log either.
 
-Ở thread nhóm, một thành viên có quyền chat không mặc nhiên được quyền xóa toàn bộ bộ nhớ. Bảo mật đường xóa quan trọng không kém đường đọc.
+In group threads, a member allowed to chat is not automatically authorized to wipe shared memory. Securing the delete path is just as vital as securing reads.
 
-## 21. Tính nhất quán khi nhiều request đồng thời
+## 21. Consistency Under Concurrent Requests
 
-Cùng conversation ID không khiến các request được xử lý tuần tự:
+Sharing a conversation ID does not automatically serialize requests:
 
 ~~~text
-T0: Request A đọc history version 5.
-T1: Request B cũng đọc history version 5.
-T2: B xử lý nhanh, ghi Message trước.
-T3: A hoàn tất sau, ghi Message sau B.
+T0: Request A reads history version 5.
+T1: Request B also reads history version 5.
+T2: B finishes fast and writes Messages first.
+T3: A finishes later and writes Messages after B.
 ~~~
 
-Nếu dùng retention/clear:
+With retention/clear running concurrently:
 
 ~~~text
-T0: A đọc history version 5.
-T1: Cleanup đánh dấu DELETING, tăng version 6.
-T2: Cleanup xóa Message của key.
-T3: A hoàn tất và cố ghi Message vào key cũ.
+T0: A reads history version 5.
+T1: Cleanup marks DELETING, bumps version to 6.
+T2: Cleanup deletes Messages for the key.
+T3: A finishes and attempts to write back to the old key.
 ~~~
 
-Để chặn T3 phải kiểm tra version/epoch và quyền tại **ranh giới commit** với transaction hoặc cơ chế điều phối phù hợp. Kiểm tra quyền ở đầu request là chưa đủ nếu trạng thái bị thay đổi trong lúc streaming/tool đang chạy.
+To block T3, verify version/epoch and authorization at the **commit boundary** using transactions or proper coordination. Checking permissions once at request start is insufficient if state changes during streaming or tool execution.
 
-| Thiết kế | Ưu điểm | Điều cần kiểm chứng |
+| Design | Advantage | What Must Be Verified |
 | --- | --- | --- |
-| Request song song | Độ trễ tốt | UI chấp nhận thứ tự hoàn tất khác thứ tự gửi? |
-| Hàng đợi theo conversation | Mạch hội thoại tuyến tính | Nhiều instance, timeout, queue length |
-| Optimistic concurrency/versioning | Phát hiện ghi từ trạng thái cũ | Retry, rollback và atomic commit |
+| Parallel requests | Good latency | Can UI tolerate completion order differing from send order? |
+| Per-conversation queue | Linear conversation flow | Multi-instance coordination, timeouts, queue depth |
+| Optimistic concurrency/versioning | Detects stale-state writes | Retries, rollbacks, and atomic commits |
 
-Không nên chỉ dùng **synchronized** trong một service khi chạy nhiều instance, vì lock cục bộ không bảo vệ database chung.
+Never rely solely on in-process **`synchronized`** blocks when running multiple instances, because local locks do not protect a shared database.
 
-Nếu cần cam kết xóa có hiệu lực ngay, chính sách epoch/ACL phải được thực thi tại **mọi đường ghi**: Memory Advisor, service tự lưu, tool, indexer Vector Store và background cleanup.
+If immediate deletion guarantees are required, enforce epoch/ACL checks on **every write path**: Memory Advisors, custom storage services, tools, Vector Store indexers, and background cleanup.
 
-## 22. Unit test cho metric bằng dữ liệu xác định
+## 22. Deterministic Unit Tests for Metrics
 
-Để không phụ thuộc LLM hay database thật, có thể test **MemoryOperationMetrics** bằng SimpleMeterRegistry:
+To avoid depending on real LLMs or databases, test **`MemoryOperationMetrics`** with `SimpleMeterRegistry`:
 
 ~~~java
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
@@ -1084,172 +1084,172 @@ class MemoryOperationMetricsTest {
 }
 ~~~
 
-Test xác nhận metric có các tag hữu hạn và lỗi được ném lên caller. Nó không chứng minh toàn bộ MessageChatMemoryAdvisor hoặc Session Memory đã được instrument, cũng chưa kiểm tra timeout/cancel và các hành vi ngoài phạm vi callback.
+This test verifies bounded metric tags and error propagation to callers. It does not prove all of `MessageChatMemoryAdvisor` or Session Memory is instrumented, nor does it test timeouts/cancellations or behavior outside the callback.
 
-### Test snapshot Gauge từ database của ứng dụng
+### Testing Snapshot Gauges Against Application Database
 
-Tạo dữ liệu fixture:
+Create fixture data:
 
 ~~~text
-Alpha: 3 thread ACTIVE và 1 thread INACTIVE.
-Beta: 2 thread ACTIVE và 1 thread DELETING.
-Một thread ACTIVE có retention_until trong quá khứ.
+Alpha: 3 ACTIVE threads and 1 INACTIVE thread.
+Beta: 2 ACTIVE threads and 1 DELETING thread.
+One ACTIVE thread has retention_until in the past.
 ~~~
 
-Kiểm tra:
+Verify:
 
-- Số thread ACTIVE đúng **5**.
-- Retention backlog đếm đúng thread ACTIVE đã đến hạn.
-- Thread DELETING không bị job claim lần nữa như ACTIVE.
-- Một lần refresh thành công cập nhật Gauge.
-- DB lỗi khi refresh **không được báo 0 như thể mọi thread đã bị xóa**.
-- Dashboard có metric về thời điểm snapshot thành công gần nhất.
+- `ACTIVE` thread count equals **5**.
+- Retention backlog counts the overdue `ACTIVE` thread accurately.
+- The `DELETING` thread is never re-claimed by cleanup as `ACTIVE`.
+- A successful refresh updates the Gauges.
+- A DB failure during refresh **must not report 0 as if all threads vanished**.
+- The dashboard exposes a metric for the last successful snapshot timestamp.
 
-Test này đánh giá **bảng chat_thread do ứng dụng sở hữu**, không phải phép đếm trực tiếp số Message của JdbcChatMemoryRepository.
+This test evaluates the **application-owned `chat_thread` table**, not direct `JdbcChatMemoryRepository` Message counts.
 
-## 23. Kiểm thử dọn dữ liệu và quota
+## 23. Testing Data Cleanup and Quotas
 
-Cleanup là một tính năng có thể **phá hủy dữ liệu**, nên cần kiểm thử tính đúng phạm vi, idempotency, quyền truy cập và request đồng thời.
+Cleanup is a **destructive operation**, so test scoping, idempotency, authorization, and concurrent requests thoroughly.
 
-| Kịch bản | Kết quả cần chứng minh |
+| Scenario | Required Proof |
 | --- | --- |
-| Thread còn thời hạn lưu | Không được dọn |
-| Thread hết hạn, không bị hold | Được claim DELETING theo chính sách |
-| Thread có legal hold | Không được claim |
-| Hai cleanup worker cùng chạy | Không cùng claim một thread ở một thời điểm |
-| Xóa Vector Store thất bại | Job RETRY, không báo DELETED thành công |
-| Retry xóa memoryKey đã trống | Không chạm dữ liệu thread khác |
-| Dọn Alpha | Không ảnh hưởng memoryKey của Beta |
-| Clear khi stream còn chạy | Không được ghi lại dữ liệu trái mong đợi |
-| Hai request tạo thread sát quota | Không vượt giới hạn do race |
-| Client retry request tạo thread | Không tạo hai thread nếu cùng idempotency key |
-| Bật TTL trên Redis/Mongo | Hành vi đúng theo backend/phiên bản |
-| Session active view ngắn | Không hiểu nhầm event log đã bị xóa |
-| Xóa Document vector | Không còn truy xuất trong phạm vi filter hợp lệ |
-| Backup và snapshot | Tuân thủ thời hạn giữ và phạm vi xóa được công bố |
-| Lỗi Metric Registry | Không làm thay đổi dữ liệu nghiệp vụ |
+| Thread within retention period | Not purged |
+| Expired thread, no hold | Claimed as `DELETING` per policy |
+| Thread under legal hold | Not claimed |
+| Two concurrent cleanup workers | Never claim the same thread simultaneously |
+| Vector Store deletion fails | Job enters `RETRY`, never marked `DELETED` |
+| Retry deleting empty `memoryKey` | Leaves other threads' data untouched |
+| Purging Alpha | Zero impact on Beta's `memoryKey` |
+| Clear while stream is active | No unexpected data written back |
+| Two requests creating threads near quota | Never exceed quota via race |
+| Client retries thread creation | Same idempotency key does not spawn two threads |
+| TTL enabled on Redis/Mongo | Matches backend/version semantics |
+| Short Session active view | Does not falsely imply event log deletion |
+| Vector Document deleted | No longer retrievable under authorized filters |
+| Backups and snapshots | Comply with published retention and deletion scope |
+| Metric registry failure | Leaves business data intact |
 
-### Kiểm thử tải theo quy mô
+### Scale Testing Plan
 
-Một kế hoạch thử nghiệm:
+A test plan:
 
-1. **100 conversation:** đo baseline latency và dung lượng.
-2. **10.000 conversation:** quan sát index, tạo thread và tốc độ ghi Message.
-3. **100.000 conversation:** đo p95 read/write và storage growth.
-4. **Nhiều thread quá hạn:** chạy cleanup theo batch, đo lock wait, backlog và throughput.
-5. **Nhiều instance:** thử hai request cùng conversation, thử clear trong lúc đang gọi model.
-6. **Có Vector Store:** tạo thêm Document, quan sát index bytes và retrieval latency.
-7. **Có streaming:** đo active streams và ghi sau complete/error/cancel.
+1. **100 conversations:** measure baseline latency and footprint.
+2. **10,000 conversations:** observe indexes, thread creation, and Message write throughput.
+3. **100,000 conversations:** measure read/write p95 and storage growth.
+4. **Many expired threads:** run batch cleanup, measuring lock waits, backlogs, and throughput.
+5. **Multi-instance:** test two requests on the same conversation and clear during active model calls.
+6. **With Vector Store:** ingest Documents, observing index bytes and retrieval latency.
+7. **With streaming:** measure active streams and persistence after complete/error/cancel.
 
-Đây là **mốc của bài thực hành**, không phải benchmark hay cam kết hiệu năng. Kết quả phụ thuộc database, máy chủ, model, số Message, loại workload và các backend đã chọn.
+These are **lab milestones**, not official benchmarks or performance guarantees. Results depend on database, hardware, models, Message volume, workload mix, and chosen backends.
 
-## 24. Bảng xử lý sự cố thường gặp
+## 24. Troubleshooting Guide
 
-| Triệu chứng | Nguyên nhân có thể | Cách kiểm tra |
+| Symptom | Possible Cause | How to Check |
 | --- | --- | --- |
-| Số conversation tăng dù ít người dùng | Mỗi request tạo thread mới hoặc chưa có retention | Kiểm tra mapping thread/memoryKey |
-| maxMessages = 20 nhưng DB vẫn tăng | Nhiều conversation, transcript/session/vector lưu riêng | Đo số key và từng kho |
-| Session Prompt ngắn nhưng DB lớn | Compaction chỉ đổi active view | Kiểm tra log và retention |
-| DELETE xong nhưng file DB không giảm | Chưa reclaim vật lý | Đo live rows, VACUUM/index maintenance |
-| Vector Store phình to | Index mọi Message/chunk trùng | Deduplicate, version và chính sách ghi |
-| memory_read p95 tăng | Index, query plan, connection pool | Đo DB I/O và slow query |
-| Model tốn nhiều token dù lịch sử ít Message | Message dài hoặc tool/RAG output lớn | Đo Prompt cuối |
-| Cleanup backlog tăng | Job lỗi, batch nhỏ hoặc ghi mới nhanh | Đo queue, failure rate và tốc độ dọn |
-| TTL hết hạn bất ngờ | TTL dựa trên create/write thay vì last-read | Kiểm chứng semantics |
-| Dữ liệu quay lại sau clear | Stream cũ commit muộn | Version/epoch và điều phối |
-| Metrics quá tải | Tag conversationId/userId có cardinality cao | Loại tag, dùng aggregate |
-| Quota vượt | Kiểm tra và tạo không atomic | Counter transaction/lock/idempotency |
-| Lịch sử mất sau restart | Repository in-memory hoặc mapping không bền | Dùng kho bền vững |
-| ChatMemory rỗng nhưng model còn “nhớ” | Vector Store hoặc transcript khác còn dữ liệu | Kiểm tra đường retrieval và deletion |
-| Tenant thấy số liệu tenant khác | Dashboard/cache tổng hợp thiếu ACL | Phân quyền data/report |
-| Dự báo storage sai | Snapshot stale, chỉ đo payload hoặc tăng trưởng có mùa vụ | Đo freshness và physical bytes |
+| Conversation count rises with few users | Every request creates a new thread or missing retention | Inspect thread/`memoryKey` mapping |
+| `maxMessages = 20` yet DB keeps growing | Many conversations, separate transcript/session/vector stores | Measure key counts across every store |
+| Short Session Prompt yet huge DB | Compaction only adjusts active view | Inspect event log and retention |
+| DB file does not shrink after DELETE | Physical space not yet reclaimed | Check live rows, VACUUM/index maintenance |
+| Vector Store balloons | Indexing every Message/duplicate chunks | Deduplicate, version, and enforce write policy |
+| `memory_read` p95 rises | Index, query plan, connection pool | Measure DB I/O and slow queries |
+| High model tokens despite small history | Huge Messages or large tool/RAG outputs | Inspect final assembled Prompts |
+| Cleanup backlog grows | Failing jobs, tiny batches, or high ingest rate | Check queues, failure rates, and purge throughput |
+| TTL expires unexpectedly | TTL anchored to create/write rather than last-read | Verify backend semantics |
+| Data reappears after clear | Stale stream committed late | Enforce versions/epochs and coordination |
+| Metrics system overloaded | High-cardinality `conversationId`/`userId` tags | Drop tags, use aggregates |
+| Quota exceeded | Non-atomic check-then-create | Transactional counters/locks/idempotency |
+| History lost on restart | In-memory repository or non-durable mapping | Use durable storage |
+| `ChatMemory` empty yet model "remembers" | Vector Store or another transcript still holds data | Audit retrieval and deletion paths |
+| Tenant sees another tenant's stats | Missing ACL on aggregate dashboard/cache | Enforce authorization on data/reports |
+| Storage forecast inaccurate | Stale snapshot, measuring payload only, or seasonal spikes | Track freshness and physical bytes |
 
-## 25. Bài thực hành tích hợp
+## 25. Integrated Hands-On Lab
 
-Xây một chatbot Spring AI có **ChatClient**, **ChatMemory/ChatMemoryRepository**, bảng **chat_thread do ứng dụng quản lý**, và tùy chọn **Vector Store** lưu ký ức dài hạn.
+Build a Spring AI chatbot with **`ChatClient`**, **`ChatMemory`/`ChatMemoryRepository`**, an **application-managed `chat_thread` table**, and an optional **Vector Store** for long-term memory.
 
-### Giai đoạn A — Đo tăng trưởng
+### Phase A — Measure Growth
 
-1. Cấu hình MessageWindowChatMemory với maxMessages = 20.
-2. Tạo 20 thread giả, mỗi thread có nhiều lượt hỏi đáp.
-3. Đếm số conversation và số Message đang được quản lý.
-4. Tạo thêm 1.000 thread chỉ có ít Message, quan sát vì sao số key/dung lượng vẫn tăng.
-5. Nếu có transcript đầy đủ, đối chiếu số Message transcript và ChatMemory.
+1. Configure `MessageWindowChatMemory` with `maxMessages = 20`.
+2. Create 20 synthetic threads with multi-turn Q&A.
+3. Count active conversations and retained Messages.
+4. Create 1,000 additional threads with a few Messages each; observe why key counts and storage still grow.
+5. If full transcripts exist, reconcile transcript Message counts against `ChatMemory`.
 
-### Giai đoạn B — Micrometer và snapshot
+### Phase B — Micrometer and Snapshots
 
-1. Thêm MemoryOperationMetrics để đo thao tác read/write/clear.
-2. Tạo bảng chat_thread cùng created_at, last_activity_at, retention_until.
-3. Viết truy vấn tổng hợp, tạo Gauge snapshot với tần suất hợp lý.
-4. Đảm bảo metric không dùng conversationId hoặc email làm tag.
-5. Bật observability có sẵn của Spring AI cho ChatClient/ChatModel/VectorStore và so sánh độ trễ các tầng.
+1. Add `MemoryOperationMetrics` to time read/write/clear operations.
+2. Create `chat_thread` with `created_at`, `last_activity_at`, and `retention_until`.
+3. Write aggregate queries and expose snapshot Gauges at a reasonable interval.
+4. Confirm zero metrics use `conversationId` or email as tags.
+5. Enable Spring AI's built-in observability for `ChatClient`/`ChatModel`/`VectorStore` and compare layer latencies.
 
-### Giai đoạn C — Dung lượng và retention
+### Phase C — Capacity and Retention
 
-1. Đo avgSerializedMessageBytes từ dữ liệu giả bằng byte UTF-8.
-2. Ước lượng kích thước nếu lưu 30 ngày và 180 ngày.
-3. Thêm trạng thái DELETING/DELETED và job cleanup theo batch.
-4. Khi cần xóa ChatMemory, dùng API được hỗ trợ; không trực tiếp xóa schema framework theo suy đoán.
-5. Nếu dùng Vector Store, kiểm tra Document ID, metadata và thao tác xóa tương ứng.
-6. Đo retention backlog, delete latency và allocated bytes sau cleanup.
+1. Measure `avgSerializedMessageBytes` from synthetic data using UTF-8 byte lengths.
+2. Estimate storage for 30-day and 180-day retention.
+3. Add `DELETING`/`DELETED` states and a batched cleanup job.
+4. When deleting `ChatMemory`, use supported APIs; never run speculative SQL against framework schemas.
+5. If using a Vector Store, inspect Document IDs, metadata, and corresponding delete calls.
+6. Measure retention backlog, delete latency, and allocated bytes post-cleanup.
 
-### Giai đoạn D — Quyền riêng tư và tính nhất quán
+### Phase D — Privacy and Consistency
 
-1. Tạo tenant Alpha/Beta có thread ID giống nhau nhưng memoryKey tách biệt.
-2. Chạy cleanup chỉ trên Alpha, xác minh dữ liệu Beta không thay đổi.
-3. Cho hai worker claim batch song song, xác nhận không xử lý trùng.
-4. Mô phỏng stream cũ hoàn tất khi cleanup đang chạy, kiểm tra epoch/version trước commit.
-5. Thử quota 5 thread với hai request tạo đồng thời, xác nhận không vượt 5.
-6. Test quyền CLEAR riêng với quyền WRITE trên một thread nhóm.
+1. Create tenants Alpha and Beta with identical display thread IDs but distinct `memoryKey`s.
+2. Run cleanup on Alpha only; verify Beta's data stays untouched.
+3. Run two workers claiming batches concurrently; verify zero duplicate claims.
+4. Simulate a stale stream finishing during cleanup; verify epoch/version blocks the commit.
+5. Test a 5-thread quota with two concurrent create requests; verify count never exceeds 5.
+6. Test `CLEAR` permissions separately from `WRITE` permissions on a group thread.
 
-### Giai đoạn E — Dự báo và tối ưu
+### Phase E — Forecasting and Optimization
 
-1. Tạo báo cáo dung lượng live so với allocated theo từng kho.
-2. Tính days-to-capacity từ tốc độ tăng ròng và safety buffer.
-3. Tăng quy mô thread, đo p95 memory read/write.
-4. Thử giảm RAG topK và loại Document trùng; đo lại độ trễ và token.
-5. Tính thêm storage của snapshot, replica, backup và chỉ mục.
-6. Viết runbook cho tình huống cleanup backlog tăng hoặc dung lượng gần chạm ngưỡng.
+1. Report live vs. allocated storage per store.
+2. Calculate days-to-capacity from net growth and a safety buffer.
+3. Scale up thread count and measure `memory_read`/`write` p95.
+4. Test lowering RAG `topK` and deduplicating Documents; re-measure latency and tokens.
+5. Factor in snapshots, replicas, backups, and index overhead.
+6. Write a runbook for rising cleanup backlogs or storage nearing capacity.
 
-### Tiêu chí nghiệm thu
+### Acceptance Criteria
 
-| Tiêu chí | Bằng chứng |
+| Criterion | Evidence |
 | --- | --- |
-| Phân biệt window/retention/quota | Có test riêng cho từng chính sách |
-| Đo conversation, Message và bytes | SQL và dashboard có định nghĩa |
-| Metric an toàn | Không có ID cá nhân/high-cardinality tag |
-| Có dự báo headroom | Báo cáo chứa net growth và safety margin |
-| Cleanup đúng tenant | Negative test chéo tổ chức |
-| Không phục hồi memory sau clear | Test in-flight request/epoch |
-| Xóa idempotent | Retry không phá dữ liệu |
-| Vector Store có lifecycle | ID nguồn, version và test xóa |
-| Quota atomic | Test concurrency + idempotency |
-| Job không làm nghẽn DB | Đo batch size, lock wait và latency |
+| Distinguish window/retention/quota | Dedicated tests for each policy |
+| Measure conversations, Messages, and bytes | SQL and dashboard with clear definitions |
+| Safe metrics | Zero personal IDs or high-cardinality tags |
+| Headroom forecast | Report includes net growth and safety margin |
+| Tenant-scoped cleanup | Cross-tenant negative tests |
+| No resurrection after clear | In-flight request/epoch tests |
+| Idempotent deletion | Retries do not corrupt data |
+| Vector Store lifecycle | Source IDs, versions, and deletion tests |
+| Atomic quotas | Concurrency + idempotency tests |
+| Jobs do not stall DB | Measured batch sizes, lock waits, and latencies |
 
-## 26. Câu hỏi tự đánh giá
+## 26. Self-Assessment Questions
 
-1. Vì sao maxMessages = 20 không đồng nghĩa hệ thống chỉ lưu 20 Message?
-2. Sự khác nhau giữa active view, retention và quota là gì?
-3. Session Memory compaction có xóa event log hay không?
-4. Số conversation tăng ảnh hưởng storage thế nào dù mỗi thread ngắn?
-5. Cần đo payload, table/index và backup bytes khác nhau như thế nào?
-6. Vì sao không đặt COUNT(*) vào một Gauge bị gọi ở mỗi scrape?
-7. Tại sao không dùng raw conversationId và userId làm metric labels?
-8. Khi Gauge refresh lỗi, vì sao không nên gán số conversation bằng 0?
-9. DELETE có chắc làm file DB nhỏ lại ngay không?
-10. topK có hạn chế số Document được lưu trong Vector Store không?
-11. Tính kích thước vector cần cộng những thành phần nào?
-12. Vì sao cleanup cần trạng thái DELETING và policy_version?
-13. FOR UPDATE SKIP LOCKED giải quyết điều gì, và vì sao SELECT xong không đổi trạng thái là chưa đủ?
-14. Hai request tạo thread khi quota gần đầy có thể gây race gì?
-15. ChatMemory.clear có tự xóa transcript và embedding không?
-16. Cần làm gì khi một thread thuộc diện legal hold?
-17. Vì sao chỉ nhìn prompt_tokens không biết toàn bộ chi phí lưu trữ?
-18. Retention backlog là gì và vì sao cần cảnh báo?
-19. Nếu model chậm nhưng memory_read p95 ổn, nên điều tra gì?
-20. Những test nào chứng minh cleanup không xóa nhầm dữ liệu của tenant khác?
+1. Why does `maxMessages = 20` not mean the system only stores 20 Messages?
+2. What distinguishes active view, retention, and quota?
+3. Does Session Memory compaction delete the event log?
+4. How does rising conversation count impact storage even when individual threads are short?
+5. How should payload bytes, table/index bytes, and backup bytes be measured separately?
+6. Why should you never put `COUNT(*)` inside a Gauge evaluated on every scrape?
+7. Why should raw `conversationId` and `userId` never be metric labels?
+8. When a Gauge refresh fails, why should you not set conversation count to 0?
+9. Does `DELETE` guarantee the database file shrinks immediately?
+10. Does `topK` limit how many Documents are stored in a Vector Store?
+11. Which components must be summed when estimating vector storage?
+12. Why does cleanup need a `DELETING` state and `policy_version`?
+13. What does `FOR UPDATE SKIP LOCKED` solve, and why is `SELECT` without updating state insufficient?
+14. What race condition can happen when two requests create threads near quota?
+15. Does `ChatMemory.clear` automatically delete transcripts and embeddings?
+16. What must happen when a thread is under a legal hold?
+17. Why does looking only at `prompt_tokens` miss overall storage cost?
+18. What is retention backlog, and why alert on it?
+19. If the model is slow while `memory_read` p95 is healthy, what should you investigate?
+20. Which tests prove cleanup never deletes another tenant's data?
 
-## Tài liệu tham khảo
+## References
 
 - Spring AI — Chat Memory: https://docs.spring.io/spring-ai/reference/api/chat-memory.html
 - Spring AI — Session Memory: https://docs.spring.io/spring-ai/reference/api/session.html
@@ -1259,8 +1259,8 @@ Xây một chatbot Spring AI có **ChatClient**, **ChatMemory/ChatMemoryReposito
 - Micrometer — Concepts: https://docs.micrometer.io/micrometer/reference/concepts.html
 - PostgreSQL — Monitoring Database Activity: https://www.postgresql.org/docs/current/monitoring.html
 
-Những bảng, cột và quy trình SQL cleanup/quota trong bài là **thiết kế minh họa do ứng dụng tự sở hữu**, không phải schema mặc định của Spring AI. Cần kiểm tra hợp đồng API theo phiên bản dự án, xác minh quy tắc retention và test trên backend thật bằng dữ liệu giả trước khi dùng trong production.
+Tables, columns, and SQL cleanup/quota workflows in this lesson are **illustrative application-owned designs**, not built-in Spring AI schemas. Always verify API contracts for your project version, confirm retention rules, and test against real backends using synthetic data before production deployment.
 
-## Tổng kết
+## Summary
 
-**Kiểm soát tăng trưởng bộ nhớ hội thoại là quản lý toàn bộ vòng đời dữ liệu, không chỉ giảm maxMessages.** Hãy theo dõi số thread, số Message, tốc độ ghi, dung lượng thực tế của ChatMemoryRepository, transcript, Session log, Vector Store và backup; dự báo headroom theo tăng trưởng ròng và đặt quota cho những nguồn tăng nhanh. Sử dụng metric cardinality thấp, truy vấn tổng hợp được tối ưu và cảnh báo backlog. Định nghĩa retention/TTL riêng với active view, dọn theo batch có trạng thái DELETING, xử lý legal hold và request đang chạy, rồi xác minh kết quả trên từng kho. Khi kết hợp **phân quyền tenant/thread, tính nhất quán và chi phí token/lưu trữ**, chatbot Spring AI có thể mở rộng số lượng cuộc hội thoại có kiểm soát mà không làm mất dữ kiện cần thiết hoặc giữ dữ liệu vượt phạm vi được phép.
+**Controlling conversation memory growth means managing the full data lifecycle, not merely shrinking `maxMessages`.** Track threads, Messages, write rates, and actual footprints across `ChatMemoryRepository`, transcripts, Session logs, Vector Stores, and backups; forecast headroom from net growth and enforce quotas on fast-growing resources. Use low-cardinality metrics, optimized summary queries, and backlog alerts. Separate retention/TTL from active views, purge in batches via a `DELETING` state, respect legal holds and in-flight requests, and verify deletion across every store. By combining **tenant/thread authorization, consistency, and token/storage economics**, a Spring AI chatbot can scale conversations safely without losing vital facts or retaining data beyond permitted boundaries.

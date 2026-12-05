@@ -1,43 +1,43 @@
-# Profile local cho quan sát dễ kiểm tra
+# Local Profile for Easy-to-Inspect Observability
 
-> **Chương:** Cấu hình môi trường  
-> **Phạm vi:** Spring Modulith — sinh tài liệu ranh giới application module, kiểm tra module graph và quan sát tương tác giữa các module trong ứng dụng Spring Boot.  
-> **Mục tiêu:** Có một môi trường `local` đủ tín hiệu để kiểm tra kiến trúc, Actuator, metric và trace, nhưng vẫn khởi động được khi chưa có hệ thống giám sát bên ngoài.
+> **Chapter:** Environment Configuration  
+> **Scope:** Spring Modulith — generating application module boundary documentation, verifying the module graph, and observing inter-module interactions in a Spring Boot application.  
+> **Goal:** Provide a `local` environment with sufficient signals to inspect architecture, Actuator, metrics, and traces, while still being able to start up without an external monitoring system.
 
-## 1. Bài toán: quan sát module ngay trên máy phát triển
+## 1. The Problem: Observing Modules Directly on a Development Machine
 
-Giả sử ứng dụng Spring Boot `store` có ba application module:
+Suppose a Spring Boot application `store` has three application modules:
 
-- `catalog`: quản lý mặt hàng;
-- `orders`: tiếp nhận đơn hàng, phát hành sự kiện `OrderPlaced`;
-- `billing`: nghe sự kiện và tạo công việc xuất hóa đơn.
+- `catalog`: manages products;
+- `orders`: accepts orders and publishes the `OrderPlaced` event;
+- `billing`: listens to the event and creates invoice-generation work.
 
-Một lập trình viên thay đổi cách module `billing` tương tác với `orders`. Trước khi đưa lên môi trường dùng chung, cần trả lời các câu hỏi:
+A developer changes how the `billing` module interacts with `orders`. Before promoting the change to a shared environment, the following questions need to be answered:
 
-1. **Kiến trúc:** `billing` đang phụ thuộc những module nào? Có truy cập lớp `internal` của module khác hoặc tạo chu kỳ phụ thuộc không?
-2. **Trạng thái lúc chạy:** Actuator có liệt kê đúng các module và mối quan hệ của chúng không?
-3. **Sự kiện:** Thao tác tạo đơn hàng có phát hành `OrderPlaced` không? Có thể thấy số lần xử lý ở metric hoặc log không?
-4. **Đường đi yêu cầu:** Một request HTTP đi qua `orders` rồi tới `billing` có tạo được thông tin trace hữu ích không?
-5. **Bất đồng bộ:** Nếu listener chạy ở executor khác, trace context có được chuyển tiếp không?
+1. **Architecture:** Which modules does `billing` depend on? Does it access `internal` classes of another module or introduce a dependency cycle?
+2. **Runtime state:** Does Actuator list the modules and their relationships accurately?
+3. **Events:** Does creating an order publish `OrderPlaced`? Can processing counts be seen in metrics or logs?
+4. **Request path:** Does an HTTP request flowing through `orders` and then to `billing` produce useful trace information?
+5. **Asynchronous execution:** If the listener runs on another executor, is the trace context propagated?
 
-Một **profile `local`** nên làm các việc này dễ kiểm tra bằng cách bật các điểm quan sát cần thiết, gắn nhãn môi trường, ghi log có correlation ID và ưu tiên địa chỉ loopback. Cấu hình chỉ tác động khi chủ động kích hoạt profile.
+A **`local` profile** should make these checks easy by enabling the necessary observation points, tagging the environment, logging correlation IDs, and preferring loopback addresses. The configuration only takes effect when the profile is actively enabled.
 
-Cần phân biệt rõ bốn lớp:
+Four layers should be clearly distinguished:
 
-| Lớp kiểm tra | Công cụ | Trả lời câu hỏi |
+| Verification Layer | Tool | Question Answered |
 |---|---|---|
-| Cấu trúc tĩnh | `ApplicationModules.verify()` | Ranh giới module và dependency có hợp lệ? |
-| Tài liệu | `Documenter`, PlantUML, Module Canvas | Module graph và API đã công bố trông như thế nào? |
-| Trạng thái runtime | `/actuator/modulith`, `/actuator/metrics` | Ứng dụng chạy thực tế công bố module và meter nào? |
-| Quan sát giao dịch | Log có trace ID, tracing exporter, dashboard | Một tương tác đi qua các module và thread ra sao? |
+| Static structure | `ApplicationModules.verify()` | Are module boundaries and dependencies valid? |
+| Documentation | `Documenter`, PlantUML, Module Canvas | What do the module graph and published APIs look like? |
+| Runtime state | `/actuator/modulith`, `/actuator/metrics` | Which modules and meters does the running application expose? |
+| Transaction observability | Logs with trace IDs, tracing exporter, dashboard | How does an interaction travel across modules and threads? |
 
-**Lưu ý:** Sinh tài liệu và kiểm thử cấu trúc là việc ở build/test time. Profile chỉ quản lý cấu hình runtime; bật profile `local` không tự sinh sơ đồ và không thay `modules.verify()`.
+**Note:** Documentation generation and structural testing happen at build/test time. A profile only manages runtime configuration; enabling the `local` profile does not automatically generate diagrams and does not replace `modules.verify()`.
 
-## 2. Chuẩn bị dependency phù hợp
+## 2. Preparing the Appropriate Dependencies
 
-Ví dụ dành cho dự án sử dụng **Spring Boot 3.x**, **Spring Modulith 1.x** và Micrometer. Đặt phiên bản Spring Modulith qua BOM tương thích với bản Spring Boot đang dùng; nếu ứng dụng sử dụng Spring Boot 4 / Spring Modulith 2, cần đối chiếu lại dependency và tên thuộc tính theo tài liệu phiên bản tương ứng.
+The example targets a project using **Spring Boot 3.x**, **Spring Modulith 1.x**, and Micrometer. Pin the Spring Modulith version via a BOM compatible with the Spring Boot version in use; if the application uses Spring Boot 4 / Spring Modulith 2, cross-check the dependencies and property names against the corresponding version's documentation.
 
-Trong `pom.xml` (chỉ là các phần cần ghép vào POM đã có Spring Boot parent hoặc BOM):
+In `pom.xml` (only the snippets to merge into a POM that already has a Spring Boot parent or BOM):
 
 ~~~xml
 <dependencyManagement>
@@ -53,7 +53,7 @@ Trong `pom.xml` (chỉ là các phần cần ghép vào POM đã có Spring Boot
 </dependencyManagement>
 
 <dependencies>
-    <!-- HTTP endpoint demo và actuator -->
+    <!-- Demo HTTP endpoint and actuator -->
     <dependency>
         <groupId>org.springframework.boot</groupId>
         <artifactId>spring-boot-starter-web</artifactId>
@@ -63,25 +63,25 @@ Trong `pom.xml` (chỉ là các phần cần ghép vào POM đã có Spring Boot
         <artifactId>spring-boot-starter-actuator</artifactId>
     </dependency>
 
-    <!-- Tích hợp quan sát module và endpoint Actuator Modulith -->
+    <!-- Module observability integration and Modulith Actuator endpoint -->
     <dependency>
         <groupId>org.springframework.modulith</groupId>
         <artifactId>spring-modulith-starter-insight</artifactId>
     </dependency>
 
-    <!-- Expose metrics theo định dạng Prometheus tại /actuator/prometheus -->
+    <!-- Expose metrics in Prometheus format at /actuator/prometheus -->
     <dependency>
         <groupId>io.micrometer</groupId>
         <artifactId>micrometer-registry-prometheus</artifactId>
     </dependency>
 
-    <!-- Tracing trong tiến trình và correlation ID trong log -->
+    <!-- In-process tracing and correlation IDs in logs -->
     <dependency>
         <groupId>io.micrometer</groupId>
         <artifactId>micrometer-tracing-bridge-otel</artifactId>
     </dependency>
 
-    <!-- Kiểm tra kiến trúc và sinh tài liệu khi chạy test -->
+    <!-- Architecture verification and documentation generation during tests -->
     <dependency>
         <groupId>org.springframework.modulith</groupId>
         <artifactId>spring-modulith-starter-test</artifactId>
@@ -95,21 +95,21 @@ Trong `pom.xml` (chỉ là các phần cần ghép vào POM đã có Spring Boot
 </dependencies>
 ~~~
 
-Phiên bản `1.4.5` trên chỉ minh họa cách khóa một bản BOM thuộc nhánh 1.x; **không coi đây là cặp tương thích mặc định với mọi bản Boot 3.x**. Trong dự án thực tế, chọn BOM được hướng dẫn cho bản Spring Boot đang dùng, đồng bộ toàn bộ dependency Spring Modulith rồi kiểm tra phân giải dependency.
+The version `1.4.5` above only illustrates how to pin a BOM release on the 1.x branch; **do not treat this as a default compatible pairing for every Boot 3.x release**. In a real project, choose the BOM recommended for your Spring Boot version, align all Spring Modulith dependencies, and verify dependency resolution.
 
-Các thành phần có vai trò riêng:
+Each component has a distinct role:
 
-- `spring-modulith-starter-insight` tích hợp khả năng quan sát và hỗ trợ đưa thông tin Modulith ra Actuator; đây là dependency quan trọng nếu muốn thấy ranh giới module ở runtime.
-- `spring-boot-starter-actuator` cung cấp hạ tầng endpoint, health và metrics.
-- `micrometer-registry-prometheus` cung cấp định dạng scrape Prometheus; thiếu registry này sẽ không có endpoint `prometheus` dù đã cấu hình exposure.
-- `micrometer-tracing-bridge-otel` nối Micrometer Observation với OpenTelemetry tracing; **không tự tạo một giao diện xem trace**. Muốn gửi trace ra collector cần bổ sung exporter và collector riêng.
-- `spring-modulith-starter-test` và `spring-modulith-docs` dành cho bài kiểm tra kiến trúc và sinh tài liệu. Chúng không phải phần cần bật bởi profile `local`.
+- `spring-modulith-starter-insight` integrates observability capabilities and helps surface Modulith information via Actuator; this is a key dependency if you want to inspect module boundaries at runtime.
+- `spring-boot-starter-actuator` provides the endpoint, health, and metrics infrastructure.
+- `micrometer-registry-prometheus` provides the Prometheus scrape format; without this registry, the `prometheus` endpoint will not exist even if exposure is configured.
+- `micrometer-tracing-bridge-otel` bridges Micrometer Observation with OpenTelemetry tracing; **it does not create a trace-viewing UI on its own**. Sending traces to a collector requires adding a separate exporter and collector.
+- `spring-modulith-starter-test` and `spring-modulith-docs` are for architecture tests and documentation generation. They are not meant to be enabled by the `local` profile.
 
-Để quan sát từ HTTP đến các module, ứng dụng phải có một luồng nghiệp vụ thực sự phát sinh lời gọi hoặc sự kiện. Có dependency observability nhưng không có tương tác nào thì danh sách metric/span liên quan module có thể trống.
+To observe flow from HTTP down to modules, the application must have a real business flow that emits calls or events. Having observability dependencies without any interactions may leave module-related metrics and spans empty.
 
-## 3. Tách cấu hình chung và cấu hình local
+## 3. Separating Shared Configuration and Local Configuration
 
-Giữ cấu hình chung gọn trong `src/main/resources/application.yml`:
+Keep shared configuration concise in `src/main/resources/application.yml`:
 
 ~~~yaml
 spring:
@@ -123,7 +123,7 @@ management:
         include: health,info
 ~~~
 
-Tạo `src/main/resources/application-local.yml`:
+Create `src/main/resources/application-local.yml`:
 
 ~~~yaml
 server:
@@ -161,40 +161,40 @@ logging:
     level: "%5p [traceId=%X{traceId:-},spanId=%X{spanId:-}]"
 ~~~
 
-**Ý nghĩa từng nhóm cấu hình:**
+**Purpose of each configuration group:**
 
-| Cấu hình | Vì sao hữu ích khi kiểm tra local? |
+| Configuration | Why is it useful for local inspection? |
 |---|---|
-| `server.address=127.0.0.1` | Demo HTTP chỉ lắng nghe trên máy phát triển. |
-| `management.server.port=8081` | Tách endpoint quản trị khỏi API nghiệp vụ chạy trên port 8080. |
-| `management.server.address=127.0.0.1` | Chỉ cho phép truy cập Actuator từ loopback của máy đang chạy ứng dụng. |
-| `exposure.include=...` | Công bố đúng các endpoint cần xem thủ công. |
-| `management.endpoint.health.show-details=always` | Hiển thị chi tiết health khi thử nghiệm; chỉ áp dụng ở local. |
-| `management.metrics.tags.environment=local` | Gắn nhãn để nhận biết metric của môi trường phát triển. |
-| `management.tracing.sampling.probability=1.0` | Thu thập toàn bộ trace đủ điều kiện được tạo ở local, thuận tiện cho thử nghiệm có ít request. |
-| `logging.pattern.level` | Thêm trace ID/span ID vào dòng log nếu tracing đang hoạt động và layout log hỗ trợ MDC. |
+| `server.address=127.0.0.1` | The demo HTTP server listens only on the development machine. |
+| `management.server.port=8081` | Separates management endpoints from the business API running on port 8080. |
+| `management.server.address=127.0.0.1` | Allows Actuator access only from the loopback interface of the host running the application. |
+| `exposure.include=...` | Exposes exactly the endpoints needed for manual inspection. |
+| `management.endpoint.health.show-details=always` | Displays full health details during testing; apply locally only. |
+| `management.metrics.tags.environment=local` | Adds a tag to identify metrics originating from the development environment. |
+| `management.tracing.sampling.probability=1.0` | Collects all eligible traces created locally, convenient for low-traffic testing. |
+| `logging.pattern.level` | Adds trace ID / span ID to log lines if tracing is active and the log layout supports MDC. |
 
-Chọn port 8081 chỉ là quy ước trong ví dụ, có thể thay bằng port trống khác. Địa chỉ `127.0.0.1` có hiệu lực trong **network namespace của tiến trình**: khi chạy ứng dụng trong Docker/container và muốn truy cập từ host, cần cân nhắc cấu hình bind/port mapping phù hợp. Không sao chép cấu hình exposure hoặc mức sampling này nguyên xi sang production.
+Choosing port 8081 is just an example convention and can be replaced with any free port. The address `127.0.0.1` applies within the **process's network namespace**: when running the application inside Docker/containers and accessing it from the host, consider appropriate bind addresses and port mappings. Do not copy this exposure configuration or sampling rate verbatim into production.
 
-**Kích hoạt profile:** Spring Boot tự nạp `application-local.yml` khi profile `local` đang active. Không cần khai báo `spring.profiles.active` bên trong chính `application-local.yml`.
+**Activating the profile:** Spring Boot automatically loads `application-local.yml` when the `local` profile is active. There is no need to declare `spring.profiles.active` inside `application-local.yml` itself.
 
-Có thể chạy ứng dụng đã đóng gói bằng:
+You can run the packaged application with:
 
 ~~~bash
 java -jar target/store-modulith.jar --spring.profiles.active=local
 ~~~
 
-Hoặc dùng Spring Boot Maven Plugin:
+Or using the Spring Boot Maven Plugin:
 
 ~~~bash
 mvn spring-boot:run -Dspring-boot.run.profiles=local
 ~~~
 
-Tên JAR phải đổi theo tên artifact thực tế. Khi khởi động, log nên cho thấy profile `local` được chọn; cổng ứng dụng 8080 và cổng management 8081 hoạt động. Trong môi trường phát triển có nhiều profile, tránh vô tình bật đồng thời cấu hình `prod` khiến các thuộc tính bị ghi đè theo thứ tự nạp cấu hình.
+Adjust the JAR name to match the actual artifact name. During startup, the logs should confirm that the `local` profile is active and that application port 8080 and management port 8081 are listening. In development environments with multiple profiles, avoid accidentally activating `prod` at the same time, which can override properties according to configuration loading order.
 
-## 4. Kiểm tra nhanh bằng Actuator
+## 4. Quick Verification with Actuator
 
-Sau khi chạy ứng dụng với profile `local`, sử dụng terminal trên máy đang chạy ứng dụng:
+After starting the application with the `local` profile, use a terminal on the machine running the application:
 
 ~~~bash
 curl -i http://127.0.0.1:8081/actuator/health
@@ -204,15 +204,15 @@ curl -i http://127.0.0.1:8081/actuator/metrics
 curl -i http://127.0.0.1:8081/actuator/prometheus
 ~~~
 
-Các kết quả cần kiểm tra:
+Results to verify:
 
-1. `/actuator/health` trả về trạng thái ứng dụng (thường là `UP` khi các health indicator ổn định).
-2. `/actuator` cung cấp các liên kết endpoint được công bố, tùy cấu hình discovery và bảo mật.
-3. `/actuator/modulith` trả mô hình module mà Spring Modulith nhận diện khi ứng dụng chạy.
-4. `/actuator/metrics` trả danh sách tên meter Micrometer đã đăng ký.
-5. `/actuator/prometheus` trả chuỗi số liệu theo định dạng Prometheus nếu registry đã được cài đặt.
+1. `/actuator/health` returns the application status (typically `UP` when health indicators are healthy).
+2. `/actuator` lists links to exposed endpoints, depending on discovery and security configuration.
+3. `/actuator/modulith` returns the module model recognized by Spring Modulith at runtime.
+4. `/actuator/metrics` returns the list of registered Micrometer meter names.
+5. `/actuator/prometheus` returns metrics in Prometheus text format if the registry is installed.
 
-Với mô hình có `orders` và `billing`, thông tin ở `/actuator/modulith` có thể có dạng sau (rút gọn để giải thích ý nghĩa, cấu trúc chính xác tùy phiên bản):
+With a model containing `orders` and `billing`, the output of `/actuator/modulith` might look like this (abbreviated to illustrate meaning; exact structure depends on version):
 
 ~~~json
 {
@@ -231,13 +231,13 @@ Với mô hình có `orders` và `billing`, thông tin ở `/actuator/modulith` 
 }
 ~~~
 
-Ở đây `orders` và `billing` là **định danh logic**. `basePackage` cho biết vị trí code. Một thay đổi package không nhất thiết phải làm đổi ID module nếu đã khai báo ID rõ ràng. Loại quan hệ `types` là dữ liệu được công cụ tính từ code, không nên gán cứng dựa trên ý định kiến trúc.
+Here `orders` and `billing` are **logical identifiers**. `basePackage` indicates where the code resides. Changing a package does not necessarily change the module ID if an explicit ID has been declared. The relationship `types` are computed from code by the tooling rather than hardcoded based on architectural intent.
 
-Nếu endpoint trả 404, lần lượt kiểm tra: đúng cổng 8081 hay chưa, profile `local` có được kích hoạt không, dependency `spring-modulith-starter-insight` có trên classpath không, và tên `modulith` có nằm trong exposure không. Nếu HTTP 401/403, kiểm tra quy tắc Spring Security thay vì kết luận endpoint chưa được tạo.
+If an endpoint returns 404, check in order: whether you hit port 8081, whether the `local` profile is active, whether `spring-modulith-starter-insight` is on the classpath, and whether `modulith` is included in exposure. If HTTP 401/403 is returned, check Spring Security rules rather than concluding the endpoint was not created.
 
-## 5. Tạo tương tác mẫu để thấy metric và trace
+## 5. Creating Sample Interactions to Observe Metrics and Traces
 
-Actuator chỉ có ý nghĩa khi ứng dụng thực sự tạo tương tác. Dưới đây là mô hình thử nghiệm đơn giản ở các package trực tiếp dưới root `com.example.store`.
+Actuator is only meaningful when the application actually produces interactions. Below is a simple test layout in direct subpackages under the root `com.example.store`.
 
 ~~~text
 com.example.store
@@ -250,7 +250,7 @@ com.example.store
     └── BillingListener.java
 ~~~
 
-Để thuận tiện, lớp khởi động ở `com.example.store`:
+For convenience, the bootstrap class sits in `com.example.store`:
 
 ~~~java
 package com.example.store;
@@ -266,7 +266,7 @@ public class StoreApplication {
 }
 ~~~
 
-Trong `orders/OrderPlaced.java`:
+In `orders/OrderPlaced.java`:
 
 ~~~java
 package com.example.store.orders;
@@ -274,7 +274,7 @@ package com.example.store.orders;
 public record OrderPlaced(String orderId) {}
 ~~~
 
-Trong `orders/OrderService.java`:
+In `orders/OrderService.java`:
 
 ~~~java
 package com.example.store.orders;
@@ -302,7 +302,7 @@ public class OrderService {
 }
 ~~~
 
-Trong `orders/OrderDemoController.java`:
+In `orders/OrderDemoController.java`:
 
 ~~~java
 package com.example.store.orders;
@@ -330,7 +330,7 @@ public class OrderDemoController {
 }
 ~~~
 
-Trong `billing/BillingListener.java`:
+In `billing/BillingListener.java`:
 
 ~~~java
 package com.example.store.billing;
@@ -353,82 +353,82 @@ public class BillingListener {
 }
 ~~~
 
-Ở ví dụ này, `@EventListener` chạy **đồng bộ** theo cơ chế mặc định của Spring khi không cấu hình executor bất đồng bộ cho event multicaster. Vì vậy log trong `OrderService` và `BillingListener` thường nằm trong cùng HTTP request và trace context. Đây là kịch bản nền đơn giản trước khi kiểm thử propagation qua luồng khác.
+In this example, `@EventListener` runs **synchronously** under Spring's default behavior when no async executor is configured for the event multicaster. Therefore, logs in `OrderService` and `BillingListener` typically share the same HTTP request thread and trace context. This provides a simple baseline before testing propagation across another thread.
 
-Kích hoạt request:
+Trigger a request:
 
 ~~~bash
 curl -i -X POST http://127.0.0.1:8080/demo/orders/ORD-1001
 ~~~
 
-Kết quả cần thấy:
+Expected results:
 
-- HTTP 202 Accepted từ controller.
-- Log `Accepting order ORD-1001` và `Billing received order ORD-1001`.
-- Nếu tracing hoạt động, log có `traceId`, `spanId`; các dòng của cùng thao tác có thể chung trace ID, còn span ID có thể khác nhau vì mỗi đoạn xử lý có span riêng.
-- Ở `/actuator/metrics`, meter về HTTP thường xuất hiện sau request, và các meter về module/event **chỉ xuất hiện khi phiên bản, dependency và điểm instrumentation hỗ trợ đồng thời đã có hoạt động được quan sát**.
+- HTTP 202 Accepted from the controller.
+- Logs `Accepting order ORD-1001` and `Billing received order ORD-1001`.
+- If tracing is active, logs include `traceId` and `spanId`; lines from the same operation can share a trace ID, while span IDs may differ when each processing segment has its own span.
+- In `/actuator/metrics`, HTTP meters typically appear after a request, whereas module/event meters **appear only when the version, dependencies, and supported instrumentation points have observed actual activity**.
 
-Lưu ý: `billing` phụ thuộc vào public type `OrderPlaced` thuộc package API của `orders`, không truy cập class ở `orders.internal`. Việc đổi sự kiện thành `@ApplicationModuleListener` không phải thay thế tương đương một-một: annotation đó mang ngữ nghĩa xử lý sự kiện theo giao dịch và bất đồng bộ; nó cần ngữ cảnh giao dịch commit và cấu hình executor phù hợp.
+Note: `billing` depends on the public type `OrderPlaced` in the API package of `orders`, without accessing classes in `orders.internal`. Switching the listener to `@ApplicationModuleListener` is not a one-to-one drop-in replacement: that annotation carries transactional and asynchronous event-handling semantics; it requires a committed transaction context and appropriate executor configuration.
 
-## 6. Đọc metrics đúng cách
+## 6. Reading Metrics Properly
 
-Liệt kê các meter đang có:
+List the currently available meters:
 
 ~~~bash
 curl -s http://127.0.0.1:8081/actuator/metrics
 ~~~
 
-Ví dụ hỏi một meter phổ biến về HTTP server:
+Example query for a common HTTP server meter:
 
 ~~~bash
 curl -s http://127.0.0.1:8081/actuator/metrics/http.server.requests
 ~~~
 
-Truy vấn có thể lọc theo tag, nếu meter và tag thực tế đã tồn tại:
+Queries can filter by tag if the meter and tag actually exist:
 
 ~~~text
 GET /actuator/metrics/http.server.requests?tag=method:POST
 ~~~
 
-Các loại metric cần phân biệt:
+Types of metrics to distinguish:
 
-| Loại | Ví dụ điều cần quan sát | Lưu ý |
+| Type | Example Observations | Notes |
 |---|---|---|
-| HTTP | Số lượt, thời lượng và trạng thái request | Phản ánh cạnh vào ứng dụng, chưa cho biết toàn bộ module graph |
-| JVM/process | Heap, thread, CPU, GC | Giúp nhận diện hiệu năng môi trường local |
-| Event/module | Event được phát hành, lượt gọi hoặc xử lý ở ranh giới module | Phụ thuộc cơ chế observability mà phiên bản Spring Modulith đang dùng cung cấp |
-| Business metric tự định nghĩa | Số đơn được tạo, số hóa đơn được phát hành | Cần instrument thêm trong ứng dụng để có ý nghĩa nghiệp vụ |
+| HTTP | Request count, duration, and status | Reflects the application edge, not the full module graph |
+| JVM/process | Heap, threads, CPU, GC | Helps evaluate local environment performance |
+| Event/module | Published events, invocations, or processing at module boundaries | Depends on the observability mechanisms provided by your Spring Modulith version |
+| Custom business metrics | Orders created, invoices issued | Requires additional application-level instrumentation for business meaning |
 
-Không giả định tên metric event cố định giữa các phiên bản Modulith. Quy trình đúng là **liệt kê tên meter trước, phát sinh sự kiện, liệt kê lại, rồi kiểm tra meter có thực**. Một số metric chỉ được tạo sau lần tương tác đầu tiên. Nếu meter có tag `module.identifier`, dùng tag đó để đối chiếu module; nếu không có, không nên suy luận ID module từ tên Java class.
+Do not assume event metric names are fixed across Modulith versions. The right workflow is to **list meter names first, trigger an event, list again, and inspect the actual meters present**. Some meters are created lazily after the first interaction. If a meter has a `module.identifier` tag, use that tag to correlate with modules; if not, avoid inferring module IDs from Java class names.
 
-Prometheus trả tên metric được chuẩn hóa cho hệ thống scrape, chẳng hạn dấu chấm được đổi thành dấu gạch dưới. Vì thế tên trong `/actuator/metrics` có thể không trùng hoàn toàn với tên xuất hiện tại `/actuator/prometheus`. Khi lập dashboard, chọn đúng tên theo hệ thống thu thập.
+Prometheus returns metric names normalized for scraping—for example, dots are converted to underscores. Consequently, names in `/actuator/metrics` may not match the exact names exposed at `/actuator/prometheus`. When building dashboards, pick the exact name format used by your collection system.
 
-### Bài thực nghiệm nhỏ
+### Mini Experiment
 
-1. Mở `/actuator/metrics` và ghi nhận tên meter liên quan trước thao tác.
-2. Gửi ba request `POST /demo/orders/{id}` với ID khác nhau.
-3. Mở lại `/actuator/metrics` và kiểm tra `http.server.requests` (hoặc meter tương đương của phiên bản), số mẫu và tag `uri`, `method`, `status`.
-4. Tìm thêm meter/module tag liên quan event nếu có; xác minh mức tăng sau thao tác.
-5. Trả lời: metric cho biết **đã xử lý bao nhiêu**; trace cho biết **một lần xử lý đi qua đâu**. Hai nguồn này bổ sung cho nhau.
+1. Open `/actuator/metrics` and record relevant meter names before any action.
+2. Send three `POST /demo/orders/{id}` requests with different IDs.
+3. Reopen `/actuator/metrics` and check `http.server.requests` (or the equivalent meter for your version), sample counts, and the `uri`, `method`, and `status` tags.
+4. Look for any event-related meters/module tags if available; verify the count increase after the interactions.
+5. Answer: metrics tell you **how many were processed**; traces tell you **where a single execution went**. These two sources complement each other.
 
-## 7. Tracing local theo hai cấp độ
+## 7. Two-Level Local Tracing
 
-### Cấp 1: không cần collector — đọc trace ID trong log
+### Level 1: No Collector Required — Reading Trace IDs in Logs
 
-Ở cấu hình `application-local.yml`, `management.tracing.sampling.probability=1.0` giúp thuận tiện thử các trace được hệ thống instrumentation tạo ra. Khi có `micrometer-tracing-bridge-otel`, HTTP server observation thông thường có thể tạo trace/span, và logback MDC thể hiện ID theo mẫu:
+In `application-local.yml`, `management.tracing.sampling.probability=1.0` makes it easy to inspect traces produced by instrumentation. When `micrometer-tracing-bridge-otel` is present, standard HTTP server observation can create traces/spans, and Logback MDC outputs IDs following this pattern:
 
 ~~~text
 INFO [traceId=36f0676b7b1d4e6f8a7e9fbe24c12abc,spanId=691dbc5109b905d4] Accepting order ORD-1001
 INFO [traceId=36f0676b7b1d4e6f8a7e9fbe24c12abc,spanId=691dbc5109b905d4] Billing received order ORD-1001
 ~~~
 
-Đây là **giá trị minh họa**; ID thực tế được tạo theo từng request. Nếu thấy `traceId=-` và `spanId=-`, xác minh tracing bridge, classpath, đoạn xử lý có active observation/span hay không và cấu hình logback. Nếu dự án có `logback-spring.xml` riêng, `logging.pattern.level` có thể không chi phối layout mong muốn; cần kiểm tra pattern trong cấu hình logging thực tế.
+These are **illustrative values**; real IDs are generated per request. If you see `traceId=-` and `spanId=-`, verify the tracing bridge, classpath, whether the processing segment has an active observation/span, and your Logback configuration. If the project defines its own `logback-spring.xml`, `logging.pattern.level` may not control the effective layout; check the pattern in the actual logging configuration.
 
-Log có trace ID là cách nhanh để nhóm các dòng log, nhưng **không tương đương một trace visualization đầy đủ**: muốn xem cây span, thời lượng và parent/child relationship, dùng một exporter cùng backend hỗ trợ trace.
+Logs with trace IDs are a quick way to group log lines, but **they do not substitute for full trace visualization**: to view the span tree, durations, and parent/child relationships, use an exporter together with a trace-capable backend.
 
-### Cấp 2: tùy chọn exporter OTLP và collector local
+### Level 2: Optional OTLP Exporter and Local Collector
 
-Chỉ bật thêm khi đã có collector tương thích OpenTelemetry OTLP đang lắng nghe. Thêm dependency:
+Enable this only when an OpenTelemetry OTLP-compatible collector is already listening. Add the dependency:
 
 ~~~xml
 <dependency>
@@ -437,7 +437,7 @@ Chỉ bật thêm khi đã có collector tương thích OpenTelemetry OTLP đang
 </dependency>
 ~~~
 
-Tạo `src/main/resources/application-local-otel.yml` để giữ tính năng này tùy chọn:
+Create `src/main/resources/application-local-otel.yml` to keep this capability optional:
 
 ~~~yaml
 management:
@@ -446,21 +446,21 @@ management:
       endpoint: http://127.0.0.1:4318/v1/traces
 ~~~
 
-Khởi chạy với cả hai profile:
+Launch with both profiles:
 
 ~~~bash
 java -jar target/store-modulith.jar --spring.profiles.active=local,local-otel
 ~~~
 
-Ở ví dụ này, `4318` là cổng thường dùng cho OTLP/HTTP. Endpoint và exporter phải cùng giao thức; cấu hình không thể gửi thành công tới collector chỉ mở OTLP/gRPC trên `4317`. Collector có thể chuyển dữ liệu sang Zipkin, Jaeger hoặc một trace backend khác, tùy cấu hình triển khai. Nếu không có collector, chỉ bật `local` để tránh thông báo lỗi kết nối exporter.
+In this example, `4318` is the standard port for OTLP/HTTP. The endpoint and exporter must use the same protocol; this configuration cannot deliver successfully to a collector listening only for OTLP/gRPC on `4317`. The collector can forward data to Zipkin, Jaeger, or another trace backend depending on your deployment setup. If no collector is running, enable only `local` to avoid exporter connection errors.
 
-Khi xem trace, kiểm tra tên service, root HTTP span, span nội bộ và các attribute định danh module (nếu instrumentation của Spring Modulith phát hành chúng). Không ép mọi phiên bản phải có cùng tên span hoặc bộ attribute; **kiểm tra những gì được sinh ra thật**.
+When inspecting traces, check the service name, root HTTP span, internal spans, and module-identifying attributes (if emitted by Spring Modulith instrumentation). Do not assume every version uses the exact same span names or attribute sets; **inspect what is actually emitted**.
 
-## 8. Kiểm chứng context propagation khi chuyển sang xử lý bất đồng bộ
+## 8. Verifying Context Propagation When Switching to Asynchronous Processing
 
-Với listener đồng bộ, trace context thường nằm trên cùng thread. Khi chuyển listener qua executor hoặc message broker, việc truyền context phải được cấu hình và kiểm tra riêng.
+With synchronous listeners, the trace context usually stays on the same thread. When moving a listener onto an executor or message broker, context propagation must be configured and tested explicitly.
 
-Ví dụ executor có `ContextPropagatingTaskDecorator`, khả dụng với Spring Framework 6.1+ và thư viện Micrometer Context Propagation phù hợp trên classpath:
+Example executor with `ContextPropagatingTaskDecorator`, available with Spring Framework 6.1+ and the appropriate Micrometer Context Propagation library on the classpath:
 
 ~~~java
 package com.example.store;
@@ -488,7 +488,7 @@ public class AsyncObservationConfig {
 }
 ~~~
 
-Một listener bất đồng bộ sử dụng **đúng executor này**:
+An asynchronous listener using **this exact executor**:
 
 ~~~java
 package com.example.store.billing;
@@ -513,27 +513,27 @@ public class AsyncBillingListener {
 }
 ~~~
 
-Đây là phương án **thay listener đồng bộ trong ví dụ**, không đồng thời đăng ký cả `BillingListener` và `AsyncBillingListener` nếu chỉ muốn xử lý hóa đơn một lần. Khi dùng `@ApplicationModuleListener` của Spring Modulith, phải tính đến executor mà annotation đó sử dụng và ngữ nghĩa transaction commit, không mặc định rằng bean `observedExecutor` sẽ được chọn.
+This option **replaces the synchronous listener in the example**—do not register both `BillingListener` and `AsyncBillingListener` at the same time if you only want to process billing once. When using Spring Modulith's `@ApplicationModuleListener`, you must account for the executor that annotation uses and its transaction-commit semantics rather than assuming the `observedExecutor` bean will be picked automatically.
 
-Cần đối chiếu:
+Cross-check the following:
 
-| Bước | Kết quả cần kiểm tra |
+| Step | Result to Verify |
 |---|---|
-| HTTP request vào `orders` | Có trace ID A khi HTTP server span hoạt động |
-| `OrderService` phát sự kiện | Log cho biết request thực sự đã phát event |
-| `AsyncBillingListener` xử lý | Chạy ở thread `observed-*` và có trace ID tương ứng |
-| Quan hệ span | Backend trace cho thấy quan hệ hợp lý, hoặc log cho thấy liên tục trace context |
-| Định danh module | Module ID tương ứng `orders` và `billing` nếu instrumentation cung cấp thông tin này |
+| HTTP request enters `orders` | Trace ID A is present when the HTTP server span is active |
+| `OrderService` publishes the event | Log confirms the request actually published the event |
+| `AsyncBillingListener` processes it | Runs on an `observed-*` thread with the matching trace ID |
+| Span relationship | Trace backend shows a sensible hierarchy, or logs confirm continuous trace context |
+| Module identity | Module IDs correspond to `orders` and `billing` if instrumentation supplies this info |
 
-**Cảnh báo về suy luận:** Hai log có cùng `traceId` cho thấy chúng được gắn cùng ngữ cảnh trace; chưa đủ để xác minh parent/child span hay thứ tự toàn bộ nghiệp vụ. Kiểm tra span trong backend khi cần kết luận về quan hệ nhân quả. Ngược lại, bật sampling 100% không tự sửa một executor thiếu context propagation.
+**Warning on inference:** Two log lines sharing the same `traceId` show they belong to the same trace context; that alone is not enough to prove parent/child span hierarchy or overall business ordering. Inspect spans in the trace backend when you need conclusions about causal relationships. Conversely, setting sampling to 100% does not fix an executor missing context propagation.
 
-Nếu ứng dụng dùng message broker, `TaskDecorator` trong tiến trình chưa đủ: trace headers cần được inject lúc gửi và extract lúc nhận thông điệp. Việc truyền context qua mạng là một bước riêng.
+If the application uses a message broker, an in-process `TaskDecorator` is not enough: trace headers must be injected on publish and extracted on consume. Propagating context across the network is a separate step.
 
-## 9. So sánh module graph với quan sát runtime
+## 9. Comparing the Module Graph Against Runtime Observations
 
-Actuator giúp xem mô hình module của phiên bản ứng dụng đang chạy; `Documenter` tạo tài liệu để review kiến trúc. Cả hai nên dựa trên cùng source code.
+Actuator lets you inspect the module model of the running application instance; `Documenter` generates documentation for architectural review. Both should rely on the same source code.
 
-Ví dụ test dùng Spring Modulith:
+Example test using Spring Modulith:
 
 ~~~java
 package com.example.store;
@@ -549,7 +549,7 @@ class ModuleArchitectureTest {
         ApplicationModules modules =
             ApplicationModules.of(StoreApplication.class);
 
-        // Xác minh dependency cycles và các ràng buộc truy cập module.
+        // Verify dependency cycles and module access constraints.
         modules.verify();
 
         new Documenter(modules)
@@ -560,70 +560,70 @@ class ModuleArchitectureTest {
 }
 ~~~
 
-Sơ đồ phụ thuộc mong muốn với ví dụ ở trên (mũi tên chỉ phụ thuộc ở source code):
+Expected dependency diagram for the example above (arrows indicate source-code dependencies):
 
 ~~~mermaid
 flowchart LR
     C["catalog"]
     O["orders\npublish OrderPlaced"]
     B["billing\nlisten OrderPlaced"]
-    B -->|tham chiếu kiểu OrderPlaced| O
+    B -->|references type OrderPlaced| O
 ~~~
 
-`catalog` không tự có cạnh chỉ vì được khai báo là một module. Kiểm tra thực tế mới cho biết phụ thuộc nào tồn tại. Nếu test `verify()` thất bại do truy cập class `internal` hoặc chu kỳ, hãy sửa source code/ranh giới module; không thể chữa lỗi kiến trúc chỉ bằng `application-local.yml`.
+`catalog` does not automatically gain an edge merely by being declared as a module. Actual verification reveals which dependencies exist. If `verify()` fails due to accessing an `internal` class or a cycle, fix the source code or module boundaries; architectural violations cannot be cured solely via `application-local.yml`.
 
-Lập bảng đối chiếu trước và sau thay đổi:
+Build a before-and-after comparison table for changes:
 
-| Tín hiệu | Dùng để kiểm tra | Điều kiện đạt |
+| Signal | Used to Verify | Pass Condition |
 |---|---|---|
-| `modules.verify()` | Ràng buộc tĩnh | PASS |
-| Documenter PlantUML | Node/edge ở mức module | Phù hợp thiết kế đã thống nhất |
-| `/actuator/modulith` | Mô hình module runtime | ID, base package và dependency đúng |
-| `/actuator/metrics` | Số liệu tổng hợp | Có meter mong đợi sau tương tác |
-| Log MDC | Correlation tại local | Đọc được trace ID từ luồng yêu cầu |
-| Trace backend (nếu bật) | Đường đi và thời lượng | Span và context khớp các thao tác kiểm thử |
+| `modules.verify()` | Static constraints | PASS |
+| Documenter PlantUML | Module-level nodes/edges | Matches the agreed design |
+| `/actuator/modulith` | Runtime module model | IDs, base packages, and dependencies are accurate |
+| `/actuator/metrics` | Aggregated metrics | Expected meters appear after interactions |
+| MDC logs | Local correlation | Trace IDs are readable along the request flow |
+| Trace backend (if enabled) | Path and duration | Spans and context match test operations |
 
-## 10. Khi profile local không cho thấy dữ liệu
+## 10. When the Local Profile Shows No Data
 
-| Triệu chứng | Nguyên nhân thường gặp | Cách kiểm tra |
+| Symptom | Common Cause | How to Check |
 |---|---|---|
-| `/actuator/modulith` trả 404 | Thiếu insight/Actuator, profile không active hoặc endpoint chưa exposure | Kiểm tra dependency, profile, `/actuator` và cổng 8081 |
-| `/actuator/prometheus` trả 404 | Chưa có Prometheus registry | Kiểm tra `micrometer-registry-prometheus` |
-| `/actuator/metrics` không có meter sự kiện | Chưa phát sự kiện, phiên bản không instrument điểm đó hoặc thiếu dependency | Thử request trước, xem lại tên meter thực và khả năng observability của phiên bản |
-| Log hiện `traceId=-` | Không có span đang active, thiếu bridge hoặc layout logging ghi MDC không đúng | Kiểm tra classpath và correlation trên một HTTP request |
-| Tracing backend không có dữ liệu | Chưa cấu hình exporter, collector chưa chạy hoặc sai giao thức/địa chỉ | Kiểm tra profile `local-otel`, cổng 4318, collector và log exporter |
-| Listener async mất trace ID | Executor không truyền context | Xác nhận decorator áp dụng **đúng executor** của listener |
-| Test module PASS nhưng runtime khác kỳ vọng | So nhầm build/profile, cấu trúc classpath hoặc module discovery | So build đang chạy, tập ID và base package thực tế |
-| Chạy container không gọi được Actuator từ host | Bind `127.0.0.1` trong container | Điều chỉnh port mapping và bind theo network context |
-| Có trace nhưng không thấy “module span” | Chưa có lời gọi/module interaction được instrument, hoặc phiên bản có mô hình span khác | Kiểm tra luồng xử lý thật và tài liệu observability của phiên bản |
+| `/actuator/modulith` returns 404 | Missing insight/Actuator, inactive profile, or endpoint not exposed | Check dependencies, active profile, `/actuator`, and port 8081 |
+| `/actuator/prometheus` returns 404 | Missing Prometheus registry | Check `micrometer-registry-prometheus` |
+| `/actuator/metrics` lacks event meters | No event emitted yet, version does not instrument that point, or missing dependency | Trigger a request first, check actual meter names and your version's observability support |
+| Logs show `traceId=-` | No active span, missing bridge, or logging layout does not print MDC properly | Check classpath and correlation on an HTTP request |
+| Tracing backend has no data | Exporter not configured, collector not running, or wrong protocol/address | Check `local-otel` profile, port 4318, collector status, and exporter logs |
+| Async listener loses trace ID | Executor does not propagate context | Confirm the decorator is applied to the **exact executor** used by the listener |
+| Module test PASSES but runtime differs | Comparing wrong build/profile, classpath layout, or module discovery | Compare the running build, actual IDs, and base packages |
+| Container cannot reach Actuator from host | Bound to `127.0.0.1` inside container | Adjust port mapping and bind address for your network context |
+| Traces exist but no "module span" appears | No instrumented module call/interaction occurred, or version uses a different span model | Check the real execution path and your version's observability docs |
 
-## 11. Checklist nghiệm thu
+## 11. Acceptance Checklist
 
-Hoàn thành bài thực hành khi có thể chứng minh:
+Complete the lab when you can demonstrate:
 
-- Ứng dụng khởi động với profile `local` và có log xác nhận profile được chọn.
-- HTTP API phục vụ trên port 8080; Actuator phục vụ qua loopback trên port 8081.
-- `/actuator/health` truy cập được; `/actuator/modulith` liệt kê các module đang chạy.
-- `ApplicationModules.verify()` PASS và `Documenter` tạo được sơ đồ/Canvas từ cấu trúc source.
-- Gửi thử request tạo đơn hàng và thấy log tại `orders` cùng `billing`.
-- `/actuator/metrics` phản ánh request; nếu meter module/event được hỗ trợ, kiểm tra thêm dữ liệu phát sinh từ tương tác.
-- Log có trace ID có ý nghĩa khi instrumentation tạo span; có thể bật profile `local-otel` nếu muốn dùng backend tracing.
-- Nếu kiểm thử listener async, xác minh executor được dùng có context propagation và trace không bị ngắt ngoài ý muốn.
-- Profile local không bị bật mặc định trong triển khai production; thiết lập exposure, log level và sampling của production được quản lý riêng.
+- The application starts with the `local` profile and logs confirm the profile is selected.
+- The HTTP API serves on port 8080; Actuator serves over loopback on port 8081.
+- `/actuator/health` is accessible; `/actuator/modulith` lists the running modules.
+- `ApplicationModules.verify()` PASSES and `Documenter` generates diagrams/Canvases from the source structure.
+- Sending a test order creation request produces logs in both `orders` and `billing`.
+- `/actuator/metrics` reflects requests; if module/event meters are supported, verify the additional data emitted by interactions.
+- Logs include meaningful trace IDs when instrumentation creates spans; the `local-otel` profile can be enabled if using a tracing backend.
+- If testing an async listener, verify the executor used propagates context and traces are not unintentionally broken.
+- The `local` profile is not enabled by default in production deployments; production exposure, log levels, and sampling settings are managed separately.
 
-**Câu hỏi tự đánh giá:**
+**Self-assessment questions:**
 
-1. Vì sao `application-local.yml` có thể giúp quan sát metric và trace, nhưng không thể thay test `ApplicationModules.verify()`?
-2. Vì sao xuất hiện metric `http.server.requests` chưa chứng minh được giao tiếp `orders → billing` là đúng?
-3. Với cùng một request, làm cách nào phân biệt việc thiếu span vì không có instrumentation và vì context không truyền qua executor?
-4. Vì sao nên tách cấu hình collector OTLP thành profile `local-otel` tùy chọn thay vì đưa vào mọi lần chạy local?
+1. Why can `application-local.yml` help observe metrics and traces, yet cannot replace the `ApplicationModules.verify()` test?
+2. Why does the presence of `http.server.requests` not prove that `orders → billing` communication works properly?
+3. For the same request, how do you distinguish between a missing span due to lack of instrumentation versus context failing to propagate across an executor?
+4. Why should OTLP collector settings be separated into an optional `local-otel` profile instead of included in every local run?
 
-## 12. Tham khảo
+## 12. References
 
-- [Spring Boot — Actuator Endpoints](https://docs.spring.io/spring-boot/reference/actuator/endpoints.html): endpoint exposure và cách truy cập.
-- [Spring Boot — Observability](https://docs.spring.io/spring-boot/reference/actuator/observability.html): Micrometer Observation và tracing.
-- [Spring Modulith — Production-ready Features](https://docs.spring.io/spring-modulith/reference/production-ready.html): Actuator, observability và tín hiệu liên quan module.
-- [Spring Modulith — Documenting Application Modules](https://docs.spring.io/spring-modulith/reference/documentation.html): module graph, PlantUML và Module Canvas.
-- [Spring Framework — Task Execution](https://docs.spring.io/spring-framework/reference/integration/scheduling.html): `@Async`, task executor và cấu hình bất đồng bộ.
+- [Spring Boot — Actuator Endpoints](https://docs.spring.io/spring-boot/reference/actuator/endpoints.html): endpoint exposure and access.
+- [Spring Boot — Observability](https://docs.spring.io/spring-boot/reference/actuator/observability.html): Micrometer Observation and tracing.
+- [Spring Modulith — Production-ready Features](https://docs.spring.io/spring-modulith/reference/production-ready.html): Actuator, observability, and module-related signals.
+- [Spring Modulith — Documenting Application Modules](https://docs.spring.io/spring-modulith/reference/documentation.html): module graph, PlantUML, and Module Canvas.
+- [Spring Framework — Task Execution](https://docs.spring.io/spring-framework/reference/integration/scheduling.html): `@Async`, task executors, and asynchronous configuration.
 
-> **Ghi nhớ:** Profile `local` giúp tạo môi trường quan sát có thể lặp lại. Hãy kiểm tra **mô hình module**, **dữ liệu vận hành** và **trace context** như ba bằng chứng bổ sung cho nhau; mỗi bằng chứng chỉ khẳng định đúng phần mà nó đo được.
+> **Remember:** The `local` profile helps create a repeatable observability environment. Treat the **module model**, **operational metrics**, and **trace context** as three complementary pieces of evidence; each piece only confirms what it directly measures.

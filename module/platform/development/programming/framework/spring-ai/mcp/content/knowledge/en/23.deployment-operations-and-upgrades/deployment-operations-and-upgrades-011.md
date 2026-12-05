@@ -1,14 +1,14 @@
-# Kiểm thử tương thích trước phát hành và chuẩn bị phương án rollback
+# Pre-Release Compatibility Testing and Preparing Rollback Plans
 
-> **Mục tiêu học tập:** Thiết kế được một **release compatibility gate** cho ứng dụng Spring AI sử dụng Model Context Protocol (MCP); xác minh Client và Server mới/cũ còn **khởi tạo kết nối, thương lượng phiên bản, khám phá tools/resources/prompts, thực thi đúng hợp đồng, xác thực/phân quyền và phục hồi lỗi**. Đồng thời lập được **phương án rollback có thể diễn tập**, xác định điều kiện kích hoạt, cách phục hồi phiên bản STDIO hoặc Streamable HTTP, xử lý session và tác vụ đang chạy, và đối soát các hành động có tác động thay vì chỉ đổi lại JAR/image.
+> **Learning Objective:** Design a **release compatibility gate** for Spring AI applications using the Model Context Protocol (MCP); verify that old and new Clients and Servers still **initialize connections, negotiate versions, discover tools/resources/prompts, execute contracts properly, authenticate/authorize, and recover from errors**. Also build a **drill-ready rollback plan**, defining triggers, STDIO or Streamable HTTP recovery procedures, handling of active sessions and jobs, and reconciliation of side-effecting actions instead of merely swapping JARs/images.
 
-**Ngữ cảnh:** Đây là bài thuộc chương **Triển khai, vận hành và nâng cấp** trong module **SPRING_AI_MCP**. Spring AI tích hợp MCP để ứng dụng AI truy cập **công cụ, tài nguyên và prompt qua hợp đồng thống nhất**; thực hành MCP Server/Client, tích hợp `ChatClient`, lựa chọn transport, bảo vệ quyền truy cập và kiểm thử lỗi gọi công cụ. Một lần nâng cấp Spring AI, MCP Java SDK, Server hoặc hạ tầng có thể làm thay đổi hợp đồng ở nhiều điểm, dù business service vẫn chạy bình thường.
+**Context:** This lesson belongs to the **Deployment, Operations, and Upgrades** chapter in the **SPRING_AI_MCP** module. Spring AI integrates MCP so AI applications access **tools, resources, and prompts through a unified contract**, covering MCP Server/Client setup, `ChatClient` integration, transport selection, access control, and tool error testing. Upgrading Spring AI, the MCP Java SDK, the Server, or infrastructure can break contracts at many seams even while business services remain healthy.
 
-**Quy ước:** Các version `v1.7`, `v1.8`, hostname, số lượng traffic và ngưỡng SLO là **dữ liệu minh họa**. MCP có các protocol version mang dạng ngày (ví dụ `2025-06-18` ở một số release), không dùng `v1.8` như số phiên bản MCP thật. API, starters, cấu hình, cách vận hành session/cancellation và quan sát có thể khác theo Spring AI/MCP SDK version; các kiểu `ReleaseGate`, `ContractSnapshot`, `RollbackPlan` trong bài là **thiết kế ứng dụng**, không phải API sẵn có. Bài trình bày cơ chế có thể triển khai, không khẳng định đã chạy một pipeline thật.
+**Conventions:** Versions `v1.7` and `v1.8`, hostnames, traffic percentages, and SLO thresholds are **illustrative data**. MCP uses date-based protocol versions (such as `2025-06-18` in certain releases)—do not treat `v1.8` as a real MCP protocol version. APIs, starters, configs, session/cancellation behavior, and observability vary across Spring AI/MCP SDK releases; types like `ReleaseGate`, `ContractSnapshot`, and `RollbackPlan` in this lesson are **application designs**, not built-in APIs. This lesson describes implementable patterns rather than claiming a live pipeline was executed.
 
-## 1. Vì sao “build xanh” chưa có nghĩa có thể phát hành?
+## 1. Why a "Green Build" Does Not Mean Ready to Release
 
-Một nhóm sử dụng:
+A team runs:
 
 ```text
 Spring AI Host / ChatClient
@@ -18,68 +18,68 @@ Spring AI Host / ChatClient
                          └─ Document search
 ```
 
-Server Orders hôm nay công bố:
+Today, the Orders Server exposes:
 
 ```text
 orders_get_status(orderId: string)
 orders_cancel_order(orderId: string, reason?: string)
 ```
 
-Nhóm nâng `orders-mcp-server` từ bản ứng dụng `v1.7` lên `v1.8`; JUnit tests của `OrderService` đều đạt. Tuy nhiên:
+The team upgrades `orders-mcp-server` from application version `v1.7` to `v1.8`; all `OrderService` JUnit tests pass. Yet:
 
-- Bản mới đổi `orderId` thành `orderNumber` và đặt `additionalProperties: false`.
-- Client cũ vẫn gửi `orderId`, khiến tool bị từ chối.
-- HTTP Server mới dùng một chế độ session khác với Client đã triển khai.
-- Endpoint OAuth yêu cầu audience/scope khác nhưng Host chưa cấu hình.
-- Model ở Host vẫn có danh mục tool cũ trong phiên đang chạy.
-- Một request `orders_cancel_order` đã commit trước khi Pod bị thay thế, nhưng Host không nhận kết quả và retry.
-- Rollback image về `v1.7` thất bại vì bản mới đã thay schema database không tương thích.
+- The new build renames `orderId` to `orderNumber` and sets `additionalProperties: false`.
+- Older Clients still send `orderId`, causing tool rejections.
+- The new HTTP Server adopts a session mode incompatible with deployed Clients.
+- The OAuth endpoint requires a different audience/scope not yet configured on the Host.
+- The Host's model still holds the stale tool catalog in active sessions.
+- An `orders_cancel_order` request commits right before Pod replacement, yet the Host misses the response and retries.
+- Rolling back the image to `v1.7` fails because the new release ran an incompatible database schema migration.
 
-**Build xanh** chỉ nói một tập kiểm tra đã chạy thành công. **Release an toàn** đòi hỏi bằng chứng rằng tổ hợp Client–Server–transport–backend–security–deployment thực tế còn hoạt động và có đường khôi phục.
+**A green build** only says a subset of checks passed. **A safe release** requires proof that the real Client–Server–transport–backend–security–deployment combination works end-to-end and has a verified recovery path.
 
-### 1.1. Hai câu hỏi độc lập
+### 1.1. Two Independent Questions
 
-1. **Có tương thích khi triển khai bản mới không?** Các Clients hiện hữu có tiếp tục làm đúng việc với Server mới, kể cả ở đường lỗi và bảo mật?
-2. **Có khôi phục an toàn khi bản mới sai không?** Artifact cũ còn chạy được với dữ liệu, secrets, sessions, jobs và trạng thái nghiệp vụ sau khi bản mới đã nhận traffic?
+1. **Is the new release compatible when deployed?** Will existing Clients continue working properly with the new Server, including error and security paths?
+2. **Can we recover safely if the new release fails?** Can the old artifact still operate against data, secrets, sessions, jobs, and business state after the new release has served live traffic?
 
-Không thể trả lời câu 2 chỉ bằng câu “chúng ta còn giữ image cũ”.
+Question 2 can never be answered merely with "we still have the old image".
 
-## 2. Định nghĩa đúng các lớp tương thích
+## 2. Defining Compatibility Layers Properly
 
-Một thay đổi “nhỏ” có thể tương thích ở một lớp nhưng phá vỡ lớp khác.
+A "minor" change can be compatible at one layer while breaking another.
 
-| Lớp | Câu hỏi kiểm tra | Ví dụ lỗi |
+| Layer | Verification Question | Example Failure |
 | --- | --- | --- |
-| **Runtime/artifact** | JAR/image mới khởi động trên JDK/OS/architecture đích? | `UnsupportedClassVersionError` hoặc thiếu thư viện native. |
-| **Protocol** | `initialize` và version/capability negotiation thành công? | Client/Server không chấp nhận phiên bản giao thức chung. |
-| **Transport** | STDIO hoặc Streamable HTTP cùng framing/lifecycle? | HTTP client cũ dùng cơ chế SSE không tương đương. |
-| **Discovery** | `tools/list`/`resources/list`/`prompts/list` theo capability thực? | Server bỏ tên tool mà Host đang dùng. |
-| **Schema** | Input/output có tương thích với Clients cũ? | Thêm `required` mới; đổi kiểu `string` → `object`. |
-| **Semantics** | Cùng tên tool vẫn có ý nghĩa/hậu quả như cũ? | `cancel_order` từ chờ duyệt thành hủy ngay. |
-| **Authorization** | Identity, scopes, audience, tenant và object permissions còn đúng? | Scope mới làm Client 403 hoặc mở rộng quyền ngoài ý muốn. |
-| **Operational** | Session, timeout, retry, cancellation, quotas, metrics còn hợp? | Rolling deployment làm mất state/session. |
-| **Data/backend** | Đổi code có tương thích schema dữ liệu và jobs đang tồn tại? | Mã cũ không đọc được records mới. |
-| **Rollback** | Có thể phục hồi behavior cũ và đối soát side effects? | Đổi lại Pod nhưng không phục hồi format jobs. |
+| **Runtime / artifact** | Does the new JAR/image start on target JDK/OS/arch? | `UnsupportedClassVersionError` or missing native libs. |
+| **Protocol** | Do `initialize` and version/capability negotiation succeed? | Client and Server reject each other's protocol versions. |
+| **Transport** | Do STDIO or Streamable HTTP framing and lifecycles align? | Older HTTP client uses incompatible SSE mechanics. |
+| **Discovery** | Do `tools/list`/`resources/list`/`prompts/list` match capabilities? | Server drops a tool name the Host relies on. |
+| **Schema** | Are inputs/outputs compatible with older Clients? | Adding a `required` field; changing `string` → `object`. |
+| **Semantics** | Does the same tool name retain its behavioral meaning/effects? | `cancel_order` changes from pending approval to immediate cancel. |
+| **Authorization** | Do identity, scopes, audience, tenant, and object checks hold? | New scope causes 403s or widens access unintentionally. |
+| **Operational** | Do sessions, timeouts, retries, cancellation, quotas, metrics hold? | Rolling deploy drops session state. |
+| **Data / backend** | Does code remain compatible with persisted schemas and active jobs? | Old code fails to read newly written records. |
+| **Rollback** | Can old behavior resume cleanly and reconcile side effects? | Pods revert yet background job formats fail. |
 
-**Tương thích không phải một biến boolean của Maven.** Cần liệt kê **consumer cụ thể**, các chức năng họ đang dùng và những điều kiện chuyển phiên bản cần hỗ trợ.
+**Compatibility is not a Maven boolean.** Name **specific consumers**, the exact capabilities they rely on, and the transitional conditions you commit to support.
 
-### 2.1. “Backward compatibility” phải nói rõ hướng
+### 2.1. "Backward Compatibility" Must Specify Direction
 
-Trong bài, quy ước:
+Conventions used in this lesson:
 
-- **Backward-compatible Server change:** Client cũ được hỗ trợ vẫn gọi Server mới đúng hành vi đã cam kết.
-- **Forward-compatible Client change:** Client mới vẫn có thể sử dụng Server cũ trong phạm vi capabilities đã thống nhất, nếu nhóm cam kết hỗ trợ.
-- **Mixed-version compatibility:** Trong lúc triển khai cuốn chiếu, các kết nối tới Server cũ/mới hoặc Host cũ/mới đều hợp lệ theo ma trận.
-- **Rollback compatibility:** Sau khi Server mới đã xử lý dữ liệu, Server cũ vẫn chạy an toàn hoặc có migration/compensation được phê duyệt.
+- **Backward-compatible Server change:** supported older Clients continue calling the new Server with promised behavior intact.
+- **Forward-compatible Client change:** newer Clients still operate against older Servers within agreed capabilities, when supported by the team.
+- **Mixed-version compatibility:** during rolling rollouts, old/new Servers and old/new Hosts interoperate per the matrix.
+- **Rollback compatibility:** after the new Server has mutated data, the old Server still operates safely or has an approved migration/compensation plan.
 
-Không ghi “tương thích ngược” mà không chỉ ra **cũ ở phía nào**.
+Never state "backward compatible" without specifying **which side is older**.
 
-## 3. Kiểm kê phiên bản và những consumers thật sự
+## 3. Inventorying Versions and Real Consumers
 
-Trước mỗi release candidate, thu thập một **release inventory** từ nguồn quản trị cấu hình/build, không suy đoán từ tên image.
+Before every release candidate, gather a **release inventory** from build/config management—never guess from image tags.
 
 ```yaml
-# Ví dụ manifest nội bộ do nhóm phát hành quản lý.
+# Example internal manifest maintained by the release team.
 releaseCandidate:
   service: orders-mcp
   appVersion: "1.8.0"
@@ -96,49 +96,49 @@ releaseCandidate:
   rollbackCandidate: "orders-mcp:1.7.4@IMMUTABLE_DIGEST"
 ```
 
-Manifest này là **tài liệu deployment do ứng dụng tự định nghĩa**; các placeholder phải được thay bằng thông tin build/test thật trước khi ra quyết định phát hành. Không tự coi trường `advertisedTransports` là bằng chứng Server thực tế hỗ trợ chúng.
+This manifest is an **application-defined deployment document**; replace placeholders with real build/test data before deciding to release. Never treat `advertisedTransports` alone as proof the Server actually supports them.
 
-### 3.1. Liệt kê Clients theo nhóm
+### 3.1. Grouping Clients by Cohort
 
-| Nhóm Client | Transport hiện tại | Hợp đồng quan trọng | Ràng buộc nâng cấp |
+| Client Group | Current Transport | Key Contract | Upgrade Constraints |
 | --- | --- | --- | --- |
-| Spring AI Host A | Streamable HTTP | `orders_get_status`, `orders_cancel_order` | Nhiều replicas, session/retry. |
-| Spring AI Host B | STDIO | `orders_get_status` | Artifact do Host cài đặt; JDK/OS. |
-| Desktop Client C | STDIO | `tools/list` và các tool local | Không thể cập nhật mọi máy đồng thời. |
-| Batch Client D | HTTP | Export job/status | Job kéo dài qua rollout. |
-| Legacy Client E | Legacy HTTP+SSE (nếu có) | Hợp đồng cũ | Cần kế hoạch migration riêng. |
+| Spring AI Host A | Streamable HTTP | `orders_get_status`, `orders_cancel_order` | Multi-replica, sessions/retries. |
+| Spring AI Host B | STDIO | `orders_get_status` | Host-installed artifact; JDK/OS. |
+| Desktop Client C | STDIO | `tools/list` and local tools | Cannot update all machines simultaneously. |
+| Batch Client D | HTTP | Export job/status | Jobs outlive rolling restarts. |
+| Legacy Client E | Legacy HTTP+SSE (if any) | Legacy contract | Requires dedicated migration plan. |
 
-Đây là **danh sách mẫu**, không khẳng định mọi Client đều tương thích với cùng bản MCP Server. Hãy xác định Client versions, dependency, platform, owners, upgrade cadence và thời hạn hỗ trợ.
+This is a **sample list**, not a claim that all Clients share compatibility with one MCP Server build. Track Client versions, dependencies, platforms, owners, upgrade cadences, and support windows.
 
-### 3.2. Đóng băng release candidate
+### 3.2. Freezing the Release Candidate
 
-Một test pass đối với `orders-mcp:1.8.0` hôm nay vô nghĩa nếu ngày mai cùng tag trỏ sang image khác. Nên:
+A passing test on `orders-mcp:1.8.0` today means nothing if tomorrow that tag points to a different image. Always:
 
-- Khóa commit/tag nguồn và dependency versions.
-- Ghi checksum/digest của JAR/image.
-- Ghi phiên bản runtime/JDK và config profiles.
-- Dùng immutable artifact cho staging, canary và rollback.
-- Không sửa binary sau test rồi tuyên bố đó là cùng release candidate.
+- Pin source commits/tags and dependency versions.
+- Record JAR/image checksums and digests.
+- Record runtime/JDK versions and active config profiles.
+- Use identical immutable artifacts across staging, canary, and rollback.
+- Never rebuild binaries after testing and call them the same release candidate.
 
-Nếu cấu hình runtime thay đổi sau test, cần xác định phạm vi test phải chạy lại.
+If runtime configuration changes after testing, determine which tests must re-run.
 
-## 4. Lập ma trận Client × Server × transport
+## 4. Building a Client × Server × Transport Matrix
 
-Một bảng tương thích phải thể hiện **những tổ hợp được cam kết hỗ trợ**, không chỉ latest-to-latest.
+A compatibility matrix must cover **every committed combination**, not just latest-to-latest.
 
-| Client | Server v1.7 | Server v1.8 RC | Bộ test cần chạy |
+| Client | Server v1.7 | Server v1.8 RC | Required Test Suite |
 | --- | --- | --- | --- |
-| Host A v2.3, HTTP | Đang chạy | **Bắt buộc PASS trước rollout** | initialize, discovery, auth, tool calls, retries, stream. |
-| Host A v2.4 RC, HTTP | **PASS nếu cần hỗ trợ rollback** | Bắt buộc PASS | Cả hai phía phiên bản trong rollback window. |
-| Host B v1.9, STDIO | Đang chạy | PASS nếu phát hành STDIO artifact mới | Spawn, JSON-RPC stdout, tool semantics, cleanup. |
-| Desktop C được hỗ trợ, STDIO | Đang chạy | PASS nếu nhận package mới | OS/JDK paths, permissions, shutdown. |
-| Legacy E, SSE | Theo hợp đồng cũ | Không giả định | Test migration hoặc thông báo ngừng hỗ trợ. |
+| Host A v2.3, HTTP | Active | **Must PASS before rollout** | `initialize`, discovery, auth, tool calls, retries, streaming. |
+| Host A v2.4 RC, HTTP | **PASS if rollback needed** | Must PASS | Both directions active during rollback window. |
+| Host B v1.9, STDIO | Active | PASS if new STDIO artifact shipped | Spawn, JSON-RPC `stdout`, tool semantics, cleanup. |
+| Supported Desktop C, STDIO | Active | PASS when receiving new package | OS/JDK paths, permissions, shutdown. |
+| Legacy E, SSE | Legacy contract | Do not assume | Migration test or deprecation notice. |
 
-Các ô “PASS” trong bảng là **điều kiện cần đạt trong kế hoạch**, không phải kết quả đã đo ở một hệ thống thật.
+"PASS" cells represent **planned release criteria**, not live measurements from a real system.
 
-### 4.1. Một chiều hay cả hai chiều?
+### 4.1. One-Way or Bidirectional?
 
-Nếu phát hành **Server trước, Client sau**:
+When releasing **Server first, Client second**:
 
 ```text
 Phase 0: Client old + Server old
@@ -146,28 +146,28 @@ Phase 1: Client old + Server new
 Phase 2: Client new + Server new
 ```
 
-Nếu có khả năng rollback Server ở Phase 2, bạn cần thêm tổ hợp:
+If rolling back the Server during Phase 2 is possible, you must also test:
 
 ```text
 Client new + Server old
 ```
 
-Nếu không hỗ trợ tổ hợp này, kế hoạch rollback phải nói rõ **rollback đồng thời Client**, phân luồng traffic hoặc trì hoãn rollout Client; không đơn giản rollback Server một mình.
+If that pairing is unsupported, your rollback plan must require **rolling back Clients too**, splitting traffic, or delaying Client rollout—never blindly rolling back the Server alone.
 
-### 4.2. Chia theo tính năng, không chỉ theo tên phiên bản
+### 4.2. Split by Capabilities, Not Just Version Strings
 
-Một Client có thể yêu cầu `tools` capability, nhưng không dùng `resources` hoặc `prompts`. Test capability là **điều kiện được thương lượng/advertise thực tế**:
+A Client may require `tools` without ever touching `resources` or `prompts`. Capability tests verify **what is actually negotiated and advertised**:
 
-- Khi Server có `tools`, Client phải gọi được danh mục và tool cần thiết.
-- Khi Server không hỗ trợ `resources`, Client không được mặc định luôn gọi `resources/list` rồi coi thiếu capability là lỗi của Server.
-- Khi một Client thật phụ thuộc `prompts/get`, việc Server mới vô tình bỏ `prompts` phải bị chặn phát hành.
-- Khi Client không hỗ trợ một capability mới, Server phải có hành vi compatible hoặc ghi rõ breaking change.
+- When the Server exposes `tools`, Clients can list and invoke required tools.
+- When the Server omits `resources`, Clients must not unconditionally call `resources/list` and treat its absence as a Server failure.
+- When a real Client depends on `prompts/get`, a candidate dropping `prompts` must fail the release gate.
+- When Clients lack support for a new capability, the Server must behave compatibly or document a breaking change.
 
-## 5. Protocol handshake là cổng kiểm tra đầu tiên
+## 5. Protocol Handshake Is the First Gate
 
-MCP trao đổi JSON-RPC; Client và Server cần khởi tạo và thống nhất cách tương tác trước khi thực thi tools.
+MCP speaks JSON-RPC; Client and Server must initialize and agree on interaction rules before invoking tools.
 
-Một request `initialize` minh họa:
+Illustrative `initialize` request:
 
 ```json
 {
@@ -185,7 +185,7 @@ Một request `initialize` minh họa:
 }
 ```
 
-Một response hợp lệ minh họa:
+Illustrative valid response:
 
 ```json
 {
@@ -206,23 +206,23 @@ Một response hợp lệ minh họa:
 }
 ```
 
-Đây là **fixture theo một protocol version ví dụ**, không phải khẳng định mọi release mới nhất dùng đúng version này. `serverInfo.version` là version ứng dụng, **không** phải `protocolVersion`.
+This is a **fixture for an example protocol version**, not a claim that every latest release uses that exact date. `serverInfo.version` is the application version—**not** `protocolVersion`.
 
-### 5.1. Điều cần khẳng định trong test
+### 5.1. What Tests Must Assert
 
-1. Server trả JSON-RPC response đúng `id`.
-2. `protocolVersion` được Client SDK chấp nhận theo **quy tắc thương lượng của version đang test**.
-3. `capabilities` có các nhóm mà Client thực sự cần dùng.
-4. `serverInfo` hợp lệ về hình dạng và không bị dùng làm chứng cứ authentication.
-5. Client hoàn tất lifecycle khởi tạo, thường gồm `notifications/initialized` khi thích hợp.
-6. Chỉ sau đó, Client mới khám phá và gọi tool theo capability được phép.
-7. Khi không có version chung, Client báo **protocol incompatibility** có thể chẩn đoán, không giả mạo thành success.
+1. Server returns a JSON-RPC response matching `id`.
+2. `protocolVersion` is accepted by the Client SDK per **the negotiated version rules under test**.
+3. `capabilities` includes every group the Client actually uses.
+4. `serverInfo` matches expected shape and is never treated as authentication proof.
+5. Client completes initialization lifecycle, typically including `notifications/initialized` when applicable.
+6. Only afterward does the Client discover and invoke authorized tools.
+7. When no common version exists, the Client reports diagnosable **protocol incompatibility** rather than faking success.
 
-Không chấp nhận handshake chỉ vì HTTP status 200 hoặc child process `isAlive() == true`.
+Never pass a handshake merely on HTTP 200 or child process `isAlive() == true`.
 
-### 5.2. Xử lý version mismatch
+### 5.2. Handling Version Mismatches
 
-Server có thể đề nghị một version khác hoặc trả lỗi tùy version/SDK. Client **không được âm thầm làm như đã thương lượng thành công** nếu response không thuộc tập mà nó chấp nhận.
+Depending on version and SDK, a Server may counter-propose another version or return an error. Clients **must never silently proceed as negotiated** if the response falls outside their supported set.
 
 ```text
 Client requested version X
@@ -232,18 +232,18 @@ Client requested version X
        └─ incompatible → controlled failure, no tool call
 ```
 
-Tránh hardcode “mọi version chứa chuỗi `2025` đều tương thích”. Protocol version không phải semantic version kiểu `major.minor.patch`.
+Avoid naive checks like "any version containing `2025` is compatible". Protocol revisions are not SemVer `major.minor.patch` numbers.
 
-## 6. Kiểm thử hợp đồng công cụ: schema và ngữ nghĩa
+## 6. Testing Tool Contracts: Schemas and Semantics
 
-`tools/list` là contract discovery. Cần lưu **snapshot đã chuẩn hóa** từ Server cũ và Server ứng viên để so sánh, nhưng **snapshot diff chỉ là tín hiệu, không phải quyết định cuối**.
+`tools/list` is contract discovery. Save **normalized snapshots** from the old Server and candidate Server for comparison, remembering **a snapshot diff is only a signal, not the final verdict**.
 
-### 6.1. Ví dụ công cụ ở bản cũ
+### 6.1. Tool in the Old Release
 
 ```json
 {
   "name": "orders_get_status",
-  "description": "Lấy trạng thái đơn hàng",
+  "description": "Fetch order status",
   "inputSchema": {
     "type": "object",
     "properties": {
@@ -258,7 +258,7 @@ Tránh hardcode “mọi version chứa chuỗi `2025` đều tương thích”.
 }
 ```
 
-### 6.2. Thay đổi có nguy cơ phá Client cũ
+### 6.2. Change That Risks Breaking Older Clients
 
 ```json
 {
@@ -277,44 +277,44 @@ Tránh hardcode “mọi version chứa chuỗi `2025` đều tương thích”.
 }
 ```
 
-Client cũ vẫn gửi `orderId`, nên request giờ có thể **thiếu `orderNumber`** và bị từ chối. Đổi tên field chỉ vì ý nghĩa dễ hiểu hơn cũng là **breaking contract**.
+Older Clients still send `orderId`, so requests now **lack `orderNumber`** and fail validation. Renaming a field merely for prettier naming is still a **breaking contract change**.
 
-### 6.3. Bảng phân loại thay đổi
+### 6.3. Change Classification Table
 
-| Thay đổi | Đánh giá mặc định | Điều cần kiểm chứng |
+| Change | Default Assessment | What to Verify |
 | --- | --- | --- |
-| Thêm tool mới | Thường không phá client cụ thể chỉ gọi tên cũ. | Host có tự expose tool nhạy cảm hoặc bị collision? |
-| Bỏ/đổi tên tool cũ | Breaking nếu Client còn dùng. | Consumer impact, migration/alias. |
-| Thêm optional input field có default | Có thể tương thích. | JSON Schema/validation, Client cũ không gửi field vẫn chạy. |
-| Thêm `required` field | Thường breaking. | Client cũ có tạo được input mới không? |
-| Đổi `string` → `integer` hoặc enum hẹp hơn | Thường breaking. | Values cũ còn hợp lệ? |
-| Giảm `maximum`/`maxLength` | Có thể breaking. | Dữ liệu thực cũ có vượt? |
-| Thay default value | Có thể breaking về ngữ nghĩa. | Behavioral test, không chỉ schema. |
-| Thêm output field | Có thể tương thích nếu consumer bỏ qua unknown. | Strict decoders, typed DTOs, schema constraints. |
-| Bỏ output field hoặc đổi kiểu | Thường breaking cho consumers phụ thuộc. | Structured content/response parsing. |
-| Thay `isError` hoặc error codes | Có thể breaking. | Host error handling/retry logic. |
-| Tool đọc chuyển thành tool ghi | Breaking, nguy hiểm. | Approval/authorization, side effect audit. |
+| Adding a new tool | Usually non-breaking for existing callers. | Could Hosts auto-expose sensitive tools or hit name collisions? |
+| Removing / renaming an old tool | Breaking if Clients still call it. | Consumer impact, migration/aliases. |
+| Adding optional input field with default | Potentially compatible. | JSON Schema/validation; old Clients omitting field still succeed. |
+| Adding a `required` field | Usually breaking. | Can older Clients populate the new field? |
+| Changing `string` → `integer` or narrowing enum | Usually breaking. | Do legacy values remain valid? |
+| Lowering `maximum` / `maxLength` | Potentially breaking. | Do real older payloads exceed new caps? |
+| Changing default values | Potentially semantically breaking. | Behavioral tests, not just schemas. |
+| Adding an output field | Compatible if consumers ignore unknowns. | Strict decoders, typed DTOs, schema constraints. |
+| Removing / changing type of output field | Usually breaking for typed consumers. | Structured content / response parsing. |
+| Changing `isError` or error codes | Potentially breaking. | Host error handling and retry logic. |
+| Turning a read tool into a write tool | Breaking and hazardous. | Approval/authorization and side-effect audits. |
 
-**Không khẳng định mọi thay đổi thêm field đều an toàn.** Nếu Client sử dụng strict parser, strict DTO, giới hạn `additionalProperties` hoặc model tool schema compatibility, output mới cũng có thể làm Client lỗi.
+**Never assume adding fields is always safe.** Strict Client parsers, typed DTOs, `additionalProperties` rules, or model schema validators can choke on new output fields too.
 
-### 6.4. Tool annotations không quyết định cấp phép
+### 6.4. Tool Annotations Never Decide Authorization
 
-`readOnlyHint`, `destructiveHint` hoặc metadata tương tự có thể giúp Host hiểu cách trình bày tool. Chúng là **hints**, không bảo đảm Server không có side effect. Một thay đổi từ tool đọc sang ghi phải được đánh giá bằng **semantics/backend behavior**, không chỉ so sánh annotations.
+Hints like `readOnlyHint` or `destructiveHint` guide Host UI/presentation. They are **hints**, not guarantees of zero side effects. Shifts between read and write behavior must be audited via **semantics and backend effects**, not annotations alone.
 
-### 6.5. Description và tác động lên model
+### 6.5. Descriptions and Model Impact
 
-Đổi `description` không nhất thiết phá parser nhưng có thể thay đổi **cách model lựa chọn tool**. Test E2E nếu thay mô tả:
+Changing `description` rarely breaks JSON parsers, yet it alters **how models choose tools**. Run E2E checks when descriptions change:
 
-- Model có chọn tool phù hợp không?
-- Có gọi nhiều lần không cần thiết không?
-- Có chọn tool ghi thay cho tool đọc không?
-- Có tiếp tục tuân thủ approval/permissions không?
+- Does the model still pick the right tool?
+- Does it loop unnecessarily?
+- Does it pick a write tool instead of a read tool?
+- Does it still respect approval and permission flows?
 
-Test deterministic contract vẫn là nền tảng; model behavior testing là lớp bổ sung, không dùng để thay kiểm tra schema.
+Deterministic contract tests remain the foundation; model behavior tests supplement them and never replace schema checks.
 
-## 7. Kết quả công cụ: kiểm tra nhiều hơn `HTTP 200`
+## 7. Tool Results: Verify More Than `HTTP 200`
 
-Một lời gọi:
+A call:
 
 ```json
 {
@@ -330,7 +330,7 @@ Một lời gọi:
 }
 ```
 
-Server có thể trả:
+Server may return:
 
 ```json
 {
@@ -340,7 +340,7 @@ Server có thể trả:
     "content": [
       {
         "type": "text",
-        "text": "Đơn OD-104 đang được giao."
+        "text": "Order OD-104 is in transit."
       }
     ],
     "isError": false
@@ -348,21 +348,21 @@ Server có thể trả:
 }
 ```
 
-### 7.1. Các kết quả phải được test riêng
+### 7.1. Outcomes That Must Be Tested Separately
 
-**Thành công:** `CallToolResult` có content/structured data đúng contract và không báo tool error.
+**Success:** `CallToolResult` contains contract-compliant content/structured data with `isError: false`.
 
-**Tool error:** Server có thể trả result với `isError: true`. Đây là lỗi ở **nghiệp vụ/tool layer**, không mặc định là HTTP 500.
+**Tool error:** Server returns a result with `isError: true`. This is a **business/tool-layer error**, not HTTP 500.
 
-**JSON-RPC error:** Lỗi protocol/method/handler có cấu trúc `error`. Không phải cùng một dạng với `CallToolResult.isError`.
+**JSON-RPC error:** Protocol/method/handler failure using the `error` object—distinct from `CallToolResult.isError`.
 
-**HTTP transport error:** 401/403/429/503, TLS hoặc timeout có thể xảy ra **trước khi có MCP JSON-RPC result**.
+**HTTP transport error:** 401/403/429/503, TLS, or timeouts occurring **before an MCP JSON-RPC result exists**.
 
-**Không nhận response:** Kết quả có thể UNKNOWN nếu request gây side effect đã đến backend. Không tự coi mọi timeout là “chưa làm gì”.
+**Missing response:** Outcome may be `UNKNOWN` if a side-effecting request reached the backend. Never treat timeouts as "nothing happened".
 
-### 7.2. Structured content và typed consumers
+### 7.2. Structured Content and Typed Consumers
 
-Khi Server dùng output dạng cấu trúc được hỗ trợ bởi version giao thức/SDK, Client có thể parse vào DTO:
+When the Server emits structured output supported by the protocol/SDK version, Clients may bind it to a DTO:
 
 ```json
 {
@@ -372,65 +372,65 @@ Khi Server dùng output dạng cấu trúc được hỗ trợ bởi version gia
 }
 ```
 
-Nếu release mới đổi `status` thành nested object hoặc bỏ `updatedAt`, Client cũ có thể lỗi dù text `content` vẫn hiển thị bình thường. Cần **consumer contract tests thực tế** cho cả content blocks và `structuredContent` khi được dùng.
+If a new release turns `status` into a nested object or drops `updatedAt`, older typed Clients break even when text `content` looks fine. Run **real consumer contract tests** across both content blocks and `structuredContent` when used.
 
-### 7.3. Pagination và output-size policy
+### 7.3. Pagination and Output-Size Policies
 
-Nếu Server đổi response từ “toàn bộ danh sách” sang phân trang `hasMore/nextCursor`:
+If the Server switches from returning "full lists" to paginated `hasMore`/`nextCursor`:
 
-- Client cũ có hiểu kết quả chỉ là một trang không?
-- Một phần dữ liệu có bị model trình bày là toàn bộ không?
-- Cursor có quyền/tenant/expiry phù hợp không?
-- Server có tiếp tục hỗ trợ tham số `limit`/filter cũ trong giai đoạn migration không?
+- Do older Clients realize the response is only one page?
+- Might the model present partial results as the complete set?
+- Are cursors scoped by permissions, tenants, and expiries?
+- Does the Server preserve old `limit`/filter parameters during migration?
 
-Một thay đổi để tối ưu hiệu năng vẫn có thể là **breaking semantic change** nếu Client cũ không hiểu `hasMore`.
+Performance optimizations can still be **breaking semantic changes** if older Clients ignore `hasMore`.
 
-## 8. Kiểm thử resources và prompts ngoài tools
+## 8. Testing Resources and Prompts Beyond Tools
 
-Không phải hệ thống nào cũng dùng đủ ba nhóm capability. Nhưng nếu các Clients thực tế đang dùng MCP resources/prompts, đây là một phần của compatibility gate.
+Not every system uses all three capability groups. Yet whenever real Clients rely on MCP resources or prompts, include them in the compatibility gate.
 
 ### 8.1. Resources
 
-Khi Server công bố `resources` theo capability/version thích hợp, cần test:
+When the Server advertises `resources` per version/capabilities, test:
 
-- `resources/list`/`resources/read` cho URI còn được hỗ trợ.
-- Resource templates và URI format khi được dùng.
-- MIME type/encoding/content blocks.
-- Access control ở resource và per-tenant isolation.
-- Phân trang/notifications khi Server/Client thực sự hỗ trợ.
-- Hành vi của resource bị xóa/di chuyển: báo rõ not found/migration.
+- `resources/list` and `resources/read` for supported URIs.
+- Resource templates and URI formats when used.
+- MIME types, encodings, and content blocks.
+- Resource access control and per-tenant isolation.
+- Pagination and notifications when genuinely supported.
+- Behavior for deleted/moved resources: clear not-found or migration notices.
 
-Ví dụ:
+Example:
 
 ```text
-resource URI cũ:
+old resource URI:
   catalog://products/SKU-101
 
-resource URI mới:
+new resource URI:
   inventory://items/SKU-101
 ```
 
-Đổi scheme/prefix mà không có alias hoặc migration có thể phá Client lưu URI cũ.
+Changing schemes/prefixes without aliases or migration breaks Clients storing older URIs.
 
 ### 8.2. Prompts
 
-Khi Client sử dụng `prompts/list` và `prompts/get`:
+When Clients invoke `prompts/list` and `prompts/get`:
 
-- Giữ tên prompts mà Clients đang gọi.
-- Kiểm tra arguments `required`/`optional`.
-- Kiểm tra roles/content phù hợp với model/Host hiện tại.
-- Không đưa dữ liệu bí mật vào prompt response chỉ vì SDK mới hỗ trợ rich content.
-- Khi Server thay template, kiểm thử tác động đến các tool calls và safety behavior.
+- Preserve prompt names actively called by Clients.
+- Verify `required`/`optional` arguments.
+- Verify message roles and content against current Hosts/models.
+- Keep secrets out of prompt responses even when newer SDKs support richer content.
+- When templates change, test downstream effects on tool selection and safety.
 
-Ví dụ một prompt cũ yêu cầu `locale` tùy chọn; biến nó thành required sẽ khiến Host cũ không gọi được `prompts/get` nếu chưa bổ sung input.
+For example, making an optional `locale` argument `required` breaks older Hosts calling `prompts/get` without it.
 
-### 8.3. Capability absence không tự là lỗi
+### 8.3. Missing Optional Capabilities Are Not Automatically Bugs
 
-Nếu Server không advertise `prompts`, một Client chỉ dùng tools vẫn có thể hoạt động. Test nên **đánh giá nghĩa vụ của từng consumer**, không buộc mọi MCP Server đều có mọi capability tùy chọn.
+If a Server omits `prompts`, a tools-only Client can still function fine. Tests must evaluate **each consumer's actual requirements** rather than demanding every optional capability from every Server.
 
-## 9. STDIO: kiểm tra artifact và tiến trình con trên môi trường thật
+## 9. STDIO: Testing Artifacts and Child Processes in Real Environments
 
-Với STDIO, Client spawn Server qua command/args và giao tiếp bằng `stdin/stdout`. Đây là **process boundary**, không phải HTTP endpoint.
+With STDIO, the Client spawns the Server via command/args and communicates over `stdin`/`stdout`. This is a **process boundary**, not an HTTP endpoint.
 
 ```mermaid
 sequenceDiagram
@@ -450,24 +450,24 @@ sequenceDiagram
     P-->>L: Shutdown diagnostics
 ```
 
-### 9.1. Checklist tương thích STDIO
+### 9.1. STDIO Compatibility Checklist
 
-| Điều kiện | Test bắt buộc |
+| Requirement | Mandatory Test |
 | --- | --- |
-| JDK/OS/architecture | Child executable chạy trên runtime đích; không thiếu native dependency. |
-| Command và args | `java`/JAR path/working directory resolved đúng từ Host. |
-| `stdout` | Chỉ MCP JSON-RPC messages hợp lệ, không banner/log. |
-| `stderr` | Log riêng, được drain để tránh pipe bị đầy. |
-| Encoding | UTF-8 và newline-delimited JSON-RPC đúng trên wire. |
-| Handshake | `initialize`/`initialized` và capabilities tương thích. |
-| Tool lifecycle | `tools/list`, `tools/call`/errors đúng schema. |
-| Concurrent requests | Responses ghép bằng `id` đúng; không đọc stdout bằng nhiều thread cạnh tranh. |
-| Shutdown | Đóng pipe và process đúng ownership; không process mồ côi. |
-| Timeout/cancel | Hủy đúng request theo khả năng SDK/Server, không kill shared process tùy tiện. |
+| JDK / OS / architecture | Child executable runs on target runtime with zero missing native libs. |
+| Command and args | `java`, JAR path, and working directory resolve properly from Host. |
+| `stdout` | Strictly valid MCP JSON-RPC frames—zero banners or logs. |
+| `stderr` | Separate logs, actively drained to prevent full-pipe deadlocks. |
+| Encoding | UTF-8 and newline-delimited JSON-RPC preserved on the wire. |
+| Handshake | `initialize`/`initialized` and capabilities match. |
+| Tool lifecycle | `tools/list`, `tools/call`, and errors match schemas. |
+| Concurrent requests | Responses correlate cleanly by `id`; no competing threads reading `stdout`. |
+| Shutdown | Pipes and processes close strictly by ownership; zero orphans. |
+| Timeout / cancel | Cancel individual requests per SDK/Server support without killing shared processes recklessly. |
 
-### 9.2. Không sửa lỗi bằng cách trộn stderr vào stdout
+### 9.2. Never Fix Errors by Merging `stderr` into `stdout`
 
-Trong một Host viết Java:
+In a Java Host:
 
 ```java
 ProcessBuilder builder = new ProcessBuilder(
@@ -476,33 +476,33 @@ builder.redirectErrorStream(false);
 Process child = builder.start();
 ```
 
-`redirectErrorStream(true)` sẽ đưa diagnostic log vào protocol channel và có thể làm fail initialize. **Cần async stderr drain riêng**, không merge streams.
+`redirectErrorStream(true)` injects diagnostic logs into the protocol stream and breaks `initialize`. **Drain `stderr` asynchronously in a separate consumer**; never merge streams.
 
-### 9.3. Thử đúng phiên bản Host
+### 9.3. Test with Real Host Versions
 
-Không phải chỉ chạy:
+Do not simply run:
 
 ```text
 java -jar orders-stdio.jar
 ```
 
-rồi nhìn terminal thấy process sống. Phải dùng **MCP Client/SDK được hỗ trợ**, gửi handshake và chạy tool qua pipes. Với một release có nhiều desktop/CI Hosts, test **các Client versions + OS runtimes** thật sự cần hỗ trợ.
+and watch the terminal stay alive. Invoke a **supported MCP Client/SDK**, run the handshake, and execute tools over pipes. Across multiple desktop/CI Hosts, test **every supported Client version and OS runtime**.
 
-### 9.4. Rollback không phải thay file đang chạy
+### 9.4. Rollback Is Not Overwriting a Running File
 
-Với STDIO, mỗi Host có thể đang giữ một child process được spawn từ JAR phiên bản cũ. Khi phát hành mới, thường là:
+For STDIO, each Host may hold an active child process spawned from the old JAR. Safe release and rollback typically follow:
 
-1. Phân phối artifact mới theo đường dẫn/version bất biến.
-2. Cấu hình Host dùng artifact mới cho **những process sẽ được spawn tiếp theo**.
-3. Quản lý existing child processes theo lifecycle/timeout.
-4. Nếu có lỗi, pin lại artifact cũ và spawn process mới.
-5. Không “ghi đè trực tiếp JAR đang chạy” rồi giả định existing processes lập tức trở lại code cũ.
+1. Distribute the new artifact at an immutable versioned path.
+2. Point Host config to the new artifact for **newly spawned processes**.
+3. Let existing child processes drain, cancel, or stop per lifecycle/timeout.
+4. On failure, re-pin the old artifact path and spawn new child processes.
+5. Never "overwrite the active JAR in place" and assume running processes instantly revert code.
 
-Đánh giá Windows file locks, mounted volumes, launch scripts và biến môi trường trong rollback drill.
+Account for Windows file locks, volume mounts, launch scripts, and env vars in rollback drills.
 
-## 10. Streamable HTTP: test giao thức qua proxy, auth và session
+## 10. Streamable HTTP: Testing Through Proxies, Auth, and Sessions
 
-Với HTTP, một deployment có thể có:
+An HTTP deployment may look like:
 
 ```text
 Spring AI MCP Client
@@ -511,95 +511,95 @@ Spring AI MCP Client
    → backend services
 ```
 
-### 10.1. Vấn đề cần test
+### 10.1. What Must Be Tested
 
-- Endpoint MCP thực tế (ví dụ `/mcp`) và HTTP methods đúng theo SDK.
-- Headers `Content-Type`/`Accept` và streaming khi request cần.
-- TLS/CA/truststore, auth challenge, bearer token/scope.
-- Reverse proxy forwarding/rewrites, idle timeouts và buffering.
-- Session management/headers khi transport ở chế độ stateful.
-- Reconnect/initialize và behavior khi Pod bị thay đổi.
-- Load balancing tới các replicas khác phiên bản trong rolling deployment.
-- Max payload, rate/quota, per-tool authorization ở Gateway/Server.
+- Actual MCP endpoint (e.g., `/mcp`) and HTTP methods per SDK.
+- `Content-Type`/`Accept` headers and streaming when needed.
+- TLS/CA/truststores, auth challenges, and bearer tokens/scopes.
+- Reverse proxy forwarding/rewrites, idle timeouts, and buffering.
+- Session headers and tracking when running stateful mode.
+- Reconnect/`initialize` behavior during Pod churn.
+- Load balancing across mixed-version replicas during rolling deploys.
+- Max payload, rate/quotas, and per-tool authorization at Gateway/Server.
 
-Không kết luận “MCP tương thích” chỉ vì `GET /actuator/health/readiness` trả 200.
+Never claim "MCP compatible" solely because `GET /actuator/health/readiness` returns 200.
 
-### 10.2. Legacy SSE không phải Streamable HTTP
+### 10.2. Legacy SSE Is Not Streamable HTTP
 
-Nếu còn Client dùng legacy SSE transport, **không** mặc định URL có SSE là thay thế cho Streamable HTTP. Chúng khác lifecycle, endpoint shape và methods. Có thể cần:
+If legacy SSE Clients remain, **never** treat an SSE URL as interchangeable with Streamable HTTP. They differ in lifecycles, endpoint layouts, and methods. You may need to:
 
-- Giữ một endpoint/adapter cũ trong migration window nếu policy cho phép;
-- Nâng Client trước khi thay Server;
-- Chạy song song hai Server versions/transports có routing rõ;
-- Công bố thời hạn deprecation và hỗ trợ rollback.
+- Keep a legacy endpoint/adapter during a migration window if policy permits;
+- Upgrade Clients before swapping the Server;
+- Run dual Server versions/transports behind explicit routing;
+- Publish deprecation deadlines and maintain rollback support.
 
-Không tự sửa `spring.ai.mcp.*` property theo trí nhớ rồi xem đã kích hoạt đúng transport; test HTTP wire/SDK Client là nguồn xác nhận.
+Never edit `spring.ai.mcp.*` properties from memory and assume the right transport activated; verify with HTTP wire tests and real SDK Clients.
 
-### 10.3. Stateful session và canary
+### 10.3. Stateful Sessions and Canaries
 
 ```text
 initialize session S1 → replica A (Server v1.7)
 tools/call in session S1 → replica B (Server v1.8)
 ```
 
-Nếu A giữ session state trong memory mà B không chia sẻ, Client có thể nhận lỗi. Canary 10% theo **từng request** có thể nguy hiểm hơn canary theo **session**.
+If A holds session state in RAM unshared with B, Clients fail. A **per-request** 10% canary can be far riskier than a **per-session** canary.
 
-Chọn một chiến lược đã test:
+Pick a tested strategy:
 
-- Route sticky per session/connection nếu Server stateful cần.
-- Shared session store tương thích nếu framework hỗ trợ.
-- Stateless mode nếu Server/SDK và use case thực sự hỗ trợ.
-- Reinitialize/reconnect rõ khi kết thúc session cũ.
-- Drain existing sessions trước khi xóa Pod phiên bản cũ.
+- Session/connection-sticky routing when stateful Servers need it.
+- Compatible shared session store when supported by the framework.
+- Stateless mode when genuinely supported by Server, SDK, and use case.
+- Explicit reinitialize/reconnect flows when old sessions drop.
+- Session draining before terminating old-version Pods.
 
-Không sử dụng session identifier làm authentication token hoặc metric label unique. Authentication/authorization vẫn độc lập.
+Never treat session identifiers as auth tokens or unique metric labels. Auth and authorization remain independent.
 
-### 10.4. Streaming/proxy errors
+### 10.4. Streaming / Proxy Failures
 
-HTTP 200 không đủ nếu proxy **buffer event stream** tới khi request kết thúc. Test phải đo thời điểm Client nhận từng event hoặc response, phát hiện:
+HTTP 200 means nothing if a proxy **buffers event streams** until request completion. Tests must timestamp event delivery at the Client to catch:
 
-- Mất tiến độ/timeout do buffering.
-- Stream bị cắt khi rolling update.
-- Header cần thiết bị ingress loại bỏ.
-- Client bị lỗi khi nhận response từ Server version khác.
-- Cancellation/disconnect không cleanup resource.
+- Delayed progress or timeouts caused by buffering.
+- Streams severed during rolling updates.
+- Required headers stripped by ingress.
+- Client parse failures when hitting mixed Server versions.
+- Uncleaned resources after cancellation or disconnect.
 
-## 11. Xác thực và phân quyền là một phần của compatibility gate
+## 11. Authentication and Authorization Belong in the Compatibility Gate
 
-Một Server mới khởi động thành công nhưng bắt mọi Client cũ nhận 401/403 là **release thất bại**. Ngược lại, nếu Server mới bỏ kiểm tra audience/tenant và tool call thành công cho tất cả thì “functional tests PASS” lại che một lỗ hổng nghiêm trọng.
+A new Server that boots cleanly yet rejects all existing Clients with 401/403 is a **failed release**. Conversely, a new Server that drops audience/tenant checks so all tool calls succeed is a **critical security hole** disguised by passing functional tests.
 
-### 11.1. Ma trận security
+### 11.1. Security Matrix
 
-| Test | Kỳ vọng |
+| Test | Expected Outcome |
 | --- | --- |
-| Không có credentials khi HTTP yêu cầu auth | Từ chối trước tool business logic. |
-| Expired/wrong issuer token | Từ chối. |
-| Wrong resource audience token | Từ chối; không chấp nhận token cho MCP Server khác. |
-| Hợp lệ nhưng thiếu scope | Không cho gọi tool cần quyền đó. |
-| Có scope nhưng không sở hữu đơn/khác tenant | Từ chối object-level authorization. |
-| Đúng user/scope/tenant/target | Thực hiện theo nghiệp vụ. |
-| Tool ghi chưa có approval nếu policy yêu cầu | Không thực thi trước xác nhận đáng tin. |
-| Tool/resource không nằm allowlist Host | Host không tự công bố/gọi ngoài policy. |
+| Missing credentials when HTTP auth required | Rejected before tool business logic. |
+| Expired / wrong-issuer token | Rejected. |
+| Wrong-resource audience token | Rejected; never accept tokens scoped for another MCP Server. |
+| Valid token missing required scope | Denied for that privileged tool. |
+| Valid scope, wrong order owner / tenant | Denied at object-level authorization. |
+| Valid user, scope, tenant, and target | Succeeds per business rules. |
+| Write tool lacking required approval | Blocked until trusted confirmation. |
+| Tool/resource outside Host allowlist | Host never exposes or invokes outside policy. |
 
-Khi thay đổi OAuth Protected Resource Metadata, authorization server discovery hoặc client registration, test với **đúng authentication flow và Client version** đang sử dụng. Không trao quyền ghi quá rộng chỉ để tránh 403 trong rollout.
+When updating OAuth Protected Resource Metadata, authorization server discovery, or client registrations, test with **exact live auth flows and Client versions**. Never grant overly broad write scopes just to silence 403s during rollout.
 
-### 11.2. STDIO security cũng có thể bị regression
+### 11.2. STDIO Security Can Also Regress
 
-STDIO không dùng OAuth transport theo cách HTTP, nhưng child process vẫn có quyền OS, filesystem và backend credentials. Release mới có thể:
+STDIO does not carry HTTP OAuth headers, yet child processes wield OS, filesystem, and backend credentials. A new release might accidentally:
 
-- Vô tình chạy process bằng root/admin.
-- Truy cập path ngoài workspace được phép.
-- Log environment secrets ra stderr.
-- Cho model truyền arbitrary shell command/path.
-- Dùng service account chung làm lộ dữ liệu giữa tenants.
+- Run as root/admin.
+- Access paths outside the allowed workspace.
+- Print environment secrets to `stderr`.
+- Let the model pass arbitrary shell commands or paths.
+- Share one service account across tenants and leak data.
 
-Test các boundary này ngay cả khi `initialize` và `tools/call` đều thành công.
+Test these boundaries even when `initialize` and `tools/call` succeed.
 
-### 11.3. Không dùng correlation/trace ID như bằng chứng quyền
+### 11.3. Never Use Correlation/Trace IDs as Proof of Permission
 
-`conversationId`, `traceId`, `mcpRpcRequestId` giúp điều tra nhưng **không cấp quyền**. Việc rollback thay code không được nới auth để giữ compatibility bằng mọi giá.
+`conversationId`, `traceId`, and `mcpRpcRequestId` aid debugging—they **grant zero permissions**. Rolling back code must never relax auth merely to preserve compatibility.
 
-## 12. Chia tầng test: nhanh trước, đắt sau
+## 12. Layering Tests: Fast Checks First, Expensive Checks Later
 
 ```mermaid
 flowchart TD
@@ -608,26 +608,26 @@ flowchart TD
     C --> D["4. STDIO / HTTP wire+security tests"]
     D --> E["5. Deployment smoke + multi-version tests"]
     E --> F["6. Fault, load, rollback drills"]
-    F --> G["7. ChatClient/model E2E khi cần"]
+    F --> G["7. ChatClient/model E2E when needed"]
 ```
 
-**Mục tiêu:** Loại lỗi schema nhanh trước khi tạo cluster test; sau đó kiểm chứng actual wire, identity, sessions và artifact.
+**Goal:** catch schema breaks fast before spinning up clusters, then validate live wire protocols, identities, sessions, and packaged artifacts.
 
-| Tầng | Mô tả | Khi nào chặn release |
+| Layer | Description | Blocks Release When |
 | --- | --- | --- |
-| Unit/schema | Validate DTO/JSON Schema, diff tool inventory. | Mất required/đổi kiểu trái contract. |
-| Consumer-driven contract | Chạy input/output fixtures của Client đang hỗ trợ. | Client cũ không còn parse/gọi được. |
-| SDK integration | Test MCP Client thật ↔ MCP Server thật/fake. | Handshake/capability/tool lifecycle lỗi. |
-| Transport | Process STDIO, HTTP proxy/TLS/session, timeouts. | Startup/route/stream/protocol framing lỗi. |
-| Security | OAuth/tenant/scope/approval, secrets. | Authorization regression. |
-| Load/fault | Concurrency, errors, retries, rolling drain. | SLO/side-effect safety không đạt. |
-| ChatClient E2E | Model chọn tool và phản hồi khi tool lỗi. | Model safety/UX regression quan trọng. |
+| Unit / schema | Validate DTOs/JSON Schemas; diff tool inventories. | Missing required fields or incompatible types. |
+| Consumer-driven contract | Replay input/output fixtures from supported Clients. | Older Clients fail to call or parse results. |
+| SDK integration | Real MCP Client ↔ real/fake MCP Server. | Handshake, capability, or tool lifecycle fails. |
+| Transport | STDIO processes, HTTP proxies/TLS/sessions, timeouts. | Startup, routing, streaming, or framing breaks. |
+| Security | OAuth, tenants, scopes, approvals, secrets. | Any authorization regression. |
+| Load / fault | Concurrency, faults, retries, rolling drains. | Fails SLOs or side-effect safety. |
+| `ChatClient` E2E | Model tool selection and error handling. | Major model safety or UX regressions. |
 
-Không dùng test gọi trực tiếp `OrderService` để thay một test có spawn process STDIO. Không dùng một câu ChatClient trả lời đúng để chứng minh MCP tool thực sự đã được gọi.
+Never substitute direct `OrderService` unit tests for spawning the real STDIO process. Never treat a plausible `ChatClient` text reply as proof an MCP tool was invoked.
 
-### 12.1. Một release gate cần ghi bằng chứng
+### 12.1. Every Release Gate Must Record Evidence
 
-Mỗi test case nên có:
+Each test case should log:
 
 ```text
 testId
@@ -638,15 +638,15 @@ protocolVersion negotiated
 capabilities used
 tool/resource/prompt contract revision
 result: PASS / FAIL / NOT_APPLICABLE
-log/trace link đã lọc nhạy cảm
+sanitized log/trace link
 owner + timestamp
 ```
 
-**NOT_APPLICABLE phải có lý do**, ví dụ Client không dùng `prompts`; không để trống các tests khó rồi tự động coi là PASS.
+**`NOT_APPLICABLE` requires justification** (e.g., Client never uses `prompts`); never leave hard tests blank and mark them `PASS`.
 
-## 13. Consumer-driven contract tests cho Client cũ
+## 13. Consumer-Driven Contract Tests for Older Clients
 
-Một cách hiệu quả là lưu bộ **fixtures từ các Clients đang được hỗ trợ**:
+Store **fixtures captured from supported Clients**:
 
 ```text
 contracts/
@@ -659,9 +659,9 @@ contracts/
     ...
 ```
 
-Đây là sơ đồ logic trong dự án tham khảo, **không phải yêu cầu tạo files khác trong bài học này**.
+This is a logical layout for a reference project—**not a requirement to create extra files in this lesson**.
 
-### 13.1. Ví dụ input fixture của Client cũ
+### 13.1. Example Older Client Input Fixture
 
 ```json
 {
@@ -672,26 +672,26 @@ contracts/
 }
 ```
 
-Một Server mới chỉ hỗ trợ `orderNumber` sẽ fail case này. Với contract được bảo đảm, cần giữ alias/adapter tạm thời hoặc thực hiện breaking rollout có kiểm soát.
+A new Server accepting only `orderNumber` fails this fixture. Under a supported contract, keep a transitional alias/adapter or plan a coordinated breaking rollout.
 
-### 13.2. Test theo behavior, không chỉ snapshot byte-to-byte
+### 13.2. Assert Behavior, Not Byte-for-Byte Snapshots
 
-Một test có thể assert:
+A test can assert:
 
 ```text
-Given: order OD-104 thuộc tenant A, status=IN_TRANSIT
-When : Host A v2.3 gọi orders_get_status(orderId=OD-104)
+Given: order OD-104 belongs to tenant A, status=IN_TRANSIT
+When : Host A v2.3 calls orders_get_status(orderId=OD-104)
 Then : MCP tool result is not error
 And  : output structure has orderId:string, status:string
 And  : status == IN_TRANSIT
 And  : no field belonging to tenant B is returned
 ```
 
-**Không nên** so sánh toàn bộ JSON text theo thứ tự property nếu contract không yêu cầu thứ tự. JSON object member ordering thường không mang ý nghĩa; typed structural validation và semantic assertions bền vững hơn.
+**Avoid** exact byte-for-byte JSON comparisons when property order is non-contractual; typed structural validation and semantic assertions are far more resilient.
 
-### 13.3. Mẫu JUnit kiểm tra compatibility của JSON Schema
+### 13.3. JUnit Example Checking JSON Schema Compatibility
 
-Đoạn Java minh họa một **check đơn giản của bộ test riêng**; nó không thay JSON Schema validator tiêu chuẩn:
+This Java snippet shows a **minimal custom check**; it does not replace a full JSON Schema validator:
 
 ```java
 import com.fasterxml.jackson.databind.JsonNode;
@@ -729,7 +729,7 @@ class ToolContractCompatibilityTest {
         Set<String> requiredOld = strings(oldInput.path("required"));
         Set<String> requiredNew = strings(candidateInput.path("required"));
 
-        // Điều kiện cần, CHƯA phải điều kiện đủ về tương thích.
+        // Necessary condition, NOT sufficient proof of compatibility.
         assertTrue(requiredOld.containsAll(requiredNew),
                 "Candidate introduces required fields");
         assertEquals("string", candidateInput.path("properties")
@@ -746,66 +746,66 @@ class ToolContractCompatibilityTest {
 }
 ```
 
-Ví dụ trên chỉ kiểm tra **không xuất hiện required field mới** và type của `orderId`. Nó **chưa kiểm tra** enum, default, pattern, maxLength, nested schemas, `oneOf`, additionalProperties, semantic side effects, output compatibility hoặc actual MCP Client. Production cần validator đúng JSON Schema dialect, consumer fixtures và protocol integration test. Không dùng một điều kiện subset đơn giản để phát hành tool nhạy cảm.
+This snippet checks only **no new required fields** and `orderId`'s type. It **does not check** enums, defaults, patterns, `maxLength`, nested objects, `oneOf`, `additionalProperties`, semantic side effects, output compatibility, or real MCP Clients. Production requires a full JSON Schema dialect validator, consumer fixtures, and protocol integration tests. Never ship sensitive tools based on a tiny subset check.
 
-### 13.4. Test đầu ra có `structuredContent`
+### 13.4. Testing `structuredContent` Outputs
 
-Nếu Client đã đọc `structuredContent.orderId`:
+If Clients read `structuredContent.orderId`:
 
 ```text
 Server old: content + structuredContent(orderId, status)
 Server new: content + structuredContent(orderNumber, state)
 ```
 
-Ngay cả khi Client vẫn nhận text dễ hiểu, typed consumer có thể fail. Giữ một bộ **đầu ra giả lập** từ Server cũ cho contract assertions, chạy cả với Server mới và các phiên bản SDK Client cần hỗ trợ.
+Even when readable text stays clear, typed consumers crash. Maintain **mocked output assertions** from the old Server and execute them against both the new Server and every supported Client SDK version.
 
-## 14. Fault injection: phải kiểm thử khi mọi thứ không diễn ra đúng
+## 14. Fault Injection: Test When Things Go Wrong
 
-Một ứng dụng có thể pass initialize, `tools/list` và một lời gọi tool happy path nhưng vẫn thất bại khi upgrade nếu transport bị ngắt đúng lúc đang xử lý.
+An upgrade can pass `initialize`, `tools/list`, and happy-path tool calls yet fail in production when transports drop mid-flight.
 
-### 14.1. Chia lỗi theo nơi phát sinh
+### 14.1. Faults by Origin
 
-| Nguồn lỗi | Ví dụ tiêm lỗi | Điều cần kiểm chứng |
+| Fault Source | Example Injection | What to Verify |
 | --- | --- | --- |
-| **Protocol** | Sai version, response `id` khác request, JSON malformed. | Client báo lỗi chính xác và không nhầm thành tool success. |
-| **STDIO** | Process không spawn, banner stdout, stderr flood, EOF. | Bounded timeout, tách pipes, không orphan process. |
-| **HTTP** | TLS fail, 401/403, 429, 502/503, proxy buffer stream. | Không retry vô hạn; auth và fallback đúng. |
-| **MCP Server** | Tool throw exception, callback timeout, capability thiếu. | Phân biệt tool error/protocol error, cleanup. |
-| **Backend** | DB query timeout, conflict/version thay đổi, API 503. | Không vượt giới hạn concurrency và không báo success sai. |
-| **Session** | Rolling restart, chuyển Pod, session expired. | Reconnect/reinitialize theo hợp đồng. |
-| **Stateful jobs** | Accepted nhưng mất response, worker restart. | Job ID/status có thể tra cứu; không tạo lại job tùy tiện. |
-| **Observability** | Trace context mất, logging bị đổi sang stdout. | Vẫn có metric/log đủ điều tra, không leak credential. |
+| **Protocol** | Wrong version, mismatched response `id`, malformed JSON. | Client fails clearly without mistaking it for tool success. |
+| **STDIO** | Spawn failure, stdout banner, stderr flood, EOF. | Bounded timeouts, separated pipes, zero orphans. |
+| **HTTP** | TLS failure, 401/403, 429, 502/503, proxy-buffered stream. | No infinite retries; auth and fallbacks behave properly. |
+| **MCP Server** | Tool exception, callback timeout, missing capability. | Distinguishes tool vs. protocol errors; cleans up. |
+| **Backend** | DB timeout, optimistic lock conflict, API 503. | Concurrency caps hold; never fakes success. |
+| **Session** | Rolling restart, Pod swap, expired session. | Clean reconnect/reinitialize per contract. |
+| **Stateful jobs** | Accepted then dropped response; worker restart. | Job ID/status queryable; never creates duplicate jobs. |
+| **Observability** | Dropped trace context, logs leaking to `stdout`. | Sufficient metrics/logs remain; zero leaked credentials. |
 
-### 14.2. Lỗi có thể phát hiện được và lỗi chưa rõ outcome
+### 14.2. Detectable Failures vs. Unknown Outcomes
 
-Với tool chỉ đọc:
+For a read-only tool:
 
 ```text
 tools/call orders_get_status
-   → MCP HTTP 503 trước khi handler nhận
-   → request thất bại, có thể retry theo rate/timeout policy
+   → MCP HTTP 503 before handler runs
+   → request failed; eligible for rate/timeout-bounded retry
 ```
 
-Với tool ghi:
+For a write tool:
 
 ```text
 tools/call orders_cancel_order
-   → Backend commit thành công
-   → Server gửi response nhưng kết nối đứt
-   → Host chỉ thấy timeout
+   → Backend commits successfully
+   → Server sends response, connection drops
+   → Host sees only timeout
 ```
 
-Trong tình huống thứ hai, **Host không biết chắc lệnh đã được thực hiện hay chưa**. Test phải kiểm tra:
+In the second case, **the Host does not know whether the cancellation ran**. Tests must prove:
 
-1. Không tự gửi một lệnh hủy mới với transaction ID khác.
-2. Có `businessOperationId`/idempotency key khi nghiệp vụ yêu cầu.
-3. Có đường đọc trạng thái/backend reconciliation.
-4. Người dùng nhận thông báo chính xác `UNKNOWN/PENDING` nếu chưa xác minh.
-5. Rollback Server không làm mất hồ sơ giao dịch đã commit.
+1. No second cancellation fires under a new transaction ID.
+2. A `businessOperationId`/idempotency key exists where business requires it.
+3. A status lookup / backend reconciliation path exists.
+4. Users see an honest `UNKNOWN`/`PENDING` notice until verified.
+5. Rolling back the Server never erases committed transaction ledgers.
 
-### 14.3. Kiểm thử timeout và cancellation
+### 14.3. Testing Timeouts and Cancellation
 
-Nếu MCP SDK/transport hỗ trợ `notifications/cancelled`:
+When the MCP SDK/transport supports `notifications/cancelled`:
 
 ```json
 {
@@ -818,154 +818,154 @@ Nếu MCP SDK/transport hỗ trợ `notifications/cancelled`:
 }
 ```
 
-Notification này nhắm **JSON-RPC request ID 7 trên connection tương ứng**. Nó không yêu cầu response riêng và không chứng minh backend đã dừng. Test cần phân biệt việc Client ngừng chờ, Server nhận cancel, backend hợp tác dừng, và transaction đã thực thi trước đó.
+This notification targets **JSON-RPC request ID 7 on that connection**. It expects no reply and does not prove the backend halted. Tests must separate Client stop-waiting, Server receiving cancel, backend cooperative abort, and already-committed transactions.
 
-### 14.4. Negative tests phải có cleanup
+### 14.4. Negative Tests Must Clean Up
 
-Khi giả lập Server treo, child process crash hoặc HTTP stream vô hạn:
+When simulating hung Servers, crashed children, or endless HTTP streams:
 
-- Test runner có deadline hữu hạn.
-- STDIO child process/reader threads được dọn trong `finally`.
-- HTTP connections và response bodies được đóng.
-- Không để queues/permits bị leak sau cancel.
-- Test data/transaction được reset trong môi trường cô lập.
-- Chỉ assert lỗi mà Server thực tế cam kết; không phụ thuộc nguyên văn exception message dễ đổi theo SDK.
+- Enforce finite deadlines on test runners.
+- Reap STDIO child processes and reader threads in `finally`.
+- Close HTTP connections and response bodies.
+- Prevent queue/permit leaks after cancellations.
+- Reset test data/transactions in isolated sandboxes.
+- Assert contract-guaranteed error codes rather than brittle SDK exception strings.
 
-## 15. Chạy kiểm thử trên artifact và môi trường thật
+## 15. Testing Live Packaged Artifacts in Real Environments
 
-Một test trong cùng JVM gọi business service trực tiếp không chứng minh packaging tương thích. Nên có một tầng **artifact validation** sử dụng chính JAR/image đang định phát hành.
+An in-JVM test calling business services directly does not verify packaging. Run **artifact validation** against the exact JAR or container image slated for release.
 
-### 15.1. STDIO artifact test
+### 15.1. STDIO Artifact Test
 
 ```text
-Build JAR → Spawn với executable/args/env thật
+Build JAR → Spawn with real executable/args/env
     → initialize
     → tools/list
-    → tools/call với fixture
-    → gửi tình huống lỗi
-    → shutdown và chờ process exit
+    → tools/call with fixture
+    → inject fault scenarios
+    → shutdown and wait for process exit
 ```
 
-Các biến thể nên chạy:
+Variations to run:
 
-- JDK/OS tương ứng desktop Host/CI nếu nằm trong phạm vi hỗ trợ.
-- Java command/path có khoảng trắng hoặc launcher wrapper.
-- Profile production nhưng dùng backend mock an toàn.
-- Startup chậm và không thể khởi động.
-- STDERR nhiều logs trong khi stdout chỉ JSON-RPC.
-- Tool request có Unicode/JSON escaping.
-- Tool call timeout, hủy request, process cleanup.
+- Target JDK/OS matching desktop Hosts/CI if supported.
+- Java commands/paths containing spaces or launcher wrappers.
+- Production profile paired with safe mock backends.
+- Slow startup and startup failure cases.
+- Heavy `stderr` logging while `stdout` stays strictly JSON-RPC.
+- Payloads with Unicode and JSON escaping.
+- Tool timeouts, cancellations, and process cleanup.
 
-Nếu thay executable path trong config Client sau khi build nhưng không test launcher path mới, kết quả contract test trên fixture cũ **không đủ**.
+If you change the Client's executable path post-build without re-testing the new launcher path, old fixture results **are insufficient**.
 
-### 15.2. HTTP artifact test
+### 15.2. HTTP Artifact Test
 
 ```text
-Build image → Deploy isolated environment
+Build image → Deploy to isolated environment
     → gateway TLS/auth
     → MCP initialize
-    → tools/list/resources/list/prompts/list khi có capability
+    → tools/list / resources/list / prompts/list per capabilities
     → tools/call fixture
-    → streaming/session/reconnect
-    → security + failure injection
-    → rollout/drain test
+    → streaming / session / reconnect
+    → security + fault injection
+    → rollout / drain test
 ```
 
-Cần test cả **đường qua ingress/proxy thật** lẫn đường trực tiếp tới Server (nếu được phép) để phân biệt lỗi ứng dụng với lỗi network/proxy.
+Test both **through the real ingress/proxy** and directly against the Server (where permitted) to separate app bugs from proxy/network bugs.
 
-### 15.3. Environmental drift
+### 15.3. Environmental Drift
 
-Local có thể dùng:
+Local dev may use:
 
 ```text
 HTTP localhost, no proxy, mock identity
 ```
 
-Production:
+Production uses:
 
 ```text
 HTTPS, ingress, OAuth, 3 replicas, restricted egress
 ```
 
-Một test local PASS không chứng minh routing/auth/session production. Staging nên mô phỏng **những đặc tính tạo ra lỗi**, đặc biệt TLS/auth, load balancing, session affinity, timeouts, secrets và giới hạn mạng.
+Passing locally proves nothing about production routing, auth, or sessions. Staging must replicate **failure-inducing mechanics**: TLS/auth, load balancing, session affinity, timeouts, secrets, and network restrictions.
 
-## 16. Schema dữ liệu và quy trình expand–migrate–contract
+## 16. Data Schemas and the Expand–Migrate–Contract Pattern
 
-Một nguồn phá rollback thường bị bỏ qua: **Server mới đã thay dữ liệu hoặc database schema** khiến Server cũ không còn chạy được.
+An often-overlooked rollback blocker: **the new Server altered data or database schemas** so the old Server can no longer run.
 
-### 16.1. Ví dụ migration nguy hiểm
+### 16.1. Hazardous Migration Example
 
-Phiên bản cũ đọc:
+Old release reads:
 
 ```sql
 SELECT status FROM orders WHERE id = ?;
 ```
 
-Phiên bản mới đổi cột:
+New release renames the column:
 
 ```sql
 ALTER TABLE orders RENAME COLUMN status TO status_code;
 ```
 
-Nếu rollback ngay về Server cũ sau khi migration đã chạy, query cũ có thể lỗi vì `status` không còn tồn tại.
+Immediately rolling back to the old Server after that migration runs breaks old queries because `status` no longer exists.
 
-### 16.2. Triển khai expand–migrate–contract
+### 16.2. Implementing Expand–Migrate–Contract
 
-Đây là chiến lược triển khai dữ liệu thường hữu ích, không phải một feature của MCP:
+This is a general data-deployment strategy, not an MCP feature:
 
 ```mermaid
 flowchart LR
-    A["Expand<br/>Thêm cấu trúc mới không phá cũ"] --> B["Deploy compatible reader/writer"]
-    B --> C["Migrate / backfill dữ liệu"]
+    A["Expand<br/>Add new structure without breaking old"] --> B["Deploy compatible reader/writer"]
+    B --> C["Migrate / backfill data"]
     C --> D["Verify dual-read/write behavior"]
-    D --> E["Quá thời hạn rollback<br/>và hết Client cũ"]
-    E --> F["Contract<br/>Xóa cấu trúc cũ sau"]
+    D --> E["Rollback window passed<br/>and zero old Clients left"]
+    E --> F["Contract<br/>Remove old structure later"]
 ```
 
-Một quy trình minh họa:
+Illustrative sequence:
 
-1. **Expand:** Thêm `status_code`, giữ `status` để Server cũ vẫn đọc được.
-2. **Compatible application:** Server mới có thể đọc cũ/mới hoặc được bảo đảm dữ liệu chuyển đổi; nếu cần, dual-write theo thiết kế nhất quán.
-3. **Backfill:** Migrate dữ liệu có thể chạy lại an toàn, đo độ đầy đủ và lỗi.
-4. **Verify:** Chạy Server cũ và mới trên dữ liệu đã migrate ở staging.
-5. **Contract:** Chỉ xóa `status` sau khi rollback window kết thúc và không còn consumer cũ.
+1. **Expand:** add `status_code` while keeping `status` readable by the old Server.
+2. **Compatible application:** new Server handles old/new data or uses consistent transactional dual-writes if required.
+3. **Backfill:** run idempotent backfills, measuring completeness and errors.
+4. **Verify:** run both old and new Servers against migrated data in staging.
+5. **Contract:** drop `status` only after the rollback window closes and zero old consumers remain.
 
-**Không bật dual-write bừa bãi:** Nếu viết hai cột trong các transaction khác nhau, có thể tạo dữ liệu bất nhất. Cần quy tắc nguồn sự thật, transaction/CDC/outbox hoặc migration strategy đúng theo hệ DB.
+**Never dual-write carelessly:** updating two columns in separate transactions causes drift. Establish a clear source-of-truth rule using transactions, CDC, outboxes, or DB-native migration patterns.
 
-### 16.3. Rollback schema thường khó hơn rollback binary
+### 16.3. Schema Rollback Is Harder Than Binary Rollback
 
-Một migration có tính phá hủy hoặc thay đổi encoding dữ liệu có thể **không đảo ngược được** bằng một `ALTER TABLE` đơn giản. Backup/restore toàn DB cũng có thể xóa giao dịch hợp lệ xảy ra sau backup.
+Destructive migrations or encoding changes may be **irreversible** via a simple `ALTER TABLE`. Restoring a full database backup can also wipe out legitimate transactions committed after the snapshot.
 
-Vì vậy rollback plan phải ghi:
+Therefore, every rollback plan must record:
 
-- Migration version đã chạy.
-- Server cũ có đọc/ghi được schema hiện tại không.
-- Dữ liệu mới có field/enum mà code cũ không hiểu không.
-- Có snapshot/backup và quy trình phục hồi được thử trước chưa.
-- Có cần tạm dừng ghi, chuyển traffic hoặc thực hiện compensation không.
-- Ai có quyền ra quyết định restore dữ liệu và chấp nhận mất/merge dữ liệu.
+- Which migrations already executed.
+- Whether the old Server can read/write the current schema.
+- Whether new records contain fields or enums the old code cannot parse.
+- Whether snapshots/backups and restore drills were tested beforehand.
+- Whether writes must pause, traffic reroute, or business compensation run.
+- Who holds authority to approve data restores or potential data loss/merges.
 
-Không coi “có backup” là bằng chứng đã có **khả năng rollback an toàn**.
+Never equate "we have backups" with having a **safe rollback plan**.
 
-## 17. Tác vụ có side effect và job bất đồng bộ
+## 17. Side-Effecting Operations and Asynchronous Jobs
 
-Đổi lại Server version không tự hoàn tác:
+Reverting the Server version never undoes:
 
-- Email đã gửi.
-- Đơn đã hủy.
-- Khoản hoàn tiền đã tạo.
-- Role đã cấp.
-- File đã xóa.
-- Background export job đang chạy.
+- Sent emails.
+- Canceled orders.
+- Issued refunds.
+- Granted roles.
+- Deleted files.
+- Running background export jobs.
 
-### 17.1. Cần một business operation ledger
+### 17.1. Maintain a Business Operation Ledger
 
-Một thiết kế ứng dụng có thể lưu:
+An application design can persist:
 
 ```text
 businessOperationId
   actionType
-  target + tenant/principal (đã bảo vệ)
+  target + tenant/principal (protected)
   idempotencyKey
   requestedAt / committedAt
   status = PENDING | ACCEPTED | SUCCEEDED | FAILED | UNKNOWN
@@ -973,49 +973,49 @@ businessOperationId
   serverReleaseVersion
 ```
 
-Đây là **schema nghiệp vụ minh họa**, không phải dữ liệu chuẩn MCP. Ledger hỗ trợ xác định Server v1.8 đã thực hiện những gì trước khi rollback.
+This is an **illustrative domain schema**, not MCP protocol data. The ledger reveals what `v1.8` actually executed prior to rollback.
 
-### 17.2. JSON-RPC `id` không phải idempotency key
+### 17.2. JSON-RPC `id` Is Not an Idempotency Key
 
-Một request:
+A request:
 
 ```json
 {"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"orders_cancel_order","arguments":{"orderId":"OD-104"}}}
 ```
 
-có thể được retry dưới `id=8` sau reconnect. Hai JSON-RPC requests khác nhau **có thể đại diện cùng một hành động nghiệp vụ**. Chống duplicate cần một khóa nghiệp vụ ổn định được backend xác minh, không chỉ so `id`.
+may retry as `id=8` after a reconnect. Two distinct JSON-RPC requests **can represent one identical business intent**. Deduplication requires a stable business key enforced at the backend, not comparing wire `id`s.
 
-### 17.3. Outcome UNKNOWN là trạng thái nghiêm túc
+### 17.3. `UNKNOWN` Outcomes Must Be Treated Seriously
 
 ```text
-MCP Server v1.8 commit → response bị mất
-Host thấy timeout → canary bị rollback
-MCP Server v1.7 khởi động lại
+MCP Server v1.8 commits → response dropped
+Host sees timeout → canary rolled back
+MCP Server v1.7 restarts
 ```
 
-Không được nói “vì rollback rồi nên giao dịch không tồn tại”. Đối soát theo `businessOperationId`/job ID hoặc trạng thái hệ thống nguồn; chỉ sau khi xác minh mới báo cuối cùng.
+Never tell users "the transaction doesn't exist because we rolled back". Reconcile via `businessOperationId`/job ID against the system of record before reporting a final outcome.
 
-### 17.4. Background jobs qua release
+### 17.4. Background Jobs Across Releases
 
-Nếu Server trả:
+If the Server returns:
 
 ```json
 {"jobId":"job-demo-83","status":"ACCEPTED"}
 ```
 
-thì nghĩa là **đã tiếp nhận**, chưa chắc hoàn tất. Test:
+that means **accepted**, not finished. Verify:
 
-- Worker mới có đọc được jobs tạo bởi Server cũ không?
-- Worker cũ có đọc được jobs tạo bởi Server mới khi rollback không?
-- Jobs có thể được resume/retry/đối soát mà không duplicate side effects không?
-- Cancel MCP request có ảnh hưởng job hay cần tool/API hủy job riêng?
-- Job ID/trạng thái có được giữ dù Pod tạo nó bị xóa không?
+- Can new workers read jobs created by the old Server?
+- Can old workers read jobs created by the new Server during rollback?
+- Can jobs resume, retry, and reconcile without duplicate side effects?
+- Does canceling the MCP request affect the job, or is a separate job-cancel tool/API required?
+- Do job IDs and states survive Pod deletion?
 
-Không giữ state của tác vụ bền vững chỉ trong memory của Pod nếu yêu cầu khôi phục qua restart.
+Never store durable job state solely in Pod RAM if recovery across restarts is required.
 
-## 18. Kiểm soát thay đổi cấu hình, secrets và phiên bản Client
+## 18. Controlling Config Changes, Secrets, and Client Versions
 
-Không phải regression nào cũng đến từ code. Một Server mới có thể được deploy với:
+Not every regression comes from Java code. A new Server might deploy with:
 
 ```text
 wrong MCP path
@@ -1027,62 +1027,62 @@ too-short proxy idle timeout
 tool allowlist changed unintentionally
 ```
 
-### 18.1. Configuration contract
+### 18.1. Configuration Contract
 
-Định nghĩa những property có ý nghĩa vận hành:
+Verify operationally meaningful properties:
 
-| Nhóm cấu hình | Cần xác minh |
+| Config Group | Must Verify |
 | --- | --- |
-| Transport/mode | STDIO không mở HTTP ngoài ý định; HTTP có endpoint đúng. |
-| Backend URL | Chỉ tới nguồn đúng môi trường, không trộn prod/staging. |
-| Credentials | Secret reference tồn tại, scope tối thiểu, không log raw value. |
-| TLS | CA/truststore/hostname verification đúng. |
-| Timeout/retry | Phù hợp request deadline và không retry tool ghi mù. |
-| Quota/rate/payload | Giữ giới hạn hoặc thay đổi có phê duyệt. |
-| Tool exposure | `tools/list` khớp allowlist ở profile. |
-| Observability | Log/stderr/traces có đủ thông tin, không lộ PII. |
-| Session | Stateful/stateless đúng theo SDK và routing. |
+| Transport / mode | STDIO opens no unintended HTTP port; HTTP serves expected endpoint. |
+| Backend URLs | Target the exact environment; zero prod/staging cross-wiring. |
+| Credentials | Secret refs exist with minimal scopes; zero raw values logged. |
+| TLS | Valid CAs, truststores, and hostname verification. |
+| Timeouts / retries | Match request deadlines; zero blind retries on write tools. |
+| Quotas / rates / payloads | Caps preserved or changes explicitly approved. |
+| Tool exposure | `tools/list` matches profile allowlist. |
+| Observability | Logs/`stderr`/traces stay diagnostic without leaking PII. |
+| Sessions | Stateful/stateless modes match SDK and routing. |
 
-Một property do **ứng dụng tự đặt** như `app.mcp.release.version` chỉ có tác dụng khi code đọc/áp dụng nó. Đừng ngầm khẳng định Spring AI có release switch tiêu chuẩn.
+An **application-defined** property like `app.mcp.release.version` works only if your code actually reads and enforces it; never assume Spring AI offers a built-in release switch.
 
-### 18.2. Thay secret không phải rollback artifact
+### 18.2. Rotating Secrets Is Not an Artifact Rollback
 
-Nếu canary lỗi vì secret/certificate vừa rotate:
+If a canary fails due to a newly rotated secret or certificate:
 
-- Khôi phục **đúng phiên bản secret được phép** hoặc sửa resource registration theo quy trình, không dùng credential cũ đã thu hồi vì bảo mật.
-- Kiểm tra hiệu lực, audience/scope và thời hạn.
-- Audit ai đổi cấu hình.
-- Đảm bảo bản code cũ không vô tình yêu cầu credential đã bị loại bỏ.
+- Restore **only a valid approved secret version** or fix resource registration per procedure—never re-enable security-revoked credentials.
+- Check validity windows, audiences/scopes, and expiries.
+- Audit who changed the config.
+- Ensure older builds do not demand decommissioned credentials.
 
-Khi rollback một bản vá bảo mật, **không nên tự động khôi phục phiên bản dễ bị khai thác** mà không đánh giá rủi ro và áp biện pháp cô lập/mitigation.
+When rolling back a security patch, **never automatically restore a vulnerable build** without risk sign-off and compensating isolation controls.
 
-### 18.3. Đảm bảo client-server registry nhất quán
+### 18.3. Keeping Client–Server Registries Consistent
 
-Nếu Host A pin tool callback catalog tại startup nhưng Server đổi `tools/list` khi rollout, Host có thể dùng metadata cũ. Kiểm thử discovery/refresh behavior của phiên bản Spring AI đang dùng; đừng giả định mọi Host tự refresh danh mục khi Server phát thông báo thay đổi.
+If Host A pins its tool callback catalog at startup while the Server changes `tools/list` during rollout, the Host may hold stale metadata. Test discovery/refresh mechanics in your exact Spring AI version; never assume every Host automatically refreshes catalogs upon Server change notifications.
 
-## 19. Cổng quyết định phát hành: cần tiêu chuẩn đo được
+## 19. Release Decision Gates: Require Measurable Standards
 
-Một nhóm phát hành nên có **điều kiện từ chối** rõ ràng thay vì chỉ nhận xét “trông có vẻ ổn”.
+Release teams need clear **rejection triggers**, not "looks fine to me".
 
-### 19.1. Release gates theo loại rủi ro
+### 19.1. Release Gates by Risk Category
 
-| Gate | Bằng chứng cần có | Fail khi |
+| Gate | Required Evidence | Fails When |
 | --- | --- | --- |
-| **Build/provenance** | Immutable digest, JDK/dependency inventory, SBOM. | Không xác định được binary tested. |
-| **Protocol** | Initialize và capability matrix. | Client đang được hỗ trợ không handshake được. |
-| **Contract** | Tool/resource/prompt fixtures, semantic assertions. | Breaking change chưa được điều phối. |
-| **Transport** | STDIO wire sạch; HTTP proxy/streaming/session hoạt động. | Process/proxy behavior sai. |
-| **Security** | Auth/tenant/scope/approval tests. | Quyền bị mở rộng hoặc Client hợp lệ không thể sử dụng. |
-| **Resilience** | Timeout, cancellation, fault injection, resource cleanup. | Tool ghi có nguy cơ retry lặp, leak/overload. |
-| **Performance** | Latency/error/CPU/memory so với baseline. | Regression vượt ngưỡng đã định. |
-| **Rollback readiness** | Artifact cũ, schema compatibility, drill evidence. | Không thể phục hồi an toàn. |
+| **Build / provenance** | Immutable digest, JDK/dependency inventory, SBOM. | Tested binary cannot be verified. |
+| **Protocol** | `initialize` and capability matrix. | Supported Clients fail handshake. |
+| **Contract** | Tool/resource/prompt fixtures, semantic assertions. | Uncoordinated breaking change detected. |
+| **Transport** | Clean STDIO wire; HTTP proxy/streaming/sessions working. | Broken process or proxy behavior. |
+| **Security** | Auth/tenant/scope/approval tests. | Privileges widened or valid Clients locked out. |
+| **Resilience** | Timeouts, cancellation, fault injection, cleanup. | Duplicate-write risk, leaks, or overload. |
+| **Performance** | Latency/errors/CPU/memory vs. baseline. | Regressions exceed thresholds. |
+| **Rollback readiness** | Old artifact, schema compatibility, drill evidence. | Safe recovery unverified. |
 
-### 19.2. SLO và abort criteria
+### 19.2. SLOs and Abort Criteria
 
-Ví dụ **ngưỡng dùng trong một bài diễn tập**, không phải tiêu chuẩn Spring AI:
+Illustrative **drill thresholds**, not Spring AI standards:
 
 ```yaml
-# releasePolicy là schema TỰ ĐỊNH NGHĨA của nhóm vận hành.
+# releasePolicy is an ops-team CUSTOM-DEFINED schema.
 releasePolicy:
   canary:
     minimumRequests: 200
@@ -1098,43 +1098,43 @@ releasePolicy:
     - unbounded-resource-leak
 ```
 
-**Cảnh báo quan trọng:**
+**Important warnings:**
 
-- Định nghĩa cách tính numerator/denominator cho error rate.
-- Tách HTTP transport errors, MCP protocol errors, `isError` tool business errors.
-- Khi lượng request ít, tỉ lệ có thể biến động mạnh; cần xem sample size và traffic mix.
-- Với hành động có tác động, **một lần bypass authorization hoặc duplicate write có thể đủ để dừng**; không chờ đạt 200 requests.
-- Đừng lấy lỗi của baseline infrastructure rồi gán cho canary nếu cả stable và canary cùng bị ảnh hưởng.
+- Define exact numerators and denominators for error rates.
+- Separate HTTP transport errors, MCP protocol errors, and `isError` business errors.
+- Low traffic causes noisy percentages; check sample sizes and traffic mix.
+- For impactful actions, **one authorization bypass or duplicate write justifies immediate abort**—never wait for 200 requests.
+- Never blame the canary for shared baseline infrastructure outages hitting both stable and canary equally.
 
-### 19.3. Ai có quyền phát hành hoặc rollback?
+### 19.3. Who Holds Release and Rollback Authority?
 
-Runbook nên chỉ định:
+Runbooks should assign:
 
 ```text
-Release owner     — người chịu trách nhiệm điều phối
-Platform operator — người thay traffic/image và kiểm tra probes
-Security owner    — người quyết định khi gặp auth regression/vulnerability
-Data owner        — người quyết định migration/reconciliation
-Client owners     — người xác nhận các consumers quan trọng
-Incident lead     — người chốt rollback/mitigation theo chính sách
+Release owner     — coordinates the rollout
+Platform operator — shifts traffic/images and checks probes
+Security owner    — decides on auth regressions or vulnerabilities
+Data owner        — decides on migrations and reconciliation
+Client owners     — sign off on critical consumers
+Incident lead     — triggers rollbacks/mitigations per policy
 ```
 
-Vai trò có thể kiêm nhiệm trong một nhóm nhỏ, nhưng **người quyết định, tiêu chuẩn, quyền truy cập và kênh thông báo phải rõ**. Không để một bot tự chạy lệnh rollback phá dữ liệu chỉ vì một metric nhiễu.
+Roles can overlap on small teams, yet **decision makers, criteria, access rights, and communication channels must be explicit**. Never let an automated bot execute destructive rollbacks from a single noisy metric.
 
-## 20. Triển khai cuốn chiếu và canary theo từng giai đoạn
+## 20. Staged Rolling Deployments and Canaries
 
 ```mermaid
 flowchart LR
     P["Preflight PASS"] --> S["Staging contract + rollback drill"]
-    S --> C["Canary nhỏ, định tuyến đúng sessions"]
-    C --> O{"SLO/security PASS?"}
-    O -->|"Có"| W["Tăng traffic theo đợt"]
+    S --> C["Small canary, session-accurate routing"]
+    C --> O{"SLOs/security PASS?"}
+    O -->|"Yes"| W["Expand traffic in stages"]
     W --> O
-    O -->|"Không"| R["Stop rollout + rollback/mitigate"]
-    W --> F["Rollout hoàn tất + hậu kiểm"]
+    O -->|"No"| R["Halt rollout + rollback/mitigate"]
+    W --> F["Rollout complete + post-check"]
 ```
 
-Một ví dụ triển khai HTTP:
+HTTP rollout example:
 
 ```text
 Staging:
@@ -1142,27 +1142,27 @@ Staging:
 
 Canary:
   1% → 5% → 25% → 50% → 100%
-  mỗi bước cần đủ thời gian/dữ liệu cho quyết định
+  each stage needs sufficient time/data to decide
 ```
 
-Các tỉ lệ chỉ là **mẫu**. Với Server stateful, cần phân phối theo **session/tenant cohorts** có kiểm soát thay vì random mỗi HTTP request; với hệ thống ít traffic, có thể dùng synthetic tests và rollout dựa theo nhóm consumers thay vì dựa vào số lượng requests.
+Percentages are **examples**. Stateful Servers require controlled **session/tenant cohort** routing rather than random per-request splits; low-traffic systems can use synthetic tests and consumer-group rollouts instead of raw request thresholds.
 
-### 20.1. Đo baseline đúng cách
+### 20.1. Measuring Baselines Fairly
 
-So sánh stable và canary trên:
+Compare stable vs. canary across equivalent conditions:
 
-- Loại tool, input size, result size.
-- OAuth/tenant classes và traffic giờ cao điểm.
-- Timeouts, retries, MCP protocol versions.
-- Số connections/sessions/replicas.
-- Startup cold/warm behavior nếu liên quan.
-- Backend load và dependency incidents.
+- Tool mix, input sizes, and result sizes.
+- OAuth/tenant classes and peak traffic windows.
+- Timeouts, retries, and MCP protocol versions.
+- Connection, session, and replica counts.
+- Cold vs. warm startup behavior if applicable.
+- Shared backend load and upstream incidents.
 
-Không kết luận code mới chậm khi canary phải tải toàn bộ cold cache còn stable đã warmed up, trừ khi startup là một yêu cầu SLO cần đạt.
+Never declare new code slow because the canary is warming cold caches while stable runs warm—unless cold startup is itself an SLO target.
 
-### 20.2. Feature flags và gradual exposure
+### 20.2. Feature Flags and Gradual Exposure
 
-Một thay đổi tool có thể được phát hành theo **expand–enable–deprecate**:
+Tool changes can roll out via **expand–enable–deprecate**:
 
 ```text
 Release N:
@@ -1180,169 +1180,169 @@ After deprecation window:
   remove old tool only when contract allows
 ```
 
-Một feature flag phải được xử lý ở **chính sách Host/Server đáng tin**, không phải boolean do model tự điền vào `tools/call.arguments`. Nếu Server cũ không hiểu flag mới, rollback cần xác định default behavior khi flag biến mất.
+Feature flags belong in **trusted Host/Server policy**, never as booleans passed by the model inside `tools/call.arguments`. If the old Server ignores new flags, verify safe default behavior during rollback.
 
-### 20.3. Không dùng canary để kiểm thử destructive actions trên người dùng thật
+### 20.3. Never Use Canaries to Test Destructive Actions on Real Users
 
-Với hoàn tiền, xóa file, cấp quyền hoặc gửi email:
+For refunds, file deletions, role grants, or emails:
 
-- Ưu tiên pre-production fixtures và sandbox backend.
-- Có test consent/authorization trước commit.
-- Nếu có limited production canary, dùng cohort nhỏ được cho phép và giám sát chặt theo chính sách.
-- Không gửi lặp cùng giao dịch để đo p95; dùng idempotency/status query.
-- Từ chối rollout nếu chưa có reconciliation pathway.
+- Prefer pre-production fixtures and sandbox backends.
+- Enforce consent/authorization tests prior to commit.
+- If limited production canaries run, use small authorized cohorts with tight monitoring.
+- Never repeat live transactions just to measure p95; use idempotent status queries.
+- Block rollout if no reconciliation path exists.
 
-## 21. Chuẩn bị rollback: điều kiện cần trước khi phát hành
+## 21. Preparing Rollback: Prerequisites Before Release
 
-**Rollback đáng tin phải được chứng minh trước rollout**, không đợi khi incident xảy ra mới thử đoán lệnh.
+**Reliable rollbacks must be proven before rollout**, never improvised mid-incident.
 
-### 21.1. Gói rollback tối thiểu
+### 21.1. Minimum Rollback Package
 
-| Hạng mục | Bằng chứng |
+| Item | Evidence |
 | --- | --- |
-| **Artifact trước** | JAR/image digest chính xác, có thể tải và chạy. |
-| **Config trước** | Profiles, endpoint, flags, secrets references được version hóa. |
-| **Client state** | Host/Client versions và connection registry có thể quay về. |
-| **Tool contract** | Bản trước tương thích với Clients đã được nâng hoặc có kế hoạch rollback Clients. |
-| **Database** | Cũ đọc/ghi được schema hiện tại; migration rollback/expand được test. |
-| **Sessions** | Cách drain/reconnect/reinitialize khi đổi Pod/process. |
-| **In-flight operations** | Xử lý pending/accepted/unknown và job status. |
-| **Security** | Không tái bật credential/phương thức xác thực đã bị thu hồi vì rủi ro. |
-| **Traffic** | Có quyền và lệnh/GUI thao tác được kiểm tra trong staging. |
-| **Verification** | MCP smoke/authorization/safety tests sau rollback. |
-| **Communication** | Incident owner, thông báo Clients và mốc đánh giá. |
+| **Previous artifact** | Exact JAR/image digest, pullable and runnable. |
+| **Previous config** | Versioned profiles, endpoints, flags, and secret refs. |
+| **Client state** | Host/Client versions and connection registries can revert. |
+| **Tool contract** | Prior version works with upgraded Clients, or Client rollback plan exists. |
+| **Database** | Old build reads/writes current schema; migration rollback/expand tested. |
+| **Sessions** | Clear drain/reconnect/reinitialize handling on Pod/process swaps. |
+| **In-flight operations** | Handling for `PENDING`/`ACCEPTED`/`UNKNOWN` operations and job statuses. |
+| **Security** | Never reactivates revoked credentials or insecure auth methods. |
+| **Traffic** | Access rights and CLI/UI steps tested in staging. |
+| **Verification** | Post-rollback MCP smoke, auth, and safety tests ready. |
+| **Communication** | Incident owner, Client notifications, and checkpoint schedule. |
 
-### 21.2. Chia loại rollback
+### 21.2. Types of Rollback
 
-**Binary rollback:** Chuyển image/JAR/entrypoint về bản trước.
+**Binary rollback:** revert image, JAR, or entrypoint to the prior build.
 
-**Configuration rollback:** Khôi phục routing/feature flag/timeout/auth config tương thích mà không đổi binary.
+**Configuration rollback:** restore compatible routing, feature flags, timeouts, or auth settings without swapping binaries.
 
-**Traffic rollback:** Ngừng canary và đưa traffic về stable khi cùng lúc tồn tại hai versions.
+**Traffic rollback:** halt canary and shift traffic back to stable while both versions run side-by-side.
 
-**Client rollback:** Hạ một số Host versions nếu Client mới không thể giao tiếp với Server cũ.
+**Client rollback:** revert selected Host versions if newer Clients cannot speak to the older Server.
 
-**Data repair/compensation:** Thực hiện quy trình nghiệp vụ riêng để khắc phục trạng thái sai. Đây **không đồng nghĩa** binary rollback.
+**Data repair / compensation:** run dedicated business workflows to fix corrupted state—distinct from a binary rollback.
 
-### 21.3. Khi nào không nên rollback mù?
+### 21.3. When Never to Blindly Roll Back
 
-Không tự đổi binary nếu:
+Do not blindly revert binaries when:
 
-- Server cũ có lỗ hổng nghiêm trọng mà release mới đang sửa.
-- Migration đã xóa dữ liệu/cột cũ; code cũ sẽ làm lỗi dữ liệu nặng hơn.
-- Jobs mới có payload không thể đọc bởi worker cũ.
-- Old Server sẽ dùng secret/audience đã bị thu hồi.
-- Đã có nhiều operations `UNKNOWN` chưa đối soát; chuyển traffic mà không cô lập có thể nhân đôi side effects.
+- The older Server carries a critical vulnerability patched by the new release.
+- A migration already dropped legacy columns/data so old code will corrupt records further.
+- Newly queued jobs carry payloads older workers cannot parse.
+- The old Server expects a revoked secret or retired audience.
+- Multiple `UNKNOWN` operations remain unreconciled, risking duplicate writes during traffic shifts.
 
-Trong các trường hợp đó, có thể cần **pause writes, disable affected tool, route sang read-only mode, roll forward hotfix hoặc phối hợp data migration**. Quyết định phải do incident owner/nhóm có thẩm quyền thực hiện dựa trên bằng chứng.
+In those cases, **pause writes, disable the affected tool, degrade to read-only mode, roll forward a hotfix, or coordinate data migration**—decided by the incident owner and domain authorities from evidence.
 
-## 22. Runbook rollback cho MCP HTTP Server
+## 22. Rollback Runbook for an HTTP MCP Server
 
-Một runbook tốt phải chỉ ra **thứ tự**, không chỉ câu “kubectl rollout undo”.
+A solid runbook specifies **sequence**, not merely `"kubectl rollout undo"`.
 
-### 22.1. Trước khi đổi traffic
+### 22.1. Before Shifting Traffic
 
-1. **Xác nhận sự cố:** Ghi affected Client cohorts, Server version/digest, error category, thời điểm và trace references.
-2. **Cô lập rủi ro:** Dừng canary; có thể vô hiệu tool ghi/giới hạn traffic nếu cần.
-3. **Kiểm tra preconditions:** Old image, config và DB/schema còn compatible.
-4. **Xử lý in-flight:** Ngừng nhận requests mới trên canary, drain theo deadline và ghi jobs/operations còn UNKNOWN.
-5. **Chọn chiến lược:** Traffic switch stable, rollout undo, config/feature flag rollback hoặc roll forward hotfix.
+1. **Confirm the incident:** record impacted Client cohorts, Server version/digest, error category, timestamp, and trace refs.
+2. **Contain risk:** freeze canary expansion; disable risky write tools or throttle traffic if needed.
+3. **Verify preconditions:** confirm old image, config, and DB/schema compatibility.
+4. **Handle in-flight work:** stop admitting new requests to canary, drain within deadline, and record `UNKNOWN` jobs/operations.
+5. **Pick strategy:** shift traffic to stable, rollout undo, revert config/feature flags, or roll forward a hotfix.
 
-### 22.2. Thao tác hạ tầng minh họa
+### 22.2. Illustrative Infrastructure Commands
 
-Trong Kubernetes, khi đang dùng Deployment/rollout history được quản lý đúng, một operator có thể kiểm tra:
+In Kubernetes, when managing Deployments and rollout history directly, operators can inspect:
 
 ```bash
-# Chỉ là lệnh minh họa trong runbook; KHÔNG chạy bởi bài học.
+# Illustrative runbook commands only; NOT executed in this lesson.
 kubectl rollout history deployment/orders-mcp-http -n ai-platform
 kubectl rollout status deployment/orders-mcp-http -n ai-platform
 ```
 
-Nếu chính sách tổ chức cho phép và revision trước còn đúng, có thể có phương án:
+When organizational policy allows and the prior revision is verified:
 
 ```bash
-# Điều kiện: revision cũ, schema, config, secrets đã được xác minh.
+# Precondition: old revision, schema, config, and secrets verified.
 kubectl rollout undo deployment/orders-mcp-http \
   --to-revision=REVIEWED_REVISION \
   -n ai-platform
 ```
 
-**Không coi `rollout undo` là hành động phổ quát, an toàn trong mọi trường hợp:** GitOps/Helm/operator có thể lập tức reconcile về version mới nếu source-of-truth không đổi; revision history có thể bị hạn chế; schema/session/data state không được công cụ này phục hồi. Trong hệ dùng GitOps, cần cập nhật nguồn khai báo đúng thủ tục thay vì chỉ chỉnh deployment tạm.
+**Never treat `rollout undo` as universally safe:** GitOps/Helm/operators may immediately overwrite it back to the broken version unless the source-of-truth repo changes; revision history may be truncated; and `undo` never reverts schemas, sessions, or database state. In GitOps systems, update the declarative source properly rather than issuing ad-hoc cluster edits.
 
-### 22.3. Sau khi đổi traffic
+### 22.3. After Shifting Traffic
 
-1. Chờ readiness và quan sát Pods không crashloop.
-2. Dùng **MCP Client phiên bản thực tế** chạy `initialize` và capability tests qua **ingress**.
-3. Kiểm tra `tools/list`/`tools/call` các tools quan trọng.
-4. Chạy security negative tests: không token, thiếu scope, khác tenant, approval chưa có.
-5. Xác minh routing/stickiness/reconnect của sessions.
-6. Kiểm tra backend error rate, latency, resource usage và ngưỡng SLO.
-7. Đối soát `UNKNOWN/ACCEPTED` jobs và hành động có side effect.
-8. Theo dõi trong một cửa sổ ổn định rồi mới đóng incident.
+1. Wait for readiness and confirm Pods are not crash-looping.
+2. Use a **real target-version MCP Client** to run `initialize` and capability checks through the **ingress**.
+3. Verify `tools/list` and `tools/call` on critical tools.
+4. Run negative security checks: missing token, missing scope, cross-tenant, missing approval.
+5. Verify session routing, stickiness, and reconnects.
+6. Check backend error rates, latency, resource usage, and SLOs.
+7. Reconcile `UNKNOWN`/`ACCEPTED` jobs and side-effecting operations.
+8. Monitor across a stability window before closing the incident.
 
-### 22.4. Lưu ý session khi rollback HTTP
+### 22.4. Session Considerations During HTTP Rollback
 
 ```text
-Session S1 tạo ở Server v1.8
-  → traffic chuyển về Server v1.7
-  → v1.7 có thể không biết session S1
+Session S1 created on Server v1.8
+  → traffic shifts back to Server v1.7
+  → v1.7 may have no record of session S1
 ```
 
-Không được giả định Server cũ biết in-memory session của Server mới. Cần:
+Never assume the older Server knows the newer Server's in-memory sessions. Plan to:
 
-- Drain sessions và cho Client reconnect/reinitialize khi hỗ trợ.
-- Dùng session storage tương thích đã test nếu có.
-- Route theo session cho tới khi kết thúc nếu an toàn.
-- Thông báo gián đoạn ngắn cho Client/user khi không thể bảo toàn session.
+- Drain sessions and let Clients reconnect/reinitialize when supported.
+- Use a tested compatible session store if available.
+- Keep existing sessions pinned until completion when safe.
+- Report brief disruptions clearly to Clients/users when sessions cannot survive.
 
-Một session ID hoặc HTTP header có thể chứa thông tin nhạy cảm; không log raw hoặc dùng làm authorization token.
+Session IDs and HTTP headers may carry sensitive metadata—never log them raw or treat them as auth tokens.
 
-## 23. Runbook rollback cho STDIO Server
+## 23. Rollback Runbook for an STDIO Server
 
-STDIO thường được Host quản lý như một **child process**; rollback ở đây không phải chuyển HTTP Service.
+STDIO is typically managed by the Host as a **child process**; rollback does not mean switching a Kubernetes HTTP Service.
 
-### 23.1. Chuẩn bị trước
+### 23.1. Pre-Position Artifacts
 
-Giả sử phân phối:
+Suppose distribution uses:
 
 ```text
 /opt/mcp/releases/orders-stdio-1.7.4.jar
 /opt/mcp/releases/orders-stdio-1.8.0.jar
 ```
 
-Host config có thể pin đường dẫn cụ thể. Cả hai JARs phải có checksum, chữ ký/provenance phù hợp, JDK tương thích và profiles đúng.
+Host configuration pins an explicit path. Both JARs must carry valid checksums, signatures/provenance, compatible JDKs, and matching profiles.
 
-### 23.2. Trình tự
+### 23.2. Sequence
 
-1. Xác định Host installations/versions đã chuyển sang artifact mới.
-2. Ngừng **spawn thêm process version lỗi** bằng cách đổi launcher/connection config tin cậy.
-3. Xử lý các existing child processes đang chạy tool: hoàn tất, yêu cầu hủy hoặc drain theo deadline.
-4. Với tool ghi đang UNKNOWN, giữ business operation IDs và đối soát.
-5. Pin lại executable path, args và env của artifact cũ.
-6. Spawn child process mới bằng config đã kiểm tra.
-7. Kiểm tra **stdout chỉ JSON-RPC**, stderr riêng, `initialize`, `tools/list`, `tools/call`, error/cancel.
-8. Kiểm tra không còn process mồ côi hoặc process chia sẻ tenant sai.
-9. Theo dõi startup errors/JDK/OS compatibility trên các Host cần hỗ trợ.
+1. Identify which Host installations/versions switched to the new artifact.
+2. Stop **spawning new processes of the broken version** by updating trusted launcher/connection configs.
+3. Handle active child processes mid-tool: let them finish, request cancellation, or drain by deadline.
+4. Preserve business operation IDs for `UNKNOWN` write tools and reconcile.
+5. Re-pin the old artifact's executable path, args, and env.
+6. Spawn fresh child processes using the verified config.
+7. Verify **JSON-RPC-only `stdout`**, isolated `stderr`, `initialize`, `tools/list`, `tools/call`, and error/cancel paths.
+8. Confirm zero orphan processes or cross-tenant shared processes remain.
+9. Monitor startup errors and JDK/OS compatibility across supported Hosts.
 
-**Không thay JAR bên dưới process đang chạy rồi nói process đã rollback**. Existing JVM giữ code đã load; khi replace path, process mới mới dùng code khác. Windows có thể khóa file đang mở, cần versioned paths.
+**Never overwrite a JAR underneath a running process and claim it rolled back.** Running JVMs keep previously loaded classes; only newly spawned processes load the reverted path. Windows often locks open JARs, making versioned paths essential.
 
-### 23.3. Container STDIO
+### 23.3. Containerized STDIO
 
-Nếu Host dùng:
+If the Host launches:
 
 ```text
 docker run --rm -i orders-mcp-stdio:1.8.0
 ```
 
-thì rollback là pin lại image digest/tag cũ **trong launcher của Host**, không phải cập nhật Kubernetes Service. Giữ `-i`, tránh `-t` pseudo-TTY làm nhiễu framing; kiểm tra STDIO pipes và process cleanup.
+then rolling back means pinning the old image digest/tag **inside the Host's launcher**, not editing a Kubernetes Service. Keep `-i`, avoid `-t` pseudo-TTY framing corruption, and verify STDIO pipes and process cleanup.
 
-### 23.4. Không kill mọi process Java
+### 23.4. Never Kill All Java Processes
 
-Chỉ terminate **child process thuộc đúng Host/connection owner** và cân nhắc các requests khác có thể đang dùng chung. Không chạy lệnh kiểu “kill all java” trên máy người dùng; có thể dừng phần mềm không liên quan.
+Terminate strictly **the child process owned by the target Host/connection**, respecting any other callers sharing it. Never run `"kill all java"` on user machines—you risk terminating unrelated software.
 
-## 24. Diễn tập rollback: phải đo cả thời gian và tính toàn vẹn
+## 24. Rollback Drills: Measure Both Recovery Time and Data Integrity
 
-Một rollback drill ở staging có thể gồm:
+A staging rollback drill can follow:
 
 ```mermaid
 sequenceDiagram
@@ -1366,156 +1366,156 @@ sequenceDiagram
     O->>O: Verify SLO + no duplicate writes
 ```
 
-### 24.1. Bài diễn tập nên đo
+### 24.1. What Drills Should Measure
 
-- **Detection time:** Từ khi lỗi xuất hiện tới khi gate/monitor phát hiện.
-- **Decision time:** Từ khi biết lỗi tới khi quyết định rollback/mitigation.
-- **Traffic recovery:** Khi Client có thể initialize/gọi tool trở lại.
-- **Session disruption:** Số sessions/reconnects và lỗi phát sinh do chuyển phiên bản.
-- **Data integrity:** Số duplicate writes, unknown outcomes, jobs mất trạng thái.
-- **Resource cleanup:** Child processes, HTTP streams, DB cursors, permits, queues.
-- **Security regression:** Có quyền truy cập nào bị mở rộng trong khi phục hồi không.
-- **Communication:** Các Client owners có được thông báo và biết tác động không.
+- **Detection time:** from fault onset until gates/monitors fire.
+- **Decision time:** from detection until rollback/mitigation approval.
+- **Traffic recovery:** when Clients successfully initialize and invoke tools again.
+- **Session disruption:** dropped sessions, reconnect spikes, and version-switch errors.
+- **Data integrity:** duplicate writes, `UNKNOWN` counts, and orphaned jobs.
+- **Resource cleanup:** child processes, HTTP streams, DB cursors, permits, and queues.
+- **Security regression:** whether any privilege widened during recovery.
+- **Communication:** whether Client owners received clear impact notices.
 
-Nếu service đã khỏe nhưng còn hoàn tiền UNKNOWN chưa được đối soát, incident **chưa thể coi toàn bộ hoàn tất**.
+If the service is healthy yet an `UNKNOWN` refund remains unreconciled, the incident **is not finished**.
 
-### 24.2. Kịch bản giả lập cụ thể
+### 24.2. Concrete Drill Scenario
 
-**Giả định:**
+**Setup:**
 
 ```text
 Baseline Server v1.7:
   orders_get_status(orderId)
 
 Candidate Server v1.8:
-  đổi thành orders_get_status(orderNumber)
+  changed to orders_get_status(orderNumber)
 
 Host A v2.3:
-  vẫn gọi orderId
+  still sends orderId
 ```
 
-**Diễn biến dự kiến:**
+**Expected flow:**
 
-1. Contract test của Host A v2.3 fail trước production.
-2. Gate từ chối phát hành v1.8.
-3. Nhóm thêm alias/compatibility handling cho `orderId` hoặc lập migration có kiểm soát.
-4. Chạy lại Client old + Server new.
-5. Chạy cả Client new + Server old nếu cần rollback sau khi nâng Host.
-6. Khi tất cả đều pass, canary mới được thực hiện.
+1. Host A v2.3 contract test fails before production.
+2. Release gate blocks `v1.8`.
+3. Team adds an alias/compatibility handler for `orderId` or schedules a controlled migration.
+4. Re-run `Client old + Server new`.
+5. Also run `Client new + Server old` if Host upgrades precede rollback windows.
+6. Only once all pass does canary proceed.
 
-**Bài học:** Đây là lỗi có thể và nên chặn trước rollout. Không cần đợi production incident để kiểm chứng một thay đổi JSON Schema.
+**Lesson:** catch JSON Schema breaks before rollout rather than learning about them during a production outage.
 
-## 25. Ma trận kiểm thử tương thích và rollback
+## 25. Compatibility and Rollback Test Matrix
 
-| ID | Tình huống | Kỳ vọng |
+| ID | Scenario | Expected Result |
 | --- | --- | --- |
-| T01 | Client cũ initialize Server mới. | Negotiated version/capabilities tương thích. |
-| T02 | Client mới initialize Server cũ trong rollback window. | PASS hoặc có rollback Client theo kế hoạch. |
-| T03 | Không có protocol version chung. | Fail rõ, không dispatch tool. |
-| T04 | Server mất `tools` capability Client đang dùng. | Contract gate từ chối. |
-| T05 | `tools/list` đổi tên tool. | Consumer-driven test phát hiện. |
-| T06 | Input thêm required field. | Client cũ fail; release bị chặn nếu chưa migration. |
-| T07 | Input thêm optional field. | Client cũ vẫn thực thi, có default semantics đúng. |
-| T08 | Input đổi kiểu/enum/pattern. | Validator và fixtures phát hiện bất tương thích. |
-| T09 | Output `structuredContent` bỏ field cũ. | Strict consumer test fail. |
-| T10 | Output thêm field mới. | Test typed consumer/unknown property handling. |
-| T11 | Tool description thay đổi. | Model selection/approval safety test theo use case. |
-| T12 | Tool từ đọc sang ghi. | Chặn/duyệt lại policy; không coi compatible. |
-| T13 | `CallToolResult.isError` thay đổi semantics. | Error classification/retry test phát hiện. |
-| T14 | Resource URI đổi scheme. | Client dùng URI cũ fail hoặc alias hoạt động. |
-| T15 | Prompt thêm required argument. | Client cũ bị kiểm tra tương thích. |
-| T16 | Server không hỗ trợ capability tùy chọn. | Client không dùng capability đó vẫn hoạt động. |
-| T17 | STDIO JAR chạy trên JDK cũ được hỗ trợ. | Spawn và handshake thành công hoặc chặn release. |
-| T18 | STDIO Server in log lên stdout. | Protocol contract FAIL. |
-| T19 | STDERR ghi nhiều nhưng Client chưa đọc. | Test bắt deadlock; sửa drain riêng. |
-| T20 | STDIO child exit giữa tool call. | Lỗi transport, cleanup; không giả success. |
-| T21 | Client dùng STDIO nhưng Server mới chỉ có HTTP. | Migration/compatibility fail rõ. |
-| T22 | Legacy SSE Client gọi Streamable HTTP mới. | Không coi tương thích mặc định. |
-| T23 | HTTP ingress rewrite path sai. | Handshake qua ingress fail và bị phát hiện. |
-| T24 | HTTP proxy buffer event stream. | Streaming latency/timeout test fail. |
-| T25 | HTTP TLS/truststore sai. | Client không kết nối; gate chặn release. |
-| T26 | HTTP token thiếu/sai issuer/audience. | Server từ chối. |
-| T27 | OAuth scope thay đổi ngoài chính sách. | Phân quyền regression test fail. |
-| T28 | Token hợp lệ nhưng target khác tenant. | Server từ chối, không lộ dữ liệu. |
-| T29 | Tool ghi thiếu user confirmation. | Host/Server gate chặn. |
-| T30 | Stateful session chuyển giữa replicas. | Sticky/shared/stateless strategy được kiểm chứng. |
-| T31 | Canary mỗi request làm mất session. | Routing test phát hiện, đổi strategy. |
-| T32 | Rollback làm mất session mới. | Client reconnect/reinitialize theo policy. |
-| T33 | DB migration đổi cột cũ phá Server cũ. | Rollback readiness FAIL trước phát hành. |
-| T34 | Backfill chưa hoàn tất nhưng switch sang code mới. | Migration gate chặn. |
-| T35 | Server mới ghi enum/data format cũ không đọc được. | Mixed-version test fail. |
-| T36 | Tool ghi commit rồi mất response. | Outcome UNKNOWN, idempotency/reconciliation. |
-| T37 | Client retry với JSON-RPC ID mới. | Không nhân đôi business operation. |
-| T38 | Server mới tạo background job, rollback sang worker cũ. | Job compatibility/status test pass hoặc rollback bị chặn. |
-| T39 | Canary vượt latency/error SLO. | Abort theo policy và điều tra nguồn. |
-| T40 | Canary làm mở quyền unauthorized tool. | Dừng ngay, không chờ minimum sample. |
-| T41 | Stable và canary cùng bị lỗi backend chung. | Phân biệt regression và shared incident. |
-| T42 | Rollback image nhưng GitOps reconcile về bản lỗi. | Source-of-truth và actual state được đồng bộ. |
-| T43 | Image tag bị thay đổi sau staging test. | Digest/provenance gate phát hiện. |
-| T44 | Config production bật tool admin ngoài dự kiến. | `tools/list` + authorization gate fail. |
-| T45 | Release thay secret sang version không tương thích. | Credential/config test fail; rollback không khôi phục secret yếu. |
-| T46 | Host đa tenant dùng shared STDIO process. | Không lẫn auth/context/data, kiểm thử isolation. |
-| T47 | Async export vẫn RUNNING khi Pod bị terminate. | Job status/recovery và graceful drain. |
-| T48 | Rollback binary nhưng còn side effects bản mới. | Reconciliation, không tuyên bố rollback nghiệp vụ. |
-| T49 | Tracing sampling thấp khiến thiếu span. | Dùng metrics/operation ledger, không suy “tool không chạy”. |
-| T50 | Sau rollback health endpoint trả 200 nhưng MCP tool lỗi. | Smoke MCP test fail; incident chưa đóng. |
-| T51 | Client không tự refresh `tools/list` sau rollout. | Host catalog/connection strategy được kiểm thử. |
-| T52 | Cancel notification gửi tới RPC ID của connection khác. | Registry/identity test chặn. |
-| T53 | Liveness probe phụ thuộc backend chập chờn. | Tránh restart storm; readiness/liveness policy rõ. |
-| T54 | Load test chỉ đo warm path, bản mới cold start chậm. | Startup metric/test riêng. |
-| T55 | Rollback trong khi dữ liệu đang được dual-write. | Transaction consistency và compatibility được kiểm chứng. |
-| T56 | CI chỉ kiểm thử newest Client + newest Server. | Matrix gate báo thiếu consumer coverage. |
+| T01 | Old Client initializes new Server. | Negotiated version/capabilities compatible. |
+| T02 | New Client initializes old Server in rollback window. | PASS or coordinated Client rollback planned. |
+| T03 | No common protocol version exists. | Fails cleanly; dispatches zero tools. |
+| T04 | Server drops `tools` capability Client uses. | Contract gate blocks release. |
+| T05 | `tools/list` renames a tool. | Caught by consumer-driven test. |
+| T06 | Input adds a `required` field. | Old Client fails; blocks release without migration. |
+| T07 | Input adds an optional field. | Old Client still executes with sound defaults. |
+| T08 | Input changes type/enum/pattern. | Validators and fixtures catch incompatibility. |
+| T09 | Output `structuredContent` drops old field. | Strict consumer test fails. |
+| T10 | Output adds a new field. | Typed consumer / unknown-property handling tested. |
+| T11 | Tool description changes. | Model selection / approval safety verified per use case. |
+| T12 | Tool switches from read to write. | Policy re-review enforced; never treated as minor. |
+| T13 | `CallToolResult.isError` semantics change. | Error classification / retry tests catch shift. |
+| T14 | Resource URI changes scheme. | Old-URI Client fails or alias succeeds. |
+| T15 | Prompt adds a `required` argument. | Compatibility tested against older Clients. |
+| T16 | Server omits optional capability. | Clients not needing it continue working. |
+| T17 | STDIO JAR runs on oldest supported JDK. | Spawns and handshakes cleanly, or blocks release. |
+| T18 | STDIO Server prints logs to `stdout`. | Protocol contract FAILS. |
+| T19 | Heavy `stderr` while Client reads lazily. | Test catches deadlock; isolated drain fixed. |
+| T20 | STDIO child exits mid-tool call. | Transport error + cleanup; never fakes success. |
+| T21 | Client uses STDIO while new Server is HTTP-only. | Clear migration/compatibility failure. |
+| T22 | Legacy SSE Client hits new Streamable HTTP. | Never assumed compatible by default. |
+| T23 | HTTP ingress rewrites path incorrectly. | Ingress handshake fails and gets caught. |
+| T24 | HTTP proxy buffers event stream. | Streaming latency/timeout test fails. |
+| T25 | Bad HTTP TLS/truststore. | Client refuses connection; gate blocks release. |
+| T26 | Missing or wrong-issuer/audience HTTP token. | Server rejects. |
+| T27 | OAuth scopes shift outside policy. | Authorization regression test fails. |
+| T28 | Valid token targeting wrong tenant. | Server rejects with zero data leaks. |
+| T29 | Write tool missing user confirmation. | Host/Server gate blocks execution. |
+| T30 | Stateful session hops across replicas. | Sticky/shared/stateless strategy verified. |
+| T31 | Per-request canary drops sessions. | Routing test catches loss and adjusts strategy. |
+| T32 | Rollback drops newer sessions. | Clients reconnect/reinitialize per policy. |
+| T33 | DB migration renames column breaking old Server. | Rollback readiness FAILS pre-release. |
+| T34 | Switch to new code before backfill completes. | Migration gate blocks. |
+| T35 | New Server writes enum/format unreadable by old code. | Mixed-version test fails. |
+| T36 | Write tool commits then loses response. | Marked `UNKNOWN`; idempotency/reconcile runs. |
+| T37 | Client retries with a fresh JSON-RPC ID. | Zero duplicate business operations. |
+| T38 | New Server queues job, rolls back to old worker. | Job compatibility passes or rollback gated. |
+| T39 | Canary breaches latency/error SLO. | Aborts per policy and investigates root cause. |
+| T40 | Canary exposes unauthorized tool. | Halts immediately without waiting for sample size. |
+| T41 | Shared backend outage hits stable and canary alike. | Separates regression from shared incident. |
+| T42 | Image rolled back yet GitOps reverts to broken build. | Source-of-truth and cluster state aligned. |
+| T43 | Image tag overwritten after staging test. | Digest/provenance gate catches tampering. |
+| T44 | Prod config accidentally exposes admin tool. | `tools/list` + authz gate fails. |
+| T45 | Release rotates secret to incompatible version. | Credential test fails; rollback never restores weak secret. |
+| T46 | Multi-tenant Host shares STDIO process. | Zero auth/context/data cross-bleed; isolation tested. |
+| T47 | Async export still `RUNNING` on Pod termination. | Job status/recovery and graceful drain verified. |
+| T48 | Binary rolled back while new-version side effects remain. | Reconciled; never claimed as business rollback. |
+| T49 | Low trace sampling hides spans. | Relies on metrics/operation ledger rather than guessing tool skipped. |
+| T50 | Post-rollback health returns 200 while MCP tool fails. | MCP smoke test fails; incident stays open. |
+| T51 | Client fails to refresh `tools/list` post-rollout. | Host catalog/connection refresh verified. |
+| T52 | Cancel notification targets RPC ID on wrong connection. | Registry/identity check blocks cross-wiring. |
+| T53 | Liveness probe depends on flaky backend. | Prevents restart storm; clear readiness/liveness split. |
+| T54 | Load test checks only warm path; cold start lags. | Separate cold-startup metric/test added. |
+| T55 | Rollback during active dual-write migration. | Transaction consistency and compatibility verified. |
+| T56 | CI tests only newest Client + newest Server. | Matrix gate flags missing older-consumer coverage. |
 
-## 26. Bài thực hành: phát hành Orders MCP v1.8 có đường lui an toàn
+## 26. Lab: Releasing Orders MCP v1.8 with a Safe Escape Hatch
 
-**Bối cảnh giả định:** Spring AI `ChatClient` sử dụng `ToolCallbackProvider` để gọi Orders MCP Server. Host A và Host B đang dùng Server v1.7. Server v1.8 thêm trường mới trong output, tối ưu backend query và thay cấu hình Streamable HTTP session. Công cụ:
+**Hypothetical context:** Spring AI `ChatClient` uses `ToolCallbackProvider` to call the Orders MCP Server. Host A and Host B currently run Server v1.7. Server v1.8 adds a new output field, optimizes backend queries, and alters Streamable HTTP session settings. Tools:
 
 ```text
-orders_get_status(orderId: string)         # đọc
-orders_prepare_cancellation(orderId)       # chỉ đọc/preflight
-orders_cancel_order(orderId, reason)        # ghi, cần approval
-orders_get_operation_status(operationId)   # đọc status/đối soát
+orders_get_status(orderId: string)         # read
+orders_prepare_cancellation(orderId)       # read-only / preflight
+orders_cancel_order(orderId, reason)        # write, requires approval
+orders_get_operation_status(operationId)   # read status / reconcile
 ```
 
-### 26.1. Yêu cầu bài tập
+### 26.1. Exercise Steps
 
-**Bước 1 — Inventory:** Liệt kê Clients đang hỗ trợ: Host A/Host B versions, transport, authentication, tool names, output parser, environments và đường nâng cấp.
+**Step 1 — Inventory:** list supported Clients: Host A/Host B versions, transports, auth, tool names, output parsers, environments, and upgrade paths.
 
-**Bước 2 — Khóa artifacts:** Tạo release manifest với Server v1.7 stable digest, v1.8 RC digest, Spring AI/MCP SDK/JDK versions và config revisions.
+**Step 2 — Pin artifacts:** create a release manifest listing stable v1.7 digest, v1.8 RC digest, Spring AI/MCP SDK/JDK versions, and config revisions.
 
-**Bước 3 — Baseline:** Chạy initialize, tools/list và tools/call với v1.7 theo cả Host A và Host B. Lưu fixtures/status/error behavior.
+**Step 3 — Baseline:** run `initialize`, `tools/list`, and `tools/call` on v1.7 for both Host A and Host B. Save fixtures, statuses, and error behaviors.
 
-**Bước 4 — Contract diff:** So sánh tool input/output schema, descriptions, `isError`, structured content, optional fields và authorization requirements của v1.8.
+**Step 4 — Contract diff:** compare v1.8 tool input/output schemas, descriptions, `isError`, structured content, optional fields, and authorization rules.
 
-**Bước 5 — Consumer-driven test:** Chạy input cũ `orderId=OD-104` với v1.8. Nếu v1.8 yêu cầu field khác, phải phát hiện và sửa/thiết kế migration.
+**Step 5 — Consumer-driven tests:** replay legacy `orderId=OD-104` against v1.8. If v1.8 demands a different field, catch it and implement compatibility/migration.
 
-**Bước 6 — Protocol:** Dùng MCP SDK Client thật của Host A/B để kiểm tra `initialize` và capabilities; không hardcode kết luận từ chuỗi phiên bản.
+**Step 6 — Protocol:** use real Host A/B MCP SDK Clients to verify `initialize` and capabilities—never hardcode verdicts from version strings.
 
-**Bước 7 — Security:** Test token thiếu/sai audience/scope, khác tenant và `orders_cancel_order` chưa có approval; không cho phép tool ghi chạy.
+**Step 7 — Security:** test missing, wrong-audience, and missing-scope tokens, cross-tenant IDs, and unapproved `orders_cancel_order`; confirm zero writes execute.
 
-**Bước 8 — STDIO (nếu Client đó dùng):** Spawn JAR mới với đúng command/args/env/JDK, kiểm tra stdout JSON-RPC sạch và cleanup sau timeout.
+**Step 8 — STDIO (if used by a Client):** spawn the new JAR with exact command/args/env/JDK; verify clean JSON-RPC `stdout` and timeout cleanup.
 
-**Bước 9 — HTTP:** Deploy staging qua ingress, xác minh TLS, headers, session routing, proxy streaming và kết quả MCP; không chỉ health status.
+**Step 9 — HTTP:** deploy to staging behind ingress; verify TLS, headers, session routing, proxy streaming, and MCP outcomes—not just health checks.
 
-**Bước 10 — Multi-version:** Test Client old + Server new và Client new + Server old; ghi rõ tổ hợp nào cần hỗ trợ cho rollback window.
+**Step 10 — Multi-version:** test `Client old + Server new` and `Client new + Server old`; document which pairs must survive the rollback window.
 
-**Bước 11 — Backend data migration:** Nếu v1.8 thay status schema, dùng expand–migrate–contract, kiểm tra v1.7 vẫn đọc/ghi được dữ liệu sau expand/backfill.
+**Step 11 — Backend data migration:** if v1.8 alters status schemas, apply expand–migrate–contract and prove v1.7 still reads/writes post-expand/backfill.
 
-**Bước 12 — Side effects:** Giả lập `orders_cancel_order` đã commit rồi response mất. Xác minh không retry mù; dùng `operationId` để đối soát.
+**Step 12 — Side effects:** simulate `orders_cancel_order` committing then dropping its response. Confirm zero blind retries and reconcile via `operationId`.
 
-**Bước 13 — Failure injection:** Cho Server HTTP 503, tool error, Client timeout, Pod restart/session drop, proxy buffering và broken STDIO pipe.
+**Step 13 — Failure injection:** inject HTTP 503, tool errors, Client timeouts, Pod restarts/session drops, proxy buffering, and broken STDIO pipes.
 
-**Bước 14 — Rollback drill:** Chuyển traffic/JAR về v1.7 tại staging trong lúc có session và job đang chạy; khôi phục bằng đúng stable digest.
+**Step 14 — Rollback drill:** revert traffic/JAR to v1.7 in staging while sessions and jobs are active, restoring exact stable digests.
 
-**Bước 15 — SLO gate:** Dựa vào error rate, p95, auth regressions, duplicate writes và trạng thái job để đưa ra quyết định PASS/FAIL theo ngưỡng đã thỏa thuận.
+**Step 15 — SLO gate:** evaluate error rates, p95 latency, auth regressions, duplicate writes, and job states to issue `PASS`/`FAIL` per agreed thresholds.
 
-**Bước 16 — Canary:** Nếu mọi gate pass, triển khai canary theo cohort/session và theo dõi. Mỗi nấc tăng traffic phải có điều kiện dừng.
+**Step 16 — Canary:** once all gates pass, roll out canary by cohort/session and monitor. Give every traffic step clear abort criteria.
 
-**Bước 17 — Hậu kiểm:** Sau rollback giả lập hoặc rollout hoàn tất, chạy lại MCP contract + security smoke tests và giải quyết các operations UNKNOWN.
+**Step 17 — Post-check:** after simulated rollback or full rollout, re-run MCP contract + security smoke tests and reconcile all `UNKNOWN` operations.
 
-**Bước 18 — Báo cáo phát hành:** Tạo một bằng chứng bao gồm artifacts tested, ma trận, các gaps, regression metrics, kết quả drill, người phê duyệt và thời điểm rollback được phép.
+**Step 18 — Release report:** compile an evidence packet covering tested artifacts, matrix verdicts, gaps, regression metrics, drill results, approvers, and rollback eligibility window.
 
-### 26.2. Ví dụ báo cáo release gate (minh họa)
+### 26.2. Illustrative Release Gate Report
 
 ```text
 Release: orders-mcp v1.8.0-rc.2
@@ -1536,140 +1536,139 @@ Rollback drill:            PASS
 Decision: READY_FOR_CANARY
 ```
 
-**Đây là mẫu cấu trúc báo cáo**, không phải kết quả test thực của một sản phẩm. Chỉ điền `PASS` khi có artifact, logs/trace và test evidence tương ứng. Nếu không chạy rollback drill thật, không được báo `PASS`.
+**This is a report format template**, not real product test data. Write `PASS` only with matching artifacts, logs/traces, and test evidence. Never mark `PASS` without executing an actual rollback drill.
 
-### 26.3. Tiêu chí chấm bài
+### 26.3. Grading Rubric
 
-| Tiêu chí | Bằng chứng đạt |
+| Criterion | Passing Evidence |
 | --- | --- |
-| **Ma trận consumers** | Ghi rõ Client old/new × Server old/new × transport. |
-| **Protocol** | Thương lượng `initialize`/capabilities bằng SDK thật. |
-| **Contract** | Có fixtures kiểm tra tool schema/semantics và output. |
-| **Security** | Kiểm thử auth, scope, tenant và approval không bị nới. |
-| **Transport** | STDIO sạch stdout/process lifecycle; HTTP proxy/session test. |
-| **Data** | Server cũ hoạt động với dữ liệu sau migration trong rollback window. |
-| **Side effects** | Có idempotency/operation ledger, đối soát UNKNOWN. |
-| **Canary** | Có ngưỡng SLO, sample size, session-aware traffic. |
-| **Rollback** | Từng bước có owner, điều kiện và hậu kiểm rõ. |
-| **Reproducibility** | Pin immutable artifact/config, không dựa `latest`. |
-| **Observability** | Logs/metrics/traces được lọc nhạy cảm và phân loại errors. |
-| **Release decision** | PASS/FAIL/NOT_APPLICABLE dựa trên bằng chứng. |
+| **Consumer matrix** | Explicitly covers `Client old/new × Server old/new × transport`. |
+| **Protocol** | Negotiates `initialize`/capabilities via real SDKs. |
+| **Contract** | Fixtures check tool schemas, semantics, and outputs. |
+| **Security** | Auth, scopes, tenants, and approvals remain strictly enforced. |
+| **Transport** | STDIO clean `stdout`/process lifecycle; HTTP proxy/session tests pass. |
+| **Data** | Old Server works against post-migration data during rollback window. |
+| **Side effects** | Idempotency/operation ledger present; `UNKNOWN` reconciled. |
+| **Canary** | SLO thresholds, sample sizes, and session-aware routing defined. |
+| **Rollback** | Step-by-step owners, triggers, and post-checks clear. |
+| **Reproducibility** | Immutable artifacts/configs pinned—never relies on `latest`. |
+| **Observability** | Logs/metrics/traces redacted and errors properly categorized. |
+| **Release decision** | `PASS`/`FAIL`/`NOT_APPLICABLE` backed by hard evidence. |
 
-## 27. Câu hỏi tự kiểm tra
+## 27. Self-Check Questions
 
-**1. “Build thành công” có chứng minh Host cũ dùng Server mới được không?**
+**1. Does "build succeeded" prove an old Host can use the new Server?**
 
-Không. Build chỉ xác minh một số điều kiện compile/test. Cần Client–Server compatibility matrix, MCP handshake, tool contracts, transport, auth và runtime integration tests.
+No. Builds verify only compilation and unit tests. You need a Client–Server compatibility matrix, MCP handshakes, tool contracts, transport, auth, and runtime integration tests.
 
-**2. Vì sao phải kiểm thử cả Client mới + Server cũ?**
+**2. Why test `Client new + Server old` too?**
 
-Nếu phát hành Client mới rồi Server mới gặp lỗi, rollback Server có thể đưa Client mới giao tiếp với Server cũ. Nếu tổ hợp đó không hỗ trợ, cần rollback Client hoặc kế hoạch routing khác.
+If you roll out a new Client and the new Server fails, rolling back the Server forces the new Client to talk to the old Server. Without support for that pairing, you must roll back Clients or change routing.
 
-**3. Có thể đánh giá tương thích chỉ bằng `serverInfo.version` không?**
+**3. Can compatibility be judged solely by `serverInfo.version`?**
 
-Không. Đó là metadata ứng dụng. Cần test protocol version/capability negotiation và behavior thực tế.
+No. That is application metadata. Verify protocol version/capability negotiation and live behavior.
 
-**4. Thêm một tham số `required` trong JSON Schema có thể phá gì?**
+**4. What can adding a `required` parameter in JSON Schema break?**
 
-Client cũ không biết phải gửi trường mới; `tools/call` sẽ bị từ chối. Nên thêm optional/default trước hoặc có migration contract rõ.
+Older Clients do not know to send the new field, causing `tools/call` rejections. Add optional/default parameters first or establish a migration contract.
 
-**5. Thêm một output field luôn tương thích ngược?**
+**5. Is adding a new output field always backward compatible?**
 
-Không chắc. Client strict parser/DTO/schema có thể từ chối unknown fields; phải test các consumers thực.
+Not necessarily. Strict Client parsers, typed DTOs, or schemas may reject unknown fields; test real consumers.
 
-**6. Một tool đổi từ “kiểm tra có thể hủy” thành “hủy ngay” nhưng giữ tên có an toàn không?**
+**6. Is changing a tool from "check if cancelable" to "cancel immediately" safe if the name stays the same?**
 
-Không. Đó là thay đổi semantic/side-effect nghiêm trọng, cần review authorization/approval và breaking change plan.
+No. That is a major semantic/side-effect break requiring authorization/approval review and a breaking-change plan.
 
-**7. Legacy SSE có thể đổi endpoint sang Streamable HTTP mà không test?**
+**7. Can a legacy SSE endpoint switch to Streamable HTTP without testing?**
 
-Không. Hai transport không tương đương vô điều kiện; Client/Server phải hỗ trợ cùng giao thức/endpoint/lifecycle.
+No. The two transports are not unconditionally equivalent; Client and Server must share protocol, endpoint, and lifecycle support.
 
-**8. Nếu readiness trả HTTP 200, có thể bỏ MCP smoke test sau rollback không?**
+**8. If readiness returns HTTP 200, can you skip MCP smoke tests after a rollback?**
 
-Không. Health không chứng minh `initialize`, `tools/list`, `tools/call` và auth đều đúng.
+No. Health checks do not prove `initialize`, `tools/list`, `tools/call`, and auth work.
 
-**9. Vì sao đổi replica trong rolling update có thể làm MCP session lỗi?**
+**9. Why can swapping replicas in a rolling update break MCP sessions?**
 
-Server stateful có thể giữ session trong RAM của replica A; replica B không biết state đó. Cần sticky/shared state/stateless behavior hoặc reconnect đã kiểm thử.
+Stateful Servers may keep sessions in replica A's RAM; replica B lacks that state. You need tested sticky routing, shared state, stateless mode, or clean reconnection.
 
-**10. Có thể xem HTTP 200 là tool success dù `isError=true` không?**
+**10. Can HTTP 200 be treated as tool success even when `isError=true`?**
 
-Không. Transport có thể thành công nhưng tool trả lỗi nghiệp vụ; cần phân biệt HTTP, JSON-RPC và `CallToolResult`.
+No. Transport succeeded while the tool returned a business error; keep HTTP, JSON-RPC, and `CallToolResult` distinct.
 
-**11. Rollback image có hoàn tác email/hoàn tiền/đơn đã ghi không?**
+**11. Does rolling back an image undo sent emails, refunds, or created orders?**
 
-Không. Binary rollback không đảo ngược side effects; cần business operation ledger, idempotency và đối soát.
+No. Binary rollbacks never reverse side effects; use business operation ledgers, idempotency, and reconciliation.
 
-**12. `mcpRpcRequestId` có thay `idempotencyKey` không?**
+**12. Does `mcpRpcRequestId` replace `idempotencyKey`?**
 
-Không. JSON-RPC ID dùng ghép request–response trong connection, không đại diện một giao dịch nghiệp vụ bền vững qua retry/reconnect.
+No. JSON-RPC IDs pair requests and responses on one connection; they do not represent durable business transactions across retries or reconnects.
 
-**13. Nếu Server mới đã rename DB column và Server cũ không đọc được, còn rollback binary an toàn không?**
+**13. If the new Server renamed a DB column so the old Server fails to read it, is binary rollback still safe?**
 
-Không. Cần schema compatibility, expand–migrate–contract hoặc data recovery plan đã diễn tập trước.
+No. You need schema compatibility, expand–migrate–contract, or a pre-drilled data recovery plan.
 
-**14. Vì sao không dùng restore backup database như thao tác rollback mặc định?**
+**14. Why isn't restoring a DB backup the default rollback action?**
 
-Vì nó có thể xóa giao dịch hợp lệ sau backup, làm mất dữ liệu hoặc không tương thích service khác. Data recovery cần quyết định riêng và bằng chứng.
+It can wipe out valid transactions committed after the backup, lose data, or break other services. Data recovery requires deliberate decisions and evidence.
 
-**15. Nếu lỗi canary là bypass authorization, có nên chờ đủ 200 requests mới rollback không?**
+**15. If a canary fails with an authorization bypass, should you wait for 200 requests before rolling back?**
 
-Không. Lỗi an toàn nghiêm trọng có thể kích hoạt abort ngay theo chính sách, không phụ thuộc sample size thống kê.
+No. Critical security failures trigger immediate abort per policy regardless of statistical sample size.
 
-**16. Tại sao canary theo request có thể nguy hiểm với stateful HTTP Server?**
+**16. Why can per-request canary splitting be dangerous for stateful HTTP Servers?**
 
-Một session có thể bị chuyển qua hai replicas/versions với state không chung. Route theo session hoặc chiến lược compatibility cần được thử.
+A single session can bounce between two replicas/versions with unshared state. Route by session or verify compatibility explicitly.
 
-**17. Với STDIO, rollback có nghĩa ghi đè JAR đang được Host sử dụng không?**
+**17. With STDIO, does rolling back mean overwriting the JAR actively used by the Host?**
 
-Không nên. Pin versioned artifact, ngừng spawn bản lỗi, drain/đóng child process đúng owner và spawn bản cũ đã kiểm tra.
+No. Pin versioned artifacts, stop spawning the broken build, drain/close owned child processes, and spawn the vetted old build.
 
-**18. Nếu test chỉ chạy Client mới nhất với Server mới nhất, lỗ hổng gì còn lại?**
+**18. If tests run only newest Client against newest Server, what gap remains?**
 
-Không chứng minh Clients cũ có thể tiếp tục hoạt động, hoặc Client mới có thể dùng Server cũ sau rollback. Cần ma trận consumer version có chủ đích.
+You fail to prove older Clients still work or that new Clients survive a Server rollback. Test an intentional consumer-version matrix.
 
-**19. Khi Model trả lời đúng, có chắc MCP tool compatible không?**
+**19. When the model answers accurately, does that prove the MCP tool is compatible?**
 
-Không. Model có thể trả lời mà không gọi tool hoặc dựa vào dữ liệu có sẵn. Cần quan sát lời gọi MCP thật và contract assertions deterministic.
+No. The model may answer from training data without calling tools. Inspect real MCP invocations and run deterministic contract assertions.
 
-**20. Một release mới có lỗi auth nghiêm trọng nhưng rollback về bản cũ có CVE lớn; nên làm gì?**
+**20. A new release has a critical auth bug while the old build has a severe CVE—what should you do?**
 
-Không tự rollback mù. Cô lập tool/traffic, đánh giá threat model, triển khai mitigation hoặc roll-forward hotfix có kiểm chứng theo quyết định incident/security owner.
+Never roll back blindly. Isolate the tool/traffic, assess the threat model, and apply a mitigation or vetted roll-forward hotfix per incident/security owners.
 
-**21. Test đầu ra chỉ đọc có đủ chứng minh rollback an toàn cho tool ghi không?**
+**21. Are read-only output tests enough to prove rollback safety for write tools?**
 
-Không. Phải test idempotency, job lifecycle, trạng thái UNKNOWN, migration data và side effects qua rollback.
+No. Test idempotency, job lifecycles, `UNKNOWN` outcomes, data migrations, and side effects across rollbacks.
 
-**22. Sau khi traffic đã về stable, khi nào có thể đóng incident?**
+**22. After traffic returns to stable, when can the incident be closed?**
 
-Khi MCP contract/authorization tests đạt, SLO ổn định, sessions/resources được xử lý, và các operations có side effect còn UNKNOWN đã được đối soát theo chính sách — không chỉ khi Pod đã ready.
+When MCP contract/authorization tests pass, SLOs stabilize, sessions/resources are clean, and all `UNKNOWN` side-effecting operations are reconciled per policy—not merely when Pods go ready.
 
-## 28. Checklist thực hành cho một lần phát hành
+## 28. Practical Pre-Release Checklist
 
-Sử dụng checklist này như một **danh sách công việc**, không phải chứng nhận release:
+Use this as an **operational checklist**, not an automated release certificate:
 
-- [ ] Đã pin source revision, dependency versions, artifact digest và config.
-- [ ] Đã liệt kê các Client versions, Host owners và transport cần hỗ trợ.
-- [ ] Đã chạy `initialize`/protocol capability negotiation trên tổ hợp quan trọng.
-- [ ] Đã so sánh `tools/list`, JSON Schema, descriptions và semantics.
-- [ ] Đã test `resources`/`prompts` nếu consumer sử dụng.
-- [ ] Đã test `CallToolResult`, `isError`, JSON-RPC errors và typed outputs.
-- [ ] Đã kiểm chứng STDIO process/stdout/stderr/cleanup trên runtime đích.
-- [ ] Đã kiểm chứng HTTP ingress/TLS/auth/streaming/session strategy.
-- [ ] Đã test security negative cases và tenant/object-level authorization.
-- [ ] Đã test retry/cancellation/timeout và idempotency của tool ghi.
-- [ ] Đã test migration tương thích với Server cũ trong rollback window.
-- [ ] Đã lưu artifact/config rollback và có quyền truy cập thực tế.
-- [ ] Đã diễn tập drain/reconnect cho HTTP hoặc stop/spawn cho STDIO.
-- [ ] Đã xác định canary cohorts, SLO, sample size và abort triggers.
-- [ ] Đã ghi các bước rollback theo đúng công cụ deployment thực tế.
-- [ ] Đã chuẩn bị log/trace/metrics không lộ secret/PII.
-- [ ] Đã phân công release/incident/security/data owners.
-- [ ] Đã hoàn tất báo cáo PASS/FAIL/NOT_APPLICABLE dựa trên bằng chứng.
-- [ ] Đã xác định cách xử lý jobs/operations UNKNOWN và hậu kiểm.
+- [ ] Source revision, dependency versions, artifact digests, and configs pinned.
+- [ ] Supported Client versions, Host owners, and transports inventoried.
+- [ ] `initialize` / protocol capability negotiation run across critical combinations.
+- [ ] `tools/list`, JSON Schemas, descriptions, and semantics compared.
+- [ ] `resources`/`prompts` tested whenever used by consumers.
+- [ ] `CallToolResult`, `isError`, JSON-RPC errors, and typed outputs tested.
+- [ ] STDIO process, `stdout`/`stderr`, and cleanup verified on target runtimes.
+- [ ] HTTP ingress, TLS, auth, streaming, and session strategy verified.
+- [ ] Negative security cases and tenant/object-level authorization tested.
+- [ ] Retries, cancellation, timeouts, and write-tool idempotency tested.
+- [ ] Schema migrations tested for compatibility with the old Server during the rollback window.
+- [ ] Rollback artifacts/configs stored with verified access permissions.
+- [ ] HTTP drain/reconnect or STDIO stop/spawn rehearsed.
+- [ ] Canary cohorts, SLOs, sample sizes, and abort triggers defined.
+- [ ] Rollback steps documented for your actual deployment tooling.
+- [ ] Logs, traces, and metrics verified free of secrets and PII.
+- [ ] Release, incident, security, and data owners assigned.
+- [ ] Evidence-backed `PASS`/`FAIL`/`NOT_APPLICABLE` report completed.
+- [ ] Handling and post-checks for `UNKNOWN` jobs/operations defined.
 
 ---
 
-**Ghi nhớ:** Kiểm thử tương thích Spring AI MCP không chỉ là chạy `mvn test` hoặc xác nhận Server mới trả HTTP 200. Cần **ma trận Clients cũ/mới × Servers cũ/mới × transport**, thử **`initialize` → capabilities → `tools/list`/`resources`/`prompts` → `tools/call` → lỗi/cancellation**, xác minh **schema và ý nghĩa nghiệp vụ**, authentication/authorization, STDIO pipes, HTTP proxy/streaming/session và dữ liệu backend. Trước khi canary, phải có **rollback plan đã diễn tập**, artifact bất biến, schema tương thích, cơ chế drain/reconnect, ngưỡng SLO và chủ sở hữu quyết định. **Rollback code không rollback giao dịch:** những tool ghi đã commit, jobs đang xử lý và kết quả UNKNOWN luôn cần idempotency, trạng thái nguồn và đối soát riêng. Một bản phát hành chỉ thực sự sẵn sàng khi **cả tiến lên và đường lui** đều có bằng chứng kiểm thử.
-
+**Remember:** Spring AI MCP compatibility testing is more than running `mvn test` or confirming HTTP 200. It requires a **matrix of old/new Clients × old/new Servers × transports**, verifying **`initialize` → capabilities → `tools/list`/`resources`/`prompts` → `tools/call` → errors/cancellation**, checking **schemas and business semantics**, auth/authorization, STDIO pipes, HTTP proxies/streaming/sessions, and backend data. Before any canary, have a **drilled rollback plan**, immutable artifacts, compatible schemas, drain/reconnect handling, SLO gates, and clear decision owners. **Code rollback is not transaction rollback:** committed write tools, active jobs, and `UNKNOWN` outcomes always require idempotency, source-of-truth state, and reconciliation. A release is truly ready only when **both moving forward and stepping back** are backed by test evidence.

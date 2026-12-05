@@ -1,24 +1,24 @@
-# Proxy, self-invocation và nguyên nhân giao dịch không được áp dụng
+# Proxies, Self-Invocation, and Why Transactions Do Not Apply
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Trong ứng dụng Spring Data Neo4j (SDN), `@Transactional` thường được đặt ở service để gom nhiều thao tác đọc/ghi graph thành một đơn vị công việc. Tuy nhiên, có trường hợp method đã được gắn annotation nhưng transaction không được mở, propagation không chạy như mong đợi hoặc dữ liệu không rollback khi xảy ra lỗi.
+In a Spring Data Neo4j (SDN) application, `@Transactional` is typically placed on a service to group multiple graph read/write operations into a single unit of work. However, there are cases where a method is annotated yet no transaction is opened, propagation does not behave as expected, or data does not roll back when an error occurs.
 
-Một nguyên nhân quan trọng là cơ chế proxy của Spring AOP. Ở chế độ proxy mặc định, transaction chỉ được áp dụng khi lời gọi đi qua proxy do Spring tạo. Khi một method trong bean gọi method khác của chính bean đó bằng `this.method()`, lời gọi nội bộ không đi qua proxy nên interceptor transaction không được kích hoạt cho method được gọi.
+A major cause is Spring AOP's proxy mechanism. In the default proxy mode, a transaction is only applied when a call goes through the Spring-created proxy. When a method in a bean calls another method on the same bean using `this.method()`, that internal call bypasses the proxy, so the transaction interceptor is not triggered for the called method.
 
-Bài học này giải thích cách proxy hoạt động, phân tích self-invocation, nhận diện những giới hạn của JDK proxy và class-based proxy, đồng thời trình bày cách tổ chức service và transaction để các thao tác Neo4j có ranh giới rõ ràng.
+This lesson explains how proxies work, analyzes self-invocation, identifies the limitations of JDK proxies and class-based proxies, and demonstrates how to structure services and transactions so Neo4j operations have clear boundaries.
 
-## 1. Spring áp dụng @Transactional bằng proxy như thế nào?
+## 1. How Does Spring Apply @Transactional via Proxies?
 
-Spring quản lý transaction khai báo thông qua transaction interceptor. Với cấu hình proxy mode, container tạo một proxy bao quanh bean có phương thức transactional. Khi một bean khác gọi phương thức thông qua proxy, interceptor sẽ:
+Spring manages declarative transactions through a transaction interceptor. With proxy mode configured, the container creates a proxy wrapping a bean that has transactional methods. When another bean calls a method through the proxy, the interceptor:
 
-1. Đọc metadata của `@Transactional`.
-2. Tìm transaction manager phù hợp.
-3. Mở transaction mới hoặc tham gia transaction đang tồn tại theo propagation.
-4. Gọi method thật trên object đích.
-5. Commit hoặc rollback theo kết quả thực thi và quy tắc rollback.
+1. Reads the metadata of `@Transactional`.
+2. Locates the appropriate transaction manager.
+3. Opens a new transaction or joins an existing transaction according to propagation.
+4. Invokes the real method on the target object.
+5. Commits or rolls back based on the execution result and rollback rules.
 
-Có thể hình dung luồng gọi:
+The call flow can be visualized as:
 
 ```mermaid
 sequenceDiagram
@@ -43,9 +43,9 @@ sequenceDiagram
     P-->>C: Result
 ```
 
-Điểm quan trọng là caller nhận được proxy từ Spring container, không trực tiếp gọi object đích. Proxy là nơi transaction interceptor có cơ hội chạy trước khi method thật được thực thi.
+The crucial point is that the caller receives a proxy from the Spring container rather than calling the target object directly. The proxy is where the transaction interceptor gets the chance to run before the actual method executes.
 
-Ví dụ một service:
+Example service:
 
 ```java
 @Service
@@ -64,13 +64,13 @@ public class OrderService {
 }
 ```
 
-Khi controller inject `OrderService` từ Spring và gọi `placeOrder()`, lời gọi đi qua proxy. Nếu transaction manager của Neo4j được cấu hình đúng, thao tác lưu được thực hiện trong transaction do interceptor quản lý.
+When a controller injects `OrderService` from Spring and calls `placeOrder()`, the call goes through the proxy. If the Neo4j transaction manager is configured properly, the save operation executes within the transaction managed by the interceptor.
 
-Với ứng dụng Spring Boot dùng SDN, auto-configuration thường cung cấp hạ tầng transaction cho Neo4j. Nếu tự cấu hình, cần có `Neo4jTransactionManager` và bật transaction management bằng `@EnableTransactionManagement` khi cấu hình ứng dụng yêu cầu. Nếu ứng dụng có nhiều transaction manager, cần chỉ rõ manager dành cho Neo4j để tránh method dùng nhầm tài nguyên.
+In a Spring Boot application using SDN, auto-configuration usually provides the transaction infrastructure for Neo4j. If configuring manually, you need `Neo4jTransactionManager` and must enable transaction management with `@EnableTransactionManagement` when the application setup requires it. If the application has multiple transaction managers, specify the manager for Neo4j explicitly so the method does not use the wrong resource.
 
-## 2. Self-invocation là gì?
+## 2. What Is Self-Invocation?
 
-Self-invocation xảy ra khi một method gọi một method khác trong cùng object. Ví dụ:
+Self-invocation occurs when one method calls another method on the same object. Example:
 
 ```java
 @Service
@@ -83,22 +83,22 @@ public class OrderService {
 
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public void saveOrder(Order order) {
-        // Lưu đơn hàng.
+        // Save order.
     }
 }
 ```
 
-Khi một controller gọi `placeOrder()` từ bean được inject, lời gọi bên ngoài đi qua proxy và transaction của `placeOrder()` được áp dụng. Nhưng bên trong `placeOrder()`, lời gọi `saveOrder(order)` là lời gọi trực tiếp trên cùng object đích. Nó không quay lại proxy.
+When a controller calls `placeOrder()` on the injected bean, the external call passes through the proxy and `placeOrder()`'s transaction is applied. Inside `placeOrder()`, however, the call `saveOrder(order)` is a direct call on the same target object. It does not go back through the proxy.
 
-Vì vậy, annotation trên `saveOrder()` không được interceptor đọc ở lần gọi nội bộ đó. Cấu hình `Propagation.REQUIRES_NEW` không được áp dụng: method không tạo transaction độc lập như tên annotation gợi ý.
+Therefore, the annotation on `saveOrder()` is not read by the interceptor on that internal call. `Propagation.REQUIRES_NEW` is not applied: the method does not create an independent transaction as the annotation suggests.
 
-Đây là điểm thường bị hiểu nhầm: self-invocation không nhất thiết khiến toàn bộ thao tác bên trong chạy ngoài transaction. Trong ví dụ trên, `placeOrder()` đã mở transaction qua proxy, nên `saveOrder()` vẫn chạy trong transaction đang tồn tại. Điều bị bỏ qua là metadata transaction riêng của `saveOrder()`, chẳng hạn `REQUIRES_NEW`, `readOnly`, isolation hoặc timeout.
+This is a common point of confusion: self-invocation does not necessarily cause all inner operations to run without a transaction. In the example above, `placeOrder()` already opened a transaction through the proxy, so `saveOrder()` still executes inside the existing transaction. What gets bypassed is `saveOrder()`'s own transaction metadata, such as `REQUIRES_NEW`, `readOnly`, isolation, or timeout.
 
-Nếu method bên ngoài không có transaction, lời gọi nội bộ cũng không tự mở transaction chỉ vì method bên trong có `@Transactional`. Các thao tác repository bên dưới có thể có transaction riêng theo cấu hình mặc định của repository, nhưng điều đó không tạo ra một transaction service bao trùm toàn bộ logic.
+If the outer method has no transaction, an internal call will not open a transaction just because the inner method has `@Transactional`. Underlying repository operations may have their own transactions per repository defaults, but that does not create a single service transaction encompassing all the logic.
 
-## 3. So sánh external call và self-invocation
+## 3. Comparing External Calls and Self-Invocation
 
-Xét hai tình huống:
+Consider two scenarios:
 
 ```java
 @Service
@@ -106,56 +106,56 @@ public class CustomerService {
 
     @Transactional
     public void updateProfile(String id) {
-        // Lời gọi từ bean khác vào qua proxy.
+        // Call from another bean enters through the proxy.
         updateGraph(id);
     }
 
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public void updateGraph(String id) {
-        // Lời gọi nội bộ từ updateProfile().
+        // Internal call from updateProfile().
     }
 }
 ```
 
-| Cách gọi | Có đi qua proxy? | Transaction annotation của method được gọi |
+| Call Pattern | Goes Through Proxy? | Called Method's Transaction Annotation |
 |---|---:|---|
-| Controller gọi `customerService.updateProfile(id)` | Có | Được áp dụng |
-| Bean khác gọi `customerService.updateGraph(id)` qua dependency injection | Có | Được áp dụng |
-| `updateProfile()` gọi `this.updateGraph(id)` | Không | Bị bỏ qua ở lời gọi này |
-| Method gọi `updateGraph(id)` không có tiền tố `this` | Không | Cũng là self-invocation |
+| Controller calls `customerService.updateProfile(id)` | Yes | Applied |
+| Another bean calls `customerService.updateGraph(id)` via dependency injection | Yes | Applied |
+| `updateProfile()` calls `this.updateGraph(id)` | No | Ignored on this call |
+| Method calls `updateGraph(id)` without `this` prefix | No | Also self-invocation |
 
-Việc viết tường minh `this.updateGraph(id)` hay chỉ viết `updateGraph(id)` không làm thay đổi bản chất. Cả hai đều gọi trực tiếp trên object hiện tại.
+Whether you explicitly write `this.updateGraph(id)` or simply `updateGraph(id)` does not change the underlying behavior. Both invoke directly on the current object.
 
-Để transaction interceptor chạy, lời gọi cần xuất phát từ bên ngoài object đích và đi qua proxy. Vì vậy, việc method có annotation không đủ để kết luận transaction đã được áp dụng.
+For the transaction interceptor to run, the call must originate from outside the target object and pass through the proxy. Thus, merely seeing an annotation on a method is not enough to conclude a transaction was applied.
 
-## 4. Điều gì bị bỏ qua khi self-invocation xảy ra?
+## 4. What Is Bypassed When Self-Invocation Occurs?
 
-Khi một method transactional được gọi nội bộ, interceptor không xử lý metadata của method đó. Hệ quả phụ thuộc vào transaction context đang tồn tại.
+When a transactional method is invoked internally, the interceptor does not process that method's metadata. The impact depends on the existing transaction context.
 
-### Không áp dụng propagation riêng
+### Own Propagation Is Not Applied
 
-Ví dụ method bên ngoài và bên trong đều có transaction:
+Example where both the outer and inner methods have transactions:
 
 ```java
 @Transactional
 public void checkout() {
-    // Đã có transaction T1.
+    // Transaction T1 already exists.
     this.writeAuditRecord();
 }
 
 @Transactional(propagation = Propagation.REQUIRES_NEW)
 public void writeAuditRecord() {
-    // Mong muốn tạo transaction T2 độc lập.
+    // Intended to create an independent transaction T2.
 }
 ```
 
-Vì lời gọi `writeAuditRecord()` không qua proxy, Spring không tạm ngưng T1 và không mở T2. Phần code bên trong chạy trong transaction T1 hiện có. Nếu `checkout()` rollback, thay đổi audit cũng rollback cùng transaction.
+Because the `writeAuditRecord()` call bypasses the proxy, Spring does not suspend T1 and does not open T2. The inner code runs in the existing transaction T1. If `checkout()` rolls back, the audit change rolls back with the same transaction.
 
-Nếu nghiệp vụ thực sự cần audit tồn tại độc lập kể cả khi checkout thất bại, phải bảo đảm `REQUIRES_NEW` được áp dụng qua một lời gọi đi qua proxy hoặc dùng ranh giới transaction tường minh.
+If the business logic genuinely requires the audit record to persist independently even when checkout fails, ensure `REQUIRES_NEW` is applied via a proxied call or use an explicit transaction boundary.
 
-### Không áp dụng readOnly, isolation và timeout riêng
+### Own readOnly, Isolation, and Timeout Are Not Applied
 
-Các thuộc tính như:
+Attributes such as:
 
 - `readOnly = true`
 - `isolation = ...`
@@ -163,19 +163,19 @@ Các thuộc tính như:
 - `rollbackFor = ...`
 - `noRollbackFor = ...`
 
-đều là metadata được transaction interceptor xử lý. Khi self-invocation bỏ qua interceptor, các thuộc tính riêng trên method được gọi không tạo hiệu lực ở lần gọi đó.
+are all metadata processed by the transaction interceptor. When self-invocation skips the interceptor, the called method's own attributes have no effect on that call.
 
-Ví dụ, nếu method ngoài đang chạy trong transaction ghi, method nội bộ có `@Transactional(readOnly = true)` không tự chuyển transaction hiện tại thành read-only. Ngược lại, nếu method ngoài không có transaction, annotation read-only trên method nội bộ cũng không mở transaction.
+For example, if the outer method is running in a write transaction, an internal method annotated with `@Transactional(readOnly = true)` does not convert the active transaction to read-only. Conversely, if the outer method has no transaction, a read-only annotation on an internal method does not open a transaction either.
 
-### Các propagation yêu cầu transaction có thể không được kiểm tra
+### Propagations Requiring Transaction Checks May Not Be Enforced
 
-`MANDATORY` và `NEVER` là những ví dụ dễ thấy. Khi gọi qua proxy, Spring kiểm tra sự hiện diện của transaction theo propagation. Khi self-invocation, interceptor không chạy nên các kiểm tra này cũng bị bỏ qua.
+`MANDATORY` and `NEVER` are clear examples. When called through a proxy, Spring checks for an existing transaction according to propagation. With self-invocation, the interceptor does not run, so these checks are skipped as well.
 
-Không nên dùng annotation trên method nội bộ như một cơ chế kiểm tra bắt buộc nếu mọi đường gọi đều nằm trong cùng class.
+Do not rely on an annotation on an internal method as an enforcement check if all call paths remain inside the same class.
 
-## 5. Tách service thành bean riêng là cách sửa rõ ràng nhất
+## 5. Extracting a Service into a Separate Bean Is the Clearer Fix
 
-Một cách thiết kế phổ biến là đưa công việc cần transaction riêng sang một Spring bean khác. Khi đó, service gọi qua dependency được inject và lời gọi đi qua proxy của bean cộng tác.
+A common design pattern is moving work that requires its own transaction into another Spring bean. The service then calls through an injected dependency, and the call goes through the collaborator bean's proxy.
 
 ```java
 @Service
@@ -199,7 +199,7 @@ public class OrderService {
 }
 ```
 
-Bean xử lý tồn kho:
+The bean handling inventory:
 
 ```java
 @Service
@@ -213,15 +213,15 @@ public class InventoryService {
 
     @Transactional
     public void reserve(Order order) {
-        // Kiểm tra và cập nhật tồn kho.
+        // Check and update inventory.
         inventoryRepository.reserveFor(order);
     }
 }
 ```
 
-Với propagation mặc định `REQUIRED`, `InventoryService.reserve()` tham gia transaction của `OrderService.checkout()` nếu cả hai dùng cùng transaction manager Neo4j. Nếu một thao tác thất bại và exception làm transaction rollback, các thay đổi trong cùng transaction được rollback cùng nhau.
+With the default `REQUIRED` propagation, `InventoryService.reserve()` joins `OrderService.checkout()`'s transaction if both use the same Neo4j transaction manager. If one operation fails and an exception rolls back the transaction, changes within that same transaction roll back together.
 
-Nếu nghiệp vụ cần transaction độc lập, có thể đặt `REQUIRES_NEW` trên method của bean cộng tác:
+If the business workflow needs an independent transaction, place `REQUIRES_NEW` on the collaborator bean's method:
 
 ```java
 @Transactional(propagation = Propagation.REQUIRES_NEW)
@@ -230,15 +230,15 @@ public void writeIndependentAudit(Order order) {
 }
 ```
 
-Lúc này, lời gọi từ bean khác đi qua proxy của `InventoryService` hoặc `AuditService`, nên propagation được xử lý. Cần nhớ rằng transaction độc lập có thể commit dù transaction bên ngoài rollback. Chỉ dùng `REQUIRES_NEW` khi nghiệp vụ thực sự cần tính độc lập đó; nếu mọi thay đổi phải nguyên tử cùng nhau, hãy dùng `REQUIRED`.
+Now the call from the other bean passes through the proxy of `InventoryService` or `AuditService`, so propagation is processed. Remember that an independent transaction can commit even if the outer transaction rolls back. Only use `REQUIRES_NEW` when the business logic truly requires that independence; if all changes must be atomic together, use `REQUIRED`.
 
-Việc tách bean cũng làm rõ trách nhiệm: service điều phối use case, service cộng tác sở hữu một nhóm thao tác nghiệp vụ riêng. Đây thường là cách dễ đọc và dễ kiểm thử nhất.
+Splitting beans also clarifies responsibilities: one service coordinates the use case, while the collaborator service owns a distinct group of business operations. This is usually the easiest approach to read and test.
 
-## 6. Dùng TransactionTemplate khi cần ranh giới tường minh
+## 6. Using TransactionTemplate When Explicit Boundaries Are Needed
 
-Nếu không muốn tách một đoạn xử lý thành bean riêng, có thể dùng `TransactionTemplate`. Đây là API lập trình cho transaction; callback được chạy trong transaction do template quản lý nên không phụ thuộc vào self-invocation.
+If you do not want to extract a processing block into a separate bean, you can use `TransactionTemplate`. This is a programmatic transaction API; the callback executes in a transaction managed by the template, so it does not depend on self-invocation.
 
-Cấu hình template với transaction manager Neo4j:
+Configuring the template with the Neo4j transaction manager:
 
 ```java
 @Configuration
@@ -252,9 +252,9 @@ public class TransactionConfiguration {
 }
 ```
 
-Nếu ứng dụng có nhiều transaction manager, hãy inject đúng bean quản lý Neo4j thay vì dùng một tham số không phân biệt. Trong ví dụ trên giả định chỉ có một `PlatformTransactionManager` phù hợp.
+If the application has multiple transaction managers, inject the specific bean managing Neo4j rather than using an unqualified parameter. The example above assumes only one matching `PlatformTransactionManager` exists.
 
-Sử dụng trong service:
+Using it in a service:
 
 ```java
 @Service
@@ -282,23 +282,23 @@ public class OrderService {
 }
 ```
 
-Các thao tác trong callback tham gia cùng transaction được template mở. Nếu callback ném unchecked exception hoặc đánh dấu rollback-only, transaction được rollback theo quy tắc của Spring.
+Operations inside the callback join the same transaction opened by the template. If the callback throws an unchecked exception or sets rollback-only, the transaction rolls back according to Spring's rules.
 
-Có thể cấu hình propagation, isolation hoặc timeout trên chính template trước khi thực thi. Cách này phù hợp khi transaction boundary là một phần của thuật toán và cần được điều khiển ngay tại vị trí gọi.
+Propagation, isolation, or timeout can be configured on the template itself before execution. This approach fits when the transaction boundary is part of an algorithm and must be controlled right at the call site.
 
-## 7. Self-injection và AopContext: biết để đánh giá, không phải lựa chọn đầu tiên
+## 7. Self-Injection and AopContext: Know How to Evaluate Them, Not as a First Choice
 
-Có những cách buộc lời gọi nội bộ quay qua proxy, nhưng chúng làm code phụ thuộc mạnh hơn vào cơ chế AOP.
+There are ways to force internal calls back through a proxy, but they couple code more tightly to AOP mechanics.
 
-### Inject proxy của chính bean
+### Injecting the Bean's Own Proxy
 
-Một số ứng dụng inject proxy của chính bean qua một tham chiếu lazy hoặc provider rồi gọi method trên tham chiếu đó. Khi lời gọi đi qua proxy, interceptor có thể chạy.
+Some applications inject the bean's own proxy via a lazy reference or provider and invoke methods on that reference. Because the call goes through the proxy, the interceptor can run.
 
-Tuy nhiên, self-injection tạo quan hệ phụ thuộc vòng về mặt khái niệm, dễ gây nhầm lẫn giữa object đích và proxy, và làm khó kiểm thử. Constructor self-injection còn có thể gây vấn đề khởi tạo vòng. Nếu cần tách ranh giới transaction, một collaborator bean riêng thường dễ hiểu hơn.
+However, self-injection introduces a conceptual circular dependency, blurs the distinction between target object and proxy, and complicates testing. Constructor self-injection can also cause circular initialization issues. When transaction boundaries need to be separated, a dedicated collaborator bean is usually easier to understand.
 
-### Dùng AopContext.currentProxy()
+### Using AopContext.currentProxy()
 
-Spring có thể expose proxy hiện tại để code lấy proxy rồi gọi lại:
+Spring can expose the current proxy so code can retrieve it and call back through it:
 
 ```java
 @EnableAspectJAutoProxy(exposeProxy = true)
@@ -314,15 +314,15 @@ public void checkout(Order order) {
 }
 ```
 
-Cách này gắn business code với Spring AOP và chỉ hoạt động khi proxy được expose trong lời gọi hiện tại. Nếu method không được gọi qua proxy, `currentProxy()` không có proxy để trả về. Vì vậy, đây thường là giải pháp cuối cùng khi không thể thay đổi cấu trúc bean.
+This ties business code to Spring AOP and only works when the proxy is exposed for the current call. If the method was not invoked through a proxy, `currentProxy()` has no proxy to return. Therefore, this is typically a last resort when bean structure cannot be changed.
 
-Không nên dùng `AopContext.currentProxy()` như cách mặc định để sửa mọi self-invocation. Hãy ưu tiên tách trách nhiệm hoặc dùng `TransactionTemplate`.
+Do not use `AopContext.currentProxy()` as the default fix for every self-invocation. Prefer separating responsibilities or using `TransactionTemplate`.
 
-## 8. AspectJ mode có thể intercept self-invocation
+## 8. AspectJ Mode Can Intercept Self-Invocation
 
-Proxy mode chỉ intercept lời gọi đi qua proxy. Spring cũng hỗ trợ transaction aspect dùng AspectJ weaving. Khi aspect được weave vào bytecode, advice có thể áp dụng cho lời gọi nội bộ trong cùng object.
+Proxy mode only intercepts calls going through a proxy. Spring also supports transaction aspects via AspectJ weaving. When the aspect is woven into bytecode, advice can apply to internal calls within the same object.
 
-Cấu hình transaction management có thể chọn AspectJ mode:
+Transaction management configuration can choose AspectJ mode:
 
 ```java
 @Configuration
@@ -331,55 +331,55 @@ public class TransactionConfiguration {
 }
 ```
 
-Cách này cần dependency và cấu hình weaving tương ứng, chẳng hạn Spring Aspects cùng compile-time weaving hoặc load-time weaving. Chỉ đổi thuộc tính `mode` mà không cấu hình weaving sẽ không tự làm self-invocation hoạt động.
+This approach requires the corresponding dependencies and weaving configuration, such as Spring Aspects with compile-time weaving or load-time weaving. Simply changing the `mode` attribute without configuring weaving will not make self-invocation work automatically.
 
-AspectJ mode phù hợp với hệ thống đã sử dụng weaving hoặc có yêu cầu AOP áp dụng cả lời gọi nội bộ trên diện rộng. Với ứng dụng SDN thông thường, proxy mode và thiết kế bean rõ ràng thường đơn giản hơn.
+AspectJ mode fits systems already using weaving or requiring AOP across internal calls on a broad scale. For typical SDN applications, proxy mode and clean bean design are usually simpler.
 
-## 9. JDK proxy, class-based proxy và visibility của method
+## 9. JDK Proxies, Class-Based Proxies, and Method Visibility
 
-Spring AOP có thể tạo proxy theo hai cách chính:
+Spring AOP can create proxies in two primary ways:
 
-| Loại proxy | Cách hoạt động | Điều cần chú ý |
+| Proxy Type | How It Works | What to Watch Out For |
 |---|---|---|
-| JDK dynamic proxy | Tạo object proxy triển khai các interface của bean | Lời gọi cần đi qua method được khai báo trên interface |
-| Class-based proxy (CGLIB) | Tạo lớp con của class bean để override method | Class và method cần được phép override; private/final method không thể được intercept theo cách này |
+| JDK dynamic proxy | Creates a proxy object implementing the bean's interfaces | Calls must go through methods declared on an interface |
+| Class-based proxy (CGLIB) | Creates a subclass of the bean class to override methods | The class and methods must be overridable; private/final methods cannot be intercepted this way |
 
-Với JDK proxy, caller cần gọi method được expose trên interface thông qua proxy interface. Có thể đặt `@Transactional` trên method của implementation; Spring transaction infrastructure có thể tra metadata trên class đích. Để tương thích tốt giữa proxy mode và AspectJ mode, nên đặt annotation trên method của class implementation thay vì chỉ đặt trên interface.
+With a JDK proxy, callers must invoke methods exposed on the interface through the interface proxy. `@Transactional` can be placed on the implementation's methods; Spring's transaction infrastructure can inspect metadata on the target class. For good compatibility between proxy mode and AspectJ mode, place the annotation on the implementation class's methods rather than only on the interface.
 
-Với class-based proxy, class không được `final`; method không được `final` hoặc `private`. Các phiên bản Spring hiện đại hỗ trợ thêm method protected và package-visible trong class-based proxy, nhưng public method vẫn là lựa chọn dễ tương thích nhất giữa các cấu hình proxy và phiên bản.
+With a class-based proxy, the class must not be `final`; methods must not be `final` or `private`. Modern Spring versions also support protected and package-visible methods in class-based proxies, but public methods remain the most portable choice across proxy configurations and versions.
 
-Để tránh khác biệt giữa môi trường, hãy ưu tiên:
+To avoid differences across environments, prefer:
 
-- Đặt `@Transactional` trên method public của service.
-- Gọi service qua bean được Spring inject.
-- Không tạo service bằng `new`.
-- Không gọi method transactional từ constructor hoặc phương thức khởi tạo trước khi proxy sẵn sàng.
-- Không đánh dấu class/method final nếu cấu hình cần class-based proxy.
+- Placing `@Transactional` on public service methods.
+- Invoking services through Spring-injected beans.
+- Not instantiating services with `new`.
+- Not calling transactional methods from constructors or initialization methods before the proxy is ready.
+- Not marking classes/methods `final` when class-based proxies are needed.
 
-Annotation đặt trên private method hoặc method final không thể tự làm cho lời gọi nội bộ đi qua proxy. Thay đổi visibility cũng không giải quyết được bản chất self-invocation.
+Placing the annotation on a private method or final method cannot force an internal call to go through a proxy. Changing visibility alone does not solve the fundamental nature of self-invocation either.
 
-## 10. Những nguyên nhân khác khiến transaction không được áp dụng
+## 10. Other Reasons Why Transactions Are Not Applied
 
-Self-invocation là nguyên nhân phổ biến, nhưng không phải nguyên nhân duy nhất.
+Self-invocation is a common cause, but not the only one.
 
-| Dấu hiệu | Nguyên nhân có thể | Cách kiểm tra |
+| Symptom | Possible Cause | How to Check |
 |---|---|---|
-| Method có annotation nhưng không mở transaction | Bean không được Spring quản lý | Kiểm tra bean được inject từ container hay được tạo bằng `new` |
-| Chỉ lời gọi từ class khác có transaction | Self-invocation | Kiểm tra lời gọi có đi qua proxy không |
-| Method private/final không được intercept | Giới hạn proxy | Dùng method có thể proxy và gọi qua bean |
-| Annotation không có hiệu lực ở ứng dụng tự cấu hình | Chưa bật transaction management | Kiểm tra `@EnableTransactionManagement` hoặc auto-configuration |
-| Transaction mở nhưng query chạy ở database khác | Chọn sai transaction manager | Chỉ rõ transaction manager quản lý Neo4j |
-| Một số thao tác commit riêng lẻ | Repository operation có transaction riêng hoặc service boundary không bao trùm | Kiểm tra transaction context và nơi đặt annotation |
-| Exception xảy ra nhưng dữ liệu vẫn commit | Exception không kích hoạt rollback theo mặc định hoặc đã bị bắt | Kiểm tra loại exception và rollback rules |
-| Annotation class-level không như mong muốn | Method-level override hoặc proxy type | Kiểm tra metadata trên class và method |
+| Method has the annotation but opens no transaction | Bean is not managed by Spring | Check whether the bean is injected from the container or created with `new` |
+| Only calls from other classes have transactions | Self-invocation | Check whether the call passes through a proxy |
+| Private/final method is not intercepted | Proxy limitation | Use a proxiable method and call through the bean |
+| Annotation has no effect in manually configured app | Transaction management not enabled | Check `@EnableTransactionManagement` or auto-configuration |
+| Transaction opens but queries run on another database | Wrong transaction manager selected | Explicitly specify the transaction manager managing Neo4j |
+| Some operations commit individually | Repository operations have separate transactions or service boundary does not cover them | Check transaction context and where annotations are placed |
+| Exception occurs yet data still commits | Exception does not trigger rollback by default or was caught | Check exception type and rollback rules |
+| Class-level annotation behaves unexpectedly | Method-level override or proxy type | Inspect metadata on both class and method |
 
-Với SDN, transaction manager cần quản lý đúng tài nguyên Neo4j. Nếu ứng dụng chỉ có một transaction manager, `@Transactional` thường đủ để Spring chọn manager đó. Nếu có thêm JPA/JDBC hoặc nhiều database, hãy chỉ định manager theo tên bean thực tế, ví dụ thuộc tính `transactionManager` của `@Transactional`.
+With SDN, the transaction manager must manage the proper Neo4j resources. If the application has only one transaction manager, `@Transactional` is usually enough for Spring to select it. If JPA/JDBC or multiple databases are also present, specify the manager by its actual bean name, such as the `transactionManager` attribute of `@Transactional`.
 
-## 11. Transaction không rollback: kiểm tra rollback rules
+## 11. Transaction Does Not Roll Back: Checking Rollback Rules
 
-Mặc định, Spring rollback transaction khi method ném `RuntimeException` hoặc `Error` ra khỏi ranh giới được interceptor quản lý. Checked exception không tự động kích hoạt rollback theo quy tắc mặc định; ứng dụng có thể thay đổi chính sách mặc định ở cấp transaction management trong các phiên bản Spring hỗ trợ cấu hình rollback cho mọi exception.
+By default, Spring rolls back a transaction when a method throws a `RuntimeException` or `Error` out of the interceptor-managed boundary. Checked exceptions do not automatically trigger rollback under default rules; applications can change the default policy at the transaction management level in Spring versions supporting rollback configuration for all exceptions.
 
-Ví dụ:
+Example:
 
 ```java
 @Transactional
@@ -389,7 +389,7 @@ public void createOrder(Order order) throws IOException {
 }
 ```
 
-Với checked exception như `IOException`, transaction mặc định có thể commit thay vì rollback. Nếu nghiệp vụ yêu cầu rollback, khai báo rõ:
+With a checked exception like `IOException`, the default transaction may commit instead of rolling back. If the business logic requires rollback, declare it explicitly:
 
 ```java
 @Transactional(rollbackFor = IOException.class)
@@ -399,20 +399,20 @@ public void createOrder(Order order) throws IOException {
 }
 ```
 
-Cũng cần lưu ý rằng nếu method bắt exception rồi không ném tiếp, interceptor nhìn thấy method kết thúc bình thường và có thể commit. Nếu muốn rollback sau khi đã bắt lỗi, có thể ném lại exception phù hợp hoặc đánh dấu transaction rollback-only qua cơ chế transaction status tương ứng.
+Also note that if the method catches an exception and does not rethrow it, the interceptor sees the method complete normally and may commit. If you want rollback after catching an error, rethrow an appropriate exception or mark the transaction as rollback-only through the corresponding transaction status mechanism.
 
-Phân biệt hai nhóm nguyên nhân:
+Distinguish two categories of causes:
 
-- **Transaction không được mở:** thường liên quan proxy, self-invocation, bean lifecycle hoặc transaction manager.
-- **Transaction có mở nhưng không rollback:** thường liên quan loại exception, rollback rule, exception bị bắt hoặc transaction đã bị đánh dấu trạng thái khác.
+- **Transaction was not opened:** usually related to proxies, self-invocation, bean lifecycle, or transaction manager.
+- **Transaction opened but did not roll back:** usually related to exception type, rollback rules, caught exceptions, or the transaction being marked with another state.
 
-## 12. Kiểm thử self-invocation và transaction boundary
+## 12. Testing Self-Invocation and Transaction Boundaries
 
-Một unit test gọi trực tiếp `new OrderService(...)` không kiểm tra được proxy transaction của Spring. Cần integration test khởi tạo application context để lời gọi đi qua bean proxy và có transaction manager thật hoặc test infrastructure tương ứng.
+A unit test calling `new OrderService(...)` directly does not test Spring's proxy transactions. You need an integration test that boots the application context so calls pass through the bean proxy with a real transaction manager or matching test infrastructure.
 
-Có thể kiểm tra self-invocation bằng cách quan sát propagation. Ví dụ, outer method mở transaction, inner method được đánh dấu `REQUIRES_NEW` và gọi nội bộ. Nếu inner method thực sự đi qua proxy, transaction bên ngoài sẽ bị suspend trong thời gian inner method chạy. Nếu self-invocation bypass proxy, cả hai thao tác dùng transaction ngoài.
+Self-invocation can be tested by observing propagation. For instance, the outer method opens a transaction, and the inner method is marked `REQUIRES_NEW` and invoked internally. If the inner method truly went through a proxy, the outer transaction would be suspended while the inner method ran. If self-invocation bypasses the proxy, both operations use the outer transaction.
 
-Khung kiểm thử:
+Test skeleton:
 
 ```java
 @SpringBootTest
@@ -425,73 +425,73 @@ class TransactionProxyTest {
     void shouldInvokeServiceThroughSpringProxy() {
         assertTrue(AopUtils.isAopProxy(orderService));
 
-        // Gọi use case từ bean đã inject.
-        // Xác nhận trạng thái graph sau commit hoặc rollback.
+        // Call use case from injected bean.
+        // Verify graph state after commit or rollback.
     }
 }
 ```
 
-Để kiểm thử hành vi rollback thực tế với Neo4j:
+To test real rollback behavior with Neo4j:
 
-1. Tạo dữ liệu ban đầu trong test.
-2. Gọi service method qua bean đã inject.
-3. Cho method ném unchecked exception sau khi đã ghi nhiều thay đổi.
-4. Đọc lại graph bằng một transaction mới.
-5. Xác nhận tất cả thay đổi thuộc transaction đã rollback.
-6. Viết test riêng cho checked exception có và không có `rollbackFor`.
-7. Viết test riêng cho `REQUIRES_NEW` để xác nhận transaction độc lập có commit khi transaction ngoài rollback, nếu đó là hành vi mong muốn.
+1. Create initial test data.
+2. Call the service method through the injected bean.
+3. Have the method throw an unchecked exception after writing multiple changes.
+4. Re-read the graph in a new transaction.
+5. Verify all changes belonging to the transaction rolled back.
+6. Write dedicated tests for checked exceptions with and without `rollbackFor`.
+7. Write dedicated tests for `REQUIRES_NEW` to verify the independent transaction commits when the outer transaction rolls back, if that is the desired behavior.
 
-Nếu cần kiểm tra self-invocation cụ thể, có thể ghi lại transaction identity hoặc dùng callback/hook test để quan sát transaction context trong outer và inner method. Tránh chỉ assert rằng method đã chạy; điều cần chứng minh là interceptor áp dụng đúng propagation và graph có trạng thái đúng sau commit/rollback.
+If specifically verifying self-invocation, you can record transaction identity or use a test callback/hook to observe the transaction context in the outer and inner methods. Avoid asserting only that the method ran; what must be proved is that the interceptor applied the right propagation and the graph has the right state after commit/rollback.
 
-## 13. Quy trình chẩn đoán khi @Transactional không có hiệu lực
+## 13. Diagnostic Process When @Transactional Has No Effect
 
-Khi thấy dữ liệu commit từng phần hoặc propagation không đúng, hãy kiểm tra theo trình tự:
+When observing partial commits or incorrect propagation, check in order:
 
-1. **Xác nhận bean:** service có được tạo bởi Spring và được inject từ container không?
-2. **Xác nhận proxy:** bean có phải proxy trong cấu hình đang chạy không?
-3. **Xác nhận đường gọi:** caller có gọi qua proxy hay method đang tự gọi bằng `this`?
-4. **Xác nhận method:** method có visibility và modifier phù hợp với loại proxy không?
-5. **Xác nhận transaction manager:** manager được chọn có phải manager Neo4j không?
-6. **Xác nhận propagation:** transaction hiện có là gì, và method cần tham gia, tạo mới hay từ chối transaction?
-7. **Xác nhận rollback rule:** exception là checked hay unchecked, có bị bắt trong method không?
-8. **Xác nhận repository:** repository method có transaction mặc định riêng khiến quan sát bên ngoài dễ gây nhầm không?
-9. **Xác nhận test:** trạng thái graph có được đọc lại sau khi transaction kết thúc không?
+1. **Verify the bean:** Is the service created by Spring and injected from the container?
+2. **Verify the proxy:** Is the bean actually a proxy under the running configuration?
+3. **Verify the call path:** Did the caller invoke through the proxy, or is the method calling itself via `this`?
+4. **Verify the method:** Does the method have visibility and modifiers compatible with the proxy type?
+5. **Verify the transaction manager:** Is the selected manager the Neo4j manager?
+6. **Verify propagation:** What transaction currently exists, and should the method join, create a new one, or reject it?
+7. **Verify rollback rules:** Is the exception checked or unchecked, and was it caught inside the method?
+8. **Verify repositories:** Do repository methods have their own default transactions that make external observations misleading?
+9. **Verify tests:** Is graph state re-read after the transaction finishes?
 
-Không nên sửa bằng cách thêm `@Transactional` lên mọi method. Hãy xác định đúng ranh giới nghiệp vụ cần atomicity, sau đó đặt annotation tại method được gọi qua proxy hoặc dùng API transaction tường minh.
+Do not fix this by adding `@Transactional` to every method. Identify the exact business boundary requiring atomicity, then place the annotation on the method invoked through a proxy or use a programmatic transaction API.
 
-## 14. Lỗi thường gặp
+## 14. Common Mistakes
 
-| Lỗi | Nguyên nhân | Cách xử lý |
+| Mistake | Cause | Resolution |
 |---|---|---|
-| Gọi `this.inner()` rồi mong `REQUIRES_NEW` hoạt động | Self-invocation bypass proxy | Tách inner method sang bean khác hoặc dùng TransactionTemplate |
-| Method bên trong có annotation nhưng không mở transaction | Không có lời gọi qua proxy | Gọi từ bean khác hoặc chuyển ranh giới transaction ra ngoài |
-| Nghĩ self-invocation luôn chạy ngoài mọi transaction | Bỏ qua transaction đang tồn tại | Phân biệt interceptor của inner method với transaction context của outer method |
-| Dùng `@Transactional` trên private method | Proxy không intercept private method | Đặt transaction boundary trên method phù hợp được gọi qua proxy |
-| Service tạo bằng `new` | Object không được Spring proxy | Inject bean từ application context |
-| Dùng `REQUIRES_NEW` nhưng muốn mọi thay đổi rollback cùng nhau | Transaction độc lập có thể commit riêng | Dùng `REQUIRED` nếu cần atomicity chung |
-| Bắt exception rồi trả về bình thường | Interceptor không thấy lỗi để rollback theo mặc định | Ném lại exception hoặc đánh dấu rollback-only |
-| Checked exception không rollback | Quy tắc mặc định chủ yếu rollback RuntimeException/Error | Khai báo `rollbackFor` phù hợp |
-| Có nhiều transaction manager nhưng không chỉ định | Method có thể dùng manager không quản lý Neo4j | Chỉ rõ manager Neo4j theo cấu hình ứng dụng |
-| Chỉ đổi sang AspectJ mode mà không bật weaving | Aspect không được weave vào class | Cấu hình dependency và compile/load-time weaving đầy đủ |
+| Calling `this.inner()` and expecting `REQUIRES_NEW` to work | Self-invocation bypasses proxy | Move the inner method to another bean or use TransactionTemplate |
+| Inner method is annotated yet opens no transaction | Call does not go through proxy | Call from another bean or move the transaction boundary outward |
+| Thinking self-invocation always runs outside all transactions | Overlooking an existing transaction | Distinguish the inner method's interceptor from the outer method's transaction context |
+| Placing `@Transactional` on private methods | Proxies do not intercept private methods | Place transaction boundaries on suitable methods invoked through a proxy |
+| Instantiating a service with `new` | Object is not proxied by Spring | Inject the bean from the application context |
+| Using `REQUIRES_NEW` when wanting all changes to roll back together | Independent transaction can commit on its own | Use `REQUIRED` when shared atomicity is needed |
+| Catching an exception and returning normally | Interceptor sees no error to roll back by default | Rethrow the exception or mark rollback-only |
+| Checked exception does not roll back | Default rules primarily roll back RuntimeException/Error | Declare an appropriate `rollbackFor` |
+| Multiple transaction managers exist without specifying one | Method may pick a manager not managing Neo4j | Specify the Neo4j manager explicitly per app configuration |
+| Switching to AspectJ mode without enabling weaving | Aspect is not woven into classes | Configure dependencies and compile/load-time weaving completely |
 
-## 15. Tự kiểm tra
+## 15. Self-Check
 
-1. Spring dùng thành phần nào để áp dụng `@Transactional` trong proxy mode?
-2. Vì sao lời gọi từ controller qua bean được inject có thể mở transaction?
-3. Self-invocation là gì và vì sao `this.method()` bỏ qua transaction interceptor?
-4. Khi method ngoài đã mở transaction, method trong bị self-invocation sẽ chạy trong transaction nào?
-5. Vì sao `Propagation.REQUIRES_NEW` trên method được gọi nội bộ không có tác dụng?
-6. JDK proxy và class-based proxy khác nhau ở cách intercept method nào?
-7. Vì sao method private hoặc final không phù hợp với class-based proxy?
-8. Khi nào nên tách method sang bean khác?
-9. `TransactionTemplate` giải quyết self-invocation bằng cách nào?
-10. AspectJ mode khác proxy mode ở điểm nào?
-11. Vì sao checked exception có thể không làm transaction rollback theo mặc định?
-12. Khi ứng dụng có nhiều transaction manager, cần kiểm tra điều gì?
+1. Which component does Spring use to apply `@Transactional` in proxy mode?
+2. Why can a call from a controller through an injected bean open a transaction?
+3. What is self-invocation and why does `this.method()` bypass the transaction interceptor?
+4. When the outer method has already opened a transaction, which transaction does a self-invoked inner method run in?
+5. Why does `Propagation.REQUIRES_NEW` on an internally called method have no effect?
+6. How do JDK proxies and class-based proxies differ in which methods they intercept?
+7. Why are private or final methods unsuitable for class-based proxies?
+8. When should a method be extracted into a separate bean?
+9. How does `TransactionTemplate` solve self-invocation?
+10. How does AspectJ mode differ from proxy mode?
+11. Why might checked exceptions not roll back a transaction by default?
+12. When an application has multiple transaction managers, what must be checked?
 
-Hãy tạo hai service cho nghiệp vụ đặt hàng và ghi audit. Cho service đặt hàng mở transaction, sau đó gọi service audit với propagation `REQUIRES_NEW`. Kiểm thử trường hợp transaction đặt hàng rollback nhưng audit vẫn commit. Tiếp theo chuyển lời gọi audit thành self-invocation trong cùng class và quan sát rằng `REQUIRES_NEW` không còn được áp dụng. Cuối cùng thử dùng `TransactionTemplate` để xác định ranh giới transaction tường minh.
+Create two services for order placement and audit logging. Have the order service open a transaction, then call the audit service with `REQUIRES_NEW` propagation. Test the case where the order transaction rolls back while the audit still commits. Next, turn the audit call into a self-invocation within the same class and observe that `REQUIRES_NEW` is no longer applied. Finally, try using `TransactionTemplate` to define an explicit transaction boundary.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Framework — Declarative Transaction Management](https://docs.spring.io/spring-framework/reference/data-access/transaction/declarative.html)
 - [Spring Framework — Understanding the Spring Transaction Abstraction](https://docs.spring.io/spring-framework/reference/data-access/transaction/strategies.html)

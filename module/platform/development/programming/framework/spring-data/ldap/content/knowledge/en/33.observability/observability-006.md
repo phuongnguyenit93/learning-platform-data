@@ -1,92 +1,92 @@
-# Kiểm tra readiness mà không tạo quá nhiều bind hoặc truy vấn
+# Checking Readiness Without Creating Excessive Binds or Queries
 
-## 1. Tình huống: một endpoint health có thể làm LDAP quá tải
+## 1. Scenario: A Health Endpoint Can Overload LDAP
 
-Trong module **SPRING_DATA_LDAP**, ứng dụng Java kết nối với directory bằng Spring Data LDAP (`LdapRepository`, Object-Directory Mapping) hoặc Spring LDAP (`LdapTemplate`, `ContextSource`). Những thao tác thường gặp gồm tra cứu DN, tìm kiếm theo LDAP filter, đọc các thuộc tính theo `objectClass`/schema, thêm sửa xóa entry và xác thực người dùng.
+In the **SPRING_DATA_LDAP** module, Java applications connect to a directory using Spring Data LDAP (`LdapRepository`, Object-Directory Mapping) or Spring LDAP (`LdapTemplate`, `ContextSource`). Common operations include DN lookups, LDAP filter searches, reading attributes per `objectClass`/schema, adding/modifying/deleting entries, and authenticating users.
 
-Khi triển khai Spring Boot trên Kubernetes, người vận hành cần biết **pod có sẵn sàng nhận request mới không**. Một cách làm thiếu cân nhắc là để mỗi lời gọi HTTP `/actuator/health/readiness` tạo một kết nối LDAP mới, bind bằng tài khoản dịch vụ, rồi thực hiện tìm kiếm `(objectClass=*)` trên toàn directory.
+When deploying Spring Boot on Kubernetes, operators need to know **whether a pod is ready to receive new requests**. A thoughtless approach is letting every HTTP `/actuator/health/readiness` call open a new LDAP connection, bind with the service account, and run an `(objectClass=*)` search across the entire directory.
 
-Ví dụ, hệ thống có **120 pod** và kubelet gọi readiness mỗi **10 giây**. Nếu mỗi request health chạm LDAP đúng một lần, tổng tải bổ sung xấp xỉ:
+For example, suppose a system has **120 pods** and kubelet probes readiness every **10 seconds**. If every health request touches LDAP once, the extra load is roughly:
 
 ```text
-120 pod / 10 giây = 12 readiness HTTP request/giây
+120 pods / 10 seconds = 12 readiness HTTP requests/second
 
-Mỗi readiness request:
-  tạo LDAP context -> TLS/Bind (tùy pooling)
-                   -> LDAP Search
-                   -> đóng/trả context
+Each readiness request:
+  create LDAP context -> TLS/Bind (depends on pooling)
+                      -> LDAP Search
+                      -> close/return context
 
-=> Có thể thêm khoảng 12 chu kỳ kiểm tra LDAP/giây,
-   chưa tính kiểm tra từ load balancer, monitoring hoặc con người.
+=> Can add roughly 12 LDAP check cycles/second,
+   not counting checks from load balancers, monitoring, or humans.
 ```
 
-Lưu ý **12 request/giây là mức trung bình minh họa**, không phải phép đo bắt buộc: probe có thể đến thành cụm, nhiều endpoint cùng kiểm tra và mức tái sử dụng connection khác nhau. Trong sự cố LDAP, các request health bị timeout sẽ đồng thời giữ thread, tạo retry và làm trầm trọng thêm quá tải.
+Note that **12 requests/second is an illustrative average**, not a strict measurement: probes can arrive in bursts, multiple endpoints may run checks, and connection reuse varies. During an LDAP incident, timing-out health requests simultaneously hold threads, trigger retries, and worsen overload.
 
-**Bài toán thực sự:** kiểm tra được tình trạng phục vụ của ứng dụng, biết khi nào LDAP không thể dùng, nhưng **không biến hệ thống giám sát thành nguồn lưu lượng LDAP đáng kể**.
+**The real problem:** verify the application's serving readiness and detect when LDAP is unusable, yet **avoid turning the monitoring system into a significant source of LDAP traffic**.
 
-### Kết quả học tập
+### Learning Outcomes
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **liveness**, **readiness**, **startup** và **dependency health**.
-2. Hiểu Spring Boot Actuator `LdapHealthIndicator` và vì sao readiness mặc định không nên gọi mọi phụ thuộc ngoài.
-3. Lựa chọn giữa readiness **chỉ dựa trạng thái ứng dụng** và readiness **phụ thuộc tín hiệu LDAP được làm mới định kỳ**.
-4. Triển khai một `HealthIndicator` đọc **snapshot đã cache**, không tạo Bind/Search trên từng HTTP request.
-5. Thiết kế một kiểm tra LDAP nhỏ: DN cố định, scope hẹp, một vài attribute, identity quyền tối thiểu, timeout có giới hạn.
-6. Tính ngân sách probe theo số pod, chu kỳ và pooling; giám sát chi phí thực tế bằng metrics.
-7. Kiểm thử outage, timeout, stale sample, nhiều request đồng thời, lỗi ACL/TLS và khả năng phục hồi.
+1. Distinguish **liveness**, **readiness**, **startup**, and **dependency health**.
+2. Understand Spring Boot Actuator `LdapHealthIndicator` and why default readiness should not call every external dependency.
+3. Choose between readiness **based solely on application state** and readiness **depending on periodically refreshed LDAP signals**.
+4. Implement a `HealthIndicator` reading a **cached snapshot**, generating zero Bind/Search calls per HTTP request.
+5. Design a minimal LDAP check: fixed DN, narrow scope, a couple of attributes, least-privilege identity, bounded timeouts.
+6. Budget probes by pod count, interval, and pooling; monitor actual cost with metrics.
+7. Test outages, timeouts, stale samples, high concurrency, ACL/TLS failures, and recovery.
 
-## 2. Bốn loại tín hiệu thường bị nhầm
+## 2. Four Commonly Confused Signal Types
 
-| Tín hiệu | Câu hỏi cần trả lời | Hành động phổ biến | Có nên truy vấn LDAP mỗi lần? |
+| Signal | Question to Answer | Typical Action | Should It Query LDAP Every Time? |
 | --- | --- | --- | --- |
-| **Liveness** | Tiến trình này còn hoạt động đúng và có cần khởi động lại không? | Kubelet khởi động lại container khi thất bại đủ ngưỡng. | **Không.** LDAP là phụ thuộc ngoài; restart hàng loạt thường không sửa được LDAP. |
-| **Readiness** | Instance này hiện có nên nhận lưu lượng mới không? | Kubernetes ngừng đưa pod vào tập endpoint phục vụ. | **Không mặc định.** Chỉ bổ sung tín hiệu LDAP nếu nó thực sự quyết định khả năng phục vụ. |
-| **Startup** | Ứng dụng đã qua giai đoạn khởi tạo chưa? | Cho ứng dụng thêm thời gian khởi động trước khi liveness bắt đầu được xét. | Thường không cần poll directory ở mỗi lần startup probe. |
-| **Dependency health** | LDAP endpoint, bind, một entry ổn định hoặc truy vấn nghiệp vụ có hoạt động không? | Alert, dashboard, điều tra, có thể tác động readiness theo policy. | Có thể cần I/O, nhưng phải được **giới hạn tần suất và độ lớn**. |
+| **Liveness** | Is this process still running properly or does it need a restart? | Kubelet restarts the container after threshold failures. | **No.** LDAP is an external dependency; mass restarts rarely fix LDAP. |
+| **Readiness** | Should this instance receive new traffic right now? | Kubernetes removes the pod from serving endpoints. | **Not by default.** Add an LDAP signal only if it truly determines serving capability. |
+| **Startup** | Has the application finished initializing? | Gives the app extra startup time before liveness checks begin. | Usually no need to poll the directory on every startup probe. |
+| **Dependency health** | Are the LDAP endpoint, bind, a stable entry, or a business query working? | Alerts, dashboards, investigation, and policy-driven readiness impact. | May require I/O, but **frequency and size must be bounded**. |
 
-### 2.1. Liveness không nên phụ thuộc LDAP
+### 2.1. Liveness Should Not Depend on LDAP
 
-Giả sử LDAP server của tổ chức bị ngắt mạng trong vài phút nhưng ứng dụng web vẫn đang chạy tốt. Nếu `/actuator/health/liveness` thực hiện LDAP lookup và trả `DOWN`, Kubernetes có thể restart **mọi pod cùng lúc**. Những pod mới lại khởi tạo TLS, context và connection pool, khiến backend LDAP chịu thêm áp lực đúng lúc đang gặp sự cố.
+Suppose the organization's LDAP server loses network connectivity for a few minutes while the web application is otherwise healthy. If `/actuator/health/liveness` runs an LDAP lookup and returns `DOWN`, Kubernetes may restart **all pods simultaneously**. Those new pods then re-initialize TLS, contexts, and connection pools, putting extra load on the LDAP backend right during an outage.
 
-Spring Boot khuyến nghị **không đưa hệ thống ngoài vào liveness**. Liveness nên phản ánh trạng thái tiến trình JVM/ứng dụng, không phải mọi dependency.
+Spring Boot recommends **keeping external systems out of liveness**. Liveness should reflect JVM/application process health, not every dependency.
 
-### 2.2. Readiness không đồng nghĩa “mọi backend đều UP”
+### 2.2. Readiness Does Not Mean "Every Backend Is UP"
 
-Có hai trường hợp khác nhau:
+There are two distinct cases:
 
-- Ứng dụng là **API xác thực chỉ có thể trả kết quả khi LDAP hoạt động**: một lỗi LDAP kéo dài có thể khiến instance không đáp ứng được nhiệm vụ chính. Đưa một tín hiệu LDAP **đã giới hạn tải** vào readiness có thể phù hợp.
-- Ứng dụng là **cổng thông tin có cache, fallback và phần lớn API không cần LDAP**: cho tất cả pod `unready` khi LDAP lỗi có thể cắt đứt các chức năng vẫn phục vụ được. Trong trường hợp này, nên giữ readiness theo khả năng phục vụ cốt lõi và báo LDAP qua **dependency health/metrics** riêng.
+- The application is an **authentication API that can only respond when LDAP works**: a prolonged LDAP failure leaves the instance unable to fulfill its primary purpose. Gating readiness with a **load-bounded LDAP signal** can make sense.
+- The application is a **portal with caching, fallbacks, and most APIs not needing LDAP**: marking all pods `unready` when LDAP fails cuts off features that still work. Here, keep readiness tied to core serving health and report LDAP via **dedicated dependency health/metrics**.
 
-Ngay cả khi LDAP là phụ thuộc bắt buộc, nếu **mọi instance dùng chung một directory** và bạn làm toàn bộ pod unready khi LDAP outage, Kubernetes Service có thể không còn endpoint nhận lưu lượng. Điều đó không giải quyết sự cố shared dependency; cần đánh giá chính sách trả lỗi, circuit breaker, fallback và mục tiêu khả dụng của sản phẩm.
+Even when LDAP is mandatory, if **all instances share one directory** and you mark every pod unready during an LDAP outage, the Kubernetes Service may end up with zero endpoints. That does not solve a shared dependency outage; evaluate error-response policy, circuit breakers, fallbacks, and product availability targets.
 
-## 3. Spring Boot Actuator: mặc định nào cần nhớ?
+## 3. Spring Boot Actuator: Defaults to Remember
 
-Spring Boot Actuator cung cấp các health contributor, trong đó có **`LdapHealthIndicator`** để kiểm tra LDAP server được cấu hình khi điều kiện auto-configuration phù hợp. Global endpoint `/actuator/health` có thể tổng hợp contributor này cùng những contributor khác.
+Spring Boot Actuator provides health contributors, including **`LdapHealthIndicator`** to check the configured LDAP server when auto-configuration conditions match. The global `/actuator/health` endpoint can aggregate this contributor alongside others.
 
-Nhưng với Kubernetes probes, Spring Boot có **health groups chuyên biệt**:
+For Kubernetes probes, however, Spring Boot provides **dedicated health groups**:
 
 ```text
 /actuator/health
     |
-    +-- các contributor được cấu hình cho global health
-    |     (có thể gồm ldap, db, diskSpace, ...)
+    +-- contributors configured for global health
+    |     (may include ldap, db, diskSpace, ...)
     |
     +-- /actuator/health/liveness
-    |     thường dựa vào livenessState
+    |     typically based on livenessState
     |
     +-- /actuator/health/readiness
-          thường dựa vào readinessState
+          typically based on readinessState
 ```
 
-**Theo tài liệu Spring Boot, các external dependency health checks không tự động được đưa vào readiness group mặc định.** Vì vậy, không nên nói rằng mỗi readiness probe của Spring Boot mặc định đều bind LDAP. Nguy cơ xuất hiện khi:
+**Per Spring Boot documentation, external dependency health checks are not automatically included in the default readiness group.** Therefore, you should not claim that every default Spring Boot readiness probe binds to LDAP. Risk arises when:
 
-- Kubernetes gọi nhầm **`/actuator/health`** thay vì endpoint readiness riêng.
-- Cấu hình `readiness.include` chứa `ldap` hoặc một custom indicator trực tiếp làm LDAP I/O.
-- Một reverse proxy/monitoring kiểm tra global health quá thường xuyên.
-- Một custom readiness controller gọi `LdapRepository.findByUid` hoặc `ldapTemplate.search` trên từng HTTP request.
+- Kubernetes mistakenly calls **`/actuator/health`** instead of the dedicated readiness endpoint.
+- Configuration sets `readiness.include` to include `ldap` or a custom indicator doing direct LDAP I/O.
+- A reverse proxy/monitoring tool polls global health too frequently.
+- A custom readiness controller calls `LdapRepository.findByUid` or `ldapTemplate.search` on every HTTP request.
 
-### 3.1. Cấu hình đề xuất cho readiness thuần nội bộ
+### 3.1. Recommended Configuration for Purely Internal Readiness
 
 ```yaml
 management:
@@ -102,16 +102,16 @@ management:
         include: health
 ```
 
-Ý nghĩa:
+Meaning:
 
-- `management.endpoint.health.probes.enabled=true` chủ động bật nhóm health probes, kể cả ngoài môi trường Kubernetes khi cần.
-- `add-additional-paths=true` đưa `/livez` và `/readyz` ra **cổng HTTP ứng dụng chính**, hữu ích nếu management server chạy cổng riêng.
-- `show-details=never` tránh công khai chi tiết chẩn đoán; có thể cấu hình riêng cho nhóm hoặc phân quyền khi thực sự cần xem thông tin.
-- Không khai báo `readiness.include: ldap`, nên endpoint readiness **không chủ động truy cập LDAP** chỉ để đáp ứng probe.
+- `management.endpoint.health.probes.enabled=true` explicitly enables probe groups, even outside Kubernetes when needed.
+- `add-additional-paths=true` exposes `/livez` and `/readyz` on the **main application HTTP port**, useful when the management server runs on a separate port.
+- `show-details=never` avoids exposing diagnostic details publicly; configure group-specific visibility or authorization when details are genuinely needed.
+- `readiness.include: ldap` is omitted, so the readiness endpoint **does not actively hit LDAP** just to answer probes.
 
-Nếu `/actuator/health` vẫn chứa LDAP indicator, một monitoring system gọi global health liên tục có thể tiếp tục gây I/O. Cần kiểm tra **mọi consumer của health endpoint**, không chỉ kubelet.
+If `/actuator/health` still includes the LDAP indicator, a monitoring system polling global health frequently can still cause I/O. Audit **all consumers of health endpoints**, not only kubelet.
 
-### 3.2. Bật/tắt built-in LDAP health một cách có chủ ý
+### 3.2. Explicitly Enabling/Disabling Built-in LDAP Health
 
 ```yaml
 management:
@@ -120,40 +120,40 @@ management:
       enabled: false
 ```
 
-Cấu hình trên **tắt built-in LDAP health contributor** của Actuator khi không cần dùng nó trong global health. Nó **không tắt kết nối LDAP phục vụ nghiệp vụ**, và cũng không xóa các custom health indicators do ứng dụng tự khai báo.
+The configuration above **disables Actuator's built-in LDAP health contributor** when you do not want it in global health. It **does not disable business LDAP connections**, nor does it remove custom health indicators declared by the application.
 
-Nếu cần một health check LDAP chuyên sâu cho vận hành, có thể giữ contributor đó ở **một health group riêng** và chỉ cho hệ thống monitoring có tần suất thấp truy cập; đừng dùng nó làm liveness hay readiness mặc định mà chưa tính ngân sách. Chi tiết API và property cần được xác nhận với **phiên bản Spring Boot của dự án**.
+If operations needs a deeper LDAP health check, you can place that contributor in **a separate health group** polled at low frequency by authorized monitoring; never use it as liveness or default readiness without budgeting traffic. Verify API and property details against **your project's Spring Boot version**.
 
-## 4. Chọn chiến lược readiness theo mức phụ thuộc LDAP
+## 4. Choosing a Readiness Strategy Based on LDAP Dependency
 
-| Tình huống nghiệp vụ | Readiness khuyến nghị | Theo dõi LDAP |
+| Business Scenario | Recommended Readiness | LDAP Monitoring |
 | --- | --- | --- |
-| API có fallback/cache, các endpoint chính vẫn chạy khi LDAP mất kết nối. | `readinessState` hoặc tín hiệu nội bộ khác; **không gate trên LDAP**. | Health group/metric/alert riêng, tần suất thấp. |
-| API tra cứu directory bắt buộc cho **mọi** request phục vụ. | Cân nhắc gate readiness bằng **trạng thái LDAP đã cache và có TTL**. | Poll có giới hạn, đồng thời theo dõi lỗi thật của request. |
-| Một số endpoint cần LDAP, số khác không. | Không dễ quy về một readiness Boolean; ưu tiên giữ instance và xử lý lỗi theo route. | Metrics theo dependency/route; cân nhắc tách service nếu yêu cầu khác biệt lớn. |
-| Nhiều pod dùng chung một LDAP server. | Thận trọng với policy khiến **tất cả pod** bị loại khỏi Service. | Alert trung tâm, circuit breaker, rate limit, recovery. |
-| Mỗi pod có LDAP sidecar/endpoint riêng, lỗi chỉ ảnh hưởng pod đó. | Gating readiness theo tín hiệu cục bộ có thể có ích. | Poll nhẹ, phân biệt lỗi local và shared. |
+| API has fallback/cache; core endpoints still work when LDAP disconnects. | `readinessState` or other internal signals; **do not gate on LDAP**. | Dedicated health group/metrics/alerts at low frequency. |
+| Directory lookup API required for **every** served request. | Consider gating readiness with a **cached LDAP status with TTL**. | Bounded polling alongside real request error tracking. |
+| Some endpoints need LDAP while others do not. | Hard to collapse into one Boolean readiness; prefer keeping instances up and handling errors per route. | Per-dependency/route metrics; consider splitting services if requirements diverge sharply. |
+| Many pods share one LDAP server. | Be cautious with policies that remove **all pods** from the Service. | Central alerts, circuit breakers, rate limits, recovery checks. |
+| Each pod has its own LDAP sidecar/endpoint where failures are pod-local. | Gating readiness on local signals can help. | Lightweight polling, distinguishing local vs shared errors. |
 
-Đây là quyết định về **khả năng phục vụ**, không phải quyết định về việc directory có “đẹp” trong dashboard hay không.
+This is a **serving capability** decision, not a decision about making a directory look "green" on a dashboard.
 
-### 4.1. Hai kiến trúc mẫu
+### 4.1. Two Reference Architectures
 
-**Mẫu A — readiness nhẹ hoàn toàn:**
+**Pattern A — Completely lightweight readiness:**
 
 ```text
 kubelet --GET /readyz--> Spring Boot readinessState -> HTTP 200/503
                                   |
-                                  +-- không tạo LDAP connection
+                                  +-- creates no LDAP connections
 
-monitoring --định kỳ--> kiểm tra LDAP/metrics nghiệp vụ
+monitoring --periodically--> check LDAP / business metrics
 ```
 
-**Mẫu B — readiness đọc snapshot của probe nền:**
+**Pattern B — Readiness reading a background probe snapshot:**
 
 ```text
                                   +-------------------------+
                                   | background LDAP poll    |
-                                  | mỗi 30 giây (minh họa)  |
+                                  | every 30s (example)     |
                                   | 1 base-object lookup    |
                                   +-----------+-------------+
                                               |
@@ -164,104 +164,104 @@ monitoring --định kỳ--> kiểm tra LDAP/metrics nghiệp vụ
                                               |
 kubelet --GET /readyz--> readinessState + cached ldapReadiness
                              |
-                             +-- không bind/search tại mỗi GET
+                             +-- no bind/search per GET
 ```
 
-Trong mẫu B, **số HTTP readiness probe không còn quyết định trực tiếp số LDAP operations**. Tuy nhiên, mỗi pod vẫn có một poller; số LDAP calls vẫn tăng theo số bản sao. Khi số pod rất lớn, nên cân nhắc một dependency monitor dùng chung, kết hợp tín hiệu lỗi từ request thật hoặc một policy tính readiness không bắt buộc poll LDAP ở từng pod.
+In Pattern B, **the number of HTTP readiness probes no longer directly drives the number of LDAP operations**. However, every pod still runs a poller; LDAP calls still scale with replica count. When pod count is very high, consider a shared dependency monitor, combining real-request error signals, or a readiness policy that avoids per-pod LDAP polling.
 
-## 5. Chi phí thực của một LDAP readiness check
+## 5. True Cost of an LDAP Readiness Check
 
-Không được dùng `number of HTTP requests` làm số lượng LDAP Bind một cách máy móc. Một health check có thể dẫn đến nhiều loại công việc:
+Never mechanically treat `number of HTTP requests` as the number of LDAP Binds. A single health check can trigger multiple layers of work:
 
 ```text
 HealthIndicator.health()
    |
-   +-- tạo hoặc mượn DirContext
-   |      +-- DNS / TCP connection (nếu kết nối mới)
-   |      +-- TLS handshake       (nếu kết nối mới)
-   |      +-- LDAP Bind          (tùy provider/credential/pooling)
+   +-- create or borrow DirContext
+   |      +-- DNS / TCP connection (if new connection)
+   |      +-- TLS handshake        (if new connection)
+   |      +-- LDAP Bind            (depends on provider/credentials/pooling)
    |
    +-- LDAP Search / getAttributes / lookup
    |
-   +-- đóng context hoặc trả về pool
-          +-- validation query (nếu cấu hình kiểm tra trên return)
+   +-- close context or return to pool
+          +-- validation query (if configured to validate on return)
 ```
 
-Với Spring LDAP `LdapContextSource`, việc lấy context có thể cần một kết nối mới. Spring LDAP cũng có `PoolingContextSource` để giảm chi phí tạo kết nối, nhưng **pooling không làm search biến mất**; ngược lại, `testOnBorrow`, `testOnReturn` hay `testWhileIdle` có thể thực hiện thêm validation requests. Vì thế việc “bật pool rồi cứ probe nhiều” không phải phương án đủ.
+With Spring LDAP `LdapContextSource`, acquiring a context may open a new connection. Spring LDAP also offers `PoolingContextSource` to reduce connection creation cost, yet **pooling does not eliminate the search**; conversely, `testOnBorrow`, `testOnReturn`, or `testWhileIdle` can issue additional validation requests. Hence "enable pooling and probe aggressively" is not an adequate strategy.
 
-### 5.1. Công thức lập ngân sách
+### 5.1. Budgeting Formula
 
-Nếu:
+If:
 
-- `N` = số pod đang chạy;
-- `T` = số giây giữa các lần mỗi pod kiểm tra LDAP;
-- mỗi lần chỉ gửi `Q` thao tác LDAP chủ động;
+- `N` = number of running pods;
+- `T` = seconds between each pod's LDAP checks;
+- each check sends only `Q` active LDAP operations;
 
-thì lưu lượng LDAP chủ động từ scheduled probes **xấp xỉ**:
+then active LDAP traffic from scheduled probes is **approximately**:
 
 ```text
 LDAP operations/second ~= (N / T) * Q
 
-Ví dụ N=120 pod, T=30 giây, Q=1:
-    120 / 30 * 1 = 4 LDAP operations/giây (trung bình)
+Example N=120 pods, T=30 seconds, Q=1:
+    120 / 30 * 1 = 4 LDAP operations/second (average)
 ```
 
-Con số này **chưa gồm** Bind, connection validation, DNS, retry, nghiệp vụ thực, monitoring khác và tình trạng request bị dồn sau khi server phục hồi. Hãy theo dõi metrics tại **client và LDAP server** để điều chỉnh `T`, timeout và pool.
+This number **excludes** Binds, connection validation, DNS, retries, real business traffic, other monitoring, and post-recovery request bursts. Watch metrics on both **client and LDAP server** to tune `T`, timeouts, and pooling.
 
-### 5.2. Vì sao thundering herd xuất hiện?
+### 5.2. Why Thundering Herds Happen
 
-Khi nhiều pod được deploy cùng lúc, các scheduler có thể bắt đầu poll gần như cùng thời điểm. Dù trung bình là 4 operations/giây, một thời điểm vẫn có thể nhận hàng chục hoặc hàng trăm yêu cầu đồng loạt.
+When many pods deploy simultaneously, schedulers may start polling at almost the same instant. Even if the average is 4 operations/second, a single moment can receive dozens or hundreds of concurrent requests.
 
-Giảm rủi ro bằng:
+Mitigate the risk by:
 
-1. Khởi tạo lịch poll có **jitter** khác nhau giữa pod.
-2. Dùng `fixedDelay` hoặc cơ chế single-flight để không chạy chồng kiểm tra trên cùng pod.
-3. Hạn chế concurrency và timeout; không retry vô hạn.
-4. Không để request HTTP readiness tự phát động một probe mới khi cache hết hạn.
-5. Tính ngân sách cho cả autoscaling và startup burst, không chỉ số pod bình thường.
+1. Initializing poll schedules with different **jitter** across pods.
+2. Using `fixedDelay` or single-flight guards so checks never overlap on the same pod.
+3. Bounding concurrency and timeouts; never retry indefinitely.
+4. Never letting incoming HTTP readiness requests trigger a synchronous refresh when the cache expires.
+5. Budgeting for autoscaling and startup bursts, not just steady-state pod counts.
 
-## 6. Thiết kế một phép kiểm tra LDAP đủ nhỏ
+## 6. Designing a Minimal LDAP Check
 
-Một readiness check **không** nên:
+A readiness check should **not**:
 
-- Search subtree `dc=example,dc=org` với `(objectClass=*)` rồi map tất cả entry.
-- `findAll()` trên `LdapRepository` hoặc tải toàn bộ người dùng.
-- Dùng wildcard filter từ dữ liệu người dùng để “chắc chắn có kết quả”.
-- Thực hiện `bind`/`unbind` tạo xóa entry thử nghiệm.
-- Đổi password, sửa group member hoặc ghi operational attributes.
-- Follow referral ngoài allowlist, thử mọi LDAP URL hoặc tài khoản admin khi lỗi.
-- Xác thực một người dùng thật trên mỗi probe.
+- Run a subtree search on `dc=example,dc=org` with `(objectClass=*)` and map every entry.
+- Call `findAll()` on an `LdapRepository` or load all users.
+- Use wildcard filters built from user data just to "guarantee results."
+- Perform `bind`/`unbind` creating and deleting test entries.
+- Change passwords, edit group members, or write operational attributes.
+- Follow referrals outside an allowlist, try fallback LDAP URLs, or switch to admin credentials on errors.
+- Authenticate a real user on every probe.
 
-### 6.1. Ba mức kiểm tra
+### 6.1. Three Check Levels
 
-| Kiểm tra | Ví dụ | Chứng minh được | Không chứng minh được |
+| Check | Example | What It Proves | What It Does Not Prove |
 | --- | --- | --- | --- |
-| TCP connect tới host/port | Kết nối socket tới `ldap.example.org:636`. | Port đang nhận kết nối. | Bind, ACL, DN/search, schema hoặc chức năng LDAP. |
-| Lấy context LDAP | `ContextSource.getReadOnlyContext()`. | Có thể tạo/lấy context với cấu hình hiện tại; tùy provider có thể kết nối lazy. | Không chắc entry được lookup hay quyền đọc hoạt động. |
-| **Base-object read nhỏ** | Đọc `objectClass` ở một DN cố định đã biết. | TLS/Bind/đọc entry thử nghiệm hoạt động theo quyền hiện tại. | Không bảo đảm mọi query hoặc mọi server replica thành công. |
+| TCP connect to host/port | Open socket to `ldap.example.org:636`. | Port accepts connections. | Bind, ACL, DN/search, schema, or LDAP functionality. |
+| Acquire LDAP context | `ContextSource.getReadOnlyContext()`. | Can create/acquire context with current config; may connect lazily depending on provider. | Does not guarantee target entry lookup or read permissions work. |
+| **Small base-object read** | Read `objectClass` on a fixed known DN. | TLS/Bind/reading the probe entry works under current permissions. | Does not guarantee every query or every server replica succeeds. |
 
-Một phép đọc **entry ổn định** là lựa chọn thường hợp lý nếu hệ thống phải kiểm tra end-to-end. Ví dụ:
+Reading a **stable entry** is usually a sensible option if the system must verify end-to-end. For example:
 
 ```text
 ContextSource base: dc=example,dc=org
 Probe DN relative:  ou=people
 Attribute requested: objectClass
-Expected:           entry tồn tại, được phép đọc
+Expected:           entry exists and is readable
 ```
 
-`ou=people` là một OU cố định trong directory thử nghiệm. Nếu tài khoản bind được phép đọc nó, một lệnh `getAttributes` cho đúng DN và attribute là đủ để xác minh đường đi kỹ thuật. Trong môi trường khác, nên tạo **entry probe riêng** hoặc dùng entry ổn định vốn đã được cấp quyền, không phụ thuộc vào user/người thật.
+`ou=people` is a fixed OU in the test directory. If the bind account is permitted to read it, a single `getAttributes` call for that exact DN and attribute suffices to verify the technical path. In other environments, create a **dedicated probe entry** or use a stable pre-authorized entry rather than depending on real users/people.
 
-**Lưu ý:** nếu server dùng ACL làm ẩn OU entry nhưng vẫn cho phép tìm kiếm con, phép thử trên `ou=people` có thể báo thất bại giả. Chọn DN, thuộc tính và identity theo policy thực tế; không mở rộng ACL chỉ để health check “xanh”.
+**Note:** if the server uses ACLs that hide the OU entry itself while still allowing searches of its children, probing `ou=people` directly can yield a false failure. Choose DN, attributes, and identity according to real policy; never widen ACLs just to turn a health check "green."
 
-### 6.2. JNDI không bảo đảm một GetAttributes luôn tương ứng một LDAP packet
+### 6.2. JNDI Does Not Guarantee One `getAttributes` Equals One LDAP Packet
 
-Ở phía client, `DirContext.getAttributes(dn, names)` diễn đạt **đọc một entry và chỉ vài attribute**. LDAP provider có thể thực thi dưới dạng một LDAP Search scope base hoặc cơ chế tương đương; không đoán chính xác số request ở mức wire nếu chưa quan sát bằng server metrics/tracing. Mục tiêu thiết kế là **bounded work**, không khẳng định một phương thức Java luôn tạo đúng một packet.
+On the client side, `DirContext.getAttributes(dn, names)` expresses **reading one entry and a few attributes**. An LDAP provider may execute it as a base-scoped LDAP Search or equivalent mechanism; do not guess exact wire-level packet counts without observing server metrics/tracing. The design goal is **bounded work**, not asserting a Java method always emits one packet.
 
-## 7. Mẫu triển khai: readiness đọc kết quả được làm mới định kỳ
+## 7. Implementation Pattern: Readiness Reading Periodically Refreshed Results
 
-Mục này minh họa **Spring Boot 3.x, Java 17, Actuator và Spring LDAP**. Ý tưởng có thể áp dụng ở các phiên bản khác, nhưng package và SPI của Spring Boot 4.x có thể thay đổi; hãy đối chiếu tài liệu phiên bản đang sử dụng.
+This section illustrates **Spring Boot 3.x, Java 17, Actuator, and Spring LDAP**. The idea applies across other versions, though Spring Boot 4.x packages and SPIs may differ; consult documentation for your active version.
 
-### 7.1. Các dependency
+### 7.1. Dependencies
 
 ```xml
 <dependencies>
@@ -285,7 +285,7 @@ Mục này minh họa **Spring Boot 3.x, Java 17, Actuator và Spring LDAP**. Ý
 </dependencies>
 ```
 
-### 7.2. Bật scheduling
+### 7.2. Enabling Scheduling
 
 ```java
 package com.example.directory;
@@ -303,9 +303,9 @@ public class DirectoryApplication {
 }
 ```
 
-Lưu ý `@EnableScheduling` chỉ bật scheduler trong ứng dụng; bản thân nó không phát động truy vấn LDAP trên mỗi HTTP health request.
+Note that `@EnableScheduling` only activates the scheduler in the application; by itself it does not trigger LDAP queries on HTTP health requests.
 
-### 7.3. Custom HealthIndicator có snapshot an toàn giữa các thread
+### 7.3. Custom `HealthIndicator` with Thread-Safe Snapshot
 
 ```java
 package com.example.directory.health;
@@ -342,8 +342,8 @@ public final class CachedLdapReadiness implements HealthIndicator {
         this.maxAgeNanos = TimeUnit.MILLISECONDS.toNanos(maxAgeMillis);
     }
 
-    // fixedDelay: tính khoảng cách sau khi lần kiểm tra trước kết thúc.
-    // Đây là background scheduler, KHÔNG chạy từ health().
+    // fixedDelay: measures interval after the previous check finishes.
+    // Runs on a background scheduler, NOT inside health().
     @Scheduled(
         fixedDelayString = "${directory.readiness.interval-ms:30000}",
         initialDelayString = "${directory.readiness.initial-delay-ms:0}"
@@ -352,8 +352,8 @@ public final class CachedLdapReadiness implements HealthIndicator {
         boolean ok;
         try {
             ldap.executeReadOnly(ctx -> {
-                // DN tương đối với ContextSource.base.
-                // Không search subtree, không tải danh sách người dùng.
+                // DN relative to ContextSource.base.
+                // No subtree search, no loading user lists.
                 Attributes attrs = ctx.getAttributes(
                     "ou=people", new String[] {"objectClass"});
                 if (attrs.get("objectClass") == null) {
@@ -364,7 +364,7 @@ public final class CachedLdapReadiness implements HealthIndicator {
             });
             ok = true;
         } catch (RuntimeException ex) {
-            // Ghi metrics/log giới hạn và KHÔNG lộ secret/DN nhạy cảm.
+            // Emit bounded metrics/logs and NEVER expose secrets or sensitive DNs.
             ok = false;
         }
 
@@ -396,43 +396,43 @@ public final class CachedLdapReadiness implements HealthIndicator {
 }
 ```
 
-Giải thích:
+Explanation:
 
-1. `@Component("ldapReadiness")` đặt tên HealthContributor là `ldapReadiness` để có thể đưa vào readiness group.
-2. `@Scheduled(fixedDelayString=...)` định kỳ thực hiện LDAP operation độc lập với request HTTP. Dùng `fixedDelay` hạn chế chạy chồng các lần gọi do chính scheduler này; vẫn phải điều tra nếu một ứng dụng có nhiều scheduler/bean thực hiện cùng công việc.
-3. `executeReadOnly` lấy context được cấu hình, đọc một **DN cố định** với một attribute và đóng/trả context theo Spring LDAP. Không gọi `LdapRepository.findAll()`.
-4. `AtomicReference` cho phép thread của Actuator đọc sample nhất quán mà không phải chờ LDAP I/O.
-5. `System.nanoTime()` là đồng hồ đơn điệu phù hợp đo **độ tuổi sample**; không dùng `LocalDateTime.now()` để tính TTL khi đồng hồ hệ thống có thể bị chỉnh.
-6. Trước lần kiểm tra đầu tiên, hoặc khi sample quá cũ, indicator trả `DOWN`: **fail closed** theo policy mẫu. Đây là một lựa chọn cho hệ thống bắt buộc dùng LDAP, không phải lựa chọn chung cho mọi ứng dụng.
-7. Một lần kiểm tra thất bại lập tức ghi sample `ok=false`. Sự dao động ngắn có thể được làm mượt bằng `failureThreshold` của Kubernetes; nếu cần hysteresis ở mức ứng dụng, hãy thiết kế và kiểm thử riêng.
+1. `@Component("ldapReadiness")` names the `HealthContributor` `ldapReadiness` so it can be included in the readiness group.
+2. `@Scheduled(fixedDelayString=...)` periodically executes the LDAP operation independently of HTTP requests. Using `fixedDelay` prevents overlapping runs from this scheduler itself; still inspect if an application has multiple schedulers/beans performing the same work.
+3. `executeReadOnly` obtains the configured context, reads a **fixed DN** with one attribute, and closes/returns the context per Spring LDAP. It does not call `LdapRepository.findAll()`.
+4. `AtomicReference` lets Actuator threads read a consistent sample without blocking on LDAP I/O.
+5. `System.nanoTime()` is a monotonic clock suited for measuring **sample age**; do not use `LocalDateTime.now()` for TTL checks because system clocks can be adjusted.
+6. Before the first check, or when the sample is too old, the indicator returns `DOWN`: **fail-closed** per the sample policy. This is a choice for systems that strictly depend on LDAP, not a universal rule for every app.
+7. A single failed check immediately records `ok=false`. Brief flapping can be smoothed using Kubernetes `failureThreshold`; if application-level hysteresis is needed, design and test it separately.
 
-**Không mặc định context “read-only” luôn bind bằng principal được cấu hình:** Spring LDAP có tùy chọn `anonymousReadOnly`. Nếu ứng dụng đã bật nó, phép thử có thể dùng anonymous identity và không chứng minh service-account bind hợp lệ. Phải kiểm tra chính xác `ContextSource`/`AuthenticationSource` đang sử dụng.
+**Do not assume a "read-only" context always binds with the configured principal:** Spring LDAP has an `anonymousReadOnly` option. If enabled in your app, the test may use an anonymous identity and fail to verify service-account bind validity. Check the exact `ContextSource`/`AuthenticationSource` in use.
 
-### 7.4. Độ tươi và thời điểm thất bại
+### 7.4. Freshness and Failure Timing
 
-Giả sử:
+Suppose:
 
 ```text
-interval = 30 giây
-maxAge   = 90 giây
+interval = 30 seconds
+maxAge   = 90 seconds
 
 t=0s     LDAP OK;  sample=UP
-t=10s    HTTP GET /readyz -> đọc cache UP
-t=20s    HTTP GET /readyz -> đọc cache UP
-t=30s    LDAP poll thất bại -> sample=DOWN
-t=40s    HTTP GET /readyz -> đọc cache DOWN
+t=10s    HTTP GET /readyz -> reads cached UP
+t=20s    HTTP GET /readyz -> reads cached UP
+t=30s    LDAP poll fails  -> sample=DOWN
+t=40s    HTTP GET /readyz -> reads cached DOWN
 ```
 
-Tham số không nên được chọn độc lập:
+Parameters should not be chosen in isolation:
 
-- `maxAge` phải đủ dài để tính đến thời gian một poll có thể chậm và scheduler bị bận, nhưng không quá dài khiến ứng dụng tiếp tục dùng sample “xanh” đã lỗi thời.
-- `interval` không nên ngắn hơn thời gian trung bình hoặc tail latency của phép thử, kẻo chi phí probe tăng mạnh.
-- **Cần timeout hữu hạn** ở LDAP client; nếu một poll bị treo rất lâu, scheduler không làm mới sample và TTL phải đánh dấu stale.
-- Nếu đây là shared dependency thường xuyên chập chờn, có thể **không** đưa nó vào readiness group; chỉ cảnh báo và điều khiển lỗi trong nghiệp vụ.
+- `maxAge` must be long enough to accommodate a slow poll and scheduler contention, yet not so long that the app keeps serving stale "green" samples.
+- `interval` should not be shorter than the probe's average or tail latency, or probe overhead will climb sharply.
+- **Finite timeouts are mandatory** on the LDAP client; if a poll hangs indefinitely, the scheduler stops refreshing samples and TTL must mark it stale.
+- If this is a shared dependency that flaps often, consider **excluding** it from the readiness group; alert and handle failures in business logic instead.
 
-## 8. Cấu hình Actuator để GET readiness không chạm LDAP
+## 8. Configuring Actuator So Readiness GETs Do Not Touch LDAP
 
-Khi chủ động chọn **mẫu B** (readiness có cached LDAP sample), cấu hình:
+When intentionally choosing **Pattern B** (readiness with cached LDAP sample), configure:
 
 ```yaml
 spring:
@@ -451,7 +451,7 @@ directory:
 management:
   health:
     ldap:
-      enabled: false   # Tắt built-in check đồng bộ, dùng custom snapshot.
+      enabled: false   # Disable synchronous built-in check; use custom snapshot.
   endpoint:
     health:
       probes:
@@ -467,26 +467,26 @@ management:
         include: health
 ```
 
-Với cấu hình minh họa:
+With this illustrative configuration:
 
-| Endpoint | Nguồn thông tin | Có LDAP I/O ngay trong HTTP request? |
+| Endpoint | Data Source | Performs LDAP I/O During HTTP Request? |
 | --- | --- | --- |
-| `/livez` hoặc `/actuator/health/liveness` | `livenessState`. | **Không**. |
-| `/readyz` hoặc `/actuator/health/readiness` | `readinessState` + `ldapReadiness` **đọc sample**. | **Không**, vì `health()` chỉ đọc `AtomicReference`. |
-| `/actuator/health` | Các contributor đang bật, gồm `ldapReadiness` nhưng không gồm built-in `ldap`. | Không từ custom cached indicator; contributor khác có thể có I/O riêng. |
-| Scheduler 30 giây | `CachedLdapReadiness.refresh()`. | **Có**, một phép thử nhỏ mỗi chu kỳ. |
+| `/livez` or `/actuator/health/liveness` | `livenessState`. | **No**. |
+| `/readyz` or `/actuator/health/readiness` | `readinessState` + `ldapReadiness` **reading sample**. | **No**, because `health()` only reads `AtomicReference`. |
+| `/actuator/health` | Enabled contributors, including `ldapReadiness` and excluding built-in `ldap`. | No from the custom cached indicator; other contributors may perform their own I/O. |
+| 30-second scheduler | `CachedLdapReadiness.refresh()`. | **Yes**, one small check per interval. |
 
-Nếu ứng dụng **không muốn LDAP quyết định readiness**, bỏ `ldapReadiness` khỏi `readiness.include` và dùng readiness mặc định; vẫn có thể thu metrics từ poll nền mà không gate lưu lượng. Đừng thêm `ldap` và `ldapReadiness` đồng thời vào cùng group, vì built-in check có thể khiến request readiness lại thực hiện LDAP I/O đồng bộ.
+If the application **does not want LDAP to gate readiness**, remove `ldapReadiness` from `readiness.include` and use default readiness; you can still emit metrics from the background poll without gating traffic. Never include both `ldap` and `ldapReadiness` in the same group, because the built-in check would make readiness requests perform synchronous LDAP I/O again.
 
-### 8.1. Vấn đề liên quan cổng management
+### 8.1. Management Port Considerations
 
-Nếu actuator chạy cổng riêng, Kubernetes chỉ hỏi cổng management có thể nhận 200 ngay cả khi cổng ứng dụng đang lỗi. `add-additional-paths=true` giúp phơi bày `/readyz` và `/livez` trên cổng ứng dụng chính; kubelet nên sử dụng **đúng cổng HTTP của ứng dụng** theo kiến trúc triển khai.
+If Actuator runs on a separate port, Kubernetes probing only the management port might receive 200 even when the application port is failing. `add-additional-paths=true` exposes `/readyz` and `/livez` on the main application port; kubelet should target **the application's actual HTTP port** according to your deployment architecture.
 
-Không mở các endpoint quản trị khác (`/env`, `/beans`, `/configprops`...) ra Internet chỉ để có health probe. Cần giới hạn network exposure và authentication/authorization phù hợp.
+Never expose other management endpoints (`/env`, `/beans`, `/configprops`, etc.) to the Internet just to support health probes. Restrict network exposure and apply proper authentication/authorization.
 
-## 9. Kubernetes readinessProbe: nhịp HTTP khác nhịp LDAP
+## 9. Kubernetes `readinessProbe`: HTTP Cadence vs. LDAP Cadence
 
-Ví dụ một phần của Deployment Kubernetes (cổng web container là `8080`):
+Example excerpt of a Kubernetes Deployment (container web port `8080`):
 
 ```yaml
 containers:
@@ -516,38 +516,38 @@ containers:
       failureThreshold: 30
 ```
 
-Đây là ví dụ **fragment**, không phải manifest Deployment hoàn chỉnh. Tần suất/ngưỡng cần điều chỉnh theo thời gian startup, p95 latency và SLO thực tế.
+This is a **fragment example**, not a complete Deployment manifest. Tune intervals and thresholds to actual startup time, p95 latency, and SLOs.
 
-Với cached indicator:
+With the cached indicator:
 
-- `periodSeconds: 10` tạo HTTP readiness request khoảng mỗi 10 giây trên mỗi pod.
-- `directory.readiness.interval-ms: 30000` mới quyết định lịch **LDAP poll** mỗi pod.
-- `timeoutSeconds: 2` giới hạn thời gian HTTP probe của Kubernetes, không thay cho timeout LDAP/JNDI bên trong scheduled worker.
-- `failureThreshold: 3` giúp giảm flapping nếu có một vài lần readiness trả thất bại liên tiếp; nó không hạn chế số LDAP calls.
-- `startupProbe` có thể cho pod thời gian khởi động lâu mà không bị liveness restart sớm; không thay thế cơ chế cached dependency sampling.
+- `periodSeconds: 10` triggers an HTTP readiness request roughly every 10 seconds per pod.
+- `directory.readiness.interval-ms: 30000` governs the **LDAP poll** cadence per pod.
+- `timeoutSeconds: 2` bounds Kubernetes's HTTP probe, not the LDAP/JNDI timeout inside the scheduled worker.
+- `failureThreshold: 3` reduces flapping on consecutive failed readiness checks; it does not limit LDAP call counts.
+- `startupProbe` gives slow-starting pods time without premature liveness restarts; it does not replace cached dependency sampling.
 
-**Không đặt HTTP readiness interval quá ngắn rồi cấu hình health() tự poll khi stale**. Như vậy ngân sách LDAP lại gắn với lưu lượng HTTP và có thể xảy ra stampede khi cache hết hạn.
+**Never set a short HTTP readiness interval and configure `health()` to poll synchronously on stale cache.** That ties LDAP traffic back to HTTP probe rate and invites a stampede whenever the cache expires.
 
-## 10. Timeout: bảo đảm phép kiểm tra có giới hạn
+## 10. Timeouts: Ensuring Checks Are Bounded
 
-Một cache chỉ an toàn nếu background poll **không treo vô hạn**. LDAP client cần quản lý:
+A cache is safe only if background polls **cannot hang forever**. The LDAP client must manage:
 
-- **Connect timeout**: giới hạn chờ mở kết nối.
-- **Read timeout**: giới hạn chờ phản hồi LDAP request.
-- **Borrow wait timeout** nếu dùng context pool.
-- **Quy tắc retry**: không gửi lại không giới hạn khi LDAP lỗi.
-- **Resource cleanup**: đóng/trả `DirContext` và `NamingEnumeration` nếu có search.
+- **Connect timeout**: cap on waiting to open a connection.
+- **Read timeout**: cap on waiting for an LDAP response.
+- **Borrow wait timeout** when using a context pool.
+- **Retry rules**: never retry indefinitely on LDAP errors.
+- **Resource cleanup**: close/return `DirContext` and `NamingEnumeration` when searching.
 
-JNDI LDAP provider thường dùng các environment properties:
+The JNDI LDAP provider typically uses environment properties:
 
 ```text
 com.sun.jndi.ldap.connect.timeout = milliseconds
 com.sun.jndi.ldap.read.timeout    = milliseconds
 ```
 
-### 10.1. Ví dụ cấu hình LdapContextSource có timeout
+### 10.1. Example Configuring `LdapContextSource` with Timeouts
 
-Khi cần tự tạo `ContextSource` thay vì dùng bean auto-configured, có thể cấu hình:
+When manually constructing a `ContextSource` instead of using an auto-configured bean, you can configure:
 
 ```java
 package com.example.directory.config;
@@ -577,18 +577,18 @@ public class LdapClientConfig {
             "com.sun.jndi.ldap.connect.timeout", "1500",
             "com.sun.jndi.ldap.read.timeout", "2000"
         ));
-        return source; // Spring quản lý vòng đời @Bean.
+        return source; // Spring manages the @Bean lifecycle.
     }
 }
 ```
 
-**Đây là phương án cấu hình thủ công để minh họa timeout**, không bắt buộc tạo thêm bean này nếu dự án đã có `ContextSource` được cấu hình đầy đủ. Nếu dự án dùng nhiều `LdapTemplate`, cần xác minh template của health poll và template nghiệp vụ đang trỏ tới đúng source/identity; đừng tạo ambiguity do bean trùng.
+**This is a manual configuration option to illustrate timeouts**; do not add a duplicate bean if your project already has a properly configured `ContextSource`. If the project uses multiple `LdapTemplate` beans, verify that the health-poll template and business template point to the intended source/identity; avoid ambiguity from competing beans.
 
-**Các timeout JNDI không nhất thiết là giới hạn tuyệt đối toàn bộ hàm Java**: DNS, TLS, connection pool borrow, referral follow và các phần xử lý khác có thể cần thời gian riêng. Đo **thời gian thực tế** và bổ sung cơ chế deadline/cancellation phù hợp nếu môi trường yêu cầu SLO chặt.
+**JNDI timeouts are not strictly hard caps on the whole Java method**: DNS, TLS, connection pool borrowing, referral following, and other steps may take separate time. Measure **actual wall-clock duration** and add explicit deadlines/cancellation if your SLO demands strict bounds.
 
-### 10.2. Bắt ngoại lệ nào?
+### 10.2. Which Exceptions to Catch?
 
-`LdapTemplate` thường chuyển `javax.naming.NamingException` của JNDI thành runtime exception thuộc `org.springframework.ldap`. Ví dụ:
+`LdapTemplate` normally translates JNDI's `javax.naming.NamingException` into runtime exceptions under `org.springframework.ldap`. For example:
 
 ```text
 org.springframework.ldap.CommunicationException
@@ -597,53 +597,53 @@ org.springframework.ldap.NoPermissionException
 org.springframework.ldap.AuthenticationException
 ```
 
-Với bài toán readiness, tất cả có thể làm **probe cụ thể** thất bại, nhưng nguyên nhân khác nhau:
+For readiness, all of these can fail the **specific probe**, yet their causes differ:
 
-- `CommunicationException`: mạng/TLS/server chậm hoặc unavailable.
-- `AuthenticationException`: bind identity/secret có vấn đề.
-- `NoPermissionException`: bind được nhưng thiếu quyền đọc DN/attribute probe.
-- `NameNotFoundException`: DN probe không tồn tại hoặc base DN cấu hình sai.
+- `CommunicationException`: network/TLS/slow or unavailable server.
+- `AuthenticationException`: issue with bind identity/secret.
+- `NoPermissionException`: bind succeeded, but lacks permission to read the probe DN/attribute.
+- `NameNotFoundException`: probe DN does not exist or base DN is misconfigured.
 
-Không coi mọi lỗi là “LDAP down toàn hệ thống”. Để điều tra, theo dõi **loại lỗi tổng quát** trong metrics/log nội bộ, không in bind password, raw LDAP diagnostic message hoặc dữ liệu người dùng ra health HTTP response.
+Do not label every failure "system-wide LDAP down." For troubleshooting, track **coarse error categories** in internal metrics/logs without printing bind passwords, raw LDAP diagnostic messages, or user data in HTTP health responses.
 
-## 11. Pooling không thay thế việc giới hạn probe
+## 11. Pooling Does Not Replace Probe Rate Limiting
 
-Spring LDAP hỗ trợ **`PoolingContextSource`**; mục tiêu là tái sử dụng connection/context và quản lý validation/eviction. Dù pooling giảm chi phí TCP/TLS/Bind của kết nối mới, mỗi health check vẫn có thể thực hiện LDAP request.
+Spring LDAP supports **`PoolingContextSource`** to reuse connections/contexts and manage validation/eviction. While pooling cuts TCP/TLS/Bind cost for new connections, every health check can still execute an LDAP request.
 
-### 11.1. Ba ngộ nhận phổ biến
+### 11.1. Three Common Myths
 
-| Ngộ nhận | Thực tế |
+| Myth | Reality |
 | --- | --- |
-| “Có pool thì mọi readiness check đều không tốn LDAP.” | Pool có thể tái sử dụng connection, nhưng `getAttributes`/Search vẫn là request tới server. |
-| “`testOnBorrow=true` chỉ kiểm tra local memory.” | Pool validator có thể thực hiện LDAP Search để xác minh context còn hoạt động. |
-| “Bật native JNDI pooling giải quyết mọi vấn đề.” | Native pooling có hạn chế về validation/configuration và các tình huống TLS/authentication; phải đánh giá theo Spring LDAP docs. |
+| "With pooling, readiness checks cost zero LDAP work." | Pools reuse connections, yet `getAttributes`/Search still hits the server. |
+| "`testOnBorrow=true` only checks local memory." | Pool validators can execute an LDAP Search to confirm the context is alive. |
+| "Enabling native JNDI pooling solves everything." | Native pooling has validation/config limitations and TLS/auth caveats; evaluate per Spring LDAP docs. |
 
-Theo Spring LDAP, validator mặc định có thể làm một Search nhỏ ở base để kiểm tra context khi thiết lập validation. Nếu đồng thời cấu hình `testOnBorrow`, `testOnReturn`, `testWhileIdle` với tần suất dày, **một lượt health poll có thể phát sinh thêm LDAP operations** ngoài phép kiểm tra chính.
+Per Spring LDAP, the default validator may perform a small Search at the base to validate a context. If you enable `testOnBorrow`, `testOnReturn`, and `testWhileIdle` aggressively together, **a single health poll can generate extra LDAP operations** beyond the primary check.
 
-### 11.2. Đặc biệt lưu ý principal động
+### 11.2. Special Caution with Dynamic Principals
 
-Nếu `ContextSource` thay credential theo HTTP user bằng `AuthenticationSource`, pooling có thể gây vấn đề cách ly identity nếu không được cấu hình tương thích. Spring LDAP cảnh báo về `PoolingContextSource` với authentication source thay đổi theo thread. Readiness nên dùng **một service account đọc tối thiểu**, không dùng tài khoản của người dùng thật.
+If `ContextSource` changes credentials per HTTP user via `AuthenticationSource`, pooling can cause identity-isolation problems unless configured compatibly. Spring LDAP warns about `PoolingContextSource` with per-thread changing authentication sources. Readiness should use **a single least-privilege read-only service account**, never real user accounts.
 
-### 11.3. Có cần giữ connection riêng cho health?
+### 11.3. Should Health Checks Keep a Dedicated Connection?
 
-Không mặc định. Một pool/connection riêng có thể giúp isolation nhưng cũng làm tăng số session LDAP duy trì, tăng quản trị credential và phức tạp. Chỉ tách khi đã đo và có lý do rõ (ví dụ pool nghiệp vụ đôi lúc cạn và chính sách yêu cầu phân biệt “directory khỏe” với “pool của ứng dụng lỗi”).
+Not by default. A dedicated pool/connection offers isolation, yet increases open LDAP sessions, credential management, and complexity. Split it out only when measured and justified (e.g., the business pool occasionally exhausts and policy requires distinguishing "directory healthy" from "app pool exhausted").
 
-Nếu readiness dùng một context khác hoàn toàn với nghiệp vụ, kết quả có thể **xanh giả**: health bind được, nhưng credential/ACL/pool của truy vấn thật lại lỗi. Hãy định nghĩa chính xác **độ bao phủ** mong muốn của phép thử và không gắn nhãn “application fully healthy” cho một ping hẹp.
+If readiness uses an entirely different context from business logic, it can produce a **false green**: health binds cleanly while real queries' credentials/ACLs/pool fail. Define the probe's **exact coverage** and never label a narrow ping "application fully healthy."
 
-## 12. Bảo mật readiness và tài khoản LDAP
+## 12. Securing Readiness and LDAP Accounts
 
-### 12.1. Dùng quyền tối thiểu
+### 12.1. Use Least Privilege
 
-Nếu phép thử là đọc `objectClass` ở `ou=people`, bind account chỉ cần quyền đủ để:
+If the check reads `objectClass` on `ou=people`, the bind account only needs permission to:
 
-- Mở kết nối TLS và xác thực;
-- Xác định/read entry probe theo ACL;
-- Đọc `objectClass`, nếu policy server yêu cầu;
-- Không cần quyền `ADD_ATTRIBUTE`/`REPLACE_ATTRIBUTE`/`REMOVE_ATTRIBUTE` hay xóa entry.
+- Open a TLS connection and authenticate;
+- Locate/read the probe entry per ACLs;
+- Read `objectClass`, if required by server policy;
+- No `ADD_ATTRIBUTE`/`REPLACE_ATTRIBUTE`/`REMOVE_ATTRIBUTE` or delete permissions.
 
-Không dùng tài khoản quản trị schema, không thử thay mật khẩu, không dùng `ldapTemplate.bind` tạo user “test” mỗi 10 giây.
+Never use a schema administrator account, test changing passwords, or call `ldapTemplate.bind` creating a "test" user every 10 seconds.
 
-### 12.2. Không bỏ qua TLS và hostname verification
+### 12.2. Never Bypass TLS or Hostname Verification
 
 ```yaml
 spring:
@@ -651,44 +651,44 @@ spring:
     urls: ldaps://ldap.example.org:636
 ```
 
-Vẫn phải xác minh certificate chain, truststore và hostname/SAN. Việc sửa nhanh lỗi `PKIX path building failed` bằng trust manager “accept all” sẽ khiến cả health và request nghiệp vụ mất lớp bảo vệ TLS quan trọng.
+Always verify the certificate chain, truststore, and hostname/SAN. Quick-fixing `PKIX path building failed` with an "accept-all" trust manager strips critical TLS protection from both health checks and business requests.
 
-Nếu dùng StartTLS, bảo đảm negotiation và kiểm chứng TLS thành công **trước** khi simple bind gửi credential. Không dùng `ldap://` plaintext trong mạng không đáng tin cậy chỉ để health check rẻ hơn.
+When using StartTLS, ensure TLS negotiation and verification succeed **before** simple Bind sends credentials. Never fall back to plaintext `ldap://` on untrusted networks just to make health checks cheaper.
 
-### 12.3. Giữ health response ít thông tin
+### 12.3. Keep Health Responses Minimal
 
-`Health.down().withDetail("reason","stale")` có ích cho vận hành, nhưng việc công khai chi tiết qua HTTP phải được kiểm soát. Không trả:
+`Health.down().withDetail("reason","stale")` helps operations, yet HTTP detail exposure must be controlled. Never return:
 
-- LDAP bind DN đầy đủ trong một hạ tầng nhạy cảm;
-- LDAP password hoặc properties JVM chứa secret;
-- LDAP filter, DN người dùng, email hoặc kết quả search;
-- Traces của `SSLHandshakeException` hay raw server diagnostic text.
+- Full LDAP bind DNs in sensitive environments;
+- LDAP passwords or JVM properties containing secrets;
+- LDAP filters, user DNs, emails, or search results;
+- `SSLHandshakeException` stack traces or raw server diagnostic text.
 
-Cấu hình `management.endpoint.health.show-details=never` cho probe được kubelet dùng; nếu cần dashboard chuyên sâu, dùng endpoint/metrics nội bộ có phân quyền.
+Set `management.endpoint.health.show-details=never` on probes polled by kubelet; if deeper dashboards are needed, use authenticated internal endpoints/metrics.
 
-## 13. Observability: đo chất lượng probe, không chỉ trả UP/DOWN
+## 13. Observability: Measure Probe Quality, Not Just UP/DOWN
 
-Một readiness check có thể quá chậm, quá thường xuyên hoặc stale mà vẫn thỉnh thoảng trả `UP`. Nên theo dõi:
+A readiness check can be too slow, too frequent, or stale while still occasionally returning `UP`. Track:
 
-| Metric/tín hiệu | Ý nghĩa | Lưu ý |
+| Metric / Signal | Meaning | Notes |
 | --- | --- | --- |
-| Số lần poll LDAP theo kết quả `success/failure` | Mức tải và tỉ lệ thất bại. | Không gắn DN, UID hay tên người dùng vào label. |
-| Thời gian một lần poll | Nhìn p50/p95/p99 và timeout. | Phân biệt network/TLS/Bind/Search khi có khả năng instrument. |
-| Tuổi của sample thành công gần nhất | Đo độ stale và lỗ hổng lịch chạy. | Không nhầm với thời điểm HTTP request. |
-| Số lần readiness trả `DOWN` | Ảnh hưởng traffic/rolling deployments. | So sánh với lỗi LDAP thật và uptime ứng dụng. |
-| Số LDAP Bind/Search/connection đang hoạt động | Phát hiện probe tạo tải bất thường. | Thu thập từ client + server/pool nếu có. |
-| Pool borrowed/idle/wait/rejected | Phân biệt cạn pool với server down. | Đọc đúng exporter và phiên bản pool. |
-| Kết quả request LDAP nghiệp vụ | Có thể phát hiện lỗi mà probe hẹp không thấy. | Phân loại theo loại operation, không theo filter có dữ liệu cá nhân. |
+| LDAP poll count by `success/failure` | Load level and failure rate. | Never attach DN, UID, or usernames as labels. |
+| Single poll duration | Shows p50/p95/p99 and timeouts. | Break down network/TLS/Bind/Search where instrumentable. |
+| Age of most recent successful sample | Measures staleness and scheduling gaps. | Do not confuse with HTTP request timestamp. |
+| Count of readiness `DOWN` responses | Traffic/rolling deployment impact. | Compare against real LDAP errors and app uptime. |
+| Active LDAP Binds/Searches/connections | Detects probes creating abnormal load. | Collect from client + server/pool if available. |
+| Pool borrowed/idle/wait/rejected | Separates pool exhaustion from server down. | Read exact exporter and pool version metrics. |
+| Business LDAP request outcomes | Catches failures missed by narrow probes. | Group by operation type, never filters with personal data. |
 
-### 13.1. Đếm probe bằng Micrometer
+### 13.1. Counting Probes with Micrometer
 
-Một cách tối giản để instrument scheduler:
+Minimal way to instrument the scheduler:
 
 ```java
 import io.micrometer.core.instrument.Counter;
 import io.micrometer.core.instrument.MeterRegistry;
 
-// Khởi tạo một lần (ví dụ trong constructor của probe service).
+// Initialize once (e.g., in the probe service constructor).
 Counter success = Counter.builder("directory.ldap.probe")
     .tag("outcome", "success")
     .register(meterRegistry);
@@ -697,7 +697,7 @@ Counter failure = Counter.builder("directory.ldap.probe")
     .tag("outcome", "failure")
     .register(meterRegistry);
 
-// Sau mỗi lần thực hiện LDAP poll:
+// After each LDAP poll execution:
 if (ok) {
     success.increment();
 } else {
@@ -705,24 +705,24 @@ if (ok) {
 }
 ```
 
-Đây là **đoạn minh họa trích ra**, không phải một class Java độc lập: `meterRegistry` là bean được inject, `ok` là kết quả poll. Có thể dùng `Timer` để đo duration và `Gauge` để công bố tuổi sample. Trong metrics, tránh gắn label là raw `DN`, `uid`, filter, exception message hoặc hostname động vì gây **high cardinality** và có thể lộ thông tin.
+This is an **illustrative excerpt**, not a standalone Java class: `meterRegistry` is an injected bean and `ok` is the poll result. You can also use a `Timer` for duration and a `Gauge` for sample age. In metrics, avoid labels containing raw `DN`, `uid`, filters, exception messages, or dynamic hostnames because they cause **high cardinality** and risk data exposure.
 
-### 13.2. Giới hạn log khi LDAP outage
+### 13.2. Throttle Logging During LDAP Outages
 
-Khi LDAP lỗi trong 30 phút, poll mỗi 30 giây có thể ném lỗi 60 lần cho mỗi pod. Đừng log stack trace đầy đủ ở mọi lần thất bại. Nên:
+During a 30-minute LDAP outage, a 30-second poll throws 60 errors per pod. Do not log full stack traces on every failure. Instead:
 
-- Ghi **state transition** từ healthy → unhealthy và unhealthy → recovered;
-- Có thể log periodic summary ở tần suất thấp;
-- Ghi metrics tỉ lệ lỗi và loại lỗi;
-- Không in credentials/giá trị attribute/DN nhạy cảm.
+- Log **state transitions** from healthy → unhealthy and unhealthy → recovered;
+- Optionally log low-frequency periodic summaries;
+- Record failure-rate and error-category metrics;
+- Never print credentials, attribute values, or sensitive DNs.
 
-## 14. Kiểm thử: chứng minh GET /readyz không truy vấn LDAP
+## 14. Testing: Proving `GET /readyz` Does Not Query LDAP
 
-Unit test chỉ assert `health().getStatus()==UP` là **chưa đủ** cho yêu cầu của bài. Phải chứng minh **số lần gọi LDAP không tăng** khi kubelet gửi nhiều request readiness.
+A unit test asserting only `health().getStatus()==UP` is **insufficient** for this lesson's requirement. You must prove **LDAP call count does not grow** when kubelet sends many readiness requests.
 
-### 14.1. Test đơn vị với Mockito
+### 14.1. Unit Test with Mockito
 
-Ví dụ JUnit 5 và Mockito, dùng class `CachedLdapReadiness` ở mục 7. Giả sử `LdapTemplate.executeReadOnly` không ném lỗi:
+Example using JUnit 5 and Mockito for `CachedLdapReadiness` from Section 7. Suppose `LdapTemplate.executeReadOnly` does not throw:
 
 ```java
 package com.example.directory.health;
@@ -746,9 +746,9 @@ class CachedLdapReadinessTest {
             new CachedLdapReadiness(ldap, 90_000L);
 
         assertThat(indicator.health().getStatus())
-            .isEqualTo(Status.DOWN); // Chưa có poll đầu tiên.
+            .isEqualTo(Status.DOWN); // First poll has not run yet.
 
-        indicator.refresh(); // Một lần poll được mô phỏng.
+        indicator.refresh(); // Simulate one background poll.
         assertThat(indicator.health().getStatus())
             .isEqualTo(Status.UP);
 
@@ -757,59 +757,59 @@ class CachedLdapReadinessTest {
                 .isEqualTo(Status.UP);
         }
 
-        // Đã gọi LDAP đúng một lần, dù gọi health() 101 lần.
+        // LDAP called exactly once despite 101 health() calls.
         verify(ldap, times(1)).executeReadOnly(any());
     }
 }
 ```
 
-Lưu ý Mockito mặc định trả `null` cho lời gọi generic, nên trong ví dụ `executeReadOnly` không ném lỗi và `refresh()` có thể đánh dấu `UP` mà không chạy lambda. Unit test **chỉ xác minh cơ chế cache và số lời gọi**, **không chứng minh** LDAP thực có thể kết nối hay thao tác đọc hợp lệ. Những điều này cần integration test.
+Note that Mockito returns `null` by default for generic calls, so here `executeReadOnly` does not throw and `refresh()` marks `UP` without executing the lambda. Unit tests **verify only caching behavior and call counts**, **not** that a real LDAP server is reachable or that the read works. Those require integration tests.
 
-### 14.2. Các trường hợp unit test khác
+### 14.2. Additional Unit Test Cases
 
-| Trường hợp | Kỳ vọng |
+| Case | Expected |
 | --- | --- |
-| Chưa từng chạy `refresh()` | `health()` trả `DOWN` theo chính sách fail-closed. |
-| Poll thành công | Snapshot `UP`, HTTP chỉ đọc state. |
-| LDAP mock ném lỗi | Snapshot `DOWN`, health không ném stack trace ra HTTP. |
-| Nhiều thread gọi `health()` đồng thời | Không làm tăng số `executeReadOnly`. |
-| Snapshot quá `maxAge` | `DOWN` (stale) dù lần kiểm tra cuối thành công. |
-| Poll lần sau phục hồi | Chuyển lại `UP` sau khi sample mới thành công. |
-| Config `max-age-ms<=0` | Fail ngay khi cấu hình sai, tránh cache vĩnh viễn. |
+| `refresh()` has never run | `health()` returns `DOWN` per fail-closed policy. |
+| Poll succeeds | Snapshot `UP`; HTTP reads state only. |
+| Mock LDAP throws exception | Snapshot `DOWN`; `health()` does not leak stack trace to HTTP. |
+| Multiple threads call `health()` concurrently | Does not increase `executeReadOnly` calls. |
+| Snapshot older than `maxAge` | `DOWN` (stale) even though last check succeeded. |
+| Subsequent poll recovers | Returns to `UP` once a new sample succeeds. |
+| Config `max-age-ms<=0` | Fails fast on misconfiguration, preventing eternal cache. |
 
-Để kiểm thử stale mà không phải `Thread.sleep(90_000)`, có thể refactor class để inject một **monotonic ticker** trong constructor dành cho test; ví dụ giữ một `LongSupplier` trả nanos và điều khiển nó qua fake clock. Đừng dùng test sleep dài khiến CI chậm và flakiness.
+To test staleness without `Thread.sleep(90_000)`, refactor the class to accept a **monotonic ticker** in a test constructor—for instance, a `LongSupplier` returning nanos controlled by a fake clock. Avoid long test sleeps that slow down CI and cause flakiness.
 
-## 15. Integration test với LDAP test và Kubernetes
+## 15. Integration Testing with a Test LDAP Server and Kubernetes
 
-Integration test cần một **directory thử nghiệm** có:
+Integration tests need a **test directory** with:
 
-- LDAP server qua LDAPS hoặc StartTLS hợp lệ;
-- `dc=example,dc=org` và `ou=people` tồn tại;
-- Tài khoản `svc-reader` có quyền đọc `objectClass` của OU;
-- Cấu hình truststore và timeouts như môi trường dự kiến;
-- Khả năng giả lập network failure/LDAP stop/TLS failure ở môi trường lab.
+- An LDAP server over valid LDAPS or StartTLS;
+- `dc=example,dc=org` and `ou=people` present;
+- Service account `svc-reader` permitted to read `objectClass` on the OU;
+- Truststore and timeout settings matching the target environment;
+- Ability to simulate network failure/LDAP stop/TLS failure in the lab environment.
 
-### 15.1. Ma trận kiểm thử
+### 15.1. Test Matrix
 
-| Bài kiểm tra | Cách làm | Kết quả mong đợi |
+| Test | Approach | Expected Outcome |
 | --- | --- | --- |
-| Start ứng dụng bình thường | LDAP test hoạt động, scheduler chạy. | Readiness có thể bắt đầu `DOWN` trước sample, sau đó thành `UP`. |
-| GET readiness liên tục | Gọi `/readyz` 100–1000 lần. | Số LDAP polls gần với lịch scheduler, **không** gần số GET. |
-| DN probe tồn tại và được phép đọc | Dùng đúng bind identity. | Poll `UP`. |
-| DN probe không tồn tại | Cố ý cấu hình sai trên test. | Poll `DOWN`; phân loại `NameNotFoundException`. |
-| Bind secret sai/hết hạn | Secret test không hợp lệ. | Poll `DOWN`; không tự thử admin. |
-| ACL chặn read | Tài khoản chỉ bind được, không đọc OU. | Poll `DOWN`; không coi server TCP “healthy” là đủ. |
-| LDAPS certificate/SAN sai | Dùng endpoint test sai hostname. | Poll `DOWN`; TLS phải fail, không tắt verification. |
-| LDAP server dừng | Dừng server trong lab. | Sample thất bại hoặc stale; HTTP readiness phản ánh policy trong ngưỡng dự kiến. |
-| LDAP phục hồi | Khởi động lại server. | Poll tiếp theo thành công, readiness trở lại `UP`. |
-| Pool cạn | Giới hạn pool trong test và tạo tải nghiệp vụ. | Thấy timeout/wait bounded và phân biệt pool exhaustion với LDAP outage. |
-| 50 pod cùng startup | Test tải/chaos trong lab. | Không có burst Bind vượt ngân sách đã duyệt; áp dụng jitter nếu cần. |
-| Scheduler bị giữ bởi tác vụ khác | Giả lập blocking scheduler. | Sau `maxAge`, trạng thái chuyển sang stale/down, không trả UP vô thời hạn. |
-| LDAP mất nhưng app có fallback | Kiểm tra **mẫu A**, không gate LDAP. | Readiness vẫn theo khả năng phục vụ; dependency alert phát sinh riêng. |
+| Normal startup | Test LDAP up, scheduler running. | Readiness may start `DOWN` before first sample, then become `UP`. |
+| Repeated readiness GETs | Call `/readyz` 100–1000 times. | LDAP poll count tracks scheduler cadence, **not** GET count. |
+| Probe DN exists and readable | Valid bind identity. | Poll `UP`. |
+| Probe DN missing | Intentionally misconfigure in test. | Poll `DOWN`; classify `NameNotFoundException`. |
+| Wrong/expired bind secret | Invalid test secret. | Poll `DOWN`; never fall back to admin. |
+| ACL blocks read | Account can bind only, cannot read OU. | Poll `DOWN`; do not treat TCP "healthy" as sufficient. |
+| Invalid LDAPS certificate/SAN | Test endpoint with wrong hostname. | Poll `DOWN`; TLS must fail, never disable verification. |
+| LDAP server stopped | Stop server in lab. | Sample fails or goes stale; HTTP readiness follows policy within expected window. |
+| LDAP recovers | Restart server. | Next poll succeeds, readiness returns `UP`. |
+| Pool exhausted | Cap pool in test and generate business load. | Bounded timeout/wait observed; pool exhaustion distinguished from LDAP outage. |
+| 50 pods start simultaneously | Lab load/chaos test. | No Bind burst exceeding approved budget; apply jitter if needed. |
+| Scheduler blocked by another task | Simulate blocking scheduler. | After `maxAge`, status shifts to stale/down rather than staying UP indefinitely. |
+| LDAP down while app has fallback | Test **Pattern A**, un-gated on LDAP. | Readiness still reflects serving health; separate dependency alert fires. |
 
-### 15.2. Kiểm tra đầu ra HTTP
+### 15.2. Inspecting HTTP Responses
 
-Ví dụ dùng `curl`:
+Example using `curl`:
 
 ```bash
 curl -i http://localhost:8080/livez
@@ -817,123 +817,123 @@ curl -i http://localhost:8080/readyz
 curl -i http://localhost:8080/actuator/health
 ```
 
-Với Spring Boot health status thông thường, `UP` ánh xạ HTTP **200**, còn `DOWN` hoặc `OUT_OF_SERVICE` ánh xạ HTTP **503** theo cấu hình mặc định. `UNKNOWN` có thể ánh xạ 200 nếu chưa tùy chỉnh status mapping; do đó, ví dụ cached indicator cố tình dùng `DOWN` cho dữ liệu chưa có/stale khi policy yêu cầu fail-closed.
+With standard Spring Boot health status mapping, `UP` maps to HTTP **200**, whereas `DOWN` or `OUT_OF_SERVICE` map to HTTP **503** by default. `UNKNOWN` can map to 200 unless customized; hence the cached indicator example intentionally returns `DOWN` for missing/stale data when policy requires fail-closed behavior.
 
-Trong bài thực hành, chạy cùng lúc kiểm tra **số LDAP Bind/Search thực tế từ server logs/metrics**. Chỉ thấy HTTP 200 hoặc 503 chưa chứng minh endpoint không gây quá nhiều LDAP traffic.
+In practice exercises, inspect **actual LDAP Bind/Search counts in server logs/metrics** at the same time. Seeing HTTP 200 or 503 alone does not prove an endpoint is not generating excessive LDAP traffic.
 
-### 15.3. Load test phải tính cả health endpoint khác
+### 15.3. Load Tests Must Include Other Health Endpoints
 
-Kubelet có thể chỉ gọi `/readyz`, nhưng monitoring vẫn có thể gọi `/actuator/health`, load balancer gọi `/health` tùy config hoặc dashboard truy cập health detail liên tục. Thu thập danh sách **các nguồn gọi**:
+Kubelet may poll only `/readyz`, while monitoring still calls `/actuator/health`, load balancers hit `/health` depending on config, or dashboards scrape detailed health continuously. Inventory **all callers**:
 
 ```text
 Kubernetes readinessProbe -> /readyz
 Kubernetes livenessProbe  -> /livez
-Prometheus               -> /actuator/prometheus (nếu được bật và bảo vệ)
+Prometheus               -> /actuator/prometheus (if enabled and secured)
 Monitoring               -> /actuator/health
-Load balancer            -> endpoint được cấu hình riêng
+Load balancer            -> custom configured endpoint
 ```
 
-Đừng mặc định `/actuator/prometheus`, khi được bật, chạy LDAP query; cần kiểm tra exporter/custom metrics và cách instrumentation được viết. Mục tiêu là không có **health hoặc metrics endpoint nào vô tình làm LDAP I/O tỷ lệ thuận với lưu lượng scrape**.
+Do not assume `/actuator/prometheus`, when enabled, runs LDAP queries; inspect exporters/custom metrics and how instrumentation is written. The goal is ensuring **no health or metrics endpoint accidentally performs LDAP I/O proportional to scrape traffic**.
 
-## 16. Rủi ro khi cache readiness
+## 16. Risks of Caching Readiness
 
-Cache giảm tải nhưng có những đánh đổi cần ghi rõ:
+Caching reduces load, yet comes with explicit trade-offs:
 
-### 16.1. False positive: cache vẫn UP trong lúc LDAP vừa lỗi
+### 16.1. False Positive: Cache Stays UP Right After LDAP Fails
 
-Nếu LDAP lỗi ngay sau poll thành công, `health()` có thể tiếp tục trả `UP` cho đến lần poll kế tiếp hoặc TTL. Điều này chấp nhận được với nhiều hệ thống nếu nghiệp vụ đã có timeout/circuit breaker và thời gian phát hiện được đặt phù hợp SLO; nếu không thể chấp nhận, cần thiết kế khác, **không đơn giản tăng tần suất vô hạn**.
+If LDAP fails right after a successful poll, `health()` may keep returning `UP` until the next poll or TTL expiration. This is acceptable for many systems when business paths already have timeouts/circuit breakers and detection lag aligns with SLOs; if unacceptable, change the architecture rather than **simply cranking poll frequency arbitrarily high**.
 
-### 16.2. False negative: một query probe thất bại nhưng nghiệp vụ vẫn được
+### 16.2. False Negative: Probe Query Fails While Business Queries Succeed
 
-Ví dụ:
+For example:
 
-- Probe đọc `ou=people` nhưng một ACL thay đổi khiến entry OU bị ẩn, trong khi search theo user vẫn thành công.
-- Một replica LDAP tạm thời lỗi, nhưng các endpoint khác hoạt động.
-- Một network glitch khiến poll thất bại đúng một lần, dù request nghiệp vụ vẫn có retry hợp lý.
+- Probe reads `ou=people`, yet an ACL change hides the OU entry while user searches still succeed.
+- One LDAP replica fails temporarily while other endpoints stay healthy.
+- A brief network glitch fails a single poll even though business requests have sensible retries.
 
-Vì vậy, cần biết **probe đo được điều gì** và không gắn nhãn “toàn directory unavailable” chỉ từ một lỗi đơn lẻ.
+Know **what the probe actually measures** and avoid labeling a single failed check as "entire directory unavailable."
 
-### 16.3. Stale sample khi scheduler bị kẹt
+### 16.3. Stale Sample When the Scheduler Stalls
 
-Nếu scheduler không thể chạy, một cache `UP` không có TTL sẽ gây xanh giả vô thời hạn. Chính vì thế code mẫu kiểm tra `completedAtNanos` và chuyển `DOWN` khi stale.
+If the scheduler stops running, an `UP` cache without a TTL produces an indefinite false green. That is why the sample code checks `completedAtNanos` and flips to `DOWN` when stale.
 
-### 16.4. Shared outage và cascading unready
+### 16.4. Shared Outage and Cascading Unready
 
-Nếu tất cả pod dùng chung LDAP, một outage có thể khiến tất cả cùng bị loại khỏi Kubernetes Service. Hãy so sánh hai chiến lược:
+If all pods share the same LDAP server, an outage can drop every pod out of the Kubernetes Service simultaneously. Compare the two strategies:
 
-| Readiness gate LDAP | Không gate LDAP |
+| Gate Readiness on LDAP | Do Not Gate on LDAP |
 | --- | --- |
-| Pod `unready` khi LDAP thất bại; thích hợp nếu request **không có cách phục vụ**. | Pod vẫn nhận lưu lượng; thích hợp khi có fallback hoặc vẫn có route sử dụng được. |
-| Có thể khiến toàn bộ Service không có endpoint khi LDAP dùng chung lỗi. | Client có thể nhận lỗi nghiệp vụ/HTTP 503 nhưng vẫn truy cập được các route khác. |
-| Cần poll bounded, TTL và recovery policy. | Cần alert/circuit breaker/metrics để không che outage. |
+| Pod goes `unready` when LDAP fails; fits when requests have **no way to serve**. | Pod keeps receiving traffic; fits when fallbacks or non-LDAP routes exist. |
+| Can leave the whole Service with zero endpoints during a shared LDAP outage. | Clients may see business errors / HTTP 503 while other routes remain reachable. |
+| Requires bounded polling, TTL, and recovery policy. | Requires alerts/circuit breakers/metrics so outages aren't masked. |
 
-Không có một lựa chọn đúng cho mọi sản phẩm. Lựa chọn phải xuất phát từ **SLO, cấu trúc API và khả năng phục vụ khi LDAP mất**.
+There is no single right choice for every product. Base the choice on **SLOs, API structure, and serving capability when LDAP is unavailable**.
 
-## 17. Các lỗi thiết kế phổ biến và cách khắc phục
+## 17. Common Design Mistakes and Fixes
 
-| Cách làm sai | Hậu quả | Cách làm phù hợp hơn |
+| Mistake | Consequence | Better Approach |
 | --- | --- | --- |
-| Gọi `ldapTemplate.search` trong `HealthIndicator.health()` mỗi lần HTTP GET. | Request readiness tạo tải LDAP tỷ lệ với tần suất probe. | Dùng state nội bộ hoặc cached background poll. |
-| Đưa LDAP vào **liveness**. | LDAP outage làm restart hàng loạt pod. | Giữ liveness theo trạng thái JVM/ứng dụng. |
-| Dùng `/actuator/health` làm kubelet readiness mà không xem contributor. | Có thể vô tình thực hiện check LDAP/db/remote service. | Dùng `/readyz` hoặc `/actuator/health/readiness`. |
-| Dùng `findAll()` làm “health check”. | Search subtree rộng, tăng CPU/index/network ở directory. | Đọc một DN cố định với attribute nhỏ. |
-| Tạo user rồi xóa lại để test ghi. | Có thể gây audit noise, tác động replication, lỗi dọn dữ liệu. | Kiểm tra read-only; tách write diagnostics chuyên biệt. |
-| Dùng admin bind cho probe. | Credential quá rộng, khó audit, nguy cơ lớn nếu lộ. | Service account quyền đọc tối thiểu. |
-| Dùng GET readiness tạo query khi cache hết hạn. | Stampede vào LDAP đúng thời điểm backend chậm. | Trả trạng thái stale theo policy; để scheduler làm mới. |
-| Không đặt timeout. | Poll bị treo, thread/pool cạn, sample không cập nhật. | Giới hạn connect/read/borrow, dùng TTL. |
-| Bật pool validation dày, bỏ qua chi phí query. | Lượng LDAP Search/Bind không giảm như dự đoán. | Đo lưu lượng server và cấu hình pool hợp lý. |
-| Trả `UP` vô thời hạn sau sample cuối. | False positive trong outage. | `maxAge` và fail-closed khi stale nếu readiness phụ thuộc LDAP. |
-| Cache global dùng chung mọi pod nhưng không xác minh local connectivity. | Không phát hiện lỗi network/credential riêng từng pod. | Phân biệt shared health với instance-local health. |
-| Cho mỗi pod poll đúng lúc deploy. | Thundering herd. | Jitter và giới hạn concurrency. |
-| Log stack trace/secret mỗi 10 giây. | Lộ dữ liệu, log storm. | Log state transition và metrics low-cardinality. |
+| Calling `ldapTemplate.search` inside `HealthIndicator.health()` on every HTTP GET. | Readiness probes generate LDAP load proportional to probe rate. | Use internal state or a cached background poll. |
+| Putting LDAP in **liveness**. | An LDAP outage triggers mass pod restarts. | Keep liveness scoped to JVM/app process health. |
+| Using `/actuator/health` as kubelet readiness without checking contributors. | May accidentally run LDAP/DB/remote-service checks. | Use `/readyz` or `/actuator/health/readiness`. |
+| Using `findAll()` as a "health check." | Broad subtree search spikes directory CPU/index/network usage. | Read one fixed DN with minimal attributes. |
+| Creating and deleting a user to test writes. | Creates audit noise, replication churn, and cleanup failure risks. | Keep probes read-only; isolate write diagnostics separately. |
+| Using admin bind credentials for probes. | Over-privileged credential, hard to audit, huge blast radius if leaked. | Least-privilege read-only service account. |
+| Letting readiness GETs trigger queries on cache expiration. | Stampedes LDAP right when the backend is slow. | Return stale status per policy; let the scheduler refresh. |
+| Omitting timeouts. | Polls hang, threads/pools exhaust, samples stop updating. | Bound connect/read/borrow timeouts and enforce TTL. |
+| Turning on aggressive pool validation while ignoring query cost. | LDAP Search/Bind volume does not drop as expected. | Measure server traffic and configure validation sensibly. |
+| Returning `UP` forever after the last sample. | False positive during outages. | Enforce `maxAge` and fail-closed on staleness if readiness depends on LDAP. |
+| Sharing a global cache across all pods without checking local connectivity. | Misses pod-specific network or credential issues. | Separate shared dependency health from instance-local health. |
+| Having all pods poll immediately at deploy time. | Thundering herd. | Add jitter and cap concurrency. |
+| Logging stack traces/secrets every 10 seconds. | Data exposure and log storms. | Log state transitions and low-cardinality metrics. |
 
-## 18. Bài tập và checklist thực hành
+## 18. Exercises and Practical Checklist
 
-### Bài tập
+### Exercises
 
-1. Một deployment có 80 pod, readiness gọi mỗi 5 giây. Nếu mỗi readiness request tạo một LDAP Search, ước lượng số Search/giây. Sau đó đề xuất chu kỳ poll độc lập để giảm tải ít nhất bốn lần.
-2. Giải thích vì sao `/actuator/health` và `/actuator/health/readiness` có thể tạo **chi phí LDAP khác nhau** dù cùng do Actuator cung cấp.
-3. Thiết kế readiness cho hai ứng dụng: (a) dịch vụ bắt buộc xác thực LDAP mọi request, (b) cổng thông tin có nhiều route không cần LDAP. Chọn có/không gate LDAP và giải thích.
-4. Viết `HealthIndicator` trả snapshot bằng `AtomicReference`. Chứng minh `health()` không dùng `LdapTemplate`/`LdapRepository`.
-5. So sánh `getReadOnlyContext()` với `getAttributes("ou=people",{"objectClass"})`. Cách nào chứng minh được nhiều hơn về tình trạng bind và ACL?
-6. Tạo unit test gọi `health()` 100 lần sau một `refresh()`; dùng Mockito chứng minh LDAP bị gọi đúng một lần.
-7. Thiết kế test stale cache không dùng `Thread.sleep` dài. Đề xuất inject đồng hồ đơn điệu giả vào class để điều khiển TTL.
-8. Một LDAP server có nhiều replica và thỉnh thoảng bị lỗi. Hãy phân tích tại sao một poll failure không tự chứng minh cả LDAP service down, và cách thiết kế ngưỡng/metrics.
-9. Tìm một trường hợp bật `testOnBorrow` và `testOnReturn` làm tăng số LDAP operations của health poll; giải thích cách đo.
-10. Triển khai Kubernetes readiness dùng `/readyz` trên cổng ứng dụng chính. Xác minh source của readiness không chứa built-in `ldap` synchronous health contributor.
-11. Đối chiếu lỗi `AuthenticationException`, `NameNotFoundException`, `NoPermissionException` và `CommunicationException` trong phép thử LDAP. Vì sao không nên sửa mọi lỗi bằng tài khoản admin?
-12. Thiết kế dashboard gồm poll count, poll duration, last-success age, real business LDAP error rate và số pod unready. Các label nào không nên thêm?
+1. A deployment has 80 pods with readiness probed every 5 seconds. If every readiness request runs one LDAP Search, estimate Searches/second. Then propose an independent poll interval to cut load by at least 4x.
+2. Explain why `/actuator/health` and `/actuator/health/readiness` can produce **different LDAP costs** even though both come from Actuator.
+3. Design readiness for two apps: (a) a service requiring LDAP authentication on every request, (b) a portal where many routes do not need LDAP. Choose whether to gate on LDAP and explain why.
+4. Write a `HealthIndicator` returning snapshots via `AtomicReference`. Prove `health()` never touches `LdapTemplate`/`LdapRepository`.
+5. Compare `getReadOnlyContext()` with `getAttributes("ou=people",{"objectClass"})`. Which proves more about bind status and ACLs?
+6. Write a unit test calling `health()` 100 times after one `refresh()`; use Mockito to prove LDAP was called exactly once.
+7. Design a cache-staleness test without long `Thread.sleep` calls. Propose injecting a fake monotonic clock into the class to control TTL.
+8. An LDAP server has multiple replicas and occasionally drops requests. Analyze why a single poll failure does not prove the whole LDAP service is down, and design thresholds/metrics accordingly.
+9. Identify a case where enabling both `testOnBorrow` and `testOnReturn` increases LDAP operations per health poll; explain how to measure it.
+10. Configure Kubernetes readiness using `/readyz` on the main application port. Verify the readiness group does not include the synchronous built-in `ldap` health contributor.
+11. Contrast `AuthenticationException`, `NameNotFoundException`, `NoPermissionException`, and `CommunicationException` in an LDAP probe. Why shouldn't every error be "fixed" with an admin account?
+12. Design a dashboard showing poll count, poll duration, last-success age, real business LDAP error rate, and unready pod count. Which labels must NOT be added?
 
-### Checklist trước khi đưa vào môi trường thật
+### Pre-Production Checklist
 
-- [ ] Đã chọn rõ readiness có cần phụ thuộc LDAP hay không.
-- [ ] **Liveness không gọi LDAP.**
-- [ ] Kubernetes gọi đúng `/readyz`, không vô tình dùng global health.
-- [ ] Nếu dùng cached LDAP indicator, `health()` **không tạo LDAP I/O**.
-- [ ] Poll chạy theo lịch có giới hạn, không retry vô hạn.
-- [ ] Có cấu hình connect/read/pool-borrow timeout và bảo đảm giải phóng context.
-- [ ] Probe dùng DN/entry ổn định, chỉ yêu cầu ít attribute, không quét subtree.
-- [ ] Probe account có quyền tối thiểu, không dùng admin.
-- [ ] LDAPS/StartTLS, truststore và hostname verification hoạt động.
-- [ ] `maxAge` tránh sample xanh lỗi thời; chính sách stale đã được kiểm thử.
-- [ ] Có xem xét thundering herd khi autoscale/rollout nhiều pod.
-- [ ] Số Bind/Search đo được trên LDAP server nằm trong ngân sách.
-- [ ] Không log credential, raw DN/UID hoặc LDAP diagnostic chứa dữ liệu nhạy cảm.
-- [ ] Có test outage, ACL, TLS, phục hồi và đồng thời.
-- [ ] Có alert/metrics riêng ngay cả khi không gate readiness trên LDAP.
+- [ ] Explicitly decided whether readiness must depend on LDAP.
+- [ ] **Liveness never calls LDAP.**
+- [ ] Kubernetes targets `/readyz`, not global health by mistake.
+- [ ] If using a cached LDAP indicator, `health()` **performs zero LDAP I/O**.
+- [ ] Scheduled polls run on a bounded cadence with no infinite retries.
+- [ ] Connect/read/pool-borrow timeouts are configured and contexts are guaranteed to be released.
+- [ ] Probe uses a stable DN/entry, requests minimal attributes, and avoids subtree scans.
+- [ ] Probe account has least privilege, never admin.
+- [ ] LDAPS/StartTLS, truststore, and hostname verification are active.
+- [ ] `maxAge` prevents stale green samples; staleness behavior is tested.
+- [ ] Thundering herd during autoscaling/rollouts has been accounted for.
+- [ ] Measured Bind/Search counts on the LDAP server fit within budget.
+- [ ] No credentials, raw DNs/UIDs, or sensitive LDAP diagnostics are logged.
+- [ ] Outage, ACL, TLS, recovery, and concurrency tests exist.
+- [ ] Dedicated alerts/metrics exist even if readiness is not gated on LDAP.
 
-## 19. Tài liệu tham khảo
+## 19. References
 
-- [Spring Boot Actuator — Endpoints, Health Groups và Kubernetes Probes](https://docs.spring.io/spring-boot/reference/actuator/endpoints.html): `LdapHealthIndicator`, readiness/liveness groups, kiểm tra external state và HTTP status mapping.
-- [Spring Boot Actuator — Monitoring and Metrics](https://docs.spring.io/spring-boot/reference/actuator/metrics.html): Micrometer và các quan sát vận hành.
-- [Spring LDAP — Configuration](https://docs.spring.io/spring-ldap/reference/configuration.html): `ContextSource`, `LdapTemplate`, base DN, pooled connections và identity.
-- [Spring LDAP — Pooling Support](https://docs.spring.io/spring-ldap/reference/pooling.html): `PoolingContextSource`, connection validation, `testOnBorrow`/`testOnReturn` và chi phí LDAP requests.
-- [Spring LDAP API — AbstractContextSource](https://docs.spring.io/spring-ldap/docs/current/api/org/springframework/ldap/core/support/AbstractContextSource.html): `getReadOnlyContext`, `setBaseEnvironmentProperties` và anonymous read-only.
-- [Spring LDAP API — LdapTemplate](https://docs.spring.io/spring-ldap/docs/current/api/org/springframework/ldap/core/LdapTemplate.html): `executeReadOnly`, `lookup`, `search` và quản lý context.
-- [Spring Data LDAP Reference](https://docs.spring.io/spring-data/ldap/reference/): repository, ODM và LDAP query.
-- [Kubernetes — Liveness, Readiness and Startup Probes](https://kubernetes.io/docs/concepts/configuration/liveness-readiness-startup-probes/): ý nghĩa các loại probe.
-- [Kubernetes — Configure Liveness, Readiness and Startup Probes](https://kubernetes.io/docs/tasks/configure-pod-container/configure-liveness-readiness-startup-probes/): `periodSeconds`, `timeoutSeconds` và `failureThreshold`.
-- [Oracle JNDI LDAP — Connection Properties](https://docs.oracle.com/javase/jndi/tutorial/ldap/connect/config.html): timeout và cấu hình provider.
-- [Micrometer — Counters](https://docs.micrometer.io/micrometer/reference/concepts/counters.html): đếm kết quả probe với label có cardinality thấp.
-- [RFC 4511 — LDAP Protocol](https://www.rfc-editor.org/rfc/rfc4511): Search, Bind và result codes; tránh làm nhiều thao tác LDAP không cần thiết.
-- [RFC 4513 — LDAP Authentication Methods and Security Mechanisms](https://www.rfc-editor.org/rfc/rfc4513): an toàn Bind và kết nối TLS.
+- [Spring Boot Actuator — Endpoints, Health Groups, and Kubernetes Probes](https://docs.spring.io/spring-boot/reference/actuator/endpoints.html): `LdapHealthIndicator`, readiness/liveness groups, external state checks, and HTTP status mapping.
+- [Spring Boot Actuator — Monitoring and Metrics](https://docs.spring.io/spring-boot/reference/actuator/metrics.html): Micrometer and operational observability.
+- [Spring LDAP — Configuration](https://docs.spring.io/spring-ldap/reference/configuration.html): `ContextSource`, `LdapTemplate`, base DN, pooled connections, and identity.
+- [Spring LDAP — Pooling Support](https://docs.spring.io/spring-ldap/reference/pooling.html): `PoolingContextSource`, connection validation, `testOnBorrow`/`testOnReturn`, and LDAP request cost.
+- [Spring LDAP API — AbstractContextSource](https://docs.spring.io/spring-ldap/docs/current/api/org/springframework/ldap/core/support/AbstractContextSource.html): `getReadOnlyContext`, `setBaseEnvironmentProperties`, and anonymous read-only.
+- [Spring LDAP API — LdapTemplate](https://docs.spring.io/spring-ldap/docs/current/api/org/springframework/ldap/core/LdapTemplate.html): `executeReadOnly`, `lookup`, `search`, and context management.
+- [Spring Data LDAP Reference](https://docs.spring.io/spring-data/ldap/reference/): repositories, ODM, and LDAP queries.
+- [Kubernetes — Liveness, Readiness and Startup Probes](https://kubernetes.io/docs/concepts/configuration/liveness-readiness-startup-probes/): purpose of each probe type.
+- [Kubernetes — Configure Liveness, Readiness and Startup Probes](https://kubernetes.io/docs/tasks/configure-pod-container/configure-liveness-readiness-startup-probes/): `periodSeconds`, `timeoutSeconds`, and `failureThreshold`.
+- [Oracle JNDI LDAP — Connection Properties](https://docs.oracle.com/javase/jndi/tutorial/ldap/connect/config.html): timeouts and provider configuration.
+- [Micrometer — Counters](https://docs.micrometer.io/micrometer/reference/concepts/counters.html): counting probe outcomes with low-cardinality labels.
+- [RFC 4511 — LDAP Protocol](https://www.rfc-editor.org/rfc/rfc4511): Search, Bind, and result codes; avoiding unnecessary LDAP operations.
+- [RFC 4513 — LDAP Authentication Methods and Security Mechanisms](https://www.rfc-editor.org/rfc/rfc4513): Bind security and TLS connections.

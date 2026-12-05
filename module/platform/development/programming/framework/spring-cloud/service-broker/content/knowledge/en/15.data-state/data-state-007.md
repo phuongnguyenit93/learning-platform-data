@@ -1,80 +1,80 @@
-# Khóa lạc quan, ràng buộc duy nhất và kiểm soát cập nhật cạnh tranh
+# Optimistic Locking, Unique Constraints, and Concurrency Control
 
-## Mục tiêu và bối cảnh
+## Objective and context
 
-Service broker tiếp nhận nhiều request từ platform, worker và các tiến trình vận hành. Các request có thể tác động đồng thời lên cùng một service instance hoặc binding. Ví dụ, platform gửi hai yêu cầu provision gần như cùng lúc với cùng instance ID; worker đang cập nhật plan trong khi người dùng yêu cầu deprovision; hai worker cùng xử lý một message do queue giao lại; hoặc hai request unbind cùng thu hồi một credential.
+A service broker receives many requests from the platform, workers, and operational processes. Requests can act concurrently on the same service instance or binding. For example, the platform sends two provision requests nearly simultaneously with the same instance ID; a worker is updating a plan while a user requests deprovision; two workers process the same message redelivered by a queue; or two unbind requests revoke the same credential simultaneously.
 
-Nếu broker chỉ đọc trạng thái rồi cập nhật mà không có cơ chế đồng bộ, cả hai request có thể cùng tin rằng mình là bên duy nhất được phép thực hiện. Hậu quả có thể là tạo tài nguyên trùng, ghi đè cấu hình mới bằng dữ liệu cũ, chạy hai operation trên một instance hoặc xóa tài nguyên trong khi một workflow khác đang sử dụng.
+If the broker merely reads state and updates it without synchronization, both requests may believe they are the sole authorized actor. Consequences can include creating duplicate resources, overwriting new configuration with stale data, running two operations on one instance, or deleting resources while another workflow is using them.
 
-Trong module Spring Cloud Service Broker, dữ liệu trạng thái là nền tảng để thực thi hợp đồng Open Service Broker API (OSB API) một cách an toàn. Bài học này tập trung vào ba cơ chế phối hợp:
+In the Spring Cloud Service Broker module, state data is the foundation for safely executing the Open Service Broker API (OSB API) contract. This lesson focuses on three coordinating mechanisms:
 
-- **Khóa lạc quan (optimistic locking):** phát hiện một bản ghi đã bị thay đổi kể từ lúc được đọc.
-- **Ràng buộc duy nhất (unique constraints):** để database ngăn hai transaction tạo các định danh trùng nhau.
-- **Kiểm soát cập nhật cạnh tranh:** bảo đảm state transition, operation và side effect được điều phối theo một quy tắc nhất quán.
+- **Optimistic locking:** detects that a record has been modified since it was read.
+- **Unique constraints:** lets the database prevent two transactions from creating duplicate identifiers.
+- **Concurrency control:** ensures state transitions, operations, and side effects are coordinated under a consistent rule set.
 
-Sau bài học, bạn có thể thiết kế version field, unique index, cập nhật có điều kiện, xử lý xung đột trong Spring Data/JPA hoặc SQL, phối hợp worker với request HTTP và retry an toàn khi xảy ra cạnh tranh.
+After this lesson, you will be able to design version fields, unique indexes, conditional updates, conflict handling in Spring Data/JPA or SQL, coordination between workers and HTTP requests, and safe retries when contention occurs.
 
-## 1. Các tình huống cập nhật cạnh tranh trong service broker
+## 1. Concurrent update scenarios in a service broker
 
-Một broker có nhiều điểm cùng ghi dữ liệu:
+A broker has multiple writers:
 
-- OSB API nhận provision, update, deprovision, bind hoặc unbind.
-- Worker xử lý operation bất đồng bộ.
-- Outbox publisher phát event.
-- Reconciliation đối chiếu trạng thái broker và backend.
-- Công cụ quản trị có thể yêu cầu retry hoặc can thiệp thủ công.
+- OSB API receiving provision, update, deprovision, bind, or unbind.
+- Workers processing asynchronous operations.
+- Outbox publisher dispatching events.
+- Reconciliation aligning broker and backend state.
+- Administrative tools requesting retries or manual intervention.
 
-Các thành phần này có thể chạy trên nhiều instance ứng dụng. Một biến synchronized trong JVM chỉ bảo vệ thread trong cùng process; nó không điều phối được nhiều pod, nhiều worker hoặc nhiều broker instance.
+These components can run across multiple application instances. A `synchronized` variable in the JVM only protects threads inside the same process; it does not coordinate multiple pods, workers, or broker instances.
 
-### 1.1. Hai request provision cùng instance ID
+### 1.1. Two provision requests with the same instance ID
 
-Giả sử hai request PUT provision cùng đến với instance_id = instance-100:
+Suppose two PUT provision requests arrive together with `instance_id = instance-100`:
 
-1. Request A truy vấn và không tìm thấy instance.
-2. Request B cũng truy vấn và không tìm thấy instance.
-3. A tạo bản ghi và gọi backend tạo database.
-4. B cũng tạo bản ghi hoặc gọi backend.
-5. Broker có thể tạo hai tài nguyên backend cho cùng một instance ID.
+1. Request A queries and finds no instance.
+2. Request B also queries and finds no instance.
+3. A inserts the record and calls the backend to create the database.
+4. B also inserts a record or calls the backend.
+5. The broker may create two backend resources for the same instance ID.
 
-Việc kiểm tra trước bằng SELECT không đủ để ngăn race condition. Cả hai transaction có thể cùng đọc kết quả "chưa tồn tại". Database cần một unique constraint để chỉ cho phép một transaction tạo bản ghi định danh đó.
+Pre-checking with `SELECT` is not enough to prevent race conditions. Both transactions can simultaneously read "does not exist". The database needs a unique constraint so only one transaction can create that identifier record.
 
-### 1.2. Worker ghi đè trạng thái mới
+### 1.2. Worker overwriting newer state
 
-Giả sử một worker đọc instance ở version 5, state READY. Trong lúc worker gọi backend, một request khác đã chuyển instance sang DEPROVISIONING và lưu version 6. Nếu worker cũ ghi state READY mà không kiểm tra version, nó có thể hồi sinh một instance đang bị xóa.
+Suppose a worker reads an instance at version 5, state `READY`. While the worker calls the backend, another request transitions the instance to `DEPROVISIONING` and saves version 6. If the old worker writes state `READY` without checking version, it can resurrect an instance being deleted.
 
-Đây là lost update: một cập nhật mới bị ghi đè bởi một tiến trình dùng dữ liệu cũ.
+This is a lost update: a newer update is overwritten by a process holding stale data.
 
-### 1.3. Hai operation không tương thích chạy đồng thời
+### 1.3. Two incompatible operations running concurrently
 
-Một request update và một request deprovision có thể cùng bắt đầu trên một instance. Nếu không có state transition có điều kiện, cả hai operation đều có thể được chấp nhận và gọi backend. Kết quả phụ thuộc thứ tự hoàn tất của các API bên ngoài, rất khó phục hồi.
+An update request and a deprovision request may start on an instance together. Without conditional state transitions, both operations could be accepted and call the backend. The outcome then depends on external API completion order and is very difficult to recover from.
 
-Broker cần xác định các operation nào được phép chạy đồng thời. Với phần lớn thao tác thay đổi vòng đời của cùng một instance, quy tắc đơn giản và an toàn là chỉ có một lifecycle operation đang hoạt động tại một thời điểm.
+The broker needs to define which operations may run concurrently. For most lifecycle-modifying actions on the same instance, a simple and safe rule is allowing only one active lifecycle operation at a time.
 
 ~~~mermaid
 flowchart TD
-    A[Request Update] --> R[(Service Instance)]
-    B[Request Deprovision] --> R
-    R --> C{State transition có điều kiện}
-    C -->|Một request thắng| D[Operation được chấp nhận]
-    C -->|Request còn lại| E[Conflict hoặc trả operation hiện tại]
+    A[Update Request] --> R[(Service Instance)]
+    B[Deprovision Request] --> R
+    R --> C{Conditional state transition}
+    C -->|One request wins| D[Operation accepted]
+    C -->|Other request| E[Conflict or return current operation]
     D --> W[Worker / Backend]
 ~~~
 
-## 2. Khóa lạc quan hoạt động như thế nào?
+## 2. How does optimistic locking work?
 
-Khóa lạc quan giả định xung đột không xảy ra thường xuyên. Thay vì khóa hàng trong suốt thời gian xử lý, broker lưu một version number hoặc timestamp version. Khi cập nhật, broker yêu cầu version trong database vẫn bằng version đã đọc.
+Optimistic locking assumes conflicts are infrequent. Instead of locking a row for the entire processing duration, the broker stores a version number or timestamp version. When updating, the broker requires the version in the database to still equal the version it read.
 
-Ví dụ bản ghi:
+Example record:
 
 | instance_id | state | current_plan_id | version |
 |---|---|---|---:|
 | instance-100 | READY | plan-standard | 5 |
 
-Worker đọc version 5. Một request khác cập nhật bản ghi và version tăng thành 6. Khi worker cũ ghi lại với điều kiện version = 5, database không cập nhật hàng nào. Worker biết dữ liệu đã thay đổi và phải đọc lại để quyết định bước tiếp theo.
+The worker reads version 5. Another request updates the record and increments version to 6. When the stale worker writes back with `version = 5`, the database updates zero rows. The worker knows the data has changed and must re-read to decide the next step.
 
-### 2.1. Cập nhật bằng version trong SQL
+### 2.1. Updating by version in SQL
 
-Một câu UPDATE có điều kiện:
+A conditional `UPDATE` statement:
 
 ~~~sql
 UPDATE service_instance
@@ -86,16 +86,16 @@ WHERE instance_id = :instanceId
   AND state = 'READY';
 ~~~
 
-Kết quả:
+Result:
 
-- Một hàng được cập nhật: request đã thắng cuộc đua và state transition thành công.
-- Không hàng nào được cập nhật: instance không còn ở version hoặc state mong đợi; cần đọc lại và phân loại xung đột.
+- One row updated: the request won the race and the state transition succeeded.
+- Zero rows updated: the instance is no longer at the expected version or state; re-read and classify the conflict.
 
-Không nên coi số hàng bằng 0 là lỗi hệ thống chung. Đó có thể là xung đột nghiệp vụ hợp lệ: một operation khác đã thay đổi instance, instance không còn READY hoặc bản ghi đã bị xóa.
+Do not treat 0 updated rows as a generic system error. It may be a valid business conflict: another operation modified the instance, the instance is no longer `READY`, or the record was deleted.
 
-### 2.2. @Version trong JPA
+### 2.2. @Version in JPA
 
-Với ứng dụng Spring dùng JPA, có thể khai báo version field bằng annotation @Version:
+For Spring applications using JPA, you can declare a version field with the `@Version` annotation:
 
 ~~~java
 @Entity
@@ -120,25 +120,25 @@ public class ServiceInstanceEntity {
     @Column(name = "version", nullable = false)
     private long version;
 
-    // getters, setters và domain methods
+    // getters, setters, and domain methods
 }
 ~~~
 
-Khi entity được cập nhật, JPA provider tạo câu UPDATE có điều kiện theo version cũ và tăng version. Nếu một transaction khác đã cập nhật entity, transaction hiện tại có thể nhận OptimisticLockException hoặc một exception được Spring chuyển đổi tương ứng, chẳng hạn ObjectOptimisticLockingFailureException.
+When the entity is updated, the JPA provider generates a conditional `UPDATE` matching the old version and increments it. If another transaction already updated the entity, the current transaction may receive `OptimisticLockException` or a Spring-translated equivalent such as `ObjectOptimisticLockingFailureException`.
 
-Một số lưu ý:
+A few notes:
 
-- Version field phải được quản lý bởi persistence provider; không tự tăng version trong domain code khi dùng @Version.
-- Không lấy entity cũ rồi merge sau một thời gian dài mà không xử lý xung đột.
-- Không giữ transaction mở trong lúc gọi cloud API hoặc database backend.
-- Version phải được đọc lại từ database sau khi một transaction khác thay đổi bản ghi.
-- Với bulk UPDATE bằng JPQL hoặc native SQL, cần tự quản lý version vì bulk operation thường bỏ qua cơ chế dirty checking của entity.
+- The version field must be managed by the persistence provider; do not manually increment version in domain code when using `@Version`.
+- Do not fetch an old entity and merge it much later without handling conflicts.
+- Never hold a transaction open while calling cloud APIs or database backends.
+- Version must be re-read from the database after another transaction modifies the record.
+- For bulk `UPDATE`s via JPQL or native SQL, manage version explicitly because bulk operations usually bypass entity dirty checking.
 
-### 2.3. Khóa lạc quan trong R2DBC hoặc SQL thuần
+### 2.3. Optimistic locking in R2DBC or plain SQL
 
-Nếu broker dùng reactive persistence hoặc R2DBC, có thể không dùng JPA @Version. Nguyên tắc vẫn giữ nguyên: UPDATE theo điều kiện version và state, sau đó kiểm tra số hàng bị tác động.
+If the broker uses reactive persistence or R2DBC, JPA `@Version` may not be used. The principle remains the same: `UPDATE` conditioned on version and state, then check the affected row count.
 
-Ví dụ:
+Example:
 
 ~~~sql
 UPDATE service_instance
@@ -150,13 +150,13 @@ WHERE instance_id = :instanceId
   AND state = :expectedState;
 ~~~
 
-Điểm cốt lõi không nằm ở annotation mà ở tính nguyên tử của phép so sánh và cập nhật trong database. Không thực hiện SELECT version rồi UPDATE không điều kiện trong hai round trip riêng.
+The core lies not in the annotation, but in the atomicity of compare-and-update inside the database. Never perform a `SELECT` of the version followed by an unconditional `UPDATE` in two separate round trips.
 
-## 3. Ràng buộc duy nhất là lớp bảo vệ cuối cùng
+## 3. Unique constraints as the final safeguard
 
-Unique constraint bảo đảm một tập giá trị chỉ xuất hiện một lần trong phạm vi được định nghĩa. Nó được database thực thi, kể cả khi nhiều ứng dụng cùng ghi đồng thời.
+A unique constraint guarantees that a set of values appears only once within its defined scope. It is enforced by the database even when multiple application instances write concurrently.
 
-Ví dụ:
+Example:
 
 ~~~sql
 CREATE TABLE service_instance (
@@ -174,16 +174,16 @@ CREATE TABLE service_instance (
 );
 ~~~
 
-Trong ví dụ, primary key instance_id đã bảo đảm ID duy nhất toàn cục. Unique constraint theo platform_id và instance_id là dư thừa nếu instance_id thực sự là primary key toàn cục; nó được thể hiện để minh họa hai lựa chọn mô hình. Khi thiết kế thật, hãy chọn một quy tắc rõ ràng:
+In the example, primary key `instance_id` already guarantees global ID uniqueness. The unique constraint on `(platform_id, instance_id)` is redundant if `instance_id` is truly a global primary key; it is shown to illustrate two modeling choices. In real designs, pick one clear rule:
 
-- Nếu broker quản lý một namespace ID toàn cục, instance_id có thể là primary key.
-- Nếu broker cần cô lập ID theo platform, dùng composite primary key hoặc unique(platform_id, instance_id).
+- If the broker manages a global ID namespace, `instance_id` can be the primary key.
+- If the broker needs to isolate IDs per platform, use a composite primary key or `unique(platform_id, instance_id)`.
 
-Không tạo cả hai ràng buộc nếu chúng không bổ sung bảo vệ cần thiết.
+Do not create both constraints if they add no necessary protection.
 
-### 3.1. Unique constraint cho binding
+### 3.1. Unique constraint for bindings
 
-Binding ID thường được định danh trong ngữ cảnh service instance. Có thể dùng:
+Binding ID is usually identified within the context of a service instance. You can use:
 
 ~~~sql
 CREATE TABLE service_binding (
@@ -199,11 +199,11 @@ CREATE TABLE service_binding (
 );
 ~~~
 
-Nếu broker có nhiều platform hoặc cần định danh khác, hãy điều chỉnh key theo namespace thực tế. Quan trọng là hai request bind đồng thời với cùng binding identity không tạo hai backend principal.
+If the broker has multiple platforms or requires another identifier scope, adjust the key to match the actual namespace. Importantly, two concurrent bind requests with the same binding identity must not create two backend principals.
 
-### 3.2. Unique constraint cho idempotency key
+### 3.2. Unique constraint for idempotency keys
 
-Một operation có thể được nhận nhiều lần do platform retry. Broker có thể lưu idempotency key hoặc request fingerprint:
+An operation may be received multiple times due to platform retries. The broker can store an idempotency key or request fingerprint:
 
 ~~~sql
 CREATE TABLE idempotency_record (
@@ -217,13 +217,13 @@ CREATE TABLE idempotency_record (
 );
 ~~~
 
-Nếu cùng key được gửi với fingerprint khác, broker phải từ chối vì client đang tái sử dụng key cho một request khác. Nếu key và fingerprint khớp, broker có thể trả lại operation đã được ghi nhận.
+If the same key is sent with a different fingerprint, the broker must reject it because the client is reusing the key for a different request. If key and fingerprint match, the broker can return the already-recorded operation.
 
-Không phải mọi OSB request đều có header idempotency key chuẩn do platform cung cấp. Broker có thể sử dụng định danh tài nguyên của OSB, request fingerprint và unique constraint để đạt tính idempotent. Nếu bổ sung key riêng, phải tài liệu hóa cách client sử dụng.
+Not every OSB request carries a standard platform-supplied idempotency key header. The broker can use OSB resource identifiers, request fingerprints, and unique constraints to achieve idempotency. If adding a custom key, document how clients use it.
 
-### 3.3. Tại sao SELECT trước INSERT không đủ?
+### 3.3. Why is SELECT before INSERT insufficient?
 
-Mẫu sau không an toàn khi có concurrency:
+The following pattern is unsafe under concurrency:
 
 ~~~java
 if (!repository.existsByInstanceId(instanceId)) {
@@ -231,15 +231,15 @@ if (!repository.existsByInstanceId(instanceId)) {
 }
 ~~~
 
-Hai request có thể cùng nhận false. Unique constraint ở database mới là cơ chế cuối cùng ngăn duplicate. Code ứng dụng cần bắt lỗi vi phạm constraint và chuyển thành kết quả nghiệp vụ phù hợp.
+Two requests can both receive `false`. A unique constraint in the database is the final barrier preventing duplicates. Application code needs to catch constraint violation errors and translate them into appropriate business outcomes.
 
-Không nên xóa unique constraint chỉ vì một test concurrency bị lỗi. Hãy kiểm tra transaction boundary và cách xử lý DuplicateKeyException hoặc DataIntegrityViolationException.
+Do not remove a unique constraint just because a concurrency test failed. Check transaction boundaries and how `DuplicateKeyException` or `DataIntegrityViolationException` is handled.
 
-## 4. Kiểm soát state transition bằng compare-and-set
+## 4. Controlling state transitions with compare-and-set
 
-Optimistic locking trên entity bảo vệ bản ghi khỏi lost update. Tuy nhiên, broker còn cần bảo vệ quy tắc nghiệp vụ: chỉ cho phép chuyển từ một trạng thái cụ thể sang trạng thái khác.
+Optimistic locking on an entity protects records from lost updates. However, the broker also needs to enforce business rules: allowing transitions only from one specific state to another.
 
-Ví dụ chỉ cho phép bắt đầu update khi instance READY:
+For example, allow starting an update only when the instance is `READY`:
 
 ~~~sql
 UPDATE service_instance
@@ -251,36 +251,36 @@ WHERE instance_id = :instanceId
   AND version = :expectedVersion;
 ~~~
 
-Đây là mẫu compare-and-set (CAS): chỉ cập nhật nếu giá trị hiện tại vẫn đúng như điều kiện đã đọc.
+This is the compare-and-set (CAS) pattern: update only if the current values still match the read conditions.
 
-Nếu số hàng bị cập nhật bằng 0, broker không được gọi backend update. Hãy đọc lại state:
+If the updated row count is 0, the broker must not call backend update. Re-read the state:
 
-- Nếu state đã UPDATING và có operation tương ứng, trả operation hiện tại hoặc conflict theo hợp đồng.
-- Nếu state DEPROVISIONING, từ chối update.
-- Nếu state FAILED, áp dụng policy phục hồi hoặc yêu cầu can thiệp.
-- Nếu instance không còn tồn tại, trả lỗi not found/gone theo OSB API version.
+- If state is already `UPDATING` with a matching operation, return the current operation or conflict per contract.
+- If state is `DEPROVISIONING`, reject the update.
+- If state is `FAILED`, apply recovery policy or require intervention.
+- If the instance no longer exists, return not found/gone per the OSB API version.
 
 ### 4.1. State transition table
 
-Một transition table giúp tránh logic rải rác:
+A transition table helps prevent scattered logic:
 
-| State hiện tại | Operation yêu cầu | State tiếp theo | Kết quả |
+| Current state | Requested operation | Next state | Result |
 |---|---|---|---|
-| READY | UPDATE | UPDATING | Chấp nhận nếu CAS thành công |
-| READY | DEPROVISION | DEPROVISIONING | Chấp nhận nếu CAS thành công |
-| READY | BIND | READY + binding mới | Chấp nhận nếu binding key chưa tồn tại |
-| UPDATING | DEPROVISION | Theo policy | Chờ update hoặc hủy có kiểm soát |
-| DEPROVISIONING | UPDATE | Không đổi | Từ chối/conflict |
-| DELETED | DEPROVISION | DELETED | Idempotent theo policy |
-| PROVISIONING | DEPROVISION | Theo policy | Phối hợp hủy hoặc chờ provision |
+| READY | UPDATE | UPDATING | Accepted if CAS succeeds |
+| READY | DEPROVISION | DEPROVISIONING | Accepted if CAS succeeds |
+| READY | BIND | READY + new binding | Accepted if binding key does not exist yet |
+| UPDATING | DEPROVISION | Per policy | Wait for update or cancel in a controlled way |
+| DEPROVISIONING | UPDATE | Unchanged | Reject/conflict |
+| DELETED | DEPROVISION | DELETED | Idempotent per policy |
+| PROVISIONING | DEPROVISION | Per policy | Coordinate cancellation or wait for provision |
 
-Không phải mọi transition đều thay đổi instance state. Bind và unbind có state riêng ở service_binding. Nếu binding được quản lý độc lập, đừng cập nhật instance version cho mọi thay đổi binding trừ khi domain model yêu cầu điều đó. Việc này có thể tạo xung đột không cần thiết giữa các consumer độc lập.
+Not every transition changes instance state. Bind and unbind have their own states on `service_binding`. If bindings are managed independently, avoid updating the instance version for every binding change unless the domain model requires it. Doing so can create unnecessary contention between independent consumers.
 
-### 4.2. Ghi operation cùng state transition
+### 4.2. Recording the operation alongside the state transition
 
-Khi bắt đầu một lifecycle operation, việc đổi state và tạo operation nên nằm trong cùng transaction database. Có thể thêm unique constraint để chỉ có một operation đang hoạt động trên instance cho nhóm operation không tương thích.
+When starting a lifecycle operation, changing state and creating the operation should happen in the same database transaction. You can add a unique constraint so only one operation is active on an instance for mutually exclusive operation groups.
 
-Ví dụ ý tưởng:
+Conceptual example:
 
 ~~~sql
 CREATE TABLE broker_operation (
@@ -293,7 +293,7 @@ CREATE TABLE broker_operation (
 );
 ~~~
 
-Một partial unique index trên các operation active có thể được dùng nếu database hỗ trợ:
+A partial unique index on active operations can be used if the database supports it:
 
 ~~~sql
 CREATE UNIQUE INDEX uq_active_instance_operation
@@ -301,30 +301,30 @@ ON broker_operation(instance_id)
 WHERE state IN ('PENDING', 'RUNNING', 'RETRY_WAIT');
 ~~~
 
-Cú pháp partial index phụ thuộc database. Với hệ quản trị không hỗ trợ partial index, có thể dùng bảng active_operation riêng hoặc một cột active_instance_id được quản lý bằng constraint. Không dựa vào kiểm tra SELECT active operation rồi INSERT mà không có ràng buộc đồng thời.
+Partial index syntax depends on the database. For engines without partial indexes, use a separate `active_operation` table or an `active_instance_id` column managed via constraints. Never rely on `SELECT` active operation followed by `INSERT` without a concurrency constraint.
 
-## 5. Transaction boundary và lời gọi backend
+## 5. Transaction boundaries and backend calls
 
-Optimistic locking và unique constraints bảo vệ dữ liệu broker, nhưng không tự tạo transaction phân tán giữa database broker và backend tài nguyên.
+Optimistic locking and unique constraints protect broker data, but do not create a distributed transaction between the broker database and the resource backend.
 
-Không nên làm như sau:
+Do not do the following:
 
-1. Mở transaction database.
-2. Đọc entity và khóa hàng.
-3. Gọi cloud API trong vài phút.
-4. Cập nhật entity.
+1. Open a database transaction.
+2. Read the entity and lock the row.
+3. Call the cloud API for several minutes.
+4. Update the entity.
 5. Commit.
 
-Cách này giữ connection và lock quá lâu, gây nghẽn khi backend chậm. Nếu process chết sau khi cloud tạo resource nhưng trước commit, transaction rollback nhưng tài nguyên backend vẫn tồn tại.
+This holds connections and locks far too long, causing bottlenecks when the backend is slow. If the process dies after the cloud creates the resource but before commit, the transaction rolls back while the backend resource still exists.
 
-Mô hình phù hợp hơn:
+A better model:
 
-1. Transaction ngắn: validate, CAS state transition, tạo operation và outbox event.
+1. Short transaction: validate, CAS state transition, create operation and outbox event.
 2. Commit transaction.
-3. Worker nhận event và gọi backend.
-4. Worker lưu external resource reference và tiến độ trong transaction riêng.
-5. Worker cập nhật operation và instance bằng version/CAS.
-6. Nếu có lỗi, retry hoặc compensation theo workflow.
+3. Worker receives event and calls backend.
+4. Worker saves external resource reference and progress in a separate transaction.
+5. Worker updates operation and instance using version/CAS.
+6. On failure, retry or compensate per workflow.
 
 ~~~mermaid
 sequenceDiagram
@@ -345,30 +345,30 @@ sequenceDiagram
     W->>DB: Persist result with version check
 ~~~
 
-Nếu worker không còn quyền cập nhật vì version đã thay đổi, nó phải dừng và đọc lại state. Không ghi đè một transition mới hơn.
+If the worker loses write authority because the version changed, it must stop and re-read state. Never overwrite a newer transition.
 
-## 6. Xử lý xung đột trong Spring
+## 6. Handling conflicts in Spring
 
 ### 6.1. OptimisticLockException
 
-Với JPA, một transaction có thể nhận OptimisticLockException khi version trong database khác version entity đang giữ. Spring có thể chuyển đổi exception này thành dạng DataAccessException phù hợp.
+With JPA, a transaction may receive `OptimisticLockException` when the database version differs from the entity's held version. Spring can translate this exception into an appropriate `DataAccessException`.
 
-Cách xử lý:
+How to handle:
 
-- Rollback transaction hiện tại.
-- Đọc lại entity trong transaction mới.
-- Xác định state mới và operation hiện tại.
-- Nếu request đã được xử lý bởi một tiến trình khác, trả kết quả hiện tại.
-- Nếu request vẫn hợp lệ, tính toán lại command và thử transition mới.
-- Nếu không còn hợp lệ, trả conflict hoặc lỗi nghiệp vụ.
+- Roll back the current transaction.
+- Re-read the entity in a new transaction.
+- Determine the new state and current operation.
+- If the request was already processed by another process, return the current result.
+- If the request is still valid, recompute the command and attempt a new transition.
+- If no longer valid, return a conflict or business error.
 
-Không retry mù quáng cùng một câu UPDATE với version cũ. Nó sẽ tiếp tục thất bại.
+Never blindly retry the same `UPDATE` statement with the old version. It will keep failing.
 
 ### 6.2. Unique constraint violation
 
-Khi hai request cùng INSERT một instance hoặc binding, một transaction có thể thành công, transaction còn lại nhận lỗi unique constraint.
+When two requests concurrently `INSERT` an instance or binding, one transaction may succeed while the other receives a unique constraint error.
 
-Ví dụ xử lý ở application service:
+Example handling in an application service:
 
 ~~~java
 public ProvisionDecision acceptProvision(ProvisionCommand command) {
@@ -382,36 +382,36 @@ public ProvisionDecision acceptProvision(ProvisionCommand command) {
 }
 ~~~
 
-Đây là pseudocode. Cần bắt exception bên ngoài transaction đã rollback; không tiếp tục truy vấn trong transaction đang bị đánh dấu rollback-only.
+This is pseudocode. Catch the exception outside the rolled-back transaction; do not keep querying inside a transaction marked rollback-only.
 
-Hàm resolveExistingProvision phải đọc bản ghi đã thắng cuộc đua:
+`resolveExistingProvision` must read the winning record:
 
-- Nếu service ID, plan ID và request fingerprint khớp, trả kết quả hoặc operation hiện tại.
-- Nếu cùng instance ID nhưng nội dung request khác, trả conflict.
-- Nếu bản ghi thuộc platform/tenant khác, xử lý theo policy bảo mật và không tiết lộ dữ liệu.
+- If service ID, plan ID, and request fingerprint match, return the current result or operation.
+- If the instance ID matches but request content differs, return a conflict.
+- If the record belongs to another platform/tenant, handle according to security policy without leaking data.
 
-### 6.3. Không biến mọi conflict thành retry
+### 6.3. Don't turn every conflict into a retry
 
-Có hai loại xung đột:
+There are two types of conflicts:
 
-- **Transient conflict:** worker khác vừa cập nhật version; có thể đọc lại và thử lại nếu nghiệp vụ vẫn cho phép.
-- **Business conflict:** instance đang DEPROVISIONING hoặc request yêu cầu plan không hợp lệ; retry không làm tình hình tốt hơn.
+- **Transient conflict:** another worker just updated the version; you can re-read and retry if business rules still permit.
+- **Business conflict:** the instance is `DEPROVISIONING` or the request asks for an invalid plan; retrying will not improve things.
 
-Chỉ retry khi có một điều kiện rõ ràng cho phép thử lại. Nếu không, trả lỗi sớm để platform hoặc người dùng điều chỉnh.
+Retry only when a clear condition permits retrying. Otherwise, fail fast so the platform or user can adjust.
 
-## 7. Kiểm soát cạnh tranh giữa request và worker
+## 7. Concurrency control between requests and workers
 
-Một broker có thể nhận DELETE từ platform trong khi worker đang provision. Nếu request handler và worker không chia sẻ cùng một cơ chế state transition, chúng có thể cùng gọi backend.
+A broker may receive a `DELETE` from the platform while a worker is provisioning. If the request handler and worker do not share the same state transition mechanism, they may call the backend simultaneously.
 
-Một cách tiếp cận:
+One approach:
 
-- Mọi thay đổi lifecycle đều phải claim operation bằng transaction và CAS.
-- Mỗi instance chỉ có một lifecycle operation active thuộc nhóm loại trừ nhau.
-- Worker phải xác minh operation_id và version trước khi áp dụng từng bước quan trọng.
-- Backend adapter phải nhận idempotency key ổn định.
-- Khi deprovision được chấp nhận, worker provision cũ phải nhận biết state đã đổi và dừng hoặc chuyển sang compensation theo policy.
+- Every lifecycle change must claim an operation via transaction and CAS.
+- Each instance has at most one active lifecycle operation from mutually exclusive groups.
+- Workers must verify `operation_id` and version before applying each critical step.
+- Backend adapters must receive a stable idempotency key.
+- When deprovision is accepted, an older provision worker must detect the state change and stop or transition to compensation per policy.
 
-Ví dụ worker trước khi thực hiện bước tiếp theo:
+Example worker check before executing the next step:
 
 ~~~java
 if (!operationRepository.isCurrentOwner(
@@ -422,26 +422,26 @@ if (!operationRepository.isCurrentOwner(
 }
 ~~~
 
-Đây là kiểm tra minh họa. Có thể triển khai bằng lease, fencing token, version hoặc một tổ hợp. Việc kiểm tra phải có tính nguyên tử với thao tác claim hoặc state update; một SELECT độc lập rồi mới gọi backend vẫn có cửa sổ race.
+This is an illustrative check. It can be implemented using leases, fencing tokens, versions, or a combination. The check must be atomic with the claim or state update; an independent `SELECT` before calling the backend still leaves a race window.
 
-### 7.1. Lease và fencing token
+### 7.1. Leases and fencing tokens
 
-Lease cho worker quyền xử lý operation trong một khoảng thời gian. Fencing token là số tăng dần gắn với mỗi lần claim. Backend hoặc persistence layer có thể từ chối thao tác từ worker giữ token cũ.
+A lease grants a worker permission to process an operation for a bounded duration. A fencing token is a monotonically increasing number attached to each claim. The backend or persistence layer can reject operations from a worker holding an older token.
 
-Ví dụ:
+Example:
 
 | Claim | Worker | Fencing token |
 |---|---|---:|
-| Lần 1 | worker-A | 41 |
-| Lần 2 sau khi lease hết hạn | worker-B | 42 |
+| Attempt 1 | worker-A | 41 |
+| Attempt 2 after lease expiration | worker-B | 42 |
 
-Nếu worker-A tiếp tục sau khi worker-B đã claim, các cập nhật với token 41 phải bị từ chối. Lease đơn thuần không đủ vì worker cũ có thể vẫn chạy sau khi bị pause hoặc mất kết nối.
+If `worker-A` resumes after `worker-B` has claimed, updates with token 41 must be rejected. A lease alone is not sufficient because an older worker may still be running after being paused or disconnected.
 
-## 8. Concurrency và idempotency của binding
+## 8. Binding concurrency and idempotency
 
-Binding cũng cần unique constraint và state transition riêng. Hai request bind có cùng binding ID không được tạo hai principal backend.
+Bindings also need their own unique constraints and state transitions. Two bind requests with the same binding ID must not create two backend principals.
 
-Một ràng buộc có thể là:
+A constraint can be:
 
 ~~~sql
 ALTER TABLE service_binding
@@ -449,29 +449,29 @@ ADD CONSTRAINT uq_instance_binding
 UNIQUE (instance_id, binding_id);
 ~~~
 
-Nếu binding ID là unique toàn cục trong broker, có thể dùng unique(binding_id). Chọn scope theo định danh mà platform và broker cam kết.
+If binding IDs are globally unique within the broker, `unique(binding_id)` can be used. Choose scope based on the identifier commitment between platform and broker.
 
-Khi bind:
+When binding:
 
-1. Xác minh instance READY và thuộc tenant.
-2. Insert binding ở trạng thái BINDING với unique key.
-3. Ghi operation hoặc event nếu binding cần workflow nền nội bộ.
-4. Tạo principal backend với idempotency key gắn binding ID.
-5. Lưu secret reference và backend principal ID.
-6. Chuyển binding sang BOUND bằng version/CAS.
+1. Verify the instance is `READY` and belongs to the tenant.
+2. Insert the binding in state `BINDING` under the unique key.
+3. Record an operation or event if binding requires an internal background workflow.
+4. Create the backend principal with an idempotency key tied to the binding ID.
+5. Save the secret reference and backend principal ID.
+6. Transition the binding to `BOUND` via version/CAS.
 
-Khi unbind:
+When unbinding:
 
-1. Chuyển BOUND sang REVOKING bằng CAS.
-2. Revoke principal backend.
-3. Đánh dấu UNBOUND.
-4. Request lặp nhận trạng thái hiện tại và không revoke nhầm principal khác.
+1. Transition `BOUND` to `REVOKING` via CAS.
+2. Revoke the backend principal.
+3. Mark `UNBOUND`.
+4. Duplicate requests receive the current state and never revoke a different principal by mistake.
 
-Nếu hai request cùng bind và một request thắng unique constraint, request còn lại phải kiểm tra binding đã tồn tại và xác định có thể trả lại binding hiện tại hay cần conflict. Không tạo credentials mới trước khi claim được binding identity.
+If two requests bind simultaneously and one wins the unique constraint, the losing request must inspect the existing binding and determine whether to return the existing binding or conflict. Never create new credentials before claiming the binding identity.
 
-## 9. Unique constraint cho resource ledger và outbox
+## 9. Unique constraints for the resource ledger and outbox
 
-Các bảng phụ trợ cũng cần constraint để ngăn event hoặc resource reference trùng:
+Auxiliary tables also need constraints to prevent duplicate events or resource references:
 
 ~~~sql
 ALTER TABLE managed_resource
@@ -485,158 +485,158 @@ ADD CONSTRAINT uq_outbox_event_id
 UNIQUE (event_id);
 ~~~
 
-Nếu mỗi operation step chỉ được ghi nhận một resource cho một loại resource, unique(operation_id, step_key) giúp ngăn hai worker lưu hai kết quả khác nhau. Nếu một step có thể tạo nhiều resource, dùng sequence hoặc resource key riêng thay vì ràng buộc quá chặt.
+If each operation step records only one resource of a given resource type, `unique(operation_id, step_key)` prevents two workers from saving two different results. If one step can create multiple resources, use a sequence or a separate resource key instead of an overly strict constraint.
 
-Outbox event có event_id ổn định. Publisher có thể gửi lại event nếu process chết sau khi publish nhưng trước khi đánh dấu published. Consumer dùng event_id hoặc operation_id để nhận diện message lặp.
+Outbox events have a stable `event_id`. The publisher may resend an event if the process dies after publishing but before marking published. Consumers use `event_id` or `operation_id` to detect duplicate messages.
 
-Ràng buộc duy nhất bảo vệ dữ liệu broker; backend adapter vẫn cần idempotency key hoặc lookup để tránh tạo tài nguyên trùng ở hệ thống ngoài.
+Unique constraints protect broker data; backend adapters still need idempotency keys or lookups to avoid creating duplicate resources in external systems.
 
-## 10. Chọn optimistic hay pessimistic locking?
+## 10. Choosing optimistic or pessimistic locking?
 
-Optimistic locking phù hợp khi xung đột hiếm và transaction ngắn. Pessimistic locking phù hợp khi xung đột thường xuyên hoặc cần tuần tự hóa một vùng dữ liệu trong transaction ngắn.
+Optimistic locking fits when conflicts are rare and transactions are short. Pessimistic locking fits when conflicts are frequent or a data region must be serialized within a short transaction.
 
-| Tiêu chí | Optimistic locking | Pessimistic locking |
+| Criterion | Optimistic locking | Pessimistic locking |
 |---|---|---|
-| Cách hoạt động | So sánh version khi cập nhật | Khóa hàng hoặc tài nguyên trong transaction |
-| Khi phù hợp | Đọc nhiều, ghi ít, xung đột thấp | Ghi cạnh tranh cao, cần tuần tự hóa |
-| Chi phí | Có thể phải retry khi conflict | Có thể chờ lock và giữ connection |
-| Rủi ro | Retry sai có thể ghi đè logic | Deadlock, lock timeout, contention |
-| Phạm vi | Version trên bản ghi | Lock được database quản lý |
-| Lời gọi backend dài | Không giữ transaction mở | Không giữ lock trong lúc gọi API ngoài |
+| Mechanism | Compares version on update | Locks row or resource inside transaction |
+| When suitable | Read-heavy, write-light, low contention | High write contention, serialization needed |
+| Cost | May require retries on conflict | May wait on locks and hold connections |
+| Risk | Incorrect retries can overwrite logic | Deadlocks, lock timeouts, contention |
+| Scope | Version on the record | Lock managed by the database |
+| Long backend calls | Does not hold transaction open | Must not hold lock during external API calls |
 
-Với service broker, optimistic locking thường là lựa chọn mặc định tốt cho instance và operation vì các thao tác backend dài nên nằm ngoài transaction database. Pessimistic lock có thể hữu ích trong transaction ngắn khi claim operation hoặc cập nhật một nhóm hàng có phụ thuộc chặt.
+For service brokers, optimistic locking is usually a good default for instances and operations because long backend calls should stay outside database transactions. Pessimistic locks can be useful in short transactions when claiming operations or updating a tightly coupled group of rows.
 
-Không dùng SELECT FOR UPDATE rồi gọi cloud API trước khi commit. Điều đó giữ lock trong thời gian không kiểm soát được.
+Never use `SELECT FOR UPDATE` and then call a cloud API before committing. That holds locks for an uncontrolled duration.
 
-## 11. Thiết kế retry an toàn sau conflict
+## 11. Designing safe retries after conflicts
 
-Retry phải bắt đầu bằng việc đọc lại trạng thái mới nhất và tính toán lại quyết định. Không lặp lại side effect bên ngoài chỉ vì database update bị conflict.
+Retries must begin by re-reading the latest state and recomputing the decision. Never repeat external side effects solely because a database update hit a conflict.
 
-Một quy trình retry:
+A retry workflow:
 
-1. Rollback transaction có conflict.
-2. Đọc instance, operation và resource ledger mới nhất.
-3. Kiểm tra request còn hợp lệ không.
-4. Xác định backend step trước đó đã chạy chưa.
-5. Nếu backend side effect có thể đã xảy ra, tra cứu bằng idempotency key hoặc external reference.
-6. Tạo transaction mới với expected version mới.
-7. Thử state transition bằng CAS.
-8. Chỉ gửi công việc mới sau khi transaction commit.
+1. Roll back the conflicted transaction.
+2. Read the latest instance, operation, and resource ledger.
+3. Verify whether the request is still valid.
+4. Determine whether the previous backend step already ran.
+5. If the backend side effect may have occurred, query by idempotency key or external reference.
+6. Start a new transaction with the new expected version.
+7. Attempt the state transition via CAS.
+8. Dispatch new work only after the transaction commits.
 
-Ví dụ, worker gọi backend tạo database thành công nhưng cập nhật version thất bại vì một request khác đã deprovision instance. Worker không được tạo database lần nữa. Nó phải đọc state hiện tại, phát hiện instance đang bị xóa và chuyển resource vừa tạo vào compensation hoặc cleanup theo policy.
+For example, a worker calls the backend to create a database successfully, but updating the version fails because another request already deprovisioned the instance. The worker must not create the database again. It must read the current state, detect that the instance is being deleted, and move the newly created resource to compensation or cleanup per policy.
 
-### 11.1. Giới hạn số lần retry
+### 11.1. Limiting retry attempts
 
-Retry optimistic conflict liên tục có thể gây livelock khi nhiều request cùng tranh chấp. Nên:
+Continuous optimistic conflict retries can cause livelock when many requests contend. You should:
 
-- Giới hạn số lần retry.
-- Dùng backoff ngắn có jitter nếu xung đột có thể tự hết.
-- Ghi metric conflict.
-- Trả conflict khi trạng thái mới không cho phép request.
-- Không retry lỗi validation, authorization hoặc unique conflict do request khác nội dung.
+- Cap the number of retries.
+- Use short backoff with jitter if conflicts can resolve on their own.
+- Emit conflict metrics.
+- Return conflict when the new state does not allow the request.
+- Never retry validation errors, authorization errors, or unique conflicts caused by requests with differing content.
 
-## 12. Kiểm thử cạnh tranh
+## 12. Testing concurrency
 
-Concurrency test cần chạy nhiều transaction hoặc request thật đồng thời, không chỉ gọi method tuần tự trong một unit test.
+Concurrency tests must execute multiple real concurrent transactions or requests, rather than calling methods sequentially in a unit test.
 
-| Kịch bản | Kết quả mong đợi |
+| Scenario | Expected outcome |
 |---|---|
-| Hai provision cùng instance ID và request giống nhau | Chỉ một instance/operation được tạo; request còn lại nhận kết quả tương ứng |
-| Hai provision cùng ID nhưng plan khác nhau | Một request thắng; request còn lại nhận conflict |
-| Hai bind cùng binding ID | Chỉ một binding/principal được tạo |
-| Hai update cùng version | Một cập nhật thành công; cập nhật còn lại phát hiện optimistic conflict |
-| Update và deprovision đồng thời | Chỉ một lifecycle transition thắng; không có hai backend workflow xung đột |
-| Worker cũ cập nhật sau worker mới | Fencing/version từ chối worker cũ |
-| Outbox event được gửi lặp | Consumer xử lý idempotent |
-| Unbind được gửi hai lần | Principal chỉ bị revoke một cách an toàn |
-| Unique constraint bị vi phạm | Application chuyển lỗi database thành kết quả nghiệp vụ phù hợp |
-| Transaction rollback sau insert | Không có operation hoặc outbox event mồ côi |
+| Two provisions with same instance ID and identical request | Only one instance/operation created; the other receives matching outcome |
+| Two provisions with same ID but different plans | One request wins; the other receives conflict |
+| Two binds with same binding ID | Only one binding/principal created |
+| Two updates with same version | One update succeeds; the other detects optimistic conflict |
+| Concurrent update and deprovision | Only one lifecycle transition wins; no two conflicting backend workflows |
+| Stale worker updates after new worker | Fencing/version rejects stale worker |
+| Outbox event redelivered | Consumer processes idempotently |
+| Unbind sent twice | Principal revoked safely once |
+| Unique constraint violated | Application translates DB error into proper business outcome |
+| Transaction rolls back after insert | No orphaned operation or outbox event |
 
-### 12.1. Test optimistic locking
+### 12.1. Testing optimistic locking
 
-Một integration test có thể dùng hai transaction độc lập:
+An integration test can use two independent transactions:
 
-1. Transaction A đọc instance version 3.
-2. Transaction B đọc cùng instance version 3.
-3. B cập nhật state và commit, version thành 4.
-4. A cố cập nhật với version 3.
-5. A phải nhận optimistic lock conflict.
-6. Database vẫn giữ thay đổi của B.
+1. Transaction A reads instance version 3.
+2. Transaction B reads the same instance version 3.
+3. B updates state and commits; version becomes 4.
+4. A tries to update with version 3.
+5. A must receive an optimistic lock conflict.
+6. The database retains B's change.
 
-Không dùng cùng một persistence context cho cả hai transaction vì cache entity có thể làm test không phản ánh concurrency thực.
+Do not share the same persistence context across both transactions because entity caching can prevent the test from reflecting true concurrency.
 
-### 12.2. Test unique constraint
+### 12.2. Testing unique constraints
 
-Chạy hai request provision đồng thời với cùng instance ID. Sau khi cả hai kết thúc, kiểm tra:
+Run two concurrent provision requests with the same instance ID. After both finish, verify:
 
-- Chỉ có một service_instance record.
-- Chỉ có operation hợp lệ theo idempotency policy.
-- Backend không có hai tài nguyên trùng.
-- Request thua cuộc được ánh xạ thành kết quả idempotent hoặc conflict.
-- Không có outbox event mồ côi.
+- Only one `service_instance` record exists.
+- Only valid operations exist per idempotency policy.
+- Backend has no duplicate resources.
+- Losing request maps to an idempotent result or conflict.
+- No orphaned outbox events exist.
 
-Dùng database thực hoặc Testcontainers để kiểm tra constraint và isolation level. Mock repository không thể chứng minh database thực sự ngăn duplicate.
+Use a real database or Testcontainers to test constraints and isolation levels. Mock repositories cannot prove that the database truly prevents duplicates.
 
-## 13. Quan sát và vận hành
+## 13. Observability and operations
 
-Các metric cần theo dõi:
+Metrics to track:
 
-- Số optimistic lock conflict theo entity và operation type.
-- Số unique constraint violation theo constraint.
-- Số request bị từ chối do state transition không hợp lệ.
-- Số operation active trên mỗi instance.
-- Số lần worker lease hết hạn hoặc fencing token bị từ chối.
-- Thời gian chờ lock và lock timeout nếu dùng pessimistic locking.
-- Tỷ lệ retry thành công và số retry vượt giới hạn.
-- Số backend resource được tạo trùng hoặc phát hiện orphan.
+- Optimistic lock conflict count by entity and operation type.
+- Unique constraint violation count by constraint.
+- Number of requests rejected due to invalid state transitions.
+- Number of active operations per instance.
+- Number of worker lease expirations or fencing token rejections.
+- Lock wait time and lock timeouts if using pessimistic locking.
+- Retry success rate and retries exceeding limits.
+- Count of duplicate or orphaned backend resources detected.
 
-Log nên có instance_id, binding_id, operation_id, expected_version, actual_version, state transition và correlation ID. Không ghi credentials hoặc toàn bộ parameters nhạy cảm.
+Logs should include `instance_id`, `binding_id`, `operation_id`, `expected_version`, `actual_version`, state transition, and correlation ID. Never log credentials or full sensitive parameters.
 
-Khi điều tra một conflict, cần trả lời:
+When investigating a conflict, answer:
 
-- Hai actor nào đã cập nhật cùng bản ghi?
-- Transaction nào commit trước?
-- State transition nào đã thắng?
-- Worker có thực hiện side effect backend trước khi conflict không?
-- Resource ledger có đủ thông tin để reconcile hoặc compensation không?
+- Which two actors updated the same record?
+- Which transaction committed first?
+- Which state transition won?
+- Did the worker execute a backend side effect before the conflict?
+- Does the resource ledger contain enough info for reconciliation or compensation?
 
-Không đưa instance ID hoặc tenant ID làm metric label nếu cardinality cao. Dùng label giới hạn như operation_type, entity_type, provider và result.
+Do not put instance ID or tenant ID as metric labels if cardinality is high. Use bounded labels such as `operation_type`, `entity_type`, `provider`, and `result`.
 
-## 14. Những lỗi thiết kế thường gặp
+## 14. Common design mistakes
 
-- **Chỉ kiểm tra tồn tại trước INSERT:** race condition vẫn tạo duplicate nếu không có unique constraint.
-- **Không có version field:** một worker có thể ghi đè state mới hơn.
-- **Tự tăng @Version:** xung đột với cơ chế quản lý version của JPA.
-- **Bắt conflict rồi tiếp tục trong transaction đã rollback-only:** thao tác tiếp theo có thể thất bại hoặc tạo trạng thái không nhất quán.
-- **Retry cùng dữ liệu cũ:** optimistic conflict tiếp tục xảy ra.
-- **Retry backend side effect không idempotent:** tạo database, user hoặc volume trùng.
-- **Dùng synchronized trong JVM:** không bảo vệ nhiều pod hoặc nhiều process.
-- **Giữ row lock khi gọi cloud API:** làm nghẽn database và tăng nguy cơ deadlock.
-- **Không có unique key cho binding hoặc operation:** request lặp tạo principal hoặc workflow trùng.
-- **Không kiểm soát operation active:** update và deprovision có thể chạy cùng lúc.
-- **Dùng bulk update bỏ qua version:** mất bảo vệ optimistic locking.
-- **Coi mọi conflict là lỗi 500:** làm platform retry sai cách và khó phân biệt lỗi nghiệp vụ.
+- **Checking existence only before INSERT:** race conditions still create duplicates without a unique constraint.
+- **Missing version field:** a worker can overwrite newer state.
+- **Manually incrementing @Version:** conflicts with JPA's version management.
+- **Catching conflict and continuing inside a rollback-only transaction:** subsequent operations may fail or leave inconsistent state.
+- **Retrying with stale data:** optimistic conflicts keep happening.
+- **Retrying non-idempotent backend side effects:** creates duplicate databases, users, or volumes.
+- **Using JVM `synchronized`:** does not protect across multiple pods or processes.
+- **Holding row locks while calling cloud APIs:** bottlenecks the database and increases deadlock risk.
+- **Missing unique keys for bindings or operations:** duplicate requests create duplicate principals or workflows.
+- **Not controlling active operations:** update and deprovision can run simultaneously.
+- **Using bulk updates bypassing version:** loses optimistic locking protection.
+- **Treating every conflict as HTTP 500:** causes the platform to retry improperly and obscures business errors.
 
-## 15. Quy trình triển khai kiểm soát cập nhật cạnh tranh
+## 15. Concurrency control implementation workflow
 
-Khi thiết kế một entity hoặc workflow mới cho broker, hãy thực hiện:
+When designing a new entity or workflow for a broker, do the following:
 
-1. Xác định định danh và phạm vi uniqueness của instance, binding, operation và event.
-2. Thêm primary key và unique constraints phù hợp trong database.
-3. Thêm version field cho entity có nhiều actor cùng cập nhật.
-4. Xác định state transition hợp lệ và điều kiện CAS.
-5. Ghi state transition, operation và outbox trong transaction ngắn.
-6. Không gọi backend trong transaction đang giữ row lock.
-7. Dùng idempotency key cho backend step và message consumer.
-8. Bắt optimistic conflict hoặc unique violation ở application boundary.
-9. Đọc lại state mới nhất trước khi quyết định retry.
-10. Giới hạn retry và phân biệt transient conflict với business conflict.
-11. Dùng lease/fencing token nếu có worker phân tán.
-12. Viết concurrency test với database thật.
-13. Theo dõi conflict, retry, duplicate và operation bị kẹt.
+1. Define identifiers and uniqueness scopes for instances, bindings, operations, and events.
+2. Add appropriate primary keys and unique constraints in the database.
+3. Add a version field for entities updated by multiple actors.
+4. Define valid state transitions and CAS conditions.
+5. Persist state transitions, operations, and outbox entries in short transactions.
+6. Never call the backend inside a transaction holding row locks.
+7. Use idempotency keys for backend steps and message consumers.
+8. Catch optimistic conflicts or unique violations at the application boundary.
+9. Re-read the latest state before deciding to retry.
+10. Cap retries and distinguish transient conflicts from business conflicts.
+11. Use leases/fencing tokens if distributed workers exist.
+12. Write concurrency tests against a real database.
+13. Monitor conflicts, retries, duplicates, and stuck operations.
 
-## Kết luận
+## Conclusion
 
-Khóa lạc quan, ràng buộc duy nhất và state transition có điều kiện bổ sung cho nhau trong việc bảo vệ dữ liệu service broker. Unique constraint ngăn tạo trùng khi nhiều request cùng kiểm tra một định danh; optimistic locking phát hiện cập nhật dựa trên dữ liệu cũ; compare-and-set bảo đảm chỉ transition hợp lệ mới được chấp nhận.
+Optimistic locking, unique constraints, and conditional state transitions complement each other in protecting service broker data. Unique constraints prevent duplicate creation when multiple requests check the same identifier simultaneously; optimistic locking detects updates based on stale data; compare-and-set ensures only valid transitions are accepted.
 
-Trong Spring Cloud Service Broker, hãy kết hợp các cơ chế này với transaction ngắn, operation record, outbox, idempotent backend adapter và retry có kiểm soát. Mọi request HTTP, worker và reconciliation phải tuân theo cùng quy tắc cập nhật. Khi xung đột xảy ra, broker cần đọc lại trạng thái, xác minh side effect backend và quyết định tiếp tục, trả conflict hoặc compensation thay vì ghi đè dữ liệu mới hơn.
+In Spring Cloud Service Broker, combine these mechanisms with short transactions, operation records, an outbox, idempotent backend adapters, and controlled retries. Every HTTP request, worker, and reconciliation process must follow the same update rules. When conflicts occur, the broker must re-read state, verify backend side effects, and decide whether to proceed, return a conflict, or compensate instead of overwriting newer data.

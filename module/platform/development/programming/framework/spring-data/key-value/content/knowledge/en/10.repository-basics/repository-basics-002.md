@@ -1,29 +1,29 @@
-# Lựa chọn CrudRepository hoặc KeyValueRepository theo nhu cầu
+# Choosing CrudRepository or KeyValueRepository Based on Your Needs
 
-Trong module **SPRING_DATA_KEY_VALUE**, repository giúp ứng dụng thao tác với entity được lưu trong keyspace thông qua Spring Data. Khi khai báo repository, hai interface thường được nhắc đến là `CrudRepository` và `KeyValueRepository`. Chúng có quan hệ kế thừa: `KeyValueRepository` là interface dành cho mô hình lưu trữ KeyValue và kế thừa hợp đồng CRUD chung từ `CrudRepository`.
+In the **SPRING_DATA_KEY_VALUE** module, repositories help an application work with entities stored in a keyspace through Spring Data. When declaring a repository, two interfaces are commonly mentioned: `CrudRepository` and `KeyValueRepository`. They have an inheritance relationship: `KeyValueRepository` is the interface dedicated to the KeyValue storage model and inherits the common CRUD contract from `CrudRepository`.
 
-Vì vậy, đây không phải hai bộ API CRUD hoàn toàn tách biệt. `CrudRepository` mô tả các thao tác tạo, đọc, cập nhật và xóa ở mức chung của Spring Data; `KeyValueRepository` thể hiện rõ repository thuộc hệ sinh thái KeyValue để hạ tầng repository tương ứng nhận diện và cấu hình. Khi tạo repository cụ thể cho Map-backed storage, lựa chọn thông thường là `KeyValueRepository`. Khi muốn mã ở tầng ứng dụng chỉ phụ thuộc vào hợp đồng CRUD chung, có thể thiết kế service hoặc abstraction dựa trên `CrudRepository`.
+Therefore, these are not two completely separate CRUD API sets. `CrudRepository` describes create, read, update, and delete operations at the general Spring Data level; `KeyValueRepository` explicitly indicates that a repository belongs to the KeyValue ecosystem so the corresponding repository infrastructure can recognize and configure it. When creating a concrete repository for Map-backed storage, the standard choice is `KeyValueRepository`. When you want application-layer code to depend only on the common CRUD contract, you can design services or abstractions based on `CrudRepository`.
 
-## 1. CrudRepository cung cấp hợp đồng CRUD chung
+## 1. CrudRepository Provides the Common CRUD Contract
 
-`CrudRepository<T, ID>` thuộc Spring Data Commons. Nó định nghĩa các thao tác cơ bản trên entity kiểu `T` với kiểu định danh `ID`, không gắn với một backend cụ thể.
+`CrudRepository<T, ID>` belongs to Spring Data Commons. It defines basic operations on an entity of type `T` with an identifier of type `ID`, without tying itself to a specific backend.
 
-Các phương thức thường dùng gồm:
+Commonly used methods include:
 
-| Phương thức | Mục đích |
+| Method | Purpose |
 |---|---|
-| `save(entity)` | Lưu một entity |
-| `saveAll(entities)` | Lưu nhiều entity |
-| `findById(id)` | Tìm entity theo ID, trả về `Optional<T>` |
-| `existsById(id)` | Kiểm tra ID có tồn tại hay không |
-| `findAll()` | Đọc toàn bộ entity, trả về `Iterable<T>` |
-| `findAllById(ids)` | Đọc các entity theo danh sách ID |
-| `count()` | Đếm số entity |
-| `deleteById(id)` | Xóa theo ID |
-| `delete(entity)` | Xóa entity được truyền vào |
-| `deleteAll()` | Xóa toàn bộ entity trong phạm vi repository |
+| `save(entity)` | Saves a single entity |
+| `saveAll(entities)` | Saves multiple entities |
+| `findById(id)` | Finds an entity by ID, returning `Optional<T>` |
+| `existsById(id)` | Checks whether an ID exists |
+| `findAll()` | Reads all entities, returning `Iterable<T>` |
+| `findAllById(ids)` | Reads entities by a collection of IDs |
+| `count()` | Counts the number of entities |
+| `deleteById(id)` | Deletes by ID |
+| `delete(entity)` | Deletes the given entity |
+| `deleteAll()` | Deletes all entities within the repository scope |
 
-Ví dụ một interface khai báo trực tiếp theo hợp đồng chung:
+Example of an interface declared directly using the common contract:
 
 ```java
 import org.springframework.data.repository.CrudRepository;
@@ -33,11 +33,11 @@ public interface CustomerCrudRepository
 }
 ```
 
-Khai báo này mô tả repository CRUD cho `Customer` có ID kiểu `String`. Bản thân `CrudRepository` không chỉ định dữ liệu sẽ được lưu bằng Map, JPA, Redis hay một backend nào khác. Việc tạo implementation và đăng ký repository phụ thuộc vào module Spring Data cùng cấu hình store tương ứng.
+This declaration describes a CRUD repository for `Customer` with a `String` ID. `CrudRepository` itself does not specify whether data will be stored using Map, JPA, Redis, or another backend. Creating the implementation and registering the repository depend on the corresponding Spring Data module and store configuration.
 
-## 2. KeyValueRepository thể hiện repository thuộc Spring Data KeyValue
+## 2. KeyValueRepository Represents a Spring Data KeyValue Repository
 
-`KeyValueRepository<T, ID>` thuộc Spring Data KeyValue và kế thừa hợp đồng CRUD từ `CrudRepository<T, ID>`. Interface này thể hiện rõ ý định sử dụng repository với một kho dữ liệu key-value.
+`KeyValueRepository<T, ID>` belongs to Spring Data KeyValue and inherits the CRUD contract from `CrudRepository<T, ID>`. This interface explicitly expresses the intent to use the repository with a key-value data store.
 
 ```java
 import org.springframework.data.keyvalue.repository.KeyValueRepository;
@@ -47,9 +47,9 @@ public interface CustomerRepository
 }
 ```
 
-Repository trên có các thao tác CRUD như `save`, `findById`, `findAll`, `count` và `deleteById` thông qua quan hệ kế thừa. Ứng dụng không cần khai báo lại các phương thức đó.
+The repository above provides CRUD operations such as `save`, `findById`, `findAll`, `count`, and `deleteById` through inheritance. The application does not need to redeclare those methods.
 
-Trong cấu hình Map repository, Spring Data Map sử dụng hạ tầng repository dành cho KeyValue. Ví dụ:
+In Map repository configuration, Spring Data Map uses the repository infrastructure designed for KeyValue. For example:
 
 ```java
 import org.springframework.context.annotation.Configuration;
@@ -64,11 +64,11 @@ public class MapRepositoryConfiguration {
 }
 ```
 
-Repository `CustomerRepository` nằm trong package được quét sẽ được đăng ký với template đã chỉ định. Dùng `KeyValueRepository` giúp khai báo đúng loại repository mà cấu hình Spring Data KeyValue/Map mong đợi.
+`CustomerRepository` located in the scanned package will be registered with the specified template. Using `KeyValueRepository` helps declare the exact repository type expected by the Spring Data KeyValue/Map configuration.
 
-## 3. Quan hệ kế thừa giữa hai interface
+## 3. Inheritance Relationship Between the Two Interfaces
 
-Có thể hình dung quan hệ như sau:
+The relationship can be visualized as follows:
 
 ```mermaid
 classDiagram
@@ -85,17 +85,17 @@ classDiagram
     KeyValueRepository --|> CrudRepository
 ```
 
-`KeyValueRepository` kế thừa hợp đồng CRUD chung. Vì vậy:
+`KeyValueRepository` inherits the common CRUD contract. Therefore:
 
-- Một `KeyValueRepository<Customer, String>` cũng là một `CrudRepository<Customer, String>`.
-- Mã chỉ cần thao tác CRUD có thể sử dụng những phương thức kế thừa mà không phụ thuộc vào chi tiết Map adapter.
-- Interface repository cụ thể vẫn nên thể hiện store mà nó được đăng ký với, đặc biệt khi dùng repository scanning chuyên biệt như `@EnableMapRepositories`.
+- A `KeyValueRepository<Customer, String>` is also a `CrudRepository<Customer, String>`.
+- Code that only needs CRUD operations can use the inherited methods without depending on Map adapter details.
+- Concrete repository interfaces should still reflect the store they are registered with, especially when using specialized repository scanning such as `@EnableMapRepositories`.
 
-Điểm khác biệt chính nằm ở vai trò trong hạ tầng Spring Data: `CrudRepository` là hợp đồng chung; `KeyValueRepository` là interface theo store KeyValue. Hãy kiểm tra API của đúng phiên bản Spring Data đang dùng nếu dự án có cấu hình repository tùy chỉnh.
+The main difference lies in their role within the Spring Data infrastructure: `CrudRepository` is the common contract; `KeyValueRepository` is the KeyValue store-specific interface. Check the API of the exact Spring Data version in use if your project has custom repository configuration.
 
-## 4. Chọn interface cho repository cụ thể
+## 4. Choosing the Interface for a Concrete Repository
 
-Với ứng dụng sử dụng Spring Data KeyValue và Map adapter, thường khai báo repository cụ thể bằng `KeyValueRepository`:
+For applications using Spring Data KeyValue and the Map adapter, concrete repositories are typically declared using `KeyValueRepository`:
 
 ```java
 @KeySpace("customers")
@@ -120,19 +120,19 @@ public interface CustomerRepository
 }
 ```
 
-Khai báo này thể hiện đủ ba phần:
+This declaration clearly specifies all three parts:
 
-1. `Customer` là kiểu entity.
-2. `String` là kiểu ID và phải khớp với thuộc tính `@Id`.
-3. `KeyValueRepository` cho biết repository thuộc hạ tầng Spring Data KeyValue.
+1. `Customer` is the entity type.
+2. `String` is the ID type and must match the `@Id` property.
+3. `KeyValueRepository` indicates that the repository belongs to the Spring Data KeyValue infrastructure.
 
-Nếu chỉ khai báo interface cụ thể kế thừa trực tiếp `CrudRepository`, không nên mặc định rằng repository scanner chuyên biệt cho KeyValue sẽ nhận diện nó. `@EnableMapRepositories` được thiết kế để đăng ký repository cho Spring Data Map; hãy dùng interface store-specific theo yêu cầu của extension và xác minh với phiên bản đang chạy trước khi thay đổi kiểu kế thừa.
+If you only declare a concrete interface extending `CrudRepository` directly, do not assume that a specialized KeyValue repository scanner will recognize it. `@EnableMapRepositories` is designed to register repositories for Spring Data Map; use the store-specific interface required by the extension and verify against the running version before changing the inheritance type.
 
-## 5. Khi nào nên dùng CrudRepository ở tầng ứng dụng?
+## 5. When to Use CrudRepository at the Application Layer
 
-Một service có thể chỉ cần các thao tác CRUD và không cần biết backend thực tế là Map hay một store khác. Khi đó, có thể phụ thuộc vào hợp đồng tổng quát `CrudRepository` hoặc một interface do ứng dụng tự định nghĩa.
+A service may only need CRUD operations and does not need to know whether the actual backend is Map or another store. In that case, you can depend on the general `CrudRepository` contract or an application-defined interface.
 
-Ví dụ, repository cụ thể vẫn dùng `KeyValueRepository`:
+For example, the concrete repository still uses `KeyValueRepository`:
 
 ```java
 public interface CustomerRepository
@@ -140,7 +140,7 @@ public interface CustomerRepository
 }
 ```
 
-Trong khi service chỉ sử dụng các thao tác CRUD chung:
+While the service only uses the common CRUD operations:
 
 ```java
 @Service
@@ -163,9 +163,9 @@ public class CustomerService {
 }
 ```
 
-`CustomerRepository` triển khai hợp đồng `CrudRepository` thông qua kế thừa, nên service có thể chỉ nhìn thấy kiểu CRUD chung. Trong ứng dụng thực tế, nếu có nhiều repository cùng kiểu entity và ID, cần đặt tên bean hoặc qualifier phù hợp để Spring inject đúng bean.
+`CustomerRepository` implements the `CrudRepository` contract through inheritance, so the service only needs to see the common CRUD type. In a real application, if there are multiple repositories with the same entity and ID types, configure appropriate bean names or qualifiers so Spring injects the right bean.
 
-Một lựa chọn khác là tạo application port do dự án sở hữu:
+Another option is to create an application port owned by the project:
 
 ```java
 public interface CustomerStore {
@@ -176,23 +176,23 @@ public interface CustomerStore {
 }
 ```
 
-Service phụ thuộc vào `CustomerStore`; adapter ở tầng hạ tầng gọi `CustomerRepository` để thực hiện. Cách này hữu ích khi muốn giữ mô hình nghiệp vụ độc lập với Spring Data và có thể thay backend mà không thay đổi service.
+The service depends on `CustomerStore`; an infrastructure-layer adapter calls `CustomerRepository` to fulfill it. This approach is useful when you want to keep the domain model independent of Spring Data and be able to swap backends without changing the service.
 
-## 6. Bảng lựa chọn theo nhu cầu
+## 6. Selection Matrix by Need
 
-| Nhu cầu | Lựa chọn phù hợp | Lý do |
+| Need | Suitable Choice | Reason |
 |---|---|---|
-| Tạo repository cụ thể cho Spring Data KeyValue/Map | `KeyValueRepository<T, ID>` | Thể hiện store-specific repository và kế thừa CRUD |
-| Chỉ cần hợp đồng CRUD dùng chung trong mã ứng dụng | `CrudRepository<T, ID>` | Không gắn hợp đồng gọi với một store cụ thể |
-| Muốn service độc lập Spring Data | Interface port do ứng dụng định nghĩa | Chỉ công khai các thao tác nghiệp vụ cần thiết |
-| Cần thao tác đặc thù của template hoặc adapter | Inject `KeyValueOperations`/`KeyValueTemplate` ở lớp phù hợp | Repository CRUD chung không biểu diễn mọi thao tác cấp thấp |
-| Cần truy vấn, phân trang hoặc sắp xếp nâng cao | Chọn repository interface và API được store hỗ trợ | `CrudRepository` chỉ tập trung vào CRUD cơ bản |
+| Create a concrete repository for Spring Data KeyValue/Map | `KeyValueRepository<T, ID>` | Represents a store-specific repository and inherits CRUD |
+| Only need a shared CRUD contract in application code | `CrudRepository<T, ID>` | Avoids coupling the calling contract to a specific store |
+| Want services independent of Spring Data | Application-defined port interface | Exposes only the required business operations |
+| Need template- or adapter-specific operations | Inject `KeyValueOperations`/`KeyValueTemplate` in the appropriate layer | The generic CRUD repository does not express every low-level operation |
+| Need advanced querying, pagination, or sorting | Choose a repository interface and API supported by the store | `CrudRepository` focuses only on basic CRUD |
 
-Trong module SPRING_DATA_KEY_VALUE, lựa chọn mặc định cho repository lưu bằng Map là `KeyValueRepository`. `CrudRepository` vẫn hữu ích ở ranh giới ứng dụng vì nó là hợp đồng chung mà `KeyValueRepository` kế thừa.
+In the SPRING_DATA_KEY_VALUE module, the default choice for a Map-backed repository is `KeyValueRepository`. `CrudRepository` remains useful at application boundaries because it is the common contract inherited by `KeyValueRepository`.
 
-## 7. CRUD cơ bản qua KeyValueRepository
+## 7. Basic CRUD Through KeyValueRepository
 
-Ví dụ service sử dụng repository KeyValue:
+Example of a service using a KeyValue repository:
 
 ```java
 @Service
@@ -222,44 +222,44 @@ public class CustomerService {
 }
 ```
 
-Các thao tác CRUD này được thừa hưởng từ `CrudRepository`. Repository KeyValue không yêu cầu service phải biết Map được tổ chức nội bộ như thế nào.
+These CRUD operations are inherited from `CrudRepository`. The KeyValue repository does not require the service to know how the underlying Map is organized internally.
 
-## 8. Phạm vi của CrudRepository và những gì nó không cung cấp
+## 8. Scope of CrudRepository and What It Does Not Provide
 
-`CrudRepository` tập trung vào CRUD cơ bản. Không nên suy ra rằng nó tự cung cấp mọi khả năng của một cơ sở dữ liệu:
+`CrudRepository` focuses on basic CRUD. Do not assume that it automatically provides every capability of a database:
 
-- `findAll()` đọc toàn bộ đối tượng và không tự giới hạn số lượng kết quả.
-- Hợp đồng CRUD cơ bản không bảo đảm kết quả có thứ tự.
-- Không tự tạo chỉ mục phụ cho thuộc tính entity.
-- Không tự bảo đảm phân trang, lọc phức tạp hoặc truy vấn theo nhiều điều kiện.
-- Không tự cung cấp transaction hoặc rollback cho mọi adapter.
-- Không thay thế các yêu cầu về độ bền, backup và đồng bộ giữa nhiều instance.
+- `findAll()` reads all objects and does not automatically limit the number of results.
+- The basic CRUD contract does not guarantee ordered results.
+- It does not automatically create secondary indexes for entity properties.
+- It does not automatically guarantee pagination, complex filtering, or multi-condition querying.
+- It does not automatically provide transactions or rollback for every adapter.
+- It does not replace requirements for durability, backup, and synchronization across multiple instances.
 
-Nếu ứng dụng cần phân trang hoặc sắp xếp, hãy xem các repository interface mở rộng tương ứng và xác minh adapter có hỗ trợ hay không. Với Map adapter, việc đọc toàn bộ dữ liệu rồi lọc hoặc phân trang trong bộ nhớ có thể tốn nhiều heap và thời gian.
+If an application needs pagination or sorting, look at the corresponding extended repository interfaces and verify whether the adapter supports them. With the Map adapter, reading all data and filtering or paginating in memory can consume significant heap and time.
 
-## 9. Những lỗi thường gặp khi chọn Repository
+## 9. Common Mistakes When Choosing a Repository
 
-| Biểu hiện | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | Resolution |
 |---|---|---|
-| Repository không được đăng ký | Interface không nằm trong package scan hoặc không phù hợp loại repository mà extension nhận diện | Kiểm tra `basePackages` và dùng `KeyValueRepository` cho Map repository |
-| Không inject được repository | Bean chưa được tạo, scan sai package hoặc generic type không khớp | Kiểm tra cấu hình `@EnableMapRepositories` và kiểu entity/ID |
-| Service phụ thuộc quá chặt vào KeyValue | Service gọi trực tiếp API store-specific dù chỉ cần CRUD chung | Phụ thuộc `CrudRepository` hoặc application port phù hợp |
-| Nhầm `CrudRepository` với repository scanner | Nghĩ rằng mọi interface kế thừa `CrudRepository` đều được Map registrar nhận diện | Phân biệt hợp đồng CRUD với identifying type của store extension |
-| Mong `findAll` có phân trang | Chỉ dùng hợp đồng CRUD cơ bản | Chọn API phân trang phù hợp và xác minh adapter |
-| Kiểu ID không nhất quán | Generic ID khác kiểu thuộc tính `@Id` | Đồng bộ kiểu ID giữa entity và repository |
+| Repository is not registered | Interface is outside the package scan or does not match the repository type recognized by the extension | Check `basePackages` and use `KeyValueRepository` for Map repositories |
+| Cannot inject repository | Bean was not created, wrong package scanned, or generic types mismatch | Check `@EnableMapRepositories` configuration and entity/ID types |
+| Service is overly coupled to KeyValue | Service calls store-specific APIs directly when only generic CRUD is needed | Depend on `CrudRepository` or an appropriate application port |
+| Confusing `CrudRepository` with the repository scanner | Assuming every interface extending `CrudRepository` is recognized by the Map registrar | Distinguish the CRUD contract from the store extension's identifying type |
+| Expecting `findAll` to support pagination | Only using the basic CRUD contract | Choose an appropriate paging API and verify adapter support |
+| Inconsistent ID type | Generic ID type differs from the `@Id` property type | Synchronize the ID type between the entity and the repository |
 
-Khi repository không hoạt động, kiểm tra theo thứ tự: interface kế thừa, package scan, `keyValueTemplateRef`, entity metadata và kiểu ID. Không nên sửa bằng cách thay interface ngẫu nhiên trước khi xác định nguyên nhân đăng ký repository.
+When a repository does not work, check in order: the inherited interface, package scan, `keyValueTemplateRef`, entity metadata, and ID type. Do not fix it by randomly swapping interfaces before identifying the cause of repository registration failure.
 
-## 10. Quy trình quyết định
+## 10. Decision Workflow
 
-Khi tạo repository cho một entity trong Spring Data KeyValue, hãy thực hiện theo trình tự:
+When creating a repository for an entity in Spring Data KeyValue, follow this sequence:
 
-1. Xác định entity và kiểu thuộc tính `@Id`.
-2. Nếu repository được Spring Data Map/KeyValue quản lý, khai báo interface cụ thể kế thừa `KeyValueRepository<Entity, IdType>`.
-3. Cấu hình `@EnableMapRepositories` để quét đúng package và tham chiếu đúng `KeyValueTemplate`.
-4. Dùng các phương thức CRUD kế thừa từ `CrudRepository` cho thao tác thông thường.
-5. Nếu service cần độc lập store, phụ thuộc vào hợp đồng CRUD chung hoặc application port do dự án định nghĩa.
-6. Nếu cần truy vấn nâng cao, xác minh khả năng của adapter và chọn API tương ứng.
-7. Kiểm thử việc lưu, tìm, đọc toàn bộ, kiểm tra tồn tại và xóa với adapter thực tế.
+1. Identify the entity and the type of its `@Id` property.
+2. If the repository is managed by Spring Data Map/KeyValue, declare a concrete interface extending `KeyValueRepository<Entity, IdType>`.
+3. Configure `@EnableMapRepositories` to scan the correct package and reference the right `KeyValueTemplate`.
+4. Use the CRUD methods inherited from `CrudRepository` for routine operations.
+5. If a service needs to be store-independent, depend on the common CRUD contract or an application-defined port.
+6. If advanced queries are needed, verify adapter capabilities and choose the corresponding API.
+7. Test saving, finding, reading all, checking existence, and deleting with the actual adapter.
 
-`CrudRepository` là nền tảng CRUD dùng chung của Spring Data; `KeyValueRepository` kế thừa nền tảng đó và thể hiện rõ repository thuộc Spring Data KeyValue. Chọn `KeyValueRepository` cho repository cụ thể dùng Map adapter, rồi dùng hợp đồng CRUD chung ở tầng ứng dụng khi muốn giảm phụ thuộc vào chi tiết lưu trữ. Cách tổ chức này giữ đúng yêu cầu đăng ký repository và giúp mã nghiệp vụ tập trung vào các thao tác mà nó thực sự cần.
+`CrudRepository` is Spring Data's shared CRUD foundation; `KeyValueRepository` inherits that foundation and explicitly marks the repository as belonging to Spring Data KeyValue. Choose `KeyValueRepository` for concrete repositories using the Map adapter, and use the common CRUD contract at the application layer when you want to reduce coupling to storage details. This structure satisfies repository registration requirements and keeps business code focused on the operations it actually needs.

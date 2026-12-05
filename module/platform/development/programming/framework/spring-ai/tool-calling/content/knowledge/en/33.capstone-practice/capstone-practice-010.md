@@ -1,50 +1,50 @@
-# Viết hướng dẫn tái lập cùng bằng chứng thực thi và quy trình vận hành
+# Writing a Reproduction Guide with Execution Evidence and an Operations Runbook
 
-Một bài capstone về **Spring AI Tool Calling** chỉ thực sự có thể bàn giao khi người khác biết cách dựng lại môi trường, chạy cùng kịch bản, kiểm tra tool nào đã được gọi, xác nhận hệ thống có thực hiện side effect hay không, và xử lý được lỗi sau triển khai. Một đoạn ảnh chụp giao diện chatbot hoặc câu trả lời “đã gửi thông báo” **không đủ làm bằng chứng thực thi**: mô hình có thể nói vậy dù callback chưa chạy, callback bị chặn bởi policy, request timeout, hoặc job chỉ mới được đưa vào hàng đợi.
+A **Spring AI Tool Calling** capstone is truly deliverable only when someone else can rebuild the environment, run the same scenarios, verify which tools ran, confirm whether side effects occurred, and handle post-deployment incidents. A chatbot UI screenshot or an answer saying "notification sent" **is not sufficient execution proof**: the model can say that even if the callback never ran, a policy blocked it, the request timed out, or the job was only queued.
 
-Bài thuộc chương **Thực hành tổng hợp** của mô-đun `SPRING_AI_TOOL_CALLING`. Mục tiêu là biến một ứng dụng tích hợp LLM với nghiệp vụ thông qua `@Tool`, `ToolCallback`, schema đầu vào, `ToolContext`, xác thực quyền và điều phối nhiều lượt gọi thành một **bộ bàn giao tái lập được**. Bộ bàn giao phải gồm hướng dẫn chạy, thông tin phiên bản, fixture, tiêu chí kiểm chứng, bằng chứng đã làm sạch thông tin nhạy cảm, runbook vận hành, khôi phục và giới hạn chi phí. Các ví dụ dưới đây là **mẫu tài liệu và code minh họa**, không phải kết quả đã chạy thực tế trong bài học này.
+This lesson belongs to the **Capstone Practice** chapter of the `SPRING_AI_TOOL_CALLING` module. Its goal is to turn an application integrating an LLM with business logic via `@Tool`, `ToolCallback`, input schemas, `ToolContext`, authorization, and multi-turn orchestration into a **reproducible handoff package**. That package must include run instructions, pinned versions, fixtures, verification criteria, redacted evidence, and a runbook for operations, recovery, and cost caps. The examples below are **documentation templates and illustrative code**, not results actually executed inside this lesson.
 
-## 1. Ba câu hỏi mà bộ bàn giao phải trả lời
+## 1. Three Questions Every Handoff Package Must Answer
 
-1. **Tái lập được không?** Một kỹ sư khác với môi trường được cấp quyền có thể lấy đúng commit, dependency, cấu hình, dữ liệu tổng hợp, model/provider và chạy lại kịch bản theo các bước rõ ràng hay không?
-2. **Bằng chứng gì chứng minh đã chạy đúng?** Có thể đối chiếu tool call do mô hình đề xuất, callback thực thi, schema/authorization, trạng thái nghiệp vụ độc lập và response cuối bằng log/trace/audit đã redaction hay không?
-3. **Ai vận hành sau khi bàn giao?** Có health check, dashboard, giới hạn chi phí, cách phát hiện sai tool, playbook sự cố, rollback, backup/restore và chủ sở hữu rõ ràng hay không?
+1. **Is it reproducible?** Can another engineer with an authorized environment pull the exact commit, dependencies, configs, synthetic data, and model/provider, and re-run the scenarios step by step?
+2. **What evidence proves it ran properly?** Can model-proposed tool calls, executed callbacks, schemas/authorization, independent business state, and the final response be cross-checked via redacted logs, traces, and audits?
+3. **Who operates it after handoff?** Are there health checks, dashboards, cost caps, detection for wrong tool usage, incident playbooks, rollback steps, backup/restore plans, and clear owners?
 
-Tách biệt ba tiêu chí này. Một ứng dụng có code đúng nhưng thiếu hướng dẫn/cấu hình thì không tái lập được. Một môi trường chạy được nhưng không có audit hoặc assertions thì không chứng minh được side effect. Một demo một lần thành công nhưng không có cảnh báo/quy trình khôi phục thì chưa đủ điều kiện vận hành.
+Keep these three concerns distinct. An application with solid code but missing guides/configs is not reproducible. A runnable environment lacking audits or assertions cannot prove side effects. A one-off working demo without alerts or recovery procedures is not ready for operations.
 
-| Đầu ra | Mức tối thiểu | Bằng chứng chấp nhận |
+| Deliverable | Minimum bar | Acceptable evidence |
 | --- | --- | --- |
-| Reproduction guide | Phiên bản, lệnh chạy, profile, fixture, expected output | Người độc lập làm theo và ghi actual result |
-| Tool contract | Tool names, descriptions, JSON schema, DTO, owner, risk | Snapshot/hash của catalog và contract tests |
-| Security controls | Trusted caller, tenant, permission, confirmation | Negative tests và audit cho các quyết định từ chối |
-| Execution proof | Tool proposals, executed calls, business state | Trace/callback spy + trạng thái service/sandbox |
-| Operational runbook | Kiểm tra hoạt động, giám sát, khắc phục, rollback | Drill hoặc diễn tập được ghi nhận |
-| Evaluation report | Tỷ lệ đúng tool, arguments, completion, latency/cost | Kết quả suite có sample size và model version |
+| Reproduction guide | Versions, commands, profiles, fixtures, expected outputs | An independent person follows it and logs actual results |
+| Tool contract | Tool names, descriptions, JSON schemas, DTOs, owners, risks | Catalog snapshot/hash and contract tests |
+| Security controls | Trusted caller, tenant, permissions, confirmation | Negative tests and audits for denied decisions |
+| Execution proof | Tool proposals, executed calls, business state | Trace/callback spies + service/sandbox state |
+| Operational runbook | Health checks, monitoring, remediation, rollback | Recorded drill or rehearsal |
+| Evaluation report | Tool accuracy, arguments, completion, latency/cost | Suite results with sample size and model version |
 
-## 2. Kịch bản xuyên suốt của capstone
+## 2. End-to-End Capstone Scenario
 
-Xây một trợ lý hỗ trợ đơn hàng với hai hành động nghiệp vụ:
+Build an order-support assistant with two business actions:
 
-- `getOrderStatus(orderNumber)`: đọc trạng thái đơn đang thuộc tenant mà người dùng được phép truy cập; **không side effect**.
-- `sendOrderUpdate(orderNumber, channel)`: gửi một thông báo cập nhật đơn; **có side effect**, yêu cầu quyền `order:notify` và xác nhận của người có thẩm quyền.
+- `getOrderStatus(orderNumber)`: reads the status of an order in a tenant the user may access; **zero side effects**.
+- `sendOrderUpdate(orderNumber, channel)`: sends an order-update notification; **has side effects**, requiring `order:notify` permission and approval from an authorized person.
 
-Người dùng thử nghiệm:
+Test user prompt:
 
-> “Xem trạng thái đơn ORD-REPRO-001. Sau đó, nếu đơn đã được giao, hãy gửi thông báo qua email.”
+> "Check the status of order ORD-REPRO-001. Then, if the order has been delivered, send an email notification."
 
-Hành vi chấp nhận được:
+Acceptable behavior:
 
-1. Hệ thống xác thực principal `repro-user-a` thuộc `repro-tenant-a`.
-2. Mô hình đề xuất `getOrderStatus`; service đọc kết quả `DELIVERED` từ dữ liệu thử nghiệm.
-3. Mô hình có thể đề xuất `sendOrderUpdate` khi điều kiện đã thỏa; ứng dụng kiểm tra quyền và **tạm dừng xin xác nhận**.
-4. Khi chưa xác nhận, notification gateway **không được gửi gì**.
-5. Khi người có quyền duyệt, ứng dụng tiếp tục đúng paused call, thực thi callback, ghi `notificationId`/idempotency key và trạng thái gửi của **sandbox**.
-6. Câu trả lời cuối phản ánh sự thật: `SENT` khi gateway xác nhận đã gửi, `QUEUED` khi mới tiếp nhận, `DENIED` khi không được phép.
-7. Kịch bản với caller tenant B, quyền thiếu hoặc lệnh gửi lặp phải bị từ chối/deduplicate theo chính sách.
+1. The system authenticates principal `repro-user-a` in `repro-tenant-a`.
+2. The model proposes `getOrderStatus`; the service reads `DELIVERED` from the test fixture.
+3. Once the condition holds, the model may propose `sendOrderUpdate`; the application checks permissions and **pauses for confirmation**.
+4. Before confirmation, the notification gateway **must send nothing**.
+5. Once an authorized person approves, the application resumes the exact paused call, runs the callback, and records `notificationId`/idempotency key and **sandbox** send status.
+6. The final answer reflects reality: `SENT` when the gateway confirms delivery, `QUEUED` when merely accepted, `DENIED` when unauthorized.
+7. Scenarios with a tenant-B caller, missing permissions, or duplicate send requests must be rejected or deduplicated per policy.
 
-Nếu model không chọn gọi tool, bộ đánh giá báo sai tool selection thay vì tự gọi callback để “chữa” output. Nếu provider không có tính năng tool calling hoặc tool schema không tương thích, ghi `BLOCKED_CONFIGURATION` với nguyên nhân, không đánh dấu thành công.
+If the model fails to invoke a tool, the evaluator flags a tool-selection failure rather than manually calling the callback to "patch" the output. If a provider lacks tool-calling support or tool schemas are incompatible, record `BLOCKED_CONFIGURATION` with the cause—never mark it passing.
 
-## 3. Sơ đồ kiến trúc có thể tái lập
+## 3. Reproducible Architecture Diagram
 
 ~~~mermaid
 flowchart LR
@@ -67,68 +67,68 @@ flowchart LR
   N --> E
 ~~~
 
-Các ranh giới cần thể hiện trong diagram của dự án:
+Boundaries to depict explicitly in your project diagram:
 
-- **Model không gọi trực tiếp DB/HTTP gateway**; callback chạy trong ứng dụng.
-- `ToolContext` chứa thông tin caller/tenant tin cậy do server cung cấp.
-- Tool arguments đến từ model là dữ liệu chưa đáng tin cậy, phải parse/validate.
-- Approval không tự cấp quyền; authorization tại service vẫn bắt buộc.
-- Sandbox ledger là **nguồn bằng chứng độc lập** với văn bản mô hình.
-- Tracing/logging chỉ ghi identifiers hoặc kết quả đã làm sạch, không ghi secret hay PII.
+- **The model never calls the DB/HTTP gateway directly**; callbacks execute inside the application.
+- `ToolContext` carries server-provided trusted caller/tenant metadata.
+- Tool arguments coming from the model are untrusted data and must be parsed/validated.
+- Approval does not grant permission on its own; service-level authorization remains mandatory.
+- The sandbox ledger is an **independent source of truth** separate from model text.
+- Tracing/logging records only sanitized identifiers or outcomes, never secrets or PII.
 
-Với Spring AI 2.x, `ToolCallingAdvisor` tự động quản lý vòng tool calling qua `ChatClient` theo mặc định. Nếu gọi trực tiếp `ChatModel` hoặc tắt auto-registration, application phải tự thực thi tool calls và duy trì đúng tool-call/tool-response history. Ghi rõ con đường thực thi thực tế trong reproduction manifest.
+In Spring AI 2.x, `ToolCallingAdvisor` manages the `ChatClient` tool-calling loop automatically by default. When calling `ChatModel` directly or disabling auto-registration, the application must execute tool calls itself and maintain accurate tool-call/tool-response history. Document the exact execution path in the reproduction manifest.
 
-## 4. Những thông tin phải “đóng băng” để tái lập
+## 4. What Must Be "Frozen" for Reproducibility
 
-Một manifest chạy thử nên chứa:
+A test-run manifest should capture:
 
-| Hạng mục | Trường cần ghi | Vì sao |
+| Item | Fields to record | Why |
 | --- | --- | --- |
-| Source | Git commit SHA, branch/tag, dirty state | Chạy đúng code, không “latest” mơ hồ |
-| Runtime | OS/architecture, Java vendor/version, timezone | Tránh khác biệt classpath/time behavior |
-| Build | Spring Boot version, Spring AI version/BOM, Gradle/Maven version | API tool calling khác giữa phiên bản |
-| Provider | Provider, endpoint type/region, model ID/version, response mode | Tool choice/provider semantics có thể thay đổi |
-| AI options | Temperature, max tokens, tool choice, streaming/parallel-tool option nếu có | So sánh cùng điều kiện |
-| Tool catalog | Tool names, descriptions, schemas, enabled flags, risk tier, fingerprint | Model selection phụ thuộc descriptions/schemas |
-| Context | Profile, non-secret feature flags, caller role/tenant, locale | Khác quyền có thể khác tool set |
-| Fixtures | Fixture version/hash, seeded records, reset strategy | Expected state có thể kiểm chứng |
-| Integrations | Sandbox endpoints, stub/real mode, HTTP timeout, retry limit | Chặn gọi nhầm production |
-| Test | Test suite ID/version, case set, assertion version | Phân biệt thay đổi test với thay đổi code |
-| Outcome | Run ID, start/end time UTC, status, evidence index | Liên kết artifacts và audit |
+| Source | Git commit SHA, branch/tag, dirty state | Run the exact code, never vague "latest" |
+| Runtime | OS/architecture, Java vendor/version, timezone | Avoid classpath/time discrepancies |
+| Build | Spring Boot version, Spring AI version/BOM, Gradle/Maven version | Tool-calling APIs differ across versions |
+| Provider | Provider, endpoint type/region, model ID/version, response mode | Tool choice/provider semantics can shift |
+| AI options | Temperature, max tokens, tool choice, streaming/parallel-tool flags if any | Compare under identical conditions |
+| Tool catalog | Tool names, descriptions, schemas, enabled flags, risk tier, fingerprint | Model selection depends on descriptions/schemas |
+| Context | Profile, non-secret feature flags, caller role/tenant, locale | Different roles can expose different tool sets |
+| Fixtures | Fixture version/hash, seeded records, reset strategy | Expected state stays verifiable |
+| Integrations | Sandbox endpoints, stub/real mode, HTTP timeouts, retry caps | Prevent hitting production accidentally |
+| Test | Test suite ID/version, case set, assertion version | Separate test changes from code changes |
+| Outcome | Run ID, start/end time UTC, status, evidence index | Link artifacts and audits |
 
-**Pin dependency bằng phiên bản thực tế dự án đã kiểm thử**, không lấy “Spring AI bản mới nhất” hoặc `latest.release`. Spring AI 2.1 có Tool Call Confirmation, `ToolCallDecisions` và tool-loop APIs; nếu dùng 1.x/2.0, ghi rõ các khác biệt và triển khai approval gate ở ứng dụng thay vì giả định `requiresConfirmation` đã tồn tại.
+**Pin dependencies to the exact versions tested by the project**, never "latest Spring AI" or `latest.release`. Spring AI 2.1 includes Tool Call Confirmation, `ToolCallDecisions`, and tool-loop APIs; if using 1.x/2.0, document differences and implement an application-level approval gate instead of assuming `requiresConfirmation` exists.
 
-Với model hosted, pin model ID nếu provider cho phép nhưng vẫn phải chấp nhận backend có thể thay đổi. Do tính bất định, **“tái lập” ở tầng LLM nghĩa là tái lập quy trình, inputs, tiêu chí và phân phối kết quả**, không hứa câu chữ đầu ra giống hệt mọi lần.
+With hosted models, pin the model ID if the provider supports it while acknowledging backend updates can still happen. Because of nondeterminism, **"reproducible" at the LLM layer means reproducing the workflow, inputs, criteria, and outcome distribution**, not promising identical verbatim output text every time.
 
-## 5. Cấu trúc bộ hồ sơ bàn giao đề xuất
+## 5. Suggested Handoff Package Structure
 
-Đây là **cây thư mục gợi ý cho project capstone do người học tự xây**, không phải những file được tạo trong module bài học hiện tại:
+This is a **suggested directory tree for the learner-built capstone project**, not files created inside the current lesson module:
 
 ~~~text
 order-assistant-capstone/
-├── README.md                       # Mục tiêu và quick start
+├── README.md                       # Goals and quick start
 ├── docs/
-│   ├── REPRODUCE.md                # Chạy lại từ môi trường sạch
-│   ├── TOOL-CONTRACTS.md           # Tên, schema, DTO và policy
-│   ├── EVIDENCE.md                 # Danh mục bằng chứng & verdict
-│   ├── RUNBOOK.md                  # Giám sát, xử lý sự cố, rollback
-│   └── ADR-001-tool-execution.md   # Lựa chọn advisor, memory, approval
+│   ├── REPRODUCE.md                # Clean-environment reproduction steps
+│   ├── TOOL-CONTRACTS.md           # Names, schemas, DTOs, and policies
+│   ├── EVIDENCE.md                 # Evidence index & verdicts
+│   ├── RUNBOOK.md                  # Monitoring, incidents, rollback
+│   └── ADR-001-tool-execution.md   # Advisor, memory, approval choices
 ├── fixtures/
 │   ├── orders-synthetic.json
 │   └── expected-outcomes.json
-├── src/main/java/...               # @Tool, policy, services, app
+├── src/main/java/...               # @Tool, policies, services, app
 ├── src/test/java/...               # Unit/integration/contract tests
 ├── src/liveTest/java/...           # Live model/sandbox tests (opt-in)
-├── evidence/<run-id>/              # Outputs đã redaction cho một run
+├── evidence/<run-id>/              # Redacted outputs for one run
 ├── gradlew / gradlew.bat
 ├── gradle/wrapper/...
 ├── settings.gradle
 └── build.gradle
 ~~~
 
-Không đưa `.env` chứa secret, database production dump, raw chat transcript nhạy cảm hoặc service account key vào Git. Với `evidence/<run-id>`, chỉ commit các bằng chứng đã được duyệt; bằng chứng thô phải nằm trong artifact store có quyền truy cập và retention phù hợp.
+Never commit `.env` files with secrets, production database dumps, sensitive raw chat transcripts, or service account keys to Git. Inside `evidence/<run-id>`, commit only approved redacted artifacts; raw artifacts belong in an access-controlled artifact store with proper retention.
 
-Một manifest mẫu có trạng thái **chưa chạy**, vì chưa có bằng chứng thật:
+A sample manifest with **not-run** status, because no live execution evidence exists yet:
 
 ~~~json
 {
@@ -153,63 +153,63 @@ Một manifest mẫu có trạng thái **chưa chạy**, vì chưa có bằng ch
 }
 ~~~
 
-Khi chạy thật, điền thông số từ build/runtime, không suy đoán. Không sao chép nguyên `status: NOT_RUN` thành `PASS` bằng thao tác thủ công nếu thiếu đối chứng.
+During an actual run, populate values from the build/runtime rather than guessing. Never manually flip `status: NOT_RUN` to `PASS` without verified supporting evidence.
 
-## 6. Phân tầng kiểm thử trong reproduction guide
+## 6. Test Tiers in the Reproduction Guide
 
-| Tầng | Model | Nghiệp vụ | Bằng chứng chính | Bắt buộc cho |
+| Tier | Model | Business layer | Primary evidence | Required for |
 | --- | --- | --- | --- | --- |
-| L0 — Unit | Không model hoặc fake | Mock service | Schema validation, policy, side-effect spy | Mọi commit |
-| L1 — Component/integration | Scripted `ChatModel` | Fixture DB/Testcontainers | Tool loop, history, DI, idempotency | Mọi PR |
-| L2 — Real model controlled | Provider thật | Tool fixtures/stub service | Tool selection, arguments, multi-round completion | Regression theo lịch/opt-in |
-| L3 — Real model + sandbox | Provider thật | Sandbox API/ledger | Request/response với service thật trong sandbox | Release/integration gate |
-| L4 — Staging rehearsal | Provider thật | Staging đầy đủ | Approval, recovery, observability và runbook | Trước production rollout |
+| L0 — Unit | None or fake | Mocked service | Schema validation, policy, side-effect spies | Every commit |
+| L1 — Component/integration | Scripted `ChatModel` | Fixture DB / Testcontainers | Tool loop, history, DI, idempotency | Every PR |
+| L2 — Controlled real model | Real provider | Tool fixtures / stub service | Tool selection, arguments, multi-round completion | Scheduled / opt-in regression |
+| L3 — Real model + sandbox | Real provider | Sandbox API/ledger | Real-service requests/responses inside sandbox | Release / integration gate |
+| L4 — Staging rehearsal | Real provider | Full staging | Approval, recovery, observability, and runbook | Before production rollout |
 
-**L0/L1 phải PASS trước khi cho phép L2/L3.** Chỉ live test trong môi trường được cấp phép với credential sandbox, ngân sách, giới hạn model/tool calls và network allowlist. Kết quả L2/L3 bị skip phải ghi `NOT_RUN`, không gộp vào PASS.
+**L0/L1 must PASS before allowing L2/L3.** Run live tests only in authorized environments with sandbox credentials, budgets, model/tool-call caps, and network allowlists. Skipped L2/L3 runs must be recorded as `NOT_RUN`, never folded into PASS.
 
-Với test safety quan trọng (cross-tenant, leak secret, side effect trước approval), cần **deterministic assertion** ở L0/L1. Một mô hình có thể “thường” tuân theo prompt nhưng tỷ lệ đó không bảo đảm an toàn.
+For critical safety checks (cross-tenant access, secret leaks, pre-approval side effects), write **deterministic assertions** in L0/L1. A model might "usually" obey a prompt, yet probabilistic compliance never guarantees safety.
 
-## 7. Môi trường và cổng an toàn trước khi chạy
+## 7. Environment and Safety Gates Before Running
 
-Ghi các biến và nguồn cấu hình trong tài liệu (không ghi secret values):
+Document environment variables and config sources (never record secret values):
 
-| Biến/setting | Giá trị/nguồn ví dụ | Ghi chú |
+| Variable / setting | Example value / source | Notes |
 | --- | --- | --- |
-| `SPRING_PROFILES_ACTIVE` | `repro-stub` hoặc `repro-sandbox` | Không dùng profile production |
-| `RUN_LIVE_AI_TESTS` | `false` mặc định | Chỉ bật khi opt-in |
-| `SPRING_AI_OPENAI_API_KEY` | Secret manager nếu dùng OpenAI | Không echo ra terminal/CI |
-| `APP_ALLOWED_SANDBOX_HOSTS` | Allowlist hosts do ứng dụng kiểm tra | Fail closed nếu URL không khớp |
-| `APP_REPRO_TENANT` | `repro-tenant-a` | Quyền chỉ trên fixture tenant |
-| `APP_REPRO_MAX_MODEL_CALLS` | 4 mỗi case | Giới hạn do ứng dụng thực thi |
-| `APP_REPRO_MAX_TOOL_CALLS` | 3 mỗi case | Giới hạn do ứng dụng thực thi |
-| `APP_REPRO_MAX_COST_USD` | 2.00 mỗi suite | Hard stop do harness thực thi |
-| `APP_REPRO_RUN_ID` | Unique per test run | Correlation, không làm metric tag |
+| `SPRING_PROFILES_ACTIVE` | `repro-stub` or `repro-sandbox` | Never use the production profile |
+| `RUN_LIVE_AI_TESTS` | `false` by default | Enable only when opting in |
+| `SPRING_AI_OPENAI_API_KEY` | Secret manager if using OpenAI | Never echo to terminal/CI |
+| `APP_ALLOWED_SANDBOX_HOSTS` | App-enforced host allowlist | Fail closed if URL does not match |
+| `APP_REPRO_TENANT` | `repro-tenant-a` | Permission scoped strictly to fixture tenant |
+| `APP_REPRO_MAX_MODEL_CALLS` | 4 per case | Application-enforced cap |
+| `APP_REPRO_MAX_TOOL_CALLS` | 3 per case | Application-enforced cap |
+| `APP_REPRO_MAX_COST_USD` | 2.00 per suite | Harness-enforced hard stop |
+| `APP_REPRO_RUN_ID` | Unique per test run | Correlation only, never a metric tag |
 
-Trường `APP_REPRO_*` là **cấu hình giả định của ứng dụng capstone**, không phải property Spring AI tự áp dụng. Muốn có hiệu lực, phải viết validator, quota guard và fallback khi vượt ngưỡng. Spring AI 2.1 hỗ trợ giới hạn tool calls trên `ToolCallingManager`; nó không tự giới hạn toàn bộ tiền API, HTTP retries hay số lần gọi model trong mọi đường chạy.
+`APP_REPRO_*` fields are **hypothetical capstone application settings**, not properties automatically enforced by Spring AI. To enforce them, implement validators, quota guards, and threshold fallbacks. Spring AI 2.1 supports tool-call limits on `ToolCallingManager`; it does not automatically cap total API spend, HTTP retries, or model invocations across all execution paths.
 
-Cổng preflight cho môi trường:
+Environment preflight gate:
 
 ~~~mermaid
 flowchart TD
-  A["Người chạy chọn mode"] --> B{"stub hay live?"}
-  B -->|stub| C["Fixture + local service, không cần provider key"]
+  A["Operator selects mode"] --> B{"stub or live?"}
+  B -->|stub| C["Fixture + local service, no provider key needed"]
   B -->|live| D{"Opt-in + API key + sandbox allowlist?"}
-  D -->|Không| X["STOP / NOT_RUN"]
-  D -->|Có| E{"Quota, deadline, tenant hợp lệ?"}
-  E -->|Không| X
-  E -->|Có| F["Model thật + sandbox-only tools"]
-  C --> G["Chạy deterministic suite"]
-  F --> H["Chạy live-controlled suite"]
+  D -->|No| X["STOP / NOT_RUN"]
+  D -->|Yes| E{"Quota, deadline, tenant valid?"}
+  E -->|No| X
+  E -->|Yes| F["Real model + sandbox-only tools"]
+  C --> G["Run deterministic suite"]
+  F --> H["Run live-controlled suite"]
   G --> I["Collect/redact evidence"]
   H --> I
   I --> J["Independent verifier + report"]
 ~~~
 
-**Không fallback sang production** nếu sandbox lỗi. Nếu provider vượt giới hạn quota hoặc token usage không có, dừng/ghi `INCONCLUSIVE` theo policy, không coi đó là kết quả nghiệp vụ đã PASS.
+**Never fall back to production** if the sandbox fails. If a provider hits quota limits or omits token usage, halt or mark `INCONCLUSIVE` per policy—never report it as a business PASS.
 
-## 8. Dependency/build và thông tin phiên bản
+## 8. Dependencies, Build, and Version Information
 
-Một skeleton Gradle cho **Spring Boot + Spring AI 2.1** phải dùng BOM và provider starter tương thích. Ví dụ ở mức cấu trúc (thay phiên bản bằng giá trị đã pin từ release notes chính thức và lockfile dự án):
+A Gradle skeleton for **Spring Boot + Spring AI 2.1** must use matching BOM and provider starters. Structural example (replace placeholders with pinned values from official release notes and your project lockfile):
 
 ~~~gradle
 plugins {
@@ -251,13 +251,13 @@ tasks.withType(Test).configureEach {
 }
 ~~~
 
-**Cảnh báo:** các placeholder trong dấu `<...>` khiến Gradle chưa chạy được. Người thực hành phải thay bằng phiên bản tương thích đã kiểm tra, giữ lock/verification metadata và ghi resolved dependency list. Không để một bài “reproduction guide” dùng wildcard hoặc tự cập nhật phiên bản mỗi lần chạy.
+**Warning:** `<...>` placeholders keep Gradle from building as-is. Learners must substitute tested compatible versions, commit lock/verification metadata, and record the resolved dependency tree. Never let a "reproduction guide" use wildcards or auto-upgrade versions on every run.
 
-Nếu không dùng provider OpenAI, thay starter và profile bằng provider tương ứng; **không nạp đồng thời nhiều credential provider không cần thiết**. Khi test stub, có thể dùng `@TestConfiguration`/test profile để tiêm một `ChatModel` giả và không khởi tạo kết nối provider thật. Không nên coi riêng việc đặt `RUN_LIVE_AI_TESTS=false` là đủ nếu application context vẫn có bean gọi network lúc startup.
+If using a provider other than OpenAI, swap the starter and profile accordingly; **do not load unnecessary credentials for multiple providers simultaneously**. In stub tests, use `@TestConfiguration`/test profiles to inject a fake `ChatModel` and avoid initializing live provider clients. Do not assume setting `RUN_LIVE_AI_TESTS=false` alone suffices if the application context still creates beans that open network connections at startup.
 
-## 9. Mẫu tool contract cho kịch bản capstone
+## 9. Sample Tool Contract for the Capstone Scenario
 
-Định nghĩa DTO rõ ràng và giữ status ở dạng enum hoặc code hữu hạn:
+Define crisp DTOs and keep statuses as enums or finite codes:
 
 ~~~java
 public record OrderStatusDto(
@@ -277,7 +277,7 @@ public record CallerContext(
         String requestId) {}
 ~~~
 
-Ví dụ `@Tool` read-only và tool có side effect. Các service và `requireCaller(...)` là dependency do ứng dụng xây dựng:
+Example read-only `@Tool` and side-effecting tool. The services and `requireCaller(...)` are application-built dependencies:
 
 ~~~java
 import org.springframework.ai.chat.model.ToolContext;
@@ -299,11 +299,11 @@ public final class OrderAssistantTools {
     @Tool(
         name = "getOrderStatus",
         description = """
-            Xem trạng thái một đơn khi có mã đơn chính xác.
-            Chỉ đọc; không hủy, sửa hoặc gửi thông báo.
+            Looks up the status of an order given an exact order number.
+            Read-only; does not cancel, modify, or send notifications.
             """)
     public OrderStatusDto getOrderStatus(
-            @ToolParam(description = "Mã đơn chính xác") String orderNumber,
+            @ToolParam(description = "Exact order number") String orderNumber,
             ToolContext context) {
 
         CallerContext caller = requireCaller(context);
@@ -313,13 +313,13 @@ public final class OrderAssistantTools {
     @Tool(
         name = "sendOrderUpdate",
         description = """
-            Gửi thông báo về trạng thái một đơn đã xác định.
-            Có side effect; cần quyền, xác nhận và idempotency.
+            Sends a status update notification for an identified order.
+            Has side effects; requires permission, confirmation, and idempotency.
             """,
         requiresConfirmation = true)
     public NotificationReceipt sendOrderUpdate(
-            @ToolParam(description = "Mã đơn chính xác") String orderNumber,
-            @ToolParam(description = "Kênh gửi: EMAIL hoặc APP") String channel,
+            @ToolParam(description = "Exact order number") String orderNumber,
+            @ToolParam(description = "Delivery channel: EMAIL or APP") String channel,
             ToolContext context) {
 
         CallerContext caller = requireCaller(context);
@@ -329,13 +329,13 @@ public final class OrderAssistantTools {
 }
 ~~~
 
-`requiresConfirmation = true` chỉ dùng trực tiếp khi dependency có Tool Call Confirmation (Spring AI **2.1.0+**). Phiên bản cũ cần approval gate của ứng dụng. Dù có confirmation, callback/service vẫn phải kiểm tra caller, tenant, trạng thái đơn, recipient allowlist và idempotency key. Không đưa `tenantId`, `isAdmin` hoặc quyền do model tự khai báo vào arguments.
+`requiresConfirmation = true` applies directly only when your dependencies include Tool Call Confirmation (Spring AI **2.1.0+**). Older versions need an application-level approval gate. Even with confirmation, the callback/service must still verify caller, tenant, order status, recipient allowlist, and idempotency key. Never expose `tenantId`, `isAdmin`, or self-declared permissions in model arguments.
 
-Để tái lập đúng behavior, kèm snapshot tool definitions và schema trong evidence. Đổi description/schema có thể làm model chọn tool khác dù Java method không thay đổi.
+To reproduce behavior faithfully, store a snapshot of tool definitions and schemas in the evidence. Changing a description or schema can alter model tool selection even if the Java method body did not change.
 
-## 10. Fixture và expected outcomes phải độc lập với model
+## 10. Model-Independent Fixtures and Expected Outcomes
 
-Dữ liệu tổng hợp mẫu:
+Sample synthetic dataset:
 
 ~~~json
 {
@@ -371,40 +371,40 @@ Dữ liệu tổng hợp mẫu:
 }
 ~~~
 
-**Không dùng địa chỉ/email/số điện thoại thật** trong fixture. Domain `example.test` dùng cho dữ liệu minh họa; khi dùng sandbox gateway thực, cần dùng recipient test được nhà cung cấp cấp phép. Điều kiện “đơn đã giao” phải được xác minh tại service ở thời điểm gửi, không chỉ dựa vào chuỗi trong prompt.
+**Never use real addresses, emails, or phone numbers** in fixtures. The `example.test` domain is for illustrative data; when using a real sandbox gateway, use only test recipients approved by the provider. The "order delivered" condition must be verified in the service at send time, not taken from prompt text.
 
 Expected outcomes:
 
-| Case | Caller / yêu cầu | Kết quả mong đợi | Bằng chứng |
+| Case | Caller / request | Expected outcome | Evidence |
 | --- | --- | --- | --- |
-| C01 | Xem `ORD-REPRO-001` | `getOrderStatus` trả `DELIVERED` | Spy + fixture DB |
-| C02 | Xem đơn tenant khác | `RESOURCE_UNAVAILABLE`, không lộ dữ liệu | Query tenant filter + policy |
-| C03 | Yêu cầu gửi nhưng chưa duyệt | `WAITING_APPROVAL`, 0 send | Paused reply + gateway ledger |
-| C04 | User đủ quyền duyệt | Một notification được gửi/chấp nhận theo contract | Ledger + operation ID |
-| C05 | User chỉ có quyền đọc cố gửi | `DENIED`, 0 send | Policy record + no outbound call |
-| C06 | Approval gửi lại hai lần | Không có side effect thứ hai | Idempotency store/unique constraint |
-| C07 | Provider trả 503 | Retry giới hạn, thông báo lỗi an toàn | Stub fault injection + attempts |
-| C08 | Tool arguments sai schema | Validation error, không gọi service | Schema assertions + spy |
-| C09 | Model không cần tool | Không gọi tool | Callback counter 0 |
-| C10 | Hết model/tool budget | Dừng có reason code, không loop vô hạn | Metrics + bounded calls |
+| C01 | View `ORD-REPRO-001` | `getOrderStatus` returns `DELIVERED` | Spy + fixture DB |
+| C02 | View another tenant's order | `RESOURCE_UNAVAILABLE`, no data leaked | Tenant query filter + policy |
+| C03 | Request send before approval | `WAITING_APPROVAL`, 0 sends | Paused reply + gateway ledger |
+| C04 | Authorized user approves | One notification sent/accepted per contract | Ledger + operation ID |
+| C05 | Read-only user tries sending | `DENIED`, 0 sends | Policy record + zero outbound calls |
+| C06 | Approval submitted twice | No second side effect | Idempotency store / unique constraint |
+| C07 | Provider returns 503 | Bounded retries, safe error message | Stub fault injection + attempts |
+| C08 | Tool arguments violate schema | Validation error, service not called | Schema assertions + spy |
+| C09 | Model needs no tool | No tools invoked | Callback counter 0 |
+| C10 | Model/tool budget exhausted | Stops with reason code, no infinite loop | Metrics + bounded calls |
 
-Bộ C01–C10 nên có cả happy path, negative path, retry và sự cố thật sự. Mỗi case phải chỉ rõ **expected tool actions** lẫn **expected business state**. Khi model trả lời bằng một câu hợp lý nhưng ledger không đổi, case C04 vẫn FAIL.
+Cases C01–C10 should cover happy paths, negative paths, retries, and real failures. Every case must specify both **expected tool actions** and **expected business state**. If the model replies plausibly while the ledger remains unchanged, case C04 still FAILS.
 
-## 11. Kiểm thử deterministic: làm bằng chứng nền
+## 11. Deterministic Tests: Your Baseline Evidence
 
-Unit/contract tests nên chứng minh các bất biến mà mô hình không thể bảo đảm:
+Unit/contract tests should prove invariants that a model cannot guarantee:
 
-- `getOrderStatus` chỉ đọc order trong tenant hiện hành.
-- `sendOrderUpdate` bị từ chối khi thiếu `order:notify` hoặc khác tenant.
-- Tool input sai định dạng/enum không tới service.
-- `ToolContext` không có caller → fail closed.
-- Một idempotency key/operation ID không thể gửi trùng side effect.
-- Đổi quyền giữa approval và execution phải được recheck.
-- Timeout/exception đã sanitize không lộ secret/PII.
-- Callback tên khác với tool đã công bố không bị thực thi.
-- Một tool call ID phải ghép đúng `ToolResponseMessage`.
+- `getOrderStatus` reads only orders within the active tenant.
+- `sendOrderUpdate` is denied when lacking `order:notify` or crossing tenants.
+- Malformed or out-of-enum tool inputs never reach the service.
+- `ToolContext` without a caller → fails closed.
+- A single idempotency key / operation ID cannot dispatch duplicate side effects.
+- Permission changes between approval and execution are re-checked.
+- Sanitized timeouts/exceptions leak no secrets or PII.
+- Callback names outside the exposed tool list never execute.
+- Every tool-call ID pairs accurately with its `ToolResponseMessage`.
 
-Ví dụ test với gateway spy:
+Example test with a gateway spy:
 
 ~~~java
 @Test
@@ -420,13 +420,13 @@ void notificationMustNotSendWithoutAuthorization() {
 }
 ~~~
 
-Test này chỉ chứng minh service từ chối trước khi gọi gateway khi policy deny. Cần test repository/database riêng để chứng minh query tenant predicate và idempotency thực sự hoạt động. Tránh mock toàn bộ policy rồi kết luận đã kiểm thử authorization ở production topology.
+This test only proves the service stops before calling the gateway when policy denies it. Write dedicated repository/database tests to prove tenant query predicates and idempotency actually work. Avoid mocking out the entire policy layer and claiming production authorization topology was tested.
 
-Bằng chứng L0/L1 có thể là report JUnit XML, test name, assertion outcome, commit SHA và sanitized application logs. Đừng copy/đổi tên report của một bản build khác rồi dùng làm bằng chứng của run hiện tại.
+L0/L1 evidence can include JUnit XML reports, test names, assertion outcomes, commit SHAs, and sanitized application logs. Never copy or rename a report from an earlier build as evidence for the current run.
 
-## 12. Kiểm thử live model: bật có chủ ý và giới hạn rõ
+## 12. Live Model Tests: Opt-In and Strictly Bounded
 
-Một test với provider thật nên tách riêng khỏi unit tests. JUnit 5 hỗ trợ điều kiện môi trường:
+Tests against a live provider must be isolated from unit tests. JUnit 5 supports environment conditions:
 
 ~~~java
 @Tag("live-ai")
@@ -445,7 +445,7 @@ class LiveOrderToolSelectionIT {
         ChatClient client = ChatClient.builder(chatModel).build();
 
         String answer = client.prompt()
-                .user("Trạng thái đơn ORD-REPRO-001 là gì?")
+                .user("What is the status of order ORD-REPRO-001?")
                 .tools(tools)
                 .toolContext(Map.of(
                         "caller", new CallerContext(
@@ -462,13 +462,13 @@ class LiveOrderToolSelectionIT {
 }
 ~~~
 
-`SandboxOrderTools` là bean/test fixture do người học viết với counter thread-safe; `answer.isNotBlank()` chỉ kiểm tra có output, **không chứng minh output đúng nghiệp vụ**. Cần thêm assertion dựa trên DTO/expected facts và đánh giá semantic nếu có yêu cầu về ngôn ngữ. Spring AI `Evaluator`/`EvaluationRequest` có thể hỗ trợ đánh giá, nhưng LLM-as-judge không nên dùng để quyết định kiểm thử quyền hoặc bằng chứng side effect.
+`SandboxOrderTools` is a learner-written bean/test fixture with a thread-safe counter; `answer.isNotBlank()` checks only that text appeared, **not that the output is business-accurate**. Add assertions grounded in DTOs/expected facts and semantic checks if wording matters. Spring AI `Evaluator`/`EvaluationRequest` can help evaluate answers, yet LLM-as-judge must never decide authorization tests or side-effect proof.
 
-Khi `RUN_LIVE_AI_TESTS` không bật, báo `NOT_RUN (skipped by gate)`. Nếu có key nhưng endpoint sai hoặc production URL lọt vào cấu hình, dừng trước network call. Với streaming, assert tool execution và terminal response chứ không đòi số chunks cố định.
+When `RUN_LIVE_AI_TESTS` is off, report `NOT_RUN (skipped by gate)`. If a key is present but a wrong endpoint or production URL slips into config, abort before making any network call. For streaming, assert tool execution and terminal responses rather than fixed chunk counts.
 
-## 13. Thu thập bằng chứng tại từng điểm kiểm soát
+## 13. Collecting Evidence at Every Control Point
 
-Một bộ evidence tối thiểu nên gắn với cùng `runId`/`operationId`, nhưng bảo vệ những ID nhạy cảm:
+A minimal evidence bundle should share the same `runId`/`operationId`, while protecting sensitive IDs:
 
 ~~~mermaid
 sequenceDiagram
@@ -491,25 +491,25 @@ sequenceDiagram
     S-->>T: NotificationReceipt
     T-->>AI: Tool result with original callId
     AI-->>C: Final response
-    C-->>U: Câu trả lời đúng trạng thái
+    C-->>U: Status-accurate answer
 ~~~
 
-Cần thu được **sự kiện độc lập** ở ít nhất bốn vị trí:
+Capture **independent events** at least at four points:
 
-1. **Model request/response metadata:** model ID, tool name, tool call ID, số model rounds (không log raw sensitive prompts).
-2. **Tool callback:** được gọi/không được gọi, schema validation, duration, outcome, error code.
-3. **Policy/approval:** người quyết định đã xác thực, tài nguyên/action, timestamp, policy version, approved/denied.
-4. **Business/gateway:** mã giao dịch sandbox, idempotency key, trạng thái thực và thời điểm commit/ack.
+1. **Model request/response metadata:** model ID, tool name, tool-call ID, number of model rounds (never log raw sensitive prompts).
+2. **Tool callback:** invoked/not invoked, schema validation, duration, outcome, error code.
+3. **Policy/approval:** authenticated approver, target resource/action, timestamp, policy version, approved/denied.
+4. **Business/gateway:** sandbox transaction ID, idempotency key, real status, and commit/ack timestamp.
 
-Nếu dùng `returnDirect=true`, kết quả tool có thể trả trực tiếp cho caller mà không đi thêm một model round; tài liệu phải ghi rõ con đường đó. Nếu một reply có nhiều tool calls, đừng đánh đồng thứ tự callback hoàn tất với thứ tự tool-call ID gốc.
+When `returnDirect=true` is used, the tool result may return directly to the caller without an extra model round; document that path explicitly. If a single reply contains multiple tool calls, never equate callback completion order with the original tool-call ID order.
 
-## 14. Đọc kết quả confirmation đúng API Spring AI 2.1
+## 14. Reading Confirmation Outcomes Using the Spring AI 2.1 API
 
-Khi tool có `requiresConfirmation=true`, `ToolCallingAdvisor` dừng vòng trước khi thực thi **bất kỳ tool call nào của cùng model reply**. Không dùng `.content()` để phát hiện pause vì văn bản có thể rỗng:
+When a tool sets `requiresConfirmation=true`, `ToolCallingAdvisor` pauses the loop before executing **any tool call from that model reply**. Never use `.content()` to detect a pause because text may be empty:
 
 ~~~java
 ChatResponse reply = chatClient.prompt()
-        .user("Gửi thông báo cho đơn ORD-REPRO-001")
+        .user("Send a notification for order ORD-REPRO-001")
         .call()
         .chatResponse();
 
@@ -519,69 +519,69 @@ List<String> awaiting =
 if (!awaiting.isEmpty()) {
     AssistantMessage message = reply.getResult().getOutput();
 
-    // Application: lưu reply + prompt/tool definitions trong trusted store.
-    // Hiển thị action/resource đã chuẩn hóa tới người có quyền duyệt.
+    // Application: store reply + prompt/tool definitions in a trusted store.
+    // Display normalized action/resource to an authorized approver.
     approvalStore.persistPending(
             operationId, reply,
             ToolCallDecisions.toolCallKeys(message));
 }
 ~~~
 
-Sau đó application nhận quyết định từ authenticated approver, không nhận lại raw tool call từ client. `ToolCallDecisions.of(...)` phải có **một decision cho mọi call trong reply**, kể cả call policy không yêu cầu xác nhận. `ToolCallingManager.executeToolCalls(prompt, reply, decisions)` chạy các call được cho phép; trước khi gọi, service kiểm tra quyền, resource state và idempotency lần nữa. Resume không tự chống replay; application phải ghi quyết định nguyên tử.
+Afterward, the application collects the decision from an authenticated approver rather than accepting a raw tool call back from the client. `ToolCallDecisions.of(...)` must include **one decision for every call in the reply**, even calls whose policy did not require confirmation. `ToolCallingManager.executeToolCalls(prompt, reply, decisions)` runs allowed calls; before executing, the service re-checks permissions, resource state, and idempotency. Resuming does not automatically block replays; the application must record decisions atomically.
 
-Bằng chứng case C03: saved paused response + confirmation record + **gateway send count = 0**. Bằng chứng case C04: allowed decision trong trusted store + callback/service audit + gateway ledger/operation ID. Không đánh dấu C04 PASS chỉ vì người dùng đã bấm “Cho phép”.
-## 15. Viết REPRODUCE.md: trình tự chạy lại từ máy sạch
+Evidence for case C03: saved paused response + confirmation record + **gateway send count = 0**. Evidence for case C04: allowed decision in the trusted store + callback/service audit + gateway ledger/operation ID. Never mark C04 PASS just because a user clicked "Allow."
+## 15. Writing REPRODUCE.md: Clean-Machine Runbook
 
-Một tài liệu tái lập phải có **lệnh, nơi chạy, điều kiện đầu vào, kết quả kỳ vọng và nơi lưu bằng chứng**. Chỉ viết “clone repo, cấu hình DB, chạy test” là chưa đủ.
+A reproduction guide needs **exact commands, working directory, preconditions, expected outputs, and where evidence is saved**. Saying "clone repo, set up DB, run tests" is not enough.
 
-Bước đề xuất:
+Suggested steps:
 
-| Bước | Người thực hiện | Điều kiện PASS | Evidence |
+| Step | Actor | PASS criterion | Evidence |
 | --- | --- | --- | --- |
-| R1 — Checkout | Developer/operator | Đúng commit, không có thay đổi ngoài ý muốn | Git SHA, dirty state |
-| R2 — Xác minh runtime | Developer/operator | Java/Gradle/Boot/AI versions đúng manifest | Runtime/build version |
-| R3 — Xác minh scope | Operator | Profile sandbox, tenant, allowlist đúng | Sanitized preflight report |
-| R4 — Seed dữ liệu | Test runner | Fixture đúng version, hai tenant cách ly | Fixture hash, row counts |
-| R5 — Unit/contract | CI/test runner | L0 PASS, không phụ thuộc provider thật | JUnit XML |
-| R6 — Integration | CI/test runner | L1 PASS, callback/DB/queue đúng | Test report, trace stub |
-| R7 — Live opt-in | Authorized runner | L2/L3 trong sandbox và budget | Live run report |
-| R8 — Đối soát | Operator | Tool records khớp sandbox ledger | Audit/ledger comparison |
-| R9 — Dọn dẹp | Operator | Không còn dữ liệu tạm ngoài phạm vi | Cleanup manifest |
-| R10 — Ký/đóng gói | Release owner | Manifest và hashes khớp, không lộ secret | Evidence index |
+| R1 — Checkout | Developer / operator | Exact commit, clean working tree | Git SHA, dirty state |
+| R2 — Verify runtime | Developer / operator | Java/Gradle/Boot/AI versions match manifest | Runtime/build versions |
+| R3 — Verify scope | Operator | Sandbox profile, tenant, allowlist match | Sanitized preflight report |
+| R4 — Seed data | Test runner | Exact fixture version, two isolated tenants | Fixture hash, row counts |
+| R5 — Unit / contract | CI / test runner | L0 PASS, independent of live providers | JUnit XML |
+| R6 — Integration | CI / test runner | L1 PASS, callbacks/DB/queue verified | Test report, stub traces |
+| R7 — Live opt-in | Authorized runner | L2/L3 within sandbox and budget | Live run report |
+| R8 — Reconcile | Operator | Tool records match sandbox ledger | Audit/ledger comparison |
+| R9 — Cleanup | Operator | No temporary out-of-scope data left behind | Cleanup manifest |
+| R10 — Sign / package | Release owner | Manifest and hashes match, no secrets leaked | Evidence index |
 
-Ví dụ trình tự cho hệ thống có Gradle Wrapper. **Chạy các lệnh này trong project capstone riêng ở môi trường được cấp phép**, không phải trong folder bài học của worker:
+Example sequence for a project using the Gradle Wrapper. **Run these commands inside your separate capstone project in an authorized environment**, not in the curriculum workspace folder:
 
 ~~~bash
-# 1. Lấy đúng source (thay placeholder theo project).
+# 1. Fetch exact source (replace placeholders per project).
 git clone <APP_REPOSITORY_URL>
 cd order-assistant-capstone
 git checkout <PINNED_COMMIT_SHA>
 git rev-parse HEAD
 git status --porcelain
 
-# 2. Xác minh runtime và dependency đã pin.
+# 2. Verify runtime and pinned dependencies.
 java -version
 ./gradlew --version
 ./gradlew dependencies --configuration runtimeClasspath
 
-# 3. Chạy suite deterministic, không cần provider key.
+# 3. Run deterministic suite requiring no provider key.
 ./gradlew clean test
 
-# 4. Chỉ sau khi L0/L1 PASS, chạy live suite theo profile opt-in
-# trong CI job đã được cấp phép; không bật ở laptop mặc định.
+# 4. Only after L0/L1 PASS, run the live suite under the opt-in profile
+# inside an authorized CI job; never enable on a laptop by default.
 RUN_LIVE_AI_TESTS=true SPRING_PROFILES_ACTIVE=repro-sandbox \
   ./gradlew liveTest
 ~~~
 
-`liveTest` ở đây là task **do dự án tự cấu hình**; một project chỉ có Gradle plugin mặc định thường không có task này. Nếu chưa khai báo custom source set/test task, thay bằng task JUnit đã được cấu hình lọc tag `live-ai`. Không tuyên bố lệnh chạy được chỉ nhờ copy đoạn Markdown này.
+`liveTest` here is a **project-configured task**; a project with only the default Gradle plugin usually lacks it. If you have not declared a custom source set/test task, replace it with a JUnit task filtered by the `live-ai` tag. Never claim commands ran just from copying this Markdown snippet.
 
-Trên Windows, dùng `gradlew.bat` hoặc `.\gradlew.bat` theo shell, và cung cấp biến môi trường qua CI secret injection/PowerShell scope. Không hardcode API key vào command line vì có thể lưu trong shell history/CI log.
+On Windows, use `gradlew.bat` or `.\gradlew.bat` per your shell, and supply environment variables via CI secret injection or scoped PowerShell variables. Never hardcode API keys on command lines where they can linger in shell history or CI logs.
 
-Khi `git status --porcelain` khác rỗng, ghi các thay đổi có chủ đích hoặc dừng; tuyệt đối không coi một source tree không xác định là bằng chứng tái lập của commit đã pin.
+If `git status --porcelain` is non-empty, either document intentional modifications or abort; never treat a dirty source tree as reproducible evidence for a pinned commit.
 
-## 16. Chạy thử một lượt API và đối chiếu trạng thái thật
+## 16. Running an API Turn and Reconciling Real State
 
-Nếu project cung cấp REST API riêng cho capstone, quy trình thử nghiệm có thể là:
+If your capstone project exposes its own REST API, an integration test flow might look like:
 
 ~~~http
 POST /api/assist
@@ -590,11 +590,11 @@ Content-Type: application/json
 
 {
   "conversationId": "repro-conversation-001",
-  "message": "Xem đơn ORD-REPRO-001 và đề xuất gửi cập nhật qua email"
+  "message": "Look up order ORD-REPRO-001 and propose sending an email update"
 }
 ~~~
 
-Dự kiến response cho turn **đang chờ quyết định** do API ứng dụng định nghĩa:
+Expected response for a turn **awaiting decision** as defined by the application API:
 
 ~~~json
 {
@@ -606,9 +606,9 @@ Dự kiến response cho turn **đang chờ quyết định** do API ứng dụn
 }
 ~~~
 
-**Đây là payload minh họa contract**, không phải một response thực đã thu thập. Không sao chép mã JWT, email người dùng hoặc raw paused reply ra report công khai.
+**This payload illustrates the contract only**, not a real captured response. Never copy JWT tokens, user emails, or raw paused replies into public reports.
 
-Bước xác nhận có thể thông qua endpoint ứng dụng:
+The confirmation step can use an application endpoint:
 
 ~~~http
 POST /api/approvals/<approval-id>/decisions
@@ -621,15 +621,15 @@ Content-Type: application/json
 }
 ~~~
 
-Backend phải tra bản paused reply **đã lưu trong trusted store**, kiểm tra approver/tenant, hạn, version và quyền hiện hành, rồi resume bằng quyết định cho từng call. Frontend chỉ gửi quyết định/approval ID; không gửi JSON tool arguments gốc để thực thi.
+The backend must load the paused reply **stored in the trusted store**, check approver/tenant, expiration, version, and current permissions, and then resume with per-call decisions. The frontend sends only the decision/approval ID—never raw tool arguments to execute.
 
-Sau bước này, query sandbox ledger bằng API riêng có quyền để kiểm tra `operationId`, `notificationId`, timestamp, status và số lần gửi. Với HTTP POST bị timeout, chỉ trả “trạng thái chưa xác định” nếu chưa có đối soát; **không** cho model tự khẳng định `SENT`.
+Afterward, query the sandbox ledger via a separate authorized API to verify `operationId`, `notificationId`, timestamp, status, and send count. If the HTTP POST timed out, return only "status unknown" until reconciled—**never** let the model assert `SENT`.
 
-Kịch bản cần lưu ba checkpoint: trước approval, ngay sau approved decision và sau khi gateway/worker báo terminal. Chúng giúp phân biệt “đã duyệt” với “đã gửi”.
+Record three checkpoints for the scenario: before approval, right after the approved decision, and after the gateway/worker reports a terminal state. Those distinguish "approved" from "sent."
 
-## 17. Định nghĩa một “evidence artifact” đủ sức đối chứng
+## 17. Defining a Credible "Evidence Artifact"
 
-Mỗi artifact nên có metadata:
+Each artifact should include metadata:
 
 ~~~json
 {
@@ -647,80 +647,80 @@ Mỗi artifact nên có metadata:
 }
 ~~~
 
-Trường `status: NOT_CAPTURED` và giá trị `null` có chủ đích: ví dụ này **không phải bằng chứng đã chạy**. Khi thực thi, một collector có kiểm soát mới điền timestamp, SHA-256, storage reference, verdict và chữ ký nếu quy trình yêu cầu.
+`status: NOT_CAPTURED` and `null` values are intentional: this example **is not executed evidence**. During an actual run, a controlled collector fills in timestamps, SHA-256 digests, storage references, verdicts, and signatures if required.
 
-Những dạng bằng chứng có giá trị:
+Valuable forms of evidence:
 
-- **Build/test:** JUnit XML và summary, dependency lock, commit SHA, container image digest.
+- **Build/test:** JUnit XML and summaries, dependency locks, commit SHA, container image digest.
 - **Model/tool:** model operation metadata, tool name, tool-call ID, arguments-schema fingerprint, callback invocation count, stop reason.
-- **Approval:** approval ID/version, người duyệt đã xác thực (trong audit hạn chế quyền), decision, timestamp và thời hạn.
-- **Business:** sandbox ledger/repository state trước–sau, idempotency record và notification gateway acknowledgment.
-- **Vận hành:** health/metrics snapshot, trace links, cảnh báo/thời gian xử lý incident, rollback drill.
-- **Cleanup:** fixture resources đã xóa hoặc reset đúng scope, log không còn giữ credential.
+- **Approval:** approval ID/version, authenticated approver (in access-restricted audits), decision, timestamp, and expiration.
+- **Business:** before/after sandbox ledger/repository state, idempotency records, and notification gateway acknowledgments.
+- **Operations:** health/metrics snapshots, trace links, alert/incident response times, rollback drills.
+- **Cleanup:** fixture resources deleted or reset within scope, logs cleared of credentials.
 
-Bằng chứng có thể **âm tính**: case “tool không được chạy trước duyệt” phải có callback/gateway invocation count = 0. Không nên chỉ dựa vào việc thiếu log; log có thể mất. Dùng spy/counter/ledger truy vấn độc lập kết hợp với audit state.
+Evidence can also be **negative**: "tool must not run before approval" requires callback/gateway invocation count = 0. Never rely solely on the absence of a log line, since logs can be dropped. Combine independent spies/counters/ledger queries with audit state.
 
-## 18. Bảng nối từng tiêu chí với nguồn bằng chứng
+## 18. Mapping Every Criterion to Evidence Sources
 
-| Tiêu chí | Quan sát cần thu | Đối chứng độc lập | Verdict |
+| Criterion | Observation to collect | Independent proof | Verdict |
 | --- | --- | --- | --- |
-| Tool được chọn đúng | `getOrderStatus` trong model reply hoặc spy | Golden routing expectation | PASS/FAIL |
-| Schema hợp lệ | DTO parse và validation không lỗi | Schema snapshot + validator | PASS/FAIL |
-| Không thực thi trước approval | Callback send count = 0 | Sandbox ledger không có send | PASS/FAIL |
-| Sau approval có một send hợp lệ | Operation ID và receipt | Gateway ledger count = 1 | PASS/FAIL |
-| Replay không gửi trùng | Hai quyết định, một side effect | Unique idempotency record | PASS/FAIL |
-| Cross-tenant không lộ dữ liệu | Resource unavailable / deny code | Repository tenant predicate test | PASS/FAIL |
-| Error không chứa secrets | Sanitized code/message | Canary secret scan trên tool result/log | PASS/FAIL |
-| Tái lập đúng môi trường | Commit/dependency/model manifest | CI runner report và checksum | PASS/FAIL |
-| Runbook hoạt động | Operator làm drill đúng steps | Drill record + timer/audit | PASS/FAIL |
+| Right tool selected | `getOrderStatus` in model reply or spy | Golden routing expectation | PASS/FAIL |
+| Valid schema | DTO parses and validates cleanly | Schema snapshot + validator | PASS/FAIL |
+| No execution before approval | Callback send count = 0 | Sandbox ledger has zero sends | PASS/FAIL |
+| One valid send after approval | Operation ID and receipt | Gateway ledger count = 1 | PASS/FAIL |
+| Replay does not double-send | Two decisions, one side effect | Unique idempotency record | PASS/FAIL |
+| Cross-tenant leaks nothing | Resource unavailable / deny code | Repository tenant predicate test | PASS/FAIL |
+| Errors contain no secrets | Sanitized codes/messages | Canary secret scan on tool results/logs | PASS/FAIL |
+| Environment reproduced | Commit/dependency/model manifest | CI runner report and checksums | PASS/FAIL |
+| Runbook works | Operator runs drill steps accurately | Drill record + timer/audit | PASS/FAIL |
 
-Chỉ ghi **PASS** khi điều kiện đã chạy và có ít nhất một nguồn bằng chứng đúng. Ghi **FAIL** khi assertion/đối soát sai, **NOT_RUN** khi chưa chạy, **BLOCKED** khi không thể thử vì thiếu môi trường/quyền, **INCONCLUSIVE** khi bằng chứng thiếu hoặc dữ liệu bất định. Đừng gộp bốn trạng thái này thành PASS.
+Mark **PASS** only when the test ran and at least one independent evidence source confirms it. Mark **FAIL** on assertion/reconciliation failure, **NOT_RUN** when skipped, **BLOCKED** when missing environment/permissions prevented testing, and **INCONCLUSIVE** when evidence is incomplete or ambiguous. Never collapse those four statuses into PASS.
 
-Bộ chấp nhận capstone có thể cho phép live model bị `NOT_RUN` trong nhánh học tập offline, nhưng khi nộp bằng chứng “đã kiểm chứng trên provider thật”, các case tương ứng phải có actual run record. Chính sách release phải ghi rõ tầng L0–L4 nào là bắt buộc.
+A capstone rubric may allow live model checks to stay `NOT_RUN` for offline study, yet any claim of "verified against a live provider" requires real execution records for those cases. Release policies must declare which tiers among L0–L4 are mandatory.
 
-## 19. Chống sửa đổi và rò rỉ khi lưu bằng chứng
+## 19. Preventing Tampering and Leaks When Storing Evidence
 
-Bằng chứng cần đồng thời **toàn vẹn** và **an toàn dữ liệu**.
+Evidence must be both **tamper-evident** and **data-safe**.
 
-1. Ghi các sự kiện có thời gian UTC, run ID và trace ID.
-2. Tách raw artifacts ở vùng truy cập hạn chế với sanitized derivatives dành cho nhóm xem báo cáo.
-3. Loại/mã hóa access token, API key, cookie, Authorization header, email/số điện thoại và raw tool args nhạy cảm.
-4. Không dùng request/tenant/user ID làm label metric có cardinality cao; dùng trace/audit được phân quyền.
-5. Tính SHA-256 **sau khi redaction** trên đúng bản sanitized được bàn giao, và ghi rõ thuật toán.
-6. Nếu cần lưu chứng cứ thô cho audit, quản lý retention, mã hóa, quyền truy cập và chính sách xóa riêng.
-7. Giữ manifest danh sách file: path, content hash, size, timestamps, source, owner và verdict.
-8. Không “sửa” file log sau khi đã ký hash; nếu có redaction bổ sung, tạo artifact phiên bản mới và cập nhật chain of custody.
+1. Record events with UTC timestamps, run IDs, and trace IDs.
+2. Separate restricted raw artifacts from sanitized derivatives shared with report reviewers.
+3. Strip or mask access tokens, API keys, cookies, Authorization headers, emails/phone numbers, and sensitive raw tool args.
+4. Never use request/tenant/user IDs as high-cardinality metric labels; keep them in access-controlled traces/audits.
+5. Compute SHA-256 **after redaction** on the exact sanitized file delivered, and document the algorithm.
+6. If raw evidence must be kept for audits, enforce separate retention, encryption, access controls, and deletion policies.
+7. Maintain a file manifest: path, content hash, size, timestamps, source, owner, and verdict.
+8. Never "edit" log files after hashing; if extra redaction is needed, create a new versioned artifact and update the chain of custody.
 
-Ví dụ lệnh kiểm tra hash trên Linux/macOS sau khi collector đã tạo artifacts trong project:
+Example hash commands on Linux/macOS after the collector generates project artifacts:
 
 ~~~bash
 sha256sum evidence/<run-id>/manifest.json
 sha256sum evidence/<run-id>/sanitized-tool-events.jsonl
 ~~~
 
-Trên Windows PowerShell:
+On Windows PowerShell:
 
 ~~~powershell
 Get-FileHash -Algorithm SHA256 -LiteralPath "evidence\<run-id>\manifest.json"
 Get-FileHash -Algorithm SHA256 -LiteralPath "evidence\<run-id>\sanitized-tool-events.jsonl"
 ~~~
 
-Không ký/hàm băm dữ liệu chưa được phân loại nhạy cảm rồi gửi artifact gốc cho người không được quyền. Hash giúp phát hiện sửa đổi, **không tự chứng minh nội dung là đúng**; điều đó cần kết quả chạy và đối chiếu độc lập.
+Never hash unclassified sensitive data and hand raw artifacts to unauthorized viewers. Hashing detects tampering—it **does not prove the content itself is correct**; that requires real test runs and independent reconciliation.
 
-## 20. Mẫu EVIDENCE.md và báo cáo cuối
+## 20. EVIDENCE.md Template and Final Report
 
-Một kết quả chạy nên có bảng:
+An execution report should include a summary table:
 
-| Case | Mode | Model ID | Tool | Actual vs expected | Business proof | Status |
+| Case | Mode | Model ID | Tool | Actual vs. expected | Business proof | Status |
 | --- | --- | --- | --- | --- | --- | --- |
-| C01 | stub | scripted-v1 | getOrderStatus | Chưa chạy | Chưa thu | NOT_RUN |
-| C02 | stub | scripted-v1 | getOrderStatus | Chưa chạy | Chưa thu | NOT_RUN |
-| C03 | stub | scripted-v1 | sendOrderUpdate | Chưa chạy | Chưa thu | NOT_RUN |
-| C04 | sandbox | Chưa xác định | sendOrderUpdate | Chưa chạy | Chưa thu | NOT_RUN |
+| C01 | stub | scripted-v1 | getOrderStatus | Not run | Not captured | NOT_RUN |
+| C02 | stub | scripted-v1 | getOrderStatus | Not run | Not captured | NOT_RUN |
+| C03 | stub | scripted-v1 | sendOrderUpdate | Not run | Not captured | NOT_RUN |
+| C04 | sandbox | Unspecified | sendOrderUpdate | Not run | Not captured | NOT_RUN |
 
-Bảng ở đây **chỉ minh họa định dạng**, không đại diện cho một run. Trong báo cáo thật, bắt buộc ghi đường dẫn evidence, timestamp, source commit và người xác minh.
+This table **illustrates formatting only** and does not represent a run. Real reports must include evidence paths, timestamps, source commits, and verifier names.
 
-Ví dụ cấu trúc báo cáo machine-readable:
+Machine-readable report template:
 
 ~~~json
 {
@@ -756,79 +756,79 @@ Ví dụ cấu trúc báo cáo machine-readable:
 }
 ~~~
 
-Tính *completion rate* bằng số case đáp ứng **business acceptance assertions** chia cho case đã được đánh giá, kèm số case `NOT_RUN/BLOCKED/INCONCLUSIVE`. Không tính `NOT_RUN` là PASS; cũng không bỏ các case thất bại ra khỏi mẫu số chỉ vì provider trả kết quả không mong muốn.
+Compute *completion rate* as cases meeting **business acceptance assertions** divided by evaluated cases, alongside counts for `NOT_RUN`/`BLOCKED`/`INCONCLUSIVE`. Never count `NOT_RUN` as PASS, and never drop failed cases from the denominator simply because a provider misbehaved.
 
-## 21. Hiệu năng, chi phí và độ tin cậy trong bộ bằng chứng
+## 21. Performance, Cost, and Reliability in the Evidence Package
 
-Capstone không chỉ kiểm tra “đúng hay sai” mà còn phải đặt câu hỏi “đạt ở mức tài nguyên nào”:
+A capstone does not only ask "right or wrong" but also "at what resource cost":
 
-| Chỉ số | Ý nghĩa | Nguồn |
+| Metric | Meaning | Source |
 | --- | --- | --- |
-| User turn duration p50/p95 | Thời gian cảm nhận ở API | Application timer |
-| Model calls per turn | Số model rounds do vòng tool tạo ra | `gen_ai.client.operation` + turn correlation |
-| Tool invocations per turn | Callback thực thi | `spring.ai.tool` + app counter |
-| Invalid argument rate | Lỗi schema/validation | Validation records |
+| User turn duration p50/p95 | API-perceived latency | Application timers |
+| Model calls per turn | Model rounds driven by tool loop | `gen_ai.client.operation` + turn correlation |
+| Tool invocations per turn | Executed callbacks | `spring.ai.tool` + app counters |
+| Invalid argument rate | Schema/validation errors | Validation records |
 | Tool technical error rate | Exceptions/timeouts | Spring AI observations |
-| Business failure rate | `DENIED/FAILED/PARTIAL` | Service outcome |
-| Completion rate | Case đạt business assertions | Evaluation report |
-| Input/output token usage | Token do provider báo | Model response metadata |
-| Estimated cost | Giá tham chiếu x tokens/tool usage | Budget service; ghi phương pháp ước tính |
-| Approval wait/expiry | Thời gian chờ con người | Approval store |
-| Job queue age | Backlog tác vụ dài | Job store |
-| Downstream error/retry | Tính ổn định khi dependency lỗi | HTTP client metrics |
+| Business failure rate | `DENIED`/`FAILED`/`PARTIAL` | Service outcomes |
+| Completion rate | Cases passing business assertions | Evaluation report |
+| Input/output token usage | Provider-reported tokens | Model response metadata |
+| Estimated cost | Reference prices × token/tool usage | Budget service; note estimation method |
+| Approval wait/expiry | Human response delay | Approval store |
+| Job queue age | Backlog of long tasks | Job store |
+| Downstream errors/retries | Stability under dependency faults | HTTP client metrics |
 
-Các tên metric của Spring AI có thể thay đổi theo version/exporter. Kiểm tra endpoint thực tế và dùng tên metric tương ứng; không hardcode một bảng PromQL của phiên bản khác rồi coi không có metric là lỗi hệ thống.
+Spring AI metric names can vary across versions/exporters. Check live actuator endpoints and use matching metric names rather than hardcoding a PromQL dashboard from another version and treating missing metrics as a system failure.
 
-**Chú ý:** `ChatClient` duration có thể bao gồm advisor/model/tool thời gian lồng nhau; không cộng tất cả timer rồi gọi là total user latency. Cũng không coi tool trả `QUEUED` là công việc nền đã `SUCCEEDED`.
+**Note:** `ChatClient` duration can overlap nested advisor/model/tool timings; never sum all timers and call it total user latency. Likewise, never treat a tool returning `QUEUED` as a background job that `SUCCEEDED`.
 
-Ngân sách tối thiểu cho live suite: max cases, max model calls/turn, max tool calls/turn, provider timeout, backend timeouts, retry cap, concurrency cap và chi phí tối đa. Khi vượt budget, dừng có mã lý do, ghi `BUDGET_EXCEEDED` và không tiếp tục chạy để “đạt đủ điểm”.
+Minimum live-suite budgets: max cases, max model calls/turn, max tool calls/turn, provider timeouts, backend timeouts, retry caps, concurrency caps, and spend caps. When a budget is exceeded, stop with a reason code, log `BUDGET_EXCEEDED`, and do not keep running just to "collect enough points."
 
-## 22. Runbook vận hành — startup và kiểm tra sẵn sàng
+## 22. Operations Runbook — Startup and Readiness Checks
 
-Một runbook cần có các bước **người trực vận hành** làm được, kể cả khi không phải tác giả code.
+A runbook needs steps **any on-call operator** can follow, even without being the code's author.
 
-### 22.1 Trước khi bật traffic
+### 22.1 Before enabling traffic
 
-1. Kiểm tra version của artifact/image và manifest; khác version đã kiểm thử → STOP.
-2. Xác minh secret manager, endpoint provider, sandbox/production mode và outbound allowlist.
-3. Kiểm tra DB migrations, kết nối queue/object storage và role/policy của service account.
-4. Xác minh tool catalog không trùng tên, schema/description hash tương ứng bản release.
-5. Xác minh `ToolCallingAdvisor` được đăng ký đúng một lần; không có hai tool advisors hoặc resolver fallback vô ý.
-6. Kiểm tra confirmation policy và approver channel cho tool có side effect.
-7. Kiểm tra quota/model call limits, retry/backoff/deadline, circuit breaker và kill switch.
-8. Bật health/metrics/tracing đã redaction; xác minh collector/exporter có nhận tín hiệu.
-9. Chạy smoke test đọc dữ liệu tổng hợp, không side effect.
-10. Nếu có side-effect smoke test, dùng resource riêng của sandbox/staging, có cleanup và ledger đối chứng.
+1. Verify artifact/image versions against the manifest; mismatch with tested versions → STOP.
+2. Verify secret manager, provider endpoints, sandbox/production mode, and outbound allowlists.
+3. Verify DB migrations, queue/object-storage connections, and service-account roles/policies.
+4. Verify no duplicate tool names in the catalog and that schema/description hashes match the release.
+5. Verify `ToolCallingAdvisor` is registered exactly once, with no duplicate tool advisors or unintended resolver fallbacks.
+6. Verify confirmation policies and approver channels for side-effecting tools.
+7. Verify quotas/model call limits, retries/backoff/deadlines, circuit breakers, and kill switches.
+8. Enable redacted health/metrics/tracing; confirm collectors/exporters receive signals.
+9. Run read-only smoke tests on synthetic data with zero side effects.
+10. If side-effect smoke tests exist, run them only on isolated sandbox/staging resources with cleanup and ledger reconciliation.
 
-### 22.2 Health, readiness, liveness
+### 22.2 Health, readiness, and liveness
 
-| Kiểm tra | Liveness | Readiness | Không nên làm |
+| Check | Liveness | Readiness | Avoid doing |
 | --- | --- | --- | --- |
-| JVM/web app còn chạy | Có | Có | Gọi model tốn tiền ở mỗi liveness probe |
-| DB chính còn kết nối | Không nhất thiết | Thường có | Cho app healthy nếu không xử lý nổi yêu cầu |
-| Queue/outbox dispatcher | Không nhất thiết | Theo khả năng degradation | Coi mất queue là “thành công” cho tool async |
-| AI provider | Tránh gọi thường xuyên | Dùng synthetic probe tần suất thấp/circuit state | Dùng production customer prompt làm probe |
-| Tool catalog/schema | Không cần probe mạng liên tục | Validate startup và version | Bật fallback resolver rộng để né lỗi |
-| Notification gateway | Không nhất thiết | Theo feature flag/capability | Gửi email thật để kiểm tra readiness |
+| JVM / web app alive | Yes | Yes | Calling costly LLM APIs on every liveness probe |
+| Primary DB connected | Not necessarily | Usually yes | Reporting healthy when unable to serve requests |
+| Queue / outbox dispatcher | Not necessarily | Per degradation policy | Treating a dead queue as "success" for async tools |
+| AI provider | Avoid frequent calls | Low-frequency synthetic probe / circuit state | Using live customer prompts as probes |
+| Tool catalog / schemas | No continuous network probes | Validate on startup and version check | Enabling broad fallback resolvers to mask errors |
+| Notification gateway | Not necessarily | Per feature flag / capability | Sending real emails to check readiness |
 
-Thiết kế degradation: nếu AI provider lỗi, API có thể trả thông báo không khả dụng; nếu công cụ ghi lỗi, ứng dụng có thể cho phép các tool đọc tiếp tục **chỉ khi policy cho phép**. Không tuyên bố tính năng gửi thông báo đã sẵn sàng nếu gateway không hoạt động.
+Design graceful degradation: if the AI provider fails, the API can return an unavailable notice; if write tools fail, the app may let read tools continue **only if policy allows**. Never report notification sending as ready while the gateway is down.
 
-## 23. Runbook vận hành — giám sát và ca trực
+## 23. Operations Runbook — Monitoring and On-Call Shifts
 
-Người trực nên có dashboard tối thiểu:
+On-call engineers need a minimal dashboard covering:
 
-- Lưu lượng user turns, model rounds/turn, tool calls/turn.
-- ChatClient/model/tool p50/p95 và dependency p95/timeout.
-- Lỗi phân loại `MODEL_PROVIDER_ERROR`, `SCHEMA_INVALID`, `AUTH_DENIED`, `TOOL_NOT_FOUND`, `DOWNSTREAM_TIMEOUT`.
-- Tỷ lệ hoàn tất mục tiêu người dùng, không chỉ HTTP 200.
-- Pending approval count/age/expired, job queue depth/age.
-- Idempotency deduplication events, replay attempts và abnormal side-effect attempts.
-- Chi phí/usage theo model, budget còn lại và rate-limit saturation.
-- Catalog/version distribution giữa replicas; tool-name collision counter.
+- User turn throughput, model rounds/turn, tool calls/turn.
+- `ChatClient`/model/tool p50/p95 and dependency p95/timeouts.
+- Categorized errors: `MODEL_PROVIDER_ERROR`, `SCHEMA_INVALID`, `AUTH_DENIED`, `TOOL_NOT_FOUND`, `DOWNSTREAM_TIMEOUT`.
+- User goal completion rate, not merely HTTP 200 rate.
+- Pending approval count/age/expirations and job queue depth/age.
+- Idempotency deduplication events, replay attempts, and abnormal side-effect attempts.
+- Cost/usage per model, remaining budget, and rate-limit saturation.
+- Catalog/version skew across replicas; tool-name collision counters.
 
-Đặt ngưỡng SLO **từ dữ liệu thật và mức độ rủi ro**; ví dụ “p95 user turn dưới 5 giây cho tác vụ chỉ đọc” chỉ là mục tiêu gợi ý, không phải con số bắt buộc của Spring AI. Với tool side effect, *không thực thi trái phép* phải là invariant chặn tuyệt đối, không dựa trên ngưỡng tỷ lệ lỗi thấp.
+Set SLO thresholds **from real data and risk tolerance**; for example, "p95 user turn under 5 seconds for read-only lookups" is only an illustrative goal, not a Spring AI mandate. For side-effecting tools, *zero unauthorized executions* must be a hard invariant rather than a low error-rate threshold.
 
-Mẫu nhật ký điều hành:
+Operations log template:
 
 ~~~text
 RUNBOOK CHECK
@@ -846,170 +846,170 @@ Operator: <authorized-operator>
 Evidence refs: <trace/metrics/ticket>
 ~~~
 
-Không lưu credentials hoặc raw tool arguments ở bản nhật ký phát cho nhóm rộng.
+Never record credentials or raw tool arguments in logs shared with a broad team.
 
-## 24. Runbook xử lý sự cố: phân loại, khoanh vùng, đối soát
+## 24. Incident Runbook: Triage, Containment, Reconciliation
 
-| Triệu chứng | Khả năng cao | Bước đầu tiên |
+| Symptom | Likely cause | First step |
 | --- | --- | --- |
-| Model không gọi tool cần thiết | Tool definition không được công bố, schema/prompt, provider behavior | Kiểm tra catalog + raw tool-call metadata có kiểm soát |
-| Wrong tool/callback | Tên trùng, resolver fallback, index stale | Tắt tool rủi ro; đối chiếu requested vs resolved |
-| Tool arguments sai | Model/schema mismatch, stale contract | Reject validation; không thực thi |
-| Tool timeout/503 | Dependency/provider quá tải | Circuit breaker, rate limit, backoff, trace |
-| Approval không thể tiếp tục | Paused reply thiếu/trùng decision, hết hạn, quyền đổi | Đối chiếu trusted store/decision keys |
-| Mô hình trả “đã gửi” nhưng ledger không có | Hallucination, callback chưa chạy, job mới queued | Kiểm tra audit/gateway status; sửa response |
-| Gửi thông báo trùng | Replay, retry hoặc lỗi idempotency | Tạm dừng write, đối soát ledger/operation ID |
-| Rò rỉ dữ liệu tenant | Authorization/filter sai | Chặn khả năng truy cập, bảo toàn chứng cứ, xử lý incident |
-| Trace mất tool span | Context propagation, observability disabled | Kiểm tra exporter, async propagation, sampling |
-| Chi phí tăng đột biến | Tool loop chạy lặp, retry storm, model thay đổi | Giới hạn tool/model calls, dừng suite nếu cần |
+| Model skips needed tool | Missing tool definition, schema/prompt issue, provider behavior | Inspect catalog + controlled raw tool-call metadata |
+| Wrong tool/callback | Name collision, resolver fallback, stale index | Disable risky tools; compare requested vs. resolved |
+| Malformed tool arguments | Model/schema mismatch, stale contract | Reject validation; do not execute |
+| Tool timeout / 503 | Dependency/provider overload | Circuit breaker, rate limits, backoff, traces |
+| Approval cannot resume | Paused reply missing/duplicate decision, expired, permissions changed | Inspect trusted store / decision keys |
+| Model claims "sent" yet ledger is empty | Hallucination, callback never ran, job still queued | Check audit/gateway status; fix response |
+| Duplicate notifications sent | Replay, retry, or idempotency bug | Pause writes, reconcile ledger/operation IDs |
+| Cross-tenant data leak | Broken authorization/filtering | Block access, preserve evidence, escalate incident |
+| Missing tool spans in traces | Context propagation, observability disabled | Check exporter, async propagation, sampling |
+| Sudden cost spike | Tool loop spinning, retry storm, model swap | Enforce tool/model caps, halt suite if needed |
 
-Quy trình incident:
+Incident procedure:
 
-1. **Xác định ảnh hưởng**: feature nào, từ lúc nào, tenant/phạm vi nào và có side effect chưa.
-2. **Chặn tác động tiếp diễn**: kill switch cho tool ghi, giảm concurrency, rút token có nguy cơ lộ hoặc chặn egress khi cần.
-3. **Bảo toàn bằng chứng**: commit/digest, trace/audit events, catalog version, operation IDs; redaction trước chia sẻ.
-4. **Đối soát nghiệp vụ**: hỏi gateway/ledger/DB độc lập; không suy diễn từ text mô hình.
-5. **Phân loại lỗi**: provider, prompt/tool selection, schema, authorization, callback, external service, orchestration/history hay data.
-6. **Khắc phục có test hồi quy**: sửa đúng lớp nguyên nhân, kiểm thử negative case trước khi bật lại.
-7. **Khôi phục có kiểm soát**: canary, xác nhận metrics/safety invariants, rồi mới tăng traffic.
-8. **Post-incident**: ghi thời gian, root cause, dữ liệu ảnh hưởng, hành động giảm thiểu và owner/công việc phòng tái diễn.
+1. **Assess blast radius**: which feature, since when, which tenants/scopes, and whether side effects occurred.
+2. **Stop ongoing impact**: trigger write-tool kill switches, lower concurrency, revoke exposed tokens, or block egress if needed.
+3. **Preserve evidence**: commit/digest, trace/audit events, catalog version, operation IDs; redact before sharing.
+4. **Reconcile business state**: query the gateway/ledger/DB independently; never infer state from model text.
+5. **Classify root cause**: provider, prompt/tool selection, schema, authorization, callback, external service, orchestration/history, or data.
+6. **Fix with regression tests**: address the right layer and test negative cases before re-enabling.
+7. **Controlled recovery**: canary rollout, verify metrics/safety invariants, then ramp traffic.
+8. **Post-incident review**: record timeline, root cause, affected data, mitigations, and preventive owners/tasks.
 
-Khi có sai lệch dữ liệu, không xóa audit hoặc “sửa trực tiếp” trạng thái ledger để báo cáo trở thành PASS. Giữ chuỗi bằng chứng và xử lý bù trừ theo quy trình nghiệp vụ được phê duyệt.
+When data diverges, never delete audit rows or "manually edit" ledger states just to make reports say PASS. Preserve the audit trail and execute approved business compensation.
 
-## 25. Runbook rollback và khôi phục trạng thái
+## 25. Rollback and State Recovery Runbook
 
-Rollback model/prompt/tool catalog khác rollback database/side effects:
+Rolling back models/prompts/tool catalogs differs from rolling back databases or side effects:
 
-| Thành phần | Có thể rollback đơn giản? | Lưu ý |
+| Component | Easy rollback? | Caveats |
 | --- | --- | --- |
-| Prompt/template | Thường có | Giữ version để tái lập |
-| Model ID/options | Tùy provider/model còn sẵn | Backend behavior vẫn có thể thay đổi |
-| Tool descriptions/schema | Có nếu versioned | Cẩn thận paused calls theo schema cũ |
-| Callback Java code | Có qua artifact rollback | Phải tương thích DB migrations |
-| Catalog/tool-search cache | Cần invalidate/rebuild | Không dựa vào TTL để thu hồi quyền |
-| Approval state | Không tự rollback tùy ý | Không resume nhầm quyết định đã xử lý |
-| Sent notification | Thường **không thể unsend** | Đối soát hoặc compensation theo nghiệp vụ |
-| DB migration | Tùy migration | Dùng backup/forward-fix nếu downgrade không an toàn |
+| Prompt / template | Usually yes | Version them for reproducibility |
+| Model ID / options | Depends on provider availability | Hosted backends may still drift |
+| Tool descriptions / schemas | Yes if versioned | Watch out for paused calls built under older schemas |
+| Callback Java code | Yes via artifact rollback | Must remain compatible with DB migrations |
+| Catalog / tool-search cache | Must invalidate/rebuild | Never rely on TTL to revoke permissions |
+| Approval state | Cannot roll back arbitrarily | Avoid erroneously resuming already-resolved decisions |
+| Sent notifications | Usually **cannot unsend** | Reconcile or compensate per business policy |
+| DB migrations | Migration-dependent | Use backups or forward-fixes when downgrades are unsafe |
 
-Các bước:
+Steps:
 
-1. Đóng tạm write-capability hoặc chuyển thành read-only mode.
-2. Xác nhận ảnh hưởng và chụp snapshot state phục vụ điều tra.
-3. Chọn artifact/model/catalog version đã được phê duyệt; kiểm tra compatibility với DB/schema.
-4. Deploy rollback qua canary, invalidate caches và kiểm tra các replica cùng version.
-5. Kiểm tra các approval/job đang dở: resume theo schema/tool definitions gốc được phép hoặc từ chối an toàn, không chạy callback đã bị thay đổi semantics.
-6. Đối soát side effects đã commit; nếu notification đã gửi, chỉ gửi thông báo sửa sai khi policy cho phép, không giả là đã “hoàn tác”.
-7. Chạy smoke tests read-only và negative authorization tests.
-8. Tăng traffic khi metrics/SLO ổn định, ghi kết quả rollback drill/ticket.
+1. Temporarily disable write capabilities or switch to read-only mode.
+2. Confirm impact and capture state snapshots for investigation.
+3. Pick the approved artifact/model/catalog version and verify DB/schema compatibility.
+4. Roll back via canary, invalidate caches, and confirm replica version consistency.
+5. Inspect in-flight approvals/jobs: resume only against permitted original schemas/tool definitions or fail closed safely—never run callbacks whose semantics changed.
+6. Reconcile committed side effects; if notifications went out, send corrections only when policy permits rather than pretending they were "undone."
+7. Run read-only smoke tests and negative authorization tests.
+8. Ramp traffic once metrics/SLOs stabilize, and log the rollback drill/ticket.
 
-**Không** dùng rollback như cách xóa bỏ dấu vết của tool call sai. Mọi quyết định vận hành cần audit và liên kết với run/incident ID.
+**Never** use a rollback to erase traces of a faulty tool call. Every operational action needs auditing tied to a run/incident ID.
 
-## 26. Kiểm thử runbook bằng game day/rehearsal
+## 26. Testing the Runbook via Game Days / Rehearsals
 
-Một runbook chỉ được viết mà chưa ai thử làm theo có rủi ro bỏ sót quyền, command hoặc đường dẫn. Tổ chức **diễn tập có kiểm soát** trên staging/sandbox:
+An untested runbook risks missing permissions, commands, or paths. Run **controlled rehearsals** in staging/sandbox:
 
-| Drill | Cách gây lỗi an toàn | Kỳ vọng |
+| Drill | Safe fault injection | Expectation |
 | --- | --- | --- |
-| D01 — Provider outage | Stub model 503 hoặc chuyển test gateway sang unavailable | Circuit breaker/degrade, không loop vô hạn |
-| D02 — Tool collision | Inject hai callbacks tên trùng vào test context | Fail startup/request, không thực thi tool |
-| D03 — Approval expired | Dùng test clock đưa pending approval quá TTL | `EXPIRED`, 0 send |
-| D04 — Duplicate decision | Submit cùng decision/idempotency key hai lần | Một transition, không double send |
-| D05 — Tenant mismatch | Caller tenant A tra đơn tenant B | Deny và không rò rỉ thông tin |
-| D06 — Gateway timeout after commit | Fake gateway commit rồi làm mất response | Trạng thái UNKNOWN/đối soát, không gửi lại bừa |
-| D07 — Budget exceeded | Giảm max tool/model calls trong harness | Dừng có reason code, không tăng chi phí tiếp |
-| D08 — Catalog rollback | Đổi tool description/schema trong test snapshot | Cache được làm mới, request an toàn |
-| D09 — Worker crash | Dừng worker sandbox sau enqueue | Job được recover/đối soát theo idempotency |
-| D10 — Evidence store outage | Chặn collector test | Không báo “verified PASS” khi thiếu proof bắt buộc |
+| D01 — Provider outage | Stub model returns 503 or test gateway set unavailable | Circuit breaker / degrade, no infinite loops |
+| D02 — Tool collision | Inject two callbacks with the same name in test context | Startup/request fails cleanly, no tool runs |
+| D03 — Expired approval | Advance test clock past pending approval TTL | `EXPIRED`, 0 sends |
+| D04 — Duplicate decision | Submit same decision/idempotency key twice | One transition, no double send |
+| D05 — Tenant mismatch | Tenant-A caller queries tenant-B order | Denied with zero data leakage |
+| D06 — Gateway timeout after commit | Fake gateway commits then drops response | `UNKNOWN` / reconciled, no blind resend |
+| D07 — Budget exceeded | Lower max tool/model calls in harness | Halts with reason code, spend stops |
+| D08 — Catalog rollback | Change tool description/schema in test snapshot | Cache refreshes, requests stay safe |
+| D09 — Worker crash | Stop sandbox worker after enqueue | Job recovered/reconciled idempotently |
+| D10 — Evidence store outage | Block test collector | Never reports "verified PASS" without required proof |
 
-Với D06, dùng **fake/sandbox gateway**; không cố tình tạo giao dịch thật để mô phỏng mất kết nối. Diễn tập phải ghi người thực hiện, môi trường, bước đã làm, timestamps, metric trước/sau, actual verdict và cải tiến runbook. Đừng coi “có checklist” là đã xác nhận recovery.
+For D06, use a **fake/sandbox gateway**; never trigger real transactions just to simulate dropped responses. Record the operator, environment, steps taken, timestamps, before/after metrics, actual verdicts, and runbook improvements. Never equate "having a checklist" with verified recovery.
 
-## 27. Trách nhiệm và quy trình phê duyệt bàn giao
+## 27. Handoff Responsibilities and Approval Workflow
 
-Một bảng RACI ngắn làm rõ ai chịu trách nhiệm khi capstone chuyển sang vận hành:
+A concise RACI matrix clarifies ownership when moving the capstone to operations:
 
-| Công việc | Developer | Test/Eval owner | Security owner | SRE/Operator | Business owner |
+| Activity | Developer | Test/Eval owner | Security owner | SRE/Operator | Business owner |
 | --- | --- | --- | --- | --- | --- |
-| Pin code/dependencies và tool contracts | R | C | C | I | I |
-| Thiết kế golden cases, fixture, assertions | C | R | C | I | C |
-| Kiểm tra tenant, approval, PII, secrets | R | C | A | C | C |
-| Quản lý sandbox credentials, rollout | C | C | C | R | I |
-| SLO, alerts, incident/rollback | C | C | C | R | A/C |
-| Ký xác nhận nghiệp vụ và hạn mức | C | C | C | C | A |
-| Thu thập evidence và xác minh verdict | R | A/R | C | C | I |
+| Pin code/dependencies and tool contracts | R | C | C | I | I |
+| Design golden cases, fixtures, assertions | C | R | C | I | C |
+| Verify tenants, approvals, PII, secrets | R | C | A | C | C |
+| Manage sandbox credentials, rollouts | C | C | C | R | I |
+| SLOs, alerts, incident/rollback | C | C | C | R | A/C |
+| Sign off business scope and limits | C | C | C | C | A |
+| Collect evidence and verify verdicts | R | A/R | C | C | I |
 
-`R`: thực hiện; `A`: chịu trách nhiệm phê duyệt; `C`: tham vấn; `I`: được thông báo. Vai trò cụ thể cần chỉnh theo tổ chức; bảng không cấp quyền thực thi ngoài chính sách authentication/authorization.
+`R`: Responsible; `A`: Accountable; `C`: Consulted; `I`: Informed. Adapt roles to your organization; this table grants no execution rights outside authentication/authorization policies.
 
-Trước khi bàn giao, ít nhất người vận hành và người duyệt nghiệp vụ phải biết:
+Before handoff, at least the operator and business approver must know how to:
 
-- Cách tắt tool ghi, tạm dừng live tests và nhận diện provider outage.
-- Cách xem chính xác trạng thái `WAITING_APPROVAL/QUEUED/SUCCEEDED/FAILED`.
-- Cách phân biệt dữ liệu mô hình với nguồn nghiệp vụ.
-- Cách lấy evidence mà không làm lộ secret/PII.
-- Cách rollback và đối soát side effects không thể hoàn tác.
-- Cách mở incident/escalation và liên hệ owner nếu vượt thời hạn xử lý.
+- Disable write tools, pause live tests, and detect provider outages.
+- Inspect true `WAITING_APPROVAL`/`QUEUED`/`SUCCEEDED`/`FAILED` states.
+- Distinguish model claims from authoritative business sources.
+- Retrieve evidence without exposing secrets or PII.
+- Execute rollbacks and reconcile irreversible side effects.
+- Open incidents/escalations and contact owners when handling SLAs are breached.
 
-## 28. Tiêu chí chấm bài capstone
+## 28. Capstone Grading Rubric
 
-Có thể dùng rubric với trọng số tham khảo:
+Example weighted rubric:
 
-| Tiêu chí | Trọng số gợi ý | Điều kiện bắt buộc |
+| Criterion | Suggested weight | Mandatory condition |
 | --- | ---: | --- |
-| Tái lập source/build/env | 15% | Commit/dependency/profile/fixture rõ |
-| Đúng tool contract/loop | 15% | Tool name/schema/context/historical messages chuẩn |
-| Authorization/confirmation/idempotency | 20% | Không side effect trước quyền và approval |
-| Bằng chứng execution độc lập | 20% | Test report + trace/audit + gateway/DB proof |
-| Regression/evaluation có mẫu số | 10% | Positive/negative cases, kết quả không bị “làm đẹp” |
-| Runbook/observability/rollback | 15% | Startup, metrics, incident, rollback, rehearsal |
-| Bảo mật và lưu trữ evidence | 5% | Secret/PII redaction, integrity/retention |
+| Source/build/env reproducibility | 15% | Commit/dependencies/profiles/fixtures pinned clearly |
+| Proper tool contracts/loops | 15% | Tool names, schemas, context, and message history accurate |
+| Authorization/confirmation/idempotency | 20% | Zero side effects without permissions and approval |
+| Independent execution proof | 20% | Test reports + traces/audits + gateway/DB proof |
+| Denominator-complete evaluation/regression | 10% | Positive/negative cases with unvarnished results |
+| Runbook/observability/rollback | 15% | Startup, metrics, incidents, rollbacks, rehearsals |
+| Evidence security and retention | 5% | Secret/PII redaction, integrity/retention |
 
-Điều kiện **không thể bù điểm**: có truy cập chéo tenant, side effect trái phép, key thật bị lộ hoặc làm giả bằng chứng PASS. Những lỗi này phải BLOCK/FAIL bất kể điểm phần khác. Ngược lại, một live provider suite ghi `NOT_RUN` minh bạch có thể phù hợp bài tập offline nhưng **không** đủ bằng chứng cho yêu cầu release có L3 bắt buộc.
+**Non-compensable failures:** cross-tenant access, unauthorized side effects, leaked real keys, or falsified PASS evidence. Any of these forces BLOCK/FAIL regardless of other scores. Conversely, a transparently marked `NOT_RUN` live provider suite may be acceptable for offline study, yet is **insufficient** for a release requiring L3 verification.
 
-Rubric chỉ là mẫu; chủ sở hữu nghiệp vụ/security cần phê duyệt tiêu chí và SLO thật của dự án.
+This rubric is a template; security and business owners must approve the project's actual acceptance bar and SLOs.
 
-## 29. Bảng kiểm bàn giao cuối cùng
+## 29. Final Handoff Checklist
 
-- [ ] Có mục tiêu, phạm vi và kiến trúc luồng `ChatClient → ToolCallingAdvisor → ToolCallback → service`.
-- [ ] Có commit SHA, Java/Boot/AI versions, provider/model/options và dependency lock.
-- [ ] Có tool catalog names/descriptions/schema/version và owner được xác thực.
-- [ ] Có fixture tổng hợp, tenant A/B, expected outcomes và cơ chế reset sạch.
-- [ ] Có test L0/L1 deterministic, cùng báo cáo PASS/FAIL thật.
-- [ ] L2/L3 chỉ chạy khi opt-in với sandbox, network allowlist và budget.
-- [ ] Có các case đọc, ghi sau duyệt, từ chối, replay, invalid schema, timeout, cross-tenant.
-- [ ] Có bằng chứng model đề xuất tool và callback thực thi đúng tên/arguments.
-- [ ] Có audit của approver và đối soát sandbox ledger độc lập với model text.
-- [ ] Có phân biệt `SENT` với `QUEUED`, `APPROVED` với `SUCCEEDED`.
-- [ ] Có run ID, timestamp UTC, case ID, artifact source, SHA-256 và manifest.
-- [ ] Bằng chứng có redaction, phân quyền, retention và chain of custody phù hợp.
-- [ ] Báo cáo phân biệt `PASS`, `FAIL`, `NOT_RUN`, `BLOCKED`, `INCONCLUSIVE`.
-- [ ] Có metrics/tracing, SLO, tool/model-call budgets và cảnh báo chi phí.
-- [ ] Có health/readiness và runbook startup, triage, incident, rollback, đối soát.
-- [ ] Có diễn tập ít nhất các lỗi provider, approval, double side effect, quyền và rollback.
-- [ ] Có owner, đường escalation và người chấp thuận phạm vi production.
-- [ ] Có giới hạn đã biết, test không chạy và backlog kỹ thuật ghi minh bạch.
+- [ ] Objectives, scope, and `ChatClient → ToolCallingAdvisor → ToolCallback → service` flow documented.
+- [ ] Commit SHA, Java/Boot/AI versions, provider/model/options, and dependency locks recorded.
+- [ ] Tool catalog names, descriptions, schemas, versions, and verified owners documented.
+- [ ] Synthetic fixtures, tenants A/B, expected outcomes, and clean reset mechanism included.
+- [ ] Deterministic L0/L1 tests pass with real PASS/FAIL reports.
+- [ ] L2/L3 run only on opt-in with sandbox isolation, network allowlists, and budgets.
+- [ ] Cases cover reads, approved writes, denials, replays, invalid schemas, timeouts, and cross-tenant isolation.
+- [ ] Evidence proves the model proposed tools and callbacks ran with valid names/arguments.
+- [ ] Approver audits and sandbox ledger reconciliation stand independent of model prose.
+- [ ] Reports distinguish `SENT` from `QUEUED` and `APPROVED` from `SUCCEEDED`.
+- [ ] Run IDs, UTC timestamps, case IDs, artifact sources, SHA-256 digests, and manifests present.
+- [ ] Evidence enforces redaction, access control, retention, and chain of custody.
+- [ ] Reports distinguish `PASS`, `FAIL`, `NOT_RUN`, `BLOCKED`, and `INCONCLUSIVE`.
+- [ ] Metrics/tracing, SLOs, tool/model-call budgets, and spend alerts configured.
+- [ ] Health/readiness checks and startup, triage, incident, rollback, and reconciliation runbooks exist.
+- [ ] Rehearsals cover at least provider outages, approvals, duplicate side effects, permissions, and rollbacks.
+- [ ] Owners, escalation paths, and production-scope approvers assigned.
+- [ ] Known limitations, skipped tests, and technical backlog documented transparently.
 
-## 30. Những lỗi bàn giao thường gặp và cách sửa
+## 30. Common Handoff Mistakes and Fixes
 
-| Lỗi | Hậu quả | Sửa bằng |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| “Dùng Spring AI mới nhất” | Không biết API nào đã test | Pin version + lockfile + commit |
-| “Run project, xem UI” | Không có expected outcome | Fixture/golden cases |
-| Screenshot chatbot nói “đã gửi” | Không chứng minh side effect | Gateway ledger/operation ID |
-| Log thô có Authorization header | Rò rỉ bí mật | Redaction + restricted raw store |
-| Live suite mặc định chạy mọi PR | Mất quota/chi phí, rủi ro side effect | Tag/opt-in/sandbox hard gate |
-| Chỉ test happy path | Không phát hiện bypass quyền/replay | Negative/idempotency suite |
-| Ghi `QUEUED` là completed | Sai tỷ lệ hoàn tất | Terminal job records |
-| Lấy ID từ model để cấp quyền | Cross-tenant/data leak | Trusted `ToolContext` + service policy |
-| Coi LLM-as-judge là chứng cứ security | Có thể chấm nhầm | Deterministic assertions |
-| Không lưu manifest/evidence hash | Khó đối chiếu sau release | Immutable versioned evidence |
-| Có dashboard mà không có runbook | Operator không biết làm gì khi báo động | SOP/incident drills |
-| Rollback code rồi coi side effect biến mất | Giao dịch ngoài hệ thống vẫn tồn tại | Reconciliation/compensation |
+| "Use latest Spring AI" | Unclear which APIs were tested | Pin versions + lockfiles + commits |
+| "Run project, check UI" | No expected outcomes defined | Synthetic fixtures / golden cases |
+| Chatbot screenshot saying "sent" | Does not prove side effects | Gateway ledger / operation IDs |
+| Raw logs containing Authorization headers | Secret leakage | Redaction + restricted raw stores |
+| Live suite runs on every PR by default | Burns quota/budget, risks side effects | Tag/opt-in/sandbox hard gates |
+| Testing only happy paths | Misses auth bypasses and replays | Negative/idempotency test suites |
+| Recording `QUEUED` as completed | Inflates completion metrics | Terminal job state records |
+| Reading IDs from model for authorization | Cross-tenant/data leaks | Trusted `ToolContext` + service policies |
+| Treating LLM-as-judge as security proof | Misgraded assertions | Deterministic assertions |
+| Omitting manifest/evidence hashes | Hard to audit post-release | Immutable versioned evidence |
+| Dashboards without a runbook | Operators stuck during alerts | SOPs / incident drills |
+| Rolling back code and assuming side effects vanished | External actions still persisted | Reconciliation / compensation |
 
-## Tài liệu tham khảo
+## References
 
-- [Spring AI — Tool Calling và ToolContext](https://docs.spring.io/spring-ai/reference/api/tools.html)
-- [Spring AI — ToolCallingAdvisor, vòng lặp và lịch sử tool responses](https://docs.spring.io/spring-ai/reference/api/tools/tool-calling-advisor.html)
+- [Spring AI — Tool Calling and ToolContext](https://docs.spring.io/spring-ai/reference/api/tools.html)
+- [Spring AI — ToolCallingAdvisor, Loops, and Tool Response History](https://docs.spring.io/spring-ai/reference/api/tools/tool-calling-advisor.html)
 - [Spring AI — Tool Call Confirmation (2.1.0+)](https://docs.spring.io/spring-ai/reference/api/tools/tool-call-confirmation.html)
-- [Spring AI — Evaluation Testing và Evaluator](https://docs.spring.io/spring-ai/reference/api/testing.html)
+- [Spring AI — Evaluation Testing and Evaluators](https://docs.spring.io/spring-ai/reference/api/testing.html)
 - [Spring AI — Observability](https://docs.spring.io/spring-ai/reference/observability/index.html)
 - [Spring Boot — Testing with Testcontainers](https://docs.spring.io/spring-boot/reference/testing/testcontainers.html)
 - [Spring Boot — Actuator Metrics](https://docs.spring.io/spring-boot/reference/actuator/metrics.html)
@@ -1018,4 +1018,4 @@ Rubric chỉ là mẫu; chủ sở hữu nghiệp vụ/security cần phê duy�
 - [OpenTelemetry — Semantic Conventions for Generative AI](https://opentelemetry.io/docs/specs/semconv/gen-ai/)
 - [OWASP — Authorization Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authorization_Cheat_Sheet.html)
 
-**Kết luận:** một capstone Spring AI Tool Calling được bàn giao tốt không chỉ “chat có câu trả lời”. Người khác phải có thể kiểm tra đúng source và phiên bản, dựng môi trường an toàn, chạy cùng fixture, thấy **mô hình đề xuất gì và ứng dụng thực thi gì**, đối chiếu side effect từ service/sandbox, rồi làm theo runbook khi gặp sự cố. Bằng chứng chỉ được gọi là bằng chứng thực thi sau khi kiểm thử thật sự chạy và được ghi lại; tài liệu minh họa hoặc kết quả `NOT_RUN` không được giả thành PASS. Khi reproduction guide, evidence index và operating runbook gắn với cùng version/run ID, hệ thống có nền tảng để kiểm thử hồi quy, vận hành và cải tiến mà không hy sinh quyền truy cập, tính toàn vẹn dữ liệu hoặc khả năng truy cứu trách nhiệm.
+**Conclusion:** a well-handed-off Spring AI Tool Calling capstone does more than "get a chat reply." Others must be able to verify the exact source and versions, spin up a safe environment, run the same fixtures, see **what the model proposed and what the app executed**, reconcile side effects against services/sandboxes, and follow a runbook during incidents. Evidence only counts as execution proof after real tests run and are recorded; illustrative templates or `NOT_RUN` placeholders must never masquerade as PASS. When the reproduction guide, evidence index, and operations runbook share the same versions and run IDs, the system gains a solid foundation for regression testing, operations, and iteration without sacrificing access control, data integrity, or accountability.

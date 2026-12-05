@@ -1,12 +1,12 @@
-# Thực thi truy vấn bằng `find`, `count` và `exists`
+# Executing Queries with `find`, `count`, and `exists`
 
-`KeyValueTemplate` cung cấp các thao tác truy vấn trực tiếp trên entity trong Spring Data KeyValue. Ba phương thức `find`, `count` và `exists` dùng cùng một điều kiện truy vấn để trả lời ba câu hỏi khác nhau: những entity nào khớp điều kiện, có bao nhiêu entity khớp, và có ít nhất một entity khớp hay không.
+`KeyValueTemplate` provides direct query operations over entities in Spring Data KeyValue. The three methods `find`, `count`, and `exists` use the same query condition to answer three different questions: which entities match the condition, how many entities match, and whether at least one entity matches.
 
-Truy vấn được xây dựng từ `KeyValueQuery` và `Criteria`. Khi thực thi, ứng dụng truyền thêm kiểu entity để Spring Data xác định metadata, keyspace và cách chuyển đổi kết quả. Adapter cùng query engine chịu trách nhiệm thực hiện điều kiện trên store cụ thể. Vì vậy, API template giúp thống nhất cách gọi, còn khả năng truy vấn và hiệu năng vẫn phụ thuộc adapter.
+Queries are built from `KeyValueQuery` and `Criteria`. At execution time, the application also passes the entity type so Spring Data can determine the metadata, keyspace, and how to convert results. The adapter and query engine are responsible for evaluating the condition on the specific store. Therefore, the template API unifies how calls are made, while query capabilities and performance still depend on the adapter.
 
-## 1. Chuẩn bị entity và template
+## 1. Preparing the Entity and Template
 
-Ví dụ sử dụng entity `Person` trong keyspace `people`:
+Example using the `Person` entity in the `people` keyspace:
 
 ```java
 import org.springframework.data.annotation.Id;
@@ -50,7 +50,7 @@ public class Person {
 }
 ```
 
-Giả sử ứng dụng đã cấu hình `KeyValueTemplate` với adapter phù hợp và có thể inject bean đó vào service:
+Assume the application has configured `KeyValueTemplate` with an appropriate adapter and can inject that bean into a service:
 
 ```java
 import org.springframework.data.keyvalue.core.KeyValueTemplate;
@@ -67,13 +67,13 @@ public class PersonQueryService {
 }
 ```
 
-`@KeySpace("people")` xác định vùng logic của entity; `@Id` xác định key của từng Person trong vùng đó. Khi gọi các phương thức truy vấn, tham số `Person.class` cho template biết kiểu entity cần truy vấn.
+`@KeySpace("people")` defines the entity's logical region; `@Id` identifies each Person's key within that region. When calling query methods, the `Person.class` argument tells the template which entity type to query.
 
-## 2. Tạo điều kiện bằng `Criteria` và `KeyValueQuery`
+## 2. Building Conditions with `Criteria` and `KeyValueQuery`
 
-`Criteria` mô tả điều kiện trên thuộc tính của entity. `KeyValueQuery` đóng gói điều kiện để truyền cho `KeyValueTemplate`.
+`Criteria` describes conditions on entity properties. `KeyValueQuery` encapsulates the condition to pass to `KeyValueTemplate`.
 
-Ví dụ tìm những người có trạng thái `ACTIVE`:
+Example finding people whose status is `ACTIVE`:
 
 ```java
 import org.springframework.data.keyvalue.core.query.Criteria;
@@ -84,9 +84,9 @@ KeyValueQuery<Criteria> query = new KeyValueQuery<>(
 );
 ```
 
-Trong ví dụ này, `status` là tên thuộc tính của `Person`, còn `ACTIVE` là giá trị cần so sánh. Điều kiện được xây dựng theo metadata của entity, không phải tên cột SQL hay tên keyspace.
+In this example, `status` is the property name on `Person`, and `ACTIVE` is the value to compare against. Conditions are built according to entity metadata, not SQL column names or keyspace names.
 
-Có thể tạo một hàm riêng để giữ quy tắc tạo truy vấn:
+You can extract a helper method to keep the query creation rule in one place:
 
 ```java
 private KeyValueQuery<Criteria> activePeopleQuery() {
@@ -96,11 +96,11 @@ private KeyValueQuery<Criteria> activePeopleQuery() {
 }
 ```
 
-Tách phần tạo query giúp các phương thức `find`, `count` và `exists` dùng cùng một điều kiện. Khi thay đổi tiêu chí nghiệp vụ, ta có thể cập nhật tại một nơi.
+Separating query construction allows `find`, `count`, and `exists` to share the exact same condition. When business criteria change, you can update them in a single place.
 
-## 3. Lấy các entity khớp điều kiện bằng `find`
+## 3. Retrieving Matching Entities with `find`
 
-`find(query, type)` trả về các entity thỏa điều kiện dưới dạng `Iterable<T>`:
+`find(query, type)` returns the entities satisfying the condition as an `Iterable<T>`:
 
 ```java
 Iterable<Person> activePeople = template.find(
@@ -113,9 +113,9 @@ for (Person person : activePeople) {
 }
 ```
 
-Nếu không có entity nào khớp, kết quả là một iterable rỗng. Phương thức không trả về `Optional`, vì truy vấn có thể khớp không, một hoặc nhiều entity.
+If no entity matches, the result is an empty iterable. The method does not return `Optional`, because a query can match zero, one, or many entities.
 
-Nếu use case cần `List`, có thể chuyển đổi rõ ràng:
+If the use case needs a `List`, convert explicitly:
 
 ```java
 import java.util.ArrayList;
@@ -125,15 +125,15 @@ List<Person> result = new ArrayList<>();
 template.find(activePeopleQuery(), Person.class).forEach(result::add);
 ```
 
-Việc chuyển đổi materialize toàn bộ kết quả vào bộ nhớ của ứng dụng. Chỉ nên làm khi use case cần collection và quy mô kết quả phù hợp.
+Converting materializes all results into application memory. Only do this when the use case requires a collection and the result size is appropriate.
 
-### `find` khác `findAll` như thế nào?
+### How Does `find` Differ from `findAll`?
 
-`findAll(Person.class)` đọc toàn bộ entity trong phạm vi kiểu/keyspace được chỉ định. `find(query, Person.class)` áp dụng điều kiện query và trả về những entity phù hợp. Nếu chỉ cần một tập con, truy vấn có điều kiện giúp thể hiện rõ ý định và tránh yêu cầu toàn bộ dữ liệu rồi lọc thủ công ở tầng ứng dụng.
+`findAll(Person.class)` reads all entities within the specified type/keyspace scope. `find(query, Person.class)` applies a query condition and returns only matching entities. When only a subset is needed, a conditional query clearly expresses intent and avoids requesting all data just to filter it manually at the application layer.
 
-## 4. Đếm kết quả bằng `count`
+## 4. Counting Results with `count`
 
-`count(query, type)` trả về số lượng entity khớp điều kiện dưới dạng `long`:
+`count(query, type)` returns the number of entities matching the condition as a `long`:
 
 ```java
 long activeCount = template.count(
@@ -142,30 +142,30 @@ long activeCount = template.count(
 );
 ```
 
-Kết quả là một con số, không phải danh sách entity. Dùng `count` khi giao diện hoặc nghiệp vụ chỉ cần biết số lượng, chẳng hạn hiển thị tổng số người đang hoạt động.
+The result is a number, not an entity list. Use `count` when the UI or business logic only needs the total count, such as displaying the total number of active people.
 
-Không nên gọi `find` chỉ để đếm:
+Do not call `find` merely to count:
 
 ```java
-// Không cần tải toàn bộ entity nếu chỉ cần số lượng.
+// No need to load all entities when only the count is needed.
 long count = template.count(activePeopleQuery(), Person.class);
 ```
 
-Tuy nhiên, `count` không nhất thiết luôn rẻ. Adapter hoặc query engine có thể phải duyệt các value để đánh giá điều kiện. API trả về một con số không đồng nghĩa backend có index hoặc bộ đếm tối ưu cho mọi tiêu chí.
+However, `count` is not guaranteed to be cheap. The adapter or query engine may have to scan values to evaluate the condition. An API returning a number does not imply the backend has an index or optimized counter for every criterion.
 
-### Đếm toàn bộ entity của một kiểu
+### Counting All Entities of a Type
 
-Khi cần số lượng tất cả entity trong phạm vi kiểu, `KeyValueTemplate` cũng cung cấp overload `count(type)`:
+When you need the count of all entities within a type's scope, `KeyValueTemplate` also provides the `count(type)` overload:
 
 ```java
 long totalPeople = template.count(Person.class);
 ```
 
-`count(Person.class)` không áp dụng điều kiện. `count(query, Person.class)` chỉ đếm những entity khớp query.
+`count(Person.class)` applies no condition. `count(query, Person.class)` counts only the entities matching the query.
 
-## 5. Kiểm tra có kết quả hay không bằng `exists`
+## 5. Checking Whether Results Exist with `exists`
 
-`exists(query, type)` trả về `boolean`:
+`exists(query, type)` returns a `boolean`:
 
 ```java
 boolean hasActivePeople = template.exists(
@@ -174,24 +174,24 @@ boolean hasActivePeople = template.exists(
 );
 ```
 
-- `true`: có ít nhất một entity khớp điều kiện.
-- `false`: không có entity nào khớp điều kiện.
+- `true`: at least one entity matches the condition.
+- `false`: no entity matches the condition.
 
-Khi chỉ cần biết có kết quả hay không, `exists` diễn đạt đúng ý định hơn việc gọi `find` rồi kiểm tra iterable có phần tử. Adapter/query engine có thể tận dụng khả năng dừng sớm, nhưng không nên giả định mọi implementation đều có cùng mức tối ưu.
+When you only need to know whether results exist, `exists` expresses intent more clearly than calling `find` and checking whether the iterable has elements. The adapter/query engine may take advantage of short-circuiting, but do not assume every implementation provides the same level of optimization.
 
-### Kiểm tra tồn tại theo ID
+### Checking Existence by ID
 
-Ngoài query criteria, `KeyValueOperations` còn có thao tác kiểm tra một ID trong kiểu entity:
+Beyond query criteria, `KeyValueOperations` also provides an operation to check an ID within an entity type:
 
 ```java
 boolean personExists = template.exists("p-101", Person.class);
 ```
 
-Thao tác này trả lời liệu entity có ID `p-101` trong keyspace của `Person` hay không. Nó khác `exists(query, Person.class)`, vốn kiểm tra điều kiện trên thuộc tính.
+This operation answers whether an entity with ID `p-101` exists in `Person`'s keyspace. It differs from `exists(query, Person.class)`, which checks conditions on properties.
 
-## 6. Dùng cùng điều kiện cho cả ba thao tác
+## 6. Using the Same Condition for All Three Operations
 
-Một use case có thể cần danh sách kết quả, tổng số lượng và cờ cho biết có dữ liệu hay không. Hãy giữ tiêu chí truy vấn nhất quán:
+A single use case might need the result list, the total count, and a flag indicating whether data exists. Keep the query criteria consistent:
 
 ```java
 public class PersonQueryService {
@@ -222,19 +222,19 @@ public class PersonQueryService {
 }
 ```
 
-Trong một luồng nghiệp vụ, ba kết quả có ý nghĩa khác nhau:
+Within a business flow, the three results answer different questions:
 
-| Phương thức | Câu hỏi | Ví dụ kết quả |
+| Method | Question | Example Result |
 |---|---|---|
-| `find` | Những Person nào đang ACTIVE? | Iterable chứa các Person phù hợp |
-| `count` | Có bao nhiêu Person đang ACTIVE? | `12L` |
-| `exists` | Có ít nhất một Person ACTIVE không? | `true` |
+| `find` | Which Persons are ACTIVE? | Iterable containing matching Persons |
+| `count` | How many Persons are ACTIVE? | `12L` |
+| `exists` | Is there at least one ACTIVE Person? | `true` |
 
-Nếu cả ba lời gọi được thực hiện ở những thời điểm khác nhau trong một store đang thay đổi, kết quả có thể khác nhau do dữ liệu thay đổi giữa các lần gọi. Không nên coi ba lời gọi riêng lẻ là một snapshot nhất quán nếu adapter không cung cấp cơ chế tương ứng.
+If all three calls are made at different moments against a changing store, results can differ because data changed between calls. Do not treat three separate calls as a consistent snapshot unless the adapter provides a corresponding mechanism.
 
-## 7. Kết hợp nhiều điều kiện
+## 7. Combining Multiple Conditions
 
-Criteria có thể biểu đạt điều kiện trên nhiều thuộc tính. Ví dụ, tìm người vừa có trạng thái `ACTIVE` vừa có tuổi lớn hơn một ngưỡng:
+Criteria can express conditions over multiple properties. For example, finding people who both have status `ACTIVE` and are older than a threshold:
 
 ```java
 KeyValueQuery<Criteria> query = new KeyValueQuery<>(
@@ -243,15 +243,15 @@ KeyValueQuery<Criteria> query = new KeyValueQuery<>(
 );
 ```
 
-Tên thuộc tính phải khớp với property của entity và toán tử phải được query engine hỗ trợ. Ví dụ trên thể hiện điều kiện kết hợp; tập toán tử có thể dùng và cách xử lý phụ thuộc phiên bản Spring Data KeyValue cùng query engine được cấu hình.
+Property names must match the entity's properties and the operator must be supported by the query engine. The example above shows a combined condition; the available operators and how they are processed depend on the Spring Data KeyValue version and the configured query engine.
 
-Không nên giả định mọi adapter hỗ trợ đầy đủ biểu thức Criteria, toán tử so sánh, phép kết hợp hoặc truy vấn lồng nhau giống nhau. Nếu cần biểu thức phức tạp, hãy xác minh khả năng query engine và kiểm thử trên adapter thực tế.
+Do not assume every adapter supports all Criteria expressions, comparison operators, combinations, or nested queries identically. When complex expressions are needed, verify the query engine's capabilities and test on the actual adapter.
 
-## 8. Phạm vi truy vấn và keyspace
+## 8. Query Scope and Keyspace
 
-Tham số kiểu entity trong các phương thức `find`, `count` và `exists` rất quan trọng. Nó xác định mapping metadata và keyspace mà template cần thao tác.
+The entity type parameter in `find`, `count`, and `exists` is essential. It determines the mapping metadata and keyspace on which the template operates.
 
-Ví dụ:
+Example:
 
 ```java
 @KeySpace("people")
@@ -269,52 +269,52 @@ public class Order {
 }
 ```
 
-Hai entity có thể cùng có thuộc tính `status`, nhưng:
+Both entities may have a `status` property, yet:
 
 ```java
 template.find(activePeopleQuery(), Person.class);
 template.count(activeOrdersQuery(), Order.class);
 ```
 
-Mỗi thao tác dùng kiểu entity khác nhau, vì vậy mapping dẫn tới keyspace tương ứng. Điều kiện `status = ACTIVE` trên `Person` không có nghĩa template quét toàn bộ keyspace và tìm mọi object có field tên `status`.
+Each operation uses a different entity type, so mapping directs it to the corresponding keyspace. A `status = ACTIVE` condition on `Person` does not mean the template scans all keyspaces looking for every object with a `status` field.
 
-Nếu nhiều kiểu entity cố ý dùng chung keyspace, cần kiểm tra cách adapter/query engine lọc và chuyển đổi các kiểu runtime. Không nên mặc định repository hoặc template tự động phân biệt mọi kiểu con nếu backend không giữ type metadata phù hợp.
+If multiple entity types intentionally share a keyspace, check how the adapter/query engine filters and converts runtime types. Do not assume the repository or template automatically distinguishes all subtypes if the backend does not store appropriate type metadata.
 
-## 9. Query engine và giới hạn adapter
+## 9. Query Engine and Adapter Limitations
 
-`KeyValueTemplate` là lớp API truy vấn; nó không biến mọi key-value store thành một hệ quản trị cơ sở dữ liệu có cùng khả năng. Adapter và query engine quyết định cách Criteria được thực thi.
+`KeyValueTemplate` is a query API layer; it does not turn every key-value store into a database management system with identical capabilities. The adapter and query engine determine how Criteria are executed.
 
-Với Map adapter trong bộ nhớ:
+With the in-memory Map adapter:
 
-- Truy vấn theo ID có thể tra cứu entry trong Map của keyspace.
-- Truy vấn theo thuộc tính thường phải đánh giá các value theo cơ chế query engine; không nên mặc định có index cho mọi property.
-- `find` có thể tạo tập kết quả cần được duyệt hoặc materialize.
-- `count` cần xác định số entity khớp điều kiện; chi phí phụ thuộc cách engine thực thi.
-- `exists` chỉ cần câu trả lời boolean, nhưng khả năng dừng sớm là chi tiết implementation.
+- ID-based lookups can look up entries directly in the keyspace's Map.
+- Property-based queries typically evaluate values via the query engine mechanism; do not assume indexes exist for every property.
+- `find` can produce a result set that needs to be iterated or materialized.
+- `count` must determine how many entities match the condition; cost depends on how the engine executes.
+- `exists` only needs a boolean answer, though early termination is an implementation detail.
 
-Map adapter hữu ích cho học tập, kiểm thử và dữ liệu tạm thời. Dữ liệu nằm trong JVM thường mất khi tiến trình dừng hoặc khởi động lại; các instance riêng biệt cũng có Map riêng. Khi dữ liệu lớn, cần chia sẻ giữa nhiều instance hoặc cần index, giao dịch và độ bền, hãy đánh giá backend phù hợp hơn.
+The Map adapter is useful for learning, testing, and temporary data. Data held in the JVM is usually lost when the process stops or restarts; separate instances also have separate Maps. When data is large, needs to be shared across instances, or requires indexing, transactions, and durability, evaluate a more suitable backend.
 
-## 10. Lỗi thường gặp
+## 10. Common Mistakes
 
-**Nhầm `find` với `findAll`.** `find` áp dụng query; `findAll` lấy toàn bộ entity trong phạm vi kiểu.
+**Confusing `find` with `findAll`.** `find` applies a query; `findAll` retrieves every entity within the type's scope.
 
-**Dùng `find` chỉ để lấy số lượng.** Nếu không cần entity, `count` diễn đạt đúng mục tiêu và tránh phải chuyển kết quả thành collection ở tầng ứng dụng.
+**Using `find` just to get a count.** If you do not need the entities, `count` states the goal directly and avoids converting results into a collection at the application layer.
 
-**Dùng `count` để kiểm tra boolean.** Nếu chỉ cần biết có kết quả hay không, `exists` diễn đạt đúng ý định. Không cần lấy số lượng rồi so sánh với 0.
+**Using `count` for a boolean check.** If you only need to know whether results exist, `exists` expresses intent properly. There is no need to retrieve the count and compare it with 0.
 
-**Cho rằng `exists` luôn nhanh hơn.** API trả boolean nhưng hiệu năng thực tế phụ thuộc query engine và adapter.
+**Assuming `exists` is always faster.** The API returns a boolean, but actual performance depends on the query engine and adapter.
 
-**Dùng tên field không đúng.** `Criteria.where("status")` cần tham chiếu property trong mô hình entity. Tên cột SQL hoặc tên keyspace không thay thế tên property.
+**Using the wrong field name.** `Criteria.where("status")` must reference a property in the entity model. SQL column names or keyspace names do not replace property names.
 
-**Giả định Criteria hỗ trợ mọi toán tử.** Kiểm tra query engine và adapter trước khi dựa vào điều kiện phức tạp.
+**Assuming Criteria supports every operator.** Check the query engine and adapter before relying on complex conditions.
 
-**Quên kiểu entity khi gọi template.** `Person.class` giúp template xác định metadata và keyspace. Truyền nhầm kiểu có thể khiến truy vấn đi vào vùng dữ liệu khác.
+**Forgetting the entity type when calling the template.** `Person.class` helps the template determine metadata and keyspace. Passing the wrong type can route the query into a different data region.
 
-**Coi các lời gọi find/count/exists liên tiếp là cùng một snapshot.** Nếu dữ liệu thay đổi giữa các lần gọi, kết quả có thể không còn tương ứng với cùng một trạng thái store.
+**Treating consecutive find/count/exists calls as one snapshot.** If data changes between calls, results may no longer correspond to the same store state.
 
-## 11. Kiểm thử truy vấn
+## 11. Testing Queries
 
-Với adapter đã cấu hình, nên kiểm thử cả kết quả khớp và không khớp:
+With a configured adapter, test both matching and non-matching results:
 
 ```java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -348,26 +348,26 @@ class PersonQueryTest {
 }
 ```
 
-Đây là ví dụ minh họa; test cần được cung cấp `KeyValueTemplate` đã cấu hình và cần dọn store giữa các test nếu dùng chung context. Tùy adapter, có thể cần xác minh thêm thứ tự kết quả hoặc chuyển iterable sang list trước khi assert.
+This is an illustrative example; the test must be supplied with a configured `KeyValueTemplate` and should clean up the store between tests if sharing a context. Depending on the adapter, you may also need to verify result ordering or convert the iterable to a list before asserting.
 
-Các trường hợp nên kiểm tra thêm:
+Additional cases worth testing:
 
-1. Query không khớp trả về iterable rỗng, `count` bằng 0 và `exists` là `false`.
-2. Nhiều entity khớp trả về đúng tập kết quả và số lượng.
-3. Điều kiện kết hợp nhiều thuộc tính được query engine hỗ trợ.
-4. Cùng một property name trong hai entity khác keyspace không làm truy vấn nhầm vùng dữ liệu.
-5. Kiểm thử trên adapter mục tiêu thay vì chỉ dựa vào Map adapter nếu ứng dụng triển khai backend khác.
+1. A non-matching query returns an empty iterable, `count` equals 0, and `exists` is `false`.
+2. Multiple matching entities return the right result set and count.
+3. Conditions combining multiple properties are supported by the query engine.
+4. Having the same property name in two entities across different keyspaces does not query the wrong data region.
+5. Test on the target adapter instead of relying only on the Map adapter if the application deploys a different backend.
 
-## 12. Checklist chọn phương thức
+## 12. Method Selection Checklist
 
-- Cần các entity thỏa điều kiện: dùng `find(query, type)`.
-- Cần số lượng entity thỏa điều kiện: dùng `count(query, type)`.
-- Chỉ cần biết có ít nhất một kết quả: dùng `exists(query, type)`.
-- Cần toàn bộ entity không điều kiện: cân nhắc `findAll(type)`.
-- Điều kiện Criteria tham chiếu đúng property của entity.
-- Kiểu entity truyền vào đúng với keyspace cần truy vấn.
-- Query engine và adapter hỗ trợ các toán tử đang sử dụng.
-- Đã đánh giá chi phí truy vấn, bộ nhớ và tính nhất quán khi store thay đổi.
-- Đã kiểm thử cả trường hợp có kết quả và không có kết quả.
+- Need the entities matching a condition: use `find(query, type)`.
+- Need the number of entities matching a condition: use `count(query, type)`.
+- Only need to know if at least one match exists: use `exists(query, type)`.
+- Need all entities unconditionally: consider `findAll(type)`.
+- Criteria condition references the correct entity property.
+- Passed entity type matches the keyspace to query.
+- Query engine and adapter support the operators being used.
+- Query cost, memory usage, and consistency under store mutations have been evaluated.
+- Both matching and non-matching cases have been tested.
 
-`find`, `count` và `exists` cho phép biểu đạt ba nhu cầu đọc khác nhau trên cùng một điều kiện key-value. Chọn đúng phương thức, chỉ rõ kiểu entity và kiểm chứng khả năng của adapter sẽ giúp truy vấn qua `KeyValueTemplate` rõ ràng và có hành vi dễ dự đoán.
+`find`, `count`, and `exists` allow expressing three different read needs over the same key-value condition. Choosing the right method, specifying the entity type clearly, and verifying the adapter's capabilities will keep queries through `KeyValueTemplate` clear and predictable.

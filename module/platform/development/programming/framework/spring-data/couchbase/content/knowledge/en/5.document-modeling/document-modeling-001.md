@@ -1,84 +1,84 @@
-# Xác định ranh giới aggregate và các mẫu truy cập dữ liệu trong Spring Data Couchbase
+# Defining Aggregate Boundaries and Data Access Patterns in Spring Data Couchbase
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **aggregate** trong thiết kế miền nghiệp vụ với **document** và **collection** trong Couchbase.
-2. Xác định phần dữ liệu nên nhúng (embed), phần nên tham chiếu bằng ID và phần có thể sao chép thành read model.
-3. Phác thảo mô hình theo các thao tác đọc/ghi chủ đạo trước khi chọn cấu trúc JSON, khóa tài liệu và chỉ mục.
-4. Ánh xạ một aggregate bằng Spring Data Couchbase, chọn Key-Value (KV), repository hoặc SQL++ theo từng nhu cầu, đồng thời dự kiến chi phí nhất quán và đồng thời ghi.
+1. Distinguish an **aggregate** in domain design from a **document** and **collection** in Couchbase.
+2. Determine which data should be embedded, which should be referenced by ID, and which can be replicated into a read model.
+3. Sketch a data model around primary read/write operations before choosing JSON structures, document keys, and indexes.
+4. Map an aggregate using Spring Data Couchbase, choosing Key-Value (KV), repositories, or SQL++ for each requirement while anticipating consistency and write concurrency costs.
 
-Bối cảnh: **Spring Data Couchbase** cung cấp document mapping, repository, CouchbaseTemplate và truy vấn SQL++; Couchbase tổ chức dữ liệu theo bucket/scope/collection, hỗ trợ CAS, TTL, transaction và API reactive. Bài này tập trung vào quyết định **ranh giới dữ liệu** và **mẫu truy cập**; những khả năng kể trên là công cụ triển khai quyết định đó.
+Context: **Spring Data Couchbase** provides document mapping, repositories, `CouchbaseTemplate`, and SQL++ queries; Couchbase organizes data by bucket/scope/collection and supports CAS, TTL, transactions, and reactive APIs. This lesson focuses on **data boundary** and **access pattern** decisions; the capabilities mentioned above are the tools for implementing those decisions.
 
-## 1. Bắt đầu từ bất biến nghiệp vụ, không bắt đầu từ các bảng
+## 1. Start from Business Invariants, Not from Tables
 
-Trong Domain-Driven Design (DDD), **aggregate** là một nhóm đối tượng được thay đổi thông qua một **aggregate root** để bảo vệ những điều kiện phải luôn đúng (*invariants*). Ví dụ:
+In Domain-Driven Design (DDD), an **aggregate** is a cluster of objects modified through an **aggregate root** to protect conditions that must always hold true (*invariants*). For example:
 
-- Một đơn hàng có các dòng hàng, số lượng và tổng tiền. Khi thêm dòng hàng, tổng tiền phải được tính lại phù hợp với chính các dòng hàng đó.
-- Sản phẩm trong danh mục có giá hiện hành và tên hiển thị riêng; việc cập nhật giá sản phẩm không được làm thay đổi giá đã chốt của đơn hàng cũ.
-- Tồn kho có quy tắc đặt giữ và đồng thời ghi riêng. Không nên coi toàn bộ tồn kho của một sản phẩm là thành phần bên trong một đơn hàng.
+- An order has order lines, quantities, and a total amount. When adding an order line, the total amount must be recalculated to match those exact lines.
+- A product in the catalog has its own current price and display name; updating a product's price must not alter the locked-in price of past orders.
+- Inventory has its own reservation rules and write concurrency. The entire inventory of a product should not be treated as an internal component of a single order.
 
-Một **document JSON** của Couchbase là đơn vị lưu trữ có khóa riêng; một mutation trên một document là nguyên tử. Vì vậy, ánh xạ một aggregate nhỏ, có dữ liệu con thay đổi cùng nhau vào một document thường giúp giữ bất biến bằng một lần ghi. Tuy nhiên, **aggregate là khái niệm miền**, còn document là đơn vị kỹ thuật: không được suy ra rằng mọi quan hệ đối tượng đều phải nhúng, hoặc mọi collection đều là một aggregate.
+A Couchbase **JSON document** is a storage unit with its own key; a mutation on a single document is atomic. Therefore, mapping a small aggregate whose child data changes together into one document often helps preserve invariants in a single write. However, an **aggregate is a domain concept**, whereas a document is a technical unit: you must not assume that every object relationship must be embedded, or that every collection is an aggregate.
 
 ~~~mermaid
 flowchart LR
-    C["Customer\naggregate riêng"] -->|"customerId"| O["Order\naggregate root"]
-    O --> I["OrderLine[]\nnhúng trong Order"]
-    I -.->|"sku; giá và tên tại thời điểm mua"| P["Product\naggregate riêng"]
-    O -.->|"yêu cầu giữ hàng"| S["Inventory\naggregate riêng"]
+    C["Customer\nseparate aggregate"] -->|"customerId"| O["Order\naggregate root"]
+    O --> I["OrderLine[]\nembedded in Order"]
+    I -.->|"sku; price and name at purchase time"| P["Product\nseparate aggregate"]
+    O -.->|"stock reservation request"| S["Inventory\nseparate aggregate"]
 ~~~
 
-**Nguyên tắc ưu tiên:** những dữ liệu bắt buộc nhất quán **trong cùng một thao tác nghiệp vụ** là ứng viên tốt để chung aggregate; những đối tượng có vòng đời, quyền sửa hoặc mức độ cạnh tranh ghi độc lập thường nên tách.
+**Priority principle:** data that must remain consistent **within the same business operation** is a good candidate to share an aggregate; objects with independent lifecycles, modification permissions, or write contention levels should usually be separated.
 
-## 2. Lập bản đồ mẫu truy cập trước khi vẽ document
+## 2. Map Access Patterns Before Designing Documents
 
-Đặt câu hỏi từ API, công việc nền và báo cáo thực tế. Ví dụ với hệ thống bán hàng:
+Derive questions from actual APIs, background jobs, and reports. For example, in an e-commerce system:
 
-| Thao tác | Điều kiện truy cập | Tần suất dự kiến | Yêu cầu nhất quán | Cách truy cập phù hợp |
+| Operation | Access Condition | Expected Frequency | Consistency Requirement | Suitable Access Method |
 | --- | --- | --- | --- | --- |
-| Xem chi tiết đơn | Biết chính xác orderId | Cao | Thấy dữ liệu đơn đã lưu | KV theo ID bằng repository |
-| Thêm dòng vào đơn nháp | Biết orderId | Trung bình | Tổng tiền và danh sách dòng phải đồng bộ | Đọc–sửa–ghi một document, kiểm tra CAS |
-| Liệt kê đơn của khách | Lọc customerId, sắp xếp thời gian | Cao | Có thể cần độ tươi tùy màn hình | SQL++ qua repository/query + secondary index |
-| Xem giá sản phẩm hiện tại | Biết sku | Cao | Theo document sản phẩm | KV theo product ID |
-| Giữ tồn kho khi đặt hàng | Liên quan đơn và tồn kho | Trung bình, có tranh chấp | Không được bán vượt tồn | Thiết kế phối hợp giữa các aggregate |
-| Báo cáo doanh thu | Quét/lọc nhiều đơn theo thời gian | Theo lô | Có thể chấp nhận trễ có kiểm soát | Query/projection hoặc read model chuyên biệt |
+| View order details | Exact `orderId` known | High | See saved order data | KV by ID via repository |
+| Add line to draft order | `orderId` known | Medium | Total amount and line list must stay in sync | Read–modify–write a single document, check CAS |
+| List customer's orders | Filter `customerId`, sort by time | High | Freshness depends on screen | SQL++ via repository/query + secondary index |
+| View current product price | `sku` known | High | Follow product document | KV by product ID |
+| Reserve stock on checkout | Involves order and inventory | Medium, with contention | Cannot oversell inventory | Coordinated design across aggregates |
+| Revenue reporting | Scan/filter many orders over time | Batch | Controlled delay acceptable | Query/projection or dedicated read model |
 
-Bảng trên là **giả định minh họa**, không phải đo đạc sản xuất. Với hệ thống thật, bổ sung số liệu như QPS, p95 latency, kích thước document, số phần tử tối đa của mảng, tốc độ tăng dữ liệu, số writer cùng sửa một khóa, nhu cầu phân trang và độ trễ chấp nhận được.
+The table above uses **illustrative assumptions**, not production measurements. For a real system, add metrics such as QPS, p95 latency, document size, maximum array elements, data growth rate, number of concurrent writers modifying one key, pagination needs, and acceptable staleness.
 
-Ba câu hỏi phải trả lời cho **mỗi** luồng:
+Three questions must be answered for **every** flow:
 
-1. **Đọc:** truy xuất theo khóa đã biết, theo điều kiện lọc hay duyệt quan hệ? Cần trả cả document hay chỉ một vài trường?
-2. **Ghi:** những trường nào phải cập nhật nguyên tử? Ai cùng ghi một document? Có thao tác chéo aggregate không?
-3. **Tăng trưởng:** số phần tử con có giới hạn rõ không? Dữ liệu tồn tại bao lâu và có cần truy vấn riêng không?
+1. **Reads:** retrieving by known key, by filter condition, or traversing relationships? Does it need the full document or only a few fields?
+2. **Writes:** which fields must be updated atomically? Who writes to the same document concurrently? Are there cross-aggregate operations?
+3. **Growth:** is the number of child elements clearly bounded? How long does the data live, and does it need to be queried independently?
 
-Truy cập KV theo ID thường có đường đi trực tiếp và không cần secondary index. Truy vấn theo thuộc tính khác ID dùng SQL++/index và có chi phí lập chỉ mục, thực thi và độ tươi khác với KV. Spring Data Couchbase cũng phân biệt hai đường đi này: các thao tác một document với ID đã biết mặc định dùng KV; nhiều thao tác còn lại được triển khai bằng truy vấn SQL++.
+KV access by ID typically has a direct path and requires no secondary index. Querying by non-ID attributes uses SQL++/indexes and has different indexing, execution, and freshness costs than KV. Spring Data Couchbase also distinguishes these two paths: single-document operations with a known ID use KV by default; many other operations are implemented using SQL++ queries.
 
-## 3. Quy tắc chọn embed, reference và read model
+## 3. Rules for Choosing Embed, Reference, and Read Model
 
-| Lựa chọn | Phù hợp khi | Lợi ích | Chi phí/rủi ro |
+| Option | Suitable When | Benefits | Costs/Risks |
 | --- | --- | --- | --- |
-| **Embed** giá trị con trong document gốc | Con thuộc cùng vòng đời, thường đọc/ghi cùng, kích thước có giới hạn | Một lần lấy/gắn dữ liệu; mutation nguyên tử của document | Document phình to; nhiều writer cùng chạm một CAS; lặp dữ liệu nếu nhúng đối tượng dùng chung |
-| **Reference bằng ID** tới document riêng | Đối tượng có danh tính/vòng đời riêng, được nhiều aggregate sử dụng hoặc cập nhật độc lập | Tránh nhân bản dữ liệu nguồn; giảm cạnh tranh ghi ở document gốc | Đọc thêm nhiều khóa hoặc query; nhất quán liên document cần cơ chế riêng |
-| **Snapshot/denormalization** | Dữ liệu cần phản ánh thời điểm nghiệp vụ hoặc phục vụ truy vấn đọc rất thường xuyên | Đọc nhanh, ít phép ghép; lưu lịch sử đúng | Phải xác định ai làm chủ dữ liệu và cách đồng bộ khi nguồn thay đổi |
-| **Read model / projection riêng** | Báo cáo, dashboard, tìm kiếm khác đáng kể thao tác ghi | Tối ưu chỉ mục, cấu trúc đọc, tránh làm aggregate quá lớn | Độ trễ cập nhật, vận hành pipeline và xử lý phát lại sự kiện |
+| **Embed** child values in root document | Child shares lifecycle, usually read/written together, bounded size | Single fetch/persist; atomic document mutation | Document bloat; multiple writers hitting one CAS; data duplication if shared objects are embedded |
+| **Reference by ID** to separate document | Object has independent identity/lifecycle, used by many aggregates or updated independently | Avoids duplicating source data; reduces write contention on root document | Extra key reads or queries; cross-document consistency needs separate mechanisms |
+| **Snapshot/denormalization** | Data must reflect a point-in-time business state or serve very frequent read queries | Fast reads, fewer joins; preserves accurate history | Must define the source of truth and how to sync when the source changes |
+| **Separate read model / projection** | Reporting, dashboards, and search differ significantly from write operations | Optimizes indexes and read structures, avoids bloating aggregates | Update latency, pipeline operations, and event replay handling |
 
-**Cách xét ranh giới:**
+**How to evaluate boundaries:**
 
-- Nếu một thay đổi phải giữ nhiều trường nhất quán ngay lập tức, xem xét **cùng aggregate**.
-- Nếu một thực thể còn sống và được cập nhật độc lập khi cha không tồn tại, xem xét **aggregate riêng**.
-- Nếu một mảng có thể tăng không giới hạn (bình luận, sự kiện theo dõi, lượt truy cập), **không nhúng toàn bộ** vào document cha.
-- Nếu nhiều tiến trình thường xuyên ghi các phần khác nhau của một document, đánh giá **hot document/CAS conflict** trước khi nhúng.
-- Nếu đối tượng chỉ được đọc như một bản chụp lịch sử (tên và giá lúc mua), có thể **nhúng snapshot**, nhưng ghi rõ nguồn sự thật của giá hiện hành.
-- Nếu yêu cầu tìm kiếm lặp lại trên dữ liệu con, cân nhắc array index hoặc read model; **đừng tách aggregate chỉ để có thể truy vấn một trường** khi bất biến vẫn đòi ghi nguyên tử.
+- If a change must keep multiple fields consistent immediately, consider keeping them in the **same aggregate**.
+- If an entity continues to live and be updated independently when the parent does not exist, consider a **separate aggregate**.
+- If an array can grow without bound (comments, tracking events, page views), **do not embed it all** in the parent document.
+- If multiple processes frequently write to different parts of a single document, evaluate **hot document/CAS conflict** before embedding.
+- If an object is only read as a historical snapshot (product name and price at purchase time), you can **embed a snapshot**, while clearly documenting the source of truth for the current price.
+- If repeated searching on child data is required, consider an array index or read model; **do not split an aggregate just to query a field** when invariants still require atomic writes.
 
-**Điểm cân bằng:** nhúng quá ít gây nhiều lượt đọc và phối hợp; nhúng quá nhiều làm tăng kích thước, contention và chi phí cập nhật. Chọn theo **bất biến + vòng đời + workload**, không theo việc JSON cho phép lồng nhau bao nhiêu cấp.
+**The balance point:** embedding too little causes many read round-trips and coordination overhead; embedding too much increases document size, contention, and update costs. Choose based on **invariants + lifecycle + workload**, not on how many nesting levels JSON allows.
 
-## 4. Thiết kế mẫu: đơn hàng, sản phẩm và tồn kho
+## 4. Sample Design: Orders, Products, and Inventory
 
-Giả sử lưu đơn hàng trong bucket **shop**, scope **sales**, collection **orders**; catalog và tồn kho ở những collection thích hợp khác. Cấu trúc tổ chức bucket/scope/collection là quyết định triển khai và phân quyền, **không tự động xác lập ranh giới aggregate**.
+Suppose orders are stored in bucket **shop**, scope **sales**, collection **orders**; catalog and inventory live in other appropriate collections. Organizing buckets/scopes/collections is a deployment and authorization decision; it **does not automatically establish aggregate boundaries**.
 
-Document có khóa Couchbase `order::2026::00125`:
+A document with Couchbase key `order::2026::00125`:
 
 ~~~json
 {
@@ -88,13 +88,13 @@ Document có khóa Couchbase `order::2026::00125`:
   "items": [
     {
       "sku": "product::coffee250",
-      "productNameAtPurchase": "Cà phê 250 g",
+      "productNameAtPurchase": "Coffee 250 g",
       "unitPriceAtPurchase": 120000,
       "quantity": 2
     },
     {
       "sku": "product::cup01",
-      "productNameAtPurchase": "Ly sứ",
+      "productNameAtPurchase": "Ceramic Mug",
       "unitPriceAtPurchase": 90000,
       "quantity": 1
     }
@@ -103,19 +103,19 @@ Document có khóa Couchbase `order::2026::00125`:
 }
 ~~~
 
-Một document sản phẩm độc lập có thể dùng khóa `product::coffee250` và chứa tên/giá **hiện hành**. Một document tồn kho khác quản lý số lượng khả dụng/đã giữ. Dòng hàng lưu **snapshot** tên và đơn giá tại thời điểm chốt đơn để lịch sử không bị đổi khi catalog cập nhật. Trong thực tế nên quy định đơn vị tiền (ví dụ VND) và xử lý giảm giá, thuế, làm tròn trong cùng quy tắc tính tổng.
+An independent product document might use key `product::coffee250` and store the **current** name/price. Another inventory document manages available/reserved quantities. Order lines store a **snapshot** of the name and unit price at order confirmation time so history does not change when the catalog updates. In practice, you should specify the currency unit (e.g., VND) and handle discounts, taxes, and rounding within the same total calculation rules.
 
-**Lưu ý về khóa:** khóa như `order::2026::00125` là **document key** của Couchbase, không buộc phải có trường `id` trong JSON. Spring Data ánh xạ khóa qua `@Id`; tên kiểu có tiền tố giúp quan sát và định tuyến logic nhưng không thay thế cho scope/collection hoặc ràng buộc nghiệp vụ.
+**Note on keys:** a key like `order::2026::00125` is a Couchbase **document key**; it does not require an `id` field inside the JSON. Spring Data maps the key via `@Id`; prefixed naming helps with observability and logical routing, but does not replace scopes/collections or business constraints.
 
-### Ranh giới đề xuất
+### Proposed Boundaries
 
-**Order** là aggregate root; **OrderLine** là value object nằm trong Order. Các thao tác thêm/bớt dòng, chốt trạng thái, tính lại tổng được định nghĩa qua Order. **Customer**, **Product** và **Inventory** giữ aggregate riêng; Order chỉ lưu ID hoặc snapshot cần thiết.
+**Order** is the aggregate root; **OrderLine** is a value object inside Order. Operations to add/remove lines, finalize status, and recalculate totals are defined through Order. **Customer**, **Product**, and **Inventory** remain separate aggregates; Order only stores IDs or necessary snapshots.
 
-Khi chốt đơn mà phải trừ tồn kho, quy tắc này đi **qua hai aggregate**. Cần lựa chọn rõ: transaction đa document nếu bắt buộc cùng commit; hoặc giữ hàng/reservation và xử lý sự kiện bù nếu chấp nhận quy trình nhiều bước. Không nên mặc định việc gọi hai `repository.save(...)` sẽ trở thành một giao dịch nguyên tử.
+When confirming an order requires deducting inventory, that rule crosses **two aggregates**. You need an explicit choice: a multi-document transaction if committing together is mandatory, or stock reservation plus compensating events if a multi-step workflow is acceptable. You should not assume calling two `repository.save(...)` operations forms an atomic transaction.
 
-## 5. Mapping aggregate bằng Spring Data Couchbase
+## 5. Mapping Aggregates with Spring Data Couchbase
 
-Ví dụ dưới đây minh họa cấu trúc (rút gọn phần getter và những API quản lý trạng thái không liên quan):
+The example below illustrates the structure (omitting getters and unrelated state-management APIs):
 
 ~~~java
 import java.math.BigDecimal;
@@ -134,7 +134,7 @@ public class Order {
     private String id;                 // Couchbase document key
 
     @Version
-    private Long version;              // CAS do Spring Data quản lý
+    private Long version;              // CAS managed by Spring Data
 
     @Field
     private String customerId;
@@ -151,7 +151,7 @@ public class Order {
     @Field
     private BigDecimal totalAmount = BigDecimal.ZERO;
 
-    protected Order() {}              // cho cơ chế ánh xạ dữ liệu
+    protected Order() {}              // for data mapping mechanism
 
     public Order(String id, String customerId, Instant createdAt) {
         this.id = id;
@@ -161,11 +161,11 @@ public class Order {
 
     public void addLine(OrderLine line) {
         if (!"DRAFT".equals(status)) {
-            throw new IllegalStateException("Chỉ sửa đơn nháp");
+            throw new IllegalStateException("Only draft orders can be modified");
         }
         if (line == null || line.quantity() <= 0
                 || line.unitPriceAtPurchase().signum() < 0) {
-            throw new IllegalArgumentException("Dòng hàng không hợp lệ");
+            throw new IllegalArgumentException("Invalid order line");
         }
         items.add(line);
         totalAmount = totalAmount.add(
@@ -174,7 +174,7 @@ public class Order {
         );
     }
 
-    // Getter và các phương thức chuyển trạng thái được lược bớt.
+    // Getters and state transition methods omitted.
 }
 
 public record OrderLine(
@@ -185,56 +185,56 @@ public record OrderLine(
 ) {}
 ~~~
 
-**Giải thích quyết định:**
+**Design decisions explained:**
 
-- `@Document` đánh dấu lớp gốc được lưu thành document; `@Id` ánh xạ khóa.
-- **OrderLine không có repository và ID độc lập** trong thiết kế này: nó được lưu như giá trị lồng trong Order.
-- `@Version Long` giữ giá trị CAS phục vụ optimistic locking; **không tự tăng/sửa version** như bộ đếm thông thường.
-- Các phương thức nghiệp vụ phải bảo vệ bất biến. Mã thực tế còn cần kiểm tra null, SKU hợp lệ, trùng dòng, currency, tính tổng sau giảm giá và chuyển trạng thái có kiểm soát.
-- Ví dụ dùng Java record cho giá trị con; nếu dự án dùng phiên bản Java/mapping khác, chọn POJO có constructor phù hợp. Cấu hình scope/collection của repository hoặc template phải trỏ đúng nơi lưu Order.
+- `@Document` marks the root class stored as a document; `@Id` maps the key.
+- **OrderLine has no independent repository or ID** in this design: it is stored as a nested value inside Order.
+- `@Version Long` holds the CAS value for optimistic locking; **do not increment/modify version manually** like a normal counter.
+- Business methods must protect invariants. Production code also needs null checks, SKU validation, duplicate line handling, currency handling, post-discount totals, and controlled state transitions.
+- The example uses a Java record for child values; if your project uses a different Java version/mapping setup, choose a POJO with an appropriate constructor. The scope/collection configuration of the repository or template must point to the correct location storing Order.
 
-Repository minh họa hai kiểu truy cập:
+A repository illustrating two access styles:
 
 ~~~java
 import java.util.List;
 import org.springframework.data.couchbase.repository.CouchbaseRepository;
 
 public interface OrderRepository extends CouchbaseRepository<Order, String> {
-    // Tìm theo ID: kế thừa findById(...), dùng KV khi biết khóa.
-    // Tìm theo customerId: tạo truy vấn, cần index tương ứng.
+    // Find by ID: inherits findById(...), uses KV when key is known.
+    // Find by customerId: derives a query, requires a corresponding index.
     List<Order> findByCustomerIdOrderByCreatedAtDesc(String customerId);
 }
 ~~~
 
-Luồng sửa một aggregate:
+Flow for modifying an aggregate:
 
 ~~~java
 public void addOrderLine(String orderId, OrderLine line) {
     Order order = orderRepository.findById(orderId)
-        .orElseThrow(() -> new IllegalArgumentException("Không có đơn"));
+        .orElseThrow(() -> new IllegalArgumentException("Order not found"));
     order.addLine(line);
     orderRepository.save(order);
 }
 ~~~
 
-Nếu hai request cùng đọc một phiên bản rồi cùng ghi, phiên bản cũ có thể gây `OptimisticLockingFailureException`. Xử lý bằng cách **đọc lại, đánh giá lại quy tắc nghiệp vụ và thử lại cả chu trình** với giới hạn số lần thích hợp, hoặc trả lỗi xung đột cho client. Không chỉ gọi lại `save` trên đối tượng cũ; mọi side effect bên ngoài cần tránh bị lặp khi retry.
+If two requests read the same version and then both write, the stale version can cause `OptimisticLockingFailureException`. Handle this by **re-reading, re-evaluating business rules, and retrying the entire cycle** with an appropriate retry limit, or returning a conflict error to the client. Do not simply call `save` again on the stale object; any external side effects must avoid being duplicated during retries.
 
-### Khi nào dùng CouchbaseTemplate?
+### When to Use CouchbaseTemplate?
 
-Repository phù hợp với thao tác aggregate phổ biến và phương thức truy vấn đơn giản. Dùng **CouchbaseTemplate** khi cần điều khiển rõ truy vấn/ghi nâng cao, phép tác động sub-document hay xây dựng thao tác phức tạp; vẫn giữ quy tắc chỉ sửa aggregate qua dịch vụ nghiệp vụ. Chọn API reactive khi toàn bộ đường đi xử lý và tải đồng thời có lợi từ I/O không chặn; reactive không thay đổi ranh giới aggregate hay bảo đảm nhất quán.
+Repositories are suitable for common aggregate operations and simple query methods. Use **CouchbaseTemplate** when you need explicit control over advanced queries/writes, sub-document mutations, or complex operation building; still maintain the rule of modifying aggregates only through domain/business services. Choose the reactive API when the entire processing path and concurrent load benefit from non-blocking I/O; reactive does not change aggregate boundaries or consistency guarantees.
 
-## 6. Thiết kế truy vấn và chỉ mục theo mẫu đọc
+## 6. Designing Queries and Indexes Around Read Patterns
 
-**Đọc theo ID:**
+**Read by ID:**
 
 ~~~java
 Order order = orderRepository.findById("order::2026::00125")
     .orElseThrow();
 ~~~
 
-Đây là truy cập KV, không cần secondary index trên `customerId` để đọc một document đã biết khóa.
+This is a KV access; no secondary index on `customerId` is needed to read a document whose key is already known.
 
-**Danh sách đơn của khách theo thời gian:** giả sử truy vấn trực tiếp trên collection `shop.sales.orders` đã cấu hình trong môi trường minh họa:
+**Customer order list over time:** assuming direct querying on collection `shop.sales.orders` configured in an illustrative environment:
 
 ~~~sql
 CREATE INDEX ix_orders_customer_created
@@ -250,59 +250,59 @@ ORDER BY o.createdAt DESC
 LIMIT 20;
 ~~~
 
-- **Index bắt đầu bằng trường lọc** `customerId`, sau đó là `createdAt` phục vụ sắp xếp. Đây là điểm khởi đầu để đo và tinh chỉnh, không khẳng định luôn là phương án tối ưu.
-- Truy vấn trên chỉ là **projection để đọc danh sách**. Nếu ánh xạ kết quả thành entity Order đầy đủ bằng Spring Data, phải dùng hình thức SELECT/mapping phù hợp, gồm metadata và điều kiện phân biệt lớp khi cần. Xem SQL++ thực tế do repository tạo, đặc biệt khi Spring Data thêm bộ lọc `_class`.
-- Kiểm tra `EXPLAIN` và đo độ trễ/số document fetch trước khi chốt index. Index thêm chi phí bộ nhớ/lưu trữ và tác động tốc độ ghi.
-- Với danh sách lớn, dùng phân trang có khóa tiếp nối ổn định (ví dụ `createdAt` kèm ID để phá hòa), hạn chế `OFFSET` sâu và tránh trả toàn bộ Order khi UI chỉ cần tóm tắt.
-- Nếu truy vấn lọc sâu trong mảng **items**, SQL++ có cú pháp `ANY ... SATISFIES ... END` và Couchbase hỗ trợ **array index**. Chỉ tạo index kiểu này khi mẫu truy cập thực sự cần; không xây mọi index có thể có.
+- **The index starts with the filter field** `customerId`, followed by `createdAt` for sorting. This is a starting point to measure and tune, not a claim that it is always optimal.
+- The query above is only a **projection for reading a list**. If mapping results into full `Order` entities via Spring Data, you must use the appropriate SELECT/mapping form, including metadata and class discriminator conditions when needed. Inspect the actual SQL++ generated by repositories, especially when Spring Data adds `_class` filters.
+- Check `EXPLAIN` and measure latency/document fetch count before finalizing an index. Indexes add memory/storage costs and impact write throughput.
+- For large lists, use keyset pagination with stable continuation keys (e.g., `createdAt` plus ID as a tie-breaker), avoid deep `OFFSET`, and avoid returning the entire `Order` when the UI only needs a summary.
+- If queries filter deeply inside the **items** array, SQL++ has `ANY ... SATISFIES ... END` syntax and Couchbase supports **array indexes**. Only create this type of index when access patterns truly require it; do not build every possible index.
 
-**Độ tươi dữ liệu:** index phục vụ SQL++ có thể được cập nhật bất đồng bộ so với KV. Một danh sách được truy vấn ngay sau khi ghi có thể chưa nhìn thấy kết quả nếu dùng mức nhất quán scan mặc định. Với luồng cần đọc lại ngay sau ghi, cân nhắc đọc KV theo ID hoặc cấu hình **scan consistency** thích hợp cho truy vấn; mức nhất quán cao hơn có thể tăng độ trễ. Kiểm chứng bằng đo đạc trong workload thật.
+**Data freshness:** indexes serving SQL++ may be updated asynchronously relative to KV. A list queried immediately after a write might not reflect the result under the default scan consistency level. For flows needing immediate read-after-write, consider KV reads by ID or configuring an appropriate **scan consistency** for the query; higher consistency levels may increase latency. Verify via measurements under real workloads.
 
-## 7. Ranh giới aggregate quyết định phương án nhất quán
+## 7. Aggregate Boundaries Determine Consistency Strategies
 
-| Tình huống | Biện pháp hợp lý | Lưu ý |
+| Scenario | Reasonable Approach | Notes |
 | --- | --- | --- |
-| Sửa items và totalAmount của cùng Order | Một mutation document, `@Version`/CAS khi nhiều writer | Bất biến trong Order được giữ cùng một phiên bản |
-| Hai tiến trình cùng sửa Order | Optimistic locking + xử lý xung đột | Retry phải đọc lại và không lặp thanh toán/gửi thông báo |
-| Chốt Order đồng thời giữ Inventory | Transaction đa document **nếu yêu cầu nguyên tử nghiêm ngặt** | Cần cấu hình và đánh giá overhead/khả năng xung đột |
-| Đặt hàng với giữ chỗ bất đồng bộ | Reservation + trạng thái chờ + idempotency/compensation | Phải mô hình hóa trạng thái trung gian và quy tắc bù |
-| Cập nhật read model doanh thu | Event/projection có thể trễ | Gắn thời gian cập nhật và quy trình replay khi có lỗi |
+| Modify `items` and `totalAmount` of the same Order | Single document mutation, `@Version`/CAS with multiple writers | Invariants inside Order are preserved within one version |
+| Two processes modify Order concurrently | Optimistic locking + conflict handling | Retries must re-read and avoid repeating payments/notifications |
+| Finalize Order while reserving Inventory | Multi-document transaction **if strict atomicity is required** | Must configure and evaluate overhead/contention risk |
+| Place order with asynchronous stock reservation | Reservation + pending status + idempotency/compensation | Must model intermediate states and compensation rules |
+| Update revenue read model | Event/projection that may lag | Attach update timestamps and a replay procedure for errors |
 
-Couchbase hỗ trợ transaction ACID trên nhiều document, kể cả khác collection/bucket. Trong Spring Data Couchbase, các thao tác template/repository phù hợp có thể tham gia transaction khi cấu hình đúng `CouchbaseTransactionManager` và `@Transactional`; tài liệu Spring Data yêu cầu entity tham gia transaction có trường `@Version Long`. **Transaction không thay thế thiết kế aggregate:** càng nhiều document phải phối hợp, càng tăng overhead và phạm vi tranh chấp.
+Couchbase supports ACID transactions across multiple documents, even across different collections/buckets. In Spring Data Couchbase, supported template/repository operations can participate in a transaction when `CouchbaseTransactionManager` and `@Transactional` are configured properly; Spring Data documentation requires entities participating in transactions to have a `@Version Long` field. **Transactions do not replace aggregate design:** the more documents that must coordinate, the higher the overhead and contention scope.
 
-TTL có ích cho document tạm (ví dụ yêu cầu giữ chỗ có hạn dùng) khi vòng đời dữ liệu cho phép xóa; không bật TTL cho toàn bộ lịch sử Order chỉ vì cart hoặc reservation có thời hạn. CAS và TTL là thuộc tính/thao tác lưu trữ; bất biến nghiệp vụ vẫn phải được diễn đạt trong code.
+TTL is useful for temporary documents (e.g., expiring reservation requests) when the data lifecycle permits deletion; do not enable TTL on the entire Order history just because carts or reservations expire. CAS and TTL are storage attributes/operations; business invariants must still be expressed in code.
 
-## 8. Những dấu hiệu thiết kế cần xem lại
+## 8. Design Smells to Review
 
-1. **Nhúng toàn bộ lịch sử:** Customer chứa mảng hàng trăm nghìn Order hoặc Product chứa mọi Review. Mảng không có trần kích thước làm mỗi lần đọc/ghi ngày càng nặng. Nên tách Order/Review thành document riêng và truy vấn bằng index.
-2. **Lưu toàn bộ thông tin Product trong mọi Order và luôn cố đồng bộ:** giá lịch sử bị thay đổi sai nghiệp vụ, fan-out cập nhật rất tốn kém. Chỉ lưu snapshot các trường cần tại thời điểm mua.
-3. **Tách OrderLine thành document độc lập dù luôn phải cập nhật cùng tổng tiền:** một thao tác đơn giản thành nhiều lần đọc/ghi và bài toán nhất quán. Nhúng các dòng hàng có giới hạn thường hợp lý hơn.
-4. **Dùng một Order làm nơi mọi workflow liên tục cập nhật:** payment, shipment, tracking và audit cùng ghi gây CAS conflict. Phân biệt trạng thái cốt lõi của Order với các thực thể/trạng thái có vòng đời độc lập; chỉ giữ thông tin tóm tắt cần thiết trong Order nếu phù hợp.
-5. **Dùng query để tìm một ID đã biết:** thêm chi phí index và nguy cơ độ trễ cập nhật. Chọn KV khi đã có khóa.
-6. **Thêm index theo mọi trường JSON:** tăng chi phí ghi nhưng không bảo đảm cải thiện truy vấn. Chỉ thiết kế theo mẫu lọc/sắp xếp và xác nhận bằng `EXPLAIN`.
-7. **Giả định tham chiếu ID là khóa ngoại:** Couchbase không tự thực thi foreign-key constraint giữa các document như cơ sở dữ liệu quan hệ. Ứng dụng phải quản lý tính hợp lệ và chiến lược xóa/cập nhật tương ứng.
+1. **Embedding full history:** a `Customer` containing an array of hundreds of thousands of `Order`s or a `Product` containing all `Review`s. Unbounded arrays make every read/write progressively heavier. Separate `Order`/`Review` into standalone documents and query via indexes.
+2. **Storing full Product details in every Order and trying to keep them synced:** historical prices get altered against business rules, and fan-out updates are extremely expensive. Only store a snapshot of the fields needed at purchase time.
+3. **Splitting OrderLine into independent documents even though it always updates with the total amount:** turns a simple operation into multiple reads/writes and a consistency problem. Embedding bounded order lines is usually more sensible.
+4. **Using one Order as the target of continuous updates from every workflow:** payments, shipments, tracking, and audits writing together cause CAS conflicts. Distinguish core Order state from entities/states with independent lifecycles; keep only necessary summary data in Order if appropriate.
+5. **Using a query to look up a known ID:** adds index overhead and update latency risks. Choose KV when you already have the key.
+6. **Adding indexes on every JSON field:** increases write costs without guaranteeing query improvements. Only design around filter/sort patterns and confirm with `EXPLAIN`.
+7. **Assuming ID references act as foreign keys:** Couchbase does not automatically enforce foreign-key constraints across documents like relational databases. The application must manage referential validity and corresponding delete/update strategies.
 
-## 9. Quy trình thực hành và câu hỏi tự kiểm tra
+## 9. Practice Workflow and Self-Check Questions
 
-Khi nhận một yêu cầu dữ liệu mới, hãy thực hiện theo thứ tự:
+When receiving a new data requirement, proceed in order:
 
-1. Viết **3–5 bất biến** nghiệp vụ và xác định thao tác nào phải nguyên tử.
-2. Liệt kê **5–10 mẫu đọc/ghi** thực tế, nêu khóa truy cập, bộ lọc, sắp xếp, số lượng bản ghi, SLA, tần suất và cạnh tranh ghi.
-3. Nhóm dữ liệu có cùng vòng đời và quy tắc nhất quán thành các aggregate, đánh dấu root.
-4. Chọn **embed/reference/snapshot/read model** cho từng quan hệ, đặt giới hạn tăng trưởng rõ ràng.
-5. Định nghĩa document key, collection thích hợp, `@Id`, `@Version`, repository và các đường đi KV/SQL++.
-6. Thiết kế index cho truy vấn quan trọng, kiểm tra `EXPLAIN`, đo p95, số lượt đọc, kích thước document và tỷ lệ CAS conflict.
-7. Diễn tập các ca sai: hai request cùng thêm dòng, sửa giá Product sau khi mua, hết hàng lúc chốt đơn, read model cập nhật chậm và dữ liệu con tăng đột biến.
+1. Write **3–5 business invariants** and identify which operations must be atomic.
+2. List **5–10 real read/write patterns**, specifying access keys, filters, sorting, record counts, SLA, frequency, and write contention.
+3. Group data sharing the same lifecycle and consistency rules into aggregates, marking the roots.
+4. Choose **embed/reference/snapshot/read model** for each relationship, setting clear growth bounds.
+5. Define document keys, appropriate collections, `@Id`, `@Version`, repositories, and KV/SQL++ paths.
+6. Design indexes for critical queries, inspect `EXPLAIN`, and measure p95, read counts, document sizes, and CAS conflict rates.
+7. Rehearse failure cases: two requests adding lines concurrently, changing Product price after purchase, out-of-stock during order confirmation, lagging read models, and sudden child data growth.
 
-**Bài tập:** Một sàn bán hàng có Product (giá hiện hành), Order (tối đa 50 dòng), Review (có thể hàng triệu đánh giá) và Inventory (liên tục được cập nhật). Hãy đề xuất nơi lưu cho danh sách dòng hàng, giá lúc mua, review và số lượng tồn.
+**Exercise:** A marketplace has Product (current price), Order (max 50 lines), Review (potentially millions of reviews), and Inventory (continuously updated). Propose where to store the order line list, purchase price, reviews, and stock count.
 
-**Đáp án tham khảo:** dòng hàng được nhúng trong Order vì cùng vòng đời, kích thước được giới hạn; giá lúc mua lưu snapshot trong OrderLine; Review là document riêng liên kết productId và truy vấn qua index/read model; Inventory là aggregate riêng, phối hợp với Order bằng transaction hoặc reservation tùy yêu cầu nguyên tử. Nếu thực tế có đơn vượt giới hạn hoặc nhiều writer sửa cùng Order, cần đánh giá lại thiết kế dựa trên workload.
+**Reference answer:** order lines are embedded in Order because they share the same lifecycle and have a bounded size; purchase price is stored as a snapshot in `OrderLine`; Review is a separate document linked by `productId` and queried via an index/read model; Inventory is a separate aggregate, coordinated with Order via transactions or reservations depending on atomicity requirements. If in practice orders exceed the bound or multiple writers modify the same Order concurrently, re-evaluate the design based on workload.
 
-## Tài liệu tham khảo chính thức
+## Official References
 
-- [Couchbase — The Couchbase Data Model](https://docs.couchbase.com/server/current/learn/data/document-data-model.html): cách cân nhắc embed và reference theo mẫu đọc/ghi.
-- [Couchbase — Key-Value Operations](https://docs.couchbase.com/server/current/guides/kv-operations.html): đọc/ghi document khi biết key.
-- [Spring Data Couchbase — Modeling Entities](https://docs.spring.io/spring-data/couchbase/reference/couchbase/entity.html): `@Document`, `@Id`, mapping và CAS.
-- [Spring Data Couchbase — Repositories](https://docs.spring.io/spring-data/couchbase/reference/couchbase/repository.html): KV và query derivation.
-- [Spring Data Couchbase — Transactions](https://docs.spring.io/spring-data/couchbase/reference/couchbase/transactions.html): giao dịch đa document trong Spring.
-- [Couchbase — CREATE INDEX](https://docs.couchbase.com/server/current/n1ql/n1ql-language-reference/createindex.html): index phục vụ SQL++.
+- [Couchbase — The Couchbase Data Model](https://docs.couchbase.com/server/current/learn/data/document-data-model.html): weighing embed vs. reference based on read/write patterns.
+- [Couchbase — Key-Value Operations](https://docs.couchbase.com/server/current/guides/kv-operations.html): reading/writing documents when the key is known.
+- [Spring Data Couchbase — Modeling Entities](https://docs.spring.io/spring-data/couchbase/reference/couchbase/entity.html): `@Document`, `@Id`, mapping, and CAS.
+- [Spring Data Couchbase — Repositories](https://docs.spring.io/spring-data/couchbase/reference/couchbase/repository.html): KV and query derivation.
+- [Spring Data Couchbase — Transactions](https://docs.spring.io/spring-data/couchbase/reference/couchbase/transactions.html): multi-document transactions in Spring.
+- [Couchbase — CREATE INDEX](https://docs.couchbase.com/server/current/n1ql/n1ql-language-reference/createindex.html): indexes for SQL++.

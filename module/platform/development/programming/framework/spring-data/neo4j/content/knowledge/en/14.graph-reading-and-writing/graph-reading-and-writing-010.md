@@ -1,12 +1,12 @@
-# Phạm vi xóa của phương thức repository và tác động lên dữ liệu liên quan
+# Deletion Scope of Repository Methods and Impact on Related Data
 
-Trong Neo4j, xóa một node có thể ảnh hưởng đến nhiều relationship nối với node đó. Một repository Spring Data Neo4j (SDN) cung cấp các phương thức như `deleteById()`, `delete()` và `deleteAll()`, nhưng tên phương thức không tự nói hết phạm vi graph bị tác động. Muốn chọn đúng thao tác, cần phân biệt xóa node, xóa relationship, xóa một tập entity theo repository và xóa toàn bộ graph.
+In Neo4j, deleting a node can affect multiple relationships connected to that node. A Spring Data Neo4j (SDN) repository provides methods such as `deleteById()`, `delete()`, and `deleteAll()`, but the method names alone do not convey the full scope of the graph affected. To choose the right operation, you must distinguish deleting a node, deleting a relationship, deleting a set of entities via a repository, and deleting an entire graph.
 
-Bài học thuộc module **SPRING_DATA_NEO4J**, tập trung vào đọc và ghi đồ thị qua node entity, relationship, repository và Cypher. Các ví dụ dùng `Person`, `Movie`, relationship `ACTED_IN` và `DIRECTED` để theo dõi điều gì xảy ra với node đích, node liên quan và thuộc tính trên relationship sau khi xóa.
+This lesson belongs to the **SPRING_DATA_NEO4J** module and focuses on reading and writing graphs through node entities, relationships, repositories, and Cypher. The examples use `Person`, `Movie`, and `ACTED_IN` and `DIRECTED` relationships to trace what happens to target nodes, related nodes, and relationship properties after deletion.
 
-## 1. Bắt đầu từ cấu trúc graph
+## 1. Starting from the Graph Structure
 
-Giả sử đồ thị có hai người cùng tham gia một bộ phim:
+Suppose the graph has two people appearing in the same movie:
 
 ```mermaid
 flowchart LR
@@ -15,76 +15,76 @@ flowchart LR
     D[Person: Lana Wachowski] -->|DIRECTED| M
 ```
 
-Một node `Movie` có thể được nhiều node `Person` tham chiếu. Relationship `ACTED_IN` có thể chứa property như `roles`; khi relationship bị xóa, property trên chính relationship đó cũng biến mất.
+One `Movie` node can be referenced by many `Person` nodes. The `ACTED_IN` relationship can hold properties such as `roles`; when the relationship is deleted, properties on that relationship also disappear.
 
-Trước khi gọi lệnh xóa, hãy trả lời ba câu hỏi:
+Before calling a delete operation, answer three questions:
 
-1. Đối tượng cần xóa là node nào hay chỉ một relationship?
-2. Các relationship kề với node đó có cần bị xóa theo không?
-3. Các node ở đầu còn lại có phải tiếp tục tồn tại vì còn được dùng ở nơi khác không?
+1. Are you deleting a node or only a relationship?
+2. Should adjacent relationships connected to that node also be deleted?
+3. Should the nodes at the other end remain because they are still referenced elsewhere?
 
-Ví dụ, xóa credit diễn xuất của Keanu Reeves trong `The Matrix` thường chỉ cần xóa relationship `ACTED_IN`. Xóa hồ sơ người đó là một quyết định khác và có thể ảnh hưởng đến các relationship khác của người đó.
+For example, removing Keanu Reeves's acting credit in `The Matrix` typically only requires deleting the `ACTED_IN` relationship. Deleting the person's record altogether is a separate decision and may affect that person's other relationships.
 
-## 2. Các phương thức xóa cơ bản của Neo4jRepository
+## 2. Basic Delete Methods of Neo4jRepository
 
-Một repository có thể kế thừa `Neo4jRepository`:
+A repository can extend `Neo4jRepository`:
 
 ```java
 public interface PersonRepository extends Neo4jRepository<Person, Long> {
 }
 ```
 
-Các phương thức CRUD phổ biến có phạm vi đầu vào khác nhau:
+Common CRUD delete methods have different input scopes:
 
-| Phương thức | Đối tượng được chọn | Cần chú ý |
+| Method | Selected Target | Notes |
 |---|---|---|
-| `deleteById(id)` | Entity có ID được truyền vào | Dùng ID của entity thuộc repository; API SDN mô tả thao tác này xóa entity cùng các entity liên quan |
-| `delete(entity)` | Entity instance được truyền vào | Dùng khi service đã tải entity và cần áp dụng quy tắc nghiệp vụ trước khi xóa |
-| `deleteAllById(ids)` | Các entity có ID nằm trong iterable | Chỉ nhắm tới danh sách ID truyền vào |
-| `deleteAll(entities)` | Các entity trong iterable | Không có nghĩa là xóa toàn bộ entity của repository |
-| `deleteAll()` | Toàn bộ entity thuộc domain type của repository | Phạm vi rộng; cần xác nhận đúng repository và dữ liệu trước khi gọi |
+| `deleteById(id)` | Entity with the given ID | Uses the repository's entity ID; SDN API describes this operation as deleting the entity along with related entities |
+| `delete(entity)` | Passed entity instance | Used when the service has already loaded the entity and needs to apply business rules before deleting |
+| `deleteAllById(ids)` | Entities whose IDs are in the iterable | Targets only the supplied list of IDs |
+| `deleteAll(entities)` | Entities in the iterable | Does not delete all entities in the repository |
+| `deleteAll()` | All entities belonging to the repository's domain type | Broad scope; confirm the right repository and dataset before calling |
 
-Tài liệu API của `Neo4jOperations` mô tả `deleteById` và `deleteAllById` là xóa entity cùng các entity liên quan; `deleteAll(Class<?>)` được mô tả là xóa tất cả entity của một domain type. Đây là hợp đồng ở tầng SDN. Với graph có node dùng chung, relationship properties hoặc mapping nhiều tầng, hãy kiểm thử trên phiên bản SDN thực tế để xác nhận chính xác các node và relationship bị ảnh hưởng. Không suy ra hành vi cascade giống JPA chỉ từ tên một phương thức repository.
+The `Neo4jOperations` API documentation describes `deleteById` and `deleteAllById` as deleting an entity along with its related entities; `deleteAll(Class<?>)` is described as deleting all entities of a domain type. That is the SDN-level contract. For graphs with shared nodes, relationship properties, or multi-level mappings, test against your actual SDN version to verify the exact nodes and relationships affected. Do not infer JPA-style cascade behavior solely from a repository method name.
 
-Ví dụ xóa một người theo ID:
+Example of deleting a person by ID:
 
 ```java
 personRepository.deleteById(personId);
 ```
 
-Ví dụ service tải entity trước khi xóa:
+Example of a service loading the entity before deleting:
 
 ```java
 Person person = personRepository.findById(personId)
     .orElseThrow(() -> new PersonNotFoundException(personId));
 
-// Kiểm tra quyền, trạng thái và quy tắc nghiệp vụ tại đây.
+// Check permissions, status, and business rules here.
 personRepository.delete(person);
 ```
 
-Phương thức thứ hai giúp service kiểm tra điều kiện trước khi xóa. Nếu entity dùng `@Version`, hãy chú ý version của instance đã tải và kiểm tra hành vi optimistic locking của phương thức xóa trong phiên bản SDN đang dùng. Chỉ truyền ID không thể hiện version kỳ vọng do client đang giữ.
+The second approach lets the service validate preconditions before deleting. If the entity uses `@Version`, pay attention to the loaded instance's version and verify the delete method's optimistic locking behavior in your SDN version. Passing an ID alone cannot express an expected version held by a client.
 
-## 3. deleteAll() có phạm vi theo repository
+## 3. deleteAll() Is Scoped to the Repository
 
-`deleteAll()` không đồng nghĩa với lệnh xóa toàn bộ database. Nó áp dụng cho domain type mà repository quản lý.
+`deleteAll()` does not mean wiping the entire database. It applies to the domain type managed by that repository.
 
-Ví dụ:
+For example:
 
 ```java
 movieRepository.deleteAll();
 ```
 
-Lời gọi này nhắm tới các entity `Movie` của `MovieRepository`. Tuy nhiên, xóa node trong Neo4j còn phải xử lý relationship đang nối với node đó. Những cạnh bị xóa có thể mang theo property như `roles`, `rating` hoặc `created_at`.
+This call targets `Movie` entities managed by `MovieRepository`. However, deleting nodes in Neo4j also involves handling relationships connected to those nodes. Deleted edges may carry properties such as `roles`, `rating`, or `created_at`.
 
-Không dùng `deleteAll()` trong một luồng nghiệp vụ thông thường nếu mục tiêu chỉ là xóa một phim theo điều kiện. Hãy chọn `deleteById`, `deleteAllById` hoặc truy vấn có điều kiện cụ thể. Trong môi trường production, thao tác xóa hàng loạt nên có giới hạn, log số lượng và cơ chế kiểm tra trước khi thực thi.
+Do not use `deleteAll()` in a standard business flow if the goal is simply to delete one movie matching a condition. Choose `deleteById`, `deleteAllById`, or a specific conditional query. In production environments, bulk deletions should have limits, count logging, and pre-execution checks.
 
-## 4. Phân biệt DELETE relationship, DELETE node và DETACH DELETE
+## 4. Distinguishing DELETE relationship, DELETE node, and DETACH DELETE
 
-Cypher cho phép chỉ định chính xác phần graph cần xóa. Ba trường hợp sau có ý nghĩa khác nhau.
+Cypher allows specifying the exact part of the graph to delete. The following three cases have distinct semantics.
 
-### 4.1. Xóa riêng relationship
+### 4.1. Deleting Only a Relationship
 
-Nếu chỉ muốn xóa credit `ACTED_IN` giữa một người và một phim:
+If you only want to remove an `ACTED_IN` credit between a person and a movie:
 
 ```cypher
 MATCH (p:Person {personId: $personId})
@@ -93,46 +93,46 @@ MATCH (p:Person {personId: $personId})
 DELETE credit;
 ```
 
-Kết quả:
+Result:
 
-- Relationship `ACTED_IN` được xóa.
-- Các property của relationship như `roles`, `rating`, `created_at` cũng biến mất.
-- Node `Person` và node `Movie` vẫn tồn tại.
-- Các relationship khác nối với hai node không bị truy vấn này chọn để xóa.
+- The `ACTED_IN` relationship is deleted.
+- Relationship properties such as `roles`, `rating`, and `created_at` also disappear.
+- Both the `Person` node and the `Movie` node remain intact.
+- Other relationships connected to those two nodes are not targeted for deletion by this query.
 
-Đây là cách phù hợp khi muốn gỡ một liên kết mà vẫn giữ cả hai thực thể.
+This is the right approach when removing a single link while keeping both entities.
 
-### 4.2. DELETE node khi node không còn relationship
+### 4.2. DELETE a Node Only When It Has No Relationships
 
-Cypher `DELETE` có thể xóa node không còn relationship:
+Cypher `DELETE` can delete a node that has no remaining relationships:
 
 ```cypher
 MATCH (p:Person {personId: $personId})
 DELETE p;
 ```
 
-Nếu `p` vẫn có relationship, Neo4j từ chối thao tác vì node còn được kết nối. Cần chủ động quyết định xóa các relationship trước hay dùng `DETACH DELETE`.
+If `p` still has relationships, Neo4j rejects the operation because the node is still connected. You must intentionally decide whether to delete the relationships first or use `DETACH DELETE`.
 
-### 4.3. DETACH DELETE node và các relationship kề
+### 4.3. DETACH DELETE a Node and Incident Relationships
 
 ```cypher
 MATCH (p:Person {personId: $personId})
 DETACH DELETE p;
 ```
 
-`DETACH DELETE` xóa node `Person` được chọn cùng tất cả relationship nối trực tiếp với node đó. Các node ở đầu còn lại không tự động bị xóa chỉ vì relationship của chúng bị xóa. Ví dụ, `Movie` vẫn còn nếu không nằm trong tập node được chọn bởi câu lệnh.
+`DETACH DELETE` deletes the matched `Person` node together with all relationships directly connected to it. Nodes at the other ends are not automatically deleted simply because their relationships were removed. For example, `Movie` remains intact if it is not in the set of nodes selected by the statement.
 
-| Câu lệnh | Node được chọn | Relationship được chọn |
+| Statement | Nodes Targeted | Relationships Targeted |
 |---|---|---|
-| `DELETE credit` | Không xóa node | Chỉ xóa relationship `credit` |
-| `DELETE p` | Xóa `p` nếu không còn relationship | Không tự tháo relationship đang tồn tại |
-| `DETACH DELETE p` | Xóa `p` | Xóa mọi relationship kề với `p` |
+| `DELETE credit` | Deletes no nodes | Deletes only the `credit` relationship |
+| `DELETE p` | Deletes `p` if it has no remaining relationships | Does not automatically remove existing relationships |
+| `DETACH DELETE p` | Deletes `p` | Deletes all relationships incident to `p` |
 
-Sự khác nhau này thuộc ngữ nghĩa Cypher của Neo4j. Phương thức repository SDN là API ở tầng mapping và có hợp đồng riêng; khi cần xóa chính xác một cạnh hoặc một tập node, có thể dùng truy vấn Cypher tường minh.
+This distinction belongs to Neo4j Cypher semantics. SDN repository methods are mapping-layer APIs with their own contracts; when you need to delete an exact edge or set of nodes, you can use explicit Cypher queries.
 
-## 5. Xóa relationship từ repository bằng Cypher tùy chỉnh
+## 5. Deleting Relationships from a Repository with Custom Cypher
 
-Repository có thể khai báo truy vấn xóa relationship khi thao tác mặc định không diễn đạt đúng yêu cầu:
+A repository can declare a relationship-deletion query when default methods do not express the requirement accurately:
 
 ```java
 public interface PersonRepository extends Neo4jRepository<Person, Long> {
@@ -147,9 +147,9 @@ public interface PersonRepository extends Neo4jRepository<Person, Long> {
 }
 ```
 
-Phương thức trên chỉ xóa relationship khớp cả `personId` và `movieId`. Nó không xóa hai node. Nếu có nhiều relationship trùng type giữa cùng hai node, mẫu `MATCH` có thể khớp nhiều cạnh và xóa tất cả các cạnh đó. Khi nghiệp vụ phân biệt từng credit, cần thêm khóa hoặc điều kiện nhận diện relationship cụ thể.
+This method deletes only relationships matching both `personId` and `movieId`. It does not delete either node. If multiple relationships of the same type exist between the same two nodes, the `MATCH` pattern can match multiple edges and delete all of them. When business rules distinguish individual credits, add a key or condition identifying the specific relationship.
 
-Nếu cần xóa node cùng relationship kề bằng truy vấn tùy chỉnh:
+If you need to delete a node along with its incident relationships via a custom query:
 
 ```java
 @Query("""
@@ -159,19 +159,19 @@ Nếu cần xóa node cùng relationship kề bằng truy vấn tùy chỉnh:
 void deletePersonAndIncidentRelationships(String personId);
 ```
 
-Tên phương thức được đặt rõ để người gọi nhận ra phạm vi thao tác. Đừng đặt tên chung như `removePerson()` nếu hành vi thực tế là xóa toàn bộ relationship kề.
+The method name is chosen explicitly so callers recognize the operation's scope. Do not give it a generic name like `removePerson()` if the actual behavior deletes all incident relationships.
 
-## 6. Xóa theo điều kiện và derived delete query
+## 6. Conditional Deletion and Derived Delete Queries
 
-Spring Data hỗ trợ query method có tiền tố `delete…By` hoặc `remove…By` trong cơ chế query derivation. Ví dụ về mặt khai báo:
+Spring Data supports query methods prefixed with `delete…By` or `remove…By` in its query derivation mechanism. Declarative example:
 
 ```java
 long deleteByStatus(String status);
 ```
 
-Trước khi sử dụng, cần kiểm tra predicate và kiểu trả về mà phiên bản Spring Data Neo4j của dự án hỗ trợ. Một derived delete query chọn các entity theo điều kiện; nó không phải cách diễn đạt để xóa một relationship riêng lẻ. Nếu yêu cầu là xóa cạnh theo hai đầu node, theo property của cạnh hoặc theo một pattern graph phức tạp, `@Query` với Cypher thể hiện phạm vi rõ hơn.
+Before using this, verify which predicates and return types are supported by your project's Spring Data Neo4j version. A derived delete query selects entities matching a condition; it is not meant for deleting a single standalone relationship. If the requirement is to delete an edge by its two endpoint nodes, by edge properties, or by a complex graph pattern, `@Query` with Cypher expresses the scope much more clearly.
 
-Khi xóa theo điều kiện rộng, hãy chạy truy vấn đọc trước để xác định tập kết quả:
+When deleting by a broad condition, run a read query first to verify the target set:
 
 ```cypher
 MATCH (p:Person)
@@ -180,11 +180,11 @@ RETURN p.personId, p.name
 ORDER BY p.personId;
 ```
 
-Sau khi xác nhận danh sách, mới thực hiện thao tác xóa tương ứng. Không dùng một predicate có thể khớp quá nhiều node chỉ vì muốn rút ngắn code.
+Only after confirming the list should you execute the corresponding delete operation. Do not use a predicate that could match too many nodes just to shorten code.
 
-## 7. Node dùng chung và tác động lên dữ liệu liên quan
+## 7. Shared Nodes and Impact on Related Data
 
-Một node có thể được kết nối với nhiều node khác. Trong ví dụ phim–diễn viên, `Movie` thường được nhiều `Person` tham chiếu. Xóa một relationship không nên làm mất node phim vì các diễn viên khác vẫn cần node đó.
+A node can be connected to many other nodes. In the movie–actor example, `Movie` is typically referenced by many `Person` nodes. Deleting one relationship should not delete the movie node because other actors still need that node.
 
 ```mermaid
 flowchart LR
@@ -193,7 +193,7 @@ flowchart LR
     P3[Person C] -->|ACTED_IN| M
 ```
 
-Nếu chỉ gỡ credit của `Person A`, truy vấn nên nhắm đúng relationship:
+If you only want to remove `Person A`'s credit, target that exact relationship:
 
 ```cypher
 MATCH (p:Person {personId: $personId})-[r:ACTED_IN]->(m:Movie)
@@ -201,19 +201,19 @@ WHERE m.movieId = $movieId
 DELETE r;
 ```
 
-Nếu xóa node `Person A`, các relationship kề với người đó cần được xử lý. Node `Movie` vẫn có thể được `Person B` và `Person C` sử dụng. Nếu nghiệp vụ muốn xóa cả phim, hãy kiểm tra rõ các liên kết còn lại và thực hiện một thao tác riêng cho node `Movie`.
+If you delete `Person A`, relationships incident to that person must be handled. The `Movie` node can still be used by `Person B` and `Person C`. If the business rule intends to delete the movie too, explicitly inspect remaining links and perform a separate operation for the `Movie` node.
 
-Đây là lý do cần phân biệt:
+This is why you must distinguish:
 
-- **Xóa liên kết:** gỡ một relationship, giữ nguyên các node hai đầu.
-- **Xóa một node:** loại bỏ node và xử lý các relationship nối với node đó.
-- **Xóa một nhóm node:** chọn tập node theo điều kiện, sau đó xác định các cạnh và node liên quan có được xóa hay giữ lại.
+- **Deleting a link:** removing one relationship while preserving both endpoint nodes.
+- **Deleting a node:** removing the node and handling relationships attached to it.
+- **Deleting a group of nodes:** selecting a set of nodes by condition, then deciding which related edges and nodes are deleted or preserved.
 
-Không nên suy luận cascade remove từ quan hệ Java đơn thuần. Mô hình `@Relationship` mô tả liên kết và cách SDN ánh xạ graph; quy tắc sở hữu dữ liệu và chính sách xóa vẫn cần được xác định trong domain.
+Do not infer cascade delete behavior from Java relationships alone. `@Relationship` models links and how SDN maps the graph; data ownership rules and deletion policies must still be defined in the domain.
 
-## 8. Relationship properties khi xóa cạnh
+## 8. Relationship Properties When Deleting an Edge
 
-Nếu relationship được ánh xạ bằng `@RelationshipProperties`, các property của lớp đó thuộc về cạnh trong Neo4j:
+If a relationship is mapped with `@RelationshipProperties`, that class's properties belong to the edge in Neo4j:
 
 ```java
 @RelationshipProperties
@@ -230,13 +230,13 @@ public class ActingCredit {
 }
 ```
 
-Khi xóa relationship `ACTED_IN`, property `roles` và `rating` trên cạnh cũng bị xóa. Điều này không đồng nghĩa node `Movie` bị xóa. Nếu `rating` hoặc lịch sử credit cần được lưu sau khi gỡ quan hệ, hãy lưu bản ghi audit hoặc chuyển credit thành node riêng trước khi xóa.
+When the `ACTED_IN` relationship is deleted, its `roles` and `rating` properties are deleted along with it. That does not mean the `Movie` node is deleted. If `rating` or credit history must be retained after removing the association, save an audit record or convert the credit into a separate node before deleting.
 
-Ví dụ lưu lịch sử trước khi xóa có thể thực hiện trong cùng transaction bằng một node audit hoặc bằng cơ chế sự kiện nghiệp vụ. Không nên kỳ vọng property trên relationship còn truy cập được sau khi relationship đã bị xóa.
+For example, saving history before deletion can happen in the same transaction via an audit node or a business event mechanism. Do not expect properties on a relationship to remain accessible once the relationship has been deleted.
 
-## 9. Transaction, version và kiểm soát thao tác xóa
+## 9. Transactions, Versions, and Controlling Delete Operations
 
-Các phương thức repository CRUD của SDN được quản lý transaction. Khi một thao tác xóa gồm nhiều bước, ví dụ kiểm tra điều kiện, lưu audit và xóa relationship, hãy đặt ranh giới transaction ở tầng service:
+SDN CRUD repository methods are transaction-managed. When a delete operation involves multiple steps—such as checking conditions, writing an audit record, and deleting a relationship—place the transaction boundary at the service layer:
 
 ```java
 @Service
@@ -254,21 +254,21 @@ public class PersonService {
 
     @Transactional
     public void removeCredit(String personId, String movieId) {
-        // Kiểm tra người và phim tồn tại.
-        // Ghi audit nếu nghiệp vụ yêu cầu.
-        // Xóa đúng relationship ACTED_IN.
+        // Verify that the person and movie exist.
+        // Write an audit record if required by business rules.
+        // Delete the exact ACTED_IN relationship.
         personRepository.removeActingCredit(personId, movieId);
     }
 }
 ```
 
-Đây là khung minh họa; các repository audit và bước kiểm tra cần được triển khai theo ứng dụng. Transaction giúp các thao tác tham gia cùng đơn vị công việc commit hoặc rollback nhất quán khi có lỗi.
+This is an illustrative skeleton; audit repositories and validation steps should be implemented per application requirements. Transactions ensure participating operations in the same unit of work commit or roll back consistently if an error occurs.
 
-Nếu entity dùng `@Version`, cần xem xét xung đột cập nhật khi xóa. Một instance được tải từ trước có thể không còn là phiên bản mới nhất. Với thao tác xóa dựa trên entity, hãy để SDN áp dụng cơ chế version mà API hỗ trợ; với Cypher tùy chỉnh, nếu cần optimistic locking thì phải đưa điều kiện version vào truy vấn và cập nhật theo một thao tác có điều kiện.
+If an entity uses `@Version`, consider update conflicts during deletion. A previously loaded instance may no longer be the latest version. For entity-based deletes, let SDN apply whatever version checks the API supports; for custom Cypher, if optimistic locking is needed, include the version condition in the query and delete conditionally in one atomic operation.
 
-## 10. Kiểm tra trước và sau khi xóa
+## 10. Verification Before and After Deletion
 
-Trước khi xóa, có thể đếm số relationship và kiểm tra node đích:
+Before deleting, you can count relationships and inspect target nodes:
 
 ```cypher
 MATCH (p:Person {personId: $personId})-[r]->(other)
@@ -277,7 +277,7 @@ RETURN type(r) AS relationshipType,
        collect(labels(other)) AS targetLabels;
 ```
 
-Sau khi xóa một credit:
+After deleting a credit:
 
 ```cypher
 MATCH (p:Person {personId: $personId})
@@ -286,57 +286,57 @@ MATCH (p:Person {personId: $personId})
 RETURN count(r) AS remainingCredits;
 ```
 
-Nếu chỉ xóa một relationship, kỳ vọng `remainingCredits = 0` cho cặp node đó, trong khi hai node vẫn tồn tại. Nếu xóa một node, kiểm tra cả `existsById` ở repository và các node/relationship liên quan trong Cypher.
+If only one relationship was deleted, expect `remainingCredits = 0` for that node pair while both nodes still exist. If a node was deleted, check both `existsById` on the repository and related nodes/relationships in Cypher.
 
-Kiểm thử tích hợp nên tạo graph nhỏ có node được chia sẻ, thực hiện xóa và xác nhận:
+Integration tests should build a small graph with shared nodes, run the delete operation, and assert:
 
-- Node mục tiêu có còn hay không theo yêu cầu.
-- Relationship mục tiêu đã biến mất.
-- Relationship không thuộc phạm vi xóa vẫn còn.
-- Node được node khác sử dụng vẫn tồn tại.
-- Property trên relationship đã xóa không còn được truy cập.
-- Transaction rollback khi một bước trong quy trình thất bại.
+- Whether the target node remains or is deleted as required.
+- The target relationship is gone.
+- Relationships outside the delete scope remain intact.
+- Nodes shared by other nodes still exist.
+- Properties on the deleted relationship are no longer accessible.
+- The transaction rolls back when a step in the flow fails.
 
-## 11. Các lỗi thường gặp
+## 11. Common Mistakes
 
-| Lỗi | Hệ quả | Cách xử lý |
+| Mistake | Consequence | Resolution |
 |---|---|---|
-| Gọi `deleteAll()` khi chỉ muốn xóa một bản ghi | Xóa toàn bộ entity của domain type trong repository | Dùng `deleteById` hoặc truy vấn theo điều kiện cụ thể |
-| Dùng `DELETE node` khi node còn relationship | Neo4j từ chối truy vấn | Xóa relationship trước hoặc dùng `DETACH DELETE` nếu đúng nghiệp vụ |
-| Dùng `DETACH DELETE` để gỡ một credit | Xóa cả node và tất cả relationship kề | Dùng `DELETE relationship` |
-| Giả định xóa Person sẽ xóa mọi Movie liên quan | Có thể làm mất node được nhiều người dùng chung | Xác định rõ node sở hữu và node dùng chung; kiểm thử graph sau xóa |
-| Dùng truy vấn xóa theo tên không duy nhất | Xóa nhiều node hoặc cạnh ngoài dự kiến | Dùng ID nghiệp vụ và ràng buộc duy nhất |
-| Xóa relationship trước khi lưu audit | Mất property của cạnh cần lưu lại | Ghi audit trước hoặc trong cùng transaction |
-| Dùng entity cũ để xóa sau khi có cập nhật đồng thời | Có thể bỏ qua hoặc gặp xung đột version tùy API | Tải lại entity hoặc dùng version-aware delete phù hợp |
-| Dùng Cypher tùy chỉnh rồi tiếp tục dùng object cũ | Trạng thái trong bộ nhớ không còn đồng bộ với graph | Tải lại entity khi cần sử dụng dữ liệu mới |
+| Calling `deleteAll()` when intending to delete one record | Deletes all entities of the domain type in the repository | Use `deleteById` or a query with specific conditions |
+| Using `DELETE node` while the node still has relationships | Neo4j rejects the query | Delete relationships first or use `DETACH DELETE` if business rules intend it |
+| Using `DETACH DELETE` to remove one credit | Deletes both the node and all incident relationships | Use `DELETE relationship` |
+| Assuming deleting a Person deletes all related Movies | May destroy nodes shared by multiple people | Clearly distinguish owned vs. shared nodes; test the graph after deletion |
+| Writing a delete query using a non-unique name | Deletes more nodes or edges than intended | Use business IDs and uniqueness constraints |
+| Deleting a relationship before writing an audit record | Loses edge properties that needed to be preserved | Write audit data beforehand or within the same transaction |
+| Using a stale entity to delete after concurrent updates | May bypass or hit version conflicts depending on the API | Reload the entity or use an appropriate version-aware delete |
+| Running custom Cypher and continuing to use old in-memory objects | In-memory state is out of sync with the graph | Reload the entity when fresh data is needed |
 
-## 12. Checklist chọn thao tác xóa
+## 12. Checklist for Choosing a Delete Operation
 
-- Xác định rõ cần xóa node hay relationship.
-- Nếu xóa theo repository, xác định domain type và ID được chọn.
-- Phân biệt `deleteAll(entities)` với `deleteAll()`.
-- Đọc hợp đồng API SDN của phiên bản dự án, đặc biệt với entity có quan hệ nhiều tầng hoặc node dùng chung.
-- Nếu chỉ xóa một cạnh, viết Cypher `MATCH ... DELETE relationship`.
-- Nếu xóa node có relationship kề, quyết định rõ có dùng `DETACH DELETE` hay cần xử lý cạnh theo từng loại.
-- Không dùng `MATCH (n) DETACH DELETE n` trừ khi mục tiêu thực sự là xóa toàn bộ graph.
-- Ghi audit và thực hiện các bước liên quan trong transaction khi cần tính nhất quán.
-- Kiểm tra optimistic locking nếu entity có `@Version`.
-- Viết integration test xác nhận node và relationship nào còn lại sau thao tác.
+- Determine clearly whether you need to delete a node or a relationship.
+- If deleting via a repository, verify the domain type and selected ID.
+- Distinguish `deleteAll(entities)` from `deleteAll()`.
+- Check the SDN API contract for your project version, especially with multi-level relationships or shared nodes.
+- If deleting only one edge, write Cypher `MATCH ... DELETE relationship`.
+- If deleting a node with incident relationships, decide explicitly whether to use `DETACH DELETE` or handle edges by type.
+- Never run `MATCH (n) DETACH DELETE n` unless the actual goal is wiping the entire graph.
+- Write audit records and execute related steps inside a transaction when consistency is required.
+- Check optimistic locking if the entity has `@Version`.
+- Write integration tests verifying which nodes and relationships remain afterward.
 
-## 13. Bài tập thực hành
+## 13. Practice Exercises
 
-1. Tạo graph có hai `Person` cùng tham gia một `Movie`, mỗi relationship `ACTED_IN` có property `roles`.
-2. Viết truy vấn xóa một relationship theo `personId` và `movieId`; xác nhận node hai đầu vẫn tồn tại.
-3. Thử `DELETE p` khi `Person` vẫn còn relationship và quan sát lỗi; sau đó thử `DETACH DELETE p`.
-4. Dùng `PersonRepository.deleteById(id)` và kiểm tra node, relationship bị ảnh hưởng theo mapping của phiên bản SDN đang dùng.
-5. So sánh `deleteAll(entities)` với `deleteAll()` trên một repository thử nghiệm.
-6. Viết repository method `removeActingCredit` bằng `@Query` và giải thích vì sao nó có phạm vi hẹp hơn xóa node.
-7. Thiết kế service xóa credit có ghi audit trong cùng transaction.
-8. Viết integration test để bảo đảm xóa một diễn viên không làm mất phim vẫn còn được diễn viên khác tham chiếu.
+1. Create a graph where two `Person` nodes participate in one `Movie`, with each `ACTED_IN` relationship carrying a `roles` property.
+2. Write a query to delete one relationship by `personId` and `movieId`; verify both endpoint nodes still exist.
+3. Try `DELETE p` while `Person` still has relationships and observe the error; then try `DETACH DELETE p`.
+4. Use `PersonRepository.deleteById(id)` and inspect which nodes and relationships are affected under your SDN version's mapping.
+5. Compare `deleteAll(entities)` with `deleteAll()` on a test repository.
+6. Write a repository method `removeActingCredit` with `@Query` and explain why its scope is narrower than deleting a node.
+7. Design a service that deletes a credit while recording an audit entry in the same transaction.
+8. Write an integration test ensuring that deleting one actor does not delete a movie still referenced by another actor.
 
-Khi hoàn thành, bạn cần đọc được phạm vi xóa từ API repository, hiểu sự khác nhau giữa xóa node và relationship trong Cypher, và thiết kế thao tác xóa không làm mất dữ liệu dùng chung. Đây là kỹ năng quan trọng để quản lý vòng đời graph an toàn trong các ứng dụng Spring Data Neo4j.
+Once completed, you should be able to read the deletion scope of repository APIs, understand the difference between deleting nodes and relationships in Cypher, and design delete operations without losing shared data. This is an essential skill for safely managing graph lifecycles in Spring Data Neo4j applications.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Data Neo4j — SimpleNeo4jRepository API](https://docs.spring.io/spring-data/neo4j/reference/api/java/org/springframework/data/neo4j/repository/support/SimpleNeo4jRepository.html)
 - [Spring Data Neo4j — Neo4jOperations API](https://docs.spring.io/spring-data/neo4j/reference/api/java/org/springframework/data/neo4j/core/Neo4jOperations.html)

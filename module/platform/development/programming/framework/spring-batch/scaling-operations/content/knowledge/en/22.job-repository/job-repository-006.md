@@ -1,36 +1,36 @@
-# Database schema cho batch metadata trong Spring Batch JobRepository
+# Database Schema for Batch Metadata in Spring Batch JobRepository
 
-## 1. Vì sao Spring Batch cần một schema metadata?
+## 1. Why does Spring Batch need a metadata schema?
 
-Giả sử job `importOrders` xử lý 10 triệu đơn hàng, chạy thành 16 partition trên bốn máy. Sau bốn tiếng, một worker mất kết nối database. Muốn khởi động lại mà không đọc lại toàn bộ dữ liệu, hệ thống cần biết: **đây là lần chạy của job nào, đang xử lý step nào, đã đọc/ghi bao nhiêu item, partition nào hoàn thành và checkpoint cuối cùng ở đâu?**
+Suppose the `importOrders` job processes 10 million orders, running across 16 partitions on four machines. After four hours, one worker loses its database connection. To restart without re-reading all the data, the system needs to know: **which job run is this, which step is running, how many items were read/written, which partitions completed, and where is the latest checkpoint?**
 
-Spring Batch lưu các thông tin này trong **JobRepository**. Khi dùng repository dựa trên JDBC, dữ liệu được lưu ở một **bộ bảng metadata** (mặc định có prefix `BATCH_`). Chúng không phải bảng dữ liệu nghiệp vụ như `orders`, `payment` hay `inventory`. Chúng là sổ ghi nhận vòng đời job/step và trạng thái cần thiết cho restart.
+Spring Batch stores this information in **JobRepository**. When using a JDBC-backed repository, data is persisted in a **set of metadata tables** (prefixed with `BATCH_` by default). These are not business data tables like `orders`, `payment`, or `inventory`. They are the ledger recording job/step lifecycles and state required for restarts.
 
-Trong module `SPRING_BATCH_SCALING_OPERATIONS`, mục tiêu là mở rộng Spring Batch cho workload dữ liệu lớn qua multi-threaded step, parallel steps, partitioning và xử lý phân tán; đồng thời đo bottleneck, đảm bảo thread safety, retry/restart và vận hành theo tài nguyên thực tế. **Schema metadata đúng, bền và được nhiều node truy cập nhất quán là nền tảng để các chiến lược scale có thể khôi phục an toàn.**
+In the `SPRING_BATCH_SCALING_OPERATIONS` module, the goal is to scale Spring Batch for large data workloads via multi-threaded steps, parallel steps, partitioning, and distributed processing, while measuring bottlenecks, ensuring thread safety, handling retry/restart, and operating within real resource limits. **A correct, durable metadata schema accessed consistently by multiple nodes is the foundation that makes scaling strategies safely recoverable.**
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Vẽ quan hệ của sáu bảng metadata chính và ba sequence cấp ID trong Spring Batch 5.x.
-- Phân biệt `JobInstance`, `JobExecution`, `JobParameters`, `StepExecution` và hai cấp `ExecutionContext`.
-- Hiểu `VERSION`/optimistic locking, các counter, trạng thái và checkpoint khi nhiều worker cập nhật repository.
-- Khởi tạo và nâng cấp schema đúng phiên bản bằng SQL script hoặc migration có kiểm soát.
-- Viết SQL tra cứu job thất bại, partition bị treo, hiệu suất step, context và các lỗi liên quan đến repository.
-- Nhận biết khi nào các bảng metadata không đủ để chứng minh tác động nghiệp vụ xảy ra đúng một lần.
+- Diagram the relationships among the six core metadata tables and three ID-generating sequences in Spring Batch 5.x.
+- Distinguish `JobInstance`, `JobExecution`, `JobParameters`, `StepExecution`, and both scopes of `ExecutionContext`.
+- Understand `VERSION`/optimistic locking, counters, statuses, and checkpoints when multiple workers update the repository.
+- Initialize and upgrade the schema accurately by version using SQL scripts or controlled migrations.
+- Write SQL queries to inspect failed jobs, stalled partitions, step performance, context, and repository-related errors.
+- Recognize when metadata tables alone are insufficient to prove that business effects occurred exactly once.
 
-> **Phiên bản:** ví dụ tập trung **Spring Batch 5.2.x** với **JDBC JobRepository**, Spring Boot 3.x và Java 17+. Spring Batch 6.x có thể thay đổi thành phần/DDL, và một số backend khác không dùng các bảng JDBC này. Khi triển khai phải lấy script tương ứng **đúng version Spring Batch + đúng loại database**.
+> **Version note:** examples focus on **Spring Batch 5.2.x** with **JDBC JobRepository**, Spring Boot 3.x, and Java 17+. Spring Batch 6.x may change components/DDL, and some other backends do not use these JDBC tables. Always take the script matching the **exact Spring Batch version + exact database vendor** when deploying.
 
-## 2. Phân biệt ba danh tính quan trọng
+## 2. Distinguishing three key identities
 
-Trước khi đọc bảng, cần phân biệt ba đối tượng thường bị gọi chung là “job”:
+Before reading the tables, distinguish three concepts often loosely referred to as "job":
 
-| Đối tượng | Một câu mô tả | Ví dụ |
+| Object | One-sentence description | Example |
 | --- | --- | --- |
-| `Job` | Định nghĩa luồng công việc trong code | Bean `importOrders` |
-| `JobInstance` | **Một thực thể logic** của job: tên job cộng tập **identifying JobParameters** | `importOrders` với `businessDate=2026-11-26` |
-| `JobExecution` | **Một lần cố gắng chạy** của một `JobInstance` | Lần đầu `FAILED`, lần restart `COMPLETED` |
-| `StepExecution` | Một lần thực thi một step trong một `JobExecution` | `workerStep:partition0004`, `READ_COUNT=4500` |
+| `Job` | Workflow definition in code | Bean `importOrders` |
+| `JobInstance` | **A logical entity** of a job: job name plus the set of **identifying JobParameters** | `importOrders` with `businessDate=2026-11-26` |
+| `JobExecution` | **One run attempt** of a `JobInstance` | First run `FAILED`, restart run `COMPLETED` |
+| `StepExecution` | One execution of a step within a `JobExecution` | `workerStep:partition0004`, `READ_COUNT=4500` |
 
-Ví dụ `importOrders(businessDate=2026-11-26)` chạy lúc 01:00 và thất bại; khởi động lại đúng identifying parameters lúc 02:00 sẽ tạo **JobExecution mới** nhưng thường thuộc **JobInstance cũ**.
+For example, `importOrders(businessDate=2026-11-26)` runs at 01:00 and fails; relaunching with the exact same identifying parameters at 02:00 creates a **new JobExecution** normally belonging to the **existing JobInstance**.
 
 ```text
 Job definition: importOrders
@@ -39,24 +39,24 @@ Job definition: importOrders
       StepExecution 2010 -> COMPLETED (loadManifest)
       StepExecution 2011 -> FAILED    (workerStep:partition0004)
     JobExecution 902  -> COMPLETED  (restart)
-      StepExecution ...  -> các step/partition cần chạy lại
+      StepExecution ...  -> steps/partitions that need to rerun
   JobInstance 502  [businessDate = 2026-11-27, identifying]
     JobExecution 903  -> ...
 ```
 
-Một giá trị `requestId` hay `runTimestamp` bị đánh dấu **identifying** và thay đổi mỗi lần chạy sẽ tạo **JobInstance khác**, làm hệ thống không restart theo instance cũ. Ngược lại, tái dùng cùng identifying parameters cho một nghiệp vụ thực sự mới có thể bị coi là job đã hoàn tất. Quy tắc nhận dạng phải xuất phát từ nghiệp vụ, không chỉ chọn theo giá trị dễ tạo.
+A `requestId` or `runTimestamp` marked **identifying** that changes on every launch creates a **different JobInstance**, preventing the system from restarting the previous instance. Conversely, reusing the same identifying parameters for a genuinely new business run may be rejected as an already completed job. Identity rules must come from business semantics rather than picking whatever value is easiest to generate.
 
-## 3. Sáu bảng cốt lõi và quan hệ của chúng
+## 3. The six core tables and their relationships
 
-JDBC schema metadata của Spring Batch 5.2 có **sáu bảng chính**. Các tên bên dưới giả định prefix mặc định `BATCH_`.
+The Spring Batch 5.2 JDBC metadata schema has **six core tables**. The names below assume the default `BATCH_` prefix.
 
 ```mermaid
 erDiagram
-    BATCH_JOB_INSTANCE ||--o{ BATCH_JOB_EXECUTION : "một instance có nhiều attempts"
-    BATCH_JOB_EXECUTION ||--o{ BATCH_JOB_EXECUTION_PARAMS : "chứa parameters"
-    BATCH_JOB_EXECUTION ||--o| BATCH_JOB_EXECUTION_CONTEXT : "context job"
-    BATCH_JOB_EXECUTION ||--o{ BATCH_STEP_EXECUTION : "chạy các steps"
-    BATCH_STEP_EXECUTION ||--o| BATCH_STEP_EXECUTION_CONTEXT : "context step"
+    BATCH_JOB_INSTANCE ||--o{ BATCH_JOB_EXECUTION : "one instance has many attempts"
+    BATCH_JOB_EXECUTION ||--o{ BATCH_JOB_EXECUTION_PARAMS : "holds parameters"
+    BATCH_JOB_EXECUTION ||--o| BATCH_JOB_EXECUTION_CONTEXT : "job context"
+    BATCH_JOB_EXECUTION ||--o{ BATCH_STEP_EXECUTION : "runs steps"
+    BATCH_STEP_EXECUTION ||--o| BATCH_STEP_EXECUTION_CONTEXT : "step context"
 
     BATCH_JOB_INSTANCE {
         BIGINT JOB_INSTANCE_ID PK
@@ -102,65 +102,65 @@ erDiagram
     }
 ```
 
-Sơ đồ trình bày **quan hệ logic**. Ký hiệu `o|` cho context thể hiện có thể chưa có hàng context ở một thời điểm của vòng đời, còn khi repository lưu context bình thường sẽ có **một context tương ứng mỗi execution**. Một số cấu hình database và version có khác biệt nhỏ trong định nghĩa kiểu dữ liệu, ràng buộc và index.
+The diagram shows **logical relationships**. The `o|` notation for context indicates that a context row may not exist yet at a given lifecycle moment, while during normal repository persistence there is **one context row per execution**. Some database configurations and versions have minor differences in data types, constraints, and indexes.
 
-| Bảng | Khóa định danh / liên kết | Mục đích |
+| Table | Identifier / link keys | Purpose |
 | --- | --- | --- |
-| `BATCH_JOB_INSTANCE` | PK `JOB_INSTANCE_ID` | Danh tính logic của job theo `JOB_NAME` và `JOB_KEY` |
-| `BATCH_JOB_EXECUTION` | PK `JOB_EXECUTION_ID`, FK `JOB_INSTANCE_ID` | Lần chạy, trạng thái, thời điểm, exit code và version |
-| `BATCH_JOB_EXECUTION_PARAMS` | FK `JOB_EXECUTION_ID`; script mẫu thường không khai báo PK riêng | Các tên/kiểu/giá trị parameter cùng cờ `IDENTIFYING` |
-| `BATCH_STEP_EXECUTION` | PK `STEP_EXECUTION_ID`, FK `JOB_EXECUTION_ID` | Tiến độ một step: read/write/filter/skip/commit/rollback/status |
-| `BATCH_JOB_EXECUTION_CONTEXT` | PK/FK `JOB_EXECUTION_ID` | State/checkpoint ở cấp job execution |
-| `BATCH_STEP_EXECUTION_CONTEXT` | PK/FK `STEP_EXECUTION_ID` | State/checkpoint ở cấp step execution |
+| `BATCH_JOB_INSTANCE` | PK `JOB_INSTANCE_ID` | Logical job identity by `JOB_NAME` and `JOB_KEY` |
+| `BATCH_JOB_EXECUTION` | PK `JOB_EXECUTION_ID`, FK `JOB_INSTANCE_ID` | Execution attempt, status, timestamps, exit code, and version |
+| `BATCH_JOB_EXECUTION_PARAMS` | FK `JOB_EXECUTION_ID`; sample scripts usually declare no separate PK | Parameter names/types/values and `IDENTIFYING` flag |
+| `BATCH_STEP_EXECUTION` | PK `STEP_EXECUTION_ID`, FK `JOB_EXECUTION_ID` | Step progress: read/write/filter/skip/commit/rollback/status |
+| `BATCH_JOB_EXECUTION_CONTEXT` | PK/FK `JOB_EXECUTION_ID` | State/checkpoint at job execution level |
+| `BATCH_STEP_EXECUTION_CONTEXT` | PK/FK `STEP_EXECUTION_ID` | State/checkpoint at step execution level |
 
-**Không có bảng `BATCH_CHUNK` mặc định** ghi mỗi chunk đã xử lý. Spring Batch thường lưu **tiến độ và checkpoint được tổng hợp** theo `StepExecution`, không phải một dòng metadata chuẩn cho từng item/chunk/message.
+**There is no default `BATCH_CHUNK` table** recording every processed chunk. Spring Batch stores **aggregated progress and checkpoints** per `StepExecution`, not a standard metadata row for every item, chunk, or message.
 
-## 4. `BATCH_JOB_INSTANCE`: cùng job có thể có nhiều instance
+## 4. `BATCH_JOB_INSTANCE`: the same job can have multiple instances
 
-Các cột quan trọng:
+Important columns:
 
-- `JOB_INSTANCE_ID`: khóa chính, được repository cấp từ một sequence/incrementer.
-- `JOB_NAME`: tên `Job`.
-- `JOB_KEY`: khóa do `JobKeyGenerator` tạo từ **identifying JobParameters**; không phải tên job ghép tay.
-- `VERSION`: phục vụ chiến lược optimistic locking khi framework cập nhật object.
+- `JOB_INSTANCE_ID`: primary key, assigned by the repository from a sequence/incrementer.
+- `JOB_NAME`: name of the `Job`.
+- `JOB_KEY`: key computed by `JobKeyGenerator` from **identifying JobParameters**; not a hand-concatenated job name.
+- `VERSION`: supports optimistic locking when the framework updates the entity.
 
-Khóa logic thường được tra bằng cặp **`JOB_NAME` + `JOB_KEY`**. Đây là lý do thiết kế `JobParameters` đúng quan trọng với restart.
+Logical identity is typically looked up via **`JOB_NAME` + `JOB_KEY`**. This is why designing `JobParameters` properly is critical for restarts.
 
-### 4.1. Identifying và non-identifying parameters
+### 4.1. Identifying vs. non-identifying parameters
 
-Giả sử cùng job `settleInvoices` có:
+Suppose the `settleInvoices` job has:
 
-| Parameter | Giá trị | `IDENTIFYING` | Tác dụng |
+| Parameter | Value | `IDENTIFYING` | Effect |
 | --- | --- | --- | --- |
-| `businessDate` | `2026-11-26` | `Y` | Phân biệt ngày nghiệp vụ |
-| `tenantId` | `7` | `Y` | Phân biệt tenant cần xử lý |
-| `traceId` | `abc123` | `N` | Theo dõi lần thực thi, không làm đổi JobInstance |
-| `requestedBy` | `scheduler` | `N` | Metadata vận hành, không làm đổi danh tính |
+| `businessDate` | `2026-11-26` | `Y` | Distinguishes business date |
+| `tenantId` | `7` | `Y` | Distinguishes tenant to process |
+| `traceId` | `abc123` | `N` | Traces the execution, does not change JobInstance |
+| `requestedBy` | `scheduler` | `N` | Operational metadata, does not change identity |
 
-Hai lần chạy khác `traceId` nhưng giữ các identifying parameters không tự tạo JobInstance mới. Nếu job đã `COMPLETED` và không cho chạy lại instance hoàn thành, launcher có thể từ chối một lần launch cùng identity. **JobInstance không phải thứ có thể sửa `JOB_KEY` tùy ý để ép chạy lại.**
+Two runs with different `traceId` values but the same identifying parameters do not automatically create a new JobInstance. If the job is already `COMPLETED` and completed instances are not re-runnable, the launcher may reject a launch with the same identity. **JobInstance is not something whose `JOB_KEY` you should arbitrarily edit to force a rerun.**
 
-### 4.2. Các mối nguy về khóa nhận dạng
+### 4.2. Risks around identifying keys
 
-Không tự sửa `JOB_KEY` trong DB để “mở khóa” job. Điều này phá tính nhất quán giữa bảng instance, bảng parameters và lịch sử thực thi. Nếu muốn xử lý lại một nghiệp vụ với cùng business date, cần chính sách có chủ đích: restart instance thất bại, tạo instance mới bằng tham số xác định version hợp lệ hoặc quản lý rerun/compensation ở tầng ứng dụng.
+Never manually edit `JOB_KEY` in the DB to "unlock" a job. Doing so breaks consistency across the instance table, parameters table, and execution history. If you need to reprocess a business operation for the same business date, use an intentional policy: restart a failed instance, create a new instance with an explicit valid version parameter, or manage reruns/compensation at the application layer.
 
-Khi nhiều scheduler/nodes cùng launch đúng một instance, transaction/isolation của `JobRepository` và các ràng buộc database giúp ngăn hai launch xung đột. Không giải quyết bằng mutex trong RAM của riêng một node vì cluster nhiều node không chia sẻ mutex đó.
+When multiple schedulers/nodes launch the exact same instance concurrently, `JobRepository` transactions/isolation and database constraints prevent conflicting launches. Do not solve this with an in-memory mutex on a single node, because a multi-node cluster does not share that mutex.
 
-## 5. `BATCH_JOB_EXECUTION`: lịch sử những lần cố gắng chạy
+## 5. `BATCH_JOB_EXECUTION`: history of execution attempts
 
-Mỗi lần một job được launch/restart sẽ có một `JobExecution` tương ứng với `JOB_INSTANCE_ID`. Một JobInstance có thể có nhiều JobExecution.
+Every time a job is launched or restarted, a `JobExecution` row is created linked to `JOB_INSTANCE_ID`. One JobInstance can have multiple JobExecutions.
 
-| Nhóm cột | Cột điển hình | Ý nghĩa |
+| Column group | Typical columns | Meaning |
 | --- | --- | --- |
-| Identity | `JOB_EXECUTION_ID`, `JOB_INSTANCE_ID` | PK/FK để nối tới job instance |
-| Concurrency | `VERSION` | Phiên bản optimistic locking |
-| Thời gian | `CREATE_TIME`, `START_TIME`, `END_TIME`, `LAST_UPDATED` | Mốc vòng đời |
-| Trạng thái | `STATUS`, `EXIT_CODE`, `EXIT_MESSAGE` | `BatchStatus` và trạng thái kết thúc |
+| Identity | `JOB_EXECUTION_ID`, `JOB_INSTANCE_ID` | PK/FK linking to the job instance |
+| Concurrency | `VERSION` | Optimistic locking version |
+| Timestamps | `CREATE_TIME`, `START_TIME`, `END_TIME`, `LAST_UPDATED` | Lifecycle milestones |
+| Status | `STATUS`, `EXIT_CODE`, `EXIT_MESSAGE` | `BatchStatus` and exit outcome |
 
-`STATUS` có thể là `STARTING`, `STARTED`, `COMPLETED`, `FAILED`, `STOPPING`, `STOPPED` hoặc trạng thái khác tùy vòng đời. `EXIT_CODE` thuộc `ExitStatus`; nó không phải lúc nào cũng trùng tên `STATUS`, vì ứng dụng có thể đặt exit code nghiệp vụ.
+`STATUS` can be `STARTING`, `STARTED`, `COMPLETED`, `FAILED`, `STOPPING`, `STOPPED`, or other lifecycle states. `EXIT_CODE` comes from `ExitStatus`; it does not always match `STATUS`, because applications can set custom business exit codes.
 
-`END_TIME IS NULL` khi job vẫn đang chạy **có thể hoàn toàn bình thường**. Nhưng nếu worker/manager đã crash lâu mà trạng thái vẫn `STARTED` và `END_TIME` trống, cần điều tra một **stale execution**. Không kết luận stale chỉ từ một cột: phải kết hợp heartbeat/host/process, thời gian `LAST_UPDATED`, lịch phát triển của step và trạng thái broker/DB.
+`END_TIME IS NULL` while a job is actively running **is completely normal**. However, if the worker/manager crashed long ago while `STATUS` remains `STARTED` and `END_TIME` is null, investigate a **stale execution**. Never declare an execution stale from one column alone: combine heartbeat/host/process checks, `LAST_UPDATED` age, step progress, and broker/DB activity.
 
-### 5.1. Ví dụ truy vấn lịch sử job
+### 5.1. Example job history query
 
 ```sql
 SELECT ji.JOB_NAME,
@@ -179,11 +179,11 @@ WHERE ji.JOB_NAME = :jobName
 ORDER BY je.CREATE_TIME DESC, je.JOB_EXECUTION_ID DESC;
 ```
 
-Đây là **query đọc để quan sát**, không can thiệp metadata. Dùng parameter binding cho `:jobName`, không nối chuỗi SQL từ input người dùng.
+This is a **read-only observation query**, not metadata intervention. Use parameter binding for `:jobName`; never concatenate SQL strings from user input.
 
-## 6. `BATCH_JOB_EXECUTION_PARAMS`: mô tả một lần chạy
+## 6. `BATCH_JOB_EXECUTION_PARAMS`: describing a run
 
-Trong **Spring Batch 5.x**, bảng parameter chứa các cột:
+In **Spring Batch 5.x**, the parameters table contains:
 
 ```text
 JOB_EXECUTION_ID
@@ -193,11 +193,11 @@ PARAMETER_VALUE
 IDENTIFYING
 ```
 
-`PARAMETER_TYPE` chứa tên kiểu Java đầy đủ như `java.lang.String`, `java.lang.Long`; `PARAMETER_VALUE` lưu dạng biểu diễn phù hợp converter. Cờ `IDENTIFYING` cho biết tham số đóng góp vào identity của `JobInstance`. Một JobExecution có **0..n** parameter rows; script mẫu Spring Batch 5.2 không đòi một PK riêng cho từng parameter row.
+`PARAMETER_TYPE` stores the fully qualified Java type name such as `java.lang.String` or `java.lang.Long`; `PARAMETER_VALUE` stores the converted string representation. The `IDENTIFYING` flag indicates whether the parameter contributes to `JobInstance` identity. A JobExecution has **0..n** parameter rows; Spring Batch 5.2 sample scripts do not require a separate PK on each parameter row.
 
-**Cảnh báo migration 4.x → 5.x:** không sử dụng tài liệu cũ mô tả các cột `TYPE_CD`, `KEY_NAME`, `STRING_VAL`, `DATE_VAL`, `LONG_VAL` hoặc `DOUBLE_VAL` như schema Batch 5 hiện tại. Spring Batch 5 đã thay đổi cách lưu job parameters, nên **cần chạy migration DDL theo đường nâng cấp thực tế** trước khi khởi động ứng dụng mới.
+**4.x → 5.x migration warning:** do not treat old documentation describing `TYPE_CD`, `KEY_NAME`, `STRING_VAL`, `DATE_VAL`, `LONG_VAL`, or `DOUBLE_VAL` as the current Batch 5 schema. Spring Batch 5 changed how job parameters are stored, so **you must run DDL migrations along the actual upgrade path** before starting the new application.
 
-### 6.1. Đọc parameters của một job execution
+### 6.1. Reading parameters of a job execution
 
 ```sql
 SELECT PARAMETER_NAME,
@@ -209,29 +209,29 @@ WHERE JOB_EXECUTION_ID = :jobExecutionId
 ORDER BY PARAMETER_NAME;
 ```
 
-Không tự đổi `IDENTIFYING` hoặc `PARAMETER_VALUE` trên bản ghi lịch sử để “chuyển một instance sang job khác”. `JOB_KEY` trong `BATCH_JOB_INSTANCE` đã được tính theo tham số nhận dạng; sửa lẻ một bảng sẽ tạo mâu thuẫn không được framework hỗ trợ.
+Never manually change `IDENTIFYING` or `PARAMETER_VALUE` on historical rows to "move an instance to another job." `JOB_KEY` in `BATCH_JOB_INSTANCE` was already computed from the identifying parameters; editing one table in isolation creates inconsistencies unsupported by the framework.
 
-## 7. `BATCH_STEP_EXECUTION`: trạng thái và counter của từng step
+## 7. `BATCH_STEP_EXECUTION`: per-step status and counters
 
-`StepExecution` là đối tượng quan trọng nhất khi điều tra vì sao một job chậm, bị rollback hoặc không restart đúng.
+`StepExecution` is the single most important object when investigating why a job is slow, rolling back, or failing to restart properly.
 
-Các cột phổ biến:
+Common columns:
 
-| Nhóm | Cột | Ý nghĩa |
+| Group | Columns | Meaning |
 | --- | --- | --- |
-| Identity | `STEP_EXECUTION_ID`, `STEP_NAME`, `JOB_EXECUTION_ID` | ID step execution, tên step, liên kết đến JobExecution |
-| Optimistic lock | `VERSION` | Tăng khi cập nhật; phát hiện ghi metadata xung đột |
-| Trạng thái | `STATUS`, `EXIT_CODE`, `EXIT_MESSAGE` | Đang chạy, hoàn tất hoặc lỗi |
-| Thời gian | `CREATE_TIME`, `START_TIME`, `END_TIME`, `LAST_UPDATED` | Mốc vòng đời và lần cập nhật gần nhất |
-| Đếm giao dịch | `COMMIT_COUNT`, `ROLLBACK_COUNT` | Số lần commit/rollback mà Spring Batch ghi nhận |
-| Đếm item | `READ_COUNT`, `WRITE_COUNT`, `FILTER_COUNT` | Số item đã đọc, ghi, bị filter |
-| Skip | `READ_SKIP_COUNT`, `PROCESS_SKIP_COUNT`, `WRITE_SKIP_COUNT` | Item bị skip ở từng giai đoạn |
+| Identity | `STEP_EXECUTION_ID`, `STEP_NAME`, `JOB_EXECUTION_ID` | Step execution ID, step name, link to JobExecution |
+| Optimistic lock | `VERSION` | Increments on update; detects conflicting metadata writes |
+| Status | `STATUS`, `EXIT_CODE`, `EXIT_MESSAGE` | Running, completed, or failed |
+| Timestamps | `CREATE_TIME`, `START_TIME`, `END_TIME`, `LAST_UPDATED` | Lifecycle milestones and latest update time |
+| Transaction counts | `COMMIT_COUNT`, `ROLLBACK_COUNT` | Commits/rollbacks recorded by Spring Batch |
+| Item counts | `READ_COUNT`, `WRITE_COUNT`, `FILTER_COUNT` | Items read, written, and filtered |
+| Skips | `READ_SKIP_COUNT`, `PROCESS_SKIP_COUNT`, `WRITE_SKIP_COUNT` | Items skipped at each stage |
 
-`STEP_NAME` là tên step **trong một JobExecution**; với partitioning có thể thấy `workerStep:partition0003`. Nhiều partition/worker step execution khác nhau có thể thuộc cùng một job execution và cùng chia sẻ schema repository.
+`STEP_NAME` is the step name **within a JobExecution**; with partitioning you may see `workerStep:partition0003`. Many distinct partition/worker step executions can belong to the same job execution and share the repository schema.
 
-**Đừng hiểu `WRITE_COUNT` là số dòng SQL bị thay đổi.** Một `ItemWriter` có thể ghi nhiều bảng, không thay đổi dòng nào vì dữ liệu đã tồn tại, hoặc phát side effect ngoài DB. `WRITE_COUNT` là số liệu logic theo cơ chế Batch; đối soát dữ liệu đích cần một phép kiểm riêng.
+**Do not interpret `WRITE_COUNT` as the number of SQL rows modified.** An `ItemWriter` may write to multiple tables, modify zero rows if data already exists, or trigger side effects outside the DB. `WRITE_COUNT` is a logical Batch metric; reconciling target data requires a separate check.
 
-### 7.1. Kiểm tra các step của một lần chạy
+### 7.1. Inspecting steps of a run
 
 ```sql
 SELECT STEP_EXECUTION_ID,
@@ -253,11 +253,11 @@ WHERE JOB_EXECUTION_ID = :jobExecutionId
 ORDER BY START_TIME, STEP_EXECUTION_ID;
 ```
 
-Trong **remote partitioning**, manager có thể tạo nhiều `StepExecution` worker; metadata giúp biết partition nào hoàn tất, lỗi hoặc còn chạy. Trong **remote chunking**, manager giữ step chính và nhận `ChunkResponse` từ các worker; không mặc định có một `StepExecution` JDBC mới cho từng message/worker process.
+In **remote partitioning**, the manager can create many worker `StepExecution` records; metadata shows which partitions completed, failed, or are still running. In **remote chunking**, the manager owns the primary step and receives `ChunkResponse` messages from workers; there is not a separate JDBC `StepExecution` per message or worker process by default.
 
-### 7.2. Tính throughput theo step
+### 7.2. Calculating per-step throughput
 
-Với một step đã hoàn tất, có thể ước lượng item/s từ số liệu:
+For a completed step, you can estimate items/sec from the metrics:
 
 \[
 \operatorname{itemPerSecond} \approx
@@ -265,7 +265,7 @@ Với một step đã hoàn tất, có thể ước lượng item/s từ số li
 {\operatorname{END\_TIME}-\operatorname{START\_TIME}}
 \]
 
-Trên PostgreSQL, ta có thể xem:
+In PostgreSQL, you can query:
 
 ```sql
 SELECT STEP_NAME,
@@ -287,34 +287,34 @@ WHERE JOB_EXECUTION_ID = :jobExecutionId
   AND START_TIME IS NOT NULL;
 ```
 
-Đây là throughput **trung bình theo thời gian elapsed**, không đo riêng CPU, serialization, database commit hay độ trễ mạng. Với `parallel steps` hoặc partition chạy đồng thời, cộng thời lượng mọi worker để suy ra wall-clock duration của job là sai: các khoảng chạy có thể chồng lấp.
+This is **average throughput over elapsed time**, not an isolated measure of CPU, serialization, database commits, or network latency. With `parallel steps` or concurrent partitions, summing all worker durations to deduce job wall-clock duration is wrong because execution windows overlap.
 
-### 7.3. Khi counter và trạng thái chưa phản ánh lần ghi gần nhất
+### 7.3. When counters and status do not reflect the latest write
 
-Metadata thường được cập nhật ở các điểm checkpoint/chunk commit hoặc chuyển trạng thái step, **không phải sau từng câu SQL nghiệp vụ**. Một process crash giữa business commit và lần lưu metadata có thể để lại sai khác. Khi retry/restart, không dùng chỉ `WRITE_COUNT` để quyết định một payment đã trừ đúng một lần: phải có idempotency/audit nghiệp vụ.
+Metadata is normally updated at checkpoint/chunk-commit points or step state transitions, **not after every individual business SQL statement**. A process crash between a business commit and metadata persistence can leave discrepancies. On retry/restart, never rely solely on `WRITE_COUNT` to decide whether a payment was debited once: you need business idempotency/auditing.
 
-## 8. Hai bảng `ExecutionContext`: nền tảng checkpoint và restart
+## 8. The two `ExecutionContext` tables: foundation for checkpoints and restarts
 
-### 8.1. Job context và step context khác nhau
+### 8.1. Job context vs. step context
 
-| Bảng | Khóa chính/FK | Chứa state gì? |
+| Table | Primary key / FK | What state does it hold? |
 | --- | --- | --- |
-| `BATCH_JOB_EXECUTION_CONTEXT` | `JOB_EXECUTION_ID` | Dữ liệu theo job execution, ví dụ manifest ID, watermark hoặc trạng thái giữa các bước |
-| `BATCH_STEP_EXECUTION_CONTEXT` | `STEP_EXECUTION_ID` | Vị trí reader, trạng thái writer, partition bounds hoặc các cursor/checkpoint cần restart |
+| `BATCH_JOB_EXECUTION_CONTEXT` | `JOB_EXECUTION_ID` | Per-job-execution data, e.g., manifest ID, watermark, or inter-step state |
+| `BATCH_STEP_EXECUTION_CONTEXT` | `STEP_EXECUTION_ID` | Reader position, writer state, partition bounds, or cursors/checkpoints needed for restart |
 
-Mỗi bảng thường có ba cột quan trọng:
+Each table normally has three key columns:
 
 ```text
-<JOB_EXECUTION_ID hoặc STEP_EXECUTION_ID>
-SHORT_CONTEXT       -- phần biểu diễn ngắn
-SERIALIZED_CONTEXT  -- payload context đầy đủ, kiểu LOB/TEXT tùy DB
+<JOB_EXECUTION_ID or STEP_EXECUTION_ID>
+SHORT_CONTEXT       -- short representation
+SERIALIZED_CONTEXT  -- full serialized context payload, LOB/TEXT depending on DB
 ```
 
-**`ExecutionContext` không phải một bảng key/value riêng từng hàng** trong schema JDBC mặc định. Nó là một map được Spring Batch serialize để lưu trong hàng context của execution tương ứng. Chính vì vậy, không thể xem `SHORT_CONTEXT` như JSON của mọi ứng dụng rồi sửa từng key bằng SQL tùy tiện.
+**`ExecutionContext` is not a per-key-per-row table** in the default JDBC schema. It is a map serialized by Spring Batch and stored in the context row of the corresponding execution. Consequently, do not treat `SHORT_CONTEXT` as universal JSON and edit individual keys with ad-hoc SQL.
 
-### 8.2. Checkpoint reader được lưu như thế nào?
+### 8.2. How are reader checkpoints stored?
 
-Giả sử reader đọc file theo từng chunk:
+Suppose a reader processes a file chunk-by-chunk:
 
 ```java
 @Bean
@@ -334,20 +334,20 @@ public FlatFileItemReader<OrderLine> reader(
 }
 ```
 
-Các lớp/import cần thiết của ví dụ: `org.springframework.batch.item.file.FlatFileItemReader`, `FlatFileItemReaderBuilder`, `org.springframework.core.io.Resource`, `org.springframework.batch.core.configuration.annotation.StepScope` và `@Value`/`@Bean`. `OrderLine` là record DTO tự định nghĩa của ứng dụng.
+Required classes/imports for this example: `org.springframework.batch.item.file.FlatFileItemReader`, `FlatFileItemReaderBuilder`, `org.springframework.core.io.Resource`, `org.springframework.batch.core.configuration.annotation.StepScope`, and `@Value`/`@Bean`. `OrderLine` is an application-defined DTO record.
 
-Khi step dùng reader dạng `ItemStream`, Spring Batch có thể ghi vị trí reader vào `StepExecutionContext` tại checkpoint; khi restart **cùng JobInstance** và cùng nguồn dữ liệu, reader khôi phục vị trí theo chính sách framework.
+When a step uses an `ItemStream` reader, Spring Batch can write the reader position into `StepExecutionContext` at checkpoints; when restarting **the same JobInstance** with the same input source, the reader restores its position per framework policy.
 
-**Hai điều kiện quyết định khả năng restart đúng:**
+**Two conditions determine restart accuracy:**
 
-1. State được lưu vào metadata và tương thích với reader/serializer khi khởi động lại.
-2. **Tập input và thứ tự input vẫn ổn định**. Nếu file đã bị ghi đè, sắp xếp lại hoặc xóa dòng, checkpoint vị trí cũ có thể trỏ tới dữ liệu khác.
+1. State is persisted to metadata and remains compatible with the reader/serializer on restart.
+2. **The input set and ordering remain stable.** If the file was overwritten, re-sorted, or had rows deleted, the old positional checkpoint can point to different records.
 
-Chỉ có `saveState(true)` không bảo đảm đúng kết quả khi nguồn đã thay đổi. Với multi-threaded step, một reader có state dùng đồng thời còn cần đánh giá **thread safety và tính đúng checkpoint**, không thể giả định `@StepScope` tự giải quyết mọi shared-state race trong cùng một step execution.
+`saveState(true)` alone does not guarantee accurate results if the source mutated. In a multi-threaded step, a stateful reader used concurrently also requires evaluating **thread safety and checkpoint correctness**—never assume `@StepScope` automatically eliminates shared-state races within the same step execution.
 
-### 8.3. Context trong partitioning
+### 8.3. Context in partitioning
 
-Manager có thể tạo context của partition như:
+The manager can populate a partition's context such as:
 
 ```java
 ExecutionContext partitionContext = new ExecutionContext();
@@ -357,7 +357,7 @@ partitionContext.putLong("endExclusive", 5001L);
 partitionContext.putString("snapshotId", "orders-2026-11-26-v1");
 ```
 
-Worker `@StepScope` lấy các giá trị qua `stepExecutionContext` rồi đọc đúng phạm vi. Khi job restart, nếu `partition0001` bỗng được gán range khác, checkpoint/trạng thái của partition có thể sai. Vì vậy, **partition names, bounds và snapshot ID phải ổn định theo JobInstance** hoặc có một kế hoạch migrate hợp lệ.
+The `@StepScope` worker retrieves those values from `stepExecutionContext` and reads the assigned range. On job restart, if `partition0001` is suddenly assigned a different range, that partition's checkpoint/state becomes invalid. Therefore, **partition names, bounds, and snapshot ID must remain stable for a JobInstance**, or there must be a valid migration plan.
 
 ```java
 @Bean
@@ -386,66 +386,66 @@ public JdbcCursorItemReader<Long> scopedIdReader(
 }
 ```
 
-Ví dụ này minh họa cách context được **tiêu thụ bởi worker**; nó không tự định nghĩa manager `PartitionStep`, `Partitioner` hay database schema nghiệp vụ. Bảng metadata lưu context, còn SQL nguồn `orders` vẫn là trách nhiệm của ứng dụng.
+This example shows how context is **consumed by a worker**; it does not define the manager `PartitionStep`, `Partitioner`, or business database schema. Metadata tables store the context, while querying the `orders` source remains the application's responsibility.
 
-### 8.4. Serialized context không nên chứa dữ liệu lớn hay secret
+### 8.4. Serialized context should not hold large payloads or secrets
 
-Trong Spring Batch 5.x, `DefaultExecutionContextSerializer` mặc định dùng biểu diễn **Base64** của dữ liệu serialized. Đây **không phải mã hóa bảo mật**. Không đưa password, access token, PII hoặc cả danh sách hàng triệu item vào `ExecutionContext`. Nên lưu **tham chiếu nhỏ và ổn định**, ví dụ `manifestId` hoặc `checkpointOffset`, còn payload lớn để ở storage được quản lý riêng.
+In Spring Batch 5.x, `DefaultExecutionContextSerializer` defaults to a **Base64** representation of serialized data. This is **not security encryption**. Do not store passwords, API tokens, PII, or lists of millions of items in `ExecutionContext`. Store **small, stable references** such as `manifestId` or `checkpointOffset`, keeping large payloads in separately managed storage.
 
-Khi thay Java class chứa trong context, chuyển Java serialization sang JSON hoặc nâng Spring Batch giữa major versions, **context cũ có thể không deserialize được**. Phải thử restart từ metadata cũ trên staging trước khi nâng cấp.
+When changing Java classes stored in the context, switching from Java serialization to JSON, or upgrading Spring Batch across major versions, **old contexts may fail to deserialize**. Always test restarting from old metadata in staging before upgrading.
 
-Ngoài ra, `SHORT_CONTEXT` có giới hạn ký tự (schema mẫu thường khoảng 2500). Với bảng charset đa byte, độ dài tính theo **byte hay ký tự** phụ thuộc DB/collation; đối chiếu `maxVarCharLength` của JobRepository với độ dài column thực tế. Đừng chỉ tăng trường SQL mà quên cấu hình serializer/DAO và quy ước storage.
+Additionally, `SHORT_CONTEXT` has a character limit (sample schemas typically use ~2500). With multi-byte character sets, whether length is measured in **bytes or characters** depends on the DB/collation; align the JobRepository's `maxVarCharLength` with the actual column length. Do not widen the SQL column alone while forgetting serializer/DAO configuration and storage conventions.
 
-### 8.5. Context là mutable state cần nhất quán
+### 8.5. Context is mutable state requiring consistency
 
-`ExecutionContext` thuộc về `StepExecution`/`JobExecution`; nhiều worker không nên dùng nó như một global mutable map chia sẻ tùy tiện. Trong partitioning, mỗi worker step có context của mình; khi manager tổng hợp kết quả, Spring Batch quản lý theo cơ chế partition và repository.
+`ExecutionContext` belongs to `StepExecution`/`JobExecution`; multiple workers must not treat it as an arbitrary shared global mutable map. In partitioning, each worker step owns its own context; when the manager aggregates results, Spring Batch coordinates via partitioning and repository contracts.
 
-Nếu hai thread/process cùng chỉnh cùng một execution context hoặc step execution không qua giao thức được thiết kế, các lần update có thể race, ghi đè state hoặc gây `OptimisticLockingFailureException`. Đừng “sửa” bằng cách tắt optimistic locking.
+If two threads/processes edit the same execution context or step execution outside a designed concurrency protocol, updates can race, overwrite state, or trigger `OptimisticLockingFailureException`. Do not "fix" this by disabling optimistic locking.
 
-## 9. Sequence và cơ chế cấp ID
+## 9. Sequences and ID generation mechanisms
 
-Ba bảng có khóa chính dạng số:
+Three tables have numeric primary keys:
 
 - `BATCH_JOB_INSTANCE.JOB_INSTANCE_ID`
 - `BATCH_JOB_EXECUTION.JOB_EXECUTION_ID`
 - `BATCH_STEP_EXECUTION.STEP_EXECUTION_ID`
 
-Trong JDBC schema Spring Batch 5.x, framework dùng **sequence/incrementer** để cấp ID. Với DB có native sequences như PostgreSQL, tên mặc định thông dụng:
+In the Spring Batch 5.x JDBC schema, the framework uses **sequences/incrementers** to generate IDs. On DBs with native sequences like PostgreSQL, standard default names are:
 
 ```sql
--- Ví dụ PostgreSQL: tên sequence chuẩn trong JDBC schema mặc định.
+-- PostgreSQL example: standard sequence names in the default JDBC schema.
 SELECT nextval('BATCH_JOB_SEQ');
 SELECT nextval('BATCH_JOB_EXECUTION_SEQ');
 SELECT nextval('BATCH_STEP_EXECUTION_SEQ');
 ```
 
-**Đây là lệnh minh họa cơ chế cấp ID, không nên chạy trên production chỉ để “kiểm tra”** vì `nextval` thay đổi trạng thái sequence. Dùng truy vấn catalog hoặc công cụ quản trị để kiểm tra sự tồn tại/quyền khi cần. PostgreSQL mặc định chuyển tên không quote thành lowercase, nên khi query catalog phải xét quy tắc case folding.
+**This illustrates the ID allocation mechanism—never run it in production just to "check"** because `nextval` mutates sequence state. Use catalog queries or admin tools to verify existence/permissions when needed. PostgreSQL folds unquoted identifiers to lowercase by default, so account for case folding when querying system catalogs.
 
-Với MySQL và một số hệ không có native sequence, script mẫu có thể dùng **bảng mô phỏng sequence**, ví dụ `BATCH_JOB_SEQ`, `BATCH_JOB_EXECUTION_SEQ` và `BATCH_STEP_EXECUTION_SEQ`, mỗi bảng có một giá trị counter. Những bảng này là **hạ tầng cấp ID**, khác sáu bảng metadata miền Batch.
+On MySQL and systems without native sequences, sample scripts may use **sequence-emulation tables** such as `BATCH_JOB_SEQ`, `BATCH_JOB_EXECUTION_SEQ`, and `BATCH_STEP_EXECUTION_SEQ`, each holding a counter value. These tables are **ID-generation infrastructure**, distinct from the six Batch domain metadata tables.
 
-### 9.1. Vì sao không tự thay bằng auto-increment?
+### 9.1. Why not replace them with auto-increment manually?
 
-DAO của Spring Batch kỳ vọng chiến lược `DataFieldMaxValueIncrementer` tương ứng với database và cấu hình repository. Nếu tự đổi DDL sang auto-increment/identity mà không thay cấu hình DAO/incrementer phù hợp, ứng dụng có thể gặp lỗi duplicate key, không lấy đúng ID hoặc không tìm thấy sequence.
+Spring Batch DAOs expect a `DataFieldMaxValueIncrementer` strategy matching the database and repository configuration. Changing the DDL to auto-increment/identity without adjusting DAO/incrementer configuration can cause duplicate-key errors, wrong ID retrieval, or missing-sequence errors.
 
-**Không chỉnh sequence value bằng tay khi job đang chạy.** Nếu restore database từ backup có các bảng metadata nhưng sequence chưa đồng bộ, phải có kế hoạch kiểm tra/migrate các giá trị **khi không có writer đang hoạt động**, rồi chứng minh ID mới không trùng PK hiện có.
+**Never edit sequence values manually while jobs are running.** If restoring a database from backup where metadata tables exist but sequences are out of sync, plan a check/migration **while no writers are active**, then verify new IDs do not collide with existing PKs.
 
-### 9.2. Lỗi sequence phổ biến
+### 9.2. Common sequence errors
 
-| Dấu hiệu | Nguyên nhân có thể |
+| Symptom | Possible cause |
 | --- | --- |
-| `relation "batch_job_seq" does not exist` | Chưa tạo schema/sequence, sai search_path/prefix, schema khác |
-| `permission denied for sequence ...` | DB user được quyền bảng nhưng chưa được quyền `USAGE`/`UPDATE` cần thiết trên sequence |
-| `duplicate key value violates unique constraint` | Restore sequence thấp hơn ID đã dùng, cấu hình incrementer sai, dữ liệu metadata bị chỉnh tay |
-| Repository tìm `BATCH_*` dù DDL tên `APP_*` | Prefix của repository và script tạo bảng chưa đồng bộ |
-| MySQL không có hàng counter trong bảng sequence | Script khởi tạo chạy thiếu hoặc bị dọn dữ liệu |
+| `relation "batch_job_seq" does not exist` | Schema/sequences not created, wrong `search_path`/prefix, different schema |
+| `permission denied for sequence ...` | DB user granted table privileges but missing `USAGE`/`UPDATE` on sequences |
+| `duplicate key value violates unique constraint` | Sequence restored below existing IDs, wrong incrementer config, manual metadata edits |
+| Repository looks for `BATCH_*` despite `APP_*` DDL | Repository prefix and table creation script out of sync |
+| MySQL missing counter row in sequence table | Initialization script incomplete or row deleted |
 
-Không nên “sửa” bằng cách xóa bảng metadata và khởi tạo lại khi còn job cần restart.
+Never "fix" this by dropping and recreating metadata tables while jobs still need restarts.
 
-## 10. `VERSION` và optimistic locking khi nhiều worker cùng chạy
+## 10. `VERSION` and optimistic locking when multiple workers run concurrently
 
-Các bảng `BATCH_JOB_INSTANCE`, `BATCH_JOB_EXECUTION` và `BATCH_STEP_EXECUTION` có cột `VERSION`. Spring Batch dùng **optimistic locking** để phát hiện việc hai tiến trình đồng thời cập nhật cùng object metadata từ trạng thái cũ.
+The `BATCH_JOB_INSTANCE`, `BATCH_JOB_EXECUTION`, and `BATCH_STEP_EXECUTION` tables have a `VERSION` column. Spring Batch uses **optimistic locking** to detect two processes concurrently updating the same metadata object from stale state.
 
-Ý tưởng logic (SQL *minh họa*, không phải statement cố định của DAO):
+Logical concept (*illustrative* SQL, not a fixed DAO statement):
 
 ```sql
 UPDATE BATCH_STEP_EXECUTION
@@ -456,31 +456,31 @@ WHERE STEP_EXECUTION_ID = :stepExecutionId
   AND VERSION = :expectedVersion;
 ```
 
-Nếu kết quả update **0 dòng vì version khác**, repository có thể ném `OptimisticLockingFailureException`. Trong một cluster, đây là tín hiệu xung đột hoặc lỗi ownership của execution; không nên xóa `VERSION` hay tự update bỏ điều kiện chỉ để hết exception.
+If the update affects **0 rows because the version changed**, the repository can throw `OptimisticLockingFailureException`. In a cluster, this signals a conflict or execution ownership bug; do not drop `VERSION` or run unguarded updates just to silence the exception.
 
-### 10.1. Một `JobExecution` hoặc `StepExecution` không nên có hai chủ sở hữu ghi tùy tiện
+### 10.1. One `JobExecution` or `StepExecution` must not have two arbitrary writers
 
-Hai worker xử lý **hai `StepExecution` partition khác nhau** là mô hình hợp lệ. Nhưng để hai worker cùng sửa một `StepExecution`, cùng `ExecutionContext` mà không qua cơ chế concurrency được framework hỗ trợ sẽ tạo race.
+Two workers processing **two distinct partition `StepExecution` records** is a valid pattern. Letting two workers edit the same `StepExecution` and `ExecutionContext` outside a framework-supported concurrency mechanism creates races.
 
-Với multi-threaded step, stateful reader/writer và checkpoint cần kiểm tra thread safety. Với remote partitioning, manager/worker cần chia rõ ai có quyền cập nhật trạng thái `StepExecution` theo contract. Với remote chunking, manager tổng hợp `ChunkResponse`; worker không tự ghi thẳng vào một hàng step metadata của manager nếu kiến trúc không yêu cầu.
+For multi-threaded steps, verify thread safety of stateful readers/writers and checkpoints. For remote partitioning, manager and workers must clearly define who owns `StepExecution` status updates per contract. For remote chunking, the manager aggregates `ChunkResponse`; workers should not write directly into the manager's step metadata row unless the architecture explicitly specifies it.
 
-### 10.2. Isolation khi tạo JobExecution
+### 10.2. Isolation when creating JobExecution
 
-`JobRepository` thực hiện các thao tác tạo metadata trong transaction. Spring Batch 5.2 cho phép cấu hình `isolationLevelForCreate`; mặc định trong tài liệu là mức **`SERIALIZABLE`** để giảm xung đột khi hai process cố launch cùng JobInstance.
+`JobRepository` executes metadata creation operations inside transactions. Spring Batch 5.2 lets you configure `isolationLevelForCreate`; the documented default is **`SERIALIZABLE`** to reduce collisions when two processes try to launch the same JobInstance.
 
-Mức isolation này **khác** isolation của business transaction xử lý item. Nếu đổi xuống `READ_COMMITTED` hay khác, cần thử tình huống **hai scheduler cùng launch một job với identifying parameters giống nhau** trên đúng database đang sử dụng.
+This isolation level **is distinct from** the isolation of business transactions processing items. If you lower it to `READ_COMMITTED` or another level, test **two schedulers concurrently launching a job with identical identifying parameters** against your actual database.
 
-Không dùng distributed lock tự viết như một cách thay thế vô điều kiện cho ràng buộc/transaction của JobRepository; nếu cần coordinator bổ sung, phải giữ đúng semantics framework.
+Do not use a custom distributed lock as an unconditional substitute for JobRepository's constraints/transactions; if an additional coordinator is needed, preserve framework semantics.
 
-## 11. Khởi tạo schema: dùng script đúng database và đúng version
+## 11. Initializing the schema: use the right database and version script
 
-Spring Batch Core JAR chứa các script mẫu `schema-*.sql` theo database, trong package `org/springframework/batch/core/`. Các script thiết lập bảng, khóa/constraint và sequence/incrementer; tài liệu chính thức cũng công bố các **migration DDL** khi có thay đổi giữa phiên bản.
+The Spring Batch Core JAR bundles database-specific `schema-*.sql` scripts under `org/springframework/batch/core/`. These scripts set up tables, keys/constraints, and sequences/incrementers; official documentation also publishes **migration DDL** for changes across versions.
 
-Không nên lấy DDL từ một blog cũ rồi tự dựng các bảng Batch 5.2 cho PostgreSQL, MySQL hoặc Oracle bằng cách đổi mỗi tên kiểu dữ liệu. Khác biệt có thể nằm ở **sequence, timestamp, LOB, collation, index, key generation** và migration parameters.
+Do not copy DDL from an old blog post and adapt it for Batch 5.2 on PostgreSQL, MySQL, or Oracle merely by renaming column types. Differences can involve **sequences, timestamps, LOBs, collations, indexes, key generation**, and migration parameters.
 
-### 11.1. Hai cách thường gặp
+### 11.1. Two common approaches
 
-**Môi trường local/demo:** để Spring Boot khởi tạo metadata schema, ví dụ:
+**Local/demo environments:** let Spring Boot initialize the metadata schema, e.g.:
 
 ```yaml
 spring:
@@ -489,9 +489,9 @@ spring:
       initialize-schema: always
 ```
 
-Cấu hình này yêu cầu **Spring Boot** có khả năng tự khởi tạo schema Spring Batch theo database đã nhận diện. Với database embedded, Boot thường có hành vi init mặc định; với DB thật, `always` có thể tạo bảng lúc startup.
+This assumes **Spring Boot** can auto-initialize the Spring Batch schema for the detected database. For embedded databases, Boot typically initializes by default; for real DBs, `always` can create tables at startup.
 
-**Production:** thông thường đặt schema init của Boot thành `never` và dùng **một hệ thống migration có kiểm soát** (Flyway/Liquibase hoặc deployment DBA pipeline):
+**Production:** typically set Boot's schema init to `never` and use **a controlled migration tool** (Flyway/Liquibase or a DBA deployment pipeline):
 
 ```yaml
 spring:
@@ -500,27 +500,27 @@ spring:
       initialize-schema: never
 ```
 
-Lý do: nếu nhiều manager/worker instance cùng khởi động và tự chạy DDL, chúng có thể tranh tạo bảng/sequence, báo lỗi “already exists”, hoặc vô tình tác động vào schema production. Migration nên chạy **một lần có kiểm soát trước rollout**, với backup, version và kiểm tra sau khi nâng cấp.
+Reason: if multiple manager/worker instances start simultaneously and run DDL themselves, they can race creating tables/sequences, fail with "already exists", or inadvertently modify the production schema. Migrations should run **once under control before rollout**, with backups, versioning, and post-upgrade verification.
 
-`spring.batch.jdbc.initialize-schema` là cấu hình khởi tạo **metadata Spring Batch**, khác `spring.sql.init.mode` dùng cho script SQL chung. Đừng đồng thời bật nhiều bộ khởi tạo/Flyway/Liquibase cùng tạo **một** schema mà không xác định rõ thứ tự và ownership.
+`spring.batch.jdbc.initialize-schema` controls **Spring Batch metadata** initialization, distinct from `spring.sql.init.mode` for general SQL scripts. Never enable multiple initializers/Flyway/Liquibase targeting **the same** schema without explicit ordering and ownership.
 
-### 11.2. Quy trình với Flyway/Liquibase
+### 11.2. Procedure with Flyway/Liquibase
 
-Một quy trình thực tế:
+A practical workflow:
 
-1. **Chốt phiên bản** Spring Batch, Spring Boot và loại database.
-2. Lấy script `schema-*.sql` tương ứng từ **đúng Spring Batch Core version**, đưa nội dung cần thiết vào một migration ban đầu (hoặc sử dụng baseline/migration tương ứng nếu DB đã có dữ liệu).
-3. Nếu nâng từ bản cũ, dùng các **migration scripts** trong `org/springframework/batch/core/migration` và kiểm tra dependency giữa các bước.
-4. Chạy migration trên staging có bản sao **metadata thực tế**, không chỉ DB rỗng.
-5. Kiểm tra sáu bảng, sequence/incrementer, FK/index, permission và khả năng đọc **ExecutionContext cũ**.
-6. Dừng hoặc điều phối rollout để không có node dùng **schema cũ** trong khi node khác đã ghi theo schema mới chưa tương thích.
-7. Chỉ sau migration thành công mới khởi chạy các node manager/worker và thử launch/restart.
+1. **Pin versions** of Spring Batch, Spring Boot, and the database engine.
+2. Extract the matching `schema-*.sql` script from the **exact Spring Batch Core version** and place required DDL into an initial migration (or use a baseline/migration if the DB already has data).
+3. If upgrading from an older version, use the **migration scripts** in `org/springframework/batch/core/migration` and verify dependencies across steps.
+4. Run the migration on staging containing a copy of **real metadata**, not just an empty DB.
+5. Verify all six tables, sequences/incrementers, FKs/indexes, permissions, and readability of **old `ExecutionContext` rows**.
+6. Stop or coordinate rollout so no node runs on **the old schema** while another node writes incompatible new-schema rows.
+7. Only after migration succeeds should you start manager/worker nodes and test launches/restarts.
 
-Không viết một migration kiểu `DROP TABLE BATCH_...; CREATE TABLE ...` khi muốn nâng cấp schema có dữ liệu lịch sử. Cách đó xóa identity/checkpoint của job đang cần restart.
+Never write a migration like `DROP TABLE BATCH_...; CREATE TABLE ...` when upgrading a schema with historical data. That wipes out identities and checkpoints of jobs needing restarts.
 
-### 11.3. Kiểm tra sự tồn tại schema PostgreSQL
+### 11.3. Checking schema existence in PostgreSQL
 
-Một cách đọc-only:
+A read-only check:
 
 ```sql
 SELECT table_schema, table_name
@@ -536,9 +536,9 @@ WHERE table_name IN (
 ORDER BY table_schema, table_name;
 ```
 
-Đây là ví dụ cho PostgreSQL, nơi identifier không quote thông thường được chuẩn hóa về chữ thường. Nếu dùng schema khác hoặc quoted identifiers, cần điều chỉnh. Nếu thiếu một bảng, **đừng tự tạo lẻ bảng theo trí nhớ**; kiểm tra migration history và script của đúng version.
+This example targets PostgreSQL, where unquoted identifiers are normalized to lowercase. Adjust if using another schema or quoted identifiers. If a table is missing, **do not recreate individual tables from memory**; inspect migration history and scripts for your exact version.
 
-Để xem native sequences:
+To inspect native sequences:
 
 ```sql
 SELECT sequence_schema, sequence_name
@@ -551,23 +551,23 @@ WHERE sequence_name IN (
 ORDER BY sequence_schema, sequence_name;
 ```
 
-Truy vấn này không gọi `nextval` nên không làm thay đổi trạng thái sequence.
+This query does not invoke `nextval`, so it does not alter sequence state.
 
-### 11.4. Những điều cần xác nhận với DBA
+### 11.4. Items to confirm with the DBA
 
-| Hạng mục | Câu hỏi kiểm tra |
+| Item | Verification question |
 | --- | --- |
-| Database/schema | App có kết nối đúng schema metadata hay đang dùng `search_path` sai? |
-| DDL version | Script được lấy từ bản Spring Batch nào, có chạy đủ migration chưa? |
-| Owner/grants | User chạy job có `SELECT/INSERT/UPDATE` phù hợp trên bảng và quyền dùng sequence? |
-| Isolation/locks | DB có chịu được số manager và partition đang chạy đồng thời? |
-| Charset/LOB | `EXIT_MESSAGE` và `SERIALIZED_CONTEXT` lưu được dữ liệu UTF-8/văn bản dài không? |
-| Backup/restore | Có backup nhất quán cả metadata và business data khi cần phục hồi? |
-| Retention | Những JobInstance nào đã được xác minh có thể xóa/archive an toàn? |
+| Database/schema | Is the app connecting to the right metadata schema or using the wrong `search_path`? |
+| DDL version | Which Spring Batch release did the script come from, and were all migrations applied? |
+| Owner/grants | Does the job user have appropriate `SELECT/INSERT/UPDATE` on tables and sequence usage privileges? |
+| Isolation/locks | Can the DB sustain the concurrent manager and partition count? |
+| Charset/LOB | Can `EXIT_MESSAGE` and `SERIALIZED_CONTEXT` store UTF-8 / long text cleanly? |
+| Backup/restore | Are both metadata and business data backed up consistently for recovery? |
+| Retention | Which JobInstances have been verified safe to delete/archive? |
 
-## 12. Cấu hình JobRepository, prefix và DataSource
+## 12. Configuring JobRepository, prefix, and DataSource
 
-Trong Spring Batch 5.2, có thể cấu hình repository bằng `@EnableBatchProcessing`:
+In Spring Batch 5.2, the repository can be configured with `@EnableBatchProcessing`:
 
 ```java
 import org.springframework.batch.core.configuration.annotation.EnableBatchProcessing;
@@ -581,22 +581,22 @@ import org.springframework.context.annotation.Configuration;
         isolationLevelForCreate = "SERIALIZABLE"
 )
 public class BatchInfrastructureConfiguration {
-    // Các bean batchDataSource và batchTransactionManager
-    // được cấu hình riêng trong ứng dụng.
+    // batchDataSource and batchTransactionManager beans
+    // are configured separately in the application.
 }
 ```
 
-Đây là ví dụ **cấu hình Spring Batch trực tiếp**; `batchDataSource`/`batchTransactionManager` phải thật sự tồn tại. Trong Spring Boot 3.x, nếu bạn dùng Boot auto-configuration cho Batch thì **không tự động thêm `@EnableBatchProcessing` chỉ để “bật batch”**: annotation có thể làm Boot lùi lại khỏi một phần Batch auto-configuration. Hãy chọn **một chiến lược cấu hình** và xác nhận các bean thực tế.
+This is an example of **direct Spring Batch configuration**; `batchDataSource`/`batchTransactionManager` must actually exist. In Spring Boot 3.x, if you rely on Boot's Batch auto-configuration, **do not blindly add `@EnableBatchProcessing` just to "enable batch"**: the annotation can make Boot back off from parts of Batch auto-configuration. Pick **one configuration strategy** and verify the actual beans.
 
-### 12.1. Prefix có thể thay đổi, tên cột không
+### 12.1. Prefix is configurable, column names are not
 
-Mặc định prefix `BATCH_`. Khi cấu hình `tablePrefix = "APP_"`, repository sẽ tìm `APP_JOB_INSTANCE`, `APP_JOB_EXECUTION`, `APP_STEP_EXECUTION`, v.v. **Chỉ prefix là phần configurable trong naming thông thường**; không thể tự đổi `STEP_EXECUTION_ID` thành `ID` rồi kỳ vọng DAO của framework tự thích nghi.
+The default prefix is `BATCH_`. When configuring `tablePrefix = "APP_"`, the repository looks for `APP_JOB_INSTANCE`, `APP_JOB_EXECUTION`, `APP_STEP_EXECUTION`, etc. **Only the prefix is configurable in standard naming**; you cannot rename `STEP_EXECUTION_ID` to `ID` and expect framework DAOs to adapt automatically.
 
-Nếu dùng PostgreSQL schema cụ thể, prefix có thể là `app_batch.BATCH_` trong cấu hình tương ứng, ví dụ repository truy vấn `app_batch.BATCH_JOB_EXECUTION`. Nhưng DDL, sequence, quyền truy cập và JDBC `search_path` cũng phải thống nhất. **Đổi prefix trên app mà không tạo đúng các bảng/sequence tương ứng sẽ gây lỗi runtime.**
+If targeting a specific PostgreSQL schema, the prefix can be `app_batch.BATCH_` in the corresponding configuration so the repository queries `app_batch.BATCH_JOB_EXECUTION`. However, DDL, sequences, permissions, and JDBC `search_path` must all align. **Changing the prefix in app config without creating matching tables/sequences causes runtime failures.**
 
-### 12.2. Metadata DB và business DB có thể khác nhau
+### 12.2. Metadata DB and business DB can be separate
 
-Một kiến trúc phổ biến:
+A common architecture:
 
 ```text
 Manager / workers
@@ -606,32 +606,32 @@ Manager / workers
     +-- Business DataSource -----> database order_service
 ```
 
-Điều này giúp tách tải và quyền, nhưng transaction ghi metadata và transaction cập nhật business data **không tự atomic nếu khác tài nguyên**. Worker có thể commit business DB rồi crash trước khi cập nhật repository. Khi restart, một chunk có thể được chạy lại. Cần **idempotency theo logical operation**, không chỉ tin số lần commit từ bảng `BATCH_STEP_EXECUTION`.
+This separates load and privileges, but the metadata write transaction and business data update transaction **are not automatically atomic across separate resources**. A worker can commit to the business DB and crash before updating the repository. On restart, a chunk may rerun. You need **idempotency per logical operation**, not merely trusting commit counts from `BATCH_STEP_EXECUTION`.
 
-Với remote partitioning, các process cần chia sẻ và nhìn thấy **cùng JobRepository logic** (hoặc một cơ chế metadata nhất quán được hỗ trợ). Nếu mỗi worker dùng metadata DB H2 in-memory riêng, manager không thể dựa vào repository chung để điều phối/restart các step phân tán.
+With remote partitioning, processes must share and see **the same logical JobRepository** (or a supported consistent metadata mechanism). If each worker uses its own in-memory H2 metadata DB, the manager cannot rely on a shared repository to coordinate/restart distributed steps.
 
-Trong remote chunking, manager thường là bên giữ job/step metadata; worker nhận `ChunkRequest` và gửi `ChunkResponse`, không mặc định mỗi worker có một `StepExecution` JDBC của chính nó. Tuy vậy, phần **request/reply và business transaction** vẫn cần độ bền riêng ngoài metadata.
+In remote chunking, the manager normally holds job/step metadata; workers receive `ChunkRequest` and return `ChunkResponse`, without each worker getting its own JDBC `StepExecution` by default. Even so, **request/reply handling and business transactions** still need their own durability outside metadata.
 
-### 12.3. Không dùng H2 in-memory cho metadata production phân tán
+### 12.3. Do not use H2 in-memory for distributed production metadata
 
-H2 in-memory rất tiện trong test. Nhưng hai JVM có database `jdbc:h2:mem:...` riêng không tự chia sẻ dữ liệu repository. Đối với workload nhiều node và restart qua process crash, metadata phải ở storage **bền, có backup, phù hợp concurrency** và thực sự được mọi node tham gia truy cập theo thiết kế.
+In-memory H2 is convenient for tests. However, two JVMs with separate `jdbc:h2:mem:...` databases do not share repository data. For multi-node workloads and crash recovery, metadata must live in **durable, backed-up storage suited for concurrency** and genuinely accessible to every participating node by design.
 
-## 13. Thiết kế index phục vụ tra cứu và concurrency
+## 13. Designing indexes for lookup and concurrency
 
-Spring Batch JDBC metadata DAO thường tra cứu bằng:
+Spring Batch JDBC metadata DAOs typically query by:
 
-- `JOB_NAME` và `JOB_KEY` để tìm JobInstance lúc launch;
-- `JOB_INSTANCE_ID` để tìm các JobExecution;
-- `JOB_EXECUTION_ID` và `STEP_NAME` để tìm StepExecution;
-- primary key và `VERSION` khi update một execution.
+- `JOB_NAME` and `JOB_KEY` to find a JobInstance at launch;
+- `JOB_INSTANCE_ID` to look up JobExecutions;
+- `JOB_EXECUTION_ID` and `STEP_NAME` to find a StepExecution;
+- primary key and `VERSION` when updating an execution.
 
-Tài liệu schema 5.2 lưu ý **sample DDL không chọn sẵn toàn bộ index phù hợp mọi workload**. DB thực tế có thể đã có unique constraint/index từ script hoặc migration riêng. Vì vậy hãy kiểm tra `EXPLAIN`, index hiện có, tần suất query và write overhead trước khi thêm.
+The 5.2 schema documentation notes that **sample DDL does not pre-select every index suitable for every workload**. A real DB may already have unique constraints/indexes from scripts or custom migrations. Check `EXPLAIN`, existing indexes, query frequency, and write overhead before adding new ones.
 
-### 13.1. Index ứng viên cho PostgreSQL
+### 13.1. Candidate indexes for PostgreSQL
 
 ```sql
--- Ví dụ index có thể hữu ích; chỉ áp dụng sau khi
--- kiểm tra constraint/index sẵn có và query plan.
+-- Example potentially helpful indexes; apply only after
+-- checking existing constraints/indexes and query plans.
 CREATE INDEX IF NOT EXISTS IDX_BJI_JOBNAME_JOBKEY
   ON BATCH_JOB_INSTANCE (JOB_NAME, JOB_KEY);
 
@@ -645,30 +645,30 @@ CREATE INDEX IF NOT EXISTS IDX_BJEP_JOB_EXECUTION
   ON BATCH_JOB_EXECUTION_PARAMS (JOB_EXECUTION_ID);
 ```
 
-Các statement này là **ứng viên tối ưu**, không phải migration bắt buộc hay tập index chuẩn tuyệt đối. Đặc biệt nếu đã có unique index trên `(JOB_NAME, JOB_KEY)`, thêm index trùng gây lãng phí disk và write cost. Trên bảng có traffic production lớn, `CREATE INDEX` có thể lock hoặc ảnh hưởng ghi; PostgreSQL có `CREATE INDEX CONCURRENTLY` cho trường hợp phù hợp, nhưng cần chạy ngoài transaction migration thông thường và có kế hoạch rollback.
+These statements are **optimization candidates**, not mandatory migrations or a universal standard index set. In particular, if a unique index already exists on `(JOB_NAME, JOB_KEY)`, adding a duplicate index wastes disk space and write overhead. On high-traffic production tables, `CREATE INDEX` can lock or stall writes; PostgreSQL offers `CREATE INDEX CONCURRENTLY` where appropriate, though it must run outside normal transactional migrations and have a rollback plan.
 
-Một index chỉ trên `VERSION` thường không giúp nhiều cho update `STEP_EXECUTION_ID = ? AND VERSION = ?`, vì lookup theo primary key `STEP_EXECUTION_ID` đã chọn tối đa một hàng. Tránh tạo index máy móc chỉ vì một cột xuất hiện trong `WHERE`.
+An index on `VERSION` alone rarely helps `STEP_EXECUTION_ID = ? AND VERSION = ?` updates, because looking up by primary key `STEP_EXECUTION_ID` already narrows to at most one row. Avoid blindly indexing every column that appears in a `WHERE` clause.
 
-### 13.2. Đừng biến metadata DB thành bottleneck
+### 13.2. Do not turn the metadata DB into a bottleneck
 
-Nếu một job có hàng trăm nghìn partition hoặc chunk size quá nhỏ, tần suất tạo/cập nhật `StepExecution`, transaction metadata và index writes có thể tăng đáng kể. Trước khi tăng `gridSize` hoặc worker count, đo:
+If a job creates hundreds of thousands of partitions or uses an overly small chunk size, `StepExecution` creation/updates, metadata transactions, and index writes can surge. Before increasing `gridSize` or worker count, measure:
 
-- Số step executions tạo mỗi phút, tốc độ commit metadata;
-- Latency `INSERT/UPDATE` vào `BATCH_STEP_EXECUTION`;
-- Lock wait/deadlock/optimistic locking conflict;
-- Connection pool của batch metadata và business DB;
-- Kích thước bảng/context, I/O và tốc độ backup;
-- Số query từ dashboard/monitoring cạnh tranh với DAO.
+- Step executions created per minute and metadata commit rate;
+- `INSERT/UPDATE` latency on `BATCH_STEP_EXECUTION`;
+- Lock waits, deadlocks, and optimistic locking conflicts;
+- Connection pools for both batch metadata and business DBs;
+- Table/context growth, I/O, and backup duration;
+- Dashboard/monitoring queries competing with DAOs.
 
-Không nên tăng concurrency không giới hạn rồi coi mọi lỗi `OptimisticLockingFailureException` là do thiếu index. Nhiều trường hợp là lỗi owner của cùng StepExecution, reader thread safety hoặc process chạy trùng cùng JobInstance.
+Never scale concurrency unboundedly and assume every `OptimisticLockingFailureException` stems from a missing index. Often the root cause is ownership conflict on the same StepExecution, reader thread-safety bugs, or duplicate processes running the same JobInstance.
 
-## 14. Truy vấn chẩn đoán khi job lỗi hoặc chạy phân tán
+## 14. Diagnostic queries when jobs fail or run distributed
 
-Các truy vấn trong phần này là **read-only**, dùng schema mặc định `BATCH_`. Thực tế cần chỉnh theo prefix/schema và DB vendor của hệ thống.
+Queries in this section are **read-only**, assuming the default `BATCH_` schema. Adjust for your system's prefix/schema and DB vendor.
 
-### 14.1. Xem các JobExecution đang `STARTED` lâu
+### 14.1. Finding JobExecutions stuck in `STARTED`
 
-Ví dụ PostgreSQL, chọn ngưỡng 30 phút:
+PostgreSQL example with a 30-minute threshold:
 
 ```sql
 SELECT ji.JOB_NAME,
@@ -686,9 +686,9 @@ WHERE je.STATUS IN ('STARTING', 'STARTED', 'STOPPING')
 ORDER BY je.LAST_UPDATED;
 ```
 
-**Không tự sửa `STATUS = 'FAILED'` cho các hàng trả về.** Một job lâu không update có thể đang chạy tasklet dài, đọc chunk lớn hoặc bị timeout mà chưa kết thúc transaction; repository không nhất thiết là heartbeat cập nhật từng giây. Hãy đối chiếu scheduler, log, process/container, hoạt động DB/broker và API điều khiển Batch trước khi thực hiện quy trình phục hồi.
+**Never manually set `STATUS = 'FAILED'` on returned rows.** A job without recent updates may be executing a long tasklet, reading a huge chunk, or timing out before transaction completion; the repository is not a per-second heartbeat. Cross-check the scheduler, logs, processes/containers, DB/broker activity, and Batch control APIs before executing any recovery procedure.
 
-### 14.2. Tìm step/partition lỗi của một lần chạy
+### 14.2. Finding failed steps/partitions in a run
 
 ```sql
 SELECT STEP_EXECUTION_ID,
@@ -706,9 +706,9 @@ WHERE JOB_EXECUTION_ID = :jobExecutionId
 ORDER BY STEP_NAME;
 ```
 
-`LEFT` có ở PostgreSQL và một số DB khác; điều chỉnh hàm cắt chuỗi theo vendor. Với partitioning, các tên `workerStep:partition0001` giúp khoanh vùng một partition lỗi. Tuy nhiên **partition count có thể lớn**, nên dùng phân trang/giới hạn và đặt index phục vụ truy vấn giám sát nếu cần.
+`LEFT` is supported in PostgreSQL and several other DBs; adjust string truncation per vendor. With partitioning, names like `workerStep:partition0001` pinpoint the failed partition. However, **partition counts can be large**, so use pagination/limits and add monitoring indexes if needed.
 
-### 14.3. Phân bố tải giữa các partition
+### 14.3. Load distribution across partitions
 
 ```sql
 SELECT STEP_NAME,
@@ -726,9 +726,9 @@ WHERE JOB_EXECUTION_ID = :jobExecutionId
 ORDER BY READ_COUNT DESC, STEP_NAME;
 ```
 
-Ví dụ các partition có `READ_COUNT` rất chênh lệch dù `gridSize` bằng nhau: có thể do phân vùng ID thưa, nguồn có skew, worker timeout hoặc dữ liệu xử lý khác độ nặng. Metadata cho biết **triệu chứng**, không thay thế đo CPU, DB lock wait hay thời gian I/O của từng worker.
+For example, partitions showing wildly uneven `READ_COUNT` values despite an even `gridSize` may indicate sparse ID ranges, data skew, worker timeouts, or varying item complexity. Metadata reveals **symptoms**, not a replacement for measuring CPU, DB lock waits, or I/O per worker.
 
-### 14.4. Phân tích lịch sử restart của một JobInstance
+### 14.4. Analyzing restart history of a JobInstance
 
 ```sql
 SELECT JOB_EXECUTION_ID,
@@ -742,21 +742,21 @@ WHERE JOB_INSTANCE_ID = :jobInstanceId
 ORDER BY JOB_EXECUTION_ID;
 ```
 
-Nếu một instance có `FAILED` rồi `COMPLETED` ở lần execution sau, đó là lịch sử phù hợp với restart. Nếu mỗi attempt lại tạo **JobInstance mới**, hãy xem `BATCH_JOB_EXECUTION_PARAMS` và cách application đặt identifying JobParameters; không cố “gộp” instance bằng cách chỉnh FK trong DB.
+If an instance shows `FAILED` followed by `COMPLETED` in a later execution, that history matches a proper restart. If each attempt creates a **new JobInstance**, inspect `BATCH_JOB_EXECUTION_PARAMS` and how the application sets identifying JobParameters; never try to "merge" instances by editing FKs in the DB.
 
-### 14.5. Kiểm tra liên kết khi nghi ngờ metadata bị sửa tay
+### 14.5. Checking referential integrity when manual edits are suspected
 
-Schema chính thức thường dùng các FK, nhưng nếu DB lịch sử từng bỏ constraint hoặc migration không đầy đủ, có thể kiểm tra:
+Official schemas normally enforce FKs, but if a legacy DB dropped constraints or had an incomplete migration, you can check:
 
 ```sql
--- JobExecution không tìm được JobInstance cha:
+-- JobExecution missing parent JobInstance:
 SELECT je.JOB_EXECUTION_ID, je.JOB_INSTANCE_ID
 FROM BATCH_JOB_EXECUTION je
 LEFT JOIN BATCH_JOB_INSTANCE ji
   ON ji.JOB_INSTANCE_ID = je.JOB_INSTANCE_ID
 WHERE ji.JOB_INSTANCE_ID IS NULL;
 
--- StepExecution không tìm được JobExecution cha:
+-- StepExecution missing parent JobExecution:
 SELECT se.STEP_EXECUTION_ID, se.JOB_EXECUTION_ID
 FROM BATCH_STEP_EXECUTION se
 LEFT JOIN BATCH_JOB_EXECUTION je
@@ -764,224 +764,224 @@ LEFT JOIN BATCH_JOB_EXECUTION je
 WHERE je.JOB_EXECUTION_ID IS NULL;
 ```
 
-Kết quả kỳ vọng **rỗng**. Nếu có orphan rows, điều tra backup/migration/truy cập trực tiếp trước khi sửa. Không xóa hàng con ngay trong lúc job vẫn chạy, vì có thể làm mất checkpoint và khiến restart sai.
+Expected result is **empty**. If orphan rows exist, investigate backups/migrations/direct DB access before fixing. Never delete child rows while jobs are still running, as that can destroy checkpoints and corrupt restarts.
 
-## 15. Schema metadata không phải một transaction log nghiệp vụ
+## 15. The metadata schema is not a business transaction log
 
-Một hiểu lầm nguy hiểm là: “`STATUS=COMPLETED` hoặc `WRITE_COUNT=1000` nghĩa là 1000 khoản thanh toán đã ghi đúng một lần”. Trên thực tế:
+A dangerous misconception is: "`STATUS=COMPLETED` or `WRITE_COUNT=1000` means 1,000 payments were recorded exactly once." In reality:
 
-- `WRITE_COUNT` đo số item mà Batch writer báo đã ghi theo semantics step.
-- Một worker có thể commit business DB rồi crash **trước khi metadata/reply được lưu**.
-- JMS có thể redeliver cùng request, làm business logic chạy lại.
-- Một step đã hoàn thành có thể có dữ liệu đích sai nếu writer có bug, câu SQL không kiểm tra tenant, hoặc side effect ngoài transaction bị gửi trùng.
+- `WRITE_COUNT` measures items the Batch writer reported writing under step semantics.
+- A worker can commit to the business DB and crash **before metadata/reply is persisted**.
+- JMS can redeliver the same request, re-executing business logic.
+- A completed step can still produce wrong target data if the writer has a bug, SQL omits a tenant filter, or an out-of-transaction side effect fires twice.
 
-Vì vậy, muốn chứng minh **exactly-once business effect** cần bảng idempotency/operation ledger, unique key, outbox hoặc cơ chế đối soát đúng nghiệp vụ. JobRepository chỉ giữ trạng thái Batch và giúp khôi phục, không tự thay thế database constraints của nghiệp vụ.
+Therefore, proving **exactly-once business effects** requires an idempotency/operation ledger table, unique keys, an outbox, or proper business reconciliation. JobRepository stores Batch state and aids recovery; it does not replace business database constraints.
 
-### 15.1. Ví dụ failure window giữa business DB và metadata
+### 15.1. Example failure window between business DB and metadata
 
 ```text
-T1  Worker nhận chunk 100 item.
-T2  Worker COMMIT 100 thay đổi vào business DB.
-T3  Process crash trước khi checkpoint/ChunkResponse hoàn tất.
-T4  JobRepository chưa phản ánh đầy đủ 100 item đó.
-T5  Job được restart và có thể xử lý lại công việc.
-T6  Nếu writer không idempotent, business effect bị áp dụng hai lần.
+T1  Worker receives chunk of 100 items.
+T2  Worker COMMITS 100 changes to business DB.
+T3  Process crashes before checkpoint/ChunkResponse completes.
+T4  JobRepository does not yet reflect all 100 items.
+T5  Job restarts and may reprocess the work.
+T6  If the writer is not idempotent, the business effect applies twice.
 ```
 
-Mỗi bảng metadata có thể **đúng** theo thông tin đã nhận được; sai khác vẫn tồn tại vì business DB và repository nằm ở các transaction khác nhau. Cách sửa là thiết kế transaction/idempotency và recovery, **không phải set `WRITE_COUNT=100` bằng SQL thủ công**.
+Every metadata table can be **accurate** given what it received; the discrepancy still arises because the business DB and repository live in different transactions. The fix is proper transaction/idempotency design and recovery, **not setting `WRITE_COUNT=100` with manual SQL**.
 
-### 15.2. Trường hợp cùng DataSource
+### 15.2. Shared DataSource case
 
-Nếu worker step sử dụng **cùng DataSource và một transaction manager** cho business writes + metadata updates thực sự tham gia cùng local transaction, một số cửa sổ lỗi có thể được giảm. Tuy nhiên cần kiểm tra cấu hình repository, propagation, connection, transaction boundary, skip/retry và reader state. Đừng suy từ việc “cùng JDBC URL” rằng mọi hành động tự ở trong cùng một database transaction.
+If the worker step uses **the same DataSource and one transaction manager** so business writes + metadata updates genuinely participate in the same local transaction, certain failure windows shrink. Even then, verify repository configuration, propagation, connections, transaction boundaries, skip/retry behavior, and reader state. Never infer from "same JDBC URL" that every action automatically lives in the same database transaction.
 
-### 15.3. Trường hợp tách DataSource
+### 15.3. Separate DataSource case
 
-Nếu metadata DB và business DB khác nhau, thường cần **idempotent retry**. Đặt operation key theo công việc logic ổn định, không chỉ theo `STEP_EXECUTION_ID` vì một partition có thể tạo StepExecution khác khi restart. Với external API, kết hợp idempotency token/ledger hoặc saga/compensation khi không thể có atomic transaction.
+If the metadata DB and business DB are separate, **idempotent retry** is usually required. Key operations by stable logical work identity rather than just `STEP_EXECUTION_ID`, because a partition can receive a new StepExecution on restart. For external APIs, combine an idempotency token/ledger or saga/compensation when atomic transactions are impossible.
 
-## 16. Lưu trữ lâu dài, archive và dọn metadata
+## 16. Long-term retention, archiving, and metadata cleanup
 
-Batch metadata tăng mỗi lần tạo JobExecution và StepExecution, đặc biệt khi partitioning có nhiều partition. Nếu một job tạo 10.000 partition mỗi ngày, sau 100 ngày có thể có **một triệu step execution rows** chưa kể context, parameters và lịch sử restart.
+Batch metadata grows with every JobExecution and StepExecution, especially when partitioning creates many partitions. If a job creates 10,000 partitions per day, after 100 days there can be **one million step execution rows** excluding context, parameters, and restart history.
 
-Không nên để metadata phình vô hạn, nhưng cũng **không được xóa tùy tiện** vì:
+Metadata should not grow without bound, yet **it must not be deleted recklessly** because:
 
-1. `JobRepository` dùng `JobInstance` để nhận biết một job đã chạy/chưa chạy và trạng thái hoàn tất.
-2. `ExecutionContext` cần để khôi phục cursor/partition sau lỗi.
-3. Lịch sử `JobExecution`/`StepExecution` cần cho audit, SLA, hỗ trợ sự cố và tra cứu.
-4. Bảng có FK: xóa cha trước con có thể gây lỗi ràng buộc.
-5. Dọn instance đang chạy hoặc cần restart có thể khiến Batch không nhận dạng được tiến độ trước đó.
+1. `JobRepository` uses `JobInstance` to tell whether a job has run and its completion status.
+2. `ExecutionContext` is needed to restore cursors/partitions after failures.
+3. `JobExecution`/`StepExecution` history is needed for audits, SLAs, incident support, and tracing.
+4. Tables have FKs: deleting parents before children fails constraint checks.
+5. Purging running or restart-eligible instances prevents Batch from recognizing prior progress.
 
-### 16.1. Retention dựa trên trạng thái và yêu cầu pháp lý
+### 16.1. Retention by status and regulatory requirements
 
-Một chính sách mẫu:
+Sample policy:
 
-| Phân loại | Hướng lưu trữ |
+| Category | Retention approach |
 | --- | --- |
-| Job đang `STARTING`/`STARTED`/`STOPPING` | Không archive/delete |
-| Job `FAILED` hoặc `STOPPED` còn trong cửa sổ restart | Giữ đầy đủ instance, executions, contexts và parameters |
-| Job `COMPLETED`, đã đối soát nghiệp vụ | Có thể xét archive theo retention và lịch sử cần giữ |
-| Instance phục vụ audit/pháp lý | Giữ theo chính sách riêng, kể cả nếu đã hoàn thành |
-| Test/dev environment | Có thể dọn thường xuyên hơn nhưng phải tách khỏi production |
+| Jobs currently `STARTING`/`STARTED`/`STOPPING` | Do not archive/delete |
+| Jobs `FAILED` or `STOPPED` within restart window | Keep full instance, executions, contexts, and parameters |
+| Jobs `COMPLETED`, business-reconciled | Eligible for archiving per retention and history policy |
+| Instances needed for audit/compliance | Retain per dedicated policy even after completion |
+| Test/dev environments | Can be purged more frequently, strictly isolated from production |
 
-**Không có một thời hạn lưu mặc định phù hợp mọi hệ thống.** Nếu scheduler, dashboard hoặc hệ thống báo cáo vẫn dùng metadata lịch sử, cần điều chỉnh chính sách archive kèm theo.
+**There is no single default retention period for every system.** If schedulers, dashboards, or reporting pipelines still read historical metadata, align the archiving policy accordingly.
 
-### 16.2. Cách archive an toàn
+### 16.2. How to archive safely
 
-1. Chọn các **JobInstance đã được phê duyệt** cho việc archive (không chỉ lọc execution có `END_TIME` cũ).
-2. Đảm bảo không còn job/step đang chạy hoặc request/reply/partition chưa đối soát.
-3. Backup hoặc sao chép đầy đủ các bảng liên quan vào kho archive có kiểm chứng.
-4. Nếu xóa khỏi DB hoạt động, phải tuân thủ FK và thứ tự **context/parameters/step rows trước, job execution trước, job instance sau**; cần thiết kế transaction/batch delete cụ thể cho DB và kích thước dữ liệu.
-5. Kiểm tra JobRepository hoạt động sau dọn và các job cần restart không bị ảnh hưởng.
+1. Select **JobInstances approved** for archiving (do not merely filter executions by old `END_TIME`).
+2. Confirm no jobs/steps are still running and no requests/replies/partitions remain unreconciled.
+3. Back up or copy all related tables into a verified archive store.
+4. When deleting from the active DB, respect FKs and order: **contexts/parameters/step rows first, job executions next, job instances last**; design batch transactions suited to DB and volume.
+5. Verify JobRepository continues working after cleanup and restartable jobs remain unaffected.
 
-Không đưa một script `DELETE FROM BATCH_JOB_INSTANCE WHERE ...` chạy thẳng lên production. Xóa một JobInstance mất identity có thể khiến một lần chạy cũ được coi là **job mới**, dẫn tới thực hiện lại tác động nghiệp vụ.
+Never run a raw `DELETE FROM BATCH_JOB_INSTANCE WHERE ...` script directly against production. Deleting a JobInstance erases its identity, causing a subsequent run of an old period to look like a **brand-new job** and re-trigger business effects.
 
-### 16.3. Khôi phục từ backup phải nhất quán
+### 16.3. Restoring from backup must be consistent
 
-Restore chỉ database metadata về một thời điểm cũ, trong khi business DB giữ dữ liệu mới hơn, có thể làm checkpoint tụt lại và kích hoạt replay. Khôi phục hai hệ phải có một **mốc consistency** hoặc một quy trình reconciliation/idempotency bảo vệ.
+Restoring only the metadata database to an earlier point while the business DB holds newer data can rewind checkpoints and trigger replays. Restoring both systems requires a **consistency point** or protective reconciliation/idempotency procedures.
 
-Nếu restore các bảng có khóa chính cấp bằng sequence/incrementer, kiểm tra giá trị sequence tiếp theo không xung đột với ID đã restore. Chỉ sửa sequence khi đã đóng luồng tạo metadata và có migration/rollback plan.
+If restoring tables whose primary keys come from sequences/incrementers, verify the next sequence value does not collide with restored IDs. Adjust sequences only while metadata writers are stopped and with a migration/rollback plan.
 
-## 17. Bảo mật metadata và quyền truy cập
+## 17. Metadata security and access control
 
-Job parameters, `EXIT_MESSAGE` và `ExecutionContext` có thể chứa **tên khách hàng, đường dẫn file, URL nội bộ, exception stack trace hoặc dữ liệu nhạy cảm** nếu ứng dụng ghi thiếu kiểm soát.
+Job parameters, `EXIT_MESSAGE`, and `ExecutionContext` can contain **customer names, file paths, internal URLs, exception stack traces, or sensitive data** if applications log carelessly.
 
-Các khuyến nghị:
+Recommendations:
 
-- Không lưu secret/API token/password hoặc payload PII lớn trong `JobParameters` và `ExecutionContext`. Nếu cần tham chiếu bí mật, dùng ID tham chiếu tới secret store.
-- Phân quyền DB theo vai trò: ứng dụng cần quyền cho repository, hệ thống quan sát thường chỉ cần `SELECT`, migration có quyền DDL trong quy trình riêng.
-- Dùng TLS tới DB, encryption-at-rest/backup encryption theo mức nhạy cảm và audit truy cập bảng metadata.
-- Không để dashboard hiển thị đầy đủ `EXIT_MESSAGE`/serialized context cho mọi người dùng, vì stack trace có thể chứa dữ liệu nội bộ.
-- Đánh giá charset/encoding, độ dài `EXIT_MESSAGE` và `SHORT_CONTEXT` với dữ liệu tiếng Việt/Unicode.
-- Không mở endpoint quản trị giúp sửa trực tiếp `BATCH_*` để “requeue” job không được kiểm soát.
+- Never store secrets, API tokens, passwords, or large PII payloads in `JobParameters` or `ExecutionContext`. If referencing a secret, store a secret-store reference ID.
+- Grant DB privileges by role: the application needs repository write access, observability tools normally only need `SELECT`, and migrations hold DDL rights in a separate pipeline.
+- Use TLS to the DB, encryption-at-rest/backup encryption matching sensitivity, and audit access to metadata tables.
+- Do not expose full `EXIT_MESSAGE`/serialized context to every dashboard user, as stack traces can leak internal details.
+- Check charset/encoding and column lengths for `EXIT_MESSAGE` and `SHORT_CONTEXT` with Vietnamese/Unicode text.
+- Never expose admin endpoints that directly edit `BATCH_*` tables to "requeue" jobs without controls.
 
-Sáu bảng không phải công cụ authorization. Nếu nhiều tenant dùng chung repository, `JOB_NAME`/JobParameters có thể giúp lọc báo cáo, nhưng phải có tầng **access control** rõ ràng; không coi một `tenantId` trong parameter là rào chắn tự động của mọi truy vấn.
+The six tables are not an authorization boundary. If multiple tenants share a repository, `JOB_NAME`/JobParameters can filter reports, but an explicit **access control** layer is still required; do not treat a `tenantId` parameter as automatic query isolation.
 
-## 18. Bảng xử lý sự cố schema và JobRepository
+## 18. Schema and JobRepository troubleshooting table
 
-| Triệu chứng | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible cause | Remediation |
 | --- | --- | --- |
-| `relation "batch_job_instance" does not exist` | Script chưa chạy, sai DB/schema/search_path, prefix không khớp | Kiểm tra DataSource thực, schema, migration history và `tablePrefix` |
-| `Table '...BATCH_JOB_EXECUTION' doesn't exist` | DB MySQL chưa init metadata hoặc app dùng sai catalog | Dùng đúng `schema-mysql.sql`/migration tương thích |
-| `relation "batch_job_seq" does not exist` | Thiếu sequence hoặc prefix/schema sai | Kiểm tra sequence catalog và naming/incrementer config |
-| `permission denied for sequence` | User chạy job thiếu quyền dùng sequence | DBA cấp quyền tối thiểu đúng schema/sequence |
-| Duplicate `JOB_INSTANCE_ID`/`STEP_EXECUTION_ID` | Sequence bị restore sai, incrementer sai hoặc viết tay ID | Đóng writer, đối chiếu max ID/sequence, migration có kiểm soát |
-| `BadSqlGrammarException` ở `BATCH_JOB_EXECUTION_PARAMS` | Schema 4.x nhưng runtime Batch 5.x | Chạy đúng migration 4→5, xác minh các cột `PARAMETER_NAME/TYPE/VALUE` |
-| `JobInstanceAlreadyCompleteException` | Launch lại cùng identifying parameters của instance đã hoàn tất | Xác định đó là restart hay nghiệp vụ rerun; không sửa `JOB_KEY` trực tiếp |
-| `JobExecutionAlreadyRunningException` | Đã có execution chưa kết thúc hoặc collision launch | Xác minh process còn chạy, trạng thái thực và chính sách restart |
-| `OptimisticLockingFailureException` | Hai luồng/node cập nhật cùng execution hoặc version cũ | Kiểm tra ownership, thread safety, duplicate worker/launch, transaction boundary |
-| `Cannot deserialize ExecutionContext` hoặc lỗi class | Serializer/classpath/context format khác lúc lưu | Kiểm tra version/serializer, staging test từ snapshot metadata cũ |
-| `Data too long for column EXIT_MESSAGE` | VARCHAR quá ngắn hoặc multibyte encoding | Đối chiếu schema charset, `maxVarCharLength`, chiến lược log message |
-| Job resume sai dòng sau restart | Input thay đổi, checkpoint thiếu/sai hoặc JobInstance mới | Kiểm tra nguồn snapshot, identifying params, context và reader state |
-| Job `STARTED` mãi, `END_TIME` null | Process crash hoặc tasklet dài chưa update metadata | Đối chiếu health/DB/broker/log; dùng quy trình recovery có kiểm soát |
-| Nhiều partition nhưng throughput giảm | Metadata DB/connection pool/index/DB business bị nghẽn | Đo commit latency, lock wait, index, gridSize/chunk size và worker count |
-| Dashboard cho ra ít step hơn mong đợi | Query lọc sai JobExecution ID, partition chưa start hoặc bị bỏ qua | Đối chiếu tên step, trạng thái flow và JobExecution đúng |
-| Mất lịch sử job sau dọn dữ liệu | Xóa metadata đang cần restart hoặc xóa theo timestamp thiếu điều kiện | Restore backup, đối soát business data; thiết kế retention theo JobInstance |
+| `relation "batch_job_instance" does not exist` | Script not run, wrong DB/schema/`search_path`, prefix mismatch | Verify actual DataSource, schema, migration history, and `tablePrefix` |
+| `Table '...BATCH_JOB_EXECUTION' doesn't exist` | MySQL metadata not initialized or wrong catalog | Apply compatible `schema-mysql.sql`/migration |
+| `relation "batch_job_seq" does not exist` | Missing sequence or prefix/schema mismatch | Check sequence catalog and naming/incrementer config |
+| `permission denied for sequence` | Job DB user lacks sequence privileges | DBA grants least-privilege access on schema/sequences |
+| Duplicate `JOB_INSTANCE_ID`/`STEP_EXECUTION_ID` | Sequence restored wrongly, wrong incrementer, or manual ID insert | Stop writers, compare max ID vs. sequence, run controlled migration |
+| `BadSqlGrammarException` on `BATCH_JOB_EXECUTION_PARAMS` | 4.x schema with Batch 5.x runtime | Run 4→5 migration; verify `PARAMETER_NAME/TYPE/VALUE` columns |
+| `JobInstanceAlreadyCompleteException` | Relaunching same identifying parameters of a completed instance | Decide whether this is a restart or business rerun; never edit `JOB_KEY` directly |
+| `JobExecutionAlreadyRunningException` | Unfinished execution exists or launch collision | Verify live processes, real status, and restart policy |
+| `OptimisticLockingFailureException` | Two threads/nodes updating same execution or stale version | Check ownership, thread safety, duplicate workers/launches, transaction boundaries |
+| `Cannot deserialize ExecutionContext` or class error | Serializer/classpath/context format changed since save | Check versions/serializer; test in staging on old metadata snapshot |
+| `Data too long for column EXIT_MESSAGE` | VARCHAR too short or multi-byte encoding | Check schema charset, `maxVarCharLength`, message logging strategy |
+| Job resumes at wrong line after restart | Input mutated, checkpoint missing/wrong, or new JobInstance | Check input snapshot, identifying params, context, and reader state |
+| Job stays `STARTED` with null `END_TIME` | Process crashed or long tasklet has not updated metadata | Cross-check health/DB/broker/logs; follow controlled recovery runbook |
+| Throughput drops with many partitions | Metadata DB/pool/indexes/business DB bottlenecked | Measure commit latency, lock waits, indexes, gridSize/chunk size, and workers |
+| Dashboard shows fewer steps than expected | Query filtering wrong JobExecution ID, partition not started or skipped | Verify step names, flow status, and exact JobExecution |
+| Job history lost after cleanup | Deleted metadata still needed for restart or purged by timestamp indiscriminately | Restore backup, reconcile business data; design retention by JobInstance |
 
-### 18.1. Phương pháp điều tra không phá dữ liệu
+### 18.1. Non-destructive investigation method
 
-Khi thấy một lỗi liên quan `BATCH_*`:
+When an error involving `BATCH_*` occurs:
 
-1. **Xác nhận đúng DB:** connection URL, schema/catalog, user, prefix và Spring Batch version đang chạy.
-2. **Đọc metadata:** tra `JobInstance`, `JobExecution`, các `StepExecution`, context cần thiết và log time window.
-3. **Kiểm tra hạ tầng:** schema/sequence/permission, migrations, index, transaction isolation và pool.
-4. **Xác định trạng thái nghiệp vụ:** dữ liệu đích, operation ledger/idempotency, request/reply còn trong broker.
-5. **Chọn recovery:** restart đúng JobInstance nếu hợp lệ, hoặc một quy trình rerun/compensation đã được định nghĩa.
+1. **Confirm the right DB:** connection URL, schema/catalog, user, prefix, and running Spring Batch version.
+2. **Read metadata:** inspect `JobInstance`, `JobExecution`, `StepExecution` rows, needed contexts, and log time windows.
+3. **Check infrastructure:** schema/sequences/permissions, migrations, indexes, transaction isolation, and pools.
+4. **Determine business state:** target data, operation ledger/idempotency, in-flight broker requests/replies.
+5. **Choose recovery:** restart the proper JobInstance if valid, or follow a defined rerun/compensation workflow.
 
-Không chỉnh `STATUS`, `VERSION`, `WRITE_COUNT` hay serialized context thủ công để “vượt qua lỗi” khi chưa hiểu trạng thái thực. Những trường này liên quan nhau và việc sửa lẻ thường che khuất nguyên nhân gốc.
+Never manually alter `STATUS`, `VERSION`, `WRITE_COUNT`, or serialized context to "get past an error" before understanding real state. These fields are interdependent, and isolated edits usually mask the root cause.
 
-## 19. Thực hành kiểm thử schema trong môi trường scale-out
+## 19. Practicing schema tests in a scale-out environment
 
-Các thử nghiệm dưới đây yêu cầu **database test riêng**, không chạy trên metadata production.
+The following tests require **a dedicated test database**—never run them against production metadata.
 
-### 19.1. Test khởi tạo schema mới
+### 19.1. Fresh schema initialization test
 
-Với một PostgreSQL rỗng:
+On an empty PostgreSQL instance:
 
-1. Chạy đúng schema script của Spring Batch 5.2 bằng pipeline migration.
-2. Xác minh đủ sáu bảng, ba native sequences, các PK/FK và quyền cấp ID.
-3. Launch một job nhỏ với một step để tạo `JobInstance`, `JobExecution`, `StepExecution` và context.
-4. Truy vấn các bảng và xác minh ID/FK hợp lệ; `JobRepository` không cần một thao tác insert SQL tự viết ngoài framework.
-5. Khởi chạy lại cùng identifying parameters khi instance `COMPLETED`, quan sát hành vi do Spring Batch quyết định thay vì kỳ vọng tự tạo instance khác.
+1. Run the exact Spring Batch 5.2 schema script via your migration pipeline.
+2. Verify all six tables, three native sequences, PKs/FKs, and ID allocation permissions.
+3. Launch a small single-step job to populate `JobInstance`, `JobExecution`, `StepExecution`, and context.
+4. Query the tables and verify valid IDs/FKs; `JobRepository` should require zero custom SQL inserts outside the framework.
+5. Relaunch with the same identifying parameters after the instance is `COMPLETED`; observe Spring Batch's enforced behavior rather than expecting a new instance.
 
-### 19.2. Test restart có checkpoint
+### 19.2. Checkpointed restart test
 
-Chuẩn bị file/manifest cố định 250 bản ghi, chunk size 100, reader `saveState(true)` và writer idempotent:
+Prepare a fixed file/manifest of 250 records, chunk size 100, reader `saveState(true)`, and an idempotent writer:
 
-| Giai đoạn | Thao tác | Điều cần xác minh |
+| Phase | Action | What to verify |
 | --- | --- | --- |
-| Chạy đầu | Cho một chunk thành công, một chunk lỗi | JobExecution/StepExecution trạng thái đúng, context được lưu |
-| Kiểm tra DB | Đọc `BATCH_STEP_EXECUTION_CONTEXT` và các counter | Có hàng context; không tự decode/sửa bằng tay |
-| Restart | Launch lại **cùng JobInstance** sau khi sửa lỗi | JobExecution mới và checkpoint được khôi phục theo hợp đồng |
-| Đối soát | So ID nguồn/đích và operation keys | Không bỏ sót hoặc nhân đôi business effect |
-| Kiểm tra lịch sử | Xem hai JobExecution theo JobInstance | Lần đầu lỗi, lần sau kết thúc phù hợp |
+| Initial run | Let one chunk succeed, fail the next chunk | JobExecution/StepExecution statuses are right, context is persisted |
+| DB inspection | Read `BATCH_STEP_EXECUTION_CONTEXT` and counters | Context row exists; do not manually decode/edit |
+| Restart | Relaunch **the same JobInstance** after fixing the error | New JobExecution created and checkpoint restored per contract |
+| Reconciliation | Compare source/target IDs and operation keys | No missed or duplicated business effects |
+| History check | Inspect both JobExecutions for the JobInstance | First failed, second finished as expected |
 
-Không chỉ test restart trên DB vừa xóa sạch: trường hợp đó thực chất giống chạy mới, không chứng minh schema phục hồi được state cũ.
+Never test restart only against a freshly wiped DB: that effectively tests a fresh run, not recovery of prior state.
 
-### 19.3. Test hai scheduler cùng launch
+### 19.3. Dual-scheduler concurrent launch test
 
-Dùng **hai JVM/process** cùng trỏ vào một JDBC JobRepository. Đồng thời launch job với cùng identifying parameters. Kiểm tra:
+Use **two JVMs/processes** pointing to one JDBC JobRepository. Launch the job concurrently with the same identifying parameters. Verify:
 
-- Repository không tạo hai JobInstance logic khác nhau cho cùng identity do race.
-- Trạng thái lỗi/tranh chấp được trả về có thể xử lý ở scheduler.
-- Không có hai manager vô tình chạy cùng một StepExecution mà không có ownership.
-- Không có `OptimisticLockingFailureException` bị che hoặc lặp vô hạn bằng retry mù quáng.
+- The repository does not create two distinct logical JobInstances for the same identity due to a race.
+- Returned conflict/error statuses can be handled cleanly by the scheduler.
+- Two managers do not accidentally run the same StepExecution without ownership.
+- No `OptimisticLockingFailureException` is swallowed or looped endlessly with blind retries.
 
-Thử nghiệm này đánh giá transaction isolation khi **create JobExecution**; không có nghĩa mọi business side effect sẽ được bảo vệ nếu code nghiệp vụ bỏ qua idempotency.
+This test validates transaction isolation during **JobExecution creation**; it does not mean every business side effect is safe if application code ignores idempotency.
 
-### 19.4. Test remote partitioning và metadata dùng chung
+### 19.4. Remote partitioning and shared metadata test
 
-Tạo bốn partition theo `[1,2501)`, `[2501,5001)`, `[5001,7501)`, `[7501,10001)`:
+Create four partitions `[1,2501)`, `[2501,5001)`, `[5001,7501)`, `[7501,10001)`:
 
-1. Manager tạo các `StepExecution`/`ExecutionContext` theo phạm vi.
-2. Các worker ở process riêng đọc đúng context đã được giao và commit trong local transaction.
-3. Một worker bị kill giữa chunk. Đối chiếu `BATCH_STEP_EXECUTION` và `BATCH_STEP_EXECUTION_CONTEXT` trước/sau sự cố.
-4. Restart job và chứng minh partition hoàn tất không bị xử lý lại ngoài dự kiến, partition lỗi được khôi phục đúng cận.
-5. Đối soát row-level business data; metadata counter một mình không chứng minh không có duplicate.
+1. Manager creates `StepExecution`/`ExecutionContext` per range.
+2. Workers in separate processes read their assigned context and commit in local transactions.
+3. Kill one worker mid-chunk. Compare `BATCH_STEP_EXECUTION` and `BATCH_STEP_EXECUTION_CONTEXT` before and after the crash.
+4. Restart the job and verify completed partitions are not unexpectedly reprocessed while the failed partition recovers cleanly at its boundary.
+5. Reconcile row-level business data; metadata counters alone do not prove absence of duplicates.
 
-**Lưu ý:** nếu worker và manager dùng JobRepository khác nhau, test không đo được kiến trúc remote partitioning đã thiết kế; trước hết phải xác minh cùng backend metadata/schema logic.
+**Note:** if workers and manager use separate JobRepositories, the test does not measure the intended remote partitioning architecture; verify the shared logical metadata backend first.
 
-### 19.5. Test nâng cấp schema
+### 19.5. Schema upgrade test
 
-Với bản sao metadata một môi trường Spring Batch 4.x hoặc 5.x cũ:
+Using a metadata snapshot from an older Spring Batch 4.x or 5.x environment:
 
-- Ghi nhận trạng thái job lỗi và context cần phục hồi.
-- Chạy migration DDL theo đường nâng cấp do Spring Batch cung cấp.
-- Kiểm tra bảng `BATCH_JOB_EXECUTION_PARAMS` và các sequence/constraint tương thích.
-- Dùng đúng serializer/reader class khi load context cũ; nếu cần chuyển đổi serializer, phải có kế hoạch riêng.
-- Thử restart một JobInstance lỗi từ metadata đã migration.
-- Không chỉ kiểm tra “service startup thành công”: khả năng **đọc lại và tiếp tục job cũ** mới chứng minh migration đầy đủ cho nghiệp vụ.
+- Record failed job statuses and contexts needing recovery.
+- Run DDL migrations along Spring Batch's provided upgrade path.
+- Verify `BATCH_JOB_EXECUTION_PARAMS` and compatible sequences/constraints.
+- Use compatible serializer/reader classes when loading old contexts; if changing serializers, have an explicit plan.
+- Restart a failed JobInstance from the migrated metadata.
+- Do not check only "service startup succeeded": the ability to **reload and resume old jobs** is what proves the migration works for the business.
 
-## 20. Checklist schema metadata trước production
+## 20. Pre-production metadata schema checklist
 
-- [ ] Đã chốt **Spring Batch version, database vendor và script `schema-*.sql` tương ứng**.
-- [ ] Schema có sáu bảng metadata cốt lõi và cơ chế cấp ID/sequence đúng vendor.
-- [ ] `BATCH_JOB_EXECUTION_PARAMS` theo định dạng Spring Batch 5.x, không còn giả định schema 4.x.
-- [ ] `JobInstance`, `JobExecution` và `StepExecution` được hiểu/tra cứu bằng đúng ID, FK và parameters.
-- [ ] JobRepository transaction và `isolationLevelForCreate` được kiểm thử khi nhiều node cùng launch.
-- [ ] `VERSION`/optimistic locking còn nguyên; không dùng thao tác update metadata trực tiếp để che race.
-- [ ] `ExecutionContext` có serializer/charset/LOB tương thích, không chứa secret hoặc payload quá lớn.
-- [ ] Reader/writer cần restart có state, snapshot đầu vào và identifying parameters ổn định.
-- [ ] Production dùng **một cơ chế migration có kiểm soát**, không nhiều node tự init DDL đồng thời.
-- [ ] App, DDL và DBA nhất quán về table prefix, schema/search_path và tên sequence.
-- [ ] DB user có quyền vừa đủ trên bảng và sequence; tài khoản dashboard chỉ có read privilege.
-- [ ] Các index tra cứu quan trọng được chọn qua `EXPLAIN` và tải thực, tránh index trùng.
-- [ ] Connection pool của metadata DB và business DB đủ năng lực nhưng không gây bão hòa.
-- [ ] Manager/worker phân tán cùng nhìn thấy repository phù hợp kiến trúc; không dùng H2 in-memory rời rạc.
-- [ ] Có backup/restore và chính sách archive theo **JobInstance và trạng thái restart**, không xóa bừa dữ liệu lịch sử.
-- [ ] Đã thử job crash, restart, remote partition failure và hai launch đồng thời.
-- [ ] Đã đối soát business data/idempotency; không coi `WRITE_COUNT` là chứng minh exactly-once.
-- [ ] Có giám sát job lâu, stale executions, `ROLLBACK_COUNT`, optimistic lock errors, DB latency và kích thước metadata.
+- [ ] Pinned **Spring Batch version, database vendor, and matching `schema-*.sql` script**.
+- [ ] Schema has all six core metadata tables and vendor-appropriate ID/sequence mechanisms.
+- [ ] `BATCH_JOB_EXECUTION_PARAMS` matches Spring Batch 5.x format, with no 4.x assumptions remaining.
+- [ ] `JobInstance`, `JobExecution`, and `StepExecution` are understood/queried by proper IDs, FKs, and parameters.
+- [ ] JobRepository transactions and `isolationLevelForCreate` are tested under concurrent multi-node launches.
+- [ ] `VERSION`/optimistic locking is intact; no direct metadata edits are used to mask races.
+- [ ] `ExecutionContext` has compatible serializer/charset/LOB settings and holds no secrets or oversized payloads.
+- [ ] Restartable readers/writers have stateful persistence, stable input snapshots, and stable identifying parameters.
+- [ ] Production uses **one controlled migration mechanism**, not concurrent DDL auto-init across nodes.
+- [ ] App, DDL, and DBA agree on table prefix, schema/`search_path`, and sequence names.
+- [ ] DB users have least-privilege rights on tables/sequences; dashboard accounts are read-only.
+- [ ] Critical lookup indexes are chosen via `EXPLAIN` and realistic load, avoiding duplicates.
+- [ ] Metadata DB and business DB connection pools are sized sufficiently without causing saturation.
+- [ ] Distributed manager/workers see the architecturally required repository; no isolated H2 in-memory DBs.
+- [ ] Backup/restore and archiving policies follow **JobInstance and restart status**, never deleting history blindly.
+- [ ] Tested job crashes, restarts, remote partition failures, and concurrent launches.
+- [ ] Reconciled business data/idempotency; never treating `WRITE_COUNT` as proof of exactly-once delivery.
+- [ ] Monitoring covers long-running jobs, stale executions, `ROLLBACK_COUNT`, optimistic lock errors, DB latency, and metadata growth.
 
-## 21. Tóm tắt
+## 21. Summary
 
-JDBC `JobRepository` của Spring Batch 5.2 dùng **sáu bảng metadata** để biểu diễn JobInstance, JobExecution, JobParameters, StepExecution và các ExecutionContext. **Ba sequence/incrementer** cung cấp ID; `VERSION` bảo vệ cập nhật đồng thời; context giúp checkpoint/restart. Đây là phần hạ tầng thiết yếu khi một job được chạy trên nhiều thread, partition hoặc nhiều tiến trình.
+Spring Batch 5.2's JDBC `JobRepository` uses **six metadata tables** to represent JobInstance, JobExecution, JobParameters, StepExecution, and ExecutionContexts. **Three sequences/incrementers** provide IDs; `VERSION` guards concurrent updates; contexts enable checkpoints and restarts. This is essential infrastructure whenever a job runs across multiple threads, partitions, or processes.
 
-Các bảng này lưu **lịch sử và trạng thái điều phối**, không phải journal đầy đủ của từng item hay transaction nghiệp vụ. Muốn mở rộng an toàn, phải phối hợp **schema đúng phiên bản, migration có kiểm soát, transaction/locking, input ổn định, idempotency và phép đối soát dữ liệu đích**. Khi gặp sự cố, ưu tiên đọc/điều tra metadata và nghiệp vụ trước khi thay đổi bất kỳ dữ liệu repository nào.
+These tables store **coordination history and state**, not a full journal of every item or business transaction. Safe scaling requires combining **a version-matched schema, controlled migrations, proper transactions/locking, stable inputs, idempotency, and target data reconciliation**. When incidents occur, inspect metadata and business state before modifying any repository data.
 
-### Tài liệu tham khảo chính thức
+### Official references
 
-- [Spring Batch 5.2 — Meta-Data Schema](https://docs.spring.io/spring-batch/reference/5.2/schema-appendix.html) — sáu bảng, DDL theo vendor, sequence, indexing, archiving.
-- [Spring Batch 5.2 — Configuring a JobRepository](https://docs.spring.io/spring-batch/reference/5.2/job/configuring-repository.html) — transaction, `isolationLevelForCreate`, table prefix và DataSource.
+- [Spring Batch 5.2 — Meta-Data Schema](https://docs.spring.io/spring-batch/reference/5.2/schema-appendix.html) — six tables, vendor DDL, sequences, indexing, archiving.
+- [Spring Batch 5.2 — Configuring a JobRepository](https://docs.spring.io/spring-batch/reference/5.2/job/configuring-repository.html) — transactions, `isolationLevelForCreate`, table prefix, and DataSource.
 - [Spring Batch 5.2 — Domain Language of Batch](https://docs.spring.io/spring-batch/reference/5.2/domain.html) — JobInstance, JobExecution, StepExecution, ExecutionContext.
-- [Spring Boot — Database Initialization](https://docs.spring.io/spring-boot/how-to/data-initialization.html) — `spring.batch.jdbc.initialize-schema` và migration tools.
-- [Spring Batch 5.0 — What's New](https://docs.spring.io/spring-batch/docs/5.0.2/reference/html/whatsnew.html) — thay đổi JobParameters schema và ExecutionContext serialization từ v5.
+- [Spring Boot — Database Initialization](https://docs.spring.io/spring-boot/how-to/data-initialization.html) — `spring.batch.jdbc.initialize-schema` and migration tools.
+- [Spring Batch 5.0 — What's New](https://docs.spring.io/spring-batch/docs/5.0.2/reference/html/whatsnew.html) — JobParameters schema and ExecutionContext serialization changes since v5.
 - [Spring Batch 5.2 — DefaultExecutionContextSerializer API](https://docs.spring.io/spring-batch/docs/5.2.x/api/org/springframework/batch/core/repository/dao/DefaultExecutionContextSerializer.html).

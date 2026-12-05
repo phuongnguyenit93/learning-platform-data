@@ -1,24 +1,24 @@
-# `sendAndReceive()` và `convertSendAndReceive()` trong Spring AMQP
+# `sendAndReceive()` and `convertSendAndReceive()` in Spring AMQP
 
-Trong hệ thống sử dụng RabbitMQ, phần lớn message được gửi theo kiểu *fire-and-forget*: bên gửi phát sự kiện hoặc giao việc rồi tiếp tục chạy, không chờ một giá trị trả về. Tuy nhiên, đôi khi một thành phần cần hỏi thành phần khác và nhận kết quả ngay trong luồng xử lý. **Request–reply (RPC qua message broker)** đáp ứng nhu cầu đó.
+In systems using RabbitMQ, most messages are sent in a *fire-and-forget* style: the sender emits an event or dispatches work and continues execution without waiting for a return value. Sometimes, however, one component needs to ask another component and receive a result immediately within the processing flow. **Request–reply (RPC over a message broker)** addresses that need.
 
-Spring AMQP cung cấp hai nhóm API quan trọng trên `RabbitTemplate`:
+Spring AMQP provides two key API groups on `RabbitTemplate`:
 
-- `sendAndReceive()`: gửi một `Message` đã tạo sẵn và nhận lại `Message`, cho phép làm việc trực tiếp với body, headers và metadata AMQP.
-- `convertSendAndReceive()`: nhận một đối tượng Java, sử dụng `MessageConverter` để tạo message trước khi gửi và chuyển đổi message phản hồi thành đối tượng sau khi nhận.
+- `sendAndReceive()`: sends a pre-built `Message` and receives a `Message`, giving direct control over the body, headers, and AMQP metadata.
+- `convertSendAndReceive()`: accepts a Java object, uses a `MessageConverter` to build the message before sending, and converts the reply message back into an object upon receipt.
 
-Hai API đều dùng RabbitMQ để truyền message, nhưng **lời gọi từ phía client là đồng bộ**: thread gọi sẽ chờ phản hồi hoặc hết thời gian chờ. Hiểu rõ cách tạo request, định tuyến reply, chuyển đổi dữ liệu và xử lý timeout giúp xây dựng các luồng bất đồng bộ đáng tin cậy mà không nhầm RPC với cơ chế phát sự kiện thông thường.
+Both APIs use RabbitMQ for message transport, but **the client-side call is synchronous**: the calling thread blocks until a reply arrives or the timeout expires. Understanding how requests are created, replies are routed, payloads are converted, and timeouts are handled helps you build reliable flows without mistaking RPC for ordinary event publishing.
 
-## 1. Cơ chế request–reply hoạt động thế nào?
+## 1. How Does the Request–Reply Mechanism Work?
 
-Giả sử dịch vụ Đơn hàng cần tra cứu một thông tin do dịch vụ Kho xử lý:
+Suppose the Order service needs to look up information handled by the Inventory service:
 
-1. Client gửi request đến một exchange, kèm routing key để broker chuyển đến request queue.
-2. RabbitMQ chuyển message cho consumer đang lắng nghe queue.
-3. Consumer xử lý và phát message phản hồi đến địa chỉ reply mà request chỉ định.
-4. `RabbitTemplate` nhận reply, ghép với lời gọi đang chờ và trả kết quả cho client.
+1. The client sends a request to an exchange with a routing key so the broker routes it to the request queue.
+2. RabbitMQ delivers the message to a consumer listening on that queue.
+3. The consumer processes it and publishes a reply message to the reply address specified by the request.
+4. `RabbitTemplate` receives the reply, matches it to the waiting call, and returns the result to the client.
 
-`replyTo` chỉ ra nơi gửi phản hồi; `correlationId` giúp đối chiếu reply với request tương ứng. Với RPC tiêu chuẩn, **`RabbitTemplate` quản lý thông tin reply và tương quan này**. Ứng dụng không cần tự tạo một queue phản hồi riêng cho từng lời gọi.
+`replyTo` indicates where to send the response; `correlationId` matches the reply to the corresponding request. For standard RPC, **`RabbitTemplate` manages this reply address and correlation metadata**. The application does not need to create a separate reply queue for each individual call.
 
 ```mermaid
 sequenceDiagram
@@ -27,29 +27,29 @@ sequenceDiagram
     participant Q as Request Queue
     participant W as @RabbitListener
     C->>X: Request (routing key, replyTo, correlation)
-    X->>Q: Định tuyến request
-    Q->>W: Giao request
-    W->>W: Xử lý nghiệp vụ
-    W-->>C: Reply qua RabbitMQ (khớp correlation)
-    Note over C: Thread gọi chờ đến khi có reply hoặc timeout
+    X->>Q: Route request
+    Q->>W: Deliver request
+    W->>W: Process business logic
+    W-->>C: Reply via RabbitMQ (matching correlation)
+    Note over C: Calling thread waits until reply or timeout
 ```
 
-RabbitMQ hỗ trợ cơ chế *direct reply-to*, thường được `RabbitTemplate` sử dụng khi broker và cấu hình cho phép. Cơ chế này tối ưu việc nhận phản hồi mà không phải tạo một reply queue vật lý cho mỗi yêu cầu. Nếu ứng dụng dùng reply queue cố định, cần cấu hình listener cho queue ấy và xử lý tương quan phù hợp.
+RabbitMQ supports *direct reply-to*, which `RabbitTemplate` typically uses when the broker and configuration allow it. This mechanism optimizes receiving replies without creating a physical reply queue per request. If an application uses a fixed reply queue, you need to configure a listener for that queue and handle correlation accordingly.
 
-**Phân biệt hai tính chất:** việc truyền request và reply qua RabbitMQ là trao đổi message; riêng phương thức `sendAndReceive()` hoặc `convertSendAndReceive()` vẫn chặn thread của caller cho đến khi hoàn tất. Vì vậy, RPC qua broker không tự biến đoạn code gọi thành bất đồng bộ.
+**Distinguish two properties:** transmitting the request and reply over RabbitMQ is message exchange; `sendAndReceive()` and `convertSendAndReceive()` themselves still block the caller's thread until completion. Therefore, RPC over a broker does not automatically make the calling code asynchronous.
 
-## 2. So sánh hai API
+## 2. Comparing the Two APIs
 
-| Tiêu chí | `sendAndReceive()` | `convertSendAndReceive()` |
+| Criterion | `sendAndReceive()` | `convertSendAndReceive()` |
 |---|---|---|
-| Dữ liệu đầu vào | `org.springframework.amqp.core.Message` | Một đối tượng Java (`Object`) |
-| Dữ liệu trả về | `Message` hoặc `null` | `Object` hoặc `null` |
-| Chuyển đổi payload | Caller tự chuẩn bị và đọc byte array | `MessageConverter` chuyển đổi khi gửi và nhận |
-| Kiểm soát metadata | Trực tiếp qua `MessageProperties` | Có thể dùng overload với `MessagePostProcessor` hoặc cấu hình converter |
-| Thường dùng khi | Cần thao tác bytes, content type, headers, hoặc giao thức tùy biến | Gửi String/DTO, nghiệp vụ ưu tiên dữ liệu Java |
-| Thời gian chờ reply | Cấu hình trên `RabbitTemplate` | Cùng cấu hình trên `RabbitTemplate` |
+| Input data | `org.springframework.amqp.core.Message` | A Java object (`Object`) |
+| Return data | `Message` or `null` | `Object` or `null` |
+| Payload conversion | Caller builds and reads the byte array manually | `MessageConverter` converts on send and receive |
+| Metadata control | Directly via `MessageProperties` | Possible via overloads taking `MessagePostProcessor` or converter config |
+| Typically used when | You need to manipulate bytes, content type, headers, or custom protocols | Sending Strings/DTOs where business logic prefers Java objects |
+| Reply timeout | Configured on `RabbitTemplate` | Same configuration on `RabbitTemplate` |
 
-Những overload tiêu biểu:
+Representative overloads:
 
 ```java
 Message sendAndReceive(String exchange, String routingKey, Message request);
@@ -57,17 +57,17 @@ Message sendAndReceive(String exchange, String routingKey, Message request);
 Object convertSendAndReceive(String exchange, String routingKey, Object request);
 ```
 
-Ngoài ra còn có overload không truyền exchange/routing key, dùng cấu hình mặc định của template. Trong hệ thống có nhiều exchange, nên truyền exchange và routing key rõ ràng để dễ kiểm soát định tuyến.
+There are also overloads that omit the exchange/routing key and use the template's default configuration. In systems with multiple exchanges, pass the exchange and routing key explicitly to keep routing easy to control.
 
-Tên `convertSendAndReceive()` không có nghĩa là chuyển đổi bất đồng bộ; từ *convert* chỉ việc tuần tự hóa và giải tuần tự hóa payload thông qua message converter.
+The name `convertSendAndReceive()` does not imply asynchronous conversion; *convert* refers to serializing and deserializing the payload through a message converter.
 
-## 3. Ví dụ hoàn chỉnh với Spring Boot và RabbitMQ
+## 3. Complete Example with Spring Boot and RabbitMQ
 
-Ví dụ dùng một RPC endpoint tên `echo`: client gửi chuỗi; worker trả lại chuỗi có tiền tố `"Đã nhận: "`. Hai cách gọi bên dưới cùng sử dụng một exchange, queue và consumer.
+This example uses an RPC endpoint named `echo`: the client sends a string; the worker returns the string prefixed with `"Received: "`. Both calling styles below share the same exchange, queue, and consumer.
 
-### 3.1. Khai báo dependency và kết nối
+### 3.1. Declaring Dependencies and Connection Settings
 
-Với ứng dụng Spring Boot sử dụng Gradle:
+For a Spring Boot application using Gradle:
 
 ```groovy
 dependencies {
@@ -75,7 +75,7 @@ dependencies {
 }
 ```
 
-Ví dụ `application.yml` khi RabbitMQ chạy trên máy phát triển:
+Example `application.yml` when RabbitMQ runs on your development machine:
 
 ```yaml
 spring:
@@ -86,9 +86,9 @@ spring:
     password: guest
 ```
 
-Tài khoản `guest/guest` trong ví dụ chỉ phù hợp môi trường RabbitMQ cục bộ có cấu hình mặc định. Trong môi trường triển khai thực tế, sử dụng tài khoản riêng, cấu hình bảo mật và thông tin kết nối theo môi trường.
+The `guest/guest` account in this example is only suitable for a local RabbitMQ instance with default settings. In real deployment environments, use dedicated credentials, security settings, and environment-specific connection details.
 
-### 3.2. Tạo exchange, queue và binding
+### 3.2. Creating the Exchange, Queue, and Binding
 
 ```java
 import org.springframework.amqp.core.Binding;
@@ -128,9 +128,9 @@ public class RpcTopologyConfig {
 }
 ```
 
-Ở đây, exchange kiểu `direct` so khớp routing key chính xác. Message được gửi đến `demo.rpc.exchange` với routing key `demo.rpc.echo` sẽ đến queue `demo.rpc.requests`. Queue được khai báo durable để metadata của queue tồn tại qua lần khởi động lại broker; độ bền của từng message còn phụ thuộc chế độ lưu trữ và cấu hình liên quan.
+Here, a `direct` exchange performs exact routing-key matching. Messages sent to `demo.rpc.exchange` with routing key `demo.rpc.echo` arrive at `demo.rpc.requests`. The queue is declared durable so queue metadata survives broker restarts; durability of individual messages also depends on delivery mode and related configuration.
 
-### 3.3. Consumer nhận request và trả reply
+### 3.3. Consumer Receiving Requests and Returning Replies
 
 ```java
 import org.springframework.amqp.rabbit.annotation.RabbitListener;
@@ -141,14 +141,14 @@ public class EchoRpcListener {
 
     @RabbitListener(queues = RpcTopologyConfig.REQUEST_QUEUE)
     public String echo(String request) {
-        return "Đã nhận: " + request;
+        return "Received: " + request;
     }
 }
 ```
 
-Với `@RabbitListener`, giá trị return từ method được Spring AMQP chuyển thành reply khi request có địa chỉ phản hồi phù hợp. Không cần viết `RabbitTemplate.convertAndSend()` trong listener chỉ để trả kết quả cho caller. Nếu listener ném exception, không thể mặc định kỳ vọng client sẽ nhận được một phản hồi nghiệp vụ; cần xử lý lỗi và chính sách reply riêng.
+With `@RabbitListener`, Spring AMQP turns the method's return value into a reply when the request has an appropriate reply address. You do not need to call `RabbitTemplate.convertAndSend()` inside the listener just to send the result back to the caller. If the listener throws an exception, you cannot assume by default that the client will receive a business reply; error handling and reply policies must be configured explicitly.
 
-### 3.4. Cách 1 — `sendAndReceive()` với `Message`
+### 3.4. Approach 1 — `sendAndReceive()` with `Message`
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -183,7 +183,7 @@ public class EchoRpcClient {
         );
 
         if (reply == null) {
-            throw new IllegalStateException("Không nhận được RPC reply trong thời gian chờ");
+            throw new IllegalStateException("Did not receive an RPC reply within the timeout");
         }
 
         return new String(reply.getBody(), StandardCharsets.UTF_8);
@@ -191,18 +191,18 @@ public class EchoRpcClient {
 }
 ```
 
-**Điểm cần hiểu:**
+**Key points to understand:**
 
-- `Message` gồm `byte[] body` và `MessageProperties`. Caller tự chuyển String sang UTF-8 và giải mã body của reply.
-- `contentType` báo loại payload; `contentEncoding` mô tả cách mã hóa ký tự. Header `source` minh họa cách đính kèm metadata nghiệp vụ.
-- `RabbitTemplate` bổ sung và quản lý metadata cần thiết cho lời gọi RPC. Tránh tự đặt hoặc ghi đè `replyTo`, `correlationId` nếu chưa có yêu cầu thiết kế và cấu hình reply queue rõ ràng.
-- Khi nhận `null`, caller biết chưa có reply hợp lệ trong thời gian chờ, **không thể kết luận chắc chắn worker chưa xử lý request**.
+- `Message` consists of `byte[] body` and `MessageProperties`. The caller encodes the String to UTF-8 and decodes the reply body manually.
+- `contentType` indicates the payload type; `contentEncoding` describes the character encoding. The `source` header illustrates attaching business metadata.
+- `RabbitTemplate` populates and manages the metadata needed for the RPC call. Avoid manually setting or overwriting `replyTo` or `correlationId` unless you have an explicit design and reply-queue configuration.
+- When `null` is returned, the caller knows no valid reply arrived within the timeout, **not that the worker definitely did not process the request**.
 
-Trong các ứng dụng phải trao đổi payload nhị phân, thông điệp có cấu trúc phi chuẩn hoặc cần đọc header phản hồi, cách làm với `Message` cho phép kiểm soát trực tiếp hơn.
+In applications that exchange binary payloads, non-standard message formats, or need to inspect reply headers, working directly with `Message` offers tighter control.
 
-### 3.5. Cách 2 — `convertSendAndReceive()` với dữ liệu Java
+### 3.5. Approach 2 — `convertSendAndReceive()` with Java Objects
 
-Có thể thêm method sau vào chính `EchoRpcClient`:
+You can add the following method to the same `EchoRpcClient`:
 
 ```java
 public String echoConverted(String text) {
@@ -213,31 +213,31 @@ public String echoConverted(String text) {
     );
 
     if (reply == null) {
-        throw new IllegalStateException("RPC hết thời gian chờ phản hồi");
+        throw new IllegalStateException("RPC reply timed out");
     }
     if (!(reply instanceof String)) {
         throw new IllegalStateException(
-                "Kiểu phản hồi không mong đợi: " + reply.getClass().getName()
+                "Unexpected reply type: " + reply.getClass().getName()
         );
     }
     return (String) reply;
 }
 ```
 
-Với `SimpleMessageConverter` mặc định, String thường được biến thành message văn bản; reply văn bản được chuyển về String. Vì thế đoạn code không cần tạo `MessageProperties` hay đọc `byte[]` thủ công.
+With the default `SimpleMessageConverter`, a `String` is typically turned into a text message, and a text reply is converted back into a `String`. As a result, the code does not need to manually build `MessageProperties` or read `byte[]`.
 
-Ví dụ kết quả khi gọi:
+Example results when invoked:
 
 ```text
-echoRaw("xin chào")       -> "Đã nhận: xin chào"
-echoConverted("xin chào") -> "Đã nhận: xin chào"
+echoRaw("hello")       -> "Received: hello"
+echoConverted("hello") -> "Received: hello"
 ```
 
-Hai method trả cùng kết quả, nhưng hợp đồng làm việc khác nhau: `echoRaw()` biết cấu trúc AMQP message, còn `echoConverted()` sử dụng dữ liệu Java thông qua converter.
+Both methods return the same output, but their working contracts differ: `echoRaw()` works directly with AMQP message structure, whereas `echoConverted()` works with Java objects via a converter.
 
-## 4. MessageConverter quyết định kiểu dữ liệu nhận về
+## 4. MessageConverter Determines the Received Data Type
 
-`convertSendAndReceive()` thực hiện hai lần chuyển đổi:
+`convertSendAndReceive()` performs two conversions:
 
 ```text
 Java request
@@ -246,16 +246,16 @@ Java request
     -- MessageConverter.fromMessage() --> Java reply
 ```
 
-Một số điểm cần lưu ý:
+Key considerations:
 
-| Payload | Cách tiếp cận |
+| Payload | Approach |
 |---|---|
-| `String` | `SimpleMessageConverter` thường đủ cho nội dung văn bản |
-| `byte[]` | Có thể gửi trực tiếp, nhưng phải thống nhất encoding và nội dung |
-| DTO/record Java | Nên dùng JSON converter tương thích với phiên bản Spring AMQP và cấu hình của cả hai phía |
-| Dữ liệu nhị phân hoặc schema đặc thù | Cân nhắc `Message` trực tiếp, converter riêng, hoặc định dạng có schema |
+| `String` | `SimpleMessageConverter` is usually sufficient for text content |
+| `byte[]` | Can be sent directly, but both sides must agree on encoding and content |
+| Java DTO/record | Prefer a JSON converter compatible with your Spring AMQP version and configured on both sides |
+| Binary data or specialized schemas | Consider raw `Message`, a custom converter, or a schema-backed format |
 
-Ví dụ hợp đồng dữ liệu cho một RPC nghiệp vụ:
+Example data contract for a business RPC:
 
 ```java
 public record StockRequest(String productId, int quantity) {}
@@ -263,98 +263,98 @@ public record StockRequest(String productId, int quantity) {}
 public record StockReply(String productId, boolean available) {}
 ```
 
-Nếu client gửi `StockRequest` bằng `convertSendAndReceive()` và listener trả `StockReply`, cả bên gửi lẫn bên nhận phải thống nhất định dạng (ví dụ JSON), cách map type và cấu hình `MessageConverter`. Trong Spring Boot, có thể khai báo bean converter phù hợp phiên bản đang dùng rồi bảo đảm template và listener container đều sử dụng converter ấy.
+If the client sends `StockRequest` via `convertSendAndReceive()` and the listener returns `StockReply`, both sender and receiver must agree on the format (e.g., JSON), type mapping, and `MessageConverter` configuration. In Spring Boot, you can declare an appropriate converter bean for your Spring AMQP version and ensure both the template and listener container use that converter.
 
-**Không nên giả định** rằng chỉ cần truyền một DTO là `SimpleMessageConverter` sẽ tự chuyển nó thành JSON hoặc luôn khôi phục đúng class mong muốn. Với converter mặc định, khả năng hỗ trợ phụ thuộc kiểu đối tượng và content type; Java serialization không phải lựa chọn mặc định tốt cho giao tiếp giữa các dịch vụ vì tính tương thích và rủi ro bảo mật. Với JSON, kiểm soát type mapping hoặc danh sách package được tin cậy, đồng thời xem xét cách trả về kiểu tổng quát (ví dụ `Map`) khi thiếu metadata kiểu.
+**Do not assume** that simply passing a DTO causes `SimpleMessageConverter` to serialize it as JSON or reliably reconstruct the expected class. With the default converter, support depends on object type and content type; Java serialization is not a good default for cross-service communication due to compatibility and security risks. With JSON, control type mapping or trusted packages, and account for generic fallback types (such as `Map`) when type metadata is absent.
 
-Khi cần phản hồi kiểu generic như `List<StockReply>`, có thể tìm hiểu `convertSendAndReceiveAsType()` cùng một `SmartMessageConverter` hỗ trợ thông tin kiểu. Với code nghiệp vụ đơn giản, giữ payload và contract rõ ràng thường dễ vận hành hơn.
+When you need a generic return type like `List<StockReply>`, look into `convertSendAndReceiveAsType()` paired with a `SmartMessageConverter` that supports type information. For simple business code, keeping payloads and contracts straightforward is usually easier to operate.
 
-## 5. Timeout, lỗi và tính đúng đắn của RPC
+## 5. Timeouts, Errors, and RPC Correctness
 
-### 5.1. Thời gian chờ phản hồi
+### 5.1. Reply Timeout
 
-`RabbitTemplate` có thuộc tính `replyTimeout` tính bằng **mili giây**; giá trị mặc định thường là **5.000 ms**. Có thể điều chỉnh khi cấu hình template:
+`RabbitTemplate` has a `replyTimeout` property measured in **milliseconds**; the default is typically **5,000 ms**. It can be adjusted when configuring the template:
 
 ```java
 RabbitTemplate template = new RabbitTemplate(connectionFactory);
-template.setReplyTimeout(10_000); // 10 giây
+template.setReplyTimeout(10_000); // 10 seconds
 ```
 
-Đây là minh họa khi tự tạo template; trong ứng dụng Spring Boot nên cấu hình trực tiếp trên bean `RabbitTemplate` thực sự được client sử dụng. Đừng vô tình tạo một template mới rồi thay đổi timeout trên bean không được gọi đến.
+This illustrates creating a template manually; in a Spring Boot application, configure the actual `RabbitTemplate` bean used by the client. Do not accidentally instantiate a separate template and change the timeout on a bean that is never called.
 
-Khi hết hạn, API đồng bộ trả `null` nếu không nhận được phản hồi. Những nguyên nhân thường gặp gồm:
+When the timeout expires, the synchronous API returns `null` if no reply has arrived. Common causes include:
 
-- Routing key hoặc binding sai, request không vào đúng queue.
-- Chưa có consumer, consumer bị lỗi hoặc xử lý lâu hơn thời gian chờ.
-- Consumer xử lý xong nhưng không gửi reply, hoặc reply bị mất/đến quá muộn.
-- Hệ thống quá tải, độ trễ mạng hoặc broker làm tăng tổng thời gian đi và về.
+- Incorrect routing key or binding so the request never reaches the right queue.
+- No active consumer, a failing consumer, or processing taking longer than the timeout.
+- The consumer finished processing without sending a reply, or the reply was lost/arrived too late.
+- System overload, network latency, or broker delays increasing round-trip time.
 
-Timeout khác với lỗi kết nối: thao tác AMQP có thể ném exception khi không thể giao tiếp hoặc publish hợp lệ. Caller cần xử lý cả kết quả `null` **và** ngoại lệ, đồng thời có thể đặt giới hạn thời gian ở lớp nghiệp vụ.
+A timeout differs from a connection error: AMQP operations may throw an exception when communication or valid publishing fails. Callers must handle both a `null` return **and** exceptions, and should also enforce deadlines at the business layer.
 
-### 5.2. Timeout không có nghĩa request đã thất bại
+### 5.2. A Timeout Does Not Mean the Request Failed
 
-Giả sử client đợi 3 giây, nhưng worker hoàn thành thao tác ghi dữ liệu sau 4 giây. Client thấy timeout, trong khi thao tác vẫn có thể đã thành công. Nếu client gửi lại cùng yêu cầu một cách mù quáng, có nguy cơ thực thi nghiệp vụ hai lần.
+Suppose the client waits 3 seconds, while the worker finishes a write operation after 4 seconds. The client sees a timeout, even though the operation may have succeeded. If the client blindly resends the same request, it risks executing the business operation twice.
 
-Với các tác vụ thay đổi trạng thái (tạo đơn, trừ tiền, cấp phát hàng), nên:
+For state-mutating operations (creating orders, debiting funds, allocating inventory), you should:
 
-1. Gửi một `businessRequestId` ổn định trong payload/header để nhận biết thao tác nghiệp vụ.
-2. Thiết kế consumer **idempotent**, tức xử lý lặp cùng yêu cầu không làm lặp tác động.
-3. Quy định rõ chính sách retry, backoff và giới hạn số lần thử.
-4. Có cách tra cứu trạng thái kết quả sau timeout khi nghiệp vụ yêu cầu tính chính xác cao.
+1. Include a stable `businessRequestId` in the payload/header to identify the business operation.
+2. Design the consumer to be **idempotent**, so reprocessing the same request does not duplicate side effects.
+3. Explicitly define retry policies, backoff, and maximum attempt limits.
+4. Provide a way to query the outcome after a timeout when high accuracy is required.
 
-`correlationId` của giao thức dùng ghép reply với request; nó không tự thay thế khóa idempotency nghiệp vụ.
+The protocol-level `correlationId` matches replies to requests; it does not replace a business idempotency key.
 
-### 5.3. Phân biệt xác nhận publish, ack và reply
+### 5.3. Distinguishing Publish Confirms, Consumer Acks, and Replies
 
-| Cơ chế | Xác nhận điều gì? | Không bảo đảm điều gì? |
+| Mechanism | What Does It Confirm? | What Does It Not Guarantee? |
 |---|---|---|
-| Publisher confirm | Broker đã xử lý publish theo cơ chế confirm | Consumer đã hoàn thành nghiệp vụ |
-| Consumer ack | Consumer xác nhận việc nhận/xử lý message theo chính sách ack | Caller chắc chắn đã nhận được RPC reply |
-| RPC reply | Caller đã nhận một message phản hồi tương ứng | Mọi side effect liên quan đều đúng nếu ứng dụng không xác định contract |
+| Publisher confirm | Broker processed the publish under the confirm mechanism | That the consumer completed business processing |
+| Consumer ack | Consumer acknowledged receipt/processing per its ack policy | That the caller definitely received the RPC reply |
+| RPC reply | Caller received a matching reply message | That all related side effects are valid unless the application defines a clear contract |
 
-Vì vậy, publisher confirm, consumer ack và RPC reply phục vụ những mục đích khác nhau. Một lời gọi `convertSendAndReceive()` trả kết quả không thay thế việc định nghĩa rõ thành công/thất bại ở mức nghiệp vụ.
+Thus, publisher confirms, consumer acks, and RPC replies serve different purposes. A `convertSendAndReceive()` call returning a result does not substitute for defining business-level success and failure semantics.
 
-### 5.4. Retry, dead-letter và thông báo lỗi
+### 5.4. Retries, Dead-Lettering, and Error Reporting
 
-Nếu consumer gặp lỗi, có thể cấu hình retry với backoff, đưa message vượt quá giới hạn retry vào dead-letter exchange/queue để điều tra. Tuy nhiên, quá trình retry trên worker có thể kéo dài vượt `replyTimeout` của caller. Hai chính sách này phải được thiết kế cùng nhau.
+If a consumer encounters an error, you can configure retries with backoff and route messages exceeding the retry limit to a dead-letter exchange/queue for investigation. However, worker-side retries may take longer than the caller's `replyTimeout`. Both policies must be designed together.
 
-Với lỗi nghiệp vụ dự kiến (ví dụ `PRODUCT_NOT_FOUND`), một phương án là trả một reply có cấu trúc:
+For expected business errors (such as `PRODUCT_NOT_FOUND`), one option is returning a structured reply:
 
 ```json
 {
   "requestId": "req-123",
   "success": false,
   "errorCode": "PRODUCT_NOT_FOUND",
-  "message": "Không tìm thấy sản phẩm"
+  "message": "Product not found"
 }
 ```
 
-Phản hồi kiểu này giúp client phân biệt lỗi nghiệp vụ đã xử lý với timeout vận chuyển. Không nên mặc định coi mọi exception trong `@RabbitListener` là một reply JSON hoặc Java exception được tự động gửi về client.
+This style of response lets the client distinguish a handled business error from a transport timeout. Do not assume every exception thrown inside `@RabbitListener` automatically becomes a JSON reply or a Java exception forwarded to the client.
 
-## 6. Vận hành request–reply ổn định
+## 6. Running Request–Reply Reliably in Production
 
-**Định tuyến:** kiểm tra exchange, queue, binding, routing key và số consumer. Nếu request không được định tuyến, client thường chỉ thấy hết timeout; các cơ chế mandatory/returned-message và publisher confirm giúp phát hiện một số tình huống publish không đến đích, tùy cấu hình.
+**Routing:** verify exchanges, queues, bindings, routing keys, and consumer counts. If a request is unroutable, the client typically only observes a timeout; mandatory/returned-message handling and publisher confirms help detect some unrouted publishes, depending on configuration.
 
-**Quan sát:** ghi log `businessRequestId`, correlation identifier khi phù hợp, routing key, thời điểm bắt đầu/kết thúc và kết quả. Theo dõi độ trễ RPC, tỷ lệ timeout, queue depth, message chưa ack và số consumer; không đưa thông tin nhạy cảm vào log.
+**Observability:** log `businessRequestId`, correlation identifiers where appropriate, routing key, start/end timestamps, and outcome. Track RPC latency, timeout rate, queue depth, unacked messages, and consumer count; keep sensitive data out of logs.
 
-**Tài nguyên:** mỗi lời gọi đồng bộ giữ một thread chờ. Nếu có hàng nghìn request song song, có thể cạn thread hoặc làm tăng thời gian phản hồi của API. Giới hạn concurrency, cấu hình timeout hợp lý và cân nhắc `AsyncRabbitTemplate` hoặc mô hình event-driven nếu không bắt buộc chờ kết quả ngay.
+**Resources:** each synchronous call holds a waiting thread. Thousands of concurrent requests can exhaust threads or degrade API response times. Cap concurrency, set reasonable timeouts, and consider `AsyncRabbitTemplate` or an event-driven model when waiting immediately for a result is unnecessary.
 
-**Độ tin cậy:** direct reply-to tối ưu phản hồi ngắn hạn, không phải nơi lưu reply bền vững để truy xuất sau nhiều giờ. Nếu cần lưu kết quả dài hạn, báo trạng thái từng bước, hoặc một workflow chạy lâu, nên lưu trạng thái nghiệp vụ và phát event thay vì giữ RPC call mở.
+**Reliability:** direct reply-to is optimized for short-lived responses, not as durable storage for replies retrieved hours later. If you need long-term result storage, step-by-step status updates, or a long-running workflow, persist business state and emit events instead of holding an RPC call open.
 
-**Hợp đồng dữ liệu:** thống nhất version của payload, content type, encoding, JSON type mapping, mã lỗi và ngữ nghĩa idempotency. Test cả trường hợp thành công, consumer không chạy, reply chậm, message không được định tuyến và consumer xử lý trùng.
+**Data contract:** align on payload versioning, content type, encoding, JSON type mapping, error codes, and idempotency semantics. Test success paths, stopped consumers, slow replies, unroutable messages, and duplicate deliveries.
 
-## 7. Khi nào chọn phương thức nào?
+## 7. When to Choose Which Method?
 
-- Chọn **`sendAndReceive()`** khi phải kiểm soát message ở mức thấp: tự tạo body, cấu hình header, đọc metadata phản hồi, làm việc với định dạng nhị phân hay giao thức tích hợp đặc biệt.
-- Chọn **`convertSendAndReceive()`** khi yêu cầu và phản hồi có thể biểu diễn rõ bằng String hoặc DTO, và hai đầu đã thống nhất `MessageConverter`. Đây thường là lựa chọn ngắn gọn hơn cho RPC nghiệp vụ.
-- Cân nhắc **không dùng RPC đồng bộ** cho công việc lâu, có nhiều bước hoặc không cần kết quả ngay. Gửi command/event, trả mã công việc và cập nhật kết quả sau sẽ phù hợp hơn trong nhiều hệ thống bất đồng bộ.
+- Choose **`sendAndReceive()`** when you need low-level message control: building the body manually, setting headers, reading reply metadata, or working with binary payloads or custom integration protocols.
+- Choose **`convertSendAndReceive()`** when requests and replies map cleanly to Strings or DTOs and both sides share a `MessageConverter`. This is usually the more concise choice for business RPCs.
+- Consider **avoiding synchronous RPC** for long-running, multi-step work or when an immediate result is not required. Sending commands/events, returning a job ID, and updating results later fits better in many asynchronous architectures.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. Vì sao gọi `convertSendAndReceive()` vẫn có thể làm nghẽn thread HTTP của ứng dụng?
-2. Sự khác nhau giữa `Message` và đối tượng Java trước/sau khi chuyển đổi là gì?
-3. Vì sao một request bị timeout vẫn có thể đã thay đổi dữ liệu ở consumer?
-4. `correlationId` và `businessRequestId` giải quyết hai vấn đề khác nhau thế nào?
-5. Tại sao cần phân biệt publisher confirm, consumer ack và RPC reply?
+1. Why can calling `convertSendAndReceive()` still block an application's HTTP threads?
+2. What is the difference between a `Message` and a Java object before and after conversion?
+3. Why might a timed-out request still have modified data on the consumer side?
+4. How do `correlationId` and `businessRequestId` solve two different problems?
+5. Why is it important to distinguish publisher confirms, consumer acks, and RPC replies?
 
-**Ghi nhớ:** cả hai API đều dùng cơ chế request–reply của Spring AMQP và trả `null` khi quá thời gian chờ phản hồi. Điểm khác nhau cốt lõi là **mức trừu tượng của payload**: `sendAndReceive()` xử lý trực tiếp `Message`, còn `convertSendAndReceive()` dùng `MessageConverter` để giao tiếp bằng các đối tượng Java.
+**Remember:** both APIs use Spring AMQP's request–reply mechanism and return `null` when the reply timeout expires. The core difference is the **payload abstraction level**: `sendAndReceive()` works directly with `Message`, while `convertSendAndReceive()` uses a `MessageConverter` to communicate using Java objects.

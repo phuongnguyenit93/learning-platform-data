@@ -1,62 +1,62 @@
-# Kho dữ liệu thật trong môi trường kiểm thử khi hành vi truy vấn ảnh hưởng quyền
+# Real Data Stores in Test Environments When Query Behavior Affects Permissions
 
-Không phải mọi quyết định phân quyền đều được xác định chỉ bởi role hay authority trong `SecurityContext`. Ở nhiều ứng dụng, một người dùng có quyền chung `DOC_READ` nhưng chỉ được xem tài liệu **do chính họ sở hữu**, thuộc **tenant mà họ còn là thành viên**, chưa bị xóa mềm và có trạng thái cho phép truy cập. Khi đó **kết quả truy vấn cơ sở dữ liệu** trở thành một phần của hàng rào bảo mật.
+Not every authorization decision is determined solely by roles or authorities in the `SecurityContext`. In many applications, a user holds a broad `DOC_READ` authority yet may only view documents **they own**, belonging to a **tenant where they are still an active member**, not soft-deleted, and in an accessible state. In such cases, **database query results** become part of the security boundary.
 
-Nếu test mock repository để luôn trả một tài liệu hợp lệ, test có thể xanh ngay cả khi câu truy vấn production đã quên điều kiện `tenant_id`, bỏ qua `owner_username` hoặc đọc cả bản ghi `deleted = true`. Muốn kiểm chứng đúng ranh giới bảo mật theo dữ liệu, cần một **kho dữ liệu thực sự hoạt động trong môi trường test**, schema có constraints và dialect gần với production, các hàng dữ liệu đối chứng được cô lập giữa các bài test.
+If tests mock the repository to always return a valid document, tests can pass even when the production query omitted the `tenant_id` filter, skipped `owner_username`, or returned `deleted = true` rows. To properly verify data-driven security boundaries, you need a **real working data store in the test environment**, a schema with constraints and dialect close to production, and contrasting rows isolated across tests.
 
-Bài thuộc chương **Dữ liệu và cô lập** của module `SPRING_SECURITY_TESTING`. Trong phạm vi kiểm chứng xác thực, phân quyền và HTTP security trên Servlet/Reactive, ta sẽ dùng `MockMvc`, Spring Security filter chain thật, Spring Data JPA và PostgreSQL chạy qua Testcontainers để chứng minh quyết định cho phép/từ chối được tạo từ **truy vấn thật**. Bài cũng nêu khi nào dùng `@WithMockUser` hoặc JWT/OAuth2/OIDC giả lập, giới hạn của rollback, cache, dữ liệu seed và cách chuyển nguyên tắc này sang `WebTestClient` với R2DBC.
+This lesson belongs to the **Data and Isolation** chapter of the `SPRING_SECURITY_TESTING` module. Within the scope of verifying authentication, authorization, and HTTP security on Servlet/Reactive, we will use `MockMvc`, a real Spring Security filter chain, Spring Data JPA, and PostgreSQL running via Testcontainers to prove allow/deny decisions come from **real queries**. The lesson also covers when to use `@WithMockUser` or mock JWT/OAuth2/OIDC, limits of rollback, caching, seed data, and how to translate these principles to `WebTestClient` with R2DBC.
 
-> **Mục tiêu:** Không chỉ assert HTTP 200, 403 hoặc 404. Cần biết người dùng nào đã được xác thực, quyền thô của họ là gì, **dữ liệu nào trong DB khiến họ được phép hoặc bị từ chối**, và liệu truy vấn thực tế có thể làm lộ tài nguyên của chủ sở hữu/tenant khác hay không.
+> **Goal:** Do not stop at asserting HTTP 200, 403, or 404. Know which user was authenticated, what coarse authorities they hold, **which DB data caused them to be allowed or denied**, and whether the real query could leak another owner's or tenant's resources.
 
-## 1. Vì sao kho dữ liệu là một phần của chính sách bảo mật?
+## 1. Why Is the Data Store Part of the Security Policy?
 
-Giả sử hệ thống quản lý tài liệu có các quy tắc:
+Suppose a document management system has these rules:
 
-1. Endpoint `GET /api/documents/{id}` yêu cầu authority `DOC_READ`.
-2. Người dùng chỉ được xem tài liệu khi `documents.owner_username` bằng username đã xác thực.
-3. Người dùng phải là thành viên **đang hoạt động** của tenant chứa tài liệu, với quyền đọc tại tenant đó.
-4. Tài liệu `deleted = true` không được trả ra, dù chủ sở hữu và tenant đều khớp.
-5. Một bản ghi bị từ chối theo điều kiện dữ liệu trả **404** theo hợp đồng API minh họa, để không tiết lộ rằng tài liệu của tenant khác có tồn tại. Thiếu authority thô trả **403**; chưa đăng nhập trả **401** với HTTP Basic entry point của ví dụ.
+1. Endpoint `GET /api/documents/{id}` requires authority `DOC_READ`.
+2. Users may only view documents where `documents.owner_username` equals the authenticated username.
+3. Users must be an **active** member of the tenant holding the document, with read permission in that tenant.
+4. Documents with `deleted = true` must never be returned, even when owner and tenant match.
+5. A record denied by data conditions returns **404** per the illustrative API contract, avoiding disclosure that another tenant's document exists. Missing the coarse authority returns **403**; unauthenticated returns **401** under the example's HTTP Basic entry point.
 
 ```mermaid
 flowchart TD
-    A["GET /api/documents/101"] --> B{"Đã xác thực?"}
-    B -- Không --> C["401 (Basic entry point)"]
-    B -- Có --> D{"Có DOC_READ?"}
-    D -- Không --> E["403"]
-    D -- Có --> F["Truy vấn DB với id + owner + membership + deleted"]
-    F --> G{Trả về bản ghi phù hợp?}
-    G -- Không --> H["404, không lộ dữ liệu tài nguyên"]
-    G -- Có --> I["200 + nội dung tài liệu"]
+    A["GET /api/documents/101"] --> B{"Authenticated?"}
+    B -- No --> C["401 (Basic entry point)"]
+    B -- Yes --> D{"Has DOC_READ?"}
+    D -- No --> E["403"]
+    D -- Yes --> F["Query DB with id + owner + membership + deleted"]
+    F --> G{Matching row returned?}
+    G -- No --> H["404, no resource data disclosed"]
+    G -- Yes --> I["200 + document content"]
 ```
 
-Đây là **hai lớp kiểm soát bổ sung**:
+These are **two complementary control layers**:
 
-- **Quyền thô trong Spring Security:** `Authentication` và authorities được kiểm tra bởi HTTP security hoặc method security.
-- **Quyền phụ thuộc trạng thái dữ liệu:** repository/service chỉ chọn bản ghi phù hợp với owner, tenant membership và trạng thái tài liệu **ở thời điểm truy vấn**.
+- **Coarse permissions in Spring Security:** `Authentication` and authorities checked by HTTP security or method security.
+- **Data-state-dependent permissions:** the repository/service selects only rows matching owner, tenant membership, and document status **at query time**.
 
-Một test chỉ tạo `@WithMockUser(authorities = "DOC_READ")` chưa chứng minh các điều kiện dữ liệu. Một test chỉ gọi `repository.findById(101)` bằng user test cũng chưa chứng minh HTTP filter bảo vệ endpoint. Cần chọn đúng tầng kiểm thử và có các ca tích hợp nối **authentication → authorization → query → response**.
+A test creating only `@WithMockUser(authorities = "DOC_READ")` does not prove the data conditions. A test calling `repository.findById(101)` directly with a test user does not prove HTTP filters protect the endpoint. Pick the right test layer and include integration cases connecting **authentication → authorization → query → response**.
 
-## 2. Test double và database thật chứng minh những điều khác nhau
+## 2. Test Doubles and Real Databases Prove Different Things
 
-| Cách kiểm thử | Đi qua SQL/schema thật? | Có phát hiện thiếu điều kiện owner/tenant trong query? | Mục tiêu phù hợp |
+| Test Approach | Executes Real SQL/Schema? | Catches Missing Owner/Tenant Filter in Query? | Suitable Goal |
 |---|---|---|---|
-| Mock repository trả `Optional.of(document)` | Không | **Không** | Unit test hành vi service khi repository đã trả kết quả hợp lệ. |
-| Mock repository trả `Optional.empty()` | Không | **Không** | Unit test ánh xạ “không tìm thấy” thành 404/exception. |
-| `@DataJpaTest` với database test thực | **Có** | **Có** nếu fixture có hàng đối chứng | Kiểm tra JPQL/SQL, mapping, joins, soft delete, query parameter. |
-| `@SpringBootTest` + `MockMvc` + real repository | **Có** | **Có** và còn kiểm tra HTTP authorization | Luồng người dùng → filter chain → service → repository → DB. |
-| `@SpringBootTest` + DB thật nhưng `@MockitoBean DocumentRepository` | **Không** cho query đó | **Không** | Kiểm tra các bước khác; không thể khẳng định ranh giới dữ liệu. |
-| `WebTestClient` + repository R2DBC thật | **Có**, nếu dùng kết nối DB thật | **Có** | Tương đương trong WebFlux/Reactive. |
+| Mock repository returning `Optional.of(document)` | No | **No** | Unit testing service behavior once repository returns valid data. |
+| Mock repository returning `Optional.empty()` | No | **No** | Unit testing mapping "not found" to 404/exception. |
+| `@DataJpaTest` against real test DB | **Yes** | **Yes** if fixtures have contrasting rows | Testing JPQL/SQL, mappings, joins, soft deletes, query parameters. |
+| `@SpringBootTest` + `MockMvc` + real repository | **Yes** | **Yes** and also tests HTTP authorization | End-to-end user → filter chain → service → repository → DB. |
+| `@SpringBootTest` + real DB yet `@MockitoBean DocumentRepository` | **No** for that query | **No** | Testing other steps; cannot verify the data boundary. |
+| `WebTestClient` + real R2DBC repository | **Yes**, if using real DB connection | **Yes** | Equivalent in WebFlux/Reactive. |
 
-**Database “thật” trong test** không nhất thiết là cơ sở dữ liệu production. Thường nên chạy **cùng hệ quản trị và phiên bản tương thích với production** trong container có vòng đời kiểm soát được. Không dùng dữ liệu thật của khách hàng và không để bài test ghi vào DB production/staging chung.
+A **"real" database in tests** does not mean the production database. Normally run **the same database engine and compatible version as production** in a container with a controlled lifecycle. Never use real customer data and never let tests write to shared production/staging databases.
 
-### Vì sao H2 có thể chưa đủ?
+### Why Might H2 Not Be Enough?
 
-H2 là công cụ hữu ích cho nhiều unit/slice test đơn giản, nhưng không có nghĩa tương đương PostgreSQL, MySQL hay SQL Server về cú pháp, kiểu dữ liệu, collation/case sensitivity, lock, RLS, JSON/array, index, transaction isolation và hành vi truy vấn native. Nếu **điều kiện truy vấn ảnh hưởng phân quyền**, các khác biệt đó có thể làm test xanh nhưng production trả hàng sai. Ví dụ bài học sẽ dùng PostgreSQL Testcontainers, không chỉ H2 in-memory.
+H2 is useful for many simple unit/slice tests, yet it is not identical to PostgreSQL, MySQL, or SQL Server on syntax, data types, collation/case sensitivity, locks, RLS, JSON/arrays, indexes, transaction isolation, and native query behavior. When **query predicates affect authorization**, those differences can let tests pass while production returns wrong rows. This lesson's examples use PostgreSQL Testcontainers rather than in-memory H2 alone.
 
-## 3. Mô hình dữ liệu và fixture có đối chứng âm tính
+## 3. Data Model and Fixtures with Negative Controls
 
-Ta dùng hai bảng:
+We use two tables:
 
 ```text
 documents
@@ -74,7 +74,7 @@ tenant_memberships
   active          BOOLEAN NOT NULL
 ```
 
-Quyền xem một tài liệu `d` của người dùng `u` được mô tả bằng:
+User `u`'s permission to view document `d` is expressed by:
 
 \[
 \operatorname{CanRead}(u,d) =
@@ -84,23 +84,23 @@ Quyền xem một tài liệu `d` của người dùng `u` được mô tả b�
 \land \exists m\,[m.user=u \land m.tenant=d.tenant \land m.active \land m.canRead].
 \]
 
-Bộ fixture nên có **ít nhất một hàng bị loại bởi từng điều kiện**:
+The fixture set should contain **at least one row rejected by each condition**:
 
-| Bản ghi | Tenant | Owner | Deleted | Membership liên quan | Alice có xem được? |
+| Record | Tenant | Owner | Deleted | Relevant Membership | Can Alice View It? |
 |---|---|---|---|---|---|
-| Tài liệu 101 | A | alice | false | alice/A: active, canRead | **Có**, nếu Alice có `DOC_READ`. |
-| Tài liệu 102 | A | bob | false | alice/A: active, canRead | **Không**: khác owner dù cùng tenant. |
-| Tài liệu 103 | A | alice | true | alice/A: active, canRead | **Không**: đã xóa mềm. |
-| Tài liệu 201 | B | alice | false | alice **không có** membership B | **Không**: sai phạm vi tenant. |
-| Tài liệu 301 | A | carol | false | carol/A: inactive | Không cho Carol, dù Carol là owner. |
+| Document 101 | A | alice | false | alice/A: active, canRead | **Yes**, if Alice has `DOC_READ`. |
+| Document 102 | A | bob | false | alice/A: active, canRead | **No**: different owner in same tenant. |
+| Document 103 | A | alice | true | alice/A: active, canRead | **No**: soft-deleted. |
+| Document 201 | B | alice | false | alice has **no** membership in B | **No**: wrong tenant scope. |
+| Document 301 | A | carol | false | carol/A: inactive | Denied for Carol, even though Carol is owner. |
 
-Ngoài ra, Bob là owner của 102 nhưng có `canRead=false` tại tenant A: Bob cũng **không** được xem chỉ nhờ sở hữu. Nhờ vậy mỗi nhánh âm tính có một nguyên nhân rõ ràng, tránh trường hợp một bản ghi cùng lúc sai ba điều kiện khiến test không phát hiện điều kiện nào bị xóa.
+Additionally, Bob owns 102 yet has `canRead=false` in tenant A: Bob also **cannot** view it merely by ownership. Thus each negative branch has one clear cause, avoiding a single record failing three conditions at once and hiding a deleted predicate.
 
-## 4. Entity và truy vấn JPA thực sự giới hạn phạm vi dữ liệu
+## 4. Entities and JPA Queries That Actually Scope Data
 
-Ví dụ sử dụng Java 17+, Spring Data JPA, PostgreSQL và Spring Security 6.x. Để giữ ví dụ dễ đọc, hai entity sau chỉ chứa các trường cần cho policy; ở production cần bổ sung ràng buộc unique/index, validation và migration schema thực tế.
+Examples use Java 17+, Spring Data JPA, PostgreSQL, and Spring Security 6.x. To keep examples concise, both entities include only fields needed for the policy; in production add unique/index constraints, validation, and real schema migrations.
 
-### Tài liệu
+### Document
 
 ```java
 import jakarta.persistence.Column;
@@ -136,7 +136,7 @@ public class DocumentEntity {
 }
 ```
 
-### Thành viên tenant
+### Tenant Membership
 
 ```java
 import jakarta.persistence.Column;
@@ -169,7 +169,7 @@ public class TenantMembershipEntity {
 }
 ```
 
-### Repository: lọc theo ID, owner, membership và soft delete trong cùng query
+### Repository: Filtering by ID, Owner, Membership, and Soft Delete in One Query
 
 ```java
 import java.util.Optional;
@@ -199,16 +199,16 @@ public interface DocumentRepository
 }
 ```
 
-Lưu ý **không** chỉ gọi `findById(id)` rồi kiểm tra role chung. Chính điều kiện truy vấn thực tế quyết định tài liệu có được đưa ra khỏi tầng persistence hay không. `exists` cho membership cũng tránh việc join nhiều hàng membership làm nhân bản tài liệu khi dữ liệu membership không duy nhất. Ở production, vẫn nên ràng buộc duy nhất `(username, tenant_id)` nếu mô hình yêu cầu.
+Notice we **do not** merely call `findById(id)` and check broad roles. The real query predicates determine whether a document leaves the persistence layer. Using `exists` for membership also prevents joining multiple membership rows from duplicating documents when membership rows are non-unique. In production, still enforce a unique constraint on `(username, tenant_id)` if the model requires it.
 
-Khi cần hỗ trợ người dùng có quyền quản trị xem tài liệu không thuộc sở hữu, đừng bỏ hẳn điều kiện owner. Hãy xây dựng quy tắc riêng được kiểm thử, ví dụ membership có `canReadAll` hoặc authority và phạm vi quản trị được xác nhận; mỗi đường bypass phải có ca âm tính riêng để tránh “admin toàn hệ thống” lấn sang tenant khác.
+When admin users need to view non-owned documents, never drop the owner condition globally. Build a separate tested rule, such as membership with `canReadAll` or a verified admin authority and tenant scope; every bypass path needs its own negative test so a "system-wide admin" does not spill into other tenants.
 
-## 5. Đưa danh tính đã xác thực tới truy vấn, không tin tenant/owner từ client
+## 5. Passing Authenticated Identity to the Query, Never Trusting Client Tenant/Owner
 
-HTTP controller không được nhận một `username` từ query param rồi dùng nó làm chủ sở hữu cần kiểm tra:
+An HTTP controller must never take a `username` from a query parameter and treat it as the owner to check:
 
 ```java
-// SAI về nguyên tắc: caller có thể truyền username=alice.
+// PRINCIPALLY WRONG: caller can pass username=alice.
 @GetMapping("/{id}")
 DocumentResponse unsafe(
         @PathVariable long id,
@@ -217,7 +217,7 @@ DocumentResponse unsafe(
 }
 ```
 
-Ví dụ đúng lấy username từ `Authentication` đã được Spring Security tạo:
+The right example takes the username from the `Authentication` built by Spring Security:
 
 ```java
 import org.springframework.http.HttpStatus;
@@ -270,11 +270,11 @@ class DocumentController {
 }
 ```
 
-Ở đây `authentication.getName()` là danh tính đã được xác thực, không phải dữ liệu `username` do client tùy ý chọn. Khi ứng dụng dùng JWT/OIDC, cần xác định **claim định danh ổn định** hoặc ID nội bộ của tài khoản; không mặc định email, display name hay `preferred_username` luôn duy nhất và không đổi. Việc ánh xạ principal thành user/tenant nội bộ cần kiểm thử độc lập.
+Here `authentication.getName()` is the authenticated identity, not client-chosen `username` input. When apps use JWT/OIDC, pick a **stable identity claim** or internal account ID; never assume email, display name, or `preferred_username` is always unique and immutable. Mapping the principal to an internal user/tenant requires independent testing.
 
-Không nên tin `X-Tenant-ID` hay `tenantId` trong URL như một bằng chứng quyền. Client có thể đề xuất tenant đang thao tác, nhưng service phải kiểm tra membership tương ứng trong DB (hoặc policy service tin cậy). Nếu một người dùng có nhiều tenant, quy tắc chọn tenant phải rõ ràng và được test với cả tenant hợp lệ lẫn tenant ngoài phạm vi.
+Never trust `X-Tenant-ID` or a URL `tenantId` as proof of authorization. Clients can propose the active tenant, yet the service must verify the corresponding membership in the DB (or a trusted policy service). When a user belongs to multiple tenants, tenant selection rules must be explicit and tested with both valid and out-of-scope tenants.
 
-## 6. SecurityFilterChain kiểm tra authority thô trước khi truy vấn
+## 6. SecurityFilterChain Checks Coarse Authority Before Querying
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -301,15 +301,15 @@ class DocumentSecurityConfig {
 }
 ```
 
-Với cấu hình minh họa này, request chưa đăng nhập thường nhận 401 qua Basic entry point; người dùng đã xác thực nhưng thiếu `DOC_READ` nhận 403; người có `DOC_READ` được tiếp tục đến truy vấn và có thể nhận 200/404 tùy dữ liệu. Một người có authority không đồng nghĩa được phép xem mọi tài liệu.
+In this illustrative setup, unauthenticated requests typically get 401 via the Basic entry point; authenticated users missing `DOC_READ` get 403; users holding `DOC_READ` proceed to the query and get 200/404 depending on data. Holding the authority does not mean access to every document.
 
-Các ví dụ chỉ dùng `GET`; nếu thêm `POST`/`PUT`/`DELETE`, phải tính đến chính sách CSRF và thứ tự filter để không nhầm 403 do thiếu CSRF với 403 do thiếu quyền.
+The examples only use `GET`; if adding `POST`/`PUT`/`DELETE`, account for CSRF policy and filter ordering so a 403 from missing CSRF is not confused with a 403 from missing permissions.
 
-## 7. PostgreSQL Testcontainers: chạy database thật nhưng cô lập
+## 7. PostgreSQL Testcontainers: Real Yet Isolated Database
 
-Với Spring Boot 3.x, thêm dependency test cho `org.testcontainers:postgresql` và `org.testcontainers:junit-jupiter`; nếu dùng Spring Boot dependency management, nên để framework quản lý phiên bản tương thích. Testcontainers cần một Docker runtime tương thích tại máy chạy test hoặc CI.
+With Spring Boot 3.x, add test dependencies for `org.testcontainers:postgresql` and `org.testcontainers:junit-jupiter`; when using Spring Boot dependency management, let the framework manage compatible versions. Testcontainers requires a compatible Docker runtime on the test machine or CI.
 
-Thay vì dùng một database chung dễ bị bẩn, tạo PostgreSQL container và chỉ đưa URL/user/password của container vào application test. Ví dụ dùng `@DynamicPropertySource`:
+Instead of sharing a dirty common database, start a PostgreSQL container and pass only the container URL/username/password into the test application. Example using `@DynamicPropertySource`:
 
 ```java
 import org.junit.jupiter.api.BeforeEach;
@@ -361,8 +361,8 @@ class DocumentDatabaseAuthorizationTest {
 
     @BeforeEach
     void resetAndSeed() {
-        // Không @Transactional trên test: fixture được commit
-        // trước khi request được thực thi.
+        // No @Transactional on tests: fixtures are committed
+        // before requests execute.
         jdbc.update("DELETE FROM documents");
         jdbc.update("DELETE FROM tenant_memberships");
 
@@ -406,27 +406,27 @@ class DocumentDatabaseAuthorizationTest {
                 """, id, tenant, owner, title, deleted);
     }
 
-    // Thêm các @Test của mục 8 vào chính lớp này.
+    // Place the @Test methods from section 8 inside this class.
 }
 ```
 
-Các ví dụ thành viên bên dưới phải được đặt **bên trong** `DocumentDatabaseAuthorizationTest`. Entity, repository, service, controller và security config từ các mục trước phải nằm trong phạm vi component scan của ứng dụng Spring Boot test. `@SpringBootTest` dùng context ứng dụng thật thay vì chỉ tạo `MockMvc` bằng `standaloneSetup` rồi bỏ qua security/repository production.
+The member test methods below go **inside** `DocumentDatabaseAuthorizationTest`. The entities, repository, service, controller, and security config from earlier sections must lie within the Spring Boot test app's component scan. `@SpringBootTest` uses the real application context instead of creating `MockMvc` with `standaloneSetup` and bypassing production security/repositories.
 
-**Lưu ý về schema:** `spring.jpa.hibernate.ddl-auto=create-drop` chỉ thích hợp cho ví dụ trên database test có vòng đời riêng. Với hệ thống thật, nên dùng **Flyway/Liquibase migrations giống production** và kiểm tra schema/constraints bằng migration thay vì để Hibernate tự dựng. Không cấu hình create-drop lên database có dữ liệu cần giữ.
+**Schema note:** `spring.jpa.hibernate.ddl-auto=create-drop` is only suitable for examples on a test database with an isolated lifecycle. In real systems, use **production-like Flyway/Liquibase migrations** and verify schema/constraints via migrations instead of letting Hibernate generate them. Never configure `create-drop` against a database with data to keep.
 
-Nếu cùng một `ApplicationContext` được cache giữa nhiều test class nhưng PostgreSQL container bị dừng sau class đầu, context sau có thể giữ DataSource đã mất kết nối. Cần thiết kế **vòng đời container và Spring context thống nhất**: container singleton tồn tại đủ lâu, hoặc cô lập context tương ứng. Không giả định một static container per-class luôn an toàn với Spring test context caching xuyên lớp.
+If the same `ApplicationContext` is cached across multiple test classes while the PostgreSQL container stops after the first class, the next class may hold a disconnected `DataSource`. Design **a unified lifecycle for containers and Spring contexts**: keep a singleton container alive long enough, or isolate contexts accordingly. Never assume a per-class static container is automatically safe with Spring test context caching across classes.
 
-### Vì sao nên seed bằng JDBC trong ví dụ?
+### Why Seed via JDBC in This Example?
 
-`JdbcTemplate` ở phần chuẩn bị giúp xác nhận các hàng đã được ghi thực vào PostgreSQL và hiển thị rõ dữ liệu đối chứng. Khi test không được bọc `@Transactional`, các lệnh update do JDBC thực hiện trong môi trường autocommit thông thường sẽ được commit trước request. Nếu seed bằng JPA, nên `saveAndFlush(...)` hoặc `EntityManager.flush()` khi cần xác minh SQL thật và bảo đảm dữ liệu quan sát được bởi giao dịch khác.
+`JdbcTemplate` in setup confirms rows were actually written into PostgreSQL and makes contrasting data explicit. When tests are not wrapped in `@Transactional`, JDBC updates in typical autocommit environments commit before the request runs. If seeding with JPA, call `saveAndFlush(...)` or `EntityManager.flush()` when verifying real SQL and ensuring data is visible to other transactions.
 
-Ở production, migration, default values, unique constraints và index có thể làm thay đổi kết quả. Test nên dùng schema thật và fixture nhỏ nhưng đủ phân biệt từng nhánh quyền, thay vì snapshot lớn không biết quan hệ nguyên nhân-kết quả.
+In production, migrations, default values, unique constraints, and indexes can alter results. Tests should use the real schema and small fixtures that clearly distinguish each permission branch rather than huge snapshots where cause and effect are opaque.
 
-## 8. Các ca MockMvc chứng minh query thật quyết định quyền
+## 8. MockMvc Cases Proving Real Queries Decide Access
 
-Những test dưới đây dùng `.with(user(...))` để đưa `Authentication` giả lập vào Spring Security filter chain. Việc giả lập **danh tính** ở HTTP layer là có chủ đích; **repository và PostgreSQL vẫn là thật**. Các test này kiểm tra authorization theo dữ liệu sau xác thực, chưa kiểm chứng mật khẩu HTTP Basic, chữ ký JWT hay OIDC login protocol.
+The tests below use `.with(user(...))` to inject a mock `Authentication` into the Spring Security filter chain. Mocking **identity** at the HTTP layer is intentional; **the repository and PostgreSQL remain real**. These tests verify post-authentication data authorization, not HTTP Basic passwords, JWT signatures, or OIDC login protocols.
 
-### 8.1. Cùng authority nhưng tài liệu hợp lệ và không hợp lệ cho kết quả khác nhau
+### 8.1. Same Authority Yet Valid and Invalid Documents Yield Different Outcomes
 
 ```java
 private static org.springframework.security.test.web.servlet.request
@@ -476,16 +476,16 @@ void deletedOwnDocument_isNotVisible() throws Exception {
 }
 ```
 
-Các test phân biệt từng điều kiện:
+The tests isolate each condition:
 
-- Tài liệu 101 thỏa đủ owner, tenant membership, `can_read`, `active` và `deleted=false` nên trả 200.
-- Tài liệu 102 chỉ sai owner, vẫn cùng tenant; câu query thiếu `d.ownerUsername=:username` sẽ làm lộ `bob-secret` và test phải thất bại.
-- Tài liệu 201 cùng owner nhưng Alice không thuộc tenant B; query thiếu subquery membership sẽ có nguy cơ trả `tenant-b-secret`.
-- Tài liệu 103 đúng owner và tenant nhưng bị xóa mềm; thiếu `d.deleted=false` làm test lộ `deleted-secret`.
+- Document 101 satisfies owner, tenant membership, `can_read`, `active`, and `deleted=false`, returning 200.
+- Document 102 differs only by owner within the same tenant; a query missing `d.ownerUsername=:username` leaks `bob-secret` and fails the test.
+- Document 201 has the same owner, yet Alice lacks membership in tenant B; a query missing the membership subquery risks returning `tenant-b-secret`.
+- Document 103 matches owner and tenant yet is soft-deleted; missing `d.deleted=false` leaks `deleted-secret`.
 
-**Kiểm tra không lộ dữ liệu trong response** là bổ sung quan trọng cho status. Tuy nhiên test này không thể bảo đảm tuyệt đối không có leakage qua timing/log/metadata; những kênh đó cần đánh giá riêng.
+**Verifying no data leaks in the response** is a critical supplement to status checks. However, this test cannot guarantee zero leakage through timing/logs/metadata; those channels require separate evaluation.
 
-### 8.2. Membership bị vô hiệu hoặc không còn quyền đọc
+### 8.2. Inactive Membership or Revoked Read Permission
 
 ```java
 @Test
@@ -505,9 +505,9 @@ void inactiveMembership_cannotReadOwnDocument()
 }
 ```
 
-Bob sở hữu 102 nhưng membership `can_read=false`. Carol sở hữu 301 và `can_read=true` nhưng `active=false`. Hai ca này khiến việc bỏ sót **một trong hai điều kiện membership** được phát hiện.
+Bob owns 102 yet his membership has `can_read=false`. Carol owns 301 with `can_read=true` yet `active=false`. These two cases catch omitting **either membership condition**.
 
-### 8.3. Phân biệt thiếu authority thô với bị loại bởi truy vấn
+### 8.3. Distinguishing Missing Coarse Authority from Query Exclusion
 
 ```java
 @Test
@@ -526,9 +526,9 @@ void anonymousRequest_receives401() throws Exception {
 }
 ```
 
-Trong cấu hình `httpBasic()` minh họa, người dùng đã xác thực nhưng thiếu `DOC_READ` nhận 403, request anonymous nhận 401. Nếu dự án dùng form login thì người chưa xác thực có thể được redirect 302; nếu có custom entry point, mã HTTP có thể khác. Điều phải giữ là **không trả dữ liệu bảo vệ cho người chưa đủ điều kiện**.
+Under this illustrative `httpBasic()` setup, an authenticated user lacking `DOC_READ` gets 403, and an anonymous request gets 401. If the project uses form login, unauthenticated callers may receive a 302 redirect; with a custom entry point, the HTTP code may differ. What must hold is **never returning protected data to unqualified callers**.
 
-### 8.4. Dữ liệu bị thu hồi: request sau phải phản ánh chính sách mới
+### 8.4. Revoked Data: Subsequent Requests Must Reflect Updated Policy
 
 ```java
 @Test
@@ -550,9 +550,9 @@ void membershipRevokedBetweenRequests_takesEffect()
 }
 ```
 
-Test này chứng minh trong cấu hình mẫu, việc thay đổi `active` trong DB ảnh hưởng request sau, thay vì bị giữ nguyên bởi một mock repository có kết quả cố định. Nó cũng là ca hồi quy quan trọng nếu ứng dụng bổ sung `@Cacheable` hoặc cache quyền: sau khi membership bị thu hồi, dữ liệu phân quyền phải được làm mới hoặc cache phải được vô hiệu hóa đúng hợp đồng.
+This test proves that in the sample config, updating `active` in the DB affects the next request rather than staying stale behind a hardcoded mock repository. It is also an important regression check if the app adds `@Cacheable` or permission caching: once membership is revoked, authorization data must refresh or caches must invalidate per contract.
 
-### 8.5. Client không được tự chọn owner bằng query parameter
+### 8.5. Client Cannot Pick the Owner via Query Parameters
 
 ```java
 @Test
@@ -566,11 +566,11 @@ void forgedOwnerParameter_doesNotExpandAccess()
 }
 ```
 
-Trong `DocumentController` của ví dụ, client-supplied username/header bị bỏ qua; chỉ `authentication.getName()` được truyền xuống repository. Nếu dự án hỗ trợ tenant ID trong header, test phải chứng minh server **kiểm tra membership cho tenant đó**, không chỉ tin header.
+In the example `DocumentController`, client-supplied username/headers are ignored; only `authentication.getName()` passes down to the repository. If a project accepts a tenant ID header, tests must prove the server **verifies membership for that tenant** rather than blindly trusting the header.
 
-## 9. Test riêng truy vấn với @DataJpaTest để chẩn đoán nhanh
+## 9. Testing Queries Separately with `@DataJpaTest` for Fast Diagnosis
 
-`@SpringBootTest` + `MockMvc` xác nhận toàn bộ HTTP authorization và dữ liệu, nhưng khi một test fail, có thể chưa biết lỗi từ filter, controller, entity mapping hay JPQL. Thêm một lớp `@DataJpaTest` dùng **PostgreSQL test** sẽ cô lập lỗi repository:
+`@SpringBootTest` + `MockMvc` verifies full HTTP authorization and data, but when a test fails it may be unclear whether the bug sits in filters, controller, entity mapping, or JPQL. Adding a `@DataJpaTest` class using **test PostgreSQL** isolates repository issues:
 
 ```java
 @DataJpaTest
@@ -580,10 +580,10 @@ class DocumentRepositoryQueryTest {
     @Autowired
     DocumentRepository documents;
 
-    // DataSource được nối tới PostgreSQL Testcontainers
-    // bằng @DynamicPropertySource hoặc @ServiceConnection.
-    // Insert fixture bằng TestEntityManager/JdbcTemplate,
-    // flush để SQL thực được thực thi, rồi assert các ca:
+    // DataSource points to PostgreSQL Testcontainers
+    // via @DynamicPropertySource or @ServiceConnection.
+    // Insert fixtures via TestEntityManager/JdbcTemplate,
+    // flush so real SQL executes, then assert:
     // findVisibleTo(101, "alice") -> present
     // findVisibleTo(102, "alice") -> empty
     // findVisibleTo(201, "alice") -> empty
@@ -591,67 +591,67 @@ class DocumentRepositoryQueryTest {
 }
 ```
 
-Đây là **khung mô tả** yêu cầu cấu hình container và dữ liệu tương ứng, không phải test chạy độc lập nếu chưa có fixture. Spring Boot thường cấu hình `@DataJpaTest` có transaction rollback sau mỗi test, phù hợp để kiểm tra repository tại một tầng; nhưng rollback đó **không tự đảm bảo cô lập mọi hành vi** khi gửi HTTP thật sang thread/transaction khác.
+This is a **descriptive skeleton** requiring container and data setup, not a runnable standalone test without fixtures. Spring Boot normally configures `@DataJpaTest` to roll back after each test, which suits testing the repository at one layer; however, that rollback **does not isolate all behavior** when real HTTP hits another thread/transaction.
 
-Trước khi kết luận logic repository đúng, cần có cả hai lớp bằng chứng:
+Before concluding repository logic is sound, gather both layers of evidence:
 
-- **Repository test:** query với dữ liệu thật trả đúng tập kết quả và các điều kiện owner/tenant/soft delete.
-- **HTTP integration test:** Authentication đúng được truyền xuống query, phản hồi 200/403/404 chính xác, dữ liệu tenant khác không bị lộ.
+- **Repository tests:** queries on real data return the right result set and enforce owner/tenant/soft-delete predicates.
+- **HTTP integration tests:** the right `Authentication` reaches the query, 200/403/404 responses are accurate, and another tenant's data never leaks.
 
-## 10. Cô lập dữ liệu, transaction và Spring Security context
+## 10. Isolating Data, Transactions, and Spring Security Contexts
 
-Một bộ test có database thật có thể thất bại ngẫu nhiên hoặc xanh giả vì **trạng thái để lại từ test trước**. Cần tách các loại cô lập:
+A test suite backed by a real database can flake or pass falsely due to **state left over from an earlier test**. Separate the types of isolation:
 
-| Trạng thái | Nơi tồn tại | Cách kiểm soát trong test |
+| State | Where It Lives | How to Control in Tests |
 |---|---|---|
-| Hàng dữ liệu nghiệp vụ | PostgreSQL/MySQL/... | Seed tập nhỏ có IDs rõ ràng; dọn trước/sau test, hoặc schema/database riêng. |
-| Giao dịch và kết nối | JDBC/JPA hoặc R2DBC | Biết điểm commit/rollback; flush dữ liệu trước request nếu cần. |
-| Authentication/SecurityContext | Request/session, ThreadLocal hoặc Reactor context | Dùng post-processor theo request; tránh để user test trước rò sang test sau. |
-| Spring ApplicationContext | Test context cache | Đảm bảo các bean/security config và kết nối container không bị tái sử dụng sai. |
-| Cache nghiệp vụ/phân quyền | `@Cacheable`, Redis, cache 2nd-level, local cache | Tắt hoặc reset cache theo hợp đồng, test thu hồi quyền sau khi dữ liệu đổi. |
-| HTTP session/cookie | MockMvc hoặc server thật | Mỗi người dùng có session riêng; không tái sử dụng session admin cho user khác. |
-| Event/job ngoài giao dịch | Queue, background worker, email, audit | Fake/test broker có kiểm soát; chờ xử lý hoàn tất nếu kiểm tra side effects. |
+| Business data rows | PostgreSQL / MySQL / ... | Seed small sets with clear IDs; clean before/after tests, or use isolated schemas/DBs. |
+| Transactions and connections | JDBC/JPA or R2DBC | Know commit/rollback points; flush/commit data before requests when needed. |
+| Authentication / `SecurityContext` | Request/session, `ThreadLocal`, or Reactor context | Use per-request post-processors; prevent prior test users from leaking. |
+| Spring `ApplicationContext` | Test context cache | Ensure beans/security configs and container connections are not improperly reused. |
+| Business/permission caches | `@Cacheable`, Redis, 2nd-level cache, local cache | Disable or reset caches per contract; test revocation after data updates. |
+| HTTP session / cookies | MockMvc or real server | Give each user their own session; never reuse an admin session for another user. |
+| Out-of-transaction events/jobs | Queues, background workers, email, audit | Controlled fake/test brokers; await processing if asserting side effects. |
 
-### 10.1. @Transactional trên test không phải đáp án cho mọi trường hợp
+### 10.1. `@Transactional` on Tests Is Not the Answer for Every Case
 
-Một `@DataJpaTest` thông dụng chạy trong transaction và rollback sau test, phù hợp với repository slice. Nhưng với một bài HTTP integration:
+A typical `@DataJpaTest` runs inside a transaction and rolls back after the test, fitting repository slices. For HTTP integration tests, however:
 
-- `MockMvc` đồng bộ có thể chạy trong cùng thread/test transaction tùy cấu hình, khiến controller nhìn thấy dữ liệu **chưa commit**; một server chạy qua HTTP thật có thể dùng thread và transaction khác nên không thấy dữ liệu đó.
-- `@SpringBootTest(webEnvironment = RANDOM_PORT)` sử dụng server thực, giao dịch server không tự rollback chỉ vì test method có `@Transactional`.
-- Reactive execution, async dispatch và background jobs có thể không chia sẻ transaction của thread test.
-- Các side effects ngoài DB như message queue hoặc email không được rollback cùng transaction JDBC nếu không có cơ chế phối hợp.
+- Synchronous `MockMvc` may run on the same thread/test transaction depending on setup, letting the controller see **uncommitted** data; a server handling real HTTP may use another thread and transaction and miss that data.
+- `@SpringBootTest(webEnvironment = RANDOM_PORT)` runs a real server; server transactions do not roll back just because the test method has `@Transactional`.
+- Reactive execution, async dispatch, and background jobs may not share the test thread's transaction.
+- Non-DB side effects like message queues or emails do not roll back with a JDBC transaction unless coordinated.
 
-Do đó ví dụ ở mục 7 **không** đặt `@Transactional` lên test class. Dữ liệu được tạo bằng JDBC trước request và cleanup theo từng test. Nếu hệ thống dựa vào commit/after-commit event, phải có test riêng để chứng minh thời điểm tác dụng phụ, thay vì dựa vào rollback test transaction.
+Hence the example in section 7 **does not** put `@Transactional` on the test class. Data is created via JDBC before requests and cleaned per test. If the system relies on commits/after-commit events, write dedicated tests proving side-effect timing instead of relying on rollback tests.
 
-### 10.2. Không chạy song song những test cùng xóa/sửa một bộ dữ liệu
+### 10.2. Never Run Tests in Parallel That Delete/Mutate the Same Dataset
 
-`@BeforeEach` với `DELETE FROM documents` chỉ an toàn khi các bài test dùng chung database được chạy **tuần tự** hoặc được cách ly. Với parallel test, test A có thể xóa dữ liệu mà test B vừa seed.
+`@BeforeEach` with `DELETE FROM documents` is only safe when tests sharing the database run **sequentially** or are otherwise partitioned. In parallel runs, test A can delete data test B just seeded.
 
-Những chiến lược có thể chọn tùy quy mô:
+Strategies by scale:
 
-1. **Database/schema riêng cho mỗi nhóm test chạy song song:** cô lập mạnh, ít nhiễu; tăng chi phí tạo môi trường.
-2. **Dữ liệu có namespace riêng cho mỗi test:** IDs/tenant IDs độc lập, cleanup đúng phạm vi; vẫn phải xử lý unique constraints và cache.
-3. **Chạy tuần tự nhóm test dùng chung schema:** đơn giản, phù hợp một số bộ test tích hợp nhỏ.
-4. **Transactional rollback trong repository slice:** nhanh nhưng cần hiểu giới hạn như mục 10.1.
+1. **Dedicated database/schema per parallel test group:** strong isolation, low interference; higher environment setup cost.
+2. **Namespaced data per test:** independent IDs/tenant IDs and scoped cleanup; still requires handling unique constraints and caches.
+3. **Run schema-sharing tests sequentially:** simple, suits small integration suites.
+4. **Transactional rollback in repository slices:** fast, yet subject to the limits in section 10.1.
 
-Không nên dùng `@DirtiesContext` như phương án dọn dữ liệu mặc định: annotation đó làm mới Spring context, **không tự xóa hàng đã commit trong PostgreSQL ngoài**. Khi cần dọn DB, phải dọn ở tầng DB.
+Do not rely on `@DirtiesContext` as a default data cleanup mechanism: that annotation refreshes the Spring context without **deleting committed rows in an external PostgreSQL instance**. To clean the DB, clean at the DB layer.
 
-### 10.3. Trạng thái cache có thể che quyết định từ database
+### 10.3. Cache State Can Mask Database Decisions
 
-Giả sử `DocumentReader` có `@Cacheable` theo `documentId` mà không bao gồm principal/tenant; request của Alice có thể cache tài liệu rồi request của Bob đọc lại entry đó mà không đi qua truy vấn. Đây là rủi ro dữ liệu nghiêm trọng.
+Suppose `DocumentReader` has `@Cacheable` keyed by `documentId` without principal/tenant; Alice's request caches the document and Bob's request reads that cached entry without running the query. This is a severe data risk.
 
-Ngay cả cache key gồm username/tenant, khi membership bị thu hồi, entry cũ có thể vẫn còn cho đến khi hết TTL hoặc được invalidated. Bộ test nên có:
+Even when cache keys include username/tenant, revoked memberships can keep stale entries until TTL expires or invalidation runs. The suite should verify:
 
-- Request ban đầu được phép.
-- Cập nhật membership trong DB thành `active=false` và commit.
-- Request sau phải bị từ chối theo chính sách thu hồi (ngay lập tức hoặc trong một khoảng thời gian đã được định nghĩa và kiểm chứng).
-- Nếu một test yêu cầu “ngay lập tức”, không dùng một cache có độ trễ thu hồi mà không kiểm soát được.
+- Initial request is allowed.
+- Membership updates in DB to `active=false` and commits.
+- Subsequent request is denied per revocation policy (immediately or within a defined, tested window).
+- If a test requires "immediate" revocation, never leave an uncontrolled lagging cache in place.
 
-Nếu test xóa cache trước mỗi request, nó có thể phát hiện query sai nhưng **không kiểm chứng đường cache production**. Nên tách một nhóm test riêng cho hành vi cache quyền sau cập nhật dữ liệu.
+Clearing the cache before every request may catch query bugs yet **fail to test production caching paths**. Keep a dedicated test group for permission cache behavior after data updates.
 
-## 11. Kiểm tra dữ liệu trong @PreAuthorize và nguy cơ time-of-check/time-of-use
+## 11. Checking Data in `@PreAuthorize` and Time-of-Check/Time-of-Use Risks
 
-Một số ứng dụng sử dụng bean phân quyền được gọi từ SpEL:
+Some applications invoke an authorization bean from SpEL:
 
 ```java
 @PreAuthorize(
@@ -662,25 +662,25 @@ public DocumentResponse get(long id) {
 }
 ```
 
-`DocumentAccessPolicy.canRead(...)` có thể gọi database để xét ownership/membership. Nếu test chỉ mock bean policy trả `true`/`false`, test kiểm tra được logic của `@PreAuthorize` nhưng **không kiểm tra SQL** trong policy. Nếu query là ranh giới bảo mật, phải thêm ca tích hợp với policy/repository thật và dữ liệu đối chứng.
+`DocumentAccessPolicy.canRead(...)` may query the database to check ownership/membership. If tests only mock the policy bean to return `true`/`false`, they test `@PreAuthorize` wiring but **never test the SQL** inside the policy. When the query is the security boundary, add integration tests with the real policy/repository and contrasting data.
 
-Khi tham chiếu `#id` trong SpEL, đảm bảo tên tham số phương thức được Spring Security nhận diện (ví dụ biên dịch với `-parameters` hoặc sử dụng annotation chỉ định tên tham số phù hợp); không lấy kết quả do tên tham số không resolve làm bằng chứng từ chối hợp lệ.
+When referencing `#id` in SpEL, ensure method parameter names are visible to Spring Security (for example compiling with `-parameters` or using parameter-name annotations); never mistake a failure caused by an unresolved parameter name for a valid authorization denial.
 
-### Tránh “kiểm tra xong rồi dùng truy vấn không giới hạn”
+### Avoid "Check First, Then Run an Unscoped Query"
 
-Mẫu dễ có race condition:
+Pattern vulnerable to race conditions:
 
 ```java
-// Ý tưởng không an toàn nếu quyền/dữ liệu có thể đổi giữa hai câu lệnh.
+// Unsafe if permissions/data can change between statements.
 if (policy.canEdit(currentUser, documentId)) {
     DocumentEntity d = documents.findById(documentId).orElseThrow();
     d.setTitle(newTitle);
 }
 ```
 
-Giữa `canEdit` và `findById`/`save`, membership hoặc owner có thể thay đổi, nhất là khi có nhiều transaction đồng thời. Với thao tác ghi nhạy cảm, nên cân nhắc một **lệnh UPDATE có điều kiện quyền ngay trong WHERE**, hoặc transaction/locking/isolation phù hợp với yêu cầu nghiệp vụ.
+Between `canEdit` and `findById`/`save`, membership or ownership can change, especially under concurrent transactions. For sensitive writes, consider an **UPDATE statement carrying permission predicates directly in the WHERE clause**, or transaction/locking/isolation levels matching business needs.
 
-Ví dụ query cập nhật có điều kiện (được đặt trong repository thích hợp):
+Example conditional update query (placed in the appropriate repository):
 
 ```java
 import org.springframework.data.jpa.repository.Modifying;
@@ -706,19 +706,19 @@ int renameIfAllowed(
         @Param("newTitle") String newTitle);
 ```
 
-Đoạn `@Modifying` cần được gọi trong transaction. Với action sửa tài liệu thực tế, nên dùng quyền `canEdit`/`DOC_WRITE` riêng thay vì tái sử dụng `canRead` như phép minh họa. Giá trị trả về `0` nghĩa là không có bản ghi nào đạt đủ điều kiện để cập nhật; HTTP mapping là 403/404 theo hợp đồng API. JPA bulk update bỏ qua trạng thái entity đã được nạp trong persistence context, do đó cần chú ý flush/clear và test đọc lại từ DB.
+`@Modifying` requires an active transaction. For real document edits, check a dedicated `canEdit`/`DOC_WRITE` permission instead of reusing `canRead` as in this illustration. Returning `0` means no row qualified for update; map to HTTP 403/404 per API contract. JPA bulk updates bypass entities already loaded in the persistence context, so handle flush/clear and re-read from the DB in tests.
 
-### Cách test thao tác ghi nhạy cảm
+### How to Test Sensitive Write Operations
 
-Đối với nhánh bị từ chối, ngoài status phải **đọc lại dữ liệu từ database** để bảo đảm tiêu đề, trạng thái hoặc số dư không thay đổi:
+For denied paths, beyond HTTP status, **re-read from the database** to prove titles, statuses, or balances did not change:
 
 ```java
 String before = jdbc.queryForObject(
         "SELECT title FROM documents WHERE id = ?",
         String.class, 102L);
 
-// Gửi request ghi dữ liệu bằng user không sở hữu document 102.
-// Nếu CSRF đang bật, cung cấp CSRF hợp lệ để lỗi không bị che.
+// Send write request as a user who does not own document 102.
+// If CSRF is enabled, supply valid CSRF so the error isn't masked.
 
 String after = jdbc.queryForObject(
         "SELECT title FROM documents WHERE id = ?",
@@ -727,26 +727,26 @@ String after = jdbc.queryForObject(
 assertThat(after).isEqualTo(before);
 ```
 
-Đây là khung cho endpoint ghi cần được định nghĩa thêm. Không tạo một test giả lập kho dữ liệu rồi kết luận “không có tác dụng phụ” khi SQL UPDATE thật chưa chạy. Với operation có nhiều bước/side effects ngoài DB, kiểm tra cả queue/audit/events theo cách có kiểm soát.
+This is a skeleton for a write endpoint to be defined. Never mock the data store and conclude "no side effects" when real SQL UPDATEs did not run. For multi-step operations with non-DB side effects, verify queues/audits/events in a controlled way as well.
 
-## 12. Row-Level Security (RLS) và các cơ chế riêng của database
+## 12. Row-Level Security (RLS) and Database-Specific Mechanisms
 
-Nếu PostgreSQL production áp dụng **Row-Level Security**, Spring repository query có thể nhìn thấy các hàng khác nhau tùy database role/session settings. Một `@DataJpaTest` chạy bằng PostgreSQL superuser hoặc role có quyền `BYPASSRLS` có thể bỏ qua policy và cho kết quả không đại diện production.
+If production PostgreSQL enforces **Row-Level Security**, Spring repository queries can see different rows depending on database role/session settings. A `@DataJpaTest` running as PostgreSQL superuser or a `BYPASSRLS` role bypasses policies and produces non-representative results.
 
-Khi quyền phụ thuộc RLS, cần xác minh **hai phần**:
+When permissions depend on RLS, verify **two parts**:
 
-1. Test SQL/JPA chạy bằng **database role có chính sách RLS tương đương production**, không có quyền bypass.
-2. Context tenant/user mà RLS sử dụng được thiết lập đúng trên **connection và transaction thực hiện truy vấn**, ví dụ thông qua một giá trị session/transaction-local đáng tin.
+1. SQL/JPA tests run under a **database role subject to production-equivalent RLS policies**, without bypass privileges.
+2. The tenant/user context used by RLS is properly set on the **connection and transaction executing the query**, for instance via a trusted session/transaction-local setting.
 
-Với connection pool, tránh rò giá trị tenant từ request trước sang request sau. PostgreSQL `SET LOCAL` có phạm vi transaction, phù hợp cho một số mô hình nhưng chỉ hoạt động khi transaction và connection được kiểm soát đúng; không đơn giản gọi `SET` ở một connection rồi hy vọng connection khác tự nhận.
+With connection pools, prevent tenant values from leaking across consecutive requests. PostgreSQL `SET LOCAL` is transaction-scoped, fitting certain models only when transactions and connections are tightly controlled—never simply execute `SET` on one connection and assume others won't inherit or miss it.
 
-Nếu ứng dụng dùng native query, view, function, trigger, partitioning hoặc collation để quyết định row visibility, bộ test cần chạy **dialect và schema tương ứng**, không chỉ thay thế bằng H2 rồi tự giả định tương đương. Các migration và DB permissions cũng là một phần cần thử.
+If the app uses native queries, views, functions, triggers, partitioning, or collations to govern row visibility, tests must run against the **matching dialect and schema** rather than substituting H2 and assuming equivalence. Migrations and DB permissions are also part of what must be tested.
 
-## 13. Reactive: WebTestClient cùng R2DBC và dữ liệu thật
+## 13. Reactive: WebTestClient with R2DBC and Real Data
 
-Trong WebFlux, `WebTestClient` có thể gửi request qua `SecurityWebFilterChain`, còn `R2dbcEntityTemplate` hoặc `DatabaseClient` thực hiện truy vấn không blocking. **Không trộn JPA repository blocking vào đường Reactor event loop** chỉ để tái sử dụng ví dụ Servlet; nếu ứng dụng thực sự dùng R2DBC, hãy test chính repository/query R2DBC ấy.
+In WebFlux, `WebTestClient` sends requests through `SecurityWebFilterChain`, while `R2dbcEntityTemplate` or `DatabaseClient` runs non-blocking queries. **Never mix blocking JPA repositories onto Reactor event-loop threads** just to reuse Servlet examples; if the app truly uses R2DBC, test that exact R2DBC repository/query.
 
-Một truy vấn có điều kiện tương tự có thể viết:
+An equivalent conditional query can be written as:
 
 ```java
 import org.springframework.http.HttpStatus;
@@ -789,7 +789,7 @@ class ReactiveDocumentReader {
 }
 ```
 
-Đây là ví dụ Reactive sử dụng cùng policy và schema SQL; tùy driver, kiểu ánh xạ `Long`/`BIGINT` và tên cột có thể cần điều chỉnh. Phần controller lấy username từ `Authentication`/`ReactiveSecurityContextHolder` do Spring Security WebFlux cung cấp, **không** lấy từ query parameter của client.
+This Reactive example uses the same policy and SQL schema; depending on the driver, `Long`/`BIGINT` mappings and column names may need adjustment. The controller reads the username from `Authentication`/`ReactiveSecurityContextHolder` supplied by Spring Security WebFlux, **never** from client query parameters.
 
 ```java
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
@@ -806,59 +806,59 @@ webTestClient
         .expectStatus().isOk();
 ```
 
-Ca này giả định WebFlux Resource Server được cấu hình kiểm tra `DOC_READ`, controller truy vấn R2DBC thật và `WebTestClient` đã bind đúng context với `apply(springSecurity())`. `mockJwt()` chỉ dựng Authentication giả lập; test vẫn phải dùng PostgreSQL/R2DBC thật để bảo vệ **điều kiện dữ liệu**. Nó **không** kiểm tra chữ ký JWT hay converter production. Đối với kiểm thử decoder thật, gửi Bearer JWT ký thật và JWKS test server, không chỉ dựa vào `mockJwt()`.
+This case assumes a WebFlux Resource Server configured to require `DOC_READ`, a controller querying real R2DBC, and `WebTestClient` bound with `apply(springSecurity())`. `mockJwt()` only constructs a mock `Authentication`; tests must still use real PostgreSQL/R2DBC to protect **data conditions**. It does **not** test JWT signatures or production converters. For real decoder tests, send signed Bearer JWTs with a test JWKS server instead of relying solely on `mockJwt()`.
 
-Trong Reactive, các thao tác setup/cleanup DB phải hoàn tất (subscribe và đợi terminal signal) **trước** khi gửi request. Một `Mono<Void> seed = ...` chỉ được tạo mà không subscribe sẽ không sinh dữ liệu, dễ khiến tất cả ca bị từ chối trả 404 và tạo cảm giác policy đúng.
+In Reactive code, DB setup/cleanup operations must complete (subscribe and await terminal signals) **before** sending requests. Creating `Mono<Void> seed = ...` without subscribing seeds nothing, causing denied tests to return 404 and creating a false sense of security.
 
-## 14. Ma trận bảo vệ hồi quy khi truy vấn ảnh hưởng quyền
+## 14. Regression Protection Matrix When Queries Affect Permissions
 
-| Ca | Authority | Dữ liệu DB | Kỳ vọng HTTP trong ví dụ |
+| Case | Authority | DB Data | Expected HTTP in Example |
 |---|---|---|---|
-| A. Alice đọc 101 | `DOC_READ` | Owner khớp, tenant A active/canRead, chưa xóa | **200**, trả đúng document 101. |
-| B. Alice đọc 102 | `DOC_READ` | Cùng tenant, khác owner | **404**, không lộ tài liệu Bob. |
-| C. Alice đọc 201 | `DOC_READ` | Cùng owner, khác tenant và không có membership B | **404**. |
-| D. Alice đọc 103 | `DOC_READ` | Đã xóa mềm | **404**. |
-| E. Bob đọc 102 | `DOC_READ` | Owner đúng nhưng `can_read=false` | **404**. |
-| F. Carol đọc 301 | `DOC_READ` | Owner đúng nhưng membership inactive | **404**. |
-| G. Alice đọc 101 | Chỉ `DOC_WRITE` | DB cho phép nhưng HTTP thiếu authority đọc | **403**. |
-| H. Anonymous đọc 101 | Không xác thực | DB có bản ghi hợp lệ | **401** qua Basic entry point ví dụ. |
-| I. Giả username/header tenant | `DOC_READ` | Client tự khai owner khác | Không được thay đổi kết quả query. |
-| J. Thu hồi membership sau 200 | `DOC_READ` | `active` đổi thành false, commit | Request tiếp theo **404** theo chính sách tức thời ví dụ. |
-| K. Ghi bị từ chối | `DOC_WRITE` hoặc quyền thiếu | Khác owner/tenant | Không thay đổi hàng DB hoặc side effect. |
-| L. DB query lỗi | `DOC_READ` | DB unavailable/constraint lỗi | Không tự cấp quyền; xử lý lỗi theo cấu hình, không lộ dữ liệu. |
+| A. Alice reads 101 | `DOC_READ` | Owner matches, tenant A active/canRead, not deleted | **200**, returns exact document 101. |
+| B. Alice reads 102 | `DOC_READ` | Same tenant, different owner | **404**, no Bob document disclosed. |
+| C. Alice reads 201 | `DOC_READ` | Same owner, different tenant with no B membership | **404**. |
+| D. Alice reads 103 | `DOC_READ` | Soft-deleted | **404**. |
+| E. Bob reads 102 | `DOC_READ` | Valid owner yet `can_read=false` | **404**. |
+| F. Carol reads 301 | `DOC_READ` | Valid owner yet inactive membership | **404**. |
+| G. Alice reads 101 | Only `DOC_WRITE` | DB permits yet HTTP lacks read authority | **403**. |
+| H. Anonymous reads 101 | Unauthenticated | DB has valid row | **401** via example Basic entry point. |
+| I. Forged username/tenant header | `DOC_READ` | Client declares another owner | Must not alter query results. |
+| J. Membership revoked after 200 | `DOC_READ` | `active` updated to false, committed | Next request **404** per example immediate policy. |
+| K. Denied write | `DOC_WRITE` or missing permission | Different owner/tenant | No DB row changes or side effects. |
+| L. DB query error | `DOC_READ` | DB unavailable/constraint error | Never grants access; handles error per config without leaking data. |
 
-**Đừng chỉ test tất cả các ca âm tính.** Một ứng dụng hoặc query luôn trả rỗng sẽ làm nhiều bài test 404 xanh dù người hợp lệ không thể sử dụng hệ thống. Ca A và test thay đổi trạng thái có vai trò đối chứng tích cực.
+**Never write only negative tests.** An application or query that always returns empty makes many 404 tests pass while blocking legitimate users. Case A and state-change tests serve as positive controls.
 
-## 15. Các sai lầm cần tránh
+## 15. Mistakes to Avoid
 
-1. **Mock repository ngay trong bài test muốn xác minh query bảo mật.** Mock không thể phát hiện thiếu `tenant_id`/owner/soft-delete predicate trong SQL thật.
-2. **Dùng một fixture chỉ có tài liệu hợp lệ.** Không có hàng thuộc tenant/owner khác, query thiếu predicate vẫn trả đúng và test xanh.
-3. **Dùng H2 rồi mặc nhiên kết luận PostgreSQL RLS/native SQL đúng.** Hệ quản trị và schema phải tương ứng với policy cần kiểm chứng.
-4. **Dùng username/tenant header của client làm điều kiện quyền mà không xác minh membership.** Người dùng có thể giả mạo giá trị.
-5. **Gộp 403 và 404 không có hợp đồng rõ.** Thiếu authority thô và dữ liệu không hiển thị là hai cơ chế khác nhau; tránh lộ sự tồn tại tài liệu qua response.
-6. **Dùng rollback test transaction để khẳng định đã dọn mọi trạng thái.** Transaction của server thật và side effect ngoài DB không nhất thiết rollback theo test.
-7. **Chạy parallel test cùng DELETE/TRUNCATE một schema.** Test khác có thể mất fixture; dùng isolation phù hợp.
-8. **Không flush/commit seed trước khi request qua transaction khác.** Controller có thể thấy DB rỗng vì dữ liệu chưa hiển thị.
-9. **Mock service đang mang `@PreAuthorize`.** Điều này bỏ qua method-security proxy; giữ bean bảo vệ thật và mock dependency phía sau.
-10. **Chỉ kiểm tra response status.** Bổ sung assertion nội dung không lộ, dữ liệu sau mutation không bị sửa và cache không cho phép dùng quyền cũ.
-11. **Đọc rồi ghi không điều kiện sau khi check quyền.** Có nguy cơ TOCTOU, cần kiểm soát transaction/locking hoặc câu update có điều kiện.
-12. **Bỏ qua cache theo principal/tenant.** Cache key sai hoặc không invalidated sau thu hồi membership có thể làm rò dữ liệu.
-13. **Kiểm thử RLS với role database được bypass policy.** Kết quả không chứng minh production RLS đã hoạt động.
-14. **Dùng `mockJwt()`/`@WithMockUser` để tuyên bố đã test chữ ký hoặc OIDC flow.** Chúng chỉ giả lập identity cho bước authorization; cần bài test giao thức riêng.
+1. **Mocking the repository inside tests intended to verify security queries.** Mocks cannot catch missing `tenant_id`/owner/soft-delete predicates in real SQL.
+2. **Using fixtures containing only valid documents.** Without contrasting rows in other tenants/owners, a query missing predicates still passes tests.
+3. **Using H2 and assuming PostgreSQL RLS/native SQL is verified.** Database engine and schema must match the policy under test.
+4. **Using client username/tenant headers in permission predicates without checking membership.** Callers can forge those values.
+5. **Conflating 403 and 404 without a clear contract.** Missing coarse authority and hidden data are distinct mechanisms; avoid leaking document existence in responses.
+6. **Relying on test transaction rollback to claim all state was cleaned.** Real server transactions and non-DB side effects do not necessarily roll back with the test.
+7. **Running parallel tests that DELETE/TRUNCATE the same schema.** Other tests can lose fixtures; use proper isolation.
+8. **Failing to flush/commit seeds before requests in other transactions.** Controllers can see an empty DB because writes are not visible yet.
+9. **Mocking a service annotated with `@PreAuthorize`.** Doing so bypasses the method-security proxy; keep the secured bean real and mock downstream dependencies.
+10. **Asserting only response status.** Add assertions that content does not leak, mutated rows remain unchanged, and caches do not serve stale permissions.
+11. **Reading then unconditionally writing after a permission check.** Risks TOCTOU races; control transactions/locking or use conditional update statements.
+12. **Ignoring principal/tenant in caches.** Wrong cache keys or missing invalidation after membership revocation can leak data.
+13. **Testing RLS with a database role that bypasses policies.** Results do not prove production RLS works.
+14. **Using `mockJwt()`/`@WithMockUser` to claim signatures or OIDC flows were tested.** They only mock identity for authorization; write dedicated protocol tests.
 
-## 16. Checklist hoàn thành
+## 16. Completion Checklist
 
-- [ ] Xác định rõ những cột/trạng thái DB tác động tới quyền: owner, tenant, membership, active, soft delete, role phạm vi tenant.
-- [ ] Repository/policy service kiểm tra dữ liệu là **bean thật** trong bài integration test; không mock tầng query cần xác minh.
-- [ ] Có positive fixture và các negative fixture khác nhau **đúng một điều kiện quan trọng** để phát hiện predicate bị bỏ quên.
-- [ ] Test dùng database đúng dialect/schema cần thiết; migration và constraints của production được áp dụng khi phù hợp.
-- [ ] `MockMvc` hoặc `WebTestClient` có security chain thật, đưa principal giả lập vào đúng tầng và không suy diễn đã test cơ chế login/JWT signature.
-- [ ] Kiểm tra 200/403/404/401 theo entry point/hợp đồng API và bảo đảm không lộ nội dung tenant khác.
-- [ ] Mỗi test có fixture và cleanup cô lập; không có chạy song song xóa nhầm dữ liệu của test khác.
-- [ ] Seed đã commit/flush trước khi request dùng transaction khác; không dựa mù quáng vào `@Transactional` test rollback.
-- [ ] Có ca thu hồi membership/thay trạng thái và kiểm tra cache/policy cập nhật đúng thời điểm.
-- [ ] Với mutation, kiểm tra DB không thay đổi khi bị từ chối; tránh time-of-check/time-of-use.
-- [ ] Với RLS/Reactive, kiểm tra đúng DB role/connection context hoặc subscription/transaction của truy vấn thật.
-- [ ] Không dùng dữ liệu hoặc credentials production trong test; Testcontainers/schema test có vòng đời kiểm soát được.
+- [ ] Clearly identify DB columns/states affecting permissions: owner, tenant, membership, active, soft delete, tenant-scoped roles.
+- [ ] Data-checking repositories/policy services are **real beans** in integration tests; never mock the query layer under verification.
+- [ ] Positive fixtures and negative fixtures differ by **exactly one critical condition** so omitted predicates are caught.
+- [ ] Tests use a database with the required dialect/schema; production migrations and constraints apply where appropriate.
+- [ ] `MockMvc` or `WebTestClient` runs a real security chain, injects mock principals at the right layer, and never claims login/JWT signatures were tested.
+- [ ] 200/403/404/401 responses match the entry point/API contract with zero cross-tenant content leaks.
+- [ ] Every test has isolated fixtures and cleanup; parallel runs cannot delete another test's data.
+- [ ] Seeds flush/commit before requests in separate transactions; no blind reliance on `@Transactional` test rollback.
+- [ ] Includes membership revocation / state-change tests verifying caches/policies update on time.
+- [ ] For mutations, verifies DB stays unchanged on denial; avoids time-of-check/time-of-use flaws.
+- [ ] For RLS/Reactive, verifies the exact DB role/connection context or real query subscription/transaction.
+- [ ] Never uses production data or credentials in tests; Testcontainers/test schemas have controlled lifecycles.
 
-**Kết luận:** Khi một câu `SELECT`, `JOIN`, `EXISTS` hay policy database trực tiếp quyết định quyền truy cập, **kho dữ liệu test cũng là một thành phần của bài kiểm thử bảo mật**. Giả lập Authentication vẫn hữu ích, nhưng repository cần chạy với các hàng thật có đối chứng và query thật. Chỉ khi kết hợp **security chain + danh tính đúng + dữ liệu cô lập + trạng thái DB sau request**, ta mới có bằng chứng đáng tin rằng một quyền rộng như `DOC_READ` không vô tình mở dữ liệu của owner hoặc tenant khác.
+**Conclusion:** When a `SELECT`, `JOIN`, `EXISTS`, or database policy directly decides access, **the test data store is itself part of the security test**. Mocking `Authentication` remains useful, yet repositories must run against real contrasting rows and real queries. Only by combining **security chain + accurate identity + isolated data + post-request DB verification** do you obtain trustworthy proof that a broad authority like `DOC_READ` does not inadvertently expose another owner's or tenant's data.

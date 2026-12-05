@@ -1,47 +1,47 @@
-# Xác định event type cần chờ
+# Determining the Event Type to Wait For
 
-## 1. Vì sao chọn đúng event type là bước quyết định?
+## 1. Why Is Choosing the Right Event Type the Decisive Step?
 
-Trong học phần **SPRING_MODULITH_VERIFICATION_TESTING**, chúng ta kiểm chứng **ranh giới kiến trúc** của ứng dụng Spring Modulith bằng `ApplicationModules` và quy tắc phụ thuộc giữa module, đồng thời kiểm thử **hành vi tích hợp** bằng `@ApplicationModuleTest`, sự kiện, cơ sở dữ liệu và quality gate CI.
+In the **SPRING_MODULITH_VERIFICATION_TESTING** module, we verify Spring Modulith **architectural boundaries** using `ApplicationModules` and inter-module dependency rules, while testing **integration behavior** with `@ApplicationModuleTest`, events, databases, and the CI quality gate.
 
-Ở chương **Scenario**, câu hỏi “Xác định event type cần chờ” được hiểu là:
+In the **Scenario** chapter, the question "Determining the event type to wait for" means:
 
-> **Sau khi kích hoạt một hành vi của module, sự kiện đầu ra nào là bằng chứng trực tiếp nhất rằng hợp đồng nghiệp vụ cần kiểm thử đã xảy ra?**
+> **After triggering a module behavior, which output event is the most direct evidence that the business contract under test actually happened?**
 
-Ví dụ module `shipping` nhận `OrderPaid` rồi phát `ShipmentRequested`. Nếu test tự phát `OrderPaid` và lại chờ `OrderPaid.class`, bài test có thể thành công chỉ vì **sự kiện đầu vào do chính test gửi đi**, trong khi logic `shipping` không hề hoạt động. Type đúng phải là `ShipmentRequested.class`, đồng thời event nhận được phải khớp `orderId`.
+For example, the `shipping` module receives `OrderPaid` and publishes `ShipmentRequested`. If a test publishes `OrderPaid` itself and also waits for `OrderPaid.class`, the test can succeed solely because of **the input event sent by the test itself**, while `shipping` logic never executed at all. The right type must be `ShipmentRequested.class`, and the received event must also match `orderId`.
 
-Chọn sai event type gây ba kiểu lỗi:
+Picking the wrong event type causes three kinds of bugs:
 
-- **Pass giả:** chờ một event vốn luôn xuất hiện khi stimulus được thực thi, không chứng minh module mục tiêu xử lý thành công.
-- **Timeout khó hiểu:** handler phát một event hợp lệ nhưng test đợi sai class hoặc một bước không thuộc phạm vi module đã khởi động.
-- **Phạm vi kiểm thử lệch:** quan sát một event trung gian nhưng kết luận sai rằng trạng thái DB, hệ thống ngoài hoặc toàn bộ workflow đã hoàn tất.
+- **False pass:** waiting for an event that always appears whenever the stimulus executes, without proving the target module processed successfully.
+- **Confusing timeouts:** the handler emits a valid event, yet the test waits for the wrong class or a step outside the bootstrapped module scope.
+- **Skewed test scope:** observing an intermediate event and wrongly concluding that DB state, external systems, or the whole workflow finished.
 
-Mục tiêu của bài là có một phương pháp **xác định event type từ hợp đồng nghiệp vụ**, triển khai `Scenario.andWaitForEventOfType(...)` đúng cách và phân biệt giữa **kiểu event**, **nội dung event** và **trạng thái cuối cùng**.
+The goal of this lesson is to establish a method for **deriving the event type from the business contract**, using `Scenario.andWaitForEventOfType(...)` properly, and distinguishing between **event type**, **event content**, and **final state**.
 
-## 2. API nào biểu diễn event type cần chờ?
+## 2. Which API Represents the Event Type to Wait For?
 
-API chính của Spring Modulith:
+Core Spring Modulith API:
 
 ```java
 scenario.publish(new InputEvent(...))
         .andWaitForEventOfType(ExpectedOutputEvent.class)
-        .matching(event -> /* điều kiện của event */)
+        .matching(event -> /* event condition */)
         .toArriveAndVerify(event -> /* assertion */);
 ```
 
-`andWaitForEventOfType(Class<E>)` nhận một đối tượng `Class<E>` để mô tả **kiểu Spring application event cần quan sát** và trả `Scenario.When<T>.EventResult<E>`. Sau bước này, Java biết `event` trong các callback `matching` và `toArriveAndVerify` có kiểu `E`.
+`andWaitForEventOfType(Class<E>)` takes a `Class<E>` describing **the Spring application event type to observe** and returns `Scenario.When<T>.EventResult<E>`. After this step, Java knows that `event` inside `matching` and `toArriveAndVerify` callbacks has type `E`.
 
-Đây là các thành phần khác nhau:
+Here are the distinct components:
 
-| Thành phần | Trả lời câu hỏi | Ví dụ |
+| Component | Answers the Question | Example |
 | --- | --- | --- |
-| **Stimulus**: `publish(...)` hoặc `stimulate(...)` | Hệ thống được kích hoạt bằng gì? | `OrderPaid(orderId)`. |
-| **Event type**: `andWaitForEventOfType(...)` | Chờ một loại kết quả sự kiện nào? | `ShipmentRequested.class`. |
-| **Matcher**: `matching(...)` | Event nào thuộc đúng tình huống đang test? | `event.orderId().equals(orderId)`. |
-| **Assertion**: `toArriveAndVerify(...)` | Thuộc tính nghiệp vụ của kết quả có đúng không? | `event.carrier().equals("STANDARD")`. |
-| **Terminal operation** | Khi nào chạy kịch bản và xác nhận kết quả? | `toArrive()` / `toArriveAndVerify(...)`. |
+| **Stimulus**: `publish(...)` or `stimulate(...)` | What triggered the system? | `OrderPaid(orderId)`. |
+| **Event type**: `andWaitForEventOfType(...)` | Which outcome event type are we waiting for? | `ShipmentRequested.class`. |
+| **Matcher**: `matching(...)` | Which event belongs to the exact scenario under test? | `event.orderId().equals(orderId)`. |
+| **Assertion**: `toArriveAndVerify(...)` | Are the business properties of the outcome correct? | `event.carrier().equals("STANDARD")`. |
+| **Terminal operation** | When does the scenario run and verify outcomes? | `toArrive()` / `toArriveAndVerify(...)`. |
 
-Ví dụ với timeout:
+Example with timeout:
 
 ```java
 scenario.publish(new OrderPaid(orderId, "SKU-42", 2))
@@ -52,62 +52,62 @@ scenario.publish(new OrderPaid(orderId, "SKU-42", 2))
                 assertThat(event.carrier()).isEqualTo("STANDARD"));
 ```
 
-`forEventOfType(Class<E>)` là dạng thay thế `andWaitForEventOfType(Class<E>)` cho chuỗi đã cấu hình `andWaitAtMost(...)` hoặc `customize(...)` trước đó. Hai cách đều xác định **cùng kiểu event cần chờ**.
+`forEventOfType(Class<E>)` is the alternative to `andWaitForEventOfType(Class<E>)` for chains that previously configured `andWaitAtMost(...)` or `customize(...)`. Both specify **the exact same event type to wait for**.
 
-**Quan trọng:** `andWaitForEventOfType(...)` mới xác lập điều kiện, chưa hoàn tất Scenario. Cần terminal operation `toArrive()`, `toArriveAndVerify(...)` hoặc API terminal tương ứng để thực thi kịch bản.
+**Important:** `andWaitForEventOfType(...)` only establishes the expectation; it does not complete the Scenario. You need a terminal operation like `toArrive()`, `toArriveAndVerify(...)`, or a corresponding terminal API to execute the scenario.
 
-## 3. Một quy trình chọn event type đúng
+## 3. A Process for Picking the Right Event Type
 
-Khi chuẩn bị test, hãy trả lời theo thứ tự:
+When preparing a test, answer in order:
 
-1. **Xác định module đang kiểm thử:** ví dụ `shipping`, không phải toàn bộ hệ thống.
-2. **Chọn điểm vào (stimulus):** event `OrderPaid` từ module khác, hay một method của `ShippingService`?
-3. **Đọc hợp đồng kết quả:** shipping có hứa phát `ShipmentRequested`, `ShipmentRejected`, lưu `Shipment`, hay tất cả ở những nhánh khác nhau?
-4. **Chọn một bằng chứng phù hợp mục tiêu:** nếu mục tiêu là “yêu cầu tạo vận đơn được phát” thì chọn `ShipmentRequested.class`; nếu mục tiêu là “DB chuyển READY” thì chọn truy vấn state.
-5. **Chọn mã tương quan:** `orderId`, `paymentId` hoặc ID của aggregate để không nhận nhầm event đồng loại.
-6. **Kiểm tra phạm vi context:** listener tạo kết quả có thực sự được `@ApplicationModuleTest` khởi động không?
-7. **Kết thúc bằng assertion:** xác nhận payload và, nếu cần, có test riêng cho trạng thái bền vững.
+1. **Identify the module under test:** e.g. `shipping`, not the entire system.
+2. **Choose the entry point (stimulus):** an `OrderPaid` event from another module, or a method on `ShippingService`?
+3. **Read the output contract:** does shipping promise to publish `ShipmentRequested`, `ShipmentRejected`, save a `Shipment`, or all of them on different branches?
+4. **Pick one piece of evidence matching the goal:** if the goal is "shipment creation request emitted", pick `ShipmentRequested.class`; if the goal is "DB transitioned to READY", pick a state query.
+5. **Choose a correlation ID:** `orderId`, `paymentId`, or aggregate ID so you do not capture events of the same type from elsewhere.
+6. **Check context scope:** is the listener producing the outcome actually bootstrapped by `@ApplicationModuleTest`?
+7. **End with assertions:** verify the payload and, if needed, add a separate test for durable state.
 
 ```mermaid
 flowchart TD
-    A["Xác định hành vi nghiệp vụ cần kiểm thử"] --> B["Stimulus: event hay service?"]
-    B --> C{"Kết quả mong đợi là gì?"}
-    C -->|"Spring application event"| D["Chọn Class của event đầu ra"]
-    C -->|"DB / trạng thái cuối"| E["Chọn andWaitForStateChange"]
-    C -->|"Broker / external system"| F["Chọn integration test tại biên phù hợp"]
-    D --> G["Kiểm tra listener có trong module context"]
-    G --> H["Lọc theo correlation ID"]
+    A["Identify business behavior under test"] --> B["Stimulus: event or service?"]
+    B --> C{"What is the expected outcome?"}
+    C -->|"Spring application event"| D["Choose output event Class"]
+    C -->|"DB / final state"| E["Choose andWaitForStateChange"]
+    C -->|"Broker / external system"| F["Choose integration test at proper boundary"]
+    D --> G["Check listener exists in module context"]
+    G --> H["Filter by correlation ID"]
     H --> I["toArriveAndVerify: assert payload"]
     E --> J["Predicate + andVerify: assert state"]
 ```
 
-**Điểm mấu chốt:** event được chọn phải là **kết quả có ý nghĩa nghiệp vụ**, không đơn thuần là class dễ import nhất hoặc event đã được test phát ra.
+**Key takeaway:** the chosen event must be **a meaningful business outcome**, not simply the easiest class to import or the event the test itself published.
 
-## 4. Một luồng có thể có nhiều event type
+## 4. A Flow Can Have Multiple Event Types
 
-Giả sử module `order` công bố `OrderPaid`. Module `shipping` xử lý với hai nhánh:
+Suppose module `order` publishes `OrderPaid`. Module `shipping` processes two branches:
 
-| Given / When | Event đầu ra theo hợp đồng | Type nên chờ | Vì sao |
+| Given / When | Output Event per Contract | Type to Wait For | Why |
 | --- | --- | --- | --- |
-| Đơn thanh toán, số lượng 2 hợp lệ | Shipping yêu cầu tạo vận đơn. | `ShipmentRequested.class` | Chứng minh nhánh thành công. |
-| Đơn thanh toán, số lượng 9 vượt giới hạn chính sách thử nghiệm | Shipping từ chối yêu cầu. | `ShipmentRejected.class` | Chứng minh nhánh từ chối. |
-| Service tạo đơn thành công | Module order công bố việc đặt đơn. | `OrderPlaced.class` | Chứng minh **module order** đã phát event của chính nó. |
-| Handler ghi trạng thái shipment `READY` | DB có bản ghi đúng trạng thái. | **Không chờ event thay thế DB** | Dùng `andWaitForStateChange(...)` với predicate. |
-| Message đã đến Kafka hoặc RabbitMQ | Broker đã tiếp nhận hoặc consumer hoàn tất. | **Không suy diễn từ Spring event nội bộ** | Dùng test tích hợp broker / consumer và tín hiệu biên phù hợp. |
+| Order paid, valid quantity 2 | Shipping requests shipment creation. | `ShipmentRequested.class` | Proves the success branch. |
+| Order paid, quantity 9 exceeds test policy limit | Shipping rejects the request. | `ShipmentRejected.class` | Proves the rejection branch. |
+| Service creates order successfully | The order module announces order placement. | `OrderPlaced.class` | Proves **the order module** emitted its own event. |
+| Handler writes shipment status `READY` | DB has a row with the right status. | **Do not wait on an event as a DB substitute** | Use `andWaitForStateChange(...)` with a predicate. |
+| Message reached Kafka or RabbitMQ | Broker received or consumer completed it. | **Do not infer from internal Spring events** | Use broker/consumer integration tests and boundary signals. |
 
-Nếu một workflow phát nhiều event `OrderValidated` → `ShipmentRequested` → `ShipmentCreated` thì type cần chờ phụ thuộc câu hỏi test:
+If a workflow emits multiple events `OrderValidated` → `ShipmentRequested` → `ShipmentCreated`, the type to wait for depends on the test's question:
 
-- **“Đã xác thực đơn?”** Chờ `OrderValidated.class`.
-- **“Đã yêu cầu giao hàng?”** Chờ `ShipmentRequested.class`.
-- **“Đã tạo vận đơn thành công?”** Chờ `ShipmentCreated.class` hoặc trạng thái repository tương ứng.
+- **"Was the order validated?"** Wait for `OrderValidated.class`.
+- **"Was shipping requested?"** Wait for `ShipmentRequested.class`.
+- **"Was the shipment created successfully?"** Wait for `ShipmentCreated.class` or the corresponding repository state.
 
-Chờ `OrderValidated` rồi kết luận vận đơn đã được tạo là **vượt quá bằng chứng mà test cung cấp**.
+Waiting for `OrderValidated` and concluding that a shipment was created **goes beyond the evidence the test provides**.
 
-## 5. Ví dụ xuyên suốt: chọn đúng event type của module shipping
+## 5. End-to-End Example: Picking the Right Event Type for the Shipping Module
 
-Giả sử ứng dụng có hai application module: `com.acme.order` và `com.acme.shipping`. Các ví dụ Java dưới đây tập trung vào API kiểm thử; để chạy trong dự án thật cần Spring Boot application, starter kiểm thử Spring Modulith và hạ tầng transaction tương ứng.
+Suppose the application has two application modules: `com.acme.order` and `com.acme.shipping`. The Java examples below focus on the testing API; running in a real project requires a Spring Boot application, the Spring Modulith test starter, and transaction infrastructure.
 
-### 5.1. Contract event công khai của module order
+### 5.1. Public Event Contract of the Order Module
 
 File `com/acme/order/OrderPaid.java`:
 
@@ -119,9 +119,9 @@ import java.util.UUID;
 public record OrderPaid(UUID orderId, String sku, int quantity) {}
 ```
 
-Event thuộc package gốc của module `order`, tức API module theo cách phân vùng package mặc định. Nếu event nằm trong subpackage `com.acme.order.api`, dự án nên khai báo `@NamedInterface` để công bố API cần thiết. Không import class nội bộ của module khác chỉ để test chạy được.
+The event lives in the root package of `order`, which is the module's public API under default package partitioning. If placed in a subpackage `com.acme.order.api`, the project should declare `@NamedInterface` to expose the needed API. Never import internal classes of another module just to make a test compile.
 
-### 5.2. Hai event đầu ra của module shipping
+### 5.2. Two Output Events of the Shipping Module
 
 File `com/acme/shipping/ShipmentRequested.java`:
 
@@ -144,9 +144,9 @@ import java.util.UUID;
 public record ShipmentRejected(UUID orderId, String reason) {}
 ```
 
-Hai class là **hai kiểu event nghiệp vụ khác nhau**. Không dùng một `Object.class` hoặc `ApplicationEvent.class` quá rộng chỉ để “bắt được bất kỳ sự kiện nào”.
+These two classes are **two distinct business event types**. Never use an overly broad `Object.class` or `ApplicationEvent.class` just to "catch any event".
 
-### 5.3. Listener phát đúng nhánh
+### 5.3. Listener Publishing the Right Branch
 
 File `com/acme/shipping/ShippingHandler.java`:
 
@@ -169,7 +169,7 @@ class ShippingHandler {
 
     @ApplicationModuleListener
     public void on(OrderPaid paid) {
-        // Chính sách minh họa để làm rõ hai nhánh kiểm thử.
+        // Illustrative policy to highlight the two test branches.
         if (paid.quantity() <= 0 || paid.quantity() > 5) {
             events.publishEvent(
                     new ShipmentRejected(paid.orderId(), "INVALID_QUANTITY"));
@@ -182,11 +182,11 @@ class ShippingHandler {
 }
 ```
 
-`@ApplicationModuleListener` xử lý sau commit và bất đồng bộ trong transaction riêng. Bài test **không thể** dựa vào việc gọi `publishEvent(OrderPaid)` rồi assert ngay trên handler. `Scenario` tạo transaction cho stimulus và chờ event kết quả phù hợp.
+`@ApplicationModuleListener` runs after commit and asynchronously in its own transaction. A test **cannot** rely on calling `publishEvent(OrderPaid)` and asserting immediately on the handler. `Scenario` creates a transaction for the stimulus and waits for the matching outcome event.
 
-Đây là một ví dụ đơn giản hóa. Quy tắc tồn kho, tồn tại SKU và tích hợp thực tế cần được viết riêng nếu thuộc hợp đồng của ứng dụng.
+This is a simplified example. Inventory rules, SKU existence, and real integrations should be implemented separately if part of the application's contract.
 
-### 5.4. Test nhánh thành công: chờ `ShipmentRequested.class`
+### 5.4. Testing the Success Branch: Waiting for `ShipmentRequested.class`
 
 File `src/test/java/com/acme/shipping/ShippingEventTypeTests.java`:
 
@@ -223,19 +223,19 @@ class ShippingEventTypeTests {
 }
 ```
 
-Trong bài test:
+In this test:
 
-- `OrderPaid` là **input type**, do test chủ động phát.
-- `ShipmentRequested` là **expected output type**, do handler của shipping phải phát.
-- `matchingMappedValue(ShipmentRequested::orderId, orderId)` là điều kiện **chọn instance cụ thể** trong các event cùng class.
-- `toArriveAndVerify(...)` khẳng định payload đúng. Type đúng nhưng `carrier` sai vẫn khiến test thất bại.
-- Test **chỉ** yêu cầu sự kiện được phát trong giới hạn 5 giây; nó chưa chứng minh hệ thống vận chuyển bên ngoài đã nhận đơn.
+- `OrderPaid` is the **input type**, actively published by the test.
+- `ShipmentRequested` is the **expected output type**, emitted by shipping's handler.
+- `matchingMappedValue(ShipmentRequested::orderId, orderId)` **selects the specific instance** among events of the same class.
+- `toArriveAndVerify(...)` asserts the payload. A matching type with a wrong `carrier` still fails the test.
+- The test **only** requires the event to be published within 5 seconds; it does not yet prove an external carrier system received the order.
 
-`@ApplicationModuleTest` mặc định dùng `STANDALONE` và khởi động module `shipping` vì test được đặt trong package này. Event type `OrderPaid` nằm trên classpath qua API công khai của `order`; test không cần khởi động business service của module order để phát event mẫu.
+`@ApplicationModuleTest` defaults to `STANDALONE` and boots `shipping` because the test is placed in this package. `OrderPaid` is on the classpath via `order`'s public API; the test does not need to boot `order`'s business services to publish a sample event.
 
-### 5.5. Test nhánh từ chối: chờ `ShipmentRejected.class`
+### 5.5. Testing the Rejection Branch: Waiting for `ShipmentRejected.class`
 
-Trong cùng lớp:
+In the same class:
 
 ```java
 @Test
@@ -250,13 +250,13 @@ void rejectsShipmentWhenQuantityExceedsPolicy(Scenario scenario) {
 }
 ```
 
-Dù input vẫn là `OrderPaid`, output type của nhánh thất bại là **`ShipmentRejected`**. Nếu test cố chờ `ShipmentRequested.class`, nó sẽ timeout khi code xử lý đúng nhánh từ chối. Điều này cho thấy **event type cần chờ được quyết định bởi hợp đồng của kịch bản và dữ liệu Given**, không chỉ bởi tên phương thức handler.
+Even though the input is still `OrderPaid`, the output type for the failure branch is **`ShipmentRejected`**. If the test waits for `ShipmentRequested.class`, it will time out when the code properly follows the rejection branch. This shows that **the event type to wait for is determined by the scenario's contract and Given data**, not merely the handler method name.
 
-Khi có nhiều loại kết quả hợp lệ tùy bối cảnh, nên viết các test có Given riêng để mỗi test diễn đạt đúng một nhánh rõ ràng.
+When multiple valid outcome types exist depending on context, write tests with dedicated Given setups so each test expresses a single clear branch.
 
-## 6. Vì sao chờ lại input type là sai?
+## 6. Why Is Waiting for the Input Type Wrong?
 
-Ví dụ sau biên dịch được nếu các class tồn tại, nhưng gần như không có giá trị xác minh shipping:
+The following snippet compiles if the classes exist, yet offers almost no verification value for shipping:
 
 ```java
 UUID orderId = UUID.randomUUID();
@@ -267,9 +267,9 @@ scenario.publish(new OrderPaid(orderId, "SKU-42", 2))
         .toArrive();
 ```
 
-**Lỗi logic:** `Scenario.publish` đã phát chính `OrderPaid` mà test đang chờ. Handler `ShippingHandler` có thể không hoạt động, nhưng điều kiện `OrderPaid` vẫn có khả năng được thỏa mãn.
+**Logical error:** `Scenario.publish` already published the exact `OrderPaid` event the test is waiting for. `ShippingHandler` might be completely dead, yet the `OrderPaid` expectation can still pass.
 
-Dạng đúng:
+Correct form:
 
 ```java
 scenario.publish(new OrderPaid(orderId, "SKU-42", 2))
@@ -279,11 +279,11 @@ scenario.publish(new OrderPaid(orderId, "SKU-42", 2))
                 assertThat(event.quantity()).isEqualTo(2));
 ```
 
-Một số tình huống **hợp lệ** khi chờ loại event giống nhau vẫn có thể tồn tại (chẳng hạn một service nhận yêu cầu và chủ đích phát **một instance mới cùng class**), nhưng khi ấy bắt buộc cần matcher phân biệt ID, phase hoặc thuộc tính để chứng minh đó là **output mới**, thay vì event stimulus. Với đa số bài kiểm thử phản ứng qua module, ưu tiên event class đầu ra khác class đầu vào.
+Some **valid** scenarios for waiting on the same event type can exist (for example, a service receives a request and intentionally emits **a new instance of the same class**), but in those cases a matcher must distinguish ID, phase, or attributes to prove it is **new output**, rather than the stimulus event. For most cross-module reaction tests, prefer an output event class distinct from the input class.
 
-## 7. Class chọn kiểu, matcher chọn đối tượng
+## 7. Class Picks the Type, Matcher Picks the Instance
 
-`andWaitForEventOfType(ShipmentRequested.class)` chỉ xác định **loại sự kiện**. Khi hệ thống xử lý nhiều đơn hàng, cần tiếp tục lọc theo dữ liệu nghiệp vụ.
+`andWaitForEventOfType(ShipmentRequested.class)` only narrows **the event type**. When the system handles many orders, filter further by business data.
 
 ### 7.1. `matching(Predicate<E>)`
 
@@ -295,7 +295,7 @@ scenario.publish(new OrderPaid(orderId, "SKU-42", 2))
                 assertThat(event.sku()).isEqualTo("SKU-42"));
 ```
 
-Loại event được lọc trước; sau đó predicate phân biệt event thuộc `orderId` của test.
+The event type is filtered first; then the predicate isolates the event belonging to the test's `orderId`.
 
 ### 7.2. `matchingMappedValue(Function<E, S>, S)`
 
@@ -306,7 +306,7 @@ scenario.publish(new OrderPaid(orderId, "SKU-42", 2))
         .toArrive();
 ```
 
-Cách viết ngắn gọn khi chỉ cần so sánh bằng một khóa tương quan.
+Concise syntax when you only need equality on a correlation key.
 
 ### 7.3. `matchingMapped(Function<E, S>, Predicate<S>)`
 
@@ -319,16 +319,16 @@ scenario.publish(new OrderPaid(orderId, "SKU-42", 2))
         .toArrive();
 ```
 
-Hữu ích khi cần trích một trường rồi áp dụng điều kiện riêng. Với so sánh bằng đơn giản, `matchingMappedValue` dễ đọc hơn.
+Useful when extracting a field and applying custom logic. For simple equality, `matchingMappedValue` is easier to read.
 
-### 7.4. Tách lọc và khẳng định
+### 7.4. Separating Filtering and Assertion
 
-Thay vì đợi một event có đồng thời đúng `orderId`, `sku` và `carrier`, thường nên:
+Instead of waiting for an event that simultaneously has the exact `orderId`, `sku`, and `carrier`, it is usually better to:
 
-1. **Lọc** theo `orderId` để lấy đúng event.
-2. **Assert** `sku`, `quantity`, `carrier` trong `toArriveAndVerify`.
+1. **Filter** by `orderId` to grab the right event.
+2. **Assert** `sku`, `quantity`, and `carrier` inside `toArriveAndVerify`.
 
-Ví dụ:
+Example:
 
 ```java
 scenario.publish(new OrderPaid(orderId, "SKU-42", 2))
@@ -340,13 +340,13 @@ scenario.publish(new OrderPaid(orderId, "SKU-42", 2))
         });
 ```
 
-Nếu carrier sai, assert cho biết trực tiếp **giá trị thực tế** khác `STANDARD`. Nếu đưa luôn `carrier == "STANDARD"` vào matcher, bài test chỉ chờ hết timeout và có thể khó phân biệt “không có event” với “event có nhưng payload sai”.
+If `carrier` is wrong, the assertion immediately reports the **actual value** differing from `STANDARD`. If you put `carrier == "STANDARD"` inside the matcher itself, the test simply waits until timeout, making it hard to distinguish "no event" from "event arrived with wrong payload".
 
-## 8. Chờ event type sau khi kích hoạt service bằng `stimulate`
+## 8. Waiting for an Event Type After Triggering a Service with `stimulate`
 
-Nếu mục tiêu là kiểm thử **service nguồn tạo ra sự kiện**, bắt đầu từ service bằng `Scenario.stimulate(...)`.
+If the goal is testing **the source service creating the event**, start from the service using `Scenario.stimulate(...)`.
 
-Giả sử `ShippingRequestService.requestShipment(orderId)` là API trong module shipping, trả về `UUID` và phát `ShipmentRequested`. Một test có thể viết:
+Suppose `ShippingRequestService.requestShipment(orderId)` is an API in the shipping module returning `UUID` and publishing `ShipmentRequested`. A test can look like:
 
 ```java
 @Test
@@ -365,20 +365,20 @@ void servicePublishesShipmentRequested(Scenario scenario) {
 }
 ```
 
-Ví dụ giả định `shippingRequestService` là bean đã inject và có implementation thực. `stimulate(Supplier<UUID>)` giữ kết quả trả về; `toArriveAndVerify((event, returnedId) -> ...)` nhận **event trước, kết quả stimulus sau**.
+This example assumes `shippingRequestService` is an injected bean with a real implementation. `stimulate(Supplier<UUID>)` keeps the return value; `toArriveAndVerify((event, returnedId) -> ...)` receives **event first, stimulus result second**.
 
-So sánh:
+Comparison:
 
-| Điểm bắt đầu | Test chứng minh |
+| Starting Point | What the Test Proves |
 | --- | --- |
-| `publish(new OrderPaid(...))` trong module shipping | Shipping **phản ứng** với event từ order đúng cách. |
-| `stimulate(() -> shippingRequestService.requestShipment(...))` | API shipping **tự gọi nghiệp vụ và phát** event đúng. |
+| `publish(new OrderPaid(...))` in the shipping module | Shipping **reacts** properly to the event from order. |
+| `stimulate(() -> shippingRequestService.requestShipment(...))` | The shipping API **executes business logic and publishes** the right event. |
 
-Không nên thay service cần kiểm chứng bằng `publish` của event đầu ra. Nếu service quên phát event, test dùng event nhân tạo vẫn có thể pass.
+Do not replace the service under test with `publish` of the output event. If the service forgets to publish the event, a test using synthetic events can still pass.
 
-## 9. Nhiều loại event liên tiếp: chờ bước nào?
+## 9. Multiple Consecutive Event Types: Which Step to Wait For?
 
-Trong workflow thực tế:
+In a real workflow:
 
 ```mermaid
 flowchart LR
@@ -388,62 +388,62 @@ flowchart LR
     D --> E["ShipmentDispatched"]
 ```
 
-Một test bắt đầu từ `OrderPaid` nhưng chờ `InventoryReserved.class` chỉ xác minh tới bước giữ hàng. Nó không chứng minh đã yêu cầu giao vận.
+A test starting from `OrderPaid` that waits for `InventoryReserved.class` only verifies up to the stock reservation step. It does not prove shipment was requested.
 
-**Chọn type theo câu hỏi:**
+**Pick the type based on the question:**
 
-| Điều cần chứng minh | Event nên chờ | Không nên kết luận thêm |
+| What Needs Proving | Event to Wait For | What Not to Over-Conclude |
 | --- | --- | --- |
-| Thanh toán đã được ghi nhận trong luồng. | `PaymentRecorded.class` | Tồn kho đã được giữ. |
-| Tồn kho đã được đặt trước. | `InventoryReserved.class` | Đã bàn giao cho đơn vị vận chuyển. |
-| Yêu cầu tạo vận đơn đã phát. | `ShipmentRequested.class` | Đã giao hàng. |
-| Đơn đã được giao cho hãng vận chuyển theo hợp đồng sự kiện. | `ShipmentDispatched.class` | Khách hàng đã nhận hàng nếu chưa có bằng chứng khác. |
+| Payment was recorded in the flow. | `PaymentRecorded.class` | That stock was reserved. |
+| Stock was reserved beforehand. | `InventoryReserved.class` | That it was handed off to the carrier. |
+| Shipment creation request was emitted. | `ShipmentRequested.class` | That goods were delivered. |
+| Order was handed to the carrier per event contract. | `ShipmentDispatched.class` | That the customer received the package without further proof. |
 
-**Lưu ý về `@ApplicationModuleTest`:** các event trung gian có thể do listener ở những module khác tạo ra. Nếu test chỉ khởi động một module, chuỗi đa module có thể dừng tại ranh giới của context. Chọn test đặt tại module chủ sở hữu kết quả hoặc mở rộng phạm vi test có chủ đích. `DIRECT_DEPENDENCIES` và `ALL_DEPENDENCIES` thêm **các module mà module được test phụ thuộc**; chúng không tự động khởi động mọi module tiêu thụ event ở chiều ngược lại.
+**Note on `@ApplicationModuleTest`:** intermediate events may be produced by listeners in other modules. If a test only boots one module, a multi-module chain may stop at the context boundary. Place tests in the module owning the outcome or widen the test scope intentionally. `DIRECT_DEPENDENCIES` and `ALL_DEPENDENCIES` add **modules that the module under test depends on**; they do not automatically boot every downstream event-consuming module.
 
-Với luồng end-to-end cần nhiều module thực, có thể cần integration test ở mức application rộng hơn.
+For end-to-end flows requiring many real modules, a broader application-level integration test may be necessary.
 
-## 10. Event type trong Java và những nhầm lẫn thường gặp
+## 10. Event Types in Java and Common Confusions
 
-### 10.1. Domain event có thể là một Java record
+### 10.1. Domain Events Can Be Plain Java Records
 
-Spring application event không bắt buộc kế thừa `ApplicationEvent`. Một record bình thường như:
+Spring application events do not have to extend `ApplicationEvent`. A plain record like:
 
 ```java
 public record ShipmentRequested(UUID orderId, String carrier) {}
 ```
 
-có thể được gửi qua `ApplicationEventPublisher.publishEvent(...)` và được listener `@EventListener` nhận. `Scenario.andWaitForEventOfType(ShipmentRequested.class)` diễn đạt rõ payload type của bài test.
+can be sent via `ApplicationEventPublisher.publishEvent(...)` and received by an `@EventListener`. `Scenario.andWaitForEventOfType(ShipmentRequested.class)` clearly expresses the test's payload type.
 
-Tránh dùng `ApplicationEvent.class` hoặc `Object.class` khi chỉ cần một event cụ thể: lựa chọn quá rộng làm suy yếu ý nghĩa test và có thể khiến kết quả khó phân tích.
+Avoid `ApplicationEvent.class` or `Object.class` when a concrete event is expected: overly broad types weaken test intent and make failures hard to diagnose.
 
-### 10.2. Chọn interface hoặc superclass quá rộng
+### 10.2. Picking Overly Broad Interfaces or Superclasses
 
-Nếu ứng dụng có một interface marker `ShippingEvent` với hai implementation `ShipmentRequested` và `ShipmentRejected`, việc chỉ chờ `ShippingEvent.class` là mơ hồ về nghiệp vụ. Hãy chọn **concrete event class** gắn với nhánh đang kiểm thử.
+If an application has a marker interface `ShippingEvent` with two implementations `ShipmentRequested` and `ShipmentRejected`, waiting only for `ShippingEvent.class` is ambiguous in business terms. Choose **the concrete event class** tied to the branch under test.
 
-Nếu hệ thống sử dụng generic wrapper hoặc phân cấp kiểu phức tạp, cần xem version và cách Spring Modulith capture/filter event thực tế. `Class<E>` mô tả kiểu runtime; **generic parameter như `Envelope<ShipmentRequested>` không được phân biệt đơn giản qua `Envelope.class`** do Java type erasure. Khi đó nên thiết kế event DTO rõ ràng hoặc có matcher kiểm tra payload bên trong wrapper.
+If the system uses generic wrappers or complex type hierarchies, check your Spring Modulith version and how events are captured/filtered. `Class<E>` describes the runtime class; **generic type parameters like `Envelope<ShipmentRequested>` cannot be distinguished simply via `Envelope.class`** due to Java type erasure. In those cases, design explicit event DTOs or match against the inner payload.
 
-### 10.3. Spring event khác message ở broker
+### 10.3. Spring Events Differ from Broker Messages
 
-`ShipmentRequested.class` trong `Scenario` là **Spring application event type**. Nếu application externalize event tới Kafka/RabbitMQ, message trên broker có thể được serialize thành JSON, có topic/routing key và consumer riêng. Chờ event trong Spring context không tự chứng minh broker đã nhận message.
+`ShipmentRequested.class` in `Scenario` is a **Spring application event type**. If the application externalizes events to Kafka/RabbitMQ, broker messages may be serialized to JSON with topics/routing keys and separate consumers. Waiting for an event in the Spring context does not by itself prove the broker received the message.
 
-Nếu mục tiêu là **broker integration**, bài test cần quan sát broker hoặc effect của consumer, dùng infrastructure thử nghiệm phù hợp.
+If the goal is **broker integration**, the test must observe the broker or consumer effects using suitable test infrastructure.
 
-### 10.4. Event nằm trong package nội bộ của module khác
+### 10.4. Events Inside Another Module's Internal Package
 
-Không nên import `com.acme.order.internal.OrderEntityChanged` làm event contract chỉ vì thấy nó trong mã nguồn. Theo mô hình module thông thường, package gốc là API công khai; subpackage bên dưới mặc định là nội bộ trừ khi khai báo named interface. Phép kiểm `ApplicationModules.verify()` giúp phát hiện phụ thuộc sai.
+Never import `com.acme.order.internal.OrderEntityChanged` as an event contract just because you see it in source code. Under standard module conventions, the root package is the public API; subpackages underneath are internal by default unless exposed via a named interface. `ApplicationModules.verify()` catches invalid dependencies.
 
-Sự kiện giao tiếp giữa module nên được định nghĩa trong **API được công bố**, ổn định và có ngữ nghĩa nghiệp vụ, chẳng hạn `OrderPaid`; tránh đưa entity hoặc lớp triển khai nội bộ vào public event payload.
+Events for inter-module communication should live in **the published API**, stay stable, and carry business semantics such as `OrderPaid`; avoid leaking entities or internal implementation classes in public event payloads.
 
-## 11. Khi không có event type phù hợp, hãy chờ state
+## 11. When No Suitable Event Type Exists, Wait for State
 
-Có những yêu cầu mà **kết quả quan trọng nằm trong DB**, không phải một event:
+Some requirements state that **the key outcome lives in the DB**, not an event:
 
-> “Sau `OrderPaid`, bản ghi shipment phải có `status = READY`.”
+> "After `OrderPaid`, the shipment record must have `status = READY`."
 
-Nếu listener phát `ShipmentRequested` trước khi commit transaction cập nhật DB, test chờ event có thể pass khi DB chưa đạt trạng thái mong muốn.
+If a listener emits `ShipmentRequested` before the DB-updating transaction commits, an event-waiting test can pass before the DB reaches the desired state.
 
-Giả sử `shipmentQuery.findByOrderId(orderId)` trả về `Optional<ShipmentView>`. Chọn `andWaitForStateChange(...)`:
+Suppose `shipmentQuery.findByOrderId(orderId)` returns `Optional<ShipmentView>`. Choose `andWaitForStateChange(...)`:
 
 ```java
 scenario.publish(new OrderPaid(orderId, "SKU-42", 2))
@@ -455,26 +455,26 @@ scenario.publish(new OrderPaid(orderId, "SKU-42", 2))
                 assertThat(result.orElseThrow().status()).isEqualTo("READY"));
 ```
 
-Đây là ví dụ cho hệ thống **có listener thực sự ghi DB**; `ShippingHandler` trong mục 5 chỉ minh họa phát event và chưa triển khai lưu shipment. Repository/query cần được cung cấp bởi ứng dụng.
+This example applies to a system **whose listener actually writes to the DB**; `ShippingHandler` in section 5 only illustrates event publication and did not implement shipment persistence. The repository/query must be provided by the application.
 
-`andWaitForStateChange` dùng polling với predicate để chờ trạng thái **đã quan sát được qua truy vấn**. Với DB, bảo đảm query đọc dữ liệu đã commit và fixture được cleanup. Không suy ra DB state chỉ từ sự hiện diện của event.
+`andWaitForStateChange` polls with a predicate to wait for state **observed through a query**. With a DB, ensure the query reads committed data and fixtures are cleaned up. Never infer DB state solely from an event's presence.
 
-## 12. Timeout và cách chẩn đoán khi không thấy event đã chọn
+## 12. Timeouts and Diagnosing Missing Selected Events
 
-Khi `Scenario` chờ sai type, bài test có thể timeout giống như trường hợp listener không chạy. Nên phân tích theo thứ tự:
+When `Scenario` waits for the wrong type, the test can time out just as if the listener never ran. Analyze in order:
 
-| Hiện tượng | Nguyên nhân có thể | Cách kiểm tra |
+| Symptom | Possible Cause | How to Check |
 | --- | --- | --- |
-| Timeout nhưng test vẫn phát event đầu vào. | Chờ nhầm `OrderPaid` / `ShipmentRequested` / `ShipmentRejected`. | Đối chiếu contract nhánh nghiệp vụ; chọn output type đúng. |
-| Đúng class nhưng timeout. | Matcher lọc sai `orderId`, field null, event thuộc giao dịch khác. | Kiểm tra correlation ID đầu vào và payload đầu ra. |
-| Không thấy listener. | `@ApplicationModuleTest` thiếu module hoặc bean listener. | Xem phạm vi bootstrap và vị trí lớp test. |
-| Listener giao dịch không chạy. | Không có transaction phù hợp hoặc stimulus không commit. | Dùng `Scenario.publish`/`stimulate` và kiểm tra transaction. |
-| Event xuất hiện rất trễ. | Listener `@ApplicationModuleListener` xử lý async, CI bận. | Chọn timeout thực tế, kiểm tra lỗi handler/executor. |
-| Type đúng, payload sai. | Code nghiệp vụ phát giá trị không đúng. | Lọc theo ID rồi assert các trường riêng. |
-| Có event nhưng DB cuối chưa đúng. | Event phát trước commit của listener. | Viết thêm test `andWaitForStateChange`. |
-| Event từ broker không xuất hiện trong test. | Test đang quan sát Spring context, không phải broker. | Thiết lập test ở biên broker/integration. |
+| Times out yet input event was published. | Waited for the wrong type among `OrderPaid` / `ShipmentRequested` / `ShipmentRejected`. | Cross-check the business branch contract; pick the right output type. |
+| Right class yet still times out. | Matcher filtered the wrong `orderId`, null field, or event from another transaction. | Inspect input correlation ID and output payload. |
+| Listener never runs. | `@ApplicationModuleTest` lacks module or listener bean. | Check bootstrap scope and test class package location. |
+| Transactional listener does not run. | No active transaction or stimulus did not commit. | Use `Scenario.publish`/`stimulate` and check transactions. |
+| Event arrives very late. | `@ApplicationModuleListener` runs asynchronously, busy CI. | Choose realistic timeouts and inspect handler/executor errors. |
+| Right type, wrong payload. | Business code emitted unexpected values. | Filter by ID first, then assert individual fields. |
+| Event exists but final DB state is wrong. | Event emitted before listener committed. | Add an `andWaitForStateChange` test. |
+| Broker event never appears in test. | Test observes Spring context, not the broker. | Set up tests at the broker/integration boundary. |
 
-Ví dụ đặt thời gian chờ có giới hạn:
+Example setting a bounded wait time:
 
 ```java
 scenario.publish(new OrderPaid(orderId, "SKU-42", 2))
@@ -485,16 +485,16 @@ scenario.publish(new OrderPaid(orderId, "SKU-42", 2))
                 assertThat(event.carrier()).isEqualTo("STANDARD"));
 ```
 
-Không thay `Scenario` bằng `Thread.sleep(...)` cố định: `sleep` không biết event đúng type đã đến hay chưa và làm test chậm, không ổn định trên CI.
+Do not replace `Scenario` with a fixed `Thread.sleep(...)`: `sleep` does not know whether the right event type arrived and makes tests slow and flaky in CI.
 
-### Chẩn đoán bằng `PublishedEvents` khi hợp lý
+### Diagnosing with `PublishedEvents` When Appropriate
 
-`PublishedEvents` cho phép truy vấn event đã ghi nhận trong `@ApplicationModuleTest`:
+`PublishedEvents` lets you query events recorded inside `@ApplicationModuleTest`:
 
 ```java
 @Test
 void recordsShipmentEvent(PublishedEvents events) {
-    // Phần setup và lời gọi nghiệp vụ đồng bộ của module.
+    // Setup and synchronous module business call.
     var matching = events.ofType(ShipmentRequested.class)
             .matching(ShipmentRequested::orderId, orderId);
 
@@ -502,17 +502,17 @@ void recordsShipmentEvent(PublishedEvents events) {
 }
 ```
 
-Đây là **đoạn minh họa ngắn**: `orderId` và stimulus thực tế phải được khai báo trong test. `PublishedEvents` phù hợp để kiểm tra các event đã phát, đặc biệt với luồng đồng bộ. Với listener bất đồng bộ, assertion ngay lập tức có thể đọc quá sớm; `Scenario` cung cấp cơ chế chờ rõ ràng hơn.
+This is a **short illustrative snippet**: `orderId` and the actual stimulus must be declared in the test. `PublishedEvents` fits inspecting emitted events, especially in synchronous flows. With async listeners, immediate assertions may read too early; `Scenario` provides clearer waiting mechanics.
 
-Ngoài ra, `toArrive()` chỉ yêu cầu **có ít nhất một event phù hợp**, không chứng minh event được phát đúng một lần. Nếu contract đòi exactly-once effect, cần kiểm chứng idempotency/dữ liệu bền vững hoặc số event phù hợp bằng cơ chế riêng.
+Also, `toArrive()` only requires **at least one matching event**, not that the event was published exactly once. If the contract requires an exactly-once effect, verify idempotency/durable state or assert event counts using a dedicated check.
 
-## 13. Test phủ định và sự kiện từ chối
+## 13. Negative Tests and Rejection Events
 
-Có trường hợp nghiệp vụ diễn đạt bằng **sự vắng mặt** của một loại event:
+Some business rules are phrased as **the absence** of an event type:
 
-> “Nếu số lượng không hợp lệ thì không được có `ShipmentRequested`.”
+> "If the quantity is invalid, `ShipmentRequested` must not be emitted."
 
-Một test chờ `ShipmentRejected` thường hữu ích hơn nếu **contract quy định event từ chối**, vì nó kiểm tra được cả lý do:
+A test waiting for `ShipmentRejected` is often more useful if **the contract defines a rejection event**, because it verifies the reason as well:
 
 ```java
 scenario.publish(new OrderPaid(orderId, "SKU-42", 9))
@@ -522,7 +522,7 @@ scenario.publish(new OrderPaid(orderId, "SKU-42", 9))
                 assertThat(event.reason()).isEqualTo("INVALID_QUANTITY"));
 ```
 
-Nếu yêu cầu thật sự là “không phát event X”, Spring Modulith **ở các phiên bản có `EventResult.notToArrive()`** hỗ trợ kiểm chứng trong **khoảng thời gian hữu hạn**:
+If the true requirement is "do not publish event X", Spring Modulith **in versions supporting `EventResult.notToArrive()`** supports verifying absence within a **bounded wait window**:
 
 ```java
 scenario.publish(new OrderPaid(orderId, "SKU-42", 9))
@@ -532,11 +532,11 @@ scenario.publish(new OrderPaid(orderId, "SKU-42", 9))
         .notToArrive();
 ```
 
-Cần kiểm tra phiên bản Spring Modulith đang dùng có hỗ trợ `notToArrive()`. Kết quả pass chỉ có nghĩa **không thấy event phù hợp trong cửa sổ chờ**, không chứng minh sẽ không bao giờ có event đến muộn. Với hợp đồng từ chối rõ ràng, có thể kết hợp test event từ chối với kiểm tra DB không tạo shipment ngoài ý muốn.
+Check whether your Spring Modulith version supports `notToArrive()`. Passing only means **no matching event appeared within the wait window**, not that a delayed event can never arrive. For explicit rejection contracts, you can combine a rejection-event test with checking the DB created no unintended shipment.
 
-## 14. Đưa việc chọn đúng event type vào quality gate CI
+## 14. Bringing Event Type Selection into the CI Quality Gate
 
-Test chờ event type đúng là phép kiểm **hành vi**. Nó không thể tự xác nhận ranh giới package hay phụ thuộc của module. Nên có một test kiến trúc độc lập:
+A test waiting for the right event type is a **behavioral** check. It cannot verify module package boundaries or dependencies on its own. Keep an independent architectural test:
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -551,42 +551,42 @@ class ModuleArchitectureTests {
 }
 ```
 
-Thay `Application.class` bằng lớp Spring Boot application của dự án. `ApplicationModules.verify()` giúp phát hiện phụ thuộc vòng, truy cập nội bộ sai và ràng buộc phụ thuộc module không hợp lệ.
+Replace `Application.class` with your project's Spring Boot application class. `ApplicationModules.verify()` detects cyclic dependencies, invalid internal accesses, and broken module dependency rules.
 
-Đối với test hành vi, dùng `@ApplicationModuleTest` + `Scenario` với:
+For behavioral tests, use `@ApplicationModuleTest` + `Scenario` with:
 
-- **Event type cụ thể** thuộc hợp đồng đầu ra.
-- **Matcher theo correlation ID** và assertion payload.
-- **Timeout hữu hạn**, phù hợp listener đồng bộ/bất đồng bộ.
-- **Fixture độc lập**, transaction đúng và cleanup khi xử lý ghi DB.
-- **Phạm vi module đủ để chạy listener**, không vô tình mock thành phần cần kiểm tra.
-- **Test state riêng** khi kết quả cần được xác nhận qua database.
+- **Concrete event types** belonging to the output contract.
+- **Correlation ID matchers** and payload assertions.
+- **Bounded timeouts** suitable for synchronous/asynchronous listeners.
+- **Independent fixtures**, proper transactions, and cleanup for DB writes.
+- **Module scope sufficient to boot listeners**, without accidentally mocking the component under test.
+- **Dedicated state tests** whenever outcomes must be confirmed via the database.
 
-Có thể chạy bằng `./mvnw test` hoặc `./gradlew test`, tùy build tool. Quality gate CI phải thất bại khi test kiến trúc hoặc test hành vi fail; không nên sửa test bằng cách đổi sang chờ một event dễ xuất hiện hơn nhưng không còn đại diện cho hợp đồng.
+Tests can be run with `./mvnw test` or `./gradlew test`, depending on your build tool. The CI quality gate must fail if architectural or behavioral tests fail; never "fix" a test by switching to wait for an easier-to-observe event that no longer represents the contract.
 
-## 15. Bài tập thực hành
+## 15. Practice Exercises
 
-Dựa vào `OrderPaid`, `ShipmentRequested` và `ShipmentRejected` trong mục 5:
+Based on `OrderPaid`, `ShipmentRequested`, and `ShipmentRejected` in section 5:
 
-1. **Chọn event type:** Given `quantity = 2`, When phát `OrderPaid`, Then có yêu cầu tạo vận đơn. Giải thích vì sao `ShipmentRequested.class` phù hợp và `OrderPaid.class` không phù hợp.
-2. **Nhánh từ chối:** Given `quantity = 9`, chọn type cần chờ. Viết matcher theo `orderId` và assert lý do từ chối.
-3. **Sai payload:** Thay `carrier = "STANDARD"` trong listener thành `"EXPRESS"`. Test nào phát hiện thay đổi nếu chỉ `toArrive()`? Cần bổ sung assertion nào?
-4. **Hai đơn cùng lúc:** Có `orderId` A và B cùng phát `ShipmentRequested`. Viết `matchingMappedValue(...)` để test A không nhận nhầm event của B.
-5. **Đổi điểm vào:** Chuyển từ `scenario.publish(new OrderPaid(...))` sang `scenario.stimulate(() -> service.markPaid(...))`. Kiểm tra thêm hành vi gì và phải đặt test ở phạm vi module nào?
-6. **Event trung gian:** Workflow phát `InventoryReserved` rồi mới phát `ShipmentCreated`. Nếu mục tiêu là “vận đơn đã được tạo”, type nào mang ý nghĩa đúng hơn?
-7. **DB state:** Listener phát `ShipmentRequested` trước khi ghi DB `READY`. Tại sao chờ event chưa đủ? Hãy viết test `andWaitForStateChange(...)`.
-8. **API module:** Event contract đặt trong `com.acme.order.internal` và shipping import trực tiếp. Phép kiểm nào phát hiện vi phạm ranh giới? Nên tổ chức event public như thế nào?
-9. **CI:** Tắt listener shipping nhưng giữ stimulus `OrderPaid`. So sánh test chờ `OrderPaid.class` và test chờ `ShipmentRequested.class`.
-10. **External broker:** Nếu event `ShipmentRequested` được chuyển ra Kafka, cần bổ sung loại test nào để xác nhận consumer đã xử lý?
+1. **Choose the event type:** Given `quantity = 2`, When `OrderPaid` is published, Then a shipment request is created. Explain why `ShipmentRequested.class` is right and `OrderPaid.class` is wrong.
+2. **Rejection branch:** Given `quantity = 9`, choose the type to wait for. Write a matcher by `orderId` and assert the rejection reason.
+3. **Wrong payload:** Change `carrier = "STANDARD"` in the listener to `"EXPRESS"`. Would a test using only `toArrive()` catch it? What assertion should be added?
+4. **Two concurrent orders:** `orderId` A and B both emit `ShipmentRequested`. Write `matchingMappedValue(...)` so test A does not accidentally accept B's event.
+5. **Changing the entry point:** Switch from `scenario.publish(new OrderPaid(...))` to `scenario.stimulate(() -> service.markPaid(...))`. What extra behavior is tested, and in which module scope must the test reside?
+6. **Intermediate event:** A workflow emits `InventoryReserved` before `ShipmentCreated`. If the goal is "the shipment has been created", which type carries the right meaning?
+7. **DB state:** The listener emits `ShipmentRequested` before writing `READY` to the DB. Why is waiting for the event insufficient? Write an `andWaitForStateChange(...)` test.
+8. **Module API:** An event contract is placed in `com.acme.order.internal` and `shipping` imports it directly. Which check catches the boundary violation? How should public events be organized?
+9. **CI:** Disable the shipping listener while keeping the `OrderPaid` stimulus. Compare a test waiting for `OrderPaid.class` vs. a test waiting for `ShipmentRequested.class`.
+10. **External broker:** If `ShipmentRequested` is forwarded to Kafka, what kind of test should be added to verify consumer processing?
 
-**Gợi ý:** (1) event đầu ra mang bằng chứng phản ứng của module; (2) `ShipmentRejected.class`; (3) `toArriveAndVerify` với `carrier`; (4) matcher theo `orderId`; (5) `stimulate` kiểm tra service nguồn; (6) `ShipmentCreated` hoặc trạng thái tương ứng; (7) state query + predicate; (8) `ApplicationModules.verify()` và API/named interface; (9) chờ event input có thể pass giả; (10) integration test tại biên broker/consumer.
+**Hints:** (1) output events provide evidence of the module's reaction; (2) `ShipmentRejected.class`; (3) `toArriveAndVerify` checking `carrier`; (4) matcher on `orderId`; (5) `stimulate` tests the source service too; (6) `ShipmentCreated` or the corresponding state; (7) state query + predicate; (8) `ApplicationModules.verify()` and API/named interfaces; (9) waiting for the input event can falsely pass; (10) integration tests at the broker/consumer boundary.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Modulith — Integration Testing Application Modules](https://docs.spring.io/spring-modulith/reference/testing.html): `Scenario`, `andWaitForEventOfType`, matcher, timeout và kiểm thử state.
-- [Spring Modulith — Scenario.When API](https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/test/Scenario.When.html): chữ ký `andWaitForEventOfType(Class<E>)` và `forEventOfType(Class<E>)`.
-- [Spring Modulith — Scenario.When.EventResult API](https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/test/Scenario.When.EventResult.html): `matching`, `matchingMapped`, `matchingMappedValue` và các terminal operation.
-- [Spring Modulith — Scenario API](https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/test/Scenario.html): `publish`, `stimulate` và cách dùng trong `@ApplicationModuleTest`.
-- [Spring Modulith — Working with Application Events](https://docs.spring.io/spring-modulith/reference/events.html): event giữa module, `@ApplicationModuleListener` và `PublishedEvents`.
-- [Spring Modulith — Fundamentals](https://docs.spring.io/spring-modulith/reference/fundamentals.html): package API của module, ranh giới package nội bộ và `@NamedInterface`.
-- [Spring Modulith — Verifying Application Module Structure](https://docs.spring.io/spring-modulith/reference/verification.html): kiểm tra phụ thuộc kiến trúc bằng `ApplicationModules.verify()`.
+- [Spring Modulith — Integration Testing Application Modules](https://docs.spring.io/spring-modulith/reference/testing.html): `Scenario`, `andWaitForEventOfType`, matchers, timeouts, and state testing.
+- [Spring Modulith — Scenario.When API](https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/test/Scenario.When.html): signatures for `andWaitForEventOfType(Class<E>)` and `forEventOfType(Class<E>)`.
+- [Spring Modulith — Scenario.When.EventResult API](https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/test/Scenario.When.EventResult.html): `matching`, `matchingMapped`, `matchingMappedValue`, and terminal operations.
+- [Spring Modulith — Scenario API](https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/test/Scenario.html): `publish`, `stimulate`, and usage inside `@ApplicationModuleTest`.
+- [Spring Modulith — Working with Application Events](https://docs.spring.io/spring-modulith/reference/events.html): inter-module events, `@ApplicationModuleListener`, and `PublishedEvents`.
+- [Spring Modulith — Fundamentals](https://docs.spring.io/spring-modulith/reference/fundamentals.html): module API packages, internal package boundaries, and `@NamedInterface`.
+- [Spring Modulith — Verifying Application Module Structure](https://docs.spring.io/spring-modulith/reference/verification.html): verifying architectural dependencies with `ApplicationModules.verify()`.

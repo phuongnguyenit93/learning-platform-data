@@ -1,38 +1,38 @@
-# Bảo vệ bản sao lưu, kênh truyền và dữ liệu lưu trên thiết bị
+# Protecting Backups, Transport Channels, and Data Stored on Devices
 
-Spring Session lưu trạng thái phiên ở một kho dùng chung như Redis hoặc JDBC để nhiều instance ứng dụng có thể đọc và cập nhật cùng session. Dữ liệu đó có thể chứa SecurityContext, principal, quyền truy cập, thông tin quy trình và các thuộc tính cá nhân. Vì vậy, bảo vệ session không chỉ là bật HttpOnly cho cookie: cần bảo vệ toàn bộ đường đi của dữ liệu từ trình duyệt đến load balancer, từ ứng dụng đến Redis/JDBC, trong bản sao lưu và trên thiết bị người dùng.
+Spring Session stores session state in a shared store such as Redis or JDBC so multiple application instances can read and update the same session. That data can contain SecurityContext, principals, access permissions, workflow state, and personal attributes. Therefore, protecting sessions means more than enabling HttpOnly on cookies: you must protect the entire data path from browser to load balancer, from application to Redis/JDBC, inside backups, and on user devices.
 
-Một session ID hợp lệ thường hoạt động như bearer credential: bên nào sở hữu ID và gửi được nó đến ứng dụng có thể sử dụng phiên tương ứng. Bản sao lưu của kho session có thể chứa cả session ID lẫn dữ liệu xác thực phía server. Nếu bản backup bị lộ hoặc được khôi phục không đúng cách, kẻ tấn công có thể có cơ hội chiếm quyền phiên. Do đó, cần kết hợp mã hóa, phân quyền, giới hạn thời gian lưu, kiểm soát thiết bị và quy trình khôi phục an toàn.
+A valid session ID typically behaves as a bearer credential: whoever holds the ID and can send it to the application can use the corresponding session. Backups of the session store can contain both session IDs and server-side authentication data. If a backup leaks or is restored improperly, attackers may gain a window to hijack sessions. Consequently, encryption, access control, retention limits, device storage controls, and safe restore procedures must work together.
 
-## 1. Xác định dữ liệu nào cần được bảo vệ
+## 1. Identifying What Data Must Be Protected
 
-Trong mô hình Spring Session thông thường, trình duyệt không nhận toàn bộ HttpSession. Client giữ định danh phiên, thường là cookie SESSION hoặc JSESSIONID; các thuộc tính session được lưu phía server trong Redis hoặc database.
+In the standard Spring Session model, the browser does not receive the entire HttpSession. The client holds the session identifier, typically a SESSION or JSESSIONID cookie; session attributes live server-side in Redis or a database.
 
-Kho session có thể chứa:
+The session store may contain:
 
-- SecurityContext và thông tin Authentication.
-- Principal name, vai trò hoặc thông tin phân quyền được ứng dụng lưu.
-- Trạng thái giỏ hàng, wizard, quy trình đang thực hiện.
-- Thông tin người dùng hoặc dữ liệu nghiệp vụ tạm thời.
-- Thời điểm tạo, truy cập gần nhất và thời hạn session.
-- Session ID và các chỉ mục phụ trợ do repository quản lý.
+- SecurityContext and Authentication details.
+- Principal names, roles, or authorization details stored by the application.
+- Shopping cart, wizard, or in-progress workflow state.
+- User information or temporary business data.
+- Creation time, last access time, and session expiration.
+- Session IDs and auxiliary indexes managed by the repository.
 
-Không phải ứng dụng nào cũng lưu tất cả các loại dữ liệu trên. Hãy kiểm tra chính xác những thuộc tính mà ứng dụng đưa vào session và phân loại chúng theo độ nhạy cảm. Tránh lưu password, access token dài hạn, khóa bí mật, dữ liệu thanh toán đầy đủ hoặc dữ liệu cá nhân không cần thiết trong session.
+Not every application stores all of these. Audit the exact attributes your application places into sessions and classify them by sensitivity. Avoid storing passwords, long-lived access tokens, secret keys, full payment details, or unnecessary personal data in sessions.
 
-Phân biệt các vị trí lưu trữ:
+Distinguish storage locations:
 
-| Vị trí | Dữ liệu thường có | Rủi ro chính |
+| Location | Typical Data Present | Primary Risk |
 | --- | --- | --- |
-| Browser cookie | Session ID | Bị đánh cắp hoặc gửi ngoài ý muốn |
-| Browser/mobile storage | ID hoặc token do client tự lưu; có thể có cache ứng dụng | XSS, malware, backup thiết bị hoặc thiết bị bị mất |
-| Redis | Session record, attributes, index và expiration metadata | Truy cập trái phép, dump/snapshot bị lộ |
-| JDBC database | Session metadata và serialized attributes | Quyền DB quá rộng, backup hoặc export bị lộ |
-| Backup/snapshot | Bản sao dữ liệu session tại một thời điểm | Dữ liệu tồn tại lâu hơn TTL, có thể khôi phục phiên cũ |
-| Log/APM/trace | Có thể vô tình chứa cookie, header hoặc payload | Rò rỉ credential qua hệ thống quan sát |
+| Browser cookie | Session ID | Theft or unintended transmission |
+| Browser/mobile storage | Client-stored IDs or tokens; possibly app caches | XSS, malware, device backups, or lost devices |
+| Redis | Session records, attributes, indexes, and expiration metadata | Unauthorized access, leaked dumps/snapshots |
+| JDBC database | Session metadata and serialized attributes | Overly broad DB permissions, leaked backups or exports |
+| Backup/snapshot | Point-in-time copy of session data | Data outliving TTL, potential resurrection of old sessions |
+| Logs/APM/traces | May accidentally capture cookies, headers, or payloads | Credential leakage through observability systems |
 
-## 2. Bảo vệ session ID ở phía client
+## 2. Protecting the Session ID on the Client
 
-Cookie chứa session ID là credential. Với ứng dụng Servlet dùng cookie resolver, nên cấu hình cookie bảo vệ phù hợp:
+A cookie holding a session ID is a credential. For Servlet applications using a cookie resolver, configure protective cookie attributes appropriately:
 
 ~~~yaml
 server:
@@ -46,54 +46,54 @@ server:
         path: /
 ~~~
 
-Các property có thể thay đổi theo phiên bản Spring Boot. Xác nhận cấu hình thực tế của dự án và kiểm tra header Set-Cookie được trả về ở môi trường production.
+Exact properties vary by Spring Boot version. Verify your project's actual configuration and inspect the Set-Cookie header returned in production.
 
-- Secure yêu cầu browser chỉ gửi cookie qua HTTPS.
-- HttpOnly ngăn JavaScript thông thường đọc cookie, giảm khả năng XSS lấy trực tiếp session ID.
-- SameSite giúp kiểm soát khi cookie được gửi trong điều hướng hoặc request cross-site; chọn Lax, Strict hoặc None theo luồng đăng nhập và tích hợp thực tế.
-- Path và Domain xác định phạm vi gửi cookie. Chỉ mở rộng phạm vi khi ứng dụng thực sự cần.
+- Secure instructs the browser to send the cookie only over HTTPS.
+- HttpOnly prevents ordinary JavaScript from reading the cookie, reducing the likelihood of XSS directly reading the session ID.
+- SameSite helps control when cookies are sent on cross-site navigations or requests; choose Lax, Strict, or None based on actual login and integration flows.
+- Path and Domain define where the cookie is sent. Broaden scope only when the application genuinely requires it.
 
-HttpOnly không ngăn XSS thực hiện request dưới danh nghĩa người dùng trong browser đã bị xâm nhập. Secure không bảo vệ cookie nếu TLS bị cấu hình sai hoặc cookie bị ghi vào log. SameSite không thay thế CSRF protection. Cần phối hợp CSP, encode output, dependency hygiene, CSRF token và kiểm soát origin.
+HttpOnly does not prevent XSS from issuing requests on the user's behalf inside a compromised browser. Secure does not protect cookies if TLS is misconfigured or cookies are logged. SameSite does not replace CSRF protection. Combine CSP, output encoding, dependency hygiene, CSRF tokens, and origin checks.
 
-Nếu frontend và backend ở các site khác nhau, cookie có thể cần SameSite=None và Secure, đồng thời cấu hình CORS credentials chính xác. Không dùng wildcard origin cùng credentials. Hãy xác định rõ origin được phép và giữ CSRF protection phù hợp.
+If frontend and backend live on different sites, cookies may require SameSite=None and Secure alongside accurately configured CORS credentials. Never combine wildcard origins with credentials. Specify allowed origins explicitly and keep CSRF protection intact.
 
-## 3. Bảo vệ định danh khi dùng header resolver
+## 3. Protecting Identifiers When Using Header Resolvers
 
-Một số API hoặc ứng dụng mobile dùng HeaderHttpSessionIdResolver thay vì cookie. Client gửi session ID trong header, ví dụ x-auth-token. Header này cũng là bearer credential và phải được bảo vệ như cookie:
+Some APIs or mobile apps use HeaderHttpSessionIdResolver instead of cookies. The client sends the session ID in a header, such as x-auth-token. This header is likewise a bearer credential and must be protected just like a cookie:
 
-- Chỉ truyền qua HTTPS.
-- Không ghi header vào access log, reverse proxy log, APM hoặc exception report.
-- Không đưa ID vào URL, query string hoặc analytics event.
-- Không chia sẻ credential giữa các ứng dụng không liên quan.
-- Xóa ID khỏi client storage khi logout, hết hạn hoặc bị thu hồi.
-- Giới hạn CORS origin và quyền truy cập API.
+- Transmit only over HTTPS.
+- Never log the header in access logs, reverse proxy logs, APM, or exception reports.
+- Never place the ID in URLs, query strings, or analytics events.
+- Never share credentials across unrelated applications.
+- Remove the ID from client storage upon logout, expiration, or revocation.
+- Restrict CORS origins and API access rights.
 
-Ứng dụng mobile cần lưu credential trong vùng lưu trữ bảo mật của hệ điều hành, ví dụ Keychain trên nền tảng Apple hoặc Android Keystore-backed storage. Tránh lưu session ID trong file văn bản, shared preferences không mã hóa, clipboard hoặc backup thiết bị không được kiểm soát.
+Mobile applications must store credentials in OS-protected secure storage, such as Keychain on Apple platforms or Android Keystore-backed storage. Avoid storing session IDs in plain text files, unencrypted shared preferences, the clipboard, or uncontrolled device backups.
 
-Header resolver không tự động bảo vệ khỏi XSS nếu ứng dụng browser lưu ID ở localStorage hoặc sessionStorage. JavaScript có thể đọc các vùng lưu trữ đó khi trang bị XSS. Với browser, cookie HttpOnly thường là lựa chọn phù hợp hơn nếu kiến trúc xác thực dùng session cookie.
+A header resolver does not automatically defend against XSS if a browser app stores the ID in localStorage or sessionStorage. JavaScript can read those storage areas if XSS strikes. For browsers, HttpOnly cookies are generally preferable when the authentication architecture uses session cookies.
 
-## 4. Mã hóa toàn bộ kênh truyền
+## 4. Encrypting Every Transport Channel
 
-Session ID và session attributes cần được bảo vệ khi truyền qua mọi ranh giới mạng:
+Session IDs and session attributes must be protected across every network boundary:
 
-1. Browser đến load balancer/reverse proxy: HTTPS/TLS.
-2. Load balancer đến instance Spring: TLS nếu hop này đi qua mạng hoặc vùng tin cậy riêng.
-3. Instance Spring đến Redis: TLS và xác thực client.
-4. Instance Spring đến JDBC database: TLS với xác minh chứng chỉ server.
-5. Redis replication, cluster bus hoặc database replication: dùng cơ chế mã hóa được dịch vụ hỗ trợ.
-6. Backup agent đến object storage hoặc hệ thống backup: TLS và xác thực riêng.
+1. Browser to load balancer/reverse proxy: HTTPS/TLS.
+2. Load balancer to Spring instances: TLS if this hop traverses shared networks or separate trust zones.
+3. Spring instances to Redis: TLS and client authentication.
+4. Spring instances to JDBC database: TLS with server certificate verification.
+5. Redis replication, cluster bus, or database replication: use service-supported encryption mechanisms.
+6. Backup agent to object storage or backup system: TLS and dedicated authentication.
 
-Chỉ bật HTTPS ở public endpoint chưa đủ nếu proxy gửi dữ liệu nhạy cảm qua mạng nội bộ không được bảo vệ. Đánh giá từng hop theo topology thật, bao gồm Kubernetes node network, subnet, service mesh và kết nối liên vùng.
+Enabling HTTPS only at the public edge is insufficient if the proxy forwards sensitive data over an unprotected internal network. Evaluate every hop against your real topology, including Kubernetes node networks, subnets, service meshes, and cross-region links.
 
-### Browser và reverse proxy
+### Browser and Reverse Proxy
 
-Load balancer có thể kết thúc TLS rồi chuyển request đến ứng dụng qua HTTP nội bộ. Cách này chỉ phù hợp khi mạng nội bộ được kiểm soát và rủi ro đã được chấp nhận. Nếu các node nằm trên mạng dùng chung hoặc đi qua hạ tầng không tin cậy, hãy bật TLS giữa proxy và ứng dụng.
+A load balancer may terminate TLS and forward requests to the application over internal HTTP. This is acceptable only when the internal network is controlled and the risk is explicitly accepted. If nodes sit on shared networks or traverse untrusted infrastructure, enable TLS between proxy and application.
 
-Ứng dụng phải tin forwarded headers chỉ từ proxy tin cậy. Không cho client bên ngoài tự đặt X-Forwarded-Proto hoặc X-Forwarded-Host để làm thay đổi cách ứng dụng phát cookie Secure, redirect hoặc URL. Cấu hình trusted proxy/forwarded header theo nền tảng triển khai.
+The application must trust forwarded headers only from trusted proxies. Never let external clients spoof X-Forwarded-Proto or X-Forwarded-Host to alter how the application emits Secure cookies, redirects, or URLs. Configure trusted proxies/forwarded headers according to your deployment platform.
 
 ### Redis TLS
 
-Ví dụ cấu hình Spring Boot cho kết nối Redis có TLS:
+Example Spring Boot configuration for a TLS-enabled Redis connection:
 
 ~~~yaml
 spring:
@@ -105,11 +105,11 @@ spring:
         enabled: true
 ~~~
 
-Property cụ thể tùy phiên bản Spring Boot và Redis client. Trong production, xác minh chứng chỉ server, hostname, trust store và chính sách certificate rotation. Không hạ xuống kết nối plaintext chỉ để né lỗi chứng chỉ.
+Exact properties depend on Spring Boot and Redis client versions. In production, verify server certificates, hostnames, trust stores, and certificate rotation policies. Never fall back to plaintext connections merely to work around certificate errors.
 
 ### JDBC TLS
 
-Với PostgreSQL, JDBC URL có thể yêu cầu xác minh chứng chỉ:
+With PostgreSQL, the JDBC URL can enforce certificate verification:
 
 ~~~yaml
 spring:
@@ -119,240 +119,240 @@ spring:
     password: <secret-from-secret-manager>
 ~~~
 
-sslmode=verify-full yêu cầu TLS và xác minh danh tính server theo hostname/chứng chỉ. Cách cấu hình trust material phụ thuộc driver và môi trường. Không dùng sslmode=disable trong production; cũng không xem mã hóa TLS là thay thế cho authentication và quyền DB tối thiểu.
+sslmode=verify-full enforces TLS and verifies server identity against hostname/certificate. Trust material configuration depends on the driver and environment. Never use sslmode=disable in production; also never treat TLS encryption as a replacement for authentication and least-privilege DB permissions.
 
-## 5. Mã hóa dữ liệu khi lưu trữ
+## 5. Encrypting Data at Rest
 
-Mã hóa at rest bảo vệ dữ liệu khi ổ đĩa, volume, snapshot hoặc thiết bị lưu trữ bị truy cập trái phép. Nên bật mã hóa ở các lớp được nền tảng hỗ trợ:
+Encryption at rest protects data if disks, volumes, snapshots, or storage hardware are accessed without authorization. Enable encryption across all platform-supported layers:
 
-- Redis managed service hoặc volume lưu persistence file.
-- Database storage, tablespace hoặc volume.
-- Snapshot và backup database.
-- Redis RDB/AOF hoặc bản export.
-- Object storage chứa backup.
-- Volume và file tạm được dùng khi restore.
+- Managed Redis services or volumes holding persistence files.
+- Database storage, tablespaces, or volumes.
+- Database snapshots and backups.
+- Redis RDB/AOF files or exports.
+- Object storage holding backups.
+- Temporary volumes and files used during restores.
 
-Mã hóa ổ đĩa không bảo vệ dữ liệu khỏi một ứng dụng đã được cấp quyền đọc hợp lệ. Nếu attacker chiếm được credential của application runtime, họ có thể đọc session qua Redis/JDBC dù storage đã mã hóa at rest. Vì vậy cần kết hợp ACL, network isolation, authentication, audit và phân quyền.
+Disk encryption does not protect data from an application already granted legitimate read access. If an attacker steals the application runtime credential, they can read sessions through Redis/JDBC even when storage is encrypted at rest. Therefore, combine ACLs, network isolation, authentication, auditing, and access scoping.
 
-### Mã hóa ở tầng ứng dụng
+### Application-Layer Encryption
 
-Nếu threat model yêu cầu bảo vệ một số thuộc tính ngay cả khi kho dữ liệu bị đọc trái phép, có thể mã hóa các trường nhạy cảm trước khi lưu session. Cách này đòi hỏi serializer hoặc lớp mã hóa riêng và quản lý khóa cẩn thận.
+If your threat model requires protecting specific attributes even when the data store is read without authorization, sensitive fields can be encrypted before storing in the session. This requires a custom serializer or encryption layer and careful key management.
 
-Không tự viết thuật toán mã hóa. Dùng thư viện mật mã được duy trì, chế độ authenticated encryption như AES-GCM hoặc ChaCha20-Poly1305 theo tiêu chuẩn của nền tảng, nonce/IV duy nhất và xác thực tính toàn vẹn. Không tái sử dụng nonce trong cùng một khóa.
+Never invent custom cryptography. Use maintained cryptographic libraries, authenticated encryption modes such as AES-GCM or ChaCha20-Poly1305 per platform standards, unique nonces/IVs, and integrity verification. Never reuse a nonce with the same key.
 
-Mã hóa toàn bộ serialized session có thể làm khó tra cứu theo principal, phân tích dữ liệu và tương thích rolling deployment. Chỉ mã hóa trường cần thiết nếu repository cần index metadata để phục vụ chức năng. Không mã hóa session ID theo cách làm hỏng cơ chế lookup của Spring Session.
+Encrypting the entire serialized session can complicate principal lookups, data inspection, and rolling deployment compatibility. Encrypt only necessary fields if the repository needs indexed metadata for functionality. Never encrypt the session ID in a way that breaks Spring Session's lookup mechanism.
 
-Nếu dùng application-level encryption:
+When using application-level encryption:
 
-- Lưu key identifier cùng ciphertext để biết khóa nào dùng khi giải mã.
-- Giữ khóa trong KMS/HSM hoặc secret manager, không lưu cùng backup dữ liệu.
-- Hỗ trợ giai đoạn đọc khóa cũ và ghi khóa mới khi rotation.
-- Có kế hoạch giải mã/migrate dữ liệu trước khi xóa khóa cũ.
-- Kiểm thử khôi phục backup bằng bộ khóa phù hợp.
+- Store a key identifier alongside ciphertext to know which key decrypts it.
+- Keep keys in KMS/HSM or a secret manager, never alongside data backups.
+- Support a transition period reading old keys while writing new keys during rotation.
+- Plan decryption/data migration before retiring old keys.
+- Test backup restoration using the matching key set.
 
-## 6. Bảo vệ Redis và database khỏi truy cập trái phép
+## 6. Protecting Redis and Databases from Unauthorized Access
 
-Mọi instance Spring có quyền truy cập session store đều có thể đọc hoặc sửa trạng thái phiên. Tài khoản runtime cần quyền tối thiểu:
+Every Spring instance with access to the session store can read or modify session state. Runtime accounts need least privilege:
 
-- Redis ACL chỉ cho phép ứng dụng truy cập key namespace cần thiết và các command repository cần dùng.
-- Không dùng tài khoản Redis mặc định có quyền quản trị toàn bộ server.
-- Database runtime chỉ có quyền SELECT/INSERT/UPDATE/DELETE trên các bảng session cần thiết.
-- Tài khoản migration/schema admin tách biệt với tài khoản chạy ứng dụng.
-- Giới hạn nguồn mạng có thể kết nối đến Redis/database.
-- Bật authentication và TLS.
-- Bảo vệ credential bằng secret manager và rotation định kỳ.
-- Ghi audit truy cập quản trị, nhưng không ghi dữ liệu session hoặc credential.
+- Redis ACLs permit the application to access only its required key namespace and repository commands.
+- Never use a default Redis account holding server-wide admin rights.
+- Database runtime accounts hold only SELECT/INSERT/UPDATE/DELETE on the needed session tables.
+- Migration/schema admin accounts remain separate from application runtime accounts.
+- Restrict network sources permitted to reach Redis/the database.
+- Enable authentication and TLS.
+- Protect credentials with a secret manager and periodic rotation.
+- Audit administrative access without logging session data or credentials.
 
-Namespace Redis giúp tách key theo ứng dụng nhưng không phải ranh giới bảo mật nếu ACL vẫn cho phép mọi client đọc toàn bộ key. Tương tự, prefix hoặc tên bảng JDBC không thay thế quyền database.
+A Redis namespace separates keys by application, yet is not a security boundary if ACLs still permit every client to read all keys. Similarly, JDBC table prefixes or names do not replace database access permissions.
 
-## 7. Bản sao lưu session chứa những gì?
+## 7. What Do Session Backups Contain?
 
-Backup của Redis hoặc JDBC có thể chứa dữ liệu tương đương kho session tại thời điểm sao lưu. Tùy repository và cấu hình, dữ liệu có thể bao gồm:
+Redis or JDBC backups can hold data equivalent to the session store at backup time. Depending on repository and configuration, this may include:
 
-- Session ID và metadata.
+- Session IDs and metadata.
 - Serialized session attributes.
-- SecurityContext hoặc thông tin principal.
-- Index principal và index phụ trợ.
-- Expiration metadata hoặc bản ghi có thời hạn.
-- Dữ liệu tạm thời mà ứng dụng lưu trong session.
+- SecurityContexts or principal information.
+- Principal indexes and auxiliary indexes.
+- Expiration metadata or time-limited records.
+- Temporary data stored in sessions by the application.
 
-Không giả định session data vô hại chỉ vì nó có TTL. Backup có thể tồn tại lâu hơn TTL của session gốc. Một bản snapshot được tạo hôm nay có thể chứa session đã hết hạn hoặc đã bị thu hồi sau thời điểm snapshot; nếu backup giữ nhiều tuần, dữ liệu nhạy cảm có thể tồn tại tương ứng trong kho backup.
+Never assume session data is harmless simply because it has a TTL. Backups can outlive the original session's TTL. A snapshot taken today can hold sessions that later expired or were revoked after the snapshot timestamp; if backups are retained for weeks, sensitive data can persist in the backup vault for just as long.
 
-Hãy phân loại backup session là dữ liệu nhạy cảm. Áp dụng mã hóa, kiểm soát quyền đọc, retention, audit và quy trình hủy tương tự dữ liệu xác thực.
+Classify session backups as sensitive data. Apply encryption, read access controls, retention, auditing, and destruction procedures matching authentication data.
 
-## 8. Bảo vệ backup và snapshot
+## 8. Protecting Backups and Snapshots
 
-Quy trình backup an toàn cần bảo vệ cả dữ liệu, metadata và khóa:
+A secure backup pipeline must protect data, metadata, and keys alike:
 
-1. Mã hóa backup trước khi ghi vào object storage hoặc kho backup, hoặc dùng encryption được nền tảng cung cấp với KMS.
-2. Giới hạn quyền tạo, đọc, tải xuống và xóa backup theo vai trò.
-3. Tách tài khoản backup khỏi tài khoản runtime của ứng dụng.
-4. Bật versioning/immutability khi cần chống sửa hoặc xóa trái phép.
-5. Dùng TLS khi truyền backup đến kho lưu trữ.
-6. Ghi audit ai đã tạo, tải, khôi phục hoặc xóa backup.
-7. Đặt retention phù hợp với mục tiêu khôi phục và yêu cầu dữ liệu cá nhân.
-8. Hủy backup hết hạn theo chính sách, kể cả bản sao ở vùng dự phòng.
-9. Không đưa backup production vào laptop hoặc môi trường development không được bảo vệ.
-10. Kiểm thử khôi phục trong môi trường cô lập bằng dữ liệu và khóa được quản lý.
+1. Encrypt backups before writing to object storage or backup vaults, or use platform-provided encryption with KMS.
+2. Restrict permissions to create, read, download, and delete backups by role.
+3. Separate backup accounts from application runtime accounts.
+4. Enable versioning/immutability where needed against unauthorized tampering or deletion.
+5. Use TLS when transferring backups to storage.
+6. Audit who created, downloaded, restored, or deleted backups.
+7. Set retention aligned with recovery goals and personal data obligations.
+8. Purge expired backups per policy, including disaster-recovery region replicas.
+9. Never copy production backups onto laptops or unprotected development environments.
+10. Test restoration in isolated environments using managed data and keys.
 
-Nếu dùng Redis, hiểu rõ backup RDB, AOF và snapshot của dịch vụ managed. Nếu dùng JDBC, phối hợp full backup, incremental backup và log/WAL theo quy trình database. Không tự copy file dữ liệu đang ghi mà bỏ qua hướng dẫn consistency của backend.
+With Redis, understand RDB, AOF, and managed-service snapshots thoroughly. With JDBC, coordinate full backups, incremental backups, and WAL/transaction logs per database procedures. Never copy live data files manually while ignoring backend consistency rules.
 
-## 9. Rủi ro khôi phục backup cũ: phiên đã thu hồi có thể sống lại
+## 9. Risk of Restoring Old Backups: Revoked Sessions Can Resurrect
 
-Đây là rủi ro quan trọng khi backup chứa session. Giả sử lúc 10:00 tạo snapshot khi session S còn hợp lệ. Lúc 10:15 người dùng logout và session S bị xóa khỏi Redis. Lúc 11:00 hệ thống khôi phục snapshot 10:00. Dữ liệu session S có thể xuất hiện trở lại, mặc dù người dùng đã logout trước sự cố.
+This is a critical risk when backups hold sessions. Suppose a snapshot is taken at 10:00 while session S is valid. At 10:15, the user logs out and session S is deleted from Redis. At 11:00, the system restores the 10:00 snapshot. Session S data may reappear, even though the user logged out before the incident.
 
-Khôi phục dữ liệu cũ có thể làm sống lại:
+Restoring stale data can resurrect:
 
-- Session đã logout.
-- Session bị quản trị viên thu hồi sau thời điểm backup.
-- Session của tài khoản đã bị khóa hoặc đổi mật khẩu.
-- SecurityContext chứa quyền cũ.
-- Session có principal hoặc trạng thái nghiệp vụ không còn hợp lệ.
+- Logged-out sessions.
+- Sessions revoked by an administrator after the backup timestamp.
+- Sessions of accounts subsequently locked or with changed passwords.
+- SecurityContexts containing stale privileges.
+- Sessions holding principals or business state that are no longer valid.
 
-Vì vậy, khôi phục session store không chỉ là khôi phục dữ liệu. Cần có quy trình bảo đảm credential cũ không được chấp nhận sau restore nếu không thể chứng minh snapshot có trạng thái thu hồi mới nhất.
+Accordingly, restoring a session store is more than restoring raw data. Procedures must ensure old credentials are not accepted post-restore unless the snapshot can be proven to reflect current revocation state.
 
-Các biện pháp:
+Measures:
 
-- Sau restore, chuyển ứng dụng sang namespace session mới hoặc xóa toàn bộ session đã phục hồi trước khi mở traffic.
-- Yêu cầu người dùng xác thực lại nếu tính toàn vẹn của trạng thái thu hồi không được bảo đảm.
-- Dùng authentication version/session generation ở cấp tài khoản và kiểm tra phiên bản đó trong request.
-- Giữ danh sách thu hồi hoặc audit state bên ngoài session store để đối chiếu sau restore.
-- Không khôi phục backup cũ trực tiếp vào production đang nhận traffic mà chưa đánh giá session nào có thể được hồi sinh.
+- After restoring, switch the application to a fresh session namespace or purge all restored sessions before opening traffic.
+- Require users to re-authenticate if revocation state integrity cannot be guaranteed.
+- Maintain account-level authentication versions/session generations and validate that version on requests.
+- Maintain a revocation list or audit state outside the session store to reconcile post-restore.
+- Never restore old backups directly into live production traffic without assessing which sessions could be resurrected.
 
-Việc đổi namespace làm ứng dụng không còn tra cứu session cũ theo namespace mới, nhưng cần phối hợp cấu hình tất cả instance và kế hoạch chuyển đổi. Nếu xóa session đã restore, xác nhận đã xóa cả index/key phụ trợ theo API hoặc quy trình được hỗ trợ của repository.
+Switching namespaces stops the application from looking up old sessions under the new namespace, though it requires coordinating configuration across all instances and planning the cutover. When deleting restored sessions, confirm auxiliary indexes/keys are removed via supported repository APIs or procedures.
 
-## 10. Retention của backup và session TTL là hai chính sách khác nhau
+## 10. Backup Retention and Session TTL Are Distinct Policies
 
-TTL trong Redis hoặc expiration trong JDBC quyết định thời gian session được xem là hợp lệ ở kho đang hoạt động. Retention của backup quyết định bản sao dữ liệu được giữ bao lâu. Xóa session khỏi Redis không tự xóa nó khỏi snapshot đã tạo trước đó.
+Redis TTL or JDBC expiration determines how long a session counts as valid in the live store. Backup retention determines how long data copies are kept. Deleting a session from Redis does not erase it from previously created snapshots.
 
-Ví dụ:
+Example:
 
-| Chính sách | Ý nghĩa |
+| Policy | Meaning |
 | --- | --- |
-| Session idle timeout 30 phút | Session không hoạt động quá 30 phút sẽ hết hạn theo repository |
-| Redis snapshot hằng ngày | Snapshot có thể chứa session còn tồn tại tại thời điểm snapshot |
-| Backup retention 30 ngày | Dữ liệu session có thể còn trong backup tới 30 ngày |
-| Backup immutable 7 ngày | Backup không thể bị sửa/xóa trong thời hạn đó theo chính sách kho |
+| 30-minute session idle timeout | Sessions inactive past 30 minutes expire per repository rules |
+| Daily Redis snapshot | Snapshots may retain sessions active at snapshot time |
+| 30-day backup retention | Session data may remain inside backups for up to 30 days |
+| 7-day immutable backup | Backups cannot be modified/deleted during that window per vault policy |
 
-Đặt retention dựa trên RPO/RTO, yêu cầu kiểm toán và chính sách dữ liệu cá nhân. Không giữ backup session vô thời hạn nếu không có nhu cầu rõ ràng. Nếu quy định yêu cầu xóa dữ liệu cá nhân, xác định cách xử lý cả bản sao lưu, bản sao vùng dự phòng và quy trình hết hạn.
+Base retention on RPO/RTO, audit obligations, and personal data policies. Do not keep session backups indefinitely without clear justification. When regulations mandate personal data deletion, define how backups, DR replicas, and expiration workflows are handled.
 
-## 11. Bảo vệ dữ liệu session trên thiết bị
+## 11. Protecting Session Data on Devices
 
-Với Spring Session, dữ liệu session đầy đủ thường nằm ở server. Trên thiết bị, thành phần quan trọng nhất là session ID và dữ liệu mà frontend tự lưu hoặc cache.
+With Spring Session, full session data typically remains server-side. On devices, the critical elements are the session ID and any data the frontend caches or stores locally.
 
-Browser:
+Browsers:
 
-- Ưu tiên cookie HttpOnly để JavaScript không đọc trực tiếp session ID.
-- Không sao chép session ID vào localStorage, sessionStorage, IndexedDB hoặc service worker cache.
-- Không đưa session ID vào URL, fragment, query string hoặc analytics.
-- Không cache response chứa thông tin cá nhân hoặc dữ liệu xác thực trong service worker nếu không có chính sách cache rõ.
-- Dùng Cache-Control phù hợp, thường là no-store cho response nhạy cảm.
-- Xóa dữ liệu hiển thị/cached state khi logout và khi session hết hạn.
+- Prefer HttpOnly cookies so JavaScript cannot directly read the session ID.
+- Never copy the session ID into localStorage, sessionStorage, IndexedDB, or service worker caches.
+- Never place the session ID in URLs, fragments, query strings, or analytics.
+- Avoid caching responses holding personal or authentication data in service workers without explicit cache policies.
+- Use appropriate Cache-Control headers, typically no-store for sensitive responses.
+- Clear displayed/cached state on logout and session expiration.
 
-Ứng dụng mobile hoặc desktop:
+Mobile or desktop applications:
 
-- Dùng secure storage được hệ điều hành bảo vệ cho credential nếu kiến trúc cần lưu token.
-- Không lưu session ID trong file log, database local không mã hóa hoặc clipboard.
-- Hạn chế thời gian credential được giữ và xóa khi logout.
-- Bảo vệ backup thiết bị và khóa màn hình theo chính sách nền tảng.
-- Không đồng bộ credential lên cloud backup cá nhân nếu không có yêu cầu và kiểm soát.
+- Use OS-protected secure storage for credentials if the architecture requires persisting tokens.
+- Never store session IDs in log files, unencrypted local databases, or clipboards.
+- Limit how long credentials are retained and wipe them on logout.
+- Protect device backups and screen locks per platform policy.
+- Avoid syncing credentials to personal cloud backups unless explicitly required and controlled.
 
-Nếu ứng dụng cần lưu bản nháp hoặc dữ liệu offline, lưu dữ liệu nghiệp vụ tối thiểu và mã hóa khi phù hợp. Không biến local cache thành bản sao lâu dài của SecurityContext hoặc session attributes.
+If an application needs offline drafts or data, store minimal business data and encrypt where appropriate. Never turn local caches into long-term replicas of SecurityContext or session attributes.
 
-## 12. Log, tracing và công cụ quan sát
+## 12. Logs, Tracing, and Observability Tools
 
-Session ID thường xuất hiện trong cookie request, Set-Cookie response hoặc header tùy chỉnh. Các thành phần hạ tầng có thể ghi chúng vào log nếu cấu hình mặc định không lọc:
+Session IDs routinely appear in request Cookie headers, Set-Cookie responses, or custom headers. Infrastructure components can record them in logs if defaults are left unfiltered:
 
-- Reverse proxy access log.
-- API gateway log.
+- Reverse proxy access logs.
+- API gateway logs.
 - Application request logging.
-- APM agent và distributed tracing.
-- Error tracker, crash report và support bundle.
-- HTTP client debug log.
+- APM agents and distributed tracing.
+- Error trackers, crash reports, and support bundles.
+- HTTP client debug logs.
 
-Redact các header Cookie, Set-Cookie và header session tùy chỉnh trước khi ghi log. Không ghi toàn bộ HttpSession attributes hoặc SecurityContext. Nếu cần correlation, tạo một request ID không có khả năng dùng để xác thực và không suy ra session ID.
+Redact Cookie, Set-Cookie, and custom session headers before writing logs. Never log full HttpSession attributes or SecurityContexts. When correlation is needed, generate a request ID that cannot be used for authentication and cannot derive the session ID.
 
-Kiểm tra cả log của hệ thống backup, job restore và công cụ quản trị. Một lệnh dump Redis hoặc export database có thể vô tình được ghi vào terminal history hoặc artifact CI.
+Inspect logs of backup systems, restore jobs, and administrative tools as well. A Redis dump command or database export command can inadvertently land in shell history or CI artifacts.
 
-## 13. Quản lý khóa và rotation
+## 13. Key Management and Rotation
 
-Khóa dùng để mã hóa backup, storage hoặc thuộc tính session phải được quản lý tách khỏi dữ liệu:
+Keys encrypting backups, storage, or session attributes must be managed separately from the data:
 
-- Lưu khóa trong KMS/HSM hoặc secret manager.
-- Tách quyền dùng khóa với quyền đọc backup.
-- Dùng key identifier để biết bản backup được mã hóa bằng khóa nào.
-- Rotation có giai đoạn tương thích: ứng dụng có thể đọc dữ liệu cũ trong khi ghi dữ liệu mới bằng khóa mới.
-- Giữ khóa cũ trong khoảng thời gian cần thiết để restore backup còn retention.
-- Hủy khóa cũ chỉ sau khi backup và ciphertext phụ thuộc vào nó hết hạn hoặc đã được re-encrypt.
-- Audit mọi thao tác decrypt, export và key administration.
+- Store keys in KMS/HSM or a secret manager.
+- Separate key-usage permissions from backup-read permissions.
+- Include a key identifier so systems know which key encrypted each backup.
+- Rotate compatibly: applications can read old data while writing new data under the new key.
+- Retain old keys as long as needed to restore backups still within retention.
+- Destroy old keys only after dependent backups and ciphertexts expire or are re-encrypted.
+- Audit every decryption, export, and key-administration action.
 
-Nếu khóa mã hóa backup bị mất, dữ liệu có thể không khôi phục được. Nếu khóa bị lộ, kẻ tấn công có thể giải mã backup đã lấy được. Hãy kiểm thử khôi phục với quy trình key access thực tế, không chỉ kiểm tra rằng snapshot đã được tạo.
+If a backup encryption key is lost, data may become unrecoverable. If a key leaks, attackers can decrypt captured backups. Test restores using real key-access workflows, not merely verifying that a snapshot was created.
 
-## 14. Quy trình backup và restore an toàn
+## 14. Secure Backup and Restore Workflow
 
-Một quy trình có thể triển khai:
+An actionable workflow:
 
-1. Xác định RPO/RTO và dữ liệu session có cần được phục hồi hay không.
-2. Dùng cơ chế snapshot/backup được Redis hoặc database hỗ trợ để bảo đảm consistency.
-3. Mã hóa backup và truyền qua TLS đến kho riêng.
-4. Áp dụng ACL, immutable retention và audit.
-5. Thực hiện restore trong môi trường cô lập trước khi production.
-6. Kiểm tra schema, serializer, phiên bản ứng dụng và khả năng đọc dữ liệu.
-7. Đối chiếu trạng thái thu hồi session, khóa tài khoản và authentication version.
-8. Nếu không thể bảo đảm session cũ vẫn hợp lệ, xóa/đổi namespace session và yêu cầu đăng nhập lại.
-9. Mở traffic sau khi xác minh mọi instance dùng cùng repository và cấu hình.
-10. Ghi nhận thời điểm, snapshot, key ID, người thực hiện và kết quả kiểm thử.
+1. Determine RPO/RTO and whether session data actually requires restoration.
+2. Use Redis- or database-supported snapshot/backup mechanisms to ensure consistency.
+3. Encrypt backups and transfer over TLS to a dedicated store.
+4. Apply ACLs, immutable retention, and auditing.
+5. Test restoration in an isolated environment prior to production.
+6. Verify schemas, serializers, application versions, and data readability.
+7. Reconcile session revocation states, account locks, and authentication versions.
+8. If old session validity cannot be guaranteed, purge/rotate session namespaces and require re-login.
+9. Open traffic only after confirming all instances share the same repository and configuration.
+10. Record timestamp, snapshot ID, key ID, operator, and verification results.
 
-Không chạy restore thử trên kho session production đang được nhiều instance sử dụng. Restore có thể ghi đè session mới, làm mất logout gần đây hoặc khôi phục credential đã bị thu hồi.
+Never run test restores against a live production session store shared by running instances. Restoring can overwrite fresh sessions, undo recent logouts, or resurrect revoked credentials.
 
-## 15. Kiểm thử bảo vệ dữ liệu và backup
+## 15. Testing Data Protection and Backups
 
-Kiểm thử cần chứng minh cả dữ liệu đang hoạt động lẫn bản sao lưu được bảo vệ:
+Testing must verify protection of both live data and backup copies:
 
-| Kịch bản | Cách kiểm thử | Kết quả cần xác nhận |
+| Scenario | How to Test | Expected Verification |
 | --- | --- | --- |
-| HTTP transport | Gửi request qua HTTPS | Cookie Secure được phát và không gửi qua HTTP |
-| Proxy-to-app | Kiểm tra hop nội bộ | TLS hoặc ranh giới mạng được bảo vệ theo thiết kế |
-| Redis TLS | Kết nối bằng chứng chỉ hợp lệ và thử chứng chỉ sai | Kết nối mã hóa; certificate validation hoạt động |
-| JDBC TLS | Kết nối database với verify-full | Đúng hostname/chứng chỉ; kết nối không hạ xuống plaintext |
-| Cookie flags | Kiểm tra Set-Cookie | HttpOnly, Secure, SameSite, Path và Domain đúng |
-| Header resolver | Kiểm tra request/response header | ID không xuất hiện trong log; client xóa ID khi logout |
-| Backup encryption | Kiểm tra artifact backup và quyền đọc | Backup được mã hóa và chỉ vai trò cho phép truy cập |
-| Restore | Khôi phục snapshot trong môi trường cô lập | Session và serializer được đọc đúng; quy trình thu hồi được áp dụng |
-| Session revoked before snapshot restore | Tạo snapshot, logout, rồi restore snapshot | Phiên đã thu hồi không được chấp nhận sau restore theo chính sách |
-| Retention | Chạy lifecycle hết hạn backup | Bản backup quá hạn bị xóa theo chính sách |
-| Log redaction | Tạo request có cookie/header session | Log, trace và error report không chứa credential |
-| Device storage | Kiểm tra browser/mobile client | Không lưu ID trong vùng lưu trữ không an toàn |
+| HTTP transport | Send requests over HTTPS | Secure cookie issued and never sent over HTTP |
+| Proxy-to-app | Inspect internal hop | TLS or network boundary protected per design |
+| Redis TLS | Connect with valid cert and test invalid cert | Encrypted connection; certificate validation works |
+| JDBC TLS | Connect to database with verify-full | Correct hostname/cert; never downgrades to plaintext |
+| Cookie flags | Inspect Set-Cookie | HttpOnly, Secure, SameSite, Path, and Domain match policy |
+| Header resolver | Inspect request/response headers | ID absent from logs; client deletes ID on logout |
+| Backup encryption | Inspect backup artifacts and read permissions | Backups encrypted and accessible only to authorized roles |
+| Restore | Restore snapshot in isolated environment | Sessions and serializers read cleanly; revocation workflow applied |
+| Session revoked before snapshot restore | Take snapshot, log out, then restore snapshot | Revoked session rejected post-restore per policy |
+| Retention | Run backup expiration lifecycle | Expired backups deleted per policy |
+| Log redaction | Issue request with session cookie/header | Logs, traces, and error reports contain no credentials |
+| Device storage | Inspect browser/mobile client | ID not stored in insecure storage areas |
 
-Không chỉ kiểm tra file backup có tồn tại. Thử restore, giải mã, đọc session, xác minh phiên bị thu hồi và xác nhận quyền truy cập backup mới chứng minh quy trình có thể vận hành an toàn.
+Do not merely check that a backup file exists. Performing an actual restore, decryption, session read, revoked-session check, and backup access audit proves the workflow can operate safely.
 
-## 16. Lỗi thường gặp
+## 16. Common Errors
 
-| Biểu hiện | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible Cause | Resolution |
 | --- | --- | --- |
-| Session ID xuất hiện trong log | Proxy hoặc application logger ghi Cookie/header | Redact trước khi ghi và rà soát log retention |
-| Backup chứa dữ liệu đọc được | Snapshot không được mã hóa hoặc quyền truy cập quá rộng | Bật encryption, ACL, audit và retention |
-| Redis TLS không kết nối | Certificate, hostname hoặc trust store sai | Kiểm tra chain và hostname; không tắt xác minh |
-| Browser vẫn gửi cookie qua HTTP | Cookie thiếu Secure hoặc proxy/forwarded scheme sai | Bật HTTPS và kiểm tra cấu hình cookie/proxy |
-| Logout xong session sống lại sau restore | Backup được tạo trước thời điểm thu hồi | Đổi namespace, purge session hoặc dùng auth generation |
-| Mobile app vẫn dùng ID cũ | Client không xóa secure storage khi logout/401 | Cập nhật logout và credential-expiry handling |
-| Backup quá hạn vẫn còn | Retention không áp dụng cho bản sao phụ hoặc immutable copy | Kiểm tra toàn bộ lifecycle và replication |
-| Không giải mã được backup | Khóa KMS cũ đã bị hủy hoặc quyền decrypt thiếu | Giữ khóa theo retention và thử restore định kỳ |
-| Session attributes lộ trong APM | Agent thu thập payload/header không được lọc | Cấu hình redaction và giới hạn capture |
+| Session ID appears in logs | Proxy or application logger records Cookie/headers | Redact before writing and review log retention |
+| Backups contain readable data | Unencrypted snapshots or overly broad permissions | Enable encryption, ACLs, auditing, and retention |
+| Redis TLS fails to connect | Wrong certificate, hostname, or trust store | Inspect cert chain and hostname; never disable verification |
+| Browser still sends cookie over HTTP | Cookie missing Secure or proxy/forwarded scheme wrong | Enable HTTPS and inspect cookie/proxy configuration |
+| Logged-out session revives after restore | Backup predates revocation | Switch namespace, purge sessions, or use auth generations |
+| Mobile app keeps using old ID | Client fails to wipe secure storage on logout/401 | Fix logout and credential-expiry handling |
+| Expired backups persist | Retention not applied to replicas or immutable copies | Audit full lifecycle and replication |
+| Unable to decrypt backup | Old KMS key destroyed or missing decrypt permission | Retain keys per retention policy and test restores regularly |
+| Session attributes leak in APM | Agent captures unfiltered payloads/headers | Configure redaction and limit capture |
 
-## 17. Checklist triển khai
+## 17. Implementation Checklist
 
-- [ ] Lập danh sách thuộc tính session và phân loại dữ liệu nhạy cảm.
-- [ ] Không lưu password, secret hoặc token dài hạn trong session nếu không cần.
-- [ ] Bật HTTPS và cookie Secure, HttpOnly, SameSite phù hợp.
-- [ ] Nếu dùng header resolver, bảo vệ header và client secure storage.
-- [ ] Mã hóa các hop từ proxy đến app, app đến Redis/JDBC và backup transport theo trust boundary.
-- [ ] Bật encryption at rest cho Redis/database, snapshot và object storage.
-- [ ] Dùng ACL Redis/database tối thiểu và tách tài khoản runtime khỏi backup/admin.
-- [ ] Redact Cookie, Set-Cookie và session header trong log/APM/trace.
-- [ ] Quản lý khóa qua KMS/HSM/secret manager và có kế hoạch rotation.
-- [ ] Đặt backup retention phù hợp; hiểu backup có thể giữ session lâu hơn TTL.
-- [ ] Có quy trình restore ngăn session đã logout hoặc thu hồi bị hồi sinh.
-- [ ] Kiểm thử TLS, cookie flags, backup decrypt/restore, retention và log redaction.
+- [ ] Inventory session attributes and classify sensitive data.
+- [ ] Avoid storing passwords, secrets, or long-lived tokens in sessions unnecessarily.
+- [ ] Enable HTTPS and appropriate Secure, HttpOnly, SameSite cookie flags.
+- [ ] If using a header resolver, protect the header and client secure storage.
+- [ ] Encrypt proxy-to-app, app-to-Redis/JDBC, and backup transport hops per trust boundaries.
+- [ ] Enable encryption at rest for Redis/databases, snapshots, and object storage.
+- [ ] Enforce least-privilege Redis/database ACLs and separate runtime from backup/admin accounts.
+- [ ] Redact Cookie, Set-Cookie, and session headers in logs/APM/traces.
+- [ ] Manage keys through KMS/HSM/secret managers with a rotation plan.
+- [ ] Set appropriate backup retention; recognize backups can outlive session TTLs.
+- [ ] Establish restore procedures that prevent resurrecting logged-out or revoked sessions.
+- [ ] Test TLS, cookie flags, backup decryption/restoration, retention, and log redaction.
 
-Spring Session giúp chia sẻ session giữa các instance nhưng cũng khiến kho session và bản sao lưu trở thành dữ liệu bảo mật quan trọng. Hãy bảo vệ session ID ở client, mã hóa từng kênh truyền và dữ liệu lưu trữ, giới hạn quyền truy cập Redis/JDBC, kiểm soát backup và khóa, đồng thời xử lý đặc biệt trường hợp restore có thể hồi sinh session đã bị thu hồi. Một quy trình an toàn cần kiểm chứng từ browser đến repository và cả vòng đời backup, không chỉ dựa vào một cờ HTTPS hoặc một thiết lập mã hóa ổ đĩa.
+Spring Session enables sharing sessions across instances, yet also turns the session store and its backups into critical security assets. Protect session IDs on clients, encrypt every transport channel and storage tier, restrict Redis/JDBC access, govern backups and keys, and handle restores carefully so revoked sessions cannot be resurrected. A sound security posture must be verified end-to-end from browser to repository and across the entire backup lifecycle—never relying on a single HTTPS flag or disk encryption setting alone.

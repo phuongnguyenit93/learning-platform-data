@@ -1,30 +1,30 @@
-# Quản lý thay đổi schema và tương thích dữ liệu cũ
+# Managing Schema Changes and Legacy Data Compatibility
 
-Trong **Spring Data LDAP**, entity Java, repository và filter đều dựa vào schema mà LDAP server đang áp dụng. Khi hệ thống cần thêm thuộc tính, thay đổi object class, chuẩn hóa dữ liệu hoặc ngừng dùng một attribute cũ, thay đổi đó tác động đồng thời đến **directory schema, dữ liệu hiện có và các phiên bản ứng dụng đang chạy**.
+In **Spring Data LDAP**, Java entities, repositories, and filters all depend on the schema enforced by the LDAP server. When a system needs to add an attribute, change an object class, normalize data, or deprecate a legacy attribute, that change simultaneously affects the **directory schema, existing data, and running application versions**.
 
-Một thay đổi schema có thể hợp lệ với entry mới nhưng làm hỏng entry cũ. Ví dụ, chuyển một thuộc tính từ tùy chọn (`MAY`) thành bắt buộc (`MUST`) sẽ khiến những entry chưa có giá trị không còn hợp lệ; đổi một attribute từ nhiều giá trị sang `SINGLE-VALUE` có thể làm dữ liệu hiện tại vi phạm schema; đổi tên hoặc xóa attribute có thể khiến phiên bản ứng dụng cũ không còn đọc được.
+A schema change can be valid for new entries while breaking old entries. For example, changing an attribute from optional (`MAY`) to required (`MUST`) renders entries without a value invalid; switching an attribute from multivalued to `SINGLE-VALUE` can cause existing data to violate the schema; renaming or deleting an attribute can prevent older application versions from reading it.
 
-Vì thế, schema migration phải được lập kế hoạch như một thay đổi hợp đồng dữ liệu. Bài học trình bày chiến lược **expand–migrate–contract**: mở rộng schema theo hướng tương thích, chuyển đổi dữ liệu cũ có kiểm soát, chuyển ứng dụng sang mô hình mới, rồi mới thu hẹp hoặc loại bỏ cấu trúc cũ.
+Therefore, schema migrations must be planned as data contract changes. This lesson presents the **expand–migrate–contract** strategy: expand the schema in a backward-compatible way, migrate legacy data in a controlled manner, transition applications to the new model, and only then narrow or remove legacy structures.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Nhận diện thay đổi schema có tính tương thích ngược và thay đổi có nguy cơ phá vỡ ứng dụng.
-- Phân biệt thay đổi attribute type, object class, cardinality, syntax và matching rule.
-- Lập kế hoạch migration cho dữ liệu LDAP đang tồn tại, không chỉ cho entry mới.
-- Áp dụng chiến lược **expand–migrate–contract** khi nhiều phiên bản ứng dụng cùng hoạt động.
-- Thiết kế backfill có tính idempotent, có thể tiếp tục sau lỗi và giới hạn tải lên directory.
-- Triển khai schema theo cơ chế của OpenLDAP hoặc Active Directory.
-- Cập nhật entity ODM, repository và thao tác `LdapTemplate` theo từng giai đoạn.
-- Xác minh dữ liệu, replication, quyền truy cập và khả năng rollback trước khi contract.
-- Viết integration test chứng minh cả ứng dụng cũ lẫn ứng dụng mới tương thích trong giai đoạn chuyển tiếp.
+- Distinguish backward-compatible schema changes from breaking changes.
+- Differentiate changes to attribute types, object classes, cardinality, syntax, and matching rules.
+- Plan migrations for existing LDAP data, not just new entries.
+- Apply the **expand–migrate–contract** strategy when multiple application versions operate concurrently.
+- Design idempotent backfills that can resume after errors and throttle load on the directory.
+- Deploy schemas using OpenLDAP or Active Directory mechanisms.
+- Update ODM entities, repositories, and `LdapTemplate` operations in stages.
+- Verify data, replication, access permissions, and rollback options before contracting.
+- Write integration tests proving both old and new applications remain compatible during the transition phase.
 
-## 2. Schema là hợp đồng giữa ứng dụng và directory
+## 2. Schema Is a Contract Between the Application and Directory
 
-Một LDAP entry không chỉ là tập các cặp tên–giá trị. Server kiểm tra entry theo object class, attribute type, syntax, matching rule và các ràng buộc schema đang hoạt động.
+An LDAP entry is not merely a bag of name–value pairs. The server validates entries against active object classes, attribute types, syntaxes, matching rules, and schema constraints.
 
-Ví dụ entry người dùng:
+Example user entry:
 
 ```ldif
 dn: uid=alice,ou=people,dc=example,dc=org
@@ -38,49 +38,49 @@ sn: Nguyen
 mail: alice@example.org
 ```
 
-Giả sử ứng dụng cần thêm thuộc tính `employeeType` để phân biệt nhân viên chính thức và nhà thầu. Thay đổi này gồm nhiều phần:
+Suppose the application needs to add `employeeType` to distinguish permanent employees from contractors. This change spans multiple parts:
 
-1. Server phải biết attribute type `employeeType`.
-2. Object class được gắn vào entry phải cho phép thuộc tính này, ví dụ qua `MAY` hoặc một auxiliary object class phù hợp.
-3. Entry cũ cần được backfill nếu nghiệp vụ yêu cầu có giá trị.
-4. Entity Java phải ánh xạ field mới.
-5. Phiên bản ứng dụng cũ phải tiếp tục hoạt động trong lúc entry được cập nhật.
+1. The server must recognize the `employeeType` attribute type.
+2. An object class attached to the entry must allow this attribute, such as via `MAY` or an appropriate auxiliary object class.
+3. Legacy entries must be backfilled if business rules require a value.
+4. The Java entity must map the new field.
+5. Older application versions must continue functioning while entries are being updated.
 
-Nếu chỉ sửa Java entity rồi deploy, server có thể trả `undefinedAttributeType` hoặc `objectClassViolation`. Nếu chỉ thêm schema mà không migration dữ liệu, code mới có thể đọc giá trị rỗng ở những entry cũ.
+If you only update the Java entity and deploy, the server may return `undefinedAttributeType` or `objectClassViolation`. If you only update the schema without migrating data, new code may read null values on legacy entries.
 
-### 2.1. Bốn lớp cần thay đổi đồng bộ
+### 2.1. Four Layers That Must Change in Sync
 
-| Lớp | Thành phần | Câu hỏi phải trả lời |
+| Layer | Components | Question to Answer |
 | --- | --- | --- |
-| Schema server | `attributeTypes`, `objectClasses`, syntax, matching rule | Server có chấp nhận entry và giá trị mới không? |
-| Dữ liệu directory | Entry cũ, DN, thuộc tính và giá trị | Dữ liệu hiện có đã đáp ứng hợp đồng mới chưa? |
-| Java model | ODM annotations, Java type, converter | Entity có đọc/ghi đúng dữ liệu mới và cũ không? |
-| Ứng dụng | Repository, filter, API, batch/job | Các phiên bản đang chạy có thể cùng hoạt động không? |
+| Schema server | `attributeTypes`, `objectClasses`, syntax, matching rules | Will the server accept the new entries and values? |
+| Directory data | Legacy entries, DNs, attributes, and values | Does existing data satisfy the new contract? |
+| Java model | ODM annotations, Java types, converters | Can the entity read/write both new and legacy data properly? |
+| Application | Repositories, filters, APIs, batch jobs | Can running versions coexist safely? |
 
-Schema migration chỉ hoàn tất khi cả bốn lớp nhất quán.
+A schema migration is complete only when all four layers are consistent.
 
-## 3. Phân loại thay đổi schema theo mức độ tương thích
+## 3. Classifying Schema Changes by Compatibility Level
 
-Không phải mọi thay đổi schema đều có cùng rủi ro. Trước khi triển khai, cần xác định thay đổi thuộc loại nào.
+Not all schema changes carry the same risk. Before deploying, determine which category a change falls into.
 
-| Thay đổi | Tác động thường gặp | Đánh giá ban đầu |
+| Change | Typical Impact | Initial Assessment |
 | --- | --- | --- |
-| Thêm attribute tùy chọn mới (`MAY`) | Entry cũ không có field vẫn hợp lệ; ứng dụng cũ thường bỏ qua field lạ. | Thường tương thích nếu schema mới được triển khai trước. |
-| Thêm auxiliary object class có thuộc tính tùy chọn | Entry cũ giữ nguyên; entry mới có thể bổ sung class. | Thường tương thích nếu server cho phép class đó. |
-| Thêm thuộc tính bắt buộc (`MUST`) | Entry cũ thiếu giá trị có thể không còn hợp lệ. | Phá vỡ nếu chưa backfill và mọi writer chưa cập nhật. |
-| Đổi attribute từ multi-value sang `SINGLE-VALUE` | Entry đang có nhiều giá trị vi phạm schema. | Phá vỡ; cần chuẩn hóa dữ liệu trước. |
-| Đổi attribute từ single-value sang multi-value | Model Java scalar và logic cũ có thể không xử lý nhiều giá trị. | Có thể phá vỡ ở tầng ứng dụng dù server chấp nhận. |
-| Đổi syntax | Dữ liệu cũ có thể không hợp lệ hoặc converter không còn đúng. | Rủi ro cao; thường tạo attribute mới và migrate. |
-| Đổi equality/substring matching rule | Kết quả search, compare, uniqueness và dedup có thể thay đổi. | Có thể thay đổi hành vi nghiệp vụ. |
-| Đổi tên attribute hoặc object class | Reader/writer cũ có thể không nhận ra tên mới. | Phá vỡ nếu không duy trì alias hoặc chuyển tiếp. |
-| Xóa attribute/object class | Dữ liệu và ứng dụng cũ có thể còn tham chiếu. | Chỉ thực hiện sau giai đoạn contract. |
-| Đổi structural object class | Ảnh hưởng loại entry và chuỗi kế thừa hợp lệ. | Rất nhạy cảm; cần thiết kế và kiểm thử riêng. |
+| Add a new optional attribute (`MAY`) | Legacy entries lacking the field remain valid; old apps usually ignore unknown fields. | Typically compatible if the new schema is deployed first. |
+| Add an auxiliary object class with optional attributes | Legacy entries remain untouched; new entries can attach the class. | Typically compatible if the server permits that class. |
+| Add a required attribute (`MUST`) | Legacy entries missing a value become invalid. | Breaking unless backfilled and all writers are updated first. |
+| Change attribute from multivalued to `SINGLE-VALUE` | Entries currently holding multiple values violate the schema. | Breaking; data must be normalized beforehand. |
+| Change attribute from single-valued to multivalued | Scalar Java models and legacy logic may fail to handle multiple values. | Potentially breaking at the application tier even when accepted by the server. |
+| Change syntax | Legacy data may become invalid or converters may break. | High risk; usually create a new attribute and migrate. |
+| Change equality/substring matching rule | Search, compare, uniqueness, and deduplication results may change. | Can alter business behavior. |
+| Rename an attribute or object class | Legacy readers/writers may not recognize the new name. | Breaking unless aliases or a transition path are maintained. |
+| Delete an attribute/object class | Legacy data and applications may still reference it. | Perform only after the contract phase. |
+| Change structural object class | Affects entry type and valid inheritance chain. | Highly sensitive; requires dedicated design and testing. |
 
-**Quy tắc an toàn:** ưu tiên thay đổi additive (thêm thành phần tùy chọn) trước; tránh sửa trực tiếp semantics của attribute đã được nhiều ứng dụng sử dụng.
+**Safety rule:** prefer additive changes (adding optional elements) first; avoid directly altering the semantics of an attribute already used by multiple applications.
 
-### 3.1. Thêm `MAY` thường an toàn hơn thêm `MUST`
+### 3.1. Adding `MAY` Is Usually Safer Than Adding `MUST`
 
-Nếu object class hiện tại:
+Given a current object class:
 
 ```text
 NAME 'appPerson'
@@ -89,7 +89,7 @@ MUST ( cn $ sn )
 MAY ( mail $ telephoneNumber )
 ```
 
-thêm một thuộc tính mới vào `MAY` thường cho phép entry cũ tiếp tục hợp lệ:
+adding a new attribute to `MAY` usually allows legacy entries to stay valid:
 
 ```text
 NAME 'appPerson'
@@ -98,60 +98,60 @@ MUST ( cn $ sn )
 MAY ( mail $ telephoneNumber $ employeeType )
 ```
 
-Nhưng khi thêm `employeeType` vào `MUST`, tất cả entry thuộc class này cần có giá trị theo ràng buộc mới. Nếu entry cũ chưa được backfill, server có thể từ chối các thao tác sửa entry hoặc tạo entry không đáp ứng schema.
+However, adding `employeeType` to `MUST` requires every entry of this class to carry a value under the new constraint. If legacy entries have not been backfilled, the server may reject edits or entry creations that fail the schema.
 
-Một chiến lược phổ biến là:
+A common strategy is:
 
-1. Ban đầu khai báo `employeeType` là `MAY`.
-2. Deploy ứng dụng có thể đọc field khi có, đồng thời ghi field cho entry mới/cập nhật.
-3. Backfill entry cũ.
-4. Xác minh toàn bộ entry mục tiêu có giá trị hợp lệ.
-5. Chỉ khi thật sự cần ràng buộc server, mới cân nhắc chuyển thành `MUST` qua một thay đổi schema được hỗ trợ và đã kiểm thử.
+1. Initially declare `employeeType` as `MAY`.
+2. Deploy applications that can read the field when present while writing it for new/updated entries.
+3. Backfill legacy entries.
+4. Verify all target entries contain valid values.
+5. Only if server-level enforcement is truly needed, consider promoting it to `MUST` via a supported, tested schema change.
 
-Không phải nghiệp vụ nào cũng cần biến field thành `MUST` trong schema; có thể giữ `MAY` và áp dụng validation ở tầng ứng dụng nếu nhiều loại entry hợp lệ không có giá trị.
+Not every business rule needs a field to become `MUST` in the schema; you can keep `MAY` and validate at the application tier if some valid entry types legitimately lack a value.
 
-### 3.2. Thay đổi cardinality
+### 3.2. Changing Cardinality
 
-Giả sử `mail` hiện có thể chứa nhiều giá trị:
+Suppose `mail` can currently hold multiple values:
 
 ```ldif
 mail: alice@example.org
 mail: alice@work.example.org
 ```
 
-Nếu schema hoặc Java model chuyển sang một giá trị:
+If the schema or Java model switches to single-valued:
 
-- Directory có thể từ chối entry đang có nhiều giá trị nếu schema mới đặt `SINGLE-VALUE`.
-- Java field `String mail` không thể biểu diễn đầy đủ dữ liệu cũ.
-- Cần quy định giá trị nào được giữ lại, giá trị nào được chuyển sang attribute khác và cách xử lý trùng lặp.
+- The directory may reject entries holding multiple values if the new schema sets `SINGLE-VALUE`.
+- A Java `String mail` field cannot represent all legacy values.
+- You must define which value is kept, which moves to another attribute, and how duplicates are handled.
 
-Ngược lại, khi chuyển từ scalar sang multi-value, server có thể chấp nhận thêm giá trị nhưng code cũ đọc `String` có thể không biết chọn giá trị nào. Đây vẫn là một breaking change ở tầng ứng dụng.
+Conversely, when moving from scalar to multivalued, the server may accept extra values while old code reading a `String` may not know which value to pick. That is still a breaking change at the application tier.
 
-### 3.3. Không sửa syntax hoặc matching rule tùy tiện
+### 3.3. Do Not Arbitrarily Modify Syntax or Matching Rules
 
-Syntax quyết định dạng dữ liệu; matching rule quyết định cách so sánh. Thay đổi chúng có thể ảnh hưởng:
+Syntax governs data format; matching rules govern how values are compared. Changing them can affect:
 
-- Dữ liệu hiện có có còn hợp lệ không.
-- Filter equality/substring có trả cùng tập kết quả không.
-- Các giá trị trước đây được coi là trùng nhau có còn trùng không.
-- Index của directory có cần xây dựng lại hoặc cập nhật không.
-- Ứng dụng Java có cần converter/normalizer mới không.
+- Whether existing data remains valid.
+- Whether equality/substring filters return the same result set.
+- Whether previously equivalent values still match as duplicates.
+- Whether directory indexes must be rebuilt or updated.
+- Whether Java applications need new converters or normalizers.
 
-Nếu semantics mới khác đáng kể, cách an toàn thường là **tạo attribute type mới với OID mới**, chuyển dữ liệu và duy trì field cũ trong giai đoạn chuyển tiếp.
+When new semantics differ significantly, the safer approach is usually **creating a new attribute type with a new OID**, migrating data, and maintaining the legacy field during the transition.
 
-## 4. Quy tắc đặt OID và thiết kế schema mở rộng
+## 4. OID Assignment Rules and Extending Schemas
 
-Attribute type và object class LDAP được định danh bằng OID. OID là định danh ổn định, không nên tái sử dụng cho một định nghĩa khác chỉ vì tên cũ đã bị ngừng dùng.
+LDAP attribute types and object classes are identified by OIDs. An OID is a stable identifier and must not be reused for a different definition merely because an old name was retired.
 
-Khi tạo custom schema:
+When creating a custom schema:
 
-- Dùng OID arc thuộc quyền quản lý hợp lệ của tổ chức, thường dựa trên Private Enterprise Number.
-- Ghi nhận OID, tên, mô tả, syntax, matching rule, cardinality và quan hệ kế thừa.
-- Chọn tên attribute/object class ổn định, có quy ước namespace để tránh xung đột.
-- Không lấy OID minh họa trên blog hoặc ví dụ của tổ chức khác làm OID nội bộ.
-- Không đổi định nghĩa đã được phát hành theo cách làm các server/replica diễn giải cùng OID khác nhau.
+- Use an OID arc validly managed by your organization, typically based on a Private Enterprise Number.
+- Document the OID, name, description, syntax, matching rules, cardinality, and inheritance relationships.
+- Choose stable attribute/object class names with namespace conventions to prevent collisions.
+- Never copy an illustrative OID from a blog or another organization's example as an internal OID.
+- Never alter a published definition in a way that causes servers/replicas to interpret the same OID differently.
 
-Ví dụ minh họa, **OID dưới đây chỉ là placeholder và không được triển khai nguyên trạng**:
+Illustrative example—**the OID below is a placeholder only and must not be deployed verbatim**:
 
 ```text
 attributeTypes: (
@@ -164,7 +164,7 @@ attributeTypes: (
 )
 ```
 
-Object class bổ sung:
+Auxiliary object class:
 
 ```text
 objectClasses: (
@@ -176,104 +176,104 @@ objectClasses: (
 )
 ```
 
-Việc dùng auxiliary class có thể phù hợp khi muốn bổ sung thuộc tính ứng dụng mà không thay đổi structural class hiện tại. Tuy nhiên, phải kiểm tra server có hỗ trợ class và quy tắc entry đó không; không gắn tùy tiện auxiliary class vào mọi entry.
+Using an auxiliary class can be appropriate when adding application attributes without altering the existing structural class. However, verify that the server supports that class and entry rule; never attach auxiliary classes indiscriminately to every entry.
 
-## 5. Chiến lược expand–migrate–contract
+## 5. The Expand–Migrate–Contract Strategy
 
-Khi ứng dụng có rolling deployment, nhiều instance hoặc nhiều consumer cùng truy cập LDAP, không thể giả định tất cả code được nâng cấp cùng lúc. Một quy trình an toàn chia thay đổi thành ba giai đoạn.
+When an application uses rolling deployments, multiple instances, or multiple consumers accessing LDAP concurrently, you cannot assume all code upgrades simultaneously. A safe workflow divides changes into three phases.
 
 ```mermaid
 flowchart TD
-    A["Schema và ứng dụng hiện tại"] --> B["EXPAND: thêm cấu trúc mới dạng optional"]
-    B --> C["Deploy reader tương thích cả cũ và mới"]
-    C --> D["Deploy writer mới / dual-write có kiểm soát"]
-    D --> E["MIGRATE: backfill dữ liệu cũ theo batch"]
-    E --> F["Validate: đếm, kiểm tra invariant và lỗi"]
-    F --> G["Chuyển reader sang field mới"]
-    G --> H["Ngừng ghi field cũ"]
-    H --> I["CONTRACT: xóa phụ thuộc cũ sau khi hết consumer"]
-    I --> J["Schema và ứng dụng ở trạng thái mới"]
+    A["Current schema and application"] --> B["EXPAND: add new structure as optional"]
+    B --> C["Deploy reader compatible with both old and new"]
+    C --> D["Deploy new writer / controlled dual-write"]
+    D --> E["MIGRATE: backfill legacy data in batches"]
+    E --> F["Validate: count, check invariants and errors"]
+    F --> G["Switch reader to new field"]
+    G --> H["Stop writing old field"]
+    H --> I["CONTRACT: remove old dependencies after consumers finish"]
+    I --> J["Schema and application in target state"]
 ```
 
 ### 5.1. Expand
 
-Mục tiêu là tạo khả năng lưu trữ mới mà không làm entry cũ mất tính hợp lệ:
+The goal is introducing new storage capability without invalidating legacy entries:
 
-1. Thêm attribute type mới vào schema.
-2. Nếu cần, thêm auxiliary object class hoặc thêm thuộc tính vào `MAY`.
-3. Giữ nguyên attribute/object class cũ.
-4. Triển khai schema tới các node/replica cần phục vụ ứng dụng.
-5. Xác minh mọi server đã nhận schema mới trước khi deploy code ghi field mới.
+1. Add the new attribute type to the schema.
+2. If needed, add an auxiliary object class or add the attribute to `MAY`.
+3. Keep the legacy attribute/object class intact.
+4. Deploy the schema to nodes/replicas serving the application.
+5. Verify every server has loaded the new schema before deploying code that writes the new field.
 
-Ứng dụng cũ thường bỏ qua attribute chưa biết, nhưng điều này phải được kiểm thử với ODM, converter và serializer thực tế. Một phiên bản cũ có thể đọc toàn bộ entry rồi ghi đè attribute set, vô tình xóa field mới nếu mapper hoặc logic update không bảo toàn thuộc tính không được ánh xạ.
+Older applications generally ignore unknown attributes, yet this must be tested against actual ODMs, converters, and serializers. An older version might read the entire entry and overwrite the whole attribute set, inadvertently wiping out the new field if its mapper or update logic does not preserve unmapped attributes.
 
 ### 5.2. Migrate
 
-Chuyển đổi dữ liệu hiện có:
+Transform existing data:
 
-- Đọc theo paging/batch có giới hạn.
-- Xử lý theo từng entry, không tải toàn bộ directory vào heap.
-- Tạo giá trị mới từ dữ liệu cũ bằng quy tắc xác định.
-- Ghi thay đổi idempotent để có thể chạy lại.
-- Ghi nhận checkpoint, số lượng thành công, bỏ qua và lỗi.
-- Giới hạn tốc độ để không làm quá tải LDAP server hoặc replication.
-- Đối chiếu dữ liệu sau khi backfill.
+- Read using bounded paging/batching.
+- Process entry by entry without loading the entire directory into heap.
+- Derive new values from legacy data using deterministic rules.
+- Write changes idempotently so runs can be repeated.
+- Record checkpoints and counts of successes, skips, conflicts, and errors.
+- Rate-limit writes to avoid overloading the LDAP server or replication.
+- Reconcile data after backfilling.
 
 ### 5.3. Contract
 
-Chỉ xóa cấu trúc cũ sau khi:
+Remove legacy structures only after:
 
-- Tất cả reader đã chuyển sang attribute mới.
-- Tất cả writer không còn ghi attribute cũ.
-- Batch/job/ứng dụng bên ngoài không còn tham chiếu tên cũ.
-- Dữ liệu cũ đã được chuyển hoặc được lưu trữ theo chính sách.
-- Có backup/khả năng phục hồi và kế hoạch rollback phù hợp.
-- Schema mới đã ổn định trên các replica.
+- All readers have switched to the new attribute.
+- All writers have stopped writing the old attribute.
+- Batch jobs and external applications no longer reference the old name.
+- Legacy data has been migrated or archived per policy.
+- Verified backups/recovery options and an appropriate rollback plan are in place.
+- The new schema is stable across replicas.
 
-Contract là giai đoạn có rủi ro cao nhất vì nó loại bỏ khả năng tương thích với consumer cũ.
+Contract is the highest-risk phase because it removes compatibility with legacy consumers.
 
-## 6. Ví dụ migration: từ `employeeNumber` sang `appEmployeeCode`
+## 6. Migration Example: From `employeeNumber` to `appEmployeeCode`
 
-Giả sử ứng dụng cũ dùng:
+Suppose the legacy application uses:
 
 ```ldif
 employeeNumber: E-10042
 ```
 
-Nghiệp vụ muốn dùng attribute mới `appEmployeeCode` để tách mã nội bộ khỏi khái niệm employee number chung của directory.
+Business requirements want a new attribute `appEmployeeCode` to separate internal application codes from the directory's general employee number concept.
 
-**Không đổi OID của attribute cũ hoặc thay syntax của nó tại chỗ.** Tạo attribute mới với OID thuộc enterprise arc của tổ chức, giữ attribute cũ trong giai đoạn chuyển tiếp.
+**Do not change the old attribute's OID or alter its syntax in place.** Create a new attribute with an OID under your organization's enterprise arc, keeping the old attribute during the transition.
 
-### 6.1. Trạng thái trước migration
+### 6.1. Pre-Migration State
 
 ```text
 Schema:
-  employeeNumber: đang được ứng dụng cũ sử dụng
-  appEmployeeCode: chưa tồn tại
+  employeeNumber: currently used by legacy application
+  appEmployeeCode: does not exist yet
 
 Entry:
   uid=alice
   employeeNumber=E-10042
 
-Ứng dụng:
-  v1 đọc/ghi employeeNumber
+Application:
+  v1 reads/writes employeeNumber
 ```
 
-### 6.2. Expand schema
+### 6.2. Expand Schema
 
-Sau khi định nghĩa attribute mới và triển khai tới các server:
+After defining the new attribute and deploying it to servers:
 
 ```text
 Schema:
-  employeeNumber: giữ nguyên
-  appEmployeeCode: mới, optional, cùng syntax tương thích dữ liệu
+  employeeNumber: unchanged
+  appEmployeeCode: new, optional, same data-compatible syntax
 ```
 
-Nếu cần object class riêng, thêm auxiliary class có `MAY appEmployeeCode`. Entry cũ chưa cần gắn class mới cho đến khi bắt đầu migration hoặc ghi field mới, tùy thiết kế schema và quy trình quản trị.
+If a separate object class is needed, add an auxiliary class with `MAY appEmployeeCode`. Legacy entries do not need the new class attached until migration begins or new fields are written, depending on schema design and administrative workflow.
 
-### 6.3. Deploy ứng dụng tương thích chuyển tiếp
+### 6.3. Deploy Forward-Compatible Applications
 
-Reader mới có thể ưu tiên field mới, nhưng vẫn đọc field cũ khi dữ liệu chưa được backfill:
+New readers can prefer the new field while falling back to the legacy field when data has not yet been backfilled:
 
 ```java
 public String resolveEmployeeCode(Person person) {
@@ -285,9 +285,9 @@ public String resolveEmployeeCode(Person person) {
 }
 ```
 
-Đây là logic tương thích tạm thời. Nhưng cần metric để biết fallback còn được sử dụng bao nhiêu lần. Khi fallback count về 0 ổn định và được xác minh trên toàn bộ replica/consumer, có thể lên kế hoạch bỏ đường đọc cũ.
+This is temporary compatibility logic. Add metrics to track how often the fallback is still used. Once the fallback count remains stably at 0 and is verified across all replicas/consumers, you can plan removing the legacy read path.
 
-Writer mới có thể ghi cả hai attribute trong một LDAP Modify operation để giữ consumer cũ hoạt động:
+New writers can write both attributes in one LDAP Modify operation to keep legacy consumers working:
 
 ```java
 import javax.naming.Name;
@@ -316,11 +316,11 @@ public void updateEmployeeCode(
 }
 ```
 
-Ví dụ giả định hai attribute đều single-value và cùng chấp nhận giá trị. Nếu attribute cũ/new có semantics khác, không copy mù quáng. Một Modify request cập nhật một entry; migration hàng nghìn entry vẫn không phải transaction toàn directory.
+This example assumes both attributes are single-valued and accept the same value. If old and new attributes have different semantics, never copy blindly. One Modify request updates a single entry; migrating thousands of entries is still not a directory-wide transaction.
 
-### 6.4. Backfill entry cũ
+### 6.4. Backfilling Legacy Entries
 
-LDIF minh họa:
+Illustrative LDIF:
 
 ```ldif
 dn: uid=alice,ou=people,dc=example,dc=org
@@ -330,89 +330,89 @@ appEmployeeCode: E-10042
 -
 ```
 
-Khi chạy nhiều lần, `add` có thể thất bại nếu giá trị đã tồn tại. Job migration phải kiểm tra trạng thái hiện tại hoặc dùng chiến lược replace phù hợp với cardinality và quyền sở hữu dữ liệu. Không bỏ qua mọi lỗi `attributeOrValueExists`, vì có thể che giấu dữ liệu khác với giá trị mong muốn.
+When run multiple times, `add` can fail if the value already exists. The migration job must inspect the current state or use a replace strategy aligned with cardinality and data ownership. Never blindly ignore all `attributeOrValueExists` errors, as doing so can mask an existing value that differs from the expected one.
 
-### 6.5. Validate và switch reader
+### 6.5. Validate and Switch Readers
 
-Sau backfill, kiểm tra:
+After backfilling, verify:
 
-- Số entry có `employeeNumber` trong phạm vi migration.
-- Số entry có `appEmployeeCode`.
-- Số entry có cả hai giá trị nhưng khác nhau.
-- Entry thiếu cả hai hoặc có giá trị không hợp lệ.
-- Tính duy nhất nếu nghiệp vụ yêu cầu duy nhất.
-- Kết quả truy vấn của ứng dụng mới và cũ.
+- Number of entries having `employeeNumber` in the migration scope.
+- Number of entries having `appEmployeeCode`.
+- Number of entries having both values where they differ.
+- Entries missing both or having invalid values.
+- Uniqueness if business rules require uniqueness.
+- Query results from both new and legacy applications.
 
-Chỉ chuyển reader sang field mới khi các invariant đạt yêu cầu và mọi replica mà ứng dụng có thể đọc đều có dữ liệu đã migrate.
+Switch readers to the new field only when invariants pass and every replica the application may read has the migrated data.
 
 ### 6.6. Contract
 
-Khi không còn consumer cũ:
+Once no legacy consumers remain:
 
-1. Ngừng dual-write attribute `employeeNumber`.
-2. Theo dõi một khoảng thời gian để xác nhận không còn reader/writer cũ.
-3. Sao lưu hoặc lưu trữ dữ liệu cũ theo yêu cầu kiểm toán.
-4. Xóa attribute cũ khỏi entry nếu chính sách yêu cầu.
-5. Chỉ loại bỏ định nghĩa cũ khỏi schema khi không còn entry, ứng dụng hay công cụ quản trị nào sử dụng.
+1. Stop dual-writing the `employeeNumber` attribute.
+2. Monitor for a period to confirm no legacy readers/writers remain.
+3. Back up or archive legacy data per audit requirements.
+4. Remove the old attribute from entries if policy requires.
+5. Remove the old definition from the schema only when no entries, applications, or admin tools still use it.
 
-Không xóa schema definition trước khi dọn dữ liệu và xác nhận không còn consumer.
+Never delete schema definitions before cleaning up data and confirming no consumers remain.
 
-## 7. Thiết kế backfill an toàn và có thể chạy lại
+## 7. Designing Safe, Resumable Backfills
 
-Một job migration tốt không phụ thuộc việc chạy đúng một lần. Nó phải có thể dừng giữa chừng, tiếp tục sau sự cố và không tạo dữ liệu sai khi chạy lặp.
+A good migration job does not depend on running cleanly in a single shot. It must be able to stop mid-run, resume after failures, and produce no bad data when re-run.
 
 ### 7.1. Idempotency
 
-Một migration idempotent có kết quả cuối giống nhau khi chạy một lần hoặc nhiều lần với cùng nguồn dữ liệu.
+An idempotent migration produces the same end state whether run once or multiple times on the same source data.
 
-Ví dụ quy tắc:
+Example rules:
 
 ```text
-Nếu appEmployeeCode chưa có:
-    lấy employeeNumber
-    chuẩn hóa theo quy tắc đã duyệt
-    ghi appEmployeeCode
-Nếu appEmployeeCode đã có và bằng giá trị kỳ vọng:
-    bỏ qua
-Nếu appEmployeeCode đã có nhưng khác:
-    ghi conflict để xử lý thủ công hoặc theo chính sách rõ ràng
+If appEmployeeCode is absent:
+    read employeeNumber
+    normalize according to approved rules
+    write appEmployeeCode
+If appEmployeeCode is present and equals expected value:
+    skip
+If appEmployeeCode is present but differs:
+    record conflict for manual handling or explicit policy resolution
 ```
 
-Không tự ghi đè giá trị mới đã được người dùng cập nhật trong lúc job migration đang chạy. Trước khi replace, cần xác định nguồn dữ liệu có còn là source of truth hay không.
+Do not overwrite a newer value updated by a user while the migration job is running. Before replacing, verify whether the legacy source is still the source of truth.
 
-### 7.2. Paging và giới hạn tải
+### 7.2. Paging and Load Limits
 
-Directory lớn cần được đọc theo page:
+Large directories must be read in pages:
 
-- Dùng LDAP paged results control nếu server hỗ trợ.
-- Giới hạn số entry mỗi page và số request đồng thời.
-- Chỉ yêu cầu các attribute cần cho migration.
-- Đặt timeout cho search và thao tác ghi.
-- Có delay/backoff khi server quá tải hoặc trả lỗi tạm thời.
-- Theo dõi latency, connection pool, replication lag và lỗi LDAP.
+- Use the LDAP paged results control if supported by the server.
+- Limit entries per page and concurrent requests.
+- Request only attributes needed for migration.
+- Set timeouts on searches and write operations.
+- Apply delays/backoff when the server is overloaded or returns transient errors.
+- Monitor latency, connection pools, replication lag, and LDAP errors.
 
-Không giả định `countLimit` tương đương paging. Count limit giới hạn kết quả; paged results control cho phép duyệt tập kết quả lớn theo nhiều trang.
+Do not assume `countLimit` is equivalent to paging. Count limit caps total results; paged results control lets you iterate over large result sets across multiple pages.
 
-### 7.3. Checkpoint và retry
+### 7.3. Checkpointing and Retries
 
-Có thể lưu checkpoint ngoài LDAP theo cơ chế vận hành của ứng dụng:
+Checkpoints can be stored outside LDAP according to the application's operational setup:
 
-| Trường | Mục đích |
+| Field | Purpose |
 | --- | --- |
-| Migration ID/version | Xác định đợt chuyển đổi. |
-| Last processed DN hoặc cursor | Tiếp tục từ vị trí phù hợp. |
-| Processed count | Đếm entry đã xử lý. |
-| Success/skipped/conflict/error count | Theo dõi kết quả. |
-| Started/updated timestamp | Điều tra tiến trình và thời gian chạy. |
-| Error sample/reference | Tra cứu entry lỗi mà không log dữ liệu nhạy cảm. |
+| Migration ID/version | Identifies the migration run. |
+| Last processed DN or cursor | Resumes from the right position. |
+| Processed count | Tracks entries processed. |
+| Success/skipped/conflict/error count | Tracks outcomes. |
+| Started/updated timestamp | Investigates progress and runtime. |
+| Error sample/reference | Looks up failing entries without logging sensitive data. |
 
-DN có thể thay đổi nếu entry được rename/move; nếu server có immutable identifier phù hợp như `entryUUID` hoặc `objectGUID`, cân nhắc dùng nó làm định danh checkpoint. Không giả định mọi directory đều có cùng attribute định danh.
+A DN can change if an entry is renamed/moved; if the server provides an appropriate immutable identifier such as `entryUUID` or `objectGUID`, consider using it as the checkpoint identifier. Do not assume every directory shares the same identifier attribute.
 
-Retry chỉ nên áp dụng cho lỗi tạm thời như communication failure hoặc busy/unavailable theo chính sách. Lỗi schema, invalid syntax, constraint violation hoặc conflict dữ liệu cần được phân loại và xử lý riêng.
+Retries should apply only to transient errors such as communication failures or busy/unavailable responses per policy. Schema errors, invalid syntax, constraint violations, or data conflicts must be classified and handled separately.
 
-### 7.4. Ví dụ cập nhật một thuộc tính đơn trị
+### 7.4. Example of Updating a Single-Valued Attribute
 
-Ví dụ dưới đây chỉ dành cho attribute mới đã được schema xác nhận là single-value. `REPLACE_ATTRIBUTE` giúp chạy lại với cùng giá trị mà không tạo thêm giá trị trùng:
+The example below applies only to a new attribute confirmed single-valued in the schema. `REPLACE_ATTRIBUTE` allows re-running with the same value without creating duplicates:
 
 ```java
 import javax.naming.Name;
@@ -431,7 +431,7 @@ public class EmployeeCodeMigration {
     public void writeTargetValue(Name dn, String employeeCode) {
         if (employeeCode == null || employeeCode.isBlank()) {
             throw new IllegalArgumentException(
-                    "employeeCode phải có giá trị");
+                    "employeeCode must have a value");
         }
 
         var target = new BasicAttribute("appEmployeeCode");
@@ -447,35 +447,35 @@ public class EmployeeCodeMigration {
 }
 ```
 
-Đây là helper ghi một entry, không phải migration runner hoàn chỉnh. Runner vẫn cần paging, checkpoint, kiểm tra giá trị nguồn, conflict policy, retry có giới hạn, logging an toàn và tổng hợp kết quả.
+This is a single-entry write helper, not a complete migration runner. A runner still needs paging, checkpointing, source-value validation, a conflict policy, bounded retries, safe logging, and summary reporting.
 
-Với attribute multi-value, `REPLACE_ATTRIBUTE` thay toàn bộ tập giá trị; nếu chỉ muốn thêm một giá trị, dùng `ADD_ATTRIBUTE` sau khi đọc/kiểm tra membership hoặc dùng một quy trình reconcile rõ ràng. Đừng dùng replace cho attribute multi-value khi không sở hữu toàn bộ tập giá trị.
+For multivalued attributes, `REPLACE_ATTRIBUTE` overwrites the entire value set; if you only want to add a value, use `ADD_ATTRIBUTE` after reading/checking membership or follow an explicit reconciliation workflow. Never use replace on a multivalued attribute unless you own the entire set of values.
 
-## 8. Tương thích giữa nhiều phiên bản ứng dụng
+## 8. Compatibility Across Multiple Application Versions
 
-Trong rolling deployment, có thể cùng lúc tồn tại:
+During a rolling deployment, the following may coexist:
 
-- Ứng dụng v1 chỉ biết attribute cũ.
-- Ứng dụng v2 biết cả attribute cũ và mới.
-- Job migration đang backfill.
-- Một consumer khác chỉ đọc LDAP và chưa thể nâng cấp ngay.
+- App v1, knowing only the old attribute.
+- App v2, knowing both old and new attributes.
+- A migration job running backfills.
+- Another consumer that only reads LDAP and cannot upgrade immediately.
 
-Ma trận sau giúp đánh giá:
+This matrix helps evaluate compatibility:
 
-| Schema/data state | App v1 (cũ) | App v2 (tương thích chuyển tiếp) |
+| Schema/data state | App v1 (legacy) | App v2 (forward-compatible) |
 | --- | --- | --- |
-| Chỉ có attribute cũ | Hoạt động | Đọc fallback từ attribute cũ. |
-| Có schema mới, dữ liệu chưa backfill | Thường hoạt động nếu schema mới additive | Đọc fallback, ghi cả hai nếu cần. |
-| Một phần entry có cả hai | Đọc field cũ | Ưu tiên field mới, đối chiếu khi cần. |
-| Tất cả entry đã backfill | Đọc field cũ | Đọc field mới. |
-| Đã ngừng ghi field cũ | Chỉ còn hoạt động nếu field cũ vẫn được duy trì | Hoạt động với field mới. |
-| Field cũ bị xóa | Không còn tương thích | Hoạt động nếu đã bỏ mọi phụ thuộc cũ. |
+| Only legacy attribute present | Works | Reads fallback from legacy attribute. |
+| New schema deployed, data not backfilled | Usually works if new schema is additive | Reads with fallback; writes both if needed. |
+| Some entries have both | Reads legacy field | Prefers new field; reconciles when needed. |
+| All entries backfilled | Reads legacy field | Reads new field. |
+| Stopped writing legacy field | Works only while legacy field is still maintained | Works with new field. |
+| Legacy field removed | No longer compatible | Works if all legacy dependencies were removed. |
 
-**Không thực hiện contract khi còn App v1.** Một instance cũ có thể vẫn chạy trong autoscaling group, worker queue, batch job hoặc consumer bên ngoài mà nhóm triển khai không nhìn thấy.
+**Never execute the contract phase while App v1 still exists.** An old instance may still be running in an autoscaling group, worker queue, batch job, or external consumer unseen by the deployment team.
 
-### 8.1. Dual-read
+### 8.1. Dual-Read
 
-Trong giai đoạn chuyển tiếp, reader mới có thể đọc field mới trước rồi fallback field cũ:
+During the transition phase, new readers can read the new field first and fall back to the legacy field:
 
 ```java
 public String employeeCode(Person person) {
@@ -487,56 +487,56 @@ public String employeeCode(Person person) {
 }
 ```
 
-Dual-read hữu ích khi dữ liệu chưa backfill xong. Nhưng cần metric để biết fallback còn được sử dụng bao nhiêu lần. Khi fallback count về 0 ổn định và được xác minh trên toàn bộ replica/consumer, có thể lên kế hoạch bỏ đường đọc cũ.
+Dual-read is helpful while backfill is incomplete. Still, add metrics to see how often the fallback is still hit. Once the fallback count stays steadily at 0 and is verified across all replicas/consumers, you can plan removing the legacy read path.
 
-### 8.2. Dual-write
+### 8.2. Dual-Write
 
-Trong giai đoạn chuyển tiếp, writer mới có thể ghi cả field cũ và field mới:
+During the transition phase, new writers can write both the legacy field and the new field:
 
-- Giữ consumer cũ đọc được dữ liệu mới.
-- Đảm bảo hai field có cùng giá trị theo quy tắc migration.
-- Ghi trong một LDAP Modify operation trên cùng entry khi có thể.
-- Ghi metric khi một trong hai cập nhật thất bại.
+- Keeps legacy consumers able to read new data.
+- Ensures both fields hold identical values per migration rules.
+- Writes within a single LDAP Modify operation on the same entry whenever possible.
+- Emits metrics if either update fails.
 
-Không nên dual-write vô thời hạn. Hai bản dữ liệu tạo ra nguy cơ drift. Cần xác định ngày dừng ghi field cũ và một source of truth duy nhất sau migration.
+Do not dual-write indefinitely. Maintaining two copies creates drift risk. Establish a target date to stop writing the legacy field and enforce a single source of truth after migration.
 
-### 8.3. Consumer cũ có thể xóa field mới ngoài ý muốn
+### 8.3. Legacy Consumers Can Inadvertently Delete the New Field
 
-Một rủi ro tinh vi là code cũ đọc entry rồi ghi lại toàn bộ attribute set. Nếu mapper không biết attribute mới, thao tác update có thể xóa field đó hoặc thay đổi object class.
+A subtle risk occurs when legacy code reads an entry and writes back the full attribute set. If its mapper is unaware of the new attribute, an update operation may strip that field or alter object classes.
 
-Trước khi rollout, kiểm tra:
+Before rolling out, check:
 
-- Repository `save`/`update` có replace toàn bộ thuộc tính hay chỉ thay field được map?
-- `LdapTemplate.update(...)`/`modifyAttributes(...)` đang thực hiện thao tác gì?
-- Mapper có giữ lại attribute không được ánh xạ không?
-- Có job nào ghi nguyên entry từ snapshot cũ không?
+- Does repository `save`/`update` replace all attributes or only mapped fields?
+- What operations are `LdapTemplate.update(...)`/`modifyAttributes(...)` performing?
+- Does the mapper preserve unmapped attributes?
+- Does any job overwrite whole entries from an old snapshot?
 
-Thử nghiệm với một entry có field mới rồi chạy đường update của ứng dụng cũ. Xác nhận field mới vẫn còn nếu yêu cầu tương thích đòi hỏi điều đó.
+Test with an entry containing the new field and run the legacy application's update path. Confirm the new field remains intact if compatibility requires it.
 
-## 9. Đổi tên hoặc thay thế attribute
+## 9. Renaming or Replacing an Attribute
 
-LDAP schema không có thao tác rename attribute an toàn theo nghĩa đổi một tên và mọi client tự động hiểu. Một attribute type có thể có nhiều descriptor/alias trong schema, nhưng khả năng thêm alias và semantics của từng server cần được xác minh. Alias không thay thế việc cập nhật code và kiểm tra consumer.
+LDAP schemas have no safe “attribute rename” operation where renaming one attribute automatically updates all clients. An attribute type can have multiple descriptors/aliases in the schema, yet support for adding aliases and exact server semantics must be verified. Aliases do not replace updating code and checking consumers.
 
-Khi cần đổi tên hoặc thay semantics:
+When you need to rename or change semantics:
 
-1. Tạo attribute mới với OID mới nếu đây là định nghĩa mới.
-2. Giữ attribute cũ trong schema và dữ liệu.
-3. Cho ứng dụng mới đọc cả hai, ưu tiên field mới.
-4. Backfill từ attribute cũ sang attribute mới.
-5. Dual-write trong giai đoạn consumer cũ còn tồn tại.
-6. Theo dõi fallback và usage của field cũ.
-7. Ngừng ghi field cũ, rồi ngừng đọc field cũ.
-8. Dọn dữ liệu cũ và chỉ sau đó mới cân nhắc loại bỏ schema definition.
+1. Create a new attribute with a new OID if it is a new definition.
+2. Keep the old attribute in the schema and data.
+3. Have new applications read both, preferring the new field.
+4. Backfill from the old attribute to the new attribute.
+5. Dual-write while legacy consumers still exist.
+6. Monitor fallback and legacy field usage.
+7. Stop writing the old field, then stop reading the old field.
+8. Clean up legacy data, and only then consider removing the schema definition.
 
-Không tái sử dụng OID của attribute cũ cho một ý nghĩa mới. Nếu tên cũ cần được giữ làm alias, phải xác nhận schema server hỗ trợ và các ứng dụng có xử lý tên đó đúng hay không.
+Never reuse the old attribute's OID for a new meaning. If an old name must remain as an alias, verify that the server schema supports it and applications handle that name properly.
 
-## 10. Thay đổi object class
+## 10. Changing Object Classes
 
-Thay đổi object class có thể ảnh hưởng tính hợp lệ của entry nhiều hơn thay đổi một attribute tùy chọn.
+Changing object classes can affect entry validity more broadly than adding an optional attribute.
 
-### 10.1. Thêm auxiliary class
+### 10.1. Adding an Auxiliary Class
 
-Khi cần bổ sung các thuộc tính riêng của ứng dụng, có thể tạo auxiliary class với các thuộc tính `MAY`. Ví dụ:
+When adding application-specific attributes, you can define an auxiliary class with `MAY` attributes. Example:
 
 ```ldif
 dn: uid=alice,ou=people,dc=example,dc=org
@@ -549,41 +549,41 @@ appEmployeeType: permanent
 -
 ```
 
-Phải triển khai schema định nghĩa `appEmployeeAux` trước khi gắn class vào entry. Nếu thêm class nhưng server chưa biết định nghĩa, thao tác có thể bị từ chối.
+Deploy the schema defining `appEmployeeAux` before attaching the class to entries. If you add the class before the server knows its definition, the operation may be rejected.
 
-### 10.2. Thay structural class
+### 10.2. Changing a Structural Class
 
-Thay structural class cần kiểm tra:
+Changing a structural class requires checking:
 
-- Chuỗi `SUP` và loại class (`STRUCTURAL`, `AUXILIARY`, `ABSTRACT`).
-- Quy tắc structural object class của server.
-- Các thuộc tính `MUST`/`MAY` được kế thừa.
-- DN và naming attribute có còn hợp lệ không.
-- Các ứng dụng có filter dựa vào `objectClass` cụ thể hay không.
+- The `SUP` chain and class kinds (`STRUCTURAL`, `AUXILIARY`, `ABSTRACT`).
+- The server's structural object class rules.
+- Inherited `MUST`/`MAY` attributes.
+- Whether the DN and naming attributes remain valid.
+- Whether applications filter on a specific `objectClass`.
 
-Không chuyển structural class chỉ để “thêm một field”. Auxiliary class hoặc thêm attribute tùy chọn vào class hiện tại thường là hướng ít xáo trộn hơn, nếu schema/server cho phép.
+Do not change a structural class merely to “add one field.” An auxiliary class or adding an optional attribute to an existing class is usually far less disruptive, if allowed by the schema and server.
 
-## 11. Khác biệt quy trình giữa OpenLDAP và Active Directory
+## 11. Workflow Differences Between OpenLDAP and Active Directory
 
-Schema migration phải theo cơ chế quản trị của từng directory vendor. Không dùng chung một file schema hoặc quy trình rollout cho mọi server.
+Schema migrations must follow each directory vendor's administrative mechanisms. Never share one schema file or rollout workflow across all servers.
 
-| Chủ đề | OpenLDAP | Active Directory |
+| Topic | OpenLDAP | Active Directory |
 | --- | --- | --- |
-| Cách lưu schema | Có thể dùng schema file hoặc dynamic configuration `cn=config`. | Schema được lưu trong schema naming context dưới dạng `classSchema` và `attributeSchema` objects. |
-| Mở rộng schema | Nạp/đăng ký attribute type và object class theo cấu hình server. | Tạo schema objects theo quy trình AD, thường qua công cụ quản trị schema/LDAP phù hợp. |
-| Phạm vi replication | Phụ thuộc topology và cấu hình replication của OpenLDAP. | Schema được replicate trong forest; thay đổi liên quan schema master và replication. |
-| Quyền thay đổi | Cần quyền quản trị cấu hình/schema. | Cần quyền schema administration phù hợp và quy trình forest. |
-| Kiểm tra trước rollout | Xác minh schema đã nạp trên từng server phục vụ ứng dụng. | Xác minh schema đã replicate tới các DC cần thiết. |
-| Rollback | Tùy loại thay đổi và cách quản lý `cn=config`/schema files. | Thường khó đảo ngược schema object đã replicate; cần thiết kế tương thích và quy trình quản trị. |
+| Schema storage | Can use schema files or dynamic configuration `cn=config`. | Schema is stored in the schema naming context as `classSchema` and `attributeSchema` objects. |
+| Extending schema | Load/register attribute types and object classes via server configuration. | Create schema objects via AD workflows, usually with appropriate schema/LDAP admin tools. |
+| Replication scope | Depends on OpenLDAP topology and replication configuration. | Schema replicates forest-wide; changes involve the Schema Master and replication. |
+| Modification privileges | Requires config/schema admin privileges. | Requires Schema Admins privileges and forest procedures. |
+| Pre-rollout checks | Verify schema is loaded on each server serving the app. | Verify schema has replicated to the required DCs. |
+| Rollback | Depends on change type and `cn=config`/schema file management. | Replicated schema objects are typically hard to reverse; requires compatible design and governance. |
 
 ### 11.1. OpenLDAP
 
-OpenLDAP có thể quản lý schema theo hai cách phổ biến:
+OpenLDAP commonly manages schemas in two ways:
 
-- **Static schema configuration:** schema được khai báo qua file cấu hình hoặc cơ chế include tùy cách triển khai.
-- **Dynamic configuration (`cn=config`):** schema được quản lý bằng các entry cấu hình, thường dùng thuộc tính `olcAttributeTypes` và `olcObjectClasses`.
+- **Static schema configuration:** schemas are declared via configuration files or `include` directives depending on setup.
+- **Dynamic configuration (`cn=config`):** schemas are managed as configuration entries, typically using `olcAttributeTypes` and `olcObjectClasses`.
 
-Ví dụ LDIF minh họa thêm schema vào `cn=config`:
+Illustrative LDIF adding a schema to `cn=config`:
 
 ```ldif
 dn: cn=appEmployee,cn=schema,cn=config
@@ -601,32 +601,32 @@ olcObjectClasses: ( 1.3.6.1.4.1.<enterprise-number>.10.2
   MAY appEmployeeType )
 ```
 
-Đây là cấu trúc minh họa. OID phải được thay bằng OID hợp lệ của tổ chức; cú pháp và cách nạp phụ thuộc phiên bản/cấu hình. Việc cập nhật `cn=config` cần quyền quản trị và nên có backup cấu hình.
+This is an illustrative structure. The OID must be replaced with your organization's valid OID; exact syntax and loading depend on version and configuration. Updating `cn=config` requires administrative privileges and should be preceded by configuration backups.
 
-Không giả định thay đổi schema trên một node đã được replicate tới mọi node. Kiểm tra topology, syncrepl và trạng thái từng consumer endpoint.
+Do not assume a schema change on one node has replicated to every node. Check topology, syncrepl, and the state of each consumer endpoint.
 
 ### 11.2. Active Directory
 
-Trong Active Directory, schema là thành phần cấp forest. Các schema objects được quản lý trong schema naming context và replication tới domain controller trong forest.
+In Active Directory, the schema is a forest-wide component. Schema objects are managed in the schema naming context and replicate to domain controllers across the forest.
 
-Trước khi mở rộng schema:
+Before extending the schema:
 
-- Xác định Schema Master role holder và quy trình thay đổi.
-- Dùng OID hợp lệ và kiểm tra `lDAPDisplayName` không xung đột.
-- Xem xét `attributeSyntax`, `oMSyntax`, `isSingleValued`, `systemOnly`, `mustContain` và `mayContain`.
-- Kiểm tra quyền Schema Admins/ủy quyền theo chính sách tổ chức.
-- Xác minh replication và khả năng truy vấn schema trên các DC liên quan.
-- Đánh giá tác động tới ứng dụng dùng `sAMAccountName`, `userPrincipalName`, `objectGUID`, `objectSid`, `member` và các attribute AD-specific.
+- Identify the Schema Master role holder and change approval process.
+- Use valid OIDs and check for `lDAPDisplayName` collisions.
+- Review `attributeSyntax`, `oMSyntax`, `isSingleValued`, `systemOnly`, `mustContain`, and `mayContain`.
+- Verify Schema Admins permissions/delegation per organizational policy.
+- Verify replication and schema queryability across relevant DCs.
+- Assess impacts on apps using `sAMAccountName`, `userPrincipalName`, `objectGUID`, `objectSid`, `member`, and AD-specific attributes.
 
-Không nên giả định schema AD có thể rollback bằng cách xóa object schema đã tạo. Một số schema changes được thiết kế để tồn tại lâu dài hoặc bị giới hạn khả năng đảo ngược. Vì vậy, hãy ưu tiên thay đổi additive và kiểm thử trước khi phát hành.
+Do not assume an AD schema change can be rolled back by deleting created schema objects. Some schema changes are designed to be permanent or have limited reversibility. Therefore, favor additive changes and test thoroughly before release.
 
-## 12. Cập nhật Spring Data LDAP ODM
+## 12. Updating Spring Data LDAP ODM
 
-Sau khi schema được mở rộng, Java entity có thể thêm field mới. Nhưng thời điểm deploy phụ thuộc giai đoạn migration.
+After expanding the schema, Java entities can add the new field. However, deployment timing depends on the migration stage.
 
-### 12.1. Entity tương thích cả dữ liệu cũ và mới
+### 12.1. Entity Compatible With Both Legacy and New Data
 
-Ví dụ:
+Example:
 
 ```java
 package com.example.directory;
@@ -660,41 +660,41 @@ public class Person {
 }
 ```
 
-Field mới có thể `null` đối với entry cũ chưa được backfill. Code nghiệp vụ cần xử lý trạng thái đó có chủ đích; không giả định ODM tự điền giá trị mặc định khi LDAP attribute vắng mặt.
+The new field may be `null` for legacy entries not yet backfilled. Business code must handle that state intentionally; do not assume ODM fills a default value when an LDAP attribute is absent.
 
-Nếu `appEmployeeAux` chỉ được gắn vào entry sau migration, hãy xác minh ODM có thể đọc entry cũ thiếu auxiliary class trong cùng repository/entity mapping hay không. Nếu mapping yêu cầu class đó trên mọi entry, có thể cần chia profile/entity hoặc thực hiện rollout theo cách không khiến reader mới từ chối entry cũ.
+If `appEmployeeAux` is only attached to entries during migration, verify whether ODM can read legacy entries lacking that auxiliary class under the same repository/entity mapping. If the mapping requires that class on every entry, you may need separate profiles/entities or a rollout strategy that prevents new readers from rejecting legacy entries.
 
-### 12.2. Không tự biến field tùy chọn thành bắt buộc trong Java
+### 12.2. Do Not Force an Optional Field to Be Required in Java
 
-Nếu dữ liệu cũ chưa có attribute, Java model nên thể hiện khả năng vắng mặt:
+While legacy data still lacks the attribute, the Java model should reflect potential absence:
 
 ```java
 @Attribute(name = "appEmployeeCode")
-private String appEmployeeCode; // Có thể null trong giai đoạn chuyển tiếp.
+private String appEmployeeCode; // May be null during the transition phase.
 ```
 
-Không viết constructor/getter mặc định trả một giá trị giả rồi vô tình ghi nó vào directory. Nếu có default, cần xác định đó là default nghiệp vụ, default migration hay chỉ là giá trị hiển thị.
+Do not write default constructors/getters returning dummy values that might accidentally be persisted back to the directory. If defaults exist, clarify whether they are business defaults, migration defaults, or display-only values.
 
-### 12.3. Khi field cũ được ngừng sử dụng
+### 12.3. When the Legacy Field Is Retired
 
-Sau khi contract hoàn tất:
+Once the contract phase is complete:
 
-- Bỏ field cũ khỏi entity nếu không còn consumer.
-- Bỏ fallback trong service.
-- Bỏ query/filter tham chiếu attribute cũ.
-- Xóa dual-write.
-- Cập nhật test fixture và tài liệu API.
-- Chỉ loại bỏ schema definition sau khi kiểm tra toàn bộ directory và consumer.
+- Remove the legacy field from the entity if no consumers remain.
+- Remove fallback logic from services.
+- Remove queries/filters referencing the legacy attribute.
+- Remove dual-write logic.
+- Update test fixtures and API documentation.
+- Remove the schema definition only after auditing the entire directory and all consumers.
 
-Không xóa field Java trước khi xác minh mọi code path, batch job và integration bên ngoài đã chuyển đổi.
+Never delete the Java field before verifying that every code path, batch job, and external integration has transitioned.
 
-## 13. Cập nhật dữ liệu bằng Spring LDAP
+## 13. Updating Data with Spring LDAP
 
-Spring Data LDAP repository tiện cho thao tác entity; với migration cần kiểm soát từng attribute, `LdapTemplate.modifyAttributes(...)` thường thể hiện rõ hơn.
+Spring Data LDAP repositories are convenient for entity operations; for migrations requiring per-attribute control, `LdapTemplate.modifyAttributes(...)` is usually clearer.
 
-### 13.1. Thêm giá trị vào attribute mới
+### 13.1. Setting the Value on the New Attribute
 
-Ví dụ cho attribute single-value:
+Example for a single-valued attribute:
 
 ```java
 import javax.naming.Name;
@@ -720,11 +720,11 @@ public void setEmployeeCode(
 }
 ```
 
-`REPLACE_ATTRIBUTE` thay giá trị hiện tại của attribute. Ví dụ này an toàn cho migration khi attribute đích là single-value và migration sở hữu giá trị đó. Với multi-value, replace có thể xóa các giá trị khác; hãy đọc/merge/reconcile hoặc dùng `ADD_ATTRIBUTE` khi đúng mục đích.
+`REPLACE_ATTRIBUTE` replaces the attribute's current value. This example is safe for migration when the target attribute is single-valued and the migration owns that value. For multivalued attributes, replace can wipe out other values; read/merge/reconcile or use `ADD_ATTRIBUTE` when appropriate.
 
-### 13.2. Xóa giá trị cũ sau khi chuyển đổi
+### 13.2. Removing Legacy Values After Transition
 
-Chỉ sau khi xác nhận attribute mới đã có dữ liệu đúng:
+Only after confirming the new attribute holds accurate data:
 
 ```java
 var oldAttribute = new BasicAttribute("employeeNumber");
@@ -736,114 +736,114 @@ ldapTemplate.modifyAttributes(
         });
 ```
 
-Đây là thao tác phá hủy dữ liệu cũ. Không chạy trong giai đoạn backfill ban đầu. Trước khi remove, xác nhận giá trị đã được chuyển, backup đáp ứng yêu cầu và không còn consumer cũ.
+This operation destroys legacy data. Never run it during the initial backfill phase. Before removing, confirm values were migrated, backups meet requirements, and no legacy consumers remain.
 
-### 13.3. Một Modify request có thể chứa nhiều thay đổi
+### 13.3. A Single Modify Request Can Hold Multiple Changes
 
-Có thể gom thao tác thêm field mới và cập nhật field cũ vào cùng một `ModificationItem[]` cho một entry. LDAP Modify request áp dụng các modification theo thứ tự trong request và được xử lý như một thao tác trên entry; nhưng một batch gồm hàng nghìn entry không trở thành một transaction toàn cục.
+Adding a new field and updating an old field can be combined into one `ModificationItem[]` for a single entry. An LDAP Modify request applies modifications in request order as a single operation on the entry; however, a batch spanning thousands of entries does not become a global transaction.
 
-Nếu một entry thất bại, job cần ghi nhận riêng entry đó và tiếp tục theo chính sách. Không giả định nhiều lần gọi `modifyAttributes` trên nhiều DN được commit/rollback cùng nhau.
+If one entry fails, the job should log that entry separately and continue per policy. Never assume multiple `modifyAttributes` calls across multiple DNs commit or roll back together.
 
-## 14. Kiểm tra tính toàn vẹn sau migration
+## 14. Verifying Integrity After Migration
 
-Backfill thành công không đồng nghĩa dữ liệu đã tương thích. Cần xác minh các invariant của nghiệp vụ.
+A successful backfill does not guarantee data compatibility. Business invariants must be verified.
 
-Ví dụ với `employeeNumber` và `appEmployeeCode`:
+Example with `employeeNumber` and `appEmployeeCode`:
 
-| Kiểm tra | Điều kiện mong đợi |
+| Check | Expected Condition |
 | --- | --- |
-| Entry có giá trị cũ | Có giá trị mới tương ứng hoặc được phân loại ngoại lệ. |
-| Cả hai field đều có | Giá trị bằng nhau theo quy tắc chuẩn hóa đã định nghĩa. |
-| Entry thiếu cả hai | Có danh sách xử lý; không âm thầm bỏ qua. |
-| Giá trị mới trùng lặp | Được xử lý theo quy tắc uniqueness của nghiệp vụ/schema. |
-| Giá trị sai syntax/format | Không được ghi; có error record để xử lý. |
-| Entry không thuộc phạm vi | Không bị migration sửa ngoài ý muốn. |
-| Replica khác nhau | Đọc từ các endpoint cần thiết cho kết quả nhất quán theo mức replication cho phép. |
+| Entry has legacy value | Has corresponding new value or is classified as an exception. |
+| Both fields present | Values match according to defined normalization rules. |
+| Entry missing both | Tracked in an action list; not silently ignored. |
+| Duplicate new values | Handled per business/schema uniqueness rules. |
+| Invalid syntax/format | Not written; error record created for remediation. |
+| Out-of-scope entries | Untouched by the migration. |
+| Multiple replicas | Reading from required endpoints yields consistent results within expected replication tolerances. |
 
-### 14.1. Đếm và đối chiếu
+### 14.1. Counting and Reconciliation
 
-Nên ghi lại:
+Record:
 
-- Tổng số entry trong phạm vi.
-- Số entry có field cũ.
-- Số entry có field mới.
-- Số entry có cả hai và khớp nhau.
-- Số entry conflict hoặc không đủ dữ liệu.
-- Số entry bị từ chối bởi schema/ACL.
-- Thời điểm và checkpoint cuối cùng.
+- Total entries in scope.
+- Entries with the legacy field.
+- Entries with the new field.
+- Entries having both and matching.
+- Entries with conflicts or insufficient data.
+- Entries rejected by schema/ACLs.
+- Final timestamp and checkpoint.
 
-Sử dụng cùng filter, base DN, scope và quyền đọc khi so sánh trước/sau; nếu thay đổi phạm vi tìm kiếm giữa hai lần đếm, số liệu không thể đối chiếu trực tiếp.
+Use the exact same filter, base DN, scope, and read permissions when comparing before/after counts; changing search scope between counts makes numbers non-comparable.
 
-### 14.2. Kiểm tra replication
+### 14.2. Checking Replication
 
-Với directory có replication, schema và dữ liệu có thể đến replica ở thời điểm khác nhau. Nếu ứng dụng đọc luân phiên nhiều endpoint:
+In replicated directories, schemas and data can arrive on replicas at different times. If applications read across multiple endpoints:
 
-- Không chuyển traffic sang replica chưa có schema mới.
-- Theo dõi replication lag và lỗi schema replication.
-- Tránh backfill đồng thời trên nhiều replica writable nếu topology không hỗ trợ multi-master theo cách an toàn.
-- Chọn một writer/leader hoặc quy trình điều phối theo kiến trúc directory.
-- Sau migration, xác minh các read endpoint nhìn thấy dữ liệu mới trước khi bỏ fallback.
+- Never route traffic to a replica lacking the new schema.
+- Monitor replication lag and schema replication errors.
+- Avoid concurrent backfills across multiple writable replicas unless the topology safely supports multi-master writes.
+- Select a single writer/leader or orchestrated workflow matching the directory architecture.
+- After migration, verify read endpoints see the new data before removing fallbacks.
 
-Không giả định mọi LDAP replication topology có consistency tức thời.
+Never assume every LDAP replication topology provides immediate consistency.
 
-## 15. Rollback và phục hồi
+## 15. Rollback and Recovery
 
-Schema migration thường không có rollback đơn giản như rollback một bản deploy Java. Dữ liệu đã backfill hoặc schema đã replicate có thể không thể đảo ngược an toàn.
+Schema migrations rarely have a simple rollback like rolling back a Java deployment. Backfilled data or replicated schemas may not be safely reversible.
 
-### 15.1. Rollback theo từng giai đoạn
+### 15.1. Phase-by-Phase Rollback
 
-| Giai đoạn | Cách xử lý khi có lỗi |
+| Phase | Action on Failure |
 | --- | --- |
-| Trước expand | Không có thay đổi directory; sửa kế hoạch. |
-| Sau expand, trước backfill | Có thể rollback ứng dụng; schema additive thường có thể giữ lại mà không gây hại. |
-| Trong backfill | Dừng job, giữ checkpoint, phân loại lỗi; không xóa field mới hàng loạt. |
-| Sau backfill, trước switch reader | Có thể tiếp tục dùng reader cũ; dữ liệu mới có thể giữ lại để điều tra. |
-| Sau switch reader, còn dual-write | Rollback app về reader cũ nếu field cũ vẫn được ghi và đồng bộ. |
-| Sau ngừng ghi field cũ | Rollback về app cũ có thể cần khôi phục dual-write hoặc backfill ngược. |
-| Sau contract/xóa field cũ | Rollback phức tạp; cần restore từ backup hoặc migration ngược đã kiểm chứng. |
+| Before expand | No directory changes; revise plan. |
+| After expand, before backfill | Roll back application; additive schemas can usually remain safely. |
+| During backfill | Stop job, keep checkpoint, classify errors; do not bulk-delete the new field. |
+| After backfill, before reader switch | Continue using legacy reader; keep new data for investigation. |
+| After reader switch, while dual-writing | Roll back app to legacy reader if old field is still written and synchronized. |
+| After stopping writes to legacy field | Rolling back to old app may require restoring dual-write or reverse backfill. |
+| After contract/removing legacy field | Complex rollback; requires restoring from backup or running a verified reverse migration. |
 
-### 15.2. Schema additive có thể giữ lại
+### 15.2. Additive Schemas Can Stay
 
-Nếu đã thêm một attribute tùy chọn nhưng rollout ứng dụng thất bại, thường có thể giữ định nghĩa schema mới trong khi rollback code, miễn schema không làm thay đổi validity của entry cũ và không có rủi ro khác. Không nhất thiết phải xóa schema ngay.
+If an optional attribute was added yet the application rollout fails, the new schema definition can usually remain while rolling back code, provided it does not alter legacy entry validity or introduce other risks. Immediate schema removal is unnecessary.
 
-Việc xóa schema definition có thể bị server hạn chế nếu attribute/object class đã được sử dụng trong entry. Trước khi xóa, cần dọn mọi reference và xác minh hành vi server.
+Deleting schema definitions may be restricted by the server once an attribute/object class has been used on entries. Before deleting, remove all references and verify server behavior.
 
-### 15.3. Backup trước thay đổi phá hủy
+### 15.3. Back Up Before Destructive Changes
 
-Trước khi:
+Before:
 
-- Xóa attribute khỏi nhiều entry.
-- Đổi cardinality.
-- Loại bỏ object class.
-- Thay structural class.
-- Contract attribute cũ.
+- Deleting attributes across many entries.
+- Changing cardinality.
+- Removing an object class.
+- Changing a structural class.
+- Contracting a legacy attribute.
 
-cần có backup/LDIF export hoặc cơ chế phục hồi tương đương, được kiểm thử khôi phục. Backup phải bao gồm dữ liệu và metadata cần thiết; một bản dump không được kiểm tra restore chưa phải kế hoạch phục hồi hoàn chỉnh.
+ensure you have a backup/LDIF export or equivalent recovery mechanism with tested restoration. Backups must include required data and metadata; an untested dump is not a complete recovery plan.
 
-## 16. Kiểm thử schema migration
+## 16. Testing Schema Migrations
 
-Kiểm thử phải bao phủ cả dữ liệu cũ và mới. Chỉ tạo entry mới theo schema mới sẽ bỏ sót lỗi tương thích.
+Tests must cover both legacy and new data. Creating only new entries under the new schema misses compatibility bugs.
 
-### 16.1. Ma trận kiểm thử
+### 16.1. Test Matrix
 
-| Trường hợp | Điều cần xác minh |
+| Case | What to Verify |
 | --- | --- |
-| Entry cũ thiếu attribute mới | App mới đọc được và xử lý `null`/fallback đúng. |
-| Entry mới có attribute mới | ODM map đúng kiểu và repository truy vấn đúng. |
-| Entry có cả attribute cũ và mới | Quy tắc ưu tiên/conflict rõ ràng. |
-| Backfill chạy hai lần | Không tạo giá trị trùng hoặc ghi đè dữ liệu mới ngoài ý muốn. |
-| Backfill dừng giữa batch | Có thể tiếp tục từ checkpoint. |
-| Attribute đích multi-value | Không vô tình xóa các giá trị khác khi replace. |
-| Entry vi phạm schema | Job phân loại lỗi, không đánh dấu thành công. |
-| App cũ đọc entry đã migrate | Field cũ còn tương thích trong giai đoạn chuyển tiếp. |
-| App cũ update entry có field mới | Field mới không bị xóa ngoài ý muốn. |
-| Replication trễ | Reader không switch trước khi replica đạt điều kiện. |
-| Rollback app | Reader cũ vẫn hoạt động với dữ liệu trong giai đoạn hiện tại. |
-| Contract | Không còn consumer tham chiếu attribute/object class cũ. |
+| Legacy entry missing new attribute | New app reads and handles `null`/fallback properly. |
+| New entry with new attribute | ODM maps proper types and repositories query accurately. |
+| Entry with both legacy and new attributes | Precedence/conflict rules are clear. |
+| Backfill run twice | Does not create duplicate values or overwrite newer data unintentionally. |
+| Backfill stopped mid-batch | Can resume from checkpoint. |
+| Multivalued target attribute | Does not accidentally erase other values during replace. |
+| Entry violating schema | Job classifies error instead of marking success. |
+| Legacy app reading migrated entry | Legacy field stays compatible during transition. |
+| Legacy app updating entry with new field | New field is not stripped unintentionally. |
+| Replication lag | Readers do not switch before replicas meet readiness criteria. |
+| App rollback | Legacy readers continue working with current-phase data. |
+| Contract | No consumers still reference legacy attributes/object classes. |
 
-### 16.2. Unit test cho reader tương thích
+### 16.2. Unit Tests for Compatible Readers
 
-Ví dụ kiểm tra logic fallback:
+Example testing fallback logic:
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -876,112 +876,112 @@ class EmployeeCodeResolverTest {
 }
 ```
 
-Đây là unit test cho quy tắc fallback. Cần thêm integration test với directory thật để xác minh ODM đọc đúng entry có/không có attribute.
+This is a unit test for fallback rules. Add integration tests against a real directory to confirm ODM reads entries properly with and without the attribute.
 
-### 16.3. Integration test cho schema validation
+### 16.3. Integration Testing Schema Validation
 
-Với directory test:
+Against a test directory:
 
-1. Tạo entry theo schema cũ.
-2. Cài schema mở rộng.
-3. Đọc entry cũ bằng entity mới.
-4. Thêm attribute mới và đọc lại.
-5. Chạy backfill lần hai để xác minh idempotency.
-6. Thử entry thiếu `MUST` hoặc sai syntax để xác minh server từ chối.
-7. Chạy reader cũ trên entry đã migrate.
-8. Chạy đường update của app cũ và kiểm tra field mới không bị xóa.
+1. Create entries under the legacy schema.
+2. Install the extended schema.
+3. Read legacy entries using the new entity.
+4. Add the new attribute and read back.
+5. Run the backfill a second time to verify idempotency.
+6. Test an entry missing a `MUST` attribute or having invalid syntax to confirm server rejection.
+7. Run legacy readers against migrated entries.
+8. Run the legacy app's update path and verify the new field is preserved.
 
-Các LDAP result code có thể khác nhau theo server/provider; test nên xác minh nhóm lỗi/schema semantics cần thiết và chỉ assert mã cụ thể khi môi trường đã cố định.
+LDAP result codes can vary across servers/providers; tests should verify the expected error class/schema semantics and assert exact numeric codes only when the target environment is fixed.
 
-## 17. Checklist trước khi triển khai
+## 17. Pre-Deployment Checklist
 
-### Thiết kế schema
+### Schema Design
 
-- [ ] Có inventory các attribute/object class và consumer hiện tại.
-- [ ] OID mới thuộc enterprise arc hợp lệ và không tái sử dụng OID cũ.
-- [ ] Syntax, matching rule, cardinality và `MUST`/`MAY` đã được xác nhận.
-- [ ] Đã đánh giá structural class và auxiliary class.
-- [ ] Thay đổi additive được ưu tiên trước thay đổi phá vỡ.
+- [ ] Inventory existing attributes, object classes, and consumers.
+- [ ] New OIDs belong to a valid enterprise arc and do not reuse old OIDs.
+- [ ] Syntax, matching rules, cardinality, and `MUST`/`MAY` are confirmed.
+- [ ] Structural and auxiliary classes have been evaluated.
+- [ ] Additive changes are prioritized over breaking changes.
 
-### Dữ liệu
+### Data
 
-- [ ] Có số liệu baseline về entry và giá trị hiện tại.
-- [ ] Quy tắc chuyển đổi, default và conflict được phê duyệt.
-- [ ] Backfill có paging, checkpoint, retry giới hạn và idempotency.
-- [ ] Có metric thành công/bỏ qua/conflict/lỗi.
-- [ ] Có quy trình xử lý entry sai hoặc thiếu dữ liệu.
+- [ ] Baseline counts of current entries and values are captured.
+- [ ] Transformation, default, and conflict rules are approved.
+- [ ] Backfill includes paging, checkpointing, bounded retries, and idempotency.
+- [ ] Metrics exist for successes, skips, conflicts, and errors.
+- [ ] Workflow exists to remediate invalid or missing data.
 
-### Ứng dụng
+### Application
 
-- [ ] Entity ODM đọc được entry cũ và mới.
-- [ ] Reader fallback có metric và thời điểm loại bỏ.
-- [ ] Dual-write chỉ tồn tại trong thời gian cần thiết.
-- [ ] Code cũ không xóa field mới khi update entry.
-- [ ] Repository/filter/API đã được kiểm tra trên schema mới.
+- [ ] ODM entities can read both legacy and new entries.
+- [ ] Reader fallback has metrics and a retirement criterion.
+- [ ] Dual-write exists only for the necessary transition window.
+- [ ] Legacy code does not strip the new field when updating entries.
+- [ ] Repositories, filters, and APIs have been verified on the new schema.
 
-### Vận hành
+### Operations
 
-- [ ] Schema đã triển khai trên các server/replica cần thiết.
-- [ ] Có backup và đã kiểm tra restore.
-- [ ] Có lịch rollout, checkpoint và điều kiện dừng.
-- [ ] Có rollback plan riêng cho từng giai đoạn.
-- [ ] Contract chỉ bắt đầu sau khi mọi consumer cũ đã được loại bỏ.
+- [ ] Schema is deployed across required servers and replicas.
+- [ ] Backups exist and restore has been tested.
+- [ ] Rollout schedule, checkpoints, and stop conditions are defined.
+- [ ] Separate rollback plans exist for each phase.
+- [ ] Contract begins only after all legacy consumers are gone.
 
-## 18. Bài tập thực hành
+## 18. Practice Exercises
 
-**Bài 1.** Ứng dụng cần thêm `employeeType` cho entry người dùng. Vì sao thêm attribute vào `MAY` thường an toàn hơn thêm vào `MUST` ngay?
+**Exercise 1.** An application needs to add `employeeType` to user entries. Why is adding the attribute to `MAY` usually safer than adding it directly to `MUST`?
 
-**Đáp án:** Entry cũ có thể không có thuộc tính mới nhưng vẫn hợp lệ khi thuộc tính là `MAY`. Nếu chuyển thành `MUST`, entry cũ thiếu giá trị có thể vi phạm schema và gây lỗi khi sửa/ghi.
+**Answer:** Legacy entries without the new attribute remain valid when it is `MAY`. Making it `MUST` immediately can cause entries missing values to violate the schema and fail edits/writes.
 
-**Bài 2.** Một attribute đang có nhiều giá trị. Có thể đặt `SINGLE-VALUE` ngay sau khi đổi Java field từ `Set<String>` sang `String` không?
+**Exercise 2.** An attribute currently holds multiple values. Can you set `SINGLE-VALUE` right after changing the Java field from `Set<String>` to `String`?
 
-**Đáp án:** Không. Phải thống kê và chuẩn hóa các entry đang có nhiều giá trị, xác định giá trị giữ lại và kiểm tra mọi consumer cũ trước khi đổi cardinality.
+**Answer:** No. You must audit and normalize entries holding multiple values, decide which value to retain, and check all legacy consumers before changing cardinality.
 
-**Bài 3.** Vì sao đổi syntax của attribute đang sử dụng thường nên tạo attribute mới?
+**Exercise 3.** Why should changing an active attribute's syntax usually be done by creating a new attribute?
 
-**Đáp án:** Giá trị cũ có thể không còn hợp lệ, matching/filter semantics thay đổi và converter Java cũ có thể hỏng. Attribute mới cho phép chuyển đổi dữ liệu và duy trì reader cũ trong giai đoạn chuyển tiếp.
+**Answer:** Legacy values may become invalid, matching/filter semantics change, and legacy Java converters can break. A new attribute allows migrating data while keeping legacy readers working during the transition.
 
-**Bài 4.** Backfill đã xử lý 60% entry rồi bị dừng do network. Có nên xóa toàn bộ field mới và chạy lại từ đầu không?
+**Exercise 4.** A backfill processed 60% of entries and stopped due to a network outage. Should you wipe all new fields and start over from scratch?
 
-**Đáp án:** Không mặc định. Dùng checkpoint và migration idempotent để tiếp tục; kiểm tra trạng thái từng entry, phân loại lỗi và không xóa dữ liệu hợp lệ đã được cập nhật.
+**Answer:** Not by default. Use checkpoints and an idempotent migration to resume; inspect per-entry status, classify errors, and preserve already-updated valid data.
 
-**Bài 5.** Ứng dụng v1 chỉ đọc `employeeNumber`, ứng dụng v2 đọc `appEmployeeCode` trước rồi fallback. Khi nào được xóa field cũ?
+**Exercise 5.** App v1 reads only `employeeNumber`, while App v2 reads `appEmployeeCode` first and falls back. When can the legacy field be deleted?
 
-**Đáp án:** Sau khi tất cả reader/writer/batch/consumer đã chuyển, fallback không còn được dùng, dữ liệu mới đã xác minh và có kế hoạch phục hồi. Không contract khi còn instance v1.
+**Answer:** After all readers, writers, batch jobs, and consumers have transitioned, fallback usage is zero, new data is verified, and a recovery plan is ready. Never contract while v1 instances remain.
 
-**Bài 6.** Một app cũ đọc entry rồi replace toàn bộ attribute set. Điều gì có thể xảy ra sau khi app mới thêm attribute?
+**Exercise 6.** A legacy app reads an entry and replaces the entire attribute set. What can happen after a new app adds an attribute?
 
-**Đáp án:** App cũ có thể vô tình xóa attribute mới mà nó không biết. Phải kiểm thử đường update của app cũ hoặc bảo đảm writer chỉ sửa attribute thuộc quyền sở hữu của nó.
+**Answer:** The legacy app may inadvertently delete the new attribute it does not know about. Test the legacy app's update path or ensure writers only modify attributes they own.
 
-**Bài 7.** Schema OpenLDAP đã thay đổi trên một node. Có thể chuyển toàn bộ traffic sang node đó và coi migration xong không?
+**Exercise 7.** An OpenLDAP schema changed on one node. Can you route all traffic to that node and consider the migration done?
 
-**Đáp án:** Không. Cần xác minh schema/data replication và trạng thái mọi replica mà ứng dụng có thể đọc/ghi; topology có thể có replication lag.
+**Answer:** No. Verify schema/data replication and the state of all replicas applications can read or write; topologies may experience replication lag.
 
-**Bài 8.** Sau khi contract đã xóa attribute cũ, có thể rollback đơn giản bằng cách rollback binary ứng dụng không?
+**Exercise 8.** After contracting and deleting the legacy attribute, can you roll back simply by rolling back the application binary?
 
-**Đáp án:** Không. Binary cũ cần dữ liệu cũ; có thể phải khôi phục backup hoặc chạy migration ngược. Đây là lý do contract phải là bước cuối sau khi xác minh consumer và khả năng phục hồi.
+**Answer:** No. The old binary depends on the legacy data; you may need to restore from backup or run a reverse migration. That is why contract must be the final step after verifying consumers and recovery options.
 
-## 19. Ghi nhớ
+## 19. Takeaways
 
-- **Schema migration là thay đổi hợp đồng dữ liệu**, không chỉ là thêm field trong Java.
-- Thêm attribute tùy chọn (`MAY`) thường dễ tương thích hơn thêm `MUST`; cardinality, syntax và matching rule có thể làm thay đổi hành vi dữ liệu cũ.
-- Không tái sử dụng OID và không đổi semantics của attribute đã phát hành một cách tùy tiện.
-- Dùng **expand–migrate–contract**: mở rộng schema, triển khai reader/writer tương thích, backfill và xác minh dữ liệu, rồi mới loại bỏ cấu trúc cũ.
-- Backfill cần idempotency, paging, checkpoint, retry có phân loại, rate limit và conflict handling.
-- Dual-read/dual-write chỉ là cơ chế chuyển tiếp; cần metric và điều kiện kết thúc để tránh drift lâu dài.
-- Kiểm tra writer cũ có thể xóa attribute mới ngoài ý muốn khi replace toàn bộ entry.
-- OpenLDAP và Active Directory có quy trình schema/replication khác nhau; phải triển khai theo vendor và topology thực tế.
-- Spring Data LDAP ODM cần đọc được entry cũ lẫn mới trong giai đoạn chuyển tiếp; field mới có thể vắng mặt và phải được xử lý rõ ràng.
-- Chỉ contract sau khi không còn consumer cũ, dữ liệu đã xác minh và backup/restore được kiểm chứng.
+- **Schema migration is a data contract change**, not just adding a field in Java.
+- Adding optional attributes (`MAY`) is usually easier to keep compatible than adding `MUST`; cardinality, syntax, and matching rules can alter legacy data behavior.
+- Never reuse OIDs or arbitrarily alter the semantics of published attributes.
+- Use **expand–migrate–contract**: expand the schema, deploy compatible readers/writers, backfill and validate data, and only then remove legacy structures.
+- Backfills require idempotency, paging, checkpoints, categorized retries, rate limiting, and conflict handling.
+- Dual-read/dual-write are transitional mechanisms; add metrics and exit criteria to avoid long-term drift.
+- Check whether legacy writers might accidentally wipe out new attributes when replacing whole entries.
+- OpenLDAP and Active Directory have different schema and replication workflows; deploy according to the actual vendor and topology.
+- Spring Data LDAP ODM must handle both legacy and new entries during transitions; new fields may be absent and must be handled explicitly.
+- Contract only after no legacy consumers remain, data is verified, and backup/restore has been tested.
 
-## Tài liệu tham khảo
+## References
 
-- [RFC 4512 — LDAP: Directory Information Models](https://www.rfc-editor.org/rfc/rfc4512.html): attribute type, object class, schema và quy tắc định nghĩa.
-- [RFC 4511 — LDAP: The Protocol](https://www.rfc-editor.org/rfc/rfc4511.html): Modify operation và semantics cập nhật entry.
-- [RFC 4517 — LDAP: Syntaxes and Matching Rules](https://www.rfc-editor.org/rfc/rfc4517.html): syntax và matching rule.
-- [Spring LDAP — Object-Directory Mapping](https://docs.spring.io/spring-ldap/reference/3.3/odm.html): mapping entity và thuộc tính với ODM.
-- [Spring LDAP — LdapTemplate API](https://docs.spring.io/spring-ldap/reference/api/java/org/springframework/ldap/core/LdapTemplate.html): các thao tác modify và truy cập directory.
-- [OpenLDAP Administrator's Guide — Schema Specification](https://www.openldap.org/doc/admin26/schema.html): định nghĩa schema và cách quản lý schema trong OpenLDAP.
-- [OpenLDAP Administrator's Guide — Configuration](https://www.openldap.org/doc/admin26/slapdconf2.html): cấu hình động và `cn=config`.
-- [Microsoft Learn — Active Directory Schema](https://learn.microsoft.com/en-us/windows/win32/ad/active-directory-schema): schema objects, attribute và class trong AD.
-- [Microsoft Learn — Schema Master](https://learn.microsoft.com/en-us/windows-server/identity/ad-ds/manage/understand-the-active-directory-schema): quản lý schema và vai trò Schema Master trong Active Directory.
+- [RFC 4512 — LDAP: Directory Information Models](https://www.rfc-editor.org/rfc/rfc4512.html): attribute types, object classes, schemas, and definition rules.
+- [RFC 4511 — LDAP: The Protocol](https://www.rfc-editor.org/rfc/rfc4511.html): Modify operations and entry update semantics.
+- [RFC 4517 — LDAP: Syntaxes and Matching Rules](https://www.rfc-editor.org/rfc/rfc4517.html): syntaxes and matching rules.
+- [Spring LDAP — Object-Directory Mapping](https://docs.spring.io/spring-ldap/reference/3.3/odm.html): mapping entities and attributes with ODM.
+- [Spring LDAP — LdapTemplate API](https://docs.spring.io/spring-ldap/reference/api/java/org/springframework/ldap/core/LdapTemplate.html): modify operations and directory access.
+- [OpenLDAP Administrator's Guide — Schema Specification](https://www.openldap.org/doc/admin26/schema.html): schema definitions and schema management in OpenLDAP.
+- [OpenLDAP Administrator's Guide — Configuration](https://www.openldap.org/doc/admin26/slapdconf2.html): dynamic configuration and `cn=config`.
+- [Microsoft Learn — Active Directory Schema](https://learn.microsoft.com/en-us/windows/win32/ad/active-directory-schema): schema objects, attributes, and classes in AD.
+- [Microsoft Learn — Schema Master](https://learn.microsoft.com/en-us/windows-server/identity/ad-ds/manage/understand-the-active-directory-schema): managing schemas and the Schema Master role in Active Directory.

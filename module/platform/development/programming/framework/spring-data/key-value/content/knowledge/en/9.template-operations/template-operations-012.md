@@ -1,28 +1,28 @@
-# Truy cập MappingContext và adapter khi cần mở rộng có kiểm soát
+# Accessing MappingContext and Adapter for Controlled Extension
 
-Spring Data KeyValue cung cấp các lớp trừu tượng để ứng dụng thao tác entity theo keyspace và ID. Khi nhu cầu vượt khỏi các lệnh CRUD thông thường, ta có thể cần xem metadata mapping, kiểm tra keyspace, bổ sung quy tắc lưu trữ hoặc kết nối một backend riêng. Hai thành phần cần hiểu ở tầng này là **MappingContext** và **KeyValueAdapter**.
+Spring Data KeyValue provides abstractions so applications can operate on entities by keyspace and ID. When requirements go beyond ordinary CRUD commands, you may need to inspect mapping metadata, verify keyspaces, add storage rules, or connect a custom backend. The two components to understand at this layer are **MappingContext** and **KeyValueAdapter**.
 
-- **MappingContext** quản lý metadata của entity và property: kiểu entity, thuộc tính ID, keyspace và thông tin mapping liên quan.
-- **KeyValueAdapter** là SPI (Service Provider Interface) nối hạ tầng Spring Data KeyValue với cách lưu trữ cụ thể.
-- **KeyValueTemplate** điều phối thao tác ở mức template, sử dụng mapping metadata và adapter để thực hiện các thao tác đọc/ghi.
+- **MappingContext** manages entity and property metadata: entity type, ID property, keyspace, and related mapping information.
+- **KeyValueAdapter** is the SPI (Service Provider Interface) bridging Spring Data KeyValue infrastructure with a concrete storage mechanism.
+- **KeyValueTemplate** coordinates template-level operations, using mapping metadata and the adapter to carry out reads and writes.
 
-Có thể tiếp cận hai thành phần này khi thật sự cần mở rộng. Với nghiệp vụ thông thường, repository hoặc KeyValueTemplate vẫn nên là điểm truy cập chính. Truy cập adapter trực tiếp làm ứng dụng phụ thuộc sâu hơn vào chi tiết lưu trữ và có thể bỏ qua một phần xử lý mà template cung cấp.
+You can reach for these two components when extension is genuinely needed. For ordinary business logic, repositories or `KeyValueTemplate` should remain the primary entry points. Accessing the adapter directly couples the application more tightly to storage details and can bypass part of the processing that the template provides.
 
-## 1. Kiến trúc từ entity đến nơi lưu trữ
+## 1. Architecture from Entity to Storage
 
-Một luồng thao tác khái quát:
+An overview of the operation flow:
 
 ```mermaid
 flowchart TD
-    A["Service / mã nghiệp vụ"]
-    B["KeyValueRepository hoặc KeyValueTemplate"]
+    A["Service / business code"]
+    B["KeyValueRepository or KeyValueTemplate"]
     C["MappingContext"]
     D["KeyValuePersistentEntity / PersistentProperty"]
     E["KeyValueAdapter"]
     F["MapKeyValueAdapter"]
-    G["Map trong bộ nhớ JVM"]
-    H["Adapter tùy chỉnh / backend khác"]
-    I["Hệ thống lưu trữ cụ thể"]
+    G["In-memory JVM Map"]
+    H["Custom adapter / other backend"]
+    I["Specific storage system"]
 
     A --> B
     B --> C
@@ -32,25 +32,25 @@ flowchart TD
     E --> H --> I
 ```
 
-MappingContext và adapter đảm nhiệm hai trách nhiệm khác nhau. MappingContext mô tả **cách hiểu entity**; adapter đảm nhiệm **cách lưu và lấy dữ liệu**. Một entity có thể giữ nguyên metadata mapping trong khi adapter được thay bằng triển khai khác, miễn adapter đó tuân thủ hợp đồng mà hạ tầng Spring Data KeyValue cần.
+MappingContext and the adapter fulfill two distinct responsibilities. MappingContext describes **how entities are understood**; the adapter handles **how data is stored and retrieved**. An entity can keep the same mapping metadata while the adapter is swapped for another implementation, provided that adapter honors the contract required by Spring Data KeyValue infrastructure.
 
-Ví dụ, entity Customer có keyspace customers và ID cus-001. MappingContext cho biết Customer là persistent entity, thuộc keyspace nào và thuộc tính nào là ID. Adapter chịu trách nhiệm lưu hoặc lấy đối tượng theo cặp keyspace và ID theo cách triển khai của nó.
+For example, a `Customer` entity has keyspace `customers` and ID `cus-001`. MappingContext tells Spring Data that `Customer` is a persistent entity, which keyspace it belongs to, and which property is its ID. The adapter is responsible for storing or retrieving the object by `(keyspace, ID)` according to its implementation.
 
-## 2. MappingContext quản lý metadata như thế nào?
+## 2. How Does MappingContext Manage Metadata?
 
-MappingContext là abstraction của Spring Data Commons để quản lý thông tin mapping của các persistent entity. Spring Data KeyValue cung cấp triển khai chuyên biệt là KeyValueMappingContext.
+MappingContext is a Spring Data Commons abstraction for managing mapping information of persistent entities. Spring Data KeyValue provides a specialized implementation called `KeyValueMappingContext`.
 
-Các metadata quan trọng gồm:
+Key metadata includes:
 
-- Loại entity và thông tin persistent tương ứng.
-- Các persistent property được nhận diện trong entity.
-- Thuộc tính được đánh dấu @Id.
-- Keyspace được khai báo bằng @KeySpace hoặc metadata liên quan.
-- Thông tin cần thiết để converter và template ánh xạ dữ liệu.
+- Entity types and corresponding persistent entity information.
+- Persistent properties recognized in the entity.
+- The property annotated with `@Id`.
+- The keyspace declared via `@KeySpace` or related metadata.
+- Information needed by converters and templates to map data.
 
-MappingContext không phải kho dữ liệu và không giữ các bản ghi nghiệp vụ. Nó giữ metadata mô tả cấu trúc entity để các thành phần khác có thể làm việc nhất quán.
+MappingContext is not a data store and does not hold business records. It holds metadata describing entity structure so other components can work consistently.
 
-### 2.1. Entity minh họa
+### 2.1. Illustrative Entity
 
 ```java
 import org.springframework.data.annotation.Id;
@@ -88,13 +88,13 @@ public class Customer {
 }
 ```
 
-Trong ví dụ, @KeySpace("customers") khai báo keyspace và @Id đánh dấu thuộc tính định danh. Đây là metadata đầu vào mà MappingContext có thể sử dụng khi tạo persistent entity cho Customer.
+In this example, `@KeySpace("customers")` declares the keyspace and `@Id` marks the identifier property. This is the input metadata that MappingContext can use when building the persistent entity for `Customer`.
 
-### 2.2. Truy cập metadata bằng KeyValueMappingContext
+### 2.2. Accessing Metadata with KeyValueMappingContext
 
-Trong cấu hình Spring Data KeyValue, kiểu mapping context chuyên biệt là KeyValueMappingContext. Có thể inject abstraction MappingContext hoặc triển khai KeyValueMappingContext tùy nhu cầu. Nếu cần đọc metadata đặc thù của KeyValue, dùng kiểu chuyên biệt sẽ rõ ràng hơn.
+In Spring Data KeyValue configurations, the specialized mapping context type is `KeyValueMappingContext`. You can inject the `MappingContext` abstraction or the `KeyValueMappingContext` implementation depending on your needs. When reading KeyValue-specific metadata, using the specialized type is clearer.
 
-Ví dụ truy cập persistent entity:
+Example accessing the persistent entity:
 
 ```java
 import org.springframework.data.keyvalue.core.mapping.KeyValueMappingContext;
@@ -117,33 +117,33 @@ public class CustomerMappingInspector {
 }
 ```
 
-Đoạn mã minh họa việc lấy persistent entity tương ứng với Customer và đọc keyspace. Trong một số phiên bản Spring Data, generic của KeyValuePersistentEntity hoặc kiểu trả về cụ thể có thể khác; hãy dùng API đúng với release train mà dự án đang quản lý. Ý tưởng chính là truy cập metadata qua MappingContext thay vì tự đọc annotation bằng reflection.
+This snippet illustrates retrieving the persistent entity for `Customer` and reading its keyspace. In some Spring Data versions, the generic signature of `KeyValuePersistentEntity` or specific return types may vary; use the exact API of the release train managed by your project. The main idea is to access metadata through `MappingContext` instead of reading annotations directly via reflection.
 
-Nếu chỉ cần kiểm tra kiểu entity có metadata hay không, có thể dùng các phương thức truy vấn metadata tương ứng của MappingContext. Phân biệt phương thức trả null khi chưa có metadata với phương thức yêu cầu entity phải tồn tại; dùng biến thể "required" khi việc thiếu metadata là lỗi cấu hình cần phát hiện ngay.
+If you only need to check whether an entity type has metadata, use the corresponding lookup methods on `MappingContext`. Distinguish methods that return `null` when metadata is not yet registered from methods requiring the entity to exist; use the "required" variant when missing metadata is a configuration error that should fail immediately.
 
-### 2.3. Vì sao nên dùng MappingContext thay vì reflection trực tiếp?
+### 2.3. Why Use MappingContext Instead of Direct Reflection?
 
-Có thể dùng Java reflection để tìm annotation @KeySpace và @Id, nhưng tự làm vậy dễ tạo một hệ thống mapping thứ hai song song với Spring Data. Ví dụ, reflection đơn giản có thể bỏ qua:
+You could use Java reflection to look for `@KeySpace` and `@Id` annotations, but doing so manually easily creates a second mapping system parallel to Spring Data. For instance, naive reflection can miss:
 
-- Composed annotation và metadata alias qua @AliasFor.
-- Quy tắc nhận diện persistent property của Spring Data.
-- Các kiểu property hoặc ID được xử lý qua mapping infrastructure.
-- Metadata đã được chuẩn hóa và cache bởi MappingContext.
+- Composed annotations and metadata aliasing via `@AliasFor`.
+- Spring Data's persistent-property detection rules.
+- Property or ID types processed through the mapping infrastructure.
+- Metadata normalized and cached by `MappingContext`.
 
-Khi cần biết Spring Data thực sự hiểu entity như thế nào, hãy hỏi MappingContext. Nó là nguồn metadata phù hợp hơn so với việc tự phân tích annotation theo cách riêng.
+When you need to know how Spring Data actually interprets an entity, ask `MappingContext`. It is a more reliable source of metadata than parsing annotations manually in custom ways.
 
-## 3. KeyValuePersistentEntity và KeyValuePersistentProperty
+## 3. KeyValuePersistentEntity and KeyValuePersistentProperty
 
-MappingContext quản lý các persistent entity. Với KeyValue, metadata entity được biểu diễn bởi KeyValuePersistentEntity; các thuộc tính được biểu diễn bởi persistent property tương ứng.
+MappingContext manages persistent entities. For KeyValue, entity metadata is represented by `KeyValuePersistentEntity`; properties are represented by the corresponding persistent property abstraction.
 
-Có thể dùng metadata entity để:
+You can use entity metadata to:
 
-- Xem keyspace mà entity sử dụng.
-- Xác định thuộc tính ID.
-- Duyệt các persistent property.
-- Xây dựng công cụ kiểm tra hoặc hỗ trợ mapping có kiểm soát.
+- Inspect the keyspace an entity uses.
+- Identify the ID property.
+- Traverse persistent properties.
+- Build inspection utilities or controlled mapping helpers.
 
-Ví dụ đọc tên thuộc tính ID qua metadata:
+Example reading the ID property name via metadata:
 
 ```java
 import org.springframework.data.keyvalue.core.mapping.KeyValueMappingContext;
@@ -173,53 +173,53 @@ public class EntityMetadataReport {
 }
 ```
 
-Đây là ví dụ minh họa hướng truy cập metadata; chữ ký generic của PersistentEntity/PersistentProperty và các kiểu chuyên biệt có thể khác theo phiên bản Spring Data Commons. Khi viết tiện ích dùng lâu dài, hãy compile với dependency thực tế và dùng kiểu persistent property chuyên biệt do KeyValueMappingContext trả về.
+This example illustrates metadata access; generic signatures of `PersistentEntity`/`PersistentProperty` and specialized types can vary across Spring Data Commons versions. When writing long-lived utilities, compile against your actual dependency and use the specialized persistent property type returned by `KeyValueMappingContext`.
 
-Không nên sửa metadata entity hoặc property trong lúc ứng dụng đang hoạt động. MappingContext được dùng chung bởi các thành phần mapping; metadata cần được xem như cấu trúc mô tả ổn định sau khi context đã khởi tạo.
+Do not mutate entity or property metadata while the application is running. `MappingContext` is shared by mapping components; metadata should be treated as a stable descriptive structure once the context has initialized.
 
-## 4. KeyValueAdapter là điểm nối với nơi lưu dữ liệu
+## 4. KeyValueAdapter Is the Bridge to Storage
 
-KeyValueAdapter là abstraction lưu trữ cấp thấp của Spring Data KeyValue. Nó tách cách thao tác dữ liệu khỏi API template và repository.
+`KeyValueAdapter` is Spring Data KeyValue's low-level storage abstraction. It decouples data operations from template and repository APIs.
 
-Các thao tác cơ bản mà adapter đảm nhiệm thường xoay quanh:
+The core operations handled by an adapter typically revolve around:
 
-| Nhóm thao tác | Ý nghĩa |
+| Operation Group | Meaning |
 |---|---|
-| Put / ghi | Lưu một đối tượng theo ID trong keyspace |
-| Get / đọc | Đọc đối tượng theo ID và kiểu đích |
-| Contains / tồn tại | Kiểm tra ID có hiện diện trong keyspace |
-| Delete / xóa | Xóa đối tượng theo ID |
-| Get all / liệt kê | Lấy các đối tượng trong keyspace |
-| Count / đếm | Đếm số đối tượng thuộc keyspace |
-| Clear / xóa toàn bộ | Xóa dữ liệu mà adapter quản lý, nếu triển khai hỗ trợ |
+| Put / write | Store an object by ID in a keyspace |
+| Get / read | Retrieve an object by ID and target type |
+| Contains / exists | Check whether an ID is present in a keyspace |
+| Delete / remove | Remove an object by ID |
+| Get all / list | Retrieve objects in a keyspace |
+| Count | Count objects belonging to a keyspace |
+| Clear / delete all | Remove data managed by the adapter, if supported by the implementation |
 
-Các tên phương thức và chữ ký cụ thể cần đối chiếu Javadoc của phiên bản Spring Data KeyValue đang dùng. Không nên sao chép chữ ký từ một release train khác mà chưa kiểm tra dependency thực tế.
+Exact method names and signatures must be checked against the Javadoc for the Spring Data KeyValue version in use. Do not copy signatures from another release train without verifying your actual dependency.
 
 ### 4.1. MapKeyValueAdapter
 
-MapKeyValueAdapter là adapter lưu dữ liệu bằng Map trong bộ nhớ. Nó phù hợp cho thực hành, ví dụ, test hoặc trường hợp dữ liệu có thể tái tạo.
+`MapKeyValueAdapter` is an adapter that stores data using an in-memory Map. It suits exercises, examples, tests, or reconstructible data scenarios.
 
-Đặc điểm quan trọng:
+Key characteristics:
 
-- Dữ liệu nằm trong heap của JVM.
-- Dữ liệu không tự tồn tại sau khi tiến trình kết thúc.
-- Mỗi instance ứng dụng thường có Map riêng.
-- Không tự cung cấp persistence, replication hay backup.
-- Hiệu năng và khả năng truy vấn phụ thuộc cách Map adapter tổ chức dữ liệu và query engine đi kèm.
+- Data lives on the JVM heap.
+- Data does not survive process termination.
+- Each application instance normally has its own Map.
+- Does not natively provide persistence, replication, or backups.
+- Performance and querying capabilities depend on how the Map adapter organizes data and the accompanying query engine.
 
-MapKeyValueAdapter là một triển khai cụ thể của SPI, không phải định nghĩa chung của mọi backend key–value.
+`MapKeyValueAdapter` is one concrete SPI implementation, not a universal definition of every key–value backend.
 
-### 4.2. Không đồng nhất adapter với database
+### 4.2. Do Not Equate the Adapter with a Database
 
-Một adapter là thành phần tích hợp ở phía ứng dụng. Backend là hệ thống thực sự quản lý dữ liệu. Có adapter ghi Map trong JVM, adapter khác có thể chuyển thao tác tới một kho dữ liệu bên ngoài.
+An adapter is an integration component on the application side. The backend is the system that actually manages the data. Some adapters write to a JVM Map, while others forward operations to an external data store.
 
-Việc một sản phẩm có mô hình key–value không có nghĩa nó tương thích trực tiếp với KeyValueAdapter. Nếu dùng Redis hoặc một backend khác, cần dùng module Spring Data chuyên biệt hoặc triển khai adapter phù hợp với hợp đồng cần thiết. Không nên giả định thay MapKeyValueAdapter bằng bất kỳ client database nào là đủ.
+The fact that a product has a key–value model does not mean it is directly compatible with `KeyValueAdapter`. When using Redis or another backend, use the dedicated Spring Data module or implement an adapter honoring the required contract. Do not assume swapping `MapKeyValueAdapter` for any database client is sufficient.
 
-## 5. Đăng ký adapter và template thành bean
+## 5. Registering the Adapter and Template as Beans
 
-Khi dùng template trực tiếp, nên quản lý adapter và KeyValueTemplate trong ApplicationContext để các thành phần có thể inject cùng một instance.
+When using the template directly, manage the adapter and `KeyValueTemplate` in the `ApplicationContext` so components can inject the same instance.
 
-Ví dụ cấu hình Map adapter:
+Example Map adapter configuration:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -253,13 +253,13 @@ public class KeyValueTemplateConfiguration {
 }
 ```
 
-Ví dụ trên minh họa cách kết nối bean adapter và mapping context với template. Cần xác nhận constructor và package của MapKeyValueAdapter theo phiên bản Spring Data Map/KeyValue đang dùng. Trong nhiều dự án, cấu hình repository do @EnableMapRepositories cung cấp sẵn các bean hạ tầng; không nên tạo thêm một KeyValueMappingContext hoặc KeyValueTemplate trùng vai trò nếu cấu hình repository đã đăng ký chúng.
+The example above illustrates wiring the adapter and mapping context beans into the template. Verify the constructor and package of `MapKeyValueAdapter` for the Spring Data Map/KeyValue version in use. In many projects, repository configuration via `@EnableMapRepositories` already registers infrastructure beans; avoid defining an extra `KeyValueMappingContext` or `KeyValueTemplate` with overlapping roles if repository configuration already provides them.
 
-Nếu ứng dụng chỉ cần repository, hãy dùng @EnableMapRepositories và để cấu hình của Spring Data Map quản lý hạ tầng. Nếu cần template độc lập, đăng ký các bean rõ ràng và bảo đảm không tạo hai bộ hạ tầng cùng quét một nhóm repository.
+If the application only needs repositories, use `@EnableMapRepositories` and let Spring Data Map configuration manage the infrastructure. If an independent template is needed, register beans explicitly and ensure you do not create two infrastructure setups scanning the same repository package.
 
-## 6. Inject MappingContext và adapter vào thành phần mở rộng
+## 6. Injecting MappingContext and Adapter into Extension Components
 
-Khi viết tiện ích chẩn đoán hoặc thành phần tích hợp, có thể inject trực tiếp các abstraction cần dùng. Ví dụ:
+When writing diagnostic utilities or integration components, you can inject the needed abstractions directly. Example:
 
 ```java
 import org.springframework.data.keyvalue.core.KeyValueAdapter;
@@ -289,29 +289,29 @@ public class KeyValueDiagnostics {
 }
 ```
 
-Đoạn code chỉ minh họa inject và đọc metadata. Không nên expose adapter ra toàn bộ tầng nghiệp vụ chỉ để tiện gọi. Hãy giữ thành phần chẩn đoán hoặc tích hợp ở phạm vi hẹp, có interface riêng và kiểm soát ai được gọi.
+This code only illustrates injection and reading metadata. Do not expose the adapter across the entire business layer merely for convenience. Keep diagnostic or integration components narrowly scoped, behind dedicated interfaces, and control who can invoke them.
 
-Nếu có nhiều adapter hoặc nhiều keyspace backend trong cùng ứng dụng, cần đặt tên bean hoặc dùng @Qualifier rõ ràng. Việc inject theo kiểu chỉ hoạt động khi Spring có đúng một bean phù hợp hoặc đã có quy tắc lựa chọn.
+If there are multiple adapters or multiple keyspace backends in the same application, name beans explicitly or use `@Qualifier`. Type-based injection only works when Spring finds exactly one matching bean or a clear selection rule is configured.
 
-## 7. Khi nào cần truy cập adapter trực tiếp?
+## 7. When Is Direct Adapter Access Needed?
 
-Phần lớn nghiệp vụ không cần gọi adapter trực tiếp. Repository và KeyValueTemplate đã cung cấp API dễ hiểu hơn, giữ logic mapping tập trung và giảm phụ thuộc vào backend.
+Most business logic does not need to call the adapter directly. Repositories and `KeyValueTemplate` already provide clearer APIs, keep mapping logic centralized, and reduce backend coupling.
 
-Các trường hợp có thể cân nhắc truy cập adapter:
+Cases where adapter access may be considered:
 
-- Viết adapter mới cho backend riêng.
-- Xây dựng công cụ chẩn đoán hoặc đo đếm số lượng phần tử theo keyspace.
-- Tạo lớp tích hợp cần thao tác ở mức SPI mà template chưa biểu diễn được.
-- Viết test contract để xác nhận adapter đáp ứng các thao tác tối thiểu.
-- Xây dựng decorator để bổ sung metric, audit hoặc chính sách giới hạn.
+- Writing a new adapter for a custom backend.
+- Building diagnostic tools or counting elements per keyspace.
+- Creating an integration layer that needs SPI-level operations not yet exposed by the template.
+- Writing contract tests verifying that an adapter satisfies minimum operations.
+- Building a decorator to add metrics, auditing, or rate/size limits.
 
-Tránh dùng adapter trực tiếp trong service nghiệp vụ thông thường. Làm vậy khiến mã ứng dụng phải tự quản lý keyspace, ID, kiểu dữ liệu và một phần quy tắc mapping mà template đã xử lý.
+Avoid using the adapter directly in ordinary business services. Doing so forces application code to manually manage keyspaces, IDs, data types, and parts of the mapping rules already handled by the template.
 
-## 8. Mở rộng có kiểm soát bằng decorator
+## 8. Controlled Extension with Decorators
 
-Nếu cần thêm metric hoặc log quanh adapter hiện có, decorator là một cách mở rộng ít xâm lấn. Decorator giữ một adapter delegate và chuyển tiếp các thao tác, đồng thời bổ sung hành vi ở nơi cần thiết.
+If you need to add metrics or logging around an existing adapter, a decorator is a low-intrusion extension pattern. The decorator holds a delegate adapter, forwards operations, and adds behavior where needed.
 
-Cấu trúc khái quát:
+Conceptual structure:
 
 ```java
 public final class MeteredKeyValueAdapter implements KeyValueAdapter {
@@ -322,16 +322,16 @@ public final class MeteredKeyValueAdapter implements KeyValueAdapter {
         this.delegate = delegate;
     }
 
-    // Mỗi phương thức của KeyValueAdapter cần:
-    // 1. Ghi nhận metric/log nếu phù hợp.
-    // 2. Chuyển tiếp đầy đủ tham số tới delegate.
-    // 3. Trả lại kết quả hoặc truyền tiếp exception.
+    // Each KeyValueAdapter method should:
+    // 1. Record metrics/logs if appropriate.
+    // 2. Forward all parameters to the delegate.
+    // 3. Return the result or propagate exceptions.
 }
 ```
 
-Đây là skeleton mô tả cấu trúc, không phải lớp hoàn chỉnh để biên dịch: cần implement đầy đủ mọi phương thức của KeyValueAdapter theo chữ ký trong phiên bản dependency đang dùng. Không được bỏ sót phương thức hoặc tự đổi kiểu trả về. Đặc biệt, decorator phải giữ nguyên semantics của delegate: kết quả đọc, giá trị trả về của ghi/xóa, exception và hành vi khi keyspace không tồn tại.
+This is a structural skeleton, not a complete compilable class: you must implement every method of `KeyValueAdapter` matching the signatures in your dependency version. Do not omit methods or alter return types. In particular, the decorator must preserve the delegate's semantics: read results, write/delete return values, exceptions, and behavior when a keyspace does not exist.
 
-Có thể đăng ký decorator như bean:
+You can register the decorator as a bean:
 
 ```java
 @Bean
@@ -340,7 +340,7 @@ KeyValueAdapter meteredAdapter(KeyValueAdapter mapDelegate) {
 }
 ```
 
-Trong ứng dụng thực tế, tránh để bean decorator inject chính nó. Hãy đặt tên bean delegate riêng và dùng @Qualifier:
+In a real application, prevent the decorator bean from injecting itself. Name the delegate bean explicitly and use `@Qualifier`:
 
 ```java
 @Bean("mapKeyValueDelegate")
@@ -355,48 +355,48 @@ KeyValueAdapter meteredKeyValueAdapter(
 }
 ```
 
-Sau đó template nhận bean KeyValueAdapter đã được trang trí. Nếu Spring Data repository infrastructure tự tạo adapter riêng, cần tích hợp decorator tại điểm cấu hình được hỗ trợ của infrastructure thay vì đăng ký một bean không được repository sử dụng.
+The template then receives the decorated `KeyValueAdapter` bean. If Spring Data repository infrastructure creates its own adapter internally, integrate the decorator at the infrastructure's supported configuration point rather than registering a bean that repositories never use.
 
-Metric nên có nhãn giới hạn cardinality. Không đưa ID người dùng hoặc khóa tùy ý vào metric label vì số lượng nhãn có thể tăng không giới hạn. Log cũng cần tránh ghi payload nhạy cảm.
+Metrics should use bounded-cardinality labels. Do not place user IDs or arbitrary keys into metric labels because label cardinality can grow unbounded. Logs must also avoid recording sensitive payloads.
 
-## 9. Triển khai adapter mới: những trách nhiệm cần đáp ứng
+## 9. Implementing a New Adapter: Responsibilities to Satisfy
 
-Khi backend không có tích hợp Spring Data KeyValue phù hợp, có thể cần triển khai KeyValueAdapter. Việc này đòi hỏi hiểu rõ hợp đồng lưu trữ và cách template sử dụng adapter.
+When a backend lacks an existing Spring Data KeyValue integration, you may need to implement `KeyValueAdapter`. This requires understanding the storage contract and how the template uses the adapter.
 
-Một adapter tùy chỉnh cần làm rõ:
+A custom adapter must clarify:
 
-1. **Phạm vi keyspace:** mỗi keyspace được ánh xạ sang namespace, collection hoặc nhóm khóa nào ở backend?
-2. **Định dạng ID:** backend chấp nhận String, UUID, số hay cần chuyển thành chuỗi/byte?
-3. **Chuyển đổi giá trị:** entity được lưu trực tiếp, serialize thành JSON, byte hay một cấu trúc riêng?
-4. **Đọc theo kiểu đích:** thao tác get phải chuyển dữ liệu về đúng kiểu entity mà template yêu cầu.
-5. **Tính duy nhất:** khóa có duy nhất trong phạm vi keyspace hay trên toàn backend?
-6. **Ghi đè và cập nhật:** put có thay thế dữ liệu cũ không, và semantics có nhất quán với template không?
-7. **Xóa và kết quả:** delete trả về gì khi ID không tồn tại?
-8. **Liệt kê và đếm:** getAllOf/getCount có giới hạn tài nguyên hoặc phân trang không?
-9. **Đồng thời:** hành vi khi nhiều request cùng ghi một ID là gì?
-10. **Lỗi:** lỗi timeout, serialization và backend phải được truyền hoặc chuyển đổi có chủ đích.
+1. **Keyspace scope:** which namespace, collection, or key group on the backend does each keyspace map to?
+2. **ID format:** does the backend accept Strings, UUIDs, numbers, or require conversion to strings/bytes?
+3. **Value conversion:** is the entity stored directly, serialized to JSON, bytes, or a custom format?
+4. **Target-type reads:** `get` operations must convert data back into the exact entity type requested by the template.
+5. **Uniqueness:** are keys unique within a keyspace or globally across the backend?
+6. **Overwrite and update:** does `put` replace old data, and are semantics consistent with the template?
+7. **Delete and return values:** what does `delete` return when the ID does not exist?
+8. **Listing and counting:** do `getAllOf`/`getCount` have resource limits or pagination?
+9. **Concurrency:** what is the behavior when multiple requests write the same ID simultaneously?
+10. **Errors:** timeouts, serialization failures, and backend errors must be propagated or translated intentionally.
 
-Đừng chỉ triển khai các thao tác đọc/ghi cơ bản rồi giả định mọi tính năng truy vấn đều tự hoạt động. Query engine, converter và khả năng truy vấn của adapter/backend cần được xem xét riêng. Một số backend có thể không hỗ trợ truy vấn theo thuộc tính hoặc không thể thực thi một số kiểu Criteria.
+Do not implement only basic read/write operations and assume all query features automatically work. The query engine, converter, and adapter/backend query capabilities must be evaluated separately. Some backends may not support property queries or cannot execute certain `Criteria` types.
 
-## 10. Vì sao không nên bỏ qua KeyValueTemplate?
+## 10. Why Should KeyValueTemplate Not Be Bypassed?
 
-Template thường chịu trách nhiệm điều phối các lớp hạ tầng: xác định metadata entity, lấy keyspace, chuyển đổi dữ liệu, gọi adapter và thực hiện các thao tác truy vấn được hỗ trợ.
+The template is typically responsible for coordinating infrastructure layers: resolving entity metadata, deriving keyspaces, converting data, invoking the adapter, and executing supported query operations.
 
-Nếu gọi adapter trực tiếp, ứng dụng có thể phải tự làm một số việc:
+If calling the adapter directly, the application may have to handle several tasks itself:
 
-- Tự xác định keyspace thay vì dùng mapping metadata.
-- Tự chuyển đổi ID và kiểu dữ liệu.
-- Tự đảm bảo dữ liệu đọc ra được chuyển về đúng entity.
-- Tự xử lý khác biệt giữa backend và hợp đồng nghiệp vụ.
-- Tự tổ chức xử lý truy vấn nếu adapter không có API tương ứng.
+- Resolving the keyspace manually instead of using mapping metadata.
+- Converting IDs and data types manually.
+- Ensuring read data is converted back to the right entity.
+- Handling differences between the backend and business contracts manually.
+- Organizing query execution manually if the adapter lacks a matching API.
 
-Do đó, nên giữ KeyValueTemplate làm cổng truy cập chính. Chỉ đi xuống adapter khi có yêu cầu kỹ thuật rõ ràng, và đóng gói phần truy cập thấp đó trong một thành phần riêng để tránh lan rộng phụ thuộc.
+Therefore, keep `KeyValueTemplate` as the primary gateway. Drop down to the adapter only for clear technical reasons, and encapsulate that low-level access in a dedicated component to prevent dependency sprawl.
 
-## 11. Kiểm thử MappingContext và adapter
+## 11. Testing MappingContext and Adapters
 
-Nên kiểm tra riêng metadata và hành vi adapter.
+Metadata and adapter behavior should be tested separately.
 
-### 11.1. Kiểm tra metadata keyspace
+### 11.1. Testing Keyspace Metadata
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -419,9 +419,9 @@ class CustomerMappingContextTest {
 }
 ```
 
-Kiểm thử này xác nhận metadata keyspace được đọc từ entity. Nếu dự án dùng composed annotation, nên có thêm test xác nhận metadata đã hợp nhất được nhận diện đúng.
+This test verifies that keyspace metadata is read from the entity. If the project uses composed annotations, add tests confirming merged metadata is recognized properly.
 
-### 11.2. Kiểm tra thao tác qua template
+### 11.2. Testing Operations Through the Template
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -453,64 +453,64 @@ class KeyValueTemplateTest {
 }
 ```
 
-Đây là kiểm thử minh họa cho Map adapter. Nếu constructor hoặc package của adapter khác theo phiên bản module đang dùng, điều chỉnh theo dependency thực tế. Trong test suite, tạo adapter mới cho từng test hoặc dọn dữ liệu có phạm vi rõ ràng để tránh phụ thuộc thứ tự chạy.
+This is an illustrative test for the Map adapter. If the adapter constructor or package differs in the module version you use, adjust to match your actual dependency. In a test suite, instantiate a fresh adapter per test or clear data with explicit scope to avoid test-order dependencies.
 
-### 11.3. Contract test cho adapter tùy chỉnh
+### 11.3. Contract Tests for Custom Adapters
 
-Một adapter mới nên có test xác nhận ít nhất:
+A new adapter should have tests verifying at least:
 
-- Ghi rồi đọc lại cùng ID và keyspace.
-- Ghi hai ID khác nhau trong cùng keyspace.
-- Cùng ID ở hai keyspace khác nhau không ghi đè ngoài ý muốn.
-- Kiểm tra exists/contains đúng khi có và không có dữ liệu.
-- Xóa một ID không ảnh hưởng bản ghi khác.
-- Đếm và liệt kê phản ánh dữ liệu thực.
-- Chuyển đổi kiểu và xử lý lỗi serialization rõ ràng.
-- Hành vi đồng thời đáp ứng yêu cầu của backend.
+- Writing then reading back with the same ID and keyspace.
+- Writing two different IDs in the same keyspace.
+- The same ID in two different keyspaces does not unintentionally overwrite.
+- `exists`/`contains` behave accurately when data is present and absent.
+- Deleting one ID does not affect other records.
+- Counting and listing reflect actual stored data.
+- Type conversion and serialization errors are handled cleanly.
+- Concurrent behavior meets backend requirements.
 
-Không nên chỉ kiểm thử rằng bean được tạo thành công. Adapter có thể khởi tạo được nhưng vẫn sai semantics khi ghi, đọc, xóa hoặc chuyển đổi entity.
+Do not test only that the bean initializes successfully. An adapter can instantiate cleanly while still having broken semantics for writes, reads, deletes, or entity conversion.
 
-## 12. Giới hạn của MappingContext và adapter trong vòng đời ứng dụng
+## 12. Lifecycle Limits of MappingContext and Adapters
 
-MappingContext chủ yếu là metadata; adapter mới là thành phần quản lý thao tác lưu trữ. Hai thành phần này có vòng đời bean do Spring quản lý nếu được đăng ký trong ApplicationContext.
+`MappingContext` is primarily metadata; the adapter is what manages storage operations. Both have Spring-managed bean lifecycles when registered in an `ApplicationContext`.
 
-Với MapKeyValueAdapter:
+With `MapKeyValueAdapter`:
 
-- Dữ liệu nằm trong bộ nhớ của tiến trình.
-- Khởi động lại JVM làm mất dữ liệu.
-- Các instance ứng dụng không tự chia sẻ cùng một Map.
-- Không có backup hoặc replication bền vững tự động.
-- MappingContext vẫn có thể mô tả entity dù dữ liệu trong Map đã mất.
+- Data resides in process memory.
+- Restarting the JVM loses the data.
+- Application instances do not automatically share the same Map.
+- There are no automatic backups or durable replication.
+- `MappingContext` can still describe entities even after data in the Map is gone.
 
-Với adapter kết nối backend bên ngoài, độ bền phụ thuộc backend và cấu hình vận hành. Adapter không tự tạo persistence chỉ vì nó implement KeyValueAdapter. Cần kiểm tra cơ chế ghi bền vững, backup, replication, TTL, transaction và khả năng phục hồi của hệ thống thực tế.
+With adapters connecting to external backends, durability depends on the backend and operational configuration. An adapter does not create persistence merely by implementing `KeyValueAdapter`. Verify durable writes, backups, replication, TTLs, transactions, and recovery capabilities of the actual system.
 
-MappingContext cũng không nên bị xem là nơi lưu trạng thái nghiệp vụ. Không lưu cache dữ liệu khách hàng hoặc dữ liệu thay đổi liên tục vào metadata entity. Hãy dùng adapter/backend hoặc cache chuyên biệt cho dữ liệu; giữ MappingContext cho mô tả cấu trúc entity.
+`MappingContext` should also not be treated as a place to store business state. Do not cache customer data or continuously changing values in entity metadata. Use the adapter/backend or a dedicated cache for data; reserve `MappingContext` for describing entity structure.
 
-## 13. Những lỗi thường gặp khi mở rộng
+## 13. Common Extension Pitfalls
 
-| Hiện tượng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | Resolution |
 |---|---|---|
-| Không tìm thấy MappingContext bean | Chưa đăng ký mapping infrastructure hoặc cấu hình repository chưa tạo bean trong context hiện tại | Kiểm tra cấu hình Spring Data và cách đăng ký bean |
-| Không đọc được keyspace | Entity chưa được nhận diện hoặc annotation/meta-annotation sai | Kiểm tra @KeySpace, @Persistent và merged metadata |
-| Template dùng adapter khác với adapter được inject | Có nhiều bean hoặc repository infrastructure tự tạo adapter riêng | Dùng qualifier và xác minh bean thực tế mà template nhận |
-| Decorator tự inject chính nó | Cùng kiểu bean và không phân biệt delegate | Đặt tên delegate và dùng @Qualifier |
-| Dữ liệu đọc ra sai kiểu | Adapter serialize/deserialize không nhất quán | Kiểm tra converter, serializer và kiểu đích |
-| Repository không dùng custom adapter | Adapter được đăng ký nhưng không gắn với repository infrastructure | Dùng extension point cấu hình được hỗ trợ của module |
-| Query trả thiếu dữ liệu | Backend/adapter không hỗ trợ đầy đủ query semantics | Xác định tập Criteria được hỗ trợ và kiểm thử contract |
-| Dữ liệu Map mất sau restart | Map adapter chỉ lưu trong heap JVM | Dùng backend có persistence khi cần dữ liệu bền vững |
+| `MappingContext` bean not found | Mapping infrastructure not registered or repository config did not create the bean in the current context | Check Spring Data configuration and bean registration |
+| Unable to resolve keyspace | Entity not recognized or annotation/meta-annotation misconfigured | Check `@KeySpace`, `@Persistent`, and merged metadata |
+| Template uses a different adapter from the injected one | Multiple beans exist or repository infrastructure creates its own adapter | Use qualifiers and inspect the actual bean received by the template |
+| Decorator injects itself | Same bean type without distinguishing the delegate | Name the delegate and use `@Qualifier` |
+| Read data returns the wrong type | Inconsistent adapter serialization/deserialization | Check converters, serializers, and target types |
+| Repository ignores custom adapter | Adapter registered but not wired into repository infrastructure | Use the module's supported configuration extension point |
+| Queries return incomplete data | Backend/adapter lacks full query semantics | Determine supported `Criteria` subset and write contract tests |
+| Map data lost after restart | Map adapter only stores in JVM heap | Use a persistent backend when durable data is required |
 
-Khi debug, nên xác định rõ bean template, mapping context và adapter nào thực sự được dùng. Chỉ nhìn thấy một bean KeyValueAdapter trong ApplicationContext không đủ để kết luận repository đang sử dụng bean đó.
+When debugging, explicitly verify which template, mapping context, and adapter beans are actually in use. Simply seeing a `KeyValueAdapter` bean in the `ApplicationContext` is not enough to conclude repositories are using that bean.
 
-## 14. Quy trình mở rộng an toàn
+## 14. Safe Extension Workflow
 
-1. Xác định yêu cầu cụ thể mà repository hoặc KeyValueTemplate hiện tại chưa đáp ứng.
-2. Kiểm tra xem MappingContext đã cung cấp metadata cần thiết chưa.
-3. Nếu cần đọc metadata, inject MappingContext và dùng persistent entity/property API.
-4. Nếu cần thêm metric hoặc log, cân nhắc decorator giữ nguyên semantics của adapter.
-5. Nếu cần backend mới, xác định hợp đồng KeyValueAdapter và khả năng query/conversion cần hỗ trợ.
-6. Đăng ký bean với qualifier rõ ràng và bảo đảm template/repository infrastructure dùng đúng adapter.
-7. Viết test metadata, test template và contract test adapter.
-8. Kiểm tra vòng đời, tính đồng thời, lỗi backend và độ bền dữ liệu.
-9. Giữ quyền truy cập adapter trực tiếp trong thành phần hạ tầng, không để lan ra toàn bộ service nghiệp vụ.
+1. Identify the specific requirement not yet satisfied by current repositories or `KeyValueTemplate`.
+2. Check whether `MappingContext` already provides the required metadata.
+3. If metadata inspection is needed, inject `MappingContext` and use the persistent entity/property API.
+4. If metrics or logging are needed, consider a decorator that preserves adapter semantics.
+5. If a new backend is needed, define the `KeyValueAdapter` contract and required query/conversion capabilities.
+6. Register beans with explicit qualifiers and confirm template/repository infrastructure uses the right adapter.
+7. Write metadata tests, template tests, and adapter contract tests.
+8. Verify lifecycle, concurrency, backend errors, and data durability.
+9. Confine direct adapter access to infrastructure components without letting it spread across business services.
 
-Với Spring Data KeyValue, MappingContext cho biết entity được mô tả như thế nào, còn KeyValueAdapter quyết định thao tác được chuyển tới nơi lưu trữ ra sao. Dùng đúng hai extension point này giúp mở rộng có kiểm soát, giữ mapping nhất quán và tránh làm mã nghiệp vụ phụ thuộc quá sâu vào backend.
+With Spring Data KeyValue, `MappingContext` defines how entities are described, while `KeyValueAdapter` determines how operations are translated to storage. Using these two extension points appropriately enables controlled extensibility, consistent mapping, and prevents business code from becoming overly coupled to the backend.

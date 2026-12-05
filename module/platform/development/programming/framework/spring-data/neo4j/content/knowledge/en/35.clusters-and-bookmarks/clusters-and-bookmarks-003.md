@@ -1,94 +1,94 @@
-# Causal consistency và bài toán đọc thấy dữ liệu vừa ghi
+# Causal Consistency and the Read-Your-Writes Problem
 
-Trong ứng dụng dùng Spring Data Neo4j (SDN), một thao tác ghi có thể được xử lý ở primary của Neo4j cluster, còn truy vấn đọc tiếp theo có thể được định tuyến đến một secondary/read replica. Nếu replica chưa áp dụng xong transaction vừa commit, một truy vấn đọc độc lập có thể chưa nhìn thấy thay đổi đó.
+In an application using Spring Data Neo4j (SDN), a write operation may be processed on the primary of a Neo4j cluster, while the subsequent read query may be routed to a secondary/read replica. If the replica has not finished applying the just-committed transaction, an independent read query may not yet see that change.
 
-Đây là bài toán **read-your-writes**: sau khi người dùng cập nhật dữ liệu thành công, lần đọc tiếp theo của chính luồng nghiệp vụ đó cần thấy thay đổi vừa ghi. Neo4j giải quyết quan hệ nhân quả giữa các transaction bằng **bookmark**. Bookmark là token đại diện cho một trạng thái đã commit của database; khi transaction sau mang bookmark này, cluster chỉ thực thi nó sau khi trạng thái được bookmark bảo đảm đã được áp dụng.
+This is the **read-your-writes** problem: after a user successfully updates data, the next read in that same business flow needs to see the newly written change. Neo4j resolves causal ordering between transactions using **bookmarks**. A bookmark is a token representing a committed state of the database; when a subsequent transaction carries this bookmark, the cluster only executes it after the state guaranteed by the bookmark has been applied.
 
-SDN tự quản lý bookmark cho các transaction tuần tự trong cùng thread hoặc cùng reactive stream. Vì vậy, phần lớn ứng dụng không cần tự lấy hay truyền bookmark. Việc quản lý tường minh chỉ cần thiết khi một luồng nhân quả đi qua nhiều session độc lập, nhiều tiến trình hoặc nhiều instance ứng dụng.
+SDN manages bookmarks automatically for sequential transactions on the same thread or within the same reactive stream. Therefore, most applications do not need to retrieve or pass bookmarks manually. Explicit management is only necessary when a causal flow crosses multiple independent sessions, multiple processes, or multiple application instances.
 
-## 1. Bài toán đọc thấy dữ liệu vừa ghi
+## 1. The Read-Your-Writes Problem
 
-Giả sử người dùng đổi trạng thái một phim từ DRAFT sang PUBLISHED. Ứng dụng ghi thay đổi thành công rồi chuyển sang màn hình chi tiết, màn hình này thực hiện một transaction đọc mới.
+Suppose a user changes a movie's status from DRAFT to PUBLISHED. The application writes the change successfully and then navigates to the detail screen, which executes a new read transaction.
 
-Trong cluster có primary và các read replica:
+In a cluster with a primary and read replicas:
 
-1. Transaction ghi được thực thi và commit trên primary.
-2. Thay đổi được truyền đến các secondary.
-3. Request đọc tiếp theo có thể được định tuyến đến một secondary.
-4. Nếu secondary chưa áp dụng transaction ghi, dữ liệu mà request đọc thấy có thể chưa phản ánh thay đổi đó.
+1. The write transaction is executed and committed on the primary.
+2. Changes are propagated to secondaries.
+3. The subsequent read request may be routed to a secondary.
+4. If the secondary has not applied the write transaction yet, the data seen by the read request may not reflect that change.
 
-Đây là khoảng trễ replication. Việc transaction ghi đã commit trên primary không có nghĩa mọi replica đã cập nhật cùng một thời điểm.
+This is replication lag. The fact that a write transaction has committed on the primary does not mean every replica updates at the exact same instant.
 
 ```mermaid
 sequenceDiagram
-    participant App as Ứng dụng
+    participant App as Application
     participant P as Primary
     participant R as Read replica
-    App->>P: Ghi status = PUBLISHED
-    P-->>App: Commit thành công + bookmark B1
-    P-->>R: Truyền transaction
-    Note over R: Replica đang áp dụng thay đổi
-    App->>R: Đọc phim không có bookmark
-    R-->>App: Có thể trả trạng thái cũ
+    App->>P: Write status = PUBLISHED
+    P-->>App: Commit succeeded + bookmark B1
+    P-->>R: Propagate transaction
+    Note over R: Replica is applying changes
+    App->>R: Read movie without bookmark
+    R-->>App: May return stale state
 ```
 
-Vấn đề không phải transaction ghi thất bại. Vấn đề là lần đọc sau chưa có ràng buộc nhân quả với transaction ghi trước đó.
+The problem is not that the write transaction failed. The problem is that the subsequent read lacks a causal constraint linking it to the prior write transaction.
 
-Trong một ứng dụng đơn giản hoặc một truy vấn đọc chạy ngay trên cùng transaction, hiện tượng này có thể không xuất hiện. Nó dễ lộ ra khi ứng dụng tách thao tác ghi và đọc thành hai transaction, định tuyến đọc đến replica, hoặc chuyển request sang một instance ứng dụng khác.
+In a simple application or a read query running inside the same transaction, this phenomenon may not appear. It tends to surface when an application splits writes and reads into two transactions, routes reads to replicas, or sends requests to a different application instance.
 
-## 2. Causal consistency là gì?
+## 2. What Is Causal Consistency?
 
-**Causal consistency** (nhất quán nhân quả) bảo đảm các thao tác có quan hệ nhân quả được quan sát theo đúng thứ tự. Nếu thao tác B phụ thuộc vào kết quả của thao tác A, một lần đọc thực hiện B không được chạy trên trạng thái database cũ hơn A.
+**Causal consistency** guarantees that causally related operations are observed in the proper order. If operation B depends on the outcome of operation A, a read executing B must not run against a database state older than A.
 
-Ví dụ:
+Example:
 
-- A: tạo node Movie với ID movie-42.
-- B: tạo relationship TAGGED_WITH từ phim đó đến một Genre.
-- C: đọc phim và danh sách thể loại để trả response.
+- A: create a `Movie` node with ID `movie-42`.
+- B: create a `TAGGED_WITH` relationship from that movie to a `Genre`.
+- C: read the movie and its list of genres to return the response.
 
-Nếu B cần node do A tạo, B phải chạy sau trạng thái đã bao gồm A. Nếu C cần thấy cả A và B, C phải chạy sau trạng thái đã bao gồm cả hai.
+If B needs the node created by A, B must execute after a state that includes A. If C needs to see both A and B, C must execute after a state that includes both.
 
-Một database có causal consistency sẽ giữ thứ tự nhân quả đó giữa các thành viên cluster. Điều này mạnh hơn eventual consistency, vốn chỉ hứa các bản sao cuối cùng sẽ hội tụ mà không nhất thiết bảo đảm một lần đọc cụ thể nhìn thấy các thay đổi trước đó.
+A database with causal consistency preserves that causal ordering across cluster members. This is stronger than eventual consistency, which only promises that replicas will eventually converge without necessarily guaranteeing that a specific read sees preceding changes.
 
-### Causal consistency không có nghĩa gì?
+### What Does Causal Consistency Not Mean?
 
-- Không có nghĩa mọi replica cập nhật đồng thời ngay khi transaction commit.
-- Không có nghĩa mọi truy vấn độc lập đều phải chờ mọi transaction khác trong cluster.
-- Không tự động biến toàn bộ thao tác concurrent thành một thứ tự toàn cục duy nhất.
-- Không thay thế ACID transaction, uniqueness constraint hoặc validation nghiệp vụ.
-- Không bảo đảm dữ liệu mới nhất của tất cả người dùng nếu luồng đọc không mang quan hệ nhân quả tương ứng.
+- It does not mean every replica updates instantaneously when a transaction commits.
+- It does not mean every independent query must wait for every other transaction in the cluster.
+- It does not automatically serialize all concurrent operations into a single global order.
+- It does not replace ACID transactions, uniqueness constraints, or business validation.
+- It does not guarantee the latest data from all users if the read flow does not carry the corresponding causal relationship.
 
-Mục tiêu là bảo đảm thứ tự giữa các thao tác có liên quan. Các thao tác không phụ thuộc nhau vẫn có thể chạy song song.
+The goal is to ensure ordering between related operations. Unrelated operations can still run concurrently.
 
-## 3. Bookmark đại diện cho trạng thái database
+## 3. Bookmarks Represent Database State
 
-Sau khi transaction commit, Neo4j cluster có thể trả về một **bookmark**. Có thể hiểu bookmark như một mốc trạng thái:
+After a transaction commits, a Neo4j cluster can return a **bookmark**. You can think of a bookmark as a state checkpoint:
 
 ```text
-Transaction A commit
+Transaction A commits
         |
         v
    Bookmark B1
         |
         v
-Transaction B bắt đầu với B1
+Transaction B starts with B1
         |
         v
-Cluster bảo đảm trạng thái B1 đã được áp dụng
+Cluster ensures state B1 has been applied
         |
         v
-Transaction B đọc được thay đổi của A
+Transaction B reads changes from A
 ```
 
-Bookmark là token opaque do database và driver quản lý. Ứng dụng không nên phân tích nội dung, tự tạo, sửa hoặc so sánh bookmark bằng cách đoán ý nghĩa bên trong. Hãy giữ nguyên token và truyền nó qua API được driver cung cấp.
+A bookmark is an opaque token managed by the database and the driver. Applications should not parse its contents, construct, modify, or compare bookmarks by guessing internal meaning. Keep the token intact and pass it through the APIs provided by the driver.
 
-Khi transaction mới bắt đầu với bookmark, server được chọn phải chờ đến khi trạng thái database đạt ít nhất mốc được bookmark đại diện. Nếu server chưa theo kịp, transaction có thể phải đợi; nếu không thể đạt mốc trong thời gian cho phép, thao tác có thể timeout hoặc thất bại.
+When a new transaction starts with a bookmark, the selected server must wait until its database state reaches at least the checkpoint represented by the bookmark. If the server has not caught up yet, the transaction may have to wait; if it cannot reach the checkpoint within the allowed time, the operation may time out or fail.
 
-Bookmark không chứa bản sao dữ liệu và cũng không phải ID của một node. Nó chỉ mô tả trạng thái transaction mà lần đọc sau cần tôn trọng.
+A bookmark does not contain a copy of the data, nor is it the ID of a node. It only describes the transaction state that the subsequent read must respect.
 
-## 4. Đọc thấy thay đổi trong cùng transaction
+## 4. Reading Newly Written Changes Within the Same Transaction
 
-Trong cùng một transaction, ứng dụng có thể đọc lại những gì chính transaction đó vừa ghi. Đây là read-your-writes bên trong transaction, không cần truyền bookmark thủ công:
+Within the same transaction, an application can read back what that very transaction has just written. This is intra-transaction read-your-writes, requiring no manual bookmark passing:
 
 ```java
 @Transactional
@@ -104,15 +104,15 @@ public Movie publishAndRead(String movieId) {
 }
 ```
 
-Hai thao tác repository tham gia cùng transaction Spring. Lần đọc thứ hai nhìn thấy thay đổi chưa cần đợi replication sang một server khác.
+Both repository operations participate in the same Spring transaction. The second read sees the change without waiting for replication to another server.
 
-Trong thực tế, không nên tách một nghiệp vụ thành nhiều transaction nếu các bước cần tính nguyên tử. Hãy giữ các thao tác cần commit hoặc rollback cùng nhau trong một @Transactional service method.
+In practice, do not split a business operation into multiple transactions if its steps require atomicity. Keep operations that must commit or roll back together in a single `@Transactional` service method.
 
-Bookmark trở nên quan trọng khi thao tác tiếp theo chạy trong **transaction khác**. Ví dụ, request ghi đã hoàn tất, sau đó request đọc mở transaction mới.
+Bookmarks become important when the subsequent operation runs in a **different transaction**. For example, the write request completes, and then a read request opens a new transaction.
 
-## 5. Causal chaining trong một Neo4j Driver session
+## 5. Causal Chaining Within a Neo4j Driver Session
 
-Neo4j Java Driver tự quản lý bookmark giữa các transaction trong cùng một session. Các transaction trong session được nối nhân quả theo thứ tự:
+The Neo4j Java Driver automatically manages bookmarks between transactions within the same session. Transactions inside a session are causally chained in order:
 
 ```java
 try (var session = driver.session(
@@ -143,15 +143,15 @@ try (var session = driver.session(
 }
 ```
 
-Transaction đọc chạy sau transaction ghi trong cùng session, vì vậy driver truyền bookmark nội bộ. Ứng dụng không cần gọi lastBookmarks() rồi truyền lại cho transaction kế tiếp trong cùng session.
+The read transaction runs after the write transaction in the same session, so the driver passes the bookmark internally. The application does not need to call `lastBookmarks()` and pass it back to the next transaction in the same session.
 
-Các lời gọi executeWrite/executeRead là transaction riêng nhưng vẫn được session nối nhân quả. Khi đóng session, bookmark cuối cùng có thể được lấy bằng Session.lastBookmarks() để chuyển sang session khác.
+The `executeWrite`/`executeRead` calls are separate transactions yet remain causally chained by the session. When closing or finishing with the session, the final bookmarks can be retrieved via `Session.lastBookmarks()` to pass to another session.
 
-## 6. Khi nhiều session chạy độc lập
+## 6. When Multiple Sessions Run Independently
 
-Một session khác không tự biết bookmark mà session trước đã nhận. Nếu session A ghi dữ liệu, session B mở độc lập để đọc, cần truyền bookmark từ A sang B khi yêu cầu read-your-writes.
+Another session does not automatically know the bookmarks received by a previous session. If session A writes data and session B is opened independently to read, bookmarks must be passed from A to B when read-your-writes is required.
 
-Ví dụ:
+Example:
 
 ```java
 Set<Bookmark> bookmarks;
@@ -193,28 +193,28 @@ try (var reader = driver.session(
 }
 ```
 
-Session đọc bắt đầu với bookmark do session ghi cung cấp. Cluster bảo đảm transaction đọc không chạy trước trạng thái mà bookmark đại diện.
+The read session starts with the bookmarks provided by the write session. The cluster ensures the read transaction does not run before the state represented by the bookmark.
 
-API cụ thể có thể thay đổi theo phiên bản Neo4j Java Driver, nhưng ý tưởng không đổi:
+Specific APIs may vary slightly across Neo4j Java Driver versions, but the concept stays the same:
 
-1. Ghi và commit transaction.
-2. Lấy bookmark cuối của session ghi.
-3. Khởi tạo session đọc với bookmark đó.
-4. Để driver và cluster xử lý việc chờ replica theo kịp.
+1. Write and commit the transaction.
+2. Retrieve the last bookmarks from the write session.
+3. Initialize the read session with those bookmarks.
+4. Let the driver and cluster handle waiting for the replica to catch up.
 
-Không truyền bookmark trước khi transaction ghi commit thành công. Nếu transaction rollback, không có trạng thái commit mới để lần đọc sau dựa vào.
+Do not pass bookmarks before the write transaction commits successfully. If the transaction rolls back, there is no new committed state for the subsequent read to rely on.
 
-## 7. Kết hợp bookmark từ nhiều luồng ghi song song
+## 7. Combining Bookmarks from Multiple Parallel Write Flows
 
-Giả sử ứng dụng tạo hai node độc lập trong hai session:
+Suppose an application creates two independent nodes in two sessions:
 
-- Session A tạo Person Alice.
-- Session B tạo Person Bob.
-- Session C tạo relationship KNOWS giữa Alice và Bob.
+- Session A creates `Person` Alice.
+- Session B creates `Person` Bob.
+- Session C creates a `KNOWS` relationship between Alice and Bob.
 
-Session C phụ thuộc vào cả hai transaction A và B. Chỉ truyền bookmark của A là chưa đủ, vì B có thể chưa được áp dụng trên server xử lý C.
+Session C depends on both transactions A and B. Passing only A's bookmark is not enough, because B might not yet be applied on the server handling C.
 
-Có thể kết hợp bookmark từ hai session:
+You can combine bookmarks from both sessions:
 
 ```java
 Set<Bookmark> causalDependencies = new HashSet<>();
@@ -253,20 +253,20 @@ try (var sessionC = driver.session(
 }
 ```
 
-Bookmark manager/driver sẽ kết hợp các mốc trạng thái để bảo đảm transaction C chạy sau tất cả dependency đã truyền. Ứng dụng không cần tự giải mã bookmark để tìm mốc nào mới hơn.
+The bookmark manager/driver combines the state checkpoints to ensure transaction C runs after all passed dependencies. The application does not need to decode bookmarks to find out which one is newer.
 
-Nếu các transaction A và B thực chất phụ thuộc nhau, hãy nối chúng tuần tự trong cùng session hoặc truyền bookmark của A sang B trước. Việc gom bookmark phù hợp khi nhiều nhánh độc lập cùng là dependency của một bước sau.
+If transactions A and B actually depend on each other, chain them sequentially in the same session or pass A's bookmark to B first. Aggregating bookmarks is appropriate when multiple independent branches are joint dependencies of a later step.
 
-## 8. SDN tự quản lý bookmark trong các luồng thông thường
+## 8. SDN Automatically Manages Bookmarks in Common Flows
 
-Trong Spring Data Neo4j, bookmark management đã được tích hợp với transaction manager:
+In Spring Data Neo4j, bookmark management is already integrated with the transaction manager:
 
-- Các lời gọi repository/template tham gia cùng một Spring transaction nhìn thấy thay đổi của nhau.
-- Các transaction SDN tuần tự trong cùng thread được nối nhân quả.
-- Các transaction SDN nối tiếp trong cùng reactive stream cũng được nối nhân quả.
-- Neo4jClient và ReactiveNeo4jClient tích hợp với transaction management của SDN.
+- Repository/template calls participating in the same Spring transaction see each other's changes.
+- Sequential SDN transactions on the same thread are causally chained.
+- Sequential SDN transactions within the same reactive stream are also causally chained.
+- `Neo4jClient` and `ReactiveNeo4jClient` integrate with SDN's transaction management.
 
-Vì vậy, nếu một service ghi dữ liệu rồi một bước tiếp theo trong cùng thread hoặc reactive stream đọc lại dữ liệu đó, thông thường không cần tự cấu hình bookmark:
+Therefore, if a service writes data and a subsequent step on the same thread or reactive stream reads that data back, manual bookmark configuration is usually unnecessary:
 
 ```java
 @Service
@@ -295,44 +295,44 @@ public class MovieService {
 }
 ```
 
-Khi hai transaction này được thực hiện tuần tự trong cùng ứng dụng/thread theo transaction manager SDN, bookmark nội bộ duy trì quan hệ nhân quả. Nếu bước đọc chạy trên instance khác, một tiến trình khác hoặc một luồng không có bookmark chung, cần cơ chế truyền bookmark riêng.
+When these two transactions are executed sequentially within the same application/thread under the SDN transaction manager, internal bookmarks preserve the causal relationship. If the read step runs on another instance, another process, or a flow without shared bookmarks, a separate bookmark propagation mechanism is needed.
 
-Không nên thêm cấu hình bookmark tùy chỉnh chỉ vì ứng dụng chạy trên cluster. Cấu hình mặc định của SDN đã xử lý các transaction thông thường.
+Do not add custom bookmark configuration simply because the application runs on a cluster. SDN's default configuration already handles standard transactions.
 
-## 9. Bookmark khi ứng dụng có nhiều instance
+## 9. Bookmarks When an Application Has Multiple Instances
 
-Trong môi trường nhiều instance, một request có thể ghi trên instance A nhưng request đọc tiếp theo lại được load balancer chuyển sang instance B:
+In a multi-instance environment, one request might write on instance A while the subsequent read request is routed by a load balancer to instance B:
 
 ```mermaid
 flowchart TD
     U["Client"] --> A["Application instance A"]
-    A --> W["Transaction ghi"]
+    A --> W["Write transaction"]
     W --> B1["Bookmark B1"]
-    B1 --> S["Kho bookmark dùng chung"]
+    B1 --> S["Shared bookmark store"]
     U --> B["Application instance B"]
     S --> B
-    B --> R["Transaction đọc mang B1"]
-    R --> C["Cluster chờ replica đạt B1"]
-    C --> O["Đọc thấy thay đổi vừa ghi"]
+    B --> R["Read transaction carrying B1"]
+    R --> C["Cluster waits for replica to reach B1"]
+    C --> O["Reads newly written changes"]
 ```
 
-Bookmark manager mặc định của SDN quản lý trạng thái trong phạm vi transaction manager của ứng dụng đang chạy. Nó không tự chia sẻ bookmark với một JVM khác hoặc một service khác.
+SDN's default bookmark manager manages state within the scope of the running application's transaction manager. It does not automatically share bookmarks with another JVM or another service.
 
-Nếu yêu cầu nghiệp vụ cần read-your-writes xuyên instance, ứng dụng cần:
+If business requirements demand cross-instance read-your-writes, the application needs to:
 
-1. Thu nhận bookmark sau khi transaction commit.
-2. Lưu bookmark vào một nơi có thể truy cập từ instance tiếp theo.
-3. Liên kết bookmark với luồng nhân quả phù hợp, chẳng hạn user session, request chain hoặc workflow ID.
-4. Cung cấp bookmark đó làm seed cho transaction manager ở instance xử lý lần đọc tiếp theo.
-5. Dọn trạng thái bookmark theo thời hạn và vòng đời nghiệp vụ.
+1. Capture bookmarks after transaction commit.
+2. Store bookmarks in a place accessible to the subsequent instance.
+3. Associate bookmarks with the appropriate causal flow, such as a user session, request chain, or workflow ID.
+4. Provide those bookmarks as a seed to the transaction manager on the instance handling the next read.
+5. Clean up bookmark state based on expiration and business lifecycle.
 
-Không nhất thiết phải chia sẻ bookmark cho mọi người dùng. Nếu chỉ người vừa cập nhật cần thấy kết quả của chính họ, nên giới hạn bookmark theo causal flow đó. Dùng một bookmark toàn cục cho mọi request có thể buộc các truy vấn không liên quan chờ nhau và làm giảm khả năng song song.
+It is not necessary to share bookmarks across all users. If only the user who just made an update needs to see their own results, scope bookmarks to that causal flow. Using a single global bookmark for every request can force unrelated queries to wait on each other and reduce concurrency.
 
-## 10. Thu nhận bookmark từ SDN bằng Neo4jBookmarksUpdatedEvent
+## 10. Capturing Bookmarks from SDN with Neo4jBookmarksUpdatedEvent
 
-SDN phát Neo4jBookmarksUpdatedEvent sau khi transaction manager commit thành công và nhận được bookmark mới từ cluster. Event cung cấp tập bookmark qua getBookmarks().
+SDN publishes `Neo4jBookmarksUpdatedEvent` after the transaction manager commits successfully and receives new bookmarks from the cluster. The event exposes the set of bookmarks via `getBookmarks()`.
 
-Có thể lắng nghe event:
+You can listen for the event:
 
 ```java
 import java.util.Set;
@@ -360,19 +360,19 @@ public class BookmarkCapture
 }
 ```
 
-BookmarkStore trong ví dụ là thành phần do ứng dụng xây dựng. Nó chịu trách nhiệm lưu token vào kho phù hợp và áp dụng chính sách liên kết với causal flow.
+`BookmarkStore` in the example is an application-built component. It is responsible for storing tokens in an appropriate store and applying the policy for associating them with a causal flow.
 
-Event chỉ cung cấp bookmark của transaction đã commit; nó không tự biết user session, HTTP request hay workflow nào cần giữ bookmark. Nếu cần lưu bookmark theo người dùng hoặc request, ứng dụng phải thiết kế cơ chế correlation riêng. Không lấy một biến toàn cục rồi giả định nó luôn thuộc về request vừa phát sinh event.
+The event only provides bookmarks of the committed transaction; it does not automatically know which user session, HTTP request, or workflow should hold the bookmark. If bookmarks need to be stored per user or per request, the application must design its own correlation mechanism. Do not use a global variable assuming it always belongs to the request that just fired the event.
 
-Tập bookmark trả về là dữ liệu không nên sửa. Lưu bản sao hoặc chuyển tiếp nguyên trạng theo API của Driver.
+The returned bookmark set should not be mutated. Store a copy or forward it as-is according to the Driver API.
 
-## 11. Seed bookmark cho transaction manager SDN
+## 11. Seeding Bookmarks into the SDN Transaction Manager
 
-Khi ứng dụng cần đưa bookmark từ bên ngoài vào transaction manager, SDN cung cấp Neo4jBookmarkManager.create(Supplier<Set<Bookmark>>) để khởi tạo manager có seed bookmark.
+When an application needs to feed external bookmarks into the transaction manager, SDN provides `Neo4jBookmarkManager.create(Supplier<Set<Bookmark>>)` to initialize a manager with seed bookmarks.
 
-Neo4jBookmarkManager có từ SDN 6.0 và API được đánh dấu stable từ 6.1.1. Neo4jBookmarksUpdatedEvent cũng được đánh dấu stable từ 6.1.1. Nếu dự án dùng SDN cũ hơn, hãy kiểm tra API của release train đang chạy trước khi áp dụng ví dụ.
+`Neo4jBookmarkManager` has existed since SDN 6.0 and its API has been marked stable since 6.1.1. `Neo4jBookmarksUpdatedEvent` has also been marked stable since 6.1.1. If a project uses an older SDN version, check the API for that release train before applying the example.
 
-Ví dụ cấu hình imperative:
+Imperative configuration example:
 
 ```java
 @Configuration
@@ -398,23 +398,23 @@ public class BookmarkSeedingConfiguration {
 }
 ```
 
-BookmarkStore và getBookmarksForCurrentFlow() là API minh họa của ứng dụng, không phải class có sẵn trong SDN. Supplier cần trả về các bookmark đã được lưu cho causal flow đang xử lý. Nó phải an toàn khi được gọi đồng thời và không được thay đổi tập dữ liệu ngay trong lúc một lần gọi đang đọc.
+`BookmarkStore` and `getBookmarksForCurrentFlow()` are illustrative application APIs, not built-in SDN classes. The `Supplier` must return the stored bookmarks for the causal flow currently being processed. It must be safe for concurrent invocation and must not mutate the set while a caller is reading it.
 
-Việc khai báo transaction manager tùy chỉnh thay thế cấu hình mặc định tương ứng. Chỉ làm điều này khi có yêu cầu thực tế về seed hoặc capture bookmark; nếu không, hãy giữ cấu hình SDN mặc định.
+Declaring a custom transaction manager replaces the corresponding default configuration. Only do this when there is a real requirement to seed or capture bookmarks; otherwise, keep SDN's default configuration.
 
-Với ứng dụng reactive, SDN cung cấp Neo4jBookmarkManager.createReactive(...) và ReactiveNeo4jTransactionManager. Cách lấy seed phải tương thích với Reactor Context hoặc cơ chế truyền context của ứng dụng. Không dùng ThreadLocal để lưu bookmark theo request trong reactive pipeline vì pipeline có thể đổi thread.
+For reactive applications, SDN provides `Neo4jBookmarkManager.createReactive(...)` and `ReactiveNeo4jTransactionManager`. Retrieving seed bookmarks must be compatible with Reactor Context or the application's context propagation mechanism. Do not use `ThreadLocal` to store per-request bookmarks in a reactive pipeline because pipelines can switch threads.
 
-## 12. Read-only transaction và định tuyến đọc đến secondary
+## 12. Read-Only Transactions and Routing Reads to Secondaries
 
-Neo4j cluster có primary và secondary/read replica. Primary xử lý cả đọc và ghi; secondary phục vụ đọc và không nhận thao tác ghi. Đánh dấu transaction đọc là read-only giúp driver/cluster định tuyến thao tác phù hợp để tận dụng read replica.
+A Neo4j cluster has primaries and secondaries/read replicas. Primaries handle both reads and writes; secondaries serve reads and do not accept write operations. Marking read transactions as read-only helps the driver/cluster route operations appropriately to utilize read replicas.
 
-Với SDN:
+With SDN:
 
-- Các phương thức cơ bản như findById, findAllById, findAll và một số phương thức kiểm tra tồn tại được đánh dấu read-only mặc định.
-- Repository có thể được đánh dấu @Transactional(readOnly = true) ở cấp interface.
-- Custom query nên được đánh dấu read-only nếu thực sự chỉ đọc.
+- Basic methods such as `findById`, `findAllById`, `findAll`, and certain existence-check methods are marked read-only by default.
+- A repository can be annotated with `@Transactional(readOnly = true)` at the interface level.
+- Custom queries should be marked read-only if they are genuinely read-only.
 
-Ví dụ:
+Example:
 
 ```java
 @Transactional(readOnly = true)
@@ -431,18 +431,18 @@ public interface MovieRepository
 }
 ```
 
-Không đánh dấu một custom query là read-only nếu nó chứa CREATE, MERGE, SET, DELETE hoặc gọi procedure có side effect. SDN và Driver không phân tích mọi Cypher/procedure để tự xác định chắc chắn query chỉ đọc hay ghi.
+Do not mark a custom query as read-only if it contains `CREATE`, `MERGE`, `SET`, `DELETE`, or calls a procedure with side effects. SDN and the Driver do not inspect every Cypher statement/procedure to reliably determine on their own whether a query is read-only or writes.
 
-Bookmark và read-only transaction giải quyết hai việc bổ sung nhau:
+Bookmarks and read-only transactions solve two complementary concerns:
 
-- Read-only transaction giúp chọn đường xử lý đọc phù hợp trong cluster.
-- Bookmark buộc lần đọc phải chờ trạng thái nhân quả trước đó đã được áp dụng.
+- Read-only transactions help choose an appropriate read path in the cluster.
+- Bookmarks force the read to wait until the prior causal state has been applied.
 
-Một truy vấn đọc có thể được gửi đến secondary nhưng vẫn phải chờ secondary bắt kịp bookmark trước khi chạy.
+A read query can be sent to a secondary and still wait for that secondary to catch up to the bookmark before executing.
 
-## 13. Bookmark và reactive stream
+## 13. Bookmarks and Reactive Streams
 
-Với SDN reactive, transaction manager dùng bookmark nội bộ tương tự imperative. Nếu các thao tác được nối trong cùng reactive stream, SDN duy trì quan hệ nhân quả:
+With reactive SDN, the transaction manager uses internal bookmarks similarly to the imperative model. If operations are chained in the same reactive stream, SDN preserves the causal relationship:
 
 ```java
 @Service
@@ -484,7 +484,7 @@ public class ReactiveMovieReader {
 }
 ```
 
-Một workflow gọi hai service qua Spring proxy có thể nối hai transaction độc lập trong cùng reactive stream:
+A workflow calling both services through Spring proxies can chain two independent transactions within the same reactive stream:
 
 ```java
 public Mono<Movie> publishAndRead(String id) {
@@ -493,85 +493,85 @@ public Mono<Movie> publishAndRead(String id) {
 }
 ```
 
-Khi publisher ghi hoàn tất, transaction đầu commit và bookmark được cập nhật. Publisher đọc tiếp theo mở transaction mới trong cùng stream và SDN dùng bookmark nội bộ để giữ quan hệ nhân quả. Các bước được nối bằng publisher và không tách subscription. Không gọi subscribe() thủ công ở giữa service rồi mong transaction manager tiếp tục truyền bookmark sang publisher khác.
+When the write publisher completes, the first transaction commits and the bookmark is updated. The subsequent read publisher opens a new transaction in the same stream and SDN uses internal bookmarks to maintain causal ordering. The steps are chained via publishers without splitting subscriptions. Do not manually call `subscribe()` mid-service and expect the transaction manager to keep propagating bookmarks to another publisher.
 
-Nếu một reactive workflow được chia thành nhiều request hoặc nhiều instance, bookmark vẫn cần được truyền qua cơ chế lưu trữ/context phù hợp. Reactive không tự chia sẻ trạng thái nhân quả qua process boundary.
+If a reactive workflow is split across multiple requests or multiple instances, bookmarks still need to be propagated through an appropriate storage/context mechanism. Reactive does not automatically share causal state across process boundaries.
 
-## 14. Chi phí và giới hạn khi dùng bookmark
+## 14. Costs and Limitations of Using Bookmarks
 
-Bookmark giúp bảo đảm lần đọc chờ đúng trạng thái, nhưng có chi phí:
+Bookmarks ensure reads wait for the right state, but they carry costs:
 
-- Replica có thể phải đợi replication trước khi thực thi query.
-- Request có thể tăng latency khi cluster đang có độ trễ.
-- Bookmark không cần thiết cho các thao tác độc lập, không yêu cầu read-your-writes.
-- Truyền một bookmark toàn cục có thể làm các luồng không liên quan phụ thuộc vào nhau.
-- Seed bookmark sai database hoặc sai causal flow có thể làm truy vấn chờ không cần thiết hoặc thất bại.
+- Replicas may have to wait for replication before executing queries.
+- Requests may experience increased latency when the cluster has lag.
+- Bookmarks are unnecessary for independent operations that do not require read-your-writes.
+- Passing a global bookmark can make unrelated flows wait on one another.
+- Seeding bookmarks for the wrong database or wrong causal flow can cause unnecessary query waits or failures.
 
-Nếu một nghiệp vụ có nhiều thao tác liên tiếp, hãy ưu tiên gom chúng vào cùng transaction hoặc cùng session khi phù hợp. Dùng bookmark giữa các session khi thật sự cần nối nhân quả qua ranh giới session.
+If a business operation has multiple consecutive actions, prefer grouping them into the same transaction or same session when appropriate. Use bookmarks across sessions when you genuinely need to bridge causality across session boundaries.
 
-Không tắt bookmark management để cải thiện hiệu năng nếu ứng dụng không chấp nhận stale read hoặc nguy cơ ghi đè dữ liệu cũ. SDN cung cấp Neo4jBookmarkManager.noop(), nhưng đây là lựa chọn có chủ đích: các bookmark bị loại bỏ và cluster có thể trả dữ liệu cũ cho một lần đọc độc lập.
+Do not disable bookmark management to improve performance unless the application tolerates stale reads and the risk of overwriting stale data. SDN provides `Neo4jBookmarkManager.noop()`, but it is a deliberate choice: bookmarks are discarded and the cluster may return stale data to an independent read.
 
-## 15. Xử lý timeout và lỗi khi chờ causal state
+## 15. Handling Timeouts and Errors When Waiting for Causal State
 
-Nếu secondary chưa đạt bookmark trong thời gian chờ, transaction có thể timeout. Khi gặp tình huống này:
+If a secondary does not reach the bookmark within the wait time, the transaction may time out. When encountering this situation:
 
-1. Xác định transaction đọc có thực sự cần thấy kết quả ghi trước không.
-2. Kiểm tra bookmark có thuộc đúng database và đúng causal flow không.
-3. Kiểm tra replication lag và tình trạng cluster.
-4. Kiểm tra timeout cấu hình cho transaction/session.
-5. Cân nhắc đọc lại trên primary nếu nghiệp vụ cho phép và hệ thống có chiến lược routing phù hợp.
+1. Determine whether the read transaction truly needs to see the prior write's result.
+2. Verify that the bookmark belongs to the right database and the right causal flow.
+3. Check replication lag and cluster health.
+4. Check the configured timeout for transactions/sessions.
+5. Consider reading again from the primary if business requirements allow and the system has an appropriate routing strategy.
 
-Không loại bỏ bookmark rồi retry vô điều kiện. Làm vậy có thể biến lỗi chờ replica thành stale read mà ứng dụng không nhận biết.
+Do not strip the bookmark and retry unconditionally. Doing so can turn a replica wait timeout into a silent stale read that the application does not notice.
 
-Nếu thao tác ghi chưa commit thành công, không có bookmark commit hợp lệ để lần đọc sau dựa vào. Trước khi retry, cần phân biệt lỗi commit, lỗi kết nối sau commit và timeout khi đọc.
+If the write operation did not commit successfully, there is no valid commit bookmark for a subsequent read to rely on. Before retrying, distinguish between commit failures, post-commit connection errors, and read timeouts.
 
-## 16. Những lỗi thường gặp
+## 16. Common Mistakes
 
-| Lỗi | Hậu quả | Cách xử lý |
+| Mistake | Consequence | Resolution |
 |---|---|---|
-| Cho rằng mọi replica cập nhật ngay sau commit | Đọc độc lập có thể thấy dữ liệu cũ | Dùng causal chain/bookmark cho read-your-writes |
-| Tự quản lý bookmark trong các luồng SDN thông thường | Tăng cấu hình và độ phức tạp không cần thiết | Dùng bookmark management mặc định của SDN |
-| Mở session đọc mới nhưng không truyền bookmark | Mất quan hệ nhân quả với session ghi | Truyền lastBookmarks() qua withBookmarks() |
-| Chỉ truyền bookmark của một nhánh trong khi bước sau phụ thuộc nhiều nhánh | Bước sau có thể chạy trước một dependency | Kết hợp bookmark của tất cả nhánh cần thiết |
-| Chia sẻ bookmark qua nhiều instance mà không có kho chung | Instance khác không biết trạng thái đã ghi | Capture và seed qua cơ chế lưu trữ chung |
-| Dùng một bookmark global cho mọi request | Tăng thời gian chờ của các luồng độc lập | Scope bookmark theo causal flow khi có thể |
-| Phân tích hoặc chỉnh nội dung bookmark | Làm mất tính opaque và có thể tạo token không hợp lệ | Truyền token nguyên trạng |
-| Dùng bookmark của database khác | Không bảo đảm causal state của database mục tiêu | Gắn bookmark với đúng database |
-| Đánh dấu custom query ghi là read-only | Có thể định tuyến thao tác ghi đến secondary và thất bại | Chỉ dùng read-only cho query thực sự chỉ đọc |
-| Gọi subscribe() tách luồng reactive | Mất quan hệ với transaction/reactive context đang quản lý | Trả và nối publisher trong cùng stream |
-| Tắt bookmark management chỉ để giảm latency | Có thể xuất hiện stale read hoặc ghi đè dữ liệu cũ | Đánh giá yêu cầu nhất quán trước khi thay đổi |
+| Assuming every replica updates immediately after commit | Independent reads may see stale data | Use causal chains/bookmarks for read-your-writes |
+| Managing bookmarks manually in standard SDN flows | Adds unnecessary configuration and complexity | Use SDN's default bookmark management |
+| Opening a new read session without passing bookmarks | Loses causal link with the write session | Pass `lastBookmarks()` via `withBookmarks()` |
+| Passing only one branch's bookmark when the next step depends on multiple branches | The next step may execute before another dependency | Combine bookmarks from all required branches |
+| Sharing bookmarks across instances without a shared store | Other instances do not know the written state | Capture and seed through a shared storage mechanism |
+| Using a single global bookmark for all requests | Increases wait times for independent flows | Scope bookmarks to a causal flow whenever possible |
+| Parsing or editing bookmark contents | Breaks opaqueness and can produce invalid tokens | Pass tokens untouched |
+| Using bookmarks from a different database | Does not guarantee causal state on the target database | Bind bookmarks to the correct database |
+| Marking a custom write query as read-only | May route writes to a secondary and fail | Only use read-only for genuinely read-only queries |
+| Calling `subscribe()` and splitting the reactive flow | Loses association with the active transaction/reactive context | Return and chain publishers within the same stream |
+| Disabling bookmark management solely to cut latency | Can introduce stale reads or stale-data overwrites | Evaluate consistency requirements before changing |
 
-## 17. Checklist thiết kế read-your-writes
+## 17. Read-Your-Writes Design Checklist
 
-1. Lần đọc có cần thấy một transaction ghi cụ thể vừa commit không?
-2. Ghi và đọc có thể nằm trong cùng transaction không?
-3. Nếu tách transaction, chúng có chạy tuần tự trong cùng thread, reactive stream hoặc Driver session không?
-4. Nếu dùng nhiều session, bookmark từ session ghi đã được truyền sang session đọc chưa?
-5. Nếu dùng nhiều nhánh ghi song song, đã kết hợp tất cả bookmark dependency chưa?
-6. Nếu ứng dụng có nhiều instance, bookmark có được chia sẻ qua kho phù hợp không?
-7. Bookmark có được scope theo user/session/workflow và đúng database không?
-8. Custom query chỉ đọc có được đánh dấu read-only để tận dụng secondary không?
-9. Timeout và replication lag có được theo dõi không?
-10. Ứng dụng có kiểm thử trường hợp đọc ngay sau ghi qua hai session hoặc hai instance không?
+1. Does the read need to see a specific just-committed write transaction?
+2. Can the write and read live inside the same transaction?
+3. If transactions are split, do they run sequentially on the same thread, reactive stream, or Driver session?
+4. If multiple sessions are used, have bookmarks from the write session been passed to the read session?
+5. If parallel write branches are used, have all dependency bookmarks been combined?
+6. If the application runs multiple instances, are bookmarks shared through an appropriate store?
+7. Are bookmarks scoped per user/session/workflow and to the correct database?
+8. Are read-only custom queries marked read-only to utilize secondaries?
+9. Are timeouts and replication lag being monitored?
+10. Has the application been tested for immediate read-after-write across two sessions or two instances?
 
-## 18. Tự kiểm tra
+## 18. Self-Check
 
-1. Read-your-writes là bài toán gì khi ứng dụng dùng Neo4j cluster?
-2. Causal consistency khác eventual consistency ở điểm nào?
-3. Bookmark đại diện cho thông tin gì và vì sao ứng dụng không nên giải mã nó?
-4. Vì sao transaction đọc trên secondary có thể phải chờ sau một transaction ghi?
-5. Khi nào Neo4j Java Driver tự nối bookmark mà không cần code bổ sung?
-6. Cách truyền bookmark giữa hai session độc lập là gì?
-7. Vì sao cần kết hợp bookmark khi transaction sau phụ thuộc nhiều transaction chạy song song?
-8. SDN tự quản lý bookmark trong những trường hợp thông thường nào?
-9. Khi nào một ứng dụng nhiều instance cần capture và seed bookmark?
-10. Neo4jBookmarksUpdatedEvent cung cấp dữ liệu gì?
-11. Vì sao read-only transaction hữu ích cho cluster có read replica?
-12. Những rủi ro nào xuất hiện khi tắt bookmark management?
+1. What is the read-your-writes problem when an application uses a Neo4j cluster?
+2. How does causal consistency differ from eventual consistency?
+3. What information does a bookmark represent and why should applications not decode it?
+4. Why might a read transaction on a secondary have to wait after a write transaction?
+5. When does the Neo4j Java Driver automatically chain bookmarks without extra code?
+6. How do you pass bookmarks between two independent sessions?
+7. Why do bookmarks need to be combined when a subsequent transaction depends on multiple parallel transactions?
+8. In what standard cases does SDN manage bookmarks automatically?
+9. When does a multi-instance application need to capture and seed bookmarks?
+10. What data does `Neo4jBookmarksUpdatedEvent` provide?
+11. Why are read-only transactions useful for clusters with read replicas?
+12. What risks appear when disabling bookmark management?
 
-Khi hiểu causal consistency và cách bookmark nối các transaction, người học có thể thiết kế luồng ghi/đọc nhất quán trong Neo4j cluster, tận dụng read replica mà vẫn bảo đảm người dùng nhìn thấy thay đổi vừa commit, đồng thời chỉ triển khai quản lý bookmark tường minh ở những ranh giới session hoặc instance thực sự cần thiết.
+By understanding causal consistency and how bookmarks chain transactions, learners can design consistent write/read flows in a Neo4j cluster, leverage read replicas while ensuring users see just-committed changes, and implement explicit bookmark management only at session or instance boundaries where it is genuinely needed.
 
-## Tài liệu tham khảo
+## References
 
 - [Neo4j Java Driver Manual — Coordinate parallel transactions and bookmarks](https://neo4j.com/docs/java-manual/current/bookmarks/)
 - [Neo4j Operations Manual — Clustering glossary and causal consistency](https://neo4j.com/docs/operations-manual/current/clustering/glossary/)

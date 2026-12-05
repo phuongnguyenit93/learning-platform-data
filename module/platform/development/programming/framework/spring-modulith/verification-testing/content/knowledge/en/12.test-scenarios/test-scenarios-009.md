@@ -1,50 +1,50 @@
-# Chờ nhiều event trong cùng một luồng
+# Waiting for Multiple Events in the Same Flow
 
-## 1. Bài toán: một stimulus, nhiều kết quả sự kiện
+## 1. The Problem: One Stimulus, Multiple Event Outcomes
 
-Trong học phần **SPRING_MODULITH_VERIFICATION_TESTING**, việc kiểm chứng Spring Modulith gồm hai lớp bổ sung cho nhau:
+In the **SPRING_MODULITH_VERIFICATION_TESTING** module, Spring Modulith verification consists of two complementary layers:
 
-- **Kiến trúc:** `ApplicationModules.verify()` phát hiện phụ thuộc sai, truy cập package nội bộ module khác hoặc vi phạm quy tắc phụ thuộc.
-- **Hành vi:** `@ApplicationModuleTest` và `Scenario` xác nhận những sự kiện, trạng thái cơ sở dữ liệu và tương tác tích hợp thực sự xảy ra đúng hợp đồng.
+- **Architecture:** `ApplicationModules.verify()` detects invalid dependencies, accesses to internal packages of other modules, or dependency rule violations.
+- **Behavior:** `@ApplicationModuleTest` and `Scenario` confirm that events, database state, and integration interactions actually satisfy the contract.
 
-Ở chương **Scenario**, yêu cầu **“Chờ nhiều event trong cùng một luồng”** phát sinh khi một hành động nghiệp vụ dẫn tới **hai hoặc nhiều sự kiện đầu ra**.
+In the **Scenario** chapter, the requirement **"Waiting for multiple events in the same flow"** arises when a single business action produces **two or more output events**.
 
-Ví dụ: module `fulfillment` nhận `OrderPlaced(orderId)` rồi phát cả:
+For example, the `fulfillment` module receives `OrderPlaced(orderId)` and publishes both:
 
-1. `StockReserved(orderId, sku, quantity)` — kho đã dành hàng cho đơn.
-2. `ShipmentRequested(orderId, carrier)` — yêu cầu giao vận đã được tạo.
+1. `StockReserved(orderId, sku, quantity)` — inventory reserved stock for the order.
+2. `ShipmentRequested(orderId, carrier)` — a shipping request was created.
 
-Một test chỉ chờ `StockReserved` **chưa chứng minh** `ShipmentRequested` đã xuất hiện. Ngược lại, test chỉ chờ `ShipmentRequested` cũng không tự kiểm chứng một event giữ hàng tồn tại, trừ khi hợp đồng thiết kế buộc sự kiện cuối chỉ được phát sau khi mọi bước trước hoàn tất.
+A test that only waits for `StockReserved` **does not prove** `ShipmentRequested` appeared. Conversely, a test that only waits for `ShipmentRequested` does not by itself verify a stock reservation event existed, unless the design contract guarantees the final event is emitted only after all prior steps complete.
 
-Mục tiêu là có **một lần kích hoạt `OrderPlaced`**, sau đó đợi và kiểm chứng **tập kết quả** cùng `orderId`, thay vì kích hoạt lại nghiệp vụ cho từng loại event.
+The goal is **a single `OrderPlaced` stimulus**, followed by waiting for and verifying **the set of outcomes** sharing the same `orderId`, rather than re-triggering the business flow for each event type.
 
 ```mermaid
 flowchart TD
-    A["Given: orderId mới, dữ liệu sẵn sàng"] --> B["When: publish OrderPlaced(orderId)"]
-    B --> C["Fulfillment listener xử lý"]
+    A["Given: fresh orderId, ready data"] --> B["When: publish OrderPlaced(orderId)"]
+    B --> C["Fulfillment listener processes"]
     C --> D["StockReserved(orderId)"]
     C --> E["ShipmentRequested(orderId)"]
-    D --> F["Bộ quan sát event"]
+    D --> F["Event observer"]
     E --> F
-    F --> G{"Đã thấy đủ hai event đúng ID?"}
-    G -->|"Chưa"| H["Chờ / poll tiếp, có timeout"]
+    F --> G{"Both events seen with right ID?"}
+    G -->|"Not yet"| H["Continue waiting / polling, with timeout"]
     H --> G
-    G -->|"Rồi"| I["Verify payload, số lượng, hợp đồng"]
+    G -->|"Yes"| I["Verify payload, count, contract"]
 ```
 
-**Ba mức yêu cầu khác nhau cần phân biệt:**
+**Three distinct levels of requirement to distinguish:**
 
-| Mức kiểm chứng | Câu hỏi |
+| Verification Level | Question |
 | --- | --- |
-| **Cùng xuất hiện** | Đã nhìn thấy event A **và** event B cho đúng `orderId` chưa? |
-| **Số lượng** | Mỗi loại event có xuất hiện **đúng một lần** trong phạm vi quan sát không? |
-| **Thứ tự và nhân quả** | A có thực sự hoàn tất trước khi B bắt đầu hay được phát không? |
+| **Co-occurrence** | Were both event A **and** event B observed for the exact `orderId`? |
+| **Cardinality** | Did each event type appear **exactly once** within the observation scope? |
+| **Order and causality** | Did A truly complete before B started or was published? |
 
-Kiểm chứng mức thứ nhất **không tự suy ra** hai mức còn lại. Với các listener bất đồng bộ độc lập, việc hai event cùng xuất hiện cũng không đảm bảo thứ tự xử lý.
+Verifying the first level **does not automatically imply** the remaining two. With independent asynchronous listeners, observing both events does not guarantee processing order.
 
-## 2. Giới hạn thực tế của DSL `Scenario`
+## 2. Practical Limits of the `Scenario` DSL
 
-API chuẩn thường gặp:
+Typical standard API:
 
 ```java
 scenario.publish(new OrderPlaced(orderId, "SKU-42", 2))
@@ -54,22 +54,22 @@ scenario.publish(new OrderPlaced(orderId, "SKU-42", 2))
                 assertThat(event.quantity()).isEqualTo(2));
 ```
 
-`Scenario.When<T>.andWaitForEventOfType(Class<E>)` chọn **một event type** làm điều kiện hoàn tất. Phần trả về là `Scenario.When<T>.EventResult<E>`, với các phương thức `matching(...)`, `matchingMapped(...)`, `toArrive()` và `toArriveAndVerify(...)`.
+`Scenario.When<T>.andWaitForEventOfType(Class<E>)` picks **one event type** as the completion condition. Its return type is `Scenario.When<T>.EventResult<E>`, offering `matching(...)`, `matchingMapped(...)`, `toArrive()`, and `toArriveAndVerify(...)`.
 
-**`EventResult` không có một phương thức `andWaitForEventOfType(...)` thứ hai để nối tiếp ngay trong chuỗi.** Vì vậy, đừng tự suy đoán có API kiểu:
+**`EventResult` does not have a second `andWaitForEventOfType(...)` method to chain immediately.** Therefore, never guess that an API like this exists:
 
 ```text
-// Pseudocode KHÔNG PHẢI API Java của Spring Modulith:
+// Pseudocode, NOT Spring Modulith Java API:
 scenario.publish(input)
         .andWaitForEventOfType(EventA.class)
         .andWaitForEventOfType(EventB.class)
         .toArrive();
 ```
 
-Cũng không nên viết hai lần `scenario.publish(input)` chỉ để chờ hai type:
+You should also avoid writing `scenario.publish(input)` twice just to wait for two types:
 
 ```java
-// SAI VỀ Ý ĐỊNH: hai stimulus độc lập, không phải một luồng duy nhất.
+// WRONG INTENT: two independent stimuli, not a single flow.
 scenario.publish(new OrderPlaced(orderId, "SKU-42", 2))
         .andWaitForEventOfType(StockReserved.class)
         .toArrive();
@@ -79,23 +79,23 @@ scenario.publish(new OrderPlaced(orderId, "SKU-42", 2))
         .toArrive();
 ```
 
-Cách này có thể tạo **hai đơn hàng, hai lần trừ kho, retry/idempotency issue hoặc hai tập sự kiện khác nhau**. Nó không chứng minh cả hai kết quả được tạo từ **cùng một lần xử lý**.
+That can create **two orders, two stock deductions, retry/idempotency issues, or two different event sets**. It does not prove both outcomes came from **the same execution**.
 
-Thay vào đó, có ba chiến lược phù hợp:
+Instead, there are three appropriate strategies:
 
-| Chiến lược | Khi nên dùng |
+| Strategy | When to Use |
 | --- | --- |
-| **Chờ điều kiện tổng hợp** bằng `andWaitForStateChange(...)` và đọc `PublishedEvents` | Muốn cả hai event xuất hiện, không phụ thuộc event nào đến trước. |
-| **Chờ dấu mốc hoàn tất cuối luồng** rồi kiểm tra những event trước đó | Có event kết thúc có ý nghĩa nghiệp vụ và được phát **sau** các bước cần kiểm chứng. |
-| **Chờ trạng thái bền vững** rồi gọi `andVerifyEvents(...)` | Có DB/read model phản ánh luồng đã hoàn tất; cần kiểm tra thêm những event từng được phát. |
+| **Wait on a composite condition** via `andWaitForStateChange(...)` reading `PublishedEvents` | You want both events to appear, regardless of which arrives first. |
+| **Wait for a terminal completion milestone event** then inspect earlier events | There is a meaningful completion event guaranteed to be published **after** all steps under test. |
+| **Wait for durable state** then call `andVerifyEvents(...)` | There is a DB/read model reflecting flow completion, and you also want to assert emitted events. |
 
-Các mẫu ở những mục tiếp theo tập trung vào một kích hoạt duy nhất và không phát minh thêm DSL không tồn tại.
+The patterns in the next sections focus on a single stimulus and do not invent nonexistent DSL methods.
 
-## 3. Hợp đồng ví dụ: một đơn hàng tạo hai event
+## 3. Example Contract: One Order Emits Two Events
 
-Giả sử Spring Boot application được phân thành module `order` và `fulfillment`.
+Suppose a Spring Boot application is split into modules `order` and `fulfillment`.
 
-**Event đầu vào** — `com/acme/order/OrderPlaced.java`:
+**Input event** — `com/acme/order/OrderPlaced.java`:
 
 ```java
 package com.acme.order;
@@ -105,7 +105,7 @@ import java.util.UUID;
 public record OrderPlaced(UUID orderId, String sku, int quantity) {}
 ```
 
-**Event đầu ra thứ nhất** — `com/acme/fulfillment/StockReserved.java`:
+**First output event** — `com/acme/fulfillment/StockReserved.java`:
 
 ```java
 package com.acme.fulfillment;
@@ -115,7 +115,7 @@ import java.util.UUID;
 public record StockReserved(UUID orderId, String sku, int quantity) {}
 ```
 
-**Event đầu ra thứ hai** — `com/acme/fulfillment/ShipmentRequested.java`:
+**Second output event** — `com/acme/fulfillment/ShipmentRequested.java`:
 
 ```java
 package com.acme.fulfillment;
@@ -125,9 +125,9 @@ import java.util.UUID;
 public record ShipmentRequested(UUID orderId, String carrier) {}
 ```
 
-Chúng ta đặt `OrderPlaced` ở **package gốc** của module `order`, vốn là API công khai theo mô hình package mặc định. Nếu contract được đưa vào subpackage `com.acme.order.api`, nên dùng `@NamedInterface` để công bố rõ phạm vi truy cập; module khác không nên import loại event từ `com.acme.order.internal`.
+We place `OrderPlaced` in **the root package** of module `order`, which is the public API under the default package model. If the contract is placed in a subpackage `com.acme.order.api`, use `@NamedInterface` to declare access scope explicitly; other modules must not import event types from `com.acme.order.internal`.
 
-**Listener của module fulfillment**:
+**Listener in the `fulfillment` module**:
 
 ```java
 package com.acme.fulfillment;
@@ -161,24 +161,24 @@ class FulfillmentHandler {
 }
 ```
 
-Trong phiên bản demo này, **cùng một listener phát hai event tuần tự**, nhằm minh họa một hành động tạo nhiều đầu ra. `@ApplicationModuleListener` xử lý sự kiện sau commit và bất đồng bộ trong transaction riêng. Khi chương trình thật có DB và các listener độc lập, thứ tự hoàn tất/commit có thể khác; không mặc định áp dụng trình tự đơn giản này cho mọi hệ thống.
+In this demo version, **the same listener publishes two events sequentially**, illustrating a single action producing multiple outputs. `@ApplicationModuleListener` handles events after commit and asynchronously in a dedicated transaction. When a real application has a DB and independent listeners, completion/commit order may differ; never assume this simple sequence applies universally.
 
-Test phải chứng minh rằng **cả `StockReserved` lẫn `ShipmentRequested`** có cùng `orderId` và payload hợp lệ. Nếu chỉ kiểm tra tên class mà không lọc ID, event của đơn khác có thể khiến test pass sai.
+The test must prove that **both `StockReserved` and `ShipmentRequested`** share the same `orderId` and valid payloads. Checking only class names without filtering IDs lets events from other orders cause false passes.
 
-## 4. Cách 1: chờ hai event bằng `PublishedEvents` và state predicate tổng hợp
+## 4. Approach 1: Wait for Both Events Using `PublishedEvents` and a Composite State Predicate
 
-Spring Modulith cung cấp `PublishedEvents`, một đối tượng ghi nhận **Spring application events xảy ra trong test**. Nó có API:
+Spring Modulith provides `PublishedEvents`, which records **Spring application events occurring during the test**. Its API includes:
 
 ```java
 events.ofType(StockReserved.class)
         .matching(e -> e.orderId().equals(orderId));
 ```
 
-Kết quả là `PublishedEvents.TypedPublishedEvents<StockReserved>` và triển khai `Iterable<StockReserved>`. Ta có thể kiểm tra tập kết quả đã có phần tử hay chưa bằng `iterator().hasNext()`.
+The result is `PublishedEvents.TypedPublishedEvents<StockReserved>`, which implements `Iterable<StockReserved>`. We can check whether the result set already has elements via `iterator().hasNext()`.
 
-Kết hợp với `Scenario.andWaitForStateChange(Supplier<S>, Predicate<S>)`, test **đọc lại** những event đã được ghi nhận và chỉ kết thúc khi **cả hai** loại đều xuất hiện.
+Combined with `Scenario.andWaitForStateChange(Supplier<S>, Predicate<S>)`, the test **re-reads** recorded events and finishes only when **both** types appear.
 
-### 4.1. Test hoàn chỉnh
+### 4.1. Complete Test
 
 ```java
 package com.acme.fulfillment;
@@ -235,19 +235,19 @@ class FulfillmentMultipleEventsTests {
 }
 ```
 
-**Giải thích:**
+**Explanation:**
 
-1. `OrderPlaced` được phát **đúng một lần** bằng `scenario.publish(...)`.
-2. `PublishedEvents` ghi nhận những sự kiện đã được phát trong context test, kể cả những event có thể đến sau do listener async.
-3. Supplier trong `forStateChange(...)` trả về bản ghi `Seen(stock, shipment)` mô tả **tình hình quan sát hiện tại**.
-4. `Seen::complete` là predicate, chỉ đúng nếu **cả hai** cờ đều là `true`. Nếu mới có `StockReserved`, test vẫn chờ `ShipmentRequested`.
-5. `andVerify(...)` là terminal operation thực thi Scenario, sau đó assert số lần xuất hiện của từng type với đúng `orderId`.
+1. `OrderPlaced` is published **exactly once** using `scenario.publish(...)`.
+2. `PublishedEvents` records events published in the test context, including events arriving later from async listeners.
+3. The supplier in `forStateChange(...)` returns a `Seen(stock, shipment)` record capturing **current observation status**.
+4. `Seen::complete` is the predicate, returning true only when **both** flags are `true`. If only `StockReserved` arrived, the test keeps waiting for `ShipmentRequested`.
+5. `andVerify(...)` is the terminal operation executing the Scenario, then asserting occurrence counts for each type with matching `orderId`.
 
-Không cần đoán event nào đến trước. `andWaitAtMost(Duration.ofSeconds(5))` là giới hạn chờ, không phải `Thread.sleep` cố định.
+There is no need to guess which event arrives first. `andWaitAtMost(Duration.ofSeconds(5))` is a wait limit, not a fixed `Thread.sleep`.
 
-### 4.2. Vì sao cần predicate?
+### 4.2. Why Is a Predicate Needed?
 
-Nếu chỉ viết:
+If you only write:
 
 ```java
 scenario.publish(new OrderPlaced(orderId, "SKU-42", 2))
@@ -256,9 +256,9 @@ scenario.publish(new OrderPlaced(orderId, "SKU-42", 2))
         .andVerify(seen -> assertThat(seen.complete()).isTrue());
 ```
 
-thì **sai về điều kiện chờ**: một instance `Seen(false, false)` vẫn là **object khác `null`**, khiến overload mặc định xem điều kiện đã đạt quá sớm. `hasStockEvent()` và `hasShipmentEvent()` ở snippet này chỉ là helper giả định để minh họa lỗi.
+then the **wait condition is wrong**: an instance `Seen(false, false)` is still a **non-`null` object**, causing the default overload to consider the condition met prematurely. `hasStockEvent()` and `hasShipmentEvent()` in this snippet are just illustrative helpers showing the bug.
 
-Với kiểu record/DTO, luôn cung cấp predicate diễn đạt **“đủ các event bắt buộc”**, ví dụ `Seen::complete`. Cách khác là supplier trả trực tiếp `boolean`:
+With a record/DTO return type, always provide a predicate expressing **"all required events are present"**, such as `Seen::complete`. Alternatively, have the supplier return `boolean` directly:
 
 ```java
 scenario.publish(new OrderPlaced(orderId, "SKU-42", 2))
@@ -272,19 +272,19 @@ scenario.publish(new OrderPlaced(orderId, "SKU-42", 2))
         .andVerify(completed -> assertThat(completed).isTrue());
 ```
 
-Đoạn này dùng overload không có predicate vì supplier trả `boolean`; Spring Modulith chỉ xem `true` là hoàn tất. Mỗi lần polling, hai tập event đều được **đọc lại** từ `PublishedEvents` (đã inject vào test), không dùng hai boolean chụp một lần trước khi listener chạy.
+This snippet uses the predicate-less overload because the supplier returns `boolean`; Spring Modulith only treats `true` as complete. On each poll, both event sets are **re-queried** from `PublishedEvents` (injected into the test), rather than reusing booleans captured once before listeners run.
 
-### 4.3. Hạn chế của việc đếm event trong thời điểm quan sát
+### 4.3. Limitation of Counting Events at Observation Time
 
-`hasSize(1)` trong test nghĩa là: **tại thời điểm assertion, bộ ghi nhận có đúng một event phù hợp**. Nó không chứng minh rằng sau đó một retry sẽ không phát thêm event. Nếu yêu cầu nghiệp vụ là idempotency hoặc exactly-once *effect*, cần kiểm tra ràng buộc ở DB và vòng đời retry thực tế.
+`hasSize(1)` in the test means: **at assertion time, the recorder held exactly one matching event**. It does not prove a subsequent retry won't emit another event. If business rules require idempotency or an exactly-once *effect*, verify DB constraints and actual retry lifecycles.
 
-Ngoài ra, việc đếm không khẳng định hai event xuất hiện theo thứ tự nào. Bài test này cố ý chỉ kiểm tra **tập event**.
+Moreover, counting does not assert the relative arrival order of the two events. This test intentionally verifies only **the set of events**.
 
-## 5. Cách 2: chờ event hoàn tất cuối luồng rồi kiểm tra các event trước đó
+## 5. Approach 2: Wait for a Final Completion Event, Then Check Prior Events
 
-Nếu module định nghĩa một **dấu mốc nghiệp vụ cuối cùng** — ví dụ `FulfillmentCompleted(orderId)` — và bảo đảm event này chỉ được phát **sau** hai event trước, có thể chọn nó làm điều kiện hoàn tất của `Scenario`.
+If the module defines a **final business milestone**—for example `FulfillmentCompleted(orderId)`—and guarantees it is published only **after** the two prior events, you can choose it as the `Scenario` completion condition.
 
-Bổ sung event:
+Add the event:
 
 ```java
 package com.acme.fulfillment;
@@ -294,13 +294,13 @@ import java.util.UUID;
 public record FulfillmentCompleted(UUID orderId) {}
 ```
 
-Sau hai lần `publisher.publishEvent(...)` trong `FulfillmentHandler.on(...)`, thêm:
+After the two `publisher.publishEvent(...)` calls in `FulfillmentHandler.on(...)`, append:
 
 ```java
 publisher.publishEvent(new FulfillmentCompleted(order.orderId()));
 ```
 
-Đây là **biến thể mở rộng** của handler ở mục 3, không phải listener khác. Trong ví dụ một callback phát tuần tự ba event, `FulfillmentCompleted` là dấu mốc cuối **sau** `StockReserved` và `ShipmentRequested`.
+This is an **extended variant** of the handler in section 3, not a separate listener. In this single-callback example emitting three events sequentially, `FulfillmentCompleted` is the final milestone **after** `StockReserved` and `ShipmentRequested`.
 
 Test:
 
@@ -329,25 +329,25 @@ void observesRequiredEventsBeforeCompletion(
 }
 ```
 
-**Khi nào mẫu này đáng tin?** Khi `FulfillmentCompleted` là một **hợp đồng hoàn tất thực sự**, không phải event tùy ý được phát cùng lúc với các công việc chưa xong. Trong ví dụ một callback tuần tự, hai event được `ApplicationEventPublisher` công bố trước event cuối.
+**When is this pattern trustworthy?** When `FulfillmentCompleted` is a **genuine completion contract**, not an arbitrary event emitted concurrently with unfinished work. In the sequential single-callback example, both events are published via `ApplicationEventPublisher` before the final event.
 
-**Khi nào không đủ?** Nếu `StockReserved` và `ShipmentRequested` được sản xuất từ **hai nhánh async độc lập**, một event `FulfillmentCompleted` do nhánh A phát không chứng minh nhánh B đã hoàn thành. Khi đó, cần thiết kế **barrier/aggregator** dựa trên cả hai kết quả hoặc trạng thái bền vững, không chỉ dựa vào tên “Completed”.
+**When is it insufficient?** If `StockReserved` and `ShipmentRequested` are produced by **two independent async branches**, a `FulfillmentCompleted` event emitted by branch A does not prove branch B finished. In that case, design a **barrier/aggregator** based on both outcomes or durable state, rather than relying solely on the name "Completed".
 
-**Lưu ý giao dịch:** nếu event cuối được phát *bên trong* transaction của listener, việc quan sát nó không tự chứng minh mọi ghi DB trong transaction đó đã commit. Muốn chứng minh state bền vững, chọn cách thứ ba.
+**Transactional note:** if the final event is published *inside* a listener's transaction, observing it does not automatically prove every DB write in that transaction has committed. To prove durable state, choose the third approach.
 
-## 6. Cách 3: chờ trạng thái cuối rồi dùng `andVerifyEvents`
+## 6. Approach 3: Wait for Final State, Then Use `andVerifyEvents`
 
-Có luồng mà mục tiêu chính là **trạng thái dữ liệu đã hoàn tất**, đồng thời cần kiểm tra các event đã công bố trong quá trình xử lý.
+In some flows, the primary goal is **completed data state**, while you also want to verify events published along the way.
 
-Giả sử module có `FulfillmentQuery.findPhase(orderId)` trả về `Optional<FulfillmentPhase>`, với enum `FulfillmentPhase.COMPLETED`. **Hợp đồng ứng dụng phải bảo đảm** chỉ ghi phase `COMPLETED` sau khi xử lý hai bước bắt buộc, và dữ liệu có thể được đọc từ transaction khác sau commit.
+Suppose the module exposes `FulfillmentQuery.findPhase(orderId)` returning `Optional<FulfillmentPhase>`, with enum `FulfillmentPhase.COMPLETED`. **The application contract must ensure** `COMPLETED` is written only after processing both required steps, and data is readable from another transaction after commit.
 
-`Scenario.When.StateChangeResult<S>` có terminal operation:
+`Scenario.When.StateChangeResult<S>` provides the terminal operation:
 
 ```java
 andVerifyEvents(Consumer<AssertablePublishedEvents> events)
 ```
 
-Một ví dụ:
+Example:
 
 ```java
 @Test
@@ -372,27 +372,27 @@ void verifiesEventsOnceDurableStateIsComplete(Scenario scenario) {
 }
 ```
 
-Đây là một mẫu **cho dự án đã có** `fulfillmentQuery` và repository/transaction ghi `COMPLETED`. Đoạn `FulfillmentHandler` ở mục 3 chưa triển khai DB nên không thể chạy nguyên xi test này nếu chưa bổ sung persistence. Cần inject `FulfillmentQuery`, migration và các thành phần ứng dụng thực tế.
+This is a pattern **for projects that already have** `fulfillmentQuery` and repositories/transactions writing `COMPLETED`. `FulfillmentHandler` in section 3 does not implement DB persistence yet, so this test cannot run verbatim without adding persistence. You must inject `FulfillmentQuery`, migrations, and real application components.
 
-Điểm hay của `andVerifyEvents` là không cần tạo thêm event `FulfillmentCompleted` chỉ để làm tín hiệu kiểm tra. Scenario chờ **trạng thái DB** trước, rồi xác nhận **hai loại event đã được quan sát trong test**.
+The advantage of `andVerifyEvents` is avoiding an extra `FulfillmentCompleted` event purely as a test signal. Scenario waits for **DB state** first, then verifies **both event types were observed in the test**.
 
-### So sánh ba cách
+### Comparing the Three Approaches
 
-| Mẫu | Điều kiện kết thúc | Điểm mạnh | Giới hạn |
+| Pattern | Termination Condition | Strength | Limitation |
 | --- | --- | --- | --- |
-| `PublishedEvents` + predicate tổng hợp | A và B đều đã được ghi nhận. | Độc lập thứ tự, phù hợp hai sự kiện khác type. | Không tự chứng minh DB commit hoặc không có retry sau này. |
-| Chờ `FulfillmentCompleted` | Dấu mốc kết thúc xuất hiện. | Diễn đạt hợp đồng luồng rõ ràng nếu dấu mốc đáng tin. | Có thể pass sớm nếu event “completed” không thực sự đợi mọi nhánh. |
-| State `COMPLETED` + `andVerifyEvents` | Trạng thái bền vững đạt yêu cầu. | Kiểm chứng DB/state và các event liên quan. | Cần read model, transaction và dữ liệu fixture phù hợp. |
+| `PublishedEvents` + composite predicate | Both A and B have been recorded. | Order-independent, great for two events of different types. | Does not prove DB commit or absence of later retries. |
+| Wait for `FulfillmentCompleted` | Final milestone appears. | Expresses flow contract clearly if milestone is reliable. | Can pass early if the "completed" event does not actually wait for all branches. |
+| State `COMPLETED` + `andVerifyEvents` | Durable state meets criteria. | Verifies DB/state and related events together. | Requires read model, transactions, and proper fixture data. |
 
-## 7. `andExpect(Class<E>)` có dùng được để chờ hai event không?
+## 7. Can `andExpect(Class<E>)` Be Used to Wait for Two Events?
 
-Javadoc `Scenario.When.StateChangeResult<S>` có thêm phương thức:
+Javadoc for `Scenario.When.StateChangeResult<S>` includes an additional method:
 
 ```java
 <E> Scenario.When<T>.EventResult<E> andExpect(Class<E> eventType)
 ```
 
-Nó cho phép **sau một kỳ vọng về state**, tiếp tục kỳ vọng **một event type**. Ví dụ với một module có phase `COMPLETED` và event `FulfillmentCompleted`:
+It allows, **after a state expectation**, chaining an expectation for **one event type**. For example, on a module with phase `COMPLETED` and event `FulfillmentCompleted`:
 
 ```java
 scenario.publish(new OrderPlaced(orderId, "SKU-42", 2))
@@ -406,24 +406,24 @@ scenario.publish(new OrderPlaced(orderId, "SKU-42", 2))
         .toArrive();
 ```
 
-Đây là chuỗi **state → event**, **không phải** cách thêm event B vào sau `EventResult<EventA>`; `EventResult` không cung cấp `andExpect(...)` dạng tương ứng.
+This is a **state → event** chain, **not** a way to append event B after `EventResult<EventA>`; `EventResult` has no corresponding `andExpect(...)`.
 
-Nếu muốn xác minh **A và B** mà không có state nghiệp vụ nào phù hợp, ưu tiên **cách 1**. Nếu đã có state hoàn tất, `andVerifyEvents` có thể đọc được cả hai event trong một terminal operation.
+If you need to verify **A and B** without a suitable business state, prefer **approach 1**. If a completion state already exists, `andVerifyEvents` can inspect both events in a single terminal operation.
 
-Luôn kiểm tra Javadoc đúng phiên bản Spring Modulith được dự án sử dụng trước khi dựa vào những overload nâng cao.
+Always check the Javadoc matching your project's exact Spring Modulith version before relying on advanced overloads.
 
-## 8. Nhiều event cùng loại nhưng khác phần tử
+## 8. Multiple Events of the Same Type with Different Elements
 
-Không phải mọi luồng nhiều event đều gồm các **class khác nhau**.
+Not all multi-event flows involve **distinct classes**.
 
-Ví dụ một đơn hàng cần giao hai kiện riêng:
+For instance, one order requires shipping two separate packages:
 
 - `PackageLabeled(orderId, packageId = "P1")`.
 - `PackageLabeled(orderId, packageId = "P2")`.
 
-Cả hai cùng type `PackageLabeled.class` nhưng khác `packageId`. `andWaitForEventOfType(PackageLabeled.class).toArrive()` **chỉ bảo đảm có ít nhất một event** phù hợp, không chứng minh cả P1 và P2.
+Both share type `PackageLabeled.class` but differ in `packageId`. `andWaitForEventOfType(PackageLabeled.class).toArrive()` **only guarantees at least one** matching event, not both P1 and P2.
 
-Nếu dùng `PublishedEvents`, cần kiểm tra **tập business key** đã xuất hiện:
+When using `PublishedEvents`, inspect **the set of business keys** that arrived:
 
 ```java
 scenario.publish(new PackingStarted(orderId))
@@ -442,42 +442,42 @@ scenario.publish(new PackingStarted(orderId))
                 assertThat(ids).contains("P1", "P2"));
 ```
 
-Trong snippet này, `PackingStarted` và `PackageLabeled` là **các record minh họa** do dự án định nghĩa; biến `events` là `PublishedEvents` inject vào test. Việc dùng `Set` xác nhận **đủ hai ID khác nhau** nhưng không phát hiện phát trùng cùng ID. Nếu yêu cầu chính xác hai publication, cần kiểm tra thêm số lượng event và ràng buộc idempotency.
+In this snippet, `PackingStarted` and `PackageLabeled` are **illustrative records** defined by the project; `events` is `PublishedEvents` injected into the test. Using a `Set` confirms **both distinct IDs arrived** but does not detect duplicate emissions of the same ID. If exactly two publications are required, assert event counts and idempotency constraints too.
 
-**Lưu ý về concurrency:** không nên giữ một `Iterator` và dùng lại qua các lần polling khi bộ sự kiện còn thay đổi. Mỗi lần gọi supplier nên tạo **kết quả snapshot mới** từ các event đang quan sát.
+**Concurrency note:** never keep and reuse an `Iterator` across polling cycles while the event collection is still changing. Each supplier call should compute a **fresh snapshot result** from the observed events.
 
-## 9. Có bắt buộc event A phải xuất hiện trước event B không?
+## 9. Must Event A Appear Before Event B?
 
-**Không**, trừ khi kiến trúc và hợp đồng nghiệp vụ quy định rõ.
+**No**, unless the architecture and business contract explicitly mandate it.
 
-Ở ví dụ một listener trong mục 3, code phát `StockReserved` rồi mới phát `ShipmentRequested`. Nhưng trong ứng dụng rộng hơn, hai event có thể do **hai listener async khác nhau** phát, nên thời điểm quan sát có thể đảo ngược.
+In the single-listener example in section 3, code emits `StockReserved` before `ShipmentRequested`. Yet in a broader application, the two events might come from **two separate async listeners**, so observation order can invert.
 
-Một test chỉ xác nhận:
-
-```text
-{StockReserved(orderId), ShipmentRequested(orderId)} đều đã xuất hiện
-```
-
-không chứng minh:
+A test that only verifies:
 
 ```text
-StockReserved hoàn tất giao dịch trước ShipmentRequested bắt đầu
+{StockReserved(orderId), ShipmentRequested(orderId)} both appeared
 ```
 
-Nếu thứ tự là **quy tắc nghiệp vụ**, hãy thiết kế bảo đảm nhân quả, chẳng hạn:
+does not prove:
 
-1. Chỉ phát `ShipmentRequested` từ handler xử lý `StockReserved` sau khi kiểm chứng thành công việc giữ hàng.
-2. Ghi trạng thái bước `RESERVED` trước khi cho phép bước `SHIPMENT_REQUESTED`, dùng transaction/ràng buộc rõ ràng.
-3. Mang `sequence`/`version` theo aggregate khi yêu cầu consumer xử lý đúng phiên bản.
-4. Kiểm chứng **kết quả bền vững** của mỗi pha, thay vì so sánh thời điểm wall clock hoặc thứ tự callback trong hai thread.
+```text
+StockReserved finished its transaction before ShipmentRequested began
+```
 
-**Không nên** dùng `Thread.sleep(...)` rồi khẳng định event A phải “đến trước”. Timestamps ở hai thread cũng không đủ để chứng minh quan hệ commit hoặc quan hệ happens-before theo hợp đồng.
+If ordering is a **business rule**, design causal enforcement, such as:
 
-Khi test chỉ yêu cầu **cả hai kết quả** xuất hiện trong một khoảng thời gian, predicate tổng hợp không phụ thuộc thứ tự là đúng mức kiểm chứng.
+1. Emitting `ShipmentRequested` only from the handler processing `StockReserved` after verifying reservation succeeded.
+2. Persisting step state `RESERVED` before allowing `SHIPMENT_REQUESTED`, enforced with explicit transactions/constraints.
+3. Carrying `sequence`/`version` per aggregate when consumers must process exact versions.
+4. Verifying **durable outcomes** of each phase instead of comparing wall-clock timestamps or callback order across two threads.
 
-## 10. Giới hạn thời gian và transaction
+**Avoid** calling `Thread.sleep(...)` and asserting event A "arrived first". Timestamps across two threads are also insufficient to prove transactional commit or happens-before guarantees under the contract.
 
-`Scenario` sử dụng cơ chế chờ dựa trên Awaitility. Với listener `@ApplicationModuleListener`, việc xử lý có thể diễn ra **sau commit** và ở thread khác. Vì vậy:
+When tests only require **both outcomes** to appear within a timeframe, an order-independent composite predicate is the right level of verification.
+
+## 10. Time Limits and Transactions
+
+`Scenario` uses Awaitility-based waiting. With `@ApplicationModuleListener`, processing can occur **after commit** on another thread. Thus:
 
 ```java
 scenario.publish(new OrderPlaced(orderId, "SKU-42", 2))
@@ -492,34 +492,34 @@ scenario.publish(new OrderPlaced(orderId, "SKU-42", 2))
         .andVerify(complete -> assertThat(complete).isTrue());
 ```
 
-Trong đoạn này, `events` là tham số `PublishedEvents` của test ở mục 4; hai lần kiểm tra được đọc lại trong mỗi lượt polling.
+Here `events` is the `PublishedEvents` test parameter from section 4; both checks are re-evaluated on every poll.
 
-**Timeout cần có giới hạn**, đủ cho độ trễ thường gặp ở CI nhưng không che lỗi listener:
+**Timeouts must be bounded**, wide enough for typical CI latency without hiding listener bugs:
 
-- `StockReserved` có nhưng `ShipmentRequested` không có → predicate vẫn false, test timeout.
-- `ShipmentRequested` có trước `StockReserved` → predicate vẫn false đến khi event còn lại xuất hiện.
-- Cả hai xuất hiện đúng ID → test hoàn tất, không ngủ thêm một khoảng cố định.
-- Event có `orderId` khác → không được tính vào kết quả của test.
+- `StockReserved` present but `ShipmentRequested` missing → predicate stays false, test times out.
+- `ShipmentRequested` arrives before `StockReserved` → predicate stays false until the remaining event arrives.
+- Both arrive with matching IDs → test finishes without sleeping for a fixed duration.
+- Events with a different `orderId` → ignored by the test.
 
-### Transaction nguồn và transaction listener
+### Source Transaction vs. Listener Transaction
 
-`Scenario.publish(...)` / `stimulate(...)` thực thi stimulus trong transaction mới để hỗ trợ transactional event listener. `@ApplicationModuleListener` xử lý sau commit, bất đồng bộ và trong transaction riêng.
+`Scenario.publish(...)` / `stimulate(...)` runs the stimulus in a new transaction to support transactional event listeners. `@ApplicationModuleListener` processes after commit, asynchronously, and in its own transaction.
 
-**Sự kiện được quan sát không nhất thiết tương đương dữ liệu DB đã commit.** Listener có thể phát `ShipmentRequested` trước khi transaction của listener commit dữ liệu shipment. Nếu yêu cầu cuối là có bản ghi DB, chọn cách kiểm chứng dựa trên `andWaitForStateChange(...)` với query DB đọc trạng thái đã commit.
+**Observed events do not necessarily equal committed DB data.** A listener may publish `ShipmentRequested` before the listener's transaction commits shipment data. If the final requirement is a DB row, choose verification based on `andWaitForStateChange(...)` with a DB query reading committed state.
 
-Vì stimulus và listener có thể commit độc lập, test không nên dựa vào rollback của `@Transactional` bao quanh JUnit để dọn toàn bộ dữ liệu.
+Because stimuli and listeners can commit independently, tests must not rely on an enclosing JUnit `@Transactional` rollback to wipe all data.
 
-## 11. Fixture và cleanup khi có nhiều event
+## 11. Fixtures and Cleanup When Multiple Events Occur
 
-Dữ liệu thử nghiệm cần độc lập và có thể tái lập:
+Test data must be independent and reproducible:
 
-- Tạo `orderId` riêng cho mỗi test bằng `UUID.randomUUID()`.
-- Nếu cần seed order/product/customer, commit fixture trước khi listener ở transaction khác đọc.
-- Nếu listener ghi `stock_reservations` và `shipments`, cleanup **cả hai** loại side effect và dữ liệu Given.
-- Nếu transaction hoặc retry có thể hoàn thành **sau** điều kiện quan sát, chọn tín hiệu hoàn tất mạnh hơn hoặc dùng test database cô lập.
-- Không xóa dữ liệu của một test khác khi chạy song song; lọc theo ID riêng.
+- Generate a unique `orderId` per test via `UUID.randomUUID()`.
+- If orders/products/customers must be seeded, commit fixtures before listeners in other transactions read them.
+- If listeners write to `stock_reservations` and `shipments`, clean up **both** side effects and Given data.
+- If a transaction or retry might finish **after** the observation condition, pick a stronger completion signal or isolate test databases.
+- Never delete data belonging to another parallel test; filter by unique IDs.
 
-Ví dụ với module thật có repository và `TransactionTemplate`:
+Example in a real module with repositories and `TransactionTemplate`:
 
 ```java
 scenario.publish(new OrderPlaced(orderId, "SKU-42", 2))
@@ -534,33 +534,33 @@ scenario.publish(new OrderPlaced(orderId, "SKU-42", 2))
         .andVerify(done -> assertThat(done).isTrue());
 ```
 
-Các bean `shipments`, `stockReservations`, `orders`, `fulfillmentQuery` và `transactions` trong ví dụ là **thành phần được dự án cung cấp**, không phải API dựng sẵn của Spring Modulith. Thứ tự xóa phụ thuộc khóa ngoại trong schema thật.
+Beans `shipments`, `stockReservations`, `orders`, `fulfillmentQuery`, and `transactions` in this example are **project-provided components**, not built-in Spring Modulith APIs. Deletion order depends on foreign keys in the real schema.
 
-Nếu muốn kiểm tra thêm hai event sau khi state hoàn tất, thay `andVerify(...)` bằng `andVerifyEvents(...)` như ở mục 6.
+If you also want to verify both events after state completes, replace `andVerify(...)` with `andVerifyEvents(...)` as in section 6.
 
-**Cảnh báo:** `andCleanup(...)` được đăng ký để thực hiện sau kịch bản cả khi thất bại. Nếu lỗi xảy ra **trước khi** Scenario bắt đầu hoặc fixture được tạo nhưng Scenario chưa đăng ký cleanup, cần cơ chế dọn bổ sung như `@AfterEach` hoặc reset DB.
+**Warning:** `andCleanup(...)` is registered to run after the scenario even on failure. If an error happens **before** Scenario starts or a fixture is created before Scenario registers cleanup, add fallback cleanup such as `@AfterEach` or DB reset.
 
-## 12. Những lỗi thường gặp
+## 12. Common Mistakes
 
-| Biểu hiện | Nguyên nhân | Cách sửa |
+| Symptom | Cause | Fix |
 | --- | --- | --- |
-| Test pass dù chỉ có một trong hai event. | Chỉ dùng `andWaitForEventOfType(A.class).toArrive()`. | Chờ điều kiện tổng hợp A **và** B. |
-| Test tạo hai bản ghi cùng order. | Gọi `scenario.publish(input)` hai lần để chờ hai event khác nhau. | Phát input một lần, dùng bộ quan sát nhiều event. |
-| Test không biên dịch khi nối hai `andWaitForEventOfType`. | `EventResult` không có overload để thêm kỳ vọng thứ hai. | Dùng `PublishedEvents` + `andWaitForStateChange` hoặc state + `andVerifyEvents`. |
-| Test lấy nhầm event từ đơn khác. | Không lọc `orderId` trên từng event type. | Dùng matcher theo correlation ID cho **mọi** loại event. |
-| Test hoàn tất trước khi có hai event. | Supplier trả một DTO khác `null` nhưng không có predicate. | Thêm `Seen::complete` hoặc predicate boolean. |
-| Event cuối xuất hiện nhưng một nhánh khác chưa xong. | Dấu mốc “completed” phát trước khi mọi nhánh hoàn thành. | Thiết kế barrier/aggregate state thực sự. |
-| Test chờ đúng hai event nhưng kết luận có thứ tự. | Predicate chỉ kiểm tra tập sự kiện. | Kiểm chứng nhân quả/trạng thái nghiệp vụ riêng. |
-| Assert số lượng pass nhưng sau đó có thêm event. | Retry hoặc publication bất đồng bộ tiếp tục chạy. | Kiểm chứng idempotency bền vững, bổ sung test retry. |
-| Test pass máy dev, timeout CI. | Executor, DB hoặc listener chậm khác nhau; timeout quá ngắn. | Chọn timeout có cơ sở, theo dõi lỗi handler. |
-| Test nhận event nhưng DB chưa có bản ghi. | Event phát trước commit listener. | Chờ query DB sau commit. |
-| Listener không được gọi trong test. | `@ApplicationModuleTest` chỉ khởi động module hiện tại. | Đặt test trong module nhận hoặc mở rộng bootstrap phù hợp. |
+| Test passes even when only one of two events arrived. | Used `andWaitForEventOfType(A.class).toArrive()` alone. | Wait for a composite condition requiring A **and** B. |
+| Test creates two records for the same order. | Called `scenario.publish(input)` twice to wait for two different events. | Publish input once; use a multi-event observer. |
+| Code fails to compile when chaining two `andWaitForEventOfType` calls. | `EventResult` has no overload to add a second event expectation. | Use `PublishedEvents` + `andWaitForStateChange`, or state + `andVerifyEvents`. |
+| Test picks up an event from another order. | Did not filter by `orderId` on every event type. | Apply correlation ID matchers to **every** event type. |
+| Test completes before both events arrive. | Supplier returns a non-`null` DTO without a predicate. | Add `Seen::complete` or a boolean predicate. |
+| Final event arrives while another branch is still unfinished. | "Completed" milestone emitted before all branches finished. | Design a true barrier or aggregate completion state. |
+| Test waits for both events yet assumes ordering. | Predicate only checks set membership. | Verify causality and business state separately. |
+| Count assertion passes yet extra events arrive later. | Retries or async publications keep running. | Verify durable idempotency and add retry tests. |
+| Passes locally, times out in CI. | Differences in executor, DB, or listener latency; timeout too short. | Pick reasoned timeouts; investigate handler errors. |
+| Test receives event yet DB lacks row. | Event emitted before listener commit. | Poll DB query after commit. |
+| Listener never runs in test. | `@ApplicationModuleTest` boots only the current module. | Place test in receiving module or widen bootstrap properly. |
 
-## 13. Kiểm chứng kiến trúc và quality gate CI
+## 13. Architectural Verification and the CI Quality Gate
 
-Một bộ test ứng dụng Spring Modulith tốt phải có **phép kiểm cấu trúc** song song với kiểm thử luồng sự kiện.
+A good Spring Modulith test suite must include **structural checks** alongside event-flow tests.
 
-Ví dụ:
+Example:
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -575,58 +575,58 @@ class ModuleArchitectureTests {
 }
 ```
 
-Thay `Application.class` bằng Spring Boot application class của dự án. `ApplicationModules.verify()` kiểm tra phụ thuộc vòng, truy cập package không công khai và các luật module đã khai báo. Nó không xác minh `StockReserved` hay `ShipmentRequested` đã được phát.
+Replace `Application.class` with your project's Spring Boot application class. `ApplicationModules.verify()` checks cyclic dependencies, non-public package accesses, and declared module rules. It does not verify that `StockReserved` or `ShipmentRequested` were published.
 
-Ngược lại, test `FulfillmentMultipleEventsTests` chỉ kiểm chứng **hành vi công bố event**. Nó không tự bảo vệ kiến trúc khỏi việc fulfillment import lớp nội bộ `com.acme.order.internal.*`.
+Conversely, `FulfillmentMultipleEventsTests` only verifies **event publication behavior**. It does not protect the architecture against `fulfillment` importing internal class `com.acme.order.internal.*`.
 
-### Quality gate CI nên yêu cầu
+### What the CI Quality Gate Should Require
 
-- Test `ApplicationModules.verify()` đạt.
-- Test `@ApplicationModuleTest` cho nhánh phát nhiều event đạt với **một stimulus**.
-- Mỗi event bắt buộc có **matcher đúng correlation ID** và assertion payload hợp đồng.
-- Các điều kiện chờ có deadline hữu hạn, không `Thread.sleep` cố định.
-- DB fixture và cleanup đáng tin cậy nếu có persistence.
-- Nếu có retry/idempotency, có test riêng cho trạng thái cuối và ràng buộc trùng lặp.
-- Với Kafka/RabbitMQ hoặc hệ thống ngoài, có integration test tại đúng biên, không suy luận từ Spring application event nội bộ.
+- `ApplicationModules.verify()` test passes.
+- `@ApplicationModuleTest` for multi-event branches passes using **one stimulus**.
+- Every required event has a **matching correlation ID matcher** and contract payload assertions.
+- Wait conditions have finite deadlines, with no fixed `Thread.sleep`.
+- DB fixtures and cleanup are reliable when persistence is involved.
+- If retries/idempotency exist, dedicated tests cover final state and duplicate constraints.
+- For Kafka/RabbitMQ or external systems, integration tests run at the real boundary rather than inferring from internal Spring application events.
 
-Chạy các test trong pipeline theo build tool của dự án (ví dụ `./mvnw test` hoặc `./gradlew test`). Build cần thất bại nếu phép kiểm kiến trúc hoặc kịch bản bắt buộc thất bại.
+Run tests in the pipeline using your project's build tool (e.g. `./mvnw test` or `./gradlew test`). The build must fail if architectural checks or required scenarios fail.
 
-### Checklist trước khi chấp nhận bài kiểm thử
+### Checklist Before Accepting the Test
 
-- [ ] Đã nêu rõ các event bắt buộc A, B, C và ý nghĩa nghiệp vụ của từng type.
-- [ ] Chỉ **một lần** tạo stimulus cho luồng cần kiểm tra.
-- [ ] Có correlation ID duy nhất và matcher trên **từng** loại event.
-- [ ] Có điều kiện chờ tổng hợp, dấu mốc cuối đáng tin hoặc state bền vững đã hoàn tất.
-- [ ] Nếu dùng supplier trả DTO/record, có predicate hoàn tất rõ ràng.
-- [ ] Chỉ kết luận đúng mức đã kiểm chứng: **cùng xuất hiện**, **đếm** hoặc **thứ tự**.
-- [ ] Đã tính đến transaction, listener async và thời điểm commit.
-- [ ] Có timeout, cleanup và tính độc lập khi chạy song song trên CI.
-- [ ] Có test `ApplicationModules.verify()` riêng.
+- [ ] Clearly listed all required events A, B, C and the business meaning of each type.
+- [ ] Created **only one** stimulus for the flow under test.
+- [ ] Used unique correlation IDs and matchers on **each** event type.
+- [ ] Used a composite wait condition, a reliable terminal milestone, or completed durable state.
+- [ ] If the supplier returns a DTO/record, provided an explicit completion predicate.
+- [ ] Concluded only at the level actually verified: **co-occurrence**, **count**, or **ordering**.
+- [ ] Accounted for transactions, async listeners, and commit timing.
+- [ ] Configured timeouts, cleanup, and parallel-execution independence in CI.
+- [ ] Maintained a separate `ApplicationModules.verify()` test.
 
-## 14. Bài tập thực hành
+## 14. Practice Exercises
 
-Dùng `OrderPlaced` → `StockReserved` và `ShipmentRequested` ở mục 3:
+Using `OrderPlaced` → `StockReserved` and `ShipmentRequested` from section 3:
 
-1. **Sai phương pháp:** Viết hai test gọi `scenario.publish(new OrderPlaced(...))` riêng rồi chờ lần lượt A và B. Giải thích tại sao không chứng minh cả hai thuộc một luồng, và rủi ro phát sinh khi module không idempotent.
-2. **Chờ tập event:** Tạo record `Seen(boolean stock, boolean shipment)`. Dùng `PublishedEvents` và `andWaitForStateChange(..., Seen::complete)` để test chỉ đạt khi có cả hai event đúng `orderId`.
-3. **Event đến ngược thứ tự:** Sửa listener để `ShipmentRequested` được phát trước `StockReserved`. Test chờ tập event có nên fail không nếu nghiệp vụ không bắt buộc thứ tự?
-4. **Payload sai:** Thay carrier từ `STANDARD` thành `EXPRESS`. Bổ sung assertion để phát hiện sai payload mà không chỉ chờ type.
-5. **Dấu mốc cuối:** Thêm `FulfillmentCompleted` sau cả hai event. Chờ dấu mốc rồi assert hai event trước. Nếu hai nhánh chạy trên hai thread độc lập, cần thay đổi thiết kế dấu mốc thế nào?
-6. **Số lượng:** Cho handler phát `StockReserved` hai lần. Vì sao `hasNext()` vẫn trả true? Bổ sung kiểm tra số lượng và giải thích giới hạn của assertion tại một thời điểm.
-7. **Hai event cùng class:** Một đơn tạo hai `PackageLabeled` với `packageId = P1` và `P2`. Viết predicate chờ tập package ID chứa cả hai.
-8. **DB commit:** Nếu listener phát hai event trước khi ghi `fulfillment_status = COMPLETED` được commit, phương pháp nào xác nhận DB đã hoàn tất? Đặt `andVerifyEvents` ở đâu?
-9. **Ranh giới module:** Nếu fulfillment dùng trực tiếp `com.acme.order.internal.OrderRepositoryImpl`, test nào bắt vi phạm dù hai event xuất hiện đúng?
-10. **CI:** Test thường timeout khi chạy song song. Hãy đề xuất tối thiểu ba bước phân tích về correlation ID, executor, transaction và fixture.
+1. **Wrong approach:** Write two tests calling `scenario.publish(new OrderPlaced(...))` separately to wait for A and B one after another. Explain why this does not prove both came from one flow, and the risks if the module is not idempotent.
+2. **Waiting for an event set:** Create record `Seen(boolean stock, boolean shipment)`. Use `PublishedEvents` and `andWaitForStateChange(..., Seen::complete)` so the test passes only when both events share the right `orderId`.
+3. **Events arriving out of order:** Modify the listener so `ShipmentRequested` is published before `StockReserved`. Should the set-waiting test fail if business rules do not require ordering?
+4. **Wrong payload:** Change carrier from `STANDARD` to `EXPRESS`. Add assertions to catch the payload error instead of waiting only for the type.
+5. **Final milestone:** Append `FulfillmentCompleted` after both events. Wait for the milestone, then assert the two prior events. If the two branches run on two independent threads, how must the milestone design change?
+6. **Cardinality:** Have the handler publish `StockReserved` twice. Why does `hasNext()` still return true? Add a count check and explain the limitation of a point-in-time assertion.
+7. **Two events of the same class:** One order generates two `PackageLabeled` events with `packageId = P1` and `P2`. Write a predicate waiting until the set of package IDs contains both.
+8. **DB commit:** If the listener emits both events before committing `fulfillment_status = COMPLETED`, how do you verify the DB finished? Where does `andVerifyEvents` go?
+9. **Module boundaries:** If `fulfillment` directly uses `com.acme.order.internal.OrderRepositoryImpl`, which test catches the violation even if both events appear properly?
+10. **CI:** Tests frequently time out when run in parallel. Propose at least three diagnostic steps covering correlation IDs, executors, transactions, and fixtures.
 
-**Định hướng:** (1) một stimulus duy nhất; (2) boolean tổng hợp với predicate; (3) không fail nếu contract không yêu cầu thứ tự; (4) assert carrier trên event cùng ID; (5) completed chỉ được phát sau khi nhận đủ kết quả; (6) kiểm tra kích thước và idempotency; (7) tập ID; (8) `andWaitForStateChange` + `andVerifyEvents`; (9) `ApplicationModules.verify()`; (10) cô lập ID/DB, kiểm tra timeout và lỗi listener.
+**Guidance:** (1) single stimulus; (2) composite boolean with predicate; (3) should not fail if contract does not mandate order; (4) assert carrier on the matching-ID event; (5) completed must be emitted only after collecting all branch results; (6) assert size and idempotency; (7) set of IDs; (8) `andWaitForStateChange` + `andVerifyEvents`; (9) `ApplicationModules.verify()`; (10) isolate IDs/DB, inspect timeouts and listener errors.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Modulith — Integration Testing Application Modules](https://docs.spring.io/spring-modulith/reference/testing.html): `Scenario`, stimulus, chờ event/state và timeout.
-- [Spring Modulith — Scenario.When API](https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/test/Scenario.When.html): `andWaitForEventOfType`, `andWaitForStateChange`, `andWaitAtMost` và cleanup.
-- [Spring Modulith — Scenario.When.EventResult API](https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/test/Scenario.When.EventResult.html): matcher và terminal operations chờ event.
-- [Spring Modulith — Scenario.When.StateChangeResult API](https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/test/Scenario.When.StateChangeResult.html): `andVerify`, `andVerifyEvents` và `andExpect`.
-- [Spring Modulith — PublishedEvents API](https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/test/PublishedEvents.html): cách đọc sự kiện đã ghi nhận trong test.
-- [Spring Modulith — PublishedEvents.TypedPublishedEvents API](https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/test/PublishedEvents.TypedPublishedEvents.html): `ofType`, `matching` và `Iterable`.
-- [Spring Modulith — Working with Application Events](https://docs.spring.io/spring-modulith/reference/events.html): giao tiếp giữa module qua event và `@ApplicationModuleListener`.
-- [Spring Modulith — Verifying Application Module Structure](https://docs.spring.io/spring-modulith/reference/verification.html): kiểm chứng ranh giới phụ thuộc bằng `ApplicationModules.verify()`.
+- [Spring Modulith — Integration Testing Application Modules](https://docs.spring.io/spring-modulith/reference/testing.html): `Scenario`, stimuli, event/state waiting, and timeouts.
+- [Spring Modulith — Scenario.When API](https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/test/Scenario.When.html): `andWaitForEventOfType`, `andWaitForStateChange`, `andWaitAtMost`, and cleanup.
+- [Spring Modulith — Scenario.When.EventResult API](https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/test/Scenario.When.EventResult.html): matchers and terminal operations for waiting on events.
+- [Spring Modulith — Scenario.When.StateChangeResult API](https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/test/Scenario.When.StateChangeResult.html): `andVerify`, `andVerifyEvents`, and `andExpect`.
+- [Spring Modulith — PublishedEvents API](https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/test/PublishedEvents.html): reading recorded events in tests.
+- [Spring Modulith — PublishedEvents.TypedPublishedEvents API](https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/test/PublishedEvents.TypedPublishedEvents.html): `ofType`, `matching`, and `Iterable`.
+- [Spring Modulith — Working with Application Events](https://docs.spring.io/spring-modulith/reference/events.html): inter-module communication via events and `@ApplicationModuleListener`.
+- [Spring Modulith — Verifying Application Module Structure](https://docs.spring.io/spring-modulith/reference/verification.html): verifying dependency boundaries with `ApplicationModules.verify()`.

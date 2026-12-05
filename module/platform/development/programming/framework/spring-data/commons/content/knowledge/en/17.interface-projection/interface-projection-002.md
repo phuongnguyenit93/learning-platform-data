@@ -1,10 +1,10 @@
-# Projection đóng và các accessor khớp thuộc tính
+# Closed projections and property-matching accessors
 
-## 1. Projection đóng mô tả một tập thuộc tính xác định
+## 1. A closed projection describes a defined set of properties
 
-Một màn hình danh sách khách hàng có thể chỉ cần mã định danh, họ tên và trạng thái hoạt động. Nếu repository trả toàn bộ entity, bên gọi nhận một mô hình rộng hơn nhu cầu của màn hình đó.
+A customer list screen may only need an identifier, full name, and active status. If the repository returns the entire entity, the caller receives a broader model than that screen requires.
 
-Interface projection cung cấp một kiểu trả về dành cho dữ liệu cần đọc:
+An interface projection provides a dedicated return type for the data to be read:
 
 ```java
 public interface CustomerListItem {
@@ -19,9 +19,9 @@ public interface CustomerListItem {
 }
 ```
 
-Khi mọi accessor đầu vào của interface đều khớp với thuộc tính của aggregate đích, đó là **projection đóng**. Tập thuộc tính cần cung cấp cho projection có thể được xác định trước. Đây là cơ sở để module store có khả năng tối ưu truy vấn. Xem [Spring Data Commons — Closed Projections](https://docs.spring.io/spring-data/commons/reference/repositories/projections.html#projections.interfaces.closed).
+When every input accessor of the interface matches a property of the target aggregate, it is a **closed projection**. The set of properties that must be supplied to the projection can be determined in advance. This is the basis for a store module to potentially optimize the query. See [Spring Data Commons — Closed Projections](https://docs.spring.io/spring-data/commons/reference/repositories/projections.html#projections.interfaces.closed).
 
-Trong ví dụ này, tập đầu vào là:
+In this example, the input set is:
 
 ```text
 id
@@ -30,70 +30,70 @@ lastName
 active
 ```
 
-Từ “đóng” nói về tập dữ liệu đầu vào có thể xác định từ projection. Nó không khẳng định mọi thuộc tính của entity đều phải xuất hiện trong interface.
+The word "closed" refers to the set of input data determinable from the projection. It does not claim that every property of the entity must appear in the interface.
 
-Bài học này tập trung vào cách khai báo accessor và dùng projection trong repository. Ví dụ mapping cụ thể sử dụng JPA; các module store khác cần được đối chiếu theo khả năng riêng.
+This lesson focuses on declaring accessors and using projections in repositories. Specific mapping examples use JPA; other store modules must be checked against their own capabilities.
 
-## 2. Accessor khớp thuộc tính như thế nào?
+## 2. How do accessors match properties?
 
-### 2.1. Tên property là hợp đồng quan trọng
+### 2.1. Property names are the critical contract
 
-Với kiểu accessor JavaBeans thông dụng, tên phương thức được diễn giải thành tên thuộc tính:
+With standard JavaBeans accessor style, method names are interpreted as property names:
 
-| Accessor | Thuộc tính được yêu cầu | Đánh giá khi domain có `firstName`, `lastName`, `active` |
+| Accessor | Requested property | Evaluation when domain has `firstName`, `lastName`, `active` |
 |---|---|---|
-| `String getFirstName()` | `firstName` | Khớp |
-| `String getLastName()` | `lastName` | Khớp |
-| `boolean isActive()` | `active` | Khớp với boolean của ví dụ |
-| `String getFirstname()` | `firstname` | Khác `firstName` |
-| `String getFirst_name()` | `first_name` | Không phải property `firstName` |
-| `String getDisplayName()` | `displayName` | Cần property này hoặc một cách tính được khai báo rõ |
-| `String firstName()` | Không theo dạng getter của ví dụ | Không dùng thay cho accessor JavaBeans trong mẫu này |
+| `String getFirstName()` | `firstName` | Matches |
+| `String getLastName()` | `lastName` | Matches |
+| `boolean isActive()` | `active` | Matches the example's boolean |
+| `String getFirstname()` | `firstname` | Differs from `firstName` |
+| `String getFirst_name()` | `first_name` | Not the `firstName` property |
+| `String getDisplayName()` | `displayName` | Requires this property or an explicitly declared computation |
+| `String firstName()` | Does not follow the example's getter pattern | Do not use in place of JavaBeans accessors in this pattern |
 
-Tên gần giống nhau về mặt ngôn ngữ không tạo ra ánh xạ tự động. `firstName`, `firstname` và `givenName` là các tên khác nhau.
+Linguistically similar names do not produce automatic mapping. `firstName`, `firstname`, and `givenName` are different names.
 
-Khi đặt tên có chữ viết tắt, nên kiểm tra quy tắc JavaBeans. Chẳng hạn, `Introspector.decapitalize("URL")` giữ nguyên `URL`, trong khi `FirstName` trở thành `firstName`. Để giảm bất ngờ, nên thống nhất cách viết property và accessor. Xem [Java Introspector — decapitalize](https://docs.oracle.com/en/java/javase/17/docs/api/java.desktop/java/beans/Introspector.html#decapitalize(java.lang.String)).
+When naming properties with acronyms, check JavaBeans rules. For example, `Introspector.decapitalize("URL")` keeps `URL`, whereas `FirstName` becomes `firstName`. To minimize surprises, keep property and accessor casing consistent. See [Java Introspector — decapitalize](https://docs.oracle.com/en/java/javase/17/docs/api/java.desktop/java/beans/Introspector.html#decapitalize(java.lang.String)).
 
-### 2.2. Tên cột khác với tên thuộc tính domain
+### 2.2. Column names differ from domain property names
 
-Giả sử entity có mapping JPA:
+Suppose the entity has a JPA mapping:
 
 ```java
 @Column(name = "first_name")
 private String firstName;
 ```
 
-Projection vẫn khai báo:
+The projection still declares:
 
 ```java
 String getFirstName();
 ```
 
-Ở đây có ba tên thuộc ba lớp khác nhau:
+Here there are three names across three layers:
 
-| Lớp | Tên trong ví dụ |
+| Layer | Name in example |
 |---|---|
-| Thuộc tính domain | `firstName` |
-| Accessor projection | `getFirstName()` |
-| Cột database | `first_name` |
+| Domain property | `firstName` |
+| Projection accessor | `getFirstName()` |
+| Database column | `first_name` |
 
-Annotation mapping trên entity giúp tầng persistence chuyển property sang tên cột. Không cần đổi getter thành `getFirst_name()` để chạy theo schema database.
+Mapping annotations on the entity allow the persistence layer to translate the property to the column name. There is no need to rename the getter to `getFirst_name()` to chase the database schema.
 
-Với MongoDB hoặc store có tên field lưu trữ khác tên property Java, nguyên tắc phân biệt hai lớp tên vẫn cần được giữ. Cách khai báo mapping và mức hỗ trợ projection thuộc về module store tương ứng.
+With MongoDB or stores whose stored field names differ from Java property names, the principle of distinguishing the two naming layers still holds. How mapping is declared and the level of projection support belong to the respective store module.
 
-### 2.3. Kiểu trả về cần phản ánh dữ liệu
+### 2.3. Return types should reflect the data
 
-Nếu property là `String firstName`, accessor `String getFirstName()` là lựa chọn trực tiếp. Không nên khai báo `int getFirstName()` rồi dựa vào một phép chuyển đổi ngẫu nhiên để xem tên người là số.
+If a property is `String firstName`, the accessor `String getFirstName()` is the direct choice. Do not declare `int getFirstName()` and rely on an incidental conversion to treat a person's name as a number.
 
-Kiểu không nhất thiết phải giống tuyệt đối trong mọi trường hợp: framework có các cơ chế như nullable wrapper và nested projection. Tuy nhiên, mỗi trường hợp phải có hợp đồng chuyển đổi phù hợp; tên đúng không bảo đảm mọi kiểu trả về đều dùng được.
+Types do not have to be strictly identical in every case: the framework supports mechanisms such as nullable wrappers and nested projections. However, each case must have a valid conversion contract; a matching name alone does not guarantee every return type works.
 
-Với giá trị có thể null, tránh chọn primitive nếu không có quy tắc xử lý null. Trong ví dụ chính, `active` là `boolean` không có trạng thái null nên `isActive()` phù hợp.
+For nullable values, avoid primitives unless there is a clear null-handling rule. In the main example, `active` is a `boolean` with no null state, so `isActive()` fits.
 
-## 3. Ví dụ từ entity đến repository
+## 3. Example from entity to repository
 
-### 3.1. Entity tối thiểu dùng trong ví dụ JPA
+### 3.1. Minimal entity used in the JPA example
 
-Các khai báo dưới đây được trình bày như những kiểu Java riêng. Giả sử chúng nằm trong package mà ứng dụng đã cấu hình quét entity và repository.
+The declarations below are presented as standalone Java types. Assume they live in a package configured for entity and repository scanning in the application.
 
 ```java
 import jakarta.persistence.Column;
@@ -143,11 +143,11 @@ public class Customer {
 }
 ```
 
-Entity có property `email`, nhưng projection `CustomerListItem` không yêu cầu nó. Đây là chủ đích của kiểu dữ liệu dành cho màn hình danh sách.
+The entity has an `email` property, but the `CustomerListItem` projection does not request it. This is intentional for a type designed for the list screen.
 
-Trong ví dụ, `Customer` không triển khai `CustomerListItem`. Projection nằm ngoài hệ phân cấp kiểu của entity. Trả một interface mà entity vốn đã triển khai không có cùng ý nghĩa với yêu cầu projection riêng; tài liệu Commons lưu ý trường hợp supertype có thể trả entity được materialize đầy đủ.
+In the example, `Customer` does not implement `CustomerListItem`. The projection sits outside the entity's type hierarchy. Returning an interface that the entity already implements does not carry the same meaning as requesting a dedicated projection; the Commons documentation notes that supertype return types may return the fully materialized entity.
 
-### 3.2. Repository sử dụng kiểu projection
+### 3.2. Repository using the projection type
 
 ```java
 import java.util.List;
@@ -164,16 +164,16 @@ public interface CustomerRepository extends Repository<Customer, Long> {
 }
 ```
 
-Phương thức đầu có hai phần độc lập:
+The first method has two independent parts:
 
-- `findByActive...` và phần `OrderBy...` mô tả điều kiện cùng thứ tự truy vấn.
-- `CustomerListItem` mô tả hình dạng mỗi phần tử trả về.
+- `findByActive...` and the `OrderBy...` clause describe the query criteria and ordering.
+- `CustomerListItem` describes the shape of each returned element.
 
-Phương thức thứ hai dùng tên query riêng `findProjectedById`. Khi repository kế thừa các phương thức CRUD, không nên đổi kiểu trả về của phương thức base để kỳ vọng nó tự trở thành projection query. Commons có lưu ý riêng về phương thức override từ repository base; khả năng biến chúng thành query bằng annotation còn phụ thuộc store. Xem [Interface-based Projections](https://docs.spring.io/spring-data/commons/reference/repositories/projections.html#projections.interfaces).
+The second method uses a dedicated query name `findProjectedById`. When a repository inherits CRUD methods, do not change the return type of a base method expecting it to automatically become a projection query. Commons has a specific note regarding overriding base repository methods; whether annotations can turn them into custom queries also depends on the store. See [Interface-based Projections](https://docs.spring.io/spring-data/commons/reference/repositories/projections.html#projections.interfaces).
 
-`Repository<Customer, Long>` vẫn khai báo domain type là `Customer`. Không đổi domain type thành `CustomerListItem` chỉ vì một truy vấn trả projection.
+`Repository<Customer, Long>` still declares the domain type as `Customer`. Do not change the domain type to `CustomerListItem` just because a query returns a projection.
 
-### 3.3. Đọc kết quả
+### 3.3. Reading the results
 
 ```java
 List<CustomerListItem> items =
@@ -187,7 +187,7 @@ for (CustomerListItem item : items) {
 }
 ```
 
-Giả sử dữ liệu có:
+Suppose the data contains:
 
 | id | firstName | lastName | email | active |
 |---|---|---|---|---|
@@ -195,24 +195,24 @@ Giả sử dữ liệu có:
 | 12 | Bình | Trần | binh@example.test | false |
 | 13 | Chi | Lê | chi@example.test | true |
 
-Kết quả chỉ chứa khách hàng 11 và 13 vì điều kiện `active = true`. Thứ tự cụ thể của chuỗi do quy tắc so sánh của database quyết định; phần `id` giúp phân biệt khi các khóa tên bằng nhau.
+The result contains only customers 11 and 13 because of the `active = true` criterion. The exact string collation order is determined by the database's collation rules; the `id` tie-breaker distinguishes rows when name keys are equal.
 
-Trên mỗi phần tử, bên gọi đọc được các accessor đã khai báo. Hình dạng API này không cung cấp `getEmail()`.
+On each element, the caller can read the declared accessors. This API shape does not expose `getEmail()`.
 
-## 4. Proxy và dữ liệu đầu vào của projection
+## 4. Proxy and projection input data
 
-Interface không cần một lớp `CustomerListItemImpl` do ứng dụng tự viết cho đường projection chuẩn. Framework tạo proxy tại runtime và xử lý lời gọi accessor dựa trên dữ liệu kết quả.
+An interface does not need a hand-written `CustomerListItemImpl` class for the standard projection path. The framework creates a proxy at runtime and handles accessor calls backed by the result data.
 
-Có thể hình dung hợp đồng ở mức khái niệm:
+You can visualize the contract conceptually:
 
 ```text
-Customer có các property được ánh xạ
+Customer has mapped properties
              |
              v
-Query lấy dữ liệu theo kiểu trả về và khả năng store
+Query fetches data based on return type and store capability
              |
              v
-Proxy triển khai CustomerListItem
+Proxy implements CustomerListItem
              |
              +-- getId()        -> id
              +-- getFirstName() -> firstName
@@ -220,13 +220,13 @@ Proxy triển khai CustomerListItem
              +-- isActive()     -> active
 ```
 
-Không nên suy từ sơ đồ rằng mọi store đều tải một entity hoàn chỉnh rồi mới bọc proxy. Ví dụ, Spring Data JPA thường sử dụng kết quả `Tuple` để tạo interface proxy. Cách lấy dữ liệu thực tế cần xem theo loại query và provider. Xem [Spring Data JPA — Using Projections with JPA](https://docs.spring.io/spring-data/jpa/reference/repositories/projections.html#projections.jpa).
+Do not infer from this diagram that every store loads a complete entity before wrapping it in a proxy. For example, Spring Data JPA often uses a `Tuple` result to back interface proxies. Actual data retrieval depends on the query type and provider. See [Spring Data JPA — Using Projections with JPA](https://docs.spring.io/spring-data/jpa/reference/repositories/projections.html#projections.jpa).
 
-Đối với người viết repository, điều cần giữ nhất quán là mỗi accessor phải có nguồn giá trị rõ ràng. Interface không phải nơi framework tự đoán tên khác, tự tính công thức hoặc tự tạo property còn thiếu.
+For repository authors, the consistent rule to uphold is that every accessor must have an explicit value source. An interface is not a place where the framework guesses alternative names, infers formulas, or synthesizes missing properties.
 
-### 4.1. Một accessor sai không tự trở thành phép tính
+### 4.1. A wrong accessor does not automatically become a computation
 
-Ví dụ:
+For example:
 
 ```java
 public interface BrokenCustomerView {
@@ -237,21 +237,21 @@ public interface BrokenCustomerView {
 }
 ```
 
-Nếu `Customer` không có property `fullName`, framework không tự ghép `firstName` với `lastName`.
+If `Customer` does not have a `fullName` property, the framework does not automatically concatenate `firstName` and `lastName`.
 
-Đây là một hợp đồng chưa được ánh xạ đúng. Không nên coi việc viết thêm getter là đã khai báo một open projection hợp lệ. Lỗi có thể xuất hiện khi tạo query, xử lý kết quả hoặc gọi accessor, tùy đường thực thi; không dựa vào một kiểu ngoại lệ duy nhất để nhận diện mọi trường hợp.
+This is an improperly mapped contract. Writing an extra getter should not be mistaken for declaring a valid open projection. Errors may occur during query creation, result processing, or accessor invocation depending on the execution path; do not rely on a single exception type to detect every case.
 
-### 4.2. Metadata không thay thế việc xác minh query
+### 4.2. Metadata does not replace query verification
 
-API `ProjectionInformation` mô tả các property đầu vào và cho biết việc cung cấp chúng có đủ để tạo proxy hoạt động hay không. Xem [ProjectionInformation](https://docs.spring.io/spring-data/relational/reference/data-commons/api/java/org/springframework/data/projection/ProjectionInformation.html).
+The `ProjectionInformation` API describes input properties and indicates whether supplying them is sufficient for the proxy to function. See [ProjectionInformation](https://docs.spring.io/spring-data/relational/reference/data-commons/api/java/org/springframework/data/projection/ProjectionInformation.html).
 
-Thông tin projection cần được đặt cạnh metadata của domain và kết quả query. Chỉ nhìn danh sách getter của interface chưa xác minh được rằng database, alias hoặc nguồn object thật sự cung cấp đúng các giá trị đó.
+Projection metadata needs to be checked alongside domain metadata and query results. Looking at an interface's getter list alone does not verify that the database, aliases, or source objects actually provide those exact values.
 
-## 5. Thêm hành vi tính toán mà vẫn giữ đầu vào rõ ràng
+## 5. Adding computed behavior while keeping inputs explicit
 
-### 5.1. Default method dựa trên accessor đã có
+### 5.1. Default methods based on existing accessors
 
-Có thể tạo nhãn hiển thị từ các giá trị đã khai báo:
+You can build a display label from already declared values:
 
 ```java
 public interface CustomerNameView {
@@ -269,19 +269,19 @@ public interface CustomerNameView {
 }
 ```
 
-`getDisplayName()` có thân phương thức Java và chỉ sử dụng hai accessor đầu vào. Nó không yêu cầu thêm property lưu trữ `displayName`.
+`getDisplayName()` has a Java method body and uses only the two input accessors. It does not require adding a persisted `displayName` property.
 
-Đối với cách này, tập dữ liệu cần để tính nhãn vẫn là `firstName` và `lastName`. Quy tắc đặt họ trước tên là lựa chọn hiển thị của ví dụ, không phải quy tắc chung cho mọi người dùng.
+With this approach, the data set needed to compute the label remains `firstName` and `lastName`. Putting the last name before the first name is an example display choice, not a universal rule for all users.
 
-### 5.2. Phân biệt với @Value
+### 5.2. Distinguishing from `@Value`
 
-Nếu sử dụng `@Value` cùng SpEL để đọc target hoặc gọi bean, đó là cơ chế open projection. Framework không thể áp dụng cách tối ưu dựa trên tập property đóng như trước, vì biểu thức có thể truy cập thêm dữ liệu. Tài liệu cũng đưa default method như một lựa chọn cho phép tính chỉ dựa trên accessor đã khai báo. Xem [JPA — Open Projections](https://docs.spring.io/spring-data/jpa/reference/repositories/projections.html#projections.interfaces.open).
+If you use `@Value` with SpEL to read the target or invoke beans, that is an open projection mechanism. The framework cannot apply the same closed-property-set optimization as before, because the expression may access additional data. The documentation also presents default methods as an option for computations relying solely on declared accessors. See [JPA — Open Projections](https://docs.spring.io/spring-data/jpa/reference/repositories/projections.html#projections.interfaces.open).
 
-Với bài toán chỉ ghép hai trường tên, default method giữ quan hệ phụ thuộc dữ liệu dễ quan sát. Các phép tính có truy vấn, tác động phụ hoặc cần ngữ cảnh nghiệp vụ phức tạp nên được tổ chức ở nơi phù hợp hơn trong ứng dụng.
+For simply combining two name fields, a default method keeps data dependencies easy to trace. Computations involving queries, side effects, or complex business context should be organized elsewhere in the application.
 
-## 6. Null và nullable wrapper
+## 6. Nulls and nullable wrappers
 
-Nếu property có thể null, projection có thể dùng `Optional` tại getter:
+If a property can be null, a projection can use `Optional` on the getter:
 
 ```java
 import java.util.Optional;
@@ -294,34 +294,34 @@ public interface CustomerContactView {
 }
 ```
 
-Property được đọc vẫn là `email`; không cần sửa entity thành `Optional<String> email` chỉ để có kiểu trả về này. Khi backing value có giá trị, wrapper chứa giá trị đó; khi backing value null, wrapper rỗng. Xem [Commons — Nullable Wrappers](https://docs.spring.io/spring-data/commons/reference/repositories/projections.html#projections.interfaces.nullable-wrappers).
+The underlying property read is still `email`; there is no need to change the entity to `Optional<String> email` just to expose this return type. When the backing value is present, the wrapper holds it; when the backing value is null, the wrapper is empty. See [Commons — Nullable Wrappers](https://docs.spring.io/spring-data/commons/reference/repositories/projections.html#projections.interfaces.nullable-wrappers).
 
-Cần phân biệt hai tầng rỗng:
+Distinguish between the two levels of emptiness:
 
 ```java
 Optional<CustomerContactView> customer =
         repository.findContactById(id);
 ```
 
-Giả sử repository đã khai báo query method `findContactById` trả đúng kiểu trên:
+Assuming the repository declares the query method `findContactById` returning that exact type:
 
-| Tình huống | Biểu diễn |
+| Scenario | Representation |
 |---|---|
-| Không tìm thấy khách hàng | `Optional<CustomerContactView>` bên ngoài rỗng |
-| Tìm thấy khách hàng, email null | Projection tồn tại, `getEmail()` rỗng |
-| Tìm thấy khách hàng, email có giá trị | Cả projection và email đều có giá trị |
+| Customer not found | Outer `Optional<CustomerContactView>` is empty |
+| Customer found, email is null | Projection is present, `getEmail()` is empty |
+| Customer found, email has a value | Both projection and email have values |
 
-Đây là hai thông tin khác nhau. Một khách hàng không có email không đồng nghĩa với việc không có khách hàng.
+These are two distinct pieces of information. A customer having no email is not the same as the customer not existing.
 
-Nullable wrapper cũng không nên được dùng để che một getter sai tên. Nếu `getEmai()` yêu cầu property `emai` không tồn tại, phải sửa mapping thay vì diễn giải giá trị thiếu thành “khách hàng chưa nhập email”.
+A nullable wrapper should also never be used to mask a misspelled getter. If `getEmai()` asks for a nonexistent `emai` property, fix the mapping instead of interpreting a missing value as "the customer has not entered an email."
 
-## 7. Nested accessor và alias: hai biên cần chú ý
+## 7. Nested accessors and aliases: two boundaries to watch
 
-### 7.1. Lồng projection theo cấu trúc thuộc tính
+### 7.1. Nesting projections according to property structure
 
-Giả sử mở rộng mô hình với `Customer.address`, trong đó `Address` có property `city`. Đây là phần mở rộng ngoài entity tối thiểu ở phần 3.
+Suppose we extend the model with `Customer.address`, where `Address` has a `city` property. This extends beyond the minimal entity in section 3.
 
-Một hình dạng đọc phù hợp là:
+An appropriate read shape is:
 
 ```java
 public interface CustomerLocationView {
@@ -336,20 +336,20 @@ public interface CustomerLocationView {
 }
 ```
 
-Mỗi cấp khớp với property tại cấp đó:
+Each level matches the property at that level:
 
 ```text
 CustomerLocationView.getAddress() -> Customer.address
 AddressView.getCity()            -> Address.city
 ```
 
-Không tự đổi sang `getAddressCity()` nếu domain không có property `addressCity` và query không cung cấp một kết quả được ánh xạ rõ. Quy tắc phân tích đường thuộc tính trong tên derived query không có nghĩa mọi tên getter ghép lại đều tự hoạt động như cùng một đường query.
+Do not switch to `getAddressCity()` unless the domain has an `addressCity` property or the query explicitly provides a mapped output. Property-path traversal rules in derived query names do not mean any concatenated getter name automatically resolves along the same query path.
 
-Nếu `address` có thể null, bên gọi phải xử lý trường hợp không có đối tượng lồng. Đồng thời, một interface lồng nhỏ không bảo đảm dữ liệu liên quan được tải ít tương ứng.
+If `address` can be null, the caller must handle the absence of the nested object. Also, a small nested interface does not guarantee that related data is loaded correspondingly lightly.
 
-### 7.2. Query khai báo cần các tên đầu ra phù hợp
+### 7.2. Declared queries need matching output names
 
-Với query tự khai báo, cần theo dõi thêm tên của dữ liệu trả về. Ví dụ riêng cho JPA, có thể chọn và đặt alias rõ ràng:
+With explicitly declared queries, you also need to track the names of returned fields. For a JPA-specific example, you can select and alias fields explicitly:
 
 ```java
 import java.util.List;
@@ -357,7 +357,7 @@ import java.util.List;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
-// Phương thức đặt trong CustomerRepository.
+// Method placed in CustomerRepository.
 @Query("""
         select c.id as id,
                c.firstName as firstName,
@@ -371,70 +371,70 @@ List<CustomerListItem> findListItems(
         @Param("active") boolean active);
 ```
 
-Ví dụ dùng Java text block và JPQL. `c.firstName` là property entity; `firstName` sau `as` là tên đầu ra dùng để khớp accessor.
+The example uses a Java text block and JPQL. `c.firstName` is the entity property; `firstName` after `as` is the output alias used to match the accessor.
 
-Với native SQL, phải kiểm tra thêm cách database và driver xử lý alias, cùng khả năng chuyển đổi kiểu của phiên bản đang dùng. Tên cột vật lý không tự thay thế mọi yêu cầu ánh xạ của interface.
+With native SQL, you must also check how the database and driver handle aliases, along with type conversion support in your current version. Physical column names do not automatically satisfy every mapping requirement of an interface.
 
-Đổi alias để có một tên hiển thị khác là thiết kế của query khai báo; nó không thay đổi định nghĩa property trên domain trong derived projection thông thường.
+Changing an alias for a different output name belongs to explicit query design; it does not alter domain property definitions in standard derived projections.
 
-## 8. Projection đóng tạo cơ hội tối ưu, cần kiểm chứng ở store
+## 8. Closed projections create optimization opportunities, verify with the store
 
-Khi biết tập property đầu vào, store có thể giới hạn dữ liệu cần lấy. Với ví dụ danh sách, hình dạng truy vấn mong muốn có thể được minh họa như sau:
+When the input property set is known, the store can restrict the data fetched. For the list example, the intended query shape can be illustrated as follows:
 
 ```sql
--- Minh họa đọc toàn bộ entity:
+-- Illustration of reading the full entity:
 select id, first_name, last_name, email, active
 from customers
 where active = ?;
 
--- Minh họa tập thuộc tính của CustomerListItem:
+-- Illustration of CustomerListItem's property set:
 select id, first_name, last_name, active
 from customers
 where active = ?;
 ```
 
-Đây là SQL minh họa mục tiêu, không phải log truy vấn đã chạy và không phải cam kết về số cột mà mọi provider luôn chọn.
+This is illustrative target SQL, not an executed query log and not a guarantee of the exact columns every provider will always select.
 
-Cần xem cả đường truy vấn:
+Consider the full query path:
 
-| Trường hợp | Điều cần đánh giá |
+| Case | What to evaluate |
 |---|---|
-| Derived query với property đơn giản | Store có giới hạn trường/cột theo projection không |
-| Query khai báo sẵn | Phần `select` và alias có phù hợp không |
-| Nested projection | Có join, tải thêm object hoặc phát sinh truy vấn khác không |
-| Property không được ánh xạ để truy vấn | Metadata và store có biểu đạt được cách đọc không |
-| Trả supertype mà entity đã triển khai | Có đang nhận entity đầy đủ thay vì projection riêng không |
-| Nâng phiên bản hoặc đổi store | Hành vi lấy dữ liệu có còn đúng giả định ban đầu không |
+| Derived query with simple properties | Does the store limit fields/columns to the projection? |
+| Explicitly declared query | Are the `select` clause and aliases aligned? |
+| Nested projection | Does it introduce joins, load additional objects, or trigger extra queries? |
+| Unmapped property for querying | Can metadata and the store express how to read it? |
+| Returning a supertype implemented by the entity | Are you receiving the full entity instead of a dedicated projection? |
+| Upgrading versions or switching stores | Does the fetch behavior still hold under initial assumptions? |
 
-Tài liệu JPA lưu ý rằng projection giới hạn việc chọn ở property cấp trên; nested property dẫn tới join có thể làm toàn bộ nested property được chọn. Vì vậy, cần xem SQL và dữ liệu liên quan khi đánh giá projection lồng. Xem [JPA 3.5 — Derived Queries and Projections](https://docs.spring.io/spring-data/data-jpa/reference/3.5/repositories/projections.html#projections.jpa.queries).
+The JPA documentation notes that projections limit selection on top-level properties; nested properties causing joins may select the entire joined property. Therefore, inspect both the SQL and related data when evaluating nested projections. See [JPA 3.5 — Derived Queries and Projections](https://docs.spring.io/spring-data/data-jpa/reference/3.5/repositories/projections.html#projections.jpa.queries).
 
-Ngoài việc giảm dữ liệu đọc, projection giúp hình dạng trả về phù hợp với nhu cầu của bên gọi. Tuy vậy, nó không thay thế điều kiện tenant, phân quyền hay quy tắc bảo vệ dữ liệu ở tầng truy vấn và service.
+Beyond reducing data read, projections align the return shape with caller needs. Still, they do not replace tenant isolation, authorization, or data-protection rules at the query and service layers.
 
-## 9. Tình huống thực hành khi đưa vào dự án
+## 9. Practice scenarios when adopting in a project
 
-Các tình huống dưới đây giúp xác định một projection đang khớp đúng property, thay vì chỉ trông hợp lý trong mã nguồn.
+The scenarios below help verify that a projection genuinely matches properties, rather than merely looking plausible in source code.
 
-| Tình huống | Điều cần quan sát |
+| Scenario | What to observe |
 |---|---|
-| Truy vấn khách hàng hoạt động | Mỗi phần tử trả đúng `id`, `firstName`, `lastName`, `active` |
-| Đổi getter thành `getFirstname()` | Phát hiện khác biệt tên property, không coi là tên tương đương |
-| Cột là `first_name`, property là `firstName` | Getter vẫn dùng tên property Java |
-| Không có kết quả trong truy vấn danh sách | Nhận danh sách rỗng theo hợp đồng repository |
-| Query đơn theo ID không tìm thấy | `Optional` ngoài rỗng |
-| Email null trên một khách hàng tồn tại | `Optional` của getter rỗng |
-| Default method tạo nhãn | Chỉ phụ thuộc accessor đã công bố và xử lý null đúng quy tắc |
-| Query JPQL có alias | Mỗi accessor đọc đúng giá trị từ tên đầu ra tương ứng |
-| Bổ sung projection lồng | Kiểm tra cả giá trị null, join và số truy vấn |
-| Quan sát truy vấn của store | Xác minh dữ liệu được lấy phù hợp với kỳ vọng tối ưu |
+| Query active customers | Each element returns the right `id`, `firstName`, `lastName`, `active` |
+| Change getter to `getFirstname()` | Detect property name mismatch; do not treat as equivalent |
+| Column is `first_name`, property is `firstName` | Getter still uses the Java property name |
+| No results in list query | Receive an empty list per the repository contract |
+| Single query by ID not found | Outer `Optional` is empty |
+| Null email on an existing customer | Getter's `Optional` is empty |
+| Default method building a label | Depends only on declared accessors and handles null properly |
+| JPQL query with aliases | Each accessor reads the right value from its matching output alias |
+| Add nested projection | Check null values, joins, and query count |
+| Observe store queries | Verify fetched data matches optimization expectations |
 
-Các kết quả cụ thể phải được kiểm chứng trong ứng dụng đích. Việc Java biên dịch được interface không xác nhận mapping runtime, mức tải dữ liệu hay tính đúng của alias.
+Concrete outcomes must be verified in the target application. The fact that Java compiles an interface does not confirm runtime mapping, fetch volume, or alias correctness.
 
-Khi cần đổi tên thuộc tính domain, hãy xem projection như một phần của hợp đồng cần cập nhật cùng repository và query khai báo. Một getter cũ còn sót lại có thể khiến luồng đọc thất bại dù entity đã được refactor thành công.
+When renaming a domain property, treat projections as part of the contract that must be updated alongside repositories and declared queries. A leftover old getter can break a read flow even when the entity itself was refactored cleanly.
 
-## 10. Tiêu chí của một projection đóng rõ ràng
+## 10. Criteria for a clear closed projection
 
-Một projection đóng tốt bắt đầu từ nhu cầu đọc cụ thể và một bảng ánh xạ ngắn giữa accessor với property domain. Các getter có tên nhất quán, kiểu trả về phù hợp và quy tắc null dễ hiểu.
+A well-designed closed projection starts from a specific read need and a short mapping table between accessors and domain properties. Getters have consistent names, appropriate return types, and clear null semantics.
 
-Ví dụ `CustomerListItem` yêu cầu bốn property phục vụ danh sách; `CustomerContactView` yêu cầu thông tin liên hệ; `CustomerNameView` tạo nhãn từ hai property tên. Mỗi kiểu có phạm vi đọc riêng, giúp repository thể hiện rõ dữ liệu mà bên gọi cần.
+In our examples, `CustomerListItem` requests four properties for listing; `CustomerContactView` requests contact info; `CustomerNameView` builds a label from two name properties. Each type has its own read scope, making the repository state clearly what data the caller needs.
 
-Khi triển khai, cần xác định được ba điều: accessor lấy giá trị từ đâu, query trả đúng tập dữ liệu nào và store có tối ưu theo tập thuộc tính đó hay không. Đây là cơ sở để dùng interface projection có chủ đích trong Spring Data Commons.
+During implementation, verify three things: where each accessor gets its value, which exact dataset the query returns, and whether the store optimizes for that property set. This forms the basis for purposeful use of interface projections in Spring Data Commons.

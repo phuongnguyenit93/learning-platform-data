@@ -1,22 +1,22 @@
-# Phân biệt member được ghi với memberOf do máy chủ cung cấp
+# Distinguishing Written member from Server-Provided memberOf
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **`member` trên entry nhóm** với **`memberOf` trên entry người dùng hoặc nhóm thành viên**.
-2. Giải thích quan hệ **forward link** (nhóm → thành viên) và **backlink** (thành viên → nhóm), đồng thời xác định phía nào thường được ứng dụng ghi.
-3. Hiểu vì sao `member` được định nghĩa trong schema chuẩn của `groupOfNames` nhưng `memberOf` **không mặc định tồn tại ở mọi LDAP server**.
-4. Phân tích cách **OpenLDAP memberof overlay** và **Active Directory** duy trì quan hệ ngược, bao gồm ngoại lệ primary group.
-5. Sử dụng `LdapTemplate` và `LdapQueryBuilder` để tìm nhóm trực tiếp qua `member=fullUserDn` và đọc `memberOf` nếu server hỗ trợ.
-6. Thêm/xóa một giá trị `member` của group bằng LDAP Modify thay vì cố ghi `memberOf` lên user.
-7. Xây dựng kiểm thử và quy trình đối soát khi hai hướng không nhất quán do ACL, schema, rename/move, replication hoặc bộ nhớ đệm.
+1. Distinguish **`member` on a group entry** from **`memberOf` on a user entry or member group**.
+2. Explain **forward links** (group → member) and **backlinks** (member → group), and identify which side applications normally write to.
+3. Understand why `member` is defined in the standard `groupOfNames` schema while `memberOf` **does not exist by default on every LDAP server**.
+4. Analyze how the **OpenLDAP memberof overlay** and **Active Directory** maintain reverse relationships, including the primary group exception.
+5. Use `LdapTemplate` and `LdapQueryBuilder` to find direct groups via `member=fullUserDn` and read `memberOf` if the server supports it.
+6. Add/remove a `member` value on a group using LDAP Modify instead of attempting to write `memberOf` onto a user.
+7. Design tests and reconciliation workflows when the two directions diverge due to ACLs, schema, rename/move, replication, or caching.
 
-Bài thuộc chương **Người dùng và nhóm** của module `SPRING_DATA_LDAP`. Ứng dụng Java làm việc với dịch vụ thư mục LDAP qua Spring Data LDAP repository và ánh xạ entry phân cấp thành object; việc tra cứu nhóm còn phụ thuộc DN, `objectClass`, schema, `LdapTemplate`, thao tác CRUD, LDAP filter an toàn, TLS, ACL và kiểm thử trên directory.
+This lesson belongs to the **Users and Groups** chapter of the `SPRING_DATA_LDAP` module. Java applications interact with LDAP directory services through Spring Data LDAP repositories and hierarchical entry-to-object mapping; group lookup also depends on DNs, `objectClass`, schema, `LdapTemplate`, CRUD operations, safe LDAP filters, TLS, ACLs, and testing against a directory.
 
-## 1. Một quan hệ thành viên, hai hướng quan sát
+## 1. One Membership Relationship, Two Perspectives
 
-Giả sử có người dùng An và nhóm developers:
+Suppose we have user An and group developers:
 
 ```text
 dc=example,dc=org
@@ -26,7 +26,7 @@ dc=example,dc=org
     └── cn=developers
 ```
 
-Ở **entry nhóm**, dữ liệu thành viên được lưu:
+On the **group entry**, membership data is stored:
 
 ```ldif
 dn: cn=developers,ou=groups,dc=example,dc=org
@@ -36,44 +36,44 @@ cn: developers
 member: uid=an.nguyen,ou=people,dc=example,dc=org
 ```
 
-Trên **entry người dùng**, một số server cung cấp thêm giá trị:
+On the **user entry**, some servers provide an additional value:
 
 ```text
 dn: uid=an.nguyen,ou=people,dc=example,dc=org
 memberOf: cn=developers,ou=groups,dc=example,dc=org
 ```
 
-**Không nên hiểu rằng ứng dụng phải ghi cả hai dòng để duy trì membership.** Phần dữ liệu được quản lý trực tiếp thường là `member` ở group, còn `memberOf` là góc nhìn ngược được server/plugin duy trì hoặc tính toán.
+**Do not assume the application must write both lines to maintain membership.** The data managed directly is typically `member` on the group, whereas `memberOf` is a reverse view maintained or computed by the server/plugin.
 
 ```mermaid
 flowchart LR
-    W["Ứng dụng quản lý nhóm"] -->|"Modify member"| G["Group: cn=developers"]
-    G -->|"member = DN của An"| U["User: uid=an.nguyen"]
-    U -.->|"memberOf = DN developers nếu hỗ trợ"| G
-    S["Directory server / overlay"] -.->|"Duy trì reverse membership"| U
+    W["Group management app"] -->|"Modify member"| G["Group: cn=developers"]
+    G -->|"member = An's DN"| U["User: uid=an.nguyen"]
+    U -.->|"memberOf = developers DN if supported"| G
+    S["Directory server / overlay"] -.->|"Maintains reverse membership"| U
 ```
 
-### 1.1. Bảng so sánh
+### 1.1. Comparison Table
 
-| Đặc tính | `member` | `memberOf` |
+| Property | `member` | `memberOf` |
 | --- | --- | --- |
-| Entry thường chứa | **Group entry** | **User entry** hoặc group đang là thành viên của group khác |
-| Giá trị | DN của thành viên | DN của group chứa thành viên |
-| Chiều quan hệ | Group → member | Member → group |
-| Định nghĩa chuẩn | RFC 4519: `member`, `groupOfNames` | Không phải feature có thể giả định cho mọi directory |
-| Phía thường thực hiện ghi | Client sửa forward attribute của group | Thường do server/overlay duy trì, có thể chỉ đọc |
-| Có chứa tất cả nhóm gián tiếp? | Không tự mở rộng | Thường không; phụ thuộc directory |
-| Chịu ảnh hưởng ACL? | Có | Có |
-| Chịu ảnh hưởng rename/move? | DN tham chiếu có thể thay đổi | Phụ thuộc cơ chế link/refint và replication |
-| Được trả về khi search mặc định? | Nếu quyền và returned attributes cho phép | Có thể cần yêu cầu tường minh |
+| Entry typically holding it | **Group entry** | **User entry** or a group that is a member of another group |
+| Value | DN of the member | DN of the group containing the member |
+| Relationship direction | Group → member | Member → group |
+| Standard definition | RFC 4519: `member`, `groupOfNames` | Not a feature you can assume on every directory |
+| Side normally written | Client updates the group's forward attribute | Usually server/overlay-maintained, often read-only |
+| Includes all indirect groups? | Does not expand automatically | Usually not; depends on directory |
+| Affected by ACLs? | Yes | Yes |
+| Affected by rename/move? | Referenced DN can change | Depends on link/refint mechanisms and replication |
+| Returned in default searches? | If permissions and requested attributes allow | May need to be explicitly requested |
 
-**Quy tắc thực hành:** Muốn thêm An vào developers, thường phải sửa `member` của **developers**. Đừng ghi `memberOf=developers` vào user An rồi mặc định server sẽ tự cập nhật group.
+**Practical rule:** To add An to developers, you normally modify `member` on **developers**. Do not write `memberOf=developers` onto user An expecting the server to update the group automatically.
 
-## 2. `member`: forward link lưu trên group entry
+## 2. `member`: Forward Link Stored on the Group Entry
 
-RFC 4519 định nghĩa `member` là **attribute đa trị chứa DN** của những đối tượng trong danh sách hoặc nhóm. Với `groupOfNames`, hai attribute `cn` và `member` là bắt buộc.
+RFC 4519 defines `member` as a **multi-valued attribute holding DNs** of objects in a list or group. For `groupOfNames`, both `cn` and `member` are required attributes.
 
-Ví dụ:
+Example:
 
 ```ldif
 dn: uid=an.nguyen,ou=people,dc=example,dc=org
@@ -102,75 +102,75 @@ member: uid=an.nguyen,ou=people,dc=example,dc=org
 member: uid=lan.tran,ou=people,dc=example,dc=org
 ```
 
-Những điều quan trọng:
+Key points:
 
-- `member` là **một attribute có nhiều giá trị**, không phải hai entry con tên member.
-- Mỗi giá trị là **DN đầy đủ** của thành viên, có thể là user hoặc một group khác.
-- Các giá trị **không có thứ tự nghiệp vụ**.
-- Việc so sánh DN phụ thuộc syntax/matching rule của LDAP, không phải chỉ `String.equals(...)` trong Java.
-- Khi thêm/xóa một thành viên, dùng LDAP Modify **ADD/DELETE một giá trị** trên group; tránh thay toàn bộ danh sách.
-- Vì `groupOfNames.member` bắt buộc, xóa giá trị cuối có thể bị server từ chối vì vi phạm schema.
+- `member` is **one multi-valued attribute**, not two child entries named member.
+- Each value is the **full DN** of a member, which can be a user or another group.
+- Values have **no business ordering**.
+- DN comparisons depend on LDAP syntax/matching rules, not just `String.equals(...)` in Java.
+- When adding/removing one member, use LDAP Modify **ADD/DELETE for a single value** on the group; avoid replacing the entire list.
+- Because `groupOfNames.member` is required, removing the last value can be rejected by the server as a schema violation.
 
-### 2.1. Truy vấn nhóm trực tiếp
+### 2.1. Querying Direct Groups
 
-Với full DN của An:
+Given An's full DN:
 
 ```text
 uid=an.nguyen,ou=people,dc=example,dc=org
 ```
 
-LDAP filter cho nhóm trực tiếp có thể là:
+An LDAP filter for direct groups can be:
 
 ```text
 (&(objectClass=groupOfNames)(member=uid=an.nguyen,ou=people,dc=example,dc=org))
 ```
 
-Filter này thực hiện tìm **group entry có member chứa full user DN**; không đọc `memberOf` trên user. Chuỗi:
+This filter searches for **group entries whose `member` contains the full user DN**; it does not read `memberOf` on the user. The filter:
 
 ```text
 (member=an.nguyen)
 ```
 
-thường không khớp schema `groupOfNames` vì `member` mong DN, không phải username trần.
+typically does not match the `groupOfNames` schema because `member` expects a DN, not a bare username.
 
-### 2.2. Nguồn sự thật là gì?
+### 2.2. What Is the Source of Truth?
 
-Trong nhiều directory sử dụng `groupOfNames`, forward `member` là **dữ liệu membership mà client/quản trị viên sửa**. Tuy nhiên, từ “nguồn sự thật” phải được hiểu trong đúng phạm vi:
+In many directories using `groupOfNames`, forward `member` is the **membership data edited by clients/administrators**. However, the phrase "source of truth" must be understood in context:
 
-- Một hệ thống khác có thể quản lý group qua API riêng rồi đồng bộ LDAP.
-- Một server có thể dùng nhóm động theo filter, không lưu từng `member`.
-- Một số group dùng `uniqueMember` hoặc `memberUid`, không dùng `member`.
-- ACL có thể không cho client đọc được tất cả forward values.
+- Another upstream system may manage groups via its own API and sync to LDAP.
+- A server may use dynamic filter-based groups rather than storing individual `member` values.
+- Some groups use `uniqueMember` or `memberUid` instead of `member`.
+- ACLs may prevent a client from reading all forward values.
 
-Do đó, không tuyên bố mọi directory hoặc mọi mô hình nhóm đều lấy `member` làm nguồn membership duy nhất.
+Therefore, never claim every directory or every group model treats `member` as the sole source of membership.
 
-## 3. `memberOf`: backlink do máy chủ cung cấp
+## 3. `memberOf`: Server-Provided Backlink
 
-`memberOf` mô tả **những nhóm mà entry này thuộc về**. Nó thuận tiện cho truy vấn “user An thuộc những group nào?” vì client có thể đọc trên user thay vì search tất cả group entries.
+`memberOf` describes **the groups to which this entry belongs**. It is convenient for the query "which groups does user An belong to?" because a client can read the user entry instead of searching all group entries.
 
-Nhưng cần phân biệt:
+However, distinguish four things:
 
-- **Dữ liệu có mặt:** server đang cung cấp `memberOf` theo schema/plugin hiện hành.
-- **Dữ liệu được cập nhật:** thay đổi `member` có được phản ánh sang `memberOf` hay không.
-- **Dữ liệu đủ nghĩa:** thuộc tính có bao gồm primary group, nested groups hay các loại nhóm khác không.
-- **Dữ liệu client được phép thấy:** ACL có thể hạn chế đọc hoặc tìm kiếm.
+- **Presence:** whether the server provides `memberOf` under its active schema/plugins.
+- **Freshness:** whether updates to `member` have been reflected in `memberOf`.
+- **Completeness:** whether the attribute covers primary groups, nested groups, or other group types.
+- **Visibility:** ACLs may restrict reading or searching it.
 
-### 3.1. Vì sao không thấy memberOf?
+### 3.1. Why Might memberOf Be Missing?
 
-Một truy vấn user không trả `memberOf` có thể do:
+A user query not returning `memberOf` can happen because:
 
-1. Server không triển khai attribute backlink này.
-2. OpenLDAP chưa bật **memberof overlay**, hoặc overlay chưa theo dõi đúng loại group.
-3. Attribute thuộc loại **operational attribute**, không được trả khi chỉ yêu cầu user attributes mặc định.
-4. Tài khoản bind không có quyền đọc `memberOf`.
-5. User chỉ có **primary group** trong Active Directory.
-6. Membership nằm trong `posixGroup.memberUid` hoặc một schema khác.
-7. Dữ liệu đang đồng bộ giữa các replica hoặc backlink chưa được cập nhật.
-8. User thực sự không thuộc nhóm nào theo mô hình đang được tra cứu.
+1. The server does not implement this backlink attribute.
+2. OpenLDAP has not enabled the **memberof overlay**, or the overlay does not track that group type.
+3. The attribute is an **operational attribute**, omitted when only default user attributes are requested.
+4. The bind account lacks read permission for `memberOf`.
+5. The user only has a **primary group** in Active Directory.
+6. Membership lives in `posixGroup.memberUid` or another schema.
+7. Data is still replicating between replicas or the backlink has not updated yet.
+8. The user genuinely belongs to no groups under the queried model.
 
-**`memberOf` vắng mặt không đồng nghĩa chắc chắn user không thuộc nhóm.**
+**An absent `memberOf` does not conclusively mean the user belongs to no groups.**
 
-### 3.2. Quy trình ghi và đọc hai chiều
+### 3.2. Bidirectional Write and Read Flow
 
 ```mermaid
 sequenceDiagram
@@ -178,21 +178,21 @@ sequenceDiagram
     participant Group as Group entry
     participant Server as Server / overlay
     participant User as User entry
-    App->>Group: Modify ADD member = DN An
+    App->>Group: Modify ADD member = An's DN
     Group-->>App: LDAP Modify result
-    Server->>User: Duy trì/cung cấp memberOf nếu hỗ trợ
+    Server->>User: Maintain/provide memberOf if supported
     App->>User: Search / lookup memberOf
-    User-->>App: Các group DN có thể đọc được
+    User-->>App: Readable group DNs
 ```
 
-Sơ đồ diễn đạt quan hệ logic, **không cam kết** mọi server cập nhật backlink trước khi trả ModifyResponse. Một số triển khai có thể tính liên kết khi đọc, dùng cơ chế nội bộ hoặc có độ trễ đồng bộ.
+The diagram illustrates the logical relationship and **does not guarantee** every server updates the backlink before returning `ModifyResponse`. Some implementations compute links at read time, use internal mechanisms, or exhibit synchronization lag.
 
-### 3.3. Tại sao không ghi trực tiếp memberOf?
+### 3.3. Why Not Write memberOf Directly?
 
-`memberOf` có thể là **operational attribute**, **backlink system-only** hoặc attribute không tồn tại trong schema hiện tại. Một lệnh ghi lên user như sau thường là sai cách:
+`memberOf` can be an **operational attribute**, a **system-only backlink**, or absent from the active schema. A write targeting the user such as the following is usually wrong:
 
 ```java
-// KHÔNG NÊN: cố ghi backlink trực tiếp lên user.
+// DO NOT DO THIS: attempting to write the backlink directly onto a user.
 ModificationItem wrong = new ModificationItem(
     DirContext.ADD_ATTRIBUTE,
     new BasicAttribute(
@@ -202,35 +202,35 @@ ModificationItem wrong = new ModificationItem(
 );
 ```
 
-Server có thể từ chối vì quyền, schema, chỉ-đọc hoặc chính sách nội bộ. Nếu một server cho phép ghi một trường tên tương tự, **vẫn không bảo đảm** group membership thực sự đã thay đổi.
+The server may reject it due to permissions, schema, read-only rules, or internal policies. Even if a server permits writing a similarly named field, **there is still no guarantee** group membership actually changed.
 
-Muốn quản lý membership, hãy tìm **forward attribute được server hỗ trợ** hoặc API quản trị nhóm chính thức của sản phẩm.
+To manage membership, target the **forward attribute supported by the server** or the product's official group administration API.
 
-## 4. OpenLDAP: memberof overlay là tính năng tùy cấu hình
+## 4. OpenLDAP: The memberof Overlay Is a Configurable Feature
 
-Trong OpenLDAP, chỉ có `groupOfNames.member` **không mặc định bảo đảm** user có `memberOf`. OpenLDAP có **memberof overlay** để duy trì chiều ngược.
+In OpenLDAP, merely having `groupOfNames.member` **does not by default guarantee** users will have `memberOf`. OpenLDAP provides the **memberof overlay** to maintain the reverse direction.
 
-Theo tài liệu OpenLDAP Administrator's Guide, mặc định overlay này thường theo dõi:
+According to the OpenLDAP Administrator's Guide, by default this overlay typically tracks:
 
 - Group object class `groupOfNames`.
 - Forward membership attribute `member`.
-- Reverse membership attribute `memberOf` trên entry thành viên.
+- Reverse membership attribute `memberOf` on member entries.
 
-Các lựa chọn có thể thay đổi theo phiên bản/cấu hình, vì vậy cần kiểm tra directory đang vận hành.
+Options vary by version and configuration, so inspect the running directory.
 
-### 4.1. Trước và sau khi có overlay phù hợp
+### 4.1. Before and After Enabling the Right Overlay
 
-Nếu không có overlay:
+Without the overlay:
 
 ```text
 Group developers:
   member = uid=an.nguyen,ou=people,dc=example,dc=org
 
 User An:
-  memberOf = [không được server công bố]
+  memberOf = [not published by server]
 ```
 
-Khi overlay hoạt động và đã xử lý quan hệ:
+Once the overlay is active and has processed the relationship:
 
 ```text
 Group developers:
@@ -240,20 +240,20 @@ User An:
   memberOf = cn=developers,ou=groups,dc=example,dc=org
 ```
 
-**Lưu ý:** Bật overlay sau khi có nhiều group từ trước có thể cần quy trình backfill/rebuild tương ứng. Không giả định overlay tự quét lại toàn bộ dữ liệu quá khứ ngay lập tức, và không tự thay đổi cấu hình production để thử bài.
+**Note:** Enabling the overlay after groups already exist may require a corresponding backfill/rebuild procedure. Do not assume the overlay immediately rescans all historical data, and never modify production server configurations just to test this.
 
-### 4.2. memberof và refint có nhiệm vụ khác nhau
+### 4.2. memberof and refint Serve Different Purposes
 
-| Cơ chế OpenLDAP | Vấn đề giải quyết |
+| OpenLDAP mechanism | Problem it solves |
 | --- | --- |
-| **memberof overlay** | Duy trì `memberOf` khi forward group membership thay đổi |
-| **refint (referential integrity) overlay** | Xử lý DN references như `member` sau rename/move/delete, theo cấu hình |
+| **memberof overlay** | Maintains `memberOf` when forward group membership changes |
+| **refint (referential integrity) overlay** | Updates DN references such as `member` after rename/move/delete, per configuration |
 
-Một directory có memberof overlay mà **không có refint** phù hợp vẫn có thể gặp group `member` trỏ DN cũ sau user rename. Hai chức năng có liên quan nhưng **không nên đồng nhất**.
+A directory with the memberof overlay **without an appropriate refint configuration** can still end up with group `member` values pointing to stale DNs after a user rename. The two features are related, yet **should not be conflated**.
 
-### 4.3. Operational attribute phải được yêu cầu tường minh
+### 4.3. Operational Attributes Must Be Requested Explicitly
 
-OpenLDAP mô tả `memberOf` do overlay cung cấp là operational attribute. Vì vậy hãy thử yêu cầu trực tiếp:
+OpenLDAP exposes the `memberOf` attribute provided by the overlay as an operational attribute. Request it explicitly when testing:
 
 ```bash
 ldapsearch -LLL -x \
@@ -263,13 +263,13 @@ ldapsearch -LLL -x \
   "(objectClass=*)" dn uid cn memberOf
 ```
 
-Nếu vẫn không thấy, cần kiểm tra **overlay, loại group, ACL, backend và replica**, không chỉ dựa vào việc lệnh không trả thuộc tính.
+If it still does not appear, inspect **overlay config, group types, ACLs, backend, and replicas** rather than relying solely on its absence from output.
 
-## 5. Active Directory: memberOf và ngoại lệ primary group
+## 5. Active Directory: memberOf and the Primary Group Exception
 
-Trong Microsoft Active Directory, `memberOf` là backlink do server quản lý. Nó mô tả DN của các nhóm đối tượng thuộc về, nhưng **không phản ánh primary group của user**.
+In Microsoft Active Directory, `memberOf` is a server-managed backlink. It lists the DNs of groups the object belongs to, yet **does not reflect the user's primary group**.
 
-Ví dụ về **kết quả đọc**, không phải dữ liệu cần import:
+Example of **read output**, not data to import:
 
 ```text
 dn: CN=An Nguyen,OU=People,DC=example,DC=org
@@ -278,49 +278,49 @@ memberOf: CN=Reviewers,OU=Groups,DC=example,DC=org
 primaryGroupID: 513
 ```
 
-`primaryGroupID` chứa RID chỉ đến primary group theo mô hình AD. Ví dụ `513` thường là RID của Domain Users, nhưng muốn xác định group phải xét domain/SID thực tế.
+`primaryGroupID` contains the RID pointing to the primary group in the AD model. For example, `513` is commonly the RID of Domain Users, though identifying the exact group requires inspecting the actual domain/SID.
 
-### 5.1. Primary group không nằm trong memberOf thông thường
+### 5.1. The Primary Group Is Not in Ordinary memberOf
 
-Một user vẫn có **primary group** khi `memberOf` không hiển thị DN của group đó. Vì vậy, chỉ đọc `memberOf` để quyết định “user thuộc tất cả nhóm nào?” có thể trả kết quả **thiếu**.
+A user still has a **primary group** even when `memberOf` does not display that group's DN. Thus, reading only `memberOf` to answer "which groups does this user belong to?" can return an **incomplete** list.
 
-Phân biệt:
+Distinguish:
 
-- `memberOf`: backlink các liên kết group được server công bố.
-- `primaryGroupID`: một quan hệ nhóm chính khác trong AD.
-- `tokenGroups` hoặc cơ chế xử lý SID: có thể liên quan nếu mục đích là lấy tập quyền bảo mật đầy đủ, tùy yêu cầu và quyền đọc.
+- `memberOf`: backlink of group links exposed by the server.
+- `primaryGroupID`: a separate primary-group relationship in AD.
+- `tokenGroups` or SID-resolution mechanisms: may be relevant when computing the full security privilege set, depending on requirements and read permissions.
 
-Đừng suy rằng một danh sách `memberOf` là toàn bộ Windows access token hay toàn bộ các nhóm nested.
+Never assume a `memberOf` list represents the entire Windows access token or all nested groups.
 
-### 5.2. Nhóm lồng nhau và AD-specific matching
+### 5.2. Nested Groups and AD-Specific Matching
 
-Giả sử:
+Suppose:
 
 ```text
-An -> thuộc trực tiếp Developers
-Developers -> thuộc Engineering
-Engineering -> thuộc All-Staff
+An -> directly belongs to Developers
+Developers -> belongs to Engineering
+Engineering -> belongs to All-Staff
 ```
 
-`memberOf` của An thông thường không phải phép trả lời portable cho **toàn bộ transitive closure**. Active Directory có matching rule đặc thù như `1.2.840.113556.1.4.1941` để hỗ trợ một số truy vấn chuỗi liên kết, nhưng **không phải LDAP chuẩn chung** cho tất cả server.
+An's standard `memberOf` is not a portable way to obtain the **full transitive closure**. Active Directory offers specialized matching rules such as `1.2.840.113556.1.4.1941` for chained-link queries, which is **not standard portable LDAP** across all servers.
 
-Nếu ứng dụng cần nested membership, hãy xác định rõ thuật toán/feature và kiểm thử trên server đích, thay vì mặc định mọi group trong đường dẫn xuất hiện trực tiếp trong `memberOf`.
+If the application requires nested membership, explicitly define the algorithm/feature and test it against the target server, rather than assuming every group along the path appears directly in `memberOf`.
 
-### 5.3. Không phải mọi group đều là quyền bảo mật
+### 5.3. Not Every Group Grants Security Permissions
 
-Một group AD có thể là nhóm phân phối hoặc nhóm bảo mật. Một DN xuất hiện trong `memberOf` **không tự động là authority** mà ứng dụng nên tin để cấp quyền.
+An AD group can be a distribution group or a security group. A DN appearing in `memberOf` **is not automatically an authority** the application should trust for granting privileges.
 
-Cần xác định group allowlist, phạm vi, loại group, cách mapping role và chính sách kiểm soát nhóm có đặc quyền.
+Define group allowlists, scope, group types, role mapping rules, and controls over privileged groups.
 
-## 6. Những schema nhóm khác không dùng member theo cùng cách
+## 6. Other Group Schemas That Do Not Use member the Same Way
 
-| Loại group | Attribute forward thường dùng | Giá trị | Tương tác với memberOf |
+| Group type | Typical forward attribute | Value | Interaction with memberOf |
 | --- | --- | --- | --- |
-| `groupOfNames` | `member` | Full DN của user/group | Overlay/backlink có thể theo dõi |
-| `groupOfUniqueNames` | `uniqueMember` | DN và optional UID theo schema | Không tự theo dõi nếu overlay chỉ cấu hình `member` |
-| `posixGroup` | `memberUid` | Username POSIX, không phải DN | Không mặc định sinh `memberOf` |
-| Active Directory group | `member` | DN linked attribute | AD duy trì backlink theo cơ chế riêng |
-| Dynamic group | Filter/rule đặc thù server | Không nhất thiết chứa danh sách DN | Phụ thuộc cách server tính membership |
+| `groupOfNames` | `member` | Full DN of user/group | Overlays/backlinks can track it |
+| `groupOfUniqueNames` | `uniqueMember` | DN and optional UID per schema | Not tracked automatically if overlay only watches `member` |
+| `posixGroup` | `memberUid` | POSIX username, not DN | Does not generate `memberOf` by default |
+| Active Directory group | `member` | Linked DN attribute | AD maintains backlinks via its own mechanism |
+| Dynamic group | Server-specific filter/rule | Does not necessarily store a DN list | Depends on how the server computes membership |
 
 ### 6.1. groupOfUniqueNames
 
@@ -332,7 +332,7 @@ cn: security-review
 uniqueMember: uid=an.nguyen,ou=people,dc=example,dc=org
 ```
 
-`uniqueMember` dùng cú pháp **Name and Optional UID**, không hoàn toàn đồng nhất với `member`. Nếu overlay được cấu hình chỉ theo `member`, group `groupOfUniqueNames` sẽ không được theo dõi như mong đợi.
+`uniqueMember` uses the **Name and Optional UID** syntax and is not identical to `member`. If an overlay is configured to watch only `member`, `groupOfUniqueNames` groups will not be tracked as expected.
 
 ### 6.2. posixGroup
 
@@ -345,11 +345,11 @@ gidNumber: 2201
 memberUid: an.nguyen
 ```
 
-`memberUid` chứa username; một phép search dùng `(member=uid=an.nguyen,ou=people,...)` sẽ không tìm ra nhóm này. Với POSIX còn có primary group theo `gidNumber`, đôi khi **không xuất hiện trong `memberUid`**.
+`memberUid` holds usernames; a search using `(member=uid=an.nguyen,ou=people,...)` will not find this group. POSIX also includes primary group membership via `gidNumber`, which sometimes **does not appear in `memberUid`**.
 
-## 7. Java: tìm nhóm trực tiếp bằng forward member
+## 7. Java: Finding Direct Groups via Forward member
 
-Giả sử Spring Boot đã cấu hình:
+Assume Spring Boot is configured as:
 
 ```yaml
 spring:
@@ -360,9 +360,9 @@ spring:
     password: "${LDAP_BIND_PASSWORD}"
 ```
 
-Với `ContextSource.base` là `dc=example,dc=org`, search base `ou=groups` là **DN tương đối**; giá trị `member` thường là **full DN user**.
+With `ContextSource.base` set to `dc=example,dc=org`, search base `ou=groups` is a **relative DN**; `member` values are normally **full user DNs**.
 
-### 7.1. Service tra theo member=fullUserDn
+### 7.1. Service Querying by member=fullUserDn
 
 ```java
 import java.util.List;
@@ -404,7 +404,7 @@ public final class ForwardGroupLookup {
 }
 ```
 
-Ví dụ gọi trong một method có xử lý `InvalidNameException`:
+Example invocation inside a method handling `InvalidNameException`:
 
 ```java
 import javax.naming.Name;
@@ -414,51 +414,51 @@ Name userFullDn = new LdapName(
     "uid=an.nguyen,ou=people,dc=example,dc=org"
 );
 
-// forwardLookup là instance ForwardGroupLookup đã tạo/inject.
+// forwardLookup is an instantiated/injected ForwardGroupLookup.
 List<String> groups =
     forwardLookup.findDirectGroupNames(userFullDn);
 ```
 
-**Giải thích:**
+**Explanation:**
 
-1. `base("ou=groups")` tìm group trong nhánh tương đối với base DN.
-2. `SearchScope.SUBTREE` bao gồm các OU nhóm con.
-3. `attributes("cn")` yêu cầu chỉ dữ liệu trả về cần thiết.
-4. `objectClass=groupOfNames` tránh trộn một số loại group khác.
-5. `member=userFullDn` là tra thành viên **trực tiếp**, không tự mở rộng nested groups.
-6. `LdapQueryBuilder` escape giá trị filter; không tự nối DN vào filter string.
+1. `base("ou=groups")` searches groups in the branch relative to the base DN.
+2. `SearchScope.SUBTREE` includes child group OUs.
+3. `attributes("cn")` requests only the needed return attribute.
+4. `objectClass=groupOfNames` avoids mixing in other group types.
+5. `member=userFullDn` looks up **direct** membership without automatically expanding nested groups.
+6. `LdapQueryBuilder` escapes filter values; never concatenate DNs directly into filter strings.
 
-Hàm trả `cn` để minh họa. Trong ứng dụng phân quyền thực tế, hai group khác OU có thể cùng `cn`: cần dùng **group DN hoặc stable ID** phù hợp thay vì coi `cn` là khóa toàn cục.
+The method returns `cn` for illustration. In real authorization applications, two groups in different OUs can share the same `cn`: use the **group DN or a stable ID** instead of treating `cn` as a global key.
 
-### 7.2. Đừng tự đoán user DN
+### 7.2. Do Not Guess the User DN
 
-Một user có thể có:
+A user might have:
 
 ```text
 dn: cn=An Nguyen,ou=engineering,ou=people,dc=example,dc=org
 uid: an.nguyen
 ```
 
-Nếu tự dựng `uid=an.nguyen,ou=people,dc=example,dc=org`, query `member` có thể trả rỗng vì DN sai. Hãy **search user để lấy DN thật** hoặc dùng DN đã được kiểm chứng trong authentication context.
+If you fabricate `uid=an.nguyen,ou=people,dc=example,dc=org`, querying `member` can return empty because the DN is wrong. **Search for the user to obtain the real DN** or use the DN verified in the authentication context.
 
-Dùng `LdapNameBuilder`/`Rdn` để xây tên khi naming convention được bảo đảm; không nối chuỗi RDN từ raw input có dấu phẩy/dấu cộng rồi coi là DN an toàn.
+Use `LdapNameBuilder`/`Rdn` to construct names when the naming convention is guaranteed; never concatenate RDN strings from raw input containing commas or plus signs and treat the result as a safe DN.
 
-### 7.3. DN escaping khác filter escaping
+### 7.3. DN Escaping Differs from Filter Escaping
 
-`member` chứa một giá trị DN theo RFC 4514. Khi đưa DN đó vào LDAP filter, phải tuân thủ **RFC 4515**. Không viết:
+`member` holds a DN value per RFC 4514. When placing that DN inside an LDAP filter, follow **RFC 4515**. Do not write:
 
 ```java
-// KHÔNG NÊN: nối raw DN vào LDAP filter.
+// DO NOT DO THIS: concatenating a raw DN into an LDAP filter.
 String filter = "(member=" + userFullDn + ")";
 ```
 
-Ký tự `\`, `*`, `(` và `)` trong filter có ý nghĩa riêng. Đưa `userFullDn.toString()` cho `LdapQueryBuilder.where("member").is(...)` là cách tránh nhầm hai lớp escaping.
+Characters `\`, `*`, `(`, and `)` carry special meaning in filters. Passing `userFullDn.toString()` to `LdapQueryBuilder.where("member").is(...)` avoids conflating the two escaping layers.
 
-## 8. Java: đọc memberOf do server công bố
+## 8. Java: Reading Server-Published memberOf
 
-Nếu directory có `memberOf` phù hợp, có thể đọc attribute này trực tiếp trên user. Ví dụ dưới đây **yêu cầu tường minh memberOf**, phân biệt số entry user và không cố ghi backlink.
+If the directory supports `memberOf` appropriately, you can read this attribute directly on the user. The example below **explicitly requests memberOf**, checks the user entry count, and does not attempt to write the backlink.
 
-### 8.1. Lớp đọc memberOf
+### 8.1. Class for Reading memberOf
 
 ```java
 import java.util.ArrayList;
@@ -496,8 +496,8 @@ public final class ServerMemberOfReader {
                 Attribute memberOf = attributes.get("memberOf");
 
                 if (memberOf == null) {
-                    // Không biết vì user không có nhóm,
-                    // thiếu overlay, ACL hay primary group.
+                    // Cannot tell whether user has no groups,
+                    // overlay is missing, ACL blocks it, or primary group only.
                     return List.of();
                 }
 
@@ -527,47 +527,47 @@ public final class ServerMemberOfReader {
 }
 ```
 
-Khi server công bố:
+When the server publishes:
 
 ```text
 memberOf: cn=developers,ou=groups,dc=example,dc=org
 memberOf: cn=reviewers,ou=groups,dc=example,dc=org
 ```
 
-phương thức trả về danh sách hai DN. Thứ tự của các giá trị attribute đa trị không có nghĩa nghiệp vụ.
+the method returns a list of two DNs. The order of multi-valued attribute values has no business meaning.
 
-**Giới hạn quan trọng:** Nếu `memberOf` không có trong response, code trả danh sách rỗng. Điều đó chỉ biểu diễn **không đọc thấy backlink**, không đủ để khẳng định user không thuộc nhóm. Với API phân quyền nhạy cảm, cần mô hình hóa thêm trạng thái capability/ACL và chính sách khi thiếu attribute.
+**Key limitation:** If `memberOf` is absent from the response, the code returns an empty list. That only indicates **no backlink was read**, which is insufficient to conclude the user belongs to no groups. For sensitive authorization APIs, model capability/ACL states and define policies for missing attributes.
 
-### 8.2. Nên đọc memberOf khi nào?
+### 8.2. When Should You Read memberOf?
 
-Khi ứng dụng có yêu cầu rõ:
+When the application has verified requirements:
 
-- Server đang **hỗ trợ** attribute, và đã kiểm tra feature/overlay.
-- Account bind có quyền đọc `memberOf`.
-- Biết liệu nó chỉ thể hiện direct groups và có ngoại lệ primary group không.
-- Đã kiểm thử tình huống thêm/xóa member, nested membership và rename/move.
-- Có chính sách cache/replication và read-after-write phù hợp.
+- The server **supports** the attribute, and the feature/overlay has been verified.
+- The bind account has permission to read `memberOf`.
+- You know whether it covers only direct groups and whether primary-group exceptions apply.
+- You have tested adding/removing members, nested membership, and rename/move scenarios.
+- Appropriate cache/replication and read-after-write policies are in place.
 
-Nếu phải hỗ trợ nhiều loại directory, hãy thiết kế adapter hoặc cơ chế chọn chiến lược theo server, không hardcode `memberOf` là nguồn duy nhất cho mọi nhà cung cấp.
+If you must support multiple directory types, design an adapter or strategy selector per server rather than hardcoding `memberOf` as the sole source for every provider.
 
-### 8.3. So sánh hai phương pháp tìm nhóm
+### 8.3. Comparing the Two Group-Lookup Approaches
 
-| Tiêu chí | Search `group.member=userFullDn` | Đọc `user.memberOf` |
+| Criterion | Search `group.member=userFullDn` | Read `user.memberOf` |
 | --- | --- | --- |
-| Có cần backlink feature? | Không với groupOfNames chuẩn | **Có** |
-| Điểm truy vấn | Nhánh group | Entry user |
-| Cần biết full user DN? | Có | Có thể tìm user theo login ID trước |
-| Loại group được bao phủ | Những group trong search base dùng `member` | Những quan hệ server công bố |
-| Phụ thuộc ACL | Search/filter group + đọc field cần trả | Đọc backlink trên user |
-| Hỗ trợ nested group tự động? | Không | Không nên mặc định |
-| AD primary group | Không thể suy đầy đủ chỉ từ member | Không có trong memberOf thông thường |
-| Tính portable | Phù hợp groupOfNames | Phụ thuộc sản phẩm/overlay |
+| Requires backlink feature? | No for standard `groupOfNames` | **Yes** |
+| Query target | Group branch | User entry |
+| Must know full user DN? | Yes | Can look up user by login ID first |
+| Covered group types | Groups in search base using `member` | Relationships published by server |
+| ACL dependency | Search/filter groups + read returned fields | Read backlink on user |
+| Automatic nested group support? | No | Should not be assumed |
+| AD primary group | Cannot be fully inferred from `member` alone | Not in ordinary `memberOf` |
+| Portability | Fits `groupOfNames` | Product/overlay dependent |
 
-## 9. Ghi thành viên đúng phía bằng LDAP Modify
+## 9. Writing Members on the Right Side with LDAP Modify
 
-Khi cần thêm/xóa một người dùng khỏi `groupOfNames`, nên sửa **`member` trên group**, không sửa `memberOf` trên user.
+When adding/removing a user in `groupOfNames`, modify **`member` on the group**, not `memberOf` on the user.
 
-### 9.1. Ví dụ service sử dụng LdapTemplate.modifyAttributes
+### 9.1. Service Example Using LdapTemplate.modifyAttributes
 
 ```java
 import javax.naming.Name;
@@ -621,7 +621,7 @@ public final class GroupMembershipWriter {
 }
 ```
 
-Ví dụ tạo DN khi `ContextSource.base = dc=example,dc=org`:
+Example DN construction when `ContextSource.base = dc=example,dc=org`:
 
 ```java
 import javax.naming.Name;
@@ -638,72 +638,72 @@ Name userFullDn = LdapNameBuilder
     .add("uid", "an.nguyen")
     .build();
 
-// Trong method có instance writer đã được inject:
+// Inside a method with an injected writer instance:
 writer.addMember(groupRelativeDn, userFullDn);
 ```
 
-**Hai DN có vai trò khác nhau:** `groupRelativeDn` định vị entry **cần sửa** so với base của `ContextSource`; `userFullDn` là **giá trị full DN** ghi vào attribute `member`.
+**The two DNs serve different roles:** `groupRelativeDn` locates the entry **to modify** relative to `ContextSource`'s base; `userFullDn` is the **full DN value** written into the `member` attribute.
 
-Code thực tế cần kiểm tra quyền của người gọi và dùng **DN thực của user** thay vì đoán mọi account đều có RDN `uid=...`. Đừng cho client tùy ý chọn DN nhóm quản trị rồi dùng service account đặc quyền để ADD member.
+Production code must verify the caller's permissions and use **the user's actual DN** rather than guessing every account has a `uid=...` RDN. Never let clients freely specify an admin group DN and then use a privileged service account to ADD members.
 
-### 9.2. Không thay cả tập member khi chỉ sửa một giá trị
+### 9.2. Do Not Replace the Whole member Set When Changing One Value
 
-Không nên làm:
+Avoid doing this:
 
 ```java
-// Không nên dùng nếu nghiệp vụ chỉ muốn thêm một user:
+// Do not use if business logic only wants to add one user:
 ModificationItem replaceEntireList = new ModificationItem(
     DirContext.REPLACE_ATTRIBUTE,
     new BasicAttribute("member", userFullDn.toString())
 );
 ```
 
-Lệnh này có thể làm mất các thành viên khác, đặc biệt khi nhiều client sửa group cùng lúc. Dùng `ADD_ATTRIBUTE` và `REMOVE_ATTRIBUTE` với **một giá trị cụ thể**; `BasicAttribute("member")` không có value trong thao tác REMOVE có thể yêu cầu xóa **toàn bộ attribute**, nguy hiểm với schema `groupOfNames`.
+This command can wipe out other members, especially when multiple clients update the group concurrently. Use `ADD_ATTRIBUTE` and `REMOVE_ATTRIBUTE` with **a single specific value**; a `BasicAttribute("member")` without a value in a REMOVE operation can request deleting **the entire attribute**, which violates the `groupOfNames` schema.
 
-### 9.3. Idempotency, timeout và schema
+### 9.3. Idempotency, Timeouts, and Schema
 
-| Kết quả | Nguyên nhân thường gặp | Ứng xử |
+| Outcome | Common cause | Handling |
 | --- | --- | --- |
-| `attributeOrValueExists` khi ADD | Giá trị member đã tồn tại | Đọc lại; xác minh trạng thái đích |
-| `noSuchAttribute` khi REMOVE | Giá trị đang xóa không có | Đối soát trước khi coi là already-applied |
-| `objectClassViolation` | Cố xóa member cuối của groupOfNames | Không phá schema; dùng chiến lược group rỗng hợp lệ |
-| `insufficientAccessRights` | Account bind không được sửa group | Kiểm tra quyền, không cấp đặc quyền bừa bãi |
-| `noSuchObject` | Group DN sai hoặc đã rename | Định vị group thật |
-| Timeout sau Modify | Server có thể đã xử lý nhưng response mất | Đọc lại forward state trước retry |
+| `attributeOrValueExists` on ADD | Member value already exists | Re-read; verify target state |
+| `noSuchAttribute` on REMOVE | Value being removed is absent | Reconcile before treating as already-applied |
+| `objectClassViolation` | Attempted to remove last member of `groupOfNames` | Do not break schema; use a valid empty-group strategy |
+| `insufficientAccessRights` | Bind account lacks permission to edit group | Verify permissions; do not grant excessive privileges |
+| `noSuchObject` | Wrong or renamed group DN | Locate the actual group |
+| Timeout after Modify | Server may have processed it but response was lost | Re-read forward state before retrying |
 
-Một ModifyRequest trên **một group entry** có thể xử lý nhiều `ModificationItem` theo thứ tự với atomicity của LDAP Modify Operation; không có transaction ACID tự động giữa nhiều group, user và database ngoài LDAP.
+A `ModifyRequest` on **a single group entry** can execute multiple `ModificationItem` entries sequentially with the atomicity of an LDAP Modify Operation; there is no automatic multi-entry ACID transaction spanning multiple groups, users, and external databases.
 
-## 10. Khi member và memberOf chưa nhất quán
+## 10. When member and memberOf Are Temporarily or Structurally Inconsistent
 
-Một quy trình thêm thành viên có thể kiểm chứng theo từng bước:
+A member-addition workflow can be verified step by step:
 
 ```mermaid
 flowchart TD
-    A["ADD group.member = DN user"] --> B{"LDAP result?"}
-    B -->|Timeout| C["Đọc lại forward member trước retry"]
-    B -->|Success| D["Search group bằng member = DN user"]
-    D --> E{"Forward membership có?"}
-    E -->|Không| F["Kiểm tra ACL, replica, lỗi ghi"]
-    E -->|Có| G["Nếu server hỗ trợ, đọc user.memberOf"]
-    G --> H{"Backlink đã phản ánh?"}
-    H -->|Có| I["Trạng thái phù hợp tại thời điểm đọc"]
-    H -->|Chưa| J["Kiểm tra overlay, ACL, đồng bộ, primary group"]
+    A["ADD group.member = user DN"] --> B{"LDAP result?"}
+    B -->|Timeout| C["Re-read forward member before retry"]
+    B -->|Success| D["Search group by member = user DN"]
+    D --> E{"Forward membership present?"}
+    E -->|No| F["Check ACLs, replica, write error"]
+    E -->|Yes| G["If server supports, read user.memberOf"]
+    G --> H{"Backlink reflected?"}
+    H -->|Yes| I["State consistent at read time"]
+    H -->|No| J["Check overlay, ACLs, sync, primary group"]
 ```
 
-Các tình huống khác nhau:
+Different scenarios:
 
-- Server không có memberOf: forward membership có thể vẫn đúng.
-- OpenLDAP chưa bật overlay: không thể đòi hỏi user có backlink.
-- AD primary group: memberOf thiếu primary group **theo thiết kế**.
-- Replica đọc trễ: hai phía có thể phản ánh hai thời điểm khác nhau.
-- Group đổi DN hoặc user move OU: tham chiếu cũ có thể cần refint/cơ chế link update.
-- Tài khoản dịch vụ thiếu ACL: kết quả rỗng không nói chắc dữ liệu không có.
+- Server has no `memberOf`: forward membership can still be valid.
+- OpenLDAP overlay not enabled: you cannot expect users to have the backlink.
+- AD primary group: `memberOf` omits the primary group **by design**.
+- Replica read lag: the two sides can reflect two different points in time.
+- Group DN changed or user moved OUs: old references may need refint/link-maintenance mechanisms.
+- Service account lacks ACLs: empty results do not prove data is absent.
 
-**Không viết memberOf bằng tay để “chữa” một backlink thiếu** nếu bạn chưa xác định rõ cơ chế và quyền quản trị của directory.
+**Never write `memberOf` manually to "fix" a missing backlink** without confirming the directory's mechanisms and administrative policies.
 
-## 11. Direct membership khác nested membership
+## 11. Direct Membership Differs from Nested Membership
 
-Ví dụ:
+Example:
 
 ```ldif
 dn: cn=developers,ou=groups,dc=example,dc=org
@@ -719,21 +719,21 @@ cn: all-staff
 member: cn=developers,ou=groups,dc=example,dc=org
 ```
 
-An thuộc `developers` **trực tiếp**, còn quan hệ đến `all-staff` là **gián tiếp** qua nested group.
+An belongs to `developers` **directly**, while the relationship to `all-staff` is **indirect** via a nested group.
 
-| Câu hỏi | Kết luận |
+| Question | Conclusion |
 | --- | --- |
-| Group nào có `member=DN An`? | `developers` |
-| Group nào có `member=DN developers`? | `all-staff` |
-| memberOf trực tiếp của An (nếu overlay phù hợp)? | Thường có `developers` |
-| memberOf trên entry developers (nếu hỗ trợ)? | Có thể có `all-staff` |
-| Có nên mặc định memberOf trên An gồm cả all-staff? | **Không** |
+| Which group has `member=An's DN`? | `developers` |
+| Which group has `member=developers' DN`? | `all-staff` |
+| An's direct `memberOf` (with suitable overlay)? | Typically includes `developers` |
+| `memberOf` on the `developers` entry (if supported)? | May include `all-staff` |
+| Should we assume An's `memberOf` includes `all-staff`? | **No** |
 
-Nếu ứng dụng phải mở rộng nested groups, cần thuật toán riêng có **tập visited**, giới hạn độ sâu, chống chu trình, timeout và quyền đọc. Không tự suy ra full transitive memberships chỉ từ một giá trị `memberOf`.
+If the application must expand nested groups, use a dedicated algorithm with a **visited set**, depth limits, cycle protection, timeouts, and read permissions. Never infer full transitive memberships solely from a `memberOf` attribute.
 
-## 12. Spring Data LDAP ODM và việc ánh xạ thuộc tính
+## 12. Spring Data LDAP ODM and Attribute Mapping
 
-Một group entry có thể được ánh xạ thành Java object:
+A group entry can be mapped to a Java object:
 
 ```java
 import java.util.Set;
@@ -765,15 +765,15 @@ public class GroupEntry {
 }
 ```
 
-Các lưu ý:
+Key notes:
 
-1. `@Id Name dn` là **DN của group**, không phải danh sách thành viên.
-2. `@Attribute(name="member")` ánh xạ một **attribute đa trị** chứa DN.
-3. Việc sử dụng `Set<String>` phụ thuộc converter/ODM phiên bản thực tế; cần kiểm thử mapping.
-4. Không mặc định thay đổi collection rồi gọi `repository.save(...)` sẽ luôn sinh **một LDAP ADD/DELETE giá trị**. Với nghiệp vụ chỉ thêm/xóa một member, `LdapTemplate.modifyAttributes(...)` biểu đạt rõ hơn và tránh REPLACE toàn bộ tập.
-5. Nếu server công bố `memberOf` như attribute operational/system-only, **không mặc định map nó vào entity rồi save** để làm thay đổi membership. Hãy dùng DTO chỉ đọc hoặc một mapping được cấu hình read-only thích hợp.
+1. `@Id Name dn` is the **group's DN**, not the member list.
+2. `@Attribute(name="member")` maps a **multi-valued attribute** holding DNs.
+3. Using `Set<String>` depends on converters/actual ODM version; test the mapping behavior.
+4. Do not assume mutating the collection and calling `repository.save(...)` will always emit **a single-value LDAP ADD/DELETE**. For use cases that only add/remove one member, `LdapTemplate.modifyAttributes(...)` states intent more clearly and avoids replacing the whole set.
+5. If the server exposes `memberOf` as an operational/system-only attribute, **do not map it onto a writable entity and save** expecting to alter membership. Use a read-only DTO or an appropriately configured read-only mapping.
 
-Ví dụ DTO chỉ đọc:
+Read-only DTO example:
 
 ```java
 import java.util.List;
@@ -785,77 +785,77 @@ public record UserMembershipView(
 ) {}
 ```
 
-Tên `publishedMemberOfDns` nhấn mạnh rằng đây là **những group DN mà server công bố**, không phải chắc chắn toàn bộ nhóm ứng dụng cần cho authorization.
+The name `publishedMemberOfDns` emphasizes that these are **the group DNs published by the server**, not necessarily all groups the application needs for authorization.
 
-## 13. Rename/move và referential integrity
+## 13. Rename/Move and Referential Integrity
 
-Giả sử user chuyển:
+Suppose a user moves:
 
 ```text
 oldDn = uid=an.nguyen,ou=people,dc=example,dc=org
 newDn = uid=an.nguyen,ou=alumni,dc=example,dc=org
 ```
 
-Group developers vẫn có thể giữ:
+The `developers` group may still retain:
 
 ```text
 member: uid=an.nguyen,ou=people,dc=example,dc=org
 ```
 
-nếu directory không có cơ chế duy trì DN references phù hợp. Query `member=newDn` lúc này không khớp.
+if the directory lacks an appropriate DN-reference maintenance mechanism. Querying `member=newDn` will now miss the entry.
 
-### 13.1. Điều cần kiểm tra sau rename
+### 13.1. What to Check After a Rename
 
-| Tình huống | Hệ quả cần kiểm chứng |
+| Scenario | Consequence to verify |
 | --- | --- |
-| OpenLDAP không có refint phù hợp | Forward `member` có thể còn DN cũ |
-| OpenLDAP có memberof nhưng refint chưa phù hợp | Backlink có thể không giải quyết được tham chiếu cũ |
-| OpenLDAP có refint theo dõi `member` | Server/overlay có thể cập nhật DN references |
-| AD linked attribute được quản lý | Thường duy trì liên kết theo cơ chế AD; vẫn phải kiểm tra topology/replication |
-| Group cha lưu `member=DN group con` | Rename group con có thể ảnh hưởng nested membership |
-| App cache/token lưu DN như khóa | Không tự được LDAP server sửa |
+| OpenLDAP without matching `refint` | Forward `member` may retain the old DN |
+| OpenLDAP with `memberof` but mismatched `refint` | Backlink may fail to resolve stale references |
+| OpenLDAP with `refint` tracking `member` | Server/overlay may update DN references |
+| AD managed linked attributes | Generally maintains links per AD mechanisms; still verify topology/replication |
+| Parent group stores `member=child group DN` | Renaming a child group can affect nested membership |
+| App cache/tokens store DN as key | Not automatically updated by the LDAP server |
 
-Nếu cần theo dõi **cùng một entry** qua rename/move, nên cân nhắc stable ID do directory bảo đảm (`entryUUID`, `objectGUID` khi phù hợp) và lưu `currentDn` riêng. Không mặc định DN bất biến.
+If you need to track **the same entry** across renames/moves, consider a directory-guaranteed stable ID (`entryUUID`, `objectGUID` where appropriate) and store `currentDn` separately. Never assume DNs are immutable.
 
-### 13.2. Khi thao tác có timeout
+### 13.2. When an Operation Times Out
 
-Sau ADD hoặc rename gặp timeout, không biết chắc server đã thực hiện hay chưa. Đừng retry mù:
+After an ADD or rename times out, you cannot know for sure whether the server applied it. Never retry blindly:
 
-1. Đọc DN hiện tại và forward membership.
-2. Kiểm tra stable ID nếu có và được hỗ trợ.
-3. Xem replica mà ứng dụng đang đọc có đồng bộ chưa.
-4. Đối chiếu `memberOf` chỉ khi đã xác minh capability.
-5. Retry có giới hạn, tránh duplicate hoặc xóa nhầm tham chiếu.
+1. Read the current DN and forward membership.
+2. Check the stable ID if present and supported.
+3. Check whether the replica the application reads from has synchronized.
+4. Cross-check `memberOf` only if capability is verified.
+5. Perform bounded, idempotent retries to avoid duplicates or accidental reference deletion.
 
-## 14. Bảo mật và authorization
+## 14. Security and Authorization
 
-Dữ liệu nhóm có thể được dùng để ánh xạ sang Spring Security authorities. Tuy nhiên, **xác thực password thành công** và **có quyền trong ứng dụng** là hai việc khác nhau.
+Group data can be mapped to Spring Security authorities. However, **successful password authentication** and **application authorization** are two separate concerns.
 
-Một người dùng có thể bind thành công nhưng không nhận được role nếu:
+A user can bind successfully yet receive no roles if:
 
-- Group `member` còn DN cũ sau rename/move.
-- Account service không được search `ou=groups`.
-- `memberOf` bị ẩn hoặc không có overlay.
-- App chỉ đọc direct groups nhưng quyền mong đợi là nested groups.
-- Spring Security mapping không nhận dạng group DN/cn.
-- Cache/token vẫn giữ dữ liệu trước khi thay membership.
+- Group `member` still holds the old DN after a rename/move.
+- The service account cannot search `ou=groups`.
+- `memberOf` is hidden or lacks an overlay.
+- The app reads only direct groups while permissions expect nested groups.
+- Spring Security mapping fails to recognize group DN/`cn`.
+- Caches/tokens still hold data from before the membership change.
 
-**Không cấp role admin dựa trên chuỗi group do client cung cấp.** Chỉ sử dụng group từ directory đáng tin và chính sách allowlist. Kiểm tra quyền của người gọi trước khi sử dụng writer account để sửa membership.
+**Never grant admin roles based on client-supplied group strings.** Use only groups from a trusted directory and an allowlist policy. Verify caller authorization before using a writer account to modify memberships.
 
-Bảo mật kết nối và dữ liệu:
+Connection and data security:
 
-- Dùng LDAPS hoặc StartTLS với chứng chỉ đã được xác minh.
-- Tài khoản đọc chỉ có ACL cần thiết, tài khoản ghi chỉ được sửa những nhóm được phép.
-- Không log password, credential, full DN cá nhân hoặc raw filter không cần thiết.
-- Giới hạn tốc độ sửa nhóm và audit thay đổi membership.
-- Khi tìm nhóm bằng input động, dùng `LdapQueryBuilder`; khi dựng DN, dùng `LdapNameBuilder`.
-- Cân nhắc thời hạn cache và refresh role sau khi group membership thay đổi.
+- Use LDAPS or StartTLS with verified certificates.
+- Read accounts should have only necessary ACLs; write accounts should only edit authorized groups.
+- Never log passwords, credentials, personal full DNs, or unnecessary raw filters.
+- Rate-limit group edits and audit membership changes.
+- When searching groups with dynamic input, use `LdapQueryBuilder`; when constructing DNs, use `LdapNameBuilder`.
+- Consider cache TTLs and role refresh policies after group membership changes.
 
-## 15. Đối chiếu bằng ldapsearch và ldapmodify
+## 15. Cross-Checking with ldapsearch and ldapmodify
 
-Các lệnh dưới đây dành cho **directory test**. `-W` nhập mật khẩu tương tác, không để password trong shell history.
+The commands below target a **test directory**. `-W` prompts interactively for the password so it stays out of shell history.
 
-### 15.1. Đọc forward member
+### 15.1. Reading Forward member
 
 ```bash
 ldapsearch -LLL -x \
@@ -865,7 +865,7 @@ ldapsearch -LLL -x \
   "(objectClass=*)" dn cn member
 ```
 
-### 15.2. Đọc backlink memberOf
+### 15.2. Reading Backlink memberOf
 
 ```bash
 ldapsearch -LLL -x \
@@ -875,7 +875,7 @@ ldapsearch -LLL -x \
   "(objectClass=*)" dn uid memberOf
 ```
 
-### 15.3. Tìm nhóm trực tiếp theo full DN
+### 15.3. Finding Direct Groups by Full DN
 
 ```bash
 ldapsearch -LLL -x \
@@ -886,7 +886,7 @@ ldapsearch -LLL -x \
   dn cn
 ```
 
-### 15.4. Thêm thành viên bằng LDAP Modify
+### 15.4. Adding a Member with LDAP Modify
 
 File `add-member.ldif`:
 
@@ -897,7 +897,7 @@ add: member
 member: uid=mai.le,ou=people,dc=example,dc=org
 ```
 
-Lệnh ví dụ:
+Example command:
 
 ```bash
 ldapmodify -x \
@@ -906,13 +906,13 @@ ldapmodify -x \
   -f add-member.ldif
 ```
 
-**Không ghi `memberOf` trên user** khi muốn thêm thành viên. Sau khi MODIFY, kiểm tra forward membership trước, rồi backlink nếu được hỗ trợ.
+**Do not write `memberOf` on the user** when adding a member. After MODIFY, verify forward membership first, then the backlink if supported.
 
-## 16. Kiểm thử tích hợp trên directory cô lập
+## 16. Integration Testing on an Isolated Directory
 
-Unit test có thể chứng minh Java code gọi đúng `ADD_ATTRIBUTE member`, nhưng **không chứng minh server có overlay, ACL, replication hoặc ngoại lệ primary group**.
+Unit tests can prove Java code invokes `ADD_ATTRIBUTE member` properly, yet **cannot prove the server has the overlay, ACLs, replication, or primary-group behavior**.
 
-### 16.1. Fixture LDIF
+### 16.1. LDIF Fixture
 
 ```ldif
 dn: dc=example,dc=org
@@ -955,31 +955,31 @@ cn: developers
 member: uid=an.nguyen,ou=people,dc=example,dc=org
 ```
 
-Fixture **không có dòng `memberOf`**: đó chính là điều cần thử xem server có tự cung cấp không. Nếu chạy OpenLDAP, cấu hình overlay trong server test riêng; nếu chạy AD, dùng domain test có kiểm soát. Tài khoản bind/ACL và TLS được thiết lập ngoài fixture.
+The fixture **contains no `memberOf` lines**: that is precisely what we test to see whether the server populates it automatically. If running OpenLDAP, configure the overlay in an isolated test server; if running AD, use a controlled test domain. Bind accounts/ACLs and TLS are configured outside the fixture.
 
-### 16.2. Ma trận kiểm thử
+### 16.2. Test Matrix
 
-| Tình huống | Kết quả mong đợi |
+| Scenario | Expected result |
 | --- | --- |
-| GroupOfNames có member nhưng không có overlay | Forward search tìm đúng; memberOf có thể không xuất hiện |
-| OpenLDAP memberof overlay hoạt động | ADD/REMOVE member làm backlink phản ánh theo cấu hình |
-| Chỉ yêu cầu user attributes mặc định | Operational memberOf có thể không được trả |
-| Account thiếu quyền đọc memberOf | Không được kết luận không thuộc nhóm |
-| ADD Lan vào developers | An và Lan cùng hiện trong forward member |
-| REMOVE Lan khỏi developers | An còn; backlink của Lan thay đổi nếu server hỗ trợ |
-| ADD Lan lần thứ hai | Xử lý duplicate đúng, không phát sinh bản sao giá trị |
-| Group dùng uniqueMember | Không bị nhầm với member |
-| Group dùng posixGroup.memberUid | Truy vấn username theo đúng schema |
-| User thuộc group qua nesting | Direct membership khác transitive |
-| AD primary group | memberOf thông thường không liệt kê primary group |
-| Rename/move user | Đánh giá refint/link maintenance và DN cũ/mới |
-| Đổi DN group con | Group cha, backlink và cache được đối soát |
-| Lỗi ACL khi sửa member | Writer không được phép thì không thay đổi group |
-| TLS certificate không tin cậy | Client từ chối, không tắt verification |
-| Timeout sau MODIFY | Đọc lại forward state trước khi retry |
-| Hai replica cho dữ liệu khác nhau | Không nhầm stale read thành thay đổi đã mất |
+| `groupOfNames` has `member` without overlay | Forward search finds it; `memberOf` may be absent |
+| OpenLDAP `memberof` overlay active | ADD/REMOVE `member` updates backlinks per config |
+| Requesting only default user attributes | Operational `memberOf` may not be returned |
+| Account lacks read permission on `memberOf` | Must not conclude user belongs to no groups |
+| ADD Lan to developers | Both An and Lan appear in forward `member` |
+| REMOVE Lan from developers | An remains; Lan's backlink updates if server supports it |
+| ADD Lan a second time | Duplicates handled cleanly; no duplicate values produced |
+| Group uses `uniqueMember` | Not confused with `member` |
+| Group uses `posixGroup.memberUid` | Query username per schema |
+| User belongs to group via nesting | Direct membership differs from transitive |
+| AD primary group | Ordinary `memberOf` does not list the primary group |
+| Rename/move user | Evaluate `refint`/link maintenance and old/new DNs |
+| Child group DN changed | Parent group, backlinks, and caches are reconciled |
+| ACL error when editing `member` | Unauthorized writer cannot change the group |
+| Untrusted TLS certificate | Client rejects without disabling verification |
+| Timeout after MODIFY | Re-read forward state before retrying |
+| Two replicas return different data | Do not mistake stale reads for lost updates |
 
-### 16.3. Unit test xác minh ghi đúng phía
+### 16.3. Unit Test Verifying Writes Target the Right Side
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -1031,30 +1031,30 @@ class GroupMembershipWriterTest {
 }
 ```
 
-Test này chứng minh **code ứng dụng sửa `member` trên group**. Phần server cập nhật `memberOf` phải được kiểm tra bằng integration test.
+This test proves **application code edits `member` on the group**. Server-side updates to `memberOf` must be verified with integration tests.
 
-## 17. Các lỗi thường gặp
+## 17. Common Mistakes
 
-| Hiện tượng | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible cause | Resolution |
 | --- | --- | --- |
-| Group có member, user không thấy memberOf | Không có overlay, operational attr không được yêu cầu, ACL | Yêu cầu rõ memberOf và kiểm tra server |
-| memberOf thiếu một số nhóm | AD primary group, nested groups, schema khác, ACL | Phân biệt phạm vi membership cần lấy |
-| Cố ghi memberOf bị từ chối | Backlink/system-only hoặc schema không cho phép | Sửa forward member |
-| Đổi DN user rồi mất role | Group member còn DN cũ | Kiểm tra refint và cache |
-| Bật memberof sau khi đã có group, backlink thiếu | Dữ liệu trước overlay chưa được rebuild | Làm backfill theo quy trình admin |
-| posixGroup không xuất hiện trong memberOf | memberUid là username chứ không phải full DN | Truy vấn theo schema POSIX |
-| Chỉ thấy developers, không thấy all-staff | Nested membership chưa được mở rộng | Xử lý nested groups riêng |
-| Token vẫn giữ role cũ sau thay đổi group | Cache/session/replication chưa cập nhật | Kiểm tra TTL và refresh token |
-| Query member trả rỗng | Sai DN, base/scope/filter hoặc ACL | Dùng DN thật, đúng query builder |
-| Hai group có cùng cn bị nhầm | cn không phải ID toàn cục | Dùng group DN hoặc stable ID |
-| ADD group làm mất các member khác | Dùng REPLACE_ATTRIBUTE | ADD/REMOVE một giá trị |
-| Xóa member cuối của groupOfNames lỗi | Attribute member bắt buộc | Tuân thủ schema |
-| Truy vấn lỗi với ký tự đặc biệt | Ghép DN trực tiếp vào filter | Phân biệt RFC 4514 và RFC 4515 |
-| Bind UP nhưng group read fail | Quyền đọc/search group khác bind | Health probe đúng capability |
+| Group has `member`, user shows no `memberOf` | Missing overlay, operational attr not requested, or ACLs | Explicitly request `memberOf` and inspect server |
+| `memberOf` misses some groups | AD primary group, nested groups, different schema, ACLs | Clarify required membership scope |
+| Writing `memberOf` is rejected | System-only backlink or schema disallows it | Modify forward `member` instead |
+| Role disappears after changing user DN | Group `member` holds stale DN | Check `refint` and caches |
+| Enabled `memberof` after groups existed; backlinks missing | Pre-overlay data not rebuilt | Run backfill per admin procedures |
+| `posixGroup` missing from `memberOf` | `memberUid` stores username, not full DN | Query according to POSIX schema |
+| Sees `developers` but not `all-staff` | Nested membership not expanded | Handle nested groups separately |
+| Token keeps old role after group change | Cache/session/replication not updated | Check TTL and token refresh |
+| `member` query returns empty | Wrong DN, base/scope/filter, or ACLs | Use real DN and proper query builder |
+| Two groups with same `cn` confused | `cn` is not a global ID | Use group DN or stable ID |
+| Group ADD wipes other members | Used `REPLACE_ATTRIBUTE` | ADD/REMOVE a single value |
+| Removing last member of `groupOfNames` fails | `member` attribute is required | Follow schema rules |
+| Query fails on special characters | Concatenated DN straight into filter | Distinguish RFC 4514 and RFC 4515 |
+| Bind succeeds but group read fails | Group read/search permissions differ from bind | Health-probe the actual capability |
 
-## 18. Bài tập tự kiểm tra
+## 18. Self-Check Exercises
 
-Giả sử:
+Suppose:
 
 ```text
 User An:
@@ -1069,58 +1069,58 @@ Group B:
   member: cn=team-a,ou=groups,dc=example,dc=org
 ```
 
-**Câu A.** Thêm user Lan vào `team-a` thì sửa attribute nào trên entry nào?
+**Question A.** To add user Lan to `team-a`, which attribute on which entry should be modified?
 
-**Câu B.** Không thấy `memberOf` của An. Có thể khẳng định An không thuộc `team-a` không?
+**Question B.** `memberOf` is not visible on An. Can you conclude An does not belong to `team-a`?
 
-**Câu C.** `memberOf` của An có `team-a` nhưng không có `team-b`. Có nhất thiết là lỗi không?
+**Question C.** An's `memberOf` shows `team-a` but not `team-b`. Is this necessarily a bug?
 
-**Câu D.** OpenLDAP có memberof overlay nhưng refint chưa cấu hình. Vì sao move OU của user vẫn có thể làm group lookup sai?
+**Question D.** OpenLDAP has the `memberof` overlay enabled, yet `refint` is not configured. Why can moving a user's OU still break group lookups?
 
-**Câu E.** AD user có `primaryGroupID`. Vì sao `memberOf` có thể thiếu một nhóm?
+**Question E.** An AD user has `primaryGroupID`. Why might `memberOf` omit one group?
 
-**Câu F.** `posixGroup.memberUid` cần username hay full DN?
+**Question F.** Does `posixGroup.memberUid` expect a username or a full DN?
 
-**Câu G.** Vì sao không nên dùng REPLACE toàn bộ `member` khi chỉ muốn thêm một người?
+**Question G.** Why should you avoid `REPLACE` on the entire `member` attribute when adding just one person?
 
-**Câu H.** API cho phép caller chọn DN group bất kỳ rồi dùng writer account đặc quyền có thể gây rủi ro gì?
+**Question H.** What risk arises if an API lets callers pass any group DN and uses a privileged writer account?
 
-**Câu I.** Khi không thấy `memberOf` trong search mặc định, cần kiểm tra gì?
+**Question I.** When `memberOf` is missing in a default search, what should you inspect?
 
-**Câu J.** Sau ADD member gặp timeout, làm gì trước retry?
+**Question J.** After an ADD member operation times out, what should you do before retrying?
 
-### Gợi ý đáp án
+### Suggested Answers
 
-- **A:** ADD **full DN của Lan** vào `member` trên entry `team-a`.
-- **B:** Không. Server có thể không cung cấp backlink, ACL che giấu hoặc chưa yêu cầu operational attribute.
-- **C:** Không. `team-b` là nhóm gián tiếp; `memberOf` thông thường phản ánh nhóm trực tiếp.
-- **D:** Memberof duy trì hướng ngược, còn forward DN references sau rename/move cần refint/link maintenance phù hợp.
-- **E:** Primary group theo `primaryGroupID` không xuất hiện trong `memberOf` thông thường.
-- **F:** Username POSIX, không phải full DN.
-- **G:** REPLACE có thể làm mất member được actor khác thêm trong lúc chờ; ADD đúng một giá trị.
-- **H:** Leo thang đặc quyền, như tự thêm vào nhóm quản trị; cần authorization và allowlist.
-- **I:** Yêu cầu tường minh `memberOf`, kiểm tra plugin/overlay, ACL, group schema và replica.
-- **J:** Đọc lại forward `member`, xác minh trạng thái rồi mới retry có giới hạn/idempotent.
+- **A:** ADD **Lan's full DN** to `member` on the `team-a` entry.
+- **B:** No. The server may not provide backlinks, ACLs may hide it, or the operational attribute was not requested.
+- **C:** No. `team-b` is an indirect group; standard `memberOf` reflects direct groups.
+- **D:** `memberof` maintains the reverse direction, whereas forward DN references after rename/move require `refint`/link maintenance.
+- **E:** The primary group referenced by `primaryGroupID` does not appear in ordinary `memberOf`.
+- **F:** A POSIX username, not a full DN.
+- **G:** `REPLACE` can drop members added concurrently by another actor; ADD exactly one value.
+- **H:** Privilege escalation, such as adding oneself to an admin group; enforce authorization and allowlists.
+- **I:** Explicitly request `memberOf`, check plugins/overlays, ACLs, group schema, and replicas.
+- **J:** Re-read forward `member`, verify state, and only then perform a bounded/idempotent retry.
 
-## 19. Ghi nhớ cốt lõi
+## 19. Key Takeaways
 
-- **`member` là quan hệ forward group → member**, được định nghĩa trong schema `groupOfNames`.
-- **`memberOf` là góc nhìn ngược do directory có thể cung cấp**, không phải thuộc tính chung được bảo đảm trên mọi LDAP server.
-- OpenLDAP có thể cần **memberof overlay**; **memberof và refint khác chức năng**.
-- Active Directory duy trì backlink nhưng **`memberOf` không bao gồm primary group**, và không tự là danh sách mọi nested groups.
-- Khi thêm/xóa người dùng khỏi nhóm, **ghi `member` trên group** bằng LDAP Modify; **không ghi `memberOf`** như một field chủ động.
-- Tra nhóm qua `member=fullUserDn` và đọc `memberOf` là hai cách quan sát có ranh giới khác nhau; cả hai phụ thuộc ACL, schema và replica.
-- Quyết định authorization cần mapping nhóm đáng tin, TLS, kiểm thử tích hợp, audit và đối soát khi thay đổi DN.
+- **`member` is the forward group → member relationship**, defined in the `groupOfNames` schema.
+- **`memberOf` is a reverse view that a directory may provide**, not a universal attribute guaranteed across all LDAP servers.
+- OpenLDAP may require the **memberof overlay**; **`memberof` and `refint` serve different functions**.
+- Active Directory maintains backlinks, yet **`memberOf` excludes the primary group** and is not automatically a list of all nested groups.
+- When adding or removing users in a group, **write `member` on the group** via LDAP Modify; **do not write `memberOf`** as an active input field.
+- Querying groups via `member=fullUserDn` and reading `memberOf` are two perspectives with distinct boundaries; both depend on ACLs, schema, and replication.
+- Authorization decisions require reliable group mapping, TLS, integration testing, auditing, and reconciliation on DN changes.
 
-## Tài liệu tham khảo
+## References
 
 1. [RFC 4519 — LDAP: Schema for User Applications](https://www.rfc-editor.org/rfc/rfc4519.html) — `member`, `groupOfNames`, `uniqueMember`.
-2. [OpenLDAP Administrator's Guide — Member Of Overlay](https://www.openldap.org/doc/admin26/overlays.html) — `memberof` là operational attribute và phải được yêu cầu tường minh.
-3. [OpenLDAP Administrator's Guide — Referential Integrity](https://www.openldap.org/doc/admin26/overlays.html) — `refint` và quản lý DN references.
-4. [Microsoft Learn — Attribute memberOf (MS-ADA2)](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-ada2/cc24555b-61c7-49a2-9748-167b8ce5a512) — backlink, ngoại lệ primary group.
-5. [RFC 2307 — Using LDAP as a Network Information Service](https://www.rfc-editor.org/rfc/rfc2307.html) — `posixGroup` và `memberUid`.
-6. [Spring LDAP — LdapTemplate API](https://docs.spring.io/spring-ldap/reference/api/java/org/springframework/ldap/core/LdapTemplate.html) — `search`, `lookup` và `modifyAttributes`.
+2. [OpenLDAP Administrator's Guide — Member Of Overlay](https://www.openldap.org/doc/admin26/overlays.html) — `memberof` as an operational attribute requiring explicit request.
+3. [OpenLDAP Administrator's Guide — Referential Integrity](https://www.openldap.org/doc/admin26/overlays.html) — `refint` and DN reference management.
+4. [Microsoft Learn — Attribute memberOf (MS-ADA2)](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-ada2/cc24555b-61c7-49a2-9748-167b8ce5a512) — backlink and primary group exception.
+5. [RFC 2307 — Using LDAP as a Network Information Service](https://www.rfc-editor.org/rfc/rfc2307.html) — `posixGroup` and `memberUid`.
+6. [Spring LDAP — LdapTemplate API](https://docs.spring.io/spring-ldap/reference/api/java/org/springframework/ldap/core/LdapTemplate.html) — `search`, `lookup`, and `modifyAttributes`.
 7. [Spring LDAP — Advanced LDAP Queries](https://docs.spring.io/spring-ldap/reference/query-builder-advanced.html) — `LdapQueryBuilder`.
-8. [Spring Data LDAP Reference](https://docs.spring.io/spring-data/ldap/reference/) — repository/ODM.
+8. [Spring Data LDAP Reference](https://docs.spring.io/spring-data/ldap/reference/) — repositories/ODM.
 9. [Spring Security — LDAP Authentication](https://docs.spring.io/spring-security/reference/servlet/authentication/passwords/ldap.html) — LDAP group authority mapping.
-10. [RFC 4514 — Distinguished Names](https://www.rfc-editor.org/rfc/rfc4514.html) và [RFC 4515 — Search Filters](https://www.rfc-editor.org/rfc/rfc4515.html).
+10. [RFC 4514 — Distinguished Names](https://www.rfc-editor.org/rfc/rfc4514.html) and [RFC 4515 — Search Filters](https://www.rfc-editor.org/rfc/rfc4515.html).

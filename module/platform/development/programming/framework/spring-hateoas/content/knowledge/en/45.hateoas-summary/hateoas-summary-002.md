@@ -1,16 +1,16 @@
-# Luồng tạo representation
+# Representation Generation Flow
 
-## Mục tiêu
+## Objectives
 
-Luồng tạo representation trong Spring HATEOAS bắt đầu từ HTTP request, đi qua Spring MVC và application service, chuyển domain object thành resource model bằng assembler, bổ sung links hoặc affordances, rồi serialize model theo hypermedia media type đã thương lượng.
+The representation generation flow in Spring HATEOAS starts from an HTTP request, passes through Spring MVC and the application service, converts the domain object into a resource model via an assembler, adds links or affordances, and then serializes the model according to the negotiated hypermedia media type.
 
-Sau bài này, bạn có thể giải thích trách nhiệm của controller, service, `RepresentationModel`, `RepresentationModelAssembler` và message converter; mô tả cách tạo representation cho một resource hoặc collection; và xác định các kiểm thử cần có để bảo vệ HTTP contract.
+After this lesson, you will be able to explain the responsibilities of the controller, service, `RepresentationModel`, `RepresentationModelAssembler`, and message converter; describe how to create a representation for a single resource or collection; and identify the tests needed to protect the HTTP contract.
 
-## 1. Representation là gì?
+## 1. What is a Representation?
 
-Representation là cách server trình bày tài nguyên cho client trong một response HTTP. Nó thường kết hợp data properties với hypermedia controls như links và affordances.
+A representation is how the server presents a resource to the client in an HTTP response. It typically combines data properties with hypermedia controls such as links and affordances.
 
-Ví dụ một order representation theo HAL:
+Example of a HAL order representation:
 
 ```json
 {
@@ -31,13 +31,13 @@ Ví dụ một order representation theo HAL:
 }
 ```
 
-Các field `id`, `status` và `total` mô tả trạng thái order. Các relation trong `_links` cho client biết có thể đọc tài nguyên nào hoặc khám phá hành động nào.
+The `id`, `status`, and `total` fields describe the order state. The relations in `_links` tell the client which resources it can read or which actions it can discover.
 
-Representation không nhất thiết giống entity trong database. Entity phục vụ lưu trữ và nghiệp vụ; representation phục vụ hợp đồng HTTP. Tách hai mô hình giúp API kiểm soát field được công bố và thay đổi persistence mà không buộc client thay đổi theo.
+A representation does not necessarily mirror a database entity. Entities serve persistence and business logic; representations serve the HTTP contract. Separating the two models helps the API control exposed fields and evolve persistence without forcing clients to change.
 
-Trong Spring HATEOAS, `RepresentationModel` là nền tảng để gắn links. `EntityModel<T>` biểu diễn một resource, `CollectionModel<T>` biểu diễn collection và `PagedModel<T>` biểu diễn collection có phân trang.
+In Spring HATEOAS, `RepresentationModel` is the foundation for attaching links. `EntityModel<T>` represents a single resource, `CollectionModel<T>` represents a collection, and `PagedModel<T>` represents a paginated collection.
 
-## 2. Luồng tổng thể từ request đến response
+## 2. Overall Flow from Request to Response
 
 ```mermaid
 sequenceDiagram
@@ -61,30 +61,30 @@ sequenceDiagram
     Converter-->>Client: Status + headers + HAL body
 ```
 
-Các bước chính:
+Main steps:
 
-1. Client gửi request và khai báo response media type có thể xử lý bằng `Accept`.
-2. Spring MVC chọn handler, bind path/query parameters và thực hiện content negotiation.
-3. Controller gọi application service.
-4. Service thực hiện nghiệp vụ và truy xuất repository.
-5. Assembler chuyển domain object thành representation model.
-6. Assembler tạo links và có thể bổ sung affordances.
-7. Controller trả model cho Spring MVC.
-8. Hypermedia converter serialize model thành HAL hoặc format đã cấu hình.
-9. Server trả status, headers và body cho client.
+1. The client sends a request and declares which response media types it can handle via `Accept`.
+2. Spring MVC selects the handler, binds path/query parameters, and performs content negotiation.
+3. The controller invokes the application service.
+4. The service executes business logic and accesses the repository.
+5. The assembler converts the domain object into a representation model.
+6. The assembler builds links and can attach affordances.
+7. The controller returns the model to Spring MVC.
+8. The hypermedia converter serializes the model into HAL or the configured format.
+9. The server returns the status, headers, and body to the client.
 
-Đây là mô hình trách nhiệm ở mức kiến trúc. Cấu hình cụ thể có thể khác giữa các ứng dụng Spring Boot, nhưng HTTP response cuối cùng vẫn là hợp đồng cần kiểm thử.
+This is an architectural responsibility model. Specific configurations may vary across Spring Boot applications, but the final HTTP response remains the contract to be tested.
 
-## 3. Request và content negotiation
+## 3. Requests and Content Negotiation
 
-Header `Accept` cho biết client muốn nhận representation nào:
+The `Accept` header tells the server which representation the client wants to receive:
 
 ```http
 GET /orders/order-42 HTTP/1.1
 Accept: application/hal+json
 ```
 
-Controller có thể công bố media type bằng `produces`:
+A controller can advertise its media type using `produces`:
 
 ```java
 @GetMapping(
@@ -92,13 +92,13 @@ Controller có thể công bố media type bằng `produces`:
         produces = MediaTypes.HAL_JSON_VALUE
 )
 public OrderModel getOrder(@PathVariable UUID id) {
-    // Lấy order và trả representation.
+    // Fetch order and return representation.
 }
 ```
 
-Nếu endpoint chỉ hỗ trợ HAL JSON mà client chỉ chấp nhận XML, Spring MVC thường trả `406 Not Acceptable`. Việc khai báo `produces` không tự tạo converter; ứng dụng vẫn cần hypermedia support tương ứng.
+If an endpoint only supports HAL JSON while the client only accepts XML, Spring MVC typically returns `406 Not Acceptable`. Declaring `produces` does not automatically create a converter; the application still needs the corresponding hypermedia support.
 
-Với request body, `Content-Type` mô tả định dạng client gửi. Ví dụ client gửi JSON để tạo order và muốn nhận HAL:
+For request bodies, `Content-Type` describes the format the client sends. For example, a client sends JSON to create an order and wants to receive HAL:
 
 ```http
 POST /orders HTTP/1.1
@@ -110,13 +110,13 @@ Accept: application/hal+json
 }
 ```
 
-`consumes` có thể giới hạn media type đầu vào. Không nhầm `Accept` với `Content-Type`: một header thương lượng response, header còn lại mô tả body đang được gửi.
+`consumes` can restrict incoming media types. Do not confuse `Accept` with `Content-Type`: one header negotiates the response, while the other describes the body being sent.
 
-## 4. Controller điều phối, service xử lý nghiệp vụ
+## 4. Controller Coordinates, Service Handles Business Logic
 
-Controller là điểm nối giữa HTTP và application layer. Nó bind tham số request, gọi service và trả kiểu response phù hợp. Controller không nên chứa toàn bộ logic truy vấn, chuyển trạng thái và tạo link.
+The controller is the bridge between HTTP and the application layer. It binds request parameters, calls the service, and returns the appropriate response type. Controllers should not contain all querying, state-transition, and link-building logic.
 
-Ví dụ controller rút gọn:
+Abbreviated controller example:
 
 ```java
 @RestController
@@ -149,15 +149,15 @@ public class OrderController {
 }
 ```
 
-`OrderService` và `Order` đại diện cho lớp nghiệp vụ và domain model của ứng dụng. `getRequired` lấy order hoặc phát sinh lỗi not found; `cancel` thực hiện quy tắc hủy.
+`OrderService` and `Order` represent the application's business layer and domain model. `getRequired` retrieves the order or throws a not-found error; `cancel` enforces cancellation rules.
 
-Controller tập trung điều phối. Việc order có thể hủy hay không thuộc về domain/service. Assembler dùng trạng thái đã được xác định để quyết định có công bố link hủy trong representation.
+The controller focuses on coordination. Whether an order can be cancelled belongs to the domain/service. The assembler uses the determined state to decide whether to advertise the cancel link in the representation.
 
-## 5. Domain object và representation model
+## 5. Domain Objects and Representation Models
 
-Domain object chứa dữ liệu và hành vi nghiệp vụ, chẳng hạn kiểm tra trạng thái hoặc bảo vệ invariant. Representation model mô tả dữ liệu công bố qua HTTP cùng các quan hệ hypermedia client có thể khám phá.
+Domain objects hold business data and behavior, such as checking state or enforcing invariants. Representation models describe the data exposed over HTTP along with hypermedia relationships that clients can discover.
 
-Ví dụ model:
+Example model:
 
 ```java
 import java.math.BigDecimal;
@@ -191,14 +191,14 @@ public class OrderModel extends RepresentationModel<OrderModel> {
 }
 ```
 
-Kế thừa `RepresentationModel<OrderModel>` cho phép model mang links. Các data properties được chọn có chủ đích; API không cần công bố mọi field trong entity.
+Extending `RepresentationModel<OrderModel>` enables the model to carry links. Data properties are chosen intentionally; the API does not need to expose every field of the entity.
 
-Trả trực tiếp JPA entity có thể làm lộ field nội bộ, quan hệ lazy hoặc cấu trúc database. Representation riêng giúp kiểm soát dữ liệu công khai và tiến hóa hợp đồng độc lập hơn.
-## 6. Assembler chuyển domain object thành representation
+Returning JPA entities directly can leak internal fields, lazy relationships, or database structure. Dedicated representations help control exposed data and evolve contracts more independently.
+## 6. Assemblers Convert Domain Objects to Representations
 
-`RepresentationModelAssembler` gom logic ánh xạ domain object sang representation. Đây là nơi phù hợp để tạo model và bổ sung links gắn với tài nguyên.
+`RepresentationModelAssembler` centralizes the logic for mapping a domain object to a representation. This is the right place to construct models and add resource-specific links.
 
-Với quan hệ nghiệp vụ riêng, định nghĩa relation ổn định:
+For custom business relationships, define a stable relation:
 
 ```java
 import org.springframework.hateoas.LinkRelation;
@@ -215,7 +215,7 @@ public final class OrderRelations {
 }
 ```
 
-Assembler sử dụng relation đó:
+The assembler uses that relation:
 
 ```java
 import static org.springframework.hateoas.server.mvc.WebMvcLinkBuilder.linkTo;
@@ -251,25 +251,25 @@ public class OrderModelAssembler
 }
 ```
 
-Ví dụ giả định domain object có `canBeCancelled()`. `linkTo(methodOn(...))` xây link dựa trên mapping controller và tham số thực tế. `withSelfRel()` gắn relation `self`; relation extension `CANCEL` định danh khả năng hủy theo vocabulary của API.
+The example assumes the domain object has `canBeCancelled()`. `linkTo(methodOn(...))` constructs links based on controller mappings and actual arguments. `withSelfRel()` attaches the `self` relation; the extension relation `CANCEL` identifies the cancellation capability in the API's vocabulary.
 
-Assembler không thực hiện thao tác hủy. Nó chỉ công bố khả năng nếu trạng thái hiện tại cho phép. Endpoint hủy vẫn phải kiểm tra trạng thái và authorization khi request thực sự đến.
+The assembler does not perform the cancellation. It only advertises the capability if the current state allows it. The cancel endpoint must still verify state and authorization when the actual request arrives.
 
-Không tạo relation động chứa ID như `cancel-order-42`. Relation mô tả loại quan hệ; định danh tài nguyên nằm trong `href`.
+Do not create dynamic relations containing IDs such as `cancel-order-42`. Relations describe the type of relationship; resource identifiers belong in `href`.
 
-## 7. Link, relation và href có trách nhiệm khác nhau
+## 7. Link, Relation, and Href Have Distinct Responsibilities
 
-Một link thường có ba thành phần:
+A link typically has three parts:
 
-| Thành phần | Vai trò |
+| Component | Role |
 |---|---|
-| Relation | Cho biết quan hệ hoặc khả năng |
-| `href` | URI đích do server cung cấp |
-| `title` | Nhãn thân thiện cho con người nếu có |
+| Relation | Indicates the relationship or capability |
+| `href` | Target URI provided by the server |
+| `title` | Human-friendly label if present |
 
-Client nên tìm relation đã biết rồi theo `href`. Client không nên ghép ID vào URL hard-code hoặc suy ra hành động từ tên path.
+Clients should look up a known relation and follow its `href`. Clients should not hard-code IDs into URLs or infer actions from path names.
 
-Ví dụ:
+Example:
 
 ```json
 {
@@ -279,29 +279,29 @@ Ví dụ:
     },
     "https://api.example.com/rels/cancel": {
       "href": "/order-actions/action-91",
-      "title": "Hủy đơn hàng"
+      "title": "Cancel order"
     }
   }
 }
 ```
 
-Server có thể thay URI hủy từ `/orders/{id}/cancel` sang `/order-actions/{actionId}` mà client vẫn tìm relation cancel. Điều kiện là semantics của relation không đổi và URI mới được công bố trong response.
+The server can change the cancel URI from `/orders/{id}/cancel` to `/order-actions/{actionId}` while clients still look up the cancel relation. The requirement is that relation semantics stay unchanged and the new URI is advertised in the response.
 
-Ưu tiên relation IANA khi semantics phù hợp. Với quan hệ nghiệp vụ riêng, dùng URI relation ổn định và tài liệu hóa semantics. `title` không thay thế relation vì title có thể được bản địa hóa.
+Prefer IANA relations when semantics match. For custom business relationships, use stable URI relations and document their semantics. `title` does not replace relation because titles can be localized.
 
-## 8. Affordance mô tả cách thực hiện hành động
+## 8. Affordances Describe How to Execute Actions
 
-HAL link cơ bản cung cấp relation và `href`, nhưng không phải lúc nào cũng mô tả đủ cách gửi request ghi. Với hành động như hủy, duyệt hoặc hoàn tiền, client có thể cần biết:
+Basic HAL links provide a relation and `href`, but do not always describe enough about how to send a write request. For actions such as cancel, approve, or refund, the client may need to know:
 
 - HTTP method.
 - Request media type.
-- Các input properties.
-- Trường bắt buộc và validation.
-- Response hoặc error type dự kiến.
+- Input properties.
+- Required fields and validation.
+- Expected response or error types.
 
-Spring HATEOAS hỗ trợ affordances để bổ sung metadata cho hành động. Khi serialize theo format có hỗ trợ affordance, chẳng hạn HAL-FORMS, thông tin có thể được biểu diễn thành template để client khám phá.
+Spring HATEOAS supports affordances to add action metadata. When serialized into an affordance-capable format, such as HAL-FORMS, this information can be represented as templates for clients to discover.
 
-Ví dụ HAL-FORMS minh họa:
+Illustrative HAL-FORMS example:
 
 ```json
 {
@@ -312,13 +312,13 @@ Ví dụ HAL-FORMS minh họa:
   },
   "_templates": {
     "cancel": {
-      "title": "Yêu cầu hủy đơn hàng",
+      "title": "Request order cancellation",
       "method": "POST",
       "contentType": "application/json",
       "properties": [
         {
           "name": "reason",
-          "prompt": "Lý do hủy",
+          "prompt": "Cancellation reason",
           "required": true
         }
       ]
@@ -327,21 +327,21 @@ Ví dụ HAL-FORMS minh họa:
 }
 ```
 
-Đây là ví dụ hợp đồng minh họa. Tên template, input fields và cách cấu hình affordance trong code phải khớp với API thực tế. Không giả định một HAL link đơn giản tự động chứa method hoặc request schema.
+This is an illustrative contract example. Template names, input fields, and affordance configuration in code must match the actual API. Do not assume a plain HAL link automatically includes the HTTP method or request schema.
 
-Affordance mô tả hành động mà server công bố tại thời điểm tạo representation. Server vẫn phải kiểm tra quyền, trạng thái và dữ liệu đầu vào ở endpoint đích vì điều kiện có thể thay đổi sau khi client đọc response.
+Affordances describe actions advertised by the server at representation creation time. The server must still validate permissions, state, and input data at the target endpoint because conditions may have changed after the client read the response.
 
-## 9. Collection và pagination tạo representation như thế nào?
+## 9. How Collections and Pagination Build Representations
 
-Khi response chứa nhiều tài nguyên, Spring HATEOAS cung cấp các model phù hợp:
+When a response contains multiple resources, Spring HATEOAS provides suitable models:
 
-| Kiểu model | Khi dùng |
+| Model type | When to use |
 |---|---|
-| `EntityModel<T>` | Một tài nguyên có links |
-| `CollectionModel<T>` | Collection các resource models |
-| `PagedModel<T>` | Collection có page metadata và navigation links |
+| `EntityModel<T>` | Single resource with links |
+| `CollectionModel<T>` | Collection of resource models |
+| `PagedModel<T>` | Collection with page metadata and navigation links |
 
-Với collection đơn giản, có thể chuyển từng entity qua assembler rồi đóng gói:
+For a simple collection, each entity can be converted via the assembler and wrapped:
 
 ```java
 List<OrderModel> items = orderResults.stream()
@@ -352,7 +352,7 @@ CollectionModel<OrderModel> collection =
         CollectionModel.of(items);
 ```
 
-Với Spring Data `Page<Order>`, `PagedResourcesAssembler<Order>` chuyển page thành `PagedModel<OrderModel>`:
+For a Spring Data `Page<Order>`, `PagedResourcesAssembler<Order>` converts the page into a `PagedModel<OrderModel>`:
 
 ```java
 Page<Order> page = orderService.findOrders(pageable);
@@ -361,32 +361,32 @@ PagedModel<OrderModel> representation =
         pagedAssembler.toModel(page, assembler);
 ```
 
-Assembler được gọi cho từng item để tạo resource model riêng. Paged assembler bổ sung page metadata và các link điều hướng như `first`, `prev`, `self`, `next` và `last` khi phù hợp.
+The assembler is invoked for each item to produce its own resource model. The paged assembler adds page metadata and navigation links such as `first`, `prev`, `self`, `next`, and `last` when applicable.
 
-Client phải kiểm tra link có tồn tại trước khi theo. Trang đầu không có `prev`; trang cuối không có `next`. Không tự dựng URL bằng cách tăng page number khi server đã cung cấp link.
+Clients must check whether a link exists before following it. The first page has no `prev`; the last page has no `next`. Do not manually build URLs by incrementing page numbers when the server already provides links.
 
-## 10. RepresentationModelProcessor bổ sung quy tắc dùng chung
+## 10. RepresentationModelProcessor Adds Shared Rules
 
-Trong một số ứng dụng, nhiều representation cần được bổ sung cùng một loại link hoặc metadata. Có thể dùng `RepresentationModelProcessor` để áp dụng logic dùng chung cho model phù hợp.
+In some applications, multiple representations need the same kind of link or metadata added. `RepresentationModelProcessor` can be used to apply shared logic to matching models.
 
-Ví dụ, một processor có thể thêm link đến trang hướng dẫn hoặc API root cho một nhóm resource. Cách này giúp tránh lặp lại cùng logic trong nhiều assembler.
+For example, a processor can add a link to a documentation page or API root for a group of resources. This avoids repeating the same logic across multiple assemblers.
 
-Tuy nhiên, không nên chuyển mọi logic tạo link vào processor. Assembler vẫn là nơi tự nhiên để tạo links gắn trực tiếp với domain object và trạng thái của nó. Processor phù hợp với quy tắc cross-cutting, có phạm vi rõ và không phụ thuộc quá nhiều vào từng loại nghiệp vụ.
+However, do not move all link-creation logic into processors. Assemblers remain the natural place for links tied directly to a domain object and its state. Processors fit cross-cutting rules with clear scope that do not depend heavily on specific business types.
 
-Khi dùng processor, cần xác định rõ:
+When using a processor, clearly determine:
 
-- Loại `RepresentationModel` mà processor xử lý.
-- Điều kiện processor áp dụng.
-- Link có thể trùng với link assembler đã tạo hay không.
-- Processor có phụ thuộc request context, principal hoặc locale không.
-- Test nào xác nhận link bổ sung không xuất hiện sai resource.
+- Which `RepresentationModel` type the processor handles.
+- Under what conditions the processor applies.
+- Whether links might collide with links already created by assemblers.
+- Whether the processor depends on request context, principal, or locale.
+- Which tests verify that added links do not appear on the wrong resources.
 
-Processor là bước mở rộng của pipeline, không phải yêu cầu bắt buộc cho mọi API.
-## 11. Serialize model thành HAL response
+A processor is an extension point in the pipeline, not a mandatory requirement for every API.
+## 11. Serializing Models into HAL Responses
 
-Sau khi controller trả `RepresentationModel` hoặc model collection, Spring MVC chọn message converter phù hợp với response media type. Spring HATEOAS cung cấp tích hợp để serialize model thành hypermedia format đã cấu hình.
+After the controller returns a `RepresentationModel` or collection model, Spring MVC selects a message converter matching the response media type. Spring HATEOAS provides integration to serialize models into the configured hypermedia format.
 
-Ví dụ response HAL:
+Example HAL response:
 
 ```http
 HTTP/1.1 200 OK
@@ -407,17 +407,17 @@ Content-Type: application/hal+json
 }
 ```
 
-Các model Java không tự trở thành JSON HAL chỉ vì chúng kế thừa `RepresentationModel`. Ứng dụng phải có hypermedia support và converter phù hợp, đồng thời request cần thương lượng đúng media type.
+Java models do not automatically become HAL JSON just because they extend `RepresentationModel`. The application must have hypermedia support and the appropriate converter enabled, and the request must negotiate the right media type.
 
-Với HAL JSON, links được serialize dưới `_links`; collection có thể có `_embedded`; paged model còn có metadata `page`. Với HAL-FORMS, affordance có thể được serialize thành `_templates` theo cấu hình và model.
+In HAL JSON, links are serialized under `_links`; collections may include `_embedded`; paged models also include `page` metadata. In HAL-FORMS, affordances can be serialized into `_templates` depending on configuration and models.
 
-Không gắn nhãn `application/hal+json` cho JSON thuần không có cấu trúc HAL. Ngược lại, nếu endpoint cam kết HAL, hãy kiểm tra body thực tế có các relation mà hợp đồng công bố.
+Do not label plain JSON without HAL structure as `application/hal+json`. Conversely, if an endpoint commits to HAL, verify that the actual body contains the relations advertised by the contract.
 
-## 12. Xử lý lỗi trong luồng tạo representation
+## 12. Error Handling in the Representation Flow
 
-Không phải mọi request đều tạo được resource model thành công. Tài nguyên có thể không tồn tại, dữ liệu đầu vào không hợp lệ hoặc principal không đủ quyền.
+Not every request succeeds in producing a resource model. A resource might not exist, input data might be invalid, or the principal might lack permissions.
 
-Lỗi nên được biểu diễn bằng HTTP status và error representation có hợp đồng rõ. Ví dụ Problem Details:
+Errors should be represented using HTTP status codes and an error representation with a clear contract. Problem Details example:
 
 ```http
 HTTP/1.1 404 Not Found
@@ -425,42 +425,42 @@ Content-Type: application/problem+json
 
 {
   "type": "https://api.example.com/problems/order-not-found",
-  "title": "Không tìm thấy đơn hàng",
+  "title": "Order not found",
   "status": 404,
-  "detail": "Đơn hàng được yêu cầu không tồn tại."
+  "detail": "The requested order does not exist."
 }
 ```
 
-`application/problem+json` là media type riêng. Problem Details không tự động là HAL và không tự có `_links`. Nếu API cần link đến tài liệu lỗi, có thể dùng HTTP `Link` header với relation `describedby` hoặc extension đã được tài liệu hóa.
+`application/problem+json` is a separate media type. Problem Details is not automatically HAL and does not automatically contain `_links`. If the API needs a link to error documentation, an HTTP `Link` header with the `describedby` relation or a documented extension can be used.
 
-Lỗi phát sinh trong controller có thể được xử lý bằng `@RestControllerAdvice`. Lỗi xác thực và authorization phát sinh trong Spring Security filter chain có thể cần `AuthenticationEntryPoint` và `AccessDeniedHandler` để giữ cùng error contract.
+Errors thrown inside controllers can be handled with `@RestControllerAdvice`. Authentication and authorization errors raised in the Spring Security filter chain may require `AuthenticationEntryPoint` and `AccessDeniedHandler` to preserve the same error contract.
 
-## 13. Kiểm soát link theo trạng thái và quyền
+## 13. Controlling Links by State and Permissions
 
-Assembler có thể chỉ công bố link khi khả năng tương ứng đang khả dụng. Ví dụ order ở trạng thái `PENDING` và principal có quyền hủy thì representation có thể chứa relation cancel.
+An assembler can conditionally advertise a link only when the corresponding capability is available. For example, if an order is in the `PENDING` state and the principal has cancellation permission, the representation can include the cancel relation.
 
-Điều này cải thiện trải nghiệm client: client biết những hành động nào server đang công bố. Nhưng việc ẩn link không phải cơ chế bảo mật. Client có thể lưu URI từ response trước đó hoặc tự gửi request đến endpoint. Vì vậy:
+This improves client experience: the client knows which actions the server is advertising. However, hiding links is not a security mechanism. Clients can save URIs from earlier responses or send requests directly to endpoints. Therefore:
 
-- Assembler chỉ công bố link khi trạng thái và quyền phù hợp.
-- Service/domain kiểm tra lại invariant nghiệp vụ khi thực hiện action.
-- Security layer xác thực principal và authority ở endpoint.
-- Server trả lỗi phù hợp nếu trạng thái hoặc quyền đã thay đổi.
+- The assembler only advertises links when state and permissions match.
+- The service/domain re-checks business invariants when executing the action.
+- The security layer authenticates the principal and checks authorities at the endpoint.
+- The server returns an appropriate error if state or permissions have changed.
 
-Nếu representation được cache nhưng links phụ thuộc principal, cần đánh giá cache policy. Response có thể cần `Cache-Control: private` hoặc `no-store` tùy dữ liệu và yêu cầu. Không để cache dùng representation của người có quyền cho người không có quyền.
+If a representation is cached while links depend on the principal, evaluate the caching policy. Responses may need `Cache-Control: private` or `no-store` depending on the data and requirements. Never let a cache serve a privileged user's representation to an unauthorized user.
 
-## 14. Kiểm thử từng chặng và kiểm thử hợp đồng cuối cùng
+## 14. Testing Each Stage and End-to-End Contracts
 
-Có thể kiểm thử riêng từng lớp và thêm integration test cho toàn bộ luồng.
+Each layer can be tested individually, along with integration tests covering the full flow.
 
-| Lớp | Nội dung kiểm thử |
+| Layer | Test coverage |
 |---|---|
-| Service | Trả đúng domain object, xử lý not found và quy tắc nghiệp vụ |
-| Assembler | Map đúng data properties và tạo đúng relation/href |
-| Controller | Bind tham số, gọi đúng service, trả đúng model và status |
-| Hypermedia converter | Serialize đúng media type và cấu trúc HAL/HAL-FORMS |
-| HTTP contract | Status, headers, body, links và điều kiện link xuất hiện |
+| Service | Returns the right domain object, handles not-found cases and business rules |
+| Assembler | Maps data properties accurately and produces the right relations/hrefs |
+| Controller | Binds parameters, calls the right service, returns the expected model and status |
+| Hypermedia converter | Serializes the right media type and HAL/HAL-FORMS structure |
+| HTTP contract | Status, headers, body, links, and conditions under which links appear |
 
-Ví dụ test assembler:
+Example assembler test:
 
 ```java
 @Test
@@ -476,7 +476,7 @@ void addsSelfAndCancelLinksForCancellableOrder() {
 }
 ```
 
-Ví dụ MockMvc test cho response HAL:
+Example MockMvc test for a HAL response:
 
 ```java
 @Test
@@ -491,60 +491,60 @@ void returnsHalOrderRepresentation() throws Exception {
 }
 ```
 
-Với link tùy chọn, cần test cả trường hợp có và không có link:
+For optional links, test both presence and absence cases:
 
-- Order có thể hủy và principal đủ quyền: relation cancel xuất hiện.
-- Order đã hoàn tất hoặc principal thiếu quyền: relation cancel không xuất hiện.
-- Gọi endpoint cancel trực tiếp khi không đủ quyền vẫn bị từ chối.
-- `Accept` không hỗ trợ dẫn đến 406 theo mapping.
-- Request body có `Content-Type` không hỗ trợ dẫn đến 415 nếu endpoint giới hạn `consumes`.
+- Cancellable order and authorized principal: the cancel relation appears.
+- Completed order or unauthorized principal: the cancel relation does not appear.
+- Calling the cancel endpoint directly without sufficient permissions is still rejected.
+- Unsupported `Accept` header results in 406 according to mappings.
+- Request body with unsupported `Content-Type` results in 415 if the endpoint restricts `consumes`.
 
-Đừng chỉ kiểm tra JSON parse được. Test phải xác nhận response `Content-Type`, relation key, `href`, status và semantics của link.
+Do not only check that JSON parses. Tests must verify the response `Content-Type`, relation keys, `href`, status code, and link semantics.
 
-## 15. Các điểm dễ sai trong pipeline
+## 15. Common Pitfalls in the Pipeline
 
-**Trả entity trực tiếp từ controller.** Persistence model bị phơi ra và khó kiểm soát links. Dùng representation model và assembler.
+**Returning entities directly from controllers.** Persistence models get exposed and links are hard to control. Use representation models and assemblers.
 
-**Đặt nghiệp vụ vào assembler.** Quy tắc trạng thái bị tách khỏi domain/service. Assembler nên đọc trạng thái đã được domain xác định rồi biểu diễn khả năng.
+**Putting business logic into assemblers.** State rules become detached from the domain/service. Assemblers should read state already determined by the domain and represent capabilities accordingly.
 
-**Hard-code URI trong client.** Client phụ thuộc route nội bộ. Server công bố `href`; client theo relation đã biết.
+**Hard-coding URIs in clients.** Clients become coupled to internal routes. The server advertises `href`; clients follow known relations.
 
-**Tạo link mà không có relation rõ.** Client phải đoán mục đích. Dùng IANA relation hoặc URI extension có semantics.
+**Creating links without clear relations.** Clients have to guess intent. Use IANA relations or semantic extension URIs.
 
-**Công bố link ghi nhưng không mô tả request.** Client biết action nhưng không biết method/body. Dùng affordance hoặc HAL-FORMS khi cần mô tả thao tác.
+**Advertising write links without describing the request.** Clients know an action exists but not the method/body. Use affordances or HAL-FORMS when operations need description.
 
-**Cho rằng link bị ẩn là authorization.** Request cũ vẫn có thể được gửi. Endpoint phải kiểm tra quyền và trạng thái.
+**Treating hidden links as authorization.** Old requests can still be sent. Endpoints must verify permissions and state.
 
-**Gắn `Content-Type` sai.** Client không thể tin vào representation. Dùng `produces`, converter đúng và contract test.
+**Setting the wrong `Content-Type`.** Clients cannot trust the representation. Use `produces`, proper converters, and contract tests.
 
-**Bỏ qua error representation.** Client nhận HTML hoặc body khác schema khi lỗi. Chuẩn hóa Problem Details và kiểm thử cả security errors.
+**Neglecting error representations.** Clients receive HTML or inconsistent schemas on failure. Standardize on Problem Details and test security errors as well.
 
-**Dùng processor thay mọi assembler.** Logic domain trở nên khó truy vết. Dùng processor cho quy tắc cross-cutting, assembler cho mapping tài nguyên.
+**Using processors instead of every assembler.** Domain logic becomes hard to trace. Use processors for cross-cutting rules and assemblers for resource mapping.
 
-**Không kiểm tra base URI phía sau proxy.** Link có thể chứa host hoặc scheme nội bộ. Cấu hình forwarded headers và kiểm thử URL được sinh trong môi trường triển khai.
+**Not checking base URIs behind proxies.** Links may contain internal hosts or schemes. Configure forwarded headers and test generated URLs in deployed environments.
 
-## 16. Checklist đọc một representation
+## 16. Checklist for Reading a Representation
 
-Khi nhận một response Spring HATEOAS, hãy đọc theo trình tự:
+When receiving a Spring HATEOAS response, read it in order:
 
-1. Kiểm tra HTTP status và `Content-Type`.
-2. Nhận diện media type: HAL, HAL-FORMS hay Problem Details.
-3. Đọc data properties để hiểu trạng thái tài nguyên.
-4. Tìm relation `self` để xác định tài nguyên hiện tại.
-5. Đọc các relation khác để khám phá collection, tài nguyên liên quan hoặc hành động.
-6. Nếu có embedded resources, đọc relation của từng embedded collection.
-7. Nếu có page metadata, kiểm tra page number, size và total.
-8. Nếu có affordance/template, đọc method, content type và input properties.
-9. Bỏ qua relation chưa biết một cách an toàn; không suy diễn từ URL.
-10. Theo `href` do server cung cấp và xử lý status response tiếp theo.
+1. Check the HTTP status and `Content-Type`.
+2. Identify the media type: HAL, HAL-FORMS, or Problem Details.
+3. Read data properties to understand resource state.
+4. Locate the `self` relation to identify the current resource.
+5. Read other relations to discover collections, related resources, or actions.
+6. If embedded resources exist, read the relation of each embedded collection.
+7. If page metadata exists, check page number, size, and total.
+8. If affordances/templates exist, inspect method, content type, and input properties.
+9. Safely ignore unknown relations; do not infer semantics from URLs.
+10. Follow `href` provided by the server and handle subsequent response statuses.
 
-Checklist này cũng hữu ích khi review response trong log, Postman, MockMvc output hoặc contract test.
+This checklist is also useful when reviewing responses in logs, Postman, MockMvc output, or contract tests.
 
-## Kết luận
+## Conclusion
 
-Luồng tạo representation trong Spring HATEOAS bắt đầu từ HTTP request và content negotiation, đi qua controller và service, rồi chuyển domain object thành resource model bằng assembler. Assembler tạo data properties, links và các affordances phù hợp; collection hoặc pagination được đóng gói bằng model tương ứng; cuối cùng hypermedia converter serialize representation theo media type đã chọn. Client đọc relation và theo `href` do server cung cấp để tiếp tục điều hướng. Khi mỗi lớp giữ đúng trách nhiệm và HTTP contract được kiểm thử ở đầu ra, API có thể thay đổi route hoặc cấu trúc nội bộ mà client vẫn tương tác theo semantics ổn định.
+The representation generation flow in Spring HATEOAS starts with the HTTP request and content negotiation, passes through the controller and service, and converts domain objects into resource models via assemblers. Assemblers produce data properties, links, and appropriate affordances; collections or pagination are wrapped in corresponding models; finally, the hypermedia converter serializes the representation according to the selected media type. Clients read relations and follow server-provided `href` values to continue navigating. When each layer maintains its proper responsibility and the HTTP contract is tested at the output boundary, the API can change routes or internal structures while clients continue interacting using stable semantics.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring HATEOAS Reference – Fundamentals](https://docs.spring.io/spring-hateoas/docs/current/reference/html/#fundamentals)
 - [Spring HATEOAS Reference – Links](https://docs.spring.io/spring-hateoas/docs/current/reference/html/#fundamentals.links)
@@ -554,7 +554,3 @@ Luồng tạo representation trong Spring HATEOAS bắt đầu từ HTTP request
 - [Spring Framework Reference – Spring MVC](https://docs.spring.io/spring-framework/reference/web/webmvc.html)
 - [RFC 8288 – Web Linking](https://www.rfc-editor.org/rfc/rfc8288.html)
 - [RFC 9457 – Problem Details for HTTP APIs](https://www.rfc-editor.org/rfc/rfc9457.html)
-
-
-
-

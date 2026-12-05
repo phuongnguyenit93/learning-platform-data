@@ -1,23 +1,23 @@
-# Kiểm tra dữ liệu bằng Bean Validation tại ranh giới phù hợp trong Spring Data Couchbase
+# Validating Data with Bean Validation at the Right Boundaries in Spring Data Couchbase
 
-Couchbase lưu document JSON linh hoạt: hai document trong cùng collection có thể thiếu field, dùng kiểu dữ liệu khác nhau hoặc được ghi từ nhiều ứng dụng. **Spring Data Couchbase** có cơ chế mapping entity và hỗ trợ **Bean Validation** để kiểm tra những ràng buộc như trường bắt buộc, độ dài, định dạng và quan hệ giữa các trường. Tuy nhiên, đặt `@NotBlank` lên một property **không có nghĩa mọi lệnh ghi trong Couchbase Server đều bị chặn khi dữ liệu sai**.
+Couchbase stores flexible JSON documents: two documents in the same collection can omit fields, use different data types, or be written by multiple applications. **Spring Data Couchbase** has an entity mapping mechanism and supports **Bean Validation** to check constraints such as required fields, length, format, and cross-field relationships. However, placing `@NotBlank` on a property **does not mean every write to Couchbase Server will be blocked when data is invalid**.
 
-Lựa chọn **ranh giới kiểm tra** quan trọng không kém việc chọn annotation: đầu vào HTTP, method service, đối tượng nghiệp vụ trước khi lưu, lifecycle của Spring Data, hay dữ liệu đọc từ collection do hệ thống khác ghi. Một kiểm tra đặt quá muộn có thể để side effect đã diễn ra; một kiểm tra chỉ đặt ở controller có thể bị batch job bỏ qua; một kiểm tra đặt sai trong callback có thể vô tình chặn dữ liệu legacy khi migration.
+Choosing the **validation boundary** matters just as much as choosing annotations: HTTP input, service methods, business objects before persistence, Spring Data lifecycle hooks, or data read from a collection written by another system. A check placed too late may allow side effects to already happen; a check placed only in a controller can be bypassed by a batch job; a check placed incorrectly in a callback can accidentally block legacy data during migration.
 
-Bài thuộc chương **Vòng đời và auditing** của module `SPRING_DATA_COUCHBASE`. Chúng ta thiết kế validation cho lớp truy cập Couchbase với document mapping, repository, `CouchbaseTemplate`, truy vấn SQL++, kiểm soát scope/collection, auditing, CAS, TTL, transaction và reactive API.
+This lesson belongs to the **Lifecycle and Auditing** chapter of the `SPRING_DATA_COUCHBASE` module. We design validation for the Couchbase access layer covering document mapping, repositories, `CouchbaseTemplate`, SQL++ queries, scope/collection control, auditing, CAS, TTL, transactions, and reactive APIs.
 
-**Mục tiêu sau bài học:**
+**Goals after this lesson:**
 
-- Phân biệt **validation hình dạng dữ liệu**, **business invariants**, **authorization** và **ràng buộc khi ghi xuống Couchbase**.
-- Dùng đúng `jakarta.validation`, `@Valid`, `@Validated` và `Validator` theo phiên bản Spring Boot.
-- Biết khi nào dùng `ValidatingCouchbaseEventListener` và khi nào cần tự kiểm tra ở service/`BeforeConvertCallback`.
-- Không nhầm `BeforeSaveEvent` với một callback mặc định hay một ràng buộc bắt buộc áp dụng cho mọi lệnh SDK.
-- Xử lý khác biệt giữa create, update, PATCH, message consumer và reactive pipeline.
-- Viết kiểm thử chứng minh dữ liệu sai **không được lưu**, kể cả khi không đi qua controller.
+- Distinguish **data shape validation**, **business invariants**, **authorization**, and **persistence constraints when writing to Couchbase**.
+- Use `jakarta.validation`, `@Valid`, `@Validated`, and `Validator` properly according to the Spring Boot version.
+- Know when to use `ValidatingCouchbaseEventListener` and when to validate explicitly in services/`BeforeConvertCallback`.
+- Avoid mistaking `BeforeSaveEvent` for a default callback or a mandatory rule enforced across all SDK calls.
+- Handle differences between create, update, PATCH, message consumers, and reactive pipelines.
+- Write tests proving invalid data **is not persisted**, even when bypassing the controller.
 
-## 1. Bốn loại kiểm tra thường bị trộn lẫn
+## 1. Four types of checks often mixed together
 
-Hãy xét một yêu cầu tạo đơn hàng:
+Consider an order creation request:
 
 ```json
 {
@@ -29,22 +29,22 @@ Hãy xét một yêu cầu tạo đơn hàng:
 }
 ```
 
-Có bốn câu hỏi khác nhau:
+There are four distinct questions:
 
-| Câu hỏi | Ví dụ | Ranh giới nên xử lý |
+| Question | Example | Boundary where it should be handled |
 | --- | --- | --- |
-| **Input validation** | `customerId` không rỗng, `items` có phần tử, `quantity > 0`? | Request DTO hoặc message schema ngay khi nhận. |
-| **Chuẩn hóa và domain invariants** | `" confirmed "` được chuẩn hóa thành `CONFIRMED`; trạng thái `NEW` có được chuyển sang `CONFIRMED`? | Domain/service trước khi ghi. |
-| **Authorization và tenant isolation** | Người gọi có quyền tạo đơn hàng cho tenant đang chọn không? | Security/service trước khi truy cập repository. |
-| **Persistence validation** | Entity đã chuẩn bị ghi có thỏa ràng buộc tối thiểu của document không? | Một guard trước write hoặc validation listener/callback đã đăng ký đúng. |
+| **Input validation** | Is `customerId` non-blank, `items` non-empty, `quantity > 0`? | Request DTO or message schema immediately upon receipt. |
+| **Normalization and domain invariants** | Is `" confirmed "` normalized to `CONFIRMED`; can state `NEW` transition to `CONFIRMED`? | Domain/service before writing. |
+| **Authorization and tenant isolation** | Does the caller have permission to create an order for the selected tenant? | Security/service before accessing the repository. |
+| **Persistence validation** | Does the entity prepared for write satisfy minimal document constraints? | A pre-write guard or a properly registered validation listener/callback. |
 
-Một annotation `@NotBlank` không tự trả lời tất cả bốn câu hỏi. Ví dụ `@Pattern(regexp = "CONFIRMED|NEW")` chỉ kiểm tra hình dạng của mã trạng thái; nó không biết một đơn hàng đã `CANCELLED` có được xác nhận lại hay không.
+A single `@NotBlank` annotation does not answer all four questions. For example, `@Pattern(regexp = "CONFIRMED|NEW")` only checks the shape of the status code; it does not know whether a `CANCELLED` order is allowed to be confirmed again.
 
-**Nguyên tắc:** đặt ràng buộc tại *ranh giới nơi dữ liệu còn có thể bị từ chối an toàn* và đảm bảo tất cả đường đi cần được bảo vệ đều đi qua ranh giới đó.
+**Principle:** place constraints at *the boundary where data can still be safely rejected* and ensure all paths needing protection pass through that boundary.
 
-## 2. Vòng đời validation từ API đến document
+## 2. Validation lifecycle from API to document
 
-Luồng tham khảo:
+Reference flow:
 
 ```mermaid
 flowchart TD
@@ -52,29 +52,29 @@ flowchart TD
     B --> C["Validate DTO / message"]
     C --> D["Authentication + authorization + tenant"]
     D --> E["Domain rules / normalize"]
-    E --> F["Entity / command sẵn sàng ghi"]
-    F --> G["Pre-write guard hoặc Spring Data lifecycle validation"]
+    E --> F["Entity / command ready to write"]
+    F --> G["Pre-write guard or Spring Data lifecycle validation"]
     G --> H["MappingCouchbaseConverter"]
     H --> I["KV insert / replace / upsert"]
-    I --> J{"Mutation thành công?"}
-    J -->|Không| K["CAS / RBAC / timeout / resource error"]
-    J -->|Có| L["Document lưu đúng collection"]
+    I --> J{"Mutation succeeded?"}
+    J -->|No| K["CAS / RBAC / timeout / resource error"]
+    J -->|Yes| L["Document stored in target collection"]
 ```
 
-Đây là sơ đồ **khái niệm**, không cố khẳng định mọi hook luôn chạy theo đúng thứ tự của các ô. Chẳng hạn `ValidatingCouchbaseEventListener` là listener của **`BeforeSaveEvent`**, tức sau bước convert, còn một `BeforeConvertCallback` tự định nghĩa chạy ở thời điểm trước convert. Nếu chọn listener, thứ tự thực tế và event dispatch cần được kiểm tra trong application context.
+This is a **conceptual** diagram and does not claim every hook always runs in the exact order of those boxes. For instance, `ValidatingCouchbaseEventListener` is a listener for **`BeforeSaveEvent`**, i.e., after conversion, whereas a custom `BeforeConvertCallback` runs before conversion. If choosing a listener, actual ordering and event dispatch must be verified in the application context.
 
-Tại mỗi ranh giới, hãy ghi rõ **ai chịu trách nhiệm**:
+At each boundary, explicitly document **who is responsible**:
 
-1. Controller xác nhận payload đúng định dạng API.
-2. Service xác nhận quyền truy cập, quy tắc nghiệp vụ và command hợp lệ.
-3. Persistence boundary xác nhận entity cuối cùng có schema tối thiểu trước khi ghi.
-4. Couchbase Server đảm bảo các tính chất KV/CAS/transaction đã chọn, **không tự chạy Bean Validation Java**.
+1. The controller verifies the payload matches the API format.
+2. The service verifies access permissions, business rules, and command validity.
+3. The persistence boundary verifies the final entity satisfies minimal schema constraints before writing.
+4. Couchbase Server enforces the chosen KV/CAS/transaction properties; it **does not automatically run Java Bean Validation**.
 
-## 3. Chuẩn bị dependency và chọn đúng namespace javax/jakarta
+## 3. Preparing dependencies and choosing the right javax/jakarta namespace
 
-### 3.1. Spring Boot 3.x trở lên
+### 3.1. Spring Boot 3.x and above
 
-Các API Bean Validation hiện đại dùng package `jakarta.validation`. Trong dự án Spring Boot được quản lý dependency, thường cần:
+Modern Bean Validation APIs use the `jakarta.validation` package. In a dependency-managed Spring Boot project, you typically need:
 
 ```groovy
 dependencies {
@@ -83,9 +83,9 @@ dependencies {
 }
 ```
 
-Starter validation đưa vào implementation như Hibernate Validator theo dependency management. Có API annotation mà **không có provider thực thi** thì validation có thể không hoạt động như kỳ vọng.
+The validation starter brings in an implementation such as Hibernate Validator via dependency management. Having API annotations **without an execution provider** can cause validation not to run as expected.
 
-Các import phổ biến:
+Common imports:
 
 ```java
 import jakarta.validation.Valid;
@@ -101,35 +101,35 @@ import jakarta.validation.constraints.Positive;
 import jakarta.validation.constraints.Pattern;
 ```
 
-`@Validated` là annotation của Spring, không thuộc `jakarta.validation`:
+`@Validated` is a Spring annotation, not part of `jakarta.validation`:
 
 ```java
 import org.springframework.validation.annotation.Validated;
 ```
 
-### 3.2. Spring Boot 2.x / Spring Data Couchbase cũ
+### 3.2. Spring Boot 2.x / older Spring Data Couchbase
 
-Một số dự án cũ dùng `javax.validation.*`. Javadoc `ValidatingCouchbaseEventListener` dòng Spring Data Couchbase 4.4 khai báo constructor nhận `javax.validation.Validator`; Javadoc 5.x/6.x khai báo `jakarta.validation.Validator`.
+Some legacy projects use `javax.validation.*`. The `ValidatingCouchbaseEventListener` Javadoc in Spring Data Couchbase 4.4 declares a constructor accepting `javax.validation.Validator`; Javadoc 5.x/6.x declares `jakarta.validation.Validator`.
 
-| Dòng nền tảng minh họa | Package Bean Validation | Lưu ý |
+| Illustrative platform line | Bean Validation package | Note |
 | --- | --- | --- |
-| Spring Boot 2.x / Spring Framework 5 | `javax.validation` | Kiểm tra BOM và provider tương thích với Spring Data Couchbase cũ. |
-| Spring Boot 3.x / Spring Framework 6 | `jakarta.validation` | Không copy nguyên import `javax` từ bài cũ. |
-| Spring Data Couchbase 5.x/6.x | `jakarta.validation.Validator` cho validating listener | Đối chiếu Javadoc **phiên bản dependency được resolve**. |
+| Spring Boot 2.x / Spring Framework 5 | `javax.validation` | Verify BOM and provider compatible with older Spring Data Couchbase. |
+| Spring Boot 3.x / Spring Framework 6 | `jakarta.validation` | Do not copy `javax` imports verbatim from older articles. |
+| Spring Data Couchbase 5.x/6.x | `jakarta.validation.Validator` for validating listener | Check Javadoc of **your resolved dependency version**. |
 
-Không tự trộn `javax.validation.constraints.NotBlank` và `jakarta.validation.Validator` trong cùng mô hình rồi kỳ vọng provider sẽ xử lý giống nhau. Nếu nâng cấp Spring Boot/Spring Data, đổi đồng bộ imports, provider, custom constraints và test.
+Do not mix `javax.validation.constraints.NotBlank` and `jakarta.validation.Validator` in the same model and expect the provider to process them identically. When upgrading Spring Boot/Spring Data, update imports, providers, custom constraints, and tests together.
 
-### 3.3. Xác minh provider tồn tại
+### 3.3. Verifying a provider is present
 
-Chỉ thấy `@Valid` trong mã nguồn không chứng minh provider đã hoạt động. Có thể dùng integration test với một DTO vi phạm điều kiện, xác nhận endpoint trả lỗi; hoặc inject `jakarta.validation.Validator` và kiểm tra `validator.validate(...)` cho tập dữ liệu sai.
+Seeing `@Valid` in source code does not prove a provider is active. You can write an integration test with a violating DTO and confirm the endpoint returns an error, or inject `jakarta.validation.Validator` and check `validator.validate(...)` on invalid data.
 
-Ở Spring Boot 3, phần validation HTTP và method validation dựa trên Bean Validation provider trong application context. **Đừng kết luận mọi repository.save sẽ tự validate chỉ vì web controller có @Valid**; behavior persistence còn phụ thuộc validating listener/hook được cấu hình.
+In Spring Boot 3, HTTP validation and method validation rely on the Bean Validation provider in the application context. **Do not conclude every `repository.save` validates automatically just because web controllers have `@Valid`**; persistence behavior also depends on configured validating listeners/hooks.
 
-## 4. Ranh giới HTTP: validate request DTO thay vì expose entity
+## 4. HTTP boundary: validate request DTOs instead of exposing entities
 
-Không nên nhận thẳng `OrderDocument` vào controller rồi cho client điều khiển các property như ID, `@Version`/CAS, tenant ID hoặc auditing timestamp.
+Avoid binding `OrderDocument` directly in a controller and letting clients control properties such as ID, `@Version`/CAS, tenant ID, or auditing timestamps.
 
-DTO tạo đơn hàng:
+Order creation DTO:
 
 ```java
 package example.shop.api;
@@ -160,7 +160,7 @@ public record CreateOrderRequest(
 }
 ```
 
-Nếu API quy định `quantity` phải được client gửi, dùng `Integer` với `@NotNull` và `@Positive` sẽ phân biệt rõ “không gửi” với `0` hơn kiểu primitive `int`.
+If the API requires clients to supply `quantity`, using `Integer` with `@NotNull` and `@Positive` distinguishes “omitted” from `0` more clearly than primitive `int`.
 
 Controller:
 
@@ -194,30 +194,30 @@ public class OrderController {
 }
 ```
 
-`OrderApplicationService` là service nghiệp vụ của ứng dụng, không phải lớp Spring Data có sẵn. Controller trên chưa trình bày authentication; production phải có cấu hình bảo mật và quyền phù hợp.
+`OrderApplicationService` is an application business service, not a built-in Spring Data class. The controller above omits authentication; production requires proper security and authorization configuration.
 
-Với Spring MVC hiện đại, `@Valid @RequestBody` thường kích hoạt kiểm tra request object và lỗi có thể được thể hiện bằng `MethodArgumentNotValidException`. Nếu method có ràng buộc trực tiếp trên parameter/return value, **method validation** có thể chạy và phát `HandlerMethodValidationException`. Cần thiết kế exception handling cho **cả hai** thay vì chỉ catch một loại.
+In modern Spring MVC, `@Valid @RequestBody` typically triggers request object validation and errors may manifest as `MethodArgumentNotValidException`. If a method has constraints directly on parameters/return values, **method validation** may run and throw `HandlerMethodValidationException`. Design exception handling for **both** rather than catching only one.
 
-### Những gì DTO validation làm được và không làm được
+### What DTO validation can and cannot do
 
-`@NotBlank` kiểm tra nội dung chuỗi không chỉ gồm khoảng trắng; `@Size` kiểm tra kích thước; `@Positive` kiểm tra số dương. Chúng không chứng minh `customerId` có thật trong Couchbase, không xác thực owner, không đảm bảo số lượng tồn kho và không chống request giả mạo tenant.
+`@NotBlank` checks that string content is not purely whitespace; `@Size` checks bounds; `@Positive` checks positive numbers. They do not prove `customerId` actually exists in Couchbase, do not verify ownership, do not guarantee inventory stock, and do not stop requests forging tenant IDs.
 
-Nếu payload JSON không parse được hoặc sai kiểu, lỗi có thể xảy ra **trước Bean Validation** tại bước deserialize. Đây là nhóm lỗi input khác, cần response hợp lý riêng.
+If the JSON payload cannot be parsed or has mismatched types, an error may occur **before Bean Validation** during deserialization. That is a separate input error category requiring its own clean response.
 
-## 5. @NotNull, @NotEmpty, @NotBlank và @Valid khác nhau thế nào?
+## 5. How do @NotNull, @NotEmpty, @NotBlank, and @Valid differ?
 
-| Annotation | Phù hợp với | Điều cần nhớ |
+| Annotation | Applies to | Key detail to remember |
 | --- | --- | --- |
-| `@NotNull` | Tham chiếu, object, collection | Không yêu cầu string khác rỗng hay list có phần tử. |
-| `@NotEmpty` | String, array, collection, map | Không cho rỗng; string chỉ có dấu cách vẫn có thể hợp lệ. |
-| `@NotBlank` | `CharSequence` | Không chấp nhận null hoặc toàn khoảng trắng. |
-| `@Size(min, max)` | String, collection, map, array | `null` thường được chấp nhận, nên kết hợp `@NotNull/@NotBlank` nếu cần. |
-| `@Email` | Địa chỉ email theo định dạng | Không chứng minh mailbox tồn tại; null có thể hợp lệ nếu không thêm `@NotBlank`. |
-| `@Positive` | Kiểu số | Phải lớn hơn 0; với kiểu nullable cần thêm `@NotNull`. |
-| `@Pattern` | String theo regex | Chỉ kiểm tra biểu thức, không kiểm tra chuyển trạng thái nghiệp vụ. |
-| `@Valid` | Property/object lồng nhau | **Kích hoạt cascading**, không tự là một constraint về null/size. |
+| `@NotNull` | References, objects, collections | Does not require strings to be non-empty or lists to have elements. |
+| `@NotEmpty` | String, array, collection, map | Disallows empty; a string containing only spaces still passes. |
+| `@NotBlank` | `CharSequence` | Rejects null and whitespace-only strings. |
+| `@Size(min, max)` | String, collection, map, array | `null` is generally allowed, so pair with `@NotNull`/`@NotBlank` if needed. |
+| `@Email` | Email address format | Does not prove mailbox exists; null may pass without `@NotBlank`. |
+| `@Positive` | Numeric types | Must be greater than 0; for nullable types, add `@NotNull`. |
+| `@Pattern` | String against regex | Only checks regex syntax, not business state transitions. |
+| `@Valid` | Nested properties/objects | **Triggers cascading**, is not itself a null/size constraint. |
 
-Ví dụ:
+Example:
 
 ```java
 public record OrderLine(
@@ -230,13 +230,13 @@ public record OrderPayload(
 ) {}
 ```
 
-Nếu thiếu `@Valid` ở item lồng nhau, các annotation trên `OrderLine` có thể không được đánh giá khi chỉ validate `OrderPayload`. Hãy viết test với `sku=""` trong một phần tử để bảo đảm cascading thực sự hoạt động.
+If `@Valid` is omitted on the nested item, annotations on `OrderLine` may not be evaluated when validating `OrderPayload`. Write a test with `sku=""` inside an element to confirm cascading actually works.
 
-## 6. Ranh giới service: method validation và domain invariants
+## 6. Service boundary: method validation and domain invariants
 
-Dữ liệu không phải lúc nào cũng đến từ HTTP. Có thể có message consumer, scheduled job, admin CLI hoặc service nội bộ. Vì vậy, nếu một service public method cần bảo vệ những ràng buộc chung, Spring method validation có thể là một lớp hỗ trợ.
+Data does not always arrive via HTTP. There may be message consumers, scheduled jobs, admin CLIs, or internal services. Therefore, if a service public method needs to enforce common constraints, Spring method validation can provide a supporting layer.
 
-Ví dụ:
+Example:
 
 ```java
 package example.shop.application;
@@ -262,26 +262,26 @@ public class OrderCommandService {
             @NotBlank String authorizedTenantId,
             @NotNull @Valid CreateOrderCommand command) {
 
-        // Kiểm tra authorization/domain rule trong flow
-        // trước khi gọi repository; không tin tenantId từ client.
+        // Check authorization/domain rules in the flow
+        // before calling repository; never trust tenantId from client.
         // ...
     }
 }
 ```
 
-`CreateOrderCommand` và `OrderRepository` cần được định nghĩa/inject trong dự án. Cần tránh hiểu ví dụ `authorizedTenantId` là chứng minh quyền: **validation chuỗi không phải authorization**.
+`CreateOrderCommand` and `OrderRepository` must be defined/injected in your project. Avoid misinterpreting `authorizedTenantId` in the example as proof of permissions: **string validation is not authorization**.
 
-Các điểm triển khai thực tế:
+Practical implementation points:
 
-- `@Validated` trên service class giúp Spring kích hoạt method validation theo cơ chế proxy/AOP khi có provider phù hợp.
-- **Self-invocation**: method bên trong cùng bean gọi trực tiếp method khác có thể không đi qua proxy, nên không nên dựa vào `@Validated` như hàng rào duy nhất cho mọi đường code.
-- Tránh private methods hoặc object không được Spring quản lý nếu muốn method validation qua proxy.
-- Với HTTP controller Spring Framework 6.1+, validation có tích hợp trực tiếp; không cần tự gắn `@Validated` ở class controller trong mọi trường hợp.
-- Validation ở service chỉ bảo vệ **các lời gọi đi qua service**; repository hoặc SDK được gọi trực tiếp ở nơi khác vẫn có thể bypass.
+- `@Validated` on a service class enables Spring method validation via proxy/AOP when a provider is configured.
+- **Self-invocation**: a method inside the same bean calling another method directly may bypass the proxy, so do not rely on `@Validated` as the sole barrier for all code paths.
+- Avoid private methods or non-Spring-managed objects if relying on proxy-based method validation.
+- For HTTP controllers in Spring Framework 6.1+, validation is integrated directly; you do not need `@Validated` on controller classes in every case.
+- Service-level validation only protects **calls routed through the service**; repositories or SDKs called directly elsewhere can still bypass it.
 
-### Domain invariants phải dùng trạng thái hiện tại
+### Domain invariants must use current state
 
-Ví dụ chỉ cho phép chuyển đơn hàng từ `NEW` sang `CONFIRMED`:
+For example, only allowing an order to transition from `NEW` to `CONFIRMED`:
 
 ```java
 public static void requireCanConfirm(OrderDocument order) {
@@ -293,26 +293,26 @@ public static void requireCanConfirm(OrderDocument order) {
 }
 ```
 
-Đây là **quy tắc nghiệp vụ**, không nên chỉ biểu diễn bằng `@Pattern(regexp = "NEW|CONFIRMED")`. Annotation kiểm tra trạng thái có nằm trong tập hợp cho phép, nhưng không thể biết trạng thái trước đó và ai có quyền chuyển.
+This is a **business rule**, not something to express solely with `@Pattern(regexp = "NEW|CONFIRMED")`. The annotation checks whether the status belongs to an allowed set, but cannot know the previous state or who is permitted to transition it.
 
-Nếu cần xác minh customer tồn tại, hàng còn đủ hay SKU chưa bị vô hiệu, service phải đọc dữ liệu liên quan theo đúng keyspace. Đó là validation liên-document và cần xét CAS/transaction khi nhiều request cạnh tranh.
+If you need to verify a customer exists, stock is sufficient, or a SKU is still active, the service must read the related documents from the right keyspace. That is cross-document validation and requires considering CAS/transactions under concurrent requests.
 
-## 7. Chuẩn hóa trước khi validate giá trị canonical
+## 7. Normalizing before validating canonical values
 
-Giả sử client gửi:
+Suppose the client sends:
 
 ```text
 status = " confirmed "
 ```
 
-Bạn có thể:
+You can:
 
-1. **Từ chối input chưa chuẩn** ở API (quy định gửi uppercase/không space).
-2. **Chấp nhận input và chuẩn hóa** thành `CONFIRMED` trước khi áp ràng buộc domain/persistence.
+1. **Reject non-canonical input** at the API (requiring uppercase/no spaces).
+2. **Accept input and normalize** to `CONFIRMED` before applying domain/persistence constraints.
 
-Phương án nào hợp lý phụ thuộc API contract. Đừng vô tình thay đổi giá trị có ngữ nghĩa như mật khẩu, case-sensitive identifier hoặc chữ ký mật mã.
+Which choice fits depends on the API contract. Do not accidentally mutate semantically sensitive values like passwords, case-sensitive identifiers, or cryptographic signatures.
 
-Một normalizer có tính xác định:
+A deterministic normalizer:
 
 ```java
 import java.util.Locale;
@@ -343,19 +343,19 @@ public final class OrderStatusNormalizer {
 }
 ```
 
-Nếu ràng buộc trên entity yêu cầu `@Pattern(regexp = "NEW|CONFIRMED|CANCELLED")`, hãy bảo đảm **normalizer đã chạy trước lần validation cuối cùng của entity**. Ví dụ một DTO cho phép chuỗi có khoảng trắng, service chuẩn hóa, rồi persistence guard kiểm tra bản đã chuẩn hóa.
+If entity constraints require `@Pattern(regexp = "NEW|CONFIRMED|CANCELLED")`, ensure **the normalizer runs before final entity validation**. For instance, a DTO permits strings with whitespace, the service normalizes, and then the persistence guard validates the normalized value.
 
-Tính idempotent:
+Idempotency:
 
 ```text
 normalize(normalize(x)) == normalize(x)
 ```
 
-hữu ích với retry và transaction. Nhưng normalizer thuần không có trách nhiệm gửi email, ghi audit event hay gọi broker.
+is helpful for retries and transactions. However, a pure normalizer has no responsibility to send emails, write audit events, or call brokers.
 
-## 8. Ranh giới persistence: Bean Validation của entity
+## 8. Persistence boundary: Bean Validation on entities
 
-Entity Couchbase có thể mang các constraint độc lập với DTO:
+A Couchbase entity can carry constraints independent of DTOs:
 
 ```java
 package example.shop.persistence;
@@ -408,7 +408,7 @@ public class OrderDocument {
 
     public OrderDocument() {}
 
-    // Getters, setters và constructor được lược bỏ.
+    // Getters, setters, and constructors omitted.
 
     public record Item(
         @NotBlank String sku,
@@ -417,26 +417,26 @@ public class OrderDocument {
 }
 ```
 
-Trong ví dụ:
+In this example:
 
-- `@Id` quản lý **document key**, không phải constraint xác nhận đã có quyền ghi.
-- `@Version` quản lý CAS/optimistic locking.
-- `@CreatedDate`/`@LastModifiedDate` là auditing metadata.
-- `@NotBlank`/`@Pattern`/`@NotEmpty` là Bean Validation constraints.
-- `@Valid` ở phần tử `items` cho phép kiểm tra nested entity.
-- `@Scope` và `@Collection` xác định vị trí **bên trong bucket mà repository/Template đang dùng**.
+- `@Id` manages the **document key**, not a constraint proving write permission.
+- `@Version` manages CAS/optimistic locking.
+- `@CreatedDate`/`@LastModifiedDate` are auditing metadata.
+- `@NotBlank`/`@Pattern`/`@NotEmpty` are Bean Validation constraints.
+- `@Valid` on `items` elements enables nested entity validation.
+- `@Scope` and `@Collection` specify the location **within the bucket used by the repository/Template**.
 
-**Quan trọng:** annotation Bean Validation trên entity chỉ định **ràng buộc cần kiểm tra khi có một Validator được gọi**. Couchbase Server không biết Java class này và không mặc nhiên từ chối JSON vi phạm nếu một client khác ghi trực tiếp.
+**Important:** Bean Validation annotations on an entity specify **constraints to check when a Validator is invoked**. Couchbase Server knows nothing about this Java class and does not automatically reject violating JSON if another client writes directly.
 
-## 9. API đặc thù Couchbase: ValidatingCouchbaseEventListener
+## 9. Couchbase-specific API: ValidatingCouchbaseEventListener
 
-Spring Data Couchbase cung cấp lớp:
+Spring Data Couchbase provides the class:
 
 ```java
 org.springframework.data.couchbase.core.mapping.event.ValidatingCouchbaseEventListener
 ```
 
-Đây là **application event listener**, kế thừa `AbstractCouchbaseEventListener<Object>`. Javadoc hiện đại định nghĩa constructor:
+This is an **application event listener** extending `AbstractCouchbaseEventListener<Object>`. Modern Javadoc defines the constructor:
 
 ```java
 ValidatingCouchbaseEventListener(
@@ -444,11 +444,11 @@ ValidatingCouchbaseEventListener(
 );
 ```
 
-Listener override phương thức `onBeforeSave(Object source, CouchbaseDocument doc)`, nên phù hợp để validate entity trước khi mutation do Spring Data khởi xướng. Nếu vi phạm constraint, luồng save được thiết kế có thể ném `ConstraintViolationException`.
+The listener overrides `onBeforeSave(Object source, CouchbaseDocument doc)`, making it suitable for validating entities before Spring Data-initiated mutations. If constraints are violated, the designed save flow can throw `ConstraintViolationException`.
 
-### 9.1. Đăng ký trong ứng dụng tự cấu hình Spring Data
+### 9.1. Registering in a manually configured Spring Data application
 
-Nếu ứng dụng **chưa được Spring Boot tự đăng ký listener**, có thể khai báo bean:
+If the application **does not already have Spring Boot auto-registering the listener**, you can declare a bean:
 
 ```java
 import jakarta.validation.Validator;
@@ -469,28 +469,28 @@ public class CouchbaseValidationConfiguration {
 }
 ```
 
-Đoạn mã áp dụng với phiên bản sử dụng `jakarta.validation.Validator`; trên dòng 4.x cũ phải đối chiếu `javax.validation.Validator` và dependencies tương ứng.
+This snippet applies to versions using `jakarta.validation.Validator`; on older 4.x lines, check `javax.validation.Validator` and corresponding dependencies.
 
-### 9.2. Đừng đăng ký hai lần nếu Spring Boot đã cấu hình
+### 9.2. Do not register twice if Spring Boot already configures it
 
-Một số phiên bản Spring Boot có autoconfiguration tạo `ValidatingCouchbaseEventListener` **khi tồn tại một Validator bean phù hợp**, ví dụ configuration dùng `@ConditionalOnSingleCandidate(Validator.class)`. Vì vậy cách an toàn là:
+Some Spring Boot versions include auto-configuration creating `ValidatingCouchbaseEventListener` **when a suitable Validator bean exists**, e.g., configuration using `@ConditionalOnSingleCandidate(Validator.class)`. Therefore, the safe procedure is:
 
-1. Xác định phiên bản Spring Boot/Spring Data Couchbase đã resolve.
-2. Kiểm tra ApplicationContext hiện có `ValidatingCouchbaseEventListener` hay chưa.
-3. Chỉ tự tạo bean nếu chưa có và chiến lược ứng dụng yêu cầu.
-4. Viết integration test: gọi `repository.save(entitySai)` phải bị chặn ở đúng thời điểm.
+1. Identify your resolved Spring Boot/Spring Data Couchbase version.
+2. Check whether `ApplicationContext` already contains `ValidatingCouchbaseEventListener`.
+3. Only define the bean yourself if it is absent and your application strategy requires it.
+4. Write an integration test: calling `repository.save(invalidEntity)` must be blocked at the expected point.
 
-Hai listener cùng loại có thể làm validation chạy hai lần, gây log/metrics lặp và làm khó chẩn đoán. Ngược lại, một ứng dụng tự tạo Template/configuration theo cách đặc biệt có thể **không** nhận listener như ví dụ autoconfiguration mặc định.
+Having two listeners of the same type can run validation twice, causing duplicate logs/metrics and confusing diagnostics. Conversely, an application constructing Templates/configuration manually in a non-standard way may **not** receive the listener via default auto-configuration.
 
-### 9.3. Giới hạn do cơ chế application event
+### 9.3. Limitations due to the application event mechanism
 
-`ValidatingCouchbaseEventListener` dùng `BeforeSaveEvent`, không phải một phương thức trực tiếp của Couchbase Server. Nếu ứng dụng cấu hình `ApplicationEventMulticaster` chạy listener **bất đồng bộ**, validation có thể không còn là hàng rào đồng bộ chắc chắn trước mutation. Với ràng buộc bắt buộc phải chặn ghi, hãy dùng một guard trước write có kết quả xác định (ở service hoặc callback đồng bộ phù hợp), và **kiểm thử trên cấu hình event thực tế**.
+`ValidatingCouchbaseEventListener` uses `BeforeSaveEvent`, not a direct Couchbase Server mechanism. If the application configures `ApplicationEventMulticaster` to run listeners **asynchronously**, validation may no longer act as a synchronous barrier before the mutation. For mandatory constraints that must block writes, use a deterministic pre-write guard (in the service or an appropriate synchronous callback) and **test against your actual event configuration**.
 
-Đừng dựa vào listener để kiểm soát SDK direct write, SQL++ `UPDATE`, import/ETL hay expiry do server.
+Do not rely on the listener to police direct SDK writes, SQL++ `UPDATE`, imports/ETL, or server-side expiry.
 
-## 10. Phương án đồng bộ: kiểm tra tường minh qua Validator trước khi ghi
+## 10. Synchronous alternative: explicit validation via Validator before writing
 
-Với một service cần bảo đảm dữ liệu sai không rời khỏi tầng nghiệp vụ, có thể gọi `jakarta.validation.Validator` trực tiếp:
+For a service that must guarantee invalid data never leaves the business layer, you can call `jakarta.validation.Validator` directly:
 
 ```java
 package example.shop.application;
@@ -523,7 +523,7 @@ public class OrderEntityGuard {
 }
 ```
 
-Service kiểm tra bản **đã được chuẩn hóa**:
+The service validates the **normalized** instance:
 
 ```java
 public void createNewOrder(OrderDocument order) {
@@ -536,26 +536,26 @@ public void createNewOrder(OrderDocument order) {
 }
 ```
 
-Đây là **phương thức minh họa** của một service có dependency `entityGuard` và `orderRepository`; phần class/constructor được lược bỏ.
+This is an **illustrative method** of a service with `entityGuard` and `orderRepository` dependencies; class/constructor boilerplate is omitted.
 
-Lợi ích:
+Benefits:
 
-- Bảo đảm kiểm tra diễn ra **trước lệnh save** trong đường service này.
-- Không phụ thuộc cơ chế phát event hoặc listener async.
-- Dễ test lỗi validation mà không cần Couchbase.
-- Có thể kiểm tra constraint **theo group** nếu chủ đích.
+- Guarantees validation runs **before the save call** on this service path.
+- Independent of event publishing mechanisms or async listeners.
+- Easy to unit test validation errors without Couchbase.
+- Supports validating constraints **by group** when intentional.
 
-Giới hạn: những nơi gọi repository trực tiếp **bỏ qua service** vẫn có thể ghi sai. Nếu điều đó có khả năng xảy ra, bổ sung tầng guard dùng chung/kiểm soát kiến trúc hoặc callback trước convert, và test các đường ghi.
+Limitation: callers invoking the repository directly and **bypassing the service** can still write invalid data. If that is possible, add a shared guard layer/architectural enforcement or a pre-convert callback, and test all write paths.
 
-## 11. BeforeConvertCallback: guard khi mọi save qua Spring Data cần được bảo vệ
+## 11. BeforeConvertCallback: a guard when all Spring Data saves must be protected
 
-Couchbase cung cấp `BeforeConvertCallback<T>`:
+Couchbase provides `BeforeConvertCallback<T>`:
 
 ```java
 T onBeforeConvert(T entity, String collection);
 ```
 
-Nó là **EntityCallback** có kết quả trả về để framework dùng tiếp trước khi mapping. Ta có thể kết hợp chuẩn hóa và kiểm tra trong một callback, đảm bảo thứ tự giữa **hai bước trong callback** là rõ ràng:
+It is an **EntityCallback** whose returned result is used by the framework before mapping. You can combine normalization and validation in one callback, keeping the order between the **two steps inside the callback** explicit:
 
 ```java
 package example.shop.persistence;
@@ -599,32 +599,32 @@ public class OrderBeforeConvertValidation
 }
 ```
 
-**Chú ý:**
+**Notes:**
 
-- `@Component` phải được scan trong Spring context sử dụng repository/Template.
-- Không tự tạo email, audit event hoặc external API call trong callback.
-- `collection` chỉ là tên collection; không dùng nó làm bằng chứng caller được phép truy cập tenant.
-- Nếu auditing cũng sửa entity, hãy kiểm tra thứ tự callback và không đặt một constraint bắt buộc trên field auditing **trước khi auditing điền giá trị**.
-- Có thể tồn tại `ValidatingCouchbaseEventListener` khác: khi đó guard và listener có thể cùng validate. Chọn chiến lược phù hợp và tránh chi phí lặp không cần thiết.
-- Callback này thuộc **imperative API**; đường reactive cần callback reactive tương ứng.
-- Không đảm bảo mọi thao tác từ SDK direct, SQL++ DML hoặc bulk operation đi qua hook.
+- `@Component` must be scanned in the Spring context used by the repository/Template.
+- Do not send emails, write audit events, or call external APIs inside the callback.
+- `collection` is only the collection name; do not use it as proof the caller is authorized for a tenant.
+- If auditing also modifies the entity, check callback ordering and avoid placing a mandatory constraint on an auditing field **before auditing populates it**.
+- Another `ValidatingCouchbaseEventListener` may exist: in that case both the guard and listener may validate. Pick one strategy and avoid unnecessary duplicate overhead.
+- This callback belongs to the **imperative API**; reactive paths need the corresponding reactive callback.
+- Does not guarantee direct SDK calls, SQL++ DML, or bulk operations pass through the hook.
 
-### Vì sao không dùng BeforeSaveEvent để đổi entity?
+### Why not use BeforeSaveEvent to modify entities?
 
-Application events phụ thuộc `ApplicationEventMulticaster`; khi cấu hình async, thời điểm xử lý listener có thể không xác định đối với mutation. `EntityCallback` phù hợp hơn khi cần **thay đổi entity có thứ tự xác định**. Tuy nhiên, nếu dùng Bean Validation ở event listener có sẵn, phải hiểu đường phát event và đảm bảo nó là đồng bộ khi được coi là kiểm tra bắt buộc.
+Application events depend on `ApplicationEventMulticaster`; when configured asynchronously, listener timing relative to the mutation is non-deterministic. `EntityCallback` is better suited when **ordered entity modifications** are needed. Even when using Bean Validation in an existing event listener, understand the event dispatch path and verify it is synchronous when treated as a mandatory barrier.
 
-## 12. Validation Groups: create, update và phiên bản schema
+## 12. Validation Groups: create, update, and schema versions
 
-Một object có thể có ràng buộc khác nhau khi tạo mới và cập nhật.
+An object may have different constraints on creation versus update.
 
-Định nghĩa group marker:
+Defining group markers:
 
 ```java
 public interface OnCreate {}
 public interface OnUpdate {}
 ```
 
-DTO minh họa:
+Illustrative DTO:
 
 ```java
 import jakarta.validation.constraints.NotBlank;
@@ -642,7 +642,7 @@ public record WriteOrderRequest(
 ) {}
 ```
 
-Controller chọn group:
+Controller selecting groups:
 
 ```java
 import org.springframework.validation.annotation.Validated;
@@ -661,15 +661,15 @@ public void update(
 }
 ```
 
-Các method/annotation controller chỉ là minh họa; production cần class controller, imports web, authorization và kiểm tra ID trong path **khớp** với domain command. Thông thường tốt hơn nên dùng **DTO riêng cho create/update** thay vì một DTO nhiều group quá phức tạp.
+These controller methods/annotations are illustrative only; production requires a full controller class, web imports, authorization, and verifying the path ID **matches** the domain command. Usually it is cleaner to use **separate DTOs for create and update** instead of one DTO overloaded with complex groups.
 
-**Quan trọng về group:** khi gọi `validator.validate(entity, OnCreate.class)`, các constraint chỉ thuộc group mặc định `Default` có thể **không** được chạy nếu bạn không đưa chúng vào group cần xét. Hãy thiết kế group inheritance/sequence rõ ràng hoặc chỉ định các group tương ứng.
+**Important note about groups:** when calling `validator.validate(entity, OnCreate.class)`, constraints belonging only to the default `Default` group may **not** run unless you include them in the evaluated group. Design explicit group inheritance/sequences or specify all applicable groups.
 
-Một `ValidatingCouchbaseEventListener` mặc định thường validate theo **Default group**; đừng mặc định nó biết request đang là create hay update để áp group khác.
+A default `ValidatingCouchbaseEventListener` normally validates against the **Default group**; do not assume it knows whether a request is a create or update to apply a different group.
 
-## 13. PATCH không giống PUT: xử lý partial update cẩn thận
+## 13. PATCH is not PUT: handle partial updates carefully
 
-Một PATCH:
+A PATCH payload:
 
 ```json
 {
@@ -677,35 +677,35 @@ Một PATCH:
 }
 ```
 
-thường không chứa `customerId`, `items` hay các field khác. Nếu áp ràng buộc `@NotBlank` của **full entity** lên DTO PATCH ngay khi deserialize, tất cả field bị bỏ qua có thể bị hiểu là null và làm request không hợp lệ.
+typically omits `customerId`, `items`, and other fields. Applying **full-entity** `@NotBlank` constraints directly to a PATCH DTO upon deserialization causes omitted fields to appear null and wrongly fail the request.
 
-Một thiết kế an toàn:
+A safe design:
 
-1. Nhận DTO PATCH chỉ bao gồm các trường được phép sửa, phân biệt **không gửi** và **gửi null** nếu semantics yêu cầu.
-2. Kiểm tra syntax của giá trị đã được gửi.
-3. Tải document hiện có từ đúng collection/tenant.
-4. Kiểm tra authorization và điều kiện cập nhật.
-5. Áp patch lên bản entity hiện tại, **không cho sửa tenantId/CAS/id tùy ý**.
-6. Chuẩn hóa state mới.
-7. Validate **toàn bộ entity sau merge** với Bean Validation.
-8. Lưu có CAS/optimistic locking.
-9. Xử lý retry bằng load → merge → revalidate, không retry mù entity cũ.
+1. Accept a PATCH DTO containing only editable fields, distinguishing **omitted** from **explicitly null** if semantics require.
+2. Validate syntax of provided values.
+3. Load the existing document from the right collection/tenant.
+4. Check authorization and update preconditions.
+5. Apply the patch to the existing entity, **forbidding arbitrary edits to `tenantId`/CAS/`id`**.
+6. Normalize the new state.
+7. Validate the **entire merged entity** with Bean Validation.
+8. Save with CAS/optimistic locking.
+9. Handle retries via load → merge → revalidate, never blindly retrying a stale entity.
 
-Do đó, **không phải cứ “field null” là lỗi** ở DTO PATCH; nhưng kết quả entity cuối cùng trước save vẫn có thể phải thỏa `@NotNull`.
+Thus, **“null field” is not always an error** on a PATCH DTO; yet the final entity before save can still be required to satisfy `@NotNull`.
 
-### Ví dụ lỗi thiết kế
+### Design flaw example
 
 ```java
-// Không an toàn: nếu các field không có trong PATCH bị gán null,
-// có thể vô tình xóa dữ liệu hợp lệ của entity đang tồn tại.
+// Unsafe: if fields omitted in PATCH are set to null,
+// this can accidentally wipe valid data on an existing entity.
 repository.save(requestMapper.toEntity(patchRequest));
 ```
 
-Không copy entity từng phần vào `save()` thay thế toàn bộ document mà chưa tải trạng thái hiện tại.
+Do not map a partial entity straight into `save()` to replace the whole document without loading current state first.
 
-## 14. Nested validation và ràng buộc xuyên field
+## 14. Nested validation and cross-field constraints
 
-Bean Validation hỗ trợ kiểm tra object lồng nhau bằng `@Valid`:
+Bean Validation supports validating nested objects via `@Valid`:
 
 ```java
 public record ShippingAddress(
@@ -718,45 +718,45 @@ public record OrderDeliveryRequest(
 ) {}
 ```
 
-Có thể định nghĩa custom constraint cho mối quan hệ giữa **các field trong cùng object**, chẳng hạn `deliveryDate` phải sau `orderDate`; đây là vấn đề validation ở mức object hoặc domain.
+You can define custom constraints for relationships between **fields within the same object**, such as `deliveryDate` must be after `orderDate`; that is an object-level or domain validation concern.
 
-Nhưng các quy tắc sau **không** được giải quyết chỉ bằng các constraint cục bộ:
+However, the following rules **cannot** be solved purely by local constraints:
 
-- Mã khách hàng có tồn tại trong collection `customers` không?
-- SKU còn được bán và tồn kho đủ không?
-- Email có duy nhất trên toàn tenant không?
-- Caller có được phép thay đổi thông tin thanh toán không?
-- Một order và một inventory document có được cập nhật nguyên tử không?
+- Does the customer ID exist in the `customers` collection?
+- Is the SKU still active with sufficient inventory?
+- Is the email unique across the entire tenant?
+- Is the caller authorized to change payment details?
+- Are an order and an inventory document updated atomically?
 
-Đây là kiểm tra liên-document hoặc kiểm tra quyền, cần service/transaction/thiết kế key. Couchbase không có một unique constraint quan hệ đơn giản cho mọi truy vấn SQL++; nếu cần uniqueness, cân nhắc **document key xác định và thao tác insert nguyên tử**, hoặc thiết kế transaction/coordination phù hợp. Chỉ thực hiện SQL++ `SELECT` “chưa có email” trước khi `INSERT` **không tự tránh race condition**.
+These are cross-document or authorization checks requiring services, transactions, or key design. Couchbase does not have simple relational unique constraints across arbitrary SQL++ queries; when uniqueness is needed, consider **deterministic document keys and atomic insert operations**, or appropriate transaction/coordination design. Running a SQL++ `SELECT` checking “email does not exist” before `INSERT` **does not prevent race conditions on its own**.
 
-## 15. ValidatingCouchbaseEventListener diễn ra ở pha nào?
+## 15. Which phase does ValidatingCouchbaseEventListener run in?
 
-Trong Spring Data Couchbase hiện đại, listener cung cấp:
+In modern Spring Data Couchbase, the listener provides:
 
 ```java
 void onBeforeSave(Object source, CouchbaseDocument document);
 ```
 
-Để hiểu ý nghĩa, so sánh các hook:
+To understand its role, compare hooks:
 
-| Hook | Khi nào | Có thể sửa entity dùng để ghi theo contract? |
+| Hook | When | Can modify the entity being written per contract? |
 | --- | --- | --- |
-| `BeforeConvertCallback<T>` | Trước khi converter tạo biểu diễn document | **Có**: trả entity mới/đã sửa. |
-| `BeforeSaveEvent<T>` | Sau khi tạo biểu diễn lưu trữ, trước mutation theo đường Spring Data | Không dựa vào listener để đổi entity có thứ tự. |
-| `ValidatingCouchbaseEventListener` | Listener cho `BeforeSaveEvent` | **Kiểm tra** entity, không phải normalizer. |
-| `AfterSaveEvent<T>` | Quan sát sau lưu theo đường hỗ trợ | Quá muộn để dùng làm guard trước write. |
-| `AfterConvertCallback<T>` | Sau khi đọc/materialize entity | Hữu ích để hoàn thiện object trong JVM, không tự persist. |
+| `BeforeConvertCallback<T>` | Before converter builds document representation | **Yes**: returns new/modified entity. |
+| `BeforeSaveEvent<T>` | After building storage representation, before mutation via Spring Data | Do not rely on listeners for ordered entity mutation. |
+| `ValidatingCouchbaseEventListener` | Listener for `BeforeSaveEvent` | **Validates** entity, not a normalizer. |
+| `AfterSaveEvent<T>` | Post-save observation on supported paths | Too late to act as a pre-write guard. |
+| `AfterConvertCallback<T>` | After reading/materializing entity | Useful to enrich object in JVM, does not auto-persist. |
 
-Nếu normalizer chạy ở `BeforeConvertCallback`, `ValidatingCouchbaseEventListener` tại `BeforeSaveEvent` có thể kiểm tra giá trị đã chuẩn hóa theo luồng Spring Data tương ứng. Nhưng nếu một listener khác mutate entity hoặc event multicaster bất đồng bộ, cần test chính xác cấu hình đang chạy.
+If a normalizer runs in `BeforeConvertCallback`, `ValidatingCouchbaseEventListener` on `BeforeSaveEvent` can validate the normalized value along that Spring Data flow. However, if another listener mutates entities or the event multicaster is asynchronous, test against your exact running configuration.
 
-**Không dùng `AfterConvertCallback` để “sửa lại” dữ liệu không hợp lệ rồi tin rằng JSON trong Couchbase đã được sửa.** Nó là pha đọc; muốn persist cần một mutation mới có kiểm tra quyền/CAS.
+**Do not use `AfterConvertCallback` to “fix up” invalid data and assume the JSON in Couchbase was repaired.** That is the read phase; persisting fixes requires a new mutation with authorization/CAS checks.
 
-## 16. Reactive validation: dùng callback reactive hoặc guard tại service
+## 16. Reactive validation: use reactive callbacks or service guards
 
-Spring Data Couchbase reactive sử dụng `ReactiveCouchbaseRepository`/`ReactiveCouchbaseTemplate`. Callback dành cho reactive là `ReactiveBeforeConvertCallback<T>` với kết quả `Publisher<T>`.
+Reactive Spring Data Couchbase uses `ReactiveCouchbaseRepository`/`ReactiveCouchbaseTemplate`. The reactive callback is `ReactiveBeforeConvertCallback<T>` returning `Publisher<T>`.
 
-Ví dụ validate không blocking I/O:
+Non-blocking validation example:
 
 ```java
 package example.shop.persistence;
@@ -804,13 +804,13 @@ public class ReactiveOrderGuard
 }
 ```
 
-Callback ở trên thực hiện kiểm tra Bean Validation cục bộ, không gọi network. `Mono` là subtype của `Publisher`. Nếu normalizer có thể throw, lỗi sẽ được truyền qua invocation tương ứng; trong mã thực tế cần để validation exception được lan truyền rõ ràng trong reactive pipeline và test.
+The callback above runs local Bean Validation with no network calls. `Mono` is a subtype of `Publisher`. If the normalizer can throw, ensure validation errors propagate cleanly through the reactive pipeline and verify with tests.
 
-### Không chặn event loop
+### Do not block the event loop
 
-Đừng đặt truy vấn DB blocking hoặc HTTP blocking trong custom `ConstraintValidator` hay reactive callback. Nếu một quy tắc cần truy cập service ngoài, chuyển nó sang **business validation ở tầng service** với API reactive hoặc cơ chế điều phối phù hợp.
+Never place blocking DB queries or blocking HTTP calls inside a custom `ConstraintValidator` or reactive callback. If a rule must query an external service, move it to **service-layer business validation** using reactive APIs or appropriate orchestration.
 
-Ví dụ service reactive định tuyến:
+Example routing in a reactive service:
 
 ```java
 public Mono<OrderDocument> saveChecked(
@@ -823,31 +823,31 @@ public Mono<OrderDocument> saveChecked(
 }
 ```
 
-Đây là phương án minh họa; nếu cần normalize trước khi `entityGuard` chạy, hãy gọi normalizer tường minh hoặc dùng callback có thứ tự. `Mono.defer` đảm bảo phép kiểm tra được thực hiện trên subscription và có thể được chạy lại khi retry/resubscribe. Do đó validation phải **không chứa tác dụng phụ khó lặp**.
+This is an illustrative approach; if normalization must precede `entityGuard`, call the normalizer explicitly or use ordered callbacks. `Mono.defer` ensures validation runs upon subscription and re-runs on retry/resubscribe. Therefore, validation must **not contain non-repeatable side effects**.
 
-Đừng coi việc tạo một `Mono` là bằng chứng dữ liệu đã được validate/lưu; dùng `StepVerifier` trong integration test để subscribe.
+Do not treat creating a `Mono` as proof data was validated/saved; use `StepVerifier` in integration tests to subscribe.
 
-## 17. Những đường truy cập có thể bỏ qua Bean Validation của Spring Data
+## 17. Access paths that can bypass Spring Data Bean Validation
 
-| Đường ghi | Validation có tự động chạy không? | Phương án kiểm soát |
+| Write path | Does validation run automatically? | Control strategy |
 | --- | --- | --- |
-| HTTP `@Valid @RequestBody` | Có nếu provider/cấu hình web hợp lệ | Bảo vệ request syntax; chưa bảo vệ mọi đường ghi khác. |
-| Service bean `@Validated` | Có nếu invocation đi qua proxy và method validation hoạt động | Kiểm tra service contract; lưu ý self-invocation. |
-| `CouchbaseRepository.save(entity)` | Có thể qua `ValidatingCouchbaseEventListener` nếu đăng ký/đường API hỗ trợ | Test bean và lỗi save với entity vi phạm. |
-| `CouchbaseTemplate.upsertById(Entity.class)...one(entity)` | Có thể qua lifecycle tương ứng | Integration test trên Template thực tế. |
-| `ReactiveCouchbaseRepository.save` | Cần kiểm tra path reactive và callbacks được đăng ký | Có thể dùng `ReactiveBeforeConvertCallback` và test subscriber. |
-| Java SDK `collection.upsert(id, JsonObject)` | **Không** kích hoạt Bean Validation/Spring Data callbacks của JVM | Validator/application guard riêng ở service/job. |
-| SQL++ `UPDATE/INSERT/DELETE` trực tiếp | **Không** chạy từng entity callback của Spring Data | Validation/schema policy trong đường DML, query có kiểm soát. |
-| XDCR, import/ETL, migration | **Không** tự chạy listener trong Spring app | Pipeline import validate riêng; đối soát dữ liệu. |
-| TTL xóa document trên server | Không phải thao tác Spring Data save/delete | Chính sách expiry và giám sát riêng. |
+| HTTP `@Valid @RequestBody` | Yes if provider/web config is valid | Protects request syntax; does not protect other write paths. |
+| Service bean `@Validated` | Yes if invocation goes through proxy and method validation works | Enforces service contract; watch out for self-invocation. |
+| `CouchbaseRepository.save(entity)` | Possible via `ValidatingCouchbaseEventListener` if registered/supported | Test bean presence and save error on invalid entity. |
+| `CouchbaseTemplate.upsertById(Entity.class)...one(entity)` | Possible via corresponding lifecycle | Integration test on actual Template. |
+| `ReactiveCouchbaseRepository.save` | Must verify reactive path and registered callbacks | Can use `ReactiveBeforeConvertCallback` and test subscriber. |
+| Java SDK `collection.upsert(id, JsonObject)` | **Does not** trigger JVM Bean Validation/Spring Data callbacks | Dedicated validator/application guard in service/job. |
+| Direct SQL++ `UPDATE/INSERT/DELETE` | **Does not** run per-entity Spring Data callbacks | Validation/schema policy in DML path, controlled queries. |
+| XDCR, import/ETL, migration | **Does not** automatically run listeners in the Spring app | Dedicated validation in import pipeline; data reconciliation. |
+| Server-side TTL document deletion | Not a Spring Data save/delete operation | Separate expiry policy and monitoring. |
 
-**Hệ quả:** nếu cần một quy định “mọi document phải có `status` hợp lệ”, chỉ viết một callback trong ứng dụng A không đủ khi ứng dụng B hoặc script SDK có thể ghi vào cùng collection.
+**Consequence:** if you require a guarantee that “every document has a valid `status`,” adding a callback only in application A is insufficient when application B or an SDK script writes to the same collection.
 
-## 18. Dữ liệu đọc từ Couchbase có thể không hợp lệ
+## 18. Data read from Couchbase may be invalid
 
-Một collection có thể chứa document cũ, document do phiên bản khác ghi hoặc dữ liệu được import trước khi bạn thêm constraint mới.
+A collection may contain old documents, documents written by another version, or data imported before you added new constraints.
 
-Ví dụ:
+Example:
 
 ```json
 {
@@ -857,19 +857,19 @@ Ví dụ:
 }
 ```
 
-Khi repository đọc, Spring Data converter có thể vẫn tạo entity nếu JSON phù hợp mapping về mặt kỹ thuật. **Persistence validation lúc save không tự đồng nghĩa validation ở read**.
+When a repository reads this, the Spring Data converter may still instantiate the entity if the JSON technically matches mapping. **Persistence validation on save does not automatically imply validation on read**.
 
-Có ba lựa chọn tùy nghiệp vụ:
+There are three options depending on business needs:
 
-1. **Reject on read ở boundary đặc biệt:** khi dữ liệu phải tuyệt đối hợp lệ trước tính tiền hoặc xác nhận, validate entity sau đọc và từ chối xử lý nếu vi phạm.
-2. **Quarantine/report:** khi migration, ghi nhận ID của document không hợp lệ để xử lý/đối soát.
-3. **Compatibility adapter:** chấp nhận schema cũ có kiểm soát, chuyển đổi sang domain model mới trước khi thực thi nghiệp vụ.
+1. **Reject on read at critical boundaries:** when data must be strictly valid before billing or confirmation, validate the entity after reading and reject processing if violated.
+2. **Quarantine/report:** during migration, record IDs of invalid documents for cleanup/reconciliation.
+3. **Compatibility adapter:** accept old schemas in a controlled way, converting them to the new domain model before executing business logic.
 
-Không nên gắn một `AfterConvertCallback` ném lỗi vô điều kiện cho mọi document legacy rồi vô tình làm cả tính năng đọc báo cáo ngừng hoạt động mà không có kế hoạch nâng cấp.
+Avoid wiring an `AfterConvertCallback` that unconditionally throws on every legacy document and accidentally breaks reporting reads without a migration plan.
 
-### Tách integrity check khỏi mapping
+### Separating integrity checks from mapping
 
-Có thể định nghĩa hàm:
+You can define a helper:
 
 ```java
 public OrderDocument requireValidStoredOrder(
@@ -886,30 +886,30 @@ public OrderDocument requireValidStoredOrder(
 }
 ```
 
-Đoạn trên thuộc một service/domain guard, cần import `java.util.Set`, `jakarta.validation.*` và package của `OrderDocument`. Nên dùng ở **read boundary** đòi hỏi dữ liệu hợp lệ, không mặc định ở mọi query/projection.
+This snippet belongs in a service/domain guard and needs imports for `java.util.Set`, `jakarta.validation.*`, and `OrderDocument`'s package. Use it at **read boundaries** requiring valid data, not indiscriminately on every query/projection.
 
-## 19. Validation không thay thế CAS, index, TTL hay transaction
+## 19. Validation does not replace CAS, indexes, TTL, or transactions
 
-### 19.1. CAS và optimistic locking
+### 19.1. CAS and optimistic locking
 
-Couchbase dùng CAS cho từng document. Spring Data `@Version` giúp kiểm soát stale update. Validation có thể xác nhận `quantity > 0` trước save, nhưng một request cạnh tranh có thể thay đổi tồn kho hoặc trạng thái sau khi bạn đã kiểm tra.
+Couchbase uses CAS per document. Spring Data `@Version` helps guard against stale updates. Validation can confirm `quantity > 0` before saving, yet a concurrent request can change stock or status after your check.
 
-Nếu cần tính nhất quán dưới cạnh tranh:
+When consistency under concurrency is needed:
 
-1. Đọc document và CAS/version.
-2. Kiểm tra domain invariant trên trạng thái hiện tại.
-3. Áp dụng thay đổi.
-4. Validate entity kết quả.
-5. Lưu có CAS hoặc trong transaction phù hợp.
-6. Nếu conflict, load → revalidate → retry có giới hạn.
+1. Read the document and CAS/version.
+2. Check domain invariants against current state.
+3. Apply changes.
+4. Validate the resulting entity.
+5. Save with CAS or inside an appropriate transaction.
+6. On conflict, load → revalidate → retry within bounds.
 
-Không retry vô hạn cùng entity/version cũ. `@Version` là CAS opaque, không phải counter do ứng dụng tự quản lý.
+Never infinitely retry the same stale entity/version. `@Version` is an opaque CAS value, not an application-managed counter.
 
-### 19.2. Chỉ mục SQL++ không phải constraint
+### 19.2. SQL++ indexes are not constraints
 
-Chỉ mục hỗ trợ truy vấn theo `status` hoặc `customerId`. Nó không tự kiểm tra `@NotBlank` hoặc `@Pattern` của entity Java.
+Indexes accelerate queries by `status` or `customerId`. They do not enforce `@NotBlank` or `@Pattern` from Java entities.
 
-Truy vấn:
+Query:
 
 ```sql
 SELECT META(o).id AS documentId, o.status
@@ -917,62 +917,62 @@ FROM `shop`.`commerce`.`orders` AS o
 WHERE o.status = "CONFIRMED";
 ```
 
-có thể bỏ qua document có status sai, nhưng **không có nghĩa document sai bị chặn khi ghi**. Nếu bạn dùng query để kiểm tra uniqueness/trạng thái hiện tại, còn phải xét scan consistency và race condition.
+may skip documents with invalid statuses, but **does not mean invalid documents were blocked on write**. If you use queries to check uniqueness or current state, also consider scan consistency and race conditions.
 
-### 19.3. TTL và auditing
+### 19.3. TTL and auditing
 
-`@CreatedDate` là metadata thời điểm tạo; TTL/expiry là chính sách hết hạn. `@NotNull` trên `createdAt` có thể phụ thuộc auditing đã điền field ở pha thích hợp. Đừng ép DTO create phải mang `createdAt` do client cung cấp.
+`@CreatedDate` is creation timestamp metadata; TTL/expiry is an expiration policy. `@NotNull` on `createdAt` may depend on auditing having populated the field in the right phase. Do not force create DTOs to include client-supplied `createdAt`.
 
-Một document hết hạn ở server không đi qua Java Bean Validation hay Spring Data callback xóa.
+A document expiring on the server does not pass through Java Bean Validation or Spring Data delete callbacks.
 
-### 19.4. Transaction và tác dụng phụ
+### 19.4. Transactions and side effects
 
-Validator chỉ quyết định dữ liệu có hợp lệ tại thời điểm kiểm tra. Nó không tạo transaction giữa nhiều document, không đảm bảo việc ghi audit event cùng order, và không thể đảm bảo email được gửi đúng một lần. Dùng Couchbase transaction/outbox/workflow khi nghiệp vụ yêu cầu.
+A validator only determines whether data is valid at the moment of inspection. It does not create transactions across multiple documents, ensure an audit event is written alongside an order, or guarantee an email is sent once. Use Couchbase transactions/outbox/workflows when business rules require them.
 
-Nếu transaction retry, logic kiểm tra nên deterministic và tránh gọi dịch vụ ngoài trong `ConstraintValidator` hoặc callback.
+If transactions retry, validation logic should be deterministic and avoid calling external services inside a `ConstraintValidator` or callback.
 
-## 20. Tenant isolation và bảo mật: đâu là ranh giới không thể thay thế?
+## 20. Tenant isolation and security: which boundaries cannot be replaced?
 
-Một DTO có `@NotBlank String tenantId` không ngăn caller truyền ID của tenant khác. `@Pattern(regexp = "tenant_[a-z0-9]+")` chỉ kiểm tra **hình dạng**, không kiểm tra quyền.
+A DTO with `@NotBlank String tenantId` does not stop a caller from passing another tenant's ID. `@Pattern(regexp = "tenant_[a-z0-9]+")` only validates **shape**, not permissions.
 
-Luồng đúng:
+Correct flow:
 
 ```text
-Principal đã xác thực
+Authenticated principal
   -> requested tenant ID
-  -> kiểm tra membership + permission hiện hành
-  -> resolve tenant registry tin cậy
-  -> chọn bucket.scope.collection
+  -> verify current membership + permissions
+  -> resolve trusted tenant registry
+  -> select bucket.scope.collection
   -> domain + Bean Validation
-  -> write có CAS/transaction phù hợp
+  -> write with appropriate CAS/transaction
 ```
 
-Đặc biệt với shared collection chứa `tenantId`, mọi query/read/write phải có scoping theo tenant đã authorize. Không đưa tên scope/collection từ input chưa tin cậy trực tiếp vào `CouchbaseTemplate.inScope(...)` hoặc SQL++ `FROM`.
+Especially with a shared collection storing `tenantId`, every query/read/write must be scoped to the authorized tenant. Never pass untrusted input scope/collection names directly into `CouchbaseTemplate.inScope(...)` or SQL++ `FROM`.
 
-Nếu có lỗi 403 hay 404 sau khi validate DTO, không được quy thành “Bean Validation không hoạt động”; đó có thể là authorization hoặc keyspace routing.
+If a 403 or 404 occurs after DTO validation succeeds, do not blame “Bean Validation not working”; that is likely authorization or keyspace routing.
 
-## 21. Thiết kế lỗi validation và phản hồi API
+## 21. Designing validation errors and API responses
 
-Một API nên phân biệt:
+An API should distinguish:
 
-| Nhóm lỗi | Ví dụ | Cách phản hồi |
+| Error group | Example | Response handling |
 | --- | --- | --- |
-| Payload parse/định dạng | JSON sai kiểu hoặc thiếu cấu trúc | 400 với lỗi input. |
-| Bean Validation DTO | `customerId` blank, `quantity <= 0` | 400 hoặc status do API contract định nghĩa, chỉ nêu field hợp lệ. |
-| Method validation | `@NotBlank` trên parameter service/controller | Lỗi validation tương ứng framework, map sang response nhất quán. |
-| Domain rule | Trạng thái `CANCELLED` không được xác nhận lại | 409/422 theo thiết kế API, không nhầm với syntax. |
-| Authorization | Caller không có quyền tenant | 403 hoặc chính sách che giấu tài nguyên phù hợp. |
-| CAS conflict | Entity đã bị cập nhật đồng thời | 409, hoặc retry có kiểm soát. |
-| Persistence validation | Event listener/guard phát `ConstraintViolationException` | Ghi log có kiểm soát; ánh xạ nếu do input, tránh lộ data nội bộ. |
-| Resource/Query Service | Scope/collection/index thiếu, timeout | Lỗi hạ tầng riêng; không biến thành “field không hợp lệ”. |
+| Payload parse/format | Wrong JSON type or malformed structure | 400 with input error. |
+| DTO Bean Validation | Blank `customerId`, `quantity <= 0` | 400 or API-contract status, reporting only safe field names. |
+| Method validation | `@NotBlank` on service/controller parameter | Framework validation error mapped to consistent response. |
+| Domain rule | `CANCELLED` status cannot be re-confirmed | 409/422 per API design, not confused with syntax errors. |
+| Authorization | Caller lacks tenant permissions | 403 or appropriate resource-hiding policy. |
+| CAS conflict | Entity updated concurrently | 409, or controlled retry. |
+| Persistence validation | Event listener/guard throws `ConstraintViolationException` | Controlled logging; map if input-driven, avoid leaking internal data. |
+| Resource/Query Service | Missing scope/collection/index, timeout | Distinct infrastructure error; do not turn into “invalid field.” |
 
-Để tránh lộ thông tin nhạy cảm, không trả nguyên entity/JSON, token, internal keyspace, hoặc thông điệp technical exception cho client. Với `ConstraintViolation`, trả về đường dẫn field và thông báo đã được kiểm soát; dùng message localization nếu cần.
+To avoid leaking sensitive information, do not return raw entities/JSON, tokens, internal keyspaces, or technical exception messages to clients. For `ConstraintViolation`, return field paths and controlled messages; localize messages if needed.
 
-Một `@RestControllerAdvice` nên xử lý ít nhất các đường input validation mà ứng dụng đang dùng; đừng catch mọi exception và trả 400 chung, vì nó che cả lỗi hạ tầng.
+A `@RestControllerAdvice` should handle at least all input validation paths your application uses; do not catch every exception and return a generic 400, which masks infrastructure failures.
 
-## 22. Unit test Bean Validation mà không cần Couchbase Server
+## 22. Unit testing Bean Validation without Couchbase Server
 
-Ví dụ JUnit 5 dùng `Validator` thực từ provider:
+JUnit 5 example using a real `Validator` from the provider:
 
 ```java
 import jakarta.validation.Validation;
@@ -1029,25 +1029,25 @@ class CreateOrderValidationTest {
 }
 ```
 
-Ví dụ khởi tạo `ValidatorFactory` một lần cho lớp test, lấy `Validator` thật từ provider và đóng factory sau khi chạy. Điều cốt lõi là test dùng **provider thật**, không mock `Validator` luôn trả tập rỗng.
+The example initializes `ValidatorFactory` once per test class, obtains a real `Validator` from the provider, and closes the factory afterward. The key is testing with a **real provider**, not mocking `Validator` to always return an empty set.
 
-Cần thêm test nested invalid item (`sku=""`, `quantity=0`) để xác nhận `List<@Valid ...>` thực sự cascade.
+Add a test for nested invalid items (`sku=""`, `quantity=0`) to confirm `List<@Valid ...>` actually cascades.
 
-## 23. Integration test chứng minh repository chặn dữ liệu sai
+## 23. Integration test proving the repository blocks invalid data
 
-Unit test validator không thể chứng minh `ValidatingCouchbaseEventListener` đã được Spring Boot đăng ký hay Template thực sự phát event. Integration test nên có Couchbase test instance và context gần production.
+Validator unit tests cannot prove `ValidatingCouchbaseEventListener` was registered by Spring Boot or that the Template emits events. Integration tests should use a Couchbase test instance and a near-production context.
 
-Kịch bản:
+Scenario:
 
 1. Provision bucket `shop`, scope `commerce`, collection `orders`.
-2. Bật Bean Validation provider và xác nhận có bean listener hoặc callback theo chiến lược đã chọn.
-3. Tạo `OrderDocument` có `customerId="  "` hoặc `status="INVALID"`.
-4. Gọi `orderRepository.save(invalid)` qua đúng ApplicationContext.
-5. Xác nhận lỗi validation phù hợp, và Java SDK `collection.exists(id)` trả false.
-6. Gọi `couchbaseTemplate.upsertById(...)` để kiểm tra đường Template ứng dụng dùng.
-7. Thử write thành công với entity hợp lệ và xem JSON bằng Java SDK độc lập.
-8. Nếu ứng dụng dùng `ReactiveCouchbaseRepository`, chạy thêm test bằng `StepVerifier`.
-9. Chạy một test dùng SDK trực tiếp cố ý ghi dữ liệu sai vào môi trường test; xác nhận nó **không bị listener Java của Spring Data chặn**, làm rõ giới hạn bảo vệ.
+2. Enable the Bean Validation provider and confirm the listener or callback bean exists per your chosen strategy.
+3. Create an `OrderDocument` with `customerId="  "` or `status="INVALID"`.
+4. Call `orderRepository.save(invalid)` within the real `ApplicationContext`.
+5. Assert the expected validation exception, and verify Java SDK `collection.exists(id)` returns false.
+6. Call `couchbaseTemplate.upsertById(...)` to verify the Template path used by the app.
+7. Test a successful write with a valid entity and inspect the JSON independently via the Java SDK.
+8. If using `ReactiveCouchbaseRepository`, also test with `StepVerifier`.
+9. Run a test using the SDK directly to intentionally write invalid data in the test environment; confirm it is **not blocked by Spring Data's Java listener**, making the protection boundary explicit.
 
 Pseudo-code:
 
@@ -1073,17 +1073,17 @@ boolean exists = sdk.bucket("shop")
 org.junit.jupiter.api.Assertions.assertFalse(exists);
 ```
 
-Đây là **phần thân test**, giả định entity có setters, `OrderRepository` và `sdk` đã được inject/khởi tạo; cần chuẩn bị collection và Bean Validation listener. Với khác biệt về exception translation theo Spring Data/Spring Boot, có thể phải assert cause chain hoặc một exception cụ thể của version đang chạy; đừng catch mọi lỗi rồi cho pass.
+This is a **test body**, assuming the entity has setters and `OrderRepository` and `sdk` are injected/initialized; the collection and Bean Validation listener must be configured. Because exception translation varies across Spring Data/Spring Boot versions, you may need to assert the cause chain or a version-specific wrapper; never catch all exceptions and pass.
 
-### Kiểm tra bean được đăng ký
+### Verifying the bean is registered
 
-Có thể xác nhận trong test context rằng đúng **một** bean `ValidatingCouchbaseEventListener` tồn tại nếu chiến lược bạn chọn dựa vào nó. Nếu dùng pre-save guard bằng callback thay thế, kiểm tra bean `BeforeConvertCallback` tương ứng đã được scan và thực sự chạy.
+You can verify in the test context that **exactly one** `ValidatingCouchbaseEventListener` bean exists if your strategy relies on it. If using a callback-based pre-save guard instead, verify the `BeforeConvertCallback` bean is scanned and actually invoked.
 
-Một kiểm thử tốt nên **thất bại rõ ràng nếu tắt Bean Validation listener/callback**, thay vì chỉ test `Validator.validate(...)` thủ công.
+A strong test should **fail loudly if the Bean Validation listener/callback is disabled**, rather than only calling `Validator.validate(...)` manually.
 
-## 24. Reactive integration test và subscription
+## 24. Reactive integration tests and subscription
 
-Ví dụ:
+Example:
 
 ```java
 import reactor.test.StepVerifier;
@@ -1098,136 +1098,135 @@ StepVerifier.create(
 .verify();
 ```
 
-`hasValidationCause(error)` là **helper test do ứng dụng tự định nghĩa** để duyệt cause chain, không phải API có sẵn của Reactor. Đừng dùng đoạn này mà chưa định nghĩa helper. Cần đảm bảo test kiểm tra đúng loại lỗi thay vì cho phép mọi exception đều pass.
+`hasValidationCause(error)` is a **custom application test helper** for walking the cause chain, not a built-in Reactor API. Do not use this snippet without defining the helper. Ensure the test asserts the exact error type rather than letting any exception pass.
 
-Ngoài ra, kiểm tra document **không tồn tại** ở collection sau khi publisher lỗi. Với reactive callback, một phép validation có thể diễn ra khi có subscription; chỉ tạo `Mono` rồi không subscribe chưa kiểm tra được gì.
+Also verify the document **does not exist** in the collection after the publisher errors. With reactive callbacks, validation happens upon subscription; creating a `Mono` without subscribing tests nothing.
 
-Nếu validation logic phụ thuộc user/tenant, tránh truyền qua mutable `ThreadLocal` thiếu context propagation. Truyền thông tin đã authorize rõ ràng từ service hoặc dùng Reactor/Spring Security context phù hợp.
+If validation logic depends on user/tenant, avoid passing it through mutable `ThreadLocal` without context propagation. Pass authorized info explicitly from the service or use proper Reactor/Spring Security context.
 
-## 25. Ma trận kiểm thử và regression khi nâng cấp
+## 25. Test matrix and regression checks on upgrade
 
-| Test | Đường đi | Điều cần chứng minh |
+| Test | Path | What to prove |
 | --- | --- | --- |
-| V01 | `@Valid @RequestBody` | DTO sai trả lỗi input phù hợp. |
-| V02 | Nested `List<@Valid Item>` | Item sai bị phát hiện. |
-| V03 | Service `@Validated` | Call qua proxy bị chặn, không dựa vào self-invocation. |
-| V04 | Programmatic `Validator.validate` | Constraint trên entity được áp chính xác. |
-| V05 | `ValidatingCouchbaseEventListener` | Có bean đúng cấu hình và chặn save sai. |
-| V06 | `BeforeConvertCallback` guard | Normalize → validate → không ghi khi sai. |
-| V07 | `CouchbaseTemplate` | Đường write dùng Template cũng được bảo vệ nếu thiết kế yêu cầu. |
-| V08 | Reactive callback | Publisher lỗi khi subscribe với entity sai. |
-| V09 | SDK direct | Không ngộ nhận Spring listener chặn đường SDK. |
-| V10 | SQL++ UPDATE | DML direct không tự phát event validate từng entity. |
-| V11 | PATCH | Merge rồi validate toàn entity, không xóa field bỏ qua. |
-| V12 | Group create/update | Đúng group được chạy, không bỏ sót `Default` ngoài ý muốn. |
-| V13 | Tenant isolation | DTO hợp lệ nhưng user sai tenant vẫn bị từ chối. |
-| V14 | CAS race | Khi conflict, reload/revalidate theo trạng thái mới. |
-| V15 | Data legacy | Document cũ sai schema được xử lý theo kế hoạch compatibility/migration. |
+| V01 | `@Valid @RequestBody` | Invalid DTO returns appropriate input error. |
+| V02 | Nested `List<@Valid Item>` | Invalid item is detected. |
+| V03 | Service `@Validated` | Calls through proxy are blocked; do not rely on self-invocation. |
+| V04 | Programmatic `Validator.validate` | Entity constraints are applied accurately. |
+| V05 | `ValidatingCouchbaseEventListener` | Properly configured bean exists and blocks invalid save. |
+| V06 | `BeforeConvertCallback` guard | Normalize → validate → nothing written on failure. |
+| V07 | `CouchbaseTemplate` | Template write path is also protected if required by design. |
+| V08 | Reactive callback | Publisher errors on subscribe for invalid entity. |
+| V09 | Direct SDK | No false assumption that Spring listeners block SDK writes. |
+| V10 | SQL++ UPDATE | Direct DML does not trigger per-entity validation events. |
+| V11 | PATCH | Merge then validate full entity without clearing omitted fields. |
+| V12 | Create/update groups | Right group runs without unintentionally skipping `Default`. |
+| V13 | Tenant isolation | Valid DTO from wrong-tenant user is still rejected. |
+| V14 | CAS race | On conflict, reload/revalidate against fresh state. |
+| V15 | Legacy data | Old schema-invalid documents handled per compatibility/migration plan. |
 
-Mỗi test nên có ID riêng, data fixture độc lập, không dùng cluster production và sử dụng Java SDK như **oracle độc lập** để kiểm tra kết quả persist.
+Each test should use unique IDs, isolated fixtures, never run against a production cluster, and use the Java SDK as an **independent oracle** to verify persistence results.
 
-## 26. Các lỗi thường gặp và cách khắc phục
+## 26. Common errors and fixes
 
-| Triệu chứng | Nguyên nhân khả dĩ | Giải pháp |
+| Symptom | Likely cause | Solution |
 | --- | --- | --- |
-| Có `@NotBlank` nhưng repository vẫn lưu entity sai | Chưa có listener/guard được kích hoạt, hoặc đường API bypass | Kiểm tra Bean Validation bean, lifecycle và integration test. |
-| `@Valid` trên DTO không có tác dụng | Thiếu provider, import sai `javax/jakarta`, hoặc chưa đặt đúng vị trí | Thêm starter, kiểm tra provider và binding. |
-| `ValidatingCouchbaseEventListener` bị đăng ký hai lần | Vừa tự khai báo vừa Boot autoconfigure | Kiểm tra bean graph, chọn một chiến lược. |
-| Validation listener log lỗi nhưng document vẫn lưu | Event multicaster async hoặc path không chặn mutation | Đặt guard đồng bộ trước write; kiểm tra cấu hình event. |
-| Method validation không chạy khi gọi từ cùng service | Self-invocation bypass AOP proxy | Gọi qua bean/proxy đúng hoặc validate tường minh ở service boundary. |
-| DTO PATCH sai vì thiếu field bắt buộc của entity | Dùng full-entity constraints trên partial payload | Dùng PATCH DTO, merge vào entity hiện tại rồi validate. |
-| Constraints ở nested item bị bỏ qua | Thiếu `@Valid` trên nested element/property | Thêm cascading và unit test. |
-| Validate group create làm mất constraint chung | Group mặc định không tự chạy khi gọi group tùy chỉnh | Định nghĩa group inheritance/sequence hoặc chỉ rõ nhóm. |
-| Entity audit field `createdAt` null trước save | Auditing chưa điền ở pha đang kiểm tra | Tránh `@NotNull` sớm trên field auditing hoặc kiểm tra thứ tự. |
-| Validating listener không chạy với SDK upsert | Direct SDK bypass Spring Data | Validate ở job/service trước SDK call. |
-| SQL++ update tạo giá trị trái constraint | DML server không gọi Bean Validation của JVM | Đặt policy trong đường DML/migration và test dữ liệu. |
-| Repository query trả dữ liệu sai schema | Validation lúc save không đồng nghĩa validation lúc read | Thêm read-boundary integrity check tại nghiệp vụ nhạy cảm. |
-| `@Email` chấp nhận null | Constraint định dạng cho phép null | Kết hợp `@NotBlank` nếu email bắt buộc. |
-| Duplicate customer/email sau hai request | Query kiểm tra tồn tại bị race | Thiết kế deterministic key/atomic insert hoặc transaction. |
-| Validator gọi HTTP và block request | Custom constraint dùng external I/O | Đưa business check sang service có timeout/circuit breaker. |
-| Dữ liệu nhiều tenant lọt qua validation | Pattern tenant ID không phải authorization | Kiểm tra membership, permission và keyspace trước DB. |
-| CAS conflict được trả như “validation error” | Trộn nhóm lỗi khác nhau | Phân loại conflict/hạ tầng/validation rõ ràng. |
+| Entity has `@NotBlank` yet repository still saves invalid data | No listener/guard active, or API path bypasses it | Check Bean Validation beans, lifecycle, and integration tests. |
+| `@Valid` on DTO has no effect | Missing provider, wrong `javax/jakarta` import, or misplaced annotation | Add validation starter, check provider and binding. |
+| `ValidatingCouchbaseEventListener` registered twice | Both manual declaration and Boot auto-configuration | Inspect bean graph, pick one strategy. |
+| Validation listener logs error yet document still saves | Async event multicaster or non-blocking path | Place synchronous guard before write; check event config. |
+| Method validation skipped when called within same service | Self-invocation bypasses AOP proxy | Call through proxy/bean or validate explicitly at service boundary. |
+| PATCH DTO fails for missing required entity fields | Applying full-entity constraints to partial payload | Use a PATCH DTO, merge into loaded entity, then validate. |
+| Nested item constraints ignored | Missing `@Valid` on nested element/property | Add cascading and unit tests. |
+| Validating create group drops common constraints | `Default` group does not run automatically when specifying custom group | Define group inheritance/sequence or specify groups explicitly. |
+| Entity audit field `createdAt` is null before save | Auditing has not populated it at the checked phase | Avoid premature `@NotNull` on audit fields or verify ordering. |
+| Validating listener skips SDK upsert | Direct SDK bypasses Spring Data | Validate in job/service before SDK call. |
+| SQL++ update creates constraint-violating values | Server DML does not invoke JVM Bean Validation | Enforce policy in DML/migration scripts and test data. |
+| Repository query returns schema-invalid data | Validation on save does not imply validation on read | Add read-boundary integrity checks for sensitive flows. |
+| `@Email` accepts null | Format constraint permits null | Pair with `@NotBlank` if email is required. |
+| Duplicate customer/email after two requests | Existence check query raced | Design deterministic keys/atomic insert or transactions. |
+| Validator makes HTTP call and blocks requests | Custom constraint performs external I/O | Move business checks to service with timeouts/circuit breakers. |
+| Multi-tenant data slips past validation | Tenant ID pattern is not authorization | Check membership, permissions, and keyspace before DB. |
+| CAS conflict returned as “validation error” | Mixing distinct error categories | Classify conflicts, infrastructure, and validation clearly. |
 
-## 27. Câu hỏi vận dụng
+## 27. Applied questions
 
-**Câu 1.** Một entity có `@NotBlank String status`. Gọi Java SDK `collection.upsert(id, JsonObject.create().put("status", ""))` có chắc bị từ chối không?
+**Question 1.** An entity has `@NotBlank String status`. Calling Java SDK `collection.upsert(id, JsonObject.create().put("status", ""))`—is it guaranteed to be rejected?
 
-**Đáp án:** Không. Java SDK trực tiếp không biết Bean Validation của entity Spring Data. Cần validate tại đường ghi SDK hoặc cơ chế kiểm soát khác của hệ thống.
+**Answer:** No. Direct Java SDK calls know nothing about Spring Data entity Bean Validation. Validate at the SDK write path or via other system controls.
 
-**Câu 2.** Chỉ có `@Valid @RequestBody` đã bảo vệ được scheduled job lưu entity chưa?
+**Question 2.** Does `@Valid @RequestBody` alone protect a scheduled job that saves entities?
 
-**Đáp án:** Chưa. Job không đi qua controller. Cần service-level guard hoặc persistence validation cho những đường ghi cần thiết.
+**Answer:** No. Jobs do not pass through controllers. You need service-level guards or persistence validation for required write paths.
 
-**Câu 3.** Spring Data Couchbase có lớp validation listener nào?
+**Question 3.** Which validation listener class does Spring Data Couchbase provide?
 
-**Đáp án:** `ValidatingCouchbaseEventListener`, chạy qua `BeforeSaveEvent` khi được đăng ký trong Spring context và đường Spring Data phát event tương ứng. Một số bản Spring Boot có thể autoconfigure bean này.
+**Answer:** `ValidatingCouchbaseEventListener`, running on `BeforeSaveEvent` when registered in the Spring context and when Spring Data publishes the event. Some Spring Boot versions auto-configure this bean.
 
-**Câu 4.** Tại sao nên kiểm tra trong `BeforeConvertCallback` hoặc service nếu validation bắt buộc phải chặn mutation?
+**Question 4.** Why validate in `BeforeConvertCallback` or the service if validation must block mutations?
 
-**Đáp án:** Đó là checkpoint đồng bộ dễ kiểm soát trước write. Một mapping event listener bất đồng bộ có thể không bảo đảm chặn mutation kịp thời.
+**Answer:** Those are synchronous, controllable checkpoints before the write. An asynchronous mapping event listener cannot guarantee blocking the mutation in time.
 
-**Câu 5.** Nếu DTO gửi `status = " confirmed "` và entity có `@Pattern(regexp = "CONFIRMED|NEW")`, nên làm gì?
+**Question 5.** If a DTO sends `status = " confirmed "` and the entity has `@Pattern(regexp = "CONFIRMED|NEW")`, what should you do?
 
-**Đáp án:** Thống nhất API contract: hoặc từ chối input không canonical ở DTO, hoặc chuẩn hóa trước khi chạy validation cuối cùng của entity.
+**Answer:** Align on the API contract: either reject non-canonical input at the DTO, or normalize before running final entity validation.
 
-**Câu 6.** Vì sao `@NotNull` và `@Valid` thường dùng cùng nhau trên nested object bắt buộc?
+**Question 6.** Why are `@NotNull` and `@Valid` often paired on a required nested object?
 
-**Đáp án:** `@NotNull` bắt buộc object có mặt; `@Valid` kích hoạt kiểm tra các constraint bên trong object khi nó tồn tại.
+**Answer:** `@NotNull` requires the object to be present; `@Valid` triggers validation of constraints inside the object when present.
 
-**Câu 7.** Một PATCH chỉ có `status` bị từ chối do `customerId=null`. Lỗi ở đâu?
+**Question 7.** A PATCH containing only `status` is rejected due to `customerId=null`. Where is the bug?
 
-**Đáp án:** Có thể đang áp full-entity constraints trực tiếp lên DTO partial. Nên merge patch lên entity đã đọc rồi validate trạng thái đầy đủ.
+**Answer:** Full-entity constraints are likely being applied directly to the partial DTO. Merge the patch onto the loaded entity and then validate the full state.
 
-**Câu 8.** Một `@Validated` service có tự kiểm tra khi method A gọi method B trên cùng bean không?
+**Question 8.** Does a `@Validated` service automatically validate when method A calls method B on the same bean?
 
-**Đáp án:** Không bảo đảm. Với AOP proxy, self-invocation thường bỏ qua proxy. Cần thiết kế boundary hoặc validate tường minh.
+**Answer:** Not guaranteed. With AOP proxies, self-invocation typically bypasses the proxy. Design clear boundaries or validate explicitly.
 
-**Câu 9.** Bean Validation có bảo đảm email là duy nhất khi hai request cùng tạo không?
+**Question 9.** Does Bean Validation guarantee email uniqueness when two concurrent requests create users?
 
-**Đáp án:** Không. Đây là ràng buộc liên-document và concurrency; cần thiết kế key/insert hoặc transaction phù hợp.
+**Answer:** No. That is a cross-document concurrency constraint; use appropriate key/insert design or transactions.
 
-**Câu 10.** Tại sao không dùng `@CreatedDate` làm dấu hiệu document sẽ hết hạn?
+**Question 10.** Why shouldn't `@CreatedDate` be used as a marker for when a document expires?
 
-**Đáp án:** Audit timestamp và TTL/expiry là hai cơ chế khác nhau. Spring Data auditing không thay Couchbase server expiry policy.
+**Answer:** Audit timestamps and TTL/expiry are two different mechanisms. Spring Data auditing does not replace Couchbase server expiry policies.
 
-## 28. Checklist code review
+## 28. Code review checklist
 
-- [ ] Đã xác định ranh giới kiểm tra cho HTTP, message consumer, service, repository, SDK và migration.
-- [ ] Dùng đúng package `jakarta.validation` hoặc `javax.validation` theo version dependency.
-- [ ] Có Bean Validation provider thực tế, không chỉ API annotations.
-- [ ] Controller validate DTO, không bind trực tiếp mọi field entity/auditing/CAS từ client.
-- [ ] Nested object/collection có `@Valid` đúng vị trí.
-- [ ] Không nhầm `@NotBlank`, `@NotEmpty` và `@NotNull`.
-- [ ] Authorization/tenant routing xảy ra trước truy cập DB; `tenantId` hợp lệ cú pháp không đồng nghĩa được phép.
-- [ ] Business state transition được kiểm tra trong service/aggregate.
-- [ ] Chuẩn hóa canonical có thứ tự rõ trước entity validation cuối cùng.
-- [ ] Phân biệt create/update/PATCH; PATCH merge và validate trên entity đầy đủ.
-- [ ] Nếu dùng `ValidatingCouchbaseEventListener`, biết chính xác bean do ai tạo và có bị đăng ký trùng không.
-- [ ] Nếu event multicaster bất đồng bộ, không coi listener là hàng rào write bắt buộc.
-- [ ] Nếu dùng `BeforeConvertCallback`, giữ validation thuần, tránh side effects và blocking I/O.
-- [ ] Reactive callback được đăng ký đúng loại và kiểm tra bằng subscriber.
-- [ ] Có policy riêng cho SDK direct, SQL++ DML, ETL và dữ liệu legacy.
-- [ ] Không coi index, CAS, transaction hay TTL là Bean Validation.
-- [ ] Có test đơn vị provider và integration test chứng minh entity sai không được persist.
-- [ ] Phân loại lỗi input, domain, authorization, CAS và hạ tầng trong API response.
-- [ ] Có test negative xuyên tenant và dưới cạnh tranh ghi.
-- [ ] Khi nâng cấp Spring Boot/Spring Data, chạy lại test `javax/jakarta`, listener registration và method validation.
+- [ ] Validation boundaries identified for HTTP, message consumers, services, repositories, SDK, and migrations.
+- [ ] Correct `jakarta.validation` or `javax.validation` package matches dependency version.
+- [ ] Real Bean Validation provider present, not just API annotations.
+- [ ] Controllers validate DTOs rather than binding all entity/auditing/CAS fields directly from clients.
+- [ ] Nested objects/collections have `@Valid` in the right places.
+- [ ] `@NotBlank`, `@NotEmpty`, and `@NotNull` are not confused.
+- [ ] Authorization/tenant routing happens before DB access; syntactically valid `tenantId` does not mean authorized.
+- [ ] Business state transitions are enforced in services/aggregates.
+- [ ] Canonical normalization is ordered cleanly before final entity validation.
+- [ ] Create/update/PATCH are separated; PATCH merges and validates the complete entity.
+- [ ] If using `ValidatingCouchbaseEventListener`, know who creates the bean and ensure no duplicate registration.
+- [ ] If event multicaster is async, do not treat the listener as a mandatory write barrier.
+- [ ] If using `BeforeConvertCallback`, keep validation pure, avoiding side effects and blocking I/O.
+- [ ] Reactive callbacks use the right interface and are tested with subscribers.
+- [ ] Dedicated policies exist for direct SDK, SQL++ DML, ETL, and legacy data.
+- [ ] Indexes, CAS, transactions, and TTL are not treated as Bean Validation.
+- [ ] Unit tests cover the provider and integration tests prove invalid entities are not persisted.
+- [ ] API responses separate input, domain, authorization, CAS, and infrastructure errors.
+- [ ] Negative tests cover cross-tenant access and concurrent write races.
+- [ ] On Spring Boot/Spring Data upgrades, re-run `javax/jakarta`, listener registration, and method validation tests.
 
-## Kết luận
+## Conclusion
 
-**Bean Validation hiệu quả khi được đặt ở đúng ranh giới và có cơ chế thực thi thực sự.** Dùng `@Valid` cho request DTO, `@Validated` hoặc validator tường minh cho service, domain rules cho quyết định nghiệp vụ, và một persistence guard/listener phù hợp khi muốn ngăn entity sai xuống Couchbase. Spring Data Couchbase có `ValidatingCouchbaseEventListener`, nhưng cần xác minh bean được đăng ký, đường API phát event và chế độ dispatch trước khi dựa vào nó như một hàng rào ghi.
+**Bean Validation is effective when placed at the right boundaries with an active enforcement mechanism.** Use `@Valid` on request DTOs, `@Validated` or explicit validators in services, domain rules for business decisions, and an appropriate persistence guard/listener when blocking invalid entities from reaching Couchbase. Spring Data Couchbase offers `ValidatingCouchbaseEventListener`, but verify bean registration, event-emitting API paths, and dispatch mode before relying on it as a write barrier.
 
-Nếu dùng `BeforeConvertCallback`, ưu tiên **chuẩn hóa xác định rồi validate**, không gọi dịch vụ ngoài hoặc tự thực thi business transaction. Trên shared collection/multi-tenant, validation cú pháp không thay quyền truy cập; với SQL++, SDK trực tiếp, import/ETL và dữ liệu legacy, cần các boundary bổ sung. Cuối cùng, kiểm thử phải chứng minh dữ liệu vi phạm **không xuất hiện trong đúng bucket.scope.collection**, thay vì chỉ kiểm tra một annotation tồn tại trong source.
+When using `BeforeConvertCallback`, prioritize **deterministic normalization followed by validation**, avoiding external calls or executing business transactions inside it. In shared-collection/multi-tenant setups, syntactic validation does not replace access control; for SQL++, direct SDK calls, imports/ETL, and legacy data, add complementary boundaries. Finally, tests must prove invalid data **never appears in the target `bucket.scope.collection`**, rather than merely checking that an annotation exists in source code.
 
-## Tài liệu tham khảo
+## References
 
-1. [Spring Data Couchbase — Modeling Entities: Validation](https://docs.spring.io/spring-data/couchbase/reference/6.0/couchbase/entity.html): ví dụ validation annotation, `LocalValidatorFactoryBean`, `ValidatingCouchbaseEventListener` và lỗi khi save.
-2. [Spring Data Couchbase — ValidatingCouchbaseEventListener Javadoc](https://docs.spring.io/spring-data/couchbase/reference/6.0/api/java/org/springframework/data/couchbase/core/mapping/event/ValidatingCouchbaseEventListener.html): constructor `jakarta.validation.Validator` và method `onBeforeSave`.
-3. [Spring Data Couchbase 4.4 — ValidatingCouchbaseEventListener Javadoc](https://docs.spring.io/spring-data/couchbase/docs/4.4.16/api/org/springframework/data/couchbase/core/mapping/event/ValidatingCouchbaseEventListener.html): chữ ký `javax.validation.Validator` cho dòng cũ.
-4. [Spring Data Couchbase — BeforeConvertCallback Javadoc](https://docs.spring.io/spring-data/couchbase/docs/current/api/org/springframework/data/couchbase/core/mapping/event/BeforeConvertCallback.html): callback entity trước chuyển đổi và kiểu trả về.
-5. [Spring Data Commons — Entity Callbacks](https://docs.spring.io/spring-data/commons/reference/entity-callbacks.html): callback/ứng dụng event, đăng ký bean và khác biệt synchronous/reactive.
-6. [Spring Framework — Validation in Spring MVC](https://docs.spring.io/spring-framework/reference/web/webmvc/mvc-controller/ann-validation.html): `@Valid`, `@Validated`, method validation và exception.
-7. [Spring Boot — Validation](https://docs.spring.io/spring-boot/3.5/reference/io/validation.html): Bean Validation provider và method validation.
-8. [Jakarta Validation Specification](https://jakarta.ee/specifications/bean-validation/3.1/): constraints, groups, cascaded validation và quy tắc validation.
-9. [Spring Data Couchbase — Repository Support](https://docs.spring.io/spring-data/couchbase/reference/couchbase/repository.html): repository/KV/SQL++ và mapping entity.
-
+1. [Spring Data Couchbase — Modeling Entities: Validation](https://docs.spring.io/spring-data/couchbase/reference/6.0/couchbase/entity.html): validation annotation examples, `LocalValidatorFactoryBean`, `ValidatingCouchbaseEventListener`, and save errors.
+2. [Spring Data Couchbase — ValidatingCouchbaseEventListener Javadoc](https://docs.spring.io/spring-data/couchbase/reference/6.0/api/java/org/springframework/data/couchbase/core/mapping/event/ValidatingCouchbaseEventListener.html): `jakarta.validation.Validator` constructor and `onBeforeSave` method.
+3. [Spring Data Couchbase 4.4 — ValidatingCouchbaseEventListener Javadoc](https://docs.spring.io/spring-data/couchbase/docs/4.4.16/api/org/springframework/data/couchbase/core/mapping/event/ValidatingCouchbaseEventListener.html): `javax.validation.Validator` signature for older lines.
+4. [Spring Data Couchbase — BeforeConvertCallback Javadoc](https://docs.spring.io/spring-data/couchbase/docs/current/api/org/springframework/data/couchbase/core/mapping/event/BeforeConvertCallback.html): pre-conversion entity callback and return type.
+5. [Spring Data Commons — Entity Callbacks](https://docs.spring.io/spring-data/commons/reference/entity-callbacks.html): callbacks vs. application events, bean registration, and synchronous/reactive differences.
+6. [Spring Framework — Validation in Spring MVC](https://docs.spring.io/spring-framework/reference/web/webmvc/mvc-controller/ann-validation.html): `@Valid`, `@Validated`, method validation, and exceptions.
+7. [Spring Boot — Validation](https://docs.spring.io/spring-boot/3.5/reference/io/validation.html): Bean Validation providers and method validation.
+8. [Jakarta Validation Specification](https://jakarta.ee/specifications/bean-validation/3.1/): constraints, groups, cascaded validation, and validation rules.
+9. [Spring Data Couchbase — Repository Support](https://docs.spring.io/spring-data/couchbase/reference/couchbase/repository.html): repositories/KV/SQL++ and entity mapping.

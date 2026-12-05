@@ -1,91 +1,91 @@
-# Thực nghiệm gọi công cụ trong cuộc hội thoại có bộ nhớ
+# Experimenting with Tool Calling in a Memory-Enabled Conversation
 
-> **Chương:** Thực hành tổng hợp  
+> **Chapter:** Capstone Practice  
 > **Module:** `SPRING_AI_MEMORY_ADVISORS`  
-> **Mục tiêu module:** Quản lý ngữ cảnh hội thoại bằng `ChatMemory`, `ChatMemoryRepository` và các Advisor của `ChatClient`; giới hạn cửa sổ thông điệp, bổ sung trí nhớ ngữ nghĩa qua Vector Store, đồng thời kiểm soát quyền riêng tư, chi phí và tính nhất quán.  
-> **Nhánh thực hành:** Spring AI **2.0.x**, Java **17+**, Spring Boot và một `ChatModel` hỗ trợ tool calling. Ví dụ tập trung vào bộ nhớ `MessageWindowChatMemory` và `MessageChatMemoryAdvisor`; mục 20 giải thích chuyển sang Session Memory từ 2.1.x.
+> **Module Goal:** Manage conversation context using `ChatMemory`, `ChatMemoryRepository`, and `ChatClient` Advisors; bound message windows, add semantic memory via a Vector Store, while controlling privacy, cost, and consistency.  
+> **Practice Branch:** Spring AI **2.0.x**, Java **17+**, Spring Boot, and a `ChatModel` supporting tool calling. Examples focus on `MessageWindowChatMemory` and `MessageChatMemoryAdvisor`; Section 20 explains migrating to Session Memory from 2.1.x.
 
-## 1. Đề bài capstone: trợ giảng tra cứu học phần và nhớ những gì đã tra
+## 1. Capstone Problem: A Tutor Looking Up Lessons and Remembering What Was Looked Up
 
-Xây một trợ giảng học Java/Spring AI có khả năng:
+Build a Java/Spring AI learning tutor capable of:
 
-1. Dùng **công cụ Java** để tra cứu dữ liệu học phần do ứng dụng cung cấp, thay vì tự đoán.
-2. Trả lời người học bằng ngôn ngữ tự nhiên dựa trên **kết quả công cụ thực tế**.
-3. Ở lượt tiếp theo, nhớ **kết luận được lưu trong memory** khi người học hỏi “Bài vừa tra dài bao nhiêu phút?”.
-4. Phân biệt việc mô hình **đã gọi công cụ** với việc nó chỉ **tự nói rằng đã tra**.
-5. Quan sát `MessageWindowChatMemory`: xem role, thứ tự, số message, giới hạn cửa sổ; chứng minh tool messages trung gian **không được lưu mặc định**.
-6. Chạy thử hai hội thoại khác nhau và xác nhận memory không trộn giữa học viên A và B.
-7. Nêu rủi ro khi retry, stream bị hủy, tool có side effect và chuyển sang semantic memory/Vector Store.
+1. Calling a **Java tool** to look up application-provided lesson metadata instead of guessing.
+2. Answering the learner in natural language based on **real tool output**.
+3. On the next turn, remembering **the conclusion saved in memory** when the learner asks "How many minutes long was the lesson just looked up?".
+4. Distinguishing whether the model **actually invoked the tool** from merely **claiming it looked it up**.
+5. Inspecting `MessageWindowChatMemory`: roles, order, message count, window bounds; proving intermediate tool messages **are not persisted by default**.
+6. Running two separate conversations and confirming memory does not bleed between learners A and B.
+7. Identifying risks around retries, canceled streams, side-effecting tools, and adding semantic memory/Vector Stores.
 
-**Câu hỏi tình huống:** “Học phần `AI-MEM-01` dài bao nhiêu phút?” — model phải quyết định có gọi `lookupLesson` không, công cụ trả metadata có kiểm soát, rồi model tạo câu trả lời. Lượt sau hỏi “Học phần đó có yêu cầu học trước gì không?” để kiểm tra trí nhớ theo conversation ID.
+**Scenario question:** "How many minutes long is lesson `AI-MEM-01`?" — the model must decide whether to call `lookupLesson`, the tool returns controlled metadata, and the model formulates a reply. On the next turn, ask "Does that lesson have any prerequisites?" to verify per-conversation-ID memory.
 
-### 1.1. Tiêu chí nghiệm thu định lượng
+### 1.1. Quantitative Acceptance Criteria
 
-| Mã | Điều kiện đạt | Phép đo đáng tin |
+| Code | Pass Condition | Reliable Measurement |
 | --- | --- | --- |
-| C1 | Tool tra học phần được gọi thật khi model yêu cầu | Counter/observation tại phương thức `@Tool`, không đọc lời tự nhận của LLM |
-| C2 | Tool trả dữ liệu khớp catalogue ứng dụng | Assert kết quả Java từ tool; quan sát nội dung final |
-| C3 | Một lượt tool hoàn tất lưu USER và ASSISTANT final | `chatMemory.get(conversationId)` với role/order |
-| C4 | Không thấy `ToolResponseMessage` trung gian trong memory mặc định | Kiểm tra `MessageType` của snapshot |
-| C5 | Lượt hỏi tiếp theo dùng đúng memory của hội thoại | Truyền **cùng** `ChatMemory.CONVERSATION_ID`; kiểm snapshot/prompt |
-| C6 | Hai thread có ID khác nhau không chia memory | Assert snapshot A/B và quyền sở hữu |
-| C7 | Không dùng `"default"` chung cho nhiều học viên | Canonical ID do backend cấp/tra sau xác thực |
-| C8 | Retry/cancel không được coi là exactly-once tự động | Có chính sách idempotency/khả năng hoàn tác hoặc reconciliation |
+| C1 | Lesson lookup tool actually invoked when model requests | Counter/observation inside `@Tool` method, not LLM self-reports |
+| C2 | Tool returns data matching application catalog | Assert Java tool output; inspect final answer content |
+| C3 | Completed tool turn saves USER and final ASSISTANT | `chatMemory.get(conversationId)` with roles/order |
+| C4 | No intermediate `ToolResponseMessage` in default memory | Inspect `MessageType` of snapshot |
+| C5 | Follow-up turn uses the right conversation memory | Pass the **same** `ChatMemory.CONVERSATION_ID`; inspect snapshot/prompt |
+| C6 | Two threads with different IDs do not share memory | Assert A/B snapshots and ownership checks |
+| C7 | Never share `"default"` across multiple learners | Canonical ID issued/resolved server-side after authentication |
+| C8 | Retries/cancellations never treated as automatic exactly-once | Idempotency policy, compensation, or reconciliation present |
 
-**Mức bảo đảm:** test thuần Java chứng minh tool logic và memory rules; lần chạy với LLM thật chứng minh tool loop được tích hợp. LLM có thể chọn **không gọi công cụ** dù prompt yêu cầu; trường hợp đó bài thực nghiệm **chưa đạt C1**, không nên tự coi là thành công.
+**Guarantee level:** pure Java tests prove tool logic and memory rules; running with a real LLM proves tool-loop integration. An LLM may choose **not to call the tool** even when prompted; in that case the experiment **has not passed C1** and must not be marked successful.
 
-## 2. Sơ đồ kiến trúc: tool loop và memory có những vòng đời khác nhau
+## 2. Architecture Diagram: Tool Loop and Memory Have Different Lifecycles
 
 ```mermaid
 flowchart TD
-    U["Học viên hỏi"] --> AUTH["Service: xác thực và kiểm quyền thread"]
+    U["Learner asks"] --> AUTH["Service: authenticate & authorize thread"]
     AUTH --> CC["ChatClient<br/>request context: CONVERSATION_ID"]
     CC --> MEM["MessageChatMemoryAdvisor<br/>load short-term history"]
-    MEM --> TOOL["ToolCallingAdvisor<br/>mặc định tự đăng ký"]
-    TOOL --> MODEL["ChatModel hỗ trợ tool calling"]
-    MODEL --> DEC{"Model yêu cầu gọi tool?"}
-    DEC -->|Có| MANAGER["ToolCallingManager"]
+    MEM --> TOOL["ToolCallingAdvisor<br/>auto-registered by default"]
+    TOOL --> MODEL["ChatModel supporting tool calling"]
+    MODEL --> DEC{"Model requests tool call?"}
+    DEC -->|Yes| MANAGER["ToolCallingManager"]
     MANAGER --> J["Java @Tool: lookupLesson"]
     J --> MANAGER
-    MANAGER --> RESPONSE["ToolResponseMessage vào vòng LLM"]
+    MANAGER --> RESPONSE["ToolResponseMessage into LLM loop"]
     RESPONSE --> MODEL
-    DEC -->|Không, final| MEM
+    DEC -->|No, final| MEM
     MEM --> REPO[("ChatMemoryRepository<br/>USER + final ASSISTANT")]
-    MEM --> OUT["Trả câu trả lời"]
+    MEM --> OUT["Return answer"]
 ```
 
-**Luồng thường gặp (Spring AI 2.0.x):**
+**Typical flow (Spring AI 2.0.x):**
 
-1. `MessageChatMemoryAdvisor` đọc memory theo `conversationId` và đưa vào prompt.
-2. `ToolCallingAdvisor` nhận model response có tool call, rồi ủy quyền cho `ToolCallingManager` chạy callback Java.
-3. Kết quả tool trở thành `ToolResponseMessage` cho **lần gọi model kế tiếp trong cùng tool loop**.
-4. Model trả final answer; memory Advisor ghi dữ liệu của lượt logic vào `ChatMemory`.
+1. `MessageChatMemoryAdvisor` loads memory by `conversationId` and injects it into the prompt.
+2. `ToolCallingAdvisor` receives a model response containing a tool call and delegates to `ToolCallingManager` to invoke the Java callback.
+3. The tool result becomes a `ToolResponseMessage` for the **next model invocation inside the same tool loop**.
+4. The model returns a final answer; the memory Advisor writes the logical turn's data to `ChatMemory`.
 
-Mô hình chỉ sinh **yêu cầu gọi tool**, không trực tiếp gọi Java method; framework/application mới thực hiện. Không thể suy tool chạy chỉ vì người dùng có câu “hãy dùng công cụ”.
+The model only emits a **tool-call request**, never invoking Java methods directly; the framework/application executes it. You cannot infer a tool ran just because the user said "use the tool".
 
-### 2.1. Những kho dữ liệu và nguồn sự thật
+### 2.1. Data Stores and Sources of Truth
 
-| Thành phần | Dữ liệu | Có phải chat memory không? |
+| Component | Data | Is It Chat Memory? |
 | --- | --- | --- |
-| `LessonCatalogTools` | Metadata học phần (tên, thời lượng, tiên quyết) | **Không**; đây là nguồn nghiệp vụ |
-| `ToolContext` | Tenant ID, trace/request ID do server cấp | **Không**; context nội bộ cho tool execution |
-| `ToolCallingAdvisor` | Chuỗi tool calls/responses trong **lượt đang chạy** | Không phải persistent memory mặc định |
-| `MessageWindowChatMemory` | Các message gần đây theo conversation ID | **Có**, short-term context |
-| `ChatMemoryRepository` | Snapshot của message memory | Backend lưu trữ memory |
-| `VectorStoreChatMemoryAdvisor` | Các document gần nghĩa của lượt cũ | Semantic memory, tùy chọn ở bài mở rộng |
-| Full chat history/event log | Các sự kiện/tác vụ/argument đã xác thực, phục vụ audit | Phải thiết kế **riêng** khi cần full transcript |
+| `LessonCatalogTools` | Lesson metadata (title, duration, prerequisite) | **No**; this is the business source of truth |
+| `ToolContext` | Server-issued tenant ID, trace/request ID | **No**; internal context for tool execution |
+| `ToolCallingAdvisor` | Tool calls/responses during the **active turn** | Not persistent memory by default |
+| `MessageWindowChatMemory` | Recent messages by conversation ID | **Yes**, short-term context |
+| `ChatMemoryRepository` | Memory message snapshot | Memory storage backend |
+| `VectorStoreChatMemoryAdvisor` | Semantically similar docs from older turns | Semantic memory, optional in extension |
+| Full chat history/event log | Verified events/actions/arguments for auditing | Must be designed **separately** when full transcripts are needed |
 
-Ở chế độ mặc định, memory **không tự thành sổ ghi lịch sử đầy đủ của tool**. Bạn sẽ kiểm chứng trực tiếp ở mục 10.
+By default, memory **does not automatically become a full tool execution ledger**. You will verify this directly in Section 10.
 
-## 3. Chuẩn bị môi trường
+## 3. Environment Setup
 
-Đề xuất: JDK 17+, dự án Spring Boot **tương thích với Spring AI 2.0.x** đã pin BOM, một model/provider hỗ trợ tool calling. Dùng dữ liệu học phần **giả**, không đưa API key hoặc thông tin riêng tư vào bài thực hành.
+Recommended: JDK 17+, a Spring Boot project **compatible with Spring AI 2.0.x** with pinned BOM, and a model/provider supporting tool calling. Use **synthetic** lesson data, and never place API keys or private information in practice exercises.
 
-### 3.1. Maven dependencies minh họa
+### 3.1. Illustrative Maven Dependencies
 
 ```xml
-<!-- Phải import Spring AI BOM tương thích phiên bản Spring Boot đang dùng.
-     Chọn starter model/provider có hỗ trợ tool calling. -->
+<!-- Must import a Spring AI BOM compatible with the Spring Boot version in use.
+     Choose a model/provider starter supporting tool calling. -->
 <dependencies>
     <dependency>
         <groupId>org.springframework.ai</groupId>
@@ -99,16 +99,16 @@ Mô hình chỉ sinh **yêu cầu gọi tool**, không trực tiếp gọi Java 
 </dependencies>
 ```
 
-Nếu provider không phải OpenAI, thay bằng starter tương ứng. Đừng nhầm việc dùng model **hỗ trợ tool calling** với việc chỉ khai báo `@Tool`: provider và model chọn phải nhận tool definitions và trả tool-call messages theo schema.
+If using a provider other than OpenAI, substitute the corresponding starter. Do not confuse using a **tool-capable** model with merely annotating `@Tool`: the selected provider and model must accept tool definitions and return schema-compliant tool-call messages.
 
-`ChatMemory` và `MessageWindowChatMemory` nằm trong những API model của Spring AI; ở đây dùng `InMemoryChatMemoryRepository` để chạy thử mà không cần khởi động database. Khi chuyển production, một kho persistent như JDBC/NoSQL phải được cấu hình riêng và kiểm tra compatibility với từng loại message.
+`ChatMemory` and `MessageWindowChatMemory` live in Spring AI's model APIs; here we use `InMemoryChatMemoryRepository` to experiment without starting a database. Moving to production requires configuring a persistent store like JDBC/NoSQL and verifying compatibility for each message type.
 
-### 3.2. Cấu hình tối thiểu và API key
+### 3.2. Minimal Configuration and API Keys
 
-Ví dụ cấu hình khi sử dụng OpenAI-compatible starter:
+Example configuration when using an OpenAI-compatible starter:
 
 ```yaml
-# application.yml minh họa - KHÔNG ghi API key thật vào repository
+# Illustrative application.yml - NEVER commit real API keys to the repository
 spring:
   ai:
     openai:
@@ -117,25 +117,25 @@ spring:
           model: YOUR_TOOL_CAPABLE_MODEL
 ```
 
-API key được cung cấp bằng **biến môi trường hoặc secret manager** phù hợp starter, không hard-code trong tool code hay transcript. Với CI không có provider/network, chỉ chạy unit test thuần Java và fake model; bài thực nghiệm tool calling thực có thể chạy opt-in tại môi trường phát triển được cấp quyền.
+Provide API keys via **environment variables or a secrets manager** per your starter, never hardcoded in tool code or transcripts. In CI without provider/network access, run only pure Java unit tests and fake models; real tool-calling experiments can run opt-in in authorized dev environments.
 
-### 3.3. Kiểm tra trước khi bắt đầu
+### 3.3. Pre-Flight Checklist
 
-- [ ] Project compile với **một bộ** Spring AI BOM và Spring Boot tương thích.
-- [ ] Import được `org.springframework.ai.tool.annotation.Tool` và `ToolParam`.
-- [ ] Model hỗ trợ function/tool calling, không chỉ text generation.
-- [ ] `ChatClient` tự dùng `ToolCallingAdvisor` mặc định (không tắt auto-register).
-- [ ] Có cách sinh/tra canonical `conversationId` từ backend và không dùng cùng ID cho hai người.
-- [ ] Chỉ dùng công cụ **read-only** ở vòng thí nghiệm đầu để không tạo side effect ngoài ý muốn.
+- [ ] Project compiles with **one aligned** Spring AI BOM and compatible Spring Boot version.
+- [ ] `org.springframework.ai.tool.annotation.Tool` and `ToolParam` resolve cleanly.
+- [ ] Model supports function/tool calling, not text generation alone.
+- [ ] `ChatClient` uses the default auto-registered `ToolCallingAdvisor` (auto-registration not disabled).
+- [ ] Backend can generate/resolve a canonical `conversationId` and never shares one ID across two users.
+- [ ] Initial experiments use **read-only** tools to avoid unintended side effects.
 
-## 4. Định nghĩa công cụ học phần: dữ liệu xác định, không phụ thuộc LLM
+## 4. Defining Lesson Tools: Deterministic Data, Independent of LLM
 
-Thiết kế hai tool **không thay đổi dữ liệu**:
+Design two **non-mutating** tools:
 
-- `lookupLesson(code)` trả metadata chính xác cho học phần có mã `AI-MEM-01` hoặc `AI-TOOLS-02`.
-- `estimateStudyMinutes(minutesPerPass, passes)` tính thời lượng ôn tập nếu model muốn lập kế hoạch nhiều vòng.
+- `lookupLesson(code)` returns exact metadata for lessons coded `AI-MEM-01` or `AI-TOOLS-02`.
+- `estimateStudyMinutes(minutesPerPass, passes)` calculates review time if the model wants to plan multiple passes.
 
-`ToolContext` mang thông tin tenant/trace do backend cấp; **nó không phải tham số JSON mà model tự chọn**.
+`ToolContext` carries backend-supplied tenant/trace info; **it is not a JSON argument chosen by the model**.
 
 ```java
 package com.example.learning.capstone;
@@ -159,26 +159,26 @@ public final class LessonCatalogTools {
     private static final Map<String, LessonInfo> CATALOG = Map.of(
             "AI-MEM-01",
             new LessonInfo("AI-MEM-01",
-                    "ChatMemory và cửa sổ hội thoại", 40, "Java records"),
+                    "ChatMemory and conversation windows", 40, "Java records"),
             "AI-TOOLS-02",
             new LessonInfo("AI-TOOLS-02",
-                    "Tool calling với ChatClient", 35, "AI-MEM-01"));
+                    "Tool calling with ChatClient", 35, "AI-MEM-01"));
 
     private final AtomicInteger lookupCount = new AtomicInteger();
     private final AtomicInteger estimateCount = new AtomicInteger();
 
     @Tool(name = "lookupLesson",
-            description = "Tra cứu dữ liệu học phần theo mã chính xác; "
-                    + "phải dùng công cụ khi hỏi tên, thời lượng hoặc tiên quyết.")
+            description = "Look up lesson metadata by exact code; "
+                    + "must use this tool when asked for title, duration, or prerequisites.")
     public LessonInfo lookupLesson(
             @ToolParam(description =
-                    "Mã học phần, ví dụ AI-MEM-01 hoặc AI-TOOLS-02")
+                    "Lesson code, e.g., AI-MEM-01 or AI-TOOLS-02")
                     String lessonCode,
             ToolContext toolContext) {
 
         String tenantId = requireTenantId(toolContext);
-        // Fixture công khai cho mọi tenant đã được xác thực.
-        // Với dữ liệu private, repository PHẢI filter theo tenantId.
+        // Public fixture for all authenticated tenants.
+        // For private data, the repository MUST filter by tenantId.
         if (!Set.of("academy-A", "academy-B").contains(tenantId)) {
             throw new SecurityException("Tenant not permitted");
         }
@@ -195,12 +195,12 @@ public final class LessonCatalogTools {
     }
 
     @Tool(name = "estimateStudyMinutes",
-            description = "Tính tổng số phút ôn tập từ số phút mỗi lượt "
-                    + "và số lần học; không đọc hay ghi dữ liệu người dùng.")
+            description = "Calculate total review minutes from minutes per pass "
+                    + "and pass count; does not read or write user data.")
     public int estimateStudyMinutes(
-            @ToolParam(description = "Số phút của một lượt học, từ 1 đến 300")
+            @ToolParam(description = "Minutes per study pass, from 1 to 300")
                     int minutesPerPass,
-            @ToolParam(description = "Số lần lặp lại, từ 1 đến 10")
+            @ToolParam(description = "Number of passes, from 1 to 10")
                     int passes) {
 
         if (minutesPerPass < 1 || minutesPerPass > 300
@@ -226,35 +226,35 @@ public final class LessonCatalogTools {
 }
 ```
 
-### 4.1. Hợp đồng của tool
+### 4.1. Tool Contract
 
-| Đầu vào | Kết quả xác định | Tác dụng phụ |
+| Input | Deterministic Result | Side Effect |
 | --- | --- | --- |
-| `lookupLesson("AI-MEM-01")` | `ChatMemory và cửa sổ hội thoại, 40 phút, tiên quyết Java records` | Chỉ tăng counter đo thí nghiệm |
-| `lookupLesson("AI-TOOLS-02")` | `Tool calling với ChatClient, 35 phút, tiên quyết AI-MEM-01` | Chỉ tăng counter |
-| `lookupLesson("UNKNOWN")` | `NOT_FOUND` | Không truy xuất kho khác |
-| `estimateStudyMinutes(40, 2)` | `80` | Chỉ tăng counter |
-| `estimateStudyMinutes(40, 0)` | Ném `IllegalArgumentException` | Không tính kết quả |
+| `lookupLesson("AI-MEM-01")` | `ChatMemory and conversation windows, 40 minutes, prerequisite Java records` | Increments experiment counter only |
+| `lookupLesson("AI-TOOLS-02")` | `Tool calling with ChatClient, 35 minutes, prerequisite AI-MEM-01` | Increments counter only |
+| `lookupLesson("UNKNOWN")` | `NOT_FOUND` | Touches no other stores |
+| `estimateStudyMinutes(40, 2)` | `80` | Increments counter only |
+| `estimateStudyMinutes(40, 0)` | Throws `IllegalArgumentException` | Computes no result |
 
-Trong thí nghiệm này, `Map` chứa dữ liệu **giả và công khai**, nên kiểm tenant chỉ là lớp minh họa kiểm context. Với dữ liệu thật theo học viên, công cụ phải truy vấn `lessonRepository.findByTenantAndCode(verifiedTenant, code)` (hoặc ACL tương đương), **không** cho phép model tự truyền tenant ID để đọc tenant khác.
+In this experiment, the `Map` holds **synthetic public data**, so the tenant check merely illustrates context verification. With real learner-specific data, the tool must query `lessonRepository.findByTenantAndCode(verifiedTenant, code)` (or equivalent ACL), **never** letting the model pass a tenant ID to read another tenant.
 
-**Phân biệt:** counter là **instrumentation** giúp kiểm tool có thực sự chạy, không phải bằng chứng chống duplicate side effect. Một retry có thể gọi `lookupLesson` hai lần; ở đây tool read-only nên không gây sửa dữ liệu, nhưng vẫn phát sinh token/chi phí model.
+**Distinction:** counters are **instrumentation** proving the tool actually ran, not protection against duplicate side effects. A retry may call `lookupLesson` twice; since it is read-only here it mutates nothing, yet still incurs tokens/model cost.
 
-### 4.2. Vì sao ToolContext không phải Advisor context?
+### 4.2. Why ToolContext Is Not Advisor Context
 
 ```java
-// Context dùng trong @Tool, không tự cấp ID cho Memory Advisor:
+// Context used inside @Tool; does not auto-supply ID to Memory Advisor:
 .toolContext(Map.of("tenantId", "academy-A"))
 
-// Context dùng trong Memory Advisor, không tự đến ToolContext:
+// Context used in Memory Advisor; does not auto-propagate to ToolContext:
 .advisors(a -> a.param(ChatMemory.CONVERSATION_ID, conversationId))
 ```
 
-Hai API có **đường truyền khác nhau**. `ToolContext` không được gửi trực tiếp tới model; còn `ChatMemory.CONVERSATION_ID` được Advisor dùng để chọn thread. Nếu công cụ cần tenant ID, truyền từ service đã xác thực bằng `.toolContext(...)`; nếu memory cần conversation ID, cấp bằng `.advisors(...)`. Đặt một key đúng ở nơi sai sẽ gây lỗi khó nhận ra.
+Both APIs have **separate propagation paths**. `ToolContext` is not sent directly to the model; `ChatMemory.CONVERSATION_ID` is used by the Advisor to pick the thread. If a tool needs a tenant ID, pass it from an authenticated service via `.toolContext(...)`; if memory needs a conversation ID, pass it via `.advisors(...)`. Putting the right key in the wrong place causes subtle failures.
 
-## 5. Cấu hình ChatMemory và ChatClient một lần
+## 5. Configuring ChatMemory and ChatClient Once
 
-`MessageWindowChatMemory` giúp tạo một **cửa sổ ngữ cảnh**. Trong thí nghiệm này chọn `maxMessages(8)` để dễ quan sát eviction sau nhiều lượt.
+`MessageWindowChatMemory` provides a **context window**. Here we pick `maxMessages(8)` to observe eviction easily across multiple turns.
 
 ```java
 package com.example.learning.capstone;
@@ -290,11 +290,11 @@ public class CapstoneConfiguration {
             ChatModel chatModel, ChatMemory experimentMemory) {
         return ChatClient.builder(chatModel)
                 .defaultSystem("""
-                        Bạn là trợ giảng Spring AI, trả lời tiếng Việt.
-                        Khi cần biết dữ liệu học phần, hãy dùng công cụ
-                        lookupLesson thay vì tự tạo thông tin.
-                        Nếu không có bằng chứng từ tool hoặc history,
-                        hãy nói không biết; không bịa thời lượng.
+                        You are a Spring AI teaching assistant.
+                        When lesson metadata is needed, call the
+                        lookupLesson tool instead of fabricating info.
+                        If there is no evidence from tools or history,
+                        say you do not know; never invent durations.
                         """)
                 .defaultAdvisors(
                         MessageChatMemoryAdvisor
@@ -304,22 +304,22 @@ public class CapstoneConfiguration {
 }
 ```
 
-**Không khai báo thêm `ToolCallingAdvisor` lần thứ hai.** Trên Spring AI 2.0.x, `DefaultChatClient` tự đăng ký một Tool Advisor mặc định khi tool calling được bật. Nếu ứng dụng đã có một `ToolCallingAdvisor` do mình đăng ký, kiểm tra cấu hình thay thế và bảo đảm chỉ có **một** tool advisor trong chain. Đồng thời đừng vô tình tắt `spring.ai.chat.client.tool-calling.enabled` trong config thí nghiệm.
+**Do not register a second `ToolCallingAdvisor`.** On Spring AI 2.0.x, `DefaultChatClient` auto-registers a default Tool Advisor when tool calling is enabled. If your app already registers a custom `ToolCallingAdvisor`, inspect replacement settings and ensure only **one** tool advisor sits in the chain. Also do not accidentally disable `spring.ai.chat.client.tool-calling.enabled` in experiment config.
 
-`ChatClient` có thể tái sử dụng giữa nhiều request, nhưng **conversation ID và tool context được cấp riêng cho từng lượt**. Đừng lưu `currentConversationId` làm field mutable của bean singleton.
+`ChatClient` is reusable across requests, while **conversation ID and tool context are supplied per turn**. Never store `currentConversationId` as a mutable field on a singleton bean.
 
-### 5.1. Vì sao không đặt toàn bộ tool vào defaultTools?
+### 5.1. Why Not Put All Tools in defaultTools?
 
-`.defaultTools(catalogTools)` khiến tool có mặt trên những lời gọi được tạo từ ChatClient đó. Bài này dùng `.tools(catalogTools)` **theo request** để quan sát:
+`.defaultTools(catalogTools)` exposes tools on every call from that ChatClient. This lesson passes `.tools(catalogTools)` **per request** to observe:
 
-- Lượt 1: có tool, model có khả năng gọi catalogue.
-- Lượt 2: **không cung cấp tool**, nên câu trả lời chỉ có thể dựa vào prompt/system/memory hiện có (hoặc suy đoán; cần test memory).
+- Turn 1: tools present, model can query the catalog.
+- Turn 2: **no tools provided**, so answers can rely only on existing prompt/system/memory (or guessing; requires memory tests).
 
-Khi có tool thay đổi dữ liệu hoặc tool theo tenant, cung cấp chúng có điều kiện tại thời điểm gọi thường dễ kiểm soát quyền hơn mặc định mở cho mọi request.
+When tools mutate data or vary by tenant, attaching them conditionally per call is easier to authorize than exposing them globally to every request.
 
-## 6. Service cấp conversation ID và tool context theo đúng scope
+## 6. Service Providing Scoped Conversation ID and Tool Context
 
-Định nghĩa port nghiệp vụ `ConversationAccess`. Đầu vào từ người dùng là `threadId`; service phải kiểm tra quyền rồi lấy một `conversationId` chuẩn tắc.
+Define the business port `ConversationAccess`. User input provides `threadId`; the service verifies ownership and resolves a canonical `conversationId`.
 
 ```java
 package com.example.learning.capstone;
@@ -388,7 +388,7 @@ public final class ToolMemoryExperimentService {
         String conversationId =
                 access.requireOwnedConversationId(learner, threadId);
 
-        // KHÔNG cung cấp tool ở lượt này.
+        // DO NOT provide tools on this turn.
         return chatClient.prompt()
                 .user(question)
                 .advisors(a -> a.param(
@@ -397,8 +397,8 @@ public final class ToolMemoryExperimentService {
                 .content();
     }
 
-    // CHỈ dùng trong test / lab có kiểm tra owner;
-    // không tự tạo REST endpoint trả transcript thô cho người dùng.
+    // ONLY for owner-checked tests/labs;
+    // never expose a REST endpoint returning raw transcripts to users.
     public List<Message> snapshotForLab(
             VerifiedLearner learner, UUID threadId) {
         String id = access.requireOwnedConversationId(learner, threadId);
@@ -426,18 +426,18 @@ public final class ToolMemoryExperimentService {
 }
 ```
 
-**Điểm cần nhận xét:**
+**Key observations:**
 
-- `ChatMemory.CONVERSATION_ID` được cấp **cho cả lượt gọi có tool và lượt không tool**. Thiếu nó khiến Memory Advisor nhánh 2.0.x ném `IllegalArgumentException`.
-- `ToolContext` lấy `tenantId` từ `VerifiedLearner` đã được tầng xác thực tạo, không đọc từ text do LLM đoán ra. Dữ liệu ToolContext **không được gửi trực tiếp** đến model như tool argument.
-- `requestId` ở đây chỉ là **correlation ID**. Việc truyền ID vào ToolContext **không tự làm lời gọi idempotent**; mục 15 sẽ bổ sung thiết kế chống xử lý trùng.
-- `ConversationAccess` là port nghiệp vụ **do ứng dụng triển khai**, không có sẵn trong Spring AI. Tên `VerifiedLearner` không tạo ra bảo đảm xác thực nếu caller tự khởi tạo nó từ JSON chưa xác minh.
-- `snapshotForLab`/`clearForLab` hỗ trợ thực nghiệm nhưng **không** được xem là API xóa/lấy toàn bộ dữ liệu production. `clear` chỉ làm sạch memory đã chọn, không tự xóa full chat history và vector.
-- Nếu hệ thống thật có `ChatClient` được cấu hình bằng nhiều bean, hãy xác minh `experimentChatClient` dùng đúng `experimentMemory` đang quan sát.
+- `ChatMemory.CONVERSATION_ID` is passed on **both tool-enabled turns and memory-only turns**. Omitting it makes the 2.0.x Memory Advisor throw `IllegalArgumentException`.
+- `ToolContext` takes `tenantId` from `VerifiedLearner` created by the auth layer, never from LLM-guessed text. `ToolContext` data **is not sent directly** to the model as tool arguments.
+- `requestId` here is purely a **correlation ID**. Passing an ID in `ToolContext` **does not make the call idempotent**; Section 15 adds duplicate prevention design.
+- `ConversationAccess` is an **application-implemented** business port, not built into Spring AI. Naming a type `VerifiedLearner` grants no security if callers instantiate it from unverified JSON.
+- `snapshotForLab`/`clearForLab` aid experimentation yet must **not** be treated as production full-data export/delete APIs. `clear` clears only the selected memory, leaving full chat history and vectors untouched.
+- If a real system configures multiple `ChatClient` beans, confirm `experimentChatClient` uses the exact `experimentMemory` being inspected.
 
-## 7. Cấp thread giả an toàn cho bài lab
+## 7. Safe Mock Thread Provisioning for the Lab
 
-Để các đoạn Java có thể chạy trong môi trường demo mà không cần xây hệ thống đăng nhập, dùng một port `ConversationAccess` **in-memory chỉ dành cho lab**. Identity được runner/test tự cấp từ fixture, không từ request HTTP.
+So the Java code can run in a demo environment without building a login system, use an **in-memory lab-only** `ConversationAccess` port. Identities come from test/runner fixtures, never HTTP requests.
 
 ```java
 package com.example.learning.capstone;
@@ -480,11 +480,11 @@ public final class DemoConversationAccess implements ConversationAccess {
 }
 ```
 
-**Chỉ là fixture:** map RAM sẽ mất sau restart và không thay thế database ownership/ACL. Không đưa class này thành endpoint nơi client tự gửi `tenantId` và `learnerId` rồi được coi là đã đăng nhập. Với production, thay bằng một `ConversationAccess` tra DB đã phân quyền, có tenant isolation và trạng thái `ACTIVE/DELETING/DELETED`.
+**Fixture only:** the RAM map disappears on restart and does not replace database ownership/ACLs. Never turn this class into an endpoint trusting client-sent `tenantId` and `learnerId`. In production, replace with a DB-backed `ConversationAccess` enforcing authorization, tenant isolation, and `ACTIVE/DELETING/DELETED` states.
 
-### 7.1. Vì sao cần cả threadId và conversationId?
+### 7.1. Why Are Both threadId and conversationId Needed?
 
-`threadId` là định danh người dùng thao tác ở UI/API, còn `conversationId` là khóa thực sự gửi vào memory. Backend có thể giữ mapping:
+`threadId` is the user-facing identifier in UI/APIs, whereas `conversationId` is the actual key passed to memory. The backend can maintain a mapping:
 
 ```text
 academy-A / learner-01 / thread-1 -> conv-e3a...
@@ -492,11 +492,11 @@ academy-A / learner-01 / thread-2 -> conv-f71...
 academy-B / learner-02 / thread-1 -> conv-0bd...
 ```
 
-Tên thread có thể giống nhau, nhưng canonical conversation ID trong một kho dùng chung phải phân biệt. Không để các tenant dùng chung `"default"`. Nếu người dùng biết một conversation ID khác, service vẫn phải kiểm owner thay vì tin ID đó như quyền truy cập.
+Thread names/IDs might collide, whereas canonical conversation IDs in a shared store must stay distinct. Never let tenants share `"default"`. Even if a user guesses another conversation ID, the service must verify ownership rather than treating the ID as an access credential.
 
-## 8. Chạy chuỗi thí nghiệm bằng CommandLineRunner (opt-in)
+## 8. Running the Experiment Sequence with CommandLineRunner (Opt-In)
 
-Để nhìn được kết quả khi có model/tool thật, thêm runner chỉ được kích hoạt ở profile `capstone-lab`. **Đo số lần tool gọi trước/sau**; không đánh giá bằng duy nhất lời văn của model.
+To observe outputs with a real model/tools, add a runner active only under the `capstone-lab` profile. **Measure tool calls before/after**; never judge solely by model prose.
 
 ```java
 package com.example.learning.capstone;
@@ -529,8 +529,8 @@ public class CapstoneLabRunner {
             int before = catalog.lookupCount();
             String a1 = service.askWithTools(
                     a, aThread, UUID.randomUUID(),
-                    "Hãy dùng lookupLesson tra AI-MEM-01; "
-                            + "cho tôi tên, thời lượng và tiên quyết.");
+                    "Use lookupLesson to look up AI-MEM-01; "
+                            + "give me its title, duration, and prerequisites.");
             int toolDelta = catalog.lookupCount() - before;
 
             System.out.println("A1=" + a1);
@@ -540,13 +540,13 @@ public class CapstoneLabRunner {
 
             String a2 = service.askFromMemory(
                     a, aThread,
-                    "Bài học tôi vừa tra dài bao nhiêu phút? "
-                            + "Bạn chỉ có ngữ cảnh hội thoại, không có tool.");
+                    "How many minutes long is the lesson I just looked up? "
+                            + "You only have conversation context, no tools.");
             System.out.println("A2=" + a2);
 
             String b1 = service.askFromMemory(
                     b, bThread,
-                    "Tôi vừa tra học phần nào? Nếu không biết hãy nói không biết.");
+                    "Which lesson did I just look up? If you do not know, say you do not know.");
             System.out.println("B1=" + b1);
 
             System.out.println("A memory messages after A2="
@@ -558,51 +558,51 @@ public class CapstoneLabRunner {
 }
 ```
 
-**Chạy trên môi trường có secret hợp lệ và model hỗ trợ tools** với profile `capstone-lab`, ví dụ bằng tùy chọn Spring Boot/IDE thích hợp. Lệnh kích hoạt profile là cấu hình chạy demo, **không tự chạy mỗi lần khởi động production**. Những dòng `System.out` chỉ dùng dữ liệu giả trong lab; production không log nguyên câu trả lời, lịch sử hoặc arguments.
+**Run in an environment with valid secrets and a tool-capable model** under the `capstone-lab` profile using appropriate Spring Boot/IDE options. The profile trigger is for running demos, **never auto-executed on production startup**. These `System.out` lines print synthetic lab data only; production must never log full answers, histories, or arguments.
 
-### 8.1. Ghi kết quả vào phiếu quan sát
+### 8.1. Recording Results on the Observation Sheet
 
-| Lượt | Tool có được cung cấp? | Expected memory scope | Quan sát cần ghi |
+| Turn | Tools Provided? | Expected Memory Scope | Observations to Record |
 | --- | --- | --- | --- |
-| A1 | Có, `lookupLesson` và `estimateStudyMinutes` | Của thread A | `toolDelta` thực tế; final answer; snapshot A |
-| A2 | Không | Của thread A | Có nhớ **40 phút** từ A1 không?; số tools tăng thêm? |
-| B1 | Không | Của thread B | Không có memory A; câu trả lời không được giả biết A |
-| A3 (tự làm) | Có, tra `AI-TOOLS-02` | Vẫn thread A | Có thêm dữ liệu 35 phút, không reset A |
-| B2 (tự làm) | Có, tra `AI-MEM-01` | Vẫn thread B | Cùng course catalog nhưng memory A/B tách biệt |
+| A1 | Yes, `lookupLesson` and `estimateStudyMinutes` | Thread A | Actual `toolDelta`; final answer; snapshot A |
+| A2 | No | Thread A | Remembers **40 minutes** from A1?; did tool count rise? |
+| B1 | No | Thread B | No A memory; answer must not pretend to know A |
+| A3 (DIY) | Yes, look up `AI-TOOLS-02` | Still thread A | Retains 35-minute info without resetting A |
+| B2 (DIY) | Yes, look up `AI-MEM-01` | Still thread B | Same course catalog yet A/B memories stay isolated |
 
-**Kỳ vọng cần phân biệt:** A1 **chỉ đạt yêu cầu gọi tool** nếu `toolDelta >= 1`. Nếu `toolDelta = 0`, dừng và điều tra model/tool wiring; đừng lấy câu A1 có chữ “40 phút” làm bằng chứng tool đã chạy. A2 không được cung cấp tool nên không thể tự tra lại qua `LessonCatalogTools` của lượt đó; tuy nhiên model vẫn có thể tự đoán, vì vậy phải kết hợp kiểm snapshot và kiểm cấu hình.
+**Distinction in expectations:** A1 **only passes tool invocation** if `toolDelta >= 1`. If `toolDelta = 0`, stop and debug model/tool wiring; do not treat "40 minutes" in A1's text as proof the tool ran. A2 receives no tools so it cannot call `LessonCatalogTools` again during that turn; however, the model could still guess, so combine snapshot inspection with config checks.
 
-### 8.2. Kết quả ví dụ là minh họa, không phải output bảo đảm của LLM
+### 8.2. Example Outputs Are Illustrative, Not Guaranteed LLM Output
 
 ```text
-A1: "AI-MEM-01: ChatMemory và cửa sổ hội thoại, 40 phút;
-     cần kiến thức Java records."
+A1: "AI-MEM-01: ChatMemory and conversation windows, 40 minutes;
+     requires Java records."
 Tool calls during A1=1
 A memory messages after A1=2
 
-A2: "Bài vừa tra dài 40 phút."
+A2: "The lesson you just looked up is 40 minutes long."
 A memory messages after A2=4
 
-B1: "Bạn chưa cho tôi biết học phần đã tra."
+B1: "You have not told me which lesson was looked up."
 B memory messages after B1=2
 ```
 
-Các số `2/4/2` minh họa trường hợp tất cả lời gọi thành công và memory Advisor ở **ngoài tool loop**. Trong chạy thật, tool có thể không được gọi, model có thể yêu cầu nhiều tool, hoặc lỗi/retry làm trạng thái khác đi. **Dùng đo đạc sau khi chạy mới là bằng chứng**, không dùng bảng minh họa làm assert cho một provider bất kỳ.
+The numbers `2/4/2` illustrate all calls succeeding with the memory Advisor **outside the tool loop**. In real runs, a tool might be skipped, the model might make multiple tool calls, or errors/retries might alter counts. **Actual post-run measurements are the evidence**, not using this illustrative table as an assertion across arbitrary providers.
 
-## 9. Đo chính xác: ai gọi tool, model chạy bao nhiêu vòng?
+## 9. Measuring Accurately: Who Calls the Tool and How Many Model Rounds Run?
 
-Mỗi lần model quyết định gọi `lookupLesson`, framework sẽ chạy Java method rồi có thể gọi model **một lần nữa** để tạo final answer. Một yêu cầu HTTP **không nhất thiết bằng một model call**.
+Whenever the model decides to call `lookupLesson`, the framework runs the Java method and then calls the model **again** to generate a final answer. One HTTP request **does not necessarily equal one model call**.
 
 ```mermaid
 sequenceDiagram
-    actor Learner as Học viên A
+    actor Learner as Learner A
     participant S as ToolMemoryExperimentService
     participant MA as MessageChatMemoryAdvisor
     participant TA as ToolCallingAdvisor
     participant LLM as ChatModel
     participant TOOL as LessonCatalogTools
     participant MEM as ChatMemoryRepository
-    Learner->>S: A1: Tra AI-MEM-01
+    Learner->>S: A1: Look up AI-MEM-01
     S->>MA: CONVERSATION_ID = A
     MA->>MEM: get(A)
     MEM-->>MA: []
@@ -610,70 +610,70 @@ sequenceDiagram
     TA->>LLM: Request #1 + tool definitions
     LLM-->>TA: tool_call lookupLesson("AI-MEM-01")
     TA->>TOOL: lookupLesson(..., ToolContext)
-    TOOL-->>TA: LessonInfo(40 phút,...)
+    TOOL-->>TA: LessonInfo(40 min,...)
     TA->>LLM: Request #2 + ToolResponseMessage
     LLM-->>TA: Final answer
     TA-->>MA: Final answer
-    MA->>MEM: save USER + ASSISTANT final
+    MA->>MEM: save USER + final ASSISTANT
     MA-->>S: Final answer
-    S-->>Learner: Trả lời
+    S-->>Learner: Answer
 ```
 
-Lưu ý diagram mô tả **một vòng tool thành công**. Model có thể gọi nhiều tools, nhiều vòng, hoặc không tool nào. Với streaming, response chunks và aggregation cũng ảnh hưởng thời điểm ghi memory.
+Note the diagram shows **one successful tool round**. The model can invoke multiple tools, multiple rounds, or zero tools. With streaming, response chunks and aggregation also affect when memory writes occur.
 
-### 9.1. Đo từ nhiều góc
+### 9.1. Measuring from Multiple Angles
 
-| Tín hiệu | Đo ở đâu? | Vì sao không đủ một mình? |
+| Signal | Where to Measure? | Why Insufficient Alone? |
 | --- | --- | --- |
-| `lookupCount()` | Bên trong công cụ `@Tool` | Chứng minh tool chạy nhưng không chứng minh memory đúng |
-| `estimateCount()` | Công cụ tính số phút | Không suy ra model đã dùng kết quả vào final answer |
-| Model request count | Observability/callback của `ChatModel` | Một lượt có thể cần nhiều LLM calls |
-| Final response | `.call().content()` | Model có thể tự đoán đúng số, không chứng minh tool chạy |
-| Memory snapshot | `chatMemory.get(id)` | Chứng minh message có/không trong ngữ cảnh gần đây |
-| Canonical transcript | Kho history riêng nếu có | Phân biệt lịch sử đầy đủ với memory đã eviction |
+| `lookupCount()` | Inside `@Tool` | Proves tool ran, not that memory is right |
+| `estimateCount()` | Minute-calculation tool | Does not prove the model used the result in final answer |
+| Model request count | `ChatModel` observability/callbacks | One turn can span multiple LLM calls |
+| Final response | `.call().content()` | Model could guess the right number without calling the tool |
+| Memory snapshot | `chatMemory.get(id)` | Proves presence/absence of messages in recent context |
+| Canonical transcript | Separate history store if any | Distinguishes full history from evicted memory |
 
-Với một singleton `LessonCatalogTools`, counter tổng **có thể tăng do request khác**. Trong bài lab chạy tuần tự, delta trước/sau một lượt là tín hiệu đủ dùng. Trong production, nên đo tool calls theo **trace/span/requestId có kiểm soát** trong observability, không lấy global count làm dữ liệu kế toán.
+With a singleton `LessonCatalogTools`, the global counter **can increment from concurrent requests**. In sequential lab runs, pre/post deltas per turn suffice. In production, track tool calls via **controlled traces/spans/requestIds** in observability, never using global counters as accounting records.
 
-### 9.2. “Trả lời đúng 40 phút” chưa chứng minh tool gọi thật
+### 9.2. "Answering 40 Minutes Correctly" Does Not Prove the Tool Ran
 
-Nếu model đã biết hoặc đoán thời lượng, nó vẫn có thể xuất ra `40` mà không gọi `lookupLesson`. Tiêu chí C1 đòi bằng chứng ở **tool invocation**, không phải câu trả lời. Nếu không có invocation:
+If the model already knew or guessed the duration, it could still output `40` without calling `lookupLesson`. Criterion C1 requires proof at **tool invocation**, not in prose. If no invocation occurred:
 
-1. Xác nhận `.tools(catalog)` hiện diện ở request A1.
-2. Xác nhận auto tool calling của `ChatClient` không bị tắt.
-3. Xác nhận provider/model hỗ trợ tool calls và giới hạn tool không chặn.
-4. Kiểm tool definition/schema của `lookupLesson` và tên mã trong prompt.
-5. Chạy lại bằng **request mới, conversation mới** để tránh memory cũ khiến model trả lời mà không cần tool.
+1. Verify `.tools(catalog)` is present on request A1.
+2. Verify auto tool calling on `ChatClient` is not disabled.
+3. Verify the provider/model supports tool calls and tool limits are not blocking.
+4. Check `lookupLesson`'s tool definition/schema and code naming in the prompt.
+5. Re-run with a **fresh request and fresh conversation** so stale memory does not let the model skip the tool.
 
-Không dùng vòng retry vô hạn chỉ để ép model gọi tool; mỗi attempt có thể tốn phí. Khi nghiệp vụ **bắt buộc** có kết quả catalogue, service có thể gọi repository/tool **trực tiếp** ở tầng đáng tin, sau đó đưa dữ liệu vào prompt. Model quyết định tool call không phải cơ chế đảm bảo đọc DB.
+Do not loop retries indefinitely to force tool calls; every attempt costs money. When business logic **requires** catalog data, the service can query the repository/tool **directly** in trusted code and pass the data into the prompt. Letting a model decide on tool calls is not a guaranteed DB read mechanism.
 
-## 10. Chứng minh tool transcript **không được lưu mặc định** trong ChatMemory
+## 10. Proving Tool Transcripts Are **Not Saved by Default** in ChatMemory
 
-Trên nhánh 2.0, thứ tự mặc định:
+On the 2.0 branch, default ordering:
 
 ```text
 MessageChatMemoryAdvisor:
   Ordered.HIGHEST_PRECEDENCE + 200
-  → ngoài tool loop
+  → outside tool loop
 
 ToolCallingAdvisor:
   Ordered.HIGHEST_PRECEDENCE + 300
-  → bên trong memory advisor
+  → inside memory advisor
 
-Yêu cầu: memory trước → tool loop → memory sau
+Request flow: memory before → tool loop → memory after
 ```
 
-Trong Advisor chain, **order nhỏ chạy trước ở chiều request**, response quay ngược. Vì memory có order nhỏ hơn ToolCallingAdvisor, nó **bao quanh toàn bộ vòng tool**:
+In the Advisor chain, **lower order runs first on the request path**, and responses unwind in reverse. Because memory has a lower order than `ToolCallingAdvisor`, it **wraps the entire tool loop**:
 
-- Memory đọc history **một lần** trước vòng.
-- `ToolCallingAdvisor` giữ cuộc trao đổi tool **tạm thời** giữa các lần gọi model trong vòng.
-- Memory lưu **USER và ASSISTANT final** sau khi tool loop hoàn tất.
-- `AssistantMessage` chứa tool request và `ToolResponseMessage` trung gian **không tự được lưu** vào `ChatMemoryRepository` trong cấu hình mặc định.
+- Memory reads history **once** before the loop.
+- `ToolCallingAdvisor` holds the tool exchange **transiently** between model calls inside the loop.
+- Memory saves **USER and final ASSISTANT** once the tool loop finishes.
+- Intermediate tool-request `AssistantMessage`s and `ToolResponseMessage`s **are not automatically persisted** into `ChatMemoryRepository` by default.
 
-Đây là cơ chế hợp lý cho những repository không hỗ trợ tất cả loại tool message, nhưng nó có hệ quả: nếu một tool trả dữ liệu quan trọng mà **ASSISTANT final không nhắc lại**, lượt sau không thể chắc chắn dựa vào memory để lấy lại dữ liệu tool thô.
+This makes sense for repositories that do not support every tool message type, yet carries a consequence: if a tool returns important details that the **final ASSISTANT fails to repeat**, subsequent turns cannot reliably recover raw tool outputs from memory.
 
-### 10.1. Đọc snapshot theo role và thứ tự
+### 10.1. Inspecting Snapshots by Role and Order
 
-Với fixture giả, ta có thể in **chỉ role** (không in text nhạy cảm):
+With synthetic fixtures, you can print **roles only** (never sensitive text):
 
 ```java
 import java.util.List;
@@ -688,31 +688,31 @@ for (int i = 0; i < messages.size(); i++) {
 }
 ```
 
-Sau một A1 tool-call thành công trong cấu hình mặc định, quan sát điển hình:
+After a successful A1 tool call in the default configuration, typical output is:
 
 ```text
 0: USER
 1: ASSISTANT
 ```
 
-Không xuất hiện `TOOL` ở đây **không có nghĩa tool đã không chạy**. Counter `lookupCount` có thể > 0 và `ToolCallingAdvisor` vẫn đã gửi tool response đến **model trong lượt A1**. Memory snapshot và tool execution log là **hai nguồn quan sát khác nhau**.
+Absence of `TOOL` here **does not mean the tool did not run**. `lookupCount` can be > 0 and `ToolCallingAdvisor` still passed the tool response to **the model during turn A1**. Memory snapshots and tool execution logs are **two different observation sources**.
 
-### 10.2. Test “final answer chỉ giữ một phần” của tool output
+### 10.2. Testing "Final Answer Retains Only Part" of Tool Output
 
-Thực hiện:
+Execute:
 
-1. A1 tra `AI-MEM-01`; kiểm tool trả `LessonInfo` đầy đủ.
-2. A1 prompt yêu cầu chỉ trả **một câu** về thời lượng; final có thể bỏ trường `prerequisite`.
-3. A2 hỏi “Yêu cầu học trước là gì?” mà **không cung cấp tool**.
-4. Đọc snapshot A: nếu final A1 không chứa yêu cầu học trước, A2 có thể không biết, dù A1 đã gọi tool thành công.
+1. A1 looks up `AI-MEM-01`; verify the tool returned full `LessonInfo`.
+2. A1's prompt asks for **one sentence** covering duration only; the final reply may omit `prerequisite`.
+3. A2 asks "What are the prerequisites?" **without providing tools**.
+4. Inspect snapshot A: if A1's final reply omitted prerequisites, A2 may not know them even though A1 called the tool cleanly.
 
-Đây là **giới hạn của short-term memory**, không phải lỗi `ToolContext`. Nếu sản phẩm buộc phải truy hồi mọi kết quả tool, dùng **canonical event log**, Session Memory hoặc lưu structured fact theo schema/ACL riêng, không tự động tăng `maxMessages` và mong công cụ thô xuất hiện.
+This is a **short-term memory limitation**, not a `ToolContext` bug. If a product must recall all tool outputs, use a **canonical event log**, Session Memory, or store structured facts under dedicated schemas/ACLs instead of blindly raising `maxMessages` expecting raw tool outputs to appear.
 
-### 10.3. Vì sao không nên tự động đổi memory vào bên trong tool loop?
+### 10.3. Why You Shouldn't Blindly Move Memory Inside the Tool Loop
 
-Spring AI 2.0 cho phép đặt `MessageChatMemoryAdvisor` **bên trong** vòng tool bằng order lớn hơn `ToolCallingAdvisor.DEFAULT_ORDER`. Nhưng khi đó memory phải xử lý `AssistantMessage` có tool calls và `ToolResponseMessage` — **không phải mọi repository đều hỗ trợ**.
+Spring AI 2.0 allows placing `MessageChatMemoryAdvisor` **inside** the tool loop using an order higher than `ToolCallingAdvisor.DEFAULT_ORDER`. Then, however, memory must handle `AssistantMessage`s with tool calls and `ToolResponseMessage`s — **not every repository supports them**.
 
-Nếu người học muốn thực hành nâng cao, có thể tham khảo cấu hình mẫu:
+For advanced exploration, refer to this sample configuration:
 
 ```java
 import org.springframework.core.Ordered;
@@ -732,19 +732,19 @@ ChatClient client = ChatClient.builder(chatModel)
         .build();
 ```
 
-`ToolCallingAdvisor` vẫn có default order `HIGHEST_PRECEDENCE + 300`. Trong cấu hình **tự đăng ký tool Advisor**, cần `disableInternalConversationHistory()` để tránh hai nơi cùng quản lý các thông điệp trung gian. Với auto-registered ToolCallingAdvisor, Spring AI mới có thể phát hiện MemoryAdvisor bên trong và tự tắt internal history; phải **kiểm tra contract phiên bản cụ thể**.
+`ToolCallingAdvisor` still has default order `HIGHEST_PRECEDENCE + 300`. When **manually registering the tool Advisor**, call `disableInternalConversationHistory()` so two components do not manage intermediate messages simultaneously. With the auto-registered `ToolCallingAdvisor`, newer Spring AI versions can detect an inner MemoryAdvisor and disable internal history automatically; **verify the exact version's contract**.
 
-**Cảnh báo backend:** chỉ dùng cấu hình trên với `ChatMemoryRepository` **thực sự lưu/đọc được tool-call messages**. Một số backend JDBC/Mongo/Cassandra truyền thống lọc hoặc không hỗ trợ loại message này. Mô hình event-based `Session Memory` thích hợp hơn nếu production yêu cầu full tool transcript và JDBC. Test round-trip persistence trước khi kết luận mọi tool messages đã được giữ.
+**Backend warning:** use the configuration above only with a `ChatMemoryRepository` that **actually persists/reads tool-call messages**. Several traditional JDBC/Mongo/Cassandra backends filter or lack support for these message types. Event-based `Session Memory` fits better if production needs full tool transcripts in JDBC. Test round-trip persistence before concluding tool messages are preserved.
 
-### 10.4. Cửa sổ và ranh giới lượt khi có tool calls
+### 10.4. Windows and Turn Boundaries with Tool Calls
 
-`MessageWindowChatMemory.maxMessages(8)` giới hạn **số message**, không phải 8 lượt hay 8 model calls. Spring AI áp dụng **turn-boundary eviction**: khi cắt, loại **cả lượt cũ** thay vì giữ lẻ một ASSISTANT/TOOL message mà thiếu USER mở đầu; `SystemMessage` có ưu tiên giữ lại.
+`MessageWindowChatMemory.maxMessages(8)` limits **message count**, not 8 turns or 8 model calls. Spring AI applies **turn-boundary eviction**: when trimming, it drops **whole older turns** rather than leaving an orphaned ASSISTANT/TOOL message without its opening USER; `SystemMessage` has retention priority.
 
-Trong cấu hình mặc định của bài, mỗi lượt text-only thành công thường đóng góp **2 message** (USER/ASSISTANT), nên 8 message tương đương khoảng 4 lượt. Khi memory đặt trong tool loop, một lượt có thể chứa nhiều messages hơn; window 8 có thể không chứa nổi toàn bộ một lượt tool phức tạp.
+In the default setup here, each successful text-only turn contributes **2 messages** (USER/ASSISTANT), so 8 messages equal roughly 4 turns. When memory sits inside the tool loop, a single turn can span many more messages; a window of 8 might barely hold one complex tool turn.
 
-## 11. Kiểm thử tool thuần Java: không cần model hoặc API key
+## 11. Pure Java Tool Testing: No Model or API Key Needed
 
-Đừng bắt đầu bằng integration test LLM. Trước hết chứng minh `LessonCatalogTools` hoạt động và kiểm tra đầu vào/tenant đúng:
+Do not start with LLM integration tests. First prove `LessonCatalogTools` works and enforces inputs/tenants:
 
 ```java
 package com.example.learning.capstone;
@@ -803,11 +803,11 @@ class LessonCatalogToolsTest {
 }
 ```
 
-Những test này xác minh **tool implementation**, chưa xác minh model có sinh tool call. `ToolContext` ở đây được tạo trực tiếp bởi Java test; ở hệ thật nó phải được cấp từ `.toolContext(Map.of(...))` sau xác thực.
+These tests verify the **tool implementation**, not whether the model emits tool calls. `ToolContext` here is built directly by the Java test; in a real system it must be supplied via `.toolContext(Map.of(...))` after authentication.
 
-### 11.1. Test metadata tool definition
+### 11.1. Testing Tool Definition Metadata
 
-Spring AI cho phép tạo `ToolCallback[]` từ các phương thức `@Tool`:
+Spring AI builds `ToolCallback[]` from `@Tool` methods:
 
 ```java
 import org.springframework.ai.tool.ToolCallback;
@@ -822,11 +822,11 @@ assertTrue(java.util.Arrays.stream(callbacks)
                 cb.getToolDefinition().name().equals("lookupLesson")));
 ```
 
-Đặt đoạn trong JUnit `@Test` với assertions đã import. Nó giúp phát hiện annotation bị quên, callback không được đăng ký hoặc tên tool bị đổi. **Không** chứng minh tool đã được gọi trong một ChatClient request thật.
+Put this inside a JUnit `@Test` with assertion imports. It catches missing annotations, unregistered callbacks, or renamed tools. It does **not** prove the tool ran during a real `ChatClient` request.
 
-## 12. Kiểm thử cửa sổ memory và cách ly hội thoại
+## 12. Testing the Memory Window and Conversation Isolation
 
-Tạo repository RAM riêng từng test, không phụ thuộc API key:
+Create a dedicated RAM repository per test, requiring no API key:
 
 ```java
 package com.example.learning.capstone;
@@ -884,22 +884,22 @@ class CapstoneMemoryTest {
 }
 ```
 
-Đây là test **window/isolated keys**, không mô phỏng tool loop. Việc lưu `UserMessage`/`AssistantMessage` bằng tay chỉ giúp xác minh kết quả mà Memory Advisor **sẽ** lưu ở chế độ mặc định, chứ không chứng minh frame tool đã chạy.
+This tests **window/isolated keys**, without simulating the tool loop. Manually adding `UserMessage`/`AssistantMessage` verifies what the Memory Advisor **will** persist in default mode, not that the tool frame ran.
 
-### 12.1. Test ranh giới khi có SYSTEM
+### 12.1. Boundary Tests with SYSTEM Messages
 
-Với `maxMessages(4)`:
+With `maxMessages(4)`:
 
 ```text
 Input:  SYSTEM, U1, A1, U2, A2
 Output: SYSTEM, U2, A2
 ```
 
-Không ép `size() == 4`: vì thuật toán bỏ **nguyên lượt** nên kết quả có thể ngắn hơn giới hạn. Test phải kiểm role/thứ tự và SYSTEM còn, không chỉ `size <= maxMessages`. Nếu dữ liệu đầu vào có nhiều tool messages hoặc model response đang streaming, thiết kế test chuyên biệt; đừng áp invariant “luôn có số message chẵn” cho mọi trường hợp.
+Do not hard-assert `size() == 4`: because eviction drops **whole turns**, the result can be shorter than the cap. Tests must check roles, order, and SYSTEM retention, not just `size <= maxMessages`. When inputs include tool messages or streaming model responses, write specialized tests; never assume an "always even message count" invariant everywhere.
 
-## 13. Integration test opt-in: xác minh cả tool loop lẫn memory
+## 13. Opt-In Integration Test: Verifying Both Tool Loop and Memory
 
-Test này gọi model/provider thật, nên chỉ chạy ở môi trường đã cho phép chi phí và có API key. **Không** dùng làm unit test bắt buộc mỗi commit nếu model có thể trả lời khác nhau.
+This test calls a real model/provider, so run it only where costs are approved and an API key is configured. Do **not** make it a mandatory per-commit unit test if model responses vary.
 
 ```java
 package com.example.learning.capstone;
@@ -933,13 +933,13 @@ class ToolMemoryIntegrationTest {
         int countBefore = catalog.lookupCount();
         String first = service.askWithTools(
                 learner, thread, UUID.randomUUID(),
-                "Dùng công cụ lookupLesson tra chính xác AI-MEM-01, "
-                        + "trả lời tên và thời lượng bằng tiếng Việt.");
+                "Use the lookupLesson tool to look up exact AI-MEM-01, "
+                        + "reply with the title and duration.");
 
         assertNotNull(first);
         assertFalse(first.isBlank());
         assertTrue(catalog.lookupCount() > countBefore,
-                "Model chưa thực sự gọi lookupLesson");
+                "Model did not actually call lookupLesson");
 
         var afterFirst = service.snapshotForLab(learner, thread);
         assertEquals(2, afterFirst.size());
@@ -951,10 +951,10 @@ class ToolMemoryIntegrationTest {
         int beforeFollowUp = catalog.lookupCount();
         String second = service.askFromMemory(
                 learner, thread,
-                "Bài tôi vừa tra dài bao nhiêu phút?");
+                "How many minutes long is the lesson I just looked up?");
         assertNotNull(second);
         assertEquals(beforeFollowUp, catalog.lookupCount(),
-                "Lượt không cung cấp tool không được gọi lookupLesson");
+                "Turn without tools provided must not call lookupLesson");
 
         var afterSecond = service.snapshotForLab(learner, thread);
         assertEquals(4, afterSecond.size());
@@ -962,19 +962,19 @@ class ToolMemoryIntegrationTest {
 }
 ```
 
-**Giới hạn của integration test:**
+**Integration test limitations:**
 
-- `assertTrue(toolCount > before)` cố ý có thể fail nếu model không chọn tool. Đây là tín hiệu **đầu ra thí nghiệm**, không được lặng lẽ bỏ assert để tuyên bố tool calling hoạt động.
-- `afterFirst.size() == 2` dựa trên cấu hình memory **ngoài tool loop**, một lượt đã hoàn tất và không có SYSTEM được thêm trực tiếp vào memory. Nếu đổi order/đặt memory trong tool loop, phải đổi expectation theo contract mới.
-- Test dùng provider thật có thể gặp rate limit, lỗi mạng hoặc thay đổi chính sách model. Giới hạn số lần chạy và lưu kết quả chẩn đoán bằng metadata (không in raw prompt trong CI).
-- Assertion về **câu trả lời có đúng “40 phút” hay không** nên được đánh giá riêng; nhớ đúng content không tự chứng minh tool đã được chạy, và tool chạy không tự đảm bảo model dùng kết quả trung thực.
-- Để có test hoàn toàn tất định của **điều phối tool loop**, dựng fake `ChatModel` phát lần lượt **AssistantMessage có tool call** rồi **final response** và assert `ToolCallingManager`/callback; cần fixtures đúng cấu trúc `ToolCall` và `ChatResponse` của phiên bản đang dùng. Đừng tạo một mock chỉ trả `"40 phút"` rồi cho rằng đã test tool loop.
+- `assertTrue(toolCount > before)` can intentionally fail if the model skips the tool. That is an **experimental failure signal**; never silently drop the assertion and declare tool calling works.
+- `afterFirst.size() == 2` assumes memory sits **outside the tool loop**, one turn completed, and no SYSTEM message was written straight to memory. If you change ordering or place memory inside the loop, update expectations per the new contract.
+- Tests calling a real provider can hit rate limits, network errors, or model policy shifts. Limit execution frequency and log diagnostics via metadata (never print raw prompts in CI).
+- Assertions on whether **the answer accurately says "40 minutes"** should be evaluated separately; recalling text doesn't prove the tool ran, and running the tool doesn't guarantee the model faithfully used its result.
+- For a fully deterministic test of **tool-loop coordination**, build a fake `ChatModel` returning an **AssistantMessage with a tool call** followed by a **final response**, and assert `ToolCallingManager`/callbacks; this requires fixtures matching your version's `ToolCall` and `ChatResponse` structure. Never write a mock that simply returns `"40 minutes"` and claim it tests the tool loop.
 
-## 14. Thực nghiệm gọi tool ở chế độ streaming
+## 14. Experimenting with Tool Calling in Streaming Mode
 
-Spring AI hỗ trợ `ToolCallingAdvisor` cho cả `.call()` và `.stream()`, nhưng lifecycle stream khác một lời gọi đồng bộ: model có thể trả nhiều chunk và **client có thể hủy trước khi nhận final answer**.
+Spring AI supports `ToolCallingAdvisor` for both `.call()` and `.stream()`, yet streaming lifecycles differ from synchronous calls: the model can emit multiple chunks and **the client can cancel before receiving the final answer**.
 
-Mở rộng `ToolMemoryExperimentService` bằng method sau (cùng bean và các helper `checkInput`/`access` ở mục 6):
+Extend `ToolMemoryExperimentService` with this method (reusing the bean and `checkInput`/`access` helpers from Section 6):
 
 ```java
 import java.util.Map;
@@ -1003,9 +1003,9 @@ public Flux<String> streamWithTools(
 }
 ```
 
-**Cần biết:** `Flux` thường là **cold publisher**: phần lớn công việc thật xảy ra khi subscribe. Một `try/catch` chỉ bao quanh câu lệnh xây Flux không bảo đảm bắt được lỗi xuất hiện sau khi đã subscribe.
+**Good to know:** `Flux` is typically a **cold publisher**: most real work executes upon subscription. A `try/catch` wrapping only the Flux construction statement will not catch errors occurring after subscription.
 
-### 14.1. Cách chạy đúng một subscription
+### 14.1. Running Exactly One Subscription
 
 ```java
 import java.util.List;
@@ -1013,86 +1013,86 @@ import reactor.core.publisher.Flux;
 
 Flux<String> chunks = service.streamWithTools(
         learner, thread, UUID.randomUUID(),
-        "Dùng lookupLesson tra AI-TOOLS-02 và giải thích tiên quyết.");
+        "Use lookupLesson to look up AI-TOOLS-02 and explain its prerequisites.");
 
-// CHỈ một subscription cho một lượt thí nghiệm.
+// ONLY one subscription per experiment turn.
 List<String> resultChunks = chunks.collectList().block();
 
 String completeAnswer =
         resultChunks == null ? "" : String.join("", resultChunks);
 ```
 
-**Không làm:**
+**Avoid:**
 
 ```java
 Flux<String> stream = service.streamWithTools(
         learner, thread, requestId, question);
 
 stream.subscribe(System.out::println);
-stream.blockLast();  // Có thể subscribe LẦN HAI -> gọi model/tool lại.
+stream.blockLast();  // May subscribe a SECOND TIME -> re-runs model/tools.
 ```
 
-Một subscription lặp có thể phát sinh model calls và phí mới, đồng thời gây thêm lần ghi memory. Nó **không tương đương** việc đọc lại câu trả lời đã hoàn tất từ repository.
+Duplicate subscriptions can trigger new model calls and charges, plus duplicate memory writes. It is **not equivalent** to reading back a completed answer from the repository.
 
-### 14.2. Ma trận stream và trạng thái memory
+### 14.2. Stream and Memory State Matrix
 
-| Luồng | Cơ chế có thể xảy ra | Khi kiểm memory phải nhớ |
+| Flow | Possible Behavior | Remember When Inspecting Memory |
 | --- | --- | --- |
-| `COMPLETE` | Tool call được tổng hợp, model trả final answer | Memory Advisor lưu USER và ASSISTANT final theo lifecycle |
-| `ERROR` trước tool | Model/tool chưa thành công | Không được giả có ASSISTANT hoàn chỉnh |
-| `ERROR` sau tool, trước final | Tool đã chạy, model sau đó lỗi | Tool side effect có thể đã xảy ra; memory có thể chỉ có USER |
-| `CANCEL` giữa chừng | Client đóng SSE/Flux | Không coi response một phần là committed answer |
-| Client reconnect | Cùng request logical, stream cũ chưa rõ trạng thái | Không tự động subscribe lại và giả chỉ có một execution |
+| `COMPLETE` | Tool calls resolved, model emits final answer | Memory Advisor saves USER and final ASSISTANT per lifecycle |
+| `ERROR` before tool | Model/tool not yet successful | Do not assume a complete ASSISTANT exists |
+| `ERROR` after tool, before final | Tool ran, model failed afterward | Tool side effects may have happened; memory may hold USER only |
+| `CANCEL` mid-stream | Client closes SSE/Flux | Do not treat partial response as committed answer |
+| Client reconnect | Same logical request, old stream state unclear | Do not blindly re-subscribe assuming a single execution |
 
-Khi cần test reactive, sử dụng `StepVerifier` để kiểm `onComplete`, `onError` hoặc cancellation bằng **một subscription duy nhất**. Với provider thật, signal và thời điểm tool được kích hoạt phụ thuộc model; để test lỗi từng vị trí có thể dùng fake model/handler điều khiển được.
+For reactive tests, use `StepVerifier` to verify `onComplete`, `onError`, or cancellation with a **single subscription**. With real providers, signal timing and tool firing depend on the model; use controllable fake models/handlers to test failure points.
 
-**Quan trọng:** một stream tool đang chạy không được hủy rồi coi như toàn bộ tác dụng phụ đã rollback. Điều này đặc biệt nguy hiểm nếu tool có chức năng ghi tiến độ, đăng ký học phần hoặc gửi email.
+**Important:** a running tool stream cannot be canceled and assumed to have rolled back all side effects. This is especially dangerous when tools record progress, enroll courses, or send emails.
 
-## 15. Retry và concurrency: requestId không phải conversationId
+## 15. Retries and Concurrency: requestId Is Not conversationId
 
-Trong service ở mục 6, `requestId` chỉ được truyền vào `ToolContext`. Đây là bước tạo trace, **chưa phải idempotency**. Phải bổ sung một kho trạng thái nếu muốn retry cùng một lượt **không chạy model/tool lần nữa**.
+In Section 6's service, `requestId` is only passed into `ToolContext`. That is tracing, **not idempotency**. You must add a state store if retrying the same turn must **avoid running the model/tools again**.
 
-### 15.1. Ba ID trong bài thực nghiệm
+### 15.1. Three IDs in This Experiment
 
-| ID | Gắn với | Cần giữ ổn định khi nào? |
+| ID | Bound To | When Must It Stay Stable? |
 | --- | --- | --- |
-| `conversationId` | Một thread của học viên | Qua **nhiều lượt khác nhau** trong thread |
-| `requestId` | **Một lượt logic** | Qua mọi HTTP retry của lượt đó |
-| `attemptId` | Một lần gọi/execution model/provider | Đổi khi thực sự thử thực thi lại |
+| `conversationId` | A learner's thread | Across **multiple distinct turns** in the thread |
+| `requestId` | **One logical turn** | Across all HTTP retries of that turn |
+| `attemptId` | One model/provider invocation | Changes whenever actually re-attempting execution |
 
 ```text
 Thread A: conversation C-A
-  request R1: tra AI-MEM-01
+  request R1: look up AI-MEM-01
     attempt 1: provider timeout
-    attempt 2: retry cùng R1 (nếu policy cho phép)
-  request R2: "Bài vừa tra dài mấy phút?" (ID mới R2)
+    attempt 2: retry same R1 (if policy allows)
+  request R2: "How many minutes was the lesson?" (new ID R2)
 ```
 
-Không được dùng `requestId` làm `ChatMemory.CONVERSATION_ID`. Nếu làm vậy, mỗi lượt sẽ mở một memory scope mới; hệ thống có thể không báo lỗi nhưng không nhớ lịch sử.
+Never use `requestId` as `ChatMemory.CONVERSATION_ID`. Doing so opens a fresh memory scope on every turn; the system may throw no errors yet fail to remember history.
 
-### 15.2. Một yêu cầu gửi hai lần có thể gọi tool hai lần
+### 15.2. Resending a Request Can Call the Tool Twice
 
-Giả sử:
+Suppose:
 
 ```text
-T0  Browser gửi R1; model yêu cầu lookupLesson.
-T1  Tool đã tra xong.
-T2  Model trả final nhưng HTTP bị ngắt.
-T3  Browser retry cùng R1.
-T4  Nếu không có idempotency store, ChatClient lại chạy model/tool.
+T0  Browser sends R1; model requests lookupLesson.
+T1  Tool completes lookup.
+T2  Model returns final answer yet HTTP drops.
+T3  Browser retries same R1.
+T4  Without an idempotency store, ChatClient runs model/tool again.
 ```
 
-Đối với `lookupLesson` read-only, chạy hai lần là **tương đối an toàn về dữ liệu** nhưng tăng thời gian và chi phí. Với tool ghi DB/gửi email, đây có thể là sự cố nghiêm trọng.
+For read-only `lookupLesson`, running twice is **relatively data-safe** yet increases latency and cost. For DB-writing or email-sending tools, it can be a severe incident.
 
-**Thiết kế production đề xuất:**
+**Recommended production design:**
 
-1. Backend kiểm quyền thread và tính fingerprint của payload đã chuẩn hóa.
-2. Claim duy nhất `(tenantId, requestId)` trong database (**UNIQUE constraint/atomic INSERT**).
-3. Nếu đã `SUCCEEDED`, trả **cached answer** của lượt đã commit thay vì gọi model.
-4. Nếu `PENDING`, trả trạng thái đang xử lý hoặc chờ, không gọi một vòng tool thứ hai.
-5. Nếu key cũ dùng cho payload/thread khác, báo `CONFLICT`.
-6. Khi provider timeout hoặc worker chết mà side effect chưa rõ, chuyển `IN_DOUBT` để reconcile — không retry mù.
-7. Với mỗi tool ghi, thêm **operationId riêng** để tránh tác động trùng trong trường hợp một request được resume/retry.
+1. Backend authorizes the thread and computes a fingerprint of the normalized payload.
+2. Uniquely claim `(tenantId, requestId)` in the database (**UNIQUE constraint/atomic INSERT**).
+3. If already `SUCCEEDED`, return the **cached answer** of the committed turn instead of calling the model.
+4. If `PENDING`, return in-progress or wait, never starting a second tool loop.
+5. If the old key is reused with a different payload/thread, return `CONFLICT`.
+6. On provider timeouts or worker crashes with uncertain side effects, transition to `IN_DOUBT` for reconciliation — never blindly retry.
+7. For every mutating tool, add a dedicated **operationId** to avoid duplicate side effects when resuming/retrying a request.
 
 ```mermaid
 stateDiagram-v2
@@ -1107,33 +1107,33 @@ stateDiagram-v2
     FAILED_FINAL --> [*]
 ```
 
-Đây là state machine **do ứng dụng xây**, không phải `ChatClient` tự có. Một DB transaction có thể bảo đảm chính xác một canonical turn/receipt trong database đó, nhưng **không chứng minh chỉ gọi provider hoặc external tool đúng một lần** sau mọi crash/network failure.
+This state machine is **application-built**, not provided automatically by `ChatClient`. A DB transaction guarantees one canonical turn/receipt inside that database, yet **does not prove a provider or external tool ran exactly once** across all crashes or network failures.
 
-### 15.3. Hai requestId khác nhau vẫn có thể mất cập nhật memory
+### 15.3. Two Different requestIds Can Still Lose Memory Updates
 
-`ChatMemoryRepository.saveAll(conversationId, messages)` dùng ngữ nghĩa **thay thế snapshot**. Hai request R1/R2 **khác nhau** nhưng cùng conversation có thể:
+`ChatMemoryRepository.saveAll(conversationId, messages)` uses **replace-snapshot** semantics. Two **different** requests R1 and R2 on the same conversation can:
 
 ```text
-R1 đọc memory [U0,A0].
-R2 đọc memory [U0,A0].
-R1 ghi [U0,A0,U1,A1].
-R2 ghi [U0,A0,U2,A2].
-→ U1/A1 có thể bị mất.
+R1 reads memory [U0,A0].
+R2 reads memory [U0,A0].
+R1 writes [U0,A0,U1,A1].
+R2 writes [U0,A0,U2,A2].
+→ U1/A1 can be lost.
 ```
 
-Thế nên cần **hai cơ chế**: idempotency theo `requestId` và tuần tự/versioning theo `conversationId`. Nếu hệ thống ưu tiên mạch trò chuyện tuyến tính, queue request theo conversation hoặc dùng event log với sequence/version, không dựa vào lock trong một JVM khi ứng dụng chạy nhiều instance.
+Thus you need **two mechanisms**: idempotency per `requestId`, and serialization/versioning per `conversationId`. When linear conversation flow matters, queue requests per conversation or use an event log with sequences/versions, never relying on single-JVM locks in multi-instance deployments.
 
-## 16. Bài mở rộng: tool **ghi tiến độ học** an toàn
+## 16. Extension: Safe **Progress-Recording** Tools
 
-Chỉ sau khi tool read-only hoạt động và kiểm được memory, mới thêm một công cụ có side effect, ví dụ `markLessonCompleted`.
+Only after read-only tools work and memory is verified should you add a side-effecting tool such as `markLessonCompleted`.
 
-### 16.1. Contract đề xuất
+### 16.1. Proposed Contract
 
 ```text
-Input từ model:
+Input from model:
   lessonCode = "AI-MEM-01"
 
-Input từ backend qua ToolContext:
+Input from backend via ToolContext:
   verifiedTenantId
   verifiedLearnerId
   requestId
@@ -1143,18 +1143,18 @@ Database:
   UNIQUE(tenant_id, operation_id)
 
 Behavior:
-  nếu operationId mới → validate ownership + INSERT/UPDATE tiến độ;
-  nếu operationId đã SUCCEEDED với cùng payload → replay kết quả;
-  nếu cùng ID nhưng payload khác → CONFLICT;
-  nếu kết quả không rõ → reconcile, không gọi lại vô điều kiện.
+  if operationId is new → validate ownership + INSERT/UPDATE progress;
+  if operationId already SUCCEEDED with same payload → replay result;
+  if same ID with different payload → CONFLICT;
+  if outcome unknown → reconcile, never unconditionally re-invoke.
 ```
 
-**Không cho mô hình tự chọn `learnerId`, tenant hoặc operation ID của người khác.** Bản ghi nào được cập nhật phải được xác định bằng principal đã xác thực tại service/tool. Nội dung model sinh ra là **input không đáng tin**, cần validate/allowlist tương tự HTTP input.
+**Never let the model pick `learnerId`, tenant, or another user's operation ID.** Which record gets updated must be determined from the authenticated principal inside the service/tool. Model-generated content is **untrusted input**, requiring validation/allowlists just like HTTP inputs.
 
-### 16.2. Giao dịch DB và tool side effects
+### 16.2. DB Transactions and Tool Side Effects
 
 ```sql
--- DDL minh họa nghiệp vụ, KHÔNG phải schema Spring AI.
+-- Business illustrative DDL, NOT a Spring AI schema.
 CREATE TABLE study_tool_operation (
     tenant_id       VARCHAR(128) NOT NULL,
     operation_id    VARCHAR(180) NOT NULL,
@@ -1166,15 +1166,15 @@ CREATE TABLE study_tool_operation (
 );
 ```
 
-Một lần gọi tool ghi tiến độ phải kiểm **claim operation ID**, xác minh course/learner ownership và commit kết quả cùng trạng thái nghiệp vụ **trong transaction phù hợp**. Nếu cần gửi thông báo ra bên ngoài, dùng outbox/idempotency của provider; không xem tool đã trả chuỗi `"OK"` là một transaction toàn hệ thống thành công.
+A progress-writing tool invocation must check/claim **operation ID**, verify course/learner ownership, and commit the result alongside business state **in an appropriate transaction**. If sending external notifications, use outbox/provider idempotency; never treat a tool returning `"OK"` as a system-wide committed transaction.
 
-Đặt side-effect tools **chỉ trên những endpoint đã được cấp quyền** bằng `.tools(...)`; không đăng ký toàn bộ action tools ở `defaultTools(...)` của một chatbot mà mọi user đều có quyền dùng.
+Expose side-effecting tools **only on authorized endpoints** via `.tools(...)`; never register all action tools in `defaultTools(...)` on a chatbot open to every user.
 
-## 17. Tích hợp semantic memory với Vector Store
+## 17. Integrating Semantic Memory with a Vector Store
 
-Khi cửa sổ ngắn `maxMessages(8)` loại lượt cũ, người học có thể muốn truy hồi một sở thích hoặc chủ đề đã học **từ xa hơn**. Spring AI có `VectorStoreChatMemoryAdvisor` để đưa ký ức ngữ nghĩa liên quan vào prompt.
+When a short `maxMessages(8)` window evicts older turns, learners may want to recall a preference or topic studied **much earlier**. Spring AI provides `VectorStoreChatMemoryAdvisor` to inject relevant semantic memories into the prompt.
 
-Ví dụ **mở rộng tùy chọn**, chỉ dùng khi đã có `VectorStore` hỗ trợ embedding và đã xây chính sách lưu dữ liệu:
+**Optional extension example**, to use only when you have an embedding-capable `VectorStore` and defined data retention policies:
 
 ```java
 import org.springframework.ai.chat.client.ChatClient;
@@ -1191,215 +1191,214 @@ ChatClient clientWithSemanticMemory = ChatClient.builder(chatModel)
         .build();
 
 String answer = clientWithSemanticMemory.prompt()
-        .user("Tôi từng quan tâm đến phần nào của Spring AI?")
+        .user("Which parts of Spring AI was I interested in before?")
         .advisors(a -> a.param(
                 ChatMemory.CONVERSATION_ID, canonicalConversationId))
         .call()
         .content();
 ```
 
-**Phạm vi:** `shortTermMemory` và `memoryVectorStore` là hai kho khác nhau. `ChatMemory.CONVERSATION_ID` phải được truyền nhất quán, còn retrieval top-K, score threshold, metadata filters và quyền truy cập phải được cấu hình đúng với adapter thực tế.
+**Scope:** `shortTermMemory` and `memoryVectorStore` are two separate stores. `ChatMemory.CONVERSATION_ID` must be passed consistently, and retrieval top-K, score thresholds, metadata filters, and access control must be configured properly for the actual adapter.
 
-### 17.1. Hai câu hỏi phải được kiểm riêng
+### 17.1. Two Questions Must Be Verified Separately
 
-- **Short-term memory có nhớ câu trả lời cuối của tool?** Kiểm `chatMemory.get(id)`.
-- **Semantic memory có truy hồi lại tài liệu tương đồng?** Kiểm Vector Store bằng query, scope và metadata **đã kiểm quyền**.
+- **Did short-term memory remember the final tool-backed answer?** Check `chatMemory.get(id)`.
+- **Did semantic memory retrieve similar documents?** Check Vector Store with **authorized** queries, scopes, and metadata.
 
-Không có kết quả vector không chứng minh tool chưa gọi; và có tài liệu vector không chứng minh đó là tool response gốc. `VectorStoreChatMemoryAdvisor` thêm ký ức vào system context dưới dạng text, không bảo đảm giữ cấu trúc tool event.
+Zero vector hits do not prove a tool wasn't called; a vector document present does not prove it was the original tool response. `VectorStoreChatMemoryAdvisor` injects memories into system context as text without guaranteeing tool-event structure.
 
-### 17.2. Xóa dữ liệu phải đi qua nhiều kho
+### 17.2. Data Deletion Must Span Multiple Stores
 
-`chatMemory.clear(conversationId)` chỉ xóa memory ở repository tương ứng. Nếu đã lưu các thông điệp/embedding ở Vector Store, cần **xóa vector riêng** theo metadata/doc IDs chính xác, kiểm toàn bộ phạm vi bằng native list/count hoặc ledger; không dùng `similaritySearch(topK)` để khẳng định đã xóa hết.
+`chatMemory.clear(conversationId)` deletes memory only in the corresponding repository. If messages/embeddings were stored in a Vector Store, **delete vectors separately** by exact metadata/doc IDs, verifying complete scope coverage via native list/count or a ledger; never rely on `similaritySearch(topK)` to prove complete deletion.
 
-Trong multi-tenant application, nếu tenant A xóa thread, phải xác minh không xóa nhầm tenant B và không có worker/stream cũ tái index hoặc ghi memory của A sau khi xóa. Cache, full history và backup cũng có lifecycle riêng.
+In multi-tenant applications, when tenant A deletes a thread, verify tenant B is untouched and no stale worker/stream re-indexes or writes A's memory afterward. Caches, full histories, and backups also follow separate lifecycles.
 
-## 18. Chẩn đoán sự cố khi thực nghiệm không đạt
+## 18. Troubleshooting Failed Experiments
 
-| Triệu chứng | Nguyên nhân cần kiểm tra | Hướng điều tra |
+| Symptom | Causes to Check | Investigation Path |
 | --- | --- | --- |
-| Model trả `40 phút` nhưng counter tool không tăng | Model tự suy luận/đoán; tool chưa được gọi | Kiểm `.tools(catalog)`, hỗ trợ tool của provider, tool schema và tool calling setting |
-| Có tool definition nhưng không thấy callback chạy | `ToolCallingAdvisor` bị tắt, sai provider hoặc resolution fallback | Xác minh auto Tool Advisor; Spring AI 2.0.1 chỉ thực thi tools gắn vào request theo default |
-| Lỗi `NoSuchTool` hoặc tool name không khớp | Model gọi tên cũ, tool không được attach, callbacks trùng tên | Xem `ToolCallbacks.from`, danh sách tool của request và tên `@Tool` |
-| `IllegalArgumentException` về conversation ID | Bỏ `ChatMemory.CONVERSATION_ID` hoặc sai key | Đặt `.advisors(a -> a.param(ChatMemory.CONVERSATION_ID,id))` |
-| `SecurityException` ở lookupLesson | `ToolContext` thiếu tenant hoặc scope không hợp lệ | Kiểm cấp `.toolContext(Map.of(...))` tại service đã xác thực |
-| Có dữ liệu tool nhưng không được nhớ ở A2 | Final assistant không chứa dữ kiện; memory chỉ lưu final | Kiểm snapshot, lưu structured facts/event log khi thật sự cần |
-| A2 nhớ không chính xác | Memory đã eviction, model suy luận, hoặc final A1 khác data | Assert message đã lưu/prompt và dữ liệu tool; không chỉ tăng cửa sổ |
-| B1 trả thông tin của A | Dùng chung conversation ID, custom Advisor ghi đè hoặc leak ở system prompt | Dừng đường truy cập, kiểm ACL và canonical ID |
-| Model gọi `estimateStudyMinutes` nhưng số sai | Model chọn tham số sai hoặc tool nhận input không hợp lệ | Log schema/validated args có masking và test trực tiếp công cụ |
-| Tool bị gọi hai lần trong một lượt | Model yêu cầu hai tool calls hoặc retry/subscription lại | Phân biệt tool loop vs HTTP retry, đo theo requestId |
-| `.stream()` có output nhưng memory thiếu ASSISTANT | Stream error/cancel trước final | Không coi partial response là commit; kiểm lifecycle |
-| Memory rỗng sau restart | Repository in-memory không persistent | Dùng JDBC/NoSQL hoặc SessionRepository khi cần |
-| Memory có hai message ASSISTANT lặp | Retry không idempotent, hai request cùng thread | Unique request claim, conversation queue và tool operation ID |
-| Khi đặt memory trong tool loop bị mất tool messages | Repository không serialize được tool-call/message type | Dùng repository hỗ trợ hoặc Session Memory/event log |
-| `Cannot find symbol` ở `Tool`/`ToolCallbacks` | Dependency/BOM version bị lệch | Chọn starter đúng và version resolved khớp docs |
-| Bật nhiều ToolCallingAdvisor rồi lỗi | Trùng ToolAdvisor auto + manual | Chỉ một ToolAdvisor trong chain |
-| Vector memory trả dữ liệu tenant khác | Metadata/namespace không phân quyền | Sửa filter ở nguồn và ownership validation |
+| Model answers `40 minutes` yet tool counter stays flat | Model guessed/reasoned; tool was never called | Check `.tools(catalog)`, provider tool support, tool schema, and tool-calling settings |
+| Tool definition exists yet callback never runs | `ToolCallingAdvisor` disabled, wrong provider, or resolution fallback | Verify auto Tool Advisor; Spring AI 2.0.1 runs per-request attached tools by default |
+| `NoSuchTool` or mismatched tool name | Model calls stale name, tool not attached, duplicate callback names | Check `ToolCallbacks.from`, request tool list, and `@Tool` names |
+| `IllegalArgumentException` on conversation ID | Omitted `ChatMemory.CONVERSATION_ID` or wrong key | Pass `.advisors(a -> a.param(ChatMemory.CONVERSATION_ID,id))` |
+| `SecurityException` in lookupLesson | `ToolContext` missing tenant or invalid scope | Check `.toolContext(Map.of(...))` in authenticated service |
+| Tool ran yet A2 forgot details | Final assistant omitted the fact; memory saves final only | Check snapshot; save structured facts/event log when needed |
+| A2 remembers inaccurately | Memory evicted, model guessed, or A1 final differed from data | Assert saved messages/prompt and tool data; do not just widen window |
+| B1 leaks A's info | Shared conversation ID, custom Advisor overwrite, or system prompt leak | Stop access path, check ACLs and canonical IDs |
+| Model calls `estimateStudyMinutes` with wrong numbers | Model chose bad args or tool received invalid input | Log masked schema/validated args and unit-test tool directly |
+| Tool called twice in one turn | Model requested two calls or duplicate retry/subscription | Separate tool loops from HTTP retries; trace by requestId |
+| `.stream()` emits output yet memory lacks ASSISTANT | Stream errored/canceled before final | Do not treat partial responses as commits; check lifecycle |
+| Memory empty after restart | In-memory repository is non-persistent | Use JDBC/NoSQL or SessionRepository when persistence is required |
+| Memory has two duplicate ASSISTANT messages | Non-idempotent retry or concurrent same-thread requests | Unique request claims, conversation queues, and tool operation IDs |
+| Tool messages lost when memory sits inside tool loop | Repository cannot serialize tool-call/message types | Use a supporting repository or Session Memory/event logs |
+| `Cannot find symbol` on `Tool`/`ToolCallbacks` | Dependency/BOM version mismatch | Align starters and resolved versions with docs |
+| Errors after enabling multiple ToolCallingAdvisors | Duplicate auto + manual ToolAdvisor | Keep only one ToolAdvisor in the chain |
+| Vector memory returns another tenant's data | Missing metadata/namespace authorization | Fix source filters and ownership validation |
 
-### 18.1. Lỗi tool execution có thể xảy ra **sau** khi memory đã ghi USER
+### 18.1. Tool Execution Failures Can Happen **After** Memory Wrote USER
 
-Nếu `lookupLesson` ném `SecurityException` hoặc provider dừng khi tool trả lỗi, `MessageChatMemoryAdvisor` có thể đã xử lý USER trong bước trước model. Khi retry, không được mặc định một transaction đã rollback toàn bộ.
+If `lookupLesson` throws `SecurityException` or the provider aborts on a tool error, `MessageChatMemoryAdvisor` may have already processed USER prior to the model call. On retry, never assume a transaction rolled everything back cleanly.
 
-Kiểm tra theo thứ tự:
+Check in order:
 
-1. Có requestId/claim idempotency đã tồn tại không?
-2. Tool nào đã chạy và có side effect hay không?
-3. `chatMemory.get(id)` hiện chứa các role nào?
-4. Model response final đã được commit vào nguồn bền vững chưa?
-5. Nếu chưa biết kết quả, có quy trình `IN_DOUBT`/reconciliation không?
+1. Does a `requestId`/idempotency claim already exist?
+2. Which tools ran and did any cause side effects?
+3. Which roles currently exist in `chatMemory.get(id)`?
+4. Did a final model response commit to durable storage?
+5. If outcome is unclear, is there an `IN_DOUBT`/reconciliation workflow?
 
-Với tool chỉ đọc catalogue, có thể thử lại trong lab với request mới **sau khi xác định nguyên nhân**. Với tool có tác dụng ghi, phải có idempotency/operation ledger trước khi tự động retry.
+For read-only catalog tools, you can retry in the lab with a new request **after identifying the root cause**. For mutating tools, require an idempotency/operation ledger before auto-retrying.
 
-### 18.2. Cấu hình quan sát có kiểm soát
+### 18.2. Controlled Observability Configuration
 
-Một số chỉ số hữu ích:
+Useful metrics:
 
-| Metric | Ý nghĩa |
+| Metric | Meaning |
 | --- | --- |
-| `logical_chat_turns_total` | Số lượt nghiệp vụ đã được chấp nhận |
-| `model_calls_total` | Tổng số lần provider/model được gọi, gồm vòng tool |
-| `tool_calls_total{toolName}` | Số invocation thật theo từng tên tool |
-| `tool_errors_total{errorType}` | Lỗi permission/input/provider/tool |
-| `memory_messages_per_conversation` | Kích thước cửa sổ đang dùng (aggregate) |
-| `conversation_scope_denied_total` | Bị chặn vì không đúng owner |
-| `idempotent_replays_total` | Số retry được trả từ kết quả đã lưu |
-| `stream_cancel_total` | Số lượt streaming bị hủy trước hoàn tất |
-| `input_tokens` / `output_tokens` | Chi phí LLM theo model/provider |
-| `semantic_retrieval_count` / `top_k` | Tải retrieval nếu bật vector memory |
+| `logical_chat_turns_total` | Accepted logical turns |
+| `model_calls_total` | Total provider/model invocations, including tool rounds |
+| `tool_calls_total{toolName}` | Actual invocations per tool name |
+| `tool_errors_total{errorType}` | Permission/input/provider/tool errors |
+| `memory_messages_per_conversation` | Active window size (aggregate) |
+| `conversation_scope_denied_total` | Blocked due to invalid ownership |
+| `idempotent_replays_total` | Retries served from committed results |
+| `stream_cancel_total` | Streams canceled before completion |
+| `input_tokens` / `output_tokens` | LLM usage per model/provider |
+| `semantic_retrieval_count` / `top_k` | Retrieval load if vector memory is enabled |
 
-**Tránh** đặt raw `conversationId`, `requestId`, email hoặc user ID làm metric label vô hạn cardinality. Nếu cần điều tra từng lượt, dùng traces/logs có retention và quyền truy cập; mặc định **không ghi raw prompt, tool arguments hoặc output**. `ToolContext` không gửi đến model nhưng những gì **tool trả về** thường được đưa lại cho model, nên tool result cũng phải được phân quyền và lọc dữ liệu nhạy cảm.
+**Avoid** using raw `conversationId`, `requestId`, emails, or user IDs as unbounded-cardinality metric labels. To investigate individual turns, use access-controlled traces/logs with retention policies; by default **never log raw prompts, tool arguments, or outputs**. `ToolContext` is not sent to the model, yet whatever **tools return** goes back to the model, so tool results must also be authorized and scrubbed of sensitive data.
 
-### 18.3. Giới hạn token và chi phí
+### 18.3. Token and Cost Bounds
 
-Một lượt có tool có thể cần **hai hoặc nhiều model calls**: lần đầu quyết định tool, lần sau đọc tool response, thậm chí lặp nhiều vòng. Thêm bộ nhớ, metadata tool definitions và RAG docs sẽ tăng input tokens. Để quản lý:
+A tool-enabled turn can take **two or more model calls**: first to decide on tools, next to read tool responses, or even multiple rounds. Memory, tool schema definitions, and RAG docs further increase input tokens. To control costs:
 
-- Chỉ attach những tool cần thiết theo request; không cung cấp hàng chục tool không liên quan.
-- Giới hạn số vòng tool/response và thời gian xử lý theo chính sách model/provider.
-- Dùng `maxMessages`/compaction hợp lý, đo token thực thay vì chỉ đếm số message.
-- Không chạy một `Flux` nhiều subscription chỉ để lấy log.
-- Không cache một câu trả lời cho request có quyền truy cập khác; cached response phải phân theo tenant/identity/thread/fingerprint.
-- Đặt timeout và circuit breaker phù hợp, nhưng nhớ timeout không chứng minh tool chưa chạy.
+- Attach only tools needed per request; never dump dozens of unrelated tools.
+- Cap tool/response rounds and execution time per model/provider policy.
+- Choose sensible `maxMessages`/compaction settings and measure real tokens rather than counting messages alone.
+- Never subscribe to a `Flux` multiple times just for logging.
+- Never serve a cached answer across different access scopes; key cached responses by tenant/identity/thread/fingerprint.
+- Configure timeouts and circuit breakers, remembering timeouts never prove tools didn't run.
 
-## 19. Bài tập nâng cao và thang đánh giá capstone
+## 19. Advanced Exercises and Capstone Grading Rubric
 
-### 19.1. Bài tập A — “Tool thật hay model tự đoán?”
+### 19.1. Exercise A — "Real Tool or Model Guess?"
 
-Đầu tiên chạy một request **không gắn tool** và hỏi thời lượng `AI-MEM-01`, ghi câu trả lời. Sau đó chạy một **conversation mới**, gắn `LessonCatalogTools`, cùng câu hỏi và ghi delta của `lookupCount`.
+First run a request **without tools** asking for `AI-MEM-01`'s duration and record the answer. Next run a **new conversation** with `LessonCatalogTools` attached, asking the same question and recording the `lookupCount` delta.
 
-Giải thích:
+Explain:
 
-1. Vì sao một câu trả lời đúng không chứng minh tool thực thi?
-2. Khi `toolDelta=0`, cần điều tra những điểm cấu hình nào?
-3. Nếu yêu cầu số phút phải **chính xác tuyệt đối theo catalogue**, nên đặt truy vấn DB tại model/tool decision hay ở service?
+1. Why doesn't a right answer prove tool execution?
+2. When `toolDelta=0`, which configuration points must you inspect?
+3. If duration **must strictly match the catalog**, should the DB lookup sit behind a model tool decision or directly in the service?
 
-**Đáp án trọng tâm:** chính tool invocation/callback trace là bằng chứng. Khi nghiệp vụ bắt buộc dữ liệu xác định, service đáng tin gọi repository trực tiếp rồi cung cấp kết quả cho model; model không phải nguồn sự thật của catalogue.
+**Core answer:** actual tool invocation/callback traces are the proof. When business logic requires deterministic data, a trusted service queries the repository directly and feeds the result to the model; the model is not the catalog's source of truth.
 
-### 19.2. Bài tập B — “Vừa tra, rồi hỏi tiếp không có tool”
+### 19.2. Exercise B — "Look Up, Then Follow Up Without Tools"
 
-Trong cùng một conversation:
+In the same conversation:
 
-1. A1 dùng `lookupLesson("AI-MEM-01")`.
-2. A2 chỉ hỏi lại thời lượng, **không attach tool**.
-3. A3 hỏi tiên quyết học phần.
-4. Mỗi lượt in role/size của memory (chỉ với dữ liệu giả).
+1. A1 runs `lookupLesson("AI-MEM-01")`.
+2. A2 asks only for the duration, **with no tools attached**.
+3. A3 asks for the lesson's prerequisites.
+4. Print memory roles/sizes on each turn (synthetic data only).
 
-Hãy chứng minh dữ liệu được model dùng ở A2/A3 đến từ **final answer đã được lưu**, chứ không phải `ToolResponseMessage` trung gian. Nếu final A1 không chứa tiên quyết, A3 có thể không trả đúng.
+Prove that the data used by the model in A2/A3 came from the **saved final answer**, not intermediate `ToolResponseMessage`s. If A1's final answer omitted prerequisites, A3 may fail to answer accurately.
 
-### 19.3. Bài tập C — “Một lượt có hai tools”
+### 19.3. Exercise C — "Two Tools in One Turn"
 
-Yêu cầu model tra `AI-MEM-01` và tính học phần đó ôn **2 lần** mất bao lâu. Kiểm:
+Ask the model to look up `AI-MEM-01` and calculate how long reviewing it **twice** takes. Check:
 
 ```text
-lookupLesson: count tăng >= 1 nếu model gọi
-estimateStudyMinutes: count tăng >= 1 nếu model gọi
+lookupLesson: count increases >= 1 if model calls it
+estimateStudyMinutes: count increases >= 1 if model calls it
 expected calculation: 40 * 2 = 80
-memory default: final USER + ASSISTANT, không có raw TOOL messages
+memory default: final USER + ASSISTANT, no raw TOOL messages
 ```
 
-Nếu model không gọi `estimateStudyMinutes` mà tự tính `80`, test không đạt tiêu chí “gọi hai tools” dù phép tính đúng. Không nên đòi model phải gọi một tool tính toán cho mọi phép tính đơn giản; đây là **bài kiểm khả năng tool selection**, có thể buộc thực thi ở tầng service nếu cần.
+If the model skips `estimateStudyMinutes` and computes `80` itself, the test fails the "two tools called" criterion even though the arithmetic is right. Do not force models to call math tools for trivial arithmetic; this is a **tool-selection test**, and critical logic can be enforced in the service layer when needed.
 
-### 19.4. Bài tập D — “Hai tenant và một mã học phần”
+### 19.4. Exercise D — "Two Tenants, One Lesson Code"
 
-Tạo hai thread A/B, cùng hỏi `AI-MEM-01`. Catalogue demo có thể trả kết quả giống nhau vì là dữ liệu công khai, nhưng memory **phải nằm ở hai conversation ID** độc lập. Sau đó đổi phần truy cập catalogue sang repository riêng theo tenant và kiểm B không thể đọc dữ liệu chỉ tồn tại ở A.
+Create two threads A and B and ask both about `AI-MEM-01`. The demo catalog returns identical data since it's public, yet memory **must reside under two independent conversation IDs**. Then switch the catalog to a per-tenant repository and verify B cannot read data existing only for A.
 
-Yêu cầu viết test âm tính: dùng `threadId` của A với `VerifiedLearner` của B phải nhận `SecurityException` từ `ConversationAccess` **trước khi gọi ChatClient và tool**.
+Write a negative test: passing A's `threadId` with B's `VerifiedLearner` must throw `SecurityException` from `ConversationAccess` **before calling ChatClient or any tool**.
 
-### 19.5. Bài tập E — “Cancel, retry và khôi phục”
+### 19.5. Exercise E — "Cancellation, Retries, and Recovery"
 
-Mô phỏng stream đã chạy tool nhưng bị hủy trước final answer. Trình bày:
+Simulate a stream that executed a tool yet was canceled before the final answer. Explain:
 
-- Trạng thái của `requestId` sẽ là `PENDING`, `IN_DOUBT` hay `SUCCEEDED` khi nào?
-- Memory có thể chứa những message nào?
-- Công cụ có thể đã tạo side effect hay chưa?
-- Retry với cùng request ID phải kiểm gì trước?
-- Nếu người dùng xóa thread trong lúc stream chạy, cần chặn writer/embedding job cũ bằng cách nào?
+- When is `requestId`'s status `PENDING`, `IN_DOUBT`, or `SUCCEEDED`?
+- Which messages may exist in memory?
+- Could the tool have already caused side effects?
+- What must a retry with the same request ID check first?
+- If the user deletes the thread mid-stream, how do you block stale writers/embedding jobs?
 
-**Đáp án trọng tâm:** không đồng nhất “client chưa nhận final” với “model/tool chưa chạy”. Cần durable claim, fencing, reconciliation và xóa đa kho theo policy.
+**Core answer:** never equate "client missed final answer" with "model/tool never ran". You need durable claims, fencing, reconciliation, and policy-compliant multi-store deletion.
 
-### 19.6. Thang đánh giá 100 điểm
+### 19.6. 100-Point Grading Rubric
 
-| Hạng mục | Điểm tối đa | Bằng chứng chấp nhận |
+| Category | Max Points | Acceptance Evidence |
 | --- | ---: | --- |
-| Cấu hình tool đúng & chạy thật | 20 | Tool count/trace, data catalogue chính xác |
-| ChatClient memory per-conversation | 20 | Đúng `CONVERSATION_ID` và snapshot qua ít nhất hai lượt |
-| Tool loop và kiến trúc memory | 15 | Giải thích đúng order +200/+300, không nhầm raw tool history |
-| Kiểm thử thuần Java | 15 | JUnit tool, input validation, window, isolation |
-| Bảo mật và scope | 10 | ToolContext, ownership, test từ chối cross-tenant |
-| Retry/streaming/side effects | 10 | Nhận biết at-least-once, idempotency plan, cancel |
-| Quan sát và chi phí | 5 | Tool counters, token/model calls, không log raw PII |
-| Mở rộng Vector Store/Session Memory | 5 | Phân biệt kho và kế hoạch migration/retention |
-| **Tổng** | **100** | |
+| Proper tool wiring & real execution | 20 | Tool counts/traces, accurate catalog data |
+| Per-conversation ChatClient memory | 20 | Exact `CONVERSATION_ID` and snapshots across >= 2 turns |
+| Tool loop and memory architecture | 15 | Accurate +200/+300 order explanation; no confusing raw tool history |
+| Pure Java testing | 15 | JUnit tool, input validation, window, and isolation tests |
+| Security and scoping | 10 | ToolContext, ownership, cross-tenant rejection tests |
+| Retries/streaming/side effects | 10 | Understanding at-least-once, idempotency plan, cancellation |
+| Observability and cost | 5 | Tool counters, token/model calls, zero raw PII logs |
+| Vector Store/Session Memory extension | 5 | Store separation and migration/retention plan |
+| **Total** | **100** | |
 
-**Tiêu chí không thể bỏ qua dù tổng điểm cao:** không dùng conversation ID toàn cục cho nhiều user, không để tool ghi dữ liệu của tenant khác, không tuyên bố “tool đã gọi” nếu chỉ có lời văn model, và không hứa exactly-once cho external side effects khi chưa có bằng chứng.
+**Non-negotiable pass gates regardless of score:** never share a global conversation ID across users, never let tools write another tenant's data, never claim "tool called" from model prose alone, and never promise exactly-once for external side effects without proof.
 
-## 20. Checklist nghiệm thu và tài liệu tham khảo
+## 20. Acceptance Checklist and References
 
-### 20.1. Checklist trước khi xem là hoàn thành
+### 20.1. Pre-Completion Checklist
 
-- [ ] Có Spring AI BOM/Boot phù hợp và model hỗ trợ tool calling.
-- [ ] Có tool `@Tool` thật, với input schema, dữ liệu fixture xác định và validation rõ.
-- [ ] `ToolContext` lấy scope từ backend đã xác thực, không tin argument do model tự sinh.
-- [ ] Tool read-only chạy trước; side-effect tool chỉ có trong nhánh được cấp quyền.
-- [ ] `ChatClient` có `MessageChatMemoryAdvisor` trỏ đúng `ChatMemory` được quan sát.
-- [ ] Có đúng **một** `ToolCallingAdvisor` trong chain, auto hoặc manual.
-- [ ] Truyền `ChatMemory.CONVERSATION_ID` trên **mọi** request dùng memory.
-- [ ] Conversation ID riêng cho từng thread/tenant và giữ nguyên qua nhiều lượt.
-- [ ] Lượt A1 xác nhận **counter tool thật** tăng; không chỉ nhìn final text.
-- [ ] Lượt A2 không gắn tool; kiểm memory đã giữ final answer A1 và câu hỏi follow-up.
-- [ ] Snapshot A/B khác nhau, B không nhận/ghi memory của A.
-- [ ] Biết tool messages trung gian không lưu vào memory **mặc định**.
-- [ ] Có unit test tool Java, validation và memory eviction/role/order.
-- [ ] Có integration test tool loop opt-in, không bắt CI luôn gọi provider trả phí.
-- [ ] Có test `call()`/`stream()` và không subscribe cold publisher nhiều lần.
-- [ ] Có chính sách retry/idempotency riêng khi tool có side effect.
-- [ ] Biết `ChatMemory.clear` không tự xóa full history, vector docs và backup.
-- [ ] Không log raw prompt, tool arguments, conversation IDs nhạy cảm và cached answer.
-- [ ] Khi bật semantic memory, có scoped filter và thủ tục xóa/index đúng quyền.
-- [ ] Khi chuyển Spring AI version, đối chiếu lại API và repository tool-message support.
+- [ ] Compatible Spring AI BOM/Boot and tool-capable model.
+- [ ] Real `@Tool` implementation with input schema, deterministic fixtures, and clear validation.
+- [ ] `ToolContext` receives scope from authenticated backend; never trusts model-generated arguments.
+- [ ] Read-only tools verified first; side-effecting tools restricted to authorized paths.
+- [ ] `ChatClient` has `MessageChatMemoryAdvisor` wired to the observed `ChatMemory`.
+- [ ] Exactly **one** `ToolCallingAdvisor` in the chain (auto or manual).
+- [ ] `ChatMemory.CONVERSATION_ID` passed on **every** memory-enabled request.
+- [ ] Conversation ID isolated per thread/tenant and preserved across turns.
+- [ ] Turn A1 confirms **real tool counter** increments; not judging from final text alone.
+- [ ] Turn A2 omits tools; verifies memory kept A1's final answer and follow-up question.
+- [ ] Snapshots A and B are distinct; B never reads or writes A's memory.
+- [ ] Understands intermediate tool messages are not saved to memory **by default**.
+- [ ] Unit tests cover Java tools, validation, and memory eviction/roles/order.
+- [ ] Opt-in integration test covers the tool loop without forcing CI to always call paid providers.
+- [ ] Tests cover `call()`/`stream()` without subscribing to cold publishers multiple times.
+- [ ] Retry/idempotency policy defined whenever tools have side effects.
+- [ ] Understands `ChatMemory.clear` does not delete full histories, vector docs, or backups.
+- [ ] Zero raw prompts, tool arguments, sensitive conversation IDs, or cached answers logged.
+- [ ] When semantic memory is enabled, scoped filters and authorized delete/index workflows exist.
+- [ ] When upgrading Spring AI versions, APIs and repository tool-message support are re-verified.
 
-### 20.2. Tài liệu Spring AI chính thức
+### 20.2. Official Spring AI Documentation
 
-- [Spring AI 2.0 — Tool Calling: @Tool, ToolContext và framework-controlled tool loop](https://docs.spring.io/spring-ai/reference/2.0/api/tools.html)
-- [Spring AI 2.0 — ToolCallingAdvisor, auto-registration và lifecycle](https://docs.spring.io/spring-ai/reference/2.0/api/tools/tool-calling-advisor.html)
+- [Spring AI 2.0 — Tool Calling: @Tool, ToolContext, and framework-controlled tool loop](https://docs.spring.io/spring-ai/reference/2.0/api/tools.html)
+- [Spring AI 2.0 — ToolCallingAdvisor, auto-registration, and lifecycle](https://docs.spring.io/spring-ai/reference/2.0/api/tools/tool-calling-advisor.html)
 - [Spring AI 2.0 — Chat Memory: ChatMemory, MessageWindowChatMemory, conversation ID](https://docs.spring.io/spring-ai/reference/2.0/api/chat-memory.html)
-- [Spring AI 2.0 — Advisors API và thứ tự chạy](https://docs.spring.io/spring-ai/reference/2.0/api/advisors.html)
-- [Spring AI 2.0 — ChatClient API, cung cấp tools theo request](https://docs.spring.io/spring-ai/reference/2.0/api/chatclient.html)
-- [Spring AI 2.0 — Upgrade Notes: memory precedence và tool loop](https://docs.spring.io/spring-ai/reference/2.0/upgrade-notes.html)
+- [Spring AI 2.0 — Advisors API and execution order](https://docs.spring.io/spring-ai/reference/2.0/api/advisors.html)
+- [Spring AI 2.0 — ChatClient API, passing tools per request](https://docs.spring.io/spring-ai/reference/2.0/api/chatclient.html)
+- [Spring AI 2.0 — Upgrade Notes: memory precedence and tool loop](https://docs.spring.io/spring-ai/reference/2.0/upgrade-notes.html)
 - [Spring AI 2.0.1 — Javadoc ToolContext](https://docs.spring.io/spring-ai/docs/2.0.1/api/org/springframework/ai/chat/model/ToolContext.html)
 - [Spring AI 2.0.1 — Javadoc MessageChatMemoryAdvisor.Builder](https://docs.spring.io/spring-ai/docs/2.0.1/api/org/springframework/ai/chat/client/advisor/MessageChatMemoryAdvisor.Builder.html)
-- [Spring AI — Tool Calling: memory inside/outside loop và backend compatibility](https://docs.spring.io/spring-ai/reference/api/tools.html)
-- [Spring AI — Chat Memory: lưu trữ, window và deprecation](https://docs.spring.io/spring-ai/reference/api/chat-memory.html)
+- [Spring AI — Tool Calling: memory inside/outside loop and backend compatibility](https://docs.spring.io/spring-ai/reference/api/tools.html)
+- [Spring AI — Chat Memory: storage, window, and deprecation](https://docs.spring.io/spring-ai/reference/api/chat-memory.html)
 - [Spring AI — Session Memory, ChatClient integration (2.1+)](https://docs.spring.io/spring-ai/reference/api/session/chat-client.html)
 - [Spring AI — Migrating to Session Memory](https://docs.spring.io/spring-ai/reference/2.1-SNAPSHOT/upgrading/session-memory.html)
 - [JUnit 5 — User Guide](https://junit.org/junit5/docs/current/user-guide/)
 
-### 20.3. Cẩn trọng về phiên bản Spring AI 2.1+
+### 20.3. Caution Regarding Spring AI 2.1+
 
-Từ **Spring AI 2.1.0**, `ChatMemory`, `MessageWindowChatMemory`, `ChatMemoryRepository` và `MessageChatMemoryAdvisor` truyền thống được đánh dấu **deprecated** để chuyển dần sang **Session Memory**. Session Memory có event log đầy đủ hơn cho tool calls/responses và mặc định tương tác với tool loop theo hợp đồng riêng; không đơn giản chỉ thay tên class hoặc copy nguyên mọi assertion của bài 2.0.
+Starting in **Spring AI 2.1.0**, traditional `ChatMemory`, `MessageWindowChatMemory`, `ChatMemoryRepository`, and `MessageChatMemoryAdvisor` are marked **deprecated** in favor of **Session Memory**. Session Memory maintains a fuller event log for tool calls/responses and interacts with the tool loop under its own contract by default; do not simply rename classes or blindly copy 2.0 assertions.
 
-Trên 2.1, key chung ưu tiên là `MemoryAdvisor.CONVERSATION_ID` hoặc shortcut `SessionAdvisors.session(id)`. Trong khi đó, `VectorStoreChatMemoryAdvisor` chưa nằm trong nhóm deprecated theo tài liệu hiện hành. Khi nâng cấp, cần kiểm tra source compatibility, cơ chế lưu event, JDBC SessionRepository và **migration dữ liệu từ kho snapshot cũ sang session log**; dùng cùng conversation ID không tự di chuyển lịch sử.
+In 2.1, the preferred common key is `MemoryAdvisor.CONVERSATION_ID` or the `SessionAdvisors.session(id)` shortcut. Meanwhile, `VectorStoreChatMemoryAdvisor` is not in the deprecated group per current docs. When upgrading, check source compatibility, event storage mechanics, `JdbcSessionRepository`, and **data migration from old snapshot stores to session logs**; passing the same conversation ID does not auto-migrate history.
 
-**Kết luận:** Một cuộc hội thoại “có bộ nhớ” **không** có nghĩa tự động lưu mọi bước gọi công cụ. Ở Spring AI 2.0, `MessageChatMemoryAdvisor` mặc định bao quanh `ToolCallingAdvisor`: model có thể gọi Java `@Tool` nhiều lần trong một lượt, nhưng memory thường chỉ giữ **USER và ASSISTANT final**. Bài capstone đạt yêu cầu khi bạn **chứng minh tool thật sự được gọi**, **đọc đúng memory theo conversation ID**, **kiểm hai người dùng không trộn lịch sử**, và hiểu cách bảo vệ dữ liệu/cost/side effects khi có retry, streaming hoặc Vector Store. Đây là nền tảng để chuyển từ chatbot minh họa sang trợ giảng Spring AI vận hành đáng tin cậy.
-
+**Conclusion:** A conversation "with memory" does **not** automatically persist every tool-calling step. In Spring AI 2.0, `MessageChatMemoryAdvisor` wraps `ToolCallingAdvisor` by default: the model may invoke Java `@Tool` methods multiple times in one turn, yet memory normally retains only **USER and final ASSISTANT**. This capstone succeeds when you **prove tools were truly called**, **read accurate memory per conversation ID**, **verify two users never mix histories**, and understand how to protect data, cost, and side effects across retries, streaming, and Vector Stores. That forms the foundation for moving from a demo chatbot to a reliable production Spring AI tutor.
 
 
 

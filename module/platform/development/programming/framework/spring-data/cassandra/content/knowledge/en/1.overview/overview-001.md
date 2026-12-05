@@ -1,45 +1,45 @@
-# Spring Data Cassandra là gì và giải quyết bài toán truy cập dữ liệu nào?
+# What Is Spring Data Cassandra and Which Data Access Problems Does It Solve?
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After completing this lesson, you will be able to:
 
-- Giải thích mối quan hệ giữa **Apache Cassandra**, **Spring Data Cassandra** và ứng dụng Spring.
-- Nhận diện loại bài toán phù hợp với cơ sở dữ liệu phân tán có lưu lượng đọc/ghi lớn, truy vấn tương đối ổn định.
-- Hiểu vì sao phải **thiết kế bảng từ truy vấn**, đặc biệt là `partition key` và `clustering column`.
-- Phân biệt `CassandraRepository`, `CassandraTemplate` và CQL trực tiếp; chọn cách truy cập phù hợp.
-- Nhận biết các quyết định ảnh hưởng đến tính nhất quán, paging và hiệu năng trước khi đưa một tính năng vào vận hành.
+- Explain the relationship between **Apache Cassandra**, **Spring Data Cassandra**, and a Spring application.
+- Identify problem domains suitable for a distributed database with high read/write throughput and relatively stable query patterns.
+- Understand why you must **design tables around queries**, especially `partition key` and `clustering column`.
+- Distinguish between `CassandraRepository`, `CassandraTemplate`, and direct CQL, and choose the appropriate access approach.
+- Recognize decisions affecting consistency, paging, and performance before putting a feature into production.
 
-## 1. Tách bạch Cassandra và Spring Data Cassandra
+## 1. Separating Cassandra from Spring Data Cassandra
 
-**Apache Cassandra** là hệ quản trị cơ sở dữ liệu NoSQL dạng *wide-column* phân tán. Dữ liệu được chia thành các **partition** và phân bố trên nhiều node theo partition key. Cassandra hỗ trợ sao chép dữ liệu (*replication*) giữa các node, mở rộng theo chiều ngang và xử lý những workload có lượng ghi lớn. Một hàng được xác định bằng khóa chính gồm partition key và, nếu có, các clustering column.
+**Apache Cassandra** is a distributed *wide-column* NoSQL database management system. Data is divided into **partitions** and distributed across multiple nodes by partition key. Cassandra supports data *replication* across nodes, horizontal scaling, and write-heavy workloads. A row is identified by a primary key consisting of a partition key and, if present, clustering columns.
 
-**Spring Data Cassandra** là thư viện thuộc hệ sinh thái Spring Data, cung cấp lớp tích hợp để ứng dụng Spring làm việc với Cassandra. Thay vì tự viết lại phần chuyển đổi giữa đối tượng Java và bản ghi CQL cho từng thao tác, ứng dụng có thể dùng:
+**Spring Data Cassandra** is a library in the Spring Data ecosystem that provides an integration layer for Spring applications working with Cassandra. Instead of manually rewriting conversions between Java objects and CQL records for each operation, an application can use:
 
-- **Entity mapping**: ánh xạ class/field Java với bảng/cột Cassandra qua annotation.
-- **Repository**: khai báo giao diện truy cập dữ liệu theo mô hình repository, gồm các thao tác CRUD và truy vấn được định nghĩa rõ.
-- **`CassandraTemplate` / `CassandraOperations`**: API lập trình để tạo truy vấn, đọc, ghi và thao tác với entity.
-- **CQL** (*Cassandra Query Language*): viết truy vấn sát khả năng của Cassandra khi cần kiểm soát chính xác câu lệnh.
-- **Tích hợp Spring Boot**: cấu hình kết nối, dependency injection và quản lý đối tượng truy cập dữ liệu.
+- **Entity mapping**: map Java classes/fields to Cassandra tables/columns via annotations.
+- **Repository**: declare data access interfaces following the repository model, including CRUD operations and clearly defined queries.
+- **`CassandraTemplate` / `CassandraOperations`**: programmatic API to build queries, read, write, and manipulate entities.
+- **CQL** (*Cassandra Query Language*): write queries close to Cassandra's capabilities when exact statement control is needed.
+- **Spring Boot integration**: connection configuration, dependency injection, and management of data access objects.
 
-Spring Data Cassandra thường làm việc qua Java driver của Cassandra. Thư viện **không biến Cassandra thành cơ sở dữ liệu quan hệ**, không cung cấp JOIN tùy ý giữa các bảng, và không tự thiết kế partition key hoặc bảo đảm mọi truy vấn đều hiệu quả. Các quyết định về dữ liệu phân tán vẫn thuộc trách nhiệm của người thiết kế hệ thống.
+Spring Data Cassandra typically works through the Cassandra Java driver. The library **does not turn Cassandra into a relational database**, does not provide arbitrary JOINs across tables, and does not automatically design partition keys or guarantee that every query is efficient. Distributed data design decisions remain the responsibility of the system designer.
 
-| Thành phần | Trách nhiệm chính | Câu hỏi cần trả lời |
+| Component | Primary Responsibility | Questions to Answer |
 | --- | --- | --- |
-| Apache Cassandra | Lưu trữ, phân vùng, sao chép và phục vụ dữ liệu | Dữ liệu nằm ở partition nào? Đọc/ghi cần mức consistency nào? |
-| Spring Data Cassandra | Mapping, repository, template và tích hợp Spring | Java object được lưu/lấy bằng API nào? |
-| Ứng dụng | Quy tắc nghiệp vụ, thiết kế truy vấn và xử lý lỗi | Người dùng cần xem gì, theo thứ tự nào, với giới hạn nào? |
+| Apache Cassandra | Storage, partitioning, replication, and serving data | Which partition holds the data? What consistency level do reads/writes require? |
+| Spring Data Cassandra | Mapping, repository, template, and Spring integration | Which API is used to save/retrieve Java objects? |
+| Application | Business rules, query design, and error handling | What does the user need to see, in what order, and with what limits? |
 
-## 2. Bài toán thực tế: đọc đơn hàng gần đây của một khách hàng
+## 2. Real-World Problem: Reading a Customer's Recent Orders
 
-Giả sử dịch vụ bán hàng nhận nhiều đơn mỗi giây. Một màn hình cần hiển thị **20 đơn hàng gần nhất của một khách hàng**. Các yêu cầu đã biết:
+Suppose an order service receives many orders per second. A screen needs to display the **20 most recent orders for a customer**. Known requirements:
 
-1. Ghi đơn hàng với thông lượng cao.
-2. Đọc theo `customer_id`, sắp xếp mới nhất trước.
-3. Giới hạn số dòng trả về, có thể xem tiếp các trang sau.
-4. Có thể mở rộng cụm Cassandra khi lượng dữ liệu tăng.
+1. High-throughput order writes.
+2. Read by `customer_id`, sorted newest first.
+3. Limit the number of rows returned, with the ability to fetch subsequent pages.
+4. Ability to scale the Cassandra cluster as data volume grows.
 
-Với Cassandra, ta bắt đầu từ **câu hỏi sẽ truy vấn**, rồi xác định bảng phục vụ câu hỏi đó. Một mô hình bảng phù hợp là:
+With Cassandra, we start from **the questions that will be queried**, then define a table to serve those queries. A suitable table model is:
 
 ```sql
 CREATE TABLE orders_by_customer (
@@ -52,14 +52,14 @@ CREATE TABLE orders_by_customer (
 ) WITH CLUSTERING ORDER BY (created_at DESC, order_id ASC);
 ```
 
-Ý nghĩa của khóa chính:
+Meaning of the primary key:
 
-- **`customer_id` là partition key**: mọi đơn của cùng khách hàng thuộc cùng một partition logic. Cassandra dùng nó để xác định vị trí dữ liệu trong cluster.
-- **`created_at` là clustering column thứ nhất**: sắp thứ tự bản ghi bên trong partition, mới nhất trước.
-- **`order_id` là clustering column thứ hai**: phân biệt các đơn có cùng thời điểm tạo, đồng thời tạo thứ tự ổn định.
-- **`status` và `total_amount` là cột dữ liệu**: không tham gia khóa chính.
+- **`customer_id` is the partition key**: all orders of the same customer belong to the same logical partition. Cassandra uses it to locate data in the cluster.
+- **`created_at` is the first clustering column**: orders records within the partition, newest first.
+- **`order_id` is the second clustering column**: distinguishes orders created at the same timestamp while providing a deterministic order.
+- **`status` and `total_amount` are regular data columns**: not part of the primary key.
 
-Truy vấn cho màn hình:
+Query for the screen:
 
 ```sql
 SELECT customer_id, created_at, order_id, status, total_amount
@@ -68,29 +68,29 @@ WHERE customer_id = ?
 LIMIT 20;
 ```
 
-Ở đây, `WHERE customer_id = ?` xác định trực tiếp partition cần đọc; thứ tự clustering đã khai báo giúp lấy các đơn mới nhất mà không yêu cầu sắp xếp toàn bộ dữ liệu. Dấu `?` là giá trị tham số được bind, không phải chuỗi cần ghép thủ công.
+Here, `WHERE customer_id = ?` directly identifies the partition to read; the declared clustering order retrieves the newest orders without requiring a full dataset sort. The `?` placeholder is a bound parameter value, not a string to concatenate manually.
 
-**Tại sao không chỉ có bảng `orders` chung?** Với cơ sở dữ liệu quan hệ, có thể quen lưu một bảng `orders` rồi tạo chỉ mục hoặc JOIN cho nhiều báo cáo. Trong Cassandra, một bảng thường được thiết kế cho **một nhóm mẫu truy vấn cụ thể**. Nếu cần tìm đơn theo `order_id` mà không biết `customer_id`, có thể cần bảng riêng như `orders_by_id`, với quy trình đồng bộ dữ liệu phù hợp. Việc lưu trùng dữ liệu giữa các bảng theo truy vấn là lựa chọn có chủ đích; nó tăng chi phí ghi và đòi hỏi quản lý tính nhất quán giữa các bản sao ứng dụng.
+**Why not just have a single general `orders` table?** With relational databases, you may be used to storing one `orders` table and then creating indexes or JOINs for various reports. In Cassandra, a table is typically designed for **a specific set of query patterns**. If you need to look up an order by `order_id` without knowing `customer_id`, you may need a separate table such as `orders_by_id`, with an appropriate data synchronization process. Storing duplicated data across query-specific tables is an intentional choice; it increases write cost and requires managing consistency across application replicas.
 
-> **Điểm mấu chốt:** Cassandra vận hành tốt khi truy vấn đi theo partition key và đường đọc được dự đoán trước. Một lớp repository tiện lợi không làm truy vấn thiếu partition key trở nên rẻ.
+> **Key takeaway:** Cassandra performs well when queries follow the partition key and the read path is predictable. A convenient repository layer does not make a query without a partition key cheap.
 
-## 3. Sơ đồ luồng truy cập dữ liệu
+## 3. Data Access Flow Diagram
 
 ```mermaid
 flowchart TD
     A["REST API / Service"] --> B["Spring Data Cassandra"]
-    B --> C["Repository hoặc CassandraTemplate"]
+    B --> C["Repository or CassandraTemplate"]
     C --> D["Cassandra Java Driver"]
     D --> E["Cassandra Cluster"]
-    E --> F["Partition theo customer_id"]
-    F --> G["Các dòng theo created_at DESC"]
+    E --> F["Partition by customer_id"]
+    F --> G["Rows ordered by created_at DESC"]
 ```
 
-Trong luồng này, Spring Data Cassandra lo ánh xạ và gọi driver, còn Cassandra quyết định node/replica nào phục vụ partition. Để thiết kế đúng, cần xem cả **API Java** lẫn **mô hình truy cập trên cluster**.
+In this flow, Spring Data Cassandra handles mapping and driver calls, while Cassandra decides which node/replica serves the partition. To design properly, you need to examine both the **Java API** and the **cluster access model**.
 
-## 4. Entity mapping: từ khóa chính Cassandra đến class Java
+## 4. Entity Mapping: From Cassandra Primary Key to Java Class
 
-Ví dụ sau minh họa cách biểu diễn khóa chính tổng hợp. Các annotation nằm trong package `org.springframework.data.cassandra.core.mapping`.
+The following example illustrates how to represent a composite primary key. The annotations live in the `org.springframework.data.cassandra.core.mapping` package.
 
 ```java
 import java.io.Serializable;
@@ -148,7 +148,7 @@ public class OrderKey implements Serializable {
 }
 ```
 
-Entity tương ứng:
+Corresponding entity:
 
 ```java
 import java.math.BigDecimal;
@@ -187,19 +187,19 @@ public class OrderByCustomer {
 }
 ```
 
-Ở ví dụ này:
+In this example:
 
-- `@Table` ánh xạ entity đến bảng CQL.
-- `@PrimaryKeyClass` và `@PrimaryKeyColumn` mô tả thành phần khóa và thứ tự partition/clustering.
-- `@PrimaryKey` gắn khóa tổng hợp vào entity.
-- Java `Instant` tương ứng với kiểu `timestamp`, `UUID` với `uuid`, `BigDecimal` với `decimal`.
-- Khóa chính cần phản ánh **đúng schema thực tế**; thay đổi annotation không tự biến đổi dữ liệu đã lưu.
+- `@Table` maps the entity to the CQL table.
+- `@PrimaryKeyClass` and `@PrimaryKeyColumn` describe key components and partition/clustering order.
+- `@PrimaryKey` attaches the composite key to the entity.
+- Java `Instant` corresponds to type `timestamp`, `UUID` to `uuid`, and `BigDecimal` to `decimal`.
+- The primary key must reflect **the exact actual schema**; changing annotations does not automatically transform already-stored data.
 
-Việc có `equals`/`hashCode` đầy đủ cho class khóa giúp các thao tác so sánh khóa trong Java có hành vi rõ ràng. Trong dự án thực tế, nên tách các class thành file riêng và giữ mapping nhất quán với schema được quản lý bằng migration hoặc quy trình triển khai riêng.
+Implementing complete `equals`/`hashCode` on the key class gives key comparisons in Java clear behavior. In real projects, split classes into separate files and keep mappings consistent with the schema managed via migrations or a separate deployment process.
 
-## 5. Repository: truy cập dữ liệu bằng giao diện
+## 5. Repository: Accessing Data Through an Interface
 
-Khi cần CRUD và một số truy vấn ổn định, `CassandraRepository` giúp lớp nghiệp vụ tránh lặp lại mã mapping. Ví dụ khai báo truy vấn CQL trực tiếp trên một phương thức repository:
+When CRUD and a few stable queries are needed, `CassandraRepository` helps the business layer avoid repetitive mapping code. Example of declaring a direct CQL query on a repository method:
 
 ```java
 import java.util.List;
@@ -216,13 +216,13 @@ public interface OrdersByCustomerRepository
 }
 ```
 
-Tại service, dùng dependency injection để gọi `repository.findRecent(customerId)`. Ngoài các phương thức có sẵn như `save` và `findById`, Spring Data Cassandra có khả năng xây dựng truy vấn từ tên phương thức trong những trường hợp được hỗ trợ. Tuy nhiên, phương thức được đặt tên tiện lợi **không thay đổi quy tắc truy vấn của Cassandra**: muốn truy cập hiệu quả vẫn phải có partition key phù hợp, và không nên kỳ vọng JOIN hoặc lọc tự do như SQL quan hệ.
+In the service, use dependency injection to call `repository.findRecent(customerId)`. Beyond built-in methods like `save` and `findById`, Spring Data Cassandra can derive queries from method names in supported cases. However, convenient derived method names **do not change Cassandra's querying rules**: efficient access still requires an appropriate partition key, and you should not expect JOINs or arbitrary filtering like relational SQL.
 
-Lưu ý: `save` với khóa chính đã tồn tại tuân theo ngữ nghĩa ghi/upsert của Cassandra; không nên hiểu là thao tác `INSERT` luôn thất bại khi trùng khóa. Nếu nghiệp vụ cần điều kiện “chỉ tạo nếu chưa tồn tại”, cần chủ động thiết kế thao tác có điều kiện, chẳng hạn `IF NOT EXISTS`, và chấp nhận chi phí của lightweight transaction (LWT).
+Note: `save` with an existing primary key follows Cassandra's write/upsert semantics; do not assume an `INSERT` operation always fails on a duplicate key. If business logic requires "create only if it does not exist", you must explicitly design a conditional operation, such as `IF NOT EXISTS`, and accept the cost of a lightweight transaction (LWT).
 
-## 6. CassandraTemplate: khi cần điều khiển truy vấn bằng mã
+## 6. CassandraTemplate: When Programmatic Query Control Is Needed
 
-`CassandraTemplate` cung cấp các thao tác mức thấp hơn repository nhưng vẫn tận dụng entity mapping. Ví dụ:
+`CassandraTemplate` provides lower-level operations than repositories while still leveraging entity mapping. Example:
 
 ```java
 import java.util.List;
@@ -250,19 +250,19 @@ public class OrderReadService {
 }
 ```
 
-Ở đây, điều kiện `customer_id = ...` vẫn là điều kiện đi vào **đúng partition**. Template hữu ích khi cần ghép các tiêu chí được phép, giới hạn bản ghi hoặc viết logic truy vấn phức tạp hơn so với giao diện repository; nó không miễn trừ yêu cầu thiết kế schema đúng.
+Here, the `customer_id = ...` condition still routes to **the exact partition**. The template is useful when you need to compose allowed criteria, limit records, or write query logic more complex than a repository interface supports; it does not exempt you from designing the schema properly.
 
-| Cách truy cập | Phù hợp khi | Cần chú ý |
+| Access Approach | Suitable When | Things to Watch |
 | --- | --- | --- |
-| `CassandraRepository` | CRUD, truy vấn có tên rõ ràng, service đơn giản | Derived query vẫn bị ràng buộc bởi khả năng CQL |
-| `CassandraTemplate` | Cần tạo truy vấn bằng mã và tái sử dụng mapping | Kiểm soát điều kiện theo partition/clustering |
-| CQL trực tiếp qua driver/session | Cần tối ưu hoặc dùng tính năng CQL cụ thể | Tự quản lý binding, kết quả và mức trừu tượng thấp hơn |
+| `CassandraRepository` | CRUD, clearly named queries, simple services | Derived queries are still constrained by CQL capabilities |
+| `CassandraTemplate` | Need to build queries programmatically and reuse mapping | Control conditions by partition/clustering |
+| Direct CQL via driver/session | Need fine-grained tuning or specific CQL features | Manage binding, results, and lower-level abstraction yourself |
 
-Không nhất thiết chọn một cách cho toàn dự án. Có thể dùng repository cho đường truy cập phổ biến và template/CQL cho một số thao tác có yêu cầu đặc biệt.
+You do not have to pick a single approach for the whole project. You can use repositories for common access paths and template/CQL for operations with specialized requirements.
 
-## 7. Cấu hình kết nối trong ứng dụng Spring Boot
+## 7. Connection Configuration in a Spring Boot Application
 
-Ví dụ cấu hình cho một Cassandra chạy **cục bộ** với Spring Boot dùng namespace `spring.cassandra`:
+Example configuration for a **local** Cassandra instance with Spring Boot using the `spring.cassandra` namespace:
 
 ```yaml
 spring:
@@ -273,9 +273,9 @@ spring:
     schema-action: NONE
 ```
 
-Giá trị `datacenter1` phải khớp tên datacenter thực tế do cluster công bố; `shop` phải tồn tại trước khi truy cập. Cấu hình thuộc phiên bản Spring Boot đang sử dụng: một số phiên bản cũ có namespace thuộc `spring.data.cassandra`. Tránh sao chép máy móc cấu hình giữa các major version.
+The `datacenter1` value must match the actual datacenter name advertised by the cluster; `shop` must exist before accessing it. Configuration properties depend on the Spring Boot version in use: older versions used the `spring.data.cassandra` namespace. Avoid blindly copying configuration across major versions.
 
-Một keyspace thử nghiệm trên một node có thể được tạo bằng CQL:
+A test keyspace on a single node can be created with CQL:
 
 ```sql
 CREATE KEYSPACE shop
@@ -285,22 +285,22 @@ WITH replication = {
 };
 ```
 
-Đây chỉ là cấu hình **minh họa môi trường phát triển**. Ở môi trường nhiều node/datacenter, cần chọn replication strategy và replication factor theo kiến trúc thực tế (thường là `NetworkTopologyStrategy`) và kiểm thử hành vi khi node hoặc mạng gặp sự cố. Chính sách tạo/sửa schema cần được quản lý tách khỏi các luồng đọc/ghi thông thường.
+This is only a **development-environment illustration**. In multi-node/multi-datacenter environments, choose the replication strategy and replication factor according to the actual architecture (typically `NetworkTopologyStrategy`) and test behavior when nodes or networks fail. Schema creation/modification policies should be managed separately from regular read/write flows.
 
-## 8. Partition key, clustering key và giới hạn truy vấn
+## 8. Partition Key, Clustering Key, and Query Limitations
 
-Trong Cassandra, thiết kế khóa ảnh hưởng trực tiếp tới vị trí dữ liệu, băng thông và độ trễ:
+In Cassandra, key design directly affects data placement, bandwidth, and latency:
 
-| Thành phần | Vai trò | Sai lầm thường gặp |
+| Component | Role | Common Mistake |
 | --- | --- | --- |
-| Partition key | Chọn partition để định tuyến truy vấn | Bỏ điều kiện partition key, gây quét phạm vi rộng hoặc truy vấn không hợp lệ |
-| Clustering columns | Xếp thứ tự các dòng **bên trong partition** | Nghĩ chúng có thể tự tạo thứ tự toàn cục của toàn bảng |
-| Khóa chính hoàn chỉnh | Xác định duy nhất một dòng trong bảng | Chọn khóa khiến dữ liệu ghi đè ngoài ý muốn |
-| Cột dữ liệu thường | Chứa giá trị nghiệp vụ | Dùng chúng để lọc tùy ý dù không có mô hình truy cập hỗ trợ |
+| Partition key | Selects the partition for query routing | Omitting the partition key condition, causing wide scans or invalid queries |
+| Clustering columns | Orders rows **within a partition** | Thinking they automatically provide a global order across the whole table |
+| Complete primary key | Uniquely identifies a single row in the table | Choosing a key that causes unintended row overwrites |
+| Regular data columns | Hold business values | Using them for arbitrary filtering without a supporting access model |
 
-Giả sử màn hình mới cần “tìm mọi đơn `status = 'PAID'` của tất cả khách hàng theo thời gian”. Bảng `orders_by_customer` chưa được thiết kế cho câu hỏi đó. Thêm `WHERE status = 'PAID'` hay `ALLOW FILTERING` không phải cách sửa mặc định: nó có thể buộc Cassandra đọc nhiều dữ liệu rồi lọc, làm chi phí tăng khó đoán. Nên cân nhắc tạo bảng phục vụ truy vấn mới, tính toán trước kết quả hoặc sử dụng hệ thống tìm kiếm/phân tích phù hợp.
+Suppose a new screen needs to "find all orders with `status = 'PAID'` across all customers over time". The `orders_by_customer` table was not designed for that question. Adding `WHERE status = 'PAID'` or `ALLOW FILTERING` is not the default fix: it can force Cassandra to read large amounts of data and then filter it, making costs unpredictably high. Consider creating a table serving the new query, precomputing results, or using a suitable search/analytics system.
 
-**Tránh partition quá lớn hoặc quá nóng.** Trong ví dụ, một khách hàng có hàng triệu đơn có thể làm `customer_id` trở thành partition lớn; một khách hàng phát sinh lượng ghi vượt trội có thể tạo điểm nóng. Một cách thiết kế lại là chia theo thời gian:
+**Avoid oversized or hot partitions.** In the example, a customer with millions of orders could turn `customer_id` into a huge partition; a customer generating disproportionate write volume could create a hotspot. One redesign approach is time bucketing:
 
 ```sql
 CREATE TABLE orders_by_customer_month (
@@ -313,90 +313,90 @@ CREATE TABLE orders_by_customer_month (
 ) WITH CLUSTERING ORDER BY (created_at DESC, order_id ASC);
 ```
 
-Lúc này, đọc đơn tháng `2026-11` cần cả `customer_id` và `year_month`. Muốn hiển thị 20 đơn mới nhất xuyên nhiều tháng, ứng dụng phải truy vấn các bucket liên tiếp theo thứ tự, dừng khi đủ dữ liệu. Kích thước bucket phải dựa vào phân bố dữ liệu và lưu lượng đo được; **bucketing không có hiệu quả tự động nếu cách đọc không được điều chỉnh theo**.
+Now, reading orders for month `2026-11` requires both `customer_id` and `year_month`. To display the 20 newest orders across multiple months, the application must query consecutive buckets in order and stop once enough data is collected. Bucket size must be based on measured data distribution and traffic; **bucketing has no automatic benefit if the read path is not adjusted accordingly**.
 
-## 9. Tính nhất quán: lựa chọn theo nghiệp vụ
+## 9. Consistency: Choosing by Business Requirements
 
-Cassandra sao chép dữ liệu trên nhiều replica. **Consistency level** của từng thao tác quy định mức xác nhận từ các replica trước khi đọc/ghi hoàn tất. Điều này cho phép cân bằng độ trễ, tính sẵn sàng và mức độ cập nhật của dữ liệu được đọc.
+Cassandra replicates data across multiple replicas. The **consistency level** of each operation governs the acknowledgment required from replicas before a read/write completes. This enables balancing latency, availability, and the freshness of read data.
 
-Ví dụ trong một datacenter có replication factor bằng 3:
+For example, in a datacenter with a replication factor of 3:
 
-- `LOCAL_ONE`: thao tác thường cần một replica trong datacenter cục bộ phản hồi; có thể có độ trễ thấp hơn nhưng lần đọc có nguy cơ gặp bản sao chưa cập nhật.
-- `LOCAL_QUORUM`: cần đa số replica cục bộ, tức 2/3 trong ví dụ. Khi mức đọc và ghi cùng đáp ứng quorum trên cùng tập replica thích hợp, cơ hội quan sát giá trị mới được cải thiện, với chi phí độ trễ/khả dụng tương ứng.
-- `ALL`: cần tất cả replica liên quan phản hồi; nhạy hơn với sự cố replica.
+- `LOCAL_ONE`: the operation typically needs one replica in the local datacenter to respond; it can offer lower latency, but reads risk encountering stale replicas.
+- `LOCAL_QUORUM`: requires a majority of local replicas, i.e., 2/3 in the example. When both reads and writes meet quorum across an appropriate overlapping set of replicas, the chance of observing the latest value improves, at the corresponding cost of latency/availability.
+- `ALL`: requires all involved replicas to respond; more sensitive to replica failures.
 
-Quorum thông thường giúp tăng bảo đảm quan sát ghi đã hoàn tất nếu các giả định phù hợp, **nhưng không tự biến mọi chuỗi cập nhật cạnh tranh thành giao dịch tuần tự tuyệt đối**. Cassandra dùng cơ chế giải quyết xung đột dựa trên timestamp của các giá trị ghi; nghiệp vụ đòi hỏi điều kiện “kiểm tra rồi ghi” có thể phải dùng LWT/CAS hoặc thiết kế khác.
+Standard quorum helps strengthen guarantees of observing completed writes under matching assumptions, **but does not turn every sequence of concurrent updates into a strictly serialized transaction**. Cassandra resolves conflicts based on write timestamps; business logic requiring "check-then-write" conditions may need LWT/CAS or an alternative design.
 
-Ví dụ chọn mức nhất quán theo nhu cầu:
+Examples of choosing consistency levels by need:
 
-| Tình huống | Điều cần cân nhắc |
+| Scenario | Consideration |
 | --- | --- |
-| Feed hoạt động, số lượt xem | Có thể chấp nhận dữ liệu chậm cập nhật trong một khoảng ngắn |
-| Trạng thái đơn hàng vừa đổi | Cần xác định mức độ quan trọng của việc đọc thấy ngay kết quả ghi |
-| Giữ chỗ, khóa tài nguyên, trừ tồn kho cạnh tranh | Không được giả định read + write thường là thao tác nguyên tử; cần cơ chế phối hợp phù hợp |
+| Activity feeds, view counts | Can tolerate briefly stale data |
+| Recently changed order status | Determine how critical it is to immediately read back the written result |
+| Reservations, resource locks, concurrent inventory deduction | Do not assume normal read + write is atomic; use an appropriate coordination mechanism |
 
-Đừng nhầm **replication factor** (số bản sao được cấu hình) với **consistency level** (số phản hồi cần để thao tác được coi là hoàn tất). Cần xem thêm cấu hình driver, timeout, retry và hành vi khi replica lỗi trước khi đưa ra cam kết về dữ liệu.
+Do not confuse **replication factor** (configured number of copies) with **consistency level** (number of responses required for an operation to be considered complete). Also review driver settings, timeouts, retries, and behavior under replica failures before making data guarantees.
 
-## 10. Paging và truy vấn có giới hạn
+## 10. Paging and Bounded Queries
 
-Khi một khách hàng có nhiều đơn, không nên đọc toàn bộ partition vào bộ nhớ rồi mới phân trang. Cassandra hỗ trợ **paging dựa trên trạng thái tiếp tục truy vấn** (*paging state*), thay vì bỏ qua hàng triệu dòng bằng `OFFSET` như nhiều hệ SQL.
+When a customer has many orders, do not load the entire partition into memory before paginating. Cassandra supports **paging based on query continuation state** (*paging state*), rather than skipping millions of rows with `OFFSET` as in many SQL systems.
 
-Một luồng hợp lý cho danh sách đơn hàng:
+A sensible flow for an order list:
 
-1. Gửi truy vấn theo `customer_id` với page size phù hợp.
-2. Lấy tập kết quả hiện tại và paging state do driver trả về khi còn trang tiếp theo.
-3. Khi người dùng chọn “Xem thêm”, gửi lại truy vấn tương thích với trạng thái trang tiếp theo.
-4. Hết paging state thì dừng; không giả định có tổng số trang rẻ để tính sẵn.
+1. Send a query by `customer_id` with an appropriate page size.
+2. Retrieve the current result set and the paging state returned by the driver when more pages remain.
+3. When the user selects "Load more", resend the compatible query with the next paging state.
+4. Stop when there is no paging state left; do not assume a total page count is cheap to precompute.
 
-`LIMIT 20` trong CQL giới hạn **tổng số dòng tối đa của truy vấn**, còn **page size** cấu hình cách driver lấy kết quả theo từng lượt. Hai cơ chế này phục vụ hai mục đích khác nhau. Nếu muốn xem liên tục các trang lớn, cần lựa chọn giới hạn và phương thức paging phù hợp, kiểm tra hỗ trợ theo phiên bản Spring Data Cassandra/driver đang dùng.
+`LIMIT 20` in CQL limits **the maximum total number of rows returned by the query**, whereas **page size** configures how the driver fetches results in chunks. These two mechanisms serve different purposes. If you want continuous traversal over large page sets, choose appropriate limits and paging methods, and verify support for your Spring Data Cassandra/driver version.
 
-Paging state là dấu tiếp tục phụ thuộc truy vấn và phiên làm việc; không phải số trang độc lập có thể tùy tiện nhảy đến. Không ghép paging state với truy vấn, thứ tự sắp xếp hoặc tập tham số đã thay đổi. Nếu xuất nó ra API bên ngoài, cần xem nó như một token có thể cần bảo vệ và giới hạn thời gian sử dụng.
+Paging state is a continuation marker tied to the query and session; it is not an independent page number you can jump to arbitrarily. Do not reuse a paging state with a modified query, sort order, or parameter set. If exposed in an external API, treat it as a token that may need protection and expiration.
 
-## 11. Hiệu năng và vận hành: điều gì có thể làm hệ thống chậm?
+## 11. Performance and Operations: What Can Slow the System Down?
 
-Spring Data Cassandra giảm mã boilerplate trong ứng dụng nhưng **không triệt tiêu chi phí truy cập phân tán**. Các điểm cần quan sát:
+Spring Data Cassandra reduces application boilerplate **but does not eliminate distributed access costs**. Key areas to watch:
 
-- **Thiết kế theo truy vấn**: điều kiện tìm kiếm có xác định partition không, có đọc quá nhiều partition hoặc quá nhiều dòng không?
-- **Phân bố partition**: kích thước partition có tăng không giới hạn, có partition nóng so với phần còn lại không?
-- **Lượng dữ liệu trả về**: chọn cột cần thiết, giới hạn kết quả hợp lý, dùng paging cho dữ liệu lớn.
-- **Ghi và xóa**: TTL, delete và các lần cập nhật có thể tạo *tombstone*; số tombstone lớn làm quá trình đọc/compaction tốn kém.
-- **Batch**: batch không phải công cụ mặc định để tăng tốc ghi; batch trải qua nhiều partition có thể gây thêm tải và không thay thế giao dịch SQL đa bảng.
-- **LWT và consistency**: điều kiện ghi và consistency mạnh hơn thường tăng số vòng trao đổi giữa replica; đo latency thay vì chọn theo cảm tính.
-- **Retry và idempotency**: retry sau timeout có thể gửi lại ghi khi kết quả lần đầu chưa rõ. Thiết kế khóa và thao tác ghi an toàn để thử lại khi phù hợp.
-- **Giám sát**: theo dõi latency p95/p99, timeout, số retry, hàng đợi kết nối, tombstone, kích thước partition và tải giữa các node.
+- **Query-driven design**: do search conditions specify the partition, and are queries reading too many partitions or too many rows?
+- **Partition distribution**: does partition size grow unbounded, and are there hot partitions compared to the rest?
+- **Data volume returned**: select only needed columns, bound result sizes sensibly, and use paging for large datasets.
+- **Writes and deletes**: TTLs, deletes, and updates can generate *tombstones*; large numbers of tombstones make reads and compaction expensive.
+- **Batches**: batches are not a default tool for speeding up writes; cross-partition batches can add load and do not replace multi-table SQL transactions.
+- **LWT and consistency**: conditional writes and stronger consistency generally increase round-trips between replicas; measure latency rather than guessing.
+- **Retries and idempotency**: retrying after a timeout can resend a write when the first outcome was unknown. Design keys and writes to be safe to retry where appropriate.
+- **Monitoring**: track p95/p99 latency, timeouts, retry counts, connection queues, tombstones, partition sizes, and load distribution across nodes.
 
-Không mặc định rằng **thêm secondary index hoặc `ALLOW FILTERING`** sẽ giải quyết một mẫu truy vấn chưa có thiết kế bảng. Cần đánh giá loại chỉ mục được phiên bản Cassandra hỗ trợ, kích thước/tính chọn lọc của dữ liệu và đặc tính thực tế của workload.
+Do not assume that **adding a secondary index or `ALLOW FILTERING`** will solve an unmodeled query pattern. Evaluate the index types supported by your Cassandra version, data size/selectivity, and actual workload characteristics.
 
-## 12. Khi nào nên và không nên chọn Spring Data Cassandra?
+## 12. When Should and Shouldn't You Choose Spring Data Cassandra?
 
-**Phù hợp** khi ứng dụng Spring đã xác định rõ các mẫu truy vấn; cần lượng ghi lớn, phân tán trên nhiều node, dữ liệu có thể tổ chức theo partition key ổn định và chấp nhận các cân bằng của mô hình Cassandra. Ví dụ: dữ liệu sự kiện, trạng thái thiết bị, hoạt động theo người dùng, lịch sử ghi nhận theo mốc thời gian hoặc bảng đọc được tổ chức theo tenant.
+**Suitable** when the Spring application has well-defined query patterns, requires high write volume distributed across nodes, can organize data around stable partition keys, and accepts the trade-offs of Cassandra's model. Examples: event data, device state, per-user activity, time-ordered audit history, or tenant-organized read tables.
 
-**Cần cân nhắc công nghệ khác** nếu phần lớn yêu cầu là JOIN nhiều bảng, truy vấn phân tích tự do, ràng buộc quan hệ phức tạp hoặc giao dịch ACID đa bản ghi thường xuyên. Spring Data Cassandra là lớp truy cập tốt **khi Cassandra đã phù hợp với bài toán dữ liệu**; nó không phải lý do độc lập để chuyển từ hệ cơ sở dữ liệu quan hệ sang Cassandra.
+**Consider another technology** if most requirements involve multi-table JOINs, ad-hoc analytical queries, complex relational constraints, or frequent multi-record ACID transactions. Spring Data Cassandra is a good access layer **when Cassandra already fits the data problem**; it is not by itself a reason to migrate from a relational database to Cassandra.
 
-## 13. Checklist khi triển khai một tính năng
+## 13. Feature Implementation Checklist
 
-Trước khi tạo repository hoặc viết CQL, hãy kiểm tra:
+Before creating repositories or writing CQL, check:
 
-1. **Mẫu truy vấn**: API sẽ nhận tham số gì, lọc và sắp xếp theo trường nào, trả tối đa bao nhiêu dòng?
-2. **Khóa**: partition key có xuất hiện trong truy vấn chính không; clustering columns có tạo đúng thứ tự cần xem không?
-3. **Kích thước**: partition dự kiến lớn đến đâu sau 1 tháng, 1 năm; có cần bucket theo thời gian hoặc tenant không?
-4. **Tính nhất quán**: nghiệp vụ có thể chấp nhận bản đọc chưa mới nhất không; có thao tác ghi cạnh tranh cần điều kiện không?
-5. **API truy cập**: repository đủ rõ hay cần template/CQL để thể hiện chính xác truy vấn?
-6. **Paging**: có giới hạn số dòng và cách lấy tiếp bằng paging state không?
-7. **Xác minh**: thử với Cassandra thực tế và dữ liệu đủ lớn; kiểm tra CQL, latency, lỗi timeout và hành vi khi node/replica gặp sự cố.
+1. **Query pattern**: what parameters will the API accept, which fields are filtered and sorted, and how many rows at most are returned?
+2. **Keys**: does the partition key appear in the main query; do the clustering columns produce the required viewing order?
+3. **Size**: how large is a partition expected to grow after 1 month or 1 year; is time or tenant bucketing needed?
+4. **Consistency**: can business logic tolerate slightly stale reads; are there concurrent writes requiring conditions?
+5. **Access API**: is a repository clear enough, or are template/CQL needed to express the query accurately?
+6. **Paging**: are row limits and continuation via paging state in place?
+7. **Verification**: test against real Cassandra with sufficiently large data; inspect CQL, latency, timeout errors, and behavior under node/replica failures.
 
-### Ví dụ suy luận từ yêu cầu đến thiết kế
+### Reasoning Example from Requirement to Design
 
-| Yêu cầu | Quyết định thiết kế |
+| Requirement | Design Decision |
 | --- | --- |
-| “20 đơn gần nhất của khách A” | Partition theo `customer_id`, clustering `created_at DESC`, giới hạn kết quả |
-| “Mở đơn bằng mã đơn” | Cần đường đọc theo `order_id`, thường là bảng phục vụ truy vấn riêng |
-| “Khách A có hàng triệu đơn” | Đo kích thước partition; cân nhắc bucket theo tháng |
-| “Xem trang tiếp theo” | Dùng paging state/driver paging; không dựng `OFFSET` |
-| “Không được nhận trùng một thao tác tạo” | Xác định idempotency key hoặc cơ chế ghi điều kiện phù hợp |
+| "20 most recent orders of customer A" | Partition by `customer_id`, clustering `created_at DESC`, limit results |
+| "Open an order by order ID" | Needs a read path by `order_id`, typically a dedicated query table |
+| "Customer A has millions of orders" | Measure partition size; consider monthly bucketing |
+| "View next page" | Use paging state / driver paging; do not build `OFFSET` |
+| "Must not accept duplicate creation requests" | Define an idempotency key or appropriate conditional write mechanism |
 
-## 14. Tổng kết kiến thức
+## 14. Knowledge Summary
 
-Spring Data Cassandra giúp ứng dụng Spring truy cập Apache Cassandra bằng entity mapping, `CassandraRepository`, `CassandraTemplate` và CQL, từ đó giảm mã lặp trong tầng dữ liệu. Giá trị lớn nhất là tổ chức mã truy cập rõ ràng và tích hợp với hệ sinh thái Spring.
+Spring Data Cassandra helps Spring applications access Apache Cassandra through entity mapping, `CassandraRepository`, `CassandraTemplate`, and CQL, reducing boilerplate in the data layer. Its greatest value lies in organizing data access code cleanly and integrating with the Spring ecosystem.
 
-Để giải quyết đúng bài toán dữ liệu, vẫn phải bắt đầu từ **truy vấn của người dùng**, thiết kế **partition key** và **clustering key** tương ứng, rồi chọn consistency, cách paging và giới hạn kích thước partition. Một ứng dụng chỉ thực sự tận dụng được Cassandra khi mô hình dữ liệu, cách đọc/ghi và các cam kết nghiệp vụ được thiết kế cùng nhau.
+To solve data problems properly, you must still start from **user queries**, design the corresponding **partition key** and **clustering key**, and then select consistency levels, paging strategies, and partition size bounds. An application truly benefits from Cassandra only when the data model, read/write paths, and business guarantees are designed together.

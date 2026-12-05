@@ -1,78 +1,78 @@
-# So sánh thời hạn, cơ chế dọn dữ liệu và chính sách ghi
+# Comparing expiration, cleanup mechanisms, and write policies
 
-Spring Session cung cấp cùng một mô hình `SessionRepository` cho ứng dụng Servlet, nhưng mỗi repository có cách áp dụng thời hạn, dọn dữ liệu và ghi thay đổi khác nhau. Redis có thể dùng TTL và keyspace notifications; JDBC và MongoDB thường dựa trên thời điểm hết hạn cùng tác vụ cleanup; Hazelcast có thể dùng TTL của entry trong `IMap`; còn `MapSessionRepository` không tự cung cấp hạ tầng dọn phiên.
+Spring Session provides the same `SessionRepository` model for Servlet applications, yet each repository applies expiration, data cleanup, and change persistence differently. Redis can use TTL and keyspace notifications; JDBC and MongoDB typically rely on expiration timestamps plus cleanup tasks; Hazelcast can use entry TTLs in `IMap`; and `MapSessionRepository` does not supply cleanup infrastructure on its own.
 
-Ngoài thời hạn, ứng dụng còn phải chọn cách theo dõi thuộc tính thay đổi (`SaveMode`) và thời điểm đẩy thay đổi xuống kho (`FlushMode`). Hai chính sách này ảnh hưởng số lần ghi, khả năng quan sát dữ liệu giữa các request và nguy cơ ghi đè khi nhiều request cùng cập nhật một session.
+Beyond expiration, the application must also choose how modified attributes are tracked (`SaveMode`) and when changes are pushed to the store (`FlushMode`). These two policies affect write counts, data visibility across requests, and overwrite risks when concurrent requests update the same session.
 
-## 1. Ba khái niệm cần tách biệt
+## 1. Three concepts to keep separate
 
-Khi so sánh repository, cần phân biệt ba lớp hành vi:
+When comparing repositories, distinguish three behavioral layers:
 
-1. **Thời hạn hợp lệ của session:** xác định lúc nào một session không còn được chấp nhận cho request mới.
-2. **Dọn dữ liệu vật lý:** xác định khi nào bản ghi hoặc key đã hết hạn được xóa khỏi kho lưu trữ.
-3. **Chính sách ghi:** xác định thuộc tính nào được lưu và thời điểm thay đổi được ghi xuống kho.
+1. **Logical session expiration:** determines when a session is no longer accepted for new requests.
+2. **Physical data cleanup:** determines when expired records or keys are deleted from the backing store.
+3. **Write policy:** determines which attributes are saved and when changes are persisted to the store.
 
-Ba lớp này liên quan nhưng không đồng nhất. Một session có thể đã hết hạn về mặt logic nhưng bản ghi vẫn còn trong database hoặc Redis một thời gian. Một thuộc tính có thể đã thay đổi trong bộ nhớ của request nhưng chưa được ghi xuống kho nếu repository dùng chế độ `ON_SAVE`.
+These three layers are related but not identical. A session may be logically expired while its record still lingers in the database or Redis for a while. An attribute may have been changed in request memory without yet being written to the store if the repository uses `ON_SAVE` mode.
 
-Ví dụ, một session có timeout 30 phút. Sau 30 phút không hoạt động, request tiếp theo không được khôi phục session đó. Tuy nhiên, tác vụ cleanup có thể chỉ chạy mỗi phút hoặc Redis có thể phát thông báo hết hạn muộn hơn. Khoảng trễ dọn vật lý không có nghĩa session vẫn được xác thực.
+For example, a session has a 30-minute timeout. After 30 minutes of inactivity, the next request must not restore that session. However, the cleanup task might only run once a minute, or Redis might emit the expiration notification later. That physical cleanup delay does not mean the session remains authenticated.
 
-## 2. Thời hạn của Session được tính như thế nào?
+## 2. How is Session expiration calculated?
 
-Một `Session` thường có các thông tin thời gian:
+A `Session` typically holds these timing properties:
 
-- `creationTime`: thời điểm tạo phiên.
-- `lastAccessedTime`: lần truy cập gần nhất.
-- `maxInactiveInterval`: khoảng không hoạt động tối đa trước khi phiên hết hạn.
+- `creationTime`: when the session was created.
+- `lastAccessedTime`: the last time it was accessed.
+- `maxInactiveInterval`: maximum inactivity interval before the session expires.
 
-Có thể hình dung thời điểm hết hạn là:
+You can think of the expiration timestamp as:
 
 ```text
 expirationTime = lastAccessedTime + maxInactiveInterval
 ```
 
-Khi request sử dụng session, thời điểm truy cập cuối được cập nhật theo vòng đời xử lý của repository. Nếu không có request mới trước thời điểm hết hạn, session trở nên không hợp lệ.
+When a request uses the session, the last accessed time is updated according to the repository's processing lifecycle. If no new request arrives before the expiration time, the session becomes invalid.
 
-API `SessionRepository.findById(id)` có trách nhiệm không trả về session đã hết hạn. Mã ứng dụng không nên chỉ kiểm tra xem key hoặc hàng dữ liệu còn tồn tại trong kho rồi kết luận phiên vẫn hợp lệ.
+The `SessionRepository.findById(id)` API is responsible for never returning an expired session. Application code must not simply check whether a key or database row still exists in the store and conclude the session is still valid.
 
-Giá trị timeout mặc định thường là 30 phút ở nhiều cấu hình Spring Session, nhưng ứng dụng cần đặt timeout theo yêu cầu nghiệp vụ và xác minh giá trị của phiên bản đang dùng. Session có timeout âm hoặc không giới hạn có thể tạo dữ liệu tồn tại rất lâu tùy repository; không nên dùng thời hạn vô hạn nếu không có chính sách thu hồi và dọn dữ liệu riêng.
+The default timeout is commonly 30 minutes across many Spring Session configurations, though applications should set timeouts based on business requirements and verify the default in their specific version. Sessions with negative or unlimited timeouts can produce very long-lived data depending on the repository; avoid infinite lifetimes unless a dedicated revocation and cleanup policy exists.
 
-## 3. Thời hạn logic khác với thời điểm xóa dữ liệu
+## 3. Logical expiration differs from data deletion time
 
-Thời hạn logic trả lời câu hỏi: “Request này có được dùng session nữa không?”. Cleanup trả lời câu hỏi: “Khi nào kho lưu trữ thu hồi bản ghi cũ để giải phóng tài nguyên?”.
+Logical expiration answers the question: "Can this request still use the session?". Cleanup answers the question: "When does the store reclaim old records to free resources?".
 
-| Tình huống | Session còn hợp lệ? | Dữ liệu vật lý đã bị xóa? |
+| Scenario | Session still valid? | Physical data deleted? |
 |---|---|---|
-| Chưa đến thời điểm hết hạn | Có | Không |
-| Đã hết hạn, cleanup chưa chạy | Không | Có thể chưa |
-| Cleanup đã xóa bản ghi | Không | Có |
-| Client vẫn gửi cookie hoặc ID cũ | Không nếu repository xác định đã hết hạn | Cookie có thể vẫn còn ở client |
+| Before expiration time | Yes | No |
+| Expired, cleanup has not run yet | No | Possibly not yet |
+| Cleanup has deleted the record | No | Yes |
+| Client still sends an old cookie or ID | No if the repository determines it expired | Cookie may still exist on the client |
 
-Cookie còn tồn tại không làm session sống lại. Tương tự, việc bản ghi còn nằm trong kho để phục vụ xử lý event không có nghĩa `findById` phải trả lại session đã hết hạn.
+A lingering cookie does not revive a session. Similarly, keeping a record in the store briefly to support event processing does not mean `findById` should return an expired session.
 
-Đây là nguyên tắc quan trọng khi thiết kế logout, giới hạn phiên đồng thời và kiểm thử bảo mật: trạng thái xác thực phải dựa trên repository và chính sách timeout, không dựa vào việc dữ liệu vật lý đã bị xóa hay chưa.
+This is a critical principle when designing logout, concurrent session limits, and security tests: authentication state must depend on the repository and timeout policy, not on whether physical data has been purged yet.
 
-## 4. So sánh cách quản lý expiration giữa các repository
+## 4. Comparing expiration management across repositories
 
-Các repository phổ biến có cách thực hiện khác nhau:
+Common repositories implement this differently:
 
-| Repository | Thời hạn và cách dọn | Ghi dữ liệu |
+| Repository | Expiration and cleanup mechanism | Data writes |
 |---|---|---|
-| `MapSessionRepository` | Kiểm tra thời hạn khi truy cập; không tự cung cấp hạ tầng cleanup tổng quát | Lưu đối tượng trong Map; việc lưu phụ thuộc thao tác repository |
-| `RedisSessionRepository` | Dùng TTL của Redis cho session key; không có principal index và cleanup cron của indexed repository | Hỗ trợ `SaveMode` và `FlushMode` |
-| `RedisIndexedSessionRepository` | TTL, expiration key, keyspace notifications và cleanup task định kỳ | Hỗ trợ `SaveMode` và `FlushMode` |
-| `JdbcIndexedSessionRepository` | Lưu thời điểm hết hạn trong database; cleanup task xóa các hàng hết hạn | Hỗ trợ `SaveMode` và `FlushMode` |
-| `MongoIndexedSessionRepository` | Lưu thời điểm hết hạn và chạy cleanup định kỳ | Dùng converter và thao tác repository; không nên giả định có cùng mọi tùy chọn SaveMode/FlushMode như Redis/JDBC |
-| `HazelcastIndexedSessionRepository` | Dùng TTL trên entry của Hazelcast `IMap` | Hỗ trợ `SaveMode` và `FlushMode` |
+| `MapSessionRepository` | Checks expiration on access; provides no built-in general cleanup infrastructure | Stores objects in a Map; persistence depends on repository calls |
+| `RedisSessionRepository` | Uses Redis TTL on session keys; lacks principal index and the indexed repository's cleanup cron | Supports `SaveMode` and `FlushMode` |
+| `RedisIndexedSessionRepository` | TTL, expiration keys, keyspace notifications, and periodic cleanup task | Supports `SaveMode` and `FlushMode` |
+| `JdbcIndexedSessionRepository` | Stores expiration timestamps in the database; cleanup task deletes expired rows | Supports `SaveMode` and `FlushMode` |
+| `MongoIndexedSessionRepository` | Stores expiration timestamps and runs periodic cleanup | Uses converters and repository operations; do not assume identical `SaveMode`/`FlushMode` options to Redis/JDBC |
+| `HazelcastIndexedSessionRepository` | Uses TTL on Hazelcast `IMap` entries | Supports `SaveMode` and `FlushMode` |
 
-Bảng này là định hướng kiến trúc. API, thuộc tính cấu hình và chi tiết nội bộ thay đổi theo phiên bản Spring Session, Spring Boot và module dữ liệu. Cần kiểm tra Javadoc/configuration metadata của dependency thực tế trước khi áp dụng.
+This table provides architectural orientation. APIs, configuration properties, and internal details vary by Spring Session, Spring Boot, and data module versions. Inspect Javadoc and configuration metadata for your actual dependencies before applying them.
 
-## 5. MapSessionRepository: thời hạn không đồng nghĩa cleanup tự động
+## 5. MapSessionRepository: expiration does not imply automatic cleanup
 
-`MapSessionRepository` lưu session trong một `Map` mà ứng dụng cung cấp, thường là `ConcurrentHashMap`. Nó hữu ích cho kiểm thử, ví dụ đơn giản hoặc trường hợp ứng dụng tự cung cấp một Map phân tán phù hợp.
+`MapSessionRepository` stores sessions in an application-supplied `Map`, commonly a `ConcurrentHashMap`. It is useful for tests, simple demos, or cases where the application supplies an appropriate distributed Map.
 
-Điểm cần chú ý là `@EnableSpringHttpSession` không tự tạo hạ tầng expiration chung cho một repository tùy ý. Với Map repository, ứng dụng cần tự xác định cách dọn các session hết hạn nếu muốn tránh các entry cũ tiếp tục chiếm bộ nhớ.
+Note that `@EnableSpringHttpSession` does not automatically create general expiration infrastructure for an arbitrary repository. With a Map repository, the application must define its own expired-session cleanup if it wants to prevent stale entries from consuming memory.
 
-Ví dụ tạo repository trong bộ nhớ:
+Example creating an in-memory repository:
 
 ```java
 @Bean
@@ -81,32 +81,32 @@ MapSessionRepository sessionRepository() {
 }
 ```
 
-Một tác vụ cleanup tự viết phải:
-- Xác định thời điểm hết hạn dựa trên metadata session.
-- Chỉ xóa session nếu nó vẫn hết hạn tại thời điểm kiểm tra.
-- Tránh xóa nhầm session vừa được request khác gia hạn.
-- Có giới hạn số entry xử lý mỗi lượt để không chặn request.
-- Được kiểm thử khi nhiều request cùng cập nhật session.
+A custom cleanup task must:
+- Determine expiration time from session metadata.
+- Delete the session only if it is still expired at check time.
+- Avoid accidentally deleting a session just renewed by another request.
+- Cap the number of entries processed per pass so it does not block requests.
+- Be tested when concurrent requests update sessions.
 
-Map trong bộ nhớ của từng JVM không tự chia sẻ dữ liệu giữa các instance. Dùng `ConcurrentHashMap` trên mỗi máy sẽ tạo các kho session độc lập; muốn chia sẻ phải dùng một implementation Map phân tán và kiểm tra kỹ TTL, consistency cùng event behavior của nó.
+An in-memory Map inside each JVM does not share data across instances. Using a `ConcurrentHashMap` per machine creates isolated session stores; sharing requires a distributed Map implementation with carefully verified TTL, consistency, and event behavior.
 
-## 6. Redis: TTL và expiration notification
+## 6. Redis: TTL and expiration notifications
 
-Redis repository tận dụng TTL của key. Khi session được lưu, Spring Session đặt thời hạn dựa trên `maxInactiveInterval`. Redis chịu trách nhiệm loại bỏ key khi hết TTL.
+Redis repositories leverage key TTL. When a session is saved, Spring Session sets an expiration based on `maxInactiveInterval`. Redis is responsible for removing the key once TTL expires.
 
-Với `RedisIndexedSessionRepository`, cơ chế expiration phức tạp hơn vì repository cần giữ dữ liệu đủ lâu để xử lý sự kiện hết hạn và duy trì chỉ mục. Repository sử dụng một expiration key riêng và có thể giữ hash session thêm một khoảng thời gian sau khi session hết hạn logic. Khi expiration key hết hạn hoặc bị xóa, keyspace notification cho phép repository phát sự kiện kết thúc phiên.
+With `RedisIndexedSessionRepository`, the expiration mechanism is more involved because the repository must retain data long enough to handle expiration events and maintain indexes. The repository uses a dedicated expiration key and may retain the session hash briefly beyond logical expiration. When the expiration key expires or is deleted, keyspace notifications allow the repository to publish session termination events.
 
-Redis không bảo đảm mọi expired notification luôn được phát đúng tại thời điểm TTL về 0. Vì vậy, indexed repository còn theo dõi các mốc expiration theo bucket và chạy cleanup task để truy cập các key đã đến hạn. Truy cập key giúp Redis tự kiểm tra TTL và xóa khi thực sự hết hạn; repository tránh tự xóa session hash theo mapping có thể đã cũ.
+Redis does not guarantee every expired notification fires at the exact instant TTL hits 0. Therefore, the indexed repository also tracks expiration buckets and runs a cleanup task to touch due keys. Accessing the key prompts Redis to check TTL and delete it when genuinely expired; the repository avoids deleting the session hash based on mappings that could already be stale.
 
-Với Redis repository không indexed, không nên giả định có principal index, cleanup cron hoặc cùng bộ sự kiện như indexed repository. Chọn implementation theo chức năng cần dùng, không chỉ vì cả hai đều lưu session trong Redis.
+With a non-indexed Redis repository, do not assume principal indexing, cleanup cron, or the same event set as the indexed repository. Choose the implementation based on needed features, not just because both store sessions in Redis.
 
-## 7. JDBC: expiration timestamp và cleanup query
+## 7. JDBC: expiration timestamp and cleanup query
 
-`JdbcIndexedSessionRepository` lưu session và thuộc tính trong các bảng quan hệ. Bản ghi session có thời điểm hết hạn hoặc thông tin đủ để xác định thời điểm đó. Khi tìm session theo ID, repository không trả về phiên đã hết hạn.
+`JdbcIndexedSessionRepository` stores sessions and attributes in relational tables. Session rows carry an expiration timestamp or sufficient metadata to compute it. When looking up a session by ID, the repository does not return expired sessions.
 
-Một tác vụ cleanup định kỳ thực hiện truy vấn xóa các session hết hạn và các thuộc tính liên quan. Trong cấu hình phổ biến, cleanup cron mặc định chạy mỗi phút; ứng dụng có thể thay đổi lịch qua `cleanupCron` hoặc thuộc tính Spring Boot tương ứng.
+A periodic cleanup task executes queries to delete expired sessions and related attributes. In common configurations, the default cleanup cron runs every minute; applications can customize the schedule via `cleanupCron` or the corresponding Spring Boot property.
 
-Ví dụ cấu hình Boot:
+Example Boot configuration:
 
 ```yaml
 spring:
@@ -118,41 +118,41 @@ spring:
       save-mode: on-set-attribute
 ```
 
-Cleanup query tạo tải đọc/ghi trên database. Nếu có nhiều session hết hạn cùng lúc, cần theo dõi thời gian chạy query, index trên cột thời hạn và lock contention. Dùng index đúng với câu truy vấn cleanup để tránh quét toàn bảng khi dữ liệu lớn.
+Cleanup queries generate read/write load on the database. If many sessions expire simultaneously, monitor query duration, indexes on the expiration column, and lock contention. Ensure proper indexes match the cleanup query to prevent full table scans as data grows.
 
-Không nên nhầm cleanup cron với timeout. Tăng chu kỳ cleanup chỉ làm hàng hết hạn tồn tại vật lý lâu hơn; nó không kéo dài thời gian hợp lệ của session nếu repository kiểm tra expiration đúng.
+Do not confuse cleanup cron with timeout. Increasing the cleanup interval only keeps expired rows physically longer; it does not extend session validity as long as the repository checks expiration properly.
 
-## 8. MongoDB: thời điểm hết hạn và tác vụ cleanup
+## 8. MongoDB: expiration timestamp and cleanup task
 
-`MongoIndexedSessionRepository` lưu session trong collection MongoDB và hỗ trợ chỉ mục để tìm session theo principal. Repository lưu thông tin hết hạn và có trách nhiệm dọn các session hết hạn; tài liệu API của các phiên bản phổ biến mô tả cleanup chạy mỗi phút.
+`MongoIndexedSessionRepository` stores sessions in a MongoDB collection and supports indexing for principal lookups. The repository persists expiration metadata and is responsible for purging expired sessions; API documentation for common versions describes cleanup running every minute.
 
-Cơ chế cleanup của repository cần được phân biệt với TTL index do ứng dụng tự tạo. Không tự thêm TTL index hoặc xóa document theo cách riêng nếu chưa hiểu cấu trúc dữ liệu và event behavior của phiên bản đang dùng. TTL index của MongoDB có thể xóa document độc lập với logic phát event của Spring Session, làm cho ứng dụng mất cơ hội xử lý session-destroyed event nếu repository cần đọc document trước khi phát sự kiện.
+The repository's cleanup mechanism must be distinguished from an application-created TTL index. Do not add custom TTL indexes or delete documents manually without understanding the data layout and event behavior of your version. A MongoDB TTL index can delete documents independently of Spring Session's event logic, causing the application to miss session-destroyed events if the repository expects to read the document before publishing the event.
 
-Spring Session MongoDB hỗ trợ converter để chuyển đổi thuộc tính session, chẳng hạn converter dựa trên Java Serialization hoặc Jackson. Thay đổi converter cần tương thích với các session đang tồn tại. Việc cleanup document hết hạn không giải quyết lỗi deserialize session cũ.
+Spring Session MongoDB supports converters for session attributes, such as Java Serialization or Jackson-based converters. Converter changes must stay compatible with active sessions. Cleaning up expired documents does not fix deserialization failures on older active sessions.
 
-Khi chọn MongoDB, hãy kiểm tra phiên bản module `spring-session-data-mongodb`, chính sách cleanup, index collection và cách event được phát trong đúng phiên bản.
+When choosing MongoDB, check your `spring-session-data-mongodb` (or extension) version, cleanup policy, collection indexes, and how events are emitted in that exact release.
 
-## 9. Hazelcast: TTL trên entry của IMap
+## 9. Hazelcast: TTL on IMap entries
 
-`HazelcastIndexedSessionRepository` lưu session trong distributed `IMap`. Hazelcast hỗ trợ TTL cho entry; repository cập nhật entry cùng thời hạn phù hợp khi session được lưu. Entry đã vượt thời hạn sẽ được Hazelcast loại bỏ theo cơ chế của map.
+`HazelcastIndexedSessionRepository` stores sessions in a distributed `IMap`. Hazelcast supports per-entry TTL; the repository updates entries with the appropriate lifetime when sessions are saved. Entries past their lifetime are evicted by Hazelcast according to the map's mechanism.
 
-Điều này khác với JDBC, nơi cleanup là một truy vấn database định kỳ, và khác với Redis indexed, nơi keyspace notifications cùng expiration bucket hỗ trợ event.
+This differs from JDBC, where cleanup is a periodic database query, and from indexed Redis, where keyspace notifications plus expiration buckets support events.
 
-Nếu dùng `MapStore` để persistence cho Hazelcast map, cần kiểm tra hành vi reload. Việc tải lại entry từ MapStore có thể kích hoạt listener tạo session lần nữa; nếu TTL mặc định của map được áp dụng khi reload, session có thể mất TTL gốc. Đây là điểm cần kiểm thử trước khi dùng MapStore cho dữ liệu session.
+If using `MapStore` for Hazelcast map persistence, check reload behavior. Reloading an entry from `MapStore` can trigger session-created listeners again; if the map's default TTL is applied on reload, sessions could lose their original TTL. Verify this behavior before using `MapStore` for session data.
 
-Hazelcast repository cũng có `SaveMode` và `FlushMode`. Vì vậy, ngoài TTL của IMap, cần chọn cách theo dõi thay đổi và ghi dữ liệu phù hợp với mức tải của cụm.
+The Hazelcast repository also supports `SaveMode` and `FlushMode`. Thus, beyond `IMap` TTL, select change-tracking and write modes matching your cluster's load.
 
-## 10. SaveMode: chọn thuộc tính nào được ghi?
+## 10. SaveMode: choosing which attributes get written
 
-`SaveMode` điều khiển cách repository theo dõi thuộc tính session cần lưu. Các chế độ thường gặp:
+`SaveMode` controls how the repository tracks session attributes that need persisting. Common modes:
 
-| Chế độ | Hành vi | Tác động |
+| Mode | Behavior | Impact |
 |---|---|---|
-| `ON_SET_ATTRIBUTE` | Chỉ lưu thuộc tính được thay đổi qua `setAttribute` hoặc thao tác thay đổi được repository nhận biết | Ít ghi hơn, giảm nguy cơ ghi đè thuộc tính không liên quan |
-| `ON_GET_ATTRIBUTE` | Như `ON_SET_ATTRIBUTE` và thêm thuộc tính đã được đọc qua `getAttribute` | Hữu ích khi lấy object rồi sửa trực tiếp, nhưng có thể ghi lại thuộc tính chỉ đọc |
-| `ALWAYS` | Lưu tất cả thuộc tính của session khi lưu session | Dễ bảo đảm mọi thuộc tính được ghi, nhưng tăng I/O và nguy cơ ghi đè khi request đồng thời |
+| `ON_SET_ATTRIBUTE` | Saves only attributes modified via `setAttribute` or mutations recognized by the repository | Fewer writes, reduces risk of overwriting unrelated attributes |
+| `ON_GET_ATTRIBUTE` | Like `ON_SET_ATTRIBUTE`, plus attributes read via `getAttribute` | Useful when retrieving an object and mutating it in place, though it may rewrite read-only attributes |
+| `ALWAYS` | Saves all session attributes whenever saving the session | Easy to guarantee all attributes are written, but increases I/O and overwrite risks during concurrent requests |
 
-Mặc định phổ biến của Redis, JDBC và Hazelcast là `ON_SET_ATTRIBUTE`. Chế độ này phù hợp với cách cập nhật session rõ ràng:
+The common default for Redis, JDBC, and Hazelcast is `ON_SET_ATTRIBUTE`. This mode fits explicit session updates well:
 
 ```java
 CartState cart = (CartState) session.getAttribute("cart");
@@ -160,59 +160,59 @@ CartState updated = cart.add(productId);
 session.setAttribute("cart", updated);
 ```
 
-Nếu ứng dụng lấy một object mutable rồi thay đổi trực tiếp mà không gọi `setAttribute`:
+If the application fetches a mutable object and mutates it directly without calling `setAttribute`:
 
 ```java
 CartState cart = (CartState) session.getAttribute("cart");
-cart.add(productId); // Không gọi session.setAttribute("cart", cart)
+cart.add(productId); // Does not call session.setAttribute("cart", cart)
 ```
 
-thì `ON_SET_ATTRIBUTE` có thể không nhận biết thuộc tính cần ghi. Có thể dùng object immutable và gọi lại `setAttribute`, hoặc cân nhắc `ON_GET_ATTRIBUTE` nếu mô hình code phụ thuộc vào mutable object. `ALWAYS` là lựa chọn tốn ghi hơn và không nên dùng như cách chữa mọi vấn đề serialization.
+then `ON_SET_ATTRIBUTE` may fail to detect that the attribute needs saving. Use immutable objects and call `setAttribute` again, or consider `ON_GET_ATTRIBUTE` if code relies on mutable objects. `ALWAYS` incurs higher write cost and should not be used as a blanket fix for serialization issues.
 
-## 11. FlushMode: ghi khi lưu hay ghi ngay?
+## 11. FlushMode: write on save or write immediately?
 
-`FlushMode` điều khiển thời điểm thay đổi session được đẩy xuống kho lưu trữ:
+`FlushMode` controls when session changes are pushed to the backing store:
 
-| Chế độ | Hành vi | Ưu điểm | Đánh đổi |
+| Mode | Behavior | Advantages | Trade-offs |
 |---|---|---|---|
-| `ON_SAVE` | Ghi khi `SessionRepository.save(session)` được gọi; trong web request thường gần lúc response được commit | Gom thay đổi và giảm số lần truy cập store | Request khác có thể chưa thấy thay đổi cho đến lúc save |
-| `IMMEDIATE` | Ghi thay đổi xuống store sớm nhất có thể, ví dụ khi tạo session hoặc set thuộc tính | Dữ liệu được chia sẻ sớm hơn giữa các request | Tăng số lần ghi và chi phí I/O; có thể ghi nhiều trạng thái trung gian |
+| `ON_SAVE` | Writes when `SessionRepository.save(session)` is invoked; in web requests, typically near response commit | Batches changes and reduces store round-trips | Other requests may not see updates until save occurs |
+| `IMMEDIATE` | Writes changes to the store as soon as possible, e.g., upon session creation or attribute set | Data becomes visible earlier across requests | Increases write count and I/O cost; may persist intermediate states |
 
-`ON_SAVE` là mặc định phổ biến của Redis, JDBC và Hazelcast. Với request thông thường, repository filter lưu session ở cuối vòng đời request trước khi response được commit.
+`ON_SAVE` is the common default for Redis, JDBC, and Hazelcast. In standard requests, the repository filter saves the session at the end of the request lifecycle before committing the response.
 
-`IMMEDIATE` có thể hữu ích khi một luồng cần thấy thay đổi sớm trong kho session, nhưng nó không biến nhiều thao tác set attribute thành một transaction nghiệp vụ nguyên tử. Một request có thể ghi một phần thay đổi rồi gặp lỗi ở bước tiếp theo.
+`IMMEDIATE` can help when a flow needs changes visible early in the session store, but it does not turn multiple attribute updates into an atomic business transaction. A request could persist partial updates and then fail on a later step.
 
-## 12. SaveMode và FlushMode phối hợp với nhau
+## 12. How SaveMode and FlushMode work together
 
-Hai chế độ giải quyết hai câu hỏi khác nhau:
+The two modes answer different questions:
 
-- `SaveMode` trả lời: thuộc tính nào được xem là cần lưu?
-- `FlushMode` trả lời: khi nào các thay đổi đó được ghi xuống store?
+- `SaveMode` answers: which attributes are considered dirty and need saving?
+- `FlushMode` answers: when are those changes written to the store?
 
-Ví dụ, `ON_SET_ATTRIBUTE` kết hợp `ON_SAVE` có nghĩa repository theo dõi thuộc tính được thay đổi tường minh và ghi các thay đổi đó khi session được save.
+For example, `ON_SET_ATTRIBUTE` combined with `ON_SAVE` means the repository tracks explicitly modified attributes and writes those changes when the session is saved.
 
-`ALWAYS` kết hợp `IMMEDIATE` có thể tạo nhiều thao tác ghi hơn đáng kể: mọi thuộc tính có thể được lưu lại, và các thay đổi được đẩy xuống store sớm. Cấu hình này có thể làm tăng tải Redis/database và tăng nguy cơ request song song ghi đè dữ liệu mà request khác vừa cập nhật.
+`ALWAYS` combined with `IMMEDIATE` can generate substantially more writes: every attribute may be rewritten, and updates are pushed to the store eagerly. This configuration can spike Redis/database load and heighten the risk of parallel requests overwriting updates just written by another request.
 
-Một lựa chọn thực tế thường là bắt đầu với mặc định, sau đó chỉ thay đổi khi có trường hợp cụ thể đã được tái hiện bằng test và đo lường.
+A practical approach is starting with the defaults and changing them only for specific cases reproduced by tests and backed by measurements.
 
-## 13. Chính sách ghi và request đồng thời
+## 13. Write policies and concurrent requests
 
-Hai request có thể cùng đọc một session ở hai instance khác nhau. Mỗi request có một bản session trong bộ nhớ riêng. Khi cả hai ghi về kho, thứ tự hoàn tất có thể khác thứ tự bắt đầu.
+Two requests can read the same session on two different instances. Each request holds its own in-memory session copy. When both write back to the store, completion order may differ from start order.
 
-Ví dụ:
-1. Request A đọc thuộc tính `cart` với hai sản phẩm.
-2. Request B cũng đọc cùng giá trị.
-3. A thêm sản phẩm X và ghi session.
-4. B thêm sản phẩm Y dựa trên bản cũ rồi ghi session.
-5. Nếu B ghi sau và lưu toàn bộ thuộc tính cũ, cập nhật X có thể bị mất.
+Example:
+1. Request A reads attribute `cart` with two items.
+2. Request B also reads the same value.
+3. A adds item X and writes the session.
+4. B adds item Y based on its stale copy and writes the session.
+5. If B writes later and saves all old attributes, update X can be lost.
 
-`ON_SET_ATTRIBUTE` giúp giảm ghi đè những thuộc tính không thay đổi trong request. `ALWAYS` có thể tăng nguy cơ ghi lại dữ liệu cũ. Tuy nhiên, ngay cả khi chỉ lưu delta, hai request cùng sửa một thuộc tính vẫn có thể xung đột.
+`ON_SET_ATTRIBUTE` helps avoid overwriting attributes untouched by a request. `ALWAYS` increases the risk of overwriting with stale data. However, even when saving only deltas, two requests modifying the same attribute can still conflict.
 
-`SaveMode` và `FlushMode` không phải distributed lock, optimistic locking hay transaction serializable. Với số dư, tồn kho, trạng thái thanh toán hoặc giỏ hàng có nhiều cập nhật đồng thời, hãy lưu dữ liệu trong repository nghiệp vụ và dùng transaction/locking phù hợp. Session chỉ nên giữ ngữ cảnh tạm thời hoặc ID tham chiếu.
+`SaveMode` and `FlushMode` are not distributed locks, optimistic locking, or serializable transactions. For balances, inventory, payment state, or heavily contended carts, store data in a business repository using appropriate transactions/locking. Sessions should only hold transient context or reference IDs.
 
-## 14. Cấu hình SaveMode, FlushMode và cleanup
+## 14. Configuring SaveMode, FlushMode, and cleanup
 
-Với Redis indexed, cấu hình annotation có thể chỉ định cả ba:
+With indexed Redis, annotation configuration can specify all three:
 
 ```java
 @Configuration(proxyBeanMethods = false)
@@ -226,7 +226,7 @@ class RedisSessionConfiguration {
 }
 ```
 
-Với JDBC:
+With JDBC:
 
 ```java
 @Configuration(proxyBeanMethods = false)
@@ -240,7 +240,7 @@ class JdbcSessionConfiguration {
 }
 ```
 
-Nếu dùng Spring Boot auto-configuration, các thuộc tính thường có dạng:
+When using Spring Boot auto-configuration, properties typically take the form:
 
 ```yaml
 spring:
@@ -251,109 +251,108 @@ spring:
       flush-mode: on-save
 ```
 
-Với Redis, prefix và thuộc tính repository phụ thuộc phiên bản Spring Boot; các dòng Boot mới có thể dùng `spring.session.data.redis.*`, trong khi các dòng trước đó dùng prefix khác. Hãy kiểm tra configuration metadata của phiên bản đang chạy. `cleanup-cron` chỉ áp dụng cho Redis indexed repository ở các phiên bản Boot mô tả rõ điều kiện đó.
+With Redis, prefixes and repository properties depend on the Spring Boot version; newer Boot lines may use `spring.session.data.redis.*`, whereas earlier lines used different prefixes. Check configuration metadata for your running version. `cleanup-cron` applies only to the indexed Redis repository in Boot versions that explicitly document that condition.
 
-Không phải repository nào cũng cung cấp cùng một tập tùy chọn. Mongo converter và cleanup có cấu hình riêng; Map repository yêu cầu ứng dụng tự quản lý expiration; không nên áp các thuộc tính Redis/JDBC cho chúng.
+Not every repository exposes the same set of options. Mongo converters and cleanup have their own configuration; Map repositories require applications to manage expiration themselves; do not apply Redis/JDBC properties to them.
 
-## 15. Lịch cleanup trong hệ thống nhiều instance
+## 15. Cleanup scheduling in multi-instance systems
 
-Với Redis indexed, JDBC và Mongo repository, cleanup task thường được đăng ký trong ApplicationContext của ứng dụng. Khi triển khai nhiều replica, mỗi instance có thể có lịch cleanup riêng. Không mặc định rằng chỉ một node trong cụm thực hiện cleanup.
+With indexed Redis, JDBC, and Mongo repositories, the cleanup task is typically registered inside the application's `ApplicationContext`. When deploying multiple replicas, each instance may run its own cleanup schedule. Never assume only a single node in the cluster performs cleanup.
 
-Tác động có thể gồm:
-- Nhiều node cùng quét các session hết hạn.
-- Tăng query hoặc Redis command khi scale out.
-- Tác vụ cleanup cạnh tranh tài nguyên với request thông thường.
-- Event hoặc callback có thể được phát theo phạm vi repository và node, không mặc nhiên là một thông báo broadcast đúng một lần.
+Potential impacts include:
+- Multiple nodes scanning expired sessions simultaneously.
+- Increased queries or Redis commands when scaling out.
+- Cleanup tasks competing for resources with normal request traffic.
+- Events or callbacks being emitted per repository/node scope rather than automatically acting as an exactly-once cluster broadcast.
 
-Repository cần xử lý an toàn khi nhiều node cùng quan sát một session hết hạn. Listener nghiệp vụ vẫn nên idempotent vì event có thể đến trễ hoặc được nhiều subscriber nhận tùy cơ chế store.
+Repositories must safely handle multiple nodes observing the same expired session. Business listeners should still remain idempotent because events may arrive late or be delivered to multiple subscribers depending on the store's mechanism.
 
-Nếu một side effect phải được thực hiện đúng một lần, chẳng hạn phát hóa đơn hoặc gửi thông báo tài chính, không dùng cleanup event của session làm cơ chế đảm bảo. Dùng outbox, message broker, unique key hoặc idempotency key trong nghiệp vụ.
+If a side effect must execute exactly once, such as issuing an invoice or sending a financial alert, never rely on session cleanup events as the guarantee. Use an outbox, message broker, unique key, or business idempotency key.
 
-## 16. Chọn chính sách theo loại ứng dụng
+## 16. Choosing policies by application type
 
-| Nhu cầu | Hướng lựa chọn ban đầu |
+| Need | Initial selection direction |
 |---|---|
-| Ứng dụng nhỏ, kiểm thử hoặc demo | `MapSessionRepository` và cleanup tự quản lý nếu cần |
-| Nhiều instance, truy cập theo session ID, muốn TTL tự động | Redis repository cơ bản |
-| Cần tìm session theo principal và xử lý event hết hạn | Redis indexed, cấu hình keyspace notifications và cleanup |
-| Đã vận hành relational database tốt, cần SQL/migration | JDBC indexed và cleanup query có index phù hợp |
-| Hạ tầng dùng MongoDB và cần repository indexed | Mongo indexed, converter và cleanup được kiểm thử |
-| Đã có Hazelcast cluster và cần session trong IMap | Hazelcast indexed với TTL entry và chính sách MapStore rõ ràng |
+| Small app, testing, or demo | `MapSessionRepository` with self-managed cleanup if needed |
+| Multiple instances, lookup by session ID, automatic TTL desired | Basic Redis repository |
+| Need principal lookups and expiration event handling | Indexed Redis with configured keyspace notifications and cleanup |
+| Well-operated relational database, SQL/migrations preferred | Indexed JDBC with properly indexed cleanup queries |
+| MongoDB infrastructure needing an indexed repository | Indexed Mongo with tested converters and cleanup |
+| Existing Hazelcast cluster needing sessions in IMap | Indexed Hazelcast with entry TTL and clear MapStore policy |
 
-Đừng chọn repository chỉ dựa trên việc nó có cleanup tự động. Hãy xét thêm:
-- Số lượng session và kích thước thuộc tính.
-- Tần suất đọc/ghi.
-- Khả năng tìm session theo principal.
-- Yêu cầu session events.
-- Tải cleanup lên datastore.
-- Tính sẵn sàng, backup và failover.
-- Khả năng tương thích serializer khi rolling deployment.
-- Mức độ cần cập nhật session ngay trong request.
+Do not choose a repository solely because it has automatic cleanup. Also weigh:
+- Session volume and attribute sizes.
+- Read/write frequency.
+- Principal lookup needs.
+- Session event requirements.
+- Cleanup load on the datastore.
+- Availability, backups, and failover.
+- Serializer compatibility during rolling deployments.
+- How urgently session updates must appear within or across requests.
 
-## 17. Kiểm thử thời hạn, cleanup và chính sách ghi
+## 17. Testing expiration, cleanup, and write policies
 
-Một bộ kiểm thử tốt cần tách ba nhóm.
+A solid test suite separates three groups.
 
-**Kiểm thử thời hạn**
-1. Tạo session với timeout ngắn.
-2. Đọc lại trước thời điểm hết hạn và xác nhận còn hợp lệ.
-3. Không truy cập cho đến sau timeout.
-4. Gọi `findById` và xác nhận repository không trả session đã hết hạn.
-5. Xác nhận cookie còn ở client không làm session được khôi phục.
+**Testing expiration**
+1. Create a session with a short timeout.
+2. Read it before expiration and confirm it remains valid.
+3. Leave it idle past the timeout.
+4. Call `findById` and confirm the repository does not return the expired session.
+5. Confirm a lingering client cookie does not revive the session.
 
-**Kiểm thử cleanup**
-1. Tạo nhiều session với thời hạn khác nhau.
-2. Chờ cleanup task hoặc TTL của datastore hoạt động.
-3. Kiểm tra bản ghi hết hạn được dọn theo cơ chế repository.
-4. Xác nhận session chưa hết hạn không bị xóa.
-5. Với Redis indexed, kiểm tra keyspace notifications và event.
-6. Với JDBC/Mongo, kiểm tra query cleanup và index phù hợp.
-7. Với Map, xác nhận tác vụ cleanup do ứng dụng tự quản lý thực sự chạy.
+**Testing cleanup**
+1. Create multiple sessions with different lifetimes.
+2. Wait for the cleanup task or datastore TTL to run.
+3. Verify expired records are purged according to the repository's mechanism.
+4. Confirm non-expired sessions are not deleted.
+5. For indexed Redis, test keyspace notifications and events.
+6. For JDBC/Mongo, inspect cleanup queries and matching indexes.
+7. For Map, confirm the application-managed cleanup task actually executes.
 
-**Kiểm thử chính sách ghi**
-1. Cập nhật thuộc tính bằng `setAttribute` và xác nhận dữ liệu được lưu.
-2. Đọc object mutable rồi thay đổi tại chỗ; kiểm tra khác biệt giữa `ON_SET_ATTRIBUTE` và `ON_GET_ATTRIBUTE`.
-3. So sánh số lần ghi giữa `ON_SAVE` và `IMMEDIATE` bằng metric hoặc spy phù hợp.
-4. Gửi hai request đồng thời cập nhật hai thuộc tính khác nhau.
-5. Gửi hai request đồng thời cập nhật cùng thuộc tính và xác nhận ứng dụng có chính sách xung đột rõ ràng.
-6. Chạy test trên repository thật hoặc Testcontainers; mock không mô phỏng đầy đủ TTL, transaction và cleanup của datastore.
+**Testing write policies**
+1. Update an attribute via `setAttribute` and confirm it persists.
+2. Read a mutable object and mutate it in place; verify the difference between `ON_SET_ATTRIBUTE` and `ON_GET_ATTRIBUTE`.
+3. Compare write counts between `ON_SAVE` and `IMMEDIATE` using metrics or an appropriate spy.
+4. Send two concurrent requests updating different attributes.
+5. Send two concurrent requests updating the same attribute and verify the application has a clear conflict policy.
+6. Run tests against a real repository or Testcontainers; mocks do not faithfully simulate datastore TTL, transactions, and cleanup.
 
-Không dùng `Thread.sleep` cố định sát ranh giới expiration nếu có thể dùng Awaitility hoặc polling có timeout. Test phải báo rõ khi cleanup/event không xuất hiện trong khoảng thời gian mong đợi.
+Avoid fixed `Thread.sleep` calls right on expiration boundaries when Awaitility or bounded polling can be used. Tests should fail clearly if cleanup/events do not appear within the expected window.
 
-## 18. Quan sát và xử lý sự cố
+## 18. Observability and troubleshooting
 
-Các chỉ số nên theo dõi:
-- Số session đang hoạt động và kích thước trung bình.
-- Số session hết hạn theo thời gian.
-- Thời gian chạy cleanup và số bản ghi bị xóa.
-- Redis command rate, TTL key và độ trễ keyspace notification.
-- JDBC query latency, số hàng cleanup, lock wait và connection pool.
-- Mongo cleanup duration, query plan và index usage.
-- Hazelcast map size, eviction/expiration count và MapStore reload.
-- Số lỗi serialize/deserialize khi đọc session.
-- Số lỗi listener và thời gian xử lý event.
+Metrics to track:
+- Active session count and average session size.
+- Session expiration count over time.
+- Cleanup execution duration and deleted record counts.
+- Redis command rate, key TTLs, and keyspace notification latency.
+- JDBC query latency, cleaned-up row counts, lock waits, and connection pools.
+- Mongo cleanup duration, query plans, and index usage.
+- Hazelcast map size, eviction/expiration counts, and MapStore reloads.
+- Serialization/deserialization errors when reading sessions.
+- Listener errors and event processing duration.
 
-Khi người dùng bị đăng xuất sớm, kiểm tra timeout, thời điểm truy cập cuối, cấu hình session của các instance và clock synchronization. Khi dữ liệu cũ tồn tại lâu, kiểm tra cleanup task, keyspace notifications hoặc query cleanup. Khi thuộc tính bị mất, kiểm tra SaveMode, FlushMode và các request đồng thời.
+When users are logged out early, check timeout settings, last accessed timestamps, session configurations across instances, and clock synchronization. When stale data lingers, check cleanup tasks, keyspace notifications, or cleanup queries. When attributes disappear, check `SaveMode`, `FlushMode`, and concurrent requests.
 
-Không tăng tần suất cleanup để chữa lỗi timeout; không chuyển sang `ALWAYS` chỉ để chữa lỗi mutable object mà chưa hiểu tác động ghi đè; không chuyển sang `IMMEDIATE` chỉ vì muốn request khác thấy dữ liệu sớm hơn mà không đánh giá chi phí I/O và tính nhất quán.
+Do not increase cleanup frequency to fix timeout bugs; do not switch to `ALWAYS` just to paper over mutable object bugs without understanding overwrite risks; do not switch to `IMMEDIATE` just to make data visible earlier to other requests without evaluating I/O cost and consistency.
 
-## 19. Quy trình lựa chọn an toàn
+## 19. Safe selection workflow
 
-Trước khi thay repository hoặc chính sách ghi:
+Before changing repositories or write policies:
 
-1. Xác định loại repository và phiên bản Spring Session đang chạy.
-2. Ghi rõ timeout nghiệp vụ và thời điểm session phải bị từ chối.
-3. Xác định yêu cầu dọn vật lý và event; không đánh đồng chúng với timeout.
-4. Chọn SaveMode theo cách code cập nhật thuộc tính.
-5. Chọn FlushMode theo yêu cầu độ trễ và chi phí ghi.
-6. Kiểm thử request đồng thời, đặc biệt khi cùng sửa một thuộc tính.
-7. Kiểm thử cleanup trên datastore thật.
-8. Đồng bộ cấu hình giữa mọi instance.
-9. Theo dõi metric sau triển khai và có phương án quay lại cấu hình cũ.
+1. Identify the repository type and running Spring Session version.
+2. Document business timeouts and when sessions must be rejected.
+3. Define physical cleanup and event requirements; do not equate them with timeout.
+4. Choose `SaveMode` matching how application code mutates attributes.
+5. Choose `FlushMode` matching latency and write-cost requirements.
+6. Test concurrent requests, especially when modifying the same attribute.
+7. Test cleanup against a real datastore.
+8. Synchronize configuration across all instances.
+9. Monitor post-deployment metrics and keep a rollback path to the prior configuration.
 
-## 20. Kết luận lựa chọn
+## 20. Selection conclusion
 
-Thời hạn xác định khi session không còn hợp lệ; cleanup xác định khi dữ liệu hết hạn được thu hồi khỏi kho; SaveMode và FlushMode xác định phạm vi và thời điểm ghi thay đổi. Redis, JDBC, MongoDB, Hazelcast và Map triển khai các lớp này theo những cơ chế khác nhau, vì vậy không có một cấu hình cron hay chính sách ghi áp dụng giống nhau cho mọi repository.
+Expiration determines when a session becomes invalid; cleanup determines when expired data is reclaimed from the store; `SaveMode` and `FlushMode` determine the scope and timing of persisted updates. Redis, JDBC, MongoDB, Hazelcast, and Map implement these layers using distinct mechanisms, so no single cron schedule or write policy fits every repository alike.
 
-Hãy bắt đầu từ mặc định `ON_SET_ATTRIBUTE` kết hợp `ON_SAVE` khi repository hỗ trợ, đặt timeout rõ ràng và dùng cleanup theo cơ chế store. Chỉ thay đổi chính sách sau khi có test tái hiện vấn đề và metric chứng minh lợi ích. Với dữ liệu nghiệp vụ cần tính nhất quán cao, dùng transaction và cơ chế đồng bộ chuyên biệt; session repository không phải hệ thống khóa phân tán hay cơ sở dữ liệu nghiệp vụ.
-
+Start with the defaults—`ON_SET_ATTRIBUTE` paired with `ON_SAVE` when supported by the repository—set explicit timeouts, and rely on the store's native cleanup mechanism. Change policies only after reproducing a concrete issue in tests and verifying improvements with metrics. For business data needing strong consistency, use dedicated transactions and synchronization mechanisms; a session repository is neither a distributed lock manager nor a transactional business database.

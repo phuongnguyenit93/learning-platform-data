@@ -1,21 +1,21 @@
-# addFilters=false và lý do có thể làm kiểm thử phân quyền đạt sai
+# addFilters=false and Why It Can Cause Authorization Tests to Pass Falsely
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Trong mô-đun **SPRING_SECURITY_TESTING**, người học kiểm chứng xác thực, phân quyền và bảo vệ HTTP bằng `spring-security-test` trên ứng dụng Servlet và Reactive. Bài này tập trung vào **Spring MVC với MockMvc** và tùy chọn `@AutoConfigureMockMvc(addFilters = false)`: hiểu nó thay đổi pipeline kiểm thử ra sao và vì sao một bộ test có thể xanh dù các quy tắc truy cập HTTP không hề được thực thi.
+In the **SPRING_SECURITY_TESTING** module, learners verify authentication, authorization, and HTTP protection using `spring-security-test` on Servlet and Reactive applications. This lesson focuses on **Spring MVC with MockMvc** and the `@AutoConfigureMockMvc(addFilters = false)` option: understanding how it alters the test pipeline and why a test suite can turn green even though HTTP access rules were never enforced.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích `addFilters` quyết định việc đăng ký servlet filters từ application context vào MockMvc.
-2. Phân biệt việc bean `SecurityFilterChain` tồn tại với việc security filters thực sự chạy trên request.
-3. Nhận biết một test chỉ kiểm tra controller có thể trả 200 dù người dùng không có quyền.
-4. Viết bộ ca kiểm thử có cả 401, 403 và 200 để xác minh filter chain.
-5. Biết trường hợp nào method security vẫn có thể hoạt động dù servlet filters bị tắt.
-6. Chọn cách cấu hình phù hợp thay vì tắt toàn bộ filters để né lỗi test context.
+1. Explain how `addFilters` controls registering servlet filters from the application context into MockMvc.
+2. Distinguish the existence of a `SecurityFilterChain` bean from security filters actually executing on requests.
+3. Recognize that a controller-only test can return 200 even when the user lacks permissions.
+4. Write a test suite covering 401, 403, and 200 to verify the filter chain.
+5. Know when method security can still run even if servlet filters are disabled.
+6. Choose proper configuration fixes instead of disabling all filters to bypass test context errors.
 
-## 1. addFilters có tác dụng gì?
+## 1. What Does addFilters Do?
 
-Khi dùng Spring Boot Test:
+When using Spring Boot Test:
 
 ~~~java
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.MOCK)
@@ -26,37 +26,37 @@ class ArticleSecurityTest {
 }
 ~~~
 
-`@AutoConfigureMockMvc` tạo `MockMvc` dựa trên web application context. Thuộc tính `addFilters` quyết định những servlet `Filter` đã đăng ký trong application context có được đưa vào pipeline MockMvc hay không. Giá trị mặc định là `true`.
+`@AutoConfigureMockMvc` creates `MockMvc` based on the web application context. The `addFilters` attribute determines whether servlet `Filter`s registered in the application context are added to the MockMvc pipeline. The default value is `true`.
 
-Khi viết:
+When you write:
 
 ~~~java
 @AutoConfigureMockMvc(addFilters = false)
 ~~~
 
-MockMvc do Boot cấu hình sẽ **không đăng ký các filters lấy từ application context**. Điều này bao gồm Spring Security filter chain và các servlet filters khác được đăng ký ở context đó, không chỉ riêng một filter bảo mật.
+Boot-configured MockMvc will **not register filters obtained from the application context**. This includes the Spring Security filter chain as well as other servlet filters registered in that context, not just a single security filter.
 
-Hệ quả quan trọng: `SecurityFilterChain` bean vẫn có thể tồn tại, `FilterChainProxy` vẫn có thể được tạo, cấu hình vẫn có thể được nạp vào Spring context, nhưng MockMvc không gọi các filters đó khi thực hiện request. Vì thế, sự tồn tại của bean không chứng minh request đã đi qua filter.
+An important consequence: the `SecurityFilterChain` bean may still exist, `FilterChainProxy` may still be created, and configuration may still be loaded in the Spring context, yet MockMvc does not invoke those filters when executing requests. Therefore, the existence of the bean does not prove that requests passed through the filter.
 
 ~~~mermaid
 flowchart TB
     A["@SpringBootTest + WebEnvironment.MOCK"] --> B["ApplicationContext"]
     B --> C["SecurityFilterChain / FilterChainProxy"]
-    B --> D["Các servlet Filter khác"]
+    B --> D["Other servlet Filters"]
     E["@AutoConfigureMockMvc(addFilters=true)"] --> F["MockMvc"]
     C --> F
     D --> F
-    G["@AutoConfigureMockMvc(addFilters=false)"] --> H["MockMvc không đăng ký<br/>filters từ context"]
+    G["@AutoConfigureMockMvc(addFilters=false)"] --> H["MockMvc does not register<br/>filters from context"]
     H --> I["DispatcherServlet / Controller"]
-    F --> J["Request đi qua filter chain"]
+    F --> J["Request passes through filter chain"]
     J --> I
 ~~~
 
-`addFilters = false` không xóa bean khỏi Spring context và cũng không sửa policy trong `HttpSecurity`. Nó thay đổi **đường đi của request trong MockMvc**.
+`addFilters = false` does not remove beans from the Spring context and does not alter policies in `HttpSecurity`. It changes **the request path inside MockMvc**.
 
-## 2. Vì sao test phân quyền có thể xanh sai?
+## 2. Why Can Authorization Tests Pass Falsely?
 
-Giả sử ứng dụng có endpoint `GET /api/admin` chỉ dành cho role `ADMIN`:
+Suppose the application has an endpoint `GET /api/admin` restricted to role `ADMIN`:
 
 ~~~java
 @Configuration
@@ -86,17 +86,17 @@ class AdminController {
 }
 ~~~
 
-Khi request chạy qua Spring Security:
+When a request passes through Spring Security:
 
-- Người dùng ẩn danh phải bị yêu cầu xác thực: HTTP Basic trong ví dụ trả 401.
-- Người dùng đã xác thực nhưng chỉ có `ROLE_VIEWER` phải bị từ chối: 403.
-- Người dùng có `ROLE_ADMIN` được phép: 200.
+- Anonymous users must be challenged to authenticate: HTTP Basic in the example returns 401.
+- Authenticated users who only have `ROLE_VIEWER` must be denied: 403.
+- Users with `ROLE_ADMIN` are allowed: 200.
 
-Nếu filters bị tắt, request có thể đi từ MockMvc vào `DispatcherServlet` rồi tới controller mà không qua `AuthorizationFilter`. Controller trả về `"admin data"`, nên một test chỉ kiểm tra response 200 của controller vẫn xanh.
+If filters are disabled, requests can go from MockMvc into `DispatcherServlet` and straight to the controller without passing through `AuthorizationFilter`. The controller returns `"admin data"`, so a test checking only the controller's 200 response still passes green.
 
-Đây là một **false green**: test chứng minh controller hoạt động, nhưng người viết có thể hiểu nhầm rằng authorization đã được xác minh.
+This is a **false green**: the test proves the controller works, yet the author might mistakenly assume authorization was verified.
 
-Ví dụ test dễ tạo cảm giác an toàn nhưng thực tế bỏ qua policy:
+Example of a test that creates a false sense of security while bypassing policy:
 
 ~~~java
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.MOCK)
@@ -122,11 +122,11 @@ class MisleadingAdminTest {
 }
 ~~~
 
-Test này sẽ nhận 200 khi controller hoạt động. Nhưng vì filters không chạy, kết quả tương tự có thể xảy ra với `VIEWER` hoặc request ẩn danh. Nó không chứng minh `hasRole("ADMIN")` được thực thi.
+This test receives 200 because the controller runs. Yet because filters do not run, the exact same result happens for `VIEWER` or anonymous requests. It does not prove `hasRole("ADMIN")` is enforced.
 
-Các import cần có cho ví dụ này gồm JUnit `@Test`, `@Autowired`, `SpringBootTest`, `AutoConfigureMockMvc`, `WithMockUser`, `MockMvc` và static imports `get`, `status`. Test `viewerAlsoReachesTheController` là phép thử chẩn đoán để nhìn thấy lỗi cấu hình; không giữ assertion 200 này như một kỳ vọng bảo mật hợp lệ.
+Required imports for this example include JUnit `@Test`, `@Autowired`, `SpringBootTest`, `AutoConfigureMockMvc`, `WithMockUser`, `MockMvc`, and static imports `get`, `status`. The `viewerAlsoReachesTheController` test is a diagnostic check to expose the misconfiguration; do not keep that 200 assertion as a valid security expectation.
 
-Nếu bổ sung ca âm:
+If you add a negative case:
 
 ~~~java
 @Test
@@ -137,39 +137,39 @@ void viewerMustBeForbidden() throws Exception {
 }
 ~~~
 
-ca này sẽ thất bại với cấu hình `addFilters = false` vì controller vẫn trả 200. Ca âm là phép thử quan trọng để phát hiện việc thiếu filter.
+this case fails under `addFilters = false` because the controller still returns 200. Negative cases are critical checks for detecting missing filters.
 
-## 3. @WithMockUser không tự thay thế security filters
+## 3. @WithMockUser Does Not Replace Security Filters
 
-`@WithMockUser` giúp Spring Security Test tạo một `Authentication` giả lập trong `SecurityContext` dành cho test. Nó rất hữu ích để kiểm tra authorization, nhưng cần hiểu đúng phạm vi:
+`@WithMockUser` lets Spring Security Test create a mocked `Authentication` in `SecurityContext` for the test. It is very useful for testing authorization, but its scope must be understood accurately:
 
-- Annotation tạo danh tính/authority cho test.
-- Nó không tự đăng ký `SecurityFilterChain` vào MockMvc.
-- Nó không khiến `AuthorizationFilter` chạy nếu servlet filter chain đã bị bỏ qua.
-- Nó không kiểm tra username/password, password encoder hoặc user store.
+- The annotation creates an identity/authorities for the test.
+- It does not automatically register `SecurityFilterChain` in MockMvc.
+- It does not cause `AuthorizationFilter` to run if the servlet filter chain has been skipped.
+- It does not check username/password, password encoders, or the user store.
 
-Khi filters bị tắt, context giả lập có thể vẫn hiện diện trong thread của test và có thể được dùng bởi code đọc trực tiếp `SecurityContextHolder`. Method security qua Spring AOP proxy cũng có thể vẫn chạy nếu đã được bật và bean thật được gọi. Nhưng điều đó **không chứng minh URL authorization ở servlet filter layer** đã được kiểm tra.
+When filters are disabled, the mocked context may still reside on the test thread and be readable by code calling `SecurityContextHolder` directly. Method security via Spring AOP proxies can also still run if enabled and the real bean is invoked. Yet that **does not prove URL authorization at the servlet filter layer** was tested.
 
-Phân biệt các lớp:
+Distinguish the layers:
 
-| Lớp bảo mật | Cơ chế thực thi | Ảnh hưởng của addFilters=false |
+| Security layer | Execution mechanism | Effect of addFilters=false |
 | --- | --- | --- |
-| URL authorization (`requestMatchers`, `hasRole`) | Servlet security filters, thường gồm `AuthorizationFilter` | Bị bỏ qua nếu filter chain không được đăng ký |
-| Authentication qua HTTP Basic/form login/bearer token | Các authentication filters | Không chạy qua filter chain |
-| CSRF | `CsrfFilter` | Không kiểm tra ở filter layer |
-| Security headers | Các security filters liên quan | Không được thêm bởi những filters bị bỏ qua |
-| Method security (`@PreAuthorize`) | Method interceptor / Spring AOP proxy | Có thể vẫn chạy; không phụ thuộc servlet filter registration |
-| Business rule trong service | Code ứng dụng | Vẫn chạy nếu controller gọi service |
+| URL authorization (`requestMatchers`, `hasRole`) | Servlet security filters, typically including `AuthorizationFilter` | Skipped if the filter chain is not registered |
+| Authentication via HTTP Basic/form login/bearer token | Authentication filters | Does not run through the filter chain |
+| CSRF | `CsrfFilter` | Not checked at the filter layer |
+| Security headers | Relevant security filters | Not added by skipped filters |
+| Method security (`@PreAuthorize`) | Method interceptor / Spring AOP proxy | May still run; does not depend on servlet filter registration |
+| Business rules inside services | Application code | Still runs if the controller invokes the service |
 
-Do đó, không nên kết luận “addFilters=false vô hiệu hóa mọi bảo mật”. Nó bỏ qua các filters đăng ký trong MockMvc. Các lớp bảo mật chạy qua cơ chế khác, như method security, vẫn có thể hoạt động nếu cấu hình và proxy hiện diện.
+Therefore, do not conclude that "addFilters=false disables all security". It skips filters registered in MockMvc. Security layers running via other mechanisms, such as method security, can still operate if configured and proxied.
 
-## 4. Ví dụ kiểm thử đúng với filters được bật
+## 4. Proper Test Example with Filters Enabled
 
-Giữ nguyên `SecurityConfiguration` và `AdminController` ở mục 2. Dùng cấu hình:
+Keep `SecurityConfiguration` and `AdminController` from section 2. Use this configuration:
 
 ~~~java
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.MOCK)
-@AutoConfigureMockMvc // addFilters mặc định là true
+@AutoConfigureMockMvc // addFilters defaults to true
 class AdminSecurityTest {
     @Autowired
     MockMvc mockMvc;
@@ -197,19 +197,19 @@ class AdminSecurityTest {
 }
 ~~~
 
-Ba ca kiểm thử xác minh ba trạng thái khác nhau:
+Three test cases verify three distinct states:
 
-| Danh tính | Kết quả | Điều được chứng minh |
+| Identity | Result | What is proven |
 | --- | --- | --- |
-| Anonymous | 401 với HTTP Basic | Entry point từ chối request chưa xác thực |
-| `VIEWER` | 403 | Người dùng đã xác thực nhưng không đủ quyền |
-| `ADMIN` | 200 | Người dùng có quyền được truy cập |
+| Anonymous | 401 with HTTP Basic | Entry point rejects unauthenticated requests |
+| `VIEWER` | 403 | Authenticated user lacks sufficient permissions |
+| `ADMIN` | 200 | User with permission is granted access |
 
-Nếu dùng form login hoặc entry point tùy chỉnh, anonymous có thể nhận 302 hoặc một status khác theo contract ứng dụng. Hãy assert kết quả đúng với cấu hình thật.
+If using form login or a custom entry point, anonymous requests may receive 302 or another status per the application's contract. Assert results matching the real configuration.
 
-### Kiểm tra CSRF cùng filter chain
+### Testing CSRF Alongside the Filter Chain
 
-Nếu endpoint tạo dữ liệu là `POST` và CSRF đang bật:
+If a data-creation endpoint is a `POST` and CSRF is enabled:
 
 ~~~java
 @PostMapping("/api/admin/reports")
@@ -218,9 +218,9 @@ void createReport() {
 }
 ~~~
 
-Đoạn controller này cần import `PostMapping`, `ResponseStatus` và `HttpStatus` từ Spring MVC/Spring HTTP.
+This controller snippet requires importing `PostMapping`, `ResponseStatus`, and `HttpStatus` from Spring MVC/Spring HTTP.
 
-Các ca:
+Test cases:
 
 ~~~java
 @Test
@@ -238,39 +238,39 @@ void postWithCsrfIsAccepted() throws Exception {
 }
 ~~~
 
-Các test POST cần static imports `post`, `status` và `SecurityMockMvcRequestPostProcessors.csrf`.
+The POST tests need static imports `post`, `status`, and `SecurityMockMvcRequestPostProcessors.csrf`.
 
-Không có `CsrfFilter` thì cả hai request có thể tới controller và nhận 201. Điều này cho thấy `addFilters = false` ảnh hưởng nhiều hơn role authorization: nó còn bỏ qua CSRF và các servlet filters khác.
+Without `CsrfFilter`, both requests can reach the controller and receive 201. This shows `addFilters = false` affects more than role authorization: it also bypasses CSRF and other servlet filters.
 
-## 5. Những filter nào bị ảnh hưởng?
+## 5. Which Filters Are Affected?
 
-Thuộc tính `addFilters` áp dụng cho các servlet filters được tìm thấy trong application context khi Boot cấu hình MockMvc. Ví dụ:
+The `addFilters` attribute applies to servlet filters discovered in the application context when Boot configures MockMvc. For example:
 
-| Filter / nhóm filter | Vai trò | Điều gì mất đi khi không đăng ký? |
+| Filter / filter group | Role | What is lost when unregistered? |
 | --- | --- | --- |
-| Spring Security filter chain | Authentication, authorization, CSRF, security headers | Request không đi qua các kiểm tra bảo mật HTTP |
-| Custom authentication filter | Xử lý token hoặc header riêng | Token/header không được xử lý ở filter đó |
-| CORS filter | Kiểm tra CORS và phản hồi preflight | Kết quả không đại diện CORS policy của filter |
-| Character encoding filter | Chuẩn hóa encoding request/response | Encoding có thể khác ứng dụng thật |
-| Request logging / tracing filter | Ghi nhận hoặc gắn metadata cho request | Test không kiểm tra được hành vi filter đó |
-| Custom tenant / correlation filter | Thiết lập tenant hoặc request context | Controller có thể thiếu metadata mà production thường nhận |
+| Spring Security filter chain | Authentication, authorization, CSRF, security headers | Requests bypass HTTP security checks |
+| Custom authentication filter | Handles custom tokens or headers | Tokens/headers are not processed in that filter |
+| CORS filter | Checks CORS and handles preflight responses | Outcomes do not represent the filter's CORS policy |
+| Character encoding filter | Normalizes request/response encoding | Encoding may differ from the real application |
+| Request logging / tracing filter | Logs or attaches request metadata | Tests cannot verify that filter's behavior |
+| Custom tenant / correlation filter | Sets up tenant or request context | Controllers may lack metadata normally received in production |
 
-Không phải tất cả các thành phần web đều là servlet filters. Ví dụ `HandlerInterceptor` và MVC argument resolver có vòng đời riêng. `addFilters = false` không đồng nghĩa tắt toàn bộ MVC infrastructure; nó chỉ ảnh hưởng việc đăng ký filters được Boot lấy từ application context vào MockMvc.
+Not all web components are servlet filters. For instance, `HandlerInterceptor` and MVC argument resolvers have their own lifecycles. `addFilters = false` does not turn off all MVC infrastructure; it only affects Boot's registration of filters from the application context into MockMvc.
 
-## 6. Khi nào dùng addFilters=false?
+## 6. When to Use addFilters=false?
 
-Có thể dùng khi mục tiêu của test chỉ là kiểm tra controller thuần túy và người viết **chủ động không kiểm tra servlet filter layer**. Ví dụ:
+It can be used when a test's sole objective is pure controller testing and the author **intentionally excludes the servlet filter layer**. For example:
 
-- Kiểm tra JSON serialization hoặc mapping của controller độc lập.
-- Kiểm tra validation hoặc exception response mà test không nhắm tới filter.
-- Một test MVC cần cô lập khỏi filter tùy chỉnh không thuộc phạm vi đang xem xét.
+- Testing JSON serialization or mappings of a controller independently.
+- Testing validation or exception responses where the test does not target filters.
+- An MVC test that must be isolated from a custom filter outside the scope under examination.
 
-Nhưng nếu test được đặt tên hoặc được dùng làm bằng chứng cho authentication, URL authorization, CSRF, CORS hay security headers, không tắt filters.
+However, if a test is named after or used as evidence for authentication, URL authorization, CSRF, CORS, or security headers, do not disable filters.
 
-Một cách tổ chức rõ ràng là tách lớp test:
+A clear way to organize is separating test classes:
 
 ~~~java
-// Test controller thuần, không đưa ra kết luận về HTTP security.
+// Pure controller test; makes no claims about HTTP security.
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.MOCK)
 @AutoConfigureMockMvc(addFilters = false)
 class ArticleControllerMvcTest {
@@ -278,7 +278,7 @@ class ArticleControllerMvcTest {
     MockMvc mockMvc;
 }
 
-// Test policy bảo mật, phải chạy qua filters.
+// Security policy test; must run through filters.
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.MOCK)
 @AutoConfigureMockMvc
 class ArticleSecurityTest {
@@ -287,21 +287,21 @@ class ArticleSecurityTest {
 }
 ~~~
 
-Hai lớp test có mục tiêu khác nhau. Không tái sử dụng kết quả của `ArticleControllerMvcTest` để kết luận rằng security policy đã được xác minh.
+The two test classes serve different goals. Do not reuse passing results from `ArticleControllerMvcTest` to conclude that the security policy is verified.
 
-## 7. Nếu context gặp lỗi filter hoặc dependency thì xử lý thế nào?
+## 7. What If the Context Hits Filter or Dependency Errors?
 
-Đôi khi người viết thêm `addFilters = false` vì MockMvc test không khởi tạo được do một filter tùy chỉnh hoặc dependency của filter bị thiếu. Cách này có thể làm lỗi biến mất nhưng đồng thời loại bỏ hành vi mà security test cần xác minh.
+Sometimes authors add `addFilters = false` because a MockMvc test fails to start due to a custom filter or a missing filter dependency. Doing so makes the error vanish while simultaneously stripping out the behavior a security test is supposed to verify.
 
-Hãy tìm nguyên nhân cụ thể:
+Find the specific cause instead:
 
-1. **Thiếu bean của filter:** import cấu hình đăng ký filter hoặc cung cấp dependency phù hợp.
-2. **Filter cần external service:** thay collaborator ngoài phạm vi bằng mock; giữ filter thật nếu nó là đối tượng đang kiểm tra.
-3. **Slice test thiếu security config:** dùng `@Import(SecurityConfiguration.class)` và cung cấp những dependency chain cần.
-4. **Filter được đăng ký trùng:** kiểm tra cả auto-configuration và cấu hình đăng ký thủ công; không thêm cùng filter hai lần.
-5. **Chỉ một filter không liên quan gây cản trở:** thiết kế test slice hoặc cấu hình filter rõ ràng hơn, và giữ một bộ security integration test có đầy đủ Spring Security filters.
+1. **Missing filter bean:** import the configuration registering the filter or supply the appropriate dependency.
+2. **Filter requires an external service:** replace out-of-scope collaborators with mocks; keep the real filter if it is under test.
+3. **Slice test missing security config:** use `@Import(SecurityConfiguration.class)` and supply dependencies needed by the chain.
+4. **Duplicate filter registration:** inspect both auto-configuration and manual registration config; do not add the same filter twice.
+5. **Only one unrelated filter gets in the way:** design a cleaner test slice or filter configuration, and maintain a security integration test suite with full Spring Security filters.
 
-Với MockMvc tự dựng thủ công từ context, cách tích hợp Spring Security là:
+When building MockMvc manually from the context, integrate Spring Security as follows:
 
 ~~~java
 MockMvc mockMvc = MockMvcBuilders.webAppContextSetup(context)
@@ -309,11 +309,11 @@ MockMvc mockMvc = MockMvcBuilders.webAppContextSetup(context)
     .build();
 ~~~
 
-Không dùng builder không có `springSecurity()` rồi kết luận URL authorization đã được thử. Nếu cần kiểm tra controller độc lập bằng `standaloneSetup`, hãy tách rõ khỏi bài test filter chain.
+Do not use a builder without `springSecurity()` and conclude that URL authorization has been tested. If you need to test a controller standalone with `standaloneSetup`, keep it clearly separated from filter chain tests.
 
-## 8. Phân biệt URL authorization và method security
+## 8. Distinguishing URL Authorization from Method Security
 
-Một ứng dụng có thể bảo vệ endpoint ở hai tầng:
+An application may protect an endpoint at two tiers:
 
 ~~~java
 http.authorizeHttpRequests(auth -> auth
@@ -322,7 +322,7 @@ http.authorizeHttpRequests(auth -> auth
 );
 ~~~
 
-và:
+and:
 
 ~~~java
 @PreAuthorize("hasAuthority('REPORT_READ')")
@@ -331,42 +331,42 @@ public Report readReport() {
 }
 ~~~
 
-Quy tắc URL chạy trong servlet security filter chain. Quy tắc method chạy qua Spring AOP proxy/interceptor khi method security được bật. Vì vậy:
+URL rules execute inside the servlet security filter chain. Method rules execute via a Spring AOP proxy/interceptor when method security is enabled. Therefore:
 
-- Với `addFilters = false`, URL rule ở trên không được thực thi bởi security filters của MockMvc.
-- Method rule `@PreAuthorize` có thể vẫn được thực thi nếu bean được Spring proxy, method security được bật và request thực sự gọi qua proxy.
-- Một test method security thành công không chứng minh URL authorization hoặc CSRF hoạt động.
-- Một test controller dùng service mock không kiểm tra được method security bên trong implementation thật của service.
+- With `addFilters = false`, the URL rule above is not enforced by MockMvc's security filters.
+- The `@PreAuthorize` method rule may still execute if the bean is Spring-proxied, method security is enabled, and the request actually calls through the proxy.
+- A passing method security test does not prove URL authorization or CSRF works.
+- A controller test using a mocked service cannot test method security inside the service's real implementation.
 
-Hãy viết test riêng cho từng lớp bảo mật nếu cả hai đều quan trọng.
+Write separate tests for each security layer if both matter.
 
-## 9. Dấu hiệu nhận biết test đang bỏ qua filters
+## 9. Signs That a Test Is Skipping Filters
 
-| Dấu hiệu | Điều cần kiểm tra |
+| Sign | What to check |
 | --- | --- |
-| Anonymous gọi URL admin vẫn nhận 200 | `addFilters = false` hoặc filter chain không được gắn |
-| Viewer gọi URL admin vẫn nhận 200 | `AuthorizationFilter` không chạy hoặc matcher không khớp |
-| POST thiếu CSRF vẫn nhận 201 | `CsrfFilter` không chạy |
-| Security headers biến mất | Các header filters không được đăng ký |
-| Test có `@WithMockUser` nhưng không phân biệt role | Danh tính test không đồng nghĩa URL authorization được thực thi |
-| Bean `springSecurityFilterChain` tồn tại nhưng request vẫn qua | Bean có trong context nhưng không được MockMvc đăng ký |
+| Anonymous call to admin URL still returns 200 | `addFilters = false` or filter chain not attached |
+| Viewer call to admin URL still returns 200 | `AuthorizationFilter` not running or matcher does not match |
+| POST without CSRF still returns 201 | `CsrfFilter` not running |
+| Security headers vanish | Header filters not registered |
+| Test has `@WithMockUser` yet does not differentiate roles | Test identity does not mean URL authorization ran |
+| `springSecurityFilterChain` bean exists yet requests pass through | Bean is in context but not registered with MockMvc |
 
-Có thể kiểm tra bean filter trong context để xác nhận cấu hình đã nạp, nhưng kết quả cuối cùng phải dựa trên hành vi request. Một test ẩn danh phải bị chặn và một test thiếu role phải nhận phản hồi từ chối theo cấu hình ứng dụng.
+You can inspect filter beans in the context to confirm configuration loaded, yet final proof must come from request behavior. An anonymous test must be blocked and an insufficient-role test must receive a denial response matching the application's configuration.
 
-## 10. Bài tập thực hành
+## 10. Practice Exercises
 
-**Bài 1 — Tạo false green.** Bật `@AutoConfigureMockMvc(addFilters = false)` và viết test `@WithMockUser(roles = "ADMIN")` cho `GET /api/admin`. Xác nhận test nhận 200. Sau đó thử anonymous và VIEWER trên cùng instance, giải thích vì sao response không còn phản ánh role rule.
+**Exercise 1 — Create a false green.** Enable `@AutoConfigureMockMvc(addFilters = false)` and write a `@WithMockUser(roles = "ADMIN")` test for `GET /api/admin`. Confirm the test gets 200. Then try anonymous and VIEWER on the same instance, and explain why responses no longer reflect the role rule.
 
-**Bài 2 — Khôi phục filter.** Bỏ `addFilters = false`, chạy lại ba ca anonymous, VIEWER và ADMIN. Ghi nhận kết quả 401/403/200 trong cấu hình HTTP Basic.
+**Exercise 2 — Restore filters.** Remove `addFilters = false`, re-run the anonymous, VIEWER, and ADMIN cases. Record the 401/403/200 results under the HTTP Basic configuration.
 
-**Bài 3 — CSRF.** Thử `POST` khi filters bị tắt, sau đó bật filters và so sánh request có/không có `with(csrf())`.
+**Exercise 3 — CSRF.** Try a `POST` with filters disabled, then enable filters and compare requests with and without `with(csrf())`.
 
-**Bài 4 — Tách test scope.** Tạo một lớp MVC test không cần filter và một lớp security test dùng cấu hình mặc định có filters. Đặt tên test để reviewer không nhầm hai phạm vi.
+**Exercise 4 — Separate test scopes.** Create an MVC test class that does not need filters and a security test class using the default filter-enabled configuration. Name the tests so reviewers never confuse the two scopes.
 
-**Bài 5 — Method security.** Bật `@EnableMethodSecurity`, bảo vệ một service bằng `@PreAuthorize` và so sánh test gọi bean thật với test gọi mock. Giải thích vì sao method security có thể chạy dù servlet filters bị tắt.
+**Exercise 5 — Method security.** Enable `@EnableMethodSecurity`, protect a service with `@PreAuthorize`, and compare a test invoking the real bean against one invoking a mock. Explain why method security can still run even when servlet filters are disabled.
 
-## 11. Ghi nhớ
+## 11. Key Takeaways
 
-`@AutoConfigureMockMvc(addFilters = false)` bỏ qua việc đăng ký **các servlet filters từ application context** vào MockMvc. Security beans vẫn có thể tồn tại, nhưng URL authorization, authentication filters, CSRF và security headers không được thực thi qua filter chain của request đó.
+`@AutoConfigureMockMvc(addFilters = false)` skips registering **servlet filters from the application context** into MockMvc. Security beans may still exist, yet URL authorization, authentication filters, CSRF, and security headers are not enforced through that request's filter chain.
 
-Một test chỉ kiểm tra controller trả 200 có thể xanh dù request ẩn danh hoặc người dùng thiếu quyền cũng được đi qua. **Để kiểm chứng phân quyền HTTP, giữ filters được bật và luôn có ca bị từ chối** bên cạnh ca được phép. Dùng `addFilters = false` chỉ cho test MVC thuần có phạm vi được ghi rõ, không dùng kết quả đó làm bằng chứng bảo mật.
+A test checking only that a controller returns 200 can turn green even when anonymous requests or insufficient-role users pass right through. **To verify HTTP authorization, keep filters enabled and always include denied cases** alongside allowed ones. Use `addFilters = false` only for pure MVC tests with an explicitly documented scope, never as security proof.

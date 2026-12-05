@@ -1,63 +1,63 @@
-# Chọn thời điểm thiết lập context phù hợp dữ liệu kiểm thử
+# Choosing Context Setup Timing to Match Test Data
 
-## 1. Thời điểm tạo `SecurityContext` quyết định test có đọc được fixture hay không
+## 1. When `SecurityContext` Is Created Determines Whether Tests See Fixtures
 
-Một custom `WithSecurityContextFactory` có thể cần truy vấn `UserDetailsService`, repository hoặc service membership để dựng principal. Nhưng dữ liệu mà factory cần có thể được tạo ở nhiều thời điểm: từ migration trước khi test chạy, từ `@Sql`, trong `@BeforeEach`, hoặc từ fixture do test tự chuẩn bị. Nếu factory chạy trước khi dữ liệu tồn tại, test sẽ thất bại khi nạp người dùng hoặc membership. Nếu factory chạy quá muộn, phần setup của test có thể không có authentication để sử dụng.
+A custom `WithSecurityContextFactory` may need to query `UserDetailsService`, a repository, or a membership service to build a principal. However, the data the factory needs can be created at several points: from migrations before tests run, from `@Sql`, inside `@BeforeEach`, or from fixtures prepared by the test itself. If the factory runs before the data exists, the test fails while loading the user or membership. If the factory runs too late, test setup may have no authentication to use.
 
-Spring Security Test cho phép chọn thời điểm bằng thuộc tính `setupBefore` của `@WithSecurityContext`:
+Spring Security Test lets you pick the timing via `@WithSecurityContext`'s `setupBefore` attribute:
 
-- `TestExecutionEvent.TEST_METHOD`: chuẩn bị context trong callback `beforeTestMethod`, trước `@BeforeEach` của JUnit Jupiter. Đây là mặc định.
-- `TestExecutionEvent.TEST_EXECUTION`: chuẩn bị context trong callback `beforeTestExecution`, sau `@BeforeEach` và trước thân phương thức `@Test`.
+- `TestExecutionEvent.TEST_METHOD`: prepares the context in the `beforeTestMethod` callback, before JUnit Jupiter's `@BeforeEach`. This is the default.
+- `TestExecutionEvent.TEST_EXECUTION`: prepares the context in the `beforeTestExecution` callback, after `@BeforeEach` and before the `@Test` method body.
 
-Trong module **SPRING_SECURITY_TESTING**, lựa chọn này giúp kiểm chứng xác thực và phân quyền thực tế bằng `spring-security-test` trên Servlet và Reactive. Bài học tập trung vào việc phối hợp vòng đời Spring Test với dữ liệu fixture, để mỗi ca có đúng người dùng, tenant và authorities tại đúng thời điểm.
+In the **SPRING_SECURITY_TESTING** module, this choice helps verify real authentication and authorization using `spring-security-test` on Servlet and Reactive stacks. This lesson focuses on coordinating the Spring Test lifecycle with fixture data so each case gets the right user, tenant, and authorities at the right moment.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Mô tả thứ tự callback chính giữa Spring Test và JUnit Jupiter.
-2. Chọn `TEST_METHOD` hoặc `TEST_EXECUTION` theo nơi dữ liệu được tạo và nơi cần đọc authentication.
-3. Dùng `@BeforeEach`, `@Sql` và test transaction mà không tạo race condition với factory.
-4. Nhận biết khi setup vừa cần authentication vừa phải tạo dữ liệu mà factory sẽ truy vấn.
-5. Chọn annotation ở cấp lớp/phương thức hoặc request-scoped post-processor cho dữ liệu động.
-6. Áp dụng đúng cơ chế trong Servlet `MockMvc` và Reactive `WebTestClient`.
+1. Describe the core callback order between Spring Test and JUnit Jupiter.
+2. Choose `TEST_METHOD` or `TEST_EXECUTION` based on where data is created and where authentication must be read.
+3. Use `@BeforeEach`, `@Sql`, and test transactions without introducing race conditions against the factory.
+4. Recognize when setup both needs authentication and must create data that the factory will query.
+5. Choose class/method-level annotations or request-scoped post-processors for dynamic data.
+6. Apply the right mechanism in Servlet `MockMvc` and Reactive `WebTestClient`.
 
-## 2. Thứ tự lifecycle cần nhớ
+## 2. Lifecycle Order to Remember
 
-Với JUnit Jupiter tích hợp Spring Test, các mốc quan trọng được diễn ra theo thứ tự khái quát sau:
+With JUnit Jupiter integrated with Spring Test, key milestones occur in the following general order:
 
 ```mermaid
 flowchart TD
     A[Spring Test beforeTestMethod callbacks] --> B[JUnit @BeforeEach]
     B --> C[Spring Test beforeTestExecution callbacks]
-    C --> D[Thân phương thức @Test]
+    C --> D[@Test method body]
     D --> E[Spring Test afterTestExecution callbacks]
     E --> F[JUnit @AfterEach]
     F --> G[Spring Test afterTestMethod callbacks]
 ```
 
-`WithSecurityContextTestExecutionListener` sử dụng hai callback đầu vào tương ứng với giá trị `setupBefore`. Khi chọn `TEST_METHOD`, factory được gọi ở bước A; khi chọn `TEST_EXECUTION`, factory được gọi ở bước C. Vì thế:
+`WithSecurityContextTestExecutionListener` hooks into two entry callbacks corresponding to `setupBefore`. With `TEST_METHOD`, the factory runs at step A; with `TEST_EXECUTION`, the factory runs at step C. Therefore:
 
-- Với `TEST_METHOD`, `@BeforeEach` có thể đọc authentication đã được tạo từ annotation.
-- Với `TEST_EXECUTION`, `@BeforeEach` chạy trước khi context từ annotation được cài đặt; factory có thể đọc dữ liệu mà `@BeforeEach` vừa chuẩn bị.
+- With `TEST_METHOD`, `@BeforeEach` can read the authentication created from the annotation.
+- With `TEST_EXECUTION`, `@BeforeEach` runs before the annotation's context is installed; the factory can read data that `@BeforeEach` just prepared.
 
-Listener cũng quản lý việc dọn context theo lifecycle của Spring Test. Khi tự đăng ký `@TestExecutionListeners`, cần giữ listener bảo mật mặc định hoặc merge với default listeners phù hợp; nếu vô tình loại bỏ `WithSecurityContextTestExecutionListener`, annotation có thể không tạo context.
+The listener also manages cleaning up the context along the Spring Test lifecycle. When registering `@TestExecutionListeners` manually, retain the default security listeners or merge with default listeners appropriately; accidentally dropping `WithSecurityContextTestExecutionListener` can stop annotations from creating contexts.
 
-## 3. Hai mốc `setupBefore` và cách chọn
+## 3. The Two `setupBefore` Phases and How to Choose
 
-| Nguồn dữ liệu factory cần | Thời điểm factory nên chạy | Lý do |
+| Source of data the factory needs | When the factory should run | Reason |
 | --- | --- | --- |
-| Dữ liệu đã tồn tại trước khi test bắt đầu, chẳng hạn dataset được khởi tạo từ migration hoặc fixture dùng chung đã commit | Thường dùng `TEST_METHOD` mặc định | Factory có thể nạp principal trước `@BeforeEach` |
-| Dữ liệu được tạo trong `@BeforeEach` của chính test | `TEST_EXECUTION` | Factory chạy sau `@BeforeEach`, nên đọc được user/membership vừa tạo |
-| `@BeforeEach` cần đọc người dùng hiện tại để chuẩn bị hành động | `TEST_METHOD` | Authentication có sẵn trước `@BeforeEach` |
-| Dữ liệu được nạp bằng `@Sql` trong callback `BEFORE_TEST_METHOD` | Có thể dùng `TEST_METHOD` nếu listener SQL chạy trước listener security; nếu không chắc thứ tự, dùng `TEST_EXECUTION` | `TEST_EXECUTION` chạy sau toàn bộ callback `beforeTestMethod` |
-| Cùng một test vừa cần authentication trong `@BeforeEach`, vừa tạo dữ liệu mà factory phải truy vấn | Cần thay đổi cách tổ chức setup | Hai nhu cầu đòi hỏi factory chạy ở hai thời điểm khác nhau; một giá trị `setupBefore` không thể đáp ứng cả hai |
+| Data already exists before the test starts, e.g., dataset initialized by migrations or committed shared fixtures | Usually default `TEST_METHOD` | Factory can load the principal before `@BeforeEach` |
+| Data is created inside the test's own `@BeforeEach` | `TEST_EXECUTION` | Factory runs after `@BeforeEach`, so it sees the newly created user/membership |
+| `@BeforeEach` needs to read the current user to prepare an action | `TEST_METHOD` | Authentication is available before `@BeforeEach` |
+| Data is loaded by `@Sql` in `BEFORE_TEST_METHOD` | Can use `TEST_METHOD` if the SQL listener runs before the security listener; if unsure of order, use `TEST_EXECUTION` | `TEST_EXECUTION` runs after all `beforeTestMethod` callbacks |
+| The same test both needs authentication in `@BeforeEach` and creates data that the factory must query | Restructure the setup | Both requirements demand the factory run at opposite times; a single `setupBefore` value cannot satisfy both |
 
-Không chọn thời điểm chỉ theo thói quen. Hãy xác định **factory đọc dữ liệu nào**, **dữ liệu được tạo ở callback nào**, và **đoạn setup nào cần authentication**. Sau đó chọn mốc bảo đảm các điều kiện ấy đúng.
+Do not pick timing out of habit. Identify **what data the factory reads**, **which callback creates that data**, and **which setup code needs authentication**. Then pick the phase that keeps all those conditions satisfied.
 
-## 4. Trường hợp dữ liệu được tạo trong `@BeforeEach`: dùng `TEST_EXECUTION`
+## 4. When Data Is Created in `@BeforeEach`: Use `TEST_EXECUTION`
 
-Giả sử test tạo user và membership trong database trước mỗi phương thức. Factory gọi `UserDetailsService` và `TenantMembershipService` để dựng principal, vì vậy factory phải chạy sau khi `@BeforeEach` hoàn tất.
+Suppose a test creates a user and membership in the database before each method. The factory calls `UserDetailsService` and `TenantMembershipService` to build the principal, so the factory must run after `@BeforeEach` finishes.
 
-### 4.1. Annotation chọn mốc muộn
+### 4.1. Annotation Selecting the Later Phase
 
 ```java
 package com.example.security;
@@ -83,13 +83,13 @@ public @interface WithDirectoryUser {
 }
 ```
 
-Thuộc tính `setupBefore` được khai báo trên `@WithSecurityContext` của annotation tùy biến. Người viết test chỉ cần chỉ định username và tenant; Spring Security Test sẽ gọi factory ở mốc `beforeTestExecution`.
+The `setupBefore` attribute is declared on the custom annotation's `@WithSecurityContext`. Test authors simply specify username and tenant; Spring Security Test invokes the factory at `beforeTestExecution`.
 
-### 4.2. Factory truy vấn dữ liệu đã seed
+### 4.2. Factory Querying the Seeded Data
 
-Ví dụ factory dưới đây giả định ứng dụng có các bean `UserDetailsService` và `TenantMembershipService`.
+The factory example below assumes the application has `UserDetailsService` and `TenantMembershipService` beans.
 
-Principal mà factory tạo:
+Principal created by the factory:
 
 ```java
 package com.example.security;
@@ -106,7 +106,7 @@ public record TenantPrincipal(String userId, String username, String tenantId)
 }
 ```
 
-Membership trong `TenantMembership.java`:
+Membership in `TenantMembership.java`:
 
 ```java
 package com.example.security;
@@ -122,7 +122,7 @@ public record TenantMembership(
 }
 ```
 
-Hợp đồng service trong `TenantMembershipService.java`:
+Service contract in `TenantMembershipService.java`:
 
 ```java
 package com.example.security;
@@ -184,9 +184,9 @@ public final class DirectoryUserFactory
 }
 ```
 
-Factory được Spring autowire khi listener tạo nó. Mỗi lần chạy, factory nạp user và membership từ dữ liệu hiện có rồi tạo một `SecurityContext` mới. Nếu user chưa được seed hoặc không thuộc tenant, factory thất bại ở giai đoạn chuẩn bị test; đây là lỗi fixture, không phải response `403` của endpoint.
+The factory is autowired by Spring when the listener instantiates it. On every run, the factory loads the user and membership from existing data and builds a new `SecurityContext`. If the user has not been seeded or does not belong to the tenant, the factory fails during test preparation; that is a fixture failure, not an endpoint `403` response.
 
-### 4.3. Chuẩn bị fixture trong `@BeforeEach`
+### 4.3. Preparing Fixtures in `@BeforeEach`
 
 ```java
 @SpringBootTest
@@ -215,11 +215,11 @@ class DirectoryUserHttpTests {
 }
 ```
 
-`TestAccountFixture` là bean hỗ trợ test của ứng dụng; `ensureActiveUser` và `ensureMembership` là API minh họa, không phải lớp có sẵn của Spring. Vì `@BeforeEach` chạy trước `beforeTestExecution`, factory có thể đọc dữ liệu vừa tạo. Nếu các thao tác fixture cần transaction, bảo đảm dữ liệu được nhìn thấy trong transaction mà factory sử dụng.
+`TestAccountFixture` is an application test helper bean; `ensureActiveUser` and `ensureMembership` are illustrative APIs, not built-in Spring classes. Because `@BeforeEach` runs before `beforeTestExecution`, the factory can read the newly created data. If fixture operations use transactions, ensure the data is visible within the transaction used by the factory.
 
-## 5. Trường hợp `@BeforeEach` cần authentication: dùng `TEST_METHOD`
+## 5. When `@BeforeEach` Needs Authentication: Use `TEST_METHOD`
 
-Một số test có `@BeforeEach` cần gọi service dưới danh tính hiện tại, ví dụ tạo tài liệu với người tạo được lấy từ principal. Trong trường hợp đó, context phải tồn tại trước `@BeforeEach`:
+Some tests have a `@BeforeEach` that needs to call a service under the current identity, such as creating a document whose creator comes from the principal. In that case, the context must exist before `@BeforeEach`:
 
 ```java
 @Target({ ElementType.METHOD, ElementType.TYPE })
@@ -233,13 +233,13 @@ public @interface WithTestUser {
 }
 ```
 
-Vì `TEST_METHOD` cũng là mặc định, có thể bỏ thuộc tính `setupBefore` nếu không cần làm rõ ý định:
+Since `TEST_METHOD` is also the default, you can omit `setupBefore` if you do not need to emphasize the intent:
 
 ```java
 @WithSecurityContext(factory = TestUserFactory.class)
 ```
 
-Test có thể đọc principal trong setup:
+The test can read the principal during setup:
 
 ```java
 @BeforeEach
@@ -251,23 +251,23 @@ void createDraftForCurrentUser() {
 }
 ```
 
-Với lựa chọn này, factory phải tìm thấy dữ liệu cần thiết **trước khi `@BeforeEach` chạy**. Nếu `@BeforeEach` cũng có nhiệm vụ tạo chính user/membership mà factory cần truy vấn, hãy chuyển phần seed đó sang bước sớm hơn, chẳng hạn SQL fixture trước test hoặc một cơ chế chuẩn bị dữ liệu không phụ thuộc authentication. Đừng chuyển sang `TEST_EXECUTION` rồi mong `@BeforeEach` vẫn đọc được context do annotation tạo.
+With this choice, the factory must be able to find its required data **before `@BeforeEach` runs**. If `@BeforeEach` is also responsible for creating the very user/membership the factory queries, move that seeding to an earlier step, such as a pre-test SQL fixture or a setup mechanism that does not depend on authentication. Do not switch to `TEST_EXECUTION` and still expect `@BeforeEach` to read the annotation-provided context.
 
-## 6. Khi cả setup dữ liệu và setup authentication cùng cần chạy
+## 6. When Both Data Setup and Authentication Setup Must Run
 
-Đây là trường hợp dễ tạo vòng phụ thuộc:
+This is a scenario prone to circular dependencies:
 
-- Factory cần user/membership từ database.
-- `@BeforeEach` cần authentication để gọi service tạo user/membership.
-- `TEST_METHOD` đáp ứng nhu cầu authentication của `@BeforeEach`, nhưng factory chạy trước khi dữ liệu được tạo.
-- `TEST_EXECUTION` đáp ứng nhu cầu dữ liệu của factory, nhưng `@BeforeEach` chưa có authentication từ annotation.
+- The factory needs the user/membership from the database.
+- `@BeforeEach` needs authentication to call a service that creates the user/membership.
+- `TEST_METHOD` satisfies `@BeforeEach`'s need for authentication, but the factory runs before the data exists.
+- `TEST_EXECUTION` satisfies the factory's need for data, but `@BeforeEach` lacks the annotation's authentication.
 
-Không có một giá trị `setupBefore` nào giải quyết cả hai yêu cầu nếu chúng phụ thuộc vòng tròn. Hãy tách setup thành hai giai đoạn:
+No single `setupBefore` value resolves both requirements if they depend on each other circularly. Split setup into two stages:
 
-1. Seed danh tính và membership bằng `@Sql`, migration, fixture service không cần security context hoặc một bước setup chạy trước callback tạo context.
-2. Để `TEST_METHOD` tạo context trước `@BeforeEach`; phần `@BeforeEach` còn lại có thể dùng principal để tạo draft hoặc dữ liệu nghiệp vụ.
+1. Seed identity and membership via `@Sql`, migrations, a fixture service that needs no security context, or a setup step running before the context-creation callback.
+2. Let `TEST_METHOD` install the context before `@BeforeEach`; the rest of `@BeforeEach` can then use the principal to create drafts or domain data.
 
-Ví dụ dùng SQL fixture (đường dẫn script chỉ mang tính minh họa):
+Example using a SQL fixture (the script path is illustrative):
 
 ```java
 @SpringBootTest
@@ -290,36 +290,36 @@ class InvoiceSetupWithAuthenticationTests {
     @Test
     @WithDirectoryUser(username = "alice", tenantId = "tenant-a")
     void draftIsOwnedByAuthenticatedUser() {
-        // Assertion trên draft được tạo trong @BeforeEach.
+        // Assertions on the draft created in @BeforeEach.
     }
 }
 ```
 
-Đoạn trên cần import `org.springframework.test.context.jdbc.Sql`. Với lớp này, dùng biến thể `@WithDirectoryUser` được cấu hình `setupBefore = TEST_METHOD` (hoặc mặc định); đây là cấu hình thay thế cho annotation `TEST_EXECUTION` ở mục 4.1, không phải hai định nghĩa cùng tồn tại. `@Sql` chạy trong giai đoạn `beforeTestMethod`; hãy bảo đảm script được thực thi trước listener dựng security context trong cấu hình listener của dự án. Nếu thứ tự listener tùy biến khiến điều đó không được bảo đảm, dùng dataset đã seed trước test hoặc điều chỉnh listener/fixture để tránh phụ thuộc thứ tự ngầm.
+This snippet requires importing `org.springframework.test.context.jdbc.Sql`. For this class, use the `@WithDirectoryUser` variant configured with `setupBefore = TEST_METHOD` (or the default); this is an alternative to the `TEST_EXECUTION` annotation from section 4.1, not two definitions coexisting. `@Sql` runs during `beforeTestMethod`; verify in your project's listener configuration that the script executes before the listener that builds the security context. If custom listener ordering does not guarantee that, use a pre-test seeded dataset or adjust listeners/fixtures to avoid implicit ordering dependencies.
 
-Một phương án khác là tách test: một test chuẩn bị dữ liệu, test khác dùng danh tính đã tồn tại. Tuy nhiên, không nên dựa vào thứ tự hai test để chia sẻ dữ liệu vì JUnit có thể chạy test theo thứ tự khác hoặc song song. Mỗi test cần fixture độc lập hoặc dataset được quản lý rõ ràng.
+Another option is separating tests: one test prepares data while another uses an existing identity. However, never rely on the ordering of two tests to share data, as JUnit can reorder tests or run them in parallel. Every test needs an independent fixture or an explicitly managed dataset.
 
-## 7. `@Sql`, transaction test và khả năng nhìn thấy dữ liệu
+## 7. `@Sql`, Test Transactions, and Data Visibility
 
-`@Sql` có thể chạy ở các phase khác nhau, chẳng hạn `BEFORE_TEST_METHOD`, `BEFORE_TEST_EXECUTION` hoặc phase sau test. Việc chọn phase cần khớp với `setupBefore` và transaction test:
+`@Sql` can run in different phases, such as `BEFORE_TEST_METHOD`, `BEFORE_TEST_EXECUTION`, or post-test phases. Choosing the phase must match `setupBefore` and test transactions:
 
-| Cách seed | Factory đọc dữ liệu khi nào? | Điểm cần xác minh |
+| Seeding approach | When can the factory read the data? | What to verify |
 | --- | --- | --- |
-| Migration hoặc dataset đã commit trước test | `TEST_METHOD` hoặc `TEST_EXECUTION` | Dữ liệu đã có và đúng với marker annotation |
-| `@Sql(BEFORE_TEST_METHOD)` | Sau callback SQL nếu listener order phù hợp; chắc chắn trước `TEST_EXECUTION` | Kiểm tra listener order khi factory dùng `TEST_METHOD` |
-| `@Sql(BEFORE_TEST_EXECUTION)` | Cùng giai đoạn callback với listener security nếu dùng `TEST_EXECUTION` | Không giả định thứ tự giữa các listener cùng phase; xác minh order hoặc chuyển seed sớm hơn |
-| `@BeforeEach` | `TEST_EXECUTION` | Factory chạy sau JUnit setup |
-| `@AfterEach` hoặc `@Sql(AFTER_TEST_METHOD)` | Không phù hợp để tạo dữ liệu cho factory của test hiện tại | Đây là bước cleanup sau phần test |
+| Migration or pre-committed dataset before test | `TEST_METHOD` or `TEST_EXECUTION` | Data is present and matches the annotation marker |
+| `@Sql(BEFORE_TEST_METHOD)` | After the SQL callback if listener order matches; guaranteed before `TEST_EXECUTION` | Check listener order when the factory uses `TEST_METHOD` |
+| `@Sql(BEFORE_TEST_EXECUTION)` | Same callback phase as the security listener when using `TEST_EXECUTION` | Do not assume order among same-phase listeners; verify order or seed earlier |
+| `@BeforeEach` | `TEST_EXECUTION` | Factory runs after JUnit setup |
+| `@AfterEach` or `@Sql(AFTER_TEST_METHOD)` | Unsuitable for seeding data for the current test's factory | This is a post-test cleanup phase |
 
-Nếu test được đánh dấu `@Transactional`, Spring Test thường mở test-managed transaction trước `@BeforeEach`. Dữ liệu tạo trong `@BeforeEach` có thể được factory đọc ở `TEST_EXECUTION` trong cùng luồng và transaction. Nếu service tạo dữ liệu dùng `REQUIRES_NEW`, executor khác hoặc một connection/transaction khác, khả năng nhìn thấy dữ liệu có thể thay đổi; hãy kiểm tra propagation và isolation thay vì giả định dữ liệu đã commit.
+If a test is annotated with `@Transactional`, Spring Test typically opens a test-managed transaction before `@BeforeEach`. Data created in `@BeforeEach` can be read by the factory at `TEST_EXECUTION` within the same thread and transaction. If the data-creating service uses `REQUIRES_NEW`, another executor, or a separate connection/transaction, data visibility can change; check propagation and isolation instead of assuming data is committed.
 
-Test-managed transaction thường được rollback sau test. Vì thế, nếu factory hoặc request chạy trong cùng transaction, dữ liệu fixture có thể biến mất sau khi test kết thúc; đây thường là hành vi mong muốn. Nếu dùng `@Sql` với transaction mode khác hoặc seed qua connection độc lập, cần xác định rõ ai commit và ai cleanup để không để dữ liệu rò rỉ giữa các test.
+Test-managed transactions are normally rolled back after the test. Therefore, when the factory and requests run in the same transaction, fixture data disappears once the test ends; this is usually desirable. If using `@Sql` with a different transaction mode or seeding via an independent connection, clarify who commits and who cleans up so data does not leak between tests.
 
-## 8. Annotation cấp lớp, cấp phương thức và test tham số hóa
+## 8. Class-Level, Method-Level Annotations, and Parameterized Tests
 
-### Cấp lớp và cấp phương thức
+### Class Level and Method Level
 
-Có thể đặt annotation tùy biến ở cấp lớp làm mặc định cho các test cùng danh tính:
+You can place a custom annotation at the class level as a default for tests sharing an identity:
 
 ```java
 @SpringBootTest
@@ -328,79 +328,79 @@ class TenantAInvoiceTests {
 
     @Test
     void defaultUserCanRead() {
-        // Dùng bối cảnh khai báo trên lớp.
+        // Uses the context declared on the class.
     }
 
     @Test
     @WithDirectoryUser(username = "bob", tenantId = "tenant-b")
     void methodUsesAnotherIdentity() {
-        // Dùng bối cảnh được khai báo cho phương thức này.
+        // Uses the context declared for this method.
     }
 }
 ```
 
-Nếu factory cần dữ liệu do `@BeforeEach` tạo, annotation ở cấp lớp cũng phải chọn `TEST_EXECUTION`; thuộc tính `setupBefore` nằm trong meta-annotation của custom annotation, không được chọn lại tùy ý trên từng lần sử dụng. Nếu các test có nguồn dữ liệu/lifecycle khác nhau, tạo hai annotation tùy biến với hai mốc setup khác nhau hoặc tách lớp test để ý định rõ ràng.
+If the factory needs data created by `@BeforeEach`, the class-level annotation must also use `TEST_EXECUTION`; the `setupBefore` attribute lives on the custom annotation's meta-annotation and cannot be toggled ad hoc per usage. If tests have different data sources or lifecycles, define two custom annotations with different setup phases or split test classes to keep intent clear.
 
-### Test tham số hóa và dữ liệu động
+### Parameterized Tests and Dynamic Data
 
-Các thuộc tính annotation Java là hằng compile-time; chúng không thể nhận trực tiếp giá trị từ từng hàng `@MethodSource` khi test chạy. Nếu test tham số hóa cần mỗi invocation có username hoặc tenant khác nhau, có thể:
+Java annotation attributes are compile-time constants; they cannot directly receive values from each `@MethodSource` row at runtime. If a parameterized test needs each invocation to use a different username or tenant, you can:
 
-- Dùng `MockMvc` request post-processor `authentication(...)` để cấp một authentication mới theo tham số.
-- Dùng helper tạo context và đặt/clear trong `try/finally` nếu đang kiểm thử service đồng bộ.
-- Dùng `WebTestClient.mutateWith(mockAuthentication(...))` cho từng request Reactive.
-- Tách các kịch bản thành test method riêng nếu muốn tiếp tục dùng annotation declarative.
+- Use `MockMvc`'s `authentication(...)` request post-processor to supply a fresh authentication per parameter.
+- Use a helper that creates a context and sets/clears it inside `try/finally` when testing synchronous services.
+- Use `WebTestClient.mutateWith(mockAuthentication(...))` for individual Reactive requests.
+- Split scenarios into separate test methods if you want to keep using declarative annotations.
 
-Không dùng một field mutable cập nhật trước mỗi invocation rồi để factory đọc nó nếu test có thể chạy song song; đó lại là state dùng chung và có nguy cơ lẫn danh tính.
+Do not update a mutable field before each invocation for the factory to read if tests may run in parallel; that reintroduces shared state and risks cross-test identity mixing.
 
-## 9. Servlet `MockMvc` và Reactive `WebTestClient`
+## 9. Servlet `MockMvc` and Reactive `WebTestClient`
 
 ### Servlet
 
-Với `MockMvc`, `@WithSecurityContext` thiết lập context theo lifecycle của test. Khi dựng `MockMvc` thủ công từ `WebApplicationContext`, áp dụng `.apply(springSecurity())`; với Spring Boot, `@AutoConfigureMockMvc` thường tích hợp filter chain. Request post-processor `user(...)` hoặc `authentication(...)` hữu ích khi muốn thiết lập danh tính theo từng request thay vì một context chung cho toàn phương thức.
+With `MockMvc`, `@WithSecurityContext` establishes the context along the test lifecycle. When building `MockMvc` manually from `WebApplicationContext`, apply `.apply(springSecurity())`; in Spring Boot, `@AutoConfigureMockMvc` usually integrates the filter chain. Request post-processors `user(...)` or `authentication(...)` are useful when you want to set identity per request rather than sharing one context across the whole method.
 
-Nếu test chạy server thật bằng `@SpringBootTest(webEnvironment = RANDOM_PORT)`, annotation chỉ chuẩn bị context trong luồng test. Nó không truyền authentication qua HTTP tới server; phải gửi credential, bearer token hoặc session/cookie qua request.
+If a test runs a real server with `@SpringBootTest(webEnvironment = RANDOM_PORT)`, the annotation only prepares the context on the test thread. It does not transmit authentication over HTTP to the server; send credentials, a bearer token, or a session/cookie in the request.
 
 ### Reactive
 
-Reactive security sử dụng Reactor Context thay cho việc dựa vào ThreadLocal. Với request mock, dùng `WebTestClient.mutateWith(mockAuthentication(...))`, `mockUser()`, `mockJwt()` hoặc mutator OAuth2/OIDC tương ứng. Nếu dùng `@WithSecurityContext` để test reactive method security, bảo đảm `ReactorContextTestExecutionListener` được tích hợp để context test được chuyển vào Reactor Context. `setupBefore` vẫn quyết định thời điểm factory chạy trong Spring Test lifecycle; nó không thay đổi nguyên tắc truyền context của Reactor.
+Reactive security uses the Reactor Context rather than relying on ThreadLocal. For mock requests, use `WebTestClient.mutateWith(mockAuthentication(...))`, `mockUser()`, `mockJwt()`, or the matching OAuth2/OIDC mutators. When using `@WithSecurityContext` to test reactive method security, ensure `ReactorContextTestExecutionListener` is integrated so the test context is copied into the Reactor Context. `setupBefore` still governs when the factory runs in the Spring Test lifecycle; it does not alter how Reactor propagates the context.
 
-## 10. Chẩn đoán lỗi do chọn sai thời điểm
+## 10. Diagnosing Timing-Related Errors
 
-| Hiện tượng | Nguyên nhân thường gặp | Cách xử lý |
+| Symptom | Common cause | Resolution |
 | --- | --- | --- |
-| Factory ném `UsernameNotFoundException` nhưng `@BeforeEach` tạo user | Factory chạy ở `TEST_METHOD`, trước `@BeforeEach` | Chọn `TEST_EXECUTION` hoặc seed user sớm hơn |
-| `@BeforeEach` không thấy authentication từ annotation | Đang dùng `TEST_EXECUTION` | Chọn `TEST_METHOD` nếu setup cần context; chuyển dữ liệu seed ra bước sớm hơn |
-| User có nhưng membership không có | Factory chạy trước khi membership được tạo hoặc marker tenant sai | Kiểm tra fixture, transaction và `tenantId` |
-| Dữ liệu được seed trong `@Sql` nhưng factory không tìm thấy | Script chạy sau factory hoặc transaction/connection không nhìn thấy dữ liệu | Kiểm tra `executionPhase`, listener order, transaction mode và commit visibility |
-| Factory chạy được trong `@SpringBootTest` nhưng fail ở `@WebMvcTest` | Slice không nạp bean cần thiết | Import hoặc mock dependency cần thiết trong test slice |
-| Test chạy riêng pass nhưng suite fail | Dữ liệu dùng chung bị sửa, cleanup không đầy đủ hoặc test order phụ thuộc | Tạo fixture độc lập, rollback/cleanup rõ ràng, không dựa vào thứ tự test |
-| Reactive method test không nhận context | Thiếu reactive listener hoặc đang dùng ThreadLocal | Tích hợp `ReactorContextTestExecutionListener` hoặc dùng WebTestClient mutator |
-| Test HTTP thật không có người dùng mock | Context trong test không được truyền qua socket | Gửi credentials/token/session trong HTTP request |
+| Factory throws `UsernameNotFoundException` while `@BeforeEach` creates the user | Factory runs at `TEST_METHOD`, before `@BeforeEach` | Switch to `TEST_EXECUTION` or seed the user earlier |
+| `@BeforeEach` does not see the annotation's authentication | Using `TEST_EXECUTION` | Switch to `TEST_METHOD` if setup needs the context; move seeding earlier |
+| User exists but membership is missing | Factory runs before membership is created, or marker tenant is wrong | Check fixture, transaction, and `tenantId` |
+| Data seeded via `@Sql` cannot be found by the factory | Script runs after the factory, or transaction/connection cannot see the data | Check `executionPhase`, listener order, transaction mode, and commit visibility |
+| Factory works in `@SpringBootTest` but fails in `@WebMvcTest` | Slice does not load required beans | Import or mock the needed dependencies in the test slice |
+| Test passes alone but fails in full suite | Shared mutable data, incomplete cleanup, or test order dependency | Build independent fixtures with explicit rollback/cleanup and no order assumptions |
+| Reactive method test misses context | Missing reactive listener or relying on ThreadLocal | Integrate `ReactorContextTestExecutionListener` or use `WebTestClient` mutators |
+| Real HTTP test lacks mock user | Test context does not cross the socket | Send credentials/tokens/sessions in the HTTP request |
 
-Khi debug, có thể ghi log tạm thời tại factory về username, tenant và thời điểm gọi; tránh ghi credentials, password hoặc raw token. Một test nhỏ có thể ghi nhận thứ tự `@BeforeEach` và factory để xác nhận giả định lifecycle. Sau khi xác định nguyên nhân, giữ assertion có ý nghĩa thay vì để log debug trong bộ test.
+When debugging, you can temporarily log the username, tenant, and invocation time inside the factory; avoid logging credentials, passwords, or raw tokens. A small test can record the order of `@BeforeEach` and the factory to confirm lifecycle assumptions. Once the cause is identified, keep meaningful assertions rather than leaving debug logs in the test suite.
 
-## 11. Bài thực hành
+## 11. Practice Exercise
 
-Tạo test cho endpoint đọc hóa đơn đa tenant, với factory cần `UserDetailsService` và `TenantMembershipService`:
+Write tests for a multi-tenant invoice-reading endpoint where the factory requires `UserDetailsService` and `TenantMembershipService`:
 
-1. Dùng `TEST_EXECUTION` và tạo account/membership trong `@BeforeEach`; xác nhận factory đọc được dữ liệu.
-2. Đổi sang `TEST_METHOD`; quan sát factory chạy trước `@BeforeEach` và giải thích vì sao dữ liệu chưa tồn tại.
-3. Seed account/membership bằng `@Sql(BEFORE_TEST_METHOD)` và xác minh thứ tự listener phù hợp nếu dùng `TEST_METHOD`.
-4. Tạo một `@BeforeEach` gọi `DraftService` dưới danh tính hiện tại; chọn `TEST_METHOD` và chuyển seed user ra giai đoạn sớm hơn.
-5. Bật `@Transactional`, xác nhận dữ liệu được tạo trong setup nhìn thấy từ factory/request và được rollback sau test.
-6. Viết một test tham số hóa với hai tenant; dùng request post-processor tạo authentication riêng cho từng invocation.
-7. Chuyển một ca sang WebFlux, sử dụng `WebTestClient` và xác minh context được truyền qua Reactor Context.
+1. Use `TEST_EXECUTION` and create the account/membership inside `@BeforeEach`; confirm the factory reads the data.
+2. Switch to `TEST_METHOD`; observe the factory running before `@BeforeEach` and explain why the data does not exist yet.
+3. Seed the account/membership with `@Sql(BEFORE_TEST_METHOD)` and verify the listener order works when using `TEST_METHOD`.
+4. Add a `@BeforeEach` that calls `DraftService` under the current identity; choose `TEST_METHOD` and move user seeding to an earlier stage.
+5. Enable `@Transactional`, confirm data created during setup is visible to the factory/request and rolled back after the test.
+6. Write a parameterized test with two tenants using a request post-processor to build a separate authentication for each invocation.
+7. Port one case to WebFlux using `WebTestClient` and verify the context propagates via Reactor Context.
 
-### Câu hỏi tự đánh giá
+### Self-Assessment Questions
 
-- `TEST_METHOD` và `TEST_EXECUTION` khác nhau ở vị trí nào so với `@BeforeEach`?
-- Vì sao factory không thể đọc dữ liệu được tạo trong `@BeforeEach` nếu dùng mặc định `TEST_METHOD`?
-- Nếu `@BeforeEach` cần principal để tạo dữ liệu mà factory cũng cần đọc dữ liệu đó, nên tổ chức lại setup thế nào?
-- `@Sql(BEFORE_TEST_METHOD)` và `@Sql(BEFORE_TEST_EXECUTION)` có thể ảnh hưởng việc chọn `setupBefore` ra sao?
-- Vì sao test tham số hóa không thể lấy trực tiếp từng tham số runtime làm thuộc tính của annotation?
-- `setupBefore` có thay đổi cơ chế truyền security context trong WebFlux không?
+- How do `TEST_METHOD` and `TEST_EXECUTION` differ in position relative to `@BeforeEach`?
+- Why cannot the factory read data created inside `@BeforeEach` under the default `TEST_METHOD`?
+- If `@BeforeEach` needs the principal to create data that the factory also needs to read, how should setup be reorganized?
+- How do `@Sql(BEFORE_TEST_METHOD)` and `@Sql(BEFORE_TEST_EXECUTION)` affect the choice of `setupBefore`?
+- Why cannot parameterized tests directly pass runtime parameter values as annotation attributes?
+- Does `setupBefore` change how the security context is propagated in WebFlux?
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Security — Testing Method Security and `@WithSecurityContext`](https://docs.spring.io/spring-security/reference/servlet/test/method.html)
 - [Spring Framework — TestContext Framework and TestExecutionListener](https://docs.spring.io/spring-framework/reference/testing/testcontext-framework.html)
@@ -408,4 +408,4 @@ Tạo test cho endpoint đọc hóa đơn đa tenant, với factory cần `UserD
 - [Spring Security — MockMvc Setup](https://docs.spring.io/spring-security/reference/servlet/test/mockmvc/setup.html)
 - [Spring Security — Reactive Web Testing](https://docs.spring.io/spring-security/reference/reactive/test/web/index.html)
 
-Chọn đúng thời điểm thiết lập `SecurityContext` là chọn đúng điểm giao nhau giữa dữ liệu test và nhu cầu xác thực của setup. Dùng `TEST_METHOD` khi context phải có trước `@BeforeEach`; dùng `TEST_EXECUTION` khi factory cần dữ liệu mà `@BeforeEach` vừa tạo. Nếu cả hai nhu cầu cùng tồn tại, tách seed data khỏi setup phụ thuộc authentication để tránh vòng phụ thuộc và giữ từng ca kiểm thử có thể tái lập.
+Choosing the right time to establish `SecurityContext` means finding the intersection between test data availability and setup's authentication needs. Use `TEST_METHOD` when the context must exist before `@BeforeEach`; use `TEST_EXECUTION` when the factory needs data that `@BeforeEach` just created. If both needs coexist, decouple data seeding from authentication-dependent setup to avoid circular dependencies and keep every test case reproducible.

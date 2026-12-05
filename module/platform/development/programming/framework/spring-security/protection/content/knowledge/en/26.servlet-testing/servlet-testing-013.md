@@ -1,78 +1,78 @@
-# Kiểm tra đổi session ID và dữ liệu sau đăng xuất
+# Testing Session ID Rotation and Post-Logout Data Cleanup
 
-## 1. Vì sao cần kiểm thử cả vòng đời phiên đăng nhập?
+## 1. Why Test the Entire Login Session Lifecycle?
 
-Trong ứng dụng Servlet dùng Spring Security, đăng nhập thành công thường tạo ra một ranh giới quyền mới: từ người dùng chưa xác thực thành người dùng có quyền truy cập tài nguyên riêng tư. Nếu ứng dụng tiếp tục sử dụng cùng một session ID mà bên thứ ba đã biết trước khi người dùng đăng nhập, kẻ tấn công có thể khai thác **session fixation**. Khi người dùng đăng xuất, một rủi ro khác xuất hiện: giao diện báo “đã đăng xuất”, nhưng dữ liệu gắn với phiên cũ, `SecurityContext` hoặc một cơ chế xác thực phụ vẫn còn hiệu lực.
+In a Servlet application using Spring Security, successful login establishes a new privilege boundary: transitioning from an unauthenticated user to a user authorized to access private resources. If the application keeps reusing the same session ID that a third party knew prior to login, an attacker can exploit **session fixation**. When the user logs out, another risk arises: the UI displays "logged out," yet data tied to the old session, `SecurityContext`, or a secondary authentication mechanism remains active.
 
-Bài **“Kiểm tra đổi session ID và dữ liệu sau đăng xuất”** thuộc chương **Kiểm thử Servlet** của mô-đun `SPRING_SECURITY_HTTP_PROTECTION`. Người học đang triển khai các lớp phòng vệ HTTP và trình duyệt của Spring Security, gồm CSRF, CORS, security headers, CSP, HSTS, HTTP firewall và bảo vệ session, cả Servlet lẫn Reactive. Bài này tập trung vào **Servlet, `HttpSession`, `SecurityFilterChain`, `MockMvc` và `spring-security-test`**. Các kiểu `WebSession`/`WebTestClient` của WebFlux có mô hình kiểm thử khác, không áp dụng trực tiếp các đoạn code ở đây.
+The lesson **"Testing Session ID Rotation and Post-Logout Data Cleanup"** belongs to the **Servlet Testing** chapter of the `SPRING_SECURITY_HTTP_PROTECTION` module. Learners are implementing Spring Security's HTTP and browser defense layers—including CSRF, CORS, security headers, CSP, HSTS, HTTP firewall, and session protection—in both Servlet and Reactive stacks. This lesson focuses on **Servlet, `HttpSession`, `SecurityFilterChain`, `MockMvc`, and `spring-security-test`**. WebFlux's `WebSession`/`WebTestClient` follow a different testing model, so the code snippets here do not apply directly there.
 
-Sau bài học, người đọc có thể:
+After this lesson, readers will be able to:
 
-- Chứng minh session ID **đổi khi xác thực thành công**, nhưng không đổi tùy tiện ở mọi request hoặc sau đăng nhập thất bại.
-- Xác minh dữ liệu trong session được giữ hay loại bỏ theo chiến lược `changeSessionId`, `migrateSession` hoặc `newSession`.
-- Kiểm tra logout thực sự **vô hiệu hóa phiên**, xóa trạng thái xác thực, xử lý CSRF token và chặn truy cập tài nguyên riêng tư.
-- Phân biệt kiểm thử bằng `MockHttpSession` với kiểm thử HTTP thật dùng `JSESSIONID`, cookie và session store.
-- Lập ma trận hồi quy cho remember-me, cache trình duyệt, dữ liệu lưu phía client, session phân tán và đăng xuất liên kết.
+- Prove that the session ID **rotates upon successful authentication**, while not rotating arbitrarily on every request or after a failed login.
+- Verify whether session attributes are preserved or discarded under `changeSessionId`, `migrateSession`, or `newSession` strategies.
+- Test that logout genuinely **invalidates the session**, clears authentication state, handles CSRF tokens, and blocks access to private resources.
+- Distinguish testing with `MockHttpSession` from real HTTP testing using `JSESSIONID`, cookies, and session stores.
+- Build a regression matrix covering remember-me, browser caches, client-side storage, distributed sessions, and federated logout.
 
-## 2. Mô hình hai chuyển tiếp bảo mật
+## 2. Two-Transition Security Model
 
-Có hai chuyển tiếp cần quan sát độc lập.
+There are two security transitions to observe independently.
 
 ```mermaid
 sequenceDiagram
-    participant B as Trình duyệt
+    participant B as Browser
     participant S as Spring Security Servlet
     participant H as HttpSession / Session store
-    B->>S: GET /public với phiên trước đăng nhập
-    S->>H: Session S0, thuộc tính công khai
-    B->>S: POST /login + CSRF + thông tin xác thực
-    S->>H: Kiểm tra đăng nhập, đổi session ID S0 thành S1
-    S-->>B: Xác thực thành công, phiên S1
-    B->>S: GET /private với S1
-    S-->>B: Dữ liệu riêng tư được phép
-    B->>S: POST /logout + CSRF với S1
-    S->>H: Invalidate S1, xóa SecurityContext đã lưu
-    S-->>B: Điều hướng về trang đăng nhập
-    B->>S: GET /private với cookie cũ / không có phiên
-    S-->>B: Yêu cầu đăng nhập hoặc từ chối
+    B->>S: GET /public with pre-login session
+    S->>H: Session S0, public attributes
+    B->>S: POST /login + CSRF + credentials
+    S->>H: Verify login, rotate session ID S0 to S1
+    S-->>B: Auth succeeds, session S1
+    B->>S: GET /private with S1
+    S-->>B: Authorized private data
+    B->>S: POST /logout + CSRF with S1
+    S->>H: Invalidate S1, clear stored SecurityContext
+    S-->>B: Redirect to login page
+    B->>S: GET /private with old cookie / no session
+    S-->>B: Require login or reject
 ```
 
-| Thời điểm | Điều phải đúng | Điều chưa đủ để kết luận an toàn |
+| Moment | What must hold true | What is insufficient to declare safe |
 |---|---|---|
-| Trước đăng nhập | Phiên S0 có thể tồn tại nhưng chưa được xác thực | Có cookie `JSESSIONID` không có nghĩa đã đăng nhập |
-| Sau đăng nhập thành công | ID S1 khác S0, `SecurityContext` hợp lệ, quyền truy cập đúng | Chỉ nhận HTTP 302 từ POST `/login` |
-| Đăng nhập sai | Không trở thành người dùng đã xác thực; không quay vòng ID do đăng nhập thành công | Chỉ kiểm tra trang hiển thị báo sai mật khẩu |
-| Sau logout | Session S1 bị invalidate, xác thực không còn, request riêng tư bị chặn | Chỉ thấy redirect sang `/login?logout` |
-| Sau khi bấm Back | Dữ liệu riêng tư không thể lấy lại từ server bằng phiên cũ | Trang cũ còn xuất hiện tạm thời từ bộ nhớ trình duyệt không tự chứng minh session vẫn hợp lệ |
+| Before login | Session S0 may exist yet is unauthenticated | Having a `JSESSIONID` cookie does not mean logged in |
+| After successful login | ID S1 differs from S0, valid `SecurityContext`, proper access | Receiving only HTTP 302 from POST `/login` |
+| Failed login | Does not become authenticated; no success-path ID rotation | Checking only that an invalid-password message renders |
+| After logout | Session S1 is invalidated, auth cleared, private requests blocked | Seeing only a redirect to `/login?logout` |
+| After clicking Back | Private data cannot be fetched from the server with the old session | A cached page briefly appearing from browser memory does not prove the session is still valid |
 
-**Session fixation** là việc cố gắng buộc nạn nhân xác thực với một định danh phiên đã bị kẻ tấn công biết hoặc kiểm soát. Đổi ID khi xác thực thành công cắt mối liên hệ giữa ID trước đăng nhập và phiên đã xác thực. **Logout** lại là thao tác kết thúc phiên đang được sử dụng: mặc định Spring Security invalidate session thay vì “đổi ID thêm lần nữa”.
+**Session fixation** is attempting to force a victim to authenticate under a session identifier already known or controlled by an attacker. Rotating the ID upon successful authentication severs the link between the pre-login ID and the authenticated session. **Logout** terminates the active session: by default Spring Security invalidates the session rather than "rotating the ID one more time."
 
-Việc đổi ID **không tự xóa mọi dữ liệu trong session**. Việc xóa session **không tự thu hồi mọi token, cache hoặc dữ liệu phía trình duyệt**. Cần biết phạm vi lưu trữ của từng loại dữ liệu trước khi viết assertion.
+Changing the ID **does not automatically wipe all data in the session**. Invalidating the session **does not automatically revoke every token, cache, or browser-side store**. Understand the storage scope of each data type before writing assertions.
 
-## 3. Hiểu đúng chiến lược session fixation
+## 3. Understanding Session Fixation Strategies Properly
 
-Spring Security Servlet hỗ trợ ba chiến lược thường dùng:
+Spring Security Servlet supports these commonly used strategies:
 
-| Chiến lược | Khi xác thực thành công | Ảnh hưởng tới thuộc tính trước đăng nhập |
+| Strategy | On successful authentication | Effect on pre-login attributes |
 |---|---|---|
-| `changeSessionId()` | Gọi `HttpServletRequest.changeSessionId()` trên Servlet 3.1+; giữ đối tượng session hiện có và đổi ID | Thuộc tính trong cùng session vẫn tồn tại, trừ khi code riêng xóa chúng |
-| `migrateSession()` | Tạo session mới, sao chép thuộc tính từ session cũ | Các thuộc tính cũ được di chuyển sang session mới |
-| `newSession()` | Tạo session sạch, vẫn bảo tồn các thuộc tính Spring Security thiết yếu | Thuộc tính ứng dụng cũ nhìn chung không được sao chép |
-| `none()` | Không chủ động thực hiện session fixation protection | **Không nên dùng** khi ứng dụng xác thực bằng session |
+| `changeSessionId()` | Calls `HttpServletRequest.changeSessionId()` on Servlet 3.1+; keeps existing session object and rotates ID | Existing attributes in that session remain unless explicitly cleared by code |
+| `migrateSession()` | Creates a new session and copies attributes from the old session | Old attributes are migrated to the new session |
+| `newSession()` | Creates a clean session while preserving essential Spring Security attributes | Old application attributes are generally not copied |
+| `none()` | Performs no active session fixation protection | **Should not be used** when authenticating via HTTP sessions |
 
-Trên Servlet 3.1+ chiến lược mặc định là `changeSessionId`. Khi xảy ra session fixation protection, Spring Security có thể phát `SessionFixationProtectionEvent`; với `changeSessionId`, Servlet container cũng thông báo cho `HttpSessionIdListener`. Nếu ứng dụng theo dõi cả hai sự kiện, cần tránh đếm trùng một lần đổi ID.
+On Servlet 3.1+, the default strategy is `changeSessionId`. When session fixation protection fires, Spring Security may publish `SessionFixationProtectionEvent`; with `changeSessionId`, the Servlet container also notifies `HttpSessionIdListener`. If the application observes both events, avoid double-counting a single rotation.
 
-Ví dụ có giỏ hàng trước đăng nhập: với `changeSessionId`, dữ liệu giỏ hàng thường vẫn ở lại vì session được giữ. Đây có thể là hành vi nghiệp vụ đúng. Nhưng không nên vì vậy mà giữ cả một thuộc tính nhạy cảm thuộc người dùng trước, mã xác minh đã dùng hoặc thông tin quyền tự xây dựng; các dữ liệu đó cần vòng đời riêng.
+Consider a pre-login shopping cart: under `changeSessionId`, cart attributes generally stay because the session object is preserved. That may be desired business behavior. Still, never keep sensitive attributes belonging to a previous user, consumed verification codes, or custom authorization flags across identities; those data need their own lifecycle.
 
-### Đặc điểm của Spring Security 6+
+### Spring Security 6+ Characteristics
 
-Với các cơ chế đăng nhập do Spring Security cung cấp như form login, thành phần xác thực thường gọi `SessionAuthenticationStrategy` sau khi xác thực thành công. Từ Spring Security 6, `SessionManagementFilter` không còn mặc định quét mỗi request để phát hiện một xác thực mới như thiết kế cũ. Nếu viết **custom authentication filter/controller** chỉ đặt `SecurityContextHolder` thủ công mà không xử lý session strategy và lưu `SecurityContext` vào `SecurityContextRepository`, bài test đổi ID và giữ xác thực có thể thất bại. Hãy kiểm tra chính luồng xác thực thực tế thay vì tự “vá” bài test.
+With Spring Security-provided login mechanisms such as form login, the authentication component typically invokes `SessionAuthenticationStrategy` after authentication succeeds. Starting in Spring Security 6, `SessionManagementFilter` no longer scans every request by default to detect a fresh authentication as in older designs. If you write a **custom authentication filter/controller** that merely sets `SecurityContextHolder` manually without invoking the session strategy and saving `SecurityContext` to `SecurityContextRepository`, ID rotation and authentication persistence tests can fail. Fix the real authentication flow instead of patching the test.
 
-**Quy tắc đo:** lưu chuỗi `String oldId = session.getId()` **trước** login, sau đó mới so với `session.getId()`. Trong `MockMvc`, `MockHttpSession` có thể vẫn là cùng một đối tượng sau `changeSessionId`; so sánh hai tham chiếu session để chứng minh ID đã đổi sẽ cho kết luận sai.
+**Measurement rule:** save `String oldId = session.getId()` **before** login, then compare it against `session.getId()` afterward. In `MockMvc`, `MockHttpSession` can remain the exact same Java object instance after `changeSessionId`; comparing two session object references to prove ID rotation produces false conclusions.
 
-## 4. Cấu hình Servlet minh họa cho kiểm thử
+## 4. Sample Servlet Configuration for Testing
 
-Các ví dụ dưới đây hướng tới ứng dụng Spring Boot có **Spring MVC, Spring Security Servlet, Spring Security Test, Spring Boot Starter Test**. Giả định có một endpoint thật `GET /private` cần đăng nhập. Phần user in-memory và mật khẩu `{noop}` chỉ để làm test fixture, không dùng làm cấu hình mật khẩu cho production.
+The examples below target a Spring Boot application with **Spring MVC, Spring Security Servlet, Spring Security Test, and Spring Boot Starter Test**. They assume a real endpoint `GET /private` requiring authentication. The in-memory user and `{noop}` password serve solely as test fixtures, never as production password configuration.
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -102,7 +102,7 @@ class ServletSessionSecurityConfig {
                 .invalidateHttpSession(true)
                 .clearAuthentication(true)
                 .logoutSuccessUrl("/login?logout"));
-        // CSRF được giữ nguyên theo mặc định, kể cả POST /logout.
+        // CSRF remains enabled by default, including for POST /logout.
         return http.build();
     }
 
@@ -110,14 +110,14 @@ class ServletSessionSecurityConfig {
     UserDetailsService testUsers() {
         return new InMemoryUserDetailsManager(
             User.withUsername("alice")
-                .password("{noop}test-password") // CHỈ CHO FIXTURE
+                .password("{noop}test-password") // FOR TEST FIXTURE ONLY
                 .roles("USER")
                 .build());
     }
 }
 ```
 
-Endpoint tối thiểu để test việc sử dụng phiên đã xác thực:
+Minimal endpoint for testing authenticated session usage:
 
 ```java
 import java.security.Principal;
@@ -135,21 +135,21 @@ class PrivateController {
 }
 ```
 
-Cấu hình này nêu rõ hai chính sách để người học quan sát, dù chúng phù hợp với mặc định hiện đại: `changeSessionId()` khi đăng nhập và `invalidateHttpSession(true)`/`clearAuthentication(true)` khi logout. Route `/login` do form-login cung cấp, còn `/private` phải có controller như trên.
+This configuration explicitly spells out two policies for learners to observe, even though they align with modern defaults: `changeSessionId()` on login and `invalidateHttpSession(true)`/`clearAuthentication(true)` on logout. `/login` is supplied by form-login, while `/private` must have a controller as above.
 
-**Ranh giới phiên bản:** code dùng namespace `jakarta.servlet` và phong cách DSL của Spring Security 6.x trở lên. Nếu dùng Spring Security 5 và Servlet cũ, kiểm tra tài liệu tương ứng, kiểu import và chiến lược mặc định trước khi áp dụng.
+**Version boundary:** the code uses the `jakarta.servlet` namespace and Spring Security 6.x+ DSL style. If working with Spring Security 5 and older Servlet APIs, verify the corresponding documentation, imports, and default strategies before applying.
 
-## 5. Kiểm thử đổi ID khi đăng nhập bằng MockMvc
+## 5. Testing Login ID Rotation with MockMvc
 
-### 5.1. Điều kiện trước khi test
+### 5.1. Preconditions Before Testing
 
-Dùng `@SpringBootTest` + `@AutoConfigureMockMvc` để nạp security filter chain thực của ứng dụng. Hoặc dùng `MockMvcBuilders.webAppContextSetup(context).apply(springSecurity()).build()`; nếu `MockMvc` không chạy qua `FilterChainProxy`, test không chứng minh được session fixation protection.
+Use `@SpringBootTest` + `@AutoConfigureMockMvc` to load the application's real security filter chain. Or use `MockMvcBuilders.webAppContextSetup(context).apply(springSecurity()).build()`; if `MockMvc` does not execute `FilterChainProxy`, tests cannot prove session fixation protection.
 
-Không dùng `@WithMockUser` hoặc `with(user("alice"))` để kiểm tra đổi session ID. Hai cách này **giả lập người dùng đã đăng nhập** cho request; chúng không thực hiện POST tới form login và không chạy quá trình xác thực vốn kích hoạt session fixation protection.
+Never use `@WithMockUser` or `with(user("alice"))` to test session ID rotation. Those utilities **simulate an already logged-in user** for a request; they do not POST to form login and do not run the authentication flow that triggers session fixation protection.
 
-### 5.2. Test thành công và giữ dữ liệu an toàn
+### 5.2. Successful Login Test and Preserving Safe Data
 
-Ví dụ JUnit Jupiter dùng các bean trong mục 4:
+JUnit Jupiter example using the beans from section 4:
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -227,39 +227,39 @@ class SessionIdChangeTests {
 }
 ```
 
-Kết quả chứng minh:
+What this proves:
 
-- **Đổi ID thực sự:** `idAfterLogin != idBeforeLogin`, thay vì chỉ kiểm tra response redirect.
-- **Không tạo phiên mới ngoài ý muốn:** với `changeSessionId`, cùng `MockHttpSession` còn hiệu lực.
-- **Giỏ hàng được giữ:** thuộc tính `cartDraft` tồn tại sau login vì chiến lược được chọn giữ session.
-- **SecurityContext được lưu:** request kế tiếp dùng session đó thực sự đi qua endpoint riêng tư và trả tên người dùng đã xác thực.
-- **Sai mật khẩu:** không có phiên được nâng quyền và không có lý do quay vòng ID theo nhánh login thành công.
+- **Actual ID rotation:** `idAfterLogin != idBeforeLogin`, rather than checking only the redirect response.
+- **No unintended session replacement:** with `changeSessionId`, the same `MockHttpSession` remains valid.
+- **Cart preserved:** `cartDraft` survives login because the chosen strategy preserves the session.
+- **SecurityContext persisted:** the subsequent request using that session passes through the private endpoint and returns the authenticated username.
+- **Wrong password:** no session is elevated and no success-path ID rotation runs.
 
-Trong test âm tính, có thể bổ sung `.andExpect(unauthenticated())` sau request sai mật khẩu để xác nhận kết quả xác thực. Tránh so sánh ID với một literal hoặc dự đoán định dạng ID: nó được sinh bởi container hoặc session store.
+In the negative test, you can add `.andExpect(unauthenticated())` after the failed password attempt to assert authentication outcome. Avoid comparing IDs against a hardcoded literal or predicting ID formatting: IDs are generated by the container or session store.
 
-Nếu chính sách chuyển sang `newSession`, test “cùng đối tượng session” và “giữ cartDraft” phải được **thiết kế lại**: lấy session sau login từ request, so ID hai phiên, kiểm tra thuộc tính nào được sao chép và xác minh session cũ không thể truy cập. Không sửa assertion thành “luôn giữ cartDraft” khi nghiệp vụ có chủ đích xóa dữ liệu trước đăng nhập.
+If the policy switches to `newSession`, assertions for "same session instance" and "cartDraft preserved" must be **redesigned**: obtain the post-login session from the request, compare both IDs, verify which attributes were retained, and verify the old session cannot grant access. Never change the assertion to "always keep cartDraft" when business requirements intentionally discard pre-login attributes.
 
-### 5.3. Vì sao không kiểm chứng bằng cookie trong MockMvc?
+### 5.3. Why Not Verify Using Cookies in MockMvc?
 
-`MockHttpSession` cung cấp mô phỏng session trực tiếp. Khi gọi `.session(session)`, test gắn đối tượng phiên vào request; nó **không thực hiện đầy đủ cơ chế cookie-to-session lookup** của Servlet container đang chạy trên cổng mạng. Vì vậy:
+`MockHttpSession` provides direct session simulation. Passing `.session(session)` attaches the session object to the request; it **does not execute full cookie-to-session lookup** like a live Servlet container listening on a network socket. Therefore:
 
-- Đọc `session.getId()` là phù hợp cho unit/integration test trong MockMvc.
-- Không tự suy diễn `MockMvc` sẽ sinh `Set-Cookie: JSESSIONID=...` giống Tomcat/Jetty/Undertow thật.
-- Không kiểm tra khả năng tái sử dụng ID cũ bằng cách chỉ gắn cookie tự tạo vào MockMvc rồi mong container tra session thật.
-- Cần test HTTP thật ở mục 8 để chứng minh cookie trước đăng nhập không thể tái sử dụng sau khi ID đổi.
+- Reading `session.getId()` is appropriate for unit/integration tests inside MockMvc.
+- Do not assume `MockMvc` emits `Set-Cookie: JSESSIONID=...` just like live Tomcat/Jetty/Undertow.
+- Do not test old-ID replay merely by attaching a crafted cookie in MockMvc and expecting container session lookup.
+- Run the real HTTP tests in section 8 to prove pre-login cookies cannot be reused after ID rotation.
 
-## 6. Kiểm thử logout: invalidation và dữ liệu còn tồn tại
+## 6. Testing Logout: Invalidation and Lingering Data
 
-Spring Security xử lý `POST /logout` mặc định qua `LogoutFilter`. Khi CSRF đang bật, request logout hợp lệ phải có CSRF token. Chuỗi handler mặc định xử lý các công việc quan trọng: invalidate `HttpSession`, xóa `SecurityContext` ở holder/repository, dọn remember-me nếu được bật, xóa CSRF token đã lưu và công bố sự kiện logout. Sau đó trình duyệt thường được chuyển tới `/login?logout`.
+Spring Security handles `POST /logout` by default through `LogoutFilter`. When CSRF is enabled, a valid logout request requires a CSRF token. The default handler chain performs vital steps: invalidating `HttpSession`, clearing `SecurityContext` in holder/repository, cleaning up remember-me if enabled, clearing stored CSRF tokens, and publishing logout events. Afterward, browsers are normally redirected to `/login?logout`.
 
-Để kiểm thử đúng, cần phân biệt:
+To test thoroughly, separate:
 
-1. **Phiên bị invalidate:** session cũ không còn chứa state có thể truy cập như trước.
-2. **Xác thực bị xóa:** request mới không được đi tiếp với người dùng cũ.
-3. **Dữ liệu ứng dụng đã xử lý:** bản nháp, dữ liệu trong session, external cache, refresh token hoặc storage phía client tuân theo hợp đồng riêng.
-4. **Giao diện và cache sau logout:** một HTML đã render sẵn không được dùng như bằng chứng rằng session server còn hợp lệ.
+1. **Session invalidated:** the old session no longer holds accessible state as before.
+2. **Authentication cleared:** new requests cannot proceed as the prior user.
+3. **Application data handled:** drafts, session attributes, external caches, refresh tokens, or client-side storage follow their respective contracts.
+4. **UI and post-logout caching:** pre-rendered HTML must never be taken as proof that the server session remains valid.
 
-### 6.1. Test logout thành công, dữ liệu trong phiên bị xóa
+### 6.1. Successful Logout Test Clearing Session Data
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -306,13 +306,13 @@ class SessionLogoutTests {
                 .andExpect(redirectedUrl("/login?logout"))
                 .andReturn();
 
-        // Quan sát bằng chứng ở server thay vì chỉ redirect.
+        // Observe server-side evidence rather than redirect alone.
         assertThat(session.isInvalid()).isTrue();
         assertThat(result.getRequest().getSession(false)).isNull();
         assertThrows(IllegalStateException.class,
                 () -> session.getAttribute("privateDraft"));
 
-        // Request độc lập sau logout phải chịu authentication rule.
+        // Independent request after logout must hit authentication rules.
         mvc.perform(get("/private"))
                 .andExpect(status().is3xxRedirection());
     }
@@ -345,64 +345,64 @@ class SessionLogoutTests {
 }
 ```
 
-Ở đây `MockHttpSession.isInvalid()` xác nhận phiên đã bị vô hiệu hóa. Sau invalidate, việc đọc thuộc tính qua `getAttribute(...)` ném `IllegalStateException` theo hành vi mock Servlet: đây là một bằng chứng cụ thể rằng dữ liệu gắn với session cũ không còn truy cập được qua phiên đó. Request riêng tư mới (không gắn trạng thái xác thực cũ) bị chuyển về login.
+Here `MockHttpSession.isInvalid()` confirms the session has been invalidated. After invalidation, calling `getAttribute(...)` throws `IllegalStateException` per mock Servlet behavior: concrete proof that attributes bound to the old session can no longer be read through it. A fresh private request (without prior auth state) is redirected to login.
 
-**Giới hạn cần hiểu:** test `mvc.perform(get("/private"))` sau logout dùng request **mới, không cookie**, nên chỉ chứng minh anonymous request bị chặn. Để chứng minh **cookie `JSESSIONID` cũ không còn quyền** sau logout, phải gửi cookie đó vào server thật và để session manager thực sự tra cứu nó; xem mục 8.
+**Limitation to understand:** `mvc.perform(get("/private"))` after logout uses a **new, cookieless** request, so it proves only that anonymous requests are blocked. To prove that **the old `JSESSIONID` cookie loses privilege** after logout, send that cookie to a real server and let the session manager look it up; see section 8.
 
-Có thể thay request thủ công bằng helper `logout()` của `SecurityMockMvcRequestBuilders` khi test không cần gắn session cụ thể. Helper này tạo request logout và CSRF token phù hợp. Ở bài này, dùng `post("/logout").session(session).with(csrf())` giúp giữ lại tham chiếu chính xác tới `MockHttpSession` để kiểm tra invalidation.
+You can replace the manual request with the `logout()` builder from `SecurityMockMvcRequestBuilders` when a test does not need a specific session reference attached—it builds the logout request with a CSRF token automatically. Here, using `post("/logout").session(session).with(csrf())` retains the exact `MockHttpSession` reference to assert invalidation.
 
-### 6.2. Ba ca âm tính dễ bị bỏ sót
+### 6.2. Three Easily Overlooked Negative Cases
 
-**POST logout thiếu CSRF token.** Khi CSRF đang bật, đây là request nguy hiểm cần 403 và **không được vô hiệu hóa session**. Nếu một test nhận 302 thành công khi không có token, kiểm tra có vô tình `csrf().disable()` hoặc miễn trừ `/logout` hay không.
+**POST logout missing CSRF token.** With CSRF enabled, this is an unsafe request that must return 403 and **must not invalidate the session**. If a test gets a 302 success without a token, check whether `csrf().disable()` or `/logout` CSRF exemption was accidentally configured.
 
-**GET logout.** Với mặc định khi bật CSRF, GET `/logout` dùng để hiển thị trang xác nhận, không phải hành động logout trực tiếp. Hãy thử GET và kiểm tra session vẫn còn hợp lệ. Nếu tự thiết kế logout bằng GET, cần xem lại rủi ro CSRF; thông thường nên dùng POST.
+**GET logout.** By default when CSRF is enabled, GET `/logout` renders a confirmation page instead of logging out immediately. Test GET and verify the session stays valid. If custom-designing GET logout, reassess CSRF risks; POST is generally preferred.
 
-**Request đã đăng xuất nhưng còn `remember-me`.** Nếu ứng dụng bật remember-me, cần gửi cookie remember-me cũ qua server thật để xác nhận logout handler đã xóa cookie hoặc hủy token tương ứng. Nếu custom logout endpoint không chạy Spring Security logout handlers, người dùng có thể bị tự đăng nhập lại dù `HttpSession` đã invalidate.
+**Logged-out requests still carrying `remember-me`.** If the app enables remember-me, send the old remember-me cookie against a real server to confirm logout handlers cleared the cookie or revoked the token. If a custom logout endpoint bypasses Spring Security logout handlers, users may be silently re-authenticated even though `HttpSession` was invalidated.
 
-### 6.3. Kiểm thử dữ liệu nào phải được loại bỏ?
+### 6.3. Testing Which Data Must Be Cleared
 
-| Loại dữ liệu | Sau logout thông thường | Cách kiểm tra |
+| Data type | After standard logout | How to verify |
 |---|---|---|
-| `SecurityContext` trong session | Phải không còn dùng để xác thực | Truy cập route bảo vệ qua client thật với cookie cũ; kiểm tra repository/session |
-| Thuộc tính `HttpSession` như `privateDraft` | Không còn truy cập qua session đã invalidate | `MockHttpSession.isInvalid()` và kiểm tra thuộc tính không còn truy cập được |
-| CSRF token gắn phiên | Được reset/xóa theo handler/repository phù hợp | Token cũ không còn là credential hợp lệ cho phiên mới; kiểm thử vòng đời token |
-| `JSESSIONID` trong trình duyệt | ID cũ không còn ánh xạ tới phiên được xác thực; việc xóa cookie là việc bổ sung | Kiểm tra response, cookie jar và request với cookie cũ qua HTTP thật |
-| Remember-me cookie/token | Phải được dọn theo cấu hình remember-me và logout | Kiểm tra cookie hết hạn/token lưu trữ không còn xác thực |
-| Dữ liệu ở cache hoặc DB riêng | **Không tự xóa** chỉ vì `HttpSession.invalidate()` | Test custom logout handler/repository với định danh dữ liệu cụ thể |
-| Access/refresh token ngoài session | Không mặc định bị thu hồi toàn bộ | Kiểm tra endpoint revoke, token store, TTL và chính sách client |
-| `localStorage`/`sessionStorage`, DOM ở SPA | Không tự xóa từ server session | Browser test việc xóa local state và chặn API |
-| Trang lưu trong browser cache/back-forward cache | Có thể còn hiển thị tạm thời | Kiểm tra cache headers, reload và request dữ liệu mới; không dựa vào nút Back đơn thuần |
+| `SecurityContext` in session | Must no longer authenticate requests | Hit protected routes via real client with old cookie; inspect repository/session |
+| `HttpSession` attributes like `privateDraft` | Inaccessible via invalidated session | `MockHttpSession.isInvalid()` and verify attributes throw/disappear |
+| Session-bound CSRF token | Reset/cleared by appropriate handler/repository | Old token invalid for new session; test token lifecycle |
+| `JSESSIONID` in browser | Old ID maps to no authenticated session; clearing cookie is complementary | Inspect responses, cookie jar, and replay old cookie over real HTTP |
+| Remember-me cookie/token | Must be cleaned per remember-me and logout config | Verify expired cookie / persisted token no longer authenticates |
+| External cache or custom DB records | **Not auto-deleted** solely by `HttpSession.invalidate()` | Test custom logout handler/repository for specific data IDs |
+| Out-of-session access/refresh tokens | Not globally revoked by default | Test revocation endpoint, token store, TTL, and client rules |
+| SPA `localStorage`/`sessionStorage`, DOM | Not auto-cleared by server session invalidation | Browser test local-state clearing and API blocking |
+| Pages in browser cache/back-forward cache | May briefly remain visible | Verify cache headers, reload, and fresh data fetch; never rely on Back button alone |
 
-Không nên viết một test có tiêu chí “sau logout **mọi** dữ liệu trên trình duyệt và trong hệ thống phải biến mất” khi chưa xác định phạm vi dữ liệu và cơ chế xóa. Mỗi loại dữ liệu có một contract riêng.
+Avoid writing tests asserting "after logout **all** browser and system data disappears" without defining data scopes and deletion mechanisms. Every data store has its own contract.
 
-## 7. Tích hợp session với các lớp phòng vệ khác
+## 7. Integrating Sessions with Other Defense Layers
 
-### 7.1. CSRF và logout
+### 7.1. CSRF and Logout
 
-Logout thay đổi trạng thái xác thực của người dùng. Spring Security sử dụng CSRF protection cho thao tác POST logout khi CSRF bật. Đoạn `.with(csrf())` trong test tạo token hợp lệ để đi vào logout handler; bỏ token giúp kiểm tra nhánh từ chối. Nếu test chỉ dùng `@WithMockUser` với một POST giả mà không đi qua `LogoutFilter`, có thể bỏ sót hoàn toàn việc kiểm tra CSRF và invalidate.
+Logout changes user authentication state. Spring Security protects POST logout with CSRF when CSRF is active. `.with(csrf())` supplies a valid token to reach the logout handler; omitting it tests the rejection branch. Tests using `@WithMockUser` on a fake POST that skips `LogoutFilter` miss both CSRF checks and invalidation entirely.
 
-### 7.2. Cookie và session ID
+### 7.2. Cookies and Session IDs
 
-`JSESSIONID` là credential mang định danh phiên. Cần kiểm tra cookie được phát lại phù hợp sau đổi ID ở Servlet container thật, có `Secure` trên HTTPS, `HttpOnly`, `SameSite` theo hành trình trình duyệt và thuộc tính `Path`/`Domain` chính xác. Không đưa session ID hoặc cookie hoàn chỉnh vào log. Với cấu hình reverse proxy chấm dứt TLS, kiểm tra forwarded headers tin cậy để tránh sai scheme/secure cookie.
+`JSESSIONID` is a credential carrying session identity. Verify the cookie is reissued properly after ID rotation on a real Servlet container, carries `Secure` over HTTPS, `HttpOnly`, appropriate `SameSite` for browser journeys, and exact `Path`/`Domain` attributes. Never log full session IDs or cookies. Behind a TLS-terminating reverse proxy, verify trusted forwarded headers so scheme/Secure flags stay accurate.
 
-Không phải mọi ứng dụng đều dùng tên `JSESSIONID`. Spring Session hoặc cấu hình container có thể thay cookie name; test nên đọc cấu hình đang chạy thay vì cố định tên một cách mù quáng.
+Not every app names the cookie `JSESSIONID`. Spring Session or container configs can customize cookie names; tests should inspect runtime configuration rather than hardcoding names blindly.
 
-### 7.3. Caching, CSP và lịch sử trình duyệt
+### 7.3. Caching, CSP, and Browser History
 
-Khi người dùng bấm Back sau logout, trình duyệt có thể hiện một bản HTML trước đó từ cache hoặc back-forward cache. Đó chưa phải bằng chứng backend chấp nhận session cũ. Với trang chứa dữ liệu riêng tư, kiểm tra `Cache-Control` phù hợp, đặc biệt `no-store` khi cần tránh lưu trữ nội dung nhạy cảm. Spring Security có cấu hình header mặc định cho cache; phải xác minh phản hồi thực tế vì controller hoặc gateway có thể ghi đè.
+When a user clicks Back after logout, the browser may display prior HTML from HTTP cache or back-forward cache. That does not prove the backend still accepts the old session. For pages holding private data, verify `Cache-Control` headers—especially `no-store` where sensitive content must not be cached. Spring Security writes default cache-control headers; verify actual responses since controllers or gateways can override them.
 
-CSP giúp hạn chế nguy cơ script độc hại đọc dữ liệu trên trang nhưng **không thay thế logout hoặc session invalidation**. HSTS yêu cầu HTTPS giúp giảm rủi ro truyền cookie qua HTTP; CORS giới hạn script origin được đọc phản hồi; HTTP firewall kiểm tra request bất thường. Mỗi lớp cần test riêng vì bài test đổi session ID không tự chứng minh các lớp còn lại hoạt động.
+CSP limits malicious scripts from reading page data, **never replacing logout or session invalidation**. HSTS enforces HTTPS to protect cookies against cleartext interception; CORS restricts cross-origin script reads; HTTP firewalls block malformed requests. Test each layer individually because a session ID rotation test does not prove the others work.
 
-### 7.4. Clear-Site-Data và xóa cookie
+### 7.4. Clear-Site-Data and Cookie Deletion
 
-Nếu chính sách logout muốn trình duyệt xóa cookie hoặc storage, có thể thêm `HeaderWriterLogoutHandler` với `ClearSiteDataHeaderWriter`:
+If logout policy requires the browser to wipe cookies or storage, attach `HeaderWriterLogoutHandler` with `ClearSiteDataHeaderWriter`:
 
 ```java
 import org.springframework.security.web.authentication.logout.HeaderWriterLogoutHandler;
 import org.springframework.security.web.header.writers.ClearSiteDataHeaderWriter;
 import org.springframework.security.web.header.writers.ClearSiteDataHeaderWriter.Directive;
 
-// Trong cấu hình SecurityFilterChain:
+// Inside SecurityFilterChain configuration:
 var clearCookies = new HeaderWriterLogoutHandler(
         new ClearSiteDataHeaderWriter(Directive.COOKIES));
 
@@ -411,114 +411,113 @@ http.logout(logout -> logout
         .invalidateHttpSession(true));
 ```
 
-`Clear-Site-Data: "cookies"` yêu cầu trình duyệt hỗ trợ xóa cookie site tương ứng. Không dùng `Directive.ALL` chỉ vì muốn đăng xuất: lựa chọn đó có thể xóa cả cache/storage khác, ảnh hưởng trải nghiệm hoặc dữ liệu ngoại tuyến. Hãy cân nhắc phạm vi và hỗ trợ của trình duyệt. Với `deleteCookies("JSESSIONID")`, hiệu quả phụ thuộc cách cookie được phát hành (`Path`, `Domain`) và Servlet container; cần kiểm thử bằng browser thật.
+`Clear-Site-Data: "cookies"` instructs supporting browsers to clear site cookies. Do not pass `Directive.ALL` just for logout: that can wipe other caches/storage, hurting UX or offline data. Weigh scope and browser support carefully. With `deleteCookies("JSESSIONID")`, effectiveness depends on how the cookie was issued (`Path`, `Domain`) and the Servlet container; verify with a real browser.
 
-Kiểm thử MockMvc chỉ xác nhận **response có header/cookie theo cấu hình**. Nó không chứng minh Chrome/Firefox/Safari đã thực sự xóa cookie hay `localStorage`; cần browser automation hoặc test thủ công.
+MockMvc tests confirm only that **the response emits configured headers/cookies**. They do not prove Chrome/Firefox/Safari actually deleted cookies or `localStorage`; use browser automation or manual verification for that.
 
-### 7.5. Dữ liệu phân tán và nhiều phiên
+### 7.5. Distributed Data and Multiple Sessions
 
-Nếu dùng `Spring Session` với Redis hoặc session store chia sẻ, invalidate cần được phản ánh ở store và các nút khác. Test ở một `MockHttpSession` không thay thế test truy cập qua hai instance. Nếu người dùng đăng nhập đồng thời ở thiết bị khác, logout phiên A không mặc định có nghĩa logout tất cả phiên B; nghiệp vụ “logout all devices” yêu cầu thiết kế và kiểm thử riêng.
+When using `Spring Session` with Redis or another shared session store, invalidation must propagate across the store and cluster nodes. A single `MockHttpSession` test cannot substitute for hitting two instances. If a user signs in simultaneously on another device, logging out session A does not inherently log out session B; "logout all devices" requires dedicated design and testing.
 
-Nếu tích hợp OIDC/SAML, “local logout” không nhất thiết kết thúc phiên tại Identity Provider. Kiểm thử front-channel/back-channel logout theo giao thức được triển khai, nhưng không đánh đồng redirect về trang login với xác nhận IdP đã kết thúc phiên.
+With OIDC/SAML federation, "local logout" does not necessarily terminate the Identity Provider session. Test front-channel/back-channel logout per the deployed protocol rather than equating a redirect to `/login` with full IdP session termination.
 
-## 8. Kiểm thử HTTP thật: bảo đảm ID cũ không dùng lại
+## 8. Real HTTP Testing: Ensuring Old IDs Cannot Be Reused
 
-`MockMvc` có thể khẳng định `MockHttpSession` đổi ID và bị invalidate, nhưng kiểm thử an ninh đầu-cuối phải đi qua Servlet container, session manager và cookie thật. Có thể dùng `@SpringBootTest(webEnvironment = RANDOM_PORT)` kết hợp một HTTP client duy trì cookie jar hoặc Playwright/Selenium điều khiển browser.
+`MockMvc` verifies `MockHttpSession` ID rotation and invalidation, yet end-to-end security testing must traverse a real Servlet container, session manager, and real cookies. Use `@SpringBootTest(webEnvironment = RANDOM_PORT)` with a stateful cookie-jar HTTP client or Playwright/Selenium driving a browser.
 
-Ví dụ kịch bản quan sát (các đường dẫn và phản hồi tùy ứng dụng):
+Example observable flow (routes and responses vary by app):
 
 ```text
-Bước 1: GET /public
-        Server phát JSESSIONID=S0 (nếu request tạo session)
+Step 1: GET /public
+        Server issues JSESSIONID=S0 (if request initializes a session)
 
-Bước 2: POST /login, Cookie: JSESSIONID=S0,
-        kèm username/password và CSRF token hợp lệ
-        Server xác thực, thay session ID thành S1
+Step 2: POST /login, Cookie: JSESSIONID=S0,
+        with valid username/password and CSRF token
+        Server authenticates, rotates session ID to S1
         S1 != S0
 
-Bước 3: GET /private, Cookie: JSESSIONID=S1
-        -> được phép (200 với endpoint minh họa)
+Step 3: GET /private, Cookie: JSESSIONID=S1
+        -> allowed (200 for sample endpoint)
 
-Bước 4: GET /private, cố ý dùng lại JSESSIONID=S0
-        -> không còn được nhận là phiên đã đăng nhập
+Step 4: GET /private, intentionally replaying JSESSIONID=S0
+        -> no longer recognized as an authenticated session
 
-Bước 5: POST /logout, Cookie: JSESSIONID=S1,
-        kèm CSRF token hợp lệ
-        -> logout thành công, session S1 bị invalidate
+Step 5: POST /logout, Cookie: JSESSIONID=S1,
+        with valid CSRF token
+        -> logout succeeds, session S1 is invalidated
 
-Bước 6: GET /private, cố ý dùng lại JSESSIONID=S1
-        -> không còn được nhận là phiên đã đăng nhập
+Step 6: GET /private, intentionally replaying JSESSIONID=S1
+        -> no longer recognized as an authenticated session
 ```
 
-**Cách đánh giá:** kiểm tra server phân biệt S0 và S1, kiểm tra cookie mới, không lộ ID trên URL, và kiểm tra request dùng ID cũ không được trả nội dung riêng tư. Không chỉ dựa vào status code cụ thể: ứng dụng form login thường trả 302 về `/login` cho anonymous, API thường trả 401; một ứng dụng có rule riêng có thể trả 403. Với trường hợp redirect, theo dõi redirect chain để đảm bảo không vô tình truy cập resource bảo vệ.
+**How to evaluate:** confirm the server distinguishes S0 and S1, verify the new cookie, ensure no session ID leaks in URLs, and confirm replaying old IDs never returns private content. Do not rely on one fixed status code: form-login apps typically return 302 to `/login` for anonymous requests, APIs return 401, and custom rules may return 403. When redirects occur, follow redirect chains to ensure protected resources are never reached inadvertently.
 
-Để có S0 ổn định, request trước đăng nhập phải **thực sự tạo session** (chẳng hạn endpoint giỏ hàng hoặc CSRF token dùng session). Nếu request đầu chỉ đọc nội dung tĩnh mà không tạo session, không thể kiểm tra session fixation bằng cách so với một ID chưa tồn tại.
+To obtain a stable S0, the pre-login request must **actually create a session** (for example, a cart endpoint or session-backed CSRF token). If the initial request reads static content without creating a session, you cannot test session fixation against a nonexistent ID.
 
-**Bẫy test phổ biến:** một HTTP client tự đi theo redirect và tự cập nhật cookie jar có thể xóa dấu vết S0/S1. Hãy ghi lại từng response và cookie theo bước, tách hai cookie jar để replay S0 và S1 đã lưu. Không lộ giá trị ID thật trong CI log; dùng so sánh hash hoặc che một phần khi cần quan sát.
+**Common test trap:** an HTTP client that auto-follows redirects and auto-updates its cookie jar can overwrite S0/S1 traces. Capture every step's raw response and `Set-Cookie`, using separate cookie jars when replaying saved S0 and S1. Never expose real session IDs in CI logs; compare hashes or mask values when inspecting output.
 
-## 9. Ma trận hồi quy cho session và logout
+## 9. Session and Logout Regression Matrix
 
-| Test | Trạng thái khởi đầu | Hành động | Kết quả cần chứng minh |
+| Test | Initial state | Action | Outcome to prove |
 |---|---|---|---|
-| Đổi session ID | Có S0 anonymous | Login hợp lệ | S1 khác S0, authenticated |
-| Không đổi vì sai mật khẩu | Có S0 anonymous | Login sai | Không authenticated; không quay vòng do login success |
-| Giữ state an toàn | Có `cartDraft` trong S0 | Login với `changeSessionId` | State vẫn có trong phiên S1 |
-| Loại state theo chính sách | Có thuộc tính không được di chuyển | Login với `newSession`/custom cleanup | Thuộc tính không được giữ |
-| Route riêng tư sau login | S1 đã xác thực | GET `/private` | Truy cập đúng principal/role |
-| Logout hợp lệ | S1, CSRF token hợp lệ | POST `/logout` | Session invalid, SecurityContext không tiếp tục dùng |
-| Logout thiếu CSRF | S1 | POST `/logout` không token | 403, phiên còn hiệu lực |
-| GET logout | S1 | GET `/logout` | Chỉ xác nhận, không thực hiện logout khi dùng mặc định với CSRF |
-| Replay ID cũ trước login | S0 đã bị thay thành S1 | GET riêng tư với S0 | Không xác thực |
-| Replay ID cũ sau logout | S1 đã invalidate | GET riêng tư với S1 | Không xác thực |
-| Remember-me sau logout | Có cookie remember-me | Logout rồi dùng cookie cũ | Không tự khôi phục xác thực nếu logout đã xử lý đúng |
-| Browser back | Đã logout | Back/reload trang nhạy cảm | API bảo vệ từ chối; nội dung cache theo policy |
-| Session store phân tán | S1 được lưu trên nhiều node | Logout tại node A, gọi node B | Không phục hồi phiên |
-| Thay chiến lược session | `changeSessionId` → `newSession` | Chạy bộ regression | Hành vi giữ/xóa thuộc tính theo hợp đồng |
-| Logout từ nhiều thiết bị | Hai session độc lập | Logout A | B theo chính sách (giữ hoặc kết thúc nếu logout-all) |
+| Session ID rotation | Anonymous S0 exists | Valid login | S1 differs from S0, authenticated |
+| No rotation on bad password | Anonymous S0 exists | Invalid login | Unauthenticated; no success-path rotation |
+| Safe state preserved | `cartDraft` in S0 | Login with `changeSessionId` | State remains in S1 |
+| Policy-cleared state | Non-migrated attribute exists | Login with `newSession`/custom cleanup | Attribute is removed |
+| Private route after login | Authenticated S1 | GET `/private` | Access matches principal/role |
+| Valid logout | S1, valid CSRF token | POST `/logout` | Session invalid, `SecurityContext` unusable |
+| Logout missing CSRF | S1 | POST `/logout` without token | 403, session stays active |
+| GET logout | S1 | GET `/logout` | Confirmation only; does not log out under default CSRF config |
+| Replay pre-login ID | S0 already rotated to S1 | Private GET with S0 | Unauthenticated |
+| Replay post-logout ID | S1 already invalidated | Private GET with S1 | Unauthenticated |
+| Remember-me after logout | Remember-me cookie present | Logout then replay old cookie | No silent re-auth if logout handled properly |
+| Browser Back | Logged out | Back/reload sensitive page | Protected APIs reject; caching follows policy |
+| Distributed session store | S1 persisted across nodes | Logout on node A, call node B | Session cannot be resurrected |
+| Switching session strategy | `changeSessionId` → `newSession` | Run regression suite | Attribute keep/drop matches contract |
+| Multi-device logout | Two independent sessions | Logout A | B obeys policy (retained or terminated if logout-all) |
 
-Không cần biến mọi ô của bảng thành một bài test trùng lặp. Nên có test ở mức phù hợp: MockMvc cho session strategy/logout handlers, HTTP integration cho cookie/session store, browser E2E cho cache và local storage, hợp đồng với IdP cho đăng xuất liên kết.
+Not every cell requires a duplicate test. Match the test level appropriately: `MockMvc` for session strategy/logout handlers, HTTP integration for cookies/session stores, browser E2E for caching and local storage, and IdP contract tests for federated logout.
 
-## 10. Chẩn đoán lỗi và cách sửa
+## 10. Troubleshooting Errors and Fixes
 
-| Triệu chứng | Nguyên nhân hay gặp | Hướng xử lý |
+| Symptom | Common cause | Resolution path |
 |---|---|---|
-| Login 302 nhưng ID không đổi | Request chưa tạo session; không gọi auth filter thật; session fixation bị tắt hoặc custom auth bỏ qua strategy | Tạo S0 trước login, kiểm tra `SessionAuthenticationStrategy`, loại bỏ cách giả lập `@WithMockUser` |
-| Login test trả 403 | Thiếu CSRF token; filter chain không đúng | Thêm `.with(csrf())`, kiểm tra `FilterChainProxy` và matcher |
-| Login test trả 401 hoặc sai password | Fixture user/password không khớp, encoder sai | Kiểm tra `UserDetailsService`, `PasswordEncoder` và POST params |
-| Sau login không truy cập được `/private` | `SecurityContext` không được lưu; test dùng session khác; sai role | Dùng cùng session sau login, kiểm tra `SecurityContextRepository` |
-| ID đổi nhưng giỏ hàng biến mất | Đang dùng `newSession` hoặc custom logic xóa attribute | Kiểm tra chính sách session fixation và vòng đời thuộc tính |
-| Logout 302 nhưng session không invalid | LogoutFilter không xử lý; custom controller chỉ redirect; `invalidateHttpSession(false)` | Dùng logout DSL/handler đúng, assert `session.isInvalid()` |
-| Logout thiếu CSRF nhưng vẫn thành công | CSRF bị disable/ignored cho logout hoặc dùng GET logout | Khôi phục bảo vệ POST và kiểm tra matcher |
-| Sau logout người dùng tự đăng nhập lại | Remember-me, IdP SSO hoặc refresh token còn hoạt động | Kiểm tra logout handlers và chính sách IdP/token |
-| Cookie `JSESSIONID` còn hiển thị | Invalidate ở server không đảm bảo browser xóa cookie; sai Path/Domain | Test browser, cấu hình xóa cookie hoặc `Clear-Site-Data` phù hợp |
-| Bấm Back vẫn thấy thông tin | Cache/bfcache/SPA giữ DOM, API có thể đã chặn | Test gọi API mới, kiểm tra `Cache-Control`, dọn UI/local state |
-| Session B ở node khác vẫn còn | Logout chỉ ảnh hưởng local store hoặc propagation lỗi | Kiểm tra Spring Session, cache và load balancer |
-| Test dùng cookie cũ trong MockMvc vẫn “thành công” | MockMvc không mô phỏng hoàn toàn cookie-to-session lookup | Chuyển sang kiểm thử HTTP container thật |
+| Login 302 yet ID unchanged | Request created no session; auth filter skipped; fixation disabled or custom auth bypassed strategy | Create S0 before login, check `SessionAuthenticationStrategy`, stop faking auth with `@WithMockUser` |
+| Login test returns 403 | Missing CSRF token; wrong filter chain | Add `.with(csrf())`, check `FilterChainProxy` and matchers |
+| Login test returns 401 or bad password | User/password fixture mismatch, wrong encoder | Verify `UserDetailsService`, `PasswordEncoder`, and POST params |
+| Cannot access `/private` after login | `SecurityContext` not saved; test used wrong session; wrong role | Reuse post-login session, inspect `SecurityContextRepository` |
+| ID rotated yet cart vanished | `newSession` enabled or custom cleanup wiped attribute | Review session fixation policy and attribute lifecycle |
+| Logout 302 yet session still valid | `LogoutFilter` skipped; custom controller only redirected; `invalidateHttpSession(false)` | Use proper logout DSL/handlers; assert `session.isInvalid()` |
+| Logout succeeds without CSRF | CSRF disabled/ignored on logout or GET logout used | Restore POST CSRF protection and check matchers |
+| User auto-logs back in after logout | Remember-me, IdP SSO, or refresh token still active | Inspect logout handlers and IdP/token policies |
+| `JSESSIONID` cookie still visible | Server invalidation doesn't auto-wipe browser cookie; Path/Domain mismatch | Test in browser, configure cookie deletion or `Clear-Site-Data` |
+| Information still seen on Back | Browser cache/bfcache/SPA retains DOM while API blocks | Test fresh API calls, verify `Cache-Control`, clear UI/local state |
+| Session B on another node survives | Logout affected only local store or failed replication | Inspect Spring Session, cache, and load balancer |
+| Replaying old cookie in MockMvc still "passes" | MockMvc does not fully emulate container cookie-to-session lookup | Switch to real Servlet container HTTP integration tests |
 
-## 11. Bài tập thực hành
+## 11. Practice Lab
 
-Ứng dụng bán hàng có giỏ hàng lưu trước login, khu vực `/private` chứa dữ liệu cá nhân và nút “Đăng xuất”. Yêu cầu:
+An e-commerce app has a pre-login cart, a `/private` area with personal data, and a "Log out" button. Requirements:
 
-1. Tạo `MockHttpSession` S0 có thuộc tính `cartDraft`; đăng nhập bằng POST `/login` với CSRF. Assert S1 khác S0, giỏ hàng vẫn tồn tại và GET `/private` với S1 trả đúng người dùng.
-2. Kiểm tra đăng nhập sai mật khẩu; bảo đảm không nâng quyền và không thay đổi ID theo nhánh thành công.
-3. Đăng xuất bằng POST `/logout` với CSRF. Assert session bị invalidate; việc truy cập thuộc tính của session cũ không còn hợp lệ.
-4. Gửi POST logout thiếu CSRF và GET logout; xác nhận chúng không kết thúc phiên khi dùng cấu hình mặc định.
-5. Chạy test HTTP thật với cookie jar riêng cho S0 và S1; sau login/lúc logout thử phát lại các ID cũ và xác minh không truy cập được `/private`.
-6. Bổ sung một dữ liệu nhạy cảm bên ngoài `HttpSession` (ví dụ token tại DB/cache). Chỉ khi có chính sách nghiệp vụ và logout handler dọn dữ liệu đó, mới viết test khẳng định nó đã bị thu hồi.
-7. Kiểm tra `Cache-Control` cho trang riêng tư, và nếu có SPA, kiểm tra hành vi nút Back, local storage và khả năng tải dữ liệu mới sau logout.
+1. Create `MockHttpSession` S0 with attribute `cartDraft`; log in via POST `/login` with CSRF. Assert S1 differs from S0, the cart persists, and GET `/private` with S1 returns the expected user.
+2. Test login with an invalid password; verify no privilege escalation and no success-path ID rotation.
+3. Log out via POST `/logout` with CSRF. Assert the session is invalidated and attributes of the old session can no longer be accessed.
+4. Send POST logout without CSRF and GET logout; verify neither terminates the session under default config.
+5. Run real HTTP tests using separate cookie jars for S0 and S1; replay old IDs after login and after logout to confirm `/private` remains inaccessible.
+6. Add a sensitive item outside `HttpSession` (such as a DB/cache token). Only when a business policy and logout handler clean up that item, write a test proving revocation.
+7. Verify `Cache-Control` on private pages and, if using an SPA, verify Back button behavior, local storage cleanup, and fresh data loading after logout.
 
-**Tiêu chí hoàn thành:** bài test bắt được lỗi khi tắt `sessionFixation`, lỗi khi đổi `invalidateHttpSession(true)` thành `false`, lỗi khi bỏ CSRF khỏi logout, và lỗi khi request dùng session cũ vẫn truy cập được tài nguyên riêng tư.
+**Completion criteria:** tests catch regressions when `sessionFixation` is disabled, when `invalidateHttpSession(true)` changes to `false`, when CSRF is stripped from logout, and when an old-session request can still access private resources.
 
-## 12. Tài liệu tham khảo
+## 12. References
 
-- [Spring Security Reference — Session Management và Session Fixation Protection](https://docs.spring.io/spring-security/reference/servlet/authentication/session-management.html).
+- [Spring Security Reference — Session Management and Session Fixation Protection](https://docs.spring.io/spring-security/reference/servlet/authentication/session-management.html).
 - [Spring Security Reference — Handling Logouts](https://docs.spring.io/spring-security/reference/servlet/authentication/logout.html).
 - [Spring Security Reference — MockMvc Security Setup](https://docs.spring.io/spring-security/reference/servlet/test/mockmvc/setup.html).
 - [Spring Security Reference — MockMvc Authentication Result Matchers](https://docs.spring.io/spring-security/reference/servlet/test/mockmvc/result-matchers.html).
 - [Spring Security Javadoc — MockMvc FormLogin/Logout Request Builders](https://docs.spring.io/spring-security/reference/api/java/org/springframework/security/test/web/servlet/request/SecurityMockMvcRequestBuilders.html).
 - [Spring Framework Javadoc — MockHttpSession](https://docs.spring.io/spring-framework/docs/6.2.14/javadoc-api/org/springframework/mock/web/MockHttpSession.html).
 
-## Kết luận
+## Conclusion
 
-Để kiểm thử session bảo mật có giá trị, cần xác nhận **ID đổi khi chuyển từ anonymous sang authenticated**, và **phiên cũ, dữ liệu gắn phiên, trạng thái xác thực bị vô hiệu hóa sau logout**. `MockMvc` cung cấp bằng chứng rõ ràng về `MockHttpSession`, CSRF và Spring Security filter chain; HTTP integration và browser test hoàn thiện bằng chứng về `JSESSIONID`, cookie cũ, cache và dữ liệu phía client. Tách các phạm vi này giúp phát hiện đúng lỗi session fixation, logout và rò rỉ dữ liệu khi cấu hình hoặc nâng cấp Spring Security.
-
+Meaningful security session testing verifies that **the session ID rotates when transitioning from anonymous to authenticated**, and that **old sessions, session-bound data, and authentication state are invalidated after logout**. `MockMvc` gives deterministic evidence over `MockHttpSession`, CSRF, and the Spring Security filter chain; real HTTP integration and browser tests complete the proof for `JSESSIONID`, old cookies, caching, and client-side state. Keeping these scopes distinct catches session fixation, broken logout, and data leakage bugs across configuration changes and Spring Security upgrades.

@@ -1,63 +1,63 @@
-# Khóa ghi, deadlock và thứ tự cập nhật các node
+# Write Locks, Deadlocks, and Node Update Ordering
 
-Khi nhiều request cùng cập nhật một graph Neo4j, database phải điều phối quyền ghi để giữ dữ liệu nhất quán. Neo4j tự động lấy write lock cho các thao tác sửa node, relationship và một số cấu trúc nội bộ; lock được giữ đến khi transaction commit hoặc rollback. Nếu các transaction cùng sửa một tài nguyên, chúng có thể phải chờ nhau. Nếu mỗi transaction giữ một lock và tiếp tục chờ lock mà transaction kia đang giữ, deadlock xảy ra.
+When multiple requests concurrently update a Neo4j graph, the database must coordinate write access to keep data consistent. Neo4j automatically acquires write locks for operations modifying nodes, relationships, and certain internal structures; locks are held until the transaction commits or rolls back. If transactions modify the same resource, they may have to wait for each other. If each transaction holds one lock and waits for a lock held by the other transaction, a deadlock occurs.
 
-Trong ứng dụng Spring Data Neo4j (SDN), cần thiết kế transaction ngắn, cập nhật các node theo thứ tự nhất quán, xử lý xung đột bằng optimistic locking khi phù hợp và retry có giới hạn đối với lỗi transient. Các biện pháp này giải quyết những khía cạnh khác nhau của concurrency; không có một annotation đơn lẻ nào loại bỏ mọi deadlock.
+In a Spring Data Neo4j (SDN) application, you should design short transactions, update nodes in a consistent order, handle conflicts with optimistic locking when appropriate, and perform bounded retries for transient errors. These measures address different aspects of concurrency; no single annotation eliminates all deadlocks.
 
-## 1. Isolation mặc định và write lock trong Neo4j
+## 1. Default Isolation and Write Locks in Neo4j
 
-Neo4j sử dụng isolation level `read-committed` mặc định. Một transaction đọc node hoặc relationship không giữ read lock để ngăn transaction khác sửa tài nguyên đó trước khi transaction đọc kết thúc. Vì vậy, cùng một transaction có thể đọc lại property và thấy giá trị mới do transaction khác commit xen giữa; đây là non-repeatable read.
+Neo4j uses the `read-committed` isolation level by default. A transaction that reads a node or relationship does not hold a read lock to prevent another transaction from modifying that resource before the reading transaction ends. Thus, the same transaction can re-read a property and see a new value committed in between by another transaction; this is a non-repeatable read.
 
-Khi ghi dữ liệu, Neo4j tự động lấy write lock để bảo vệ tài nguyên bị thay đổi. Lock được giữ đến khi transaction kết thúc. Nếu transaction rollback, các lock cũng được giải phóng.
+When writing data, Neo4j automatically acquires a write lock to protect the modified resource. The lock is held until the transaction finishes. If the transaction rolls back, the locks are released as well.
 
-| Thao tác | Hành vi lock ở mức khái quát |
+| Operation | High-Level Lock Behavior |
 |---|---|
-| Thêm, sửa hoặc xóa property của node | Lấy write lock trên node |
-| Thêm, sửa hoặc xóa property của relationship | Lấy write lock trên relationship |
-| Xóa node | Lấy `NODE` lock trên node bị xóa |
-| Tạo hoặc xóa relationship | Có thể cần lock trên relationship và các node ở hai đầu để bảo vệ cấu trúc graph |
+| Adding, modifying, or deleting a node property | Acquires a write lock on the node |
+| Adding, modifying, or deleting a relationship property | Acquires a write lock on the relationship |
+| Deleting a node | Acquires a `NODE` lock on the deleted node |
+| Creating or deleting a relationship | May require locks on the relationship and both endpoint nodes to protect graph structure |
 
-Việc tạo node mới không giống cập nhật property trên node đã tồn tại; Neo4j không lấy exclusive `NODE` lock cho node mới theo bảng lock thao tác. Chi tiết lock nội bộ còn phụ thuộc loại thao tác, mật độ relationship và phiên bản Neo4j. Ứng dụng nên dựa vào hợp đồng ở mức transaction thay vì phụ thuộc vào tên hoặc thứ tự của các lock nội bộ.
+Creating a new node is not the same as updating properties on an existing node; Neo4j does not acquire an exclusive `NODE` lock for a new node according to the operation lock table. Internal locking details also depend on the operation type, relationship density, and Neo4j version. Applications should rely on transaction-level contracts rather than depending on internal lock names or ordering.
 
-### Lock contention không đồng nghĩa với deadlock
+### Lock Contention Is Not the Same as Deadlock
 
-Lock contention xảy ra khi transaction phải chờ một lock đang được transaction khác giữ. Ví dụ hai request cùng cập nhật số dư của một tài khoản: request thứ hai chờ request thứ nhất commit hoặc rollback rồi mới có thể tiếp tục.
+Lock contention happens when a transaction has to wait for a lock currently held by another transaction. For example, two requests simultaneously update an account balance: the second request waits for the first request to commit or roll back before continuing.
 
-Đây là trạng thái chờ có thể kết thúc bình thường. Deadlock chỉ xảy ra khi tồn tại vòng chờ: transaction A giữ tài nguyên mà B cần, trong khi B giữ tài nguyên mà A cần. Neo4j phát hiện vòng chờ và hủy một transaction để giải phóng hệ thống.
+This is a waiting state that can resolve normally. A deadlock occurs only when there is a wait cycle: transaction A holds a resource needed by B, while B holds a resource needed by A. Neo4j detects the cycle and aborts one transaction to unblock the system.
 
-## 2. Vì sao deadlock xảy ra?
+## 2. Why Do Deadlocks Occur?
 
-Giả sử hai tài khoản `A-01` và `B-02` cần được cập nhật trong cùng một nghiệp vụ chuyển tiền. Hai request đồng thời có thể thực hiện theo thứ tự ngược nhau:
+Suppose two accounts `A-01` and `B-02` need to be updated in the same money transfer operation. Two concurrent requests might execute in opposite orders:
 
-| Thời điểm | Transaction T1 | Transaction T2 |
+| Time | Transaction T1 | Transaction T2 |
 |---|---|---|
-| 1 | Lấy lock trên A | Lấy lock trên B |
-| 2 | Chờ lock trên B | Chờ lock trên A |
-| 3 | Không thể tiếp tục | Không thể tiếp tục |
+| 1 | Acquire lock on A | Acquire lock on B |
+| 2 | Wait for lock on B | Wait for lock on A |
+| 3 | Cannot proceed | Cannot proceed |
 
 ```mermaid
 flowchart TD
-    T1[Transaction T1 giữ lock A] -->|đợi lock B| T2[Transaction T2 giữ lock B]
-    T2 -->|đợi lock A| T1
+    T1[Transaction T1 holds lock A] -->|waits for lock B| T2[Transaction T2 holds lock B]
+    T2 -->|waits for lock A| T1
 ```
 
-Hai transaction tạo thành vòng chờ. Neo4j phát hiện deadlock, hủy một transaction và rollback các thay đổi của transaction đó. Transaction còn lại có thể tiếp tục sau khi lock được giải phóng.
+The two transactions form a wait cycle. Neo4j detects the deadlock, aborts one transaction, and rolls back its changes. The remaining transaction can proceed once the lock is released.
 
-Deadlock thường xuất hiện khi:
+Deadlocks commonly appear when:
 
-- Nhiều transaction sửa cùng một tập node hoặc relationship nhưng theo thứ tự khác nhau.
-- Một transaction sửa node A rồi B, transaction khác sửa B rồi A.
-- Một thao tác tạo hoặc xóa relationship đụng đến các node đầu cuối đang được transaction khác cập nhật.
-- Các câu lệnh `MERGE` cạnh tranh trên dữ liệu có ràng buộc duy nhất và cần lấy lock để bảo đảm uniqueness.
-- Transaction giữ lock quá lâu do thực hiện nhiều thao tác hoặc làm công việc bên ngoài database trong cùng transaction.
+- Multiple transactions modify the same set of nodes or relationships but in different orders.
+- One transaction modifies node A then B, while another modifies B then A.
+- Creating or deleting a relationship touches endpoint nodes that are being updated by another transaction.
+- `MERGE` statements contend on data with unique constraints and need to acquire locks to enforce uniqueness.
+- A transaction holds locks for too long due to performing many operations or doing work outside the database inside the same transaction.
 
-Neo4j trả lỗi transient có mã `Neo.TransientError.Transaction.DeadlockDetected` khi phát hiện deadlock. Từ Neo4j 5.25, lỗi còn có GQLSTATUS `50N05`. Transaction bị chọn làm nạn nhân sẽ bị rollback; ứng dụng có thể retry toàn bộ đơn vị công việc nếu nghiệp vụ cho phép.
+Neo4j returns a transient error with code `Neo.TransientError.Transaction.DeadlockDetected` when a deadlock is detected. Since Neo4j 5.25, the error also includes GQLSTATUS `50N05`. The transaction chosen as the victim is rolled back; the application can retry the entire unit of work if business rules allow.
 
-## 3. Cập nhật nhiều node theo cùng một thứ tự
+## 3. Updating Multiple Nodes in the Same Order
 
-Cách phòng tránh deadlock quan trọng nhất là bảo đảm mọi transaction lấy lock trên cùng tập tài nguyên theo cùng một thứ tự. Nếu một nghiệp vụ phải sửa nhiều tài khoản, hãy sắp xếp theo khóa ổn định trước khi cập nhật.
+The most important way to prevent deadlocks is to ensure every transaction acquires locks on the same set of resources in the same order. If a business operation must modify multiple accounts, sort by a stable key before updating.
 
-Ví dụ, một câu lệnh cập nhật một nhóm tài khoản theo `accountId`:
+For example, a statement updating a group of accounts by `accountId`:
 
 ```cypher
 UNWIND $accountIds AS accountId
@@ -68,9 +68,9 @@ SET a.lastReconciledAt = datetime()
 RETURN collect(a.accountId) AS updatedAccounts;
 ```
 
-`WITH ... ORDER BY` sắp xếp các hàng trước khi chuyển chúng đến mệnh đề ghi. Các transaction chạy cùng loại nghiệp vụ sẽ tiếp cận các node theo thứ tự `accountId`, thay vì theo thứ tự ngẫu nhiên của request đầu vào.
+`WITH ... ORDER BY` orders the rows before passing them to the write clause. Transactions running the same type of operation will access the nodes in `accountId` order rather than the arbitrary order of input requests.
 
-Đối với một thao tác liên quan đúng hai node, xác định thứ tự từ một khóa ổn định:
+For an operation involving exactly two nodes, determine the order from a stable key:
 
 ```cypher
 MATCH (a:Account {accountId: $fromId})
@@ -81,19 +81,19 @@ SET first.lastTouchedAt = datetime()
 SET second.lastTouchedAt = datetime();
 ```
 
-Dù request chuyển tiền theo hướng nào, hai node vẫn được cập nhật theo cùng thứ tự định danh. Trong code thực tế, cần kiểm tra hai ID tồn tại, khác nhau và bảo đảm câu lệnh chuyển tiền có quy tắc nghiệp vụ đầy đủ.
+Regardless of the transfer direction, both nodes are updated in the same identifier order. In real code, verify both IDs exist, are distinct, and ensure the transfer statement includes full business rules.
 
-### Sắp xếp phải dựa trên khóa ổn định
+### Ordering Must Be Based on a Stable Key
 
-Không sắp xếp theo giá trị có thể thay đổi trong chính transaction, timestamp ngẫu nhiên hoặc thứ tự phần tử nhận từ client. Hãy chọn business key duy nhất hoặc ID ổn định, đồng thời dùng cùng quy tắc ở mọi luồng ghi có thể xung đột.
+Do not sort by a value that can change within the transaction itself, a random timestamp, or the element order received from the client. Choose a unique business key or stable ID, and apply the same rule across all write paths that might contend.
 
-Thứ tự nhất quán giúp giảm deadlock nhưng không bảo đảm loại bỏ mọi deadlock. Một transaction có thể còn sửa relationship, index hoặc tài nguyên khác theo thứ tự khác. Cần xem xét toàn bộ tập node và relationship mà mỗi use case thay đổi.
+Consistent ordering reduces deadlocks but does not guarantee eliminating all deadlocks. A transaction may still modify relationships, indexes, or other resources in a different order. Review the entire set of nodes and relationships modified by each use case.
 
-## 4. Lưu ý khi dùng MERGE
+## 4. Notes on Using MERGE
 
-`MERGE` bảo đảm pattern được tìm thấy hoặc tạo mới, nhưng để bảo đảm uniqueness, Neo4j có thể phải lấy lock theo thứ tự khác với thứ tự cập nhật mà ứng dụng mong muốn. Tài liệu Neo4j lưu ý `MERGE` có thể lấy lock out of order và làm tăng khả năng deadlock trong các luồng ghi cạnh tranh.
+`MERGE` ensures a pattern is found or created, but to guarantee uniqueness, Neo4j may have to acquire locks out of the update order expected by the application. Neo4j documentation notes that `MERGE` can acquire locks out of order and increase the likelihood of deadlocks under concurrent write flows.
 
-Khi dữ liệu chắc chắn chưa tồn tại và nghiệp vụ cho phép tạo mới trực tiếp, `CREATE` có thể tránh một phần chi phí kiểm tra và lock liên quan đến `MERGE`:
+When data definitely does not exist yet and business semantics allow direct creation, `CREATE` can avoid part of the checking and locking overhead associated with `MERGE`:
 
 ```cypher
 CREATE (:AuditEvent {
@@ -103,11 +103,11 @@ CREATE (:AuditEvent {
 });
 ```
 
-Không thay `MERGE` bằng `CREATE` một cách máy móc. Nếu cần tính chất tìm-hoặc-tạo hoặc chống tạo trùng, hãy giữ `MERGE`, đặt uniqueness constraint phù hợp và thiết kế lại thứ tự cập nhật hoặc phân luồng ghi để giảm cạnh tranh.
+Do not mechanically replace `MERGE` with `CREATE`. If you need find-or-create semantics or duplicate prevention, keep `MERGE`, configure appropriate uniqueness constraints, and redesign the update ordering or partition writes to reduce contention.
 
-## 5. Neo4j tự động khóa khi cập nhật property phụ thuộc trực tiếp
+## 5. Neo4j Automatically Locks When Updating Directly Dependent Properties
 
-Một trường hợp quan trọng là cập nhật dựa trên giá trị hiện tại của chính property đó. Với biểu thức có dependency trực tiếp, Cypher tự động lấy write lock trước khi đọc property để tránh lost update:
+An important case is updating based on the current value of that same property. With an expression that has a direct dependency, Cypher automatically acquires a write lock before reading the property to avoid lost updates:
 
 ```cypher
 MATCH (c:Counter {counterId: $counterId})
@@ -115,29 +115,29 @@ SET c.value = c.value + $delta
 RETURN c.value AS value;
 ```
 
-Nếu nhiều transaction đồng thời tăng `value`, biểu thức bên phải phụ thuộc trực tiếp vào `c.value`. Neo4j lấy write lock trước khi đọc giá trị đó, sau đó tính và ghi kết quả. Đây là cách tốt để thực hiện phép tăng/giảm nguyên tử trong một câu Cypher.
+If multiple transactions concurrently increment `value`, the right-hand side expression depends directly on `c.value`. Neo4j acquires a write lock before reading that value, then computes and writes the result. This is a good way to perform atomic increments/decrements in a single Cypher query.
 
-Tương tự, cập nhật bằng map literal có dependency trực tiếp cũng có thể tự động lấy lock:
+Similarly, updating via a map literal with a direct dependency can also automatically acquire a lock:
 
 ```cypher
 MATCH (c:Counter {counterId: $counterId})
 SET c += {value: c.value + $delta};
 ```
 
-Không phải mọi kiểu đọc rồi ghi đều được bảo vệ tự động. Nếu ứng dụng đọc property trong một câu lệnh trước, tính toán ở Java hoặc qua các bước Cypher trung gian, rồi ghi kết quả sau, lock có thể chưa được lấy tại thời điểm đọc ban đầu.
+Not every read-then-write pattern is automatically protected. If the application reads a property in an earlier statement, computes in Java or across intermediate Cypher steps, and writes the result later, the lock may not have been held at the initial read time.
 
-## 6. Lost update khi đọc và ghi ở các bước tách rời
+## 6. Lost Updates When Reading and Writing in Separate Steps
 
-Ví dụ không an toàn:
+Unsafe example:
 
-1. Transaction T1 đọc `balance = 100`.
-2. Transaction T2 cũng đọc `balance = 100`.
-3. T1 tính `100 + 20` và ghi `120`.
-4. T2 tính `100 - 10` và ghi `90`.
+1. Transaction T1 reads `balance = 100`.
+2. Transaction T2 also reads `balance = 100`.
+3. T1 computes `100 + 20` and writes `120`.
+4. T2 computes `100 - 10` and writes `90`.
 
-Kết quả cuối cùng là `90`, làm mất phần cập nhật `+20`. Đây là lost update: các lần ghi có thể được tuần tự hóa bằng write lock, nhưng giá trị mới được tính từ một lần đọc cũ bên ngoài vùng được khóa.
+The final result is `90`, losing the `+20` update. This is a lost update: writes may be serialized by write locks, but the new value was computed from a stale read outside the locked region.
 
-Ưu tiên biểu diễn phép cập nhật thành một biểu thức Cypher có dependency trực tiếp:
+Prefer expressing the update as a Cypher expression with a direct dependency:
 
 ```cypher
 MATCH (a:Account {accountId: $accountId})
@@ -145,31 +145,31 @@ SET a.balanceMinor = a.balanceMinor + $deltaMinor
 RETURN a.balanceMinor AS balanceMinor;
 ```
 
-Nếu nghiệp vụ cần đọc dữ liệu trước rồi mới quyết định giá trị ghi, hãy dùng optimistic locking với `@Version` hoặc chủ động lấy write lock trước khi đọc trong cùng transaction.
+If business logic must read data first before deciding the write value, use optimistic locking with `@Version` or explicitly acquire a write lock before reading within the same transaction.
 
-## 7. Chủ động lấy write lock trong trường hợp cần thiết
+## 7. Explicitly Acquiring a Write Lock When Needed
 
-Cypher không có cú pháp `LOCK NODE` tổng quát. Neo4j hướng dẫn một cách lấy write lock tường minh bằng cách ghi rồi xóa một property tạm trên node. Write lock được giữ đến khi transaction commit hoặc rollback, kể cả sau khi property tạm đã bị xóa.
+Cypher has no general `LOCK NODE` syntax. Neo4j documents a way to acquire an explicit write lock by writing and removing a temporary property on the node. The write lock is held until the transaction commits or rolls back, even after the temporary property has been removed.
 
 ```cypher
 MATCH (c:Counter {counterId: $counterId})
 SET c.__lock__ = true
 REMOVE c.__lock__
 WITH c, c.value AS currentValue
-// Các bước tính toán tiếp theo sử dụng currentValue.
+// Subsequent computation steps using currentValue.
 SET c.value = currentValue + $delta
 RETURN c.value AS value;
 ```
 
-Property `__lock__` chỉ dùng để buộc Neo4j lấy write lock trước khi đọc `c.value`. Sau `REMOVE`, lock vẫn được giữ đến cuối transaction. Hãy chọn tên property tạm không trùng dữ liệu nghiệp vụ và bảo đảm thao tác nằm trong một transaction.
+The `__lock__` property is used solely to force Neo4j to acquire a write lock before reading `c.value`. After `REMOVE`, the lock remains held until the end of the transaction. Choose a temporary property name that does not collide with business data and ensure the operation runs inside a single transaction.
 
-Đây là kỹ thuật mức thấp, chỉ nên dùng khi có lý do rõ ràng và đã kiểm thử concurrency. Trước tiên, hãy thử biểu diễn phép cập nhật thành một câu Cypher có dependency trực tiếp hoặc dùng `@Version`. Không dùng dummy property như một khóa toàn cục cho mọi request vì nó có thể làm tăng contention.
+This is a low-level technique and should only be used with clear justification and concurrency testing. First, try expressing the update as a Cypher query with a direct dependency or using `@Version`. Do not use a dummy property as a global lock for every request because it can increase contention.
 
-## 8. Optimistic locking với @Version trong Spring Data Neo4j
+## 8. Optimistic Locking with @Version in Spring Data Neo4j
 
-Write lock của Neo4j điều phối các thao tác ghi đang diễn ra. Optimistic locking của SDN giải quyết một vấn đề khác: phát hiện entity đã bị transaction khác sửa kể từ lúc ứng dụng đọc nó.
+Neo4j write locks coordinate ongoing write operations. SDN optimistic locking solves a different problem: detecting that an entity was modified by another transaction since the application read it.
 
-Thêm field `Long` có `@Version` vào entity:
+Add a `Long` field with `@Version` to the entity:
 
 ```java
 import org.springframework.data.annotation.Id;
@@ -199,7 +199,7 @@ public class InventoryItem {
 }
 ```
 
-Repository tương ứng:
+Corresponding repository:
 
 ```java
 import org.springframework.data.neo4j.repository.Neo4jRepository;
@@ -209,15 +209,15 @@ public interface InventoryItemRepository
 }
 ```
 
-SDN quản lý version và tự tăng version khi cập nhật thành công. Không tự gán hoặc sửa field `version` trong code nghiệp vụ.
+SDN manages the version and automatically increments it upon a successful update. Do not manually assign or modify the `version` field in business code.
 
-Giả sử hai request cùng tải entity với `version = 4`:
+Suppose two requests load the entity at `version = 4`:
 
-- Request A lưu thành công, SDN cập nhật version lên `5`.
-- Request B vẫn giữ entity cũ có version `4`; khi lưu, SDN phát hiện version không còn khớp và ném `OptimisticLockingFailureException`.
-- Request B phải tải lại entity mới, kiểm tra lại điều kiện nghiệp vụ rồi quyết định có thể thực hiện thay đổi hay không.
+- Request A saves successfully, and SDN updates the version to `5`.
+- Request B still holds the stale entity with version `4`; when saving, SDN detects the version mismatch and throws `OptimisticLockingFailureException`.
+- Request B must reload the fresh entity, re-check business conditions, and decide whether the change can still be made.
 
-Ví dụ service:
+Example service:
 
 ```java
 import org.springframework.stereotype.Service;
@@ -243,11 +243,11 @@ public class InventoryService {
 }
 ```
 
-`@Version` phù hợp với các entity có khả năng được nhiều request đọc, chỉnh sửa và lưu lại. Nó không thay thế write lock của database, không ngăn mọi deadlock và không tự giải quyết xung đột nghiệp vụ. Khi xung đột xảy ra, cần tải lại trạng thái mới và đánh giá lại điều kiện thay vì lưu lại object cũ.
+`@Version` fits entities that may be read, edited, and saved by multiple requests. It does not replace database write locks, does not prevent all deadlocks, and does not automatically resolve business conflicts. When a conflict occurs, reload the fresh state and re-evaluate conditions rather than re-saving the stale object.
 
-## 9. Transaction ngắn và thứ tự cập nhật trong service
+## 9. Short Transactions and Update Ordering in Services
 
-Đặt ranh giới transaction ở service để các bước đọc, kiểm tra và ghi của một use case được quản lý cùng nhau:
+Place transaction boundaries in the service so the read, validation, and write steps of a use case are managed together:
 
 ```java
 @Transactional
@@ -256,45 +256,45 @@ public void transfer(String fromId, String toId, long amount) {
         throw new IllegalArgumentException("Invalid transfer");
     }
 
-    // Tải và xác thực các tài khoản trong transaction.
-    // Thực hiện cập nhật theo một thứ tự khóa thống nhất.
-    // Ghi audit cùng transaction nếu audit nằm trong cùng Neo4j database.
+    // Load and validate accounts within the transaction.
+    // Perform updates in a unified locking order.
+    // Write audit in the same transaction if audit is in the same Neo4j database.
 }
 ```
 
-Các nguyên tắc thiết kế:
+Design principles:
 
-- Giữ transaction chỉ bao quanh thao tác database cần tính nguyên tử.
-- Không gọi HTTP service, gửi email, chờ người dùng hoặc ngủ giữa lúc transaction đang giữ lock.
-- Không giữ transaction mở trong khi xử lý dữ liệu lớn ở Java nếu có thể chuyển xử lý về Cypher hoặc chia thành batch.
-- Cập nhật node và relationship theo thứ tự ổn định trong mọi use case liên quan.
-- Đặt điều kiện kiểm tra và ghi trong cùng transaction để giảm khoảng thời gian dữ liệu có thể thay đổi giữa hai bước.
-- Không chạy song song các thao tác ghi có thể đụng cùng node nếu thứ tự lock giữa các nhánh không được kiểm soát.
+- Keep transactions wrapped strictly around the database operations requiring atomicity.
+- Do not call HTTP services, send emails, wait for user input, or sleep while the transaction holds locks.
+- Do not hold transactions open while processing large datasets in Java if processing can be pushed into Cypher or split into batches.
+- Update nodes and relationships in a stable order across all related use cases.
+- Place condition checks and writes inside the same transaction to reduce the window in which data can change between steps.
+- Do not execute parallel write operations that may touch the same nodes if lock ordering across branches is uncontrolled.
 
-`@Transactional` quản lý ranh giới transaction; nó không tự sắp xếp các node theo thứ tự an toàn và cũng không tự retry mọi lỗi deadlock.
+`@Transactional` manages transaction boundaries; it does not automatically sort nodes into a safe order and does not automatically retry deadlock errors.
 
-## 10. Retry deadlock và lỗi transient
+## 10. Retrying Deadlocks and Transient Errors
 
-Khi Neo4j phát hiện deadlock, một transaction bị rollback và lỗi được trả về ứng dụng. Có thể retry toàn bộ use case nếu lỗi thuộc nhóm transient và nghiệp vụ có thể thực hiện lại an toàn.
+When Neo4j detects a deadlock, one transaction is rolled back and an error is returned to the application. You can retry the entire use case if the error is transient and the business operation can be safely repeated.
 
-Quy tắc retry:
+Retry rules:
 
-1. Chỉ retry các lỗi transient có thể phục hồi, không retry lỗi validation, constraint hoặc lỗi nghiệp vụ cố định.
-2. Giới hạn số lần thử và tổng thời gian retry.
-3. Có khoảng nghỉ tăng dần (backoff) giữa các lần thử để transaction cạnh tranh có thời gian hoàn tất.
-4. Mỗi lần thử phải chạy trong transaction mới và đọc lại dữ liệu cần thiết.
-5. Thiết kế thao tác idempotent hoặc dùng idempotency key để không ghi nhận nghiệp vụ hai lần.
-6. Ghi log số lần retry, mã lỗi và định danh nghiệp vụ để điều tra deadlock thường xuyên.
+1. Retry only recoverable transient errors; do not retry validation, constraint, or deterministic business errors.
+2. Bound the number of attempts and total retry duration.
+3. Add increasing pauses (backoff) between attempts so competing transactions have time to complete.
+4. Each attempt must run in a new transaction and re-read necessary data.
+5. Design idempotent operations or use an idempotency key so business effects are not recorded twice.
+6. Log retry counts, error codes, and business identifiers to investigate frequent deadlocks.
 
-Với Neo4j Java Driver, các managed transaction như `Session.executeWrite(...)` tự retry một số lỗi transient theo chính sách của Driver. Callback có thể được chạy lại, vì vậy không đặt side effect bên ngoài database như gửi email hoặc gọi API thanh toán trực tiếp trong callback. Nếu ứng dụng dùng SDN với `@Transactional`, hãy cấu hình retry ở lớp bao ngoài transaction để mỗi lần thử tạo một transaction mới; không giả định annotation `@Transactional` tự thực hiện retry.
+With the Neo4j Java Driver, managed transactions such as `Session.executeWrite(...)` automatically retry certain transient errors according to Driver policy. The callback may be re-executed, so do not place external database side effects like sending emails or calling payment APIs directly inside the callback. If the application uses SDN with `@Transactional`, configure retries at a layer wrapping the transaction so each attempt creates a new transaction; do not assume `@Transactional` retries automatically.
 
-Không retry mù quáng một entity cũ sau `OptimisticLockingFailureException`. Trước hết phải tải lại version mới, xác thực lại số dư/số lượng và tính lại quyết định nghiệp vụ.
+Do not blindly retry a stale entity after `OptimisticLockingFailureException`. First reload the latest version, re-verify balances/quantities, and recompute the business decision.
 
-## 11. Theo dõi lock và điều tra deadlock
+## 11. Monitoring Locks and Investigating Deadlocks
 
-Khi hệ thống có lock contention kéo dài hoặc deadlock lặp lại, cần xác định query và transaction đang giữ tài nguyên.
+When the system experiences prolonged lock contention or repeated deadlocks, identify which queries and transactions are holding resources.
 
-Liệt kê transaction đang hoạt động:
+List active transactions:
 
 ```cypher
 SHOW TRANSACTIONS
@@ -302,7 +302,7 @@ YIELD transactionId, currentQueryId, currentQuery, elapsedTime, status
 RETURN transactionId, currentQueryId, currentQuery, elapsedTime, status;
 ```
 
-Nếu có `currentQueryId`, quản trị viên có thể xem các lock mà query đang giữ bằng procedure quản trị:
+If `currentQueryId` is available, administrators can inspect locks held by the query using an admin procedure:
 
 ```cypher
 CALL dbms.listActiveLocks($queryId)
@@ -310,35 +310,35 @@ YIELD mode, resourceType, resourceId
 RETURN mode, resourceType, resourceId;
 ```
 
-Procedure này cần quyền quản trị phù hợp. Kết quả giúp nhận biết tài nguyên nào đang bị khóa, nhưng cần đối chiếu transaction và query log để hiểu thứ tự truy cập.
+This procedure requires appropriate administrative privileges. Its output helps identify which resources are locked, though you still need to correlate transaction and query logs to understand access ordering.
 
-Có thể cấu hình `db.lock.acquisition.timeout` để transaction thất bại nếu không lấy được lock trong khoảng thời gian quy định, ví dụ `10s`. Giá trị mặc định `0s` nghĩa là không bật timeout lock acquisition. Timeout giúp tránh một transaction chờ lock quá lâu, nhưng không sửa nguyên nhân deadlock; ứng dụng vẫn cần xử lý lỗi tương ứng.
+You can configure `db.lock.acquisition.timeout` so a transaction fails if it cannot acquire a lock within a specified duration, such as `10s`. The default value `0s` disables lock acquisition timeout. A timeout prevents a transaction from waiting too long for a lock, but does not fix the root cause of deadlocks; the application still needs to handle the resulting error.
 
-Khi điều tra, hãy ghi nhận:
+When investigating, record:
 
-- Mã lỗi deadlock và thời điểm xảy ra.
-- Các query đang cạnh tranh và tập node/relationship bị cập nhật.
-- Thứ tự các node được truy cập trong mỗi transaction.
-- Thời lượng transaction và số lần retry.
-- Tác động của batch size, concurrency và các câu lệnh `MERGE`.
+- The deadlock error code and timestamp.
+- Competing queries and the set of updated nodes/relationships.
+- The order in which nodes are accessed within each transaction.
+- Transaction duration and retry count.
+- Effects of batch size, concurrency, and `MERGE` statements.
 
-## 12. Những lỗi thường gặp
+## 12. Common Mistakes
 
-| Lỗi | Hệ quả | Cách xử lý |
+| Mistake | Consequence | How to Fix |
 |---|---|---|
-| Các transaction cập nhật cùng node theo thứ tự ngược nhau | Tạo vòng chờ và deadlock | Sắp xếp theo business key ổn định trước khi ghi |
-| Nghĩ read-committed giữ snapshot cho cả transaction | Có thể đọc thấy giá trị thay đổi giữa hai lần đọc | Đọc mỗi property một lần hoặc dùng lock/version khi cần |
-| Đọc giá trị ở Java rồi ghi lại sau | Có nguy cơ lost update | Dùng biểu thức Cypher phụ thuộc trực tiếp hoặc optimistic locking |
-| Dùng `MERGE` cho mọi thao tác dù dữ liệu chắc chắn mới | Tăng công việc kiểm tra và có thể lấy lock out of order | Dùng `CREATE` khi semantics cho phép; giữ constraint cho uniqueness |
-| Retry không giới hạn | Tăng tải và kéo dài sự cố | Giới hạn số lần, backoff và theo dõi lỗi |
-| Retry entity cũ sau lỗi version | Ghi lại dữ liệu stale hoặc lặp xung đột | Tải lại entity, kiểm tra lại nghiệp vụ rồi mới thử lại |
-| Giữ transaction trong lúc gọi dịch vụ ngoài | Lock bị giữ lâu và tăng contention | Tách side effect ngoài transaction hoặc dùng outbox |
-| Dùng dummy property cho mọi lần ghi | Tăng contention trên node | Chỉ lấy explicit lock khi thật sự cần read-modify-write phức tạp |
-| Coi lock timeout là cách sửa deadlock | Transaction chỉ thất bại sớm hơn | Sửa thứ tự truy cập và phạm vi transaction |
+| Transactions updating the same nodes in opposite orders | Creates wait cycles and deadlocks | Sort by a stable business key before writing |
+| Assuming read-committed holds a snapshot for the whole transaction | Can observe changed values between two reads | Read each property once or use locks/versions when needed |
+| Reading a value in Java and writing back later | Risks lost updates | Use direct-dependency Cypher expressions or optimistic locking |
+| Using `MERGE` for everything even when data is definitely new | Increases checking work and may acquire locks out of order | Use `CREATE` when semantics allow; keep constraints for uniqueness |
+| Unbounded retries | Increases load and prolongs incidents | Bound attempts, add backoff, and monitor errors |
+| Retrying the stale entity after a version error | Writes stale data or repeats conflicts | Reload entity, re-check business rules, then retry |
+| Holding a transaction while calling external services | Locks are held longer and contention rises | Move side effects outside the transaction or use an outbox |
+| Using a dummy property on every write | Increases contention on nodes | Only acquire explicit locks when complex read-modify-write truly requires it |
+| Treating lock timeout as a deadlock fix | Transactions simply fail earlier | Fix access ordering and transaction scope |
 
-## 13. Bài tập thực hành
+## 13. Practice Exercises
 
-Tạo hai node tài khoản:
+Create two account nodes:
 
 ```cypher
 CREATE
@@ -346,23 +346,23 @@ CREATE
   (:Account {accountId: 'B-02', balanceMinor: 80000});
 ```
 
-Thực hiện các yêu cầu:
+Complete the following tasks:
 
-1. Viết hai câu lệnh chuyển tiền theo hai hướng A → B và B → A; quan sát vì sao cập nhật hai node theo thứ tự khác nhau có thể tạo deadlock khi chạy đồng thời.
-2. Sửa truy vấn để xác định `first` và `second` theo `accountId`, bảo đảm mọi transaction cập nhật theo cùng thứ tự.
-3. Viết truy vấn tăng `Counter.value` bằng `SET c.value = c.value + $delta` và giải thích dependency trực tiếp giúp Neo4j lấy write lock trước khi đọc.
-4. Tách thao tác đọc và ghi thành hai statement, sau đó thử kỹ thuật dummy property trong một transaction để so sánh.
-5. Thêm `@Version` vào entity `InventoryItem`, chạy hai request cùng cập nhật và quan sát `OptimisticLockingFailureException`.
-6. Thiết kế retry có giới hạn, mỗi lần thử tải lại entity và kiểm tra lại điều kiện nghiệp vụ.
-7. Dùng `SHOW TRANSACTIONS` và `dbms.listActiveLocks` trong môi trường test có quyền phù hợp để quan sát lock.
+1. Write two transfer statements in both directions A → B and B → A; observe why updating two nodes in different orders can create a deadlock when run concurrently.
+2. Update the query to determine `first` and `second` by `accountId`, ensuring all transactions update in the same order.
+3. Write a query incrementing `Counter.value` using `SET c.value = c.value + $delta` and explain how the direct dependency helps Neo4j acquire a write lock before reading.
+4. Split the read and write into two statements, then test the dummy property technique in a single transaction to compare.
+5. Add `@Version` to the `InventoryItem` entity, run two concurrent update requests, and observe `OptimisticLockingFailureException`.
+6. Design a bounded retry where each attempt reloads the entity and re-checks business conditions.
+7. Use `SHOW TRANSACTIONS` and `dbms.listActiveLocks` in a test environment with appropriate privileges to observe locks.
 
-Sau bài tập, hãy giải thích được sự khác nhau giữa lock contention, deadlock, lost update và optimistic locking; đồng thời nêu được vì sao thứ tự cập nhật nhất quán giúp giảm deadlock.
+After the exercises, be able to explain the differences between lock contention, deadlock, lost update, and optimistic locking, and explain why consistent update ordering reduces deadlocks.
 
-## Kết luận
+## Conclusion
 
-Neo4j tự động dùng write lock để bảo vệ node và relationship khi ghi; lock được giữ đến khi transaction kết thúc. Deadlock xuất hiện khi các transaction giữ lock theo thứ tự khác nhau và tạo vòng chờ. Hãy cập nhật các node theo cùng thứ tự ổn định, giữ transaction ngắn, ưu tiên biểu thức Cypher có dependency trực tiếp cho phép tăng/giảm nguyên tử và dùng `@Version` khi cần phát hiện entity stale. Khi lỗi transient xảy ra, retry toàn bộ transaction có giới hạn và đọc lại dữ liệu ở mỗi lần thử. Theo dõi query, lock và log để xử lý nguyên nhân contention thay vì chỉ tăng timeout.
+Neo4j automatically uses write locks to protect nodes and relationships during writes; locks are held until the transaction ends. Deadlocks arise when transactions hold locks in different orders and form a wait cycle. Update nodes in the same stable order, keep transactions short, prefer Cypher expressions with direct dependencies for atomic increments/decrements, and use `@Version` when stale entity detection is required. When transient errors occur, retry the full transaction within bounds and re-read data on each attempt. Monitor queries, locks, and logs to address root causes of contention instead of only increasing timeouts.
 
-## Tài liệu tham khảo
+## References
 
 - [Neo4j Operations Manual – Concurrent data access](https://neo4j.com/docs/operations-manual/current/database-internals/concurrent-data-access/)
 - [Neo4j Operations Manual – Transaction management](https://neo4j.com/docs/operations-manual/current/database-internals/transaction-management/)

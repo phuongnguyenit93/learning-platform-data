@@ -1,45 +1,45 @@
-# Xóa tài liệu theo danh sách định danh
+# Deleting Documents by Identifier List
 
-Trong hệ thống tìm kiếm ngữ nghĩa, một tài liệu nguồn thường được chia thành nhiều chunk. Mỗi chunk được lưu thành một **Document** riêng trong **VectorStore**, kèm vector và metadata. Khi người dùng xóa tài liệu, ứng dụng cần xóa tất cả các Document tương ứng khỏi kho vector để nội dung đã bị thu hồi không tiếp tục xuất hiện trong kết quả tìm kiếm.
+In a semantic search system, a source document is usually split into multiple chunks. Each chunk is stored as a separate **Document** in **VectorStore**, along with its vector and metadata. When a user deletes a document, the application must remove all corresponding `Document` records from the vector store so retracted content no longer appears in search results.
 
-Spring AI cung cấp thao tác xóa theo danh sách định danh thông qua **VectorStore.delete(List<String>)**. Ứng dụng truyền ID của các Document cần xóa; adapter chuyển yêu cầu đó thành thao tác phù hợp với backend. Với pipeline đã chia chunk, ID cần truyền thường là ID của từng chunk, không phải ID tài liệu nguồn, trừ khi ứng dụng chỉ lưu một Document cho mỗi tài liệu.
+Spring AI provides deletion by identifier list via **VectorStore.delete(List<String>)**. The application supplies the IDs of the `Document` instances to delete; the adapter translates that request into a backend-appropriate operation. In chunked pipelines, the IDs passed are typically the individual chunk IDs, not the source document ID, unless the application stores only a single `Document` per document.
 
-Vì vậy, để xóa đúng và có thể phục hồi khi gặp lỗi, ứng dụng cần duy trì liên kết giữa tài liệu nguồn và các chunk ID đã ghi. Một manifest ingestion hoặc cơ sở dữ liệu quản lý tài liệu có thể cung cấp danh sách ID đó. Quy trình xóa cần kết hợp xác thực quyền, lấy danh sách ID, chia batch, gọi VectorStore, kiểm tra kết quả và cập nhật trạng thái sau khi hoàn tất.
+Therefore, to delete accurately and recover from failures, the application must maintain the mapping between a source document and the written chunk IDs. An ingestion manifest or document management database can supply this list of IDs. The deletion workflow should combine permission checks, ID retrieval, batching, calling `VectorStore`, inspecting results, and updating state upon completion.
 
-## 1. Xóa theo ID trong VectorStore
+## 1. Deleting by ID in VectorStore
 
-**VectorStore** quản lý các Document đã được embedding và lưu vào hệ thống vector. Mỗi Document có một ID dùng để nhận diện bản ghi. Khi cần xóa một hoặc nhiều bản ghi, ứng dụng gửi danh sách ID tương ứng.
+**VectorStore** manages `Document` records that have been embedded and stored in the vector system. Each `Document` carries an ID that identifies the record. To delete one or more records, the application passes the corresponding ID list.
 
-API ở mức abstraction có dạng:
+At the abstraction level, the API looks like:
 
 ~~~java
 Optional<Boolean> result = vectorStore.delete(List.of("chunk-id-1", "chunk-id-2"));
 ~~~
 
-Trong các phiên bản Spring AI có chữ ký trả về **Optional<Boolean>**, giá trị có thể cho biết kết quả xóa nếu adapter cung cấp thông tin đó. Ứng dụng cần phân biệt:
+In Spring AI versions with an **Optional<Boolean>** return signature, the value can indicate deletion status if the adapter supplies it. Applications should distinguish:
 
-- **Optional chứa true:** adapter báo thao tác thành công theo hợp đồng của implementation.
-- **Optional chứa false:** adapter báo thao tác không thành công.
-- **Optional rỗng:** không có kết quả xác nhận ở mức abstraction; cần kiểm tra hợp đồng adapter hoặc xác minh bằng cơ chế riêng của backend.
+- **Optional containing true:** the adapter reports the operation succeeded per the implementation's contract.
+- **Optional containing false:** the adapter reports the operation did not succeed.
+- **Empty Optional:** no confirmation result at the abstraction level; inspect the adapter's contract or verify via a backend-specific mechanism.
 
-Chữ ký và hành vi chi tiết cần được đối chiếu với phiên bản Spring AI cùng adapter đang sử dụng. Không nên coi Optional rỗng là bằng chứng rằng mọi bản ghi đã được xóa.
+Exact signatures and behavior must be checked against the Spring AI version and adapter in use. Do not treat an empty `Optional` as proof that all records were deleted.
 
-### 1.1. ID của Document và ID của tài liệu nguồn
+### 1.1. Document ID vs. Source Document ID
 
-Hai loại ID có vai trò khác nhau:
+The two types of IDs serve distinct roles:
 
-| Định danh | Phạm vi | Dùng để |
+| Identifier | Scope | Used For |
 |---|---|---|
-| sourceId | Một tài liệu trong hệ thống nguồn | Nhận diện tài liệu cần xóa |
-| chunkId / Document ID | Một đoạn đã lưu trong VectorStore | Xóa đúng bản ghi vector |
+| sourceId | A document in the source system | Identifying the document to delete |
+| chunkId / Document ID | A segment stored in VectorStore | Deleting the exact vector record |
 
-Ví dụ, tài liệu HANDBOOK-42 được chia thành 12 chunk. Vector store có thể chứa 12 Document với ID khác nhau. Gọi delete với một ID nguồn HANDBOOK-42 sẽ không tự động xóa 12 chunk nếu ID đó không phải ID của các Document đã lưu.
+For example, document `HANDBOOK-42` is split into 12 chunks. The vector store may hold 12 `Document` records with distinct IDs. Calling delete with the single source ID `HANDBOOK-42` will not automatically delete the 12 chunks unless that ID is the ID of the stored `Document` records.
 
-Ứng dụng cần truy vấn manifest theo sourceId để lấy danh sách chunkId, sau đó truyền các chunkId này cho VectorStore.
+The application must query the manifest by `sourceId` to retrieve the list of `chunkId` values, then pass those `chunkId` values to `VectorStore`.
 
-### 1.2. Xóa nhiều ID trong một lần gọi
+### 1.2. Deleting Multiple IDs in One Call
 
-Khi một tài liệu có nhiều chunk, có thể truyền nhiều ID trong cùng một danh sách. Điều này giảm số lần gọi backend và thuận tiện cho việc xóa theo batch.
+When a document has many chunks, you can pass multiple IDs in the same list. This reduces backend round trips and facilitates batch deletion.
 
 ~~~java
 List<String> chunkIds = List.of(
@@ -51,95 +51,95 @@ List<String> chunkIds = List.of(
 Optional<Boolean> result = vectorStore.delete(chunkIds);
 ~~~
 
-Không nên giả định mọi backend đều nhận được danh sách có kích thước không giới hạn. Cần chọn batch size theo adapter, giới hạn truy vấn, kích thước request và khả năng xử lý của database.
+Do not assume every backend accepts arbitrarily large lists. Choose batch sizes based on the adapter, query parameter limits, request payload sizes, and database capacity.
 
-## 2. Lưu danh sách chunk ID để có thể xóa tài liệu
+## 2. Storing the Chunk ID List to Enable Document Deletion
 
-VectorStore thường được tối ưu cho truy xuất theo vector. Nó không nhất thiết là nơi quản lý đầy đủ vòng đời tài liệu nguồn. Để xóa toàn bộ chunk của một tài liệu, ứng dụng nên lưu quan hệ sourceId với chunkId ở một manifest hoặc cơ sở dữ liệu nghiệp vụ.
+`VectorStore` is generally optimized for vector retrieval. It is not necessarily the place to manage the full lifecycle of source documents. To delete all chunks belonging to a document, the application should store the `sourceId`-to-`chunkId` mapping in a manifest or business database.
 
-Một manifest có thể chứa:
+A manifest may contain:
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 |---|---|
-| tenantId | Phạm vi khách hàng hoặc tổ chức sở hữu dữ liệu |
-| sourceId | ID tài liệu gốc |
-| sourceVersion | Phiên bản tài liệu đã nạp |
-| chunkId | ID của Document đã ghi vào VectorStore |
-| chunkerVersion | Phiên bản thuật toán chia chunk |
-| embeddingProfile | Mô hình và cấu hình embeddings |
-| status | Trạng thái ingestion hoặc deletion |
-| deletedAt | Thời điểm hoàn tất xóa nếu có |
+| tenantId | Customer or organization scope owning the data |
+| sourceId | Original document ID |
+| sourceVersion | Ingested document version |
+| chunkId | ID of the Document written to VectorStore |
+| chunkerVersion | Version of the chunking algorithm |
+| embeddingProfile | Embedding model and configuration |
+| status | Ingestion or deletion status |
+| deletedAt | Deletion completion timestamp, if applicable |
 
-Khi pipeline ghi các Document, cần lưu lại chính xác ID đã gửi đến VectorStore. Nếu ID được tạo theo chiến lược ổn định, manifest giúp tái tạo và kiểm tra danh sách ID; nếu ID được cấp ngẫu nhiên, manifest cần lưu từng ID thực tế để dùng khi xóa.
+When the pipeline writes `Document` records, persist the exact IDs sent to `VectorStore`. If IDs are generated deterministically, the manifest helps reconstruct and verify the ID list; if IDs are generated randomly, the manifest must persist each actual ID for use during deletion.
 
-### 2.1. Quan hệ một nguồn với nhiều Document
+### 2.1. One-Source-to-Many-Documents Relationship
 
 ~~~mermaid
 flowchart TD
-    A["Tài liệu nguồn: HANDBOOK-42"] --> B["Manifest"]
+    A["Source document: HANDBOOK-42"] --> B["Manifest"]
     B --> C["chunk-001"]
     B --> D["chunk-002"]
     B --> E["chunk-003"]
     C --> V[("VectorStore")]
     D --> V
     E --> V
-    X["Yêu cầu xóa tài liệu"] --> B
-    B --> L["Danh sách chunk ID"]
+    X["Document deletion request"] --> B
+    B --> L["Chunk ID list"]
     L --> R["VectorStore.delete(ids)"]
     R --> V
 ~~~
 
-Manifest là nguồn đối chiếu để biết những Document nào được tạo từ một tài liệu nguồn. Không nên đoán ID bằng cách tự tạo lại chunk tại thời điểm xóa, vì thuật toán chunking có thể đã thay đổi kể từ lần ingestion.
+The manifest is the source of truth for knowing which `Document` records were derived from a source document. Avoid guessing IDs by re-running chunking at deletion time, as the chunking algorithm may have changed since ingestion.
 
-### 2.2. Nếu không có manifest
+### 2.2. When No Manifest Exists
 
-Nếu hệ thống chưa lưu danh sách chunk ID, có thể cân nhắc những phương án sau tùy khả năng backend:
+If the system has not persisted chunk ID lists, consider these options depending on backend capabilities:
 
-- Dùng metadata chứa sourceId và cơ chế xóa theo filter nếu adapter hỗ trợ.
-- Truy vấn backend để tìm các ID có metadata sourceId tương ứng, sau đó xóa theo danh sách ID.
-- Xây dựng tác vụ backfill manifest từ dữ liệu hiện có trước khi triển khai chức năng xóa.
+- Use metadata containing `sourceId` and filter-based deletion if the adapter supports it.
+- Query the backend for IDs matching the `sourceId` metadata, then delete by ID list.
+- Build a backfill job to populate the manifest from existing data before rolling out deletion features.
 
-Không phải mọi VectorStore adapter đều hỗ trợ cùng một dạng filter hoặc xóa theo biểu thức. Nếu API chung hoặc adapter không cung cấp thao tác phù hợp, cần dùng khả năng riêng của backend trong một lớp tích hợp được kiểm soát.
+Not all `VectorStore` adapters support the same filter forms or expression-based deletion. If the common API or adapter lacks a suitable operation, use backend-specific capabilities inside a controlled integration layer.
 
-Không nên tải toàn bộ vector về ứng dụng chỉ để lọc sourceId nếu backend có thể thực hiện lọc ở phía máy chủ. Cách đó tốn băng thông, bộ nhớ và thời gian, đồng thời có thể làm lộ nội dung không cần thiết.
+Do not download all vectors into the application solely to filter by `sourceId` if the backend can filter server-side. That wastes bandwidth, memory, and time, and may unnecessarily expose content.
 
-## 3. Quy trình xóa tài liệu hoàn chỉnh
+## 3. Complete Document Deletion Workflow
 
-Xóa tài liệu cần xử lý cả dữ liệu trong vector store và trạng thái quản lý nguồn. Một quy trình điển hình gồm:
+Document deletion must address both data in the vector store and source management state. A typical workflow includes:
 
-1. Xác thực người yêu cầu và kiểm tra họ có quyền xóa tài liệu trong tenant hoặc phạm vi tương ứng.
-2. Tìm manifest bằng tenantId và sourceId.
-3. Chuyển trạng thái tài liệu sang DELETING để ngăn pipeline khác tiếp tục nạp hoặc cập nhật cùng tài liệu.
-4. Lấy toàn bộ chunk ID đã ghi, loại bỏ ID trùng và kiểm tra danh sách.
-5. Chia danh sách thành batch phù hợp với adapter.
-6. Gọi **VectorStore.delete(batchIds)** cho từng batch.
-7. Xử lý kết quả, retry có kiểm soát và xác minh những trường hợp adapter không cung cấp xác nhận.
-8. Chỉ khi các batch đạt điều kiện hoàn tất, đánh dấu manifest đã xóa và cập nhật trạng thái tài liệu.
+1. Authenticate the requester and verify they have permission to delete documents in the corresponding tenant or scope.
+2. Look up the manifest by `tenantId` and `sourceId`.
+3. Transition document status to `DELETING` to prevent other pipelines from continuing to ingest or update the same document.
+4. Retrieve all recorded chunk IDs, deduplicate them, and validate the list.
+5. Split the list into batches suitable for the adapter.
+6. Call **VectorStore.delete(batchIds)** for each batch.
+7. Handle results, perform bounded retries, and verify cases where the adapter provides no confirmation.
+8. Only when all batches satisfy completion criteria, mark the manifest deleted and update document state.
 
 ~~~mermaid
 flowchart TD
-    A["Yêu cầu xóa sourceId"] --> B["Xác thực và kiểm tra quyền"]
-    B --> C["Đọc manifest"]
-    C --> D["Đánh dấu DELETING"]
-    D --> E["Lấy và khử trùng chunk ID"]
-    E --> F["Chia danh sách thành batch"]
+    A["Delete request for sourceId"] --> B["Authenticate and authorize"]
+    B --> C["Read manifest"]
+    C --> D["Mark DELETING"]
+    D --> E["Fetch and deduplicate chunk IDs"]
+    E --> F["Split list into batches"]
     F --> G["VectorStore.delete(batch)"]
-    G --> H{"Có xác nhận thành công?"}
-    H -->|Có| I["Xử lý batch tiếp theo"]
-    H -->|Không hoặc lỗi| J["Retry / xác minh backend"]
-    J --> K{"Đã xác minh xóa?"}
-    K -->|Chưa| L["Giữ trạng thái DELETING và ghi lỗi"]
-    K -->|Rồi| I
-    I --> M{"Còn batch?"}
-    M -->|Có| G
-    M -->|Không| N["Đánh dấu DELETED"]
+    G --> H{"Confirmed success?"}
+    H -->|Yes| I["Process next batch"]
+    H -->|No or error| J["Retry / verify backend"]
+    J --> K{"Deletion verified?"}
+    K -->|Not yet| L["Keep DELETING status and log error"]
+    K -->|Yes| I
+    I --> M{"More batches?"}
+    M -->|Yes| G
+    M -->|No| N["Mark DELETED"]
 ~~~
 
-Trạng thái DELETING giúp các worker ingestion biết tài liệu đang trong quá trình xóa. Nếu không có bước khóa hoặc kiểm soát đồng thời, một worker có thể thêm lại chunk ngay sau khi thao tác delete hoàn tất.
+The `DELETING` state informs ingestion workers that the document is being deleted. Without locking or concurrency control, a worker could re-insert chunks immediately after the delete completes.
 
-## 4. Ví dụ Java: xóa tài liệu theo manifest
+## 4. Java Example: Deleting Documents via a Manifest
 
-Ví dụ sau minh họa service lấy chunk ID từ manifest, chia batch và gọi VectorStore. Repository và bước xác minh được biểu diễn bằng interface thuộc ứng dụng vì cấu trúc lưu manifest và khả năng xác minh phụ thuộc hệ thống cụ thể.
+The example below illustrates a service fetching chunk IDs from a manifest, batching them, and calling `VectorStore`. The repository and verification step are represented by application interfaces because manifest storage and verification mechanisms depend on the specific system.
 
 ~~~java
 import java.time.Instant;
@@ -242,198 +242,198 @@ public class DocumentDeletionService {
 }
 ~~~
 
-Ví dụ giả định:
+Example assumptions:
 
-- Manifest đã lưu ID của từng chunk thực tế được ghi vào vector store.
-- Repository lọc đồng thời theo tenantId và sourceId.
-- **VectorDeletionVerifier** có cách xác minh phù hợp với backend, chẳng hạn truy vấn trực tiếp theo ID hoặc kiểm tra trạng thái xóa.
-- Batch size 100 chỉ là giá trị minh họa, cần cấu hình theo adapter và tải thực tế.
+- The manifest has stored the ID of every chunk actually written to the vector store.
+- The repository filters on both `tenantId` and `sourceId`.
+- **VectorDeletionVerifier** implements a backend-appropriate check, such as querying directly by ID or checking deletion state.
+- `BATCH_SIZE` of 100 is illustrative and must be tuned for the adapter and production load.
 
-Đoạn code cho thấy cách xử lý giá trị Optional: nếu adapter trả về false thì xem là thất bại; nếu không có kết quả xác nhận thì cần bước verify. Trong một ứng dụng cụ thể, verifier có thể không cần thiết nếu adapter cung cấp kết quả xác nhận đáng tin cậy và đã được kiểm thử.
+The code demonstrates handling the `Optional` return value: if the adapter returns `false`, treat it as failure; if no confirmation is returned, invoke a verification step. In a given application, the verifier may be unnecessary if the adapter provides reliable, tested confirmation results.
 
-Lưu ý về transaction: không nên giả định một transaction của cơ sở dữ liệu manifest có thể rollback thao tác xóa ở một vector database bên ngoài. Trong ví dụ, trạng thái DELETING và thông tin lỗi cần được lưu bền vững. Có thể triển khai mỗi lần cập nhật manifest trong transaction riêng, kết hợp outbox hoặc workflow để phục hồi sau lỗi.
+Note on transactions: never assume a transaction on the manifest database can roll back a deletion against an external vector database. In this example, the `DELETING` status and error details must be durably persisted. Each manifest update can run in its own transaction, combined with an outbox or workflow to recover from failures.
 
-## 5. Xóa theo batch và giới hạn backend
+## 5. Batch Deletion and Backend Limits
 
-Một tài liệu có thể được chia thành hàng trăm hoặc hàng nghìn chunk. Gửi toàn bộ ID trong một request có thể vượt giới hạn số tham số, kích thước payload hoặc thời gian xử lý của backend.
+A document may be split into hundreds or thousands of chunks. Sending all IDs in one request can exceed parameter limits, payload size limits, or backend processing timeouts.
 
-### 5.1. Chọn batch size
+### 5.1. Choosing Batch Size
 
-Batch size cần cân bằng:
+Batch size must balance:
 
-- Số ID tối đa mà adapter hoặc backend hỗ trợ.
-- Kích thước request và giới hạn tham số của database.
-- Thời gian xử lý và timeout.
-- Tải đồng thời từ các tác vụ ingestion, retrieval và deletion.
-- Khả năng retry khi một batch gặp lỗi.
+- Maximum IDs supported by the adapter or backend.
+- Request size and database parameter limits.
+- Processing latency and timeouts.
+- Concurrent load from ingestion, retrieval, and deletion jobs.
+- Retry granularity when a batch fails.
 
-Batch quá nhỏ làm tăng số lần gọi và overhead. Batch quá lớn làm request nặng, tăng khả năng timeout và khó xác định phạm vi lỗi.
+Batches that are too small increase call volume and overhead. Batches that are too large create heavy requests, raise timeout risk, and make isolating failures harder.
 
-Nên đặt batch size trong cấu hình, đo thời gian xử lý và tỷ lệ lỗi trên dữ liệu thực tế. Không sao chép một con số cố định giữa các backend.
+Keep batch size configurable, and measure processing duration and failure rates on real data. Do not copy a fixed number blindly across backends.
 
-### 5.2. Xử lý danh sách ID trước khi gửi
+### 5.2. Sanitizing the ID List Before Sending
 
-Trước khi gọi delete:
+Before calling delete:
 
-- Loại bỏ ID null hoặc rỗng.
-- Khử trùng ID để giảm thao tác thừa.
-- Giữ thứ tự ổn định nếu cần ghi log và đối chiếu.
-- Chỉ lấy ID thuộc đúng sourceId và tenant đã được xác thực.
-- Chia danh sách theo giới hạn adapter.
+- Remove null or blank IDs.
+- Deduplicate IDs to eliminate redundant operations.
+- Preserve stable ordering if needed for logging and reconciliation.
+- Include only IDs belonging to the verified `sourceId` and authenticated tenant.
+- Split the list according to adapter limits.
 
-Không đưa trực tiếp danh sách ID từ request của người dùng vào vector store mà chưa xác minh quyền sở hữu. Người dùng có thể đoán hoặc gửi ID của tài liệu thuộc tenant khác.
+Never pass an ID list directly from a user request to the vector store without verifying ownership. A user could guess or submit IDs belonging to another tenant's documents.
 
-### 5.3. Theo dõi tiến độ theo batch
+### 5.3. Tracking Per-Batch Progress
 
-Với tài liệu lớn, nên ghi nhận:
+For large documents, record:
 
-| Trường | Mục đích |
+| Field | Purpose |
 |---|---|
-| deletionJobId | Nhận diện tác vụ xóa |
-| sourceId | Tài liệu đang được xóa |
-| totalIds | Tổng số chunk ID cần xóa |
-| completedIds | Số ID đã xử lý thành công hoặc xác minh vắng mặt |
-| currentBatch | Batch đang xử lý |
-| retryCount | Số lần thử lại |
-| lastError | Lỗi gần nhất |
-| updatedAt | Thời điểm cập nhật tiến độ |
+| deletionJobId | Identifies the deletion job |
+| sourceId | Document currently being deleted |
+| totalIds | Total number of chunk IDs to delete |
+| completedIds | Number of IDs successfully processed or confirmed absent |
+| currentBatch | Batch currently being processed |
+| retryCount | Number of retry attempts |
+| lastError | Most recent error |
+| updatedAt | Progress update timestamp |
 
-Thông tin này giúp tác vụ có thể tiếp tục sau timeout hoặc restart mà không cần bắt đầu lại từ đầu.
+This information lets jobs resume after timeouts or restarts without starting over from the beginning.
 
-## 6. Idempotency, retry và xử lý lỗi
+## 6. Idempotency, Retries, and Error Handling
 
-Một thao tác xóa có thể bị gọi nhiều lần do người dùng gửi lại request, message queue phát lại sự kiện hoặc worker khởi động lại sau lỗi. Quy trình nên được thiết kế để lần chạy lại không làm hỏng trạng thái.
+A deletion operation may be invoked multiple times due to user resubmissions, message queue redeliveries, or worker restarts after failures. Design the workflow so re-runs do not corrupt state.
 
-### 6.1. Xóa lặp lại
+### 6.1. Repeated Deletions
 
-Ứng dụng nên coi việc xóa một ID đã không còn tồn tại là trạng thái đích đã đạt được, nếu hợp đồng backend xác nhận hành vi đó. Tuy nhiên, không nên mặc định mọi adapter phản hồi giống nhau khi xóa ID không tồn tại.
+Applications should treat deleting an already-absent ID as reaching the target state, provided the backend contract confirms that behavior. However, do not assume every adapter responds identically when deleting nonexistent IDs.
 
-Để hỗ trợ idempotency:
+To support idempotency:
 
-- Dùng sourceId và deletionJobId ổn định cho yêu cầu xóa.
-- Lưu danh sách ID dự kiến và tiến độ từng batch.
-- Chỉ đánh dấu hoàn tất khi tất cả ID đạt điều kiện xóa hoặc xác minh vắng mặt.
-- Khi retry, gửi lại batch chưa được xác nhận hoặc xác minh lại batch có trạng thái không rõ.
-- Không xóa manifest trước khi hoàn tất bước xóa vector.
+- Use stable `sourceId` and `deletionJobId` values for the deletion request.
+- Persist the expected ID list and per-batch progress.
+- Mark complete only when all IDs satisfy deletion or absence verification.
+- On retry, resend unconfirmed batches or re-verify batches with unknown status.
+- Do not remove the manifest before vector deletion completes.
 
-### 6.2. Phân loại lỗi
+### 6.2. Error Classification
 
-| Loại lỗi | Ví dụ | Cách xử lý |
+| Error Type | Example | Handling |
 |---|---|---|
-| Lỗi tạm thời | Timeout, mất kết nối, giới hạn tải | Retry có backoff và giới hạn số lần |
-| Lỗi cấu hình | Sai tên collection, thiếu quyền database | Dừng retry tự động kéo dài, cảnh báo vận hành |
-| ID không hợp lệ | ID null, sai định dạng hoặc ngoài namespace | Ghi lỗi đầu vào và không gửi batch |
-| Kết quả không rõ | Request timeout sau khi backend có thể đã xóa | Xác minh trạng thái trước khi quyết định retry |
-| Lỗi một phần | Một số batch thành công, batch khác thất bại | Giữ trạng thái DELETING và tiếp tục từ batch chưa hoàn tất |
+| Transient error | Timeout, connection drop, rate limit | Retry with backoff and bounded attempts |
+| Configuration error | Wrong collection name, missing database permissions | Stop extended auto-retries and alert operations |
+| Invalid ID | Null ID, malformed format, or out-of-namespace | Log input error and skip sending batch |
+| Unknown outcome | Request timed out after backend may have deleted | Verify state before deciding to retry |
+| Partial failure | Some batches succeeded, another batch failed | Keep `DELETING` status and resume from incomplete batch |
 
-### 6.3. Timeout không có nghĩa là thao tác thất bại
+### 6.3. Timeout Does Not Mean Operation Failure
 
-Nếu client timeout, backend có thể đã thực hiện xóa nhưng phản hồi không đến được ứng dụng. Gửi lại thao tác thường là lựa chọn phù hợp nếu delete theo ID có tính idempotent ở adapter đó; tuy nhiên, cần xác minh hợp đồng và kiểm tra kết quả sau retry.
+If a client times out, the backend may have executed the deletion while the response never reached the application. Resending the operation is usually appropriate if delete-by-ID is idempotent on that adapter; still, verify the contract and check results after retrying.
 
-Không nên chuyển trạng thái tài liệu thành DELETED chỉ vì request không ném exception. Cũng không nên đánh dấu thất bại vĩnh viễn chỉ vì client không nhận được phản hồi. Cần phân biệt trạng thái thành công, thất bại và chưa xác định.
+Do not transition document status to `DELETED` merely because the request threw no exception. Nor should you mark permanent failure simply because the client missed a response. Distinguish succeeded, failed, and unknown states.
 
-## 7. Cập nhật manifest và nguồn dữ liệu
+## 7. Updating the Manifest and Data Sources
 
-Xóa vector là một phần trong vòng đời tài liệu. Tùy yêu cầu nghiệp vụ, ứng dụng có thể cần xóa hoặc đánh dấu xóa thêm:
+Deleting vectors is one part of the document lifecycle. Depending on business requirements, the application may also need to delete or mark deleted:
 
-- Manifest ingestion.
-- Bản sao tài liệu trong object storage.
-- Bản ghi trong cơ sở dữ liệu nghiệp vụ.
-- Cache hoặc chỉ mục tìm kiếm khác.
-- Nội dung đã được sao chép sang collection hoặc index generation khác.
+- The ingestion manifest.
+- Document copies in object storage.
+- Records in the business database.
+- Caches or other search indexes.
+- Copies replicated to other collections or index generations.
 
-Thứ tự thực hiện phụ thuộc chính sách giữ dữ liệu. Nếu xóa file nguồn trước khi hoàn tất xóa vector, ứng dụng có thể mất thông tin cần để tìm danh sách chunk ID. Vì vậy, nên giữ manifest và thông tin định danh cho đến khi các bước cần thiết hoàn tất.
+Execution order depends on data retention policies. Deleting the source file before vector deletion finishes can cause the application to lose the information needed to find chunk IDs. Therefore, retain the manifest and identifier metadata until required steps finish.
 
-### 7.1. Soft delete và hard delete
+### 7.1. Soft Delete vs. Hard Delete
 
-**Soft delete** đánh dấu tài liệu không còn được sử dụng nhưng vẫn giữ metadata phục vụ audit hoặc phục hồi theo chính sách. **Hard delete** loại bỏ bản ghi vector và dữ liệu liên quan khỏi hệ thống lưu trữ theo khả năng backend.
+**Soft delete** marks a document as no longer active while retaining metadata for auditing or recovery per policy. **Hard delete** removes vector records and related data from storage as supported by the backend.
 
-Soft delete trong manifest không tự động ngăn vector xuất hiện trong truy vấn. Nếu chọn soft delete, cần bảo đảm retrieval luôn lọc trạng thái hoặc quyền truy cập ở phía máy chủ. Nếu yêu cầu là xóa khỏi kết quả tìm kiếm, cần xóa vector hoặc có cơ chế chặn truy xuất đáng tin cậy trong thời gian chờ xóa.
+A soft delete in the manifest does not automatically stop vectors from appearing in queries. If choosing soft delete, ensure retrieval always filters by status or access permissions server-side. If the requirement is immediate removal from search results, delete the vectors or enforce a reliable retrieval block while deletion is pending.
 
-### 7.2. Xóa trên nhiều index hoặc generation
+### 7.2. Deleting Across Multiple Indexes or Generations
 
-Một tài liệu có thể tồn tại trong nhiều vector store, collection hoặc generation khi hệ thống triển khai re-embedding. Yêu cầu xóa cần xác định phạm vi:
+A document may exist across multiple vector stores, collections, or generations when re-embedding is rolled out. Deletion requests must clarify scope:
 
-- Chỉ index đang phục vụ truy vấn.
-- Cả index cũ và index mới trong thời gian chuyển đổi.
-- Các bản sao phục vụ môi trường hoặc tenant khác theo chính sách.
+- Only the index currently serving queries.
+- Both old and new indexes during a transition window.
+- Replicas serving other environments or tenants per policy.
 
-Manifest nên theo dõi embedding profile và generation để có thể tìm đủ các bản ghi cần xóa. Xóa một chunk ID trong một collection không có nghĩa dữ liệu đã biến mất khỏi mọi bản sao.
+The manifest should track embedding profiles and generations so all records needing deletion can be located. Deleting a chunk ID from one collection does not mean data has vanished from every copy.
 
-## 8. Bảo mật khi xóa theo ID
+## 8. Security When Deleting by ID
 
-ID thường không phải bí mật và không nên được xem là cơ chế phân quyền. API xóa phải xác thực người gọi và kiểm tra quyền trên tài liệu nguồn trước khi lấy chunk ID.
+IDs are generally not secrets and must not be treated as an authorization mechanism. Deletion APIs must authenticate the caller and verify permissions on the source document before fetching chunk IDs.
 
-Một số nguyên tắc:
+Key principles:
 
-- Tra manifest theo cả tenantId và sourceId.
-- Lấy danh sách chunk ID từ dữ liệu phía máy chủ, không tin danh sách tùy ý do client gửi.
-- Ghi nhận ai yêu cầu xóa, thời điểm và lý do theo chính sách audit.
-- Không đưa nội dung tài liệu hoặc vector đầy đủ vào log xóa nếu không cần thiết.
-- Giới hạn quyền database/service account ở đúng collection hoặc bảng cần thao tác.
-- Kiểm thử trường hợp người dùng tenant A gửi sourceId hoặc chunkId của tenant B.
+- Look up manifests by both `tenantId` and `sourceId`.
+- Derive chunk ID lists from server-side records, never trusting arbitrary client-supplied lists.
+- Audit who requested the deletion, when, and why per audit policy.
+- Omit full document contents or vectors from deletion logs unless necessary.
+- Restrict database/service account permissions to only the required collections or tables.
+- Test scenarios where a user from tenant A submits a `sourceId` or `chunkId` belonging to tenant B.
 
-Nếu metadata filter được dùng để xóa, biểu thức lọc phải được tạo từ dữ liệu đã xác thực. Không ghép chuỗi filter trực tiếp từ input người dùng.
+If metadata filters are used for deletion, build filter expressions from verified data. Never concatenate filter strings directly from user input.
 
-## 9. Kiểm chứng kết quả xóa
+## 9. Verifying Deletion Results
 
-Một lời gọi delete thành công ở tầng client không phải lúc nào cũng chứng minh mọi bản sao đã biến mất khỏi hệ thống. Tùy backend, index có thể cập nhật bất đồng bộ hoặc có replica và cache.
+A successful client-level delete call does not always prove every copy has disappeared from the system. Depending on the backend, indexes may update asynchronously or involve replicas and caches.
 
-Các cách kiểm chứng có thể gồm:
+Verification methods may include:
 
-- Đọc trạng thái trả về từ adapter nếu có.
-- Truy vấn theo ID sau khi xóa để xác nhận bản ghi không còn.
-- Kiểm tra số lượng bản ghi hoặc trạng thái trong backend bằng công cụ quản trị phù hợp.
-- Chạy truy vấn tìm kiếm có điều kiện trên sourceId để xác nhận nội dung không còn được trả về.
-- Kiểm tra các collection/index generation khác nếu hệ thống dùng nhiều nơi lưu.
+- Inspecting the return status from the adapter if available.
+- Querying by ID after deletion to confirm records are gone.
+- Checking record counts or status in the backend with appropriate admin tools.
+- Running a filtered search on `sourceId` to confirm content is no longer returned.
+- Checking other collections/index generations if multiple stores are used.
 
-Không phải mọi VectorStore đều cung cấp API đọc trực tiếp theo ID. Khi đó, dùng adapter hoặc công cụ backend để xác minh theo cách được hỗ trợ. Không lấy việc similarity search không trả về một chunk làm bằng chứng tuyệt đối nếu truy vấn kiểm chứng không bảo đảm tìm đúng ID đó.
+Not every `VectorStore` exposes a direct read-by-ID API. In such cases, use an adapter or backend tool to verify in a supported manner. Do not treat a similarity search failing to return a chunk as absolute proof if the verification query is not guaranteed to target that specific ID.
 
-Nên ghi rõ trạng thái:
+Record states explicitly:
 
-| Trạng thái | Ý nghĩa |
+| Status | Meaning |
 |---|---|
-| REQUESTED | Đã tiếp nhận yêu cầu |
-| DELETING | Đang xử lý các ID |
-| PARTIALLY_DELETED | Một phần batch đã hoàn tất |
-| DELETE_UNCONFIRMED | Đã gửi yêu cầu nhưng chưa xác minh được |
-| DELETED | Tất cả ID đạt điều kiện hoàn tất theo chính sách |
-| DELETE_FAILED | Có lỗi cần can thiệp hoặc retry |
+| REQUESTED | Request accepted |
+| DELETING | Processing IDs |
+| PARTIALLY_DELETED | Part of the batches completed |
+| DELETE_UNCONFIRMED | Request sent but not yet verified |
+| DELETED | All IDs met completion criteria per policy |
+| DELETE_FAILED | An error occurred requiring intervention or retry |
 
-Các tên trạng thái là ví dụ cho workflow của ứng dụng, không phải enum bắt buộc của Spring AI.
+These status names are illustrative for application workflows, not mandatory Spring AI enums.
 
-## 10. Những lỗi thường gặp
+## 10. Common Pitfalls
 
-| Hiện tượng | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible Cause | Resolution |
 |---|---|---|
-| Xóa sourceId nhưng chunk vẫn còn | Truyền ID tài liệu nguồn thay vì các Document ID | Tra manifest và xóa toàn bộ chunk ID |
-| Chỉ một phần tài liệu biến mất | Chỉ xử lý batch đầu hoặc batch sau gặp lỗi | Theo dõi tiến độ và tiếp tục từ batch chưa hoàn tất |
-| Xóa xong nhưng tài liệu được nạp lại | Worker ingestion vẫn chạy hoặc nhận sự kiện cũ | Dùng trạng thái DELETING/DELETED và khóa đồng bộ |
-| Request timeout nhưng không biết đã xóa chưa | Backend đã xử lý nhưng client mất phản hồi | Xác minh trạng thái rồi mới retry hoặc hoàn tất |
-| Xóa nhầm dữ liệu tenant khác | Không lọc manifest theo tenant hoặc tin ID từ client | Tạo danh sách ID phía máy chủ sau khi kiểm tra quyền |
-| Không thể xác nhận kết quả | Adapter không trả trạng thái hoặc không có API kiểm tra | Dùng verifier phù hợp với backend |
-| Manifest mất trước khi vector bị xóa | Xóa metadata quản lý quá sớm | Giữ manifest cho đến khi hoàn tất hoặc có bản lưu phục hồi |
-| Nội dung vẫn xuất hiện từ index cũ | Chỉ xóa collection hiện hành | Theo dõi generation và xóa mọi bản sao trong phạm vi chính sách |
+| Deleted `sourceId` but chunks remain | Passed source document ID instead of Document IDs | Look up manifest and delete all chunk IDs |
+| Only part of the document disappeared | Only first batch ran or a later batch failed | Track progress and resume from incomplete batches |
+| Deleted successfully but document reappeared | Ingestion worker still running or replayed old events | Use `DELETING`/`DELETED` states and sync locks |
+| Request timed out with unknown outcome | Backend processed it while client lost response | Verify state before retrying or completing |
+| Deleted another tenant's data | Manifest lookup omitted tenant filter or trusted client IDs | Build ID list server-side after authorization |
+| Cannot verify result | Adapter returns no status or lacks inspection API | Use a backend-appropriate verifier |
+| Manifest lost before vectors deleted | Management metadata deleted too early | Retain manifest until completion or keep recovery copy |
+| Content still surfaces from old index | Deleted only from active collection | Track generations and delete all copies within policy scope |
 
-## 11. Checklist triển khai
+## 11. Implementation Checklist
 
-- Xác định rõ sourceId và Document/chunk ID.
-- Duy trì manifest ánh xạ tài liệu nguồn tới tất cả chunk ID đã ghi.
-- Tra manifest theo tenant và source sau khi xác thực quyền.
-- Khử trùng và kiểm tra danh sách ID trước khi gửi.
-- Chọn batch size theo giới hạn adapter/backend.
-- Đọc và xử lý kết quả **VectorStore.delete(...)** theo đúng phiên bản Spring AI.
-- Phân biệt thành công, thất bại và kết quả chưa xác định.
-- Retry có backoff và lưu tiến độ để phục hồi sau lỗi.
-- Ngăn ingestion ghi lại tài liệu trong khi đang xóa.
-- Chỉ đánh dấu DELETED khi mọi ID đạt điều kiện hoàn tất.
-- Kiểm tra các collection/index generation và bản sao liên quan.
-- Ghi audit event mà không làm lộ nội dung nhạy cảm.
+- Distinguish `sourceId` from `Document`/chunk IDs clearly.
+- Maintain a manifest mapping source documents to all written chunk IDs.
+- Look up manifests by tenant and source after verifying permissions.
+- Deduplicate and validate the ID list before sending.
+- Size batches per adapter/backend limits.
+- Read and handle **VectorStore.delete(...)** results per the Spring AI version in use.
+- Distinguish succeeded, failed, and unconfirmed outcomes.
+- Retry with backoff and persist progress to recover from failures.
+- Block ingestion from rewriting a document while deletion is in progress.
+- Mark `DELETED` only after all IDs meet completion criteria.
+- Check related collections/index generations and replicas.
+- Log audit events without exposing sensitive content.
 
-## 12. Kết luận
+## 12. Conclusion
 
-Spring AI cung cấp **VectorStore.delete(List<String>)** để xóa Document theo danh sách ID. Trong hệ thống có chunking, ứng dụng cần lấy đúng ID của từng chunk từ manifest gắn với tài liệu nguồn. ID nguồn và ID Document có phạm vi khác nhau; truyền nhầm loại ID có thể khiến thao tác xóa không loại bỏ được các vector cần thiết.
+Spring AI provides **VectorStore.delete(List<String>)** to delete `Document` records by an ID list. In chunked systems, applications must fetch the exact chunk IDs from a manifest tied to the source document. Source IDs and `Document` IDs have different scopes; passing the wrong ID type can leave target vectors undeleted.
 
-Một quy trình xóa đáng tin cậy cần xác thực quyền, tra manifest, khóa hoặc đánh dấu tài liệu đang xóa, xử lý danh sách theo batch, kiểm tra kết quả, retry có kiểm soát và chỉ cập nhật trạng thái hoàn tất sau khi xác minh. Cũng cần tính đến nhiều index, bản sao, ingestion đồng thời và chính sách lưu giữ dữ liệu.
+A reliable deletion workflow requires authenticating and authorizing callers, looking up the manifest, locking or marking the document as deleting, processing IDs in batches, verifying outcomes, performing bounded retries, and updating final state only after confirmation. It must also account for multiple indexes, replicas, concurrent ingestion, and data retention policies.
 
-Khi quản lý đầy đủ liên kết sourceId với chunk ID và trạng thái deletion, ứng dụng Spring AI có thể loại bỏ nội dung không còn hợp lệ khỏi vector store, giảm kết quả lỗi thời và duy trì vòng đời dữ liệu có thể kiểm soát.
+When `sourceId`-to-chunk-ID mappings and deletion state are fully managed, a Spring AI application can remove obsolete content from its vector store, minimize stale results, and maintain a controllable data lifecycle.

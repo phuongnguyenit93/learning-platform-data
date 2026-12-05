@@ -1,18 +1,18 @@
-# `user()` với tên người dùng, mật khẩu giả lập và vai trò
+# `user()` with Username, Mock Password, and Roles
 
-Trong Spring Security Testing, nhiều bài kiểm thử cần trả lời một câu hỏi rất cụ thể: **nếu HTTP request được gửi bởi người dùng Alice có quyền `USER` hoặc `ADMIN`, ứng dụng sẽ cho phép hay từ chối?** Với ứng dụng Servlet dùng `MockMvc`, `SecurityMockMvcRequestPostProcessors.user(...)` giúp tạo danh tính đã xác thực ngay trên từng request. Ta chủ động đặt tên người dùng, mật khẩu giả lập và các vai trò để kiểm tra quy tắc truy cập mà không cần thực hiện đăng nhập thật cho mỗi kịch bản.
+In Spring Security Testing, many tests need to answer a very specific question: **if an HTTP request is sent by user Alice with the `USER` or `ADMIN` role, will the application allow or deny it?** For Servlet applications using `MockMvc`, `SecurityMockMvcRequestPostProcessors.user(...)` lets you create an authenticated identity directly on each request. You explicitly set the username, mock password, and roles to test access rules without executing a real login for every scenario.
 
-Đây là một phần quan trọng của module `SPRING_SECURITY_TESTING`: dùng `spring-security-test` để kiểm chứng xác thực, phân quyền và bảo vệ HTTP. Bài này tập trung vào `user(...)` của `MockMvc`; JWT/OAuth2/OIDC và kiểm thử Reactive bằng `WebTestClient` sử dụng các cơ chế giả lập phù hợp với từng kiểu ứng dụng.
+This is a core part of the `SPRING_SECURITY_TESTING` module: using `spring-security-test` to verify authentication, authorization, and HTTP protection. This lesson focuses on `MockMvc`'s `user(...)`; JWT/OAuth2/OIDC and Reactive testing with `WebTestClient` use mocking mechanisms suited to each application model.
 
-## 1. `user(...)` hoạt động ở lớp nào?
+## 1. Which Layer Does `user(...)` Operate At?
 
-`user(...)` là phương thức của lớp `SecurityMockMvcRequestPostProcessors`, thuộc package:
+`user(...)` is a method on `SecurityMockMvcRequestPostProcessors`, in package:
 
 ```java
 org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors
 ```
 
-Nó trả về một `RequestPostProcessor` để cấu hình `MockHttpServletRequest` trước khi `MockMvc` thực thi request. Một ví dụ đơn giản:
+It returns a `RequestPostProcessor` that configures the `MockHttpServletRequest` before `MockMvc` executes the request. A simple example:
 
 ```java
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.user;
@@ -24,21 +24,21 @@ mockMvc.perform(get("/api/me")
     .andExpect(status().isOk());
 ```
 
-Đoạn code trên **giả định `/api/me` tồn tại và chấp nhận người dùng đã đăng nhập**. `user("alice")` tạo một danh tính được coi là đã xác thực cho request đó, thay vì gửi username/password tới cơ chế xác thực của ứng dụng. Lớp bảo mật và controller có thể đọc danh tính này qua `SecurityContext`/`Authentication` nếu `MockMvc` đã được tích hợp Spring Security đúng cách.
+The code above **assumes `/api/me` exists and accepts an authenticated user**. `user("alice")` creates an identity treated as already authenticated for that request, rather than submitting a username/password to the application's authentication mechanism. The security layer and controller can read this identity through `SecurityContext`/`Authentication` if `MockMvc` has Spring Security properly integrated.
 
 ```mermaid
 flowchart LR
-    A["get('/api/me').with(user('alice'))"] --> B["Tạo principal và Authentication giả lập"]
-    B --> C["SecurityContext trong request MockMvc"]
-    C --> D["Spring Security xét rule truy cập"]
-    D --> E["Controller hoặc từ chối truy cập"]
+    A["get('/api/me').with(user('alice'))"] --> B["Creates mocked principal and Authentication"]
+    B --> C["SecurityContext in MockMvc request"]
+    C --> D["Spring Security evaluates access rule"]
+    D --> E["Controller or access denied"]
 ```
 
-**Giới hạn cần ghi nhớ:** `user(...)` không gọi `AuthenticationManager`, không tìm người dùng trong `UserDetailsService`, không so sánh mật khẩu và không tạo phiên đăng nhập thật. Công cụ này phù hợp để kiểm chứng **hành vi sau khi người dùng đã được xác thực**.
+**Limitation to remember:** `user(...)` does not call `AuthenticationManager`, does not look up the user in `UserDetailsService`, does not compare passwords, and does not create a real login session. This tool is suited for verifying **behavior after a user has been authenticated**.
 
-## 2. Cú pháp cơ bản, tên người dùng và giá trị mặc định
+## 2. Basic Syntax, Username, and Defaults
 
-Ta sử dụng `.with(user(...))` trên request builder:
+Use `.with(user(...))` on the request builder:
 
 ```java
 mockMvc.perform(get("/api/me").with(user("alice")));
@@ -49,32 +49,32 @@ mockMvc.perform(get("/api/me")
             .roles("USER")));
 ```
 
-Các tùy chọn cốt lõi là:
+The core options are:
 
-| Cú pháp | Ý nghĩa trong request kiểm thử |
+| Syntax | Meaning in the test request |
 | --- | --- |
-| `user("alice")` | Tạo principal có username `alice` |
-| `.password("mock-password")` | Đặt giá trị password cho `UserDetails` giả lập; không xác thực password |
-| `.roles("USER")` | Gán authority `ROLE_USER` theo quy ước của Spring Security |
-| `.roles("USER", "ADMIN")` | Gán cả `ROLE_USER` và `ROLE_ADMIN` |
-| `.authorities(new SimpleGrantedAuthority("report:read"))` | Gán authority cụ thể, không tự thêm `ROLE_` |
-| `user(existingUserDetails)` | Dùng `UserDetails` do bài test chuẩn bị làm principal |
+| `user("alice")` | Creates a principal with username `alice` |
+| `.password("mock-password")` | Sets the password value on the mocked `UserDetails`; does not validate the password |
+| `.roles("USER")` | Assigns the `ROLE_USER` authority following Spring Security conventions |
+| `.roles("USER", "ADMIN")` | Assigns both `ROLE_USER` and `ROLE_ADMIN` |
+| `.authorities(new SimpleGrantedAuthority("report:read"))` | Assigns a specific authority without automatically prepending `ROLE_` |
+| `user(existingUserDetails)` | Uses a test-prepared `UserDetails` instance as the principal |
 
-Với `user("alice")` mà không tùy chỉnh thêm, Spring Security Test sử dụng password mặc định là `"password"` và role mặc định là `"USER"` (authority tương ứng `ROLE_USER`). `alice` vẫn là username mà ta truyền vào, không phải tên tài khoản phải tồn tại trong database.
+With `user("alice")` and no further customization, Spring Security Test uses the default password `"password"` and default role `"USER"` (corresponding authority `ROLE_USER`). `alice` is still the username you pass in, not an account that must exist in the database.
 
-Phần lớn test nên chỉ rõ vai trò khi vai trò quyết định kết quả, vì người đọc sẽ nhìn thấy ngay mục đích của ca kiểm thử:
+Most tests should specify roles explicitly when roles determine the outcome, because readers can immediately see the purpose of the test case:
 
 ```java
-// Tường minh vai trò người gửi request.
+// Explicitly state the sender's role.
 mockMvc.perform(get("/api/reports")
         .with(user("alice").roles("REPORT_VIEWER")));
 ```
 
-## 3. Tên người dùng được đọc như thế nào?
+## 3. How Is the Username Read?
 
-Trong mô hình bảo mật Servlet, thành phần phổ biến là `SecurityContextHolder` chứa `SecurityContext`, bên trong có `Authentication` và principal. Với `user("alice")`, principal mặc định là một đối tượng `UserDetails` của Spring Security mang username `alice`.
+In the Servlet security model, the common structure is `SecurityContextHolder` holding a `SecurityContext`, which contains an `Authentication` and a principal. With `user("alice")`, the default principal is a Spring Security `UserDetails` object carrying the username `alice`.
 
-Controller có thể nhận danh tính từ một số API chuẩn:
+A controller can retrieve this identity through several standard APIs:
 
 ```java
 @RestController
@@ -92,7 +92,7 @@ class ProfileController {
 }
 ```
 
-Các bài test tương ứng:
+The corresponding tests:
 
 ```java
 @Test
@@ -110,13 +110,13 @@ void getUsernameFromUserDetails() throws Exception {
 }
 ```
 
-Những assertions này kiểm tra được rằng principal đã được đưa vào luồng xử lý HTTP và controller đọc đúng username. Chúng **không** xác minh rằng Alice/Bob có tài khoản thật hoặc credentials hợp lệ trong hệ thống.
+These assertions verify that the principal was injected into the HTTP processing flow and that the controller reads the username accurately. They **do not** verify that Alice/Bob have real accounts or valid credentials in the system.
 
-**Lưu ý khi dùng principal tùy chỉnh:** nếu ứng dụng ép kiểu principal sang một lớp domain riêng, chẳng hạn `CurrentAccount`, `user("alice")` với principal kiểu `UserDetails` mặc định có thể không phù hợp. Hãy dùng `user(customUserDetails)` nếu custom principal triển khai `UserDetails`, hoặc dùng `authentication(...)` với đúng loại principal mà hệ thống mong đợi.
+**Note when using a custom principal:** if the application casts the principal to a custom domain class such as `CurrentAccount`, `user("alice")` with the default `UserDetails` principal may not fit. Use `user(customUserDetails)` if your custom principal implements `UserDetails`, or use `authentication(...)` with the exact principal type the system expects.
 
-## 4. Mật khẩu trong `user(...).password(...)` chỉ là dữ liệu giả lập
+## 4. The Password in `user(...).password(...)` Is Only Mock Data
 
-Tên `password(...)` rất dễ gây hiểu nhầm. Đoạn sau vẫn đặt một người dùng **đã xác thực** vào request dù chuỗi password hoàn toàn sai so với mật khẩu thực:
+The method name `password(...)` can easily be misunderstood. The snippet below still places an **authenticated** user onto the request even though the password string is completely wrong compared to any real password:
 
 ```java
 mockMvc.perform(get("/api/me")
@@ -126,17 +126,17 @@ mockMvc.perform(get("/api/me")
     .andExpect(status().isOk());
 ```
 
-Kết quả `200` ở đây chỉ hợp lý nếu `/api/me` cho phép người dùng đã xác thực. Nó không chứng minh password trên hợp lệ vì **không có bước so khớp mật khẩu** nào do `user(...)` thực hiện.
+A `200` result here is only valid if `/api/me` allows authenticated users. It does not prove the password above is valid because **no password matching step** is performed by `user(...)`.
 
-Hãy phân biệt hai tình huống:
+Distinguish between these two scenarios:
 
-| Mục tiêu kiểm thử | Cách tạo request | Thành phần được kiểm tra |
+| Test goal | How to build the request | Component under test |
 | --- | --- | --- |
-| Đã đăng nhập thì được xem hồ sơ? | `.with(user("alice").roles("USER"))` | Quy tắc `authenticated()`/role và controller |
-| Username/password gửi qua HTTP Basic có hợp lệ? | `.with(httpBasic("alice", "correct-password"))` | `BasicAuthenticationFilter` và cơ chế xác thực được cấu hình |
-| Sai password có bị HTTP Basic từ chối? | `.with(httpBasic("alice", "wrong-password"))` | Đường xác thực thật của HTTP Basic trong môi trường test |
+| Can an authenticated user view the profile? | `.with(user("alice").roles("USER"))` | `authenticated()`/role rule and controller |
+| Is the username/password sent via HTTP Basic valid? | `.with(httpBasic("alice", "correct-password"))` | `BasicAuthenticationFilter` and configured authentication mechanism |
+| Is a wrong password rejected by HTTP Basic? | `.with(httpBasic("alice", "wrong-password"))` | Real HTTP Basic authentication path in the test environment |
 
-Ví dụ với HTTP Basic:
+Example with HTTP Basic:
 
 ```java
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.httpBasic;
@@ -146,42 +146,42 @@ mockMvc.perform(get("/api/me")
     .andExpect(status().isUnauthorized());
 ```
 
-Assertion `401` ở trên **phụ thuộc cấu hình**: ứng dụng phải bật HTTP Basic và có provider/user test không chấp nhận mật khẩu đã cho. Nếu chỉ dùng `user(...)`, test không thể phát hiện lỗi `PasswordEncoder`, tài khoản bị khóa, sai thông tin đăng nhập hoặc lỗi truy vấn `UserDetailsService`.
+The `401` assertion above **depends on configuration**: the application must enable HTTP Basic and have a test provider/user that rejects the given password. Using only `user(...)`, tests cannot detect `PasswordEncoder` bugs, locked accounts, invalid login credentials, or `UserDetailsService` lookup failures.
 
-Không nên đặt mật khẩu thật của người dùng vào fixture. Với `user(...).password(...)`, một giá trị bất kỳ không nhạy cảm đã đủ để kiểm tra hành vi sau xác thực. Nếu nghiệp vụ cần xác minh xác thực thực tế, hãy xây dựng test riêng cho `AuthenticationProvider` hoặc luồng HTTP Basic/form login tương ứng.
+Do not place real user passwords into test fixtures. With `user(...).password(...)`, any non-sensitive placeholder value is sufficient for testing post-authentication behavior. If business requirements call for verifying real authentication, write dedicated tests for `AuthenticationProvider` or the corresponding HTTP Basic/form login flow.
 
-## 5. Vai trò (`roles`) và quyền (`authorities`) không đồng nghĩa
+## 5. `roles` and `authorities` Are Not Synonymous
 
-Spring Security thường lưu các quyền được cấp dưới dạng `GrantedAuthority`. Một role theo quy ước được biểu diễn bằng authority có tiền tố `ROLE_`:
+Spring Security typically stores granted permissions as `GrantedAuthority` instances. By convention, a role is represented as an authority prefixed with `ROLE_`:
 
 ```java
-// Sinh GrantedAuthority có tên ROLE_ADMIN.
+// Produces a GrantedAuthority named ROLE_ADMIN.
 user("manager").roles("ADMIN");
 
-// Sinh hai GrantedAuthority: ROLE_USER và ROLE_ADMIN.
+// Produces two GrantedAuthorities: ROLE_USER and ROLE_ADMIN.
 user("manager").roles("USER", "ADMIN");
 
-// Authority tường minh, giữ nguyên tên report:read.
+// Explicit authority, keeping the exact name report:read.
 user("analyst").authorities(
     new SimpleGrantedAuthority("report:read"));
 ```
 
-Vì `.roles(...)` tự thêm tiền tố `ROLE_`, cách viết `.roles("ROLE_ADMIN")` là **sai** trong API này. Khi đã có authority tên `ROLE_ADMIN` hoặc `report:read`, truyền trực tiếp nó vào `.authorities(...)` nếu muốn giữ nguyên chuỗi.
+Because `.roles(...)` automatically prepends `ROLE_`, writing `.roles("ROLE_ADMIN")` is **incorrect** in this API. When you already have an authority named `ROLE_ADMIN` or `report:read`, pass it directly to `.authorities(...)` to preserve the exact string.
 
-| Cấu hình request | Authority thực tế | Quy tắc phù hợp |
+| Request setup | Actual authority | Matching rule |
 | --- | --- | --- |
-| `user("alice").roles("USER")` | `ROLE_USER` | `hasRole("USER")` hoặc `hasAuthority("ROLE_USER")` |
-| `user("alice").roles("ADMIN")` | `ROLE_ADMIN` | `hasRole("ADMIN")` hoặc `hasAuthority("ROLE_ADMIN")` |
+| `user("alice").roles("USER")` | `ROLE_USER` | `hasRole("USER")` or `hasAuthority("ROLE_USER")` |
+| `user("alice").roles("ADMIN")` | `ROLE_ADMIN` | `hasRole("ADMIN")` or `hasAuthority("ROLE_ADMIN")` |
 | `user("alice").roles("USER", "ADMIN")` | `ROLE_USER`, `ROLE_ADMIN` | `hasAnyRole("USER", "ADMIN")` |
 | `user("alice").authorities(new SimpleGrantedAuthority("report:read"))` | `report:read` | `hasAuthority("report:read")` |
 
-`hasRole("ADMIN")` theo quy ước mặc định kiểm tra authority `ROLE_ADMIN`, trong khi `hasAuthority("ADMIN")` tìm chính xác authority `ADMIN`. Nếu hệ thống có cấu hình prefix vai trò riêng, hãy thống nhất quy ước trong test với cấu hình ứng dụng, thay vì giả định mọi dự án đều sử dụng `ROLE_`.
+By default convention, `hasRole("ADMIN")` checks for the `ROLE_ADMIN` authority, whereas `hasAuthority("ADMIN")` looks for the exact authority `ADMIN`. If the system configures a custom role prefix, align your test conventions with the application configuration instead of assuming every project uses `ROLE_`.
 
-Một lỗi thường gặp là test chỉ với `ADMIN` và thấy `200`, rồi kết luận endpoint được bảo vệ. Muốn xác nhận quy tắc phân quyền, phải thử ít nhất một request **không có quyền cần thiết** và kiểm tra kết quả bị từ chối.
+A common mistake is testing only with `ADMIN`, seeing `200`, and concluding the endpoint is protected. To confirm an authorization rule, you must test at least one request **without the required permission** and verify that it is denied.
 
-## 6. Ví dụ thực tế với MockMvc: `USER`, `ADMIN` và request vô danh
+## 6. Practical MockMvc Example: `USER`, `ADMIN`, and Anonymous Requests
 
-Giả sử ứng dụng Spring Boot có hai endpoint: `/api/me` yêu cầu đăng nhập; `/api/admin/reports` chỉ cho phép role `ADMIN`. Cấu hình Spring Security cho Servlet:
+Suppose a Spring Boot application has two endpoints: `/api/me` requires authentication; `/api/admin/reports` allows only the `ADMIN` role. Servlet Spring Security configuration:
 
 ```java
 @Configuration
@@ -215,7 +215,7 @@ class IdentityController {
 }
 ```
 
-Với Spring Boot, ta chạy ứng dụng thử nghiệm và để Spring Security filter chain tham gia các request:
+With Spring Boot, we boot the test application and let the Spring Security filter chain process the requests:
 
 ```java
 @SpringBootTest
@@ -255,7 +255,7 @@ class IdentitySecurityTest {
 }
 ```
 
-Để sử dụng các đoạn test trên, cần các import phù hợp:
+To use the tests above, include the appropriate imports:
 
 ```java
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.anonymous;
@@ -271,22 +271,22 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.test.web.servlet.MockMvc;
 ```
 
-Kết quả dự kiến với **cấu hình HTTP Basic trong ví dụ**:
+Expected results under the **HTTP Basic configuration in the example**:
 
-| Request | Danh tính gửi vào | Kết quả | Lý do |
+| Request | Supplied identity | Result | Reason |
 | --- | --- | --- | --- |
-| `GET /api/me` | Vô danh | `401` | Chưa xác thực, HTTP Basic yêu cầu đăng nhập |
-| `GET /api/me` | Alice, `ROLE_USER` | `200`, body `alice` | Đã xác thực |
-| `GET /api/admin/reports` | Alice, `ROLE_USER` | `403` | Đã xác thực nhưng thiếu `ROLE_ADMIN` |
-| `GET /api/admin/reports` | Root, `ROLE_ADMIN` | `200`, body `admin-allowed` | Có quyền truy cập |
+| `GET /api/me` | Anonymous | `401` | Unauthenticated; HTTP Basic requires login |
+| `GET /api/me` | Alice, `ROLE_USER` | `200`, body `alice` | Authenticated |
+| `GET /api/admin/reports` | Alice, `ROLE_USER` | `403` | Authenticated but missing `ROLE_ADMIN` |
+| `GET /api/admin/reports` | Root, `ROLE_ADMIN` | `200`, body `admin-allowed` | Access permitted |
 
-**Phân biệt `401` và `403`:** request chưa đăng nhập thường nhận `401` với HTTP Basic. Request đã xác thực nhưng thiếu quyền thường nhận `403`. Nếu ứng dụng dùng form login hoặc `AuthenticationEntryPoint` khác, request vô danh có thể được chuyển hướng (`302`) thay vì `401`. Không nên áp dụng một mã phản hồi cố định cho mọi cấu hình.
+**Distinguishing `401` and `403`:** unauthenticated requests typically receive `401` with HTTP Basic. Authenticated requests lacking permission typically receive `403`. If the application uses form login or a different `AuthenticationEntryPoint`, anonymous requests may be redirected (`302`) instead of `401`. Do not assume one fixed status code across all configurations.
 
-Ví dụ sử dụng `GET` để tập trung vào danh tính và vai trò. Nếu đổi thành `POST`, `PUT`, `PATCH` hoặc `DELETE`, cần xét thêm CSRF: ngay cả người dùng có `ROLE_ADMIN` vẫn có thể nhận `403` vì thiếu CSRF token. Khi đó, dùng `.with(csrf())` trong test phân quyền và xây thêm ca thiếu token để kiểm tra riêng bảo vệ CSRF.
+The example uses `GET` to focus on identity and roles. If changed to `POST`, `PUT`, `PATCH`, or `DELETE`, CSRF must also be considered: even a user with `ROLE_ADMIN` can receive `403` due to a missing CSRF token. In that case, use `.with(csrf())` in authorization tests and add a missing-token test case to verify CSRF protection separately.
 
-### Điều kiện để test phản ánh cấu hình Spring Security
+### Requirements for Tests to Reflect Spring Security Configuration
 
-Trong project Maven, thêm dependency kiểm thử:
+In a Maven project, add the test dependency:
 
 ```xml
 <dependency>
@@ -296,7 +296,7 @@ Trong project Maven, thêm dependency kiểm thử:
 </dependency>
 ```
 
-`@AutoConfigureMockMvc` trong Spring Boot thường cấu hình `MockMvc` cùng các filter của ứng dụng. Nếu tự tạo `MockMvc`, cách phổ biến là:
+`@AutoConfigureMockMvc` in Spring Boot typically configures `MockMvc` with the application's filters. If constructing `MockMvc` manually, the common setup is:
 
 ```java
 MockMvc mockMvc = MockMvcBuilders.webAppContextSetup(webApplicationContext)
@@ -304,11 +304,11 @@ MockMvc mockMvc = MockMvcBuilders.webAppContextSetup(webApplicationContext)
         .build();
 ```
 
-`springSecurity()` nằm trong `SecurityMockMvcConfigurers`, có thể import tĩnh từ `org.springframework.security.test.web.servlet.setup.SecurityMockMvcConfigurers.springSecurity`. Nếu chỉ dựng controller bằng `standaloneSetup(...)` mà không tích hợp security filter, response `200` không đủ chứng minh rằng ứng dụng đã kiểm tra xác thực và quyền. Tương tự, cấu hình `@AutoConfigureMockMvc(addFilters = false)` không phù hợp để đánh giá quy tắc HTTP security qua filter chain.
+`springSecurity()` resides in `SecurityMockMvcConfigurers` and can be statically imported from `org.springframework.security.test.web.servlet.setup.SecurityMockMvcConfigurers.springSecurity`. If a controller is built using only `standaloneSetup(...)` without integrating the security filter, a `200` response is not enough to prove the application checked authentication and permissions. Likewise, `@AutoConfigureMockMvc(addFilters = false)` is unsuitable for evaluating HTTP security rules through the filter chain.
 
-## 7. Dùng `user(UserDetails)` khi cần thuộc tính principal cụ thể
+## 7. Using `user(UserDetails)` When Specific Principal Attributes Are Needed
 
-Không phải endpoint nào cũng chỉ đọc `Authentication.getName()`. Có ứng dụng dùng principal để lấy trạng thái tài khoản hoặc dữ liệu phục vụ phân quyền. Khi muốn kiểm soát cụ thể `UserDetails` truyền vào, hãy tạo fixture trong test:
+Not every endpoint only reads `Authentication.getName()`. Some applications read the principal for account status or data used in authorization decisions. When you need precise control over the supplied `UserDetails`, create a fixture in the test:
 
 ```java
 UserDetails reportViewer = User.withUsername("minh")
@@ -320,15 +320,15 @@ mockMvc.perform(get("/api/reports")
         .with(user(reportViewer)));
 ```
 
-Ở đây `User` là `org.springframework.security.core.userdetails.User`, không phải thực thể database của ứng dụng. `user(reportViewer)` **không gọi** `UserDetailsService.loadUserByUsername("minh")` và không kiểm tra password trong fixture. Nó dùng các giá trị đã cho để tạo danh tính cho request.
+Here `User` is `org.springframework.security.core.userdetails.User`, not an application database entity. `user(reportViewer)` **does not call** `UserDetailsService.loadUserByUsername("minh")` and does not check the password in the fixture. It uses the supplied values to build the request identity.
 
-Nếu `UserDetails` do dự án tự định nghĩa có thêm các trường như `accountId`, controller có thể đọc chúng qua `@AuthenticationPrincipal`. Để test hợp lệ, lớp principal giả lập phải có cùng kiểu mà controller mong đợi. Khi cần kiểm tra một `Authentication` tùy biến không thể mô tả bằng `UserDetails`, sử dụng `authentication(authentication)` hoặc `securityContext(context)` sẽ phù hợp hơn.
+If a project-defined `UserDetails` includes extra fields such as `accountId`, the controller can read them via `@AuthenticationPrincipal`. For the test to be valid, the mocked principal class must match the exact type expected by the controller. When testing a custom `Authentication` that cannot be represented by `UserDetails`, `authentication(authentication)` or `securityContext(context)` is a better fit.
 
-**Điểm riêng của `user(UserDetails)`:** đây là một cách kiểm soát principal được tiêm vào request, không phải lời đảm bảo những thuộc tính đó đã được tải hoặc kiểm chứng qua cơ chế đăng nhập thật của ứng dụng.
+**What makes `user(UserDetails)` distinct:** it is a way to control the principal injected into the request, not a guarantee that those attributes were loaded or verified through the application's real login mechanism.
 
-## 8. Phạm vi của `user(...)` và khác biệt với `@WithMockUser`
+## 8. Scope of `user(...)` and Differences from `@WithMockUser`
 
-Khi cùng một test cần đối chiếu các vai trò, `.with(user(...))` diễn đạt ý định rõ ràng ngay tại từng request:
+When the same test needs to compare multiple roles, `.with(user(...))` states the intent clearly right on each request:
 
 ```java
 @Test
@@ -343,9 +343,9 @@ void compareUserAndAdmin() throws Exception {
 }
 ```
 
-Danh tính từ `.with(user(...))` được chuẩn bị cho **request tương ứng**, không tự thay đổi cấu hình global của mọi test, không tạo session đăng nhập lâu dài và không ghi người dùng vào cơ sở dữ liệu. Nếu cấu hình `MockMvc.defaultRequest(...)` chứa một post-processor mặc định, danh tính có thể xuất hiện trên nhiều request theo **cấu hình của bộ test**; không nên suy luận đó là kết quả của cơ chế duy trì session production.
+The identity from `.with(user(...))` is prepared for **that specific request**; it does not alter global settings for other tests, create a persistent login session, or write users to the database. If `MockMvc.defaultRequest(...)` is configured with a default post-processor, an identity may appear across multiple requests due to **test suite configuration**; do not interpret that as the result of production session persistence.
 
-Spring Security Test còn có annotation `@WithMockUser`:
+Spring Security Test also provides the `@WithMockUser` annotation:
 
 ```java
 @Test
@@ -357,63 +357,63 @@ void useMethodLevelIdentity() throws Exception {
 }
 ```
 
-`@WithMockUser` tạo `SecurityContext` mặc định ở phạm vi **test method** hoặc **test class** nhờ Spring Security Test execution listener. `.with(user(...))` tạo danh tính trực tiếp trên **một request**; rất tiện để dùng các người dùng khác nhau trong cùng một phương thức test. Cả hai đều tạo dữ liệu giả lập cho ngữ cảnh bảo mật, nên đều không kiểm tra mật khẩu thật.
+`@WithMockUser` creates a default `SecurityContext` at **test method** or **test class** scope through the Spring Security Test execution listener. `.with(user(...))` creates the identity directly on **a single request**, which is very convenient when using different users within the same test method. Both create mock data for the security context, so neither verifies real passwords.
 
-| Tình huống | Lựa chọn thường phù hợp |
+| Scenario | Typically suitable option |
 | --- | --- |
-| Cả phương thức test dùng một danh tính | `@WithMockUser` |
-| Cần test Alice và Admin trong cùng một phương thức | `.with(user(...))` trên từng `perform(...)` |
-| Controller cần `UserDetails` tùy chỉnh | `.with(user(customUserDetails))` nếu phù hợp kiểu principal |
-| Cần kiểm tra `AuthenticationProvider` và password encoder | Gửi thông tin đăng nhập thực sự qua cơ chế xác thực đang bật |
+| The whole test method uses one identity | `@WithMockUser` |
+| Need to test Alice and Admin in the same method | `.with(user(...))` on each `perform(...)` |
+| Controller needs a custom `UserDetails` | `.with(user(customUserDetails))` if principal type matches |
+| Need to test `AuthenticationProvider` and password encoder | Send real credentials through the enabled authentication mechanism |
 
-`anonymous()` giúp kiểm tra hành vi không đăng nhập, kể cả trong những test có danh tính mặc định. Khi muốn kiểm tra trạng thái vô danh, phải chắc chắn request thực sự không được cấp danh tính bởi cấu hình mặc định, session hoặc security context đã chuẩn bị trước đó.
+`anonymous()` helps test unauthenticated behavior, even in tests that have a default identity. When testing anonymous state, ensure the request does not actually receive an identity from default configuration, a session, or a previously prepared security context.
 
-## 9. Sai lầm thường gặp và cách kiểm chứng
+## 9. Common Mistakes and How to Verify Them
 
-### Sai lầm 1: Coi `password("wrong")` là test mật khẩu sai
+### Mistake 1: Treating `password("wrong")` as a wrong-password test
 
 ```java
-// Không phải bài test đăng nhập sai mật khẩu!
+// Not a wrong-password login test!
 mockMvc.perform(get("/api/me")
         .with(user("alice").password("wrong").roles("USER")))
     .andExpect(status().isOk());
 ```
 
-`200` chỉ phản ánh request được cấp danh tính đã xác thực và endpoint cho phép. Để kiểm tra mật khẩu sai, phải gửi credentials qua form login, HTTP Basic hoặc cơ chế xác thực ứng dụng thực sự sử dụng.
+`200` only reflects that the request was given an authenticated identity and the endpoint allowed it. To test a wrong password, send credentials via form login, HTTP Basic, or whichever authentication mechanism the application actually uses.
 
-### Sai lầm 2: Nhầm `roles` với `authorities`
+### Mistake 2: Confusing `roles` with `authorities`
 
 ```java
-// Quy tắc hasRole("ADMIN") sẽ xét ROLE_ADMIN.
+// The hasRole("ADMIN") rule checks ROLE_ADMIN.
 user("alice").roles("ADMIN");
 
-// Quy tắc hasAuthority("report:read") sẽ xét report:read.
+// The hasAuthority("report:read") rule checks report:read.
 user("alice").authorities(
     new SimpleGrantedAuthority("report:read"));
 ```
 
-Trường hợp `hasRole("ADMIN")` bị từ chối dù fixture chứa `"ADMIN"` thường liên quan cách biểu diễn `GrantedAuthority` hoặc cấu hình prefix. Hãy kiểm tra chuỗi authority thực tế thay vì thêm hoặc bỏ `ROLE_` theo cảm tính.
+When `hasRole("ADMIN")` is denied even though the fixture contains `"ADMIN"`, it usually relates to how `GrantedAuthority` is represented or how the prefix is configured. Inspect the actual authority string rather than guessing whether to add or strip `ROLE_`.
 
-### Sai lầm 3: Chỉ test trường hợp được phép
+### Mistake 3: Testing only the allowed case
 
-Nếu chỉ có test `ADMIN` nhận `200`, ta chưa biết `USER` hoặc request vô danh có bị chặn không. Mỗi quy tắc quan trọng nên có ít nhất một ca **được phép** và một ca **bị từ chối**, với danh tính/role được chỉ rõ.
+If only the `ADMIN` test gets `200`, you do not yet know whether `USER` or anonymous requests are blocked. Every important rule should have at least one **allowed** case and one **denied** case, with identity/roles explicitly stated.
 
-### Sai lầm 4: Bỏ qua filter chain hoặc method security
+### Mistake 4: Bypassing the filter chain or method security
 
-`@PreAuthorize`, `@PostAuthorize` và các quy tắc ở tầng method chỉ được kiểm tra khi test bật method security và thực thi qua cơ chế AOP phù hợp. `@EnableMethodSecurity` cần hiện diện trong cấu hình test khi ứng dụng phụ thuộc các annotation này. Với HTTP security, đảm bảo filter chain chạy trong `MockMvc` trước khi tin cậy kết quả.
+`@PreAuthorize`, `@PostAuthorize`, and method-level rules are only enforced when tests enable method security and invoke through the proper AOP proxy mechanism. `@EnableMethodSecurity` must be present in the test configuration when the application relies on these annotations. For HTTP security, ensure the filter chain runs inside `MockMvc` before trusting the outcome.
 
-### Sai lầm 5: Dùng `user()` để kết luận về JWT/OIDC hoặc Reactive
+### Mistake 5: Using `user()` to draw conclusions about JWT/OIDC or Reactive
 
-`user(...)` của `SecurityMockMvcRequestPostProcessors` tạo `UsernamePasswordAuthenticationToken` dựa trên `UserDetails`. Nó không biểu diễn mọi đặc điểm của `JwtAuthenticationToken` hay `OAuth2AuthenticationToken`. Nếu endpoint dựa trên JWT claims/scopes hoặc OIDC principal, dùng công cụ giả lập tương ứng (`jwt()`, `oauth2Login()`, `oidcLogin()`) khi kiểm thử Servlet. Với WebFlux/`WebTestClient`, dùng bộ hỗ trợ Reactive, ví dụ `mockUser()` và `mockJwt()` qua `mutateWith(...)`, thay vì cú pháp của `MockMvc`.
+`SecurityMockMvcRequestPostProcessors.user(...)` creates a `UsernamePasswordAuthenticationToken` backed by `UserDetails`. It does not represent all characteristics of `JwtAuthenticationToken` or `OAuth2AuthenticationToken`. If an endpoint relies on JWT claims/scopes or an OIDC principal, use the matching mock helper (`jwt()`, `oauth2Login()`, `oidcLogin()`) when testing Servlet apps. For WebFlux/`WebTestClient`, use the Reactive helpers such as `mockUser()` and `mockJwt()` via `mutateWith(...)` instead of `MockMvc` syntax.
 
-## 10. Tự luyện tập: thiết kế ma trận kiểm thử
+## 10. Practice Exercise: Designing a Test Matrix
 
-Cho endpoint `GET /api/reports/monthly` yêu cầu `hasRole("ANALYST")`, hãy thực hiện các bước sau trong ứng dụng có tích hợp Spring Security:
+Given an endpoint `GET /api/reports/monthly` requiring `hasRole("ANALYST")`, perform the following steps in an application with Spring Security integrated:
 
-1. Dùng `.with(user("lan").roles("ANALYST"))`; mong đợi endpoint trả dữ liệu thành công.
-2. Dùng `.with(user("nam").roles("USER"))`; mong đợi `403` khi người dùng đã xác thực nhưng thiếu quyền.
-3. Dùng `.with(anonymous())`; xác định mã phản hồi theo `AuthenticationEntryPoint` thực tế (`401` với HTTP Basic hoặc redirect nếu dùng form login).
-4. Thay password giả lập của Lan bằng một chuỗi khác; giải thích vì sao quyết định phân quyền không thay đổi chỉ do giá trị đó.
-5. Nếu nghiệp vụ chuyển sang quyền tường minh `hasAuthority("report:monthly:read")`, thay `.roles("ANALYST")` bằng `.authorities(new SimpleGrantedAuthority("report:monthly:read"))` và cập nhật test bị từ chối.
+1. Use `.with(user("lan").roles("ANALYST"))`; expect the endpoint to return data successfully.
+2. Use `.with(user("nam").roles("USER"))`; expect `403` since the user is authenticated but lacks the required role.
+3. Use `.with(anonymous())`; determine the response code according to the actual `AuthenticationEntryPoint` (`401` with HTTP Basic or a redirect if using form login).
+4. Change Lan's mock password to a different string; explain why the authorization decision does not change based on that value alone.
+5. If the requirement switches to the explicit permission `hasAuthority("report:monthly:read")`, replace `.roles("ANALYST")` with `.authorities(new SimpleGrantedAuthority("report:monthly:read"))` and update the denied test accordingly.
 
-Một kiểm thử tốt cần cho thấy **username nào**, **authority nào**, **request nào** và **quy tắc nào** đã quyết định kết quả. `user(...)` hỗ trợ rất hiệu quả các ca kiểm thử sau xác thực này; còn tính hợp lệ của mật khẩu và luồng đăng nhập thực tế phải được chứng minh bằng các kiểm thử xác thực riêng.
+A good test clearly shows **which username**, **which authority**, **which request**, and **which rule** determined the result. `user(...)` supports these post-authentication tests very effectively, while password validity and real login flows must be proven with dedicated authentication tests.

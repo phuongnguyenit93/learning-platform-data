@@ -1,23 +1,23 @@
-# Resource boundary trong Spring HATEOAS
+# Resource Boundary in Spring HATEOAS
 
-**Resource boundary** là ranh giới xác định một tài nguyên API đại diện cho điều gì, có danh tính nào, công bố dữ liệu nào và cho phép máy khách điều hướng đến những tài nguyên hoặc hành động nào. Khi thiết kế REST API, ranh giới này quyết định cách chia endpoint, tổ chức biểu diễn, đặt quan hệ liên kết và kiểm soát quyền truy cập.
+A **resource boundary** defines what an API resource represents, what identity it has, what data it exposes, and which resources or actions a client can navigate to. When designing a REST API, this boundary governs how endpoints are partitioned, representations are structured, link relations are placed, and access permissions are enforced.
 
-Trong Spring HATEOAS, ranh giới tài nguyên được thể hiện qua representation model và các liên kết hypermedia. Một tài nguyên có thể liên kết đến tài nguyên con, tài nguyên liên quan hoặc thao tác khả dụng. Máy khách khám phá các liên kết đó từ biểu diễn hiện tại thay vì phải biết trước toàn bộ cấu trúc URL.
+In Spring HATEOAS, resource boundaries are expressed through representation models and hypermedia links. A resource can link to child resources, related resources, or available operations. Clients discover those links from the current representation instead of knowing the entire URL layout ahead of time.
 
-Ranh giới tài nguyên cần phản ánh ngôn ngữ nghiệp vụ và nhu cầu sử dụng API. Nó không nên được quyết định chỉ bởi tên bảng dữ liệu, entity JPA hay số lượng controller.
+Resource boundaries should reflect domain language and API usage needs. They should not be dictated solely by database table names, JPA entities, or controller counts.
 
-## 1. Resource boundary là gì?
+## 1. What Is a Resource Boundary?
 
-Một tài nguyên REST là một khái niệm được định danh mà máy khách có thể tham chiếu thông qua URI. Tài nguyên thường có trạng thái, biểu diễn và các tương tác được xác định bởi hợp đồng API.
+A REST resource is an identifiable concept that clients can reference via a URI. A resource typically has state, representations, and interactions defined by the API contract.
 
-Ví dụ trong hệ thống bán hàng:
+Example in a sales system:
 
-- Đơn hàng là một tài nguyên có mã định danh và trạng thái riêng.
-- Danh sách mặt hàng của đơn hàng có thể là một tập hợp con được truy cập trong ngữ cảnh đơn hàng.
-- Khoản thanh toán có thể là tài nguyên riêng vì có vòng đời, trạng thái và quy tắc nghiệp vụ riêng.
-- Hành động hủy đơn có thể được công bố dưới dạng liên kết tới một endpoint thực hiện lệnh hoặc một tài nguyên yêu cầu hủy.
+- An order is a resource with its own identifier and state.
+- The list of items in an order can be a sub-collection accessed in the order's context.
+- A payment can be its own resource because it has an independent lifecycle, state, and business rules.
+- Canceling an order can be advertised as a link to a command endpoint or a cancellation request resource.
 
-Có thể hình dung quan hệ giữa các tài nguyên như sau:
+Relationships between resources can be visualized as follows:
 
 ```mermaid
 flowchart LR
@@ -26,105 +26,105 @@ flowchart LR
     O -->|"cancel relation"| C["Cancellation operation/resource"]
 ```
 
-Sơ đồ thể hiện các liên kết điều hướng. Nó không bắt buộc mọi tài nguyên phải được lưu trong một bảng riêng hoặc một service riêng. Ranh giới API là quyết định về hợp đồng giao tiếp; cách lưu trữ và triển khai nội bộ có thể khác.
+The diagram illustrates navigation links. It does not require every resource to be stored in a separate table or a separate service. API boundaries are communication contract decisions; internal storage and implementation may differ.
 
-Một resource boundary tốt giúp trả lời được các câu hỏi:
+A good resource boundary answers these questions:
 
-1. Tài nguyên có danh tính ổn định nào?
-2. Trạng thái nào thuộc về tài nguyên?
-3. Những thao tác nào có ý nghĩa trong ngữ cảnh của tài nguyên?
-4. Những tài nguyên nào nên được truy cập độc lập, tài nguyên nào chỉ cần xuất hiện trong biểu diễn?
-5. Ai được phép xem hoặc thay đổi tài nguyên?
-6. Máy khách cần những liên kết nào để tiếp tục quy trình?
+1. What stable identity does the resource have?
+2. Which state belongs to the resource?
+3. Which operations make sense in the context of this resource?
+4. Which resources should be accessed independently, and which only need to appear in a representation?
+5. Who is allowed to view or modify the resource?
+6. Which links does the client need to continue the workflow?
 
-## 2. Phân biệt ranh giới tài nguyên API với ranh giới domain và aggregate
+## 2. Distinguishing API Resource Boundaries from Domain and Aggregate Boundaries
 
-Ba loại ranh giới thường liên quan nhưng không đồng nhất.
+These three kinds of boundaries are often related, yet they are not identical.
 
-| Loại ranh giới | Mục đích | Ví dụ |
+| Boundary type | Purpose | Example |
 |---|---|---|
-| Domain boundary | Chia phạm vi nghiệp vụ và ngôn ngữ chuyên môn | Bán hàng, thanh toán, vận chuyển |
-| Aggregate boundary | Bảo vệ invariant và nhất quán trạng thái trong mô hình domain | Order aggregate quản lý các OrderLine |
-| API resource boundary | Xác định tài nguyên và biểu diễn mà máy khách có thể truy cập | `/orders/42`, `/payments/91` |
+| Domain boundary | Partitions business scope and ubiquitous language | Sales, payments, shipping |
+| Aggregate boundary | Protects invariants and state consistency in the domain model | Order aggregate managing OrderLine items |
+| API resource boundary | Defines resources and representations accessible to clients | `/orders/42`, `/payments/91` |
 
-Một aggregate thường có aggregate root làm điểm truy cập để bảo vệ các invariant. Tuy nhiên, không nhất thiết phải công bố mỗi aggregate thành một tài nguyên API riêng, cũng không cần tạo endpoint cho từng entity bên trong aggregate.
+An aggregate typically has an aggregate root as its entry point to protect invariants. However, you do not have to expose every aggregate as a separate API resource, nor create an endpoint for every entity inside an aggregate.
 
-Ví dụ, `Order` có thể là aggregate root và `OrderLine` là các thành phần bên trong. API có thể công bố toàn bộ thông tin mặt hàng trong biểu diễn đơn hàng, hoặc cung cấp tập hợp mặt hàng qua `/orders/{orderId}/items` khi máy khách cần truy cập, phân trang hay lọc chúng riêng.
+For example, `Order` can be the aggregate root and `OrderLine` its internal elements. The API can expose full line-item details inside the order representation, or expose the line-item collection at `/orders/{orderId}/items` when clients need to access, paginate, or filter them separately.
 
-Ngược lại, một biểu diễn API tổng hợp có thể lấy dữ liệu từ nhiều aggregate. Trang chi tiết đơn hàng có thể hiển thị thông tin đơn hàng, trạng thái thanh toán và trạng thái giao hàng, dù các dữ liệu đó thuộc các miền hoặc service khác nhau. Representation model lúc này là một read model phục vụ use case.
+Conversely, a composite API representation can pull data from multiple aggregates. An order detail page might show order details, payment status, and shipping status even though that data belongs to different domains or services. In this case, the representation model acts as a read model serving a use case.
 
-Do đó, cần xác định ranh giới API theo cách máy khách sử dụng tài nguyên và theo hợp đồng cần duy trì. Domain và aggregate cung cấp các quy tắc nghiệp vụ để API tôn trọng, còn representation model quyết định phần nào được công bố qua HTTP.
+Therefore, determine API boundaries based on how clients use resources and the contract that must be maintained. Domains and aggregates supply business rules for the API to honor, while the representation model decides what gets exposed over HTTP.
 
-## 3. Tiêu chí chọn ranh giới tài nguyên
+## 3. Criteria for Choosing Resource Boundaries
 
-Không có một công thức duy nhất cho mọi API. Các tiêu chí dưới đây giúp xác định khi nào một khái niệm nên có URI riêng, khi nào nên là dữ liệu nhúng và khi nào nên chỉ được biểu diễn bằng liên kết.
+No single formula fits every API. The criteria below help determine when a concept deserves its own URI, when it should be embedded data, and when it should be represented only via a link.
 
-### Danh tính và vòng đời
+### Identity and Lifecycle
 
-Nếu một khái niệm có danh tính ổn định, có thể được tham chiếu từ nhiều nơi và có vòng đời riêng, nó thường phù hợp với một tài nguyên độc lập.
+If a concept has a stable identity, can be referenced from multiple places, and has its own lifecycle, it usually fits well as an independent resource.
 
-Ví dụ, khoản thanh toán có mã riêng, có thể được truy vấn từ đơn hàng, giao dịch hoặc màn hình đối soát. Vì vậy, `Payment` thường có URI riêng như `/payments/91`. Đơn hàng có thể cung cấp relation `payment` trỏ tới URI đó.
+For example, a payment has its own ID and can be queried from an order, a transaction, or a reconciliation screen. Hence, `Payment` usually has its own URI such as `/payments/91`. The order can provide a `payment` relation pointing to that URI.
 
-Nếu một đối tượng chỉ có ý nghĩa bên trong một aggregate và không được truy cập độc lập, biểu diễn lồng hoặc tập hợp con có thể phù hợp hơn. Một dòng hàng có thể chỉ được định danh trong phạm vi đơn hàng, ví dụ `/orders/42/items/3`.
+If an object only has meaning inside an aggregate and is not accessed independently, a nested representation or sub-collection may fit better. A line item might be identified only within an order's scope, such as `/orders/42/items/3`.
 
-### Invariant và quyền sở hữu nghiệp vụ
+### Invariants and Business Ownership
 
-Nếu thay đổi một đối tượng phải tuân thủ invariant của aggregate root, API nên giữ thao tác trong ngữ cảnh aggregate đó. Ví dụ, cập nhật số lượng một dòng hàng có thể cần kiểm tra trạng thái đơn hàng và tổng tiền. Endpoint có thể nằm dưới `/orders/{orderId}/items/{itemId}`, còn service vẫn thực thi quy tắc của aggregate `Order`.
+If modifying an object must uphold invariants of the aggregate root, the API should keep the operation within that aggregate's context. For instance, updating a line item's quantity may require checking the order status and total amount. The endpoint can live under `/orders/{orderId}/items/{itemId}`, while the service still enforces the rules of the `Order` aggregate.
 
-Nếu một khái niệm do một bounded context khác sở hữu, API có thể biểu diễn nó như tài nguyên liên quan và điều hướng qua liên kết. Không nên để một service tùy tiện thay đổi dữ liệu nội bộ thuộc quyền sở hữu của service khác.
+If a concept is owned by another bounded context, the API can represent it as a related resource and navigate via links. Do not let one service arbitrarily mutate internal data owned by another service.
 
-### Khối lượng dữ liệu và cách truy vấn
+### Data Volume and Query Patterns
 
-Tập hợp lớn, cần lọc, sắp xếp hoặc phân trang thường nên có endpoint riêng. Nhúng hàng nghìn phần tử vào biểu diễn cha làm phản hồi lớn, khó cache và khó tải theo nhu cầu.
+Large collections requiring filtering, sorting, or pagination should generally have their own endpoint. Embedding thousands of elements in a parent representation makes responses bloated, hard to cache, and hard to load on demand.
 
-Ngược lại, vài thuộc tính nhỏ, luôn cần để hiển thị tài nguyên cha và không có nhu cầu truy vấn riêng có thể được nhúng vào representation model.
+Conversely, a few small attributes that are always needed to display the parent resource and do not require separate querying can be embedded in the representation model.
 
-### Tính độc lập của thay đổi
+### Independence of Change
 
-Nếu một phần dữ liệu có hợp đồng, nhịp thay đổi hoặc quyền truy cập khác với tài nguyên cha, nên cân nhắc tách thành tài nguyên riêng. Cách này giúp máy khách chỉ tải phần cần dùng và cho phép từng tài nguyên tiến hóa theo hợp đồng riêng.
+If a slice of data has a different contract, rate of change, or access policy from its parent resource, consider splitting it into a separate resource. This lets clients fetch only what they need and lets each resource evolve under its own contract.
 
-### Quyền truy cập
+### Access Permissions
 
-Nếu một tài nguyên có chính sách truy cập riêng, API phải thể hiện ranh giới bảo mật tương ứng. Ví dụ người dùng có thể xem đơn hàng nhưng không có quyền xem thông tin thanh toán chi tiết. Khi đó, biểu diễn đơn hàng không nên nhúng dữ liệu thanh toán nhạy cảm chỉ vì hai đối tượng có quan hệ nghiệp vụ.
+If a resource has its own access policy, the API must reflect the corresponding security boundary. For example, a user may view an order without having permission to view detailed payment data. In that case, the order representation should not embed sensitive payment data just because the two objects are business-related.
 
-Việc có link đến tài nguyên liên quan cũng không đồng nghĩa mọi người dùng đều có quyền truy cập. Endpoint đích phải xác thực và phân quyền độc lập.
+Having a link to a related resource also does not mean every user has permission to access it. The target endpoint must authenticate and authorize independently.
 
-## 4. Chọn tài nguyên lồng, tài nguyên độc lập hay dữ liệu nhúng
+## 4. Choosing Nested Resource, Top-Level Resource, or Embedded Data
 
-Ba cách tổ chức phổ biến có thể được so sánh như sau:
+The three common organizational approaches compare as follows:
 
-| Cách tổ chức | Khi phù hợp | Ví dụ |
+| Organization style | When it fits | Example |
 |---|---|---|
-| Tài nguyên lồng (nested resource) | Đối tượng con chỉ có ý nghĩa trong ngữ cảnh tài nguyên cha | `/orders/42/items/3` |
-| Tài nguyên độc lập (top-level resource) | Đối tượng có danh tính, vòng đời hoặc quyền truy cập riêng | `/payments/91` |
-| Dữ liệu nhúng (embedded representation) | Dữ liệu nhỏ, thường được tiêu thụ cùng tài nguyên cha | `items` tóm tắt trong phản hồi đơn hàng |
+| Nested resource | Child object only makes sense within the parent resource's context | `/orders/42/items/3` |
+| Top-level resource | Object has an independent identity, lifecycle, or access policy | `/payments/91` |
+| Embedded representation | Small data frequently consumed together with the parent resource | Summary `items` inside the order response |
 
-### Nested resource
+### Nested Resource
 
-Ví dụ:
+Example:
 
 ```http
 GET /orders/42/items
 GET /orders/42/items/3
 ```
 
-Cấu trúc URI cho thấy mặt hàng được truy cập trong ngữ cảnh đơn hàng. Đây là lựa chọn hợp lý nếu mặt hàng không có danh tính toàn cục hoặc mọi thao tác đều phải kiểm tra invariant của đơn hàng.
+The URI structure shows that items are accessed within the order's context. This is a reasonable choice if items lack global identity or every operation must check order invariants.
 
-Không nên lồng đường dẫn quá sâu chỉ để phản ánh cấu trúc object. Một URI như `/customers/7/orders/42/items/3/discounts/5` có thể khiến API phụ thuộc vào toàn bộ cây sở hữu nội bộ. Nếu tài nguyên con có danh tính riêng, có thể cấp URI trực tiếp và cung cấp liên kết từ tài nguyên cha.
+Avoid nesting paths deeply just to mirror object graphs. A URI like `/customers/7/orders/42/items/3/discounts/5` couples the API to the entire internal ownership tree. If a child resource has its own identity, give it a direct URI and link to it from the parent resource.
 
-### Top-level resource
+### Top-Level Resource
 
-Ví dụ:
+Example:
 
 ```http
 GET /payments/91
 ```
 
-Một khoản thanh toán có thể được tham chiếu từ đơn hàng, giao dịch hoặc báo cáo. Tài nguyên có URI riêng giúp các máy khách khác nhau khám phá nó qua cùng một hợp đồng. Đơn hàng chỉ cần cung cấp link relation `payment` trỏ tới URI khoản thanh toán.
+A payment can be referenced from an order, a transaction, or a report. Giving the resource its own URI allows different clients to discover it through one consistent contract. The order simply provides a `payment` link relation pointing to the payment URI.
 
-### Embedded representation
+### Embedded Representation
 
-Ví dụ đơn hàng có thể trả về một số trường tóm tắt của mặt hàng:
+For example, an order can return summary fields for its items:
 
 ```json
 {
@@ -140,38 +140,38 @@ Ví dụ đơn hàng có thể trả về một số trường tóm tắt của 
 }
 ```
 
-Dữ liệu nhúng giúp máy khách giảm số lần gọi khi các trường luôn được sử dụng cùng nhau. Tuy nhiên, nếu mặt hàng cần phân trang, chỉnh sửa riêng hoặc có quyền truy cập khác, nên công bố một liên kết tới tập hợp hoặc tài nguyên mặt hàng.
+Embedded data saves client round-trips when fields are always consumed together. However, if items need pagination, separate editing, or distinct access control, expose a link to the item collection or item resource.
 
-Embedded representation và link có thể cùng tồn tại. Một phản hồi có thể chứa vài trường tóm tắt và relation `order-items` để máy khách mở tập hợp đầy đủ khi cần.
+Embedded representations and links can coexist. A response can include a few summary fields along with an `order-items` relation so clients can open the full collection when needed.
 
-## 5. Thiết kế URI và relation quanh ranh giới tài nguyên
+## 5. Designing URIs and Relations Around Resource Boundaries
 
-URI nên ổn định và biểu đạt danh tính tài nguyên. Ví dụ:
+URIs should be stable and express resource identity. For example:
 
-| URI | Ý nghĩa |
+| URI | Meaning |
 |---|---|
-| `/orders` | Tập hợp đơn hàng |
-| `/orders/42` | Một đơn hàng |
-| `/orders/42/items` | Tập hợp mặt hàng thuộc đơn hàng |
-| `/orders/42/items/3` | Một mặt hàng trong đơn hàng |
-| `/payments/91` | Một khoản thanh toán |
-| `/orders/42/cancellations` | Tập hợp yêu cầu hủy hoặc tài nguyên hủy theo thiết kế API |
+| `/orders` | Orders collection |
+| `/orders/42` | A single order |
+| `/orders/42/items` | Collection of items belonging to the order |
+| `/orders/42/items/3` | A single item in the order |
+| `/payments/91` | A payment |
+| `/orders/42/cancellations` | Collection of cancellation requests or cancellation resources per API design |
 
-Tên đường dẫn chỉ là một phần của hợp đồng. Với HATEOAS, máy khách nên nhận URI qua liên kết trong biểu diễn. Máy khách có thể bắt đầu từ một entry point đã biết, sau đó đi theo relation như `orders`, `order-items`, `payment` hoặc relation hành động hủy.
+Path names are only part of the contract. With HATEOAS, clients should obtain URIs from links inside representations. A client can start from a known entry point and then follow relations such as `orders`, `order-items`, `payment`, or a cancellation action relation.
 
-Các relation chuẩn có thể dùng tên đã đăng ký như `self`, `collection`, `next` hoặc `related`. Relation mở rộng của ứng dụng nên có URI ổn định, ví dụ:
+Standard relations can use registered names such as `self`, `collection`, `next`, or `related`. Application extension relations should have stable URIs, such as:
 
 - `https://api.example.com/rels/order-items`
 - `https://api.example.com/rels/payment`
 - `https://api.example.com/rels/cancel`
 
-Tài liệu API cần mô tả ý nghĩa relation, loại tài nguyên đích, media type và cách máy khách sử dụng liên kết. Đổi URI của endpoint có thể ít ảnh hưởng đến máy khách nếu relation vẫn ổn định và máy khách đi theo link do máy chủ trả về. Đổi ý nghĩa relation hoặc cấu trúc dữ liệu vẫn có thể là thay đổi hợp đồng.
+API documentation should describe relation meanings, target resource types, media types, and how clients use links. Changing an endpoint's URI can have minimal client impact if the relation remains stable and clients follow server-returned links. Changing relation semantics or data structures still constitutes a contract change.
 
-## 6. Biểu diễn ranh giới tài nguyên bằng Spring HATEOAS
+## 6. Representing Resource Boundaries with Spring HATEOAS
 
-Spring HATEOAS cho phép định nghĩa kiểu biểu diễn riêng kế thừa `RepresentationModel`. Kiểu này chỉ chứa dữ liệu API muốn công bố; assembler thêm liên kết tới các ranh giới tài nguyên liên quan.
+Spring HATEOAS lets you define custom representation types extending `RepresentationModel`. These types contain only the data the API intends to expose; the assembler adds links to related resource boundaries.
 
-Ví dụ định nghĩa mô hình đơn hàng:
+Example defining an order model:
 
 ```java
 import org.springframework.hateoas.RepresentationModel;
@@ -210,9 +210,9 @@ public class OrderRepresentation
 }
 ```
 
-Mô hình chỉ công bố ID, trạng thái và tổng tiền. Các trường nội bộ như thông tin kết nối, cờ xử lý, dữ liệu audit hoặc chi tiết thanh toán nhạy cảm không tự động bị đưa ra HTTP.
+The model exposes only ID, status, and total amount. Internal fields such as connection metadata, processing flags, audit columns, or sensitive payment details are not automatically exposed over HTTP.
 
-Tiếp theo, assembler tạo link cho tài nguyên cha, tập hợp con và tài nguyên liên quan:
+Next, the assembler builds links for the parent resource, sub-collection, and related resources:
 
 ```java
 import static org.springframework.hateoas.server.mvc.WebMvcLinkBuilder.linkTo;
@@ -271,18 +271,18 @@ public class OrderRepresentationAssembler
 }
 ```
 
-Trong ví dụ:
+In the example:
 
-- `self` định danh chính tài nguyên đơn hàng.
-- `order-items` điều hướng tới tập hợp mặt hàng trong ngữ cảnh đơn hàng.
-- `payment` trỏ tới khoản thanh toán nếu đơn hàng có liên kết thanh toán.
-- `cancel` được công bố khi trạng thái đơn hàng cho phép gửi yêu cầu hủy.
+- `self` identifies the order resource itself.
+- `order-items` navigates to the item collection within the order's context.
+- `payment` points to the payment if the order has an associated payment.
+- `cancel` is advertised when the order's state allows submitting a cancellation request.
 
-Các lớp `Order`, `OrderController`, `OrderItemController`, `PaymentController` và `OrderCancellationController` là thành phần minh họa cho domain và controller của ứng dụng. Khi triển khai, các phương thức được tham chiếu trong `methodOn` phải tồn tại và có mapping Spring MVC tương ứng.
+`Order`, `OrderController`, `OrderItemController`, `PaymentController`, and `OrderCancellationController` are illustrative components representing the application's domain and controllers. When implemented, the methods referenced inside `methodOn` must exist and carry matching Spring MVC mappings.
 
-## 7. Controller và endpoint theo ranh giới đã chọn
+## 7. Controllers and Endpoints Along Chosen Boundaries
 
-Controller công bố endpoint theo từng loại tài nguyên. Ví dụ rút gọn:
+Controllers expose endpoints per resource type. Abridged example:
 
 ```java
 @RestController
@@ -318,8 +318,8 @@ class OrderItemController {
     @GetMapping
     CollectionModel<OrderItemRepresentation> all(
             @PathVariable Long orderId) {
-        // Lấy các mặt hàng thuộc đơn hàng và tạo representation.
-        throw new UnsupportedOperationException("Ví dụ minh họa");
+        // Fetch the items belonging to the order and build the representation.
+        throw new UnsupportedOperationException("Illustrative example");
     }
 }
 
@@ -335,19 +335,19 @@ class PaymentController {
 
     @GetMapping("/{id}")
     PaymentRepresentation one(@PathVariable Long id) {
-        // Trả về representation của khoản thanh toán.
-        throw new UnsupportedOperationException("Ví dụ minh họa");
+        // Return the representation of the payment.
+        throw new UnsupportedOperationException("Illustrative example");
     }
 }
 ```
 
-Cấu trúc trên thể hiện hai loại ranh giới: mặt hàng được truy cập trong ngữ cảnh đơn hàng, còn thanh toán có URI cấp cao nhất. Một API khác có thể chọn URI độc lập cho mặt hàng nếu mặt hàng cần được tham chiếu và quản lý ngoài ngữ cảnh đơn hàng.
+The structure above demonstrates two boundary styles: items are accessed in the order's context, whereas payments have a top-level URI. Another API might give items an independent URI if items need to be referenced and managed outside an order's context.
 
-Một thao tác thay đổi trạng thái có thể được mô hình hóa theo nhiều cách. Ví dụ, `POST /orders/{id}/cancellations` tạo yêu cầu hủy như một tài nguyên nghiệp vụ. API đơn giản hơn cũng có thể dùng endpoint lệnh như `POST /orders/{id}/cancel`. HATEOAS không áp đặt một mẫu URL duy nhất; điều quan trọng là semantics của HTTP, relation công bố và hợp đồng request/response phải nhất quán.
+A state-changing operation can be modeled in several ways. For instance, `POST /orders/{id}/cancellations` creates a cancellation request as a business resource. A simpler API might use a command endpoint such as `POST /orders/{id}/cancel`. HATEOAS does not mandate a single URL pattern; what matters is consistent HTTP semantics, advertised relations, and request/response contracts.
 
-## 8. Biểu diễn HAL cho các ranh giới liên quan
+## 8. HAL Representation for Related Boundaries
 
-Với HAL JSON, liên kết được đặt trong `_links`. Một phản hồi đơn hàng có thể có dạng:
+With HAL JSON, links are placed under `_links`. An order response can look like:
 
 ```json
 {
@@ -371,43 +371,43 @@ Với HAL JSON, liên kết được đặt trong `_links`. Một phản hồi �
 }
 ```
 
-Máy khách không cần tự ghép `/orders/{id}/items` hoặc suy ra URI thanh toán từ mã đơn hàng. Nó đọc relation phù hợp và theo `href` được cung cấp.
+The client does not need to assemble `/orders/{id}/items` or infer the payment URI from the order ID. It reads the appropriate relation and follows the provided `href`.
 
-Nếu máy khách chỉ cần thông tin tóm tắt, biểu diễn có thể nhúng một phần dữ liệu và đồng thời cung cấp link đến tài nguyên đầy đủ. Với tập hợp lớn, relation trỏ tới collection endpoint để máy khách phân trang và lọc độc lập.
+If the client needs only summary data, the representation can embed a portion of data while still providing a link to the full resource. For large sets, the relation points to a collection endpoint so the client can paginate and filter independently.
 
-## 9. Ranh giới tài nguyên và quyền truy cập
+## 9. Resource Boundaries and Access Control
 
-Resource boundary cũng là một ranh giới cần được bảo vệ. Một người dùng có quyền xem đơn hàng không nhất thiết có quyền xem mọi tài nguyên liên quan đến đơn hàng đó.
+A resource boundary is also a security boundary that must be protected. A user permitted to view an order is not necessarily permitted to view every resource related to that order.
 
-Ví dụ:
+For example:
 
-- Người mua có thể xem trạng thái và mặt hàng của đơn hàng.
-- Bộ phận tài chính có thể xem chi tiết thanh toán.
-- Đơn vị vận chuyển có thể xem địa chỉ giao hàng và thông tin vận đơn theo phạm vi được cấp.
-- Nhân viên hỗ trợ có thể xem dữ liệu giới hạn theo chính sách.
+- The buyer can view the order status and items.
+- The finance team can view payment details.
+- The shipping carrier can view the shipping address and waybill details within its granted scope.
+- Support staff can view limited data according to policy.
 
-Assembler có thể nhận ngữ cảnh người dùng hoặc thông tin quyền đã được xác định để quyết định link nào xuất hiện. Tuy nhiên, việc ẩn link chỉ là cách công bố khả năng điều hướng. Endpoint đích phải tự kiểm tra xác thực, phân quyền, quyền sở hữu tài nguyên và điều kiện nghiệp vụ. Không được dựa vào việc máy khách không nhìn thấy link để bảo vệ dữ liệu.
+The assembler can receive user context or resolved permission details to decide which links appear. However, hiding a link is only a way of advertising navigation capabilities. The target endpoint must independently enforce authentication, authorization, resource ownership, and business preconditions. Never rely on a link being hidden from the client to protect data.
 
-Cần chú ý truy cập trực tiếp bằng ID. Nếu máy khách thay `/payments/91` thành `/payments/92`, server phải xác minh người gọi có quyền với khoản thanh toán 92. Đây là kiểm soát truy cập ở cấp đối tượng, thường liên quan đến lỗi IDOR/BOLA nếu bị bỏ qua.
+Pay special attention to direct access by ID. If a client swaps `/payments/91` for `/payments/92`, the server must verify the caller has access to payment 92. This is object-level access control, commonly associated with IDOR/BOLA vulnerabilities when omitted.
 
-## 10. Ranh giới tài nguyên và khả năng tiến hóa API
+## 10. Resource Boundaries and API Evolvability
 
-Một ranh giới tài nguyên rõ ràng giúp API thay đổi cấu trúc triển khai mà vẫn duy trì cách máy khách điều hướng. Ví dụ, khoản thanh toán có thể chuyển từ một service nội bộ sang một service riêng. Nếu API đơn hàng tiếp tục công bố relation `payment` với URI đích hợp lệ, máy khách không cần biết service nào đang xử lý tài nguyên đó.
+Clear resource boundaries help an API change its internal implementation while preserving how clients navigate. For example, payments might move from a monolithic module into a standalone service. As long as the orders API continues advertising the `payment` relation with a valid target URI, clients do not need to know which service handles that resource.
 
-Tương tự, tập hợp mặt hàng có thể thay đổi cách phân trang hoặc cách định tuyến. Máy khách theo link `order-items` từ đơn hàng rồi dùng các link phân trang do collection trả về. Hợp đồng vẫn cần giữ relation và semantics mà máy khách dựa vào.
+Similarly, the item collection can change how it paginates or routes requests. Clients follow the `order-items` link from the order and then follow pagination links returned by the collection. The contract still needs to preserve the relations and semantics clients rely on.
 
-Các thay đổi có thể ảnh hưởng hợp đồng gồm:
+Changes that can break the contract include:
 
-- Xóa hoặc đổi ý nghĩa một relation mà máy khách đang sử dụng.
-- Thay đổi cấu trúc dữ liệu công khai theo cách phá vỡ máy khách.
-- Thay đổi chính sách quyền khiến máy khách không còn truy cập được tài nguyên.
-- Đổi media type hoặc cấu trúc affordance mà không có cơ chế tương thích.
+- Removing or changing the meaning of a relation that clients rely on.
+- Changing public data structures in a way that breaks clients.
+- Changing access policies such that clients can no longer reach a resource.
+- Changing media types or affordance structures without a compatibility mechanism.
 
-Vì vậy, resource boundary cần được xem như một phần của thiết kế hợp đồng API. URI, relation, media type, dữ liệu biểu diễn và quy tắc quyền cần được tài liệu hóa và kiểm thử.
+Therefore, treat resource boundaries as part of API contract design. Document and test URIs, relations, media types, representation data, and permission rules.
 
-## 11. Kiểm thử ranh giới tài nguyên
+## 11. Testing Resource Boundaries
 
-Kiểm thử nên xác nhận API công bố đúng các ranh giới đã thiết kế. Với MockMvc, có thể kiểm tra liên kết từ đơn hàng tới tập hợp mặt hàng:
+Tests should confirm that the API exposes the designed boundaries accurately. With MockMvc, you can test the link from an order to its item collection:
 
 ```java
 mockMvc.perform(
@@ -420,30 +420,30 @@ mockMvc.perform(
     ).exists());
 ```
 
-Ngoài sự tồn tại của link, cần kiểm tra:
+Beyond link existence, verify:
 
-- Tài nguyên con chỉ xuất hiện trong ngữ cảnh phù hợp.
-- Tài nguyên có vòng đời độc lập có URI riêng và relation từ tài nguyên liên quan.
-- Dữ liệu nhúng không chứa trường nội bộ hoặc thông tin nhạy cảm.
-- Link hành động chỉ xuất hiện khi trạng thái và quyền cho phép công bố hành động.
-- Endpoint đích vẫn từ chối truy cập trái phép dù người gọi tự tạo URI.
-- Collection endpoint giữ các bộ lọc, sắp xếp và phân trang trong các link điều hướng.
-- Các relation mở rộng được duy trì đúng ý nghĩa qua các phiên bản API.
+- Child resources appear only within the proper context.
+- Resources with independent lifecycles have their own URIs and relations from related resources.
+- Embedded data contains no internal fields or sensitive information.
+- Action links appear only when state and permissions allow advertising the action.
+- Target endpoints still deny unauthorized access even when callers construct URIs manually.
+- Collection endpoints preserve filters, sorting, and pagination in navigation links.
+- Extension relations keep consistent semantics across API versions.
 
-Nên kiểm thử cả phản hồi thành công lẫn trường hợp truy cập sai phạm vi. Điều đó xác nhận ranh giới tài nguyên tồn tại trong hành vi thực tế của API, không chỉ trong sơ đồ hoặc tên controller.
+Test both success responses and out-of-scope access attempts. That confirms resource boundaries exist in actual API behavior, not merely in diagrams or controller names.
 
-## 12. Checklist thiết kế Resource boundary
+## 12. Resource Boundary Design Checklist
 
-Trước khi triển khai một tài nguyên mới, hãy rà soát:
+Before implementing a new resource, review:
 
-- Tài nguyên có danh tính và URI ổn định chưa?
-- Nó có vòng đời hoặc quy tắc nghiệp vụ độc lập không?
-- Nó thuộc aggregate hoặc bounded context nào?
-- Máy khách có cần truy cập nó độc lập, phân trang hoặc lọc không?
-- Dữ liệu nào nên nhúng, dữ liệu nào nên công bố qua link?
-- Relation nào mô tả đúng liên kết từ tài nguyên hiện tại?
-- Người dùng nào được xem và thực hiện thao tác trên tài nguyên?
-- Endpoint có kiểm tra quyền ở cấp đối tượng và điều kiện nghiệp vụ không?
-- Hợp đồng URI, relation và representation có thể tiến hóa mà không phá vỡ máy khách không?
+- Does the resource have a stable identity and URI?
+- Does it have an independent lifecycle or business rules?
+- Which aggregate or bounded context does it belong to?
+- Do clients need to access it independently, paginate it, or filter it?
+- Which data should be embedded, and which should be exposed via links?
+- Which relation accurately describes the link from the current resource?
+- Which users may view and perform actions on the resource?
+- Do endpoints enforce object-level authorization and business preconditions?
+- Can the URI, relation, and representation contracts evolve without breaking clients?
 
-Resource boundary tốt giúp API công bố đúng khái niệm nghiệp vụ, dữ liệu và khả năng điều hướng mà máy khách cần. Spring HATEOAS hỗ trợ thể hiện ranh giới đó qua representation model, assembler và link relation. Khi ranh giới API được thiết kế rõ, máy khách có thể khám phá tài nguyên liên quan theo hợp đồng, còn ứng dụng vẫn giữ quyền kiểm soát cấu trúc domain, dữ liệu lưu trữ và chính sách truy cập nội bộ.
+Well-defined resource boundaries help an API expose the exact business concepts, data, and navigation capabilities clients need. Spring HATEOAS supports expressing those boundaries through representation models, assemblers, and link relations. When API boundaries are designed clearly, clients can discover related resources by contract while the application retains full control over its domain structure, storage model, and internal access policies.

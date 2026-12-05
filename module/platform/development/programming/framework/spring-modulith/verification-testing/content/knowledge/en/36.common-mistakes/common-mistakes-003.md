@@ -1,64 +1,64 @@
-# Bootstrap toàn ứng dụng cho mọi scenario
+# Bootstrapping the Entire Application for Every Scenario
 
-Một nhóm phát triển có ba module `orders`, `payments` và `inventory`. Để kiểm một nhánh nhỏ “đơn chưa thanh toán thì không được xác nhận”, developer viết `@SpringBootTest`, khởi tạo toàn bộ ứng dụng, cấu hình database, Kafka và hàng loạt mock cho các tích hợp không liên quan. Test cuối cùng chỉ assert một `IllegalStateException`. Khi broker hoặc bean trong `inventory` lỗi, bài test `orders` cũng đỏ dù logic của scenario không thay đổi.
+A development team has three modules: `orders`, `payments`, and `inventory`. To test a small branch—“an unpaid order must not be confirmed”—a developer writes `@SpringBootTest`, starts the entire application, configures a database, Kafka, and a slew of mocks for unrelated integrations. In the end, the test merely asserts an `IllegalStateException`. Whenever the broker or a bean in `inventory` breaks, the `orders` test also turns red even though the scenario's logic has not changed.
 
-Sai lầm **“Bootstrap toàn ứng dụng cho mọi scenario”** không nằm ở việc `@SpringBootTest` sai: full application integration test là công cụ đúng **khi câu hỏi cần toàn ứng dụng**. Sai ở việc **không chọn phạm vi bootstrap theo điều cần chứng minh**, làm chi phí, nguyên nhân failure và tốc độ phản hồi mất cân đối. Spring Modulith cung cấp `@ApplicationModuleTest` với nhiều bootstrap mode để kiểm bean ở **một phạm vi module**, thay vì luôn kéo mọi thứ vào Spring context.
+The mistake of **“Bootstrapping the entire application for every scenario”** does not mean `@SpringBootTest` is wrong: a full application integration test is the right tool **when the question requires the whole application**. The mistake lies in **not choosing the bootstrap scope according to what needs to be proven**, making cost, failure causes, and feedback speed disproportionate. Spring Modulith provides `@ApplicationModuleTest` with multiple bootstrap modes to test beans within **a module scope**, instead of always pulling everything into the Spring context.
 
-Bài thuộc chương **Lỗi thường gặp** của học phần `SPRING_MODULITH_VERIFICATION_TESTING`. Học phần rèn kiểm chứng ranh giới kiến trúc bằng `ApplicationModules` và dependency rules, thực hành `@ApplicationModuleTest`, kiểm thử event, database và tích hợp, kết hợp quality gate trong CI để ngăn phụ thuộc sai và hồi quy. Bài tập trung vào **chọn đúng context cho từng scenario**, trình bày ví dụ lỗi → sửa → test chứng minh, không lặp các khái niệm nhập môn.
+This lesson belongs to the **Common Mistakes** chapter of the `SPRING_MODULITH_VERIFICATION_TESTING` module. The module trains architectural boundary verification with `ApplicationModules` and dependency rules, `@ApplicationModuleTest` practice, event/database/integration testing, combined with CI quality gates to prevent invalid dependencies and regressions. This lesson focuses on **choosing the right context for each scenario**, presenting error → fix → proof test examples without repeating introductory concepts.
 
-## 1. Nhận diện “full bootstrap” bị lạm dụng
+## 1. Recognizing Overused “Full Bootstrap”
 
-Một lớp test có `@SpringBootTest` sẽ sử dụng cơ chế Spring Boot để dựng application context theo cấu hình test; thông thường có thể đưa nhiều bean của toàn ứng dụng vào phạm vi kiểm. Nó **không mặc định khởi chạy Kafka/PostgreSQL thật**: việc kết nối hay bootstrap hạ tầng còn phụ thuộc auto-configuration, profiles, Testcontainers, bean và test setup.
+A test class annotated with `@SpringBootTest` uses Spring Boot's mechanism to build an application context according to test configuration; typically, it can bring many beans from the entire application into test scope. It **does not start a real Kafka/PostgreSQL by default**: infrastructure connections or bootstrapping depend on auto-configuration, profiles, Testcontainers, beans, and test setup.
 
-Các dấu hiệu **dùng phạm vi quá rộng**:
+Signs of **using an overly broad scope**:
 
-| Triệu chứng | Câu hỏi phải đặt |
+| Symptom | Question to ask |
 | --- | --- |
-| Test `orders` fail vì bean `inventory` không khởi tạo được | Scenario có thật sự sử dụng `inventory` không? |
-| Để test một nhánh `if` phải cấu hình broker và credentials | Có thể kiểm bằng constructor + mock đơn giản không? |
-| Hàng chục `@MockitoBean`/`@MockBean` để làm context khởi động | Có nên bootstrap riêng module, fake tại boundary không? |
-| Test kéo nhiều module transitively dù chỉ kiểm một module | Bootstrap mode có đang rộng hơn nhu cầu? |
-| Thay profile/env làm test đỏ vì hạ tầng ngoài | Scenario đang kiểm logic hay cấu hình full runtime? |
-| Khởi chạy lớp test rất chậm, nhiều cache miss | Có tạo quá nhiều context configuration riêng không? |
-| Toàn bộ suite dùng `@DirtiesContext` để hết lỗi chia sẻ state | Có thể reset fixture thay vì dựng context mới không? |
+| An `orders` test fails because an `inventory` bean fails to initialize | Does the scenario actually use `inventory`? |
+| Testing an `if` branch requires configuring a broker and credentials | Can this be tested with a constructor + simple mocks? |
+| Dozens of `@MockitoBean`/`@MockBean` declarations just to get the context to start | Should only the module be bootstrapped, with fakes at the boundary? |
+| Test pulls many modules transitively despite testing a single module | Is the bootstrap mode broader than needed? |
+| Changing profile/env turns the test red due to external infrastructure | Is the scenario testing logic or full runtime configuration? |
+| Test class startup is very slow with many cache misses | Are too many distinct context configurations being created? |
+| The entire suite uses `@DirtiesContext` to eliminate shared-state errors | Can fixtures be reset instead of rebuilding the context? |
 
-### Đừng đoán chi phí từ tên annotation
+### Do Not Guess Cost from Annotation Names
 
-Spring Test **cache application context** giữa các test có cấu hình tương thích. Do đó không đúng nếu nói “mỗi method `@SpringBootTest` luôn khởi động toàn app từ đầu”. Chi phí thực phụ thuộc **số context khác nhau**, cách dùng `@DirtiesContext`, profiles, imports, bean overrides và auto-configuration.
+Spring Test **caches application contexts** across tests with compatible configurations. Therefore, it is inaccurate to claim “every `@SpringBootTest` method always boots the whole app from scratch.” Actual cost depends on **the number of distinct contexts**, `@DirtiesContext` usage, profiles, imports, bean overrides, and auto-configuration.
 
-Tuy nhiên, ngay cả khi cache reuse tốt, **phạm vi đầy đủ vẫn đưa những điều không liên quan vào đường khởi tạo và failure surface của test**. Một bean thiếu property ở module khác có thể làm cả context không khởi động, khiến một assertion nghiệp vụ đơn giản chưa kịp chạy.
+Nevertheless, even with good cache reuse, **full scope still brings unrelated elements into the initialization path and failure surface of the test**. A bean missing a property in another module can prevent the entire context from starting, keeping a simple business assertion from ever running.
 
-## 2. Chọn test theo scenario, không theo thói quen
+## 2. Choose Tests by Scenario, Not by Habit
 
-Trước khi viết test, phát biểu **một câu hỏi kiểm chứng** rồi chọn context nhỏ nhất đủ để trả lời:
+Before writing a test, state **one verification question**, then pick the smallest context sufficient to answer it:
 
-| Scenario cụ thể | Test ưu tiên | Cần Spring context? | Điều kết luận được |
+| Concrete scenario | Preferred test | Spring context needed? | What can be concluded |
 | --- | --- | --- | --- |
-| Nếu payment chưa settled thì `confirm` phải từ chối | JUnit + Mockito | Không | Nhánh business logic đúng |
-| Spring có wiring đúng service, fake boundary và phát application event? | `@ApplicationModuleTest` `STANDALONE` | Có, module-scoped | Nội bộ module và Spring event infrastructure |
-| `orders` thật sự gọi API `payments` được bootstrap cùng context? | `@ApplicationModuleTest` `DIRECT_DEPENDENCIES` | Có, rộng theo dependency trực tiếp | Collaboration giữa module liên quan, với bean thật |
-| Một use case đi qua chuỗi module phụ thuộc bắc cầu | `@ApplicationModuleTest` `ALL_DEPENDENCIES`, khi có lý do | Có, thêm phụ thuộc bắc cầu | Một đoạn dependency graph, không nhất thiết toàn app |
-| Order state được commit/rollback bởi JDBC/JPA adapter | Module/integration test với DB thật | Có | Tính nhất quán theo transaction được kiểm |
-| Producer external event thật tới Kafka với đúng payload | Broker integration test | Có, adapter/broker phù hợp | Routing/serialization/delivery quan sát được |
-| Toàn ứng dụng có thể khởi động và phối hợp nhiều module? | `@SpringBootTest` phù hợp | Có, rộng | Full-context startup/integration theo setup |
-| Có dependency cycle, import trái module API? | `ApplicationModules.verify()` | Không cần full Spring context | Ranh giới kiến trúc tĩnh theo quy tắc được hỗ trợ |
+| If payment is not settled, `confirm` must reject | JUnit + Mockito | No | Branch business logic is correct |
+| Does Spring wire the service, fake boundaries, and publish an application event? | `@ApplicationModuleTest` `STANDALONE` | Yes, module-scoped | Module internals and Spring event infrastructure |
+| Does `orders` actually call the `payments` API bootstrapped in the same context? | `@ApplicationModuleTest` `DIRECT_DEPENDENCIES` | Yes, expanded to direct dependencies | Collaboration across related modules with real beans |
+| A use case traverses a transitive module dependency chain | `@ApplicationModuleTest` `ALL_DEPENDENCIES`, when justified | Yes, including transitive dependencies | A slice of the dependency graph, not necessarily the entire app |
+| Is order state committed/rolled back by the JDBC/JPA adapter? | Module/integration test with a real DB | Yes | Transaction consistency verified |
+| Does the producer send a real external event to Kafka with the right payload? | Broker integration test | Yes, appropriate adapter/broker | Routing/serialization/delivery observed |
+| Can the whole application start up and coordinate multiple modules? | Appropriate `@SpringBootTest` | Yes, broad | Full-context startup/integration per setup |
+| Are there dependency cycles or imports violating module APIs? | `ApplicationModules.verify()` | No full Spring context needed | Static architectural boundaries under supported rules |
 
-**Không phải càng nhiều bean thật càng tốt trong mọi bài test.** Một full-context test có thể mạnh ở kiểm tích hợp nhưng yếu về **độ chính xác chẩn đoán** cho một nhánh nghiệp vụ nhỏ; một unit test rất nhanh nhưng không phát hiện wiring Spring. Sử dụng cả hai khi mỗi bên có trách nhiệm khác nhau.
+**More real beans is not automatically better in every test.** A full-context test can be strong at checking integration yet weak in **diagnostic precision** for a small business branch; a unit test is very fast yet does not catch Spring wiring. Use both when each has a distinct responsibility.
 
 ```mermaid
 flowchart TD
-    Q{"Scenario cần chứng minh gì?"}
-    Q -->|"Logic 1 class"| U["JUnit + Mockito<br/>không bootstrap Spring"]
-    Q -->|"Bean và event trong orders"| S["Module test<br/>STANDALONE"]
-    Q -->|"orders + payments API thật"| D["Module test<br/>DIRECT_DEPENDENCIES"]
-    Q -->|"chuỗi dependency thật"| A["Module test<br/>ALL_DEPENDENCIES"]
-    Q -->|"DB/broker/whole-app"| I["Integration test<br/>scope theo hạ tầng"]
+    Q{"What must the scenario prove?"}
+    Q -->|"Logic in 1 class"| U["JUnit + Mockito<br/>no Spring bootstrap"]
+    Q -->|"Beans and events in orders"| S["Module test<br/>STANDALONE"]
+    Q -->|"orders + real payments API"| D["Module test<br/>DIRECT_DEPENDENCIES"]
+    Q -->|"real dependency chain"| A["Module test<br/>ALL_DEPENDENCIES"]
+    Q -->|"DB/broker/whole-app"| I["Integration test<br/>infrastructure-scoped"]
     Q -->|"dependency rules"| V["ApplicationModules.verify()"]
 ```
 
-## 3. Ví dụ xuyên suốt: xác nhận đơn qua API thanh toán
+## 3. Running Example: Confirming an Order via the Payments API
 
-Giả sử module `orders` chỉ cần biết đơn đã thanh toán hay chưa từ API công khai của `payments`. Không được truy cập `payments.internal.PaymentLedger` chỉ để dễ viết test.
+Suppose the `orders` module only needs to know whether an order has been paid via the public API of `payments`. It must not access `payments.internal.PaymentLedger` just to make writing tests easier.
 
 ```text
 com.example.shop
@@ -74,7 +74,7 @@ com.example.shop
         └── PaymentApplicationService.java
 ```
 
-Contract giữa hai module:
+Contract between the two modules:
 
 ```java
 // payments/PaymentApi.java
@@ -87,7 +87,7 @@ public interface PaymentApi {
 }
 ```
 
-Event thuộc API của `orders`:
+Event belonging to the `orders` API:
 
 ```java
 // orders/OrderConfirmed.java
@@ -99,7 +99,7 @@ import java.util.UUID;
 public record OrderConfirmed(UUID orderId, Instant occurredAt) {}
 ```
 
-Port nội bộ của `orders`:
+Internal port of `orders`:
 
 ```java
 // orders/internal/OrderStore.java
@@ -108,12 +108,12 @@ package com.example.shop.orders.internal;
 import java.util.UUID;
 
 interface OrderStore {
-    /** Chỉ true khi DRAFT -> CONFIRMED thành công. */
+    /** True only when DRAFT -> CONFIRMED succeeds. */
     boolean confirmIfDraft(UUID orderId);
 }
 ```
 
-Service nghiệp vụ:
+Business service:
 
 ```java
 // orders/internal/OrderConfirmationService.java
@@ -159,29 +159,29 @@ class OrderConfirmationService {
 }
 ```
 
-**Thiết kế có chủ đích:**
+**Intentional design:**
 
-- `orders` chỉ import `payments.PaymentApi`, không chạm implementation của module `payments`.
-- Service phụ thuộc các port đơn giản, cho phép unit test không cần Spring context.
-- `OrderConfirmed` là **Spring application event**, không tự là integration event đã gửi ra broker.
-- Ví dụ chưa thêm transaction manager; phần kiểm database/commit được đặt ở mục 7. Không dùng fake `OrderStore` để tuyên bố dữ liệu production đã commit.
+- `orders` imports only `payments.PaymentApi`, never touching the `payments` module's implementation.
+- The service depends on simple ports, allowing unit tests without a Spring context.
+- `OrderConfirmed` is a **Spring application event**, not automatically an integration event sent to a broker.
+- The example does not yet add a transaction manager; database/commit verification is covered in Section 7. Do not use a fake `OrderStore` to claim production data was committed.
 
-Một implementation `PaymentApi` thật cần tồn tại trong module `payments` khi chạy ứng dụng. Trong `STANDALONE` module test, implementation ngoài `orders` không được yêu cầu vì test có thể cung cấp một **stub tại module boundary**.
+A real `PaymentApi` implementation must exist in the `payments` module when running the application. In a `STANDALONE` module test, an implementation outside `orders` is not required because the test can supply a **stub at the module boundary**.
 
-## 4. Anti-pattern: dùng `@SpringBootTest` cho một nhánh thuần logic
+## 4. Anti-Pattern: Using `@SpringBootTest` for a Pure Logic Branch
 
-Phản ví dụ:
+Anti-pattern:
 
 ```java
-// PHẢN VÍ DỤ: quá rộng cho mục tiêu "payment chưa settled".
+// ANTI-PATTERN: too broad for the goal "payment is not settled".
 @SpringBootTest
 class OrderConfirmationTooBroadTests {
 
     @Autowired OrderConfirmationService service;
 
-    // Trong dự án thực có thể phải override cả Kafka,
+    // In a real project you might have to override Kafka,
     // datasource, inventory adapters, scheduler, ...
-    // Chỉ để cuối cùng kiểm một exception.
+    // Only to end up checking a single exception.
 
     @Test
     void unpaidOrderIsRejected() {
@@ -192,9 +192,9 @@ class OrderConfirmationTooBroadTests {
 }
 ```
 
-Test trên còn thiếu **fixture kiểm payment state**. Nếu `PaymentApi` production trả giá trị không xác định trong test, assertion có thể xanh do một lỗi khác xảy ra trước khi kiểm payment, hoặc fail do hạ tầng không liên quan. Việc bootstrap toàn ứng dụng không tự sửa được **độ chính xác của assertion**.
+The test above also lacks a **fixture controlling payment state**. If the production `PaymentApi` returns an indeterminate value in the test, the assertion could pass due to another error occurring before checking payment, or fail due to unrelated infrastructure. Bootstrapping the entire application does not fix **assertion precision**.
 
-### Cách sửa nhỏ nhất: unit test không Spring
+### Smallest Fix: Unit Test Without Spring
 
 ```java
 // orders/internal/OrderConfirmationUnitTests.java
@@ -239,15 +239,15 @@ class OrderConfirmationUnitTests {
 }
 ```
 
-Test này **không bootstrap Spring**, không cần DB/Kafka, và chốt chính xác branch: payment chưa settled nên **không đụng store hoặc publish event**.
+This test **does not bootstrap Spring**, needs no DB/Kafka, and pins down the exact branch: because payment is not settled, **the store is untouched and no event is published**.
 
-**Phạm vi kết luận:** business logic trong class này đúng cho nhánh đã kiểm. Nó không kiểm Spring component scan, module collaboration, transaction và broker. Thêm các test ấy ở đúng lớp cần thiết, thay vì biến unit test thành full integration test.
+**Scope of conclusion:** the business logic in this class is correct for the tested branch. It does not check Spring component scanning, module collaboration, transactions, or brokers. Add those tests at the right layers instead of turning unit tests into full integration tests.
 
-## 5. Cách sửa cho scenario module: `STANDALONE` với fake đúng boundary
+## 5. Fix for a Module Scenario: `STANDALONE` with Fakes at the Right Boundary
 
-Nếu mục tiêu là “module `orders` bootstrap được, service được Spring inject đúng, khi đã thanh toán thì phát application event”, `@ApplicationModuleTest` phạm vi `STANDALONE` là lựa chọn có chủ đích.
+If the goal is “the `orders` module bootstraps, the service is injected by Spring, and once paid it publishes an application event,” `@ApplicationModuleTest` with `STANDALONE` scope is the intentional choice.
 
-Ví dụ JUnit dùng **bean thật `OrderConfirmationService`**, fake `OrderStore` và stub `PaymentApi` tại boundary bên ngoài:
+JUnit example using the **real `OrderConfirmationService` bean**, a fake `OrderStore`, and a stub `PaymentApi` at the external boundary:
 
 ```java
 // orders/internal/OrderConfirmationModuleTests.java
@@ -355,38 +355,38 @@ class OrderConfirmationModuleTests {
 }
 ```
 
-**Những gì test này thực sự kiểm:**
+**What this test actually verifies:**
 
-1. `@ApplicationModuleTest` bootstrap Spring context của module `orders` theo phạm vi mặc định `STANDALONE` trong các phiên bản hỗ trợ.
-2. Spring tạo/inject `OrderConfirmationService` thật và `ApplicationEventPublisher` thật.
-3. Hai test doubles có chủ đích thay `OrderStore` infrastructure và `PaymentApi` thuộc module khác.
-4. `PublishedEvents` xác nhận **Spring application event trong JVM**, không chứng minh broker đã nhận.
+1. `@ApplicationModuleTest` bootstraps the Spring context of the `orders` module under the default `STANDALONE` scope in supported versions.
+2. Spring creates/injects the real `OrderConfirmationService` and the real `ApplicationEventPublisher`.
+3. Two intentional test doubles stand in for `OrderStore` infrastructure and the cross-module `PaymentApi`.
+4. `PublishedEvents` confirms the **Spring application event inside the JVM**, without proving broker delivery.
 
-**Điều kiện chạy thực tế:** cần application root `ShopApplication`, dependency Spring Modulith Test, JUnit Jupiter, AssertJ và Spring Boot Test. Nếu project có implementation `OrderStore`/bean configuration khác làm context cố khởi tạo datasource, thêm profile/test configuration đúng phạm vi hoặc chuyển sang DB integration test; fake `@Bean` không tự ngăn mọi bean production khác được tạo.
+**Practical execution conditions:** requires the `ShopApplication` root, Spring Modulith Test, JUnit Jupiter, AssertJ, and Spring Boot Test dependencies. If the project has another `OrderStore` implementation/bean configuration that causes the context to attempt initializing a datasource, add an appropriately scoped profile/test configuration or switch to a DB integration test; a fake `@Bean` does not automatically prevent other production beans from being created.
 
-Vì `FakeOrders` và `StubPayments` là mutable beans trong **test context được cache**, ví dụ sử dụng **UUID riêng cho mỗi test**, tránh giao thoa ở trường hợp chạy tuần tự. Khi test chạy song song, cần thêm isolation/reset theo test ID hoặc cấu hình tránh chia sẻ mutable fixture giữa các test chạy đồng thời. Không dùng `@DirtiesContext` hàng loạt chỉ để thay việc quản lý state của fake.
+Because `FakeOrders` and `StubPayments` are mutable beans in a **cached test context**, the example uses a **fresh UUID per test**, avoiding interference during sequential runs. When tests run in parallel, add per-test-ID isolation/reset or configure tests to avoid sharing mutable fixtures across concurrent runs. Do not sprinkle `@DirtiesContext` everywhere merely to avoid managing fake state.
 
-### Khi nào đây chưa phải module test đủ mạnh?
+### When Is This Not Yet a Strong Enough Module Test?
 
-Nếu mục tiêu là kiểm tương tác giữa `OrderPolicy` và `OrderStoreJDBC`, một fake store không còn phù hợp. Phải dùng adapter/persistence thật trong phạm vi phù hợp và một database test. **Không đánh đồng “có Spring context” với “đã dùng collaborator production”.**
+If the goal is checking interaction between `OrderPolicy` and `OrderStoreJDBC`, a fake store is no longer suitable. You must use the real adapter/persistence in an appropriate scope and a test database. **Do not equate “has a Spring context” with “used production collaborators.”**
 
-## 6. Mở rộng có kiểm soát: `DIRECT_DEPENDENCIES` và `ALL_DEPENDENCIES`
+## 6. Controlled Expansion: `DIRECT_DEPENDENCIES` and `ALL_DEPENDENCIES`
 
-Khi scenario đổi từ “`orders` làm gì nếu `PaymentApi` trả true?” sang “`orders` và implementation thật trong `payments` phối hợp ra sao?”, bạn có lý do **mở rộng đúng dependency cần kiểm**, thay vì dùng full application context theo phản xạ.
+When the scenario changes from “what does `orders` do if `PaymentApi` returns true?” to “how do `orders` and the real implementation in `payments` coordinate?”, you have a valid reason to **expand to the exact dependency needed**, rather than reflexively using a full application context.
 
-Spring Modulith có các bootstrap mode trong `@ApplicationModuleTest`:
+Spring Modulith provides bootstrap modes on `@ApplicationModuleTest`:
 
-| Mode | Scope mong muốn | Câu hỏi phù hợp |
+| Mode | Intended scope | Appropriate question |
 | --- | --- | --- |
-| `STANDALONE` | Module đang kiểm, các application module khác không được tự thêm vào chỉ vì chúng là dependencies | Bean nội bộ + fake/mock boundary có hoạt động? |
-| `DIRECT_DEPENDENCIES` | Module đang kiểm và application modules mà nó **phụ thuộc trực tiếp** | API `orders → payments` có kết nối với implementation thật? |
-| `ALL_DEPENDENCIES` | Module đang kiểm và **các phụ thuộc bắc cầu** theo module graph | Use case đi qua chuỗi module có hoạt động trong context có scope phù hợp? |
+| `STANDALONE` | The module under test; other application modules are not automatically added simply because they are dependencies | Do internal beans + fake/mock boundaries work? |
+| `DIRECT_DEPENDENCIES` | The module under test and the application modules it **directly depends on** | Does the `orders → payments` API connect to the real implementation? |
+| `ALL_DEPENDENCIES` | The module under test and **its transitive dependencies** in the module graph | Does a use case spanning a module chain work in a suitably scoped context? |
 
-**`ALL_DEPENDENCIES` không có nghĩa mặc định là tất cả module của toàn ứng dụng.** Những module độc lập hoặc không thuộc dependency graph của module đang kiểm có thể vẫn nằm ngoài context. Ngược lại, các auto-configuration bean và `@Import` có thể ảnh hưởng phạm vi context; cần đọc bootstrap logs khi xác minh.
+**`ALL_DEPENDENCIES` does not mean every module in the entire application by default.** Independent modules or modules outside the tested module's dependency graph may still remain outside the context. Conversely, auto-configuration beans and `@Import` can influence context scope; inspect bootstrap logs when verifying.
 
-### Ví dụ mở rộng đúng một bước
+### Example: Expanding by Exactly One Step
 
-Nếu module `payments` có bean `PaymentApplicationService implements PaymentApi` và hạ tầng của nó được chuẩn bị cho test:
+If the `payments` module has a `PaymentApplicationService implements PaymentApi` bean and its infrastructure is prepared for tests:
 
 ```java
 // orders/internal/OrdersWithPaymentDependencyTests.java
@@ -416,135 +416,135 @@ class OrdersWithPaymentDependencyTests {
 }
 ```
 
-**Snippet này là ví dụ cấu trúc test**, không tự đủ dependencies để chạy: cần implementation `PaymentApi` thật trong `payments`, `OrderStore` adapter hoặc test bean và `Clock`; nếu implementation payment truy cập DB thì cần test datasource/schema hoặc port thay thế có chủ đích. Đặc biệt, assertion `isNotNull()` chỉ chứng minh bean wiring, **chưa chứng minh một business path đã chạy**. Để kiểm collaboration thực, phải đưa một payment test fixture ở trạng thái settled, gọi `orders.confirm(orderId)` rồi assert state/event tương ứng.
+**This snippet is a test-structure example**, not self-contained to run: it requires a real `PaymentApi` implementation in `payments`, an `OrderStore` adapter or test bean, and `Clock`; if the payment implementation hits a DB, it requires a test datasource/schema or an intentional replacement port. Notably, `isNotNull()` only proves bean wiring, **not that a business path ran**. To test real collaboration, seed a payment test fixture in the settled state, call `orders.confirm(orderId)`, and assert the resulting state/event.
 
-**Không dùng lại `StubPayments` của mục 5 trong bài test tuyên bố kiểm “real direct dependency”**: làm vậy vẫn chỉ kiểm stub, dù mode đã chuyển sang `DIRECT_DEPENDENCIES`. Đọc danh sách bean thực và nguồn bean để bảo đảm test đang gọi implementation mong muốn.
+**Do not reuse `StubPayments` from Section 5 in a test claiming to check a “real direct dependency”**: doing so still tests only a stub, even though the mode changed to `DIRECT_DEPENDENCIES`. Inspect the actual bean list and bean origin to verify the test invokes the intended implementation.
 
-### Khi nào dùng `ALL_DEPENDENCIES`?
+### When to Use `ALL_DEPENDENCIES`?
 
-Ví dụ `orders → payments → ledger`, và câu hỏi test yêu cầu cả cách `payments` dùng ledger để xác nhận trạng thái thanh toán. Khi ấy `ALL_DEPENDENCIES` có thể là lựa chọn hợp lý nếu mọi dependency được nhận diện và test infrastructure sẵn sàng:
+For example `orders → payments → ledger`, where the test question also requires how `payments` uses `ledger` to verify payment status. In that case `ALL_DEPENDENCIES` can be a reasonable choice if every dependency is recognized and test infrastructure is ready:
 
 ```java
 @ApplicationModuleTest(
         mode = BootstrapMode.ALL_DEPENDENCIES
 )
 class OrdersWithTransitiveDependenciesTests {
-    // Test thực tế phải thiết lập fixture cho orders,
-    // payments và các transitive modules có tham gia.
+    // A real test must set up fixtures for orders,
+    // payments, and the participating transitive modules.
 }
 ```
 
-**Không mở mode rộng chỉ để giải quyết `NoSuchBeanDefinitionException` mà chưa hiểu nguyên nhân.** Nếu cần test độc lập, thay API module ngoài bằng stub; nếu cần kiểm phối hợp thật, mở đúng dependency và cấp fixture phù hợp. Mở rộng mà không xác định câu hỏi kiểm chứng chỉ thay một lỗi wiring rõ ràng bằng một test chậm khó debug hơn.
+**Do not widen the mode merely to resolve `NoSuchBeanDefinitionException` without understanding the cause.** If you need isolated testing, replace external module APIs with stubs; if you need to test real coordination, open the right dependency and provide matching fixtures. Widening scope without defining the verification question only trades a clear wiring error for a slower, harder-to-debug test.
 
-### Mode không hợp thức hóa vi phạm kiến trúc
+### Modes Do Not Legitimize Architectural Violations
 
-Nếu `orders` import `payments.internal.PaymentLedger`, thay `STANDALONE` bằng `ALL_DEPENDENCIES` không tự biến import đó thành API hợp lệ. Kiểm **dependency cycle, API exposure và `allowedDependencies`** bằng `ApplicationModules.verify()`; module test chỉ kiểm hành vi bootstrap/collaboration trong phạm vi được chọn.
+If `orders` imports `payments.internal.PaymentLedger`, replacing `STANDALONE` with `ALL_DEPENDENCIES` does not turn that import into a valid API. Check **dependency cycles, API exposure, and `allowedDependencies`** with `ApplicationModules.verify()`; module tests only verify bootstrap/collaboration behavior within the chosen scope.
 
-## 7. Những scenario thật sự cần database, broker hoặc full context
+## 7. Scenarios That Truly Need a Database, Broker, or Full Context
 
-Thu hẹp bootstrap không có nghĩa **không bao giờ dùng integration test**. Có những câu hỏi mà test với fake **không thể trả lời**:
+Narrowing bootstrap scope does not mean **never using integration tests**. There are questions that tests with fakes **cannot answer**:
 
-| Scenario | Vì sao module test với fake chưa đủ? | Bằng chứng cần bổ sung |
+| Scenario | Why is a fake-based module test insufficient? | Additional evidence required |
 | --- | --- | --- |
-| Repository JDBC update trạng thái đúng và commit | `FakeOrders` chỉ sửa `Set` trong memory | DB integration với SQL/schema/transaction thật |
-| Transaction rollback sau lỗi ở bước thứ hai | Mock không tái hiện DB commit/rollback | Kiểm DB state từ transaction/connection mới |
-| `@TransactionalEventListener(AFTER_COMMIT)` chạy đúng lúc | `PublishedEvents` có thể thấy event trước commit | Commit/rollback integration test |
-| Spring Modulith externalize `OrderConfirmed` ra Kafka | Event JVM không đồng nghĩa broker record | Kafka adapter + broker test |
-| Một API Gateway route qua nhiều module và security config | `STANDALONE` không chứa toàn tuyến runtime | `@SpringBootTest` hoặc integration scope rộng phù hợp |
-| Application start-up smoke test toàn bộ bean topology | Module-scoped test không yêu cầu mọi bean toàn app lên | Full-context smoke test |
+| JDBC repository updates state properly and commits | `FakeOrders` only mutates an in-memory `Set` | DB integration with real SQL/schema/transactions |
+| Transaction rolls back after an error in the second step | Mocks do not reproduce DB commit/rollback | Inspect DB state from a new transaction/connection |
+| `@TransactionalEventListener(AFTER_COMMIT)` runs at the right moment | `PublishedEvents` can observe events before commit | Commit/rollback integration test |
+| Spring Modulith externalizes `OrderConfirmed` to Kafka | In-JVM event does not equal a broker record | Kafka adapter + broker test |
+| An API Gateway routes across multiple modules and security config | `STANDALONE` lacks the full runtime route | `@SpringBootTest` or appropriately wide integration scope |
+| Application startup smoke test for the whole bean topology | Module-scoped tests do not start all app beans | Full-context smoke test |
 
-### Một chi tiết giao dịch dễ làm test xanh giả
+### A Transaction Detail That Easily Creates False Greens
 
-Khi production service `OrderConfirmationService.confirm(...)` được đặt `@Transactional` với persistence adapter thực, một bài test có `@Transactional` ở lớp test **thường rollback mặc định**. `service.confirm(...)` trả về **chưa chắc nghĩa là database đã commit**, vì nó có thể đang tham gia transaction do Spring Test mở.
+When the production service `OrderConfirmationService.confirm(...)` has `@Transactional` with a real persistence adapter, a test annotated with `@Transactional` at the test-class level **usually rolls back by default**. `service.confirm(...)` returning **does not necessarily mean the database committed**, because it may be participating in the transaction opened by Spring Test.
 
 ```java
-// Mẫu phần thân test tích hợp, không phải class độc lập.
-// Giả định đã có DB thật, schema, transaction manager,
-// testOrders helper và service @Transactional.
+// Integration test body template, not a standalone class.
+// Assumes a real DB, schema, transaction manager,
+// testOrders helper, and @Transactional service.
 UUID id = testOrders.insertDraftWithSettledPayment();
 service.confirm(id);
 
-// Chỉ kết thúc khi test-managed transaction tồn tại:
+// Only end when a test-managed transaction exists:
 TestTransaction.flagForCommit();
 TestTransaction.end();
 
-// Lúc này đọc state qua transaction/connection mới:
+// Now read state via a new transaction/connection:
 assertThat(testOrders.findStatus(id)).isEqualTo("CONFIRMED");
 ```
 
-Test cần import `org.springframework.test.context.transaction.TestTransaction` và được đặt trong test có `@Transactional` do Spring Test quản lý. `testOrders` là **helper minh họa**, không phải API Spring Modulith. Nhánh rollback phải chạy riêng với `TestTransaction.flagForRollback()` và `end()`, rồi assert không có thay đổi đã commit.
+The test must import `org.springframework.test.context.transaction.TestTransaction` and live inside a test with a Spring Test-managed `@Transactional`. `testOrders` is an **illustrative helper**, not a Spring Modulith API. The rollback branch must run separately with `TestTransaction.flagForRollback()` and `end()`, then assert no changes committed.
 
-**Với kiểm Kafka/external event**, phải xem transaction-aware externalization adapter và broker thực tế. `PublishedEvents.ofType(OrderConfirmed.class)` chứng minh event được publish vào Spring context, **không chứng minh** Kafka gửi thành công, destination đúng hoặc consumer đã xử lý. Mục đích của integration test chính là kiểm thêm lớp này, không phải lý do để mọi unit test bootstrap full app.
+**For Kafka/external event tests**, check the transaction-aware externalization adapter and an actual broker. `PublishedEvents.ofType(OrderConfirmed.class)` proves the event was published into the Spring context; **it does not prove** Kafka delivered it, the destination is right, or the consumer processed it. That extra layer is precisely why integration tests exist—not a reason for every unit scenario to bootstrap the full app.
 
-### Không dùng một bài full integration thay cho toàn bộ unit/module test
+### Do Not Use One Full Integration Test to Replace All Unit/Module Tests
 
-Một end-to-end test có thể mất nhiều thời gian và fail ở nhiều điểm. Khi nó đỏ, bạn chưa biết ngay lỗi từ branch logic, Spring wiring, transaction hay broker. Giữ unit test và scoped module test nhỏ như **bộ định vị lỗi**; thêm một số integration tests có trọng tâm cho những biên hạ tầng quan trọng.
+An end-to-end test can take a long time and fail at many points. When it goes red, you do not immediately know whether the bug is in branch logic, Spring wiring, transactions, or the broker. Keep unit tests and small scoped module tests as **fault locators**; add focused integration tests for critical infrastructure boundaries.
 
-## 8. Context caching, `@DirtiesContext` và state leakage
+## 8. Context Caching, `@DirtiesContext`, and State Leakage
 
-Một lý do khiến team tin rằng “mọi scenario phải bootstrap cả app” là họ nhìn thấy những test full context chạy khá nhanh nhờ cache. Điều đó có thể đúng cho **các test dùng cùng cấu hình Spring Test**, nhưng không làm cho mỗi test tự động có scope phù hợp.
+One reason teams believe “every scenario must bootstrap the whole app” is seeing full-context tests run fairly fast thanks to caching. That can hold for **tests sharing the same Spring Test configuration**, yet it does not automatically give each test the right scope.
 
-### Hiểu chi phí thực tế
+### Understanding Actual Cost
 
-Spring TestContext **cache những application context tương thích**. Những yếu tố có thể làm cache key khác nhau hoặc gây rebuild:
+Spring TestContext **caches compatible application contexts**. Factors that alter the cache key or trigger rebuilds:
 
-- Các tổ hợp `@SpringBootTest`, `@ApplicationModuleTest` và các context configurations khác.
-- `@ActiveProfiles` và properties khác nhau.
-- `@Import`/`@TestConfiguration` và bean override/mock definitions khác nhau.
-- Một số customizers và cấu hình test infrastructure.
-- `@DirtiesContext` đánh dấu context bẩn, khiến nó bị đóng và phải dựng lại.
+- Different combinations of `@SpringBootTest`, `@ApplicationModuleTest`, and context configurations.
+- Different `@ActiveProfiles` and properties.
+- Different `@Import`/`@TestConfiguration` and bean override/mock definitions.
+- Certain customizers and test infrastructure configurations.
+- `@DirtiesContext` marking a context dirty, causing it to close and rebuild.
 
-**Không thể nói “100 method @SpringBootTest = 100 lần startup”** nếu context được cache; cũng không thể nói “@ApplicationModuleTest luôn nhanh hơn 10 lần” mà không đo profile/dự án. Mục tiêu là **giảm context không cần thiết và giữ failure scope hẹp**, không chạy theo một con số thời gian bịa ra.
+**You cannot claim “100 `@SpringBootTest` methods = 100 context startups”** if contexts are cached; nor can you claim “`@ApplicationModuleTest` is always 10x faster” without profiling your project. The goal is **reducing unnecessary contexts and keeping failure scopes narrow**, not chasing fabricated timing numbers.
 
-### Vì sao trạng thái giả lập có thể lây giữa test?
+### Why Can Simulated State Leak Between Tests?
 
-Trong test ở mục 5, `FakeOrders` và `StubPayments` là bean của cached context, có `Set` chứa dữ liệu của các test trước. Dùng ID mới cho mỗi test giúp hạn chế va chạm, nhưng test sửa dữ liệu toàn cục, sequence hoặc global flags có thể gây flaky.
+In the Section 5 test, `FakeOrders` and `StubPayments` are beans inside a cached context, holding `Set` state from previous tests. Using a fresh UUID per test limits collisions, but tests mutating global data, sequences, or global flags can become flaky.
 
-Chiến lược tốt:
+Good strategies:
 
-1. **Dùng immutable test data và fixed clock** khi phù hợp.
-2. **Reset fake/repository trước mỗi test** bằng `@BeforeEach` hoặc transaction rollback/cleanup có kiểm soát.
-3. **Dùng ID riêng theo test** để tránh collision; không phụ thuộc thứ tự chạy.
-4. Khi parallel test chạy chung cached context, chọn state isolation thích hợp hoặc hạn chế parallel cho suite có shared mutable fixture.
-5. Chỉ dùng `@DirtiesContext` khi context thực sự bị thay đổi về configuration/global state và không thể reset an toàn.
+1. **Use immutable test data and a fixed clock** when appropriate.
+2. **Reset fakes/repositories before each test** via `@BeforeEach` or controlled transaction rollback/cleanup.
+3. **Use per-test unique IDs** to avoid collisions; never depend on execution order.
+4. When parallel tests share a cached context, choose proper state isolation or restrict parallelism for suites with shared mutable fixtures.
+5. Use `@DirtiesContext` only when the context's configuration/global state is genuinely altered and cannot be safely reset.
 
-Một `@DirtiesContext` trên mọi test có thể làm mất lợi ích cache và tăng thời gian toàn suite đáng kể; nhưng **không được bỏ isolation chỉ để giữ cache**. Ưu tiên test deterministic và chủ động kiểm sự rò rỉ state.
+Putting `@DirtiesContext` on every test destroys cache benefits and increases total suite duration substantially; **yet isolation must never be sacrificed just to keep caching**. Prioritize deterministic tests and proactively check for state leakage.
 
-### Test “không ổn định” vì profile, không phải vì thiếu full bootstrap
+### Tests “Unstable” Because of Profiles, Not Because Full Bootstrap Is Missing
 
-Nếu một module test thất bại do `DataSource` không có trong `STANDALONE`, đây là tín hiệu **mismatch giữa scope và wiring**, không mặc định một lý do dùng full app. Hỏi:
+If a module test fails because `DataSource` is missing in `STANDALONE`, that signals a **mismatch between scope and wiring**, not an automatic reason to launch the full app. Ask:
 
-- Scenario có cần kiểm persistence không?
-- Có thể inject fake tại `OrderStore` để kiểm event/wiring?
-- Nếu cần persistence, đã cấp đúng test datasource/migration chưa?
-- Có auto-configuration nào khởi tạo adapter ngoài mục tiêu?
+- Does the scenario need to test persistence?
+- Can a fake be injected at `OrderStore` to test events/wiring?
+- If persistence is needed, have the right test datasource/migrations been provided?
+- Is an auto-configuration initializing an out-of-scope adapter?
 
-**Sửa wiring/fixture theo mục đích**, không thêm mock hoặc mở scope cho đến khi context xanh mà không biết đã kiểm gì.
+**Fix wiring/fixtures according to the test's purpose**, rather than piling on mocks or widening scope until the context turns green without knowing what was verified.
 
-## 9. Kiểm chứng phạm vi: positive/negative probes và quality gate
+## 9. Verifying Scope: Positive/Negative Probes and Quality Gates
 
-Khi thay `@SpringBootTest` bằng module test, cần bằng chứng rằng bộ test **vẫn bắt lỗi nó được thiết kế để bắt**.
+When replacing `@SpringBootTest` with module tests, you need evidence that the suite **still catches the defects it is designed to catch**.
 
-### Positive probes — test đúng những gì thuộc scope
+### Positive Probes — Testing Exactly What Belongs to the Scope
 
-| Thay đổi giả lập trong nhánh thử | Test kỳ vọng fail |
+| Simulated change on a test branch | Test expected to fail |
 | --- | --- |
-| Bỏ `@Service` trên `OrderConfirmationService` | Module test phải báo thiếu bean (nếu test không tự import replacement) |
-| Thay điều kiện `payments.isSettled` bằng luôn true | Unit test unpaid order phải fail |
-| Không publish `OrderConfirmed` khi xác nhận thành công | Module `PublishedEvents` assertion phải fail |
-| Đổi `orderId` trong emitted event | Module test lọc theo `orderId` phải fail |
-| Làm JDBC adapter không commit | DB integration test phải fail |
-| Làm sai broker topic/route | Broker integration test phải fail |
+| Remove `@Service` from `OrderConfirmationService` | Module test must report missing bean (unless test imports a replacement itself) |
+| Change `payments.isSettled` check to always true | Unpaid-order unit test must fail |
+| Omit publishing `OrderConfirmed` on successful confirmation | Module `PublishedEvents` assertion must fail |
+| Change `orderId` in the emitted event | Module test filtering by `orderId` must fail |
+| Prevent the JDBC adapter from committing | DB integration test must fail |
+| Misconfigure the broker topic/route | Broker integration test must fail |
 
-**Đừng thử trực tiếp trên nhánh production.** Tạo nhánh/thay đổi giả lập, chạy đúng suite, ghi nhận failure, rồi revert. Một test xanh không chứng minh mọi lỗi đều bị bắt, nhưng một negative probe đúng giúp xác minh thiết kế test có thực sự quan sát hành vi cần bảo vệ.
+**Do not test directly on production branches.** Create a branch/simulated change, run the matching suite, observe the failure, then revert. A green test does not prove every bug is caught, but a well-designed negative probe verifies whether the test actually observes the behavior it guards.
 
-### Negative probes — lỗi ở module khác có cần ảnh hưởng test này?
+### Negative Probes — Should Errors in Other Modules Affect This Test?
 
-Nếu thay một bean chỉ thuộc `inventory`, test `orders` `STANDALONE` không nên fail **chỉ vì bean inventory không khởi tạo được**, trừ khi có auto-configuration/import ngoài ý muốn. Đây là một phép kiểm về **cô lập phạm vi**, không phải khẳng định rằng module test phát hiện mọi lỗi toàn ứng dụng.
+If you break a bean belonging solely to `inventory`, an `orders` `STANDALONE` test should not fail **solely because the inventory bean failed to initialize**, unless an unintended auto-configuration or import exists. This is a check of **scope isolation**, not a claim that a module test catches every application-wide error.
 
-Ngược lại, full-context smoke test có thể **nên fail** khi `inventory` bean không khởi động; đó là nhiệm vụ của nó. Hai kết quả khác nhau đều đúng vì câu hỏi test khác nhau.
+Conversely, a full-context smoke test **should fail** when an `inventory` bean fails to start; that is its job. Both opposite results are valid because the test questions differ.
 
-### Architecture verification vẫn phải chạy riêng
+### Architecture Verification Must Still Run Separately
 
 ```java
 // src/test/java/com/example/shop/ModularityTests.java
@@ -562,131 +562,131 @@ class ModularityTests {
 }
 ```
 
-`ApplicationModules.verify()` phát hiện các vi phạm module graph/API mà nó hỗ trợ, như dependency cycles, references vào nội bộ module khác trái quy tắc và `allowedDependencies` nếu được khai báo. **Một scoped module test có thể PASS dù code vẫn import trái API**; vì vậy không dùng runtime bootstrap test để thay verification.
+`ApplicationModules.verify()` detects supported module-graph/API violations, such as dependency cycles, illegal references into another module's internals, and `allowedDependencies` when declared. **A scoped module test can PASS even when code imports outside an API**; therefore, do not use runtime bootstrap tests in place of verification.
 
-### CI: để từng loại test bảo vệ đúng việc
+### CI: Let Each Test Layer Protect Its Own Responsibility
 
 ```text
 Pull request
   |
   v
-JUnit + Mockito: nhánh nghiệp vụ
+JUnit + Mockito: business branches
   |
   v
 ApplicationModules.verify(): dependency rules
   |
   v
-@ApplicationModuleTest STANDALONE: wiring/event trong module
+@ApplicationModuleTest STANDALONE: wiring/events within a module
   |
   v
-DIRECT/ALL tests: khi cần collaboration thật
+DIRECT/ALL tests: when real collaboration is needed
   |
   v
 DB/Broker integration: commit/rollback/wire contract
   |
   v
-@SpringBootTest: smoke/full context cho luồng có lý do
+@SpringBootTest: smoke/full context for justified flows
   |
   v
 Required quality gates PASS -> merge
 ```
 
-Với Maven, những test JUnit thuộc Surefire có thể chạy qua `./mvnw -B -ntp test`; các test integration `*IT` thường cần cấu hình/chạy Failsafe ở phase `verify`. Với Gradle, kiểm `test` và các integration test suite/tasks thực tế. **Không suy từ một build xanh rằng mọi suite đã được discover**: xem test report, số bài chạy và CI jobs bắt buộc.
+With Maven, Surefire JUnit tests can run via `./mvnw -B -ntp test`; `*IT` integration tests typically require configuring/running Failsafe in the `verify` phase. With Gradle, check `test` and actual integration test suites/tasks. **Do not infer from a green build that every suite was discovered**: inspect test reports, executed counts, and required CI jobs.
 
-Nếu một full-context test nặng chỉ cần chạy trước release, phải có chiến lược rõ: **không được im lặng bỏ hết validation end-to-end**, nhưng cũng không cần buộc mọi unit scenario trả chi phí khởi tạo toàn ứng dụng.
+If a heavy full-context test only needs to run before release, have an explicit strategy: **do not silently drop all end-to-end validation**, yet do not force every unit scenario to pay the startup cost of the whole application either.
 
-## 10. Checklist lựa chọn context và bài tập tự kiểm
+## 10. Context Selection Checklist and Self-Check Exercises
 
-### Checklist trước khi chọn annotation
+### Checklist Before Choosing an Annotation
 
-| Câu hỏi review | Quyết định/kiểm chứng |
+| Review question | Decision/verification |
 | --- | --- |
-| Scenario chỉ kiểm logic một class? | Bắt đầu bằng JUnit/Mockito, không bootstrap Spring |
-| Cần Spring injection/AOP/event infrastructure? | Cân nhắc `@ApplicationModuleTest` |
-| Test đặt đúng package application module? | Đối chiếu module discovery và bootstrap log |
-| `STANDALONE` đủ cho collaboration trong module? | Fake/mock dependency ngoài boundary, không mock hết nội bộ |
-| Cần API module phụ thuộc trực tiếp thật? | Dùng `DIRECT_DEPENDENCIES` với fixture thật |
-| Cần dependency bắc cầu thật? | `ALL_DEPENDENCIES`, không đồng nhất với toàn app |
-| Test cần DB commit/rollback? | Real DB/transaction manager và kiểm sau commit |
-| Test cần Kafka/externalization? | Broker/adapter integration test |
-| Dùng `@SpringBootTest` vì lý do gì? | Ghi rõ smoke/full-context scenario trong tên/test doc |
-| Có context state leakage giữa tests? | Reset fixture, IDs riêng, xem caching/parallel |
-| `@DirtiesContext` có thật sự cần? | Kiểm khả năng cleanup, tránh rebuild vô ích |
-| Module boundary đúng? | Chạy `ApplicationModules.verify()` riêng |
-| CI có chạy đúng suite không? | Required checks và test report có bài thực thi |
-| Mỗi test nêu đúng kết luận? | Không lấy `PublishedEvents` làm bằng chứng broker ACK |
+| Does the scenario only test one class's logic? | Start with JUnit/Mockito, no Spring bootstrap |
+| Are Spring injection/AOP/event infrastructure needed? | Consider `@ApplicationModuleTest` |
+| Is the test placed in the right application module package? | Cross-check module discovery and bootstrap logs |
+| Is `STANDALONE` sufficient for in-module collaboration? | Fake/mock out-of-boundary dependencies; do not mock all internals |
+| Is a real API from a direct dependency module needed? | Use `DIRECT_DEPENDENCIES` with real fixtures |
+| Are real transitive dependencies needed? | `ALL_DEPENDENCIES`, not equated with the full app |
+| Does the test require DB commit/rollback? | Real DB/transaction manager and post-commit checks |
+| Does the test require Kafka/externalization? | Broker/adapter integration test |
+| Why is `@SpringBootTest` used? | Document the smoke/full-context scenario in the name/test doc |
+| Is there context state leakage between tests? | Reset fixtures, unique IDs, check caching/parallelism |
+| Is `@DirtiesContext` truly necessary? | Check cleanup options, avoid pointless rebuilds |
+| Are module boundaries valid? | Run `ApplicationModules.verify()` separately |
+| Does CI run the right suites? | Required checks and test reports show execution |
+| Does each test state accurate conclusions? | Do not use `PublishedEvents` as proof of broker ACK |
 
-### Bài tập 1 — Chỉ kiểm điều kiện từ chối
+### Exercise 1 — Testing Only a Rejection Condition
 
-`OrderConfirmationService.confirm(id)` phải throw nếu payment chưa settled. Developer dùng `@SpringBootTest` và khởi chạy toàn bộ Kafka/DB.
+`OrderConfirmationService.confirm(id)` must throw if payment is not settled. A developer uses `@SpringBootTest` and spins up all of Kafka/DB.
 
-**Hỏi:** Cách sửa nhỏ nhất?
+**Question:** What is the smallest fix?
 
-**Đáp án:** Dùng **JUnit + Mockito** cho `PaymentApi`, `OrderStore`, publisher và fixed clock. Assert exception, kiểm store/publisher không được gọi. Không cần Spring context.
+**Answer:** Use **JUnit + Mockito** for `PaymentApi`, `OrderStore`, publisher, and a fixed clock. Assert the exception and verify store/publisher are not invoked. No Spring context is needed.
 
-### Bài tập 2 — Cần kiểm `PublishedEvents`
+### Exercise 2 — Need to Verify `PublishedEvents`
 
-Unit test mock `ApplicationEventPublisher` đã PASS, nhưng nhóm muốn biết event có thực sự đi qua Spring application event infrastructure trong module `orders` hay không.
+A unit test mocking `ApplicationEventPublisher` already PASSes, but the team wants to know if the event actually passes through Spring's application event infrastructure inside the `orders` module.
 
-**Hỏi:** Nên dùng gì?
+**Question:** What should be used?
 
-**Đáp án:** `@ApplicationModuleTest` `STANDALONE` với bean service thật và `PublishedEvents`; fake boundary cần thiết. Không phải mở full app chỉ để kiểm Spring event.
+**Answer:** `@ApplicationModuleTest` `STANDALONE` with the real service bean and `PublishedEvents`; fake boundaries as needed. There is no need to start the full app just to test Spring events.
 
-### Bài tập 3 — Payment module cần bean thật
+### Exercise 3 — Payment Module Needs a Real Bean
 
-Scenario cần kiểm `orders` gọi đúng implementation `PaymentApi` của module `payments`. `STANDALONE` hiện dùng `StubPayments`.
+The scenario needs to verify that `orders` invokes the real `PaymentApi` implementation of the `payments` module. `STANDALONE` currently uses `StubPayments`.
 
-**Hỏi:** Cách thay đổi?
+**Question:** How should it be changed?
 
-**Đáp án:** Có thể chuyển sang `DIRECT_DEPENDENCIES`, **loại stub `PaymentApi`**, dùng bean thật của `payments` và cấp test fixtures/hạ tầng tương ứng. Chỉ đổi mode mà giữ stub không chứng minh integration thật.
+**Answer:** Switch to `DIRECT_DEPENDENCIES`, **remove the `PaymentApi` stub**, use the real `payments` bean, and provide the necessary test fixtures/infrastructure. Changing only the mode while keeping the stub does not test real integration.
 
-### Bài tập 4 — `ALL_DEPENDENCIES` có phải full context?
+### Exercise 4 — Is `ALL_DEPENDENCIES` a Full Context?
 
-`orders` có phụ thuộc bắc cầu tới `ledger`, nhưng module `recommendations` độc lập.
+`orders` has a transitive dependency on `ledger`, while the `recommendations` module is independent.
 
-**Hỏi:** `ALL_DEPENDENCIES` có mặc định bootstrap `recommendations` không?
+**Question:** Does `ALL_DEPENDENCIES` bootstrap `recommendations` by default?
 
-**Đáp án:** **Không.** Nó theo dependency graph của module đang test. Không suy rằng mọi module độc lập đều nằm trong scope.
+**Answer:** **No.** It follows the dependency graph of the module under test. Do not assume every independent module is in scope.
 
-### Bài tập 5 — Context được cache
+### Exercise 5 — Cached Contexts
 
-Team có 20 class `@SpringBootTest` dùng cùng cấu hình. Một developer nói sẽ có ít nhất 20 lần startup context.
+A team has 20 `@SpringBootTest` classes sharing the same configuration. A developer claims there will be at least 20 context startups.
 
-**Hỏi:** Kết luận này có chắc đúng?
+**Question:** Is this claim necessarily true?
 
-**Đáp án:** **Không.** Spring TestContext cache có thể reuse context tương thích. Đo bằng test reports/bootstrap logs và xem `@DirtiesContext`, profiles/bean overrides; dù cache tốt vẫn phải kiểm scope có phù hợp mục tiêu không.
+**Answer:** **No.** The Spring TestContext cache can reuse compatible contexts. Measure via test reports/bootstrap logs and check `@DirtiesContext`, profiles/bean overrides; even with good caching, still check whether the scope matches the goal.
 
-### Bài tập 6 — Fake persistence + transaction
+### Exercise 6 — Fake Persistence + Transactions
 
-`@ApplicationModuleTest` với `FakeOrders` thấy event và cập nhật tập `Set` thành công. Nhóm khẳng định PostgreSQL commit và event after-commit hoạt động.
+`@ApplicationModuleTest` with `FakeOrders` sees the event and updates the `Set` successfully. The team asserts PostgreSQL commit and after-commit events work.
 
-**Hỏi:** Bằng chứng thiếu?
+**Question:** What evidence is missing?
 
-**Đáp án:** Test dùng fake nên chưa kiểm **real DB transaction** hay `AFTER_COMMIT`. Cần persistence integration test, commit/rollback thật, và broker integration nếu có externalization.
+**Answer:** The test uses a fake and therefore has not verified **real DB transactions** or `AFTER_COMMIT`. A persistence integration test, real commit/rollback, and broker integration (if externalized) are required.
 
-### Bài tập 7 — Unit/module test PASS nhưng `verify()` FAIL
+### Exercise 7 — Unit/Module Tests PASS, Yet `verify()` FAILs
 
-Developer import `payments.internal.PaymentLedger` vào `orders`. Unit và module tests vẫn xanh.
+A developer imports `payments.internal.PaymentLedger` into `orders`. Unit and module tests remain green.
 
-**Hỏi:** Có nên thay mọi module test bằng `@SpringBootTest` để bắt lỗi?
+**Question:** Should we replace all module tests with `@SpringBootTest` to catch this?
 
-**Đáp án:** **Không.** Chạy **`ApplicationModules.verify()`** và sửa module API/dependency. Full runtime context không thay công cụ static architecture verification.
+**Answer:** **No.** Run **`ApplicationModules.verify()`** and fix the module API/dependency. A full runtime context does not replace static architecture verification tools.
 
-### Bài tập 8 — Vì sao một test `@SpringBootTest` vẫn cần thiết?
+### Exercise 8 — When Is a `@SpringBootTest` Test Still Necessary?
 
-Nhóm vừa nâng cấp dependency quan trọng; muốn kiểm application context toàn hệ thống có thể bootstrap cùng security, persistence và message adapter theo cấu hình release.
+The team just upgraded an important dependency and wants to verify the system-wide application context can bootstrap together with security, persistence, and message adapters under release configuration.
 
-**Hỏi:** Dùng full bootstrap là sai?
+**Question:** Is using a full bootstrap wrong here?
 
-**Đáp án:** **Không.** Đây là **full-context smoke/integration scenario có lý do hợp lệ**. Sai chỉ khi áp dụng cùng lựa chọn cho **mọi** nhánh logic nhỏ và dùng nó thay các test có scope hẹp.
+**Answer:** **No.** This is a **legitimate full-context smoke/integration scenario**. It is only wrong when the same choice is applied to **every** small logic branch and used in place of narrowly scoped tests.
 
-### Tổng kết
+### Summary
 
-Sửa lỗi **“Bootstrap toàn ứng dụng cho mọi scenario”** không phải là cấm `@SpringBootTest`, mà là **chọn mức bootstrap theo câu hỏi kiểm chứng**: constructor/JUnit cho logic, `@ApplicationModuleTest` `STANDALONE` cho wiring/event trong module, `DIRECT_DEPENDENCIES` hoặc `ALL_DEPENDENCIES` khi cần collaboration thật, và integration/full-context test khi cần database, broker hay toàn app.
+Fixing **“Bootstrapping the entire application for every scenario”** does not mean banning `@SpringBootTest`, but **choosing the bootstrap level based on the verification question**: constructor/JUnit for logic, `@ApplicationModuleTest` `STANDALONE` for module-local wiring/events, `DIRECT_DEPENDENCIES` or `ALL_DEPENDENCIES` when real collaboration is required, and integration/full-context tests when a database, broker, or full app is needed.
 
-Trong `SPRING_MODULITH_VERIFICATION_TESTING`, giữ `ApplicationModules.verify()` làm quality gate **kiến trúc**, `@ApplicationModuleTest` làm quality gate **module runtime**, và DB/broker tests bảo vệ **transaction/externalization**. Kiểm scope, test doubles, context caching và test discovery trong CI trước khi tin một badge xanh. **Một test có phạm vi đúng và assertion chính xác thường hữu ích hơn một full-context test không biết đang chứng minh điều gì.**
+In `SPRING_MODULITH_VERIFICATION_TESTING`, keep `ApplicationModules.verify()` as the **architecture** quality gate, `@ApplicationModuleTest` as the **module runtime** quality gate, and DB/broker tests guarding **transactions/externalization**. Check scope, test doubles, context caching, and CI test discovery before trusting a green badge. **A properly scoped test with precise assertions is usually far more valuable than a full-context test whose actual proof is unclear.**
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Modulith — Testing Application Modules](https://docs.spring.io/spring-modulith/reference/testing.html)
 - [Spring Modulith — Verifying Application Module Structure](https://docs.spring.io/spring-modulith/reference/verification.html)

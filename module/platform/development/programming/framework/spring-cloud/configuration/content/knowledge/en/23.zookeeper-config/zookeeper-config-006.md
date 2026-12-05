@@ -1,27 +1,27 @@
-# Kết nối Curator, tái kết nối và lỗi đọc cấu hình
+# Curator Connections, Reconnection, and Configuration Read Errors
 
-Spring Cloud Zookeeper Config dùng Apache Curator để kết nối ZooKeeper và đọc các giá trị cấu hình được tổ chức dưới dạng znodes. Trong môi trường phân tán, kết nối có thể bị gián đoạn do mạng, leader election, server restart hoặc session hết hạn. Ứng dụng cần hiểu vòng đời kết nối, chính sách retry và cách phân biệt lỗi tạm thời với lỗi cấu hình/quyền truy cập để tránh khởi động thất bại ngoài ý muốn hoặc tiếp tục dùng dữ liệu cũ mà không biết.
+Spring Cloud Zookeeper Config uses Apache Curator to connect to ZooKeeper and read configuration values organized as znodes. In distributed environments, connections can be interrupted by network issues, leader elections, server restarts, or session expirations. Applications need to understand the connection lifecycle, retry policies, and how to distinguish transient errors from configuration/permission errors to avoid unintended startup failures or silently continuing with stale data.
 
-Curator cung cấp lớp quản lý kết nối và retry cho ZooKeeper. Spring Cloud Zookeeper tích hợp Curator vào quá trình nạp property source; vì vậy, cần kiểm tra cả trạng thái Curator lẫn cách Spring Config Client xử lý khi không đọc được znode.
+Curator provides the connection and retry management layer for ZooKeeper. Spring Cloud Zookeeper integrates Curator into property source loading; therefore, you must examine both Curator's state and how the Spring Config Client handles failures to read znodes.
 
-## 1. Vai trò của Curator trong Spring Cloud Zookeeper Config
+## 1. Curator's Role in Spring Cloud Zookeeper Config
 
-Apache Curator là thư viện client cấp cao cho Apache ZooKeeper. Curator quản lý kết nối, session, retry và các thao tác đọc/ghi znode. Spring Cloud Zookeeper dùng Curator để truy cập dữ liệu cấu hình trong ZooKeeper và đưa dữ liệu phù hợp vào Spring `Environment`.
+Apache Curator is a high-level client library for Apache ZooKeeper. Curator manages connections, sessions, retries, and znode read/write operations. Spring Cloud Zookeeper uses Curator to access configuration data in ZooKeeper and inject matching data into the Spring `Environment`.
 
-Luồng đọc cấu hình cơ bản:
+Basic configuration reading flow:
 
-1. Spring Boot khởi tạo phần tích hợp Spring Cloud Zookeeper Config.
-2. Curator tạo kết nối đến một hoặc nhiều ZooKeeper server trong connect string.
-3. Client xác thực và truy cập namespace/root path được cấu hình.
-4. Spring Cloud Zookeeper tìm các context dùng chung, application và profile.
-5. Curator đọc các znode chứa property.
-6. Spring chuyển kết quả thành `PropertySource` và đưa vào `Environment`.
+1. Spring Boot initializes the Spring Cloud Zookeeper Config integration.
+2. Curator establishes a connection to one or more ZooKeeper servers in the connect string.
+3. The client authenticates and accesses the configured namespace/root path.
+4. Spring Cloud Zookeeper looks up shared, application, and profile contexts.
+5. Curator reads znodes containing properties.
+6. Spring converts the results into `PropertySource` entries and adds them to `Environment`.
 
-Curator chịu trách nhiệm kết nối và thao tác với ZooKeeper; Spring Cloud Zookeeper Config chịu trách nhiệm ánh xạ context cấu hình thành property source. Hai lớp có thể phát sinh lỗi khác nhau, nên log cần giúp xác định lỗi nằm ở kết nối, quyền ZooKeeper, path hay phân tích dữ liệu.
+Curator handles ZooKeeper connectivity and operations; Spring Cloud Zookeeper Config handles mapping configuration contexts into property sources. Both layers can raise different errors, so logs should help identify whether a failure lies in connectivity, ZooKeeper permissions, paths, or data parsing.
 
-## 2. Dependency và cấu hình kết nối
+## 2. Dependency and Connection Configuration
 
-Thêm starter Config của Spring Cloud Zookeeper vào ứng dụng:
+Add the Spring Cloud Zookeeper Config starter to the application:
 
 ```gradle
 dependencies {
@@ -29,9 +29,9 @@ dependencies {
 }
 ```
 
-Phiên bản dependency nên được quản lý bằng Spring Cloud release train tương thích với Spring Boot của dự án. Starter kéo theo các thành phần Curator cần thiết; thông thường không cần tự tạo một Curator client thứ hai chỉ để đọc cấu hình.
+Dependency versions should be managed via the Spring Cloud release train compatible with your project's Spring Boot version. The starter pulls in the required Curator components; normally you do not need to create a second Curator client manually just to read configuration.
 
-Ví dụ cấu hình client:
+Example client configuration:
 
 ```yaml
 spring:
@@ -47,36 +47,36 @@ spring:
         profile-separator: ","
 ```
 
-`connect-string` liệt kê các ZooKeeper endpoint mà client có thể kết nối. Cần bảo đảm DNS, route mạng và firewall cho phép workload truy cập các host/cổng đó. Với ZooKeeper ensemble, nên cung cấp danh sách thành viên ổn định thay vì chỉ dựa vào một node có thể trở thành điểm lỗi đơn.
+`connect-string` lists the ZooKeeper endpoints that the client can connect to. Ensure DNS, network routes, and firewalls permit workloads to reach those hosts/ports. For a ZooKeeper ensemble, provide a stable list of members rather than relying on a single node that could become a single point of failure.
 
-Các thuộc tính bootstrap và Config Data import có thể khác nhau theo thế hệ Spring Cloud Zookeeper. Hãy dùng đúng cơ chế nạp cấu hình được hỗ trợ bởi release train của dự án; phần kết nối Curator và phân loại lỗi vẫn áp dụng cho cả hai cách.
+Bootstrap and Config Data import properties can vary by Spring Cloud Zookeeper generation. Use the configuration loading mechanism supported by your project's release train; Curator connectivity and error classification apply to both approaches.
 
-## 3. Connect string, session và timeout
+## 3. Connect String, Sessions, and Timeouts
 
-Khi chẩn đoán kết nối, cần phân biệt các khái niệm thời gian:
+When diagnosing connectivity, distinguish these timing concepts:
 
-| Khái niệm | Ý nghĩa | Khi vượt giới hạn |
+| Concept | Meaning | When Exceeded |
 |---|---|---|
-| Connection timeout | Thời gian client chờ thiết lập kết nối đến ZooKeeper server. | Lần kết nối hiện tại thất bại; Curator có thể thử lại theo retry policy. |
-| Session timeout | Khoảng thời gian ZooKeeper session có thể mất liên lạc trước khi server xem session hết hạn. Giá trị thực tế được thương lượng với server trong giới hạn server cho phép. | Session có thể chuyển sang trạng thái `LOST`; ephemeral nodes của session cũ bị xóa. |
-| Operation timeout | Thời gian chờ một thao tác ZooKeeper hoàn tất theo cơ chế client/API đang dùng. | Thao tác có thể báo timeout dù trạng thái phía server cần được kiểm tra để biết đã thực hiện hay chưa. |
-| Retry delay | Khoảng nghỉ trước khi thử lại một thao tác hoặc kết nối. | Tăng thời gian phục hồi nhưng giúp tránh retry dồn dập. |
+| Connection timeout | Time the client waits to establish a connection to a ZooKeeper server. | The current connection attempt fails; Curator may retry according to its retry policy. |
+| Session timeout | Duration a ZooKeeper session can lose contact before the server considers the session expired. The effective value is negotiated with the server within server-allowed bounds. | The session may transition to `LOST`; ephemeral nodes tied to the old session are deleted. |
+| Operation timeout | Time to wait for a ZooKeeper operation to complete under the client/API mechanism in use. | The operation may report a timeout even though server-side state must be checked to know whether it executed. |
+| Retry delay | Pause before retrying an operation or connection. | Increases recovery time but prevents aggressive retry bursts. |
 
-Connection timeout ngắn không đồng nghĩa session timeout ngắn. Nếu mạng chập chờn trong thời gian ngắn, client có thể mất kết nối nhưng session vẫn còn hiệu lực. Nếu mất liên lạc quá lâu, ZooKeeper có thể hết hạn session và client phải tạo session mới.
+A short connection timeout does not mean a short session timeout. If the network blips briefly, the client may drop a connection while the session remains valid. If contact is lost for too long, ZooKeeper may expire the session and the client must establish a new one.
 
-Không đặt session timeout quá thấp chỉ để phát hiện lỗi nhanh. Mạng nội bộ có thể có độ trễ trong lúc rolling restart hoặc leader election; timeout quá thấp làm session bị hết hạn thường xuyên, gây mất ephemeral nodes và tạo thêm tải khởi tạo.
+Do not set the session timeout too low solely to detect failures faster. Internal networks can experience latency during rolling restarts or leader elections; overly low timeouts cause frequent session expirations, losing ephemeral nodes and adding initialization load.
 
-## 4. Chính sách retry của Curator
+## 4. Curator Retry Policies
 
-Curator dùng `RetryPolicy` để quyết định có thử lại khi thao tác gặp lỗi tạm thời hay không. Một lựa chọn phổ biến là `ExponentialBackoffRetry`: khoảng nghỉ tăng dần theo số lần thử và bị giới hạn bởi số lần retry/cap cấu hình.
+Curator uses a `RetryPolicy` to decide whether to retry when an operation encounters a transient error. A common choice is `ExponentialBackoffRetry`: the sleep interval grows with each attempt and is bounded by the configured max retries/cap.
 
-Ví dụ Java minh họa API Curator:
+Java example illustrating the Curator API:
 
 ```java
 RetryPolicy retryPolicy = new ExponentialBackoffRetry(
-    1_000,  // thời gian nghỉ cơ sở, mili giây
-    5,      // số lần thử lại tối đa
-    10_000  // giới hạn thời gian nghỉ, mili giây
+    1_000,  // base sleep time, milliseconds
+    5,      // max retries
+    10_000  // max sleep time, milliseconds
 );
 
 CuratorFramework client = CuratorFrameworkFactory.builder()
@@ -89,24 +89,24 @@ CuratorFramework client = CuratorFrameworkFactory.builder()
 client.start();
 ```
 
-Đây là ví dụ API Curator độc lập để giải thích retry policy và timeout. Trong ứng dụng Spring Cloud Zookeeper Config, nên sử dụng Curator client do Spring quản lý và cấu hình qua các thuộc tính được phiên bản thư viện hỗ trợ; không tạo thêm client thủ công nếu không có nhu cầu rõ ràng.
+This is a standalone Curator API example to explain retry policies and timeouts. In a Spring Cloud Zookeeper Config application, use the Spring-managed Curator client and configure it via the properties supported by your library version; do not create an extra manual client without a clear need.
 
-Retry có ích với lỗi tạm thời như `ConnectionLoss` hoặc một số timeout mạng. Retry không thể sửa lỗi `NoAuth` do ACL sai, `NoNode` do path không tồn tại hoặc dữ liệu YAML/properties không hợp lệ. Thử lại vô hạn với lỗi cấu hình cố định chỉ làm kéo dài thời gian khởi động và che giấu nguyên nhân.
+Retries help with transient errors like `ConnectionLoss` or certain network timeouts. Retries cannot fix `NoAuth` caused by wrong ACLs, `NoNode` caused by missing paths, or invalid YAML/properties data. Retrying indefinitely on deterministic configuration errors only prolongs startup and masks the root cause.
 
-Khi nhiều instance cùng khởi động, retry đồng loạt có thể tạo thundering herd. Dùng retry có giới hạn, backoff phù hợp và jitter nếu cơ chế hỗ trợ; tránh để tất cả client liên tục dồn request vào ensemble đang phục hồi.
+When many instances start simultaneously, synchronized retries can create a thundering herd. Use bounded retries, appropriate backoff, and jitter if supported; avoid having all clients flood a recovering ensemble concurrently.
 
-## 5. Trạng thái kết nối của Curator
+## 5. Curator Connection States
 
-Curator phát các sự kiện `ConnectionState` để ứng dụng theo dõi vòng đời kết nối:
+Curator emits `ConnectionState` events so applications can track connection lifecycle transitions:
 
-| Trạng thái | Ý nghĩa vận hành | Hành động cần cân nhắc |
+| State | Operational Meaning | Action to Consider |
 |---|---|---|
-| `CONNECTED` | Client đã thiết lập kết nối và session. | Có thể thực hiện thao tác theo quyền được cấp. |
-| `SUSPENDED` | Kết nối bị gián đoạn tạm thời; client chưa biết session có còn hiệu lực hay không. | Coi thao tác ghi là không chắc chắn; tránh giả định trạng thái đã được đồng bộ. |
-| `RECONNECTED` | Kết nối được khôi phục; session có thể vẫn còn hoặc đã được tái lập tùy quá trình. | Đồng bộ lại trạng thái cần thiết và xác minh watcher/đọc cấu hình. |
-| `LOST` | Session đã hết hạn hoặc không thể tiếp tục sử dụng. | Tạo lại các tài nguyên gắn với session, kiểm tra ephemeral nodes và khôi phục đăng ký/watch. |
+| `CONNECTED` | Client has established a connection and session. | Can perform operations within granted permissions. |
+| `SUSPENDED` | Connection temporarily interrupted; client does not yet know if the session is still valid. | Treat write operations as uncertain; avoid assuming state is synchronized. |
+| `RECONNECTED` | Connection restored; the session may have survived or been re-established depending on what occurred. | Resynchronize required state and verify watchers/configuration reads. |
+| `LOST` | Session has expired or can no longer be continued. | Recreate session-bound resources, check ephemeral nodes, and restore registrations/watches. |
 
-Có thể quan sát trạng thái bằng `ConnectionStateListener`:
+You can observe states using a `ConnectionStateListener`:
 
 ```java
 curatorFramework.getConnectionStateListenable()
@@ -120,98 +120,98 @@ curatorFramework.getConnectionStateListenable()
     });
 ```
 
-Đây là đoạn minh họa quan sát một Curator client. Nếu Spring Cloud Zookeeper đã tạo client, hãy đăng ký listener thông qua cơ chế bean/customizer được phiên bản hỗ trợ thay vì tự tạo client khác.
+This snippet illustrates observing a Curator client. If Spring Cloud Zookeeper already creates the client, register listeners via the bean/customizer mechanism supported by your version instead of instantiating another client.
 
-`SUSPENDED` không chứng minh session đã hết hạn. `LOST` là tín hiệu nghiêm trọng hơn: các ephemeral node gắn với session cũ không còn tồn tại. Nếu ứng dụng dùng Curator recipes hoặc watcher, kiểm tra cách recipe tái đăng ký sau khi session được tạo lại.
+`SUSPENDED` does not prove the session has expired. `LOST` is a more serious signal: ephemeral nodes tied to the previous session no longer exist. If the application uses Curator recipes or watchers, check how the recipe re-registers after a new session is created.
 
-## 6. Watcher và tái đăng ký sau reconnect
+## 6. Watchers and Re-Registration After Reconnect
 
-ZooKeeper watch truyền thống là one-shot: sau khi watch được kích hoạt, client cần đăng ký lại để tiếp tục nhận thay đổi. Curator cung cấp các recipe và cache như `NodeCache`, `PathChildrenCache` (các API cũ) hoặc `CuratorCache` ở phiên bản mới để đơn giản hóa theo dõi và tái đăng ký.
+Traditional ZooKeeper watches are one-shot: after a watch fires, the client must re-register to continue receiving changes. Curator provides recipes and caches such as `NodeCache`, `PathChildrenCache` (legacy APIs), or `CuratorCache` in newer versions to simplify watching and re-registration.
 
-Với Spring Cloud Zookeeper Config, cơ chế watcher có thể theo dõi các context cấu hình và kích hoạt reload/refresh khi znode thay đổi. Khi kết nối bị `SUSPENDED`, client có thể tạm thời không nhận được event. Sau `RECONNECTED`, watcher/recipe cần hoạt động trở lại; sau `LOST`, session mới có thể yêu cầu tạo lại những đăng ký gắn với session cũ.
+With Spring Cloud Zookeeper Config, the watcher mechanism can monitor configuration contexts and trigger reload/refresh when znodes change. When the connection becomes `SUSPENDED`, the client may temporarily miss events. After `RECONNECTED`, watchers/recipes should resume working; after `LOST`, a new session may require recreating registrations tied to the old session.
 
-Không nên tự giả định watcher đã phục hồi chỉ vì log báo `RECONNECTED`. Hãy kiểm tra behavior của phiên bản Spring Cloud Zookeeper/Curator đang dùng và xác minh bằng một thay đổi KV thử nghiệm sau reconnect.
+Do not automatically assume watchers have recovered solely because logs show `RECONNECTED`. Check the behavior of your running Spring Cloud Zookeeper/Curator version and verify with a test KV change after reconnect.
 
-Refresh cũng có giới hạn: watcher phát hiện thay đổi và yêu cầu client nạp lại property source, nhưng không tự thay đổi mọi bean hay tài nguyên startup-only. Với thuộc tính cần restart, vẫn phải thực hiện rollout/restart theo quy trình ứng dụng.
+Refresh also has limits: the watcher detects changes and asks the client to reload property sources, but it does not automatically alter every bean or startup-only resource. For properties requiring a restart, still perform a rollout/restart according to your application lifecycle process.
 
-## 7. Các nhóm lỗi đọc cấu hình thường gặp
+## 7. Common Categories of Configuration Read Errors
 
-Lỗi đọc cấu hình có thể được phân thành nhóm kết nối, session, path, quyền và dữ liệu:
+Configuration read errors can be grouped into connection, session, path, permission, and data errors:
 
-| Lỗi/triệu chứng | Nguyên nhân thường gặp | Cách xử lý |
+| Error/Symptom | Common Cause | Resolution |
 |---|---|---|
-| `ConnectionLoss` | Mất kết nối giữa thao tác; network, server restart hoặc leader election. | Kiểm tra ensemble/network, retry có giới hạn và đọc lại trạng thái sau reconnect. |
-| `OperationTimeout` | Thao tác không hoàn tất trong thời gian cho phép; server tải cao hoặc mạng chậm. | Kiểm tra latency, ensemble health, timeout và số lần retry. |
-| `SessionExpired` | Session hết hạn sau thời gian mất liên lạc quá lâu hoặc server không còn chấp nhận session cũ. | Chờ Curator tái lập session, khôi phục watcher/ephemeral state và xác minh lại dữ liệu. |
-| `NoNode` | Znode path không tồn tại hoặc context chưa được tạo. | Kiểm tra root, application, profile và quy trình tạo dữ liệu. |
-| `NoAuth` | ACL không cho phép đọc path hoặc credential không đúng. | Kiểm tra auth scheme, identity và ACL trên từng path. |
-| `BadVersion` | Thao tác có version check nhưng znode đã thay đổi. | Đọc lại version và xử lý xung đột thay vì lặp lại ghi mù. |
-| Parse/binding error | Dữ liệu có định dạng sai hoặc kiểu không tương thích. | Kiểm tra giá trị znode và mapping property. |
-| Giá trị cũ sau reconnect | Watcher chưa được đăng ký lại, client chưa refresh hoặc cache chưa cập nhật. | Xác minh watch, trigger refresh và đọc lại property source. |
+| `ConnectionLoss` | Connection dropped mid-operation; network issue, server restart, or leader election. | Check ensemble/network, apply bounded retries, and re-read state after reconnect. |
+| `OperationTimeout` | Operation did not finish within allowed time; overloaded server or slow network. | Check latency, ensemble health, timeouts, and retry count. |
+| `SessionExpired` | Session expired after prolonged disconnect or server no longer accepts old session. | Wait for Curator to re-establish session, restore watchers/ephemeral state, and re-verify data. |
+| `NoNode` | Znode path does not exist or context has not been created yet. | Check root, application, profile, and data provisioning workflow. |
+| `NoAuth` | ACL denies reading the path or credentials are wrong. | Check auth scheme, identity, and ACLs on each path. |
+| `BadVersion` | Operation included a version check but the znode already changed. | Re-read version and resolve conflict rather than blindly retrying writes. |
+| Parse/binding error | Data has invalid format or incompatible type. | Inspect znode value and property mapping. |
+| Stale values after reconnect | Watcher not re-registered, client not refreshed, or cache not updated. | Verify watches, trigger refresh, and reload property sources. |
 
-Không phải mọi lỗi ZooKeeper đều nên retry. Lỗi quyền và lỗi path thường cần sửa cấu hình hoặc ACL; retry không làm chúng biến mất.
+Not every ZooKeeper error should be retried. Permission errors and missing-path errors generally require fixing configuration or ACLs; retrying will not make them disappear.
 
-## 8. Phân biệt lỗi lúc startup và lỗi khi ứng dụng đang chạy
+## 8. Distinguishing Startup Errors from Runtime Errors
 
-### Lỗi khi startup
+### Startup Errors
 
-Nếu Config Client cần ZooKeeper để nạp cấu hình bắt buộc, việc không kết nối được có thể làm ứng dụng khởi động thất bại. Cần quyết định rõ:
+If the Config Client needs ZooKeeper to load mandatory configuration, failing to connect can fail application startup. Decide explicitly:
 
-- Cấu hình ZooKeeper là bắt buộc hay có thể bỏ qua trong môi trường đó?
-- Có cho phép dùng cấu hình mặc định/local khi ZooKeeper tạm thời không sẵn sàng không?
-- Startup timeout và retry có nằm trong ngân sách triển khai không?
-- Readiness probe có chỉ báo instance chưa sẵn sàng cho đến khi lấy được cấu hình hợp lệ không?
+- Is ZooKeeper configuration required or optional in that environment?
+- Are default/local configurations allowed when ZooKeeper is temporarily unavailable?
+- Do startup timeouts and retries fit within deployment budgets?
+- Do readiness probes mark the instance unready until valid configuration is retrieved?
 
-Không bật chế độ optional chỉ để pipeline khởi động xanh nếu ứng dụng cần secret hoặc endpoint từ ZooKeeper để hoạt động an toàn. Nếu fallback được cho phép, phải xác định chính xác giá trị mặc định và hành vi khi thiếu cấu hình.
+Do not enable optional mode merely to make deployment pipelines green if the application requires secrets or endpoints from ZooKeeper to operate safely. If fallbacks are allowed, define the exact default values and behavior when configuration is missing.
 
-### Lỗi khi runtime
+### Runtime Errors
 
-Khi kết nối mất sau startup, ứng dụng có thể tiếp tục chạy với giá trị đã nạp trong bộ nhớ. Điều đó không có nghĩa cấu hình mới vẫn được nhận. Cần theo dõi trạng thái Curator, cảnh báo khi mất kết nối kéo dài và xác minh refresh sau khi reconnect.
+When connectivity drops after startup, the application can keep running with values already loaded in memory. That does not mean new configuration updates are still arriving. Monitor Curator state, alert on prolonged disconnects, and verify refresh after reconnect.
 
-Nếu ứng dụng dùng giá trị cache hoặc bean đã khởi tạo từ cấu hình, việc đọc lại znode thành công cũng không đảm bảo mọi consumer đã đổi sang giá trị mới. Kiểm tra bean lifecycle và refresh strategy riêng.
+If the application uses cached values or beans initialized from configuration, successfully re-reading a znode still does not guarantee every consumer switched to the new value. Check bean lifecycles and refresh strategies separately.
 
-## 9. Thiết kế phục hồi và xử lý lỗi đọc
+## 9. Designing Recovery and Read Error Handling
 
-Một quy trình phục hồi có thể gồm:
+A recovery workflow can include:
 
-1. Phân loại lỗi: connection loss, timeout, session expired, no node, no auth hay parse error.
-2. Với lỗi mạng tạm thời, để Curator áp dụng retry policy có giới hạn và backoff.
-3. Theo dõi `ConnectionState` để biết client đang suspended, reconnected hay lost.
-4. Sau reconnect/session mới, xác minh watcher và cache đã hoạt động lại.
-5. Đọc lại các context cấu hình cần thiết và xác nhận property source/version hiện tại.
-6. Nếu dữ liệu thiếu hoặc quyền sai, sửa path/ACL thay vì retry vô hạn.
-7. Nếu cấu hình mới không hợp lệ, giữ instance ở trạng thái không sẵn sàng hoặc rollback theo chính sách; không âm thầm thay bằng giá trị mặc định không an toàn.
-8. Ghi nhận thời gian gián đoạn, số lần retry và thời điểm phục hồi để phân tích nguyên nhân.
+1. Classify the error: connection loss, timeout, session expired, no node, no auth, or parse error.
+2. For transient network errors, let Curator apply a bounded retry policy with backoff.
+3. Monitor `ConnectionState` to know whether the client is suspended, reconnected, or lost.
+4. After reconnect or a new session, verify watchers and caches are active again.
+5. Re-read required configuration contexts and confirm current property sources/versions.
+6. If data is missing or permissions are wrong, fix paths/ACLs instead of retrying indefinitely.
+7. If new configuration is invalid, keep the instance unready or roll back per policy; never silently substitute unsafe defaults.
+8. Record outage duration, retry counts, and recovery timestamps for root-cause analysis.
 
-Với thao tác đọc, retry thường an toàn hơn thao tác ghi. Nếu thao tác ghi bị timeout, client có thể không biết server đã commit hay chưa; cần đọc lại znode/version trước khi gửi lại để tránh ghi trùng hoặc ghi đè dữ liệu mới.
+For read operations, retrying is generally safer than for write operations. If a write times out, the client may not know whether the server committed it; re-read the znode/version before resending to avoid duplicate writes or overwriting newer data.
 
-## 10. Bảo mật kết nối và ACL
+## 10. Connection Security and ACLs
 
-ZooKeeper có thể bảo vệ dữ liệu bằng ACL và cơ chế xác thực như SASL hoặc digest tùy cấu hình cluster. Client chỉ nên có quyền đọc các context mà ứng dụng cần.
+ZooKeeper can protect data using ACLs and authentication mechanisms such as SASL or digest depending on cluster configuration. Clients should only have permission to read the contexts the application requires.
 
-Các nguyên tắc vận hành:
+Operational principles:
 
-- Không dùng danh tính quản trị ZooKeeper cho Config Client runtime.
-- Tách identity theo ứng dụng và môi trường khi yêu cầu bảo mật cần cô lập.
-- Cấp quyền read trên root/context cần thiết; chỉ pipeline cấu hình được quyền write.
-- Bảo vệ credential bằng secret manager và không ghi credential vào Git.
-- Dùng TLS cho client-server connection khi ZooKeeper deployment hỗ trợ và được cấu hình đúng.
-- Kiểm soát quyền đọc log vì exception hoặc debug trace có thể tiết lộ path và dữ liệu cấu hình.
-- Theo dõi ACL denial như một lỗi authorization, không xử lý bằng cách cấp quyền `world:anyone` rộng hơn.
+- Never use a ZooKeeper administrative identity for a runtime Config Client.
+- Isolate identities by application and environment when security boundaries require isolation.
+- Grant read permissions on required roots/contexts; only configuration pipelines should have write permissions.
+- Protect credentials with a secret manager and never commit credentials to Git.
+- Use TLS for client-server connections when the ZooKeeper deployment supports and configures it properly.
+- Control log read access because exceptions or debug traces can expose paths and configuration data.
+- Treat ACL denials as authorization failures rather than broadening `world:anyone` permissions.
 
-Nếu ZooKeeper dùng namespace hoặc chroot trong connect string, bảo đảm path mà Spring Cloud Zookeeper tạo ra nằm trong namespace đúng. Chroot không thay thế ACL; nó chỉ giới hạn không gian path mà client nhìn thấy.
+If ZooKeeper uses a namespace or `chroot` in the connect string, ensure paths generated by Spring Cloud Zookeeper fall inside the right namespace. `chroot` does not replace ACLs; it only scopes the path space visible to the client.
 
-## 11. Kiểm tra kết nối và đọc znode
+## 11. Verifying Connectivity and Reading Znodes
 
-Trước khi kiểm tra Spring, hãy xác nhận ZooKeeper ensemble có thể truy cập từ đúng runtime của ứng dụng. Dùng `zkCli.sh` hoặc công cụ quản trị tương ứng để kiểm tra connect string và path; không chỉ kiểm tra từ laptop phát triển.
+Before troubleshooting Spring, verify that the ZooKeeper ensemble is reachable from the application's actual runtime environment. Use `zkCli.sh` or the corresponding admin tool to test the connect string and paths; do not test only from a developer laptop.
 
-Ví dụ mở CLI:
+Example opening the CLI:
 
 ```bash
 zkCli.sh -server zk-1.internal:2181,zk-2.internal:2181,zk-3.internal:2181
 ```
 
-Trong CLI, có thể kiểm tra path:
+Inside the CLI, you can inspect paths:
 
 ```text
 ls /config
@@ -219,60 +219,60 @@ ls /config/orders-service
 get /config/orders-service/app.payment.timeout
 ```
 
-Các path trên là ví dụ theo layout minh họa; dùng đúng root/context và cấu trúc znode của ứng dụng. Nếu CLI không kết nối được từ cùng môi trường mạng, cần xử lý DNS, route, firewall, TLS hoặc auth trước khi điều tra Spring property binding.
+The paths above follow the illustrative layout; use your application's actual root/contexts and znode structure. If the CLI cannot connect from the same network environment, resolve DNS, routing, firewall, TLS, or auth before investigating Spring property binding.
 
-Sau đó kiểm tra phía ứng dụng:
+Next, check the application side:
 
-1. Xác nhận `spring.cloud.zookeeper.connect-string` đúng.
-2. Xác nhận root, default context, application name và profile separator.
-3. Kiểm tra Curator connection state và retry logs.
-4. Xác nhận ACL cho phép đọc từng path.
-5. Kiểm tra property source được tạo và giá trị cuối trong Spring Environment.
-6. Thử thay đổi một znode không nhạy cảm để xác minh watcher/reload sau reconnect.
+1. Verify `spring.cloud.zookeeper.connect-string` is accurate.
+2. Verify root, default context, application name, and profile separator.
+3. Check Curator connection state and retry logs.
+4. Verify ACLs allow reading each path.
+5. Check generated property sources and final values in the Spring Environment.
+6. Test modifying a non-sensitive znode to verify watcher/reload after reconnect.
 
-## 12. Theo dõi và kiểm thử sự cố
+## 12. Monitoring and Failure Testing
 
-Nên theo dõi tối thiểu:
+At minimum, monitor:
 
-- Trạng thái kết nối Curator: connected, suspended, reconnected, lost.
-- Số lần retry và thời gian từ khi mất kết nối đến khi phục hồi.
-- Tỷ lệ lỗi đọc theo loại exception.
-- Thời gian đọc znode và thời gian nạp property source.
-- Số lần session expired và watcher được khôi phục.
-- Tuổi của cấu hình đang dùng so với phiên bản mong muốn.
-- Số instance chưa nhận được cấu hình mới sau một lần cập nhật.
+- Curator connection states: connected, suspended, reconnected, lost.
+- Retry counts and time from disconnect to recovery.
+- Read error rates by exception type.
+- Znode read latency and property source loading time.
+- Session expiration counts and watcher recoveries.
+- Age of active configuration compared to the desired version.
+- Number of instances that have not yet received updated configuration after a release.
 
-Trong môi trường test, mô phỏng các tình huống:
+In test environments, simulate these scenarios:
 
-1. Tạm chặn kết nối đến một ZooKeeper node.
-2. Restart một server hoặc thực hiện rolling restart ensemble theo quy trình test.
-3. Tạo gián đoạn đủ lâu để kiểm tra session expiration.
-4. Xóa một znode cần thiết để xác minh `NoNode` được xử lý như lỗi dữ liệu.
-5. Thu hồi ACL read để xác minh `NoAuth` không bị retry vô hạn.
-6. Cập nhật znode khi client đang reconnect để kiểm tra watcher có nhận thay đổi sau phục hồi.
+1. Temporarily block connectivity to one ZooKeeper node.
+2. Restart a server or perform a rolling ensemble restart per test procedures.
+3. Cause a disconnect long enough to test session expiration.
+4. Delete a required znode to confirm `NoNode` is handled as a data error.
+5. Revoke read ACLs to verify `NoAuth` is not retried indefinitely.
+6. Update a znode while the client is reconnecting to verify the watcher receives changes after recovery.
 
-Không thực hiện fault injection trên cluster production nếu chưa có kế hoạch và quyền vận hành phù hợp. Các thử nghiệm nên chạy ở môi trường cô lập với dữ liệu không nhạy cảm.
+Do not perform fault injection on a production cluster without an approved plan and operational authorization. Tests should run in isolated environments with non-sensitive data.
 
-## 13. Lỗi thường gặp và hướng xử lý nhanh
+## 13. Common Errors and Quick Triage
 
-| Triệu chứng | Hướng kiểm tra đầu tiên |
+| Symptom | First Things to Check |
 |---|---|
-| Startup treo khi ZooKeeper không sẵn sàng | Connect string, timeout, retry count, block-until-connected behavior và startup budget. |
-| Kết nối được một lúc rồi mất | Network instability, server restart, session timeout và Curator state transitions. |
-| Reconnect thành công nhưng không thấy config update | Watcher/cache re-registration, reload strategy và property source refresh. |
-| `NoNode` khi ứng dụng khởi động | Root/context/application/profile path có tồn tại và đúng quy ước không? |
-| `NoAuth` | ACL, auth scheme, credential và namespace/chroot. |
-| Retry liên tục làm tải tăng | Phân biệt lỗi transient với lỗi cố định; giới hạn retry và dùng backoff. |
-| Chỉ một replica bị lỗi | So sánh connect string, DNS, network policy, identity và runtime config của replica đó. |
-| Client dùng giá trị cũ sau khi đọc thành công | Kiểm tra property source precedence, refresh event và bean đã capture giá trị lúc startup. |
+| Startup hangs when ZooKeeper is unavailable | Connect string, timeouts, retry count, block-until-connected behavior, and startup budget. |
+| Connects briefly then drops | Network instability, server restarts, session timeout, and Curator state transitions. |
+| Reconnect succeeds but no config update appears | Watcher/cache re-registration, reload strategy, and property source refresh. |
+| `NoNode` on application startup | Do root/context/application/profile paths exist and match conventions? |
+| `NoAuth` | ACLs, auth scheme, credentials, and namespace/chroot. |
+| Continuous retries spike load | Distinguish transient errors from deterministic ones; cap retries and use backoff. |
+| Only one replica fails | Compare connect string, DNS, network policies, identity, and runtime config of that replica. |
+| Client uses stale value after successful read | Check property source precedence, refresh events, and beans that captured values at startup. |
 
-## 14. Tổng kết
+## 14. Summary
 
-- Spring Cloud Zookeeper Config dùng Apache Curator để kết nối ZooKeeper và đọc znode thành Spring property source.
-- `connect-string` phải trỏ đến ensemble có thể truy cập từ runtime; cần phân biệt connection timeout, session timeout, operation timeout và retry delay.
-- Curator `RetryPolicy` như `ExponentialBackoffRetry` xử lý lỗi tạm thời với số lần thử và backoff có giới hạn.
-- `SUSPENDED` là gián đoạn chưa xác định session; `RECONNECTED` báo kết nối phục hồi; `LOST` báo session cũ đã hết hạn.
-- Sau reconnect/session mới, cần xác minh watcher, cache và trạng thái cấu hình đã được khôi phục.
-- `ConnectionLoss` và timeout có thể tạm thời; `NoNode`, `NoAuth` và parse error thường cần sửa path, ACL hoặc dữ liệu thay vì retry vô hạn.
-- Lỗi startup và lỗi runtime cần chính sách khác nhau; fallback chỉ được dùng khi có thể hoạt động an toàn với cấu hình thiếu.
-- Theo dõi Curator state, retry, session expiration, read latency và phiên bản cấu hình để phát hiện client bị stale.
+- Spring Cloud Zookeeper Config uses Apache Curator to connect to ZooKeeper and read znodes into Spring property sources.
+- `connect-string` must point to an ensemble reachable from the runtime; distinguish connection timeout, session timeout, operation timeout, and retry delay.
+- Curator `RetryPolicy` implementations such as `ExponentialBackoffRetry` handle transient errors with bounded attempts and backoff.
+- `SUSPENDED` indicates an interruption with uncertain session state; `RECONNECTED` reports restored connectivity; `LOST` indicates the old session expired.
+- After reconnect or a new session, verify watchers, caches, and configuration state have been restored.
+- `ConnectionLoss` and timeouts may be transient; `NoNode`, `NoAuth`, and parse errors generally require fixing paths, ACLs, or data rather than retrying indefinitely.
+- Startup failures and runtime failures require different policies; fallbacks should only be used when safe operation is possible with missing configuration.
+- Monitor Curator states, retries, session expirations, read latency, and configuration versions to detect stale clients.

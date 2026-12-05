@@ -1,172 +1,172 @@
-# Đo overhead trước và sau khi bật Insight
+# Measuring Overhead Before and After Enabling Insight
 
-> **Chương:** Hiệu năng  
-> **Bối cảnh:** Spring Modulith Insight bổ sung khả năng công bố module architecture qua Actuator và quan sát tương tác giữa các module bằng metrics, traces. Những khả năng này giúp kiểm chứng kiến trúc khi ứng dụng chạy, nhưng cũng thêm công việc vào đường xử lý event, lời gọi qua module API và pipeline telemetry. Bài này hướng dẫn thiết kế phép đo trước/sau khi bật Insight, tách overhead trên request path khỏi chi phí scrape/export, và dùng kết quả để quyết định cấu hình production.
+> **Chapter:** Performance  
+> **Context:** Spring Modulith Insight adds the ability to expose module architecture via Actuator and observe interactions across modules using metrics and traces. These capabilities help validate architecture at runtime, but also add work to event processing, cross-module API calls, and the telemetry pipeline. This lesson walks through designing before/after measurements for enabling Insight, isolating request-path overhead from scrape/export cost, and using the results to decide production configuration.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Xác định những thành phần Insight bổ sung và vị trí chúng tạo overhead.
-2. Thiết kế baseline và các biến thể thử nghiệm có thể so sánh công bằng.
-3. Đo riêng chi phí event metrics, module spans, Actuator endpoint và exporter/scrape.
-4. Thu thập throughput, latency, CPU, allocation, GC, startup time và telemetry volume.
-5. Dùng workload thực tế để xác định overhead có ý nghĩa thống kê.
-6. Phân biệt chi phí instrumentation với chi phí backend hoặc scrape.
-7. Đặt tiêu chí chấp nhận và rollback trước khi triển khai Insight lên production.
+1. Identify the components Insight adds and where they introduce overhead.
+2. Design a baseline and experimental variants that can be compared fairly.
+3. Measure event metrics, module spans, Actuator endpoints, and exporter/scrape costs separately.
+4. Collect throughput, latency, CPU, allocation, GC, startup time, and telemetry volume.
+5. Use realistic workloads to determine statistically meaningful overhead.
+6. Separate instrumentation cost from backend or scraping cost.
+7. Establish acceptance and rollback criteria before rolling Insight out to production.
 
-## 1. Insight bổ sung những gì?
+## 1. What Does Insight Add?
 
-Spring Modulith Insight starter là cách thuận tiện để bật production-ready features của Spring Modulith. Starter tích hợp:
+The Spring Modulith Insight starter is a convenient way to enable Spring Modulith's production-ready features. The starter brings together:
 
-- Spring Boot Actuator và Application Module Actuator.
-- Spring Modulith observability API và core.
-- Hỗ trợ quan sát tương tác giữa application modules bằng Micrometer spans và event metrics.
+- Spring Boot Actuator and the Application Module Actuator.
+- Spring Modulith observability API and core.
+- Support for observing interactions between application modules using Micrometer spans and event metrics.
 
-Insight không tự kết nối ứng dụng tới mọi monitoring backend. Muốn export traces hoặc metrics tới hệ thống cụ thể, ứng dụng vẫn cần registry, tracing bridge/exporter và cấu hình tương ứng.
+Insight does not automatically connect your application to every monitoring backend. To export traces or metrics to a specific system, the application still requires the corresponding registry, tracing bridge/exporter, and configuration.
 
-### 1.1. Những điểm có thể tạo overhead
+### 1.1. Potential Overhead Points
 
-| Thành phần | Hoạt động | Khi nào phát sinh chi phí |
+| Component | Activity | When Overhead Occurs |
 | --- | --- | --- |
-| Module entry spans | Intercept lời gọi tới Spring components thuộc module API và tạo Micrometer spans | Khi code đi qua module API được instrument |
-| Event metrics | Cập nhật counter tổng và counter theo event type | Khi application event được publish |
-| Application Module Actuator | Công bố module graph và dependency | Khi management endpoint được gọi |
-| Metrics endpoint | Đọc/render meter đã đăng ký | Khi Actuator metrics endpoint được gọi |
-| Prometheus scrape | Render và truyền toàn bộ sample được expose | Mỗi lần scraper poll endpoint |
-| Trace exporter | Gom batch, serialize và gửi spans | Khi span được record và đến lịch export |
-| Collector/backend | Nhận, xử lý, index và lưu telemetry | Theo lượng dữ liệu gửi đến |
+| Module entry spans | Intercepts calls to Spring components belonging to a module API and creates Micrometer spans | When code crosses an instrumented module API |
+| Event metrics | Updates the aggregate counter and per-event-type counter | When an application event is published |
+| Application Module Actuator | Exposes the module graph and dependencies | When the management endpoint is called |
+| Metrics endpoint | Reads/renders registered meters | When the Actuator metrics endpoint is called |
+| Prometheus scrape | Renders and transmits all exposed samples | Each time the scraper polls the endpoint |
+| Trace exporter | Batches, serializes, and sends spans | When spans are recorded and export schedules fire |
+| Collector/backend | Receives, processes, indexes, and stores telemetry | Scales with transmitted data volume |
 
-Không phải mọi thành phần đều nằm trên business request path. Ví dụ /actuator/modulith chỉ được xử lý khi endpoint được gọi; chi phí render module graph không tự phát sinh trên mọi request nghiệp vụ. Ngược lại, module span và event counter có thể thêm công việc trực tiếp vào các lời gọi/event tương ứng.
+Not every component sits on the business request path. For example, /actuator/modulith is only processed when called; rendering the module graph does not incur cost on every business request. Conversely, module spans and event counters can add work directly to their corresponding calls/events.
 
-### 1.2. Insight có thể tạo những tín hiệu nào?
+### 1.2. Which Signals Can Insight Generate?
 
-Spring Modulith observability tạo module entry spans cho lời gọi tới Spring components nằm trong API của module. Các tag mô tả module và method gồm:
+Spring Modulith observability creates module entry spans for calls entering Spring components in a module's API. Tags describing the module and method include:
 
 - module.identifier.
 - module.invocation-type.
 - module.method.
 - module.name.
 
-Spring Modulith cũng đăng ký hai event metrics:
+Spring Modulith also registers two event metrics:
 
-- module.events.published: counter tổng hợp event publication.
-- module.events.published.$moduleIdentifier.$simpleEventTypeName: counter riêng cho event type.
+- module.events.published: aggregate counter for event publications.
+- module.events.published.$moduleIdentifier.$simpleEventTypeName: dedicated counter per event type.
 
-Các tín hiệu này có chi phí khác nhau. Span cần context, recording/sampling và export; counter cần meter lookup/update và tạo series; Actuator cần xử lý request quản trị.
+These signals have different cost profiles. Spans require context, recording/sampling, and export; counters require meter lookup/updates and series creation; Actuator handles management requests.
 
-## 2. Xác định câu hỏi cần trả lời trước khi benchmark
+## 2. Define the Questions to Answer Before Benchmarking
 
-Không nên bắt đầu bằng câu hỏi chung "Insight chậm bao nhiêu phần trăm?". Hãy chuyển thành các giả thuyết có thể đo:
+Do not start with a vague question like "How many percent slower is Insight?". Turn it into measurable hypotheses:
 
-1. Bật module spans có làm tăng p95 latency của lời gọi xuyên module không?
-2. Event metrics có ảnh hưởng đáng kể tới throughput khi publish event với tốc độ cao không?
-3. Số meter/time series tăng bao nhiêu sau khi ứng dụng chạy đủ các event types?
-4. Export traces tới Collector làm tăng CPU, allocation hoặc queue pressure bao nhiêu?
-5. Prometheus scrape có làm tăng CPU và response time của management server không?
-6. Thời gian startup và thời điểm readiness có thay đổi không?
-7. Với cùng business throughput, tỷ lệ lỗi, heap và GC có thay đổi vượt ngân sách không?
+1. Does enabling module spans increase p95 latency of cross-module calls?
+2. Do event metrics noticeably affect throughput when publishing events at high rates?
+3. How much do meter/time-series counts grow once all event types have been exercised?
+4. How much CPU, allocation, or queue pressure does exporting traces to the Collector add?
+5. Does Prometheus scraping noticeably raise CPU and response time on the management server?
+6. Do startup time and readiness time change?
+7. At the same business throughput, do error rate, heap, and GC change beyond budget?
 
-Mỗi câu hỏi cần một workload và phép đo riêng. Nếu thay đồng thời sampling, scrape interval, custom tags và số replica, kết quả không cho biết yếu tố nào tạo ra khác biệt.
+Each question requires its own workload and measurement. Changing sampling, scrape interval, custom tags, and replica count simultaneously leaves you unable to tell which factor caused the difference.
 
-## 3. Thiết kế baseline và các biến thể
+## 3. Designing the Baseline and Variants
 
-Một phép so sánh tốt cần giữ các yếu tố khác nhau ở mức tối thiểu. Dùng cùng source revision và tạo các build/profile thử nghiệm có dependency/configuration khác nhau.
+A valid comparison minimizes differences between runs. Use the exact same source revision and build/profile test variants with controlled dependency/configuration changes.
 
-### 3.1. Ma trận thử nghiệm đề xuất
+### 3.1. Recommended Test Matrix
 
-| Biến thể | Cấu hình | Mục đích |
+| Variant | Configuration | Purpose |
 | --- | --- | --- |
-| A — Baseline | Ứng dụng không có Spring Modulith Insight; giữ nguyên business logic và hạ tầng benchmark | Mốc hiệu năng ban đầu |
-| B — Actuator control | Có Spring Boot Actuator và cùng metrics registry nhưng chưa bật Modulith observability | Đo chi phí nền của management/metrics infrastructure |
-| C — Insight | Bật spring-modulith-starter-insight, tracing bridge và sampling policy được chọn | Đo tổng tác động của Insight trong cấu hình ứng dụng |
-| D — Insight + scrape | Giống C, thêm Prometheus scrape theo interval dự kiến production | Đo tác động khi có scraper |
-| E — Insight + export path | Giống C, gửi trace tới Collector test/staging với network và exporter gần production | Đo chi phí export và xử lý telemetry |
+| A — Baseline | Application without Spring Modulith Insight; identical business logic and benchmark infrastructure | Initial performance baseline |
+| B — Actuator control | Includes Spring Boot Actuator and the same metrics registry without Modulith observability enabled | Measure baseline cost of management/metrics infrastructure |
+| C — Insight | Enables spring-modulith-starter-insight, chosen tracing bridge, and sampling policy | Measure overall Insight impact in application setup |
+| D — Insight + scrape | Same as C, adding Prometheus scraping at the expected production interval | Measure impact with active scraper |
+| E — Insight + export path | Same as C, exporting traces to a test/staging Collector over production-like network and exporter | Measure export and telemetry processing cost |
 
-Không phải dự án nào cũng cần đủ năm biến thể. Nếu chỉ cần quyết định bật Insight hay không, A và C là phép so sánh chính; B, D và E giúp giải thích phần overhead đến từ đâu.
+Not every project needs all five variants. If you only need to decide whether to enable Insight, A and C form the primary comparison; B, D, and E help explain where overhead comes from.
 
-### 3.2. Giữ hạ tầng chung giữa baseline và Insight
+### 3.2. Keep Infrastructure Identical Between Baseline and Insight
 
-Khi mục tiêu là đo riêng phần Modulith, giữ các yếu tố sau giống nhau:
+When the goal is to isolate Modulith's share, hold these identical:
 
-- JDK distribution/version và JVM flags.
-- Spring Boot version và các dependency chung.
-- CPU/memory quota, container limits và node type.
-- Heap size, garbage collector và container runtime.
-- Database, broker và dataset.
-- Số replica và concurrency.
-- Business code, listener, transaction boundaries và request mix.
-- HTTP client/server instrumentation chung nếu đang có.
+- JDK distribution/version and JVM flags.
+- Spring Boot version and shared dependencies.
+- CPU/memory quotas, container limits, and node type.
+- Heap size, garbage collector, and container runtime.
+- Database, broker, and dataset.
+- Replica count and concurrency.
+- Business code, listeners, transaction boundaries, and request mix.
+- Shared HTTP client/server instrumentation if already present.
 
-Nếu baseline không có tracing infrastructure nhưng bản Insight có tracing bridge/exporter, phép so sánh A-C đo tổng chi phí của cả hai thay đổi. Hãy ghi rõ điều đó. Nếu muốn tách riêng Modulith instrumentation, giữ tracing bridge và exporter chung ở cả hai biến thể, rồi chỉ bật/tắt Modulith observability giữa chúng.
+If the baseline lacks tracing infrastructure while the Insight variant adds a tracing bridge/exporter, the A–C comparison measures the combined cost of both changes. Document that clearly. To isolate Modulith instrumentation alone, keep the tracing bridge and exporter identical in both variants and toggle only Modulith observability between them.
 
-### 3.3. Tránh cấu hình giả tạo
+### 3.3. Avoid Artificial Configurations
 
-Không tắt sampling, exporter hoặc instrumentation bằng một property tự suy đoán. Chỉ dùng cấu hình được tài liệu của đúng phiên bản Spring Boot/Spring Modulith hỗ trợ.
+Do not disable sampling, exporters, or instrumentation using guessed properties. Use only configurations documented for your exact Spring Boot/Spring Modulith version.
 
-Nếu cần tách thành phần để đo, dùng các build variants hoặc profile rõ ràng:
+To separate components for measurement, use clean build variants or explicit profiles:
 
 - Actuator-only control.
 - Modulith observability enabled.
-- Modulith observability với exporter/scrape production-like.
+- Modulith observability with production-like exporter/scrape.
 
-Không dùng một profile benchmark khác xa production rồi lấy kết quả đó làm overhead production.
+Do not benchmark a profile wildly different from production and report its numbers as production overhead.
 
-## 4. Xác định workload cho từng loại overhead
+## 4. Defining Workloads for Each Overhead Type
 
-Insight tác động ở nhiều điểm. Nên tạo ít nhất ba workload riêng và một workload end-to-end.
+Insight impacts multiple points. Build at least three focused workloads plus one end-to-end workload.
 
-### 4.1. Workload A — Event publication
+### 4.1. Workload A — Event Publication
 
-Mục tiêu: đo tác động của event metrics khi application publish nhiều domain events.
+Goal: measure event metrics impact when the application publishes many domain events.
 
-Thiết kế:
+Design:
 
-1. Dùng cùng event type và cùng phân bố module.
-2. Gọi ApplicationEventPublisher.publishEvent() qua đường xử lý thực tế.
-3. Giữ listener và transaction logic giống nhau.
-4. Không thêm custom tag trong lần đo đầu.
-5. Đo event publications/second, publish path latency, CPU và allocation.
+1. Use the same event types and module distribution.
+2. Invoke ApplicationEventPublisher.publishEvent() through the real execution path.
+3. Keep listener and transaction logic identical.
+4. Do not add custom tags in the initial measurement.
+5. Measure event publications/second, publish path latency, CPU, and allocation.
 
-Với hai counters mặc định, có thể ước lượng ban đầu:
+With the two default counters, an initial estimate is:
 
 ```text
 counter updates / second
   ≈ event publications / second × 2
 ```
 
-Đây là mô hình ước lượng theo hai metric được tài liệu công bố, không phải cam kết về số thao tác nội bộ của mọi phiên bản. Kiểm tra meter thực tế và đo trên workload đang chạy.
+This is an estimation model based on the two documented metrics, not a guarantee of internal operations across every version. Inspect actual meters and measure on the running workload.
 
-### 4.2. Workload B — Lời gọi xuyên module
+### 4.2. Workload B — Cross-Module Calls
 
-Mục tiêu: đo chi phí module entry spans.
+Goal: measure module entry span overhead.
 
-Thiết kế:
+Design:
 
-1. Gọi Spring bean thông qua module API.
-2. Tạo chuỗi lời gọi qua hai hoặc nhiều module.
-3. Giữ method body và số lần gọi giống nhau giữa các biến thể.
-4. Đo latency của boundary method và request tổng.
-5. Đếm số module invocations để tính overhead theo một request.
+1. Invoke Spring beans through module APIs.
+2. Build a call chain across two or more modules.
+3. Keep method bodies and call counts identical across variants.
+4. Measure boundary method latency and overall request latency.
+5. Count module invocations to compute overhead per request.
 
-Đảm bảo benchmark thực sự đi qua Spring-managed components thuộc module API. Gọi trực tiếp một object được tạo bằng new hoặc gọi method nội bộ không đi qua boundary instrumented có thể không tạo cùng loại span.
+Ensure the benchmark genuinely traverses Spring-managed components belonging to module APIs. Directly calling an object instantiated with new or calling internal methods without crossing instrumented boundaries may not produce the same spans.
 
-### 4.3. Workload C — Management endpoint và scrape
+### 4.3. Workload C — Management Endpoints and Scraping
 
-Mục tiêu: đo chi phí chỉ phát sinh khi endpoint được gọi.
+Goal: measure overhead incurred only when endpoints are called.
 
-Đo riêng:
+Measure separately:
 
 - /actuator/modulith.
 - /actuator/metrics.
 - /actuator/metrics/module.events.published.
 - /actuator/prometheus.
 
-Với mỗi endpoint, ghi response bytes, p50/p95 latency, request rate và CPU khi scrape. Không trộn traffic management vào latency của business endpoint nếu muốn đo request path riêng.
+For each endpoint, record response bytes, p50/p95 latency, request rate, and CPU during scraping. Do not mix management traffic into business endpoint latency if you want to measure the request path cleanly.
 
-### 4.4. Workload D — End-to-end
+### 4.4. Workload D — End-to-End
 
-Chạy một flow gần production, ví dụ:
+Run a production-like flow, for example:
 
 ```text
 POST /orders
@@ -177,11 +177,11 @@ POST /orders
   -> inventory.OrderPlacedListener
 ```
 
-Đo throughput và latency tổng, đồng thời xác nhận module spans và event counters xuất hiện. Workload này cho biết tác động tổng hợp trong luồng thực tế; các workload A/B/C giúp giải thích nguyên nhân.
+Measure overall throughput and latency while confirming module spans and event counters appear. This workload shows combined impact in a realistic flow; workloads A/B/C explain the breakdown.
 
-## 5. Chuẩn bị cấu hình Insight
+## 5. Preparing the Insight Configuration
 
-Ví dụ Gradle dependency:
+Example Gradle dependency:
 
 ```groovy
 dependencies {
@@ -189,9 +189,9 @@ dependencies {
 }
 ```
 
-Dependency version nên được quản lý bằng Spring Modulith BOM/dependency management tương thích với Spring Boot của dự án.
+Dependency versions should be managed by a Spring Modulith BOM/dependency management compatible with your project's Spring Boot version.
 
-Nếu dùng Prometheus, bổ sung registry:
+If using Prometheus, add the registry:
 
 ```groovy
 dependencies {
@@ -199,11 +199,11 @@ dependencies {
 }
 ```
 
-Nếu cần trace export, bổ sung tracing bridge và exporter theo stack được chọn. Insight starter không tự thêm mọi exporter hoặc tự quyết định backend.
+If trace export is required, add the tracing bridge and exporter matching your chosen stack. The Insight starter does not automatically add every exporter or pick a backend.
 
-### 5.1. Sampling phải giống nhau giữa các lần đo
+### 5.1. Keep Sampling Identical Across Runs
 
-Với Spring Boot, sampling probability thường được cấu hình qua:
+In Spring Boot, sampling probability is typically configured via:
 
 ```yaml
 management:
@@ -212,187 +212,187 @@ management:
       probability: 0.1
 ```
 
-Spring Boot hiện hành mặc định sampling 10% request. Tuy nhiên, hãy đọc cấu hình effective của dự án và ghi rõ sampler thực tế. Nếu biến thể A không tạo module spans còn C có, phần chênh lệch bao gồm chi phí recording/export của số trace được sample.
+Current Spring Boot defaults to sampling 10% of requests. Still, inspect your project's effective configuration and document the active sampler. If variant A generates no module spans while C does, the delta includes recording/export overhead for the sampled traces.
 
-Không so sánh baseline không có trace với Insight ở sampling 100% rồi kết luận tỷ lệ overhead đó sẽ xuất hiện khi production sampling 10%.
+Never compare a trace-free baseline against Insight at 100% sampling and claim that exact overhead ratio will occur in production at 10% sampling.
 
-### 5.2. Giữ exporter và Collector ổn định
+### 5.2. Keep the Exporter and Collector Stable
 
-Nếu đo export overhead:
+When measuring export overhead:
 
-- Dùng cùng Collector version/config trong các lần chạy.
-- Đặt Collector trên hạ tầng ổn định, tốt nhất tách khỏi process ứng dụng.
-- Ghi endpoint, protocol, TLS, compression, batch và retry settings.
-- Theo dõi exporter queue, send failures và Collector CPU/memory.
-- Không thay backend hoặc network path giữa hai lần chạy.
+- Use the same Collector version/configuration across runs.
+- Run the Collector on stable infrastructure, ideally separate from the application process.
+- Record endpoint, protocol, TLS, compression, batching, and retry settings.
+- Monitor exporter queue, send failures, and Collector CPU/memory.
+- Never change the backend or network path between two runs.
 
-Để đo phần chi phí do exporter, có thể so sánh cùng instrumentation/sampling với exporter path được cấu hình và không được cấu hình, nhưng cần ghi rõ đây là hai cấu hình telemetry khác nhau. Không diễn giải kết quả thành chi phí của module spans thuần túy.
+To measure exporter-attributable cost, you can compare the same instrumentation/sampling with and without the exporter path configured, explicitly noting these are two different telemetry configurations. Do not present that delta as pure module span cost.
 
-## 6. Quy trình chạy benchmark có kiểm soát
+## 6. Controlled Benchmarking Process
 
-### 6.1. Chuẩn hóa môi trường
+### 6.1. Standardize the Environment
 
-Trước mỗi lần chạy, ghi lại:
+Before each run, record:
 
-| Thông tin | Giá trị cần ghi |
+| Item | Value to Record |
 | --- | --- |
-| Git revision | Commit SHA của source |
+| Git revision | Source commit SHA |
 | Build variant | Baseline, Actuator-only, Insight, Insight + scrape/export |
 | JDK/JVM | Vendor, version, flags |
 | Spring Boot | Version |
 | Spring Modulith | Version |
 | Micrometer/tracing bridge | Version |
-| CPU/memory | Container limit và host/node |
+| CPU/memory | Container limits and host/node |
 | Heap/GC | Heap min/max, collector |
 | Dependencies | Database, broker, registry, exporter |
 | Workload | Request/event mix, rate, concurrency, duration |
-| Sampling | Sampler, probability và parent behavior |
-| Scrape | Interval, target và số series |
+| Sampling | Sampler, probability, and parent behavior |
+| Scrape | Interval, targets, and series count |
 
-Không dùng chung một Collector process đang bị workload khác làm nóng hoặc quá tải cho các lần benchmark.
+Do not share a single Collector process that is already warmed or overloaded by other workloads across benchmark runs.
 
 ### 6.2. Warm-up
 
-JVM cần thời gian khởi động JIT, cache, connection pool và Micrometer registry. Mỗi lần chạy nên có:
+The JVM needs time to warm up JIT compilation, caches, connection pools, and the Micrometer registry. Each run should have:
 
-1. Startup riêng.
-2. Warm-up workload đủ để JIT và connection pool ổn định.
-3. Giai đoạn đo chính.
-4. Cool-down hoặc drain request đang chạy.
+1. A clean startup.
+2. Enough warm-up load for JIT and connection pools to stabilize.
+3. The main measurement window.
+4. Cool-down or draining of in-flight requests.
 
-Không lấy số liệu startup/warm-up làm steady-state performance.
+Never include startup/warm-up numbers in steady-state performance.
 
-### 6.3. Dùng arrival rate ổn định
+### 6.3. Use a Steady Arrival Rate
 
-Với load test HTTP, ưu tiên mô hình arrival-rate/open workload nếu mục tiêu là giữ lượng request đến ổn định. Khi server chậm, closed-loop client có thể tự giảm tốc độ gửi request và che giấu việc throughput bị suy giảm.
+For HTTP load testing, prefer an arrival-rate/open-workload model when the goal is holding incoming request volume steady. When the server slows down, closed-loop clients throttle their own send rate and mask throughput degradation.
 
-Ghi rõ:
+Specify:
 
 - Target requests/second.
-- Số virtual users hoặc concurrency.
+- Virtual users or concurrency.
 - Timeout.
 - Ramp-up.
 - Duration.
 - Error threshold.
 
-Nếu dùng k6, có thể bắt đầu với executor constant-arrival-rate; với Gatling, dùng injection profile phù hợp. Cấu hình cụ thể phải dựa trên capacity test của ứng dụng.
+With k6, you can start with the constant-arrival-rate executor; with Gatling, use an appropriate injection profile. Exact settings must reflect your application's capacity tests.
 
-### 6.4. Lặp lại và đổi thứ tự
+### 6.4. Repeat and Alternate Order
 
-Chạy mỗi biến thể nhiều lần, ví dụ tối thiểu năm lượt sau warm-up. Xen kẽ hoặc ngẫu nhiên thứ tự chạy để giảm bias do nhiệt độ CPU, cache, noisy neighbor hoặc backend drift.
+Run each variant multiple times—for example, at least five post-warm-up runs. Alternate or randomize run order to reduce bias from CPU thermals, caches, noisy neighbors, or backend drift.
 
-So sánh median và percentile giữa các lần chạy. Nếu chênh lệch nhỏ hơn dao động giữa các lượt, chưa đủ bằng chứng để quy kết cho Insight.
+Compare medians and percentiles across runs. If the difference is smaller than run-to-run variance, you do not have enough evidence to attribute it to Insight.
 
-## 7. Chỉ số cần thu thập
+## 7. Metrics to Collect
 
-### 7.1. Business performance
+### 7.1. Business Performance
 
-| Chỉ số | Ý nghĩa |
+| Metric | Meaning |
 | --- | --- |
-| Throughput | Số request/event xử lý mỗi giây |
-| p50 latency | Độ trễ điển hình |
-| p95 latency | Độ trễ của nhóm request chậm |
-| p99 latency | Đuôi phân phối, nhạy với pause và contention |
-| Error rate | Tỷ lệ request/event thất bại |
-| Queue/consumer lag | Tác động lên async flow nếu có |
+| Throughput | Requests/events processed per second |
+| p50 latency | Typical latency |
+| p95 latency | Latency of slower requests |
+| p99 latency | Tail latency, sensitive to pauses and contention |
+| Error rate | Percentage of failed requests/events |
+| Queue/consumer lag | Impact on async flows if applicable |
 
-Không chỉ nhìn average latency. Insight có thể có tác động nhỏ lên trung bình nhưng rõ hơn ở p99 khi có allocation, contention hoặc export pressure.
+Do not look only at average latency. Insight may have minimal effect on the mean yet a clearer effect at p99 when allocations, contention, or export pressure occur.
 
-### 7.2. JVM và process
+### 7.2. JVM and Process
 
-Thu thập:
+Collect:
 
 - Process CPU usage.
 - Heap used/committed.
 - Allocation rate.
-- GC count và pause duration.
-- Thread count và executor queue.
-- Class loading và JIT compilation khi đo startup.
-- Container CPU throttling và memory pressure.
+- GC count and pause duration.
+- Thread count and executor queues.
+- Class loading and JIT compilation when measuring startup.
+- Container CPU throttling and memory pressure.
 
-Spring Boot Actuator/Micrometer cung cấp JVM, process, system và application metrics nếu các registry/instrumentation tương ứng được cấu hình. Dùng cùng nguồn đo ở tất cả biến thể.
+Spring Boot Actuator/Micrometer provides JVM, process, system, and application metrics when the corresponding registries/instrumentation are configured. Use the same measurement sources across all variants.
 
-### 7.3. Observability overhead
+### 7.3. Observability Overhead
 
-Ghi riêng:
+Record separately:
 
-- Số meter và active time series.
+- Meter count and active time series.
 - Event counter rate.
-- Số module spans được tạo/record/export.
+- Module spans created/recorded/exported.
 - Trace sampling probability.
-- Export queue size và dropped spans.
+- Export queue size and dropped spans.
 - Export duration/send failures.
-- /actuator/prometheus response bytes và duration.
-- /actuator/modulith response bytes và duration.
-- Prometheus scrape duration và samples ingested.
+- /actuator/prometheus response bytes and duration.
+- /actuator/modulith response bytes and duration.
+- Prometheus scrape duration and samples ingested.
 
-Không dùng số trace tìm thấy trên backend làm số invocation chính xác nếu sampling đang bật.
+Do not use the count of traces found in the backend as the exact invocation count when sampling is enabled.
 
-## 8. Đo startup và readiness
+## 8. Measuring Startup and Readiness
 
-Insight thêm dependency và auto-configuration nên startup/ready time cũng cần được kiểm tra.
+Because Insight adds dependencies and auto-configuration, startup/ready times must also be checked.
 
-Spring Boot công bố các application startup metrics:
+Spring Boot publishes application startup metrics:
 
-- application.started.time: thời gian từ lúc bắt đầu startup đến khi application context đã khởi động.
-- application.ready.time: thời gian đến khi ứng dụng sẵn sàng phục vụ request.
+- application.started.time: time from startup initiation until the application context has started.
+- application.ready.time: time until the application is ready to service requests.
 
-So sánh hai meter này giữa baseline và Insight trên cùng JVM/hạ tầng. Ngoài ra, ghi wall-clock từ lúc process start đến readiness probe success để bao gồm startup behavior thực tế của deployment.
+Compare these two meters between baseline and Insight on the same JVM/infrastructure. Additionally, record wall-clock time from process start to readiness probe success to capture real deployment startup behavior.
 
-Không chỉ nhìn application.started.time: instance có thể khởi động context xong nhưng còn startup tasks hoặc readiness chưa chuyển sang nhận traffic.
+Do not look only at application.started.time: an instance may finish starting its context while still running startup tasks or not yet passing readiness to receive traffic.
 
-## 9. Tách riêng từng nguồn overhead
+## 9. Isolating Each Source of Overhead
 
-### 9.1. Module spans
+### 9.1. Module Spans
 
-Đo lời gọi qua module API với cùng số lần invocation. So sánh:
+Measure cross-module API calls with identical invocation counts. Compare:
 
-- Latency của boundary method.
+- Boundary method latency.
 - Request p95/p99.
-- CPU và allocation.
-- Số span được record/export.
+- CPU and allocation.
+- Spans recorded/exported.
 
-Tác động có thể phụ thuộc số boundary calls trên mỗi request. Một request gọi qua 20 module API có thể tạo nhiều span hơn request chỉ gọi qua một boundary.
+Impact can depend on boundary calls per request. A request crossing 20 module APIs can create many more spans than a request crossing a single boundary.
 
-### 9.2. Event metrics
+### 9.2. Event Metrics
 
-Đo workload publish event với cùng event type distribution. So sánh:
+Measure an event-publishing workload with an identical event type distribution. Compare:
 
 - Event publications/second.
 - Publish path latency.
 - CPU/allocation.
-- Số meter/series sau khi các event types xuất hiện.
+- Meter/series count after all event types have occurred.
 
-Hai counters mặc định có thể được cập nhật theo mỗi event publication. Tăng event rate làm số counter updates tăng, nhưng không nhất thiết làm cardinality tăng nếu tên meter và tag set giữ nguyên.
+The two default counters can be updated per event publication. Raising event rate increases counter updates, yet does not necessarily increase cardinality if meter names and tag sets stay fixed.
 
-### 9.3. Actuator management endpoint
+### 9.3. Actuator Management Endpoints
 
-Gọi endpoint theo tần suất kiểm soát, tách khỏi business load:
+Call endpoints at a controlled rate separate from business load:
 
-| Endpoint | Đo gì |
+| Endpoint | What It Measures |
 | --- | --- |
-| /actuator/modulith | Chi phí tạo/serialize response module graph |
-| /actuator/metrics | Chi phí liệt kê meter |
-| /actuator/metrics/module.events.published | Chi phí đọc một meter cụ thể |
-| /actuator/prometheus | Chi phí render exposition format và payload |
+| /actuator/modulith | Cost to build/serialize the module graph response |
+| /actuator/metrics | Cost to list meters |
+| /actuator/metrics/module.events.published | Cost to read a specific meter |
+| /actuator/prometheus | Cost to render exposition format and payload |
 
-Không gọi /actuator/modulith liên tục để mô phỏng traffic nghiệp vụ. Endpoint này thường được dùng để kiểm tra kiến trúc hoặc bởi công cụ quản trị, không phải API business hot path.
+Do not hammer /actuator/modulith continuously to simulate business traffic. This endpoint is meant for architecture inspection or management tooling, not the business hot path.
 
-### 9.4. Exporter và Collector
+### 9.4. Exporter and Collector
 
-So sánh khi có cùng số span được record:
+Compare with the same number of recorded spans:
 
-- Exporter disabled/no external export path (nếu cấu hình stack cho phép).
-- Exporter enabled tới Collector ổn định.
-- Collector forwarding tới backend thực tế.
+- Exporter disabled / no external export path (if your stack configuration allows).
+- Exporter enabled toward a stable Collector.
+- Collector forwarding to a real backend.
 
-Đo CPU ứng dụng, allocation, queue, send failures, Collector CPU/memory và backend ingestion. Nếu chỉ đo response time của ứng dụng mà bỏ qua Collector, bạn có thể bỏ sót nơi chi phí chuyển sang.
+Measure application CPU, allocation, queues, send failures, Collector CPU/memory, and backend ingestion. Measuring only application response time while ignoring the Collector can hide where the cost shifted.
 
-## 10. Bảng kết quả benchmark
+## 10. Benchmark Results Table
 
-Dùng bảng sau để ghi số liệu thực tế; không điền giá trị ước đoán thay cho phép đo:
+Use this table to record real measurements; never fill in estimates in place of measurements:
 
-| Chỉ số | Baseline | Actuator-only | Insight | Insight + scrape/export |
+| Metric | Baseline | Actuator-only | Insight | Insight + scrape/export |
 | --- | ---: | ---: | ---: | ---: |
 | Throughput (req/s) | — | — | — | — |
 | p50 latency (ms) | — | — | — | — |
@@ -409,65 +409,65 @@ Dùng bảng sau để ghi số liệu thực tế; không điền giá trị ư
 | Prometheus payload (KB) | — | — | — | — |
 | Export failures | — | — | — | — |
 
-### 10.1. Tính overhead phần trăm
+### 10.1. Computing Percentage Overhead
 
-Với chỉ số mà giá trị tăng là xấu, như latency hoặc CPU:
+For metrics where higher values are worse, such as latency or CPU:
 
 ```text
 overhead (%) = (Insight - Baseline) / Baseline × 100
 ```
 
-Với throughput, chiều tốt/xấu ngược lại:
+For throughput, good/bad direction is reversed:
 
 ```text
 throughput change (%) = (Insight - Baseline) / Baseline × 100
 ```
 
-Ví dụ nếu p95 baseline là 100 ms và Insight là 104 ms:
+For example, if baseline p95 is 100 ms and Insight is 104 ms:
 
 ```text
 (104 - 100) / 100 × 100 = 4% p95 latency increase
 ```
 
-Đây là ví dụ tính toán, không phải kết quả benchmark của một ứng dụng cụ thể.
+This is a calculation example, not a benchmark result from a specific application.
 
-### 10.2. Đọc kết quả theo phân phối
+### 10.2. Reading Results Across the Distribution
 
-Nếu p50 gần như không đổi nhưng p99 tăng:
+If p50 stays nearly unchanged while p99 rises:
 
-- Kiểm tra allocation spikes và GC pauses.
-- Kiểm tra export batch hoặc queue contention.
-- Kiểm tra CPU throttling và thread pool saturation.
-- Xem số module spans trên request chậm.
+- Check allocation spikes and GC pauses.
+- Check export batches or queue contention.
+- Check CPU throttling and thread pool saturation.
+- Check module span counts on slow requests.
 
-Nếu throughput giảm nhưng latency không đổi, có thể load generator, CPU quota hoặc concurrency đang giới hạn. Đừng quy kết cho Insight khi workload không giữ được target arrival rate.
+If throughput drops while latency stays flat, the load generator, CPU quota, or concurrency may be capping load. Do not blame Insight when the workload failed to sustain the target arrival rate.
 
-## 11. Công cụ đo phù hợp
+## 11. Appropriate Measurement Tools
 
-### 11.1. Load generator
+### 11.1. Load Generators
 
-- k6: phù hợp với HTTP arrival-rate profile và kịch bản API lặp lại.
-- Gatling: phù hợp với workload nhiều bước, phân phối dữ liệu và concurrency.
-- wrk/wrk2: phù hợp với benchmark HTTP đơn giản; cần chú ý open-loop/constant-rate behavior.
-- Integration test: phù hợp đo event publication và module boundary bên trong ứng dụng.
+- k6: well suited for HTTP arrival-rate profiles and repeatable API scenarios.
+- Gatling: well suited for multi-step workloads, data distributions, and concurrency.
+- wrk/wrk2: well suited for simple HTTP benchmarks; pay attention to open-loop/constant-rate behavior.
+- Integration tests: well suited for measuring event publications and module boundaries inside the application.
 
-Giữ nguyên script, dataset và target rate giữa các build.
+Keep scripts, datasets, and target rates identical across builds.
 
-### 11.2. JVM profiling
+### 11.2. JVM Profiling
 
-**Java Flight Recorder (JFR)** giúp xem:
+**Java Flight Recorder (JFR)** helps inspect:
 
-- CPU samples và hot methods.
-- Allocation by class/call path.
-- Garbage collection và pause.
+- CPU samples and hot methods.
+- Allocations by class/call path.
+- Garbage collection and pauses.
 - Thread park/lock contention.
-- Socket/file I/O và thread activity.
+- Socket/file I/O and thread activity.
 
-Chạy JFR với cấu hình tương đương cho baseline và Insight. Dùng profile duration đủ dài và so sánh cùng workload. JFR có overhead riêng, vì vậy bật ở cả hai biến thể hoặc thực hiện một vòng profiling riêng ngoài vòng latency chính.
+Run JFR with identical settings for baseline and Insight. Use a sufficiently long profiling window and compare on the same workload. JFR has its own overhead, so either enable it in both variants or run a separate profiling pass outside the main latency run.
 
-### 11.3. Micrometer và Actuator
+### 11.3. Micrometer and Actuator
 
-Dùng cùng meter registry ở mọi biến thể để lấy JVM/process metrics. Nếu expose endpoint, giới hạn danh sách endpoint cần thiết:
+Use the exact same meter registry across all variants to gather JVM/process metrics. When exposing endpoints, limit the list to what is needed:
 
 ```yaml
 management:
@@ -477,165 +477,165 @@ management:
         include: health,metrics,prometheus,modulith
 ```
 
-Endpoint metrics và prometheus cần registry/exposure phù hợp. Endpoint modulith cần Insight hoặc dependency Actuator của Spring Modulith.
+The metrics and prometheus endpoints require the appropriate registry/exposure. The modulith endpoint requires Insight or Spring Modulith's Actuator dependency.
 
-### 11.4. JMH dùng đúng phạm vi
+### 11.4. Using JMH in the Right Scope
 
-JMH phù hợp để đo một thao tác nhỏ, ví dụ so sánh counter update của registry trong điều kiện thread contention. Nó không thay thế benchmark toàn ứng dụng vì không đại diện đầy đủ event dispatch, transaction, module proxy, exporter và network.
+JMH is suited for measuring a small operation, such as comparing registry counter updates under thread contention. It does not replace full-application benchmarks because it omits real event dispatch, transactions, module proxies, exporters, and networking.
 
-Nếu dùng JMH, ghi fork count, warmup iterations, measurement iterations, thread count và registry implementation. Dùng kết quả như dữ liệu bổ sung để giải thích hot path, không làm tiêu chí duy nhất để quyết định bật Insight.
+If using JMH, record fork count, warmup iterations, measurement iterations, thread count, and registry implementation. Treat JMH results as supplementary data explaining hot paths, never as the sole criterion for enabling Insight.
 
-## 12. Tiêu chí chấp nhận trước khi bật production
+## 12. Acceptance Criteria Before Enabling in Production
 
-Đặt ngưỡng dựa trên SLO và ngân sách của dịch vụ. Ví dụ cấu trúc tiêu chí:
+Set thresholds based on service SLOs and budgets. Example criteria structure:
 
-| Hạng mục | Điều kiện chấp nhận |
+| Item | Acceptance Condition |
 | --- | --- |
-| Business latency | p95/p99 vẫn trong SLO và mức tăng không vượt budget đã duyệt |
-| Throughput | Đạt target arrival rate với error rate trong ngưỡng |
-| CPU | Có headroom cho peak traffic và burst |
-| Memory/GC | Heap, allocation và pause không gây pressure vượt ngưỡng |
-| Startup/readiness | Ready time vẫn đáp ứng rollout/startup budget |
-| Metrics cardinality | Active series và scrape payload trong budget |
-| Trace export | Queue không tăng liên tục, dropped/send-failed spans trong ngưỡng |
-| Actuator | Management endpoint trả lời trong timeout monitoring |
-| Correctness | Event metrics, module spans và module graph phản ánh đúng |
+| Business latency | p95/p99 stays within SLO and increase does not exceed approved budget |
+| Throughput | Meets target arrival rate with error rate within threshold |
+| CPU | Retains headroom for peak traffic and bursts |
+| Memory/GC | Heap, allocation, and pauses stay within pressure thresholds |
+| Startup/readiness | Ready time still meets rollout/startup budget |
+| Metrics cardinality | Active series and scrape payload within budget |
+| Trace export | Queue does not grow continuously; dropped/send-failed spans within threshold |
+| Actuator | Management endpoints respond within monitoring timeout |
+| Correctness | Event metrics, module spans, and module graph reflect truth |
 
-Không đặt một ngưỡng overhead cố định cho mọi dịch vụ. Một API có SLO p99 chặt có thể cần budget khác với batch worker. Ghi ngưỡng trước benchmark để tránh điều chỉnh tiêu chí sau khi nhìn kết quả.
+Do not impose one fixed overhead threshold across every service. An API with a tight p99 SLO needs a different budget than a batch worker. Define thresholds before benchmarking to avoid moving goalposts after seeing results.
 
-## 13. Tối ưu nếu overhead vượt budget
+## 13. Optimizing When Overhead Exceeds Budget
 
-### 13.1. Kiểm tra số boundary calls
+### 13.1. Check Boundary Call Counts
 
-Nếu một request tạo quá nhiều module spans:
+If a single request produces too many module spans:
 
-- Xem module API có bị gọi lặp trong vòng lặp không.
-- Kiểm tra dependency graph và call pattern.
-- Đo số span/request theo từng operation.
-- Chỉ thay đổi instrumentation sau khi xác định boundary thực sự có giá trị quan sát.
+- Check whether module APIs are called repeatedly inside loops.
+- Inspect the dependency graph and call patterns.
+- Measure spans/request per operation.
+- Change instrumentation only after confirming which boundaries carry diagnostic value.
 
-Không bỏ module boundary chỉ để giảm span nếu boundary đó có ý nghĩa kiến trúc hoặc cần điều tra.
+Do not remove a module boundary solely to trim span counts if that boundary is architecturally meaningful or needed for debugging.
 
-### 13.2. Kiểm soát event metric cardinality
+### 13.2. Control Event Metric Cardinality
 
-- Giữ module/event tags hữu hạn.
-- Không thêm order ID, customer ID, request ID hoặc email làm tag.
-- Chỉ thêm enum/nhóm giá trị đã chuẩn hóa.
-- Đo active series sau khi chạy đủ event types.
+- Keep module/event tags bounded.
+- Never add order ID, customer ID, request ID, or email as tags.
+- Only add normalized enums/value groups.
+- Measure active series after exercising all event types.
 
-Counter increment rate cao không nhất thiết gây cardinality cao; tag set động mới là yếu tố làm số series phình ra.
+High counter increment rate does not inherently cause high cardinality; dynamic tag sets are what inflate series counts.
 
-### 13.3. Điều chỉnh sampling có căn cứ
+### 13.3. Tune Sampling with Evidence
 
-Nếu trace recording/export tạo tải lớn:
+If trace recording/export creates heavy load:
 
-- Xem sampling probability và parent-based sampler.
-- Đánh giá tỷ lệ trace giữ lại so với nhu cầu điều tra.
-- Giữ trace lỗi/chậm bằng tail sampling nếu kiến trúc Collector hỗ trợ và đủ capacity.
-- Đo ingress load, queue và backend storage sau thay đổi.
+- Inspect sampling probability and the parent-based sampler.
+- Weigh retained trace ratio against investigation needs.
+- Retain error/slow traces via tail sampling if your Collector architecture supports it with adequate capacity.
+- Measure ingress load, queues, and backend storage after changes.
 
-Sampling ảnh hưởng traces, không làm giảm event metrics counters. Không hạ sampling để xử lý một vấn đề cardinality do metric tags động.
+Sampling affects traces; it does not reduce event metrics counters. Never lower sampling to fix a cardinality issue caused by dynamic metric tags.
 
-### 13.4. Tối ưu scrape và exporter
+### 13.4. Optimize Scraping and the Exporter
 
-- Chọn scrape interval theo độ trễ phát hiện cần thiết.
-- Giảm số series bằng cách sửa tag schema tại nguồn.
-- Kiểm tra response size và scrape duration.
-- Điều chỉnh batch/queue sau khi đo throughput và memory.
-- Đặt Collector gần workload khi network latency là yếu tố lớn.
+- Choose a scrape interval aligned with required detection latency.
+- Cut series count by fixing tag schemas at the source.
+- Check response size and scrape duration.
+- Tune batch/queue settings after measuring throughput and memory.
+- Place the Collector close to workloads when network latency is significant.
 
-Không tăng queue vô hạn để che giấu backend không đủ throughput.
+Do not grow queues unboundedly to hide an under-provisioned backend.
 
-### 13.5. Chỉ expose endpoint cần thiết
+### 13.5. Expose Only Needed Endpoints
 
-Management endpoint chỉ nên được scrape/gọi theo mục đích. Tránh polling module graph hoặc metrics endpoint với tần suất cao không cần thiết. Dùng health probes riêng cho orchestrator và metrics scrape interval riêng cho monitoring.
+Management endpoints should only be scraped/called purposefully. Avoid polling the module graph or metrics endpoints at unnecessarily high frequencies. Use dedicated health probes for orchestrators and separate scrape intervals for monitoring.
 
-## 14. Rollout theo từng bước
+## 14. Phased Rollout
 
-1. **Baseline:** chạy benchmark trước Insight và lưu kết quả.
-2. **Canary:** bật Insight trên một phần instance hoặc staging có traffic tương đương.
-3. **Compare:** so throughput, latency, CPU, memory, GC, series và export metrics.
-4. **Inspect:** xác nhận module spans và event counters có ích, không có tag cardinality bất thường.
-5. **Tune:** điều chỉnh sampling, exporter, scrape và instrumentation theo dữ liệu.
-6. **Expand:** mở rộng rollout khi mọi tiêu chí chấp nhận đạt.
-7. **Rollback:** khôi phục dependency/config version trước đó nếu SLO hoặc resource budget vượt ngưỡng.
+1. **Baseline:** run pre-Insight benchmarks and save results.
+2. **Canary:** enable Insight on a subset of instances or staging with equivalent traffic.
+3. **Compare:** compare throughput, latency, CPU, memory, GC, series, and export metrics.
+4. **Inspect:** confirm module spans and event counters are useful with no abnormal tag cardinality.
+5. **Tune:** adjust sampling, exporter, scraping, and instrumentation from data.
+6. **Expand:** widen rollout once all acceptance criteria pass.
+7. **Rollback:** revert to the prior dependency/config version if SLOs or resource budgets are exceeded.
 
-Trong rolling deployment, so sánh canary và baseline ở cùng thời điểm nếu có thể. Traffic mix, campaign hoặc downstream degradation có thể làm kết quả trước/sau khác nhau dù Insight không đổi.
+During rolling deployments, compare canary and baseline concurrently whenever possible. Traffic mix, campaigns, or downstream degradation can skew before/after numbers even when Insight is unchanged.
 
-## 15. Bảng chẩn đoán kết quả
+## 15. Diagnostic Results Table
 
-| Triệu chứng | Nguyên nhân có thể | Cách kiểm tra |
+| Symptom | Possible Cause | How to Check |
 | --- | --- | --- |
-| p95 tăng ở workload xuyên module | Module span creation, proxy/interceptor hoặc allocation | JFR hot methods, số span/request, boundary latency |
-| Event publish throughput giảm | Counter update, meter lookup hoặc registry contention | Workload event-only, CPU profile, meter count |
-| CPU tăng khi Prometheus scrape | Nhiều series hoặc render payload lớn | Response bytes, scrape rate, active series |
-| Heap tăng sau khi bật Insight | Meter/tag set tăng, exporter queue hoặc trace buffers | Heap histogram, meter count, queue metrics |
-| p99 tăng theo chu kỳ export | Batch export, network hoặc Collector backpressure | JFR I/O, exporter duration/queue, Collector logs |
-| Startup/readiness chậm | Thêm auto-configuration/dependencies hoặc startup instrumentation | application.started.time, application.ready.time, startup logs |
-| Metrics tăng nhưng trace count thấp | Sampling thấp hoặc exporter drop | Sampling config, sampled spans, send failures |
-| Trace volume tăng nhưng event metrics không đổi | Sampling/export policy thay đổi; event volume giữ nguyên | Tách trace pipeline khỏi counter rate |
-| /actuator/modulith chậm nhưng business latency ổn định | Management endpoint response/render cost | Đo endpoint riêng, không gộp với business request |
-| Active series tăng nhanh | Custom tag có cardinality cao | Xem tag values và customizer |
+| p95 rises on cross-module workloads | Module span creation, proxy/interceptor, or allocation | JFR hot methods, spans/request, boundary latency |
+| Event publish throughput drops | Counter updates, meter lookup, or registry contention | Event-only workload, CPU profile, meter count |
+| CPU spikes during Prometheus scrapes | Many series or large render payload | Response bytes, scrape rate, active series |
+| Heap grows after enabling Insight | Growing meters/tag sets, exporter queue, or trace buffers | Heap histogram, meter count, queue metrics |
+| p99 spikes on export intervals | Batch export, network, or Collector backpressure | JFR I/O, exporter duration/queue, Collector logs |
+| Slow startup/readiness | Added auto-configuration/dependencies or startup instrumentation | application.started.time, application.ready.time, startup logs |
+| Metrics rise yet trace count is low | Low sampling or exporter drops | Sampling config, sampled spans, send failures |
+| Trace volume rises while event metrics stay flat | Sampling/export policy changed; event volume unchanged | Separate trace pipeline from counter rate |
+| /actuator/modulith slow while business latency stays steady | Management endpoint response/render cost | Measure endpoint separately from business requests |
+| Active series grow rapidly | High-cardinality custom tag | Inspect tag values and customizer |
 
-## 16. Bài tập tự kiểm tra
+## 16. Self-Check Exercises
 
-**Câu 1.** Insight có thể thêm overhead vào những điểm nào của ứng dụng? Điểm nào không nằm trên mọi business request?
+**Question 1.** Where can Insight add overhead in an application? Which point does not execute on every business request?
 
-**Câu 2.** Vì sao baseline và Insight cần dùng cùng JDK, heap, CPU quota, database và workload?
+**Question 2.** Why must baseline and Insight use the same JDK, heap, CPU quota, database, and workload?
 
-**Câu 3.** Bạn cần đo event metrics. Vì sao nên tạo workload publish event riêng thay vì chỉ dùng HTTP endpoint tổng hợp?
+**Question 3.** You need to measure event metrics. Why should you create a dedicated event-publishing workload instead of relying solely on an aggregate HTTP endpoint?
 
-**Câu 4.** Một request gọi qua 12 module API. Vì sao số module spans có thể ảnh hưởng latency khác với request chỉ đi qua một module boundary?
+**Question 4.** A request calls across 12 module APIs. Why can module span count affect latency differently from a request crossing one module boundary?
 
-**Câu 5.** Prometheus scrape tăng từ 15 giây lên 5 giây. Điều này có làm tăng counter increments trong ứng dụng không? Những chi phí nào thay đổi?
+**Question 5.** Prometheus scraping increases from 15 seconds to 5 seconds. Does this increase counter increments inside the application? Which costs change?
 
-**Câu 6.** JFR cho thấy allocation tăng nhưng p50 không đổi, p99 tăng. Cần kiểm tra những tín hiệu nào?
+**Question 6.** JFR shows higher allocation while p50 is unchanged and p99 increases. Which signals should you inspect?
 
-**Câu 7.** Sampling giảm từ 10% xuống 1%, event metric counter có giảm theo không?
+**Question 7.** Sampling is lowered from 10% to 1%; do event metric counters drop as well?
 
-**Câu 8.** Vì sao không thể dùng một benchmark JMH cho Counter.increment() để kết luận toàn bộ overhead của Insight?
+**Question 8.** Why can't a JMH microbenchmark of Counter.increment() alone determine Insight's overall overhead?
 
-### Gợi ý đáp án
+### Answer Key
 
-1. Module spans phát sinh khi lời gọi đi qua module API instrumented; event counters phát sinh khi publish event; Actuator render khi management endpoint được gọi; scrape/export phát sinh theo pipeline. Module graph endpoint không chạy trên mọi business request.
-2. Để giảm biến gây nhiễu và quy khác biệt cho đúng thành phần đang so sánh.
-3. Vì HTTP flow có thể gồm database, transaction, listener và nhiều module calls; workload event-only giúp tách counter update khỏi các chi phí khác.
-4. Nhiều boundary calls tạo nhiều span hơn, tăng context/span creation, recording và export; tổng chi phí phụ thuộc call count và sampling.
-5. Không. Event counter vẫn tăng theo event publication. Scrape thường xuyên hơn làm tăng render, network, samples/second và backend ingestion.
-6. Kiểm tra allocation hot spots, GC pause, exporter batch, queue, CPU throttling và số span/request.
-7. Không. Trace sampling quyết định spans được ghi/export; event counters độc lập với sampling.
-8. JMH không mô phỏng đầy đủ Spring proxy, event dispatch, transaction, context propagation, scrape, exporter và Collector.
+1. Module spans occur when calls cross instrumented module APIs; event counters increment on event publication; Actuator renders when management endpoints are called; scraping/export runs on pipeline schedules. The module graph endpoint does not run on every business request.
+2. To minimize confounding variables and attribute differences accurately to the component under test.
+3. Because HTTP flows also involve databases, transactions, listeners, and multiple module calls; an event-only workload isolates counter updates from other costs.
+4. More boundary calls create more spans, increasing context/span creation, recording, and export work; total overhead depends on call count and sampling.
+5. No. Event counters still increment per event publication. More frequent scraping increases rendering, network traffic, samples/second, and backend ingestion.
+6. Check allocation hot spots, GC pauses, exporter batching, queues, CPU throttling, and spans/request.
+7. No. Trace sampling controls which spans are recorded/exported; event counters are independent of sampling.
+8. JMH does not simulate Spring proxies, event dispatch, transactions, context propagation, scraping, exporters, and the Collector.
 
-## 17. Checklist benchmark và production rollout
+## 17. Benchmark and Production Rollout Checklist
 
-- [ ] Đã ghi source revision, JDK, Spring Boot, Spring Modulith và Micrometer versions.
-- [ ] Đã tạo baseline và Insight variant trên cùng business code.
-- [ ] Đã giữ CPU/memory quota, heap, GC, database và dataset giống nhau.
-- [ ] Đã tách event publication workload khỏi cross-module invocation workload.
-- [ ] Đã đo Actuator endpoint và Prometheus scrape riêng.
-- [ ] Đã đo exporter/Collector path với cấu hình có thể tái lập.
-- [ ] Đã warm-up JVM và chạy nhiều lượt đo.
-- [ ] Đã giữ target arrival rate và ghi error rate.
-- [ ] Đã thu thập throughput, p50/p95/p99, CPU, allocation, GC và ready time.
-- [ ] Đã ghi meter count, active series, scrape payload và export failures.
-- [ ] Đã giữ sampling policy giống nhau hoặc ghi rõ khác biệt giữa biến thể.
-- [ ] Đã kiểm tra event metrics không bị nhầm với trace sampling.
-- [ ] Đã đặt acceptance criteria trước khi xem kết quả.
-- [ ] Đã có canary, rollback và người chịu trách nhiệm.
+- [ ] Recorded source revision, JDK, Spring Boot, Spring Modulith, and Micrometer versions.
+- [ ] Built baseline and Insight variants on identical business code.
+- [ ] Kept CPU/memory quotas, heap, GC, database, and dataset identical.
+- [ ] Separated event publication workload from cross-module invocation workload.
+- [ ] Measured Actuator endpoints and Prometheus scraping independently.
+- [ ] Measured exporter/Collector path with reproducible configuration.
+- [ ] Warmed up the JVM and executed multiple runs.
+- [ ] Maintained target arrival rate and recorded error rate.
+- [ ] Collected throughput, p50/p95/p99, CPU, allocation, GC, and ready time.
+- [ ] Recorded meter count, active series, scrape payload, and export failures.
+- [ ] Kept sampling policy identical or explicitly documented differences between variants.
+- [ ] Verified event metrics are not confused with trace sampling.
+- [ ] Defined acceptance criteria before inspecting results.
+- [ ] Prepared canary, rollback plan, and designated owner.
 
-## 18. Ghi nhớ
+## 18. Key Takeaways
 
-Đo overhead của Insight cần tách ba nhóm chi phí: **instrumentation trên business path, management/scrape và export/backend pipeline**. Module spans phát sinh khi lời gọi đi qua module API được instrument; event counters tăng khi event được publish; Actuator endpoint và Prometheus scrape chỉ tạo thêm tải khi được gọi.
+Measuring Insight overhead requires separating three cost groups: **in-path business instrumentation, management/scraping, and the export/backend pipeline**. Module spans occur when calls cross instrumented module APIs; event counters increment when events are published; Actuator endpoints and Prometheus scrapes add load only when invoked.
 
-Hãy so sánh baseline với Insight bằng cùng source, JVM, hạ tầng và workload. Đo riêng event publication, cross-module invocation, management endpoint và end-to-end flow; thu thập throughput, p95/p99, CPU, allocation, GC, startup/readiness, series và exporter queue. Giữ sampling/scrape policy ổn định, chạy nhiều lượt và đặt acceptance criteria trước rollout. Chỉ điều chỉnh instrumentation, tags, sampling hoặc scrape sau khi xác định đúng nguồn overhead bằng dữ liệu.
+Compare baseline against Insight using identical source code, JVM, infrastructure, and workloads. Measure event publication, cross-module invocations, management endpoints, and end-to-end flows separately; collect throughput, p95/p99, CPU, allocation, GC, startup/readiness, series count, and exporter queues. Hold sampling/scrape policies steady, run multiple iterations, and set acceptance criteria before rollout. Only tune instrumentation, tags, sampling, or scraping after identifying the true overhead source from data.
 
-### Tài liệu tham khảo
+### References
 
-- [Spring Modulith — Production-ready Features](https://docs.spring.io/spring-modulith/reference/production-ready.html): Insight starter, module entry spans, event metrics và customizer.
-- [Spring Modulith — Appendix: Modules](https://docs.spring.io/spring-modulith/reference/appendix.html): thành phần được Insight starter kéo theo.
-- [Spring Boot — Metrics](https://docs.spring.io/spring-boot/reference/actuator/metrics.html): Micrometer registry, JVM/process metrics và metrics endpoint.
-- [Spring Boot — Observability](https://docs.spring.io/spring-boot/reference/actuator/observability.html): Observation pipeline và cấu hình instrumentation.
-- [Spring Framework — Observability Support](https://docs.spring.io/spring-framework/reference/integration/observability.html): Observation tạo metrics và spans.
-- [Micrometer — Concepts](https://docs.micrometer.io/micrometer/reference/concepts.html): meter types, registry và tag/cardinality concepts.
-- [Java Flight Recorder](https://docs.oracle.com/en/java/javase/21/jfapi/): ghi nhận và phân tích hoạt động JVM.
-- [k6 — Constant Arrival Rate](https://grafana.com/docs/k6/latest/using-k6/scenarios/executors/constant-arrival-rate/): tạo workload với arrival rate ổn định.
+- [Spring Modulith — Production-ready Features](https://docs.spring.io/spring-modulith/reference/production-ready.html): Insight starter, module entry spans, event metrics, and customizers.
+- [Spring Modulith — Appendix: Modules](https://docs.spring.io/spring-modulith/reference/appendix.html): components pulled in by the Insight starter.
+- [Spring Boot — Metrics](https://docs.spring.io/spring-boot/reference/actuator/metrics.html): Micrometer registry, JVM/process metrics, and metrics endpoints.
+- [Spring Boot — Observability](https://docs.spring.io/spring-boot/reference/actuator/observability.html): Observation pipeline and instrumentation configuration.
+- [Spring Framework — Observability Support](https://docs.spring.io/spring-framework/reference/integration/observability.html): Observations producing metrics and spans.
+- [Micrometer — Concepts](https://docs.micrometer.io/micrometer/reference/concepts.html): meter types, registries, and tag/cardinality concepts.
+- [Java Flight Recorder](https://docs.oracle.com/en/java/javase/21/jfapi/): recording and analyzing JVM behavior.
+- [k6 — Constant Arrival Rate](https://grafana.com/docs/k6/latest/using-k6/scenarios/executors/constant-arrival-rate/): generating workloads with a steady arrival rate.

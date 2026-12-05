@@ -1,99 +1,99 @@
-# Giới hạn của mock khi xác minh ngữ nghĩa Couchbase
+# Limits of Mocks When Verifying Couchbase Semantics
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Nêu chính xác **mock repository, mock SDK hoặc fake in-memory** chứng minh được điều gì và không chứng minh được điều gì.
-2. Nhận diện các ngữ nghĩa Couchbase phải kiểm tra trên **server thật**: document key, bucket/scope/collection, mapping Java–JSON, KV, SQL++, secondary index, CAS, TTL, transaction và sub-document.
-3. Tách **unit test orchestration** khỏi **integration/contract test persistence** để tránh cả hai cực đoan: mock mọi thứ hoặc khởi động database cho mọi phép kiểm tra nhỏ.
-4. Xây dựng một bộ test thực tế với JUnit 5, Mockito, Spring Data Couchbase, Testcontainers và Couchbase Java SDK.
-5. Phát hiện các tình huống test “xanh giả”: `save` trả object theo stub, truy vấn không được biên dịch/thực thi, optimistic locking được giả lập sai, index chưa sẵn sàng và expiry không phản ánh đồng hồ server.
-6. Đặt tiêu chí chất lượng cho CI: kiểm tra nhanh ở unit layer, kiểm tra ngữ nghĩa thật ở integration layer và kiểm thử nâng cấp/tải ở môi trường riêng.
+1. State precisely what a **mock repository, mock SDK, or in-memory fake** proves and what it does not prove.
+2. Identify Couchbase semantics that must be tested against a **real server**: document keys, bucket/scope/collection, Java–JSON mapping, KV, SQL++, secondary indexes, CAS, TTL, transactions, and sub-document operations.
+3. Separate **orchestration unit tests** from **persistence integration/contract tests** to avoid both extremes: mocking everything or starting a database for every small check.
+4. Build a practical test suite with JUnit 5, Mockito, Spring Data Couchbase, Testcontainers, and the Couchbase Java SDK.
+5. Spot “false green” tests: stubbed `save` returning objects, queries never compiled/executed, improperly simulated optimistic locking, unready indexes, and expiry ignoring the server clock.
+6. Set quality gates for CI: fast checks at the unit layer, real semantics checks at the integration layer, and upgrade/load tests in dedicated environments.
 
-Bài thuộc chương **Kiểm thử** của module **SPRING_DATA_COUCHBASE**, nơi xây dựng tầng dữ liệu bằng document mapping, repository, `CouchbaseTemplate` và SQL++, đồng thời lựa chọn bucket/scope/collection, index, TTL, CAS, giao dịch và API reactive để bảo đảm nhất quán, hiệu năng và khả năng vận hành.
+This lesson belongs to the **Testing** chapter of the **SPRING_DATA_COUCHBASE** module, which builds the data layer using document mapping, repositories, `CouchbaseTemplate`, and SQL++, while selecting buckets/scopes/collections, indexes, TTL, CAS, transactions, and reactive APIs to ensure consistency, performance, and operability.
 
-**Luận điểm trung tâm:** mock có thể giúp xác minh *cách code của ta phản ứng trước một hành vi được giả định*, nhưng **không thể tự chứng minh Couchbase thật sẽ có hành vi ấy**.
+**Core thesis:** mocks can verify *how our code reacts to an assumed behavior*, but **cannot by themselves prove that real Couchbase will behave that way**.
 
-## 1. Mock thay thế một hợp đồng, không thực thi cơ chế lưu trữ
+## 1. Mocks Replace a Contract, Not Storage Execution
 
-Giả sử service thực hiện:
+Suppose a service executes:
 
 ~~~java
 Product saved = productRepository.save(product);
 ~~~
 
-Với Mockito, ta có thể viết:
+With Mockito, we might write:
 
 ~~~java
 when(productRepository.save(any(Product.class)))
     .thenAnswer(invocation -> invocation.getArgument(0));
 ~~~
 
-Bài test service sẽ nhận đúng `Product` đã đưa vào. Tuy nhiên, trong test này:
+The service test will receive back the exact `Product` passed in. However, in this test:
 
-- Không có document nào được tạo trong Couchbase.
-- Không có JSON được serialize.
-- Không có `@Id` được dùng để xác định document key thật.
-- Không có scope/collection nào được truy cập.
-- Không có CAS do server cấp hoặc kiểm tra.
-- Không có TTL, secondary index, Query Service hoặc transaction nào được thực thi.
-- Không có bằng chứng rằng repository đang được Spring Data cấu hình đúng.
+- No document is created in Couchbase.
+- No JSON is serialized.
+- No `@Id` is used to determine a real document key.
+- No scope/collection is accessed.
+- No CAS is issued or checked by the server.
+- No TTL, secondary index, Query Service, or transaction is executed.
+- There is no proof that the repository is configured properly by Spring Data.
 
-Nếu `@Field("price_vnd")` bị đổi nhầm thành `@Field("price_vndd")`, test stub ở trên vẫn có thể PASS. Nếu repository trỏ sang collection sai, test vẫn PASS. Nếu Couchbase không có Query Service hoặc index cần thiết, test vẫn PASS.
+If `@Field("price_vnd")` were accidentally changed to `@Field("price_vndd")`, the stubbed test above would still PASS. If the repository pointed to the wrong collection, the test would still PASS. If Couchbase lacked Query Service or the required index, the test would still PASS.
 
-Đó **không phải lỗi của Mockito**. Mock đang làm đúng việc của nó: thay thế một dependency bằng phản hồi do test viết ra.
+This is **not Mockito's fault**. The mock is doing its exact job: replacing a dependency with responses written by the test.
 
 ~~~mermaid
 flowchart TB
-    A["Service gọi repository.save()"] --> B{"Kiểu test?"}
-    B -->|"Mock"| C["Mockito trả object được stub"]
+    A["Service calls repository.save()"] --> B{"Test type?"}
+    B -->|"Mock"| C["Mockito returns stubbed object"]
     B -->|"Integration"| D["Spring Data converter + Couchbase SDK"]
     D --> E["Couchbase Server / Keyspace"]
     E --> F["Key, JSON, CAS, expiry"]
-    C --> G["Kiểm tra nhánh logic service"]
-    F --> H["Kiểm tra ngữ nghĩa persistence thật"]
+    C --> G["Checks service logic branches"]
+    F --> H["Checks real persistence semantics"]
 ~~~
 
-### 1.1. Định nghĩa để tránh nhầm
+### 1.1. Definitions to Avoid Confusion
 
-| Công cụ | Vai trò | Hạn chế cơ bản |
+| Tool | Role | Fundamental Limitation |
 | --- | --- | --- |
-| **Mock** | Định nghĩa trước câu trả lời/exception; kiểm tra tương tác | Không chạy implementation thật của dependency |
-| **Stub** | Cung cấp phản hồi cố định theo một tình huống | Không xác minh được hành vi store nếu phản hồi chỉ do test dựng |
-| **Spy** | Bọc một object thật, theo dõi hoặc chặn một số lời gọi | Vẫn không phải database; có thể làm thay đổi đường gọi |
-| **Fake in-memory** | Có implementation đơn giản như `Map<String, Product>` | Ngữ nghĩa khác Couchbase về JSON, CAS, query, TTL, transaction |
-| **Converter-focused test** | Chạy mapping framework thật trên dữ liệu mẫu | Chưa chứng minh server/keyspace/index/CAS hoạt động |
-| **Integration test Couchbase** | Chạy Spring Data + SDK + Couchbase thật | Chậm hơn; cần hạ tầng, fixtures, cleanup và consistency |
-| **Load/resilience test** | Đo khi có nhiều writer, lỗi/độ trễ và dataset lớn | Cần môi trường đại diện; không thay thế test logic nhỏ |
+| **Mock** | Predefines answers/exceptions; verifies interactions | Does not execute the real implementation of the dependency |
+| **Stub** | Supplies fixed responses for a scenario | Cannot verify store behavior when responses are constructed by the test |
+| **Spy** | Wraps a real object, tracks or intercepts certain calls | Still not a database; can alter call paths |
+| **In-memory fake** | Provides a simple implementation like `Map<String, Product>` | Differs from Couchbase on JSON, CAS, queries, TTL, transactions |
+| **Converter-focused test** | Runs the real mapping framework on sample data | Does not prove server/keyspace/index/CAS behavior works |
+| **Couchbase integration test** | Runs Spring Data + SDK + real Couchbase | Slower; requires infrastructure, fixtures, cleanup, and consistency handling |
+| **Load/resilience test** | Measures under concurrent writers, faults/latency, and large datasets | Requires a representative environment; does not replace small logic tests |
 
-Một fake có thể được lập trình để **bắt chước CAS hoặc TTL**, nhưng test đó chỉ chứng minh *logic fake mà ta đã viết*, không chứng minh API và phiên bản Couchbase thật hành xử tương ứng. Các fake phức tạp rất dễ trở thành một “database thứ hai” khó duy trì.
+A fake can be programmed to **mimic CAS or TTL**, yet that test only proves *the fake logic we wrote*, not that the real Couchbase API and version behave the same way. Complex fakes quickly turn into a “second database” that is hard to maintain.
 
-## 2. Phân tầng theo loại câu hỏi cần trả lời
+## 2. Layering by the Question You Need to Answer
 
-Không quyết định dùng mock chỉ vì “unit test thường dùng mock”. Hãy hỏi: **bài test cần chứng minh điều gì?**
+Do not decide to use a mock just because “unit tests usually use mocks”. Ask: **what does this test need to prove?**
 
-| Câu hỏi | Test phù hợp | Có bắt buộc Couchbase thật? |
+| Question | Appropriate Test | Is Real Couchbase Required? |
 | --- | --- | --- |
-| Giá đơn hàng không được âm? | JUnit unit, domain pure function | Không |
-| Service phải từ chối cập nhật khi trạng thái CLOSED? | Unit test + fake/mock port | Không |
-| Khi repository báo conflict, service chuyển thành HTTP 409? | Mockito stub exception + controller/service test | Không |
-| `@Field("price_vnd")` có lưu đúng JSON key? | Mapping/round-trip test và kiểm tra raw JSON | **Có**, nếu muốn xác nhận đường ghi/đọc thật |
-| `@Id` có dùng document key thay vì JSON `id`? | KV integration + SDK read body | **Có** |
-| `findById` tìm ở scope/collection nào? | Integration với keyspace cụ thể | **Có** |
-| `findByExternalCode` tạo SQL++ và dùng index đúng? | Repository/SQL++ integration, `EXPLAIN` | **Có** |
-| Hai writer từ CAS cũ có conflict? | Integration với hai snapshot độc lập | **Có** |
-| TTL có làm document hết hạn? | Integration với thời gian server và polling | **Có** |
-| Transaction đa document có atomicity đúng? | Transaction integration/fault injection | **Có** |
-| Retry có giới hạn 3 lần và dừng đúng? | Unit test policy bằng mock | Không; nhưng cần IT để biết exception thật nào xuất hiện |
-| API reactive có subscribe và phát lỗi thật? | StepVerifier + repository thực | **Có**, nếu mục tiêu là I/O và lỗi server |
-| 10.000 writer có làm hot document? | Load test trên môi trường phù hợp | **Có**, Testcontainers nhỏ có thể chưa đủ đại diện |
+| Must order price never be negative? | JUnit unit test, pure domain function | No |
+| Must the service reject updates when status is CLOSED? | Unit test + fake/mock port | No |
+| When the repository reports a conflict, does the service map it to HTTP 409? | Mockito exception stub + controller/service test | No |
+| Does `@Field("price_vnd")` store the exact JSON key? | Mapping/round-trip test and raw JSON inspection | **Yes**, to verify the real read/write path |
+| Does `@Id` use the document key instead of JSON `id`? | KV integration + SDK body read | **Yes** |
+| Which scope/collection does `findById` query? | Integration with explicit keyspace | **Yes** |
+| Does `findByExternalCode` generate SQL++ and use the right index? | Repository/SQL++ integration, `EXPLAIN` | **Yes** |
+| Do two writers using an old CAS conflict? | Integration with two independent snapshots | **Yes** |
+| Does TTL expire the document? | Integration with server time and polling | **Yes** |
+| Do multi-document transactions maintain atomicity? | Transaction integration/fault injection | **Yes** |
+| Are retries capped at 3 and stopped properly? | Policy unit test with mocks | No; though an IT is needed to see which real exceptions occur |
+| Does the reactive API subscribe and emit real errors? | `StepVerifier` + real repository | **Yes**, if testing real I/O and server errors |
+| Do 10,000 writers create a hot document? | Load test in an appropriate environment | **Yes**, small Testcontainers may not be representative |
 
-**Định hướng thực tế:** càng gần quyết định lưu trữ, càng phải có ít nhất một test chạy qua đúng implementation và server. Mock vẫn rất có ích ở các lớp **ngoài ranh giới persistence**.
+**Practical guideline:** the closer code is to storage decisions, the more essential it is to have at least one test running through the real implementation and server. Mocks remain very valuable **outside the persistence boundary**.
 
-## 3. Ví dụ Product xuyên suốt bài học
+## 3. Product Example Used Throughout the Lesson
 
-Giả sử ứng dụng bán hàng lưu Product ở bucket `shop`, scope `catalog`, collection `products`; để ví dụ test đầu tiên dễ tự chứa, entity Java bên dưới dùng **default scope/collection của bucket test**. Phần kiểm thử named collection sẽ được trình bày riêng, không suy từ test trên default collection.
+Suppose a retail app stores Products in bucket `shop`, scope `catalog`, collection `products`; to keep the initial test snippet self-contained, the Java entity below uses the **default scope/collection of the test bucket**. Testing named collections is covered separately rather than inferred from default-collection tests.
 
 ~~~java
 package com.example.shop.catalog;
@@ -126,7 +126,7 @@ public class Product {
         if (id == null || id.isBlank()
                 || displayName == null || displayName.isBlank()
                 || priceVnd < 0) {
-            throw new IllegalArgumentException("Product không hợp lệ");
+            throw new IllegalArgumentException("Invalid Product");
         }
         this.id = id;
         this.displayName = displayName;
@@ -140,14 +140,14 @@ public class Product {
 
     public void rename(String newName) {
         if (newName == null || newName.isBlank()) {
-            throw new IllegalArgumentException("Tên không hợp lệ");
+            throw new IllegalArgumentException("Invalid name");
         }
         this.displayName = newName;
     }
 
     public void changePrice(long newPrice) {
         if (newPrice < 0) {
-            throw new IllegalArgumentException("Giá không thể âm");
+            throw new IllegalArgumentException("Price cannot be negative");
         }
         this.priceVnd = newPrice;
     }
@@ -169,7 +169,7 @@ public interface ProductRepository
 }
 ~~~
 
-Một service nghiệp vụ:
+A business service:
 
 ~~~java
 package com.example.shop.catalog;
@@ -186,18 +186,18 @@ public class CatalogService {
 
     public Product rename(String id, String newName) {
         Product current = products.findById(id)
-            .orElseThrow(() -> new IllegalArgumentException("Product không có"));
+            .orElseThrow(() -> new IllegalArgumentException("Product not found"));
         current.rename(newName);
         return products.save(current);
     }
 }
 ~~~
 
-Các ví dụ sau dùng ba định danh khác nhau khi cần: **document key** `product::coffee250`, **JSON field** `display_name` và **CAS metadata**. Không đánh đồng ba thứ chỉ vì chúng đều có thể ảnh hưởng quá trình đọc/ghi entity.
+The following examples distinguish three identifiers where relevant: **document key** `product::coffee250`, **JSON field** `display_name`, and **CAS metadata**. Do not conflate these three just because all of them affect entity reads/writes.
 
-## 4. Mock test hữu ích: xác minh orchestration của service
+## 4. Useful Mock Tests: Verifying Service Orchestration
 
-Ví dụ JUnit 5 + Mockito, không có Spring context:
+JUnit 5 + Mockito example, without a Spring context:
 
 ~~~java
 package com.example.shop.catalog;
@@ -216,7 +216,7 @@ class CatalogServiceTest {
         CatalogService service = new CatalogService(repository);
 
         Product product = new Product(
-            "product::coffee250", "Tên cũ", 150000);
+            "product::coffee250", "Old Name", 150000);
 
         when(repository.findById("product::coffee250"))
             .thenReturn(Optional.of(product));
@@ -225,9 +225,9 @@ class CatalogServiceTest {
             .thenAnswer(call -> call.getArgument(0));
 
         Product result = service.rename(
-            "product::coffee250", "Cà phê mới");
+            "product::coffee250", "New Coffee");
 
-        assertEquals("Cà phê mới", result.getDisplayName());
+        assertEquals("New Coffee", result.getDisplayName());
         verify(repository).findById("product::coffee250");
         verify(repository).save(product);
         verifyNoMoreInteractions(repository);
@@ -242,136 +242,136 @@ class CatalogServiceTest {
             .thenReturn(Optional.empty());
 
         assertThrows(IllegalArgumentException.class,
-            () -> service.rename("product::missing", "Tên khác"));
+            () -> service.rename("product::missing", "Other Name"));
 
         verify(repository, never()).save(any(Product.class));
     }
 }
 ~~~
 
-**Những kết luận hợp lệ** sau khi PASS:
+**Valid conclusions** when this PASSES:
 
-- Service gọi `findById` với key được truyền vào.
-- Service sửa tên object và gọi `save` đúng một lần trong kịch bản đã stub.
-- Nếu `findById` trả empty, service báo lỗi và không ghi.
+- The service calls `findById` with the supplied key.
+- The service updates the object's name and calls `save` once in the stubbed scenario.
+- If `findById` returns empty, the service throws an error and does not write.
 
-**Những kết luận không hợp lệ**:
+**Invalid conclusions**:
 
-- Product đã được lưu vào Couchbase.
-- `@Field("display_name")` đã hoạt động.
-- `findById` đã tìm đúng collection.
-- `save` bảo vệ CAS, TTL hoặc chống ghi đè.
-- Query `findByDisplayName` có index hoặc phát sinh SQL++ đúng.
+- The Product was saved in Couchbase.
+- `@Field("display_name")` worked properly.
+- `findById` searched the right collection.
+- `save` enforces CAS, TTL, or overwrite protection.
+- The `findByDisplayName` query has an index or generates valid SQL++.
 
-Một test có thể PASS ngay cả khi bạn đổi `@Field("display_name")` thành `@Field("wrong_name")`, bởi đường mock không đi qua converter.
+A test can PASS even if you rename `@Field("display_name")` to `@Field("wrong_name")`, because the mock path never passes through the converter.
 
-### 4.1. Đừng kiểm tra implementation quá chặt khi không cần
+### 4.1. Do Not Over-Constrain Implementation Details Unnecessarily
 
-Trong unit test, `verify(repository).save(product)` có thể hữu ích. Nhưng nếu service được refactor để dùng một port nghiệp vụ khác hoặc phương thức tạo bản sao bất biến, test tương tác quá chi tiết có thể vỡ dù hành vi nghiệp vụ không đổi.
+In unit tests, `verify(repository).save(product)` can be useful. However, if the service is refactored to use another domain port or an immutable copy method, overly granular interaction assertions can break even when business behavior is unchanged.
 
-Nên ưu tiên kiểm tra:
+Prefer asserting:
 
-1. Kết quả miền và exception mà caller nhìn thấy.
-2. Những tương tác **mang ý nghĩa nghiệp vụ** như không ghi khi validation thất bại.
-3. Số lần gọi khi nó quan trọng với idempotency, retry hoặc side effects.
+1. Domain outcomes and exceptions visible to callers.
+2. Interactions **with business significance**, such as not writing when validation fails.
+3. Call counts when they matter for idempotency, retries, or side effects.
 
-Không biến `verifyNoMoreInteractions` thành tiêu chuẩn mặc định cho toàn bộ hệ thống. Mock giỏi kiểm tra một **giao ước được kiểm soát**, không thay kiểm thử hành vi hệ thống.
+Do not make `verifyNoMoreInteractions` a blanket rule across the entire system. Mocks excel at verifying a **controlled contract**, not replacing system behavior testing.
 
-## 5. Sai lệch mapping: mock cho kết quả xanh dù JSON không đúng
+## 5. Mapping Drift: Mocks Stay Green Even When JSON Is Wrong
 
-Giả sử một developer vô tình sửa:
+Suppose a developer accidentally edits:
 
 ~~~java
-@Field("display_nmae") // Gõ sai, tên JSON thật phải là display_name.
+@Field("display_nmae") // Typo; real JSON name must be display_name.
 private String displayName;
 ~~~
 
-Bài unit test dùng mock vẫn có thể cho kết quả mong đợi vì nó chỉ thao tác Java object.
+A mock-based unit test still passes because it only touches Java objects.
 
-Trong Couchbase thật, document có thể được ghi thành:
+In real Couchbase, the document gets written as:
 
 ~~~json
 {
   "_class": "com.example.shop.catalog.Product",
-  "display_nmae": "Cà phê mới",
+  "display_nmae": "New Coffee",
   "price_vnd": 150000
 }
 ~~~
 
-Client SQL++ hoặc ứng dụng khác chờ `display_name` sẽ không đọc được trường mong muốn. Nếu cả `save` và `findById` đều dùng **cùng mapping sai**, một test round-trip đơn thuần vẫn có thể PASS. Do đó nên kiểm tra **cả raw JSON body bằng SDK**:
+SQL++ clients or other applications expecting `display_name` will fail to read the expected field. If both `save` and `findById` use **the same wrong mapping**, a simple round-trip test can still PASS. Therefore, verify the **raw JSON body via the SDK** as well:
 
 ~~~java
 Product saved = repository.save(
-    new Product(key, "Cà phê hạt", 150000));
+    new Product(key, "Coffee Beans", 150000));
 
 var sdkResult = cluster.bucket("shop_test")
     .defaultCollection()
     .get(saved.getId());
 
 var raw = sdkResult.contentAsObject();
-assertEquals("Cà phê hạt", raw.getString("display_name"));
+assertEquals("Coffee Beans", raw.getString("display_name"));
 assertFalse(raw.containsKey("display_nmae"));
 assertEquals(150000L, raw.getLong("price_vnd"));
 ~~~
 
-Đây là test mapping với **bằng chứng độc lập**: Spring Data tạo JSON, SDK đọc body gốc. Nếu import dữ liệu có nguồn SDK/legacy, kiểm tra chiều ngược lại:
+This is a mapping test with **independent verification**: Spring Data generates the JSON, and the SDK reads the raw body. When importing data from SDK/legacy sources, test the reverse direction too:
 
 ~~~java
 collection.insert(key, JsonObject.create()
-    .put("display_name", "Tên từ hệ thống ngoài")
+    .put("display_name", "Name from external system")
     .put("price_vnd", 150000L));
 
 Product actual = repository.findById(key).orElseThrow();
-assertEquals("Tên từ hệ thống ngoài", actual.getDisplayName());
+assertEquals("Name from external system", actual.getDisplayName());
 ~~~
 
-Khi ứng dụng sử dụng type hint `_class` hoặc subtype, JSON fixture phải phản ánh đúng hợp đồng type mapping. Không nhầm thất bại thiếu type hint với thất bại do field name.
+When the app uses `_class` type hints or subtypes, JSON fixtures must match the exact type-mapping contract. Do not confuse a failure caused by a missing type hint with a field-name failure.
 
-### 5.1. Mock không phát hiện sai scope/collection
+### 5.1. Mocks Do Not Catch Wrong Scope/Collection
 
-Giả sử Product production được đặt tại `shop.catalog.products`, nhưng entity test hoặc config lại dùng default collection. Mock `findById(key)` vẫn trả Product vì nó **không biết keyspace**.
+Suppose production Products live in `shop.catalog.products`, while the test entity or config uses the default collection. A mocked `findById(key)` still returns Product because it **has no knowledge of keyspaces**.
 
-Test thật phải tạo scope/collection tương ứng và kiểm tra hai trường hợp:
+Real tests must create the corresponding scope/collection and verify two cases:
 
-- Document cùng key ở **đúng** collection được tìm thấy.
-- Document có **cùng chuỗi key** nhưng ở collection khác **không bị đọc nhầm**.
+- A document with the key in the **right** collection is found.
+- A document with the **same key string** in a different collection is **not accidentally read**.
 
-`bucket + scope + collection + document key` mới xác định vị trí thực. Tiền tố `product::` không tự chọn collection, và JSON field `id` không thay thế document key.
+`bucket + scope + collection + document key` uniquely determines the actual location. A `product::` prefix does not auto-select a collection, and a JSON `id` field does not replace the document key.
 
-### 5.2. Constructor, record và dữ liệu cũ
+### 5.2. Constructors, Records, and Legacy Data
 
-Một mock có thể trả trực tiếp entity đã khởi tạo, bỏ qua quá trình Spring Data gọi constructor hoặc canonical constructor. Nó không bắt được trường hợp document V1 thiếu field V2, JSON null, sai kiểu, `@TypeAlias` đã đổi hoặc constructor bất biến không nhận được CAS.
+A mock can return a pre-constructed entity directly, bypassing Spring Data's constructor or canonical constructor invocation. It cannot catch V1 documents missing V2 fields, JSON nulls, wrong types, changed `@TypeAlias` values, or immutable constructors failing to receive CAS.
 
-Cần fixture thực:
+Real fixtures are required:
 
-| Dữ liệu | Mock entity mặc định | Test raw JSON → Spring Data |
+| Data | Default Mock Entity | Raw JSON → Spring Data Test |
 | --- | --- | --- |
-| Field `currency` MISSING | Có thể tự gán `"VND"` trong test | Kiểm chứng reader có thực sự gán đúng theo schema |
-| `currency:null` | Dễ gộp với MISSING | Phát hiện khác biệt nếu business cần |
-| `price_vnd:"150000"` | Developer cho `150000L` sẵn | Kiểm tra converter xử lý string/số |
-| Type hint FQCN cũ | Không có bước resolve type | Bắt lỗi subtype/class refactor |
-| `@Id` không nằm trong body | Test object có `id` | Kiểm tra metadata key thực |
+| `currency` field MISSING | Test may hardcode `"VND"` | Verifies whether the reader applies schema defaults properly |
+| `currency:null` | Easily conflated with MISSING | Detects differences if business rules require it |
+| `price_vnd:"150000"` | Developer supplies `150000L` | Tests converter handling of string vs number |
+| Old FQCN type hint | No type-resolution step | Catches subtype/class refactoring issues |
+| `@Id` omitted from body | Test object already has `id` | Verifies real key metadata handling |
 
-Những trường hợp này là **contract tests** giữa dữ liệu lưu trữ và mapper, không thể được khẳng định chỉ từ object dựng trong Java.
+These cases are **contract tests** between stored data and the mapper, and cannot be proven solely from Java-constructed objects.
 
-### 5.3. Mock CouchbaseTemplate cũng không vượt được ranh giới đó
+### 5.3. Mocking CouchbaseTemplate Does Not Cross That Boundary Either
 
-Khi ứng dụng dùng `CouchbaseTemplate` thay repository, chẳng hạn `template.findById(Product.class).one(key)`, một mock trả sẵn Product vẫn chỉ chứng minh service gọi đúng fluent API theo giả định của test. Nó **không chứng minh** template thật đã phân giải đúng entity metadata, collection, document key, converter hoặc CAS. Nếu code production dùng template, hãy viết ít nhất một integration test thực thi **chính đường template đó**, rồi kiểm tra kết quả bằng SDK và một fixture JSON độc lập. Không thay thế đường template bằng repository trong test rồi coi hai đường đã được kiểm chứng giống nhau.
+When an application uses `CouchbaseTemplate` instead of a repository—for example `template.findById(Product.class).one(key)`—a mock returning a canned `Product` still only proves the service invoked the fluent API according to test assumptions. It **does not prove** the real template resolves entity metadata, collections, document keys, converters, or CAS properly. If production code uses the template, write at least one integration test executing **that exact template path**, and inspect the result with the SDK and an independent JSON fixture. Do not substitute a repository in tests for a template path and treat both as equally verified.
 
-## 6. KV semantics: insert, replace, upsert và race condition
+## 6. KV Semantics: insert, replace, upsert, and Race Conditions
 
-Couchbase SDK có các thao tác với ngữ nghĩa khác nhau:
+The Couchbase SDK provides operations with distinct semantics:
 
-| SDK operation | Khái niệm | Một mock có kiểm chứng được server không? |
+| SDK Operation | Concept | Can a Mock Verify Server Behavior? |
 | --- | --- | --- |
-| `insert(key, value)` | Chỉ tạo mới, lỗi nếu key đã tồn tại | Không |
-| `upsert(key, value)` | Tạo mới hoặc ghi thay giá trị ở key đó | Không |
-| `replace(key, value)` | Thay document phải đang tồn tại; có thể dùng CAS | Không |
-| `remove(key)` | Xóa document theo key, có thể có CAS | Không |
-| `get(key)` | Đọc KV theo key | Không |
-| `lookupIn/mutateIn` | Truy cập hoặc cập nhật một phần document | Không |
+| `insert(key, value)` | Create only; fails if key already exists | No |
+| `upsert(key, value)` | Create or overwrite value at that key | No |
+| `replace(key, value)` | Replace an existing document; supports CAS | No |
+| `remove(key)` | Delete document by key; supports CAS | No |
+| `get(key)` | KV read by key | No |
+| `lookupIn/mutateIn` | Read or update part of a document | No |
 
-Test SDK thật cho `insert`:
+Real SDK test for `insert`:
 
 ~~~java
 import com.couchbase.client.core.error.DocumentExistsException;
@@ -384,21 +384,21 @@ Collection products = cluster.bucket("shop_test")
 String key = "product::insert-test";
 
 products.insert(key,
-    JsonObject.create().put("display_name", "Bản đầu"));
+    JsonObject.create().put("display_name", "First version"));
 
 assertThrows(DocumentExistsException.class,
     () -> products.insert(key,
-        JsonObject.create().put("display_name", "Bản thứ hai")));
+        JsonObject.create().put("display_name", "Second version")));
 
-assertEquals("Bản đầu",
+assertEquals("First version",
     products.get(key).contentAsObject().getString("display_name"));
 ~~~
 
-Nhớ cleanup theo key test hoặc dùng key duy nhất. Nếu muốn test `upsert`, hãy kiểm tra **sau thao tác** body đã thay đổi; không dùng mock `upsert` trả thành công để suy ra overwrite xảy ra đúng.
+Remember to clean up by test key or use unique keys. When testing `upsert`, check **after the operation** that the body actually changed; never rely on a mocked `upsert` returning success to infer overwrites occurred properly.
 
-### 6.1. Check-then-insert không nguyên tử
+### 6.1. Non-Atomic Check-Then-Insert
 
-Sai lầm thường gặp:
+Common mistake:
 
 ~~~java
 if (!repository.existsById(key)) {
@@ -406,58 +406,58 @@ if (!repository.existsById(key)) {
 }
 ~~~
 
-Một mock có thể được sắp xếp trả `false` cho `existsById`, sau đó cho `save` thành công. Nhưng giữa hai lời gọi, request khác có thể ghi cùng key.
+A mock can be scripted to return `false` for `existsById` and then let `save` succeed. Yet between those two calls, another request can write the same key.
 
-Với yêu cầu “chỉ một document cho một ID nghiệp vụ”, ưu tiên **insert-only operation nguyên tử ở server** và xử lý lỗi duplicate. Nếu cần chống trùng theo một field body không phải key, secondary index thông thường không tự bảo đảm unique; cần thiết kế key/claim document hoặc một cơ chế tương đương.
+For “at most one document per business ID”, prefer a **server-atomic insert-only operation** and handle duplicate errors. If uniqueness is needed on a non-key body field, ordinary secondary indexes do not enforce uniqueness automatically; design a key/claim document or equivalent mechanism.
 
-Ngữ nghĩa race condition phải được thử bằng nhiều thao tác thật hoặc kiểm chứng hợp đồng insert của SDK, không dùng lịch trả lời do mock định sẵn rồi tuyên bố đã chứng minh concurrency.
+Race-condition semantics must be exercised with multiple real operations or by verifying the SDK insert contract—never script a mock sequence and claim concurrency is proven.
 
-## 7. SQL++: mock không có Query Service, parser hay optimizer
+## 7. SQL++: Mocks Have No Query Service, Parser, or Optimizer
 
-Một repository có thể khai báo:
+A repository might declare:
 
 ~~~java
 List<Product> findByDisplayName(String displayName);
 ~~~
 
-hoặc:
+or:
 
 ~~~java
 @Query("SELECT p.* FROM `shop_test`._default._default p WHERE p.display_name = $1")
 List<Product> findMatchingName(String name);
 ~~~
 
-Cách dùng `@Query` cụ thể cần tuân theo quy tắc projection/metadata của Spring Data Couchbase trên phiên bản đang chạy; câu trên chỉ minh họa nhu cầu kiểm thử.
+Specific `@Query` usage must follow Spring Data Couchbase's projection/metadata rules for your running version; the query above merely illustrates the testing need.
 
-Mock có thể trả `List.of(product)` với bất kỳ giá trị đầu vào nào. Nó không kiểm tra:
+A mock can return `List.of(product)` for any input. It does not check:
 
-- SQL++ có **đúng cú pháp** không.
-- Keyspace và alias trong query có tồn tại không.
-- Query có mang type-filter của Spring Data hay không.
-- `@Field` có trỏ đúng field body không.
-- Có index phù hợp hoặc Query Service/Index Service sẵn sàng không.
-- `MISSING` khác `NULL` như thế nào.
-- Query có trả đủ ID/type metadata để materialize entity không.
-- Planner có dùng index mong muốn và độ trễ có đáp ứng SLO không.
+- Whether SQL++ syntax is **valid**.
+- Whether the keyspace and aliases in the query exist.
+- Whether the query carries Spring Data's type filter.
+- Whether `@Field` points to the right body field.
+- Whether a suitable index exists or Query/Index Services are ready.
+- How `MISSING` behaves differently from `NULL`.
+- Whether the query returns enough ID/type metadata to materialize entities.
+- Whether the planner picks the intended index and latency meets SLOs.
 
-### 7.1. Test SQL++ thực với index
+### 7.1. Real SQL++ Tests with Indexes
 
-Ví dụ index theo tên:
+Example index by name:
 
 ~~~sql
 CREATE INDEX ix_products_display_name
 ON `shop_test`.`_default`.`_default`(display_name);
 ~~~
 
-Khi test:
+When testing:
 
-1. Tạo index từ setup/migration đã kiểm soát.
-2. **Chờ index ONLINE/sẵn sàng** bằng trạng thái và timeout, không chỉ sleep cứng.
-3. Chèn Product có `display_name` đúng và một Product không khớp.
-4. Chạy query/repository thực và xác nhận kết quả.
-5. Dùng `EXPLAIN` nếu mục tiêu còn bao gồm chọn index/hiệu năng.
+1. Create the index via controlled setup/migration.
+2. **Wait for the index to be ONLINE/ready** using status checks and a timeout, not a fixed sleep.
+3. Insert one Product with the matching `display_name` and one non-matching Product.
+4. Execute the real query/repository method and assert the results.
+5. Run `EXPLAIN` if index selection or performance is also in scope.
 
-Ví dụ SDK Query cho phép kiểm tra scan consistency:
+SDK Query example testing scan consistency:
 
 ~~~java
 import static com.couchbase.client.java.query.QueryOptions.queryOptions;
@@ -471,16 +471,16 @@ var results = cluster.query(
     WHERE p.display_name = $name
     """,
     queryOptions()
-        .parameters(JsonObject.create().put("name", "Cà phê hạt"))
+        .parameters(JsonObject.create().put("name", "Coffee Beans"))
         .scanConsistency(QueryScanConsistency.REQUEST_PLUS)
 );
 ~~~
 
-`REQUEST_PLUS` yêu cầu Query Service chờ index bắt kịp theo mức nhất quán đó, đổi lại có thể tăng latency. Một unit test `when(repo.findByDisplayName(...)).thenReturn(...)` không thể chứng minh query thực sẽ thấy mutation vừa ghi trong chế độ scan consistency đang dùng.
+`REQUEST_PLUS` instructs Query Service to wait for the index to catch up to that consistency level, at the trade-off of higher latency. A unit test like `when(repo.findByDisplayName(...)).thenReturn(...)` cannot prove a real query will see newly written mutations under your configured scan consistency.
 
-### 7.2. MISSING, NULL và index coverage
+### 7.2. MISSING, NULL, and Index Coverage
 
-Mock trả một Java object có `discount = null` không đủ để kiểm tra ba JSON này:
+A mock returning a Java object with `discount = null` is insufficient to test these three JSON payloads:
 
 ~~~json
 {}
@@ -494,15 +494,15 @@ Mock trả một Java object có `discount = null` không đủ để kiểm tra
 {"discount": 0}
 ~~~
 
-Trong SQL++, `discount IS MISSING`, `IS NULL`, `IS VALUED` có ngữ nghĩa riêng. Một secondary index trên field dẫn đầu bị MISSING có thể không chứa các document thiếu field nếu không có tùy chọn/phương án phù hợp. Vì vậy, cần fixture JSON thật + query thật và kiểm tra `EXPLAIN`.
+In SQL++, `discount IS MISSING`, `IS NULL`, and `IS VALUED` have distinct semantics. A secondary index on a leading key field that is `MISSING` may omit documents lacking that field unless configured appropriately. Therefore, real JSON fixtures + real queries + `EXPLAIN` checks are necessary.
 
-Đừng dùng kết quả mock để khẳng định câu `WHERE discount IS NOT NULL` loại được MISSING; theo SQL++ của Couchbase, `IS NOT NULL` có thể vẫn đúng với MISSING. Dùng `IS VALUED` khi cần loại cả hai.
+Do not rely on mock outputs to claim `WHERE discount IS NOT NULL` excludes `MISSING`; in Couchbase SQL++, `IS NOT NULL` can still evaluate to true for `MISSING`. Use `IS VALUED` when you need to exclude both.
 
-## 8. CAS / @Version: mock không tự tạo xung đột thật
+## 8. CAS / @Version: Mocks Do Not Generate Real Conflicts
 
-`@Version` của Spring Data Couchbase liên hệ với **CAS metadata** của document, không phải field `version` đơn thuần trong body JSON. Sau một mutation, server cấp CAS mới; lần ghi với CAS cũ có thể bị từ chối.
+Spring Data Couchbase `@Version` binds to document **CAS metadata**, not a plain `version` field in the JSON body. After a mutation, the server assigns a new CAS; writes carrying a stale CAS can be rejected.
 
-Tình huống:
+Scenario:
 
 ~~~mermaid
 sequenceDiagram
@@ -513,30 +513,30 @@ sequenceDiagram
     B->>DB: GET key
     DB-->>A: Snapshot CAS=V1
     DB-->>B: Snapshot CAS=V1
-    A->>DB: SAVE với CAS=V1
-    DB-->>A: Thành công, CAS=V2
-    B->>DB: SAVE với CAS=V1
+    A->>DB: SAVE with CAS=V1
+    DB-->>A: Success, CAS=V2
+    B->>DB: SAVE with CAS=V1
     DB-->>B: CAS mismatch/conflict
 ~~~
 
-Trong Mockito, bạn có thể viết:
+In Mockito, you can write:
 
 ~~~java
 when(repository.save(any(Product.class)))
     .thenThrow(new OptimisticLockingFailureException("CAS conflict"));
 ~~~
 
-Test đó hữu ích để xác minh service **bắt exception và báo lỗi đúng**. Nhưng nó không chứng minh:
+That test is useful for verifying the service **catches the exception and reports the error properly**. However, it does not prove:
 
-- Product có `@Version` đúng.
-- CAS được Spring Data nạp từ document metadata.
-- Ghi thứ nhất có làm CAS thay đổi không.
-- Ghi thứ hai từ snapshot cũ thực sự bị server từ chối.
-- `save` có vô tình dùng upsert không kiểm tra CAS hay không.
+- `Product` has `@Version` configured right.
+- Spring Data loads CAS from document metadata.
+- The first write changes CAS.
+- The second write from a stale snapshot is actually rejected by the server.
+- `save` did not inadvertently perform an unchecked upsert bypassing CAS.
 
-### 8.1. Test CAS với hai snapshot độc lập
+### 8.1. CAS Test with Two Independent Snapshots
 
-Với Testcontainers/Couchbase thật:
+With Testcontainers/real Couchbase:
 
 ~~~java
 @Test
@@ -544,7 +544,7 @@ void staleSaveMustNotOverwriteNewerValue() {
     String key = "product::cas::" + UUID.randomUUID();
 
     try {
-        repository.save(new Product(key, "Tên đầu", 100000));
+        repository.save(new Product(key, "Initial Name", 100000));
 
         Product first = repository.findById(key).orElseThrow();
         Product second = repository.findById(key).orElseThrow();
@@ -552,7 +552,7 @@ void staleSaveMustNotOverwriteNewerValue() {
         first.changePrice(120000);
         repository.save(first);
 
-        second.rename("Tên từ snapshot cũ");
+        second.rename("Name from stale snapshot");
 
         assertThrows(
             org.springframework.dao.OptimisticLockingFailureException.class,
@@ -567,26 +567,26 @@ void staleSaveMustNotOverwriteNewerValue() {
 }
 ~~~
 
-**Điều kiện:** test repository thực sự dùng `@Version`, kết nối tới cùng document trong server và đọc **hai instance độc lập**. Với immutable entity/record, phải dùng bản sao tương ứng và kiểm chứng metadata sau `save`. CAS là token opaque: **không viết test yêu cầu CAS tăng đúng 1**.
+**Conditions:** the test repository must actually use `@Version`, target the same server document, and load **two independent instances**. For immutable entities/records, use the appropriate copy and verify metadata after `save`. CAS is an opaque token: **never write tests expecting CAS to increment by exactly 1**.
 
-Một test xung đột phải xác minh **dữ liệu cuối cùng không bị mất cập nhật**, chứ không chỉ một exception được ném ra.
+A conflict test must verify **the final stored data did not suffer a lost update**, not merely that an exception was thrown.
 
-### 8.2. Fake CAS tự viết vẫn không đủ
+### 8.2. Hand-Rolled CAS Fakes Are Still Insufficient
 
-Một fake `Map<Key, (Value,Version)>` có thể tăng version mỗi lần `save` và từ chối phiên bản cũ. Nó giúp test **retry policy**, nhưng:
+A fake `Map<Key, (Value,Version)>` can increment a version counter on `save` and reject stale versions. That helps test **retry policies**, yet:
 
-- CAS của Couchbase không phải bộ đếm do Java tùy ý tăng.
-- API SDK có thể trả kiểu exception và retryability khác.
-- `save` của Spring Data có thể dùng cơ chế phát hiện entity mới khác giả định của fake.
-- Mutation SQL++ hoặc sub-document bên ngoài có thể thay CAS theo con đường mock chưa mô hình hóa.
+- Couchbase CAS is not an arbitrary Java-incremented counter.
+- SDK APIs may throw different exception types and retryability semantics.
+- Spring Data `save` may detect new entities differently from the fake's assumptions.
+- External SQL++ or sub-document mutations can alter CAS along paths the mock never models.
 
-Tối thiểu phải có một test end-to-end qua đúng repository hoặc SDK adapter production.
+At minimum, have one end-to-end test through the actual production repository or SDK adapter.
 
-## 9. TTL/expiry: mock không điều khiển đồng hồ server
+## 9. TTL/Expiry: Mocks Do Not Control the Server Clock
 
-Couchbase TTL là metadata thuộc **document**, không phải một field JSON `expiresAt` tự động. Test đơn vị của service có thể xác minh chính sách “Cart được tạo với TTL 30 phút” bằng cách kiểm tra tham số được truyền, nhưng không thể xác minh document thật hết hạn.
+Couchbase TTL is **document** metadata, not an automatic `expiresAt` JSON field. Service unit tests can check a policy like “Cart is created with a 30-minute TTL” by inspecting passed arguments, but cannot verify real document expiration.
 
-Ví dụ test bằng SDK:
+SDK test example:
 
 ~~~java
 import static com.couchbase.client.java.kv.InsertOptions.insertOptions;
@@ -600,30 +600,30 @@ collection.insert(
     insertOptions().expiry(Duration.ofSeconds(3))
 );
 
-// Ban đầu tài liệu tồn tại.
+// Document initially exists.
 assertTrue(collection.exists(key).exists());
 
-// Với Awaitility (dependency test riêng), poll tới khi hết hạn.
+// With Awaitility (separate test dependency), poll until expired.
 await().atMost(Duration.ofSeconds(30))
     .pollInterval(Duration.ofMillis(250))
     .until(() -> !collection.exists(key).exists());
 ~~~
 
-Chú ý khi thiết kế test:
+Test design guidelines:
 
-- Sử dụng document riêng, TTL ngắn và **polling có timeout**, không kỳ vọng hết hạn đúng một thời điểm tới mili-giây.
-- Không dùng `Clock.fixed` hoặc Reactor virtual time để “tua nhanh” thời gian của Couchbase Server.
-- Kiểm tra `maxTTL` của bucket/collection và mutation options thực tế.
-- Kiểm tra đường đọc có chế độ **touch-on-read** hay mutation có preserve expiry không.
-- Test riêng khi cần xác nhận document sau cập nhật **giữ nguyên** hoặc **được làm mới** expiry theo policy.
+- Use a dedicated document, a short TTL, and **bounded polling**, rather than expecting expiration at an exact millisecond.
+- Do not use `Clock.fixed` or Reactor virtual time to “fast-forward” Couchbase Server time.
+- Check bucket/collection `maxTTL` and actual mutation options.
+- Check whether reads use **touch-on-read** or updates preserve expiry.
+- Add dedicated tests when updates must **preserve** or **refresh** expiry per policy.
 
-Mock `Clock` phù hợp để kiểm thử ngày khuyến mại hoặc hạn sử dụng nghiệp vụ, nhưng đó là **hai đồng hồ và hai hợp đồng khác nhau**: business time trong ứng dụng và expiry ở store.
+Mocking `Clock` is great for testing promo dates or business deadlines, but those are **two different clocks and two different contracts**: application business time vs storage expiry.
 
-## 10. Sub-document: mock không chứng minh tính nguyên tử theo path
+## 10. Sub-Document: Mocks Do Not Prove Path Atomicity
 
-Couchbase Java SDK hỗ trợ `lookupIn` và `mutateIn` để thao tác với một phần JSON document.
+The Couchbase Java SDK supports `lookupIn` and `mutateIn` to operate on parts of a JSON document.
 
-Ví dụ:
+Example:
 
 ~~~java
 import static com.couchbase.client.java.kv.MutateInSpec.upsert;
@@ -637,65 +637,65 @@ collection.mutateIn(
 );
 ~~~
 
-Một mock `collection.mutateIn` chỉ xác minh code đã tạo `MutateInSpec`; nó không chứng minh:
+A mock `collection.mutateIn` only checks that code built `MutateInSpec`; it does not prove:
 
-- Đường dẫn `inventory.available` có hợp lệ với document thật không.
-- Nếu parent `inventory` thiếu hoặc sai kiểu, operation sẽ thành công hay lỗi.
-- Nhiều sub-document specs trong cùng một `mutateIn` được áp dụng nguyên tử ở cấp document.
-- CAS document có thay đổi và bản entity Spring Data đã đọc trước đó có bị stale không.
-- Đường dẫn index có thấy thay đổi hay không.
-- Mảng/field có tăng quá lớn, vượt giới hạn document hay không.
+- Whether path `inventory.available` is valid on the real document.
+- Whether the operation succeeds or fails if parent `inventory` is missing or wrong-typed.
+- That multiple sub-document specs in one `mutateIn` execute atomically at the document level.
+- That document CAS changes and previously loaded Spring Data entities become stale.
+- Whether indexed paths reflect the update.
+- Whether arrays/fields grow past document size limits.
 
-Một test tích hợp tốt tạo document thật, chạy `mutateIn` với **một spec lỗi có chủ đích**, rồi đọc lại body để kiểm chứng không có cập nhật nửa vời. Sau đó thử một mutation hợp lệ và so CAS trước/sau.
+A good integration test creates a real document, runs `mutateIn` with **one intentionally failing spec**, and reads the body back to verify no partial update occurred. Then run a valid mutation and compare CAS before and after.
 
-Đừng dùng `arrayAppend` nhiều lần trên một `List` giả rồi khẳng định ứng dụng có thể nhúng một lịch sử sự kiện vô hạn. Sub-document giảm lượng payload trao đổi nhưng **không bỏ giới hạn kích thước document** hoặc giải quyết hot document.
+Do not call `arrayAppend` repeatedly against a fake `List` and assume the app can embed an unbounded event history. Sub-document mutations reduce network payload size, **but do not remove document size limits** or solve hot-document contention.
 
-## 11. Transaction và durability: hai loại bảo đảm không thể stub ra
+## 11. Transactions and Durability: Two Guarantees You Cannot Stub
 
-### 11.1. Transaction: nhiều document phải nhất quán
+### 11.1. Transactions: Multiple Documents Must Stay Consistent
 
-Một workflow đặt hàng có thể phải:
+An order placement workflow may need to:
 
-1. Tạo Order `RESERVED`.
-2. Trừ lượng tồn trong Inventory.
-3. Ghi claim/idempotency key.
+1. Create an Order in `RESERVED` state.
+2. Decrement Inventory stock.
+3. Write a claim/idempotency key.
 
-Với một fake map, `save(order)` và `save(inventory)` lần lượt cập nhật in-memory objects. Một test đặt `when(saveInventory).thenThrow(...)` rồi kiểm tra service gọi `rollback()` chỉ chứng minh service **đã gọi method mang tên rollback**, không chứng minh Couchbase đã rollback các mutation.
+With a fake map, `save(order)` and `save(inventory)` mutate in-memory objects sequentially. A test setting `when(saveInventory).thenThrow(...)` and verifying the service called `rollback()` only proves the service **called a method named rollback**, not that Couchbase rolled back mutations.
 
-Test transaction thật cần:
+Real transaction tests must:
 
-- Dùng đúng Couchbase Transactions SDK hoặc Spring-managed transaction **đã được cấu hình và được phiên bản hỗ trợ**.
-- Tạo vài document test ở trạng thái biết trước.
-- Chủ động gây lỗi tại một bước được kiểm soát **trong workflow**, không tạo lỗi mạng ngẫu nhiên.
-- Quan sát trạng thái sau abort/commit theo đúng cơ chế transaction.
-- Xác minh **không có trạng thái nghiệp vụ nửa vời**; nếu dùng saga, xác minh compensation và retry/idempotency.
-- Thử hai transaction cạnh tranh trên Inventory để kiểm tra invariant không âm.
+- Use the real Couchbase Transactions SDK or Spring-managed transactions **configured and supported on your version**.
+- Prepare multiple test documents in known states.
+- Inject a controlled failure at a deterministic workflow step, never random network flakiness.
+- Observe state after abort/commit using the right transactional read mechanism.
+- Verify **no half-applied business state exists**; if using a saga, verify compensation and retry/idempotency.
+- Run two concurrent transactions against Inventory to verify non-negative invariants.
 
-**Không giả định `@Transactional` tự hoạt động với mọi configuration Spring Data Couchbase** như JPA. Khả năng giao dịch và propagation cần kiểm tra qua API và server thật.
+**Do not assume `@Transactional` works automatically across every Spring Data Couchbase setup** like JPA. Transaction capabilities and propagation must be verified against the real API and server.
 
-### 11.2. Durability: phản hồi mock không chứng minh dữ liệu đã được bảo vệ
+### 11.2. Durability: Mocked Responses Do Not Prove Data Protection
 
-Couchbase hỗ trợ các mức durability như `MAJORITY`, `MAJORITY_AND_PERSIST_TO_ACTIVE`, `PERSIST_TO_MAJORITY` tùy thao tác/phiên bản/topology. Mức yêu cầu ảnh hưởng thời điểm server xác nhận mutation.
+Couchbase supports durability levels such as `MAJORITY`, `MAJORITY_AND_PERSIST_TO_ACTIVE`, and `PERSIST_TO_MAJORITY` depending on operation/version/topology. The requested level governs when the server acknowledges a mutation.
 
-Nếu mock SDK trả một `MutationResult`, không có bằng chứng:
+If a mocked SDK returns a `MutationResult`, there is no proof:
 
-- Cluster có đủ replicas/quorum cho mức durability đã yêu cầu.
-- Một node lỗi có khiến mutation timeout hoặc ambiguous result không.
-- Retry có gây duplicate side effects không.
-- Durability level được truyền đến server đúng như cấu hình production không.
+- That the cluster has enough replicas/quorum for the requested durability level.
+- Whether a node failure causes a timeout or ambiguous result.
+- Whether retries create duplicate side effects.
+- That the durability level sent to the server matches production configuration.
 
-Các tình huống failure/ambiguous result cần test chuyên biệt với cluster/topology có kiểm soát; một container đơn lẻ không mô phỏng đầy đủ môi trường có replica hoặc failover.
+Failure and ambiguous-result scenarios require dedicated tests with controlled cluster/topology setup; a single container does not fully simulate replicas or failover.
 
-## 12. Reactive: Mono.just không chứng minh có I/O thật
+## 12. Reactive: Mono.just Proves No Real I/O
 
-Một mock reactive repository thường dùng:
+A mocked reactive repository often uses:
 
 ~~~java
 when(repository.findById(key))
     .thenReturn(Mono.just(product));
 ~~~
 
-Khi dùng `StepVerifier`:
+Using `StepVerifier`:
 
 ~~~java
 StepVerifier.create(service.findProduct(key))
@@ -703,21 +703,21 @@ StepVerifier.create(service.findProduct(key))
     .verifyComplete();
 ~~~
 
-Điều đó xác minh pipeline của service **kết nối publisher do mock cung cấp**. Nó **không kiểm tra** kết nối Couchbase, backpressure ở query result, timeouts, serialization, cancellation hoặc conflict từ server thật.
+This verifies that the service pipeline **wires up the mock-supplied publisher**. It **does not test** Couchbase connectivity, query result backpressure, timeouts, serialization, cancellation, or real server conflicts.
 
-Test reactive integration:
+Reactive integration test:
 
 ~~~java
 String key = "product::reactive::" + UUID.randomUUID();
 
 StepVerifier.create(
     reactiveRepository
-        .save(new Product(key, "Cà phê", 100000))
+        .save(new Product(key, "Coffee", 100000))
         .flatMap(saved -> reactiveRepository.findById(saved.getId()))
 )
     .assertNext(actual -> {
         assertEquals(key, actual.getId());
-        assertEquals("Cà phê", actual.getDisplayName());
+        assertEquals("Coffee", actual.getDisplayName());
     })
     .verifyComplete();
 
@@ -725,51 +725,51 @@ StepVerifier.create(reactiveRepository.deleteById(key))
     .verifyComplete();
 ~~~
 
-Điểm cần nhớ:
+Key takeaways:
 
-- Publisher thường **chưa thực hiện I/O khi chỉ được tạo**; test phải subscribe.
-- Cleanup reactive cũng cần subscribe/verify.
-- Với CAS conflict, kiểm tra `onError` thực tế; test không nên `onErrorResume` mọi exception rồi coi như PASS.
-- Reactor virtual time giúp test `delay`/`timeout` **trong pipeline**, không tua nhanh TTL của Couchbase.
-- Lỗi network/SDK thường được phát ra bất đồng bộ; chỉ test mock `Mono.error(...)` không chứng minh server sẽ phát ra đúng kiểu lỗi trong tình huống thực.
+- Publishers typically **perform no I/O upon creation alone**; tests must subscribe.
+- Reactive cleanup must also be subscribed/verified.
+- For CAS conflicts, verify the actual `onError` signal; tests must not swallow all exceptions via `onErrorResume` and pass.
+- Reactor virtual time helps test `delay`/`timeout` **inside the pipeline**, not fast-forward Couchbase TTL.
+- Network/SDK errors are often emitted asynchronously; mocking `Mono.error(...)` does not prove the server emits that exact error type in real scenarios.
 
-Unit test với mock reactive **vẫn rất hữu ích** cho nhánh xử lý lỗi, retry budget và mapping domain status; chỉ cần nêu rõ phạm vi của nó.
+Reactive unit tests with mocks **remain very useful** for error-handling branches, retry budgets, and domain status mapping; just state their scope clearly.
 
-## 13. Mô hình test tối thiểu: unit + mapping + integration + resilience
+## 13. Minimum Testing Model: Unit + Mapping + Integration + Resilience
 
-Một chiến lược cân bằng:
+A balanced strategy:
 
 ~~~mermaid
 flowchart TB
-    U["Unit tests: domain + service\nMock/fake hợp lý"]
-    M["Mapping contract: Spring Data JSON\nSDK đọc/ghi chéo"]
-    I["Couchbase integration\nKV, index, CAS, TTL, query, transaction"]
-    R["Resilience/performance\nFailover, durability, tải đồng thời"]
+    U["Unit tests: domain + service\nAppropriate mocks/fakes"]
+    M["Mapping contract: Spring Data JSON\nCross SDK read/write"]
+    I["Couchbase integration\nKV, index, CAS, TTL, query, transactions"]
+    R["Resilience/performance\nFailover, durability, concurrent load"]
     U --> M --> I --> R
 ~~~
 
-Không nên bỏ tầng unit vì test tích hợp “toàn diện hơn”: unit cho phản hồi nhanh, dễ xác định bug. Không nên bỏ tầng integration vì unit PASS: ngữ nghĩa Couchbase nằm ở phía sau boundary.
+Do not skip the unit layer because integration tests seem “more comprehensive”: unit tests give fast feedback and pinpoint bugs easily. Do not skip the integration layer because unit tests PASS: Couchbase semantics live behind the boundary.
 
-| Nhóm | Tốc độ tương đối | Phạm vi | Khi chạy |
+| Group | Relative Speed | Scope | When to Run |
 | --- | --- | --- | --- |
-| Domain/service unit | Rất nhanh | Invariant, nhánh lỗi, retry policy | Mỗi commit |
-| Mapping contract | Trung bình | Java ↔ JSON, `@Field`, constructor, ID/CAS, legacy | PR ảnh hưởng entity/converter; nên có smoke suite mỗi CI |
-| Repository/SQL++ integration | Trung bình đến chậm | Keyspace, queries, index, consistency, CAS, expiry | CI trước merge/deploy |
-| Transaction/concurrency integration | Chậm hơn, cần setup | Multi-document invariants và xung đột | CI có chọn lọc + nightly |
-| Resilience/load | Tốn tài nguyên | Topology, durability, failover, p95/p99 | Pre-release/nightly, môi trường gần production |
+| Domain/service unit | Very fast | Invariants, error branches, retry policies | Every commit |
+| Mapping contract | Medium | Java ↔ JSON, `@Field`, constructors, ID/CAS, legacy | PRs affecting entities/converters; ideally a smoke suite in every CI run |
+| Repository/SQL++ integration | Medium to slow | Keyspace, queries, indexes, consistency, CAS, expiry | CI before merge/deploy |
+| Transaction/concurrency integration | Slower, needs setup | Multi-document invariants and conflicts | Selective CI + nightly |
+| Resilience/load | Resource-heavy | Topology, durability, failover, p95/p99 | Pre-release/nightly, production-like environment |
 
-**Không cần mỗi test riêng đều chạy đầy đủ cluster**, nhưng bộ kiểm thử tổng thể phải có bằng chứng đủ mạnh cho những tính năng quan trọng ứng dụng dùng.
+**Not every individual test needs a full cluster**, yet the overall test suite must provide strong evidence for every critical capability your application relies on.
 
-## 14. Testcontainers: server thật thay vì mock server
+## 14. Testcontainers: Real Server Instead of a Mock Server
 
-Testcontainers có thể khởi động Couchbase Server trong container dành riêng cho test. Kết hợp Spring Boot `@DataCouchbaseTest` giúp chỉ tải tầng dữ liệu. Tuy nhiên:
+Testcontainers can start Couchbase Server inside a dedicated test container. Combining it with Spring Boot `@DataCouchbaseTest` loads only the data layer. However:
 
-- `@DataCouchbaseTest` **không tự cung cấp Couchbase Server**; nó cần kết nối tới server/container.
-- `@ServiceConnection` đưa connection details tới Spring Boot khi dùng version hỗ trợ, nhưng không tự tạo mọi scope/collection/index nghiệp vụ.
-- Testcontainers dùng Docker/container runtime phù hợp, có thể cần cấp nhiều RAM/CPU cho Couchbase.
-- Package import và artifacts Testcontainers khác giữa các major versions; nên chọn version qua BOM của dự án và kiểm tra release notes.
+- `@DataCouchbaseTest` **does not provide Couchbase Server itself**; it must connect to a server/container.
+- `@ServiceConnection` supplies connection details to Spring Boot on supported versions, but does not auto-create custom scopes, collections, or business indexes.
+- Testcontainers requires a working Docker/container runtime and may need substantial RAM/CPU for Couchbase.
+- Testcontainers packages and artifacts differ across major versions; pick versions through your project's BOM and check release notes.
 
-Ví dụ hướng Spring Boot 3.x/Testcontainers 1.x dùng **default collection** để tập trung vào việc xác minh mapping và KV:
+Spring Boot 3.x / Testcontainers 1.x style example using the **default collection** to focus on verifying mapping and KV:
 
 ~~~java
 package com.example.shop.catalog;
@@ -816,16 +816,16 @@ class ProductRepositoryIT {
 
         try {
             Product saved = repository.save(
-                new Product(key, "Cà phê Arabica", 150000));
+                new Product(key, "Arabica Coffee", 150000));
 
             Product loaded = repository.findById(key).orElseThrow();
-            assertEquals("Cà phê Arabica", loaded.getDisplayName());
+            assertEquals("Arabica Coffee", loaded.getDisplayName());
 
             var result = cluster.bucket("shop_test")
                 .defaultCollection().get(key);
             var json = result.contentAsObject();
 
-            assertEquals("Cà phê Arabica",
+            assertEquals("Arabica Coffee",
                 json.getString("display_name"));
             assertEquals(150000L, json.getLong("price_vnd"));
             assertFalse(json.containsKey("id"));
@@ -837,51 +837,51 @@ class ProductRepositoryIT {
 }
 ~~~
 
-Đây là **mẫu học tập phụ thuộc phiên bản**: image `community-7.2.5`, các import và bucket config chỉ minh họa một tập dependency; cần pin image và artifact được nhóm kiểm chứng hỗ trợ, điều chỉnh theo Spring Boot/Testcontainers đang dùng. Khi dùng named scope/collection, phải bổ sung setup cho chính keyspace đó và gắn `@Scope`/`@Collection` vào entity; bài test default collection này **không chứng minh named collection production đúng**.
+This is a **version-dependent learning pattern**: the `community-7.2.5` image, imports, and bucket config illustrate one dependency set; pin a team-verified image/artifacts and adjust for your Spring Boot/Testcontainers version. When using named scopes/collections, add setup for that exact keyspace and annotate the entity with `@Scope`/`@Collection`; this default-collection test **does not prove production named collections are configured properly**.
 
-Bổ sung các test chuyên biệt:
+Add dedicated tests for:
 
-1. Spring Data ghi → SDK đọc raw JSON, ID, CAS.
-2. SDK ghi JSON legacy → Spring Data đọc.
-3. Derived method/`@Query` với index ONLINE và consistency.
-4. Hai snapshots cùng CAS cập nhật cạnh tranh.
-5. TTL hết hạn/preserve expiry.
-6. Transaction và sub-document nếu workload có sử dụng.
+1. Spring Data writes → SDK reads raw JSON, ID, CAS.
+2. SDK writes legacy JSON → Spring Data reads.
+3. Derived methods/`@Query` with ONLINE indexes and consistency.
+4. Concurrent updates from two snapshots sharing the same CAS.
+5. TTL expiration / preserve expiry.
+6. Transactions and sub-document operations if used by the workload.
 
-### 14.1. @DataCouchbaseTest hay @SpringBootTest?
+### 14.1. @DataCouchbaseTest or @SpringBootTest?
 
-Dùng `@DataCouchbaseTest` khi cần entity converter, template và repository; nó hạn chế beans ngoài data slice. Dùng `@SpringBootTest` khi mục tiêu bao gồm service orchestration, security, messaging hoặc transaction configuration liên quan.
+Use `@DataCouchbaseTest` when you need entity converters, templates, and repositories; it restricts beans outside the data slice. Use `@SpringBootTest` when your goal includes service orchestration, security, messaging, or relevant transaction configuration.
 
-Không đặt `@SpringBootTest` cho mọi phép tính đơn giản. Không khẳng định `@DataCouchbaseTest` test được cả service/controller nếu các bean ấy không nằm trong context. Có thể `@Import` những bean cần thiết một cách tường minh.
+Do not apply `@SpringBootTest` to every simple calculation. Do not claim `@DataCouchbaseTest` tests services/controllers if those beans are not in the context. Explicitly `@Import` needed beans when appropriate.
 
-### 14.2. Nếu chưa thể dùng Testcontainers
+### 14.2. If Testcontainers Cannot Be Used Yet
 
-Có thể dùng một Couchbase test cluster do CI quản lý, miễn:
+You can use a CI-managed Couchbase test cluster, provided:
 
-- Hoàn toàn tách biệt production.
-- Có bucket/scope/collection dành riêng cho test.
-- Dữ liệu setup/cleanup xác định; không `deleteAll` trên collection dùng chung.
-- Index/service readiness được kiểm tra.
-- Version Server phù hợp mục tiêu tương thích.
-- Quyền ghi và credential không dùng chung với production.
+- It is completely isolated from production.
+- It has dedicated test buckets/scopes/collections.
+- Data setup/cleanup is deterministic; never call `deleteAll` on shared collections.
+- Index/service readiness is verified.
+- The Server version matches compatibility targets.
+- Write permissions and credentials are never shared with production.
 
-Một số unit tests còn có thể dùng converter-focused tests không cần server để bắt lỗi đơn giản. Tuy vậy, chúng chỉ là **bổ sung**, không thay thế toàn bộ integration khi mục tiêu là xác minh ngữ nghĩa Couchbase.
+Some unit suites can also run converter-focused tests without a server to catch basic mistakes. However, those are only **supplementary** and cannot replace full integration tests when verifying Couchbase semantics.
 
-## 15. Thiết kế test double có chủ đích: đừng giả vờ đang chạy Couchbase
+## 15. Design Test Doubles Deliberately: Don't Pretend to Run Couchbase
 
-Một số quy tắc để mock/fake không đánh lừa người đọc:
+Guidelines so mocks/fakes never mislead readers:
 
-- Đặt tên `CatalogServiceUnitTest`, `ProductMappingIT`, `ProductCasIT` rõ ràng.
-- Ghi mục tiêu kiểm thử trong tên method: `translatesConflictTo409`, không đặt `couchbaseRejectsStaleWrite` cho một Mockito stub.
-- Stub đúng **exception ở boundary** mà code sản phẩm dự kiến xử lý; không tự phát minh exception không bao giờ xuất hiện.
-- Tránh `when(save(any())).thenReturn(input)` cho test cần metadata sau save, vì giả định ấy có thể sai với entity bất biến hoặc CAS mới.
-- Nếu fake implement một subset (chẳng hạn in-memory Map), tài liệu hóa rõ `NO_CAS`, `NO_TTL`, `NO_QUERY`.
-- Dùng **contract test** cho adapter thật để xác nhận mapping từ error SDK/Spring Data sang domain exception.
-- Khi ứng dụng thay đổi phiên bản SDK/framework, chạy lại contract tests chứ không chỉ cập nhật mock.
+- Name tests clearly: `CatalogServiceUnitTest`, `ProductMappingIT`, `ProductCasIT`.
+- State the test goal in method names: `translatesConflictTo409`, never name a Mockito stub test `couchbaseRejectsStaleWrite`.
+- Stub exact **boundary exceptions** that production code handles; never invent exceptions that never occur.
+- Avoid `when(save(any())).thenReturn(input)` for tests needing post-save metadata, as that assumption breaks for immutable entities or new CAS values.
+- If a fake implements a subset (such as an in-memory Map), explicitly document `NO_CAS`, `NO_TTL`, `NO_QUERY`.
+- Use **contract tests** on the real adapter to verify SDK/Spring Data error mapping into domain exceptions.
+- When upgrading SDK/framework versions, re-run contract tests rather than just updating mocks.
 
-### 15.1. Một ví dụ tốt về mock exception
+### 15.1. A Good Example of Mocking Exceptions
 
-Service chuyển optimistic locking thành lỗi nghiệp vụ:
+Service translating optimistic locking into a domain error:
 
 ~~~java
 public void updatePrice(String id, long newPrice) {
@@ -916,51 +916,51 @@ void translatesOptimisticLockToDomainConflict() {
 }
 ~~~
 
-Kết luận đúng: **service phản ứng đúng nếu nhận exception như vậy**. Muốn chắc repository thật phát ra exception đó khi hai writer cùng sửa, phải chạy **CAS integration test** riêng.
+Valid conclusion: **the service reacts properly when given that exception**. To verify the real repository throws that exception when two writers edit concurrently, run a separate **CAS integration test**.
 
-Đoạn test trên là minh họa sau khi dự án có `CatalogWriteService`/`ProductConflictException` tương ứng, không phải code đã được định nghĩa ở ví dụ service trước đó.
+This snippet illustrates a test assuming your project defines `CatalogWriteService`/`ProductConflictException`, rather than code defined in the earlier service example.
 
-## 16. Lỗi mạng, retry và kết quả ghi không rõ ràng
+## 16. Network Errors, Retries, and Ambiguous Write Results
 
-Một service có thể retry khi timeout. Mock rất tốt để kiểm tra “tối đa 3 lần và có backoff”, nhưng mock không cho biết **trước lúc timeout, server đã nhận mutation hay chưa**.
+A service may retry on timeout. Mocks are great for verifying “at most 3 attempts with backoff”, but mocks cannot tell **whether the server already applied the mutation before the timeout**.
 
-Các tình huống phải cân nhắc:
+Scenarios to consider:
 
-| Trường hợp | Mock chỉ trả lỗi | Hệ quả cần kiểm tra bằng hệ thống thật |
+| Case | Mock Only Returns Error | Consequence Requiring Real-System Testing |
 | --- | --- | --- |
-| Timeout trước khi gửi | Không có mutation | Có thể retry nếu operation idempotent |
-| Timeout sau khi server ghi thành công | Mock vẫn báo timeout | Retry có thể tạo duplicate hoặc thay đổi CAS |
-| Node failover/replica chưa đủ | Stub ném exception | Durability/quorum thực ảnh hưởng kết quả |
-| Query index chậm sau mutation | Stub trả list rỗng | Có thể do index lag chứ không phải document thiếu |
-| Key vừa bị xóa do TTL | Stub `Optional.empty()` | Cần biết expiry/clock và quyền/keyspace |
-| CAS mismatch sau writer khác | Stub conflict | Retry phải đọc lại và tái đánh giá nghiệp vụ |
+| Timeout before sending | No mutation | Safe to retry if operation is idempotent |
+| Timeout after server write succeeded | Mock still reports timeout | Retry may create duplicates or alter CAS |
+| Node failover/insufficient replicas | Stub throws exception | Real durability/quorum determines the outcome |
+| Slow query index after mutation | Stub returns empty list | Could be index lag rather than missing document |
+| Key just deleted by TTL | Stub returns `Optional.empty()` | Need to understand expiry/clock and permissions/keyspace |
+| CAS mismatch after another writer | Stub throws conflict | Retry must re-read and re-evaluate business rules |
 
-Lựa chọn key/idempotency token đóng vai trò quan trọng: nếu mỗi lần retry tạo `UUID` mới cho Order, có thể sinh bản ghi trùng. Với operation insert-only, server có thể báo `DocumentExistsException` ở lần retry sau khi lần đầu thực tế đã tạo document; ứng dụng cần phân biệt “đơn đã được tạo bởi chính request này” với collision của request khác.
+Key/idempotency token choices matter: if each retry generates a new `UUID` for an Order, duplicates can be created. For insert-only operations, the server can return `DocumentExistsException` on a retry after the first attempt actually created the document; the app must distinguish “already created by this request” from a collision with another request.
 
-**Không viết test mong mọi timeout đều an toàn để retry**. Phải phân loại operation idempotent/non-idempotent, thời điểm side effect và đường hồi phục; sau đó dùng fault-injection/topology test ở môi trường riêng cho các tình huống quan trọng.
+**Never write tests assuming every timeout is safe to retry.** Classify idempotent vs non-idempotent operations, side-effect timing, and recovery paths; then use fault-injection/topology tests in a dedicated environment for critical cases.
 
-## 17. Vấn đề key, dữ liệu test và cleanup có thể che kết quả
+## 17. Key Management, Test Data, and Cleanup Issues Can Mask Results
 
-Ngay cả khi dùng server thật, một bài test cấu hình kém vẫn có thể đưa ra bằng chứng sai:
+Even against a real server, poorly configured tests can yield false evidence:
 
-| Anti-pattern | Tại sao nguy hiểm | Cách tốt hơn |
+| Anti-pattern | Why It Is Dangerous | Better Approach |
 | --- | --- | --- |
-| Mọi test dùng `product::1` | Test song song ghi đè, đọc nhầm fixture | Key riêng với UUID/namespace |
-| Kết nối Couchbase trên laptop theo mặc định | Máy khác/CI có dataset khác | Testcontainers hoặc cluster test cố định |
-| `deleteAll()` trong collection chung | Xóa dữ liệu fixture của test khác | Cleanup theo key, tách test collection |
-| Tạo index rồi sleep 1 giây | Index readiness không xác định | Poll trạng thái/index với timeout |
-| Query ngay sau save bằng `NOT_BOUNDED` | Flaky do index lag | Chọn consistency có chủ đích |
-| Test TTL đúng 3.000 ms phải biến mất | Đồng hồ/expiry scheduling không chính xác tới ms | Poll tới khi hết hạn trong cửa sổ hợp lý |
-| Bắt `Exception.class` rồi coi PASS | Lỗi config/permission cũng được nhận là thành công | Assert đúng exception và kiểm tra state |
-| Disable SSL/auth trong test mà prod có quyền khác | Không kiểm tra được RBAC/TLS | Có suite test phù hợp topology bảo mật |
-| Dùng Docker container duy nhất để “test failover” | Không có replica/topology tương đương | Môi trường đa node chuyên dụng |
-| Skip integration khi Docker thiếu nhưng báo CI xanh | Không có bằng chứng persistence | Gate CI tách rõ và coi skip là không hoàn thành |
+| Every test uses `product::1` | Parallel tests overwrite and read wrong fixtures | Unique keys with UUID/namespace |
+| Connecting to laptop Couchbase by default | Different machines/CI have different datasets | Testcontainers or dedicated test cluster |
+| `deleteAll()` on a shared collection | Wipes fixtures of other tests | Key-scoped cleanup, separate test collections |
+| Create index then sleep 1 second | Index readiness is non-deterministic | Poll index status with timeout |
+| Query immediately after save with `NOT_BOUNDED` | Flaky due to index lag | Choose consistency deliberately |
+| Expect TTL test to vanish at exact 3,000 ms | Server clock/expiry scheduling is not ms-exact | Poll until expired within a reasonable window |
+| Catch `Exception.class` and treat as PASS | Config/permission errors pass as success | Assert exact exception and inspect state |
+| Disable SSL/auth in tests when prod enforces RBAC | Misses RBAC/TLS failures | Maintain a suite matching security topology |
+| Use single Docker container to “test failover” | Lacks replicas/equivalent topology | Dedicated multi-node environment |
+| Skip integration tests without Docker and report green CI | No persistence proof | Separate CI gate and mark skips as incomplete |
 
-Ở mức độ nhạy cảm, đừng ghi raw JSON chứa thông tin cá nhân trong log CI. Một fixture tốt dùng dữ liệu giả, key riêng, có cleanup và ràng buộc chống chạy nhầm production.
+Regarding sensitivity, never log raw JSON containing personal data in CI logs. Good fixtures use synthetic data, isolated keys, proper cleanup, and safeguards against accidentally targeting production.
 
-## 18. Bài thực hành: mock PASS nhưng reserve stock bị ghi đè
+## 18. Practice Exercise: Mocks PASS While Stock Reservations Overwrite
 
-**Bối cảnh:** hệ thống bán hàng có:
+**Context:** a retail system stores:
 
 ~~~text
 Inventory document key: inventory::coffee250
@@ -971,44 +971,44 @@ JSON body:
 }
 ~~~
 
-Hai request đồng thời mỗi request muốn giữ 1 đơn vị. Service:
+Two concurrent requests each try to reserve 1 unit. The service:
 
 1. `findById("inventory::coffee250")`.
-2. Nếu `available >= 1`, giảm xuống 0.
+2. If `available >= 1`, decrements it to 0.
 3. `save(inventory)`.
-4. Tạo Order `RESERVED`.
+4. Creates Order `RESERVED`.
 
-Một unit test dùng fake `Map` chạy tuần tự có thể PASS cho cả hai request: mỗi lần fake chỉ trả state mà test đã chuẩn bị, không có CAS thật, không có sự cạnh tranh. Nếu service ghi nguyên document không kiểm tra CAS, **cả hai Order có thể được xác nhận dù chỉ có 1 đơn vị tồn**.
+A unit test using a sequential fake `Map` can PASS for both requests: each call receives the state prepared by the test, with no real CAS and no contention. If the service saves the whole document without CAS checking, **both Orders can be confirmed even though only 1 unit existed**.
 
-### 18.1. Yêu cầu người học
+### 18.1. Learner Requirements
 
-Hãy thiết kế ít nhất bốn bài test:
+Design at least four tests:
 
-1. Unit test nghiệp vụ với `available=0` phải từ chối reserve.
-2. Unit test với mock kiểm tra service phản ứng đúng khi repository báo optimistic lock conflict.
-3. Integration test CAS với **hai snapshots độc lập** của Inventory.
-4. Integration/workflow test bảo đảm không có hai Order cùng RESERVED khi chỉ có một đơn vị, theo cơ chế transaction hoặc saga được ứng dụng thực sự dùng.
+1. A business unit test with `available=0` rejecting the reservation.
+2. A mock unit test checking the service handles an optimistic lock conflict from the repository.
+3. A CAS integration test with **two independent snapshots** of Inventory.
+4. An integration/workflow test ensuring two Orders cannot both become RESERVED for a single unit, matching the transaction or saga mechanism used by the app.
 
-Thêm hai mở rộng: TTL của reservation và truy vấn SQL++ liệt kê reservation đang ACTIVE.
+Add two extensions: reservation TTL and a SQL++ query listing ACTIVE reservations.
 
-### 18.2. Đáp án tham khảo — phân tầng
+### 18.2. Reference Answer — Layered
 
-| Lớp test | Setup | Assertion | Không được kết luận |
+| Test Layer | Setup | Assertion | Must Not Conclude |
 | --- | --- | --- | --- |
-| Unit domain | Inventory có `available=0` | Thao tác `reserve(1)` bị từ chối | CAS/DB đang hoạt động |
-| Service mock | `save` stub conflict | Service báo domain conflict/retry đúng | Server thật chắc chắn báo conflict |
-| CAS integration | Hai entity từ cùng document/CAS | Writer thứ hai không ghi đè writer thứ nhất | Multi-document transaction đã atomic |
-| Workflow integration | Inventory 1, hai request và Order docs | Tối đa một reservation/order thành công; state còn lại nhất quán | Mọi failover topology được bao phủ |
-| TTL integration | Reservation có expiry ngắn | Expiry xảy ra và logic release/cleanup đúng | Đồng hồ fake quyết định TTL |
-| SQL++ integration | Nhiều reservation, index phù hợp | Filter/sort đúng theo actual JSON và consistency | Mock query đủ thay thế index/optimizer |
+| Domain unit | Inventory with `available=0` | `reserve(1)` is rejected | CAS/DB is working |
+| Service mock | `save` stubbed to throw conflict | Service reports domain conflict/retries properly | Real server enforces conflicts |
+| CAS integration | Two entities from same document/CAS | Second writer does not overwrite first writer | Multi-document transactions are atomic |
+| Workflow integration | Inventory 1, two requests and Order docs | At most one reservation/order succeeds; remaining state consistent | All failover topologies covered |
+| TTL integration | Reservation with short expiry | Expiry occurs and release/cleanup logic works | Fake clock governs TTL |
+| SQL++ integration | Multiple reservations, matching index | Filtering/sorting matches real JSON and consistency | Mock queries replace indexes/optimizer |
 
-Khi test CAS:
+When testing CAS:
 
 ~~~java
 Inventory one = inventoryRepository.findById(key).orElseThrow();
 Inventory two = inventoryRepository.findById(key).orElseThrow();
 
-// Giả định Inventory.reserve(1) thay đổi state của mỗi instance.
+// Assumes Inventory.reserve(1) mutates each instance's state.
 one.reserve(1);
 inventoryRepository.save(one);
 
@@ -1017,57 +1017,57 @@ assertThrows(OptimisticLockingFailureException.class,
     () -> inventoryRepository.save(two));
 ~~~
 
-Phần mã là **phác thảo** sau khi dự án định nghĩa `Inventory`, `InventoryRepository` và `reserve` có `@Version`. Phải kiểm tra state cuối cùng ở Couchbase và Order tương ứng. Khi test hai request thật, cần điều phối để **cả hai đã đọc snapshot trước khi writer đầu tiên ghi**, thay vì trông chờ race tình cờ xảy ra.
+This snippet is an **outline** assuming the project defines `Inventory`, `InventoryRepository`, and `reserve` with `@Version`. Always verify the final state in Couchbase and the corresponding Order. When testing two real concurrent requests, coordinate them so **both read the snapshot before the first writer writes**, rather than hoping a race happens by chance.
 
-### 18.3. Câu hỏi tự kiểm tra
+### 18.3. Self-Check Questions
 
-1. **Mockito trả Product đã stub có chứng minh `@Field` đúng không?** Không; chưa chạy converter.
-2. **Mockito trả exception CAS có chứng minh Couchbase phát hiện stale write không?** Không; chỉ kiểm tra service xử lý exception.
-3. **Vì sao đọc raw JSON bằng SDK sau khi Spring Data save?** Để kiểm tra contract JSON độc lập với mapping đọc của Spring Data.
-4. **`findById` theo key cần secondary index không?** Không; KV thường không cần.
-5. **SQL++ query sau save không thấy document ngay có chắc save lỗi không?** Không; index có thể chưa bắt kịp.
-6. **Dùng `Thread.sleep(2000)` có chứng minh TTL chính xác không?** Không; cần polling và hợp đồng expiry.
-7. **Hai writer thay đổi hai field khác nhau có cùng CAS không?** Có nếu chúng cùng document, dù field khác nhau.
-8. **Sub-document mutation có bỏ giới hạn document size không?** Không.
-9. **Fake in-memory có thể mô phỏng transaction đầy đủ không?** Có thể bắt chước một phần, nhưng không chứng minh transaction Couchbase thật.
-10. **`Mono.just(product)` có gọi Couchbase Server không?** Không, đó chỉ là publisher của giá trị đã có.
-11. **Testcontainers một node có đủ test durability khi failover không?** Không, cần topology phù hợp.
-12. **Có nên bỏ mock hoàn toàn không?** Không; mock là công cụ tốt cho domain/service orchestration, cần thêm bằng chứng server thật cho persistence.
-13. **Nếu CI skip test tích hợp, có thể khẳng định ngữ nghĩa Couchbase đã được kiểm tra không?** Không.
-14. **Khi adapter SDK đổi phiên bản, cần làm gì ngoài sửa mock?** Chạy contract/integration test với phiên bản SDK/Server mục tiêu.
+1. **Does Mockito returning a stubbed Product prove `@Field` is right?** No; the converter never ran.
+2. **Does Mockito throwing a CAS exception prove Couchbase rejects stale writes?** No; it only checks service exception handling.
+3. **Why read raw JSON via the SDK after Spring Data save?** To verify the JSON contract independently of Spring Data's reader mapping.
+4. **Does `findById` by key require a secondary index?** No; KV operations usually do not.
+5. **If a SQL++ query after save misses the document right away, did save fail?** Not necessarily; the index may simply be lagging.
+6. **Does `Thread.sleep(2000)` prove exact TTL behavior?** No; bounded polling and the expiry contract are needed.
+7. **Do two writers modifying different fields share the same CAS?** Yes, if they modify the same document, even on different fields.
+8. **Do sub-document mutations remove document size limits?** No.
+9. **Can an in-memory fake fully simulate Couchbase transactions?** It can mimic parts, but cannot prove real Couchbase transaction behavior.
+10. **Does `Mono.just(product)` call Couchbase Server?** No, it is merely a publisher of an already-available value.
+11. **Is a single-node Testcontainers setup enough to test failover durability?** No; an appropriate multi-node topology is required.
+12. **Should mocks be abandoned completely?** No; mocks are great for domain/service orchestration when paired with real-server persistence evidence.
+13. **If CI skips integration tests, can you claim Couchbase semantics were verified?** No.
+14. **When upgrading the SDK adapter version, what must be done beyond updating mocks?** Run contract/integration tests against the target SDK/Server version.
 
-## 19. Checklist trước khi đánh dấu tính năng “đã kiểm thử Couchbase”
+## 19. Checklist Before Marking a Feature “Couchbase-Tested”
 
-- [ ] Unit tests xác minh business invariants và các nhánh xử lý lỗi bằng dữ liệu đơn giản.
-- [ ] Mock/fake được đặt tên và ghi phạm vi rõ, không tự nhận chứng minh server semantics.
-- [ ] Có test với Spring Data converter và kiểm tra raw JSON thật qua SDK.
-- [ ] Đã kiểm tra `@Id`, `@Field`, `@Version`, constructor/record và type hints khi có.
-- [ ] Đã tạo đúng bucket/scope/collection trong môi trường kiểm thử, không chỉ default collection.
-- [ ] Đã test KV insert/upsert/replace/remove theo ngữ nghĩa và lỗi thực tế cần dùng.
-- [ ] Có integration test của repository derived query hoặc SQL++ custom query.
-- [ ] Có index phù hợp, readiness check và kiểm tra scan consistency/read-after-write.
-- [ ] Đã test MISSING, NULL, sai kiểu và dữ liệu lịch sử nếu schema linh hoạt.
-- [ ] CAS được test với hai snapshot độc lập, exception đúng và trạng thái cuối không bị ghi đè.
-- [ ] TTL được kiểm tra bằng expiry server và polling có timeout; preserve expiry được xem xét khi cập nhật.
-- [ ] Transaction được kiểm tra trên nhiều document hoặc workflow bù được xác minh đúng.
-- [ ] Sub-document mutation được test path lỗi, atomicity và CAS khi áp dụng.
-- [ ] Reactive I/O được subscribe/verified, cleanup cũng chạy thực sự.
-- [ ] Retry/durability/ambiguous result có chính sách idempotency và test theo mức độ rủi ro.
-- [ ] Test dùng key riêng, cleanup có mục tiêu, không chạm production.
-- [ ] CI có dấu hiệu rõ rằng integration tests đã thực sự chạy và PASS, không bị skip âm thầm.
-- [ ] Những phép đo performance/failover có môi trường thích hợp, không suy từ mock hoặc một container.
+- [ ] Unit tests verify business invariants and error branches with simple data.
+- [ ] Mocks/fakes are clearly named and scoped, never claiming to prove server semantics.
+- [ ] Tests exercise Spring Data converters and verify real raw JSON via the SDK.
+- [ ] `@Id`, `@Field`, `@Version`, constructors/records, and type hints (where used) are tested.
+- [ ] Exact buckets/scopes/collections are created in the test environment, not just the default collection.
+- [ ] KV insert/upsert/replace/remove semantics and expected errors are tested.
+- [ ] Integration tests cover repository derived queries or custom SQL++ queries.
+- [ ] Matching indexes, readiness checks, and scan consistency/read-after-write are verified.
+- [ ] MISSING, NULL, wrong types, and historical data are tested when schema is flexible.
+- [ ] CAS is tested with two independent snapshots, verifying the right exception and no lost updates.
+- [ ] TTL is tested via server expiry and bounded polling; preserve-expiry behavior is checked on updates.
+- [ ] Multi-document transactions or compensation workflows are verified properly.
+- [ ] Sub-document mutations test error paths, atomicity, and CAS where applicable.
+- [ ] Reactive I/O is subscribed/verified, and cleanup actually executes.
+- [ ] Retries/durability/ambiguous results have idempotency policies and risk-appropriate tests.
+- [ ] Tests use isolated keys, targeted cleanup, and never touch production.
+- [ ] CI clearly indicates integration tests actually ran and PASSED without silent skips.
+- [ ] Performance/failover measurements use suitable environments rather than mocks or single containers.
 
-## Tài liệu tham khảo chính thức
+## Official References
 
-- [Spring Data Couchbase — Entity Mapping](https://docs.spring.io/spring-data/couchbase/reference/couchbase/entity.html): document mapping, `@Id`, `@Field`, `@Version` và type information.
-- [Spring Data Couchbase — Repositories](https://docs.spring.io/spring-data/couchbase/reference/couchbase/repository.html): repository, KV theo ID và query methods.
-- [Spring Boot — Testing Spring Boot Applications](https://docs.spring.io/spring-boot/reference/testing/spring-boot-applications.html): test slices và lựa chọn `@DataCouchbaseTest`/`@SpringBootTest`.
-- [Spring Boot — Testcontainers](https://docs.spring.io/spring-boot/reference/testing/testcontainers.html): `@ServiceConnection` và connection details.
-- [Testcontainers for Java — Couchbase](https://java.testcontainers.org/modules/databases/couchbase/): `CouchbaseContainer` và cấu hình service/bucket.
-- [Mockito — API Reference](https://javadoc.io/doc/org.mockito/mockito-core/latest/org.mockito/org/mockito/Mockito.html): stub, verify và mock interactions.
-- [Couchbase Java SDK — KV Operations](https://docs.couchbase.com/java-sdk/current/howtos/kv-operations.html): insert/upsert/replace/remove, CAS và lỗi thao tác KV.
-- [Couchbase Java SDK — SQL++ Queries](https://docs.couchbase.com/java-sdk/current/howtos/sqlpp-queries-with-sdk.html): query parameters, scan consistency và index visibility.
-- [Couchbase Java SDK — Sub-Document Operations](https://docs.couchbase.com/java-sdk/current/howtos/subdocument-operations.html): lookup/mutate theo path và atomicity.
-- [Couchbase Java SDK — Concurrent Document Mutations](https://docs.couchbase.com/java-sdk/current/howtos/concurrent-document-mutations.html): CAS và cạnh tranh ghi; kết hợp tài liệu durable writes của SDK tương ứng khi kiểm thử durability.
-- [Couchbase Server — Transactions](https://docs.couchbase.com/server/current/learn/data/transactions.html): nguyên lý giao dịch đa document và các điều kiện cần kiểm thử.
-- [Project Reactor — StepVerifier](https://projectreactor.io/docs/test/release/reference/): test publisher reactive và các giới hạn của virtual time.
+- [Spring Data Couchbase — Entity Mapping](https://docs.spring.io/spring-data/couchbase/reference/couchbase/entity.html): document mapping, `@Id`, `@Field`, `@Version`, and type information.
+- [Spring Data Couchbase — Repositories](https://docs.spring.io/spring-data/couchbase/reference/couchbase/repository.html): repositories, key-based KV, and query methods.
+- [Spring Boot — Testing Spring Boot Applications](https://docs.spring.io/spring-boot/reference/testing/spring-boot-applications.html): test slices and choosing `@DataCouchbaseTest`/`@SpringBootTest`.
+- [Spring Boot — Testcontainers](https://docs.spring.io/spring-boot/reference/testing/testcontainers.html): `@ServiceConnection` and connection details.
+- [Testcontainers for Java — Couchbase](https://java.testcontainers.org/modules/databases/couchbase/): `CouchbaseContainer` and service/bucket configuration.
+- [Mockito — API Reference](https://javadoc.io/doc/org.mockito/mockito-core/latest/org.mockito/org/mockito/Mockito.html): stubbing, verification, and mock interactions.
+- [Couchbase Java SDK — KV Operations](https://docs.couchbase.com/java-sdk/current/howtos/kv-operations.html): insert/upsert/replace/remove, CAS, and KV operation errors.
+- [Couchbase Java SDK — SQL++ Queries](https://docs.couchbase.com/java-sdk/current/howtos/sqlpp-queries-with-sdk.html): query parameters, scan consistency, and index visibility.
+- [Couchbase Java SDK — Sub-Document Operations](https://docs.couchbase.com/java-sdk/current/howtos/subdocument-operations.html): path-based lookup/mutate and atomicity.
+- [Couchbase Java SDK — Concurrent Document Mutations](https://docs.couchbase.com/java-sdk/current/howtos/concurrent-document-mutations.html): CAS and concurrent writes; combine with SDK durable writes docs when testing durability.
+- [Couchbase Server — Transactions](https://docs.couchbase.com/server/current/learn/data/transactions.html): multi-document transaction principles and conditions to test.
+- [Project Reactor — StepVerifier](https://projectreactor.io/docs/test/release/reference/): testing reactive publishers and the limits of virtual time.

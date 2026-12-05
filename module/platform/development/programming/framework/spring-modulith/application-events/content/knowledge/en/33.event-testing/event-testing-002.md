@@ -1,37 +1,37 @@
-# Kiểm thử publish
+# Testing Event Publishing
 
-Kiểm thử publish xác nhận một use case phát đúng application event khi thay đổi nghiệp vụ đạt điều kiện, với payload và số lần phát phù hợp. Trong Spring Modulith, event là hợp đồng giao tiếp giữa các module: module nguồn công bố sự kiện đã xảy ra, còn module nhận phản ứng qua listener. Kiểm thử cần làm rõ publisher đã phát event, listener có nhận và hoàn tất xử lý hay không, và transaction nguồn có commit trước khi listener sau commit chạy hay không.
+Testing event publishing verifies that a use case emits the right application event when a business state change meets its conditions, with the appropriate payload and publication count. In Spring Modulith, events are the communication contract between modules: the source module announces something that happened, and receiving modules react through listeners. Tests need to clarify whether the publisher emitted the event, whether listeners received and completed processing, and whether the source transaction committed before after-commit listeners ran.
 
-Không nên gộp mọi bước thành một khẳng định “event thành công”. `publishEvent` được gọi, listener được kích hoạt, listener commit thay đổi riêng và message được gửi qua broker là các mốc khác nhau. Mỗi loại kiểm thử cần xác nhận đúng mốc mà nó chịu trách nhiệm.
+Do not lump every step into a single "event succeeded" assertion. Calling `publishEvent`, triggering a listener, committing the listener's own changes, and sending a message through a broker are distinct milestones. Each type of test should verify the exact milestone it is responsible for.
 
-## 1. Xác định điều cần kiểm thử
+## 1. Identify what needs to be tested
 
-Một use case publish event thường có các điều kiện cần xác nhận:
+A use case that publishes an event usually has the following conditions to verify:
 
-- Event chỉ được phát khi nghiệp vụ đạt điều kiện, ví dụ đơn hàng chuyển sang `CONFIRMED`.
-- Event có đúng loại và chứa các trường cần thiết, như event ID, aggregate ID, version và thời điểm xảy ra.
-- Event được phát đúng số lần; một lần xác nhận không phát trùng do nhánh code hoặc retry trong cùng use case.
-- Trường hợp validation thất bại hoặc transaction rollback không kích hoạt listener chỉ chạy sau commit.
-- Các listener phù hợp nhận event và tạo ra tác động mong đợi.
-- Publication chưa hoàn tất có thể được phát hiện và phục hồi theo cơ chế Event Publication Registry.
-- Nếu event được externalize, adapter gửi đúng message và metadata đến broker theo hợp đồng riêng.
+- The event is only published when business rules are satisfied, for example when an order transitions to `CONFIRMED`.
+- The event has the right type and contains required fields such as event ID, aggregate ID, version, and timestamp.
+- The event is published the right number of times; a single confirmation must not emit duplicates due to branching code or retries within the same use case.
+- Validation failures or transaction rollbacks do not trigger after-commit listeners.
+- The appropriate listeners receive the event and produce the expected side effects.
+- Incomplete publications can be detected and recovered according to the Event Publication Registry mechanism.
+- If the event is externalized, the adapter sends the expected message and metadata to the broker according to a separate contract.
 
-Trước khi viết test, hãy xác định ranh giới của event:
+Before writing tests, define the event boundaries:
 
-| Mốc | Điều được xác nhận |
+| Milestone | What is verified |
 | --- | --- |
-| Publisher gọi `publishEvent` | Use case đã phát application event với payload cụ thể. |
-| Transaction nguồn commit | Thay đổi nghiệp vụ của module nguồn đã được lưu bền vững. |
-| Transactional listener được kích hoạt | Event được giao ở transaction phase đã cấu hình. |
-| Listener hoàn tất | Tác động của module nhận đã commit theo transaction của listener. |
-| Event được externalize | Adapter đã chuyển event thành message gửi ra hệ thống bên ngoài. |
-| Broker xác nhận publish | Broker đã xác nhận nhận message theo cấu hình giao thức. |
+| Publisher calls `publishEvent` | The use case emitted an application event with a specific payload. |
+| Source transaction commits | Business changes in the source module were persisted durably. |
+| Transactional listener is triggered | The event was delivered in the configured transaction phase. |
+| Listener completes | The receiving module's side effect committed in the listener's transaction. |
+| Event is externalized | The adapter converted the event into a message sent to an external system. |
+| Broker acknowledges publish | The broker confirmed receipt of the message per protocol configuration. |
 
-Một unit test kiểm tra publisher không chứng minh listener đã xử lý. Một test listener không chứng minh broker đã nhận message. Chọn đúng cấp kiểm thử để kết luận chính xác.
+A unit test checking the publisher does not prove that a listener processed the event. A listener test does not prove that the broker received the message. Choose the right test level to draw accurate conclusions.
 
-## 2. Thiết kế event contract có thể kiểm thử
+## 2. Design a testable event contract
 
-Event nên mô tả một sự kiện nghiệp vụ đã xảy ra, bất biến và có định danh ổn định. Ví dụ:
+An event should describe a business occurrence that has already happened, be immutable, and have a stable identifier. Example:
 
 ```java
 public record OrderConfirmed(
@@ -43,9 +43,9 @@ public record OrderConfirmed(
 ) {}
 ```
 
-`eventId` giúp nhận diện cùng một event qua retry hoặc redelivery. `orderVersion` hỗ trợ consumer phát hiện event cũ hoặc sai thứ tự. Payload chỉ nên chứa dữ liệu consumer cần; không truyền entity đang được quản lý bởi persistence context hoặc thông tin bí mật không cần thiết.
+`eventId` helps identify the same event across retries or redeliveries. `orderVersion` helps consumers detect stale or out-of-order events. The payload should only contain data consumers need; do not pass entities managed by a persistence context or unnecessary secrets.
 
-Publisher phát event trong use case:
+Publisher emitting an event inside a use case:
 
 ```java
 @Service
@@ -83,11 +83,11 @@ public class ConfirmOrderService {
 }
 ```
 
-`ApplicationEventPublisher` chỉ phát application event trong process hiện tại. Nếu event cần được giao đến module khác trong cùng ứng dụng, listener Spring có thể nhận event đó. Nếu cần gửi ra broker, phải kiểm thử riêng phần externalization và adapter.
+`ApplicationEventPublisher` only publishes application events within the current process. If an event needs to be delivered to another module in the same application, a Spring listener can receive it. If it needs to be sent to a broker, the externalization and adapter layer must be tested separately.
 
-## 3. Unit test publisher bằng Mockito
+## 3. Unit testing the publisher with Mockito
 
-Unit test phù hợp để xác nhận logic của use case mà không khởi động Spring context. Mock `ApplicationEventPublisher`, gọi service và kiểm tra event được phát đúng một lần với payload mong đợi.
+Unit tests are suitable for verifying use-case logic without booting a Spring context. Mock `ApplicationEventPublisher`, invoke the service, and verify that the event is published exactly once with the expected payload.
 
 ```java
 @ExtendWith(MockitoExtension.class)
@@ -143,13 +143,13 @@ class ConfirmOrderServiceTests {
 }
 ```
 
-Đây là unit test cho quyết định publish của use case. Mockito xác nhận lời gọi publisher và payload, nhưng không kiểm tra transaction Spring, listener discovery, Event Publication Registry hoặc việc event được gửi ra broker. Các phần đó cần integration test phù hợp.
+This is a unit test for the use case's publishing decision. Mockito verifies the publisher call and payload, but it does not test Spring transactions, listener discovery, the Event Publication Registry, or broker delivery. Those parts require appropriate integration tests.
 
-Để test dễ ổn định, inject `Clock` thay vì gọi trực tiếp `Instant.now()` trong logic cần so sánh thời gian. Dữ liệu đầu vào nên được dựng rõ ràng để test chỉ thất bại khi hành vi publish thay đổi.
+To keep tests deterministic, inject `Clock` instead of calling `Instant.now()` directly in logic requiring time comparison. Construct test inputs explicitly so tests only fail when publishing behavior changes.
 
-## 4. Kiểm tra event được phát trong Spring context
+## 4. Verifying published events in a Spring context
 
-Khi muốn xác nhận event thực sự được publish qua application context, có thể dùng `@RecordApplicationEvents` cùng `ApplicationEvents` của Spring Test:
+When you want to verify that an event was actually published through the application context, you can use `@RecordApplicationEvents` with Spring Test's `ApplicationEvents`:
 
 ```java
 @SpringBootTest
@@ -175,15 +175,15 @@ class ConfirmOrderPublishIntegrationTests {
 }
 ```
 
-`@RecordApplicationEvents` ghi nhận application event được phát trong phạm vi test. Cách này xác nhận event đã được publish trong Spring context và có payload phù hợp. Nó không tự chứng minh listener bất đồng bộ đã hoàn tất hoặc transaction listener đã commit thành công.
+`@RecordApplicationEvents` captures application events published within the scope of the test. This verifies that the event was published in the Spring context with the right payload. It does not by itself prove that asynchronous listeners finished or that transactional listeners committed successfully.
 
-Test trên không nên đặt `@Transactional` ở cấp test nếu mục tiêu là quan sát hành vi sau commit. Test transaction do Spring Test quản lý thường rollback khi kết thúc; khi đó `AFTER_COMMIT` listener không được kích hoạt theo cách mà test mong đợi. Hãy để use case tự mở và commit transaction, hoặc điều khiển commit/rollback tường minh bằng `TransactionTemplate` hay `TestTransaction` khi cần.
+Do not put `@Transactional` at the test level above if the goal is to observe post-commit behavior. Test-managed transactions in Spring Test usually roll back at the end of the test; in that case, `AFTER_COMMIT` listeners are not triggered in the way the test expects. Let the use case open and commit its own transaction, or control commit/rollback explicitly with `TransactionTemplate` or `TestTransaction` when needed.
 
-## 5. Kiểm thử publish và listener bằng Scenario API
+## 5. Testing publishing and listeners with the Scenario API
 
-Spring Modulith cung cấp `@ApplicationModuleTest` và `Scenario` API để kiểm tra giao tiếp event trong phạm vi module. `Scenario` có thể kích hoạt một hành động của ứng dụng, chờ event được phát hoặc chờ trạng thái do listener cập nhật.
+Spring Modulith provides `@ApplicationModuleTest` and the `Scenario` API to test event communication within module boundaries. `Scenario` can trigger an application action and wait for an event to be published or for state updated by a listener.
 
-Ví dụ kiểm tra use case thực sự phát event:
+Example verifying that a use case actually publishes an event:
 
 ```java
 @ApplicationModuleTest
@@ -202,7 +202,7 @@ class OrderModuleEventTests {
 }
 ```
 
-Nếu mục tiêu là kiểm tra listener đã cập nhật read model, hãy chờ trạng thái thay đổi thay vì chỉ chờ event đến:
+If the goal is to verify that a listener updated a read model, wait for the state change rather than only waiting for the event to arrive:
 
 ```java
 @ApplicationModuleTest
@@ -226,20 +226,20 @@ class OrderProjectionTests {
 }
 ```
 
-Scenario API giúp chờ theo điều kiện với timeout giới hạn, tránh `Thread.sleep()` tùy ý. Kiểm tra đúng API và package của `Scenario`, `@ApplicationModuleTest` theo phiên bản Spring Modulith mà dự án đang dùng.
+The Scenario API supports conditional waiting with a bounded timeout, avoiding arbitrary `Thread.sleep()` calls. Check the exact API and package of `Scenario` and `@ApplicationModuleTest` for the Spring Modulith version your project uses.
 
-Phân biệt hai assertion:
+Distinguish between the two assertions:
 
-- `andWaitForEventOfType(...).toArrive()` kiểm tra event mong đợi đã được phát trong scenario.
-- `andWaitForStateChange(...).toMatch(...)` kiểm tra tác động quan sát được sau khi listener xử lý.
+- `andWaitForEventOfType(...).toArrive()` verifies that the expected event was published during the scenario.
+- `andWaitForStateChange(...).toMatch(...)` verifies the observable effect after a listener processes the event.
 
-Một event có thể được publish đúng nhưng listener thất bại; ngược lại, trạng thái có thể thay đổi qua một đường xử lý khác. Test nên khẳng định đúng nguyên nhân và kết quả mà use case yêu cầu.
+An event can be published properly while the listener fails; conversely, state can change through another execution path. Tests should assert the exact cause and outcome required by the use case.
 
-## 6. Kiểm thử chỉ publish khi transaction commit
+## 6. Testing publish-only-on-commit behavior
 
-Với `@TransactionalEventListener(phase = AFTER_COMMIT)` hoặc `@ApplicationModuleListener`, listener chỉ được xử lý sau khi transaction nguồn commit theo semantics tương ứng. Khi transaction rollback, listener sau commit không được chạy.
+With `@TransactionalEventListener(phase = AFTER_COMMIT)` or `@ApplicationModuleListener`, the listener is processed only after the source transaction commits according to its corresponding semantics. When the transaction rolls back, after-commit listeners must not run.
 
-Có thể dùng `TransactionTemplate` để kiểm soát tình huống rollback:
+You can use `TransactionTemplate` to control a rollback scenario:
 
 ```java
 @SpringBootTest
@@ -270,87 +270,87 @@ class OrderEventTransactionTests {
 }
 ```
 
-Ví dụ giả định `InventoryRepository` chỉ được cập nhật bởi listener sau commit. Event có thể đã được phát vào application event multicaster bên trong transaction; điều cần xác nhận là listener transaction-bound không thực hiện side effect sau khi transaction rollback. Không khẳng định rằng lời gọi `publishEvent` chưa từng xảy ra.
+The example assumes `InventoryRepository` is updated only by an after-commit listener. The event may have been sent to the application event multicaster inside the transaction; what needs to be verified is that the transaction-bound listener performs no side effects after rollback. Do not assert that `publishEvent` was never called.
 
-Với test commit, để transaction thực sự commit rồi chờ listener hoàn tất bằng Scenario API hoặc một điều kiện có timeout. Không dùng test transaction mặc định rollback nếu mục tiêu là kiểm tra `AFTER_COMMIT`.
+For commit tests, let the transaction actually commit and then wait for the listener to finish using the Scenario API or a bounded timeout condition. Do not rely on default rollback test transactions when testing `AFTER_COMMIT`.
 
-## 7. Kiểm tra không publish khi nghiệp vụ không hợp lệ
+## 7. Testing no-publish on invalid business state
 
-Publisher chỉ nên phát event khi trạng thái nghiệp vụ đã thỏa điều kiện. Các trường hợp nên kiểm thử:
+A publisher should only emit an event when business state satisfies the required conditions. Scenarios to test:
 
-| Tình huống | Kết quả publish mong đợi |
+| Scenario | Expected publish outcome |
 | --- | --- |
-| Đơn hàng hợp lệ chuyển sang `CONFIRMED` | Phát đúng một `OrderConfirmed`. |
-| Không tìm thấy đơn hàng | Không phát event. |
-| Đơn hàng đã bị hủy và không thể xác nhận | Không phát event xác nhận. |
-| Thiếu dữ liệu bắt buộc | Validation thất bại trước publish. |
-| Lưu trạng thái nghiệp vụ thất bại và transaction rollback | Listener sau commit không chạy. |
-| Gọi lại command theo idempotency key đã xử lý | Không tạo thêm event nghiệp vụ ngoài hợp đồng đã định nghĩa. |
+| Valid order transitions to `CONFIRMED` | Emit exactly one `OrderConfirmed`. |
+| Order not found | Do not emit an event. |
+| Order already cancelled and cannot be confirmed | Do not emit a confirmation event. |
+| Missing required data | Validation fails before publishing. |
+| Saving business state fails and transaction rolls back | After-commit listeners do not run. |
+| Repeated command with an already-processed idempotency key | Do not emit extra business events outside the defined contract. |
 
-Đối với command idempotent, cần quyết định rõ lần gọi lặp trả về kết quả cũ, phát event mới hay không phát gì. Test phải phản ánh chính sách đó, tránh chỉ kiểm tra `times(1)` mà không xét trạng thái nghiệp vụ.
+For idempotent commands, clearly decide whether a repeated call returns the previous result, emits a new event, or emits nothing. Tests must reflect that policy rather than merely asserting `times(1)` without considering business state.
 
-## 8. Kiểm tra nhiều listener nhận cùng event
+## 8. Testing multiple listeners receiving the same event
 
-Một application event có thể được nhiều listener quan tâm. Ví dụ `OrderConfirmed` được Inventory dùng để giữ hàng và Billing dùng để tạo hóa đơn. Mỗi listener có trách nhiệm và transaction riêng.
+One application event can interest multiple listeners. For example, `OrderConfirmed` is used by Inventory to reserve stock and by Billing to create an invoice. Each listener has its own responsibility and transaction.
 
-Kiểm thử nên xác nhận:
+Tests should verify:
 
-- Các listener dự kiến đều được đăng ký trong module/application context.
-- Mỗi listener nhận đúng event và tạo tác động đúng phạm vi.
-- Listener không liên quan không tạo side effect.
-- Một listener thất bại không bị che giấu bởi listener khác thành công.
-- Việc retry publication của listener lỗi không làm lặp tác động đã commit ở listener khác.
+- Expected listeners are all registered in the module/application context.
+- Each listener receives the right event and applies side effects within its own scope.
+- Unrelated listeners do not produce side effects.
+- One failing listener is not masked by another succeeding listener.
+- Retrying a failed listener's publication does not duplicate committed side effects in other listeners.
 
-Không nên viết một test quá lớn chỉ xác nhận toàn bộ hệ thống khởi động và mọi listener chạy. Tách test theo module/consumer để lỗi chỉ ra đúng trách nhiệm bị vi phạm; thêm một số integration test ở cấp ứng dụng cho các luồng quan trọng.
+Do not write one oversized test that merely checks the whole system boots and every listener runs. Split tests by module/consumer so failures pinpoint the exact violated responsibility; add a few application-level integration tests for critical flows.
 
-## 9. Kiểm thử payload và hợp đồng event
+## 9. Testing payloads and event contracts
 
-Test publisher nên kiểm tra các trường có ý nghĩa hợp đồng:
+Publisher tests should verify contractually meaningful fields:
 
-- Event type đúng với sự kiện đã xảy ra.
-- `eventId` không null và ổn định trong phạm vi lần phát.
-- Aggregate ID tham chiếu đúng đối tượng nghiệp vụ.
-- Version/sequence tăng theo quy tắc nếu event cần kiểm soát thứ tự.
-- Timestamp dùng clock/timezone thống nhất.
-- Amount, currency và trạng thái có giá trị hợp lệ.
-- Payload không chứa entity persistence, token, password hoặc dữ liệu không cần thiết.
+- Event type matches the occurrence that took place.
+- `eventId` is non-null and stable for the emission.
+- Aggregate ID references the right business object.
+- Version/sequence increments per rule if ordering matters.
+- Timestamp uses a consistent clock/timezone.
+- Amount, currency, and status hold valid values.
+- Payload does not contain persistence entities, tokens, passwords, or unnecessary data.
 
-Không kiểm tra mọi chi tiết implementation như thứ tự gọi từng repository nếu thứ tự đó không phải hợp đồng. Hãy ưu tiên kiểm tra event và kết quả nghiệp vụ quan sát được.
+Do not assert every implementation detail such as exact repository call order if that order is not part of the contract. Prefer testing the event and observable business outcomes.
 
-Khi event được serialize để externalize, bổ sung contract test cho serializer/deserializer và schema version. Consumer cũ cần xử lý được payload theo chính sách tương thích đã thống nhất. Test publish trong Spring context không thay thế test serialization qua adapter.
+When an event is serialized for externalization, add contract tests for serializer/deserializer and schema versions. Older consumers must handle payloads according to the agreed compatibility policy. Publishing tests in a Spring context do not replace serialization tests through the adapter.
 
-## 10. Kiểm thử Event Publication Registry và phục hồi
+## 10. Testing the Event Publication Registry and recovery
 
-Event Publication Registry theo dõi publication đến transactional listener và ghi nhận listener hoàn tất. Khi listener lỗi hoặc tiến trình dừng trước khi trạng thái hoàn tất được lưu, publication có thể còn incomplete và được phục hồi theo cấu hình persistence cùng cơ chế của phiên bản Spring Modulith.
+The Event Publication Registry tracks publications to transactional listeners and records listener completion. When a listener fails or the process stops before completion status is saved, a publication may remain incomplete and be recovered according to the persistence configuration and mechanisms of the Spring Modulith version.
 
-Một bộ kiểm thử phục hồi có thể xác nhận:
+A recovery test suite can verify:
 
-1. Listener thành công thì publication được ghi nhận hoàn tất.
-2. Listener thất bại thì publication chưa được đánh dấu hoàn tất.
-3. Publication incomplete có thể được phát hiện qua API công khai của registry.
-4. Sau khi nguyên nhân được khắc phục và publication được gửi lại theo cơ chế hỗ trợ, listener hoàn tất.
-5. Consumer xử lý lặp an toàn nhờ idempotency/inbox nếu side effect đã commit trước sự cố.
+1. When a listener succeeds, the publication is recorded as complete.
+2. When a listener fails, the publication is not marked complete.
+3. Incomplete publications can be discovered via the registry's public API.
+4. After the root cause is fixed and the publication is resent via the supported mechanism, the listener completes.
+5. Consumers handle redelivery safely via idempotency/inbox if side effects already committed before the failure.
 
-Không truy vấn hoặc cập nhật trực tiếp bảng nội bộ của registry để làm test pass. Dùng API công khai và cơ chế phục hồi được hỗ trợ bởi phiên bản Spring Modulith. Registry tracking và listener effect là hai kết quả cần quan sát riêng.
+Do not query or update the registry's internal tables directly just to make tests pass. Use the public API and recovery mechanisms supported by your Spring Modulith version. Registry tracking and listener effects are two separate outcomes that should be observed independently.
 
-## 11. Kiểm thử externalized event và broker
+## 11. Testing externalized events and brokers
 
-Nếu event được đánh dấu externalize hoặc chuyển qua adapter, kiểm thử publish nội bộ chưa đủ. Cần một lớp integration test riêng cho chặng broker:
+If an event is marked for externalization or routed through an adapter, internal publish tests are not enough. You need a dedicated integration test layer for the broker hop:
 
-- Event được ánh xạ đúng destination/topic/exchange.
-- Message key, header, event ID và correlation metadata được truyền đúng.
-- Serializer tạo payload tương thích với consumer.
-- Adapter xử lý publish failure và acknowledgement theo cấu hình.
-- Retry/redelivery không tạo message ID mới cho cùng event.
-- Consumer ngoài có thể xử lý message và commit theo delivery semantics đã chọn.
+- The event maps to the right destination/topic/exchange.
+- Message key, headers, event ID, and correlation metadata are passed properly.
+- The serializer produces a consumer-compatible payload.
+- The adapter handles publish failures and acknowledgements according to configuration.
+- Retry/redelivery does not generate a new message ID for the same event.
+- External consumers can process the message and commit according to the chosen delivery semantics.
 
-Có thể dùng broker embedded hoặc Testcontainers tùy hạ tầng dự án. Với Kafka, kiểm tra record trong topic và key/header; với RabbitMQ, kiểm tra routing, queue và publisher confirm phù hợp. Không dùng mock `KafkaTemplate` hoặc `RabbitTemplate` để kết luận broker thực đã nhận message.
+Use an embedded broker or Testcontainers depending on project infrastructure. For Kafka, inspect the record in the topic along with its key and headers; for RabbitMQ, inspect routing, queues, and publisher confirms as appropriate. Do not use a mock `KafkaTemplate` or `RabbitTemplate` to conclude that a real broker received the message.
 
-Spring Modulith externalization và broker adapter có API/cấu hình khác nhau theo phiên bản và loại broker. Test cần khởi động đúng adapter mà ứng dụng triển khai, không suy ra broker delivery chỉ từ việc event được publish trong application context.
+Spring Modulith externalization and broker adapters differ in APIs and configuration across versions and broker types. Tests must start the actual adapter deployed by the application rather than inferring broker delivery solely from an event being published in the application context.
 
-## 12. Kiểm thử ranh giới module
+## 12. Testing module boundaries
 
-Event là hợp đồng giao tiếp giữa module. Ngoài kiểm thử hành vi publish, nên có kiểm tra cấu trúc để bảo đảm module nguồn không phụ thuộc vào implementation nội bộ của consumer.
+Events are the communication contract between modules. Beyond testing publishing behavior, include structural tests to ensure the source module does not depend on consumer internals.
 
 ```java
 class ModuleStructureTests {
@@ -362,34 +362,34 @@ class ModuleStructureTests {
 }
 ```
 
-Kiểm tra này xác nhận các quy tắc phụ thuộc module theo cấu hình Spring Modulith. Nó không chứng minh publisher đã phát event hoặc listener đã chạy; cần kết hợp với unit/integration test ở trên.
+This check verifies module dependency rules according to Spring Modulith configuration. It does not prove that a publisher emitted an event or that a listener ran; combine it with the unit and integration tests above.
 
-## 13. Những lỗi thường gặp khi kiểm thử publish
+## 13. Common mistakes when testing publishing
 
-| Lỗi | Vì sao sai | Cách khắc phục |
+| Mistake | Why it is wrong | How to fix |
 | --- | --- | --- |
-| Chỉ verify `publishEvent` rồi kết luận listener chạy | Mock publisher không có Spring event dispatch. | Dùng Spring context hoặc Scenario API để kiểm tra listener. |
-| Dùng `Thread.sleep()` chờ listener | Test chậm và không ổn định theo tải máy. | Chờ event/state với timeout có giới hạn. |
-| Đánh dấu test `@Transactional` rồi đợi `AFTER_COMMIT` | Test transaction thường rollback khi kết thúc. | Để command commit thật hoặc điều khiển commit tường minh. |
-| Bắt exception trong listener để test không fail | Có thể khiến publication bị xem là hoàn tất dù nghiệp vụ lỗi. | Ghi nhận lỗi rồi truyền exception về framework. |
-| Chỉ test publisher, bỏ qua payload | Event có thể được phát với ID hoặc dữ liệu sai. | Capture event và assert các trường hợp đồng. |
-| Dùng mock broker để xác nhận externalization | Mock không chứng minh message được broker nhận. | Dùng integration test với broker thật/embedded. |
-| Test quá nhiều module trong một context | Khó xác định listener nào gây lỗi và test dễ chậm. | Dùng `@ApplicationModuleTest` theo module, thêm ít test cấp ứng dụng. |
-| Dùng timestamp hiện tại trực tiếp | Test phụ thuộc thời gian chạy và khó so sánh. | Inject `Clock` và dùng clock cố định trong test. |
+| Only verifying `publishEvent` and concluding the listener ran | Mocking the publisher bypasses Spring event dispatch. | Use a Spring context or the Scenario API to test listeners. |
+| Using `Thread.sleep()` to wait for a listener | Tests become slow and flaky under machine load. | Wait on events/state with a bounded timeout. |
+| Marking a test `@Transactional` and expecting `AFTER_COMMIT` | Test transactions usually roll back on completion. | Let the command commit for real or control commits explicitly. |
+| Catching exceptions inside a listener so the test does not fail | Can cause the publication to be considered complete despite business failure. | Log the error and propagate the exception to the framework. |
+| Testing only the publisher and ignoring the payload | Events can be emitted with wrong IDs or data. | Capture the event and assert contract fields. |
+| Using a mock broker to verify externalization | Mocks do not prove a broker received the message. | Use integration tests with a real or embedded broker. |
+| Testing too many modules in one context | Hard to isolate which listener failed and tests become slow. | Use per-module `@ApplicationModuleTest`, plus a few app-level tests. |
+| Using current timestamps directly | Tests depend on execution time and are hard to compare. | Inject `Clock` and use a fixed clock in tests. |
 
-## 14. Checklist cho một bài kiểm thử publish
+## 14. Checklist for a publish test
 
-- [ ] Xác định rõ đang kiểm tra publisher, listener, registry hay broker adapter.
-- [ ] Kiểm tra event type, event ID, aggregate ID, version và payload cần thiết.
-- [ ] Xác nhận publish đúng một lần theo hợp đồng command.
-- [ ] Kiểm tra nhánh validation thất bại không phát event.
-- [ ] Kiểm tra transaction rollback không kích hoạt listener sau commit.
-- [ ] Dùng `@RecordApplicationEvents` hoặc Mockito cho đúng cấp kiểm thử.
-- [ ] Dùng `@ApplicationModuleTest` và Scenario API cho luồng module bất đồng bộ.
-- [ ] Chờ bằng điều kiện và timeout, không dùng sleep tùy ý.
-- [ ] Kiểm tra side effect của listener và khả năng xử lý lặp an toàn.
-- [ ] Kiểm tra publication incomplete/recovery nếu luồng cần độ tin cậy cao.
-- [ ] Kiểm tra serializer, destination và broker riêng khi event externalize.
-- [ ] Kiểm tra cấu trúc module bằng `ApplicationModules.verify()` như lớp bảo vệ bổ sung.
+- [ ] Clearly identify whether you are testing the publisher, listener, registry, or broker adapter.
+- [ ] Verify event type, event ID, aggregate ID, version, and required payload fields.
+- [ ] Confirm publishing happens the exact number of times required by the command contract.
+- [ ] Verify that validation failure branches do not publish events.
+- [ ] Verify that transaction rollback does not trigger after-commit listeners.
+- [ ] Use `@RecordApplicationEvents` or Mockito at the appropriate test level.
+- [ ] Use `@ApplicationModuleTest` and the Scenario API for asynchronous module flows.
+- [ ] Wait using conditions and timeouts rather than arbitrary sleeps.
+- [ ] Verify listener side effects and safe handling of duplicate deliveries.
+- [ ] Verify incomplete publications and recovery if the flow requires high reliability.
+- [ ] Verify serializer, destination, and broker delivery separately when events are externalized.
+- [ ] Verify module structure with `ApplicationModules.verify()` as an additional safeguard.
 
-Kiểm thử publish cần đi từ hợp đồng của use case đến đúng ranh giới giao event. Mockito xác nhận quyết định phát event trong unit test; `@RecordApplicationEvents` xác nhận event được publish trong Spring context; `@ApplicationModuleTest` cùng Scenario API xác nhận event và tác động của listener; broker integration test xác nhận chặng externalization. Khi mỗi test kiểm tra đúng một bảo đảm, lỗi publish, lỗi transaction và lỗi delivery được phân biệt rõ, giúp các module Spring Modulith giao tiếp đáng tin cậy hơn.
+Testing publishing should trace from the use-case contract down to the exact event delivery boundary. Mockito verifies the publishing decision in unit tests; `@RecordApplicationEvents` verifies the event is published in the Spring context; `@ApplicationModuleTest` with the Scenario API verifies events and listener effects; and broker integration tests verify the externalization leg. When each test verifies one specific guarantee, publishing errors, transaction errors, and delivery errors stay clearly separated, making communication across Spring Modulith modules more reliable.

@@ -1,32 +1,32 @@
-# Kiểm thử observation convention
+# Testing Observation Conventions
 
-## 1. Vì sao cần kiểm thử observation convention?
+## 1. Why Test Observation Conventions?
 
-Trong ứng dụng Spring Boot dùng **Spring Modulith**, các lời gọi đi vào API của application module có thể được instrument thành Micrometer observations. Những observation này cung cấp dữ liệu để tạo metrics và traces, giúp nhóm phát triển biết module nào đang xử lý, phương thức nào được gọi và thời gian thực thi ra sao.
+In a Spring Boot application using **Spring Modulith**, calls entering an application module's API can be instrumented as Micrometer observations. These observations provide data for creating metrics and traces, helping developers see which module is handling work, which method was invoked, and how long execution took.
 
-**Observation convention** quyết định tên observation, contextual name và các key-value đi kèm. Một convention phù hợp giúp dữ liệu nhất quán giữa metrics, traces, logs và dashboard. Một convention sai có thể làm mất module identifier, đưa dữ liệu có cardinality cao vào metrics hoặc thay đổi tên observation khiến dashboard và alert không còn khớp.
+An **observation convention** determines the observation name, contextual name, and accompanying key-values. A proper convention keeps data consistent across metrics, traces, logs, and dashboards. A broken convention can drop the module identifier, inject high-cardinality data into metrics, or alter observation names so dashboards and alerts no longer match.
 
-Trong module **SPRING_MODULITH_DOCUMENTATION_OBSERVABILITY**, việc kiểm thử convention xác minh rằng dữ liệu quan sát phản ánh đúng ranh giới application module. Bài này hướng dẫn:
+In the **SPRING_MODULITH_DOCUMENTATION_OBSERVABILITY** module, convention testing verifies that observational data accurately reflects application module boundaries. This lesson shows you how to:
 
-- Hiểu vai trò của **ModulithContext** và **ModulithObservationConvention**.
-- Kiểm tra convention mặc định của Spring Modulith.
-- Viết convention tùy chỉnh và đăng ký nó như Spring bean.
-- Kiểm thử name, contextual name, low-cardinality và high-cardinality key values bằng **TestObservationRegistry**.
-- Viết integration test để xác nhận Spring Modulith thật sự phát observation khi gọi bean qua Spring container.
-- Phát hiện lỗi cardinality, convention không được chọn và observation scope không được đóng.
+- Understand the roles of **ModulithContext** and **ModulithObservationConvention**.
+- Test Spring Modulith's default convention.
+- Write a custom convention and register it as a Spring bean.
+- Test name, contextual name, low-cardinality, and high-cardinality key values using **TestObservationRegistry**.
+- Write integration tests confirming Spring Modulith actually emits observations when calling beans through the Spring container.
+- Catch cardinality issues, unselected conventions, and unclosed observation scopes.
 
-## 2. Observation convention nằm ở đâu trong luồng quan sát?
+## 2. Where Do Observation Conventions Sit in the Observation Flow?
 
-Micrometer Observation tách việc ghi nhận một hoạt động khỏi cách xuất dữ liệu. Code được instrument tạo một observation; **ObservationRegistry** điều phối convention, predicate, filter và handler. Handler có thể tạo Timer, span hoặc log tùy cấu hình.
+Micrometer Observation separates recording an activity from how data is exported. Instrumented code creates an observation; **ObservationRegistry** coordinates conventions, predicates, filters, and handlers. Handlers can produce Timers, spans, or logs depending on configuration.
 
-Với Spring Modulith, module instrumentation tạo **ModulithContext** khi một lời gọi đi vào Spring component thuộc API của application module. Convention phù hợp với context này là **ModulithObservationConvention**.
+With Spring Modulith, module instrumentation creates a **ModulithContext** when a call enters a Spring component belonging to an application module's API. The convention matching this context is **ModulithObservationConvention**.
 
 ~~~mermaid
 flowchart TD
-    A[Call vào module API] --> B[Module observability interceptor]
+    A[Call into module API] --> B[Module observability interceptor]
     B --> C[ModulithContext]
     C --> D[ModulithObservationConvention]
-    D --> E[Observation name và KeyValues]
+    D --> E[Observation name and KeyValues]
     E --> F[ObservationRegistry]
     F --> G[Meter handler]
     F --> H[Tracing handler]
@@ -34,69 +34,69 @@ flowchart TD
     H --> J[Trace backend]
 ~~~
 
-Các thành phần có trách nhiệm riêng:
+Each component has a distinct responsibility:
 
-| Thành phần | Trách nhiệm | Điều cần kiểm thử |
+| Component | Responsibility | What to test |
 | --- | --- | --- |
-| ModulithContext | Giữ module, invocation và application environment | Context có module và invocation đúng không? |
-| ModulithObservationConvention | Chọn name, contextual name và key-values | Tên và tags có đúng quy ước không? |
-| ObservationRegistry | Chọn convention, predicate, filter và handler | Convention tùy chỉnh có được chọn không? |
-| ObservationHandler | Xử lý vòng đời observation để tạo metric/trace/log | Observation có start, error và stop đúng thứ tự không? |
-| Meter registry | Lưu Timer/Counter | Low-cardinality tags có ổn định không? |
-| Tracing bridge/exporter | Tạo và xuất span | High-cardinality values có được giữ trong trace không? |
+| ModulithContext | Holds the module, invocation, and application environment | Does the context have the right module and invocation? |
+| ModulithObservationConvention | Selects name, contextual name, and key-values | Do the name and tags follow conventions? |
+| ObservationRegistry | Selects conventions, predicates, filters, and handlers | Is the custom convention selected? |
+| ObservationHandler | Handles observation lifecycle to produce metrics/traces/logs | Do start, error, and stop happen in the right order? |
+| Meter registry | Stores Timers/Counters | Are low-cardinality tags stable? |
+| Tracing bridge/exporter | Creates and exports spans | Are high-cardinality values preserved in traces? |
 
-Một convention không tự tạo metrics hoặc traces. Nó chỉ mô tả tên và metadata. Việc tạo Timer hoặc span phụ thuộc các ObservationHandler được đăng ký trên registry.
+A convention does not create metrics or traces by itself. It only describes names and metadata. Creating Timers or spans depends on the ObservationHandlers registered on the registry.
 
-## 3. ModulithContext cung cấp dữ liệu gì?
+## 3. What Data Does ModulithContext Provide?
 
-**ModulithContext** là một implementation của **Observation.Context** dành cho ứng dụng modular. Nó được tạo với module được quan sát, method invocation và Spring Environment.
+**ModulithContext** is an **Observation.Context** implementation for modular applications. It is created with the observed module, method invocation, and Spring Environment.
 
-Các phương thức quan trọng:
+Key methods:
 
-| Phương thức | Ý nghĩa |
+| Method | Meaning |
 | --- | --- |
-| getModule() | Module đang được quan sát |
-| getInvocation() | Method invocation đang thực thi |
-| getApplicationName() | Tên ứng dụng nếu có |
-| getLowCardinalityValues() | Key-values có số lượng giá trị hữu hạn |
-| getHighCardinalityValues() | Key-values có thể có nhiều giá trị |
-| getContextualName() | Tên dễ đọc gắn với invocation |
+| getModule() | The module being observed |
+| getInvocation() | The method invocation currently executing |
+| getApplicationName() | Application name if available |
+| getLowCardinalityValues() | Key-values with a bounded set of values |
+| getHighCardinalityValues() | Key-values that may have many distinct values |
+| getContextualName() | Human-readable name tied to the invocation |
 
-Spring Modulith xác định tên convention mặc định bằng **ModulithContext.DEFAULT_CONVENTION_NAME**, có giá trị **module.invocations**.
+Spring Modulith defines the default convention name via **ModulithContext.DEFAULT_CONVENTION_NAME**, which has the value **module.invocations**.
 
-### 3.1. Các key mặc định
+### 3.1. Default Keys
 
-Module entry observation có các key chính:
+Module entry observations have these main keys:
 
-| Key | Cardinality | Ý nghĩa |
+| Key | Cardinality | Meaning |
 | --- | --- | --- |
-| module.identifier | Low | Technical identifier, ví dụ orders |
-| module.name | Low | Tên hiển thị của module |
-| module.invocation-type | Low | Kiểu invocation như bean hoặc event listener |
-| module.method | High | Phương thức được thực thi trên module |
+| module.identifier | Low | Technical identifier, e.g., orders |
+| module.name | Low | Display name of the module |
+| module.invocation-type | Low | Invocation type such as bean or event listener |
+| module.method | High | Method executed on the module |
 
-Các key low-cardinality phù hợp làm metric tags vì tập giá trị thường hữu hạn. Key high-cardinality phù hợp với trace attributes để điều tra từng thao tác. Không đưa request ID, user ID, order ID hoặc dữ liệu tùy biến không giới hạn vào low-cardinality values.
+Low-cardinality keys are suitable as metric tags because their value set is typically bounded. High-cardinality keys suit trace attributes for investigating individual operations. Never put request IDs, user IDs, order IDs, or unbounded custom data into low-cardinality values.
 
-### 3.2. Phân biệt observation name và contextual name
+### 3.2. Distinguishing Observation Name and Contextual Name
 
-- **Observation name** là tên kỹ thuật dùng để định danh loại observation, mặc định là **module.invocations**.
-- **Contextual name** là tên dễ đọc hơn cho một lần thực thi, thường mô tả module và method.
+- **Observation name** is the technical name identifying the observation type, defaulting to **module.invocations**.
+- **Contextual name** is a more readable name for a single execution, typically describing the module and method.
 
-Không nên đổi observation name theo từng module hoặc method. Nếu mỗi module tạo một meter name riêng, dashboard và alert sẽ khó tổng hợp, số meter tăng và convention bị phân mảnh. Giữ tên kỹ thuật ổn định; dùng module.identifier để phân nhóm.
+Do not change the observation name per module or method. If each module generates its own meter name, dashboards and alerts become hard to aggregate, meter counts grow, and conventions fragment. Keep the technical name stable; use module.identifier for grouping.
 
-## 4. Convention mặc định của Spring Modulith
+## 4. Spring Modulith's Default Convention
 
-Spring Modulith cung cấp **DefaultModulithObservationConvention** làm convention mặc định cho **ModulithContext**. Implementation này ủy quyền việc lấy name và key-values cho dữ liệu trong context.
+Spring Modulith provides **DefaultModulithObservationConvention** as the default convention for **ModulithContext**. This implementation delegates deriving names and key-values to the data inside the context.
 
-Về mặt hành vi, convention mặc định cần giữ được:
+Behaviorally, the default convention must preserve:
 
-- Tên observation là **module.invocations**.
-- Module identifier xuất hiện dưới dạng low-cardinality key.
-- Module name và invocation type được giữ trong low-cardinality values.
-- Method được giữ trong high-cardinality values.
-- Contextual name phản ánh invocation đang được quan sát.
+- Observation name is **module.invocations**.
+- Module identifier appears as a low-cardinality key.
+- Module name and invocation type are kept in low-cardinality values.
+- Method is kept in high-cardinality values.
+- Contextual name reflects the observed invocation.
 
-Có thể tham chiếu implementation mặc định qua **DefaultModulithObservationConvention.INSTANCE** ở API hiện hành. Khi kiểm thử, nên xác nhận các thuộc tính quan trọng thay vì phụ thuộc vào thứ tự key-value hoặc cách hiển thị nội bộ của object.
+You can reference the default implementation via **DefaultModulithObservationConvention.INSTANCE** in the current API. When testing, verify the important properties instead of depending on key-value ordering or an object's internal string representation.
 
 ~~~java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -151,33 +151,33 @@ class DefaultModulithObservationConventionTests {
 }
 ~~~
 
-Ví dụ dùng Mockito để tạo context có dữ liệu xác định. Khi cần kiểm tra cách ModulithContext thật được tạo từ application module, hãy bổ sung integration test ở phần sau.
+The example uses Mockito to build a context with deterministic data. When you need to verify how a real ModulithContext is constructed from an application module, add an integration test as shown in a later section.
 
-## 5. Khi nào cần custom convention?
+## 5. When Do You Need a Custom Convention?
 
-Custom convention hữu ích khi cần bổ sung metadata dùng chung cho mọi module invocation, ví dụ:
+A custom convention is useful when you need to add shared metadata across all module invocations, such as:
 
-- Environment như development, staging hoặc production.
-- Phiên bản ứng dụng.
-- Một nhóm triển khai hoặc vùng vận hành có tập giá trị hữu hạn.
-- Contextual name theo quy ước nội bộ đã thống nhất.
+- Environment such as development, staging, or production.
+- Application version.
+- A deployment group or operating region with a finite value set.
+- A contextual name following an agreed internal convention.
 
-Không dùng convention để nhét toàn bộ dữ liệu nghiệp vụ vào metrics. Trước khi thêm một key, cần quyết định nó thuộc low-cardinality hay high-cardinality.
+Do not use a convention to cram all business data into metrics. Before adding any key, decide whether it belongs to low-cardinality or high-cardinality.
 
-| Dữ liệu | Nên đặt ở đâu? | Lý do |
+| Data | Where should it go? | Reason |
 | --- | --- | --- |
-| module.identifier | Low cardinality | Số module hữu hạn |
-| module.name | Low cardinality | Tập tên module hữu hạn |
-| module.invocation-type | Low cardinality | Số loại invocation hữu hạn |
-| deployment.environment | Low cardinality | Các môi trường được kiểm soát |
-| module.method | High cardinality | Chi tiết method phù hợp trace |
-| traceId | Trace/log correlation | Giá trị thay đổi theo trace |
-| orderId | Trace/log nếu thực sự cần | Không phù hợp metric label |
-| Email hoặc token | Không thêm | Dữ liệu nhạy cảm |
+| module.identifier | Low cardinality | Finite number of modules |
+| module.name | Low cardinality | Finite set of module names |
+| module.invocation-type | Low cardinality | Finite number of invocation types |
+| deployment.environment | Low cardinality | Controlled environments |
+| module.method | High cardinality | Method details suited for traces |
+| traceId | Trace/log correlation | Value changes per trace |
+| orderId | Trace/log if truly needed | Unsuitable as a metric label |
+| Email or token | Do not add | Sensitive data |
 
-## 6. Viết custom ModulithObservationConvention
+## 6. Writing a Custom ModulithObservationConvention
 
-Giả sử muốn thêm **deployment.environment** vào low-cardinality values để dashboard có thể lọc theo môi trường. Convention nên giữ nguyên key mặc định và chỉ bổ sung key cần thiết.
+Suppose you want to add **deployment.environment** to low-cardinality values so dashboards can filter by environment. The convention should preserve the default keys and only append the required key.
 
 ~~~java
 package com.example.shop.observability;
@@ -209,17 +209,17 @@ final class ShopModulithObservationConvention
             .and(KeyValue.of("deployment.environment", environment));
     }
 
-    // Giữ nguyên high-cardinality values mặc định.
+    // Keep default high-cardinality values unchanged.
 }
 ~~~
 
-Điểm quan trọng là gọi **ModulithObservationConvention.super.getLowCardinalityKeyValues(context)** trước khi thêm key mới. Cách này giữ module identifier, module name và invocation type do Spring Modulith cung cấp.
+The crucial point is calling **ModulithObservationConvention.super.getLowCardinalityKeyValues(context)** before adding the new key. This preserves module identifier, module name, and invocation type provided by Spring Modulith.
 
-Nếu trả về một KeyValues mới mà không kết hợp values mặc định, các tag chuẩn có thể biến mất khỏi metrics và traces. Đây là lỗi dễ bỏ sót nếu chỉ kiểm tra key tùy chỉnh.
+If you return a brand-new KeyValues without combining the default values, standard tags may vanish from metrics and traces. That is an easy bug to miss if you only assert the custom key.
 
-### 6.1. Đăng ký convention như Spring bean
+### 6.1. Registering the Convention as a Spring Bean
 
-Spring Modulith cho phép tùy chỉnh convention bằng cách cung cấp một bean **ModulithObservationConvention**.
+Spring Modulith allows customizing the convention by providing a **ModulithObservationConvention** bean.
 
 ~~~java
 package com.example.shop.observability;
@@ -247,20 +247,20 @@ class ModulithObservabilityConfiguration {
 }
 ~~~
 
-Cấu hình tương ứng:
+Corresponding configuration:
 
 ~~~yaml
 deployment:
   environment: staging
 ~~~
 
-Giá trị environment phải thuộc một tập hữu hạn được kiểm soát. Không lấy giá trị tùy ý từ request header hoặc user input rồi gắn vào low-cardinality key.
+The environment value must come from a controlled finite set. Never take arbitrary values from request headers or user input and attach them to low-cardinality keys.
 
-Spring Modulith cần observability support ở runtime. Nếu ứng dụng dùng Insight starter, starter này cung cấp Actuator và module observability support. Khi source code trực tiếp tham chiếu API ModulithObservationConvention, bảo đảm artifact API có trong compile classpath.
+Spring Modulith requires observability support at runtime. If the application uses the Insight starter, that starter provides Actuator and module observability support. When source code directly references the ModulithObservationConvention API, ensure the API artifact is on the compile classpath.
 
-## 7. Dependency cần cho kiểm thử
+## 7. Dependencies Needed for Testing
 
-Ví dụ Maven khi ứng dụng đã quản lý version bằng Spring Boot và Spring Modulith BOM:
+Maven example when the application already manages versions via Spring Boot and Spring Modulith BOMs:
 
 ~~~xml
 <dependencies>
@@ -275,7 +275,7 @@ Ví dụ Maven khi ứng dụng đã quản lý version bằng Spring Boot và S
         <artifactId>spring-modulith-observability-api</artifactId>
     </dependency>
 
-    <!-- Chỉ cần nếu test tham chiếu trực tiếp implementation mặc định. -->
+    <!-- Only needed if tests directly reference the default implementation. -->
     <dependency>
         <groupId>org.springframework.modulith</groupId>
         <artifactId>spring-modulith-observability-core</artifactId>
@@ -290,22 +290,22 @@ Ví dụ Maven khi ứng dụng đã quản lý version bằng Spring Boot và S
 </dependencies>
 ~~~
 
-Nếu test dùng Mockito và AssertJ, dùng các dependency test mà Spring Boot starter test đã quản lý hoặc khai báo riêng theo cấu hình dự án. Không khai báo một version Micrometer khác với version được BOM quản lý.
+If tests use Mockito and AssertJ, use the test dependencies already managed by Spring Boot starter test or declare them explicitly per your project setup. Never declare a Micrometer version different from the one managed by the BOM.
 
-**micrometer-observation-test** cung cấp **TestObservationRegistry**, một registry dành cho unit test. Registry này lưu các observation được tạo và tự đăng ký validator để phát hiện một số lỗi vòng đời như stop trước start hoặc stop nhiều lần.
+**micrometer-observation-test** provides **TestObservationRegistry**, a registry built for unit testing. It stores created observations and automatically registers validators to catch lifecycle errors such as stopping before starting or stopping multiple times.
 
-## 8. Kiểm thử custom convention bằng TestObservationRegistry
+## 8. Testing a Custom Convention with TestObservationRegistry
 
-Một unit test tốt cần xác nhận đồng thời:
+A thorough unit test should verify all of the following simultaneously:
 
-1. Observation name vẫn ổn định.
-2. Low-cardinality values mặc định vẫn còn.
-3. Key tùy chỉnh được thêm vào low-cardinality values.
-4. High-cardinality values mặc định vẫn còn.
-5. Observation đã start và stop.
-6. Không còn observation scope chưa đóng sau khi test kết thúc.
+1. Observation name remains stable.
+2. Default low-cardinality values are still present.
+3. Custom key is added to low-cardinality values.
+4. Default high-cardinality values are still present.
+5. Observation was started and stopped.
+6. No unclosed observation scope remains after the test finishes.
 
-Ví dụ:
+Example:
 
 ~~~java
 package com.example.shop.observability;
@@ -349,7 +349,7 @@ class ShopModulithObservationConventionTests {
             () -> context,
             registry
         ).observe(() -> {
-            // Thực hiện phần công việc được quan sát trong unit test.
+            // Execute the observed unit of work in the unit test.
         });
 
         assertThat(registry)
@@ -372,37 +372,37 @@ class ShopModulithObservationConventionTests {
 }
 ~~~
 
-Test này kiểm tra convention được áp dụng khi tạo observation qua Micrometer API. Nó không chứng minh Spring Modulith đã instrument một bean thực tế trong application context; phần đó cần integration test.
+This test verifies that the convention is applied when creating an observation through the Micrometer API. It does not prove that Spring Modulith instrumented an actual bean in the application context; that requires an integration test.
 
-### 8.1. Vì sao dùng TestObservationRegistry?
+### 8.1. Why Use TestObservationRegistry?
 
-**TestObservationRegistry** lưu các context của observation và cung cấp AssertJ assertions để kiểm tra name, contextual name, low/high-cardinality values, events, start/stop và error.
+**TestObservationRegistry** stores observation contexts and provides AssertJ assertions to verify name, contextual name, low/high-cardinality values, events, start/stop, and errors.
 
-Ngoài việc xác nhận output, registry còn giúp phát hiện lỗi vòng đời. Ví dụ, nếu code gọi stop hai lần hoặc để observation chưa stop, validator có thể ném **InvalidObservationException** với lịch sử các thao tác.
+Beyond asserting output, the registry also helps detect lifecycle bugs. For example, if code calls stop twice or leaves an observation unstopped, the validator can throw **InvalidObservationException** with a history of operations.
 
-Không cần khởi tạo tracing backend hoặc Prometheus server cho mọi unit test convention. Chỉ cần registry kiểm thử và context có dữ liệu xác định.
+You do not need to spin up a tracing backend or Prometheus server for every convention unit test. A test registry and a context with deterministic data are all that is needed.
 
-## 9. Kiểm thử cardinality
+## 9. Testing Cardinality
 
-Một convention có thể hoạt động đúng về mặt tên nhưng vẫn tạo ra metric cardinality nguy hiểm. Vì vậy cần test riêng quy tắc low/high-cardinality.
+A convention can produce the right names while still creating dangerous metric cardinality. Therefore, test low/high-cardinality rules explicitly.
 
-Giả sử một module invocation có:
+Suppose a module invocation has:
 
-- Module ID là orders.
-- Invocation type là bean.
-- Environment là staging.
-- Method là placeOrder.
+- Module ID is orders.
+- Invocation type is bean.
+- Environment is staging.
+- Method is placeOrder.
 
-Kỳ vọng:
+Expectation:
 
-| Key | Giá trị | Nhóm |
+| Key | Value | Group |
 | --- | --- | --- |
 | module.identifier | orders | Low |
 | module.invocation-type | bean | Low |
 | deployment.environment | staging | Low |
 | module.method | placeOrder | High |
 
-Có thể thêm assertion để đảm bảo không đưa dữ liệu định danh từng request vào low-cardinality values:
+You can add assertions ensuring per-request identifying data is not placed in low-cardinality values:
 
 ~~~java
 var lowValues = convention.getLowCardinalityKeyValues(context);
@@ -412,15 +412,15 @@ assertThat(lowValues)
     .contains(KeyValue.of("deployment.environment", "staging"));
 ~~~
 
-Nếu cần kiểm tra một key không xuất hiện, chuyển values thành list hoặc stream rồi kiểm tra từng key. Mục tiêu là bảo đảm không có key động trong tập low-cardinality.
+If you need to verify that a key does not appear, convert values into a list or stream and inspect each key. The goal is ensuring no dynamic keys enter the low-cardinality set.
 
-Không nên dùng request ID, customer ID, order ID, session token hoặc URI đầy đủ làm metric tag. Nếu cần điều tra một request cụ thể, hãy dùng trace/log correlation.
+Do not use request IDs, customer IDs, order IDs, session tokens, or full URIs as metric tags. When you need to investigate a specific request, use trace/log correlation.
 
-## 10. Kiểm thử convention bean trong Spring context
+## 10. Testing the Convention Bean in the Spring Context
 
-Unit test có thể tạo convention trực tiếp bằng constructor. Tuy nhiên, ứng dụng production sử dụng convention thông qua bean. Cần xác nhận bean được tạo và có thể được Spring Modulith nhận diện.
+Unit tests can instantiate the convention directly via its constructor. However, production applications use the convention through a bean. You need to confirm the bean is created and discoverable by Spring Modulith.
 
-Có thể kiểm tra bean trong một Spring Boot test:
+You can check the bean in a Spring Boot test:
 
 ~~~java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -454,15 +454,15 @@ class ModulithObservationConventionBeanTests {
 }
 ~~~
 
-Ví dụ này giả định ứng dụng có đúng một convention bean. Nếu dự án cố ý cung cấp nhiều bean, hãy xác định bean được auto-configuration chọn và tránh để hai convention cùng hỗ trợ một context mà không có quy tắc ưu tiên rõ ràng.
+This example assumes the application has exactly one convention bean. If the project intentionally supplies multiple beans, determine which bean auto-configuration selects and avoid having two conventions support the same context without explicit precedence rules.
 
-Đăng ký bean thành công chưa có nghĩa instrumentation đã chạy. Cần gọi một component thuộc API module qua Spring container và kiểm tra observation được tạo.
+Successfully registering the bean does not mean instrumentation is running. You still need to invoke a module API component through the Spring container and verify that an observation is created.
 
-## 11. Integration test cho module instrumentation thực tế
+## 11. Integration Testing Real Module Instrumentation
 
-Integration test xác nhận cả ba phần: module instrumentation được bật, convention bean được dùng và observation xuất hiện khi gọi module API.
+An integration test verifies all three pieces: module instrumentation is enabled, the convention bean is used, and an observation appears when calling the module API.
 
-Một test handler đơn giản có thể thu thập những observation thuộc ModulithContext:
+A simple test handler can collect observations belonging to ModulithContext:
 
 ~~~java
 package com.example.shop.observability;
@@ -496,7 +496,7 @@ final class RecordingModulithObservationHandler
 }
 ~~~
 
-Trong test Spring Boot:
+In a Spring Boot test:
 
 ~~~java
 package com.example.shop.observability;
@@ -511,7 +511,7 @@ import io.micrometer.common.KeyValue;
 import io.micrometer.observation.ObservationRegistry;
 import org.springframework.modulith.observability.ModulithContext;
 
-// Import OrderManagement và PlaceOrderCommand từ module API thực tế của ứng dụng.
+// Import OrderManagement and PlaceOrderCommand from the application's real module API.
 
 @SpringBootTest(properties = "deployment.environment=test")
 class ModuleEntryObservationIntegrationTests {
@@ -529,7 +529,7 @@ class ModuleEntryObservationIntegrationTests {
         observationRegistry.observationConfig()
             .observationHandler(recorder);
 
-        // Gọi bean API được Spring quản lý, không tự tạo bằng new.
+        // Call the Spring-managed API bean, do not instantiate with new.
         orderManagement.placeOrder(new PlaceOrderCommand("order-123"));
 
         var observed = recorder.completed().stream()
@@ -548,30 +548,30 @@ class ModuleEntryObservationIntegrationTests {
 }
 ~~~
 
-**OrderManagement** và **PlaceOrderCommand** là tên minh họa; thay bằng API thực tế của module trong ứng dụng. Đảm bảo bean được gọi thông qua Spring container để module observability interceptor có thể áp dụng.
+**OrderManagement** and **PlaceOrderCommand** are illustrative names; replace them with the real module API in your application. Ensure the bean is invoked through the Spring container so the module observability interceptor can apply.
 
-Để kiểm tra key-values sau khi convention được áp dụng, có thể lưu thêm các giá trị trên Observation.Context trong handler hoặc dùng TestObservationRegistry ở unit test. Integration test nên tập trung xác nhận đường đi thật: bean được instrument, context nhận diện đúng module và convention tùy chỉnh đã được chọn.
+To inspect key-values after the convention is applied, you can capture the values on Observation.Context inside the handler or use TestObservationRegistry in unit tests. Integration tests should focus on verifying the real path: the bean is instrumented, the context identifies the right module, and the custom convention was selected.
 
-### 11.1. Vì sao không gọi method bằng object tự tạo?
+### 11.1. Why Not Call Methods on Manually Created Objects?
 
-Spring Modulith sử dụng cơ chế proxy/interceptor để quan sát các Spring component thuộc module API. Nếu test gọi một object được khởi tạo bằng new, hoặc gọi một method nội bộ qua self-invocation không đi qua proxy, observation có thể không được tạo.
+Spring Modulith uses proxies/interceptors to observe Spring components belonging to a module API. If a test calls an object created with new, or calls an internal method via self-invocation bypassing the proxy, observations may not be created.
 
-Khi test không thấy observation, hãy kiểm tra:
+When a test sees no observations, check:
 
-- Component có nằm trong module API được nhận diện không?
-- Bean có được Spring quản lý không?
-- Lời gọi có đi qua proxy/interceptor không?
-- Spring Modulith observability support có trên runtime classpath không?
-- ObservationRegistry có được cấu hình và không phải no-op registry không?
-- Test có gọi đúng method được instrument không?
+- Is the component part of a recognized module API?
+- Is the bean Spring-managed?
+- Does the call go through the proxy/interceptor?
+- Is Spring Modulith observability support on the runtime classpath?
+- Is ObservationRegistry configured and not a no-op registry?
+- Does the test call the exact instrumented method?
 
-## 12. Kiểm thử convention name và contextual name
+## 12. Testing Convention Name and Contextual Name
 
-Tên observation cần ổn định để metrics và dashboard tiếp tục hoạt động sau khi refactor method. Với module invocation, giữ **ModulithContext.DEFAULT_CONVENTION_NAME** làm observation name.
+Observation names must remain stable so metrics and dashboards keep working after method refactoring. For module invocations, keep **ModulithContext.DEFAULT_CONVENTION_NAME** as the observation name.
 
-Contextual name có thể thay đổi theo cách trình bày, nhưng phải ngắn, dễ đọc và không chứa dữ liệu request động.
+Contextual names may vary in presentation, but should stay short, readable, and free of dynamic request data.
 
-Ví dụ kiểm tra:
+Example check:
 
 ~~~java
 @Test
@@ -583,27 +583,27 @@ void keepsObservationNameStable() {
 }
 ~~~
 
-Nếu convention tùy chỉnh override contextual name, test các module đại diện và invocation type khác nhau. Không tạo contextual name từ toàn bộ method arguments, URI có ID hoặc nội dung event payload.
+If a custom convention overrides the contextual name, test across representative modules and different invocation types. Never build contextual names from full method arguments, URIs containing IDs, or event payload contents.
 
-## 13. Phân biệt convention với observation filter và handler
+## 13. Distinguishing Convention from Observation Filter and Handler
 
-Ba extension point này thường bị nhầm lẫn:
+These three extension points are often confused:
 
-| Extension point | Nhiệm vụ | Ví dụ |
+| Extension point | Responsibility | Example |
 | --- | --- | --- |
-| ModulithObservationConvention | Chọn name và key-values cho module observation | Thêm deployment.environment |
-| ObservationFilter | Thay đổi context trước khi observation dừng | Loại bỏ hoặc chuẩn hóa key-value |
-| ObservationHandler | Phản ứng với lifecycle để tạo metric, trace hoặc log | Lưu Timer hoặc span |
+| ModulithObservationConvention | Choose name and key-values for module observations | Add deployment.environment |
+| ObservationFilter | Modify context before an observation stops | Remove or normalize a key-value |
+| ObservationHandler | React to lifecycle to create metrics, traces, or logs | Record a Timer or span |
 
-Nếu cần thêm một tag vào mọi observation bất kể convention nào được dùng, cân nhắc **ObservationFilter**. Nếu cần tạo Timer hoặc span, dùng handler. Nếu cần tùy chỉnh metadata riêng cho module invocation, dùng **ModulithObservationConvention**.
+If you need to add a tag to every observation regardless of which convention is used, consider **ObservationFilter**. If you need to create Timers or spans, use a handler. If you need to customize metadata specifically for module invocations, use **ModulithObservationConvention**.
 
-Không dùng handler để tự đặt lại toàn bộ metadata mà convention đã cung cấp. Cách đó khiến trách nhiệm bị phân tán và khó kiểm thử.
+Do not use a handler to manually re-set all the metadata already provided by the convention. Doing so scatters responsibility and makes testing harder.
 
-## 14. Kiểm thử lỗi và observation lifecycle
+## 14. Testing Errors and Observation Lifecycle
 
-Observation có vòng đời gồm start, scope, error, event và stop. Khi công việc ném exception, instrumentation cần ghi nhận error và vẫn đóng observation.
+An observation lifecycle includes start, scope, error, event, and stop. When work throws an exception, instrumentation must record the error and still close the observation.
 
-Ví dụ với một observation độc lập:
+Example with a standalone observation:
 
 ~~~java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -650,85 +650,85 @@ void recordsErrorAndStopsObservation() {
 }
 ~~~
 
-Test này kiểm tra Micrometer Observation lifecycle. Nó không thay thế test nghiệp vụ cho exception của module, nhưng giúp phát hiện instrumentation không đóng scope hoặc không ghi nhận error.
+This test verifies the Micrometer Observation lifecycle. It does not replace business tests for module exceptions, but it helps catch instrumentation that fails to close scopes or record errors.
 
-Nếu lỗi phát sinh trong module API, integration test nên xác nhận exception vẫn được truyền theo hợp đồng của method và observation được dừng đúng cách. Không nuốt exception chỉ để làm test observability pass.
+If an error occurs inside a module API, integration tests should verify that the exception still propagates per the method contract and that the observation stops properly. Never swallow exceptions just to make observability tests pass.
 
-## 15. Những lỗi thường gặp khi kiểm thử convention
+## 15. Common Pitfalls When Testing Conventions
 
-| Triệu chứng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible cause | How to resolve |
 | --- | --- | --- |
-| Không có observation | Module observability chưa được kích hoạt hoặc registry là no-op | Kiểm tra runtime dependency và ObservationRegistry |
-| Observation name thay đổi ngoài ý muốn | Custom convention override getName() | Giữ ModulithContext.DEFAULT_CONVENTION_NAME nếu không có lý do đổi tên |
-| Mất module.identifier | Custom convention thay thế toàn bộ low-cardinality values | Kết hợp với ModulithObservationConvention.super |
-| Mất module.method trong trace | Custom convention thay thế high-cardinality values | Giữ high-cardinality values mặc định |
-| Metric cardinality tăng mạnh | Đưa request ID, user ID hoặc method arguments vào low-cardinality values | Chuyển chi tiết động sang high-cardinality hoặc log |
-| Convention bean không được chọn | Bean thiếu, không nằm trong context hoặc có convention khác cùng hỗ trợ | Kiểm tra ApplicationContext và convention selection |
-| Unit test pass nhưng runtime không có span | Unit test chỉ kiểm tra convention, chưa kiểm tra module instrumentation | Viết integration test gọi bean API qua Spring |
-| Test không thấy observation khi gọi method | Gọi object tự tạo hoặc self-invocation bypass proxy | Dùng bean do Spring quản lý và gọi qua API |
-| Observation chưa stop | Code tự điều khiển lifecycle nhưng thiếu finally | Dùng observe hoặc bảo đảm stop trong finally |
-| Contextual name chứa ID động | Convention ghép request data vào tên | Dùng tên ổn định, đưa ID vào trace/log khi cần |
-| Test phụ thuộc thứ tự KeyValues | Assertion so sánh danh sách theo thứ tự | Kiểm tra từng key-value cần thiết |
-| Metric và trace có metadata khác nhau | Convention hoặc filter chỉ áp dụng một phần pipeline | Kiểm tra registry, handler và convention thực tế |
+| No observations | Module observability not enabled or registry is no-op | Check runtime dependencies and ObservationRegistry |
+| Observation name changed unexpectedly | Custom convention overrode getName() | Keep ModulithContext.DEFAULT_CONVENTION_NAME unless renaming is intentional |
+| Lost module.identifier | Custom convention replaced all low-cardinality values | Combine with ModulithObservationConvention.super |
+| Lost module.method in traces | Custom convention replaced high-cardinality values | Preserve default high-cardinality values |
+| Metric cardinality spikes | Putting request ID, user ID, or method arguments into low-cardinality values | Move dynamic details to high-cardinality or logs |
+| Convention bean not selected | Bean missing, outside context, or another convention also supports the context | Inspect ApplicationContext and convention selection |
+| Unit test passes but runtime has no spans | Unit test only verified convention, not module instrumentation | Write an integration test calling the API bean through Spring |
+| Test sees no observation on method call | Calling manually created object or self-invocation bypassing proxy | Use a Spring-managed bean and call via the API |
+| Observation never stops | Manual lifecycle control missing a finally block | Use observe or ensure stop runs in finally |
+| Contextual name contains dynamic IDs | Convention concatenates request data into the name | Use stable names; put IDs in traces/logs when needed |
+| Test depends on KeyValues ordering | Assertion compares list by position | Check each required key-value individually |
+| Metrics and traces show different metadata | Convention or filter only applies to part of the pipeline | Inspect actual registry, handlers, and convention |
 
-## 16. Quy trình kiểm thử đề xuất
+## 16. Recommended Testing Workflow
 
-Một quy trình gọn nhưng đủ tin cậy gồm:
+A concise yet reliable workflow includes:
 
-1. **Kiểm thử default convention:** xác nhận name, module identifier, module name, invocation type và method.
-2. **Kiểm thử custom convention:** xác nhận key bổ sung và bảo toàn key mặc định.
-3. **Kiểm thử cardinality:** xác nhận key hữu hạn nằm ở low cardinality, dữ liệu động không bị đưa vào metric tags.
-4. **Kiểm thử lifecycle:** xác nhận observation start/stop, error và không còn scope đang mở.
-5. **Kiểm thử Spring bean:** xác nhận convention được đăng ký trong ApplicationContext.
-6. **Kiểm thử module instrumentation:** gọi module API qua Spring container và xác nhận ModulithContext xuất hiện.
-7. **Kiểm thử export ở tầng tích hợp:** xác nhận metrics/traces nhận được metadata mong đợi trong môi trường test phù hợp.
+1. **Test the default convention:** verify name, module identifier, module name, invocation type, and method.
+2. **Test the custom convention:** verify added keys and preservation of default keys.
+3. **Test cardinality:** verify finite keys are low cardinality and dynamic data is kept out of metric tags.
+4. **Test lifecycle:** verify observation start/stop, errors, and no dangling open scopes.
+5. **Test the Spring bean:** verify the convention is registered in the ApplicationContext.
+6. **Test module instrumentation:** call the module API through the Spring container and verify ModulithContext appears.
+7. **Test export at the integration layer:** verify metrics/traces receive expected metadata in a suitable test environment.
 
-Không cần chạy Prometheus, Grafana hoặc tracing backend cho mọi unit test. Chỉ dùng integration environment khi cần xác minh exporter, protocol hoặc backend ingestion.
+You do not need to run Prometheus, Grafana, or a tracing backend for every unit test. Use an integration environment only when verifying exporters, protocols, or backend ingestion.
 
-## 17. Bài thực hành: kiểm thử convention cho module orders
+## 17. Lab: Testing a Convention for the orders Module
 
-**Bối cảnh:** ứng dụng có module orders, inventory và payments. Nhóm muốn thêm environment vào mọi module observation nhưng giữ nguyên metadata mặc định.
+**Scenario:** An application has orders, inventory, and payments modules. The team wants to add environment to every module observation while keeping default metadata intact.
 
-| Bước | Công việc | Tiêu chí hoàn thành |
+| Step | Task | Completion criteria |
 | --- | --- | --- |
-| 1 | Thêm observability API và Insight runtime dependency | Source tham chiếu được convention API, module instrumentation có mặt |
-| 2 | Viết ShopModulithObservationConvention | Name giữ module.invocations |
-| 3 | Bổ sung deployment.environment | Key nằm trong low-cardinality values |
-| 4 | Đăng ký convention bean | Spring context có convention đúng |
-| 5 | Viết unit test với TestObservationRegistry | Kiểm tra name, low/high values, start/stop |
-| 6 | Kiểm tra cardinality | Không có request ID hoặc user ID trong low-cardinality values |
-| 7 | Viết integration test gọi orders API bean | Có module entry observation với identifier orders |
-| 8 | Kiểm tra trường hợp exception | Observation được stop và error được ghi nhận |
-| 9 | Đối chiếu metric và trace trong môi trường test | Metadata phù hợp với convention và cấu hình handler |
+| 1 | Add observability API and Insight runtime dependencies | Source compiles against convention API; module instrumentation is present |
+| 2 | Write ShopModulithObservationConvention | Name remains module.invocations |
+| 3 | Add deployment.environment | Key sits in low-cardinality values |
+| 4 | Register convention bean | Spring context holds the right convention |
+| 5 | Write unit test with TestObservationRegistry | Verify name, low/high values, start/stop |
+| 6 | Check cardinality | No request ID or user ID in low-cardinality values |
+| 7 | Write integration test calling orders API bean | Module entry observation has identifier orders |
+| 8 | Test exception case | Observation stops and error is recorded |
+| 9 | Cross-check metrics and traces in test environment | Metadata aligns with convention and handler configuration |
 
-### 17.1. Câu hỏi tự kiểm tra
+### 17.1. Self-Check Questions
 
-1. **Observation convention quyết định điều gì?** Observation name, contextual name và key-values.
-2. **Convention dành cho module invocation của Spring Modulith là interface nào?** ModulithObservationConvention.
-3. **Context mà convention nhận là gì?** ModulithContext.
-4. **Tên observation mặc định là gì?** module.invocations.
-5. **Vì sao phải giữ low-cardinality values mặc định khi custom?** Để metrics và dashboard vẫn nhận diện được module identifier, module name và invocation type.
-6. **module.method thuộc nhóm nào?** High-cardinality key.
-7. **TestObservationRegistry giúp kiểm tra điều gì?** Observation name, key-values, events, lifecycle và scope còn mở.
-8. **Unit test convention có chứng minh module instrumentation hoạt động không?** Không; cần integration test gọi Spring bean thuộc module API qua container.
-9. **Khi nào nên dùng ObservationFilter thay convention?** Khi cần bổ sung hoặc chuẩn hóa metadata áp dụng rộng hơn, không phụ thuộc convention cụ thể.
-10. **Có nên đưa order ID vào low-cardinality key không?** Không; đó là giá trị động, không phù hợp metric tags.
+1. **What does an observation convention determine?** Observation name, contextual name, and key-values.
+2. **Which interface is Spring Modulith's convention for module invocations?** ModulithObservationConvention.
+3. **What context does the convention receive?** ModulithContext.
+4. **What is the default observation name?** module.invocations.
+5. **Why preserve default low-cardinality values when customizing?** So metrics and dashboards continue to identify module identifier, module name, and invocation type.
+6. **Which group does module.method belong to?** High-cardinality keys.
+7. **What does TestObservationRegistry help check?** Observation name, key-values, events, lifecycle, and remaining open scopes.
+8. **Does a convention unit test prove module instrumentation is active?** No; you need an integration test calling a module API Spring bean through the container.
+9. **When should ObservationFilter be used instead of a convention?** When adding or normalizing metadata more broadly, independent of a specific convention.
+10. **Should order ID be placed in a low-cardinality key?** No; it is a dynamic value unsuitable for metric tags.
 
-## 18. Ghi nhớ
+## 18. Takeaway
 
-**ModulithObservationConvention** là extension point để kiểm soát metadata của module invocation observation. **ModulithContext** cung cấp module, invocation, application name và các key-values mặc định. Tên observation mặc định là **module.invocations**; module identifier, module name và invocation type là low-cardinality, còn module method là high-cardinality.
+**ModulithObservationConvention** is the extension point for controlling metadata on module invocation observations. **ModulithContext** supplies the module, invocation, application name, and default key-values. The default observation name is **module.invocations**; module identifier, module name, and invocation type are low-cardinality, while module method is high-cardinality.
 
-Khi viết convention tùy chỉnh, hãy giữ key-values mặc định rồi mới bổ sung metadata có cardinality hữu hạn. Dùng **TestObservationRegistry** để kiểm tra name, contextual name, low/high values và lifecycle. Sau đó dùng Spring Boot integration test để xác nhận convention bean được đăng ký và module API thật sự tạo observation qua Spring container.
+When writing a custom convention, preserve default key-values first before adding finite-cardinality metadata. Use **TestObservationRegistry** to verify name, contextual name, low/high values, and lifecycle. Then use Spring Boot integration tests to confirm the convention bean is registered and module APIs actually produce observations through the Spring container.
 
-Unit test giúp kiểm tra quy tắc metadata; integration test xác minh instrumentation; kiểm thử exporter/backend xác nhận dữ liệu đi hết pipeline. Kết hợp ba lớp này giúp module spans, metrics và traces giữ được định danh nhất quán, hỗ trợ kiểm chứng kiến trúc mô-đun khi hệ thống vận hành.
+Unit tests verify metadata rules; integration tests verify instrumentation; exporter/backend tests verify data travels end-to-end through the pipeline. Combining these three layers keeps module spans, metrics, and traces consistently identified, supporting verification of modular architecture in operation.
 
-### Tài liệu tham khảo
+### References
 
-- [Spring Modulith 2.2 — Production-ready Features](https://docs.spring.io/spring-modulith/reference/2.2/production-ready.html): module entry spans, module tags và custom ModulithObservationConvention.
-- [Spring Modulith 2.2 API — ModulithObservationConvention](https://docs.spring.io/spring-modulith/docs/2.2.0/api/org/springframework/modulith/observability/ModulithObservationConvention.html): convention API cho ModulithContext.
-- [Spring Modulith 2.2 API — ModulithContext](https://docs.spring.io/spring-modulith/docs/2.2.0/api/org/springframework/modulith/observability/ModulithContext.html): context, default convention name và các key-values.
+- [Spring Modulith 2.2 — Production-ready Features](https://docs.spring.io/spring-modulith/reference/2.2/production-ready.html): module entry spans, module tags, and custom ModulithObservationConvention.
+- [Spring Modulith 2.2 API — ModulithObservationConvention](https://docs.spring.io/spring-modulith/docs/2.2.0/api/org/springframework/modulith/observability/ModulithObservationConvention.html): convention API for ModulithContext.
+- [Spring Modulith 2.2 API — ModulithContext](https://docs.spring.io/spring-modulith/docs/2.2.0/api/org/springframework/modulith/observability/ModulithContext.html): context, default convention name, and key-values.
 - [Spring Modulith 2.2 API — ModulithObservations.LowKeys](https://docs.spring.io/spring-modulith/docs/2.2.0/api/org/springframework/modulith/observability/ModulithObservations.LowKeys.html): low-cardinality keys.
 - [Spring Modulith 2.2 API — ModulithObservations.HighKeys](https://docs.spring.io/spring-modulith/docs/2.2.0/api/org/springframework/modulith/observability/ModulithObservations.HighKeys.html): high-cardinality keys.
-- [Micrometer — Observation Components](https://docs.micrometer.io/micrometer/reference/observation/components.html): convention, registry, handler, filter và cardinality.
-- [Micrometer — Testing Observations](https://docs.micrometer.io/micrometer/reference/observation/testing.html): micrometer-observation-test, TestObservationRegistry và assertions.
-- [Spring Boot — Testing Spring Boot Applications](https://docs.spring.io/spring-boot/reference/testing/spring-boot-applications.html): cấu hình observation trong test context.
+- [Micrometer — Observation Components](https://docs.micrometer.io/micrometer/reference/observation/components.html): convention, registry, handler, filter, and cardinality.
+- [Micrometer — Testing Observations](https://docs.micrometer.io/micrometer/reference/observation/testing.html): micrometer-observation-test, TestObservationRegistry, and assertions.
+- [Spring Boot — Testing Spring Boot Applications](https://docs.spring.io/spring-boot/reference/testing/spring-boot-applications.html): configuring observations in test contexts.

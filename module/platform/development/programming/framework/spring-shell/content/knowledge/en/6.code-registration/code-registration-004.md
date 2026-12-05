@@ -1,49 +1,49 @@
-# Khai báo tên, mô tả, tùy chọn và đích thực thi bằng builder 3.x
+# Declaring Names, Descriptions, Options, and Execution Targets with the 3.x Builder
 
-Spring Shell 3.x cho phép khai báo command bằng API lập trình thông qua `CommandRegistration`. Thay vì mô tả lệnh trên một phương thức bằng annotation, ứng dụng tạo một đối tượng đăng ký bằng builder. Đối tượng này mô tả tên command, nội dung trợ giúp, option, alias và đích thực thi. Spring Shell dùng metadata đó để phân tích dòng lệnh và gọi đúng phần xử lý khi người dùng chạy command.
+Spring Shell 3.x allows declaring commands via a programmatic API using `CommandRegistration`. Instead of annotating a method, the application constructs a registration object with a builder. This object describes the command name, help content, options, aliases, and execution target. Spring Shell uses that metadata to parse command lines and invoke the right handler when the user runs the command.
 
-Mô hình builder phù hợp khi muốn tạo command trong cấu hình Spring, khi danh sách command được lắp ghép theo điều kiện hoặc khi cần kiểm soát metadata ở một nơi. Ví dụ trong bài dùng API của Spring Shell 3.4.x; các bản 3.x cũ hơn có thể khác một số khả năng hoặc chữ ký API, vì vậy cần đối chiếu tài liệu đúng minor version của dự án.
+The builder model fits when you want to create commands in Spring configuration, assemble the command list conditionally, or manage metadata in one place. The examples in this article use the Spring Shell 3.4.x API; older 3.x versions may differ in some capabilities or API signatures, so check documentation matching your project's exact minor version.
 
-## `CommandRegistration` mô tả một command
+## `CommandRegistration` Describes a Command
 
-`CommandRegistration` là bản mô tả command mà Spring Shell có thể đưa vào command catalog. Nó xác định:
+`CommandRegistration` is the command descriptor that Spring Shell can place in the command catalog. It specifies:
 
-- Tên command và các từ con trong tên lệnh.
-- Mô tả và nhóm hiển thị trong trợ giúp.
-- Những option được chấp nhận, kiểu dữ liệu, tính bắt buộc và giá trị mặc định.
-- Đích thực thi được gọi sau khi dòng lệnh được phân tích.
-- Các alias, tùy chọn trợ giúp, trạng thái khả dụng và cách xử lý lỗi nếu cần.
+- The command name and subcommand words.
+- Description and display group in help.
+- Accepted options, data types, required flags, and default values.
+- The execution target invoked after the command line is parsed.
+- Aliases, help options, availability status, and error handling if needed.
 
-Builder được tạo bằng `CommandRegistration.builder()`. Các phương thức như `command(...)`, `description(...)` và `group(...)` thiết lập thông tin cấp command. Những phần có cấu trúc riêng được mở bằng `withOption()`, `withTarget()`, `withAlias()` hoặc `withHelpOptions()`. Mỗi phần con cung cấp `and()` để quay lại builder chính; `build()` tạo đối tượng `CommandRegistration` hoàn chỉnh.
+The builder is created via `CommandRegistration.builder()`. Methods such as `command(...)`, `description(...)`, and `group(...)` set command-level information. Structured subsections are opened with `withOption()`, `withTarget()`, `withAlias()`, or `withHelpOptions()`. Each subsection provides `and()` to return to the main builder; `build()` creates the complete `CommandRegistration` object.
 
 ```mermaid
 flowchart TD
-    A[CommandRegistration.builder] --> B[command và description]
-    B --> C[withOption: định nghĩa option]
-    C --> D[withTarget: chọn đích thực thi]
-    D --> E[alias, help, availability nếu cần]
+    A[CommandRegistration.builder] --> B[command and description]
+    B --> C[withOption: define options]
+    C --> D[withTarget: choose execution target]
+    D --> E[alias, help, availability if needed]
     E --> F[build]
-    F --> G[Spring bean hoặc CommandCatalog]
-    G --> H[Phân tích đầu vào và tạo CommandContext]
-    H --> I[Gọi target]
-    I --> J[Trình bày kết quả]
+    F --> G[Spring bean or CommandCatalog]
+    G --> H[Parse input and create CommandContext]
+    H --> I[Invoke target]
+    I --> J[Present result]
 ```
 
-Sự tách biệt giữa metadata và target có ý nghĩa quan trọng. `CommandRegistration` mô tả giao diện mà người dùng nhìn thấy; target chịu trách nhiệm thực hiện công việc. Nhờ vậy, có thể thay đổi option hoặc tên lệnh mà không cần viết lại nghiệp vụ, miễn là hợp đồng đầu vào và kết quả vẫn được giữ tương thích.
+Separating metadata from the target matters. `CommandRegistration` describes the interface the user sees; the target performs the work. As a result, you can change options or command names without rewriting business logic, as long as the input and output contracts remain compatible.
 
-## Khai báo tên và mô tả command
+## Declaring Command Names and Descriptions
 
-Tên command được khai báo bằng `command(String... commands)`. Có thể truyền một chuỗi nhiều từ hoặc truyền từng từ:
+The command name is declared via `command(String... commands)`. You can pass a multi-word string or pass words individually:
 
 ```java
 CommandRegistration.builder()
         .command("customer show")
-        .description("Hiển thị thông tin khách hàng")
+        .description("Display customer information")
         .group("Customer Management")
         .build();
 ```
 
-Hai cách viết sau tương đương:
+The following two forms are equivalent:
 
 ```java
 .command("customer show")
@@ -53,26 +53,26 @@ Hai cách viết sau tương đương:
 .command("customer", "show")
 ```
 
-Spring Shell tách các từ và chuẩn hóa khoảng trắng để tạo tên command đầy đủ. Tên nhiều từ giúp tổ chức command theo nhóm chức năng, ví dụ `customer list`, `customer show` và `customer disable`.
+Spring Shell splits words and normalizes whitespace to construct the full command name. Multi-word names help organize commands by functional group, such as `customer list`, `customer show`, and `customer disable`.
 
-Các thuộc tính cấp command thường dùng:
+Commonly used command-level attributes:
 
-| Phương thức builder | Tác dụng | Ví dụ |
+| Builder Method | Effect | Example |
 | --- | --- | --- |
-| `command(...)` | Đặt tên command gồm một hoặc nhiều từ | `.command("customer show")` |
-| `description(...)` | Mô tả ngắn trong danh sách trợ giúp | `.description("Hiển thị khách hàng")` |
-| `group(...)` | Phân loại command trong trợ giúp | `.group("Customer Management")` |
-| `hidden()` hoặc `hidden(true)` | Ẩn command khỏi danh sách trợ giúp thông thường | `.hidden()` |
-| `availability(...)` | Cung cấp trạng thái khả dụng tại thời điểm gọi | `.availability(this::availability)` |
-| `interactionMode(...)` | Giới hạn chế độ tương tác mà command hỗ trợ | Chọn `InteractionMode` phù hợp |
+| `command(...)` | Sets a single-word or multi-word command name | `.command("customer show")` |
+| `description(...)` | Short description in help listings | `.description("Display customer")` |
+| `group(...)` | Categorizes the command in help | `.group("Customer Management")` |
+| `hidden()` or `hidden(true)` | Hides the command from standard help listings | `.hidden()` |
+| `availability(...)` | Supplies availability status at invocation time | `.availability(this::availability)` |
+| `interactionMode(...)` | Restricts supported interaction modes | Choose the appropriate `InteractionMode` |
 
-Tên command là một phần giao diện công khai của CLI. Nếu script hoặc người dùng đã quen với `customer show`, đổi thành `customer get` có thể làm hỏng quy trình hiện có. Khi đổi tên, cân nhắc giữ alias trong một giai đoạn chuyển tiếp.
+A command name is part of the CLI's public interface. If scripts or users are already accustomed to `customer show`, changing it to `customer get` can break existing workflows. When renaming, consider keeping an alias during a transition period.
 
-Spring Shell 3.x mô hình hóa command dưới dạng các từ trong một tên đầy đủ. Theo giới hạn được tài liệu 3.4 nêu rõ, không thể đồng thời đăng ký một command và một command con nằm sâu hơn dưới chính tên đầy đủ của nó, ví dụ vừa có `customer show` vừa có `customer show details`. Hãy thiết kế tên lệnh theo cấu trúc mà parser hỗ trợ.
+Spring Shell 3.x models commands as words within a full name. As noted as a limitation in the 3.4 documentation, you cannot simultaneously register a command and a deeper subcommand underneath its exact full name—for example, having both `customer show` and `customer show details`. Design command names in structures supported by the parser.
 
-## Khai báo option bằng `withOption()`
+## Declaring Options with `withOption()`
 
-Mỗi lần gọi `withOption()` bắt đầu mô tả một option. Một command có thể khai báo nhiều option bằng cách gọi phương thức này nhiều lần. Các tên option được khai báo không có dấu gạch đầu dòng; Spring Shell tự dùng `--` cho tên dài và `-` cho tên ngắn.
+Each call to `withOption()` begins describing one option. A command can declare multiple options by calling this method multiple times. Option names are declared without leading dashes; Spring Shell automatically uses `--` for long names and `-` for short names.
 
 ```java
 CommandRegistration.builder()
@@ -82,38 +82,38 @@ CommandRegistration.builder()
             .shortNames('c')
             .type(String.class)
             .required()
-            .description("Mã khách hàng")
+            .description("Customer code")
             .and()
         .build();
 ```
 
-Lệnh tương ứng:
+Corresponding invocations:
 
 ```text
 customer show --code CUS-123456
 customer show -c CUS-123456
 ```
 
-Các phương thức quan trọng của `OptionSpec`:
+Key methods on `OptionSpec`:
 
-| Phương thức | Tác dụng | Ví dụ |
+| Method | Effect | Example |
 | --- | --- | --- |
-| `longNames(...)` | Đặt một hoặc nhiều tên dài | `.longNames("code")` tạo `--code` |
-| `shortNames(...)` | Đặt tên ngắn dạng ký tự | `.shortNames('c')` tạo `-c` |
-| `description(...)` | Mô tả option trong trợ giúp | `.description("Mã khách hàng")` |
-| `type(...)` | Khai báo kiểu dữ liệu đích để chuyển đổi | `.type(Integer.class)` |
-| `required()` hoặc `required(true)` | Bắt buộc người dùng cung cấp option | `.required()` |
-| `required(false)` | Cho phép bỏ qua option | `.required(false)` |
-| `defaultValue(...)` | Đặt giá trị mặc định nếu không truyền option | `.defaultValue("20")` |
-| `arity(min, max)` | Giới hạn số giá trị option nhận | `.arity(1, 3)` |
-| `position(...)` | Gợi ý vị trí khi ánh xạ token không có tên thành option | `.position(0)` |
-| `completion(...)` | Cung cấp gợi ý giá trị khi tự hoàn thành | Dùng một `CompletionResolver` |
+| `longNames(...)` | Sets one or more long names | `.longNames("code")` creates `--code` |
+| `shortNames(...)` | Sets character-based short names | `.shortNames('c')` creates `-c` |
+| `description(...)` | Describes the option in help | `.description("Customer code")` |
+| `type(...)` | Declares the target data type for conversion | `.type(Integer.class)` |
+| `required()` or `required(true)` | Requires the user to provide the option | `.required()` |
+| `required(false)` | Allows omitting the option | `.required(false)` |
+| `defaultValue(...)` | Sets a default value if omitted | `.defaultValue("20")` |
+| `arity(min, max)` | Limits the number of values the option accepts | `.arity(1, 3)` |
+| `position(...)` | Position hint when mapping unnamed tokens to options | `.position(0)` |
+| `completion(...)` | Provides value suggestions for auto-completion | Uses a `CompletionResolver` |
 
-### Kiểu dữ liệu và chuyển đổi
+### Data Types and Conversion
 
-Đầu vào từ terminal ban đầu là văn bản. Khai báo `type(...)` để Spring Shell biết kiểu cần chuyển đổi trước khi gọi target. Các kiểu thường dùng gồm `String`, số nguyên, số thực, `Boolean`, enum và mảng. Với kiểu miền riêng, ứng dụng có thể đăng ký converter trong `ConversionService` mà Spring Shell sử dụng.
+Terminal input starts as text. Declare `type(...)` so Spring Shell knows which type to convert to before calling the target. Common types include `String`, integers, floating-point numbers, `Boolean`, enums, and arrays. For custom domain types, the application can register converters in the `ConversionService` used by Spring Shell.
 
-Ví dụ khai báo một option số nguyên và một option enum:
+Example declaring an integer option and an enum option:
 
 ```java
 enum ReportFormat {
@@ -126,24 +126,24 @@ CommandRegistration.builder()
             .longNames("year")
             .type(Integer.class)
             .required()
-            .description("Năm báo cáo")
+            .description("Report year")
             .and()
         .withOption()
             .longNames("format")
             .type(ReportFormat.class)
             .defaultValue("CSV")
-            .description("Định dạng đầu ra")
+            .description("Output format")
             .and()
         .build();
 ```
 
-Khi người dùng nhập `--year 2026`, giá trị được chuyển thành `Integer`. Với `--format JSON`, chuỗi được chuyển thành `ReportFormat.JSON`. Nếu giá trị không thể chuyển đổi, lỗi xảy ra ở giai đoạn phân tích đầu vào trước khi target thực thi.
+When the user enters `--year 2026`, the value is converted to `Integer`. With `--format JSON`, the string is converted to `ReportFormat.JSON`. If a value cannot be converted, an error occurs during input parsing before the target executes.
 
-Nên khai báo `type(...)` tường minh, kể cả khi kiểu là `String`. Điều này làm rõ hợp đồng của option và tránh phụ thuộc vào suy luận kiểu trong những tình huống phức tạp. Với kiểu generic, API cho phép sử dụng `ResolvableType` thay cho `Class<?>` để mô tả kiểu đầy đủ.
+Declare `type(...)` explicitly, even when the type is `String`. This clarifies the option contract and avoids relying on type inference in complex situations. For generic types, the API supports passing `ResolvableType` instead of `Class<?>` to describe the full type.
 
-### Option bắt buộc, tùy chọn và giá trị mặc định
+### Required Options, Optional Options, and Default Values
 
-Option bắt buộc dùng `.required()` hoặc `.required(true)`. Nếu thiếu option, Spring Shell từ chối lời gọi và thông báo option nào đang thiếu. Option tùy chọn có thể dùng `.required(false)` hoặc được cung cấp một giá trị mặc định.
+Required options use `.required()` or `.required(true)`. If the option is missing, Spring Shell rejects the call and reports which option is missing. Optional options can use `.required(false)` or be given a default value.
 
 ```java
 CommandRegistration.builder()
@@ -152,18 +152,18 @@ CommandRegistration.builder()
             .longNames("limit")
             .type(Integer.class)
             .defaultValue("20")
-            .description("Số bản ghi tối đa")
+            .description("Maximum number of records")
             .and()
         .build();
 ```
 
-Trong ví dụ, nếu không truyền `--limit`, target nhận giá trị `20` sau khi chuyển đổi. `defaultValue` được khai báo dưới dạng chuỗi, sau đó được chuyển sang kiểu đã đặt bằng `type(...)`.
+In this example, if `--limit` is omitted, the target receives `20` after conversion. `defaultValue` is declared as a string and then converted to the type set via `type(...)`.
 
-Chỉ đặt giá trị mặc định khi nó có ý nghĩa rõ ràng với thao tác. Nếu command cần một mã khách hàng cụ thể, không nên dùng một mã giả định để né việc khai báo bắt buộc. Hãy để parser báo lỗi thiếu dữ liệu.
+Only set a default value when it has a clear meaning for the operation. If a command requires a specific customer code, do not invent a dummy code just to avoid marking it required. Let the parser report the missing input.
 
-### Option nhận nhiều giá trị và vị trí
+### Multi-Valued Options and Positional Arguments
 
-Một option có thể nhận nhiều giá trị. `arity(min, max)` xác định số lượng tối thiểu và tối đa; kiểu dữ liệu thường là mảng hoặc kiểu collection phù hợp.
+An option can accept multiple values. `arity(min, max)` defines the minimum and maximum count; the data type is typically an array or compatible collection type.
 
 ```java
 CommandRegistration.builder()
@@ -173,20 +173,20 @@ CommandRegistration.builder()
             .type(String[].class)
             .required()
             .arity(1, 5)
-            .description("Từ một đến năm nhãn")
+            .description("From one to five labels")
             .and()
         .build();
 ```
 
-Option có thể được truyền như `label add --labels urgent review`. `position(...)` có ý nghĩa khác với việc khai báo tên option: nó là gợi ý để parser ánh xạ những token vị trí chưa gắn với tên option vào option tương ứng. Không nên thêm `position` tùy tiện vì khi command có nhiều option dạng mảng hoặc nhiều argument, việc ánh xạ token có thể trở nên khó đoán. Hãy ưu tiên tên option tường minh khi giao diện lệnh có nhiều dữ liệu đầu vào.
+The option can be passed as `label add --labels urgent review`. `position(...)` serves a different purpose from declaring option names: it is a hint telling the parser to map positional tokens not attached to an option name onto the corresponding option. Avoid adding `position` arbitrarily, because when a command has multiple array options or multiple arguments, token mapping can become unpredictable. Prefer explicit option names when a command interface takes many inputs.
 
-## Chọn đích thực thi bằng `withTarget()`
+## Choosing an Execution Target with `withTarget()`
 
-Target xác định việc gì sẽ được gọi khi command đã được phân tích. Spring Shell 3.x hỗ trợ ba dạng chính: `method`, `function` và `consumer`.
+The target specifies what gets invoked once the command is parsed. Spring Shell 3.x supports three primary forms: `method`, `function`, and `consumer`.
 
-### Target dạng `Function`
+### `Function` Target
 
-`function(...)` nhận một `CommandContext` và trả về một giá trị. Giá trị trả về được chuyển tới shell output. Đây là lựa chọn thuận tiện cho command trả kết quả:
+`function(...)` receives a `CommandContext` and returns a value. The return value is sent to shell output. This is a convenient choice for commands that return a result:
 
 ```java
 CommandRegistration.builder()
@@ -205,11 +205,11 @@ CommandRegistration.builder()
         .build();
 ```
 
-`CommandContext` cung cấp giá trị option đã được chuyển đổi. Kiểu generic của `getOptionValue(...)` được suy ra từ nơi sử dụng hoặc có thể gán vào biến có kiểu cụ thể. Target dạng function thích hợp khi cần biến dữ liệu đầu vào thành kết quả trả về và để Spring Shell xử lý việc hiển thị.
+`CommandContext` provides converted option values. The generic type of `getOptionValue(...)` is inferred from the call site or can be assigned to a typed variable. Function targets fit well when you need to turn inputs into a return value and let Spring Shell handle rendering.
 
-### Target dạng `Consumer`
+### `Consumer` Target
 
-`consumer(...)` nhận `CommandContext` nhưng không trả về giá trị. Dùng dạng này khi command cần chủ động ghi output, thực hiện thao tác không có kết quả trả về hoặc làm việc với terminal:
+`consumer(...)` receives `CommandContext` without returning a value. Use this form when the command needs to write output explicitly, perform an action with no return value, or work directly with the terminal:
 
 ```java
 CommandRegistration.builder()
@@ -218,17 +218,17 @@ CommandRegistration.builder()
             .consumer(context -> {
                 refreshService.refresh();
                 context.getTerminal().writer()
-                        .println("Đã làm mới dữ liệu hệ thống.");
+                        .println("System data refreshed.");
             })
             .and()
         .build();
 ```
 
-Với target consumer, phần hiển thị do code target đảm nhiệm. Hãy lấy writer từ `CommandContext` để ghi vào terminal của phiên hiện tại; tránh ghi trực tiếp ra `System.out`, vì làm như vậy có thể bỏ qua cấu hình I/O của shell và gây khó khăn khi kiểm thử.
+With a consumer target, output rendering is handled by the target code. Obtain the writer from `CommandContext` to write to the current session's terminal; avoid writing directly to `System.out`, as doing so bypasses shell I/O configuration and makes testing harder.
 
-### Target dạng `Method`
+### `Method` Target
 
-`method(...)` trỏ đến một phương thức trên một đối tượng Java đã có. Cách này hữu ích khi muốn giữ phần xử lý trong một bean/service riêng:
+`method(...)` points to a method on an existing Java object. This is useful when you want to keep processing inside a separate bean/service:
 
 ```java
 import org.springframework.stereotype.Component;
@@ -248,7 +248,7 @@ public class CustomerCommandHandler {
 }
 ```
 
-Đăng ký phương thức làm target:
+Registering the method as the target:
 
 ```java
 @Bean
@@ -267,23 +267,23 @@ CommandRegistration customerShowCommand(CustomerCommandHandler handler) {
 }
 ```
 
-Có thể truyền một đối tượng `Method` đã lấy bằng reflection, hoặc tên phương thức kèm kiểu tham số. Khi dùng tên phương thức, truyền kiểu tham số giúp xác định đúng overload nếu lớp có nhiều phương thức cùng tên. Các option phải tương thích với tham số mà target method nhận; kiểm thử tích hợp để xác nhận việc binding trong phiên bản đang dùng.
+You can pass a `Method` retrieved via reflection, or a method name along with parameter types. When using a method name, passing parameter types identifies the right overload if the class has multiple methods with the same name. Options must be compatible with the parameters accepted by the target method; write integration tests to verify binding in the version you use.
 
-### Chọn dạng target nào?
+### Which Target Form Should You Choose?
 
-| Dạng target | Khi phù hợp | Cách trả kết quả |
+| Target Form | When It Fits | How Results Are Returned |
 | --- | --- | --- |
-| `function(...)` | Command xử lý context và trả một giá trị | Giá trị trả về được Spring Shell hiển thị |
-| `consumer(...)` | Command ghi output trực tiếp hoặc chỉ tạo tác dụng phụ | Target ghi qua terminal writer |
-| `method(...)` | Muốn ủy quyền cho một phương thức của bean/POJO | Giá trị trả về của phương thức được xử lý như kết quả command |
+| `function(...)` | Command processes context and returns a value | Return value is displayed by Spring Shell |
+| `consumer(...)` | Command writes output directly or only produces side effects | Target writes via terminal writer |
+| `method(...)` | You want to delegate to a method on a bean/POJO | Method return value is handled as the command result |
 
-Không cần đưa toàn bộ logic nghiệp vụ vào lambda. Nếu target thực hiện nhiều quy tắc hoặc phối hợp nhiều thành phần, hãy inject application service và gọi service từ function, consumer hoặc method target. Builder chỉ là cách đăng ký giao diện command.
+There is no need to put full business logic inside lambdas. If a target enforces multiple rules or coordinates multiple components, inject an application service and call it from the function, consumer, or method target. The builder is purely for registering the command interface.
 
-## Alias và trợ giúp cho command
+## Aliases and Help for Commands
 
-### Khai báo alias
+### Declaring Aliases
 
-`withAlias()` tạo một bí danh cho command. Mỗi alias là một tên lệnh hoàn chỉnh:
+`withAlias()` creates an alias for the command. Each alias is a complete command name:
 
 ```java
 CommandRegistration.builder()
@@ -297,11 +297,11 @@ CommandRegistration.builder()
         .build();
 ```
 
-Người dùng có thể gọi bằng tên chính hoặc alias. Nếu đổi tên command, alias giúp duy trì khả năng tương thích cho script cũ trong thời gian chuyển tiếp. Mỗi lần gọi `withAlias()` tạo một alias; truyền nhiều từ vào `.command("...")` bên trong alias để tạo alias nhiều từ, không phải để tạo nhiều alias độc lập.
+Users can invoke the command using the primary name or an alias. When renaming a command, aliases help preserve compatibility for older scripts during a migration window. Each `withAlias()` call defines one alias; pass multiple words to `.command("...")` inside the alias to create a multi-word alias, not multiple independent aliases.
 
-### Tùy chỉnh option trợ giúp
+### Customizing Help Options
 
-Spring Shell có command `help` tích hợp và mặc định có thể bổ sung `--help` cùng `-h` cho command. Mô hình builder cho phép tùy chỉnh hành vi này riêng cho một command:
+Spring Shell has a built-in `help` command and can automatically add `--help` and `-h` to commands by default. The builder model lets you customize this behavior per command:
 
 ```java
 CommandRegistration.builder()
@@ -315,15 +315,15 @@ CommandRegistration.builder()
         .build();
 ```
 
-Khi người dùng gọi `customer show --help` hoặc `customer show -h`, Spring Shell chuyển sang xử lý trợ giúp thay vì chạy target. Có thể thay đổi thiết lập mặc định trên toàn ứng dụng qua các thuộc tính `spring.shell.help.*`; cấu hình theo từng command cho phép khác biệt khi cần. Tránh tạo option nghiệp vụ trùng với tên `help` hoặc `h`.
+When the user runs `customer show --help` or `customer show -h`, Spring Shell switches to help handling instead of executing the target. You can change global defaults via `spring.shell.help.*` properties; per-command configuration allows overrides when needed. Avoid creating business options colliding with `help` or `h`.
 
-`description(...)` là mô tả ngắn để người dùng nhận biết command. Option cũng có `description(...)` riêng. Hãy viết nội dung ngắn, dùng động từ mô tả hành động và nêu rõ dữ liệu cần nhập. Trợ giúp tốt nên giúp người dùng biết tên command, option bắt buộc, option có mặc định và cách gọi mẫu.
+`description(...)` provides a short summary so users recognize the command. Options also have their own `description(...)`. Keep text concise, use action verbs, and clarify required inputs. Good help lets users quickly see the command name, required options, options with defaults, and usage examples.
 
-## Đăng ký command trong Spring
+## Registering Commands in Spring
 
-### Đăng ký dưới dạng bean
+### Registering as a Bean
 
-Trong ứng dụng dùng Spring Shell auto-configuration (thường là ứng dụng Spring Boot), có thể khai báo `CommandRegistration` dưới dạng `@Bean`. Auto-configuration thu thập các bean đăng ký command và đưa chúng vào catalog:
+In applications using Spring Shell auto-configuration (typically Spring Boot applications), you can declare `CommandRegistration` as a `@Bean`. Auto-configuration collects command registration beans and adds them to the catalog:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -337,20 +337,20 @@ public class CustomerCommandConfiguration {
     CommandRegistration customerShowCommand(CustomerService customerService) {
         return CommandRegistration.builder()
                 .command("customer show")
-                .description("Hiển thị thông tin khách hàng")
+                .description("Display customer information")
                 .group("Customer Management")
                 .withOption()
                     .longNames("code")
                     .shortNames('c')
                     .type(String.class)
                     .required()
-                    .description("Mã khách hàng")
+                    .description("Customer code")
                     .and()
                 .withOption()
                     .longNames("details")
                     .type(boolean.class)
                     .defaultValue("false")
-                    .description("Hiển thị thông tin chi tiết")
+                    .description("Display detailed information")
                     .and()
                 .withTarget()
                     .function(context -> {
@@ -374,7 +374,7 @@ public class CustomerCommandConfiguration {
 }
 ```
 
-Trong ví dụ, Spring inject `CustomerService` vào phương thức tạo bean. Builder khai báo tên, mô tả, nhóm, hai option, target, alias và help option. `--code` là bắt buộc; `--details` có giá trị mặc định `false`. Lệnh có thể được gọi như sau:
+In this example, Spring injects `CustomerService` into the bean factory method. The builder declares the name, description, group, two options, target, alias, and help options. `--code` is required; `--details` defaults to `false`. The command can be invoked as follows:
 
 ```text
 customer show --code CUS-123456
@@ -383,11 +383,11 @@ cust show --code CUS-123456
 customer show --help
 ```
 
-Trong ứng dụng thực tế, help options có thể đã được cấu hình toàn cục và tự động thêm vào các command programmatic. Chỉ khai báo `.withHelpOptions()` khi muốn kiểm soát riêng command đó hoặc thay đổi thiết lập mặc định.
+In real applications, help options may already be configured globally and added automatically to programmatic commands. Only declare `.withHelpOptions()` when you want per-command control or need to change default settings.
 
-### Dùng `BuilderSupplier` và customizer
+### Using `BuilderSupplier` and Customizers
 
-Khi nhiều command cần tuân theo một chính sách builder chung, có thể inject `CommandRegistration.BuilderSupplier` để lấy builder mới. Supplier mặc định được Spring Shell cung cấp; ứng dụng có thể kết hợp `CommandRegistrationCustomizer` để áp dụng quy ước chung cho các builder:
+When multiple commands need to follow a shared builder policy, you can inject `CommandRegistration.BuilderSupplier` to obtain fresh builders. A default supplier is provided by Spring Shell; applications can combine it with `CommandRegistrationCustomizer` to apply shared conventions to builders:
 
 ```java
 @Bean
@@ -395,7 +395,7 @@ CommandRegistration reportCommand(
         CommandRegistration.BuilderSupplier builderSupplier) {
     return builderSupplier.get()
             .command("report status")
-            .description("Hiển thị trạng thái báo cáo")
+            .description("Display report status")
             .withTarget()
                 .function(context -> "Report service is ready")
                 .and()
@@ -403,11 +403,11 @@ CommandRegistration reportCommand(
 }
 ```
 
-`CommandRegistrationCustomizer` cho phép áp dụng chính sách chung lên builder được cung cấp, ví dụ chuẩn hóa cách đặt tên option hoặc bổ sung cấu hình mặc định. Chỉ nên tạo customizer khi nhiều command thật sự cần cùng một quy tắc; với một vài command đơn giản, builder trực tiếp thường dễ đọc hơn.
+`CommandRegistrationCustomizer` lets you apply shared policies to supplied builders, such as normalizing option names or adding default settings. Only create a customizer when multiple commands genuinely need the same rule; for a few simple commands, using the builder directly is usually easier to read.
 
-### Đăng ký động qua `CommandCatalog`
+### Dynamic Registration via `CommandCatalog`
 
-Khi command chỉ nên xuất hiện ở một trạng thái nhất định của ứng dụng, có thể đăng ký hoặc gỡ đăng ký nó thông qua `CommandCatalog`:
+When a command should only appear in a specific application state, you can register or unregister it via `CommandCatalog`:
 
 ```java
 import org.springframework.stereotype.Component;
@@ -433,65 +433,65 @@ public class AdminCommandManager {
 }
 ```
 
-Ví dụ trên minh họa API catalog: `register(...)` thêm một registration và `unregister(...)` gỡ command theo tên. Ứng dụng có thể tạo registration bằng builder khi cần rồi đưa vào catalog. Với command cố định trong suốt vòng đời ứng dụng, khai báo `@Bean` đơn giản hơn. Không đăng ký cùng một command đồng thời qua bean auto-registration và qua logic động, vì việc trùng tên có thể gây xung đột hoặc kết quả không như mong đợi.
+The example illustrates the catalog API: `register(...)` adds a registration and `unregister(...)` removes a command by name. The application can construct registrations with the builder when needed and add them to the catalog. For commands fixed throughout the application's lifecycle, declaring a `@Bean` is simpler. Do not register the same command simultaneously through bean auto-registration and dynamic logic, as duplicate names can cause conflicts or unexpected behavior.
 
-## Trạng thái khả dụng và hoàn thành option
+## Availability Status and Option Completion
 
-Một command có thể được đăng ký nhưng chưa thể thực thi, chẳng hạn `download` chỉ hoạt động sau khi người dùng kết nối đến máy chủ. Builder hỗ trợ `availability(Supplier<Availability>)` để cung cấp trạng thái hiện tại và lý do nếu command chưa khả dụng:
+A command may be registered yet not ready to run—for example, `download` only works after the user connects to a server. The builder supports `availability(Supplier<Availability>)` to provide the current state and a reason if the command is unavailable:
 
 ```java
 .availability(() -> connected
         ? Availability.available()
-        : Availability.unavailable("Bạn cần kết nối máy chủ trước"))
+        : Availability.unavailable("You need to connect to the server first"))
 ```
 
-Đây là trạng thái có thể thay đổi theo phiên làm việc. Nó hữu ích khi muốn trợ giúp của shell giải thích vì sao một command chưa thể dùng. Availability không thay thế kiểm tra quyền hoặc kiểm tra nghiệp vụ bên trong application service; target vẫn phải bảo vệ thao tác quan trọng.
+This state can vary per session. It is useful when you want shell help to explain why a command cannot be used yet. Availability does not replace authorization or business checks inside application services; the target must still protect sensitive operations.
 
-`OptionSpec.completion(...)` cho phép gắn `CompletionResolver` để cung cấp gợi ý cho giá trị option. Ví dụ, option `--format` có thể gợi ý `CSV`, `JSON` và `TEXT`, còn option `--customer` có thể gợi ý các mã khách hàng được phép chọn. Chỉ truy vấn dữ liệu cần thiết khi hoàn thành; tránh thực hiện tác vụ chậm cho mỗi lần người dùng nhấn Tab vì nó làm trải nghiệm terminal bị trễ.
+`OptionSpec.completion(...)` lets you attach a `CompletionResolver` to provide suggestions for option values. For example, `--format` can suggest `CSV`, `JSON`, and `TEXT`, while `--customer` can suggest eligible customer codes. Only query necessary data during completion; avoid slow tasks on every Tab press because that degrades terminal responsiveness.
 
-## Kiểm thử registration và target
+## Testing Registrations and Targets
 
-Một command builder có thể biên dịch nhưng vẫn khai báo sai tên option, kiểu dữ liệu hoặc target. Nên kiểm thử cả metadata và quá trình thực thi:
+A command builder can compile while still declaring wrong option names, data types, or targets. Test both metadata and execution:
 
-| Nội dung | Điều cần xác minh |
+| Aspect | What to Verify |
 | --- | --- |
-| Tên và mô tả | `getCommand()` và `getDescription()` trả đúng thông tin |
-| Nhóm và hiển thị | Group và trạng thái hidden đúng mong đợi |
-| Option | Tên dài/ngắn, kiểu, required, default và arity được cấu hình đúng |
-| Target | Function, consumer hoặc method nhận đúng giá trị đã chuyển đổi |
-| Alias | Mỗi alias gọi cùng hành vi của command chính |
-| Help | `--help` và `-h` chuyển đến trợ giúp theo cấu hình |
-| Availability | Command phản ánh đúng trạng thái và lý do không khả dụng |
-| Catalog | Registration được thêm một lần và có thể gỡ khi cần |
+| Name and description | `getCommand()` and `getDescription()` return the expected text |
+| Group and visibility | Group and hidden state match expectations |
+| Options | Long/short names, types, required flags, defaults, and arity are configured accurately |
+| Target | Function, consumer, or method receives properly converted values |
+| Aliases | Each alias triggers the same behavior as the primary command |
+| Help | `--help` and `-h` route to help as configured |
+| Availability | Command reflects the proper state and unavailability reason |
+| Catalog | Registration is added once and can be removed when needed |
 
-Unit test cho service kiểm tra quy tắc nghiệp vụ. Kiểm thử tích hợp với Spring Shell xác minh command được đưa vào catalog, parser bind option và target thực thi với context đúng. Nên bao phủ cả trường hợp thiếu option bắt buộc, sai kiểu, giá trị mặc định và alias.
+Unit tests for services verify business rules. Integration tests with Spring Shell verify that commands are added to the catalog, the parser binds options, and targets execute with the right context. Cover missing required options, invalid types, default values, and aliases.
 
-## Những lỗi thường gặp
+## Common Mistakes
 
-| Lỗi | Hệ quả | Cách khắc phục |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Gọi `longNames("--code")` | Tên option bị khai báo sai vì prefix do Spring Shell thêm | Dùng `longNames("code")` |
-| Bỏ `type(...)` cho kiểu không phải String | Parser không có hợp đồng kiểu rõ ràng | Khai báo kiểu đích tường minh |
-| Đánh dấu `required()` cho option đã có mặc định | Hợp đồng đầu vào mâu thuẫn hoặc gây nhầm lẫn | Chọn một trong hai chính sách phù hợp |
-| Dùng `defaultValue` không hợp lệ với `type` | Chuyển đổi giá trị mặc định thất bại | Kiểm tra mặc định bằng cùng kiểu dữ liệu |
-| Đặt `position(...)` cho nhiều option tùy tiện | Token vị trí có thể bị ánh xạ không như dự kiến | Ưu tiên option có tên và kiểm thử parser |
-| Chọn `consumer` nhưng không ghi output | Người dùng không thấy kết quả của command | Dùng `function` hoặc ghi qua terminal writer |
-| Đăng ký trùng tên qua bean và catalog | Command catalog có thể xung đột | Chọn một cơ chế sở hữu command |
-| Đặt nghiệp vụ phức tạp trong lambda builder | Khó tái sử dụng và kiểm thử | Gọi application service từ target |
+| Calling `longNames("--code")` | Option name is declared incorrectly because Spring Shell adds prefixes | Use `longNames("code")` |
+| Omitting `type(...)` for non-String types | Parser lacks an explicit type contract | Declare target type explicitly |
+| Marking `required()` on an option that already has a default | Contradictory or confusing input contract | Choose one appropriate policy |
+| Using a `defaultValue` incompatible with `type` | Default value conversion fails | Test default value against the same data type |
+| Setting `position(...)` arbitrarily on multiple options | Positional tokens may map unexpectedly | Prefer named options and test the parser |
+| Choosing `consumer` without writing output | User sees no command output | Use `function` or write via the terminal writer |
+| Registering duplicate names via bean and catalog | Command catalog may conflict | Pick one ownership mechanism for the command |
+| Placing complex business logic inside builder lambdas | Hard to reuse and test | Call an application service from the target |
 
-## Quy trình thêm command bằng builder
+## Workflow for Adding a Command with the Builder
 
-1. Xác định tên command, mô tả và nhóm hiển thị.
-2. Liệt kê option, tên ngắn/dài, kiểu dữ liệu, tính bắt buộc, mặc định và số lượng giá trị.
-3. Chọn target phù hợp: `function`, `consumer` hoặc `method`.
-4. Kết nối target với application service qua dependency injection.
-5. Thêm alias, help options, availability hoặc completion khi có nhu cầu thực tế.
-6. Đăng ký registration dưới dạng bean hoặc qua `CommandCatalog` nếu cần thay đổi động.
-7. Kiểm thử metadata, parser, target, output và hành vi lỗi.
+1. Define the command name, description, and display group.
+2. List options, short/long names, data types, required flags, defaults, and value counts.
+3. Choose the appropriate target: `function`, `consumer`, or `method`.
+4. Connect the target to an application service via dependency injection.
+5. Add aliases, help options, availability, or completion when actually needed.
+6. Register the registration as a bean or via `CommandCatalog` if dynamic changes are required.
+7. Test metadata, parser, target, output, and error behavior.
 
-Builder 3.x cho phép mô tả giao diện command theo từng phần rõ ràng. Khi tên, mô tả, option và target được khai báo có chủ ý, Spring Shell có thể phân tích đầu vào nhất quán và gọi đúng xử lý; nhóm phát triển cũng có thể thay đổi cách đăng ký hoặc mở rộng command mà vẫn giữ nghiệp vụ ở lớp phù hợp.
+The 3.x builder lets you describe a command interface clearly piece by piece. When names, descriptions, options, and targets are declared intentionally, Spring Shell parses input consistently and calls the right handler; the development team can also change how commands are registered or extended while keeping business logic in the appropriate layer.
 
-## Tài liệu tham khảo
+## References
 
 - [Command Registration – Spring Shell 3.4](https://docs.spring.io/spring-shell/reference/3.4/appendices/techintro/registration.html)
 - [Programmatic Registration – Spring Shell 3.4](https://docs.spring.io/spring-shell/reference/3.4/commands/registration/programmatic.html)

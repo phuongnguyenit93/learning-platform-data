@@ -1,43 +1,43 @@
-# Dùng khóa kiểm thử độc lập để ký và kiểm tra token
+# Using Independent Test Keys to Sign and Verify Tokens
 
-Khi kiểm thử JWT, test cần có một khóa để tạo chữ ký và một khóa công khai để xác minh chữ ký đó. Cặp khóa này nên thuộc riêng môi trường kiểm thử. Nó không phụ thuộc khóa ký của Identity Provider đang chạy và không sử dụng private key của production.
+When testing JWTs, tests need one key to create a signature and a public key to verify that signature. This key pair should belong exclusively to the test environment. It does not depend on the signing key of a running Identity Provider and does not use a production private key.
 
-Cách tổ chức này giúp test chủ động tạo token hợp lệ, token hết hạn, token sai issuer hoặc token được ký bởi một khóa khác. Test cũng kiểm tra được decoder chỉ tin public key đã cấu hình. Các ví dụ dùng RSA và RS256 với Spring Boot 3, Spring Security 6 và Nimbus JOSE.
+This setup lets tests deliberately produce valid tokens, expired tokens, tokens with a wrong issuer, or tokens signed by a different key. Tests also verify that the decoder trusts only the configured public key. The examples use RSA and RS256 with Spring Boot 3, Spring Security 6, and Nimbus JOSE.
 
-Sau bài học, người học có thể:
+After this lesson, you will be able to:
 
-- Tạo cặp khóa RSA dành riêng cho test và phân biệt private key với public key.
-- Cấu hình JwtEncoder ký bằng private key test.
-- Cấu hình JwtDecoder xác minh bằng public key tương ứng.
-- Chứng minh token ký bằng một cặp khóa khác bị từ chối.
-- Quản lý key ID, test fixture và phạm vi sử dụng khóa trong test suite.
+- Generate RSA key pairs dedicated to tests and distinguish the private key from the public key.
+- Configure a JwtEncoder to sign using the test private key.
+- Configure a JwtDecoder to verify using the corresponding public key.
+- Prove that tokens signed with a different key pair are rejected.
+- Manage key IDs, test fixtures, and key scope within a test suite.
 
-## 1. Vì sao cần khóa kiểm thử riêng?
+## 1. Why Are Separate Test Keys Needed?
 
-Một JWT có chữ ký số gồm header, payload và signature. Khi tạo token, issuer dùng private key để ký. Resource Server dùng public key đáng tin cậy để kiểm tra chữ ký trước khi chấp nhận các claim.
+A digitally signed JWT consists of a header, a payload, and a signature. When creating a token, the issuer uses a private key to sign it. The Resource Server uses a trusted public key to verify the signature before accepting the claims.
 
-Trong test, ta cần kiểm soát cả hai phía:
+In tests, we need control over both sides:
 
-- **Signing key:** private key chỉ dùng để tạo token test.
-- **Verification key:** public key tương ứng được cấu hình trong decoder đang được kiểm thử.
-- **Untrusted key:** một cặp khóa khác, dùng để tạo token mà decoder phải từ chối.
+- **Signing key:** a private key used solely to generate test tokens.
+- **Verification key:** the matching public key configured on the decoder under test.
+- **Untrusted key:** a different key pair used to generate tokens that the decoder must reject.
 
-Không lấy private key production, secret của IdP hay khóa đang dùng ở môi trường chia sẻ để chạy test. Nếu test dùng khóa thật, kết quả phụ thuộc cấu hình và vòng đời khóa bên ngoài; đồng thời private key có thể bị lộ qua log, artifact hoặc bản sao workspace.
+Never pull production private keys, IdP secrets, or keys used in shared environments to run tests. If tests use real keys, test outcomes depend on external configuration and key lifecycles; at the same time, private keys could leak through logs, artifacts, or workspace copies.
 
-| Loại khóa | Nơi sử dụng | Vai trò trong test |
+| Key Type | Where It Is Used | Role in Tests |
 |---|---|---|
-| Private key test được tin cậy | JwtEncoder của test | Ký JWT hợp lệ |
-| Public key test được tin cậy | JwtDecoder của ứng dụng trong test | Xác minh chữ ký |
-| Private key test không được tin cậy | Encoder phụ của test | Ký JWT để kiểm tra trường hợp bị từ chối |
-| Public key production/IdP | Môi trường triển khai | Không cần cho bài test độc lập này |
+| Trusted test private key | Test JwtEncoder | Signs valid JWTs |
+| Trusted test public key | Application JwtDecoder in tests | Verifies signatures |
+| Untrusted test private key | Secondary test encoder | Signs JWTs to test rejection cases |
+| Production/IdP public key | Deployment environment | Not needed for this isolated test |
 
-Một test tốt không chỉ chứng minh token hợp lệ được chấp nhận. Nó còn phải chứng minh token có claim giống hệt nhưng được ký bởi khóa khác sẽ không vượt qua bước xác minh chữ ký.
+A good test does more than prove that a valid token is accepted. It must also prove that a token with identical claims signed by a different key does not pass signature verification.
 
-## 2. Sinh cặp RSA riêng cho test
+## 2. Generating Dedicated RSA Key Pairs for Tests
 
-Có thể tạo khóa ngay trong test configuration bằng Nimbus JOSE. Spring test context quản lý bean theo singleton, nên encoder và decoder trong cùng context dùng cùng một cặp khóa ổn định trong suốt lượt test đó. Phương thức sinh khóa được đặt trong fixture để mọi encoder và decoder dùng chung đúng một bộ khóa.
+Keys can be generated directly inside the test configuration using Nimbus JOSE. The Spring test context manages beans as singletons, so the encoder and decoder in the same context share the same stable key pair for the duration of that test run. The key generation method lives in the fixture so every encoder and decoder shares the exact same key set.
 
-Cấu hình tạo hai cặp khóa độc lập:
+Configuration generating two independent key pairs:
 
 ~~~java
 @TestConfiguration(proxyBeanMethods = false)
@@ -66,13 +66,13 @@ class IndependentJwtTestConfiguration {
 }
 ~~~
 
-**trusted** và **untrusted** là hai cặp RSA khác nhau. Mỗi cặp có private key và public key riêng. Test dùng private key của **trusted** để ký token hợp lệ; decoder chỉ nhận public key của **trusted**. Cặp **untrusted** được giữ lại để tạo token giả mạo trong test âm.
+**trusted** and **untrusted** are two distinct RSA key pairs. Each pair has its own private key and public key. Tests use the **trusted** private key to sign valid tokens; the decoder receives only the **trusted** public key. The **untrusted** pair is kept to mint forged tokens in negative tests.
 
-Khóa được sinh khi Spring tạo test context. Điều này có nghĩa token có thể khác nhau giữa các lần chạy, nhưng test vẫn xác định được kết quả vì luôn ký và xác minh bằng cùng một fixture. Không nên viết assertion so sánh toàn bộ chuỗi JWT với một giá trị cố định; hãy kiểm tra status, claims hoặc kết quả decode.
+The keys are generated when Spring creates the test context. This means token strings may differ across test runs, yet tests remain deterministic because signing and verification always use the same fixture. Do not assert that the entire JWT string equals a hardcoded value; assert on status codes, claims, or decoded output instead.
 
-## 3. Tạo JwtEncoder chỉ dùng private key test
+## 3. Creating a JwtEncoder Using Only the Test Private Key
 
-**NimbusJwtEncoder** cần một **JWKSource**. Với fixture ở trên, tạo hai encoder riêng: encoder đáng tin cậy dùng private key của **trusted**; encoder còn lại dùng private key của **untrusted**.
+**NimbusJwtEncoder** requires a **JWKSource**. With the fixture above, create two separate encoders: the trusted encoder uses the **trusted** private key; the other encoder uses the **untrusted** private key.
 
 ~~~java
 private static JwtEncoder encoderFor(RSAKey signingKey) {
@@ -92,9 +92,9 @@ JwtEncoder untrustedTestJwtEncoder(KeyMaterial keys) {
 }
 ~~~
 
-Các phương thức **@Bean** này được đặt bên trong **IndependentJwtTestConfiguration**. **JWKSet** chứa khóa phục vụ ký, bao gồm private key trong test process. Chỉ inject encoder vào test cần phát hành token; không đưa private key hoặc encoder ký test vào cấu hình ứng dụng chạy production.
+These **@Bean** methods are declared inside **IndependentJwtTestConfiguration**. The **JWKSet** holds the signing keys, including the private key within the test process. Only inject the encoders into tests that issue tokens; never include test private keys or test signing encoders in production application configuration.
 
-Khi tạo **JwsHeader**, thuật toán phải khớp với thuật toán của khóa:
+When building the **JwsHeader**, the algorithm must match the key's algorithm:
 
 ~~~java
 private static String issueToken(
@@ -123,15 +123,15 @@ private static String issueToken(
 }
 ~~~
 
-Tham số **keyId** giúp header token chỉ ra định danh khóa đã ký nó. Ví dụ, token được tạo bằng **trustedTestJwtEncoder** dùng **trusted-test-key**; token từ encoder còn lại dùng **untrusted-test-key**.
+The **keyId** parameter lets the token header indicate the identifier of the key that signed it. For example, tokens created with **trustedTestJwtEncoder** use **trusted-test-key**; tokens from the other encoder use **untrusted-test-key**.
 
-Đặt hàm **issueToken** trong test class hoặc một lớp helper của test. Các test ở phần sau gọi lại hàm này để tạo token từ encoder tương ứng.
+Place the **issueToken** helper in the test class or a test helper class. The tests in later sections call this helper to generate tokens from the respective encoder.
 
-**kid** không phải bí mật và cũng không tự làm cho token đáng tin. Nó là định danh để hệ thống chọn khóa ứng viên trong một tập khóa đã cấu hình. Chữ ký vẫn phải xác minh thành công bằng khóa công khai thuộc tập khóa được tin cậy.
+**kid** is not a secret, nor does it by itself make a token trustworthy. It is an identifier that helps the system select a candidate key from a configured key set. The signature must still verify successfully against a public key belonging to the trusted key set.
 
-## 4. Cấu hình JwtDecoder chỉ tin public key tương ứng
+## 4. Configuring JwtDecoder to Trust Only the Matching Public Key
 
-Decoder của test nhận public key từ **trusted**. Không truyền private key vào decoder. Ngoài chữ ký, validator cần kiểm tra issuer, thời hạn và audience để test phản ánh điều kiện chấp nhận token của Resource Server.
+The test decoder receives the public key from **trusted**. Do not pass the private key into the decoder. Beyond the signature, validators must check issuer, expiration, and audience so the test reflects the Resource Server's acceptance criteria.
 
 ~~~java
 @Bean
@@ -150,7 +150,7 @@ JwtDecoder testJwtDecoder(KeyMaterial keys) {
             : OAuth2TokenValidatorResult.failure(
                 new OAuth2Error(
                     "invalid_token",
-                    "Token không dành cho inventory-api",
+                    "Token is not intended for inventory-api",
                     null));
 
     decoder.setJwtValidator(
@@ -160,15 +160,15 @@ JwtDecoder testJwtDecoder(KeyMaterial keys) {
 }
 ~~~
 
-**NimbusJwtDecoder.withPublicKey(...)** thiết lập khóa xác minh chữ ký. **JwtValidators.createDefaultWithIssuer(...)** kiểm tra issuer và các điều kiện thời gian mặc định như **exp** và **nbf**. Validator audience đảm bảo token được phát hành cho đúng API.
+**NimbusJwtDecoder.withPublicKey(...)** configures the signature verification key. **JwtValidators.createDefaultWithIssuer(...)** validates the issuer and default timing checks such as **exp** and **nbf**. The audience validator ensures the token was issued for the intended API.
 
-**@Primary** giúp Resource Server chọn decoder test khi context có nhiều bean cùng kiểu. Nếu ứng dụng đã khai báo decoder riêng hoặc có nhiều cấu hình bảo mật, hãy bảo đảm filter chain đang kiểm thử thực sự nhận bean test này. Có thể dùng **@Import(IndependentJwtTestConfiguration.class)** trong test context và kiểm tra cấu hình bean theo cách ứng dụng đang xây dựng Resource Server.
+**@Primary** helps the Resource Server choose the test decoder when the context contains multiple beans of the same type. If the application already declares its own decoder or has multiple security configurations, make sure the filter chain under test actually receives this test bean. You can use **@Import(IndependentJwtTestConfiguration.class)** in the test context and check bean wiring according to how the application builds its Resource Server.
 
-Không dùng **@Primary** như một biện pháp thay thế cho việc hiểu cấu hình. Nếu ứng dụng tạo **JwtDecoder** trực tiếp trong DSL hoặc dùng một bean có qualifier riêng, cần điều chỉnh test configuration để thay đúng decoder mà chuỗi filter đang sử dụng.
+Do not use **@Primary** as a substitute for understanding your configuration. If the application constructs **JwtDecoder** inline in the DSL or uses a qualified bean, adjust the test configuration to replace the exact decoder used by the filter chain.
 
-## 5. Chứng minh token đúng khóa được chấp nhận
+## 5. Proving That Tokens Signed with the Right Key Are Accepted
 
-Test tích hợp có thể import cấu hình khóa test và gửi token qua header Bearer. Ví dụ dùng MockMvc:
+Integration tests can import the test key configuration and send tokens in the Bearer header. Example using MockMvc:
 
 ~~~java
 @SpringBootTest
@@ -214,22 +214,22 @@ class IndependentSigningKeyMvcTest {
 }
 ~~~
 
-Request gửi một compact JWT qua HTTP. Resource Server lấy token từ Bearer header, gọi decoder, xác minh chữ ký bằng public key **trusted**, kiểm tra các claim rồi mới áp dụng quy tắc authorization. Test này kiểm tra cấu hình xác thực đang gắn với filter chain của ứng dụng.
+The request sends a compact JWT over HTTP. The Resource Server extracts the token from the Bearer header, invokes the decoder, verifies the signature using the **trusted** public key, checks the claims, and only then applies authorization rules. This test exercises the authentication configuration attached to the application's filter chain.
 
-Endpoint trong ví dụ cần được cấu hình để yêu cầu scope **inventory.read**, ví dụ:
+The endpoint in the example should be configured to require the **inventory.read** scope, for instance:
 
 ~~~java
 .requestMatchers("/api/inventory/**")
     .hasAuthority("SCOPE_inventory.read")
 ~~~
 
-Claim **scope** chứa **inventory.read**; converter mặc định của Resource Server ánh xạ nó thành authority **SCOPE_inventory.read**.
+The **scope** claim contains **inventory.read**; the Resource Server's default converter maps it to the **SCOPE_inventory.read** authority.
 
-Các ví dụ dùng **MockMvc**, **JwtEncoder**, **JwtDecoder** và các lớp Nimbus. Hãy bảo đảm project có Spring Boot OAuth2 Resource Server starter để có các API JOSE/Resource Server cần thiết, cùng **spring-security-test** cho các tiện ích kiểm thử Spring Security.
+The examples use **MockMvc**, **JwtEncoder**, **JwtDecoder**, and Nimbus classes. Ensure the project includes the Spring Boot OAuth2 Resource Server starter for the required JOSE/Resource Server APIs, along with **spring-security-test** for Spring Security testing utilities.
 
-## 6. Chứng minh token từ khóa khác bị từ chối
+## 6. Proving That Tokens from Another Key Are Rejected
 
-Token tiếp theo có issuer, subject, audience, thời hạn và scope giống token hợp lệ. Khác biệt nằm ở private key đã ký token. Decoder chỉ có public key **trusted**, vì vậy chữ ký từ **untrusted** không thể được xác minh.
+The next token has the exact same issuer, subject, audience, expiration, and scope as the valid token. The difference lies in the private key that signed the token. Because the decoder only holds the **trusted** public key, a signature from **untrusted** cannot be verified.
 
 ~~~java
 @Test
@@ -242,9 +242,9 @@ void rejectsTokenSignedByUntrustedTestKey() throws Exception {
 }
 ~~~
 
-Kết quả **401 Unauthorized** cho thấy request bị từ chối ở bước xác thực token. Đây là test quan trọng để tránh một cấu hình decoder vô tình tin nhầm khóa hoặc bỏ qua việc xác minh chữ ký.
+The **401 Unauthorized** result shows that the request was rejected at the token authentication step. This is an important test to guard against a decoder configuration that accidentally trusts the wrong key or skips signature verification.
 
-Có thể bổ sung test decode trực tiếp để kiểm tra lớp decoder độc lập với HTTP:
+You can add direct decode tests to test the decoder layer independently of HTTP:
 
 ~~~java
 @Autowired
@@ -266,28 +266,28 @@ void decoderRejectsSignatureFromAnotherKey() {
 }
 ~~~
 
-Test decode trực tiếp giúp khoanh vùng lỗi ở bước xác minh token. Test MockMvc xác nhận cùng cấu hình decoder hoạt động qua HTTP filter chain. Hai cấp test trả lời hai câu hỏi khác nhau và có thể cùng tồn tại trong một test suite.
+Direct decode tests isolate failures at the token verification step. MockMvc tests confirm that the same decoder configuration works through the HTTP filter chain. These two test levels answer different questions and can coexist in the same test suite.
 
-## 7. Ma trận kiểm thử khóa và claim
+## 7. Key and Claim Test Matrix
 
-Giữ nguyên public key đáng tin cậy trong decoder, sau đó thay đổi từng yếu tố của token để biết điều kiện nào đang được kiểm tra.
+Keep the trusted public key fixed in the decoder, then vary one token attribute at a time to know precisely which condition is under test.
 
-| Token test | Chữ ký | Claim | Kết quả xác thực mong đợi |
+| Test Token | Signature | Claims | Expected Verification Result |
 |---|---|---|---|
-| Ký bằng private key **trusted** | Hợp lệ | Đúng issuer, audience, thời hạn | Thành công |
-| Ký bằng private key **untrusted** | Không xác minh được bằng public key đã tin | Các claim còn lại hợp lệ | **401** |
-| Ký bằng **trusted** | Hợp lệ | Sai issuer | **401** |
-| Ký bằng **trusted** | Hợp lệ | Sai audience | **401** |
-| Ký bằng **trusted** | Hợp lệ | Token hết hạn | **401** |
-| Ký bằng **trusted** | Hợp lệ | Thiếu scope yêu cầu | **403** |
+| Signed with **trusted** private key | Valid | Correct issuer, audience, expiration | Succeeds |
+| Signed with **untrusted** private key | Cannot be verified with trusted public key | Remaining claims valid | **401** |
+| Signed with **trusted** | Valid | Wrong issuer | **401** |
+| Signed with **trusted** | Valid | Wrong audience | **401** |
+| Signed with **trusted** | Valid | Expired token | **401** |
+| Signed with **trusted** | Valid | Missing required scope | **403** |
 
-Bảng này tách xác thực khỏi phân quyền. Sai chữ ký hoặc claim xác thực làm decoder từ chối token và Resource Server thường trả **401**. Token hợp lệ nhưng không có authority phù hợp sẽ qua bước xác thực rồi bị từ chối ở bước authorization với **403**.
+This table separates authentication from authorization. An invalid signature or authentication claim causes the decoder to reject the token, and the Resource Server typically returns **401**. A valid token lacking the appropriate authority passes authentication and is then denied at the authorization step with **403**.
 
-Khi test sai issuer hoặc audience, vẫn dùng encoder của khóa **trusted**; chỉ thay claim cần kiểm tra. Như vậy test không vô tình thất bại vì chữ ký sai trước khi tới validator tương ứng.
+When testing wrong issuer or audience values, continue using the **trusted** key's encoder and change only the claim under test. That way, the test does not accidentally fail on an invalid signature before reaching the relevant validator.
 
-## 8. Dùng cùng fixture với WebTestClient
+## 8. Reusing the Same Fixture with WebTestClient
 
-Cặp khóa test không phụ thuộc Servlet API. Với WebFlux, có thể cấu hình **NimbusReactiveJwtDecoder** bằng public key **trusted**, dùng cùng **JwtEncoder** để phát hành token, rồi gửi qua **setBearerAuth**.
+Test key pairs do not depend on the Servlet API. For WebFlux, you can configure **NimbusReactiveJwtDecoder** with the **trusted** public key, use the same **JwtEncoder** to issue tokens, and send them via **setBearerAuth**.
 
 ~~~java
 @Bean
@@ -313,7 +313,7 @@ ReactiveJwtDecoder testReactiveJwtDecoder(KeyMaterial keys) {
 }
 ~~~
 
-Test gửi token:
+Test sending the token:
 
 ~~~java
 webTestClient.get()
@@ -323,44 +323,43 @@ webTestClient.get()
     .expectStatus().isOk();
 ~~~
 
-Để test trường hợp khóa không được tin cậy, thay token bằng kết quả từ **untrustedToken()** và kỳ vọng **401**. Cần import cùng **KeyMaterial** và các encoder test vào WebFlux test context; chỉ khác decoder được Resource Server reactive sử dụng.
+To test the untrusted-key case, replace the token with the result of **untrustedToken()** and expect **401**. Import the same **KeyMaterial** and test encoders into the WebFlux test context; only the decoder used by the reactive Resource Server differs.
 
-## 9. Khi nào nên dùng khóa sinh động, khi nào dùng fixture cố định?
+## 9. When to Generate Keys Dynamically vs. Using Fixed Fixtures?
 
-Sinh khóa bằng **RSAKeyGenerator** trong test context là lựa chọn phù hợp khi test chỉ cần kiểm tra hành vi ký và xác minh. Test không cần giữ một chuỗi JWT giống nhau giữa các lần chạy; private key cũng không phải lưu trong repository.
+Generating keys with **RSAKeyGenerator** in the test context is appropriate when tests only need to verify signing and verification behavior. Tests do not need an identical JWT string across runs, and no private key has to be committed to the repository.
 
-Một số hệ thống cần test tương thích giữa nhiều tiến trình hoặc cần kiểm tra luân chuyển khóa theo **kid**. Khi đó có thể lưu một cặp PEM dành riêng cho test trong **src/test/resources**, với các nguyên tắc:
+Some systems need cross-process interoperability tests or need to test key rotation by **kid**. In those cases, you can store a test-dedicated PEM pair in **src/test/resources**, following these rules:
 
-- Private key chỉ được dùng trong test, có thể công khai cùng mã nguồn test nếu không được dùng ở môi trường thật.
-- Public key tương ứng được nạp vào decoder hoặc JWKS test server.
-- Không chép private key production, khóa staging hoặc secret của IdP vào test resources.
-- Có thể có thêm cặp khóa thứ hai để kiểm tra token ký bằng khóa không được tin cậy.
-- Nếu test kiểm tra JWKS rotation, cần kiểm tra cả việc chọn khóa theo **kid** và việc xác minh chữ ký bằng public key tương ứng.
+- The private key is used only in tests and can live alongside test source code as long as it is never used in real environments.
+- The matching public key is loaded into the decoder or a test JWKS server.
+- Never copy production private keys, staging keys, or IdP secrets into test resources.
+- You can include a second key pair to test tokens signed by an untrusted key.
+- If tests verify JWKS rotation, test both key selection by **kid** and signature verification using the corresponding public key.
 
-Khóa cố định làm cho fixture có thể chia sẻ giữa nhiều tiến trình, nhưng cần quản lý cẩn thận để không bị nhầm với khóa vận hành. Khóa sinh động đơn giản hơn và thường đủ cho test trong một Spring context.
+Fixed keys allow fixtures to be shared across multiple processes, but they require careful management so they are never mistaken for operational keys. Dynamically generated keys are simpler and usually sufficient for tests within a single Spring context.
 
-## 10. Lỗi thường gặp
+## 10. Common Pitfalls
 
-**Encoder và decoder dùng hai cặp khóa khác nhau:** token được ký thành công nhưng decoder không thể xác minh chữ ký. Kiểm tra fixture có cấp đúng **trusted** cho encoder và decoder hay không.
+**Encoder and decoder use two different key pairs:** the token is signed successfully, but the decoder cannot verify the signature. Check whether the fixture supplies **trusted** to both the encoder and decoder.
 
-**Decoder vô tình nhận private key:** decoder chỉ cần public key. Dùng **toRSAPublicKey()** khi cấu hình decoder để ranh giới giữa ký và xác minh rõ ràng.
+**Decoder accidentally receives the private key:** the decoder only needs the public key. Use **toRSAPublicKey()** when configuring the decoder to keep the boundary between signing and verification explicit.
 
-**Test token sai khóa vẫn trả 200:** kiểm tra request có đi qua filter chain thật không; bảo đảm không gắn **jwt()**, **@WithMockUser** hoặc Authentication dựng sẵn. Kiểm tra decoder mà Resource Server thực sự sử dụng.
+**Wrong-key token test still returns 200:** check whether the request goes through the real filter chain; ensure **jwt()**, **@WithMockUser**, or a pre-built Authentication is not attached. Inspect which decoder the Resource Server actually uses.
 
-**Hai encoder dùng chung một key:** khi đó test không còn chứng minh được việc từ chối khóa khác. Sinh hai cặp RSA độc lập và đặt **kid** riêng để dễ đọc log.
+**Both encoders share the same key:** the test can no longer prove rejection of a different key. Generate two independent RSA key pairs and assign distinct **kid** values for readable logs.
 
-**Token bị 401 dù ký đúng:** kiểm tra **iss**, **aud**, **exp**, **nbf**, thuật toán trong header và validator đang được gắn vào decoder. Đảm bảo thời gian test không làm token hết hạn trước khi request được gửi.
+**Token gets 401 despite correct signature:** check **iss**, **aud**, **exp**, **nbf**, the header algorithm, and the validators attached to the decoder. Make sure test timing does not expire the token before the request is sent.
 
-**Nhầm kid với xác thực:** **kid** chỉ giúp tìm khóa ứng viên. Token chỉ hợp lệ khi chữ ký được xác minh bằng public key nằm trong tập khóa mà Resource Server tin cậy.
+**Confusing kid with authentication:** **kid** only helps locate a candidate key. A token is valid only when its signature verifies against a public key present in the key set trusted by the Resource Server.
 
-## 11. Tự kiểm tra
+## 11. Self-Check
 
-1. Vì sao private key dùng để ký token test phải độc lập với private key của production?
-2. Decoder cần public key hay private key để xác minh chữ ký RSA?
-3. Vì sao token có claim hoàn toàn giống nhau nhưng được ký bởi khóa **untrusted** vẫn phải bị từ chối?
-4. **kid** có đủ để chứng minh token đáng tin hay không? Giải thích.
-5. Khi nào nên sinh khóa động trong test context và khi nào cần fixture PEM cố định?
-6. Nếu test trả **403**, điều đó khác gì với trường hợp decoder từ chối chữ ký và trả **401**?
+1. Why must the private key used to sign test tokens be independent of the production private key?
+2. Does a decoder need the public key or the private key to verify an RSA signature?
+3. Why must a token with identical claims signed by the **untrusted** key still be rejected?
+4. Is **kid** alone enough to prove a token is trustworthy? Explain.
+5. When should you generate keys dynamically in the test context, and when do you need fixed PEM fixtures?
+6. If a test returns **403**, how does that differ from when the decoder rejects the signature and returns **401**?
 
-Khi test tạo được token bằng private key riêng, xác minh bằng public key tương ứng và từ chối token từ một cặp khóa khác, người học đã kiểm tra được ranh giới tin cậy của chữ ký JWT trong môi trường Spring Security Testing.
-
+When your tests can mint tokens with a dedicated private key, verify them with the corresponding public key, and reject tokens from a different key pair, you have verified the trust boundary of JWT signatures in Spring Security Testing.

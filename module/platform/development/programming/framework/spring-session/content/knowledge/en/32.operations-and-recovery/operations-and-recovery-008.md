@@ -1,140 +1,140 @@
-# Khôi phục từ bản sao lưu và nguy cơ phục hồi cả phiên đã thu hồi
+# Restoring from Backups and the Risk of Resurrecting Revoked Sessions
 
-Khôi phục Redis hoặc database từ bản sao lưu có thể đưa dữ liệu session quay lại trạng thái của một thời điểm trong quá khứ. Điều này giúp phục hồi phiên bị mất do lỗi vận hành hoặc hỏng dữ liệu, nhưng cũng tạo ra một rủi ro bảo mật: những session đã logout, invalidate, bị thu hồi sau thời điểm backup có thể xuất hiện trở lại trong bản dữ liệu được phục hồi.
+Restoring Redis or a database from a backup can roll session data back to a past point in time. While this recovers sessions lost to operational mistakes or data corruption, it introduces a security risk: sessions that were logged out, invalidated, or revoked after the backup timestamp may reappear in the restored dataset.
 
-Spring Session lưu trạng thái phiên trong repository như Redis hoặc JDBC. Backup của repository chỉ phản ánh dữ liệu đã lưu tại thời điểm chụp. Nó không tự biết một người dùng đã đăng xuất sau đó, quản trị viên đã thu hồi một phiên bị lộ, hay hệ thống đã đổi session ID sau xác thực. Vì vậy, phục hồi session store phải đi cùng một nguồn ghi nhận việc thu hồi có độ bền và thời điểm mới hơn bản backup.
+Spring Session stores session state in a repository such as Redis or JDBC. A repository backup reflects only the data persisted at capture time. It does not inherently know whether a user logged out afterward, an administrator revoked a compromised session, or the system rotated a session ID after authentication. Consequently, restoring a session store must be paired with a durable revocation source newer than the backup.
 
-## Mục tiêu
+## Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Phân biệt backup dữ liệu session với nguồn sự thật về trạng thái thu hồi.
-- Hiểu RPO, RTO và điểm nhất quán của bản sao lưu Redis/JDBC.
-- Khôi phục vào môi trường cô lập và kiểm tra trước khi cutover.
-- Nhận diện nguy cơ session logout/invalidate bị hồi sinh sau restore.
-- Thiết kế revocation ledger hoặc authentication epoch độc lập với session backup.
-- Xử lý TTL, index, schema, serializer và session event sau khôi phục.
-- Xây dựng runbook, kiểm thử và tiêu chí rollback cho phục hồi an toàn.
+- Distinguish session data backups from the authoritative source of revocation state.
+- Understand RPO, RTO, and consistency points of Redis/JDBC backups.
+- Restore into an isolated environment and verify before cutover.
+- Recognize the risk of logged-out/invalidated sessions resurrecting after restore.
+- Design a revocation ledger or authentication epoch independent of session backups.
+- Handle TTLs, indexes, schemas, serializers, and session events post-recovery.
+- Build runbooks, tests, and rollback criteria for safe recovery.
 
-## 1. Vì sao restore có thể làm sống lại session đã thu hồi?
+## 1. Why Can Restoring Resurrect Revoked Sessions?
 
-Giả sử:
+Suppose:
 
-1. 09:00 người dùng đăng nhập, session ID là S1 và dữ liệu được lưu trong Redis/JDBC.
-2. 09:10 hệ thống tạo backup.
-3. 09:20 người dùng logout; ứng dụng invalidate S1 và xóa bản ghi.
-4. 09:25 quản trị viên thu hồi một phiên khác do nghi ngờ credential bị lộ.
-5. 10:00 đội vận hành restore session store từ backup lúc 09:10.
+1. At 09:00 a user logs in; session ID is S1 and data is stored in Redis/JDBC.
+2. At 09:10 the system takes a backup.
+3. At 09:20 the user logs out; the application invalidates S1 and deletes the record.
+4. At 09:25 an administrator revokes another session due to suspected credential compromise.
+5. At 10:00 operations restores the session store from the 09:10 backup.
 
-Bản backup chứa S1 vì tại 09:10 phiên vẫn còn hiệu lực. Khi restore, bản ghi S1 xuất hiện trở lại. Nếu server chỉ kiểm tra xem session ID có tồn tại trong repository hay không, cookie cũ có thể được chấp nhận lại.
+The backup contains S1 because at 09:10 that session was still valid. Upon restore, record S1 reappears. If the server checks only whether the session ID exists in the repository, the old cookie may be accepted again.
 
 ~~~mermaid
 sequenceDiagram
-    participant U as Người dùng
-    participant A as Ứng dụng
+    participant U as User
+    participant A as Application
     participant S as Session store
     participant B as Backup
-    U->>A: Đăng nhập, tạo S1
-    A->>S: Lưu S1
-    S->>B: Snapshot lúc 09:10 có S1
-    U->>A: Logout lúc 09:20
-    A->>S: Invalidate và xóa S1
-    Note over S: S1 không còn trong store hiện tại
-    B->>S: Restore snapshot cũ lúc 10:00
-    Note over S: S1 xuất hiện lại nếu không đối chiếu revocation
+    U->>A: Log in, create S1
+    A->>S: Save S1
+    S->>B: Snapshot at 09:10 includes S1
+    U->>A: Log out at 09:20
+    A->>S: Invalidate and delete S1
+    Note over S: S1 is gone from current store
+    B->>S: Restore old snapshot at 10:00
+    Note over S: S1 reappears unless reconciled against revocation
     U->>A: Replay cookie S1
-    A->>S: Tìm session S1
-    S-->>A: Có bản ghi cũ
+    A->>S: Look up session S1
+    S-->>A: Old record found
 ~~~
 
-Vấn đề không phải backup bị hỏng. Backup đã làm đúng nhiệm vụ khôi phục trạng thái tại thời điểm chụp. Vấn đề là trạng thái thu hồi phát sinh sau thời điểm đó chưa được áp dụng lại.
+The issue is not a corrupted backup. The backup performed its job of restoring state at capture time. The problem is that revocation state generated after that point has not been reapplied.
 
-Logout, invalidate và session ID rotation thường được thực hiện bằng cách cập nhật hoặc xóa dữ liệu trong session repository. Khi phục hồi một snapshot cũ, các thao tác xóa hoặc đổi ID xảy ra sau snapshot có thể bị đảo ngược. Vì thế, session store không nên là nguồn duy nhất lưu dấu vết bảo mật về việc một session đã bị thu hồi.
+Logout, invalidation, and session ID rotation typically work by updating or deleting data in the session repository. Restoring an older snapshot can undo deletions or ID rotations that happened after the snapshot. Therefore, the session store must never be the sole record of whether a session was revoked.
 
-## 2. Phân biệt backup, session store và nguồn thu hồi
+## 2. Distinguishing Backups, Session Stores, and Revocation Sources
 
-Ba loại dữ liệu có mục đích khác nhau:
+Three kinds of data serve distinct purposes:
 
-| Thành phần | Mục đích | Khi restore |
+| Component | Purpose | On restore |
 |---|---|---|
-| Session store | Trạng thái phiên đang hoạt động: principal, thuộc tính, thời gian hết hạn | Có thể quay về snapshot cũ |
-| Backup/session snapshot | Bản sao dữ liệu tại một thời điểm để phục hồi lỗi | Có thể chứa session đã logout sau thời điểm chụp |
-| Revocation ledger hoặc authentication epoch | Ghi nhận session/user đã bị thu hồi hoặc phải xác thực lại | Phải giữ được các thay đổi mới hơn backup session |
+| Session store | Active session state: principal, attributes, expiration time | May revert to an older snapshot |
+| Backup/session snapshot | Point-in-time data copy for failure recovery | May contain sessions logged out after capture |
+| Revocation ledger or authentication epoch | Records revoked sessions/users or forced re-authentication | Must preserve changes newer than the session backup |
 
-Session repository trả lời câu hỏi “có dữ liệu phiên với ID này không?”. Nguồn thu hồi trả lời câu hỏi “dù dữ liệu có tồn tại, phiên này còn được phép dùng không?”. Hai câu hỏi phải được kiểm tra riêng.
+The session repository answers "does session data exist for this ID?". The revocation source answers "even if data exists, is this session still permitted?". Both questions must be checked separately.
 
-Spring Session cung cấp cơ chế lưu trữ và vòng đời session, nhưng không tự cung cấp một revocation ledger độc lập cho mọi kiểu khôi phục backup. Ứng dụng cần thiết kế lớp xác minh quyền còn hiệu lực theo yêu cầu bảo mật.
+Spring Session provides session storage and lifecycle management, but it does not automatically supply an independent revocation ledger for every backup restoration scenario. Applications must design a validity verification layer matching their security requirements.
 
-## 3. Xác định RPO và RTO cho session
+## 3. Defining RPO and RTO for Sessions
 
-Trước khi chọn chiến lược backup, hãy xác định:
+Before choosing a backup strategy, determine:
 
-- **RPO (Recovery Point Objective):** lượng dữ liệu tối đa có thể mất tính theo thời gian. Ví dụ RPO 5 phút nghĩa là mục tiêu phục hồi dữ liệu không cũ hơn khoảng 5 phút.
-- **RTO (Recovery Time Objective):** thời gian tối đa mục tiêu để dịch vụ hoạt động lại sau sự cố.
-- **Session tolerance:** sản phẩm có chấp nhận người dùng đăng nhập lại sau phục hồi không?
-- **Revocation guarantee:** logout, thu hồi do nghi ngờ bị lộ và khóa tài khoản phải có hiệu lực ngay cả khi session store được restore về quá khứ không?
+- **RPO (Recovery Point Objective):** maximum tolerable data loss measured in time. For example, a 5-minute RPO targets recovering data no older than roughly 5 minutes.
+- **RTO (Recovery Time Objective):** target maximum duration to restore service after an incident.
+- **Session tolerance:** does the product tolerate users logging back in after recovery?
+- **Revocation guarantee:** must logouts, compromise revocations, and account locks remain enforced even if the session store rolls back in time?
 
-Session thường là trạng thái tạm thời. Với nhiều ứng dụng, chấp nhận buộc người dùng đăng nhập lại an toàn hơn việc phục hồi mọi phiên cũ. Nếu trải nghiệm yêu cầu giữ session, phải có cơ chế loại bỏ những phiên đã bị thu hồi kể từ checkpoint backup.
+Sessions are typically ephemeral state. For many applications, forcing users to re-authenticate is safer than restoring old sessions. If UX requires preserving sessions, you must have a mechanism to purge sessions revoked since the backup checkpoint.
 
-Không đồng nhất RPO của session store với RPO của dữ liệu nghiệp vụ. Có thể chấp nhận mất vài phút trạng thái giỏ hàng tạm, nhưng không thể chấp nhận hồi sinh phiên của tài khoản đã bị khóa.
+Do not equate the session store's RPO with business data's RPO. Losing a few minutes of temporary cart state may be acceptable, whereas resurrecting a locked account's session is never acceptable.
 
-## 4. Sao lưu Redis chứa Spring Session
+## 4. Backing Up Redis Containing Spring Session
 
-Spring Session Redis thường lưu session dưới dạng key/value hoặc cấu trúc Redis theo implementation và phiên bản. Redis có thể dùng:
+Spring Session Redis typically stores sessions as keys/values or Redis structures depending on implementation and version. Redis may use:
 
-- **RDB snapshot:** tạo snapshot dữ liệu tại một thời điểm. Snapshot có thể được sao chép ra nơi lưu trữ backup.
-- **AOF (Append Only File):** ghi lại các thao tác ghi để tái dựng trạng thái. Chính sách fsync ảnh hưởng mức dữ liệu có thể mất khi sự cố.
-- **Replication/managed backup:** dịch vụ Redis có thể cung cấp replica, snapshot hoặc point-in-time recovery với đặc tính riêng.
+- **RDB snapshots:** point-in-time data snapshots that can be copied to backup storage.
+- **AOF (Append Only File):** logs write operations to rebuild state; fsync policy governs potential loss on crash.
+- **Replication/managed backups:** Redis services may offer replicas, snapshots, or point-in-time recovery with specific characteristics.
 
-Replica không thay thế backup. Lỗi xóa nhầm, ghi đè hoặc hỏng logic có thể được replicate sang replica. Cần có bản sao lưu tách biệt, kiểm soát quyền truy cập và kiểm thử restore.
+Replicas do not replace backups. Accidental deletes, overwrites, or logic bugs replicate straight to replicas. Separate backups, access controls, and restore testing are required.
 
-### 4.1. Backup cần nhất quán với cấu trúc session
+### 4.1. Backups Must Be Consistent with Session Structure
 
-Không chỉ quan tâm key session chính. Spring Session Redis có thể duy trì index, metadata, key phục vụ expiry và các cấu trúc liên quan, tùy repository. Nếu backup hoặc export chỉ lấy một phần namespace, sau restore có thể xuất hiện:
+Do not focus solely on primary session keys. Spring Session Redis may maintain indexes, metadata, expiration keys, and related structures depending on the repository. If a backup or export captures only part of a namespace, post-restore state may exhibit:
 
-- Session record còn nhưng index theo principal thiếu.
-- Index còn nhưng session record đã mất.
-- Metadata hết hạn không đồng bộ.
-- Key namespace của phiên bản mới và cũ trộn lẫn.
+- Session records present without principal indexes.
+- Indexes present after session records disappeared.
+- Out-of-sync expiration metadata.
+- Mixed namespace keys from older and newer versions.
 
-Ưu tiên cơ chế backup nhất quán ở cấp Redis deployment hoặc dịch vụ managed. Nếu phải export một phần keyspace, cần hiểu cấu trúc của đúng phiên bản và có bước reconcile bằng repository/API, không tự giả định một key là toàn bộ session.
+Prefer consistent backups at the Redis deployment or managed-service level. If exporting a partial keyspace is unavoidable, understand the exact version's structure and reconcile via repository/APIs rather than assuming one key represents the entire session.
 
-### 4.2. Kiểm tra TTL sau restore
+### 4.2. Checking TTL After Restore
 
-Redis lưu thời điểm hết hạn gắn với key. Snapshot RDB lưu thời gian hết hạn theo mốc thời gian tuyệt đối; key đã hết hạn tại thời điểm nạp thường không được khôi phục như một key còn sống. Tuy nhiên, cách backup/restore của dịch vụ managed, AOF, import tool và cấu trúc nhiều key có thể khác nhau.
+Redis stores expiration times alongside keys. RDB snapshots record expiration as absolute timestamps; keys already expired at load time are generally not restored as live keys. However, managed-service backups/restores, AOF, import tools, and multi-key structures can behave differently.
 
-Không chỉ dựa vào TTL của một key. Hãy kiểm tra:
+Do not rely solely on one key's TTL. Check:
 
-- Session record có tồn tại không?
-- TTL còn lại có phù hợp với inactivity timeout không?
-- Các key metadata/index liên quan có TTL tương ứng không?
-- Clock của máy chủ và môi trường restore có đồng bộ không?
-- Cleanup/expiration job có chạy lại bình thường không?
+- Does the session record exist?
+- Does remaining TTL align with inactivity timeout?
+- Do related metadata/index keys carry corresponding TTLs?
+- Are server and restore-environment clocks synchronized?
+- Do cleanup/expiration jobs resume running properly?
 
-Không tăng TTL để giữ lại mọi session sau restore. Điều đó có thể kéo dài hiệu lực của những phiên đáng lẽ đã hết hạn hoặc bị thu hồi.
+Never extend TTLs to keep sessions alive after a restore. Doing so can prolong sessions that should already have expired or been revoked.
 
-## 5. Sao lưu Spring Session JDBC
+## 5. Backing Up Spring Session JDBC
 
-Spring Session JDBC tiêu chuẩn lưu dữ liệu phiên trong bảng session và bảng thuộc tính session, thường là `SPRING_SESSION` và `SPRING_SESSION_ATTRIBUTES`. Tên bảng và schema có thể được tùy chỉnh.
+Standard Spring Session JDBC stores session data in a session table and session attributes table, typically `SPRING_SESSION` and `SPRING_SESSION_ATTRIBUTES`. Table names and schemas can be customized.
 
-Backup JDBC nên bảo đảm hai nhóm dữ liệu được chụp nhất quán. Nếu snapshot chỉ chứa bảng session nhưng thiếu bảng attributes, session có thể tồn tại mà không có dữ liệu cần thiết. Nếu attributes được phục hồi nhưng session row không còn, dữ liệu thuộc tính trở thành bản ghi mồ côi tùy schema và chính sách cleanup.
+JDBC backups must capture both datasets consistently. If a snapshot contains the session table without the attributes table, sessions exist without required data. If attributes are restored without matching session rows, attribute rows become orphaned depending on schema and cleanup policy.
 
-Các phương án phổ biến:
+Common options:
 
-- Snapshot nhất quán của database volume/managed database.
-- Backup logic với transaction snapshot phù hợp.
-- Point-in-time recovery từ full backup và transaction log/WAL/binlog theo hệ quản trị.
+- Consistent snapshots of the database volume/managed database.
+- Logical backups using an appropriate transactional snapshot.
+- Point-in-time recovery from full backups plus transaction logs/WAL/binlogs per database engine.
 
-Khi phục hồi, kiểm tra:
+When restoring, verify:
 
-- Đúng database, catalog và schema.
-- Cả bảng session và attributes.
-- Index, constraint, sequence và quyền của application user.
-- Cột expiry và các bản ghi đã quá hạn.
-- Script schema/migration tương ứng phiên bản Spring Session.
-- Các thay đổi schema trong thời gian giữa backup và sự cố.
+- Exact database, catalog, and schema.
+- Both session and attributes tables.
+- Indexes, constraints, sequences, and application user privileges.
+- Expiry columns and already-expired rows.
+- Schema/migration scripts matching the Spring Session version.
+- Schema changes deployed between backup capture and the incident.
 
-Ví dụ truy vấn chỉ đọc để kiểm tra session:
+Read-only verification query for a session:
 
 ~~~sql
 SELECT PRIMARY_ID, SESSION_ID, CREATION_TIME, LAST_ACCESS_TIME,
@@ -143,7 +143,7 @@ FROM SPRING_SESSION
 WHERE SESSION_ID = :sessionId;
 ~~~
 
-Kiểm tra số lượng thuộc tính mà không đọc giá trị nhạy cảm:
+Check attribute counts without reading sensitive values:
 
 ~~~sql
 SELECT SESSION_PRIMARY_ID, COUNT(*) AS ATTRIBUTE_COUNT
@@ -151,314 +151,314 @@ FROM SPRING_SESSION_ATTRIBUTES
 GROUP BY SESSION_PRIMARY_ID;
 ~~~
 
-Tên cột phải được xác minh theo schema đúng phiên bản và database. Dùng bind parameter cho ID test. Không xuất giá trị thuộc tính session vào báo cáo backup hoặc log.
+Column names must be verified against the version- and database-specific schema. Use bind parameters for test IDs. Never export session attribute values into backup reports or logs.
 
-## 6. Vì sao logout/invalidate không đủ để chống hồi sinh sau restore?
+## 6. Why Aren't Logout/Invalidate Sufficient Against Post-Restore Resurrection?
 
-Trong hoạt động bình thường:
+During normal operation:
 
-1. Ứng dụng nhận cookie session ID.
-2. Spring Session tải session từ repository.
-3. Logout gọi invalidate hoặc cơ chế xóa phiên.
-4. Repository xóa hoặc đánh dấu phiên không còn hiệu lực.
-5. Resolver phát cookie hết hạn để browser ngừng gửi ID.
+1. Application receives session ID cookie.
+2. Spring Session loads session from repository.
+3. Logout invokes `invalidate` or session deletion.
+4. Repository deletes or invalidates the session.
+5. Resolver issues an expired cookie so the browser stops sending the ID.
 
-Cookie hết hạn chỉ tác động tới browser tuân thủ response. Một client có thể giữ bản sao cookie cũ. Repository xóa session làm ID không còn tìm thấy trong trạng thái hiện tại, nhưng backup cũ có thể đưa record trở lại.
+Expiring a cookie affects only browsers obeying the response. A client can retain a copy of the old cookie. Repository deletion removes the ID from live state, yet an older backup brings the record back.
 
-Do đó, sau restore cần một kiểm tra thu hồi độc lập. Nếu ứng dụng chỉ xác thực bằng sự tồn tại của session record, bản ghi cũ được phục hồi có thể trở thành credential hợp lệ một lần nữa.
+Therefore, post-restore checks require an independent revocation source. If the application authenticates solely by checking session record presence, restored legacy records become valid credentials once again.
 
-Đặc biệt chú ý:
+Pay special attention to:
 
-- Logout từng thiết bị.
-- Logout tất cả thiết bị.
-- Thu hồi session do phát hiện credential bị lộ.
-- Khóa hoặc vô hiệu hóa tài khoản.
-- Đổi mật khẩu hoặc thay đổi yếu tố xác thực.
-- Session ID rotation sau login hoặc nâng quyền.
+- Single-device logout.
+- All-device logout.
+- Session revocation due to suspected compromise.
+- Account locking or disabling.
+- Password changes or authentication factor changes.
+- Session ID rotation after login or privilege elevation.
 
-Những sự kiện này phải tiếp tục có hiệu lực sau khi session store quay về snapshot cũ.
+These events must remain enforced even after the session store rolls back to an earlier snapshot.
 
-## 7. Thiết kế revocation ledger độc lập
+## 7. Designing an Independent Revocation Ledger
 
-Revocation ledger là nguồn dữ liệu bền vững ghi nhận phiên hoặc người dùng đã bị thu hồi. Nó phải tồn tại độc lập với bản backup session store đang được phục hồi, hoặc phải có log/audit có thể replay để tái áp dụng mọi lần thu hồi sau checkpoint.
+A revocation ledger is a durable data source recording revoked sessions or users. It must persist independently of the session store backup being restored, or rely on durable audit logs replayable to reapply every revocation since the checkpoint.
 
-Một bản ghi thu hồi session có thể chứa:
+A session revocation record might contain:
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 |---|---|
-| Session fingerprint | Hash/HMAC của session ID, không lưu session ID dạng rõ |
-| Revoked at | Thời điểm thu hồi |
-| Reason | Logout, suspected compromise, admin revoke hoặc rotation |
-| Actor/source | Người dùng, quản trị viên hay quy trình bảo mật |
-| Correlation ID | Dấu vết request/audit liên quan |
-| Expire after | Thời điểm có thể dọn tombstone an toàn |
+| Session fingerprint | Hash/HMAC of session ID; never store plaintext session ID |
+| Revoked at | Timestamp of revocation |
+| Reason | Logout, suspected compromise, admin revoke, or rotation |
+| Actor/source | User, administrator, or security workflow |
+| Correlation ID | Related request/audit trace |
+| Expire after | Timestamp when the tombstone can safely be purged |
 
-Không lưu raw session ID trong audit log. Nếu dùng HMAC, khóa HMAC phải được bảo vệ riêng và không nằm trong cùng bản backup session store.
+Never store raw session IDs in audit logs. When using HMAC, protect the HMAC key separately and never bundle it inside the session store backup.
 
-### 7.1. Ledger phải sống lâu hơn cửa sổ phục hồi
+### 7.1. The Ledger Must Outlive the Restore Window
 
-Nếu backup có thể được restore từ bất kỳ thời điểm nào trong 30 ngày, tombstone thu hồi cần được giữ đủ lâu để ngăn session cũ trong mọi backup còn được phép phục hồi. Một quy tắc thực tế là retention của revocation record phải bao phủ:
+If backups can be restored from any point within 30 days, revocation tombstones must be retained long enough to block stale sessions from every restorable backup. A practical rule is that revocation record retention must cover:
 
 `max session lifetime + maximum backup restore horizon + operational safety margin`
 
-Thời gian chính xác phụ thuộc chính sách backup, session timeout và khả năng replay. Không xóa tombstone ngay khi session đã hết TTL ở store hiện tại nếu vẫn còn backup cũ có thể được restore.
+Exact retention depends on backup policy, session timeout, and replay capabilities. Do not delete tombstones immediately once sessions expire in the live store if older backups remain restorable.
 
-### 7.2. Ledger không được rollback cùng backup
+### 7.2. The Ledger Must Not Roll Back with the Backup
 
-Đây là điều kiện cốt lõi. Nếu revocation ledger nằm trong cùng database snapshot và được phục hồi về cùng thời điểm cũ, ledger cũng mất các lần thu hồi sau backup.
+This is the core requirement. If the revocation ledger resides inside the same database snapshot and rolls back to the same past point, the ledger loses all post-backup revocations too.
 
-Các lựa chọn:
+Options:
 
-- Lưu ledger ở database hoặc dịch vụ khác có backup/replication độc lập.
-- Ghi sự kiện thu hồi vào audit log bất biến và replay các sự kiện sau checkpoint.
-- Dùng hệ thống quản lý danh tính có version/epoch hiện hành được bảo vệ khỏi rollback cùng session store.
+- Store the ledger in a separate database or service with independent backups/replication.
+- Write revocation events to an immutable audit log and replay post-checkpoint events.
+- Use an identity store holding current versions/epochs shielded from session store rollbacks.
 
-Không coi một bảng revocation trong cùng database snapshot là độc lập nếu cả session data và bảng đó đều được restore về cùng một thời điểm.
+Never treat a revocation table inside the same database snapshot as independent if both session data and that table roll back together.
 
-## 8. Authentication epoch để thu hồi theo người dùng
+## 8. Authentication Epochs for Per-User Revocation
 
-Với logout-all, khóa tài khoản, đổi mật khẩu hoặc sự cố bảo mật diện rộng, có thể dùng một số phiên bản xác thực (authentication epoch/version) lưu trong nguồn dữ liệu có thẩm quyền độc lập.
+For logout-all, account locking, password changes, or broad security incidents, use an authentication version/epoch stored in an independent authoritative source.
 
-Ví dụ:
+For example:
 
-- Bản ghi người dùng lưu `authEpoch = 12`.
-- Khi tạo session, ứng dụng ghi `authEpoch = 12` vào session.
-- Khi cần thu hồi mọi phiên của người dùng, tăng epoch hiện hành lên 13.
-- Mỗi request xác thực session so sánh epoch trong session với epoch hiện hành.
-- Nếu khác nhau, ứng dụng từ chối session và invalidate nó.
+- User record stores `authEpoch = 12`.
+- When creating a session, the app writes `authEpoch = 12` into the session.
+- To revoke all sessions for a user, increment the authoritative epoch to 13.
+- Every session-validating request compares the session's epoch with the current epoch.
+- On mismatch, the application rejects and invalidates the session.
 
-Sau khi restore session store cũ, session mang epoch 12 vẫn không hợp lệ vì nguồn xác thực hiện hành giữ 13.
+After restoring an older session store, sessions carrying epoch 12 remain invalid because the authoritative identity store holds 13.
 
 ~~~mermaid
 sequenceDiagram
     participant R as Request
     participant S as Spring Session
     participant I as Identity store
-    R->>S: Load session và authEpoch
+    R->>S: Load session and authEpoch
     S-->>R: principal, authEpoch=12
-    R->>I: Đọc authEpoch hiện tại
+    R->>I: Read current authEpoch
     I-->>R: authEpoch=13
-    R->>R: So sánh 12 != 13
-    R-->>R: Từ chối và invalidate session
+    R->>R: Compare 12 != 13
+    R-->>R: Reject and invalidate session
 ~~~
 
-Spring Session không tự thêm cơ chế epoch này. Ứng dụng cần tích hợp kiểm tra ở authentication/session validation layer sao cho được thực hiện trước khi request được coi là đã xác thực. Không chỉ kiểm tra epoch tại login; nếu chỉ kiểm tra một lần, session cũ có thể tiếp tục hợp lệ trong suốt thời gian tồn tại.
+Spring Session does not add this epoch check automatically. Applications must integrate the check in the authentication/session validation layer before treating the request as authenticated. Do not check the epoch only at login; checking once allows stale sessions to remain valid for their entire lifetime.
 
-Epoch theo người dùng thu hồi được toàn bộ session cũ của user. Nó không thay thế ledger theo session nếu cần thu hồi riêng một thiết bị mà vẫn giữ các thiết bị khác.
+Per-user epochs revoke all old sessions for a user. They do not replace a per-session ledger when revoking one device while keeping other devices active.
 
-## 9. Thu hồi một session cụ thể
+## 9. Revoking a Specific Session
 
-Để logout một thiết bị hoặc thu hồi một session bị lộ, lưu fingerprint của session ID trong revocation ledger độc lập. Khi request tới:
+To log out one device or revoke a compromised session, record the session ID fingerprint in an independent revocation ledger. When a request arrives:
 
-1. Resolver đọc session ID.
-2. Ứng dụng tính fingerprint bằng HMAC hoặc hash phù hợp.
-3. Kiểm tra fingerprint có nằm trong ledger không.
-4. Nếu đã thu hồi, từ chối xác thực, invalidate record nếu có và yêu cầu đăng nhập lại.
-5. Nếu chưa thu hồi, tiếp tục kiểm tra session và quyền.
+1. Resolver reads the session ID.
+2. Application computes the fingerprint using an appropriate HMAC or hash.
+3. Check whether the fingerprint appears in the ledger.
+4. If revoked, deny authentication, invalidate the record if present, and require re-login.
+5. If not revoked, proceed with normal session and authorization checks.
 
-Việc kiểm tra cần được đặt ở lớp bảo mật trước khi ứng dụng tin cậy principal trong session. Với Servlet, có thể tích hợp qua Spring Security filter/provider hoặc một thành phần xác thực phù hợp với session context. Với WebFlux, dùng reactive security chain và không block khi truy vấn ledger reactive.
+Place the check in the security layer before the application trusts the principal in the session. For Servlet, integrate via a Spring Security filter/provider or session-context validation component. For WebFlux, use the reactive security chain without blocking on ledger lookups.
 
-Độ trễ cache của revocation ledger phải được cân nhắc. Cache stale có thể cho phép session đã thu hồi tiếp tục hoạt động. Với thao tác thu hồi khẩn cấp, cần chiến lược invalidate cache hoặc kiểm tra nguồn có thẩm quyền theo yêu cầu bảo mật.
+Revocation ledger cache staleness must be accounted for. Stale caches can allow revoked sessions to keep working. For urgent revocations, invalidate caches promptly or query the authoritative source per security requirements.
 
-## 10. Session ID rotation và backup cũ
+## 10. Session ID Rotation and Older Backups
 
-Khi session ID được đổi sau login hoặc nâng quyền, session ID cũ phải mất hiệu lực. Nhưng backup trước thời điểm rotation có thể chứa bản ghi cũ.
+When a session ID rotates after login or privilege elevation, the old session ID must lose validity. Yet backups captured before rotation may still contain the old record.
 
-Các cách giảm rủi ro:
+Mitigations:
 
-- Ghi nhận rotation như một sự kiện thu hồi ID cũ trong ledger độc lập.
-- Tăng authentication epoch khi có sự kiện cần vô hiệu hóa các phiên trước đó.
-- Sau restore, buộc re-authentication cho các phiên nằm trước mốc tin cậy.
-- Kiểm tra ID cũ không truy cập được ngay cả khi record cũ xuất hiện trong môi trường restore.
+- Record rotation as a revocation event for the old ID in the independent ledger.
+- Increment the authentication epoch on events requiring prior sessions to be invalidated.
+- Post-restore, force re-authentication for sessions predating a trust boundary.
+- Test that old IDs fail access even if legacy records exist in the restored environment.
 
-Không dựa vào việc browser đã nhận cookie ID mới. Client độc hại có thể replay ID cũ nếu server chấp nhận lại nó sau restore.
+Never rely on the browser having received the new ID cookie. A malicious client can replay the old ID if the server accepts it again post-restore.
 
-## 11. Restore có kiểm soát: quy trình tổng thể
+## 11. Controlled Restore: End-to-End Procedure
 
-Không restore trực tiếp lên session store production đang phục vụ request. Quy trình an toàn nên chia thành các giai đoạn:
+Never restore directly over a live production session store serving requests. Divide a safe procedure into phases:
 
-1. **Contain:** xác định phạm vi sự cố, dừng thay đổi dữ liệu liên quan và điều phối traffic/maintenance mode phù hợp.
-2. **Chọn checkpoint:** xác định backup, thời điểm chụp, RPO và dữ liệu có thể mất.
-3. **Restore cô lập:** khôi phục Redis/JDBC vào môi trường riêng, chưa cho application production đọc.
-4. **Kiểm tra toàn vẹn:** schema, keyspace, record count, index, TTL, serializer và lỗi deserialize.
-5. **Reconcile revocation:** lấy ledger/audit mới nhất, áp dụng mọi thu hồi sau checkpoint.
-6. **Áp dụng epoch/policy:** tăng epoch hoặc buộc đăng nhập lại nếu không thể chứng minh trạng thái thu hồi đầy đủ.
-7. **Lọc session hết hạn:** kiểm tra expiry theo thời gian hiện tại, không chỉ thời điểm backup.
-8. **Kiểm thử:** session hợp lệ được khôi phục theo policy; session đã logout/thu hồi không thể dùng.
-9. **Cutover:** chuyển traffic sang store đã kiểm tra và theo dõi metric.
-10. **Giữ bằng chứng:** lưu checkpoint, log restore, số record bị loại và người phê duyệt.
+1. **Contain:** determine incident scope, halt conflicting data mutations, and manage traffic/maintenance mode appropriately.
+2. **Select checkpoint:** identify backup, capture timestamp, RPO, and acceptable data loss.
+3. **Restore isolated:** restore Redis/JDBC into a separate environment before production apps read from it.
+4. **Verify integrity:** schema, keyspace, record counts, indexes, TTLs, serializers, and deserialization errors.
+5. **Reconcile revocations:** fetch latest ledger/audit logs and apply every post-checkpoint revocation.
+6. **Apply epoch/policy:** bump epochs or force re-login if full revocation state cannot be proven.
+7. **Filter expired sessions:** validate expiration against current wall-clock time, not just backup time.
+8. **Test:** valid sessions restore per policy; logged-out/revoked sessions are rejected.
+9. **Cutover:** switch traffic to the verified store and monitor metrics.
+10. **Retain evidence:** log checkpoint, restore logs, purged record counts, and approvers.
 
 ~~~mermaid
 flowchart TD
-    A[Chọn backup và checkpoint] --> B[Restore vào môi trường cô lập]
-    B --> C[Kiểm tra schema, key, TTL, serialization]
-    C --> D[Đối chiếu revocation ledger mới nhất]
-    D --> E[Loại session bị thu hồi hoặc hết hạn]
-    E --> F{Có chứng minh được revocation đầy đủ?}
-    F -->|Không| G[Tăng epoch hoặc buộc đăng nhập lại]
-    F -->|Có| H[Chạy kiểm thử chấp nhận]
+    A[Select backup and checkpoint] --> B[Restore into isolated environment]
+    B --> C[Verify schema, keys, TTL, serialization]
+    C --> D[Cross-check latest revocation ledger]
+    D --> E[Purge revoked or expired sessions]
+    E --> F{Can full revocation be proven?}
+    F -->|No| G[Bump epoch or force re-login]
+    F -->|Yes| H[Run acceptance tests]
     G --> H
-    H --> I{Kiểm thử đạt?}
-    I -->|Không| J[Giữ maintenance, điều tra/rollback]
-    I -->|Có| K[Cutover và giám sát]
+    H --> I{Tests pass?}
+    I -->|No| J[Stay in maintenance, investigate/rollback]
+    I -->|Yes| K[Cutover and monitor]
 ~~~
 
-## 12. Reconcile dữ liệu sau restore
+## 12. Reconciling Data Post-Restore
 
-Reconciliation là bước đối chiếu dữ liệu đã phục hồi với các sự kiện có thẩm quyền xảy ra sau checkpoint.
+Reconciliation compares restored data against authoritative events that occurred after the checkpoint.
 
-Các quy tắc tối thiểu:
+Minimum rules:
 
-- Xóa hoặc từ chối mọi session fingerprint có revocation record.
-- Từ chối session có auth epoch thấp hơn epoch hiện hành.
-- Từ chối session có thời điểm hết hạn đã qua theo đồng hồ hiện tại.
-- Kiểm tra tài khoản bị khóa, xóa hoặc đổi trạng thái sau backup.
-- Kiểm tra session thuộc principal không còn tồn tại hoặc không còn được phép đăng nhập.
-- Xác minh index/metadata có nhất quán với session record.
+- Delete or reject any session fingerprint with a revocation record.
+- Reject sessions whose `authEpoch` is below the current epoch.
+- Reject sessions whose expiration time has passed according to current clocks.
+- Check accounts locked, deleted, or modified after the backup.
+- Check sessions belonging to principals that no longer exist or are no longer permitted to log in.
+- Verify indexes/metadata match session records consistently.
 
-Không chỉ xóa row/key khỏi backup rồi cho rằng đã an toàn. Một số repository có index hoặc metadata phụ; dùng API/repository phù hợp hoặc quy trình cleanup được kiểm thử để tránh để lại index sai.
+Do not merely delete raw rows/keys from the backup and assume safety. Some repositories maintain secondary indexes or metadata; use appropriate repository APIs or tested cleanup procedures to avoid leaving inconsistent indexes.
 
-Nếu không thể xác định đầy đủ các lần thu hồi kể từ backup, phương án an toàn là vô hiệu hóa các session cũ trong phạm vi bị ảnh hưởng và yêu cầu người dùng xác thực lại. Không đoán rằng “chắc chỉ có vài logout”.
+If all revocations since the backup cannot be verified completely, the safe option is invalidating legacy sessions within the affected scope and requiring re-authentication. Never guess that "there were probably only a few logouts".
 
-## 13. Session event và audit sau restore
+## 13. Session Events and Auditing Post-Restore
 
-Session event như created, expired hoặc deleted có thể được phát trong quá trình ứng dụng hoạt động. Tuy nhiên, việc restore dữ liệu từ snapshot không đồng nghĩa framework phát lại đầy đủ mọi event đã xảy ra trong khoảng thời gian snapshot.
+Session events such as created, expired, or deleted fire during normal application execution. However, restoring snapshot data does not cause the framework to replay every historical event from the backup window.
 
-Vì vậy:
+Therefore:
 
-- Không dùng event listener như audit log duy nhất.
-- Không giả định restore một Redis key sẽ phát lại session destroy event.
-- Không giả định các subscriber Redis Pub/Sub hoặc keyspace notification nhận được event đã xảy ra khi subscriber offline.
-- Duy trì audit/revocation log bền vững riêng cho login, logout, admin revoke, rotation và account disable.
-- Sau restore, chạy reconciliation chủ động thay vì chờ event tự xuất hiện.
+- Never rely on event listeners as the sole audit log.
+- Never assume restoring a Redis key replays session destroy events.
+- Never assume Redis Pub/Sub or keyspace notification subscribers received events emitted while offline.
+- Maintain a separate durable audit/revocation log for logins, logouts, admin revokes, rotations, and account disables.
+- Post-restore, run active reconciliation instead of waiting for events to appear automatically.
 
-Nếu hệ thống có consumer cập nhật index, thống kê active sessions hoặc thông báo bảo mật, cần có quy trình rebuild/reconcile các dữ liệu dẫn xuất từ nguồn bền vững.
+If downstream consumers update indexes, active session metrics, or security alerts, maintain procedures to rebuild/reconcile derived data from durable sources.
 
-## 14. Tương thích phiên bản và serialization
+## 14. Version and Serialization Compatibility
 
-Backup có thể được tạo bởi phiên bản ứng dụng cũ rồi restore vào phiên bản mới. Session attributes có thể chứa object Java hoặc payload phụ thuộc serializer.
+A backup may be captured on an older application version and restored onto a newer version. Session attributes may hold Java objects or serializer-dependent payloads.
 
-Rủi ro:
+Risks:
 
-- Class đã đổi package hoặc tên.
-- Field đã đổi kiểu hoặc ý nghĩa.
-- Serializer/ObjectMapper đã đổi cấu hình.
-- Version mới không đọc được payload cũ.
-- Phiên cũ có SecurityContext hoặc principal representation không còn tương thích.
-- Redis namespace hoặc JDBC schema đã thay đổi giữa các release.
+- Classes changed package or name.
+- Fields changed type or meaning.
+- Serializer/`ObjectMapper` configuration changed.
+- Newer version cannot read older payloads.
+- Older sessions carry incompatible `SecurityContext` or principal representations.
+- Redis namespace or JDBC schema changed between releases.
 
-Biện pháp:
+Mitigations:
 
-- Ưu tiên lưu kiểu dữ liệu đơn giản, versioned và ổn định trong session.
-- Dùng DTO có version hoặc dữ liệu tham chiếu thay vì lưu entity lớn.
-- Kiểm thử restore backup cũ bằng đúng binary dự kiến cutover.
-- Có migration/compatibility plan cho schema và serialization.
-- Nếu không thể đọc an toàn, invalidate các session bị ảnh hưởng và yêu cầu login lại.
+- Prefer simple, versioned, stable data types in sessions.
+- Use versioned DTOs or reference IDs instead of large entities.
+- Test restoring legacy backups against the exact binary planned for cutover.
+- Maintain schema and serialization migration/compatibility plans.
+- If payloads cannot be read safely, invalidate affected sessions and require re-login.
 
-Không deserialize dữ liệu session từ backup không tin cậy trong một môi trường đặc quyền cao. Backup session chứa dữ liệu do ứng dụng ghi, có thể bao gồm dữ liệu đầu vào người dùng hoặc object serialized.
+Never deserialize session data from an untrusted backup in a high-privilege environment. Session backups contain application-written payloads that may include user input or serialized objects.
 
-## 15. Bảo vệ bản backup và môi trường restore
+## 15. Protecting Backups and Restore Environments
 
-Session backup có thể chứa principal, vai trò, thông tin workflow, CSRF-related state hoặc dữ liệu cá nhân. Cần áp dụng:
+Session backups can hold principals, roles, workflow info, CSRF-related state, or personal data. Enforce:
 
-- Mã hóa backup khi truyền và khi lưu.
-- Phân quyền đọc/restore theo nguyên tắc tối thiểu.
-- Audit mọi lần truy cập và restore.
-- Tách môi trường restore khỏi production cho tới khi hoàn tất kiểm tra.
-- Không đưa session ID, cookie hoặc thuộc tính nhạy cảm vào log restore.
-- Hủy bản restore tạm theo quy trình sau khi hoàn tất.
-- Bảo vệ khóa mã hóa, HMAC và secret độc lập với backup session store.
+- Encrypt backups in transit and at rest.
+- Restrict read/restore access by least privilege.
+- Audit every access and restore operation.
+- Isolate restore environments from production until verification finishes.
+- Never log session IDs, cookies, or sensitive attributes in restore logs.
+- Tear down temporary restore copies per procedure once finished.
+- Protect encryption keys, HMAC keys, and secrets independently of session store backups.
 
-Không cấp quyền ghi production cho người chỉ cần kiểm tra backup. Một bản backup cũ có thể chứa credential session còn hiệu lực nếu bị phục hồi nguyên trạng.
+Never grant production write access to operators who only need to verify backups. An older backup can contain live session credentials if restored verbatim.
 
-## 16. Kiểm thử chiến lược backup/restore
+## 16. Testing the Backup/Restore Strategy
 
-Kiểm thử định kỳ cần mô phỏng cả dữ liệu hợp lệ và đã thu hồi:
+Periodic tests should simulate both valid and revoked data:
 
-1. Tạo session S1 và lưu một thuộc tính test.
-2. Tạo backup checkpoint C1 khi S1 còn hiệu lực.
-3. Logout/invalidate S1 sau checkpoint.
-4. Ghi revocation record vào ledger độc lập.
-5. Restore C1 vào môi trường cô lập.
-6. Thực hiện reconciliation.
-7. Gửi lại cookie S1 và xác minh ứng dụng từ chối.
-8. Tạo session S2 hợp lệ theo quy trình sau restore và xác minh hoạt động.
-9. Kiểm tra TTL, expiry, index và event consumer.
-10. Lặp lại với user-wide epoch, tài khoản bị khóa và session ID rotation.
+1. Create session S1 and save a test attribute.
+2. Capture backup checkpoint C1 while S1 is valid.
+3. Log out/invalidate S1 after the checkpoint.
+4. Write a revocation record to the independent ledger.
+5. Restore C1 into an isolated environment.
+6. Run reconciliation.
+7. Replay cookie S1 and verify the application rejects it.
+8. Create a valid session S2 via post-restore flow and verify it works.
+9. Check TTL, expiry, indexes, and event consumers.
+10. Repeat with user-wide epochs, locked accounts, and session ID rotation.
 
-Ma trận kết quả:
+Outcome matrix:
 
-| Trường hợp | Kết quả mong đợi sau restore |
+| Case | Expected outcome post-restore |
 |---|---|
-| Session hợp lệ tại checkpoint, chưa bị thu hồi | Được phục hồi nếu policy cho phép và chưa hết hạn |
-| Session logout sau checkpoint | Bị từ chối dù record xuất hiện trong snapshot |
-| Session bị admin revoke sau checkpoint | Bị từ chối theo ledger |
-| User bị khóa sau checkpoint | Session không được xác thực |
-| Session ID cũ trước rotation | Bị từ chối hoặc buộc xác thực lại |
-| Session hết hạn theo thời gian hiện tại | Không được khôi phục như phiên còn hiệu lực |
-| Revocation ledger không truy cập được | Fail closed theo policy; không âm thầm chấp nhận session cũ |
-| Không thể xác minh lịch sử thu hồi | Invalidate phạm vi session liên quan hoặc buộc re-authentication |
+| Valid session at checkpoint, never revoked | Restored if policy permits and unexpired |
+| Session logged out after checkpoint | Rejected even though record appears in snapshot |
+| Session admin-revoked after checkpoint | Rejected per ledger |
+| User locked after checkpoint | Session not authenticated |
+| Old session ID prior to rotation | Rejected or forced to re-authenticate |
+| Session expired by current wall-clock time | Not restored as a live session |
+| Revocation ledger unreachable | Fail closed per policy; never silently accept old sessions |
+| Unable to verify revocation history | Invalidate affected session scope or force re-authentication |
 
-Test cần gửi cookie cũ trực tiếp tới ứng dụng đã restore. Chỉ kiểm tra record đã xóa trong database hoặc cookie đã expire ở browser là chưa đủ.
+Tests must replay old cookies directly against the restored application. Checking only that rows were deleted in the database or cookies expired in the browser is insufficient.
 
-## 17. Runbook vận hành
+## 17. Operational Runbook
 
-Một runbook phục hồi nên ghi rõ:
+A recovery runbook should explicitly document:
 
-**Trước sự cố**
+**Before an incident**
 
-- Tần suất backup, retention, mã hóa và nơi lưu.
-- RPO/RTO đã được chủ dịch vụ chấp thuận.
-- Nguồn revocation ledger và cách replay.
-- Authentication epoch hiện hành được lưu ở đâu.
-- Người có quyền phê duyệt restore và cutover.
-- Kịch bản kiểm thử restore gần nhất.
+- Backup frequency, retention, encryption, and storage locations.
+- Service-owner-approved RPO/RTO.
+- Revocation ledger source and replay procedure.
+- Where current authentication epochs are stored.
+- Personnel authorized to approve restores and cutovers.
+- Most recent restore drill scenario.
 
-**Trong sự cố**
+**During an incident**
 
-- Xác định backup checkpoint và khoảng thời gian mất dữ liệu.
-- Giữ nguyên audit/revocation source mới nhất.
-- Restore session store vào môi trường cô lập.
-- Không cho request production dùng dữ liệu trước khi reconciliation xong.
-- Nếu ledger hoặc epoch không đáng tin cậy, áp dụng forced re-authentication cho phạm vi bị ảnh hưởng.
+- Identify the backup checkpoint and data-loss window.
+- Preserve the latest audit/revocation source intact.
+- Restore the session store into an isolated environment.
+- Block production traffic from reading restored data until reconciliation completes.
+- If the ledger or epoch is untrusted, enforce forced re-authentication across the affected scope.
 
-**Sau restore**
+**After restore**
 
-- Kiểm tra session hợp lệ, session đã revoke và session hết hạn.
-- Kiểm tra login/logout, ID rotation và user lock.
-- Theo dõi tỷ lệ session lookup miss, login mới, lỗi serialization và repository latency.
-- Ghi nhận số session bị loại, số user phải đăng nhập lại và thời điểm cutover.
-- Giữ lại audit evidence theo chính sách lưu trữ.
+- Verify valid sessions, revoked sessions, and expired sessions.
+- Verify login/logout, ID rotation, and user locks.
+- Monitor session lookup miss rates, new logins, serialization errors, and repository latency.
+- Record purged session counts, forced re-login user counts, and cutover timestamps.
+- Retain audit evidence per retention policy.
 
-## 18. Các lỗi thường gặp
+## 18. Common Mistakes
 
-| Sai lầm | Hậu quả | Cách xử lý |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Restore Redis snapshot thẳng vào production | Session đã logout có thể xuất hiện lại | Restore cô lập, reconcile revocation trước cutover |
-| Revocation ledger nằm cùng snapshot | Ledger cũng rollback, mất các lần revoke mới | Lưu độc lập hoặc replay từ audit log bền vững |
-| Chỉ dựa vào cookie đã expire | Client có thể replay cookie cũ | Kiểm tra revocation phía server |
-| Chỉ dựa vào TTL của Redis | Một số metadata/index hoặc expiry policy có thể không đồng bộ | Kiểm tra repository-level semantics và thời điểm hết hạn |
-| Restore riêng bảng session | Thiếu attributes hoặc dữ liệu không nhất quán | Restore snapshot database nhất quán gồm cả schema và bảng liên quan |
-| Tin session destroy event sẽ tự phát lại | Event lịch sử có thể không được replay | Reconcile từ audit/revocation ledger |
-| Dùng backup cũ với serializer mới mà không thử | Session lỗi deserialize hoặc sai principal | Test tương thích, migration hoặc invalidate |
-| Không có revocation source độc lập | Không biết session nào đã bị thu hồi sau backup | Buộc re-authentication nếu không chứng minh được trạng thái |
-| Chỉ kiểm tra record trong store | Không chứng minh server từ chối cookie cũ | Thực hiện replay test qua ứng dụng sau restore |
+| Restoring Redis snapshot straight into production | Logged-out sessions may reappear | Restore isolated, reconcile revocations before cutover |
+| Revocation ledger inside the same snapshot | Ledger rolls back too, losing recent revokes | Store independently or replay from durable audit log |
+| Relying solely on expired cookies | Clients can replay old cookies | Check revocation server-side |
+| Relying solely on Redis TTL | Metadata/indexes or expiry policies may drift | Verify repository-level semantics and expiration times |
+| Restoring only the session table | Missing attributes or inconsistent data | Restore consistent DB snapshot covering schema and related tables |
+| Assuming session destroy events replay automatically | Historical events may not replay | Reconcile from audit/revocation ledger |
+| Using old backup with new serializer untested | Deserialization errors or wrong principals | Test compatibility, migrate, or invalidate |
+| Lacking an independent revocation source | Cannot tell which sessions revoked post-backup | Force re-authentication if state cannot be proven |
+| Checking only store records | Does not prove server rejects old cookies | Run replay tests through the app post-restore |
 
-## 19. Checklist trước khi cutover
+## 19. Pre-Cutover Checklist
 
-- [ ] Xác định checkpoint backup, RPO và RTO.
-- [ ] Restore vào môi trường cô lập trước khi mở traffic.
-- [ ] Xác minh Redis namespace hoặc JDBC schema/bảng đầy đủ.
-- [ ] Kiểm tra TTL, expiry và cleanup theo thời gian hiện tại.
-- [ ] Kiểm tra index, metadata và serialization tương thích.
-- [ ] Có revocation ledger/audit source mới hơn checkpoint.
-- [ ] Ledger không bị rollback cùng session backup.
-- [ ] Áp dụng logout, admin revoke, account lock và session rotation sau checkpoint.
-- [ ] So sánh authentication epoch hiện hành với epoch trong session.
-- [ ] Nếu không thể xác minh revocation, buộc đăng nhập lại trong phạm vi bị ảnh hưởng.
-- [ ] Replay cookie của session đã thu hồi và xác minh server từ chối.
-- [ ] Xác minh session hợp lệ được phục hồi theo policy.
-- [ ] Kiểm tra event consumer, index và dashboard sau restore.
-- [ ] Có phê duyệt cutover, rollback plan và audit record.
+- [ ] Identify backup checkpoint, RPO, and RTO.
+- [ ] Restore into an isolated environment before opening traffic.
+- [ ] Verify Redis namespace or complete JDBC schema/tables.
+- [ ] Verify TTL, expiry, and cleanup against current wall-clock time.
+- [ ] Verify index, metadata, and serialization compatibility.
+- [ ] Ensure a revocation ledger/audit source newer than the checkpoint exists.
+- [ ] Confirm the ledger did not roll back alongside the session backup.
+- [ ] Apply post-checkpoint logouts, admin revokes, account locks, and session rotations.
+- [ ] Compare current authentication epochs against session epochs.
+- [ ] If revocation cannot be verified, force re-login within affected scope.
+- [ ] Replay cookies of revoked sessions and verify server rejection.
+- [ ] Verify valid sessions restore per policy.
+- [ ] Check event consumers, indexes, and dashboards post-restore.
+- [ ] Obtain cutover approval, rollback plan, and audit records.
 
-Backup giúp phục hồi dữ liệu session tại một thời điểm, nhưng không phải lịch sử đầy đủ về quyền sử dụng session ở hiện tại. Restore snapshot cũ có thể đưa lại bản ghi đã bị logout hoặc thu hồi sau checkpoint. Hãy giữ revocation ledger hoặc authentication epoch trong nguồn dữ liệu độc lập, phục hồi vào môi trường cô lập, reconcile các thay đổi mới hơn backup và thử replay cookie cũ trước khi cutover. Nếu không thể chứng minh mọi lần thu hồi đã được áp dụng, buộc xác thực lại an toàn hơn việc chấp nhận session cũ.
+Backups restore session data at a past point in time, not the complete history of current session validity. Restoring an old snapshot can reintroduce records logged out or revoked after the checkpoint. Keep revocation ledgers or authentication epochs in an independent data source, restore into an isolated environment, reconcile changes newer than the backup, and test replaying old cookies before cutover. Whenever full revocation enforcement cannot be proven, forcing re-authentication is safer than accepting legacy sessions.

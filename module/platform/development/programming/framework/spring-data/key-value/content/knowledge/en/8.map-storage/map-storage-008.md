@@ -1,17 +1,17 @@
-# Phạm vi tác động của xóa một khóa, xóa keyspace và clear toàn adapter
+# Impact Scope of Deleting a Single Key, Deleting a Keyspace, and Clearing the Entire Adapter
 
-Với Spring Data KeyValue, thao tác xóa có thể tác động ở ba phạm vi khác nhau: một bản ghi theo ID, toàn bộ keyspace của một kiểu entity, hoặc toàn bộ dữ liệu mà adapter đang quản lý. Ba phạm vi này không tương đương. Chọn sai phạm vi có thể làm mất dữ liệu của những loại entity khác đang dùng chung keyspace hoặc cùng adapter.
+With Spring Data KeyValue, a delete operation can operate at three distinct scopes: a single record by ID, the entire keyspace of an entity type, or all data managed by the adapter. These three scopes are not equivalent. Choosing the wrong scope can wipe out data belonging to other entity types sharing the same keyspace or the same adapter.
 
-Trong Map-backed store, dữ liệu thường được tổ chức thành các Map theo keyspace. Mỗi keyspace chứa các mục được định danh bằng ID. Vì vậy, trước khi xóa cần biết entity đang được phân giải về keyspace nào và adapter nào đang phục vụ thao tác đó.
+In a Map-backed store, data is typically organized into per-keyspace Maps. Each keyspace holds entries identified by ID. Therefore, before deleting, you must know which keyspace the entity resolves to and which adapter handles the operation.
 
-## 1. Mô hình phạm vi lưu trữ
+## 1. Storage Scope Model
 
-Giả sử ứng dụng có hai loại entity:
+Suppose an application has two entity types:
 
-- `Book` được lưu trong keyspace `catalog`.
-- `Device` cũng được lưu trong keyspace `catalog`.
+- `Book` stored in the `catalog` keyspace.
+- `Device` also stored in the `catalog` keyspace.
 
-Có thể hình dung store như sau:
+The store can be visualized as follows:
 
 ~~~text
 MapKeyValueAdapter
@@ -22,7 +22,7 @@ MapKeyValueAdapter
     └── device-200 -> Device
 ~~~
 
-Hai entity minh họa có thể được khai báo cùng keyspace như sau:
+The two sample entities can be declared with the same keyspace as follows:
 
 ~~~java
 import org.springframework.data.annotation.Id;
@@ -63,21 +63,21 @@ class Device {
 }
 ~~~
 
-Keyspace là vùng dữ liệu logic; ID xác định một mục trong vùng đó. Nếu hai loại entity cùng keyspace, chúng cùng chia sẻ phạm vi ID. Vì vậy, không nên dùng cùng một ID cho hai đối tượng khác loại nếu adapter lưu theo cặp (keyspace, ID).
+A keyspace is a logical data region; an ID identifies a single entry within that region. If two entity types share a keyspace, they share the same ID space. Consequently, do not use the same ID for two objects of different types when the adapter stores entries by `(keyspace, ID)` pair.
 
-Các thao tác xóa tương ứng với ba mức:
+Delete operations correspond to three levels:
 
-| Phạm vi | API tiêu biểu | Phần dữ liệu bị tác động |
+| Scope | Typical API | Data Affected |
 |---|---|---|
-| Một bản ghi | `delete(id, type)`, `repository.deleteById(id)` | Một ID trong keyspace được phân giải từ kiểu entity |
-| Một keyspace | `deleteAllOf(type)`, `repository.deleteAll()` | Toàn bộ keyspace được phân giải từ kiểu entity |
-| Toàn adapter | `deleteAll()` trên `KeyValueOperations` | Tất cả keyspace do adapter đó quản lý |
+| Single record | `delete(id, type)`, `repository.deleteById(id)` | One ID within the keyspace resolved from the entity type |
+| Single keyspace | `deleteAllOf(type)`, `repository.deleteAll()` | The entire keyspace resolved from the entity type |
+| Entire adapter | `deleteAll()` on `KeyValueOperations` | All keyspaces managed by that adapter |
 
-Tên phương thức có thể trông giống nhau giữa repository và template, nhưng phạm vi phụ thuộc vào abstraction được gọi. Cần xác định rõ thao tác đang chạy trên repository, KeyValueOperations hay adapter.
+Method names may look similar between repositories and templates, yet their scope depends on the abstraction being called. Be clear on whether an operation runs on a repository, `KeyValueOperations`, or the adapter.
 
-## 2. Xóa một bản ghi theo ID
+## 2. Deleting a Single Record by ID
 
-Để xóa một đối tượng cụ thể, dùng ID cùng kiểu entity để Spring Data phân giải keyspace:
+To delete a specific object, pass the ID together with the entity type so Spring Data resolves the keyspace:
 
 ~~~java
 import org.springframework.data.keyvalue.core.KeyValueOperations;
@@ -96,21 +96,21 @@ public class CatalogCleanup {
 }
 ~~~
 
-Lời gọi `delete(id, Book.class)` cho biết cần xóa ID trong keyspace được phân giải từ `Book.class`. Với repository, thao tác tương ứng thường là:
+Calling `delete(id, Book.class)` specifies deleting the ID within the keyspace resolved from `Book.class`. With a repository, the corresponding operation is typically:
 
 ~~~java
 bookRepository.deleteById("book-100");
 ~~~
 
-Nếu `Book` và `Device` cùng dùng keyspace `catalog`, việc xóa `book-100` chỉ xóa mục có ID đó. Những mục khác như `device-100` vẫn tồn tại vì chúng có ID khác.
+If `Book` and `Device` share the `catalog` keyspace, deleting `book-100` removes only the entry with that ID. Other entries such as `device-100` remain intact because they have different IDs.
 
-Nếu ID bị trùng giữa hai loại entity trong cùng keyspace, thao tác ghi có thể ghi đè mục cũ và thao tác xóa theo ID cũng không thể phân biệt loại dữ liệu. Cách khắc phục là bảo đảm ID duy nhất trong phạm vi keyspace hoặc tách các loại entity sang keyspace riêng.
+If an ID collides between two entity types in the same keyspace, a write can overwrite the older entry and deleting by ID cannot distinguish the data type either. The fix is to ensure IDs are unique across the keyspace or separate the entity types into distinct keyspaces.
 
-Nên dùng `delete(id, type)` hoặc `deleteById(id)` khi yêu cầu nghiệp vụ chỉ xóa một bản ghi đã xác định. Trước khi gọi, tầng dịch vụ vẫn cần kiểm tra quyền sở hữu hoặc tenant nếu dữ liệu thuộc phạm vi người dùng cụ thể.
+Use `delete(id, type)` or `deleteById(id)` when business logic only needs to delete one specific record. Before calling it, the service layer should still verify ownership or tenant permissions if the data is scoped to a specific user.
 
-## 3. Xóa toàn bộ một keyspace
+## 3. Deleting an Entire Keyspace
 
-Khi cần xóa mọi dữ liệu trong một keyspace, dùng `deleteAllOf(type)`:
+When you need to remove all data in a keyspace, use `deleteAllOf(type)`:
 
 ~~~java
 public void removeAllBooksInTheirKeyspace() {
@@ -118,13 +118,13 @@ public void removeAllBooksInTheirKeyspace() {
 }
 ~~~
 
-Phương thức nhận kiểu entity, sau đó phân giải keyspace tương ứng. Với Map-backed adapter, thao tác này xóa nội dung của keyspace đó.
+The method takes an entity type and resolves the corresponding keyspace. With a Map-backed adapter, this operation clears the contents of that keyspace.
 
-Điểm cần đặc biệt chú ý: `deleteAllOf(Book.class)` không có nghĩa là chỉ xóa các đối tượng có runtime type là `Book` nếu `Book` và `Device` cùng được ánh xạ vào một keyspace. Phạm vi xóa là keyspace được phân giải từ kiểu truyền vào. Nếu cả hai lớp cùng dùng `@KeySpace("catalog")`, lệnh trên có thể xóa cả `Device` trong keyspace `catalog`.
+Point requiring special attention: `deleteAllOf(Book.class)` does not mean deleting only objects whose runtime type is `Book` if `Book` and `Device` are both mapped into the same keyspace. The deletion scope is the keyspace resolved from the supplied type. If both classes use `@KeySpace("catalog")`, the call above can also remove `Device` entries in the `catalog` keyspace.
 
-Tương tự, với Map repository tiêu chuẩn, `bookRepository.deleteAll()` thường ủy quyền thao tác xóa toàn bộ keyspace được phân giải từ entity mà repository quản lý. Vì vậy, nếu nhiều kiểu entity dùng chung keyspace, hãy xem đây là thao tác xóa cả vùng dùng chung và kiểm tra hành vi của phiên bản adapter đang dùng.
+Similarly, with a standard Map repository, `bookRepository.deleteAll()` typically delegates to deleting the entire keyspace resolved from the entity managed by that repository. Therefore, if multiple entity types share a keyspace, treat this as clearing the entire shared region and verify the behavior of the adapter version in use.
 
-Nếu chỉ muốn xóa các đối tượng Book nhưng giữ Device trong keyspace chung, hãy truy vấn các Book theo kiểu rồi xóa từng ID:
+If you only want to delete `Book` objects while keeping `Device` objects in the shared keyspace, query for `Book` instances by type and delete each ID individually:
 
 ~~~java
 public void removeBooksButKeepDevices() {
@@ -136,13 +136,13 @@ public void removeBooksButKeepDevices() {
 }
 ~~~
 
-Cách này dựa vào khả năng truy vấn theo kiểu của adapter. Với adapter tùy chỉnh, cần kiểm thử rằng `findAll(Book.class)` chỉ trả các đối tượng phù hợp. Nếu adapter không hỗ trợ lọc kiểu, phải bổ sung logic lọc an toàn hoặc thiết kế lại ranh giới keyspace trước khi thực hiện xóa hàng loạt.
+This approach depends on the adapter's ability to query by type. With a custom adapter, test that `findAll(Book.class)` returns only matching objects. If the adapter does not support type filtering, add safe filtering logic or redesign keyspace boundaries before performing bulk deletes.
 
-Một lựa chọn đơn giản hơn cho mô hình dài hạn là tách `Book` và `Device` sang hai keyspace khác nhau nếu chúng thường có chính sách xóa hoặc vòng đời độc lập.
+A simpler long-term option is separating `Book` and `Device` into two distinct keyspaces if they commonly have independent deletion policies or lifecycles.
 
-## 4. Clear toàn bộ adapter
+## 4. Clearing the Entire Adapter
 
-Khi cần xóa mọi dữ liệu do một adapter quản lý, dùng thao tác xóa toàn bộ trên `KeyValueOperations`:
+When you need to delete all data managed by an adapter, use the global delete operation on `KeyValueOperations`:
 
 ~~~java
 public void clearEntireStore() {
@@ -150,9 +150,9 @@ public void clearEntireStore() {
 }
 ~~~
 
-Ở mức adapter, thao tác tương ứng là `clear()`. Với MapKeyValueAdapter, thao tác này xóa toàn bộ nội dung store Map mà adapter đang giữ, bao gồm mọi keyspace.
+At the adapter level, the corresponding operation is `clear()`. With `MapKeyValueAdapter`, this operation removes the entire contents of the Map store held by the adapter, including all keyspaces.
 
-Ví dụ, nếu adapter đang chứa:
+For example, if the adapter currently holds:
 
 ~~~text
 catalog
@@ -167,76 +167,76 @@ counters
 └── orders
 ~~~
 
-Sau khi clear adapter, các keyspace `catalog`, `sessions`, `counters` và toàn bộ mục bên trong đều bị xóa khỏi store đó.
+After clearing the adapter, the `catalog`, `sessions`, and `counters` keyspaces along with all entries inside them are removed from that store.
 
-Cần phân biệt phạm vi của adapter với phạm vi ứng dụng:
+Distinguish adapter scope from application scope:
 
-- Nếu nhiều repository và template cùng dùng một adapter, `operations.deleteAll()` có thể ảnh hưởng dữ liệu của tất cả các repository đó.
-- Nếu ứng dụng có hai adapter độc lập, clear một adapter không tự động xóa dữ liệu của adapter còn lại.
-- Nếu adapter kết nối kho lưu trữ bên ngoài, hành vi `clear` phụ thuộc triển khai adapter; hãy đọc hợp đồng và kiểm thử trước khi dùng.
-- Với Map-backed adapter, dữ liệu bị clear chỉ là dữ liệu trong bộ nhớ của adapter. Thao tác này không xóa file cấu hình hoặc dữ liệu ở một kho khác mà adapter không quản lý.
+- If multiple repositories and templates share one adapter, `operations.deleteAll()` can affect data across all of those repositories.
+- If an application has two independent adapters, clearing one adapter does not automatically remove data in the other adapter.
+- If an adapter connects to an external data store, `clear` behavior depends on the adapter implementation; read its contract and test it before using.
+- With a Map-backed adapter, the cleared data is only the in-memory data of that adapter. This operation does not delete configuration files or data in another store not managed by the adapter.
 
-Không nên đặt thao tác clear toàn adapter trong một endpoint thông thường hoặc chạy tự động khi khởi động ứng dụng. Nếu cần làm sạch dữ liệu kiểm thử, hãy giới hạn bằng cấu hình test/profile và dùng store riêng cho test.
+Do not expose an adapter-wide clear operation on an ordinary endpoint or run it automatically on application startup. If test cleanup is needed, restrict it with test configurations/profiles and use a dedicated test store.
 
-## 5. So sánh ba thao tác
+## 5. Comparing the Three Operations
 
-| Tiêu chí | Xóa một ID | Xóa keyspace | Clear adapter |
+| Criterion | Delete single ID | Delete keyspace | Clear adapter |
 |---|---|---|---|
-| API KeyValueOperations | `delete(id, type)` | `deleteAllOf(type)` | `deleteAll()` |
-| API repository | `deleteById(id)` | `deleteAll()` | Không có thao tác toàn adapter chuyên biệt trên một repository |
-| Phạm vi | Một mục trong keyspace | Tất cả mục trong một keyspace | Tất cả keyspace trong adapter |
-| Có ảnh hưởng subtype cùng keyspace? | Chỉ khi ID trùng hoặc dữ liệu bị ghi đè | Có, vì cả keyspace bị xóa | Có, mọi kiểu và keyspace trong adapter |
-| Dùng khi | Xóa một bản ghi xác định | Dọn một vùng dữ liệu độc lập | Reset toàn bộ store |
+| `KeyValueOperations` API | `delete(id, type)` | `deleteAllOf(type)` | `deleteAll()` |
+| Repository API | `deleteById(id)` | `deleteAll()` | No dedicated adapter-wide operation on a single repository |
+| Scope | One entry in a keyspace | All entries in one keyspace | All keyspaces in the adapter |
+| Affects subtypes sharing keyspace? | Only if IDs collide or data was overwritten | Yes, because the entire keyspace is cleared | Yes, all types and keyspaces in the adapter |
+| When to use | Delete one specific record | Clean up an independent data region | Reset the entire store |
 
-Không suy luận phạm vi chỉ từ tên entity trong lời gọi. `deleteAllOf(Book.class)` dùng kiểu Book để tìm keyspace, còn hành động cuối cùng được thực hiện trên keyspace đó. Nếu keyspace được chia sẻ, phạm vi dữ liệu cũng được chia sẻ.
+Do not infer scope solely from the entity name in the call. `deleteAllOf(Book.class)` uses the `Book` type to look up the keyspace, while the final action is executed against that keyspace. If the keyspace is shared, the data scope is shared as well.
 
-## 6. Thiết kế keyspace để giới hạn rủi ro xóa
+## 6. Designing Keyspaces to Limit Deletion Risk
 
-Cách tổ chức keyspace ảnh hưởng trực tiếp đến mức độ an toàn của thao tác xóa. Nếu hai loại dữ liệu có vòng đời khác nhau, nên cân nhắc tách keyspace:
+How keyspaces are organized directly affects how safe deletion operations are. If two data types have different lifecycles, consider separating their keyspaces:
 
 ~~~java
 @KeySpace("books")
 public class Book {
-    // ID và các thuộc tính của sách
+    // ID and book properties
 }
 
 @KeySpace("devices")
 public class Device {
-    // ID và các thuộc tính của thiết bị
+    // ID and device properties
 }
 ~~~
 
-Khi đó:
+Then:
 
-- `deleteAllOf(Book.class)` chỉ nhắm đến keyspace `books`.
-- `deleteAllOf(Device.class)` chỉ nhắm đến keyspace `devices`.
-- `deleteAll()` vẫn xóa cả hai nếu chúng thuộc cùng adapter.
+- `deleteAllOf(Book.class)` targets only the `books` keyspace.
+- `deleteAllOf(Device.class)` targets only the `devices` keyspace.
+- `deleteAll()` still deletes both if they belong to the same adapter.
 
-Nếu dùng keyspace chung để truy vấn xuyên loại, hãy đặt quy tắc ID duy nhất và xác định trước những ai được phép chạy lệnh xóa toàn keyspace. Không nên dùng thao tác xóa keyspace như một cách lọc theo subtype.
+If a shared keyspace is used for cross-type queries, enforce unique ID rules and define upfront who is permitted to run a full-keyspace delete command. Never use keyspace deletion as a way to filter by subtype.
 
-Trong hệ thống multi-tenant, keyspace có thể được chia theo tenant hoặc dùng ID có tenant prefix. Dù chọn cách nào, việc xóa phải xác định tenant từ ngữ cảnh đã xác thực. Xóa keyspace chung chứa nhiều tenant có thể làm mất dữ liệu ngoài phạm vi dự định.
+In a multi-tenant system, keyspaces can be partitioned by tenant or use tenant-prefixed IDs. Whichever approach is chosen, deletions must resolve the tenant from the authenticated context. Clearing a shared keyspace containing multiple tenants can wipe out data beyond the intended scope.
 
-## 7. Vòng đời và tính chất của Map-backed store
+## 7. Lifecycle and Properties of a Map-Backed Store
 
-Với MapKeyValueAdapter, thao tác xóa diễn ra trên cấu trúc Map trong bộ nhớ của tiến trình. Điều này dẫn đến một số hệ quả:
+With `MapKeyValueAdapter`, delete operations occur on an in-memory Map structure within the process. This has several implications:
 
-- **Không có lịch sử xóa tự động:** khi một mục bị xóa khỏi Map, adapter không mặc định giữ bản sao để khôi phục.
-- **Không có độ bền qua restart:** nếu tiến trình dừng hoặc adapter được tạo lại, toàn bộ dữ liệu Map có thể mất.
-- **Phạm vi theo instance:** mỗi instance ứng dụng có store riêng nếu không dùng một kho chia sẻ.
-- **Không mặc định có transaction:** không nên coi một chuỗi xóa nhiều mục là thao tác nguyên tử có thể rollback như một transaction database.
-- **Chi phí bộ nhớ:** xóa giúp giải phóng tham chiếu trong Map, nhưng thời điểm heap được thu hồi còn phụ thuộc garbage collector và các tham chiếu khác.
+- **No automatic deletion history:** once an entry is removed from the Map, the adapter does not keep a backup copy for recovery by default.
+- **No durability across restarts:** if the process stops or the adapter is recreated, all Map data can be lost.
+- **Per-instance scope:** each application instance has its own store unless a shared backing store is used.
+- **No default transactions:** a multi-item deletion loop should not be treated as an atomic operation with rollback like a database transaction.
+- **Memory overhead:** deleting releases references in the Map, though when heap memory is reclaimed still depends on the garbage collector and any other remaining references.
 
-Nếu cần khôi phục, audit hoặc xóa theo chính sách retention, hãy thiết kế cơ chế backup, event log hoặc kho lưu trữ bền vững tương ứng. Map adapter phù hợp cho dữ liệu tạm, kiểm thử hoặc trạng thái có thể tái tạo; nó không tự cung cấp các đặc tính vận hành của một database.
+If you need recovery, auditing, or retention-policy deletion, design appropriate backups, event logs, or a durable store. The Map adapter is suitable for temporary data, testing, or reconstructible state; it does not provide the operational features of a database on its own.
 
-## 8. Kiểm thử đúng phạm vi xóa
+## 8. Testing the Exact Deletion Scope
 
-Một kiểm thử tốt cần xác nhận cả dữ liệu phải mất và dữ liệu phải còn lại. Ví dụ, khi kiểm tra xóa một key:
+A good test should assert both what must disappear and what must remain. For example, when testing single-key deletion:
 
 ~~~java
 @Test
 void deleteByIdRemovesOnlyTheRequestedEntry() {
-    bookRepository.save(new Book("book-1", "Sách A"));
-    deviceRepository.save(new Device("device-1", "Thiết bị A"));
+    bookRepository.save(new Book("book-1", "Book A"));
+    deviceRepository.save(new Device("device-1", "Device A"));
 
     operations.delete("book-1", Book.class);
 
@@ -245,29 +245,28 @@ void deleteByIdRemovesOnlyTheRequestedEntry() {
 }
 ~~~
 
-Với thao tác xóa keyspace, nên kiểm thử trường hợp hai entity cùng keyspace để thấy rõ ảnh hưởng đến subtype còn lại. Với `deleteAll()`, cần tạo dữ liệu ở ít nhất hai keyspace và xác nhận cả hai đều bị xóa. Các bài test này nên dùng adapter/store riêng để không ảnh hưởng dữ liệu của môi trường khác.
+For keyspace deletion, test the case where two entities share a keyspace so the impact on the remaining subtype is clear. For `deleteAll()`, populate data in at least two keyspaces and verify both are cleared. These tests should use an isolated adapter/store so they do not affect data in other environments.
 
-Các tình huống tối thiểu nên có:
+Minimum scenarios to include:
 
-1. Xóa một ID tồn tại: chỉ bản ghi đó biến mất.
-2. Xóa một ID không tồn tại: xác nhận hành vi idempotent theo adapter/repository đang dùng.
-3. Xóa toàn keyspace: xác nhận mọi mục trong keyspace bị xóa và keyspace khác còn nguyên.
-4. Xóa keyspace được chia sẻ: xác nhận các subtype cùng keyspace bị ảnh hưởng như dự kiến.
-5. Clear adapter: xác nhận mọi keyspace trong adapter biến mất.
-6. Chạy hai adapter độc lập: clear một adapter không làm thay đổi adapter còn lại.
+1. Delete an existing ID: only that record disappears.
+2. Delete a non-existent ID: verify idempotent behavior per the adapter/repository in use.
+3. Delete an entire keyspace: confirm every entry in the keyspace is removed and other keyspaces remain untouched.
+4. Delete a shared keyspace: confirm subtypes sharing the keyspace are affected as expected.
+5. Clear the adapter: confirm all keyspaces in the adapter disappear.
+6. Run two independent adapters: clearing one adapter does not alter the other adapter.
 
-## 9. Checklist trước khi chạy thao tác xóa
+## 9. Checklist Before Running a Delete Operation
 
-- [ ] Xác định adapter và store nào sẽ nhận thao tác xóa.
-- [ ] Kiểm tra entity được phân giải đến keyspace nào.
-- [ ] Xác nhận các loại entity khác có đang dùng chung keyspace không.
-- [ ] Xác nhận ID là duy nhất trong phạm vi keyspace.
-- [ ] Dùng `delete(id, type)` cho một bản ghi cụ thể.
-- [ ] Chỉ dùng `deleteAllOf(type)` khi có thể xóa toàn bộ keyspace đó.
-- [ ] Chỉ dùng `deleteAll()` khi chủ đích reset toàn bộ adapter.
-- [ ] Kiểm thử dữ liệu phải còn lại sau mỗi thao tác xóa.
-- [ ] Giới hạn thao tác clear trong môi trường và quyền phù hợp.
-- [ ] Có chiến lược phục hồi nếu dữ liệu bị xóa nhầm và cần được bảo toàn.
+- [ ] Identify which adapter and store will receive the delete operation.
+- [ ] Check which keyspace the entity resolves to.
+- [ ] Confirm whether other entity types share the same keyspace.
+- [ ] Confirm IDs are unique within the keyspace scope.
+- [ ] Use `delete(id, type)` for a single specific record.
+- [ ] Use `deleteAllOf(type)` only when it is safe to clear that entire keyspace.
+- [ ] Use `deleteAll()` only when intentionally resetting the entire adapter.
+- [ ] Test that unrelated data remains intact after each delete operation.
+- [ ] Restrict clear operations to appropriate environments and permissions.
+- [ ] Have a recovery strategy if data is deleted accidentally and needs to be preserved.
 
-Khi nắm rõ ba phạm vi này, bạn có thể chọn đúng API xóa trong Spring Data KeyValue. Hãy xem keyspace là đơn vị ảnh hưởng của `deleteAllOf(type)` và adapter là đơn vị ảnh hưởng của `deleteAll()`; đó là hai ranh giới quan trọng nhất để tránh xóa vượt quá dữ liệu dự định.
-
+Once you understand these three scopes, you can choose the right delete API in Spring Data KeyValue. Treat the keyspace as the impact boundary of `deleteAllOf(type)` and the adapter as the impact boundary of `deleteAll()`; those are the two most important boundaries to avoid deleting beyond the intended data.

@@ -1,26 +1,26 @@
-# Sự kiện trễ, bị xử lý lặp hoặc bỏ lỡ và cách đối soát trạng thái
+# Delayed, Duplicate, or Missed Events and State Reconciliation
 
-Spring Cloud Bus phát tán sự kiện qua message broker để nhiều instance nhận thông báo như yêu cầu refresh cấu hình. Trong môi trường phân tán, sự kiện có thể đến muộn, được giao lại nhiều lần hoặc không đến được một instance. Những tình huống này không nhất thiết có nghĩa cấu hình trung tâm đã sai; chúng cho thấy việc phát thông báo và việc từng instance thực sự áp dụng cấu hình là hai bước riêng.
+Spring Cloud Bus broadcasts events through a message broker so multiple Spring Boot instances receive notifications such as configuration refresh requests. In distributed environments, events can arrive late, be redelivered multiple times, or miss an instance. These situations do not necessarily mean centralized configuration is broken; they show that emitting a notification and each instance actually applying the configuration are two separate steps.
 
-Với sự kiện refresh mặc định, Bus chủ yếu báo cho client biết cần lấy lại cấu hình. Nguồn cấu hình thật vẫn nằm ở Config Server và backend của nó. Vì vậy, vận hành an toàn cần theo dõi cả việc giao nhận sự kiện lẫn revision mà từng instance đang sử dụng, sau đó đối soát và đưa instance bị lệch về trạng thái mong muốn.
+With default refresh events, the Bus primarily tells clients they need to re-fetch configuration. The real source of configuration remains Config Server and its backend. Therefore, safe operations require tracking both event delivery and the revision each instance is running, then reconciling and bringing drifted instances back to the desired state.
 
-Bài học này giải thích nguyên nhân và dấu hiệu của sự kiện trễ, lặp, sai thứ tự hoặc bị bỏ lỡ; cách quan sát bằng Bus trace và broker metrics; cách thiết kế xử lý idempotent; và quy trình reconciliation để bảo đảm các instance hội tụ về cùng một phiên bản cấu hình.
+This lesson explains the causes and symptoms of delayed, duplicate, out-of-order, or missed events; how to observe them with Bus trace and broker metrics; how to design idempotent handling; and a reconciliation workflow to ensure instances converge on the same configuration version.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt việc gửi, broker nhận, instance nhận và ứng dụng áp dụng cấu hình.
-- Chẩn đoán sự kiện trễ, bị redeliver, đến sai thứ tự hoặc không được nhận.
-- Hiểu giới hạn của acknowledgement và cơ chế chống xử lý lại event do chính instance phát ra.
-- Thiết kế refresh an toàn khi cùng một thông báo được xử lý nhiều lần.
-- Đối soát revision cấu hình của từng instance với trạng thái mong muốn.
-- Dùng Bus trace, broker metrics, retry và dead-letter queue phù hợp với binder.
-- Xây dựng quy trình phục hồi cho instance bỏ lỡ refresh event.
+- Distinguish sending an event, broker acceptance, instance receipt, and the application applying configuration.
+- Diagnose delayed, redelivered, out-of-order, or unreceived events.
+- Understand the limits of acknowledgements and the mechanism preventing an instance from reprocessing events it emitted itself.
+- Design safe refreshes when the same notification is processed multiple times.
+- Reconcile each instance's configuration revision against the desired state.
+- Use Bus trace, broker metrics, retries, and dead-letter queues appropriate for your binder.
+- Build a recovery procedure for instances that missed a refresh event.
 
-## 1. Bus event là thông báo, không phải bản cấu hình
+## 1. A Bus Event Is a Notification, Not a Configuration Payload
 
-Spring Cloud Bus dùng Spring Cloud Stream và binder tương ứng để phát tán message qua broker như RabbitMQ hoặc Kafka. Khi người vận hành gọi **POST /actuator/busrefresh**, Bus phát một refresh event đến các instance nằm trong phạm vi đích. Endpoint này làm mới RefreshScope cache và rebind các bean **@ConfigurationProperties** theo cơ chế của Spring Cloud. Xem [Spring Cloud Bus — Bus Endpoints](https://docs.spring.io/spring-cloud-bus/reference/spring-cloud-bus/bus-endpoints.html).
+Spring Cloud Bus uses Spring Cloud Stream and the corresponding binder to distribute messages via a broker such as RabbitMQ or Kafka. When an operator calls **POST /actuator/busrefresh**, the Bus emits a refresh event to instances within the target scope. This endpoint refreshes the `RefreshScope` cache and rebinds **@ConfigurationProperties** beans per Spring Cloud's mechanism. See [Spring Cloud Bus — Bus Endpoints](https://docs.spring.io/spring-cloud-bus/reference/spring-cloud-bus/bus-endpoints.html).
 
-Điểm cần nhớ là event refresh không phải bản sao đầy đủ của mọi property. Nó là tín hiệu yêu cầu instance tải lại cấu hình. Client vẫn lấy dữ liệu từ Config Server theo application, profile và label mà nó đang sử dụng.
+Remember that a refresh event is not a full snapshot of every property. It is a signal asking instances to reload configuration. Clients still pull data from Config Server using their configured application, profile, and label.
 
 ~~~mermaid
 sequenceDiagram
@@ -43,69 +43,69 @@ sequenceDiagram
     B->>B: Refresh scope / rebind
 ~~~
 
-Do đó cần phân biệt các trạng thái sau:
+Therefore, distinguish the following states:
 
-| Trạng thái | Ý nghĩa |
+| State | Meaning |
 |---|---|
-| **Sent** | Ứng dụng phát event và Bus ghi nhận thao tác gửi |
-| **Broker accepted** | Broker nhận message theo cơ chế xác nhận của broker/binder |
-| **Received / Bus ack** | Một instance nhận event và phát acknowledgement của Bus |
-| **Refresh completed** | Instance tải cấu hình và hoàn tất quá trình refresh tương ứng |
-| **Applied and healthy** | Thành phần ứng dụng thực sự sử dụng revision mới và hoạt động bình thường |
+| **Sent** | The emitting application sent the event and the Bus recorded the send action |
+| **Broker accepted** | The broker accepted the message under the broker/binder acknowledgement mechanism |
+| **Received / Bus ack** | An instance received the event and emitted a Bus acknowledgement |
+| **Refresh completed** | The instance fetched configuration and completed the corresponding refresh process |
+| **Applied and healthy** | Application components actually use the new revision and operate normally |
 
-Các trạng thái này không tương đương nhau. Một event được gửi thành công không chứng minh mọi instance đã nhận. Một Bus acknowledgement cũng không tự chứng minh tất cả resource mới đã khởi tạo thành công hoặc instance đã sẵn sàng nhận traffic.
+These states are not equivalent. A successfully sent event does not prove every instance received it. A Bus acknowledgement also does not by itself prove all new resources initialized cleanly or that the instance is ready to serve traffic.
 
-## 2. Vì sao event có thể đến trễ?
+## 2. Why Can Events Arrive Late?
 
-Sự kiện trễ xảy ra khi thời gian từ lúc publish đến lúc instance xử lý vượt quá ngưỡng mong đợi. Một số nguyên nhân thường gặp:
+A delayed event occurs when the time between publishing and instance processing exceeds expected thresholds. Common causes include:
 
-- **Broker backlog:** queue hoặc topic có lượng message chờ xử lý lớn.
-- **Consumer lag:** consumer xử lý chậm hơn tốc độ message được phát vào broker.
-- **Mạng không ổn định:** kết nối giữa ứng dụng và broker bị gián đoạn rồi tự phục hồi.
-- **Instance quá tải:** CPU, thread pool, garbage collection hoặc I/O làm chậm listener.
-- **Refresh tốn thời gian:** instance nhận event đúng lúc nhưng gọi Config Server, Git hoặc backend cấu hình chậm.
-- **Rebalance hoặc rolling deployment:** consumer tạm dừng khi instance khởi động lại hoặc nhóm consumer thay đổi.
-- **Broker recovery:** broker failover, reconnect hoặc chuyển leader làm tăng thời gian giao message.
+- **Broker backlog:** a queue or topic has a large volume of queued messages waiting to be processed.
+- **Consumer lag:** consumers process slower than messages are published to the broker.
+- **Unstable network:** connections between applications and the broker drop and reconnect.
+- **Overloaded instance:** CPU, thread pools, garbage collection, or I/O slow down the listener.
+- **Slow refresh:** the instance receives the event on time, but calling Config Server, Git, or the config backend is slow.
+- **Rebalance or rolling deployment:** consumers pause temporarily while instances restart or consumer groups rebalance.
+- **Broker recovery:** broker failover, reconnects, or leader elections increase message delivery latency.
 
-Cần xác định event trễ ở bước nào. Nếu broker chưa giao message, cần điều tra queue depth, consumer lag và kết nối. Nếu instance đã nhận event nhưng refresh kéo dài, hãy kiểm tra thời gian gọi Config Server, Git fetch, bean rebinding, callback đóng tài nguyên và tạo target mới.
+Identify at which stage the delay happens. If the broker has not delivered the message yet, investigate queue depth, consumer lag, and connectivity. If the instance received the event but the refresh drags on, inspect Config Server call latency, Git fetches, bean rebinding, resource teardown callbacks, and new target creation.
 
-Ví dụ, một đợt refresh toàn cụm có thể làm nhiều instance đồng thời gọi Config Server và Git backend. Nếu backend bị quá tải, event đã được giao nhưng quá trình áp dụng vẫn chậm. Khi đó cần theo dõi cả broker và Config Server, tránh chỉ tăng số lần retry của message.
+For instance, a cluster-wide refresh can cause many instances to call Config Server and the Git backend simultaneously. If the backend is overloaded, events are delivered on time yet application takes a long time. In that case, monitor both the broker and Config Server instead of merely increasing message retry counts.
 
-## 3. Vì sao event có thể bị xử lý lặp?
+## 3. Why Can Events Be Processed Repeatedly?
 
-Một số message broker và binder hỗ trợ redelivery. Message có thể được giao lại khi consumer xử lý xong nhưng acknowledgement đến broker bị mất, consumer dừng giữa quá trình xử lý hoặc lỗi tạm thời khiến broker đưa message trở lại hàng đợi. Producer cũng có thể gửi lại khi kết quả lần gửi trước không rõ ràng; người vận hành có thể gọi endpoint nhiều lần vì không nhận được phản hồi.
+Some message brokers and binders support redelivery. Messages can be redelivered when a consumer finishes processing but the acknowledgement to the broker is lost, the consumer stops mid-processing, or a transient failure causes the broker to return the message to the queue. Producers may also resend when the previous attempt's outcome is unclear; operators might invoke the endpoint multiple times after seeing no response.
 
-Các nguyên nhân thường gặp:
+Common causes:
 
-- Consumer xử lý event nhưng dừng trước khi xác nhận hoàn tất với broker.
-- Kết nối bị ngắt ngay sau khi xử lý, khiến broker không biết consumer đã hoàn tất.
-- Cấu hình retry hoặc redelivery của binder.
-- Pipeline retry HTTP request sau timeout dù lần publish đầu có thể đã thành công.
-- Operator gửi lại cùng yêu cầu khi chưa xác định kết quả lần trước.
-- Nhiều hệ thống phát refresh event cho cùng một lần thay đổi.
+- A consumer processes the event but stops before acknowledging completion to the broker.
+- Connection drops immediately after processing, leaving the broker unaware the consumer finished.
+- Binder retry or redelivery configuration.
+- A pipeline retries an HTTP request after a timeout even though the first publish succeeded.
+- An operator resends the same request while uncertain of the previous outcome.
+- Multiple systems emit refresh events for the same change.
 
-Spring Cloud Bus có cơ chế nhận diện event do chính instance phát ra để tránh xử lý lại event đó khi nó quay về từ message queue. Cơ chế này dựa trên service ID của instance. Đây là bảo vệ cho đường đi của event do origin phát ra; không phải cam kết exactly-once hoặc cơ chế dedup tổng quát cho mọi event trùng lặp. Service ID của các instance phải duy nhất, nếu không việc định tuyến và nhận diện event có thể sai. Xem [Spring Cloud Bus — Addressing Instances](https://docs.spring.io/spring-cloud-bus/reference/spring-cloud-bus/addressing.html).
+Spring Cloud Bus includes a mechanism to detect events emitted by an instance itself so it avoids reprocessing them when they loop back from the message queue. This mechanism relies on the instance's service ID. It protects against self-origin event loops; it is not an exactly-once guarantee or a general deduplication mechanism for all duplicate events. Instance service IDs must be unique, or event routing and origin detection can fail. See [Spring Cloud Bus — Addressing Instances](https://docs.spring.io/spring-cloud-bus/reference/spring-cloud-bus/addressing.html).
 
-Với refresh event mặc định, xử lý lặp thường khiến client tải lại cùng trạng thái cấu hình và làm mới scope thêm lần nữa. Nếu target mới đã được tạo sau lần refresh đầu, lần refresh thứ hai có thể loại target mới khỏi cache và khiến target khác được tạo ở lần truy cập tiếp theo. Vì vậy, callback đóng tài nguyên và quy trình tạo lại bean cần an toàn khi refresh được kích hoạt nhiều lần.
+With default refresh events, duplicate processing typically causes the client to reload the same configuration state and refresh scope once more. If a new target was already created after the first refresh, a second refresh can evict that new target from the cache so another target is created on the next access. Thus, resource-closing callbacks and bean recreation logic must be safe when refreshes are triggered multiple times.
 
-Với custom event có side effect nghiệp vụ, chẳng hạn tạo tài nguyên, gửi thông báo hoặc cập nhật dữ liệu, cần có idempotency key và cơ chế dedup ở tầng ứng dụng. Không dựa vào việc broker hoặc Bus chỉ giao event một lần.
+For custom events with business side effects—such as creating resources, sending notifications, or updating data—implement an idempotency key and deduplication at the application layer. Never rely on the broker or Bus delivering an event only once.
 
-## 4. Event đến sai thứ tự
+## 4. Out-of-Order Events
 
-Khi nhiều event được phát gần nhau, event có thể được xử lý theo thời điểm khác với thứ tự người vận hành mong đợi. Việc có bảo đảm thứ tự hay không phụ thuộc broker, partition, queue, concurrency, retry và cách các instance tiêu thụ message. Không nên mặc định toàn bộ event trong một cụm có thứ tự toàn cục.
+When multiple events are published close together, they may be processed in a different order than operators expect. Ordering guarantees depend on the broker, partitions, queues, concurrency, retries, and how instances consume messages. Never assume cluster-wide global ordering for all events.
 
-Ví dụ:
+Example:
 
-1. Pipeline phát event cho revision cấu hình R10.
-2. Một lúc sau, pipeline phát event cho R11.
-3. Instance A xử lý event R10 trước rồi R11.
-4. Instance B nhận R11 trước, nhưng event R10 bị trễ và được xử lý sau.
+1. The pipeline publishes an event for configuration revision R10.
+2. Shortly after, the pipeline publishes an event for R11.
+3. Instance A processes R10 first, then R11.
+4. Instance B receives R11 first, while R10 is delayed and processed afterward.
 
-Với **RefreshRemoteApplicationEvent** mặc định, event chủ yếu yêu cầu client lấy lại cấu hình từ Config Server. Nếu cả hai lần fetch đều đọc cùng nguồn cấu hình hiện tại, event cũ đến muộn vẫn có thể khiến client tải trạng thái mới nhất. Nhưng nếu hệ thống gửi custom event chứa trực tiếp giá trị hoặc revision cũ và áp dụng payload đó, event đến sai thứ tự có thể khiến ứng dụng quay lại trạng thái cũ.
+With the default **RefreshRemoteApplicationEvent**, the event mainly asks the client to re-fetch configuration from Config Server. If both fetches read the same current config source, a late old event may still load the latest state. However, if a system sends custom events directly carrying old values or revisions and applies that payload, out-of-order delivery can revert the application to stale state.
 
-Không so sánh commit SHA theo thứ tự chữ cái để quyết định revision nào mới hơn. Git commit hash là định danh, không phải số thứ tự. Nếu cần kiểm soát thứ tự rollout, hãy gắn một **generation** hoặc sequence tăng đơn điệu cho mỗi lần phát hành cấu hình.
+Do not compare commit SHAs alphabetically to decide which revision is newer. A Git commit hash is an identifier, not a sequence number. If rollout ordering must be controlled, attach a monotonically increasing **generation** or sequence number to each configuration release.
 
-Ví dụ bản ghi rollout:
+Example rollout record:
 
 ~~~yaml
 rollout:
@@ -116,27 +116,27 @@ rollout:
   git-revision: 7d2f8c1
 ~~~
 
-Khi instance nhận tín hiệu refresh, nó đọc trạng thái rollout hiện tại từ nguồn điều phối đáng tin cậy. Nếu generation đã áp dụng bằng hoặc mới hơn generation cần xử lý, instance có thể bỏ qua thao tác lặp. Nếu generation mong muốn lớn hơn, instance tải cấu hình, xác minh revision và ghi nhận trạng thái mới.
+When an instance receives a refresh signal, it reads the current rollout state from a trusted coordination source. If the already-applied generation is equal to or newer than the target generation, the instance can skip duplicate work. If the desired generation is higher, the instance fetches configuration, verifies the revision, and records the new state.
 
-Generation trong ví dụ là metadata do quy trình triển khai quản lý; nó không phải field mặc định được Spring Cloud Bus tự thêm vào mọi refresh event.
+The generation in this example is metadata managed by the deployment workflow; it is not a default field automatically added by Spring Cloud Bus to every refresh event.
 
-## 5. Event bị bỏ lỡ hoặc không được xử lý
+## 5. Missed or Unprocessed Events
 
-Một instance có thể không nhận được event trong các tình huống:
+An instance can miss an event in these scenarios:
 
-- Instance chưa chạy hoặc chưa kết nối broker khi event được phát, trong khi cấu hình queue/topic không lưu message cho consumer đó.
-- Consumer group, queue binding, subscription hoặc retention không được cấu hình theo nhu cầu replay.
-- Instance dùng destination hoặc service ID không khớp với đích event.
-- Nhiều instance vô tình dùng cùng service ID khiến Bus nhận diện sai origin hoặc định tuyến sai.
-- Broker ACL, network policy hoặc credential ngăn instance subscribe.
-- Consumer lỗi liên tục và message bị drop hoặc chuyển sang dead-letter destination theo cấu hình binder.
-- Message đã hết thời gian lưu hoặc offset của consumer đã vượt qua vị trí cần xử lý.
+- The instance was not running or not connected to the broker when the event was published, while the queue/topic configuration does not retain messages for that consumer.
+- Consumer group, queue binding, subscription, or retention is not configured for replay needs.
+- The instance uses a destination or service ID that does not match the event target.
+- Multiple instances accidentally share the same service ID, causing the Bus to misidentify origins or misroute.
+- Broker ACLs, network policies, or credentials prevent the instance from subscribing.
+- The consumer fails repeatedly and the message is dropped or routed to a dead-letter destination per binder configuration.
+- The message expired past retention or the consumer offset already advanced past it.
 
-Không thể kết luận một event chắc chắn được replay chỉ vì broker là Kafka hoặc RabbitMQ. Độ bền, retention, queue durability, consumer group, acknowledgement, retry và dead-letter behavior phụ thuộc broker cùng cấu hình binder. Hãy kiểm tra cấu hình thực tế của môi trường.
+You cannot assume an event will automatically replay simply because the broker is Kafka or RabbitMQ. Durability, retention, queue durability, consumer groups, acknowledgements, retries, and dead-letter behavior depend on both the broker and binder configuration. Inspect your environment's actual settings.
 
-Spring Cloud Bus yêu cầu service ID duy nhất cho mỗi instance. Có thể cấu hình **spring.cloud.bus.id**; mặc định ID được tạo từ thông tin application và instance. Nếu chạy nhiều replica ngoài nền tảng tự cấp index, cần cung cấp index hoặc ID riêng cho từng instance. Xem [Spring Cloud Bus — Addressing Instances](https://docs.spring.io/spring-cloud-bus/reference/spring-cloud-bus/addressing.html).
+Spring Cloud Bus requires a unique service ID per instance. You can configure **spring.cloud.bus.id**; by default the ID is derived from application and instance metadata. When running multiple replicas outside a platform that auto-assigns indexes, supply a distinct index or ID for each instance. See [Spring Cloud Bus — Addressing Instances](https://docs.spring.io/spring-cloud-bus/reference/spring-cloud-bus/addressing.html).
 
-Ví dụ định danh cho từng replica:
+Illustrative per-replica identity example:
 
 ~~~yaml
 spring:
@@ -147,11 +147,11 @@ spring:
       id: order-service:replica-1:pod-7f8c
 ~~~
 
-Đây là ví dụ cấu hình minh họa; giá trị định danh phải khác nhau ở mỗi replica. Không dùng cùng một ID tĩnh cho mọi replica.
+This configuration is illustrative; identifier values must differ across replicas. Never share one static ID across all replicas.
 
-## 6. Quan sát event bằng Bus trace
+## 6. Observing Events with Bus Trace
 
-Spring Cloud Bus hỗ trợ trace event và acknowledgement. Với các phiên bản hiện hành có endpoint **/actuator/bustrace**, có thể bật:
+Spring Cloud Bus supports tracing events and acknowledgements. In current versions providing the **/actuator/bustrace** endpoint, you can enable:
 
 ~~~yaml
 spring:
@@ -167,24 +167,24 @@ management:
         include: health,info,busrefresh,bustrace
 ~~~
 
-Sau đó đọc:
+Then read:
 
 ~~~text
 GET /actuator/bustrace
 ~~~
 
-Trace có thể ghi nhận:
+Trace can record:
 
-- Thời điểm event được phát.
+- Timestamp when the event was published.
 - Event ID.
-- Event type, ví dụ **RefreshRemoteApplicationEvent**.
+- Event type, such as **RefreshRemoteApplicationEvent**.
 - Origin service.
 - Destination.
-- Acknowledgement từ các instance.
+- Acknowledgements from instances.
 
-Tài liệu Spring Cloud Bus hiện hành dùng **spring.cloud.bus.trace.enabled=true** và yêu cầu expose endpoint **bustrace**. Các phiên bản cũ có thể dùng cách trace hoặc endpoint khác; hãy kiểm tra tài liệu đúng release train của dự án. Xem [Spring Cloud Stream — Bus Configuration and Tracing](https://docs.spring.io/spring-cloud-stream/reference/bus/configuration.html).
+Current Spring Cloud Bus documentation uses **spring.cloud.bus.trace.enabled=true** and requires exposing the **bustrace** endpoint. Older versions may use different trace mechanisms or endpoints; check documentation for your project's release train. See [Spring Cloud Stream — Bus Configuration and Tracing](https://docs.spring.io/spring-cloud-stream/reference/bus/configuration.html).
 
-Ví dụ dữ liệu trace minh họa:
+Illustrative trace payload example:
 
 ~~~json
 {
@@ -197,59 +197,59 @@ Ví dụ dữ liệu trace minh họa:
 }
 ~~~
 
-Một instance nhận event có thể phát trace acknowledgement với cùng event ID. Dựa vào đó, vận hành có thể xác định instance nào đã báo nhận và instance nào chưa xuất hiện trong trace.
+An instance receiving the event can emit a trace acknowledgement with the same event ID. From this, operators can identify which instances acknowledged receipt and which have not appeared in the trace.
 
-Tuy nhiên, trace acknowledgement chỉ là một tín hiệu trong chuỗi xử lý. Nó không thay thế xác nhận ứng dụng đã fetch đúng revision, tạo lại bean thành công và vượt qua readiness check.
+However, a trace acknowledgement is only one signal in the processing chain. It does not replace verifying that the application fetched the right revision, recreated beans cleanly, and passed readiness checks.
 
-Theo cấu hình mặc định hiện hành, Bus trace dùng **InMemoryTraceRepository**. Dữ liệu trong bộ nhớ có thể mất khi instance restart và không phù hợp làm audit log dài hạn. Nếu cần truy vấn tập trung hoặc lưu dấu vết rollout, hãy cung cấp TraceRepository phù hợp hoặc chuyển các sự kiện trace sang hệ thống quan sát tập trung.
+By default in current versions, Bus trace uses **InMemoryTraceRepository**. In-memory data can be lost when an instance restarts and is unsuitable as a long-term audit log. If centralized querying or rollout audit trails are needed, supply an appropriate `TraceRepository` or forward trace events to a centralized observability system.
 
-## 7. Kết hợp broker metrics và application metrics
+## 7. Combining Broker Metrics and Application Metrics
 
-Bus trace cho biết đường đi của event ở tầng Bus. Broker metrics giúp tìm nguyên nhân giao nhận, còn application metrics xác nhận trạng thái cấu hình đã áp dụng.
+Bus trace reveals the event path at the Bus layer. Broker metrics help pinpoint delivery issues, while application metrics confirm the applied configuration state.
 
-| Lớp quan sát | Chỉ số hoặc dữ liệu cần theo dõi | Câu hỏi cần trả lời |
+| Observability Layer | Metrics or Data to Track | Question to Answer |
 |---|---|---|
-| Publisher | Số event gửi, lỗi publish, thời gian gửi | Lệnh refresh có phát được event không? |
-| Broker | Queue depth, consumer lag, unacked, redelivery, DLQ count | Message đang chờ, bị giao lại hay bị chuyển DLQ? |
-| Bus | Sent, ack, event ID, origin, destination, timestamp | Instance nào đã nhận event? |
-| Config Client | Thời gian fetch, refresh success/failure, lỗi bind | Client có tải và xử lý cấu hình được không? |
-| Application | Applied generation/revision, thời điểm áp dụng, readiness | Instance đang sử dụng cấu hình nào và có hoạt động tốt không? |
+| Publisher | Sent event count, publish errors, publish latency | Did the refresh command emit the event? |
+| Broker | Queue depth, consumer lag, unacked, redeliveries, DLQ count | Are messages waiting, redelivered, or sent to DLQ? |
+| Bus | Sent, ack, event ID, origin, destination, timestamp | Which instances received the event? |
+| Config Client | Fetch duration, refresh success/failure, bind errors | Could the client fetch and process configuration? |
+| Application | Applied generation/revision, apply timestamp, readiness | Which config is the instance using and is it healthy? |
 
-Nên gắn các thông tin sau vào log hoặc metric không nhạy cảm:
+Attach the following non-sensitive metadata to logs or metrics:
 
 - Application, profile, label.
-- Git commit SHA hoặc config revision.
+- Git commit SHA or config revision.
 - Rollout generation.
-- Event ID và origin.
+- Event ID and origin.
 - Instance ID.
-- Thời điểm nhận event, bắt đầu refresh và hoàn tất áp dụng.
-- Kết quả thành công/thất bại cùng mã lỗi đã chuẩn hóa.
+- Timestamps for event receipt, refresh start, and apply completion.
+- Success/failure outcome along with standardized error codes.
 
-Không ghi toàn bộ Environment, password, token hoặc private key vào log. Nếu cần xác minh một giá trị nhạy cảm, chỉ ghi trạng thái đã có/thiếu hoặc fingerprint không thể khôi phục theo chính sách bảo mật.
+Never log the entire `Environment`, passwords, tokens, or private keys. If you need to verify a sensitive value, log only presence/absence or an irreversible fingerprint per security policy.
 
-## 8. Thiết kế xử lý idempotent
+## 8. Designing Idempotent Processing
 
-Một thao tác idempotent có thể được thực hiện nhiều lần mà trạng thái cuối không bị sai lệch. Với refresh cấu hình, mục tiêu là nhiều event cùng yêu cầu một trạng thái không khiến ứng dụng thực hiện side effect không cần thiết hoặc để lại resource cũ.
+An idempotent operation can be executed multiple times without corrupting the final state. For configuration refreshes, the goal is that multiple events requesting the same state do not cause unnecessary side effects or leave stale resources behind.
 
-Một quy trình xử lý nên có:
+A processing workflow should:
 
-1. Xác định application/profile/label và generation mong muốn.
-2. Kiểm tra revision hiện tại của instance.
-3. Nếu instance đã áp dụng generation đó, ghi nhận duplicate/no-op.
-4. Nếu revision mới hơn đang được yêu cầu, tải cấu hình từ Config Server.
-5. Kiểm tra response có đúng application, profile, label và revision dự kiến.
-6. Áp dụng refresh; callback đóng tài nguyên cũ phải an toàn khi gọi lặp.
-7. Buộc tạo hoặc kiểm tra target mới nếu cần.
-8. Chỉ ghi nhận generation đã áp dụng sau khi bước xác minh thành công.
+1. Identify target application/profile/label and desired generation.
+2. Check the instance's current revision.
+3. If the instance has already applied that generation, log duplicate/no-op.
+4. If a newer revision is requested, fetch configuration from Config Server.
+5. Verify the response matches the expected application, profile, label, and revision.
+6. Apply the refresh; callbacks closing old resources must be safe under repeated calls.
+7. Force creation or verification of new targets if needed.
+8. Record the applied generation only after verification succeeds.
 
-Ví dụ pseudocode cho custom event handler:
+Pseudocode example for a custom event handler:
 
 ~~~java
 public void handle(ConfigRefreshRequested event) {
     long desiredGeneration = rolloutState.currentGeneration();
 
     if (desiredGeneration <= appliedState.generation()) {
-        return; // Event lặp hoặc trạng thái đã mới hơn
+        return; // Duplicate event or state is already newer
     }
 
     refreshFromConfigServer();
@@ -264,160 +264,159 @@ public void handle(ConfigRefreshRequested event) {
 }
 ~~~
 
-Đây là pseudocode mô tả nguyên tắc, không phải handler có thể sao chép trực tiếp cho event mặc định của Spring Cloud Bus. RefreshRemoteApplicationEvent mặc định không tự mang generation rollout tùy chỉnh. Muốn dùng generation, cần lưu trạng thái rollout ở một nguồn điều phối hoặc xây dựng custom event/handler phù hợp.
+This pseudocode illustrates the principle, not a handler to copy verbatim for default Spring Cloud Bus events. The default `RefreshRemoteApplicationEvent` does not carry a custom rollout generation automatically. To use generations, store rollout state in a coordination source or build an appropriate custom event/handler.
 
-Với custom event gây side effect, có thể lưu event ID hoặc idempotency key đã xử lý trong kho dữ liệu bền vững. Cần cập nhật trạng thái xử lý theo cách nguyên tử phù hợp với side effect; chỉ lưu event ID trong memory không đủ nếu instance restart.
+For custom events causing side effects, store processed event IDs or idempotency keys in a durable data store. Update processing state atomically alongside the side effect; storing event IDs only in memory is insufficient across instance restarts.
 
-## 9. Đối soát trạng thái khi instance bỏ lỡ event
+## 9. State Reconciliation When Instances Miss Events
 
-Đối soát trạng thái (reconciliation) là quá trình so sánh trạng thái thực tế của từng instance với trạng thái cấu hình mong muốn, sau đó sửa sai lệch. Đây là cơ chế phục hồi quan trọng vì event bus không nên là nơi duy nhất lưu trạng thái cần đạt.
+Reconciliation is the process of comparing each instance's actual state against the desired configuration state, then correcting drift. This is a critical recovery mechanism because an event bus should not be the sole store of target state.
 
-Nguồn trạng thái mong muốn có thể là pipeline triển khai hoặc control plane lưu:
+The desired-state source can be the deployment pipeline or a control plane storing:
 
-- Generation của lần rollout.
-- Git commit SHA hoặc revision của backend.
-- Application, profile và label.
-- Thời điểm rollout bắt đầu.
-- Danh sách instance dự kiến phải áp dụng.
+- Rollout generation.
+- Git commit SHA or backend revision.
+- Application, profile, and label.
+- Rollout start timestamp.
+- List of instances expected to apply the change.
 
-Mỗi instance nên báo cáo trạng thái thực tế:
+Each instance should report its actual state:
 
-- Generation đã áp dụng.
-- Revision đã fetch.
-- Thời điểm refresh thành công gần nhất.
-- Trạng thái health sau khi tạo lại bean.
-- Lỗi gần nhất nếu refresh thất bại.
+- Applied generation.
+- Fetched revision.
+- Timestamp of most recent successful refresh.
+- Health status after recreating beans.
+- Most recent error if refresh failed.
 
-Bảng ví dụ:
+Example table:
 
-| Instance | Desired generation | Applied generation | Revision | Trạng thái |
+| Instance | Desired generation | Applied generation | Revision | Status |
 |---|---:|---:|---|---|
-| order-0 | 42 | 42 | **7d2f8c1** | Đã đồng bộ |
-| order-1 | 42 | 41 | **4ab31d0** | Cần đối soát |
-| order-2 | 42 | 42 | **7d2f8c1** | Đã đồng bộ |
-| order-3 | 42 | 0 | Chưa có | Chưa áp dụng |
+| order-0 | 42 | 42 | **7d2f8c1** | In sync |
+| order-1 | 42 | 41 | **4ab31d0** | Needs reconciliation |
+| order-2 | 42 | 42 | **7d2f8c1** | In sync |
+| order-3 | 42 | 0 | None | Not applied |
 
-Trong ví dụ này, order-1 và order-3 cần được xử lý. Pipeline không nên chỉ nhìn thấy event đã publish rồi kết luận rollout hoàn tất.
+In this example, `order-1` and `order-3` need attention. The pipeline should not see a published event and conclude the rollout is finished.
 
-Một chu trình reconciliation có thể gồm:
+A reconciliation loop can consist of:
 
 ~~~mermaid
 flowchart TD
-    A["Đọc desired generation và revision"] --> B["Thu thập applied state từ từng instance"]
-    B --> C{"Tất cả instance đã đồng bộ?"}
-    C -->|Có| D["Đánh dấu rollout hoàn tất"]
-    C -->|Không| E["Xác định instance thiếu hoặc lệch revision"]
-    E --> F["Kiểm tra broker, Config Server và lỗi refresh"]
-    F --> G["Gửi lại refresh có mục tiêu hoặc yêu cầu instance tự reconcile"]
-    G --> H["Xác minh revision và health"]
+    A["Read desired generation and revision"] --> B["Collect applied state from each instance"]
+    B --> C{"All instances in sync?"}
+    C -->|Yes| D["Mark rollout complete"]
+    C -->|No| E["Identify missing or drifted instances"]
+    E --> F["Check broker, Config Server, and refresh errors"]
+    F --> G["Send targeted refresh or ask instance to self-reconcile"]
+    G --> H["Verify revision and health"]
     H --> B
 ~~~
 
-Có thể kích hoạt reconciliation theo ba cách:
+Reconciliation can be triggered in three ways:
 
-- **Khi instance khởi động:** client đọc cấu hình và báo revision đã áp dụng trước khi readiness chuyển sang sẵn sàng.
-- **Theo chu kỳ:** một controller hoặc job định kỳ so sánh desired/applied generation và yêu cầu refresh khi lệch.
-- **Sau sự cố hoặc rollout:** pipeline kiểm tra từng instance và chỉ phát lại event cho nhóm chưa đồng bộ.
+- **At instance startup:** the client reads configuration and reports the applied revision before readiness flips to ready.
+- **Periodically:** a controller or scheduled job compares desired/applied generations and requests a refresh on drift.
+- **After incidents or rollouts:** the pipeline inspects every instance and re-emits events only to out-of-sync subsets.
 
-Không nên tạo một vòng polling quá dày làm Config Server và Git backend quá tải. Dùng chu kỳ có giới hạn, jitter và backoff; chỉ refresh khi phát hiện revision thực sự thay đổi.
+Avoid aggressive polling loops that overload Config Server and the Git backend. Use bounded intervals, jitter, and backoff; refresh only when a genuine revision change is detected.
 
-## 10. Retry, dead-letter queue và phát lại message
+## 10. Retries, Dead-Letter Queues, and Replaying Messages
 
-Retry hữu ích khi lỗi có tính tạm thời, chẳng hạn Config Server timeout hoặc kết nối broker gián đoạn. Tuy nhiên, retry vô hạn có thể giữ message trong trạng thái lỗi, gây backlog và làm chậm các event khác.
+Retries help when errors are transient, such as Config Server timeouts or brief broker disconnects. However, infinite retries can trap failing messages, create backlogs, and delay other events.
 
-Dead-letter queue/topic giúp giữ message không xử lý được sau khi retry hết giới hạn. Cấu hình cụ thể phụ thuộc binder:
+A dead-letter queue/topic retains messages that remain unprocessable after exhausting retries. Specific settings depend on the binder:
 
-- Với Kafka binder, DLQ phải được bật rõ ràng và consumer cần có group; DLQ không được bật mặc định. Sau khi số lần retry cấu hình đã hết, record lỗi có thể được chuyển đến dead-letter topic. Xem [Kafka Dead-Letter Topic Processing](https://docs.spring.io/spring-cloud-stream/reference/kafka/kafka-binder/dlq.html).
-- Với Rabbit binder, cấu hình DLQ và retry sử dụng các thuộc tính riêng của binder. Không sao chép nguyên cấu hình Kafka sang RabbitMQ.
-- Một số binder hoặc cấu hình có thể drop message lỗi, requeue hoặc chuyển DLQ. Hãy kiểm tra tài liệu binder đang dùng thay vì giả định mọi môi trường có cùng hành vi.
+- With the Kafka binder, DLQ must be explicitly enabled and consumers need a group; DLQ is not enabled by default. Once configured retries are exhausted, failing records can be routed to a dead-letter topic. See [Kafka Dead-Letter Topic Processing](https://docs.spring.io/spring-cloud-stream/reference/kafka/kafka-binder/dlq.html).
+- With the Rabbit binder, DLQ and retry settings use binder-specific properties. Do not copy Kafka configuration verbatim to RabbitMQ.
+- Some binders or configurations may drop failing messages, requeue them, or route to a DLQ. Check documentation for the binder in use instead of assuming identical behavior everywhere.
 
-Khi phát lại message từ DLQ:
+When replaying messages from a DLQ:
 
-1. Xác định event ID, origin, destination và lỗi gốc.
-2. Phân biệt lỗi tạm thời với lỗi vĩnh viễn.
-3. Khắc phục nguyên nhân trước khi replay.
-4. Giới hạn số lần replay và ghi lại người thực hiện.
-5. Kiểm tra event có còn phù hợp với desired generation hiện tại không.
-6. Nếu event đã cũ, có thể bỏ qua và chạy reconciliation để instance lấy trạng thái hiện hành.
-7. Xác minh applied revision và health sau khi xử lý.
+1. Identify event ID, origin, destination, and root error.
+2. Distinguish transient errors from permanent errors.
+3. Fix the underlying cause before replaying.
+4. Limit replay attempts and record the operator executing them.
+5. Check whether the event still matches the current desired generation.
+6. If the event is stale, discard it and run reconciliation so the instance fetches the current state.
+7. Verify applied revision and health after processing.
 
-Không replay mù quáng một event cũ vào môi trường đã có revision mới. Với refresh notification mặc định, việc fetch lại trạng thái hiện tại thường phù hợp hơn việc cố áp dụng một snapshot cũ. Với custom event mang payload, cần kiểm tra generation trước khi áp dụng.
+Never blindly replay an old event into an environment that has already moved to a newer revision. For default refresh notifications, re-fetching current state is usually better than trying to apply an old snapshot. For custom events carrying payloads, check the generation before applying.
 
-## 11. Định tuyến và service ID ảnh hưởng đến đối soát
+## 11. How Routing and Service IDs Affect Reconciliation
 
-Spring Cloud Bus dùng service ID để định tuyến event. Endpoint có thể nhắm đến một instance cụ thể hoặc tất cả instance của một service bằng destination pattern. Ví dụ:
+Spring Cloud Bus uses service IDs to route events. Endpoints can target a specific instance or all instances of a service via destination patterns. Example:
 
 ~~~text
 POST /actuator/busrefresh/order-service:9000
 POST /actuator/busrefresh/order-service:**
 ~~~
 
-Destination **order-service:**** nhắm đến các instance của service có ID phù hợp với pattern. Cần kiểm tra service ID thực tế trước khi gửi event; nếu ID không duy nhất hoặc pattern không khớp, một số instance có thể không xử lý message. Xem [Spring Cloud Bus — Addressing Instances](https://docs.spring.io/spring-cloud-bus/reference/spring-cloud-bus/addressing.html).
+The destination **order-service:**** targets instances of the service whose IDs match the pattern. Verify actual service IDs before emitting events; if IDs are not unique or patterns fail to match, some instances will skip messages. See [Spring Cloud Bus — Addressing Instances](https://docs.spring.io/spring-cloud-bus/reference/spring-cloud-bus/addressing.html).
 
-Định tuyến đúng không thay thế reconciliation. Một event được gửi đến pattern toàn service vẫn có thể bị trễ hoặc không được xử lý bởi instance đang mất kết nối broker. Danh sách instance mong đợi phải được đối chiếu với danh sách instance báo applied state.
+Correct routing does not replace reconciliation. An event sent to a service-wide pattern can still arrive late or miss an instance temporarily disconnected from the broker. The expected instance list must be reconciled against the list of instances reporting applied state.
 
-## 12. Quy trình vận hành một lần rollout cấu hình
+## 12. Operational Workflow for a Configuration Rollout
 
-Một quy trình có thể kiểm toán nên đi qua các bước:
+An auditable workflow should follow these steps:
 
-1. **Tạo revision:** pipeline xác định Git commit hoặc revision cấu hình, application/profile/label và generation tăng dần.
-2. **Kiểm tra Config Server:** gọi endpoint môi trường để xác nhận Config Server trả đúng revision trước khi phát event.
-3. **Ghi desired state:** lưu generation và revision mong muốn vào hệ thống điều phối.
-4. **Phát Bus event:** gửi refresh event đến service hoặc instance cần cập nhật; ghi nhận event ID.
-5. **Theo dõi delivery:** kiểm tra sent/ack trong Bus trace và queue depth/consumer lag của broker.
-6. **Theo dõi apply:** mỗi instance báo revision đã fetch, thời gian refresh và trạng thái health.
-7. **Đối soát:** tìm instance thiếu acknowledgement, thiếu applied state hoặc đang ở revision cũ.
-8. **Phục hồi có mục tiêu:** sửa broker/Config Server, replay nếu phù hợp hoặc yêu cầu instance reconcile lại.
-9. **Xác nhận hoàn tất:** chỉ đánh dấu rollout thành công khi toàn bộ instance thuộc phạm vi đã đạt desired generation hoặc được xử lý theo chính sách ngoại lệ được phê duyệt.
+1. **Create revision:** the pipeline records the Git commit or config revision, application/profile/label, and incrementing generation.
+2. **Verify Config Server:** call the environment endpoint to confirm Config Server serves the right revision before publishing events.
+3. **Record desired state:** persist desired generation and revision in the orchestration system.
+4. **Emit Bus event:** send the refresh event to the target service or instance; record the event ID.
+5. **Monitor delivery:** inspect sent/ack entries in Bus trace and broker queue depth/consumer lag.
+6. **Monitor apply:** each instance reports fetched revision, refresh duration, and health status.
+7. **Reconcile:** locate instances missing acknowledgements, missing applied state, or running an old revision.
+8. **Targeted recovery:** fix broker/Config Server issues, replay if appropriate, or trigger instance self-reconciliation.
+9. **Confirm completion:** mark the rollout complete only when all in-scope instances reach the desired generation or are handled under an approved exception policy.
 
-Một acknowledgement không nên được dùng làm điều kiện duy nhất để hoàn tất rollout. Điều kiện hoàn tất nên dựa trên trạng thái cấu hình thực tế và health của từng instance.
+A single acknowledgement should not be the sole criterion for completing a rollout. Completion criteria should rely on each instance's actual configuration state and health.
 
-## 13. Bảo vệ endpoint và dữ liệu vận hành
+## 13. Securing Endpoints and Operational Data
 
-Các endpoint **busrefresh**, **busenv** và endpoint trace có thể ảnh hưởng diện rộng hoặc tiết lộ metadata vận hành. Hãy:
+The **busrefresh**, **busenv**, and trace endpoints can have wide impact or expose operational metadata. Always:
 
-- Chỉ expose endpoint cần thiết.
-- Bảo vệ bằng xác thực và phân quyền; giới hạn ai có quyền phát refresh.
-- Giới hạn destination để tránh refresh nhầm toàn bộ hệ thống.
-- Bảo vệ broker bằng TLS, ACL và credential riêng.
-- Không đưa secret hoặc nội dung cấu hình nhạy cảm vào custom event.
-- Lưu audit record cho người yêu cầu, thời điểm, lý do, event ID và phạm vi đích.
-- Giới hạn quyền xem Bus trace và DLQ vì metadata có thể tiết lộ topology hoặc tên service nội bộ.
+- Expose only necessary endpoints.
+- Protect them with authentication and authorization; restrict who can emit refreshes.
+- Restrict destinations to prevent accidentally refreshing the entire system.
+- Protect the broker with TLS, ACLs, and dedicated credentials.
+- Never place secrets or sensitive configuration content inside custom events.
+- Retain audit records for requester, timestamp, reason, event ID, and target scope.
+- Restrict access to Bus trace and DLQs because metadata can reveal internal topology or service names.
 
-Một event refresh lặp có thể tạo tải lên Config Server và khiến nhiều target bị hủy/tạo lại. Vì vậy, quyền phát event cần được quản lý tương tự quyền triển khai cấu hình.
+Repeated refresh events can load Config Server and cause many targets to be destroyed and recreated. Manage event-publishing permissions with the same rigor as configuration deployment permissions.
 
-## 14. Lỗi thường gặp
+## 14. Common Errors
 
-| Hiện tượng | Nguyên nhân có thể | Cách kiểm tra hoặc khắc phục |
+| Symptom | Possible Cause | How to Check or Fix |
 |---|---|---|
-| Event sent nhưng một instance không có ack | Instance mất kết nối, sai destination hoặc service ID trùng | Kiểm tra broker subscription, Bus trace và ID từng replica |
-| Event đến muộn | Queue backlog, consumer lag hoặc refresh chậm | So sánh timestamp sent/ack với broker và Config Server metrics |
-| Một instance refresh nhiều lần | Redelivery, pipeline retry hoặc operator gửi lặp | Đối chiếu event ID, origin và log refresh; làm thao tác idempotent |
-| Instance có ack nhưng vẫn dùng revision cũ | Ack chỉ phản ánh event được nhận, refresh/fetch có thể thất bại | Kiểm tra applied revision, refresh error và readiness |
-| Một số instance không nhận event sau restart | Queue/topic retention hoặc consumer group không giữ vị trí cần thiết | Kiểm tra durability, offset, subscription và replay policy |
-| Event cũ đến sau event mới | Publish đồng thời, retry hoặc thứ tự xử lý khác nhau | Dùng generation tăng dần và luôn đối chiếu desired state |
-| DLQ tăng liên tục | Consumer xử lý lỗi vĩnh viễn hoặc retry policy không phù hợp | Phân tích exception, sửa nguyên nhân rồi replay có kiểm soát |
-| Rollout báo thành công dù còn instance lệch | Chỉ kiểm tra publish/ack, không kiểm tra applied state | Bổ sung reconciliation theo từng instance và revision |
+| Event sent yet an instance has no ack | Instance disconnected, wrong destination, or duplicate service ID | Inspect broker subscriptions, Bus trace, and per-replica IDs |
+| Event arrives late | Queue backlog, consumer lag, or slow refresh | Compare sent/ack timestamps against broker and Config Server metrics |
+| An instance refreshes multiple times | Redelivery, pipeline retry, or repeated operator calls | Correlate event ID, origin, and refresh logs; make processing idempotent |
+| Instance acks yet still runs old revision | Ack reflects event receipt only; refresh/fetch may have failed | Check applied revision, refresh errors, and readiness |
+| Some instances miss events after restart | Queue/topic retention or consumer group did not preserve position | Check durability, offsets, subscriptions, and replay policy |
+| Old event arrives after new event | Concurrent publishes, retries, or differing processing order | Use monotonically increasing generations and always reconcile desired state |
+| DLQ grows continuously | Consumer hits permanent errors or misconfigured retry policy | Inspect exceptions, fix root cause, then perform controlled replay |
+| Rollout reports success while instances drift | Checked publish/ack only without checking applied state | Add per-instance and revision reconciliation |
 
-## 15. Tự kiểm tra
+## 15. Self-Check
 
-1. Vì sao cần phân biệt event được gửi, broker nhận, instance ack và cấu hình thực sự được áp dụng?
-2. Những nguyên nhân nào có thể khiến một refresh event bị giao trễ?
-3. Vì sao Bus có cơ chế bỏ qua event do origin phát ra nhưng vẫn không bảo đảm exactly-once cho mọi event?
-4. Nếu hai refresh event đến sai thứ tự, vì sao generation tăng dần hữu ích hơn việc so sánh Git SHA?
-5. Vì sao Bus acknowledgement không chứng minh target bean mới đã khởi tạo thành công?
-6. Broker, binder và consumer group ảnh hưởng thế nào đến khả năng replay event bị bỏ lỡ?
-7. Cần ghi nhận dữ liệu nào để so sánh desired state với applied state của từng instance?
-8. Khi nào nên replay DLQ và khi nào nên bỏ event cũ rồi chạy reconciliation?
-9. Vì sao service ID phải duy nhất trong một Bus deployment?
-10. Điều kiện nào nên được dùng để đánh dấu một rollout cấu hình là hoàn tất?
+1. Why must we distinguish event sent, broker accepted, instance acked, and configuration actually applied?
+2. What causes can delay delivery of a refresh event?
+3. Why does the Bus ignore events emitted by the origin itself yet still not guarantee exactly-once delivery for all events?
+4. If two refresh events arrive out of order, why is a monotonically increasing generation more useful than comparing Git SHAs?
+5. Why does a Bus acknowledgement not prove new target beans initialized cleanly?
+6. How do the broker, binder, and consumer group affect the ability to replay missed events?
+7. What data must be recorded to compare desired state against each instance's applied state?
+8. When should you replay a DLQ versus discarding an old event and running reconciliation?
+9. Why must service IDs be unique in a Bus deployment?
+10. What condition should be used to mark a configuration rollout complete?
 
-Hãy dựng một môi trường test có Config Server, hai hoặc ba Config Client instance và một broker. Phát refresh event rồi mô phỏng ba tình huống: làm chậm consumer, gửi lặp cùng yêu cầu và tạm ngắt một instance khỏi broker. Ghi event ID, origin, destination, thời điểm sent/ack, broker lag và revision mà từng instance đang dùng. Sau đó khôi phục kết nối, chạy reconciliation để đưa tất cả instance về cùng generation. Cuối cùng, xác minh rằng duplicate event không tạo side effect không an toàn và rollout chỉ được đánh dấu hoàn tất sau khi từng instance đạt revision mong muốn.
+Set up a test environment with Config Server, two or three Config Client instances, and a broker. Emit a refresh event and simulate three scenarios: slowing down a consumer, sending duplicate requests, and temporarily disconnecting one instance from the broker. Record event ID, origin, destination, sent/ack timestamps, broker lag, and the revision each instance runs. Then restore connectivity and run reconciliation to bring every instance to the same generation. Finally, verify that duplicate events cause no unsafe side effects and that the rollout is marked complete only after each instance reaches the desired revision.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Cloud Bus — Bus Endpoints](https://docs.spring.io/spring-cloud-bus/reference/spring-cloud-bus/bus-endpoints.html)
 - [Spring Cloud Bus — Addressing Instances](https://docs.spring.io/spring-cloud-bus/reference/spring-cloud-bus/addressing.html)
 - [Spring Cloud Stream — Bus Configuration and Tracing](https://docs.spring.io/spring-cloud-stream/reference/bus/configuration.html)
 - [Spring Cloud Stream — Kafka Dead-Letter Topic Processing](https://docs.spring.io/spring-cloud-stream/reference/kafka/kafka-binder/dlq.html)
-

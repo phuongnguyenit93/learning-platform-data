@@ -1,29 +1,29 @@
-# Tái hiện lỗi chia sẻ tham chiếu và thiết kế biện pháp kiểm soát
+# Reproducing Shared Reference Bugs and Designing Control Boundaries
 
-Trong capstone này, bạn xây dựng một kho giỏ hàng bằng Spring Data KeyValue và Map adapter. Mục tiêu là tái hiện một lỗi khó nhận ra: service đọc một entity, thay đổi object nhận được nhưng không gọi update; lần đọc sau vẫn thấy dữ liệu đã đổi. Nguyên nhân là adapter trong bộ nhớ đang giữ và trả về cùng một Java object reference.
+In this capstone, you build a shopping cart store using Spring Data KeyValue and the Map adapter. The goal is to reproduce a subtle bug: a service reads an entity and modifies the received object without calling update; a subsequent read still sees the modified data. The root cause is that the in-memory adapter holds and returns the exact same Java object reference.
 
-Sau khi tái hiện, bạn thiết kế ranh giới kiểm soát để caller không thể vô tình sửa object đang được lưu. Bài thực hành cũng phân biệt lỗi chia sẻ tham chiếu với race condition khi nhiều luồng cùng cập nhật, vì hai vấn đề cần các biện pháp bảo vệ khác nhau.
+After reproducing it, you design a control boundary so callers cannot accidentally mutate stored objects. The practice exercise also distinguishes shared reference bugs from race conditions under concurrent updates, since the two problems require different protections.
 
-## Bối cảnh và mục tiêu
+## Context and Objective
 
-Ứng dụng quản lý giỏ hàng. Một giỏ có nhiều dòng hàng; mỗi dòng chứa SKU và số lượng. Entity và các dòng hàng đều mutable để mô phỏng code nghiệp vụ phổ biến:
+The application manages shopping carts. A cart has multiple line items; each line contains an SKU and quantity. Both the entity and its line items are mutable to simulate common business code:
 
-- Service tạo giỏ và lưu bằng KeyValueTemplate.
-- Service đọc giỏ theo ID.
-- Caller nhận object và sửa số lượng.
-- Một luồng đọc khác thấy thay đổi dù caller chưa gọi thao tác lưu.
+- The service creates a cart and saves it using KeyValueTemplate.
+- The service reads the cart by ID.
+- The caller receives the object and modifies the quantity.
+- Another read observes the change even though the caller never called a save operation.
 
-Kết quả mong muốn sau capstone:
+Expected outcomes after completing the capstone:
 
-1. Hiểu được vì sao Map adapter có thể trả lại cùng object reference đã lưu.
-2. Viết test tái hiện lỗi bằng identity assertion và quan sát dữ liệu thay đổi.
-3. Thiết kế deep copy ở cả ranh giới ghi và đọc.
-4. Kiểm thử rằng thay đổi object bên ngoài không làm đổi dữ liệu trong kho.
-5. Phân biệt aliasing với lost update và chọn cơ chế đồng bộ phù hợp.
+1. Understand why the Map adapter can return the same object reference that was stored.
+2. Write a test reproducing the bug with identity assertions and observe the data changing.
+3. Design deep copying at both write and read boundaries.
+4. Test that mutating external objects does not alter data inside the store.
+5. Distinguish aliasing from lost updates and choose the right synchronization mechanism.
 
-## Mô hình dữ liệu
+## Data Model
 
-Giỏ hàng dùng keyspace riêng và ID làm key. Mỗi dòng hàng là object mutable lồng bên trong:
+The shopping cart uses a dedicated keyspace and an ID as the key. Each line item is a nested mutable object:
 
 ~~~java
 import org.springframework.data.annotation.Id;
@@ -69,7 +69,7 @@ public class ShoppingCart {
 }
 ~~~
 
-Lớp dòng hàng:
+Line item class:
 
 ~~~java
 public class CartLine {
@@ -103,11 +103,11 @@ public class CartLine {
 }
 ~~~
 
-Constructor sao chép của ShoppingCart tạo list mới và tạo CartLine mới cho từng phần tử. Đây là deep copy đối với object graph hiện tại. Nếu chỉ viết new ArrayList<>(source.getLines()), list sẽ mới nhưng từng CartLine bên trong vẫn là object cũ; thay quantity vẫn làm thay đổi object được chia sẻ.
+ShoppingCart's copy constructor creates a new list and a new CartLine for each element. This is a deep copy for the current object graph. Writing only new ArrayList<>(source.getLines()) creates a new list, yet each CartLine inside remains the old object; changing quantity would still mutate the shared object.
 
-## Cấu hình Map adapter và KeyValueTemplate
+## Configuring the Map Adapter and KeyValueTemplate
 
-Tạo adapter và template:
+Create the adapter and template:
 
 ~~~java
 import java.util.concurrent.ConcurrentHashMap;
@@ -138,13 +138,13 @@ public class KeyValueConfiguration {
 }
 ~~~
 
-ConcurrentHashMap bảo vệ cấu trúc Map theo hợp đồng của nó. Điều đó không đồng nghĩa object ShoppingCart hoặc CartLine được tự động sao chép, immutable hay thread-safe. Phần còn lại của bài sẽ dùng KeyValueOperations để nhìn rõ ranh giới giữa kho và object Java.
+ConcurrentHashMap protects the Map structure according to its contract. That does not mean ShoppingCart or CartLine objects are automatically copied, immutable, or thread-safe. The rest of the exercise uses KeyValueOperations to clearly expose the boundary between the store and Java objects.
 
-Với ShoppingCart có @Id và @KeySpace, thao tác insert(entity) lấy ID và keyspace từ mapping metadata. Khi đọc bằng findById(id, ShoppingCart.class), template dùng kiểu entity để xác định keyspace và chuyển thao tác xuống adapter.
+With ShoppingCart annotated with @Id and @KeySpace, insert(entity) obtains the ID and keyspace from mapping metadata. When reading via findById(id, ShoppingCart.class), the template uses the entity type to resolve the keyspace and delegate to the adapter.
 
-## Tái hiện lỗi chia sẻ tham chiếu
+## Reproducing the Shared Reference Bug
 
-Map adapter giữ object Java trong Map. Khi put lưu một object mutable và get trả lại value đó, hai biến ở caller và adapter cùng trỏ tới một instance. Hãy viết test sau:
+The Map adapter holds Java objects in the Map. When put stores a mutable object and get returns that value, variables in the caller and the adapter point to the same instance. Write the following test:
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -199,25 +199,25 @@ class SharedReferenceTest {
 }
 ~~~
 
-Test xác nhận hai điều:
+The test confirms two things:
 
-- assertSame cho thấy lần đọc trả đúng instance đã được insert.
-- Thay đổi CartLine trên object đã đọc làm lần đọc sau thấy quantity mới dù không có lệnh update.
+- assertSame shows that the read returns the exact instance that was inserted.
+- Modifying CartLine on the loaded object causes the next read to see the new quantity even without an update call.
 
-Đây là aliasing (nhiều nơi giữ tham chiếu tới cùng object). Nó có thể xảy ra ngay cả khi chỉ có một luồng. Không cần có hai thread để tái hiện lỗi.
+This is aliasing (multiple places holding references to the same object). It can happen even with a single thread. You do not need two threads to reproduce the bug.
 
-Hãy chạy test và quan sát rằng nó PASS khi Map adapter trong phiên bản đang dùng giữ trực tiếp object reference. Nếu adapter khác serialize, deserialize hoặc copy value, identity assertion có thể khác; khi đó hành vi phải được xác minh theo hợp đồng của adapter đó.
+Run the test and observe that it PASSES when the Map adapter in the active version holds direct object references. If another adapter serializes, deserializes, or copies values, identity assertions may behave differently; in that case, behavior must be verified against that adapter's contract.
 
-## Nhận diện bẫy shallow copy
+## Identifying the Shallow Copy Trap
 
-Một cách sửa chưa đủ là chỉ sao chép collection:
+An insufficient fix is copying only the collection:
 
 ~~~java
 List<CartLine> copiedLines =
         new ArrayList<>(source.getLines());
 ~~~
 
-List mới chỉ chứa các tham chiếu cũ. Hai list vẫn trỏ đến cùng các CartLine. Đoạn kiểm tra sau sẽ cho thấy vấn đề:
+The new list only holds the old references. Both lists still point to the same CartLine instances. The following check demonstrates the issue:
 
 ~~~java
 CartLine originalLine = source.getLines().get(0);
@@ -228,11 +228,11 @@ copiedLines.get(0).setQuantity(50);
 assertEquals(50, originalLine.getQuantity());
 ~~~
 
-Deep copy cần sao chép từng object mutable bên trong. Nếu object graph có thêm địa chỉ, khuyến mãi hoặc metadata mutable, phải quyết định sao chép sâu các thành phần đó nữa. Một copy constructor chỉ đúng khi nó bao phủ toàn bộ phần mutable mà caller có thể truy cập.
+A deep copy must copy every mutable object inside. If the object graph also includes an address, promotions, or mutable metadata, you must decide to deep-copy those components as well. A copy constructor is only correct when it covers every mutable part accessible to callers.
 
-## Thiết kế ranh giới sao chép ở service
+## Designing Copy Boundaries in the Service
 
-Tạo service không để object được lưu trữ thoát trực tiếp ra ngoài. Service sao chép khi ghi vào kho và sao chép khi trả dữ liệu cho caller:
+Create a service that never lets stored objects escape directly outside. The service copies when writing to the store and copies when returning data to callers:
 
 ~~~java
 import org.springframework.data.keyvalue.core.KeyValueOperations;
@@ -264,17 +264,17 @@ public class ShoppingCartService {
 }
 ~~~
 
-Sao chép ở cả hai chiều là cần thiết:
+Copying in both directions is necessary:
 
-- Khi ghi: nếu lưu trực tiếp input, caller vẫn giữ tham chiếu tới object trong Map và có thể sửa dữ liệu sau khi create/update kết thúc.
-- Khi đọc: nếu trả trực tiếp object lấy từ Map, caller có thể sửa dữ liệu đang lưu mà không đi qua service.
-- Khi có object lồng nhau: copy phải sâu tới mọi thành phần mutable có thể được truy cập.
+- On write: if the input is stored directly, the caller still holds a reference to the object in the Map and can mutate the data after create/update completes.
+- On read: if the object fetched from the Map is returned directly, the caller can mutate stored data without going through the service.
+- With nested objects: the copy must go deep into every accessible mutable component.
 
-Trong thiết kế này, mọi truy cập nghiệp vụ phải đi qua ShoppingCartService. Nếu code khác vẫn inject KeyValueOperations và sửa entity trực tiếp, nó có thể bỏ qua ranh giới sao chép.
+In this design, all business access must go through ShoppingCartService. If other code injects KeyValueOperations and mutates entities directly, it can bypass the copy boundary.
 
-## Kiểm thử biện pháp kiểm soát
+## Testing the Control Measure
 
-Test dưới đây xác nhận cả thay đổi trên input sau khi ghi lẫn thay đổi trên object sau khi đọc đều không tác động tới value trong Map:
+The test below confirms that neither mutating the input after writing nor mutating the object after reading affects the value stored in the Map:
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -348,20 +348,20 @@ class DefensiveCopyTest {
 }
 ~~~
 
-Kết quả mong đợi:
+Expected results:
 
-| Thao tác | Giá trị trong kho |
+| Action | Value in store |
 |---|---:|
-| Tạo cart với quantity = 2 | 2 |
-| Sửa input caller thành 70 sau create | 2 |
-| Đọc cart, sửa kết quả thành 80 | 2 |
-| Gọi service.update với quantity = 5 | 5 |
+| Create cart with quantity = 2 | 2 |
+| Mutate caller input to 70 after create | 2 |
+| Read cart, mutate result to 80 | 2 |
+| Call service.update with quantity = 5 | 5 |
 
-Thay đổi chỉ được lưu khi caller gọi API ghi rõ ràng. Đây là hợp đồng dễ dự đoán hơn cho domain mutable.
+Changes are persisted only when the caller invokes an explicit write API. This is a far more predictable contract for a mutable domain.
 
-## Biện pháp thay thế: dùng object immutable
+## Alternative Approach: Using Immutable Objects
 
-Nếu domain phù hợp, immutable object làm giảm mạnh nguy cơ aliasing. Ví dụ một CartLine có thể là record:
+When the domain fits, immutable objects drastically reduce aliasing risks. For example, CartLine can be a record:
 
 ~~~java
 public record CartLine(String sku, int quantity) {
@@ -374,26 +374,26 @@ public record CartLine(String sku, int quantity) {
 }
 ~~~
 
-Record chỉ immutable ở mức shallow. Nếu một record chứa List mutable hoặc object mutable, caller vẫn có thể thay đổi object bên trong. Dùng List.copyOf để bảo vệ cấu trúc list, đồng thời bảo đảm các phần tử cũng immutable hoặc được copy sâu trước khi lưu.
+Records are only shallowly immutable. If a record contains a mutable List or mutable object, callers can still mutate the inner object. Use List.copyOf to protect the list structure, while ensuring elements are also immutable or deep-copied before storing.
 
-Với object immutable, cập nhật tạo instance mới thay vì sửa field. Điều này giúp nhiều thành phần có thể chia sẻ cùng instance an toàn hơn, nhưng không tự giải quyết lost update nếu hai luồng cùng đọc một phiên bản rồi ghi hai instance mới.
+With immutable objects, updates create a new instance instead of mutating fields. This lets multiple components share the same instance more safely, yet does not automatically solve lost updates if two threads read the same version and write two new instances.
 
-## Phân biệt chia sẻ tham chiếu và lost update
+## Distinguishing Shared References from Lost Updates
 
-Hai lỗi có thể xuất hiện cùng nhau nhưng khác bản chất:
+The two bugs can occur together but have different natures:
 
-| Vấn đề | Cách tái hiện | Biện pháp chính |
+| Issue | How to reproduce | Primary mitigation |
 |---|---|---|
-| Chia sẻ tham chiếu (aliasing) | Một caller sửa object đã đọc; lần đọc sau thấy đổi dù không update | Immutable value hoặc deep copy ở read/write boundary |
-| Lost update | Hai luồng cùng đọc một snapshot rồi ghi hai kết quả mới; lần ghi sau ghi đè lần trước | Lock, atomic update hoặc optimistic concurrency được backend hỗ trợ |
-| Data race trên field | Nhiều luồng cùng sửa field mutable trên cùng instance | Không chia sẻ mutable object; đồng bộ hoặc immutable |
-| Ghi qua nhiều instance | Hai JVM cùng cập nhật một key nhưng lock cục bộ riêng | Distributed lock, compare-and-set hoặc transaction backend |
+| Shared reference (aliasing) | One caller mutates a read object; next read sees the change without an update | Immutable values or deep copy at read/write boundaries |
+| Lost update | Two threads read the same snapshot and write two new results; later write overwrites earlier write | Locks, atomic updates, or backend-supported optimistic concurrency |
+| Data race on field | Multiple threads mutate a mutable field on the same instance | Do not share mutable objects; synchronize or make immutable |
+| Writes across multiple instances | Two JVMs update the same key using separate local locks | Distributed lock, compare-and-set, or backend transactions |
 
-ConcurrentHashMap bảo vệ thao tác trên cấu trúc Map. Nó không tự bảo vệ field quantity trong CartLine và không biến chuỗi findById, sửa object, update thành một thao tác nguyên tử.
+ConcurrentHashMap protects operations on the Map structure. It does not automatically protect the quantity field inside CartLine and does not make the sequence findById, mutate object, update atomic.
 
-## Kiểm soát cập nhật đồng thời trong một JVM
+## Controlling Concurrent Updates in a Single JVM
 
-Sau khi tạo copy boundary, nếu nhiều request vẫn có thể cùng cập nhật một cart, cần đồng bộ read-modify-write. Ví dụ dùng striped locks để khóa theo ID trong một tiến trình:
+Even after adding a copy boundary, if multiple requests can still update the same cart concurrently, you must synchronize read-modify-write. For example, use striped locks to lock by ID within a single process:
 
 ~~~java
 import java.util.concurrent.locks.Lock;
@@ -436,49 +436,49 @@ public class LockedShoppingCartService {
 }
 ~~~
 
-Lock bao trùm toàn bộ chuỗi đọc, copy, sửa và ghi. Striped lock cho phép các cart khác nhau chạy song song phần lớn thời gian, nhưng một số ID có thể dùng chung stripe. Mọi writer trong tiến trình phải tuân theo cùng cơ chế này; một đường ghi trực tiếp qua repository hoặc operations sẽ bỏ qua lock.
+The lock spans the entire read, copy, modify, and write sequence. Striped locks let different carts run in parallel most of the time, though some IDs may share a stripe. Every writer in the process must follow the same mechanism; a direct write path through a repository or operations will bypass the lock.
 
-Lock trong JVM không phối hợp giữa nhiều replica. Khi ứng dụng chạy nhiều instance, cần backend cung cấp conditional write/CAS, transaction hoặc distributed lock phù hợp. Chỉ thêm @Version vào entity cũng không đủ nếu adapter không thực thi optimistic locking theo cách nguyên tử.
+In-JVM locks do not coordinate across multiple replicas. When running multiple instances, the backend must provide conditional writes/CAS, transactions, or an appropriate distributed lock. Adding @Version to an entity alone is insufficient if the adapter does not enforce optimistic locking atomically.
 
-## Thiết kế adapter có copy boundary
+## Designing an Adapter with a Copy Boundary
 
-Nếu muốn mọi caller của KeyValueOperations đều nhận semantics copy, có thể đặt copy/serialization boundary ở adapter tùy chỉnh:
+If you want all callers of KeyValueOperations to receive copy semantics, you can place a copy/serialization boundary inside a custom adapter:
 
-- put: lưu một representation độc lập với object đầu vào.
-- get: trả một object mới hoặc deserialize value thành object mới.
-- getAllOf/entries: không để lộ các mutable reference nội bộ.
-- update: thay value bằng representation mới theo chính sách đồng bộ.
+- put: store a representation independent of the input object.
+- get: return a new object or deserialize the value into a new object.
+- getAllOf/entries: do not expose internal mutable references.
+- update: replace the value with a new representation according to the concurrency policy.
 
-Adapter kiểu này phải áp dụng nhất quán cho mọi đường đọc và ghi. Chỉ copy trong get nhưng không copy trong put vẫn cho phép caller sửa input sau khi lưu. Chỉ copy ở put nhưng trả reference nội bộ khi đọc vẫn để lộ aliasing.
+This kind of adapter must apply consistently across all read and write paths. Copying only in get without copying in put still lets callers mutate the input after saving. Copying only in put while returning internal references on reads still exposes aliasing.
 
-Serialization/deserialization có thể tạo ranh giới tham chiếu rõ ràng, nhưng tăng chi phí CPU và allocation. Cần kiểm tra kiểu dữ liệu được hỗ trợ, schema/versioning, xử lý lỗi và hiệu năng trước khi chọn cách này.
+Serialization/deserialization creates a clear reference boundary, but increases CPU and allocation overhead. Verify supported data types, schema/versioning, error handling, and performance before choosing that approach.
 
-## Bài tập mở rộng
+## Extension Exercises
 
-Sau khi hai test chính hoạt động, hãy thực hiện các thay đổi sau:
+Once the two main tests pass, make the following changes:
 
-1. Thêm một nested mutable object thứ hai, ví dụ Discount, rồi chứng minh shallow copy vẫn để lọt aliasing.
-2. Viết copy constructor sâu cho Discount và thêm assertion identity cho từng object lồng.
-3. Thử thay CartLine bằng record và kiểm tra list cùng các phần tử có thực sự immutable không.
-4. Tạo hai thread cùng cập nhật một cart và dùng CountDownLatch để ép chúng đọc cùng trạng thái trước khi ghi.
-5. So sánh kết quả khi không có lock và khi mọi writer dùng cùng striped lock.
-6. Thử gọi operations trực tiếp từ một service khác để xác nhận nó có thể bỏ qua copy boundary hoặc lock.
-7. Đo allocation khi deep copy một cart có nhiều dòng; so sánh với cách serialize/deserialize nếu có adapter thử nghiệm.
+1. Add a second nested mutable object, such as Discount, and prove that a shallow copy still leaks aliasing.
+2. Write a deep copy constructor for Discount and add identity assertions for every nested object.
+3. Try replacing CartLine with a record and verify whether the list and its elements are truly immutable.
+4. Spawn two threads updating the same cart concurrently and use CountDownLatch to force both to read the same state before writing.
+5. Compare results without locks versus when all writers share the same striped lock.
+6. Try calling operations directly from another service to confirm it can bypass the copy boundary or lock.
+7. Measure allocations when deep-copying a cart with many lines; compare against serialization/deserialization if an experimental adapter is available.
 
-## Tiêu chí nghiệm thu
+## Acceptance Criteria
 
-Capstone đạt yêu cầu khi:
+The capstone meets requirements when:
 
-- Test đầu tiên chứng minh Map adapter trả cùng object reference trong cấu hình đang dùng.
-- Thay đổi object lấy từ adapter làm thay đổi value được đọc lại mà không cần update.
-- Test copy boundary chứng minh sửa input sau create không làm đổi dữ liệu lưu.
-- Test copy boundary chứng minh sửa object đã đọc không làm đổi dữ liệu lưu.
-- Copy constructor tạo bản sao sâu cho mọi phần mutable được expose.
-- Gọi update tường minh lưu được trạng thái mới.
-- Bài viết phân biệt aliasing, data race và lost update.
-- Cơ chế lock nêu rõ phạm vi một JVM và giới hạn khi có nhiều instance.
-- Không coi ConcurrentHashMap hoặc @Version là bảo đảm nguyên tử cho mọi adapter.
+- The first test proves the Map adapter returns the same object reference under the current configuration.
+- Mutating an object retrieved from the adapter changes the value read back without calling update.
+- Copy-boundary tests prove mutating the input after create does not alter stored data.
+- Copy-boundary tests prove mutating a read object does not alter stored data.
+- The copy constructor produces a deep copy for all exposed mutable parts.
+- Calling explicit update persists the new state.
+- The write-up distinguishes aliasing, data races, and lost updates.
+- The locking mechanism clearly states its single-JVM scope and multi-instance limitations.
+- ConcurrentHashMap or @Version is not treated as an atomicity guarantee for arbitrary adapters.
 
-## Kết luận
+## Conclusion
 
-Map adapter có thể lưu trực tiếp object reference, vì vậy caller và kho có thể cùng nhìn vào một instance mutable. Thay đổi qua reference đó làm dữ liệu đổi ngay cả khi không gọi update. Capstone tái hiện hành vi bằng assertSame, sau đó kiểm soát bằng deep copy ở cả lúc ghi và lúc đọc hoặc dùng object immutable thực sự. Khi có nhiều luồng, tiếp tục xử lý lost update bằng lock hoặc cơ chế nguyên tử do backend hỗ trợ; copy object chỉ giải quyết aliasing, không tự tuần tự hóa các cập nhật cạnh tranh.
+The Map adapter can store object references directly, so callers and the store may share a view of the same mutable instance. Mutating through that reference alters data even without calling update. This capstone reproduces the behavior with assertSame, then enforces control through deep copying at both write and read time or truly immutable objects. Under concurrency, address lost updates with locks or backend-supported atomic primitives; object copying solves aliasing only, and does not serialize competing updates.

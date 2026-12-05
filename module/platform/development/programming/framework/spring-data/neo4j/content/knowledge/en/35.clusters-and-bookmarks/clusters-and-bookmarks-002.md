@@ -1,18 +1,18 @@
-# Định tuyến đọc–ghi trong cụm Neo4j
+# Read-Write Routing in a Neo4j Cluster
 
-Một cụm Neo4j có thể có nhiều máy chủ để phân phối tải và duy trì khả năng sẵn sàng. Trong kiến trúc causal clustering, các máy chủ giữ vai trò xử lý ghi và xử lý đọc. Ứng dụng cần gửi transaction ghi đến máy chủ có quyền ghi, đồng thời tận dụng các máy chủ đọc khi truy vấn chỉ đọc.
+A Neo4j cluster can have multiple servers to distribute load and maintain availability. In a causal clustering architecture, servers hold responsibilities for handling writes and handling reads. An application needs to send write transactions to a server with write privileges while taking advantage of read servers for read-only queries.
 
-Spring Data Neo4j (SDN) sử dụng Neo4j Java Driver để kết nối và định tuyến. Driver có thể tự lấy routing table từ cụm, còn SDN truyền thông tin read-only của transaction xuống driver. Vì vậy, để phân phối tải đúng, ứng dụng phải khai báo rõ thao tác nào chỉ đọc và thao tác nào có thể ghi. SDN không phân tích nội dung Cypher để tự suy luận điều đó.
+Spring Data Neo4j (SDN) uses the Neo4j Java Driver for connecting and routing. The driver can automatically fetch the routing table from the cluster, while SDN passes the transaction's read-only flag down to the driver. Therefore, to distribute load properly, the application must explicitly declare which operations are read-only and which may write. SDN does not parse Cypher content to infer this automatically.
 
-## 1. Vai trò của primary, secondary và routing table
+## 1. Roles of Primary, Secondary, and the Routing Table
 
-Trong cụm Neo4j, các máy chủ có vai trò khác nhau:
+In a Neo4j cluster, servers have different roles:
 
-- **Primary/writer:** nhận và điều phối transaction ghi. Primary cũng có thể phục vụ truy vấn đọc.
-- **Secondary/reader:** phục vụ truy vấn đọc và nhận các thay đổi được đồng bộ từ primary. Reader không nhận transaction ghi thông thường.
-- **Router:** điểm truy cập mà driver dùng để lấy thông tin định tuyến. Một cụm có thể công bố nhiều địa chỉ router để tránh phụ thuộc vào một máy duy nhất.
+- **Primary/writer:** receives and coordinates write transactions. A primary can also serve read queries.
+- **Secondary/reader:** serves read queries and receives changes replicated from the primary. Readers do not accept regular write transactions.
+- **Router:** an entry point that the driver uses to obtain routing information. A cluster can advertise multiple router addresses to avoid depending on a single machine.
 
-Driver không cần ứng dụng tự chọn tên máy chủ cho từng truy vấn. Với routing driver, driver lấy routing table gồm các địa chỉ phù hợp cho thao tác đọc, ghi và lấy thông tin định tuyến. Routing table được làm mới theo thời hạn hoặc khi driver phát hiện thông tin cũ, chẳng hạn writer hiện tại không còn nhận ghi.
+The driver does not require the application to manually choose server names for individual queries. With a routing driver, the driver fetches a routing table containing suitable addresses for read, write, and routing information operations. The routing table is refreshed upon expiration or when the driver detects stale information, such as when the current writer no longer accepts writes.
 
 ```text
                          Neo4j Java Driver
@@ -33,24 +33,24 @@ Driver không cần ứng dụng tự chọn tên máy chủ cho từng truy v�
                   +------ replication -------> Readers
 ```
 
-Sơ đồ thể hiện hướng định tuyến khái quát. Thành viên thực tế được chọn dựa trên routing table, trạng thái cụm và cấu hình routing policy; ứng dụng không nên gắn cứng logic nghiệp vụ với một địa chỉ máy chủ cụ thể.
+The diagram shows the general routing direction. The actual member selected depends on the routing table, cluster state, and routing policy configuration; applications should not hardcode business logic to a specific server address.
 
-## 2. Chọn URI để bật routing
+## 2. Choosing a URI to Enable Routing
 
-Scheme trong URI quyết định loại driver được tạo:
+The scheme in the URI determines which type of driver is created:
 
-| URI scheme | Hành vi |
+| URI scheme | Behavior |
 |---|---|
-| `neo4j://` | Tạo routing driver, có thể khám phá thành viên cụm và định tuyến theo access mode |
-| `neo4j+s://` | Routing driver với TLS và chứng chỉ CA được tin cậy |
-| `neo4j+ssc://` | Routing driver với TLS, chấp nhận self-signed certificate theo cấu hình driver |
-| `bolt://` | Kết nối trực tiếp tới host được chỉ định, không tự định tuyến trong cụm |
-| `bolt+s://` | Kết nối Bolt trực tiếp với TLS và chứng chỉ CA được tin cậy |
-| `bolt+ssc://` | Kết nối Bolt trực tiếp với TLS và self-signed certificate theo cấu hình driver |
+| `neo4j://` | Creates a routing driver, able to discover cluster members and route by access mode |
+| `neo4j+s://` | Routing driver with TLS and trusted CA certificates |
+| `neo4j+ssc://` | Routing driver with TLS, accepting self-signed certificates per driver configuration |
+| `bolt://` | Direct connection to the specified host, without cluster routing |
+| `bolt+s://` | Direct Bolt connection with TLS and trusted CA certificates |
+| `bolt+ssc://` | Direct Bolt connection with TLS and self-signed certificates per driver configuration |
 
-Với ứng dụng kết nối cụm, thông thường dùng `neo4j://` hoặc biến thể TLS mà hạ tầng yêu cầu. `bolt://` chỉ phù hợp khi chủ đích kết nối trực tiếp một máy chủ, chẳng hạn công cụ quản trị hoặc một cấu hình đặc biệt. Nếu dùng Bolt direct URI, driver không lấy routing table để tự phân phối đọc–ghi qua các thành viên.
+For applications connecting to a cluster, `neo4j://` or the TLS variant required by infrastructure is normally used. `bolt://` is only suitable when intentionally connecting directly to a single server, such as administrative tools or special configurations. If a direct Bolt URI is used, the driver does not fetch a routing table to distribute reads and writes across members.
 
-Ví dụ cấu hình Spring Boot:
+Spring Boot configuration example:
 
 ```properties
 spring.neo4j.uri=neo4j+s://<cluster-endpoint>
@@ -59,28 +59,28 @@ spring.neo4j.authentication.password=${NEO4J_PASSWORD}
 spring.data.neo4j.database=neo4j
 ```
 
-`<cluster-endpoint>` là địa chỉ do quản trị viên Neo4j cung cấp. Với cụm tự quản lý không dùng TLS, URI có thể là `neo4j://<cluster-host>:7687`. Với Aura hoặc môi trường yêu cầu TLS, dùng scheme và endpoint tương ứng. Không tự đổi scheme chỉ để thử kết nối; scheme phải phù hợp cấu hình bảo mật và routing của server.
+`<cluster-endpoint>` is the address provided by the Neo4j administrator. For a self-managed cluster without TLS, the URI can be `neo4j://<cluster-host>:7687`. For Aura or environments requiring TLS, use the corresponding scheme and endpoint. Do not arbitrarily change the scheme just to test connectivity; the scheme must match the server's security and routing configuration.
 
-Driver cần truy cập được các địa chỉ mà cụm quảng bá trong routing table. DNS, firewall và `server.routing.advertised_address` phải được cấu hình sao cho ứng dụng có thể kết nối tới các địa chỉ đó. Nếu chỉ một seed endpoint được cấu hình và endpoint đó ngừng hoạt động trước khi driver lấy được routing table, việc khởi tạo kết nối có thể thất bại; môi trường production nên có phương án endpoint/DNS/resolver phù hợp.
+The driver must be able to reach the addresses the cluster advertises in the routing table. DNS, firewall rules, and `server.routing.advertised_address` must be configured so the application can connect to those addresses. If only a single seed endpoint is configured and that endpoint goes down before the driver obtains the routing table, connection initialization may fail; production environments should have an appropriate endpoint/DNS/resolver setup.
 
-## 3. READ và WRITE là access mode của transaction
+## 3. READ and WRITE Are Transaction Access Modes
 
-Neo4j Java Driver dùng hai access mode chính:
+The Neo4j Java Driver uses two primary access modes:
 
-| Access mode | Mục đích | Máy chủ được chọn trong cụm |
+| Access mode | Purpose | Server chosen in cluster |
 |---|---|---|
-| `AccessMode.READ` | Transaction chỉ đọc | Một máy chủ thuộc nhóm reader theo routing table |
-| `AccessMode.WRITE` | Transaction có thể thay đổi dữ liệu | Primary/writer có quyền ghi |
+| `AccessMode.READ` | Read-only transaction | A server from the reader group in the routing table |
+| `AccessMode.WRITE` | Transaction that may modify data | Primary/writer with write privileges |
 
-Khi driver thực thi transaction đọc, routing driver có thể chọn reader. Transaction ghi được định tuyến đến writer. Trên một Neo4j server đơn lẻ, khác biệt định tuyến này không có ý nghĩa vì máy chủ đó phục vụ cả đọc và ghi.
+When the driver executes a read transaction, the routing driver can choose a reader. Write transactions are routed to a writer. On a single standalone Neo4j server, this routing distinction has no effect because that server handles both reads and writes.
 
-Một điểm dễ nhầm: access mode mô tả quyền truy cập mà transaction yêu cầu, không phải cơ chế phân tích Cypher. Nếu một transaction được đánh dấu READ nhưng câu lệnh lại chạy `CREATE`, `SET`, `DELETE` hoặc procedure có ghi dữ liệu, server reader sẽ từ chối thao tác. Ngược lại, một truy vấn chỉ đọc nhưng chạy trong transaction WRITE vẫn có thể thành công, song nó không tận dụng được khả năng phân phối đọc tới reader.
+A common point of confusion: access mode describes the access privilege a transaction requests, not a Cypher analysis mechanism. If a transaction is marked READ but the statement runs `CREATE`, `SET`, `DELETE`, or a write procedure, the reader server will reject the operation. Conversely, a read-only query running in a WRITE transaction can still succeed, though it misses out on offloading reads to readers.
 
-## 4. Driver mặc định dùng WRITE nếu không chỉ định
+## 4. The Driver Defaults to WRITE If Unspecified
 
-Theo mặc định, session của Neo4j Java Driver có access mode WRITE. Lý do là driver không phân tích Cypher để biết một chuỗi truy vấn có thể ghi dữ liệu hay không; procedure và custom query cũng có thể thay đổi graph.
+By default, a Neo4j Java Driver session has a WRITE access mode. The reason is that the driver does not parse Cypher to determine whether a query string might write data; procedures and custom queries can also mutate the graph.
 
-Khi dùng Java Driver trực tiếp, hãy chọn transaction API thể hiện đúng ý định:
+When using the Java Driver directly, choose the transaction API that reflects the true intent:
 
 ```java
 import java.util.List;
@@ -103,7 +103,7 @@ public List<String> findNames(Driver driver) {
 }
 ```
 
-`executeRead` tạo transaction đọc và cho routing driver biết có thể chọn reader. Với thao tác ghi, dùng `executeWrite`:
+`executeRead` creates a read transaction and informs the routing driver that it may pick a reader. For write operations, use `executeWrite`:
 
 ```java
 import java.util.Map;
@@ -127,15 +127,15 @@ public void createPerson(Driver driver, String name) {
 }
 ```
 
-Các phương thức `executeRead` và `executeWrite` tự chọn access mode tương ứng cho transaction. Nếu dùng auto-commit `session.run(...)` hoặc tự cấu hình session, cần hiểu access mode mặc định và đặt `withDefaultAccessMode(AccessMode.READ)` khi thật sự chỉ đọc. Không dùng READ làm cách phân quyền; quyền truy cập dữ liệu vẫn phải được quản lý bằng user/role của Neo4j.
+The `executeRead` and `executeWrite` methods automatically select the corresponding access mode for the transaction. If using auto-commit `session.run(...)` or configuring sessions manually, understand the default access mode and set `withDefaultAccessMode(AccessMode.READ)` when truly read-only. Do not use READ as an authorization mechanism; data access permissions must still be managed via Neo4j users/roles.
 
-Trong ứng dụng Spring Data Neo4j, thông thường không cần tự tạo session như ví dụ này. Hãy khai báo read-only bằng transaction annotation để SDN và driver phối hợp định tuyến.
+In a Spring Data Neo4j application, you typically do not need to create sessions manually like in this example. Declare read-only via transaction annotations so SDN and the driver coordinate routing.
 
-## 5. Đánh dấu truy vấn đọc bằng @Transactional(readOnly = true)
+## 5. Marking Read Queries with @Transactional(readOnly = true)
 
-SDN không phân tích Cypher để nhận biết truy vấn chỉ đọc. Vì vậy, phần lớn thao tác được xem là read-write theo mặc định để bảo đảm custom query có thể thực hiện ghi. Các finder dựng sẵn như `findById`, `findAllById`, `findAll` và các phương thức existential được định nghĩa sẵn đã được đánh dấu read-only.
+SDN does not parse Cypher to recognize read-only queries. Therefore, most operations are treated as read-write by default to ensure custom queries can perform writes. Built-in finders such as `findById`, `findAllById`, `findAll`, and predefined existential methods are already marked read-only.
 
-Ví dụ dưới đây giả định entity `Person` có các property `personId`, `city` và `name`:
+The example below assumes a `Person` entity with properties `personId`, `city`, and `name`:
 
 ```java
 import org.springframework.data.annotation.Version;
@@ -172,7 +172,7 @@ public class Person {
 }
 ```
 
-Với service chỉ đọc, khai báo:
+For a read-only service, declare:
 
 ```java
 import java.util.List;
@@ -196,15 +196,15 @@ public class PersonQueryService {
 }
 ```
 
-Khi method được gọi qua Spring transaction proxy, `readOnly = true` được chuyển thành transaction read-only. Routing driver có thể định tuyến transaction này đến reader trong cụm.
+When the method is invoked through the Spring transaction proxy, `readOnly = true` is translated into a read-only transaction. The routing driver can route this transaction to a reader in the cluster.
 
-Nếu toàn bộ repository chỉ phục vụ đọc, có thể đặt `@Transactional(readOnly = true)` ở cấp interface repository. Nếu repository có cả đọc và ghi, nên đánh dấu từng method hoặc đặt transaction ở service theo đúng nghiệp vụ.
+If an entire repository only serves reads, `@Transactional(readOnly = true)` can be placed at the repository interface level. If a repository has both reads and writes, mark individual methods or place transactions at the service layer according to business logic.
 
-## 6. Derived query và custom @Query cần khai báo rõ
+## 6. Derived Queries and Custom @Query Must Be Explicitly Declared
 
-Một derived finder thường chỉ đọc, nhưng SDN không tự đánh dấu mọi method do người dùng định nghĩa là read-only. Custom `@Query` càng cần cẩn trọng vì Cypher có thể chứa `MERGE`, `CREATE`, `SET`, `DELETE` hoặc gọi procedure có side effect.
+A derived finder is usually read-only, yet SDN does not automatically mark every user-defined method as read-only. Custom `@Query` methods require even greater care because Cypher may contain `MERGE`, `CREATE`, `SET`, `DELETE`, or call procedures with side effects.
 
-Ví dụ repository có cả hai loại method:
+Example repository containing both types of methods:
 
 ```java
 import java.util.List;
@@ -228,13 +228,13 @@ public interface PersonRepository extends Neo4jRepository<Person, String> {
 }
 ```
 
-`findByCity` được khai báo read-only để có thể định tuyến tới reader. `markAsSeen` thay đổi property nên phải chạy trong transaction read-write và được định tuyến tới writer.
+`findByCity` is declared read-only so it can be routed to a reader. `markAsSeen` modifies a property, so it must run in a read-write transaction and be routed to a writer.
 
-Không đánh dấu một method là read-only chỉ vì tên của nó bắt đầu bằng `find`. Nếu custom Cypher gọi procedure, hãy kiểm tra procedure đó có ghi dữ liệu, tạo log hoặc gây side effect hay không. Tương tự, nếu một method được đánh dấu read-only nhưng bên trong gọi một service khác thực hiện ghi trong cùng transaction, thiết kế đó không phù hợp và có thể thất bại trên reader.
+Do not mark a method read-only just because its name starts with `find`. If custom Cypher calls a procedure, check whether that procedure writes data, creates logs, or causes side effects. Similarly, if a method is marked read-only but internally calls another service that performs writes in the same transaction, that design is mismatched and can fail on a reader.
 
-## 7. Phân biệt transaction read-only và read-write trong service
+## 7. Distinguishing Read-Only and Read-Write Transactions in a Service
 
-Một service có thể chứa cả hai luồng. Có thể đặt read-only ở cấp class rồi ghi đè trên method ghi:
+A service can contain both flows. You can put read-only at the class level and override it on write methods:
 
 ```java
 import java.util.Optional;
@@ -266,32 +266,32 @@ public class PersonService {
 }
 ```
 
-`getPerson` tham gia transaction read-only. `rename` ghi đè metadata transaction ở cấp method bằng transaction read-write. Khi method được gọi qua Spring proxy, các thao tác repository bên trong tham gia transaction tương ứng.
+`getPerson` joins a read-only transaction. `rename` overrides the transaction metadata at the method level with a read-write transaction. When the method is called through the Spring proxy, repository operations inside participate in the corresponding transaction.
 
-Nếu service gọi nhiều repository trong cùng method, tất cả thao tác thuộc cùng transaction và cùng access mode. Không thể kỳ vọng một lệnh đọc trong transaction read-write tự được chuyển sang reader trong khi lệnh ghi trong cùng transaction chạy ở writer; routing được xác định cho transaction, không phải từng câu lệnh độc lập.
+If a service calls multiple repositories within the same method, all operations belong to the same transaction and share the same access mode. You cannot expect a read statement inside a read-write transaction to be diverted to a reader while a write statement in the same transaction runs on a writer; routing is determined per transaction, not per individual statement.
 
-## 8. Custom procedure và truy vấn có side effect
+## 8. Custom Procedures and Queries with Side Effects
 
-Một truy vấn có thể trông giống truy vấn đọc nhưng gọi procedure thực hiện ghi. Ví dụ procedure có thể cập nhật node, tạo relationship, ghi audit hoặc kích hoạt tác vụ phụ. Vì SDN không phân tích được logic bên trong procedure, method gọi nó không nên mặc định là read-only.
+A query may look like a read query yet invoke a procedure that performs writes. For example, a procedure might update nodes, create relationships, write audit entries, or trigger side tasks. Since SDN cannot inspect the logic inside a procedure, methods calling it should not be read-only by default.
 
-Trước khi đánh dấu custom query là read-only, hãy xác minh:
+Before marking a custom query as read-only, verify:
 
-- Tất cả clause Cypher chỉ đọc dữ liệu.
-- Procedure được gọi không ghi node, relationship hoặc property.
-- Không có trigger/hành vi mở rộng ở phía server làm thay đổi dữ liệu.
-- Method không gọi tiếp service ghi trong cùng transaction.
+- All Cypher clauses only read data.
+- Invoked procedures do not write nodes, relationships, or properties.
+- No server-side triggers or extensions mutate data.
+- The method does not subsequently call a write service in the same transaction.
 
-Nếu không thể chứng minh truy vấn chỉ đọc, hãy để transaction read-write. Điều đó có thể giảm khả năng offload sang reader, nhưng tránh gửi một thao tác ghi tới máy chủ không có quyền ghi.
+If you cannot prove a query is read-only, keep the transaction read-write. That may reduce offloading to readers, but avoids sending a write operation to a server without write privileges.
 
-## 9. Bookmark bảo đảm đọc được dữ liệu vừa ghi
+## 9. Bookmarks Guarantee Reading Newly Written Data
 
-Trong cụm, một transaction ghi được thực hiện trên primary và các thay đổi được đồng bộ đến các reader theo tiến trình replication. Có thể có một khoảng thời gian ngắn reader chưa áp dụng xong thay đổi mới nhất. Nếu ứng dụng ghi xong rồi ngay lập tức đọc từ một reader bất kỳ mà không có causal consistency, nó có nguy cơ nhận dữ liệu cũ.
+In a cluster, a write transaction is executed on the primary and changes are synchronized to readers via replication. There can be a brief window where a reader has not yet finished applying the latest changes. If an application writes and then immediately reads from an arbitrary reader without causal consistency, it risks receiving stale data.
 
-Neo4j giải quyết thứ tự nhân quả bằng **bookmark**. Bookmark là token biểu thị một transaction đã commit và trạng thái mà transaction sau cần quan sát. Khi transaction sau mang bookmark đó, driver chỉ bắt đầu đọc trên một thành viên đã đạt ít nhất trạng thái tương ứng. Nếu reader chưa theo kịp, truy vấn có thể phải chờ hoặc được định tuyến lại theo cơ chế của driver/cụm.
+Neo4j solves causal ordering using **bookmarks**. A bookmark is a token representing a committed transaction and the state a subsequent transaction needs to observe. When a subsequent transaction carries that bookmark, the driver only starts reading on a member that has reached at least the corresponding state. If a reader has not caught up yet, the query may wait or be rerouted according to the driver/cluster mechanism.
 
-Spring Data Neo4j tự quản lý bookmark cho các transaction, không cần thêm annotation hoặc cấu hình riêng trong trường hợp thông thường. Các transaction nối tiếp trong cùng thread imperative hoặc cùng reactive stream có thể đọc được thay đổi mà transaction trước đó vừa commit.
+Spring Data Neo4j manages bookmarks automatically for transactions without requiring extra annotations or configuration in typical cases. Consecutive transactions on the same imperative thread or within the same reactive stream can read changes just committed by the previous transaction.
 
-Ví dụ service ghi rồi đọc tiếp:
+Example service writing and then reading:
 
 ```java
 import java.util.Optional;
@@ -320,90 +320,90 @@ public class PersonWorkflow {
 }
 ```
 
-Khi caller gọi `create` rồi gọi `read` như hai lời gọi riêng biệt trên cùng thread, mỗi method có transaction riêng. SDN tự quản lý bookmark để transaction đọc sau tôn trọng transaction ghi trước. Nếu hai method được gọi nội bộ bằng `this.method()` trong cùng bean, Spring proxy không tạo transaction boundary riêng như mong đợi; hãy gọi qua bean được Spring quản lý.
+When a caller invokes `create` and then `read` as two separate calls on the same thread, each method gets its own transaction. SDN manages the bookmark automatically so the subsequent read transaction respects the preceding write transaction. If two methods are called internally via `this.method()` within the same bean, the Spring proxy does not create separate transaction boundaries as expected; call through a Spring-managed bean.
 
-Bookmark không phải bản sao dữ liệu, không khóa reader và cũng không buộc mọi truy vấn sau đó phải đọc dữ liệu mới nhất của mọi người dùng trên toàn cụm. Nó bảo đảm transaction sau tôn trọng các transaction nằm trong chuỗi nhân quả được bookmark chỉ ra.
+A bookmark is not a copy of data, does not lock readers, and does not force every subsequent query to read the latest data from all users across the whole cluster. It guarantees that the subsequent transaction respects the transactions in the causal chain indicated by the bookmark.
 
-## 10. Khi nào cần truyền bookmark giữa các luồng độc lập?
+## 10. When Is Passing Bookmarks Between Independent Flows Needed?
 
-Trong một ứng dụng SDN thông thường, bookmark management tự động đã đủ. Tuy nhiên, có thể cần chuyển bookmark ra ngoài khi một workflow đi qua nhiều JVM, nhiều ứng dụng hoặc một thành phần dùng Neo4j Driver trực tiếp cần tiếp tục đọc sau khi một thành phần khác đã ghi.
+In a typical SDN application, automatic bookmark management is sufficient. However, passing bookmarks externally may be needed when a workflow spans multiple JVMs, multiple applications, or when a component using the Neo4j Driver directly needs to continue reading after another component has written.
 
-SDN phát `Neo4jBookmarksUpdatedEvent` khi bookmark được cập nhật. Ứng dụng có thể lắng nghe sự kiện này để thu thập bookmark, lưu hoặc truyền nó theo cơ chế thread-safe của hệ thống. Khi cần khởi tạo transaction manager với bookmark từ bên ngoài, có thể cấu hình `Neo4jBookmarkManager` với một supplier cung cấp các bookmark cần seed.
+SDN publishes `Neo4jBookmarksUpdatedEvent` when bookmarks are updated. An application can listen for this event to collect bookmarks, store them, or pass them along using the system's thread-safe mechanism. When the transaction manager needs to be initialized with external bookmarks, `Neo4jBookmarkManager` can be configured with a supplier providing the bookmarks to seed.
 
-Đây là phần tích hợp nâng cao, không phải bước cấu hình bắt buộc cho mọi cluster. Cần xác định rõ ai sở hữu bookmark, cách đồng bộ giữa instance và thời điểm xóa bookmark cũ. Không chia sẻ một tập bookmark mutable giữa các thread mà không có cơ chế an toàn đồng thời.
+This is an advanced integration point, not a mandatory setup step for every cluster. It requires defining clearly who owns the bookmarks, how they are synchronized across instances, and when old bookmarks are cleared. Do not share a mutable set of bookmarks across threads without concurrency-safe mechanisms.
 
-Không dùng các annotation `@EnableBookmarkManagement` hoặc `@UseBookmark` của Neo4j-OGM cũ. Cơ chế bookmark hiện tại của Spring Data Neo4j đã tự động và không cần các annotation đó.
+Do not use `@EnableBookmarkManagement` or `@UseBookmark` annotations from legacy Neo4j-OGM. Current Spring Data Neo4j bookmark management is automatic and does not require those annotations.
 
-## 11. Vì sao không nên tắt bookmark management tùy tiện?
+## 11. Why You Should Not Arbitrarily Disable Bookmark Management
 
-SDN cung cấp `Neo4jBookmarkManager.noop()` để bỏ qua việc lưu và gửi bookmark. Khi dùng manager này, các transaction không còn mang thông tin causal consistency do SDN quản lý.
+SDN provides `Neo4jBookmarkManager.noop()` to skip storing and sending bookmarks. When using this manager, transactions no longer carry SDN-managed causal consistency information.
 
-Trong một cụm có replication bất đồng bộ, lần đọc tiếp theo có thể đến reader chưa áp dụng xong thay đổi vừa ghi. Ứng dụng có thể nhìn thấy dữ liệu cũ hoặc ghi đè dữ liệu dựa trên trạng thái cũ nếu nghiệp vụ không có cơ chế bảo vệ khác.
+In a cluster with asynchronous replication, a subsequent read may hit a reader that has not finished applying the just-written changes. The application could see stale data or overwrite data based on stale state unless business logic has other safeguards.
 
-Chỉ cân nhắc tắt bookmark khi ứng dụng chấp nhận stale read và đã đánh giá rõ tác động nghiệp vụ. Không tắt bookmark chỉ để giảm một ít độ trễ mà chưa đo đạc và chưa xác định được các luồng cần read-your-own-writes.
+Only consider disabling bookmarks when the application tolerates stale reads and the business impact has been thoroughly evaluated. Do not disable bookmarks merely to shave off slight latency without measuring and identifying flows that require read-your-own-writes.
 
-## 12. Chọn read routing hay write routing theo nghiệp vụ
+## 12. Choosing Read Routing vs. Write Routing by Business Scenario
 
-| Tình huống | Transaction nên dùng | Lý do |
+| Scenario | Recommended transaction | Reason |
 |---|---|---|
-| Tải hồ sơ hoặc danh sách để hiển thị | Read-only | Có thể phân phối sang reader |
-| Chạy báo cáo chỉ đọc | Read-only | Giảm tải truy vấn đọc trên writer |
-| Tìm kiếm bằng derived query | Read-only nếu method chỉ đọc | Cần khai báo rõ cho method do ứng dụng định nghĩa |
-| Custom `@Query` có `MERGE`, `CREATE`, `SET` | Read-write | Cần writer để thay đổi graph |
-| Gọi procedure có side effect | Read-write | Không thể giả định procedure chỉ đọc |
-| Ghi dữ liệu rồi đọc ngay trong cùng workflow | Transaction ghi và causal bookmark khi tách transaction | Đảm bảo đọc tôn trọng thay đổi đã commit |
-| Kiểm tra dữ liệu có thể chấp nhận độ trễ replication | Read-only | Có thể đọc từ reader, nhưng phải chấp nhận stale read nếu không có bookmark ràng buộc |
+| Loading profiles or lists for display | Read-only | Can be distributed to readers |
+| Running read-only reports | Read-only | Reduces read query load on writers |
+| Searching with derived queries | Read-only if the method only reads | Must be explicitly declared for application-defined methods |
+| Custom `@Query` with `MERGE`, `CREATE`, `SET` | Read-write | Needs a writer to mutate the graph |
+| Calling a procedure with side effects | Read-write | Cannot assume the procedure is read-only |
+| Writing data then reading immediately in the same workflow | Write transaction and causal bookmark across split transactions | Ensures reads respect committed changes |
+| Checking data where replication lag is acceptable | Read-only | Can read from readers, but stale reads must be acceptable if no bookmark constrains it |
 
-Việc chọn read-only phải dựa trên ngữ nghĩa thực sự của toàn bộ transaction. Đừng chỉ dựa vào tên method, HTTP GET hoặc việc câu Cypher có bắt đầu bằng `MATCH`.
+Choosing read-only must be based on the actual semantics of the entire transaction. Do not rely solely on method names, HTTP GET, or whether the Cypher statement begins with `MATCH`.
 
-## 13. Quan sát và kiểm tra định tuyến
+## 13. Observing and Verifying Routing
 
-Khi triển khai cụm, cần xác nhận ứng dụng đang dùng routing driver và transaction được đánh dấu đúng access mode. Có thể kiểm tra:
+When deploying to a cluster, confirm the application is using the routing driver and transactions are marked with the proper access mode. You can verify:
 
-1. URI runtime dùng `neo4j://` hoặc biến thể routing TLS, không phải direct `bolt://` nếu muốn driver tự định tuyến.
-2. Các địa chỉ router/reader/writer do cụm quảng bá có thể truy cập từ mạng ứng dụng.
-3. Các method đọc tùy chỉnh có `@Transactional(readOnly = true)` ở method hoặc service boundary thích hợp.
-4. Các method có ghi hoặc gọi procedure có side effect không nằm trong transaction read-only.
-5. Các thao tác ghi rồi đọc tiếp vẫn dùng bookmark management mặc định.
-6. Log/metrics và công cụ quản trị cho thấy transaction được gửi đến đúng nhóm máy chủ.
+1. The runtime URI uses `neo4j://` or a TLS routing variant, not direct `bolt://`, if automatic driver routing is desired.
+2. Router/reader/writer addresses advertised by the cluster are reachable from the application network.
+3. Custom read methods have `@Transactional(readOnly = true)` at the appropriate method or service boundary.
+4. Methods performing writes or calling procedures with side effects are not inside a read-only transaction.
+5. Write-followed-by-read operations still use default bookmark management.
+6. Logs/metrics and administrative tools show transactions going to the intended server groups.
 
-Có thể kiểm tra routing table và vai trò thành viên bằng các công cụ quản trị Neo4j phù hợp với phiên bản triển khai. Không nên suy luận routing chỉ từ việc truy vấn thành công: một truy vấn đọc chạy trên primary vẫn có thể thành công dù chưa được offload sang reader.
+You can inspect the routing table and member roles using Neo4j administrative tools appropriate for the deployed version. Do not infer routing merely from queries succeeding: a read query running on a primary will still succeed even if it has not been offloaded to a reader.
 
-## 14. Lỗi thường gặp
+## 14. Common Errors
 
-| Hiện tượng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible cause | Resolution |
 |---|---|---|
-| Tải đọc vẫn dồn vào primary | Dùng `bolt://` direct URI hoặc transaction mặc định là read-write | Dùng routing URI và đánh dấu transaction đọc bằng `readOnly = true`. |
-| Ghi thất bại trên reader | Method chứa ghi nhưng bị đánh dấu read-only | Đổi sang transaction read-write và kiểm tra procedure được gọi. |
-| Derived finder không được định tuyến sang reader | Method tự định nghĩa chưa khai báo read-only | Thêm `@Transactional(readOnly = true)` ở method hoặc service. |
-| Custom `@Query` chạy trên writer dù chỉ đọc | SDN không phân tích Cypher để tự nhận biết read-only | Đánh dấu rõ read-only nếu đã xác minh toàn bộ query chỉ đọc. |
-| Đọc ngay sau ghi nhưng nhận dữ liệu cũ | Bookmark bị tắt, mất hoặc không được truyền qua ranh giới ứng dụng | Giữ bookmark management mặc định hoặc truyền bookmark cho workflow độc lập. |
-| Driver không kết nối được thành viên sau khi lấy routing table | Địa chỉ advertised, DNS hoặc firewall không truy cập được từ ứng dụng | Kiểm tra cấu hình routing và khả năng phân giải/kết nối tới từng địa chỉ. |
-| Một transaction vừa đọc vừa ghi bị gửi tới reader | Transaction được đánh dấu read-only dù có thao tác ghi | Chọn access mode theo toàn bộ transaction; tách workflow nếu cần ranh giới khác nhau. |
-| Tắt bookmark làm tăng lỗi dữ liệu cũ | Cụm chưa đồng bộ xong khi truy vấn tới reader | Bật lại bookmark hoặc chỉ chấp nhận stale read khi nghiệp vụ cho phép. |
+| Read load still concentrates on primary | Using direct `bolt://` URI or transactions default to read-write | Use a routing URI and mark read transactions with `readOnly = true`. |
+| Write fails on reader | Method contains writes but is marked read-only | Switch to a read-write transaction and check called procedures. |
+| Derived finder is not routed to reader | User-defined method is not declared read-only | Add `@Transactional(readOnly = true)` at the method or service level. |
+| Custom `@Query` runs on writer despite only reading | SDN does not parse Cypher to auto-detect read-only | Explicitly mark read-only once the entire query is verified read-only. |
+| Reading immediately after write returns stale data | Bookmarks disabled, lost, or not propagated across application boundaries | Keep default bookmark management or pass bookmarks across independent workflows. |
+| Driver fails to connect to members after fetching routing table | Advertised address, DNS, or firewall unreachable from application | Check routing configuration and DNS resolution/connectivity to each address. |
+| A transaction with both reads and writes is sent to a reader | Transaction was marked read-only despite write operations | Choose access mode for the whole transaction; split workflows if different boundaries are needed. |
+| Disabling bookmarks increases stale data errors | Cluster has not finished replicating when querying a reader | Re-enable bookmarks or only accept stale reads where business logic allows. |
 
-## 15. Quy trình cấu hình định tuyến đọc–ghi
+## 15. Read-Write Routing Configuration Workflow
 
-1. Xác nhận cụm Neo4j hỗ trợ routing và lấy endpoint cùng scheme từ quản trị viên.
-2. Cấu hình Spring Boot bằng `neo4j://` hoặc biến thể TLS phù hợp; tránh direct `bolt://` nếu cần routing tự động.
-3. Bảo đảm địa chỉ router và địa chỉ các thành viên được quảng bá có thể truy cập từ ứng dụng.
-4. Đánh dấu service chỉ đọc bằng `@Transactional(readOnly = true)`.
-5. Đánh dấu method derived/custom query riêng là read-only khi đã xác minh không có side effect.
-6. Giữ transaction read-write cho thao tác ghi và procedure có thể thay đổi dữ liệu.
-7. Dùng một transaction boundary phù hợp cho workflow phối hợp nhiều repository.
-8. Giữ bookmark management mặc định để duy trì causal consistency giữa các transaction nối tiếp.
-9. Chỉ truyền hoặc seed bookmark thủ công khi workflow vượt qua ranh giới ứng dụng/JVM và có yêu cầu rõ ràng.
-10. Kiểm tra routing thực tế, lỗi ghi trên reader và hành vi read-your-own-writes trong integration test với cụm.
+1. Confirm the Neo4j cluster supports routing and obtain the endpoint and scheme from the administrator.
+2. Configure Spring Boot with `neo4j://` or the appropriate TLS variant; avoid direct `bolt://` when automatic routing is needed.
+3. Ensure the router address and advertised member addresses are reachable from the application.
+4. Mark read-only services with `@Transactional(readOnly = true)`.
+5. Mark individual derived/custom query methods as read-only after verifying there are no side effects.
+6. Keep read-write transactions for write operations and procedures that may mutate data.
+7. Use an appropriate transaction boundary for workflows coordinating multiple repositories.
+8. Keep default bookmark management to maintain causal consistency across sequential transactions.
+9. Only pass or seed bookmarks manually when workflows cross application/JVM boundaries with a clear requirement.
+10. Verify actual routing, write failures on readers, and read-your-own-writes behavior in cluster integration tests.
 
-## 16. Ghi nhớ
+## 16. Key Takeaways
 
-Định tuyến đọc–ghi trong cụm Neo4j dựa trên access mode của transaction. Routing driver được kích hoạt bằng URI `neo4j://` hoặc biến thể TLS; transaction READ có thể được gửi tới reader, còn transaction WRITE được gửi tới primary/writer. URI `bolt://` kết nối trực tiếp một máy chủ và không tự phân phối request trong cụm.
+Read-write routing in a Neo4j cluster relies on transaction access modes. The routing driver is enabled with the `neo4j://` URI or its TLS variants; READ transactions can be sent to readers, while WRITE transactions are sent to the primary/writer. The `bolt://` URI connects directly to a single machine and does not distribute requests across the cluster.
 
-Spring Data Neo4j không phân tích Cypher để xác định query chỉ đọc. Các finder dựng sẵn như `findById`, `findAllById`, `findAll` và existential methods được đánh dấu read-only; derived finder và custom `@Query` cần khai báo rõ khi chỉ đọc. Đặt `@Transactional(readOnly = true)` ở service hoặc method phù hợp để tận dụng reader, và không đánh dấu read-only cho transaction có ghi hoặc gọi procedure có side effect.
+Spring Data Neo4j does not parse Cypher to determine read-only queries. Built-in finders such as `findById`, `findAllById`, `findAll`, and existential methods are marked read-only; derived finders and custom `@Query` methods must be explicitly declared when read-only. Place `@Transactional(readOnly = true)` at the appropriate service or method level to utilize readers, and never mark transactions containing writes or side-effecting procedures as read-only.
 
-Bookmark management được SDN thực hiện tự động để duy trì causal consistency và read-your-own-writes giữa các transaction nối tiếp. Chỉ cần can thiệp bookmark khi phải truyền trạng thái nhân quả qua các luồng hoặc ứng dụng độc lập. Giữ đúng routing URI, access mode và bookmark sẽ giúp cụm phân phối tải đọc–ghi mà vẫn bảo toàn thứ tự dữ liệu mà nghiệp vụ cần.
+Bookmark management is handled automatically by SDN to preserve causal consistency and read-your-own-writes across sequential transactions. Manual bookmark handling is only needed when passing causal state across independent threads or applications. Keeping the proper routing URI, access mode, and bookmarks enables the cluster to distribute read-write load while preserving the data ordering required by business logic.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Data Neo4j – FAQ: Using a Neo4j cluster instance](https://docs.spring.io/spring-data/neo4j/reference/faq.html#using-a-neo4j-cluster-instance-from-spring-data-neo4j)
 - [Neo4j Java Driver – Run your own transactions](https://neo4j.com/docs/java-manual/current/transactions/)

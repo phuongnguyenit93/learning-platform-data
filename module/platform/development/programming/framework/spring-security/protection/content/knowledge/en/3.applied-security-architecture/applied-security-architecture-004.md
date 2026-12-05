@@ -1,74 +1,74 @@
-# Thứ tự các lớp CORS, CSRF, xác thực và phân quyền
+# Order of CORS, CSRF, Authentication, and Authorization Layers
 
-> **Chương:** Kiến trúc áp dụng  
-> **Module:** `SPRING_SECURITY_HTTP_PROTECTION` — phòng vệ HTTP và trình duyệt trong Spring Security, bao gồm CSRF, CORS, security headers, CSP, HSTS, HTTP firewall và session, trên cả Servlet và Reactive WebFlux.  
-> **Mục tiêu trực tiếp:** giải thích **lớp nào nhìn thấy request trước, lớp nào có thể kết thúc request và vì sao thay đổi thứ tự dẫn đến lỗi bảo mật hoặc lỗi tích hợp**. Ví dụ sử dụng mô hình browser đăng nhập bằng session cookie và REST API nhận Bearer JWT. Đây là hai mô hình xác thực cần đánh giá rủi ro riêng.
+> **Chapter:** Applied Security Architecture  
+> **Module:** `SPRING_SECURITY_HTTP_PROTECTION` — HTTP and browser defenses in Spring Security, including CSRF, CORS, security headers, CSP, HSTS, HTTP firewall, and sessions, on both Servlet and Reactive WebFlux.  
+> **Direct objective:** Explaining **which layer sees a request first, which layer can terminate a request, and why changing order causes security flaws or integration failures**. Examples use a browser model logging in with session cookies and a REST API accepting Bearer JWTs—two authentication models requiring separate risk assessments.
 
-## 1. Kết quả học tập
+## 1. Learning Outcomes
 
-Hoàn thành bài học, người học có thể:
+Upon completing this lesson, you will be able to:
 
-1. Mô tả thứ tự tương đối **CORS → CSRF → authentication → authorization** trong một HTTP security chain điển hình và giải thích các thành phần đứng trước/chen giữa chúng.
-2. Nêu chính xác vì sao **CORS preflight** thường được giải quyết trước khi đòi authentication, trong khi **POST dùng session cookie** vẫn phải có CSRF token dù người dùng đã đăng nhập.
-3. Phân biệt lỗi **CORS rejection**, **CSRF 403**, **authentication 401/redirect 302** và **authorization 403** bằng dấu vết xử lý.
-4. Đọc thứ tự filter ở cả Spring MVC/Servlet (`FilterChainProxy`) và WebFlux (`WebFilterChainProxy`), không áp dụng nhầm API giữa hai stack.
-5. Cấu hình hai security chain riêng cho API Bearer và browser session; kiểm soát matcher, CORS policy, CSRF policy và quyền truy cập.
-6. Viết kiểm thử MockMvc và WebTestClient cho preflight, form POST, token hỏng, anonymous, thiếu quyền và public endpoint.
-7. Nhận diện các ngoại lệ của quy tắc thứ tự: HTTP firewall, Servlet/WebFilter toàn cục, gateway, logout, security headers, custom filters và cơ chế error response.
+1. Describe the relative order **CORS → CSRF → authentication → authorization** in a typical HTTP security chain and explain the components that sit before or between them.
+2. State accurately why **CORS preflight** is typically resolved before requiring authentication, whereas a **POST using a session cookie** still requires a CSRF token even when the user is logged in.
+3. Distinguish **CORS rejection**, **CSRF 403**, **authentication 401/302 redirect**, and **authorization 403** using processing traces.
+4. Read filter ordering in both Spring MVC/Servlet (`FilterChainProxy`) and WebFlux (`WebFilterChainProxy`) without applying the wrong stack's API.
+5. Configure two separate security chains for Bearer APIs and browser sessions; control matchers, CORS policy, CSRF policy, and access rules.
+6. Write MockMvc and WebTestClient tests for preflight, form POST, malformed tokens, anonymous access, insufficient authority, and public endpoints.
+7. Recognize exceptions to the general ordering: HTTP firewall, global Servlet/WebFilters, gateways, logout, security headers, custom filters, and error response mechanisms.
 
-## 2. “Thứ tự” là thứ tự của những gì?
+## 2. "Order" Is the Order of What?
 
-Trong ứng dụng web, có **ít nhất ba trật tự** khác nhau:
+In a web application, there are **at least three distinct orders**:
 
-| Trật tự | Được xác định bởi | Tác dụng |
+| Order | Determined by | Effect |
 |---|---|---|
-| **Thứ tự filter ngoài Spring Security** | Servlet container hoặc WebFlux `WebFilter` chain, gateway/proxy | Quyết định request có đi tới security proxy, có bị chặn trước proxy hoặc bị xử lý hai lần không |
-| **Thứ tự các security chain** | `FilterChainProxy`/`WebFilterChainProxy` cùng matcher, `@Order` | Chọn **một chain đầu tiên khớp** trong tập chain được cấu hình |
-| **Thứ tự các filter trong chain đã chọn** | Spring Security filter ordering, tính năng bật/tắt và custom filters | Quyết định CORS, CSRF, authentication, authorization, headers... chạy ở đâu |
+| **Filter order outside Spring Security** | Servlet container or WebFlux `WebFilter` chain, gateway/proxy | Determines whether a request reaches the security proxy, is blocked before the proxy, or runs twice |
+| **Order of security chains** | `FilterChainProxy`/`WebFilterChainProxy` with matchers and `@Order` | Selects the **first matching chain** among configured chains |
+| **Order of filters within the selected chain** | Spring Security filter ordering, enabled/disabled features, and custom filters | Determines where CORS, CSRF, authentication, authorization, headers, etc. run |
 
-Đừng nhầm lẫn: `@Order(1)` trên một bean `SecurityFilterChain` **không đặt `CsrfFilter` trước `CorsFilter`**. Nó chỉ ưu tiên chain đó khi proxy duyệt các chain. Tương tự, thứ tự khai báo `.csrf(...).cors(...).authorizeHttpRequests(...)` trong DSL **không phải thứ tự thực thi filter**; framework đặt các filter theo trật tự định nghĩa.
+Do not confuse them: `@Order(1)` on a `SecurityFilterChain` bean **does not place `CsrfFilter` ahead of `CorsFilter`**. It only prioritizes that chain when the proxy evaluates chains. Similarly, the order of `.csrf(...).cors(...).authorizeHttpRequests(...)` calls in the DSL **is not the filter execution order**; the framework arranges filters according to its internal ordering table.
 
-Một cách nhìn hệ thống:
+A systematic view:
 
 ```mermaid
 flowchart TD
-    R["Request từ browser / API client"] --> H["Gateway, server, filter ngoài Spring Security"]
+    R["Request from browser / API client"] --> H["Gateway, server, filters outside Spring Security"]
     H --> P["FilterChainProxy / WebFilterChainProxy"]
-    P --> F{"Firewall và request validation"}
-    F -- "Từ chối" --> E["Response lỗi trước chain"]
-    F -- "Qua" --> M{"Security chain đầu tiên khớp?"}
-    M -- "Không chain" --> U["Không có security filters của ứng dụng"]
-    M -- "Có chain" --> C["CorsFilter / CorsWebFilter"]
-    C --> C2{"Preflight được cho phép?"}
-    C2 -- "Preflight hợp lệ" --> C3["Response CORS; không cần auth"]
-    C2 -- "CORS từ chối" --> C4["Response lỗi CORS"]
-    C2 -- "Request cần tiếp tục" --> S["CsrfFilter / CsrfWebFilter"]
+    P --> F{"Firewall and request validation"}
+    F -- "Rejected" --> E["Error response before chain"]
+    F -- "Passed" --> M{"First matching security chain?"}
+    M -- "No chain" --> U["No application security filters"]
+    M -- "Chain found" --> C["CorsFilter / CorsWebFilter"]
+    C --> C2{"Preflight allowed?"}
+    C2 -- "Valid preflight" --> C3["CORS response; no auth required"]
+    C2 -- "CORS rejected" --> C4["CORS error response"]
+    C2 -- "Request continues" --> S["CsrfFilter / CsrfWebFilter"]
     S --> A["Authentication filters"]
     A --> Z["AuthorizationFilter / AuthorizationWebFilter"]
     Z --> D["DispatcherServlet / WebFlux handler"]
     U --> D
 ```
 
-Sơ đồ chỉ thể hiện **các cổng quyết định chính**. Security header filter, context filter, request cache, logout, session và các filter khác thường nằm xen giữa; một số security filters có thể chạy trước CORS. Nếu không cấu hình CORS trong security chain, request có thể nhận CORS từ một tầng khác hoặc không nhận chính sách CORS nào.
+This diagram shows only the **main decision gates**. Security header filters, context filters, request caches, logout, session, and other filters normally sit in between; some security filters can run before CORS. If CORS is not configured inside the security chain, the request may receive CORS from another layer or receive no CORS policy at all.
 
-### 2.1. Thứ tự tương đối và thứ tự tuyệt đối
+### 2.1. Relative Order vs. Absolute Order
 
-Nói “CORS chạy trước authentication” là **quy tắc cấu hình để xử lý preflight đúng**. Nó không khẳng định CORS là filter đầu tiên của HTTP request:
+Saying "CORS runs before authentication" is a **configuration rule for handling preflight properly**. It does not assert that CORS is the very first filter for an HTTP request:
 
-- Reverse proxy hoặc HTTP server có thể từ chối URL trước mọi Spring filter.
-- Servlet `DelegatingFilterProxy`, HTTP firewall hoặc `HttpHeaderWriterWebFilter` có thể xử lý trước những lớp đang xét.
-- Một Servlet `Filter` hoặc WebFlux `WebFilter` tùy biến đăng ký ngoài Spring Security có thể chạy trước security proxy.
-- Bộ lọc CSRF có thể chặn request trước khi authentication/filter authorization được gọi.
-- Logout, OAuth2 redirect hoặc form login filter có thể tự hoàn tất response trước authorization.
-- Cấu hình và danh sách filter cụ thể khác nhau theo phiên bản Spring Security.
+- A reverse proxy or HTTP server can reject a URL before any Spring filter.
+- Servlet `DelegatingFilterProxy`, the HTTP firewall, or `HttpHeaderWriterWebFilter` may execute before the layers under discussion.
+- A custom Servlet `Filter` or WebFlux `WebFilter` registered outside Spring Security can run before the security proxy.
+- The CSRF filter can block a request before authentication/authorization filters are invoked.
+- Logout, OAuth2 redirect, or form login filters can complete responses on their own before authorization.
+- Specific configurations and filter lists vary across Spring Security versions.
 
-Bài học vì thế dùng sơ đồ để **dự đoán điểm chặn** và dùng log/test để **xác minh thứ tự thực tế**.
+This lesson therefore uses diagrams to **predict interception points** and logs/tests to **verify actual order**.
 
-## 3. Chuỗi xử lý Servlet: CORS, CSRF, authentication, authorization
+## 3. Servlet Processing Pipeline: CORS, CSRF, Authentication, Authorization
 
-Trong Spring MVC chạy trên Servlet stack, request đi qua `DelegatingFilterProxy` rồi `FilterChainProxy`. Proxy dùng HTTP firewall, chọn chain đầu tiên khớp, sau đó chạy những security filters có trong chain.
+In Spring MVC running on the Servlet stack, requests pass through `DelegatingFilterProxy` and then `FilterChainProxy`. The proxy applies the HTTP firewall, selects the first matching chain, and then executes the security filters in that chain.
 
-Một chuỗi minh họa (chỉ các điểm liên quan):
+An illustrative chain (showing only relevant points):
 
 ```text
 Servlet container / external filters
@@ -76,8 +76,8 @@ Servlet container / external filters
 DelegatingFilterProxy
   ↓
 FilterChainProxy
-  ├─ HttpFirewall kiểm tra request
-  └─ Chọn SecurityFilterChain đầu tiên khớp
+  ├─ HttpFirewall inspects request
+  └─ Select first matching SecurityFilterChain
       ↓
       SecurityContextHolderFilter, HeaderWriterFilter, ...
       ↓
@@ -85,7 +85,7 @@ FilterChainProxy
       ↓
       CsrfFilter                           [CSRF]
       ↓
-      LogoutFilter / các authentication filter
+      LogoutFilter / authentication filters
       (UsernamePasswordAuthenticationFilter,
        BearerTokenAuthenticationFilter,
        BasicAuthenticationFilter, ...)
@@ -100,57 +100,57 @@ FilterChainProxy
       DispatcherServlet / Controller
 ```
 
-**Đây không phải bản dump đầy đủ của một chain.** Tên filter có mặt phụ thuộc vào form login, HTTP Basic, OAuth2 Resource Server, logout và phiên bản/framework. Một số tài liệu cũ dùng `SecurityContextPersistenceFilter` và `FilterSecurityInterceptor`, trong khi cấu hình Spring Security hiện đại thường dùng `SecurityContextHolderFilter` và `AuthorizationFilter`. Danh sách thực tế có thể xem qua log/debug và security configuration của ứng dụng.
+**This is not a complete dump of a chain.** Which filters are present depends on form login, HTTP Basic, OAuth2 Resource Server, logout, and the framework version. Older documentation references `SecurityContextPersistenceFilter` and `FilterSecurityInterceptor`, whereas modern Spring Security configurations typically use `SecurityContextHolderFilter` and `AuthorizationFilter`. The actual list can be inspected via debug logs and your application's security configuration.
 
-### 3.1. Tại sao CORS đặt trước các cổng đòi credential?
+### 3.1. Why Is CORS Placed Before Credential Gates?
 
-Preflight browser thường gửi `OPTIONS` với `Origin` và `Access-Control-Request-Method`, **không gửi cookie đăng nhập hoặc Bearer token như request chính**. Nếu authentication filter/authorization bắt preflight phải có credential, browser sẽ không thể gửi request thật dù client hợp lệ.
+Browser preflights normally send `OPTIONS` with `Origin` and `Access-Control-Request-Method`, **without sending the login cookie or Bearer token of the main request**. If authentication/authorization forces preflights to supply credentials, browsers will never be able to send the real request even for legitimate clients.
 
-Khi `http.cors(...)` được tích hợp đúng, `CorsFilter` xử lý preflight sớm: kiểm origin, method, request headers; preflight hợp lệ được trả kết quả CORS mà không cần đi tiếp đến phần authentication/authorization.
+When `http.cors(...)` is properly integrated, `CorsFilter` handles preflights early: it checks origin, method, and request headers; valid preflights receive a CORS response without proceeding to authentication/authorization.
 
-Nhưng **không phải mọi OPTIONS đều là preflight**. Preflight là OPTIONS mang các header cần thiết như `Origin` và `Access-Control-Request-Method`. OPTIONS thông thường vẫn có thể được xử lý theo authentication/authorization của ứng dụng.
+However, **not every OPTIONS request is a preflight**. A preflight is an OPTIONS request carrying the required headers such as `Origin` and `Access-Control-Request-Method`. Plain OPTIONS requests can still be subject to the application's authentication/authorization.
 
-### 3.2. Tại sao CSRF kiểm trước authentication là hợp lý?
+### 3.2. Why Is Checking CSRF Before Authentication Sensible?
 
-Đối với browser dùng session cookie, một POST bất hợp lệ không cần tốn chi phí/đi sâu vào luồng xác thực để quyết định nó thiếu CSRF token. Mặc định, `CsrfFilter` thường yêu cầu token cho phương thức **không an toàn** (không thuộc GET, HEAD, TRACE, OPTIONS) theo matcher.
+For browsers using session cookies, an invalid POST does not need to incur the cost of or enter deep authentication flows before determining it lacks a CSRF token. By default, `CsrfFilter` typically requires a token for **unsafe** methods (methods other than GET, HEAD, TRACE, OPTIONS) per its matcher.
 
-Hệ quả: `POST /profile` đã có session đăng nhập nhưng **thiếu CSRF token** vẫn bị 403. Nếu request có token đúng nhưng user chưa đăng nhập, nó mới đi tiếp để gặp cơ chế xác thực/ủy quyền và thường bị redirect tới trang login (302) trong form-based web.
+Consequence: `POST /profile` with an active login session yet **missing a CSRF token** still fails with 403. If the request has a valid token while the user is not logged in, it moves forward to encounter authentication/authorization and is typically redirected to the login page (302) in form-based web apps.
 
-Đừng nhầm “authentication phải chạy trước vì cần biết user” với cơ chế mặc định của security filter. CSRF bảo vệ quyền thay đổi trạng thái trước khi controller xử lý request.
+Do not confuse "authentication must run first because we need to know the user" with the default filter mechanics. CSRF protects state-changing endpoints before the controller processes the request.
 
-### 3.3. Authentication đến trước authorization
+### 3.3. Authentication Precedes Authorization
 
-Authentication nhận biết client là ai và credentials có hợp lệ không. Ví dụ:
+Authentication identifies who the client is and whether credentials are valid. For example:
 
-- Form login filter xử lý `POST /login`, kiểm username/password theo cơ chế đã cấu hình và có thể tạo/lưu session.
-- Bearer filter kiểm JWT hoặc token tham chiếu; token có thể hợp lệ hoặc bị từ chối ngay.
-- Basic authentication filter đọc Authorization header và kiểm credentials.
-- Anonymous authentication xử lý trường hợp chưa có user authenticated.
+- The form login filter handles `POST /login`, validates username/password per configured mechanism, and can create/save a session.
+- The Bearer filter validates a JWT or opaque token; the token may succeed or be rejected immediately.
+- The Basic authentication filter reads the `Authorization` header and verifies credentials.
+- Anonymous authentication handles cases where no authenticated user is present.
 
-Sau đó authorization đánh giá rule như `authenticated()`, `hasRole("ADMIN")`, `hasAuthority("SCOPE_orders.read")` hoặc `permitAll()`.
+Authorization then evaluates rules such as `authenticated()`, `hasRole("ADMIN")`, `hasAuthority("SCOPE_orders.read")`, or `permitAll()`.
 
-**Mệnh đề chính xác:** Nếu credentials có nhưng **không hợp lệ**, một authentication filter có thể trả 401 trước khi request đến `permitAll()`. Nếu không có credentials mà endpoint `permitAll()`, request vẫn có thể vào handler. Không được gộp hai trường hợp thành “public endpoint luôn trả 200”.
+**Precise statement:** If credentials are present yet **invalid**, an authentication filter can return 401 before the request reaches `permitAll()`. If no credentials are sent and the endpoint is `permitAll()`, the request can still reach the handler. Never collapse both cases into "public endpoints always return 200."
 
-### 3.4. `ExceptionTranslationFilter` nằm ở đâu?
+### 3.4. Where Does `ExceptionTranslationFilter` Sit?
 
-`ExceptionTranslationFilter` thường nằm trước `AuthorizationFilter` trong thứ tự gọi của Servlet security chain, để bao quanh phần downstream và chuyển những `AuthenticationException`/`AccessDeniedException` phù hợp thành authentication entry point hoặc access denied response.
+`ExceptionTranslationFilter` normally sits ahead of `AuthorizationFilter` in the Servlet security chain invocation order, wrapping downstream filters and translating eligible `AuthenticationException`/`AccessDeniedException` instances into authentication entry point or access denied responses.
 
-Tuy nhiên, nó **không tự bắt mọi lỗi từ những filter đứng trước nó**. Chẳng hạn, lỗi CSRF có thể được `CsrfFilter` xử lý trực tiếp qua `AccessDeniedHandler` của filter đó; authentication filter có thể dùng failure handler/entry point của chính nó.
+However, it **does not automatically catch errors thrown by filters ahead of it**. For example, CSRF failures can be handled directly by `CsrfFilter` via its own `AccessDeniedHandler`; authentication filters can use their own failure handlers or entry points.
 
-Vì thế, nhận được HTTP 403 không đủ kết luận `AuthorizationFilter` đã chạy.
+Therefore, receiving HTTP 403 is insufficient to conclude `AuthorizationFilter` ran.
 
-## 4. Chuỗi xử lý WebFlux: cùng mục tiêu, filter reactive khác
+## 4. WebFlux Processing Pipeline: Same Goals, Different Reactive Filters
 
-WebFlux dùng `SecurityWebFilterChain` tạo bởi `ServerHttpSecurity`, và `WebFilterChainProxy` thay cho các thành phần Servlet. Filter là `WebFilter` nhận `ServerWebExchange`, trả `Mono<Void>`.
+WebFlux uses `SecurityWebFilterChain` built by `ServerHttpSecurity`, and `WebFilterChainProxy` instead of Servlet components. Filters are `WebFilter` implementations accepting `ServerWebExchange` and returning `Mono<Void>`.
 
-Từ góc nhìn thứ tự chính sách, các điểm tương ứng là:
+From a policy-ordering perspective, the corresponding stages are:
 
 ```text
 HTTP server / WebFlux WebFilters
   ↓
 WebFilterChainProxy
-  ├─ Exchange firewall / URL validation (nếu áp dụng)
-  └─ Chọn SecurityWebFilterChain đầu tiên khớp
+  ├─ Exchange firewall / URL validation (if applicable)
+  └─ Select first matching SecurityWebFilterChain
       ↓
       HttpHeaderWriterWebFilter / ...
       ↓
@@ -161,7 +161,7 @@ WebFilterChainProxy
       ReactorContextWebFilter / ...
       ↓
       AuthenticationWebFilter
-      (Form, Basic, Bearer theo cấu hình)  [AUTHENTICATION]
+      (Form, Basic, Bearer as configured)  [AUTHENTICATION]
       ↓
       AnonymousAuthenticationWebFilter / ...
       ↓
@@ -172,11 +172,11 @@ WebFilterChainProxy
       DispatcherHandler / functional handler
 ```
 
-Filter order nội bộ WebFlux được framework định nghĩa qua các vị trí `SecurityWebFiltersOrder` như `CORS`, `CSRF`, `AUTHENTICATION` và `AUTHORIZATION`. Danh sách đầy đủ và filter áp vào từng vị trí tùy cấu hình/phiên bản. Đừng áp nguyên danh sách Servlet filter cho WebFlux.
+WebFlux internal filter ordering is defined by the framework via `SecurityWebFiltersOrder` positions such as `CORS`, `CSRF`, `AUTHENTICATION`, and `AUTHORIZATION`. The exact list and filters mapped to each slot depend on configuration/version. Do not copy the Servlet filter list verbatim onto WebFlux.
 
-### 4.1. Context reactive không gắn cố định vào thread
+### 4.1. Reactive Context Is Not Pinned to a Thread
 
-Authentication của WebFlux được truyền trong Reactor Context. Khi handler/service cần user hiện tại, dùng `ReactiveSecurityContextHolder` hoặc API principal của WebFlux:
+WebFlux authentication propagates through Reactor Context. When handlers/services need the current user, use `ReactiveSecurityContextHolder` or WebFlux's principal resolution:
 
 ```java
 @GetMapping("/whoami")
@@ -188,23 +188,23 @@ Mono<String> whoami() {
 }
 ```
 
-Các imports chính là `reactor.core.publisher.Mono`, `org.springframework.security.core.Authentication`, `org.springframework.security.core.context.SecurityContext` và `ReactiveSecurityContextHolder`.
+Main imports are `reactor.core.publisher.Mono`, `org.springframework.security.core.Authentication`, `org.springframework.security.core.context.SecurityContext`, and `ReactiveSecurityContextHolder`.
 
-Nếu đọc từ `SecurityContextHolder` theo ThreadLocal của Servlet, hoặc tự `subscribe()` vào pipeline độc lập, user có thể bị mất hoặc không đúng. Thứ tự authentication → authorization trong WebFlux chỉ có ý nghĩa khi ngữ cảnh được đưa tới downstream đúng cách.
+If you read from Servlet ThreadLocal `SecurityContextHolder.getContext()`, or manually `.subscribe()` to a pipeline detached from the request, the user may be lost or wrong. The authentication → authorization order in WebFlux is only meaningful when context flows cleanly downstream.
 
-### 4.2. Một WebFilter có thể dừng luồng bất đồng bộ
+### 4.2. A WebFilter Can Stop the Asynchronous Flow
 
-Một filter WebFlux trả `chain.filter(exchange)` để chuyển tiếp; nếu không gọi chain và hoàn tất response, handler phía sau không chạy. `Mono` mô tả việc xử lý sẽ được thực thi khi subscription kích hoạt. Vì vậy log trong giai đoạn tạo publisher có thể khác log khi publisher thực sự chạy.
+A WebFlux filter returns `chain.filter(exchange)` to forward processing; if it omits calling the chain and completes the response, downstream handlers do not run. The `Mono` describes work that executes upon subscription. Consequently, logs recorded during publisher assembly can differ from logs when the publisher actually executes.
 
-Với preflight thành công, `CorsWebFilter` có thể hoàn thành response sớm. Với CSRF sai, `CsrfWebFilter` có thể hoàn thành response Forbidden. Với thiếu quyền, `AuthorizationWebFilter` phát ra lỗi authorization để exception handler của security chain xử lý theo cấu hình.
+For a valid preflight, `CorsWebFilter` can complete the response early. For an invalid CSRF token, `CsrfWebFilter` can complete a Forbidden response. For missing authority, `AuthorizationWebFilter` emits an authorization error for the security chain's exception handler to process per configuration.
 
-## 5. Năm hành trình HTTP điển hình
+## 5. Five Typical HTTP Journeys
 
-Để nhìn đúng thứ tự, phân tích request theo **method, Origin, credential, token CSRF và quyền**; đừng chỉ nhìn URL.
+To read ordering accurately, analyze requests by **method, Origin, credential, CSRF token, and authority**—never by URL alone.
 
-### 5.1. Hành trình A: CORS preflight cho API
+### 5.1. Journey A: CORS Preflight for an API
 
-Browser muốn gọi `POST /api/orders` với header `Authorization: Bearer ...` từ `https://client.example.com`. Trước request thật, browser có thể gửi:
+A browser wants to call `POST /api/orders` with `Authorization: Bearer ...` from `https://client.example.com`. Before the actual request, the browser may send:
 
 ```http
 OPTIONS /api/orders HTTP/1.1
@@ -213,7 +213,7 @@ Access-Control-Request-Method: POST
 Access-Control-Request-Headers: authorization,content-type
 ```
 
-Với API chain và CORS policy cho phép origin/method/headers tương ứng:
+With an API chain and CORS policy permitting the corresponding origin/method/headers:
 
 ```mermaid
 sequenceDiagram
@@ -224,18 +224,18 @@ sequenceDiagram
     participant Auth as Authentication
     participant ACL as Authorization
     Browser->>Proxy: OPTIONS + Origin + preflight headers
-    Proxy->>CORS: API chain đã khớp
-    CORS-->>Browser: 200 và Access-Control-Allow-*
-    Note over CSRF,ACL: Các bước sau không cần chạy cho preflight hợp lệ
+    Proxy->>CORS: API chain matched
+    CORS-->>Browser: 200 and Access-Control-Allow-*
+    Note over CSRF,ACL: Downstream steps do not need to run for valid preflight
 ```
 
-Các header trả về có thể gồm `Access-Control-Allow-Origin`, `Access-Control-Allow-Methods`, `Access-Control-Allow-Headers` và `Access-Control-Max-Age`. Kết quả 200 chỉ là **cho phép theo CORS**, không xác thực user và không cấp quyền nghiệp vụ.
+Returned headers may include `Access-Control-Allow-Origin`, `Access-Control-Allow-Methods`, `Access-Control-Allow-Headers`, and `Access-Control-Max-Age`. A 200 outcome only means **permitted by CORS**; it does not authenticate the user or grant business permissions.
 
-Nếu một global filter hoặc gateway đòi authentication trước CORS, request có thể bị 401, còn browser hiển thị “CORS error”. Cần kiểm tra chính xác tầng tạo lỗi.
+If a global filter or gateway demands authentication before CORS, the request may return 401 while the browser displays a "CORS error." Inspect which layer actually produced the error.
 
-### 5.2. Hành trình B: Request API thật với Bearer JWT
+### 5.2. Journey B: Actual API Request with Bearer JWT
 
-Sau preflight, browser gửi:
+After preflight, the browser sends:
 
 ```http
 POST /api/orders HTTP/1.1
@@ -246,17 +246,17 @@ Authorization: Bearer eyJ...
 {"productId":42,"quantity":1}
 ```
 
-Giả sử API chain dựa **chỉ** vào Bearer token trong header, không dùng cookie/session hoặc credential tự đính kèm:
+Assuming the API chain relies **exclusively** on the header Bearer token with no cookies/sessions or auto-attached credentials:
 
-1. CORS kiểm Origin trên request thực và bổ sung header CORS theo policy.
-2. CSRF của **API chain** có thể được tắt sau khi threat model được xác minh; nếu không tắt, POST thường cần token CSRF.
-3. Bearer authentication xác minh token; thiếu/sai token bị 401 khi API yêu cầu auth.
-4. Authorization kiểm user/scope/authority; token hợp lệ nhưng không đủ quyền thường bị 403.
-5. Chỉ request qua các bước mới đến handler tạo đơn hàng.
+1. CORS verifies `Origin` on the actual request and adds CORS headers per policy.
+2. CSRF on the **API chain** can be disabled once that threat model is verified; if not disabled, POST generally requires a CSRF token.
+3. Bearer authentication validates the token; missing/invalid tokens return 401 when the API requires auth.
+4. Authorization checks user/scope/authority; a valid token lacking permission usually returns 403.
+5. Only requests passing all steps reach the order creation handler.
 
-**Không thể suy ra “POST JSON thì không cần CSRF”.** Nếu API nhận cookie phiên, Basic auth do browser tự gửi hoặc cơ chế tương tự, nó vẫn có thể có rủi ro CSRF.
+**Do not conclude "JSON POST needs no CSRF."** If the API accepts session cookies, browser-cached Basic auth, or similar auto-sent credentials, it can still be vulnerable to CSRF.
 
-### 5.3. Hành trình C: Browser POST thiếu CSRF dù đã login
+### 5.3. Journey C: Browser POST Missing CSRF Despite Login
 
 ```http
 POST /profile HTTP/1.1
@@ -266,75 +266,75 @@ Content-Type: application/x-www-form-urlencoded
 displayName=Lan
 ```
 
-Trong browser chain có CSRF mặc định:
+In a browser chain with default CSRF enabled:
 
 ```mermaid
 sequenceDiagram
     actor Browser
-    participant CORS as CORS / origin policy (nếu có)
+    participant CORS as CORS / origin policy (if any)
     participant CSRF as CsrfFilter / CsrfWebFilter
     participant Auth as Authentication filters
     participant ACL as Authorization filter
     participant Handler as POST /profile
-    Browser->>CORS: POST /profile + cookie phiên
-    CORS->>CSRF: Request tiếp tục
-    alt Thiếu/sai CSRF token
+    Browser->>CORS: POST /profile + session cookie
+    CORS->>CSRF: Request continues
+    alt Missing/invalid CSRF token
         CSRF-->>Browser: 403
-        Note over Auth,Handler: Authentication và handler không xử lý request này
-    else CSRF hợp lệ
-        CSRF->>Auth: Chuyển tiếp
-        Auth->>ACL: Context/principal hợp lệ
-        ACL->>Handler: Nếu đủ quyền
-        Handler-->>Browser: Response nghiệp vụ
+        Note over Auth,Handler: Authentication and handler do not process this request
+    else Valid CSRF
+        CSRF->>Auth: Forward
+        Auth->>ACL: Valid context/principal
+        ACL->>Handler: If authorized
+        Handler-->>Browser: Business response
     end
 ```
 
-Một session cookie hợp lệ **không thay thế CSRF token**. Nếu CSRF đúng nhưng session đã hết hạn, request thường gặp entry point và redirect tới login trong ứng dụng form-based.
+A valid session cookie **never replaces a CSRF token**. If CSRF is valid but the session has expired, the request normally hits the entry point and redirects to login in a form-based app.
 
-### 5.4. Hành trình D: Anonymous gọi URL cần authentication
+### 5.4. Journey D: Anonymous Call to an Auth-Protected URL
 
 ```http
 GET /api/orders HTTP/1.1
 Host: api.example.com
 ```
 
-GET thường không cần CSRF theo policy mặc định. CORS không xử lý đặc biệt nếu không có `Origin`. Authentication filter không tìm thấy credential, authorization `authenticated()` từ chối; API Bearer entry point thường trả **401**.
+GET generally does not require CSRF under default policies. CORS takes no special action without `Origin`. Authentication filters find no credentials, and `authenticated()` rejects the request; the Bearer API entry point usually returns **401**.
 
-Nếu request tương tự là `GET /profile` ở browser form-login chain, entry point thường là **302** redirect đến trang đăng nhập. Cả hai đều là “chưa xác thực”, nhưng response khác do chain chọn entry point khác.
+If a similar request is `GET /profile` on a browser form-login chain, the entry point typically returns a **302** redirect to the login page. Both are "unauthenticated," yet the response differs because each chain selects a different entry point.
 
-### 5.5. Hành trình E: Đã xác thực nhưng thiếu quyền
+### 5.5. Journey E: Authenticated but Lacking Authority
 
-Một JWT hợp lệ có `SCOPE_orders.read` gọi:
+A valid JWT containing `SCOPE_orders.read` calls:
 
 ```http
 DELETE /api/orders/42 HTTP/1.1
 Authorization: Bearer <valid-jwt>
 ```
 
-Nếu rule yêu cầu `SCOPE_orders.delete`, authentication thành công nhưng authorization từ chối, thường **403**. Với browser, user có role USER gọi `GET /admin/reports` mà cần ADMIN cũng thường 403.
+If the rule requires `SCOPE_orders.delete`, authentication succeeds while authorization denies the request, typically returning **403**. For browsers, a USER role calling `GET /admin/reports` requiring ADMIN also typically returns 403.
 
-Nhưng nếu DELETE thuộc chain CSRF bật và thiếu token, request có thể bị chặn bởi CSRF **trước** khi authorization so scope. Muốn kiểm thử thiếu quyền, phải loại bỏ nhiễu của CSRF theo cấu hình đúng threat model.
+However, if DELETE sits on a CSRF-enabled chain without a token, the request can be stopped by CSRF **before** authorization checks scopes. To test missing authority cleanly, satisfy or isolate CSRF according to the chain's threat model.
 
-## 6. Bảng so sánh nhanh các lớp quyết định
+## 6. Quick Comparison Table of Decision Layers
 
-| Lớp | Câu hỏi trả lời | Dữ kiện chính | Có thể trả gì? |
+| Layer | Question answered | Primary inputs | Possible outcomes |
 |---|---|---|---|
-| HTTP firewall/server | Dạng request URL/method có hợp lệ và an toàn tối thiểu không? | URL đã encode, ký tự path, phương thức | 400 hoặc rejected response tùy handler |
-| CORS | Origin khác có được phép gửi/đọc request theo browser policy không? | `Origin`, preflight method/headers, allowlist | Preflight response, CORS rejection (thường 403) |
-| CSRF | Request thay đổi trạng thái có token chống giả mạo hợp lệ không? | HTTP method, request matcher, CSRF token/repository | 403 nếu sai/thiếu theo policy |
-| Authentication | Ai đang yêu cầu; credentials có hợp lệ không? | Session, form, Basic, Bearer JWT... | 401, 302, login response, authentication |
-| Authorization | Danh tính hiện tại có quyền đối với request không? | Authentication, scopes/roles, path/method | Cho đi tiếp hoặc 403; anonymous có thể kích entry point |
-| Handler | Nghiệp vụ có thực hiện hợp lệ không? | Input và business rules | 2xx, 4xx, 5xx theo logic ứng dụng |
+| HTTP firewall/server | Is the URL/method shape minimally valid and safe? | Encoded URL, path characters, method | 400 or rejected response per handler |
+| CORS | May another origin send/read the request per browser policy? | `Origin`, preflight method/headers, allowlist | Preflight response, CORS rejection (typically 403) |
+| CSRF | Does a state-changing request carry a valid anti-forgery token? | HTTP method, request matcher, CSRF token/repository | 403 if missing/invalid per policy |
+| Authentication | Who is calling; are credentials valid? | Session, form, Basic, Bearer JWT... | 401, 302, login response, authentication |
+| Authorization | Is the current identity permitted for this request? | Authentication, scopes/roles, path/method | Proceed or 403; anonymous may trigger entry point |
+| Handler | Is the business operation valid? | Input and business rules | 2xx, 4xx, 5xx per application logic |
 
-**Một mã trạng thái không xác định duy nhất lớp tạo response.** Ví dụ 403 có thể do CSRF hoặc authorization; 401 có thể do token hỏng ở authentication hoặc do anonymous đến tài nguyên protected; 400 có thể bị phát bởi container, firewall hoặc validation.
+**A single status code does not uniquely identify the layer that produced the response.** For example, 403 can come from CSRF or authorization; 401 can come from a malformed token in authentication or anonymous access to a protected resource; 400 can come from the container, firewall, or validation.
 
-## 7. Cấu hình Servlet: hai chain để thứ tự có ý nghĩa
+## 7. Servlet Configuration: Two Chains Make Order Meaningful
 
-Ví dụ minh họa ứng dụng Spring MVC:
+Illustrative Spring MVC application:
 
-- **API:** `/api/**` yêu cầu Bearer JWT cho route riêng tư; `GET /api/public/**` công khai; CORS chỉ cho origin tin cậy; không dựa vào session cookie.
-- **Browser:** các URL còn lại dùng form login và session; CSRF bật; `/login` và `/assets/**` công khai; `/admin/**` cần role ADMIN.
-- **Cả hai:** để framework đặt filter đúng thứ tự; kiểm tra headers và proxy/TLS khi triển khai.
+- **API:** `/api/**` requires Bearer JWT on private routes; `GET /api/public/**` is public; CORS permits only trusted origins; does not rely on session cookies.
+- **Browser:** remaining URLs use form login and sessions; CSRF enabled; `/login` and `/assets/**` public; `/admin/**` requires role ADMIN.
+- **Both:** let the framework order filters properly; verify headers and proxy/TLS upon deployment.
 
 ```java
 package example.security;
@@ -367,8 +367,8 @@ public class ServletHttpProtectionConfig {
         return http
             .securityMatcher("/api/**")
             .cors(cors -> cors.configurationSource(apiCors))
-            // Chỉ tắt khi API thật sự không dùng credential
-            // do trình duyệt tự gửi.
+            // Disable only when the API genuinely does not use credentials
+            // automatically sent by the browser.
             .csrf(AbstractHttpConfigurer::disable)
             .sessionManagement(session -> session
                 .sessionCreationPolicy(SessionCreationPolicy.STATELESS))
@@ -388,7 +388,7 @@ public class ServletHttpProtectionConfig {
     SecurityFilterChain browserChain(HttpSecurity http)
             throws Exception {
         return http
-            // Không securityMatcher: fallback cho URL còn lại.
+            // No securityMatcher: fallback for remaining URLs.
             .authorizeHttpRequests(auth -> auth
                 .requestMatchers("/login", "/assets/**").permitAll()
                 .requestMatchers("/admin/**").hasRole("ADMIN")
@@ -421,33 +421,33 @@ public class ServletHttpProtectionConfig {
 }
 ```
 
-### 7.1. Giải thích phần ảnh hưởng đến thứ tự
+### 7.1. Explaining What Affects Ordering
 
-**Thứ tự chain:** `@Order(1)` chọn API cho `/api/**` trước browser fallback. Nếu fallback ở trước, preflight/API private có thể gặp form login/CSRF không đúng policy, gây 302/403 ngoài dự kiến.
+**Chain ordering:** `@Order(1)` selects the API chain for `/api/**` before the browser fallback. If the fallback came first, preflights and private API calls could hit form login or mismatched CSRF policies, causing unexpected 302/403 responses.
 
-**Thứ tự filter:** Dù DSL khai báo `.cors()`, `.csrf()`, `.authorizeHttpRequests()` ở thứ tự nào, framework vẫn đặt security filters theo trật tự nội bộ. Cần dùng các extension point `addFilterBefore`/`addFilterAfter` đúng lý do khi thêm custom filter; không tự xếp lại filter bảo vệ mặc định nếu không hiểu hệ quả.
+**Filter ordering:** Regardless of the order you call `.cors()`, `.csrf()`, and `.authorizeHttpRequests()` in the DSL, the framework places security filters according to its internal ordering. Use extension points like `addFilterBefore`/`addFilterAfter` with clear justification when adding custom filters; do not rearrange built-in defense filters without understanding the consequences.
 
-**CSRF API:** Tắt chỉ sau khi xác minh API không tin credential browser tự gửi. Browser chain vẫn bật CSRF mặc định nên POST login/profile cần token. Nếu đang xây SPA đăng nhập bằng session cookie, phải thiết kế CORS và CSRF cho request của SPA thay vì sao chép API stateless mẫu.
+**API CSRF:** Disable only after verifying the API does not trust browser-attached credentials. The browser chain keeps default CSRF active so login/profile POSTs require tokens. If building a session-cookie-authenticated SPA, design CORS and CSRF for SPA requests rather than copying the stateless API example.
 
-**Headers:** Spring Security có default security headers theo phiên bản; CSP ở đây được cấu hình riêng cho browser. Khi TLS termination nằm ở proxy, HSTS cần phản ánh HTTPS thực tế và forwarded headers tin cậy.
+**Headers:** Spring Security includes version-dependent default security headers; CSP here is explicitly configured for browsers. When TLS terminates at a proxy, HSTS must reflect real HTTPS and trusted forwarded headers.
 
-**Điều kiện ví dụ:** Cần Spring Security, OAuth2 Resource Server/JWT dependencies và cấu hình `JwtDecoder` (ví dụ issuer-uri), cùng user store/handler nghiệp vụ. Ví dụ không tự cung cấp các bean đó và không tự chứng minh production đã an toàn.
+**Example prerequisites:** Requires Spring Security, OAuth2 Resource Server/JWT dependencies, `JwtDecoder` configuration (e.g., `issuer-uri`), plus user stores and business handlers. The example does not auto-provision those beans and does not by itself prove production safety.
 
-### 7.2. Public endpoint vẫn chịu authentication filter
+### 7.2. Public Endpoints Still Pass Through Authentication Filters
 
-Khi `GET /api/public/news` không mang token: rule `permitAll` cho phép, nếu không filter nào khác chặn.
+When `GET /api/public/news` carries no token: `permitAll` permits it unless another filter blocks it.
 
-Khi cùng URL mang `Authorization: Bearer not-a-token`: Bearer authentication filter có thể từ chối request ngay với 401. Public là thuộc tính **authorization**; nó không yêu cầu authentication filter làm ngơ credential bị lỗi.
+When the same URL carries `Authorization: Bearer not-a-token`: the Bearer authentication filter can reject the request immediately with 401. Public is an **authorization** property; it does not instruct authentication filters to ignore malformed credentials.
 
-### 7.3. Vì sao không dùng `web.ignoring` thay `permitAll`?
+### 7.3. Why Not Use `web.ignoring` Instead of `permitAll`?
 
-Nếu Servlet `web.ignoring().requestMatchers("/assets/**")` được dùng, asset có thể bỏ qua security filter chain, mất header writer và các biện pháp HTTP protection trong chain.
+If Servlet `web.ignoring().requestMatchers("/assets/**")` is used, assets bypass the security filter chain, losing header writers and HTTP protection measures inside the chain.
 
-Với tài nguyên công khai, `permitAll` trong browser chain thường phù hợp hơn: anonymous được phép, nhưng các filter bảo vệ còn lại vẫn có cơ hội chạy.
+For public assets, `permitAll` inside the browser chain is usually preferable: anonymous access is allowed while remaining defensive filters still execute.
 
-## 8. Cấu hình WebFlux tương đương bằng `ServerHttpSecurity`
+## 8. Equivalent WebFlux Configuration with `ServerHttpSecurity`
 
-WebFlux không dùng `HttpSecurity`, Servlet `SecurityFilterChain` hoặc Servlet `CorsConfigurationSource`. Phiên bản tương ứng:
+WebFlux does not use `HttpSecurity`, Servlet `SecurityFilterChain`, or Servlet `CorsConfigurationSource`. Its reactive counterpart:
 
 ```java
 package example.security;
@@ -481,7 +481,7 @@ public class ReactiveHttpProtectionConfig {
             .securityMatcher(
                 ServerWebExchangeMatchers.pathMatchers("/api/**"))
             .cors(cors -> cors.configurationSource(apiCors))
-            // Phạm vi API chỉ có Bearer, không dùng browser cookie.
+            // API scope uses Bearer only, no browser cookies.
             .csrf(ServerHttpSecurity.CsrfSpec::disable)
             .securityContextRepository(
                 NoOpServerSecurityContextRepository.getInstance())
@@ -531,131 +531,131 @@ public class ReactiveHttpProtectionConfig {
 }
 ```
 
-Điểm cần kiểm:
+Key checks:
 
-- `CorsConfigurationSource`/`UrlBasedCorsConfigurationSource` trong ví dụ WebFlux thuộc package **`org.springframework.web.cors.reactive`**, khác package của Servlet.
-- `@Order` ưu tiên **SecurityWebFilterChain**; `SecurityWebFiltersOrder` quy định thứ tự **WebFilter trong chain**.
-- `NoOpServerSecurityContextRepository` không đọc/lưu authentication qua repository session của API; nó không tự ngăn mọi thành phần ngoài security tạo WebSession.
-- Với browser form login, context có thể được lưu/khôi phục từ `WebSessionServerSecurityContextRepository` và truy cập qua Reactor Context. Không dùng `SecurityContextHolder` ThreadLocal làm nguồn danh tính chính cho code reactive.
-- Cần dependency OAuth2 Resource Server và cấu hình `ReactiveJwtDecoder` phù hợp. Test `mockJwt()` kiểm authorization nhưng **không xác minh chữ ký token**.
+- `CorsConfigurationSource`/`UrlBasedCorsConfigurationSource` in the WebFlux example belong to **`org.springframework.web.cors.reactive`**, distinct from the Servlet package.
+- `@Order` prioritizes **`SecurityWebFilterChain`** beans; `SecurityWebFiltersOrder` governs **`WebFilter` order inside a chain**.
+- `NoOpServerSecurityContextRepository` avoids reading/saving authentication via the API's session repository; it does not prevent non-security components from creating a `WebSession`.
+- For browser form login, context can be saved/restored via `WebSessionServerSecurityContextRepository` and accessed through Reactor Context. Never rely on ThreadLocal `SecurityContextHolder` as the primary identity source in reactive code.
+- Requires OAuth2 Resource Server dependencies and appropriate `ReactiveJwtDecoder` configuration. `mockJwt()` tests verify authorization, **not token signatures**.
 
-### 8.1. Khác nhau ở tên filter, giống nhau ở mục tiêu
+### 8.1. Different Filter Names, Same Goals
 
-| Nhiệm vụ | Servlet | WebFlux |
+| Responsibility | Servlet | WebFlux |
 |---|---|---|
-| Chọn chain | `FilterChainProxy` + `RequestMatcher` | `WebFilterChainProxy` + `ServerWebExchangeMatcher` |
+| Chain selection | `FilterChainProxy` + `RequestMatcher` | `WebFilterChainProxy` + `ServerWebExchangeMatcher` |
 | CORS | `CorsFilter` | `CorsWebFilter` |
 | CSRF | `CsrfFilter` | `CsrfWebFilter` |
-| Authentication | `UsernamePasswordAuthenticationFilter`, `BearerTokenAuthenticationFilter`... | `AuthenticationWebFilter` theo cơ chế được bật |
+| Authentication | `UsernamePasswordAuthenticationFilter`, `BearerTokenAuthenticationFilter`... | `AuthenticationWebFilter` per enabled mechanism |
 | Context | `SecurityContextHolder` / `SecurityContextRepository` | `ReactiveSecurityContextHolder` / `ServerSecurityContextRepository` |
 | Exception translation | `ExceptionTranslationFilter` | `ExceptionTranslationWebFilter` |
 | Authorization | `AuthorizationFilter` | `AuthorizationWebFilter` |
 | Security headers | `HeaderWriterFilter` | `HttpHeaderWriterWebFilter` |
 | HTTP handler | `DispatcherServlet` | `DispatcherHandler` / functional handler |
 
-Không xếp danh sách filter bằng tay dựa trên tên hàng trong bảng. Thứ tự chính xác do Spring Security và cấu hình application quyết định; bảng dùng để tìm **đúng vai trò** khi truy log.
+Do not construct filter lists manually from table rows. Exact ordering is governed by Spring Security and application configuration; use the table to identify the **right role** when reading logs.
 
-## 9. CORS không thay thế CSRF: phân tích threat model
+## 9. CORS Does Not Replace CSRF: Threat Model Analysis
 
-Một hiểu nhầm phổ biến: “Đã bật CORS, kẻ tấn công từ origin khác không thể gây CSRF”. Đây là kết luận không đúng.
+A common misconception: "Because CORS is enabled, attackers from other origins cannot perform CSRF." That conclusion is false.
 
-**CORS** chủ yếu kiểm soát khả năng JavaScript của một origin thực hiện/đọc cross-origin request theo chính sách browser. **CSRF** ngăn một origin khác khiến browser thực hiện hành động thay đổi trạng thái với credential mà browser tự đính kèm. Một số request cross-site như submit form đơn giản có thể được gửi **không có preflight**; browser có thể không cho script đọc response, nhưng tác động server-side vẫn có thể xảy ra nếu thiếu bảo vệ CSRF.
+**CORS** primarily controls whether JavaScript on one origin can execute/read cross-origin requests under browser policy. **CSRF** prevents another origin from tricking a browser into performing state-changing actions using automatically attached credentials. Certain cross-site requests such as simple form submissions can be sent **without a preflight**; the browser may prevent scripts from reading the response, yet the server-side mutation can still occur if CSRF protection is missing.
 
-Ví dụ:
+Example:
 
-1. User đăng nhập vào `https://bank.example` và còn cookie phiên.
-2. Trang khác tạo form POST tới `https://bank.example/transfer`.
-3. Nếu browser gửi cookie theo policy đang áp dụng và server chỉ kiểm “đã login”, thao tác có thể diễn ra dù trang tấn công không đọc được response.
-4. CSRF token hợp lệ hoặc biện pháp tương đương được thiết kế đúng mới giúp server phân biệt hành động do giao diện tin cậy phát hành.
+1. A user logs into `https://bank.example` and retains a session cookie.
+2. Another site submits a form POST to `https://bank.example/transfer`.
+3. If the browser attaches the cookie under current policy and the server checks only "is logged in," the action can execute even though the attacker's page cannot read the response.
+4. Only a valid CSRF token or properly designed equivalent allows the server to distinguish requests initiated by its trusted UI.
 
-Các thuộc tính cookie `SameSite`, `Secure`, `HttpOnly` hỗ trợ giảm một số rủi ro nhưng không mặc nhiên thay thế token CSRF trong mọi tình huống.
+Cookie attributes like `SameSite`, `Secure`, and `HttpOnly` help mitigate certain vectors but do not automatically replace CSRF tokens in every scenario.
 
-### 9.1. Hệ quả của cấu hình CORS credentialed
+### 9.1. Consequences of Credentialed CORS Configurations
 
-Với browser cross-origin sử dụng session cookie:
+For cross-origin browser requests using session cookies:
 
-- Phải dùng origin tin cậy cụ thể trong allowlist.
-- Nếu browser gửi credentials, cần phản hồi CORS credentialed phù hợp, không trả wildcard `Access-Control-Allow-Origin: *` cho những request đó.
-- CSRF token vẫn cần cho unsafe methods theo policy; client cần cơ chế nhận và gửi token an toàn.
-- Cookie `SameSite=None` thường đi cùng `Secure` trong browser hiện đại; việc nới SameSite cho cross-site flow làm yêu cầu CSRF càng quan trọng.
-- CORS preflight thường không mang credentials nên phải được xử lý trước authentication.
+- Specify explicit trusted origins in the allowlist.
+- If browsers send credentials, return matching credentialed CORS headers—never wildcard `Access-Control-Allow-Origin: *` on credentialed requests.
+- CSRF tokens remain required for unsafe methods per policy; clients need a secure way to obtain and submit tokens.
+- `SameSite=None` cookies normally require `Secure` in modern browsers; relaxing `SameSite` for cross-site flows makes CSRF enforcement even more critical.
+- CORS preflights normally carry no credentials and must be handled before authentication.
 
-Do đó, chọn thiết kế security chain theo **loại credential**, không theo nhãn “REST”, “SPA”, “JSON” hay “microservice”.
+Accordingly, design security chains based on **credential type**, not labels like "REST," "SPA," "JSON," or "microservice."
 
-## 10. Cách Spring Security đưa CSRF token tới form và SPA
+## 10. How Spring Security Delivers CSRF Tokens to Forms and SPAs
 
-### 10.1. Form được render từ server
+### 10.1. Server-Rendered Forms
 
-Browser form POST cần thêm token server cấp:
+Browser form POSTs must include the server-issued token:
 
 ```html
 <form action="/profile" method="post">
   <input name="displayName" value="Lan">
-  <input type="hidden" name="_csrf" value="TOKEN_TU_SERVER">
-  <button type="submit">Lưu</button>
+  <input type="hidden" name="_csrf" value="TOKEN_FROM_SERVER">
+  <button type="submit">Save</button>
 </form>
 ```
 
-Đây là hình dạng ví dụ, **không hard-code token**. Tên field/header và nguồn lấy token phải đúng `CsrfTokenRepository` hoặc `ServerCsrfTokenRepository` mà hệ thống đang dùng. View template cần render token thực từ request/exchange.
+This shows only the structure—**never hard-code tokens**. Field/header names and token sources must match the configured `CsrfTokenRepository` or `ServerCsrfTokenRepository`. View templates must render the live token bound to the request/exchange.
 
-Trong WebFlux, token thường được cung cấp dưới dạng reactive publisher và có thể được nạp/sinh lười (deferred). Nếu view/handler không subscribe hoặc không đưa token vào response đúng cách, request POST tiếp theo có thể bị 403 dù user đã login.
+In WebFlux, the token is typically exposed as a reactive publisher and may be lazily loaded/generated (deferred). If the view/handler does not subscribe to or render the token properly, subsequent POST requests can fail with 403 even when logged in.
 
-### 10.2. SPA dùng header
+### 10.2. SPAs Using Headers
 
-Một SPA có thể lấy token từ endpoint/cookie phù hợp và gửi:
+An SPA can retrieve the token from an appropriate endpoint/cookie and send:
 
 ```http
 POST /profile HTTP/1.1
 Content-Type: application/json
-X-CSRF-TOKEN: <token-duoc-cap>
+X-CSRF-TOKEN: <issued-token>
 
 {"displayName":"Lan"}
 ```
 
-Nếu API cho phép request cross-origin có custom header CSRF, preflight có thể chứa `Access-Control-Request-Headers: x-csrf-token,content-type`. CORS phải cho phép header hợp lệ, đồng thời filter CSRF vẫn phải **kiểm giá trị token** của request thật.
+If an API allows cross-origin requests carrying a custom CSRF header, preflights may include `Access-Control-Request-Headers: x-csrf-token,content-type`. CORS must permit that header, while the CSRF filter still **validates the token value** on the actual request.
 
-Lỗi hay gặp: CORS allowlist chỉ cho phép `Authorization`, `Content-Type` nhưng SPA gửi `X-CSRF-TOKEN`. Browser chặn tại preflight, CSRF filter **chưa hề có cơ hội** kiểm token. Phải phân biệt lỗi “header không được CORS cho phép” với “token CSRF không hợp lệ”.
+Common bug: the CORS allowlist permits only `Authorization` and `Content-Type`, yet the SPA sends `X-CSRF-TOKEN`. The browser blocks the preflight, so the CSRF filter **never even gets a chance** to inspect the token. Distinguish "header disallowed by CORS" from "invalid CSRF token."
 
-Khi thiết kế cookie chứa CSRF token cho SPA, xem xét cookie scope, XSS, SameSite, HttpOnly, deferred token, chống BREACH và refresh token sau login/logout theo phiên bản Spring Security đang sử dụng.
+When storing a CSRF token in a cookie for an SPA, account for cookie scope, XSS, `SameSite`, `HttpOnly`, deferred tokens, BREACH protection, and token refresh on login/logout per your Spring Security version.
 
-## 11. Lựa chọn chain quyết định cả thứ tự CORS/CSRF thực tế
+## 11. Chain Selection Also Determines Effective CORS/CSRF Order
 
-Giả sử có hai chain:
+Suppose two chains exist:
 
 ```text
 @Order(1)  API:      securityMatcher("/api/**")
 @Order(2)  Browser:  fallback
 ```
 
-Request `OPTIONS /api/orders` vào API chain rồi được CORS xử lý sớm. Nếu đảo thứ tự để fallback đứng đầu:
+`OPTIONS /api/orders` enters the API chain and is handled early by CORS. If order is inverted so the fallback comes first:
 
 ```text
 @Order(0)  Browser:  fallback
 @Order(1)  API:      securityMatcher("/api/**")
 ```
 
-API chain sẽ bị che khuất, và preflight có thể gặp browser policy thay vì API CORS. Browser POST cũng có thể bị kiểm CSRF theo giả định sai so với client API.
+The API chain becomes shadowed, and preflight requests may hit browser policy instead of API CORS. Browser POSTs or API calls may also hit mismatched CSRF assumptions.
 
-Các kiểu lỗi:
+Failure modes:
 
-| Cấu hình sai | Triệu chứng | Nguyên nhân |
+| Misconfiguration | Symptom | Cause |
 |---|---|---|
-| Fallback chain trước API | API 302 tới login | Chain browser được chọn trước Bearer API |
-| Chỉ match chain API theo POST, bỏ OPTIONS | Preflight 401/302/403 | OPTIONS không khớp API chain nên rơi vào chain khác |
-| CORS cấu hình chỉ ở browser chain | API preflight thất bại | CORS filter/source không thuộc chain API được chọn |
-| CSRF bị tắt cho toàn app để sửa API | Browser POST thiếu token vẫn qua | Lớp phòng vệ session-cookie bị vô hiệu hóa sai phạm vi |
-| Mặc định `anyRequest().permitAll()` quá sớm | Route private công khai | Rule tổng quát che rule cụ thể trong cùng chain |
-| URL công khai bị `web.ignoring` | Response không có security headers của Spring Security | Request bỏ qua toàn bộ security chain cho URL đó |
+| Fallback chain ahead of API | API returns 302 to login | Browser chain selected ahead of Bearer API |
+| API chain matches only POST, omitting OPTIONS | Preflight returns 401/302/403 | OPTIONS does not match API chain and falls into another chain |
+| CORS configured only on browser chain | API preflight fails | CORS filter/source absent from the selected API chain |
+| Disabling CSRF app-wide to fix API | Browser POST without token succeeds | Session-cookie defense disabled outside intended scope |
+| `anyRequest().permitAll()` placed too early | Private routes exposed publicly | Broad rule shadows specific rules in the same chain |
+| Public URL placed in `web.ignoring` | Response lacks Spring Security headers | Request bypasses the entire security chain for that URL |
 
-Giải pháp là **kiểm soát cả hai thứ tự**: (1) chọn chain đúng, (2) để các filter trong chain đúng xử lý theo vị trí framework thiết kế.
+The remedy is to **control both orders**: (1) select the right chain, and (2) let filters inside the right chain execute in their framework-designed slots.
 
-## 12. Custom filters: thêm ở đâu để không phá thứ tự?
+## 12. Custom Filters: Where to Insert Without Breaking Order
 
-Spring Security cho phép thêm filter, nhưng không nên coi filter thứ tự là nơi giải quyết mọi nhu cầu.
+Spring Security allows inserting custom filters, though filter ordering should not be treated as a cure-all.
 
-### 12.1. Servlet custom filter
+### 12.1. Servlet Custom Filter
 
-Ví dụ filter quan sát thời gian, đặt trước authorization:
+Example timing filter placed before authorization:
 
 ```java
 http.addFilterBefore(
@@ -663,13 +663,13 @@ http.addFilterBefore(
     AuthorizationFilter.class);
 ```
 
-Filter quan sát này **chỉ thấy những request đến được vị trí trước authorization**. Request bị `CorsFilter` hoặc `CsrfFilter` chặn trước đó sẽ không đi tới audit filter này. Nếu cần quan sát toàn bộ request kể cả preflight, đặt logic đo tại một Servlet filter phù hợp nằm trước Spring Security proxy hoặc ở hạ tầng gateway, đồng thời kiểm soát thứ tự đăng ký.
+This observability filter **sees only requests that reach the position just before authorization**. Requests stopped earlier by `CorsFilter` or `CsrfFilter` never reach this audit filter. To observe every request including preflight, place timing logic in an appropriate Servlet filter before the Spring Security proxy or at the gateway layer, while managing registration order.
 
-Không tự tạo “CSRF custom filter” sau authorization rồi cho rằng đã bảo vệ request từ đầu: có thể handler hoặc những filter khác đã xử lý ngoài ý muốn.
+Never build a "custom CSRF filter" after authorization and assume the request is protected up front: handlers or earlier filters may already have acted unexpectedly.
 
-### 12.2. WebFlux custom filter
+### 12.2. WebFlux Custom Filter
 
-`ServerHttpSecurity.addFilterAt(...)` có thể gắn WebFilter vào vị trí do `SecurityWebFiltersOrder` xác định:
+`ServerHttpSecurity.addFilterAt(...)` inserts a `WebFilter` at a slot defined by `SecurityWebFiltersOrder`:
 
 ```java
 http.addFilterAt(
@@ -677,20 +677,20 @@ http.addFilterAt(
     SecurityWebFiltersOrder.AUTHORIZATION);
 ```
 
-Đoạn mã chỉ minh họa API, giả định bạn đã tự viết `RequestAuditWebFilter`; nó không thay thế lớp authorization mặc định. Vị trí `AUTHORIZATION` có thể phù hợp một loại quan sát, nhưng không thu được request đã bị CSRF/CORS chặn. Cần xác định phạm vi quan sát trước khi chọn order.
+This snippet illustrates the API only, assuming you implemented `RequestAuditWebFilter`; it does not replace default authorization. The `AUTHORIZATION` slot can fit certain observability hooks, yet it misses requests blocked by CSRF/CORS. Define your observability scope before picking an order.
 
-Nếu một `WebFilter` vừa là Spring bean toàn cục, vừa được thêm vào security chain, nó có thể chạy hai lần. Servlet custom filter cũng gặp vấn đề tương tự khi bị container tự đăng ký và đồng thời được thêm vào `HttpSecurity`. Hãy kiểm tra nơi đăng ký thay vì sửa bằng logic tránh trùng lặp khó kiểm chứng.
+If a `WebFilter` is both a global Spring bean and added to a security chain, it can execute twice. Servlet custom filters face the same issue when auto-registered by the container and added to `HttpSecurity`. Fix registration scope rather than adding brittle deduplication flags.
 
-## 13. Kiểm thử Servlet bằng MockMvc
+## 13. Testing Servlet with MockMvc
 
-Ví dụ kiểm thử cho cấu hình mục 7. Giả định ứng dụng có handler:
+Test examples for the configuration in section 7. Assume the app defines handlers:
 
-- `GET /api/public/news` trả 200.
-- `GET /api/orders` trả 200 nếu được phép.
-- `POST /profile` trả 204 sau khi dữ liệu hợp lệ.
-- `GET /admin/reports` trả 200 nếu user có role ADMIN.
+- `GET /api/public/news` returns 200.
+- `GET /api/orders` returns 200 when permitted.
+- `POST /profile` returns 204 for valid input.
+- `GET /admin/reports` returns 200 when user has role ADMIN.
 
-Có thể tạo controller demo trong test application để các kỳ vọng đúng; test dưới đây minh họa security path.
+You can define a demo controller in a test app to satisfy these expectations; the tests below illustrate the security paths.
 
 ```java
 @SpringBootTest
@@ -754,7 +754,7 @@ class ServletOrderProtectionTest {
 }
 ```
 
-Imports thường dùng:
+Common imports:
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -768,11 +768,11 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 ```
 
-Điều kiện: có dependency `spring-security-test`, MVC Test, cấu hình Resource Server/JWT decoder hợp lệ và các endpoint demo. `with(user(...))` tạo user test trong SecurityContext và không tự kiểm tra mật khẩu/session fixation. Muốn kiểm JWT thật, thêm test tích hợp với decoder/signature.
+Prerequisites: `spring-security-test`, MVC Test, valid Resource Server/JWT decoder configuration, and demo endpoints. `with(user(...))` populates a test user in `SecurityContext` and does not exercise password checks or session fixation. To test real JWTs, add integration tests with a decoder/signature verification.
 
-### 13.1. Test tách riêng CORS và CSRF
+### 13.1. Testing CORS and CSRF Separately
 
-Một kiểm thử preflight nên có cả **trường hợp cho phép** và **trường hợp từ chối**:
+Preflight tests should cover both **allowed** and **rejected** cases:
 
 ```java
 @Test
@@ -785,13 +785,13 @@ void untrustedPreflightMustBeRejected() throws Exception {
 }
 ```
 
-Với cấu hình CORS mẫu, Spring CORS filter thường trả 403 cho preflight không được cho phép; framework/custom handler khác có thể thay đổi HTTP status. Điều bắt buộc là **không phát header cho phép origin lạ**.
+With the sample CORS configuration, Spring's CORS filter usually returns 403 for disallowed preflights; other frameworks or custom handlers may yield a different status. What is mandatory is that **no header allowing the untrusted origin is returned**.
 
-Với CSRF, test phải dùng endpoint browser thuộc chain bật CSRF. Test `POST /api/orders` thiếu CSRF không chứng minh CSRF hoạt động nếu API chain đã chủ động tắt CSRF theo threat model.
+For CSRF, tests must target a browser endpoint on a CSRF-enabled chain. Testing `POST /api/orders` without CSRF proves nothing about CSRF if the API chain intentionally disabled CSRF per its threat model.
 
-### 13.2. Test Bearer token thiếu quyền
+### 13.2. Testing a Bearer Token Lacking Authority
 
-Với `spring-security-test`, có thể mock authentication JWT để chỉ kiểm rule authorization:
+With `spring-security-test`, you can mock JWT authentication to isolate authorization rules:
 
 ```java
 @Test
@@ -803,11 +803,11 @@ void deleteRequiresDeleteScope() throws Exception {
 }
 ```
 
-Import thêm `org.springframework.security.core.authority.SimpleGrantedAuthority`. Rule `DELETE /api/orders/**` yêu cầu `SCOPE_orders.delete`. Test này giả lập JWT, **không xác minh chữ ký/issuer/audience**. Một test khác với decoder thật cần chứng minh token không hợp lệ bị chặn ở authentication.
+Also import `org.springframework.security.core.authority.SimpleGrantedAuthority`. The `DELETE /api/orders/**` rule requires `SCOPE_orders.delete`. This test mocks the JWT and **does not validate signature/issuer/audience**. A separate test using a real decoder is needed to verify invalid tokens fail at authentication.
 
-## 14. Kiểm thử WebFlux bằng WebTestClient
+## 14. Testing WebFlux with WebTestClient
 
-WebFlux Test sử dụng `WebTestClient` và `SecurityMockServerConfigurers.springSecurity()`. Ví dụ giả định cùng contract endpoint như mục 13.
+WebFlux tests use `WebTestClient` and `SecurityMockServerConfigurers.springSecurity()`. The examples assume the same endpoint contract as section 13.
 
 ```java
 @SpringBootTest
@@ -882,7 +882,7 @@ class ReactiveOrderProtectionTest {
 }
 ```
 
-Các imports tiêu biểu:
+Typical imports:
 
 ```java
 import org.junit.jupiter.api.BeforeEach;
@@ -895,47 +895,47 @@ import org.springframework.test.web.reactive.server.WebTestClient;
 import static org.springframework.security.test.web.reactive.server.SecurityMockServerConfigurers.*;
 ```
 
-Cần handler demo, dependency WebFlux Test, `spring-security-test` và JWT decoder bean phù hợp để context khởi tạo. `mockJwt()` kiểm quyền trong security chain, không kiểm chữ ký token.
+Requires demo handlers, WebFlux Test, `spring-security-test`, and a matching JWT decoder bean so the context boots. `mockJwt()` tests authorization inside the security chain, not token signatures.
 
-### 14.1. Test một URL thiếu role mà không vướng CSRF
+### 14.1. Testing a Missing Role Without Tripping Over CSRF
 
-Kiểm thiếu role bằng GET hoặc bằng request unsafe **đã có CSRF hợp lệ**, nếu không 403 có thể do CSRF chứ chưa đến authorization. Đối với `DELETE /api/orders/**` trong API chain tắt CSRF, kiểm scope bằng `mockJwt()` với authorities thiếu `SCOPE_orders.delete`.
+Test missing-role enforcement using GET or an unsafe request **carrying a valid CSRF token**; otherwise 403 may stem from CSRF before reaching authorization. For `DELETE /api/orders/**` in a CSRF-disabled API chain, test scopes with `mockJwt()` supplying authorities lacking `SCOPE_orders.delete`.
 
-### 14.2. Kiểm thử trong trình duyệt và qua proxy
+### 14.2. Browser and Proxy Testing
 
-MockMvc/WebTestClient dạng bind-to-context không thay thế hoàn toàn browser hay server thật:
+Context-bound MockMvc/WebTestClient does not completely replace real browsers or servers:
 
-- **CORS:** chạy browser cross-origin và kiểm Network tab, thử preflight và simple form POST.
-- **HSTS:** chỉ browser tin header `Strict-Transport-Security` khi nhận qua HTTPS hợp lệ; reverse proxy/TLS scheme có thể đổi kết quả.
-- **CSP:** kiểm console và report policy để phát hiện script, style hoặc iframe bị chặn.
-- **HTTP firewall:** kiểm request được encode khác nhau khi qua gateway/container.
-- **Cookie/session:** kiểm `Set-Cookie`, `SameSite`, `Secure` và logout thực tế.
+- **CORS:** run cross-origin requests from a browser and inspect the Network tab for both preflights and simple form POSTs.
+- **HSTS:** browsers honor `Strict-Transport-Security` only over valid HTTPS; reverse proxy/TLS schemes change behavior.
+- **CSP:** inspect the browser console and policy reports to spot blocked scripts, styles, or iframes.
+- **HTTP firewall:** test requests encoded differently across gateways and containers.
+- **Cookies/sessions:** inspect `Set-Cookie`, `SameSite`, `Secure`, and real logout flows.
 
-Nếu trình duyệt hiển thị “CORS error” nhưng backend log cho biết `CsrfFilter` đã trả 403, cần kiểm cả CORS response headers và CSRF token; thông báo browser không phải bằng chứng duy nhất về lớp lỗi.
+If the browser reports a "CORS error" while backend logs show `CsrfFilter` returned 403, inspect both CORS response headers and the CSRF token; browser error text alone is not definitive proof of which layer failed.
 
-## 15. Ma trận triệu chứng và vị trí chẩn đoán
+## 15. Symptom and Diagnostic Matrix
 
-| Hiện tượng | Điểm nên kiểm trước | Chứng cứ cần tìm |
+| Symptom | Where to check first | Evidence to gather |
 |---|---|---|
-| OPTIONS preflight trả 401 | CORS có chạy trước authentication không? | Matcher API, CORS source, global filters và gateway |
-| OPTIONS preflight trả 302 | Có bị browser fallback chain bắt không? | `@Order` và `securityMatcher` |
-| OPTIONS preflight trả 403 | Origin/method/header CORS bị từ chối? | CORS allowlist và response; phân biệt 403 từ lớp khác |
-| POST browser trả 403 dù login hợp lệ | CSRF token/repository đúng chưa? | Có token trong request? CSRF filter chặn trước authorization? |
-| POST browser token CSRF đúng vẫn 403 | Authorization hoặc handler? | Principal/role và rule được xét |
-| API trả 401 dù route `permitAll` | Client gửi Bearer token hỏng | Authentication failure log |
-| API Bearer hợp lệ nhưng 403 | Thiếu authority/scope | Claims → authorities và rule method/path |
-| GET browser private trả 302 | Anonymous được yêu cầu đăng nhập | Form login entry point |
-| Static asset thiếu CSP/HSTS | Asset có nằm ngoài security chain? | `web.ignoring`, headers, HTTPS/proxy |
-| API bị yêu cầu CSRF bất ngờ | Request đi nhầm browser chain hoặc API vẫn bật CSRF | Chosen chain và config |
-| Custom filter chạy hai lần | Đăng ký ở nhiều scope | Servlet Filter bean + `addFilterBefore` hoặc global WebFilter + `addFilterAt` |
-| Header CORS bị lặp/mâu thuẫn | Gateway, MVC/WebFlux và Spring Security cùng cấu hình | Response cuối và origin matching của từng tầng |
-| Request URL lạ bị 400 trước controller | Firewall/server/proxy | Log rejection, raw path, canonicalization |
-| HSTS không xuất hiện khi TLS ở proxy | Backend nhận request như HTTP | Trusted forwarded headers và TLS termination |
-| Reactive user null trong handler | Reactor Context bị mất hoặc đọc ThreadLocal | `ReactiveSecurityContextHolder` trong cùng pipeline |
+| OPTIONS preflight returns 401 | Does CORS run before authentication? | API matcher, CORS source, global filters, and gateway |
+| OPTIONS preflight returns 302 | Caught by browser fallback chain? | `@Order` and `securityMatcher` |
+| OPTIONS preflight returns 403 | CORS origin/method/header rejected? | CORS allowlist and response; distinguish 403 from other layers |
+| Browser POST returns 403 despite valid login | Is CSRF token/repository right? | Was token sent? Did CSRF filter block before authorization? |
+| Browser POST with valid CSRF still returns 403 | Authorization or handler? | Principal/roles and evaluated rules |
+| API returns 401 despite `permitAll` route | Client sent invalid Bearer token | Authentication failure logs |
+| API valid Bearer yet 403 | Missing authority/scope | Claims → authorities mapping and method/path rules |
+| Private browser GET returns 302 | Anonymous prompted to log in | Form login entry point |
+| Static asset lacks CSP/HSTS | Excluded from security chain? | `web.ignoring`, headers, HTTPS/proxy |
+| API unexpectedly demands CSRF | Request hit browser chain or API kept CSRF on | Selected chain and config |
+| Custom filter executes twice | Registered in multiple scopes | Servlet `Filter` bean + `addFilterBefore` or global `WebFilter` + `addFilterAt` |
+| Duplicate/conflicting CORS headers | Gateway, MVC/WebFlux, and Spring Security all configured | Final response and origin matching at each layer |
+| Unusual URL returns 400 before controller | Firewall/server/proxy | Rejection logs, raw path, canonicalization |
+| HSTS missing when TLS is at proxy | Backend perceives request as HTTP | Trusted forwarded headers and TLS termination |
+| Reactive user is null in handler | Reactor Context lost or read from ThreadLocal | `ReactiveSecurityContextHolder` inside the same pipeline |
 
-### 15.1. Cách bật log theo phạm vi
+### 15.1. How to Enable Scoped Logging
 
-Trong môi trường phát triển:
+In development environments:
 
 ```properties
 # Servlet
@@ -944,93 +944,93 @@ logging.level.org.springframework.security.web.FilterChainProxy=TRACE
 # WebFlux
 logging.level.org.springframework.security.web.server=TRACE
 
-# Chỉ bật rộng khi cần
+# Enable broadly only when needed
 logging.level.org.springframework.security=DEBUG
 ```
 
-Tên logger cụ thể phụ thuộc phiên bản và filter; log có thể cho biết những filter được gọi và request được bảo vệ. Không bật mức TRACE dài hạn ở production hoặc ghi credential/token/cookie. Gắn request ID để đối chiếu log HTTP gateway, server và security.
+Exact logger names depend on version and filters; logs reveal invoked filters and whether requests are secured. Never leave TRACE enabled long-term in production or log credentials/tokens/cookies. Attach a request ID to correlate HTTP gateway, server, and security logs.
 
-### 15.2. Quy trình điều tra năm câu hỏi
+### 15.2. Five-Question Investigation Routine
 
-1. **Request thực là gì?** Method, URL backend nhận sau rewrite, Origin/preflight headers, cookies, Authorization, CSRF token (không log giá trị bí mật).
-2. **Request vào đúng chain nào?** Đọc matcher cấp chain và thứ tự `@Order`, không chỉ đọc rule authorization.
-3. **Lớp nào có thể dừng request đầu tiên?** Proxy/firewall → CORS → CSRF → authentication → authorization là trục chính; có thể có filter khác.
-4. **Response được tạo tại đâu?** CORS rejection, CSRF access denied, authentication entry point, authorization denied, gateway hay controller.
-5. **Test nào tái hiện và test nào phân biệt nguyên nhân?** Ví dụ preflight không credential, browser POST có/không CSRF, API token thiếu/sai/hợp lệ, user thiếu role.
+1. **What is the actual request?** Method, post-rewrite URL reaching the backend, Origin/preflight headers, cookies, Authorization, CSRF token (redact secrets).
+2. **Which chain did the request enter?** Read chain-level matchers and `@Order`, not just authorization rules.
+3. **Which layer could stop the request first?** Proxy/firewall → CORS → CSRF → authentication → authorization is the main spine; other filters may sit in between.
+4. **Where was the response generated?** CORS rejection, CSRF access denied, authentication entry point, authorization denied, gateway, or controller.
+5. **Which test reproduces and which isolates the cause?** E.g., credential-free preflight, browser POST with/without CSRF, API token missing/invalid/valid, user missing role.
 
-Một test `expectStatus().isForbidden()` duy nhất không chứng minh authorization đúng: có thể CSRF đã chặn trước. Cần thiết kế test **tách từng lớp**.
+A single `expectStatus().isForbidden()` test does not prove authorization works: CSRF may have blocked it earlier. Design **layer-isolated** tests.
 
-## 16. Security headers, CSP, HSTS và firewall trong bức tranh thứ tự
+## 16. Security Headers, CSP, HSTS, and Firewall in the Ordering Picture
 
-Bốn lớp được nhắc trong module nhưng không nên ép chúng vào sơ đồ “bốn bước” một cách máy móc.
+These four layers are part of the module, though they should not be forced mechanically into a rigid "four-step" diagram.
 
-**Security headers:** Servlet `HeaderWriterFilter` và WebFlux `HttpHeaderWriterWebFilter` có thể thêm `X-Content-Type-Options`, cache-control, frame protection, HSTS và policy khác theo cấu hình. Chúng có vị trí riêng, thường trước nhiều filter xác thực/ủy quyền để response lỗi cũng có header phù hợp. Response có thể bị tầng proxy ghi hoặc thay đổi header sau đó.
+**Security headers:** Servlet `HeaderWriterFilter` and WebFlux `HttpHeaderWriterWebFilter` write `X-Content-Type-Options`, cache-control, frame protection, HSTS, and other policies per configuration. They have dedicated slots, often ahead of many authentication/authorization filters so even error responses receive appropriate headers. Proxies may still add or alter headers downstream.
 
-**CSP:** `Content-Security-Policy` là header do policy browser sử dụng; Spring Security **không tự sinh một CSP đầy đủ cho mọi ứng dụng**. Cần policy đúng asset thực tế, có thể triển khai report-only trước khi enforce.
+**CSP:** `Content-Security-Policy` is a browser-enforced policy header; Spring Security **does not auto-generate a complete CSP for every application**. Tailor policies to real assets and test with report-only before enforcing.
 
-**HSTS:** `Strict-Transport-Security` hướng browser dùng HTTPS cho lần sau, nhưng chỉ có hiệu lực khi browser nhận qua kết nối HTTPS hợp lệ. Nếu backend qua reverse proxy nhận HTTP mà không nhận diện scheme HTTPS tin cậy, header có thể không xuất hiện như kỳ vọng.
+**HSTS:** `Strict-Transport-Security` instructs browsers to use HTTPS on subsequent requests, taking effect only when received over valid HTTPS. If a backend behind a reverse proxy receives plain HTTP without trusted HTTPS scheme awareness, the header may not appear as expected.
 
-**HTTP firewall:** Servlet `StrictHttpFirewall` và các cơ chế reactive/server/proxy tương ứng kiểm path/method/encoding trước khi route đến handler. HTTP firewall có thể từ chối request **trước CORS**, vì vậy phát biểu “CORS luôn đầu tiên” là sai. Không nới URL parsing chỉ để né 400; cần xác minh canonicalization nhất quán giữa proxy, matcher và router.
+**HTTP firewall:** Servlet `StrictHttpFirewall` and corresponding reactive/server/proxy checks inspect path/method/encoding before routing to handlers. The HTTP firewall can reject requests **before CORS**, making the statement "CORS is always first" false. Never relax URL parsing just to dodge 400s; confirm consistent canonicalization across proxy, matchers, and routers.
 
-**Session:** Browser form login dùng `HttpSession` trên Servlet hoặc `WebSession` trên WebFlux; API stateless với Bearer không nên phụ thuộc cookie authentication. Security context storage, logout, session fixation và CSRF token lifecycle ảnh hưởng request tiếp theo, nhưng không thay đổi nguyên tắc preflight cần được xử lý trước authentication.
+**Sessions:** Browser form login uses `HttpSession` on Servlet or `WebSession` on WebFlux; stateless Bearer APIs should not rely on cookie authentication. Security context storage, logout, session fixation, and CSRF token lifecycles affect subsequent requests without altering the rule that preflight must be handled before authentication.
 
-## 17. Bài tập tự luyện và đáp án định hướng
+## 17. Self-Practice Exercises and Guided Solutions
 
-### Bài tập A — xác định lớp chặn đầu tiên
+### Exercise A — Identify the First Intercepting Layer
 
-Với cấu hình mục 7, dự đoán thứ tự và kết quả:
+Using the configuration in section 7, predict order and outcomes:
 
-| Request | Lớp chặn/cho qua có khả năng đầu tiên | Định hướng |
+| Request | Likely first intercepting/passing layer | Guidance |
 |---|---|---|
-| `OPTIONS /api/orders` preflight từ origin cho phép | CORS | Trả preflight response mà không yêu cầu JWT |
-| `OPTIONS /api/orders` preflight origin lạ | CORS | Bị từ chối theo allowlist |
-| `POST /profile` có session nhưng thiếu CSRF | CSRF | 403 trước handler |
-| `POST /profile` CSRF hợp lệ nhưng anonymous | Authentication/authorization entry point | Thường redirect form login |
-| `GET /api/orders` không Bearer | Authorization/entry point | Thường 401 |
-| `GET /api/public/news` với Bearer token sai | Authentication filter | Có thể 401 trước `permitAll` |
-| `DELETE /api/orders/42` Bearer hợp lệ thiếu scope | Authorization | Thường 403 |
-| `GET /admin/reports` user thiếu ADMIN | Authorization | Thường 403 |
-| URL có ký tự encode nguy hiểm | Server/proxy/firewall | Có thể bị từ chối trước CORS |
+| `OPTIONS /api/orders` preflight from allowed origin | CORS | Returns preflight response without requiring JWT |
+| `OPTIONS /api/orders` preflight from unknown origin | CORS | Rejected per allowlist |
+| `POST /profile` with session but missing CSRF | CSRF | 403 before handler |
+| `POST /profile` valid CSRF but anonymous | Authentication/authorization entry point | Typically redirects to form login |
+| `GET /api/orders` without Bearer | Authorization/entry point | Typically 401 |
+| `GET /api/public/news` with malformed Bearer token | Authentication filter | May return 401 before `permitAll` |
+| `DELETE /api/orders/42` valid Bearer lacking scope | Authorization | Typically 403 |
+| `GET /admin/reports` user lacking ADMIN | Authorization | Typically 403 |
+| URL with dangerous encoded characters | Server/proxy/firewall | May be rejected before CORS |
 
-### Bài tập B — tìm lỗi từ HTTP status
+### Exercise B — Pinpoint Errors Behind HTTP Statuses
 
-Bạn thấy trình duyệt hiển thị CORS error khi gọi `POST /profile` bằng cookie. Hãy thử các giả thuyết độc lập:
+You see the browser report a CORS error when calling `POST /profile` with a cookie. Test these independent hypotheses:
 
-1. Preflight bị CORS từ chối vì thiếu header `X-CSRF-TOKEN` trong allowlist.
-2. Preflight qua, nhưng request thật không có CSRF token nên bị 403.
-3. Cookie không được gửi theo `SameSite`/credential mode nên browser bị redirect login.
-4. Gateway trả response không có `Access-Control-Allow-Origin` dù backend đã cấu hình.
+1. Preflight was rejected by CORS because `X-CSRF-TOKEN` is missing from the allowlist.
+2. Preflight succeeded, yet the real request lacked a CSRF token and got 403.
+3. The cookie was withheld by `SameSite`/credential mode, causing a redirect to login.
+4. A gateway returned a response without `Access-Control-Allow-Origin` even though the backend configured it.
 
-**Yêu cầu:** Ghi preflight và request thật thành hai entry riêng trong Network tab, so status, response headers, credential presence, và security logs. Đừng giải quyết bằng cách tắt toàn bộ CSRF hoặc cho phép origin wildcard.
+**Task:** Record preflight and actual request as two separate entries in the Network tab, comparing statuses, response headers, credentials present, and security logs. Never fix it by disabling CSRF globally or enabling wildcard origins.
 
-### Bài tập C — đảo thứ tự chain
+### Exercise C — Flip Chain Ordering
 
-Đổi browser fallback thành `@Order(0)`. Dự đoán hai request:
+Change the browser fallback to `@Order(0)`. Predict two requests:
 
 - `OPTIONS /api/orders` preflight.
-- `GET /api/orders` không token.
+- `GET /api/orders` without a token.
 
-Chạy test rồi giải thích vì sao API chain không được chọn. Khôi phục cấu hình API chain ưu tiên, giữ test hồi quy cho preflight và API 401.
+Run tests and explain why the API chain was not selected. Restore API chain priority and keep regression tests for preflight and API 401.
 
-### Bài tập D — kiểm chứng CSRF độc lập authorization
+### Exercise D — Verify CSRF Independently of Authorization
 
-Viết hai test cho `POST /admin/settings` của user role USER:
+Write two tests for `POST /admin/settings` as a USER role user:
 
-- Thiếu CSRF token → có thể 403 ở CSRF.
-- Có CSRF token hợp lệ → có thể 403 ở authorization vì thiếu ADMIN.
+- Missing CSRF token → likely 403 at CSRF.
+- Valid CSRF token → likely 403 at authorization due to missing ADMIN.
 
-Dùng log/filter observation để phân biệt. Sau đó thử user ADMIN có CSRF token hợp lệ và xác nhận request đi đến handler. Không kết luận role rule đã được test chỉ vì case đầu trả 403.
+Use logs/filter observations to distinguish them. Then test an ADMIN user with a valid CSRF token and confirm the request reaches the handler. Never claim a role rule is tested simply because the first case returned 403.
 
-### Bài tập E — so sánh Servlet và WebFlux
+### Exercise E — Compare Servlet and WebFlux
 
-Lập bảng mapping `CorsFilter ↔ CorsWebFilter`, `CsrfFilter ↔ CsrfWebFilter`, `AuthorizationFilter ↔ AuthorizationWebFilter`. Chuyển một kịch bản browser form POST sang WebFlux và kiểm tra token nạp qua reactive repository cùng Reactor Context. Giải thích tại sao Spring MVC `SecurityContextHolder` không phải cách đọc authentication an toàn mặc định trong code reactive.
+Map `CorsFilter ↔ CorsWebFilter`, `CsrfFilter ↔ CsrfWebFilter`, and `AuthorizationFilter ↔ AuthorizationWebFilter`. Port a browser form POST scenario to WebFlux and verify token loading through a reactive repository and Reactor Context. Explain why Servlet's `SecurityContextHolder` is not a safe default way to read authentication in reactive code.
 
-## 18. Những nguyên tắc cần nhớ
+## 18. Key Principles to Remember
 
-- **Có ba cấp thứ tự:** filter ngoài security proxy, thứ tự chọn security chain và thứ tự filter **bên trong chain**. `@Order` của chain không thay `SecurityWebFiltersOrder` hay thứ tự filter Servlet.
-- **CORS cần xử lý preflight trước authentication**; preflight hợp lệ không tự chứng minh user được quyền truy cập tài nguyên.
-- **CSRF bảo vệ browser request thay đổi trạng thái ngay cả khi user đã đăng nhập**. CORS không thay thế CSRF; `permitAll` cũng không bỏ qua CSRF.
-- **Authentication xác minh danh tính, authorization quyết định quyền**. Thiếu credentials ở API protected thường 401; browser form login có thể redirect 302; đã xác thực nhưng thiếu quyền thường 403.
-- **Phải chọn đúng security chain trước khi xét thứ tự filter**. Chain API có Bearer/CORS/stateless và browser chain có form login/session/CSRF phục vụ những threat model khác nhau.
-- **Security headers, CSP, HSTS, session và HTTP firewall có vị trí/phạm vi riêng**; không suy kết quả từ sơ đồ bốn bước giản lược.
-- **Thứ tự đúng phải được xác minh qua kiểm thử tách lớp**, đặc biệt preflight, CSRF thiếu/đúng, JWT thiếu/sai/hợp lệ, role không đủ, reverse proxy và HTTPS thực tế.
+- **There are three levels of ordering:** filters outside the security proxy, security chain selection order, and filter order **inside a chain**. `@Order` on a chain does not alter `SecurityWebFiltersOrder` or Servlet filter order.
+- **CORS must handle preflight before authentication**; a valid preflight does not prove the user is authorized for the resource.
+- **CSRF protects state-changing browser requests even when the user is logged in.** CORS does not replace CSRF; `permitAll` does not bypass CSRF either.
+- **Authentication verifies identity; authorization decides access.** Missing credentials on a protected API typically return 401; browser form login may redirect 302; authenticated users lacking authority typically receive 403.
+- **Select the right security chain before reasoning about filter order.** An API chain with Bearer/CORS/stateless and a browser chain with form login/session/CSRF serve different threat models.
+- **Security headers, CSP, HSTS, sessions, and the HTTP firewall have distinct positions and scopes**; do not infer outcomes from a simplified four-step diagram.
+- **Correct ordering must be proven through layer-isolated tests**, especially preflight, missing/valid CSRF, missing/invalid/valid JWT, insufficient roles, reverse proxies, and real HTTPS.

@@ -1,46 +1,46 @@
-# Khai báo dependency bằng Gradle hoặc Maven
+# Declaring Dependencies with Gradle or Maven
 
-Để sử dụng **Spring Data LDAP** trong ứng dụng Java, trước hết cần khai báo đúng các thư viện tại hệ thống build. Việc chọn dependency quyết định dự án có thể sử dụng **LdapRepository** để thao tác với entry LDAP, **LdapTemplate** để xây dựng truy vấn chi tiết, cũng như có đầy đủ công cụ kiểm thử với một LDAP directory hay không.
+To use **Spring Data LDAP** in a Java application, you first need to declare the right libraries in your build system. Dependency selection determines whether your project can use **LdapRepository** to work with LDAP entries, **LdapTemplate** to build detailed queries, and whether it has the right tooling for testing against an LDAP directory.
 
-Bài này hướng dẫn cấu hình **Maven** và **Gradle** trong chương trình học Spring Data LDAP, giải thích dependency nào cần thiết, cách quản lý phiên bản, phân biệt các lựa chọn thư viện và kiểm tra classpath trước khi viết CRUD, mapping DN/objectClass hoặc filter. Các ví dụ dùng **Spring Boot 4.2.0** và **Java 21** để có bộ cấu hình nhất quán. Khi làm việc với dự án đã tồn tại, hãy giữ phiên bản Spring Boot đã được dự án lựa chọn và sử dụng BOM tương ứng; không tự nâng cấp chỉ để sao chép ví dụ.
+This lesson walks through **Maven** and **Gradle** configuration for the Spring Data LDAP curriculum, explaining which dependencies are required, how versions are managed, how the library choices differ, and how to verify the classpath before writing CRUD logic, DN/objectClass mappings, or filters. The examples use **Spring Boot 4.2.0** and **Java 21** for a consistent configuration set. When working on an existing project, keep the Spring Boot version already chosen by the project and use its corresponding BOM; do not upgrade on your own just to copy an example.
 
-## 1. Spring Data LDAP cần những lớp thư viện nào?
+## 1. Which Library Layers Does Spring Data LDAP Need?
 
-Spring Data LDAP không phải LDAP server. Nó cung cấp các API Java để truy cập một directory LDAP, trong khi server như OpenLDAP hoặc Active Directory lưu dữ liệu, kiểm tra schema, objectClass và quyền truy cập.
+Spring Data LDAP is not an LDAP server. It provides Java APIs to access an LDAP directory, while a server such as OpenLDAP or Active Directory stores the data and enforces schemas, objectClasses, and access permissions.
 
 ~~~mermaid
 flowchart TD
-  A["Mã ứng dụng / service"] --> B["Spring Data LDAP: LdapRepository, mapping"]
+  A["Application / service code"] --> B["Spring Data LDAP: LdapRepository, mapping"]
   B --> C["Spring LDAP: LdapTemplate, ContextSource"]
-  C --> D["JNDI / LDAP provider trong JDK"]
+  C --> D["JNDI / LDAP provider in the JDK"]
   D --> E[("LDAP server: DN, entry, schema, ACL")]
-  F["spring-boot-starter-data-ldap"] -. "Gom thư viện và hỗ trợ cấu hình" .-> B
+  F["spring-boot-starter-data-ldap"] -. "Bundles libraries and assists configuration" .-> B
   F -.-> C
 ~~~
 
-| Dependency / thành phần | Vai trò | Khi nào cần |
+| Dependency / Component | Role | When Needed |
 | --- | --- | --- |
-| **org.springframework.boot:spring-boot-starter-data-ldap** | Starter Spring Boot cho Spring Data LDAP; kéo theo các thành phần phù hợp để dùng repository và tích hợp LDAP | **Lựa chọn mặc định** cho ứng dụng Spring Boot học mô hình repository |
-| **org.springframework.data:spring-data-ldap** | Thư viện Spring Data LDAP: repository abstraction, hỗ trợ kết nối domain với entry | Khi tự cấu hình Spring Data LDAP không thông qua starter |
-| **org.springframework.ldap:spring-ldap-core** | Spring LDAP: LdapTemplate, ContextSource, API truy vấn LDAP và các thao tác LDAP khác | Khi chỉ cần truy cập LDAP qua template, hoặc khi cấu hình không dùng starter |
-| **java.naming** (JDK) | Chứa JNDI: DirContext, LdapContext, Name, LdapName | Là một phần của JDK; **không** thêm bằng Maven/Gradle |
-| **org.springframework.boot:spring-boot-starter-data-ldap-test** | Hỗ trợ các thành phần kiểm thử Spring Data LDAP trong Spring Boot 4 | Dùng trong **test scope** khi kiểm thử repository/LDAP |
-| **com.unboundid:unboundid-ldapsdk** | LDAP server nhúng in-memory phục vụ kiểm thử | Dùng trong **test scope**, tránh phụ thuộc máy chủ LDAP dùng chung |
+| **org.springframework.boot:spring-boot-starter-data-ldap** | Spring Boot starter for Spring Data LDAP; pulls in the appropriate components to use repositories and LDAP integration | **Default choice** for a Spring Boot application learning the repository model |
+| **org.springframework.data:spring-data-ldap** | Spring Data LDAP library: repository abstraction, support for binding domain models to entries | When configuring Spring Data LDAP manually without a starter |
+| **org.springframework.ldap:spring-ldap-core** | Spring LDAP: LdapTemplate, ContextSource, LDAP query APIs, and other LDAP operations | When accessing LDAP solely via template, or when configuring without a starter |
+| **java.naming** (JDK) | Contains JNDI: DirContext, LdapContext, Name, LdapName | Part of the JDK; **do not** add via Maven/Gradle |
+| **org.springframework.boot:spring-boot-starter-data-ldap-test** | Provides Spring Data LDAP test support in Spring Boot 4 | Used in **test scope** when testing repositories/LDAP |
+| **com.unboundid:unboundid-ldapsdk** | Embedded in-memory LDAP server for testing | Used in **test scope**, avoiding dependency on a shared LDAP server |
 
-**Quy tắc chọn thư viện:** Nếu mục tiêu là sử dụng **LdapRepository**, ưu tiên starter **spring-boot-starter-data-ldap**. Nếu chỉ dùng **LdapTemplate** thì có thể dùng **spring-boot-starter-ldap** của Spring Boot 4, hoặc khai báo **spring-ldap-core** theo mô hình cấu hình phù hợp. Nếu đã dùng starter data LDAP thì **không cần khai báo trùng** spring-data-ldap và spring-ldap-core chỉ để chúng có mặt trên classpath.
+**Library selection rule:** If the goal is to use **LdapRepository**, prefer the **spring-boot-starter-data-ldap** starter. If you only use **LdapTemplate**, you can use Spring Boot 4's **spring-boot-starter-ldap**, or declare **spring-ldap-core** according to an appropriate configuration model. If you already use the Data LDAP starter, **there is no need to redundantly declare** spring-data-ldap and spring-ldap-core just to have them on the classpath.
 
-Spring Data LDAP khác với **Spring Data JPA**. LDAP lưu entry có DN phân cấp và objectClass theo schema; JPA làm việc với entity theo cơ sở dữ liệu quan hệ. Không cần thêm **spring-boot-starter-data-jpa** hay JDBC driver để truy vấn LDAP thuần túy.
+Spring Data LDAP differs from **Spring Data JPA**. LDAP stores entries with hierarchical DNs and schema-defined objectClasses; JPA works with entities in a relational database. You do not need to add **spring-boot-starter-data-jpa** or a JDBC driver to query pure LDAP.
 
-## 2. Kiểm tra điều kiện trước khi khai báo dependency
+## 2. Checking Prerequisites Before Declaring Dependencies
 
-Với ví dụ **Spring Boot 4.2.0**, môi trường build cần đáp ứng:
+For the **Spring Boot 4.2.0** examples, the build environment must satisfy:
 
-- **JDK 17 trở lên**; bài này dùng **JDK 21** thông qua Maven property hoặc Gradle toolchain.
-- **Maven 3.6.3 trở lên** nếu chọn Maven.
-- **Gradle 8.14 trở lên thuộc nhánh 8.x**, hoặc **Gradle 9.x** nếu chọn Gradle.
-- Kết nối đến repository artifact, thường là **Maven Central**, để tải dependency.
+- **JDK 17 or higher**; this lesson uses **JDK 21** via a Maven property or Gradle toolchain.
+- **Maven 3.6.3 or higher** if choosing Maven.
+- **Gradle 8.14 or higher in the 8.x branch**, or **Gradle 9.x** if choosing Gradle.
+- Connectivity to an artifact repository, typically **Maven Central**, to download dependencies.
 
-Kiểm tra nhanh:
+Quick check:
 
 ~~~bash
 java -version
@@ -48,13 +48,13 @@ mvn -version
 gradle --version
 ~~~
 
-Thông thường, dự án đã có **Maven Wrapper** (\`mvnw\`, \`mvnw.cmd\`) hoặc **Gradle Wrapper** (\`gradlew\`, \`gradlew.bat\`). Hãy ưu tiên wrapper của repository để các máy phát triển dùng chung phiên bản công cụ. Ở Windows, sử dụng **mvnw.cmd** hoặc **gradlew.bat** tương ứng; các lệnh ví dụ bên dưới viết theo shell Unix.
+Typically, a project already includes a **Maven Wrapper** (`mvnw`, `mvnw.cmd`) or **Gradle Wrapper** (`gradlew`, `gradlew.bat`). Prefer the repository's wrapper so all development machines share the same tool version. On Windows, use **mvnw.cmd** or **gradlew.bat** accordingly; the example commands below are written for a Unix shell.
 
-Nếu hệ thống đang chạy **Spring Boot 3.x**, hãy chọn bộ phiên bản Java, Gradle/Maven, Spring Data tương thích với chính nhánh đó. Đừng ghép một starter Boot 4.x vào dự án Boot 3.x chỉ vì tọa độ Maven nhìn giống nhau.
+If your system runs **Spring Boot 3.x**, choose the Java, Gradle/Maven, and Spring Data version set compatible with that branch. Do not mix a Boot 4.x starter into a Boot 3.x project just because the Maven coordinates look similar.
 
-## 3. Maven: ví dụ pom.xml đầy đủ
+## 3. Maven: Complete pom.xml Example
 
-Trong dự án Maven dùng Spring Boot, **spring-boot-starter-parent** cung cấp cấu hình plugin và dependency management từ BOM Spring Boot. Khi đó các dependency do BOM quản lý có thể bỏ thẻ **version** riêng.
+In a Maven project using Spring Boot, **spring-boot-starter-parent** provides plugin configuration and dependency management from the Spring Boot BOM. That allows dependencies managed by the BOM to omit their own **version** tag.
 
 ~~~xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -87,21 +87,21 @@ Trong dự án Maven dùng Spring Boot, **spring-boot-starter-parent** cung cấ
             <artifactId>spring-boot-starter-data-ldap</artifactId>
         </dependency>
 
-        <!-- Bộ thư viện kiểm thử chung (JUnit Jupiter, AssertJ, Mockito...) -->
+        <!-- General testing library suite (JUnit Jupiter, AssertJ, Mockito...) -->
         <dependency>
             <groupId>org.springframework.boot</groupId>
             <artifactId>spring-boot-starter-test</artifactId>
             <scope>test</scope>
         </dependency>
 
-        <!-- Hỗ trợ @DataLdapTest và cấu hình LDAP test của Spring Boot 4 -->
+        <!-- Support for @DataLdapTest and Spring Boot 4 LDAP test configuration -->
         <dependency>
             <groupId>org.springframework.boot</groupId>
             <artifactId>spring-boot-starter-data-ldap-test</artifactId>
             <scope>test</scope>
         </dependency>
 
-        <!-- LDAP server nhúng để kiểm thử tích hợp -->
+        <!-- Embedded LDAP server for integration testing -->
         <dependency>
             <groupId>com.unboundid</groupId>
             <artifactId>unboundid-ldapsdk</artifactId>
@@ -120,23 +120,23 @@ Trong dự án Maven dùng Spring Boot, **spring-boot-starter-parent** cung cấ
 </project>
 ~~~
 
-### 3.1. Phân tích các phần quan trọng
+### 3.1. Analyzing the Key Parts
 
-| Thành phần POM | Công dụng |
+| POM Element | Purpose |
 | --- | --- |
-| **parent: spring-boot-starter-parent** | Cung cấp dependency/plugin management và các mặc định build cho Spring Boot |
-| **java.version** | Xác định phiên bản Java biên dịch dự án |
-| **spring-boot-starter-data-ldap** | Là dependency chính để làm việc với repository LDAP |
-| **spring-boot-starter-test** | Hỗ trợ unit test và những nhu cầu kiểm thử Spring Boot thông dụng |
-| **spring-boot-starter-data-ldap-test** | Bổ sung bộ cấu hình và công cụ test liên quan đến Spring Data LDAP |
-| **unboundid-ldapsdk** | Cung cấp LDAP server nhúng trong môi trường test |
-| **spring-boot-maven-plugin** | Hỗ trợ tác vụ build/chạy ứng dụng Spring Boot; không phải LDAP driver |
+| **parent: spring-boot-starter-parent** | Provides dependency/plugin management and build defaults for Spring Boot |
+| **java.version** | Specifies the Java version used to compile the project |
+| **spring-boot-starter-data-ldap** | Primary dependency for working with LDAP repositories |
+| **spring-boot-starter-test** | Supports unit tests and common Spring Boot testing needs |
+| **spring-boot-starter-data-ldap-test** | Adds Spring Data LDAP test configuration and utilities |
+| **unboundid-ldapsdk** | Provides an embedded LDAP server in the test environment |
+| **spring-boot-maven-plugin** | Supports Spring Boot build/run tasks; not an LDAP driver |
 
-Maven tự tải các **transitive dependencies** mà starter công bố. Ví dụ, các interface của Spring Data LDAP và API LdapTemplate đến từ các artifact khác nhau, nhưng thông thường chỉ cần khai báo một starter data LDAP ở cấp ứng dụng.
+Maven automatically downloads the **transitive dependencies** published by the starter. For example, Spring Data LDAP repository interfaces and the LdapTemplate API come from different artifacts, yet typically you only need to declare one Data LDAP starter at the application level.
 
-### 3.2. Trường hợp dự án có parent riêng
+### 3.2. When the Project Has Its Own Parent
 
-Một số doanh nghiệp sử dụng parent POM nội bộ nên không thể đổi parent thành **spring-boot-starter-parent**. Khi đó, có thể quản lý phiên bản qua BOM:
+Some organizations use an internal parent POM and cannot change the parent to **spring-boot-starter-parent**. In that case, you can manage versions via the BOM:
 
 ~~~xml
 <properties>
@@ -163,11 +163,11 @@ Một số doanh nghiệp sử dụng parent POM nội bộ nên không thể đ
 </dependencies>
 ~~~
 
-Đây là phần cấu hình **đưa vào POM hiện hữu**, không phải một file pom.xml độc lập. BOM quản lý **phiên bản dependency**, nhưng không thay thế toàn bộ cấu hình plugin/build defaults mà **spring-boot-starter-parent** cung cấp. Nếu không dùng parent của Boot, cần quản lý riêng phiên bản và cấu hình các Maven plugin cần thiết.
+This is a configuration snippet **placed inside an existing POM**, not a standalone pom.xml file. The BOM manages **dependency versions**, but it does not replace all the plugin configuration and build defaults provided by **spring-boot-starter-parent**. If you do not use the Boot parent, you must separately manage the versions and configuration of required Maven plugins.
 
-### 3.3. Kiểm tra dependency Maven
+### 3.3. Verifying Maven Dependencies
 
-Từ thư mục chứa pom.xml:
+From the directory containing pom.xml:
 
 ~~~bash
 ./mvnw -q -DskipTests compile
@@ -175,11 +175,11 @@ Từ thư mục chứa pom.xml:
 ./mvnw test
 ~~~
 
-Trên Windows có thể dùng **mvnw.cmd**. Khi xem cây dependency, hãy xác nhận có starter **spring-boot-starter-data-ldap** và **spring-data-ldap**, **spring-ldap-core** được resolve theo cùng hệ quản lý phiên bản. **unboundid-ldapsdk** chỉ cần thiết ở classpath kiểm thử; không có lý do mang LDAP server nhúng vào runtime production.
+On Windows you can use **mvnw.cmd**. When inspecting the dependency tree, verify that the **spring-boot-starter-data-ldap** starter is present and that **spring-data-ldap** and **spring-ldap-core** resolve under the same version management. **unboundid-ldapsdk** is only needed on the test classpath; there is no reason to ship an embedded LDAP server in production runtime.
 
 ## 4. Gradle Groovy DSL: build.gradle
 
-Nếu dự án sử dụng **Gradle** với file **build.gradle**, có thể khai báo như sau:
+If the project uses **Gradle** with a **build.gradle** file, you can declare dependencies as follows:
 
 ~~~groovy
 plugins {
@@ -214,15 +214,15 @@ tasks.named('test') {
 }
 ~~~
 
-**implementation** khai báo thư viện dùng bởi mã chính, **testImplementation** chỉ đưa thư viện vào classpath kiểm thử. Gradle plugin **io.spring.dependency-management** phối hợp với Spring Boot plugin để nhập BOM tương ứng, cho phép lược bỏ version ở các dependency được quản lý.
+**implementation** declares libraries used by main code, while **testImplementation** adds libraries only to the test classpath. The **io.spring.dependency-management** Gradle plugin works alongside the Spring Boot plugin to import the corresponding BOM, letting you omit versions on managed dependencies.
 
-File **settings.gradle** có thể chứa:
+The **settings.gradle** file can contain:
 
 ~~~groovy
 rootProject.name = 'ldap-learning'
 ~~~
 
-Nếu dự án chỉ muốn sử dụng Gradle BOM support và không áp dụng plugin **io.spring.dependency-management**, cấu hình thay thế như sau:
+If the project prefers to use Gradle's native BOM support without applying the **io.spring.dependency-management** plugin, the alternative configuration is:
 
 ~~~groovy
 plugins {
@@ -245,11 +245,11 @@ dependencies {
 }
 ~~~
 
-Hai cách quản lý dependency là **hai lựa chọn độc lập**; không cần kết hợp cả hai trong cùng ví dụ. Với dự án có nhiều module, cần đưa BOM vào các module chứa dependency liên quan hoặc sử dụng cơ chế quản lý tập trung ở build chung.
+These two dependency management approaches are **two independent alternatives**; there is no need to combine both in the same setup. In multi-module projects, apply the BOM to the modules containing the relevant dependencies or use a centralized shared build configuration.
 
 ## 5. Gradle Kotlin DSL: build.gradle.kts
 
-Dự án Gradle Kotlin DSL dùng cú pháp với dấu ngoặc và chuỗi kiểu Kotlin:
+A Gradle Kotlin DSL project uses Kotlin function-call syntax with parentheses and double-quoted strings:
 
 ~~~kotlin
 plugins {
@@ -284,15 +284,15 @@ tasks.test {
 }
 ~~~
 
-Với **settings.gradle.kts**, khai báo:
+In **settings.gradle.kts**, declare:
 
 ~~~kotlin
 rootProject.name = "ldap-learning"
 ~~~
 
-Không trộn cú pháp Groovy của **build.gradle** (ví dụ \`implementation 'group:artifact'\`) vào **build.gradle.kts**, bởi Kotlin DSL yêu cầu cú pháp lời gọi hàm như \`implementation("group:artifact")\`.
+Do not mix Groovy syntax from **build.gradle** (for example `implementation 'group:artifact'`) into **build.gradle.kts**, because Kotlin DSL requires function-call syntax such as `implementation("group:artifact")`.
 
-### 5.1. Kiểm tra classpath Gradle
+### 5.1. Verifying the Gradle Classpath
 
 ~~~bash
 ./gradlew compileJava
@@ -302,26 +302,26 @@ Không trộn cú pháp Groovy của **build.gradle** (ví dụ \`implementation
 ./gradlew test
 ~~~
 
-Trên Windows dùng **gradlew.bat**. Lệnh **dependencyInsight** hữu ích khi một thư viện bị kéo về từ nhiều dependency và bạn muốn biết phiên bản nào được chọn, qua đường nào.
+On Windows, use **gradlew.bat**. The **dependencyInsight** command is useful when a library is pulled in by multiple dependencies and you want to see which version was chosen and along which path.
 
-## 6. Giữa starter, core và security: chọn đúng dependency
+## 6. Between Starter, Core, and Security: Choosing the Right Dependency
 
-Một lỗi phổ biến là thêm thư viện theo tên có chữ “LDAP” nhưng không khớp yêu cầu nghiệp vụ.
+A common mistake is adding a library simply because its name contains "LDAP" without matching the actual business requirement.
 
-| Nhu cầu | Nên khai báo | Vì sao |
+| Requirement | What to Declare | Why |
 | --- | --- | --- |
-| Repository và mapping entry bằng **@Entry**, **@Attribute**, **@Id** | **spring-boot-starter-data-ldap** | Cung cấp Spring Data LDAP cùng tầng kết nối phù hợp |
-| Chỉ đọc/sửa thuộc tính bằng **LdapTemplate** trong Spring Boot 4 | **spring-boot-starter-ldap** | Phù hợp khi không sử dụng repository |
-| Cấu hình Spring LDAP mà không dùng Spring Boot starter | **spring-ldap-core** và các thành phần cần thiết | Tự cấu hình ContextSource, LdapTemplate, dependency management |
-| Xác thực tài khoản ứng dụng bằng LDAP qua Spring Security | **spring-security-ldap** và cấu hình Spring Security thích hợp | Đây là một bài toán xác thực/ủy quyền, không được starter Data LDAP tự động giải quyết |
-| Test repository trên LDAP server nhúng | **spring-boot-starter-data-ldap-test** và **unboundid-ldapsdk** | Tạo môi trường tích hợp có directory, DN, schema, filter thực |
-| Ánh xạ JPA entity vào database quan hệ | **spring-boot-starter-data-jpa** | Không thay thế Spring Data LDAP |
+| Repositories and entry mapping with **@Entry**, **@Attribute**, **@Id** | **spring-boot-starter-data-ldap** | Provides Spring Data LDAP together with the appropriate connection layer |
+| Only reading/modifying attributes with **LdapTemplate** in Spring Boot 4 | **spring-boot-starter-ldap** | Suitable when not using repositories |
+| Configuring Spring LDAP without a Spring Boot starter | **spring-ldap-core** and required components | Manually configure ContextSource, LdapTemplate, and dependency management |
+| Authenticating application accounts against LDAP via Spring Security | **spring-security-ldap** and appropriate Spring Security configuration | This is an authentication/authorization concern, not automatically handled by the Data LDAP starter |
+| Testing repositories on an embedded LDAP server | **spring-boot-starter-data-ldap-test** and **unboundid-ldapsdk** | Creates an integration environment with a real directory, DNs, schemas, and filters |
+| Mapping JPA entities to a relational database | **spring-boot-starter-data-jpa** | Does not replace Spring Data LDAP |
 
-Trong Spring Boot 4.x, **spring-boot-starter-ldap** và **spring-boot-starter-data-ldap** là hai lựa chọn riêng. Đừng giả định starter chỉ chứa LDAP core có đầy đủ Spring Data repository. Đồng thời, **spring-security-ldap** không tự bật LDAP authentication nếu chưa cấu hình cơ chế bảo mật.
+In Spring Boot 4.x, **spring-boot-starter-ldap** and **spring-boot-starter-data-ldap** are two distinct choices. Do not assume that a starter containing only LDAP core includes Spring Data repositories. Likewise, **spring-security-ldap** does not enable LDAP authentication on its own without configuring the security mechanism.
 
-### 6.1. Ví dụ dependency Spring Security LDAP, khi thực sự cần
+### 6.1. Spring Security LDAP Dependency Example, When Actually Needed
 
-Ở Maven, thêm trong thẻ **dependencies** của POM đang được quản lý phiên bản Spring Boot:
+In Maven, add inside the **dependencies** block of a POM whose versions are managed by Spring Boot:
 
 ~~~xml
 <dependency>
@@ -330,7 +330,7 @@ Trong Spring Boot 4.x, **spring-boot-starter-ldap** và **spring-boot-starter-da
 </dependency>
 ~~~
 
-Hoặc với Gradle:
+Or with Gradle:
 
 ~~~groovy
 dependencies {
@@ -338,13 +338,13 @@ dependencies {
 }
 ~~~
 
-Tùy yêu cầu xác thực web và HTTP security, dự án có thể cần thêm starter Spring Security tương ứng. Chỉ thêm **spring-security-ldap** chưa tạo endpoint đăng nhập, chưa định nghĩa user search và chưa cấp bất kỳ quyền nào trong OpenLDAP.
+Depending on your web authentication and HTTP security needs, the project may also require the corresponding Spring Security starter. Simply adding **spring-security-ldap** does not create a login endpoint, define a user search, or grant any permissions in OpenLDAP.
 
-## 7. Sau khi có dependency, Spring Boot tự cấu hình gì?
+## 7. After Adding Dependencies, What Does Spring Boot Auto-Configure?
 
-Khi starter Data LDAP có mặt trên classpath, Spring Boot có thể tự cấu hình **LdapContextSource**, **LdapTemplate** và phát hiện **LDAP repository** theo cơ chế auto-configuration và component scanning. Ứng dụng vẫn phải cung cấp **endpoint**, **base DN** và thông tin xác thực phù hợp với directory thật.
+When the Data LDAP starter is on the classpath, Spring Boot can auto-configure **LdapContextSource**, **LdapTemplate**, and detect **LDAP repositories** through auto-configuration and component scanning. The application still must provide the **endpoint**, **base DN**, and authentication details for the real directory.
 
-Ví dụ **src/main/resources/application.yml**:
+Example **src/main/resources/application.yml**:
 
 ~~~yaml
 spring:
@@ -355,21 +355,21 @@ spring:
     password: "${LDAP_BIND_PASSWORD}"
 ~~~
 
-Ở đây:
+Here:
 
-- **urls** xác định máy chủ LDAP và giao thức kết nối; với **ldaps://** phải có TLS hoạt động và trust material phù hợp.
-- **base** là suffix/base DN để thư viện tính các DN tương đối. Ví dụ base ở **dc=example,dc=org** thì query tới nhân viên thường chỉ cần **ou=people**.
-- **username** là DN của tài khoản dùng để **bind**, không phải user ID của người đang gọi API.
-- **password** được lấy từ biến môi trường **LDAP_BIND_PASSWORD**, tránh ghi mật khẩu thật vào source control.
+- **urls** specifies the LDAP server and connection protocol; **ldaps://** requires active TLS and appropriate trust material.
+- **base** is the suffix/base DN from which the library computes relative DNs. For example, if base is **dc=example,dc=org**, queries for employees typically only need **ou=people**.
+- **username** is the DN of the account used to **bind**, not the user ID of the caller invoking an API.
+- **password** is read from the **LDAP_BIND_PASSWORD** environment variable, avoiding committing real passwords to source control.
 
-Cấu hình này chưa tự chứng minh kết nối LDAP thành công: cần LDAP server hoạt động, chứng chỉ được JVM tin cậy, tài khoản bind hợp lệ, entry đúng schema và đủ quyền ACL. **Đừng tắt xác minh chứng chỉ** khi thử kết nối LDAPS; hãy cấu hình CA/truststore hoặc SSL bundle phù hợp với phiên bản Boot và môi trường.
+This configuration alone does not prove LDAP connectivity will succeed: the LDAP server must be running, its certificate trusted by the JVM, the bind account valid, entries compliant with the schema, and ACL permissions sufficient. **Do not disable certificate verification** when testing LDAPS connections; configure an appropriate CA/truststore or SSL bundle for your Boot version and environment.
 
-### 7.1. Kiểm tra nhanh các class có trên classpath
+### 7.1. Quick Check of Classes on the Classpath
 
-Sau khi biên dịch, các import dưới đây phải được IDE/JDK nhận diện:
+After compiling, the following imports should be recognized by your IDE/JDK:
 
 ~~~java
-import javax.naming.Name; // JNDI có trong JDK
+import javax.naming.Name; // JNDI included in the JDK
 import org.springframework.ldap.core.LdapTemplate;
 import org.springframework.ldap.odm.annotations.Entry;
 import org.springframework.ldap.odm.annotations.Id;
@@ -377,9 +377,9 @@ import org.springframework.ldap.odm.annotations.Attribute;
 import org.springframework.data.ldap.repository.LdapRepository;
 ~~~
 
-**@Id** cho LDAP entry trong ví dụ này là **org.springframework.ldap.odm.annotations.Id**, không phải **org.springframework.data.annotation.Id** của một số module Spring Data khác. Đây là chi tiết dễ gây nhầm khi IDE tự gợi ý import.
+**@Id** for an LDAP entry in this example is **org.springframework.ldap.odm.annotations.Id**, not **org.springframework.data.annotation.Id** from some other Spring Data modules. This is an easy detail to get wrong when an IDE auto-suggests imports.
 
-Ví dụ entity thể hiện mục tiêu của dependency:
+An entity example illustrating the goal of these dependencies:
 
 ~~~java
 import javax.naming.Name;
@@ -404,7 +404,7 @@ public class Person {
     @Attribute(name = "sn")
     private String surname;
 
-    // Constructors và getters/setters được lược bỏ.
+    // Constructors and getters/setters omitted.
 }
 ~~~
 
@@ -417,17 +417,17 @@ public interface PersonRepository extends LdapRepository<Person> {
 }
 ~~~
 
-Với Spring Boot, repository được phát hiện qua package scanning mặc định nếu đặt đúng vị trí trong project. Có thể tùy chỉnh bằng **@EnableLdapRepositories** khi cần. Phần mã ở trên chỉ minh họa API do dependency cung cấp; để chạy truy vấn thật cần lớp chạy Spring Boot, directory có dữ liệu phù hợp và cấu hình kết nối.
+With Spring Boot, repositories are discovered via default package scanning if placed properly in the project. You can customize scanning with **@EnableLdapRepositories** when needed. The code above only illustrates the APIs provided by the dependencies; running real queries requires a Spring Boot application class, a directory with matching data, and connection configuration.
 
-## 8. Dependency cho kiểm thử tích hợp với LDAP directory
+## 8. Dependencies for Integration Testing with an LDAP Directory
 
-Kiểm thử LDAP không chỉ là thử logic Java. Một truy vấn hoặc lời gọi **save(...)** còn phụ thuộc vào cấu trúc DN, quy tắc schema, **objectClass**, LDAP filter và quyền ACL.
+Testing LDAP is not just testing Java logic. A query or a **save(...)** call also depends on DN structure, schema rules, **objectClass**, LDAP filters, and ACL permissions.
 
-### 8.1. Vì sao phải có UnboundID trong test classpath?
+### 8.1. Why Should UnboundID Be on the Test Classpath?
 
-Spring Boot hỗ trợ LDAP server nhúng **UnboundID**. Khi dependency này có mặt trong môi trường kiểm thử và cấu hình **spring.ldap.embedded.base-dn** phù hợp, bài kiểm thử có thể thực hiện thao tác trên một directory tạm thời, không cần dùng tài khoản LDAP thật.
+Spring Boot supports the **UnboundID** embedded LDAP server. When this dependency is present in the test environment and **spring.ldap.embedded.base-dn** is configured appropriately, tests can execute operations against a temporary directory without needing a real LDAP account.
 
-Ví dụ **src/test/resources/application.yml**:
+Example **src/test/resources/application.yml**:
 
 ~~~yaml
 spring:
@@ -438,7 +438,7 @@ spring:
       ldif: "classpath:ldap-test.ldif"
 ~~~
 
-Tạo **src/test/resources/ldap-test.ldif** trong dự án thực hành:
+Create **src/test/resources/ldap-test.ldif** in your practice project:
 
 ~~~ldif
 dn: dc=example,dc=org
@@ -462,9 +462,9 @@ sn: Nguyen
 mail: linh@example.org
 ~~~
 
-Khi khai báo **base-dn** trùng với suffix của data mẫu, hãy kiểm tra cơ chế khởi tạo của server nhúng tại phiên bản đang dùng: base entry có thể đã được tạo từ cấu hình; file LDIF cần điều chỉnh tránh **entryAlreadyExists** nếu môi trường đã sinh entry gốc. Mục tiêu là bảo đảm dữ liệu và base DN tương thích với cách UnboundID được Spring Boot khởi tạo.
+When setting **base-dn** to match the suffix of your sample data, check how the embedded server initializes in your version: the base entry may already be created by configuration, so the LDIF file may need adjustment to avoid **entryAlreadyExists** if the environment already creates the root entry. The goal is to ensure the data and base DN align with how Spring Boot initializes UnboundID.
 
-Với Spring Boot 4.x, kiểm thử theo lát cắt dữ liệu dùng **@DataLdapTest** với import:
+With Spring Boot 4.x, data-slice tests use **@DataLdapTest** with the following import:
 
 ~~~java
 import org.springframework.boot.data.ldap.test.autoconfigure.DataLdapTest;
@@ -485,86 +485,86 @@ class PersonDirectoryTest {
 }
 ~~~
 
-Đây là phép kiểm tra **wiring/auto-configuration** tối thiểu; nó chưa chứng minh query và mapping đúng. Bài kiểm thử đầy đủ cần truy vấn entry đã nạp và xác nhận DN, thuộc tính, schema cùng hành vi ACL khi dùng server phù hợp. ACL của OpenLDAP và UnboundID không hoàn toàn giống nhau, nên các quy tắc ACL riêng của OpenLDAP cần được kiểm thử thêm bằng OpenLDAP thật (ví dụ qua Testcontainers hoặc môi trường kiểm thử độc lập).
+This is a minimal **wiring/auto-configuration** check; it does not yet prove that queries and mappings are correct. Complete tests should query the loaded entries and verify DNs, attributes, schemas, and ACL behavior using an appropriate server. OpenLDAP and UnboundID ACLs are not completely identical, so OpenLDAP-specific ACL rules should be tested further against a real OpenLDAP instance (for example via Testcontainers or a dedicated test environment).
 
-**Lưu ý về phiên bản:** Trong Spring Boot 4, import của **@DataLdapTest** là **org.springframework.boot.data.ldap.test.autoconfigure.DataLdapTest** và module kiểm thử LDAP được tách riêng. Các hướng dẫn Spring Boot 3.x có thể dùng package/khai báo starter test khác; nên kiểm tra tài liệu đúng với phiên bản của dự án.
+**Version note:** In Spring Boot 4, the import for **@DataLdapTest** is **org.springframework.boot.data.ldap.test.autoconfigure.DataLdapTest**, and the LDAP test module is split into its own artifact. Spring Boot 3.x guides may use a different package or test starter declaration; always check the documentation matching your project's version.
 
-## 9. Quản lý phiên bản dependency để tránh xung đột
+## 9. Managing Dependency Versions to Avoid Conflicts
 
-Vấn đề thường gặp không nằm ở cú pháp Maven/Gradle mà là việc trộn các nhánh thư viện:
+Common issues do not stem from Maven/Gradle syntax, but from mixing library branches:
 
-- **BOM Spring Boot** chọn bộ phiên bản Spring Framework, Spring LDAP và Spring Data phù hợp để chạy chung.
-- **Starter** kéo các thư viện cần thiết nhưng không thay thế việc quản lý BOM khi dự án tự xây build.
-- **Transitive dependency** có thể kéo cùng một thư viện từ nhiều đường khác nhau; build tool phải chọn một phiên bản cuối cùng.
-- **Override version** chỉ nên thực hiện sau khi có nhu cầu rõ ràng và kiểm tra tính tương thích, vì một module LDAP đời khác có thể không còn khớp API với Spring Data/Boot đang chạy.
+- **The Spring Boot BOM** chooses a compatible set of Spring Framework, Spring LDAP, and Spring Data versions to run together.
+- **Starters** pull in required libraries, but do not replace BOM management when a project customizes its build.
+- **Transitive dependencies** may pull the same library along multiple paths; the build tool has to pick a single final version.
+- **Version overrides** should only be done when there is a clear requirement and compatibility has been verified, because an LDAP module from another generation may no longer match the APIs of the running Spring Data/Boot version.
 
-Ví dụ cần tránh trong dự án Boot quản lý phiên bản:
+Example to avoid in a Boot-managed project:
 
 ~~~groovy
 dependencies {
     implementation 'org.springframework.boot:spring-boot-starter-data-ldap'
 
-    // Không thêm bản spring-ldap-core được chọn tùy ý để "sửa" lỗi build.
-    // implementation 'org.springframework.ldap:spring-ldap-core:VERSION_BAT_KY'
+    // Do not add an arbitrary spring-ldap-core version to "fix" a build error.
+    // implementation 'org.springframework.ldap:spring-ldap-core:ANY_VERSION'
 }
 ~~~
 
-Nếu phát hiện dependency conflict, đọc **mvn dependency:tree** hoặc **gradlew dependencyInsight** trước khi thay đổi BOM. Trong multi-module Maven, hãy chắc chắn module sử dụng LDAP kế thừa dependencyManagement từ parent đúng; trong Gradle, hãy xác nhận từng subproject áp dụng plugin/BOM thích hợp.
+If you detect a dependency conflict, read **mvn dependency:tree** or **gradlew dependencyInsight** before changing the BOM. In multi-module Maven builds, make sure the LDAP-using module inherits dependencyManagement from the right parent; in Gradle, verify that each subproject applies the appropriate plugin/BOM.
 
-### 9.1. Dependency scope và khác biệt compile/test
+### 9.1. Dependency Scopes and the Compile/Test Distinction
 
-| Maven | Gradle | Ý nghĩa |
+| Maven | Gradle | Meaning |
 | --- | --- | --- |
-| **compile** (mặc định) | **implementation** | Dùng cho mã sản phẩm |
-| **test** | **testImplementation** | Chỉ dùng trong kiểm thử |
-| **runtime** | **runtimeOnly** | Có ở runtime nhưng không dùng trực tiếp khi biên dịch mã chính |
+| **compile** (default) | **implementation** | Used for production code |
+| **test** | **testImplementation** | Used only in tests |
+| **runtime** | **runtimeOnly** | Present at runtime, but not directly referenced when compiling main code |
 
-Trong lab, **unboundid-ldapsdk** thường đủ đặt ở **test**/**testImplementation**. Nếu code test trực tiếp import API UnboundID thì testImplementation là lựa chọn hợp lý; nếu chỉ cần server được auto-configure thông qua classpath và không import thư viện, có thể cân nhắc **testRuntimeOnly**.
+In labs, placing **unboundid-ldapsdk** in **test**/**testImplementation** is usually sufficient. If test code directly imports UnboundID APIs, testImplementation is the right choice; if you only need the server auto-configured via classpath presence without importing the library, you can consider **testRuntimeOnly**.
 
-## 10. Lỗi cài đặt thường gặp và cách xác minh
+## 10. Common Setup Errors and How to Verify
 
-| Triệu chứng | Nguyên nhân hay gặp | Hướng kiểm tra |
+| Symptom | Common Cause | How to Check |
 | --- | --- | --- |
-| **Could not find spring-boot-starter-data-ldap** | Sai tọa độ, repository Maven Central không truy cập được hoặc BOM/repository cấu hình sai | Xác nhận **org.springframework.boot:spring-boot-starter-data-ldap** và repository |
-| **package org.springframework.data.ldap.repository does not exist** | Thiếu starter data LDAP, chỉ khai báo spring-ldap-core | Kiểm tra dependency cây build và import repository |
-| **package org.springframework.ldap.core does not exist** | Thiếu Spring LDAP hoặc dependency chưa tải thành công | Xem runtime/compile classpath |
-| **NoClassDefFoundError / NoSuchMethodError** | Trộn phiên bản Spring Framework, Spring LDAP, Spring Data hoặc plugin | Kiểm tra BOM và dependency conflict |
-| **No qualifying bean of type LdapTemplate** | Thiếu auto-configuration, tắt cấu hình tự động hoặc tự tạo bean không đầy đủ | Kiểm tra starter, điều kiện auto-config và ContextSource |
-| **No bean for PersonRepository** | Repository scan chưa bao gồm package hoặc chưa bật repository support | Kiểm tra package chính, @EnableLdapRepositories |
-| **Could not resolve dependency** | Lỗi mạng, proxy, DNS, repository, SSL artifact registry | Kiểm tra kết nối và cấu hình repository/proxy |
-| **LDAP connection refused / CommunicationException** | Build đã đúng nhưng LDAP server không chạy/sai endpoint | Kiểm tra spring.ldap.urls, host, cổng, TLS |
-| **Invalid credentials / Insufficient access** | Bind DN/mật khẩu sai hoặc ACL không đủ | Kiểm tra tài khoản bind và quyền phía LDAP server |
-| **Schema violation khi save** | Entry thiếu thuộc tính bắt buộc hoặc objectClass không phù hợp | Kiểm tra DN, cn/sn, schema của directory |
+| **Could not find spring-boot-starter-data-ldap** | Wrong coordinates, Maven Central unreachable, or misconfigured BOM/repository | Confirm **org.springframework.boot:spring-boot-starter-data-ldap** and repositories |
+| **package org.springframework.data.ldap.repository does not exist** | Missing Data LDAP starter; only spring-ldap-core was declared | Inspect the build dependency tree and repository imports |
+| **package org.springframework.ldap.core does not exist** | Missing Spring LDAP or dependency failed to download | Check the runtime/compile classpath |
+| **NoClassDefFoundError / NoSuchMethodError** | Mixed Spring Framework, Spring LDAP, Spring Data, or plugin versions | Check the BOM and dependency conflicts |
+| **No qualifying bean of type LdapTemplate** | Missing auto-configuration, auto-config disabled, or incomplete manual bean setup | Check the starter, auto-config conditions, and ContextSource |
+| **No bean for PersonRepository** | Repository scan excludes the package or repository support is not enabled | Check the main package and @EnableLdapRepositories |
+| **Could not resolve dependency** | Network, proxy, DNS, repository, or artifact registry SSL error | Check connectivity and repository/proxy settings |
+| **LDAP connection refused / CommunicationException** | Build succeeded, but the LDAP server is down or endpoint is wrong | Check spring.ldap.urls, host, port, and TLS |
+| **Invalid credentials / Insufficient access** | Wrong bind DN/password or insufficient ACLs | Check the bind account and permissions on the LDAP server |
+| **Schema violation on save** | Entry is missing a required attribute or has an invalid objectClass | Check DN, cn/sn, and the directory schema |
 
-**Phân biệt hai loại lỗi:** lỗi “cannot resolve artifact/import” xuất hiện ở **build/classpath**; lỗi “invalid credentials/schema violation” xuất hiện khi ứng dụng thực sự giao tiếp với **LDAP server**. Việc thêm dependency khác không tự sửa ACL, DN hay schema phía server.
+**Distinguishing the two error categories:** "cannot resolve artifact/import" errors occur at **build/classpath** time; "invalid credentials/schema violation" errors occur when the application actually communicates with the **LDAP server**. Adding another dependency will not fix server-side ACLs, DNs, or schemas.
 
-### Quy trình xác minh sau khi cấu hình
+### Post-Configuration Verification Workflow
 
-1. Chạy **compile** để xác nhận thư viện tải được và IDE resolve các import.
-2. Xem dependency tree để kiểm tra **spring-data-ldap**, **spring-ldap-core** và hệ BOM được chọn.
-3. Chạy test tối thiểu với **@DataLdapTest** nếu cần tích hợp LDAP nhúng.
-4. Kiểm tra truy vấn thực với entry giả có đủ **DN**, **objectClass**, **cn**, **sn** và quyền đọc.
-5. Chỉ khi build/classpath đã ổn mới đi sâu vào chẩn đoán kết nối LDAPS, LDAP filter, ACL và lỗi schema.
+1. Run **compile** to confirm libraries download and the IDE resolves imports.
+2. Inspect the dependency tree to check **spring-data-ldap**, **spring-ldap-core**, and the selected BOM.
+3. Run a minimal **@DataLdapTest** if integrating embedded LDAP.
+4. Test real queries against a mock entry with proper **DN**, **objectClass**, **cn**, **sn**, and read permissions.
+5. Only after the build/classpath is solid should you dive into diagnosing LDAPS connections, LDAP filters, ACLs, and schema errors.
 
-## 11. Ghi nhớ và câu hỏi tự kiểm tra
+## 11. Key Takeaways and Self-Check Questions
 
-**Ghi nhớ:** Trong Spring Boot, cách phổ biến nhất để học **Spring Data LDAP repository** là khai báo **spring-boot-starter-data-ldap** với dependency management phù hợp. Maven thường dùng parent/BOM, Gradle dùng plugin dependency management hoặc native BOM. Thư viện test LDAP và server nhúng đặt ở **test scope**. Các dependency chỉ cung cấp API và auto-configuration; khi truy cập directory thật, vẫn cần cấu hình đúng DN, objectClass, schema, filter, endpoint, TLS và quyền bind.
+**Key takeaway:** In Spring Boot, the standard way to learn **Spring Data LDAP repositories** is to declare **spring-boot-starter-data-ldap** with appropriate dependency management. Maven typically uses parent/BOM, while Gradle uses the dependency management plugin or native BOM support. LDAP test libraries and the embedded server belong in **test scope**. Dependencies only provide APIs and auto-configuration; when accessing a real directory, you still need the right DN, objectClass, schema, filter, endpoint, TLS, and bind permissions.
 
-Tự trả lời những câu hỏi sau:
+Answer the following questions on your own:
 
-1. Tại sao **spring-boot-starter-data-ldap** phù hợp hơn **spring-ldap-core** nếu ứng dụng cần **LdapRepository**?
-2. BOM của Spring Boot mang lại lợi ích gì khi dự án có nhiều thư viện Spring?
-3. **testImplementation** khác **implementation** ở điểm nào? Tại sao UnboundID thường không nên đưa vào runtime production?
-4. Vì sao build thành công không đảm bảo **findByUid(...)** trả được dữ liệu LDAP?
-5. Khi gặp **NoSuchMethodError**, bạn sẽ kiểm tra dependency tree như thế nào trước khi sửa source code?
-6. Có cần thêm **spring-data-jpa** hoặc **spring-security-ldap** chỉ để sử dụng LDAP repository hay không?
+1. Why is **spring-boot-starter-data-ldap** a better fit than **spring-ldap-core** if the application needs **LdapRepository**?
+2. What benefit does the Spring Boot BOM bring when a project uses multiple Spring libraries?
+3. How does **testImplementation** differ from **implementation**? Why should UnboundID normally not be included in production runtime?
+4. Why does a successful build not guarantee that **findByUid(...)** will return LDAP data?
+5. When encountering **NoSuchMethodError**, how should you inspect the dependency tree before changing source code?
+6. Do you need to add **spring-data-jpa** or **spring-security-ldap** just to use LDAP repositories?
 
-## Tài liệu tham khảo chính thức
+## Official Reference Documentation
 
-- [Spring Boot — LDAP và embedded LDAP](https://docs.spring.io/spring-boot/reference/data/nosql.html#data.nosql.ldap)
-- [Spring Boot — Quản lý dependency bằng Gradle](https://docs.spring.io/spring-boot/gradle-plugin/managing-dependencies.html)
+- [Spring Boot — LDAP and embedded LDAP](https://docs.spring.io/spring-boot/reference/data/nosql.html#data.nosql.ldap)
+- [Spring Boot — Managing Dependencies with Gradle](https://docs.spring.io/spring-boot/gradle-plugin/managing-dependencies.html)
 - [Spring Boot — System Requirements](https://docs.spring.io/spring-boot/system-requirements.html)
 - [Spring Data LDAP — Reference](https://docs.spring.io/spring-data/ldap/reference/)
 - [Spring LDAP — Getting Spring LDAP](https://docs.spring.io/spring-ldap/reference/getting-spring-ldap.html)
 
-Các ví dụ được chốt phiên bản để dễ tái hiện khi học; khi bắt đầu dự án mới, hãy kiểm tra phiên bản GA, yêu cầu Java/build tool và tài liệu tương ứng tại trang chính thức trước khi cập nhật.
+The examples pin specific versions for reproducibility during learning; when starting a new project, check GA versions, Java/build tool requirements, and the corresponding official documentation before upgrading.

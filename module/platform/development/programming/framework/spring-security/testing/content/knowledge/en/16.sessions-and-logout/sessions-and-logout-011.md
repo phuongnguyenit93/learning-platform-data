@@ -1,34 +1,34 @@
-# Số phiên đồng thời và phiên bị hết hiệu lực khi ứng dụng dùng chức năng này
+# Concurrent Sessions and Expired Sessions When the Application Uses This Feature
 
-## 1. Vì sao cần giới hạn số phiên đăng nhập?
+## 1. Why Limit the Number of Concurrent Login Sessions?
 
-Trong chương **Phiên và đăng xuất** của module **SPRING_SECURITY_TESTING**, ứng dụng có thể cần giới hạn số phiên đăng nhập đồng thời cho mỗi tài khoản. Ví dụ, tài khoản nhân viên chỉ được đăng nhập trên một trình duyệt tại một thời điểm. Khi người dùng đăng nhập ở thiết bị thứ hai, ứng dụng có thể đánh dấu phiên cũ hết hiệu lực hoặc từ chối lần đăng nhập mới.
+In the **Sessions and Logout** chapter of the **SPRING_SECURITY_TESTING** module, an application may need to limit the number of concurrent login sessions per account. For example, an employee account may only be logged in on one browser at a time. When the user logs in on a second device, the application can expire the old session or reject the new login attempt.
 
-Spring Security hỗ trợ kiểm soát số phiên trong ứng dụng Servlet thông qua cấu hình **maximumSessions**, **SessionRegistry** và **ConcurrentSessionFilter**. Bài học này tập trung vào cách kiểm thử hành vi khi người dùng đăng nhập nhiều lần bằng cùng một tài khoản.
+Spring Security supports session concurrency control in Servlet applications through **maximumSessions**, **SessionRegistry**, and **ConcurrentSessionFilter**. This lesson focuses on how to test the behavior when a user logs in multiple times with the same account.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Cấu hình giới hạn số phiên hoạt động cho một principal.
-- Phân biệt chính sách **hết hiệu lực phiên cũ** và **từ chối phiên đăng nhập mới**.
-- Dùng SessionRegistry để kiểm tra phiên nào đang hoạt động hoặc đã bị đánh dấu hết hiệu lực.
-- Dùng MockMvc kiểm thử hai lần đăng nhập của cùng người dùng.
-- Xác minh request tiếp theo của phiên cũ bị ConcurrentSessionFilter từ chối.
-- Nhận biết yêu cầu dọn dẹp SessionRegistry và giới hạn của kiểm soát phiên với API stateless.
+- Configure a limit on active sessions for a principal.
+- Distinguish the **expire old session** policy from the **reject new login** policy.
+- Use SessionRegistry to check which sessions are active or marked expired.
+- Use MockMvc to test two logins by the same user.
+- Verify that a subsequent request from the old session is rejected by ConcurrentSessionFilter.
+- Understand SessionRegistry cleanup requirements and the limits of session concurrency control for stateless APIs.
 
-## 2. Các thành phần quản lý phiên đồng thời
+## 2. Concurrent Session Management Components
 
-Spring Security phối hợp một số thành phần để theo dõi phiên đăng nhập:
+Spring Security coordinates several components to track login sessions:
 
-| Thành phần | Vai trò |
+| Component | Role |
 | --- | --- |
-| **SessionManagementConfigurer** | Nhận cấu hình giới hạn phiên trong SecurityFilterChain |
-| **ConcurrentSessionControlAuthenticationStrategy** | Kiểm tra số phiên hiện có khi Authentication thành công; đánh dấu phiên cũ hết hiệu lực hoặc từ chối đăng nhập mới |
-| **SessionRegistry** | Theo dõi principal, session ID, thời điểm truy cập và trạng thái hết hiệu lực |
-| **RegisterSessionAuthenticationStrategy** | Đăng ký session mới sau khi xác thực thành công |
-| **ConcurrentSessionFilter** | Kiểm tra phiên hiện tại có bị đánh dấu hết hiệu lực không ở request tiếp theo |
-| **HttpSessionEventPublisher** | Phát sự kiện khi HTTP session được tạo hoặc hủy để SessionRegistry có thể dọn dữ liệu tương ứng |
+| **SessionManagementConfigurer** | Accepts session limit configuration in SecurityFilterChain |
+| **ConcurrentSessionControlAuthenticationStrategy** | Checks current session count when Authentication succeeds; marks old sessions expired or rejects the new login |
+| **SessionRegistry** | Tracks principal, session ID, last request time, and expiration status |
+| **RegisterSessionAuthenticationStrategy** | Registers the new session after successful authentication |
+| **ConcurrentSessionFilter** | Checks whether the current session has been marked expired on subsequent requests |
+| **HttpSessionEventPublisher** | Publishes events when HTTP sessions are created or destroyed so SessionRegistry can clean up corresponding entries |
 
-Luồng khi giới hạn một phiên và chọn hết hiệu lực phiên cũ:
+Flow when limiting to one session and choosing to expire the old session:
 
 ~~~mermaid
 sequenceDiagram
@@ -37,55 +37,55 @@ sequenceDiagram
     participant B as Browser B
     participant S as Spring Security
     participant R as SessionRegistry
-    A->>S: Login alice
-    S->>R: Đăng ký session S1
-    S-->>A: Login thành công
-    B->>S: Login alice lần hai
-    S->>R: Tìm các session của alice
-    S->>R: Đánh dấu S1 expired
-    S->>R: Đăng ký session S2
-    S-->>B: Login thành công
-    A->>S: GET /profile với S1
-    S->>R: Kiểm tra SessionInformation S1
-    S-->>A: Logout phiên cũ và redirect expired URL
-    B->>S: GET /profile với S2
-    S->>R: S2 vẫn hợp lệ
+    A->>S: Log in alice
+    S->>R: Register session S1
+    S-->>A: Login succeeds
+    B->>S: Log in alice a second time
+    S->>R: Find alice's sessions
+    S->>R: Mark S1 expired
+    S->>R: Register session S2
+    S-->>B: Login succeeds
+    A->>S: GET /profile with S1
+    S->>R: Check SessionInformation S1
+    S-->>A: Log out old session and redirect to expired URL
+    B->>S: GET /profile with S2
+    S->>R: S2 is still valid
     S-->>B: 200 OK
 ~~~
 
-**Đánh dấu hết hiệu lực và invalidate session là hai thời điểm khác nhau.** Khi phiên mới được đăng nhập, SessionRegistry có thể đánh dấu phiên cũ là expired. Phiên cũ thường bị ConcurrentSessionFilter xử lý ở request tiếp theo: filter gọi logout handlers, vô hiệu hóa session và chuyển hướng theo expired URL.
+**Marking a session expired and invalidating the session happen at two different times.** When the new session logs in, SessionRegistry may mark the old session as expired. The old session is typically handled by ConcurrentSessionFilter on its next request: the filter invokes logout handlers, invalidates the session, and redirects to the expired URL.
 
-## 3. Hai chính sách khi vượt giới hạn phiên
+## 3. Two Policies When Exceeding the Session Limit
 
-Với cấu hình tối đa một phiên, Spring Security có hai hành vi chính:
+With a maximum of one session configured, Spring Security has two main behaviors:
 
-### 3.1. Hết hiệu lực phiên cũ để chấp nhận phiên mới
+### 3.1. Expire the Old Session to Accept the New Session
 
-Đây là hành vi mặc định khi không bật **maxSessionsPreventsLogin(true)**. Khi alice đăng nhập lần hai:
+This is the default behavior when **maxSessionsPreventsLogin(true)** is not enabled. When alice logs in a second time:
 
-- Phiên cũ được đánh dấu hết hiệu lực trong SessionRegistry.
-- Phiên mới được đăng ký và có thể truy cập tài nguyên.
-- Khi phiên cũ gửi request tiếp theo, ConcurrentSessionFilter phát hiện trạng thái expired và kết thúc phiên đó.
-- Request của phiên cũ được chuyển đến URL hết hiệu lực đã cấu hình.
+- The old session is marked expired in SessionRegistry.
+- The new session is registered and can access resources.
+- When the old session sends its next request, ConcurrentSessionFilter detects the expired status and terminates that session.
+- The old session's request is directed to the configured expired URL.
 
-Cách này phù hợp khi muốn lần đăng nhập mới nhất có hiệu lực và phiên trước bị đẩy ra.
+This approach fits when you want the newest login to take effect and the earlier session to be kicked out.
 
-### 3.2. Từ chối lần đăng nhập mới
+### 3.2. Reject the New Login Attempt
 
-Khi bật **maxSessionsPreventsLogin(true)**, nếu người dùng đã đạt giới hạn phiên, lần xác thực mới bị từ chối bằng SessionAuthenticationException. Phiên cũ vẫn được giữ.
+When **maxSessionsPreventsLogin(true)** is enabled, if the user has already reached the session limit, the new authentication attempt is rejected with SessionAuthenticationException. The old session is kept.
 
-Cách này phù hợp khi muốn phiên đang hoạt động được ưu tiên và không cho đăng nhập ở thiết bị khác cho đến khi phiên hiện tại kết thúc.
+This approach fits when you want the active session to take precedence and prevent logging in on another device until the current session ends.
 
-| Tùy chọn | Phiên cũ | Phiên mới | Kết quả lần đăng nhập thứ hai |
+| Option | Old Session | New Session | Second Login Result |
 | --- | --- | --- | --- |
-| Mặc định, không bật maxSessionsPreventsLogin | Được đánh dấu expired | Được chấp nhận | Thành công; phiên cũ bị chặn ở request tiếp theo |
-| **maxSessionsPreventsLogin(true)** | Vẫn hoạt động | Không được đăng ký thành phiên hợp lệ | Xác thực mới bị từ chối |
+| Default, maxSessionsPreventsLogin disabled | Marked expired | Accepted | Succeeds; old session blocked on its next request |
+| **maxSessionsPreventsLogin(true)** | Remains active | Not registered as a valid session | New authentication is rejected |
 
-Giới hạn phiên được tính theo **principal** trong Authentication. Principal tùy chỉnh nên có equals() và hashCode() ổn định theo định danh người dùng; nếu mỗi lần xác thực tạo principal không có quy tắc so sánh nhất quán, SessionRegistry có thể coi cùng một tài khoản là nhiều principal khác nhau.
+Session limits are tracked per **principal** in Authentication. Custom principals should have stable `equals()` and `hashCode()` based on the user's identifier; if each authentication creates a principal without consistent equality rules, SessionRegistry may treat the same account as multiple distinct principals.
 
-## 4. Cấu hình ứng dụng Servlet
+## 4. Servlet Application Configuration
 
-Ví dụ dùng **Spring Boot 3.x**, **Spring Security 6.x**, Spring MVC và form login. Tài khoản alice chỉ được duy trì tối đa một phiên đăng nhập. Khi có đăng nhập mới, phiên cũ bị đánh dấu hết hiệu lực.
+The example uses **Spring Boot 3.x**, **Spring Security 6.x**, Spring MVC, and form login. Account alice may maintain at most one active login session. When a new login occurs, the old session is marked expired.
 
 ~~~java
 import org.springframework.context.annotation.Bean;
@@ -153,7 +153,7 @@ class SecurityConfig {
 }
 ~~~
 
-Controller dùng để kiểm tra principal:
+Controller used to inspect the principal:
 
 ~~~java
 import org.springframework.security.core.Authentication;
@@ -170,19 +170,19 @@ class ProfileController {
 }
 ~~~
 
-Các điểm cần chú ý:
+Key points to note:
 
-- **maximumSessions(1)** đặt giới hạn một phiên hoạt động cho mỗi principal.
-- **maxSessionsPreventsLogin(false)** cho phép phiên mới được đăng nhập và đánh dấu phiên cũ hết hiệu lực.
-- **expiredUrl("/login?expired")** xác định nơi chuyển hướng khi ConcurrentSessionFilter phát hiện phiên đã hết hiệu lực.
-- **sessionRegistry(sessionRegistry)** dùng registry được quản lý bởi ứng dụng và có thể inject vào test.
-- **HttpSessionEventPublisher** phát sự kiện vòng đời session để SessionRegistry loại bỏ thông tin session khi session bị hủy.
+- **maximumSessions(1)** sets a limit of one active session per principal.
+- **maxSessionsPreventsLogin(false)** allows the new session to log in and marks the old session expired.
+- **expiredUrl("/login?expired")** specifies where ConcurrentSessionFilter redirects when it detects an expired session.
+- **sessionRegistry(sessionRegistry)** uses an application-managed registry that can also be injected into tests.
+- **HttpSessionEventPublisher** publishes session lifecycle events so SessionRegistry removes session entries when sessions are destroyed.
 
-Trong ứng dụng thực tế, nếu dùng principal tùy chỉnh, hãy bảo đảm equals() và hashCode() dựa trên định danh ổn định. SessionRegistryImpl lưu principal làm khóa để tìm các session của cùng một người dùng.
+In real applications, if using a custom principal, make sure `equals()` and `hashCode()` rely on a stable identifier. `SessionRegistryImpl` stores the principal as a key to look up sessions belonging to the same user.
 
-## 5. Kiểm thử hai lần đăng nhập bằng MockMvc
+## 5. Testing Two Logins with MockMvc
 
-Test quan trọng là đăng nhập alice hai lần bằng hai request độc lập, giữ lại hai MockHttpSession và kiểm tra trạng thái của từng phiên.
+The key test logs in as alice twice via two independent requests, retains both MockHttpSession instances, and checks the status of each session.
 
 ~~~java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -249,14 +249,14 @@ class ConcurrentSessionTest {
         assertThat(secondInfo).isNotNull();
         assertThat(secondInfo.isExpired()).isFalse();
 
-        // Phiên cũ bị ConcurrentSessionFilter xử lý ở request kế tiếp.
+        // The old session is handled by ConcurrentSessionFilter on the next request.
         mockMvc.perform(get("/profile").session(firstSession))
                 .andExpect(status().is3xxRedirection())
                 .andExpect(redirectedUrl("/login?expired"));
 
         assertThat(firstSession.isInvalid()).isTrue();
 
-        // Phiên mới vẫn được phép truy cập.
+        // The new session is still allowed to access resources.
         mockMvc.perform(get("/profile").session(secondSession))
                 .andExpect(status().isOk())
                 .andExpect(content().string("alice"));
@@ -264,24 +264,24 @@ class ConcurrentSessionTest {
 }
 ~~~
 
-### 5.1. Vì sao phải giữ cả hai session?
+### 5.1. Why Retain Both Sessions?
 
-MockMvc không tự lưu cookie giữa các lần gọi perform(). Mỗi lần login trong helper tạo một request độc lập và trả về MockHttpSession riêng. Nếu test không giữ hai session, ta không thể chứng minh rằng phiên cũ và phiên mới có trạng thái khác nhau.
+MockMvc does not automatically save cookies between `perform()` calls. Each login in the helper creates an independent request and returns its own MockHttpSession. If the test does not keep both sessions, it cannot prove that the old session and new session have different states.
 
-### 5.2. Vì sao kiểm tra SessionInformation trước request của phiên cũ?
+### 5.2. Why Check SessionInformation Before the Old Session's Request?
 
-Ngay sau lần đăng nhập thứ hai, phiên cũ có thể mới chỉ được **đánh dấu expired** trong SessionRegistry. ConcurrentSessionFilter thường thực hiện logout và invalidate khi phiên cũ gửi request tiếp theo. Vì vậy, kiểm tra SessionInformation trước rồi mới gửi request cũ giúp phân biệt hai bước:
+Right after the second login, the old session may have only been **marked expired** in SessionRegistry. ConcurrentSessionFilter typically performs logout and invalidation when the old session sends its next request. Checking SessionInformation first and then sending the old session's request distinguishes the two steps:
 
-1. Chính sách concurrency phát hiện vượt giới hạn và đánh dấu phiên cũ.
-2. Filter từ chối request tiếp theo, kết thúc session cũ và chuyển hướng đến expired URL.
+1. The concurrency strategy detects the limit exceeded and marks the old session.
+2. The filter rejects the next request, ends the old session, and redirects to the expired URL.
 
-### 5.3. Request của phiên mới phải vẫn thành công
+### 5.3. The New Session's Request Must Still Succeed
 
-Sau khi phiên cũ bị từ chối, session mới cần tiếp tục truy cập tài nguyên. Assertion 200 và body alice xác nhận rằng việc hết hiệu lực phiên cũ không làm mất trạng thái đăng nhập của phiên mới.
+After the old session is rejected, the new session must continue accessing resources. The 200 status and body `alice` confirm that expiring the old session did not drop the new session's login state.
 
-## 6. Từ chối đăng nhập mới bằng maxSessionsPreventsLogin
+## 6. Rejecting New Logins with maxSessionsPreventsLogin
 
-Nếu sản phẩm yêu cầu chỉ một thiết bị được đăng nhập và không cho phép lần đăng nhập mới đẩy phiên cũ ra, đổi cấu hình thành:
+If the product requires only one device to be logged in and does not allow a new login to kick out the old session, change the configuration to:
 
 ~~~java
 .sessionManagement(session -> session
@@ -292,9 +292,9 @@ Nếu sản phẩm yêu cầu chỉ một thiết bị được đăng nhập v�
 )
 ~~~
 
-Khi alice đã có một phiên hoạt động, lần đăng nhập thứ hai bị từ chối bởi chiến lược kiểm soát phiên. Form login mặc định thường chuyển hướng về **/login?error** do SessionAuthenticationException được xử lý như một lỗi đăng nhập.
+When alice already has an active session, a second login is rejected by the session control strategy. Default form login typically redirects to **/login?error** because SessionAuthenticationException is handled as a login failure.
 
-Test minh họa cho context có cấu hình **maxSessionsPreventsLogin(true)**:
+Illustrative test for a context configured with **maxSessionsPreventsLogin(true)**:
 
 ~~~java
 @Test
@@ -313,7 +313,7 @@ void secondLoginIsRejectedAndFirstSessionRemainsActive()
             .andExpect(status().is3xxRedirection())
             .andExpect(redirectedUrl("/login?error"));
 
-    // Phiên đầu tiên không bị đánh dấu hết hiệu lực.
+    // The first session is not marked expired.
     SessionInformation firstInfo =
             sessionRegistry.getSessionInformation(firstSession.getId());
     assertThat(firstInfo).isNotNull();
@@ -325,44 +325,44 @@ void secondLoginIsRejectedAndFirstSessionRemainsActive()
 }
 ~~~
 
-Test này cần chạy với SecurityFilterChain có **maxSessionsPreventsLogin(true)**, không phải cấu hình hết hiệu lực phiên cũ ở mục 4. Nếu ứng dụng có AuthenticationFailureHandler tùy chỉnh, hãy điều chỉnh assertion redirect theo response thực tế.
+This test must run with a SecurityFilterChain configured with **maxSessionsPreventsLogin(true)**, not the expire-old-session configuration from section 4. If the application has a custom AuthenticationFailureHandler, adjust the redirect assertion to match the actual response.
 
-## 7. Dọn dẹp SessionRegistry và giới hạn của test
+## 7. Cleaning Up SessionRegistry and Test Limits
 
-SessionRegistry cần nhận được sự kiện khi session bị hủy để loại bỏ bản ghi tương ứng. Với Servlet container, đăng ký **HttpSessionEventPublisher** như bean trong cấu hình giúp phát SessionDestroyedEvent khi session kết thúc.
+SessionRegistry needs to receive events when sessions are destroyed in order to remove the corresponding entries. With a Servlet container, registering **HttpSessionEventPublisher** as a bean in configuration publishes SessionDestroyedEvent when a session ends.
 
-Nếu thiếu publisher hoặc session store không phát sự kiện vòng đời tương ứng, SessionRegistry có thể giữ thông tin session đã không còn tồn tại. Điều này có thể làm bộ đếm phiên hoạt động sai, nhất là khi giới hạn số phiên chặt.
+Without the publisher or if the session store does not emit the corresponding lifecycle events, SessionRegistry can retain records of sessions that no longer exist. This can skew active session counts, especially under strict session limits.
 
-Một số lưu ý khi kiểm thử:
+Key testing considerations:
 
-- **Session timeout:** container sẽ hủy session khi hết thời hạn; cần có sự kiện để registry dọn thông tin.
-- **Logout:** logout handler invalidate session; registry cần được cập nhật qua sự kiện session destroyed.
-- **MockMvc:** phù hợp để kiểm tra SessionRegistry, trạng thái expired và ConcurrentSessionFilter, nhưng không mô phỏng đầy đủ mọi chi tiết timeout của container.
-- **Nhiều instance:** nếu ứng dụng chạy nhiều node, SessionRegistry trong bộ nhớ của từng node không tự chia sẻ trạng thái. Cần thiết kế registry hoặc cơ chế quản lý session dùng chung phù hợp.
-- **Principal tùy chỉnh:** equals() và hashCode() phải ổn định để cùng người dùng được nhận diện là một principal.
-- **JWT stateless:** SessionRegistry không giới hạn số bearer token đang có hiệu lực. Muốn giới hạn phiên/token stateless cần cơ chế riêng như token registry, refresh-token rotation hoặc revocation.
+- **Session timeout:** the container destroys sessions upon timeout; events are needed for the registry to clean up entries.
+- **Logout:** logout handlers invalidate the session; the registry must be updated via session-destroyed events.
+- **MockMvc:** well suited for testing SessionRegistry, expired status, and ConcurrentSessionFilter, though it does not fully simulate container timeout mechanics.
+- **Multiple instances:** if the application runs across multiple nodes, an in-memory SessionRegistry on each node does not automatically share state. Design a shared registry or distributed session management mechanism accordingly.
+- **Custom principal:** `equals()` and `hashCode()` must be stable so the same user is recognized as one principal.
+- **Stateless JWT:** SessionRegistry does not limit the number of active bearer tokens. Limiting stateless sessions/tokens requires dedicated mechanisms such as a token registry, refresh-token rotation, or revocation.
 
-## 8. Các lỗi thường gặp
+## 8. Common Mistakes
 
-| Hiện tượng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | How to Fix |
 | --- | --- | --- |
-| Đăng nhập hai lần nhưng phiên cũ vẫn truy cập được | Chưa cấu hình maximumSessions, filter chain không chạy hoặc test không dùng đúng session | Kiểm tra cấu hình concurrency và truyền session vào request |
-| SessionRegistry không tìm thấy session | Chưa đăng ký session strategy, registry khác instance hoặc lấy ID trước khi session fixation đổi ID | Inject cùng SessionRegistry và lấy session ID sau login |
-| Phiên cũ chỉ bị đánh dấu expired, chưa invalid ngay | ConcurrentSessionFilter xử lý ở request kế tiếp | Gửi request tiếp theo bằng session cũ rồi kiểm tra expired URL |
-| Người dùng bị từ chối ngay ở lần login thứ hai | Đã bật maxSessionsPreventsLogin(true) | Kiểm tra chính sách mong muốn và assertion login failure |
-| Registry còn bản ghi session đã hủy | Thiếu HttpSessionEventPublisher hoặc session store không phát sự kiện | Đăng ký publisher và kiểm tra vòng đời session |
-| Hai principal cùng username nhưng không được tính chung | Principal tùy chỉnh thiếu equals/hashCode ổn định | Dùng định danh người dùng ổn định làm cơ sở so sánh |
-| Nhiều node cho phép vượt giới hạn | SessionRegistry chỉ lưu trong bộ nhớ từng node | Dùng giải pháp quản lý session đồng bộ giữa các node |
-| JWT vẫn dùng được dù đã logout session | JWT stateless không thuộc SessionRegistry | Dùng cơ chế quản lý và thu hồi token riêng |
+| Logged in twice yet the old session still accesses resources | `maximumSessions` not configured, filter chain inactive, or test uses wrong session | Check concurrency config and pass the session into the request |
+| SessionRegistry cannot find the session | Session strategy not registered, different registry instance, or ID captured before session fixation rotation | Inject the same SessionRegistry and retrieve session ID after login |
+| Old session is only marked expired, not immediately invalid | ConcurrentSessionFilter processes it on the next request | Send a subsequent request with the old session and check the expired URL |
+| User is rejected immediately on the second login | `maxSessionsPreventsLogin(true)` is enabled | Check the intended policy and login failure assertions |
+| Registry retains destroyed session records | Missing HttpSessionEventPublisher or session store does not emit events | Register the publisher and inspect session lifecycle |
+| Two principals with the same username are not grouped together | Custom principal lacks stable `equals`/`hashCode` | Base equality on a stable user identifier |
+| Multiple nodes allow exceeding the limit | SessionRegistry only stores state in per-node memory | Use a synchronized session management solution across nodes |
+| JWT still works despite session logout | Stateless JWTs are not tracked by SessionRegistry | Use dedicated token management and revocation mechanisms |
 
-## 9. Bài tập thực hành
+## 9. Practice Exercises
 
-1. Chạy test hai lần đăng nhập với cấu hình mặc định. Kiểm tra phiên đầu tiên bị đánh dấu expired và phiên thứ hai vẫn truy cập được.
-2. Thêm assertion đọc SessionInformation trước và sau request cũ để quan sát thời điểm session bị invalidate.
-3. Đổi maxSessionsPreventsLogin thành true. Xác minh lần đăng nhập thứ hai bị từ chối và phiên đầu tiên tiếp tục hoạt động.
-4. Tạm bỏ HttpSessionEventPublisher trong môi trường test riêng, quan sát cách registry giữ thông tin session sau khi session bị hủy.
-5. Tạo principal tùy chỉnh không có equals/hashCode ổn định, quan sát kết quả đếm phiên rồi sửa theo user ID.
-6. Mở rộng ứng dụng có nhiều node và đánh giá cách chia sẻ session registry.
-7. Với API JWT stateless, thiết kế test giới hạn refresh token hoặc token đang hoạt động thay vì dùng SessionRegistry.
+1. Run the two-login test with the default configuration. Verify that the first session is marked expired and the second session can still access resources.
+2. Add assertions reading SessionInformation before and after the old session's request to observe exactly when the session is invalidated.
+3. Change `maxSessionsPreventsLogin` to `true`. Verify that the second login is rejected and the first session stays active.
+4. Temporarily remove HttpSessionEventPublisher in a separate test environment and observe how the registry retains session records after a session is destroyed.
+5. Create a custom principal without stable `equals`/`hashCode`, observe the session count behavior, and then fix it using user ID.
+6. Scale the scenario to a multi-node application and evaluate how to share the session registry.
+7. For a stateless JWT API, design a test limiting refresh tokens or active tokens instead of using SessionRegistry.
 
-Khi kiểm thử giới hạn phiên, hãy chứng minh rõ **cùng một principal có bao nhiêu session hoạt động, chính sách chọn phiên nào bị hết hiệu lực hoặc từ chối, và request tiếp theo của phiên bị ảnh hưởng được xử lý ra sao**. Chỉ kiểm tra response đăng nhập thành công chưa đủ để xác nhận concurrency control đang hoạt động.
+When testing session limits, clearly prove **how many active sessions one principal has, which policy marks a session expired or rejects logins, and how the affected session's next request is handled**. Checking only that a login response succeeds is not enough to confirm concurrency control is working.

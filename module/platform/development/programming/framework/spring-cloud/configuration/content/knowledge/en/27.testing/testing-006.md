@@ -1,18 +1,18 @@
-# Kiểm thử refresh, rebind và vòng đời bean RefreshScope
+# Testing Refresh, Rebinding, and RefreshScope Bean Lifecycle
 
-Spring Cloud Config cho phép ứng dụng nhận cấu hình mới khi repository thay đổi. Tuy nhiên, một lần refresh có nhiều bước: client lấy lại property source, cập nhật `Environment`, rebind một số bean cấu hình và làm mới target của bean thuộc `@RefreshScope`. Mỗi bước có vòng đời riêng, vì vậy chỉ kiểm tra endpoint trả HTTP thành công là chưa đủ để chứng minh ứng dụng đã dùng giá trị mới.
+Spring Cloud Config allows applications to receive updated configuration when a repository changes. However, a single refresh involves multiple steps: the client re-fetches property sources, updates the `Environment`, rebinds certain configuration beans, and refreshes the targets of `@RefreshScope` beans. Each step has its own lifecycle, so merely checking that the endpoint returns HTTP success is not enough to prove the application uses the new values.
 
-Kiểm thử refresh cần xác nhận ba điều: **giá trị trong Environment đã đổi**, **bean được hỗ trợ đã nhận giá trị mới**, và **bean refresh-scoped được tạo lại đúng lúc**. Đồng thời, test phải xác nhận các thành phần không hỗ trợ refresh — chẳng hạn embedded server, điều kiện `@ConditionalOnProperty` hoặc tài nguyên khởi tạo một lần — vẫn cần restart theo thiết kế.
+Refresh testing must confirm three things: **values in the Environment changed**, **supported beans received the new values**, and **refresh-scoped beans are recreated at the right time**. At the same time, tests must verify that components that do not support refresh — such as the embedded server, `@ConditionalOnProperty` conditions, or one-time initialized resources — still require a restart by design.
 
-## 1. Phân biệt các bước trong một lần refresh
+## 1. Distinguishing the Steps in a Refresh
 
-Một refresh từ Spring Cloud Config thường có chuỗi xử lý:
+A refresh from Spring Cloud Config typically follows this sequence:
 
-1. Client yêu cầu lại cấu hình từ Config Server hoặc nguồn remote tương ứng.
-2. Các remote `PropertySource` được cập nhật trong Spring `Environment`.
-3. Spring Cloud phát `EnvironmentChangeEvent` chứa các key được nhận diện là thay đổi.
-4. Các bean `@ConfigurationProperties` được hỗ trợ có thể được rebind.
-5. Các target đang cache trong `@RefreshScope` bị invalidate; target mới được tạo khi proxy được gọi lần tiếp theo.
+1. The client re-requests configuration from Config Server or the corresponding remote source.
+2. Remote `PropertySource` entries are updated in the Spring `Environment`.
+3. Spring Cloud publishes an `EnvironmentChangeEvent` containing the keys detected as changed.
+4. Supported `@ConfigurationProperties` beans can be rebound.
+5. Cached targets inside `@RefreshScope` are invalidated; a new target is created the next time the proxy is invoked.
 
 ```mermaid
 flowchart TD
@@ -27,26 +27,26 @@ flowchart TD
     H --> I
 ```
 
-Các bước có thể được kích hoạt qua `/actuator/refresh`, `ContextRefresher` hoặc Spring Cloud Bus. Test từng bước riêng giúp xác định lỗi nằm ở fetch remote config, cập nhật Environment, rebind hay vòng đời target.
+These steps can be triggered via `/actuator/refresh`, `ContextRefresher`, or Spring Cloud Bus. Testing each step separately helps isolate whether a bug lies in remote config fetching, Environment updating, rebinding, or target lifecycle.
 
-## 2. Phân biệt Environment update, rebind và RefreshScope
+## 2. Distinguishing Environment Update, Rebind, and RefreshScope
 
-| Cơ chế | Đối tượng được tác động | Điều cần kiểm tra |
+| Mechanism | Affected Target | What to Verify |
 |---|---|---|
-| Environment update | `PropertySource` và giá trị tra cứu qua `Environment` | `Environment.getProperty()` trả giá trị mới và source đúng. |
-| Configuration properties rebind | Bean được quản lý bằng `@ConfigurationProperties` và cơ chế rebind của Spring Cloud | Getter của bean trả giá trị mới sau event. |
-| `@RefreshScope` | Target của bean nằm trong refresh scope | Target cũ bị hủy/invalidate; lần gọi tiếp theo nhận target mới. |
-| Restart application context | Toàn bộ bean graph và tài nguyên startup | Dùng cho thay đổi mà refresh không thể áp dụng. |
+| Environment update | `PropertySource` and values looked up via `Environment` | `Environment.getProperty()` returns the new value from the expected source. |
+| Configuration properties rebind | Beans managed by `@ConfigurationProperties` and Spring Cloud's rebind mechanism | The bean's getters return new values after the event. |
+| `@RefreshScope` | Target of a bean inside the refresh scope | The old target is destroyed/invalidated; the next call receives a new target. |
+| Restart application context | The entire bean graph and startup resources | Used for changes that refresh cannot apply. |
 
-Một giá trị trong `Environment` có thể đã đổi trong khi singleton thông thường vẫn giữ giá trị cũ vì nó đã được inject vào field hoặc constructor lúc khởi tạo. Tương tự, một bean được rebind không tự cập nhật bản sao mà bean khác đã lưu trong field riêng.
+A value in `Environment` may have changed while an ordinary singleton still holds the old value because it was injected into a field or constructor at startup. Similarly, a rebound bean does not automatically update copies that another bean stored in its own field.
 
-`@RefreshScope` không phải cơ chế rebind mọi bean. Nó tạo proxy quản lý target theo scope; khi refresh, target bị loại khỏi cache và được tạo lại khi có lời gọi tiếp theo qua proxy.
+`@RefreshScope` is not a mechanism that rebinds every bean. It creates a proxy managing the target by scope; upon refresh, the target is evicted from the cache and recreated on the next call through the proxy.
 
-## 3. Chuẩn bị dependency và test context
+## 3. Preparing Dependencies and Test Context
 
-Các test cần Spring Boot Test và Spring Cloud Context. Ứng dụng dùng Spring Cloud Config thường đã có các thành phần context qua dependency Config Client; nếu tạo test context độc lập, khai báo dependency tương ứng trong test scope.
+Tests require Spring Boot Test and Spring Cloud Context. Applications using Spring Cloud Config typically already have the context components via the Config Client dependency; when creating an isolated test context, declare the corresponding dependencies in test scope.
 
-Ví dụ Gradle:
+Gradle example:
 
 ```gradle
 dependencies {
@@ -57,13 +57,13 @@ dependencies {
 }
 ```
 
-Quản lý version qua Spring Cloud release train tương thích với Spring Boot. Không thêm version riêng lẻ cho từng module Spring Cloud nếu dự án đang dùng BOM.
+Manage versions through a Spring Cloud release train compatible with Spring Boot. Do not add individual versions for each Spring Cloud module if the project uses a BOM.
 
-Trong test, cần đăng ký các bean refreshable và cấu hình properties giống cách ứng dụng production vận hành. Với test tập trung vào vòng đời scope, có thể bật `@EnableRefreshScope` rõ ràng. Với integration test đầy đủ, để auto-configuration của Config Client tạo các thành phần tương ứng với cấu hình ứng dụng.
+In tests, register refreshable beans and configure properties the same way the production application operates. For tests focused on scope lifecycle, `@EnableRefreshScope` can be enabled explicitly. For full integration tests, let Config Client auto-configuration create the components matching the application configuration.
 
-## 4. Tạo bean mẫu để kiểm tra RefreshScope
+## 4. Creating Sample Beans to Test RefreshScope
 
-Ví dụ một service giữ thông điệp được inject từ cấu hình:
+Example of a service holding a message injected from configuration:
 
 ```java
 @Component
@@ -83,9 +83,9 @@ public class BannerService {
 }
 ```
 
-Constructor chỉ chạy khi target được tạo. Khi refresh scope invalidate target hiện tại, lần gọi `message()` tiếp theo qua proxy sẽ tạo target mới và inject giá trị đang có trong Environment.
+The constructor only runs when the target is created. When refresh scope invalidates the current target, the next `message()` call through the proxy creates a new target and injects the current value from the Environment.
 
-Có thể thêm một mã nhận diện target để test chứng minh target được tạo lại:
+You can add a target identifier so tests can prove the target was recreated:
 
 ```java
 @Component
@@ -110,11 +110,11 @@ public class RefreshableWorker {
 }
 ```
 
-`instanceId` khác nhau sau refresh là bằng chứng target mới đã được tạo. Trong production, không cần thêm mã nhận diện này nếu không phục vụ quan sát; đây là kỹ thuật kiểm thử vòng đời.
+A different `instanceId` after refresh proves a new target was created. In production, you do not need to add this identifier unless it serves observability; this is a lifecycle testing technique.
 
-## 5. Kiểm thử target được tạo lại sau refresh
+## 5. Testing That Targets Are Recreated After Refresh
 
-Test dưới đây cập nhật một `MapPropertySource` có thể thay đổi, sau đó yêu cầu `RefreshScope` làm mới target:
+The test below updates a mutable `MapPropertySource`, then asks `RefreshScope` to refresh targets:
 
 ```java
 @SpringBootTest(properties = "app.banner.message=Hello")
@@ -147,13 +147,13 @@ class RefreshScopeLifecycleTest {
 }
 ```
 
-Test làm hai việc có chủ đích: thêm nguồn có giá trị mới vào Environment và invalidate target của refresh scope. `refreshScope.refreshAll()` chỉ làm mới target trong scope; nó không tự fetch Config Server hoặc thay đổi property source. Trong test tích hợp, việc fetch và cập nhật Environment phải được kiểm tra bằng `ContextRefresher` hoặc refresh endpoint thực tế.
+The test intentionally does two things: adds a source with a new value to the Environment and invalidates refresh scope targets. `refreshScope.refreshAll()` only refreshes targets in scope; it does not fetch from Config Server or modify property sources by itself. In integration tests, fetching and updating the Environment must be tested using `ContextRefresher` or the actual refresh endpoint.
 
-Nếu muốn chứng minh target mới được tạo, hãy đọc `instanceId()` trước và sau `refreshAll()` rồi assert hai UUID khác nhau. Đồng thời assert giá trị `mode()` hoặc `message()` đã đổi để chứng minh target mới dùng cấu hình hiện tại.
+To prove a new target was created, read `instanceId()` before and after `refreshAll()` and assert the two UUIDs differ. Also assert that `mode()` or `message()` changed to prove the new target uses the current configuration.
 
-## 6. Kiểm thử rebind của ConfigurationProperties
+## 6. Testing ConfigurationProperties Rebinding
 
-Spring Cloud có cơ chế rebind các bean `@ConfigurationProperties` được quản lý khi nhận `EnvironmentChangeEvent`. Ví dụ bean mutable:
+Spring Cloud provides a mechanism to rebind managed `@ConfigurationProperties` beans upon receiving an `EnvironmentChangeEvent`. Example mutable bean:
 
 ```java
 @ConfigurationProperties(prefix = "app.limits")
@@ -171,7 +171,7 @@ public class LimitProperties {
 }
 ```
 
-Đăng ký bean bằng `@ConfigurationPropertiesScan` hoặc `@EnableConfigurationProperties`. Test có thể cập nhật Environment rồi phát event chứa key thay đổi:
+Register the bean using `@ConfigurationPropertiesScan` or `@EnableConfigurationProperties`. Tests can update the Environment and publish an event containing the changed keys:
 
 ```java
 @SpringBootTest
@@ -206,25 +206,25 @@ class ConfigurationPropertiesRebindTest {
 }
 ```
 
-Test này kiểm tra listener rebind trong Spring Cloud Context, không kiểm tra việc Config Server fetch dữ liệu. Bean phải được đăng ký trong ApplicationContext và thuộc loại mà cơ chế rebind hỗ trợ. Với constructor-bound/immutable properties hoặc bean có lifecycle đặc biệt, cần kiểm tra khả năng refresh của phiên bản đang dùng; có thể cần đặt bean trong `@RefreshScope` hoặc tạo lại context.
+This test verifies the rebind listener in Spring Cloud Context, not Config Server fetching. The bean must be registered in the `ApplicationContext` and be of a type supported by the rebind mechanism. For constructor-bound/immutable properties or beans with special lifecycles, check refresh support in the version in use; you may need to place the bean in `@RefreshScope` or recreate the context.
 
-## 7. So sánh bean rebind với bean RefreshScope
+## 7. Comparing Rebound Beans with RefreshScope Beans
 
-Hai cách có hành vi khác nhau:
+The two approaches behave differently:
 
-| Tiêu chí | `@ConfigurationProperties` rebind | `@RefreshScope` |
+| Criterion | `@ConfigurationProperties` rebind | `@RefreshScope` |
 |---|---|---|
-| Cách cập nhật | Binder ghi giá trị mới vào bean được quản lý. | Target hiện tại bị invalidate; target mới tạo khi proxy được gọi. |
-| Identity của bean | Thường giữ cùng instance bean. | Proxy được giữ; target bên trong được thay thế. |
-| Phù hợp | Nhóm thuộc tính mutable, được bind lại an toàn. | Bean cần tạo lại từ cấu hình mới, có lifecycle target rõ ràng. |
-| Test chính | Assert getter trả giá trị mới sau `EnvironmentChangeEvent`. | Assert target mới được tạo và hành vi dùng giá trị mới. |
-| Giới hạn | Không cập nhật bản sao giá trị đã được consumer khác giữ. | Không tự dựng lại toàn bộ ApplicationContext hoặc tài nguyên ngoài scope. |
+| Update mechanism | Binder writes new values into the managed bean. | Current target is invalidated; a new target is created when the proxy is called. |
+| Bean identity | Usually keeps the same bean instance. | Proxy is kept; the inner target is replaced. |
+| Best suited for | Groups of mutable properties that can be safely rebound. | Beans that must be reconstructed from new configuration with clear target lifecycle. |
+| Primary test | Assert getters return new values after `EnvironmentChangeEvent`. | Assert a new target is created and behavior uses new values. |
+| Limitations | Does not update copies of values already held by other consumers. | Does not automatically rebuild the entire `ApplicationContext` or out-of-scope resources. |
 
-Không cần gắn cả hai cơ chế lên mọi bean. Chọn dựa trên cách bean sử dụng cấu hình và khả năng thay đổi an toàn trong runtime.
+There is no need to apply both mechanisms to every bean. Choose based on how the bean consumes configuration and whether it can safely change at runtime.
 
-## 8. Kiểm tra singleton thông thường không tự refresh
+## 8. Verifying Ordinary Singletons Do Not Auto-Refresh
 
-Một singleton không thuộc refresh scope có thể giữ giá trị đã inject khi khởi tạo:
+A singleton outside refresh scope can retain values injected at startup:
 
 ```java
 @Component
@@ -243,41 +243,41 @@ public class StartupBanner {
 }
 ```
 
-Sau khi thêm property source mới, `Environment.getProperty("app.banner.message")` có thể trả `Welcome`, trong khi `StartupBanner.message()` vẫn trả `Hello`. Đây là hành vi dự kiến: constructor không chạy lại chỉ vì Environment đổi.
+After adding a new property source, `Environment.getProperty("app.banner.message")` may return `Welcome`, while `StartupBanner.message()` still returns `Hello`. This is expected behavior: constructors do not re-run merely because the Environment changes.
 
-Test nên ghi nhận giới hạn này để ngăn code dựa vào giả định mọi `@Value` đều tự cập nhật:
+Tests should document this boundary to prevent code from assuming all `@Value` injections update automatically:
 
 ```java
 assertEquals("Welcome", environment.getProperty("app.banner.message"));
 assertEquals("Hello", startupBanner.message());
 ```
 
-Nếu singleton cần dùng giá trị động, hãy cân nhắc đọc từ một bean cấu hình có thể rebind, dùng `@RefreshScope` cho bean phù hợp hoặc thiết kế API cập nhật trạng thái rõ ràng. Không tạo static cache hoặc copy giá trị vào field khác mà không có cơ chế đồng bộ.
+If a singleton needs dynamic values, consider reading from a rebindable configuration bean, applying `@RefreshScope` where appropriate, or designing an explicit state update API. Do not create static caches or copy values into other fields without a synchronization mechanism.
 
-## 9. Kiểm thử ContextRefresher và RefreshEndpoint
+## 9. Testing ContextRefresher and RefreshEndpoint
 
-Các test scope/rebind ở trên không chứng minh client lấy được cấu hình mới từ remote server. Để kiểm tra đường đi đầy đủ, cần test refresh orchestration:
+The scope/rebind tests above do not prove the client fetches new configuration from a remote server. To test the full path, test refresh orchestration:
 
-- Config Client truy cập Config Server fixture.
-- Repository fixture thay đổi từ giá trị cũ sang giá trị mới.
-- Client gọi `ContextRefresher.refresh()` hoặc endpoint refresh được expose.
-- Test kiểm tra danh sách key thay đổi, Environment và bean sau refresh.
+- Config Client accesses the Config Server fixture.
+- The repository fixture changes from the old value to the new value.
+- The client calls `ContextRefresher.refresh()` or the exposed refresh endpoint.
+- The test verifies the list of changed keys, the Environment, and the beans after refresh.
 
-Trong Spring Cloud Context, `RefreshEndpoint` cung cấp thao tác refresh cho Actuator khi các dependency và auto-configuration cần thiết có mặt. Có thể kiểm tra qua HTTP POST `/actuator/refresh` trong integration test hoặc gọi endpoint bean trực tiếp. Với test HTTP, chỉ expose `refresh` trong profile test và dùng MockMvc/WebTestClient theo stack của ứng dụng.
+In Spring Cloud Context, `RefreshEndpoint` provides the refresh operation for Actuator when required dependencies and auto-configurations are present. You can test via HTTP POST `/actuator/refresh` in an integration test or invoke the endpoint bean directly. For HTTP tests, expose `refresh` only in the test profile and use `MockMvc`/`WebTestClient` matching the application stack.
 
-Ví dụ request:
+Example request:
 
 ```bash
 curl -X POST http://localhost:8080/actuator/refresh
 ```
 
-Endpoint trả về các key được nhận diện là thay đổi trong lần refresh. Danh sách rỗng không nhất thiết là lỗi: có thể remote source không đổi hoặc refresh không phát hiện key khác biệt. Vì vậy, test cần assert cả response lẫn giá trị Environment/bean.
+The endpoint returns the keys detected as changed during the refresh. An empty list is not necessarily an error: the remote source may be unchanged or the refresh may not have detected any differing keys. Therefore, tests must assert both the response and Environment/bean values.
 
-Không mock `ContextRefresher` trong test end-to-end nếu mục tiêu là kiểm tra remote fetch. Mock phù hợp cho unit test controller/orchestration, nhưng integration test phải để cơ chế refresh thật chạy qua property source locator của phiên bản đang dùng.
+Do not mock `ContextRefresher` in an end-to-end test if the objective is verifying remote fetching. Mocking is suitable for controller/orchestration unit tests, while integration tests must let the real refresh mechanism run through the property source locator of the version in use.
 
-## 10. Integration test với Config Server fixture
+## 10. Integration Testing with a Config Server Fixture
 
-Một integration test hoàn chỉnh có thể dùng Config Server riêng trong test, WireMock cho Environment endpoint hoặc Testcontainers với image Config Server và repository fixture. Cấu trúc fixture nên cố định application/profile/label:
+A complete integration test can use an in-test Config Server, WireMock for the Environment endpoint, or Testcontainers with a Config Server image and repository fixture. The fixture structure should pin application/profile/label:
 
 ```text
 test-config-repo/
@@ -285,7 +285,7 @@ test-config-repo/
 └── orders-service-test.yml
 ```
 
-Ban đầu, fixture chứa:
+Initially, the fixture contains:
 
 ```yaml
 app:
@@ -293,7 +293,7 @@ app:
     message: Hello
 ```
 
-Sau khi test cập nhật backend fixture, giá trị trở thành:
+After the test updates the backend fixture, the value becomes:
 
 ```yaml
 app:
@@ -301,35 +301,35 @@ app:
     message: Welcome
 ```
 
-Các bước test:
+Test steps:
 
-1. Khởi động Config Server fixture và đợi health/readiness.
-2. Khởi động Config Client với application `orders-service`, profile `test` và label cố định.
-3. Assert remote property source và giá trị ban đầu là `Hello`.
-4. Thay đổi fixture/backend để Config Server trả `Welcome`.
-5. Gọi refresh endpoint hoặc `ContextRefresher.refresh()`.
-6. Assert Environment trả `Welcome`.
-7. Assert bean `@ConfigurationProperties` đã rebind.
-8. Assert bean `@RefreshScope` tạo target mới và trả `Welcome`.
-9. Assert singleton thường vẫn giữ giá trị cũ nếu thiết kế không refresh.
+1. Start the Config Server fixture and wait for health/readiness.
+2. Start Config Client with application `orders-service`, profile `test`, and a fixed label.
+3. Assert the remote property source and initial value `Hello`.
+4. Update the fixture/backend so Config Server returns `Welcome`.
+5. Call the refresh endpoint or `ContextRefresher.refresh()`.
+6. Assert the Environment returns `Welcome`.
+7. Assert the `@ConfigurationProperties` bean rebound.
+8. Assert the `@RefreshScope` bean creates a new target and returns `Welcome`.
+9. Assert ordinary singletons still retain old values if not designed to refresh.
 
-Nếu dùng Git backend thật, cần bảo đảm Config Server đã fetch commit mới trước bước refresh. Nếu dùng WireMock, stub phải mô phỏng đúng response schema và request path của phiên bản Config Client; đừng chỉ trả một JSON tùy ý mà không khớp Environment API.
+If using a real Git backend, ensure Config Server has fetched the new commit before the refresh step. If using WireMock, stubs must replicate the exact response schema and request path of the Config Client version; do not return an arbitrary JSON payload that does not match the Environment API.
 
-## 11. Kiểm thử Spring Cloud Bus refresh
+## 11. Testing Spring Cloud Bus Refresh
 
-Bus test kiểm tra việc một sự kiện được truyền đến đúng client và kích hoạt refresh ở client đó. Với RabbitMQ hoặc Kafka, có thể dùng Testcontainers để chạy broker thật trong integration test.
+Bus tests verify that an event is delivered to the right clients and triggers a refresh on those clients. With RabbitMQ or Kafka, Testcontainers can run a real broker in integration tests.
 
-Một kịch bản kiểm thử:
+One test scenario:
 
-1. Khởi động Config Server, broker và hai Config Client có cùng Bus destination.
-2. Client A và B nạp cùng cấu hình ban đầu.
-3. Thay đổi remote configuration.
-4. Gọi `/actuator/busrefresh` hoặc endpoint targeted refresh.
-5. Chờ cả client mục tiêu nhận event và fetch cấu hình mới.
-6. Assert Environment, rebind bean và RefreshScope target ở từng client.
-7. Với targeted destination, xác nhận client ngoài phạm vi không refresh.
+1. Start Config Server, the broker, and two Config Clients sharing a Bus destination.
+2. Client A and Client B load the same initial configuration.
+3. Update remote configuration.
+4. Call `/actuator/busrefresh` or a targeted refresh endpoint.
+5. Wait for target clients to receive the event and fetch the new configuration.
+6. Assert the Environment, rebound beans, and RefreshScope targets on each client.
+7. With a targeted destination, confirm out-of-scope clients did not refresh.
 
-Bus là cơ chế bất đồng bộ. Không dùng `Thread.sleep()` cố định làm điều kiện duy nhất vì thời gian broker/network thay đổi. Dùng Awaitility hoặc polling có timeout để chờ giá trị mong đợi:
+Bus is an asynchronous mechanism. Do not use a fixed `Thread.sleep()` as the sole condition because broker/network timing varies. Use Awaitility or polling with a timeout to wait for the expected value:
 
 ```java
 await().atMost(Duration.ofSeconds(15)).untilAsserted(() ->
@@ -337,59 +337,59 @@ await().atMost(Duration.ofSeconds(15)).untilAsserted(() ->
 );
 ```
 
-Trong test thực tế, cần chờ từng client theo application/Bus ID và xác nhận client không thuộc destination vẫn giữ trạng thái như thiết kế. Không chỉ assert HTTP response của endpoint phát event vì response thành công không chứng minh mọi consumer đã xử lý xong.
+In real tests, wait for each client by application/Bus ID and verify clients outside the destination keep their state as designed. Do not assert only the HTTP response of the event-publishing endpoint because a successful HTTP response does not prove all consumers finished processing.
 
-## 12. Kiểm thử giới hạn: thuộc tính cần restart
+## 12. Testing Limitations: Properties Requiring Restart
 
-Một test refresh tốt cũng phải chứng minh những gì refresh không làm. Ví dụ:
+A good refresh test must also prove what refresh does not do. Examples:
 
-| Thay đổi | Kỳ vọng kiểm thử |
+| Change | Test Expectation |
 |---|---|
-| Giá trị trong `Environment` | Có thể đổi sau remote fetch/refresh. |
-| Mutable `@ConfigurationProperties` được hỗ trợ | Getter có thể nhận giá trị mới sau rebind. |
-| Bean `@RefreshScope` | Target mới được tạo khi proxy được gọi. |
-| Singleton `@Value` thông thường | Giữ giá trị đã inject nếu không có cơ chế cập nhật riêng. |
-| `@ConditionalOnProperty` | Điều kiện tạo bean không tự được đánh giá lại khi refresh. |
-| `server.port` | Embedded server không tự bind lại cổng chỉ vì Environment đổi. |
-| DataSource/pool hoặc messaging client | Tài nguyên hiện tại có thể tiếp tục dùng endpoint/cấu hình cũ. |
+| Value in `Environment` | Can change after remote fetch/refresh. |
+| Supported mutable `@ConfigurationProperties` | Getters can receive new values after rebind. |
+| `@RefreshScope` bean | A new target is created when the proxy is invoked. |
+| Ordinary `@Value` singleton | Retains injected value unless a custom update mechanism exists. |
+| `@ConditionalOnProperty` | Bean creation conditions are not re-evaluated on refresh. |
+| `server.port` | Embedded server does not rebind its port merely because Environment changes. |
+| DataSource/pool or messaging client | Existing resources may continue using old endpoints/settings. |
 
-Đối với startup-only property, integration test nên khởi động context/instance mới với cấu hình mới và xác minh tài nguyên được tạo đúng. Không cố ép `RefreshScope.refreshAll()` để chứng minh server port hoặc bean graph đã thay đổi.
+For startup-only properties, integration tests should start a new context/instance with the updated configuration and verify resources are created properly. Do not try to force `RefreshScope.refreshAll()` to prove the server port or bean graph changed.
 
-## 13. Kiểm thử lỗi và điều kiện biên
+## 13. Testing Errors and Edge Cases
 
-Nên có test cho các trường hợp sau:
+Tests should cover the following cases:
 
-- Config Server không truy cập được: refresh báo lỗi hoặc giữ trạng thái cũ theo chính sách; không âm thầm coi là thành công.
-- Remote property source trả cùng giá trị: danh sách changed keys có thể rỗng và bean không cần tạo lại ngoài yêu cầu của refresh scope.
-- Property bị xóa: xác minh Environment và binding xử lý việc thiếu key/default đúng mong đợi.
-- Giá trị mới không hợp lệ: validation hoặc target creation phải báo lỗi có thể quan sát; không để secret/giá trị nhạy cảm xuất hiện trong exception log.
-- Refresh target tạo tài nguyên mới thất bại: xác minh hành vi khi target cũ đã bị invalidate và cách ứng dụng phục hồi.
-- Hai lần refresh liên tiếp: không tạo leak hoặc giữ nhiều resource cũ.
-- Refresh đồng thời với request đang chạy: kiểm tra bean và tài nguyên cũ được đóng an toàn theo lifecycle.
-- Nhiều client nhận Bus event: lỗi ở một client không được xem là bằng chứng mọi client đã refresh thành công.
+- Config Server unreachable: refresh reports an error or keeps the previous state per policy; never silently report success.
+- Remote property source returns the same values: changed keys list may be empty and beans need not be recreated unnecessarily outside refresh scope rules.
+- Property removed: verify Environment and binding handle missing keys/defaults as expected.
+- Invalid new value: validation or target creation must fail observably; do not leak secrets/sensitive values in exception logs.
+- Refresh target fails to create new resource: verify behavior once the old target was invalidated and how the application recovers.
+- Two consecutive refreshes: no leaks or dangling old resources retained.
+- Refresh concurrent with in-flight requests: verify old beans and resources close safely according to lifecycle.
+- Multiple clients receiving a Bus event: one client failing must not be treated as proof that all clients refreshed successfully.
 
-Với bean giữ resource như HTTP client, connection pool hoặc file watcher, test cần xác nhận resource cũ được đóng và resource mới hoạt động. Một target mới được tạo nhưng target cũ không giải phóng resource vẫn có thể gây leak.
+For beans holding resources such as HTTP clients, connection pools, or file watchers, tests should confirm old resources are closed and new resources work. Creating a new target while the old target fails to release resources can still cause leaks.
 
-## 14. Cô lập test và tránh kết quả không ổn định
+## 14. Test Isolation and Avoiding Flaky Results
 
-Refresh test thường thay đổi Environment trong lúc ApplicationContext đang chạy. Cần tránh để state rò rỉ giữa các test:
+Refresh tests often mutate the Environment while the `ApplicationContext` is running. Prevent state from leaking across tests:
 
-- Dùng property source có tên riêng cho test và xóa khỏi `MutablePropertySources` trong cleanup nếu context được tái sử dụng.
-- Không dùng chung mutable static map giữa các class test.
-- Làm mới scope hoặc đóng context sau test để không giữ target cũ.
-- Dùng `@DirtiesContext` khi test thực sự làm thay đổi context theo cách không thể khôi phục; tránh áp dụng cho mọi test vì tốn thời gian.
-- Đặt timeout rõ ràng cho Config Server, broker và polling bất đồng bộ.
-- Dùng fixture/label cố định thay vì branch thay đổi liên tục.
-- Không để environment variable hoặc system property trên máy developer tác động ngầm vào kết quả.
-- Không log toàn bộ Environment hoặc giá trị secret trong assertion failure.
+- Use a test-specific property source name and remove it from `MutablePropertySources` during cleanup if the context is reused.
+- Do not share mutable static maps across test classes.
+- Refresh the scope or close the context after tests so stale targets are not retained.
+- Use `@DirtiesContext` when a test genuinely alters the context in an unrecoverable way; avoid applying it to every test as it slows down the suite.
+- Set explicit timeouts for Config Server, brokers, and asynchronous polling.
+- Use fixed fixtures/labels instead of continuously changing branches.
+- Prevent developer machine environment variables or system properties from implicitly affecting results.
+- Do not log the full Environment or secret values in assertion failures.
 
-Nếu test dùng `@SpringBootTest(properties=...)`, nhớ rằng test property source có ưu tiên cao. Đừng dùng nó để khai báo lại key đang cần chứng minh được fetch từ Config Server, trừ khi test đang kiểm tra override có chủ đích.
+If a test uses `@SpringBootTest(properties=...)`, remember that the test property source has high precedence. Do not use it to redeclare a key you need to prove is fetched from Config Server, unless the test is intentionally checking overrides.
 
-## 15. Bảo vệ endpoint refresh trong test và production
+## 15. Protecting Refresh Endpoints in Tests and Production
 
-`/actuator/refresh` và `/actuator/busrefresh` có thể thay đổi hành vi runtime của ứng dụng hoặc nhiều client. Trong test, có thể expose endpoint ở profile test để kiểm tra HTTP contract. Trong production, chỉ expose endpoint cần thiết và yêu cầu authentication/authorization phù hợp.
+`/actuator/refresh` and `/actuator/busrefresh` can alter the runtime behavior of an application or multiple clients. In tests, expose endpoints in a test profile to verify the HTTP contract. In production, expose only necessary endpoints and require appropriate authentication/authorization.
 
-Ví dụ cấu hình expose tối thiểu trong profile kiểm thử:
+Example minimal exposure config in a test profile:
 
 ```yaml
 management:
@@ -399,41 +399,41 @@ management:
         include: health,refresh
 ```
 
-Không mở `refresh`, `busrefresh` hoặc các endpoint Actuator nhạy cảm ra Internet mà không có bảo vệ. Test bảo mật cần xác nhận caller không có quyền nhận `401` hoặc `403` theo chính sách và không thể kích hoạt refresh.
+Never expose `refresh`, `busrefresh`, or sensitive Actuator endpoints to the public Internet without protection. Security tests should confirm unprivileged callers receive `401` or `403` per policy and cannot trigger a refresh.
 
-## 16. Ma trận kiểm thử đề xuất
+## 16. Suggested Test Matrix
 
-| Thành phần | Test đầu vào | Assertion chính |
+| Component | Test Input | Key Assertion |
 |---|---|---|
-| Environment | Thay đổi property source | `getProperty()` trả giá trị mới và source đúng. |
-| `@ConfigurationProperties` | Phát `EnvironmentChangeEvent` | Getter nhận giá trị mới sau rebind. |
-| `@RefreshScope` | Cập nhật Environment rồi refresh scope | Target ID đổi và method trả giá trị mới. |
-| Singleton thông thường | Cập nhật Environment | Giá trị đã inject giữ nguyên nếu không có cơ chế riêng. |
-| ContextRefresher/RefreshEndpoint | Remote fixture đổi rồi gọi refresh | Changed keys, Environment và bean đúng. |
-| Spring Cloud Bus | Phát event qua broker | Client mục tiêu nhận refresh; client ngoài phạm vi không nhận targeted event. |
-| Startup-only property | Khởi động instance mới | Server/bean/resource được tạo theo cấu hình mới. |
-| Failure path | Remote server/broker lỗi hoặc value invalid | Lỗi quan sát được, trạng thái không bị báo thành công giả. |
+| Environment | Modify property source | `getProperty()` returns new value and expected source. |
+| `@ConfigurationProperties` | Publish `EnvironmentChangeEvent` | Getters receive new values after rebind. |
+| `@RefreshScope` | Update Environment then refresh scope | Target ID changes and methods return new values. |
+| Ordinary singleton | Update Environment | Injected values stay unchanged without a dedicated mechanism. |
+| ContextRefresher/RefreshEndpoint | Remote fixture changes then call refresh | Changed keys, Environment, and beans are correct. |
+| Spring Cloud Bus | Publish event through broker | Target clients refresh; out-of-scope clients ignore targeted events. |
+| Startup-only property | Boot new instance | Server/beans/resources are created with new configuration. |
+| Failure path | Remote server/broker fails or value is invalid | Error is observable; status does not falsely report success. |
 
-## 17. Các lỗi thường gặp khi kiểm thử refresh
+## 17. Common Pitfalls When Testing Refresh
 
-| Hiện tượng | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible Cause | Resolution |
 |---|---|---|
-| Environment đổi nhưng bean không đổi | Bean thường đã giữ giá trị inject; không thuộc rebind hoặc RefreshScope. | Kiểm tra cách bean tiêu thụ property; dùng rebind/scope hoặc restart phù hợp. |
-| `@RefreshScope` bean không được tạo lại | Bean không đi qua proxy, scope chưa được đăng ký hoặc test chỉ thay Environment. | Kiểm tra proxy/scope và gọi refresh scope sau khi cập nhật property source. |
-| Bean mới vẫn nhận giá trị cũ | Nguồn ưu tiên cao hơn vẫn giữ giá trị cũ hoặc property source chưa được cập nhật. | Kiểm tra Environment và thứ tự PropertySource trước khi refresh target. |
-| ConfigurationProperties không rebind | Bean chưa được đăng ký đúng, loại binding không hỗ trợ hoặc event thiếu key. | Kiểm tra registration, event key set và phiên bản Spring Cloud. |
-| Refresh endpoint trả danh sách rỗng | Không có key được nhận diện là thay đổi hoặc remote fetch chưa thấy revision mới. | Kiểm tra version/response Config Server và property source. |
-| Bus endpoint thành công nhưng một client chưa đổi | Event bất đồng bộ, client mất kết nối broker hoặc fetch lỗi. | Theo dõi từng client và dùng polling có timeout. |
-| Resource cũ vẫn tồn tại | Target cũ không đóng resource hoặc consumer giữ tham chiếu trực tiếp. | Kiểm tra destroy lifecycle và ownership resource. |
-| Test chạy riêng pass nhưng chạy cả suite fail | Mutable Environment/state bị chia sẻ giữa test. | Cô lập property source, cleanup và context lifecycle. |
+| Environment changes but bean does not | Ordinary bean kept injected value; not rebound or RefreshScope. | Inspect how the bean consumes properties; use rebind/scope or restart as appropriate. |
+| `@RefreshScope` bean is not recreated | Bean not accessed via proxy, scope not registered, or test only mutated Environment. | Check proxy/scope and invoke refresh scope after updating property sources. |
+| New bean still gets old value | Higher-priority source still holds old value or property source was not updated. | Inspect Environment and `PropertySource` order before refreshing targets. |
+| ConfigurationProperties does not rebind | Bean not registered properly, unsupported binding style, or event missing key. | Check registration, event key set, and Spring Cloud version. |
+| Refresh endpoint returns empty list | No keys detected as changed or remote fetch has not seen new revision. | Check Config Server version/response and property sources. |
+| Bus endpoint succeeds but one client did not update | Event is asynchronous, client lost broker connection, or fetch failed. | Monitor each client and use polling with timeout. |
+| Old resources still persist | Old target did not close resources or consumer holds a direct reference. | Check destroy lifecycle and resource ownership. |
+| Test passes alone but fails in full suite | Mutable Environment/state shared between tests. | Isolate property sources, cleanup, and context lifecycle. |
 
-## 18. Tổng kết
+## 18. Summary
 
-- Refresh gồm fetch remote config, cập nhật Environment, phát `EnvironmentChangeEvent`, rebind bean được hỗ trợ và invalidate target `@RefreshScope`.
-- Kiểm tra riêng Environment, `@ConfigurationProperties` và RefreshScope vì mỗi cơ chế có vòng đời khác nhau.
-- `RefreshScope.refreshAll()` chỉ invalidate target scope; nó không tự fetch Config Server hoặc thay đổi Environment.
-- Dùng `EnvironmentChangeEvent` để kiểm tra rebind trong test; dùng `ContextRefresher`/`RefreshEndpoint` để kiểm tra orchestration thực tế.
-- Test `@RefreshScope` bằng cách xác nhận target được tạo lại và dùng giá trị mới qua proxy.
-- Singleton thông thường, điều kiện `@ConditionalOnProperty`, `server.port` và tài nguyên startup-only không tự được cập nhật bởi refresh.
-- Integration test cần kiểm tra remote fetch, changed keys, giá trị Environment và hành vi bean; Bus test phải chờ từng client xử lý event bất đồng bộ.
-- Cô lập mutable property source, cleanup context/resource và bảo vệ endpoint refresh để test đáng tin cậy và an toàn.
+- Refresh involves fetching remote config, updating the Environment, publishing `EnvironmentChangeEvent`, rebinding supported beans, and invalidating `@RefreshScope` targets.
+- Test Environment, `@ConfigurationProperties`, and `RefreshScope` separately because each mechanism has a different lifecycle.
+- `RefreshScope.refreshAll()` only invalidates scope targets; it does not fetch from Config Server or alter the Environment by itself.
+- Use `EnvironmentChangeEvent` to test rebinding in unit/slice tests; use `ContextRefresher`/`RefreshEndpoint` to test full orchestration.
+- Test `@RefreshScope` by proving targets are recreated and consume new values through the proxy.
+- Ordinary singletons, `@ConditionalOnProperty` conditions, `server.port`, and startup-only resources do not update automatically on refresh.
+- Integration tests must check remote fetch, changed keys, Environment values, and bean behavior; Bus tests must wait for each client to process events asynchronously.
+- Isolate mutable property sources, clean up contexts/resources, and protect refresh endpoints so tests remain reliable and safe.

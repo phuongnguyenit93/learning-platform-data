@@ -1,97 +1,97 @@
-# Theo dõi điểm truy xuất và tỷ lệ dẫn nguồn hợp lệ theo tập kiểm chứng
+# Monitoring Retrieval Scores and Valid Citation Rates on Validation Datasets
 
-Một hệ thống RAG có thể trả lời trôi chảy nhưng vẫn suy giảm chất lượng mà dashboard latency không phát hiện được. Vector store vẫn phản hồi nhanh, chat model vẫn sinh đủ token, nhưng các chunk được truy xuất ngày càng ít liên quan; hoặc câu trả lời vẫn có citation nhưng một phần citation không trỏ đến bằng chứng đã dùng, sai phiên bản hay không hỗ trợ claim tương ứng. Vì vậy, observability của RAG cần theo dõi cả tín hiệu vận hành lẫn chất lượng retrieval và citation.
+A RAG system can generate fluent answers yet still suffer quality degradation that latency dashboards never detect. The vector store still responds quickly, and the chat model still emits full tokens, while retrieved chunks grow steadily less relevant; or answers still contain citations, yet some citations do not point to the evidence actually used, reference the wrong version, or fail to support the corresponding claim. Therefore, RAG observability must track both operational signals and retrieval and citation quality.
 
-Bài học này tập trung vào hai nhóm tín hiệu: **điểm truy xuất** và **tỷ lệ dẫn nguồn hợp lệ**. Điểm truy xuất giúp quan sát mức liên quan mà retriever hoặc reranker gán cho candidate. Tỷ lệ dẫn nguồn hợp lệ cho biết citation có ánh xạ đúng về bằng chứng và đáp ứng các điều kiện kiểm chứng hay không. Cả hai cần được đo trên một tập câu hỏi có nhãn, sau đó đối chiếu với dữ liệu production được lấy mẫu có kiểm soát.
+This lesson focuses on two signal groups: **retrieval scores** and **valid citation rates**. Retrieval scores reveal the relevance assigned to candidates by the retriever or reranker. Valid citation rates measure whether citations map accurately to evidence and satisfy verification criteria. Both must be measured on a labeled question dataset and cross-checked against production traffic sampled under strict controls.
 
-Bài học thuộc chương **Quan sát pipeline** của module **SPRING_AI_RAG**. Module hướng dẫn xây dựng ứng dụng Retrieval-Augmented Generation bằng Spring AI, kết hợp nạp và chia nhỏ tài liệu, embedding, vector store, truy xuất và bổ sung ngữ cảnh cho mô hình ngôn ngữ. Nội dung chú trọng đánh giá chất lượng câu trả lời, dẫn nguồn, bảo vệ dữ liệu, quan sát pipeline và tối ưu chi phí.
+This lesson belongs to the **Pipeline Observability** chapter of the **SPRING_AI_RAG** module. The module guides building Retrieval-Augmented Generation applications with Spring AI, combining document loading and chunking, embeddings, vector stores, retrieval, and context augmentation for language models. It emphasizes answer quality evaluation, citation, data protection, pipeline observability, and cost optimization.
 
-Sau bài học, người học có thể:
+After this lesson, you will be able to:
 
-- Phân biệt similarity score, distance score và reranker score.
-- Chuẩn hóa cách diễn giải điểm truy xuất mà không coi score là xác suất đúng.
-- Xây dựng tập kiểm chứng có nhãn cho query, evidence và citation.
-- Theo dõi phân phối score, tỷ lệ kết quả rỗng và các chỉ số Recall@k, Precision@k, MRR, nDCG.
-- Định nghĩa tỷ lệ citation hợp lệ theo các lớp kiểm tra có mẫu số rõ ràng.
-- Phân biệt citation tồn tại, citation thuộc request, citation đúng nguồn và citation hỗ trợ claim.
-- Instrument metrics bằng Micrometer và liên kết request bằng tracing.
-- Phát hiện score drift, retrieval regression và citation failure.
-- Đánh giá thay đổi retriever, embedding, threshold hoặc prompt trên cùng tập kiểm chứng.
+- Distinguish similarity scores, distance scores, and reranker scores.
+- Standardize how retrieval scores are interpreted without treating scores as probabilities of correctness.
+- Build a labeled validation dataset for queries, evidence, and citations.
+- Monitor score distributions, empty-result rates, and Recall@k, Precision@k, MRR, and nDCG metrics.
+- Define valid citation rates across verification layers with unambiguous denominators.
+- Distinguish citation existence, request membership, source correctness, and claim support.
+- Instrument metrics with Micrometer and correlate requests with tracing.
+- Detect score drift, retrieval regressions, and citation failures.
+- Evaluate retriever, embedding, threshold, or prompt changes on the same validation dataset.
 
-## 1. Vì sao phải theo dõi cả điểm truy xuất và citation?
+## 1. Why Monitor Both Retrieval Scores and Citations?
 
-Retrieval là bước chọn bằng chứng đầu vào cho generation. Nếu retriever trả về các đoạn không liên quan, model có thể trả lời sai dù prompt được viết tốt. Nếu retriever tìm đúng đoạn nhưng metadata citation bị mất hoặc ánh xạ nhầm, người đọc không thể xác minh câu trả lời.
+Retrieval is the step that selects input evidence for generation. If the retriever returns irrelevant passages, the model can produce wrong answers even with a well-written prompt. If the retriever finds the right passages but citation metadata is lost or mis-mapped, readers cannot verify the answer.
 
-Hai nhóm tín hiệu bổ sung cho nhau:
+The two signal groups complement each other:
 
-| Nhóm tín hiệu | Câu hỏi cần trả lời | Ví dụ lỗi |
+| Signal Group | Question to Answer | Failure Example |
 |---|---|---|
-| Retrieval score | Candidate được xếp hạng có mức liên quan như kỳ vọng không? | Score giảm, top-k không còn chứa đoạn chuẩn |
-| Retrieval quality | Bằng chứng đúng có xuất hiện và đứng ở vị trí phù hợp không? | Recall@k giảm sau khi đổi embedding model |
-| Citation validity | Citation có trỏ đến evidence hợp lệ trong request không? | Model sinh citation ID không tồn tại |
-| Citation support | Evidence được dẫn có thực sự hỗ trợ claim không? | Citation mở đúng tài liệu nhưng trỏ sai điều khoản |
-| Source validity | Nguồn, version và vị trí có phù hợp câu hỏi không? | Citation dùng bản chính sách đã hết hiệu lực |
+| Retrieval score | Do ranked candidates show expected relevance levels? | Scores drop; top-k no longer contains the gold passage |
+| Retrieval quality | Does the right evidence appear and rank appropriately? | Recall@k drops after switching embedding models |
+| Citation validity | Does the citation point to valid evidence in the request? | Model invents a citation ID outside the evidence set |
+| Citation support | Does the cited evidence actually support the claim? | Citation opens the right document but points to the wrong clause |
+| Source validity | Are source, version, and location appropriate for the question? | Citation uses an expired policy version |
 
-Chỉ theo dõi score không đủ để biết câu trả lời đúng. Chỉ theo dõi citation có định dạng hợp lệ cũng không chứng minh claim được hỗ trợ. Cần một tập kiểm chứng có ground truth để nối retrieval, citation và chất lượng câu trả lời.
+Monitoring scores alone cannot tell whether answers are right. Monitoring citation format validity alone does not prove claims are supported. A validation dataset with ground truth is needed to connect retrieval, citations, and answer quality.
 
-## 2. Phân biệt các loại điểm truy xuất
+## 2. Distinguishing Types of Retrieval Scores
 
-Không phải mọi backend đều dùng cùng một ý nghĩa hoặc thang điểm. Một số trả về similarity score, một số trả về distance, một số adapter chuyển đổi distance thành relevance score. Reranker có thể dùng một mô hình và thang điểm hoàn toàn khác.
+Not every backend uses the same meaning or scale for scores. Some return similarity scores, some return distances, and some adapters convert distance into a relevance score. A reranker may use an entirely different model and scale.
 
-| Loại điểm | Ý nghĩa thường gặp | Hướng tốt hơn |
+| Score Type | Common Meaning | Better Direction |
 |---|---|---|
-| Cosine similarity | Mức gần nhau về hướng giữa hai vector | Thường cao hơn tốt hơn |
-| Dot product | Tích vô hướng giữa hai vector | Thường cao hơn tốt hơn, phụ thuộc chuẩn hóa vector |
-| Euclidean distance | Khoảng cách hình học giữa hai vector | Thường thấp hơn tốt hơn |
-| Backend relevance score | Điểm đã được adapter chuyển đổi hoặc chuẩn hóa | Phụ thuộc hợp đồng của backend/adapter |
-| Reranker score | Mức liên quan do mô hình reranker đánh giá query-document | Phụ thuộc model; không nhất thiết cùng thang với vector score |
+| Cosine similarity | Directional closeness between two vectors | Usually higher is better |
+| Dot product | Inner product between two vectors | Usually higher is better, depends on vector normalization |
+| Euclidean distance | Geometric distance between two vectors | Usually lower is better |
+| Backend relevance score | Score converted or normalized by the adapter | Depends on the backend/adapter contract |
+| Reranker score | Query-document relevance rated by a reranker model | Model-dependent; not necessarily on the same scale as vector scores |
 
-Không nên giả định score nằm trong khoảng 0–1 hoặc có thể diễn giải như xác suất. Một score `0.82` không có nghĩa tài liệu đúng với xác suất 82%. Điểm còn phụ thuộc embedding model, cách chuẩn hóa vector, metric distance, index, dữ liệu và adapter.
+Never assume scores lie in 0–1 or can be interpreted as probabilities. A score of `0.82` does not mean the document is correct with 82% probability. Scores also depend on the embedding model, vector normalization, distance metric, index, data, and adapter.
 
-### 2.1. Chuẩn hóa cách diễn giải trước khi ghi metric
+### 2.1. Standardizing Interpretation Before Recording Metrics
 
-Trong ứng dụng, nên lưu cả giá trị gốc và mô tả score:
+In the application, store both the raw value and score metadata:
 
-- `rawScore`: giá trị backend trả về.
-- `scoreType`: `COSINE_SIMILARITY`, `COSINE_DISTANCE`, `EUCLIDEAN_DISTANCE`, `RERANKER` hoặc loại đã định nghĩa.
-- `normalizedRelevance`: giá trị đã chuyển sang hướng thống nhất nếu có phép biến đổi hợp lệ.
-- `scoreModelVersion`: embedding/reranker model và cấu hình liên quan.
+- `rawScore`: the value returned by the backend.
+- `scoreType`: `COSINE_SIMILARITY`, `COSINE_DISTANCE`, `EUCLIDEAN_DISTANCE`, `RERANKER`, or another defined type.
+- `normalizedRelevance`: a value converted to a consistent direction if a valid transformation exists.
+- `scoreModelVersion`: embedding/reranker model and related configuration.
 
-Chỉ tạo `normalizedRelevance` khi biết chính xác phép biến đổi. Không dùng một công thức chung để đổi mọi distance thành similarity. Nếu không có cách chuẩn hóa đáng tin cậy, hãy theo dõi score gốc theo từng backend và score type, không gộp chúng vào một histogram.
+Only compute `normalizedRelevance` when the exact transformation is known. Do not apply a single generic formula to turn every distance into a similarity. When no reliable normalization exists, monitor raw scores separately per backend and score type rather than merging them into one histogram.
 
-### 2.2. Không so sánh score giữa các model một cách trực tiếp
+### 2.2. Never Compare Scores Directly Across Models
 
-Khi thay embedding model, dimension hoặc distance metric, phân phối score có thể thay đổi ngay cả khi retrieval quality không đổi hoặc tốt hơn. Tương tự, reranker mới có thể tạo score ở thang khác. Vì vậy:
+Changing the embedding model, dimension, or distance metric can shift the score distribution even when retrieval quality stays flat or improves. Likewise, a new reranker can emit scores on a different scale. Therefore:
 
-- Gắn model/version và backend vào trace hoặc nhóm metric có cardinality thấp.
-- So sánh score trong cùng cấu hình trước/sau.
-- Dùng ground truth metrics để so sánh chất lượng giữa các cấu hình.
-- Hiệu chỉnh lại threshold khi thay model, corpus hoặc index.
+- Attach model/version and backend to traces or low-cardinality metric groups.
+- Compare scores before and after within the same configuration.
+- Use ground-truth metrics to compare quality across configurations.
+- Recalibrate thresholds whenever changing models, corpus, or indexes.
 
-## 3. Tập kiểm chứng là nền tảng của quan sát chất lượng
+## 3. Validation Datasets as the Foundation of Quality Observability
 
-Tập kiểm chứng (evaluation/validation dataset) là tập câu hỏi có nhãn và bằng chứng mong đợi, được quản lý độc lập với dữ liệu request production. Nó cho phép chạy lại cùng một câu hỏi qua các cấu hình retrieval khác nhau và so sánh kết quả.
+An evaluation/validation dataset is a set of labeled questions and expected evidence managed independently from production request data. It lets you replay the exact same questions across different retrieval configurations and compare results.
 
-Một test case nên có tối thiểu:
+A test case should contain at least:
 
-| Trường | Mục đích |
+| Field | Purpose |
 |---|---|
-| `caseId` | Định danh test case ổn định |
-| `question` | Câu hỏi dùng để truy xuất |
-| `scope` | Tenant giả lập, loại tài liệu, thời điểm hoặc filter cần áp dụng |
-| `expectedEvidenceIds` | Chunk hoặc evidence chuẩn có thể trả lời câu hỏi |
-| `relevantEvidenceGrades` | Nhãn liên quan theo mức, ví dụ 0–3 |
-| `expectedSources` | Source ID, version, trang/section mong đợi |
-| `expectedClaims` | Các claim cần được hỗ trợ trong câu trả lời |
-| `expectedStatus` | `ANSWERED`, `PARTIAL`, `INSUFFICIENT` hoặc `CONFLICTING` |
-| `notes` | Hướng dẫn chấm và trường hợp biên |
+| `caseId` | Stable test case identifier |
+| `question` | Query used for retrieval |
+| `scope` | Simulated tenant, document type, effective date, or required filters |
+| `expectedEvidenceIds` | Gold chunks or evidence capable of answering the question |
+| `relevantEvidenceGrades` | Graded relevance labels, e.g., 0–3 |
+| `expectedSources` | Expected source ID, version, page/section |
+| `expectedClaims` | Claims that must be supported in the answer |
+| `expectedStatus` | `ANSWERED`, `PARTIAL`, `INSUFFICIENT`, or `CONFLICTING` |
+| `notes` | Scoring guidance and edge cases |
 
-Ví dụ test case minh họa:
+Illustrative test case example:
 
 ```json
 {
   "caseId": "leave-notice-001",
-  "question": "Nhân viên cần đăng ký nghỉ phép trước bao lâu?",
+  "question": "How far in advance must employees submit a leave request?",
   "scope": {
     "policyDate": "2026-11-15",
     "employeeType": "FULL_TIME"
@@ -111,64 +111,64 @@ Ví dụ test case minh họa:
 }
 ```
 
-Ví dụ chỉ mô tả cấu trúc dữ liệu. ID, version và ngày phải trỏ đến snapshot được quản lý trong bộ đánh giá. Không dùng dữ liệu giả lập có vẻ giống nguồn thật làm ground truth production.
+This example only illustrates data structure. IDs, versions, and dates must point to a managed snapshot in the evaluation suite. Do not use synthetic lookalike data as production ground truth.
 
-### 3.1. Đóng băng corpus và cấu hình đánh giá
+### 3.1. Freezing the Corpus and Evaluation Configuration
 
-Một bộ câu hỏi cố định vẫn có thể cho kết quả khác nhau nếu corpus hoặc index đã thay đổi. Mỗi lần chạy đánh giá nên ghi:
+A fixed set of questions can still yield different results if the corpus or index has changed. Every evaluation run should record:
 
 - Dataset version.
-- Corpus snapshot hoặc source versions.
-- Parser và chunker version.
-- Embedding model/version và dimension.
-- Vector store/backend, distance metric và index configuration.
-- Metadata filter và thời điểm hiệu lực.
-- `topK`, threshold, reranker và context budget.
-- Prompt/evaluator version nếu đo citation hoặc answer quality.
+- Corpus snapshot or source versions.
+- Parser and chunker versions.
+- Embedding model/version and dimension.
+- Vector store/backend, distance metric, and index configuration.
+- Metadata filters and effective timestamp.
+- `topK`, threshold, reranker, and context budget.
+- Prompt/evaluator version if measuring citation or answer quality.
 
-Không so sánh hai lần chạy như một thí nghiệm có kiểm soát nếu đồng thời thay dataset, corpus và model mà không ghi lại cấu hình.
+Do not treat two runs as a controlled experiment if dataset, corpus, and model all changed simultaneously without recording configuration.
 
-## 4. Theo dõi score theo thứ hạng
+## 4. Tracking Scores by Rank
 
-Score của candidate đầu tiên và candidate ở vị trí thứ mười có thể có ý nghĩa khác nhau. Hãy lưu score theo rank trong các lần replay tập kiểm chứng:
+The score of the first candidate and the score of the tenth candidate carry different meanings. Record scores by rank during validation dataset replays:
 
-| Rank | Score | Nhãn ground truth | Diễn giải |
+| Rank | Score | Ground Truth Label | Interpretation |
 |---:|---:|---:|---|
-| 1 | 0,91 | 3 | Bằng chứng trực tiếp, rất liên quan |
-| 2 | 0,84 | 2 | Bằng chứng hỗ trợ một phần |
-| 3 | 0,72 | 0 | Không liên quan dù score vẫn tương đối cao |
-| 4 | 0,68 | 1 | Có liên quan gián tiếp |
+| 1 | 0.91 | 3 | Direct evidence, highly relevant |
+| 2 | 0.84 | 2 | Partially supporting evidence |
+| 3 | 0.72 | 0 | Irrelevant despite a relatively high score |
+| 4 | 0.68 | 1 | Indirectly relevant |
 
-Các score trong bảng chỉ minh họa. Trường hợp rank 3 có score cao nhưng nhãn 0 cho thấy score không thể thay thế đánh giá relevance. Nếu hiện tượng này tăng lên, có thể embedding model hoặc corpus đã thay đổi theo hướng làm mất khả năng phân biệt.
+Scores in the table are illustrative. Rank 3 having a high score with label 0 demonstrates that score cannot substitute for relevance judgment. If this pattern increases, the embedding model or corpus may have shifted in a way that reduces discrimination.
 
-Nên phân tích:
+Analyze:
 
-- Score trung vị và các phân vị theo rank.
-- Tỷ lệ query có score top-1 thấp hơn ngưỡng tham chiếu.
-- Khoảng cách giữa score top-1 và top-2 (score margin), nếu score cùng thang.
-- Tỷ lệ candidate có score cao nhưng nhãn không liên quan.
-- Tỷ lệ evidence chuẩn xuất hiện trong top-k.
-- Phân phối score theo loại câu hỏi, backend và model version.
+- Median and percentile scores by rank.
+- Share of queries whose top-1 score falls below a reference threshold.
+- Gap between top-1 and top-2 scores (score margin), when scores share the same scale.
+- Share of candidates with high scores yet irrelevant labels.
+- Share of gold evidence appearing in top-k.
+- Score distributions by question type, backend, and model version.
 
-Score margin chỉ là tín hiệu phụ. Một top-1 cách xa top-2 vẫn có thể sai nếu cả hai candidate đều không liên quan.
+Score margin is only a secondary signal. A top-1 far ahead of top-2 can still be wrong if both candidates are irrelevant.
 
-## 5. Chỉ số retrieval trên tập kiểm chứng
+## 5. Retrieval Metrics on Validation Datasets
 
-Score distribution mô tả tín hiệu nội bộ của retriever. Các chỉ số retrieval đánh giá trực tiếp kết quả so với nhãn chuẩn.
+Score distributions describe the retriever's internal signal. Retrieval metrics evaluate results directly against ground-truth labels.
 
-### 5.1. Hit Rate@k và Recall@k
+### 5.1. Hit Rate@k and Recall@k
 
-`Hit Rate@k` đo tỷ lệ query có ít nhất một evidence liên quan trong top-k. `Recall@k` đo tỷ lệ evidence liên quan chuẩn được tìm thấy trong top-k.
+`Hit Rate@k` measures the proportion of queries with at least one relevant piece of evidence in top-k. `Recall@k` measures the proportion of gold relevant evidence found in top-k.
 
 \[
-HitRate@k = \frac{\text{Số query có ít nhất một kết quả liên quan trong top-k}}{\text{Tổng số query}}
+HitRate@k = \frac{\text{Number of queries with at least one relevant result in top-k}}{\text{Total number of queries}}
 \]
 
 \[
 Recall@k = \frac{|Retrieved_k \cap Relevant|}{|Relevant|}
 \]
 
-Với mỗi query, có thể tính Recall@k rồi lấy trung bình trên dataset. Nếu mỗi query có số evidence chuẩn khác nhau, macro average giúp mỗi query có trọng số như nhau; micro average gộp toàn bộ evidence. Hãy nêu rõ cách tính trong báo cáo.
+For each query, you can compute Recall@k and average across the dataset. When queries have varying amounts of gold evidence, macro averaging gives every query equal weight; micro averaging pools all evidence together. State the averaging method explicitly in reports.
 
 ### 5.2. Precision@k
 
@@ -176,130 +176,130 @@ Với mỗi query, có thể tính Recall@k rồi lấy trung bình trên datase
 Precision@k = \frac{|Retrieved_k \cap Relevant|}{k}
 \]
 
-Nếu retriever trả ít hơn k kết quả, cần quy định mẫu số dùng k hay số kết quả thực tế và giữ cùng quy ước trong mọi lần đánh giá. Precision thấp có thể làm context bị nhiễu; Recall thấp cho thấy bằng chứng cần thiết bị bỏ sót.
+If the retriever returns fewer than k results, specify whether the denominator uses k or the actual result count and keep that convention consistent across evaluations. Low precision can introduce noise into context; low recall indicates essential evidence is being missed.
 
-### 5.3. MRR và nDCG
+### 5.3. MRR and nDCG
 
-Mean Reciprocal Rank (MRR) ưu tiên vị trí của kết quả liên quan đầu tiên:
+Mean Reciprocal Rank (MRR) emphasizes the rank of the first relevant result:
 
 \[
 MRR = \frac{1}{N}\sum_{i=1}^{N}\frac{1}{rank_i}
 \]
 
-Normalized Discounted Cumulative Gain (nDCG@k) phù hợp khi dataset có nhãn relevance theo nhiều mức, ví dụ 0–3. Nó đánh giá cả thứ hạng và mức độ liên quan của từng candidate. Khi dùng nDCG, cần cố định cách tính gain và discount trong harness đánh giá.
+Normalized Discounted Cumulative Gain (nDCG@k) fits datasets with graded relevance labels, such as 0–3. It evaluates both the rank position and relevance grade of every candidate. When using nDCG, fix the gain and discount formulation in the evaluation harness.
 
-### 5.4. Không dùng score trung bình làm đại diện duy nhất
+### 5.4. Do Not Use Mean Score as the Sole Proxy
 
-Hai retriever có thể có score trung bình giống nhau nhưng chất lượng top-k khác nhau. Một retriever có score cao hơn không nhất thiết có Recall@k hoặc nDCG tốt hơn. Theo dõi score distribution cùng các chỉ số có ground truth.
+Two retrievers can have identical average scores yet very different top-k quality. A retriever with higher scores does not necessarily achieve better Recall@k or nDCG. Track score distributions alongside ground-truth metrics.
 
-## 6. Hiệu chỉnh threshold từ dữ liệu
+## 6. Calibrating Thresholds from Data
 
-Threshold có thể loại candidate có mức liên quan thấp, nhưng chọn threshold tùy ý dễ tạo hai lỗi:
+Thresholds can filter out low-relevance candidates, but picking an arbitrary threshold invites two errors:
 
-- Threshold quá cao: loại mất bằng chứng đúng, làm Recall giảm.
-- Threshold quá thấp: giữ nhiều candidate nhiễu, làm Precision và context quality giảm.
+- Threshold too high: drops valid evidence, lowering Recall.
+- Threshold too low: keeps noisy candidates, lowering Precision and context quality.
 
-Quy trình hiệu chỉnh:
+Calibration workflow:
 
-1. Chạy retrieval trên tập kiểm chứng với cấu hình cố định.
-2. Gắn nhãn candidate theo mức relevance.
-3. Vẽ hoặc tổng hợp precision/recall theo các threshold thử nghiệm.
-4. Chọn threshold theo mục tiêu sản phẩm, ví dụ giữ Recall@k tối thiểu rồi tối ưu precision.
-5. Kiểm tra riêng theo nhóm câu hỏi và tenant/scope phù hợp.
-6. Đánh giá lại trên holdout set chưa dùng để chọn threshold.
-7. Triển khai có theo dõi và khả năng rollback.
+1. Run retrieval on the validation dataset with a fixed configuration.
+2. Label candidates by relevance level.
+3. Plot or tabulate precision/recall across candidate thresholds.
+4. Select a threshold matching product goals, e.g., maintaining minimum Recall@k while optimizing precision.
+5. Check separately by question category and relevant tenant/scope.
+6. Re-evaluate on a holdout set not used for threshold selection.
+7. Deploy with monitoring and rollback capability.
 
-Không chọn threshold trên chính tập dùng để báo cáo kết quả cuối cùng mà không có holdout, vì có thể overfit vào benchmark. Khi đổi embedding model, index, corpus hoặc filter, cần hiệu chỉnh lại.
+Do not pick a threshold on the same dataset used to report final results without a holdout, as that risks overfitting the benchmark. Recalibrate whenever changing the embedding model, index, corpus, or filters.
 
-Nếu backend trả distance thấp hơn là tốt hơn, threshold phải được diễn giải theo chiều đó. Không sao chép cùng một con số giữa cosine similarity và Euclidean distance.
+If a backend returns distance where lower is better, thresholds must be interpreted in that direction. Never copy the same numeric value between cosine similarity and Euclidean distance.
 
-## 7. Phân biệt retrieval score với reranker score
+## 7. Distinguishing Retrieval Scores from Reranker Scores
 
-Trong pipeline có reranking, có ít nhất hai thứ hạng:
+In a pipeline with reranking, there are at least two rankings:
 
-1. Thứ hạng ban đầu từ vector search hoặc hybrid retrieval.
-2. Thứ hạng sau khi reranker đánh giá lại cặp query-document.
+1. Initial ranking from vector search or hybrid retrieval.
+2. Ranking after the reranker re-scores query-document pairs.
 
-Nên lưu riêng `retrievalRank`, `retrievalScore`, `rerankRank`, `rerankScore` và model version tương ứng. Không ghi đè score ban đầu bằng score reranker, vì khi đó khó phân tích bước nào cải thiện hoặc làm giảm chất lượng.
+Store `retrievalRank`, `retrievalScore`, `rerankRank`, `rerankScore`, and the corresponding model version separately. Do not overwrite the initial score with the reranker score, or it becomes hard to tell which step improved or degraded quality.
 
-Đánh giá cả hai điểm:
+Evaluate both scores:
 
-- Recall@candidate trước rerank để biết bằng chứng có được tìm thấy không.
-- MRR/nDCG sau rerank để biết bằng chứng được đưa lên vị trí tốt hơn không.
-- Tỷ lệ evidence chuẩn bị loại bởi candidate threshold trước rerank.
-- Tỷ lệ citation support sau context selection và generation.
+- Recall@candidate before reranking to see if evidence was found at all.
+- MRR/nDCG after reranking to see if evidence moved to better positions.
+- Share of gold evidence dropped by a pre-rerank candidate threshold.
+- Citation support rate after context selection and generation.
 
-Reranker không thể khôi phục evidence không nằm trong candidate set. Nếu Recall@candidate thấp, hãy điều tra query embedding, filter, topK hoặc corpus trước khi tăng kích thước reranker.
+A reranker cannot recover evidence absent from the candidate set. If Recall@candidate is low, investigate query embeddings, filters, `topK`, or the corpus before scaling up the reranker.
 
-## 8. Định nghĩa tỷ lệ dẫn nguồn hợp lệ
+## 8. Defining Valid Citation Rates
 
-“Citation hợp lệ” có thể mang nhiều ý nghĩa. Nếu chỉ kiểm tra citation ID tồn tại, metric sẽ không phát hiện citation trỏ sai trang hoặc không hỗ trợ claim. Nên tách thành các lớp:
+"Valid citation" can mean several things. Checking only whether a citation ID exists fails to catch citations pointing to the wrong page or failing to support the claim. Separate checks into layers:
 
-| Lớp kiểm tra | Điều kiện hợp lệ | Câu hỏi |
+| Check Layer | Validity Condition | Question |
 |---|---|---|
-| Syntax | Citation có cấu trúc parse được | Marker/JSON có đúng định dạng không? |
-| Membership | Citation ID thuộc evidence registry của request | Model có tự tạo ID ngoài tập bằng chứng không? |
-| Source integrity | Source ID và version ánh xạ đến snapshot thật | Nguồn có tồn tại và đúng version không? |
-| Location integrity | Page/section/offset tồn tại trong snapshot | Vị trí có mở đúng đoạn không? |
-| Authorization | User được phép dùng và mở nguồn | Citation có vượt tenant/ACL không? |
-| Claim support | Evidence thực sự hỗ trợ claim được dẫn | Nguồn có chứng minh nhận định không? |
+| Syntax | Citation has parseable structure | Are markers/JSON formatted correctly? |
+| Membership | Citation ID belongs to the request's evidence registry | Did the model fabricate an ID outside the evidence set? |
+| Source integrity | Source ID and version map to a real snapshot | Does the source exist with the right version? |
+| Location integrity | Page/section/offset exists within the snapshot | Does the location open the right passage? |
+| Authorization | User is allowed to use and open the source | Does the citation cross tenant/ACL boundaries? |
+| Claim support | Evidence actually supports the cited claim | Does the source substantiate the statement? |
 
-Nên báo cáo riêng tỷ lệ qua từng lớp thay vì gộp thành một con số duy nhất. Với các lớp kiểm tra bắt buộc, một citation chỉ được coi là hợp lệ hoàn toàn khi tất cả điều kiện cần thiết đều đạt.
+Report pass rates per layer rather than collapsing everything into a single number. For mandatory check layers, a citation is considered fully valid only when all required conditions pass.
 
-## 9. Công thức citation validity rate
+## 9. Citation Validity Rate Formulas
 
-Một định nghĩa cơ bản cho citation hợp lệ ở cấp citation:
+A basic citation-level definition of valid citations:
 
 \[
-CitationValidityRate = \frac{\text{Số citation vượt qua toàn bộ kiểm tra bắt buộc}}{\text{Tổng citation được sinh ra}}
+CitationValidityRate = \frac{\text{Citations passing all required checks}}{\text{Total generated citations}}
 \]
 
-Nếu một câu trả lời không sinh citation nào, không nên tự động tính tỷ lệ bằng 1. Hãy ghi `NO_CITATIONS` hoặc `NOT_APPLICABLE`, rồi đánh giá riêng xem loại câu hỏi đó có yêu cầu citation hay không.
+If an answer produces zero citations, do not automatically count the rate as 1. Record `NO_CITATIONS` or `NOT_APPLICABLE`, then evaluate separately whether that question type required citations.
 
-Có thể theo dõi các tỷ lệ thành phần:
-
-\[
-MembershipRate = \frac{\text{Citation ID thuộc evidence registry}}{\text{Tổng citation}}
-\]
+Component rates can also be tracked:
 
 \[
-SourceResolutionRate = \frac{\text{Citation resolve đúng source/version}}{\text{Citation cần resolve}}
+MembershipRate = \frac{\text{Citation IDs belonging to evidence registry}}{\text{Total citations}}
 \]
 
 \[
-LocationValidityRate = \frac{\text{Citation có page/section hợp lệ}}{\text{Citation có khai báo vị trí}}
+SourceResolutionRate = \frac{\text{Citations resolving to correct source/version}}{\text{Citations requiring resolution}}
 \]
 
 \[
-ClaimSupportRate = \frac{\text{Citation được đánh giá hỗ trợ claim}}{\text{Citation được đánh giá ngữ nghĩa}}
-\]
-
-`ClaimSupportRate` cần rubric hoặc nhãn đánh giá ngữ nghĩa. Không thể suy ra chỉ từ việc URL mở thành công.
-
-### 9.1. Citation validity khác citation coverage
-
-Hai metric trả lời hai câu hỏi khác nhau:
-
-- **Validity:** citation đã được tạo có đúng và dùng được không?
-- **Coverage:** các claim cần dẫn nguồn có được gắn citation phù hợp không?
-
-Một câu trả lời chỉ dẫn một claim dễ kiểm chứng có thể có validity 100% nhưng bỏ sót bốn claim quan trọng. Coverage thấp sẽ phát hiện thiếu sót này. Nên theo dõi cả citation validity, citation precision và citation coverage.
-
-Với tập claim đã được gán nhãn, có thể định nghĩa:
-
-\[
-CitationCoverage = \frac{\text{Số claim cần dẫn có ít nhất một citation hợp lệ}}{\text{Tổng claim cần dẫn nguồn}}
+LocationValidityRate = \frac{\text{Citations with valid page/section}}{\text{Citations declaring a location}}
 \]
 
 \[
-CitationPrecision = \frac{\text{Số citation thực sự hỗ trợ claim được gắn}}{\text{Tổng citation được đánh giá ngữ nghĩa}}
+ClaimSupportRate = \frac{\text{Citations judged to support claim}}{\text{Semantically evaluated citations}}
 \]
 
-Coverage đo các claim bị bỏ sót; precision đo citation sai hoặc không liên quan. Nếu một claim cần nhiều nguồn cùng lúc để được hỗ trợ đầy đủ, tiêu chí “ít nhất một citation” cần được thay bằng điều kiện evidence set đầy đủ và được ghi rõ trong rubric. Khi mẫu số bằng 0, metric phải là `NOT_APPLICABLE`, không gán giá trị 1.
+`ClaimSupportRate` requires a rubric or semantic evaluation labels. It cannot be inferred merely from a URL opening successfully.
 
-## 10. Xây dựng citation registry theo request
+### 9.1. Citation Validity Differs from Citation Coverage
 
-Backend nên tạo registry từ các `Document` đã qua retrieval, authorization, version filtering và context selection. Mỗi evidence có một ID ổn định trong phạm vi request:
+Two metrics answer two different questions:
+
+- **Validity:** are the generated citations accurate and usable?
+- **Coverage:** do claims requiring attribution carry appropriate citations?
+
+An answer that cites only one easily verified claim can have 100% validity while omitting four critical claims. Low coverage exposes this gap. Track citation validity, citation precision, and citation coverage together.
+
+On a dataset with labeled claims, you can define:
+
+\[
+CitationCoverage = \frac{\text{Required claims with at least one valid citation}}{\text{Total claims requiring citation}}
+\]
+
+\[
+CitationPrecision = \frac{\text{Citations actually supporting assigned claim}}{\text{Semantically evaluated citations}}
+\]
+
+Coverage measures omitted claims; precision measures wrong or irrelevant citations. If a claim requires multiple sources together to be fully supported, replace the "at least one citation" rule with a complete-evidence-set condition and document it in the rubric. When the denominator is 0, the metric must be `NOT_APPLICABLE`, not assigned a value of 1.
+
+## 10. Building a Per-Request Citation Registry
+
+The backend should build a registry from `Document`s that passed retrieval, authorization, version filtering, and context selection. Each piece of evidence has a stable ID scoped to the request:
 
 ```java
 public record EvidenceReference(
@@ -314,11 +314,11 @@ public record EvidenceReference(
 ) {}
 ```
 
-Đây là DTO do ứng dụng định nghĩa. `evidenceId` có thể là `E1`, `E2`; backend giữ mapping đến source/version/chunk thật. Model chỉ được phép tham chiếu các ID đã cấp.
+This is an application-defined DTO. `evidenceId` can be `E1`, `E2`; the backend maintains the mapping to the real source/version/chunk. The model is permitted to reference only issued IDs.
 
-Khi nhận câu trả lời, validator kiểm tra citation ID thuộc registry của đúng request. Không tìm source bằng title do model tạo và không mở URL trực tiếp do model trả về. Resolver phải lấy URL hoặc nội dung từ backend sau khi kiểm tra quyền.
+Upon receiving the response, the validator checks that citation IDs belong to the registry of that exact request. Never look up sources by a model-generated title or open URLs returned directly by the model. The resolver must fetch URLs or content from the backend after verifying permissions.
 
-Ví dụ validator membership:
+Example membership validator:
 
 ```java
 public record ClaimResult(
@@ -343,59 +343,59 @@ public List<String> findUnknownEvidenceIds(
 }
 ```
 
-Nếu danh sách trả về không rỗng, response có citation không hợp lệ về membership. Có thể từ chối render citation, đánh dấu answer cần kiểm tra hoặc yêu cầu model sửa output trong giới hạn retry. Không tự ánh xạ ID lạ sang nguồn “gần giống”.
+If the returned list is non-empty, the response contains invalid membership citations. You can refuse to render those citations, flag the answer for review, or ask the model to repair the output within a retry limit. Never guess-map an unknown ID to a "similar" source.
 
-## 11. Kiểm tra source, version và vị trí
+## 11. Checking Source, Version, and Location
 
-Sau membership, kiểm tra metadata nguồn:
+After membership, verify source metadata:
 
-- `sourceDocumentId` có tồn tại trong registry tài liệu không?
-- `sourceVersion` có đúng snapshot đã ingest không?
-- Version có hiệu lực tại thời điểm câu hỏi không?
-- `chunkId` có thuộc source/version đó không?
-- `pageNumber`, `sectionPath` hoặc offset có nằm trong snapshot không?
-- Nguồn có bị thu hồi hoặc đánh dấu không còn được sử dụng không?
+- Does `sourceDocumentId` exist in the document registry?
+- Does `sourceVersion` match the ingested snapshot?
+- Was the version effective at the time of the question?
+- Does `chunkId` belong to that source/version?
+- Are `pageNumber`, `sectionPath`, or offsets present in the snapshot?
+- Has the source been revoked or marked deprecated?
 
-Một citation trỏ đến tài liệu có thật nhưng version sai vẫn là citation không hợp lệ cho câu hỏi hiện tại. Ví dụ câu hỏi về chính sách có hiệu lực ngày 15/11 không thể dùng bản v5 chỉ được áp dụng từ ngày 01/12.
+A citation pointing to a real document with the wrong version is still invalid for the current question. For instance, a question about a policy effective on November 15 cannot use version v5 that only takes effect on December 1.
 
-Nếu parser/chunker thay đổi, vị trí chunk có thể thay đổi dù source version giữ nguyên. Nên lưu `parserVersion`, `chunkerVersion` hoặc source snapshot để điều tra citation drift.
+If the parser/chunker changes, chunk locations can shift even while the source version stays unchanged. Store `parserVersion`, `chunkerVersion`, or the source snapshot to investigate citation drift.
 
-## 12. Kiểm tra authorization trong citation
+## 12. Checking Authorization in Citations
 
-Citation validity phải bao gồm quyền truy cập. Một citation có thể resolve đúng source nhưng user hiện tại không có quyền xem tài liệu đó.
+Citation validity must include access permissions. A citation might resolve to a valid source that the current user is not authorized to view.
 
-Các quy tắc:
+Rules:
 
-- Registry chỉ chứa evidence được phép dùng trong request.
-- Citation ID được kiểm tra theo registry của đúng request, không dùng registry toàn cục.
-- Khi resolve citation, kiểm tra ACL và tenant lại ở backend.
-- Không tiết lộ title hoặc sự tồn tại của nguồn ngoài quyền.
-- Nếu quyền thay đổi sau khi câu trả lời được tạo, link mở nguồn phải tuân theo quyền hiện tại.
-- Không dùng citation URL do model tạo làm căn cứ authorization.
+- The registry contains only evidence permitted for the request.
+- Citation IDs are validated against the registry of that specific request, never a global registry.
+- When resolving a citation, re-check ACLs and tenant on the backend.
+- Never reveal titles or the existence of unauthorized sources.
+- If permissions change after an answer was generated, source links must enforce current permissions.
+- Never trust a model-generated citation URL as an authorization basis.
 
-Theo dõi riêng `AUTHORIZATION_DENIED` và `SOURCE_NOT_FOUND`; không gộp hai trường hợp thành một lỗi kỹ thuật vì chúng có ý nghĩa bảo mật khác nhau. Metric tổng hợp không nên chứa user ID hoặc tenant ID làm label.
+Track `AUTHORIZATION_DENIED` and `SOURCE_NOT_FOUND` separately; do not collapse them into one generic technical error because they carry different security implications. Aggregate metrics must not use user ID or tenant ID as labels.
 
-## 13. Kiểm tra citation có hỗ trợ claim không
+## 13. Checking Whether Citations Support Claims
 
-Một citation có thể thuộc registry, đúng source/version và mở đúng trang nhưng vẫn không hỗ trợ claim. Ví dụ claim nói “được hoàn phí sau hai ngày”, trong khi trang được dẫn chỉ nói “đơn hàng giao trễ được ưu tiên xử lý”.
+A citation can pass registry membership, match source/version, and open the right page yet still fail to support the claim. For example, a claim states "fees are refunded after two days," whereas the cited page only states "late deliveries receive priority handling."
 
-Đánh giá hỗ trợ claim cần:
+Evaluating claim support requires:
 
-1. Tách câu trả lời thành claim có thể kiểm chứng.
-2. Ánh xạ từng claim đến một hoặc nhiều evidence ID.
-3. Đọc nội dung evidence cùng ngữ cảnh cần thiết.
-4. Gán nhãn `SUPPORTED`, `CONTRADICTED`, `INSUFFICIENT` hoặc `IRRELEVANT`.
-5. Kiểm tra bằng rule xác định, LLM-as-a-judge đã hiệu chỉnh hoặc human review.
+1. Splitting the answer into verifiable claims.
+2. Mapping each claim to one or more evidence IDs.
+3. Reading the evidence text together with necessary surrounding context.
+4. Assigning labels `SUPPORTED`, `CONTRADICTED`, `INSUFFICIENT`, or `IRRELEVANT`.
+5. Checking with deterministic rules, calibrated LLM-as-a-judge, or human review.
 
-Không để evaluator chỉ nhìn title và metadata. Nó cần nội dung đoạn nguồn hoặc reference có thể đọc được, trong phạm vi quyền phù hợp.
+Do not let an evaluator inspect only titles and metadata. It needs readable passage content or references within appropriate access boundaries.
 
-LLM-as-a-judge có thể sai hoặc thiên lệch theo văn phong. Hãy kiểm tra độ đồng thuận với nhãn chuyên gia trên tập mẫu và không dùng judge làm lớp duy nhất cho quyết định rủi ro cao.
+LLM-as-a-judge can make errors or exhibit stylistic bias. Measure agreement against expert human labels on a sample set and never rely on a judge as the sole layer for high-risk decisions.
 
-## 14. Instrument score bằng Micrometer
+## 14. Instrumenting Scores with Micrometer
 
-Micrometer `DistributionSummary` phù hợp để ghi phân phối các giá trị số như retrieval score. Có thể tạo metric theo backend, score type và stage; các tag cần có số lượng giá trị giới hạn.
+Micrometer `DistributionSummary` is well suited for recording distributions of numeric values such as retrieval scores. You can create metrics by backend, score type, and stage while keeping tag cardinality bounded.
 
-Ví dụ service ghi score đã được adapter chuẩn hóa:
+Example service recording adapter-normalized scores:
 
 ```java
 import io.micrometer.core.instrument.DistributionSummary;
@@ -436,15 +436,15 @@ public class RetrievalScoreMetrics {
 }
 ```
 
-`backend` và `scoreType` phải đến từ cấu hình có kiểm soát, không lấy chuỗi tùy ý từ query hoặc document. Với metric histogram, backend monitoring có thể tính phân vị trên cửa sổ thời gian; percentile client-side của `DistributionSummary` có semantics riêng và cần cấu hình rõ nếu sử dụng.
+`backend` and `scoreType` must come from controlled configuration, never arbitrary strings from queries or documents. With histogram metrics, the monitoring backend can compute percentiles over time windows; client-side percentiles on `DistributionSummary` have specific semantics and must be explicitly configured if used.
 
-Không gắn `query`, `documentId`, `chunkId`, `userId` hoặc `tenantId` vào metric tag. Những giá trị này có cardinality cao và có thể nhạy cảm. Dùng trace ID hoặc log có kiểm soát để điều tra một request cụ thể.
+Never attach `query`, `documentId`, `chunkId`, `userId`, or `tenantId` to metric tags. These values are high-cardinality and potentially sensitive. Use trace IDs or access-controlled logs to investigate individual requests.
 
-### 14.1. Ghi score theo rank
+### 14.1. Recording Scores by Rank
 
-Nếu cần phân tích score theo vị trí, có thể thêm `rank_bucket` với số mức hữu hạn như `1`, `2-5`, `6-10`, `11+`. Không tạo tag cho mọi rank nếu topK lớn và biến động.
+To analyze scores by position, add a `rank_bucket` with a bounded set of levels such as `1`, `2-5`, `6-10`, `11+`. Avoid creating a tag per individual rank when `topK` is large and variable.
 
-Ví dụ:
+Example:
 
 ```java
 static String rankBucket(int rank) {
@@ -455,22 +455,22 @@ static String rankBucket(int rank) {
 }
 ```
 
-Nếu cần phân tích chi tiết trên tập kiểm chứng, lưu từng candidate vào artifact đánh giá hoặc dataset kết quả offline thay vì tạo hàng nghìn metric series.
+When detailed rank analysis is needed on a validation dataset, store individual candidates in evaluation artifacts or offline result datasets rather than creating thousands of metric series.
 
-## 15. Instrument retrieval quality metrics
+## 15. Instrumenting Retrieval Quality Metrics
 
-Metric online có thể ghi các tín hiệu vận hành và proxy:
+Online metrics can record operational and proxy signals:
 
-- Số candidate được trả về.
-- Tỷ lệ kết quả rỗng.
-- Số candidate dưới threshold.
-- Số candidate có score không hợp lệ.
-- Top score hoặc score bucket.
-- Thời gian retrieval và số lần retry.
+- Number of candidates returned.
+- Empty-result rate.
+- Number of candidates below threshold.
+- Number of candidates with invalid scores.
+- Top score or score bucket.
+- Retrieval duration and retry count.
 
-Các metric như Recall@k, Precision@k, MRR và nDCG cần ground truth. Không thể tính chúng chính xác cho mọi request production nếu không biết evidence chuẩn. Hãy tính trên tập kiểm chứng định kỳ và trên mẫu production đã được gán nhãn.
+Metrics such as Recall@k, Precision@k, MRR, and nDCG require ground truth. They cannot be computed accurately for every production request without knowing gold evidence. Compute them periodically on validation datasets and on labeled production samples.
 
-Ví dụ counter kết quả rỗng:
+Example empty-result counter:
 
 ```java
 public void recordResultCount(
@@ -492,11 +492,11 @@ public void recordResultCount(
 }
 ```
 
-Để tính empty-result rate, lấy số request retrieval rỗng chia cho tổng request retrieval trong cùng cửa sổ và cùng phạm vi backend. Không chia số candidate rỗng cho tổng số candidate.
+To compute the empty-result rate, divide empty retrieval requests by total retrieval requests over the same time window and backend scope. Do not divide empty candidates by total candidates.
 
-## 16. Instrument tỷ lệ citation hợp lệ
+## 16. Instrumenting Valid Citation Rates
 
-Sau khi validator phân loại citation, ghi counter theo kết quả có tập giá trị hữu hạn:
+After the validator classifies a citation, increment a counter with a bounded set of result values:
 
 ```java
 public enum CitationValidationResult {
@@ -521,19 +521,19 @@ public void recordCitationResult(
 }
 ```
 
-Từ counter, dashboard có thể tính:
+From this counter, dashboards can compute:
 
 \[
 CitationValidityRate = \frac{VALID}{VALID + INVALID}
 \]
 
-Trong đó `INVALID` là tổng các kết quả thất bại thuộc cùng cohort và cùng định nghĩa. Nếu một citation có thể có nhiều lỗi, cần chọn một primary failure reason hoặc ghi các dimension độc lập để tránh đếm một citation nhiều lần trong mẫu số.
+Where `INVALID` is the sum of failure outcomes in the same cohort and under the same definition. If a citation can exhibit multiple failures, pick one primary failure reason or record independent dimensions so a single citation is not counted multiple times in the denominator.
 
-Nên ghi thêm số câu trả lời có yêu cầu citation nhưng không tạo citation nào. Nếu chỉ đếm các citation được sinh, hệ thống có thể che giấu trường hợp model bỏ qua hoàn toàn việc dẫn nguồn.
+Also track answers that require citations yet produce none. Counting only generated citations can hide cases where the model skips attribution altogether.
 
-### 16.1. Tách validity theo lớp
+### 16.1. Separating Validity by Layer
 
-Một citation có thể qua membership nhưng thất bại ở claim support. Nên có metric riêng:
+A citation can pass membership yet fail claim support. Maintain separate metrics:
 
 - `rag.citation.membership.valid`.
 - `rag.citation.source.valid`.
@@ -542,11 +542,11 @@ Một citation có thể qua membership nhưng thất bại ở claim support. N
 - `rag.citation.claim_support`.
 - `rag.answer.citation_required_but_missing`.
 
-Đặt định nghĩa và mẫu số cho từng metric trong dashboard. Không so sánh tỷ lệ giữa hai release nếu cách phân loại hoặc denominator đã thay đổi mà chưa ghi chú.
+Document definitions and denominators for every metric on dashboards. Do not compare rates between two releases if classification rules or denominators changed without annotation.
 
-## 17. Kết hợp Spring AI Document metadata và citation registry
+## 17. Combining Spring AI Document Metadata and Citation Registry
 
-Spring AI `Document` mang nội dung cùng metadata. Khi ingest, nên giữ các trường provenance ổn định để citation validator có thể xác minh:
+A Spring AI `Document` carries content alongside metadata. During ingestion, keep stable provenance fields so the citation validator can verify them:
 
 ```java
 Map<String, Object> metadata = Map.of(
@@ -554,21 +554,21 @@ Map<String, Object> metadata = Map.of(
     "sourceVersion", "v4",
     "sourceSnapshotId", "hr-leave-v4-snapshot",
     "chunkId", "HR-LEAVE:v4:chunk:0017",
-    "title", "Chính sách nghỉ phép",
+    "title", "Leave Policy",
     "pageNumber", 12,
-    "sectionPath", "Nghỉ phép > Thời hạn đăng ký"
+    "sectionPath", "Leave > Request Deadline"
 );
 
 Document document = Document.builder()
     .id("HR-LEAVE:v4:chunk:0017")
-    .text("Yêu cầu nghỉ phép cần được gửi trước ...")
+    .text("Leave requests must be submitted in advance ...")
     .metadata(metadata)
     .build();
 ```
 
-Đoạn code minh họa metadata do ứng dụng quản lý; builder và cách lưu metadata phải tương thích với Spring AI version và vector store. Một số backend chỉ hỗ trợ metadata scalar hoặc có giới hạn kiểu dữ liệu. Có thể giữ cấu trúc citation đầy đủ trong kho metadata riêng, còn vector store lưu các khóa lọc và định danh cần thiết.
+This snippet illustrates application-managed metadata; builders and metadata storage must match your Spring AI version and vector store. Some backends only support scalar metadata or impose type restrictions. You can keep full citation structures in a dedicated metadata store while storing filtering keys and identifiers in the vector store.
 
-Sau retrieval, adapter của ứng dụng có thể tạo một `RetrievalHit` chứa `Document`, score gốc, score type và rank. Cách này giúp không phụ thuộc vào việc mọi vector store trả score theo cùng một API hoặc semantics.
+After retrieval, the application adapter can construct a `RetrievalHit` holding the `Document`, raw score, score type, and rank. This avoids assuming every vector store exposes scores via the same API or semantics.
 
 ```java
 public record RetrievalHit(
@@ -579,11 +579,11 @@ public record RetrievalHit(
 ) {}
 ```
 
-Không tự gán `rawScore` từ metadata do người upload cung cấp. Score phải đến từ kết quả retrieval/reranker đã được adapter xác nhận.
+Never populate `rawScore` from uploader-supplied metadata. Scores must come from retrieval/reranker results verified by the adapter.
 
-## 18. Replay tập kiểm chứng và lưu kết quả
+## 18. Replaying Validation Datasets and Storing Results
 
-Một evaluation runner nên chạy cùng một tập query qua retriever và ghi lại toàn bộ candidate có thứ hạng:
+An evaluation runner should execute the same query set against the retriever and record all ranked candidates:
 
 ```java
 public record CandidateEvaluation(
@@ -602,220 +602,220 @@ public record RetrievalEvaluationRun(
 ) {}
 ```
 
-Đây là DTO minh họa. Với mỗi query, runner:
+These are illustrative DTOs. For each query, the runner:
 
-1. Áp dụng cùng scope/filter như test case.
-2. Gọi retriever với topK cố định.
-3. Ánh xạ candidate về evidence ID chuẩn.
-4. Gắn relevance grade từ ground truth.
-5. Lưu rank và score gốc cùng score type.
-6. Tính Hit Rate@k, Recall@k, Precision@k, MRR và nDCG.
-7. Lưu cấu hình model, index, corpus và thời điểm chạy.
+1. Applies the same scope/filters as the test case.
+2. Calls the retriever with a fixed `topK`.
+3. Maps candidates to canonical evidence IDs.
+4. Attaches ground-truth relevance grades.
+5. Stores rank and raw score along with score type.
+6. Computes Hit Rate@k, Recall@k, Precision@k, MRR, and nDCG.
+7. Saves model, index, corpus configuration, and run timestamp.
 
-Kết quả nên là artifact có thể so sánh theo version, không phải metric tag cho từng case. Nhờ đó có thể xem query cụ thể nào regression mà không làm phình cardinality của metrics production.
+Results should be version-comparable artifacts rather than per-case metric tags. This lets you see which specific queries regressed without inflating production metric cardinality.
 
-## 19. Đánh giá citation trên cùng tập kiểm chứng
+## 19. Evaluating Citations on the Same Validation Dataset
 
-Sau khi retrieval và generation chạy trên test case, đánh giá citation theo các bước:
+After retrieval and generation run on test cases, evaluate citations through these steps:
 
-1. Parse citation ID trong output.
-2. Kiểm tra membership với evidence registry.
-3. Resolve source/version/page từ metadata.
-4. Kiểm tra source và version đúng với expected sources.
-5. Kiểm tra quyền truy cập trong test scope.
-6. Đánh giá claim support bằng nhãn chuẩn hoặc evaluator.
-7. Đo citation validity, citation precision và citation coverage.
-8. Ghi trạng thái `ANSWERED`, `PARTIAL`, `INSUFFICIENT` hoặc `CONFLICTING`.
+1. Parse citation IDs from the output.
+2. Check membership against the evidence registry.
+3. Resolve source/version/page from metadata.
+4. Check that source and version match expected sources.
+5. Verify access permissions within the test scope.
+6. Evaluate claim support using gold labels or an evaluator.
+7. Measure citation validity, citation precision, and citation coverage.
+8. Record status as `ANSWERED`, `PARTIAL`, `INSUFFICIENT`, or `CONFLICTING`.
 
-Tập kiểm chứng nên có các nhóm:
+The validation dataset should include groups such as:
 
-- Câu hỏi đủ bằng chứng với một nguồn.
-- Câu hỏi cần nhiều nguồn.
-- Câu hỏi thiếu dữ liệu và cần abstain.
-- Câu hỏi có tài liệu trùng hoặc nhiều version.
-- Câu hỏi có nguồn mâu thuẫn.
-- Câu hỏi có nguồn ngoài quyền để kiểm tra tenant isolation.
-- Câu hỏi có citation location hoặc version bị cố tình làm sai trong test fixture.
+- Questions with sufficient evidence from a single source.
+- Questions requiring multiple sources.
+- Questions lacking data that require abstention.
+- Questions with duplicate documents or multiple versions.
+- Questions with conflicting sources.
+- Questions with unauthorized sources to verify tenant isolation.
+- Questions with deliberately corrupted citation locations or versions in test fixtures.
 
-Không chỉ dùng câu hỏi dễ có một đoạn trả lời duy nhất. Các trường hợp thiếu dữ liệu, conflict và version history là nơi citation validator có giá trị lớn.
+Do not use only easy questions answered by a single passage. Missing data, conflicts, and version histories are where citation validators deliver the greatest value.
 
-## 20. Theo dõi score drift
+## 20. Monitoring Score Drift
 
-Score drift là thay đổi phân phối score theo thời gian hoặc giữa các cấu hình. Nguyên nhân có thể gồm:
+Score drift is a shift in score distribution over time or between configurations. Causes can include:
 
-- Embedding model hoặc version mới.
-- Corpus thay đổi, thêm nhiều tài liệu mới hoặc xóa nguồn cũ.
-- Parser/chunker thay đổi làm nội dung chunk khác.
-- Index được rebuild hoặc tham số index thay đổi.
-- Filter metadata hoặc topK thay đổi.
-- Query distribution của người dùng thay đổi.
-- Reranker model hoặc preprocessing thay đổi.
+- A new embedding model or version.
+- Corpus changes, adding many new documents or deleting old sources.
+- Parser/chunker changes altering chunk contents.
+- Index rebuilds or changed index parameters.
+- Changed metadata filters or `topK`.
+- Shifts in user query distribution.
+- Changes in the reranker model or preprocessing.
 
-Một số tín hiệu:
+Warning signs:
 
-- Trung vị và p10/p90 score top-1 thay đổi.
-- Tỷ lệ query có top score dưới threshold tăng.
-- Tỷ lệ empty retrieval tăng.
-- Score gap top-1/top-2 thay đổi.
-- Score tăng nhưng Recall@k hoặc nDCG giảm trên benchmark.
-- Tỷ lệ candidate score cao nhưng không liên quan tăng.
+- Median and p10/p90 top-1 scores shift.
+- Share of queries with top scores below threshold rises.
+- Empty retrieval rate increases.
+- Top-1/top-2 score gap changes.
+- Scores rise while benchmark Recall@k or nDCG drops.
+- Share of high-scoring yet irrelevant candidates increases.
 
-Score drift không tự động đồng nghĩa quality drift. Hãy chạy lại tập kiểm chứng để xác định thay đổi có ảnh hưởng thực tế đến retrieval quality không.
+Score drift does not automatically mean quality drift. Replay the validation dataset to determine whether the shift actually affects retrieval quality.
 
-## 21. Theo dõi citation validity drift
+## 21. Monitoring Citation Validity Drift
 
-Citation validity có thể suy giảm khi:
+Citation validity can degrade when:
 
-- Prompt hoặc output schema thay đổi khiến model tạo ID sai.
-- Context selection loại evidence nhưng prompt vẫn chứa citation reference cũ.
-- Metadata bị mất qua vector store hoặc document transformation.
-- Version mới được ingest nhưng citation resolver vẫn trỏ snapshot cũ.
-- Parser/chunker thay đổi page/section offset.
-- Model tạo URL hoặc page number tự do thay vì evidence ID.
-- Authorization policy thay đổi nhưng citation registry không được cập nhật.
+- Prompt or output schema changes cause the model to emit invalid IDs.
+- Context selection drops evidence while the prompt still carries stale citation references.
+- Metadata is lost across the vector store or document transformations.
+- A new version is ingested while the citation resolver still points to an old snapshot.
+- Parser/chunker updates alter page/section offsets.
+- The model generates free-form URLs or page numbers instead of evidence IDs.
+- Authorization policies change without updating the citation registry.
 
-Hãy phân rã failure reason. Ví dụ `UNKNOWN_EVIDENCE` tăng thường gợi ý lỗi output mapping; `VERSION_INVALID` tăng có thể liên quan ingestion hoặc version filter; `CLAIM_UNSUPPORTED` tăng có thể do prompt, context hoặc generation.
+Break down failure reasons. For instance, rising `UNKNOWN_EVIDENCE` often points to an output mapping bug; rising `VERSION_INVALID` may relate to ingestion or version filtering; rising `CLAIM_UNSUPPORTED` may stem from prompt, context, or generation issues.
 
-Không gộp tất cả lỗi thành một `citation_invalid=true` nếu cần điều tra nguyên nhân. Có thể có một metric tổng hợp cho SLO và các counter chi tiết cho phân tích.
+Do not collapse all failures into a single `citation_invalid=true` flag when root-cause investigation is needed. You can keep one aggregate metric for SLOs alongside granular counters for diagnostics.
 
-## 22. Kết hợp metrics, traces và evaluation artifacts
+## 22. Combining Metrics, Traces, and Evaluation Artifacts
 
-Ba loại dữ liệu phục vụ ba câu hỏi:
+Three data types answer three questions:
 
-| Loại dữ liệu | Phạm vi | Dùng để |
+| Data Type | Scope | Used For |
 |---|---|---|
-| Metrics | Tổng hợp nhiều request theo cửa sổ thời gian | Theo dõi trend, SLO và cảnh báo |
-| Traces | Một request cụ thể qua các stage | Tìm bottleneck và nguyên nhân của một lỗi |
-| Evaluation artifacts | Một lần chạy trên tập câu hỏi có nhãn | So sánh chất lượng giữa model/config/corpus versions |
+| Metrics | Aggregated across many requests over time windows | Tracking trends, SLOs, and alerting |
+| Traces | One specific request across stages | Locating bottlenecks and causes of an individual error |
+| Evaluation artifacts | One run over a labeled question dataset | Comparing quality across model/config/corpus versions |
 
-Metrics không nên chứa query hoặc document ID làm tag. Trace có thể mang `requestId`, stage và một số thuộc tính an toàn. Evaluation artifact có thể lưu case ID và evidence ID trong kho kiểm thử được kiểm soát truy cập.
+Metrics must not carry queries or document IDs as tags. Traces can carry `requestId`, stage, and safe attributes. Evaluation artifacts can store case IDs and evidence IDs in an access-controlled test store.
 
-Spring AI tích hợp observability qua Micrometer cho một số thành phần như chat model, embedding model và vector store tùy phiên bản/integration. Ứng dụng có thể bổ sung custom timers/counters cho score, evidence registry và citation validation. Hãy kiểm tra span thực tế của phiên bản đang dùng và tránh tạo metric trùng với observation có sẵn.
+Spring AI integrates observability via Micrometer for components such as chat models, embedding models, and vector stores depending on version/integration. Applications can add custom timers/counters for scores, evidence registries, and citation validation. Inspect actual spans emitted by your version and avoid duplicating built-in observation metrics.
 
-## 23. Cảnh báo và ngưỡng theo mục tiêu chất lượng
+## 23. Alerts and Thresholds Based on Quality Goals
 
-Không nên đặt ngưỡng cảnh báo chỉ từ một lần chạy hoặc một con số tùy ý. Hãy xác định SLO theo loại câu hỏi và rủi ro nghiệp vụ.
+Do not set alert thresholds from a single run or an arbitrary number. Define SLOs by question category and business risk.
 
-Ví dụ các điều kiện cảnh báo:
+Example alert conditions:
 
-- Retrieval empty rate tăng đột ngột so với baseline.
-- Recall@k hoặc nDCG trên benchmark giảm vượt mức cho phép sau release.
-- Tỷ lệ top score dưới threshold tăng liên tục.
-- Citation membership failure lớn hơn 0 trong luồng bắt buộc phải dẫn nguồn.
-- Citation source/version/location failure tăng vượt ngưỡng.
-- Claim support rate giảm trên tập kiểm chứng.
-- Tỷ lệ answer không có citation tăng ở loại câu hỏi yêu cầu nguồn.
-- Một tenant hoặc nhóm tài liệu có regression rõ rệt trong benchmark riêng.
+- Retrieval empty rate surges sharply compared to baseline.
+- Benchmark Recall@k or nDCG drops beyond allowed tolerance after a release.
+- Share of top scores below threshold rises steadily.
+- Citation membership failures exceed 0 in flows requiring mandatory attribution.
+- Citation source/version/location failures exceed thresholds.
+- Claim support rate drops on the validation dataset.
+- Rate of answers missing citations rises on question types requiring sources.
+- A specific tenant or document group shows clear regression in a dedicated benchmark.
 
-Với kiểm soát bảo mật, citation trỏ đến nguồn ngoài quyền cần được coi là sự cố nghiêm trọng dù tỷ lệ tổng rất thấp. Với các metric chất lượng khác, nên dùng cửa sổ đủ lớn và kiểm tra sample count để tránh cảnh báo từ vài request.
+From a security standpoint, a citation pointing to an unauthorized source must be treated as a severe incident even when the overall rate is tiny. For other quality metrics, use sufficiently wide windows and check sample counts to prevent alerts triggered by a handful of requests.
 
-## 24. Ví dụ đọc dashboard
+## 24. Example: Reading a Dashboard
 
-Giả sử sau khi đổi embedding model, dashboard cho thấy:
+Suppose after switching embedding models, a dashboard shows:
 
-| Chỉ số | Trước | Sau |
+| Indicator | Before | After |
 |---|---:|---:|
-| Median top-1 score | 0,81 | 0,76 |
-| Empty retrieval rate | 2,0% | 2,2% |
-| Recall@5 trên benchmark | 94% | 87% |
-| MRR@10 | 0,88 | 0,79 |
-| Citation membership rate | 99,8% | 99,8% |
+| Median top-1 score | 0.81 | 0.76 |
+| Empty retrieval rate | 2.0% | 2.2% |
+| Benchmark Recall@5 | 94% | 87% |
+| MRR@10 | 0.88 | 0.79 |
+| Citation membership rate | 99.8% | 99.8% |
 | Claim support rate | 96% | 89% |
 
-Diễn giải:
+Interpretation:
 
-1. Score top-1 giảm là tín hiệu cần điều tra, nhưng chưa đủ kết luận model mới kém.
-2. Empty retrieval gần như không đổi, nghĩa là hệ thống vẫn tìm được kết quả cho phần lớn query.
-3. Recall@5 và MRR giảm rõ trên tập kiểm chứng, cho thấy evidence chuẩn ít xuất hiện hoặc đứng thấp hơn.
-4. Citation membership không đổi vì model vẫn tham chiếu ID hợp lệ.
-5. Claim support giảm, cho thấy citation hợp lệ về membership không đồng nghĩa nội dung được dẫn hỗ trợ claim.
+1. The drop in top-1 score is a signal to investigate, though insufficient by itself to conclude the new model is worse.
+2. Empty retrieval barely changed, meaning the system still finds results for most queries.
+3. Recall@5 and MRR fell noticeably on the validation dataset, indicating gold evidence appears less often or ranks lower.
+4. Citation membership remained unchanged because the model still references valid IDs.
+5. Claim support fell, showing that valid membership citations do not guarantee the cited passages support claims.
 
-Hướng điều tra là embedding quality, preprocessing, dimension, query/document normalization và index configuration. Không nên chỉ hạ threshold để tăng số candidate nếu điều đó làm context nhiễu hơn.
+Investigation should focus on embedding quality, preprocessing, dimensions, query/document normalization, and index configuration. Do not simply lower the threshold to admit more candidates if that makes context noisier.
 
-Các số liệu trong bảng là ví dụ minh họa, không phải benchmark của Spring AI hoặc một provider cụ thể.
+Numbers in the table are illustrative examples, not benchmarks of Spring AI or any specific provider.
 
-## 25. Bảo vệ dữ liệu khi quan sát
+## 25. Protecting Data During Observability
 
-Observability có thể vô tình thu thập dữ liệu người dùng hoặc nội dung tài liệu. Cần phân biệt metric tổng hợp với dữ liệu chẩn đoán chi tiết.
+Observability can inadvertently capture user data or document contents. Separate aggregated metrics from detailed diagnostic data.
 
-- Không dùng raw query, user ID, tenant ID, source ID hoặc chunk ID làm metric tag.
-- Không ghi toàn bộ document excerpt, prompt hoặc câu trả lời nhạy cảm vào trace mặc định.
-- Dùng ID nội bộ hoặc trace correlation có thời hạn và quyền truy cập phù hợp.
-- Lưu evaluation dataset trong vùng được quản lý, có kiểm soát quyền và retention.
-- Không trộn dữ liệu của tenant khác nhau trong cùng một benchmark nếu policy không cho phép.
-- Với LLM-as-a-judge, kiểm tra dữ liệu nào được gửi đến provider và áp dụng chính sách tương ứng.
-- Không tiết lộ tên nguồn ngoài quyền trong dashboard hoặc cảnh báo.
+- Never use raw queries, user IDs, tenant IDs, source IDs, or chunk IDs as metric tags.
+- Never record full document excerpts, prompts, or sensitive answers in default traces.
+- Use internal IDs or trace correlation with appropriate retention and access controls.
+- Store validation datasets in managed storage with access controls and retention policies.
+- Never mix different tenants' data into the same benchmark unless policy permits.
+- With LLM-as-a-judge, audit which data is sent to the provider and apply matching policies.
+- Never expose unauthorized source names in dashboards or alerts.
 
-Score có thể không chứa nội dung văn bản nhưng vẫn tiết lộ đặc điểm truy vấn hoặc nguồn nếu được liên kết với định danh nhạy cảm. Chỉ thu thập thuộc tính cần thiết cho mục đích vận hành và đánh giá.
+Even without text content, scores can still leak query or source characteristics if linked to sensitive identifiers. Collect only attributes needed for operations and evaluation.
 
-## 26. Kiểm thử instrumentation và metric definitions
+## 26. Testing Instrumentation and Metric Definitions
 
-Metric cần có unit test để tránh sai mẫu số hoặc đếm trùng. Các trường hợp nên kiểm tra:
+Metrics need unit tests to prevent wrong denominators or double counting. Cases to verify:
 
-1. Score hữu hạn được ghi đúng backend và score type.
-2. Score NaN hoặc vô hạn được đếm là invalid, không đưa vào histogram.
-3. Một query có kết quả rỗng làm tăng empty counter đúng một lần.
-4. Citation ID lạ làm tăng `UNKNOWN_EVIDENCE`.
-5. Citation đúng ID nhưng sai version được phân loại `VERSION_INVALID`.
-6. Citation đúng nguồn nhưng không hỗ trợ claim được phân loại riêng.
-7. Câu trả lời không yêu cầu citation không bị tính là citation validity 100%.
-8. Câu trả lời yêu cầu citation nhưng không tạo citation được tính vào missing-citation metric.
-9. Một citation có nhiều lỗi không làm mẫu số bị đếm nhiều lần ngoài quy ước.
-10. Metric tags chỉ chứa tập giá trị hữu hạn và không có dữ liệu nhạy cảm.
+1. Finite scores are recorded under the right backend and score type.
+2. NaN or infinite scores are counted as invalid and excluded from histograms.
+3. A query with empty results increments the empty counter exactly once.
+4. Unknown citation IDs increment `UNKNOWN_EVIDENCE`.
+5. Citations with valid IDs but wrong versions are classified as `VERSION_INVALID`.
+6. Citations pointing to the right source without supporting the claim are classified separately.
+7. Answers not requiring citations are not counted as 100% citation validity.
+8. Answers requiring citations that produce none are counted in the missing-citation metric.
+9. A citation with multiple errors does not cause the denominator to be counted multiple times outside convention.
+10. Metric tags contain only bounded value sets and no sensitive data.
 
-Nên có test tính metric trên một dataset nhỏ với kết quả mong đợi được tính thủ công. Ví dụ 8 citation, 7 citation hợp lệ theo toàn bộ rule thì validity rate phải là 87,5%; nếu một citation có hai failure reason, cần xác định cách đếm primary failure trước khi tính tổng.
+Include tests that compute metrics on a small dataset with manually calculated expected outcomes. For example, with 8 citations and 7 valid across all rules, the validity rate must be 87.5%; if one citation has two failure reasons, specify how the primary failure is counted before summing.
 
-## 27. Quy trình vận hành sau mỗi thay đổi
+## 27. Operational Workflow After Every Change
 
-Khi thay embedding model, vector store, chunker, reranker, threshold hoặc prompt:
+When changing embedding models, vector stores, chunkers, rerankers, thresholds, or prompts:
 
-1. Chạy smoke test để xác nhận pipeline hoạt động.
-2. Replay cùng dataset version và corpus snapshot.
-3. So sánh score distribution trong cùng score type.
-4. So sánh Recall@k, Precision@k, MRR/nDCG.
-5. Chạy generation và đánh giá citation validity, coverage, claim support.
-6. Kiểm tra nhóm câu hỏi thiếu dữ liệu và conflict.
-7. So sánh latency, token, throughput và cost.
-8. Chỉ triển khai khi đạt quality gate đã định nghĩa.
-9. Theo dõi canary/production metrics và rollback nếu có regression.
+1. Run smoke tests to confirm the pipeline works.
+2. Replay the same dataset version and corpus snapshot.
+3. Compare score distributions within the same score type.
+4. Compare Recall@k, Precision@k, and MRR/nDCG.
+5. Run generation and evaluate citation validity, coverage, and claim support.
+6. Check insufficient-data and conflict question groups.
+7. Compare latency, tokens, throughput, and cost.
+8. Deploy only when defined quality gates pass.
+9. Monitor canary/production metrics and roll back on regression.
 
-Không thay nhiều thành phần cùng lúc nếu mục tiêu là tìm nguyên nhân. Nếu bắt buộc thay đồng thời, cần giữ experiment record và có cách tách tác động bằng các lần replay bổ sung.
+Avoid changing multiple components simultaneously when the goal is root-cause attribution. If simultaneous changes are unavoidable, keep an experiment record and isolate effects through follow-up replays.
 
-## 28. Những nhầm lẫn thường gặp
+## 28. Common Misconceptions
 
-| Nhầm lẫn | Cách hiểu chính xác |
+| Misconception | Accurate Understanding |
 |---|---|
-| Score 0,9 nghĩa là 90% đúng | Score là tín hiệu theo metric/backend, không mặc định là xác suất |
-| Score càng cao luôn càng tốt | Phải biết score type và chiều tốt hơn; distance có thể thấp mới tốt |
-| Có thể so sánh score giữa hai embedding model | Thang điểm có thể thay đổi; so sánh bằng benchmark metrics |
-| Retrieval score tốt chứng minh câu trả lời đúng | Cần kiểm tra relevance, evidence support và generation |
-| Citation ID tồn tại nghĩa là citation hợp lệ | Còn phải kiểm tra source, version, location, authorization và claim support |
-| Citation validity bằng citation coverage | Validity kiểm tra citation đã tạo; coverage kiểm tra claim cần dẫn có được dẫn không |
-| Có thể tính Recall@k từ production không nhãn | Cần ground truth hoặc sample được gán nhãn |
-| Một metric tổng hợp đủ giải thích lỗi | Cần failure reason và trace để tìm nguyên nhân |
-| Metric tag có thể chứa document ID | Cardinality cao và rủi ro lộ dữ liệu; dùng trace/evaluation artifact |
-| Score drift luôn là quality regression | Phải kiểm tra lại Recall@k, MRR/nDCG và citation trên tập kiểm chứng |
-| LLM judge có thể tự xác nhận citation | Judge cần rubric, calibration và đối chiếu human labels |
+| A score of 0.9 means 90% accurate | Score is a backend/metric signal, not a probability by default |
+| Higher scores are always better | Know the score type and better direction; lower distance may be better |
+| Scores can be compared across two embedding models | Scales may change; compare using benchmark metrics |
+| Good retrieval score proves the answer is right | Relevance, evidence support, and generation still must be verified |
+| Citation ID exists means citation is valid | Source, version, location, authorization, and claim support must also pass |
+| Citation validity equals citation coverage | Validity checks generated citations; coverage checks whether claims requiring citations have them |
+| Recall@k can be computed from unlabeled production traffic | Ground truth or labeled samples are required |
+| One aggregate metric explains failures | Failure reasons and traces are needed for root-cause analysis |
+| Metric tags can hold document IDs | Causes high cardinality and data leak risk; use traces/evaluation artifacts |
+| Score drift always means quality regression | Re-check Recall@k, MRR/nDCG, and citations on the validation dataset |
+| LLM judge can validate citations on its own | Judges need rubrics, calibration, and comparison against human labels |
 
-## 29. Checklist triển khai
+## 29. Implementation Checklist
 
-- [ ] Đã ghi rõ score type và chiều tốt hơn cho từng backend.
-- [ ] Đã tách retrieval score khỏi reranker score.
-- [ ] Đã lưu model/version, corpus snapshot và index configuration của mỗi evaluation run.
-- [ ] Tập kiểm chứng có query, scope, expected evidence, source/version và nhãn relevance.
-- [ ] Đã đo score distribution theo rank và score type.
-- [ ] Đã đo Hit Rate@k, Recall@k, Precision@k, MRR hoặc nDCG.
-- [ ] Threshold được hiệu chỉnh trên tập calibration và kiểm tra trên holdout.
-- [ ] Citation registry được tạo từ evidence đã qua authorization và context selection.
-- [ ] Citation ID được kiểm tra membership theo đúng request.
-- [ ] Source, version, location và authorization được xác minh.
-- [ ] Claim support được đánh giá riêng với citation syntax/membership.
-- [ ] Đã định nghĩa citation validity, citation precision và citation coverage với mẫu số rõ ràng.
-- [ ] Đã theo dõi missing citation và `NO_CITATIONS` riêng.
-- [ ] Micrometer metrics dùng tag cardinality thấp, không chứa dữ liệu nhạy cảm.
-- [ ] Traces liên kết stage; evaluation artifacts lưu chi tiết theo case.
-- [ ] Có cảnh báo cho retrieval regression và citation failure theo mức độ rủi ro.
-- [ ] Đã kiểm thử metric definitions, failure classification và denominator.
-- [ ] Mỗi thay đổi model/index/prompt được replay trên cùng tập kiểm chứng.
+- [ ] Documented score types and better directions for each backend.
+- [ ] Separated retrieval scores from reranker scores.
+- [ ] Saved model/version, corpus snapshot, and index configuration for every evaluation run.
+- [ ] Validation dataset includes queries, scopes, expected evidence, source/version, and relevance labels.
+- [ ] Measured score distributions by rank and score type.
+- [ ] Measured Hit Rate@k, Recall@k, Precision@k, MRR, or nDCG.
+- [ ] Calibrated thresholds on a calibration set and verified on a holdout set.
+- [ ] Citation registry is constructed from evidence that passed authorization and context selection.
+- [ ] Citation IDs are checked for membership against the exact request.
+- [ ] Source, version, location, and authorization are verified.
+- [ ] Claim support is evaluated separately from citation syntax/membership.
+- [ ] Defined citation validity, citation precision, and citation coverage with explicit denominators.
+- [ ] Tracked missing citations and `NO_CITATIONS` separately.
+- [ ] Micrometer metrics use low-cardinality tags and contain no sensitive data.
+- [ ] Traces link stages; evaluation artifacts store per-case details.
+- [ ] Alerts exist for retrieval regression and citation failures aligned with risk levels.
+- [ ] Tested metric definitions, failure classifications, and denominators.
+- [ ] Replayed every model/index/prompt change on the same validation dataset.
 
-Theo dõi điểm truy xuất và tỷ lệ dẫn nguồn hợp lệ cần một tập kiểm chứng có nhãn, định nghĩa metric rõ ràng và khả năng nối kết quả retrieval với evidence/citation của từng request. Hãy giữ score theo đúng loại và backend, đánh giá retrieval bằng Recall@k, Precision@k, MRR hoặc nDCG, rồi kiểm tra citation qua membership, source/version, vị trí, quyền truy cập và mức hỗ trợ claim. Micrometer giúp tổng hợp xu hướng; tracing giúp điều tra request; evaluation artifacts giúp so sánh cấu hình trên cùng dữ liệu. Khi cả ba lớp được quản lý nhất quán, nhóm phát triển có thể phát hiện suy giảm chất lượng sớm mà không đánh đổi quyền riêng tư hoặc độ tin cậy của câu trả lời.
+Monitoring retrieval scores and valid citation rates requires a labeled validation dataset, unambiguous metric definitions, and the ability to connect retrieval results to each request's evidence and citations. Keep scores scoped by type and backend, evaluate retrieval with Recall@k, Precision@k, MRR, or nDCG, and verify citations across membership, source/version, location, access permissions, and claim support. Micrometer aggregates trends, tracing investigates individual requests, and evaluation artifacts compare configurations on the same data. When all three layers are managed consistently, engineering teams can catch quality degradation early without compromising privacy or answer trustworthiness.

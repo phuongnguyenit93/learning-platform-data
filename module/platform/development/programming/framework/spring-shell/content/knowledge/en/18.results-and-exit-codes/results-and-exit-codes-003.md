@@ -1,108 +1,108 @@
-# Ngoại lệ được báo về terminal và cơ chế xử lý mặc định
+# Exceptions Reported to the Terminal and Default Handling
 
-Một command có thể gặp lỗi khi đọc file, truy vấn dữ liệu, gọi dịch vụ bên ngoài hoặc xử lý đầu vào. Nếu command ném exception và không tự xử lý, Spring Shell tiếp nhận lỗi và hiển thị thông báo ngắn trên terminal. Cách xử lý mặc định giúp người dùng nhận biết command thất bại mà không bị tràn màn hình bởi toàn bộ stack trace.
+A command can fail when reading a file, querying data, calling an external service, or processing input. If a command throws an exception and does not catch it itself, Spring Shell intercepts the error and displays a short message on the terminal. The default handling lets the user know the command failed without flooding the screen with the entire stack trace.
 
-Trong Spring Shell 3.3, exception xảy ra bên trong command được shell bắt lại và hiển thị thành thông báo một dòng. Shell lưu exception gần nhất; người dùng có thể gọi built-in command `stacktrace` để xem chi tiết nguyên nhân và các cause lồng nhau. Nếu ứng dụng cần thông báo thân thiện hơn, có thể thêm phương thức `@ExceptionResolver` hoặc đăng ký `CommandExceptionResolver`.
+In Spring Shell 3.3, exceptions thrown inside a command are caught by the shell and rendered as a single-line message. The shell stores the most recent exception; the user can run the built-in `stacktrace` command to inspect the full cause details and nested causes. If the application needs friendlier messages, you can add `@ExceptionResolver` methods or register a `CommandExceptionResolver`.
 
-Exception handling và exit code có liên hệ nhưng không giống nhau. Thông báo được hiển thị trong terminal giúp người dùng hiểu lỗi; exit code giúp tiến trình gọi bên ngoài biết command thành công hay thất bại. Exit code có ý nghĩa chủ yếu khi Spring Shell chạy ở chế độ non-interactive.
+Exception handling and exit codes are related, but they are not the same thing. The message displayed in the terminal helps the user understand the error; the exit code lets an external calling process know whether the command succeeded or failed. Exit codes are mainly meaningful when Spring Shell runs in non-interactive mode.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Hiểu cách Spring Shell xử lý exception chưa được command bắt.
-- Phân biệt thông báo lỗi một dòng với stack trace đầy đủ.
-- Dùng built-in command `stacktrace` để chẩn đoán lỗi gần nhất.
-- Viết `@ExceptionResolver` cho exception của command legacy.
-- Đăng ký `CommandExceptionResolver` dùng chung hoặc theo từng command.
-- Hiểu thứ tự xử lý của resolver và cách chuyển tiếp exception chưa được xử lý.
-- Phân biệt lỗi phân tích option với lỗi phát sinh trong code command.
-- Hiểu mã thoát mặc định và chọn exit code phù hợp cho từng loại lỗi.
+- Understand how Spring Shell handles uncaught exceptions from commands.
+- Distinguish a single-line error message from a full stack trace.
+- Use the built-in `stacktrace` command to diagnose the most recent error.
+- Write `@ExceptionResolver` methods for legacy command exceptions.
+- Register a global or per-command `CommandExceptionResolver`.
+- Understand resolver ordering and how unhandled exceptions are forwarded.
+- Distinguish option-parsing errors from errors thrown inside command code.
+- Understand default exit codes and choose appropriate exit codes for each error category.
 
-> Bài này sử dụng Spring Shell 3.3.x. Ví dụ command dùng mô hình legacy `@ShellComponent`, `@ShellMethod`, `@ShellOption`; API resolver được nhập từ package tương ứng của Spring Shell 3.3.
+> This lesson uses Spring Shell 3.3.x. Command examples use the legacy `@ShellComponent`, `@ShellMethod`, and `@ShellOption` model; resolver APIs are imported from the corresponding Spring Shell 3.3 packages.
 
-## 1. Điều gì xảy ra khi command ném exception?
+## 1. What happens when a command throws an exception?
 
-Giả sử command `customer show` truy vấn khách hàng theo ID. Nếu không tìm thấy bản ghi, service ném `CustomerNotFoundException`. Nếu command không bắt exception này, lỗi được chuyển lên cơ chế xử lý kết quả của Spring Shell.
+Suppose the `customer show` command queries a customer by ID. If the record is not found, the service throws `CustomerNotFoundException`. If the command does not catch this exception, the error passes up to Spring Shell's result-handling mechanism.
 
-Luồng xử lý tổng quát:
+General flow:
 
 ~~~mermaid
 flowchart TD
-    A[Người dùng gọi command] --> B[Spring Shell phân tích đầu vào]
-    B --> C[Thực thi command method]
-    C --> D{Command hoàn tất?}
-    D -->|Có| E[Result handler hiển thị kết quả]
-    D -->|Không, có exception| F[Exception resolver chain]
-    F --> G{Có resolver xử lý?}
-    G -->|Có| H[Trả message và/hoặc exit code]
-    G -->|Không| I[Xử lý mặc định của shell]
-    I --> J[Hiển thị thông báo lỗi ngắn]
-    J --> K[Lưu exception gần nhất]
-    K --> L[Người dùng gọi stacktrace để xem chi tiết]
+    A[User invokes command] --> B[Spring Shell parses input]
+    B --> C[Execute command method]
+    C --> D{Command completed?}
+    D -->|Yes| E[Result handler displays result]
+    D -->|No, exception thrown| F[Exception resolver chain]
+    F --> G{Resolver handles it?}
+    G -->|Yes| H[Return message and/or exit code]
+    G -->|No| I[Shell default handling]
+    I --> J[Display short error message]
+    J --> K[Store most recent exception]
+    K --> L[User runs stacktrace to inspect details]
 ~~~
 
-Spring Shell có thể xử lý exception từ code command và một số lỗi phát sinh trong quá trình phân tích command. Các exception parser thường có resolver mặc định riêng. Vì vậy, lỗi thiếu option, sai kiểu dữ liệu và lỗi nghiệp vụ trong method có thể đi qua những nhánh xử lý khác nhau.
+Spring Shell can handle exceptions from command code as well as certain errors raised while parsing the command. Parser exceptions typically have their own default resolvers. Therefore, missing options, invalid data types, and business errors inside the method may flow through different handling branches.
 
-## 2. Thông báo mặc định trên terminal
+## 2. Default terminal error message
 
-Khi exception phát sinh bên trong command code, Spring Shell bắt exception và hiển thị thông báo một dòng. Mục tiêu là cung cấp dấu hiệu lỗi ngắn gọn để người dùng biết command không hoàn tất.
+When an exception occurs inside command code, Spring Shell catches the exception and displays a single-line message. The goal is to give a concise failure indicator so the user knows the command did not complete.
 
-Ví dụ:
+Example:
 
 ~~~java
 @ShellComponent
 public class CustomerCommands {
 
-    @ShellMethod(key = "customer show", value = "Hiển thị khách hàng theo ID.")
+    @ShellMethod(key = "customer show", value = "Display customer by ID.")
     public String show(@ShellOption("--id") long id) {
         if (id <= 0) {
-            throw new IllegalArgumentException("ID khách hàng phải lớn hơn 0.");
+            throw new IllegalArgumentException("Customer ID must be greater than 0.");
         }
-        return "Thông tin khách hàng #" + id;
+        return "Customer details #" + id;
     }
 }
 ~~~
 
-Khi gọi:
+When invoked:
 
 ~~~text
 shell:>customer show --id 0
 ~~~
 
-Spring Shell hiển thị thông báo lỗi ngắn thay vì in toàn bộ stack trace. Sau khi hiển thị lỗi, phiên interactive có thể tiếp tục nhận command tiếp theo. Việc một command thất bại không mặc nhiên làm toàn bộ REPL dừng lại.
+Spring Shell displays a short error message instead of printing the entire stack trace. After displaying the error, the interactive session can continue accepting the next command. A single command failure does not automatically terminate the entire REPL.
 
-Thông báo một dòng phù hợp cho lỗi thường gặp mà người dùng có thể tự sửa, ví dụ giá trị không hợp lệ hoặc bản ghi không tồn tại. Với lỗi kỹ thuật phức tạp, cần xem cause và stack trace để xác định vị trí phát sinh.
+A single-line message is suitable for common errors the user can fix themselves, such as an invalid value or a non-existent record. For complex technical errors, inspecting the cause and stack trace is necessary to locate where the failure originated.
 
-### Không nhầm lỗi parser với exception nghiệp vụ
+### Do not confuse parser errors with business exceptions
 
-Ví dụ, nếu `--id` cần số nguyên nhưng người dùng nhập `abc`, Spring Shell phát hiện lỗi trong giai đoạn phân tích hoặc chuyển đổi option trước khi gọi command method. Phương thức `show()` không được thực thi.
+For example, if `--id` expects an integer but the user enters `abc`, Spring Shell detects the error during option parsing or conversion before invoking the command method. The `show()` method is never executed.
 
 ~~~text
 shell:>customer show --id abc
 ~~~
 
-Trong khi đó, nếu người dùng nhập `--id 0`, parser có thể chuyển đổi thành công sang `long`; command method chạy rồi ném `IllegalArgumentException`. Đây là exception từ logic command.
+By contrast, if the user enters `--id 0`, the parser converts it to `long` successfully; the command method runs and throws `IllegalArgumentException`. This is an exception from command logic.
 
-| Tình huống | Giai đoạn | Ví dụ |
+| Scenario | Stage | Example |
 |---|---|---|
-| Thiếu option bắt buộc | Phân tích command | Không truyền `--id` |
-| Sai định dạng kiểu | Chuyển đổi option | `--id abc` trong khi tham số là `long` |
-| Giá trị không hợp lệ theo nghiệp vụ | Thực thi command | `--id 0` |
-| Không tìm thấy dữ liệu | Thực thi service/domain | ID hợp lệ về cú pháp nhưng không tồn tại |
-| Lỗi hạ tầng | Thực thi service/I/O | Database timeout hoặc file không đọc được |
+| Missing required option | Command parsing | Omitting `--id` |
+| Invalid type format | Option conversion | `--id abc` when parameter is `long` |
+| Business-invalid value | Command execution | `--id 0` |
+| Data not found | Service/domain execution | Syntactically valid ID that does not exist |
+| Infrastructure error | Service/I/O execution | Database timeout or unreadable file |
 
-Phân biệt các giai đoạn giúp chọn đúng nơi xử lý lỗi. Không nên viết `try/catch` trong command để xử lý lỗi parser vì method chưa được gọi khi parser thất bại.
+Distinguishing these stages helps you choose the right place to handle errors. Do not write `try/catch` inside a command to catch parser errors, because the method has not been called when the parser fails.
 
-## 3. Xem chi tiết bằng command stacktrace
+## 3. Viewing details with the stacktrace command
 
-Spring Shell lưu exception gần nhất xảy ra trong command. Khi cần xem nguyên nhân đầy đủ, chạy:
+Spring Shell stores the most recent exception thrown in a command. When you need to inspect the full cause, run:
 
 ~~~text
 shell:>stacktrace
 ~~~
 
-Command `stacktrace` hiển thị chi tiết exception trên console, bao gồm stack trace và các cause lồng nhau nếu có. Điều này hữu ích khi thông báo một dòng chỉ cho biết lỗi tổng quát nhưng nguyên nhân thực tế nằm sâu hơn.
+The `stacktrace` command prints exception details to the console, including the stack trace and any nested causes. This is helpful when the single-line message only reports a high-level error while the root cause lies deeper.
 
-Ví dụ chuỗi exception:
+Example exception chain:
 
 ~~~text
 CustomerImportException
@@ -110,35 +110,35 @@ CustomerImportException
     caused by IOException
 ~~~
 
-Thông báo ngắn có thể chỉ hiển thị `CustomerImportException`. Stack trace giúp lần theo `IllegalStateException`, `IOException` và vị trí code tạo ra lỗi ban đầu.
+The short message might only show `CustomerImportException`. The stack trace lets you trace `IllegalStateException`, `IOException`, and the exact line of code that initially raised the error.
 
-### Khi nào dùng stacktrace?
+### When should you use stacktrace?
 
-- Khi thông báo ngắn chưa đủ để xác định nguyên nhân.
-- Khi exception có nested cause.
-- Khi cần tìm lớp và dòng code phát sinh lỗi.
-- Khi tái hiện lỗi trong môi trường phát triển hoặc kiểm thử.
+- When the short message is not enough to identify the cause.
+- When the exception has nested causes.
+- When you need to locate the class and line number where the error occurred.
+- When reproducing a bug in development or testing environments.
 
-Trong môi trường production, stack trace có thể chứa đường dẫn file, tên lớp nội bộ, SQL hoặc thông tin cấu hình. Chỉ người có quyền chẩn đoán mới nên xem nội dung chi tiết. Không nên đưa toàn bộ stack trace vào thông báo mặc định cho người dùng cuối.
+In production environments, stack traces can expose file paths, internal class names, SQL, or configuration details. Only personnel authorized for diagnostics should view detailed traces. Do not include full stack traces in default messages shown to end users.
 
-Command `stacktrace` hiển thị exception gần nhất còn được shell giữ trong phiên. Nếu ứng dụng đã kết thúc ở chế độ non-interactive, người dùng không còn phiên shell đó để gọi `stacktrace`; khi cần điều tra, hãy dùng log ứng dụng hoặc cơ chế giám sát tương ứng.
+The `stacktrace` command displays the most recent exception retained by the shell in the current session. If the application has already exited in non-interactive mode, the user no longer has that shell session to invoke `stacktrace`; for investigation, rely on application logs or appropriate monitoring tools.
 
-## 4. Xử lý exception bằng @ExceptionResolver
+## 4. Handling exceptions with @ExceptionResolver
 
-Với command được đăng ký bằng `@ShellComponent`, có thể khai báo phương thức `@ExceptionResolver` trong cùng component để xử lý exception phát sinh từ các command method.
+For commands registered via `@ShellComponent`, you can declare `@ExceptionResolver` methods in the same component to handle exceptions thrown by its command methods.
 
-Ví dụ tạo exception riêng:
+Example creating a custom exception:
 
 ~~~java
 public class CustomerNotFoundException extends RuntimeException {
 
     public CustomerNotFoundException(long customerId) {
-        super("Không tìm thấy khách hàng có ID " + customerId);
+        super("Customer not found with ID " + customerId);
     }
 }
 ~~~
 
-Command và resolver:
+Command and resolver:
 
 ~~~java
 import org.springframework.shell.command.annotation.ExceptionResolver;
@@ -156,7 +156,7 @@ public class CustomerCommands {
         this.customerService = customerService;
     }
 
-    @ShellMethod(key = "customer show", value = "Hiển thị khách hàng theo ID.")
+    @ShellMethod(key = "customer show", value = "Display customer by ID.")
     public String show(@ShellOption("--id") long id) {
         return customerService.findById(id)
                 .map(Customer::toString)
@@ -171,27 +171,27 @@ public class CustomerCommands {
 }
 ~~~
 
-Resolver nhận đúng kiểu exception cần xử lý và trả về `String`. Spring Shell hiển thị chuỗi đó trên terminal. `@ExitCode(code = 4)` đặt exit code cho kết quả xử lý exception này trong chế độ non-interactive.
+The resolver accepts the exact exception type to handle and returns a `String`. Spring Shell displays that string on the terminal. `@ExitCode(code = 4)` sets the exit code for this exception-handling outcome in non-interactive mode.
 
-Nếu không cần mã thoát riêng, có thể bỏ `@ExitCode`; khi resolver trả `String`, mã thoát mặc định của kiểu kết quả này là `1`.
+If you do not need a custom exit code, you can omit `@ExitCode`; when a resolver returns `String`, the default exit code for this return type is `1`.
 
-### Resolver có thể nhận exception lồng bên trong
+### Resolvers can match nested exceptions
 
-Exception cần xử lý có thể là exception gốc được ném trực tiếp hoặc một cause nằm trong exception wrapper. Spring Shell có thể tìm exception phù hợp ở các cấp cause khác nhau.
+The exception to handle can be the root exception thrown directly or a cause inside a wrapper exception. Spring Shell can search for a matching exception across cause levels.
 
-Khi nhiều phương thức resolver cùng khớp, exception ở root thường được ưu tiên hơn exception chỉ xuất hiện ở cause. Spring Shell dùng `ExceptionDepthComparator` để sắp xếp theo độ sâu kiểu exception. Nên khai báo kiểu exception cụ thể trong tham số phương thức resolver để việc khớp rõ ràng.
+When multiple resolver methods match, a root-level exception is normally prioritized over an exception appearing only as a cause. Spring Shell uses `ExceptionDepthComparator` to sort by exception depth. Declare specific exception types in resolver method parameters so matching stays unambiguous.
 
-### Các kiểu giá trị trả về của resolver
+### Resolver return types
 
-`@ExceptionResolver` hỗ trợ ba kiểu trả về thường dùng:
+`@ExceptionResolver` supports three common return types:
 
-| Kiểu trả về | Ý nghĩa |
+| Return type | Meaning |
 |---|---|
-| `String` | Chuỗi được hiển thị trên shell; exit code mặc định là `1` |
-| `CommandHandlingResult` | Trả về message và exit code tường minh |
-| `void` | Resolver được xem là đã xử lý exception; exit code mặc định là `0` |
+| `String` | String displayed on the shell; default exit code is `1` |
+| `CommandHandlingResult` | Returns an explicit message and exit code |
+| `void` | The resolver is considered to have handled the exception; default exit code is `0` |
 
-Ví dụ trả về `CommandHandlingResult`:
+Example returning `CommandHandlingResult`:
 
 ~~~java
 import org.springframework.shell.command.CommandHandlingResult;
@@ -201,14 +201,14 @@ import org.springframework.shell.command.annotation.ExceptionResolver;
 public CommandHandlingResult handleCustomerNotFound(
         CustomerNotFoundException ex) {
     return CommandHandlingResult.of(
-            "Không tìm thấy khách hàng. Hãy kiểm tra lại ID.",
+            "Customer not found. Please check the ID.",
             4);
 }
 ~~~
 
-`CommandHandlingResult.of(message, exitCode)` cho phép trả thông báo và mã thoát trong cùng một kết quả. Dùng cách này khi muốn thể hiện rõ cả nội dung lỗi lẫn trạng thái của command.
+`CommandHandlingResult.of(message, exitCode)` lets you return both the message and exit code in one result. Use this when you want to express both the error content and the command status explicitly.
 
-Nếu resolver trả `void`, nó được xem là đã xử lý exception hoàn toàn. Có thể nhận thêm `Terminal` để ghi thông báo qua writer của JLine:
+If a resolver returns `void`, it is treated as having completely handled the exception. It can also accept `Terminal` to write a message via JLine's writer:
 
 ~~~java
 import java.io.PrintWriter;
@@ -222,18 +222,18 @@ import org.springframework.shell.command.annotation.ExitCode;
 public void handleStorageFailure(StorageUnavailableException ex,
                                  Terminal terminal) {
     PrintWriter writer = terminal.writer();
-    writer.println("Dịch vụ lưu trữ hiện không khả dụng.");
+    writer.println("Storage service is currently unavailable.");
     writer.flush();
 }
 ~~~
 
-Khi ghi trực tiếp qua `Terminal`, dùng writer do framework cung cấp và flush sau khi ghi. Không đóng writer của terminal vì đây là tài nguyên dùng chung của phiên shell.
+When writing directly through `Terminal`, use the writer provided by the framework and flush after writing. Do not close the terminal writer, because it is a shared resource for the shell session.
 
-## 5. CommandExceptionResolver dùng chung
+## 5. Shared CommandExceptionResolver
 
-`@ExceptionResolver` phù hợp với các command method trong một `@ShellComponent`. Nếu cần xử lý exception ở phạm vi toàn ứng dụng hoặc dùng chung cho command được đăng ký programmatic, có thể triển khai interface `CommandExceptionResolver`.
+`@ExceptionResolver` works well for command methods inside a single `@ShellComponent`. If you need application-wide exception handling or shared handling for programmatically registered commands, you can implement the `CommandExceptionResolver` interface.
 
-Resolver nhận exception và trả về `CommandHandlingResult`. Nếu không xử lý exception đó, trả `null` để chuyển tiếp cho resolver tiếp theo:
+The resolver receives an exception and returns a `CommandHandlingResult`. If it does not handle that exception, return `null` to pass it to the next resolver:
 
 ~~~java
 import org.springframework.shell.command.CommandExceptionResolver;
@@ -247,13 +247,13 @@ public class DomainExceptionResolver implements CommandExceptionResolver {
     public CommandHandlingResult resolve(Exception ex) {
         if (ex instanceof CustomerNotFoundException) {
             return CommandHandlingResult.of(
-                    "Không tìm thấy khách hàng được yêu cầu.",
+                    "Requested customer was not found.",
                     4);
         }
 
         if (ex instanceof StorageUnavailableException) {
             return CommandHandlingResult.of(
-                    "Dịch vụ lưu trữ tạm thời không khả dụng.",
+                    "Storage service is temporarily unavailable.",
                     5);
         }
 
@@ -262,7 +262,7 @@ public class DomainExceptionResolver implements CommandExceptionResolver {
 }
 ~~~
 
-Khi đăng ký thành Spring bean, resolver được áp dụng toàn cục. Nếu chỉ một command programmatic cần resolver riêng, thêm cấu hình sau vào builder của command đó:
+When registered as a Spring bean, the resolver applies globally. If only a single programmatic command needs a dedicated resolver, add the following configuration to that command's builder:
 
 ~~~java
 .withErrorHandling()
@@ -270,66 +270,66 @@ Khi đăng ký thành Spring bean, resolver được áp dụng toàn cục. N�
     .and()
 ~~~
 
-Resolver gắn trực tiếp với command được xử lý trước resolver toàn cục. Các resolver mặc định của Spring Shell cũng tham gia chuỗi để xử lý những lỗi phổ biến như lỗi phân tích command. Thứ tự resolver có thể điều chỉnh bằng `@Order` hoặc interface `Ordered`, tương tự các bean Spring khác.
+Resolvers attached directly to a command run before global resolvers. Spring Shell's built-in resolvers also participate in the chain to handle common failures such as command parsing errors. Resolver order can be tuned with `@Order` or the `Ordered` interface, just like other Spring beans.
 
-Không nên viết một resolver bắt mọi exception rồi trả về một thông báo chung. Resolver chỉ nên nhận những exception mà nó hiểu và có thể chuyển thành kết quả phù hợp. Trả `null` với exception không thuộc trách nhiệm của nó để giữ cơ hội xử lý cho resolver tiếp theo.
+Do not write a resolver that catches every exception and returns a generic message. A resolver should only accept exceptions it understands and can translate into a meaningful result. Return `null` for exceptions outside its responsibility so subsequent resolvers get a chance to handle them.
 
-## 6. Cơ chế xử lý mặc định và thứ tự resolver
+## 6. Default handling mechanism and resolver ordering
 
-Khi exception chưa được xử lý, nó đi lên `ResultHandlerService`, sau đó được xử lý bởi `ResultHandler` phù hợp. Chuỗi `CommandExceptionResolver` cho phép chuyển exception thành message và/hoặc exit code trong `CommandHandlingResult`.
+When an exception is not yet handled, it travels up to `ResultHandlerService` and is then processed by the appropriate `ResultHandler`. The `CommandExceptionResolver` chain allows converting exceptions into a message and/or exit code in `CommandHandlingResult`.
 
-Một số resolver mặc định được đăng ký để xử lý lỗi phổ biến trong quá trình phân tích command. Các resolver này dùng thứ tự ưu tiên dựa trên `CommandExceptionResolver.DEFAULT_PRECEDENCE`. Có thể dùng `@Order` hoặc `Ordered` để đặt resolver tùy chỉnh trước hoặc sau resolver mặc định khi thật sự cần.
+Several default resolvers are registered to handle common errors during command parsing. These resolvers use a precedence order based on `CommandExceptionResolver.DEFAULT_PRECEDENCE`. You can use `@Order` or `Ordered` to place custom resolvers before or after default resolvers when truly needed.
 
-| Giai đoạn | Thành phần | Kết quả |
+| Stage | Component | Result |
 |---|---|---|
-| Phân tích option | Parser và resolver parser mặc định | Thông báo lỗi cú pháp/chuyển đổi |
-| Thực thi command | Command method hoặc service | Kết quả hoặc exception |
-| Xử lý exception | Resolver theo command, resolver toàn cục và resolver mặc định | Message và/hoặc exit code |
-| Hiển thị | Result handler | Đưa kết quả xử lý ra terminal |
-| Chẩn đoán | Built-in `stacktrace` | Hiển thị chi tiết exception gần nhất |
+| Option parsing | Parser and default parser resolvers | Syntax/conversion error message |
+| Command execution | Command method or service | Result or exception |
+| Exception handling | Per-command, global, and default resolvers | Message and/or exit code |
+| Display | Result handler | Renders the handling result to the terminal |
+| Diagnostics | Built-in `stacktrace` | Displays details of the most recent exception |
 
-Khi dùng resolver tùy chỉnh, hãy xác định nó cần chạy ở phạm vi nào và có nên xử lý exception trước resolver mặc định hay không. Resolver quá rộng có thể làm mất thông báo parser hữu ích hoặc che khuất nguyên nhân thật.
+When using a custom resolver, decide which scope it should cover and whether it should process exceptions before default resolvers. An overly broad resolver can swallow helpful parser messages or obscure the real cause.
 
-## 7. Exit code mặc định khi chạy non-interactive
+## 7. Default exit codes in non-interactive runs
 
-Exit code là số nguyên được trả về môi trường gọi ứng dụng sau khi command kết thúc. Shell script, CI pipeline, scheduler hoặc tiến trình cha có thể dựa vào mã này để quyết định bước tiếp theo.
+An exit code is an integer returned to the calling environment after a command completes. Shell scripts, CI pipelines, schedulers, or parent processes can rely on this code to decide what to do next.
 
-Spring Shell 3.3 có hành vi mặc định:
+Spring Shell 3.3 has the following default behavior:
 
-| Kết quả | Exit code mặc định |
+| Outcome | Default exit code |
 |---|---:|
-| Lỗi phân tích option của command | `2` |
-| Lỗi chung khi xử lý command | `1` |
-| Không có lỗi | `0` |
+| Command option parsing error | `2` |
+| General error while processing command | `1` |
+| No error | `0` |
 
-Exit code có ý nghĩa chủ yếu trong non-interactive mode. Trong interactive shell, người dùng tiếp tục nhập command sau khi một command thất bại; mã thoát không đại diện cho việc toàn bộ phiên shell đã kết thúc.
+Exit codes are primarily meaningful in non-interactive mode. In the interactive shell, the user keeps entering commands after one command fails; the exit code does not indicate that the entire shell session has ended.
 
-Ví dụ chạy ứng dụng:
+Example running the application:
 
 ~~~powershell
 java -jar customer-shell.jar customer show --id abc
 Write-Output $LASTEXITCODE
 ~~~
 
-Trong ví dụ trên, option `--id` cần kiểu số nhưng nhận `abc`, nên lỗi phân tích/chuyển đổi option có exit code mặc định `2`. Nếu command chạy và ném một exception chung chưa được xử lý, exit code mặc định là `1`. Nếu command thành công, exit code là `0`.
+In the example above, the `--id` option requires a numeric type but receives `abc`, so the option parsing/conversion error has a default exit code of `2`. If the command runs and throws an unhandled general exception, the default exit code is `1`. If the command succeeds, the exit code is `0`.
 
-Trên Bash hoặc shell Unix, có thể xem mã thoát bằng:
+On Bash or a Unix shell, you can check the exit code with:
 
 ~~~bash
 java -jar customer-shell.jar customer show --id 42
 echo $?
 ~~~
 
-Không nên dùng exit code `0` cho một lỗi chỉ vì resolver đã hiển thị thông báo. Một resolver được xem là đã xử lý exception có thể trả mã mặc định `0` nếu phương thức trả `void`; nếu command vẫn thất bại theo nghĩa nghiệp vụ, hãy đặt `@ExitCode` hoặc trả `CommandHandlingResult` với mã khác `0`.
+Do not use exit code `0` for an error merely because a resolver displayed a message. A resolver treated as having handled an exception can default to exit code `0` if the method returns `void`; if the command still failed in a business sense, set `@ExitCode` or return a `CommandHandlingResult` with a non-zero code.
 
-## 8. Tùy chỉnh mã thoát
+## 8. Customizing exit codes
 
-Có hai cách phổ biến trong Spring Shell 3.3:
+There are two common ways in Spring Shell 3.3:
 
-- Với resolver annotation, dùng `@ExitCode` trên phương thức hoặc trả về `CommandHandlingResult` có mã cụ thể.
-- Với command programmatic, cấu hình mapping exception sang exit code trên `CommandRegistration`.
+- With annotation-based resolvers, use `@ExitCode` on the method or return a `CommandHandlingResult` with a specific code.
+- With programmatic commands, configure exception-to-exit-code mappings on `CommandRegistration`.
 
-Trong builder của command programmatic hiện có, thêm cấu hình mapping:
+In an existing programmatic command builder, add the mapping configuration:
 
 ~~~java
 .withExitCode()
@@ -338,11 +338,11 @@ Trong builder của command programmatic hiện có, thêm cấu hình mapping:
     .and()
 ~~~
 
-Có thể map theo một hàm nhận `Throwable` khi cần quyết định mã động dựa trên exception. Mapping `.withExitCode()` là cấu hình của `CommandRegistration`; tài liệu Spring Shell 3.3 không cung cấp cùng dạng mapping này trong annotation-based registration. Với legacy `@ExceptionResolver`, dùng `@ExitCode` hoặc `CommandHandlingResult` để trả mã của trường hợp đã xử lý.
+You can map using a function accepting `Throwable` when you need to determine the code dynamically from the exception. The `.withExitCode()` mapping is a `CommandRegistration` configuration; the Spring Shell 3.3 documentation does not provide the same mapping form in annotation-based registration. With legacy `@ExceptionResolver`, use `@ExitCode` or `CommandHandlingResult` to return the code for the handled case.
 
-### Exception tự mang exit code
+### Exceptions that carry their own exit code
 
-Spring Shell tích hợp với cơ chế exit code của Spring Boot. Có thể dùng exception riêng triển khai `ExitCodeGenerator` để cung cấp mã:
+Spring Shell integrates with Spring Boot's exit-code mechanism. You can use a custom exception implementing `ExitCodeGenerator` to supply the code:
 
 ~~~java
 import org.springframework.boot.ExitCodeGenerator;
@@ -364,97 +364,97 @@ public class CustomerImportException extends RuntimeException
 }
 ~~~
 
-Ví dụ này phù hợp khi exit code là một phần của hợp đồng exception và được nhiều tầng gọi sử dụng. Nếu mã thoát chỉ có ý nghĩa trong một command cụ thể, cấu hình ở resolver hoặc `CommandRegistration` thường dễ đọc hơn.
+This approach fits when the exit code is part of the exception's contract and shared across multiple calling layers. If the exit code only makes sense for one specific command, configuring it in a resolver or `CommandRegistration` is usually easier to read.
 
-## 9. Chọn nơi xử lý exception
+## 9. Choosing where to handle exceptions
 
-Không phải exception nào cũng cần được bắt tại cùng một tầng:
+Not every exception needs to be caught at the same layer:
 
-| Nơi xử lý | Khi phù hợp |
+| Handling layer | When it fits |
 |---|---|
-| Service/domain | Khi cần chuyển lỗi kỹ thuật thành lỗi nghiệp vụ hoặc áp dụng quy tắc chung cho nhiều kênh gọi |
-| `@ExceptionResolver` trong `@ShellComponent` | Khi muốn chuyển exception của nhóm command legacy thành thông báo thân thiện |
-| `CommandExceptionResolver` toàn cục | Khi cùng quy tắc xử lý được áp dụng cho nhiều command |
-| Resolver trong `CommandRegistration` | Khi chỉ một command programmatic có quy tắc lỗi riêng |
-| Cơ chế mặc định của Spring Shell | Khi không cần định dạng hoặc mã thoát đặc biệt |
+| Service/domain | When technical errors must be translated into business errors or shared rules apply across multiple channels |
+| `@ExceptionResolver` in `@ShellComponent` | When turning exceptions from a legacy command group into friendly messages |
+| Global `CommandExceptionResolver` | When the same handling rules apply across many commands |
+| Resolver in `CommandRegistration` | When only one programmatic command has dedicated error rules |
+| Spring Shell default mechanism | When no custom formatting or exit code is needed |
 
-Ví dụ, `CustomerNotFoundException` có thể được xử lý ở service để REST API và CLI đều nhận cùng một lỗi nghiệp vụ. Nếu chỉ cần thay đổi cách hiển thị trên terminal, resolver ở lớp shell có thể chuyển exception đó thành thông báo phù hợp với người dùng CLI.
+For example, `CustomerNotFoundException` can be handled in the service layer so both REST APIs and CLI receive the same business error. If only terminal presentation needs to change, a shell-layer resolver can convert that exception into a message tailored for CLI users.
 
-Không nên bắt `Exception` ở mọi command rồi chỉ trả về `ex.getMessage()`. Cách này khiến lỗi hạ tầng, lỗi lập trình và lỗi nghiệp vụ trông giống nhau; đồng thời có thể làm mất cause và stack trace hữu ích.
+Avoid catching `Exception` in every command and returning `ex.getMessage()`. This makes infrastructure errors, programming bugs, and business errors look identical, and can discard useful causes and stack traces.
 
-## 10. Thông báo lỗi tốt cho người dùng
+## 10. Writing good error messages for users
 
-Thông báo lỗi trên terminal nên giúp người dùng hiểu điều gì xảy ra và có thể làm gì tiếp theo. Một thông báo tốt thường có:
+Error messages on the terminal should help users understand what happened and what they can do next. A good message typically includes:
 
-- Đối tượng hoặc thao tác bị lỗi.
-- Nguyên nhân ở mức người dùng có thể hiểu.
-- Giá trị cần kiểm tra hoặc bước khắc phục.
-- Mã tham chiếu nếu cần liên hệ log hoặc bộ phận hỗ trợ.
+- The affected entity or operation.
+- The cause at a user-understandable level.
+- The value to check or corrective action.
+- A reference ID if they need to check logs or contact support.
 
-Ví dụ:
+Examples:
 
-| Thông báo kém hữu ích | Thông báo tốt hơn |
+| Unhelpful message | Better message |
 |---|---|
-| `RuntimeException` | `Không tìm thấy khách hàng có ID 42.` |
-| `Invalid input` | `Giá trị --limit phải nằm trong khoảng 1 đến 100.` |
-| `Access denied` | `Không thể đọc file đầu vào. Hãy kiểm tra quyền đọc của tài khoản đang chạy ứng dụng.` |
-| `Database error` | `Không thể kết nối cơ sở dữ liệu. Hãy thử lại sau hoặc liên hệ quản trị viên nếu lỗi tiếp tục.` |
+| `RuntimeException` | `Customer not found with ID 42.` |
+| `Invalid input` | `Value for --limit must be between 1 and 100.` |
+| `Access denied` | `Cannot read the input file. Check read permissions for the account running the application.` |
+| `Database error` | `Cannot connect to the database. Try again later or contact an administrator if the problem persists.` |
 
-Tránh đưa stack trace, SQL, token, mật khẩu, chuỗi kết nối hoặc thông tin nội bộ vào thông báo hiển thị mặc định. Ghi chi tiết kỹ thuật vào log có kiểm soát và cung cấp mã tham chiếu để truy vết khi cần.
+Avoid exposing stack traces, SQL, tokens, passwords, connection strings, or internal details in default user-facing messages. Write technical details to controlled logs and provide a reference ID for tracing when needed.
 
-## 11. Lỗi thường gặp
+## 11. Common pitfalls
 
-| Hiện tượng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible cause | Fix |
 |---|---|---|
-| Chỉ thấy một dòng lỗi, không thấy stack trace | Đây là hành vi mặc định của Spring Shell | Chạy `stacktrace` ngay sau lỗi trong phiên tương tác |
-| `stacktrace` không hiển thị lỗi mong muốn | Một command khác đã phát sinh exception sau lỗi cần xem | Chạy `stacktrace` ngay sau command thất bại |
-| `@ExceptionResolver` không được gọi | Resolver không nằm trong `@ShellComponent` phù hợp hoặc kiểu exception không khớp | Kiểm tra component scan, tham số resolver và cause chain |
-| Resolver nhận exception wrapper thay vì exception nghiệp vụ | Exception nghiệp vụ nằm trong nested cause | Khai báo kiểu exception cụ thể và kiểm tra cause matching |
-| Resolver xử lý cả lỗi không thuộc phạm vi | Phương thức dùng kiểu quá tổng quát | Chỉ nhận kiểu exception cần xử lý; để resolver khác xử lý phần còn lại |
-| Thông báo đã xử lý nhưng script vẫn coi là thành công | Resolver `void` mặc định exit code `0` | Đặt `@ExitCode` hoặc trả `CommandHandlingResult` có mã khác `0` |
-| Lỗi option trả mã khác dự kiến | Lỗi xảy ra ở parser, trước khi command method được gọi | Kiểm tra nhóm lỗi parsing; mặc định exit code parsing là `2` |
-| Command thất bại nhưng trả mã `0` | Exception bị bắt và chuyển thành kết quả thành công hoặc resolver trả `void` | Xác định rõ mã thoát theo hợp đồng của command |
-| Custom resolver không chạy trước resolver mặc định | Thứ tự resolver theo precedence | Điều chỉnh `@Order` hoặc `Ordered` sau khi xác định thứ tự cần thiết |
-| Stack trace chứa dữ liệu nội bộ | Exception message/cause chứa thông tin nhạy cảm | Giới hạn quyền xem, chuẩn hóa thông báo và quản lý log |
+| Only a single error line appears, no stack trace | This is Spring Shell's default behavior | Run `stacktrace` right after the error in an interactive session |
+| `stacktrace` does not show the expected error | Another command threw an exception after the one you wanted to inspect | Run `stacktrace` immediately after the failing command |
+| `@ExceptionResolver` is not invoked | Resolver is not inside the matching `@ShellComponent` or exception type does not match | Check component scanning, resolver parameters, and cause chain |
+| Resolver receives wrapper exception instead of business exception | Business exception is in a nested cause | Declare the specific exception type and verify cause matching |
+| Resolver handles errors outside its scope | Method parameter type is too broad | Accept only the specific exception types to handle; leave others to other resolvers |
+| Message handled, but scripts still treat it as success | `void` resolver defaults to exit code `0` | Add `@ExitCode` or return `CommandHandlingResult` with a non-zero code |
+| Option error returns an unexpected code | Error occurred in the parser before the command method was called | Check the parsing error category; default parsing exit code is `2` |
+| Command fails yet returns code `0` | Exception was caught and turned into a normal result, or resolver returned `void` | Explicitly specify exit codes according to the command's contract |
+| Custom resolver does not run before default resolvers | Resolver ordering follows precedence | Adjust `@Order` or `Ordered` after determining the required order |
+| Stack trace contains internal data | Exception message/cause holds sensitive information | Restrict viewing access, sanitize messages, and manage logs |
 
-## 12. Checklist xử lý exception
+## 12. Exception-handling checklist
 
-- Xác định lỗi phát sinh trong parser, command method, service hay hạ tầng.
-- Để Spring Shell xử lý mặc định khi không cần thông báo hoặc mã thoát riêng.
-- Dùng `stacktrace` để xem chi tiết exception gần nhất trong phiên tương tác.
-- Dùng exception nghiệp vụ cụ thể thay vì ném `RuntimeException` chung chung.
-- Dùng `@ExceptionResolver` cho nhóm command legacy cần thông báo riêng.
-- Dùng `CommandExceptionResolver` khi cần xử lý ở phạm vi toàn cục hoặc programmatic.
-- Trả `null` từ resolver toàn cục nếu exception không thuộc trách nhiệm của nó.
-- Kiểm tra thứ tự resolver khi có nhiều resolver cùng khớp.
-- Đặt exit code khác `0` cho command thất bại trong non-interactive mode.
-- Không để thông báo lỗi tiết lộ stack trace hoặc dữ liệu nhạy cảm cho người dùng cuối.
-- Ghi log chi tiết có kiểm soát để hỗ trợ chẩn đoán.
-- Kiểm thử cả thông báo hiển thị và exit code thực tế của tiến trình.
+- Identify whether the error originates in the parser, command method, service, or infrastructure.
+- Let Spring Shell's default handling work when custom messages or exit codes are not needed.
+- Use `stacktrace` to inspect details of the most recent exception in an interactive session.
+- Use specific business exceptions rather than throwing generic `RuntimeException`.
+- Use `@ExceptionResolver` for legacy command groups requiring custom messages.
+- Use `CommandExceptionResolver` when handling is needed globally or programmatically.
+- Return `null` from a global resolver if an exception is not its responsibility.
+- Verify resolver ordering when multiple resolvers match.
+- Set a non-zero exit code for failed commands in non-interactive mode.
+- Never let error messages leak stack traces or sensitive data to end users.
+- Log controlled details to support diagnostics.
+- Test both displayed messages and actual process exit codes.
 
-## 13. Bài tập thực hành
+## 13. Hands-on exercise
 
-Xây dựng command `customer import --file <path>` và xử lý các lỗi sau:
+Build a `customer import --file <path>` command and handle the following errors:
 
-1. File không tồn tại: ném `ImportFileNotFoundException`.
-2. File tồn tại nhưng không đúng định dạng: ném `InvalidImportFormatException`.
-3. Cơ sở dữ liệu không khả dụng: ném `StorageUnavailableException`.
-4. Để một lần chạy không có resolver tùy chỉnh và quan sát thông báo một dòng mặc định.
-5. Chạy `stacktrace` để xem chi tiết exception và cause.
-6. Thêm `@ExceptionResolver` trong `@ShellComponent` để xử lý `ImportFileNotFoundException`, trả thông báo có hướng dẫn sửa đường dẫn và exit code `4`.
-7. Thêm một `CommandExceptionResolver` toàn cục để xử lý `StorageUnavailableException`, trả message và exit code `5`.
-8. Với exception không thuộc hai loại trên, trả `null` từ resolver toàn cục và xác nhận cơ chế mặc định vẫn xử lý.
-9. Chạy ứng dụng ở non-interactive mode và kiểm tra exit code cho lỗi parser, lỗi chung và thành công.
-10. Xác nhận thông báo terminal không để lộ stack trace hoặc thông tin kết nối cơ sở dữ liệu.
+1. File does not exist: throw `ImportFileNotFoundException`.
+2. File exists but has an invalid format: throw `InvalidImportFormatException`.
+3. Database is unavailable: throw `StorageUnavailableException`.
+4. Run once without custom resolvers and observe the default single-line message.
+5. Run `stacktrace` to view the full exception and causes.
+6. Add an `@ExceptionResolver` in `@ShellComponent` to handle `ImportFileNotFoundException`, returning a message guiding the user to fix the path and exit code `4`.
+7. Add a global `CommandExceptionResolver` to handle `StorageUnavailableException`, returning a message and exit code `5`.
+8. For exceptions other than those two, return `null` from the global resolver and verify default handling still applies.
+9. Run the application in non-interactive mode and verify exit codes for parser errors, general errors, and success.
+10. Confirm that terminal messages do not leak stack traces or database connection details.
 
-Khi hoàn thành, hãy giải thích sự khác nhau giữa thông báo lỗi mặc định, stack trace, resolver tùy chỉnh và exit code mà tiến trình cha nhận được.
+Once finished, explain the differences between the default error message, stack trace, custom resolver output, and the exit code received by the parent process.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Shell 3.3 – Exception Handling](https://docs.spring.io/spring-shell/reference/3.3/commands/exceptionhandling/index.html): tổng quan exception handling và phạm vi ý nghĩa của exit code.
-- [Spring Shell 3.3 – Stacktrace](https://docs.spring.io/spring-shell/reference/3.3/commands/builtin/stacktrace.html): thông báo exception một dòng và command xem stack trace gần nhất.
-- [Spring Shell 3.3 – Exception Resolving](https://docs.spring.io/spring-shell/reference/3.3/commands/exceptionhandling/resolving.html): chuỗi `CommandExceptionResolver`, `CommandHandlingResult` và thứ tự resolver.
-- [Spring Shell 3.3 – @ExceptionResolver](https://docs.spring.io/spring-shell/reference/3.3/commands/exceptionhandling/annotation.html): xử lý exception trong `@ShellComponent`, kiểu trả về và `@ExitCode`.
-- [Spring Shell 3.3 – Exit Code Mappings](https://docs.spring.io/spring-shell/reference/3.3/commands/exceptionhandling/mappings.html): mã thoát mặc định và mapping exception trong `CommandRegistration`.
-- [Spring Shell 3.3 – CommandHandlingResult API](https://docs.spring.io/spring-shell/docs/3.3.0/api/org/springframework/shell/command/CommandHandlingResult.html): message và exit code của kết quả xử lý.
-- [Spring Boot – ExitCodeGenerator](https://docs.spring.io/spring-boot/api/java/org/springframework/boot/ExitCodeGenerator.html): cung cấp exit code từ exception hoặc đối tượng ứng dụng.
+- [Spring Shell 3.3 – Exception Handling](https://docs.spring.io/spring-shell/reference/3.3/commands/exceptionhandling/index.html): overview of exception handling and the scope of exit codes.
+- [Spring Shell 3.3 – Stacktrace](https://docs.spring.io/spring-shell/reference/3.3/commands/builtin/stacktrace.html): single-line exception message and the command to view the most recent stack trace.
+- [Spring Shell 3.3 – Exception Resolving](https://docs.spring.io/spring-shell/reference/3.3/commands/exceptionhandling/resolving.html): `CommandExceptionResolver` chain, `CommandHandlingResult`, and resolver ordering.
+- [Spring Shell 3.3 – @ExceptionResolver](https://docs.spring.io/spring-shell/reference/3.3/commands/exceptionhandling/annotation.html): handling exceptions in `@ShellComponent`, return types, and `@ExitCode`.
+- [Spring Shell 3.3 – Exit Code Mappings](https://docs.spring.io/spring-shell/reference/3.3/commands/exceptionhandling/mappings.html): default exit codes and exception mappings in `CommandRegistration`.
+- [Spring Shell 3.3 – CommandHandlingResult API](https://docs.spring.io/spring-shell/docs/3.3.0/api/org/springframework/shell/command/CommandHandlingResult.html): handling result message and exit code.
+- [Spring Boot – ExitCodeGenerator](https://docs.spring.io/spring-boot/api/java/org/springframework/boot/ExitCodeGenerator.html): providing an exit code from an exception or application object.

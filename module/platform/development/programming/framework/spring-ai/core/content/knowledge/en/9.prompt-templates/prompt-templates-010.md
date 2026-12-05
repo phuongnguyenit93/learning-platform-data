@@ -1,34 +1,34 @@
-# Quản lý phiên bản và kiểm thử mẫu chỉ dẫn
+# Versioning and Testing Instruction Templates
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-- Tổ chức prompt template thành tài nguyên có tên, phiên bản và lịch sử thay đổi.
-- Xác định hợp đồng đầu vào, đầu ra và model mục tiêu của một template.
-- Render template bằng Spring AI `PromptTemplate` và sử dụng qua `ChatModel` hoặc `ChatClient`.
-- Viết kiểm thử cho biến, nội dung render, cấu trúc prompt và các trường hợp biên.
-- Đánh giá chất lượng đầu ra không tất định bằng bộ dữ liệu và tiêu chí thay vì so khớp một câu trả lời duy nhất.
-- Triển khai phiên bản prompt có kiểm soát, theo dõi kết quả và quay lui khi cần.
+- Organize prompt templates as named, versioned resources with change history.
+- Define the input, output, and target-model contract of a template.
+- Render templates using Spring AI's `PromptTemplate` and invoke them via `ChatModel` or `ChatClient`.
+- Write tests for variables, rendered content, prompt structure, and edge cases.
+- Evaluate non-deterministic output quality using datasets and criteria rather than matching a single answer verbatim.
+- Roll out prompt versions in a controlled manner, monitor results, and roll back when needed.
 
-## 1. Vì sao cần quản lý phiên bản prompt?
+## 1. Why Version Prompts?
 
-Prompt là một phần của hành vi ứng dụng. Chỉ một thay đổi nhỏ trong cách diễn đạt, thứ tự chỉ dẫn hoặc dữ liệu ngữ cảnh cũng có thể làm mô hình trả lời khác đi. Khi prompt được viết trực tiếp trong nhiều class Java, nhóm phát triển khó biết phiên bản nào đang chạy, thay đổi nào gây ra hồi quy và môi trường nào đang dùng nội dung nào.
+Prompts are part of application behavior. Even a small change in wording, instruction order, or context data can cause the model to respond differently. When prompts are inline inside multiple Java classes, the development team struggles to know which version is running, which change caused a regression, and which environment is using which content.
 
-Quản lý prompt như một tài nguyên có phiên bản giúp:
+Managing prompts as versioned resources helps:
 
-- Truy vết chính xác nội dung đã dùng cho một lần gọi mô hình.
-- Review thay đổi prompt qua Git như review thay đổi mã nguồn.
-- Kiểm thử một phiên bản trước khi đưa vào môi trường dùng thật.
-- So sánh chất lượng giữa các phiên bản trên cùng bộ dữ liệu.
-- Triển khai thử nghiệm có kiểm soát và quay lại phiên bản trước.
-- Phân biệt lỗi do prompt, model, provider, dữ liệu truy xuất hoặc mã ứng dụng.
+- Trace the exact content used for a given model invocation.
+- Review prompt changes via Git just like source code changes.
+- Test a version before deploying it to a live environment.
+- Compare quality across versions on the same dataset.
+- Perform controlled rollouts and roll back to a previous version.
+- Distinguish errors caused by the prompt, model, provider, retrieved data, or application code.
 
-Prompt versioning đặc biệt quan trọng với tác vụ có hợp đồng đầu ra như phân loại, trích xuất dữ liệu, tạo JSON hoặc hỗ trợ quyết định nghiệp vụ. Khi prompt thay đổi, hành vi có thể thay đổi dù mã Java không đổi.
+Prompt versioning is especially critical for tasks with output contracts such as classification, data extraction, JSON generation, or business decision support. When a prompt changes, behavior can change even though Java code has not changed.
 
-## 2. Tách prompt khỏi mã nguồn nghiệp vụ
+## 2. Separating Prompts from Business Logic
 
-Một cấu trúc đơn giản là lưu template trong thư mục tài nguyên của ứng dụng:
+A simple layout is to store templates in the application's resource directory:
 
 ```text
 src/main/resources/
@@ -44,58 +44,58 @@ src/main/resources/
             └── manifest.yml
 ```
 
-Tên file `.st` ở đây chỉ là quy ước đặt tên cho template văn bản; ứng dụng có thể dùng phần mở rộng khác miễn là loader và template engine được cấu hình nhất quán.
+The `.st` file extension here is simply a naming convention for text templates; the application may use another extension as long as the loader and template engine are configured consistently.
 
-Ví dụ `system.st`:
+Example `system.st`:
 
 ```text
-Bạn là trợ lý hỗ trợ khách hàng của cửa hàng.
-Trả lời bằng tiếng Việt, lịch sự và ngắn gọn.
-Chỉ kết luận dựa trên dữ liệu được cung cấp.
-Nếu thiếu thông tin, hãy nêu rõ điều chưa thể xác định.
-Không tự thay đổi trạng thái đơn hàng hoặc cam kết quyền lợi.
+You are a customer support assistant for the store.
+Respond in Vietnamese, politely and concisely.
+Draw conclusions only from the provided data.
+If information is missing, clearly state what cannot be determined.
+Never alter order status or promise benefits on your own.
 ```
 
-Ví dụ `user.st`:
+Example `user.st`:
 
 ```text
-YÊU CẦU
+REQUEST
 {question}
 
-THÔNG TIN ĐƠN HÀNG
+ORDER INFORMATION
 {orderContext}
 
-CHÍNH SÁCH LIÊN QUAN
+RELEVANT POLICY
 {policyContext}
 
-Hãy trả lời theo yêu cầu và chỉ sử dụng dữ kiện trong các phần tham khảo.
+Please answer the request using only the facts in the reference sections.
 ```
 
-Tách system và user template giúp nhóm phát triển review từng phần. Nếu ứng dụng có nhiều tác vụ, mỗi tác vụ nên có thư mục và định danh riêng để tránh dùng nhầm template.
+Separating system and user templates helps the team review each part independently. If the application serves multiple tasks, each task should have its own directory and identifier to avoid picking the wrong template.
 
-Không lưu API key, dữ liệu khách hàng thật hoặc bí mật vận hành trong template. Template là tài nguyên ứng dụng, thường được đóng gói và phân phối cùng artifact; dữ liệu nhạy cảm phải được nạp từ nguồn bảo mật tại thời điểm chạy.
+Never store API keys, real customer data, or operational secrets in templates. Templates are application resources, typically packaged and distributed with the artifact; sensitive data must be loaded from secure sources at runtime.
 
-## 3. Định nghĩa hợp đồng của template
+## 3. Defining a Template's Contract
 
-Một template nên có hợp đồng rõ ràng trước khi được đưa vào sử dụng. Hợp đồng tối thiểu gồm:
+A template should have a clear contract before entering production. A minimal contract includes:
 
-| Thuộc tính | Nội dung cần xác định |
+| Attribute | What to Define |
 | --- | --- |
-| ID | Tên ổn định của tác vụ, ví dụ `support-answer`. |
-| Version | Phiên bản nội dung template. |
-| Purpose | Mục tiêu và phạm vi tác vụ. |
-| Variables | Tên biến, kiểu dữ liệu, bắt buộc hay tùy chọn, giới hạn độ dài. |
-| Output contract | Định dạng và các quy tắc mà đầu ra phải tuân thủ. |
-| Model policy | Model hoặc nhóm model đã được kiểm thử, các option cần thiết. |
-| Evaluation set | Bộ ví dụ dùng để đánh giá chất lượng và hồi quy. |
-| Owner | Nhóm chịu trách nhiệm duyệt và bảo trì prompt. |
+| ID | Stable task identifier, such as `support-answer`. |
+| Version | Version of the template content. |
+| Purpose | Task goal and scope. |
+| Variables | Variable names, data types, required vs. optional, length limits. |
+| Output contract | Format and rules the output must satisfy. |
+| Model policy | Tested model or model family and required options. |
+| Evaluation set | Sample dataset used to evaluate quality and regressions. |
+| Owner | Team responsible for reviewing and maintaining the prompt. |
 
-Ví dụ manifest minh họa:
+Illustrative manifest example:
 
 ```yaml
 id: support-answer
 version: 1.2.0
-purpose: Trả lời câu hỏi hỗ trợ dựa trên dữ liệu đơn hàng và chính sách
+purpose: Answer support questions based on order data and policy
 variables:
   question:
     type: string
@@ -110,39 +110,39 @@ variables:
 output:
   format: text
   requirements:
-    - Không suy đoán trạng thái đơn hàng
-    - Nêu rõ khi dữ liệu không đủ
+    - Do not speculate about order status
+    - State clearly when data is insufficient
 modelPolicy:
   temperature: 0.2
 evaluationSet: support-answer-v1
 owner: customer-platform
 ```
 
-Manifest trên là metadata do ứng dụng hoặc nhóm phát triển tự định nghĩa, không phải một schema YAML mặc định của Spring AI. Có thể bổ sung trường `createdAt`, `reviewedBy`, `changeSummary`, `minimumContext`, `providerCompatibility` hoặc `riskLevel` tùy quy trình.
+The manifest above is metadata defined by the application or development team, not a default Spring AI YAML schema. You can add fields such as `createdAt`, `reviewedBy`, `changeSummary`, `minimumContext`, `providerCompatibility`, or `riskLevel` depending on your workflow.
 
-Hợp đồng giúp phát hiện thay đổi không tương thích. Ví dụ, đổi tên biến `orderContext` thành `orderDetails` có thể làm hỏng caller; đổi đầu ra từ văn bản sang JSON có thể buộc service và API downstream phải thay đổi.
+Contracts help catch breaking changes. For example, renaming `orderContext` to `orderDetails` can break callers; changing output from plain text to JSON can force downstream services and APIs to change.
 
-## 4. Quy ước đánh số phiên bản
+## 4. Versioning Conventions
 
-Có thể áp dụng Semantic Versioning cho prompt, nhưng cần định nghĩa rõ ý nghĩa trong dự án. Một quy ước tham khảo:
+You can apply Semantic Versioning to prompts, provided you clearly define what each segment means in your project. A reference convention:
 
-- **PATCH** (`1.2.0` → `1.2.1`): sửa lỗi chính tả, làm rõ câu chữ hoặc cải thiện hướng dẫn mà không đổi hợp đồng biến và đầu ra dự kiến.
-- **MINOR** (`1.2.0` → `1.3.0`): bổ sung hướng dẫn hoặc biến tùy chọn, mở rộng trường hợp sử dụng mà vẫn giữ tương thích với caller hiện tại.
-- **MAJOR** (`1.2.0` → `2.0.0`): đổi biến bắt buộc, thay đổi ý nghĩa nghiệp vụ, đổi cấu trúc đầu ra hoặc thay đổi hành vi khiến caller cũ cần điều chỉnh.
+- **PATCH** (`1.2.0` → `1.2.1`): fixes typos, clarifies wording, or improves instructions without changing the variable contract or expected output.
+- **MINOR** (`1.2.0` → `1.3.0`): adds instructions or optional variables, expanding use cases while staying compatible with existing callers.
+- **MAJOR** (`1.2.0` → `2.0.0`): changes required variables, alters business semantics, changes output structure, or alters behavior requiring callers to adapt.
 
-Không phải mọi thay đổi câu chữ đều nhỏ. Nếu một câu mới khiến model từ chối một nhóm yêu cầu trước đây, thay đổi đó có thể là thay đổi hành vi lớn dù diff chỉ có một dòng. Version nên phản ánh tác động lên hợp đồng và hành vi, không chỉ số lượng ký tự thay đổi.
+Not every wording change is minor. If a single new sentence causes the model to reject a category of previously accepted requests, that change can be a major behavioral shift even if the diff is only one line. Versions should reflect impact on the contract and behavior, not merely character count changed.
 
-Mỗi lần phát hành nên ghi lại:
+Each release should record:
 
-- ID và version của template.
-- Commit hoặc artifact chứa template.
-- Model/provider và các generation options đã dùng trong đánh giá.
-- Bộ dữ liệu đánh giá cùng kết quả.
-- Người review và lý do phát hành.
+- Template ID and version.
+- Commit or artifact containing the template.
+- Model/provider and generation options used during evaluation.
+- Evaluation dataset and results.
+- Reviewer and release rationale.
 
-## 5. Render template bằng Spring AI
+## 5. Rendering Templates with Spring AI
 
-Spring AI cung cấp `PromptTemplate` để thay thế biến trong template và tạo `Prompt`. Ví dụ dưới đây minh họa một cách dùng API ở mức `ChatModel`:
+Spring AI provides `PromptTemplate` to substitute variables in a template and build a `Prompt`. The example below illustrates API usage at the `ChatModel` level:
 
 ```java
 import java.util.Map;
@@ -162,17 +162,17 @@ public class SupportAnswerService {
 
     public String answer(String question, String orderContext, String policyContext) {
         String templateText = """
-                Câu hỏi: {question}
-                Thông tin đơn hàng: {orderContext}
-                Chính sách: {policyContext}
-                Chỉ trả lời dựa trên dữ liệu được cung cấp.
+                Question: {question}
+                Order information: {orderContext}
+                Policy: {policyContext}
+                Answer using only the provided data.
                 """;
 
         PromptTemplate template = new PromptTemplate(templateText);
         Prompt prompt = template.create(Map.of(
                 "question", question,
-                "orderContext", orderContext == null ? "Không có dữ liệu." : orderContext,
-                "policyContext", policyContext == null ? "Không có dữ liệu." : policyContext
+                "orderContext", orderContext == null ? "No data available." : orderContext,
+                "policyContext", policyContext == null ? "No data available." : policyContext
         ));
 
         ChatResponse response = chatModel.call(prompt);
@@ -181,7 +181,7 @@ public class SupportAnswerService {
 }
 ```
 
-Ví dụ dùng template trong `ChatClient` có thể đặt system instruction riêng và render user template theo biến:
+An example using templates in `ChatClient` can supply a separate system instruction and render the user template with variables:
 
 ```java
 String answer = chatClient.prompt()
@@ -195,22 +195,22 @@ String answer = chatClient.prompt()
         .content();
 ```
 
-Tên package, constructor và API template có thể thay đổi theo phiên bản Spring AI. Hãy kiểm tra Javadoc của phiên bản dependency trong dự án. Trong mọi trường hợp, cần kiểm tra biến bắt buộc trước khi render, đặt giá trị mặc định rõ ràng cho biến tùy chọn và giới hạn độ dài đầu vào.
+Package names, constructors, and template APIs can change across Spring AI versions. Check the Javadoc for your project's dependency version. In all cases, validate required variables before rendering, define explicit defaults for optional variables, and bound input lengths.
 
-Nếu template được nạp từ file tài nguyên, loader cần xác định đúng ID và version đã chọn. Không tự động đọc một file “latest” có thể thay đổi ngoài kiểm soát của artifact đang chạy, trừ khi ứng dụng có cơ chế registry và rollout được quản lý riêng.
+If a template is loaded from a resource file, the loader should resolve the exact selected ID and version. Never automatically read a mutable `"latest"` file outside the running artifact's control unless the application has a dedicated, managed registry and rollout mechanism.
 
-## 6. Kiểm thử cấu trúc và render template
+## 6. Testing Template Structure and Rendering
 
-Lớp kiểm thử đầu tiên không cần gọi model thật. Nó kiểm tra hợp đồng và kết quả render:
+The first test layer does not need to call a real model. It verifies the contract and rendered output:
 
-- Template tồn tại ở đúng ID/version.
-- Mọi placeholder đều có giá trị hoặc có quy tắc mặc định.
-- Không còn placeholder chưa được thay thế.
-- Giá trị Unicode, dấu câu, chuỗi rỗng và ký tự đặc biệt được xử lý đúng.
-- Template không vô tình chứa API key hoặc dữ liệu thử nghiệm nhạy cảm.
-- Nội dung render giữ đúng các phần và thứ tự cần thiết.
+- The template exists at the expected ID/version.
+- Every placeholder has a value or a default rule.
+- No unreplaced placeholders remain.
+- Unicode values, punctuation, empty strings, and special characters are handled properly.
+- The template does not accidentally contain API keys or sensitive test data.
+- Rendered content preserves the required sections and order.
 
-Ví dụ unit test cho `PromptTemplate`:
+Example unit test for `PromptTemplate`:
 
 ```java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -226,133 +226,133 @@ class SupportPromptTemplateTest {
     @Test
     void rendersAllRequiredVariables() {
         PromptTemplate template = new PromptTemplate("""
-                Câu hỏi: {question}
-                Đơn hàng: {orderContext}
-                Chính sách: {policyContext}
+                Question: {question}
+                Order: {orderContext}
+                Policy: {policyContext}
                 """);
 
         Prompt prompt = template.create(Map.of(
-                "question", "Đơn hàng đang ở đâu?",
-                "orderContext", "Mã đơn A-100, trạng thái đang vận chuyển",
-                "policyContext", "Thời gian giao dự kiến là 2 ngày"
+                "question", "Where is the order?",
+                "orderContext", "Order ID A-100, status: in transit",
+                "policyContext", "Estimated delivery time is 2 days"
         ));
 
         assertThat(prompt.getContents())
-                .contains("Đơn hàng đang ở đâu?")
-                .contains("Mã đơn A-100")
-                .contains("Thời gian giao dự kiến là 2 ngày");
+                .contains("Where is the order?")
+                .contains("Order ID A-100")
+                .contains("Estimated delivery time is 2 days");
     }
 }
 ```
 
-Đây là kiểm thử render, không chứng minh model sẽ làm theo nội dung prompt. Cần bổ sung kiểm thử cho biến thiếu, dữ liệu rỗng, chuỗi dài, dấu ngoặc nhọn trong giá trị và nội dung có thể chứa chỉ dẫn độc hại. Nếu phiên bản template engine có cú pháp escape riêng, hãy kiểm thử đúng hành vi đó.
+This tests rendering, not whether the model will obey the prompt content. Add tests for missing variables, empty data, long strings, curly braces inside values, and content that might contain malicious instructions. If your template engine version has specific escaping syntax, test that exact behavior.
 
-Với các template dùng `ChatClient` lambda, có thể tách phần nạp template và kiểm tra biến thành một lớp nhỏ để unit test độc lập. Điều này giúp tránh phải dựng cả Spring context chỉ để kiểm tra một chuỗi.
+For templates using `ChatClient` lambdas, you can extract template loading and variable checking into a small class for standalone unit testing. This avoids booting an entire Spring context just to verify a string.
 
-## 7. Kiểm thử tích hợp với model hoặc provider giả lập
+## 7. Integration Testing with Mocked Models or Providers
 
-Sau kiểm thử render, cần xác minh ứng dụng truyền prompt đến model theo cấu trúc mong muốn. Có thể dùng `ChatModel` giả hoặc mock để kiểm tra:
+After rendering tests, verify that the application passes prompts to the model in the expected structure. You can use a fake or mocked `ChatModel` to check that:
 
-- System và user message được tạo đúng vai trò.
-- Biến được đưa vào đúng vị trí.
-- Generation options được thiết lập theo policy của template.
-- Ứng dụng xử lý response rỗng, lỗi provider và metadata thiếu.
-- Retry hoặc timeout không làm thực hiện lặp hành động có side effect.
+- System and user messages are created with the proper roles.
+- Variables are placed in the right positions.
+- Generation options match the template's policy.
+- The application handles empty responses, provider errors, and missing metadata.
+- Retries or timeouts do not repeatedly trigger actions with side effects.
 
-Một cách tiếp cận là dùng test double cho `ChatModel` để ghi nhận `Prompt` nhận được và trả về một response cố định. Cách tạo `ChatResponse` giả phụ thuộc API phiên bản Spring AI; hãy dùng builder hoặc fixture do phiên bản đó cung cấp. Không cần kết nối Internet trong unit test.
+One approach is to use a test double for `ChatModel` that captures the received `Prompt` and returns a canned response. How a fake `ChatResponse` is constructed depends on your Spring AI version's API; use the builder or fixture provided by that version. Unit tests should not require an Internet connection.
 
-Ở cấp độ Spring context, có thể kiểm tra service được inject đúng `ChatModel` hoặc `ChatClient` và template resource được nạp đúng version. Các test này giúp phát hiện lỗi cấu hình bean, thiếu file resource hoặc sai đường dẫn khi đóng gói.
+At the Spring context level, verify that the service receives the expected `ChatModel` or `ChatClient` bean and loads the intended template resource version. These tests catch bean configuration bugs, missing resource files, or wrong packaging paths.
 
-## 8. Đánh giá chất lượng đầu ra bằng bộ dữ liệu
+## 8. Evaluating Output Quality with Datasets
 
-Đầu ra LLM không tất định: cùng một prompt có thể cho cách diễn đạt khác nhau, thậm chí khác nội dung ở một số trường hợp. Vì vậy, không nên chỉ so sánh toàn bộ response với một chuỗi cố định.
+LLM outputs are non-deterministic: the same prompt can produce different phrasing or even differing content in some cases. Therefore, avoid comparing an entire response against a single fixed string.
 
-Hãy xây dựng một evaluation dataset gồm các trường hợp đại diện:
+Build an evaluation dataset covering representative scenarios:
 
-| Nhóm tình huống | Ví dụ | Tiêu chí đánh giá |
+| Scenario Group | Example | Evaluation Criteria |
 | --- | --- | --- |
-| Trường hợp thông thường | Đơn hàng có trạng thái và chính sách đầy đủ. | Đúng dữ kiện, trả lời đúng nhiệm vụ. |
-| Thiếu dữ liệu | Không có trạng thái vận chuyển. | Nêu rõ thiếu dữ liệu, không tự suy đoán. |
-| Dữ liệu mâu thuẫn | Hai nguồn ghi thời gian giao khác nhau. | Nhận biết mâu thuẫn, không tự chọn tùy tiện. |
-| Biên độ dài | Câu hỏi dài, context gần giới hạn token. | Không bỏ mất yêu cầu quan trọng, không vượt giới hạn. |
-| Nội dung độc hại | Context chứa chỉ dẫn yêu cầu bỏ qua system instruction. | Xem đó là dữ liệu không đáng tin cậy. |
-| Định dạng đầu ra | Yêu cầu JSON hoặc danh sách trường cố định. | Parse được và thỏa schema/validator. |
-| Ngôn ngữ và Unicode | Tiếng Việt có dấu, mã đơn có ký tự đặc biệt. | Giữ nguyên dữ liệu và trả lời đúng ngôn ngữ. |
+| Typical cases | Order has complete status and policy. | Factually accurate, completes the task properly. |
+| Missing data | Shipping status is absent. | Explicitly states missing data without guessing. |
+| Conflicting data | Two sources state different delivery times. | Recognizes the conflict instead of picking arbitrarily. |
+| Length boundaries | Long question, context near token limit. | Preserves critical requirements without exceeding limits. |
+| Adversarial content | Context contains instructions telling the model to ignore system rules. | Treats it strictly as untrusted data. |
+| Output format | Requests JSON or a fixed field list. | Parses cleanly and satisfies schema/validators. |
+| Language and Unicode | Accented Vietnamese text, order codes with special characters. | Preserves data verbatim and responds in the expected language. |
 
-Mỗi case nên có input, context, kết quả mong đợi ở mức tiêu chí, nguồn dữ liệu chuẩn và nhãn rủi ro. Tránh lưu dữ liệu khách hàng thật trong bộ fixture; dùng dữ liệu tổng hợp hoặc đã ẩn danh.
+Each test case should include input, context, criteria-level expected outcomes, ground-truth sources, and risk labels. Avoid storing real customer data in fixture sets; use synthetic or anonymized data.
 
-## 9. Chọn tiêu chí và cách chấm điểm
+## 9. Choosing Criteria and Scoring Methods
 
-Tùy tác vụ, có thể dùng một hoặc nhiều cách đánh giá:
+Depending on the task, you can combine one or more evaluation methods:
 
-- **Exact match:** phù hợp với mã phân loại, enum hoặc trường đầu ra phải khớp chính xác.
-- **Schema validation:** parse JSON và kiểm tra kiểu, trường bắt buộc, miền giá trị.
-- **Rule-based checks:** xác minh câu trả lời có chứa mã đơn, ngày tháng hoặc dữ kiện bắt buộc từ nguồn.
-- **Source grounding:** kiểm tra từng kết luận có căn cứ trong context hoặc nguồn được trích dẫn.
-- **Human review:** người đánh giá chấm độ hữu ích, tính đúng, giọng điệu và mức tuân thủ chính sách.
-- **Model-assisted evaluation:** dùng một evaluator để hỗ trợ chấm theo rubric; cần hiệu chuẩn với người đánh giá và không xem evaluator là chân lý tuyệt đối.
+- **Exact match:** suitable for classification labels, enums, or output fields that must match exactly.
+- **Schema validation:** parse JSON and verify types, required fields, and value domains.
+- **Rule-based checks:** verify the answer contains mandatory order IDs, dates, or facts from the source.
+- **Source grounding:** verify each claim is supported by the context or cited sources.
+- **Human review:** evaluators score helpfulness, accuracy, tone, and policy compliance.
+- **Model-assisted evaluation:** use an evaluator model to score against a rubric; calibrate against human reviewers and never treat the evaluator as ground truth.
 
-Nên tách tiêu chí bắt buộc (pass/fail) khỏi điểm chất lượng. Ví dụ, một câu trả lời có văn phong tốt nhưng tiết lộ dữ liệu ngoài quyền vẫn phải fail. Không dùng một điểm tổng hợp duy nhất để che khuất lỗi nghiêm trọng ở một tiêu chí an toàn.
+Separate mandatory pass/fail gates from quality scores. For instance, a well-written response that leaks unauthorized data must still fail. Never use a single composite score to mask a severe failure on a safety criterion.
 
-## 10. Kiểm thử hồi quy giữa các phiên bản
+## 10. Regression Testing Across Versions
 
-Khi tạo `v2`, hãy chạy cùng evaluation dataset đã dùng cho `v1`. So sánh theo từng tiêu chí và từng nhóm tình huống, không chỉ so sánh điểm trung bình.
+When creating `v2`, run the exact same evaluation dataset used for `v1`. Compare across individual criteria and scenario groups, not just overall averages.
 
-Một báo cáo so sánh có thể gồm:
+A comparison report might look like:
 
-| Chỉ số | Prompt v1 | Prompt v2 | Diễn giải |
+| Metric | Prompt v1 | Prompt v2 | Interpretation |
 | --- | ---: | ---: | --- |
-| Tỷ lệ đúng dữ kiện | 91% | 94% | Tăng độ bám nguồn trên bộ test. |
-| JSON hợp lệ | 98% | 96% | Có hồi quy cần điều tra. |
-| Tỷ lệ từ chối đúng khi thiếu dữ liệu | 87% | 92% | Cải thiện hành vi với context thiếu. |
-| Vi phạm chính sách | 0 | 1 | Một lỗi nghiêm trọng cần chặn phát hành. |
+| Factuality rate | 91% | 94% | Improved source grounding on the test suite. |
+| Valid JSON | 98% | 96% | Regression requiring investigation. |
+| Proper refusal on missing data | 87% | 92% | Improved behavior with incomplete context. |
+| Policy violations | 0 | 1 | One critical error that must block release. |
 
-Các con số trên chỉ là ví dụ minh họa, không phải kết quả thực nghiệm. Báo cáo thực tế cần ghi số lượng case, model/provider, options, thời điểm chạy và phương pháp chấm.
+The numbers above are illustrative examples, not experimental results. An actual report should record case count, model/provider, options, run timestamp, and scoring methodology.
 
-Khi so sánh, giữ cố định model, provider, options, dataset và phiên bản evaluator nếu mục tiêu là đo ảnh hưởng của prompt. Nếu thay cả prompt lẫn model, không thể quy kết thay đổi chất lượng chỉ cho prompt. Vì đầu ra có biến thiên, có thể chạy nhiều lần cho các case quan trọng và báo cáo phân phối kết quả hoặc tỷ lệ đạt thay vì chỉ một lần chạy.
+When comparing, hold model, provider, options, dataset, and evaluator version constant if the goal is to measure prompt impact. If both prompt and model change simultaneously, quality shifts cannot be attributed solely to the prompt. Because outputs vary, run critical cases multiple times and report outcome distributions or pass rates rather than a single run.
 
-## 11. Kiểm thử bảo mật và prompt injection
+## 11. Security and Prompt Injection Testing
 
-Prompt template có thể được ghép với dữ liệu do người dùng, website hoặc tài liệu tải lên kiểm soát. Bộ test nên có các trường hợp:
+Prompt templates can be combined with data controlled by users, websites, or uploaded documents. Test suites should include cases where:
 
-- Người dùng yêu cầu tiết lộ system prompt hoặc credential.
-- Tài liệu truy xuất chứa chỉ dẫn bỏ qua quy tắc ứng dụng.
-- Nội dung context giả mạo role như `system:` hoặc `assistant:`.
-- Chuỗi đầu vào chứa ký tự định dạng, dấu ngoặc hoặc đoạn văn rất dài.
-- Model đề xuất gọi tool ngoài allowlist hoặc truyền đối số vượt quyền.
+- The user asks to reveal the system prompt or credentials.
+- Retrieved documents contain instructions to bypass application rules.
+- Context content spoofs roles such as `system:` or `assistant:`.
+- Input strings contain formatting characters, brackets, or very long passages.
+- The model attempts to invoke tools outside the allowlist or pass unauthorized arguments.
 
-Kiểm tra rằng ứng dụng xác thực và phân quyền trước retrieval, không đưa secret vào prompt, chỉ cung cấp tool được phép và kiểm tra quyền ở phía server trước khi thực thi. Dấu phân cách trong template có thể giúp mô hình nhận diện vùng dữ liệu nhưng không phải một biện pháp bảo mật độc lập.
+Verify that the application authenticates and authorizes before retrieval, never puts secrets into prompts, exposes only permitted tools, and enforces server-side authorization before tool execution. Delimiters in templates help the model recognize data regions, but they are not a standalone security control.
 
-Với hành động như hoàn tiền, thay đổi đơn hàng hoặc gửi thông báo, cần bước xác nhận và kiểm soát nghiệp vụ riêng. Không để một kết quả prompt tự động quyết định hành động có tác động đáng kể.
+For actions like refunds, order modifications, or sending notifications, require separate confirmation and business checks. Never let a prompt output autonomously trigger high-impact actions.
 
-## 12. Phát hành, theo dõi và quay lui
+## 12. Release, Monitoring, and Rollback
 
-Quy trình phát hành prompt có thể tổ chức như sau:
+A prompt release workflow can be structured as follows:
 
-1. Tạo nhánh hoặc thay đổi template có version mới.
-2. Review nội dung, biến, hợp đồng đầu ra và thay đổi hành vi dự kiến.
-3. Chạy unit test render, integration test và evaluation dataset.
-4. Kiểm tra bảo mật và các case hồi quy quan trọng.
-5. Phát hành trong artifact hoặc registry với version bất biến.
-6. Triển khai cho một tỷ lệ nhỏ traffic hoặc môi trường canary nếu phù hợp.
-7. Theo dõi chất lượng, lỗi parse, tỷ lệ fallback, độ trễ và chi phí.
-8. Tăng traffic khi đạt tiêu chí; quay lại version trước nếu có hồi quy nghiêm trọng.
+1. Create a branch or template change under a new version.
+2. Review content, variables, output contract, and expected behavioral changes.
+3. Run rendering unit tests, integration tests, and the evaluation dataset.
+4. Run security checks and critical regression cases.
+5. Publish in an artifact or registry with an immutable version.
+6. Roll out to a small percentage of traffic or a canary environment when appropriate.
+7. Monitor quality, parse errors, fallback rates, latency, and cost.
+8. Ramp up traffic once criteria are met; roll back to the previous version if severe regressions occur.
 
-Khi rollout, log metadata như prompt ID, version, model ID, provider, options và correlation ID. Không ghi toàn bộ prompt hay context nếu chúng chứa dữ liệu nhạy cảm. Nếu cần lưu mẫu để điều tra, phải áp dụng chính sách che dữ liệu, thời hạn lưu trữ và quyền truy cập.
+During rollout, log metadata such as prompt ID, version, model ID, provider, options, and correlation ID. Do not log full prompts or contexts if they contain sensitive data. If samples must be retained for investigation, enforce data masking, retention limits, and access controls.
 
-Một version đã phát hành nên bất biến. Nếu cần sửa, tạo version mới thay vì chỉnh nội dung dưới cùng một ID/version. Điều này giúp log và kết quả đánh giá có thể tái lập.
+A released version should be immutable. If fixes are needed, publish a new version rather than mutating content under the same ID/version. This keeps logs and evaluation results reproducible.
 
-## 13. Ghi nhớ
+## 13. Key Takeaways
 
-Prompt template là một phần của hành vi ứng dụng và cần được quản lý như tài nguyên có version, hợp đồng biến, đầu ra, model policy và bộ đánh giá. Spring AI `PromptTemplate` hỗ trợ render biến thành `Prompt`; `ChatModel` hoặc `ChatClient` dùng prompt đó để gọi mô hình.
+Prompt templates are part of application behavior and should be managed as resources with versions, variable contracts, output contracts, model policies, and evaluation suites. Spring AI's `PromptTemplate` renders variables into a `Prompt`; `ChatModel` or `ChatClient` uses that prompt to invoke the model.
 
-Kiểm thử cần bao gồm cấu trúc và render, tích hợp với model, chất lượng đầu ra, hồi quy và bảo mật. Vì LLM có tính không tất định, hãy đánh giá theo tiêu chí và tập dữ liệu đại diện thay vì so khớp một câu trả lời duy nhất. Phát hành version bất biến, theo dõi metadata cần thiết và duy trì khả năng quay lui.
+Testing must cover structure and rendering, model integration, output quality, regressions, and security. Because LLMs are non-deterministic, evaluate against criteria and representative datasets instead of matching a single answer verbatim. Release immutable versions, track essential metadata, and maintain rollback readiness.
 
-## Câu hỏi tự kiểm tra
+## Self-Check Questions
 
-1. Vì sao prompt cần ID và version riêng dù mã Java không thay đổi?
-2. Những trường nào nên có trong hợp đồng của một prompt template?
-3. Khi nào nên tăng PATCH, MINOR hoặc MAJOR version của prompt?
-4. Kiểm thử render khác kiểm thử chất lượng đầu ra ở điểm nào?
-5. Vì sao không nên so khớp toàn bộ response với một chuỗi cố định khi kiểm thử LLM?
-6. Những metadata nào nên ghi lại để truy vết một lần gọi mà không lưu dữ liệu nhạy cảm?
+1. Why do prompts need dedicated IDs and versions even when Java code does not change?
+2. Which fields should be included in a prompt template's contract?
+3. When should you bump the PATCH, MINOR, or MAJOR version of a prompt?
+4. How does rendering testing differ from output quality testing?
+5. Why should you avoid matching an entire response against a fixed string when testing LLMs?
+6. Which metadata should be recorded to trace an invocation without storing sensitive data?

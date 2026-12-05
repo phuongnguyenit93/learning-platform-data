@@ -1,64 +1,64 @@
-# Kiểm tra tài liệu khớp API
+# Verifying Documentation Matches the API
 
-Tài liệu API chỉ hữu ích khi mô tả đúng hành vi mà client thực sự nhận được. Một trang OpenAPI có thể ghi đúng URL và schema nhưng bỏ sót link next, relation approve hoặc affordance chỉ xuất hiện khi order ở trạng thái PENDING. Ngược lại, response runtime có thể đã đổi tên field, đổi status code hoặc thay đổi điều kiện công bố link trong khi tài liệu vẫn giữ ví dụ cũ.
+API documentation is only useful when it accurately describes the behavior clients actually receive. An OpenAPI page may list the right URL and schema while omitting the next link, the approve relation, or an affordance that only appears when an order is PENDING. Conversely, the runtime response may have renamed a field, changed a status code, or altered link appearance conditions while the documentation still shows old examples.
 
-Với Spring HATEOAS, việc kiểm tra tài liệu cần bao gồm cả HTTP contract và hypermedia contract. HTTP contract mô tả method, URI, request/response, status, header, media type và security. Hypermedia contract mô tả relation, đích của link, embedded resource, URI template, pagination và các hành động client có thể khám phá từ representation. Cần kiểm tra hai phần này dựa trên response thực tế và hành vi điều hướng của API.
+With Spring HATEOAS, verifying documentation must cover both the HTTP contract and the hypermedia contract. The HTTP contract describes methods, URIs, requests/responses, statuses, headers, media types, and security. The hypermedia contract describes relations, link targets, embedded resources, URI templates, pagination, and actions clients can discover from representations. Both parts must be verified against real responses and the API's navigation behavior.
 
-## Tài liệu có thể lệch khỏi API như thế nào?
+## How can documentation drift from the API?
 
-Contract drift (độ lệch hợp đồng) thường xuất hiện theo nhiều cách:
+Contract drift commonly appears in several ways:
 
-- Controller đổi path hoặc HTTP method nhưng trang tài liệu chưa cập nhật.
-- DTO thêm, bỏ hoặc đổi kiểu field nhưng schema và ví dụ vẫn cũ.
-- API đổi status code hoặc media type mà tài liệu chưa phản ánh.
-- Assembler thêm relation mới, bỏ relation cũ hoặc thay href.
-- Link approve chỉ xuất hiện cho role quản lý nhưng tài liệu ghi nó luôn có.
-- Pagination đổi tên query parameter hoặc không giữ filter khi tạo next.
-- Error response đổi sang Problem Details nhưng tài liệu vẫn minh họa JSON lỗi cũ.
-- Security rule thay đổi nhưng OpenAPI vẫn đánh dấu endpoint là public.
-- Một URI template được công bố như URI cố định, khiến client ghép tham số sai.
+- A controller changes a path or HTTP method, but the documentation page is not updated.
+- A DTO adds, removes, or changes a field's type while schemas and examples remain outdated.
+- The API changes status codes or media types without updating documentation.
+- An assembler adds a new relation, removes an old relation, or changes an href.
+- An approve link only appears for a manager role, while documentation states it is always present.
+- Pagination renames query parameters or drops filters when building next.
+- Error responses switch to Problem Details, while documentation still shows old error JSON.
+- Security rules change, while OpenAPI still marks the endpoint as public.
+- A URI template is documented as a fixed URI, causing clients to append parameters incorrectly.
 
-Không phải mọi khác biệt đều là lỗi. Một relation có thể vắng mặt hợp lệ khi trạng thái hoặc quyền không cho phép hành động. Tài liệu cần giải thích điều kiện xuất hiện của relation và test cần kiểm tra cả trường hợp có lẫn không có relation đó.
+Not every difference is a bug. A relation may validly be absent when state or permissions disallow the action. Documentation must explain link appearance conditions, and tests must verify both the presence and absence of that relation.
 
-## Phân biệt HTTP contract, OpenAPI và hypermedia contract
+## Distinguishing HTTP contract, OpenAPI, and hypermedia contract
 
-Ba lớp thông tin có liên quan nhưng không thay thế nhau:
+Three layers of information are related but do not replace one another:
 
-| Lớp | Nội dung chính | Cách kiểm tra |
+| Layer | Core content | How to verify |
 | --- | --- | --- |
-| HTTP contract | Path, method, parameter, header, status, media type, schema, security | OpenAPI và HTTP integration tests. |
-| Hypermedia contract | _links, _embedded, relation, href, URI template, pagination, affordance | Spring REST Docs link snippets và runtime traversal tests. |
-| Business behavior | Điều kiện nghiệp vụ khiến link/action xuất hiện hoặc biến mất | Tests theo state, principal, tenant và quyền. |
+| HTTP contract | Path, method, parameters, headers, status, media type, schema, security | OpenAPI and HTTP integration tests. |
+| Hypermedia contract | _links, _embedded, relations, hrefs, URI templates, pagination, affordances | Spring REST Docs link snippets and runtime traversal tests. |
+| Business behavior | Business conditions causing links/actions to appear or disappear | Tests across states, principals, tenants, and permissions. |
 
-OpenAPI là định dạng mô tả HTTP API. Nó mô tả operation, parameter, request body, response, schema và security. OpenAPI cũng có Link Object để mô tả quan hệ giữa các operation trong tài liệu. Link Object này là liên kết ở cấp hợp đồng OpenAPI; nó không tự động đồng nghĩa với các relation động nằm trong HAL _links của response.
+OpenAPI is a format for describing HTTP APIs. It describes operations, parameters, request bodies, responses, schemas, and security. OpenAPI also has a Link Object to describe relationships between operations in documentation. That Link Object is an OpenAPI contract-level link; it is not automatically equivalent to dynamic relations inside HAL _links in responses.
 
-HAL công bố link relation ngay trong representation runtime. Client có thể theo self, next, collection hoặc relation mở rộng để khám phá tài nguyên tiếp theo. Danh sách relation có thể phụ thuộc state và authorization, vì vậy một schema OpenAPI tĩnh thường không đủ để chứng minh mọi link runtime đều đúng.
+HAL advertises link relations directly inside runtime representations. Clients can follow self, next, collection, or extension relations to discover subsequent resources. The set of relations may depend on state and authorization, so a static OpenAPI schema is usually not enough to prove every runtime link is right.
 
-Với affordance, cần ghi rõ media type và cách serialize. HAL cơ bản định nghĩa cấu trúc link; thông tin mô tả form/action có thể được biểu diễn qua extension như HAL-FORMS hoặc ALPS tùy cấu hình. Không giả định mọi affordance trong mô hình Spring HATEOAS đều tự xuất hiện trong JSON HAL thuần.
+For affordances, clearly record the media type and serialization behavior. Basic HAL defines link structure; form/action metadata may be expressed via extensions such as HAL-FORMS or ALPS depending on configuration. Do not assume every affordance in the Spring HATEOAS model automatically appears in plain HAL JSON.
 
-## Chọn nguồn sự thật cho tài liệu
+## Choosing a source of truth for documentation
 
-Một dự án có thể dùng code-first hoặc contract-first:
+A project can use code-first or contract-first:
 
-- **Code-first:** controller, DTO, annotation và test là nguồn triển khai; OpenAPI được sinh từ code bằng springdoc-openapi hoặc công cụ tương đương.
-- **Contract-first:** OpenAPI hoặc schema được quản lý trước; controller và test phải thực hiện đúng contract đã duyệt.
-- **Test-generated documentation:** Spring REST Docs tạo snippet từ request/response thật trong test. Test thất bại khi response không còn khớp các descriptor đã khai báo.
+- **Code-first:** controllers, DTOs, annotations, and tests are the implementation source; OpenAPI is generated from code using springdoc-openapi or an equivalent tool.
+- **Contract-first:** OpenAPI or schemas are managed upfront; controllers and tests must implement the approved contract.
+- **Test-generated documentation:** Spring REST Docs generates snippets from real requests/responses in tests. Tests fail when responses no longer match declared descriptors.
 
-Các cách này có thể kết hợp. Ví dụ, OpenAPI mô tả operation và schema tổng quát; Spring REST Docs kiểm chứng response HAL và link relation; integration tests kiểm tra link có xuất hiện theo quyền và state hay không.
+These approaches can be combined. For example, OpenAPI describes general operations and schemas; Spring REST Docs verifies HAL responses and link relations; integration tests check whether links appear according to permissions and state.
 
-Điều quan trọng là xác định rõ file hoặc artifact nào là nguồn chính thức. Không nên để OpenAPI YAML, README, wiki và ví dụ Postman được sửa thủ công độc lập mà không có kiểm tra chéo.
+What matters is designating clearly which files or artifacts are the authoritative source. Avoid letting OpenAPI YAML, READMEs, wikis, and Postman examples be edited manually and independently without cross-checks.
 
-## Dùng OpenAPI để mô tả HTTP contract
+## Using OpenAPI to describe the HTTP contract
 
-Với Spring MVC, springdoc-openapi có thể đọc mapping và annotation để tạo OpenAPI document. Các annotation thường dùng gồm:
+With Spring MVC, springdoc-openapi can read mappings and annotations to generate an OpenAPI document. Commonly used annotations include:
 
-- @Operation: mô tả operation và mục đích của endpoint.
-- @Parameter: mô tả path/query/header parameter.
-- @ApiResponse và @ApiResponses: mô tả status và response content.
-- @Schema: mô tả field, kiểu dữ liệu, format và ví dụ.
-- @SecurityRequirement: gắn yêu cầu security cho operation hoặc controller.
+- @Operation: describes the operation and endpoint purpose.
+- @Parameter: describes path/query/header parameters.
+- @ApiResponse and @ApiResponses: describe statuses and response contents.
+- @Schema: describes fields, data types, formats, and examples.
+- @SecurityRequirement: attaches security requirements to an operation or controller.
 
-Ví dụ:
+Example:
 
 ~~~java
 import java.util.UUID;
@@ -85,40 +85,40 @@ class OrderController {
 
     @Operation(
             operationId = "getOrder",
-            summary = "Lấy representation của đơn hàng",
-            description = "Trả order cùng các hypermedia link khả dụng.")
+            summary = "Get order representation",
+            description = "Returns the order along with available hypermedia links.")
     @ApiResponses({
             @ApiResponse(
                     responseCode = "200",
-                    description = "Tìm thấy đơn hàng",
+                    description = "Order found",
                     content = @Content(
                             mediaType = "application/hal+json",
                             schema = @Schema(implementation = OrderModel.class))),
             @ApiResponse(
                     responseCode = "404",
-                    description = "Không tìm thấy đơn hàng"),
+                    description = "Order not found"),
             @ApiResponse(
                     responseCode = "500",
-                    description = "Lỗi máy chủ")
+                    description = "Server error")
     })
     @GetMapping(
             path = "/api/orders/{id}",
             produces = "application/hal+json")
     EntityModel<OrderModel> getOrder(
-            @Parameter(description = "Định danh đơn hàng")
+            @Parameter(description = "Order identifier")
             @PathVariable UUID id) {
         return orderRepresentationService.findById(id);
     }
 }
 ~~~
 
-OrderModel và orderRepresentationService là kiểu ứng dụng do dự án định nghĩa. Ví dụ tập trung vào metadata của operation. Với EntityModel, hãy kiểm tra OpenAPI document được sinh ra: tùy phiên bản springdoc và cấu hình Spring HATEOAS, schema suy luận có thể chưa mô tả chính xác _links hoặc _embedded. Khi cần, khai báo schema wrapper riêng hoặc bổ sung schema/examples tường minh.
+OrderModel and orderRepresentationService are application types defined by the project. The example focuses on operation metadata. With EntityModel, inspect the generated OpenAPI document: depending on the springdoc version and Spring HATEOAS configuration, inferred schemas may not accurately describe _links or _embedded. When needed, declare a dedicated wrapper schema or supply explicit schemas/examples.
 
-OpenAPI mặc định của springdoc thường được phục vụ tại /v3/api-docs; giao diện Swagger UI thường có tại /swagger-ui.html hoặc đường dẫn được cấu hình. Các đường dẫn này có thể thay đổi theo cấu hình ứng dụng. Trong CI, hãy tải document từ application test hoặc kiểm tra artifact được sinh ra, không chỉ nhìn giao diện UI.
+springdoc's default OpenAPI endpoint is typically served at /v3/api-docs; Swagger UI is typically available at /swagger-ui.html or a configured path. These paths can change with application configuration. In CI, fetch the document from application tests or inspect the generated artifact rather than just glancing at the UI.
 
-## Mô tả HAL trong OpenAPI
+## Describing HAL in OpenAPI
 
-Một schema HAL có thể mô tả phần data và cấu trúc link. Ví dụ giản lược:
+A HAL schema can describe data fields and link structures. Simplified example:
 
 ~~~yaml
 components:
@@ -163,17 +163,17 @@ components:
           type: string
 ~~~
 
-Schema trên chỉ minh họa một phần cấu trúc HAL trong components.schemas của OpenAPI document. Relation approve và cancel không nhất thiết có mặt trong mọi response. Không nên khai báo chúng là required nếu API chỉ công bố theo state hoặc quyền.
+The schema above only illustrates part of a HAL structure in components.schemas of an OpenAPI document. The approve and cancel relations do not necessarily appear in every response. Do not mark them as required if the API only advertises them based on state or permissions.
 
-Nếu dùng CURIE hoặc relation URI mở rộng, tài liệu phải giải thích cách mở rộng relation và URI tài liệu của relation. Với URI template, mô tả templated: true và biến template. Client cần biết link là template để mở rộng đúng cách; không nên coi href có {?page,size} như URI đã hoàn chỉnh.
+If using CURIEs or extension relation URIs, documentation must explain how to expand relations and link to relation documentation URIs. For URI templates, document templated: true and template variables. Clients need to know a link is a template to expand it properly; do not treat an href containing {?page,size} as a complete URI.
 
-## Dùng Spring REST Docs để sinh tài liệu từ response thật
+## Using Spring REST Docs to generate docs from real responses
 
-Spring REST Docs tạo snippet từ test chạy qua MockMvc, WebTestClient hoặc REST Assured. Khi request hoặc response thay đổi, test có thể thất bại nếu field, link hay parameter không còn khớp descriptor.
+Spring REST Docs creates snippets from tests executed via MockMvc, WebTestClient, or REST Assured. When a request or response changes, tests fail if fields, links, or parameters no longer match descriptors.
 
-Với Spring HATEOAS, HypermediaDocumentation cung cấp link extractor cho HAL. Test có thể mô tả relation self, collection, next và các relation khác từ response thực tế.
+With Spring HATEOAS, HypermediaDocumentation provides link extractors for HAL. Tests can document self, collection, next, and other relations from actual responses.
 
-Ví dụ cấu hình test:
+Example test configuration:
 
 ~~~java
 import java.util.UUID;
@@ -232,57 +232,57 @@ class OrderDocumentationTests {
                 .andDo(document("orders-get",
                         responseFields(
                                 fieldWithPath("id")
-                                        .description("Định danh đơn hàng"),
+                                        .description("Order identifier"),
                                 fieldWithPath("status")
-                                        .description("Trạng thái hiện tại"),
+                                        .description("Current status"),
                                 subsectionWithPath("_links")
-                                        .description("Các link hypermedia")),
+                                        .description("Hypermedia links")),
                         links(halLinks(),
                                 linkWithRel("self")
-                                        .description("Representation hiện tại"),
+                                        .description("Current representation"),
                                 linkWithRel("collection").optional()
-                                        .description("Collection đơn hàng"))));
+                                        .description("Order collection"))));
     }
 }
 ~~~
 
-Ví dụ giả định controller có test fixture hoặc mock service để trả order hợp lệ. subsectionWithPath("_links") mô tả phần link như một subsection; links(halLinks(), ...) kiểm tra các relation cụ thể và tạo snippet riêng. Nếu collection relation luôn bắt buộc trong endpoint này, bỏ optional() để test phát hiện khi link biến mất.
+The example assumes the controller has a test fixture or mock service returning a valid order. subsectionWithPath("_links") documents the links section as a subsection; links(halLinks(), ...) checks specific relations and generates a dedicated snippet. If the collection relation is always required on this endpoint, remove optional() so tests detect when the link disappears.
 
-Trong ví dụ test, OrderModel là DTO có hai field id và status; OrderRepresentationService là bean được mock. Nếu ứng dụng bật Spring Security cho endpoint, thêm principal test phù hợp (ví dụ @WithMockUser) hoặc cấu hình test security theo chính sách của ứng dụng.
+In the test example, OrderModel is a DTO with two fields id and status; OrderRepresentationService is a mocked bean. If the application enables Spring Security on the endpoint, add an appropriate test principal (for example @WithMockUser) or configure test security per application policy.
 
-Spring REST Docs ghi snippet vào thư mục output đã cấu hình, thường là target/generated-snippets hoặc build/generated-snippets. Có thể dùng Asciidoctor để ghép các snippet thành tài liệu HTML/PDF. File tài liệu cuối cùng nên được tạo trong pipeline build để người đọc không dùng nhầm bản cũ.
+Spring REST Docs writes snippets to the configured output directory, typically target/generated-snippets or build/generated-snippets. Asciidoctor can assemble snippets into HTML/PDF documentation. The final documentation output should be generated in the build pipeline so readers do not accidentally consult stale copies.
 
-## Chọn strict hay relaxed descriptors
+## Choosing strict or relaxed descriptors
 
-Spring REST Docs có các descriptor strict và relaxed:
+Spring REST Docs provides strict and relaxed descriptors:
 
-- responseFields(...) yêu cầu các field trong response được mô tả; field mới chưa có descriptor thường làm test thất bại.
-- relaxedResponseFields(...) cho phép response có thêm field chưa được mô tả.
-- links(...) kiểm tra tập link theo descriptor đã khai báo.
-- relaxedLinks(...) cho phép có thêm relation ngoài danh sách mô tả.
+- responseFields(...) requires fields in the response to be documented; an undocumented new field normally fails the test.
+- relaxedResponseFields(...) allows the response to contain additional undocumented fields.
+- links(...) validates the link set against declared descriptors.
+- relaxedLinks(...) allows additional relations beyond the documented list.
 
-Dùng strict descriptor cho contract mà client cần dựa vào. Dùng relaxed descriptor khi endpoint có nhiều extension relation hợp lệ hoặc khi test chỉ muốn tập trung một phần response. Không nên dùng relaxed ở mọi nơi để tránh test luôn xanh dù API đã thay đổi ngoài ý muốn.
+Use strict descriptors for contracts clients must rely on. Use relaxed descriptors when an endpoint has many valid extension relations or when a test intentionally focuses on only part of a response. Do not use relaxed everywhere to keep tests green despite unintended API changes.
 
-Một cách thực tế là có hai nhóm test:
+A practical pattern is maintaining two test groups:
 
-1. **Contract test strict:** kiểm tra field và relation cốt lõi, status, media type và headers.
-2. **Exploration test:** cho phép extension links và kiểm tra một số quan hệ cụ thể mà client cần theo.
+1. **Strict contract tests:** verify core fields and relations, status codes, media types, and headers.
+2. **Exploration tests:** allow extension links and check specific relationships clients need to follow.
 
-Nếu relation là optional theo state, dùng descriptor optional và viết test riêng chứng minh điều kiện xuất hiện/vắng mặt. Optional trong tài liệu không thay thế kiểm tra authorization hoặc business rule.
+If a relation is optional by state, use an optional descriptor and write separate tests proving both appearance and absence conditions. Marking something optional in documentation does not replace authorization or business rule verification.
 
-## Kiểm tra relation theo state và quyền
+## Verifying relations by state and permissions
 
-Một order có thể có representation khác nhau theo state:
+An order can have different representations depending on state:
 
-| State | Relation có thể có | Relation không nên có |
+| State | Relations that may appear | Relations that must not appear |
 | --- | --- | --- |
-| PENDING, user có quyền duyệt | self, collection, approve, cancel | ship |
-| PENDING, user chỉ được xem | self, collection | approve, cancel |
+| PENDING, user has approval permission | self, collection, approve, cancel | ship |
+| PENDING, user has read-only permission | self, collection | approve, cancel |
 | APPROVED | self, collection, ship | approve |
 | SHIPPED | self, collection, delivery | approve, ship |
 | CANCELLED | self, collection | approve, cancel, ship |
 
-Các relation trong bảng là ví dụ theo domain. Hợp đồng thực tế cần định nghĩa rõ semantics và điều kiện. Test nên tạo fixture riêng cho từng state và principal:
+Relations in the table are domain examples. Actual contracts must define semantics and conditions clearly. Tests should create separate fixtures for each state and principal:
 
 ~~~java
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.user;
@@ -300,22 +300,22 @@ mockMvc.perform(get("/api/orders/{id}", orderId)
     .andExpect(jsonPath("$._links.approve").doesNotExist());
 ~~~
 
-Ví dụ cần import request post processor user từ SecurityMockMvcRequestPostProcessors và có Spring Security test support. Test data phải đảm bảo hai request đọc cùng order state để chỉ khác biệt về quyền. Cần test trực tiếp endpoint approve trong một test authorization riêng; ẩn link không phải cơ chế bảo vệ endpoint.
+The example requires importing the user request post processor from SecurityMockMvcRequestPostProcessors and having Spring Security test support. Test data must ensure both requests read the same order state so they differ only in permissions. Test the approve endpoint directly in a separate authorization test; hiding a link is not an endpoint protection mechanism.
 
-Không ghi tài liệu rằng relation luôn có chỉ vì nó xuất hiện trong một response mẫu. Hãy nói rõ relation có điều kiện và đưa ví dụ cho từng vai trò hoặc trạng thái quan trọng.
+Do not document that a relation is always present merely because it appeared in one sample response. State clearly that the relation is conditional and provide examples for key roles or states.
 
-## Kiểm tra link traversal thực tế
+## Testing actual link traversal
 
-Một response có href đúng cú pháp chưa chắc link hoạt động. Test traversal cần theo link mà server trả về thay vì tự ghép URI dựa trên giả định:
+A response having syntactically valid hrefs does not guarantee links actually work. Traversal tests should follow links returned by the server instead of constructing URIs based on assumptions:
 
-1. Gọi API root.
-2. Đọc relation orders.
-3. Theo href của relation đó để lấy collection.
-4. Đọc một item và theo self link.
-5. Theo action link khi điều kiện phù hợp.
-6. Theo next và xác nhận filter/sort được giữ.
+1. Call the API root.
+2. Read the orders relation.
+3. Follow that relation's href to retrieve the collection.
+4. Read an item and follow its self link.
+5. Follow action links when conditions match.
+6. Follow next and verify filters/sorting are preserved.
 
-Ví dụ kiểm tra link self và collection bằng MockMvc:
+Example checking self and collection links with MockMvc:
 
 ~~~java
 import java.net.URI;
@@ -338,13 +338,13 @@ mockMvc.perform(get(URI.create(selfHref).getPath())
         .andExpect(jsonPath("$.id").value(orderId.toString()));
 ~~~
 
-Ví dụ rút gọn giả định href cùng origin với MockMvc server. Nếu href là absolute URL, hãy dùng client test phù hợp để gọi URI đầy đủ hoặc tách path/query sau khi xác minh host hợp lệ. Không loại bỏ host một cách mù quáng trong test vì như vậy có thể che lỗi sinh absolute link sai origin.
+This abbreviated example assumes href shares the same origin as the MockMvc server. If href is an absolute URL, use an appropriate client test to call the full URI or extract path/query only after verifying the host is valid. Do not blindly strip hosts in tests because that can hide bugs generating absolute links with the wrong origin.
 
-Với pagination, lấy href từ _links.next rồi gọi lại chính href đó. Kiểm tra trang kế tiếp không lặp item, không bỏ filter và relation prev trỏ đúng trang trước. Không chỉ kiểm tra chuỗi page=1 vì server có thể đổi URI template hoặc query parameter theo hợp đồng.
+For pagination, take the href from _links.next and call that exact href. Verify the next page does not duplicate items, does not drop filters, and its prev relation points back to the previous page. Do not only check the string page=1 because the server may alter URI templates or query parameters per contract.
 
-## Kiểm tra URI template và CURIE
+## Verifying URI templates and CURIEs
 
-Nếu response có template:
+If a response contains a template:
 
 ~~~json
 {
@@ -357,9 +357,9 @@ Nếu response có template:
 }
 ~~~
 
-Tài liệu cần nêu tên biến, kiểu dữ liệu, giá trị cho phép và cách encode. Test cần xác nhận templated là true và template chứa đúng biến được công bố. Client nên dùng URI Template library để mở rộng template thay vì nối chuỗi.
+Documentation must state variable names, data types, allowed values, and encoding rules. Tests must verify templated is true and the template contains the exact advertised variables. Clients should use a URI Template library to expand templates rather than string concatenation.
 
-Nếu response có CURIE:
+If a response contains a CURIE:
 
 ~~~json
 {
@@ -378,60 +378,60 @@ Nếu response có CURIE:
 }
 ~~~
 
-Tài liệu phải giải thích cách mở rộng order:approve thành URI relation đầy đủ, trang mô tả semantics và điều kiện sử dụng. Test cần kiểm tra CURIE declaration và relation extension khớp nhau.
+Documentation must explain how to expand order:approve into the full relation URI, the page describing its semantics, and usage conditions. Tests must verify that the CURIE declaration and extension relation match.
 
-## Kiểm tra affordance và form metadata
+## Verifying affordances and form metadata
 
-Nếu API dùng HAL-FORMS hoặc media type có affordance, tài liệu cần mô tả:
+If the API uses HAL-FORMS or an affordance-capable media type, documentation must describe:
 
-- Relation hoặc template đại diện hành động.
-- HTTP method được công bố.
-- Content type của request body.
-- Các property bắt buộc/tùy chọn và kiểu dữ liệu.
-- Giá trị mặc định hoặc lựa chọn hợp lệ nếu có.
-- Điều kiện state/authorization khiến template xuất hiện.
+- The relation or template representing the action.
+- Advertised HTTP method.
+- Request body content type.
+- Required/optional properties and data types.
+- Default values or valid choices, if any.
+- State/authorization conditions causing the template to appear.
 
-Test cần gửi request theo metadata thực tế và xác nhận server chấp nhận hoặc từ chối đúng hợp đồng. Không suy ra hành động chỉ từ tên relation; method và schema phải được công bố theo định dạng mà client sử dụng.
+Tests should send requests using the actual metadata and confirm the server accepts or rejects according to the contract. Do not infer actions solely from relation names; methods and schemas must be advertised in the format clients consume.
 
-HAL thuần không có cấu trúc form tiêu chuẩn như HAL-FORMS. Nếu endpoint chỉ trả application/hal+json, không mô tả affordance như thể client có thể đọc method và input schema từ một template mà response không thực sự chứa.
+Plain HAL does not have a standard form structure like HAL-FORMS. If an endpoint only returns application/hal+json, do not document affordances as though clients could read methods and input schemas from a template the response does not actually contain.
 
-## Kiểm tra error contract và security documentation
+## Verifying error contracts and security documentation
 
-Tài liệu thành công thường được chú ý nhiều hơn error response, nhưng client cũng phụ thuộc vào lỗi:
+Success responses often get more attention than error responses, yet clients rely on errors as well:
 
-- Status code 400, 401, 403, 404, 409, 422, 429, 500 hoặc 503 theo hợp đồng.
-- Media type application/problem+json khi dùng Problem Details.
-- type, title, status, detail, instance và extension members ổn định.
-- Retry-After, WWW-Authenticate, request ID hoặc trace correlation header khi có.
-- Link help hoặc documentation relation nếu API công bố.
+- Status codes 400, 401, 403, 404, 409, 422, 429, 500, or 503 per contract.
+- Media type application/problem+json when using Problem Details.
+- Stable type, title, status, detail, instance, and extension members.
+- Retry-After, WWW-Authenticate, request ID, or trace correlation headers when present.
+- help or documentation relation links if advertised by the API.
 
-OpenAPI và Spring REST Docs phải mô tả đúng security scheme, authentication requirement và response 401/403. Test nên chạy với cả principal hợp lệ và không hợp lệ. Không ghi stack trace, SQL hoặc internal URL vào ví dụ tài liệu.
+OpenAPI and Spring REST Docs must accurately describe security schemes, authentication requirements, and 401/403 responses. Tests should run with both valid and invalid principals. Never put stack traces, SQL, or internal URLs into documentation examples.
 
-Với CORS, nếu client cần đọc response header như ETag, Link hoặc X-Request-Id, tài liệu triển khai phải nêu header nào được expose. CORS configuration không thay thế authorization và không làm link an toàn hơn.
+With CORS, if clients need to read response headers such as ETag, Link, or X-Request-Id, deployment documentation must state which headers are exposed. CORS configuration does not replace authorization and does not make links any safer.
 
-## Kiểm tra schema compatibility
+## Verifying schema compatibility
 
-Khi API thay đổi, cần phân loại thay đổi trước khi cập nhật tài liệu:
+When the API changes, classify changes before updating documentation:
 
-| Thay đổi | Rủi ro tương thích thường gặp |
+| Change | Common compatibility risk |
 | --- | --- |
-| Thêm response field tùy chọn | Thường additive nếu client bỏ qua field chưa biết. |
-| Xóa hoặc đổi tên response field | Breaking với client đang đọc field cũ. |
-| Đổi kiểu field | Có thể breaking ngay cả khi tên không đổi. |
-| Thêm required request field | Breaking với client chưa gửi field đó. |
-| Thay đổi enum response | Có thể làm client cũ không parse được giá trị mới. |
-| Bỏ link relation hoặc đổi semantics | Breaking với client đang traversal relation đó. |
-| Thêm relation tùy chọn | Thường additive nếu client bỏ qua relation chưa biết. |
-| Đổi href hoặc query semantics | Có thể breaking dù relation name giữ nguyên. |
-| Đổi status/media type/security requirement | Có thể thay đổi cách client xử lý response. |
+| Adding an optional response field | Usually additive if clients ignore unknown fields. |
+| Removing or renaming a response field | Breaking for clients reading the old field. |
+| Changing a field type | Can be breaking even when the name stays unchanged. |
+| Adding a required request field | Breaking for clients not yet sending that field. |
+| Changing a response enum | Can prevent older clients from parsing new values. |
+| Removing a link relation or changing semantics | Breaking for clients traversing that relation. |
+| Adding an optional relation | Usually additive if clients ignore unknown relations. |
+| Changing href or query semantics | Can be breaking even if the relation name stays the same. |
+| Changing status/media type/security requirements | Can alter how clients process responses. |
 
-Một thay đổi additive trong JSON vẫn có thể breaking ở hypermedia nếu client phụ thuộc relation đã bị bỏ hoặc href đổi semantics. Ngược lại, thêm relation tùy chọn thường không phá client tuân thủ nguyên tắc bỏ qua relation chưa biết.
+An additive JSON change can still be breaking in hypermedia if clients depend on a removed relation or an href whose semantics changed. Conversely, adding an optional relation generally does not break clients that follow the rule of ignoring unknown relations.
 
-Với OpenAPI, có thể dùng công cụ diff/compatibility checker trong CI để phát hiện breaking schema changes. Với HAL, cần bổ sung contract tests cho relation và traversal vì công cụ diff OpenAPI không nhất thiết nhìn thấy mọi hành vi runtime của assembler.
+With OpenAPI, diff/compatibility checker tools in CI can detect breaking schema changes. With HAL, add contract tests for relations and traversal because OpenAPI diff tools do not necessarily see all runtime assembler behavior.
 
-## Tích hợp kiểm tra tài liệu vào CI
+## Integrating documentation checks into CI
 
-Một pipeline có thể thực hiện:
+A pipeline can execute:
 
 ~~~text
 Compile
@@ -460,19 +460,19 @@ Assemble HTML documentation
 Publish build artifact
 ~~~
 
-Nên làm pipeline thất bại khi:
+Fail the pipeline when:
 
-- Spring REST Docs thiếu field/link descriptor bắt buộc.
-- Test traversal không theo được link được công bố.
-- OpenAPI document không hợp lệ hoặc có breaking change chưa được duyệt.
-- Ví dụ response không còn khớp JSON runtime.
-- Endpoint thay đổi media type, security hoặc error response mà tài liệu chưa cập nhật.
+- Spring REST Docs is missing required field/link descriptors.
+- Traversal tests fail to follow advertised links.
+- The OpenAPI document is invalid or has unapproved breaking changes.
+- Response examples no longer match runtime JSON.
+- Endpoints change media types, security, or error responses without updating documentation.
 
-Tài liệu được tạo ở CI phải có version/build identifier để biết nó khớp với artifact ứng dụng nào. Không chỉnh tay file snippet đã sinh; sửa test descriptor hoặc source documentation rồi chạy lại pipeline.
+Documentation generated in CI should carry a version/build identifier to show which application artifact it matches. Do not manually edit generated snippet files; update test descriptors or source documentation and re-run the pipeline.
 
-## Ví dụ kiểm tra tài liệu và runtime cùng nhau
+## Example verifying documentation and runtime together
 
-Một test cho endpoint collection có thể xác minh content type, các field và pagination relation:
+A test for a collection endpoint can verify content type, fields, and pagination relations:
 
 ~~~java
 mockMvc.perform(get("/api/orders")
@@ -487,51 +487,51 @@ mockMvc.perform(get("/api/orders")
     .andExpect(jsonPath("$._embedded.orders").isArray());
 ~~~
 
-Test này xác nhận response có hình dạng cơ bản. Một test tài liệu Spring REST Docs đi kèm sẽ mô tả field và link. Một traversal test khác cần lấy href next từ response rồi gọi nó, kiểm tra filter status=PENDING được giữ. Ba kiểm tra này bổ sung cho nhau:
+This test verifies the basic shape of the response. An accompanying Spring REST Docs test documents fields and links. Another traversal test extracts the next href from the response and calls it, verifying that the status=PENDING filter is preserved. These three checks complement each other:
 
-- Assertion xác nhận điều kiện runtime cụ thể.
-- REST Docs ghi lại contract mà test đã quan sát.
-- Traversal xác nhận link có thể dùng được từ góc nhìn client.
+- Assertions verify specific runtime conditions.
+- REST Docs records the contract observed by the test.
+- Traversal confirms links are usable from a client perspective.
 
-Đừng chỉ sinh tài liệu từ một fixture duy nhất. Hãy có fixture cho empty collection, collection có nhiều trang, state khác nhau và principal có quyền khác nhau. Một tài liệu có thể ghi relation optional, nhưng test vẫn phải xác minh khi nào relation có mặt và khi nào nó vắng mặt.
+Do not generate documentation from a single fixture alone. Maintain fixtures for empty collections, multi-page collections, different states, and principals with different permissions. Documentation can mark a relation as optional, while tests still verify when the relation is present and when it is absent.
 
-## Những lỗi thường gặp
+## Common mistakes
 
-| Cách làm sai | Hệ quả | Cách xử lý |
+| Wrong approach | Consequence | Solution |
 | --- | --- | --- |
-| Chỉ dựa vào OpenAPI schema | Bỏ sót relation động và affordance runtime. | Kết hợp Spring REST Docs và traversal tests. |
-| Cập nhật tài liệu thủ công sau mỗi release | Dễ quên hoặc mô tả sai response thực tế. | Sinh snippet từ test và kiểm tra OpenAPI trong CI. |
-| Dùng relaxed descriptors ở mọi test | Field/link mới hoặc bị xóa không làm test thất bại. | Dùng strict contract tests cho phần cốt lõi. |
-| Ghi relation có điều kiện như relation bắt buộc | Client hiểu sai khả năng ở state/quyền khác. | Ghi rõ điều kiện và test theo state/principal. |
-| Chỉ kiểm tra href tồn tại | Link có thể trỏ sai route hoặc không giữ query. | Theo href trong traversal test. |
-| Mô tả affordance nhưng response chỉ là HAL thuần | Client không tìm thấy method/input metadata. | Tài liệu đúng media type HAL-FORMS hoặc format thực tế. |
-| Không kiểm tra error/security responses | Tài liệu thiếu thông tin cần thiết khi request thất bại. | Kiểm tra Problem Details, 401/403 và security scheme. |
-| Sửa snippet đã sinh bằng tay | Lần build sau ghi đè và tài liệu không còn traceable. | Sửa test/source rồi sinh lại. |
+| Relying solely on OpenAPI schemas | Misses dynamic relations and runtime affordances. | Combine Spring REST Docs and traversal tests. |
+| Updating documentation manually after every release | Easy to forget or misdescribe real responses. | Generate snippets from tests and validate OpenAPI in CI. |
+| Using relaxed descriptors in every test | Added or removed fields/links do not fail tests. | Use strict contract tests for the core contract. |
+| Documenting conditional relations as required | Clients misunderstand capabilities in other states/roles. | Document conditions and test by state/principal. |
+| Checking only that href exists | Links may point to wrong routes or drop queries. | Follow hrefs in traversal tests. |
+| Documenting affordances while responses are plain HAL | Clients cannot find method/input metadata. | Document HAL-FORMS or actual media types accurately. |
+| Ignoring error/security responses | Documentation lacks essential details when requests fail. | Verify Problem Details, 401/403, and security schemes. |
+| Manually editing generated snippets | Next build overwrites them and docs lose traceability. | Edit tests/sources and regenerate. |
 
-## Quy trình kiểm tra tài liệu khớp API
+## Workflow for verifying documentation matches the API
 
-1. Xác định nguồn contract chính thức: OpenAPI, annotations, tests hoặc schema được duyệt.
-2. Liệt kê operation, status, media type, headers, request/response fields và security.
-3. Liệt kê relation, URI template, embedded resource, pagination và affordance theo từng resource.
-4. Xác định điều kiện state, principal và tenant làm relation thay đổi.
-5. Viết integration tests quan sát response thực tế và Spring REST Docs descriptors.
-6. Viết traversal tests theo href do server trả về.
-7. Sinh OpenAPI và tài liệu HTML từ cùng build.
-8. Chạy lint và compatibility diff để phát hiện breaking changes.
-9. Gắn version/build metadata cho tài liệu được phát hành.
-10. Chỉ công bố tài liệu sau khi các kiểm tra contract và runtime đều thành công.
+1. Identify the authoritative contract source: OpenAPI, annotations, tests, or approved schemas.
+2. List operations, statuses, media types, headers, request/response fields, and security.
+3. List relations, URI templates, embedded resources, pagination, and affordances per resource.
+4. Identify state, principal, and tenant conditions that alter relations.
+5. Write integration tests observing real responses and Spring REST Docs descriptors.
+6. Write traversal tests following hrefs returned by the server.
+7. Generate OpenAPI and HTML documentation from the same build.
+8. Run linting and compatibility diffs to catch breaking changes.
+9. Attach version/build metadata to published documentation.
+10. Only publish documentation after contract and runtime checks all pass.
 
-## Nguyên tắc thiết kế
+## Design principles
 
-- Kiểm tra cả HTTP contract lẫn hypermedia contract.
-- Dùng OpenAPI cho operation/schema/security và Spring REST Docs cho response/link quan sát được.
-- Không nhầm OpenAPI Link Object với HAL _links runtime.
-- Ghi rõ relation chuẩn, extension relation, URI template và điều kiện xuất hiện.
-- Kiểm thử link theo state, principal, tenant và collection pagination.
-- Theo href do server trả về thay vì tự ghép URI trong client test.
-- Dùng strict descriptors cho contract cốt lõi; chỉ dùng relaxed khi có lý do.
-- Kiểm tra error media type, status, headers và security scheme.
-- Chạy OpenAPI lint/compatibility diff và contract tests trong CI.
-- Sinh tài liệu từ đúng build artifact sẽ phát hành.
+- Verify both the HTTP contract and the hypermedia contract.
+- Use OpenAPI for operations/schemas/security and Spring REST Docs for observed responses/links.
+- Do not confuse OpenAPI Link Objects with runtime HAL _links.
+- Clearly document standard relations, extension relations, URI templates, and appearance conditions.
+- Test links across states, principals, tenants, and collection pagination.
+- Follow hrefs returned by the server rather than assembling URIs in client tests.
+- Use strict descriptors for core contracts; only use relaxed when justified.
+- Verify error media types, statuses, headers, and security schemes.
+- Run OpenAPI lint/compatibility diffs and contract tests in CI.
+- Generate documentation from the exact build artifact being released.
 
-Kiểm tra tài liệu khớp API là một phần của kiểm thử hợp đồng. OpenAPI mô tả bề mặt HTTP; Spring REST Docs ghi lại request, response và relation được quan sát; traversal tests chứng minh client có thể đi theo link thực tế. Khi kết hợp ba góc nhìn này, tài liệu Spring HATEOAS phản ánh được cả cấu trúc representation lẫn khả năng điều hướng mà API đang cung cấp.
+Verifying that documentation matches the API is part of contract testing. OpenAPI describes the HTTP surface; Spring REST Docs records observed requests, responses, and relations; traversal tests prove clients can follow real links. Combining these three perspectives ensures Spring HATEOAS documentation reflects both the representation structures and navigation capabilities provided by the API.

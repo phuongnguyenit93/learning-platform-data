@@ -1,14 +1,14 @@
-# TransactionOperations và ranh giới giao dịch lưu phiên
+# TransactionOperations and Session Save Transaction Boundaries
 
-Spring Session JDBC lưu metadata và thuộc tính `HttpSession` trong database. Mỗi lần tạo, đọc, cập nhật hoặc xóa phiên có thể thực hiện một hay nhiều câu lệnh SQL. Để các câu lệnh liên quan được thực thi với ranh giới giao dịch rõ ràng, Spring Session JDBC sử dụng cơ chế giao dịch của Spring, trong đó `TransactionOperations` là abstraction cho việc chạy một callback bên trong transaction.
+Spring Session JDBC stores `HttpSession` metadata and attributes in the database. Each creation, read, update, or deletion of a session can execute one or more SQL statements. To execute related statements within clear transaction boundaries, Spring Session JDBC uses Spring's transaction mechanism, where `TransactionOperations` is the abstraction for running a callback inside a transaction.
 
-Hiểu ranh giới này đặc biệt quan trọng khi ứng dụng vừa cập nhật dữ liệu nghiệp vụ, vừa thay đổi session trong cùng một request. Một transaction của service không tự động bao trùm thao tác lưu session do `SessionRepositoryFilter` thực hiện ở cuối request. Muốn hai thay đổi cùng commit hoặc cùng rollback, phải bảo đảm chúng tham gia cùng transaction manager, cùng transaction context và đúng thời điểm lưu.
+Understanding this boundary is especially important when an application updates business data and modifies the session within the same request. A service transaction does not automatically encompass the session save operation performed by `SessionRepositoryFilter` at the end of the request. For both changes to commit or roll back together, you must ensure they participate in the same transaction manager, the same transaction context, and the right save timing.
 
-## 1. TransactionOperations là gì?
+## 1. What Is TransactionOperations?
 
-`TransactionOperations` thuộc Spring transaction abstraction. Nó cung cấp phương thức `execute` để chạy một `TransactionCallback` trong một transaction do `PlatformTransactionManager` quản lý. `TransactionTemplate` là implementation phổ biến của interface này.
+`TransactionOperations` belongs to Spring's transaction abstraction. It provides the `execute` method to run a `TransactionCallback` inside a transaction managed by `PlatformTransactionManager`. `TransactionTemplate` is the common implementation of this interface.
 
-Ví dụ:
+Example:
 
 ```java
 TransactionTemplate transactionTemplate =
@@ -20,15 +20,15 @@ String result = transactionTemplate.execute(status -> {
 });
 ```
 
-`TransactionTemplate` yêu cầu transaction manager bắt đầu hoặc tham gia transaction theo propagation được cấu hình, chạy callback rồi commit nếu callback kết thúc bình thường. Nếu callback ném exception phù hợp với quy tắc rollback, transaction sẽ rollback. Có thể gọi `status.setRollbackOnly()` để đánh dấu rollback mà không cần ném exception ra ngoài callback.
+`TransactionTemplate` instructs the transaction manager to start or join a transaction according to the configured propagation, execute the callback, and commit if the callback finishes normally. If the callback throws an exception matching rollback rules, the transaction rolls back. You can call `status.setRollbackOnly()` to mark a rollback without throwing an exception out of the callback.
 
-`TransactionOperations` giúp tách logic nghiệp vụ khỏi cách quản lý transaction. Spring Session JDBC cũng có thể dùng abstraction này để bao quanh các thao tác repository. Nhờ đó, việc lưu metadata và thuộc tính phiên có thể được thực hiện trong một transaction JDBC theo cấu hình của repository.
+`TransactionOperations` separates business logic from transaction management. Spring Session JDBC can also use this abstraction to wrap repository operations. As a result, saving session metadata and attributes can execute inside a JDBC transaction according to the repository's configuration.
 
-## 2. Transaction manager và DataSource phải khớp
+## 2. Transaction Manager and DataSource Must Match
 
-Transaction manager xác định tài nguyên nào được quản lý trong transaction. Với Spring Session JDBC, các thao tác session sử dụng `DataSource` của repository. Nếu muốn thao tác nghiệp vụ và thao tác session tham gia cùng một transaction, thông thường chúng phải dùng cùng database resource và cùng transaction manager tương thích.
+The transaction manager determines which resource is managed within the transaction. For Spring Session JDBC, session operations use the repository's `DataSource`. If business operations and session operations must participate in the same transaction, they typically must use the same database resource and compatible transaction manager.
 
-Ví dụ cấu hình transaction manager JDBC:
+Example configuring a JDBC transaction manager:
 
 ```java
 @Bean
@@ -37,15 +37,15 @@ PlatformTransactionManager transactionManager(DataSource dataSource) {
 }
 ```
 
-`JdbcTransactionManager` quản lý transaction cho JDBC và phối hợp với `JdbcTemplate`/`DataSource` tương ứng. Trong các phiên bản Spring Framework cũ hơn, `DataSourceTransactionManager` thường được sử dụng. Spring Boot có thể tự cấu hình transaction manager khi có `DataSource` và dependency phù hợp; không tạo thêm bean chỉ để lặp lại cấu hình tự động.
+`JdbcTransactionManager` manages transactions for JDBC and coordinates with the corresponding `JdbcTemplate`/`DataSource`. In older Spring Framework versions, `DataSourceTransactionManager` was commonly used. Spring Boot can auto-configure the transaction manager when a `DataSource` and appropriate dependencies are present; do not add extra beans merely to duplicate auto-configuration.
 
-Nếu ứng dụng có nhiều `DataSource`, cần xác định rõ transaction manager nào quản lý bảng nghiệp vụ và transaction manager nào quản lý bảng Spring Session. Hai transaction manager riêng biệt không tự tạo thành một giao dịch nguyên tử. Một transaction commit thành công trong database A không thể được rollback chỉ vì database B thất bại.
+If the application has multiple `DataSource`s, clearly determine which transaction manager governs business tables and which governs Spring Session tables. Two separate transaction managers do not automatically form an atomic transaction. A transaction that commits in database A cannot be rolled back merely because database B fails.
 
-## 3. TransactionOperations trong repository JDBC
+## 3. TransactionOperations in the JDBC Repository
 
-Repository Spring Session JDBC cần thực hiện các thao tác như lưu bản ghi session và lưu các thuộc tính tương ứng. Tùy phiên bản Spring Session, `JdbcIndexedSessionRepository` được cấu hình với `TransactionOperations` để điều khiển transaction bao quanh các thao tác JDBC.
+The Spring Session JDBC repository must perform operations such as saving session records and saving corresponding attributes. Depending on the Spring Session version, `JdbcIndexedSessionRepository` is configured with `TransactionOperations` to control the transaction surrounding JDBC operations.
 
-Một `TransactionTemplate` có thể được tạo từ transaction manager:
+A `TransactionTemplate` can be created from a transaction manager:
 
 ```java
 @Bean
@@ -58,17 +58,17 @@ TransactionOperations sessionTransactionOperations(
 }
 ```
 
-Khi tự cấu hình `JdbcIndexedSessionRepository`, truyền `TransactionOperations` vào điểm cấu hình/constructor mà phiên bản Spring Session đang dùng cung cấp. API khởi tạo repository có thể thay đổi giữa các phiên bản. Nếu Spring Boot đã tự cấu hình repository, hãy kiểm tra cơ chế customization của đúng phiên bản trước khi thay thế bean; không tạo một repository thứ hai cạnh tranh với repository đang được `SessionRepositoryFilter` sử dụng.
+When manually configuring `JdbcIndexedSessionRepository`, pass `TransactionOperations` into the configuration point/constructor provided by the Spring Session version in use. Repository initialization APIs can change across versions. If Spring Boot already auto-configures the repository, check the customization mechanism for your exact version before replacing the bean; do not create a second repository competing with the one used by `SessionRepositoryFilter`.
 
-`PROPAGATION_REQUIRED` có nghĩa thao tác repository tham gia transaction hiện có nếu transaction đó được quản lý bởi cùng transaction manager; nếu chưa có, nó tạo transaction mới. Đây thường là hành vi phù hợp để một thao tác JDBC có thể tham gia transaction bao quanh khi được gọi bên trong callback/service.
+`PROPAGATION_REQUIRED` means repository operations join an existing transaction if that transaction is managed by the same transaction manager; otherwise, it starts a new transaction. This is typically the appropriate behavior so a JDBC operation can participate in an enclosing transaction when invoked inside a callback/service.
 
-Không nhầm việc repository có transaction nội bộ với việc toàn bộ request HTTP nằm trong một transaction. TransactionOperations của repository chỉ bao quanh các thao tác mà repository thực hiện tại thời điểm nó được gọi.
+Do not confuse the repository having an internal transaction with the entire HTTP request running inside one transaction. The repository's `TransactionOperations` only wraps the operations the repository executes at the moment it is invoked.
 
-## 4. SessionRepositoryFilter lưu session vào thời điểm nào?
+## 4. When Does SessionRepositoryFilter Save the Session?
 
-Trong ứng dụng Servlet, `SessionRepositoryFilter` bọc request và response để ánh xạ `HttpSession` sang session do repository quản lý. Controller có thể gọi `setAttribute`, `removeAttribute` hoặc `invalidate` trong lúc xử lý request. Với chế độ lưu thông thường, thay đổi session được đẩy đến repository khi filter hoàn tất request hoặc khi response đi qua điểm commit được wrapper theo dõi.
+In a Servlet application, `SessionRepositoryFilter` wraps the request and response to map `HttpSession` to a repository-managed session. A controller may call `setAttribute`, `removeAttribute`, or `invalidate` while handling the request. Under standard save modes, session changes are flushed to the repository when the filter completes the request or when the response passes through a commit point tracked by the wrapper.
 
-Luồng điển hình:
+Typical flow:
 
 ```mermaid
 sequenceDiagram
@@ -79,25 +79,25 @@ sequenceDiagram
     participant R as JDBC SessionRepository
     participant DB as Database
     C->>F: HTTP request
-    F->>W: Gọi controller
-    W->>T: Bắt đầu @Transactional service
-    T->>DB: Ghi dữ liệu nghiệp vụ
-    DB-->>T: SQL thành công
-    T-->>W: Service transaction commit
-    W-->>F: Controller trả kết quả
-    F->>R: Lưu session ở cuối request/điểm commit
-    R->>DB: Ghi metadata và attributes trong transaction repository
+    F->>W: Invoke controller
+    W->>T: Start @Transactional service
+    T->>DB: Write business data
+    DB-->>T: SQL succeeds
+    T-->>W: Service transaction commits
+    W-->>F: Controller returns result
+    F->>R: Save session at end of request/commit point
+    R->>DB: Write metadata and attributes in repository transaction
     DB-->>R: Commit session transaction
     F-->>C: HTTP response
 ```
 
-Sơ đồ thể hiện một tình huống phổ biến: transaction của service kết thúc trước khi filter lưu session. Vì vậy, nếu database nghiệp vụ commit thành công nhưng thao tác lưu session thất bại, hai kết quả có thể khác nhau. Đây không nhất thiết là lỗi của `TransactionOperations`; đó là hệ quả của hai transaction có ranh giới khác nhau.
+The diagram illustrates a common scenario: the service transaction finishes before the filter saves the session. Therefore, if the business database commits successfully while saving the session fails, the two outcomes can diverge. This is not necessarily a bug in `TransactionOperations`; it is a consequence of two transactions having different boundaries.
 
-Thứ tự chính xác phụ thuộc cách response được commit, flush mode, cấu hình filter và việc ứng dụng có mở transaction bao quanh request hay không. Hãy xác định transaction thực tế bằng log/trace transaction và kiểm thử thay vì giả định controller trả về đồng nghĩa mọi thay đổi session đã được lưu.
+The exact order depends on how the response is committed, the flush mode, filter configuration, and whether the application opens a request-spanning transaction. Verify actual transaction boundaries with transaction logs/traces and tests rather than assuming that a controller returning means all session changes have been persisted.
 
-## 5. Vì sao @Transactional của service không tự bao trùm session save?
+## 5. Why Doesn't a Service's @Transactional Automatically Cover Session Save?
 
-Ví dụ service:
+Service example:
 
 ```java
 @Service
@@ -111,7 +111,7 @@ public class OrderService {
 }
 ```
 
-Controller gọi service rồi cập nhật session:
+Controller calling the service and then updating the session:
 
 ```java
 @PostMapping("/orders")
@@ -123,15 +123,15 @@ public String create(HttpServletRequest request) {
 }
 ```
 
-Trong cách tổ chức này, transaction `createOrder()` thường commit khi phương thức service trả về. Session attribute được đặt sau đó và repository lưu ở giai đoạn filter hoàn tất request. Do đó, nếu ghi session thất bại, đơn hàng vẫn có thể đã được commit.
+In this structure, the `createOrder()` transaction typically commits when the service method returns. The session attribute is set afterward, and the repository saves it during the filter's request completion phase. Consequently, if saving the session fails, the order may already be committed.
 
-Điều này thường chấp nhận được nếu session chỉ giữ thông tin tiện ích như đơn hàng gần nhất để điều hướng giao diện. Không nên coi session attribute là bản ghi nghiệp vụ duy nhất hoặc giả định nó cùng transaction với đơn hàng.
+This is usually acceptable if the session only holds convenience data such as the latest order ID for UI navigation. Never treat a session attribute as the sole business record or assume it shares a transaction with the order.
 
-Nếu nghiệp vụ yêu cầu cả thay đổi database và session phải cùng thành công, cần đưa thao tác `SessionRepository.save` vào cùng transaction với thay đổi nghiệp vụ, sử dụng cùng transaction manager và propagation phù hợp. Điều đó đòi hỏi chủ động quản lý session qua repository thay vì chỉ dựa vào lần save tự động cuối request, hoặc một thiết kế khác bảo đảm cùng ranh giới transaction.
+If business logic requires both the database change and session update to succeed together, bring the `SessionRepository.save` operation into the same transaction as the business change, using the same transaction manager and compatible propagation. That requires actively managing the session via the repository instead of relying solely on the automatic end-of-request save, or an alternative design guaranteeing shared transaction boundaries.
 
-## 6. Ghép cập nhật nghiệp vụ và session trong cùng transaction
+## 6. Combining Business and Session Updates in the Same Transaction
 
-Ví dụ dưới đây minh họa việc gọi repository session ngay trong callback transaction:
+The example below illustrates calling the session repository directly inside a transaction callback:
 
 ```java
 @Service
@@ -171,99 +171,99 @@ public class CheckoutService {
 }
 ```
 
-Đoạn code minh họa về mặt transaction; kiểu generic thực tế của `SessionRepository` phải khớp implementation Spring Session được inject. Điều kiện để hai thao tác cùng transaction là repository session và `OrderRepository` dùng cùng database resource/transaction manager, và transaction operations của repository tham gia transaction hiện tại (thường là `REQUIRED`).
+This code illustrates the transaction pattern; the actual generic type of `SessionRepository` must match the injected Spring Session implementation. The conditions for both operations to share a transaction are that the session repository and `OrderRepository` use the same database resource/transaction manager, and the repository's `TransactionOperations` joins the existing transaction (typically `REQUIRED`).
 
-Không nên gọi `sessionRepository.save` bằng một transaction manager khác rồi kết luận hai thay đổi nguyên tử. Cũng không nên vừa sửa cùng một session qua `HttpSession` trong request vừa chủ động load/save lại phiên qua repository nếu chưa hiểu cơ chế dirty tracking và thời điểm filter save; hai bản session có thể là hai snapshot và ghi đè lẫn nhau.
+Do not call `sessionRepository.save` using a different transaction manager and conclude the two changes are atomic. Also do not both modify the same session via `HttpSession` in the request and actively reload/resave the session via the repository without understanding dirty tracking and filter save timing; the two session copies can act as two snapshots and overwrite each other.
 
-Nếu thao tác nghiệp vụ và session nằm ở hai database khác nhau, transaction cục bộ không thể đảm bảo atomicity xuyên hai kho. Cần cân nhắc outbox/saga hoặc chấp nhận session là trạng thái phụ có thể tái tạo.
+If business operations and sessions reside in two different databases, a local transaction cannot guarantee atomicity across both stores. Consider outbox/saga patterns or accept that the session is secondary reproducible state.
 
-## 7. Propagation và tác động đến transaction lưu phiên
+## 7. Propagation and Its Impact on Session Save Transactions
 
-Propagation xác định cách một thao tác tham gia transaction hiện có:
+Propagation defines how an operation joins an existing transaction:
 
-| Propagation | Hành vi | Tác động khi dùng cho session |
+| Propagation | Behavior | Impact When Used for Sessions |
 |---|---|---|
-| `REQUIRED` | Tham gia transaction hiện tại hoặc tạo transaction mới | Phù hợp khi muốn repository session tham gia transaction nghiệp vụ cùng manager |
-| `REQUIRES_NEW` | Tạm dừng transaction hiện tại và tạo transaction độc lập | Session có thể commit dù transaction nghiệp vụ bên ngoài rollback; thường không phù hợp nếu cần atomicity |
-| `SUPPORTS` | Tham gia nếu có transaction; nếu không thì chạy không có transaction | Có thể khiến thao tác không có transaction khi gọi ngoài transaction |
-| `MANDATORY` | Yêu cầu phải có transaction hiện tại | Hữu ích khi muốn buộc caller cung cấp transaction; nếu không có sẽ lỗi |
-| `NOT_SUPPORTED` | Tạm dừng transaction hiện tại và chạy ngoài transaction | Tách thao tác session khỏi transaction nghiệp vụ |
-| `NEVER` | Yêu cầu không có transaction hiện tại | Thường không phù hợp với thao tác cần transaction JDBC |
+| `REQUIRED` | Joins current transaction or creates a new one | Suitable when the session repository should join a business transaction on the same manager |
+| `REQUIRES_NEW` | Suspends current transaction and creates an independent transaction | Session can commit even if the outer business transaction rolls back; usually unsuitable when atomicity is needed |
+| `SUPPORTS` | Joins if a transaction exists; otherwise runs non-transactionally | Can leave the operation non-transactional when invoked outside a transaction |
+| `MANDATORY` | Requires an active current transaction | Useful to enforce that the caller provides a transaction; throws an error if none exists |
+| `NOT_SUPPORTED` | Suspends current transaction and runs non-transactionally | Detaches session operations from the business transaction |
+| `NEVER` | Requires no active current transaction | Usually unsuitable for operations needing a JDBC transaction |
 
-Ví dụ cấu hình propagation cho `TransactionTemplate`:
+Example configuring propagation for `TransactionTemplate`:
 
 ```java
 TransactionTemplate template = new TransactionTemplate(transactionManager);
 template.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRED);
 ```
 
-Không đặt `REQUIRES_NEW` chỉ để tránh lock hoặc làm session lưu nhanh hơn. Nếu session commit riêng, business transaction rollback không thể tự xóa thay đổi session đã commit. Chọn propagation theo yêu cầu nhất quán và kiểm thử kết quả khi callback lỗi.
+Do not set `REQUIRES_NEW` merely to avoid locks or make session saves faster. If the session commits independently, rolling back the business transaction cannot automatically undo already committed session changes. Choose propagation according to consistency requirements and test the outcome when the callback fails.
 
-## 8. Isolation và đồng thời khi cập nhật phiên
+## 8. Isolation and Concurrency When Updating Sessions
 
-Isolation level điều khiển cách transaction nhìn thấy thay đổi của transaction khác trong database. Các mức như `READ_COMMITTED`, `REPEATABLE_READ` hoặc `SERIALIZABLE` có ý nghĩa khác nhau tùy DBMS. Repository session thường thực hiện thao tác đọc/ghi ngắn; không nên nâng isolation toàn hệ thống lên mức cao chỉ để giải quyết race condition của một session.
+Isolation levels control how transactions see each other's changes in the database. Levels such as `READ_COMMITTED`, `REPEATABLE_READ`, or `SERIALIZABLE` have varying semantics depending on the DBMS. Session repositories typically execute short read/write operations; avoid raising system-wide isolation to high levels just to solve a single session's race condition.
 
-Hai request có thể cùng đọc session rồi cùng ghi các thuộc tính. Dù repository dùng transaction, transaction không tự hợp nhất hai object session được khôi phục độc lập. Ví dụ A và B cùng đọc `cart` cũ, A thêm sản phẩm X, B thêm Y, rồi B lưu snapshot sau cùng; cập nhật X có thể bị ghi đè.
+Two requests can read a session concurrently and both write attributes. Even though the repository uses transactions, transactions do not automatically merge two independently restored session objects. For example, A and B both read an old `cart`, A adds product X, B adds Y, and B saves its snapshot last; update X can be overwritten.
 
-Các biện pháp phù hợp tùy nghiệp vụ:
+Appropriate measures depending on business requirements:
 
-- Lưu mã tham chiếu trong session và đưa dữ liệu giỏ hàng/số dư/trạng thái đơn hàng vào bảng nghiệp vụ có transaction.
-- Dùng optimistic locking/version column ở bảng nghiệp vụ.
-- Dùng thao tác nguyên tử ở tầng database cho bộ đếm hoặc cập nhật cộng dồn.
-- Giữ transaction ngắn và tránh gọi dịch vụ mạng trong lúc transaction đang mở.
-- Kiểm thử hai request đồng thời cùng dùng một session.
+- Store a reference ID in the session and keep cart/balance/order state in transactional business tables.
+- Use optimistic locking/version columns in business tables.
+- Use database-level atomic operations for counters or additive updates.
+- Keep transactions short and avoid network calls while a transaction is open.
+- Test two concurrent requests sharing the same session.
 
-TransactionOperations đảm bảo các câu lệnh JDBC thuộc cùng transaction có commit/rollback nhất quán; nó không cung cấp khóa phân tán trên toàn bộ `HttpSession` và không bảo đảm không có lost update ở cấp object.
+`TransactionOperations` guarantees that JDBC statements inside the same transaction commit or roll back consistently; it does not provide a distributed lock over the entire `HttpSession` and does not prevent object-level lost updates.
 
-## 9. Rollback khi lưu session thất bại
+## 9. Rollback When Saving the Session Fails
 
-Nếu repository session lưu metadata và attributes trong cùng transaction, lỗi SQL giữa các câu lệnh có thể khiến transaction đó rollback, tránh trạng thái nửa ghi trong phạm vi transaction. Phạm vi rollback phụ thuộc cách repository và transaction manager thực thi các câu lệnh.
+If the session repository saves metadata and attributes within the same transaction, an SQL error between statements can cause that transaction to roll back, avoiding a half-written state within the transaction scope. The rollback scope depends on how the repository and transaction manager execute statements.
 
-Tuy nhiên, nếu transaction nghiệp vụ đã commit trước khi filter lưu session, rollback session không thể rollback nghiệp vụ đã commit. Ví dụ đơn hàng đã được tạo nhưng `SPRING_SESSION_ATTRIBUTES` lỗi do database mất kết nối; đơn hàng vẫn tồn tại.
+However, if the business transaction already committed before the filter saved the session, rolling back the session save cannot roll back the already committed business work. For example, an order was created, yet `SPRING_SESSION_ATTRIBUTES` fails due to a dropped database connection; the order still exists.
 
-Không nên bắt lỗi lưu session rồi trả redirect thành công như thể mọi trạng thái đã được ghi. Hãy xác định nghiệp vụ nào là nguồn dữ liệu chuẩn và response nào cần trả khi session save thất bại. Nếu client retry request tạo đơn hàng, dùng idempotency key hoặc khóa nghiệp vụ duy nhất để tránh tạo đơn hàng trùng.
+Do not catch session save errors and return a success redirect as if all state were persisted. Identify which data is the source of truth and what response to return when session save fails. If the client retries an order-creation request, use an idempotency key or unique business constraint to prevent duplicate orders.
 
-Đối với session chỉ chứa trạng thái tiện ích, ứng dụng có thể cho người dùng tiếp tục bằng cách tải lại trạng thái từ database ở request sau. Với session giữ trạng thái xác thực, lỗi ghi/đọc cần được xử lý thận trọng; không tạo phiên rỗng rồi xem đó là người dùng đã xác thực.
+For sessions holding only convenience state, the application can let the user continue by reloading state from the database on a subsequent request. For sessions holding authentication state, handle read/write errors cautiously; never create an empty session and treat it as an authenticated user.
 
-## 10. Transaction synchronization và tác vụ sau commit
+## 10. Transaction Synchronization and Post-Commit Tasks
 
-Spring cung cấp transaction synchronization để đăng ký callback khi transaction hoàn tất. Ví dụ, `TransactionSynchronizationManager` có thể đăng ký `afterCommit` để thực hiện tác vụ chỉ nên chạy sau khi transaction nghiệp vụ đã commit.
+Spring provides transaction synchronization to register callbacks when a transaction finishes. For example, `TransactionSynchronizationManager` can register `afterCommit` to run tasks that should execute only after the business transaction commits.
 
 ```java
 TransactionSynchronizationManager.registerSynchronization(
         new TransactionSynchronization() {
             @Override
             public void afterCommit() {
-                // Phát tín hiệu hoặc khởi chạy tác vụ sau khi transaction commit.
+                // Emit a signal or trigger a task after the transaction commits.
             }
         }
 );
 ```
 
-Callback `afterCommit` hữu ích cho tác vụ phụ thuộc vào dữ liệu đã commit. Nó không tự tạo transaction mới cho các thao tác ghi database trong callback; nếu cần ghi tiếp, hãy mở transaction phù hợp. Nó cũng không đảm bảo tác vụ được thực hiện nếu tiến trình chết ngay sau commit nhưng trước khi callback chạy xong.
+The `afterCommit` callback is useful for tasks depending on committed data. It does not automatically start a new transaction for database writes inside the callback; if further writes are needed, open an appropriate transaction. Nor does it guarantee execution if the process dies immediately after commit before the callback finishes.
 
-Với thông báo hoặc công việc phải được giao bền vững, transactional outbox thường phù hợp hơn: ghi một outbox record trong cùng transaction nghiệp vụ, rồi worker đọc và gửi sau. Không dùng callback trong bộ nhớ làm cơ chế duy nhất cho thông điệp quan trọng.
+For notifications or work that must be delivered reliably, a transactional outbox is usually better: write an outbox record inside the same business transaction, then let a worker read and dispatch it later. Do not rely on in-memory callbacks as the sole mechanism for critical messages.
 
-Không dựa vào `afterCommit` để làm cho session save cuối request trở thành một phần của transaction đã kết thúc. Session save do filter thực hiện có thể xảy ra ở thời điểm khác. Nếu cần session và business data cùng transaction, phải tổ chức lời gọi repository trong chính transaction đó.
+Do not rely on `afterCommit` to make an end-of-request session save part of an already completed transaction. The session save performed by the filter may happen at a different point. If session and business data must share a transaction, structure the repository call inside that transaction itself.
 
-## 11. Timeout và độ dài transaction
+## 11. Timeouts and Transaction Duration
 
-Transaction timeout giới hạn thời gian một transaction được phép chạy. Session repository nên thực hiện các thao tác ngắn: đọc metadata, ghi attributes, cập nhật thời điểm truy cập hoặc xóa phiên. Không nên giữ transaction database mở trong toàn bộ thời gian người dùng tải file, gọi API bên ngoài hoặc chờ một quy trình lâu.
+Transaction timeouts limit how long a transaction is allowed to run. A session repository should perform brief operations: reading metadata, writing attributes, updating last access time, or deleting sessions. Never hold a database transaction open while a user uploads a file, calls an external API, or waits on a long workflow.
 
-Có thể cấu hình timeout cho `TransactionTemplate`:
+You can configure a timeout on `TransactionTemplate`:
 
 ```java
 TransactionTemplate template = new TransactionTemplate(transactionManager);
 template.setTimeout(5);
 ```
 
-Giá trị `5` chỉ là ví dụ; timeout phù hợp phụ thuộc DBMS, connection pool, latency và workload. Nếu timeout quá ngắn, lưu session có thể thất bại dưới tải; nếu quá dài, transaction treo có thể giữ connection và lock lâu.
+The value `5` is only an example; appropriate timeouts depend on the DBMS, connection pool, latency, and workload. If the timeout is too short, session saves can fail under load; if too long, a stalled transaction can hold connections and locks for too long.
 
-Transaction timeout của Spring không thay thế timeout kết nối/socket của JDBC driver hoặc query timeout ở DBMS. Cần cấu hình và giám sát đồng bộ các giới hạn liên quan.
+Spring's transaction timeout does not replace JDBC driver connection/socket timeouts or DBMS query timeouts. Configure and monitor all related limits together.
 
-## 12. Đọc và ghi session bên trong @Transactional
+## 12. Reading and Writing Sessions Inside @Transactional
 
-Có thể dùng `@Transactional` ở service để quản lý thao tác JDBC nghiệp vụ. Nếu service chủ động gọi `SessionRepository` và repository tham gia cùng transaction manager, các thao tác đó có thể cùng transaction:
+You can use `@Transactional` in a service to manage business JDBC operations. If the service explicitly invokes `SessionRepository` and the repository participates in the same transaction manager, those operations can share the transaction:
 
 ```java
 @Transactional
@@ -274,64 +274,64 @@ public void updateOrderAndSession(String sessionId, String orderId) {
 }
 ```
 
-Trong ví dụ này, `updateSessionAttribute` là helper generic tương tự ví dụ trước, nhận `SessionRepository<S>` với kiểu session cụ thể của repository.
+In this example, `updateSessionAttribute` is a generic helper similar to the earlier example, accepting `SessionRepository<S>` with the repository's concrete session type.
 
-Điều kiện quan trọng:
+Important conditions:
 
-- `orderRepository` và session repository dùng cùng transaction manager hoặc cùng transaction context tương thích.
-- TransactionOperations của session repository tham gia transaction hiện tại, không tách sang `REQUIRES_NEW`.
-- Session được lưu qua repository trong khi transaction còn mở.
-- Không có một lần save muộn từ filter ghi snapshot cũ đè lên phiên vừa được cập nhật trực tiếp.
+- `orderRepository` and the session repository use the same transaction manager or compatible transaction context.
+- The session repository's `TransactionOperations` joins the current transaction rather than splitting into `REQUIRES_NEW`.
+- The session is saved via the repository while the transaction is still open.
+- No late save from the filter overwrites the directly updated session with an older snapshot.
 
-Điều kiện cuối cùng đặc biệt quan trọng khi cùng một request vừa dùng `HttpSession` wrapper vừa thao tác trực tiếp với `SessionRepository`. Tránh hai đường ghi trên cùng session trong một request nếu chưa thiết kế cách đồng bộ. Nếu cần làm như vậy, hãy kiểm soát nguồn dữ liệu session duy nhất và viết integration test xác nhận thứ tự ghi.
+That last condition is especially important when the same request both uses the `HttpSession` wrapper and operates directly on `SessionRepository`. Avoid two write paths on the same session in a single request without a synchronization design. If you must do so, control a single source of session state and write integration tests verifying write ordering.
 
-## 13. Kiểm thử ranh giới transaction
+## 13. Testing Transaction Boundaries
 
-Kiểm thử nên xác minh transaction thực tế thay vì chỉ xác nhận phương thức có annotation:
+Tests should verify actual transaction behavior rather than merely checking that a method has an annotation:
 
-| Ca kiểm thử | Cách thực hiện | Kết quả cần xác nhận |
+| Test Case | How to Execute | Expected Outcome to Verify |
 |---|---|---|
-| Repository save bình thường | Tạo session và lưu thuộc tính | Metadata và attributes được commit |
-| Lỗi giữa các câu lệnh lưu | Làm một thao tác SQL trong save thất bại | Các thay đổi thuộc transaction repository rollback theo thiết kế |
-| Business rollback | Ghi order rồi ném exception trong cùng transaction với session repository | Cả hai thay đổi rollback nếu thật sự cùng transaction manager/context |
-| Business commit trước session save | Service commit rồi mô phỏng lỗi filter save | Business data vẫn commit; session save thất bại độc lập |
-| `REQUIRED` | Gọi repository trong transaction hiện tại | Repository tham gia transaction hiện có khi dùng cùng manager |
-| `REQUIRES_NEW` | Cố ý dùng transaction độc lập trong test | Session có thể commit dù transaction ngoài rollback |
-| Hai DataSource | Dùng transaction manager khác nhau | Xác nhận không có atomicity tự động giữa hai kho |
-| Concurrent update | Hai request cùng sửa thuộc tính session | Phát hiện lost update và xác minh chiến lược xử lý |
-| Transaction timeout | Mô phỏng thao tác DB chậm | Transaction bị giới hạn theo cấu hình và lỗi được xử lý |
-| Nhiều instance | Ghi session từ instance A, đọc ở B | Cùng database và transaction policy được sử dụng nhất quán |
+| Normal repository save | Create session and save attributes | Metadata and attributes commit |
+| Error between save statements | Cause one SQL operation during save to fail | Changes in the repository transaction roll back as designed |
+| Business rollback | Write order then throw exception in same transaction as session repository | Both changes roll back if truly sharing the same transaction manager/context |
+| Business commits before session save | Service commits, then simulate filter save failure | Business data remains committed; session save fails independently |
+| `REQUIRED` | Call repository inside an active transaction | Repository joins existing transaction when using the same manager |
+| `REQUIRES_NEW` | Intentionally use an independent transaction in test | Session can commit even when the outer transaction rolls back |
+| Two DataSources | Use different transaction managers | Verify there is no automatic atomicity across the two stores |
+| Concurrent update | Two requests modify session attributes concurrently | Detect lost updates and verify handling strategy |
+| Transaction timeout | Simulate slow DB operation | Transaction is bounded per configuration and error is handled |
+| Multiple instances | Write session from instance A, read on B | Same database and transaction policy applied consistently |
 
-Một test quan trọng là cố ý gây lỗi sau khi ghi business row nhưng trước khi session save hoàn tất, rồi kiểm tra trạng thái của cả hai. Test này làm rõ ranh giới commit thật sự và tránh kỳ vọng sai rằng filter sẽ rollback transaction service đã kết thúc.
+An important test is deliberately causing an error after writing a business row but before the session save finishes, then inspecting both states. This clarifies the real commit boundary and prevents false expectations that the filter will roll back a finished service transaction.
 
-Khi dùng `@Transactional` trong test, lưu ý test framework có thể rollback transaction ở cuối test. Nếu cần kiểm tra commit nhìn thấy từ một connection khác, phải chủ động commit hoặc chạy test qua HTTP request/transaction boundary thực tế.
+When using `@Transactional` in tests, keep in mind the test framework may roll back transactions at the end of a test. If you need to verify visibility of commits from another connection, commit explicitly or run the test through a real HTTP request/transaction boundary.
 
-## 14. Quan sát transaction và lỗi repository
+## 14. Observing Transactions and Repository Errors
 
-Khi session save chậm hoặc thất bại, theo dõi:
+When session saves become slow or fail, monitor:
 
-- Thời gian của transaction repository và số lần gọi SQL.
-- Connection pool usage, số connection chờ và timeout.
-- Deadlock, lock wait, serialization failure và lỗi constraint.
-- Tỷ lệ lỗi khi ghi bảng `SPRING_SESSION` và `SPRING_SESSION_ATTRIBUTES`.
-- Thời điểm filter lưu session so với thời điểm service transaction commit.
-- Số request có business commit nhưng session save thất bại.
+- Repository transaction duration and SQL call counts.
+- Connection pool usage, pending connection waits, and timeouts.
+- Deadlocks, lock waits, serialization failures, and constraint errors.
+- Error rates when writing `SPRING_SESSION` and `SPRING_SESSION_ATTRIBUTES`.
+- Timing of filter session saves relative to service transaction commits.
+- Number of requests where business commits succeed but session saves fail.
 
-Log transaction cần đủ để liên kết request, service và repository nhưng không chứa session ID dạng rõ, cookie hoặc nội dung thuộc tính nhạy cảm. Có thể dùng request correlation ID, endpoint, instance, transaction outcome và mã lỗi database.
+Transaction logs should provide enough context to correlate requests, services, and repositories without containing plaintext session IDs, cookies, or sensitive attribute contents. You can log request correlation IDs, endpoints, instances, transaction outcomes, and database error codes.
 
-Nếu dùng nhiều transaction manager, đặt tên rõ ràng cho từng manager và chỉ định manager phù hợp tại `@Transactional` hoặc `TransactionTemplate`. Tránh phụ thuộc vào bean `@Primary` khi ứng dụng có nhiều database vì có thể khiến service vô tình dùng sai transaction manager.
+When using multiple transaction managers, give each manager a clear name and specify the appropriate manager on `@Transactional` or `TransactionTemplate`. Avoid relying on a `@Primary` bean in multi-database applications, as services might accidentally use the wrong transaction manager.
 
-## 15. Nguyên tắc thiết kế
+## 15. Design Principles
 
-- Hiểu `TransactionOperations` là abstraction thực thi callback trong transaction; `TransactionTemplate` là implementation phổ biến.
-- Dùng cùng transaction manager và DataSource khi cần business data và session save cùng transaction.
-- Hiểu session save qua `SessionRepositoryFilter` thường xảy ra ở cuối request/điểm commit, có thể sau khi transaction của service đã kết thúc.
-- Không coi `@Transactional` trên service là transaction bao trùm toàn bộ request HTTP.
-- Chọn propagation rõ ràng; `REQUIRED` tham gia transaction hiện có, còn `REQUIRES_NEW` tạo ranh giới độc lập.
-- Không dùng transaction để thay thế kiểm soát lost update ở cấp session object.
-- Giữ transaction ngắn; không giữ connection trong khi gọi dịch vụ mạng hoặc stream response.
-- Phân biệt lỗi session save với kết quả commit của nghiệp vụ; dùng idempotency cho request có thể retry.
-- Không trộn cập nhật `HttpSession` và repository trực tiếp trên cùng session nếu chưa kiểm soát thứ tự save.
-- Kiểm thử rollback, commit, timeout, nhiều DataSource và request đồng thời bằng database thực tế.
+- Understand `TransactionOperations` as the abstraction executing a callback in a transaction; `TransactionTemplate` is the common implementation.
+- Use the same transaction manager and `DataSource` when business data and session saves must share a transaction.
+- Understand that session saves via `SessionRepositoryFilter` usually happen at the end of the request/commit point, potentially after the service transaction has finished.
+- Do not treat `@Transactional` on a service as a transaction spanning the entire HTTP request.
+- Choose propagation explicitly; `REQUIRED` joins an existing transaction, while `REQUIRES_NEW` creates an independent boundary.
+- Do not use transactions as a substitute for controlling object-level lost updates on session attributes.
+- Keep transactions short; do not hold connections while calling network services or streaming responses.
+- Separate session save failures from business commit outcomes; use idempotency for retryable requests.
+- Do not mix `HttpSession` updates and direct repository updates on the same session without controlling save order.
+- Test rollbacks, commits, timeouts, multiple DataSources, and concurrent requests against a real database.
 
-`TransactionOperations` giúp Spring Session JDBC thực thi các thao tác lưu phiên trong một transaction có kiểm soát. Điều quyết định tính nguyên tử không chỉ là repository có transaction, mà là thao tác session và dữ liệu nghiệp vụ có thật sự tham gia cùng transaction manager, cùng context và cùng thời điểm commit hay không. Khi ranh giới được xác định rõ, ứng dụng có thể xử lý lỗi, retry và vận hành session nhất quán hơn trong môi trường nhiều instance.
+`TransactionOperations` enables Spring Session JDBC to execute session persistence operations inside controlled transactions. What determines atomicity is not merely whether the repository has transactions, but whether session operations and business data truly share the same transaction manager, context, and commit point. When boundaries are clearly defined, applications can handle errors, retries, and sessions much more consistently in multi-instance environments.

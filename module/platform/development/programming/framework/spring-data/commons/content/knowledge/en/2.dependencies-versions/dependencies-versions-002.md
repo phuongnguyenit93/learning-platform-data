@@ -1,88 +1,88 @@
-# Release train, Spring Data BOM và dependency management của Spring Boot
+# Release Trains, the Spring Data BOM, and Spring Boot Dependency Management
 
-Trong một ứng dụng Spring Data, `spring-data-commons` thường xuất hiện cùng module dành cho kho dữ liệu như Spring Data JPA hoặc Spring Data MongoDB. Các module này lại làm việc với Spring Framework, driver, thư viện persistence và công cụ build. Chọn riêng phiên bản mới nhất cho từng artifact có thể tạo ra một classpath mà từng dependency đều tải được nhưng không hoạt động cùng nhau.
+In a Spring Data application, `spring-data-commons` typically appears alongside a datastore-specific module such as Spring Data JPA or Spring Data MongoDB. These modules in turn work with Spring Framework, drivers, persistence libraries, and build tools. Picking the latest version independently for each artifact can produce a classpath where every dependency downloads successfully yet fails to work together.
 
-Bài này thuộc chương **Phụ thuộc và phiên bản** của Spring Data Commons (`SPRING_DATA_COMMONS`). Mục tiêu là hiểu ba tầng quyết định phiên bản: **release train điều phối một tập module Spring Data; Spring Data BOM biểu diễn tập phiên bản đó cho công cụ build; Spring Boot quản lý một tập dependency rộng hơn cho ứng dụng**. Đây là nền tảng để dùng ổn định các abstraction như Repository, CRUD, derived query, phân trang, projection và auditing.
+This lesson belongs to the **Dependencies and Versions** chapter of Spring Data Commons (`SPRING_DATA_COMMONS`). The goal is to understand the three layers that determine versions: **the release train coordinates a set of Spring Data modules; the Spring Data BOM represents that version set for build tools; and Spring Boot manages a broader set of dependencies for the application**. This is the foundation for reliably using abstractions such as repositories, CRUD, derived queries, pagination, projections, and auditing.
 
-Các cấu hình bên dưới dùng giá trị thay thế như `BOOT_VERSION_DA_XAC_NHAN` và `TRAIN_VERSION_DA_XAC_NHAN`. Chúng không phải phiên bản artifact có thật. Trước khi dùng, phải thay bằng phiên bản đã được chọn cho dự án. Bài không chỉ định một bộ phiên bản mới nhất vì lựa chọn phụ thuộc dòng Boot, Java, module lưu trữ và yêu cầu của ứng dụng.
+The configurations below use placeholders such as `CONFIRMED_BOOT_VERSION` and `CONFIRMED_TRAIN_VERSION`. They are not real artifact versions. Before use, they must be replaced with the versions selected for the project. This lesson does not prescribe a single "latest" version set because the choice depends on the Boot release line, Java version, storage module, and application requirements.
 
-## 1. Vấn đề cần giải quyết: một tính năng, nhiều dependency liên quan
+## 1. The Problem to Solve: One Feature, Many Related Dependencies
 
-Giả sử ứng dụng dùng repository cho đơn hàng trên JPA. Một phần đồ thị dependency có thể được nhìn như sau:
+Suppose an application uses a repository for orders on JPA. Part of the dependency graph can be viewed as follows:
 
 ```mermaid
 flowchart TD
-    APP[Ứng dụng] --> STARTER[spring-boot-starter-data-jpa]
+    APP[Application] --> STARTER[spring-boot-starter-data-jpa]
     STARTER --> JPA[spring-data-jpa]
     JPA --> COMMONS[spring-data-commons]
-    STARTER --> ORM[JPA provider và thư viện liên quan]
-    APP --> DRIVER[Driver cơ sở dữ liệu]
-    JPA --> FRAMEWORK[Các module Spring Framework]
+    STARTER --> ORM[JPA provider and related libraries]
+    APP --> DRIVER[Database driver]
+    JPA --> FRAMEWORK[Spring Framework modules]
     COMMONS --> FRAMEWORK
 ```
 
-Sơ đồ chỉ mô tả một phần quan hệ để giải thích vấn đề quản lý phiên bản. Trong đồ thị đầy đủ còn có những dependency và đường phụ thuộc khác.
+The diagram only depicts part of the relationships to explain the version-management problem. In the full graph, there are additional dependencies and dependency paths.
 
-Commons cung cấp nhiều API và hạ tầng dùng chung cho repository, truy vấn, mapping metadata và auditing. Module JPA sử dụng những phần thích hợp của Commons để cung cấp khả năng làm việc với JPA. Vì thế, hai module không nên được chọn như hai thư viện hoàn toàn độc lập.
+Commons provides many shared APIs and infrastructure for repositories, queries, mapping metadata, and auditing. The JPA module uses the appropriate parts of Commons to provide JPA integration. Therefore, the two modules should not be chosen as two completely independent libraries.
 
-Một tình huống lỗi thường gặp:
-
-```text
-Module JPA được biên dịch và phát hành cùng một tập API Commons.
-Ứng dụng tự ghim Commons sang một phiên bản khác.
-Công cụ build chọn phiên bản đã bị ghim.
-Đến lúc chạy, một lớp hoặc phương thức cần dùng không còn khớp.
-```
-
-Hệ quả có thể là `NoSuchMethodError`, `NoClassDefFoundError` hoặc lỗi khởi tạo repository. Những lỗi này còn có nhiều nguyên nhân khác, nhưng xung đột phiên bản là một hướng kiểm tra quan trọng. Tên derived query đúng hoặc entity mapping đúng không sửa được một classpath không tương thích.
-
-## 2. Release train: điều phối phát hành nhiều module
-
-### 2.1. Release train là gì?
-
-Một **release train** của Spring Data điều phối việc phát hành một tập dự án hoặc module Spring Data. Thay vì yêu cầu người dùng tự thử mọi tổ hợp Commons, JPA, MongoDB và những module liên quan, train cung cấp một tập phiên bản được phối hợp để sử dụng cùng nhau.
-
-Có thể hình dung:
+A common failure scenario:
 
 ```text
-Một phiên bản release train
-├── spring-data-commons -> một phiên bản module cụ thể
-├── spring-data-jpa     -> một phiên bản module cụ thể
-├── spring-data-mongodb -> một phiên bản module cụ thể
-└── các module Spring Data khác có trong train
+The JPA module was compiled and released with a specific set of Commons APIs.
+The application manually pins Commons to a different version.
+The build tool resolves the pinned version.
+At runtime, a required class or method no longer matches.
 ```
 
-Train là đơn vị điều phối phát hành; ứng dụng không cần cài tất cả các module trong train. Một ứng dụng chỉ dùng MongoDB vẫn có thể hưởng lợi từ tập phiên bản được quản lý mà không đưa JPA vào classpath.
+The consequence may be a `NoSuchMethodError`, `NoClassDefFoundError`, or a repository initialization failure. These errors also have many other causes, but a version conflict is an important line of investigation. A valid derived query name or correct entity mapping cannot fix an incompatible classpath.
 
-### 2.2. Phiên bản train và phiên bản module là hai tọa độ khác nhau
+## 2. Release Train: Coordinating Releases Across Multiple Modules
 
-Không lấy chuỗi phiên bản train rồi gán trực tiếp cho `spring-data-commons` hoặc `spring-data-jpa`. Version của BOM và version của từng module có vai trò riêng, dù có thể nhìn tương tự trong một số dòng phát hành.
+### 2.1. What Is a Release Train?
 
-| Tọa độ | Version biểu thị điều gì? |
+A Spring Data **release train** coordinates the release of a set of Spring Data projects or modules. Rather than requiring users to test every combination of Commons, JPA, MongoDB, and related modules themselves, the train provides a coordinated set of versions intended to work together.
+
+You can picture it as:
+
+```text
+A release train version
+├── spring-data-commons -> a specific module version
+├── spring-data-jpa     -> a specific module version
+├── spring-data-mongodb -> a specific module version
+└── other Spring Data modules included in the train
+```
+
+The train is a release-coordination unit; an application does not need to install every module in the train. An application that uses only MongoDB can still benefit from the managed version set without pulling JPA onto the classpath.
+
+### 2.2. Train Version and Module Version Are Two Different Coordinates
+
+Do not take the train version string and assign it directly to `spring-data-commons` or `spring-data-jpa`. The BOM version and each individual module's version serve separate roles, even though they may look similar in certain release lines.
+
+| Coordinate | What does the version represent? |
 | --- | --- |
-| `org.springframework.data:spring-data-bom` | Phiên bản của BOM dùng để chọn tập module trong train. |
-| `org.springframework.data:spring-data-commons` | Phiên bản của artifact Commons cụ thể. |
-| `org.springframework.data:spring-data-jpa` | Phiên bản của artifact JPA cụ thể. |
-| `org.springframework.data:spring-data-mongodb` | Phiên bản của artifact MongoDB cụ thể. |
+| `org.springframework.data:spring-data-bom` | The BOM version used to select the set of modules in the train. |
+| `org.springframework.data:spring-data-commons` | The version of the specific Commons artifact. |
+| `org.springframework.data:spring-data-jpa` | The version of the specific JPA artifact. |
+| `org.springframework.data:spring-data-mongodb` | The version of the specific MongoDB artifact. |
 
-Tên và cách đánh số train đã có thay đổi qua lịch sử Spring Data. Điều ổn định cần nhớ là **tra tập phiên bản được quản lý**, không suy ra rằng mọi module đều dùng cùng một chuỗi version hoặc rằng version của module bằng version của train.
+Train naming and numbering conventions have changed across Spring Data's history. What remains constant to remember is to **look up the managed version set**, rather than assuming every module uses the same version string or that a module's version equals the train's version.
 
-### 2.3. Phạm vi bảo đảm của train
+### 2.3. Scope of a Train's Guarantees
 
-Release train giúp điều phối tương thích giữa các module tham gia. Nó không đồng nghĩa:
+A release train helps coordinate compatibility among participating modules. It does not mean:
 
-- Mọi train đều chạy với mọi phiên bản Spring Boot hoặc Spring Framework.
-- Mọi module đều có cùng khả năng repository, truy vấn, transaction và reactive.
-- Mọi driver, persistence provider hoặc thư viện bên ngoài đều đã được Spring Data BOM quản lý đủ cho ứng dụng.
-- Nâng một train sẽ không tạo ra thay đổi hành vi cần kiểm thử.
+- Every train runs on every version of Spring Boot or Spring Framework.
+- Every module has identical repository, query, transaction, and reactive capabilities.
+- Every driver, persistence provider, or external library is sufficiently managed by the Spring Data BOM for the application.
+- Upgrading a train will not introduce behavioral changes that require testing.
 
-Chẳng hạn Commons có abstraction `Pageable`, nhưng cách thực thi truy vấn phân trang vẫn phụ thuộc module kho dữ liệu. Đồng bộ phiên bản giải quyết tính phối hợp của thư viện; nó không xóa khác biệt về chức năng giữa các store.
+For example, Commons provides the `Pageable` abstraction, yet how paginated queries execute still depends on the datastore module. Version alignment resolves library interoperability; it does not erase functional differences across stores.
 
-## 3. Spring Data BOM: biến tập phiên bản thành dữ liệu cho build
+## 3. Spring Data BOM: Turning a Version Set into Build Metadata
 
-### 3.1. BOM là gì?
+### 3.1. What Is a BOM?
 
-**BOM**, viết tắt của *Bill of Materials*, là một POM tập trung khai báo các phiên bản được quản lý. Tọa độ BOM dành cho Spring Data là:
+A **BOM**, short for *Bill of Materials*, is a POM that centrally declares managed versions. The BOM coordinates for Spring Data are:
 
 ```text
 groupId:    org.springframework.data
@@ -90,7 +90,7 @@ artifactId: spring-data-bom
 packaging:  pom
 ```
 
-Trong Maven, ứng dụng thường import BOM vào `dependencyManagement` với `type` là `pom` và `scope` là `import`.
+In Maven, an application typically imports the BOM into `dependencyManagement` with `type` set to `pom` and `scope` set to `import`.
 
 ```xml
 <dependencyManagement>
@@ -106,18 +106,18 @@ Trong Maven, ứng dụng thường import BOM vào `dependencyManagement` với
 </dependencyManagement>
 ```
 
-Property `spring-data.train.version` trong đoạn trích là property do dự án tự đặt và phải được định nghĩa. Tên property này không phải yêu cầu bắt buộc của Spring Data.
+The `spring-data.train.version` property in the snippet is a project-defined property and must be defined. This property name is not a mandatory Spring Data requirement.
 
-### 3.2. Quản lý phiên bản khác với thêm dependency
+### 3.2. Managing Versions Differs from Adding Dependencies
 
-Một BOM được import không tự đưa tất cả thư viện được quản lý vào ứng dụng.
+An imported BOM does not automatically bring all managed libraries into the application.
 
 ```text
-BOM: nói rằng nếu cần artifact X, dùng version nào theo chính sách quản lý.
-Dependency: nói rằng ứng dụng thực sự cần artifact X trên một classpath cụ thể.
+BOM: states that if artifact X is needed, which version to use according to the management policy.
+Dependency: states that the application actually needs artifact X on a specific classpath.
 ```
 
-Ví dụ sau chỉ thêm Commons:
+The following example adds only Commons:
 
 ```xml
 <dependencies>
@@ -128,80 +128,80 @@ Ví dụ sau chỉ thêm Commons:
 </dependencies>
 ```
 
-Nếu `spring-data-bom` đã được import và quản lý artifact đó, Maven có thể lấy version từ phần quản lý. Tuy nhiên, chỉ có Commons vẫn chưa tạo ra một JPA repository hay MongoDB repository hoạt động. Ứng dụng cần module store, cấu hình và các dependency liên quan.
+If `spring-data-bom` has been imported and manages that artifact, Maven can take the version from dependency management. However, having Commons alone still does not create a working JPA repository or MongoDB repository. The application needs the store module, configuration, and related dependencies.
 
-Đồng thời, BOM không tự:
+Likewise, a BOM does not automatically:
 
-- Cài đặt một cơ sở dữ liệu hoặc tạo kết nối.
-- Sinh entity, mapping hay interface repository.
-- Bật auditing và cung cấp thông tin người dùng hiện tại.
-- Cấu hình plugin đóng gói ứng dụng.
+- Install a database or establish a connection.
+- Generate entities, mappings, or repository interfaces.
+- Enable auditing and provide current-user information.
+- Configure application packaging plugins.
 
-Đây là những trách nhiệm khác với việc chọn version.
+These are responsibilities separate from version selection.
 
-### 3.3. BOM giúp nhất quán nhưng vẫn có thể bị ghi đè
+### 3.3. A BOM Promotes Consistency but Can Still Be Overridden
 
-Một dự án có thể import đúng BOM nhưng sau đó khai báo version riêng cho Commons. Khi đó, đồ thị cuối có thể không còn dùng toàn bộ tập phiên bản từ train như dự định.
+A project can import the right BOM yet still declare an explicit version for Commons afterward. When that happens, the final graph may no longer use the full version set from the train as intended.
 
 ```xml
-<!-- Ví dụ cần xem xét lại: đang ghim riêng một module. -->
+<!-- Example to reconsider: explicitly pinning a single module. -->
 <dependency>
     <groupId>org.springframework.data</groupId>
     <artifactId>spring-data-commons</artifactId>
-    <version>COMMONS_VERSION_GHIM_RIENG</version>
+    <version>PINNED_COMMONS_VERSION</version>
 </dependency>
 ```
 
-Điều cần đánh giá là **version được resolve cuối cùng và nguồn quyết định version ấy**, không chỉ việc trong build có xuất hiện chữ `spring-data-bom`.
+What must be evaluated is **the final resolved version and the source determining that version**, not merely whether the text `spring-data-bom` appears in the build.
 
-## 4. Spring Boot quản lý một tập dependency rộng hơn
+## 4. Spring Boot Manages a Broader Set of Dependencies
 
-### 4.1. Ba artifact dễ nhầm
+### 4.1. Three Easily Confused Artifacts
 
-| Thành phần | Vai trò |
+| Component | Role |
 | --- | --- |
-| `spring-boot-starter-data-jpa` hoặc starter tương ứng | Tập dependency thuận tiện cho một nhóm tính năng. |
-| `spring-boot-dependencies` | BOM quản lý nhiều dependency trong hệ sinh thái Boot, bao gồm tập Spring Data phù hợp với dòng Boot đó. |
-| `spring-boot-starter-parent` | Parent Maven cung cấp dependency management cùng những mặc định và plugin management phục vụ build. |
+| `spring-boot-starter-data-jpa` or corresponding starter | A convenient set of dependencies for a group of features. |
+| `spring-boot-dependencies` | A BOM managing many dependencies across the Boot ecosystem, including the Spring Data set matching that Boot release line. |
+| `spring-boot-starter-parent` | A Maven parent providing dependency management along with build defaults and plugin management. |
 
-Starter giúp chọn thư viện cần dùng. BOM giúp chọn version. Parent còn tham gia vào cấu hình build được kế thừa. Ba vai trò này liên quan nhưng không thể hoán đổi cho nhau.
+Starters help select the libraries needed. BOMs help select versions. The parent also participates in inherited build configuration. These three roles are related but not interchangeable.
 
-### 4.2. Chuỗi quyết định khi đi theo Boot
+### 4.2. The Decision Chain When Following Boot
 
-Trong một ứng dụng theo tập dependency mặc định của Boot, có thể đọc chính sách phiên bản như sau:
+In an application following Boot's default dependency set, the versioning policy can be read as follows:
 
 ```mermaid
 flowchart TD
-    BV[Phiên bản Spring Boot được chọn] --> BB[spring-boot-dependencies]
-    BB --> SD[Tập phiên bản Spring Data được quản lý]
+    BV[Selected Spring Boot version] --> BB[spring-boot-dependencies]
+    BB --> SD[Managed Spring Data version set]
     SD --> C[spring-data-commons]
     SD --> J[spring-data-jpa]
     SD --> M[spring-data-mongodb]
-    BB --> SF[Spring Framework được quản lý]
-    BB --> OTHER[Nhiều thư viện hạ tầng khác]
+    BB --> SF[Managed Spring Framework]
+    BB --> OTHER[Many other infrastructure libraries]
 ```
 
-Sơ đồ mô tả quan hệ quản lý phiên bản. Nó không có nghĩa tất cả các artifact ở cuối sơ đồ sẽ được tải vào ứng dụng.
+The diagram describes version-management relationships. It does not mean every artifact at the bottom of the diagram will be downloaded into the application.
 
-Với ứng dụng Boot thông thường, điểm bắt đầu hợp lý là dùng tập dependency do Boot quản lý và không gắn version riêng cho các module Spring Data đã được quản lý. Khi cần cập nhật, trước tiên xem bản Boot phù hợp có cung cấp tập thư viện mong muốn hay không.
+For a typical Boot application, a sensible starting point is to use the Boot-managed dependency set and avoid pinning explicit versions for Spring Data modules that are already managed. When an update is needed, first check whether an appropriate Boot release provides the desired library set.
 
-### 4.3. Đừng dùng version Boot cho artifact Spring Data
+### 4.3. Do Not Use the Boot Version for Spring Data Artifacts
 
-Một lỗi cấu hình là dùng `${spring-boot.version}` làm version cho `spring-data-commons`. Version Boot định danh artifact Boot, không phải version dùng chung cho mọi thư viện trong hệ sinh thái.
+A common configuration mistake is using `${spring-boot.version}` as the version for `spring-data-commons`. The Boot version identifies Boot artifacts, not a universal version shared by every library in the ecosystem.
 
 ```text
-Boot version     -> chọn tập dependency được quản lý
-Spring Data BOM  -> xác định các version module Spring Data
-Module version   -> chọn artifact cụ thể
+Boot version     -> selects the managed dependency set
+Spring Data BOM  -> determines Spring Data module versions
+Module version   -> selects a specific artifact
 ```
 
-Tương tự, version của driver, Hibernate hoặc plugin Maven không được suy ra bằng cách sao chép version Spring Data.
+Similarly, the version of a driver, Hibernate, or a Maven plugin must not be inferred by copying the Spring Data version.
 
-## 5. Maven với Spring Boot: hai cách thiết lập phổ biến
+## 5. Maven with Spring Boot: Two Common Setups
 
-### 5.1. Kế thừa `spring-boot-starter-parent`
+### 5.1. Inheriting from `spring-boot-starter-parent`
 
-Nếu dự án không bị ràng buộc bởi một parent khác, cấu hình có thể bắt đầu như sau:
+If the project is not constrained by another parent, the configuration can start as follows:
 
 ```xml
 <project xmlns="http://maven.apache.org/POM/4.0.0"
@@ -212,7 +212,7 @@ Nếu dự án không bị ràng buộc bởi một parent khác, cấu hình c�
     <parent>
         <groupId>org.springframework.boot</groupId>
         <artifactId>spring-boot-starter-parent</artifactId>
-        <version>BOOT_VERSION_DA_XAC_NHAN</version>
+        <version>CONFIRMED_BOOT_VERSION</version>
         <relativePath/>
     </parent>
 
@@ -229,19 +229,19 @@ Nếu dự án không bị ràng buộc bởi một parent khác, cấu hình c�
 </project>
 ```
 
-Đây là khung minh họa dependency management, chưa phải toàn bộ cấu hình của một ứng dụng chạy được. Cần chọn Java phù hợp, thêm driver và cấu hình dữ liệu theo môi trường; nếu cần đóng gói ứng dụng Boot, cấu hình plugin thích hợp.
+This is a skeleton illustrating dependency management, not the complete configuration of a runnable application. You need to choose an appropriate Java version, add a driver, and configure data access for the environment; if packaging a Boot application is required, configure the appropriate plugin.
 
-Điểm chính là starter không có `<version>` riêng. Tập phiên bản được lấy từ parent. Không cần khai báo `spring-data-commons` trực tiếp chỉ vì ứng dụng có repository: module store thường đã đưa Commons vào qua dependency bắc cầu.
+The key point is that the starter has no `<version>` of its own. The version set comes from the parent. There is no need to declare `spring-data-commons` directly just because the application has repositories: the store module usually already pulls Commons in transitively.
 
-Dùng Commons trực tiếp trong một thư viện là trường hợp khác. Khi thư viện chủ động công khai hoặc sử dụng API Commons, việc khai báo dependency trực tiếp có thể giúp hợp đồng build rõ ràng, nhưng version vẫn nên đến từ nguồn quản lý đã chọn.
+Using Commons directly in a library is a different case. When a library intentionally exposes or uses the Commons API, declaring a direct dependency can make the build contract explicit, though the version should still come from the chosen management source.
 
-### 5.2. Giữ parent doanh nghiệp và import Boot BOM
+### 5.2. Keeping an Enterprise Parent and Importing the Boot BOM
 
-Maven chỉ cho một parent trực tiếp. Nếu dự án cần kế thừa parent doanh nghiệp, có thể giữ parent đó và import `spring-boot-dependencies`.
+Maven allows only one direct parent. If a project needs to inherit from an enterprise parent, you can keep that parent and import `spring-boot-dependencies`.
 
 ```xml
 <properties>
-    <spring-boot.version>BOOT_VERSION_DA_XAC_NHAN</spring-boot.version>
+    <spring-boot.version>CONFIRMED_BOOT_VERSION</spring-boot.version>
 </properties>
 
 <dependencyManagement>
@@ -264,34 +264,34 @@ Maven chỉ cho một parent trực tiếp. Nếu dự án cần kế thừa par
 </dependencies>
 ```
 
-Đoạn này được đặt vào POM hiện có, không thay thế toàn bộ POM. Import BOM đưa dependency management vào mô hình hiệu lực của Maven, nhưng không kế thừa toàn bộ cấu hình build và plugin management của `spring-boot-starter-parent`.
+This snippet is placed into an existing POM rather than replacing the entire POM. Importing the BOM brings dependency management into Maven's effective model, but does not inherit the full build configuration and plugin management of `spring-boot-starter-parent`.
 
-Vì vậy, cần xem parent doanh nghiệp đã quản lý những gì và cấu hình riêng phần còn thiếu, chẳng hạn compiler hoặc plugin Boot nếu dự án cần. Không suy ra rằng import BOM đã tự cấu hình `spring-boot-maven-plugin`.
+Therefore, review what the enterprise parent already manages and configure missing parts separately—such as the compiler or the Boot plugin if the project needs them. Do not assume that importing the BOM automatically configures `spring-boot-maven-plugin`.
 
-### 5.3. Property khi kế thừa parent và khi import BOM
+### 5.3. Properties When Inheriting a Parent vs. Importing a BOM
 
-Khi kế thừa parent, một số property được parent công bố có thể dùng để tùy chỉnh version theo cơ chế kế thừa của Maven. Tên property phải được kiểm tra ở đúng dòng Boot đang sử dụng.
+When inheriting a parent, certain properties published by the parent can be used to customize versions via Maven's inheritance mechanism. Property names must be verified against the exact Boot release line in use.
 
-Khi chỉ import một BOM, không giả định rằng khai báo một property cùng tên trong POM ứng dụng sẽ thay được mọi giá trị đã được nội suy bên trong BOM đó. Import dependency management không tương đương kế thừa toàn bộ cấu trúc property của một parent.
+When only importing a BOM, do not assume that declaring a property with the same name in the application POM will replace every value interpolated inside that BOM. Importing dependency management is not equivalent to inheriting the full property structure of a parent.
 
-Đây là lý do một hướng dẫn override dành cho `spring-boot-starter-parent` có thể không hoạt động nguyên dạng ở dự án chỉ import `spring-boot-dependencies`. Hãy kiểm tra effective POM để biết điều gì thật sự có hiệu lực.
+This is why an override guide written for `spring-boot-starter-parent` may not work as-is in a project that only imports `spring-boot-dependencies`. Inspect the effective POM to see what actually takes effect.
 
-## 6. Gradle: nhận diện cơ chế đang quản lý dependency
+## 6. Gradle: Identifying Which Mechanism Manages Dependencies
 
-### 6.1. Không đồng nhất Boot plugin với dependency management
+### 6.1. Do Not Equate the Boot Plugin with Dependency Management
 
-Trong Gradle, plugin Boot phục vụ các khả năng build của ứng dụng Boot. Việc áp dụng plugin Boot không nên được hiểu là mọi dependency tự động được quản lý trong mọi cấu hình build.
+In Gradle, the Boot plugin serves Boot application build capabilities. Applying the Boot plugin should not be interpreted to mean that all dependencies are automatically managed across every build configuration.
 
-Hai cách phổ biến để dùng tập phiên bản Boot là:
+Two common ways to use Boot's version set are:
 
-| Cách | Cơ chế chính |
+| Approach | Core mechanism |
 | --- | --- |
-| Plugin `io.spring.dependency-management` phối hợp với plugin Boot | Plugin dependency management thực thi cơ chế quản lý dependency; khi tích hợp theo cấu hình được hỗ trợ, tập BOM của Boot được áp dụng. |
-| Hỗ trợ BOM native của Gradle | Khai báo Boot BOM bằng `platform(...)` trong configuration phù hợp. |
+| The `io.spring.dependency-management` plugin combined with the Boot plugin | The dependency-management plugin enforces dependency management; when integrated in a supported configuration, Boot's BOM set is applied. |
+| Gradle's native BOM support | Declaring the Boot BOM with `platform(...)` in the appropriate configuration. |
 
-Không cần đưa cả hai vào cùng một ví dụ cơ bản. Nếu dự án đã kết hợp nhiều cơ chế, cần đọc quy tắc thực tế của chúng thay vì dựa vào thứ tự nhìn thấy trong file build.
+There is no need to put both into a single basic example. If a project already combines multiple mechanisms, read their actual rules rather than relying on the order visible in the build file.
 
-### 6.2. Ví dụ Groovy DSL dùng BOM native
+### 6.2. Groovy DSL Example Using a Native BOM
 
 ```groovy
 plugins {
@@ -313,29 +313,29 @@ dependencies {
 }
 ```
 
-Property `springBootVersion` cần được cung cấp qua cấu hình Gradle của dự án hoặc tham số build. Ví dụ tập trung vào dependency management nên không cấu hình plugin Boot, driver hay task đóng gói ứng dụng.
+The `springBootVersion` property must be supplied via the project's Gradle configuration or a build parameter. The example focuses on dependency management and therefore does not configure the Boot plugin, driver, or application packaging tasks.
 
-Với `implementation` của Java plugin, các dependency và ràng buộc của configuration này tham gia những classpath tương ứng theo quan hệ configuration. Nếu dùng configuration riêng, cần bảo đảm BOM có tác dụng ở đúng nơi cần resolve. Có BOM trong một configuration không đồng nghĩa mọi configuration tùy biến đều tự kế thừa nó.
+With the Java plugin's `implementation`, this configuration's dependencies and constraints participate in corresponding classpaths according to configuration relationships. If custom configurations are used, ensure the BOM takes effect wherever resolution occurs. Having the BOM in one configuration does not mean every custom configuration inherits it automatically.
 
-Nếu dự án cũng dùng plugin Boot, chọn version plugin và BOM theo cùng chính sách phiên bản của dự án. Đừng để plugin được nâng ở một nơi còn BOM vẫn bị ghim ở nơi khác mà không nhận ra.
+If the project also uses the Boot plugin, choose the plugin version and BOM according to the same project versioning policy. Do not let the plugin be upgraded in one place while the BOM stays pinned in another without noticing.
 
-### 6.3. `platform` không đồng nghĩa cưỡng ép mọi version
+### 6.3. `platform` Does Not Mean Forcing Every Version
 
-`platform(...)` đưa các ràng buộc version từ BOM vào quá trình resolve của Gradle. Kết quả cuối vẫn chịu ảnh hưởng của dependency khác, constraint, rule và chính sách resolve.
+`platform(...)` introduces version constraints from the BOM into Gradle resolution. The final outcome is still influenced by other dependencies, constraints, rules, and resolution policies.
 
-`enforcedPlatform(...)` có tác dụng cưỡng ép mạnh hơn. Đây không phải thay đổi tương đương về ý nghĩa; đặc biệt với một thư viện được phát hành cho dự án khác sử dụng, sự cưỡng ép có thể ảnh hưởng tới người tiêu thụ.
+`enforcedPlatform(...)` has stronger enforcement behavior. It is not a semantically equivalent change; especially for a library published for other projects to consume, forcing versions can affect consumers.
 
-Không thay `platform` bằng `enforcedPlatform` chỉ để làm một báo cáo dependency trông đồng đều. Trước hết phải biết nguồn xung đột và quyết định chính sách phiên bản mong muốn.
+Do not swap `platform` for `enforcedPlatform` just to make a dependency report look uniform. First identify the source of any conflict and decide on the intended versioning policy.
 
-## 7. Không dùng Spring Boot: import Spring Data BOM trực tiếp
+## 7. Without Spring Boot: Importing the Spring Data BOM Directly
 
-Một thư viện hoặc ứng dụng có thể dùng Spring Data mà không dùng Boot. Khi đó, Spring Data BOM là công cụ phù hợp để quản lý tập module Spring Data.
+A library or application can use Spring Data without using Boot. In that case, the Spring Data BOM is the appropriate tool for managing the Spring Data module set.
 
-Ví dụ các phần trong POM của một thư viện chỉ cần API Commons:
+Example POM snippets for a library that only needs Commons APIs:
 
 ```xml
 <properties>
-    <spring-data.train.version>TRAIN_VERSION_DA_XAC_NHAN</spring-data.train.version>
+    <spring-data.train.version>CONFIRMED_TRAIN_VERSION</spring-data.train.version>
 </properties>
 
 <dependencyManagement>
@@ -358,223 +358,223 @@ Ví dụ các phần trong POM của một thư viện chỉ cần API Commons:
 </dependencies>
 ```
 
-Nếu cần JPA, MongoDB hoặc một store khác, khai báo module tương ứng thay vì chờ Commons tự cung cấp triển khai. Những dependency như driver, persistence provider và cấu hình Spring Framework phải được phối hợp phù hợp với module được chọn.
+If JPA, MongoDB, or another store is needed, declare the corresponding module instead of expecting Commons to supply implementations itself. Dependencies such as drivers, persistence providers, and Spring Framework configuration must be aligned with the chosen module.
 
-Trong Gradle, ý tưởng tương ứng là đưa `org.springframework.data:spring-data-bom` vào `platform(...)`, rồi khai báo module cần dùng mà không ghim version riêng. Spring Data BOM tập trung vào tập Spring Data; nó không thay thế toàn bộ vai trò quản lý hệ sinh thái rộng của Boot.
+In Gradle, the corresponding idea is placing `org.springframework.data:spring-data-bom` into `platform(...)`, then declaring the needed modules without pinning separate versions. The Spring Data BOM focuses on the Spring Data set; it does not replace Boot's broader ecosystem-management role.
 
-Với dự án không dùng Boot, trách nhiệm lựa chọn Java baseline, Spring Framework, driver và những thành phần khác thuộc về cấu hình dự án. Việc build tải được artifact chưa đủ chứng minh các lựa chọn đó tương thích ở runtime.
+For non-Boot projects, choosing the Java baseline, Spring Framework, drivers, and other components is the responsibility of the project's configuration. The build being able to download artifacts does not prove those choices are compatible at runtime.
 
-## 8. Khi nhiều nguồn cùng quyết định version
+## 8. When Multiple Sources Determine a Version
 
-### 8.1. Maven: dependency management và dependency resolution
+### 8.1. Maven: Dependency Management and Dependency Resolution
 
-Cần phân biệt hai việc:
+Two processes must be distinguished:
 
-- **Dependency management** cung cấp hoặc điều phối version và một số thuộc tính dependency.
-- **Dependency resolution** xây dựng đồ thị dependency cuối cùng dựa trên khai báo, quan hệ bắc cầu và các quy tắc Maven.
+- **Dependency management** provides or coordinates versions and certain dependency attributes.
+- **Dependency resolution** constructs the final dependency graph based on declarations, transitive relationships, and Maven rules.
 
-Một số quy tắc hữu ích khi đọc build Maven:
+Some useful rules when reading a Maven build:
 
-| Tình huống | Cách đọc |
+| Situation | How to interpret |
 | --- | --- |
-| Dependency trực tiếp khai báo version | Version trực tiếp đó không đơn thuần lấy mặc định từ BOM nữa. |
-| POM hiện tại khai báo một mục quản lý cụ thể | Mục quản lý trực tiếp có thể được dùng để override giá trị từ BOM import theo quy tắc Maven. |
-| Nhiều BOM import ở cùng cấp cùng quản lý một artifact, không có khai báo ưu tiên cao hơn | Thứ tự import có thể quyết định; với xung đột giữa các import như vậy, khai báo đầu tiên được ưu tiên. |
-| Có parent, BOM lồng nhau và quản lý ở POM con | Cần đọc effective POM, không suy ra chỉ từ một đoạn XML. |
-| Xung đột dependency bắc cầu thông thường | Maven có cơ chế mediation như ưu tiên đường gần hơn; dependency management có thể thay đổi version được chọn. |
+| Direct dependency declares a version | That direct version no longer simply defaults to the BOM. |
+| Current POM declares a specific management entry | A direct management entry can override values from an imported BOM according to Maven rules. |
+| Multiple imported BOMs at the same level manage the same artifact, with no higher-priority declaration | Import order can decide; in conflicts among such imports, the first declaration takes precedence. |
+| Parent, nested BOMs, and management in child POMs exist | Read the effective POM; do not infer from a single XML snippet alone. |
+| Ordinary transitive dependency conflict | Maven applies mediation such as nearest definition; dependency management can still alter the chosen version. |
 
-Không dùng quy tắc “BOM cuối cùng luôn thắng” cho Maven. Cũng không áp dụng quy tắc ưu tiên của Maven cho mọi build Gradle.
+Do not apply a "last BOM always wins" rule to Maven. Nor should Maven's precedence rules be applied across all Gradle builds.
 
-### 8.2. Gradle: phải nhìn cả configuration và constraint
+### 8.2. Gradle: Inspect Both Configurations and Constraints
 
-Trong Gradle, version cuối có thể chịu tác động từ:
+In Gradle, the final version can be influenced by:
 
-- Dependency khai báo trực tiếp và các dependency bắc cầu.
-- BOM được dùng bằng `platform` hoặc `enforcedPlatform`.
-- Constraint, strict version, force hoặc resolution rule.
-- Dependency management plugin nếu đang áp dụng.
-- Lockfile hoặc chính sách khóa dependency của dự án.
+- Directly declared dependencies and transitive dependencies.
+- A BOM applied via `platform` or `enforcedPlatform`.
+- Constraints, strict versions, forces, or resolution rules.
+- The dependency-management plugin if applied.
+- Lockfiles or project dependency-locking policies.
 
-Một version catalog giúp tập trung các tọa độ hoặc alias, nhưng không tự chứng minh mọi dependency trong đồ thị đã được đồng bộ. Chẳng hạn catalog có alias cho Commons với version riêng thì vẫn có thể đưa thêm một yêu cầu version khác với BOM.
+A version catalog helps centralize coordinates or aliases, yet does not by itself prove every dependency in the graph is synchronized. For example, if a catalog defines an alias for Commons with a separate version, it can still introduce a version requirement that differs from the BOM.
 
-Vì thế, cần hỏi: “Artifact này được resolve ở configuration nào, về version nào, và do nguồn nào quyết định?”. Chỉ nhìn chuỗi version viết trong một file cấu hình có thể bỏ sót kết quả thực tế.
+Therefore, ask: "In which configuration is this artifact resolved, to which version, and by which source was it decided?" Looking only at a version string written in one config file can miss the actual outcome.
 
-### 8.3. Một dòng version duy nhất vẫn có thể sai
+### 8.3. A Single Version Line Can Still Be Wrong
 
-Công cụ build thường chọn một version của một module cho một classpath đã resolve. Vì vậy, thấy đúng một `spring-data-commons` trong báo cáo không đủ kết luận classpath tương thích.
+Build tools usually select one version of a module for a resolved classpath. Thus, seeing exactly one `spring-data-commons` entry in a report is not enough to conclude the classpath is compatible.
 
-Có thể module JPA đang thuộc một train còn Commons đã bị ép về một version khác. Chỉ một version của Commons được chọn, nhưng đó có thể là version không phù hợp với module JPA.
+The JPA module might belong to one train while Commons was forced to a different version. Only one version of Commons is selected, yet it may be a version incompatible with the JPA module.
 
-Mục tiêu cần kiểm tra là **một tập phiên bản có chủ đích và tương thích**, không chỉ “không có hai dòng cùng tên artifact”.
+The goal to verify is **an intentional and compatible version set**, not merely "no two lines with the same artifact name."
 
-## 9. Override phiên bản: chọn phạm vi thay đổi phù hợp
+## 9. Overriding Versions: Choosing the Right Scope of Change
 
-### 9.1. Ưu tiên xác định nhu cầu trước
+### 9.1. Clarify the Need First
 
-Ví dụ đội dự án cần một bản sửa lỗi trong Spring Data. Các hướng xử lý có phạm vi khác nhau:
+Suppose the project team needs a bug fix in Spring Data. Different remediation paths have different scopes of impact:
 
-| Hướng | Phạm vi ảnh hưởng | Điều cần đánh giá |
+| Approach | Scope of impact | What to evaluate |
 | --- | --- | --- |
-| Nâng lên bản Boot phù hợp trong chính sách dự án | Cập nhật tập dependency do Boot quản lý. | Thay đổi của Boot và các thành phần liên quan, Java baseline và kiểm thử ứng dụng. |
-| Override tập Spring Data theo train | Cập nhật phối hợp các module Spring Data. | Tương thích với Boot, Framework, store và driver hiện tại. |
-| Override một module đơn lẻ | Thay một phần của tập đã được quản lý. | Module có còn tương thích với các thành phần còn lại không; vì sao không thể nâng theo tập? |
+| Upgrade to an appropriate Boot release within project policy | Updates the Boot-managed dependency set. | Changes in Boot and related components, Java baseline, and application testing. |
+| Override the Spring Data set by train | Coordinates updates across Spring Data modules. | Compatibility with current Boot, Framework, store, and driver. |
+| Override a single module | Replaces part of a managed set. | Whether the module remains compatible with the rest; why can the set not be upgraded together? |
 
-Không phải mọi thay đổi đều bắt buộc nâng toàn bộ ứng dụng. Tuy nhiên, một override đơn lẻ cần có lý do cụ thể và bằng chứng tương thích, vì nó dễ làm lệch tập module hơn.
+Not every change requires upgrading the entire application. However, a single-module override needs a concrete rationale and evidence of compatibility, because it is more likely to skew the module set.
 
-### 9.2. Cách hiểu đúng về override train
+### 9.2. Understanding Train Overrides Correctly
 
-Nếu buộc phải dùng một train khác với train Boot quản lý, hãy xác định rõ cơ chế override của build:
+If you must use a train different from the one Boot manages, clearly identify the build's override mechanism:
 
-- Với Boot parent Maven, xem property hoặc điểm cấu hình mà dòng parent đó hỗ trợ.
-- Với Maven chỉ import BOM, tổ chức `dependencyManagement` theo quy tắc ưu tiên và kiểm tra effective POM.
-- Với Gradle, chọn cơ chế tương ứng với dependency management plugin hoặc BOM native đang dùng.
+- With the Boot Maven parent, check the properties or configuration points supported by that parent release line.
+- With Maven using only an imported BOM, organize `dependencyManagement` according to precedence rules and inspect the effective POM.
+- With Gradle, select the mechanism matching the dependency-management plugin or native BOM in use.
 
-Không sao chép tên property từ một hướng dẫn của dòng Boot khác rồi kết luận đã override thành công. Cũng không thêm một BOM thứ hai chỉ để thử vận may với thứ tự khai báo.
+Do not copy a property name from a guide for another Boot release line and assume the override succeeded. Nor should you add a second BOM just to try your luck with declaration order.
 
-Sau thay đổi, cần xác nhận các module Spring Data thực sự được resolve về tập mong muốn. Nâng toàn train giúp phối hợp nội bộ Spring Data, nhưng vẫn phải đánh giá tương thích với hệ sinh thái bên ngoài train.
+After making changes, verify that the Spring Data modules actually resolve to the desired set. Upgrading the whole train coordinates internal Spring Data compatibility, yet compatibility with the ecosystem outside the train must still be evaluated.
 
-### 9.3. Override không bổ sung khả năng mà store không hỗ trợ
+### 9.3. Overrides Do Not Add Capabilities Unsupported by the Store
 
-Giả sử code dùng một kiểu trả về repository mà module hiện tại không hỗ trợ. Nâng Commons riêng không tự biến module store thành triển khai của khả năng đó.
+Suppose the code uses a repository return type that the current module does not support. Upgrading Commons alone does not turn a store module into an implementation of that capability.
 
-Tương tự, nâng train không tự thêm cấu hình auditing, không tự chuyển một query SQL sang ngôn ngữ truy vấn MongoDB và không tự thay đổi mô hình giao dịch của store. Version, khả năng API và cấu hình tính năng là những chiều cần xem riêng khi chẩn đoán.
+Likewise, upgrading a train does not automatically add auditing configuration, convert a SQL query into MongoDB's query language, or change a store's transaction model. Versions, API capabilities, and feature configuration are separate dimensions to examine during diagnosis.
 
-## 10. Đọc dependency đã resolve trong dự án thực tế
+## 10. Inspecting Resolved Dependencies in a Real Project
 
-Các lệnh ở phần này là ví dụ để người học kiểm tra build của chính mình. Cần chọn Maven hoặc Gradle đúng với dự án, dùng wrapper nếu dự án đã cung cấp và đối chiếu cả classpath phát sinh lỗi.
+The commands in this section are examples for learners to inspect their own builds. Choose Maven or Gradle matching the project, use the wrapper if provided by the project, and inspect the exact classpath where the error occurs.
 
 ### 10.1. Maven
 
-Xem các module Spring Data trong cây dependency:
+View Spring Data modules in the dependency tree:
 
 ```shell
 mvn dependency:tree "-Dincludes=org.springframework.data:*"
 ```
 
-Xem POM hiệu lực sau khi Maven kết hợp parent, property và dependency management:
+View the effective POM after Maven combines parents, properties, and dependency management:
 
 ```shell
 mvn help:effective-pom
 ```
 
-Hai lệnh trả lời hai câu hỏi khác nhau:
+The two commands answer different questions:
 
-| Kết quả | Câu hỏi chính |
+| Output | Primary question |
 | --- | --- |
-| Dependency tree | Những artifact nào tham gia đồ thị và version nào đang được chọn? |
-| Effective POM | Những khai báo quản lý và cấu hình nào thực sự có hiệu lực? |
+| Dependency tree | Which artifacts participate in the graph and which versions are selected? |
+| Effective POM | Which management declarations and configurations are actually in effect? |
 
-Tùy mức chi tiết của plugin và tùy chọn đang dùng, báo cáo cây có thể hiện thêm các dependency bị bỏ qua do xung đột. Nếu chưa đủ thông tin, cần dùng chế độ hiển thị phù hợp của phiên bản công cụ đó.
+Depending on the plugin's verbosity and options used, the tree report may also display dependencies omitted due to conflicts. If information is missing, use the appropriate display mode for that tool version.
 
 ### 10.2. Gradle
 
-Với một dự án Java dùng wrapper, có thể xem runtime classpath:
+For a Java project using the wrapper, you can inspect the runtime classpath:
 
 ```shell
 ./gradlew dependencies --configuration runtimeClasspath
 ```
 
-Sau đó xem lý do chọn Commons:
+Then inspect the reason Commons was selected:
 
 ```shell
 ./gradlew dependencyInsight --dependency spring-data-commons --configuration runtimeClasspath
 ```
 
-Trên Windows, dùng wrapper tương ứng như `gradlew.bat`. Trong build nhiều project, cần chọn đúng project chứa ứng dụng hoặc thư viện đang lỗi. Nếu lỗi ở compilation hoặc test, xem thêm configuration tương ứng như `compileClasspath` hoặc `testRuntimeClasspath` thay vì mặc định runtime của ứng dụng chính giải thích được mọi trường hợp.
+On Windows, use the corresponding wrapper such as `gradlew.bat`. In multi-project builds, select the exact project containing the failing application or library. If the failure occurs during compilation or testing, inspect the corresponding configuration such as `compileClasspath` or `testRuntimeClasspath` rather than assuming the main application runtime explains every case.
 
-`dependencyInsight` hữu ích vì nó cho thấy đường dẫn và lý do chọn version. Một báo cáo có thể cho thấy Commons được đưa vào qua module store nhưng version cuối bị nâng hoặc ép bởi một khai báo khác.
+`dependencyInsight` is useful because it shows the paths and selection reasons for a version. A report can reveal that Commons was introduced via the store module while the final version was bumped or forced by another declaration.
 
-### 10.3. Ghi lại kết quả đủ để đối chiếu
+### 10.3. Recording Results Sufficiently for Cross-Checking
 
-Một bảng kiểm tra dependency có thể giữ các thông tin sau:
+A dependency audit checklist can track the following details:
 
-| Thành phần | Cần xác định |
+| Component | What to determine |
 | --- | --- |
-| Spring Boot | Version hoặc nguồn quản lý đang chọn. |
-| Spring Data BOM | Train nào có hiệu lực, nếu được dùng. |
-| Commons và module store | Version thực tế đã resolve của từng module liên quan. |
-| Spring Framework và thư viện store | Có thuộc tập tương thích theo lựa chọn của dự án không? |
-| Override | Khai báo trực tiếp, property, BOM khác hoặc rule nào đang tác động? |
-| Classpath | Compile, runtime, test hay configuration tùy biến nào đang được xem? |
+| Spring Boot | Active version or management source. |
+| Spring Data BOM | Which train is in effect, if used. |
+| Commons and store module | Actual resolved version of each relevant module. |
+| Spring Framework and store libraries | Do they belong to a compatible set for the project's choices? |
+| Overrides | Which direct declaration, property, other BOM, or rule is taking effect? |
+| Classpath | Compile, runtime, test, or which custom configuration is being inspected? |
 
-Không cần liệt kê toàn bộ hàng trăm dependency để hiểu một xung đột ban đầu. Hãy bắt đầu ở các artifact có liên hệ với lỗi, rồi mở rộng theo bằng chứng.
+You do not need to list hundreds of dependencies to understand an initial conflict. Start with the artifacts tied to the error, then expand based on evidence.
 
-## 11. Tình huống thực hành: repository lỗi sau khi thêm Commons trực tiếp
+## 11. Practice Scenario: Repository Fails After Adding Commons Directly
 
-### 11.1. Diễn biến
+### 11.1. Sequence of Events
 
-Một ứng dụng Boot có `spring-boot-starter-data-jpa` không ghi version. Repository chạy bình thường. Sau đó, lập trình viên thêm `spring-data-commons` trực tiếp với một version lấy từ ví dụ khác để dùng một API mới.
+A Boot application has `spring-boot-starter-data-jpa` without an explicit version. Repositories run normally. Later, a developer adds `spring-data-commons` directly with a version copied from another example to use a new API.
 
-Sau thay đổi, ứng dụng phát sinh `NoSuchMethodError` khi khởi tạo repository.
+After the change, the application throws `NoSuchMethodError` when initializing repositories.
 
-Không nên kết luận ngay rằng Spring Data có lỗi hoặc entity mapping sai. Thay đổi version vừa xuất hiện là một giả thuyết có thể kiểm chứng.
+Do not immediately conclude that Spring Data has a bug or that entity mappings are wrong. The recent version change is a testable hypothesis.
 
-### 11.2. Cách phân tích
+### 11.2. Analysis Approach
 
-1. Xác định class và method được nêu trong lỗi để biết thành phần gọi và thành phần được gọi.
-2. Xem version Commons thực tế trên classpath phát sinh lỗi.
-3. Xem module JPA thực tế và tập Spring Data mà Boot đang quản lý.
-4. Kiểm tra khai báo Commons trực tiếp có thay version từ tập quản lý không.
-5. Xác định API mới thật sự yêu cầu phiên bản nào và có giải pháp phù hợp với dòng Boot hiện tại không.
+1. Identify the class and method named in the error to see the caller and callee.
+2. Check the actual Commons version on the classpath where the error occurs.
+3. Check the actual JPA module and the Spring Data set Boot manages.
+4. Verify whether the direct Commons declaration altered the version from the managed set.
+5. Determine which version the new API truly requires and whether a compatible solution exists on the current Boot release line.
 
-Nếu dependency trực tiếp không cần thiết, có thể bỏ khai báo đó để quay về dependency bắc cầu được quản lý. Nếu dự án cần khai báo trực tiếp cho hợp đồng build, có thể giữ artifact nhưng bỏ version riêng để dùng quản lý chung, với điều kiện API cần dùng có trong phiên bản được chọn.
+If the direct dependency is unnecessary, you can remove that declaration to fall back to the managed transitive dependency. If the project needs a direct declaration for build-contract clarity, you can keep the artifact while removing the explicit version to use shared management—provided the required API exists in the selected version.
 
-Nếu API cần một tập phiên bản mới hơn, phải quyết định nâng Boot hoặc phối hợp nâng Spring Data cùng các thành phần liên quan. Không sửa bằng cách ghim tiếp JPA, Framework và nhiều artifact khác cho đến khi tình cờ hết lỗi đầu tiên.
+If the API requires a newer version set, decide whether to upgrade Boot or coordinate an upgrade of Spring Data along with related components. Do not fix it by chaining more pins onto JPA, Framework, and other artifacts until the first error happens to disappear.
 
-### 11.3. Xác minh sau khi sửa chính sách version
+### 11.3. Verification After Fixing the Version Policy
 
-Việc xem lại dependency graph giúp xác nhận build đang dùng tập phiên bản mong muốn. Sau đó, kiểm thử cần đánh vào tính năng ứng dụng thực sự sử dụng, chẳng hạn:
+Re-inspecting the dependency graph confirms the build uses the intended version set. Afterward, tests should target the features the application actually uses, such as:
 
-- Khởi tạo application context và repository của đúng store.
-- Lưu rồi đọc một đối tượng qua đường mapping chính.
-- Chạy derived query hoặc truy vấn khai báo có ý nghĩa với ứng dụng.
-- Kiểm tra phân trang, projection hoặc auditing nếu phần nâng cấp có liên quan.
-- Kiểm tra transaction và xử lý đồng thời nếu thay đổi ảnh hưởng hành vi đó.
+- Starting the application context and repositories for the exact store.
+- Saving and reading an object through the primary mapping path.
+- Running derived queries or declared queries meaningful to the application.
+- Checking pagination, projections, or auditing if the upgrade affects them.
+- Checking transactions and concurrency handling if the change impacts that behavior.
 
-Biên dịch thành công chỉ xác nhận một phần tương thích. Một thay đổi mapping hoặc truy vấn có thể chỉ bộc lộ khi chạy với cơ sở dữ liệu phù hợp.
+Successful compilation confirms only partial compatibility. A mapping or query change may surface only when running against the appropriate database.
 
-## 12. Chọn nguồn quản lý cho từng loại dự án
+## 12. Choosing the Management Source by Project Type
 
-| Dự án | Điểm bắt đầu phù hợp | Cần tránh |
+| Project | Appropriate starting point | What to avoid |
 | --- | --- | --- |
-| Ứng dụng Boot dùng Maven, không có parent bắt buộc khác | Boot parent và starter phù hợp. | Gắn version riêng cho từng module Spring Data đã được quản lý. |
-| Ứng dụng Boot dùng Maven và có parent doanh nghiệp | Import Boot BOM, xem lại cấu hình build được parent cung cấp. | Tưởng import BOM đã kế thừa toàn bộ plugin management của Boot parent. |
-| Ứng dụng Boot dùng Gradle | Chọn cơ chế dependency management phù hợp hoặc dùng Boot BOM native. | Tưởng chỉ áp dụng Boot plugin đã đủ trong mọi cấu hình. |
-| Dự án Spring Data không dùng Boot | Spring Data BOM cho tập module Spring Data và quản lý các nền tảng liên quan riêng. | Mong BOM Spring Data thay toàn bộ trách nhiệm của Boot. |
-| Thư viện dùng API Commons | Khai báo dependency cần thiết, xác định phạm vi tương thích cho người dùng thư viện. | Áp đặt vô tình một chính sách version cưỡng ép mà người tiêu thụ không dự kiến. |
+| Boot application using Maven, no other required parent | Boot parent and appropriate starters. | Assigning separate versions to individual Spring Data modules already managed. |
+| Boot application using Maven with an enterprise parent | Import the Boot BOM; review build configuration provided by the parent. | Assuming importing the BOM inherits all plugin management from the Boot parent. |
+| Boot application using Gradle | Choose an appropriate dependency-management mechanism or use the native Boot BOM. | Assuming merely applying the Boot plugin suffices across all configurations. |
+| Spring Data project without Boot | Spring Data BOM for the Spring Data module set, managing related platforms separately. | Expecting the Spring Data BOM to replace all responsibilities of Boot. |
+| Library using Commons APIs | Declare needed dependencies; define compatibility scope for library consumers. | Accidentally imposing an enforced version policy that consumers do not expect. |
 
-Trong dự án nhiều module, nên đặt chính sách dùng chung ở nơi quản lý tập trung phù hợp với cấu trúc build. Mỗi module vẫn phải khai báo dependency mà nó thực sự cần; quản lý version tập trung không thay thế ranh giới dependency rõ ràng giữa các module.
+In multi-module projects, place shared policies in a central management location suited to the build structure. Each module must still declare the dependencies it actually needs; centralized version management does not replace clear dependency boundaries between modules.
 
-## 13. Bài tập tự kiểm tra
+## 13. Self-Check Exercises
 
-### Câu 1: import BOM nhưng repository chưa hoạt động
+### Question 1: BOM Imported, Yet Repositories Do Not Work
 
-Một dự án chỉ import `spring-data-bom`, không khai báo Commons hay module store. Vì sao nó chưa có khả năng truy cập dữ liệu?
+A project imports only `spring-data-bom` without declaring Commons or a store module. Why does it not yet have data-access capability?
 
-**Gợi ý:** BOM là quản lý version. Dependency thật, triển khai store, driver và cấu hình hoạt động là những phần cần được cung cấp riêng.
+**Hint:** A BOM is version management. Actual dependencies, store implementations, drivers, and runtime configuration must be provided separately.
 
-### Câu 2: các module không cùng chuỗi version
+### Question 2: Modules Do Not Share the Same Version String
 
-Một BOM quản lý các module bằng những chuỗi version không hoàn toàn giống nhau. Có cần sửa để tất cả bằng nhau không?
+A BOM manages modules using version strings that are not completely identical. Do they need to be changed so they all match?
 
-**Gợi ý:** Không sửa chỉ để chuỗi version giống nhau. Cần xác định chúng có đúng tập được BOM quản lý không; version train và version từng artifact không phải một khái niệm.
+**Hint:** Do not change them just to make version strings match. Determine whether they belong to the exact set managed by the BOM; train version and individual artifact version are not the same concept.
 
-### Câu 3: Maven đã thấy hai BOM
+### Question 3: Maven Shows Two BOMs
 
-POM import cả Boot BOM và Spring Data BOM. Có thể kết luận train mong muốn đang có hiệu lực không?
+The POM imports both the Boot BOM and the Spring Data BOM. Can we conclude the desired train is in effect?
 
-**Gợi ý:** Chưa. Cần đọc quy tắc ưu tiên, effective POM, version đã resolve và các khai báo quản lý hoặc version trực tiếp khác.
+**Hint:** Not yet. Check precedence rules, the effective POM, resolved versions, and any other management declarations or direct versions.
 
-### Câu 4: Gradle chỉ hiện một Commons
+### Question 4: Gradle Shows Only One Commons
 
-Báo cáo runtime chỉ có một version Commons. Điều đó có đủ để khẳng định tương thích với module store không?
+The runtime report shows only one version of Commons. Is that enough to confirm compatibility with the store module?
 
-**Gợi ý:** Chưa. Phải đối chiếu version được chọn với module store và chính sách train hoặc Boot, đồng thời tìm lý do version đó được chọn.
+**Hint:** Not yet. Cross-check the selected version against the store module and the train or Boot policy, and check why that version was chosen.
 
-### Câu 5: nâng Commons để có một tính năng repository
+### Question 5: Upgrading Commons to Get a Repository Feature
 
-Một API Commons mới tồn tại trong phiên bản cao hơn. Có nên ghim riêng Commons ngay không?
+A new Commons API exists in a higher version. Should Commons be pinned separately right away?
 
-**Gợi ý:** Trước hết xác định module store có hỗ trợ khả năng đó không, tập phiên bản nào phối hợp được với nó và dự án nên nâng ở cấp Boot, train hay module. API tồn tại chưa đồng nghĩa toàn bộ đường thực thi đã sẵn sàng.
+**Hint:** First determine whether the store module supports that capability, which version set coordinates with it, and whether the project should upgrade at the Boot, train, or module level. An API existing does not mean the entire execution path is ready.
 
-Khi đọc một build dùng Spring Data, hãy nối ba câu hỏi: **ai chọn tập phiên bản, công cụ build đã resolve ra tập nào, và tập đó có phù hợp với runtime của ứng dụng không**. Release train, Spring Data BOM và dependency management của Boot lần lượt giúp trả lời các phần của chuỗi này; không phần nào thay thế việc hiểu module kho dữ liệu và hành vi ứng dụng thực tế.
+When reading a build that uses Spring Data, connect three questions: **who selects the version set, what set did the build tool resolve, and is that set suitable for the application's runtime**. The release train, Spring Data BOM, and Boot dependency management each help answer parts of this chain; none of them replaces understanding the datastore module and actual application behavior.

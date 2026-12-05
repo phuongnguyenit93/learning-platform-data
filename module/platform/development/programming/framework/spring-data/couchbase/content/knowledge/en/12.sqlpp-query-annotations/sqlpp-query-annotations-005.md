@@ -1,22 +1,22 @@
-# GROUP BY, HAVING và các phép tổng hợp trong Couchbase SQL++
+# GROUP BY, HAVING, and Aggregations in Couchbase SQL++
 
-> **Mục tiêu bài học:** Phân biệt lọc document bằng `WHERE` với lọc nhóm bằng `HAVING`; sử dụng `GROUP BY` cùng `COUNT`, `SUM`, `AVG`, `MIN`, `MAX` và `ARRAY_AGG`; xử lý đúng `NULL`/`MISSING`; biết cách đưa kết quả tổng hợp vào tầng truy cập dữ liệu của **Spring Data Couchbase**.
+> **Lesson Goal:** Distinguish filtering documents with `WHERE` from filtering groups with `HAVING`; use `GROUP BY` with `COUNT`, `SUM`, `AVG`, `MIN`, `MAX`, and `ARRAY_AGG`; properly handle `NULL`/`MISSING`; and know how to bring aggregated results into the **Spring Data Couchbase** data access layer.
 
-Trong module **SPRING_DATA_COUCHBASE**, entity Java được lưu dưới dạng JSON document trong bucket, scope và collection của Couchbase. Các phương thức Repository hoặc `CouchbaseTemplate` có thể đọc document để xử lý nghiệp vụ; tuy nhiên, với yêu cầu báo cáo như “mỗi danh mục có bao nhiêu sản phẩm?”, “tổng giá trị tồn kho theo danh mục là bao nhiêu?” hay “chỉ hiển thị nhóm có ít nhất hai sản phẩm”, việc tải tất cả document lên Java rồi tự đếm thường không cần thiết. **SQL++** có thể nhóm và tổng hợp ngay tại Query Service.
+In the **SPRING_DATA_COUCHBASE** module, Java entities are stored as JSON documents in Couchbase buckets, scopes, and collections. Repository methods or `CouchbaseTemplate` can read documents for business processing; however, for reporting requirements such as "how many products are in each category?", "what is the total inventory value per category?", or "show only groups with at least two products", loading all documents into Java and counting them manually is usually unnecessary. **SQL++** can group and aggregate directly at the Query Service.
 
-SQL++ là tên hiện dùng của ngôn ngữ truy vấn Couchbase, trước đây được gọi là **N1QL**. Vì lý do tương thích, Spring Data Couchbase vẫn có những biểu thức mang tên `#n1ql`. Dù dùng Repository, `@Query`, `CouchbaseTemplate` hay API thấp hơn của SDK, ta vẫn cần hiểu cách SQL++ tạo ra **một dòng kết quả cho mỗi nhóm**.
+SQL++ is the current name of the Couchbase query language, formerly called **N1QL**. For compatibility reasons, Spring Data Couchbase still has expressions named `#n1ql`. Whether you use a Repository, `@Query`, `CouchbaseTemplate`, or lower-level SDK APIs, you still need to understand how SQL++ produces **one result row per group**.
 
-| Thành phần | Tác dụng | Được áp dụng ở mức |
+| Component | Effect | Applied at Level |
 | --- | --- | --- |
-| `WHERE` | Chọn document được tham gia tổng hợp | **Từng document** trước khi nhóm |
-| `GROUP BY` | Gom document có cùng khóa nhóm | **Tập document** |
-| `COUNT/SUM/AVG/MIN/MAX` | Tính một giá trị từ các document trong nhóm | **Mỗi nhóm**, hoặc toàn bộ tập nếu không có `GROUP BY` |
-| `HAVING` | Giữ hoặc bỏ nhóm sau khi tính điều kiện tổng hợp | **Từng nhóm** |
-| `ORDER BY/LIMIT` | Sắp xếp và giới hạn kết quả cuối cùng | **Các dòng kết quả** |
+| `WHERE` | Selects documents participating in aggregation | **Per document** before grouping |
+| `GROUP BY` | Groups documents sharing the same grouping key | **Set of documents** |
+| `COUNT/SUM/AVG/MIN/MAX` | Computes a single value from documents in the group | **Each group**, or the entire set if there is no `GROUP BY` |
+| `HAVING` | Keeps or discards groups after evaluating aggregate conditions | **Per group** |
+| `ORDER BY/LIMIT` | Sorts and limits the final output | **Result rows** |
 
-## 1. Dữ liệu mẫu và yêu cầu báo cáo
+## 1. Sample Data and Reporting Requirements
 
-Giả sử cửa hàng có collection `products` thuộc scope `commerce` và bucket `catalog`. Các document dưới đây là JSON body; ID của mỗi document do Couchbase quản lý riêng.
+Suppose a store has collection `products` under scope `commerce` and bucket `catalog`. The documents below represent JSON bodies; each document's ID is managed separately by Couchbase.
 
 **Document ID `product::KB-101`**
 
@@ -24,7 +24,7 @@ Giả sử cửa hàng có collection `products` thuộc scope `commerce` và bu
 {
   "sku": "KB-101",
   "category": "keyboard",
-  "name": "Bàn phím TKL",
+  "name": "TKL Keyboard",
   "active": true,
   "price": 1500000,
   "stock": 10,
@@ -38,7 +38,7 @@ Giả sử cửa hàng có collection `products` thuộc scope `commerce` và bu
 {
   "sku": "KB-102",
   "category": "keyboard",
-  "name": "Bàn phím văn phòng",
+  "name": "Office Keyboard",
   "active": true,
   "price": 900000,
   "stock": 0,
@@ -52,7 +52,7 @@ Giả sử cửa hàng có collection `products` thuộc scope `commerce` và bu
 {
   "sku": "KB-103",
   "category": "keyboard",
-  "name": "Bàn phím mẫu cũ",
+  "name": "Legacy Model Keyboard",
   "active": false,
   "price": 2100000,
   "stock": 5,
@@ -66,7 +66,7 @@ Giả sử cửa hàng có collection `products` thuộc scope `commerce` và bu
 {
   "sku": "MS-201",
   "category": "mouse",
-  "name": "Chuột văn phòng",
+  "name": "Office Mouse",
   "active": true,
   "price": 450000,
   "stock": 7,
@@ -80,7 +80,7 @@ Giả sử cửa hàng có collection `products` thuộc scope `commerce` và bu
 {
   "sku": "MS-202",
   "category": "mouse",
-  "name": "Chuột không dây",
+  "name": "Wireless Mouse",
   "active": true,
   "price": 800000,
   "stock": null,
@@ -94,7 +94,7 @@ Giả sử cửa hàng có collection `products` thuộc scope `commerce` và bu
 {
   "sku": "HS-301",
   "category": "headset",
-  "name": "Tai nghe gaming",
+  "name": "Gaming Headset",
   "active": true,
   "price": 1250000,
   "stock": 5,
@@ -108,7 +108,7 @@ Giả sử cửa hàng có collection `products` thuộc scope `commerce` và bu
 {
   "sku": "HS-302",
   "category": "headset",
-  "name": "Tai nghe trưng bày",
+  "name": "Display Headset",
   "active": true,
   "price": null,
   "stock": 3,
@@ -116,19 +116,19 @@ Giả sử cửa hàng có collection `products` thuộc scope `commerce` và bu
 }
 ```
 
-Có **7 document**, trong đó **6 document hoạt động** (`active = true`). KB-103 bị vô hiệu hóa. HS-302 có `price: null` và không có `supplier.region`. MS-202 có `stock: null`. Những trạng thái này rất quan trọng khi tính `COUNT`, `AVG` và các phép tổng hợp khác.
+There are **7 documents**, of which **6 documents are active** (`active = true`). KB-103 is disabled. HS-302 has `price: null` and lacks `supplier.region`. MS-202 has `stock: null`. These states are critical when computing `COUNT`, `AVG`, and other aggregations.
 
-Các ví dụ sử dụng đường dẫn keyspace đầy đủ:
+The examples use the full keyspace path:
 
 ```sql
 FROM `catalog`.`commerce`.`products` AS p
 ```
 
-Trong đó `catalog` là bucket, `commerce` là scope, `products` là collection và `p` là alias (bí danh) document. Cần có quyền truy vấn và chỉ mục phù hợp để thực thi trong môi trường thật.
+Here `catalog` is the bucket, `commerce` is the scope, `products` is the collection, and `p` is the document alias. Appropriate query permissions and indexes are required to execute these in a real environment.
 
-## 2. `GROUP BY`: chuyển nhiều document thành một hàng cho mỗi nhóm
+## 2. `GROUP BY`: Turning Multiple Documents Into One Row Per Group
 
-Không có `GROUP BY`, câu truy vấn sau trả về **một hàng cho mỗi document** hoạt động:
+Without `GROUP BY`, the following query returns **one row per active document**:
 
 ```sql
 SELECT p.sku, p.category
@@ -137,9 +137,9 @@ WHERE p.active = true
 ORDER BY p.category, p.sku;
 ```
 
-Kết quả gồm 6 hàng: HS-301, HS-302, KB-101, KB-102, MS-201 và MS-202.
+The result contains 6 rows: HS-301, HS-302, KB-101, KB-102, MS-201, and MS-202.
 
-Khi muốn **đếm số document ở từng danh mục**, dùng `GROUP BY`:
+When you want to **count the documents in each category**, use `GROUP BY`:
 
 ```sql
 SELECT p.category AS category,
@@ -150,7 +150,7 @@ GROUP BY p.category
 ORDER BY category;
 ```
 
-Kết quả mong đợi:
+Expected output:
 
 ```json
 [
@@ -160,27 +160,27 @@ Kết quả mong đợi:
 ]
 ```
 
-Để hiểu câu truy vấn, hãy đi theo dòng dữ liệu:
+To understand the query, follow the data flow:
 
 ```mermaid
 flowchart TD
-    A["Collection products: 7 document"] --> B["WHERE active = true"]
-    B --> C["Còn 6 document"]
+    A["Collection products: 7 documents"] --> B["WHERE active = true"]
+    B --> C["6 documents remaining"]
     C --> D["GROUP BY category"]
     D --> E["headset: 2"]
     D --> F["keyboard: 2"]
     D --> G["mouse: 2"]
-    E --> H["COUNT(*) cho từng nhóm"]
+    E --> H["COUNT(*) per group"]
     F --> H
     G --> H
-    H --> I["SELECT và ORDER BY: 3 hàng kết quả"]
+    H --> I["SELECT and ORDER BY: 3 result rows"]
 ```
 
-`WHERE` đã loại KB-103 **trước** bước nhóm. Vì vậy keyboard chỉ có 2 document hoạt động, dù toàn collection có 3 bàn phím.
+`WHERE` excluded KB-103 **before** the grouping step. Thus `keyboard` has only 2 active documents, even though the entire collection has 3 keyboards.
 
-### `GROUP BY` không tự tổng hợp số liệu
+### `GROUP BY` Does Not Aggregate Numbers Automatically
 
-`GROUP BY` xác định **khóa nhóm**; muốn đếm, cộng hay lấy trung bình phải khai báo hàm tổng hợp trong `SELECT` hoặc `HAVING`. Có thể nhóm theo nhiều khóa:
+`GROUP BY` defines the **grouping key**; to count, sum, or average, you must declare aggregate functions in `SELECT` or `HAVING`. You can group by multiple keys:
 
 ```sql
 SELECT p.category AS category,
@@ -191,9 +191,9 @@ GROUP BY p.category, p.active
 ORDER BY category, active;
 ```
 
-Lúc này mỗi cặp (`category`, `active`) là một nhóm. Với keyboard, sẽ có một nhóm `active = false` gồm KB-103 và một nhóm `active = true` gồm KB-101, KB-102.
+Here each pair (`category`, `active`) forms a group. For keyboard, there will be an `active = false` group containing KB-103 and an `active = true` group containing KB-101 and KB-102.
 
-Ta cũng có thể nhóm theo **đường dẫn JSON lồng nhau**, không chỉ trường cấp gốc:
+You can also group by **nested JSON paths**, not just root-level fields:
 
 ```sql
 SELECT p.supplier.region AS supplierRegion,
@@ -204,34 +204,34 @@ GROUP BY p.supplier.region
 ORDER BY supplierRegion;
 ```
 
-Điều kiện `IS VALUED` loại HS-302 vì không có trường `supplier.region`. Các nhóm còn lại phản ánh giá trị `north` hoặc `south` của từng document.
+The `IS VALUED` condition excludes HS-302 because it lacks the `supplier.region` field. The remaining groups reflect each document's `north` or `south` value.
 
-### Chọn trường trong kết quả sau khi nhóm
+### Selecting Fields in Results After Grouping
 
-Sau `GROUP BY p.category`, một hàng kết quả biểu diễn **cả nhóm**, không còn là một document bất kỳ. Trong `SELECT`, hãy chọn khóa nhóm, các biểu thức phù hợp với khóa nhóm hoặc giá trị tổng hợp:
+After `GROUP BY p.category`, each result row represents **the entire group**, no longer an arbitrary individual document. In `SELECT`, choose the grouping key, expressions consistent with the grouping key, or aggregate values:
 
 ```sql
--- Hợp lý: khóa nhóm + giá trị tổng hợp.
+-- Valid: grouping key + aggregated value.
 SELECT p.category AS category, COUNT(*) AS total
 FROM `catalog`.`commerce`.`products` AS p
 GROUP BY p.category;
 ```
 
-Tránh chọn bừa `p.sku` của từng document bên cạnh `COUNT(*)` nếu không xác định cách gom `sku`: một nhóm có thể chứa nhiều SKU. Nếu cần danh sách SKU của mỗi nhóm, dùng `ARRAY_AGG(p.sku)`; nếu cần một số đo đại diện, dùng `MIN` hoặc `MAX` theo nghiệp vụ.
+Avoid arbitrarily selecting an individual document's `p.sku` alongside `COUNT(*)` without defining how to aggregate `sku`: a single group can contain multiple SKUs. If you need each group's list of SKUs, use `ARRAY_AGG(p.sku)`; if you need a single representative metric, use `MIN` or `MAX` according to business logic.
 
-## 3. Các hàm tổng hợp thường dùng
+## 3. Common Aggregate Functions
 
-| Hàm | Mục đích | Ví dụ |
+| Function | Purpose | Example |
 | --- | --- | --- |
-| `COUNT(*)` hoặc `COUNT(1)` | Đếm hàng đầu vào của nhóm | Số sản phẩm trong danh mục |
-| `COUNT(expr)` | Đếm các giá trị của `expr` không phải `NULL/MISSING` | Số sản phẩm đã có giá |
-| `COUNT(DISTINCT expr)` | Đếm các giá trị phân biệt | Số danh mục khác nhau |
-| `SUM(expr)` | Tính tổng giá trị số | Tổng giá niêm yết hoặc tổng số lượng |
-| `AVG(expr)` | Giá trị trung bình của dữ liệu số hợp lệ | Giá niêm yết trung bình |
-| `MIN(expr)`, `MAX(expr)` | Giá trị nhỏ nhất/lớn nhất | Giá thấp nhất và cao nhất |
-| `ARRAY_AGG(expr)` | Gom các giá trị thành một mảng | Danh sách SKU trong từng danh mục |
+| `COUNT(*)` or `COUNT(1)` | Counts input rows in the group | Number of products in a category |
+| `COUNT(expr)` | Counts values of `expr` that are not `NULL/MISSING` | Number of products that have a price |
+| `COUNT(DISTINCT expr)` | Counts distinct values | Number of distinct categories |
+| `SUM(expr)` | Sums numeric values | Total list price or total quantity |
+| `AVG(expr)` | Average of valid numeric values | Average list price |
+| `MIN(expr)`, `MAX(expr)` | Minimum/maximum value | Lowest and highest price |
+| `ARRAY_AGG(expr)` | Collects values into an array | List of SKUs in each category |
 
-Ví dụ nhiều phép tính trong cùng truy vấn:
+Example with multiple calculations in the same query:
 
 ```sql
 SELECT p.category AS category,
@@ -247,19 +247,19 @@ GROUP BY p.category
 ORDER BY category;
 ```
 
-Kết quả dự kiến cho dữ liệu mẫu:
+Expected output for the sample data:
 
-| Danh mục | `totalProducts` | `pricedProducts` | `sumPrice` | `avgPrice` | `minPrice` | `maxPrice` |
+| Category | `totalProducts` | `pricedProducts` | `sumPrice` | `avgPrice` | `minPrice` | `maxPrice` |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| headset | 2 | 1 | 1.250.000 | 1.250.000 | 1.250.000 | 1.250.000 |
-| keyboard | 2 | 2 | 2.400.000 | 1.200.000 | 900.000 | 1.500.000 |
-| mouse | 2 | 2 | 1.250.000 | 625.000 | 450.000 | 800.000 |
+| headset | 2 | 1 | 1,250,000 | 1,250,000 | 1,250,000 | 1,250,000 |
+| keyboard | 2 | 2 | 2,400,000 | 1,200,000 | 900,000 | 1,500,000 |
+| mouse | 2 | 2 | 1,250,000 | 625,000 | 450,000 | 800,000 |
 
-**Giải thích quan trọng:** HS-302 có `price: null`, nên `COUNT(*)` của nhóm headset là **2**, còn `COUNT(p.price)` chỉ là **1**. `AVG(p.price)` là **1.250.000**, không phải 625.000: các giá trị `NULL/MISSING` không đóng góp vào phép lấy trung bình của các giá trị số.
+**Important explanation:** HS-302 has `price: null`, so `COUNT(*)` for the headset group is **2**, while `COUNT(p.price)` is only **1**. `AVG(p.price)` is **1,250,000**, not 625,000: `NULL/MISSING` values do not contribute to averaging numeric values.
 
-### `COUNT(*)`, `COUNT(1)` và `COUNT(field)`
+### `COUNT(*)`, `COUNT(1)`, and `COUNT(field)`
 
-Ví dụ minh họa ở mức toàn collection:
+Illustrative example at the entire collection level:
 
 ```sql
 SELECT COUNT(*) AS allDocuments,
@@ -268,11 +268,11 @@ SELECT COUNT(*) AS allDocuments,
 FROM `catalog`.`commerce`.`products` AS p;
 ```
 
-Với bộ dữ liệu mẫu, `allDocuments = 7`, `allRows = 7`, `documentsWithPrice = 6`. `COUNT(1)` đếm vì biểu thức hằng `1` luôn có giá trị ở mỗi hàng; `COUNT(p.price)` loại HS-302 có giá `NULL`.
+With the sample dataset, `allDocuments = 7`, `allRows = 7`, and `documentsWithPrice = 6`. `COUNT(1)` counts every row because the constant expression `1` always has a value on every row; `COUNT(p.price)` excludes HS-302 whose price is `NULL`.
 
-Nếu document thiếu hẳn `price`, `COUNT(p.price)` cũng sẽ không đếm document đó. Vì vậy, khi báo cáo cần hai chỉ số **tổng sản phẩm** và **sản phẩm đã khai báo giá**, nên sử dụng hai phép đếm riêng.
+If a document lacks `price` altogether, `COUNT(p.price)` will not count that document either. Therefore, when a report needs both **total products** and **products with a declared price**, use two separate counts.
 
-### `COUNT(DISTINCT ...)`: loại giá trị trùng lặp
+### `COUNT(DISTINCT ...)`: Removing Duplicate Values
 
 ```sql
 SELECT COUNT(DISTINCT p.category) AS distinctCategories
@@ -280,13 +280,13 @@ FROM `catalog`.`commerce`.`products` AS p
 WHERE p.active = true;
 ```
 
-Kết quả là **3**: `headset`, `keyboard` và `mouse`. `DISTINCT` tính trên giá trị của biểu thức, không phải trên document ID.
+The result is **3**: `headset`, `keyboard`, and `mouse`. `DISTINCT` operates on the expression's values, not on document IDs.
 
-Trong báo cáo thực tế, dùng `DISTINCT` có thể làm tăng chi phí tài nguyên so với đếm thường; hãy kiểm tra chỉ mục và quy mô dữ liệu khi tập giá trị lớn.
+In real-world reporting, using `DISTINCT` can increase resource cost compared to standard counting; check indexes and data scale when the value set is large.
 
-### `SUM` và `AVG` không phải lúc nào cũng là giá trị nghiệp vụ muốn tính
+### `SUM` and `AVG` Are Not Always the Business Metric You Want
 
-`SUM(p.price)` cộng **giá của mỗi document**. Nó không phải tổng giá trị hàng tồn kho. Nếu mục tiêu là “giá niêm yết nhân với số lượng trong kho”, biểu thức phải thay đổi:
+`SUM(p.price)` sums **each document's price**. It is not total inventory value. If the goal is "list price multiplied by stock quantity", the expression must change:
 
 ```sql
 SELECT p.category AS category,
@@ -299,13 +299,13 @@ GROUP BY p.category
 ORDER BY category;
 ```
 
-Truy vấn trên **loại document thiếu giá hoặc tồn kho số hợp lệ** khỏi phép tính: MS-202 có `stock: null` và HS-302 có `price: null` không đóng góp. Đây là một chính sách nghiệp vụ có thể chấp nhận nếu báo cáo chỉ dùng dữ liệu đầy đủ; nếu muốn giữ số lượng document lỗi dữ liệu, hãy lập chỉ số chất lượng dữ liệu riêng.
+This query **excludes documents missing a valid numeric price or stock** from the calculation: MS-202 (`stock: null`) and HS-302 (`price: null`) do not contribute. This is an acceptable business policy if the report uses only complete data; if you want to track data-quality issue counts, create a separate data-quality metric.
 
-Kết quả dự kiến: headset = **6.250.000** (1.250.000 × 5), keyboard = **15.000.000** (1.500.000 × 10 + 900.000 × 0), mouse = **3.150.000** (450.000 × 7). Không tự động xem `stock: null` là `0` nếu “chưa kiểm kê” khác “hết hàng”.
+Expected output: headset = **6,250,000** (1,250,000 × 5), keyboard = **15,000,000** (1,500,000 × 10 + 900,000 × 0), mouse = **3,150,000** (450,000 × 7). Do not automatically treat `stock: null` as `0` if "not yet inventoried" differs from "out of stock".
 
-## 4. `HAVING`: lọc nhóm sau khi tính tổng hợp
+## 4. `HAVING`: Filtering Groups After Aggregation
 
-Yêu cầu: **chỉ lấy danh mục có tổng giá niêm yết của sản phẩm đang hoạt động từ 2 triệu trở lên**. Điều kiện dựa vào `SUM`, nên phải đặt trong `HAVING`:
+Requirement: **only retrieve categories whose total list price of active products is 2 million or more**. Because the condition relies on `SUM`, it must go in `HAVING`:
 
 ```sql
 SELECT p.category AS category,
@@ -318,19 +318,19 @@ HAVING SUM(p.price) >= 2000000
 ORDER BY sumPrice DESC;
 ```
 
-Với dữ liệu mẫu, chỉ nhóm **keyboard** có `sumPrice = 2.400.000`, nên kết quả là một hàng.
+With the sample data, only the **keyboard** group has `sumPrice = 2,400,000`, so the result is one row.
 
-### `WHERE` và `HAVING` không thể thay thế trực tiếp cho nhau
+### `WHERE` and `HAVING` Cannot Directly Replace Each Other
 
-| Nhu cầu | Điều kiện nên đặt ở đâu? | Lý do |
+| Need | Where Should the Condition Go? | Reason |
 | --- | --- | --- |
-| Chỉ tính sản phẩm đang hoạt động | `WHERE p.active = true` | Loại document không cần thiết trước khi nhóm |
-| Chỉ tính sản phẩm giá trên 500.000 | `WHERE p.price > 500000` | Lọc từng document đầu vào |
-| Chỉ giữ danh mục có ít nhất 2 sản phẩm | `HAVING COUNT(*) >= 2` | Chỉ số đếm có ý nghĩa sau khi nhóm |
-| Chỉ giữ danh mục có giá trung bình trên 1 triệu | `HAVING AVG(p.price) > 1000000` | Trung bình được tính trên từng nhóm |
-| Chỉ giữ danh mục có tổng giá trên 2 triệu | `HAVING SUM(p.price) > 2000000` | Tổng là thuộc tính của cả nhóm |
+| Include only active products | `WHERE p.active = true` | Discards unneeded documents before grouping |
+| Include only products priced over 500,000 | `WHERE p.price > 500000` | Filters each input document |
+| Keep only categories with at least 2 products | `HAVING COUNT(*) >= 2` | The count is meaningful only after grouping |
+| Keep only categories with average price over 1 million | `HAVING AVG(p.price) > 1000000` | Average is computed per group |
+| Keep only categories with total price over 2 million | `HAVING SUM(p.price) > 2000000` | Sum is a property of the whole group |
 
-Ví dụ kết hợp cả hai:
+Example combining both:
 
 ```sql
 SELECT p.category AS category,
@@ -344,19 +344,19 @@ HAVING COUNT(*) >= 2
 ORDER BY averagePrice DESC, category ASC;
 ```
 
-Kết quả gồm **headset** (1.250.000) và **keyboard** (1.200.000). Nhóm mouse có hai sản phẩm nhưng giá trung bình chỉ 625.000.
+The result includes **headset** (1,250,000) and **keyboard** (1,200,000). The mouse group has two products, but its average price is only 625,000.
 
-### Tránh đặt aggregate vào `WHERE`
+### Avoid Putting Aggregates in `WHERE`
 
 ```sql
--- Sai về thứ tự đánh giá logic: WHERE không phải nơi lọc kết quả COUNT.
+-- Wrong logical evaluation order: WHERE is not the place to filter COUNT results.
 SELECT p.category, COUNT(*) AS total
 FROM `catalog`.`commerce`.`products` AS p
 WHERE COUNT(*) >= 2
 GROUP BY p.category;
 ```
 
-Chuyển điều kiện đếm xuống `HAVING`:
+Move the count condition down to `HAVING`:
 
 ```sql
 SELECT p.category AS category, COUNT(*) AS total
@@ -365,14 +365,14 @@ GROUP BY p.category
 HAVING COUNT(*) >= 2;
 ```
 
-Nếu chỉ cần xét một tập con, vẫn đặt điều kiện chọn tập con trong `WHERE`. Cách bố trí này vừa đúng nghĩa vừa giúp giảm lượng dữ liệu phải tổng hợp.
+If you only need to inspect a subset, still place the subset selection condition in `WHERE`. This layout is both semantically right and reduces the amount of data to aggregate.
 
-### Đếm sau khi đã lọc khác với đếm tất cả rồi lọc nhóm
+### Counting After Filtering Differs from Counting All Then Filtering Groups
 
-Hai truy vấn dưới đây có ý nghĩa khác:
+The two queries below have different meanings:
 
 ```sql
--- Mỗi nhóm đếm các document active=true.
+-- Each group counts active=true documents.
 SELECT p.category, COUNT(*) AS activeCount
 FROM `catalog`.`commerce`.`products` AS p
 WHERE p.active = true
@@ -380,19 +380,19 @@ GROUP BY p.category;
 ```
 
 ```sql
--- Mỗi nhóm đếm tất cả document, rồi chỉ giữ nhóm có ít nhất
--- một document active=true.
+-- Each group counts all documents, then keeps only groups with at least
+-- one active=true document.
 SELECT p.category, COUNT(*) AS totalCount
 FROM `catalog`.`commerce`.`products` AS p
 GROUP BY p.category
 HAVING SUM(CASE WHEN p.active = true THEN 1 ELSE 0 END) > 0;
 ```
 
-Trong dữ liệu mẫu, nhóm keyboard ở truy vấn thứ nhất có `activeCount = 2`, còn ở truy vấn thứ hai có `totalCount = 3`. Cùng xuất hiện danh mục keyboard nhưng **đại lượng được đo khác nhau**.
+In the sample data, the keyboard group in the first query has `activeCount = 2`, while in the second query it has `totalCount = 3`. Both return the keyboard category, yet **the quantity being measured differs**.
 
-## 5. Tổng hợp có điều kiện: `CASE` bên trong hàm aggregate
+## 5. Conditional Aggregation: `CASE` Inside Aggregate Functions
 
-Trong báo cáo nhiều chỉ số, đôi khi cần **đếm toàn bộ sản phẩm** và **đếm sản phẩm đang hoạt động** trong cùng một hàng. Thay vì loại document từ `WHERE`, hãy dùng `CASE`:
+In multi-metric reports, you sometimes need to **count all products** and **count active products** in the same row. Instead of excluding documents in `WHERE`, use `CASE`:
 
 ```sql
 SELECT p.category AS category,
@@ -410,15 +410,15 @@ GROUP BY p.category
 ORDER BY category;
 ```
 
-Kết quả:
+Output:
 
-| Danh mục | Tổng sản phẩm | Đang hoạt động | Hết hàng (`stock = 0`) |
+| Category | Total Products | Active | Out of Stock (`stock = 0`) |
 | --- | ---: | ---: | ---: |
 | headset | 2 | 2 | 0 |
 | keyboard | 3 | 2 | 1 |
 | mouse | 2 | 2 | 0 |
 
-Với MS-202, `stock: null` không đồng nghĩa với hết hàng, nên không được tính vào `outOfStockProducts`. Nếu yêu cầu báo cáo cả các sản phẩm **chưa xác định tồn kho**, hãy tạo một chỉ số khác:
+For MS-202, `stock: null` does not mean out of stock, so it is not counted in `outOfStockProducts`. If the requirement also asks for products with **unknown stock**, create a separate metric:
 
 ```sql
 SELECT p.category AS category,
@@ -430,20 +430,20 @@ FROM `catalog`.`commerce`.`products` AS p
 GROUP BY p.category;
 ```
 
-Nhóm mouse có `unknownStockProducts = 1`, các nhóm còn lại bằng 0. Cách này giữ thông tin chất lượng dữ liệu, thay vì trộn `NULL/MISSING` vào số lượng hết hàng.
+The mouse group has `unknownStockProducts = 1`, while the remaining groups are 0. This preserves data-quality visibility instead of mixing `NULL/MISSING` into out-of-stock counts.
 
-## 6. `NULL`, `MISSING` và giá trị không hợp lệ trong aggregate
+## 6. `NULL`, `MISSING`, and Invalid Values in Aggregates
 
-JSON trong Couchbase là bán cấu trúc: document có thể có giá trị `null` hoặc thiếu một trường. Để hiểu đúng số đo:
+JSON in Couchbase is semi-structured: documents can have `null` values or lack a field. To interpret metrics accurately:
 
-| Trường hợp | `COUNT(*)` | `COUNT(p.price)` | `SUM/AVG(p.price)` |
+| Case | `COUNT(*)` | `COUNT(p.price)` | `SUM/AVG(p.price)` |
 | --- | --- | --- | --- |
-| Document có `price = 100` | Đếm 1 | Đếm 1 | Đóng góp giá trị 100 |
-| Document có `price = null` | Đếm 1 | Không đếm giá | Không đóng góp giá trị số |
-| Document không có `price` | Đếm 1 | Không đếm giá | Không đóng góp giá trị số |
-| Document có `price = 0` | Đếm 1 | Đếm 1 | Đóng góp giá trị 0 |
+| Document with `price = 100` | Counts 1 | Counts 1 | Contributes 100 |
+| Document with `price = null` | Counts 1 | Does not count price | Contributes no numeric value |
+| Document without `price` | Counts 1 | Does not count price | Contributes no numeric value |
+| Document with `price = 0` | Counts 1 | Counts 1 | Contributes 0 |
 
-Trong bộ dữ liệu mẫu, `AVG(p.price)` của headset **không** là trung bình của `1.250.000` và `0`, bởi HS-302 có giá `NULL`. Nếu quy ước nghiệp vụ **thực sự** coi giá `NULL/MISSING` là `0`, cần viết rõ:
+In the sample dataset, `AVG(p.price)` for headset is **not** the average of `1,250,000` and `0`, because HS-302 has a `NULL` price. If business rules **explicitly** treat `NULL/MISSING` prices as `0`, write it explicitly:
 
 ```sql
 SELECT p.category,
@@ -453,11 +453,11 @@ WHERE p.active = true
 GROUP BY p.category;
 ```
 
-Khi đó, nhóm headset có `averageWithZeroDefault = 625000`. Đây là **một đại lượng khác** so với `AVG(p.price)` và phải được đặt tên rõ ràng trong báo cáo. Trong hệ thống giá bán, “chưa khai báo giá” thường không nên được hiểu là “bán với giá bằng 0”.
+Then the headset group has `averageWithZeroDefault = 625000`. This is **a different metric** from `AVG(p.price)` and must be named clearly in reports. In pricing systems, "price not yet set" usually should not be interpreted as "selling for 0".
 
-### Kiểm tra kiểu số trước khi cộng/trung bình
+### Checking Numeric Types Before Summing/Averaging
 
-Một document sai định dạng có thể chứa `"price": "800000"` (chuỗi) thay vì một số. Đừng mặc nhiên cho phép aggregate áp dụng như dữ liệu số hợp lệ. Có thể dùng điều kiện:
+A malformed document might contain `"price": "800000"` (a string) instead of a number. Do not assume aggregates will automatically treat it as valid numeric data. You can add a predicate:
 
 ```sql
 SELECT p.category,
@@ -468,7 +468,7 @@ WHERE ISNUMBER(p.price)
 GROUP BY p.category;
 ```
 
-Nếu cần biết số document lỗi giá, không loại chúng khỏi `WHERE`; thay vào đó dùng aggregate có điều kiện:
+If you need to know how many documents have invalid prices, do not filter them out in `WHERE`; use conditional aggregation instead:
 
 ```sql
 SELECT p.category AS category,
@@ -487,11 +487,11 @@ FROM `catalog`.`commerce`.`products` AS p
 GROUP BY p.category;
 ```
 
-Với dữ liệu mẫu, `headset` có `missingOrNullPrice = 1` và `invalidPriceType = 0`. Đây là kiểu tổng hợp hữu ích để giám sát dữ liệu trước khi lập báo cáo doanh thu hoặc tồn kho.
+With the sample data, `headset` has `missingOrNullPrice = 1` and `invalidPriceType = 0`. This aggregation pattern is helpful for monitoring data quality before generating revenue or inventory reports.
 
-### Khóa nhóm cũng có thể thiếu
+### Grouping Keys Can Also Be Missing
 
-HS-302 không có `supplier.region`. Nếu nhóm trực tiếp theo trường này, ta cần dự tính trường hợp không có giá trị nhóm, thay vì nghĩ mọi document đều có `region`:
+HS-302 lacks `supplier.region`. When grouping directly by this field, anticipate cases where the grouping value is absent rather than assuming every document has a `region`:
 
 ```sql
 SELECT COALESCE(p.supplier.region, "unknown") AS region,
@@ -501,34 +501,34 @@ GROUP BY COALESCE(p.supplier.region, "unknown")
 ORDER BY region;
 ```
 
-Kết quả được phân loại: `north = 3`, `south = 3`, `unknown = 1`. `COALESCE` ở đây gom cả `NULL` và `MISSING` vào cùng nhãn `unknown` **do nghiệp vụ chủ động chọn**.
+The output categorizes them into `north = 3`, `south = 3`, and `unknown = 1`. Here `COALESCE` combines both `NULL` and `MISSING` under the label `unknown` **by explicit business choice**.
 
-Nếu `NULL` và `MISSING` có nghĩa khác nhau, không nên dùng chung `COALESCE`. Hãy sử dụng `CASE WHEN p.supplier.region IS MISSING ... WHEN ... IS NULL ...` trong biểu thức khóa nhóm để giữ các trạng thái tách biệt.
+If `NULL` and `MISSING` mean different things, do not merge them with `COALESCE`. Use `CASE WHEN p.supplier.region IS MISSING ... WHEN ... IS NULL ...` in the grouping key expression to keep the states separate.
 
-### Kết quả khi không có document phù hợp
+### Result When No Documents Match
 
-Hai dạng truy vấn không giống nhau:
+These two query shapes do not behave identically:
 
 ```sql
--- Aggregate không có GROUP BY: vẫn tạo hàng tổng hợp.
+-- Aggregate without GROUP BY: still produces a summary row.
 SELECT COUNT(*) AS total
 FROM `catalog`.`commerce`.`products` AS p
 WHERE p.category = "nonexistent";
 ```
 
 ```sql
--- Có GROUP BY: không có document thì không sinh nhóm.
+-- With GROUP BY: no documents means no groups are generated.
 SELECT p.category AS category, COUNT(*) AS total
 FROM `catalog`.`commerce`.`products` AS p
 WHERE p.category = "nonexistent"
 GROUP BY p.category;
 ```
 
-Câu thứ nhất cho giá trị `total = 0` ở hàng tổng hợp. Câu thứ hai trả **0 hàng**, vì không có nhóm nào được tạo. Khi viết API, đừng mặc định một truy vấn `GROUP BY` luôn có một hàng chứa số 0.
+The first returns `total = 0` in a summary row. The second returns **0 rows**, because no group is formed. When writing an API, never assume a `GROUP BY` query always returns a row containing zero.
 
-## 7. `ARRAY_AGG`: trả danh sách giá trị theo nhóm
+## 7. `ARRAY_AGG`: Returning Lists of Values per Group
 
-Không phải báo cáo nào cũng chỉ cần một con số. `ARRAY_AGG` gom giá trị thành mảng:
+Not every report only needs a single number. `ARRAY_AGG` collects values into an array:
 
 ```sql
 SELECT p.category AS category,
@@ -540,7 +540,7 @@ GROUP BY p.category
 ORDER BY category;
 ```
 
-Kết quả có thể có dạng:
+The result can look like:
 
 ```json
 [
@@ -562,13 +562,13 @@ Kết quả có thể có dạng:
 ]
 ```
 
-**Thứ tự phần tử trong `skuList` ở ví dụ chỉ để minh họa.** `ORDER BY category` sắp xếp **các hàng nhóm**, không bảo đảm sắp xếp những phần tử trong mảng do `ARRAY_AGG` tạo. Nếu người dùng cần thứ tự SKU xác định, hãy sắp xếp mảng ở bước phù hợp theo API/hàm có hỗ trợ, hoặc xây dựng phương án truy vấn đảm bảo thứ tự trước khi trả kết quả.
+**Element ordering inside `skuList` in the example is illustrative only.** The outer `ORDER BY category` sorts **the group rows**, and does not guarantee ordering of elements inside arrays produced by `ARRAY_AGG`. If users need deterministic SKU ordering, sort the array at an appropriate step using supported APIs/functions, or construct a query strategy that ensures ordering before returning results.
 
-`ARRAY_AGG(DISTINCT p.sku)` dùng khi chỉ muốn các giá trị không trùng trong từng nhóm. Đối với document mẫu có SKU duy nhất, `DISTINCT` không thay đổi kết quả nhưng có thể tăng chi phí xử lý trên dữ liệu lớn.
+Use `ARRAY_AGG(DISTINCT p.sku)` when you only want unique values within each group. On sample documents with unique SKUs, `DISTINCT` does not change the result, though it can add processing cost on large datasets.
 
-## 8. `ORDER BY`, `LIMIT` và phân trang sau tổng hợp
+## 8. `ORDER BY`, `LIMIT`, and Pagination After Aggregation
 
-Để hiển thị **hai danh mục có tổng giá niêm yết cao nhất**:
+To display the **top two categories by total list price**:
 
 ```sql
 SELECT p.category AS category,
@@ -580,17 +580,17 @@ ORDER BY sumPrice DESC, category ASC
 LIMIT 2;
 ```
 
-Với dữ liệu mẫu, `keyboard` đứng đầu (2.400.000), sau đó `headset` và `mouse` cùng 1.250.000; điều kiện phụ `category ASC` quyết định chọn `headset` cho vị trí thứ hai.
+With the sample data, `keyboard` comes first (2,400,000), followed by `headset` and `mouse` tied at 1,250,000; the secondary sort `category ASC` selects `headset` for second place.
 
-Nếu không có điều kiện phụ xác định khi nhiều nhóm bằng nhau, kết quả `LIMIT` có thể thiếu ổn định. Khi phân trang, có thể dùng `LIMIT` và `OFFSET` sau `ORDER BY`, nhưng với lượng nhóm lớn cần cân nhắc chi phí sắp xếp và chiến lược phân trang của API.
+Without a deterministic tie-breaker when multiple groups have equal values, `LIMIT` output can be unstable. For pagination, you can use `LIMIT` and `OFFSET` after `ORDER BY`, though with many groups consider sorting cost and API pagination strategy.
 
-Không đưa `LIMIT` vào suy luận số document của một nhóm khi chưa hiểu thứ tự xử lý: trong dạng truy vấn trên, `LIMIT 2` giới hạn **số hàng nhóm trả về**, không giới hạn còn hai document trước `GROUP BY`.
+Do not misinterpret `LIMIT` as limiting the number of documents in a group without understanding execution order: in the query above, `LIMIT 2` limits **the number of returned group rows**, not the input documents before `GROUP BY`.
 
-## 9. Dùng phép tổng hợp với Spring Data Couchbase
+## 9. Using Aggregations With Spring Data Couchbase
 
-### Trước hết: kết quả aggregate không giống một entity
+### First: Aggregate Results Do Not Resemble an Entity
 
-Trong Spring Data Couchbase, một document `Product` thường có các trường như `id`, `sku`, `category`, `price`, `stock`. Kết quả của:
+In Spring Data Couchbase, a `Product` document typically has fields such as `id`, `sku`, `category`, `price`, and `stock`. The output of:
 
 ```sql
 SELECT p.category AS category,
@@ -601,13 +601,13 @@ WHERE p.active = true
 GROUP BY p.category;
 ```
 
-là các **hàng báo cáo** có `category`, `totalProducts` và `averagePrice`. Chúng không phải document sản phẩm, không có document ID/CAS của một sản phẩm cụ thể. Vì vậy, không nên cố ánh xạ một hàng tổng hợp về `Product` bằng cách áp dụng khuôn `#{#n1ql.selectEntity}` vốn phục vụ **full entity**.
+consists of **summary rows** containing `category`, `totalProducts`, and `averagePrice`. They are not product documents and lack a specific product's document ID/CAS. Therefore, do not try to map an aggregated row to `Product` by applying the `#{#n1ql.selectEntity}` template meant for **full entities**.
 
-Thông thường, Repository có thể khai báo truy vấn tùy chỉnh và dùng **projection/DTO** phù hợp với hình dạng hàng kết quả. Tuy nhiên, khả năng ánh xạ projection cụ thể của `@Query` còn phụ thuộc phiên bản Spring Data Couchbase và cấu hình converter; khi tích hợp phải chạy thử với chính phiên bản dự án.
+Normally, Repositories can declare custom queries using a **projection/DTO** matching the result row shape. However, exact projection mapping support in `@Query` depends on the Spring Data Couchbase version and converter configuration; verify by testing against your project's actual version during integration.
 
-### Ví dụ `@Query` trả về projection báo cáo
+### Example `@Query` Returning a Summary Projection
 
-Entity tối thiểu:
+Minimal entity:
 
 ```java
 import java.math.BigDecimal;
@@ -630,11 +630,11 @@ public class Product {
 
     public Product() {}
 
-    // Bổ sung getter/setter hoặc constructor theo thiết kế ứng dụng.
+    // Add getters/setters or constructors per application design.
 }
 ```
 
-Projection cho kết quả tổng hợp:
+Projection for aggregated results:
 
 ```java
 public interface CategorySummary {
@@ -644,7 +644,7 @@ public interface CategorySummary {
 }
 ```
 
-Repository khai báo phần `SELECT` tổng hợp và tham số cho `WHERE`/`HAVING`:
+Repository declaring the aggregated `SELECT` and parameters for `WHERE`/`HAVING`:
 
 ```java
 import java.util.List;
@@ -669,25 +669,25 @@ public interface ProductRepository
 }
 ```
 
-Ví dụ gọi:
+Invocation example:
 
 ```java
 List<CategorySummary> summaries =
     productRepository.summarizeByCategory(true, 2);
 ```
 
-**Những điểm cần kiểm tra khi đưa đoạn mã vào dự án:**
+**Checks to perform when integrating this code into a project:**
 
-1. Collection `products` được sử dụng riêng cho loại dữ liệu cần tổng hợp; nếu nhiều kiểu entity chia sẻ collection, cần bổ sung điều kiện kiểu document tương thích mapping của Spring Data.
-2. Các alias `category`, `totalProducts` và `averagePrice` phải khớp tên thuộc tính trong projection.
-3. Đối chiếu kiểu số do Query Service trả về và converter của phiên bản Spring Data (chẳng hạn `COUNT` là số nguyên lớn, `AVG` thường cho kết quả số thực).
-4. Thử mapping thực tế bằng một phép tổng hợp có kết quả đã biết; nếu cơ chế projection không thích hợp, chọn DTO mapping qua SDK hoặc truy vấn tùy chỉnh.
+1. Ensure the `products` collection is dedicated to the data type being aggregated; if multiple entity types share the collection, add a document type condition compatible with Spring Data's mapping.
+2. Aliases `category`, `totalProducts`, and `averagePrice` must match property names in the projection.
+3. Verify the numeric types returned by the Query Service and your Spring Data version's converters (for example, `COUNT` returns a large integer, while `AVG` usually returns a floating-point number).
+4. Test actual mapping using an aggregation with known results; if the projection mechanism is unsuitable, opt for DTO mapping via the SDK or a custom query.
 
-**Quan trọng:** `@Query` này sử dụng SQL++ thuần với đường dẫn collection cụ thể và phép chiếu báo cáo. `#{#n1ql.selectEntity}` không nên được ghép vào `SELECT COUNT(*) ...` vì nó sinh phần truy vấn dành cho ánh xạ **một entity document**, trong khi mỗi hàng báo cáo đại diện cả nhóm.
+**Important:** this `@Query` uses pure SQL++ with an explicit collection path and reporting projection. `#{#n1ql.selectEntity}` should not be combined with `SELECT COUNT(*) ...` because it generates a selection intended for mapping **a single entity document**, whereas each summary row represents an entire group.
 
-### Khi cần kiểm soát chính xác kết quả: Couchbase Java SDK
+### When You Need Exact Control Over Results: Couchbase Java SDK
 
-Nếu truy vấn tổng hợp phức tạp, phép chiếu không phù hợp cơ chế Repository hoặc cần kiểm soát kiểu trả về, có thể thực thi SQL++ qua SDK rồi tự ánh xạ DTO. Ví dụ service dùng `Cluster` đã được cấu hình:
+If an aggregation query is complex, projections do not fit the Repository mechanism, or you need strict control over return types, you can execute SQL++ via the SDK and map DTOs manually. Example service using a configured `Cluster`:
 
 ```java
 import java.util.ArrayList;
@@ -738,17 +738,17 @@ public class CategoryReportService {
 }
 ```
 
-Ví dụ dùng **Java 17+** do có text block và `record`. Trong Spring Boot, `Cluster` phải được tạo/quản lý bởi cấu hình SDK phù hợp. Không nên mở một kết nối Cluster mới cho mỗi request. Ở đây `$enabled` và `$minCount` là **tham số SQL++** được SDK ràng buộc. Chúng thay thế **giá trị**, không phải tên bucket, scope, collection hay đoạn cú pháp.
+This example uses **Java 17+** due to text blocks and `record`. In Spring Boot, `Cluster` should be created/managed by the appropriate SDK configuration. Do not open a new Cluster connection per request. Here `$enabled` and `$minCount` are **SQL++ parameters** bound by the SDK. They substitute **values**, not bucket, scope, collection names, or syntax fragments.
 
-Nếu cần API bất đồng bộ, chọn phương án reactive đã được dự án hỗ trợ (Spring Data `ReactiveCouchbaseRepository`, reactive template hoặc API reactive của SDK). Đổi từ đồng bộ sang reactive không thay đổi nghĩa của `GROUP BY`, `HAVING` hoặc cách xử lý `NULL/MISSING`.
+If an asynchronous API is required, pick the reactive approach supported by your project (Spring Data `ReactiveCouchbaseRepository`, reactive template, or SDK reactive API). Switching from synchronous to reactive does not change the semantics of `GROUP BY`, `HAVING`, or `NULL/MISSING` handling.
 
-### `CouchbaseTemplate` nên xuất hiện ở đâu?
+### Where Does `CouchbaseTemplate` Fit In?
 
-`CouchbaseTemplate` thuận tiện cho các thao tác mapping và truy vấn document theo entity, đặc biệt khi xây dựng bộ lọc động. Kết quả `COUNT/SUM/AVG` theo nhóm là **projection báo cáo**, nên cần xác minh cách API Template của phiên bản dự án ánh xạ loại kết quả đó. Khi không có đường phù hợp và dễ kiểm chứng, dùng truy vấn SQL++ trực tiếp qua SDK cùng DTO dành riêng cho báo cáo là lựa chọn rõ ràng.
+`CouchbaseTemplate` is convenient for entity mapping operations and document queries, especially when building dynamic filters. Grouped `COUNT/SUM/AVG` results are **reporting projections**, so verify how your project version's Template API maps that kind of result. When there is no clean, easily verifiable mapping path, executing SQL++ directly through the SDK with a dedicated reporting DTO is a clear choice.
 
-## 10. Chỉ mục và hiệu năng của truy vấn `GROUP BY`
+## 10. Indexes and Performance for `GROUP BY` Queries
 
-Truy vấn tổng hợp thường phải xử lý nhiều document, vì vậy hiệu năng phụ thuộc chỉ mục, số lượng nhóm và điều kiện lọc. Với báo cáo thường xuyên lọc `active`, nhóm `category` và đọc `price`, có thể bắt đầu bằng secondary index:
+Aggregate queries often process many documents, so performance depends on indexes, group cardinality, and filter conditions. For reports that frequently filter on `active`, group by `category`, and read `price`, you can start with a secondary index:
 
 ```sql
 CREATE INDEX idx_products_active_category_price
@@ -757,7 +757,7 @@ ON `catalog`.`commerce`.`products`(
 );
 ```
 
-Chỉ mục này là **ví dụ để đánh giá**, không bảo đảm tối ưu cho mọi trường hợp. Query Service có thể chọn kế hoạch quét chỉ mục, lấy document, gom nhóm và sắp xếp khác nhau tùy dữ liệu và các điều kiện. Luôn quan sát kế hoạch:
+This index is **an example to evaluate**, not guaranteed optimal for every case. The Query Service may choose different index scan, document fetch, grouping, and sorting plans depending on data and predicates. Always inspect the plan:
 
 ```sql
 EXPLAIN
@@ -771,50 +771,50 @@ HAVING COUNT(*) >= 2
 ORDER BY avgPrice DESC;
 ```
 
-Đánh giá ba nhóm chi phí:
+Evaluate three cost areas:
 
-- **Đọc dữ liệu:** `WHERE` có lọc đủ sớm bằng khóa chỉ mục hay vẫn phải đọc nhiều document không liên quan?
-- **Tổng hợp:** có bao nhiêu document đi vào nhóm, bao nhiêu nhóm được tạo, biểu thức `COUNT(DISTINCT ...)` hoặc `ARRAY_AGG` có tạo áp lực bộ nhớ không?
-- **Sắp xếp và trả kết quả:** `ORDER BY` trên chỉ số aggregate có phải sắp xếp nhiều nhóm và `LIMIT` có làm giảm kích thước kết quả mạng không?
+- **Data reading:** does `WHERE` filter early enough using index keys, or does it still have to fetch many irrelevant documents?
+- **Aggregation:** how many documents enter grouping, how many groups are created, and do `COUNT(DISTINCT ...)` or `ARRAY_AGG` create memory pressure?
+- **Sorting and returning results:** does `ORDER BY` on an aggregate metric have to sort many groups, and does `LIMIT` reduce network payload size?
 
-### Sai lầm khi đo hiệu năng
+### Common Performance Pitfalls
 
-Không kết luận “truy vấn nhanh” chỉ từ bộ dữ liệu 7 document. Trên vài triệu document, cùng truy vấn có thể tốn nhiều I/O và bộ nhớ hơn. Thường cần đo với bộ dữ liệu gần với production, phân tích `EXPLAIN`, theo dõi Query Service và thử chỉ mục phản ánh workload thực tế.
+Do not conclude "the query is fast" from a 7-document dataset alone. Over millions of documents, the same query can consume far more I/O and memory. Typically you should benchmark with production-like data volumes, analyze `EXPLAIN`, monitor the Query Service, and test indexes reflecting real workloads.
 
-Nếu chỉ cần **tổng số document có một ID cụ thể**, đừng chạy `GROUP BY`: thao tác Key/Value theo ID phù hợp hơn. Nếu cần bảng tổng hợp theo nhiều chiều và làm mới liên tục, cần đánh giá tần suất truy vấn so với việc tiền tính/materialize chỉ số, cũng như chi phí đồng bộ dữ liệu tổng hợp.
+If you only need **a document with a specific ID**, never run `GROUP BY`: a Key/Value operation by ID is far more suitable. If you need multi-dimensional summary tables refreshed continuously, weigh query frequency against precomputing/materializing metrics and the cost of keeping aggregated data synchronized.
 
-### Scan consistency ảnh hưởng đến tổng hợp
+### Impact of Scan Consistency on Aggregations
 
-Chỉ mục Couchbase cập nhật bất đồng bộ so với đường ghi Key/Value. Một document vừa lưu có thể chưa được `COUNT(*)` hay `SUM(...)` tính tới nếu truy vấn dùng scan consistency `NOT_BOUNDED`. `REQUEST_PLUS` có thể đợi chỉ mục bắt kịp các thay đổi trước yêu cầu, nhưng tăng độ trễ.
+Couchbase indexes update asynchronously relative to Key/Value writes. A newly saved document may not yet be counted by `COUNT(*)` or `SUM(...)` if the query uses `NOT_BOUNDED` scan consistency. `REQUEST_PLUS` waits for the index to catch up with changes prior to the request, at the cost of higher latency.
 
-Khi hiển thị số đếm hoặc tồn kho, hãy xác định rõ **mức độ mới của dữ liệu** mà nghiệp vụ cần. Dashboard gần thời gian thực có thể chấp nhận độ trễ cập nhật nhỏ; một quyết định cấp phát tồn kho không nên chỉ dựa vào một báo cáo tổng hợp có thể chậm so với ghi mới.
+When displaying counts or inventory totals, explicitly define **how fresh the data must be** for the business. Near-real-time dashboards may tolerate slight update lag; an inventory allocation decision should not rely solely on an aggregate report that might lag behind recent writes.
 
-**CAS** hỗ trợ phát hiện xung đột cập nhật document, **TTL** quyết định thời hạn sống document và **transactions** xử lý nhóm thay đổi cần tính nguyên tử. Chúng không tự biến kết quả báo cáo SQL++ thành một snapshot tức thời theo mọi thao tác; cần lựa chọn consistency và quy trình nghiệp vụ phù hợp.
+**CAS** helps detect document update conflicts, **TTL** determines document expiration, and **transactions** handle groups of changes needing atomicity. They do not automatically turn SQL++ reporting results into an instant snapshot across all operations; choose appropriate consistency levels and business workflows.
 
-## 11. Những lỗi thường gặp khi lập báo cáo
+## 11. Common Reporting Mistakes
 
-| Hiện tượng | Nguyên nhân | Hướng xử lý |
+| Symptom | Cause | Resolution |
 | --- | --- | --- |
-| `COUNT(p.price)` nhỏ hơn `COUNT(*)` | Có document có `price: null` hoặc thiếu `price` | Dùng `COUNT(*)` cho tổng document; dùng `COUNT(price)` cho số giá trị hiện diện |
-| `AVG(price)` cao hơn kỳ vọng khi tính cả trường null như 0 | `AVG` bỏ qua giá trị thiếu/null | Xác định rõ cách xử lý giá thiếu; chỉ dùng `COALESCE` khi nghiệp vụ cho phép |
-| `WHERE COUNT(*) > 1` gây lỗi | `WHERE` lọc từng document, không có nhóm để đếm | Chuyển điều kiện tổng hợp sang `HAVING` |
-| Tổng bàn phím hoạt động là 2, không phải 3 | `WHERE active = true` loại document trước khi nhóm | Kiểm tra phạm vi dữ liệu đầu vào, không nhầm với tổng document |
-| Dùng `SUM(price)` để suy ra giá trị tồn kho | Bỏ qua yếu tố `stock` | Tính `SUM(price * stock)` trên các document có dữ liệu số hợp lệ |
-| `HAVING` trả nhóm ít hơn dự kiến | Điều kiện sau tổng hợp loại nhóm | Đo riêng kết quả `GROUP BY` trước khi thêm `HAVING` |
-| `GROUP BY` không có kết quả khi lọc danh mục không tồn tại | Không có document nào để tạo nhóm | Phân biệt 0 hàng nhóm với 1 hàng `COUNT(*) = 0` của aggregate không nhóm |
-| `ARRAY_AGG` tạo mảng SKU sai thứ tự mong muốn | `ORDER BY` ngoài cùng chỉ sắp xếp hàng nhóm | Thiết kế bước sắp xếp phần tử mảng riêng |
-| Repository trả projection không đúng hoặc báo lỗi mapping | Hàng tổng hợp thiếu metadata của full entity; converter/DTO không khớp | Dùng projection tương ứng và kiểm tra version, hoặc map rõ bằng SDK |
-| Workbench trả dữ liệu nhưng Repository có kết quả khác | Khác scope/collection, tham số, filter discriminator hoặc scan consistency | So sánh SQL++ thực tế và dữ liệu được Spring Data lưu |
-| Truy vấn tổng hợp chậm khi số document tăng | Quét quá nhiều document, nhóm nhiều khóa hoặc sắp xếp nhiều nhóm | Kiểm tra chỉ mục, `EXPLAIN` và số lượng hàng đầu vào |
-| Số liệu tổng hợp vừa ghi chưa cập nhật | Query index bất đồng bộ dưới `NOT_BOUNDED` | Cân nhắc `REQUEST_PLUS` hoặc thiết kế giải pháp nhất quán theo nghiệp vụ |
+| `COUNT(p.price)` is smaller than `COUNT(*)` | Some documents have `price: null` or lack `price` | Use `COUNT(*)` for total documents; use `COUNT(price)` for present values |
+| `AVG(price)` is higher than expected when expecting nulls to act as 0 | `AVG` ignores missing/null values | Define how missing prices are treated; use `COALESCE` only when business rules allow |
+| `WHERE COUNT(*) > 1` causes an error | `WHERE` filters individual documents before groups exist | Move the aggregate condition to `HAVING` |
+| Total active keyboards is 2 instead of 3 | `WHERE active = true` filters documents before grouping | Check input scope; do not confuse with total document count |
+| Using `SUM(price)` to infer inventory value | Omits the `stock` factor | Compute `SUM(price * stock)` on documents with valid numeric data |
+| `HAVING` returns fewer groups than expected | Post-aggregation condition filters groups out | Check `GROUP BY` output alone before adding `HAVING` |
+| `GROUP BY` returns nothing when filtering a nonexistent category | No documents exist to form any group | Distinguish 0 group rows from 1 row with `COUNT(*) = 0` in ungrouped aggregation |
+| `ARRAY_AGG` produces SKU arrays in an unexpected order | Outer `ORDER BY` only sorts group rows | Design a dedicated step to sort array elements |
+| Repository returns wrong projection or fails mapping | Summary rows lack full entity metadata; converter/DTO mismatch | Use a matching projection and test your version, or map explicitly via SDK |
+| Workbench returns data but Repository produces different results | Different scope/collection, parameters, discriminator filter, or scan consistency | Compare the actual SQL++ and documents saved by Spring Data |
+| Aggregate query slows down as document count grows | Scanning too many documents, high-cardinality grouping keys, or sorting many groups | Check indexes, `EXPLAIN`, and input row count |
+| Aggregated figures do not reflect recent writes | Query index updates asynchronously under `NOT_BOUNDED` | Evaluate `REQUEST_PLUS` or design consistency according to business needs |
 
-## 12. Bài thực hành có đáp án
+## 12. Practice Exercises With Answers
 
-Các bài sau sử dụng **bảy document** ở phần 1. Khi chạy ví dụ, hãy tạo collection tương ứng, chèn đúng JSON document và chuẩn bị secondary index thích hợp.
+The following exercises use the **seven documents** from Section 1. When running them, create the corresponding collection, insert the exact JSON documents, and prepare suitable secondary indexes.
 
-### Bài 1 — Đếm tổng sản phẩm theo danh mục
+### Exercise 1 — Count Total Products by Category
 
-**Yêu cầu:** Bao gồm cả sản phẩm bị vô hiệu hóa. Trả về danh mục và tổng số document.
+**Requirement:** Include disabled products as well. Return the category and total document count.
 
 ```sql
 SELECT p.category AS category,
@@ -824,11 +824,11 @@ GROUP BY p.category
 ORDER BY category;
 ```
 
-**Đáp án:** headset = 2, keyboard = 3, mouse = 2. Không dùng `WHERE active = true` vì yêu cầu bao gồm mọi trạng thái.
+**Answer:** headset = 2, keyboard = 3, mouse = 2. Do not use `WHERE active = true` since the requirement covers all statuses.
 
-### Bài 2 — Danh mục có ít nhất hai sản phẩm hoạt động
+### Exercise 2 — Categories With at Least Two Active Products
 
-**Yêu cầu:** Lọc sản phẩm theo `active = true` và chỉ giữ nhóm có ít nhất hai document.
+**Requirement:** Filter products by `active = true` and keep only groups with at least two documents.
 
 ```sql
 SELECT p.category AS category,
@@ -840,11 +840,11 @@ HAVING COUNT(*) >= 2
 ORDER BY category;
 ```
 
-**Đáp án:** headset = 2, keyboard = 2, mouse = 2. `WHERE` lọc document trước, `HAVING` lọc nhóm sau.
+**Answer:** headset = 2, keyboard = 2, mouse = 2. `WHERE` filters documents first; `HAVING` filters groups afterward.
 
-### Bài 3 — Nhóm có giá trung bình từ 1 triệu trở lên
+### Exercise 3 — Groups With Average Price of 1 Million or Higher
 
-**Yêu cầu:** Chỉ lấy sản phẩm đang hoạt động, chỉ tính giá số hợp lệ.
+**Requirement:** Include only active products and count only valid numeric prices.
 
 ```sql
 SELECT p.category AS category,
@@ -858,11 +858,11 @@ HAVING AVG(p.price) >= 1000000
 ORDER BY averagePrice DESC;
 ```
 
-**Đáp án:** headset (1 sản phẩm có giá, trung bình 1.250.000) và keyboard (2 sản phẩm có giá, trung bình 1.200.000). `pricedProducts` của headset là **1**, dù headset có **2 sản phẩm hoạt động**; đó là hệ quả của điều kiện `ISNUMBER(p.price)` trong `WHERE`.
+**Answer:** headset (1 priced product, average 1,250,000) and keyboard (2 priced products, average 1,200,000). Headset's `pricedProducts` is **1**, even though headset has **2 active products**; that is the effect of `ISNUMBER(p.price)` in `WHERE`.
 
-### Bài 4 — Tìm nhóm có document chưa khai báo giá
+### Exercise 4 — Find Groups With Documents Missing a Declared Price
 
-**Yêu cầu:** Mỗi danh mục trả số document có `price` bằng `NULL` hoặc `MISSING`; chỉ giữ nhóm có ít nhất một document như vậy.
+**Requirement:** For each category, return the number of documents where `price` is `NULL` or `MISSING`; keep only groups with at least one such document.
 
 ```sql
 SELECT p.category AS category,
@@ -878,11 +878,11 @@ HAVING SUM(CASE
            END) >= 1;
 ```
 
-**Đáp án:** nhóm headset có `unknownPriceCount = 1` vì HS-302 có `price: null`. Bài này minh họa vì sao báo cáo chất lượng dữ liệu nên có chỉ số riêng, không quy tất cả giá thiếu thành `0`.
+**Answer:** the headset group has `unknownPriceCount = 1` because HS-302 has `price: null`. This exercise illustrates why data-quality reporting should track a separate metric rather than turning all missing prices into `0`.
 
-### Bài 5 — Danh mục tồn kho có tổng giá trị cao nhất
+### Exercise 5 — Category With Highest Total Inventory Value
 
-**Yêu cầu:** Chỉ dùng sản phẩm hoạt động, giá và tồn kho phải là số hợp lệ.
+**Requirement:** Include only active products; price and stock must be valid numbers.
 
 ```sql
 SELECT p.category AS category,
@@ -896,11 +896,11 @@ ORDER BY stockValue DESC, category ASC
 LIMIT 1;
 ```
 
-**Đáp án:** keyboard với `stockValue = 15.000.000`. Kết quả này không tính KB-103 vì sản phẩm không hoạt động.
+**Answer:** keyboard with `stockValue = 15,000,000`. This result excludes KB-103 because it is inactive.
 
-### Bài 6 — Giải thích sự khác nhau giữa hai truy vấn
+### Exercise 6 — Explain the Difference Between Two Queries
 
-**Truy vấn A:**
+**Query A:**
 
 ```sql
 SELECT p.category, COUNT(*) AS total
@@ -909,7 +909,7 @@ WHERE p.price > 1000000
 GROUP BY p.category;
 ```
 
-**Truy vấn B:**
+**Query B:**
 
 ```sql
 SELECT p.category, COUNT(*) AS total
@@ -918,27 +918,27 @@ GROUP BY p.category
 HAVING AVG(p.price) > 1000000;
 ```
 
-**Đáp án:** A đếm **document có giá trên 1 triệu** trong từng danh mục. B đếm **mọi document trong danh mục**, rồi giữ những danh mục có **giá trung bình** trên 1 triệu. Vì B không có `WHERE active = true`, KB-103 vẫn thuộc nhóm keyboard khi tính trung bình và tổng số document; vì HS-302 có `price: null`, nó không đóng góp vào trung bình nhưng vẫn nằm trong `COUNT(*)` của nhóm headset.
+**Answer:** A counts **documents priced over 1 million** in each category. B counts **all documents in each category**, then keeps categories whose **average price** exceeds 1 million. Because B has no `WHERE active = true`, KB-103 still belongs to the keyboard group when computing the average and total count; because HS-302 has `price: null`, it does not contribute to the average, yet it is still included in `COUNT(*)` for the headset group.
 
-## 13. Tự kiểm tra kiến thức
+## 13. Knowledge Self-Check
 
-1. `WHERE` và `HAVING` khác nhau ở điểm cốt lõi nào? **`WHERE` lọc document trước khi nhóm; `HAVING` lọc nhóm sau khi các phép tổng hợp được đánh giá.**
-2. Vì sao `COUNT(*)` khác `COUNT(p.price)`? **`COUNT(*)` đếm hàng; `COUNT(p.price)` chỉ đếm những hàng mà biểu thức `price` có giá trị khác `NULL/MISSING`.**
-3. `AVG(p.price)` có mặc định coi giá null là 0 không? **Không.** Chỉ dùng `COALESCE(p.price, 0)` nếu đó là quy tắc nghiệp vụ.
-4. Khi nào dùng `COUNT(DISTINCT p.category)`? **Khi cần đếm số giá trị danh mục phân biệt**, thay vì số sản phẩm.
-5. Vì sao `ARRAY_AGG(p.sku)` và `COUNT(*)` nên có kiểu trả về khác nhau ở Java? **Một kết quả là mảng giá trị, kết quả còn lại là số đếm.** Cần DTO/projection tương thích.
-6. Vì sao truy vấn `GROUP BY` có thể trả 0 hàng? **Không có document sau `WHERE` nên không tạo nhóm nào.**
-7. Kết quả aggregate có phải một `Product` document đầy đủ không? **Không.** Nó biểu diễn thống kê của nhóm và không có ID/CAS riêng của một sản phẩm.
-8. Lý do cần xem `EXPLAIN` là gì? **Để kiểm tra cách Query Service quét chỉ mục, nhóm và sắp xếp trên dữ liệu thật.**
+1. What is the core difference between `WHERE` and `HAVING`? **`WHERE` filters documents before grouping; `HAVING` filters groups after aggregates are evaluated.**
+2. Why does `COUNT(*)` differ from `COUNT(p.price)`? **`COUNT(*)` counts rows; `COUNT(p.price)` counts only rows where the `price` expression has a value other than `NULL/MISSING`.**
+3. Does `AVG(p.price)` default null prices to 0? **No.** Only use `COALESCE(p.price, 0)` if that is an explicit business rule.
+4. When should you use `COUNT(DISTINCT p.category)`? **When you need to count distinct category values**, rather than the number of products.
+5. Why should `ARRAY_AGG(p.sku)` and `COUNT(*)` have different return types in Java? **One result is an array of values, while the other is a count.** You need a compatible DTO/projection.
+6. Why can a `GROUP BY` query return 0 rows? **No documents pass `WHERE`, so no groups are formed.**
+7. Is an aggregate result a full `Product` document? **No.** It represents group statistics and has no individual product ID/CAS.
+8. Why inspect `EXPLAIN`? **To verify how the Query Service scans indexes, groups, and sorts over real data.**
 
-## Tài liệu tham khảo chính thức
+## Official References
 
-- [Couchbase SQL++ — GROUP BY](https://docs.couchbase.com/server/current/n1ql/n1ql-language-reference/groupby.html): cú pháp nhóm và ngữ nghĩa khóa nhóm.
-- [Couchbase SQL++ — HAVING](https://docs.couchbase.com/server/current/n1ql/n1ql-language-reference/having.html): điều kiện lọc nhóm.
+- [Couchbase SQL++ — GROUP BY](https://docs.couchbase.com/server/current/n1ql/n1ql-language-reference/groupby.html): grouping syntax and grouping key semantics.
+- [Couchbase SQL++ — HAVING](https://docs.couchbase.com/server/current/n1ql/n1ql-language-reference/having.html): group filtering conditions.
 - [Couchbase SQL++ — Aggregate Functions](https://docs.couchbase.com/server/current/n1ql/n1ql-language-reference/aggregatefun.html): `COUNT`, `SUM`, `AVG`, `MIN`, `MAX`, `ARRAY_AGG`.
-- [Couchbase SQL++ — SELECT](https://docs.couchbase.com/server/current/n1ql/n1ql-language-reference/selectintro.html): mệnh đề truy vấn và cấu trúc kết quả.
-- [Couchbase SQL++ — Indexing](https://docs.couchbase.com/server/current/n1ql/n1ql-language-reference/indexing.html): chiến lược chỉ mục hỗ trợ truy vấn.
-- [Spring Data Couchbase — Repositories](https://docs.spring.io/spring-data/couchbase/reference/couchbase/repository.html): `@Query`, ánh xạ kết quả, projection và tham số.
-- [Couchbase Java SDK — Query](https://docs.couchbase.com/java-sdk/current/howtos/n1ql-queries-with-sdk.html): thực thi truy vấn và đọc kết quả bằng SDK Java.
+- [Couchbase SQL++ — SELECT](https://docs.couchbase.com/server/current/n1ql/n1ql-language-reference/selectintro.html): query clauses and result structure.
+- [Couchbase SQL++ — Indexing](https://docs.couchbase.com/server/current/n1ql/n1ql-language-reference/indexing.html): indexing strategies supporting queries.
+- [Spring Data Couchbase — Repositories](https://docs.spring.io/spring-data/couchbase/reference/couchbase/repository.html): `@Query`, result mapping, projections, and parameters.
+- [Couchbase Java SDK — Query](https://docs.couchbase.com/java-sdk/current/howtos/n1ql-queries-with-sdk.html): executing queries and reading results with the Java SDK.
 
-**Ghi nhớ:** `WHERE` xác định **document tham gia**, `GROUP BY` xác định **nhóm**, các hàm `COUNT/SUM/AVG` tạo **số đo**, `HAVING` xác định **nhóm đạt ngưỡng**, còn `ORDER BY/LIMIT` điều khiển phần kết quả hiển thị. Trong Spring Data Couchbase, kết quả tổng hợp nên được ánh xạ vào **projection/DTO báo cáo** thích hợp và được kiểm chứng cùng chỉ mục, độ mới dữ liệu và yêu cầu nhất quán của ứng dụng.
+**Remember:** `WHERE` determines **participating documents**, `GROUP BY` determines **groups**, `COUNT/SUM/AVG` functions compute **metrics**, `HAVING` determines **qualifying groups**, and `ORDER BY/LIMIT` controls what rows are displayed. In Spring Data Couchbase, aggregate results should be mapped to an appropriate **reporting projection/DTO** and verified alongside indexes, data freshness, and the application's consistency requirements.

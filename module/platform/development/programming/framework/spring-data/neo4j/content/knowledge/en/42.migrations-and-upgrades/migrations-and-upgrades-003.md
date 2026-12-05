@@ -1,16 +1,16 @@
-# Chuyển annotation, session và API độ sâu từ hệ thống dùng OGM
+# Migrating Annotations, Sessions, and Depth APIs from OGM-Based Systems
 
-Bài học này thuộc chương **Chuyển đổi và nâng cấp** của module **SPRING_DATA_NEO4J**. Nhiều ứng dụng cũ dùng Spring Data Neo4j kết hợp Neo4j-OGM (thường gọi là SDN+OGM) để ánh xạ node và relationship thành Java object. Khi chuyển sang Spring Data Neo4j thế hệ mới (SDN 6 trở lên), lớp Neo4j-OGM được loại bỏ. SDN dùng Spring Data Mapping Context và Neo4j Java Driver trực tiếp.
+This lesson belongs to the **Migrations and Upgrades** chapter of the **SPRING_DATA_NEO4J** module. Many legacy applications used Spring Data Neo4j combined with Neo4j-OGM (commonly called SDN+OGM) to map nodes and relationships to Java objects. When migrating to the modern generation of Spring Data Neo4j (SDN 6 and later), the Neo4j-OGM layer is removed. SDN uses the Spring Data Mapping Context and the Neo4j Java Driver directly.
 
-Đây là thay đổi về mô hình truy cập dữ liệu, không đơn thuần là thay tên package. Annotation, cách quản lý session, identity map, transaction, truy vấn và cách giới hạn số relationship được tải đều có khác biệt. Nếu chỉ đổi import rồi giữ nguyên cách sử dụng `Session.load(..., depth)` hoặc `@Depth`, ứng dụng sẽ không còn biên dịch hoặc có thể đọc/ghi một graph khác với mong đợi.
+This is a shift in the data access model, not merely a package rename. Annotations, session management, identity maps, transactions, queries, and how the number of loaded relationships is bounded all differ. If you only change imports while keeping `Session.load(..., depth)` or `@Depth` usage intact, the application will no longer compile or may read/write a different graph than expected.
 
-Bài học tập trung vào đường chuyển đổi từ SDN+OGM 5.x/Neo4j-OGM 3.x sang SDN 6+ và cách áp dụng tư duy đó ở các phiên bản SDN hiện hành. Hãy luôn kiểm tra ma trận tương thích giữa Spring Boot, Spring Framework, Spring Data Neo4j, Neo4j Java Driver và phiên bản Neo4j server trước khi chọn phiên bản đích.
+This lesson focuses on the migration path from SDN+OGM 5.x/Neo4j-OGM 3.x to SDN 6+ and how to apply that mindset to current SDN versions. Always check the compatibility matrix across Spring Boot, Spring Framework, Spring Data Neo4j, Neo4j Java Driver, and the Neo4j server version before selecting a target version.
 
-## 1. Hiểu ranh giới giữa SDN+OGM và SDN mới
+## 1. Understanding the Boundary Between SDN+OGM and Modern SDN
 
-Trong kiến trúc cũ, Neo4j-OGM chịu trách nhiệm chính cho object graph mapping. `SessionFactory` tạo các `org.neo4j.ogm.session.Session`; session theo dõi entity đã tải, giữ cache trong phạm vi làm việc và phát hiện thay đổi để tạo Cypher khi gọi `save()`.
+In the legacy architecture, Neo4j-OGM was primarily responsible for object-graph mapping. `SessionFactory` created `org.neo4j.ogm.session.Session` instances; the session tracked loaded entities, kept a working-scope cache, and detected changes to generate Cypher when `save()` was called.
 
-Trong SDN mới, Neo4j-OGM không còn là backend mapping và không được SDN sử dụng. SDN dùng Spring Data Mapping Context để đọc metadata của entity và thực hiện mapping. Neo4j Java Driver chịu trách nhiệm giao tiếp Bolt với server. SDN cung cấp các tầng truy cập tích hợp với Spring:
+In modern SDN, Neo4j-OGM is no longer the mapping backend and is not used by SDN. SDN uses the Spring Data Mapping Context to read entity metadata and perform mapping. The Neo4j Java Driver handles Bolt communication with the server. SDN provides access layers integrated with Spring:
 
 ~~~text
 SDN + Neo4j-OGM
@@ -32,7 +32,7 @@ Repository / Neo4jTemplate
        Neo4j
 
 
-Spring Data Neo4j mới
+Modern Spring Data Neo4j
 
 Repository
     |
@@ -45,45 +45,45 @@ Neo4jTemplate --------> Neo4jClient
                               v
                             Neo4j
 
-Spring Mapping Context ánh xạ entity
-Neo4jTransactionManager tích hợp transaction
+Spring Mapping Context maps entities
+Neo4jTransactionManager integrates transactions
 ~~~
 
-Các thành phần tương ứng cần hiểu:
+Key corresponding components to understand:
 
-| Khái niệm cũ | Thành phần ở SDN mới | Vai trò |
+| Legacy Concept | Modern SDN Component | Role |
 |---|---|---|
-| Neo4j-OGM mapping metadata | Spring Data Mapping Context | Đọc annotation và xây dựng metadata entity |
-| `SessionFactory` | `Driver` do Spring Boot cấu hình cùng SDN infrastructure | Quản lý kết nối Bolt; không còn tạo OGM session |
-| `org.neo4j.ogm.session.Session` | Repository, `Neo4jTemplate`, `Neo4jClient` | CRUD, truy vấn domain hoặc chạy Cypher |
-| OGM Session transaction | `Neo4jTransactionManager` và `@Transactional` | Quản lý transaction Neo4j trong Spring |
-| `Session.query(...)` | `Neo4jClient.query(...)` hoặc repository `@Query` | Thực thi Cypher và ánh xạ kết quả |
-| OGM identity map/dirty tracking | Entity instance được quản lý theo từng thao tác mapping; gọi `save` tường minh | Không còn session cache theo dõi toàn bộ unit of work như OGM |
-| `Session.load(..., depth)` / `@Depth` | Projection, custom Cypher và mô hình quan hệ có chủ đích | Xác định phần graph cần đọc |
+| Neo4j-OGM mapping metadata | Spring Data Mapping Context | Reads annotations and builds entity metadata |
+| `SessionFactory` | `Driver` configured by Spring Boot with SDN infrastructure | Manages Bolt connections; no longer creates OGM sessions |
+| `org.neo4j.ogm.session.Session` | Repository, `Neo4jTemplate`, `Neo4jClient` | CRUD, domain queries, or running Cypher |
+| OGM Session transaction | `Neo4jTransactionManager` and `@Transactional` | Manages Neo4j transactions in Spring |
+| `Session.query(...)` | `Neo4jClient.query(...)` or repository `@Query` | Executes Cypher and maps results |
+| OGM identity map/dirty tracking | Entity instances managed per mapping operation; explicit `save` calls | No session cache tracking the entire unit of work like OGM |
+| `Session.load(..., depth)` / `@Depth` | Projections, custom Cypher, and intentional relationship modeling | Defines which part of the graph to read |
 
-Không nên giữ đồng thời hai bộ mapping cho cùng một entity. Neo4j-OGM có thể được dùng độc lập trong một ứng dụng Java khác, nhưng SDN mới không dùng OGM làm persistence backend. Hai lớp mapping riêng sẽ tạo ra hai cách hiểu entity và hai persistence context không đồng bộ.
+Do not maintain two mapping sets simultaneously for the same entity. Neo4j-OGM can be used standalone in a separate Java application, but modern SDN does not use OGM as its persistence backend. Two separate mapping layers will create two interpretations of entities and two unsynchronized persistence contexts.
 
-## 2. Kiểm tra transport và dependency trước khi đổi code
+## 2. Checking Transports and Dependencies Before Changing Code
 
-SDN mới giao tiếp với Neo4j server qua Bolt. Nếu ứng dụng cũ dùng database embedded do OGM khởi chạy hoặc dùng HTTP transport của OGM, phải chuyển transport trước khi thay mapping.
+Modern SDN communicates with Neo4j server over Bolt. If the legacy application used an embedded database started by OGM or OGM's HTTP transport, you must migrate the transport before changing the mapping.
 
-| Cấu hình cũ | Yêu cầu khi chuyển sang SDN mới |
+| Legacy Configuration | Requirement When Migrating to Modern SDN |
 |---|---|
-| OGM embedded driver và database nhúng trong ứng dụng | Triển khai Neo4j server độc lập hoặc cluster, sau đó kết nối bằng Bolt |
-| OGM HTTP driver và endpoint HTTP | Chuyển sang Bolt URI như `bolt://host:7687` hoặc routing URI `neo4j://host:7687` |
-| OGM Bolt driver | Có thể giữ URI Bolt hiện tại sau khi kiểm tra authentication và routing |
+| OGM embedded driver and in-process embedded database | Deploy a standalone Neo4j server or cluster, then connect over Bolt |
+| OGM HTTP driver and HTTP endpoint | Switch to a Bolt URI such as `bolt://host:7687` or a routing URI `neo4j://host:7687` |
+| OGM Bolt driver | Existing Bolt URI can be kept after verifying authentication and routing |
 
-SDN mới không cung cấp embedded Neo4j và không hỗ trợ kết nối HTTP. Neo4j Test Harness có thể dùng trong test, nhưng không thay thế một database embedded production.
+Modern SDN does not provide embedded Neo4j and does not support HTTP connections. Neo4j Test Harness can be used in tests, but it does not replace a production embedded database.
 
-Khi chuyển dependency:
+When migrating dependencies:
 
-1. Loại bỏ các dependency `org.neo4j:neo4j-ogm-*` khỏi ứng dụng SDN mới.
-2. Thêm `spring-boot-starter-data-neo4j` nếu dùng Spring Boot.
-3. Dùng dependency management của Spring Boot hoặc Spring Data BOM để chọn các phiên bản tương thích.
-4. Kiểm tra dependency tree để bảo đảm không còn OGM phiên bản cũ được kéo vào gián tiếp.
-5. Không nâng đồng thời Neo4j server lên một major version khác nếu chưa có kế hoạch kiểm thử và nâng cấp DBMS riêng.
+1. Remove `org.neo4j:neo4j-ogm-*` dependencies from the modern SDN application.
+2. Add `spring-boot-starter-data-neo4j` if using Spring Boot.
+3. Use Spring Boot dependency management or the Spring Data BOM to select compatible versions.
+4. Inspect the dependency tree to ensure no older OGM version is pulled in transitively.
+5. Do not simultaneously upgrade Neo4j server to another major version without a separate testing and DBMS upgrade plan.
 
-Ví dụ dependency Gradle cho ứng dụng Spring Boot:
+Gradle dependency example for a Spring Boot application:
 
 ~~~groovy
 dependencies {
@@ -92,21 +92,21 @@ dependencies {
 }
 ~~~
 
-Không khai báo phiên bản tùy tiện cho Spring Data Neo4j và Neo4j Java Driver khi Spring Boot đã quản lý các dependency này. Nếu cần override, hãy kiểm tra rõ phiên bản Driver tương thích với SDN và Neo4j server.
+Do not declare arbitrary versions for Spring Data Neo4j and Neo4j Java Driver when Spring Boot already manages these dependencies. If an override is necessary, explicitly check the Driver version compatible with SDN and Neo4j server.
 
-## 3. Đổi cấu hình kết nối
+## 3. Changing Connection Configuration
 
-Tên property kết nối trong Spring Boot thay đổi giữa SDN+OGM và SDN mới.
+Connection property names in Spring Boot differ between SDN+OGM and modern SDN.
 
-| Cấu hình SDN+OGM cũ | Cấu hình SDN mới |
+| Legacy SDN+OGM Configuration | Modern SDN Configuration |
 |---|---|
 | `spring.data.neo4j.uri` | `spring.neo4j.uri` |
 | `spring.data.neo4j.username` | `spring.neo4j.authentication.username` |
 | `spring.data.neo4j.password` | `spring.neo4j.authentication.password` |
-| `spring.data.neo4j.embedded.enabled` | Không còn hỗ trợ |
-| `org.neo4j.ogm.config.Configuration` bean | Cấu hình Neo4j Java Driver qua Spring Boot |
+| `spring.data.neo4j.embedded.enabled` | No longer supported |
+| `org.neo4j.ogm.config.Configuration` bean | Neo4j Java Driver configuration via Spring Boot |
 
-Ví dụ `application.yml` mới:
+New `application.yml` example:
 
 ~~~yaml
 spring:
@@ -117,27 +117,27 @@ spring:
       password: secret
 ~~~
 
-Nếu dùng cluster hoặc Neo4j Aura, cấu hình URI và TLS theo môi trường thực tế. URI `neo4j://` dùng routing; URI `bolt://` kết nối trực tiếp tới endpoint. Không chuyển nguyên cấu hình OGM sang SDN mới mà không rà soát tên property, driver options, timeout và authentication.
+If using a cluster or Neo4j Aura, configure the URI and TLS according to the actual environment. The `neo4j://` URI uses routing; the `bolt://` URI connects directly to an endpoint. Do not copy OGM configuration verbatim into modern SDN without reviewing property names, driver options, timeouts, and authentication.
 
-SDN mới không còn cấu hình bằng XML theo cách cũ của OGM. Với Spring Boot, starter tự cấu hình phần lớn infrastructure. Nếu không dùng Boot, sử dụng các lớp cấu hình SDN như `AbstractNeo4jConfig` hoặc `AbstractReactiveNeo4jConfig` và khai báo repository/transaction infrastructure tương ứng.
+Modern SDN no longer supports legacy OGM XML configuration. With Spring Boot, the starter auto-configures most of the infrastructure. Without Boot, use SDN configuration classes such as `AbstractNeo4jConfig` or `AbstractReactiveNeo4jConfig` and declare the corresponding repository/transaction infrastructure.
 
-## 4. Bảng chuyển annotation node và property
+## 4. Node and Property Annotation Conversion Table
 
-Các annotation chính chuyển sang package `org.springframework.data.neo4j.core.schema`.
+Core annotations move to the `org.springframework.data.neo4j.core.schema` package.
 
-| Annotation SDN+OGM/OGM cũ | Annotation SDN mới | Ghi chú |
+| Legacy SDN+OGM/OGM Annotation | Modern SDN Annotation | Notes |
 |---|---|---|
-| `@NodeEntity` | `@Node` | Khai báo lớp ánh xạ node |
-| `@Id` | `@Id` của SDN | Dùng `org.springframework.data.neo4j.core.schema.Id` |
-| `@GeneratedValue` | `@GeneratedValue` của SDN | Dùng cùng `@Id` khi cần ID do Neo4j/SDN sinh |
-| `@Property` | `@Property` của SDN | Giữ tên property lưu trong graph |
-| `@Relationship` | `@Relationship` của SDN | Giữ type và direction, rà soát import enum |
-| `@RelationshipEntity` | `@RelationshipProperties` | Mô hình hóa property của relationship |
-| `@StartNode`, `@EndNode` | `@TargetNode` và direction ở phía node sở hữu | Một relationship properties class có một target node |
-| `@Fetch` / `@Depth` (nếu ứng dụng cũ sử dụng) | Không có annotation thay thế trực tiếp | Dùng projection hoặc custom Cypher để định nghĩa read shape |
-| `@QueryResult` | Interface projection hoặc DTO projection | Với mapping tùy biến phức tạp, dùng `Neo4jClient` |
+| `@NodeEntity` | `@Node` | Declares a class mapped to a node |
+| `@Id` | SDN `@Id` | Use `org.springframework.data.neo4j.core.schema.Id` |
+| `@GeneratedValue` | SDN `@GeneratedValue` | Use with `@Id` when Neo4j/SDN-generated IDs are needed |
+| `@Property` | SDN `@Property` | Preserves the property name stored in the graph |
+| `@Relationship` | SDN `@Relationship` | Preserves type and direction; check enum imports |
+| `@RelationshipEntity` | `@RelationshipProperties` | Models properties of a relationship |
+| `@StartNode`, `@EndNode` | `@TargetNode` and direction on the owning node | A relationship properties class has one target node |
+| `@Fetch` / `@Depth` (if used by legacy app) | No direct replacement annotation | Use projections or custom Cypher to define the read shape |
+| `@QueryResult` | Interface projection or DTO projection | For complex custom mapping, use `Neo4jClient` |
 
-Ví dụ OGM cũ:
+Legacy OGM example:
 
 ~~~java
 import java.util.Set;
@@ -163,7 +163,7 @@ public class Person {
 }
 ~~~
 
-Phiên bản SDN mới:
+Modern SDN version:
 
 ~~~java
 import java.util.HashSet;
@@ -199,21 +199,21 @@ public class Person {
 }
 ~~~
 
-`@Node("Person")` giữ label graph hiện tại. `@Property("full_name")` giữ tên property hiện tại. Đổi tên class Java không bắt buộc phải đổi label hoặc property trong Neo4j nếu mapping vẫn trỏ về tên cũ.
+`@Node("Person")` preserves the existing graph label. `@Property("full_name")` preserves the existing property name. Renaming a Java class does not require changing labels or properties in Neo4j if the mapping still points to the old names.
 
-Hãy so sánh dữ liệu thực tế trước và sau migration. Không tự ý đổi label hoặc relationship type chỉ vì tên class Java đã thay đổi.
+Compare actual data before and after migration. Do not arbitrarily change labels or relationship types simply because Java class names changed.
 
-## 5. Chú ý identity và GeneratedValue
+## 5. Attention to Identity and GeneratedValue
 
-ID là một phần của hợp đồng mapping. Trước khi đổi annotation, xác định entity cũ đang dùng loại ID nào:
+IDs are part of the mapping contract. Before changing annotations, identify what kind of ID the legacy entity uses:
 
-- Internal Neo4j ID được OGM sinh.
-- ID do ứng dụng hoặc hệ thống bên ngoài cấp.
-- Business key như email, mã khách hàng hoặc mã đơn hàng.
+- Internal Neo4j ID generated by OGM.
+- ID assigned by the application or an external system.
+- Business key such as email, customer code, or order code.
 
-Với internal ID, SDN mới có thể dùng `@Id @GeneratedValue`. Với ID do ứng dụng cấp, dùng `@Id` và gán giá trị trước khi lưu; không thêm `@GeneratedValue` nếu không muốn framework sinh ID.
+For internal IDs, modern SDN can use `@Id @GeneratedValue`. For application-assigned IDs, use `@Id` and assign the value before saving; do not add `@GeneratedValue` if you do not want the framework to generate IDs.
 
-Ví dụ business key:
+Business key example:
 
 ~~~java
 import org.springframework.data.neo4j.core.schema.Id;
@@ -234,15 +234,15 @@ public class Person {
 }
 ~~~
 
-Không đổi internal ID sang business key hoặc ngược lại chỉ để làm cho code mới biên dịch. Nếu muốn thay chiến lược ID, hãy lập kế hoạch backfill property, tạo uniqueness constraint, cập nhật quan hệ tham chiếu và kiểm tra tất cả query đang dùng ID cũ.
+Do not switch internal IDs to business keys or vice versa just to make the new code compile. If you want to change the ID strategy, plan property backfills, uniqueness constraint creation, reference relationship updates, and audits of all queries using the old ID.
 
-Đối với entity có `@Version`, kiểm tra riêng optimistic locking sau khi mapping. Không dùng version như business ID và không tự tăng version trong code nghiệp vụ.
+For entities with `@Version`, test optimistic locking separately after mapping. Do not use version as a business ID and do not increment version manually in business logic.
 
-## 6. Chuyển RelationshipEntity sang RelationshipProperties
+## 6. Migrating RelationshipEntity to RelationshipProperties
 
-OGM dùng một class `@RelationshipEntity` có cả `@StartNode` và `@EndNode`. Trong SDN mới, class mang property của relationship được đánh dấu `@RelationshipProperties`. Một field `@TargetNode` trỏ tới node ở đầu bên kia; node đang khai báo field `@Relationship` là đầu còn lại. `direction` quyết định chiều từ node sở hữu.
+OGM uses a `@RelationshipEntity` class containing both `@StartNode` and `@EndNode`. In modern SDN, the class holding relationship properties is annotated with `@RelationshipProperties`. A `@TargetNode` field points to the node at the other end; the node declaring the `@Relationship` field is the opposite end. `direction` determines the direction from the owning node.
 
-Ví dụ OGM cũ:
+Legacy OGM example:
 
 ~~~java
 import org.neo4j.ogm.annotation.EndNode;
@@ -268,7 +268,7 @@ public class Rating {
 }
 ~~~
 
-Trong SDN mới, khai báo relationship từ phía `User`:
+In modern SDN, declare the relationship from the `User` side:
 
 ~~~java
 import java.util.ArrayList;
@@ -290,7 +290,7 @@ public class User {
 }
 ~~~
 
-Class relationship properties:
+Relationship properties class:
 
 ~~~java
 import org.springframework.data.neo4j.core.schema.RelationshipId;
@@ -323,37 +323,37 @@ public class Rating {
 }
 ~~~
 
-Các điểm cần kiểm tra:
+Points to verify:
 
-- `@RelationshipProperties` thay vai trò class `@RelationshipEntity`.
-- `@RelationshipId` giữ internal relationship ID để SDN phân biệt các relationship khi ghi. Đây không phải ID nghiệp vụ của `Movie` hoặc `User`.
-- `@TargetNode` chỉ xuất hiện đúng một lần trong relationship properties class.
-- Node sở hữu field `@Relationship` đóng vai trò đầu bên kia; không khai báo cả `@StartNode` và `@EndNode` như OGM.
-- `type` và `direction` phải khớp relationship type và hướng thực tế trong graph.
-- Property như `stars`, `joinedAt`, `role` vẫn là property trên relationship.
+- `@RelationshipProperties` replaces the role of `@RelationshipEntity`.
+- `@RelationshipId` holds the internal relationship ID so SDN can distinguish relationships when writing. This is not the business ID of `Movie` or `User`.
+- `@TargetNode` appears exactly once in the relationship properties class.
+- The node owning the `@Relationship` field serves as the opposite endpoint; do not declare both `@StartNode` and `@EndNode` as in OGM.
+- `type` and `direction` must match the actual relationship type and direction in the graph.
+- Properties such as `stars`, `joinedAt`, and `role` remain properties on the relationship.
 
-SDN mặc định dùng direction `OUTGOING`. Dù vậy, khi chuyển code cũ, hãy khai báo direction tường minh để tránh đọc nhầm cạnh hoặc truy vấn thiếu relationship.
-Trong ví dụ này, `User` là đầu nguồn và `Movie` là target, nên graph được ánh xạ thành `(User)-[:RATED]->(Movie)`. Nếu quan hệ trong graph có chiều ngược lại, đổi `direction` và xác định lại node được đặt ở `@TargetNode`.
+SDN uses `OUTGOING` direction by default. Even so, when migrating legacy code, declare direction explicitly to avoid reading the wrong edges or missing relationships in queries.
+In this example, `User` is the source and `Movie` is the target, so the graph maps to `(User)-[:RATED]->(Movie)`. If the relationship in the graph goes the opposite way, change `direction` and reconsider which node is placed in `@TargetNode`.
 
-## 7. Thay SessionFactory và OGM Session
+## 7. Replacing SessionFactory and OGM Session
 
-OGM `SessionFactory` là factory của persistence session. OGM `Session` giữ cache entity, theo dõi object đã tải và quản lý load/save depth. Những đối tượng này không còn trong SDN mới.
+OGM `SessionFactory` is a factory for persistence sessions. OGM `Session` keeps an entity cache, tracks loaded objects, and manages load/save depth. These objects no longer exist in modern SDN.
 
-SDN mới cung cấp ba mức truy cập:
+Modern SDN provides three access levels:
 
-| Thành phần | Khi nào dùng |
+| Component | When to Use |
 |---|---|
-| `Neo4jRepository` | CRUD, finder method và query khai báo |
-| `Neo4jTemplate` | Thao tác domain tổng quát khi không muốn tạo repository cho từng entity |
-| `Neo4jClient` | Chạy Cypher tùy biến, ánh xạ record thủ công hoặc trả kết quả không phải domain entity |
+| `Neo4jRepository` | CRUD, finder methods, and declared queries |
+| `Neo4jTemplate` | General domain operations when you do not want to create a repository per entity |
+| `Neo4jClient` | Running custom Cypher, manual record mapping, or returning non-domain-entity results |
 
-`Driver` vẫn có thể được inject để sử dụng API cấp thấp. Tuy nhiên, transaction mở trực tiếp bằng Driver không tự tham gia Spring-managed transaction. Nếu thao tác cần phối hợp với `@Transactional`, ưu tiên repository, template hoặc client.
+`Driver` can still be injected to use low-level APIs. However, transactions opened directly via Driver do not automatically participate in Spring-managed transactions. If an operation needs to coordinate with `@Transactional`, prefer repositories, template, or client.
 
-### Chuyển thao tác load và save
+### Migrating Load and Save Operations
 
-OGM cũ:
+Legacy OGM:
 
-Giả sử `session` đã được mở và `fullName` là giá trị đầu vào của method:
+Assume `session` is already open and `fullName` is the method input:
 
 ~~~java
 import org.neo4j.ogm.session.Session;
@@ -377,7 +377,7 @@ public class PersonService {
 }
 ~~~
 
-SDN mới với repository:
+Modern SDN with a repository:
 
 ~~~java
 import org.springframework.stereotype.Service;
@@ -412,11 +412,11 @@ public interface PersonRepository extends Neo4jRepository<Person, Long> {
 }
 ~~~
 
-Trong SDN mới, gọi `save()` tường minh để ghi thay đổi. Không giả định object tự được dirty-check rồi tự lưu khi method kết thúc. Entity trả về từ repository là object Java được ánh xạ; không phải object đang được một OGM session theo dõi suốt request.
+In modern SDN, call `save()` explicitly to persist changes. Do not assume an object is automatically dirty-checked and saved when the method ends. An entity returned from a repository is a mapped Java object, not an object tracked by an OGM session throughout the request.
 
-### Khi cần chạy Cypher trực tiếp
+### When Running Cypher Directly
 
-OGM cũ:
+Legacy OGM:
 
 ~~~java
 session.query(
@@ -425,7 +425,7 @@ session.query(
 );
 ~~~
 
-SDN mới với `Neo4jClient`:
+Modern SDN with `Neo4jClient`:
 
 ~~~java
 import java.util.Optional;
@@ -455,21 +455,21 @@ public class PersonQueries {
 }
 ~~~
 
-`Neo4jClient` có API bind parameter và ánh xạ record, đồng thời tích hợp Spring transaction. Không nối dữ liệu đầu vào trực tiếp vào chuỗi Cypher.
+`Neo4jClient` provides APIs for binding parameters and mapping records while integrating with Spring transactions. Never concatenate input data directly into Cypher strings.
 
-## 8. Phân biệt OGM Session với Neo4j Driver Session
+## 8. Distinguishing OGM Session from Neo4j Driver Session
 
-Tên `Session` vẫn tồn tại trong Neo4j Java Driver, nhưng đó là một API khác:
+The name `Session` still exists in the Neo4j Java Driver, but it is a different API:
 
 | OGM `Session` | Driver `Session` |
 |---|---|
-| Quản lý mapping và cache object graph | Mở kênh làm việc với database qua Driver |
-| Có `load`, `loadAll`, `save`, `delete` entity | Có `run` và transaction function |
-| Theo dõi entity đã tải và thay đổi | Không theo dõi domain entity của ứng dụng |
-| Có API depth cho load/save | Không có API depth mapping |
-| Là một phần của OGM persistence context | Không thay thế repository hoặc Neo4jTemplate |
+| Manages mapping and caches object graphs | Opens a communication channel with the database via the Driver |
+| Has `load`, `loadAll`, `save`, `delete` for entities | Has `run` and transaction functions |
+| Tracks loaded entities and changes | Does not track application domain entities |
+| Has depth APIs for load/save | Has no depth mapping API |
+| Part of the OGM persistence context | Does not replace repositories or `Neo4jTemplate` |
 
-Ví dụ Driver Session cấp thấp:
+Low-level Driver Session example:
 
 ~~~java
 import org.neo4j.driver.Driver;
@@ -486,41 +486,41 @@ public long countPeople(Driver driver) {
 }
 ~~~
 
-Đoạn code này chạy Cypher và đọc record thô. Driver không tự chuyển record thành entity SDN và không tự tham gia transaction do Spring quản lý. Hãy đóng Driver Session đúng vòng đời và dùng transaction API của Driver nếu thao tác cấp thấp cần transaction riêng.
+This code runs Cypher and reads a raw record. The Driver does not automatically turn records into SDN entities and does not automatically participate in Spring-managed transactions. Close Driver Sessions properly according to their lifecycle and use the Driver's transaction API if a low-level operation requires its own transaction.
 
-Không đổi `org.neo4j.ogm.session.Session` thành `org.neo4j.driver.Session` rồi giữ nguyên các lời gọi `load`, `save`, `loadAll` hoặc `depth`. Các method đó không tồn tại trên Driver Session.
+Do not change `org.neo4j.ogm.session.Session` to `org.neo4j.driver.Session` while keeping calls to `load`, `save`, `loadAll`, or `depth`. Those methods do not exist on Driver `Session`.
 
-## 9. Vì sao @Depth và load horizon bị loại bỏ?
+## 9. Why @Depth and Load Horizons Were Removed
 
-OGM có persistence horizon (depth) để giới hạn số hop relationship được load hoặc save:
+OGM had a persistence horizon (depth) to limit the number of relationship hops loaded or saved:
 
-| Giá trị OGM | Ý nghĩa thường gặp |
+| OGM Value | Common Meaning |
 |---:|---|
-| `0` | Chỉ load property của node gốc |
-| `1` | Node gốc và các node láng giềng trực tiếp |
-| `2` | Mở rộng thêm một lớp relationship |
-| `-1` | Không giới hạn depth theo cấu hình load/save |
+| `0` | Load only properties of the root node |
+| `1` | Root node and direct neighbor nodes |
+| `2` | Expand one additional relationship layer |
+| `-1` | Unlimited depth for load/save configuration |
 
-OGM `Session` còn giữ session cache. Nếu cùng entity được load nhiều lần trong một session với depth khác nhau, graph trong cache có thể tiếp tục mở rộng và giữ các relationship đã tải ở depth lớn hơn.
+OGM `Session` also kept a session cache. If the same entity was loaded multiple times within one session with different depths, the cached graph could keep expanding and retain relationships already loaded at a larger depth.
 
-SDN mới không có `@Depth` hoặc tham số số nguyên tương đương trong repository. SDN xây dựng query dựa trên toàn bộ graph có thể đi tới từ các relationship được khai báo trong domain model. Không có một con số depth mặc định để cắt graph theo số hop.
+Modern SDN does not have `@Depth` or an equivalent integer parameter in repositories. SDN builds queries based on the entire reachable graph from relationships declared in the domain model. There is no default numeric depth to cut off the graph by hop count.
 
-Điều này có hai hệ quả:
+This has two consequences:
 
-1. Một entity có nhiều relationship hoặc mapping hai chiều có thể làm query đi xa hơn dự kiến.
-2. Không thể dùng `@Depth(0)` để yêu cầu một repository method chỉ đọc property gốc trong khi vẫn trả về toàn bộ domain entity như trước.
+1. An entity with many relationships or bidirectional mappings can cause queries to traverse farther than expected.
+2. You cannot use `@Depth(0)` to tell a repository method to read only root properties while still returning the full domain entity as before.
 
-Nếu model khai báo `Person.friends`, rồi `Person` lại khai báo `friends` hai chiều hoặc nhiều nhánh quan hệ khác, SDN có thể cần truy vấn cả những nhánh có thể đi tới từ model đó. Với graph rộng, query có thể trả nhiều dữ liệu hơn màn hình hoặc use case thực sự cần.
+If the model declares `Person.friends`, and `Person` also declares `friends` bidirectionally or has multiple other relationship branches, SDN may need to query all branches reachable from that model. On wide graphs, queries may return more data than a screen or use case actually needs.
 
-Không nên cố thay `@Depth(1)` bằng cách xóa các relationship khỏi entity domain dùng chung. Hãy xác định read shape theo từng use case.
+Do not try to replace `@Depth(1)` by deleting relationships from shared domain entities. Define the read shape per use case instead.
 
-## 10. Thay depth đọc bằng projection
+## 10. Replacing Read Depth with Projections
 
-Projection là cách phù hợp khi một màn hình hoặc API chỉ cần một phần thuộc tính và relationship. SDN hỗ trợ interface projection, DTO projection và projection lồng nhiều cấp.
+Projections are the right approach when a screen or API only needs a subset of attributes and relationships. SDN supports interface projections, DTO projections, and multi-level nested projections.
 
-Ví dụ projection dưới đây dùng entity có assigned ID dạng `String` được lưu trong property `id`; đây là read model minh họa riêng với entity dùng internal ID ở phần trước.
+The projection example below uses an entity with a `String` assigned ID stored in the `id` property; this is a separate read-model illustration from the entity using an internal ID in the previous section.
 
-Giả sử entity domain:
+Suppose the domain entity is:
 
 ~~~java
 import java.util.ArrayList;
@@ -551,7 +551,7 @@ public class Person {
 }
 ~~~
 
-Projection chỉ lấy tên:
+Projection fetching only the name:
 
 ~~~java
 public interface PersonNameView {
@@ -559,7 +559,7 @@ public interface PersonNameView {
 }
 ~~~
 
-Projection lồng để lấy bạn bè trực tiếp:
+Nested projection fetching direct friends:
 
 ~~~java
 import java.util.List;
@@ -576,7 +576,7 @@ public interface PersonWithFriendsView {
 }
 ~~~
 
-Repository có thể khai báo method projection:
+The repository can declare projection methods:
 
 ~~~java
 import java.util.Optional;
@@ -591,15 +591,15 @@ public interface PersonRepository extends Neo4jRepository<Person, String> {
 }
 ~~~
 
-Projection xác định rõ dữ liệu cần chuyển qua mạng. `PersonNameView` chỉ cần tên; `PersonWithFriendsView` chỉ cần tên và danh sách bạn bè trực tiếp. Nếu cần thêm cấp lồng, khai báo thêm nested projection thay vì yêu cầu OGM depth bằng số.
+Projections explicitly define the data transferred over the network. `PersonNameView` needs only the name; `PersonWithFriendsView` needs only the name and the list of direct friends. If an additional nesting level is needed, declare another nested projection rather than requesting OGM depth by number.
 
-Projection phù hợp cho read model. Không mặc định rằng projection interface có thể được chỉnh sửa rồi lưu như một entity thông thường. Nếu cần cập nhật, tải entity phù hợp hoặc tạo domain object từ dữ liệu projection theo quy tắc nghiệp vụ.
+Projections are suited for read models. Do not assume a projection interface can be edited and saved like a normal entity. If updates are needed, load the appropriate entity or construct domain operations from the projection data according to business rules.
 
-## 11. Thay depth bằng custom Cypher và DTO
+## 11. Replacing Depth with Custom Cypher and DTOs
 
-Khi query cần điều kiện, traversal hoặc aggregation riêng, dùng `@Query` và DTO. Đây là cách thay cho nhiều trường hợp OGM `Session.query()` hoặc `@QueryResult`.
+When a query requires custom conditions, traversals, or aggregations, use `@Query` and a DTO. This replaces many cases of OGM `Session.query()` or `@QueryResult`.
 
-Ví dụ chỉ cần tên người và tên những người bạn:
+Example needing only a person's name and the names of their friends:
 
 ~~~java
 import java.util.List;
@@ -632,32 +632,32 @@ public interface PersonRepository extends Neo4jRepository<Person, String> {
 }
 ~~~
 
-Cypher quyết định số hop và kiểu dữ liệu được trả. Ở ví dụ này chỉ lấy một bước `KNOWS`, không trả toàn bộ entity graph.
+Cypher determines the hop count and the returned data shape. This example fetches only one `KNOWS` step and does not return the entire entity graph.
 
-Khi dùng custom query trả về domain entity, query phải cung cấp đủ cấu trúc mà mapping cần. Nếu chỉ trả root node trong khi domain entity có nhiều relationship, object kết quả có thể là một phần graph. Không nên dùng object partial đó làm đầu vào cho `save()`, vì SDN xem domain object được gửi lên là mô tả trạng thái cần lưu và có thể xóa hoặc thay đổi relationship không được tải.
+When using a custom query that returns a domain entity, the query must supply the full structure required by the mapping. If it returns only the root node while the domain entity has multiple relationships, the resulting object may represent only a partial graph. Do not pass that partial object into `save()`, because SDN treats the submitted domain object as describing the desired state to persist and may delete or modify unloaded relationships.
 
-Quy tắc an toàn:
+Safety rules:
 
-- Query shape cho màn hình/report: trả projection hoặc DTO.
-- Query trả entity để tiếp tục cập nhật: bảo đảm mapping đủ các field và relationship cần bảo toàn.
-- Query cần mapping phức tạp không khớp entity: dùng `Neo4jClient` và mapper riêng.
-- Không dùng một DTO đọc báo cáo như entity command để ghi lại graph.
+- Query shape for a screen/report: return a projection or DTO.
+- Query returning an entity for subsequent updates: ensure it maps all fields and relationships that must be preserved.
+- Query requiring complex mapping that does not fit an entity: use `Neo4jClient` and a dedicated mapper.
+- Do not use a reporting read DTO as a command entity to write back to the graph.
 
-## 12. Thay @QueryResult bằng projection hoặc Neo4jClient
+## 12. Replacing @QueryResult with Projections or Neo4jClient
 
-OGM cũ có thể dùng `@QueryResult` để ánh xạ một hàng Cypher vào class kết quả tùy chỉnh. Trong SDN mới, arbitrary result mapping qua annotation này không còn được hỗ trợ.
+Legacy OGM could use `@QueryResult` to map a Cypher row into a custom result class. In modern SDN, arbitrary result mapping via this annotation is no longer supported.
 
-Chọn cách thay thế theo loại kết quả:
+Choose a replacement based on the result type:
 
-| Kết quả cũ | Cách thay trong SDN mới |
+| Legacy Result | Replacement in Modern SDN |
 |---|---|
-| Một entity hoặc collection entity | Repository method hoặc `@Query` trả entity đã mapping |
-| Một vài field scalar | Interface projection hoặc DTO |
-| Kết quả tổng hợp, nhiều alias | DTO projection với tên alias khớp field/constructor |
-| Map hoặc cấu trúc driver-specific | `Neo4jClient.fetchAs(...).mappedBy(...)` |
-| Kết quả không phải domain và cần xử lý đặc biệt | Custom repository fragment dùng `Neo4jClient` |
+| An entity or collection of entities | Repository method or `@Query` returning the mapped entity |
+| A few scalar fields | Interface projection or DTO |
+| Aggregated results, multiple aliases | DTO projection with alias names matching fields/constructor |
+| Map or driver-specific structures | `Neo4jClient.fetchAs(...).mappedBy(...)` |
+| Non-domain results needing special processing | Custom repository fragment using `Neo4jClient` |
 
-Ví dụ custom mapping với `Neo4jClient`:
+Custom mapping example with `Neo4jClient`:
 
 ~~~java
 public record RelationSummary(String personName, String relationType) {
@@ -698,15 +698,15 @@ public class RelationSummaryQueries {
 }
 ~~~
 
-`Neo4jClient` không tự suy ra domain model từ mọi cột trả về. Bạn chủ động ánh xạ từng record và giữ query/result contract rõ ràng.
+`Neo4jClient` does not automatically infer a domain model from arbitrary returned columns. You explicitly map each record and keep the query/result contract clear.
 
-## 13. Thay automatic index manager và các annotation schema
+## 13. Replacing the Automatic Index Manager and Schema Annotations
 
-Neo4j-OGM từng cung cấp automatic index manager với các annotation như `@Index`, `@CompositeIndex` và `@Required`. SDN mới không thay thế các annotation này bằng annotation domain tương đương.
+Neo4j-OGM previously provided an automatic index manager with annotations such as `@Index`, `@CompositeIndex`, and `@Required`. Modern SDN does not replace these annotations with equivalent domain annotations.
 
-Thay vào đó, quản lý index và constraint bằng migration có version, ví dụ dùng Neo4j Migrations hoặc công cụ migration schema tương tự.
+Instead, manage indexes and constraints with versioned migrations, for example using Neo4j Migrations or a similar schema migration tool.
 
-Ví dụ OGM:
+OGM example:
 
 ~~~java
 @CompositeIndex(properties = {"tagline", "released"})
@@ -722,7 +722,7 @@ public class Movie {
 }
 ~~~
 
-Ví dụ migration Cypher cho Neo4j hiện đại:
+Cypher migration example for modern Neo4j:
 
 ~~~cypher
 CREATE CONSTRAINT movie_title_unique IF NOT EXISTS
@@ -734,28 +734,28 @@ FOR (m:Movie)
 ON (m.tagline, m.released);
 ~~~
 
-`@Index(unique = true)` chuyển thành uniqueness constraint. `@CompositeIndex` chuyển thành index nhiều property. `@Required` cần được xem xét thành existence constraint nếu phiên bản và edition Neo4j mục tiêu hỗ trợ, hoặc được kiểm tra bằng validation trong ứng dụng/migration.
+`@Index(unique = true)` becomes a uniqueness constraint. `@CompositeIndex` becomes a multi-property index. `@Required` should be evaluated as an existence constraint if the target Neo4j version and edition support it, or enforced via application/migration validation.
 
-Không tạo index/constraint ngay trong mỗi lần ứng dụng khởi động. Migration schema có version giúp kiểm soát thứ tự rollout, dữ liệu hiện có, constraint vi phạm và nhiều phiên bản ứng dụng cùng hoạt động.
+Do not create indexes/constraints on every application startup. Versioned schema migrations help control rollout order, existing data, constraint violations, and multiple application versions running concurrently.
 
-## 14. Bookmark management không cần cấu hình như OGM cũ
+## 14. Bookmark Management Does Not Require Legacy OGM Configuration
 
-Các thành phần OGM/Spring Data cũ như:
+Legacy OGM/Spring Data components such as:
 
 - `@EnableBookmarkManagement`
 - `@UseBookmark`
 - `BookmarkManager`
 - `CaffeineBookmarkManager`
 
-đã bị loại khỏi quy trình cấu hình SDN mới. SDN tự sử dụng bookmark cho các transaction để hỗ trợ causal consistency, không cần bật annotation hoặc khai báo Caffeine bookmark manager theo cách cũ.
+have been removed from the modern SDN configuration workflow. SDN automatically uses bookmarks across transactions to support causal consistency, without needing annotations or a Caffeine bookmark manager configured the old way.
 
-Hãy xóa cấu hình và dependency chỉ phục vụ bookmark manager cũ sau khi kiểm tra không còn code riêng đang tham chiếu chúng. Nếu ứng dụng có yêu cầu đặc biệt về bookmark, dùng API bookmark manager được hỗ trợ bởi phiên bản SDN hiện hành và kiểm thử riêng.
+Remove configuration and dependencies that existed solely for the legacy bookmark manager after verifying no custom code still references them. If the application has special bookmark requirements, use the bookmark manager API supported by your current SDN version and test it separately.
 
-## 15. Transaction và truy cập Driver trực tiếp
+## 15. Transactions and Direct Driver Access
 
-Trong SDN mới, `Neo4jClient`, `Neo4jTemplate` và repository tích hợp với transaction của Spring. Có thể dùng `@Transactional` để gom nhiều thao tác repository và client vào cùng transaction.
+In modern SDN, `Neo4jClient`, `Neo4jTemplate`, and repositories integrate with Spring transactions. You can use `@Transactional` to group multiple repository and client operations into the same transaction.
 
-Ví dụ:
+Example:
 
 ~~~java
 import org.springframework.data.neo4j.core.Neo4jClient;
@@ -788,151 +788,151 @@ public class PersonCommandService {
 }
 ~~~
 
-Nếu dùng `Driver` trực tiếp, transaction do Driver quản lý không tự tham gia Spring transaction. Hãy chỉ dùng Driver cấp thấp khi cần API mà client không cung cấp, và tự quản lý transaction/commit/rollback trong phạm vi thao tác đó.
+If using `Driver` directly, transactions managed by the Driver do not automatically join Spring transactions. Use the low-level Driver only when you need an API that the client does not provide, and manage transaction/commit/rollback explicitly within that operation's scope.
 
-Không trộn hai transaction độc lập trong một nghiệp vụ rồi kỳ vọng chúng rollback cùng nhau. Đây là một trong các lỗi phổ biến khi chuyển từ OGM session sang Driver Session.
+Do not mix two independent transactions in a single business operation expecting them to roll back together. This is one of the most common mistakes when migrating from OGM sessions to Driver `Session`.
 
-## 16. Lưu ý quan trọng về session cache và partial graph
+## 16. Important Notes on Session Cache and Partial Graphs
 
-OGM Session giữ identity map và session cache. Trong cùng session, load lại một entity có thể trả object đã được cache; subgraph có thể mở rộng khi các relationship khác được load. OGM còn theo dõi những thay đổi trong object graph để tạo Cypher cập nhật delta.
+OGM `Session` maintained an identity map and session cache. Within the same session, reloading an entity could return the cached object; a subgraph could expand as additional relationships were loaded. OGM also tracked changes in the object graph to generate delta update Cypher.
 
-SDN mới không giữ OGM session cache và không dựa vào dirty tracking theo cùng cơ chế. Mỗi lần đọc tạo object theo kết quả mapping của query. Vì vậy:
+Modern SDN does not maintain an OGM session cache and does not rely on dirty tracking via the same mechanism. Each read creates objects based on the query's mapping result. Therefore:
 
-- Không giả định hai lần gọi repository luôn trả cùng một Java object instance.
-- Không giả định object giữ trạng thái đồng bộ tự động với database sau khi một transaction khác cập nhật.
-- Gọi `save()` tường minh khi muốn ghi thay đổi.
-- Sau custom query chỉ trả một phần graph, không dùng object đó để ghi toàn bộ aggregate nếu chưa tải đủ dữ liệu cần bảo toàn.
-- Tránh giữ entity qua nhiều request như một session-managed object.
+- Do not assume two repository calls always return the same Java object instance.
+- Do not assume an object stays automatically synchronized with the database after another transaction updates it.
+- Call `save()` explicitly when you want to persist changes.
+- After a custom query that returns only part of a graph, do not use that object to write the entire aggregate unless all data that must be preserved was loaded.
+- Avoid holding entities across multiple requests as session-managed objects.
 
-Nếu cần xử lý một graph aggregate, hãy xác định rõ aggregate root, các relationship được sở hữu và ranh giới cập nhật. Nếu chỉ cần đọc, dùng projection/DTO để tránh biến kết quả đọc thành một graph command không đầy đủ.
+When processing a graph aggregate, clearly define the aggregate root, owned relationships, and update boundaries. When only reading, use projections/DTOs to avoid turning a read result into an incomplete graph command.
 
-## 17. Trình tự migration đề xuất
+## 17. Recommended Migration Sequence
 
-Chia chuyển đổi thành các giai đoạn có thể xác minh độc lập:
+Break the conversion into independently verifiable phases:
 
-### Giai đoạn 1: Kiểm kê ứng dụng OGM
+### Phase 1: Inventory the OGM Application
 
-- Ghi nhận phiên bản Spring Data Neo4j, Neo4j-OGM, Spring Boot và Neo4j server.
-- Tìm tất cả import `org.neo4j.ogm.*`.
-- Tìm `SessionFactory`, `Session`, `@Depth`, `@Fetch`, `@QueryResult`.
-- Tìm `@RelationshipEntity`, `@StartNode`, `@EndNode`.
-- Tìm `@Index`, `@CompositeIndex`, `@Required` và bookmark manager.
-- Liệt kê custom Cypher, transaction và code dùng Driver trực tiếp.
+- Record the versions of Spring Data Neo4j, Neo4j-OGM, Spring Boot, and Neo4j server.
+- Find all `org.neo4j.ogm.*` imports.
+- Find `SessionFactory`, `Session`, `@Depth`, `@Fetch`, `@QueryResult`.
+- Find `@RelationshipEntity`, `@StartNode`, `@EndNode`.
+- Find `@Index`, `@CompositeIndex`, `@Required`, and bookmark managers.
+- List custom Cypher, transactions, and code using `Driver` directly.
 
-### Giai đoạn 2: Chuẩn hóa kết nối
+### Phase 2: Standardize Connectivity
 
-- Chuyển database embedded sang Neo4j server nếu còn sử dụng.
-- Chuyển HTTP transport sang Bolt.
-- Xác nhận authentication, TLS, routing và database selection.
-- Kiểm tra ứng dụng OGM cũ hoạt động ổn định qua Bolt trước khi thay mapping.
+- Move an embedded database to a Neo4j server if still in use.
+- Switch HTTP transport to Bolt.
+- Verify authentication, TLS, routing, and database selection.
+- Verify the legacy OGM application works stably over Bolt before changing the mapping.
 
-### Giai đoạn 3: Chuyển dependency và cấu hình
+### Phase 3: Migrate Dependencies and Configuration
 
-- Loại bỏ OGM dependencies.
-- Thêm starter SDN mới.
-- Đổi property URI/authentication.
-- Để Spring Boot quản lý Driver và transaction infrastructure.
-- Xác minh ứng dụng khởi động và kết nối được database.
+- Remove OGM dependencies.
+- Add the new SDN starter.
+- Update URI/authentication properties.
+- Let Spring Boot manage the Driver and transaction infrastructure.
+- Verify the application starts and connects to the database.
 
-### Giai đoạn 4: Chuyển entity mapping
+### Phase 4: Migrate Entity Mapping
 
-- Đổi `@NodeEntity` thành `@Node`.
-- Đổi import `@Id`, `@GeneratedValue`, `@Property`, `@Relationship`.
-- Chuyển relationship entity sang `@RelationshipProperties`.
-- Chuyển endpoint mapping sang `@TargetNode` và direction rõ ràng.
-- Kiểm tra ID strategy, label, property name, relationship type và direction.
+- Change `@NodeEntity` to `@Node`.
+- Update imports for `@Id`, `@GeneratedValue`, `@Property`, and `@Relationship`.
+- Convert relationship entities to `@RelationshipProperties`.
+- Convert endpoint mapping to `@TargetNode` and explicit direction.
+- Verify ID strategies, labels, property names, relationship types, and directions.
 
-### Giai đoạn 5: Chuyển session và transaction
+### Phase 5: Migrate Sessions and Transactions
 
-- Đổi `Session.load` thành repository finder hoặc template load.
-- Đổi `Session.save` thành repository/template save.
-- Đổi `Session.query` thành `Neo4jClient` hoặc `@Query`.
-- Đổi transaction sang Spring `@Transactional`/transaction manager.
-- Loại bỏ OGM session cache, dirty tracking và code phụ thuộc identity map.
+- Replace `Session.load` with repository finders or template loads.
+- Replace `Session.save` with repository/template saves.
+- Replace `Session.query` with `Neo4jClient` or `@Query`.
+- Switch transactions to Spring `@Transactional`/transaction managers.
+- Remove OGM session cache, dirty tracking, and code relying on identity maps.
 
-### Giai đoạn 6: Chuyển depth và result mapping
+### Phase 6: Migrate Depth and Result Mapping
 
-- Xóa `@Depth` và tham số depth trong session methods.
-- Tạo projection/DTO cho từng read use case.
-- Viết custom Cypher cho traversal đặc biệt.
-- Thay `@QueryResult` bằng DTO projection hoặc custom mapper.
-- Kiểm tra không lưu object partial được trả về từ query chỉ đọc một phần graph.
+- Remove `@Depth` and depth parameters in session methods.
+- Create projections/DTOs for each read use case.
+- Write custom Cypher for specialized traversals.
+- Replace `@QueryResult` with DTO projections or custom mappers.
+- Verify that partial objects returned from partial-graph read queries are not saved back.
 
-### Giai đoạn 7: Chuyển schema và bookmark
+### Phase 7: Migrate Schema and Bookmarks
 
-- Chuyển index/constraint annotations sang migration Cypher có version.
-- Xác minh constraint trên dữ liệu hiện có trước khi tạo.
-- Xóa cấu hình bookmark OGM cũ.
-- Xác nhận bookmark management của SDN hoạt động theo cấu hình mới.
+- Convert index/constraint annotations into versioned Cypher migrations.
+- Verify constraints against existing data before creating them.
+- Remove legacy OGM bookmark configuration.
+- Confirm SDN's bookmark management works with the new configuration.
 
-### Giai đoạn 8: Kiểm thử và triển khai
+### Phase 8: Testing and Deployment
 
-- Kiểm thử repository CRUD và mapping.
-- Kiểm thử các relationship có property.
-- So sánh kết quả query quan trọng giữa ứng dụng cũ và mới.
-- Kiểm thử rollback, transaction và concurrency.
-- Đo query plan, số record trả về và memory khi thay depth bằng projections.
-- Triển khai theo môi trường staging trước production và có kế hoạch rollback ứng dụng.
+- Test repository CRUD and mapping.
+- Test relationships with properties.
+- Compare critical query results between the old and new applications.
+- Test rollbacks, transactions, and concurrency.
+- Measure query plans, returned record counts, and memory when replacing depth with projections.
+- Deploy to staging before production and keep an application rollback plan ready.
 
-## 18. Checklist xác minh sau migration
+## 18. Post-Migration Verification Checklist
 
-| Hạng mục | Câu hỏi cần xác nhận |
+| Item | Question to Confirm |
 |---|---|
-| Dependency | Không còn OGM backend trong ứng dụng SDN mới? |
-| Transport | Mọi kết nối dùng Bolt và URI đúng môi trường? |
-| Authentication | Username/password/TLS được chuyển đúng? |
-| Node mapping | Label cũ được giữ nguyên? |
-| Property mapping | Tên property graph không bị đổi ngoài dự kiến? |
-| Identity | Business key/internal ID vẫn trỏ đúng node? |
-| Relationship | Type, direction và cardinality được giữ nguyên? |
-| Relationship properties | Property class có `@RelationshipId` và đúng một `@TargetNode`? |
-| Session | Không còn phụ thuộc OGM identity map hoặc dirty tracking? |
-| Depth | Mỗi read use case đã có projection hoặc Cypher tương ứng? |
-| Result mapping | `@QueryResult` đã chuyển thành DTO/projection/custom mapping? |
-| Partial graph | Không ghi lại domain object được load thiếu relationship? |
-| Schema | Index/constraint được quản lý qua migration và đã xác minh? |
-| Bookmark | Cấu hình OGM cũ đã được gỡ? |
-| Transaction | Repository, Template và Client tham gia đúng Spring transaction? |
-| Performance | Query mới không tải nhiều graph hơn use case cần? |
+| Dependencies | No OGM backend remains in the modern SDN application? |
+| Transport | All connections use Bolt and the environment's proper URI? |
+| Authentication | Username/password/TLS migrated properly? |
+| Node mapping | Old labels preserved? |
+| Property mapping | Graph property names not unintentionally changed? |
+| Identity | Business keys/internal IDs still point to the right nodes? |
+| Relationships | Types, directions, and cardinalities preserved? |
+| Relationship properties | Property class has `@RelationshipId` and exactly one `@TargetNode`? |
+| Session | No remaining reliance on OGM identity map or dirty tracking? |
+| Depth | Each read use case has a matching projection or Cypher query? |
+| Result mapping | `@QueryResult` migrated to DTOs/projections/custom mapping? |
+| Partial graphs | Domain objects loaded with missing relationships are not saved back? |
+| Schema | Indexes/constraints managed via migrations and verified? |
+| Bookmarks | Legacy OGM configuration removed? |
+| Transactions | Repositories, Template, and Client participate properly in Spring transactions? |
+| Performance | New queries do not load more of the graph than the use case needs? |
 
-## 19. Những lỗi thường gặp khi chuyển đổi
+## 19. Common Errors During Conversion
 
-| Hiện tượng | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | How to Handle It |
 |---|---|---|
-| Ứng dụng không khởi động do thiếu class OGM | Code vẫn import `org.neo4j.ogm.*` hoặc dependency cũ bị xóa | Thay annotation và API bằng SDN mới |
-| Không kết nối được database | Vẫn dùng embedded/HTTP hoặc property cũ | Dùng Bolt và property `spring.neo4j.*` |
-| Entity đọc được nhưng ghi sai label | `@Node` không giữ label cũ | Đặt label rõ bằng `@Node("OldLabel")` |
-| Relationship không được hydrate | Direction hoặc type sai | So sánh mapping với dữ liệu graph và khai báo direction tường minh |
-| Relationship properties không lưu | Thiếu `@RelationshipId` hoặc `@TargetNode` | Bổ sung đúng metadata theo SDN |
-| Code không còn biên dịch với `@Depth` | API depth đã bị loại bỏ | Dùng projection hoặc custom Cypher |
-| Query tải quá nhiều node | SDN đi theo các relationship được khai báo trong model, đặc biệt mapping hai chiều | Giới hạn read shape bằng projection/DTO và xem lại domain mapping |
-| Save làm mất relationship | Entity trả về từ custom query không chứa đủ graph | Không save partial entity; tải đầy đủ hoặc dùng DTO cho read |
-| `@QueryResult` không còn hoạt động | SDN không hỗ trợ arbitrary mapping theo annotation OGM | Dùng DTO projection hoặc `Neo4jClient` |
-| Index không được tạo lúc startup | Automatic index manager đã bị loại | Tạo migration Cypher có version |
-| Bookmark class không tìm thấy | Bookmark manager OGM đã bị loại | Xóa cấu hình cũ và dùng cơ chế bookmark tự động |
-| Thao tác Driver không rollback cùng service | Driver transaction độc lập Spring transaction | Dùng Neo4jClient/Template hoặc quản lý transaction riêng có chủ đích |
-| Dữ liệu trong object cũ không cập nhật | Trước đây code dựa vào session cache/identity map | Đọc lại entity trong transaction mới khi cần dữ liệu mới nhất |
+| Application fails to start due to missing OGM classes | Code still imports `org.neo4j.ogm.*` or legacy dependency was removed | Replace annotations and APIs with modern SDN |
+| Cannot connect to database | Still using embedded/HTTP or legacy properties | Use Bolt and `spring.neo4j.*` properties |
+| Entity reads fine but writes wrong label | `@Node` did not preserve the old label | Specify the label explicitly with `@Node("OldLabel")` |
+| Relationships are not hydrated | Wrong direction or type | Compare mapping with graph data and declare direction explicitly |
+| Relationship properties are not saved | Missing `@RelationshipId` or `@TargetNode` | Add the required metadata per SDN |
+| Code fails to compile with `@Depth` | Depth APIs were removed | Use projections or custom Cypher |
+| Query loads too many nodes | SDN follows relationships declared in the model, especially bidirectional mappings | Limit read shape with projections/DTOs and review domain mapping |
+| Save loses relationships | Entity returned from custom query lacks the full graph | Do not save partial entities; load fully or use DTOs for reads |
+| `@QueryResult` no longer works | SDN does not support arbitrary mapping via OGM annotations | Use DTO projections or `Neo4jClient` |
+| Indexes are not created at startup | Automatic index manager was removed | Create versioned Cypher migrations |
+| Bookmark class not found | Legacy OGM bookmark manager was removed | Remove old configuration and use automatic bookmarking |
+| Driver operations do not roll back with service | Driver transactions are independent of Spring transactions | Use `Neo4jClient`/Template or manage separate transactions intentionally |
+| Data in old objects does not update | Code previously relied on session cache/identity map | Re-read entities in a new transaction when fresh data is needed |
 
-## 20. Nguyên tắc cần nhớ
+## 20. Key Principles to Remember
 
-- SDN mới không dùng Neo4j-OGM; hãy loại bỏ OGM dependencies khi chuyển.
-- SDN mới cần Bolt và Neo4j server, không dùng embedded database hoặc HTTP transport.
-- `@NodeEntity` chuyển thành `@Node`; annotation mapping dùng package SDN schema.
-- `@RelationshipEntity` chuyển thành `@RelationshipProperties`, endpoint còn lại được đánh dấu `@TargetNode`.
-- OGM `SessionFactory` và OGM `Session` không tương đương với Neo4j Driver `Session`.
-- Repository, `Neo4jTemplate` và `Neo4jClient` là các abstraction chính trong SDN.
-- `@Depth` và load/save depth không có tham số số nguyên thay thế trực tiếp.
-- Projection và custom Cypher xác định phần graph cần đọc; tránh mapping hai chiều không cần thiết.
-- Không ghi lại domain object được trả về từ một query chỉ hydrate một phần graph.
-- `@QueryResult` chuyển thành projection, DTO hoặc custom mapping bằng `Neo4jClient`.
-- `@Index`, `@CompositeIndex` và `@Required` cần được thay bằng schema migration có version.
-- Bookmark management được SDN thực hiện tự động; gỡ cấu hình OGM cũ.
-- Driver transaction trực tiếp không tự tham gia Spring-managed transaction.
-- Kiểm thử label, property, ID, relationship direction, query shape và transaction trước khi triển khai.
+- Modern SDN does not use Neo4j-OGM; remove OGM dependencies when migrating.
+- Modern SDN requires Bolt and a Neo4j server, not an embedded database or HTTP transport.
+- `@NodeEntity` becomes `@Node`; mapping annotations use the SDN schema package.
+- `@RelationshipEntity` becomes `@RelationshipProperties`, and the opposite endpoint is marked with `@TargetNode`.
+- OGM `SessionFactory` and OGM `Session` are not equivalent to Neo4j Driver `Session`.
+- Repositories, `Neo4jTemplate`, and `Neo4jClient` are the primary abstractions in SDN.
+- `@Depth` and load/save depth have no direct integer-parameter replacement.
+- Projections and custom Cypher define the portion of the graph to read; avoid unnecessary bidirectional mappings.
+- Do not write back a domain object returned from a query that only hydrated part of the graph.
+- `@QueryResult` becomes projections, DTOs, or custom mapping with `Neo4jClient`.
+- `@Index`, `@CompositeIndex`, and `@Required` should be replaced with versioned schema migrations.
+- Bookmark management is handled automatically by SDN; remove legacy OGM configuration.
+- Direct Driver transactions do not automatically join Spring-managed transactions.
+- Test labels, properties, IDs, relationship directions, query shapes, and transactions before deploying.
 
-Chuyển từ Neo4j-OGM sang Spring Data Neo4j mới là thay đổi về persistence architecture. Khi đã thay annotation, session và depth API đúng cách, ứng dụng sẽ dùng Spring Mapping Context, Neo4j Java Driver và các abstraction repository/client/template thống nhất. Điều quan trọng nhất là xác định lại graph nào được đọc và ghi cho từng use case, để query mới không vô tình tải quá nhiều dữ liệu hoặc ghi đè những relationship chưa được tải.
+Migrating from Neo4j-OGM to modern Spring Data Neo4j is a change in persistence architecture. Once annotations, sessions, and depth APIs are properly replaced, the application uses the Spring Mapping Context, Neo4j Java Driver, and unified repository/client/template abstractions. The most important part is redefining which graph is read and written for each use case so new queries do not accidentally load too much data or overwrite unloaded relationships.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Data Neo4j 8.2 – Migrating from SDN+OGM to SDN](https://docs.spring.io/spring-data/neo4j/reference/appendix/migrating.html)
 - [Spring Data Neo4j 8.2 – Metadata-based Mapping](https://docs.spring.io/spring-data/neo4j/reference/object-mapping/metadata-based-mapping.html)

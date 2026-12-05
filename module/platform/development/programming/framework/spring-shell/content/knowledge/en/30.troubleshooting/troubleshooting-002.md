@@ -1,45 +1,45 @@
-# Lệnh không được khám phá do package, bean hoặc thiếu cấu hình đăng ký
+# Commands Not Discovered Due to Package, Bean, or Missing Registration Configuration
 
-Một command Spring Shell có thể được viết đúng cú pháp nhưng không xuất hiện trong `help`, không được gọi tên trong shell hoặc trả về lỗi command không tồn tại. Nguyên nhân thường nằm ở một trong ba lớp: class chứa command không được Spring tạo thành bean, package không nằm trong vùng scan, hoặc ứng dụng chưa bật đúng cơ chế đăng ký command cho phiên bản Spring Shell đang dùng.
+A Spring Shell command may be syntactically valid yet not appear in `help`, fail to resolve by name in the shell, or return a command-not-found error. The cause usually lies in one of three layers: the class containing the command is not created as a Spring bean, its package falls outside the scan scope, or the application has not enabled the proper command registration mechanism for the Spring Shell version in use.
 
-Khi chẩn đoán, cần xác định chính xác ứng dụng dùng Spring Shell 3.x legacy annotation, 3.x annotation model mới hay Spring Shell 4.x. Ba mô hình này có quy tắc discovery khác nhau. Đặc biệt, `@Command` trong annotation model 3.x cần cấu hình đăng ký tường minh; Spring Shell 4 dùng cơ chế tự động trong Spring Boot nhưng vẫn yêu cầu command class được Spring quản lý và không bị loại khỏi component scan.
+When diagnosing, determine accurately whether the application uses the Spring Shell 3.x legacy annotation model, the 3.x new annotation model, or Spring Shell 4.x. These three models follow different discovery rules. In particular, `@Command` in the 3.x annotation model requires explicit registration configuration; Spring Shell 4 uses automatic scanning in Spring Boot but still requires the command class to be Spring-managed and not excluded from component scanning.
 
-## 1. Nhận diện đúng triệu chứng
+## 1. Identifying the Exact Symptom
 
-Các triệu chứng thường gặp:
+Common symptoms:
 
-- Command không xuất hiện trong danh sách `help` hoặc `commands`.
-- Gõ tên command nhận thông báo không tìm thấy command.
-- Ứng dụng khởi động bình thường, nhưng chỉ có các command built-in như `help`, `quit` hoặc `version`.
-- Một command class có thể inject service trong một test khác, nhưng khi chạy shell lại không thấy command.
-- Command hoạt động ở máy developer nhưng biến mất khi chạy profile, module hoặc cấu hình đóng gói khác.
-- Command programmatic được viết thành method nhưng không có bean `Command`/`CommandRegistration` tương ứng trong application context.
+- The command does not appear in `help` or `commands` output.
+- Typing the command name produces a command-not-found message.
+- The application starts normally, but only built-in commands such as `help`, `quit`, or `version` are available.
+- A command class can inject services in another test, yet when running the shell, the command is missing.
+- The command works on a developer's machine but disappears under a different profile, module, or packaging configuration.
+- A programmatic command is written as a method, but no corresponding `Command`/`CommandRegistration` bean exists in the application context.
 
-Trước tiên, phân biệt hai tình huống:
+First, distinguish between two situations:
 
-| Tình huống | Hướng kiểm tra |
+| Situation | What to Check |
 |---|---|
-| Command hoàn toàn không có trong help/registry | Package scan, Spring bean và command registration |
-| Command có trong help nhưng không chạy được hoặc đang unavailable | Tên command, availability provider, argument/option, quyền và lỗi khi thực thi |
+| Command is completely absent from help/registry | Package scanning, Spring bean creation, and command registration |
+| Command appears in help but cannot run or is unavailable | Command name, availability provider, arguments/options, permissions, and execution errors |
 
-Đừng bắt đầu bằng cách sửa parser hoặc option nếu command còn chưa được đăng ký.
+Do not start by debugging parsers or options if the command has not even been registered yet.
 
-## 2. Xác định phiên bản và command model
+## 2. Determining Version and Command Model
 
-Spring Shell có nhiều cách khai báo command. Hãy kiểm tra dependency đang được resolve và import thực tế trong source trước khi thay annotation.
+Spring Shell supports multiple ways of declaring commands. Check the resolved dependencies and actual imports in source code before changing annotations.
 
-| Mô hình | Class/method annotation | Cấu hình đăng ký |
+| Model | Class/method annotation | Registration configuration |
 |---|---|---|
-| Spring Shell 3.x legacy | `@ShellComponent` trên class, `@ShellMethod` trên method | Component scan của Spring phát hiện `@ShellComponent` |
-| Spring Shell 3.x annotation model mới | `@Command` trên method, có thể có `@Command` cấp class | `@EnableCommand` hoặc `@CommandScan`, kể cả khi dùng Spring Boot |
-| Spring Shell 4.x với Spring Boot | `@Component`/`@Service` trên class, `@Command` trên method | Spring Boot auto-configuration tự bật command scanning |
-| Spring Shell 4.x không dùng Spring Boot | Spring-managed command class, `@Command` trên method | `@EnableCommand` trên configuration class |
-| Programmatic registration | Bean `Command` trong 4.x hoặc API registration tương ứng của 3.x | Command bean/registration phải được tạo trong application context |
+| Spring Shell 3.x legacy | `@ShellComponent` on class, `@ShellMethod` on method | Spring component scanning detects `@ShellComponent` |
+| Spring Shell 3.x new annotation model | `@Command` on method, optionally `@Command` at class level | `@EnableCommand` or `@CommandScan`, even when using Spring Boot |
+| Spring Shell 4.x with Spring Boot | `@Component`/`@Service` on class, `@Command` on method | Spring Boot auto-configuration enables command scanning automatically |
+| Spring Shell 4.x without Spring Boot | Spring-managed command class, `@Command` on method | `@EnableCommand` on a configuration class |
+| Programmatic registration | `Command` bean in 4.x or corresponding registration API in 3.x | Command bean/registration must be created in the application context |
 
-Các import cũng khác nhau:
+Imports also differ:
 
 ```java
-// Spring Shell 3.x annotation model mới
+// Spring Shell 3.x new annotation model
 import org.springframework.shell.command.annotation.Command;
 import org.springframework.shell.command.annotation.EnableCommand;
 
@@ -48,11 +48,11 @@ import org.springframework.shell.core.command.annotation.Command;
 import org.springframework.shell.core.command.annotation.EnableCommand;
 ```
 
-Với Spring Shell 3.x legacy, import nằm trong `org.springframework.shell.standard`, ví dụ `ShellComponent` và `ShellMethod`. Không ghép annotation của một mô hình với registration configuration của mô hình khác.
+For Spring Shell 3.x legacy, imports live under `org.springframework.shell.standard`, such as `ShellComponent` and `ShellMethod`. Do not mix annotations from one model with the registration configuration of another.
 
-## 3. Kiểm tra class command có phải Spring bean không
+## 3. Checking Whether the Command Class Is a Spring Bean
 
-Với annotation model mới của Spring Shell 4, class chứa method `@Command` phải là Spring-managed bean. Dùng `@Component`, `@Service` hoặc một stereotype phù hợp:
+With Spring Shell 4's new annotation model, the class containing `@Command` methods must be a Spring-managed bean. Use `@Component`, `@Service`, or another appropriate stereotype:
 
 ```java
 import org.springframework.shell.core.command.annotation.Command;
@@ -68,12 +68,12 @@ public class ProjectCommands {
 }
 ```
 
-Nếu class chỉ là Java object thông thường, Spring không tạo bean và Spring Shell không thể tìm command method trong application context.
+If the class is just a plain Java object, Spring does not create a bean and Spring Shell cannot find the command method in the application context.
 
-Ví dụ sai:
+Incorrect example:
 
 ```java
-// Không có stereotype và không được khai báo bằng @Bean.
+// No stereotype and not declared via @Bean.
 public class ProjectCommands {
 
     @Command(name = "project list")
@@ -83,11 +83,11 @@ public class ProjectCommands {
 }
 ```
 
-Nếu muốn khai báo command bằng `@Bean`, hãy dùng programmatic model với kiểu `Command` trong Spring Shell 4 như phần 10. Không tạo một object command annotation rồi giả định rằng chỉ cần khai báo bean là mọi cơ chế annotation discovery sẽ tự áp dụng.
+If you want to declare a command using `@Bean`, use the programmatic model with the `Command` type in Spring Shell 4 as shown in section 10. Do not create an annotated command object and assume that merely declaring it as a bean will automatically apply annotation discovery.
 
-### Trường hợp legacy 3.x
+### Legacy 3.x Case
 
-Với Spring Shell 3.3 legacy annotation, class cần `@ShellComponent` và method cần `@ShellMethod`:
+With Spring Shell 3.3 legacy annotations, the class needs `@ShellComponent` and the method needs `@ShellMethod`:
 
 ```java
 import org.springframework.shell.standard.ShellComponent;
@@ -103,13 +103,13 @@ public class ProjectCommands {
 }
 ```
 
-`@ShellComponent` là stereotype được meta-annotate bằng `@Component`, vì vậy nó vừa đánh dấu bean vừa giới hạn những bean được xét để tạo shell command. Chỉ đặt `@ShellMethod` trên một class không được Spring phát hiện thì chưa đủ.
+`@ShellComponent` is a stereotype meta-annotated with `@Component`, so it both marks the bean and narrows down which beans are inspected for shell commands. Placing `@ShellMethod` alone on a class not discovered by Spring is not enough.
 
-## 4. Kiểm tra package có nằm trong component scan không
+## 4. Checking Whether the Package Is Covered by Component Scanning
 
-`@SpringBootApplication` bao gồm component scanning bắt đầu từ package của class application và đi xuống các package con. Nếu command nằm ngoài cây package này, bean có thể không được tạo.
+`@SpringBootApplication` includes component scanning starting from the application class's package and descending into subpackages. If commands live outside this package tree, beans might not be created.
 
-Ví dụ cấu trúc:
+Example structure:
 
 ```text
 com.acme.catalog
@@ -121,9 +121,9 @@ com.acme.cli.commands
   ProjectCommands.java
 ```
 
-Nếu `CatalogApplication` nằm trong `com.acme.catalog`, package `com.acme.cli.commands` không phải package con nên không tự động được scan.
+If `CatalogApplication` is in `com.acme.catalog`, the package `com.acme.cli.commands` is not a subpackage and will not be scanned automatically.
 
-### Cách 1: Đặt application class ở package gốc chung
+### Option 1: Place the Application Class in a Common Root Package
 
 ```text
 com.acme
@@ -132,9 +132,9 @@ com.acme
   cli/commands/
 ```
 
-Đây thường là cấu trúc đơn giản nhất khi các module thuộc cùng một ứng dụng.
+This is usually the simplest structure when modules belong to the same application.
 
-### Cách 2: Khai báo base package tường minh
+### Option 2: Declare Base Packages Explicitly
 
 ```java
 import org.springframework.boot.autoconfigure.SpringBootApplication;
@@ -150,7 +150,7 @@ public class CatalogApplication {
 }
 ```
 
-Để tránh lỗi do đổi package khi refactor, có thể dùng `basePackageClasses`:
+To avoid breakage when renaming packages during refactoring, you can use `basePackageClasses`:
 
 ```java
 @SpringBootApplication
@@ -162,11 +162,11 @@ public class CatalogApplication {
 }
 ```
 
-`basePackageClasses` lấy package từ các class marker nên an toàn hơn chuỗi package khi đổi tên package.
+`basePackageClasses` derives packages from marker classes, making it safer than package name strings during package renames.
 
-### Cách 3: Import một command class cụ thể
+### Option 3: Import a Specific Command Class
 
-Khi chỉ có một số class nằm ngoài component scan, có thể dùng `@Import` để đưa class đó vào application context:
+When only a few classes reside outside component scanning, you can use `@Import` to bring them into the application context:
 
 ```java
 import org.springframework.context.annotation.Import;
@@ -177,13 +177,13 @@ public class CatalogApplication {
 }
 ```
 
-`ProjectCommands` vẫn cần là class phù hợp để Spring tạo bean và các dependency constructor của nó phải được đáp ứng.
+`ProjectCommands` still needs to be a valid class for Spring bean creation, and its constructor dependencies must be satisfied.
 
-## 5. Kiểm tra component scan có loại command package không
+## 5. Checking Whether Component Scan Excludes the Command Package
 
-Một cấu hình `@ComponentScan` có thể có `excludeFilters`. Nếu filter loại package hoặc stereotype của command, Spring không tạo bean dù class nằm dưới package gốc.
+A `@ComponentScan` configuration may specify `excludeFilters`. If a filter excludes the command package or stereotype, Spring will not create the bean even when the class sits under the root package.
 
-Ví dụ cần kiểm tra:
+Example to inspect:
 
 ```java
 @ComponentScan(
@@ -195,23 +195,23 @@ class ApplicationComponentScan {
 }
 ```
 
-Filter trên loại package command ra khỏi scan. Bỏ filter hoặc thu hẹp pattern để command class được phát hiện.
+The filter above excludes the command package from scanning. Remove the filter or narrow the pattern so command classes are discovered.
 
-Rà soát các cấu hình sau:
+Audit the following configurations:
 
-- `@ComponentScan` trên application class hoặc configuration class.
-- `excludeFilters` loại `@Component`, `@Service` hoặc package command.
-- `useDefaultFilters = false` khiến stereotype mặc định không còn được quét.
-- Các module cấu hình scan riêng trong test và production.
-- `@Profile`, `@ConditionalOnProperty`, `@ConditionalOnClass` hoặc condition khác khiến bean không được tạo ở profile hiện tại.
+- `@ComponentScan` on the application class or configuration classes.
+- `excludeFilters` excluding `@Component`, `@Service`, or command packages.
+- `useDefaultFilters = false` causing default stereotypes to no longer be scanned.
+- Separate scan configurations across modules for test and production.
+- `@Profile`, `@ConditionalOnProperty`, `@ConditionalOnClass`, or other conditions preventing bean creation in the current profile.
 
-Nếu command bean chỉ biến mất ở một môi trường, so sánh active profiles và điều kiện tạo bean trước khi thay đổi code command.
+If a command bean only disappears in one environment, compare active profiles and bean conditions before changing command code.
 
-## 6. Với annotation model 3.x, đừng quên EnableCommand hoặc CommandScan
+## 6. For the 3.x Annotation Model, Do Not Forget EnableCommand or CommandScan
 
-Đây là nguyên nhân rất phổ biến khi dùng annotation model mới trong Spring Shell 3.x: `@Command` chỉ đánh dấu candidate method, nhưng bản thân nó không đăng ký target class.
+This is a very common cause when using the new annotation model in Spring Shell 3.x: `@Command` only marks candidate methods, but by itself does not register target classes.
 
-### Đăng ký class tường minh bằng `@EnableCommand`
+### Registering Classes Explicitly with `@EnableCommand`
 
 ```java
 import org.springframework.context.annotation.Configuration;
@@ -223,7 +223,7 @@ public class ShellCommandConfiguration {
 }
 ```
 
-Có thể truyền nhiều class:
+You can pass multiple classes:
 
 ```java
 @EnableCommand({
@@ -236,9 +236,9 @@ public class ShellCommandConfiguration {
 }
 ```
 
-Kiểm tra class command có nằm trong danh sách hay không. Nếu vừa tạo `BillingCommands` nhưng quên thêm vào `@EnableCommand`, các command khác vẫn hoạt động còn command mới thì không xuất hiện.
+Verify whether the command class is in that list. If you just created `BillingCommands` and forgot to add it to `@EnableCommand`, existing commands still work while the new one will not appear.
 
-### Scan một package bằng `@CommandScan`
+### Scanning a Package with `@CommandScan`
 
 ```java
 import org.springframework.context.annotation.Configuration;
@@ -250,7 +250,7 @@ public class ShellCommandConfiguration {
 }
 ```
 
-Có thể dùng `basePackageClasses` để tránh chuỗi package:
+You can use `basePackageClasses` to avoid package name strings:
 
 ```java
 @Configuration(proxyBeanMethods = false)
@@ -259,17 +259,17 @@ public class ShellCommandConfiguration {
 }
 ```
 
-Nếu không khai báo package rõ ràng, `@CommandScan` scan từ package của class mang annotation. Đặt configuration class ở package quá hẹp có thể khiến command package khác bị bỏ sót.
+If no package is declared explicitly, `@CommandScan` scans starting from the package of the annotated class. Placing the configuration class in too narrow a package can leave other command packages unscanned.
 
-Trong Spring Shell 3.x annotation model mới, các cấu hình này vẫn cần thiết ngay cả khi ứng dụng dùng Spring Boot. Đừng nhầm với cơ chế Spring Shell 4.
+In the Spring Shell 3.x new annotation model, these configurations are still required even when the application uses Spring Boot. Do not confuse this with Spring Shell 4 behavior.
 
-## 7. Với Spring Shell 4, kiểm tra đúng cấu hình theo loại ứng dụng
+## 7. For Spring Shell 4, Check Configuration by Application Type
 
-### Ứng dụng Spring Boot
+### Spring Boot Applications
 
-Spring Shell 4 tự bật command scanning thông qua auto-configuration khi dùng Spring Boot. Không cần thêm `@EnableCommand` hoặc `@CommandScan` chỉ để kích hoạt scanning.
+Spring Shell 4 automatically enables command scanning via auto-configuration when using Spring Boot. You do not need to add `@EnableCommand` or `@CommandScan` solely to trigger scanning.
 
-Tuy nhiên, command class vẫn phải là Spring bean và phải nằm trong component scan:
+However, the command class must still be a Spring bean and covered by component scanning:
 
 ```java
 @SpringBootApplication
@@ -288,11 +288,11 @@ class ProjectCommands {
 }
 ```
 
-Nếu ứng dụng chỉ thêm `spring-shell-core` mà không có module auto-configuration hoặc starter tương ứng, Boot auto-configuration có thể không được nạp. Spring Shell 4 tách `spring-shell-core-autoconfigure` khỏi core; kiểm tra dependency tree và đảm bảo starter/module Boot phù hợp với phiên bản đang dùng.
+If the application only adds `spring-shell-core` without the corresponding auto-configuration module or starter, Boot auto-configuration might not load. Spring Shell 4 separates `spring-shell-core-autoconfigure` from core; inspect the dependency tree and ensure the Boot starter/module matches your version.
 
-### Ứng dụng Spring Framework không dùng Spring Boot
+### Spring Framework Applications Without Spring Boot
 
-Với ứng dụng không dùng Boot, phải bật command discovery tường minh:
+For applications not using Boot, command discovery must be enabled explicitly:
 
 ```java
 import org.springframework.context.annotation.Configuration;
@@ -304,48 +304,48 @@ public class ShellCommandConfiguration {
 }
 ```
 
-Nếu thiếu `@EnableCommand`, method `@Command` có thể nằm trong một class hợp lệ nhưng không được đăng ký vào shell.
+Without `@EnableCommand`, `@Command` methods may exist on a valid class yet never be registered into the shell.
 
-## 8. Đừng trộn package annotation giữa các phiên bản
+## 8. Do Not Mix Annotation Packages Across Versions
 
-Một dự án có thể compile nhờ dependency còn sót lại nhưng dùng annotation từ package khác phiên bản đang chạy. Hãy kiểm tra import ở command class và dependency tree.
+A project might compile thanks to leftover dependencies while using annotations from a package belonging to a different version than the runtime. Check imports in command classes and the dependency tree.
 
-| Phiên bản | Import `@Command` |
+| Version | `@Command` Import |
 |---|---|
 | Spring Shell 3.x annotation model | `org.springframework.shell.command.annotation.Command` |
 | Spring Shell 4.x | `org.springframework.shell.core.command.annotation.Command` |
-| Spring Shell 3.x legacy | `org.springframework.shell.standard.ShellMethod` (không dùng `@Command`) |
+| Spring Shell 3.x legacy | `org.springframework.shell.standard.ShellMethod` (does not use `@Command`) |
 
-Spring Shell 4 đã loại bỏ annotation legacy `@ShellComponent`, `@ShellMethod` và `@ShellOption`. Khi nâng cấp, chuyển sang annotation model 4.x thay vì giữ import cũ rồi chỉ thay dependency.
+Spring Shell 4 removed the legacy annotations `@ShellComponent`, `@ShellMethod`, and `@ShellOption`. When upgrading, migrate to the 4.x annotation model instead of keeping old imports and only swapping dependencies.
 
-Kiểm tra dependency đang được resolve:
+Inspect resolved dependencies:
 
 ```bash
 ./mvnw dependency:tree -Dincludes=org.springframework.shell
 ```
 
-Hoặc với Gradle:
+Or with Gradle:
 
 ```bash
 ./gradlew dependencyInsight --dependency spring-shell --configuration runtimeClasspath
 ```
 
-Đảm bảo không có nhiều major version Spring Shell cùng xuất hiện do dependency bắc cầu hoặc module cũ còn được khai báo.
+Make sure multiple Spring Shell major versions are not pulled in simultaneously via transitive dependencies or leftover module declarations.
 
-## 9. Kiểm tra bean có được tạo thành công không
+## 9. Checking Whether the Bean Was Created Successfully
 
-Một command class có thể nằm trong package scan nhưng vẫn không xuất hiện nếu quá trình tạo bean thất bại. Các nguyên nhân thường gặp:
+A command class can be within the scanned package yet still not appear if bean creation fails. Common causes:
 
-- Constructor injection thiếu service/repository bean.
-- Dependency bị loại khỏi profile hiện tại.
-- `@ConditionalOnProperty` không thỏa điều kiện.
-- Bean phụ thuộc class không có trên runtime classpath.
-- Hai bean cùng tên gây xung đột.
-- Circular dependency làm context khởi tạo thất bại.
+- Constructor injection is missing a service/repository bean.
+- A dependency is excluded from the active profile.
+- `@ConditionalOnProperty` does not evaluate to true.
+- The bean depends on a class absent from the runtime classpath.
+- Two beans share the same name and conflict.
+- A circular dependency prevents context initialization.
 
-Tìm các lỗi startup như `BeanCreationException`, `UnsatisfiedDependencyException`, `NoSuchBeanDefinitionException` hoặc lỗi condition. Không bỏ qua lỗi khởi động chỉ vì ứng dụng vẫn có thể chạy một phần hoặc log shell đã xuất hiện.
+Look for startup errors such as `BeanCreationException`, `UnsatisfiedDependencyException`, `NoSuchBeanDefinitionException`, or condition failures. Do not ignore startup errors just because the application partially runs or shell logs appear.
 
-Có thể kiểm tra bean bằng `ApplicationContext` trong test:
+You can verify the bean through `ApplicationContext` in a test:
 
 ```java
 @SpringBootTest
@@ -362,13 +362,13 @@ class ProjectCommandBeanTests {
 }
 ```
 
-Nếu assertion thất bại, tập trung vào component scan, stereotype, profile và điều kiện bean. Chưa cần kiểm tra parser hoặc completion.
+If the assertion fails, focus on component scanning, stereotypes, profiles, and bean conditions. There is no need to investigate parsing or completion yet.
 
-## 10. Nếu dùng programmatic registration, kiểm tra đúng bean registration
+## 10. If Using Programmatic Registration, Verify Bean Registration
 
-Không phải mọi ứng dụng đều dùng annotation. Spring Shell hỗ trợ khai báo command theo cách programmatic.
+Not every application uses annotations. Spring Shell supports declaring commands programmatically.
 
-Trong Spring Shell 4, khai báo bean có kiểu `Command`:
+In Spring Shell 4, declare a bean of type `Command`:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -388,13 +388,13 @@ public class ProgrammaticCommands {
 }
 ```
 
-Spring Shell 4 tự nạp các bean `Command` trong application context vào `CommandRegistry`. Nếu command không xuất hiện, kiểm tra configuration class có được import/scan không và factory method có thực sự tạo bean hay không.
+Spring Shell 4 automatically loads `Command` beans from the application context into `CommandRegistry`. If the command does not appear, check whether the configuration class is imported/scanned and whether the factory method actually creates the bean.
 
-Với Spring Shell 3.x, programmatic model dùng API `CommandRegistration` và `CommandCatalog`. Đừng sao chép code `Command.builder()` của 4.x vào dự án 3.3; kiểm tra đúng API của version 3.x đang chạy và bảo đảm registration/catalog customizer được khai báo thành bean.
+In Spring Shell 3.x, the programmatic model uses the `CommandRegistration` and `CommandCatalog` APIs. Do not copy 4.x `Command.builder()` code into a 3.3 project; check the exact API for your 3.x version and make sure the registration/catalog customizer is declared as a bean.
 
-## 11. Xác nhận command có trong registry sau khi context khởi tạo
+## 11. Confirming the Command Exists in the Registry After Context Initialization
 
-Trong Spring Shell 4, `CommandRegistry` là nơi giữ các command đã được biết đến. Có thể kiểm tra trực tiếp bằng integration test:
+In Spring Shell 4, `CommandRegistry` holds all known commands. You can verify directly with an integration test:
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -418,93 +418,93 @@ class ProjectCommandRegistrationTests {
 }
 ```
 
-`CommandRegistry` cũng có `getCommands()` và `getCommandsByPrefix(...)` để kiểm tra danh sách command. Dùng registry test để phân biệt lỗi bean discovery với lỗi thực thi command.
+`CommandRegistry` also provides `getCommands()` and `getCommandsByPrefix(...)` to inspect the command list. Use registry tests to distinguish bean discovery failures from command execution errors.
 
-Nếu bean class tồn tại nhưng `getCommandByName(...)` trả `null`, hãy kiểm tra annotation trên method, package import, command scanning và lỗi tạo command registration. Nếu registry có command nhưng `help` không hiển thị như mong đợi, kiểm tra trạng thái hidden/availability và group/help customization.
+If the bean class exists but `getCommandByName(...)` returns `null`, inspect method annotations, package imports, command scanning, and command registration creation errors. If the registry has the command but `help` does not display it as expected, check hidden/availability status and group/help customization.
 
-Trong Spring Shell 3.x, API registry/catalog khác với 4.x. Dùng `CommandCatalog` và API `CommandRegistration` đúng version thay vì import `CommandRegistry` từ package 4.x.
+In Spring Shell 3.x, registry/catalog APIs differ from 4.x. Use `CommandCatalog` and `CommandRegistration` APIs matching your version instead of importing `CommandRegistry` from 4.x packages.
 
-## 12. Kiểm tra tên command và trạng thái availability
+## 12. Checking Command Names and Availability State
 
-Sau khi xác nhận command đã được đăng ký, kiểm tra tên thực tế:
+After confirming the command is registered, verify the actual registered name:
 
-- Với legacy `@ShellMethod`, command key có thể được suy ra từ tên method nếu không khai báo `key`.
-- Với annotation model 3.x, kiểm tra thuộc tính `command` và alias.
-- Với Spring Shell 4, kiểm tra `@Command(name = ...)` và `alias`.
-- Với programmatic command, kiểm tra tên trong builder/registration.
+- With legacy `@ShellMethod`, the command key can be inferred from the method name if `key` is omitted.
+- With the 3.x annotation model, check the `command` attribute and aliases.
+- With Spring Shell 4, check `@Command(name = ...)` and `alias`.
+- With programmatic commands, check the name in the builder/registration.
 
-Một command có tên `project-list` không thể gọi bằng `project list` nếu không khai báo tên hoặc alias tương ứng. Kiểm tra help output để lấy tên mà shell đã đăng ký.
+A command named `project-list` cannot be invoked as `project list` unless a matching name or alias is declared. Check `help` output to see the exact name registered by the shell.
 
-Nếu command có trong registry nhưng không thể gọi, kiểm tra availability:
+If the command exists in the registry but cannot be invoked, check availability:
 
-- Spring Shell 3.x có thể dùng `@CommandAvailability` hoặc cơ chế availability tương ứng.
-- Spring Shell 4 dùng `availabilityProvider` trên `@Command`.
+- Spring Shell 3.x can use `@CommandAvailability` or the corresponding availability mechanism.
+- Spring Shell 4 uses `availabilityProvider` on `@Command`.
 
-Availability thường khiến command không khả dụng theo trạng thái hiện tại. Hãy kiểm tra lý do availability và dependency mà provider cần trước khi kết luận command chưa được khám phá.
+Availability often marks a command unavailable based on current application state. Inspect the availability reason and any dependencies the provider needs before concluding that the command was not discovered.
 
-## 13. Checklist chẩn đoán theo thứ tự
+## 13. Ordered Diagnostic Checklist
 
-Thực hiện lần lượt để tìm đúng lớp gây lỗi:
+Follow these steps in order to pinpoint the failing layer:
 
-1. **Xác định version.** Kiểm tra Spring Shell 3.x hay 4.x và chọn đúng annotation model.
-2. **Kiểm tra import.** Legacy 3.x, annotation 3.x và annotation 4.x dùng package khác nhau.
-3. **Kiểm tra method annotation.** Method có `@ShellMethod` hoặc `@Command` đúng version không?
-4. **Kiểm tra bean.** Class có `@ShellComponent`, `@Component`, `@Service` hoặc được khai báo bằng `@Bean` không?
-5. **Kiểm tra package scan.** Package command có nằm trong component scan không?
-6. **Kiểm tra exclude filters.** Có filter, profile hoặc condition loại bean không?
-7. **Kiểm tra registration config.** Annotation model 3.x cần `@EnableCommand`/`@CommandScan`; Spring Shell 4 Boot auto-config; Spring Shell 4 non-Boot cần `@EnableCommand`.
-8. **Kiểm tra dependency.** Có starter/autoconfigure module phù hợp không?
-9. **Kiểm tra startup logs.** Bean có tạo thành công và dependency có được inject không?
-10. **Kiểm tra registry/help.** Command đã có trong registry chưa và tên đăng ký là gì?
-11. **Kiểm tra availability.** Nếu command đã đăng ký, xem provider có đang đánh dấu unavailable không.
-12. **Kiểm tra programmatic path.** Nếu không dùng annotation, bean registration/catalog có được tạo không?
+1. **Identify the version.** Check whether you are on Spring Shell 3.x or 4.x and choose the matching annotation model.
+2. **Check imports.** Legacy 3.x, 3.x annotation model, and 4.x annotations use different packages.
+3. **Check method annotations.** Does the method have `@ShellMethod` or `@Command` for the right version?
+4. **Check bean status.** Does the class have `@ShellComponent`, `@Component`, `@Service`, or a `@Bean` declaration?
+5. **Check package scanning.** Is the command package included in component scanning?
+6. **Check exclude filters.** Is there a filter, profile, or condition excluding the bean?
+7. **Check registration config.** The 3.x annotation model needs `@EnableCommand`/`@CommandScan`; Spring Shell 4 Boot auto-configures; Spring Shell 4 non-Boot needs `@EnableCommand`.
+8. **Check dependencies.** Are the required starter/autoconfigure modules present?
+9. **Check startup logs.** Was the bean created cleanly and were its dependencies injected?
+10. **Check registry/help.** Is the command in the registry and what is its registered name?
+11. **Check availability.** If registered, is an availability provider marking it unavailable?
+12. **Check programmatic path.** If not using annotations, is the registration/catalog bean being created?
 
-## 14. Bảng lỗi thường gặp
+## 14. Common Issues Table
 
-| Hiện tượng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | Resolution |
 |---|---|---|
-| Chỉ thấy built-in command | Command class không được scan hoặc registration chưa bật | Kiểm tra bean và cơ chế đăng ký theo version |
-| `@Command` có nhưng command không xuất hiện trong 3.x | Thiếu `@EnableCommand` hoặc `@CommandScan` | Đăng ký target class hoặc package scan |
-| Command 4.x không xuất hiện trong Spring Boot | Class không phải bean hoặc bị loại khỏi component scan | Dùng `@Component`, sửa scan base package/filter |
-| Spring Shell 4 non-Boot không tìm command | Thiếu `@EnableCommand` | Thêm annotation vào configuration class |
-| Command class nằm ngoài package application | Boot component scan không đi tới package đó | Dùng package gốc chung, `basePackageClasses` hoặc `@Import` |
-| Bean không được tạo | Dependency injection hoặc condition thất bại | Đọc `BeanCreationException`, kiểm tra profile và dependency |
-| Command mới không được phát hiện sau refactor | `excludeFilters` hoặc `useDefaultFilters=false` | Sửa component scan filters |
-| Command không compile sau nâng version | Import annotation sai major version | Dùng package tương ứng Spring Shell đang dùng |
-| Chỉ chạy được trên máy dev | Profile hoặc dependency runtime khác nhau | So sánh active profile và runtime dependency tree |
-| Bean có nhưng registry không có command | Annotation/registration model không khớp | Kiểm tra `@Command`, `@EnableCommand`, auto-config hoặc programmatic bean |
-| Registry có nhưng help không thấy | Hidden/availability/group/help customization | Kiểm tra metadata và availability provider |
-| Command gọi sai tên | Tên method, command name và alias khác nhau | Dùng tên hiển thị trong help hoặc khai báo alias |
-| Chỉ có một số command trong cùng package | `@EnableCommand` liệt kê thiếu class hoặc điều kiện bean khác nhau | Kiểm tra target list và từng bean condition |
-| Programmatic command không xuất hiện | Factory method không được scan/import hoặc dùng sai API version | Kiểm tra bean `Command` (4.x) hoặc registration/catalog (3.x) |
-| Spring Boot 4 không auto-discover | Chỉ có `spring-shell-core`, thiếu Boot integration | Thêm starter hoặc `spring-shell-core-autoconfigure` |
+| Only built-in commands appear | Command class not scanned or registration not enabled | Check bean status and version-specific registration mechanism |
+| `@Command` is present but command missing in 3.x | Missing `@EnableCommand` or `@CommandScan` | Register the target class or enable package scanning |
+| 4.x command missing in Spring Boot | Class is not a bean or excluded from component scan | Add `@Component`, fix scan base packages/filters |
+| Spring Shell 4 non-Boot cannot find command | Missing `@EnableCommand` | Add the annotation to a configuration class |
+| Command class outside application package | Boot component scan does not reach that package | Use a common root package, `basePackageClasses`, or `@Import` |
+| Bean is not created | Dependency injection or condition failed | Read `BeanCreationException`, check profile and dependencies |
+| New command not detected after refactor | `excludeFilters` or `useDefaultFilters=false` | Fix component scan filters |
+| Command fails to compile after upgrade | Annotation imported from wrong major version | Use imports matching the active Spring Shell version |
+| Works only on dev machine | Different active profiles or runtime dependencies | Compare active profiles and runtime dependency trees |
+| Bean exists but command missing from registry | Annotation/registration model mismatch | Check `@Command`, `@EnableCommand`, auto-config, or programmatic beans |
+| In registry but missing from `help` | Hidden/availability/group/help customization | Check metadata and availability provider |
+| Command invoked with wrong name | Method name, command name, and alias differ | Use the name shown in `help` or declare an alias |
+| Only some commands in the same package appear | `@EnableCommand` omits classes or bean conditions differ | Check the target list and each bean's conditions |
+| Programmatic command missing | Factory method not scanned/imported or wrong API version | Check `Command` bean (4.x) or registration/catalog (3.x) |
+| Spring Boot 4 does not auto-discover | Only `spring-shell-core` present, missing Boot integration | Add the starter or `spring-shell-core-autoconfigure` |
 
-## 15. Checklist trước khi kết thúc xử lý
+## 15. Final Verification Checklist
 
-- [ ] Đã xác nhận version Spring Shell và command model.
-- [ ] Đã dùng đúng package annotation cho version đó.
-- [ ] Class command được tạo thành Spring bean.
-- [ ] Method có annotation command đúng version.
-- [ ] Package command nằm trong component scan hoặc được import rõ ràng.
-- [ ] Không có `excludeFilters` loại command package/stereotype.
-- [ ] Profile và condition cho phép bean được tạo.
-- [ ] Annotation model 3.x có `@EnableCommand` hoặc `@CommandScan`.
-- [ ] Spring Shell 4 Boot có auto-configuration/starter cần thiết.
-- [ ] Spring Shell 4 non-Boot có `@EnableCommand`.
-- [ ] Programmatic command được khai báo thành bean bằng API đúng version.
-- [ ] Không có lỗi tạo bean hoặc dependency injection trong startup logs.
-- [ ] Command xuất hiện trong registry/help với tên mong đợi.
-- [ ] Availability provider không chặn command ngoài dự kiến.
-- [ ] Integration test xác nhận command được đăng ký trong context thực tế.
+- [ ] Verified Spring Shell version and command model.
+- [ ] Used the correct annotation package for that version.
+- [ ] Command class is created as a Spring bean.
+- [ ] Method has the version-appropriate command annotation.
+- [ ] Command package is within component scan or explicitly imported.
+- [ ] No `excludeFilters` exclude the command package or stereotype.
+- [ ] Profiles and conditions allow bean creation.
+- [ ] 3.x annotation model includes `@EnableCommand` or `@CommandScan`.
+- [ ] Spring Shell 4 Boot includes required auto-configuration/starter.
+- [ ] Spring Shell 4 non-Boot includes `@EnableCommand`.
+- [ ] Programmatic commands are declared as beans using the version-appropriate API.
+- [ ] No bean creation or dependency injection errors appear in startup logs.
+- [ ] Command appears in registry/`help` under the expected name.
+- [ ] Availability provider does not unexpectedly block the command.
+- [ ] Integration test confirms the command is registered in the real context.
 
-## Tài liệu tham khảo
+## References
 
-1. [Spring Shell 4.0.4 – Command Registration](https://docs.spring.io/spring-shell/reference/commands/registration.html) – component scan, annotation registration, `@EnableCommand`, programmatic command bean và `CommandRegistry`.
-2. [Spring Shell 3.3.4 – Legacy Annotation](https://docs.spring.io/spring-shell/reference/3.3/commands/registration/legacyannotation.html) – điều kiện `@ShellComponent` và `@ShellMethod` để tạo command legacy.
-3. [Spring Shell 3.3 – Annotation Model](https://docs.spring.io/spring-shell/reference/3.3-SNAPSHOT/commands/registration/annotation.html) – `@Command` cần `@EnableCommand` hoặc `@CommandScan` để đăng ký target.
-4. [Spring Shell 4 – `@EnableCommand` API](https://docs.spring.io/spring-shell/reference/api/org/springframework/shell/core/command/annotation/EnableCommand.html) – khai báo candidate class cho command discovery ngoài Boot.
-5. [Spring Shell v4 Migration Guide](https://github.com/spring-projects/spring-shell/wiki/v4-migration-guide) – khác biệt registration giữa 3.x và 4.x, module auto-configuration và component bean.
-6. [Spring Boot – Using the `@SpringBootApplication` Annotation](https://docs.spring.io/spring-boot/reference/using/using-the-springbootapplication-annotation.html) – component scan mặc định bắt đầu từ package của application class.
-7. [Spring Framework – Classpath Scanning and Managed Components](https://docs.spring.io/spring-framework/reference/core/beans/classpath-scanning.html) – stereotype, component scan filters và khai báo bean.
+1. [Spring Shell 4.0.4 – Command Registration](https://docs.spring.io/spring-shell/reference/commands/registration.html) – component scan, annotation registration, `@EnableCommand`, programmatic command beans, and `CommandRegistry`.
+2. [Spring Shell 3.3.4 – Legacy Annotation](https://docs.spring.io/spring-shell/reference/3.3/commands/registration/legacyannotation.html) – `@ShellComponent` and `@ShellMethod` requirements for legacy commands.
+3. [Spring Shell 3.3 – Annotation Model](https://docs.spring.io/spring-shell/reference/3.3-SNAPSHOT/commands/registration/annotation.html) – `@Command` requiring `@EnableCommand` or `@CommandScan` to register targets.
+4. [Spring Shell 4 – `@EnableCommand` API](https://docs.spring.io/spring-shell/reference/api/org/springframework/shell/core/command/annotation/EnableCommand.html) – declaring candidate classes for command discovery outside Boot.
+5. [Spring Shell v4 Migration Guide](https://github.com/spring-projects/spring-shell/wiki/v4-migration-guide) – registration differences between 3.x and 4.x, auto-configuration modules, and component beans.
+6. [Spring Boot – Using the `@SpringBootApplication` Annotation](https://docs.spring.io/spring-boot/reference/using/using-the-springbootapplication-annotation.html) – default component scanning starting from the application class's package.
+7. [Spring Framework – Classpath Scanning and Managed Components](https://docs.spring.io/spring-framework/reference/core/beans/classpath-scanning.html) – stereotypes, component scan filters, and bean declarations.
 
-Khi một command không được khám phá, hãy lần theo chuỗi: đúng annotation và package, class có mặt trong application context, registration được bật theo đúng phiên bản, rồi xác nhận command xuất hiện trong registry. Cách kiểm tra theo từng lớp giúp xác định chính xác lỗi nằm ở source code, component scan, bean creation hay cấu hình Spring Shell.
+When a command is not discovered, trace the chain in order: correct annotations and package, class present in the application context, registration enabled for the right version, and finally confirm the command appears in the registry. Inspecting layer by layer pinpoints whether the fault lies in source code, component scanning, bean creation, or Spring Shell configuration.

@@ -1,44 +1,44 @@
-# Hợp đồng cấu hình cần có để bootstrap module
+# Configuration Contracts Required to Bootstrap a Module
 
-## 1. Khi kiến trúc đúng nhưng module không khởi động được
+## 1. When Architecture Is Sound Yet the Module Fails to Start
 
-Một application module Spring Modulith có thể **đúng về quan hệ phụ thuộc** nhưng vẫn không tạo được Spring `ApplicationContext`. Ví dụ module `orders` cần cấu hình tiền tệ, thời hạn giữ báo giá và số lần thử tối đa. Test của developer xanh vì máy có sẵn environment variable; CI thiếu biến đó và gặp `BeanCreationException` trước khi logic nghiệp vụ được thực thi.
+A Spring Modulith application module can be **valid in its dependency relationships** and still fail to create a Spring `ApplicationContext`. For example, the `orders` module needs currency configuration, quote reservation TTL, and maximum retry attempts. A developer's test passes because an environment variable happens to exist on their laptop; CI lacks that variable and hits `BeanCreationException` before any business logic executes.
 
-Ngược lại, module test có thể xanh vì đang mock mọi collaborator, trong khi production bật Kafka adapter nhưng thiếu topic hoặc producer. Vì vậy, trong chương **Architectural contracts** của `SPRING_MODULITH_VERIFICATION_TESTING`, cần coi **cấu hình để bootstrap một module** là một hợp đồng có thể kiểm chứng, không phải tập hợp các giá trị “miễn sao chạy được”.
+Conversely, a module test may pass because it mocks every collaborator, whereas production enables the Kafka adapter while missing a topic or producer. Therefore, in the **Architectural contracts** chapter of `SPRING_MODULITH_VERIFICATION_TESTING`, **configuration needed to bootstrap a module** must be treated as a verifiable contract, not an ad-hoc set of values "just to get it running."
 
-Hợp đồng này trả lời:
+This contract answers:
 
-- **Property nào bắt buộc?** Tên, type, unit, miền hợp lệ, default và nguồn cấp giá trị.
-- **Bean nào phải có?** Bean nội bộ module, API từ module khác hay bean hạ tầng có điều kiện?
-- **Khi nào adapter phải được bật?** Profile, feature flag và những dependency cần lúc bật.
-- **Thiếu/sai cấu hình gây ra điều gì?** Fail-fast tại bootstrap hay fallback được phê duyệt?
-- **Test nào chứng minh hợp đồng?** `ApplicationContextRunner`, `@ApplicationModuleTest`, architecture verification và integration test.
+- **Which properties are required?** Names, types, units, valid ranges, defaults, and value sources.
+- **Which beans must exist?** Internal module beans, APIs from other modules, or conditional infrastructure beans?
+- **When must an adapter be enabled?** Profiles, feature flags, and dependencies needed when enabled.
+- **What happens when config is missing/invalid?** Fail-fast at bootstrap or an approved fallback?
+- **Which tests prove the contract?** `ApplicationContextRunner`, `@ApplicationModuleTest`, architecture verification, and integration tests.
 
-**Nguyên tắc:** “context load thành công” là điều kiện cần nhưng chưa đủ. Context phải nạp **đúng bean, đúng giá trị và đúng chế độ hoạt động** cho tình huống mà test tuyên bố kiểm chứng.
+**Principle:** "context loaded successfully" is necessary, not sufficient. The context must load **the right beans, right values, and right operating mode** for the scenario the test claims to verify.
 
-## 2. Bốn loại yêu cầu bootstrap khác nhau
+## 2. Four Distinct Types of Bootstrap Requirements
 
-| Hợp đồng | Ví dụ | Phép kiểm chứng phù hợp |
+| Contract | Example | Suitable Verification |
 | --- | --- | --- |
-| **Property binding** | `shop.checkout.reservation-ttl=15m` | Bind ra `Duration` và validate lớn hơn 0 |
-| **Bean wiring** | `CheckoutService` cần `CheckoutProperties` và `CatalogPrices` | Module context tạo service và collaborator đúng |
-| **Conditional activation** | `shop.order-events.enabled` | Chỉ tạo Kafka adapter khi bật; thiếu topic thì fail |
-| **External infrastructure** | Kafka, DataSource, HTTP client | Integration/smoke test với dependency thực |
+| **Property binding** | `shop.checkout.reservation-ttl=15m` | Bind to `Duration` and validate greater than 0 |
+| **Bean wiring** | `CheckoutService` needs `CheckoutProperties` and `CatalogPrices` | Module context creates service and collaborators properly |
+| **Conditional activation** | `shop.order-events.enabled` | Create Kafka adapter only when enabled; fail if topic missing |
+| **External infrastructure** | Kafka, DataSource, HTTP client | Integration/smoke tests with real dependencies |
 
-Phân biệt hai nhóm property:
+Distinguish two groups of properties:
 
-1. **Bắt buộc với lõi module:** phải có ở mọi context dùng service tương ứng.
-2. **Bắt buộc có điều kiện:** chỉ yêu cầu nếu profile hoặc feature flag bật một adapter.
+1. **Required by module core:** must be present in every context using the corresponding service.
+2. **Conditionally required:** required only when a profile or feature flag enables an adapter.
 
-Không bắt module test `STANDALONE` kết nối broker nếu chỉ kiểm tra service nội bộ. Nhưng nếu production bắt buộc externalize event, phải có **production-like gate** bảo đảm adapter không bị tắt ngầm.
+Do not force `STANDALONE` module tests to connect to a broker when testing internal services alone. However, if production requires event externalization, you need a **production-like gate** ensuring the adapter is never silently disabled.
 
-## 3. Ví dụ xuyên suốt: module orders cần cấu hình và API catalog
+## 3. Running Example: `orders` Module Needs Config and `catalog` API
 
 ```text
 com.example.shop/
 ├── ShopApplication.java
 ├── catalog/
-│   └── CatalogPrices.java                 // API công khai
+│   └── CatalogPrices.java                 // public API
 └── orders/
     ├── CheckoutService.java
     ├── CheckoutPlan.java
@@ -50,9 +50,9 @@ com.example.shop/
         └── KafkaOrderEventAdapter.java
 ```
 
-Theo cách nhận diện application module mặc định thường gặp, `orders` và `catalog` là các module; `orders.internal` thuộc chính `orders`. Ví dụ dùng Java 17+, Spring Boot 3.x/Modulith tương thích và Jakarta Bean Validation. Cần điều chỉnh import/annotation theo version thực tế của dự án.
+Under standard default application module detection, `orders` and `catalog` are modules; `orders.internal` belongs to `orders` itself. Examples use Java 17+, compatible Spring Boot 3.x/Modulith, and Jakarta Bean Validation. Adjust imports/annotations for your project's actual version.
 
-Ứng dụng gốc:
+Root application:
 
 ```java
 // src/main/java/com/example/shop/ShopApplication.java
@@ -70,7 +70,7 @@ public class ShopApplication {
 }
 ```
 
-API của provider `catalog`:
+Provider `catalog`'s API:
 
 ```java
 // src/main/java/com/example/shop/catalog/CatalogPrices.java
@@ -81,11 +81,11 @@ public interface CatalogPrices {
 }
 ```
 
-Module `orders` chỉ biết interface này, không import implementation `catalog.internal`.
+The `orders` module knows only this interface and never imports `catalog.internal` implementations.
 
-## 4. Property contract của lõi module bằng `@ConfigurationProperties`
+## 4. Core Module Property Contract via `@ConfigurationProperties`
 
-Thay vì nhiều `@Value` nằm rải rác trong service, gom các giá trị có cùng ownership vào một record và validate khi bind.
+Instead of scattering `@Value` annotations across services, group properties with shared ownership into a record and validate on bind.
 
 ```java
 // src/main/java/com/example/shop/orders/internal/CheckoutProperties.java
@@ -123,26 +123,26 @@ public record CheckoutProperties(
 }
 ```
 
-Đây là hợp đồng **bắt buộc với module checkout**:
+This is a **mandatory contract for the checkout module**:
 
-| Property | Type | Giá trị ví dụ | Điều kiện hợp lệ |
+| Property | Type | Example Value | Valid Condition |
 | --- | --- | --- | --- |
-| `shop.checkout.currency` | String | `VND` | Không rỗng; ba chữ hoa |
-| `shop.checkout.reservation-ttl` | `Duration` | `15m` | Có giá trị và lớn hơn 0 |
-| `shop.checkout.max-attempts` | int | `3` | Từ 1 đến 5 |
+| `shop.checkout.currency` | String | `VND` | Non-blank; three uppercase letters |
+| `shop.checkout.reservation-ttl` | `Duration` | `15m` | Present and greater than 0 |
+| `shop.checkout.max-attempts` | int | `3` | From 1 to 5 |
 
-**Tại sao fail-fast quan trọng?** Thiếu `reservationTtl` không được phép âm thầm truyền `null` tới service. `maxAttempts` bị thiếu có thể bind thành `0` với primitive `int`, nhưng `@Min(1)` phải từ chối nó trong lúc bootstrap.
+**Why does fail-fast matter?** A missing `reservationTtl` must not silently pass `null` to the service. A missing `maxAttempts` could bind to `0` for primitive `int`, yet `@Min(1)` must reject it during bootstrap.
 
-Lưu ý:
+Notes:
 
-- `@Validated` cần một Bean Validation provider trên classpath, thông thường từ `spring-boot-starter-validation`. Thiếu dependency này có thể làm validation không vận hành như kỳ vọng.
-- `@Pattern("[A-Z]{3}")` chỉ kiểm tra **format**, không chứng minh mã tiền tệ được nghiệp vụ hỗ trợ. Ví dụ dùng `VND`; ứng dụng thật cần quy định mã/đơn vị tiền riêng.
-- `Duration` nên được cấu hình có đơn vị tường minh như `15m` hoặc `PT15M` để tránh hiểu sai milliseconds/seconds.
-- Record giữ cấu hình bất biến theo lifecycle của bean, không phải “tự động cập nhật theo biến môi trường” giữa lúc ứng dụng chạy.
+- `@Validated` requires a Bean Validation provider on the classpath, typically from `spring-boot-starter-validation`. Without this dependency, validation may not execute as expected.
+- `@Pattern("[A-Z]{3}")` checks only **format**, not whether a currency code is business-supported. Examples use `VND`; real applications must specify supported currency codes/units.
+- `Duration` should be configured with explicit units like `15m` or `PT15M` to avoid ambiguity between milliseconds and seconds.
+- A record holds immutable configuration for the bean's lifecycle; it does not "auto-refresh from environment variables" mid-run.
 
-## 5. Property contract có điều kiện cho external adapter
+## 5. Conditional Property Contract for External Adapters
 
-Khi tính năng external event được tắt, module `orders` không cần Kafka. Khi bật, nó phải có topic.
+When external events are disabled, the `orders` module needs no Kafka. When enabled, it must have a topic.
 
 ```java
 // src/main/java/com/example/shop/orders/internal/ExternalEventProperties.java
@@ -166,18 +166,18 @@ public record ExternalEventProperties(
 }
 ```
 
-| Trường hợp | Kỳ vọng |
+| Case | Expectation |
 | --- | --- |
-| Không có `enabled` | Giá trị boolean mặc định `false` theo thiết kế ví dụ |
-| `enabled=false`, không có `topic` | Property binding thành công |
-| `enabled=true`, `topic` thiếu/blank | **Fail-fast** ở validation |
-| `enabled=true`, `topic` hợp lệ | Property binding thành công; còn phải kiểm tra Kafka bean/broker |
+| `enabled` omitted | Boolean defaults to `false` per example design |
+| `enabled=false`, no `topic` | Property binding succeeds |
+| `enabled=true`, `topic` missing/blank | **Fail-fast** on validation |
+| `enabled=true`, valid `topic` | Property binding succeeds; still must verify Kafka beans/broker |
 
-Default `false` giúp module test lõi nhỏ và độc lập. **Nhưng** nếu event externalization là chức năng bắt buộc trong production, deployment phải ép `enabled=true` và CI phải kiểm tra trạng thái ấy; nếu không, “startup xanh” có thể đồng nghĩa adapter quan trọng bị tắt.
+Defaulting to `false` keeps core module tests small and independent. **However**, if event externalization is mandatory in production, deployment must enforce `enabled=true` and CI must verify that state; otherwise "green startup" could mean a critical adapter was silently turned off.
 
-## 6. Đăng ký property beans trong đúng module
+## 6. Registering Property Beans Inside the Right Module
 
-`@ConfigurationProperties` **không tự động trở thành bean trong mọi context** chỉ vì được gắn annotation. Cần cơ chế như `@EnableConfigurationProperties` hoặc `@ConfigurationPropertiesScan` được áp dụng phù hợp.
+`@ConfigurationProperties` **does not automatically become a bean in every context** merely from its annotation. You need an explicit mechanism such as `@EnableConfigurationProperties` or `@ConfigurationPropertiesScan` applied appropriately.
 
 ```java
 // src/main/java/com/example/shop/orders/internal/OrdersBootstrapConfiguration.java
@@ -195,11 +195,11 @@ class OrdersBootstrapConfiguration {
 }
 ```
 
-Configuration class ở package `orders.internal` là thành phần **thuộc module orders**, sẽ được component scan nhận diện khi module được bootstrap với cấu trúc package minh họa.
+A configuration class in `orders.internal` belongs to the **`orders` module** and is picked up by component scanning when the module bootstraps under the illustrated package layout.
 
-Đừng đồng thời dùng nhiều cơ chế đăng ký khiến một type config thành nhiều bean ngoài ý muốn. Ngược lại, nếu configuration class nằm ngoài phạm vi module test, service có thể thiếu bean `CheckoutProperties` dù toàn ứng dụng production vẫn quét thấy nó. Cần sửa **vị trí hoặc đăng ký cấu hình**, không mock properties bean để che lỗi.
+Do not simultaneously combine multiple registration mechanisms that turn one config type into multiple unintended beans. Conversely, if the configuration class sits outside module test scope, the service may lack `CheckoutProperties` even when full production scanning finds it. Fix **location or configuration registration** rather than mocking properties beans to hide errors.
 
-### Bộ cấu hình hợp lệ khi tắt externalization
+### Valid Configuration When Externalization Is Disabled
 
 ```yaml
 shop:
@@ -211,7 +211,7 @@ shop:
     enabled: false
 ```
 
-### Bộ cấu hình riêng khi bật externalization
+### Separate Configuration When Externalization Is Enabled
 
 ```yaml
 shop:
@@ -224,11 +224,11 @@ spring:
     bootstrap-servers: ${KAFKA_BOOTSTRAP_SERVERS}
 ```
 
-Đây là **mẫu YAML**, không phải file đang được tạo. `KAFKA_BOOTSTRAP_SERVERS` được cung cấp từ environment/configuration deployment tương ứng. Không ghi secret production vào repository hoặc log effective config nhạy cảm.
+These are **YAML samples**, not files being created. `KAFKA_BOOTSTRAP_SERVERS` is supplied by the corresponding deployment environment/config. Never commit production secrets into repositories or log sensitive effective configs.
 
-## 7. Conditional bean: flag bật đúng adapter
+## 7. Conditional Beans: Flags Activate the Right Adapter
 
-Một adapter giả định dùng Spring Kafka:
+An assumed adapter using Spring Kafka:
 
 ```java
 // src/main/java/com/example/shop/orders/internal/KafkaOrderEventAdapter.java
@@ -256,22 +256,22 @@ class KafkaOrderEventAdapter {
         this.properties = properties;
     }
 
-    // Event mapper/listener/send thực tế cần kiểm thử riêng.
+    // Real event mapper/listener/send require separate tests.
 }
 ```
 
-**Hợp đồng activation**:
+**Activation contract:**
 
-- `enabled=false` → không có `KafkaOrderEventAdapter`.
-- `enabled=true` + thiếu topic → validation của `ExternalEventProperties` phải fail.
-- `enabled=true` + đủ topic nhưng thiếu `KafkaTemplate` → context phải fail vì bean collaborator bắt buộc thiếu.
-- `enabled=true` + đủ cấu hình và bean → adapter có thể được tạo, **chưa chứng minh broker đang nhận message**.
+- `enabled=false` → no `KafkaOrderEventAdapter`.
+- `enabled=true` + missing topic → `ExternalEventProperties` validation must fail.
+- `enabled=true` + valid topic yet missing `KafkaTemplate` → context must fail due to missing mandatory collaborator bean.
+- `enabled=true` + valid config and beans → adapter can be instantiated, **not yet proving the broker receives messages**.
 
-`@ConditionalOnProperty` điều khiển bean registration, không thử gửi message. Kafka producer/template có thể được khởi tạo mà broker chưa reachable; cần broker integration test khi delivery là một cam kết nghiệp vụ.
+`@ConditionalOnProperty` controls bean registration; it does not attempt sending messages. A Kafka producer/template can initialize while the broker is unreachable; broker integration tests are required when delivery is a business commitment.
 
-## 8. Service thật dùng cấu hình đã bind
+## 8. Real Service Using Bound Configuration
 
-Hai record công khai của module `orders`:
+Two public records of the `orders` module:
 
 ```java
 // src/main/java/com/example/shop/orders/CheckoutPlan.java
@@ -358,13 +358,13 @@ public class CheckoutService {
 }
 ```
 
-Cả ba property lõi đều ảnh hưởng kết quả. Test cần kiểm tra **giá trị service dùng**, không chỉ assert config bean tồn tại.
+All three core properties affect the output. Tests must verify **the values the service uses**, not merely assert that config beans exist.
 
-Ví dụ này không có JPA/transaction hoặc gửi Kafka thật: `CheckoutPlanned` là domain event được công bố trong JVM. Việc tạo context và ghi nhận `PublishedEvents` không tự chứng minh external delivery.
+This example has no JPA/transactions or real Kafka sending: `CheckoutPlanned` is a domain event published inside the JVM. Creating the context and recording `PublishedEvents` does not automatically prove external delivery.
 
-## 9. Module test kiểm chứng bootstrap với cấu hình hợp lệ
+## 9. Module Test Verifying Bootstrap with Valid Configuration
 
-Với `@ApplicationModuleTest` ở package `orders`, dùng `@TestPropertySource` để không phụ thuộc biến môi trường trên máy developer. API `CatalogPrices` nằm ở module khác; trong `STANDALONE` cung cấp test double có chủ đích.
+With `@ApplicationModuleTest` in package `orders`, use `@TestPropertySource` to avoid relying on developer machine environment variables. The `CatalogPrices` API lives in another module; in `STANDALONE`, supply an intentional test double.
 
 ```java
 // src/test/java/com/example/shop/orders/CheckoutModuleBootstrapTest.java
@@ -434,13 +434,13 @@ class CheckoutModuleBootstrapTest {
 }
 ```
 
-Bài test kiểm tra **bean registration, binding, validation, injection và việc sử dụng property bởi service thật**, đồng thời xác nhận domain event. Nó không chạy implementation `catalog` hoặc Kafka.
+This test verifies **bean registration, binding, validation, injection, and property usage by the real service**, while asserting the domain event. It does not run `catalog`'s implementation or Kafka.
 
-`@MockitoBean` có từ Spring Framework 6.2 với Spring Boot/Modulith tương thích; trên stack cũ có thể dùng `@MockBean` phù hợp. Đừng mock `CheckoutService` hay `CheckoutProperties` khi chính chúng là đối tượng cần xác minh.
+`@MockitoBean` exists from Spring Framework 6.2 with compatible Spring Boot/Modulith; on older stacks, use compatible `@MockBean`. Never mock `CheckoutService` or `CheckoutProperties` when they are the subjects under verification.
 
-## 10. Negative tests: thiếu/sai config phải fail ngay lúc bootstrap
+## 10. Negative Tests: Missing/Invalid Config Must Fail Immediately at Bootstrap
 
-Nếu tạo một `@ApplicationModuleTest` với cấu hình sai, JUnit có thể fail trước khi chạy bất kỳ method nào. Điều đó khiến khó khẳng định “context fail đúng lý do”. **`ApplicationContextRunner`** của Spring Boot Test thích hợp để cô lập và kiểm tra negative configuration.
+If you create an `@ApplicationModuleTest` with bad config, JUnit fails before executing any test method. That makes it hard to verify "the context failed for the right reason." Spring Boot Test's **`ApplicationContextRunner`** is ideal for isolating and testing negative configuration.
 
 ```java
 // src/test/java/com/example/shop/orders/CheckoutPropertiesContractTest.java
@@ -546,15 +546,15 @@ class CheckoutPropertiesContractTest {
 }
 ```
 
-**Phạm vi bằng chứng chính xác:** runner chỉ tạo hai property beans; nó **không nạp module `orders` đầy đủ, không kiểm tra `@ConditionalOnProperty` của adapter, không khởi động Kafka**. Nó kiểm chứng property binding/validation độc lập và có thông báo startup failure có thể assert.
+**Exact scope of evidence:** the runner creates only the two property beans; it **does not load the full `orders` module, does not check the adapter's `@ConditionalOnProperty`, and does not start Kafka**. It independently verifies property binding/validation with assertable startup failures.
 
-Nếu Bean Validation provider thiếu ở test classpath, negative tests không còn đúng ý nghĩa. Cần cấu hình dependency validation phù hợp; không xóa assertion để “cho test xanh”.
+If a Bean Validation provider is missing on the test classpath, negative tests lose their meaning. Configure the validation dependency properly; never delete assertions to "make tests pass."
 
-Khi muốn phân biệt lỗi `BindException` với validation failure, có thể kiểm tra cause tree, nhưng nên tránh assert nguyên văn toàn bộ message vì wording thay đổi giữa phiên bản Spring Boot.
+When distinguishing `BindException` from validation failures, you can inspect the cause tree, though avoid asserting verbatim full error messages because wording changes across Spring Boot versions.
 
-## 11. Test properties và profiles không phải production config
+## 11. Test Properties and Profiles Are Not Production Config
 
-`@ActiveProfiles("test")` chọn profile, trong khi `@TestPropertySource` cung cấp overrides dành cho test. Một bài test chỉ chạy với profile `test` **không chứng minh** cấu hình profile production đã đầy đủ.
+`@ActiveProfiles("test")` selects a profile, while `@TestPropertySource` supplies test overrides. A test passing solely under profile `test` **does not prove** production profile configuration is complete.
 
 ```java
 @ApplicationModuleTest
@@ -565,15 +565,15 @@ Khi muốn phân biệt lỗi `BindException` với validation failure, có th�
     "shop.checkout.max-attempts=2"
 })
 class TestProfileConfigurationContract {
-    // Trong test thực, assert giá trị bean sau binding.
+    // In a real test, assert bound bean values.
 }
 ```
 
-Đoạn này minh họa kết hợp annotation; không phải lớp test hoàn chỉnh. Với Spring Boot, một property có thể đến từ application config, environment, command line, profile-specific config, test source hoặc `@DynamicPropertySource`. Thứ tự ưu tiên phụ thuộc loại nguồn và cấu hình framework.
+This snippet illustrates combining annotations; it is not a complete test class. In Spring Boot, a property can come from application config, environment, command line, profile-specific config, test sources, or `@DynamicPropertySource`. Precedence depends on source type and framework configuration.
 
-**Hãy kiểm tra effective value** mà config bean nhận được. Đừng chỉ nhìn `application.yml` và kết luận đó là giá trị runtime, cũng đừng log secret để điều tra.
+**Verify the effective values** received by config beans. Never just glance at `application.yml` and assume those are the runtime values, and never log secrets while investigating.
 
-### Khi dùng Testcontainers
+### When Using Testcontainers
 
 ```java
 @DynamicPropertySource
@@ -588,42 +588,42 @@ static void databaseProperties(
 }
 ```
 
-`postgres` là Testcontainers instance giả định đã có lifecycle phù hợp. Đoạn code chỉ là fragment của integration test, không chạy độc lập. Hãy dùng khi **cần kiểm tra database adapter thật**, không bổ sung container vào mọi test binding.
+`postgres` is an assumed Testcontainers instance with an appropriate lifecycle. This snippet is an integration test fragment, not runnable standalone. Use it when **verifying real database adapters**, not by adding containers to every property-binding test.
 
-Spring TestContext cache có thể tái sử dụng context giữa các test có cấu hình tương đương. Với giá trị dynamic phụ thuộc container lifecycle, thiết kế scope/reset/cache isolation để tránh dùng datasource trỏ tới container đã dừng.
+Spring TestContext caching may reuse contexts across tests with equivalent configuration. For dynamic properties tied to container lifecycles, design scope/reset/cache isolation carefully to avoid pointing datasources at stopped containers.
 
-## 12. Khác biệt giữa thiếu property, thiếu bean và hạ tầng lỗi
+## 12. Differences Between Missing Property, Missing Bean, and Infrastructure Failure
 
-| Triệu chứng | Nguyên nhân hay gặp | Cách sửa đúng tầng |
+| Symptom | Common Cause | Right-Layer Fix |
 | --- | --- | --- |
-| Placeholder không resolve | Property thiếu hoặc key sai | Kiểm tra effective source/key/profile |
-| `BindException` | Kiểu/unit không parse được | Sửa input và binding contract |
-| Validation error | `maxAttempts=0`, TTL không dương | Sửa giá trị hoặc business policy |
-| Thiếu `CheckoutProperties` bean | Không scan/enable config properties | Sửa registration trong module |
-| Thiếu `CatalogPrices` ở `STANDALONE` | Provider module ngoài scope | Mock/fake API có chủ đích |
-| Thiếu `KafkaTemplate` khi flag bật | Adapter thiếu bean infrastructure | Kafka auto-config/dependency |
-| Adapter không có dù phải bật | Flag/profile/condition sai | Activation test với config mục tiêu |
-| Adapter bean có nhưng send fail | Broker/serializer/network | Broker integration test |
-| Full context xanh, module context fail | Module cấu hình phụ thuộc bean ngoài scope | Phân loại dependency và test scope |
-| Module boot xanh, `verify()` fail | Import internal/allowed deps sai | Sửa public API, không mở boundary tùy tiện |
+| Unresolved placeholder | Missing property or wrong key | Check effective source/key/profile |
+| `BindException` | Type/unit unparseable | Fix input and binding contract |
+| Validation error | `maxAttempts=0`, non-positive TTL | Fix value or business policy |
+| Missing `CheckoutProperties` bean | Config properties not scanned/enabled | Fix registration inside the module |
+| Missing `CatalogPrices` in `STANDALONE` | Provider module out of scope | Intentionally mock/fake API |
+| Missing `KafkaTemplate` when flag enabled | Adapter missing infrastructure bean | Kafka auto-config/dependencies |
+| Adapter absent even when supposed to be enabled | Wrong flag/profile/condition | Activation test with target config |
+| Adapter bean exists yet send fails | Broker/serializer/network | Broker integration test |
+| Full context passes, module context fails | Module config relies on out-of-scope beans | Separate dependencies and test scope |
+| Module boots green, `verify()` fails | Internal import / wrong allowed deps | Switch to public API; do not widen boundaries casually |
 
-**Quan trọng:** `allowedDependencies` là quy tắc **kiến trúc**, không đăng ký bean hoặc điều khiển component scan. Một dependency được phép có thể vẫn vắng mặt trong `@ApplicationModuleTest(STANDALONE)`.
+**Important:** `allowedDependencies` is an **architectural** rule; it does not register beans or drive component scanning. An allowed dependency can still be absent in `@ApplicationModuleTest(STANDALONE)`.
 
-### Quy trình debug ngắn
+### Short Debugging Workflow
 
-1. Đọc **root cause đầu tiên** của `Failed to load ApplicationContext`.
-2. Xác định module test thuộc `STANDALONE` hay `DIRECT_DEPENDENCIES`.
-3. Kiểm tra config class có trong scan scope không; property bean có được đăng ký không.
-4. Xác nhận effective property value, profile và condition; không lộ secret.
-5. Phân biệt bean **nội bộ bắt buộc** với collaborator **ngoài module**.
-6. Nếu flag bật adapter, kiểm tra bean activation rồi mới kiểm tra broker.
-7. Chạy `ApplicationModules.verify()` riêng nếu nghi vi phạm dependency rule.
+1. Read the **first root cause** of `Failed to load ApplicationContext`.
+2. Check whether the module test runs in `STANDALONE` or `DIRECT_DEPENDENCIES`.
+3. Verify the config class is inside scan scope and property beans are registered.
+4. Confirm effective property values, profiles, and conditions without exposing secrets.
+5. Distinguish **mandatory internal beans** from **external module collaborators**.
+6. If a flag enables an adapter, verify bean activation first, then verify the broker.
+7. Run `ApplicationModules.verify()` separately if suspecting a dependency rule violation.
 
-Không chữa lỗi thiếu configuration bean bằng cách mock configuration bean, và không chữa lỗi broker bằng cách nới `BootstrapMode`.
+Never fix a missing configuration bean by mocking the configuration bean, and never fix a broker failure by raising `BootstrapMode`.
 
-## 13. Kiểm chứng architecture riêng, không thay bằng context test
+## 13. Verify Architecture Separately—Never Replace with Context Tests
 
-Với ví dụ `orders` gọi API public `catalog`, khai báo:
+For the example where `orders` calls `catalog`'s public API, declare:
 
 ```java
 // src/main/java/com/example/shop/orders/package-info.java
@@ -633,7 +633,7 @@ Với ví dụ `orders` gọi API public `catalog`, khai báo:
 package com.example.shop.orders;
 ```
 
-Và architecture test:
+And an architecture test:
 
 ```java
 package com.example.shop;
@@ -650,51 +650,51 @@ class ModuleArchitectureTest {
 }
 ```
 
-Phép `verify()` kiểm tra kiến trúc module mà Spring Modulith nhận diện; nó không tạo `CheckoutProperties` và không bind `shop.checkout.*`. Ngược lại, module test có thể có mock đúng nhưng codebase vẫn có nơi import `catalog.internal` trái quy tắc.
+`verify()` checks the module architecture recognized by Spring Modulith; it does not create `CheckoutProperties` or bind `shop.checkout.*`. Conversely, a module test may have valid mocks while somewhere in the codebase code still imports `catalog.internal` against the rules.
 
-Hai phép kiểm **đều bắt buộc** khi cần bảo vệ cấu hình bootstrap và ranh giới kiến trúc.
+Both checks are **mandatory** when protecting bootstrap configuration and architectural boundaries.
 
-## 14. Matrix CI cho hợp đồng bootstrap
+## 14. CI Matrix for Bootstrap Contracts
 
-| Quality gate | Bài kiểm | Bảo vệ điều gì |
+| Quality Gate | Test | What It Protects |
 | --- | --- | --- |
-| **Architecture** | `ApplicationModules.of(ShopApplication.class).verify()` | Quyền phụ thuộc, public/internal, cycles |
+| **Architecture** | `ApplicationModules.of(ShopApplication.class).verify()` | Dependency permissions, public/internal, cycles |
 | **Property contract** | `CheckoutPropertiesContractTest` | Required/missing/invalid/conditional values |
 | **Module bootstrap** | `CheckoutModuleBootstrapTest` | Bean registration, module scope, effective config |
-| **Activation** | Test flag `enabled=false/true` có/không có adapter | Không bật nhầm hoặc tắt nhầm tính năng |
-| **Production-like smoke** | Startup với bộ profile/property deployment đã phê duyệt | Không thiếu property khi chuyển môi trường |
-| **Infrastructure integration** | Kafka/DB/HTTP test cho adapter cần thiết | Bean tồn tại **và** thực sự làm việc |
+| **Activation** | Tests for `enabled=false/true` with/without adapter | Never accidentally enabling or disabling features |
+| **Production-like smoke** | Startup with approved deployment profiles/properties | No missing properties across environment promotion |
+| **Infrastructure integration** | Kafka/DB/HTTP tests for needed adapters | Beans exist **and** actually work |
 
-Module property/bootstrap tests thường đủ nhanh để chạy trong pull request. Integration với broker/database chạy ở gate phù hợp chi phí nhưng cần là **required check trước release** nếu đó là cam kết production.
+Module property/bootstrap tests are typically fast enough to run on every pull request. Broker/database integration runs at cost-appropriate gates, yet must be a **required check before release** if backed by production commitments.
 
-### Checklist review khi thêm một config mới
+### Review Checklist When Adding a New Config
 
-- [ ] Property có owner module, tên, type, unit và miền hợp lệ.
-- [ ] Bắt buộc hay conditional đã rõ; default được review về an toàn nghiệp vụ.
-- [ ] Missing/invalid property có negative test fail-fast.
-- [ ] Configuration class được đăng ký trong phạm vi module test.
-- [ ] `@TestPropertySource`/profile trong test không phụ thuộc máy developer.
-- [ ] Mock chỉ thay **API ngoài module** khi kiểm tra behavior/wiring nội bộ.
-- [ ] Adapter bật/tắt có activation test, không chỉ test `@ConfigurationProperties`.
-- [ ] Hạ tầng quan trọng có integration test; không suy delivery từ context load.
-- [ ] Không expose internal type hoặc nới `allowedDependencies` để vá lỗi bootstrap.
-- [ ] `ApplicationModules.verify()` chạy trong CI.
-- [ ] Không hardcode token/password production trong code/config/log.
+- [ ] Property has an owner module, name, type, unit, and valid domain.
+- [ ] Mandatory vs. conditional status is clear; defaults reviewed for business safety.
+- [ ] Missing/invalid properties have fail-fast negative tests.
+- [ ] Configuration classes are registered inside module test scope.
+- [ ] `@TestPropertySource`/profiles in tests do not depend on developer machines.
+- [ ] Mocks replace only **external module APIs** when verifying internal behavior/wiring.
+- [ ] Toggled adapters have activation tests, not just `@ConfigurationProperties` tests.
+- [ ] Critical infrastructure has integration tests; never infer delivery from context load.
+- [ ] Internal types are not exposed and `allowedDependencies` is not widened to patch bootstrap failures.
+- [ ] `ApplicationModules.verify()` runs in CI.
+- [ ] Production tokens/passwords are never hardcoded in code/config/logs.
 
-## 15. Bài tập tình huống
+## 15. Case Study Exercises
 
-**A. TTL bằng 0:** cấu hình `shop.checkout.reservation-ttl=0s` có nên được bind? **Không**, vì contract yêu cầu positive duration. Negative `ApplicationContextRunner` test phải chứng minh failure.
+**A. TTL equals 0:** should `shop.checkout.reservation-ttl=0s` bind? **No**, because the contract requires a positive duration. A negative `ApplicationContextRunner` test must prove failure.
 
-**B. Quên đăng ký properties:** `CheckoutService` không inject được `CheckoutProperties` dù YAML có key. Cần thêm `@EnableConfigurationProperties`/scan phù hợp, **không mock CheckoutProperties** để test xanh.
+**B. Forgot to register properties:** `CheckoutService` fails to inject `CheckoutProperties` even though the key exists in YAML. Add `@EnableConfigurationProperties`/proper scanning; **do not mock `CheckoutProperties`** to make the test green.
 
-**C. Kafka adapter bị bật nhưng không có topic:** `ExternalEventProperties` phải fail trong bootstrap. Nếu có topic nhưng thiếu `KafkaTemplate`, đó là lỗi **bean wiring** khác; nếu template đủ mà broker down, đó là lỗi **integration**.
+**C. Kafka adapter enabled without topic:** `ExternalEventProperties` must fail during bootstrap. If a topic exists yet `KafkaTemplate` is missing, that is a separate **bean wiring** error; if the template exists yet the broker is down, that is an **integration** error.
 
-**D. `STANDALONE` thiếu `CatalogPrices`:** đây là API từ module khác, nên có thể mock/fake khi test riêng `orders`. Không xem việc thiếu provider implementation là lý do đổi toàn bộ test sang `ALL_DEPENDENCIES`.
+**D. `STANDALONE` missing `CatalogPrices`:** this is an API from another module, so mock/fake it when testing `orders` alone. Never treat a missing provider implementation as a reason to switch every test to `ALL_DEPENDENCIES`.
 
-**E. Mọi test module xanh nhưng production không xuất event:** kiểm tra effective flag/profile, adapter activation, topic, Kafka producer và broker integration. Property binding xanh **không** chứng minh message được gửi.
+**E. All module tests pass yet production emits no events:** check effective flags/profiles, adapter activation, topics, Kafka producers, and broker integration. Green property binding does **not** prove messages are sent.
 
-## 16. Kết luận
+## 16. Conclusion
 
-Một hợp đồng bootstrap module có bốn thành phần rõ: **property cần có**, **quy tắc bind/validation**, **bean dependency** và **điều kiện kích hoạt adapter**. Thiếu hoặc sai cấu hình bắt buộc nên được phát hiện càng sớm càng tốt, thay vì đợi tới request đầu tiên trong production.
+A module bootstrap contract has four clear elements: **required properties**, **binding/validation rules**, **bean dependencies**, and **adapter activation conditions**. Missing or invalid mandatory configuration should be caught as early as possible rather than waiting for the first production request.
 
-**Ghi nhớ:** dùng `ApplicationContextRunner` để kiểm tra missing/invalid properties; `@ApplicationModuleTest` để kiểm tra bean wiring và cách module dùng cấu hình; `ApplicationModules.verify()` để giữ đúng ranh giới phụ thuộc; integration/smoke tests để chứng minh adapter đang bật hoạt động với hạ tầng thật. Kết hợp các lớp đó trong quality gate CI giúp module **khởi động nhất quán, có thể tái lập và không che lỗi bằng mock hay default sai**.
+**Remember:** use `ApplicationContextRunner` to verify missing/invalid properties; `@ApplicationModuleTest` to verify bean wiring and how the module uses configuration; `ApplicationModules.verify()` to preserve dependency boundaries; and integration/smoke tests to prove enabled adapters work against real infrastructure. Combining these layers in the CI quality gate keeps modules **bootstrapping consistently and reproducibly without hiding errors behind mocks or bad defaults**.

@@ -1,89 +1,89 @@
-# Cung cấp tham số web và JSON phân trang ổn định
+# Providing Web Parameters and Stable Paginated JSON
 
-## 1. Mục tiêu của bài thực hành
+## 1. Practice Objectives
 
-Trong ứng dụng dùng Spring Data Commons, `Pageable`, `PageRequest`, `Sort` và `Page` giúp diễn đạt yêu cầu phân trang mà không gắn trực tiếp lớp web với một câu lệnh SQL. Tuy nhiên, sử dụng những abstraction này chưa đủ để tạo một HTTP API có hợp đồng rõ ràng.
+In an application using Spring Data Commons, `Pageable`, `PageRequest`, `Sort`, and `Page` express pagination requests without coupling the web layer directly to a SQL statement. However, using these abstractions alone is not enough to establish a clear HTTP API contract.
 
-Một endpoint danh sách còn phải quyết định:
+A list endpoint must also decide:
 
-- Client đánh số trang từ 0 hay từ 1?
-- Kích thước trang mặc định và tối đa là bao nhiêu?
-- Client được sắp xếp theo những trường nào?
-- Đầu vào sai được chuẩn hóa hay bị từ chối?
-- JSON có những trường nào và ai kiểm soát cấu trúc đó?
-- Làm thế nào để giảm hiện tượng đảo thứ tự giữa các trang?
-- Khi nào chi phí đếm tổng số bản ghi trở thành vấn đề?
+- Does the client index pages from 0 or from 1?
+- What are the default and maximum page sizes?
+- Which fields may clients sort by?
+- Is invalid input normalized or rejected?
+- Which fields appear in the JSON and who owns that schema?
+- How do we reduce item-order shifting between pages?
+- When does the cost of counting total records become a problem?
 
-Bài thực hành xây dựng hợp đồng cho endpoint `GET /api/customers`. Trọng tâm là kết nối abstraction phân trang của Spring Data Commons với tham số web và DTO phản hồi. Repository, CRUD, derived queries và projection vẫn thuộc phạm vi của module; auditing được liên hệ qua trường thời gian tạo dùng để sắp xếp.
+This practice builds the contract for the `GET /api/customers` endpoint. The focus is connecting Spring Data Commons pagination abstractions with web parameters and response DTOs. Repositories, CRUD, derived queries, and projections remain within the module's scope; auditing relates through the creation timestamp used for sorting.
 
-Ví dụ sử dụng Spring MVC với Java record cho DTO. Phần lưu trữ do một module Spring Data cụ thể cung cấp; Spring Data Commons không tự kết nối database. Ví dụ không yêu cầu thay đổi mô hình persistence của dự án chỉ để thực hiện phân trang.
+The examples use Spring MVC with Java records for DTOs. Persistence is provided by a specific Spring Data module; Spring Data Commons does not connect to a database on its own. The example does not require changing a project's persistence model merely to implement pagination.
 
-Kết quả cần đạt:
+Expected outcomes:
 
-1. Request được kiểm tra theo quy tắc tường minh.
-2. Repository nhận một `Pageable` hợp lệ.
-3. Entity được chuyển thành DTO trước khi trả ra ngoài.
-4. JSON phân trang không phụ thuộc cấu trúc nội bộ của `PageImpl`.
-5. Các giới hạn về thứ tự, tổng số phần tử và dữ liệu thay đổi được mô tả đúng.
+1. Requests are validated against explicit rules.
+2. Repositories receive a valid `Pageable`.
+3. Entities are converted to DTOs before leaving the service.
+4. Paginated JSON does not depend on internal `PageImpl` structure.
+5. Limits regarding ordering, total element counts, and mutating data are accurately documented.
 
-## 2. Thiết kế hợp đồng trước khi viết controller
+## 2. Designing the Contract Before Writing the Controller
 
-### 2.1. Quy ước tham số
+### 2.1. Parameter Conventions
 
-Chọn hợp đồng cho bài thực hành như sau:
+Select the following contract for this practice exercise:
 
-| Tham số | Mặc định | Quy tắc |
+| Parameter | Default | Rule |
 |---|---|---|
-| `page` | `0` | Số nguyên không âm, chỉ xuất hiện một lần |
-| `size` | `20` | Số nguyên từ 1 đến 100, chỉ xuất hiện một lần |
-| `sort` | `createdAt,desc` | Có thể lặp; mỗi giá trị có dạng `field,direction` |
-| `field` của sort | Không áp dụng | Chỉ cho phép `name` và `createdAt` |
-| `direction` | Không áp dụng | Chỉ nhận `asc` hoặc `desc` viết thường |
+| `page` | `0` | Non-negative integer, may appear at most once |
+| `size` | `20` | Integer from 1 to 100, may appear at most once |
+| `sort` | `createdAt,desc` | Repeatable; each value has form `field,direction` |
+| Sort `field` | N/A | Only `name` and `createdAt` allowed |
+| `direction` | N/A | Only lowercase `asc` or `desc` accepted |
 
-Các quyết định bổ sung:
+Additional decisions:
 
-- Trang đầu tiên có chỉ số `0`.
-- Không nhận đồng thời nhiều giá trị `page` hoặc `size`.
-- Không nhận cùng một trường sort hai lần.
-- Không nhận tham số ngoài `page`, `size`, `sort`.
-- Không tự cắt `size=500` xuống 100; request này nhận HTTP 400.
-- Chỉ nhận chuỗi số dạng `0` hoặc bắt đầu bằng chữ số 1–9; khoảng trắng, dấu cộng, dấu âm và số có số 0 thừa ở đầu bị từ chối.
-- Giới hạn offset bằng `page × size <= 100000` để tránh một request yêu cầu bỏ qua quá nhiều phần tử.
-- Luôn thêm `id ASC` làm tiêu chí cuối cùng để phân định các bản ghi có giá trị sort chính giống nhau.
+- The first page has index `0`.
+- Multiple `page` or `size` values are rejected.
+- The same sort field cannot appear twice.
+- Parameters outside `page`, `size`, and `sort` are rejected.
+- Do not silently clamp `size=500` down to 100; this request receives HTTP 400.
+- Accept only numeric strings of form `0` or starting with digits 1–9; whitespace, plus signs, minus signs, and leading zeros are rejected.
+- Cap offset via `page × size <= 100000` to prevent a single request from skipping excessive records.
+- Always append `id ASC` as the final tie-breaker for records sharing identical primary sort values.
 
-Giới hạn offset 100000 là lựa chọn của API trong bài thực hành, không phải giới hạn mặc định của Spring Data Commons. Trong dự án thật, cần chọn giá trị dựa trên data store, index và chi phí truy vấn.
+The 100,000 offset limit is an API choice for this exercise, not a Spring Data Commons default. In real projects, choose a bound based on datastore, indexes, and query cost.
 
-Tên `name` là tên public của API, được ánh xạ sang property `displayName` trong domain model. Nhờ đó, client không cần biết tên property nội bộ.
+The name `name` is the public API name, mapped to the `displayName` property in the domain model. That way, clients do not need to know internal property names.
 
-### 2.2. Ví dụ request
+### 2.2. Request Examples
 
-Trang mặc định:
+Default page:
 
 ```http
 GET /api/customers
 ```
 
-Trang thứ hai, mỗi trang 10 khách hàng:
+Second page, 10 customers per page:
 
 ```http
 GET /api/customers?page=1&size=10
 ```
 
-Sắp xếp tên tăng dần, sau đó thời gian tạo giảm dần:
+Sort by name ascending, then creation timestamp descending:
 
 ```http
 GET /api/customers?page=0&size=10&sort=name,asc&sort=createdAt,desc
 ```
 
-Với request cuối, thứ tự thực tế gửi xuống repository là:
+For the last request, the effective order sent to the repository is:
 
 ```text
 displayName ASC, createdAt DESC, id ASC
 ```
 
-Dùng tham số `sort` lặp lại để biểu diễn nhiều tiêu chí. Không gộp thành một giá trị như `sort=name,asc,createdAt,desc`, vì parser của hợp đồng này chỉ chấp nhận hai thành phần cho mỗi giá trị.
+Use repeated `sort` parameters to express multiple criteria. Do not merge them into a single value like `sort=name,asc,createdAt,desc`, because this contract's parser accepts only two parts per parameter value.
 
-### 2.3. Ví dụ response
+### 2.3. Response Example
 
 ```json
 {
@@ -108,66 +108,66 @@ Dùng tham số `sort` lặp lại để biểu diễn nhiều tiêu chí. Khôn
 }
 ```
 
-Ở đây:
+Here:
 
-- `content` là danh sách DTO của trang hiện tại.
-- `number` tiếp tục dùng chỉ số từ 0, giống request.
-- `size` là kích thước trang đã yêu cầu và được chấp nhận.
-- `totalElements` là tổng số phần tử phù hợp với truy vấn, không phải số phần tử của trang hiện tại.
-- `totalPages` là số trang theo tổng số phần tử và kích thước trang.
+- `content` is the DTO list for the current page.
+- `number` continues using 0-based indexing, matching the request.
+- `size` is the requested and accepted page size.
+- `totalElements` is the total number of elements matching the query, not the item count of the current page.
+- `totalPages` is the page count derived from total elements and page size.
 
-Ví dụ này tương ứng với `size=2`; không phải response của request `size=10` ở trên.
+This example corresponds to `size=2`; it is not the response of the `size=10` request above.
 
-Nếu truy vấn không có dữ liệu, API vẫn trả HTTP 200 với `content: []`, `totalElements: 0` và `totalPages: 0`. Với trang vượt quá dữ liệu nhưng vẫn nằm trong giới hạn offset, API trả trang rỗng thay vì coi đó là lỗi cú pháp.
+If the query matches no records, the API still returns HTTP 200 with `content: []`, `totalElements: 0`, and `totalPages: 0`. For a page beyond available data yet within the offset limit, the API returns an empty page rather than treating it as a syntax error.
 
-## 3. Luồng xử lý và trách nhiệm từng lớp
+## 3. Request Flow and Layer Responsibilities
 
 ```mermaid
 sequenceDiagram
     participant C as Client
     participant W as Spring MVC Controller
-    participant P as Chính sách tham số
+    participant P as Parameter Policy
     participant S as Query Service
     participant R as Spring Data Repository
     C->>W: GET /api/customers?page=0&size=20
-    W->>P: Kiểm tra và chuyển tham số
-    P-->>W: PageRequest + Sort đã chuẩn hóa
-    W->>S: Tìm trang CustomerSummary
+    W->>P: Validate and convert parameters
+    P-->>W: Normalized PageRequest + Sort
+    W->>S: Find page of CustomerSummary
     S->>R: findAll(Pageable)
     R-->>S: Page<Customer>
     S-->>W: Page<CustomerSummary>
     W-->>C: PageResponse<CustomerSummary>
 ```
 
-Phân chia trách nhiệm:
+Division of responsibilities:
 
-| Thành phần | Trách nhiệm |
+| Component | Responsibility |
 |---|---|
-| Chính sách tham số | Kiểm tra đầu vào, giới hạn size/offset, ánh xạ sort public sang property |
-| Controller | Nhận request, gọi service, tạo response theo hợp đồng |
-| Service | Điều phối truy vấn và chuyển entity thành DTO |
-| Repository | Thực thi truy vấn theo `Pageable` |
-| DTO response | Xác định cấu trúc JSON public |
+| Parameter policy | Validate inputs, cap size/offset, map public sort names to properties |
+| Controller | Receive request, call service, construct contracted response |
+| Service | Orchestrate query and convert entities to DTOs |
+| Repository | Execute query with `Pageable` |
+| Response DTO | Define public JSON structure |
 
-Không để frontend phụ thuộc vào các trường tiện ích của implementation `Page`. Cũng không để client truyền tên property tùy ý xuyên qua mọi lớp.
+Do not let the frontend depend on convenience fields of a `Page` implementation. Nor should you allow clients to pass arbitrary property names straight through every layer.
 
-## 4. Chuyển tham số web thành PageRequest
+## 4. Converting Web Parameters into PageRequest
 
-### 4.1. Vì sao ví dụ dùng parser tường minh?
+### 4.1. Why Does the Example Use an Explicit Parser?
 
-Spring Data Web hỗ trợ bind trực tiếp request vào tham số `Pageable`. Đây là lựa chọn tiện lợi cho nhiều ứng dụng. Tuy nhiên, các thiết lập mặc định, fallback và giới hạn kích thước của resolver không đồng nghĩa với hợp đồng “mọi đầu vào sai đều nhận 400”.
+Spring Data Web supports binding requests directly into a `Pageable` parameter. This is convenient for many applications. However, the resolver's defaults, fallbacks, and size limits do not equate to a contract where "every invalid input returns 400".
 
-Bài thực hành chọn parser tường minh vì đã quyết định:
+This practice chooses an explicit parser because it decided to:
 
-- Từ chối kích thước trang vượt giới hạn.
-- Từ chối tham số số học bị lặp.
-- Chỉ nhận tập trường sort hữu hạn.
-- Áp dụng giới hạn offset.
-- Kiểm soát cách xử lý chuỗi rỗng, số quá lớn và tham số không biết.
+- Reject page sizes exceeding the limit.
+- Reject duplicated numeric parameters.
+- Accept only a finite set of sort fields.
+- Enforce an offset limit.
+- Control handling of empty strings, oversized numbers, and unknown parameters.
 
-Parser chỉ là lớp chuyển đổi đầu vào HTTP. Kết quả của nó vẫn là `Pageable` thuộc Spring Data Commons.
+The parser is solely an HTTP input conversion layer. Its output remains Spring Data Commons' `Pageable`.
 
-### 4.2. Mã chính sách tham số
+### 4.2. Parameter Policy Code
 
 ```java
 package com.example.customers.web;
@@ -310,38 +310,38 @@ public class CustomerPageQuery {
 }
 ```
 
-Các điểm cần hiểu trong mã:
+Key details in the code:
 
-1. `MultiValueMap` giữ được nhiều giá trị của cùng một tham số. Parser có thể phát hiện `page=0&page=1` thay vì vô tình lấy một giá trị.
-2. Danh sách giá trị của `sort` được tách theo từng lần xuất hiện; sau đó từng giá trị mới được tách bởi dấu phẩy.
-3. `Integer.parseInt` xử lý trường hợp chuỗi toàn chữ số nhưng vượt giới hạn kiểu `int`.
-4. Phép tính offset ép sang `long` trước khi nhân, tránh tràn số kiểu `int`.
-5. `id ASC` luôn là tiêu chí cuối và không được client tự thay đổi.
-6. Không trim khoảng trắng vì hợp đồng đã chọn cú pháp chặt chẽ.
-7. Tên sort public được ánh xạ qua allowlist trước khi tạo `Sort.Order`.
+1. `MultiValueMap` preserves multiple values for the same parameter. The parser can detect `page=0&page=1` rather than silently taking one value.
+2. The list of `sort` values is split per occurrence first; only then is each value split by comma.
+3. `Integer.parseInt` catches digit-only strings that overflow `int` bounds.
+4. The offset calculation casts to `long` before multiplying, avoiding `int` overflow.
+5. `id ASC` is always the final criterion and cannot be altered by clients.
+6. Whitespace is not trimmed because the contract chooses strict syntax.
+7. Public sort names are mapped through an allowlist before creating `Sort.Order`.
 
-Allowlist giúp kiểm soát tính hợp lệ, khả năng tương thích và chi phí của truy vấn. Nó không thay thế parameter binding của data store. Giá trị tìm kiếm của derived query vẫn phải được xử lý theo cơ chế binding phù hợp, không ghép vào câu lệnh truy vấn bằng nối chuỗi.
+The allowlist controls query validity, compatibility, and cost. It does not replace datastore parameter binding. Search values in derived queries must still be bound safely rather than concatenated into query strings.
 
-Nếu sau này thêm bộ lọc như `status`, cần bổ sung rõ vào hợp đồng và parser. Không chỉ thêm một `@RequestParam` khác trong controller rồi quên rằng parser đang từ chối mọi tham số chưa được cho phép.
+If a filter like `status` is added later, update both the contract and the parser explicitly. Do not simply add another `@RequestParam` to the controller while forgetting the parser rejects all unrecognized parameters.
 
-## 5. Tạo DTO response để kiểm soát JSON
+## 5. Creating Response DTOs to Control JSON
 
-### 5.1. Không lấy cấu trúc PageImpl làm hợp đồng public
+### 5.1. Do Not Use PageImpl Structure as the Public Contract
 
-`Page` là abstraction phục vụ kết quả truy vấn; `PageImpl` là một implementation. Việc serializer có thể biến object này thành JSON không có nghĩa mọi trường JSON của nó là hợp đồng API ổn định.
+`Page` is a query-result abstraction; `PageImpl` is one implementation. Just because a serializer can convert this object to JSON does not mean every JSON field it emits is a stable API contract.
 
-Nếu trả thẳng `Page<Customer>`, client có thể bắt đầu phụ thuộc vào:
+Returning `Page<Customer>` directly can cause clients to depend on:
 
-- Cấu trúc object `pageable`.
-- Cách biểu diễn `sort`.
-- Các cờ hoặc thuộc tính được suy ra từ getter.
-- Trường của entity và những quan hệ persistence.
+- The `pageable` object structure.
+- How `sort` is represented.
+- Flags or attributes derived from getters.
+- Entity fields and persistence relationships.
 
-Khi framework, serializer hoặc entity thay đổi, response có thể đổi ngoài ý muốn. Chuyển sang DTO của ứng dụng cho phép quyết định cụ thể những gì được công khai.
+When the framework, serializer, or entity changes, the response can change unexpectedly. Converting to application DTOs lets you decide explicitly what is exposed.
 
-### 5.2. DTO phần tử
+### 5.2. Item DTO
 
-Giả sử domain `Customer` có ID kiểu `UUID` và các getter `getId()`, `getDisplayName()`, `getCreatedAt()`. Đây là domain đã được mapping bởi module data store của ứng dụng.
+Assume the `Customer` domain has a `UUID` ID and getters `getId()`, `getDisplayName()`, and `getCreatedAt()`. This domain is mapped by the application's datastore module.
 
 ```java
 package com.example.customers.api;
@@ -356,11 +356,11 @@ public record CustomerSummary(
 }
 ```
 
-Tên trường JSON `name` được quyết định bởi DTO, không bị ràng buộc phải trùng tên `displayName` trong entity.
+The JSON field name `name` is owned by the DTO, not forced to match `displayName` on the entity.
 
-Ví dụ giả định serializer được cấu hình để xuất `Instant` thành chuỗi ISO-8601 như response mẫu. Định dạng thời gian cũng là một phần của hợp đồng cần kiểm chứng; không mặc định coi mọi cấu hình Jackson đều cho cùng kết quả.
+This example assumes the serializer is configured to output `Instant` as an ISO-8601 string as shown in the sample response. Date/time formatting is also part of the contract that must be verified; do not assume every Jackson configuration produces identical output.
 
-### 5.3. Envelope phân trang
+### 5.3. Pagination Envelope
 
 ```java
 package com.example.customers.api;
@@ -395,15 +395,15 @@ public record PageResponse<T>(
 }
 ```
 
-`List.copyOf` tạo bản sao không cho sửa danh sách qua response; nó không làm các object phần tử trở thành immutable một cách đệ quy. Với phần tử là record chỉ chứa những kiểu giá trị như ví dụ, cấu trúc phản hồi dễ kiểm soát hơn.
+`List.copyOf` creates an unmodifiable copy of the list for the response; it does not recursively make element objects immutable. When elements are records containing only value types as in this example, response structure is easier to control.
 
-Không cần sao chép mọi getter của `Page` vào DTO. Chọn các trường client thực sự cần. Nếu bổ sung `hasNext`, `hasPrevious` hoặc liên kết điều hướng, hãy định nghĩa ý nghĩa và kiểm tra chúng như các trường public khác.
+You do not need to copy every getter of `Page` into the DTO. Pick the fields clients actually need. If adding `hasNext`, `hasPrevious`, or navigation links, define their semantics and test them like any other public field.
 
-## 6. Nối repository, service và controller
+## 6. Wiring Repository, Service, and Controller
 
-### 6.1. Repository đọc theo Pageable
+### 6.1. Repository Reading by Pageable
 
-Ví dụ khai báo repository sử dụng hai abstraction riêng:
+Example repository declaration using two separate abstractions:
 
 ```java
 package com.example.customers;
@@ -419,13 +419,13 @@ public interface CustomerRepository
 }
 ```
 
-Trong các nhánh Spring Data hiện đại, không nên mặc định rằng interface phân trang tự kế thừa toàn bộ CRUD. Khai báo cả hai khi cần cả hai nhóm thao tác giúp ý định rõ ràng.
+In modern Spring Data generations, do not assume the paging interface automatically extends full CRUD. Declaring both when both sets of operations are needed makes intent explicit.
 
-`Customer` và repository phải được module data store nhận diện. Đoạn interface này không tự cung cấp một implementation truy vấn khi chỉ có Spring Data Commons trên classpath.
+`Customer` and the repository must be recognized by the datastore module. This interface does not automatically provide a query implementation when only Spring Data Commons is on the classpath.
 
-Nếu endpoint có bộ lọc, có thể dùng một phương thức derived query trả về `Page<Customer>` và nhận `Pageable`. Cần truyền cùng tập điều kiện lọc và phân quyền vào cả truy vấn dữ liệu lẫn phép xác định tổng số phần tử mà implementation thực hiện.
+If the endpoint includes filters, you can use a derived query method returning `Page<Customer>` and accepting `Pageable`. Pass the exact same filter and authorization predicates to both the data query and the total-count calculation performed by the implementation.
 
-### 6.2. Service chuyển entity thành DTO
+### 6.2. Service Converting Entities to DTOs
 
 ```java
 package com.example.customers;
@@ -455,13 +455,13 @@ public class CustomerQueryService {
 }
 ```
 
-`Page.map` chuyển từng phần tử và giữ thông tin phân trang của kết quả. Cách này tránh phải tự dựng lại tổng số phần tử trong service.
+`Page.map` transforms each element while preserving the result's pagination metadata. This avoids reconstructing total counts manually in the service.
 
-Chuyển entity sang DTO sau khi đọc không tự làm database chỉ lấy các cột của DTO. Nếu mục tiêu còn là tối ưu dữ liệu truy xuất, cần xem xét projection hoặc truy vấn phù hợp với module data store. Khi chuyển sang projection, vẫn có thể giữ nguyên envelope JSON của endpoint.
+Converting entities to DTOs after reading does not automatically cause the database to select only the DTO columns. If reducing fetched data is also a goal, evaluate projections or queries supported by your datastore module. When switching to projections, the endpoint's JSON envelope can remain unchanged.
 
-Ví dụ chỉ đọc các property đơn giản. Nếu DTO cần dữ liệu từ quan hệ lazy hoặc truy vấn bổ sung, cần thiết kế transaction và fetch theo persistence implementation để tránh lỗi truy cập ngoài context hoặc N+1 query. Đây là trách nhiệm của tầng truy vấn, không phải của DTO phân trang.
+This example reads simple properties only. If a DTO needs data from lazy relations or extra queries, design transactions and fetching per the persistence implementation to avoid out-of-context errors or N+1 queries. That is the query layer's responsibility, not the pagination DTO's.
 
-### 6.3. Controller trả đúng hợp đồng
+### 6.3. Controller Returning the Exact Contract
 
 ```java
 package com.example.customers.web;
@@ -502,28 +502,28 @@ public class CustomerController {
 }
 ```
 
-Trong Spring MVC, `@RequestParam MultiValueMap<String, String>` không chỉ định tên sẽ nhận tập query parameter để parser kiểm tra. Không chuyển sang `Map<String, String>` nếu vẫn cần phát hiện các tham số bị lặp.
+In Spring MVC, `@RequestParam MultiValueMap<String, String>` without a name receives all query parameters for the parser to inspect. Do not switch to `Map<String, String>` if you still need to detect duplicated parameters.
 
-Controller không trả entity và không trả trực tiếp `PageImpl`. Việc đổi implementation của `Page` ở tầng repository vì thế không tự thêm trường JSON mới vào response của API.
+The controller returns neither entities nor `PageImpl` directly. Changing the `Page` implementation at the repository layer therefore does not automatically add new JSON fields to the API response.
 
-Các lỗi do parser tạo ra dùng `ResponseStatusException` để trả HTTP 400. Mã ví dụ chưa cố định cấu trúc JSON của body lỗi; body đó còn phụ thuộc cấu hình xử lý exception của ứng dụng. Nếu API cần hợp đồng lỗi ổn định, nên bổ sung exception nghiệp vụ và `@RestControllerAdvice` trả DTO lỗi hoặc Problem Details theo chính sách chung của dự án.
+Parser errors use `ResponseStatusException` to return HTTP 400. The example code does not fix the error-body JSON schema; that body still depends on the application's exception-handling configuration. If the API needs a stable error contract, add domain exceptions and a `@RestControllerAdvice` returning an error DTO or Problem Details per project policy.
 
-## 7. Nếu muốn dùng Pageable argument resolver
+## 7. If You Want to Use the Pageable Argument Resolver
 
-### 7.1. Cơ chế có sẵn của Spring Data Web
+### 7.1. Built-in Spring Data Web Mechanism
 
-Trong ứng dụng đã bật Spring Data Web support, có thể khai báo:
+In an application with Spring Data Web support enabled, you can declare:
 
 ```java
 public PageResponse<CustomerSummary> findAll(Pageable pageable) {
-    // Kiểm tra sort và chính sách endpoint trước khi gọi repository.
-    // Sau đó chuyển Page sang PageResponse.
+    // Validate sort and endpoint policy before calling the repository.
+    // Then map Page to PageResponse.
 }
 ```
 
-Đây là minh họa chữ ký phương thức, không phải phần thay thế hoàn chỉnh cho controller ở mục trước. `PageableHandlerMethodArgumentResolver` có thể tạo `Pageable` từ các tham số như `page`, `size` và `sort`.
+This illustrates the method signature, not a drop-in replacement for the full controller in the previous section. `PageableHandlerMethodArgumentResolver` can construct a `Pageable` from parameters such as `page`, `size`, and `sort`.
 
-Trong ứng dụng Spring Boot có hạ tầng web tương ứng, có thể tùy chỉnh resolver qua customizer:
+In a Spring Boot application with the corresponding web infrastructure, you can customize the resolver via a customizer:
 
 ```java
 package com.example.customers.web;
@@ -550,45 +550,45 @@ public class PageableWebConfiguration {
 }
 ```
 
-Customizer cấu hình một resolver đã được hạ tầng web tạo ra; riêng bean này không phải toàn bộ cấu hình để bật Spring Data Web cho mọi loại ứng dụng.
+The customizer configures a resolver already created by the web infrastructure; this bean alone is not the complete configuration to enable Spring Data Web for all application setups.
 
-Nếu dùng cách bind này, vẫn phải có chính sách allowlist và ánh xạ sort. Resolver không biết rằng API chỉ cho phép `name` và cần ánh xạ nó sang `displayName`.
+Even with this binding approach, you still need an allowlist and sort-mapping policy. The resolver does not know the API permits only `name` and must map it to `displayName`.
 
-### 7.2. Max page size không đồng nghĩa validation trả 400
+### 7.2. Max Page Size Does Not Mean Validation Returning 400
 
-Thiết lập `setMaxPageSize(100)` là cơ chế giới hạn kích thước hiệu lực của resolver. Nó không tự thể hiện hợp đồng “`size=500` phải nhận HTTP 400”. Resolver có thể giới hạn hoặc dùng giá trị fallback cho những trường hợp đầu vào nhất định.
+Setting `setMaxPageSize(100)` caps the effective page size used by the resolver. It does not automatically express a contract where "`size=500` must receive HTTP 400". The resolver may clamp values or apply fallback values for certain inputs.
 
-Tương tự, chỉ thêm `@Valid` trước `Pageable` không tự định nghĩa tất cả ràng buộc đối với chuỗi query parameter ban đầu.
+Similarly, merely placing `@Valid` before `Pageable` does not define all constraints on the raw query-parameter strings.
 
-Có hai lựa chọn hợp lệ:
+There are two valid choices:
 
-| Lựa chọn | Điều cần công bố với client |
+| Choice | What must be documented to clients |
 |---|---|
-| Chuẩn hóa qua resolver | Giá trị thiếu/sai/vượt giới hạn được xử lý như thế nào, response phản ánh kích thước nào |
-| Kiểm tra chặt đầu vào | Những trường hợp nhận 400 và giới hạn cụ thể |
+| Normalize via resolver | How missing/invalid/over-limit values are handled, and which effective size the response reflects |
+| Strict input validation | Which cases return 400 and the exact limits |
 
-Bài thực hành đã chọn lựa chọn thứ hai. Không thay parser bằng resolver mặc định rồi vẫn giữ tài liệu hứa hẹn mọi trường hợp sai đều nhận 400.
+This practice chose the second option. Do not replace the parser with the default resolver while leaving documentation promising every invalid input returns 400.
 
-### 7.3. Tham số đánh số từ 1
+### 7.3. 1-Indexed Parameters
 
-Nếu cấu hình resolver nhận trang từ 1, request `page=1` có thể được chuyển thành `PageRequest` có `getPageNumber() == 0`.
+If you configure the resolver to accept 1-based page numbers, a request `page=1` can be converted into a `PageRequest` with `getPageNumber() == 0`.
 
-Đổi quy ước request không tự đổi kết quả của `Page.getNumber()` hoặc DTO được tạo từ kết quả đó. Nếu hợp đồng API muốn cả request và response đều dùng chỉ số từ 1, cần ánh xạ nhất quán ở hai phía và điều chỉnh liên kết điều hướng.
+Changing the request convention does not automatically change `Page.getNumber()` or DTOs built from it. If the API contract wants both request and response to use 1-based indexing, map consistently in both directions and adjust navigation links accordingly.
 
-Với bài thực hành hiện tại, giữ quy ước từ 0 cho cả request và response để tránh phép chuyển đổi ngầm.
+In this practice exercise, keep 0-based indexing for both requests and responses to avoid implicit translation confusion.
 
-## 8. Các lựa chọn JSON ổn định khác trong hệ sinh thái Spring
+## 8. Other Stable JSON Options in the Spring Ecosystem
 
-### 8.1. PagedModel của Spring Data Web
+### 8.1. Spring Data Web's PagedModel
 
-Từ Spring Data Commons 3.3, Spring Data Web cung cấp `org.springframework.data.web.PagedModel` làm mô hình biểu diễn trang đơn giản, thay cho việc dựa vào serialization trực tiếp của `PageImpl`.
+Since Spring Data Commons 3.3, Spring Data Web provides `org.springframework.data.web.PagedModel` as a clean page-representation model, replacing reliance on direct serialization of `PageImpl`.
 
-Ví dụ phần thân phương thức trong một controller sử dụng kiểu trả về tương ứng:
+Example method body in a controller using that return type:
 
 ```java
 import org.springframework.data.web.PagedModel;
 
-// Phương thức nhận query parameter và áp dụng cùng CustomerPageQuery.
+// Method accepts query parameters and applies the same CustomerPageQuery.
 public PagedModel<CustomerSummary> findAll(
         MultiValueMap<String, String> parameters) {
 
@@ -597,9 +597,9 @@ public PagedModel<CustomerSummary> findAll(
 }
 ```
 
-Đoạn này minh họa lựa chọn response thay thế; khi dùng trong controller MVC, vẫn cần annotation ánh xạ request và annotation tham số như controller đầy đủ ở mục 6.
+This illustrates the alternative response option; inside an MVC controller, you still need request-mapping and parameter annotations as in section 6's complete controller.
 
-Một lựa chọn cấu hình khác ở phiên bản hỗ trợ là:
+Another configuration option in supported versions is:
 
 ```java
 @EnableSpringDataWebSupport(
@@ -608,101 +608,101 @@ Một lựa chọn cấu hình khác ở phiên bản hỗ trợ là:
 )
 ```
 
-Chế độ này cho phép chuyển kết quả `PageImpl` sang biểu diễn DTO của Spring Data khi serialize. Nó không đồng nghĩa mọi entity bên trong đã được chuyển thành DTO nghiệp vụ.
+This mode instructs serialization to convert `PageImpl` results into Spring Data's DTO representation. It does not imply that inner entities have already been converted into business DTOs.
 
-Khi ứng dụng đang dùng Spring Boot, việc thêm cấu hình bật web support cần được xem cùng auto-configuration và các tùy chỉnh hiện có. Không chỉ sao chép annotation để sửa JSON rồi bỏ qua tác động đến resolver.
+When using Spring Boot, adding web support annotations must be evaluated alongside auto-configuration and existing customizations. Do not copy the annotation just to fix JSON while ignoring its effect on resolvers.
 
-Chọn giữa hai hướng:
+Choosing between the two directions:
 
-- **DTO riêng như `PageResponse`**: phù hợp khi ứng dụng muốn tự sở hữu tên trường, quy tắc metadata hoặc chiến lược versioning.
-- **`PagedModel` của Spring Data Web**: phù hợp khi chấp nhận mô hình trang do Spring Data cung cấp và đang dùng phiên bản có API tương ứng.
+- **Dedicated DTO like `PageResponse`**: suitable when the application wants full ownership of field names, metadata rules, or versioning strategy.
+- **Spring Data Web's `PagedModel`**: suitable when adopting Spring Data's provided page model on a version that includes the API.
 
-Dù chọn hướng nào, hãy kiểm chứng JSON qua HTTP với cấu hình serializer thật.
+Whichever direction you choose, verify the JSON over HTTP with your real serializer configuration.
 
-### 8.2. Phân biệt với Spring HATEOAS
+### 8.2. Distinguishing from Spring HATEOAS
 
-`org.springframework.data.web.PagedModel` và `org.springframework.hateoas.PagedModel` là hai kiểu ở hai package khác nhau.
+`org.springframework.data.web.PagedModel` and `org.springframework.hateoas.PagedModel` are two distinct types in two different packages.
 
-Khi API cần liên kết như trang đầu, trang trước, trang sau và trang cuối, có thể sử dụng Spring HATEOAS cùng assembler phù hợp, chẳng hạn `PagedResourcesAssembler`. Khi đó, hình dạng JSON và media type có thể khác envelope đơn giản trong bài này.
+When an API needs hypermedia links such as first, previous, next, and last pages, you can use Spring HATEOAS with an appropriate assembler like `PagedResourcesAssembler`. In that case, the JSON shape and media type will differ from the simple envelope in this lesson.
 
-Không đổi giữa envelope riêng, Spring Data Web DTO và biểu diễn HATEOAS mà vẫn coi hợp đồng public hoàn toàn không thay đổi.
+Do not switch between a custom envelope, Spring Data Web DTO, and a HATEOAS representation while claiming the public contract has not changed.
 
-### 8.3. Ổn định JSON gồm nhiều lớp
+### 8.3. JSON Stability Spans Multiple Layers
 
-Một cấu trúc envelope ổn định vẫn có thể bị phá vỡ nếu:
+A stable envelope structure can still break if:
 
-- Entity được lộ trực tiếp bên trong `content`.
-- Tên field DTO bị đổi mà không quản lý tương thích.
-- Cấu hình serializer chuyển naming strategy.
-- Định dạng thời gian hoặc enum thay đổi.
-- Chính sách bỏ field có giá trị null thay đổi.
-- Client hiểu sai chỉ số trang.
-- DTO dùng cho người dùng thường vô tình có thêm trường chỉ dành cho quản trị viên.
+- Entities are exposed directly inside `content`.
+- DTO field names change without compatibility management.
+- Serializer configuration changes its naming strategy.
+- Timestamp or enum formatting changes.
+- Null-field omission policies change.
+- Clients misinterpret page indexing.
+- A DTO for regular users accidentally gains an admin-only field.
 
-Tính ổn định cần được kiểm tra ở response HTTP cuối cùng. Một unit test chỉ gọi `PageResponse.from` chưa bao phủ annotation Jackson, module thời gian hay exception handler của ứng dụng.
+Stability must be tested on the final HTTP response. A unit test calling only `PageResponse.from` does not cover Jackson annotations, time modules, or the application's exception handler.
 
-## 9. Thứ tự ổn định và giới hạn của offset pagination
+## 9. Deterministic Ordering and Offset Pagination Limits
 
-### 9.1. Vì sao cần thêm ID?
+### 9.1. Why Append the ID?
 
-Giả sử ba khách hàng cùng có `createdAt` giống nhau. Nếu chỉ sắp xếp theo `createdAt DESC`, data store có thể không bảo đảm thứ tự tương đối giữa ba bản ghi đó.
+Suppose three customers share the exact same `createdAt`. Sorting solely by `createdAt DESC` allows the datastore to return those three records in non-deterministic relative order.
 
-Thêm một ID duy nhất làm tiêu chí cuối giúp xác định thứ tự đầy đủ:
+Appending a unique ID as the final criterion establishes a total order:
 
 ```text
 createdAt DESC, id ASC
 ```
 
-Tương tự, với sort theo tên:
+Similarly, when sorting by name:
 
 ```text
 displayName ASC, id ASC
 ```
 
-Cần có điều kiện rằng ID là duy nhất trong tập dữ liệu đang truy vấn và có thể được data store sắp xếp. Nếu danh sách hợp nhất dữ liệu từ nhiều nguồn có thể trùng ID, cần một khóa phân định phù hợp hơn.
+This requires `id` to be unique within the queried dataset and sortable by the datastore. If a list merges data from multiple sources that could collide on ID, choose a more suitable tie-breaker key.
 
-### 9.2. Thứ tự đầy đủ chưa phải snapshot giữa các request
+### 9.2. Total Order Is Not a Snapshot Across Requests
 
-Ngay cả khi đã thêm ID:
+Even with ID appended:
 
-1. Client đọc trang 0.
-2. Một khách hàng mới được thêm vào đầu danh sách.
-3. Client đọc trang 1 theo offset mới.
-4. Một phần tử có thể xuất hiện lại hoặc một phần tử khác bị bỏ qua so với danh sách tại thời điểm request đầu.
+1. Client reads page 0.
+2. A new customer is inserted at the top of the list.
+3. Client reads page 1 using the new offset.
+4. An item may reappear or another item may be skipped relative to the list at the time of the first request.
 
-ID phụ giúp loại bỏ nhập nhằng khi các khóa sort bằng nhau. Nó không làm database giữ nguyên nội dung tập kết quả giữa nhiều HTTP request.
+The secondary ID removes ambiguity among equal sort keys. It does not force the database to freeze result-set contents across multiple HTTP requests.
 
-Nếu yêu cầu nghiệp vụ cần duyệt liên tục trên tập dữ liệu biến động, có thể cân nhắc:
+If business requirements demand stable traversal over a changing dataset, consider:
 
-- Cursor hoặc keyset pagination theo khả năng của data store.
-- Một mốc thời gian hay bộ lọc phiên bản cố định.
-- Cơ chế snapshot phù hợp với hệ thống.
+- Cursor or keyset pagination as supported by the datastore.
+- A fixed timestamp cutoff or version filter.
+- An appropriate snapshot mechanism for the system.
 
-Những phương án đó có hợp đồng và chi phí riêng. Không chỉ đổi tên `page` thành `cursor` mà vẫn thực hiện offset rồi coi vấn đề đã được giải quyết.
+Those alternatives carry their own contracts and costs. Never just rename `page` to `cursor` while still running offset pagination and consider the problem solved.
 
-### 9.3. Auditing và trường thời gian
+### 9.3. Auditing and Timestamp Fields
 
-Nếu `createdAt` được điền bằng auditing, cần bảo đảm auditing đã được bật và dữ liệu cũ được xử lý phù hợp. Những bản ghi có `createdAt = null` có thể cho thứ tự khác nhau tùy data store.
+If `createdAt` is populated by auditing, ensure auditing is enabled and legacy data is handled appropriately. Records with `createdAt = null` can sort differently depending on the datastore.
 
-Ngoài ra, nhiều bản ghi có thể cùng timestamp do độ chính xác của đồng hồ hoặc database. Vì vậy, trường thời gian không thay thế khóa phân định cuối như ID.
+Additionally, multiple records may share identical timestamps due to clock or database precision. Thus, a timestamp field cannot replace a final tie-breaker like `id`.
 
-Nếu API nhận sort theo chuỗi, quy tắc collation và phân biệt hoa/thường của data store cũng ảnh hưởng thứ tự. Contract nên nêu những điều mà client cần dựa vào, thay vì hứa rằng mọi database đều sắp xếp tên giống nhau.
+If the API supports sorting on strings, datastore collation and case-sensitivity rules also affect ordering. Contracts should state what clients can rely on rather than promising all databases sort names identically.
 
-## 10. Tổng số phần tử, Page và Slice
+## 10. Total Elements, Page, and Slice
 
-### 10.1. Page mang theo nhu cầu về tổng số
+### 10.1. Page Carries the Total-Count Requirement
 
-`Page<T>` biểu diễn cả nội dung trang và metadata tổng số. Tùy truy vấn và implementation, việc cung cấp tổng số có thể cần một truy vấn đếm bổ sung; một số trường hợp có thể được tối ưu để không thực hiện phép đếm riêng.
+`Page<T>` represents both page content and total-count metadata. Depending on the query and implementation, supplying the total may require an extra count query; some cases can optimize away a separate count.
 
-Không giả định rằng giới hạn `size=20` làm mọi request đều rẻ. Truy vấn đếm trên tập dữ liệu lớn, có join hoặc điều kiện phức tạp vẫn có thể tốn nhiều tài nguyên.
+Do not assume a `size=20` cap makes every request cheap. Counting over a large dataset with joins or complex predicates can still be resource-intensive.
 
-Cần xem xét index tương ứng với bộ lọc và sort được cho phép. Allowlist sort là một điểm kiểm soát tốt để tránh mở vô hạn các cách sắp xếp có chi phí khó dự đoán.
+Evaluate indexes matching allowed filters and sorts. Sort allowlists are a strong control point to prevent exposing arbitrary, unpredictable sorting costs.
 
-### 10.2. Khi không cần tổng số
+### 10.2. When Totals Are Not Needed
 
-Nếu giao diện chỉ cần nút “tải thêm”, `Slice<T>` có thể phù hợp hơn trong những truy vấn mà module hỗ trợ. Slice cung cấp nội dung cùng thông tin có trang tiếp theo hay không, nhưng không có tổng số phần tử như Page.
+If the UI only needs a "load more" button, `Slice<T>` may be more suitable for queries where the module supports it. `Slice` provides content and whether a next page exists, without `Page`'s total element count.
 
-Khi đổi sang Slice, nên thiết kế response khác, ví dụ:
+When switching to `Slice`, design a separate response shape, for example:
 
 ```json
 {
@@ -715,203 +715,203 @@ Khi đổi sang Slice, nên thiết kế response khác, ví dụ:
 }
 ```
 
-Không giả mạo `totalElements` bằng số phần tử đã đọc và không gán `totalPages` một giá trị suy đoán. Nếu client đang phụ thuộc vào tổng số, thay đổi này cần được quản lý như một thay đổi hợp đồng.
+Never fabricate `totalElements` from the number of items read so far, and never assign a guessed `totalPages`. If clients currently depend on total counts, manage this change as a breaking contract change.
 
-### 10.3. Phân quyền phải áp dụng trước khi phân trang
+### 10.3. Authorization Must Be Applied Before Pagination
 
-Một endpoint có thể có JSON đẹp nhưng metadata vẫn sai nếu:
+An endpoint can return clean JSON yet still have broken metadata if:
 
-1. Repository phân trang toàn bộ khách hàng.
-2. Service loại các khách hàng mà người dùng không được xem.
-3. Response giữ tổng số từ tập dữ liệu chưa được giới hạn quyền.
+1. The repository paginates over all customers.
+2. The service filters out customers the user is not authorized to view.
+3. The response keeps totals from the unfiltered dataset.
 
-Khi đó, trang có thể thiếu phần tử, tổng số không khớp và metadata có thể lộ thông tin về dữ liệu ngoài quyền truy cập.
+In that case, pages can become underfilled, totals mismatch, and metadata can leak information about unauthorized records.
 
-Phải áp dụng điều kiện tenant, quyền và bộ lọc vào truy vấn trước khi phân trang, theo khả năng của data store. Tổng số phải phản ánh cùng tập dữ liệu mà người dùng được phép truy cập.
+Apply tenant, permission, and filter predicates in the query before pagination, per datastore capabilities. Totals must reflect the exact dataset the user is authorized to access.
 
-## 11. Kịch bản nghiệm thu của bài thực hành
+## 11. Practice Acceptance Scenarios
 
-Các kịch bản dưới đây là yêu cầu kiểm thử khi triển khai endpoint trong ứng dụng. Chúng giúp xác định “đúng” nghĩa là gì; không thay thế việc chạy ứng dụng với module data store thật.
+The scenarios below are test requirements when implementing the endpoint in an application. They define what "correct" means; they do not replace running the application against a real datastore module.
 
-### 11.1. Kiểm tra hợp đồng request
+### 11.1. Request Contract Checks
 
-| Request hoặc tham số | Kết quả mong đợi |
+| Request or parameter | Expected outcome |
 |---|---|
-| Không có query parameter | Trang 0, size 20, sort `createdAt DESC, id ASC` |
-| `page=1&size=10` | Trang thứ hai, size 10 |
-| `size=100` | Chấp nhận |
+| No query parameters | Page 0, size 20, sort `createdAt DESC, id ASC` |
+| `page=1&size=10` | Second page, size 10 |
+| `size=100` | Accepted |
 | `size=101` | HTTP 400 |
 | `size=0` | HTTP 400 |
 | `page=-1` | HTTP 400 |
 | `page=abc` | HTTP 400 |
-| `page=01` | HTTP 400 theo cú pháp đã chọn |
-| `page=` | HTTP 400, không coi như thiếu tham số |
-| `page=999999999999999999999` | HTTP 400, không lỗi tràn số ngoài kiểm soát |
+| `page=01` | HTTP 400 per chosen syntax |
+| `page=` | HTTP 400, not treated as missing parameter |
+| `page=999999999999999999999` | HTTP 400, no unhandled overflow error |
 | `page=0&page=1` | HTTP 400 |
-| `size=20&size=20` | HTTP 400 dù hai giá trị giống nhau |
+| `size=20&size=20` | HTTP 400 even though values match |
 | `sort=name,asc` | `displayName ASC, id ASC` |
-| `sort=name,asc&sort=createdAt,desc` | Hai tiêu chí public đúng thứ tự, sau đó `id ASC` |
+| `sort=name,asc&sort=createdAt,desc` | Both public criteria in order, then `id ASC` |
 | `sort=name,asc&sort=name,desc` | HTTP 400 |
 | `sort=passwordHash,asc` | HTTP 400 |
-| `sort=id,asc` | HTTP 400 vì ID không thuộc tập sort public |
-| `sort=name,ASC` | HTTP 400 theo hợp đồng chỉ nhận chữ thường |
-| `sort=name` hoặc `sort=` | HTTP 400 |
+| `sort=id,asc` | HTTP 400 because ID is outside the public sort set |
+| `sort=name,ASC` | HTTP 400 per lowercase-only contract |
+| `sort=name` or `sort=` | HTTP 400 |
 | `sort=name,asc,createdAt,desc` | HTTP 400 |
-| `page=1000&size=100` | Offset đúng giới hạn, được chấp nhận |
-| `page=1001&size=100` | HTTP 400 vì vượt giới hạn offset |
-| `Size=20` hoặc `debug=true` | HTTP 400 do tham số không được hỗ trợ |
+| `page=1000&size=100` | Offset within limit, accepted |
+| `page=1001&size=100` | HTTP 400 because offset limit exceeded |
+| `Size=20` or `debug=true` | HTTP 400 due to unsupported parameter |
 
-Cần kiểm tra thêm rằng repository không được gọi khi parser từ chối request. Điều này chứng minh validation xảy ra trước truy vấn, thay vì chỉ biến lỗi database thành HTTP 400.
+Also verify that the repository is never called when the parser rejects a request. This proves validation occurs before querying rather than merely turning database failures into HTTP 400.
 
-### 11.2. Kiểm tra nội dung và metadata
+### 11.2. Content and Metadata Checks
 
-Chuẩn bị tập dữ liệu cố định gồm 45 khách hàng mà người gọi được phép xem. Với `size=2`:
+Seed a fixed dataset of 45 customers visible to the caller. With `size=2`:
 
-- Trang 0 có tối đa hai DTO, `number=0`, `size=2`, `totalElements=45`, `totalPages=23`.
-- Trang 22 có một DTO.
-- Trang 23 có `content=[]`, vẫn phản ánh tổng số 45 và tổng số trang 23.
-- Tập dữ liệu rỗng có `content=[]`, tổng số phần tử và tổng số trang bằng 0.
+- Page 0 has at most two DTOs, `number=0`, `size=2`, `totalElements=45`, `totalPages=23`.
+- Page 22 has one DTO.
+- Page 23 has `content=[]`, still reporting `totalElements=45` and `totalPages=23`.
+- An empty dataset reports `content=[]`, `totalElements=0`, and `totalPages=0`.
 
-`size` không đổi thành 1 chỉ vì trang cuối có một phần tử. Nếu client cần số phần tử thực tế của trang, có thể dùng độ dài `content` hoặc một trường được định nghĩa riêng.
+`size` does not become `1` simply because the final page contains one item. If clients want the actual item count of a page, they can check `content` length or a separately defined field.
 
-Chuẩn bị thêm dữ liệu có nhiều khách hàng cùng tên và cùng `createdAt`. Xác minh thứ tự ID đúng với tiêu chí cuối, thay vì chỉ thử dữ liệu có mọi khóa sort khác nhau.
+Also seed multiple customers sharing the same name and the same `createdAt`. Verify ID tie-breaking works accurately instead of testing only records with distinct sort keys.
 
-### 11.3. Kiểm tra JSON qua HTTP
+### 11.3. HTTP JSON Checks
 
-Các assertion nên tập trung vào:
+Assertions should verify:
 
-- Root có `content` và `page`.
-- `content` là một array, kể cả khi rỗng.
-- `page.number` và `page.size` là số.
-- `page.totalElements` không bị chuyển thành chuỗi.
-- Mỗi phần tử chỉ có những trường DTO đã công bố.
-- Không xuất hiện `pageable`, object `sort` nội bộ hoặc trường persistence ngoài ý muốn.
-- `createdAt` có định dạng thời gian đã thống nhất.
-- Chỉ số trang trong request và response cùng dùng quy ước từ 0.
+- Root has `content` and `page`.
+- `content` is an array, even when empty.
+- `page.number` and `page.size` are numbers.
+- `page.totalElements` is not serialized as a string.
+- Each item contains only the published DTO fields.
+- No `pageable`, internal `sort` object, or unintended persistence fields appear.
+- `createdAt` uses the agreed timestamp format.
+- Request and response page indexes both use 0-based conventions.
 
-JSON object không có ý nghĩa thứ tự key. Không nên viết assertion thất bại chỉ vì `size` đứng trước hay sau `number` nếu hợp đồng không yêu cầu biểu diễn văn bản chính xác.
+JSON objects have unordered keys. Do not write brittle assertions that fail because `size` appears before or after `number` unless the contract mandates exact textual formatting.
 
-Đồng thời, chỉ kiểm tra “có field” là chưa đủ. Cần phát hiện field nhạy cảm hoặc cấu trúc nội bộ bị thêm ngoài ý muốn, đặc biệt khi ai đó đổi kiểu trả về từ DTO thành entity.
+At the same time, checking only "field exists" is not enough. Detect unintended sensitive fields or internal structures—especially if someone switches a return type from DTO to entity.
 
-### 11.4. Kiểm tra truy vấn và môi trường thật
+### 11.4. Real Query and Environment Checks
 
-Kiểm tra HTTP với service giả lập giúp xác minh binding, validation và serialization. Nó không chứng minh data store hỗ trợ đúng mọi property sort hoặc có kế hoạch truy vấn phù hợp.
+HTTP tests with mocked services verify parameter binding, validation, and serialization. They do not prove the datastore supports every sort property or uses an adequate query plan.
 
-Cần có kiểm tra tích hợp với implementation repository thật để xác minh:
+Write integration tests with the real repository implementation to verify:
 
-- Property `displayName`, `createdAt` và `id` tồn tại trong mapping.
-- Sort theo các property được dịch đúng.
-- Phân trang và đếm tổng số cùng áp dụng đúng bộ lọc.
-- Điều kiện tenant và quyền truy cập được giữ nguyên.
-- Không có truy vấn bổ sung ngoài dự kiến khi chuyển DTO.
-- Dữ liệu có timestamp trùng hoặc giá trị null được xử lý theo quy tắc đã chọn.
+- `displayName`, `createdAt`, and `id` exist in mapping.
+- Sorting by those properties translates properly.
+- Pagination and total counting apply identical filters.
+- Tenant and access-control predicates remain intact.
+- No extra queries trigger unexpectedly during DTO conversion.
+- Duplicate timestamps or null values are handled per chosen rules.
 
-Khi thay phiên bản Spring Data, Spring Framework hoặc serializer, ưu tiên chạy lại những kiểm tra hợp đồng HTTP và truy vấn này. Không chỉ kiểm tra project còn biên dịch được.
+When upgrading Spring Data, Spring Framework, or serializer versions, prioritize re-running these HTTP contract and query tests. Do not check only that the project still compiles.
 
-## 12. Các lỗi thiết kế thường gặp
+## 12. Common Design Mistakes
 
-### 12.1. Đưa mọi tham số sort thẳng xuống repository
+### 12.1. Passing Client Sort Parameters Straight to the Repository
 
-Sai lầm thường gặp là coi tên property do client gửi lên luôn hợp lệ. Điều này khiến API phụ thuộc vào domain nội bộ và có thể mở ra các truy vấn đắt tiền hoặc truy cập property không được dự kiến.
+A frequent mistake is treating client-sent property names as always valid. This couples the API to internal domain models and can expose expensive queries or unintended property paths.
 
-Cách sửa là ánh xạ tên public sang tập property đã cho phép. Khi đổi tên property nội bộ, có thể giữ tên public nếu ý nghĩa nghiệp vụ không đổi.
+The fix is mapping public names through an allowlisted property map. When renaming an internal property, you can preserve the public name if the business meaning stays unchanged.
 
-### 12.2. Giới hạn size nhưng để offset không giới hạn
+### 12.2. Capping Size While Leaving Offset Unbounded
 
-`size=10` không làm `page=100000000` trở thành truy vấn nhẹ. Offset lớn có thể khiến data store phải bỏ qua rất nhiều bản ghi trước khi trả về một trang nhỏ.
+`size=10` does not make `page=100000000` a cheap query. Deep offsets can force the datastore to scan and discard vast numbers of rows before returning a small page.
 
-Cần có chính sách offset hoặc dùng cơ chế phân trang khác phù hợp. Chính sách nên được thể hiện trong validation và tài liệu API, không chỉ tồn tại như một giá trị cấu hình khó phát hiện.
+Enforce an offset policy or adopt another suitable pagination mechanism. Document that policy in validation and API docs rather than leaving it as a hidden configuration detail.
 
-### 12.3. Đếm phần tử trong trang để tạo totalElements
+### 12.3. Counting Items in the Page to Fabricate totalElements
 
-`content.size()` là số phần tử đang trả về. Nó không phải tổng số phần tử phù hợp toàn bộ truy vấn.
+`content.size()` is the number of items returned on the current page. It is not the total count matching the entire query.
 
-Không dùng:
+Never write:
 
 ```java
 long totalElements = page.getContent().size();
 ```
 
-để thay thế `page.getTotalElements()` trong một response có hợp đồng Page. Nếu không muốn thực hiện phép đếm, hãy thay đổi hợp đồng sang Slice hoặc dạng cursor phù hợp.
+to replace `page.getTotalElements()` in a `Page`-contract response. If you want to avoid counting, change the contract to `Slice` or an appropriate cursor model.
 
-### 12.4. Cố giữ mọi trường của PageImpl
+### 12.4. Copying Every Field of PageImpl
 
-Sao chép toàn bộ JSON tình cờ nhận được từ một phiên bản framework vào DTO không tạo ra hợp đồng tốt hơn. Nó chỉ chuyển gánh nặng duy trì các chi tiết nội bộ sang ứng dụng.
+Mirroring all accidental JSON emitted by a specific framework version into a DTO does not create a better contract. It merely shifts the burden of maintaining internal details onto the application.
 
-Hãy bắt đầu từ nhu cầu của client: danh sách, chỉ số trang, kích thước và tổng số nếu cần. Chỉ thêm những trường có ý nghĩa sử dụng rõ ràng.
+Start from client needs: item list, page index, page size, and total if required. Add only fields with clear usage semantics.
 
-### 12.5. Dùng số trang như vị trí bền vững của một bản ghi
+### 12.5. Treating Page Numbers as Durable Positions for a Record
 
-Bản ghi ở trang 3 hôm nay có thể nằm ở trang 4 sau khi có dữ liệu mới. Không lưu “page=3” làm định danh lâu dài cho một khách hàng.
+A record on page 3 today might sit on page 4 after new data arrives. Never store `"page=3"` as a persistent reference to a customer.
 
-Khi cần mở lại đúng bản ghi, dùng ID hoặc một đường dẫn tài nguyên ổn định. Khi cần tiếp tục duyệt một danh sách thay đổi liên tục, đánh giá cursor và điều kiện truy vấn.
+To reopen a specific record, use its ID or a stable resource link. To continue traversing a continuously changing list, evaluate cursors and query predicates.
 
-### 12.6. Tưởng DTO ổn định đồng nghĩa dữ liệu nhất quán tuyệt đối
+### 12.6. Assuming a Stable DTO Implies Strictly Consistent Data
 
-Envelope riêng bảo vệ hình dạng JSON. Nó không tự tạo transaction snapshot, không đồng bộ truy vấn đếm với mọi thay đổi đồng thời và không bảo đảm tính mới của dữ liệu.
+A custom envelope protects JSON shape. It does not create a transaction snapshot, synchronize count queries against concurrent writes, or guarantee data freshness.
 
-Mức nhất quán còn phụ thuộc truy vấn, transaction, isolation và data store. Cần công bố yêu cầu thực tế của giao diện thay vì suy ra bảo đảm từ tên `PageResponse`.
+Consistency depends on queries, transactions, isolation levels, and the datastore. Publish the interface's real guarantees rather than inferring them from the name `PageResponse`.
 
-## 13. Bài tập mở rộng
+## 13. Extension Exercises
 
-### Bài tập 1: Thêm bộ lọc trạng thái
+### Exercise 1: Adding a Status Filter
 
-Mở rộng endpoint nhận `status` với một tập giá trị hữu hạn.
+Extend the endpoint to accept `status` from a finite set of values.
 
-Yêu cầu:
+Requirements:
 
-- Cho phép tham số mới trong parser.
-- Xác định rõ trường hợp thiếu, rỗng và không hợp lệ.
-- Dùng truy vấn phân trang có cùng điều kiện trạng thái cho nội dung và tổng số.
-- Giữ nguyên cấu trúc JSON phản hồi.
-- Kiểm tra trang rỗng và trang cuối sau khi lọc.
+- Allow the new parameter in the parser.
+- Explicitly define missing, blank, and invalid cases.
+- Use a paginated query applying the exact same status predicate to content and totals.
+- Keep the response JSON structure unchanged.
+- Test empty pages and final pages after filtering.
 
-### Bài tập 2: Dùng projection cho danh sách
+### Exercise 2: Using Projections for the List
 
-Thay việc tải entity rồi map bằng projection mà module data store hỗ trợ.
+Replace entity loading and mapping with a projection supported by the datastore module.
 
-Yêu cầu:
+Requirements:
 
-- Không làm lộ projection hoặc entity ngoài ý muốn qua JSON.
-- Giữ nguyên `CustomerSummary` hoặc hình dạng phần tử đã công bố.
-- Kiểm tra lại sort và truy vấn đếm.
-- Đánh giá truy vấn thực tế thay vì mặc định projection luôn nhanh hơn.
+- Do not expose projection proxies or entities unintentionally in JSON.
+- Preserve `CustomerSummary` or the published item shape.
+- Re-verify sorting and count queries.
+- Measure actual queries instead of assuming projections are always faster.
 
-### Bài tập 3: Thay Page bằng tải thêm
+### Exercise 3: Replacing Page with Load-More
 
-Thiết kế một endpoint khác không cung cấp tổng số, dùng Slice hoặc cơ chế phù hợp của module.
+Design another endpoint without totals, using `Slice` or an appropriate module mechanism.
 
-Yêu cầu:
+Requirements:
 
-- Có trường hoặc tín hiệu cho biết còn dữ liệu hay không.
-- Không bịa tổng số phần tử.
-- Nêu rõ cách client lấy phần tiếp theo.
-- So sánh hành vi khi dữ liệu được thêm giữa hai request.
+- Include a field or signal indicating whether more data remains.
+- Never fabricate total element counts.
+- Clearly specify how clients request the next chunk.
+- Compare behavior when new data is inserted between two requests.
 
-### Bài tập 4: Quản lý thay đổi hợp đồng
+### Exercise 4: Managing Contract Evolution
 
-Giả sử frontend yêu cầu đổi `page.number` thành `page.index` và đánh số từ 1.
+Suppose the frontend asks to rename `page.number` to `page.index` and switch to 1-based numbering.
 
-Hãy phân tích:
+Analyze:
 
-- Client cũ sẽ bị ảnh hưởng như thế nào?
-- Chỉ đổi resolver đã đủ chưa?
-- Cần thay đổi DTO, tài liệu và kiểm tra hợp đồng ở đâu?
-- Có nên tạo phiên bản endpoint hoặc một giai đoạn chuyển tiếp?
+- How existing clients will be impacted?
+- Is changing the resolver alone sufficient?
+- Where must DTOs, documentation, and contract tests change?
+- Should an endpoint version or transition period be introduced?
 
-## 14. Tiêu chí hoàn thành
+## 14. Completion Criteria
 
-Bài thực hành hoàn thành khi endpoint:
+This practice is complete when the endpoint:
 
-- Có quy ước rõ ràng cho `page`, `size` và `sort`.
-- Giới hạn được kích thước trang và độ sâu offset.
-- Từ chối đầu vào sai đúng chính sách đã công bố.
-- Ánh xạ sort public qua allowlist và thêm khóa phân định duy nhất.
-- Truyền `Pageable` xuống repository của đúng data store.
-- Trả DTO phần tử cùng envelope JSON được sở hữu rõ ràng.
-- Phân biệt kích thước trang, số phần tử thực tế và tổng số phần tử.
-- Hoạt động với trang đầu, trang cuối, trang rỗng và dữ liệu có khóa sort trùng.
-- Áp dụng bộ lọc và quyền truy cập trước khi phân trang.
-- Không nhầm tính ổn định của JSON với snapshot dữ liệu giữa các request.
+- Defines clear conventions for `page`, `size`, and `sort`.
+- Bounds page size and offset depth.
+- Rejects invalid inputs per the published policy.
+- Maps public sort names through an allowlist and appends a unique tie-breaker key.
+- Passes `Pageable` to the repository of the right datastore.
+- Returns item DTOs inside an explicitly owned JSON envelope.
+- Distinguishes requested page size, actual page item count, and total element count.
+- Handles first page, final page, empty pages, and tied sort keys.
+- Applies filters and authorization before pagination.
+- Never confuses JSON stability with a cross-request data snapshot.
 
-Spring Data Commons cung cấp ngôn ngữ chung cho phân trang và sắp xếp. Hợp đồng HTTP của ứng dụng được hoàn thiện bằng chính sách đầu vào, DTO phản hồi và các kiểm tra trên đường request thực tế.
+Spring Data Commons provides the common vocabulary for pagination and sorting. An application's HTTP contract is completed through input policies, response DTOs, and tests across real request paths.

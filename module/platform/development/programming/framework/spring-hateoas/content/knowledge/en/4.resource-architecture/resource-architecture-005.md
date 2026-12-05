@@ -1,49 +1,49 @@
-# Resource collection
+# Resource Collection
 
-Resource collection (tập hợp tài nguyên) là một tài nguyên đại diện cho một nhóm tài nguyên thành viên có cùng loại hoặc cùng vai trò trong miền nghiệp vụ. Ví dụ, `/books` có thể đại diện cho tập hợp sách trong thư viện, còn `/books/42` định danh một cuốn sách cụ thể. Collection có URI, biểu diễn và các thao tác riêng; nó không chỉ là một mảng JSON được trả về từ controller.
+A resource collection is a resource representing a group of member resources of the same type or role in the business domain. For example, `/books` can represent the collection of books in a library, while `/books/42` identifies a specific book. A collection has its own URI, representation, and operations; it is not merely a JSON array returned from a controller.
 
-Trong REST, collection là một tài nguyên có thể được đọc, lọc, phân trang, tạo thành viên mới và cung cấp liên kết đến các thành viên. Spring HATEOAS hỗ trợ mô hình hóa collection bằng `CollectionModel`, `PagedModel`, `EntityModel` và `RepresentationModelAssembler`. Những kiểu này giúp dữ liệu, metadata và liên kết điều hướng được tổ chức trong cùng một biểu diễn hypermedia.
+In REST, a collection is a resource that can be read, filtered, paginated, used to create new members, and provide links to its members. Spring HATEOAS supports modeling collections with `CollectionModel`, `PagedModel`, `EntityModel`, and `RepresentationModelAssembler`. These types help organize data, metadata, and navigation links within the same hypermedia representation.
 
-Bài học tập trung vào kiến trúc collection trong API Spring HATEOAS: thiết kế URI collection và member, biểu diễn tập hợp, thêm link, phân trang và lọc, xử lý collection rỗng, kiểm soát thao tác ghi và kiểm thử hợp đồng HAL.
+This lesson focuses on collection architecture in Spring HATEOAS APIs: designing collection and member URIs, representing collections, adding links, pagination and filtering, handling empty collections, controlling write operations, and testing HAL contracts.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt collection resource với member resource và một mảng dữ liệu đơn thuần.
-- Thiết kế URI và HTTP method cho việc đọc, tạo, cập nhật và xóa thành viên.
-- Dùng CollectionModel, EntityModel và RepresentationModelAssembler để xây dựng biểu diễn.
-- Tạo link điều hướng cho collection và các thành viên.
-- Thiết kế lọc, sắp xếp và phân trang mà vẫn giữ được ngữ nghĩa hypermedia.
-- Kiểm thử biểu diễn HAL, quan hệ link và các trường hợp collection rỗng hoặc có phân trang.
+- Distinguish a collection resource from a member resource and a plain data array.
+- Design URIs and HTTP methods for reading, creating, updating, and deleting members.
+- Use CollectionModel, EntityModel, and RepresentationModelAssembler to build representations.
+- Generate navigation links for collections and their members.
+- Design filtering, sorting, and pagination while preserving hypermedia semantics.
+- Test HAL representations, link relations, and empty or paginated collection cases.
 
-## 1. Collection là một tài nguyên
+## 1. A Collection Is a Resource
 
-Giả sử một ứng dụng quản lý thư viện. Người dùng cần xem danh sách sách, mở chi tiết một cuốn sách, lọc theo tác giả và thêm sách mới. Có thể tổ chức tài nguyên như sau:
+Consider a library management application. Users need to browse a list of books, open details for a single book, filter by author, and add a new book. Resources can be organized as follows:
 
-| URI | Tài nguyên được nhận diện |
+| URI | Identified resource |
 |---|---|
-| `/books` | Collection sách |
-| `/books/42` | Một cuốn sách |
-| `/authors/17` | Một tác giả |
-| `/categories/fiction/books` | Collection sách thuộc danh mục fiction |
+| `/books` | Books collection |
+| `/books/42` | A single book |
+| `/authors/17` | An author |
+| `/categories/fiction/books` | Collection of books in the fiction category |
 
-Collection `/books` có định danh và biểu diễn riêng. Biểu diễn của nó có thể chứa danh sách thành viên, tổng số phần tử, điều kiện lọc đang áp dụng và các liên kết điều hướng. Mỗi member như `/books/42` vẫn có URI riêng để client truy cập trực tiếp.
+The `/books` collection has its own identifier and representation. Its representation can include the list of members, total count, active filter criteria, and navigation links. Each member such as `/books/42` still has its own URI for direct client access.
 
-Một collection có thể chứa toàn bộ thành viên hoặc chỉ một phần của tập hợp. Khi dữ liệu lớn, server thường trả một trang kết quả và link đến trang tiếp theo. Do đó, phản hồi collection không nhất thiết chứa mọi bản ghi trong cơ sở dữ liệu.
+A collection can contain all members or only a slice of the set. When data is large, the server typically returns one page of results and links to the next page. Thus, a collection response does not necessarily contain every record in the database.
 
-### 1.1. Collection resource và member resource
+### 1.1. Collection Resource and Member Resource
 
-Hai loại tài nguyên có vai trò khác nhau:
+These two resource types serve different roles:
 
-- Collection resource đại diện cho tập hợp, cung cấp các thao tác ở cấp tập hợp như truy vấn, lọc, phân trang hoặc tạo thành viên.
-- Member resource đại diện cho một phần tử cụ thể, cung cấp các thao tác trên phần tử như xem, cập nhật hoặc xóa.
+- A collection resource represents the set, providing collection-level operations such as querying, filtering, paginating, or creating members.
+- A member resource represents a specific item, providing item-level operations such as viewing, updating, or deleting.
 
-Ví dụ, `GET /books` đọc collection, còn `GET /books/42` đọc một member. Khi client gửi `POST /books`, server có thể tạo một member mới trong collection và trả về URI của member đó qua header Location.
+For example, `GET /books` reads the collection, while `GET /books/42` reads a single member. When a client sends `POST /books`, the server can create a new member in the collection and return that member's URI via the Location header.
 
-Collection không nhất thiết phải là một bảng cơ sở dữ liệu. Nó có thể là kết quả tổng hợp từ nhiều nguồn, một tập hợp ảo theo quyền người dùng, hoặc một view được lọc theo điều kiện. URI công khai mô tả tài nguyên trong hợp đồng API; cách server truy vấn hoặc lưu trữ dữ liệu là chi tiết triển khai.
+A collection does not have to correspond to a database table. It can be aggregated from multiple sources, be a virtual set scoped by user permissions, or be a filtered view. Public URIs describe resources in the API contract; how the server queries or stores data is an implementation detail.
 
-### 1.2. Biểu diễn collection không chỉ là danh sách
+### 1.2. A Collection Representation Is More Than a List
 
-Một phản hồi đơn giản có thể chỉ chứa dữ liệu:
+A simple response might contain only raw data:
 
 ~~~json
 [
@@ -58,9 +58,9 @@ Một phản hồi đơn giản có thể chỉ chứa dữ liệu:
 ]
 ~~~
 
-Client nhìn thấy các phần tử nhưng không nhận được thông tin điều hướng theo ngữ nghĩa. Nó có thể phải tự tạo URI từ ID, tự biết đường dẫn trang kế tiếp hoặc đọc tài liệu tĩnh để biết thao tác tạo sách.
+The client sees the items but receives no semantic navigation metadata. It may have to construct URIs from IDs, hardcode the next-page path, or read static documentation to discover how to create a book.
 
-Biểu diễn hypermedia mô tả collection và các liên kết của nó:
+A hypermedia representation describes the collection and its links:
 
 ~~~json
 {
@@ -97,35 +97,35 @@ Biểu diễn hypermedia mô tả collection và các liên kết của nó:
 }
 ~~~
 
-Đây là ví dụ HAL minh họa. Tên relation trong `_embedded` phụ thuộc cấu hình relation của ứng dụng. Mỗi member có thể có link self riêng; collection cũng có link self và các link thao tác ở cấp tập hợp.
+This is an illustrative HAL example. The relation name inside `_embedded` depends on the application's relation configuration. Each member can have its own self link; the collection also has a self link and collection-level action links.
 
-## 2. Thiết kế URI và thao tác HTTP cho collection
+## 2. Designing URIs and HTTP Operations for Collections
 
-Một quy ước phổ biến là dùng danh từ số nhiều cho URI collection và định danh thành viên bằng path segment:
+A common convention is using plural nouns for collection URIs and identifying members with a path segment:
 
 ~~~text
 /books
 /books/{bookId}
 ~~~
 
-Quy ước này dễ đọc và giúp phân biệt collection với member. Tuy nhiên, điều quan trọng hơn là URI phải ổn định và có ngữ nghĩa nhất quán. Không nên để client phụ thuộc vào tên bảng hoặc tên class Java.
+This convention is easy to read and distinguishes collections from members. More importantly, however, URIs must be stable and semantically consistent. Do not let clients depend on table names or Java class names.
 
-### 2.1. Các thao tác phổ biến
+### 2.1. Common Operations
 
-| Request | Tài nguyên đích | Ý nghĩa |
+| Request | Target resource | Meaning |
 |---|---|---|
-| `GET /books` | Collection | Đọc tập hợp hoặc một trang của tập hợp |
-| `POST /books` | Collection | Yêu cầu tạo một member mới |
-| `GET /books/42` | Member | Đọc một cuốn sách |
-| `PUT /books/42` | Member | Thay thế biểu diễn member |
-| `PATCH /books/42` | Member | Cập nhật một phần member |
-| `DELETE /books/42` | Member | Xóa member |
+| `GET /books` | Collection | Read the collection or a page of the collection |
+| `POST /books` | Collection | Request creation of a new member |
+| `GET /books/42` | Member | Read a single book |
+| `PUT /books/42` | Member | Replace the member representation |
+| `PATCH /books/42` | Member | Partially update the member |
+| `DELETE /books/42` | Member | Delete the member |
 
-Không phải mọi collection đều hỗ trợ tất cả thao tác. Một collection chỉ đọc có thể chỉ cung cấp GET. Một số collection cho phép POST tạo member nhưng không cho phép client cập nhật hoặc xóa trực tiếp.
+Not every collection supports every operation. A read-only collection may expose only GET. Some collections allow POST to create members but do not allow clients to update or delete directly.
 
-### 2.2. Tạo member thông qua collection
+### 2.2. Creating a Member Through a Collection
 
-Khi client gửi POST đến collection, server có thể tạo member mới:
+When a client sends POST to a collection, the server can create a new member:
 
 ~~~http
 POST /books HTTP/1.1
@@ -138,7 +138,7 @@ Accept: application/hal+json
 }
 ~~~
 
-Nếu tạo thành công, phản hồi thường dùng 201 Created và Location trỏ đến member mới:
+If creation succeeds, the response typically uses 201 Created and a Location header pointing to the new member:
 
 ~~~http
 HTTP/1.1 201 Created
@@ -159,34 +159,34 @@ Content-Type: application/hal+json
 }
 ~~~
 
-Client có thể truy cập URI trong Location để đọc biểu diễn đầy đủ. Nếu response body đã chứa biểu diễn hypermedia của member thì client có thể dùng ngay link self.
+The client can follow the URI in Location to read the full representation. If the response body already contains the member's hypermedia representation, the client can immediately use its self link.
 
-POST thường không có tính idempotent mặc định. Nếu client gửi lại cùng request vì timeout, server có thể tạo hai cuốn sách. Với thao tác tạo cần hỗ trợ retry, ứng dụng có thể sử dụng idempotency key hoặc một định danh do client cung cấp theo hợp đồng được thiết kế rõ.
+POST is typically not idempotent by default. If a client retries the same request due to a timeout, the server could create two books. For creation operations that need retry support, the application can use an idempotency key or a client-supplied identifier under a clearly designed contract.
 
-### 2.3. Collection và member có thể có quyền khác nhau
+### 2.3. Collections and Members Can Have Different Permissions
 
-Quyền đọc collection không đồng nghĩa người dùng có quyền đọc mọi member. Tương tự, có quyền xem member không đồng nghĩa được cập nhật hoặc xóa nó. Server có thể lọc collection theo quyền và chỉ phát các link phù hợp với vai trò hiện tại.
+Permission to read a collection does not mean the user has permission to read every member. Likewise, permission to view a member does not mean permission to update or delete it. The server can filter the collection by permissions and emit only links matching the current role.
 
-Ví dụ, nhân viên thư viện có thể thấy link `edit` và `delete`, trong khi người đọc chỉ thấy `self` và `reviews`. Dù link không được công bố, endpoint vẫn phải kiểm tra quyền ở phía server khi request được gửi trực tiếp.
+For example, library staff may see `edit` and `delete` links, while a reader sees only `self` and `reviews`. Even when a link is not advertised, the endpoint must still verify permissions on the server when requests are sent directly.
 
-## 3. Mô hình collection trong Spring HATEOAS
+## 3. Collection Models in Spring HATEOAS
 
-Spring HATEOAS cung cấp các kiểu dữ liệu để biểu diễn tài nguyên đơn lẻ và tập hợp tài nguyên.
+Spring HATEOAS provides types for representing single resources and resource collections.
 
-| Kiểu | Mục đích |
+| Type | Purpose |
 |---|---|
-| `RepresentationModel<T>` | Lớp cơ sở để gắn link vào một biểu diễn |
-| `EntityModel<T>` | Bao một đối tượng nội dung cùng các link |
-| `CollectionModel<T>` | Bao một tập hợp các biểu diễn cùng link ở cấp collection |
-| `PagedModel<T>` | Biểu diễn tập hợp có metadata phân trang |
-| `Link` | Biểu diễn một URI cùng relation |
-| `RepresentationModelAssembler<T, D>` | Chuyển đối tượng miền hoặc DTO thành mô hình hypermedia |
+| `RepresentationModel<T>` | Base class for attaching links to a representation |
+| `EntityModel<T>` | Wraps a content object along with links |
+| `CollectionModel<T>` | Wraps a collection of representations along with collection-level links |
+| `PagedModel<T>` | Represents a collection with pagination metadata |
+| `Link` | Represents a URI along with a relation |
+| `RepresentationModelAssembler<T, D>` | Converts a domain object or DTO into a hypermedia model |
 
-Điểm cần nhớ: `CollectionModel` đại diện cho collection resource; từng phần tử bên trong có thể là DTO thuần hoặc một mô hình có link như `EntityModel`. Khi mỗi member cần link riêng, dùng `CollectionModel<EntityModel<BookRepresentation>>` là một lựa chọn rõ ràng.
+Key point: `CollectionModel` represents the collection resource; each element inside can be a plain DTO or a linked model such as `EntityModel`. When each member needs its own links, `CollectionModel<EntityModel<BookRepresentation>>` is a clean choice.
 
-### 3.1. Định nghĩa DTO công khai
+### 3.1. Defining a Public DTO
 
-Không nên mặc định serialize trực tiếp JPA entity thành API representation. DTO giúp kiểm soát trường nào được công bố và tách hợp đồng API khỏi cấu trúc persistence.
+Do not serialize JPA entities directly into API representations by default. DTOs let you control which fields are exposed and decouple the API contract from persistence structure.
 
 ~~~java
 public record BookRepresentation(
@@ -196,7 +196,7 @@ public record BookRepresentation(
 ) {}
 ~~~
 
-Một DTO có thể được đánh dấu relation để định nghĩa tên dùng trong collection embedding:
+A DTO can be annotated with a relation to define the name used in collection embedding:
 
 ~~~java
 @Relation(value = "book", collectionRelation = "books")
@@ -207,11 +207,11 @@ public record BookRepresentation(
 ) {}
 ~~~
 
-Annotation `@Relation` thuộc package `org.springframework.hateoas.server.core`. Tên relation cần nhất quán với hợp đồng mà client sử dụng. Nếu ứng dụng có chiến lược relation riêng, hãy định nghĩa rõ và kiểm thử tên relation được serialize.
+The `@Relation` annotation belongs to the `org.springframework.hateoas.server.core` package. Relation names should align with the contract used by clients. If the application uses a custom relation strategy, define it clearly and test the serialized relation names.
 
-### 3.2. Tạo member bằng RepresentationModelAssembler
+### 3.2. Creating Members with RepresentationModelAssembler
 
-Assembler chuyển đối tượng miền thành `EntityModel` và thêm link self cùng link về collection:
+The assembler converts the domain object into an `EntityModel` and adds the self link and collection link:
 
 ~~~java
 @Component
@@ -236,11 +236,11 @@ public class BookModelAssembler
 }
 ~~~
 
-Assembler tập trung việc chuyển đổi và tạo link. Controller không cần lặp lại cách xây link cho mỗi nơi trả về một member. Nếu biểu diễn member cần link theo trạng thái, ví dụ `publish` hoặc `archive`, assembler có thể bổ sung link dựa trên trạng thái nghiệp vụ.
+The assembler centralizes transformation and link building. Controllers do not need to repeat link-building logic everywhere a member is returned. If the member representation needs state-dependent links such as `publish` or `archive`, the assembler can add them based on business state.
 
-### 3.3. Tạo CollectionModel
+### 3.3. Creating a CollectionModel
 
-Controller có thể trả collection bằng cách sử dụng `toCollectionModel`:
+The controller can return a collection using `toCollectionModel`:
 
 ~~~java
 @RestController
@@ -268,7 +268,7 @@ public class BookController {
 }
 ~~~
 
-Các import chính:
+Main imports:
 
 ~~~java
 import java.util.UUID;
@@ -288,62 +288,62 @@ import static org.springframework.hateoas.server.mvc.WebMvcLinkBuilder.linkTo;
 import static org.springframework.hateoas.server.mvc.WebMvcLinkBuilder.methodOn;
 ~~~
 
-Các kiểu `Book` và `BookService` là thành phần miền của ví dụ. Trong dự án thật, thay bằng model và service tương ứng.
+`Book` and `BookService` are domain types in this example. In a real project, replace them with the corresponding models and services.
 
-Phương thức `toCollectionModel` gọi assembler cho từng phần tử rồi gom các mô hình thành một collection. Link self được thêm ở cấp collection; link self của mỗi member được tạo trong `toModel`. Hai cấp link này phục vụ hai mục đích khác nhau.
+The `toCollectionModel` method invokes the assembler for each element and gathers the models into a collection. The self link is added at the collection level; each member's self link is created inside `toModel`. These two link levels serve distinct purposes.
 
-Nếu controller chỉ trả về `CollectionModel<BookRepresentation>`, collection vẫn có thể có link cấp tập hợp, nhưng các phần tử không tự có link riêng. Chọn kiểu trả về theo nhu cầu điều hướng của client.
+If the controller returns only `CollectionModel<BookRepresentation>`, the collection can still carry collection-level links, but individual elements will not have their own links. Choose the return type based on client navigation needs.
 
-## 4. Link ở cấp collection và member
+## 4. Links at the Collection and Member Levels
 
-Một biểu diễn collection thường có các nhóm link khác nhau:
+A collection representation typically includes distinct groups of links:
 
-- Link điều hướng collection: `self`, `next`, `prev`, `first`, `last`.
-- Link quan hệ với tài nguyên khác: `search`, `categories`, `authors`.
-- Link thao tác ở cấp collection: `create`, `import` hoặc `bulk-update`, nếu nghiệp vụ hỗ trợ.
-- Link ở cấp member: `self`, `author`, `reviews`, `edit`, `delete`.
+- Collection navigation links: `self`, `next`, `prev`, `first`, `last`.
+- Relationship links to other resources: `search`, `categories`, `authors`.
+- Collection-level action links: `create`, `import`, or `bulk-update`, if supported by the business domain.
+- Member-level links: `self`, `author`, `reviews`, `edit`, `delete`.
 
-Không phải tất cả link đều phải xuất hiện trong mọi phản hồi. Link nên phản ánh khả năng và quyền hiện tại. Nếu collection chỉ đọc, không phát link create. Nếu một member đã bị lưu trữ, không phát link edit nếu nghiệp vụ không cho phép sửa.
+Not every link has to appear in every response. Links should reflect current capabilities and permissions. If a collection is read-only, omit the create link. If a member is archived, omit the edit link if business rules forbid modification.
 
-### 4.1. Relation chuẩn và relation tùy chỉnh
+### 4.1. Standard Relations and Custom Relations
 
-Spring HATEOAS cung cấp `IanaLinkRelations` cho các relation chuẩn được hỗ trợ, ví dụ:
+Spring HATEOAS provides `IanaLinkRelations` for standard supported relations, for example:
 
 ~~~java
 .withRel(IanaLinkRelations.SELF)
 .withRel(IanaLinkRelations.COLLECTION)
 ~~~
 
-Các quan hệ theo miền như `create`, `publish`, `archive` hoặc `reviews` là custom relation. Cần xác định ý nghĩa của chúng trong hợp đồng API. Với API công khai, có thể dùng URI relation để định nghĩa ngữ nghĩa lâu dài hoặc CURIE để rút gọn tên quan hệ trong HAL.
+Domain-specific relations such as `create`, `publish`, `archive`, or `reviews` are custom relations. Their semantics must be defined in the API contract. For public APIs, URI relations can define long-lived semantics, or CURIEs can shorten relation names in HAL.
 
-Không nên dùng cùng một relation cho hai hành động khác nhau. Client cần có thể diễn giải rel độc lập với URI cụ thể.
+Do not reuse the same relation for two different actions. Clients need to interpret `rel` independently of the concrete URI.
 
-### 4.2. Collection rỗng vẫn là một tài nguyên
+### 4.2. An Empty Collection Is Still a Resource
 
-Collection không mất đi khi chưa có member. Ví dụ `GET /books` có thể trả về một collection rỗng với link self và link create nếu người dùng được phép thêm sách.
+A collection does not cease to exist when it has no members. For example, `GET /books` can return an empty collection with a self link and a create link if the user is allowed to add books.
 
-Client không nên suy ra collection không tồn tại chỉ vì danh sách phần tử rỗng. Cần phân biệt:
+Clients should not assume a collection does not exist simply because the item list is empty. Distinguish:
 
-- Collection tồn tại nhưng chưa có member: thường trả 200 với biểu diễn collection rỗng.
-- Member không tồn tại: endpoint member thường trả 404.
-- Collection không tồn tại hoặc không được công bố: phản hồi tùy hợp đồng API, có thể là 404.
+- Collection exists with no members yet: typically returns 200 with an empty collection representation.
+- Member does not exist: member endpoint typically returns 404.
+- Collection does not exist or is not exposed: response depends on the API contract, potentially 404.
 
-Với HAL, serializer có thể thể hiện các member trong `_embedded`. Khi collection rỗng, phần embedded có thể không xuất hiện hoặc được biểu diễn như mảng rỗng tùy cách serialize. Client nên xử lý cả trường hợp không có member mà vẫn đọc các link cấp collection.
+With HAL, the serializer can place members inside `_embedded`. When the collection is empty, the embedded section may be omitted or rendered as an empty array depending on serialization configuration. Clients should handle the case of zero members while still reading collection-level links.
 
-## 5. Lọc và sắp xếp collection
+## 5. Filtering and Sorting Collections
 
-Collection thường hỗ trợ query parameters để client chọn một tập con hoặc thứ tự mong muốn:
+Collections often support query parameters so clients can select a subset or desired ordering:
 
 ~~~http
 GET /books?author=17&sort=title,asc HTTP/1.1
 Accept: application/hal+json
 ~~~
 
-Các tham số truy vấn là một phần của URI biểu diễn collection đã lọc. Link self trong phản hồi nên trỏ đến chính biến thể collection đang được trả về, bao gồm các điều kiện lọc và sắp xếp có hiệu lực.
+Query parameters are part of the URI representing the filtered collection. The self link in the response should point to the exact collection variant being returned, including active filter and sort criteria.
 
-Ví dụ, controller có thể nhận các tham số:
+For example, the controller can accept parameters:
 
-Đây là biến thể của phương thức `all()` ở ví dụ controller trước: khi hỗ trợ lọc, thay chữ ký không tham số bằng chữ ký nhận các query parameter này.
+This is a variant of the `all()` method from the previous controller example: when supporting filtering, replace the parameterless signature with one accepting these query parameters.
 
 ~~~java
 import java.util.List;
@@ -364,30 +364,30 @@ public CollectionModel<EntityModel<BookRepresentation>> all(
 }
 ~~~
 
-Khi tạo link self bằng `methodOn`, Spring HATEOAS lấy URI từ mapping và các tham số được truyền vào. Điều này tránh ghép query string thủ công. Nếu có nhiều tham số tùy chọn, hãy giữ một cách biểu diễn nhất quán cho giá trị mặc định và các điều kiện đang áp dụng.
+When generating the self link with `methodOn`, Spring HATEOAS derives the URI from the mapping and passed parameters. This avoids manual query string concatenation. When multiple optional parameters exist, maintain a consistent representation for default values and active criteria.
 
-Cần xác thực và giới hạn các tham số lọc/sắp xếp ở server. Không nhận tên cột tùy ý rồi nối trực tiếp vào câu SQL. Nên ánh xạ các lựa chọn công khai như `title`, `createdAt` sang thuộc tính được phép sắp xếp.
+Validate and restrict filter/sort parameters on the server. Never accept arbitrary column names and concatenate them directly into SQL statements. Map public options such as `title` and `createdAt` to an allowlisted set of sortable properties.
 
-## 6. Phân trang với PagedModel
+## 6. Pagination with PagedModel
 
-Khi collection có nhiều member, trả tất cả trong một response có thể làm tăng độ trễ, bộ nhớ và lưu lượng mạng. Phân trang giới hạn số phần tử mỗi lần đọc và cho phép client đi qua tập hợp theo từng trang.
+When a collection has many members, returning all of them in a single response increases latency, memory usage, and network traffic. Pagination limits how many items are read at once and lets clients step through the set page by page.
 
-Một request có thể dùng query parameters:
+A request can use query parameters:
 
 ~~~http
 GET /books?page=0&size=20&sort=title,asc HTTP/1.1
 Accept: application/hal+json
 ~~~
 
-Phản hồi phân trang thường cần:
+A paginated response typically needs:
 
-- Nội dung của trang hiện tại.
-- Metadata như số trang hiện tại, kích thước trang, tổng số phần tử và tổng số trang.
-- Link đến trang đầu, trước, hiện tại, tiếp theo và cuối cùng khi phù hợp.
+- The contents of the current page.
+- Metadata such as current page number, page size, total elements, and total pages.
+- Links to first, previous, current, next, and last pages where applicable.
 
-### 6.1. Dùng PagedResourcesAssembler của Spring Data
+### 6.1. Using Spring Data's PagedResourcesAssembler
 
-Nếu ứng dụng sử dụng Spring Data, có thể dùng `PagedResourcesAssembler` để chuyển `Page<T>` thành `PagedModel<D>`. Ví dụ:
+If the application uses Spring Data, you can use `PagedResourcesAssembler` to convert a `Page<T>` into a `PagedModel<D>`. For example:
 
 ~~~java
 @GetMapping
@@ -400,9 +400,9 @@ public PagedModel<EntityModel<BookRepresentation>> all(
 }
 ~~~
 
-Trong ví dụ, `assembler` là `BookModelAssembler` đã định nghĩa ở phần trước. `PagedResourcesAssembler` tạo biểu diễn phân trang và các link điều hướng dựa trên request hiện tại. Kiểu này thuộc Spring Data Web, vì vậy ứng dụng cần có dependency Spring Data phù hợp; nó không chỉ đến từ Spring HATEOAS độc lập.
+In this example, `assembler` is the `BookModelAssembler` defined earlier. `PagedResourcesAssembler` builds the paginated representation and navigation links based on the current request. This class comes from Spring Data Web, so the application requires the appropriate Spring Data dependency; it does not come from standalone Spring HATEOAS alone.
 
-Các import liên quan thường dùng:
+Commonly used imports:
 
 ~~~java
 import org.springframework.data.domain.Page;
@@ -411,11 +411,11 @@ import org.springframework.data.web.PagedResourcesAssembler;
 import org.springframework.hateoas.PagedModel;
 ~~~
 
-Spring Data có thể tự tích hợp phân trang với Spring MVC trong ứng dụng Spring Boot đã cấu hình web support. Hãy kiểm tra cấu hình thực tế nếu Pageable hoặc PagedResourcesAssembler không được inject.
+Spring Data can automatically integrate pagination with Spring MVC in a Spring Boot application with web support configured. Check your configuration if Pageable or PagedResourcesAssembler is not injected.
 
-### 6.2. Hiểu link phân trang
+### 6.2. Understanding Pagination Links
 
-Một phản hồi HAL phân trang có thể có cấu trúc minh họa như sau:
+A paginated HAL response may have an illustrative structure like this:
 
 ~~~json
 {
@@ -458,30 +458,30 @@ Một phản hồi HAL phân trang có thể có cấu trúc minh họa như sau
 }
 ~~~
 
-Đây là ví dụ về cấu trúc, không phải response cố định cho mọi phiên bản hoặc cấu hình serializer. Trang đầu không có link prev; trang cuối không có link next. Client nên kiểm tra sự hiện diện của relation thay vì tự tính số trang và ghép URI.
+This is an example structure, not a fixed response across every version or serializer configuration. The first page has no prev link; the last page has no next link. Clients should check for the presence of relations rather than calculating page numbers and constructing URIs manually.
 
-Nếu tập hợp thay đổi trong lúc client duyệt qua các trang, offset pagination có thể khiến phần tử bị lặp hoặc bị bỏ qua. Với tập dữ liệu cập nhật liên tục, có thể cân nhắc cursor/keyset pagination. Khi đó, link next chứa cursor do server tạo và client chỉ cần theo link đó.
+If the set mutates while a client traverses pages, offset pagination can cause items to be duplicated or skipped. For continuously updated datasets, consider cursor/keyset pagination. In that case, the next link carries a server-generated cursor and the client simply follows that link.
 
-## 7. Collection và khả năng tiến hóa hợp đồng
+## 7. Collections and Contract Evolvability
 
-Collection thường thay đổi theo thời gian: thêm bộ lọc, thay đổi cách phân trang, thêm metadata hoặc thay đổi đường dẫn nội bộ. Hypermedia giúp giảm phụ thuộc của client vào cấu trúc URI khi client sử dụng relation và href được trả về.
+Collections often evolve over time: adding filters, changing pagination schemes, adding metadata, or changing internal paths. Hypermedia reduces client coupling to URI structure when clients rely on returned relations and hrefs.
 
-Một số nguyên tắc:
+Some guidelines:
 
-1. Giữ relation ổn định về ngữ nghĩa. Nếu `next` có nghĩa là trang kế tiếp, không đổi nó thành một hành động khác.
-2. Cho phép client bỏ qua relation chưa biết. Client cũ có thể tiếp tục sử dụng các link mà nó hiểu.
-3. Không yêu cầu client phân tích href để lấy page number, ID hoặc filter. Hãy coi href là URI opaque.
-4. Duy trì các trường dữ liệu công khai hoặc có chiến lược versioning khi thay đổi không tương thích.
-5. Khi đổi cấu trúc URI, cập nhật link sinh ra từ controller hoặc cấu hình để client vẫn đi theo relation.
-6. Kiểm tra link có đúng host, scheme và context path công khai khi API chạy sau proxy hoặc gateway.
+1. Keep relations semantically stable. If `next` means the next page, do not repurpose it for another action.
+2. Allow clients to ignore unknown relations. Older clients can continue using the links they understand.
+3. Do not require clients to parse hrefs to extract page numbers, IDs, or filters. Treat hrefs as opaque URIs.
+4. Preserve public data fields or establish a versioning strategy for breaking changes.
+5. When changing URI structures, update links generated by controllers or configuration so clients still follow relations.
+6. Verify that links use the proper public host, scheme, and context path when the API runs behind a proxy or gateway.
 
-Nếu client chỉ dùng các query parameter được lập trình cứng, việc đổi tên tham số `page` thành `cursor` có thể phá vỡ client. Nếu client đi theo link next do server cung cấp, server có thể thay đổi cách mã hóa vị trí tiếp theo mà không buộc client phải hiểu cấu trúc đó.
+If clients rely on hardcoded query parameters, renaming `page` to `cursor` can break them. If clients follow the server-provided next link, the server can change how the next position is encoded without forcing clients to understand that encoding.
 
-Hypermedia không tự giải quyết mọi vấn đề tương thích. Thay đổi tên trường dữ liệu, kiểu dữ liệu hoặc ý nghĩa relation vẫn có thể phá vỡ client. Cần xem xét hợp đồng dữ liệu và hành vi cùng với link.
+Hypermedia alone does not solve every compatibility problem. Renaming data fields, changing data types, or altering relation semantics can still break clients. Evaluate data and behavioral contracts together with links.
 
-## 8. Kiểm thử collection bằng MockMvc
+## 8. Testing Collections with MockMvc
 
-Kiểm thử collection cần xác nhận cả dữ liệu và cấu trúc hypermedia. Với endpoint `GET /books`, có thể kiểm tra status, media type, link self và link self của member:
+Collection tests should verify both data and hypermedia structure. For the `GET /books` endpoint, you can verify status, media type, the collection self link, and member self links:
 
 ~~~java
 @WebMvcTest(BookController.class)
@@ -509,9 +509,9 @@ class BookControllerTest {
 }
 ~~~
 
-Fixture `book(id)` là hàm dựng đối tượng miền trong test. Tên `books` trong đường dẫn JSON phụ thuộc relation collection đã được cấu hình, chẳng hạn bằng `@Relation(collectionRelation = "books")`.
+The fixture `book(id)` is a test helper constructing a domain object. The name `books` in the JSON path depends on the configured collection relation, such as via `@Relation(collectionRelation = "books")`.
 
-Các import thường dùng trong test:
+Commonly used test imports:
 
 ~~~java
 import java.util.List;
@@ -533,42 +533,41 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 ~~~
 
-Với collection rỗng, kiểm tra response vẫn có status phù hợp và link self. Không bắt buộc giả định serializer luôn phát `_embedded.books` dưới dạng mảng rỗng; nên xác nhận đúng quy ước mà ứng dụng công bố.
+For an empty collection, verify that the response still has the expected status and self link. Do not automatically assume the serializer always emits `_embedded.books` as an empty array; verify the exact convention published by the application.
 
-Với collection phân trang, kiểm tra metadata page và các relation điều hướng tương ứng. Ở trang đầu, không nên có prev; ở trang cuối, không nên có next. Ngoài ra, kiểm thử request tạo member để xác nhận 201 Created và Location trỏ đúng URI member.
+For paginated collections, verify page metadata and the corresponding navigation relations. On the first page, prev should be absent; on the last page, next should be absent. Additionally, test member creation requests to confirm 201 Created and a Location header pointing to the new member URI.
 
-## 9. Lỗi thường gặp khi thiết kế collection
+## 9. Common Mistakes When Designing Collections
 
-| Lỗi | Hệ quả | Cách xử lý |
+| Mistake | Consequence | How to address |
 |---|---|---|
-| Trả mảng JSON thuần cho collection cần điều hướng | Client không khám phá được link collection hoặc member | Dùng CollectionModel và EntityModel khi phù hợp |
-| Chỉ có link self ở collection | Client vẫn phải tự ghép URI member | Thêm link self cho từng member |
-| Dùng link collection thay cho link member | Client không biết URI của phần tử cụ thể | Phát link member theo từng biểu diễn |
-| Trả toàn bộ dữ liệu không giới hạn | Tăng tải và độ trễ | Hỗ trợ phân trang hoặc cursor |
-| Tự tạo link next bằng chuỗi | Có thể mất filter, sort hoặc context path | Dùng assembler hoặc PagedResourcesAssembler |
-| Collection rỗng bị coi là không tồn tại | Client hiểu sai trạng thái tài nguyên | Trả biểu diễn collection rỗng theo hợp đồng |
-| Phát link create cho người không có quyền | Giao diện client hiển thị thao tác không phù hợp | Phát link theo quyền và vẫn kiểm tra quyền ở server |
-| Dùng relation không nhất quán | Client khó diễn giải liên kết | Định nghĩa và giữ ổn định relation |
-| Coi pagination metadata là link điều hướng | Client phải tự tạo URI cho trang kế tiếp | Phát các relation first, prev, next, last |
+| Returning a plain JSON array for a navigable collection | Clients cannot discover collection or member links | Use CollectionModel and EntityModel where appropriate |
+| Having only a self link on the collection | Clients still have to build member URIs manually | Add a self link to each member |
+| Using the collection link instead of member links | Clients do not know the URI of a specific item | Emit member links per representation |
+| Returning unbounded datasets | Increased load and latency | Support pagination or cursors |
+| Building next links via string concatenation | Risk of losing filters, sorting, or context path | Use assemblers or PagedResourcesAssembler |
+| Treating an empty collection as nonexistent | Clients misinterpret resource state | Return an empty collection representation per contract |
+| Emitting a create link to unauthorized users | Client UI displays invalid operations | Emit links per permissions and still enforce authorization on the server |
+| Using inconsistent relations | Clients struggle to interpret links | Define and stabilize relations |
+| Treating pagination metadata as navigation links | Clients have to construct the next page URI manually | Emit first, prev, next, and last relations |
 
-## 10. Quy trình thiết kế một collection resource
+## 10. Process for Designing a Collection Resource
 
-Khi xây dựng collection mới, có thể thực hiện theo trình tự:
+When building a new collection, you can follow this sequence:
 
-1. Xác định collection đại diện cho nhóm tài nguyên nào và ai được truy cập.
-2. Chọn URI collection và URI member ổn định.
-3. Xác định thao tác nào được hỗ trợ ở cấp collection và cấp member.
-4. Thiết kế DTO công khai cho member và metadata của collection.
-5. Dùng RepresentationModelAssembler để tạo biểu diễn member cùng link self và link liên quan.
-6. Dùng CollectionModel để trả collection; dùng PagedModel khi cần phân trang.
-7. Xác định relation cho collection, member, thao tác và điều hướng.
-8. Giữ filter, sort và pagination trong link self/next để client theo link.
-9. Kiểm thử collection có dữ liệu, collection rỗng, trang đầu/cuối, quyền truy cập và thao tác tạo member.
-10. Đánh giá khả năng tương thích khi đổi relation, query parameters hoặc cấu trúc biểu diễn.
+1. Identify which group of resources the collection represents and who can access it.
+2. Choose stable collection and member URIs.
+3. Determine which operations are supported at the collection and member levels.
+4. Design public DTOs for members and collection metadata.
+5. Use RepresentationModelAssembler to build member representations with self and related links.
+6. Use CollectionModel to return the collection; use PagedModel when pagination is needed.
+7. Define relations for collection, members, actions, and navigation.
+8. Preserve filters, sorting, and pagination in self/next links so clients can follow links.
+9. Test populated collections, empty collections, first/last pages, access permissions, and member creation.
+10. Assess compatibility impact when changing relations, query parameters, or representation structure.
 
-## 11. Kết luận
+## 11. Conclusion
 
-Resource collection là một tài nguyên có URI, biểu diễn và các thao tác ở cấp tập hợp. Nó liên kết các member resource nhưng vẫn có ngữ nghĩa riêng: collection có thể được đọc, lọc, phân trang và dùng để tạo member mới. Một API hypermedia cần thể hiện cả link ở cấp collection lẫn link ở cấp member để client khám phá được workflow.
+A resource collection is a resource with its own URI, representation, and collection-level operations. It connects member resources while retaining its own semantics: a collection can be read, filtered, paginated, and used to create new members. A hypermedia API should surface both collection-level and member-level links so clients can discover workflows.
 
-Spring HATEOAS cung cấp CollectionModel, EntityModel, PagedModel và RepresentationModelAssembler để tổ chức các biểu diễn đó. Khi relation rõ ràng, link phản ánh trạng thái và các link phân trang được tạo đúng, client có thể duyệt collection mà không phụ thuộc vào cấu trúc URI nội bộ. Server vẫn chịu trách nhiệm giới hạn truy vấn, kiểm tra quyền và bảo vệ các thao tác ghi.
-
+Spring HATEOAS provides CollectionModel, EntityModel, PagedModel, and RepresentationModelAssembler to structure these representations. When relations are clear, links reflect state, and pagination links are generated accurately, clients can traverse collections without coupling to internal URI layouts. The server remains responsible for bounding queries, enforcing authorization, and protecting write operations.

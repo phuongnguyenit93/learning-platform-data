@@ -1,97 +1,97 @@
-# Quan hệ giữa dịch vụ, gói dịch vụ, thực thể dịch vụ và liên kết
+# Relationships Between Service, Service Plan, Service Instance, and Service Binding
 
-Trong một Service Broker theo Open Service Broker API (OSB API), bốn khái niệm **dịch vụ (service)**, **gói dịch vụ (service plan)**, **thực thể dịch vụ (service instance)** và **liên kết dịch vụ (service binding)** mô tả bốn lớp khác nhau của cùng một vòng đời cung cấp tài nguyên. Dịch vụ và gói dịch vụ mô tả những gì broker có thể cung cấp; service instance là tài nguyên cụ thể được tạo từ một lựa chọn trong catalog; service binding cấp thông tin kết nối hoặc quyền truy cập cho một ứng dụng hay workload sử dụng tài nguyên đó.
+In a Service Broker conforming to the Open Service Broker API (OSB API), the four concepts **service**, **service plan**, **service instance**, and **service binding** describe four distinct layers of the same resource provisioning lifecycle. A service and service plan describe what the broker can supply; a service instance is a concrete resource created from a catalog selection; a service binding grants connection details or access permissions for an application or workload to use that resource.
 
-Spring Cloud Service Broker giúp triển khai ranh giới API và các xử lý vòng đời này trong một ứng dụng Spring. Khi thiết kế broker, cần giữ rõ quan hệ giữa các đối tượng để catalog phản ánh đúng khả năng cung cấp, thao tác provision/update/deprovision tác động đúng instance, còn bind/unbind quản lý quyền truy cập độc lập với vòng đời tài nguyên.
+Spring Cloud Service Broker helps implement this API boundary and lifecycle handling in a Spring application. When designing a broker, keep the relationships between objects clear so the catalog accurately reflects provisioning capabilities, provision/update/deprovision operations target the right instance, and bind/unbind manage access permissions independently from the resource lifecycle.
 
-## 1. Bốn khái niệm trong mô hình
+## 1. The Four Concepts in the Model
 
-### 1.1. Dịch vụ — Service
+### 1.1. Service
 
-Service là **định nghĩa của một loại dịch vụ** mà broker công bố cho nền tảng. Nó là mục trong catalog, không phải một database hay queue đã chạy. Một service definition mô tả tên, mã định danh, mô tả, khả năng bind và tập plan mà người dùng có thể chọn.
+A service is **the definition of a type of service** that the broker publishes to the platform. It is a catalog entry, not an already-running database or queue. A service definition describes the name, identifier, description, bindability, and the set of plans users can select.
 
-Ví dụ, broker có thể công bố service mang tên `postgresql`. Định nghĩa này cho biết broker có khả năng cung cấp PostgreSQL và nền tảng có thể yêu cầu tạo các instance từ dịch vụ đó. Service ID là định danh ổn định mà các request OSB API dùng để tham chiếu định nghĩa này; tên hiển thị có thể thân thiện hơn nhưng không nên được dùng thay cho ID trong logic xử lý.
+For example, a broker might publish a service named `postgresql`. This definition indicates that the broker can provide PostgreSQL and that the platform can request creating instances from that service. The Service ID is the stable identifier that OSB API requests use to reference this definition; the display name can be friendlier but should not be used in place of the ID in processing logic.
 
-Một service definition thường có các thông tin:
+A service definition typically includes:
 
-- **ID và name:** ID dùng trong giao tiếp API; name giúp người dùng nhận diện dịch vụ.
-- **Description và metadata:** giải thích chức năng, tài liệu, biểu tượng hoặc thông tin hiển thị trên giao diện nền tảng.
-- **bindable:** cho biết instance của service có hỗ trợ tạo binding hay không.
-- **plans:** danh sách các gói dịch vụ thuộc service.
-- **plan_updateable:** cho biết broker công bố khả năng đổi plan của instance sau khi tạo hay không. Broker vẫn phải kiểm tra khả năng và điều kiện của từng lần cập nhật.
+- **ID and name:** ID is used in API communication; name helps users recognize the service.
+- **Description and metadata:** explains functionality, documentation, icons, or display details for the platform UI.
+- **bindable:** indicates whether instances of the service support creating bindings.
+- **plans:** list of service plans belonging to the service.
+- **plan_updateable:** indicates whether the broker declares support for changing an instance's plan after creation. The broker still must validate eligibility and conditions for each update.
 
-Service definition thường thay đổi ít hơn các instance. Việc đổi tên hiển thị hoặc mô tả không đồng nghĩa với việc thay đổi tài nguyên đang chạy. Ngược lại, xóa một service khỏi catalog cũng không nên khiến broker tự ý xóa các instance đã được cấp phát từ service đó.
+Service definitions usually change less frequently than instances. Changing a display name or description does not mean modifying running resources. Conversely, removing a service from the catalog should not cause the broker to arbitrarily delete instances already provisioned from that service.
 
-### 1.2. Gói dịch vụ — Service Plan
+### 1.2. Service Plan
 
-Plan là **một lựa chọn cấu hình hoặc cấp dịch vụ nằm bên trong một service**. Nếu service trả lời “broker cung cấp loại dịch vụ nào?”, plan trả lời “người dùng muốn loại cấu hình, dung lượng hoặc tính năng nào của dịch vụ đó?”.
+A plan is **a configuration choice or service tier inside a service**. If a service answers "what type of service does the broker provide?", a plan answers "what configuration, capacity, or feature set of that service does the user want?".
 
-Với service PostgreSQL, broker có thể công bố:
+For a PostgreSQL service, a broker might publish:
 
-| Plan | Cấu hình minh họa | Mục đích |
+| Plan | Illustrative Configuration | Purpose |
 |---|---|---|
-| `starter` | 1 vCPU, 1 GB RAM, dung lượng nhỏ | Thử nghiệm hoặc môi trường phát triển |
-| `standard` | 2 vCPU, 4 GB RAM, sao lưu định kỳ | Ứng dụng thông thường |
-| `production` | Tài nguyên lớn hơn, HA và chính sách sao lưu chặt hơn | Hệ thống sản xuất |
+| `starter` | 1 vCPU, 1 GB RAM, small storage | Testing or development environments |
+| `standard` | 2 vCPU, 4 GB RAM, scheduled backups | General applications |
+| `production` | Larger resources, HA, and stricter backup policy | Production systems |
 
-Các con số trên chỉ minh họa cách phân biệt plan; cấu hình thật do broker và hạ tầng phía sau quyết định.
+The numbers above only illustrate how plans are differentiated; actual configuration is determined by the broker and backing infrastructure.
 
-Mỗi plan có ID riêng, tên, mô tả và metadata. Trong catalog OSB API, plan được lồng trong service definition. Vì vậy, một plan không phải một service độc lập: plan chỉ có ý nghĩa khi được xác định cùng service chứa nó. Cặp `service_id` và `plan_id` cho biết chính xác lựa chọn mà nền tảng yêu cầu.
+Each plan has its own ID, name, description, and metadata. In the OSB API catalog, plans are nested inside a service definition. Therefore, a plan is not an independent service: a plan is only meaningful when identified together with the service containing it. The pair `service_id` and `plan_id` specifies the exact selection the platform requests.
 
-Plan có thể đại diện cho:
+A plan can represent:
 
-- Quy mô tài nguyên: CPU, RAM, dung lượng lưu trữ, số kết nối.
-- Mức độ sẵn sàng: đơn nút, replica, multi-zone hoặc HA.
-- Tính năng: backup, monitoring, encryption, read replica.
-- Chính sách vận hành: thời hạn lưu trữ, giới hạn sử dụng, SLA hoặc mức hỗ trợ.
+- Resource sizing: CPU, RAM, storage capacity, connection count.
+- Availability level: single-node, replica, multi-zone, or HA.
+- Features: backup, monitoring, encryption, read replica.
+- Operational policies: retention period, usage limits, SLA, or support level.
 
-Không nên xem plan chỉ là một nhãn giá. Khi tạo instance, broker cần chuyển plan thành cấu hình thực tế và lưu lại lựa chọn đó. Nếu plan bị ẩn khỏi catalog trong tương lai, broker vẫn cần đủ dữ liệu để quản lý các instance hiện hữu và xử lý những request hợp lệ liên quan đến chúng.
+A plan should not be treated as merely a pricing label. When creating an instance, the broker must translate the plan into actual configuration and persist that choice. If a plan is hidden from the catalog in the future, the broker still needs enough data to manage existing instances and handle valid requests involving them.
 
-### 1.3. Thực thể dịch vụ — Service Instance
+### 1.3. Service Instance
 
-Service instance là **một lần cấp phát cụ thể** của một service theo một plan. Đây là tài nguyên có trạng thái và vòng đời riêng, ví dụ một database PostgreSQL cụ thể, một cụm Redis, một hàng đợi message hoặc một bucket lưu trữ.
+A service instance is **a specific provisioned allocation** of a service under a plan. It is a resource with its own state and lifecycle, such as a specific PostgreSQL database, a Redis cluster, a message queue, or a storage bucket.
 
-Nếu service là định nghĩa `postgresql` và plan là `production`, instance có thể là database dành cho hệ thống đơn hàng. Một instance khác có thể dùng cùng service nhưng chọn plan `starter` cho môi trường thử nghiệm. Hai instance này là hai tài nguyên độc lập dù cùng xuất phát từ một service definition.
+If the service is the `postgresql` definition and the plan is `production`, an instance might be the database for the order system. Another instance could use the same service but choose the `starter` plan for a testing environment. These two instances are two independent resources even though both originate from one service definition.
 
-Một service instance thường gắn với:
+A service instance is typically associated with:
 
-- **instance_id:** định danh do nền tảng gửi trong đường dẫn API; broker dùng để tra cứu và quản lý instance.
-- **service_id:** service definition đã chọn khi tạo instance.
-- **plan_id:** plan được chọn cho instance.
-- **context:** thông tin về nền tảng, tổ chức, không gian hoặc workload tạo yêu cầu; cấu trúc cụ thể phụ thuộc nền tảng.
-- **parameters:** tham số tùy chọn để tùy biến cấu hình trong phạm vi broker cho phép.
-- **state và operation:** trạng thái cấp phát, cập nhật hoặc thu hồi; mã operation dùng khi thao tác chạy bất đồng bộ.
-- **thông tin tài nguyên phía sau:** định danh database, cluster, queue hoặc tài nguyên thật mà broker quản lý.
+- **instance_id:** identifier sent by the platform in the API path; the broker uses it to look up and manage the instance.
+- **service_id:** service definition selected when creating the instance.
+- **plan_id:** plan selected for the instance.
+- **context:** information about the platform, organization, space, or workload initiating the request; exact structure depends on the platform.
+- **parameters:** optional parameters to customize configuration within limits permitted by the broker.
+- **state and operation:** provisioning, updating, or deprovisioning state; operation identifier used when an operation runs asynchronously.
+- **backing resource information:** identifier of the database, cluster, queue, or actual resource managed by the broker.
 
-Trong vòng đời thông thường, một instance được tạo từ một service và một plan tại một thời điểm. Nó có thể được cập nhật sang plan khác nếu service hỗ trợ và broker chấp nhận việc chuyển đổi. Việc đổi plan có thể đòi hỏi nâng cấp tài nguyên, di chuyển dữ liệu hoặc thay đổi cấu hình; vì vậy không được coi việc đổi plan là thay một chuỗi trong cơ sở dữ liệu.
+In a normal lifecycle, an instance is created from one service and one plan at a time. It can be updated to another plan if the service supports it and the broker accepts the transition. Changing plans may require upgrading resources, migrating data, or changing configuration; therefore, changing a plan must not be treated as merely replacing a string in a database.
 
-Service instance là đối tượng mà các thao tác **provision**, **update** và **deprovision** quản lý. Việc tạo hay xóa binding không đồng nghĩa với việc tạo hay xóa instance.
+The service instance is the object managed by **provision**, **update**, and **deprovision** operations. Creating or deleting a binding does not equate to creating or deleting an instance.
 
-### 1.4. Liên kết dịch vụ — Service Binding
+### 1.4. Service Binding
 
-Service binding là **mối quan hệ cấp quyền sử dụng giữa một service instance và một consumer**. Consumer thường là ứng dụng hoặc workload cần kết nối đến tài nguyên được cấp phát.
+A service binding is **an access-granting relationship between a service instance and a consumer**. The consumer is typically an application or workload that needs to connect to the provisioned resource.
 
-Ví dụ, một database có thể được dùng bởi cả `orders-api` và `billing-worker`. Broker có thể tạo hai binding riêng, mỗi binding có một binding ID và một bộ thông tin xác thực riêng. Cách làm này cho phép thu hồi quyền của một consumer mà không phải xóa database hoặc làm gián đoạn consumer còn lại.
+For example, a database might be used by both `orders-api` and `billing-worker`. The broker can create two separate bindings, each with its own binding ID and its own set of credentials. This approach makes it possible to revoke one consumer's access without deleting the database or disrupting the other consumer.
 
-Một binding thường chứa hoặc tham chiếu đến:
+A binding typically contains or references:
 
-- **binding_id:** định danh của lần liên kết do nền tảng gửi.
-- **instance_id:** instance mà consumer muốn sử dụng.
-- **consumer context:** thông tin nhận diện ứng dụng hoặc workload, nếu nền tảng cung cấp.
-- **credentials:** thông tin xác thực hoặc cấu hình kết nối mà consumer cần, chẳng hạn hostname, port, database, username, password hoặc token.
-- **trạng thái và secret reference:** trạng thái binding và tham chiếu đến nơi lưu secret nếu broker không lưu bí mật trực tiếp trong bản ghi.
+- **binding_id:** identifier of the binding sent by the platform.
+- **instance_id:** the instance the consumer wants to use.
+- **consumer context:** information identifying the application or workload, if provided by the platform.
+- **credentials:** authentication details or connection configuration needed by the consumer, such as hostname, port, database, username, password, or token.
+- **state and secret reference:** binding state and a reference to where the secret is stored if the broker does not store secrets directly in the record.
 
-Binding không nhất thiết đồng nghĩa với một kết nối mạng đang mở. Nó thường là một bản ghi cấp quyền và một tập thông tin cấu hình để ứng dụng có thể tự kết nối. Tùy loại dịch vụ, thao tác bind có thể tạo database user, cấp role, tạo token, tạo policy hoặc sinh một cấu hình kết nối.
+A binding does not necessarily mean an open network connection. It is usually an authorization record and a set of configuration details so the application can connect on its own. Depending on the service type, a bind operation might create a database user, grant a role, issue a token, create a policy, or generate a connection configuration.
 
-Một instance có thể có nhiều binding. Mỗi binding có thể được tạo và thu hồi độc lập. Khi unbind một consumer, broker thu hồi quyền hoặc credential của binding đó; các binding khác và bản thân instance vẫn tiếp tục tồn tại.
+An instance can have multiple bindings. Each binding can be created and revoked independently. When unbinding one consumer, the broker revokes that binding's permissions or credentials; other bindings and the instance itself continue to exist.
 
-## 2. Quan hệ và lực lượng giữa các đối tượng
+## 2. Relationships and Cardinality Between Objects
 
-Có thể hình dung cấu trúc từ catalog đến tài nguyên đang chạy như sau:
+You can visualize the structure from the catalog down to running resources as follows:
 
 ~~~mermaid
 flowchart TD
-    C["Catalog của broker"] --> S["Service definition"]
+    C["Broker catalog"] --> S["Service definition"]
     S --> P1["Plan: starter"]
     S --> P2["Plan: standard"]
     S --> P3["Plan: production"]
@@ -101,31 +101,31 @@ flowchart TD
     P3 --> I
     I --> B1["Binding: orders-api"]
     I --> B2["Binding: billing-worker"]
-    B1 --> K1["Credentials / quyền truy cập riêng"]
-    B2 --> K2["Credentials / quyền truy cập riêng"]
+    B1 --> K1["Dedicated credentials / access permissions"]
+    B2 --> K2["Dedicated credentials / access permissions"]
 ~~~
 
-Quan hệ chính:
+Key relationships:
 
-| Quan hệ | Ý nghĩa |
+| Relationship | Meaning |
 |---|---|
-| Catalog — Service | Một catalog công bố nhiều service definition. |
-| Service — Plan | Một service có thể có nhiều plan; mỗi plan thuộc một service. |
-| Service + Plan — Instance | Một yêu cầu provision chọn một service và một plan để tạo một instance cụ thể. |
-| Instance — Binding | Một instance có thể chưa có binding, có một binding hoặc có nhiều binding. |
-| Binding — Consumer | Mỗi binding đại diện cho quyền sử dụng của một consumer đối với instance. |
+| Catalog — Service | A catalog publishes multiple service definitions. |
+| Service — Plan | A service can have multiple plans; each plan belongs to one service. |
+| Service + Plan — Instance | A provision request selects one service and one plan to create one specific instance. |
+| Instance — Binding | An instance may have zero bindings, one binding, or multiple bindings. |
+| Binding — Consumer | Each binding represents one consumer's access rights to an instance. |
 
-Các quan hệ này có một số hệ quả quan trọng:
+These relationships have several important consequences:
 
-1. **Plan không sở hữu instance.** Instance tham chiếu cả service và plan đã chọn. Broker cần xác minh plan thực sự thuộc service được gửi trong request.
-2. **Binding phụ thuộc vào instance.** Không thể tạo binding hợp lệ nếu instance chưa tồn tại, đang bị thu hồi hoặc không cho phép bind.
-3. **Binding không sở hữu tài nguyên.** Xóa một binding chỉ thu hồi quyền của consumer tương ứng; deprovision instance mới là thao tác thu hồi tài nguyên.
-4. **Catalog là mô tả khả năng cung cấp.** Catalog không phải danh sách đầy đủ các instance đang chạy. Việc đọc catalog không nên tạo tài nguyên hoặc làm thay đổi trạng thái instance.
-5. **ID có vai trò khác nhau.** service ID, plan ID, instance ID và binding ID không thể thay thế cho nhau. Broker phải kiểm tra từng ID trong đúng ngữ cảnh.
+1. **A plan does not own an instance.** An instance references both the selected service and plan. The broker must verify that the plan actually belongs to the service sent in the request.
+2. **A binding depends on an instance.** A valid binding cannot be created if the instance does not yet exist, is being deprovisioned, or does not allow binding.
+3. **A binding does not own the resource.** Deleting a binding only revokes the corresponding consumer's permissions; deprovisioning the instance is what releases the resource.
+4. **The catalog is a description of provisioning capabilities.** The catalog is not a list of running instances. Reading the catalog should not create resources or alter instance state.
+5. **IDs have distinct roles.** Service ID, plan ID, instance ID, and binding ID are not interchangeable. The broker must validate each ID in the proper context.
 
-## 3. Biểu diễn quan hệ trong catalog OSB API
+## 3. Representing Relationships in the OSB API Catalog
 
-Nền tảng lấy catalog từ broker qua endpoint `GET /v2/catalog`. Một mục catalog minh họa có thể có dạng:
+The platform fetches the catalog from the broker via the `GET /v2/catalog` endpoint. An illustrative catalog entry might look like:
 
 ~~~json
 {
@@ -133,20 +133,20 @@ Nền tảng lấy catalog từ broker qua endpoint `GET /v2/catalog`. Một m�
     {
       "id": "svc-postgresql",
       "name": "postgresql",
-      "description": "Cơ sở dữ liệu quan hệ PostgreSQL được quản lý",
+      "description": "Managed PostgreSQL relational database",
       "bindable": true,
       "plan_updateable": true,
       "plans": [
         {
           "id": "plan-postgresql-starter",
           "name": "starter",
-          "description": "Gói nhỏ cho môi trường phát triển",
+          "description": "Small plan for development environments",
           "free": true
         },
         {
           "id": "plan-postgresql-production",
           "name": "production",
-          "description": "Gói có tài nguyên và khả năng sẵn sàng cao hơn",
+          "description": "Plan with higher resources and availability",
           "free": false
         }
       ]
@@ -155,40 +155,40 @@ Nền tảng lấy catalog từ broker qua endpoint `GET /v2/catalog`. Một m�
 }
 ~~~
 
-Ví dụ này cho thấy plan được khai báo trong service. Trường `bindable` mô tả khả năng bind của service; nếu giá trị là `false`, nền tảng không nên cho phép tạo binding cho instance thuộc service đó. Trường `plan_updateable` công bố khả năng cập nhật plan ở cấp service. Broker vẫn cần kiểm tra request, trạng thái instance, plan đích và các giới hạn chuyển đổi trước khi thực hiện.
+This example shows plans declared within a service. The `bindable` field describes the service's bindability; if its value is `false`, the platform should not allow creating bindings for instances of that service. The `plan_updateable` field declares plan update support at the service level. The broker still needs to validate the request, instance state, target plan, and transition constraints before executing.
 
-Các ID trong ví dụ là giá trị minh họa. Trong hệ thống thật, ID cần ổn định qua các lần khởi động và triển khai broker. Không tạo ID ngẫu nhiên mới mỗi lần trả catalog, vì nền tảng sẽ không thể đối chiếu lựa chọn đã lưu với các request vòng đời sau đó.
+The IDs in the example are illustrative values. In a real system, IDs must remain stable across broker restarts and deployments. Do not generate new random IDs each time the catalog is returned, because the platform will not be able to match stored selections with subsequent lifecycle requests.
 
-## 4. Vòng đời từ service đến binding
+## 4. Lifecycle from Service to Binding
 
-### 4.1. Công bố catalog và chọn plan
+### 4.1. Publishing the Catalog and Choosing a Plan
 
-Đầu tiên, broker công bố catalog. Nền tảng đọc danh sách service và plan, sau đó hiển thị lựa chọn phù hợp với người dùng hoặc quy trình tự động. Ở bước này chưa có service instance nào được tạo.
+First, the broker publishes the catalog. The platform reads the list of services and plans, then presents appropriate options to users or automated workflows. At this step, no service instance has been created yet.
 
-Nền tảng cần lưu các ID đã chọn. Khi người dùng chọn service `postgresql` và plan `production`, nền tảng sẽ dùng đúng `service_id` và `plan_id` đó khi gửi yêu cầu provision. Broker không nên suy ra plan từ tên hiển thị hoặc tự chọn một plan mặc định nếu request thiếu dữ liệu bắt buộc.
+The platform must store the selected IDs. When a user selects the `postgresql` service and `production` plan, the platform uses those exact `service_id` and `plan_id` values when sending the provision request. The broker should not infer a plan from a display name or pick a default plan if the request is missing required fields.
 
-### 4.2. Provision — tạo service instance
+### 4.2. Provision — Creating a Service Instance
 
-Nền tảng gửi yêu cầu tạo instance đến:
+The platform sends an instance creation request to:
 
 `PUT /v2/service_instances/{instance_id}`
 
-Request thường chứa `service_id`, `plan_id`, context của nền tảng và các parameters tùy chọn. Broker thực hiện các bước chính:
+The request typically contains `service_id`, `plan_id`, platform context, and optional parameters. The broker performs these main steps:
 
-1. Xác thực request và kiểm tra service ID có được broker hỗ trợ.
-2. Kiểm tra plan ID tồn tại và thuộc đúng service ID.
-3. Kiểm tra context, quyền của tenant và các parameters theo chính sách.
-4. Ghi nhận yêu cầu tạo instance với instance ID để xử lý idempotency.
-5. Tạo tài nguyên phía sau hoặc gửi công việc đến hệ thống quản lý hạ tầng.
-6. Lưu quan hệ giữa instance ID, service ID, plan ID, trạng thái và tài nguyên thực tế.
+1. Authenticate and validate the request, and verify that the service ID is supported by the broker.
+2. Verify that the plan ID exists and belongs to the right service ID.
+3. Validate context, tenant permissions, and parameters according to policy.
+4. Record the instance creation request with the instance ID to handle idempotency.
+5. Create the backing resource or submit a job to the infrastructure management system.
+6. Persist the relationship among instance ID, service ID, plan ID, state, and the actual resource.
 
-Nếu tài nguyên được tạo ngay, broker trả kết quả thành công theo hợp đồng OSB API. Nếu thao tác mất thời gian, broker có thể chấp nhận xử lý bất đồng bộ khi request cho phép, trả về mã operation và nền tảng truy vấn:
+If the resource is created immediately, the broker returns a success result per the OSB API contract. If the operation takes time, the broker can accept asynchronous processing when the request allows it, return an operation identifier, and the platform polls:
 
 `GET /v2/service_instances/{instance_id}/last_operation`
 
-Broker cập nhật trạng thái operation cho đến khi hoàn tất hoặc thất bại. Trong thời gian đang provision, instance không nên được coi là sẵn sàng để bind.
+The broker updates the operation state until it completes or fails. While provisioning is in progress, the instance should not be considered ready for binding.
 
-Ví dụ request rút gọn:
+Condensed request example:
 
 ~~~json
 {
@@ -205,25 +205,25 @@ Ví dụ request rút gọn:
 }
 ~~~
 
-Các trường context và định danh tổ chức/không gian phụ thuộc nền tảng tích hợp. Broker nên chuẩn hóa chúng thành mô hình nội bộ rõ ràng, tránh để logic nghiệp vụ phụ thuộc vào một cấu trúc context tùy biến không được kiểm tra.
+Context fields and organization/space identifiers depend on the integrating platform. The broker should normalize them into a clear internal model and avoid letting business logic depend on an unvalidated, arbitrary context structure.
 
-### 4.3. Bind — tạo liên kết cho consumer
+### 4.3. Bind — Creating a Binding for a Consumer
 
-Sau khi instance ở trạng thái sẵn sàng và service cho phép bind, nền tảng gửi yêu cầu đến:
+Once the instance is ready and the service allows binding, the platform sends a request to:
 
 `PUT /v2/service_instances/{instance_id}/service_bindings/{binding_id}`
 
-Request tham chiếu đến service ID, plan ID và có thể kèm thông tin consumer như app GUID, bind resource hoặc parameters. Broker cần xác minh:
+The request references service ID, plan ID, and may include consumer details such as app GUID, bind resource, or parameters. The broker must verify:
 
-- Instance tồn tại và thuộc đúng service/plan được request tham chiếu.
-- Instance đã provision thành công và chưa bắt đầu deprovision.
-- Service có khả năng bind.
-- Consumer được phép truy cập instance theo chính sách tenant và quyền.
-- Binding ID chưa được dùng cho một quan hệ khác.
+- The instance exists and belongs to the service/plan referenced by the request.
+- The instance has been provisioned successfully and has not started deprovisioning.
+- The service is bindable.
+- The consumer is permitted to access the instance under tenant and access policies.
+- The binding ID has not already been used for a different relationship.
 
-Sau đó broker tạo quyền truy cập riêng cho consumer. Với PostgreSQL, thao tác này có thể tạo một user chỉ có quyền trên database cần dùng; với message broker, thao tác có thể tạo user và quyền trên một tập queue; với object storage, thao tác có thể cấp credential hoặc policy giới hạn trên bucket.
+The broker then creates dedicated access for the consumer. For PostgreSQL, this operation might create a user with permissions only on the required database; for a message broker, it might create a user and permissions on a set of queues; for object storage, it might issue credentials or a scoped policy on a bucket.
 
-Response binding trả thông tin mà nền tảng chuyển cho consumer, thường nằm trong trường `credentials`. Ví dụ:
+The binding response returns the information the platform delivers to the consumer, typically inside the `credentials` field. Example:
 
 ~~~json
 {
@@ -238,175 +238,174 @@ Response binding trả thông tin mà nền tảng chuyển cho consumer, thư�
 }
 ~~~
 
-Thông tin trong ví dụ chỉ minh họa cấu trúc. Broker không nên ghi password hoặc token vào log, không đưa secret vào thông báo lỗi và không trả credential của binding khác. Mỗi consumer nên có credential riêng để có thể thu hồi và kiểm toán độc lập.
+The data in the example only illustrates the structure. The broker should not write passwords or tokens into logs, include secrets in error messages, or return credentials from another binding. Each consumer should have dedicated credentials so they can be revoked and audited independently.
 
-### 4.4. Unbind — thu hồi một liên kết
+### 4.4. Unbind — Revoking a Binding
 
-Khi ứng dụng không còn cần dịch vụ, nền tảng gửi yêu cầu xóa binding:
+When an application no longer needs the service, the platform sends a binding deletion request:
 
 `DELETE /v2/service_instances/{instance_id}/service_bindings/{binding_id}`
 
-Broker tìm binding theo cặp instance ID và binding ID, thu hồi credential hoặc quyền đã cấp, rồi cập nhật trạng thái binding. Ví dụ với PostgreSQL, broker có thể khóa hoặc xóa user được tạo cho binding và thu hồi các quyền liên quan.
+The broker looks up the binding by the pair of instance ID and binding ID, revokes the granted credentials or permissions, and updates the binding state. For example, with PostgreSQL, the broker can lock or drop the user created for the binding and revoke associated privileges.
 
-Unbind chỉ tác động đến consumer được định danh bởi binding đó. Nếu instance còn binding của `billing-worker`, việc unbind `orders-api` không được xóa credential hoặc quyền của `billing-worker`.
+Unbind affects only the consumer identified by that binding. If the instance still has a binding for `billing-worker`, unbinding `orders-api` must not delete the credentials or permissions of `billing-worker`.
 
-### 4.5. Update và deprovision — thay đổi hoặc thu hồi instance
+### 4.5. Update and Deprovision — Modifying or Releasing an Instance
 
-Khi nền tảng yêu cầu cập nhật instance, broker xử lý qua:
+When the platform requests an instance update, the broker handles it via:
 
 `PATCH /v2/service_instances/{instance_id}`
 
-Request có thể thay đổi plan hoặc parameters theo khả năng được công bố và chính sách của broker. Broker phải xác minh plan mới thuộc đúng service, kiểm tra khả năng chuyển đổi và lưu trạng thái operation nếu cập nhật bất đồng bộ. Việc đổi plan có thể cần nâng cấp tài nguyên, điều chỉnh quota hoặc di chuyển dữ liệu; cần có chiến lược xử lý lỗi và phục hồi.
+The request can change the plan or parameters according to declared capabilities and broker policy. The broker must verify that the new plan belongs to the right service, check transition eligibility, and persist operation state if the update is asynchronous. Changing plans may require upgrading resources, adjusting quotas, or migrating data; error handling and recovery strategies are needed.
 
-Khi người dùng xóa dịch vụ, nền tảng gửi:
+When a user deletes a service, the platform sends:
 
 `DELETE /v2/service_instances/{instance_id}`
 
-Broker thu hồi tài nguyên thật và đánh dấu instance đã bị xóa sau khi hoàn tất. Nền tảng thường điều phối unbind trước deprovision để thu hồi quyền của các consumer. Broker cũng cần bảo vệ trường hợp request bị gửi lặp, thao tác đang chạy hoặc tài nguyên phía sau đã bị xóa trước đó.
+The broker releases the underlying resource and marks the instance as deleted once completed. Platforms typically orchestrate unbinding before deprovisioning to revoke consumer permissions. The broker also needs to guard against repeated requests, in-progress operations, or backing resources already deleted beforehand.
 
-## 5. Ví dụ xuyên suốt: một database, nhiều consumer
+## 5. End-to-End Example: One Database, Multiple Consumers
 
-Giả sử broker công bố service PostgreSQL với hai plan `starter` và `production`. Nhóm phát triển tạo instance `orders-db-prod` bằng plan `production`.
+Suppose the broker publishes a PostgreSQL service with two plans, `starter` and `production`. The development team creates instance `orders-db-prod` using the `production` plan.
 
-Sau khi provision hoàn tất, nền tảng tạo hai binding:
+After provisioning finishes, the platform creates two bindings:
 
-| Đối tượng | Tham chiếu | Vai trò |
+| Object | Reference | Role |
 |---|---|---|
-| Service | `svc-postgresql` | Định nghĩa dịch vụ PostgreSQL |
-| Plan | `plan-postgresql-production` | Cấu hình được chọn |
-| Instance | `orders-db-prod` | Database cụ thể cho hệ thống đơn hàng |
-| Binding A | `orders-api-binding` | Credential riêng cho API đơn hàng |
-| Binding B | `billing-worker-binding` | Credential riêng cho worker thanh toán |
+| Service | `svc-postgresql` | PostgreSQL service definition |
+| Plan | `plan-postgresql-production` | Selected configuration |
+| Instance | `orders-db-prod` | Concrete database for the order system |
+| Binding A | `orders-api-binding` | Dedicated credentials for the order API |
+| Binding B | `billing-worker-binding` | Dedicated credentials for the billing worker |
 
-Hai ứng dụng có thể cùng truy cập một database nhưng sử dụng user và quyền riêng. Khi `orders-api` ngừng sử dụng database, broker unbind Binding A và thu hồi user tương ứng. Binding B vẫn hoạt động. Chỉ khi toàn bộ nhu cầu sử dụng kết thúc và nền tảng yêu cầu deprovision, broker mới thu hồi database instance.
+Both applications can access the same database while using separate users and permissions. When `orders-api` stops using the database, the broker unbinds Binding A and revokes the corresponding user. Binding B remains active. Only when all usage ends and the platform requests deprovisioning does the broker release the database instance.
 
-Ví dụ này cho thấy vì sao cần tách instance và binding. Nếu broker gộp credential vào bản ghi instance, việc thu hồi một consumer có thể làm hỏng quyền truy cập của các consumer khác. Nếu broker coi unbind là deprovision, một ứng dụng rời đi có thể vô tình xóa tài nguyên dùng chung.
+This example shows why instances and bindings must be separated. If the broker folded credentials into the instance record, revoking one consumer could break access for other consumers. If the broker treated unbind as deprovision, one departing application could accidentally delete a shared resource.
 
-## 6. Lưu trữ quan hệ và quản lý trạng thái trong broker
+## 6. Persisting Relationships and Managing State in the Broker
 
-Một mô hình dữ liệu nội bộ có thể tách thành các nhóm sau:
+An internal data model can be organized into the following groups:
 
-| Bản ghi | Khóa/quan hệ chính | Dữ liệu quan trọng |
+| Record | Key / Primary Relationship | Important Data |
 |---|---|---|
-| Service definition | `service_id` | Tên, mô tả, bindable, chính sách plan update |
-| Plan definition | `plan_id`, `service_id` | Cấu hình, giới hạn và tính năng |
-| Service instance | `instance_id` | `service_id`, `plan_id`, tenant/context, trạng thái, resource reference |
-| Operation | `operation_id`, `instance_id` | Loại thao tác, trạng thái, lỗi, thời điểm cập nhật |
-| Service binding | `instance_id`, `binding_id` | Consumer, trạng thái, secret reference |
-| Credential/secret | Secret reference | Bí mật hoặc thông tin tham chiếu đến secret store |
+| Service definition | `service_id` | Name, description, bindable, plan update policy |
+| Plan definition | `plan_id`, `service_id` | Configuration, limits, and features |
+| Service instance | `instance_id` | `service_id`, `plan_id`, tenant/context, state, resource reference |
+| Operation | `operation_id`, `instance_id` | Operation type, state, error, update timestamp |
+| Service binding | `instance_id`, `binding_id` | Consumer, state, secret reference |
+| Credential/secret | Secret reference | Secret or reference to secret store |
 
-Ràng buộc dữ liệu nên phản ánh quan hệ nghiệp vụ:
+Data constraints should reflect business relationships:
 
-- Mỗi instance phải tham chiếu đến một service và một plan hợp lệ.
-- Plan được gắn với service tương ứng; không chấp nhận cặp service/plan không hợp lệ.
-- Mỗi binding thuộc về một instance.
-- Binding ID phải được định danh trong phạm vi phù hợp với hợp đồng API và cách lưu trữ của broker.
-- Không xóa bản ghi service/plan theo cách làm mất khả năng nhận diện các instance cũ; cần có chiến lược ngừng cung cấp hoặc lưu phiên bản metadata.
-- Secret cần được quản lý bằng cơ chế bảo mật riêng, chẳng hạn secret manager hoặc kho mã hóa, và chỉ lưu tham chiếu trong bản ghi nghiệp vụ khi phù hợp.
+- Each instance must reference a valid service and plan.
+- Plans are tied to their corresponding service; invalid service/plan pairs must not be accepted.
+- Each binding belongs to one instance.
+- Binding IDs must be scoped in accordance with the API contract and the broker's storage design.
+- Do not delete service/plan records in a way that loses the ability to identify legacy instances; use a deprecation strategy or versioned metadata.
+- Secrets should be managed through a dedicated security mechanism, such as a secret manager or encrypted store, storing only a reference in the business record when appropriate.
 
-Instance và operation có vòng đời bất đồng bộ. Một mô hình trạng thái đơn giản có thể gồm `provisioning`, `available`, `updating`, `deprovisioning`, `failed` và `deleted`. Tên trạng thái nội bộ có thể khác, nhưng phải ánh xạ nhất quán sang kết quả operation theo OSB API. Broker cần lưu trạng thái trước khi thực hiện công việc dài, sau đó cập nhật kết quả một cách an toàn để request retry hoặc tiến trình khởi động lại không tạo thêm tài nguyên ngoài ý muốn.
+Instances and operations have asynchronous lifecycles. A simple state model might include `provisioning`, `available`, `updating`, `deprovisioning`, `failed`, and `deleted`. Internal state names can vary, but must map consistently to OSB API operation results. The broker needs to persist state before performing long-running work, then update results safely so retried requests or process restarts do not create unintended resources.
 
-## 7. Idempotency và xử lý request lặp
+## 7. Idempotency and Handling Repeated Requests
 
-Nền tảng có thể retry khi timeout hoặc mất kết nối. Vì thế broker phải thiết kế các thao tác theo hướng idempotent:
+The platform may retry on timeouts or dropped connections. Therefore, the broker must design operations to be idempotent:
 
-- **Provision:** cùng instance ID và cùng lựa chọn service/plan phải được nhận diện là cùng một yêu cầu logic. Nếu request lặp đến khi thao tác trước đang chạy, broker trả trạng thái phù hợp thay vì tạo database thứ hai.
-- **Bind:** cùng cặp instance ID và binding ID không được tạo nhiều user hoặc nhiều bộ credential không kiểm soát. Nếu binding đã tồn tại, broker cần trả kết quả phù hợp với trạng thái hiện có.
-- **Update:** tránh chạy đồng thời hai lần thay đổi plan trên cùng instance nếu thao tác trước chưa hoàn tất.
-- **Unbind/deprovision:** request lặp sau khi quyền hoặc tài nguyên đã được thu hồi cần được xử lý an toàn theo hợp đồng API và trạng thái lưu trữ.
+- **Provision:** the same instance ID with the same service/plan selection must be recognized as the same logical request. If a repeated request arrives while the prior operation is still running, the broker returns the appropriate status rather than creating a second database.
+- **Bind:** the same pair of instance ID and binding ID must not create multiple users or uncontrolled sets of credentials. If the binding already exists, the broker must return a result matching the existing state.
+- **Update:** avoid running two concurrent plan changes on the same instance if the previous operation has not completed.
+- **Unbind/deprovision:** repeated requests after permissions or resources have already been revoked must be handled safely according to the API contract and stored state.
 
-Khi cùng một ID được gửi với nội dung mâu thuẫn, chẳng hạn instance ID đã gắn với service khác, broker cần trả lỗi phù hợp và ghi nhận sự kiện để điều tra. Không được âm thầm ghi đè quan hệ cũ.
+When the same ID is sent with conflicting content—for example, an instance ID already associated with a different service—the broker must return an appropriate error and log the event for investigation. It must never silently overwrite the existing relationship.
 
-## 8. Bảo mật theo ranh giới instance và binding
+## 8. Security Along Instance and Binding Boundaries
 
-Service, plan, instance và binding là các ranh giới bảo mật khác nhau:
+Service, plan, instance, and binding represent distinct security boundaries:
 
-- **Catalog:** chỉ công bố metadata được phép hiển thị; không đưa secret, địa chỉ quản trị nội bộ hoặc thông tin tenant riêng vào catalog công khai.
-- **Service và plan:** xác minh ID từ catalog và kiểm tra các giới hạn của plan ở phía broker. Không tin parameters do người dùng gửi nếu chúng có thể vượt quota hoặc thay đổi quyền.
-- **Instance:** gắn instance với tenant/context đã xác thực; mọi thao tác update và deprovision phải kiểm tra quyền sở hữu hoặc quyền quản trị.
-- **Binding:** cấp quyền tối thiểu cho từng consumer, tạo credential riêng và có khả năng thu hồi độc lập. Bảo vệ response chứa credential, log, trace và hệ thống lưu secret.
-- **Vận chuyển và xác thực:** bảo vệ kết nối broker-platform bằng TLS và cơ chế xác thực broker phù hợp với nền tảng tích hợp.
+- **Catalog:** publish only permitted metadata; do not place secrets, internal administrative addresses, or private tenant data into a public catalog.
+- **Service and plan:** verify IDs against the catalog and enforce plan limits on the broker side. Do not trust user-supplied parameters if they could exceed quotas or escalate permissions.
+- **Instance:** bind the instance to an authenticated tenant/context; all update and deprovision operations must verify ownership or administrative permissions.
+- **Binding:** grant least-privilege permissions per consumer, generate separate credentials, and support independent revocation. Protect responses containing credentials, logs, traces, and secret storage systems.
+- **Transport and authentication:** protect the broker–platform connection with TLS and an authentication mechanism appropriate for the integrating platform.
 
-Việc tách credential theo binding giúp giới hạn phạm vi ảnh hưởng khi một ứng dụng bị lộ thông tin xác thực. Khi rotate secret, broker cần phối hợp cập nhật quyền và thông tin consumer theo khả năng nền tảng; tránh xóa credential cũ trước khi consumer có cơ hội chuyển đổi nếu quy trình yêu cầu chuyển tiếp.
+Separating credentials per binding limits the blast radius when one application's credentials are compromised. When rotating secrets, the broker should coordinate updating permissions and consumer configuration according to platform capabilities; avoid deleting old credentials before consumers have a chance to transition if the workflow requires overlap.
 
-## 9. Ánh xạ trách nhiệm trong Spring Cloud Service Broker
+## 9. Mapping Responsibilities in Spring Cloud Service Broker
 
-Trong ứng dụng Spring Cloud Service Broker, có thể tổ chức xử lý theo đúng ranh giới của OSB API:
+In a Spring Cloud Service Broker application, handling can be organized directly along the OSB API boundaries:
 
-- Thành phần cung cấp catalog xây dựng danh sách service definition và plan để nền tảng truy vấn.
-- Thành phần quản lý service instance xử lý provision, lấy trạng thái operation, update và deprovision.
-- Thành phần quản lý service instance binding xử lý bind và unbind, bao gồm việc tạo, lưu, trả và thu hồi credential.
-- Lớp nghiệp vụ/hạ tầng phía sau thực hiện công việc thật như tạo database, cấu hình cluster, tạo user, cấp policy và thu hồi tài nguyên.
-- Kho dữ liệu lưu quan hệ và trạng thái; kho secret quản lý bí mật; bộ xử lý nền thực hiện các thao tác dài.
+- The catalog component builds the list of service definitions and plans for the platform to query.
+- The service instance component handles provision, fetching operation status, update, and deprovision.
+- The service instance binding component handles bind and unbind, including creating, storing, returning, and revoking credentials.
+- The backing business/infrastructure layer performs real work such as creating databases, configuring clusters, creating users, granting policies, and releasing resources.
+- The data store persists relationships and state; the secret store manages secrets; background workers execute long-running operations.
 
-Nên giữ logic kiểm tra quan hệ trong lớp nghiệp vụ dùng chung, thay vì chỉ kiểm tra ở controller. Chẳng hạn, thao tác bind phải tải instance, xác minh service/plan, kiểm tra trạng thái và quyền bind trước khi cấp credential. Cách tổ chức này giúp các đường gọi đồng bộ, bất đồng bộ và tác vụ nền dùng cùng một quy tắc.
+Keep relationship validation logic in a shared business layer rather than validating only in controllers. For example, a bind operation must load the instance, verify service/plan, and check state and bind permissions before issuing credentials. Organizing this way ensures synchronous calls, asynchronous flows, and background tasks enforce the same rules.
 
-Một luồng xử lý ở mức khái niệm:
+A conceptual processing flow:
 
 ~~~mermaid
 sequenceDiagram
-    participant U as Người dùng
-    participant P as Nền tảng
+    participant U as User
+    participant P as Platform
     participant B as Spring Cloud Broker
-    participant R as Hạ tầng dịch vụ
-    participant A as Ứng dụng
+    participant R as Service Infrastructure
+    participant A as Application
 
-    U->>P: Chọn service và plan
+    U->>P: Select service and plan
     P->>B: GET /v2/catalog
-    B-->>P: Service definitions và plans
+    B-->>P: Service definitions and plans
     P->>B: PUT service_instances/{instance_id}
-    B->>R: Tạo tài nguyên theo plan
-    R-->>B: Kết quả provision
-    B-->>P: Instance đã sẵn sàng hoặc operation
+    B->>R: Create resource per plan
+    R-->>B: Provisioning result
+    B-->>P: Instance ready or operation
     P->>B: PUT service_bindings/{binding_id}
-    B->>R: Tạo credential/quyền riêng
-    R-->>B: Credential hoặc secret reference
+    B->>R: Create dedicated credentials/permissions
+    R-->>B: Credentials or secret reference
     B-->>P: Binding credentials
-    P-->>A: Cung cấp cấu hình kết nối
-    A->>R: Sử dụng dịch vụ
+    P-->>A: Deliver connection config
+    A->>R: Use service
     P->>B: DELETE service_bindings/{binding_id}
-    B->>R: Thu hồi quyền của consumer
+    B->>R: Revoke consumer permissions
     P->>B: DELETE service_instances/{instance_id}
-    B->>R: Thu hồi tài nguyên
+    B->>R: Release resource
 ~~~
 
-Các tên thành phần và cách triển khai cụ thể có thể thay đổi theo phiên bản thư viện và kiến trúc ứng dụng. Điều cần giữ ổn định là ranh giới trách nhiệm: catalog mô tả lựa chọn; instance quản lý tài nguyên; binding quản lý quyền truy cập của consumer.
+Specific component names and implementation details may vary across library versions and application architectures. What must remain stable is the boundary of responsibilities: the catalog describes choices; the instance manages the resource; the binding manages consumer access.
 
-## 10. Tích hợp với Cloud Foundry và Kubernetes
+## 10. Integration with Cloud Foundry and Kubernetes
 
-**Cloud Foundry** là một nền tảng tiêu biểu sử dụng OSB API. Nền tảng đọc catalog của broker, cho phép người dùng chọn service/plan, tạo service instance và yêu cầu binding cho ứng dụng. Context của Cloud Foundry giúp broker nhận diện tổ chức, space hoặc thông tin nền tảng cần thiết. Broker phải xác minh context theo cơ chế tin cậy của kết nối, không coi các giá trị nhận từ request là bằng chứng xác thực độc lập.
+**Cloud Foundry** is a classic platform that uses the OSB API. The platform reads the broker's catalog, lets users pick a service/plan, creates service instances, and requests bindings for applications. Cloud Foundry context helps the broker identify the organization, space, or platform details needed. The broker must verify context via a trusted connection mechanism rather than treating values from the request body as standalone authentication proof.
 
-**Kubernetes** có nhiều cách tích hợp dịch vụ bên ngoài. Một thành phần điều khiển hoặc adapter có thể gọi broker theo OSB API, sau đó chuyển thông tin binding thành Secret hoặc cấu hình mà Pod sử dụng. Một số hệ thống dùng Service Binding Specification, operator hoặc controller riêng để biểu diễn kết nối giữa workload và dịch vụ. Không nên giả định mọi cụm Kubernetes đều cung cấp sẵn một client OSB API giống Cloud Foundry; cần xác định rõ thành phần nào chịu trách nhiệm gọi broker, lưu trạng thái và phân phối secret.
+**Kubernetes** has multiple ways to integrate external services. A controller or adapter component can call the broker over the OSB API and then convert binding details into a Secret or configuration consumed by a Pod. Some systems use the Service Binding Specification, operators, or custom controllers to represent connections between workloads and services. Do not assume every Kubernetes cluster provides a built-in OSB API client like Cloud Foundry; clearly identify which component is responsible for calling the broker, persisting state, and distributing secrets.
 
-Dù nền tảng khác nhau, mô hình quan hệ vẫn giữ nguyên:
+Even across different platforms, the relationship model stays the same:
 
-1. Service và plan là lựa chọn được broker công bố.
-2. Nền tảng tạo một instance ID để theo dõi tài nguyên được cấp phát.
-3. Nền tảng yêu cầu binding cho từng consumer cần sử dụng tài nguyên.
-4. Broker trả thông tin kết nối theo cơ chế bảo mật của nền tảng.
-5. Khi workload không còn cần dịch vụ, binding được thu hồi; instance được deprovision khi không còn nhu cầu sử dụng.
+1. Service and plan are choices published by the broker.
+2. The platform creates an instance ID to track the provisioned resource.
+3. The platform requests a binding for each consumer that needs to use the resource.
+4. The broker returns connection details via the platform's security mechanism.
+5. When the workload no longer needs the service, the binding is revoked; the instance is deprovisioned when no longer needed.
 
-## 11. Những nhầm lẫn thường gặp
+## 11. Common Misconceptions
 
-| Nhầm lẫn | Cách hiểu đúng |
+| Misconception | Accurate Understanding |
 |---|---|
-| Service là database đã chạy | Service là định nghĩa trong catalog; database cụ thể là service instance. |
-| Plan là một service khác | Plan là một lựa chọn thuộc một service definition. |
-| Tạo instance đồng nghĩa tạo binding | Provision tạo tài nguyên; bind cấp quyền cho một consumer. |
-| Một instance chỉ có một ứng dụng dùng | Một instance có thể có nhiều binding độc lập nếu service hỗ trợ. |
-| Unbind sẽ xóa database | Unbind thu hồi quyền của một consumer; deprovision mới thu hồi instance. |
-| Xóa service khỏi catalog sẽ xóa mọi instance | Thay đổi catalog không tự động thay thế quy trình deprovision từng instance. |
-| Binding chỉ là chuỗi URL kết nối | Binding là quan hệ quản lý vòng đời và quyền truy cập; credentials chỉ là một phần của nó. |
-| Plan updateable nghĩa là đổi plan luôn an toàn | Broker vẫn phải kiểm tra khả năng chuyển đổi, trạng thái, quota và tác động dữ liệu. |
+| A service is a running database | A service is a definition in the catalog; a specific database is a service instance. |
+| A plan is a different service | A plan is an option belonging to a service definition. |
+| Creating an instance means creating a binding | Provisioning creates the resource; binding grants access to one consumer. |
+| One instance can only be used by one application | One instance can have multiple independent bindings if the service supports it. |
+| Unbind will delete the database | Unbind revokes one consumer's access; deprovision releases the instance. |
+| Removing a service from the catalog deletes all instances | Catalog changes do not automatically replace deprovisioning each instance. |
+| A binding is just a connection URL string | A binding is a lifecycle and access-control relationship; credentials are only part of it. |
+| Plan updateable means changing plans is always safe | The broker still must check transition eligibility, state, quotas, and data impact. |
 
-## 12. Nguyên tắc thiết kế cần ghi nhớ
+## 12. Design Principles to Remember
 
-Khi xây dựng broker bằng Spring Cloud, hãy giữ bốn lớp khái niệm riêng biệt trong mô hình dữ liệu và xử lý:
+When building a broker with Spring Cloud, keep the four conceptual layers separate in both the data model and processing logic:
 
-- **Service** mô tả loại dịch vụ mà broker cung cấp.
-- **Plan** mô tả lựa chọn cấu hình thuộc service.
-- **Service instance** là tài nguyên cụ thể được tạo từ service và plan.
-- **Service binding** là quyền sử dụng và thông tin kết nối của một consumer đối với instance.
+- **Service** describes the type of service the broker provides.
+- **Plan** describes a configuration option belonging to a service.
+- **Service instance** is a specific resource created from a service and plan.
+- **Service binding** is the access permission and connection details of a consumer for an instance.
 
-Từ cách phân tách đó, các thao tác OSB API trở nên rõ ràng: catalog công bố service/plan; provision tạo instance; update thay đổi cấu hình hoặc plan của instance; bind tạo quyền truy cập; unbind thu hồi quyền của một consumer; deprovision thu hồi tài nguyên. Lưu đúng các quan hệ ID, trạng thái và operation giúp broker xử lý retry, bất đồng bộ và nhiều consumer an toàn, đồng thời giúp tích hợp Cloud Foundry hoặc các adapter trên Kubernetes mà không làm lẫn vòng đời tài nguyên với vòng đời quyền truy cập.
-
+From this separation, OSB API operations become clear: catalog publishes services/plans; provision creates an instance; update modifies an instance's configuration or plan; bind grants access; unbind revokes one consumer's access; deprovision releases the resource. Properly persisting ID relationships, state, and operations enables the broker to handle retries, asynchronous flows, and multiple consumers safely, while integrating with Cloud Foundry or Kubernetes adapters without conflating resource lifecycle with access-permission lifecycle.

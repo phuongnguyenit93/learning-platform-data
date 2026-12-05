@@ -1,23 +1,23 @@
-# Giới hạn khôi phục đối tượng JNDI từ dữ liệu thư mục không đáng tin cậy
+# Limiting JNDI Object Reconstruction from Untrusted Directory Data
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Trong **Spring Data LDAP**, một ứng dụng Java có thể dùng repository để ánh xạ entry LDAP sang đối tượng Java hoặc dùng **LdapTemplate** để tìm kiếm và đọc các thuộc tính trực tiếp. Tuy nhiên, ở tầng thấp hơn, **JNDI (Java Naming and Directory Interface)** còn có khả năng trả về **đối tượng Java** được dựng lại từ dữ liệu lưu trong một naming/directory service. Nếu ứng dụng cho phép đường xử lý này hoạt động trên dữ liệu LDAP do đối tượng không đáng tin cậy kiểm soát, việc đọc thư mục có thể vượt khỏi mục đích lấy dữ liệu.
+In **Spring Data LDAP**, a Java application can use repositories to map LDAP entries to Java objects or use **LdapTemplate** to search and read attributes directly. At a lower level, however, **JNDI (Java Naming and Directory Interface)** is also capable of returning **Java objects** reconstructed from data stored in a naming/directory service. If the application allows this execution path to operate on LDAP data controlled by untrusted parties, reading from the directory can go beyond mere data retrieval.
 
-Bài học trong chương **Bảo mật dữ liệu** này giải thích **rủi ro khôi phục đối tượng JNDI (JNDI object reconstruction)** và cách thu hẹp khả năng đó trong ứng dụng Spring LDAP.
+This lesson in the **Data Security** chapter explains the **risk of JNDI object reconstruction** and how to restrict that capability in Spring LDAP applications.
 
-Sau khi học, bạn có thể:
+After studying this lesson, you will be able to:
 
-- Phân biệt **đọc Attributes** với **khôi phục đối tượng Java** thông qua JNDI.
-- Hiểu các dạng dữ liệu LDAP có liên quan đến Java object reference, object factory hoặc dữ liệu tuần tự hóa.
-- Chỉ ra điều kiện khiến dữ liệu thư mục không đáng tin cậy trở thành đầu vào nguy hiểm đối với cơ chế tạo đối tượng.
-- Sử dụng **LdapTemplate + AttributesMapper** hoặc **Spring Data LDAP ODM** để ánh xạ một tập thuộc tính được định trước sang kiểu Java của ứng dụng.
-- Áp dụng các giới hạn đối với LDAP endpoint, referral, tải mã từ xa, Java deserialization, quyền ghi schema và truy cập theo DN.
-- Thiết kế bài kiểm thử cho dữ liệu LDAP bất thường mà không cần dựng một payload khai thác.
+- Distinguish between **reading Attributes** and **reconstructing Java objects** through JNDI.
+- Understand the forms of LDAP data related to Java object references, object factories, or serialized data.
+- Identify the conditions under which untrusted directory data becomes dangerous input for object instantiation mechanisms.
+- Use **LdapTemplate + AttributesMapper** or **Spring Data LDAP ODM** to map a predefined set of attributes to application Java types.
+- Apply restrictions to LDAP endpoints, referrals, remote code loading, Java deserialization, schema write permissions, and DN access.
+- Design tests for abnormal LDAP data without constructing an exploit payload.
 
-## 1. Vì sao dữ liệu trong directory có thể không đáng tin cậy?
+## 1. Why Can Directory Data Be Untrusted?
 
-LDAP tổ chức các entry theo cây DN. Ví dụ:
+LDAP organizes entries in a DN tree. For example:
 
 ~~~text
 dc=example,dc=org
@@ -28,98 +28,98 @@ dc=example,dc=org
     └── uid=svc-app
 ~~~
 
-Ứng dụng kết nối tới LDAP bằng tài khoản dịch vụ, tìm người dùng theo **uid**, rồi hiển thị **cn** và **mail**. Nhìn qua, đây chỉ là thao tác đọc. Nhưng những entry hoặc thuộc tính trong directory có thể do nhiều nguồn thay đổi:
+The application connects to LDAP using a service account, looks up a user by **uid**, and displays **cn** and **mail**. At first glance, this is just a read operation. However, entries or attributes in the directory can be modified by multiple sources:
 
-- Người dùng có quyền tự sửa một số thuộc tính trong hồ sơ.
-- Một công cụ đồng bộ nhân sự hoặc quy trình nhập dữ liệu ghi nội dung từ bên ngoài.
-- Một nhóm quản trị được cấp quyền ghi rộng hơn mức cần thiết.
-- Directory bị cấu hình sai ACL, bị xâm nhập hoặc có một referral dẫn tới máy chủ khác.
+- Users have permission to edit certain attributes in their own profile.
+- An HR synchronization tool or data import pipeline writes content from external sources.
+- An admin group is granted broader write permissions than necessary.
+- The directory has misconfigured ACLs, has been compromised, or has a referral pointing to another server.
 
-Vì thế, **kết nối được tới LDAP server hợp lệ không đủ để chứng minh mọi giá trị trong LDAP đều đáng tin cậy**. Ngay cả qua LDAPS, một giá trị do người dùng tự ghi vẫn là dữ liệu từ nguồn có mức tin cậy thấp hơn ứng dụng Java.
+Therefore, **connecting to a valid LDAP server does not guarantee that every value in LDAP is trustworthy**. Even over LDAPS, a user-writable value remains data from a lower trust level than the Java application.
 
-**Mối đe dọa cần phòng tránh:** ứng dụng định đọc dữ liệu nhưng vô tình yêu cầu JNDI diễn giải dữ liệu ấy như chỉ dẫn về lớp Java, object factory, reference hoặc luồng đối tượng được serialize. Hậu quả phụ thuộc JDK, thư viện, cấu hình và gadget/class có sẵn; không phải mọi entry chứa tên class đều tự động gây thực thi mã.
+**Threat to prevent:** the application intends to read data, yet inadvertently instructs JNDI to interpret that data as instructions for a Java class, object factory, reference, or serialized object stream. Consequences depend on the JDK, libraries, configuration, and available gadgets/classes; not every entry containing a class name automatically causes code execution.
 
-## 2. Đọc thuộc tính và khôi phục đối tượng là hai việc khác nhau
+## 2. Reading Attributes and Reconstructing Objects Are Two Different Things
 
-Xét hai cách sử dụng JNDI với một DN:
+Consider two ways of using JNDI with a DN:
 
 ~~~java
 import javax.naming.directory.Attributes;
 import javax.naming.directory.DirContext;
 
-// Đọc dữ liệu thuộc tính để tự kiểm tra và ánh xạ.
+// Read attribute data to inspect and map it explicitly.
 Attributes attrs = dirContext.getAttributes(
         "uid=an,ou=people,dc=example,dc=org",
         new String[] {"uid", "cn", "mail"});
 
-// Gọi lookup tổng quát: kiểu kết quả là Object.
-// Tránh dùng đường đi này cho entry do nguồn không đáng tin cậy kiểm soát.
+// General lookup call: the result type is Object.
+// Avoid using this path for entries controlled by untrusted sources.
 Object value = dirContext.lookup(
         "uid=an,ou=people,dc=example,dc=org");
 ~~~
 
-Với **getAttributes**, mã ứng dụng nhận tập thuộc tính LDAP để quyết định sẽ đọc và chuyển đổi các giá trị nào. Với **lookup tổng quát của JNDI**, provider có thể tham gia vào cơ chế dựng lại đối tượng, tùy nội dung entry, cấu hình provider và biện pháp bảo vệ của JDK.
+With **getAttributes**, application code receives the set of LDAP attributes and decides which values to read and convert. With **JNDI's general lookup**, the provider can participate in object reconstruction, depending on the entry's contents, provider configuration, and JDK safeguards.
 
-Đây là sự khác biệt về **ranh giới tin cậy**:
+This is a difference in **trust boundaries**:
 
-| Mục đích | Cách tiếp cận | Ý nghĩa bảo mật |
+| Purpose | Approach | Security implication |
 | --- | --- | --- |
-| Đọc hồ sơ người dùng | **getAttributes** với danh sách thuộc tính xác định | Ứng dụng chủ động kiểm tra kiểu và giá trị dữ liệu |
-| Tìm người dùng theo điều kiện | **SearchControls** chỉ trả attributes, hoặc **LdapTemplate.search** với **AttributesMapper** | Không yêu cầu trả đối tượng Java do provider dựng lại |
-| Dựng object từ tên/JNDI reference | **Context.lookup/DirContext.lookup** tổng quát, object factory | Có thêm cơ chế giải thích dữ liệu và tạo instance |
-| Phục hồi object từ byte stream | Java deserialization, ví dụ **ObjectInputStream** | Có rủi ro do kiểu đối tượng và đồ thị object không được kiểm soát |
+| Read user profile | **getAttributes** with an explicit attribute list | Application actively checks data types and values |
+| Search users by criteria | **SearchControls** returning attributes only, or **LdapTemplate.search** with **AttributesMapper** | Does not request returning provider-reconstructed Java objects |
+| Build object from name/JNDI reference | General **Context.lookup/DirContext.lookup**, object factory | Introduces mechanisms to interpret data and instantiate objects |
+| Restore object from byte stream | Java deserialization, e.g., **ObjectInputStream** | Carries risk due to uncontrolled object types and object graphs |
 
-Trong Spring LDAP, **LdapTemplate.lookup(dn, AttributesMapper)** dùng để ánh xạ *Attributes* vào kiểu do lập trình viên xác định. Không nhầm phương thức này với lệnh **DirContext.lookup(...)** tổng quát của JNDI. Khi dùng API, luôn đọc chính xác overload và kiểu dữ liệu callback nhận được.
+In Spring LDAP, **LdapTemplate.lookup(dn, AttributesMapper)** is used to map *Attributes* into a developer-defined type. Do not confuse this method with JNDI's general **DirContext.lookup(...)** call. When using the API, always check the exact overload and the data type received by the callback.
 
-### 2.1. Những thuộc tính LDAP liên quan đến cơ chế Java object
+### 2.1. LDAP Attributes Related to Java Object Mechanisms
 
-Một số triển khai JNDI LDAP hiểu những mô tả chuyên biệt dành cho Java object, ví dụ:
+Some JNDI LDAP implementations recognize specialized descriptions for Java objects, for example:
 
-| Tên thuộc tính hoặc khái niệm | Vai trò có thể có trong cơ chế JNDI LDAP |
+| Attribute name or concept | Possible role in JNDI LDAP mechanisms |
 | --- | --- |
-| **javaClassName** | Tên lớp Java được mô tả trong entry |
-| **javaSerializedData** | Dữ liệu Java object đã được tuần tự hóa |
-| **javaFactory** | Tên object factory có thể được dùng để tạo object |
-| **javaCodeBase** | Địa chỉ codebase liên quan đến việc tìm lớp của factory theo cơ chế lịch sử |
-| **javaReferenceAddress** | Dữ liệu địa chỉ/tham số trong một Java Reference |
-| **javaSerializedObject**, **javaNamingReference** | Các objectClass đặc thù của schema Java object trong JNDI LDAP |
+| **javaClassName** | Java class name described in the entry |
+| **javaSerializedData** | Serialized Java object data |
+| **javaFactory** | Object factory name that can be used to create an object |
+| **javaCodeBase** | Codebase location associated with finding the factory class under historical mechanisms |
+| **javaReferenceAddress** | Address/parameter data in a Java Reference |
+| **javaSerializedObject**, **javaNamingReference** | Specialized objectClasses of the Java object schema in JNDI LDAP |
 
-Những tên này là **dữ liệu đặc thù của cơ chế ánh xạ đối tượng Java**, không phải thuộc tính cơ bản của entry **inetOrgPerson**. Một entry hồ sơ bình thường chỉ cần các thuộc tính như **uid**, **cn**, **sn**, **mail** theo schema.
+These names are **data specific to Java object mapping mechanisms**, not basic attributes of an **inetOrgPerson** entry. A normal profile entry only needs attributes like **uid**, **cn**, **sn**, and **mail** per its schema.
 
-Việc entry chứa **javaClassName** hoặc tên một objectClass Java không tự nó chứng minh có lỗ hổng. Rủi ro xuất hiện khi **đường gọi trong ứng dụng hoặc provider** sử dụng metadata đó để dựng object, tải lớp, gọi factory hoặc giải tuần tự hóa bằng những cơ chế có khả năng nguy hiểm.
+The mere presence of **javaClassName** or a Java objectClass in an entry does not by itself prove a vulnerability. Risk arises when **a call path in the application or provider** uses that metadata to instantiate objects, load classes, invoke factories, or deserialize through potentially dangerous mechanisms.
 
-## 3. Mô hình rủi ro: dữ liệu trở thành hướng dẫn tạo đối tượng
+## 3. Risk Model: Data Becoming Instructions to Instantiate Objects
 
-Một đường đi rủi ro có thể được mô tả như sau:
+A risky path can be illustrated as follows:
 
 ~~~mermaid
 flowchart TD
-    A["Nguồn không đáng tin cậy sửa entry LDAP"] --> B["Ứng dụng đọc DN/entry"]
-    B --> C{"Đường API nào?"}
-    C -->|AttributesMapper / getAttributes| D["Chỉ trích xuất trường được phép"]
-    D --> E["Kiểm tra kiểu, độ dài và nội dung"]
-    E --> F["Tạo DTO do ứng dụng định nghĩa"]
-    C -->|JNDI object reconstruction| G["JNDI diễn giải metadata Java object"]
-    G --> H["Factory / reference / serialized object tùy cấu hình"]
-    H --> I["Rủi ro phụ thuộc JDK, classpath và quyền của ứng dụng"]
+    A["Untrusted source modifies LDAP entry"] --> B["Application reads DN/entry"]
+    B --> C{"Which API path?"}
+    C -->|AttributesMapper / getAttributes| D["Extract only allowed fields"]
+    D --> E["Validate type, length, and content"]
+    E --> F["Create application-defined DTO"]
+    C -->|JNDI object reconstruction| G["JNDI interprets Java object metadata"]
+    G --> H["Factory / reference / serialized object depending on config"]
+    H --> I["Risk depends on JDK, classpath, and app privileges"]
 ~~~
 
-Ví dụ giả định: dịch vụ directory chỉ cần lấy **cn** của người dùng. Một entry có thêm các thuộc tính Java object được dựng nhằm tác động đến JNDI. Nếu mã Java đọc **Attributes** và chỉ chấp nhận **cn** kiểu chuỗi, các thuộc tính thừa không có ý nghĩa đối với mapper đó. Nếu mã gọi đường **lookup** có hỗ trợ dựng object, phạm vi xử lý có thể rộng hơn nhiều.
+Hypothetical example: a directory service only needs to retrieve a user's **cn**. An entry has extra Java object attributes designed to influence JNDI. If the Java code reads **Attributes** and only accepts **cn** as a string, the extra attributes have no meaning to that mapper. If the code calls a **lookup** path that supports object reconstruction, the scope of execution can be much broader.
 
-Các trường hợp thường được bàn đến gồm:
+Common scenarios discussed include:
 
-1. **Remote codebase loading:** ở các môi trường JDK cũ hoặc cấu hình thiếu an toàn, cơ chế JNDI có thể cố tìm lớp factory qua một codebase do dữ liệu tham chiếu cung cấp. Các bản JDK được cập nhật đã siết chặt những khả năng này; không nên dựa vào giả định rằng JDK nào cũng có cùng mặc định.
-2. **Local object factory:** ngay cả khi cấm tải code từ xa, một factory đã tồn tại trên classpath có thể được tham chiếu và sử dụng nếu cấu hình/API cho phép. Vì thế việc chặn remote codebase **không đồng nghĩa đã vô hiệu hóa mọi cách dựng object**.
-3. **Java serialized object:** dữ liệu chứa byte stream của Java object có thể gây rủi ro nếu được giải tuần tự hóa. Chính sách cho phép giải tuần tự hóa và các bộ lọc cũng phụ thuộc phiên bản JDK; trường hợp sử dụng thật phải được thẩm định rõ.
-4. **Referral tới LDAP server khác:** nếu ứng dụng tự động đi theo referral, dữ liệu có thể được lấy từ một endpoint nằm ngoài ranh giới tin cậy đã xác định.
+1. **Remote codebase loading:** on older JDK environments or insecure configurations, JNDI mechanisms may attempt to locate a factory class via a codebase provided by reference data. Updated JDK releases have tightened these capabilities; do not rely on assuming every JDK shares the same defaults.
+2. **Local object factory:** even when remote code loading is prohibited, a factory already present on the classpath may be referenced and invoked if configuration/APIs permit. Thus, blocking remote codebases **does not mean all object reconstruction paths are disabled**.
+3. **Java serialized object:** data containing a Java object byte stream can pose risks if deserialized. Deserialization policies and filters also depend on the JDK version; legitimate use cases must be explicitly audited.
+4. **Referrals to other LDAP servers:** if the application follows referrals automatically, data may be fetched from an endpoint outside the established trust boundary.
 
-Không có một bước đơn giản như “chỉ chặn một thuộc tính” để thay thế kiểm soát đường gọi và quyền dữ liệu. Mục tiêu chính là **không cho dữ liệu LDAP quyết định lớp/factory Java nào được khởi tạo**.
+There is no single simple step like "just block one attribute" to replace controlling call paths and data permissions. The primary goal is **not letting LDAP data decide which Java class/factory gets instantiated**.
 
-## 4. Mẫu đọc dữ liệu an toàn bằng LdapTemplate
+## 4. Safe Data Reading Pattern with LdapTemplate
 
-Trong Spring Data LDAP, API thường dùng là repository và **LdapTemplate**. Khi chỉ cần hồ sơ người dùng, ta có thể định nghĩa **DTO** nhỏ, ánh xạ từ **Attributes** và kiểm tra các thuộc tính cần thiết.
+In Spring Data LDAP, the commonly used APIs are repositories and **LdapTemplate**. When only a user profile is needed, you can define a small **DTO**, map from **Attributes**, and validate the required attributes.
 
-Giả sử directory có:
+Suppose the directory contains:
 
 ~~~ldif
 dn: uid=an,ou=people,dc=example,dc=org
@@ -133,7 +133,7 @@ sn: Tran
 mail: an@example.org
 ~~~
 
-Trong cấu hình Spring LDAP, **base DN = dc=example,dc=org**. Mẫu service Java 17+:
+In the Spring LDAP configuration, **base DN = dc=example,dc=org**. Sample Java 17+ service:
 
 ~~~java
 package org.example.directory;
@@ -167,9 +167,9 @@ public class SafePersonDirectory {
     }
 
     public Optional<PersonView> findByUid(String uid) {
-        // Quy tắc dữ liệu nghiệp vụ; không nhận DN/filter thô từ client.
+        // Business data rule; do not accept raw DN/filter from client.
         if (uid == null || !uid.matches("[A-Za-z0-9._-]{1,64}")) {
-            throw new IllegalArgumentException("uid không hợp lệ");
+            throw new IllegalArgumentException("Invalid uid");
         }
 
         List<PersonView> result = ldapTemplate.search(
@@ -181,12 +181,12 @@ public class SafePersonDirectory {
         );
 
         if (result.size() > 1) {
-            throw new IllegalStateException("Nhiều entry trùng uid");
+            throw new IllegalStateException("Multiple entries share the same uid");
         }
         return result.stream().findFirst();
     }
 
-    // Package-private để test mapper riêng biệt.
+    // Package-private to test the mapper independently.
     static PersonView toPersonView(Attributes attributes)
             throws NamingException {
         return new PersonView(
@@ -201,7 +201,7 @@ public class SafePersonDirectory {
             throws NamingException {
         String value = optionalString(attributes, name, maxLength);
         if (value == null || value.isBlank()) {
-            throw new IllegalArgumentException("Thiếu " + name);
+            throw new IllegalArgumentException("Missing " + name);
         }
         return value;
     }
@@ -215,34 +215,34 @@ public class SafePersonDirectory {
         }
         if (attribute.size() != 1) {
             throw new IllegalArgumentException(
-                    "Thuộc tính phải có một giá trị: " + name);
+                    "Attribute must be single-valued: " + name);
         }
 
         Object raw = attribute.get();
         if (!(raw instanceof String value)
                 || value.length() > maxLength) {
             throw new IllegalArgumentException(
-                    "Kiểu hoặc độ dài không hợp lệ: " + name);
+                    "Invalid type or length: " + name);
         }
         return value;
     }
 }
 ~~~
 
-Ví dụ này có những lựa chọn bảo mật chủ ý:
+This example makes deliberate security choices:
 
-1. **Chỉ tìm trong ou=people**, không cho request tùy ý đổi base DN hoặc duyệt toàn bộ directory.
-2. **LdapQueryBuilder** escape giá trị bộ lọc LDAP, không ghép chuỗi điều kiện từ đầu vào.
-3. **attributes("uid", "cn", "mail")** yêu cầu chỉ trả các thuộc tính phục vụ nghiệp vụ.
-4. **AttributesMapper** trích xuất các giá trị và tự tạo **PersonView** của ứng dụng, không suy luận class Java từ các thuộc tính directory.
-5. **instanceof String**, giới hạn độ dài và kiểm tra số lượng giá trị giúp chặn kiểu hoặc cấu trúc dữ liệu bất thường ngay tại ranh giới.
-6. Nhóm mã không gọi **ObjectInputStream**, không dùng **javaClassName** để tải lớp, không đưa nội dung directory vào **Class.forName** và không gọi JNDI object factory.
+1. **Search only under ou=people**, never allowing requests to freely change the base DN or traverse the entire directory.
+2. **LdapQueryBuilder** escapes LDAP filter values instead of concatenating condition strings from input.
+3. **attributes("uid", "cn", "mail")** requests returning only attributes needed by business logic.
+4. **AttributesMapper** extracts the values and constructs the application's **PersonView** directly, without inferring Java classes from directory attributes.
+5. **instanceof String**, length limits, and value-count checks block abnormal types or data structures right at the boundary.
+6. The code does not call **ObjectInputStream**, does not use **javaClassName** to load classes, does not pass directory contents into **Class.forName**, and does not invoke JNDI object factories.
 
-**Lưu ý về giới hạn:** giới hạn độ dài và regex chỉ là ví dụ cho giao diện người dùng này. Chúng không thay cho validation theo đặc tả trường (email, Unicode, giới hạn địa phương...) hoặc chính sách chống lạm dụng truy vấn. Nếu tìm kiếm nhiều kết quả, cần thêm giới hạn kết quả, timeout và phân trang phù hợp.
+**Note on limits:** length limits and regex here are only examples for this user interface. They do not replace specification-compliant field validation (email, Unicode, locale limits...) or anti-abuse query policies. If searching for multiple results, add appropriate result limits, timeouts, and pagination.
 
-### 4.1. Với DN đã biết, vẫn có thể ánh xạ Attributes
+### 4.1. With a Known DN, You Can Still Map Attributes
 
-Khi DN tương đối đã được xây an toàn, ví dụ **uid=an,ou=people**, có thể sử dụng overload của LdapTemplate nhận mapper:
+Once a relative DN has been safely built, such as **uid=an,ou=people**, you can use the `LdapTemplate` overload that takes a mapper:
 
 ~~~java
 import javax.naming.Name;
@@ -256,11 +256,11 @@ PersonView person = ldapTemplate.lookup(
         personDn, SafePersonDirectory::toPersonView);
 ~~~
 
-Ở đây, **lookup** của Spring LDAP được gọi cùng **AttributesMapper** nên kết quả là DTO do ứng dụng tạo từ Attributes. Nó không có cùng cách sử dụng với lời gọi **DirContext.lookup(dn)** trả đối tượng tổng quát. Dù vậy, cần đánh giá bất cứ API hoặc custom mapper nào tự động phục hồi Java object từ thuộc tính không đáng tin cậy.
+Here, Spring LDAP's **lookup** is called with an **AttributesMapper**, so the result is a DTO built by the application from `Attributes`. It does not behave like a general **DirContext.lookup(dn)** call that returns arbitrary objects. Nevertheless, evaluate any API or custom mapper that automatically reconstructs Java objects from untrusted attributes.
 
-### 4.2. Khi dùng Spring Data LDAP repository
+### 4.2. When Using Spring Data LDAP Repositories
 
-Spring Data LDAP **Object-Directory Mapping (ODM)** cho phép ánh xạ entry sang Java class cố định:
+Spring Data LDAP **Object-Directory Mapping (ODM)** maps entries to a fixed Java class:
 
 ~~~java
 import javax.naming.Name;
@@ -288,11 +288,11 @@ public class PersonEntry {
     private String mail;
 
     public PersonEntry() {}
-    // Getter/setter theo nhu cầu của ứng dụng.
+    // Getters/setters as needed by the application.
 }
 ~~~
 
-Ví dụ repository:
+Repository example:
 
 ~~~java
 import org.springframework.data.ldap.repository.LdapRepository;
@@ -301,13 +301,13 @@ public interface PersonRepository extends LdapRepository<PersonEntry> {
 }
 ~~~
 
-Ở mô hình này, **PersonEntry** là kiểu do mã ứng dụng định nghĩa. Các annotation của Spring LDAP hướng dẫn ánh xạ trường; chúng **không phải chỉ thị lấy tên lớp từ entry LDAP để tải tùy ý vào JVM**. Tuy nhiên, nếu ứng dụng tự viết converter, custom repository, custom ContextMapper hoặc gọi JNDI tổng quát để khôi phục object thì phải kiểm toán những đoạn code đó. Một lớp ODM thông thường không tự động bảo vệ mọi đoạn JNDI bên ngoài repository.
+In this model, **PersonEntry** is a type defined by application code. Spring LDAP annotations guide field mapping; they **are not directives to take a class name from an LDAP entry and load it arbitrarily into the JVM**. However, if the application writes custom converters, custom repositories, custom ContextMappers, or calls general JNDI to reconstruct objects, those code paths must be audited. A standard ODM class does not automatically protect JNDI calls made outside the repository.
 
-## 5. Thiết lập ranh giới tin cậy cho JNDI/LDAP
+## 5. Establishing Trust Boundaries for JNDI/LDAP
 
-### 5.1. Cố định endpoint, bảo vệ kết nối và quyền ghi
+### 5.1. Fixing Endpoints, Securing Connections, and Write Permissions
 
-Ví dụ Spring Boot:
+Spring Boot example:
 
 ~~~yaml
 spring:
@@ -318,47 +318,47 @@ spring:
     password: ${LDAP_BIND_PASSWORD}
 ~~~
 
-Trong hệ thống thực tế:
+In production systems:
 
-- **Cố định URL và cổng LDAP** bằng cấu hình tin cậy; không nhận một URL kiểu **ldap://...** tùy ý từ request rồi chuyển vào JNDI.
-- **Dùng LDAPS hoặc StartTLS** với xác minh CA/chứng chỉ và hostname. TLS giúp bảo vệ đường truyền và xác thực server, không tự xác nhận rằng nội dung mỗi entry là an toàn.
-- **Phân quyền tài khoản dịch vụ:** tài khoản chỉ đọc hồ sơ không cần quyền tạo/sửa objectClass hoặc những thuộc tính chứa metadata Java object. Giới hạn phạm vi đọc theo nhánh và thuộc tính khi có thể.
-- **Bảo vệ mật khẩu bind** trong secret manager hoặc biến môi trường; không ghi chúng vào source code, log, hoặc payload phản hồi.
-- **Giới hạn quyền quản trị schema** và cơ chế nhập dữ liệu. Chỉ tài khoản đủ thẩm quyền mới được thay đổi schema/dữ liệu đặc thù JNDI nếu hệ thống có nhu cầu hợp lệ.
+- **Fix the LDAP URL and port** via trusted configuration; do not accept an arbitrary **ldap://...** URL from a request and pass it into JNDI.
+- **Use LDAPS or StartTLS** with CA/certificate and hostname verification. TLS protects data in transit and authenticates the server, but does not by itself verify that every entry's contents are safe.
+- **Scope service account permissions:** an account that only reads profiles does not need permission to create/edit `objectClass` or attributes containing Java object metadata. Restrict read scope by branch and attributes when possible.
+- **Protect the bind password** in a secret manager or environment variables; never write it into source code, logs, or response payloads.
+- **Restrict schema management permissions** and data ingestion pipelines. Only authorized accounts should modify schemas or JNDI-specific data if the system has a legitimate need.
 
-Nếu dữ liệu người dùng được đồng bộ từ nhiều nguồn, hãy xác định rõ nguồn có thể sửa từng trường và cách kiểm tra/ghi audit. Một máy chủ LDAP xác thực hợp lệ vẫn có thể chứa entry do tài khoản không đáng tin cậy tạo.
+If user data is synchronized from multiple sources, clearly identify which source can edit each field and how it is validated and audited. A properly authenticated LDAP server can still hold entries created by lower-trust accounts.
 
-### 5.2. Không cho phép dữ liệu quyết định class hoặc factory Java
+### 5.2. Never Let Data Decide Java Classes or Factories
 
-Quy tắc lập trình:
+Coding rules:
 
-- Chỉ ánh xạ **những thuộc tính đã định nghĩa** sang những class Java đã biết trong mã nguồn.
-- Không gọi **Class.forName(valueFromLdap)** hoặc khởi tạo class theo tên nằm trong **javaClassName**, **javaFactory** hoặc các trường dữ liệu tương tự.
-- Không tạo **ObjectInputStream** từ **javaSerializedData** hay các byte array lấy từ LDAP không đáng tin cậy.
-- Không bật khả năng tải object factory từ remote codebase để “sửa lỗi” JNDI.
-- Không dùng JNDI **Context.lookup(...)** tổng quát để đọc hồ sơ người dùng nếu chỉ cần LDAP attributes.
-- Không để một custom deserializer/converter chuyển dữ liệu LDAP sang bất kỳ loại Java object nào theo yêu cầu bên ngoài.
+- Map only **defined attributes** to known Java classes in the codebase.
+- Never call **Class.forName(valueFromLdap)** or instantiate classes from names stored in **javaClassName**, **javaFactory**, or similar data fields.
+- Never create an **ObjectInputStream** from **javaSerializedData** or byte arrays retrieved from untrusted LDAP data.
+- Never enable loading object factories from a remote codebase as a "workaround" for JNDI errors.
+- Never use general JNDI **Context.lookup(...)** to read user profiles when only LDAP attributes are needed.
+- Never let a custom deserializer/converter turn LDAP data into arbitrary Java object types upon external request.
 
-Nếu một ứng dụng cũ **thực sự cần** Java object được lưu trong directory, phải coi đó là một giao thức riêng có danh sách class/factory được phê duyệt, giới hạn định dạng và quyền ghi, kiểm toán version/runtime, đồng thời có chiến lược thay thế bằng dữ liệu thuần. Tránh khôi phục object trực tiếp từ dữ liệu do người dùng hoặc đối tác có thể ghi.
+If a legacy application **truly requires** Java objects stored in the directory, treat it as a dedicated protocol with an approved class/factory allowlist, format and write-permission restrictions, runtime/version auditing, and a migration plan to plain data. Avoid reconstructing objects directly from data writable by users or partners.
 
-### 5.3. Hiểu đúng các biện pháp bảo vệ của JDK
+### 5.3. Understanding JDK Safeguards Correctly
 
-Một số JDK có các thuộc tính hệ thống giới hạn tải class từ remote LDAP codebase hoặc xử lý Java serialized object. Chẳng hạn, **com.sun.jndi.ldap.object.trustURLCodebase** là cấu hình đặc thù của nhà cung cấp JDK/phiên bản, liên quan tới việc tin cậy đường dẫn codebase của object factory.
+Some JDKs provide system properties that restrict loading classes from remote LDAP codebases or handling Java serialized objects. For instance, **com.sun.jndi.ldap.object.trustURLCodebase** is a vendor/JDK-version-specific setting governing trust in object factory codebase paths.
 
-Các điểm cần nhớ:
+Points to remember:
 
-1. **Không bật trustURLCodebase=true** như một mẹo để ứng dụng LDAP hoạt động.
-2. Kiểm tra **giá trị mặc định và phạm vi hỗ trợ của chính phiên bản JDK** đang triển khai. Một số phiên bản hiện đại siết chặt hoặc thay đổi hành vi JNDI; không khẳng định một thuộc tính hệ thống hoạt động giống nhau ở mọi JDK.
-3. Việc chặn remote codebase **không loại bỏ** rủi ro từ local object factory, deserialization hoặc mã ứng dụng tự tạo object từ dữ liệu thư mục.
-4. **ObjectInputFilter** (cơ chế lọc deserialization của Java) là một lớp phòng vệ bổ sung nếu ứng dụng buộc phải xử lý dữ liệu serialized, **không thay thế** việc tránh deserialize dữ liệu không đáng tin cậy.
+1. **Never set trustURLCodebase=true** as a trick to make an LDAP application work.
+2. Check the **defaults and support scope of the exact JDK version** deployed. Modern releases tighten or change JNDI behavior; do not assume a system property behaves identically across all JDKs.
+3. Blocking remote codebases **does not eliminate** risks from local object factories, deserialization, or application code instantiating objects from directory data.
+4. **ObjectInputFilter** (Java's deserialization filtering mechanism) is an additional defense layer if the application must handle serialized data; it **does not replace** avoiding deserializing untrusted data.
 
-Vì vậy, **ưu tiên loại bỏ đường khôi phục object** trong nghiệp vụ đọc LDAP. Thiết lập JVM, cấu hình container và cập nhật bản vá là những lớp phòng vệ quan trọng nhưng không nên trở thành kiểm soát duy nhất.
+Therefore, **prioritize eliminating object reconstruction paths** in LDAP read workflows. JVM flags, container hardening, and patching are vital defense-in-depth layers, but should never be the sole control.
 
-### 5.4. Giới hạn referral và endpoint chuyển hướng
+### 5.4. Restricting Referrals and Redirect Endpoints
 
-**LDAP referral** có thể chỉ đến một LDAP endpoint khác. Đây là cơ chế LDAP độc lập với Java object reference, nhưng vẫn làm thay đổi nơi ứng dụng lấy dữ liệu.
+An **LDAP referral** can point to another LDAP endpoint. This is an LDAP mechanism independent of Java object references, yet it still changes where the application fetches data from.
 
-Nếu không có nhu cầu truy vấn xuyên directory, hãy cấu hình JNDI không tự động follow referral. Trong JNDI, có thể dùng:
+If cross-directory queries are not needed, configure JNDI not to follow referrals automatically. In JNDI, you can use:
 
 ~~~java
 import java.util.Hashtable;
@@ -372,31 +372,31 @@ env.put(Context.PROVIDER_URL,
         "ldaps://ldap.example.org:636/dc=example,dc=org");
 env.put(Context.REFERRAL, "throw");
 
-// Thiếu cấu hình xác thực/truststore: đây chỉ minh họa referral policy.
+// Missing authentication/truststore config: this only illustrates referral policy.
 InitialDirContext ctx = new InitialDirContext(env);
 ~~~
 
-**Context.REFERRAL = "throw"** khiến provider báo referral thay vì âm thầm theo nó; ứng dụng phải xử lý tình huống này theo chính sách của mình. Ví dụ trên chỉ minh họa chính sách referral bằng JNDI thuần, không phải cấu hình kết nối hoàn chỉnh. Trong Spring LDAP, cấu hình cùng chính sách trên **ContextSource/JNDI environment** đang dùng.
+**Context.REFERRAL = "throw"** makes the provider report a referral instead of silently following it; the application must handle that case according to its policy. The snippet above only illustrates referral policy in plain JNDI, not a complete connection configuration. In Spring LDAP, configure the same policy on the **ContextSource/JNDI environment** in use.
 
-Khi nghiệp vụ thật sự yêu cầu follow referral, cần danh sách endpoint được phép, TLS phù hợp, kiểm tra hostname/certificate, giới hạn số lần chuyển hướng và quyền truy cập. Không tự động đi theo mọi địa chỉ trả về từ directory.
+When business requirements truly demand following referrals, maintain an allowlist of permitted endpoints, proper TLS, hostname/certificate verification, redirect hop limits, and access controls. Never follow arbitrary addresses returned by the directory automatically.
 
-## 6. Những hiểu nhầm thường gặp
+## 6. Common Misconceptions
 
-| Nhận định | Điều cần hiểu |
+| Claim | What to understand |
 | --- | --- |
-| “Đã dùng LDAPS nên mọi entry đều đáng tin.” | TLS bảo vệ kênh truyền; entry vẫn có thể chứa dữ liệu do tài khoản mức tin cậy thấp ghi. |
-| “Ứng dụng chỉ đọc LDAP thì không thể xảy ra vấn đề.” | Một API đọc có thể kích hoạt object reconstruction nếu sử dụng đường JNDI có khả năng dựng object. |
-| “Cấm tải codebase từ xa nghĩa là an toàn tuyệt đối.” | Các factory/class cục bộ và deserialization vẫn cần được xem xét. |
-| “Mọi lookup của Spring LDAP đều nguy hiểm.” | **LdapTemplate.lookup(dn, AttributesMapper)** ánh xạ Attributes khác với **DirContext.lookup(dn)** tổng quát. |
-| “Thêm filter objectClass=inetOrgPerson sẽ vô hiệu mọi JNDI object.” | Filter làm hẹp kết quả nhưng không kiểm soát cách mapper/factory xử lý giá trị và không thay thế ACL. |
-| “Chặn thuộc tính javaSerializedData là đủ.” | Cần loại bỏ đường object reconstruction và kiểm tra cả factory/reference, custom converter, referral. |
-| “LDAP injection và JNDI object reconstruction là cùng một lỗi.” | LDAP injection thay đổi ngữ nghĩa filter/DN; object reconstruction liên quan đến dữ liệu được chuyển thành object Java. |
+| "We already use LDAPS, so every entry is trustworthy." | TLS protects the transport channel; entries can still hold data written by low-trust accounts. |
+| "The application only reads LDAP, so nothing bad can happen." | A read API can trigger object reconstruction if it uses a JNDI path capable of instantiating objects. |
+| "Disabling remote codebase loading means complete safety." | Local factories/classes and deserialization still require review. |
+| "Every Spring LDAP lookup is dangerous." | **LdapTemplate.lookup(dn, AttributesMapper)** maps Attributes, unlike general **DirContext.lookup(dn)**. |
+| "Adding an objectClass=inetOrgPerson filter disables all JNDI objects." | Filters narrow results, but do not control how mappers/factories process values or replace ACLs. |
+| "Blocking the javaSerializedData attribute is enough." | You must eliminate object reconstruction paths and inspect factories/references, custom converters, and referrals as well. |
+| "LDAP injection and JNDI object reconstruction are the same bug." | LDAP injection alters filter/DN semantics; object reconstruction concerns turning data into Java objects. |
 
-Hai vấn đề **LDAP injection** và **JNDI object reconstruction** có thể cùng xuất hiện nếu ứng dụng cho phép đầu vào quyết định DN/filter rồi dùng một API dựng object, nhưng cách khắc phục là **hai lớp kiểm soát khác nhau**: xây DN/filter an toàn **và** giữ dữ liệu LDAP dưới dạng dữ liệu.
+Both **LDAP injection** and **JNDI object reconstruction** can occur together if an application lets input determine a DN/filter and then invokes an object-reconstructing API, but mitigating them requires **two separate control layers**: safe DN/filter construction **and** keeping LDAP data strictly as data.
 
-## 7. Ví dụ kiểm thử ranh giới dữ liệu
+## 7. Data Boundary Testing Example
 
-Một kiểm thử đơn vị hữu ích là xác nhận mapper chỉ đọc những trường được phê duyệt, bỏ qua các thuộc tính không liên quan tới đối tượng nghiệp vụ.
+A useful unit test confirms that the mapper reads only approved fields and ignores attributes unrelated to the business object.
 
 ~~~java
 package org.example.directory;
@@ -417,7 +417,7 @@ class SafePersonDirectoryTest {
         attrs.put("cn", "An Tran");
         attrs.put("mail", "an@example.org");
 
-        // Chỉ là metadata test: không chứa factory hay payload thực thi.
+        // Test metadata only: contains no executable factory or payload.
         attrs.put("javaClassName", "example.UnexpectedClass");
         attrs.put("javaCodeBase", "https://untrusted.invalid/classes/");
 
@@ -440,56 +440,56 @@ class SafePersonDirectoryTest {
 }
 ~~~
 
-Test này xác minh **logic mapper**, không chứng minh mọi đường JNDI trong ứng dụng đều an toàn. Trong integration test, cần bảo đảm các hoạt động đọc entry thực sự đi qua **LdapTemplate/AttributesMapper** hoặc ODM đã được kiểm toán, chứ không đi vòng qua **DirContext.lookup** tổng quát.
+This test verifies **mapper logic**, not that every JNDI path in the application is safe. In integration tests, ensure that entry reads genuinely go through the audited **LdapTemplate/AttributesMapper** or ODM path, rather than bypassing into general **DirContext.lookup**.
 
-### 7.1. Ma trận kiểm thử tích hợp
+### 7.1. Integration Test Matrix
 
-Chuẩn bị một directory thử nghiệm với **dc=example,dc=org**, **ou=people**, schema **inetOrgPerson**, tài khoản đọc hạn chế và kết nối TLS được xác minh. Chạy trên dữ liệu kiểm thử cô lập, không tạo payload thực thi hoặc chạy mã untrusted.
+Prepare a test directory with **dc=example,dc=org**, **ou=people**, the **inetOrgPerson** schema, a restricted read account, and verified TLS connections. Run against isolated test data without creating executable payloads or running untrusted code.
 
-| Ca kiểm thử | Đầu vào / thao tác | Kết quả kỳ vọng |
+| Test case | Input / action | Expected outcome |
 | --- | --- | --- |
-| Hồ sơ hợp lệ | Entry có uid/cn/mail kiểu chuỗi | Chuyển được thành PersonView |
-| Thuộc tính thừa | Có thêm tên thuộc tính không nằm trong allowlist | Mapper bỏ qua, dữ liệu đầu ra không đổi |
-| Kiểu bất thường | cn trả về byte[] thay vì String | Validation từ chối |
-| Thiếu thuộc tính bắt buộc | Thiếu uid hoặc cn | Mapper từ chối, không tạo đối tượng thiếu dữ liệu |
-| Nhiều giá trị ở trường đơn | cn có nhiều giá trị | Mapper từ chối thay vì chọn tùy ý |
-| Tìm kiếm sai scope | uid tồn tại ngoài ou=people | Truy vấn cố định base không trả entry ngoài phạm vi |
-| Đầu vào filter đặc biệt | uid có ký tự điều khiển/filter | Validation hoặc filter builder xử lý, không mở rộng truy vấn |
-| Dữ liệu tham chiếu bất thường | Entry có metadata Java không liên quan | Không kích hoạt đường dựng object trong luồng được kiểm toán |
-| Referral không tin cậy | Server trả LDAP referral | Theo chính sách **throw/ignore**, không tự động kết nối endpoint ngoài danh sách |
-| Bảo vệ kết nối | Chứng chỉ server không hợp lệ | Kết nối thất bại; không tắt xác minh TLS |
-| Phân quyền | Bind account chỉ được đọc hồ sơ | Không thể tự sửa các entry hoặc dữ liệu đặc thù Java object |
+| Valid profile | Entry with string uid/cn/mail | Mapped into PersonView |
+| Extra attributes | Additional attribute names outside the allowlist | Mapper ignores them; output data unchanged |
+| Unexpected type | cn returned as byte[] instead of String | Validation rejects it |
+| Missing required attribute | Missing uid or cn | Mapper rejects it; no partial object created |
+| Multi-valued single field | cn has multiple values | Mapper rejects rather than picking arbitrarily |
+| Out-of-scope search | uid exists outside ou=people | Fixed-base query does not return out-of-scope entries |
+| Special filter input | uid contains control/filter characters | Validation or filter builder handles it without expanding query |
+| Abnormal reference data | Entry contains unrelated Java metadata | Does not trigger object reconstruction in audited flow |
+| Untrusted referral | Server returns an LDAP referral | Follows **throw/ignore** policy; does not connect to unlisted endpoints |
+| Connection security | Invalid server certificate | Connection fails; TLS verification is not disabled |
+| Authorization | Bind account only has profile read rights | Cannot modify entries or Java-object-specific data |
 
-Khi kiểm tra, nên quan sát log của lớp ứng dụng, yêu cầu LDAP thực tế và phiên bản JDK để xác định **đường API nào đã được gọi**. Không in toàn bộ Attributes hoặc dữ liệu nhạy cảm ra log. Các thử nghiệm về bảo vệ JNDI theo phiên bản cần chạy trong môi trường kiểm soát, không đưa địa chỉ tải mã từ xa hoặc chuỗi serialized không được kiểm chứng vào directory sản xuất.
+During testing, inspect application-layer logs, actual LDAP requests, and the JDK version to confirm **which API path was invoked**. Do not print full Attributes or sensitive data to logs. Version-specific JNDI protection checks must run in a controlled environment; never place remote code-loading URLs or unverified serialized streams into a production directory.
 
-## 8. Checklist áp dụng vào hệ thống
+## 8. System Implementation Checklist
 
-1. **Lập danh sách tất cả lệnh JNDI** đang dùng: Context.lookup, DirContext.lookup, search có yêu cầu trả Java object, ObjectFactory, custom deserializer, converter; xác định luồng nào đọc LDAP entry có thể bị người dùng sửa.
-2. **Chuyển các use case chỉ cần dữ liệu** sang LdapTemplate với AttributesMapper hoặc ODM class cố định. Chỉ trả các attribute cần thiết; validate kiểu, số lượng và độ dài.
-3. **Chặn đầu vào tác động đến endpoint và cú pháp**: URL LDAP/base DN nằm trong cấu hình đáng tin; DN dùng LdapNameBuilder, filter dùng LdapQueryBuilder.
-4. **Rà soát quyền ghi** vào entry có metadata Java, objectClass đặc thù và nhánh được tra cứu; kiểm tra cả luồng đồng bộ từ hệ thống ngoài.
-5. **Kiểm tra JDK và thư viện thực tế**: cập nhật bản vá, duy trì chính sách không tin cậy remote codebase, tránh Java deserialization từ LDAP, dùng bộ lọc nếu buộc phải có.
-6. **Giới hạn referral**; chỉ cho phép endpoint đã được xác minh khi có nhu cầu liên directory.
-7. **Kiểm thử luồng đọc** với dữ liệu bất thường, bảo đảm không có khởi tạo Java object theo tên class lấy từ LDAP; bổ sung giám sát và logging có chọn lọc.
+1. **Inventory all JNDI calls** in use: `Context.lookup`, `DirContext.lookup`, searches requesting Java objects, `ObjectFactory`, custom deserializers, converters; identify which flows read LDAP entries that users can modify.
+2. **Migrate data-only use cases** to `LdapTemplate` with `AttributesMapper` or fixed ODM classes. Return only necessary attributes; validate types, cardinality, and length.
+3. **Prevent input from affecting endpoints and syntax**: keep LDAP URL/base DN in trusted configuration; build DNs with `LdapNameBuilder` and filters with `LdapQueryBuilder`.
+4. **Audit write permissions** on entries with Java metadata, specialized `objectClass`es, and queried branches; also inspect external synchronization pipelines.
+5. **Verify actual JDK and library versions**: apply patches, keep remote codebase trust disabled, avoid Java deserialization from LDAP, and use filters if strictly required.
+6. **Restrict referrals**; allow only verified endpoints when cross-directory lookups are needed.
+7. **Test read flows** with abnormal data to ensure no Java object instantiation occurs from LDAP class names; add monitoring and selective logging.
 
-## 9. Tổng kết và câu hỏi tự luyện
+## 9. Summary and Self-Check Questions
 
-Giới hạn khôi phục đối tượng JNDI từ dữ liệu thư mục không đáng tin cậy là việc **giữ dữ liệu LDAP ở dạng Attributes**, chỉ ánh xạ thành các kiểu đã biết theo nhu cầu nghiệp vụ và **ngăn dữ liệu ấy điều khiển cơ chế tạo Java object**. Cách triển khai thông thường trong **Spring Data LDAP** là dùng repository/ODM với class cố định hoặc **LdapTemplate + AttributesMapper**, cùng kiểm soát DN, filter, quyền LDAP, TLS, referral và phiên bản JDK.
+Limiting JNDI object reconstruction from untrusted directory data means **keeping LDAP data as `Attributes`**, mapping it solely to known types required by business logic, and **preventing that data from driving Java object creation mechanisms**. The standard approach in **Spring Data LDAP** is using repositories/ODM with fixed classes or **LdapTemplate + AttributesMapper**, combined with controls over DNs, filters, LDAP permissions, TLS, referrals, and JDK versions.
 
-Cần phân biệt **“directory trả về dữ liệu”** với **“JNDI diễn giải dữ liệu để dựng object”**. Chỉ có metadata Java trong một entry không mặc nhiên tạo lỗ hổng; rủi ro phụ thuộc vào đường API được gọi và các khả năng được bật ở runtime. Vì vậy kiểm toán đường xử lý và loại bỏ cơ chế không cần dùng hiệu quả hơn việc chỉ tìm kiếm một tên thuộc tính nguy hiểm.
+Distinguish between **"the directory returns data"** and **"JNDI interprets data to construct an object"**. Java metadata in an entry alone does not automatically create a vulnerability; actual risk depends on the API path invoked and capabilities enabled at runtime. Therefore, auditing execution paths and removing unnecessary mechanisms is more effective than merely blacklisting a single dangerous attribute name.
 
-**Câu hỏi tự luyện:**
+**Self-check questions:**
 
-1. Vì sao **DirContext.lookup(dn)** tổng quát có ranh giới tin cậy khác **LdapTemplate.lookup(dn, AttributesMapper)**?
-2. Tại sao **trustURLCodebase=false** không chứng minh hệ thống an toàn khỏi mọi hình thức khôi phục object?
-3. Một entry có **javaClassName** và **javaCodeBase** sẽ trở thành nguy hiểm trong điều kiện nào? Điều gì xảy ra nếu mapper chỉ đọc **uid** và **cn**?
-4. Nếu user được phép tự sửa một số thuộc tính LDAP, vì sao LDAPS vẫn không đủ để tin cậy toàn bộ giá trị trả về?
-5. Bạn sẽ kiểm thử thế nào để bảo đảm một luồng truy vấn LDAP không đi theo referral ngoài phạm vi và không dựng Java object từ metadata của entry?
+1. Why does general **DirContext.lookup(dn)** have a different trust boundary than **LdapTemplate.lookup(dn, AttributesMapper)**?
+2. Why does **trustURLCodebase=false** not prove a system is safe from all forms of object reconstruction?
+3. Under what conditions does an entry containing **javaClassName** and **javaCodeBase** become dangerous? What happens if the mapper only reads **uid** and **cn**?
+4. If users are allowed to edit certain LDAP attributes themselves, why is LDAPS still insufficient to trust all returned values?
+5. How would you test to ensure an LDAP query flow neither follows out-of-scope referrals nor constructs Java objects from entry metadata?
 
-### Tài liệu tham khảo
+### References
 
-- [Oracle Java — JNDI Objects](https://docs.oracle.com/javase/tutorial/jndi/objects/) — nền tảng về đối tượng trong JNDI, reference và object factory.
-- [Oracle Java — JNDI LDAP Provider](https://docs.oracle.com/javase/8/docs/technotes/guides/jndi/jndi-ldap.html) — khả năng và cấu hình của LDAP provider (cần đối chiếu theo phiên bản Java đang sử dụng).
-- [OpenJDK JEP 290 — Filter Incoming Serialization Data](https://openjdk.org/jeps/290) — cơ chế lọc dữ liệu deserialization.
-- [Spring LDAP Reference](https://docs.spring.io/spring-ldap/reference/) — LdapTemplate, AttributesMapper, truy vấn LDAP.
-- [Spring Data LDAP Reference](https://docs.spring.io/spring-data/ldap/reference/) — repository và Object-Directory Mapping.
+- [Oracle Java — JNDI Objects](https://docs.oracle.com/javase/tutorial/jndi/objects/) — fundamentals of objects in JNDI, references, and object factories.
+- [Oracle Java — JNDI LDAP Provider](https://docs.oracle.com/javase/8/docs/technotes/guides/jndi/jndi-ldap.html) — LDAP provider capabilities and configuration (verify against the Java version in use).
+- [OpenJDK JEP 290 — Filter Incoming Serialization Data](https://openjdk.org/jeps/290) — deserialization data filtering mechanism.
+- [Spring LDAP Reference](https://docs.spring.io/spring-ldap/reference/) — `LdapTemplate`, `AttributesMapper`, LDAP queries.
+- [Spring Data LDAP Reference](https://docs.spring.io/spring-data/ldap/reference/) — repositories and Object-Directory Mapping.

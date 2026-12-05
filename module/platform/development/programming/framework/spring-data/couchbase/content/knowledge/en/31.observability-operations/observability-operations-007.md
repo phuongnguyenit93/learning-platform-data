@@ -1,31 +1,31 @@
-# Hành vi ứng dụng khi failover, rebalance hoặc gián đoạn mạng
+# Application Behavior During Failover, Rebalance, or Network Disruptions
 
-## 1. Vì sao “Couchbase tự phục hồi” không có nghĩa mọi request đều thành công?
+## 1. Why Does “Couchbase Self-Heals” Not Mean Every Request Succeeds?
 
-Một hệ thống **Spring Data Couchbase** đang phục vụ đơn hàng gặp một trong ba tình huống: node Couchbase đột ngột mất kết nối, quản trị viên rebalance để thêm/bớt node, hoặc mạng giữa một nhóm ứng dụng và cluster bị gián đoạn. Java SDK có cơ chế theo dõi topology và xử lý một số lỗi tạm thời, nhưng trong lúc chuyển tiếp vẫn có thể có request timeout, retry, bị từ chối hoặc **không xác định kết quả mutation**.
+A **Spring Data Couchbase** system serving orders encounters one of three events: a Couchbase node suddenly drops offline, an administrator rebalances to add/remove nodes, or the network between some application instances and the cluster is disrupted. The Java SDK tracks topology and handles certain transient errors, yet during transitions requests can still time out, retry, fail, or yield **ambiguous mutation outcomes**.
 
-Ví dụ:
+For example:
 
-- `GET /orders/{id}` theo key có thể thành công lại sau khi vBucket đổi chủ và SDK cập nhật cấu hình.
-- `POST /orders` có thể đã được server áp dụng nhưng client mất ACK giữa đường, khiến retry tạo thêm Order nếu thiết kế sai.
-- `GET /customers/{id}/orders` có thể chậm dù KV đã hồi phục, vì Query Service, Index Service hoặc GSI vẫn đang chịu tải/cập nhật.
-- Một pod Kubernetes có thể không truy cập được các endpoints mới được quảng bá sau topology change dù pod khác vẫn ổn.
+- `GET /orders/{id}` by key may succeed again after vBucket ownership moves and the SDK refreshes its config.
+- `POST /orders` may already have been applied by the server while the client loses the ACK mid-flight, causing a poorly designed retry to create a duplicate Order.
+- `GET /customers/{id}/orders` may remain slow even after KV recovers, because the Query Service, Index Service, or GSIs are still catching up or under load.
+- One Kubernetes pod may fail to reach newly advertised endpoints after a topology change while other pods remain fine.
 
-Bài thuộc chương **Quan sát và vận hành** của module **SPRING_DATA_COUCHBASE**, tập trung xây dựng tầng truy cập với document mapping, repository, `CouchbaseTemplate`, SQL++, bucket/scope/collection, index, TTL, CAS, transaction, API reactive và yêu cầu hiệu năng/nhất quán trong thực tế.
+This lesson belongs to the **Observability and Operations** chapter of the **SPRING_DATA_COUCHBASE** module, focusing on building the data access layer with document mapping, repositories, `CouchbaseTemplate`, SQL++, buckets/scopes/collections, indexes, TTL, CAS, transactions, reactive APIs, and real-world performance/consistency requirements.
 
-**Mục tiêu học tập:**
+**Learning objectives:**
 
-1. Giải thích khác nhau giữa **failover**, **rebalance**, **network partition** và **cluster-wide outage**.
-2. Hiểu vai trò vBucket ownership, replicas, bootstrap, configuration refresh và endpoint discovery của Java SDK.
-3. Phân biệt phản hồi đọc, ghi, query/index, Search/Analytics và transaction khi dịch vụ bị gián đoạn.
-4. Xây chính sách timeout, retry, backoff, idempotency, CAS và durability đúng cho một mutation có kết quả không rõ.
-5. Thiết kế Spring Boot readiness/liveness và circuit breaker/bulkhead để tránh khuếch đại sự cố.
-6. Đo các tín hiệu SDK/client/Server, diễn giải p95/p99, error contexts, topology events và độ mới GSI.
-7. Tạo kịch bản kiểm thử failover/rebalance/network trong **cluster lab** và runbook khôi phục.
+1. Explain the differences between **failover**, **rebalance**, **network partition**, and **cluster-wide outage**.
+2. Understand the role of vBucket ownership, replicas, bootstrap, configuration refresh, and endpoint discovery in the Java SDK.
+3. Distinguish behavior for reads, writes, queries/indexes, Search/Analytics, and transactions during service disruptions.
+4. Build sound timeout, retry, backoff, idempotency, CAS, and durability policies for mutations with uncertain outcomes.
+5. Design Spring Boot readiness/liveness and circuit breakers/bulkheads to avoid amplifying incidents.
+6. Measure SDK/client/Server signals and interpret p95/p99, error contexts, topology events, and GSI freshness.
+7. Build failover/rebalance/network test scenarios in a **lab cluster** and recovery runbooks.
 
-> Một hệ thống chịu lỗi không phải hệ thống “không bao giờ gặp exception”, mà là hệ thống biết **từ chối hoặc chờ đúng lúc, không nhân đôi nghiệp vụ và phục hồi khi đường kết nối trở lại**.
+> A fault-tolerant system is not one that “never throws an exception”, but one that knows how to **reject or wait at the right moment, never duplicate business actions, and recover once connectivity returns**.
 
-## 2. Mô hình cluster: Data, Query, Index và các node không nhất thiết giống nhau
+## 2. Cluster Model: Data, Query, Index, and Nodes Are Not All Alike
 
 ~~~mermaid
 flowchart TD
@@ -35,81 +35,81 @@ flowchart TD
     SDK --> Q[("Query Service / SQL++")]
     Q --> IDX[("Index Service / GSI")]
     Q --> DATA
-    SDK --> S[("Search Service nếu được dùng")]
-    DATA --> REPL["Active + replica vBuckets trong cluster"]
+    SDK --> S[("Search Service if used")]
+    DATA --> REPL["Active + replica vBuckets in cluster"]
 ~~~
 
-Đây là sơ đồ quan hệ ở mức khái niệm, không phải khẳng định mọi cluster đều triển khai mọi dịch vụ, node, đường kết nối hoặc cơ chế đồng bộ giống nhau.
+This is a conceptual relationship diagram; it does not claim every cluster deploys identical services, nodes, network paths, or synchronization mechanisms.
 
-Trong Couchbase, **Data/KV** được tổ chức theo các vBuckets có active owner và có thể có replica owners tùy cấu hình bucket. Khi một node gặp sự cố hoặc khi rebalance, việc phân bố/định tuyến vBucket có thể thay đổi. SQL++ lại dùng **Query Service**, thường phối hợp **Index Service** để quét GSI, và có thể fetch document body qua Data Service.
+In Couchbase, **Data/KV** is organized into vBuckets with an active owner and optionally replica owners depending on bucket configuration. When a node fails or during rebalance, vBucket placement/routing can shift. Meanwhile, SQL++ uses the **Query Service**, typically coordinating with the **Index Service** for GSI scans and optionally fetching document bodies via the Data Service.
 
-| Đường ứng dụng | Phụ thuộc chính | Hệ quả khi một thành phần lỗi |
+| Application Path | Primary Dependency | Consequence When a Component Fails |
 | --- | --- | --- |
-| `repository.findById(id)` | Data/KV và routing vBucket | Có thể lỗi tạm thời khi owner/reachability thay đổi |
-| `repository.save(order)` | KV mutation, CAS/durability nếu có | Cần phân biệt ACK, timeout và ambiguous outcome |
-| Derived query theo field | Query, GSI Index và đôi khi Data fetch | KV phục hồi chưa bảo đảm SQL++ phục hồi cùng lúc |
-| `CouchbaseTemplate.findByQuery(...)` | Query/Index path | Cần query consistency/index plan và Query Service health |
-| Full-text Search | Search Service/index nếu dùng | Có lifecycle/tình trạng khác GSI |
-| Analytics, Eventing nếu dùng | Dịch vụ và pipeline riêng | Backlog/freshness có thể phục hồi chậm hơn KV |
+| `repository.findById(id)` | Data/KV and vBucket routing | May fail transiently while owner/reachability shifts |
+| `repository.save(order)` | KV mutation, CAS/durability if used | Must separate ACK, timeout, and ambiguous outcome |
+| Derived query by field | Query, GSI Index, and sometimes Data fetch | KV recovery does not guarantee SQL++ recovers simultaneously |
+| `CouchbaseTemplate.findByQuery(...)` | Query/Index path | Needs query consistency/index plan and Query Service health |
+| Full-text Search | Search Service/index if used | Has a distinct lifecycle/status from GSI |
+| Analytics, Eventing if used | Separate services and pipelines | Backlog/freshness may recover slower than KV |
 
-### 2.1. “Cluster UP” là nhận định quá thô
+### 2.1. “Cluster UP” Is Too Coarse an Assessment
 
-Một SDK ping tới một số KV endpoints thành công không chứng minh Query Service, named index hoặc toàn bộ vBuckets sẵn sàng. Ngược lại, Query Service `SELECT RAW 1` thành công không bảo đảm một Order cụ thể đọc được theo KV, hay một GSI đã cập nhật đến mốc mutation mới nhất.
+A successful SDK ping to some KV endpoints does not prove the Query Service, named indexes, or all vBuckets are ready. Conversely, SQL++ `SELECT RAW 1` succeeding does not guarantee a specific Order can be read via KV, or that a GSI has caught up to the latest mutation.
 
-### 2.2. Active/replica không phải bản sao giao dịch đa vùng
+### 2.2. Active/Replica Is Not Multi-Region Transactional Replication
 
-Replica vBucket trong **một Couchbase cluster** là cơ chế dự phòng dữ liệu khác với **XDCR/cross-cluster replication**. Khả năng tự động định tuyến trong cùng cluster không được suy thành failover đa vùng/đa cluster tự động; kịch bản đó cần chính sách routing, replication và RTO/RPO riêng.
+Replica vBuckets within **one Couchbase cluster** provide intra-cluster data redundancy, which differs from **XDCR/cross-cluster replication**. Intra-cluster automatic routing must not be assumed to mean automatic multi-region/multi-cluster failover; that requires separate routing, replication, and RTO/RPO policies.
 
-## 3. Phân biệt bốn loại biến cố
+## 3. Distinguishing Four Types of Events
 
-| Biến cố | Bản chất | Quan sát từ ứng dụng |
+| Event | Nature | Application-Side Observation |
 | --- | --- | --- |
-| **Failover** | Một node không còn phục vụ vai trò trước đó, ownership/availability phải được xử lý theo cluster config | Có thể có lỗi tạm thời, refresh topology, một số KV/Query operations timeout |
-| **Rebalance** | Cluster chủ động chuyển dữ liệu/partitions và phân bố resource khi membership/topology đổi | Latency/resource pressure có thể tăng; nhiều requests vẫn thành công |
-| **Network partition** | Đường mạng chia cắt client ↔ node hoặc node ↔ node, không nhất thiết node chết | Một số pods/endpoints truy cập được, số khác timeout; outcome ghi có thể không rõ |
-| **Service degradation/outage** | Chỉ Data, Query, Index hoặc dịch vụ cụ thể bị ảnh hưởng | KV có thể hoạt động trong khi SQL++/Search lỗi hoặc ngược lại |
+| **Failover** | A node stops serving its prior role; ownership/availability must adjust per cluster config | Transient errors, topology refresh, some KV/Query operations time out |
+| **Rebalance** | Cluster actively moves data/partitions and redistributes resources on membership/topology change | Latency/resource pressure may rise; many requests still succeed |
+| **Network partition** | Network splits client ↔ node or node ↔ node, without nodes necessarily dying | Some pods/endpoints connect while others time out; write outcomes may be ambiguous |
+| **Service degradation/outage** | Only Data, Query, Index, or a specific service is affected | KV may work while SQL++/Search fails, or vice versa |
 
-### 3.1. Failover không phải lúc nào cũng “nút chuyển chủ tức thời”
+### 3.1. Failover Is Not Always an “Instantaneous Ownership Switch”
 
-Failover detection, admission, promotion và các điều kiện an toàn phụ thuộc topology, cấu hình/phiên bản Server và khả năng replica đáp ứng. Ứng dụng phải có khả năng chịu khoảng thời gian chưa phục vụ hoặc lỗi tạm thời; **đừng thiết kế hợp đồng HTTP dựa trên giả định zero downtime**.
+Failover detection, admission, promotion, and safety conditions depend on topology, Server config/version, and replica readiness. Applications must tolerate brief unavailability or transient errors; **do not design HTTP contracts around a zero-downtime assumption**.
 
-### 3.2. Rebalance là hoạt động phục vụ online nhưng không miễn phí
+### 3.2. Rebalance Is an Online Operation, but Not Free
 
-Rebalance có thể dùng network, disk, memory, CPU và thay đổi ownership/placements. Một workload SQL++/GSI dưới tải cao có thể tăng p99 trong thời gian rebalance, ngay cả khi requests phần lớn vẫn thành công. Đó là lý do cần capacity headroom và theo dõi hiệu năng trước–trong–sau thay đổi.
+Rebalance consumes network, disk, memory, and CPU while shifting ownership/placement. A heavily loaded SQL++/GSI workload can see p99 climb during rebalance even when most requests succeed. That is why capacity headroom and before–during–after monitoring are necessary.
 
-### 3.3. Network partition không cho phép suy “server chưa nhận mutation”
+### 3.3. A Network Partition Does Not Allow Assuming “The Server Never Received the Mutation”
 
-Client không nhận ACK có thể do đường phản hồi bị cắt **sau khi server áp dụng write**. Retry an toàn là bài toán protocol/identity, không chỉ cấu hình một timeout lớn hơn.
+The client missing an ACK may be due to the return path breaking **after the server applied the write**. Safe retries are a protocol/identity design problem, not simply setting a larger timeout.
 
-## 4. Timeline minh họa của một sự cố
+## 4. Illustrative Incident Timeline
 
 ~~~text
-10:00:00  Orders API gửi KV replace cho order::o-42
-10:00:01  Đường mạng tới Data node mất gói hoặc bị ngắt
-10:00:02  Một số requests xuất hiện timeout/retry
-10:00:04  Cluster topology/ownership có thay đổi
-10:00:06  SDK đã nhận cấu hình mới ở một số pods
-10:00:08  KV get theo key phục vụ ổn định hơn
-10:00:10  Query theo customerId vẫn có timeout/p99 cao
-10:00:20  Index backlog/Query latency giảm dần
+10:00:00  Orders API sends KV replace for order::o-42
+10:00:01  Network path to Data node drops packets or disconnects
+10:00:02  Some requests hit timeouts/retries
+10:00:04  Cluster topology/ownership shifts
+10:00:06  SDK receives new config on some pods
+10:00:08  KV get by key stabilizes
+10:00:10  Queries by customerId still experience timeouts/high p99
+10:00:20  Index backlog/Query latency gradually drops
 ~~~
 
-Đây là **timeline giả định để phân tích**, không phải một mốc thời gian bảo đảm của Couchbase.
+This is a **hypothetical timeline for analysis**, not a guaranteed Couchbase SLA timeline.
 
-Các câu hỏi phải trả lời riêng:
+Questions that must be answered individually:
 
-1. Mutation ở 10:00:00 có được server áp dụng hoặc đạt durability đã yêu cầu chưa?
-2. SDK nhận cấu hình mới ở mỗi pod khi nào?
-3. Những lỗi timeout là ambiguous hay unambiguous theo SDK/error context?
-4. Có pod nào không route được các endpoints được cluster quảng bá không?
-5. Query/Index đã trở lại SLO và độ mới dữ liệu chưa?
-6. Hệ thống có retry/queue bùng nổ gây tải thứ cấp không?
+1. Was the 10:00:00 mutation applied on the server or did it reach the requested durability?
+2. When did the SDK receive the updated config on each pod?
+3. Are the timeouts ambiguous or unambiguous per SDK/error context?
+4. Are any pods unable to route to endpoints newly advertised by the cluster?
+5. Have Query/Index returned to SLOs and required data freshness?
+6. Is the system experiencing a retry/queue surge creating secondary load?
 
-**Không coi thời điểm KV get phục hồi là thời điểm mọi chức năng nghiệp vụ đã phục hồi.**
+**Do not treat the moment KV gets recover as the moment all business capabilities have recovered.**
 
-## 5. Bootstrap, discovery và cập nhật topology trong Java SDK
+## 5. Bootstrap, Discovery, and Topology Updates in the Java SDK
 
-Một Spring Boot application có thể dùng connection configuration minh họa:
+A Spring Boot application may use an illustrative connection configuration:
 
 ~~~yaml
 spring:
@@ -122,59 +122,59 @@ spring:
       bucket-name: shop
 ~~~
 
-Trong production, inject credentials từ secret manager/configuration được bảo vệ, không commit password literal. `couchbases://` định hướng TLS theo cấu hình phù hợp, phải kiểm tra trust/hostname theo deployment.
+In production, inject credentials from a secret manager/protected configuration; never commit literal passwords. `couchbases://` enables TLS under appropriate configuration; verify trust/hostnames per deployment.
 
 ~~~mermaid
 flowchart LR
     A["Seed DNS/connection string"] --> B["Bootstrap / TLS / auth"]
-    B --> C["Cluster config và endpoints"]
+    B --> C["Cluster config and endpoints"]
     C --> D["KV vBucket map / active owners"]
     C --> E["Query/Search service endpoints"]
     D --> F["Operation routing"]
     E --> F
     F --> G{"Topology change?"}
-    G -->|Có| C
+    G -->|Yes| C
 ~~~
 
-SDK Java 3.x quản lý connection lifecycle, routing và cơ chế cập nhật topology. Nhưng **khả năng tự phát hiện không có nghĩa mọi request được retry mãi hoặc không bao giờ lỗi**. Các tình huống giới hạn:
+Java SDK 3.x manages connection lifecycles, routing, and topology refresh mechanisms. However, **auto-discovery does not mean every request retries forever or never fails**. Limiting scenarios include:
 
-- Seed ban đầu reachable nhưng SDK không reach được các node addresses được quảng bá sau bootstrap.
-- Node bị loại/chuyển role, client đang sử dụng config cũ trong một cửa sổ ngắn.
-- TLS trust/hostnames hoặc alternate addresses không phù hợp mạng của một pod.
-- Cluster config đổi nhưng ứng dụng đang bị network partition, chưa nhận config mới.
-- Query Service nodes không sẵn sàng dù KV vBucket map đã phục hồi.
+- Initial seeds are reachable, yet the SDK cannot reach node addresses advertised after bootstrap.
+- A node is removed or changes roles while clients briefly hold stale config.
+- TLS trust/hostnames or alternate addresses do not match a pod's network view.
+- Cluster config changes while the app is partitioned and cannot receive the update.
+- Query Service nodes remain unavailable even after the KV vBucket map recovers.
 
-### 5.1. Không kết nối mới mỗi request
+### 5.1. Do Not Reconnect on Every Request
 
-Dùng `Cluster`/`Bucket`/`Collection` được Spring quản lý và tái sử dụng. Tạo `Cluster.connect(...)` trên mỗi operation, retry hoặc health probe làm tăng bootstrap/TLS/network overhead và có thể gây **reconnect storm** khi cluster đang phục hồi.
+Reuse Spring-managed `Cluster`/`Bucket`/`Collection` beans. Calling `Cluster.connect(...)` per operation, retry, or health probe adds bootstrap/TLS/network overhead and can cause a **reconnect storm** while the cluster recovers.
 
-### 5.2. Không hard-code chỉ một node đích làm toàn bộ topology
+### 5.2. Do Not Hard-Code a Single Target Node as the Entire Topology
 
-Connection string có thể nêu seed address, không phải danh sách mọi Data/Query/Index endpoint phục vụ runtime. Để kiểm tra network partition, phải kiểm tra đường mạng từ **pod thực** tới các endpoints SDK/server quảng bá theo topology hiện tại, không chỉ ping một hostname seed.
+The connection string lists seed addresses, not every runtime Data/Query/Index endpoint. To diagnose a network partition, test network paths from **the actual failing pod** to the endpoints advertised by the SDK/server under the current topology—not just a ping to a seed hostname.
 
-## 6. Hành vi KV read trong failover, rebalance và network partition
+## 6. KV Read Behavior During Failover, Rebalance, and Network Partitions
 
-Với `repository.findById("order::o-42")`, SDK thường xác định đường KV theo document key/vBucket routing. Khi active owner thay đổi hoặc endpoint cũ không còn phục vụ, một operation có thể:
+For `repository.findById("order::o-42")`, the SDK routes KV calls by document key/vBucket mapping. When the active owner moves or an old endpoint stops serving, an operation may:
 
-1. Thành công ngay nhờ route còn hợp lệ.
-2. Gặp phản hồi/điều kiện thúc đẩy cập nhật config/routing và thử lại theo khả năng SDK.
-3. Bị timeout trước khi tìm được endpoint phục vụ.
-4. Bị từ chối bởi lỗi quyền, keyspace, TLS hoặc trạng thái dịch vụ.
-5. Trả not found nếu document thật sự không tồn tại/expired — **không đồng nghĩa network outage**.
+1. Succeed immediately via a still-valid route.
+2. Receive a response/condition prompting a config/routing refresh and retry per SDK policy.
+3. Time out before reaching a serving endpoint.
+4. Fail due to permissions, keyspace, TLS, or service state.
+5. Return not found if the document genuinely does not exist / expired — **which is not a network outage**.
 
-### 6.1. Failover có replica không tự biến API đọc thành “luôn nhất quán”
+### 6.1. Failover with Replicas Does Not Automatically Make Reads “Always Consistent”
 
-Khả năng promotion của replica, số replica đã được cấu hình, độ mới của replica và policy failover/durability quyết định trạng thái dữ liệu. Không khẳng định **mọi write vừa ACK đều sống sót mọi failover** mà không nói tới durability, replicas, topology và thời điểm nhận ACK.
+Replica promotion capability, configured replica count, replica freshness, and failover/durability policies determine data state. Never claim **every recently ACKed write survives every failover** without specifying durability, replicas, topology, and when the ACK arrived.
 
-### 6.2. KV read và replica read là lựa chọn khác nhau
+### 6.2. KV Reads and Replica Reads Are Different Choices
 
-SDK có thể có những API đọc từ replica trong phạm vi/version hỗ trợ, nhưng đọc replica có semantics về độ mới và failure behavior khác với đọc active owner. Không biến tất cả `findById` tự động thành replica read để “giải quyết availability” nếu ứng dụng đòi dữ liệu mới nhất. Phân tích consistency contract và SDK API thật trước khi chọn fallback.
+The SDK may provide replica-read APIs within supported versions/scopes, yet replica reads have different freshness and failure semantics from reading the active owner. Do not turn every `findById` into a replica read to “solve availability” if the app requires the latest data. Analyze consistency contracts and actual SDK APIs before adopting fallbacks.
 
-### 6.3. Không gộp not found, expired và timeout
+### 6.3. Do Not Conflate Not-Found, Expired, and Timeout
 
-Một Order đã hết TTL hoặc key sai có thể không tồn tại mà Data Service vẫn khỏe. Tách HTTP 404 nghiệp vụ khỏi timeout/unavailable; nếu biến mọi lỗi thành empty response, dashboard và người dùng sẽ tưởng hệ thống bình thường.
+An Order whose TTL expired or whose key is wrong can be absent while the Data Service is completely healthy. Separate business HTTP 404 from timeouts/unavailability; turning every error into an empty response deceives both dashboards and users into thinking the system is healthy.
 
-## 7. Hành vi KV write: ACK, durability và kết quả không chắc chắn
+## 7. KV Write Behavior: ACK, Durability, and Uncertain Outcomes
 
 ~~~mermaid
 sequenceDiagram
@@ -183,33 +183,33 @@ sequenceDiagram
     participant DATA as Data Service
     APP->>SDK: upsert order::o-42
     SDK->>DATA: mutation request
-    DATA->>DATA: có thể áp dụng mutation
-    DATA--xSDK: response/ACK bị mất trên mạng
-    SDK-->>APP: timeout hoặc failure context
-    Note over APP,DATA: Client chưa chắc biết mutation đã thành công hay chưa
+    DATA->>DATA: may apply mutation
+    DATA--xSDK: response/ACK lost on network
+    SDK-->>APP: timeout or failure context
+    Note over APP,DATA: Client cannot be sure whether mutation succeeded
 ~~~
 
-**Không có ACK ở phía client không chứng minh server chưa viết.** SDK có thể phân biệt những trường hợp timeout không mơ hồ và timeout mơ hồ theo exception/context API, nhưng độ chắc chắn cần dựa vào semantics của operation, retry, thời điểm lỗi và Server version.
+**No ACK on the client does not prove the server did not write.** The SDK distinguishes certain unambiguous and ambiguous timeouts via exceptions/context APIs, yet certainty depends on operation semantics, retries, failure timing, and Server version.
 
-| Outcome quan sát | Điều được phép kết luận | Điều không được suy |
+| Observed Outcome | Valid Conclusion | Invalid Inference |
 | --- | --- | --- |
-| SDK trả ACK cho write với durability đã chọn | Operation đã được xác nhận theo contract mức durable hiện tại | Mọi failover/thiên tai trong tương lai không thể mất dữ liệu |
-| Client nhận ambiguous timeout | Chưa đủ bằng chứng biết mutation có commit/áp dụng không | Chắc chắn không ghi, có thể tạo ID mới |
-| Client nhận unambiguous failure theo SDK | Có thông tin để phân loại mức chắc chắn của operation cụ thể | Mọi lỗi “timeout” khác đều cùng semantics |
-| SDK không đến được endpoint | Có lỗi kết nối/routing | Mọi service/node của cluster chết |
-| CAS mismatch/conflict | Có cạnh tranh/điều kiện mutation không khớp | Network outage hoặc write chắc chắn chưa từng thành công |
+| SDK returns write ACK with chosen durability | Operation was confirmed per the active durability contract | No future failover/disaster could ever lose data |
+| Client receives ambiguous timeout | Insufficient evidence to know if mutation committed/applied | Definitely not written; safe to generate a new ID |
+| Client receives unambiguous failure per SDK | Information exists to classify certainty for that specific operation | Every other “timeout” error has identical semantics |
+| SDK cannot reach endpoint | Connectivity/routing failure | Every service/node in the cluster is dead |
+| CAS mismatch/conflict | Contention or unmet mutation precondition | Network outage or write definitely never happened |
 
-### 7.1. Ghi idempotent không đồng nghĩa “retry ngẫu nhiên”
+### 7.1. Idempotent Writes Are Not “Random Retries”
 
-Nếu tạo một Order mới bằng UUID khác ở mỗi retry, cùng một command nghiệp vụ có thể tạo hai Order. Cần **một idempotency key ổn định** cho logical request, với trạng thái và xác minh kết quả; chính sách này nằm ở application/domain chứ không chỉ Java SDK.
+Creating a new Order with a different UUID on each retry allows one business command to create two Orders. You need **a stable idempotency key** for the logical request, plus state and outcome verification; that policy lives in the application/domain, not only the Java SDK.
 
-### 7.2. Write ambiguity không biến mất chỉ vì timeout dài hơn
+### 7.2. Write Ambiguity Does Not Vanish with Longer Timeouts
 
-Timeout lớn hơn có thể giảm số lần hết deadline nhưng không loại trừ phân đoạn mạng đúng lúc server đã xử lý write. Cần thiết kế kết quả “pending/unknown”, verify/idempotency, và khả năng reconciliation trong kịch bản không thể quyết định ngay.
+Longer timeouts reduce deadline expirations, yet cannot prevent a network cut right after the server applies a write. Design for “pending/unknown” outcomes, verification/idempotency, and reconciliation when an immediate determination is impossible.
 
-## 8. Mẫu tạo Order idempotent theo một key ổn định
+## 8. Idempotent Order Creation Pattern Using a Stable Key
 
-Giả sử mỗi yêu cầu đặt hàng từ client gửi `idempotencyKey` đã được xác thực. Ứng dụng tạo document ID từ một token opaque/đã chuẩn hóa ổn định, không trực tiếp ghép dữ liệu PII vào key/log.
+Suppose every client order request sends a validated `idempotencyKey`. The app derives the document ID from a stable, opaque/normalized token without embedding raw PII in keys or logs.
 
 ~~~java
 import com.couchbase.client.core.error.DocumentExistsException;
@@ -239,7 +239,7 @@ public final class OrderCreationGateway {
             orders.insert(docId, body);
             return docId;
         } catch (DocumentExistsException alreadyExists) {
-            // Duplicate key không đủ để coi cùng yêu cầu.
+            // A duplicate key alone is not enough to treat it as the same request.
             var existing = orders.get(docId)
                     .contentAsObject();
 
@@ -255,28 +255,28 @@ public final class OrderCreationGateway {
 }
 ~~~
 
-**Ví dụ chỉ là một lát cắt của pattern**, không phải giải pháp production đầy đủ:
+**This example is only one slice of the pattern**, not a complete production solution:
 
-- `safeOrderKey` phải được tạo/xác minh theo chính sách identity/tenant và chống đoán/collision.
-- `commandFingerprint` là digest/đại diện ổn định cho **nội dung request canonical**; không log raw payload hoặc để lộ bí mật.
-- `insert` theo key không ghi đè document tồn tại; `DocumentExistsException` phải phân biệt reuse cùng command với collision/đổi nội dung.
-- **Network timeout trước ACK** có thể ambiguous; code trên chưa bắt timeout để tự khẳng định thành công. Caller phải dùng cùng key để verify/retry có kiểm soát.
-- Nếu có Inventory, Payments hoặc downstream side effects, một document Order tồn tại **không tự chứng minh** các bước khác đã hoàn tất; cần workflow/outbox/saga hoặc transaction phù hợp.
-- Có thể có cuộc đua giữa xác minh và update; nghiệp vụ cần CAS/transaction/immutable fields để bảo toàn idempotency record.
+- `safeOrderKey` must be generated/verified under identity/tenant policies to prevent guessing and collisions.
+- `commandFingerprint` is a stable digest/representation of the **canonical request payload**; do not log raw payloads or expose secrets.
+- `insert` by key does not overwrite existing documents; `DocumentExistsException` must distinguish a retried identical command from a payload mismatch/collision.
+- **A network timeout before ACK** can be ambiguous; the snippet above does not catch timeouts to falsely declare success. Callers must use the same key for controlled verification/retry.
+- If Inventory, Payments, or downstream side effects exist, an existing Order document **does not prove** those other steps finished; use appropriate workflows/outboxes/sagas or transactions.
+- Races can happen between verification and updates; the domain needs CAS/transactions/immutable fields to protect the idempotency record.
 
-### 8.1. Dùng đúng key khi retry
+### 8.1. Reuse the Exact Same Key on Retry
 
-Một retry hợp lệ của **logical create operation** phải dùng cùng token/key, không sinh mới. Nếu insert của request đầu đã thành công, lần sau gặp DocumentExists và có thể xác minh fingerprint; nếu request đầu chưa thành công, insert cùng key có thể tạo một Order. Hai đường đều không đòi tạo bản ghi thứ hai với ID mới.
+A valid retry of a **logical create operation** must reuse the same token/key, never generate a new one. If the first request's insert succeeded, the retry hits `DocumentExistsException` and verifies the fingerprint; if the first insert never reached the server, inserting with the same key creates one Order. Neither path creates a second record under a new ID.
 
-### 8.2. Phân biệt tầng domain và tầng transport
+### 8.2. Separate Domain Layer from Transport Layer
 
-Retry an toàn hơn khi mã định danh logical operation được lưu trước khi gửi request, tồn tại qua API gateway/client retry và được áp dụng ở nơi có tính duy nhất. Đừng giả định SDK tự hiểu “đây là cùng một đơn hàng” chỉ vì SQL++/KV payload giống nhau.
+Retries are safer when the logical operation identifier is persisted or fixed before sending the request, survives API gateway/client retries, and is enforced where uniqueness holds. Never assume the SDK automatically knows “this is the same order” just because SQL++/KV payloads look similar.
 
-## 9. CAS và `@Version` trong lúc failover/retry
+## 9. CAS and `@Version` During Failover/Retry
 
-Couchbase dùng CAS để hỗ trợ optimistic concurrency; Spring Data Couchbase có `@Version` ở entity mapping tương ứng. CAS bảo vệ điều kiện **nội dung chưa bị thay đổi so với version đã đọc**, không biến network timeout thành kết quả chắc chắn.
+Couchbase uses CAS for optimistic concurrency; Spring Data Couchbase exposes `@Version` in entity mapping. CAS guarantees **the document has not changed since the version you read**; it does not turn a network timeout into a known result.
 
-Một entity minh họa:
+An illustrative entity:
 
 ~~~java
 import org.springframework.data.annotation.Id;
@@ -294,11 +294,11 @@ public class OrderDocument {
     private String status;
     private String customerId;
 
-    // Constructors/getters/setters được lược bỏ.
+    // Constructors/getters/setters omitted.
 }
 ~~~
 
-Một service update theo phiên bản:
+A versioned update service:
 
 ~~~java
 public OrderDocument markPaid(String id) {
@@ -310,27 +310,27 @@ public OrderDocument markPaid(String id) {
 }
 ~~~
 
-**Ví dụ trên chưa phải workflow thanh toán hoàn chỉnh** — đặc biệt khi tiền đã thu tại hệ thống khác; không gọi payment API trực tiếp trong vòng retry mù.
+**The example above is not a complete payment workflow** — especially when money was already captured in an external system; never call payment APIs inside a blind retry loop.
 
-### 9.1. CAS mismatch là một kết quả riêng
+### 9.1. CAS Mismatch Is a Distinct Outcome
 
-Nếu hai tác vụ cùng đọc Order v1 rồi cố ghi, một tác vụ có thể nhận conflict/optimistic locking exception thay vì âm thầm overwrite. Đây có thể là **tín hiệu bảo vệ correctness**, không phải thất bại kết nối.
+If two workers read Order v1 and both try to save, one receives a conflict/optimistic locking exception instead of silently overwriting. That can be a **correctness-preserving signal**, not a connection failure.
 
-### 9.2. Timeout sau khi write dùng CAS cũng có thể ambiguous
+### 9.2. A Timeout After a CAS Write Can Also Be Ambiguous
 
-Nếu server áp dụng replace nhưng response mất, caller không nên sửa CAS tùy tiện rồi lặp write. Cần đọc lại trạng thái bằng key, so command/state/version và áp dụng policy idempotency. Một CAS conflict sau retry có thể do **lần ghi trước của chính request** đã thành công, hoặc do một writer khác; chỉ nhìn exception không biết trường hợp nào.
+If the server applies the replace yet the response is lost, the caller must not arbitrarily overwrite CAS and repeat the write. Re-read current state by key, compare command/state/version, and apply your idempotency policy. A CAS conflict after a retry may be caused by **the request's own prior write** succeeding or by another writer; the exception alone does not tell which.
 
-### 9.3. Không retry optimistic lock vô hạn
+### 9.3. Never Retry Optimistic Locks Infinitely
 
-Đọc lại state mới, kiểm tra business preconditions và đặt bound cho attempts. Với việc chuyển `CREATED → PAID`, state machine và external payment confirmation quan trọng hơn việc chỉ `save` lại cho qua conflict.
+Re-read the latest state, check business preconditions, and cap attempts. For transitions like `CREATED → PAID`, the state machine and external payment confirmation matter far more than blindly calling `save` again to push past conflicts.
 
-## 10. Durability là một hợp đồng riêng với topology/failover
+## 10. Durability Is a Separate Contract with Topology and Failover
 
-Mutation durability quy định mức xác nhận liên quan đến replication/persistence trong Couchbase theo SDK/Server version và cấu hình bucket/cluster. Ví dụ về intent cấu hình SDK 3.x (kiểm tra package enum `DurabilityLevel` theo phiên bản SDK):
+Mutation durability specifies replication/persistence acknowledgment requirements in Couchbase per SDK/Server version and bucket/cluster setup. Example intent in SDK 3.x (verify the `DurabilityLevel` enum package for your SDK version):
 
 ~~~java
 import com.couchbase.client.java.kv.InsertOptions;
-// Import enum DurabilityLevel từ package được SDK version dùng.
+// Import DurabilityLevel from the package used by your SDK version.
 
 orders.insert(
         docId,
@@ -339,66 +339,66 @@ orders.insert(
                 .durability(DurabilityLevel.MAJORITY));
 ~~~
 
-### 10.1. Ý nghĩa của durability cao hơn
+### 10.1. Meaning of Higher Durability
 
-Mức durability mạnh hơn có thể yêu cầu nhiều xác nhận hơn trước khi client nhận ACK, cải thiện một số đảm bảo về tồn tại của mutation trong các trường hợp failure được hỗ trợ, nhưng cũng có thể tăng latency, resource use hoặc gặp timeout/unavailability khi topology không đáp ứng điều kiện.
+Stronger durability levels require more acknowledgments before the client receives an ACK, improving survival guarantees for mutations under supported failure scenarios—at the cost of higher latency, resource consumption, or timeouts/unavailability when topology cannot satisfy the requirement.
 
-### 10.2. Không nói “MAJORITY bảo đảm không bao giờ mất dữ liệu”
+### 10.2. Do Not Claim “`MAJORITY` Guarantees Zero Data Loss Forever”
 
-Độ bền thực tế phụ thuộc Server version, số replica/vBucket placement, cấu hình durability, trạng thái nodes, loại sự cố và ACK đã thực sự đến caller hay chưa. Một cụm chỉ có một node hoặc cấu hình replica không phù hợp không mang các đặc tính HA của cụm được sizing đúng.
+Actual durability depends on Server version, replica count/vBucket placement, durability configuration, node states, failure type, and whether the ACK actually reached the caller. A single-node cluster or misconfigured replica layout does not provide the HA characteristics of a properly sized cluster.
 
-### 10.3. Durability không phải transaction hay idempotency
+### 10.3. Durability Is Not Transactions or Idempotency
 
-Durability không bảo vệ một quy trình gồm nhiều documents khỏi business partial completion, cũng không ngăn gửi cùng command hai lần. Transaction và idempotency giải quyết các lớp vấn đề khác.
+Durability does not protect a multi-document workflow from business-level partial completion, nor does it prevent submitting the same command twice. Transactions and idempotency solve different classes of problems.
 
-### 10.4. “Ghi thành công” và “query lập tức thấy” là hai hợp đồng
+### 10.4. “Write Succeeded” and “Query Sees It Immediately” Are Two Contracts
 
-KV mutation có thể đạt ACK/durability nhưng GSI vẫn cần thời gian cập nhật. Query SQL++ `NOT_BOUNDED` có thể tạm chưa thấy Order; `REQUEST_PLUS` hoặc mutation-based consistency có thể yêu cầu chờ mốc index phù hợp, với tác động tới latency/timeout.
+A KV mutation can reach ACK/durability while the GSI still needs time to update. A `NOT_BOUNDED` SQL++ query may temporarily miss the Order; `REQUEST_PLUS` or mutation-based consistency waits for the appropriate index watermark, impacting latency/timeouts.
 
-## 11. SQL++/GSI khi Query node hoặc Index node thay đổi
+## 11. SQL++/GSI When Query Nodes or Index Nodes Change
 
-Một query repository như `findByCustomerId(customerId)` có đường đi khác KV get:
+A repository query like `findByCustomerId(customerId)` takes a different path from KV get:
 
 ~~~mermaid
 flowchart LR
     APP["Orders Repository / Template"] --> Q[("Query Service")]
     Q --> IDX[("Index Service / GSI")]
-    Q --> DATA[("Data Service khi fetch body")]
+    Q --> DATA[("Data Service when fetching bodies")]
     IDX --> Q
     DATA --> Q
     Q --> APP
 ~~~
 
-Trong failover/rebalance:
+During failover/rebalance:
 
-- Query endpoint có thể unavailable hoặc chuyển placement.
-- Index ownership/replicas/index build/recovery có thể ảnh hưởng scan path.
-- Query plan có thể không dùng được index mong muốn hoặc query lỗi vì index không online.
-- Workload di chuyển có thể làm Query/Index CPU, disk I/O, memory và p99 tăng.
-- GSI index có thể chưa bắt kịp mutation sau thời gian gián đoạn.
-- Data fetch path vẫn có thể gặp KV routing/resource pressure riêng.
+- A Query endpoint may become unavailable or move.
+- Index ownership/replicas/builds/recovery can affect the scan path.
+- The query plan may fail to use the desired index or error if the index is offline.
+- Shifting workloads can spike Query/Index CPU, disk I/O, memory, and p99.
+- GSIs may lag behind mutations after a disruption.
+- Data fetch paths can still encounter separate KV routing/resource pressure.
 
-### 11.1. Query Service healthy không bảo đảm named GSI healthy
+### 11.1. A Healthy Query Service Does Not Guarantee a Healthy Named GSI
 
-SQL++ `SELECT RAW 1` có thể thành công mà Query theo `customerId` thất bại. Cần `EXPLAIN`, named index state, Index Service scan/update metrics và query thật có bound input/pagination.
+SQL++ `SELECT RAW 1` can succeed while queries by `customerId` fail. You need `EXPLAIN`, named index states, Index Service scan/update metrics, and real queries with bounded inputs/pagination.
 
-### 11.2. Query có thể thành công nhưng result chưa đủ mới
+### 11.2. Queries Can Succeed Yet Return Stale Results
 
-Một Index Service đang cập nhật GSI sau topology change có thể phục vụ một query `NOT_BOUNDED` với index state chưa phản ánh mutation mới. Đây là **freshness issue**, không thể định nghĩa bằng chỉ error rate.
+An Index Service catching up on GSIs after a topology change can serve a `NOT_BOUNDED` query from an index state that misses recent mutations. That is a **freshness issue**, invisible if you look only at error rates.
 
-### 11.3. Không tự xây query failover bằng hard-code Query node
+### 11.3. Do Not Build Query Failover by Hard-Coding One Query Node
 
-SDK biết service endpoints được khám phá theo cluster config. Cấu hình URI cố định tới một Query node riêng trong code ứng dụng có thể đánh mất lợi ích discovery/recovery; chỉ làm nếu kiến trúc đã có lý do cụ thể, cơ chế routing và kiểm thử riêng.
+The SDK learns service endpoints from cluster config. Hard-coding a single Query node URI in application code forfeits discovery/recovery benefits; do that only when your architecture has a specific reason, routing mechanism, and dedicated tests.
 
-## 12. Scan consistency sau failover: đọc thấy mutation nào?
+## 12. Scan Consistency After Failover: Which Mutations Are Visible?
 
-| SQL++ consistency | Điều khoản cần hiểu | Trong gián đoạn |
+| SQL++ Consistency | Terms to Understand | During Disruption |
 | --- | --- | --- |
-| `NOT_BOUNDED` | Không buộc index chờ mốc request mới nhất | Có thể trả dữ liệu chưa mới, nhưng đôi khi nhanh |
-| `REQUEST_PLUS` | Query chờ index đạt mốc consistency của request theo semantics hỗ trợ | Có thể tăng latency/timeout khi backlog |
-| `consistentWith(MutationState)` | Query chờ những mutation tokens đã cho theo API hỗ trợ | Hữu ích cho read-after-specific-writes nhưng không loại bỏ outage |
+| `NOT_BOUNDED` | Does not force the index to wait for the latest request watermark | May return stale data, sometimes faster |
+| `REQUEST_PLUS` | Query waits for the index to reach the request's consistency watermark per supported semantics | Can increase latency/timeouts during backlogs |
+| `consistentWith(MutationState)` | Query waits for supplied mutation tokens per supported API | Useful for read-after-specific-writes, does not eliminate outages |
 
-Một SQL++ diagnostic có lựa chọn consistency:
+A SQL++ diagnostic specifying consistency:
 
 ~~~java
 import java.time.Duration;
@@ -435,21 +435,21 @@ public class OrderListDiagnostic {
 }
 ~~~
 
-**Đây là test Query/Index path, không phải test freshness.** Để kiểm tra read-after-write, dùng fixture và consistency mode phù hợp, không suy rằng `NOT_BOUNDED` phải stale: index có thể đã bắt kịp rất nhanh.
+**This tests the Query/Index path, not freshness.** To test read-after-write, use proper fixtures and consistency modes, and never assert that `NOT_BOUNDED` must return stale data: the index might catch up very quickly.
 
-### 12.1. Không “chữa timeout” bằng thay consistency vô điều kiện
+### 12.1. Never “Fix Timeouts” by Unconditionally Downgrading Consistency
 
-Nếu endpoint tạo Order xong hiển thị danh sách bắt buộc phải có Order vừa tạo, đổi `REQUEST_PLUS` sang `NOT_BOUNDED` có thể trả response nhanh nhưng thiếu item. Đây là **hạ correctness contract**, không chỉ tuning performance.
+If creating an Order is followed immediately by showing a list that must contain that new Order, changing `REQUEST_PLUS` to `NOT_BOUNDED` returns faster yet drops the item. That is **lowering the correctness contract**, not merely tuning performance.
 
-### 12.2. Mutation tokens và replay cần đúng phạm vi
+### 12.2. Mutation Tokens and Replay Have Clear Boundaries
 
-Mutation-state consistency dựa trên token/metadata mà SDK nhận được từ write theo API và Server hỗ trợ. Nếu write timeout không có ACK/token, đừng tạo token giả để bảo đảm độ mới; phải xác minh write theo idempotency/key state.
+Mutation-state consistency relies on tokens/metadata returned by the write per API and Server support. If a write timed out without an ACK/token, never fabricate a dummy token to claim freshness; verify the write via idempotency/key state.
 
-## 13. Transaction nhiều document dưới gián đoạn
+## 13. Multi-Document Transactions Under Disruption
 
-Một workflow tạo Order và cập nhật Inventory có thể cần transaction thay vì hai `save` độc lập. Couchbase transactions hỗ trợ cơ chế điều phối/retry theo SDK và cấu hình tương ứng; nhưng **transaction không làm mạng trở nên đáng tin cậy**.
+A workflow that creates an Order and updates Inventory may need a transaction rather than two independent `save` calls. Couchbase transactions provide coordination/retry mechanics per SDK and configuration; still, **transactions do not make the network reliable**.
 
-Một mô hình logic:
+Logical model:
 
 ~~~text
 begin transaction
@@ -460,132 +460,132 @@ begin transaction
 commit transaction
 ~~~
 
-Trong thực tế, transaction callback có thể được SDK chạy lại trong một số trường hợp conflict/transient failure theo phiên bản/transaction mechanism. **Không đặt side effect không idempotent** (gửi email, charge thẻ, gọi hệ thống ngoài) bên trong callback rồi giả định nó chỉ chạy đúng một lần.
+In practice, the transaction callback can be re-executed by the SDK on certain conflicts or transient failures depending on version/transaction mechanism. **Never place non-idempotent side effects** (sending emails, charging cards, calling external systems) inside the callback assuming it runs only once.
 
-### 13.1. Commit outcome cũng có thể chưa rõ với caller
+### 13.1. Commit Outcomes Can Also Be Unclear to the Caller
 
-Nếu đường mạng ngắt đúng lúc commit/ACK, kết quả ở client có thể không xác định ngay. Application cần idempotency/reconciliation cho **logical transaction**, không chỉ tin rằng mọi exception nghĩa rollback chắc chắn.
+If the network drops right during commit/ACK, the client may not immediately know the outcome. Applications need idempotency/reconciliation for **logical transactions**, rather than assuming every exception guarantees rollback.
 
-### 13.2. Tránh retry toàn transaction ở hai lớp không kiểm soát
+### 13.2. Avoid Uncontrolled Double-Layer Transaction Retries
 
-Nếu SDK transaction đã quản lý retries, một vòng `@Retryable` ngoài service có thể nhân thêm attempts. Phải hiểu retry policy/version, giới hạn tổng latency và đảm bảo các bước outside-transaction không bị lặp.
+If SDK transactions already manage retries, wrapping the service in `@Retryable` can multiply attempts. Understand version retry policies, cap total latency, and ensure steps outside the transaction are not repeated dangerously.
 
-### 13.3. Transaction dữ liệu không bao trùm email/payment ngoại vi
+### 13.3. Data Transactions Do Not Cover External Email/Payment Systems
 
-Nếu cần phát event sau commit, cân nhắc outbox/persistent state machine, publisher idempotent hoặc saga với compensation. Tránh gửi thông báo “đặt hàng thành công” trước khi outcome được xác minh.
+When events must be emitted post-commit, consider an outbox/persistent state machine, idempotent publishers, or sagas with compensation. Avoid sending “order confirmed” notifications before the outcome is verified.
 
-## 14. Mỗi timeout nằm trong một ngân sách thời gian tổng
+## 14. Every Timeout Lives Inside a Total Time Budget
 
-Một request HTTP có thể có nhiều deadlines:
+An HTTP request may have nested deadlines:
 
 ~~~text
-Client/Gateway HTTP deadline          ví dụ 3.0s
-  App validation/auth                  một phần
-  App admission/bulkhead wait          một phần
-  SDK KV/SQL++ operation               ví dụ tối đa 1.5s
-  Retry/backoff (nếu có)               một phần
-  Mapping/serialization                một phần
+Client/Gateway HTTP deadline          e.g., 3.0s
+  App validation/auth                  portion
+  App admission/bulkhead wait          portion
+  SDK KV/SQL++ operation               e.g., max 1.5s
+  Retry/backoff (if any)               portion
+  Mapping/serialization                portion
 ~~~
 
-Các con số chỉ là **minh họa**, không phải cấu hình mặc định của Couchbase hoặc đề xuất SLA áp mọi ứng dụng.
+Numbers are **illustrative only**, not Couchbase defaults or universal SLA recommendations.
 
-### 14.1. Timeout được lựa chọn theo thao tác
+### 14.1. Choose Timeouts Per Operation
 
-- KV read theo ID có latency profile khác SQL++ query có GSI.
-- KV write với durability cao có thể cần budget khác một read.
-- Transaction nhiều bước có tổng budget khác một KV mutation.
-- Query `REQUEST_PLUS` có thể phải đợi index, cần căn chỉnh với yêu cầu freshness.
-- Admission waiting đã tiêu tốn một phần HTTP budget trước SDK call.
+- KV reads by ID have a different latency profile from GSI-backed SQL++ queries.
+- KV writes with high durability may need a different budget from reads.
+- Multi-step transactions have a different total budget from single KV mutations.
+- `REQUEST_PLUS` queries may wait on indexes and must align with freshness requirements.
+- Admission waiting already consumes part of the HTTP budget before the SDK call starts.
 
-### 14.2. Timeout quá dài cũng có chi phí
+### 14.2. Overly Long Timeouts Also Carry Costs
 
-Nếu mỗi request bị giữ nhiều giây khi dependency unavailable, số in-flight/connection/memory và thread/scheduler pressure tăng. Ngược lại timeout quá ngắn dưới workload bình thường tạo lỗi giả, retries và hiệu năng xấu.
+Holding each request for many seconds when a dependency is unavailable drives up in-flight counts, connections, memory, and thread/scheduler pressure. Conversely, timeouts too short for normal workloads cause false errors, retries, and degraded throughput.
 
-### 14.3. Liveness/readiness không nên đợi lâu hơn deadline probe
+### 14.3. Liveness/Readiness Must Never Wait Longer Than Probe Deadlines
 
-Một health indicator thực hiện Query 10 giây khi Kubernetes `timeoutSeconds=2` sẽ bị đánh fail trước khi operation hoàn tất. Đặc biệt không gọi `REQUEST_PLUS` query nặng trong mỗi readiness probe vì có thể làm Index Service lag và gây **all-pods-NotReady**.
+A health indicator running a 10-second Query when Kubernetes sets `timeoutSeconds=2` will be marked failed before completion. In particular, never run heavy `REQUEST_PLUS` queries inside every readiness probe, as that adds Index Service lag and risks **all-pods-NotReady**.
 
-## 15. Retry sau failover: phân biệt những gì an toàn để thử lại
+## 15. Retrying After Failover: Know What Is Safe to Retry
 
-**Không có một quy tắc “retry tất cả lỗi Couchbase ba lần” đúng cho mọi operation.**
+**There is no universal “retry all Couchbase errors three times” rule that fits every operation.**
 
-| Loại thao tác | Retry có thể phù hợp khi | Phải chú ý |
+| Operation Type | Retry May Be Appropriate When | Must Watch Out For |
 | --- | --- | --- |
-| KV read-only | Lỗi transient/reachability, còn budget | TTL/not-found, consistency/fallback |
-| SQL++ read-only | Query/transport transient và query budget cho phép | Scan consistency, index freshness, tải Query Service |
-| KV insert ổn định key | Domain idempotency thực sự tồn tại | Ambiguous insert, DocumentExists, verify fingerprint |
-| KV upsert/replace | Chứng minh mutation idempotent/conditional | CAS, side effects, state transitions |
-| Transaction | Theo policy SDK/transaction và domain | Callback replay, commit outcome, external side effects |
-| DDL/index management | Gần như không dùng retry request tự động ở app | Quyền, trạng thái build, migration job |
-| Payment/email/external action | Cần idempotency của **hệ thống ngoài** | Không lặp charge/gửi mail vô kiểm soát |
+| KV read-only | Transient/reachability error, budget remains | TTL/not-found, consistency/fallbacks |
+| SQL++ read-only | Transient query/transport error and query budget allows | Scan consistency, index freshness, Query Service load |
+| KV insert with stable key | True domain idempotency exists | Ambiguous insert, `DocumentExists`, fingerprint verification |
+| KV upsert/replace | Proven idempotent/conditional mutation | CAS, side effects, state transitions |
+| Transaction | Per SDK/transaction policy and domain | Callback replay, commit outcome, external side effects |
+| DDL/index management | Almost never auto-retried per app request | Permissions, build state, migration jobs |
+| Payment/email/external actions | Requires **external system** idempotency | Avoid uncontrolled duplicate charges/emails |
 
-### 15.1. SDK có thể tự retry một số lỗi
+### 15.1. The SDK May Retry Some Errors Automatically
 
-Java SDK có cơ chế xử lý một số lỗi transient và retry theo chính sách/version. Application cần hiểu semantics này trước khi thêm Spring Retry/Resilience4j ở ngoài, vì **nhân đôi retry layers** gây request amplification và hết budget.
+The Java SDK handles certain transient failures and retries according to its policy/version. Applications must understand those semantics before layering Spring Retry/Resilience4j on top, because **stacking retry layers** causes request amplification and blows past budgets.
 
-### 15.2. Retry không sửa RBAC, keyspace sai hoặc index thiếu
+### 15.2. Retries Do Not Fix RBAC, Wrong Keyspaces, or Missing Indexes
 
-Authentication failure, permission denied, collection không tồn tại hoặc Query thiếu index thường không phải lỗi tự hồi phục bằng chờ vài mili giây. Phân loại exception/status trước khi retry.
+Authentication failures, permission denied, non-existent collections, or Queries missing an index will not heal by waiting a few milliseconds. Classify exceptions/statuses before retrying.
 
-### 15.3. Exponential backoff có jitter và attempt budget
+### 15.3. Exponential Backoff with Jitter and Attempt Budgets
 
-Thay vì mọi pod retry đồng thời mỗi 100 ms, dùng backoff tăng dần, jitter và giới hạn attempts/elapsed time. Dù read-only, retry quá nhiều trong outage vẫn có thể giữ Query/Index dưới tải khi chúng đang cố phục hồi.
+Instead of every pod retrying simultaneously every 100 ms, use exponential backoff, jitter, and caps on attempts and elapsed time. Even for read-only calls, excessive retries during outages keep Query/Index under load while trying to recover.
 
-## 16. Những giới hạn cần đặt cho retry và queue
+## 16. Bounds Required for Retries and Queues
 
-Một policy chịu lỗi tốt có nhiều chốt:
+A sound fault-tolerance policy has multiple guardrails:
 
-1. **Per-operation timeout:** không để DB call chạy vô hạn.
-2. **HTTP deadline:** tổng request không kéo dài mãi.
-3. **Max attempts:** có trần và không tạo duplicate operation.
-4. **Backoff + jitter:** giảm đồng bộ giữa pods.
-5. **Concurrency/bulkhead:** giới hạn số DB calls đang ở trong hệ thống.
-6. **Queue budget:** chờ permit có timeout; quá tải có thể từ chối sớm.
-7. **Circuit breaker:** ngừng gọi đường đang lỗi nặng trong một cửa sổ nếu policy yêu cầu.
-8. **Recovery probes:** thăm dò có giới hạn khi dependency phục hồi.
-9. **Observability:** ghi original failure, retry attempts, cancellation, final outcome.
-10. **Fallback correctness:** không trả dữ liệu sai/giả thành công khi dependency mất.
+1. **Per-operation timeout:** never let DB calls hang indefinitely.
+2. **HTTP deadline:** total request duration must not drag on forever.
+3. **Max attempts:** capped, never creating duplicate operations.
+4. **Backoff + jitter:** desynchronize pods.
+5. **Concurrency/bulkhead:** bound in-flight DB calls inside the app.
+6. **Queue budget:** waiting for permits has a timeout; reject early under overload.
+7. **Circuit breaker:** stop calling a severely failing path for a window when policy calls for it.
+8. **Recovery probes:** bounded probing when a dependency recovers.
+9. **Observability:** record original failures, retry attempts, cancellations, and final outcomes.
+10. **Fallback correctness:** never return wrong data or fake successes when a dependency is down.
 
-### 16.1. Đừng để mỗi tầng retry ba lần
+### 16.1. Do Not Let Every Layer Retry Three Times
 
-Nếu gateway retry HTTP 3 lần, service retry DB 3 lần, SDK cũng retry một số attempts, tổng số network operations có thể lớn hơn số người dùng tưởng. Ví dụ về **request amplification** này là lý do phải có một **logical attempt budget** và correlation ID xuyên các lớp, không phải phép nhân chính xác áp mọi implementation.
+If a gateway retries HTTP 3 times, the service retries DB 3 times, and the SDK also retries several attempts, total network operations can far exceed expectations. This **request amplification** example shows why you need a single **logical attempt budget** and correlation ID across layers, not an exact multiplier applied blindly across implementations.
 
-### 16.2. Circuit breaker không tự nhận biết commit outcome
+### 16.2. Circuit Breakers Do Not Know Commit Outcomes
 
-Một circuit breaker có thể ngắt calls mới khi DB timeout nhiều, nhưng không phân biệt mutation phía server đã thành công hay chưa. Đối với create/payment/inventory, application vẫn cần idempotency + trạng thái “chưa xác định”/reconciliation.
+A circuit breaker stops new calls during high DB timeouts, yet cannot tell whether a server-side mutation already succeeded. For order creation, payments, and inventory, the app still needs idempotency + “unknown” state/reconciliation.
 
-### 16.3. Retry storm trong thời gian rebalance
+### 16.3. Retry Storms During Rebalance
 
-Khi cluster di chuyển ownership và có spikes tạm thời, hàng trăm pods cùng retry mạnh có thể khiến Query/Index/Data Service khó hồi phục. Đo retry rate, in-flight, admission rejects và HTTP p99 cùng nhau.
+While the cluster shifts ownership and experiences brief spikes, hundreds of pods retrying aggressively can prevent Query/Index/Data Services from stabilizing. Monitor retry rate, in-flight count, admission rejections, and HTTP p99 together.
 
-## 17. Ma trận hành vi theo operation và loại biến cố
+## 17. Behavior Matrix by Operation and Event Type
 
-| Đường truy cập | Failover Data node | Rebalance | Mất kết nối từ một pod | Cần xác minh |
+| Access Path | Data Node Failover | Rebalance | Disconnect from One Pod | What to Verify |
 | --- | --- | --- | --- | --- |
-| **KV get** | Routing có thể đổi, timeout/not-found phải phân biệt | Có thể tăng tail latency | Pod không reach Data endpoint | vBucket map, endpoint, TTL |
-| **KV insert** | Có ACK hoặc ambiguous | Mutation có thể chậm | ACK thất lạc | Idempotency, durability |
-| **KV replace CAS** | Conflict hoặc ambiguous | Contention tăng | Không rõ update đã áp dụng | Readback, version/state |
-| **Repository SQL++** | Fetch Data có thể ảnh hưởng | Query/Index resource pressure | Query endpoint không reachable | GSI state, EXPLAIN |
-| **SQL++ REQUEST_PLUS** | Có thể phụ thuộc Index lag | Index backlog/consistency wait | Timeout ở Query path | Freshness SLO |
-| **Search query** | Index/data pipeline khác tùy topology | Search workload riêng | Search endpoint bị chia cắt | Search index/readiness |
-| **Transaction** | Retry/conflict hoặc commit outcome chưa rõ | Latency/resource impact | Mất commit ACK | Reconciliation/outbox |
-| **Eventing/Analytics** | Pipeline có thể lag | Backlog hoặc processing trễ | Xử lý/ingestion lỗi | Service metrics |
+| **KV get** | Routing may shift; separate timeouts from not-found | Tail latency may rise | Pod cannot reach Data endpoint | vBucket map, endpoints, TTL |
+| **KV insert** | ACK or ambiguous | Mutations may slow | Lost ACK | Idempotency, durability |
+| **KV replace CAS** | Conflict or ambiguous | Contention may rise | Unclear if update applied | Readback, version/state |
+| **Repository SQL++** | Data fetch may be impacted | Query/Index resource pressure | Query endpoint unreachable | GSI state, `EXPLAIN` |
+| **SQL++ `REQUEST_PLUS`** | May depend on Index lag | Index backlog/consistency wait | Timeouts on Query path | Freshness SLO |
+| **Search query** | Index/data pipeline varies by topology | Separate Search workload | Search endpoint partitioned | Search index/readiness |
+| **Transaction** | Retries/conflicts or unclear commit outcome | Latency/resource impact | Lost commit ACK | Reconciliation/outbox |
+| **Eventing/Analytics** | Pipeline may lag | Backlog or delayed processing | Processing/ingestion errors | Service metrics |
 
-Đây là **những kết quả có thể xảy ra**, không phải khẳng định cố định cho mọi topology và SDK/Server version. Một pod bị network policy chặn và một Data node đã failover có thể tạo exception tương tự nhưng cách xử lý khác nhau.
+These are **possible outcomes**, not fixed guarantees across every topology and SDK/Server version. A pod blocked by a `NetworkPolicy` and a failed-over Data node can throw similar exceptions yet demand completely different fixes.
 
-### 17.1. Tách các thuộc tính phục vụ
+### 17.1. Separate Service Properties
 
-- **Availability:** API hoàn tất thành công?
-- **Latency:** HTTP/SDK/Query p95/p99 có còn trong SLO?
-- **Freshness:** GSI/Search/replica đã thấy mutation đến mốc nào?
-- **Correctness:** CAS, durability, transaction và idempotency có giữ bất biến?
-- **Recovery:** khi cluster/nền mạng ổn định, lỗi, hàng đợi và dữ liệu đã hồi phục chưa?
+- **Availability:** did the API complete successfully?
+- **Latency:** are HTTP/SDK/Query p95/p99 still within SLO?
+- **Freshness:** how far have GSI/Search/replicas caught up with mutations?
+- **Correctness:** do CAS, durability, transactions, and idempotency hold invariants?
+- **Recovery:** once cluster/network stabilizes, have errors, queues, and data recovered?
 
-Một health `UP` hay ping thành công không đủ trả lời cả năm.
+A green `UP` health status or passing ping cannot answer all five.
 
-## 18. SDK ping và diagnostics khi topology thay đổi
+## 18. SDK Ping and Diagnostics During Topology Changes
 
-Java SDK 3.x cung cấp `Cluster.ping()` và `Cluster.diagnostics()`; kết quả có ý nghĩa theo **dịch vụ, endpoint và thời điểm**.
+Java SDK 3.x provides `Cluster.ping()` and `Cluster.diagnostics()`; results are meaningful by **service, endpoint, and timestamp**.
 
 ~~~java
 import com.couchbase.client.java.Cluster;
@@ -601,33 +601,33 @@ public final class ClusterDiagnosticSampler {
         var ping = cluster.ping();
         var snapshot = cluster.diagnostics();
 
-        // Chuyển trạng thái theo service/endpoint thành
-        // metric hoặc log được redacted, có timestamp.
-        // Không trả raw report trên public HTTP endpoint.
+        // Convert per-service/endpoint statuses into timestamped
+        // metrics or redacted logs.
+        // Never return raw reports on public HTTP endpoints.
     }
 }
 ~~~
 
-- `ping` có thể thử reachability những service types/endpoints mà SDK hỗ trợ trong scope call.
-- `diagnostics` là snapshot client view, không tự thực hiện một business SQL++ hoặc KV operation tương đương.
-- Report thiếu Search có thể chỉ vì service không triển khai/chưa được SDK sử dụng, không phải chắc chắn DOWN.
-- Pod A và B có thể có client view khác nhau do routing, TLS/trust, thời điểm topology refresh hoặc network partition.
-- Một Query endpoint responsive không chứng minh named GSI online.
+- `ping` checks reachability to service types/endpoints supported by the SDK within the call scope.
+- `diagnostics` is a snapshot of the client's view; it does not execute an equivalent business SQL++ or KV operation.
+- Missing Search in a report may simply mean Search is undeployed/unused by the SDK, not definitely DOWN.
+- Pods A and B can hold different client views due to routing, TLS/trust, topology refresh timing, or network partitions.
+- A responsive Query endpoint does not prove a named GSI is online.
 
-### 18.1. Tránh reconnect storm do probe
+### 18.1. Avoid Probe-Induced Reconnect Storms
 
-Không gọi `Cluster.connect(...)` liên tục trong health handler để lấy diagnostics. Dùng `Cluster` do Spring quản lý, giới hạn tần suất/kích thước log và không công khai IP, port, certificate hoặc topology chi tiết.
+Never call `Cluster.connect(...)` repeatedly inside a health handler to gather diagnostics. Reuse the Spring-managed `Cluster`, bound log frequency/size, and never expose IPs, ports, certificates, or detailed topology publicly.
 
-### 18.2. Ping không thay request thật
+### 18.2. Ping Does Not Replace Real Requests
 
-Một check `Collection.exists` trên đúng collection thử được một KV operation; `SELECT RAW 1` thử Query Engine cơ bản; SQL++ theo `customerId` và `EXPLAIN` thử Query/Index path. Ba kết quả có phạm vi khác nhau.
+`Collection.exists` on the right collection tests one KV operation; `SELECT RAW 1` tests the basic Query Engine; SQL++ by `customerId` plus `EXPLAIN` tests the Query/Index path. Those three have different scopes.
 
-## 19. Mapping lỗi ứng dụng và HTTP status
+## 19. Mapping Application Errors and HTTP Statuses
 
-Không biến mọi lỗi từ repository thành HTTP 200/danh sách rỗng:
+Never turn every repository error into HTTP 200 / an empty list:
 
 ~~~java
-// Phản ví dụ: che giấu lỗi vận hành.
+// Anti-pattern: hiding operational failures.
 try {
     return orderService.customerHistory(customerId);
 } catch (RuntimeException ignored) {
@@ -635,31 +635,31 @@ try {
 }
 ~~~
 
-Một policy cần phân biệt:
+A policy should distinguish:
 
-| Nhóm | Response có thể phù hợp | Không được làm |
+| Group | Appropriate Response | Must Not Do |
 | --- | --- | --- |
-| Input invalid | 400/contract-specific | Retry Couchbase |
-| Document not found | 404 nếu đúng semantics | Coi Data Service down |
-| CAS/business conflict | 409/domain error | Gộp vào timeout |
-| Backend auth/RBAC lỗi | 5xx + alert nội bộ | Trả nguyên stacktrace/secret |
-| Dependency unavailable | 503 hoặc contract tương ứng | Trả success giả |
-| Gateway/backend deadline exceeded | 504/503 tùy architecture | Cho phép retry tạo ID mới |
-| Mutation outcome chưa rõ | Error/pending status có mã truy vết, theo contract | Khẳng định chắc chưa commit |
+| Invalid input | 400 / contract-specific | Retry Couchbase |
+| Document not found | 404 if semantics match | Treat as Data Service down |
+| CAS/business conflict | 409 / domain error | Lump into timeouts |
+| Backend auth/RBAC error | 5xx + internal alert | Return raw stack trace/secrets |
+| Dependency unavailable | 503 or contract equivalent | Return fake success |
+| Gateway/backend deadline exceeded | 504/503 per architecture | Allow retries generating new IDs |
+| Ambiguous mutation outcome | Error/pending status with trace code per contract | Assert definitely uncommitted |
 
-Không có một HTTP status cố định bắt buộc cho mọi deployment. Đối với API tạo Order, cần diễn giải rõ cho client: **retry cùng idempotency key** và có endpoint/trạng thái để kiểm chứng kết quả.
+No single fixed HTTP status applies universally to every deployment. For Order creation APIs, guide clients clearly: **retry with the same idempotency key** and provide an endpoint/status to verify the outcome.
 
-### 19.1. Phân loại qua SDK API thay vì parse text
+### 19.1. Classify via SDK APIs Rather Than Text Parsing
 
-Dựa trên exception class, error context hoặc retry reason thực của SDK/Spring Data version. Không phân loại bằng `exception.getMessage().contains("timeout")`, vì format thay đổi và message có thể chứa chi tiết nhạy cảm.
+Rely on actual exception classes, error contexts, or retry reasons in your SDK/Spring Data version. Never classify via `exception.getMessage().contains("timeout")`, as formats change and messages may include sensitive details.
 
-### 19.2. 202 Accepted không phải cách che lỗi ghi
+### 19.2. `202 Accepted` Is Not a Way to Hide Write Errors
 
-202 phù hợp khi ứng dụng đã **ghi nhận command đáng tin cậy** nhưng xử lý chưa hoàn tất. Nếu bản thân ghi nhận đã ambiguous, không tùy tiện trả 202 mà không có contract cho việc tra trạng thái.
+202 is appropriate when the app has **reliably recorded the command** yet background processing is not done. If recording itself was ambiguous, never return 202 casually without a status-lookup contract.
 
-## 20. Spring Boot liveness và readiness lúc cluster suy giảm
+## 20. Spring Boot Liveness and Readiness During Cluster Degradation
 
-Spring Boot Actuator có thể cung cấp:
+Spring Boot Actuator can expose:
 
 ~~~text
 /actuator/health
@@ -667,7 +667,7 @@ Spring Boot Actuator có thể cung cấp:
 /actuator/health/readiness
 ~~~
 
-Ví dụ cấu hình:
+Example configuration:
 
 ~~~yaml
 management:
@@ -682,13 +682,13 @@ management:
         include: health,info
 ~~~
 
-**Liveness** trả lời process/JVM có còn vận hành không. Nó **không nên phụ thuộc Couchbase** khi restart pod không sửa được shared database outage.
+**Liveness** answers whether the process/JVM is still operational. It **should not depend on Couchbase** when restarting pods cannot fix a shared database outage.
 
-**Readiness** quyết định pod có nên nhận traffic theo deployment contract. Có thể đưa một dependency thiết yếu vào readiness khi phù hợp, nhưng nếu cả cluster Query Service cùng lỗi, đưa Query vào readiness của mọi Orders pod có thể gây **all-pods-NotReady** dù KV detail routes vẫn phục vụ được.
+**Readiness** decides whether a pod should accept traffic under the deployment contract. You may include a critical dependency in readiness when warranted, yet if the entire Query Service cluster fails, putting Query into readiness for every Orders pod can cause **all-pods-NotReady** even when KV detail routes can still serve.
 
-### 20.1. Custom groups theo capability
+### 20.1. Custom Groups by Capability
 
-Nếu có custom HealthIndicator bean `queryEngine` được đăng ký thực trong context, có thể xuất group giám sát riêng:
+If a custom `HealthIndicator` bean `queryEngine` is registered in the context, you can expose a dedicated monitoring group:
 
 ~~~yaml
 management:
@@ -701,15 +701,15 @@ management:
           include: queryEngine
 ~~~
 
-Cần xác minh contributor ID và Spring Boot version; tên này không mặc định có sẵn. Không dùng Query/Index synthetic test nặng trong liveness.
+Verify contributor IDs and Spring Boot version; this name is not built in by default. Never run heavy Query/Index synthetic tests in liveness.
 
-### 20.2. Readiness không thay request-level resilience
+### 20.2. Readiness Does Not Replace Request-Level Resilience
 
-Probe chạy định kỳ; một vBucket có thể lỗi giữa hai lần probe hoặc chỉ một Query endpoint lỗi. Controller/service vẫn cần deadline, error mapping, cancellation và idempotency.
+Probes run periodically; a vBucket can fail between probes or only one Query endpoint may fail. Controllers/services still need deadlines, error mapping, cancellation, and idempotency.
 
-## 21. Kubernetes probes và restart storm
+## 21. Kubernetes Probes and Restart Storms
 
-Một ví dụ Deployment khi Actuator chạy cùng cổng HTTP phục vụ ứng dụng:
+Example Deployment when Actuator shares the main application HTTP port:
 
 ~~~yaml
 containers:
@@ -743,27 +743,27 @@ containers:
       failureThreshold: 3
 ~~~
 
-Giá trị chỉ minh họa, phải chọn theo workload/SLO.
+Values are illustrative only and must fit workload/SLOs.
 
-- `startupProbe` cho app thời gian khởi động.
-- `livenessProbe` có thể kích hoạt container restart khi process không khỏe.
-- `readinessProbe` điều khiển Service endpoints/traffic admission.
+- `startupProbe` gives the app time to initialize.
+- `livenessProbe` triggers container restarts when the process is truly unhealthy.
+- `readinessProbe` controls Service endpoints / traffic admission.
 
-### 21.1. Mất Couchbase không nhất thiết cần restart JVM
+### 21.1. Losing Couchbase Does Not Necessarily Require Restarting the JVM
 
-Một lần restart toàn bộ pods có thể tạo hàng loạt reconnect/TLS/bootstrap requests đúng lúc cluster đang phục hồi. Nếu SDK có thể refresh cấu hình và reconnect, giữ liveness độc lập dependency và alert riêng cho outage.
+Restarting every pod at once triggers a wave of reconnect/TLS/bootstrap requests just as the cluster is trying to recover. When the SDK can refresh configuration and reconnect, keep liveness independent of dependencies and alert separately on the outage.
 
-### 21.2. Đọc health ở đúng cổng
+### 21.2. Probe Health on the Right Port
 
-Một management port vẫn UP khi cổng HTTP chính bị nghẽn/hỏng. Dùng additional health endpoints trên main serving port khi phù hợp và Spring Boot version hỗ trợ; không lấy management-only status làm chứng minh toàn bộ business API chạy.
+A separate management port can remain UP while the main HTTP port is stuck or broken. Use additional health endpoints on the main serving port where appropriate and supported by your Spring Boot version; never treat management-only status as proof all business APIs work.
 
-### 21.3. Graceful shutdown và request đang dở
+### 21.3. Graceful Shutdown and In-Flight Requests
 
-Khi rollout/scale down, drain traffic, graceful shutdown và termination grace period giúp giảm requests bị cắt giữa chừng. Nhưng failover/network partition bất ngờ vẫn có thể ngắt write đúng lúc ACK, nên correctness policy vẫn bắt buộc.
+During rollouts/scale-downs, traffic draining, graceful shutdown, and termination grace periods cut down mid-flight aborted requests. Still, sudden failovers/network partitions can sever a write right at ACK time, so correctness policies remain mandatory.
 
-## 22. Circuit breaker, bulkhead và rate limiting theo capability
+## 22. Circuit Breakers, Bulkheads, and Rate Limiting Per Capability
 
-Đề xuất các capability riêng:
+Define capabilities individually:
 
 ~~~text
 orders.kv.read
@@ -773,27 +773,27 @@ products.search
 reports.analytics
 ~~~
 
-Nếu Query Service lỗi, breaker của `orders.list.sqlpp` có thể mở trong khi đường KV detail vẫn chạy. Một breaker gộp “Couchbase” có thể làm tê liệt cả chức năng khỏe khi một subsystem lỗi.
+If the Query Service fails, the `orders.list.sqlpp` breaker can open while the KV detail route keeps running. A single monolithic “Couchbase” breaker paralyzes healthy features when one subsystem fails.
 
-### 22.1. Đừng tính mọi 404/409 thành dependency failure
+### 22.1. Do Not Count Every 404/409 as a Dependency Failure
 
-Order không có key hoặc optimistic lock conflict có thể là business outcome hợp lệ. Breaker/alerts nên phân loại **timeout/unavailable/permission** khác **not-found/conflict/validation** theo contract. Cần thử classifier.
+Missing Order keys or optimistic lock conflicts can be valid business outcomes. Breakers/alerts should distinguish **timeout/unavailable/permission** from **not-found/conflict/validation** per contract. Unit-test the classifier.
 
-### 22.2. Bulkhead và queue budget
+### 22.2. Bulkheads and Queue Budgets
 
-Một concurrency limit cho SQL++ reports ngăn reports chiếm toàn bộ tài nguyên service, nhưng khi hết permit phải có wait timeout hoặc reject policy. Không xếp hàng vô hạn vì queue delay cộng SDK timeout vượt HTTP budget.
+A concurrency limit for SQL++ reports prevents reports from starving the entire service, yet once permits are exhausted there must be a wait timeout or rejection policy. Never queue unboundedly, as queue wait plus SDK timeout blows through the HTTP budget.
 
-### 22.3. Half-open probes nhẹ
+### 22.3. Lightweight Half-Open Probes
 
-Khi thử đóng breaker sau outage, không cho mọi pod chạy SQL++ `REQUEST_PLUS` sắp xếp hàng triệu rows. Dùng read-only/short-deadline checks có giới hạn, sau đó theo dõi error rate/p99 thật.
+When testing whether to close a breaker after an outage, never let every pod fire `REQUEST_PLUS` SQL++ sorting millions of rows. Use bounded, read-only/short-deadline checks, then watch real error rates and p99.
 
-### 22.4. Breaker không bảo đảm exactly-once
+### 22.4. Breakers Do Not Guarantee Exactly-Once
 
-Nó ngăn calls mới, không biết mutation timeout đã commit chưa. Domain vẫn cần stable operation ID, command fingerprint, state machine và reconciliation.
+Breakers block new calls; they cannot tell whether a timed-out mutation already committed. The domain still needs stable operation IDs, command fingerprints, state machines, and reconciliation.
 
-## 23. Reactive Spring Data khi mạng chập chờn
+## 23. Reactive Spring Data on Flaky Networks
 
-Với `ReactiveCouchbaseRepository`/`ReactiveCouchbaseTemplate`, một `Mono`/`Flux` thường thực hiện I/O lúc subscribe. Mẫu retry **chỉ cho KV read-only**, với classifier riêng theo SDK version:
+With `ReactiveCouchbaseRepository`/`ReactiveCouchbaseTemplate`, a `Mono`/`Flux` typically runs I/O upon subscription. A retry pattern **strictly for read-only KV**, with a custom classifier per SDK version:
 
 ~~~java
 import java.time.Duration;
@@ -824,57 +824,57 @@ public final class ReactiveOrderRead {
     }
 }
 
-// ReadFailureClassifier là abstraction ứng dụng:
-// cần triển khai và unit-test theo taxonomy exception thật.
+// ReadFailureClassifier is an application abstraction:
+// implement and unit-test against the real exception taxonomy.
 ~~~
 
-**Không áp dụng nguyên mẫu này cho write/transaction.** Nó cũng cần giới hạn HTTP/SDK budget; SDK có thể đã tự retry một số lỗi trước khi Reactor thấy exception.
+**Do not apply this pattern as-is to writes/transactions.** It must also respect HTTP/SDK budgets; the SDK may already retry some failures before Reactor sees the exception.
 
-### 23.1. Không block WebFlux event loop
+### 23.1. Never Block the WebFlux Event Loop
 
 ~~~java
-// Phản ví dụ:
+// Anti-pattern:
 var result = reactiveOrders.get(id).block();
 ~~~
 
-Khi dependency chậm, blocking event loop làm HTTP p99 xấu và có thể khiến liveness timeout giả. Dùng reactive chain, timeouts/backpressure và cancellation được xử lý đúng.
+When a dependency slows down, blocking the event loop ruins HTTP p99 and can trigger false liveness timeouts. Use reactive chains, timeouts/backpressure, and proper cancellation handling.
 
-### 23.2. Cancellation không tự đồng nghĩa rollback
+### 23.2. Cancellation Does Not Automatically Mean Rollback
 
-Client đóng kết nối HTTP hoặc cancel `Mono` không bảo đảm mutation phía server bị hủy kịp trước khi áp dụng. Với write, vẫn cần xác minh outcome và idempotency.
+The client closing HTTP or canceling a `Mono` does not guarantee a server-side mutation is aborted before being applied. For writes, outcome verification and idempotency are still needed.
 
-### 23.3. Timer trước/sau retry khác nghĩa
+### 23.3. Timers Before vs. After Retries Mean Different Things
 
-Một Timer bên trong `retryWhen` có thể đo các attempts; Timer ngoài có thể đo logical call gồm backoff/retry. Ghi nhãn rõ để không biến một HTTP request thành nhiều business requests trong dashboard.
+A Timer inside `retryWhen` measures individual attempts; an outer Timer measures the logical call including backoff/retries. Label clearly so one HTTP request does not appear as multiple business requests on dashboards.
 
-## 24. Chẩn đoán network partition theo tầng
+## 24. Diagnosing Network Partitions Layer by Layer
 
-Một pod timeout không có nghĩa toàn cluster đã failover. Điều tra:
+One pod timing out does not mean the whole cluster failed over. Investigate:
 
-1. DNS resolution từ đúng **pod bị lỗi**.
-2. TCP/TLS reachability tới endpoints SDK khám phá, không chỉ seed.
-3. Firewall, NetworkPolicy, NAT/alternate addresses và service mesh.
-4. Certificate trust, hostname/SAN, secret rotation, identity.
-5. SDK `ping`/`diagnostics` giữa pod lỗi và pod lành.
-6. Node/zone routing, packet loss/latency và endpoint status.
-7. CPU/GC, thread starvation và application admission queues.
-8. Quyền RBAC đúng bucket/scope/collection và operation.
-9. Query vs KV service type, namespace/index state khác nhau.
-10. Server cluster events/status từ công cụ quản trị được cấp quyền.
+1. DNS resolution from **the exact failing pod**.
+2. TCP/TLS reachability to SDK-discovered endpoints, not just seeds.
+3. Firewalls, `NetworkPolicy`, NAT/alternate addresses, and service mesh.
+4. Certificate trust, hostname/SAN, secret rotation, and identity.
+5. SDK `ping`/`diagnostics` comparing the failing pod vs. a healthy pod.
+6. Node/zone routing, packet loss/latency, and endpoint statuses.
+7. CPU/GC, thread starvation, and application admission queues.
+8. RBAC permissions on the exact bucket/scope/collection and operations.
+9. Query vs. KV service types and different namespace/index states.
+10. Server cluster events/status from authorized management tools.
 
-### 24.1. Seed reachable chưa có nghĩa cluster endpoints reachable
+### 24.1. Reachable Seeds Do Not Mean Cluster Endpoints Are Reachable
 
-SDK có thể nhận topology với địa chỉ node khác seed; trong NAT/Kubernetes, địa chỉ được quảng bá có thể không route từ pod. Kiểm tra đường thực tế của **app → endpoints**, không chỉ DNS seed.
+The SDK may receive topology with node addresses different from the seed; under NAT/Kubernetes, advertised addresses may be unroutable from pods. Test the real **app → endpoints** path, not just seed DNS.
 
-### 24.2. TLS, authentication và authorization khác nhau
+### 24.2. TLS, Authentication, and Authorization Differ
 
-TLS handshake failed, password/token không hợp lệ và permission denied là các tầng khác nhau. Đừng tăng retry hoặc index quota để sửa certificate SAN mismatch hay thiếu role `SELECT`.
+TLS handshake failures, invalid passwords/tokens, and permission denied sit at different layers. Never raise retries or index quotas to fix a certificate SAN mismatch or a missing `SELECT` role.
 
-### 24.3. Không public raw diagnostics
+### 24.3. Never Expose Raw Diagnostics Publicly
 
-Host/IP, certificate details, connection strings và Query parameters phải nằm trong operator logs/diagnostics có RBAC, audit, retention. HTTP response cho end user chỉ cần mã lỗi an toàn và request ID.
+Hosts/IPs, certificate details, connection strings, and Query parameters belong in operator logs/diagnostics protected by RBAC, auditing, and retention. End-user HTTP responses only need a safe error code and request ID.
 
-## 25. XDCR/đa cluster: failover vùng khác failover node
+## 25. XDCR / Multi-Cluster: Regional Failover Differs from Node Failover
 
 ~~~mermaid
 flowchart LR
@@ -884,44 +884,44 @@ flowchart LR
     R["Reader after regional failover"] --> B
 ~~~
 
-**Phải tách rõ:**
+**Clearly separate:**
 
-- Failover vBucket/Data node **trong một cluster**.
-- Chuyển traffic ứng dụng sang **cluster khác**, thường cần DNS/config/routing/orchestration; SDK refresh topology của A không tự thay Cluster A bằng Cluster B.
-- Replication status, backlog, target freshness và conflict resolution.
-- Read-after-write qua các regions và multi-writer idempotency.
-- Query/GSI consistency **trên cluster đích**, không suy từ cluster nguồn.
+- vBucket/Data node failover **within one cluster**.
+- Shifting application traffic to **another cluster**, usually requiring DNS/config/routing/orchestration; the SDK refreshing A's topology never swaps Cluster A for Cluster B automatically.
+- Replication status, backlog, target freshness, and conflict resolution.
+- Cross-region read-after-write and multi-writer idempotency.
+- Query/GSI consistency **on the target cluster**, never inferred from the source cluster.
 
-### 25.1. RTO và RPO
+### 25.1. RTO and RPO
 
-**RTO** là mục tiêu thời gian phục hồi phục vụ; **RPO** là mức mất dữ liệu/trễ dữ liệu chấp nhận được. Chúng không tự được bảo đảm bởi cấu hình durability của cluster A hay `REQUEST_PLUS` trên A. Phải có kiến trúc, monitoring và disaster-recovery drills riêng.
+**RTO** is the Recovery Time Objective for restoring service; **RPO** is the acceptable data loss/lag window. Neither is guaranteed automatically by Cluster A's durability config or `REQUEST_PLUS` on A. Dedicated architecture, monitoring, and DR drills are required.
 
-### 25.2. Tránh duplicate Orders xuyên region
+### 25.2. Preventing Duplicate Orders Across Regions
 
-Nếu hai clusters tạm xử lý cùng idempotency key trước khi replicate, có thể tạo hai trạng thái độc lập. Cần chính sách multi-region identity, write ownership, reconciliation và conflict resolution, không mặc định XDCR là transaction toàn cầu.
+If two clusters briefly process the same idempotency key before replicating, two independent states can arise. You need multi-region identity, write ownership, reconciliation, and conflict resolution policies—never assume XDCR acts as a global transaction.
 
-## 26. Quan sát thời điểm lỗi, quá trình chuyển trạng thái và hồi phục
+## 26. Observing Failure Onset, State Transitions, and Recovery
 
-Một dashboard hữu ích trong failover/rebalance không chỉ có một biểu đồ “Couchbase UP”. Nó phải đủ để trả lời **đường nào lỗi, ở node/pod nào, trong bao lâu, sau đó đã thực sự phục hồi chưa**.
+A useful dashboard during failover/rebalance needs more than “Couchbase UP”. It must answer **which path failed, on which node/pod, for how long, and whether it has truly recovered**.
 
-| Lớp quan sát | Tín hiệu cần có | Ý nghĩa |
+| Observation Layer | Signals Needed | Meaning |
 | --- | --- | --- |
-| **HTTP/user impact** | Request rate, 5xx, p95/p99, retry từ client | Người dùng bị ảnh hưởng ra sao |
-| **Spring application** | Logical commands, in-flight, admission wait/rejected | Có overload/retry amplification? |
-| **KV SDK** | Get/insert/replace latency, timeout, ambiguous outcomes | Data path và write correctness |
-| **SQL++ SDK** | Query duration/errors, client context ID | Query path và correlation |
-| **SDK endpoints** | Ping/diagnostics theo service và pod | Topology/reachability recovery |
+| **HTTP/user impact** | Request rate, 5xx, p95/p99, client retries | How users are impacted |
+| **Spring application** | Logical commands, in-flight, admission wait/rejected | Overload or retry amplification? |
+| **KV SDK** | Get/insert/replace latency, timeouts, ambiguous outcomes | Data path and write correctness |
+| **SQL++ SDK** | Query duration/errors, client context ID | Query path and correlation |
+| **SDK endpoints** | Ping/diagnostics by service and pod | Topology/reachability recovery |
 | **Data Service** | Node/vBucket state, KV latency, failover events | Ownership/replica health |
 | **Query Service** | Active/queued, errors, CPU/memory, slow requests | SQL++ recovery |
 | **Index Service** | Named GSI state, mutation backlog, scan latency | Index availability/freshness |
-| **Kubernetes/network** | Pod restarts, readiness transitions, DNS/TLS errors | Pod-local so với shared outage |
-| **Business correctness** | Duplicate prevention, pending commands, reconciliation | Không mất/nhân đôi Order |
+| **Kubernetes/network** | Pod restarts, readiness transitions, DNS/TLS errors | Pod-local vs. shared outage |
+| **Business correctness** | Duplicate prevention, pending commands, reconciliation | No lost or duplicated Orders |
 
-Tên meter/field cụ thể phụ thuộc Couchbase Server, SDK, Micrometer và monitoring stack version; **không giả định** một time-series name tồn tại ở mọi triển khai.
+Exact meter/field names depend on Couchbase Server, SDK, Micrometer, and monitoring stack versions; **never assume** a time-series name exists in every deployment.
 
-### 26.1. Ghi thời điểm bằng correlation và mốc UTC
+### 26.1. Recording Timestamps with Correlation and UTC Anchors
 
-Một event log do ứng dụng tự thiết kế:
+An application-defined event log:
 
 ~~~text
 timestamp=2026-11-25T10:05:07Z
@@ -935,148 +935,148 @@ elapsedMs=1400
 pod=orders-api-a
 ~~~
 
-Không log customerId, payment token, Order JSON hay private topology ra kênh công khai. ID này dùng cho logs/traces có retention và quyền truy cập phù hợp, **không làm metric label**.
+Never log `customerId`, payment tokens, Order JSON, or private topology to public channels. Keep this ID in logs/traces with proper retention and access control, **not as a metric label**.
 
-### 26.2. Phân biệt request attempts với logical business operations
+### 26.2. Separate Request Attempts from Logical Business Operations
 
-Trong outage, một logical create command có thể tạo nhiều attempts vì SDK, service hoặc gateway retry. Dashboard phải có **operations_requested**, **attempts**, **committed/verified**, **ambiguous_pending**, **deduplicated**, **rejected** theo policy. Không tính attempts là số đơn hàng thực sự đã tạo.
+During an outage, one logical create command can produce multiple attempts across SDK, service, and gateway retries. Dashboards should separate `operations_requested`, `attempts`, `committed/verified`, `ambiguous_pending`, `deduplicated`, and `rejected` per policy. Never count raw attempts as actual Orders created.
 
-### 26.3. Định nghĩa “đã hồi phục” có nhiều mức
+### 26.3. “Recovered” Has Multiple Criteria
 
-- Mạng/SDK lại reach được endpoints.
-- KV get và mutations phục vụ đúng deadline.
-- SQL++/Index Service theo named index phục vụ lại.
-- GSI freshness đáp ứng SLO.
-- Pending write/transaction outcomes được reconcile.
-- 5xx, retry rate và p99 trở lại mục tiêu.
-- Không còn queue/pod flapping do probe hoặc reconnect storm.
+- Network/SDK can reach endpoints again.
+- KV gets and mutations complete within deadlines.
+- SQL++/Index Service for named indexes are serving again.
+- GSI freshness meets SLOs.
+- Pending write/transaction outcomes are reconciled.
+- 5xx, retry rates, and p99 return to target.
+- No ongoing queue/pod flapping from probes or reconnect storms.
 
-Một cluster UI xanh không thay thế các kiểm tra functional SLO này.
+A green cluster UI does not replace verifying these functional SLOs.
 
-## 27. Incident A: failover khi một Order đang được tạo
+## 27. Incident A: Failover While an Order Is Being Created
 
-**Kịch bản giả định:**
-
-~~~text
-09:00:00  Client gửi POST /orders kèm idempotencyKey=A1
-09:00:01  API dùng document key ổn định từ A1
-09:00:02  SDK gửi KV insert
-09:00:03  Mạng/owner bị gián đoạn trước khi client nhận ACK
-09:00:04  API ghi ambiguous outcome, không tạo ID mới
-09:00:07  Cluster/SDK bắt đầu phục hồi đường KV
-09:00:10  Client kiểm tra trạng thái hoặc retry với A1
-~~~
-
-**Hướng điều tra và xử lý:**
-
-1. Kiểm tra account, collection, quyền, durable write options và loại timeout thực từ SDK.
-2. Ghi nhận command fingerprint + idempotency key, không log raw payload.
-3. Nếu write outcome chưa rõ, không khẳng định Order chưa tồn tại.
-4. Khi KV path khả dụng, đọc lại **đúng document key**.
-5. Nếu document tồn tại và fingerprint khớp, xác minh business state rồi trả trạng thái tương ứng.
-6. Nếu không có document, cân nhắc retry insert với **cùng key** theo policy; tránh ID mới.
-7. Nếu document tồn tại nhưng fingerprint khác, trả conflict và điều tra collision/reuse.
-8. Đối chiếu Inventory, Payment hoặc downstream events qua transaction/outbox/reconciliation.
-9. Quan sát failover events, SDK endpoint recovery, ambiguous write rate và số deduplicated commands.
-10. Kiểm tra user-visible outcome, không chỉ hết exception.
-
-**Tiêu chí đúng:** Cùng một command không tự tạo hai Orders và hệ thống không báo xác nhận thanh toán khi chưa có bằng chứng nghiệp vụ tương ứng.
-
-### 27.1. Nếu client rời đi trong lúc chưa rõ kết quả?
-
-Ứng dụng cần API truy vấn trạng thái theo stable operation ID, hoặc một background workflow/reconciliation đã được thiết kế **trong chính ứng dụng**, không dựa vào một SDK retry bất tận. Đội vận hành phải có số lượng pending và age distribution để phát hiện các yêu cầu mắc kẹt.
-
-### 27.2. Replica promotion và dữ liệu mới nhất
-
-Không mặc định document được bảo vệ giống nhau trong mọi durability/replica topology. Đối chiếu cấu hình durability của write, số replica và sự kiện cluster để phân tích nguy cơ mất dữ liệu theo contract đã chọn.
-
-## 28. Incident B: rebalance làm SQL++ p99 tăng
-
-**Kịch bản giả định:**
+**Hypothetical scenario:**
 
 ~~~text
-10:00  Rebalance được khởi động theo kế hoạch
-10:04  Data/Index network và disk I/O tăng
-10:06  Query p99 tăng, một số request timeout
-10:08  Index mutation backlog tăng
-10:09  REQUEST_PLUS query chờ lâu
-10:11  KV get vẫn gần latency baseline
-10:20  Rebalance hoàn tất
-10:24  Query p99 và backlog giảm dần
+09:00:00  Client sends POST /orders with idempotencyKey=A1
+09:00:01  API derives a stable document key from A1
+09:00:02  SDK sends KV insert
+09:00:03  Network/owner interrupted before client gets ACK
+09:00:04  API records ambiguous outcome, creates no new ID
+09:00:07  Cluster/SDK begins recovering KV path
+09:00:10  Client checks status or retries with A1
 ~~~
 
-Một Query timeout trong cửa sổ này **không đủ để kết luận toàn cluster down**.
+**Investigation and handling steps:**
 
-Các bước:
+1. Check account, collection, permissions, durable write options, and actual SDK timeout type.
+2. Record command fingerprint + idempotency key without logging raw payloads.
+3. On an unclear write outcome, never assert the Order does not exist.
+4. Once KV path is usable, read back **the exact document key**.
+5. If the document exists and fingerprint matches, verify business state and return the corresponding status.
+6. If the document does not exist, consider retrying insert with **the same key** per policy; avoid generating a new ID.
+7. If the document exists with a different fingerprint, return conflict and investigate key collision/reuse.
+8. Cross-check Inventory, Payment, or downstream events via transaction/outbox/reconciliation.
+9. Monitor failover events, SDK endpoint recovery, ambiguous write rate, and deduplicated command counts.
+10. Verify user-visible outcomes, not just the absence of exceptions.
 
-1. Lấy timeline rebalance và phạm vi nodes/services/indexes tham gia.
-2. So Index Service updates/s, scans/s, memory, disk I/O, named-index states.
-3. So Query Service CPU/memory, queued/active, errors và request profiling khi có.
-4. Xác minh `EXPLAIN` của SQL++ thực, index có bị thay đổi không.
-5. Tách consistency wait của `REQUEST_PLUS` khỏi sort/fetch/query queue.
-6. Kiểm tra client retries/timeout budgets và API admission waiting.
-7. Cân nhắc giảm reports non-critical trong maintenance window theo policy.
-8. Đo **thời gian sau khi rebalance kết thúc** để backlog và SLO quay về baseline.
+**Correctness criterion:** One command never silently creates two Orders, and the system never confirms payment without corresponding business evidence.
 
-**Không khắc phục mù** bằng cách chuyển toàn bộ sang `NOT_BOUNDED`, tăng mọi timeout hoặc build thêm indexes khi cluster đã chịu áp lực. Quyết định cần giữ business freshness và có khả năng rollback.
+### 27.1. What If the Client Disconnects While the Outcome Is Unknown?
 
-### 28.1. Quản lý kỳ vọng trong maintenance
+The application needs a status-query API by stable operation ID, or a background reconciliation workflow built **inside the application itself**, rather than relying on endless SDK retries. Operations should track pending counts and age distributions to catch stuck commands.
 
-Ngay cả planned rebalance cũng cần một capacity/performance budget và kênh thông báo. Nếu một lớp API có SLO nghiêm ngặt, thử khả năng chịu rebalance trên lab có topology tương tự và chọn maintenance window/traffic policies trước khi áp dụng.
+### 27.2. Replica Promotion and Latest Data
 
-## 29. Incident C: chỉ một pod không kết nối được sau topology change
+Do not assume documents enjoy identical protection under every durability/replica topology. Cross-check write durability settings, replica counts, and cluster events to assess data-loss risk under your chosen contract.
 
-**Tình huống giả định:**
+## 28. Incident B: Rebalance Drives Up SQL++ p99
+
+**Hypothetical scenario:**
+
+~~~text
+10:00  Planned rebalance starts
+10:04  Data/Index network and disk I/O increase
+10:06  Query p99 rises, some requests time out
+10:08  Index mutation backlog grows
+10:09  REQUEST_PLUS queries wait longer
+10:11  KV get stays near baseline latency
+10:20  Rebalance finishes
+10:24  Query p99 and backlog gradually drop
+~~~
+
+A Query timeout inside this window **is not enough to declare the entire cluster down**.
+
+Steps:
+
+1. Capture the rebalance timeline and which nodes/services/indexes are involved.
+2. Compare Index Service updates/s, scans/s, memory, disk I/O, and named-index states.
+3. Compare Query Service CPU/memory, queued/active counts, errors, and request profiles if available.
+4. Verify `EXPLAIN` on real SQL++ to see whether plans changed.
+5. Separate `REQUEST_PLUS` consistency waits from sort/fetch/query queues.
+6. Inspect client retries/timeout budgets and API admission waiting.
+7. Consider throttling non-critical reports during the maintenance window per policy.
+8. Measure **how long after rebalance finishes** it takes for backlogs and SLOs to return to baseline.
+
+**Do not remediate blindly** by switching everything to `NOT_BOUNDED`, raising every timeout, or building new indexes while the cluster is already under pressure. Decisions must preserve business freshness and remain reversible.
+
+### 28.1. Managing Expectations During Maintenance
+
+Even a planned rebalance needs a capacity/performance budget and communication channel. If an API tier has strict SLOs, test rebalance tolerance in a lab with matching topology and choose maintenance windows/traffic policies beforehand.
+
+## 29. Incident C: Only One Pod Loses Connectivity After a Topology Change
+
+**Hypothetical situation:**
 
 ~~~text
 Pod orders-a  KV get OK, SQL++ OK
-Pod orders-b  KV get timeout, SQL++ có thể OK
+Pod orders-b  KV get timeout, SQL++ possibly OK
 Pod orders-c  KV get OK, SQL++ OK
 Cluster UI    nodes healthy / rebalance done
 ~~~
 
-Không thể kết luận Data Service chết toàn cluster chỉ vì `orders-b` timeout.
+You cannot conclude Data Service is down cluster-wide simply because `orders-b` is timing out.
 
-**Cây nguyên nhân cần kiểm tra:**
+**Cause tree to inspect:**
 
-- Pod B nằm ở node/zone có routing khác?
-- DNS seed resolve khác, service discovery/SDK endpoint view khác?
-- Các discovered Data endpoints có địa chỉ không reach được từ B?
-- Pod B có NetworkPolicy/egress rules, mesh sidecar hoặc NAT khác?
-- TLS truststore/certificate/secret của B có lỗi/mất đồng bộ?
-- SDK Cluster bean của B có tạo nhiều lần hoặc đang bootstrap liên tục?
-- JVM B bị starvation/GC hoặc blocking event loop?
-- Một vBucket owner nhất định không reachable từ B?
-- Application cache/chính sách retry của B khác image/config rollout?
+- Is pod B on a node/zone with different routing?
+- Does DNS seed resolution, service discovery, or SDK endpoint view differ?
+- Are some discovered Data endpoints unroutable from B?
+- Does pod B have different `NetworkPolicy`/egress rules, mesh sidecars, or NAT?
+- Are B's TLS truststore/certificates/secrets broken or out of sync?
+- Did pod B instantiate multiple SDK `Cluster` beans or get stuck bootstrapping?
+- Is JVM B suffering starvation/GC or a blocked event loop?
+- Is one specific vBucket owner unreachable from B?
+- Did B's application cache/retry config diverge in an image/config rollout?
 
-### 29.1. Phép thử có kiểm soát
+### 29.1. Controlled Verification
 
-Từ **pod B** hoặc debug pod cùng network context được ủy quyền, xác minh DNS, TCP/TLS tới **đúng service endpoints**. Sau đó dùng SDK `ping`/`diagnostics` và read-only KV operation trên đúng collection. Không chỉ test seed hostname.
+From **pod B** (or an authorized debug pod in the same network context), check DNS and TCP/TLS to **the exact service endpoints**. Then run SDK `ping`/`diagnostics` and a read-only KV operation on the right collection. Do not test only the seed hostname.
 
-### 29.2. Mức ảnh hưởng và phục hồi
+### 29.2. Impact and Recovery
 
-Có thể cho B NotReady nếu nó không còn phục vụ được traffic contract, nhưng liveness restart có thể chỉ làm sự cố tệ hơn nếu network path không đổi. Khôi phục NetworkPolicy/route/secret/config là cách sửa root cause; đo lại theo **pod B**, không chỉ cluster aggregate.
+Marking B NotReady makes sense if it can no longer meet the traffic contract, whereas a liveness restart may only worsen things if the network path has not changed. Fixing the `NetworkPolicy`/route/secret/config addresses root cause; re-measure **specifically on pod B**, not only cluster aggregates.
 
-## 30. Unit tests cho retry, idempotency và error classification
+## 30. Unit Tests for Retries, Idempotency, and Error Classification
 
-Các tests không cần Couchbase thật có thể dùng fake gateway để mô phỏng failure sequences mà không phá hoại cluster.
+Tests that do not require a real Couchbase cluster can use fake gateways to simulate failure sequences without harming a cluster.
 
-| Trường hợp | Hành vi cần xác minh |
+| Case | Behavior to Verify |
 | --- | --- |
-| Read-only KV bị transient timeout một lần | Retry có giới hạn theo classifier, giữ cùng logical request |
-| KV read trả not-found hợp lệ | Không retry vô ích, trả 404/domain outcome |
-| Backend permission denied | Không retry vô hạn; error/alert phân loại đúng |
-| Create Order nhận ambiguous write | Không sinh key mới; giữ status chưa rõ |
-| Retry create cùng key và document đã tồn tại | Verify fingerprint/state, không tạo duplicate |
-| Key giống nhưng payload fingerprint khác | Báo conflict thay vì coi idempotent success |
-| CAS mismatch | Re-read và kiểm tra business precondition trước retry |
-| Transaction callback bị chạy lại | Không gọi payment/email không-idempotent trong callback |
-| Query/Index outage, KV khỏe | Circuit breaker Query không chặn route KV lành |
-| Breaker open | Từ chối/fallback phù hợp, không gọi SDK liên tục |
-| Reactive cancellation | Không log write chắc chắn chưa thực thi |
-| Retry attempts quá budget | Fail bounded, không giữ request vô hạn |
+| Read-only KV hits one transient timeout | Bounded retry per classifier, preserving same logical request |
+| KV read returns valid not-found | No pointless retry; returns 404/domain outcome |
+| Backend permission denied | No infinite retry; error/alert classified properly |
+| Create Order hits ambiguous write | No new key generated; preserves uncertain status |
+| Retry create with same key and existing document | Verify fingerprint/state; no duplicate created |
+| Same key but different payload fingerprint | Report conflict instead of treating as idempotent success |
+| CAS mismatch | Re-read and check business preconditions before retrying |
+| Transaction callback re-executed | No non-idempotent payment/email calls inside callback |
+| Query/Index outage while KV healthy | Query circuit breaker does not block healthy KV routes |
+| Breaker open | Reject/fallback appropriately without hammering SDK |
+| Reactive cancellation | Do not log write as definitely uncommitted |
+| Retry attempts exceed budget | Fail boundedly without holding requests forever |
 
-### 30.1. Mẫu JUnit với fake phân loại lỗi
+### 30.1. JUnit Sample with Failure Classifier Fake
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -1117,220 +1117,220 @@ class RetryPolicyContractTest {
     }
 }
 
-// RetryDecisionPolicy / FailureCategory là abstraction
-// của ứng dụng cần tự triển khai; ví dụ mô tả contract test.
+// RetryDecisionPolicy / FailureCategory are application
+// abstractions to implement; example illustrates a contract test.
 ~~~
 
-Mục tiêu là chứng minh **chính sách của application**, không giả định SDK có chính những enum/classes này. Test phải bổ sung deadline/attempt cap và state verification logic, không chỉ một boolean.
+The goal is proving **application policy**, not assuming the SDK ships those exact enums/classes. Tests should add deadline/attempt caps and state-verification logic, not merely one boolean.
 
-### 30.2. Test log và metrics không được lộ PII
+### 30.2. Test That Logs and Metrics Never Leak PII
 
-Dùng sample customer/email giả rồi assert logs/tags không chứa raw values. Đo `retry_attempts`, `ambiguous_pending` và `deduplicated_commands` bằng labels service/operation/outcome hữu hạn, không dùng idempotencyKey làm Prometheus label.
+Use fake customer/email samples and assert that logs/tags contain no raw values. Measure `retry_attempts`, `ambiguous_pending`, and `deduplicated_commands` with finite service/operation/outcome labels—never use `idempotencyKey` as a Prometheus label.
 
-## 31. Integration/fault tests trên cluster lab có kiểm soát
+## 31. Controlled Integration/Fault Tests on a Lab Cluster
 
-Trên **cluster thử nghiệm được ủy quyền**, có số nodes/replicas và service placement gần production, thiết kế các pha:
+On an **authorized test cluster** with node/replica counts and service placement close to production, structure phases:
 
-1. Baseline: healthy KV read/write và SQL++ query trên GSI online.
-2. Warm-up SDK/Java application, ghi p95/p99 và error baseline.
-3. Tạo một Order với key cố định/fixture riêng, xác nhận trạng thái.
-4. Bắt đầu rebalance **trên lab**, vừa thực hiện workload có giới hạn.
-5. Theo dõi SDK endpoint reports, KV errors, Query p99, Index backlog.
-6. Thử ngắt kết nối từ **một client/pod lab**, phân biệt với node failover.
-7. Thử node failover lab khi cluster được thiết kế đủ replica và có rollback.
-8. Trong write ambiguity test, kiểm tra hệ thống không tạo duplicate với cùng key.
-9. Trong transaction test, kiểm tra callbacks không thực hiện side effect ngoài.
-10. Sau recovery, kiểm tra query freshness, outstanding operations và latency.
-11. Thu metadata cần thiết, cleanup fixtures, khôi phục topology.
-12. Báo RTO/RPO thực đo và những giới hạn của thí nghiệm.
+1. Baseline: healthy KV read/write and SQL++ queries on an online GSI.
+2. Warm up SDK/Java app; record baseline p95/p99 and errors.
+3. Create an Order with a fixed key/isolated fixture and verify state.
+4. Start a rebalance **in the lab** while running a bounded workload.
+5. Observe SDK endpoint reports, KV errors, Query p99, and Index backlog.
+6. Test disconnecting **one lab client/pod**, distinct from node failover.
+7. Test lab node failover when the cluster has sufficient replicas and a rollback plan.
+8. In write-ambiguity tests, verify the system creates no duplicates under the same key.
+9. In transaction tests, verify callbacks execute no external side effects.
+10. Post-recovery, check query freshness, outstanding operations, and latency.
+11. Collect needed metadata, clean up fixtures, and restore topology.
+12. Report measured RTO/RPO and experiment limitations.
 
-### 31.1. Bảng kỳ vọng trước khi thử
+### 31.1. Pre-Test Expectations Table
 
-| Phép thử | Điều cần ghi nhận | Không được giả định |
+| Test | What to Record | Must Not Assume |
 | --- | --- | --- |
-| Data node bị mất trong lab | KV routing recovery/error/latency | Mọi write đều survived nếu không xét durability |
+| Data node lost in lab | KV routing recovery/errors/latency | Every write survived without checking durability |
 | Rebalance | Tail latency, Index backlog, recovery time | Zero latency impact |
-| Client network partition | SDK config/endpoint errors ở một pod | Cluster chắc đã failover |
-| Query Service unavailable | SQL++ failure, KV có thể còn OK | Tất cả service chết |
-| GSI rebuild/lag | Query plan/freshness/REQUEST_PLUS wait | Query Engine `SELECT RAW 1` fail |
-| Commit response thất lạc | Unknown transaction outcome handling | Exception đồng nghĩa chắc rollback |
-| Full outage | Circuit breaker/bulkhead/load shedding | Retry vô hạn giúp phục hồi |
+| Client network partition | SDK config/endpoint errors on one pod | Cluster definitely failed over |
+| Query Service unavailable | SQL++ failure, KV may remain OK | All services are dead |
+| GSI rebuild/lag | Query plan/freshness/`REQUEST_PLUS` wait | Query Engine `SELECT RAW 1` fails |
+| Lost commit response | Unknown transaction outcome handling | Exception guarantees rollback |
+| Full outage | Circuit breaker/bulkhead/load shedding | Infinite retries bring recovery |
 
-### 31.2. Không fault-inject lên production
+### 31.2. Never Inject Faults in Production
 
-Các thao tác network cut, rebalance, failover, kill node, shrink disk hoặc thay NetworkPolicy có thể gây data availability/correctness impact. Chỉ làm trong lab theo authorization, plan và rollback. Không tự kích hoạt destructive operations chỉ để xem metrics.
+Cutting networks, rebalancing, failing over, killing nodes, shrinking disks, or altering `NetworkPolicy` can impact data availability and correctness. Run them only in a lab with authorization, a plan, and rollback. Never trigger destructive operations just to inspect metrics.
 
-### 31.3. Không assert thời gian phục hồi cố định
+### 31.3. Never Assert Fixed Recovery Times
 
-Một test `Thread.sleep(500)` rồi assert phải phục hồi có thể flaky/thiếu thực tế. Dùng bounded eventual assertions theo budget test, ghi thời gian thực tế và xem lỗi nếu quá limit; cluster size, workload và topology khác nhau cho hành vi khác nhau.
+A test doing `Thread.sleep(500)` and asserting recovery will be flaky/unrealistic. Use bounded eventual assertions aligned with test budgets, log actual elapsed times, and investigate failures exceeding limits; cluster size, workload, and topology all change recovery behavior.
 
-## 32. Runbook cho on-call: từ triệu chứng đến phục hồi
+## 32. On-Call Runbook: From Symptom to Recovery
 
 ~~~mermaid
 flowchart TD
-    A["Orders API gặp timeout/5xx"] --> B{"KV, Query hay nhiều dịch vụ?"}
+    A["Orders API sees timeouts/5xx"] --> B{"KV, Query, or multiple services?"}
     B --> K["KV: key/vBucket, active owner, SDK endpoints"]
     B --> Q["SQL++: Query engine, GSI, consistency"]
-    B --> M["Nhiều dịch vụ: network, auth, topology"]
+    B --> M["Multiple services: network, auth, topology"]
     K --> C{"Write outcome ambiguous?"}
-    C -->|Có| V["Giữ key, verify state, reconciliation"]
-    C -->|Không| D["Xem timeout/retry/failure classification"]
+    C -->|Yes| V["Keep key, verify state, reconcile"]
+    C -->|No| D["Check timeout/retry/failure classification"]
     Q --> D
     M --> D
-    V --> E["Xem failover/rebalance timeline"]
+    V --> E["Inspect failover/rebalance timeline"]
     D --> E
-    E --> F["Đo latency/errors/backlog và sửa root cause"]
-    F --> G["Kiểm chứng SLO + business correctness"]
+    E --> F["Measure latency/errors/backlog and fix root cause"]
+    F --> G["Verify SLOs + business correctness"]
 ~~~
 
-**Thứ tự thực hiện:**
+**Execution sequence:**
 
-1. Xác định thời điểm, route, error rate, p95/p99, phạm vi pod/node/service.
-2. Phân loại KV read, KV mutation, SQL++/GSI, transaction, Search/Analytics.
-3. Đối chiếu failover/rebalance events, SDK topology/endpoint diagnostics, network/DNS/TLS/RBAC.
-4. Với KV, xem vBucket owner/reachability và read-only operation trên đúng collection.
-5. Với write timeout, xác định ambiguous/unambiguous từ SDK/error context, **không tự kết luận chưa ghi**.
-6. Khoanh logical command/idempotency key; tránh tạo ID mới hoặc gọi side effects lần nữa.
-7. Với SQL++, thử Query Engine tối thiểu, query thực và `EXPLAIN`; xem Index online/backlog.
-8. Đo Query/Index CPU, memory, disk I/O, Query queue và Index mutation backlog riêng.
-9. Xem timeout budget, retry amplification, app waiting/breaker/half-open probes.
-10. Nếu chỉ một pod lỗi, kiểm tra đường mạng và secrets/config đúng pod đó.
-11. Nếu nhiều pods lỗi vì shared dependency, không dùng restart hàng loạt làm cách sửa mặc định.
-12. Thực hiện fix đúng root cause: routing, cert, RBAC, capacity, index plan, resource pressure.
-13. Giảm tải/retry theo policy nếu cần, nhưng giữ consistency và durability contract.
-14. Sau phục hồi, xác minh command pending, duplicates, transaction outcomes và user-visible state.
-15. Đo lại KV/SQL++ p95/p99, error rates, SDK retry rates, Index freshness và readiness.
-16. Tắt debug/profiling tạm, lưu postmortem với các trường đã redacted.
+1. Establish timeframe, routes, error rate, p95/p99, and pod/node/service blast radius.
+2. Categorize KV read, KV mutation, SQL++/GSI, transaction, Search/Analytics.
+3. Cross-check failover/rebalance events, SDK topology/endpoint diagnostics, and network/DNS/TLS/RBAC.
+4. For KV, check vBucket owner/reachability and run a read-only check on the exact collection.
+5. For write timeouts, determine ambiguous vs. unambiguous from SDK/error context—**never assume it did not write**.
+6. Isolate the logical command/idempotency key; avoid creating a new ID or re-triggering side effects.
+7. For SQL++, test minimal Query Engine, real query, and `EXPLAIN`; check Index online/backlog state.
+8. Measure Query/Index CPU, memory, disk I/O, Query queue, and Index mutation backlog separately.
+9. Inspect timeout budgets, retry amplification, app waiting/breakers/half-open probes.
+10. If only one pod fails, check network paths and secrets/config on that specific pod.
+11. If many pods fail due to a shared dependency, avoid mass restarts as the default fix.
+12. Remediate root cause: routing, certs, RBAC, capacity, index plans, resource pressure.
+13. Throttle load/retries per policy if needed while preserving consistency and durability contracts.
+14. Post-recovery, verify pending commands, duplicates, transaction outcomes, and user-visible state.
+15. Re-measure KV/SQL++ p95/p99, error rates, SDK retry rates, Index freshness, and readiness.
+16. Disable temporary debug/profiling and archive a postmortem with redacted fields.
 
-### 32.1. Khi nào escalation?
+### 32.1. When to Escalate
 
-Escalate sang DBA/cluster operator khi cần xác minh failover state, replica topology, GSI rebuild, resource quotas hoặc dữ liệu không thể truy cập. Sang network/SRE khi lỗi chỉ một zone/pod/route. Sang nhóm ứng dụng khi idempotency, duplicate payment, CAS state machine hoặc external side effects có nguy cơ sai.
+Escalate to DBAs/cluster operators to verify failover state, replica topology, GSI rebuilds, resource quotas, or inaccessible data. Escalate to network/SRE when errors hit a single zone/pod/route. Escalate to application owners when idempotency, duplicate payments, CAS state machines, or external side effects are at risk.
 
-### 32.2. Phân biệt mitigation và khắc phục nguyên nhân
+### 32.2. Distinguish Mitigation from Root-Cause Fix
 
-Giảm report concurrency có thể giúp Query Service phục hồi tạm thời nhưng không sửa missing index hoặc storage quota. Tăng timeout có thể giảm lỗi ở workload hợp lý nhưng không sửa RBAC/hostname TLS sai. Ghi rõ mitigation tạm và action lâu dài.
+Lowering report concurrency may help the Query Service recover temporarily, yet does not fix a missing index or storage quota. Raising timeouts can cut errors under reasonable workloads, yet cannot fix broken RBAC or TLS hostnames. Clearly separate temporary mitigation from long-term action items.
 
-## 33. Những ngộ nhận vận hành cần tránh
+## 33. Operational Misconceptions to Avoid
 
-1. “Có replica là không bao giờ mất write.” — Phụ thuộc durability, placement, ACK và sự cố.
-2. “Network timeout nghĩa server chưa ghi.” — Có thể mất ACK sau khi commit.
-3. “Retry POST với UUID mới luôn an toàn.” — Có thể tạo Order trùng.
-4. “CAS conflict là lỗi kết nối.” — Thường là optimistic concurrency.
-5. “Tăng retry vô hạn làm failover nhanh hơn.” — Có thể tạo retry storm.
-6. “SDK tự retry nên application không cần deadline.” — Vẫn cần HTTP budget và domain error handling.
-7. “Transaction callback chạy đúng một lần.” — Có thể được chạy lại; tránh external side effects.
-8. “SDK transaction exception chắc chắn rollback.” — Một số commit outcomes cần xác minh.
-9. “KV UP nghĩa SQL++/GSI cũng UP.” — Đường dịch vụ khác.
-10. “Index online nghĩa Query thấy ngay mutation mới.” — Có thể có backlog.
-11. “REQUEST_PLUS chậm thì đổi NOT_BOUNDED vô điều kiện.” — Có thể vi phạm freshness.
-12. “Failover trong cluster đồng nghĩa chuyển sang region B.” — XDCR/multi-cluster cần routing/DR riêng.
-13. “Ping seed host thành công chứng minh mọi discovered endpoint reachable.” — Chưa đủ.
-14. “Một pod timeout nghĩa cluster chết.” — Có thể NetworkPolicy/secret/zone issue.
-15. “Liveness phải DOWN mỗi khi database lỗi.” — Restart storm có thể làm outage nặng hơn.
-16. “Đưa mọi dependency vào readiness là luôn đúng.” — Có thể làm mọi pod NotReady.
-17. “Breaker có thể giải quyết exactly-once.” — Cần idempotency/reconciliation.
-18. “404 do TTL là database outage.” — Có thể là expected expiry.
-19. “Health `UP` nghĩa dữ liệu đã đủ mới.” — Freshness SLO riêng.
-20. “Tăng permits luôn cải thiện throughput.” — Khi server saturation có thể làm p99 xấu.
-21. “Cắt network trên production là phép thử bình thường.” — Rủi ro dữ liệu và availability.
-22. “Query Engine SELECT RAW 1 pass nghĩa named GSI online.” — Câu query không dùng GSI.
-23. “Một môi trường test 1 node chứng minh HA.” — Không có topology tương đương.
-24. “Rebalance kết thúc là mọi request pending đã reconcile.” — Cần theo dõi domain state.
-25. “Không thấy exception tức mọi order đúng.” — Có thể có duplicate/missing side effects.
-26. “Có thể log raw SDK diagnostics ra public API.” — Rò rỉ topology/credentials.
-27. “Reactive cancel đồng nghĩa server dừng write.” — Không chắc.
-28. “HTTP 202 có thể che một mutation chưa xác định.” — Chỉ dùng khi có durable accepted state.
+1. “Having replicas means writes can never be lost.” — Depends on durability, placement, ACK, and failure mode.
+2. “Network timeout means the server didn't write.” — The ACK may be lost after commit.
+3. “Retrying POST with a new UUID is always safe.” — Can create duplicate Orders.
+4. “CAS conflict is a connectivity error.” — Usually optimistic concurrency contention.
+5. “Infinite retries speed up failover.” — Can trigger a retry storm.
+6. “The SDK retries automatically, so the app needs no deadline.” — Still need HTTP budgets and domain error handling.
+7. “Transaction callbacks run strictly once.” — They may replay; avoid external side effects.
+8. “An SDK transaction exception guarantees rollback.” — Certain commit outcomes require verification.
+9. “KV UP means SQL++/GSI are also UP.” — Different service paths.
+10. “Online index means Queries see new mutations immediately.” — Backlogs can exist.
+11. “`REQUEST_PLUS` is slow, so switch to `NOT_BOUNDED` unconditionally.” — Can violate freshness.
+12. “Intra-cluster failover means switching to Region B.” — XDCR/multi-cluster needs dedicated routing/DR.
+13. “Seed host ping passing proves every discovered endpoint is reachable.” — Insufficient.
+14. “One pod timing out means the cluster is dead.” — Could be a `NetworkPolicy`/secret/zone issue.
+15. “Liveness must go DOWN whenever the database errors.” — Restart storms worsen outages.
+16. “Putting every dependency into readiness is always right.” — Can make all pods go NotReady.
+17. “Breakers guarantee exactly-once.” — Still need idempotency/reconciliation.
+18. “404 due to TTL is a database outage.” — May be expected expiration.
+19. “Health `UP` means data is fresh enough.” — Freshness has its own SLO.
+20. “Raising permits always boosts throughput.” — When the server is saturated, it can worsen p99.
+21. “Cutting production networks is a routine test.” — Risks data and availability.
+22. “Query Engine `SELECT RAW 1` passing means the named GSI is online.” — That query uses no GSI.
+23. “A 1-node test environment proves HA.” — Lacks equivalent topology.
+24. “Rebalance finishing means all pending requests are reconciled.” — Track domain state explicitly.
+25. “No exceptions seen means all orders are accurate.” — Duplicates or missing side effects may exist.
+26. “It's fine to expose raw SDK diagnostics on public APIs.” — Leaks topology/credentials.
+27. “Reactive cancel means the server stopped the write.” — Not guaranteed.
+28. “HTTP 202 can hide an uncertain mutation.” — Only use when durable accepted state exists.
 
-## 34. Bài tập tình huống
+## 34. Case Exercises
 
-### A. POST /orders timeout trong failover
+### A. `POST /orders` Times Out During Failover
 
-Client retry với UUID mới và thấy hai đơn hàng.
+The client retries with a new UUID and sees two orders.
 
-**Hướng giải:** Dùng idempotency key ổn định, insert theo key duy nhất, verify fingerprint, xử lý ambiguous outcome. Thiết kế status query/reconciliation cho logical command.
+**Solution guide:** Use a stable idempotency key, insert under a unique key, verify the fingerprint, and handle ambiguous outcomes. Design a status-lookup/reconciliation endpoint for logical commands.
 
-### B. Rebalance làm SQL++ p99 tăng, KV vẫn nhanh
+### B. Rebalance Pushes Up SQL++ p99 While KV Stays Fast
 
-**Hướng giải:** Kiểm tra Query/Index capacity, named GSI state, Index mutation backlog, `EXPLAIN` và consistency wait. Không gọi toàn cluster DOWN.
+**Solution guide:** Inspect Query/Index capacity, named GSI states, Index mutation backlog, `EXPLAIN`, and consistency waits. Never declare the whole cluster DOWN.
 
-### C. Pod A kết nối tốt, pod B bị timeout sau topology change
+### C. Pod A Connects Fine, Pod B Times Out After a Topology Change
 
-**Hướng giải:** So DNS/TLS, discovered endpoints, NetworkPolicy/zone, alternate addresses và SDK diagnostics ở từng pod.
+**Solution guide:** Compare DNS/TLS, discovered endpoints, `NetworkPolicy`/zones, alternate addresses, and SDK diagnostics per pod.
 
-### D. CAS conflict sau retry
+### D. CAS Conflict After a Retry
 
-Một update PAID đã có thể thành công nhưng caller không nhận ACK; retry gặp CAS mismatch.
+A `PAID` update may have succeeded while the caller missed the ACK; the retry hits a CAS mismatch.
 
-**Hướng giải:** Đọc lại trạng thái bằng key và xác minh command/state, không tự coi tất cả conflict là writer khác hoặc đổi CAS để ghi đè.
+**Solution guide:** Re-read state by key and verify command/state rather than assuming every conflict is another writer or bypassing CAS to overwrite.
 
-### E. Query REQUEST_PLUS timeout sau một đợt write lớn
+### E. `REQUEST_PLUS` Queries Time Out After a Large Write Burst
 
-**Hướng giải:** Đo GSI update backlog/Index Service pressure, freshness SLO và query latency. Không hạ consistency nếu API cần read-after-write.
+**Solution guide:** Measure GSI update backlog/Index Service pressure, freshness SLOs, and query latency. Do not downgrade consistency if the API requires read-after-write.
 
-### F. Liveness restart mọi pods khi Data node offline
+### F. Liveness Restarts Every Pod When a Data Node Goes Offline
 
-**Hướng giải:** Tách liveness process khỏi database dependency; readiness/alerts theo traffic contract, tránh reconnect storm.
+**Solution guide:** Decouple process liveness from database dependencies; govern readiness/alerts by traffic contracts and avoid reconnect storms.
 
-### G. Transaction callback gọi payment gateway
+### G. Transaction Callback Calls the Payment Gateway
 
-Failover làm callback được chạy lại.
+A failover causes the callback to replay.
 
-**Hướng giải:** Chuyển side effect ra state machine/outbox sau commit có xác minh và idempotency với payment provider.
+**Solution guide:** Move side effects to a post-commit state machine/outbox with verification and idempotency on the payment provider.
 
-### H. Query breaker mở nhưng KV vẫn khỏe
+### H. Query Breaker Opens While KV Remains Healthy
 
-**Hướng giải:** Chia breaker theo capability; Query outage không tự chặn KV detail route.
+**Solution guide:** Scope breakers per capability; a Query outage should not block healthy KV detail routes.
 
-### I. Một client hủy reactive HTTP request
+### I. Client Cancels a Reactive HTTP Request
 
-**Hướng giải:** Đừng coi `Mono` cancel là rollback của KV write; nếu mutation đã gửi, cần idempotency/reconciliation.
+**Solution guide:** Never assume `Mono` cancellation rolls back a KV write; if the mutation was already dispatched, handle idempotency/reconciliation.
 
-### J. Cross-region switch sang B có data stale
+### J. Cross-Region Switch to Cluster B Sees Stale Data
 
-**Hướng giải:** XDCR freshness/RPO, conflict policy và routing sang cluster B là bài toán DR riêng; `REQUEST_PLUS` ở A không làm B bắt kịp.
+**Solution guide:** XDCR freshness/RPO, conflict policies, and routing to Cluster B are separate DR concerns; `REQUEST_PLUS` on A does not make B catch up.
 
-## 35. Checklist trước production
+## 35. Pre-Production Checklist
 
-- [ ] Mỗi use case có dependency map KV, Query, Index, Search và service khác khi cần?
-- [ ] Biết khác nhau giữa failover, rebalance, client network partition và service outage?
-- [ ] SDK Cluster/Bucket/Collection được tái sử dụng, không connect mới mỗi request?
-- [ ] Seed DNS, discovered endpoints, TLS và alternate addresses được kiểm chứng?
-- [ ] Replica/vBucket placement và failover policy được hiểu đúng topology?
-- [ ] KV read not-found/TTL được tách khỏi timeout/unavailable?
-- [ ] Write outcome ambiguous có state và reconciliation, không trả success/failure giả?
-- [ ] Create Order có idempotency key ổn định, fingerprint và collision handling?
-- [ ] Client retry dùng cùng key, không sinh UUID mới?
-- [ ] CAS/`@Version` và business state machine ngăn lost update?
-- [ ] Durability level và backup/replica contract được ghi theo version/topology?
-- [ ] Transaction callback không thực hiện side effect ngoại vi không-idempotent?
-- [ ] Transaction unknown commit outcome được xử lý bằng logic domain?
-- [ ] Query/Index availability và Index freshness được giám sát riêng?
-- [ ] `NOT_BOUNDED`, `REQUEST_PLUS` và mutation-based consistency phù hợp SLO?
-- [ ] Không dùng SQL++ REQUEST_PLUS query nặng trong readiness?
-- [ ] HTTP/SDK/retry/queue timeout budgets được tính như một tổng?
-- [ ] Retry classifier loại permission/validation/not-found, có backoff+jitter?
-- [ ] Biết SDK retries và application retries có thể chồng nhau?
-- [ ] Có circuit breaker/bulkhead/rate limit theo capability thiết yếu?
-- [ ] Half-open probe có concurrency/timeout giới hạn?
-- [ ] Liveness độc lập Couchbase shared outage?
-- [ ] Readiness contract tránh vô ý all-pods-NotReady?
-- [ ] Kubernetes probe chạy đúng serving port và có startup/graceful shutdown?
-- [ ] Reactive code không `block()` event loop, ghi cancellation riêng?
-- [ ] Không coi reactive cancellation là rollback?
-- [ ] SDK ping/diagnostics được hiểu theo service/endpoint, không public raw report?
-- [ ] Metrics có p95/p99, timeout, ambiguous, retry, in-flight/queue, readiness?
-- [ ] Có theo dõi GSI mutation backlog/Index state sau failover/rebalance?
-- [ ] Monitoring không dùng document ID/idempotency key làm metric labels?
-- [ ] Multi-cluster XDCR/region switch có RTO/RPO và conflict/idempotency plan?
-- [ ] Fault-injection tests chỉ chạy trên lab có authorization/rollback?
-- [ ] Tests kiểm tra no-duplicate, CAS, transaction, rollback/unknown outcome?
-- [ ] Sau recovery có xác minh pending commands, HTTP SLO và data freshness?
-- [ ] Có runbook phối hợp SRE/DBA/application và security redaction?
+- [ ] Every use case has a dependency map for KV, Query, Index, Search, and other services as needed?
+- [ ] Team distinguishes failover, rebalance, client network partitions, and service outages?
+- [ ] SDK `Cluster`/`Bucket`/`Collection` beans are reused rather than reconnected per request?
+- [ ] Seed DNS, discovered endpoints, TLS, and alternate addresses are verified?
+- [ ] Replica/vBucket placement and failover policies are understood for the actual topology?
+- [ ] KV read not-found/TTL separated from timeouts/unavailability?
+- [ ] Ambiguous write outcomes have explicit state and reconciliation, avoiding fake successes/failures?
+- [ ] Order creation has a stable idempotency key, fingerprint, and collision handling?
+- [ ] Client retries reuse the exact same key instead of generating new UUIDs?
+- [ ] CAS/`@Version` and business state machines prevent lost updates?
+- [ ] Durability levels and backup/replica contracts documented per version/topology?
+- [ ] Transaction callbacks perform no non-idempotent external side effects?
+- [ ] Unknown transaction commit outcomes handled in domain logic?
+- [ ] Query/Index availability and Index freshness monitored separately?
+- [ ] `NOT_BOUNDED`, `REQUEST_PLUS`, and mutation-based consistency aligned with SLOs?
+- [ ] Heavy `REQUEST_PLUS` SQL++ queries excluded from readiness probes?
+- [ ] HTTP/SDK/retry/queue timeout budgets summed as one end-to-end budget?
+- [ ] Retry classifiers exclude permissions/validation/not-found and use backoff+jitter?
+- [ ] Aware that SDK retries and application retries can stack?
+- [ ] Circuit breakers/bulkheads/rate limits scoped per vital capability?
+- [ ] Half-open probes bounded in concurrency and timeout?
+- [ ] Liveness independent of shared Couchbase outages?
+- [ ] Readiness contracts avoid accidental all-pods-NotReady cascades?
+- [ ] Kubernetes probes target the right serving port with startup and graceful shutdown configured?
+- [ ] Reactive code never calls `block()` on the event loop and tracks cancellations separately?
+- [ ] Reactive cancellation is never treated as a write rollback?
+- [ ] SDK ping/diagnostics interpreted per service/endpoint and never exposed raw publicly?
+- [ ] Metrics track p95/p99, timeouts, ambiguous writes, retries, in-flight/queues, and readiness?
+- [ ] GSI mutation backlog and Index state tracked after failover/rebalance?
+- [ ] Monitoring excludes document IDs and idempotency keys from metric labels?
+- [ ] Multi-cluster XDCR/region switches have RTO/RPO and conflict/idempotency plans?
+- [ ] Fault-injection tests run strictly in authorized labs with rollback plans?
+- [ ] Tests verify no-duplicates, CAS, transactions, and rollback/unknown outcomes?
+- [ ] Post-recovery checks verify pending commands, HTTP SLOs, and data freshness?
+- [ ] Runbooks coordinate SRE/DBA/application teams with security redaction?
 
-## 36. Kết luận
+## 36. Conclusion
 
-**Failover, rebalance và gián đoạn mạng không có một hành vi duy nhất cho mọi thao tác Spring Data Couchbase.** KV read có thể phục hồi khi SDK cập nhật topology, trong khi một số writes vẫn có outcome chưa xác định. Query/Index và GSI có thể chậm hoặc chưa mới sau khi KV trở lại bình thường. Transaction và reactive code vẫn phải tôn trọng timeout, retry và cancellation semantics.
+**Failover, rebalance, and network disruptions do not produce one uniform behavior across all Spring Data Couchbase operations.** KV reads can recover once the SDK refreshes topology, while some writes remain in an uncertain outcome state. Query/Index and GSIs may still lag or run slowly after KV returns to normal. Transactions and reactive code must still respect timeout, retry, and cancellation semantics.
 
-Trong **SPRING_DATA_COUCHBASE**, điều quan trọng không chỉ là tự reconnect mà là **giữ đúng bất biến nghiệp vụ khi không thể biết ngay thao tác đã xảy ra hay chưa**: stable idempotency keys, CAS/`@Version`, durability hợp lý, transaction callback không chứa side effect không-idempotent, retry có budget/backoff/jitter và reconciliation cho kết quả chưa rõ. Dùng liveness cho process, readiness cho traffic contract, circuit breaker theo capability và observability theo KV, Query, Index, network và business state.
+In **SPRING_DATA_COUCHBASE**, the key is not just auto-reconnecting, but **preserving business invariants when you cannot immediately tell whether an operation happened**: stable idempotency keys, CAS/`@Version`, sensible durability, transaction callbacks free of non-idempotent side effects, budgeted retries with backoff/jitter, and reconciliation for uncertain outcomes. Keep liveness for the process, readiness for traffic contracts, circuit breakers per capability, and observability across KV, Query, Index, networking, and business state.
 
-Một hệ thống được vận hành tốt chỉ được xem là phục hồi khi **khả năng phục vụ, độ trễ, độ mới dữ liệu và tính đúng đắn của các Order đang xử lý** đều đã được xác minh — chứ không chỉ khi node status hoặc health check trở lại màu xanh.
+A well-operated system is only considered recovered once **serving availability, latency, data freshness, and the correctness of in-flight Orders** are all verified — not merely when node statuses or health checks turn green again.

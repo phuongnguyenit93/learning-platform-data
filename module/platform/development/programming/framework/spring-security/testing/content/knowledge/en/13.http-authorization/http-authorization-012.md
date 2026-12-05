@@ -1,88 +1,88 @@
-# Phân biệt lỗi phân quyền với lỗi routing, binding hoặc validation
+# Distinguishing Authorization Errors from Routing, Binding, or Validation Errors
 
-Một request bị trả về `401`, `403` hay `400` không nhất thiết đã đi đến cùng một lớp xử lý. Khi kiểm thử HTTP authorization với **Spring Security Test**, cần xác định chính xác request bị chặn bởi Security filter, không khớp route, không chuyển đổi được dữ liệu đầu vào, hay không vượt qua validation. Nếu chỉ nhìn status code rồi kết luận “phân quyền sai”, bài kiểm thử rất dễ che giấu lỗi ở controller hoặc tạo cảm giác an toàn giả.
+A request returning `401`, `403`, or `400` did not necessarily reach the same processing layer. When testing HTTP authorization with **Spring Security Test**, you need to pinpoint whether the request was blocked by a Security filter, matched no route, failed input conversion, or failed validation. Looking only at the status code and concluding "authorization failed" can easily hide controller bugs or create a false sense of security.
 
-Bài này thuộc chương **Phân quyền HTTP** của **SPRING_SECURITY_TESTING**. Mục tiêu là kiểm chứng xác thực, phân quyền và bảo vệ HTTP thực tế trên ứng dụng **Servlet** và **Reactive** bằng `MockMvc`, `WebTestClient`, `@WithMockUser`, mock JWT/OAuth2/OIDC và cả ca được phép lẫn bị từ chối.
+This lesson belongs to the **HTTP Authorization** chapter of **SPRING_SECURITY_TESTING**. Its goal is verifying real authentication, authorization, and HTTP protections on **Servlet** and **Reactive** applications using `MockMvc`, `WebTestClient`, `@WithMockUser`, mocked JWT/OAuth2/OIDC, and both permitted and denied test cases.
 
-## 1. Một request đi qua những lớp nào?
+## 1. Which Layers Does a Request Pass Through?
 
-### Servlet: từ Security filter đến controller
+### Servlet: From Security Filters to the Controller
 
-Trong ứng dụng Spring MVC thông thường, request đi qua `SecurityFilterChain` trước khi được `DispatcherServlet` định tuyến đến handler. Security có thể kết thúc request trước khi MVC tìm controller. Nếu request qua được Security, MVC mới tiếp tục chọn mapping, chuyển đổi path/query/body, kiểm tra validation và gọi controller. Method security (ví dụ `@PreAuthorize` trên service) có thể từ chối ở thời điểm gọi phương thức, tức là sau khi route đã được chọn.
+In a typical Spring MVC application, a request passes through `SecurityFilterChain` before `DispatcherServlet` routes it to a handler. Security can terminate the request before MVC even looks up a controller. Once a request clears Security, MVC selects the mapping, binds path/query/body data, runs validation, and invokes the controller. Method security (such as `@PreAuthorize` on a service) can deny at method invocation time, after the route has already been selected.
 
 ```mermaid
 flowchart TD
     A["HTTP request"] --> B["SecurityFilterChain"]
-    B -->|"Thiếu hoặc sai xác thực"| C["401 / chuyển đến login tùy cấu hình"]
-    B -->|"Thiếu quyền hoặc CSRF không hợp lệ"| D["403"]
-    B -->|"Qua Security"| E["DispatcherServlet / HandlerMapping"]
-    E -->|"Không có route"| F["404"]
-    E -->|"Path có nhưng HTTP method không hỗ trợ"| G["405"]
-    E -->|"Đã chọn handler"| H["Binding và đọc request body"]
-    H -->|"Dữ liệu sai kiểu hoặc body không đọc được"| I["400"]
-    H -->|"Media type không được hỗ trợ"| J["415"]
-    H -->|"Binding thành công"| K["Bean / method validation"]
-    K -->|"Validation lỗi"| L["400 theo cấu hình mặc định thường gặp"]
-    K -->|"Hợp lệ"| M["Controller / service"]
-    M -->|"Method security từ chối"| N["403 hoặc phản hồi tùy entry point"]
-    M -->|"Thành công"| O["2xx / phản hồi nghiệp vụ"]
+    B -->|"Missing or invalid authentication"| C["401 / redirect to login per config"]
+    B -->|"Missing authority or invalid CSRF"| D["403"]
+    B -->|"Passes Security"| E["DispatcherServlet / HandlerMapping"]
+    E -->|"No route"| F["404"]
+    E -->|"Path exists but HTTP method unsupported"| G["405"]
+    E -->|"Handler selected"| H["Binding and reading request body"]
+    H -->|"Wrong data type or unreadable body"| I["400"]
+    H -->|"Unsupported media type"| J["415"]
+    H -->|"Binding succeeds"| K["Bean / method validation"]
+    K -->|"Validation fails"| L["400 under typical default configuration"]
+    K -->|"Valid"| M["Controller / service"]
+    M -->|"Method security denies"| N["403 or response per entry point"]
+    M -->|"Succeeds"| O["2xx / business response"]
 ```
 
-Sơ đồ thể hiện thứ tự thường gặp, không phải một cam kết rằng mọi dự án đều trả status giống hệt nhau. `AuthenticationEntryPoint`, `AccessDeniedHandler`, `@ControllerAdvice`, các filter tùy chỉnh, handler lỗi và quy tắc giấu tài nguyên có thể thay đổi phản hồi.
+The diagram illustrates the typical order, not a guarantee that every project returns identical status codes. `AuthenticationEntryPoint`, `AccessDeniedHandler`, `@ControllerAdvice`, custom filters, error handlers, and resource-hiding rules can alter responses.
 
-**Hệ quả quan trọng:** Một URL không tồn tại vẫn có thể trả `401` hoặc `403` nếu Security chặn request trước bước tìm route. Vì vậy, status `403` **không chứng minh** URL đó có controller hợp lệ.
+**Important consequence:** A nonexistent URL can still return `401` or `403` if Security blocks the request before route lookup. Therefore, status `403` **does not prove** that the URL has a valid controller.
 
-### Reactive: cùng nguyên tắc, khác thành phần
+### Reactive: Same Principle, Different Components
 
-Với WebFlux, `SecurityWebFilterChain` xử lý bảo mật trước routing/handler trong luồng reactive. Dùng `WebTestClient` cùng các configurer thuộc `SecurityMockServerConfigurers` thay cho các request post-processor của MockMvc. Về chẩn đoán, vẫn cần tách bạch việc từ chối ở lớp Security với lỗi từ WebFlux routing, binding hoặc validation.
+With WebFlux, `SecurityWebFilterChain` handles security before routing/handlers in the reactive pipeline. Use `WebTestClient` with configurers from `SecurityMockServerConfigurers` instead of MockMvc's request post-processors. For diagnosis, you still need to separate Security-layer denials from WebFlux routing, binding, or validation errors.
 
-## 2. Đọc status code đúng ngữ cảnh
+## 2. Reading Status Codes in Context
 
-| HTTP status | Nguyên nhân điển hình | Cần kiểm chứng thêm |
+| HTTP status | Typical cause | Further checks needed |
 |---|---|---|
-| **401 Unauthorized** | Thiếu hoặc không hợp lệ thông tin xác thực ở API dùng HTTP Basic/Bearer | Có cấu hình entry point trả 401 không? Bearer token có bị reject? Header `WWW-Authenticate` có gì? |
-| **403 Forbidden** | Đã xác thực nhưng thiếu authority/role; hoặc request bị CSRF protection từ chối | Identity thực tế là gì? Authority nào đang có? HTTP method có yêu cầu CSRF token không? |
-| **404 Not Found** | Không khớp route; hoặc controller/service chủ động trả not found | Request có đến DispatcherServlet/handler không? Đường dẫn, context path, API prefix có đúng? |
-| **400 Bad Request** | Sai kiểu `@PathVariable`/`@RequestParam`, JSON lỗi, `@Valid` thất bại | Exception được MVC/WebFlux xử lý là loại nào? Body và `Content-Type` có đúng không? |
-| **405 Method Not Allowed** | Path có mapping nhưng HTTP method không được hỗ trợ | Có dùng đúng GET/POST/PUT/DELETE? Có `Allow` header không? |
-| **415 Unsupported Media Type** | Controller không chấp nhận `Content-Type` của body | Request gửi JSON nhưng lại khai báo `text/plain`, hoặc `consumes` yêu cầu kiểu khác? |
-| **422 Unprocessable Content** | Ứng dụng chủ động quy ước lỗi nghiệp vụ/validation là 422 | Có exception handler tùy chỉnh? Không mặc định suy ra Spring Security trả 422. |
+| **401 Unauthorized** | Missing or invalid credentials in an HTTP Basic/Bearer API | Is an entry point configured to return 401? Was a Bearer token rejected? What is in `WWW-Authenticate`? |
+| **403 Forbidden** | Authenticated yet missing authority/role; or rejected by CSRF protection | What is the actual identity? What authorities are present? Does the HTTP method require a CSRF token? |
+| **404 Not Found** | No matching route; or controller/service intentionally returns not found | Did the request reach DispatcherServlet/handler? Are the path, context path, and API prefix right? |
+| **400 Bad Request** | Wrong `@PathVariable`/`@RequestParam` type, malformed JSON, failed `@Valid` | Which exception did MVC/WebFlux handle? Are the body and `Content-Type` valid? |
+| **405 Method Not Allowed** | Path has a mapping yet the HTTP method is unsupported | Did you use GET/POST/PUT/DELETE properly? Is there an `Allow` header? |
+| **415 Unsupported Media Type** | Controller rejects the request body's `Content-Type` | Did the request send JSON labeled `text/plain`, or does `consumes` require another type? |
+| **422 Unprocessable Content** | Application intentionally maps business/validation errors to 422 | Is there a custom exception handler? Never assume Spring Security returns 422. |
 
-Hai lưu ý thường gây nhầm:
+Two frequently confused points:
 
-- **401 không có nghĩa “thiếu quyền”.** Với Bearer API, 401 thường gắn với xác thực; thiếu authority của một JWT hợp lệ thường dẫn đến 403. Trong ứng dụng form login, request chưa đăng nhập có thể nhận **302 redirect đến trang login** thay vì 401.
-- **403 không luôn có nghĩa “đăng nhập rồi nhưng thiếu role”.** `CsrfFilter` có thể chặn POST/PUT/PATCH/DELETE thiếu CSRF token bằng 403, kể cả trước khi đến controller. Với request chưa xác thực, cách `ExceptionTranslationFilter` chọn entry point hay denied handler còn phụ thuộc cấu hình và loại exception.
+- **401 does not mean "lacking permission".** In Bearer APIs, 401 typically relates to authentication; a valid JWT lacking an authority typically produces 403. In form-login applications, an unauthenticated request can receive a **302 redirect to the login page** instead of 401.
+- **403 does not always mean "logged in but missing role".** `CsrfFilter` can block POST/PUT/PATCH/DELETE requests missing a CSRF token with 403 even before reaching any controller. For unauthenticated requests, how `ExceptionTranslationFilter` chooses between entry point and access-denied handler also depends on configuration and exception type.
 
-Không dựa vào tên status để xác định nguồn lỗi. Hãy kiểm tra **điều kiện của request**, **handler có được chọn hay không**, và **exception/entry point nào tạo phản hồi**.
+Do not rely on the status code name to pinpoint the error source. Check **request conditions**, **whether a handler was selected**, and **which exception/entry point generated the response**.
 
-## 3. Thiết kế thí nghiệm: giữ nguyên request, đổi một yếu tố
+## 3. Designing an Experiment: Keep the Request Fixed, Vary One Factor
 
-Giả sử API báo cáo có ba quy tắc:
+Suppose a reports API has three rules:
 
-1. `GET /api/reports/{id}` cần authority `SCOPE_reports.read`.
-2. `POST /api/reports` cần `SCOPE_reports.write`.
-3. Khi chưa qua kiểm tra Security, API trả theo entry point/handler đã cấu hình; khi đã qua Security, MVC xử lý mapping, binding và validation.
+1. `GET /api/reports/{id}` requires authority `SCOPE_reports.read`.
+2. `POST /api/reports` requires `SCOPE_reports.write`.
+3. Before clearing Security, the API responds via the configured entry point/handler; after clearing Security, MVC handles mapping, binding, and validation.
 
-Ma trận sau tạo bằng chứng riêng cho từng nguyên nhân:
+The following matrix produces isolated evidence for each cause:
 
-| Request | Identity / quyền | Input | Kỳ vọng thường gặp | Ý nghĩa |
+| Request | Identity / authority | Input | Typical expectation | Meaning |
 |---|---|---|---|---|
-| `GET /api/reports/42` | Chưa xác thực | ID hợp lệ | 401 | Bảo vệ xác thực |
-| `GET /api/reports/42` | JWT hợp lệ, chỉ có `SCOPE_reports.write` | ID hợp lệ | 403 | Sai authority |
-| `GET /api/reports/42` | JWT có `SCOPE_reports.read` | ID hợp lệ | 200 | Route, quyền và binding đều đi qua |
-| `GET /api/reports/abc` | JWT có `SCOPE_reports.read` | `abc` không đổi được thành `Long` | 400 | Lỗi binding sau khi đã qua Security |
-| `GET /api/reports/42/extra` | JWT có `SCOPE_reports.read` | URL không có mapping | 404 | Lỗi routing sau khi đã qua Security |
-| `POST /api/reports` | JWT có `SCOPE_reports.write`, CSRF hợp lệ nếu được yêu cầu | `title` rỗng | 400 | Lỗi Bean Validation |
-| `POST /api/reports/42` | Identity hợp lệ, CSRF hợp lệ nếu cần | Method không có mapping phù hợp | 405 | Lỗi HTTP method |
-| `POST /api/reports` | JWT có `SCOPE_reports.write`, CSRF hợp lệ nếu cần | `Content-Type: text/plain` | 415 | Sai media type |
+| `GET /api/reports/42` | Unauthenticated | Valid ID | 401 | Authentication protection |
+| `GET /api/reports/42` | Valid JWT, only `SCOPE_reports.write` | Valid ID | 403 | Wrong authority |
+| `GET /api/reports/42` | JWT with `SCOPE_reports.read` | Valid ID | 200 | Route, authority, and binding all pass |
+| `GET /api/reports/abc` | JWT with `SCOPE_reports.read` | `abc` cannot convert to `Long` | 400 | Binding error after clearing Security |
+| `GET /api/reports/42/extra` | JWT with `SCOPE_reports.read` | Unmapped URL | 404 | Routing error after clearing Security |
+| `POST /api/reports` | JWT with `SCOPE_reports.write`, valid CSRF if required | Blank `title` | 400 | Bean Validation error |
+| `POST /api/reports/42` | Valid identity, valid CSRF if needed | Method has no matching mapping | 405 | HTTP method error |
+| `POST /api/reports` | JWT with `SCOPE_reports.write`, valid CSRF if needed | `Content-Type: text/plain` | 415 | Wrong media type |
 
-Đây là **kỳ vọng cho cấu hình ví dụ** ở phần tiếp theo, không phải bảng “Spring luôn trả như vậy”. Một dự án có `@ControllerAdvice` tùy biến, nhiều filter chain hoặc method security bổ sung phải điều chỉnh expected status cho đúng contract.
+These are **expectations for the example configuration** in the next section, not a table claiming "Spring always returns this". Projects with custom `@ControllerAdvice`, multiple filter chains, or extra method security must adjust expected statuses to match their contract.
 
-Nguyên tắc viết test là **mở khóa các lớp trước lớp mình muốn kiểm tra**. Muốn chứng minh lỗi routing thì gửi identity đủ quyền; muốn chứng minh lỗi validation thì dùng route, method, authority, media type và CSRF hợp lệ. Nếu bỏ qua bước này, security response có thể che hoàn toàn lỗi phía sau.
+The test-writing rule is **unlocking layers prior to the layer under test**. To prove a routing error, send an authorized identity; to prove a validation error, supply a valid route, method, authority, media type, and CSRF. Skipping that step lets Security responses completely mask downstream failures.
 
-## 4. Ví dụ tối thiểu trên Servlet: controller và Security
+## 4. Minimal Servlet Example: Controller and Security
 
-Giả sử ứng dụng Spring Boot dùng Spring MVC, Spring Security OAuth2 Resource Server, Jakarta Validation và Java 17+. Controller sau minh họa một route GET có binding số và một route POST có validation:
+Suppose a Spring Boot application uses Spring MVC, Spring Security OAuth2 Resource Server, Jakarta Validation, and Java 17+. The controller below illustrates a GET route with numeric binding and a POST route with validation:
 
 ```java
 @RestController
@@ -126,13 +126,13 @@ class ApiSecurityConfig {
 }
 ```
 
-Ví dụ **giữ nguyên CSRF protection mặc định**: khi test POST qua MockMvc, thêm token bằng `.with(csrf())` để không nhầm lỗi CSRF với validation. API thực tế dùng Bearer token thuần stateless có thể cấu hình CSRF khác theo kiến trúc và threat model của hệ thống; bài kiểm thử phải phản ánh cấu hình thật.
+The example **keeps default CSRF protection enabled**: when testing POST via MockMvc, attach a token with `.with(csrf())` so CSRF errors are not mistaken for validation errors. Real-world purely stateless Bearer-token APIs may configure CSRF differently per system architecture and threat model; tests must reflect the real configuration.
 
-`SCOPE_reports.read` là **authority**. Nó khác `ROLE_ADMIN`: biểu thức `hasRole("ADMIN")` thông thường kiểm tra authority `ROLE_ADMIN`, còn `hasAuthority("SCOPE_reports.read")` so khớp chính xác chuỗi authority. Khi dùng JWT Resource Server, converter mặc định thường tạo authority tiền tố `SCOPE_` từ claim `scope` hoặc `scp`; nếu ứng dụng dùng converter tùy chỉnh thì cần test theo converter đó.
+`SCOPE_reports.read` is an **authority**. It differs from `ROLE_ADMIN`: `hasRole("ADMIN")` normally checks `ROLE_ADMIN`, whereas `hasAuthority("SCOPE_reports.read")` matches the exact authority string. With a JWT Resource Server, the default converter usually produces `SCOPE_`-prefixed authorities from the `scope` or `scp` claim; if the application uses a custom converter, test against that converter.
 
-## 5. MockMvc: chứng minh 403 là do thiếu quyền
+## 5. MockMvc: Proving 403 Comes from Missing Authority
 
-Đưa Spring Security Test và Spring Boot Test vào test dependencies; ví dụ Gradle:
+Include Spring Security Test and Spring Boot Test in test dependencies; Gradle example:
 
 ```kotlin
 dependencies {
@@ -141,7 +141,7 @@ dependencies {
 }
 ```
 
-Với `@SpringBootTest` + `@AutoConfigureMockMvc`, MockMvc chạy cùng filter chain của application context. Cấu hình ứng dụng Resource Server vẫn phải có các bean cần thiết để khởi tạo (chẳng hạn `JwtDecoder` hoặc cấu hình issuer/JWK hợp lệ); `jwt()` chỉ giả lập authentication cho request, không thay thế mọi bean khởi tạo của ứng dụng.
+With `@SpringBootTest` + `@AutoConfigureMockMvc`, MockMvc runs with the application context's filter chain. The Resource Server configuration still needs the beans required to start up (such as a `JwtDecoder` or valid issuer/JWK config); `jwt()` only mocks authentication per request and does not replace all application startup beans.
 
 ```java
 import static org.springframework.security.test.web.servlet.request
@@ -216,31 +216,31 @@ class ReportSecurityMvcTest {
 }
 ```
 
-Các import Java cho `RequestPostProcessor`, `SimpleGrantedAuthority`, `MediaType`, annotation JUnit/Spring và kiểu controller được lược bớt để tập trung vào phép thử; IDE có thể thêm import tương ứng. `@NotBlank` cần Bean Validation provider trên classpath, thường qua `spring-boot-starter-validation`.
+Java imports for `RequestPostProcessor`, `SimpleGrantedAuthority`, `MediaType`, JUnit/Spring annotations, and the controller type are omitted to focus on the assertions; an IDE can add them. `@NotBlank` requires a Bean Validation provider on the classpath, typically via `spring-boot-starter-validation`.
 
-Đọc chuỗi test từ trên xuống: ca thiếu xác thực loại trừ việc ai cũng vào được API; ca thiếu scope chứng minh authority thực sự được kiểm tra; ca thành công và assert handler chứng minh mapping tồn tại; hai ca 400/404 dùng **đúng scope đã thành công** nên lỗi không còn bị chồng bởi access control.
+Reading the test sequence top to bottom: the unauthenticated case rules out open access; the missing-scope case proves authority is actually checked; the success case with handler assertions proves the mapping exists; and the 400/404 cases use the **exact scope that succeeded**, ensuring access control no longer masks those errors.
 
-### Phân biệt hai loại 400 bằng exception
+### Distinguishing Both Kinds of 400 by Exception
 
-Status `400` chưa đủ phân biệt conversion và validation. Với MockMvc, kiểm tra loại MVC exception đã được xử lý:
+Status `400` alone does not distinguish conversion from validation. With MockMvc, assert the resolved MVC exception type:
 
 ```java
-// GET /api/reports/not-a-number với JWT đủ scope
+// GET /api/reports/not-a-number with sufficient JWT scope
 .andExpect(result ->
     assertInstanceOf(
         MethodArgumentTypeMismatchException.class,
         result.getResolvedException()));
 
-// POST /api/reports, body {"title":""}, JWT đủ scope và CSRF hợp lệ
+// POST /api/reports, body {"title":""}, sufficient JWT scope and valid CSRF
 .andExpect(result ->
     assertInstanceOf(
         MethodArgumentNotValidException.class,
         result.getResolvedException()));
 ```
 
-Hai đoạn trên là các **expectation nối tiếp** vào đúng request đã mô tả, không phải hai statement Java độc lập ở đầu một method. Tùy phiên bản Spring, kiểu binding, cách khai báo validation và `@ControllerAdvice`, exception thực tế có thể khác. Chẳng hạn JSON không hợp lệ thường gây `HttpMessageNotReadableException`; validation trên method parameter có thể đi qua `HandlerMethodValidationException`. Khi thay exception handler, cần xác nhận phản hồi và mã lỗi theo API contract thay vì cố định tên exception của framework.
+These two snippets are **chained expectations** on the described requests, not standalone Java statements at the top of a method. Depending on Spring version, binding style, validation declaration, and `@ControllerAdvice`, the exact exception may differ. For instance, malformed JSON usually causes `HttpMessageNotReadableException`; validation on method parameters may go through `HandlerMethodValidationException`. If an exception handler translates exceptions, verify the response and error code per the API contract rather than hardcoding framework exception names.
 
-### Phân biệt 405 và 415
+### Distinguishing 405 and 415
 
 ```java
 @Test
@@ -264,17 +264,17 @@ void unsupportedContentTypeIsNotAuthorizationFailure() throws Exception {
 }
 ```
 
-Trong ca 405, matcher `POST /api/reports` không khớp chính xác request `POST /api/reports/42`, nhưng quy tắc `anyRequest().authenticated()` vẫn cho identity đã xác thực đi tiếp để MVC báo sai method. Trong ca 415, security và CSRF đã qua, nhưng `@RequestBody` của controller không chấp nhận body `text/plain` theo cấu hình message converter hiện tại.
+In the 405 case, the `POST /api/reports` matcher does not exactly match `POST /api/reports/42`, yet `anyRequest().authenticated()` lets the authenticated identity through so MVC reports the wrong method. In the 415 case, security and CSRF pass, yet the controller's `@RequestBody` rejects a `text/plain` body under the current message converters.
 
-## 6. Cách quan sát Security có chặn trước MVC hay không
+## 6. Observing Whether Security Blocks Before MVC
 
-Khi test đang thất bại, thực hiện ba phép quan sát bổ sung:
+When a test fails, perform three additional checks:
 
-1. Với cùng HTTP method/path/body, thử identity đủ quyền. Nếu kết quả đổi từ 403 sang 200/400/404/405 thì lớp Security đã che một kết quả phía sau. Đây là **dấu hiệu**, cần đối chiếu với quy tắc filter chain.
-2. Dùng `.andDo(print())` của MockMvc để xem request, response, handler và resolved exception. `MvcResult.getHandler() == null` là manh mối request chưa vào MVC handler, nhưng **không tự chứng minh** nguyên nhân: có thể do filter chặn hoặc không có mapping.
-3. Bật log `org.springframework.security` ở mức DEBUG **chỉ trong môi trường test** khi cần xem filter chain, matcher, principal và quyết định access. Đối chiếu với log `org.springframework.web`, exception resolver và route mapping; tránh ghi token/credential thật vào log.
+1. With the same HTTP method/path/body, try an identity with sufficient authorities. If the result changes from 403 to 200/400/404/405, Security was masking a downstream outcome. That is a **signal** to verify against filter-chain rules.
+2. Use MockMvc's `.andDo(print())` to inspect the request, response, handler, and resolved exception. `MvcResult.getHandler() == null` is a clue the request did not reach an MVC handler, though it **does not by itself prove** why: either a filter blocked it or no mapping existed.
+3. Enable `org.springframework.security` logging at DEBUG **in test environments only** when you need to trace filter chains, matchers, principals, and access decisions. Cross-reference with `org.springframework.web` logs, exception resolvers, and route mappings; avoid logging real tokens or credentials.
 
-Ví dụ một phép chẩn đoán có chủ đích:
+Example of an intentional diagnostic check:
 
 ```java
 mvc.perform(get("/api/reports/42")
@@ -289,22 +289,22 @@ mvc.perform(get("/api/reports/42")
         .andExpect(handler().methodName("findById"));
 ```
 
-Nếu đã có `@ControllerAdvice` đổi mọi exception thành một JSON body chung, đừng nhận diện nguồn lỗi chỉ bằng trường `message`. Kiểm tra status, exception/entry point, mã lỗi ứng dụng và test bằng input đối chứng. Exception xuất phát từ filter bảo mật thường xảy ra **ngoài** vòng xử lý exception của `@ControllerAdvice` cho controller.
+If `@ControllerAdvice` turns every exception into a uniform JSON body, never identify the error source solely from a `message` field. Inspect the status, exception/entry point, application error code, and control inputs. Exceptions thrown from security filters typically happen **outside** controller `@ControllerAdvice` exception handling.
 
-## 7. Ba bẫy thường biến test routing/validation thành test Security
+## 7. Three Traps That Turn Routing/Validation Tests into Security Tests
 
-### Bẫy 1 — POST thiếu CSRF trả 403
+### Trap 1 — POST Missing CSRF Returns 403
 
-Trong ứng dụng web có CSRF protection, request ghi dữ liệu cần token hợp lệ:
+In a web application with CSRF protection, write requests need a valid token:
 
 ```java
-// Có thể trả 403 do CSRF, chưa chắc đã vào @Valid
+// May return 403 due to CSRF, not guaranteed to reach @Valid
 mockMvc.perform(post("/api/reports")
         .with(withScope("reports.write"))
         .contentType(MediaType.APPLICATION_JSON)
         .content("{\"title\":\"\"}"));
 
-// Cho phép đi tiếp đến validation trong cấu hình có yêu cầu CSRF
+// Allows proceeding to validation in a CSRF-enabled configuration
 mockMvc.perform(post("/api/reports")
         .with(withScope("reports.write"))
         .with(csrf())
@@ -313,29 +313,29 @@ mockMvc.perform(post("/api/reports")
     .andExpect(status().isBadRequest());
 ```
 
-Ở đây `csrf()` là helper của Spring Security Test, không phải token lấy từ browser. Chỉ thêm nó trong bài kiểm thử mà security policy thực tế yêu cầu CSRF. Việc disable CSRF riêng cho test để đạt 400 sẽ khiến kiểm thử không còn phản ánh chuỗi bảo mật đã triển khai.
+Here `csrf()` is a Spring Security Test helper, not a browser-obtained token. Include it only in tests where the real security policy requires CSRF. Disabling CSRF solely for tests to reach 400 makes tests stop reflecting the deployed security chain.
 
-### Bẫy 2 — Dùng role thay cho authority
+### Trap 2 — Using Role Instead of Authority
 
 ```java
 @WithMockUser(roles = "ADMIN")
-// Thường tạo authority ROLE_ADMIN
+// Typically creates authority ROLE_ADMIN
 
 @WithMockUser(authorities = "SCOPE_reports.read")
-// Tạo đúng authority mà hasAuthority("SCOPE_reports.read") yêu cầu
+// Creates the exact authority required by hasAuthority("SCOPE_reports.read")
 ```
 
-`@WithMockUser` và `user("...")` thích hợp để kiểm tra authorization dựa trên `Authentication` giả lập; chúng **không đảm bảo** kiểu principal và claim giống một JWT/OIDC thực tế. Với Resource Server, ưu tiên `jwt()`; với session OAuth2 Login, dùng `oauth2Login()`; với OIDC Login, dùng `oidcLogin()`. Nếu controller khai báo `@AuthenticationPrincipal Jwt` hoặc service yêu cầu `JwtAuthenticationToken`, `@WithMockUser` có thể không phù hợp dù authorities “trông đúng”.
+`@WithMockUser` and `user("...")` are suitable for testing authorization based on a mocked `Authentication`; they **do not guarantee** a principal type and claims matching a real JWT/OIDC token. For Resource Servers, prefer `jwt()`; for session OAuth2 Login, use `oauth2Login()`; for OIDC Login, use `oidcLogin()`. If a controller declares `@AuthenticationPrincipal Jwt` or a service expects `JwtAuthenticationToken`, `@WithMockUser` may not fit even when authorities "look right".
 
-### Bẫy 3 — MockMvc không chạy đúng filter chain
+### Trap 3 — MockMvc Not Running the Right Filter Chain
 
-`@AutoConfigureMockMvc(addFilters = false)` bỏ filter khỏi MockMvc và có thể khiến endpoint nhạy cảm trả 200 trong test dù production trả 401/403. Tương tự, `MockMvcBuilders.standaloneSetup(controller)` tự nó chỉ dựng MVC controller, không tự kích hoạt Spring Security; khi sử dụng builder dựa trên context, cần tích hợp Spring Security đúng cách, ví dụ `.apply(springSecurity())` trong setup phù hợp.
+`@AutoConfigureMockMvc(addFilters = false)` strips filters from MockMvc and can let sensitive endpoints return 200 in tests even though production returns 401/403. Similarly, `MockMvcBuilders.standaloneSetup(controller)` builds only an MVC controller without activating Spring Security; when using context-based builders, integrate Spring Security properly, such as `.apply(springSecurity())` in the appropriate setup.
 
-Test slice `@WebMvcTest` cần import security configuration/các bean phụ thuộc phù hợp để test đúng rule. Một `@MockBean` hoặc `@MockitoBean` cho service có thể làm controller trả 200 ngoài dự kiến hoặc giấu `@PreAuthorize` ở service thật. Chọn full context khi cần kiểm chứng các filter, controller và method security phối hợp.
+`@WebMvcTest` slice tests must import the security configuration and required dependent beans to test rules accurately. A `@MockBean` or `@MockitoBean` for a service can cause a controller to return 200 unexpectedly or hide `@PreAuthorize` on the real service. Choose a full context when verifying how filters, controllers, and method security work together.
 
-## 8. Cùng ma trận trên WebFlux bằng WebTestClient
+## 8. The Same Matrix on WebFlux with WebTestClient
 
-Trong ứng dụng Reactive, cấu hình minh họa tương đương là:
+In a Reactive application, the equivalent illustrative configuration is:
 
 ```java
 @Configuration
@@ -356,7 +356,7 @@ class ReactiveSecurityConfig {
 }
 ```
 
-Với WebFlux test đã liên kết với `ApplicationContext` và Spring Security, dùng `SecurityMockServerConfigurers.mockJwt()`:
+With a WebFlux test bound to `ApplicationContext` and Spring Security, use `SecurityMockServerConfigurers.mockJwt()`:
 
 ```java
 import static org.springframework.security.test.web.reactive.server
@@ -415,9 +415,9 @@ class ReportSecurityWebFluxTest {
 }
 ```
 
-Đoạn test giả định ứng dụng **thực sự chạy WebFlux** và đã có cấu hình cần thiết để khởi tạo Resource Server, đặc biệt `ReactiveJwtDecoder` nếu cấu hình JWT yêu cầu. Slice test không tự có tất cả bean của ứng dụng; hãy cung cấp cấu hình hoặc mock decoder thích hợp cho phiên bản Spring Boot đang dùng. `mockJwt()` tạo một authentication phục vụ test, không xác nhận chữ ký token.
+This snippet assumes the application **actually runs WebFlux** and has the configuration needed to initialize the Resource Server, notably `ReactiveJwtDecoder` if the JWT config requires it. Slice tests do not automatically include every application bean; supply appropriate configuration or a mock decoder for your Spring Boot version. `mockJwt()` creates a test authentication and does not verify token signatures.
 
-Nếu tự tạo client để test WebFlux trong memory, cần bảo đảm đã tích hợp Spring Security:
+If creating a client manually for in-memory WebFlux testing, ensure Spring Security is attached:
 
 ```java
 WebTestClient client = WebTestClient.bindToApplicationContext(context)
@@ -426,25 +426,25 @@ WebTestClient client = WebTestClient.bindToApplicationContext(context)
         .build();
 ```
 
-Nếu không cấu hình Security cho client/context, test 200 có thể chỉ chứng minh handler hoạt động, không chứng minh quyền truy cập được bảo vệ.
+Without configuring Security on the client/context, a `200` test may prove only that the handler works, not that access is protected.
 
-## 9. Lỗi validation trong Servlet và Reactive
+## 9. Validation Errors in Servlet and Reactive
 
-Có nhiều tầng được người dùng gọi chung là “validation” nhưng exception khác nhau:
+Several layers are loosely called "validation", yet raise different exceptions:
 
-| Tầng | Input ví dụ | Servlet: tín hiệu thường gặp | Reactive: tín hiệu thường gặp |
+| Layer | Sample input | Servlet: common signal | Reactive: common signal |
 |---|---|---|---|
-| Path/query binding | `id=abc` cho `Long` | `MethodArgumentTypeMismatchException` | `ServerWebInputException` và các nguyên nhân chuyển đổi |
-| JSON decoding | JSON sai cú pháp, kiểu trường không chuyển đổi được | `HttpMessageNotReadableException` | `ServerWebInputException` / decoding exception |
-| Bean Validation trên body | `@Valid @RequestBody` với `@NotBlank` sai | `MethodArgumentNotValidException` | `WebExchangeBindException` |
-| Method parameter validation | `@Min`, `@NotNull` trên tham số phương thức | `HandlerMethodValidationException` hoặc cơ chế validation khác tùy version | Lỗi method validation tương ứng, tùy phiên bản/cấu hình |
-| Business rule | ID hợp lệ nhưng tài nguyên không tồn tại | `ResponseStatusException`/domain exception do app phát | `ResponseStatusException`/domain exception do app phát |
+| Path/query binding | `id=abc` for `Long` | `MethodArgumentTypeMismatchException` | `ServerWebInputException` and conversion causes |
+| JSON decoding | Malformed JSON, unconvertible field type | `HttpMessageNotReadableException` | `ServerWebInputException` / decoding exception |
+| Body Bean Validation | `@Valid @RequestBody` with invalid `@NotBlank` | `MethodArgumentNotValidException` | `WebExchangeBindException` |
+| Method parameter validation | `@Min`, `@NotNull` on method parameters | `HandlerMethodValidationException` or another validation mechanism by version | Corresponding method validation error, per version/config |
+| Business rule | Valid ID yet nonexistent resource | `ResponseStatusException`/app domain exception | `ResponseStatusException`/app domain exception |
 
-Không tự gọi mọi 400 là “request bị security từ chối”. Với lỗi binding/validation, hãy kiểm tra rằng security condition đã thỏa và test có bằng chứng input bị từ chối ở đúng tầng. Nếu một `@ControllerAdvice` đổi lỗi validation thành 422, assert 422 cùng error code của app; khi không có override, 400 là lựa chọn thường gặp của Spring MVC/WebFlux.
+Never call every `400` "rejected by security". For binding/validation errors, confirm that security conditions were already satisfied and the test proves the input was rejected at the intended layer. If a `@ControllerAdvice` maps validation errors to `422`, assert `422` along with the app's error code; without an override, `400` is the typical Spring MVC/WebFlux default.
 
-## 10. Method security, nhiều filter chain và thứ tự matcher
+## 10. Method Security, Multiple Filter Chains, and Matcher Order
 
-Phân quyền HTTP ở `authorizeHttpRequests` hoặc `authorizeExchange` không phải nơi duy nhất từ chối quyền. Ví dụ:
+HTTP authorization in `authorizeHttpRequests` or `authorizeExchange` is not the only place permissions are enforced. For example:
 
 ```java
 @Service
@@ -457,29 +457,29 @@ class ReportExportService {
 }
 ```
 
-Khi bật `@EnableMethodSecurity` (Servlet) hoặc cấu hình reactive method security tương ứng, một request có `SCOPE_reports.read` có thể **qua HTTP matcher** nhưng bị chặn khi controller gọi `export()`. Trong trường hợp này, MVC handler có thể đã được chọn; 403 xuất hiện ở lớp method security. Test phải chứng minh cả URL rule và method rule, và lời gọi cần đi qua Spring proxy, không tự gọi nội bộ `this.export(...)` để suy ra method security đã hoạt động.
+With `@EnableMethodSecurity` (Servlet) or equivalent reactive method security enabled, a request carrying `SCOPE_reports.read` may **pass the HTTP matcher** yet get blocked when the controller calls `export()`. In that case, an MVC handler was already selected; `403` arises at the method-security layer. Tests must verify both URL rules and method rules, and calls must go through the Spring proxy rather than internal `this.export(...)` self-invocations.
 
-Với nhiều `SecurityFilterChain` hoặc `SecurityWebFilterChain`, một endpoint có thể khớp chain khác dự kiến. Cần phân biệt:
+With multiple `SecurityFilterChain` or `SecurityWebFilterChain` beans, an endpoint might match a different chain than expected. Distinguish:
 
-- **Chain selection:** `securityMatcher(...)` hoặc matcher của chain quyết định request thuộc chain nào.
-- **Rule selection:** `requestMatchers(...)` / `pathMatchers(...)` và thứ tự quy tắc quyết định quyền trong chain đã chọn.
-- **Fallback:** `anyRequest()` / `anyExchange()` và các chain còn lại xử lý request chưa khớp quy tắc trước đó.
+- **Chain selection:** `securityMatcher(...)` or chain matcher decides which chain handles the request.
+- **Rule selection:** `requestMatchers(...)` / `pathMatchers(...)` and rule order decide permissions inside the selected chain.
+- **Fallback:** `anyRequest()` / `anyExchange()` and remaining chains handle requests matching no prior rule.
 
-Một typo trong path matcher có thể khiến 401/403 xuất hiện vì fallback thay vì vì rule mục tiêu đang hoạt động. Để phát hiện, kết hợp test quyền **được phép**, quyền **bị từ chối**, route **không tồn tại** và các HTTP method liên quan.
+A typo in a path matcher can produce `401`/`403` from the fallback rather than from the intended rule. To catch this, combine tests for **permitted** authorities, **denied** authorities, **nonexistent** routes, and relevant HTTP methods.
 
-## 11. OAuth2/OIDC giả lập và giới hạn của mock authentication
+## 11. Simulated OAuth2/OIDC and the Limits of Mock Authentication
 
-Spring Security Test cung cấp nhiều cách dựng authentication để thử các chính sách HTTP:
+Spring Security Test provides several ways to construct authentication for testing HTTP policies:
 
-| Bối cảnh | Servlet MockMvc | Reactive WebTestClient |
+| Context | Servlet MockMvc | Reactive WebTestClient |
 |---|---|---|
-| User và authority đơn giản | `@WithMockUser`, `user("name")` | `mockUser()` |
+| Simple user and authorities | `@WithMockUser`, `user("name")` | `mockUser()` |
 | Bearer JWT resource server | `jwt()` | `mockJwt()` |
 | Opaque bearer token | `opaqueToken()` | `mockOpaqueToken()` |
 | OAuth2 login | `oauth2Login()` | `mockOAuth2Login()` |
 | OpenID Connect login | `oidcLogin()` | `mockOidcLogin()` |
 
-Ví dụ với Servlet, OAuth2 Login và OIDC Login là **mô phỏng principal đăng nhập**, thích hợp kiểm tra quyền dựa trên authorities/claims mà ứng dụng đọc:
+For example with Servlet, OAuth2 Login and OIDC Login **simulate a logged-in principal**, suitable for testing permissions based on authorities/claims read by the application:
 
 ```java
 mockMvc.perform(get("/account")
@@ -491,25 +491,25 @@ mockMvc.perform(get("/profile")
         .andExpect(status().isOk());
 ```
 
-Hai route `/account` và `/profile` ở đây chỉ là minh họa: phải dùng endpoint và rule thực tế của ứng dụng. Nếu muốn kiểm tra claim OIDC cụ thể, hãy dựng user/ID token tương ứng thay vì dựa vào giá trị mock mặc định.
+The `/account` and `/profile` routes here are merely illustrative: use your application's real endpoints and rules. When checking specific OIDC claims, construct the corresponding user/ID token instead of relying on default mock values.
 
-**Mock JWT không kiểm tra** chữ ký, `iss`, `aud`, `exp`, JWKS, quy trình lấy token, hay converter thật nếu test cấp authorities trực tiếp. `@WithMockUser` cũng không chứng minh bearer filter chấp nhận HTTP Authorization header. Cần bổ sung integration test gửi header `Authorization: Bearer ...` qua decoder/issuer/JWKS phù hợp khi yêu cầu là xác minh **cơ chế xác thực token thật**, chứ không chỉ kiểm tra authorization sau khi đã có `Authentication`.
+**Mock JWTs do not verify** signatures, `iss`, `aud`, `exp`, JWKS, token acquisition flows, or the real converter when tests supply authorities directly. Nor does `@WithMockUser` prove that the bearer filter accepts an HTTP Authorization header. Add integration tests sending an `Authorization: Bearer ...` header through the configured decoder/issuer/JWKS whenever the goal is verifying the **real token authentication mechanism**, not just authorization once `Authentication` exists.
 
-## 12. Quy trình truy lỗi khi một test báo sai status
+## 12. Troubleshooting Workflow When a Test Reports the Wrong Status
 
-Khi kỳ vọng `403` nhưng nhận `404`, hoặc kỳ vọng `400` nhưng nhận `403`, áp dụng trình tự sau:
+When expecting `403` yet getting `404`, or expecting `400` yet getting `403`, follow this order:
 
-1. **Đóng băng request:** Ghi chính xác HTTP method, full path, query, headers, `Content-Type`, body, CSRF và cách tạo principal. Kiểm tra context path và API prefix.
-2. **Xác nhận security chain:** Biết chain nào match và rule HTTP nào được áp dụng; xem authorities thực tế, không suy đoán từ role hoặc tên claim.
-3. **Tạo request đối chứng có quyền:** Cùng method/path/body, đổi sang authentication có authority hợp lệ. Nếu trả 400/404/405/415, tiếp tục điều tra MVC/WebFlux; nếu vẫn 403, xem CSRF, method security và rule khác.
-4. **Tách routing khỏi binding:** Dùng một URL chắc chắn hợp lệ để chứng minh handler tồn tại, sau đó thử path thiếu, method sai và tham số sai kiểu bằng các test riêng.
-5. **Tách binding khỏi validation:** Đầu tiên gửi body JSON hợp lệ cả cú pháp lẫn kiểu; sau đó thay đúng một ràng buộc (`@NotBlank`, `@Size`, `@Min`). Kiểm tra loại exception hoặc error code do API định nghĩa.
-6. **Kiểm chứng phản hồi thật:** Assert status cùng thông tin có ý nghĩa như handler, error code, `WWW-Authenticate` khi được cấu hình, và bảo đảm service không thực thi hành vi nhạy cảm trong ca bị từ chối.
+1. **Freeze the request:** Record exact HTTP method, full path, query, headers, `Content-Type`, body, CSRF, and how the principal is created. Check context path and API prefix.
+2. **Confirm the security chain:** Identify which chain matched and which HTTP rule applied; inspect actual authorities rather than guessing from role or claim names.
+3. **Create an authorized control request:** Keep the same method/path/body and switch to an authentication with valid authorities. If it returns 400/404/405/415, investigate MVC/WebFlux; if it stays 403, check CSRF, method security, and other rules.
+4. **Separate routing from binding:** Use a known-valid URL to prove the handler exists, then test missing paths, wrong methods, and wrong parameter types in separate tests.
+5. **Separate binding from validation:** First send a JSON body valid in both syntax and types; then break exactly one constraint (`@NotBlank`, `@Size`, `@Min`). Check the exception type or error code defined by the API.
+6. **Verify real responses:** Assert the status along with meaningful details such as handler, error code, `WWW-Authenticate` when configured, and ensure the service performs no sensitive action on denied cases.
 
-Một mẫu kiểm thử có sức phân biệt tốt là:
+A high-signal test template looks like:
 
 ```text
-NO_AUTH + VALID_ROUTE + VALID_INPUT       -> 401 (hoặc 302 với form login)
+NO_AUTH + VALID_ROUTE + VALID_INPUT       -> 401 (or 302 with form login)
 WRONG_SCOPE + VALID_ROUTE + VALID_INPUT   -> 403
 RIGHT_SCOPE + VALID_ROUTE + VALID_INPUT   -> 2xx
 RIGHT_SCOPE + UNKNOWN_ROUTE              -> 404
@@ -519,16 +519,16 @@ RIGHT_SCOPE + UNSUPPORTED_METHOD         -> 405
 RIGHT_SCOPE + WRONG_CONTENT_TYPE         -> 415
 ```
 
-Nếu ứng dụng cố ý ẩn sự tồn tại của tài nguyên bằng 404, dùng 422 cho validation, hoặc redirect đến login, hãy thay ma trận bằng contract thực tế và viết rõ lý do. Điều cần chứng minh luôn là **đúng lớp đã chặn request và đúng chính sách đã được thực thi**.
+If an application intentionally hides resource existence with `404`, uses `422` for validation, or redirects to login, adapt the matrix to the real contract and document why. What must always be proved is that **the right layer blocked the request and the right policy ran**.
 
-## 13. Bài thực hành tự kiểm tra
+## 13. Self-Check Practice Exercise
 
-Cho một API `GET /api/admin/audit/{id}` yêu cầu `ROLE_AUDITOR` và một API `POST /api/admin/audit` yêu cầu thêm CSRF token. Hãy viết các test độc lập chứng minh:
+Given a `GET /api/admin/audit/{id}` endpoint requiring `ROLE_AUDITOR` and a `POST /api/admin/audit` endpoint also requiring a CSRF token, write independent tests proving:
 
-1. Anonymous không được xem log; người có `ROLE_USER` cũng không được xem; `ROLE_AUDITOR` đọc một ID hợp lệ thành công.
-2. Người có `ROLE_AUDITOR` gửi `id=abc` bị lỗi chuyển đổi kiểu, không bị “nhầm” thành 403.
-3. Với identity hợp lệ, một đường dẫn `/api/admin/audit/1/unmapped` trả lỗi định tuyến theo API contract.
-4. POST với body không hợp lệ nhưng có đủ role và CSRF đi đến validation; cùng request bỏ CSRF bị từ chối tại lớp bảo vệ request nếu policy có bật CSRF.
-5. Test nhận diện một API chỉ có `@PreAuthorize` trên service: HTTP matcher cho đi qua nhưng quyền nghiệp vụ vẫn từ chối.
+1. Anonymous cannot view audit logs; `ROLE_USER` also cannot view them; `ROLE_AUDITOR` reads a valid ID successfully.
+2. `ROLE_AUDITOR` sending `id=abc` fails with a type-conversion error rather than being "mistaken" for 403.
+3. With a valid identity, `/api/admin/audit/1/unmapped` returns a routing error per the API contract.
+4. `POST` with an invalid body yet valid role and CSRF reaches validation; the same request without CSRF is rejected at the request-protection layer if CSRF is enabled.
+5. Add a test identifying an API protected only by `@PreAuthorize` on a service: the HTTP matcher lets it through, yet business permissions still deny it.
 
-**Tiêu chí hoàn thành:** Mỗi test điều khiển đúng một biến, tên test nêu nguyên nhân cần chứng minh, và request thành công làm đối chứng cho request thất bại. Đừng chấp nhận một assertion `status().isForbidden()` đơn lẻ như bằng chứng rằng route, binding và validation đã được kiểm thử.
+**Completion criteria:** each test varies exactly one factor, test names state the cause being proved, and a passing request acts as the control for failing requests. Never accept a standalone `status().isForbidden()` assertion as proof that routing, binding, and validation were tested.

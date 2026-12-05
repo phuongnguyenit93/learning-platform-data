@@ -1,40 +1,40 @@
-# Phân biệt client ứng dụng với HTTP DiscoveryClient
+# Distinguishing Application Clients from HTTP DiscoveryClient
 
-## 1. Vì sao hai khái niệm dễ bị nhầm?
+## 1. Why Are These Two Concepts Easily Confused?
 
-Trong một ứng dụng Spring chạy trên Kubernetes, từ “client” có thể chỉ nhiều thành phần khác nhau:
+In a Spring application running on Kubernetes, the word "client" can refer to several distinct components:
 
-- HTTP client gửi request đến API nghiệp vụ;
-- DiscoveryClient tìm service hoặc instance;
-- Kubernetes API client đọc resource của cluster;
-- Spring Cloud LoadBalancer chọn một instance từ danh sách;
-- DNS resolver phân giải tên Service.
+- an HTTP client sending requests to business APIs;
+- a DiscoveryClient finding services or instances;
+- a Kubernetes API client reading cluster resources;
+- Spring Cloud LoadBalancer picking an instance from a list;
+- a DNS resolver resolving Service names.
 
-Các thành phần này có thể xuất hiện trong cùng một đường gọi, nhưng chúng không làm cùng một việc. Nếu chỉ muốn checkout gọi orders bằng http://orders:8080, ứng dụng cần HTTP client và DNS. Nó không nhất thiết cần HTTP DiscoveryClient hoặc Kubernetes API client.
+These components can appear in the same call path, yet they do not do the same job. If checkout simply needs to call orders at http://orders:8080, the application needs an HTTP client and DNS. It does not necessarily need HTTP DiscoveryClient or a Kubernetes API client.
 
-Nếu muốn ứng dụng biết những instance nào đang tồn tại, cần DiscoveryClient hoặc một cơ chế discovery khác. Nếu muốn đọc ConfigMap hay Secret trực tiếp từ Kubernetes API, cần một integration hoặc client API có danh tính và quyền RBAC. Nếu muốn chọn instance theo policy riêng, discovery và load balancing có thể cùng tham gia.
+If the application needs to know which instances exist, it needs DiscoveryClient or another discovery mechanism. If it needs to read ConfigMaps or Secrets directly from the Kubernetes API, it needs an integration or API client with an identity and RBAC permissions. If it needs to select instances by custom policy, discovery and load balancing can work together.
 
-Bài này thuộc phần Kubernetes client của module SPRING_CLOUD_KUBERNETES. Mục tiêu là tách rõ nhiệm vụ, dữ liệu đầu vào, đường mạng và quyền của từng client để tránh thêm dependency hoặc RBAC không cần thiết.
+This lesson belongs to the Kubernetes client section of the SPRING_CLOUD_KUBERNETES module. Its goal is to separate the responsibilities, inputs, network paths, and permissions of each client so you avoid adding unnecessary dependencies or RBAC.
 
-## 2. Bốn lớp trong một đường gọi
+## 2. Four Layers in a Call Path
 
 ~~~text
-Ứng dụng checkout
+checkout application
       |
-      | 1. Discovery: tìm tên hoặc danh sách instance
+      | 1. Discovery: find service name or instance list
       v
-DiscoveryClient / nguồn discovery
+DiscoveryClient / discovery source
       |
-      | 2. Load balancing: chọn đích nếu cần
+      | 2. Load balancing: select target if needed
       v
 HTTP client
       |
-      | 3. Gửi request qua DNS hoặc IP đã chọn
+      | 3. Send request via DNS or selected IP
       v
-orders Service hoặc orders instance
+orders Service or orders instance
 ~~~
 
-Một đường gọi thực tế có thể bỏ qua hai bước đầu:
+A real call path can skip the first two steps:
 
 ~~~text
 HTTP client
@@ -44,33 +44,33 @@ HTTP client
 Kubernetes DNS -> Service -> Pod
 ~~~
 
-Hoặc có thể dùng Kubernetes API riêng để đọc dữ liệu:
+Or it can use the Kubernetes API separately to read data:
 
 ~~~text
-Ứng dụng
+Application
    |
    | HTTPS + ServiceAccount token
    v
 Kubernetes API -> Service/EndpointSlice/ConfigMap/Secret
 ~~~
 
-HTTPS đến Kubernetes API không phải là HTTP request đến API nghiệp vụ orders. Hai đường có authentication, authorization, timeout và failure mode khác nhau.
+HTTPS to the Kubernetes API is not an HTTP request to the orders business API. The two paths have different authentication, authorization, timeouts, and failure modes.
 
-## 3. HTTP client ứng dụng làm gì?
+## 3. What Does an Application HTTP Client Do?
 
-HTTP client là thành phần tạo và gửi request đến một HTTP server. Trong Spring, có thể dùng RestClient, WebClient hoặc client khác tùy mô hình đồng bộ, bất đồng bộ và dependency của dự án.
+An HTTP client is the component that builds and sends requests to an HTTP server. In Spring, this can be RestClient, WebClient, or another client depending on synchronous/asynchronous style and project dependencies.
 
-Nó chịu trách nhiệm cho các việc như:
+It is responsible for tasks such as:
 
-- tạo method, URL, header và body;
-- mở hoặc tái sử dụng connection;
-- đặt connect timeout và read timeout;
-- đọc status code và response body;
-- ánh xạ response thành DTO;
-- xử lý lỗi, retry và circuit breaker theo chính sách ứng dụng;
-- truyền authentication của API nghiệp vụ.
+- building method, URL, headers, and body;
+- opening or reusing connections;
+- configuring connect timeout and read timeout;
+- reading status codes and response bodies;
+- mapping responses into DTOs;
+- handling errors, retries, and circuit breakers per application policy;
+- passing business API authentication.
 
-Ví dụ client gọi một URL cấu hình:
+Example client calling a configured URL:
 
 ~~~java
 package com.example.checkout;
@@ -91,7 +91,7 @@ public class OrdersHttpClientConfiguration {
 }
 ~~~
 
-Gateway dùng client:
+Gateway using the client:
 
 ~~~java
 package com.example.checkout;
@@ -119,60 +119,60 @@ public class OrdersGateway {
 }
 ~~~
 
-HTTP client không tự biết Pod nào đang chạy. Nếu base URL là http://orders:8080, hostname orders được resolver xử lý theo DNS của môi trường chạy. HTTP client chỉ cần gửi request tới hostname đó.
+The HTTP client does not natively know which Pods are running. If the base URL is http://orders:8080, the hostname `orders` is resolved by the runtime environment's DNS. The HTTP client simply sends requests to that hostname.
 
-## 4. DiscoveryClient làm gì?
+## 4. What Does DiscoveryClient Do?
 
-DiscoveryClient là abstraction để hỏi thông tin service hoặc instance từ một nguồn discovery. Nó thường trả về service ID, địa chỉ, cổng và có thể có metadata. Nó không phải HTTP client dùng để gửi request nghiệp vụ.
+DiscoveryClient is an abstraction for querying service or instance metadata from a discovery source. It typically returns service IDs, addresses, ports, and optionally metadata. It is not an HTTP client for sending business requests.
 
-Một mô hình khái niệm:
+A conceptual model:
 
 ~~~java
 List<ServiceInstance> instances =
         discoveryClient.getInstances("orders");
 ~~~
 
-Sau khi có danh sách, một thành phần khác mới chọn instance và gửi HTTP request. Có thể là code ứng dụng, Spring Cloud LoadBalancer hoặc một integration khác.
+Once the list is retrieved, another component picks an instance and sends the HTTP request. That could be application code, Spring Cloud LoadBalancer, or another integration.
 
-DiscoveryClient có ý nghĩa khi ứng dụng cần:
+DiscoveryClient makes sense when the application needs to:
 
-- liệt kê service hoặc instance;
-- biết host và port từng instance;
-- đọc metadata để lọc hoặc ưu tiên;
-- dùng một abstraction thống nhất qua nhiều môi trường;
-- phản ứng với thay đổi danh sách backend.
+- enumerate services or instances;
+- know the host and port of each instance;
+- inspect metadata to filter or prioritize;
+- use a uniform abstraction across environments;
+- react to backend list changes.
 
-DiscoveryClient không tự cung cấp:
+DiscoveryClient does not provide:
 
-- hợp đồng API nghiệp vụ;
-- timeout HTTP phù hợp;
-- authentication của orders;
-- retry an toàn;
-- serialization DTO;
-- xử lý transaction;
-- bảo đảm instance được chọn vẫn khỏe sau lúc discovery.
+- the business API contract;
+- appropriate HTTP timeouts;
+- authentication for orders;
+- safe retries;
+- DTO serialization;
+- transaction handling;
+- guarantees that a chosen instance remains healthy after discovery.
 
-Đó vẫn là trách nhiệm của HTTP client và ứng dụng.
+Those remain the responsibilities of the HTTP client and application.
 
-## 5. HTTP DiscoveryClient và Kubernetes API client
+## 5. HTTP DiscoveryClient vs. Kubernetes API Client
 
-Tên “HTTP DiscoveryClient” có thể gây nhầm với “Kubernetes API client”. Cần phân biệt:
+The name "HTTP DiscoveryClient" can be confused with "Kubernetes API client." Distinguish them carefully:
 
-| Thành phần | Giao tiếp với | Mục tiêu | Ví dụ dữ liệu |
+| Component | Communicates With | Goal | Example Data |
 | --- | --- | --- | --- |
-| HTTP client ứng dụng | API nghiệp vụ | Gửi request xử lý nghiệp vụ | GET order, POST payment |
-| DiscoveryClient | Nguồn discovery qua abstraction | Tìm service hoặc instance | Host, port, metadata |
-| Kubernetes API client | kube-apiserver | Đọc resource cluster | Service, EndpointSlice, ConfigMap |
-| DNS resolver | DNS nội bộ | Phân giải hostname | orders thành địa chỉ Service |
-| LoadBalancer | Danh sách instance | Chọn đích cho request | Instance phù hợp theo policy |
+| Application HTTP client | Business API | Send requests for business processing | GET order, POST payment |
+| DiscoveryClient | Discovery source via abstraction | Find services or instances | Host, port, metadata |
+| Kubernetes API client | kube-apiserver | Read cluster resources | Service, EndpointSlice, ConfigMap |
+| DNS resolver | Internal DNS | Resolve hostnames | orders to Service IP |
+| LoadBalancer | Instance list | Select target for a request | Suitable instance per policy |
 
-DiscoveryClient có thể dùng Kubernetes API phía dưới, nhưng abstraction và mục tiêu của nó vẫn là discovery. Kubernetes API client là lớp giao tiếp trực tiếp với API server và cần quan tâm đến resource path, authentication, RBAC, watch và resource version.
+DiscoveryClient may use the Kubernetes API underneath, yet its abstraction and purpose remain discovery. The Kubernetes API client is the layer communicating directly with the API server and must deal with resource paths, authentication, RBAC, watches, and resource versions.
 
-HTTP client ứng dụng gọi orders qua Service không cần biến thành Kubernetes API client. Ngược lại, Kubernetes API client không thay thế HTTP client gọi API nghiệp vụ.
+An application HTTP client calling orders via a Service should not be turned into a Kubernetes API client. Conversely, a Kubernetes API client does not replace an HTTP client for calling business APIs.
 
-## 6. Hai đường HTTP khác nhau
+## 6. Two Different HTTP Paths
 
-### 6.1. HTTP đến API nghiệp vụ
+### 6.1. HTTP to Business APIs
 
 ~~~text
 checkout Pod
@@ -185,9 +185,9 @@ orders Service
 orders Pod
 ~~~
 
-Authentication có thể là token ứng dụng, mTLS hoặc cơ chế của gateway. DNS, Service và NetworkPolicy ảnh hưởng đường mạng.
+Authentication may use application tokens, mTLS, or a gateway mechanism. DNS, Services, and NetworkPolicies affect this network path.
 
-### 6.2. HTTPS đến Kubernetes API
+### 6.2. HTTPS to the Kubernetes API
 
 ~~~text
 checkout Pod
@@ -203,20 +203,20 @@ kube-apiserver
    +--> Secret
 ~~~
 
-Authentication và authorization dựa trên danh tính của Pod. RBAC quyết định resource và verb được phép. Lỗi 403 trên đường này là lỗi quyền Kubernetes API, không phải lỗi authorization của orders.
+Authentication and authorization are based on the Pod's identity. RBAC determines permitted resources and verbs. A 403 error on this path is a Kubernetes API permission error, not an orders authorization error.
 
-Hai đường có thể đồng thời tồn tại trong một process, nhưng nên có timeout, log và metric riêng để tránh chẩn đoán nhầm.
+Both paths can coexist in one process, but they should have separate timeouts, logs, and metrics to avoid misdiagnosis.
 
-## 7. Gọi Service bằng DNS: không cần DiscoveryClient
+## 7. Calling Services via DNS: No DiscoveryClient Needed
 
-Giả sử checkout gọi orders trong cùng namespace. Cấu hình đơn giản:
+Suppose checkout calls orders in the same namespace. Simple configuration:
 
 ~~~yaml
 orders:
   base-url: http://orders:8080
 ~~~
 
-Manifest Service:
+Service manifest:
 
 ~~~yaml
 apiVersion: v1
@@ -234,22 +234,22 @@ spec:
       targetPort: http
 ~~~
 
-HTTP client dùng base URL này. Khi Pod orders đổi IP hoặc tăng replica, checkout vẫn dùng tên orders. Kubernetes cập nhật endpoint phía sau Service.
+The HTTP client uses this base URL. When orders Pods change IPs or scale replicas, checkout continues using the name `orders`. Kubernetes updates the endpoints behind the Service.
 
-Trong kịch bản này:
+In this scenario:
 
-- HTTP client cần DNS và network access;
-- readiness của orders ảnh hưởng endpoint;
-- timeout và retry thuộc client;
-- không cần list Pod qua Kubernetes API;
-- không cần DiscoveryClient chỉ để tìm orders;
-- không cần Spring Cloud LoadBalancer nếu Service dataplane đáp ứng nhu cầu.
+- the HTTP client needs DNS and network access;
+- readiness of orders affects endpoints;
+- timeouts and retries belong to the client;
+- there is no need to list Pods via the Kubernetes API;
+- there is no need for DiscoveryClient just to locate orders;
+- there is no need for Spring Cloud LoadBalancer if the Service data plane meets requirements.
 
-Đây thường là điểm bắt đầu phù hợp cho một API nội bộ đơn giản.
+This is usually the right starting point for a simple internal API.
 
-## 8. Dùng DiscoveryClient khi cần instance information
+## 8. Use DiscoveryClient When Instance Information Is Needed
 
-Giả sử checkout phải chọn backend theo metadata vùng hoặc phiên bản. Một URL Service duy nhất có thể không biểu đạt đầy đủ thông tin này. Khi đó, discovery có thể trả danh sách instance:
+Suppose checkout must select backends based on zone or version metadata. A single Service URL may not express that information. In that case, discovery can return an instance list:
 
 ~~~text
 orders:
@@ -261,21 +261,21 @@ orders:
     metadata: zone=b, version=v2
 ~~~
 
-Ứng dụng phải giải quyết các câu hỏi:
+The application must answer these questions:
 
-- Danh sách này đến từ Kubernetes Service, EndpointSlice hay registry khác?
-- Địa chỉ trả về có thể gọi trực tiếp từ Pod không?
-- Instance có cần qua Service hoặc gateway không?
-- Metadata có ổn định và được cập nhật không?
-- Khi danh sách rỗng, ứng dụng trả lỗi hay dùng fallback?
-- Cache danh sách trong bao lâu?
-- Khi instance bị xóa ngay sau discovery, request xử lý thế nào?
+- Does this list come from Kubernetes Service, EndpointSlice, or another registry?
+- Are returned addresses directly reachable from the Pod?
+- Must instances be accessed through a Service or gateway?
+- Is metadata stable and kept up to date?
+- When the list is empty, should the application return an error or use a fallback?
+- How long should the list be cached?
+- When an instance is deleted right after discovery, how does the request handle it?
 
-Discovery không phải health check hoàn chỉnh. Instance xuất hiện trong danh sách không bảo đảm request kế tiếp thành công. Cần readiness, timeout và xử lý lỗi ở HTTP client.
+Discovery is not a complete health check. An instance appearing in the list does not guarantee the next request will succeed. Readiness, timeouts, and HTTP client error handling are still required.
 
-## 9. Kubernetes API client và RBAC
+## 9. Kubernetes API Client and RBAC
 
-Nếu DiscoveryClient hoặc Config integration đọc trực tiếp Kubernetes API, Pod cần ServiceAccount và quyền phù hợp. Ví dụ quyền đọc resource trong một namespace:
+If DiscoveryClient or Config integration reads the Kubernetes API directly, the Pod needs a ServiceAccount and matching permissions. Example permissions for reading resources in one namespace:
 
 ~~~yaml
 apiVersion: rbac.authorization.k8s.io/v1
@@ -310,63 +310,63 @@ roleRef:
   apiGroup: rbac.authorization.k8s.io
 ~~~
 
-Đây chỉ là ví dụ kiến trúc. Resource và verb thực tế phải khớp implementation và phiên bản dependency. Không thêm quyền Secret nếu discovery chỉ đọc Service và EndpointSlice. Không dùng ClusterRoleBinding nếu Role trong namespace là đủ.
+This is only an architectural example. Actual resources and verbs must match the implementation and dependency version. Do not add Secret permissions if discovery only reads Services and EndpointSlices. Do not use a ClusterRoleBinding if a namespaced Role suffices.
 
-Một ứng dụng chỉ gọi http://orders:8080 có thể không cần Role này. Cấp quyền discovery cho mọi ứng dụng làm tăng bề mặt truy cập mà không cải thiện DNS.
+An application that only calls http://orders:8080 likely does not need this Role. Granting discovery permissions to every application widens the access surface without improving DNS.
 
-## 10. DiscoveryClient và Spring Cloud LoadBalancer
+## 10. DiscoveryClient and Spring Cloud LoadBalancer
 
-DiscoveryClient tìm danh sách; LoadBalancer chọn từ danh sách. Hai thành phần có thể được kết hợp:
+DiscoveryClient finds the list; LoadBalancer picks from the list. Both components can be combined:
 
 ~~~text
 service ID orders
         |
         v
-DiscoveryClient -> danh sách instance
+DiscoveryClient -> instance list
         |
         v
-LoadBalancer -> instance được chọn
+LoadBalancer -> selected instance
         |
         v
 HTTP client -> request
 ~~~
 
-LoadBalancer có thể chọn round-robin, random hoặc policy tùy chỉnh. Nhưng cần xác định địa chỉ mà discovery trả về:
+LoadBalancer can choose round-robin, random, or a custom policy. However, verify what addresses discovery returns:
 
-- Nếu là địa chỉ Pod, client cần network route trực tiếp đến Pod.
-- Nếu là ClusterIP, Service vẫn chọn Pod phía sau; policy client không trực tiếp chọn Pod.
-- Nếu là gateway, policy cuối cùng có thể nằm ở gateway.
-- Nếu là địa chỉ ngoài cluster, cần egress và authentication phù hợp.
+- If Pod IPs, the client needs direct network routing to Pods.
+- If ClusterIP, the Service still picks the backend Pod; client policy does not pick individual Pods directly.
+- If a gateway, final routing policy may reside at the gateway.
+- If external to the cluster, appropriate egress and authentication are required.
 
-Không nên thêm LoadBalancer chỉ vì đã thêm DiscoveryClient. Nếu client chỉ cần một URL Service ổn định, Service đã thực hiện phân phối ở hạ tầng.
+Do not add LoadBalancer merely because DiscoveryClient was added. If the client only needs one stable Service URL, the Service already distributes traffic at the infrastructure layer.
 
-Khi dùng HTTP client có service ID, kiểm tra bean hoặc interceptor thực sự xử lý service ID. Một hostname thông thường và một service ID không luôn có cùng semantics.
+When using an HTTP client with service IDs, inspect which bean or interceptor actually resolves the service ID. A plain hostname and a service ID do not always share the same semantics.
 
-## 11. Client ứng dụng không phải client quản trị cluster
+## 11. Application Clients Are Not Cluster Administration Clients
 
-Một ứng dụng Spring có thể có hai nhóm client:
+A Spring application may have two groups of clients:
 
-### Client nghiệp vụ
+### Business Clients
 
-- Gọi orders, catalog hoặc payment.
-- Dùng token API, mTLS hoặc credential ứng dụng.
-- Quan tâm DTO, status code, timeout và retry.
-- Không cần quyền Kubernetes API nếu dùng Service DNS.
+- Call orders, catalog, or payment.
+- Use API tokens, mTLS, or application credentials.
+- Care about DTOs, status codes, timeouts, and retries.
+- Need no Kubernetes API permissions when using Service DNS.
 
-### Client quản trị hoặc tích hợp Kubernetes
+### Kubernetes Administration or Integration Clients
 
-- Đọc Service, EndpointSlice, ConfigMap hoặc Secret.
-- Dùng ServiceAccount của Pod.
-- Chịu RBAC, namespace, watch và resource version.
-- Cần xử lý reconnect và API errors.
+- Read Services, EndpointSlices, ConfigMaps, or Secrets.
+- Use the Pod's ServiceAccount.
+- Are subject to RBAC, namespaces, watches, and resource versions.
+- Must handle reconnects and API errors.
 
-Không đưa logic quản trị cluster vào client nghiệp vụ nếu chỉ cần gọi HTTP. Điều này làm code khó kiểm thử, quyền rộng hơn và failure mode phức tạp hơn.
+Do not mix cluster administration logic into business clients when you only need to make HTTP calls. Doing so makes code harder to test, widens permissions, and complicates failure modes.
 
-Một lỗi HTTP 404 từ orders nghĩa là request đã đến API nhưng path hoặc dữ liệu sai. Một lỗi 403 từ kube-apiserver nghĩa là danh tính không có quyền resource. Hai lỗi cần được log và metric tách biệt.
+An HTTP 404 from orders means the request reached the API but the path or data was wrong. A 403 from kube-apiserver means the identity lacks permission on the resource. Keep logs and metrics separate for these two failures.
 
-## 12. ConfigMap, Secret và client configuration
+## 12. ConfigMap, Secret, and Client Configuration
 
-HTTP client cần base URL, timeout và credential. Các giá trị này có thể đến từ environment hoặc ConfigMap/Secret:
+An HTTP client needs a base URL, timeouts, and credentials. These values can come from environment variables or ConfigMaps/Secrets:
 
 ~~~yaml
 apiVersion: v1
@@ -379,7 +379,7 @@ data:
   ORDERS_TIMEOUT_MS: "800"
 ~~~
 
-Credential nên ở Secret:
+Credentials should live in a Secret:
 
 ~~~yaml
 env:
@@ -390,51 +390,51 @@ env:
         key: token
 ~~~
 
-Đọc cấu hình qua environment không giống với đọc ConfigMap qua Kubernetes API. Với environment, Kubernetes đưa dữ liệu vào lúc container tạo; process không tự nhận giá trị mới khi ConfigMap đổi. Với API integration hoặc watcher, ứng dụng có thể nhận sự kiện nhưng phải thiết kế refresh và validation.
+Reading configuration via environment variables is not the same as reading a ConfigMap via the Kubernetes API. With environment variables, Kubernetes injects values at container creation; the process does not automatically receive updates when the ConfigMap changes. With API integration or a watcher, the application can receive events, though refresh and validation must be designed.
 
-DiscoveryClient không thay thế Config integration. Kubernetes API client có thể được dùng bởi cả hai, nhưng resource và mục tiêu khác nhau.
+DiscoveryClient does not replace Config integration. A Kubernetes API client may power both, yet the resources and goals remain distinct.
 
-## 13. Các lỗi nhầm lớp thường gặp
+## 13. Common Layer-Confusion Mistakes
 
-### Dùng Kubernetes API để gọi API nghiệp vụ
+### Using the Kubernetes API to Call Business APIs
 
-Kubernetes API biết resource của cluster, không biết hợp đồng orders trừ khi ứng dụng tự lưu metadata. Gọi orders phải dùng URL API nghiệp vụ.
+The Kubernetes API knows cluster resources, not the orders contract unless the application stores custom metadata itself. Calling orders must use the business API URL.
 
-### Gọi DNS nhưng thêm quyền list Pod
+### Calling DNS While Adding Pod List Permissions
 
-DNS Service không cần ứng dụng list Pod. Hãy kiểm tra Service, EndpointSlice và mạng trước khi mở RBAC.
+Service DNS does not require the application to list Pods. Inspect the Service, EndpointSlice, and network before opening RBAC.
 
-### Discovery thành công nhưng request thất bại
+### Discovery Succeeds but Requests Fail
 
-Danh sách instance có thể cũ, instance có thể NotReady hoặc client không route được đến địa chỉ. Cần cache có hạn, timeout và xử lý lỗi.
+The instance list may be stale, an instance may be NotReady, or the client cannot route to the address. Bounded caching, timeouts, and error handling are required.
 
-### Có LoadBalancer nhưng request vẫn cùng một Pod
+### LoadBalancer Configured but Requests Hit the Same Pod
 
-Connection pool và keep-alive có thể giữ request trên cùng connection. Ngoài ra LoadBalancer có thể chọn Service thay vì Pod. Xác định tầng chọn đích trước khi kết luận lỗi.
+Connection pools and keep-alive may keep requests on the same connection. Furthermore, LoadBalancer might select the Service rather than Pods. Identify the target-selection layer before diagnosing a bug.
 
-### API client bị 403 nên đổi URL orders
+### API Client Gets 403 So Developer Changes the Orders URL
 
-403 từ kube-apiserver cần phân tích RBAC. Đổi URL HTTP nghiệp vụ không sửa được quyền đọc ConfigMap hoặc EndpointSlice.
+A 403 from kube-apiserver calls for RBAC analysis. Changing the business HTTP URL will not fix permissions to read ConfigMaps or EndpointSlices.
 
-### Đọc Secret rồi ghi ra log
+### Reading a Secret and Logging It
 
-Đây là rủi ro bảo mật. Log chỉ nên ghi tên resource, key hoặc fingerprint an toàn khi cần chẩn đoán.
+This is a security risk. Logs should only record resource names, keys, or safe fingerprints when needed for diagnostics.
 
-## 14. Quy trình xác minh client
+## 14. Client Verification Workflow
 
-Thực hiện theo câu hỏi, không trộn các đường:
+Follow the questions cleanly without mixing paths:
 
-1. Host của HTTP client là DNS Service, service ID hay địa chỉ instance?
-2. Nếu là DNS Service, Service có selector đúng và endpoint Ready không?
-3. Nếu là service ID, bean nào chuyển service ID thành instance?
-4. Discovery lấy dữ liệu từ nguồn nào và có cache không?
-5. Nếu gọi Kubernetes API, ServiceAccount có đúng resource và verb không?
-6. Timeout của API nghiệp vụ và timeout của Kubernetes API có tách nhau không?
-7. Log có phân biệt request orders với request kube-apiserver không?
-8. Khi danh sách instance trống hoặc API tạm thời lỗi, fallback là gì?
-9. Khi ConfigMap hoặc Secret đổi, client dùng giá trị cũ hay refresh?
+1. Is the HTTP client's host a Service DNS name, a service ID, or an instance address?
+2. If Service DNS, does the Service have matching selectors and Ready endpoints?
+3. If a service ID, which bean resolves the service ID to instances?
+4. Where does discovery get its data, and is it cached?
+5. If calling the Kubernetes API, does the ServiceAccount have the right resources and verbs?
+6. Are business API timeouts separated from Kubernetes API timeouts?
+7. Do logs distinguish orders requests from kube-apiserver requests?
+8. When the instance list is empty or the API has transient errors, what is the fallback?
+9. When a ConfigMap or Secret changes, does the client use old values or refresh?
 
-Các lệnh kiểm tra dưới đây là ví dụ dành cho môi trường có quyền:
+The verification commands below are examples for an authorized environment:
 
 ~~~bash
 kubectl -n shop get service orders
@@ -443,27 +443,27 @@ kubectl auth can-i list endpointslices \
   --as=system:serviceaccount:shop:checkout -n shop
 ~~~
 
-Lệnh auth can-i kiểm tra quyền của ServiceAccount, không kiểm tra API nghiệp vụ. Không cần cấp quyền này cho checkout nếu ứng dụng chỉ gọi Service bằng DNS.
+`auth can-i` checks ServiceAccount permissions, not business API authorization. Do not grant this permission to checkout if the application only calls Services via DNS.
 
-## 15. Bảng quyết định nhanh
+## 15. Quick Decision Table
 
-| Câu hỏi | Lựa chọn phù hợp |
+| Question | Appropriate Choice |
 | --- | --- |
-| Chỉ cần gọi API nội bộ bằng tên ổn định? | HTTP client + Service DNS |
-| Cần danh sách service hoặc instance? | DiscoveryClient hoặc registry |
-| Cần đọc resource Kubernetes trực tiếp? | Kubernetes API client/integration + RBAC |
-| Cần chọn instance theo policy? | Discovery + Spring Cloud LoadBalancer |
-| Cần cấu hình startup? | Environment, ConfigMap/Secret env hoặc volume |
-| Cần cấu hình runtime? | Config integration, watcher và cơ chế refresh |
-| Cần gọi API nghiệp vụ? | HTTP client, không dùng Kubernetes API client |
-| Cần kiểm tra mạng? | DNS, Service, endpoint, NetworkPolicy và timeout |
+| Only need to call an internal API by stable name? | HTTP client + Service DNS |
+| Need a list of services or instances? | DiscoveryClient or registry |
+| Need to read Kubernetes resources directly? | Kubernetes API client/integration + RBAC |
+| Need to pick instances by policy? | Discovery + Spring Cloud LoadBalancer |
+| Need startup configuration? | Environment, ConfigMap/Secret env, or volume |
+| Need runtime configuration updates? | Config integration, watcher, and refresh mechanism |
+| Need to call a business API? | HTTP client, not Kubernetes API client |
+| Need to verify networking? | DNS, Service, endpoints, NetworkPolicy, and timeouts |
 
-Bảng này không quyết định thay cho kiến trúc cụ thể, nhưng giúp tránh bắt đầu từ dependency thay vì bắt đầu từ nhu cầu.
+This table does not replace concrete architecture decisions, but it helps you start from requirements instead of starting from dependencies.
 
-## 16. Kết luận
+## 16. Conclusion
 
-HTTP client ứng dụng gửi request đến API nghiệp vụ. DiscoveryClient tìm service hoặc instance. Kubernetes API client đọc resource cluster. DNS phân giải tên Service. Spring Cloud LoadBalancer chọn instance nếu ứng dụng cần kiểm soát lựa chọn ở phía client.
+An application HTTP client sends requests to business APIs. DiscoveryClient finds services or instances. A Kubernetes API client reads cluster resources. DNS resolves Service names. Spring Cloud LoadBalancer selects instances when client-side selection control is needed.
 
-Một ứng dụng checkout chỉ gọi http://orders:8080 thường cần HTTP client, DNS và quyền mạng; không nhất thiết cần DiscoveryClient, Kubernetes API client hoặc LoadBalancer. Khi cần discovery, cấu hình trực tiếp hoặc watcher, hãy bổ sung integration tương ứng, giới hạn RBAC và tách timeout, log cùng metric của từng đường.
+A checkout application that simply calls http://orders:8080 generally needs an HTTP client, DNS, and network access; it does not necessarily need DiscoveryClient, a Kubernetes API client, or LoadBalancer. When discovery, direct configuration reads, or watchers are required, add the corresponding integration, restrict RBAC, and separate timeouts, logs, and metrics for each path.
 
-Phân biệt đúng các client làm dự án Spring Cloud Kubernetes nhỏ hơn, an toàn hơn và dễ chẩn đoán hơn.
+Properly distinguishing these clients keeps Spring Cloud Kubernetes projects smaller, safer, and easier to diagnose.

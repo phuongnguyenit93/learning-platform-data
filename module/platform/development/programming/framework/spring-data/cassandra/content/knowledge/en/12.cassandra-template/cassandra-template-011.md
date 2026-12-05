@@ -1,57 +1,57 @@
-# slice, stream và xử lý tập kết quả theo từng phần
+# slice, stream, and Incremental Result Processing
 
-Khi ứng dụng **Spring Data Cassandra** cần hiển thị một danh sách đơn hàng hoặc xử lý một lượng lớn sự kiện, lựa chọn đơn giản nhất là gọi `CassandraTemplate.select(...)` và nhận một `List<T>`. Cách đó phù hợp nếu kết quả chắc chắn nhỏ. Nhưng nếu một partition có hàng nghìn hoặc hàng triệu bản ghi, việc cố lấy toàn bộ rồi giữ trong bộ nhớ sẽ làm tăng độ trễ, tiêu tốn RAM và gây tải không cần thiết cho Cassandra.
+When a **Spring Data Cassandra** application needs to display an order list or process a large number of events, the simplest option is calling `CassandraTemplate.select(...)` and receiving a `List<T>`. That works well when the result set is guaranteed to be small. However, if a partition holds thousands or millions of rows, attempting to fetch everything into memory increases latency, consumes RAM, and places unnecessary load on Cassandra.
 
-**`slice`** và **`stream`** giúp tổ chức việc đọc kết quả theo từng phần ở tầng ứng dụng. Chúng không làm Cassandra trở thành cơ sở dữ liệu có phân trang bằng `OFFSET` rẻ như SQL truyền thống. Cassandra vẫn đọc theo **partition key**, duyệt **clustering columns**, chuyển dữ liệu theo các trang mà Java Driver quản lý và xác nhận kết quả theo **consistency level** của request.
+**`slice`** and **`stream`** organize incremental result reading at the application layer. They do not turn Cassandra into a database with cheap `OFFSET` pagination like traditional SQL. Cassandra still reads by **partition key**, scans **clustering columns**, transfers data in pages managed by the Java Driver, and acknowledges results according to the request's **consistency level**.
 
-Bài thuộc chương **CassandraTemplate**. Trọng tâm là hiểu sự khác nhau giữa `Slice<T>`, `Stream<T>`, driver paging và `LIMIT`; cách viết query phù hợp; cách xử lý từng trang hoặc từng entity mà không làm cạn tài nguyên; cùng các rủi ro khi dữ liệu thay đổi giữa những lần đọc.
+This lesson belongs to the **CassandraTemplate** chapter. The focus is understanding the differences among `Slice<T>`, `Stream<T>`, driver paging, and `LIMIT`; writing suitable queries; processing each page or entity without exhausting resources; and handling risks when data changes between reads.
 
-> **Mục tiêu:** Chọn `slice` khi muốn trả một trang kèm khả năng tải trang tiếp; chọn `stream` khi cần xử lý tuần tự các entity từ một query; chỉ dùng `select` để lấy toàn bộ khi tập kết quả đã được giới hạn an toàn.
+> **Goal:** Choose `slice` when returning a page with the ability to load the next page; choose `stream` when sequentially processing entities from a query; use `select` to fetch all results only when the result set is safely bounded.
 
-## 1. Vì sao cần xử lý tập kết quả theo từng phần?
+## 1. Why Process Result Sets Incrementally?
 
-Giả sử service có hai yêu cầu:
+Suppose a service has two requirements:
 
-1. Màn hình lịch sử đơn hàng hiển thị **25 đơn mới nhất**, người dùng bấm “Xem thêm” để tải tiếp.
-2. Một job nội bộ xử lý các đơn trong **một tháng** để đối soát, không cần giữ tất cả đơn trong bộ nhớ cùng lúc.
+1. An order history screen displays the **25 newest orders**, and the user clicks "Load more" to fetch additional items.
+2. An internal job processes all orders for **one month** for reconciliation, without holding every order in memory at once.
 
-Nếu hai chức năng đều chạy:
+If both features run:
 
 ```java
 List<OrderEvent> events =
     cassandraTemplate.select(query, OrderEvent.class);
 ```
 
-thì chương trình có nguy cơ materialize cả kết quả thành collection, đặc biệt nếu query không giới hạn hoặc không có chiến lược paging thích hợp.
+the program risks materializing the entire result set into a collection, especially if the query is unbounded or lacks a suitable paging strategy.
 
-Với yêu cầu thứ nhất, ta cần **`Slice<OrderEvent>`**: tập nhỏ entity và thông tin liệu có thể đọc tiếp.
+For the first requirement, we want **`Slice<OrderEvent>`**: a small chunk of entities plus metadata indicating whether more can be read.
 
-Với yêu cầu thứ hai, ta có thể cân nhắc **`Stream<OrderEvent>`**: xử lý lần lượt các entity từ query, tránh phải tập hợp toàn bộ vào `List`, đồng thời luôn giới hạn phạm vi đọc và tài nguyên.
+For the second requirement, we can consider **`Stream<OrderEvent>`**: consuming entities one by one from the query without collecting everything into a `List`, while still bounding read scope and resources.
 
-| Khái niệm | Trả về | Mục tiêu | Điều không tự bảo đảm |
+| Concept | Returns | Purpose | What It Does Not Guarantee Automatically |
 | --- | --- | --- | --- |
-| `select(...)` | Thường là `List<T>` với API template tương ứng | Đọc tập kết quả nhỏ, xác định | Không tự bảo đảm tiết kiệm bộ nhớ cho tập rất lớn |
-| `slice(...)` | `Slice<T>` | Trả một trang kết quả và tiến tới trang kế tiếp | Không có tổng số trang chính xác hoặc khả năng nhảy trang tùy ý |
-| `stream(...)` | `Stream<T>` | Xử lý entity tuần tự/lười theo luồng | Không làm query vô hạn an toàn; không tự có checkpoint |
-| Driver paging | Các trang dữ liệu được fetch khi cần | Kiểm soát lượng dữ liệu trả mỗi lần network fetch | Không thay đổi partition key hay tạo snapshot toàn bộ |
-| `LIMIT N` | Giới hạn số hàng trả bởi query | Khống chế số hàng logic trong một truy vấn | Không phải cú pháp “trang N” và không tương đương page size |
+| `select(...)` | Typically `List<T>` on the template API | Read a small, bounded result set | Memory efficiency on very large datasets |
+| `slice(...)` | `Slice<T>` | Return one page of results and advance to the next | Exact total page count or arbitrary page jumping |
+| `stream(...)` | `Stream<T>` | Process entities sequentially/lazily as a stream | Making unbounded queries safe, or built-in checkpointing |
+| Driver paging | Data pages fetched on demand | Control how much data is returned per network fetch | Changing partition keys or creating a full snapshot |
+| `LIMIT N` | Caps total rows returned by a query | Bound logical row count in one query | "Page N" syntax or equivalence to page size |
 
-Tùy phiên bản Spring Data Cassandra, chữ ký cụ thể của các phương thức template/query có thể khác. Trong bài, ví dụ Spring dùng phong cách API phổ biến; trước khi đưa vào code production, hãy đối chiếu chính xác với dependency đang dùng và chạy integration test trên Cassandra thật.
+Depending on your Spring Data Cassandra version, exact method signatures on template/query APIs may differ. In this lesson, Spring examples follow common API idioms; before putting code into production, verify exact signatures against your project dependency and run integration tests against real Cassandra.
 
-## 2. Đường đi của kết quả từ Cassandra tới Java
+## 2. How Results Flow from Cassandra to Java
 
 ```mermaid
 flowchart TD
-    A["Service gọi CassandraTemplate"]
-    B["Query CQL theo partition key"]
+    A["Service calls CassandraTemplate"]
+    B["CQL query by partition key"]
     C["Cassandra Java Driver"]
     D["Coordinator & replicas"]
     E["CQL rows / driver pages"]
     F["MappingCassandraConverter"]
-    G{"Cách tiêu thụ?"}
-    H["Slice: các entity của một trang"]
-    I["Stream: duyệt entity theo luồng"]
-    J["Select: collection kết quả"]
+    G{"Consumption style?"}
+    H["Slice: entities of one page"]
+    I["Stream: iterate entities sequentially"]
+    J["Select: materialized collection"]
     A --> B --> C --> D
     D --> E --> F --> G
     G --> H
@@ -59,29 +59,29 @@ flowchart TD
     G --> J
 ```
 
-Từ đây có ba tầng cần phân biệt:
+From this flow, distinguish three layers:
 
-- **Storage / CQL:** Cassandra xác định partition và hàng phù hợp với `WHERE`, clustering order và khả năng của schema.
-- **Driver:** Quản lý request, fetch page, mapping giá trị cơ bản và trạng thái tiếp tục đọc; đồng thời áp dụng timeout, retry và routing policy.
-- **Spring Data:** `CassandraTemplate` chuyển row thành entity Java, trình bày dưới dạng `List`, `Slice` hoặc `Stream` tùy API.
+- **Storage / CQL:** Cassandra locates partitions and rows matching `WHERE`, clustering order, and schema capabilities.
+- **Driver:** Manages requests, fetches pages, handles basic value mapping and continuation state, and applies timeouts, retries, and routing policies.
+- **Spring Data:** `CassandraTemplate` converts rows into Java entities, presenting them as `List`, `Slice`, or `Stream` per the invoked API.
 
-Mọi kết quả ở tầng ứng dụng đều chịu ảnh hưởng của schema thật. Việc tạo một `Slice` không giúp lọc tùy ý trên regular column mà Cassandra không hỗ trợ hiệu quả; việc tạo một `Stream` không giúp sắp xếp toàn cục nhiều partition.
+Every application-level result remains subject to the physical schema. Creating a `Slice` does not enable arbitrary filtering on regular columns unsupported by Cassandra; creating a `Stream` does not globally sort across multiple partitions.
 
-### Ba từ “phần” dễ bị nhầm
+### Three Easily Confused "Chunk" Terms
 
-| Thuật ngữ | Mức độ | Diễn giải |
+| Term | Level | Explanation |
 | --- | --- | --- |
-| **Partition** | Mô hình lưu trữ | Nhóm hàng cùng partition key; được sao chép tới các replica |
-| **Driver page** | Truyền dữ liệu | Số row driver yêu cầu/fetch trong từng lần trao đổi |
-| **Slice** | API ứng dụng | Phần kết quả được Spring Data trả cho một lần xem/xử lý |
+| **Partition** | Storage model | Group of rows sharing a partition key; replicated across replicas |
+| **Driver page** | Data transport | Number of rows the driver requests/fetches per network round-trip |
+| **Slice** | Application API | Portion of results returned by Spring Data for one view/processing step |
 
-Một partition có thể chứa **nhiều driver pages**. Một API slice thường trình bày **một trang nghiệp vụ**. Driver page size, `LIMIT` và kích thước slice có thể liên quan, nhưng **không phải cùng một khái niệm**.
+One partition may span **multiple driver pages**. One API slice usually presents **one business page**. Driver page size, `LIMIT`, and slice size can interact, yet **they are not the same concept**.
 
-## 3. Thiết kế bảng theo truy vấn trước khi phân trang
+## 3. Query-Driven Table Design Before Paging
 
-Ví dụ tính năng: “Khách hàng xem sự kiện đơn hàng gần nhất trong một tháng, sắp theo thời gian mới nhất”.
+Example feature: "Customer views recent order events within a month, sorted newest first."
 
-Một bảng phục vụ đúng truy vấn:
+A table designed for that exact query:
 
 ```sql
 CREATE TABLE IF NOT EXISTS orders_ks.order_events_by_customer_month (
@@ -104,15 +104,15 @@ CREATE TABLE IF NOT EXISTS orders_ks.order_events_by_customer_month (
 );
 ```
 
-Giải thích:
+Explanation:
 
-1. `(tenant_id, customer_id, bucket_month)` là **composite partition key**. Đây là phạm vi đọc của mỗi request.
-2. `event_time` và `event_id` là **clustering columns**; Cassandra giữ thứ tự trên các hàng **trong cùng partition**.
-3. `event_id` làm khóa phân biệt khi nhiều sự kiện có cùng `event_time`.
-4. `order_id`, `event_type` và `description` là các cột dữ liệu, không phải điều kiện lọc/sắp xếp tự do.
-5. `bucket_month` giúp tránh tích lũy lịch sử nhiều năm vào một partition, nhưng phải đánh giá kích thước/hot partition theo dữ liệu thực.
+1. `(tenant_id, customer_id, bucket_month)` is the **composite partition key**. This defines the read scope of each request.
+2. `event_time` and `event_id` are **clustering columns**; Cassandra maintains ordering across rows **within the same partition**.
+3. `event_id` acts as a tie-breaker when multiple events share the same `event_time`.
+4. `order_id`, `event_type`, and `description` are data columns, not arbitrary filter/sort keys.
+5. `bucket_month` prevents accumulating years of history into a single partition, though partition sizes and hot partitions must still be evaluated on real data.
 
-Query mẫu:
+Sample query:
 
 ```sql
 SELECT tenant_id, customer_id, bucket_month,
@@ -124,13 +124,13 @@ WHERE tenant_id = 11111111-1111-1111-1111-111111111111
 LIMIT 25;
 ```
 
-Cassandra có thể đọc các sự kiện mới nhất **trong partition được chỉ định** dựa trên clustering order mặc định. Với dữ liệu có nhiều tháng, đây không phải truy vấn “25 sự kiện mới nhất toàn bộ lịch sử” trên nhiều partition.
+Cassandra can read the newest events **within the specified partition** using the default clustering order. When data spans multiple months, this is not a "25 newest events across all history" query across partitions.
 
-**Chú ý:** `LIMIT 25` giới hạn tổng số hàng của query. Với CQL phân trang, muốn truy cập tiếp những hàng sau vị trí đã đọc phải dùng **paging state/cursor và cách thiết kế query phù hợp**, không chạy lại cùng query với một số `OFFSET` không tồn tại.
+**Note:** `LIMIT 25` caps the query's total row count. With CQL pagination, accessing rows beyond what was already read requires **paging state/cursors and suitable query design**, not re-running the same query with a non-existent `OFFSET`.
 
-## 4. Ánh xạ entity cho CassandraTemplate
+## 4. Entity Mapping for CassandraTemplate
 
-Các ví dụ Java phía dưới giả định có entity `OrderEvent` ánh xạ bảng trên. Một cấu trúc khóa minh họa:
+The Java examples below assume an `OrderEvent` entity mapping the table above. Illustrative key structure:
 
 ```java
 import java.io.Serializable;
@@ -182,11 +182,11 @@ public class OrderEventKey implements Serializable {
     )
     private UUID eventId;
 
-    // Constructor, accessor, equals/hashCode theo dự án.
+    // Constructor, accessors, equals/hashCode per project conventions.
 }
 ```
 
-Entity minh họa:
+Illustrative entity:
 
 ```java
 import java.util.UUID;
@@ -210,17 +210,17 @@ public class OrderEvent {
     @Column("description")
     private String description;
 
-    // Constructor và getter/setter theo dự án.
+    // Constructor and getters/setters per project conventions.
 }
 ```
 
-Đoạn mapping cố ý rút gọn để tập trung vào đọc từng phần; cần bổ sung accessor/constructor và cấu hình phù hợp với phiên bản Spring Data Cassandra thực tế. Nếu entity bất biến, thay bằng persistence constructor và `@PersistenceCreator`, cung cấp đầy đủ các property cần đọc.
+This mapping is intentionally condensed to focus on incremental reading; add accessors/constructors and configuration appropriate for your actual Spring Data Cassandra version. For immutable entities, use a persistence constructor and `@PersistenceCreator` providing all read properties.
 
-**Mapping quan trọng cho slice/stream:** tất cả những row được fetch phải materialize đúng entity. Lỗi một cột, converter hay constructor trên một hàng có thể làm cả thao tác tải trang hoặc duyệt stream phát sinh exception. Việc dùng `Stream` không bỏ qua lỗi mapping.
+**Mapping matters for slice/stream:** every fetched row must materialize cleanly into the entity. A column, converter, or constructor error on a single row can throw an exception during page loading or stream iteration. Using `Stream` does not bypass mapping errors.
 
-## 5. CassandraTemplate.select: khi nào đủ tốt?
+## 5. CassandraTemplate.select: When Is It Good Enough?
 
-Một truy vấn ngắn, biết chắc ít hàng:
+A short query guaranteed to return few rows:
 
 ```java
 import org.springframework.data.cassandra.core.CassandraTemplate;
@@ -237,37 +237,37 @@ List<OrderEvent> events =
     cassandraTemplate.select(query, OrderEvent.class);
 ```
 
-Ví dụ này dùng tên cột CQL để xây criteria, khóa đầy đủ và giới hạn rõ. Dạng chain của `Query` và chữ ký API cần kiểm tra theo version, nhưng **ý nghĩa** là lấy tối đa 25 hàng trong đúng partition.
+This example uses CQL column names in criteria, full partition keys, and an explicit limit. Verify exact `Query` chaining and API signatures for your version, though the **intent** is clear: fetch at most 25 rows in that partition.
 
-`select` là lựa chọn đơn giản khi:
+`select` is a simple choice when:
 
-- Dữ liệu đã bị giới hạn bằng điều kiện và `LIMIT` thực tế.
-- API chỉ cần một tập nhỏ và không có yêu cầu tải trang tiếp.
-- Service muốn một `List` đã materialize để chuyển tiếp ở cùng request.
-- Không có nhu cầu giữ trạng thái paging.
+- Data is already bounded by predicates and a realistic `LIMIT`.
+- The API needs only a small set with no "load next page" requirement.
+- The service wants a materialized `List` to pass onward within the same request.
+- There is no need to retain paging state.
 
-Tránh dùng `select` không giới hạn để đọc lịch sử nhiều năm hoặc export dữ liệu lớn. Dù driver có fetch theo page ở tầng mạng, việc xây một collection cuối cùng vẫn có thể chiếm bộ nhớ theo tổng số entity.
+Avoid unbounded `select` calls to read years of history or export large datasets. Even though the driver fetches pages at the network layer, building a single `List` still occupies memory proportional to the total entity count.
 
-## 6. Slice là gì và khác Page thế nào?
+## 6. What Is Slice and How Does It Differ from Page?
 
-Trong Spring Data Commons, `Slice<T>` biểu diễn **một phần nội dung** và thông tin điều hướng cơ bản, đặc biệt là khả năng có trang tiếp theo.
+In Spring Data Commons, `Slice<T>` represents **a chunk of content** along with basic navigation metadata—specifically whether a next slice exists.
 
-`Page<T>` thường được liên hệ với **tổng số phần tử** và **tổng số trang**. Với Cassandra, muốn biết chính xác tổng số hàng trong tập truy vấn lớn có thể rất đắt hoặc không có đường truy vấn hiệu quả. Vì vậy, đối với màn hình “Xem thêm”, `Slice<T>` thường phù hợp hơn nhu cầu “trang 1 trên tổng 4.382 trang”.
+`Page<T>` is typically associated with **total element count** and **total page count**. In Cassandra, computing the exact total row count of a large query can be prohibitively expensive or lack an efficient access path. Thus, for "Load more" screens, `Slice<T>` usually fits better than "Page 1 of 4,382."
 
-| Ý tưởng | `Slice<T>` | `Page<T>` |
+| Concept | `Slice<T>` | `Page<T>` |
 | --- | --- | --- |
-| Danh sách entity của phần hiện tại | Có | Có |
-| Khả năng điều hướng sang phần kế tiếp | Có thể có qua `hasNext`/`nextPageable` | Có tùy implementation |
-| Tổng số hàng chính xác | **Không phải hợp đồng của Slice** | Thường là thuộc tính của Page |
-| Nhảy thẳng tới trang N | Không được Cassandra bảo đảm rẻ | Không nên mặc định với Cassandra |
-| “Infinite scroll”/“Xem thêm” | Phù hợp | Thường dư nhu cầu |
-| Cần `COUNT(*)` cho mọi request | Không | Có thể phải tính hoặc có dữ liệu tổng hợp riêng |
+| Entity list for current chunk | Yes | Yes |
+| Navigation to next chunk | Available via `hasNext`/`nextPageable` | Available depending on implementation |
+| Exact total row count | **Not part of Slice's contract** | Typically a property of `Page` |
+| Direct jump to page N | Not guaranteed cheap in Cassandra | Do not assume feasible with Cassandra |
+| "Infinite scroll" / "Load more" | Well-suited | Usually overkill |
+| Requires `COUNT(*)` per request | No | May require counting or separate pre-aggregation |
 
-**Điểm then chốt:** `Slice` không phải “một danh sách Java bị cắt bằng `subList(...)` sau khi đã load hết”. API slicing có ý nghĩa khi **query chỉ lấy dữ liệu cần thiết** và giữ được thông tin tiếp tục đọc từ Cassandra/driver.
+**Key point:** `Slice` is not "a Java list sliced via `subList(...)` after loading everything." Slicing is meaningful only when **the query fetches only what is needed** and retains continuation info from Cassandra/the driver.
 
-## 7. Đọc một Slice bằng CassandraTemplate
+## 7. Reading a Slice with CassandraTemplate
 
-Ví dụ ý tưởng với API template hỗ trợ `slice(Query, Class<T>)` và `CassandraPageRequest` của phiên bản tương ứng:
+Conceptual example using a template API supporting `slice(Query, Class<T>)` and `CassandraPageRequest`:
 
 ```java
 import org.springframework.data.cassandra.core.query.CassandraPageRequest;
@@ -288,40 +288,40 @@ Slice<OrderEvent> slice =
     cassandraTemplate.slice(query, OrderEvent.class);
 ```
 
-*Đây là mẫu sử dụng API theo phong cách Spring Data Cassandra có hỗ trợ `CassandraPageRequest` và `Query.pageRequest(...)`. Tên method, package, kiểu page request và cách cấu hình trạng thái trang có thể khác theo release; trước khi đưa vào dự án, hãy đối chiếu javadoc/IDE của version đang dùng và chạy integration test. Không nên sao chép không kiểm tra vào dự án khác version.*
+*This demonstrates the API pattern in Spring Data Cassandra versions supporting `CassandraPageRequest` and `Query.pageRequest(...)`. Method names, packages, page request types, and page state configuration can vary across releases; check the JavaDocs/IDE for your running version and run integration tests before adopting in a project.*
 
-Sau khi nhận `Slice`, xử lý một phần:
+After receiving `Slice`, process the chunk:
 
 ```java
 List<OrderEvent> content = slice.getContent();
 
 boolean hasNext = slice.hasNext();
 
-// Nếu phiên bản API trả về Pageable cho trang tiếp:
+// If the API version returns a Pageable for the next page:
 if (hasNext) {
     var nextPageable = slice.nextPageable();
-    // Dùng nextPageable cho lần query tiếp theo với cùng bộ filter.
+    // Use nextPageable on the next query with the exact same filters.
 }
 ```
 
-Trong API frontend, thường trả nội dung và một **cursor** cho trang kế. Không nên trả nguyên đối tượng `Slice` của Spring Data trực tiếp thành JSON nếu nó có cấu trúc không ổn định với client hoặc lộ thông tin kỹ thuật không cần thiết.
+Frontend APIs typically return items plus a **cursor** for the next page. Do not serialize Spring Data's `Slice` object directly to JSON if its structure is unstable for clients or leaks unnecessary technical details.
 
-### Phần tiếp theo phải giữ đúng query
+### Subsequent Pages Must Keep the Exact Same Query
 
-Muốn tải trang kế, các thành phần sau phải thống nhất:
+To fetch the next page, all of the following must match:
 
-1. Keyspace/bảng.
-2. Partition key và các giá trị `WHERE`.
-3. Clustering order và cách sort.
-4. Tham số query, phạm vi thời gian và mọi filter bổ sung.
-5. Cơ chế page size/trạng thái paging tương ứng.
-6. Ngữ cảnh người dùng/tenant được phép truy cập.
+1. Keyspace and table.
+2. Partition key and `WHERE` predicates.
+3. Clustering order and sort direction.
+4. Query parameters, time bounds, and any additional filters.
+5. Matching page size / paging state mechanism.
+6. Authorized user/tenant context.
 
-Nếu người dùng đổi tháng, đổi sort hoặc đổi filter, phải bắt đầu **trang đầu của query mới**; không tái sử dụng paging state cũ.
+If the user changes month, sort order, or filters, start from the **first page of the new query**; never reuse an old paging state.
 
-## 8. Paging state: token tiếp tục, không phải số trang
+## 8. Paging State: A Continuation Token, Not a Page Number
 
-Cassandra Java Driver hỗ trợ paging bằng **paging state**. Đây là một trạng thái mờ (opaque) giúp driver tiếp tục đọc kết quả của một query từ vị trí đã dừng.
+The Cassandra Java Driver supports pagination via **paging state**. This is an opaque state token letting the driver resume reading results of a query from where it left off.
 
 ```mermaid
 sequenceDiagram
@@ -332,27 +332,27 @@ sequenceDiagram
 
     U->>S: GET events?month=2026-11
     S->>T: Query + page size
-    T->>C: SELECT theo partition
+    T->>C: SELECT within partition
     C-->>T: Page 1 + paging state
     T-->>S: Slice 1
     S-->>U: items + nextCursor
 
     U->>S: GET events?month=2026-11&cursor=...
-    S->>T: Cùng query + paging state
-    T->>C: Tiếp tục SELECT
+    S->>T: Same query + paging state
+    T->>C: Continue SELECT
     C-->>T: Page 2 + paging state
     T-->>S: Slice 2
     S-->>U: items + nextCursor
 ```
 
-Sơ đồ mô tả **giao thức ở mức khái niệm**. Cách Spring Data phơi bày paging state qua `CassandraPageRequest` hoặc `Slice.nextPageable()` tùy version. Không mặc định mọi đối tượng `Pageable` thông thường của SQL có thể nhảy tới offset bất kỳ trên Cassandra.
+The diagram depicts the **conceptual protocol**. How Spring Data exposes paging state via `CassandraPageRequest` or `Slice.nextPageable()` varies by version. Never assume an arbitrary SQL-style `Pageable` can jump to an arbitrary offset in Cassandra.
 
-### Vì sao không dùng OFFSET?
+### Why Not Use OFFSET?
 
-Trong SQL, một số ứng dụng dùng:
+In SQL, some applications write:
 
 ```sql
--- Cú pháp mang tính SQL quan hệ, không dành cho bảng Cassandra ví dụ:
+-- Relational SQL-style syntax, not valid for the example Cassandra table:
 SELECT *
 FROM orders
 ORDER BY created_at DESC
@@ -360,44 +360,44 @@ OFFSET 50000
 LIMIT 25;
 ```
 
-CQL **không có pagination kiểu `OFFSET N` tổng quát** như truy vấn quan hệ ở trên. Nếu muốn “trang 2”, ta dùng paging state hoặc một cursor nghiệp vụ theo clustering key. Nếu muốn “trang 2.000”, không nên tự động đọc bỏ 1.999 trang chỉ để đạt giao diện có số trang.
+CQL **does not have general `OFFSET N` pagination** like the relational query above. To get "page 2," use paging state or a business cursor based on clustering keys. To reach "page 2,000," never silently read and discard 1,999 pages just to support numbered page UI.
 
-### Bảo vệ cursor ở API
+### Protecting Cursors in the API
 
-Paging state có thể chứa thông tin trạng thái nội bộ của driver/query và **không phải token phân quyền**. Khi đưa ra frontend:
+Paging state may embed internal driver/query state and **is not an authorization token**. When exposing it to a frontend:
 
-- Không tin cursor do client gửi có quyền truy cập tenant bất kỳ.
-- Gắn cursor với user/tenant, loại query, filter, sort và hạn sử dụng theo thiết kế dịch vụ.
-- Không giải mã hoặc tự sửa nội dung opaque token để tìm offset.
-- Không log cursor/raw query chứa thông tin nhạy cảm vào hệ thống công khai.
-- Cân nhắc mã hóa/ký hoặc lưu tham chiếu server-side; cách làm phụ thuộc cơ chế API và threat model.
-- Xử lý cursor sai hoặc hết hiệu lực như một lỗi request có kiểm soát, không để lộ exception nội bộ.
+- Never trust a client-supplied cursor to grant access to an arbitrary tenant.
+- Bind the cursor to user/tenant, query type, filters, sort order, and expiration per service design.
+- Never decode or tamper with an opaque token to synthesize offsets.
+- Never log cursors or raw queries containing sensitive data to public systems.
+- Consider encrypting/signing or storing references server-side depending on your API architecture and threat model.
+- Handle invalid or expired cursors as controlled request errors without leaking internal exceptions.
 
-Một API có thể trả `nextCursor: null` khi không còn trang, nhưng phải xác nhận logic `hasNext` của API phiên bản đang dùng.
+An API can return `nextCursor: null` when no more pages remain, while verifying `hasNext` semantics in your library version.
 
-## 9. Limit, page size và số entity thực nhận
+## 9. Limit, Page Size, and Actual Entities Received
 
-Ba đại lượng khác nhau:
+Three distinct quantities:
 
-| Thuật ngữ | Ví dụ | Ý nghĩa |
+| Term | Example | Meaning |
 | --- | --- | --- |
-| **`LIMIT` trong CQL** | `LIMIT 100` | Giới hạn tổng số row của **truy vấn logic đó** |
-| **Driver page size** | 25 row/lần fetch (mục tiêu) | Kích thước trang driver yêu cầu khi tải kết quả |
-| **Slice content size** | 25 entity | Số entity được trả về cho một phần ở tầng Spring Data |
+| **CQL `LIMIT`** | `LIMIT 100` | Caps total rows returned by **that logical query** |
+| **Driver page size** | 25 rows/fetch (target) | Page chunk size requested by the driver when fetching results |
+| **Slice content size** | 25 entities | Number of entities returned for one chunk at the Spring Data layer |
 
-Không nên dùng `LIMIT 25` rồi kỳ vọng có thể lấy trang thứ hai của **toàn bộ lịch sử** bằng paging state: query đã giới hạn tổng 25 hàng. Thay vào đó, dùng một query có phạm vi an toàn, page size phù hợp và phương thức slice/paging của phiên bản đang dùng. Có thể áp một giới hạn tổng số hàng lớn hơn theo nghiệp vụ, nhưng phải hiểu nó sẽ giới hạn toàn bộ tập được đọc qua các trang.
+Do not set `LIMIT 25` and expect to fetch page 2 of **the entire history** via paging state: the query itself capped total results at 25 rows. Instead, use a safely bounded query, appropriate page size, and your version's slice/paging API. You can apply a larger overall business cap, understanding it bounds the entire dataset read across pages.
 
-**Page size là một gợi ý/kích thước mục tiêu của fetch, không phải cam kết mọi page đều có đúng số hàng**: partition kết thúc, giới hạn query, lỗi hoặc các cơ chế driver có thể làm số hàng thực tế khác. Trong trường hợp có hàng bị xóa/hết TTL hoặc filtering, kết quả cũng cần được kiểm tra trên phiên bản Cassandra.
+**Page size is a fetch target hint, not a guarantee that every page has that exact row count**: end-of-partition, query limits, errors, or driver mechanics can change actual row counts. When rows are deleted or TTL-expired, or filtering applies, verify behavior on your Cassandra version.
 
-### Câu hỏi thường gặp: LIMIT và PageRequest có cộng dồn không?
+### FAQ: Do LIMIT and PageRequest Stack?
 
-Nếu một `Query` vừa có `limit(...)` vừa có cấu hình paging, semantics kết hợp phụ thuộc cách Spring Data sinh statement và driver xử lý. Không nên gắn cả hai theo cảm tính rồi suy rằng `limit` chỉ áp cho từng trang. Hãy xem CQL được phát ra và test tình huống tải nhiều trang để tránh kết thúc sớm.
+If a `Query` specifies both `limit(...)` and paging configuration, combined semantics depend on how Spring Data builds the statement and how the driver executes it. Never combine both on guesswork assuming `limit` applies per page. Inspect the generated CQL and test multi-page loads to prevent premature truncation.
 
-## 10. Stream là gì và khi nào nên chọn?
+## 10. What Is Stream and When Should You Choose It?
 
-`Stream<T>` trong Java giúp xử lý tuần tự các phần tử mà không nhất thiết phải giữ toàn bộ chúng trong một `List<T>`. Trong một số API Spring Data Cassandra, `CassandraTemplate.stream(Query, Class<T>)` cung cấp một luồng entity được ánh xạ từ kết quả query.
+Java's `Stream<T>` allows sequential element processing without necessarily holding everything in a `List<T>`. In supporting Spring Data Cassandra APIs, `CassandraTemplate.stream(Query, Class<T>)` returns a stream of mapped entities from the query results.
 
-Ví dụ xử lý các sự kiện của một khách trong một tháng:
+Example processing a customer's events for a month:
 
 ```java
 import java.util.stream.Stream;
@@ -418,60 +418,60 @@ try (Stream<OrderEvent> events =
 }
 ```
 
-*Ví dụ thể hiện vòng đời `Stream` của template trên phiên bản hỗ trợ phương thức này. Hãy đối chiếu chữ ký và khả năng cấu hình fetch size của release đang chạy. `processEvent` là hàm service do ứng dụng định nghĩa; code chưa hoàn chỉnh nếu chưa khai báo hàm đó.*
+*This example shows template `Stream` lifecycle on versions supporting this method. Verify signatures and fetch-size configuration on your running release. `processEvent` is an application-defined service method; the snippet is incomplete without declaring it.*
 
-Các điểm cần chú ý:
+Key points:
 
-- Stream là **cơ chế tiêu thụ ở tầng Java**, không bảo đảm server đẩy toàn bộ kết quả theo một kết nối chuyên dụng hoặc giữ snapshot dữ liệu.
-- Driver thường fetch các page khi cần; quá trình duyệt có thể chờ I/O. Đừng suy đây là xử lý bất đồng bộ/non-blocking chỉ từ tên `Stream`.
-- Mỗi entity vẫn cần mapping và chuyển kiểu. Một hàng lỗi có thể ném exception khi stream được tiêu thụ.
-- **Đóng stream** theo quy ước API; dùng `try-with-resources` khi phương thức trả Java `Stream` có thể có resource gắn kèm.
-- Không sử dụng stream để giữ một truy vấn Cassandra mở vô hạn qua nhiều request HTTP.
-- Nếu cần pipeline không blocking/backpressure theo Reactive Streams, xem API **ReactiveCassandraTemplate** hoặc reactive repository thích hợp, không nhầm với Java `Stream<T>`.
+- `Stream` is a **Java-layer consumption mechanism**; it does not mean the server pushes everything over a dedicated persistent snapshot connection.
+- The driver typically fetches pages on demand; iteration can block on I/O. Do not infer asynchronous/non-blocking execution merely from the name `Stream`.
+- Each entity still undergoes mapping and type conversion. A malformed row can throw an exception mid-stream.
+- **Close the stream** per API contract; use `try-with-resources` whenever a method returns a Java `Stream` that may hold underlying resources.
+- Never hold a stream open across multiple HTTP requests for an indefinite Cassandra query.
+- When non-blocking pipelines with Reactive Streams backpressure are required, use **`ReactiveCassandraTemplate`** or reactive repositories—do not confuse them with Java `Stream<T>`.
 
-### Stream không tự giới hạn số row
+### Stream Does Not Automatically Bound Row Counts
 
-Lệnh:
+Calling:
 
 ```java
 events.forEach(this::processEvent);
 ```
 
-có thể duyệt toàn bộ kết quả phù hợp với query. Nếu partition rất lớn, job có thể chạy lâu, tạo nhiều page fetch, CPU/memory pressure và tác động tới cluster. Phải xác định giới hạn nghiệp vụ, thời gian, batch checkpoint và khả năng chia partition.
+can traverse every row matching the query. On a very large partition, a job may run for a long time, trigger many page fetches, create CPU/memory pressure, and load the cluster. Define business bounds, time limits, batch checkpoints, and partitioning strategies.
 
-Java `stream.limit(100)` chỉ hạn chế số phần tử **được ứng dụng tiêu thụ từ stream**, không thay thế `LIMIT`/page size/range trong CQL hoặc đảm bảo chi phí đọc của server luôn tương đương 100 hàng. Hãy ưu tiên query có partition key và clustering range rõ ràng.
+Java `stream.limit(100)` only restricts elements **consumed by the application from the stream**; it does not replace CQL `LIMIT`/page size/range predicates or guarantee server read cost equals 100 rows. Prefer queries with explicit partition keys and clustering ranges.
 
-## 11. Slice và Stream khác nhau thế nào trong API thực tế?
+## 11. How Do Slice and Stream Differ in Real APIs?
 
-| Tiêu chí | `slice` | `stream` |
+| Criterion | `slice` | `stream` |
 | --- | --- | --- |
-| Đơn vị xử lý ở service | Một **phần** kết quả, thường chuyển thành response | Từng entity trong cùng một lần duyệt |
-| Có thông tin để tải trang kế | Có thể có `hasNext`/`nextPageable` | Không tự cung cấp cursor nghiệp vụ cho request tiếp |
-| Hợp với HTTP “Xem thêm” | **Có** | Thường không phải lựa chọn chính |
-| Hợp với job duyệt trong một lần chạy | Có, nếu job tự lặp từng trang | Có, nếu biết rõ giới hạn và vòng đời |
-| Bộ nhớ Java | Tỷ lệ với phần hiện tại và mapping | Có thể nhỏ hơn `List` lớn, nhưng vẫn có driver buffers |
-| Khả năng checkpoint/restart | Có thể ghi lại trạng thái từng trang | Phải thiết kế checkpoint riêng |
-| Resource lifecycle | Theo thao tác lấy slice | Cần đóng/giải phóng stream khi dùng xong |
-| Lỗi giữa quá trình | Lỗi ở lần tải phần hiện tại | Lỗi có thể xuất hiện sau khi đã xử lý một số phần tử |
-| Snapshot nhiều trang | Không mặc định | Không mặc định |
-| Transaction/atomicity | Không | Không |
+| Processing unit in service | One **chunk** of results, often mapped to a response | One entity at a time within a single traversal |
+| Metadata to load next page | May provide `hasNext`/`nextPageable` | Does not supply a business cursor for subsequent requests |
+| Fits HTTP "Load more" | **Yes** | Usually not the primary choice |
+| Fits single-run batch jobs | Yes, if the job loops page by page | Yes, if bounds and lifecycle are well defined |
+| Java memory | Proportional to current chunk and mapping | Often lower than a huge `List`, though driver buffers still exist |
+| Checkpoint / restartability | Can record state per page | Requires explicit custom checkpointing |
+| Resource lifecycle | Scoped to slice fetch | Must close/release stream when finished |
+| Mid-stream failures | Fails while loading current chunk | Failure may occur after some elements were already processed |
+| Multi-page snapshot | Not by default | Not by default |
+| Transactions / atomicity | No | No |
 
-**Quy tắc lựa chọn:** UI có nút tải tiếp → ưu tiên Slice/cursor. Job xử lý tuần tự trong một lần chạy → cân nhắc Stream. Job lớn phải restart an toàn → thường nên dùng **vòng lặp theo page/bucket có checkpoint** thay vì một stream sống rất lâu.
+**Rule of thumb:** UI with a "load more" button → prefer `Slice`/cursor. Sequential single-pass job → consider `Stream`. Large job needing safe restarts → usually prefer **page/bucket loops with checkpoints** over one long-lived stream.
 
-## 12. Xử lý từng trang có checkpoint
+## 12. Page-by-Page Processing with Checkpoints
 
-Ví dụ một job phải tính toán hoặc gửi dữ liệu từ nhiều trang cho hệ thống khác. Không nên chỉ viết `stream.forEach(...)` nếu job có thể bị hủy và cần tiếp tục từ vị trí cũ.
+Suppose a job computes aggregates or sends records across many pages to an external system. Avoid writing just `stream.forEach(...)` if the job can be interrupted and must resume from where it stopped.
 
-Một thiết kế khái quát:
+High-level design:
 
 ```text
-1. Xác định tenant_id, customer_id, bucket_month và query version.
-2. Đọc Slice đầu tiên.
-3. Xử lý từng entity của Slice, có idempotency key cho side effect.
-4. Chỉ sau khi xử lý thành công, ghi checkpoint cho phần tiếp theo.
-5. Đọc Slice kế tiếp với đúng query + paging state.
-6. Lặp tới khi không còn trang hoặc đạt giới hạn công việc.
-7. Đánh dấu job COMPLETED, ghi metric và log an toàn.
+1. Identify tenant_id, customer_id, bucket_month, and query version.
+2. Read the first Slice.
+3. Process each entity in the Slice with an idempotency key for side effects.
+4. Only after processing succeeds, persist the checkpoint for the next chunk.
+5. Read the next Slice with the exact query + paging state.
+6. Repeat until no pages remain or job bounds are reached.
+7. Mark job COMPLETED, record metrics, and log safely.
 ```
 
 Pseudocode:
@@ -497,33 +497,33 @@ while (true) {
 }
 ```
 
-Các hàm `firstPageable`, `loadSlice`, `processIdempotently`, `saveCheckpoint`, `markJobComplete` là **abstraction nghiệp vụ**, không phải method tự có của Spring Data Cassandra. Phần thực thi cần bảo đảm checkpoint tương thích với paging state của thư viện và cùng các filter/phiên bản query.
+`firstPageable`, `loadSlice`, `processIdempotently`, `saveCheckpoint`, and `markJobComplete` are **application-level abstractions**, not built-in Spring Data Cassandra methods. Ensure checkpoints remain compatible with your library's paging state and identical query filters/versions.
 
-### Checkpoint trước hay sau side effect?
+### Checkpoint Before or After Side Effects?
 
-- Checkpoint **trước** khi gửi side effect có thể bỏ sót một entity nếu job crash sau checkpoint nhưng trước xử lý.
-- Checkpoint **sau** side effect có thể xử lý lặp khi crash sau side effect nhưng trước checkpoint.
-- Vì vậy cần **idempotency key** hoặc cơ chế xử lý trùng ở hệ thống nhận, không chỉ một cursor.
+- Checkpointing **before** emitting side effects risks skipping an entity if the job crashes after checkpointing but before processing.
+- Checkpointing **after** emitting side effects risks duplicate processing if it crashes after the side effect but before saving the checkpoint.
+- Therefore, pair checkpoints with an **idempotency key** or deduplication at the downstream receiver—not a cursor alone.
 
-Một ví dụ idempotency key có thể là tổ hợp `tenant_id + event_id + operation_version`. Khóa cần ổn định và tương ứng hành động nghiệp vụ, không phải số thứ tự tạm thời của một page.
+An example idempotency key could combine `tenant_id + event_id + operation_version`. The key must be deterministic and tied to the business action, not a transient page index.
 
-## 13. Xử lý phần kết quả ở nhiều bucket/partition
+## 13. Handling Incremental Results Across Multiple Buckets/Partitions
 
-Mẫu schema ở đầu bài chia theo `bucket_month`. Nếu màn hình cần lịch sử ba tháng, không thể dùng một `Slice` với partition key `bucket_month = '2026-11'` để trả cả dữ liệu tháng 10 và tháng 9.
+The schema at the start of this lesson partitions by `bucket_month`. If a screen needs three months of history, you cannot use a single `Slice` with `bucket_month = '2026-11'` to return October and September data.
 
-Hai hướng:
+Two approaches:
 
-1. **Theo thứ tự bucket:** Đọc hết tháng mới nhất, sau đó chuyển sang tháng trước. Phù hợp khi clustering order là thời gian giảm dần và buckets không chồng thời gian.
-2. **Merge nhiều nguồn:** Nếu các partition/bucket có dải thời gian chồng nhau, phải giữ cursor riêng và ghép kết quả theo khóa sắp xếp.
+1. **Sequential by bucket:** Read the newest month completely, then move to the prior month. Works cleanly when clustering order is descending time and buckets do not overlap in time.
+2. **Merge multiple sources:** When partitions/buckets have overlapping time ranges, track separate cursors and merge results by sort key.
 
 ```mermaid
 flowchart TD
-    A["Request: lịch sử 3 tháng"]
+    A["Request: 3-month history"]
     B["Bucket 2026-11"]
     C["Bucket 2026-10"]
     D["Bucket 2026-09"]
-    E["Service điều phối trang và cursor"]
-    F["Response: tối đa 25 sự kiện đã sắp"]
+    E["Service coordinates pages and cursors"]
+    F["Response: up to 25 sorted events"]
     A --> E
     E --> B
     E --> C
@@ -534,85 +534,85 @@ flowchart TD
     E --> F
 ```
 
-Sơ đồ không có nghĩa phải đọc đồng thời cả ba bucket trong mọi request; nên chọn **ít request nhất** đủ đáp ứng trang yêu cầu.
+The diagram does not mean reading all three buckets concurrently on every request; issue the **minimum number of requests** needed to fill the requested page.
 
-Khi chuyển giữa các partition, không được tái sử dụng paging state của partition trước cho partition sau. Cursor nghiệp vụ lúc này có thể bao gồm **bucket hiện tại + paging state của query bucket ấy**, với xác thực scope và version.
+When crossing between partitions, never reuse the previous partition's paging state for the next partition. A business cursor in this case can include **the current bucket + the paging state for that bucket's query**, with scope and version validation.
 
-### Không có thứ tự toàn cục miễn phí
+### No Free Global Ordering
 
-Cassandra sắp xếp theo clustering columns **trong một partition**. Việc gọi `ORDER BY` không tự hợp nhất thứ tự của mọi partition trên cluster. Nếu yêu cầu “sắp đơn của tất cả khách theo ngày” là lõi sản phẩm, cần thiết kế read model/index/analytics phù hợp thay vì chỉ đổi `slice` thành `stream`.
+Cassandra sorts by clustering columns **within a single partition**. Adding `ORDER BY` does not merge ordering across all partitions in the cluster. If "globally sorted orders across all customers by date" is a core product requirement, design a suitable read model/index/analytics pipeline instead of merely swapping `slice` for `stream`.
 
-## 14. Dữ liệu thay đổi giữa các trang: có snapshot không?
+## 14. Data Changing Between Pages: Is There a Snapshot?
 
-Giả sử ở thời điểm T1, người dùng tải trang đầu gồm 25 sự kiện mới nhất. Trước khi tải trang thứ hai ở T2, một event mới được ghi vào cùng partition hoặc một event cũ bị xóa.
+Suppose at time T1, a user loads the first page of the 25 newest events. Before loading page 2 at T2, a new event is written to the same partition or an older event is deleted.
 
-**Không có cam kết rằng hai lần đọc hợp thành một snapshot bất biến**. Paging state theo vị trí kết quả không tự chuyển Cassandra thành MVCC snapshot qua nhiều request.
+**There is no guarantee that two reads form an immutable snapshot.** Position-based paging state does not turn Cassandra into a multi-request MVCC snapshot.
 
-Các hiện tượng cần tính đến:
+Effects to account for:
 
-- Sự kiện mới được chèn trước vị trí đã đọc có thể không xuất hiện trong các trang tiếp theo của phiên duyệt đó.
-- Các hàng bị xóa/TTL hết hạn có thể không còn xuất hiện khi chuyển trang.
-- Nếu clustering key hoặc dữ liệu sắp xếp được thay đổi thông qua ghi hàng mới/xóa hàng cũ, có thể phát sinh khó khăn tránh trùng/sót.
-- Dữ liệu đọc từ các replica/DC có thể chưa hội tụ tùy consistency level và tình trạng mạng.
+- Newly inserted events prior to the read position may not appear in later pages of that browse session.
+- Deleted or TTL-expired rows may disappear mid-pagination.
+- If clustering keys or sort attributes change via insert-new/delete-old patterns, duplicates or gaps can appear across pages.
+- Reads across replicas/DCs may observe un-converged data depending on consistency level and network conditions.
 
-Với UI timeline, có thể chấp nhận “danh sách đang thay đổi”. Nếu nghiệp vụ cần snapshot kiểm toán cố định, phải thiết kế **mốc dữ liệu, workflow đóng sổ, bản ghi bất biến hoặc nguồn tổng hợp có snapshot** riêng.
+For an activity timeline UI, an "evolving list" is often acceptable. When business rules require a fixed audit snapshot, build **explicit data cutoffs, closing workflows, immutable records, or snapshot-backed aggregates**.
 
-### Cursor theo clustering key là lựa chọn khác
+### Clustering-Key Cursors as an Alternative
 
-Ngoài driver paging state, ứng dụng có thể định nghĩa cursor chứa `event_time` và `event_id` cuối cùng đã trả, rồi dùng điều kiện CQL tương thích với schema để đọc tiếp.
+Instead of driver paging state, an application can define a cursor holding the last returned `event_time` and `event_id`, then issue a schema-compatible CQL condition to fetch the next page.
 
-Ưu điểm:
+Advantages:
 
-- Cursor phản ánh **vị trí nghiệp vụ**, có thể dễ giải thích hơn paging token nội bộ.
-- Có thể chọn cách xử lý khi có insert mới trước/ sau cursor.
+- The cursor reflects a **business position**, often easier to reason about than an internal paging token.
+- You can decide explicitly how to handle new inserts before or after the cursor.
 
-Nhưng với hai clustering columns và chiều `DESC`, điều kiện CQL cần tuân đúng quy tắc tuple/range của Cassandra; không thể đơn giản hóa thành `event_time < lastTime` nếu có nhiều event trùng timestamp, vì sẽ bỏ sót một phần. Phải thiết kế câu query đúng theo phiên bản CQL và kiểm thử với dữ liệu trùng timestamp.
+However, with two clustering columns in `DESC` order, CQL predicates must follow Cassandra's tuple/range rules properly; you cannot simplify to `event_time < lastTime` when multiple events share the same timestamp, as that skips rows. Write queries aligned with your CQL version and test with duplicate timestamps.
 
-## 15. Consistency level và paging: hai trục khác nhau
+## 15. Consistency Level and Paging: Two Orthogonal Axes
 
-Cassandra dùng replication factor và consistency level để xác định số replica phải xác nhận request. Paging điều khiển việc trả dữ liệu **theo từng phần**.
+Cassandra uses replication factor and consistency level to determine how many replicas must acknowledge a request. Paging governs returning data **in chunks**.
 
-Giả sử keyspace có RF = 3 trong `dc_hcm`, service dùng `LOCAL_QUORUM`:
+Assume a keyspace with RF = 3 in `dc_hcm`, and the service uses `LOCAL_QUORUM`:
 
 \[
 \text{LOCAL\_QUORUM} = \left\lfloor \frac{3}{2} \right\rfloor + 1 = 2
 \]
 
-Điều này nói rằng coordinator cần đủ xác nhận cục bộ theo policy. Nó **không** nói rằng mỗi page có 2 replica hay rằng mọi page được đọc từ cùng một snapshot.
+This states that the coordinator requires sufficient local acknowledgments per policy. It **does not** mean each page involves 2 replicas or that all pages read from the same snapshot.
 
-| Câu hỏi | Quyết định liên quan |
+| Question | Related Decision |
 | --- | --- |
-| Một partition nằm ở đâu? | Partition key + token + replication strategy |
-| Cần mấy replica xác nhận? | Consistency level |
-| Dữ liệu sắp theo trục nào? | Clustering key/order trong partition |
-| Đọc bao nhiêu row mỗi page? | Driver page size/`CassandraPageRequest` |
-| Có tải tiếp không? | Paging state/`Slice.hasNext()` |
-| Có giữ cả kết quả trong Java RAM không? | `select` vs `slice` vs `stream` |
-| Có snapshot hoặc exactly-once không? | **Không tự có**; cần thiết kế nghiệp vụ |
+| Where does a partition live? | Partition key + token + replication strategy |
+| How many replicas must acknowledge? | Consistency level |
+| Along which axis is data sorted? | Clustering key/order within the partition |
+| How many rows are read per page? | Driver page size / `CassandraPageRequest` |
+| Are more pages available? | Paging state / `Slice.hasNext()` |
+| Is the whole result held in Java RAM? | `select` vs. `slice` vs. `stream` |
+| Is there a snapshot or exactly-once guarantee? | **Not automatic**; requires business design |
 
-Một page đầu thành công không bảo đảm page sau không timeout: node có thể lỗi, tải cluster thay đổi, token bị di chuyển, hoặc request mới gặp điều kiện replica khác. Service cần chính sách retry/đối soát và phản hồi lỗi phù hợp.
+A successful first page does not guarantee the next page will not time out: nodes can fail, cluster load shifts, tokens move, or the next request hits different replica conditions. Services need retry/reconciliation policies and clear error responses.
 
-## 16. Timeout và lỗi giữa quá trình xử lý
+## 16. Timeouts and Failures Mid-Processing
 
-### Slice: lỗi ở trang kế
+### Slice: Failure on a Subsequent Page
 
-Ví dụ:
+Example:
 
-1. Trang đầu trả 25 entity thành công.
-2. Người dùng nhấn “Xem thêm”.
-3. Truy vấn trang hai gặp `ReadTimeout`.
-4. Trang đầu vẫn đã được hiển thị; trang hai chưa hoàn tất.
+1. Page 1 returns 25 entities successfully.
+2. User clicks "Load more."
+3. Page 2 hits a `ReadTimeout`.
+4. Page 1 is already displayed; page 2 did not complete.
 
-Nên:
+Recommended handling:
 
-- Giữ trạng thái UI trước đó, không xóa danh sách đã nhận chỉ vì một trang lỗi.
-- Cho phép thử lại có giới hạn khi phù hợp, gắn với cùng query/cursor.
-- Phân biệt lỗi cursor không hợp lệ với lỗi Cassandra tạm thời.
-- Không mặc định một read retry sẽ trả đúng cùng dữ liệu nếu source đã thay đổi.
+- Preserve prior UI state; do not wipe already-loaded items just because one page failed.
+- Allow bounded retries where appropriate using the same query/cursor.
+- Distinguish invalid-cursor errors from transient Cassandra errors.
+- Do not assume a read retry returns identical rows if the source changed.
 
-### Stream: lỗi sau một phần side effect
+### Stream: Failure After Partial Side Effects
 
-Ví dụ job dùng `Stream<OrderEvent>` để gửi email, ghi log audit hoặc cập nhật read model:
+Suppose a job uses `Stream<OrderEvent>` to send emails, write audit logs, or update read models:
 
 ```java
 try (Stream<OrderEvent> events =
@@ -621,44 +621,44 @@ try (Stream<OrderEvent> events =
 }
 ```
 
-Nếu xảy ra lỗi sau 700 sự kiện:
+If an error occurs after 700 events:
 
-- 700 side effect trước đó có thể đã thực sự xảy ra.
-- Stream không tự rollback các side effect.
-- Restart từ đầu có thể gửi trùng nếu không có idempotency.
-- Chỉ nhìn exception không đủ xác định trạng thái của lời gọi cuối cùng.
+- The first 700 side effects have likely already occurred.
+- `Stream` does not roll back side effects.
+- Restarting from scratch can produce duplicates without idempotency.
+- Inspecting the exception alone cannot tell you whether the last call succeeded.
 
-Với công việc có side effect quan trọng, **lặp theo page có checkpoint** thường dễ kiểm soát hơn một stream đơn kéo dài. Khi buộc dùng stream, nên có operation ID ổn định và xử lý idempotent.
+For jobs with critical side effects, **checkpointed page loops** are usually easier to control than a single long-running stream. When a stream must be used, maintain stable operation IDs and idempotent handlers.
 
-### Không retry vô hạn
+### Never Retry Infinitely
 
-Retry cần phân loại lỗi:
+Retries must classify errors:
 
-| Loại lỗi | Gợi ý xử lý |
+| Error Type | Suggested Handling |
 | --- | --- |
-| Mất kết nối/timeout thoáng qua | Retry có giới hạn, backoff và theo dõi |
-| Sai schema/cột/partition key | Sửa query hoặc migration; retry không giải quyết |
-| `Unauthorized` | Sửa quyền hoặc cấu hình; không retry vô hạn |
-| Paging state không đúng query | Tạo phiên paging mới hoặc trả lỗi cursor |
-| Dữ liệu domain làm mapping exception | Kiểm tra converter/constructor và bản ghi cụ thể |
-| Cluster quá tải | Giảm concurrency/page size hoặc tạm dừng job |
-| Lỗi khi đã gửi side effect | Đối soát/idempotency trước khi retry |
+| Transient disconnect / timeout | Bounded retry with backoff and monitoring |
+| Schema / column / partition key mismatch | Fix query or migration; retries will never succeed |
+| `Unauthorized` | Fix permissions or config; do not retry infinitely |
+| Paging state mismatches query | Start a new paging session or return a cursor error |
+| Domain data causes mapping exception | Inspect converter/constructor and the offending record |
+| Overloaded cluster | Lower concurrency/page size or pause the job |
+| Failure after side effects sent | Reconcile / enforce idempotency before retrying |
 
-## 17. Stream và tài nguyên: làm sao tránh leak?
+## 17. Stream and Resources: How to Avoid Leaks
 
-Một Java `Stream` có thể mang resource từ cơ chế đọc dữ liệu bên dưới. Khi API cho phép đóng, hãy dùng `try-with-resources`.
+A Java `Stream` may hold resources from the underlying data reader. Whenever the API supports closing, use `try-with-resources`.
 
-Tránh mô hình:
+Avoid this anti-pattern:
 
 ```java
-// Ví dụ KHÔNG khuyến khích:
+// Discouraged example:
 public Stream<OrderEvent> getEvents() {
     return cassandraTemplate.stream(query, OrderEvent.class);
 }
-// Caller có thể quên đóng và giữ luồng quá lâu.
+// Callers may forget to close it and hold resources open too long.
 ```
 
-Thay vào đó, giới hạn vòng đời trong một service method:
+Instead, bound the lifecycle within a service method:
 
 ```java
 public long countMatchingInBoundedPartition(Query query) {
@@ -669,116 +669,116 @@ public long countMatchingInBoundedPartition(Query query) {
 }
 ```
 
-*`matchesRule` là business predicate, chưa được định nghĩa trong ví dụ. Tên hàm “bounded” nhấn mạnh query phải có phạm vi đọc đã giới hạn; đây không phải cách được khuyến nghị để đếm mọi hàng Cassandra ở quy mô lớn.*
+*`matchesRule` is a business predicate not defined in this snippet. Naming the method "bounded" emphasizes that the query must cover a bounded read scope; this is not a recommended way to count all rows in Cassandra at scale.*
 
-Cần hiểu:
+Keep in mind:
 
-- **Stream pipeline thường lazy**: một số xử lý chỉ thực hiện khi có terminal operation như `forEach`, `count` hoặc `collect`.
-- Khi có terminal operation, nó có thể tiêu thụ **nhiều driver pages**.
-- Không dùng `parallel()` trên một stream gắn với request/driver rồi mặc định mapping, I/O và exception sẽ tăng tốc an toàn.
-- Không giữ stream để render response HTTP trong thời gian không giới hạn hoặc sau khi context/session bị đóng.
-- Không tự ý biến mọi query thành stream nếu workload chỉ vài row; `selectOne`/`select` đơn giản có thể dễ bảo trì hơn.
+- **Stream pipelines are typically lazy**: processing occurs only when a terminal operation like `forEach`, `count`, or `collect` runs.
+- Once a terminal operation runs, it may consume **multiple driver pages**.
+- Do not call `parallel()` on a driver-backed stream assuming mapping, I/O, and exceptions will safely speed up.
+- Never keep a stream open indefinitely across HTTP responses or past context/session closure.
+- Do not force every query into a stream when workloads return only a few rows; plain `selectOne`/`select` is easier to maintain.
 
-### Stream không phải Reactive Streams
+### Stream Is Not Reactive Streams
 
-| Java Stream | Reactive `Flux`/`Publisher` |
+| Java Stream | Reactive `Flux` / `Publisher` |
 | --- | --- |
-| Pipeline theo API Java Stream | Pipeline theo Reactive Streams |
-| Thường tiêu thụ đồng bộ khi terminal operation chạy | Có subscription, backpressure và non-blocking API phù hợp |
-| Không tự có backpressure theo giao thức reactive | Có khái niệm backpressure |
-| `try-with-resources` khi giữ resource | Có lifecycle/cancellation/disposal riêng |
-| Không tự đổi bảo đảm Cassandra | Cũng không tự đổi bảo đảm Cassandra |
+| Java Stream API pipeline | Reactive Streams pipeline |
+| Typically consumes synchronously when terminal op runs | Has subscriptions, backpressure, and non-blocking APIs |
+| Lacks reactive protocol backpressure | Built-in backpressure semantics |
+| `try-with-resources` when holding resources | Separate lifecycle, cancellation, and disposal |
+| Does not change Cassandra guarantees | Also does not change Cassandra guarantees |
 
-Nếu service cần hàng nghìn request đồng thời với I/O không blocking, hãy xem khả năng **ReactiveCassandraTemplate** và cấu hình reactive driver tương thích; nhưng đó là quyết định kiến trúc khác, không phải chức năng bổ sung tự động cho Java `Stream`.
+If a service needs thousands of concurrent non-blocking I/O requests, evaluate **`ReactiveCassandraTemplate`** and compatible reactive driver configuration; that is a distinct architectural choice, not an automatic capability of Java `Stream`.
 
-## 18. Dùng CassandraTemplate để tránh N+1 và hạn chế over-fetching
+## 18. Using CassandraTemplate to Avoid N+1 and Over-Fetching
 
-Một vấn đề thường gặp là query danh sách trả 25 ID rồi với mỗi ID chạy thêm một query để lấy chi tiết. Với 25 event có thể thành **26 request** hoặc hơn.
+A common anti-pattern is running a list query returning 25 IDs and then issuing 25 more queries for details—turning 25 events into **26 or more requests**.
 
-Các hướng cân nhắc:
+Options to consider:
 
-- Thiết kế read model theo query để chứa những cột cần hiển thị trong một lần đọc.
-- Chỉ `SELECT` các cột thật sự cần; nhưng nếu materialize immutable entity qua constructor, phải bảo đảm mọi cột bắt buộc có trong result.
-- Đừng tạo read model chứa hàng trăm KB dữ liệu trên mỗi hàng nếu UI chỉ cần một tiêu đề; chia cấu trúc hợp lý theo nhu cầu.
-- Nếu phải tra nhiều ID, dùng API truy cập đã biết khóa, giới hạn số ID/đồng thời và quan sát số request.
-- Không dùng `ALLOW FILTERING` để thay cho đường truy cập thích hợp.
+- Design the read model around the query so all displayed columns are fetched in one read.
+- `SELECT` only needed columns; however, when materializing immutable entities via constructors, ensure all required constructor columns are included.
+- Avoid stuffing hundreds of KB per row into a read model when the UI only displays a title; split structures appropriately.
+- When multiple IDs must be looked up, use keyed access APIs, bound concurrency/ID counts, and monitor request rates.
+- Never use `ALLOW FILTERING` as a substitute for proper access paths.
 
-### Projection và bộ nhớ
+### Projections and Memory
 
-Giả sử `description` của mỗi event rất dài, nhưng màn hình chỉ cần `event_time`, `event_id` và `event_type`. Một DTO/projection được thiết kế đúng có thể giảm network và chi phí mapping.
+Suppose each event's `description` is very large, while the screen only needs `event_time`, `event_id`, and `event_type`. A well-designed DTO/projection can reduce network transfer and mapping cost.
 
-Tuy nhiên, không nên viết `SELECT event_time, event_type` rồi yêu cầu framework dựng `OrderEvent` đầy đủ nếu entity còn cần partition key hoặc trường trong constructor. Hãy dùng projection/DTO được phiên bản Spring Data Cassandra hỗ trợ hoặc ánh xạ kết quả thủ công với contract rõ ràng.
+However, do not write `SELECT event_time, event_type` and ask the framework to instantiate a full `OrderEvent` if the entity constructor expects the partition key or extra fields. Use a projection/DTO supported by your Spring Data Cassandra version or map rows manually under an explicit contract.
 
-## 19. Quan sát và tối ưu page size
+## 19. Observing and Tuning Page Size
 
-Page size phù hợp phụ thuộc kích thước row và mục tiêu latency, không chỉ số lượng entity. 25 bản ghi nhỏ khác 25 bản ghi chứa collection lớn.
+The right page size depends on row size and latency goals, not just entity counts. 25 tiny rows differ greatly from 25 rows holding large collections.
 
-Các metric cần xem:
+Metrics to watch:
 
-| Metric | Ý nghĩa |
+| Metric | Meaning |
 | --- | --- |
-| Page size và số row/page | Mức dữ liệu mỗi lần fetch |
-| Row size/payload bytes | Bộ nhớ và băng thông thực tế |
-| Driver request latency / p95-p99 | Độ trễ tới Cassandra |
-| Số page mỗi request/job | Khối lượng đọc tổng |
-| CPU và GC khi mapping entity | Chi phí `MappingCassandraConverter` và xử lý Java |
-| Read timeout / unavailable | Sự cố replica, CL, mạng hoặc query |
-| In-flight requests / pool pressure | Áp lực đồng thời trên driver |
-| Hot partition / partition size | Đường đọc mất cân bằng |
-| Tỷ lệ retry và cursor lỗi | Tính ổn định của pagination |
-| Job checkpoint lag | Khả năng khôi phục công việc |
+| Page size and rows/page | Data volume per fetch |
+| Row size / payload bytes | Actual memory and bandwidth consumed |
+| Driver request latency / p95–p99 | Latency to Cassandra |
+| Pages per request/job | Total read volume |
+| CPU and GC during entity mapping | Overhead of `MappingCassandraConverter` and Java processing |
+| Read timeouts / unavailable | Replica, CL, network, or query issues |
+| In-flight requests / pool pressure | Concurrent pressure on the driver |
+| Hot partitions / partition size | Skewed read paths |
+| Retry rate and invalid cursors | Pagination stability |
+| Job checkpoint lag | Job recoverability |
 
-### Quy trình đo page size
+### Page Size Tuning Process
 
-1. Bắt đầu từ truy vấn có **đúng partition key** và kích thước dữ liệu thực tế.
-2. Chọn một page size vừa phải theo nhu cầu màn hình/job; không coi số ví dụ là chuẩn.
-3. Thử với các trường hợp ít hàng, vừa đủ một trang, nhiều trang và partition lớn.
-4. Đo latency, payload, memory và số request qua driver.
-5. Thay đổi page size có kiểm soát, so sánh p95/p99 và tải cluster.
-6. Kiểm tra khi node lỗi hoặc DC có độ trễ cao theo CL của ứng dụng.
-7. Giữ giới hạn lượng dữ liệu được xử lý cho mỗi request; job lớn phải có checkpoint.
+1. Start with a query having the **exact partition key** and realistic data sizes.
+2. Pick a moderate page size suited to the screen/job; do not treat example numbers as universal standards.
+3. Test cases with few rows, exactly one page, multiple pages, and large partitions.
+4. Measure latency, payload size, memory, and driver request counts.
+5. Adjust page size in controlled steps and compare p95/p99 latency and cluster load.
+6. Test under node failures or high DC latency given the application's CL.
+7. Cap total data processed per request; enforce checkpoints for large jobs.
 
-Nếu trang quá lớn, API có thể giữ nhiều object và response chậm. Nếu quá nhỏ, số lần round trip tăng. Điểm tối ưu phụ thuộc SLA và dữ liệu thật.
+If pages are too large, the API holds many objects and responses slow down. If too small, network round-trips multiply. The sweet spot depends on your SLA and real data.
 
-## 20. Những mẫu thực hành cần tránh
+## 20. Anti-Patterns to Avoid
 
-| Sai lầm | Vì sao nguy hiểm | Cách làm phù hợp hơn |
+| Mistake | Why It Is Risky | Better Approach |
 | --- | --- | --- |
-| Dùng `select` đọc cả lịch sử nhiều năm rồi cắt `subList` | Tải và materialize dữ liệu thừa | Slice/driver paging và query theo bucket |
-| Nghĩ `LIMIT 25` cho phép tải “trang 2 của tất cả dữ liệu” | `LIMIT` giới hạn tổng số hàng query | Phân biệt LIMIT và page size |
-| Sử dụng `PageRequest.of(2000, 25)` như SQL OFFSET | Cassandra không có offset pagination rẻ | Paging state/cursor tuần tự |
-| Dùng lại paging state sau khi đổi tháng/filter | Token gắn với query cụ thể | Khởi tạo page đầu cho query mới |
-| Dùng `Stream` để giữ kết nối suốt phiên đăng nhập | Stream không dành để sống lâu qua HTTP requests | Mỗi request riêng và cursor |
-| Không đóng Stream | Có thể giữ tài nguyên lâu hơn cần thiết | `try-with-resources` |
-| Stream lớn rồi gọi `collect(toList())` | Lại giữ toàn bộ entity trong RAM | Xử lý từng phần hoặc chunk |
-| Duyệt stream và phát side effect không checkpoint | Crash giữa chừng gây trùng/sót | Page-based checkpoint + idempotency |
-| Gọi `parallel()` không kiểm soát | Mức đồng thời/memory khó dự đoán | Concurrency rõ ràng và benchmark |
-| Lấy `Slice` rồi suy ra tổng số trang | Slice không chứa tổng chính xác | UI “Xem thêm” hoặc aggregation riêng |
-| Giả định paging là snapshot | Dữ liệu có thể đổi giữa các lần fetch | Xác định semantics freshness/cutoff |
-| Quét mọi partition để tạo feed mới nhất | Clustering order không toàn cục | Thiết kế read model theo query |
-| Cho client dùng cursor của tenant khác | Rủi ro lộ dữ liệu | Xác thực scope và bảo vệ cursor |
-| Cố sửa timeout bằng tăng page size | Page lớn có thể tăng tải hơn | Tìm bottleneck thực và đo lại |
+| Using `select` to read years of history then calling `subList` | Loads and materializes excessive data | Use `Slice`/driver paging and bucketed queries |
+| Thinking `LIMIT 25` lets you load "page 2 of all data" | `LIMIT` caps total rows of the query | Distinguish `LIMIT` from page size |
+| Using `PageRequest.of(2000, 25)` like SQL OFFSET | Cassandra lacks cheap offset pagination | Use sequential paging state / cursors |
+| Reusing paging state after changing month or filters | Tokens are bound to a specific query | Start at page 1 for the new query |
+| Using `Stream` to hold a connection open across a user session | Streams are not meant to outlive HTTP requests | Use per-request calls and cursors |
+| Failing to close `Stream` | Can leak underlying resources | Use `try-with-resources` |
+| Calling `collect(toList())` on a huge `Stream` | Loads every entity back into RAM | Process incrementally or in chunks |
+| Iterating a stream with side effects and no checkpoint | Mid-run crashes cause duplicates or gaps | Use page-based checkpoints + idempotency |
+| Calling `parallel()` indiscriminately | Unpredictable concurrency and memory use | Use explicit concurrency and benchmarks |
+| Inferring total page count from `Slice` | `Slice` does not carry exact totals | Use "Load more" UI or dedicated pre-aggregation |
+| Assuming paging gives a snapshot | Data may mutate between fetches | Define freshness/cutoff semantics |
+| Scanning every partition to build a latest feed | Clustering order is not global | Design a query-specific read model |
+| Letting a client use another tenant's cursor | Data leakage risk | Verify scope and protect cursors |
+| Raising page size to fix timeouts | Larger pages can worsen cluster load | Find the real bottleneck and re-measure |
 
-## 21. Kiểm thử tích hợp cho Slice và Stream
+## 21. Integration Testing for Slice and Stream
 
-**Unit test** của service có thể kiểm tra logic gắn cursor hoặc xử lý từng entity, nhưng **integration test** mới xác nhận Spring Data/Driver/Cassandra làm việc cùng nhau.
+Service **unit tests** can verify cursor handling or per-entity business logic, while **integration tests** verify Spring Data, the driver, and Cassandra working together.
 
-Chuẩn bị keyspace test, tạo bảng `order_events_by_customer_month`, insert nhiều hàng vào **cùng partition** và thêm vài hàng ở partition khác để kiểm tra không đọc lẫn.
+Prepare a test keyspace, create `order_events_by_customer_month`, insert multiple rows into **the same partition**, and add rows in another partition to ensure no cross-partition leakage.
 
-### Các ca kiểm thử tối thiểu
+### Minimum Test Cases
 
-1. Partition rỗng: slice trả danh sách rỗng, không có trang kế.
-2. Partition có ít hơn page size: trả đúng tất cả hàng và không có trang tiếp.
-3. Partition có đúng page size: xác minh `hasNext` theo behavior API/version thực.
-4. Partition có nhiều hơn một page: tải đủ, không thiếu/trùng khi dữ liệu không đổi.
-5. Hai hàng có cùng `event_time`: thứ tự theo `event_id` ổn định.
-6. Đổi `bucket_month`: paging state cũ không được sử dụng.
-7. Stream đọc nhiều page: xử lý đúng số hàng trong phạm vi query và resource được đóng.
-8. Một row có conversion lỗi: kiểm tra exception và partial processing.
-9. Data thay đổi trong khi tải trang tiếp: kiểm tra semantics đã cam kết ở API.
-10. Có timeout hoặc node lỗi: service không bỏ thông tin/trạng thái đã xử lý và retry theo policy.
+1. Empty partition: slice returns an empty list with no next page.
+2. Partition smaller than page size: returns all rows and no next page.
+3. Partition equal to page size: verify `hasNext` per your API/version behavior.
+4. Partition spanning multiple pages: loads all rows without duplicates or gaps on static data.
+5. Two rows sharing `event_time`: ordering by `event_id` is deterministic.
+6. Changing `bucket_month`: old paging state is not reused.
+7. Stream reading multiple pages: processes exact row count within query scope and closes resources.
+8. One row with conversion failure: verify exception propagation and partial processing behavior.
+9. Data mutated while loading the next page: verify documented API semantics.
+10. Timeouts or node errors: service preserves processed state and retries per policy.
 
-### Ví dụ kiểm chứng Slice ở mức logic
+### Logical Slice Verification Example
 
 ```java
 Slice<OrderEvent> first = loadFirstSlice(
@@ -793,14 +793,14 @@ if (first.hasNext()) {
         first.nextPageable()
     );
 
-    // So sánh các khóa EventKey để phát hiện trùng/sót
-    // trên dữ liệu test cố định không có concurrent writes.
+    // Compare EventKey values to detect duplicates or gaps
+    // on fixed test data with no concurrent writes.
 }
 ```
 
-`loadFirstSlice` và `loadNextSlice` là hàm trợ giúp **minh họa** mà test/service phải định nghĩa phù hợp version, không phải tên API có sẵn.
+`loadFirstSlice` and `loadNextSlice` are **illustrative** helper methods that your test/service defines per version, not built-in API names.
 
-### Ví dụ kiểm chứng Stream
+### Stream Verification Example
 
 ```java
 List<UUID> processed = new ArrayList<>();
@@ -815,13 +815,13 @@ try (Stream<OrderEvent> stream =
 assertEquals(expectedCount, processed.size());
 ```
 
-Ví dụ yêu cầu hoàn thiện accessor trên entity, nhập `List`/`ArrayList`/`UUID`/`Stream` và chuẩn bị dữ liệu test. Đây là một phép test **trên partition có số hàng biết trước**, không phải khuyến nghị thu thập tất cả ID của job production vào RAM.
+This example assumes entity accessors, `List`/`ArrayList`/`UUID`/`Stream` imports, and seeded test data. It is a test **over a partition of known size**, not a recommendation to collect all IDs of a production job into RAM.
 
-Nếu cần kiểm tra tiết kiệm bộ nhớ, profile với dataset đủ lớn và giám sát heap/GC; việc dùng `Stream` trong code **không tự chứng minh** memory consumption hằng số.
+To verify memory savings, profile with a large dataset and monitor heap/GC; simply using `Stream` in code **does not automatically prove** constant memory usage.
 
-## 22. Thiết kế API trả trang cho frontend
+## 22. Designing a Paginated API for Frontends
 
-Một endpoint giả định:
+Hypothetical endpoint:
 
 ```text
 GET /customers/{customerId}/order-events
@@ -830,7 +830,7 @@ GET /customers/{customerId}/order-events
     &cursor=...
 ```
 
-Hợp đồng trả về:
+Response contract:
 
 ```json
 {
@@ -845,133 +845,133 @@ Hợp đồng trả về:
 }
 ```
 
-Các giá trị JSON là dữ liệu minh họa. Mục đích của hợp đồng:
+The JSON values are illustrative data. Contract goals:
 
-- `items` chỉ gồm entity/DTO đã được xác thực thuộc tenant, khách và bucket được yêu cầu.
-- `nextCursor` cho phép đọc tiếp **cùng query**.
-- `limit` bị giới hạn ở server, không tin con số do client truyền tùy ý.
-- Thứ tự hiển thị là clustering order được thiết kế, không dùng sort trường tự do.
-- Chỉ công bố những thông tin frontend thực sự cần; không gửi metadata nội bộ của driver nếu không cần.
+- `items` contains only entities/DTOs verified to belong to the requested tenant, customer, and bucket.
+- `nextCursor` continues **the exact same query**.
+- `limit` is capped server-side; never trust arbitrary client limits.
+- Display ordering follows the designed clustering order, not arbitrary field sorting.
+- Expose only fields the frontend truly needs; avoid leaking internal driver metadata unnecessarily.
 
-Nếu không còn trang, `nextCursor = null`. Nếu cursor không hợp lệ hoặc sai scope, server trả lỗi có kiểm soát; không âm thầm dùng cursor đó trên query khác.
+When no more pages remain, return `nextCursor = null`. When a cursor is invalid or out of scope, return a controlled error rather than silently applying it to another query.
 
-## 23. Khi nào nên dùng giải pháp khác?
+## 23. When Should You Use Another Solution?
 
-`slice` và `stream` rất hữu ích, nhưng không giải quyết mọi nhu cầu:
+`slice` and `stream` are valuable tools, yet do not solve every problem:
 
-| Nhu cầu | Hướng đánh giá |
+| Need | Approach to Evaluate |
 | --- | --- |
-| Lấy top 25 trong một partition theo clustering | `CassandraTemplate.slice` hoặc query giới hạn |
-| Đọc tuần tự vài nghìn hàng thuộc phạm vi xác định | `stream` hoặc loop theo slice |
-| Job lớn cần resume chính xác sau crash | Loop page/bucket + checkpoint + idempotency |
-| Feed toàn hệ thống từ nhiều partition | Read model riêng, phân vùng theo yêu cầu feed hoặc hệ search/analytics |
-| Đếm tổng số bản ghi cho UI | Counter/aggregate được thiết kế riêng; không gọi count vô hạn |
-| Đọc nhiều trường ít dùng của row lớn | Projection/DTO theo yêu cầu |
-| Gửi side effects cần exactly-once | Cơ chế nghiệp vụ/idempotency ngoài Slice/Stream |
-| Nhiều request I/O đồng thời kiểu reactive | ReactiveCassandraTemplate/ReactiveRepository phù hợp |
-| Snapshot cố định để báo cáo | Pipeline snapshot/cutoff/watermark độc lập |
+| Fetch top 25 in a partition by clustering | `CassandraTemplate.slice` or bounded query |
+| Sequentially read a few thousand rows in a known scope | `stream` or slice loop |
+| Large job needing exact crash recovery | Page/bucket loop + checkpoints + idempotency |
+| System-wide feed across many partitions | Dedicated read model partitioned for the feed, or search/analytics engine |
+| Total record count for UI | Dedicated counter/pre-aggregate; never run unbounded counts |
+| Reading a few fields of wide rows | Targeted projection/DTO |
+| Side effects requiring exactly-once | Business deduplication/idempotency beyond Slice/Stream |
+| High-concurrency non-blocking reactive I/O | `ReactiveCassandraTemplate` / reactive repositories |
+| Fixed snapshot for reporting | Independent snapshot/cutoff/watermark pipeline |
 
-Đừng đánh đổi correctness của phân trang chỉ để dùng một API ngắn gọn. Nếu sản phẩm yêu cầu nhảy trang bất kỳ, sắp nhiều trường động hoặc tổng số trang tuyệt đối, phải thảo luận lại mô hình dữ liệu và UX thay vì ép Cassandra mô phỏng SQL offset pagination.
+Never compromise pagination correctness just to use a terse API. If the product demands arbitrary page jumping, multi-field dynamic sorting, or exact total page counts, revisit the data model and UX instead of forcing Cassandra to mimic SQL offset pagination.
 
-## 24. Bài tập áp dụng
+## 24. Practice Exercises
 
-### Bài 1 — chọn select, slice hay stream
+### Exercise 1 — Choosing select, slice, or stream
 
-Một API hiển thị 25 hoạt động mới nhất của một tài khoản trong ngày và có nút “Xem thêm”. Một job kiểm tra từng hoạt động trong tháng và có thể chạy lâu.
+An API displays the 25 newest activities for an account on a given day and has a "Load more" button. A batch job inspects every activity in a month and may run for a long time.
 
-**Câu hỏi:** Chọn hướng đọc nào cho mỗi trường hợp?
+**Question:** Which read approach should you pick for each case?
 
 <details>
-<summary>Đáp án gợi ý</summary>
+<summary>Suggested Answer</summary>
 
-API nên dùng **Slice** và cơ chế next cursor của cùng query. Job có thể dùng **Stream** nếu phạm vi đủ giới hạn và xử lý được ngay trong một lần chạy; nếu job có thể crash và cần resume, nên cân nhắc **lặp theo Slice, bucket và checkpoint**, không dựa vào một Stream sống rất lâu.
+The API should use **Slice** and a next-cursor mechanism for the same query. The job can use **Stream** if the scope is tightly bounded and runs cleanly in one pass; if the job may crash and must resume, prefer **a Slice/bucket loop with checkpoints** instead of a long-lived Stream.
 
 </details>
 
-### Bài 2 — phân biệt LIMIT với page size
+### Exercise 2 — Distinguishing LIMIT from Page Size
 
-Developer viết `SELECT ... LIMIT 25` và đặt driver page size 25. Sau khi tải 25 hàng, người dùng muốn 25 hàng tiếp.
+A developer writes `SELECT ... LIMIT 25` and sets driver page size to 25. After loading 25 rows, the user requests the next 25 rows.
 
-**Câu hỏi:** Vì sao cần xem lại query?
+**Question:** Why does the query need to be revisited?
 
 <details>
-<summary>Đáp án gợi ý</summary>
+<summary>Suggested Answer</summary>
 
-`LIMIT 25` giới hạn **toàn bộ kết quả của query**. Paging state không tạo thêm hàng vượt giới hạn ấy. Cần thiết kế cách tải nhiều page trong phạm vi query an toàn: dùng page size/cursor phù hợp và tránh nhầm `LIMIT` là giới hạn riêng từng page.
+`LIMIT 25` caps **the total results of the query**. Paging state cannot retrieve rows beyond that limit. Design multi-page fetching within a safely bounded query using appropriate page size/cursors, and avoid confusing `LIMIT` with a per-page cap.
 
 </details>
 
-### Bài 3 — dữ liệu hai tháng
+### Exercise 3 — Data Across Two Months
 
-Bảng có `PRIMARY KEY ((tenant_id, customer_id, bucket_month), event_time, event_id)`. UI muốn 25 sự kiện mới nhất của cả tháng 11 và tháng 10.
+The table has `PRIMARY KEY ((tenant_id, customer_id, bucket_month), event_time, event_id)`. The UI wants the 25 newest events across both November and October.
 
-**Câu hỏi:** Có thể dùng một `ORDER BY event_time DESC` trên hai bucket và mong có thứ tự chung không?
+**Question:** Can you rely on a single `ORDER BY event_time DESC` across both buckets to get a unified order?
 
 <details>
-<summary>Đáp án gợi ý</summary>
+<summary>Suggested Answer</summary>
 
-Không nên. Clustering order chỉ được bảo đảm trong từng partition. Service cần điều phối việc đọc bucket tháng 11 rồi tháng 10, hoặc có thuật toán merge các nguồn nếu thời gian chồng nhau. Cursor nghiệp vụ phải ghi nhớ bucket hiện tại, không dùng paging state của tháng 11 để truy vấn tháng 10.
+No. Clustering order is guaranteed only within each partition. The service must coordinate reading the November bucket and then October, or merge streams if time ranges overlap. The business cursor must track the active bucket rather than reusing November's paging state for October.
 
 </details>
 
-### Bài 4 — stream phát sự kiện
+### Exercise 4 — Stream Emitting Events
 
-Một job gọi `stream.forEach(this::sendNotification)`. Sau 700 bản ghi, Cassandra timeout.
+A job calls `stream.forEach(this::sendNotification)`. After 700 records, Cassandra times out.
 
-**Câu hỏi:** Nếu chạy lại job từ đầu thì có rủi ro gì?
+**Question:** What risk arises if the job restarts from the beginning?
 
 <details>
-<summary>Đáp án gợi ý</summary>
+<summary>Suggested Answer</summary>
 
-Những thông báo đã gửi có thể bị gửi trùng. Stream không tự rollback side effects. Cần idempotency key, giới hạn retry và cơ chế checkpoint/reconciliation. Với job quan trọng, vòng lặp theo page có checkpoint thường dễ xử lý lỗi hơn.
+Already-sent notifications may be sent twice. `Stream` does not roll back side effects. You need idempotency keys, bounded retries, and checkpoint/reconciliation mechanisms. For critical jobs, checkpointed page loops handle failures much more cleanly.
 
 </details>
 
-### Bài 5 — cùng query, khác cursor
+### Exercise 5 — Same Query, Different Cursor
 
-Client A có cursor cho tenant X. Client B cố gửi cursor đó với tenant Y.
+Client A receives a cursor for tenant X. Client B tries submitting that cursor while requesting tenant Y.
 
-**Câu hỏi:** Service nên làm gì?
+**Question:** What should the service do?
 
 <details>
-<summary>Đáp án gợi ý</summary>
+<summary>Suggested Answer</summary>
 
-Không dùng cursor của tenant X để truy cập tenant Y. Server phải kiểm tra authorization độc lập và ràng buộc cursor với user/tenant, filter, sort, query/version tương ứng. Sai scope thì từ chối hoặc yêu cầu bắt đầu phiên paging mới tùy hợp đồng API.
+Never accept tenant X's cursor to access tenant Y. The server must enforce authorization independently and bind cursors to user/tenant, filters, sort order, and query/version. Reject scope mismatches or require starting a fresh paging session per API contract.
 
 </details>
 
-### Bài 6 — consistency và snapshot
+### Exercise 6 — Consistency and Snapshots
 
-Service đọc page 1 với `LOCAL_QUORUM`, sau đó page 2 cùng partition. Một ghi mới xảy ra giữa hai lần đọc.
+A service reads page 1 at `LOCAL_QUORUM`, then reads page 2 of the same partition. A new write occurs between the two reads.
 
-**Câu hỏi:** Có bảo đảm hai page là snapshot cùng thời điểm không?
+**Question:** Are the two pages guaranteed to form a point-in-time snapshot?
 
 <details>
-<summary>Đáp án gợi ý</summary>
+<summary>Suggested Answer</summary>
 
-Không. `LOCAL_QUORUM` xác định điều kiện replica phản hồi, không biến nhiều request paging thành một snapshot transaction. Nếu cần dữ liệu cố định, phải thiết kế cutoff/snapshot hoặc pipeline phù hợp với nghiệp vụ.
+No. `LOCAL_QUORUM` defines replica acknowledgment requirements, not a multi-request snapshot transaction. When fixed point-in-time data is required, design an explicit cutoff/snapshot or pipeline matching business needs.
 
 </details>
 
-## 25. Checklist trước khi triển khai xử lý từng phần
+## 25. Checklist Before Deploying Incremental Processing
 
-- [ ] Đã xác định rõ API cần **Slice** để tải tiếp hay job cần **Stream** để xử lý tuần tự.
-- [ ] Query có **partition key đầy đủ** hoặc một chiến lược đọc nhiều partition được thiết kế rõ ràng.
-- [ ] Clustering order đúng thứ tự UI/job; có khóa phụ khi giá trị thời gian có thể trùng.
-- [ ] Đã phân biệt `LIMIT`, driver page size và số entity trong `Slice`.
-- [ ] Không dùng SQL-style `OFFSET` hoặc giả định nhảy tới trang N rẻ.
-- [ ] Paging state/cursor luôn gắn với đúng query, filter, sort, tenant và quyền truy cập.
-- [ ] Đã quy định hành vi khi đổi filter/bucket hoặc khi cursor không hợp lệ.
-- [ ] Không công bố paging state thô thiếu bảo vệ nếu API có rủi ro.
-- [ ] Stream được tiêu thụ và đóng trong vòng đời hữu hạn; không giữ qua nhiều HTTP request.
-- [ ] Không `collect` toàn bộ Stream lớn thành `List` vô hạn.
-- [ ] Job có checkpoint/idempotency nếu side effect và có yêu cầu resume.
-- [ ] Đã quy định semantics khi dữ liệu bị thêm/xóa trong quá trình paging.
-- [ ] Đã kiểm tra RF, CL, timeout và hành vi khi replica/driver gặp lỗi.
-- [ ] Đã giới hạn page size, payload và mức song song theo latency/memory thực.
-- [ ] Entity mapping/converter/constructor xử lý đúng mọi hàng được query trả về.
-- [ ] Có integration test rỗng/ít hàng/đúng page size/nhiều page, dữ liệu trùng timestamp và lỗi giữa chừng.
-- [ ] Có metric số page, row size, p95/p99, timeout, heap/GC, retry và tiến độ job.
-- [ ] Với nhiều partition/bucket, service biết cách ghép kết quả và giữ cursor riêng cho từng nguồn khi cần.
+- [ ] Clearly determined whether the API needs **Slice** for pagination or the job needs **Stream** for sequential consumption.
+- [ ] Query supplies the **complete partition key** or an explicit multi-partition read strategy.
+- [ ] Clustering order matches UI/job ordering; includes a tie-breaker key when timestamps can collide.
+- [ ] Distinguished `LIMIT`, driver page size, and `Slice` entity count.
+- [ ] Avoided SQL-style `OFFSET` and assumptions that jumping to page N is cheap.
+- [ ] Paging state/cursors are bound to the exact query, filters, sort, tenant, and authorization checks.
+- [ ] Defined behavior when filters/buckets change or cursors are invalid.
+- [ ] Avoided exposing raw unprotected paging state if the API carries security risks.
+- [ ] Streams are consumed and closed within a bounded lifecycle, never held across HTTP requests.
+- [ ] Avoided calling `collect` on a huge `Stream` into an unbounded `List`.
+- [ ] Jobs include checkpoints and idempotency when emitting side effects and requiring resumability.
+- [ ] Defined semantics when rows are inserted or deleted mid-pagination.
+- [ ] Verified RF, CL, timeouts, and error behavior on replica/driver failures.
+- [ ] Bounded page size, payload size, and concurrency based on real latency and memory metrics.
+- [ ] Entity mapping/converters/constructors handle every row returned by the query.
+- [ ] Integration tests cover empty, small, exact-page-size, multi-page, colliding-timestamp, and mid-run failure cases.
+- [ ] Metrics track page counts, row sizes, p95/p99 latency, timeouts, heap/GC, retries, and job progress.
+- [ ] Across multiple partitions/buckets, the service merges results properly and tracks per-source cursors when required.
 
-**Ghi nhớ:** `CassandraTemplate.slice(...)` giúp trả **từng phần có khả năng tải tiếp**, còn `CassandraTemplate.stream(...)` giúp **tiêu thụ entity lần lượt trong một vòng đời xử lý**. Driver paging quản lý việc fetch các row từ Cassandra, nhưng **không thay thế thiết kế partition key, không tạo thứ tự toàn cluster, không có OFFSET và không cung cấp snapshot/transaction nhiều trang**. Chọn đúng API, giới hạn lượng dữ liệu, đóng tài nguyên, bảo vệ cursor và có checkpoint khi cần xử lý công việc lớn mới là cách sử dụng Cassandra hiệu quả trong ứng dụng phân tán.
+**Key Takeaway:** `CassandraTemplate.slice(...)` returns **chunks with continuation support**, while `CassandraTemplate.stream(...)` **consumes entities sequentially within a bounded processing lifecycle**. Driver paging manages fetching rows from Cassandra, yet **does not replace partition key design, create cluster-wide ordering, support `OFFSET`, or provide multi-page snapshots/transactions**. Picking the right API, bounding data volume, closing resources, securing cursors, and checkpointing large jobs is how to use Cassandra effectively in distributed applications.

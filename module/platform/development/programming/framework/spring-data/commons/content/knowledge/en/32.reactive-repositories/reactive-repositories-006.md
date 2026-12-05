@@ -1,36 +1,36 @@
-# Tham số Publisher và kiểu kết quả rỗng
+# Publisher Parameters and Empty Result Types
 
-## Mục tiêu và phạm vi
+## Goals and Scope
 
-Trong repository reactive của Spring Data, `Publisher` không chỉ xuất hiện ở kiểu trả về. Một số phương thức còn nhận publisher làm tham số để lấy ID hoặc entity khi pipeline được thực thi.
+In Spring Data reactive repositories, `Publisher` does not only appear in return types. Several methods also accept a publisher as a parameter to supply IDs or entities when the pipeline executes.
 
-Ví dụ:
+For example:
 
 ```java
 Mono<Product> product = repository.findById(idPublisher);
 ```
 
-Lời gọi này đặt ra hai câu hỏi độc lập:
+This call raises two independent questions:
 
-1. Repository lấy bao nhiêu giá trị từ publisher đầu vào?
-2. Publisher kết quả biểu diễn điều gì khi không có dữ liệu?
+1. How many values does the repository take from the input publisher?
+2. What does the resulting publisher represent when there is no data?
 
-Không thể trả lời chỉ bằng cách thấy từ `Publisher` hoặc `Mono`. Cần đọc hợp đồng của từng phương thức và phân biệt **đầu vào không phát phần tử**, **truy vấn không tìm thấy**, **giá trị false**, **completion không có giá trị** và **lỗi**.
+You cannot answer merely by seeing the word `Publisher` or `Mono`. You must read each method's contract and distinguish between **input emitting no elements**, **query finding nothing**, **a `false` value**, **completion without a value**, and **errors**.
 
-Bài học tập trung vào các overload của `ReactiveCrudRepository` trong Spring Data Commons. Ví dụ mapping sử dụng R2DBC; derived query và các khả năng nâng cao vẫn phụ thuộc module store.
+This lesson focuses on the overloads of `ReactiveCrudRepository` in Spring Data Commons. Mapping examples use R2DBC; derived queries and advanced capabilities still depend on the store module.
 
-## 1. Có hai publisher trong một lời gọi
+## 1. There Are Two Publishers in One Call
 
-Một phương thức nhận publisher và trả publisher có hai phía:
+A method that accepts a publisher and returns a publisher has two sides:
 
 ```text
-Publisher<ID> đầu vào
-    -> cung cấp ID theo hợp đồng method
-    -> repository thực hiện thao tác với store
-    -> Publisher kết quả phát dữ liệu, hoàn tất hoặc lỗi
+Input Publisher<ID>
+    -> supplies IDs according to the method contract
+    -> repository executes the operation against the store
+    -> Result Publisher emits data, completes, or errors
 ```
 
-Ví dụ:
+For example:
 
 ```java
 Publisher<Long> idSource = Mono.just(10L);
@@ -38,42 +38,42 @@ Publisher<Long> idSource = Mono.just(10L);
 Mono<Product> result = repository.findById(idSource);
 ```
 
-`idSource` cung cấp ID. `result` cung cấp sản phẩm hoặc tín hiệu kết thúc của thao tác. Chúng không phải cùng một chuỗi dữ liệu và không có cùng cardinality chỉ vì đều là publisher.
+`idSource` supplies the ID. `result` supplies the product or the terminal signal of the operation. They are not the same data stream and do not share the same cardinality merely because both are publishers.
 
-Ứng dụng thường trả `result` cho bên gọi hoặc framework. Không cần tự subscribe `idSource` để lấy ID trước, cũng không cần `block()` rồi truyền ID đã lấy vào repository.
+Applications typically return `result` to the caller or framework. You do not need to subscribe to `idSource` manually to extract the ID beforehand, nor call `block()` and pass the extracted ID into the repository.
 
-Với đường truy cập dữ liệu được trì hoãn theo subscription, pipeline khái quát là:
+With data access deferred until subscription, the high-level pipeline is:
 
 ```text
-Bên sử dụng subscribe kết quả
-    -> repository đăng ký với nguồn tham số
-    -> nhận tham số cần thiết
-    -> thực hiện truy cập store
-    -> đưa kết quả về bên sử dụng
+Consumer subscribes to the result
+    -> repository subscribes to the parameter source
+    -> receives the required parameter
+    -> executes store access
+    -> delivers the result to the consumer
 ```
 
-Chi tiết subscription, buffering và thực thi thuộc implementation. Kiểu tham số `Publisher` không tự bảo đảm mỗi phần tử đầu vào tương ứng một câu query riêng.
+Exact subscription, buffering, and execution details belong to the implementation. A `Publisher` parameter type does not guarantee that each input element corresponds to a separate query.
 
-## 2. Publisher là một giao thức, không phải một collection có sẵn
+## 2. Publisher Is a Protocol, Not an In-Memory Collection
 
-Trong bài này, `Publisher` là:
+In this lesson, `Publisher` is:
 
 ```java
 import org.reactivestreams.Publisher;
 ```
 
-Một publisher có thể:
+A publisher can:
 
-- Phát không có phần tử rồi hoàn tất.
-- Phát một phần tử.
-- Phát nhiều phần tử.
-- Phát lỗi.
-- Không hoàn tất.
-- Có hành vi khác nhau khi được subscribe lại.
+- Emit zero elements and complete.
+- Emit one element.
+- Emit many elements.
+- Emit an error.
+- Never complete.
+- Behave differently when subscribed to again.
 
-Vì vậy, một `Publisher<Long>` không mặc định là một ID duy nhất, cũng không mặc định là một danh sách ID hữu hạn đã sẵn sàng trong bộ nhớ.
+Therefore, a `Publisher<Long>` is not inherently a single ID, nor is it inherently a finite list of IDs already sitting in memory.
 
-Những trạng thái sau khác nhau:
+The following states are different:
 
 ```java
 Publisher<Long> oneId = Mono.just(10L);
@@ -84,9 +84,9 @@ Publisher<Long> failedId = Mono.error(
 );
 ```
 
-Publisher đầu vào phải là một đối tượng hợp lệ. Không dùng `null` thay cho một publisher rỗng.
+The input publisher must be a valid object. Do not pass `null` in place of an empty publisher.
 
-Reactor cũng không phát phần tử `null`:
+Reactor also does not emit `null` elements:
 
 ```java
 Long nullableId = null;
@@ -94,30 +94,30 @@ Long nullableId = null;
 Mono<Long> idSource = Mono.justOrEmpty(nullableId);
 ```
 
-`idSource` ở đây hoàn tất rỗng. Nó khác với `Mono.just(null)`, vốn không phải cách tạo một phần tử hợp lệ.
+Here `idSource` completes empty. It differs from `Mono.just(null)`, which is not a valid way to construct an element.
 
-## 3. Mỗi overload có quy tắc tiêu thụ riêng
+## 3. Each Overload Has Its Own Consumption Rules
 
-Những dạng quan trọng của `ReactiveCrudRepository<T, ID>` gồm:
+Important forms on `ReactiveCrudRepository<T, ID>` include:
 
-| Phương thức | Tham số publisher | Cách hiểu đầu vào | Kết quả |
+| Method | Publisher Parameter | How Input Is Interpreted | Result |
 |---|---|---|---|
-| `findById(Publisher<ID>)` | Nguồn ID | Dùng ID được phát đầu tiên | `Mono<T>` |
-| `existsById(Publisher<ID>)` | Nguồn ID | Dùng ID được phát đầu tiên | `Mono<Boolean>` |
-| `deleteById(Publisher<ID>)` | Nguồn ID | Dùng ID được phát đầu tiên | `Mono<Void>` |
-| `findAllById(Publisher<ID>)` | Nguồn các ID | Tìm các entity ứng với những ID được cung cấp | `Flux<T>` |
-| `saveAll(Publisher<S>)` | Nguồn entity | Lưu các entity từ nguồn theo hợp đồng | `Flux<S>` |
-| `deleteAll(Publisher<? extends T>)` | Nguồn entity | Xóa các entity từ nguồn theo hợp đồng | `Mono<Void>` |
+| `findById(Publisher<ID>)` | ID source | Uses the first emitted ID | `Mono<T>` |
+| `existsById(Publisher<ID>)` | ID source | Uses the first emitted ID | `Mono<Boolean>` |
+| `deleteById(Publisher<ID>)` | ID source | Uses the first emitted ID | `Mono<Void>` |
+| `findAllById(Publisher<ID>)` | Source of IDs | Finds entities matching the supplied IDs | `Flux<T>` |
+| `saveAll(Publisher<S>)` | Entity source | Saves entities from the source per contract | `Flux<S>` |
+| `deleteAll(Publisher<? extends T>)` | Entity source | Deletes entities from the source per contract | `Mono<Void>` |
 
-Ba phương thức có tên `...ById` ở ba hàng đầu không có nghĩa là “thực hiện cho mọi ID mà nguồn có thể phát”.
+The three `...ById` methods in the first three rows do not mean "execute for every ID the source might emit".
 
-Cũng không được suy ra rằng mọi overload nhận `Iterable` đều có một overload nhận `Publisher` tương ứng. Chẳng hạn, không tự giả định có `deleteAllById(Publisher<ID>)` trong hợp đồng Commons chỉ vì `findAllById` có dạng publisher.
+Nor should you infer that every overload accepting `Iterable` has a matching overload accepting `Publisher`. For example, do not assume `deleteAllById(Publisher<ID>)` exists in the Commons contract merely because `findAllById` has a publisher form.
 
-Khi mở rộng repository hoặc dùng query method riêng, chữ ký được hỗ trợ và cách binding publisher phải kiểm tra theo module store. Một tham số publisher không tự biến thành điều kiện SQL `IN`, cũng không tự yêu cầu chạy query một lần cho từng giá trị.
+When extending repositories or writing custom query methods, supported signatures and publisher binding must be verified per store module. A publisher parameter does not automatically turn into a SQL `IN` clause, nor does it automatically require running one query per value.
 
-## 4. findById(Publisher) chỉ sử dụng ID đầu tiên
+## 4. findById(Publisher) Only Uses the First ID
 
-Ví dụ:
+For example:
 
 ```java
 Publisher<Long> ids = Flux.just(10L, 20L, 30L);
@@ -125,26 +125,26 @@ Publisher<Long> ids = Flux.just(10L, 20L, 30L);
 Mono<Product> result = repository.findById(ids);
 ```
 
-Ý nghĩa là tìm theo ID đầu tiên, không phải tìm ba sản phẩm rồi lấy một sản phẩm trong số đó.
+The meaning is to look up by the first ID, not to look up three products and pick one of them.
 
-Một trường hợp dễ hiểu sai:
+An easy case to misunderstand:
 
 ```text
-Nguồn ID: 404, 10
+ID source: 404, 10
 
-ID 404 không tồn tại.
-ID 10 tồn tại.
+ID 404 does not exist.
+ID 10 exists.
 ```
 
-`findById(ids)` không phải thuật toán “thử từng ID cho đến khi có sản phẩm”. Khi ID đầu tiên là `404`, việc không tìm thấy sản phẩm không khiến phương thức tự chuyển sang ID `10`.
+`findById(ids)` is not an algorithm that "tries each ID until a product is found". When the first ID is `404`, not finding a product does not cause the method to automatically move on to ID `10`.
 
-Nếu mục tiêu là tìm nhiều ID, dùng method thích hợp:
+If the goal is to look up multiple IDs, use the appropriate method:
 
 ```java
 Flux<Product> products = repository.findAllById(ids);
 ```
 
-Nếu mục tiêu thật sự là thử theo thứ tự và lấy sản phẩm đầu tiên tìm thấy, có thể biểu diễn rõ bằng composition:
+If the genuine goal is to try sequentially and take the first found product, express that explicitly via composition:
 
 ```java
 Mono<Product> firstExisting = Flux.from(ids)
@@ -152,22 +152,22 @@ Mono<Product> firstExisting = Flux.from(ids)
         .next();
 ```
 
-Ở đây, nguồn được chuyển thành các lần tìm theo từng ID; `next()` chọn phần tử kết quả đầu tiên. Đây là một thuật toán khác với overload `findById(Publisher)`, có chi phí và đặc tính cancellation riêng.
+Here, the source is mapped to per-ID lookups; `next()` selects the first resulting element. This is a different algorithm from the `findById(Publisher)` overload, with its own cost and cancellation characteristics.
 
-Không đặt một tác dụng phụ bắt buộc vào các phần tử phía sau của nguồn ID rồi truyền nguồn đó cho method chỉ cần một ID. Nguồn có thể bị hủy khi đã cung cấp giá trị cần thiết.
+Do not attach a mandatory side effect to later elements of an ID source and pass that source to a method that only needs one ID. The source may be cancelled once it supplies the needed value.
 
-## 5. Mono.from chọn phần tử đầu tiên, không kiểm tra đúng một phần tử
+## 5. Mono.from Picks the First Element, Without Enforcing Exactly One Element
 
-Một mẫu composition thường dùng:
+A common composition pattern:
 
 ```java
 Mono<Product> result = Mono.from(idSource)
         .flatMap(repository::findById);
 ```
 
-`Mono.from(...)` thích nghi nguồn về không hoặc một phần tử bằng cách lấy phần tử đầu tiên. Nó không xác minh rằng nguồn ban đầu chỉ có đúng một phần tử.
+`Mono.from(...)` adapts a source to zero or one element by taking the first element. It does not verify that the original source contained strictly one element.
 
-Nếu hợp đồng nghiệp vụ yêu cầu nguồn phải có đúng một ID, hãy mô hình hóa yêu cầu đó:
+If the business contract requires the source to contain strictly one ID, model that requirement explicitly:
 
 ```java
 Mono<Long> exactlyOneId = Flux.from(idSource)
@@ -179,35 +179,35 @@ Mono<Long> exactlyOneId = Flux.from(idSource)
         ));
 ```
 
-Trong mẫu này:
+In this pattern:
 
-- Không có ID: chuyển thành lỗi thiếu đầu vào.
-- Có một ID và nguồn hoàn tất: chấp nhận.
-- Có nhiều hơn một ID: lỗi cardinality từ `singleOrEmpty`.
+- No ID: converted into a missing-input error.
+- One ID and the source completes: accepted.
+- More than one ID: cardinality error from `singleOrEmpty`.
 
-Việc kiểm tra chỉ có một phần tử cần quan sát đủ nguồn để xác nhận. Một nguồn phát một ID rồi không bao giờ hoàn tất có thể khiến bước kiểm tra tiếp tục chờ. Nguồn tham số cho yêu cầu “đúng một ID” cần có vòng đời phù hợp.
+Checking that there is strictly one element requires observing enough of the source to confirm. A source that emits one ID and never completes can cause the check to keep waiting. A parameter source for an "exact single ID" requirement must have an appropriate lifecycle.
 
-Nếu API chỉ cam kết dùng ID đầu tiên, không cần thêm kiểm tra cardinality trái với hợp đồng đó. Điều quan trọng là đặt tên và tài liệu hóa đúng chính sách.
+If the API only promises to use the first ID, do not add a cardinality check that contradicts that contract. What matters is naming and documenting the policy accurately.
 
-## 6. Rỗng ở đầu vào khác với không tìm thấy ở đầu ra
+## 6. Empty Input Differs from Not-Found Output
 
-Xét hai tình huống:
+Consider two situations:
 
 ```text
-A. Nguồn ID hoàn tất mà không phát ID nào.
-B. Nguồn ID phát 10, nhưng store không có sản phẩm 10.
+A. The ID source completes without emitting any ID.
+B. The ID source emits 10, but the store has no product 10.
 ```
 
-Cả hai có thể dẫn đến một pipeline hoàn tất không có sản phẩm, nhưng nguyên nhân nghiệp vụ khác nhau.
+Both can result in a pipeline completing with no product, yet the business reasons differ.
 
-| Tình huống | Câu hỏi cần giải quyết |
+| Situation | Question to Resolve |
 |---|---|
-| Không có ID | Request có thiếu dữ liệu bắt buộc không? |
-| Có ID nhưng không có entity | Có báo không tìm thấy hay giữ kết quả rỗng không? |
-| Nguồn ID lỗi | Lỗi lấy tham số cần được truyền hay ánh xạ thế nào? |
-| Store lỗi | Có cần retry hoặc ánh xạ lỗi hạ tầng không? |
+| No ID | Is the request missing required input? |
+| Has ID but no entity | Should not-found be reported or an empty result preserved? |
+| ID source errors | How should parameter-retrieval errors be propagated or mapped? |
+| Store errors | Should infrastructure errors be retried or mapped? |
 
-Một mẫu xử lý rõ hai mức:
+A pattern handling both levels clearly:
 
 ```java
 Mono<Product> result = Mono.from(idSource)
@@ -222,40 +222,40 @@ Mono<Product> result = Mono.from(idSource)
                 )));
 ```
 
-`switchIfEmpty` thứ nhất áp dụng cho nguồn ID. `switchIfEmpty` thứ hai áp dụng cho kết quả tìm theo một ID đã có.
+The first `switchIfEmpty` applies to the ID source. The second `switchIfEmpty` applies to the lookup result for an already-present ID.
 
-Nếu chỉ đặt một fallback ở cuối toàn bộ pipeline, ứng dụng có thể làm mất khả năng phân biệt “không có ID” với “không có bản ghi”.
+Placing only one fallback at the very end of the entire pipeline can cause the application to lose the distinction between "no ID" and "no record".
 
-`switchIfEmpty` chỉ phản ứng với completion không có phần tử. Nó không bắt lỗi; lỗi từ nguồn ID hoặc database vẫn được truyền nếu không có operator xử lý lỗi riêng.
+`switchIfEmpty` only reacts to completion without elements. It does not catch errors; errors from the ID source or database still propagate unless handled by a dedicated error operator.
 
-## 7. Mono<Boolean>: false là một giá trị, không phải kết quả rỗng
+## 7. Mono<Boolean>: false Is a Value, Not an Empty Result
 
-Khi một phép kiểm tra tồn tại thực sự được thực hiện, giá trị `false` có nghĩa là kết quả kiểm tra âm:
+When an existence check actually runs, the value `false` means a negative check result:
 
 ```text
 onNext(false) -> onComplete
 ```
 
-Nó khác với:
+This differs from:
 
 ```text
 onComplete
 ```
 
-Kiểu `Mono<Boolean>` về mặt cardinality vẫn cho phép không có phần tử. Đặc biệt, đừng suy rằng truyền một nguồn ID rỗng sẽ tự động có cùng ý nghĩa với kiểm tra một ID không tồn tại.
+The `Mono<Boolean>` type still permits zero elements in terms of cardinality. In particular, do not assume that passing an empty ID source automatically has the same meaning as checking a non-existent ID.
 
-Có thể thấy sự khác biệt qua một pipeline composition:
+You can see the difference through pipeline composition:
 
 ```java
 Mono<Boolean> exists = Mono.from(idSource)
         .flatMap(repository::existsById);
 ```
 
-Nếu `idSource` rỗng, `flatMap` không nhận ID để gọi phép kiểm tra. Pipeline này hoàn tất rỗng, không tự phát `false`.
+If `idSource` is empty, `flatMap` receives no ID to invoke the check. This pipeline completes empty rather than emitting `false` automatically.
 
-Với overload trực tiếp của repository, cần đối chiếu hợp đồng và hành vi của module đang dùng khi nguồn tham số rỗng. Một cách thiết kế ổn định ở lớp ứng dụng là chọn chính sách trước khi gọi store.
+For the repository's direct overload, check the contract and behavior of the module in use when the parameter source is empty. A stable design at the application layer is to choose the policy before calling the store.
 
-### Chính sách 1: thiếu ID là lỗi
+### Policy 1: Missing ID Is an Error
 
 ```java
 Mono<Boolean> exists = Mono.from(idSource)
@@ -265,7 +265,7 @@ Mono<Boolean> exists = Mono.from(idSource)
         .flatMap(repository::existsById);
 ```
 
-### Chính sách 2: thiếu ID được quy về false
+### Policy 2: Missing ID Defaults to false
 
 ```java
 Mono<Boolean> existsOrFalse = Mono.from(idSource)
@@ -273,31 +273,31 @@ Mono<Boolean> existsOrFalse = Mono.from(idSource)
         .defaultIfEmpty(false);
 ```
 
-Đây là quyết định nghiệp vụ của pipeline, không phải một quy tắc rằng mọi publisher rỗng đều phải đổi thành `false`.
+This is a business decision of the pipeline, not a rule that every empty publisher must turn into `false`.
 
-Nếu nguồn phát lỗi, `defaultIfEmpty(false)` không nuốt lỗi đó. Một fallback như `onErrorReturn(false)` lại có ý nghĩa khác và có thể che việc database không truy cập được thành “không tồn tại”.
+If the source emits an error, `defaultIfEmpty(false)` does not swallow that error. A fallback like `onErrorReturn(false)` means something else and can mask an unreachable database as "does not exist".
 
-## 8. Mono<Void> biểu diễn completion, không biểu diễn entity bị thiếu
+## 8. Mono<Void> Represents Completion, Not a Missing Entity
 
-Một thao tác xóa thường trả:
+A delete operation typically returns:
 
 ```java
 Mono<Void> deletion = repository.deleteById(id);
 ```
 
-Khi hoàn tất bình thường, nó không phát giá trị qua `onNext`. Chính sự vắng mặt của phần tử là hình dạng thành công của thao tác, không phải bằng chứng “không tìm thấy để xóa”.
+Upon normal completion, it emits no value via `onNext`. The absence of elements is itself the success shape of the operation, not proof of "not found to delete".
 
-| Cách xử lý | Ý nghĩa thực tế với `Mono<Void>` |
+| Handling | Actual Behavior with `Mono<Void>` |
 |---|---|
-| `map(value -> true)` | Không có phần tử để gọi hàm |
-| `doOnNext(...)` | Không được gọi trong completion thành công không có giá trị |
-| `thenReturn(true)` | Phát `true` sau completion thành công |
-| `hasElement()` | Không có phần tử dữ liệu để báo có |
-| `switchIfEmpty(fallback)` | Fallback được chọn khi nguồn hoàn tất bình thường không có giá trị |
+| `map(value -> true)` | No element to invoke the function |
+| `doOnNext(...)` | Not called on normal value-less completion |
+| `thenReturn(true)` | Emits `true` after successful completion |
+| `hasElement()` | No data element to report presence |
+| `switchIfEmpty(fallback)` | Fallback is selected when the source completes normally without a value |
 
-### 8.1. Không dùng switchIfEmpty sau delete để suy ra not found
+### 8.1. Do Not Use switchIfEmpty After Delete to Infer Not Found
 
-Cách dễ sai:
+An error-prone approach:
 
 ```java
 repository.deleteById(id)
@@ -306,9 +306,9 @@ repository.deleteById(id)
         ));
 ```
 
-Một lần xóa hoàn tất thành công vẫn là một `Mono<Void>` không có phần tử. Vì vậy fallback có thể biến chính completion thành công thành lỗi.
+A successful deletion is still a `Mono<Void>` with no elements. Therefore, the fallback can turn successful completion itself into an error.
 
-Tương tự, cách sau cũng sai mục tiêu:
+Similarly, the following also misses the target:
 
 ```java
 repository.findById(id)
@@ -318,9 +318,9 @@ repository.findById(id)
         ));
 ```
 
-Sau `flatMap(repository::delete)`, dữ liệu entity đã được thay bằng completion của thao tác xóa. Không thể dùng trạng thái không có phần tử ở vị trí đó để phân biệt có tìm thấy entity trước đó hay không.
+After `flatMap(repository::delete)`, the entity data has already been replaced by the completion of the delete operation. Absence of elements at that point cannot distinguish whether an entity was found beforehand.
 
-Cần xử lý rỗng trước khi chuyển sang thao tác trả `Mono<Void>`:
+Handle emptiness before transitioning to the `Mono<Void>`-returning operation:
 
 ```java
 Mono<Void> deletion = repository.findById(id)
@@ -330,63 +330,63 @@ Mono<Void> deletion = repository.findById(id)
         .flatMap(repository::delete);
 ```
 
-Đường đọc rồi xóa này kiểm tra sự tồn tại tại thời điểm đọc. Nó không tự bảo đảm số hàng bị xóa nếu có thao tác cạnh tranh; yêu cầu đó cần cơ chế nhất quán hoặc API có hợp đồng số hàng ảnh hưởng phù hợp với store.
+This read-then-delete path checks existence at read time. It does not by itself guarantee the deleted row count under concurrent operations; that requirement needs consistency mechanisms or an API with an affected-row-count contract suited to the store.
 
-### 8.2. thenReturn chỉ xác nhận completion theo hợp đồng thao tác
+### 8.2. thenReturn Only Confirms Completion per the Operation Contract
 
 ```java
 Mono<String> response = repository.deleteById(id)
         .thenReturn("Deletion operation completed");
 ```
 
-Chuỗi chỉ phát thông báo sau completion bình thường. Nó không tự chứng minh một hàng đã tồn tại hoặc chính xác một hàng bị xóa.
+The chain only emits the message after normal completion. It does not by itself prove that a row existed or that exactly one row was deleted.
 
-Không dùng `defaultIfEmpty(null)` để tạo dữ liệu cho `Mono<Void>`. Reactor không dùng `null` làm một phần tử tín hiệu hợp lệ.
+Do not use `defaultIfEmpty(null)` to fabricate data for `Mono<Void>`. Reactor does not treat `null` as a valid signal element.
 
-## 9. Các nguồn rỗng với method xử lý nhiều phần tử
+## 9. Empty Sources with Multi-Element Methods
 
-Với nguồn hữu hạn không có phần tử:
+With finite sources containing zero elements:
 
 ```java
 Publisher<Long> noIds = Flux.empty();
 Publisher<Product> noProducts = Flux.empty();
 ```
 
-Cần phân biệt rõ từng overload:
+Distinguish each overload clearly:
 
-| Lời gọi | Ý nghĩa đầu vào |
+| Call | Input Meaning |
 |---|---|
-| `findAllById(noIds)` | Không cung cấp ID nào để tìm |
-| `saveAll(noProducts)` | Không cung cấp entity nào để lưu |
-| `deleteAll(noProducts)` | Không cung cấp entity nào để xóa |
-| `deleteAll()` | Yêu cầu xóa toàn bộ theo hợp đồng của method không đối số |
+| `findAllById(noIds)` | Supplies no IDs to find |
+| `saveAll(noProducts)` | Supplies no entities to save |
+| `deleteAll(noProducts)` | Supplies no entities to delete |
+| `deleteAll()` | Requests deleting everything per the zero-arg method contract |
 
-Truyền một publisher entity rỗng vào `deleteAll(Publisher)` không tương đương với gọi `deleteAll()`. Việc chọn overload đúng là một phần của hợp đồng, không phải một chi tiết cú pháp.
+Passing an empty entity publisher to `deleteAll(Publisher)` is not equivalent to calling `deleteAll()`. Choosing the right overload is part of the contract, not a syntactic detail.
 
-Kết quả thường cần hiểu theo hình dạng:
+Results should typically be interpreted by shape:
 
-- Một thao tác đọc nhiều không có entity trả về là `Flux` hoàn tất rỗng.
-- Một thao tác lưu nguồn rỗng không phát entity đã lưu.
-- Một thao tác xóa nguồn entity rỗng có completion mà không có giá trị kết quả.
-- Lỗi của nguồn đầu vào vẫn khác với completion rỗng.
+- A multi-read with no entities returned is a `Flux` that completes empty.
+- A save over an empty source emits no saved entities.
+- A delete over an empty entity source completes with no result value.
+- An error from the input source remains distinct from empty completion.
 
-Không dùng `switchIfEmpty(repository.findAll())` chỉ để “xử lý đẹp” một danh sách ID rỗng nếu điều đó vô tình đổi yêu cầu không có ID thành truy vấn toàn bộ dữ liệu. Chỉ thêm fallback mở rộng phạm vi khi nghiệp vụ thật sự yêu cầu.
+Do not use `switchIfEmpty(repository.findAll())` just to "nicely handle" an empty ID list if that accidentally turns a request with no IDs into a full-table query. Only add a scope-expanding fallback when business rules genuinely require it.
 
-Một nguồn phát một số entity rồi lỗi cũng không giống nguồn rỗng. Có thể đã có thao tác ghi được thực hiện trước lỗi. Việc rollback cần transaction phù hợp, không tự xuất hiện nhờ kiểu tham số publisher.
+A source that emits several entities and then errors is also not the same as an empty source. Some write operations may already have run before the error. Rollback requires appropriate transactions, not merely a publisher parameter type.
 
-## 10. Tìm nhiều ID không bảo đảm một kết quả cho mỗi ID
+## 10. Finding Multiple IDs Does Not Guarantee One Result per ID
 
-`findAllById` trả các entity được tìm thấy. Không nên mặc định:
+`findAllById` returns the entities found. Do not assume:
 
-- Mọi ID đầu vào đều tồn tại.
-- Số entity kết quả bằng số ID đầu vào.
-- Kết quả giữ nguyên thứ tự đầu vào.
-- ID lặp tạo ra số lần phát entity lặp giống hệt.
-- Implementation chạy một query độc lập cho từng ID.
+- Every input ID exists.
+- The number of resulting entities equals the number of input IDs.
+- Results preserve input order.
+- Duplicate IDs produce an identical count of duplicate entity emissions.
+- The implementation runs an independent query per ID.
 
-Store có thể nhóm hoặc đệm ID để thực hiện truy vấn. Publisher đầu vào không tự bảo đảm khả năng xử lý một nguồn ID vô hạn theo cách streaming từng phần. Một implementation cần thu thập đầu vào hữu hạn có thể chờ nguồn hoàn tất trước bước truy vấn tương ứng.
+The store may group or buffer IDs to execute the query. An input publisher does not by itself guarantee streaming partial processing of an infinite ID source. An implementation that needs to collect finite input may wait for the source to complete before the corresponding query step.
 
-Nếu API cần kết quả cho từng ID theo đúng thứ tự, hãy biểu diễn rõ. Ví dụ:
+If an API needs a per-ID result in exact order, represent it explicitly. For example:
 
 ```java
 import java.util.Optional;
@@ -413,17 +413,17 @@ Flux<ProductLookup> lookups = Flux.from(idSource)
                 )));
 ```
 
-Mỗi ID được xử lý ở đây cho ra một `ProductLookup`: tìm thấy hoặc không tìm thấy. `Optional.empty()` là dữ liệu nằm trong wrapper, không phải một phần tử `null`.
+Each ID processed here produces a `ProductLookup`: found or not found. `Optional.empty()` is data inside the wrapper, not a `null` element.
 
-Mẫu này có thể tạo nhiều query hơn `findAllById`. Nó phù hợp khi yêu cầu kết quả theo từng ID quan trọng hơn chiến lược truy vấn gộp. Việc chọn `concatMap` thể hiện xử lý tuần tự theo nguồn; không dùng `flatMap` rồi mặc định thứ tự hoàn tất được giữ nguyên.
+This pattern can issue more queries than `findAllById`. It fits when requiring a per-ID result matters more than a batched query strategy. Choosing `concatMap` expresses sequential processing in source order; do not use `flatMap` and assume completion order is preserved.
 
-Không cần bọc mọi kết quả repository bằng `Mono<Optional<T>>`. Wrapper chỉ hữu ích khi ứng dụng muốn sự vắng mặt trở thành dữ liệu có thể mang thêm ngữ cảnh.
+You do not need to wrap every repository result in `Mono<Optional<T>>`. The wrapper is only useful when the application wants absence to become data carrying additional context.
 
-## 11. Xóa theo một luồng ID phải được biểu diễn rõ
+## 11. Deleting by an ID Stream Must Be Expressed Explicitly
 
-Nếu muốn xóa theo mọi ID trong nguồn, đừng truyền cả `Flux<ID>` cho overload chỉ dùng ID đầu tiên.
+If you want to delete every ID in a source, do not pass a whole `Flux<ID>` to an overload that only uses the first ID.
 
-Một composition có thể dùng:
+One composition you can use:
 
 ```java
 Mono<Void> deleteAllRequested = Flux.from(idSource)
@@ -431,34 +431,34 @@ Mono<Void> deleteAllRequested = Flux.from(idSource)
         .then();
 ```
 
-Ở đây:
+Here:
 
-1. Mỗi ID tạo một thao tác `deleteById(ID)`.
-2. `concatMap` kết hợp các thao tác theo thứ tự nguồn.
-3. `then()` chuyển toàn bộ chuỗi thành completion cuối cùng.
+1. Each ID creates a `deleteById(ID)` operation.
+2. `concatMap` sequences operations in source order.
+3. `then()` reduces the entire chain to a final completion.
 
-Kết quả không cung cấp số hàng bị xóa. Khi một bước lỗi, pipeline cũng không tự bảo đảm những bước đã thực hiện trước đó được rollback.
+The result does not provide the deleted row count. When one step errors, the pipeline also does not automatically guarantee that earlier steps are rolled back.
 
-Nếu cần transaction cho cả luồng, phải dùng cơ chế transaction reactive phù hợp với store. Nếu cần hiệu năng của một lệnh xóa theo tập ID, có thể cần query hoặc API riêng của store với hợp đồng kết quả rõ ràng.
+If the entire stream requires a transaction, use a reactive transaction mechanism compatible with the store. If you need the performance of a single delete command over a set of IDs, a store-specific query or API with an explicit result contract may be needed.
 
-Với các derived query có tham số vô hướng, cách kết hợp cũng nên tường minh. Giả sử repository hỗ trợ:
+For derived queries with scalar parameters, composition should also be explicit. Suppose the repository supports:
 
 ```java
 Flux<Product> findByCategory(String category);
 ```
 
-Một nguồn cung cấp một category có thể được nối như sau:
+A source supplying a single category can be chained like this:
 
 ```java
 Flux<Product> products = Mono.from(categorySource)
         .flatMapMany(repository::findByCategory);
 ```
 
-Nguồn category rỗng làm pipeline này không gọi query. Nếu muốn xử lý nhiều category, phải mô tả việc lặp và kết hợp kết quả, thay vì mặc định method sẽ tự làm điều đó khi đổi tham số sang publisher.
+An empty category source causes this pipeline to skip calling the query. If you want to process multiple categories, explicitly describe iterating and combining results rather than assuming the method does so automatically when changing a parameter to a publisher.
 
-## 12. Ví dụ R2DBC: service chọn rõ chính sách rỗng
+## 12. R2DBC Example: Service Explicitly Choosing Empty Policies
 
-Ví dụ mapping:
+Mapping example:
 
 ```java
 import org.springframework.data.annotation.Id;
@@ -483,7 +483,7 @@ public interface ProductRepository
 }
 ```
 
-Mỗi kiểu public là một đơn vị mã nguồn riêng. Ứng dụng cần schema, connection factory và cấu hình R2DBC phù hợp. Commons cung cấp hợp đồng repository, không tự cung cấp một kết nối database.
+Each public type is a separate source unit. The application requires an appropriate schema, connection factory, and R2DBC configuration. Commons provides the repository contract, not a database connection itself.
 
 Service:
 
@@ -545,34 +545,34 @@ public class ProductLookupService {
 }
 ```
 
-Chính sách của service là:
+The service's policy is:
 
-| Tình huống | Kết quả |
+| Situation | Outcome |
 |---|---|
-| Tham số publisher là `null` | Lỗi đầu vào |
-| Publisher hợp lệ nhưng không phát ID | Lỗi thiếu ID |
-| Publisher phát nhiều ID | Dùng ID đầu tiên theo tên helper |
-| Có ID nhưng không có sản phẩm khi đọc bắt buộc | Lỗi không tìm thấy |
-| Kiểm tra một ID không tồn tại | Giá trị `false` từ phép kiểm tra tồn tại |
-| Xóa sau khi đã tìm thấy | `Mono<Void>` hoàn tất hoặc lỗi |
+| Publisher parameter is `null` | Input error |
+| Valid publisher emits no ID | Missing-ID error |
+| Publisher emits multiple IDs | Uses first ID as named by helper |
+| Has ID but no product on required read | Not-found error |
+| Checking a non-existent ID | `false` value from existence check |
+| Deleting after finding | `Mono<Void>` completion or error |
 
-Service trả pipeline cho bên gọi, không tự subscribe để tách công việc ra một luồng riêng. Việc ánh xạ lỗi thành HTTP response hoặc kết quả tác vụ thuộc lớp biên của ứng dụng.
+The service returns the pipeline to the caller without subscribing itself to split work into a separate stream. Mapping errors into HTTP responses or task results belongs to the application's boundary layer.
 
-Ví dụ chưa bổ sung một chính sách transaction hay khóa cho bước đọc rồi xóa. Nếu yêu cầu nghiệp vụ cần tính nhất quán giữa các bước, phải bổ sung bằng khả năng của store.
+The example does not yet add a transaction or locking policy for the read-then-delete step. If business rules require consistency across steps, add it using the store's capabilities.
 
-## 13. Vị trí operator quyết định ý nghĩa của rỗng
+## 13. Operator Position Determines the Meaning of Empty
 
-Một operator xử lý rỗng chỉ thấy đoạn pipeline phía trước nó.
+An emptiness-handling operator only sees the pipeline segment preceding it.
 
-| Vị trí | Rỗng có thể mang ý nghĩa |
+| Position | What Empty Can Mean |
 |---|---|
-| Sau nguồn ID | Không nhận được tham số |
-| Sau `findById` | Không có entity phù hợp |
-| Sau `filter` | Có dữ liệu nhưng bị loại theo điều kiện |
-| Sau `flatMap` sang `Mono<Void>` | Hoàn tất thao tác không có giá trị |
-| Sau `then()` | Dữ liệu trước đó đã được chủ động bỏ đi |
+| After ID source | No parameter received |
+| After `findById` | No matching entity |
+| After `filter` | Data existed but was filtered out by predicate |
+| After `flatMap` to `Mono<Void>` | Operation completed without a value |
+| After `then()` | Previous data was intentionally discarded |
 
-Ví dụ:
+For example:
 
 ```java
 repository.findById(id)
@@ -582,30 +582,30 @@ repository.findById(id)
         ));
 ```
 
-Fallback không chỉ có nghĩa là ID không tồn tại. Nó còn có thể được chọn vì sản phẩm tồn tại nhưng category không phù hợp.
+The fallback does not only mean the ID does not exist. It can also be chosen because the product exists but its category does not match.
 
-Nếu hai tình huống cần lỗi khác nhau, xử lý kết quả tìm trước rồi áp dụng kiểm tra nghiệp vụ riêng.
+If the two situations require different errors, handle the lookup result first and then apply the separate business check.
 
-### zip và các nguồn rỗng
+### zip and Empty Sources
 
-`zip` cần phần tử từ các nguồn để tạo kết quả ghép. Một nguồn hoàn tất rỗng khiến không có đủ dữ liệu để tạo tuple; cũng không nên dựa vào `zip` để bảo đảm mọi tác dụng phụ đều được subscribe và thực thi khi có nguồn rỗng.
+`zip` needs elements from all sources to build the combined result. One source completing empty leaves insufficient data to build a tuple; nor should you rely on `zip` to guarantee all side effects are subscribed and executed when a source can be empty.
 
-Đặc biệt, `Mono<Void>` không cung cấp một giá trị `Void` để ghép. Nếu mục tiêu là nối bước sau khi một thao tác hoàn tất, dùng `then`. Nếu mục tiêu là phối hợp completion của nhiều nguồn, chọn operator có hợp đồng completion phù hợp.
+In particular, `Mono<Void>` does not supply a `Void` value to zip. If the goal is to chain a step after an operation completes, use `then`. If the goal is to coordinate completion across multiple sources, choose an operator with suitable completion semantics.
 
-### collectList biến rỗng thành một giá trị collection
+### collectList Turns Empty into a Collection Value
 
 ```java
 Mono<List<Product>> list = repository.findAllById(idSource)
         .collectList();
 ```
 
-Nếu upstream hoàn tất không có entity, kết quả là một list rỗng được phát như một giá trị. Vì vậy, `switchIfEmpty` đặt sau `collectList()` không dùng để phát hiện list có kích thước bằng không.
+If upstream completes with no entities, the result is an empty list emitted as a value. Therefore, `switchIfEmpty` placed after `collectList()` is not triggered to detect a zero-length list.
 
-Nếu cần chính sách riêng cho list rỗng, kiểm tra nội dung list. Đồng thời nhớ rằng `collectList()` gom dữ liệu vào bộ nhớ và chờ upstream hoàn tất.
+If you need a dedicated policy for an empty list, inspect the list contents. Also remember that `collectList()` buffers data in memory and waits for upstream to complete.
 
-## 14. Error, cancellation và subscription lại không phải rỗng
+## 14. Error, Cancellation, and Resubscription Are Not Empty
 
-### 14.1. Error không phải completion rỗng
+### 14.1. Error Is Not Empty Completion
 
 ```java
 Mono<Product> result = repository.findById(id)
@@ -614,29 +614,29 @@ Mono<Product> result = repository.findById(id)
         ));
 ```
 
-Lỗi database không đi vào fallback của `switchIfEmpty`. Đây là hành vi cần giữ nếu không muốn “không tìm thấy” che khuất một sự cố hạ tầng.
+Database errors do not enter the `switchIfEmpty` fallback. This behavior should be preserved unless you want "not found" to mask an infrastructure failure.
 
-Một `onErrorResume(error -> Mono.empty())` quá rộng có thể làm lỗi thật bị biến thành rỗng, rồi bị một fallback phía sau diễn giải thành sai nguyên nhân.
+An overly broad `onErrorResume(error -> Mono.empty())` can turn a genuine error into empty, which a downstream fallback then misinterprets as the wrong cause.
 
-### 14.2. Cancellation không phải hoàn tất thành công
+### 14.2. Cancellation Is Not Successful Completion
 
-Khi bên sử dụng hủy subscription, nguồn có thể ngừng cung cấp ID hoặc kết quả. Không suy rằng cancellation tương đương `onComplete`, cũng không suy rằng mọi thao tác database đã được hoàn tác.
+When a consumer cancels a subscription, the source may stop supplying IDs or results. Do not assume cancellation equals `onComplete`, nor assume all database operations were undone.
 
-Đối với method dùng ID đầu tiên, đừng đặt logic bắt buộc ở phần còn lại của nguồn ID. Sau khi có ID cần dùng, nguồn không còn được kỳ vọng sẽ bị tiêu thụ hết.
+For methods using the first ID, do not place mandatory logic on the remainder of the ID source. Once the needed ID is obtained, the source is no longer expected to be drained.
 
-### 14.3. Subscription lại có thể đọc tham số và thực hiện thao tác lại
+### 14.3. Resubscription May Re-Read Parameters and Re-Run Operations
 
-Nếu nguồn tham số là cold, subscription mới có thể tạo ID hoặc dữ liệu mới. Nếu publisher kết quả được subscribe nhiều lần hoặc có retry, đường lấy tham số và truy cập store có thể được thực hiện lại.
+If the parameter source is cold, a new subscription can generate new IDs or data. If the resulting publisher is subscribed to multiple times or retried, both parameter retrieval and store access may execute again.
 
-Với thao tác ghi, điều đó có thể gây tác dụng phụ lặp. Không coi việc tham số có kiểu `Mono` là bằng chứng giá trị đã được chụp một lần và dùng lại mãi mãi.
+For write operations, that can cause repeated side effects. Do not treat a parameter having type `Mono` as proof that the value was captured once and reused forever.
 
-Nguồn hot còn có thể phát trước khi repository subscribe, tùy đặc tính của nguồn. Chọn nguồn tham số có vòng đời rõ ràng cho request, thay vì dùng bất kỳ luồng sự kiện chia sẻ nào như một biến ID.
+Hot sources may also emit before the repository subscribes, depending on source characteristics. Choose a parameter source with a clear per-request lifecycle rather than using an arbitrary shared event stream as an ID variable.
 
-## 15. Xác minh tín hiệu bằng những kịch bản đúng trọng tâm
+## 15. Verifying Signals with Focused Scenarios
 
-Reactor Test có thể kiểm tra các nguyên tắc nền mà không cần database.
+Reactor Test can verify foundational semantics without a database.
 
-### 15.1. Chọn ID đầu tiên
+### 15.1. Selecting the First ID
 
 ```java
 StepVerifier.create(
@@ -646,9 +646,9 @@ StepVerifier.create(
         .verifyComplete();
 ```
 
-Đây là kiểm tra semantics của `Mono.from`, không thay thế kiểm tra tích hợp overload repository.
+This tests the semantics of `Mono.from`; it does not replace integration testing of repository overloads.
 
-### 15.2. false là dữ liệu
+### 15.2. false Is Data
 
 ```java
 StepVerifier.create(
@@ -658,9 +658,9 @@ StepVerifier.create(
         .verifyComplete();
 ```
 
-Fallback không chạy vì nguồn đã phát một phần tử, dù phần tử đó có giá trị `false`.
+The fallback does not run because the source already emitted an element, even though that element has the value `false`.
 
-### 15.3. Mono<Void> hoàn tất rỗng
+### 15.3. Mono<Void> Completes Empty
 
 ```java
 StepVerifier.create(
@@ -675,9 +675,9 @@ StepVerifier.create(
         .verify();
 ```
 
-Ví dụ giải thích vì sao không dùng `switchIfEmpty` phía sau một thao tác xóa trả `Mono<Void>` để suy ra not found.
+This example explains why you should not place `switchIfEmpty` after a `Mono<Void>` delete operation to infer not found.
 
-Khi dùng các ví dụ trên, import:
+When using the examples above, import:
 
 ```java
 import reactor.core.publisher.Flux;
@@ -685,50 +685,50 @@ import reactor.core.publisher.Mono;
 import reactor.test.StepVerifier;
 ```
 
-Với repository thật, cần kiểm tra thêm bằng module store và dữ liệu được chuẩn bị rõ ràng:
+With a real repository, you also need to test against the store module and explicitly prepared data:
 
-| Kịch bản | Điều cần xác minh |
+| Scenario | What to Verify |
 |---|---|
-| Publisher phát một ID tồn tại | Entity tương ứng được trả về |
-| Publisher phát một ID không tồn tại | Kết quả không có entity theo hợp đồng query |
-| Publisher phát nhiều ID cho `findById` | Không biến thành truy vấn cho mọi ID |
-| ID đầu tiên không tồn tại, ID sau tồn tại | Không tự tìm tiếp đến khi gặp entity |
-| Publisher ID rỗng | Chính sách đầu vào ở service được áp dụng |
-| `findAllById` có ID không tồn tại | Không giả định số kết quả bằng số ID |
-| `deleteAll(Publisher)` nhận nguồn rỗng | Không bị nhầm với `deleteAll()` không đối số |
-| Nguồn ID lỗi | Lỗi không bị diễn giải thành thiếu tham số |
-| Thao tác xóa hoàn tất | Không chờ một phần tử `Void` |
-| Stream ghi lỗi giữa chừng | Chính sách transaction và retry đúng thiết kế |
+| Publisher emits an existing ID | Corresponding entity is returned |
+| Publisher emits a non-existent ID | Result has no entity per query contract |
+| Publisher emits multiple IDs to `findById` | Does not turn into a query for all IDs |
+| First ID does not exist, second ID exists | Does not keep trying until an entity is found |
+| Empty ID publisher | Service input policy is applied |
+| `findAllById` with missing IDs | Do not assume result count equals ID count |
+| `deleteAll(Publisher)` receives empty source | Not confused with zero-arg `deleteAll()` |
+| ID source errors | Error is not interpreted as a missing parameter |
+| Delete operation completes | Do not wait for a `Void` element |
+| Write stream errors mid-way | Transaction and retry policies match design |
 
-Không chỉ mock một giá trị `Mono` rồi kết luận module xử lý mọi overload giống nhau. Kiểm tra tích hợp cần xác minh đường repository thực tế.
+Do not mock a single `Mono` value and conclude the module handles all overloads identically. Integration tests must verify the actual repository path.
 
-## 16. Chẩn đoán các lỗi thường gặp
+## 16. Diagnosing Common Errors
 
-| Hiện tượng | Nguyên nhân cần xem xét |
+| Symptom | Cause to Examine |
 |---|---|
-| Truyền nhiều ID nhưng chỉ xử lý một ID | Đang dùng overload chỉ lấy phần tử đầu tiên |
-| ID thứ nhất không có dữ liệu dù ID sau có | Nhầm `findById(Publisher)` với thuật toán tìm phần tử tồn tại đầu tiên |
-| `Mono<Boolean>` không gọi `map` | Nguồn ID hoặc đoạn upstream đã hoàn tất rỗng |
-| Xóa thành công lại báo not found | Đặt `switchIfEmpty` sau `Mono<Void>` |
-| Không nhận `true` từ `map` sau delete | Không có phần tử dữ liệu để map |
-| Query nhiều ID thiếu kết quả | Có ID không tồn tại; không có cam kết một kết quả cho mỗi ID |
-| Query nhận list rỗng lại đọc toàn bộ bảng | Fallback đã mở rộng phạm vi ngoài ý nghĩa ban đầu |
-| `switchIfEmpty` không chạy sau `collectList` | List rỗng vẫn là một phần tử kết quả |
-| Chỉ sai khi nguồn không hoàn tất | Operator hoặc implementation cần completion để xử lý đủ đầu vào |
-| Lỗi hạ tầng bị báo thành không tìm thấy | Có xử lý lỗi quá rộng đã biến lỗi thành rỗng |
-| Hành vi đổi khi thay store | Đã suy rộng khả năng binding hoặc buffering của một module |
+| Passing multiple IDs but only one ID processed | Using an overload that takes only the first element |
+| First ID finds nothing even though later IDs exist | Confusing `findById(Publisher)` with a find-first-existing algorithm |
+| `Mono<Boolean>` does not invoke `map` | ID source or upstream segment completed empty |
+| Successful delete reports not found | Placed `switchIfEmpty` after `Mono<Void>` |
+| Not receiving `true` from `map` after delete | No data element to map |
+| Multi-ID query returns fewer results | Some IDs do not exist; no guarantee of one result per ID |
+| Query receiving empty list reads the whole table | Fallback broadened scope beyond original intent |
+| `switchIfEmpty` does not run after `collectList` | Empty list is still a single result element |
+| Fails only when source does not complete | Operator or implementation requires completion to process full input |
+| Infrastructure error reported as not found | Overly broad error handling converted error into empty |
+| Behavior changes when switching stores | Over-generalized binding or buffering behavior of one module |
 
-## 17. Bài thực hành
+## 17. Practice Exercise
 
-Với một repository reactive được hỗ trợ bởi store đã chọn:
+Using a reactive repository supported by your chosen store:
 
-1. Tạo ba nguồn ID: một phần tử, nhiều phần tử và rỗng.
-2. So sánh `findById(Publisher)` với `findAllById(Publisher)`.
-3. Chọn rõ chính sách thiếu ID là lỗi hay kết quả hợp lệ.
-4. Phân biệt thiếu ID với có ID nhưng không có entity.
-5. Viết phép kiểm tra tồn tại mà không nhầm `false` với rỗng.
-6. Viết thao tác xóa bắt buộc tìm thấy entity, đặt xử lý rỗng trước bước delete.
-7. Thử nguồn entity rỗng cho `deleteAll(Publisher)` và giải thích vì sao khác method không đối số.
-8. Nếu cần một kết quả cho từng ID, thiết kế wrapper mang cả ID yêu cầu và trạng thái tìm thấy.
+1. Create three ID sources: single-element, multi-element, and empty.
+2. Compare `findById(Publisher)` with `findAllById(Publisher)`.
+3. Explicitly choose a policy for whether a missing ID is an error or a valid result.
+4. Distinguish missing ID from having an ID with no matching entity.
+5. Write an existence check without confusing `false` with empty.
+6. Write a delete operation requiring the entity to exist, placing emptiness handling before the delete step.
+7. Test an empty entity source with `deleteAll(Publisher)` and explain why it differs from the zero-argument method.
+8. If one result per ID is required, design a wrapper carrying both the requested ID and the lookup status.
 
-Điểm cần giải thích được là: **hợp đồng method quyết định cách tiêu thụ Publisher đầu vào; vị trí operator quyết định ý nghĩa của rỗng; Mono<Void> dùng completion làm kết quả thành công, còn false vẫn là một giá trị dữ liệu**. Các khả năng về query, transaction và thực thi theo luồng phải được áp dụng theo đúng module store.
+The key takeaway to be able to explain is: **the method contract dictates how the input Publisher is consumed; operator position dictates the meaning of empty; Mono<Void> uses completion as its success outcome, whereas false remains a data value**. Query, transaction, and stream execution capabilities must be applied accurately according to the store module.

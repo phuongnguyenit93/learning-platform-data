@@ -1,27 +1,27 @@
-# So sánh bằng, khác, khoảng giá trị và mốc thời gian
+# Equality, Inequality, Range, and Temporal Comparisons
 
-Spring Data Neo4j (SDN) cho phép khai báo truy vấn từ tên phương thức repository. Thay vì viết Cypher cho mọi điều kiện đơn giản, ta đặt tên phương thức theo property và toán tử cần dùng. Spring Data phân tích tên đó, tạo truy vấn phù hợp với Neo4j và ánh xạ kết quả thành entity hoặc projection.
+Spring Data Neo4j (SDN) lets you declare queries from repository method names. Instead of writing Cypher for every simple condition, you name the method after the properties and operators to use. Spring Data parses that name, generates an appropriate Neo4j query, and maps the results to entities or projections.
 
-Bài học này tập trung vào các phép so sánh thường gặp: bằng, khác, lớn hơn, lớn hơn hoặc bằng, nhỏ hơn, nhỏ hơn hoặc bằng, nằm trong khoảng và so sánh ngày giờ. Nắm được quy tắc đặt tên giúp viết repository dễ đọc, đồng thời biết khi nào truy vấn suy diễn đủ dùng và khi nào nên chuyển sang `@Query` để kiểm soát Cypher chi tiết hơn.
+This lesson focuses on common comparisons: equals, not equals, greater than, greater than or equal to, less than, less than or equal to, within a range, and date/time comparisons. Mastering these naming rules helps you write readable repositories, while recognizing when derived queries are sufficient and when to switch to `@Query` for finer Cypher control.
 
-## 1. Cấu trúc cơ bản của derived query
+## 1. Basic structure of a derived query
 
-Một derived query thường có cấu trúc:
+A derived query typically follows the structure:
 
 ```text
 findBy + Property + Operator
 ```
 
-Ví dụ:
+Example:
 
 ```java
 List<Movie> findByTitle(String title);
 List<Movie> findByReleaseYearGreaterThan(Integer year);
 ```
 
-`findBy` cho biết repository cần tìm entity. `Title` và `ReleaseYear` là property trong entity Java. `GreaterThan` là toán tử được Spring Data nhận diện từ tên phương thức.
+`findBy` tells the repository to search for entities. `Title` and `ReleaseYear` are properties in the Java entity. `GreaterThan` is an operator recognized by Spring Data from the method name.
 
-Giả sử entity phim có các property sau:
+Suppose a movie entity has the following properties:
 
 ```java
 @Node("Movie")
@@ -45,18 +45,18 @@ public class Movie {
 }
 ```
 
-Repository có thể kế thừa `Neo4jRepository`:
+The repository can extend `Neo4jRepository`:
 
 ```java
 public interface MovieRepository extends Neo4jRepository<Movie, Long> {
 }
 ```
 
-Các ví dụ tiếp theo sử dụng entity và repository này. Constructor, getter và setter được lược bỏ để tập trung vào cách đặt tên truy vấn.
+The following examples use this entity and repository. Constructors, getters, and setters are omitted to focus on query naming.
 
-## 2. So sánh bằng
+## 2. Equality comparisons
 
-Khi không chỉ định toán tử, Spring Data mặc định so sánh bằng. Có thể viết `findByTitle`, `findByTitleIs` hoặc `findByTitleEquals`:
+When no operator is specified, Spring Data defaults to equality. You can write `findByTitle`, `findByTitleIs`, or `findByTitleEquals`:
 
 ```java
 List<Movie> findByTitle(String title);
@@ -66,13 +66,13 @@ List<Movie> findByTitleIs(String title);
 List<Movie> findByTitleEquals(String title);
 ```
 
-Các tên trên đều biểu đạt điều kiện bằng trên property `title`. Với chuỗi, phép so sánh mặc định phân biệt chữ hoa và chữ thường. Nếu cần bỏ qua khác biệt hoa thường, dùng `IgnoreCase`:
+All of these express an equality condition on the `title` property. For strings, comparisons are case-sensitive by default. If you need case-insensitive matching, use `IgnoreCase`:
 
 ```java
 List<Movie> findByTitleIgnoreCase(String title);
 ```
 
-Với property số hoặc trạng thái, cách đặt tên tương tự:
+For numeric or status properties, the naming pattern is similar:
 
 ```java
 List<Movie> findByStatus(String status);
@@ -80,7 +80,7 @@ List<Movie> findByStatus(String status);
 List<Movie> findByReleaseYear(Integer releaseYear);
 ```
 
-Ví dụ tương đương về ý nghĩa trong Cypher:
+Conceptually equivalent Cypher example:
 
 ```cypher
 MATCH (m:Movie)
@@ -88,13 +88,13 @@ WHERE m.title = $title
 RETURN m;
 ```
 
-Tên property trong derived query phải khớp với property Java mà SDN ánh xạ. Nếu field Java dùng `releaseYear` còn property Neo4j được đổi tên bằng `@Property("release_year")`, phương thức vẫn dùng `findByReleaseYear` vì parser dựa trên mô hình Java.
+Property names in derived queries must match the Java properties mapped by SDN. If the Java field uses `releaseYear` while the Neo4j property is renamed via `@Property("release_year")`, the method still uses `findByReleaseYear` because the parser relies on the Java model.
 
-Nếu property được kỳ vọng duy nhất, hãy bảo đảm quy tắc duy nhất ở database bằng constraint phù hợp. Không nên dùng kiểu trả về `Optional<Movie>` chỉ vì dự đoán có một kết quả; chỉ dùng `Optional` khi nghiệp vụ và dữ liệu bảo đảm tối đa một entity.
+If a property is expected to be unique, enforce uniqueness in the database with an appropriate constraint. Do not use `Optional<Movie>` as a return type merely because you expect one result; only use `Optional` when business rules and data guarantee at most one entity.
 
-## 3. So sánh khác
+## 3. Inequality comparisons
 
-Dùng `Not` để tìm các entity có giá trị khác tham số:
+Use `Not` to find entities whose property value differs from the parameter:
 
 ```java
 List<Movie> findByStatusNot(String status);
@@ -102,7 +102,7 @@ List<Movie> findByStatusNot(String status);
 List<Movie> findByReleaseYearNot(Integer releaseYear);
 ```
 
-Ví dụ truy vấn Cypher tương đương về ý nghĩa:
+Conceptually equivalent Cypher query example:
 
 ```cypher
 MATCH (m:Movie)
@@ -110,7 +110,7 @@ WHERE m.status <> $status
 RETURN m;
 ```
 
-Trong Cypher, so sánh với `null` tạo ra giá trị không xác định (`null`), không phải `true`. Vì vậy, `status <> 'ARCHIVED'` không tự động bao gồm node không có property `status`. Nếu nghiệp vụ muốn xử lý property rỗng, hãy diễn đạt rõ điều kiện bằng `IsNull` hoặc `IsNotNull` thay vì trông chờ `Not` bao gồm các giá trị thiếu.
+In Cypher, comparing against `null` produces an unknown value (`null`), not `true`. Therefore, `status <> 'ARCHIVED'` does not automatically include nodes lacking the `status` property. If business logic needs to handle missing properties, express the condition explicitly with `IsNull` or `IsNotNull` rather than expecting `Not` to include missing values.
 
 ```java
 List<Movie> findByStatusIsNull();
@@ -118,55 +118,55 @@ List<Movie> findByStatusIsNull();
 List<Movie> findByStatusIsNotNull();
 ```
 
-Các tên `findByStatusNull()` và `findByStatusNotNull()` cũng là dạng từ khóa thường dùng trong Spring Data. Trong codebase, nên chọn một cách viết thống nhất để người đọc dễ nhận diện.
+The names `findByStatusNull()` and `findByStatusNotNull()` are also valid keyword forms in Spring Data. Pick one consistent convention across your codebase for readability.
 
-## 4. So sánh lớn hơn và nhỏ hơn
+## 4. Greater than and less than comparisons
 
-Với kiểu dữ liệu có thứ tự như số, ngày và thời gian, có thể dùng các toán tử sau:
+For ordered data types such as numbers, dates, and times, you can use these operators:
 
-| Từ khóa | Ý nghĩa | Toán tử Cypher tương ứng |
+| Keyword | Meaning | Corresponding Cypher operator |
 |---|---|---|
-| `GreaterThan` / `IsGreaterThan` | Lớn hơn | `>` |
-| `GreaterThanEqual` / `IsGreaterThanEqual` | Lớn hơn hoặc bằng | `>=` |
-| `LessThan` / `IsLessThan` | Nhỏ hơn | `<` |
-| `LessThanEqual` / `IsLessThanEqual` | Nhỏ hơn hoặc bằng | `<=` |
+| `GreaterThan` / `IsGreaterThan` | Greater than | `>` |
+| `GreaterThanEqual` / `IsGreaterThanEqual` | Greater than or equal to | `>=` |
+| `LessThan` / `IsLessThan` | Less than | `<` |
+| `LessThanEqual` / `IsLessThanEqual` | Less than or equal to | `<=` |
 
-Ví dụ lọc phim có điểm đánh giá lớn hơn 8:
+Example filtering movies with a rating greater than 8:
 
 ```java
 List<Movie> findByRatingGreaterThan(Integer rating);
 ```
 
-Lọc phim phát hành từ năm 2020 trở đi:
+Filtering movies released from 2020 onward:
 
 ```java
 List<Movie> findByReleaseYearGreaterThanEqual(Integer year);
 ```
 
-Lọc phim có điểm nhỏ hơn 5:
+Filtering movies with a rating less than 5:
 
 ```java
 List<Movie> findByRatingLessThan(Integer rating);
 ```
 
-Lọc phim có năm phát hành không vượt quá 2010:
+Filtering movies released no later than 2010:
 
 ```java
 List<Movie> findByReleaseYearLessThanEqual(Integer year);
 ```
 
-Khi gọi phương thức, truyền giá trị làm biên so sánh:
+When calling the methods, pass the boundary value:
 
 ```java
 List<Movie> highlyRated = movieRepository.findByRatingGreaterThan(8);
 List<Movie> recentMovies = movieRepository.findByReleaseYearGreaterThanEqual(2020);
 ```
 
-Đọc tên phương thức từ trái sang phải: property nào được kiểm tra, toán tử nào áp dụng và tham số nào làm giá trị so sánh. Dùng `GreaterThanEqual` khi cần lấy cả giá trị đúng bằng biên; dùng `GreaterThan` khi chỉ lấy giá trị lớn hơn.
+Read the method name from left to right: which property is checked, which operator is applied, and which parameter serves as the comparison value. Use `GreaterThanEqual` when you need to include the boundary value itself; use `GreaterThan` when you only want values strictly greater.
 
-## 5. Lọc trong một khoảng với Between
+## 5. Filtering within a range with Between
 
-`Between` dùng hai tham số để tìm giá trị nằm trong một khoảng:
+`Between` uses two parameters to find values falling within a range:
 
 ```java
 List<Movie> findByReleaseYearBetween(Integer fromYear, Integer toYear);
@@ -174,13 +174,13 @@ List<Movie> findByReleaseYearBetween(Integer fromYear, Integer toYear);
 List<Movie> findByRatingBetween(Integer minRating, Integer maxRating);
 ```
 
-Ví dụ:
+Example:
 
 ```java
 List<Movie> movies = movieRepository.findByReleaseYearBetween(2015, 2022);
 ```
 
-Về ý nghĩa, khoảng `Between` bao gồm cả hai biên, tương đương điều kiện lớn hơn hoặc bằng giá trị đầu và nhỏ hơn hoặc bằng giá trị cuối:
+Conceptually, a `Between` range includes both endpoints, equivalent to greater than or equal to the first value and less than or equal to the second value:
 
 ```cypher
 MATCH (m:Movie)
@@ -189,9 +189,9 @@ WHERE m.releaseYear >= $fromYear
 RETURN m;
 ```
 
-Thứ tự tham số rất quan trọng: tham số thứ nhất là cận dưới, tham số thứ hai là cận trên. Ứng dụng nên kiểm tra `fromYear <= toYear` trước khi gọi repository để tránh đầu vào sai nghiệp vụ.
+Parameter order is critical: the first parameter is the lower bound, and the second is the upper bound. The application should validate `fromYear <= toYear` before calling the repository to prevent invalid business inputs.
 
-Có thể kết hợp nhiều điều kiện bằng `And`:
+Multiple conditions can be combined with `And`:
 
 ```java
 List<Movie> findByReleaseYearBetweenAndRatingGreaterThanEqual(
@@ -200,19 +200,19 @@ List<Movie> findByReleaseYearBetweenAndRatingGreaterThanEqual(
         Integer minRating);
 ```
 
-Phương thức này tìm phim trong khoảng năm phát hành và có rating tối thiểu bằng `minRating`. Tên phương thức dài dần khi số điều kiện tăng; nếu truy vấn trở nên khó đọc hoặc có nhiều nhánh logic, cân nhắc `@Query` với Cypher tường minh.
+This method finds movies within the release year range that have a minimum rating of `minRating`. Method names grow longer as conditions increase; if a query becomes hard to read or has multiple logical branches, consider `@Query` with explicit Cypher.
 
-## 6. So sánh ngày và thời gian
+## 6. Comparing dates and times
 
-Neo4j hỗ trợ kiểu temporal như `DATE`, `LOCAL DATETIME` và `ZONED DATETIME`. SDN ánh xạ các kiểu Java tương ứng để repository có thể so sánh trên property ngày giờ. Chọn kiểu theo ý nghĩa nghiệp vụ:
+Neo4j supports temporal types such as `DATE`, `LOCAL DATETIME`, and `ZONED DATETIME`. SDN maps corresponding Java types so repositories can compare date and time properties. Choose the type based on business semantics:
 
-- `LocalDate`: ngày lịch, không có giờ và múi giờ, phù hợp với ngày phát hành hoặc ngày sinh.
-- `LocalDateTime`: ngày giờ địa phương, không chứa múi giờ; phù hợp khi nghiệp vụ thực sự dùng giờ địa phương.
-- `Instant` hoặc kiểu có offset/zone phù hợp: thời điểm tuyệt đối cần so sánh nhất quán giữa nhiều múi giờ.
+- `LocalDate`: calendar date without time or time zone, suitable for release dates or birth dates.
+- `LocalDateTime`: local date and time without time zone; suitable when the domain genuinely operates on local wall-clock time.
+- `Instant` or an appropriate offset/zoned type: an absolute point in time that must compare consistently across multiple time zones.
 
-### Before và After
+### Before and After
 
-Với property `releaseDate` kiểu `LocalDate`, có thể tìm phim phát hành trước hoặc sau một ngày:
+For a `releaseDate` property of type `LocalDate`, you can find movies released before or after a given date:
 
 ```java
 List<Movie> findByReleaseDateBefore(LocalDate date);
@@ -220,7 +220,7 @@ List<Movie> findByReleaseDateBefore(LocalDate date);
 List<Movie> findByReleaseDateAfter(LocalDate date);
 ```
 
-`Before` biểu đạt nhỏ hơn mốc ngày, `After` biểu đạt lớn hơn mốc ngày. Nếu cần bao gồm chính ngày đó, dùng `LessThanEqual` hoặc `GreaterThanEqual`:
+`Before` expresses strictly less than the target date, while `After` expresses strictly greater than the target date. If you need to include the target date itself, use `LessThanEqual` or `GreaterThanEqual`:
 
 ```java
 List<Movie> findByReleaseDateLessThanEqual(LocalDate date);
@@ -228,9 +228,9 @@ List<Movie> findByReleaseDateLessThanEqual(LocalDate date);
 List<Movie> findByReleaseDateGreaterThanEqual(LocalDate date);
 ```
 
-### Between với ngày giờ
+### Between with dates and times
 
-Với `createdAt` kiểu `LocalDateTime`, có thể lọc bản ghi trong một khoảng:
+With `createdAt` of type `LocalDateTime`, you can filter records within a range:
 
 ```java
 List<Movie> findByCreatedAtBetween(
@@ -238,7 +238,7 @@ List<Movie> findByCreatedAtBetween(
         LocalDateTime to);
 ```
 
-Ví dụ gọi:
+Invocation example:
 
 ```java
 LocalDateTime from = LocalDateTime.of(2026, 1, 1, 0, 0);
@@ -247,7 +247,7 @@ LocalDateTime to = LocalDateTime.of(2026, 2, 1, 0, 0);
 List<Movie> createdInJanuary = movieRepository.findByCreatedAtBetween(from, to);
 ```
 
-Khi lọc các sự kiện theo tháng hoặc ngày, khoảng nửa mở `[from, to)` thường dễ dùng hơn: lấy thời điểm lớn hơn hoặc bằng đầu kỳ và nhỏ hơn đầu kỳ tiếp theo. Cách này tránh phải tạo mốc cuối ngày như `23:59:59.999...` và không bỏ sót dữ liệu có độ chính xác thời gian cao hơn.
+When filtering events by month or day, a half-open interval `[from, to)` is often easier to use: match timestamps greater than or equal to the start of the period and strictly less than the start of the next period. This avoids constructing end-of-day timestamps like `23:59:59.999...` and avoids missing data with higher sub-second precision.
 
 ```java
 List<Movie> findByCreatedAtGreaterThanEqualAndCreatedAtLessThan(
@@ -255,7 +255,7 @@ List<Movie> findByCreatedAtGreaterThanEqualAndCreatedAtLessThan(
         LocalDateTime toExclusive);
 ```
 
-Ví dụ lọc tháng 1 năm 2026:
+Example filtering for January 2026:
 
 ```java
 List<Movie> january = movieRepository
@@ -264,11 +264,11 @@ List<Movie> january = movieRepository
                 LocalDateTime.of(2026, 2, 1, 0, 0));
 ```
 
-Nếu dữ liệu biểu diễn thời điểm toàn cầu, hãy thống nhất lưu và truy vấn cùng một quy ước múi giờ, thường dùng UTC. Không trộn `LocalDateTime` mang ý nghĩa giờ địa phương với thời điểm UTC nếu chưa chuyển đổi rõ ràng.
+If data represents global instants, standardize on storing and querying with a single time zone convention, typically UTC. Do not mix `LocalDateTime` representing local wall-clock time with UTC instants without explicit conversion.
 
-## 7. Kết hợp điều kiện bằng And và Or
+## 7. Combining conditions with And and Or
 
-Derived query có thể ghép nhiều điều kiện bằng `And` hoặc `Or`:
+Derived queries can combine multiple conditions with `And` or `Or`:
 
 ```java
 List<Movie> findByStatusAndReleaseYearGreaterThanEqual(
@@ -280,49 +280,49 @@ List<Movie> findByReleaseYearLessThanOrRatingGreaterThan(
         Integer rating);
 ```
 
-Phương thức thứ nhất tương ứng với trạng thái khớp và năm phát hành từ mốc trở đi. Phương thức thứ hai diễn đạt điều kiện năm phát hành nhỏ hơn mốc hoặc rating lớn hơn ngưỡng.
+The first method matches status and release years from the threshold onward. The second expresses a release year below the threshold or a rating above the threshold.
 
-Khi trộn `And` và `Or`, cách phân nhóm biểu thức có thể khó đọc nếu tên phương thức dài. Đừng dựa vào trực giác để đoán độ ưu tiên toán tử; hãy kiểm tra truy vấn được tạo hoặc chuyển sang `@Query` để viết rõ điều kiện và dấu ngoặc logic.
+When mixing `And` and `Or`, expression grouping can be hard to read if the method name gets long. Do not rely on intuition to guess operator precedence; inspect the generated query or switch to `@Query` to write explicit conditions and logical parentheses.
 
-Có thể thêm sắp xếp tĩnh bằng `OrderBy`:
+Static sorting can be added with `OrderBy`:
 
 ```java
 List<Movie> findByReleaseYearGreaterThanEqualOrderByReleaseYearAscTitleAsc(
         Integer year);
 ```
 
-Phương thức trên lọc theo năm phát hành rồi sắp xếp tăng dần theo năm và tiêu đề. Với yêu cầu sắp xếp thay đổi theo request, dùng tham số `Sort` hoặc `Pageable` nếu chữ ký repository và kiểu truy vấn hỗ trợ.
+The method above filters by release year and sorts ascending by year and title. For sorting requirements that vary per request, use a `Sort` or `Pageable` parameter if supported by the repository signature and query type.
 
-## 8. Bảng tra cứu nhanh
+## 8. Quick reference table
 
-| Nhu cầu | Ví dụ tên phương thức |
+| Need | Example method name |
 |---|---|
-| Bằng | `findByStatus(String status)` |
-| Bằng tường minh | `findByStatusIs(String status)` |
-| Khác | `findByStatusNot(String status)` |
-| Lớn hơn | `findByRatingGreaterThan(Integer rating)` |
-| Lớn hơn hoặc bằng | `findByReleaseYearGreaterThanEqual(Integer year)` |
-| Nhỏ hơn | `findByRatingLessThan(Integer rating)` |
-| Nhỏ hơn hoặc bằng | `findByReleaseYearLessThanEqual(Integer year)` |
-| Trong khoảng | `findByReleaseYearBetween(Integer from, Integer to)` |
-| Trước ngày | `findByReleaseDateBefore(LocalDate date)` |
-| Sau ngày | `findByReleaseDateAfter(LocalDate date)` |
-| Ngày không muộn hơn mốc | `findByReleaseDateLessThanEqual(LocalDate date)` |
-| Ngày từ mốc trở đi | `findByReleaseDateGreaterThanEqual(LocalDate date)` |
-| Property rỗng | `findByStatusIsNull()` |
-| Property khác rỗng | `findByStatusIsNotNull()` |
+| Equals | `findByStatus(String status)` |
+| Explicit equals | `findByStatusIs(String status)` |
+| Not equals | `findByStatusNot(String status)` |
+| Greater than | `findByRatingGreaterThan(Integer rating)` |
+| Greater than or equal | `findByReleaseYearGreaterThanEqual(Integer year)` |
+| Less than | `findByRatingLessThan(Integer rating)` |
+| Less than or equal | `findByReleaseYearLessThanEqual(Integer year)` |
+| Within range | `findByReleaseYearBetween(Integer from, Integer to)` |
+| Before date | `findByReleaseDateBefore(LocalDate date)` |
+| After date | `findByReleaseDateAfter(LocalDate date)` |
+| Date no later than bound | `findByReleaseDateLessThanEqual(LocalDate date)` |
+| Date from bound onward | `findByReleaseDateGreaterThanEqual(LocalDate date)` |
+| Null property | `findByStatusIsNull()` |
+| Non-null property | `findByStatusIsNotNull()` |
 
-## 9. Khi nào nên dùng @Query thay cho derived query?
+## 9. When should you use @Query instead of a derived query?
 
-Derived query phù hợp với điều kiện đơn giản, tên ngắn và bám sát property của entity. Dùng `@Query` khi:
+Derived queries suit simple conditions, short names, and direct adherence to entity properties. Use `@Query` when:
 
-- Điều kiện có nhiều nhánh `AND`/`OR` và cần kiểm soát nhóm logic.
-- Truy vấn đi qua nhiều relationship hoặc cần pattern Cypher cụ thể.
-- Cần aggregation như `count`, `avg`, `collect` hoặc projection phức tạp.
-- Cần sử dụng hàm temporal, phép biến đổi hoặc biểu thức Cypher không được biểu diễn gọn bằng tên phương thức.
-- Tên derived query trở nên quá dài, khó hiểu hoặc khó bảo trì.
+- Conditions have multiple `AND`/`OR` branches and need explicit logical grouping.
+- Queries traverse multiple relationships or need specific Cypher patterns.
+- Aggregations like `count`, `avg`, `collect`, or complex projections are required.
+- You need temporal functions, transformations, or Cypher expressions that cannot be expressed cleanly in a method name.
+- The derived query name becomes too long, confusing, or hard to maintain.
 
-Ví dụ viết rõ điều kiện bằng Cypher:
+Example writing conditions explicitly in Cypher:
 
 ```java
 @Query("""
@@ -339,27 +339,27 @@ List<Movie> findMoviesInRange(
         @Param("minRating") Integer minRating);
 ```
 
-Với truy vấn `@Query`, tên tham số trong Cypher phải khớp với giá trị được bind. Câu truy vấn cần trả về cấu trúc phù hợp với kiểu kết quả; nếu trả về entity `Movie`, cần trả node và dữ liệu quan hệ cần thiết cho mapping đó.
+With `@Query`, parameter names in Cypher must match the bound parameter values. The query must return a structure compatible with the result type; if returning a `Movie` entity, it needs to return the node and relationship data required for that mapping.
 
-## 10. Những lưu ý về null, kiểu dữ liệu và biên khoảng
+## 10. Notes on null, data types, and range boundaries
 
-- So sánh `=` hoặc `<>` trong Cypher không xem `null` như một giá trị thông thường. Dùng `IsNull`/`IsNotNull` để diễn đạt rõ sự tồn tại của property.
-- `GreaterThan` và `LessThan` loại trừ giá trị bằng biên; `GreaterThanEqual` và `LessThanEqual` bao gồm giá trị bằng biên.
-- `Between` biểu đạt khoảng có cận dưới và cận trên; xác định rõ thứ tự hai tham số và kiểm tra đầu vào.
-- Các phép so sánh chỉ có ý nghĩa khi kiểu property và kiểu tham số tương thích. Tránh lưu năm dưới dạng chuỗi nếu cần so sánh số học.
-- Với thời gian, phân biệt ngày lịch, giờ địa phương và thời điểm toàn cầu. Chuẩn hóa múi giờ trước khi so sánh dữ liệu từ nhiều vùng.
-- Nếu property có thể không tồn tại, hãy xác định rõ nghiệp vụ có muốn loại các node đó khỏi kết quả hay xử lý riêng.
-- Kiểm tra truy vấn sinh ra trên phiên bản SDN đang dùng khi phụ thuộc vào một toán tử hoặc cách chuyển đổi temporal cụ thể.
+- Comparisons with `=` or `<>` in Cypher do not treat `null` as an ordinary value. Use `IsNull`/`IsNotNull` to express property existence explicitly.
+- `GreaterThan` and `LessThan` exclude boundary values; `GreaterThanEqual` and `LessThanEqual` include boundary values.
+- `Between` expresses a range with lower and upper bounds; specify the parameter order clearly and validate inputs.
+- Comparisons are meaningful only when the property type and parameter type are compatible. Avoid storing years as strings if numeric comparison is needed.
+- For time values, distinguish calendar dates, local times, and global instants. Normalize time zones before comparing data from different regions.
+- If a property might not exist, clearly decide whether business rules should exclude those nodes or handle them separately.
+- Inspect the query generated by your SDN version whenever you rely on a specific operator or temporal conversion.
 
-## 11. Tự kiểm tra
+## 11. Self-check
 
-1. `findByReleaseYear(2020)` biểu đạt phép so sánh nào?
-2. Khác biệt giữa `GreaterThan` và `GreaterThanEqual` là gì?
-3. `findByReleaseYearBetween(2015, 2022)` xử lý hai biên như thế nào?
-4. Vì sao `findByStatusNot("ARCHIVED")` không nhất thiết bao gồm node thiếu property `status`?
-5. Khi cần lọc phim phát hành trước một ngày, nên dùng `Before` hay `LessThanEqual` nếu muốn bao gồm ngày mốc?
-6. Vì sao khoảng thời gian nửa mở `[from, to)` hữu ích khi lọc sự kiện theo tháng?
-7. Khi nào nên thay một derived query dài bằng `@Query`?
-8. Vì sao kiểu Java của tham số cần tương thích với kiểu property trong Neo4j?
+1. What comparison does `findByReleaseYear(2020)` express?
+2. What is the difference between `GreaterThan` and `GreaterThanEqual`?
+3. How does `findByReleaseYearBetween(2015, 2022)` handle the two endpoints?
+4. Why does `findByStatusNot("ARCHIVED")` not necessarily include nodes missing the `status` property?
+5. When filtering movies released before a date, should you use `Before` or `LessThanEqual` if you want to include the boundary date?
+6. Why is a half-open interval `[from, to)` useful when filtering events by month?
+7. When should a long derived query be replaced with `@Query`?
+8. Why must the Java parameter type be compatible with the property type in Neo4j?
 
-Khi hiểu các từ khóa so sánh và cách chúng ánh xạ vào property, người học có thể viết derived query cho điều kiện bằng, khác, khoảng số và ngày giờ; đồng thời chọn biên so sánh chính xác và biết lúc nào cần dùng Cypher tường minh trong Spring Data Neo4j.
+By understanding comparison keywords and how they map to properties, you can write derived queries for equality, inequality, numeric ranges, and dates/times, choose accurate boundary operators, and know when to use explicit Cypher in Spring Data Neo4j.

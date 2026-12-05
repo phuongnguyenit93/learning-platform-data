@@ -1,39 +1,39 @@
-# Transaction visibility khi chờ state trong Spring Modulith
+# Transaction Visibility When Waiting for State in Spring Modulith
 
-## 1. Vì sao state đã được ghi mà bài test vẫn không nhìn thấy?
+## 1. Why Does a Test Still Fail to See State That Was Written?
 
-Một bài kiểm thử Spring Modulith phát sự kiện `PaymentCaptured`, listener xử lý và gọi repository lưu trạng thái `PAID`. Dù log xác nhận đã chạy `save(...)`, `Scenario.andWaitForStateChange(...)` vẫn có thể timeout, vì **ghi dữ liệu**, **commit transaction** và **một truy vấn khác nhìn thấy dữ liệu** là những sự kiện riêng biệt.
+A Spring Modulith test publishes a `PaymentCaptured` event, the listener processes it, and calls a repository to save `PAID`. Even when logs confirm `save(...)` ran, `Scenario.andWaitForStateChange(...)` can still time out, because **writing data**, **committing a transaction**, and **another query seeing the data** are distinct events.
 
-Đây là vấn đề **transaction visibility**: trạng thái chỉ có ý nghĩa đối với phép kiểm chứng khi luồng đọc mà bài test sử dụng nhìn thấy phiên bản dữ liệu mong đợi, theo transaction, isolation, cache và kiến trúc của hệ thống.
+This is the **transaction visibility** problem: state is only meaningful to verification when the read path used by the test sees the expected version of the data, governed by transactions, isolation, caching, and system architecture.
 
-Trong chương *State change* của học phần `SPRING_MODULITH_VERIFICATION_TESTING`, việc hiểu visibility giúp kết nối `@ApplicationModuleTest`, kiểm thử sự kiện, cơ sở dữ liệu và tích hợp. Các bài kiểm thử hành vi phải đi cùng xác minh ranh giới module bằng `ApplicationModules` và các quy tắc phụ thuộc, tạo quality gate chống hồi quy trên CI.
+In the *State change* chapter of `SPRING_MODULITH_VERIFICATION_TESTING`, understanding visibility connects `@ApplicationModuleTest`, event testing, database testing, and integration testing. Behavioral tests must go hand in hand with module boundary verification via `ApplicationModules` and dependency rules to form a regression-catching CI quality gate.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt `flush`, `commit`, transaction của publisher, transaction của listener và transaction của reader.
-- Giải thích `@TransactionalEventListener(AFTER_COMMIT)`, `@Async` và tại sao listener cần transaction ghi phù hợp.
-- Nhận diện dữ liệu stale trong JPA persistence context, snapshot isolation, cache và read replica.
-- Thiết kế `Supplier` của `Scenario.andWaitForStateChange(...)` đọc trạng thái **đã commit**, theo đúng business ID.
-- Điều tra timeout theo chuỗi event → listener → transaction → database → reader → predicate.
-- Xây dựng test tích hợp ổn định và bổ sung kiểm chứng kiến trúc trong CI.
+- Distinguish `flush`, `commit`, the publisher transaction, the listener transaction, and the reader transaction.
+- Explain `@TransactionalEventListener(AFTER_COMMIT)`, `@Async`, and why listeners need a dedicated write transaction.
+- Identify stale data caused by JPA persistence contexts, snapshot isolation, caches, and read replicas.
+- Design a `Supplier` for `Scenario.andWaitForStateChange(...)` that reads **committed** state by the right business ID.
+- Investigate timeouts along the chain event → listener → transaction → database → reader → predicate.
+- Build stable integration tests and add architectural verification in CI.
 
-## 2. Hai câu hỏi khác nhau: đã thay đổi hay đã quan sát được?
+## 2. Two Different Questions: Changed vs. Observable?
 
-Giả sử module `payments` phát `PaymentCaptured(orderId)`, module `orders` phản ứng và chuyển đơn hàng từ `AWAITING_PAYMENT` sang `PAID`.
+Suppose the `payments` module publishes `PaymentCaptured(orderId)`, and the `orders` module reacts and transitions the order from `AWAITING_PAYMENT` to `PAID`.
 
-Một lời gọi `repository.save(order)` có thể chỉ cập nhật đối tượng do JPA quản lý. Một lời gọi `flush()` có thể đưa SQL xuống database nhưng transaction **vẫn chưa commit**. Transaction khác thường chưa nhìn thấy các thay đổi chưa commit. Sau commit, dữ liệu mới có thể thấy bởi một giao dịch đọc mới; tuy nhiên một transaction đang giữ snapshot cũ, entity trong first-level cache hoặc một read replica chậm có thể vẫn trả trạng thái cũ.
+A `repository.save(order)` call may only update a JPA-managed object. A `flush()` call may send SQL to the database while the transaction **is still uncommitted**. Other transactions normally cannot see uncommitted changes. After commit, new data becomes visible to a fresh read transaction; however, a transaction holding an old snapshot, an entity in the first-level cache, or a lagging read replica may still return stale state.
 
-| Mốc | Điều đã xảy ra | Điều chưa được bảo đảm |
+| Milestone | What happened | What is not yet guaranteed |
 | --- | --- | --- |
-| Listener nhận event | Handler bắt đầu xử lý. | State đã ghi hay transaction đã commit. |
-| Aggregate thay đổi trong bộ nhớ | Object Java có giá trị mới. | SQL đã được thực thi. |
-| `save(...)` hoặc `flush()` | Persistence layer đã nhận hoặc đẩy thao tác ghi. | Transaction đã commit thành công. |
-| Transaction ghi commit | Database chính xác nhận transaction ghi. | Mọi reader, cache hoặc replica lập tức thấy giá trị mới. |
-| Supplier trả `PAID` | Đường đọc của test đã thấy state mong đợi. | State không thể đổi lại trong tương lai, hoặc mọi invariant khác đã đúng. |
+| Listener receives event | Handler began execution. | That state was written or transaction committed. |
+| Aggregate mutated in memory | Java object holds the new value. | That SQL was executed. |
+| `save(...)` or `flush()` | Persistence layer received or pushed the write operation. | That the transaction committed successfully. |
+| Write transaction commits | Primary database confirmed the write transaction. | That every reader, cache, or replica immediately sees the new value. |
+| Supplier returns `PAID` | The test's read path saw the expected state. | That state cannot revert later, or that all other invariants hold. |
 
-Chú ý: chính mức isolation và hệ quản trị CSDL quyết định khả năng thấy dữ liệu của những transaction khác nhau. Bài học dùng ngữ nghĩa transaction thông dụng của Spring/JPA; hành vi cụ thể cần được kiểm tra trên database và cấu hình dự án.
+Note: the isolation level and database engine dictate visibility across transactions. This lesson uses common Spring/JPA transaction semantics; exact behavior should be verified against your project's database and configuration.
 
-### 2.1. Dòng thời gian với listener sau commit
+### 2.1. Timeline with a Post-Commit Listener
 
 ```mermaid
 sequenceDiagram
@@ -44,32 +44,32 @@ sequenceDiagram
     participant DB as Database
     participant Read as State reader transaction C
 
-    Test->>Pub: Phát PaymentCaptured trong transaction
-    Pub->>DB: Ghi/flush dữ liệu gốc
+    Test->>Pub: Publish PaymentCaptured in transaction
+    Pub->>DB: Write/flush initial data
     Pub->>DB: COMMIT A
-    DB-->>Pub: Commit A thành công
-    Pub-->>Listener: Spring gọi listener phase AFTER_COMMIT
-    Listener->>Write: Xử lý nghiệp vụ, bắt đầu B
+    DB-->>Pub: Commit A succeeds
+    Pub-->>Listener: Spring invokes listener phase AFTER_COMMIT
+    Listener->>Write: Process business logic, start B
     Write->>DB: UPDATE order = PAID
-    Test->>Read: Đọc status theo orderId
+    Test->>Read: Read status by orderId
     Read->>DB: SELECT
-    DB-->>Read: Có thể còn AWAITING_PAYMENT
+    DB-->>Read: May still be AWAITING_PAYMENT
     Write->>DB: COMMIT B
-    Test->>Read: Đọc lại trong lượt poll mới
+    Test->>Read: Re-read on next poll
     Read->>DB: SELECT
     DB-->>Read: PAID
     Read-->>Test: Predicate = true
 ```
 
-Sơ đồ là **một lịch thực thi minh họa**, đặc biệt khi listener bất đồng bộ. Transaction đọc C có thể bắt đầu/đóng lại nhiều lần trong quá trình poll. Thứ tự cụ thể tùy cơ chế dispatch, cấu hình giao dịch và thời gian xử lý.
+The diagram shows **one illustrative execution schedule**, especially when the listener is asynchronous. Read transaction C may start and close multiple times during polling. The exact order depends on dispatch mechanisms, transaction configuration, and execution timing.
 
-Nếu listener chạy đồng bộ ngay sau commit của publisher, vẫn phải phân biệt commit của publisher với commit của thao tác ghi mới do listener tạo ra. Không suy luận “event đã phát” tức là “state đã commit”.
+Even if the listener runs synchronously right after the publisher commits, you must still distinguish the publisher's commit from the commit of the new write initiated by the listener. Never infer "event published" means "state committed".
 
-## 3. Ba ranh giới transaction cần xác định rõ
+## 3. Three Transaction Boundaries to Define Clearly
 
-### 3.1. Transaction A: nơi phát sự kiện
+### 3.1. Transaction A: Where the Event Is Published
 
-Khi sử dụng `@TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT)`, listener theo pha này gắn với transaction mà event được phát trong đó. Nếu transaction đó rollback, điều kiện after-commit không xảy ra. Nếu không có transaction, listener mặc định không chạy, trừ khi được cấu hình `fallbackExecution` thích hợp.
+When using `@TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT)`, a listener in this phase is bound to the transaction in which the event is published. If that transaction rolls back, the after-commit condition never fires. If no transaction is active, the listener does not run by default unless `fallbackExecution` is configured accordingly.
 
 ```java
 import org.springframework.context.ApplicationEventPublisher;
@@ -86,19 +86,19 @@ class PaymentApplicationService {
 
     @Transactional
     public void capturePayment(UUID orderId, String transactionId) {
-        // Xác nhận thanh toán và cập nhật bản ghi thuộc module payments.
-        // Phần thực thi nghiệp vụ được lược bỏ trong ví dụ.
+        // Confirm payment and update records owned by the payments module.
+        // Business execution logic omitted in this example.
         events.publishEvent(new PaymentCaptured(orderId, transactionId));
-        // Transaction hoàn tất khi phương thức được gọi qua Spring proxy kết thúc.
+        // Transaction completes when the Spring-proxied method returns.
     }
 }
 ```
 
-Ví dụ giả định `PaymentCaptured` là event contract công khai và phương thức được gọi qua bean Spring để transaction interceptor có hiệu lực. `publishEvent(...)` là thao tác đăng thông báo; nó không bảo đảm listener after-commit đã xử lý xong ngay lúc lời gọi trả về.
+The example assumes `PaymentCaptured` is a public event contract and the method is called through a Spring bean so the transaction interceptor applies. `publishEvent(...)` registers the notification; it does not guarantee an after-commit listener has finished by the time the call returns.
 
-### 3.2. Transaction B: nơi listener cập nhật state
+### 3.2. Transaction B: Where the Listener Updates State
 
-Một listener xử lý sau commit cần **giao dịch ghi riêng, rõ ràng** cho thao tác thay đổi state. Đặc biệt, ở pha `AFTER_COMMIT`, transaction gốc đã commit nhưng một số tài nguyên có thể còn liên kết với thread; tác vụ ghi dựa vào ngữ cảnh đó dễ gây hiểu nhầm. Gọi một application service qua Spring proxy với transaction mới là lựa chọn dễ kiểm soát.
+A post-commit listener needs **its own explicit write transaction** for state-changing work. Specifically, during `AFTER_COMMIT`, the original transaction has already committed yet some resources may still be bound to the thread; writes relying on that context are prone to subtle bugs. Calling another application service through a Spring proxy with a new transaction is far easier to reason about.
 
 ```java
 import org.springframework.scheduling.annotation.Async;
@@ -139,20 +139,20 @@ class OrderPaymentService {
     public void markPaid(UUID orderId, String transactionId) {
         Order order = repository.findById(orderId).orElseThrow();
         order.markPaid(transactionId);
-        // Với JPA, entity managed có thể được flush khi transaction B commit.
+        // With JPA, the managed entity is flushed when transaction B commits.
     }
 }
 ```
 
-Ở đây `OrderRepository`, `Order` và `PaymentCaptured` là thành phần của ứng dụng giả định. Mẫu trên nhấn mạnh việc listener **gọi một bean khác** để transaction mới được áp dụng qua proxy; `@Transactional` trên một phương thức được gọi trực tiếp nội bộ (self-invocation) thường không kích hoạt advice trong proxy mode.
+Here `OrderRepository`, `Order`, and `PaymentCaptured` are hypothetical application components. The pattern highlights the listener **calling another bean** so a new transaction is applied via proxy; `@Transactional` on an internal direct call (self-invocation) generally does not trigger proxy-mode advice.
 
-`@Async` yêu cầu cấu hình async thích hợp, ví dụ `@EnableAsync`, và làm việc trên thread khác khi cơ chế Spring hoạt động. Transaction gắn với thread của publisher **không tự truyền** sang worker thread. Việc chỉ thêm annotation không thay thế cho kiểm thử integration thực tế.
+`@Async` requires appropriate async configuration, such as `@EnableAsync`, and executes on another thread when Spring's async mechanism is active. A transaction bound to the publisher thread **does not propagate** to the worker thread. Adding annotations alone does not substitute for real integration tests.
 
-`Propagation.REQUIRES_NEW` ở ví dụ làm rõ transaction B độc lập. Nó không phải quy tắc bắt buộc cho mọi listener: nếu không có transaction đang hoạt động, `REQUIRED` cũng có thể tạo transaction mới. Trong listener after-commit chạy đồng bộ trên thread có tài nguyên transaction gốc, `REQUIRES_NEW` giúp diễn đạt ý định dùng giao dịch ghi tách biệt một cách rõ ràng.
+`Propagation.REQUIRES_NEW` here makes Transaction B's independence explicit. It is not mandatory for every listener: if no transaction is active, `REQUIRED` also creates a new transaction. For a synchronous after-commit listener running on a thread still carrying original transaction resources, `REQUIRES_NEW` clearly expresses the intent to use a separate write transaction.
 
-### 3.3. Transaction C: nơi bài test đọc state
+### 3.3. Transaction C: Where the Test Reads State
 
-Bên đọc phải **nhìn thấy commit của B**, không bị ràng buộc bởi một snapshot cũ của chính test. Với test không giữ transaction dài, một query service thường có thể đọc trạng thái đã commit bằng mỗi lời gọi mới. Nếu cần kiểm soát, có thể dùng một phương thức đọc được gọi qua Spring proxy để mỗi lần poll chạy một transaction độc lập.
+The reader must **see B's commit**, without being pinned to an old snapshot held by the test itself. When a test does not hold a long-running transaction, a query service can normally read committed state on each fresh invocation. If explicit control is needed, use a read method invoked through a Spring proxy so each poll runs in an independent transaction.
 
 ```java
 import java.util.Optional;
@@ -184,25 +184,25 @@ class OrderQueriesAdapter implements OrderQueries {
 }
 ```
 
-`findStatusById(...)` là query **projection trả về enum** do repository trong module `orders` triển khai, chẳng hạn một `@Query` Spring Data JPA. Nên tránh để `OrderQueriesAdapter` trả managed entity được cache quá lâu nếu mục tiêu chỉ là đọc scalar status. Đây là một **lựa chọn thiết kế** khi cần buộc mỗi lời gọi read ở transaction mới; không phải mọi reader đều phải dùng `REQUIRES_NEW`. Nó có chi phí tạo transaction, sử dụng connection và nên được cân nhắc với tần suất poll.
+`findStatusById(...)` is a **projection query returning an enum** implemented by a repository in the `orders` module, such as a Spring Data JPA `@Query`. Avoid having `OrderQueriesAdapter` return cached managed entities when the goal is merely reading a scalar status. This is a **design option** when you need to force every read call into a fresh transaction; not every reader needs `REQUIRES_NEW`. It carries transaction and connection overhead, which should be weighed against polling frequency.
 
-**Điều kiện quan trọng:** mỗi lượt `Supplier` phải gọi **bean query service qua proxy**. Nếu gọi một phương thức `@Transactional` bằng `this.statusOf(...)` trong cùng đối tượng, proxy interception có thể không chạy và transaction đọc độc lập không được tạo.
+**Critical condition:** each `Supplier` call must invoke the **query service bean through its proxy**. Calling a `@Transactional` method via `this.statusOf(...)` inside the same object skips proxy interception, and no independent read transaction is created.
 
-## 4. Fixture và transaction test: nguồn gây hiểu nhầm lớn
+## 4. Fixtures and Test Transactions: A Major Source of Confusion
 
-Mặc định, Spring Test thường rollback test method được gắn `@Transactional` khi hoàn tất. Điều này rất tiện cho CRUD test đồng bộ, nhưng có thể làm bài test event after-commit bị sai:
+By default, Spring Test rolls back a `@Transactional` test method upon completion. This is convenient for synchronous CRUD tests, yet can break after-commit event tests:
 
-1. Test bắt đầu transaction T.
-2. Test tạo bản ghi đơn hàng `AWAITING_PAYMENT` nhưng chưa commit.
-3. Test phát `PaymentCaptured` trong T.
-4. Listener `AFTER_COMMIT` không được gọi vì T chưa commit; cuối test T bị rollback.
-5. `Scenario` chờ `PAID` và timeout.
+1. Test starts transaction T.
+2. Test creates an `AWAITING_PAYMENT` order record without committing.
+3. Test publishes `PaymentCaptured` inside T.
+4. `AFTER_COMMIT` listener is never invoked because T has not committed; at the end of the test, T rolls back.
+5. `Scenario` waits for `PAID` and times out.
 
-Không phải mọi `@ApplicationModuleTest` tự động bị bao bởi transaction. Vấn đề xuất hiện **nếu chính test hoặc test configuration** tạo transaction kéo dài qua stimulus và chờ state. Cần nhìn vào transaction thực tế chứ không suy luận chỉ từ annotation `@ApplicationModuleTest`.
+Not every `@ApplicationModuleTest` is automatically wrapped in a transaction. The issue occurs **if the test itself or its configuration** keeps a transaction open across both the stimulus and state waiting. Inspect actual transaction boundaries rather than guessing from `@ApplicationModuleTest` alone.
 
-### 4.1. Chuẩn bị dữ liệu ban đầu đã commit
+### 4.1. Preparing Committed Initial Data
 
-Một fixture đúng cho kịch bản bất đồng bộ cần tạo đơn hàng và commit **trước** khi listener/thread khác cần truy cập nó. Ví dụ cách diễn đạt hợp đồng của fixture:
+A proper fixture for an asynchronous scenario must create the order and commit **before** another listener or thread needs to access it. Example fixture contract:
 
 ```java
 public interface OrderFixture {
@@ -210,7 +210,7 @@ public interface OrderFixture {
 }
 ```
 
-Có thể triển khai fixture bằng `TransactionTemplate` ở một bean Spring, tạo transaction kết thúc trước khi phương thức fixture trả về:
+The fixture can be implemented using `TransactionTemplate` in a Spring bean, creating a transaction that finishes before the fixture method returns:
 
 ```java
 import java.util.UUID;
@@ -239,36 +239,36 @@ class OrderFixtureImpl implements OrderFixture {
 }
 ```
 
-**Lưu ý:** mẫu `TransactionTemplate` trên kết thúc transaction của nó nếu không có transaction bên ngoài; với template mặc định `PROPAGATION_REQUIRED`, nó có thể **tham gia** transaction đang tồn tại và khi đó không tự commit trước khi trả về. Vì vậy, nếu test được bao `@Transactional`, cần chủ động thiết kế ranh giới transaction phù hợp (ví dụ một fixture giao dịch độc lập với `PROPAGATION_REQUIRES_NEW` hoặc kết thúc test transaction theo cơ chế Spring Test), thay vì mặc nhiên tin tên phương thức “AndCommit”.
+**Note:** the `TransactionTemplate` pattern above finishes its transaction when no outer transaction exists; with the default `PROPAGATION_REQUIRED`, it can **join** an active outer transaction and therefore will not commit before returning. Thus, if the test itself is `@Transactional`, actively design appropriate transaction boundaries (e.g., an independent fixture transaction with `PROPAGATION_REQUIRES_NEW` or ending the test transaction via Spring Test mechanisms), rather than blindly trusting a method named "AndCommit".
 
-Ví dụ:
+For example:
 
 ```java
-// Chỉ minh họa cấu hình khi fixture thật sự cần transaction độc lập.
+// Illustrates configuration only when the fixture truly needs an independent transaction.
 TransactionTemplate template = new TransactionTemplate(transactionManager);
 template.setPropagationBehavior(
         TransactionDefinition.PROPAGATION_REQUIRES_NEW);
 
-// template.execute(...) tạo giao dịch mới, không phụ thuộc transaction T.
+// template.execute(...) creates a new transaction independent of transaction T.
 ```
 
-Hai dòng `TransactionManager`/`TransactionDefinition` trên giả định biến và import tương ứng đã có. Nếu dùng test datasource không hỗ trợ transaction tương ứng hoặc có nhiều transaction manager, cần chọn đúng manager. Đặc biệt, một commit độc lập trong fixture sẽ không tự rollback theo transaction của test; hãy dùng ID riêng và cơ chế cleanup thích hợp.
+The two `TransactionManager`/`TransactionDefinition` lines above assume corresponding variables and imports exist. If using a test datasource that does not support such transactions or multiple transaction managers, select the right manager. In particular, an independent commit in a fixture will not automatically roll back with the test's transaction; use unique IDs and an appropriate cleanup mechanism.
 
-### 4.2. `saveAndFlush` không thay thế commit
+### 4.2. `saveAndFlush` Does Not Replace Commit
 
 ```java
-orders.saveAndFlush(order); // Có thể đã gửi SQL xuống DB.
+orders.saveAndFlush(order); // May have sent SQL to the DB.
 ```
 
-`saveAndFlush(...)` có thể ép gửi SQL trong transaction hiện tại, nhưng **không cam kết transaction đã commit**. Thread listener ở transaction khác vẫn có thể chưa thấy bản ghi; sự kiện `AFTER_COMMIT` của publisher vẫn chưa đến pha commit. Hãy kiểm tra transaction boundary, không dùng flush như giải pháp “để event listener thấy dữ liệu”.
+`saveAndFlush(...)` can force SQL execution inside the current transaction, yet **does not mean the transaction committed**. A listener thread in another transaction still cannot see the record; the publisher's `AFTER_COMMIT` event still has not reached the commit phase. Check transaction boundaries instead of using flush as a workaround "so the event listener sees data".
 
-### 4.3. Không dựa vào rollback của test để dọn commit bất đồng bộ
+### 4.3. Do Not Rely on Test Rollback to Clean Up Async Commits
 
-Nếu listener sử dụng transaction độc lập và đã commit, rollback transaction của test **không hoàn tác** transaction đó. Vì vậy, fixture tạo `orderId` riêng cho mỗi test, cleanup dữ liệu theo module, hoặc database/test container cô lập là cần thiết. Cleanup nên xảy ra sau khi các tác vụ bất đồng bộ liên quan thực sự kết thúc để tránh xóa dữ liệu khi listener còn chạy.
+If a listener uses an independent transaction and commits, rolling back the test's transaction **does not undo** that commit. Therefore, fixtures generating a fresh `orderId` per test, module-level data cleanup, or isolated databases/Testcontainers are necessary. Cleanup should happen after related async tasks have actually finished to avoid deleting data while a listener is still running.
 
-## 5. JPA persistence context: gọi lại `findById` chưa chắc đọc mới
+## 5. JPA Persistence Context: Calling `findById` Again May Not Read Fresh Data
 
-Một lỗi quen thuộc là giữ entity từ trước khi phát event:
+A familiar mistake is holding onto an entity from before publishing the event:
 
 ```java
 Order oldEntity = orderRepository.findById(orderId).orElseThrow();
@@ -277,9 +277,9 @@ scenario.publish(new PaymentCaptured(orderId, "TX-101"))
         .andWaitForStateChange(oldEntity::isPaid, paid -> paid);
 ```
 
-Nếu listener khác thread cập nhật database, `oldEntity` có thể là bản Java cũ. Supplier được gọi nhiều lần nhưng **không đọc lại state**.
+If a listener on another thread updates the database, `oldEntity` can remain a stale Java instance. The supplier is called repeatedly yet **never re-reads state**.
 
-Ngay cả đoạn dưới cũng có rủi ro nếu mỗi lượt đọc vẫn nằm trong **cùng một persistence context JPA**:
+Even the snippet below carries risk if each read still executes inside **the same JPA persistence context**:
 
 ```java
 scenario.publish(new PaymentCaptured(orderId, "TX-102"))
@@ -288,7 +288,7 @@ scenario.publish(new PaymentCaptured(orderId, "TX-102"))
                 current -> current.filter(Order::isPaid).isPresent());
 ```
 
-JPA first-level cache theo `EntityManager` có thể trả về entity managed đã tải trước đó. Đó là lý do query projection chỉ lấy trường cần kiểm tra thường dễ dùng hơn cho bài test chờ state:
+JPA's first-level cache per `EntityManager` can return the previously loaded managed entity. That is why a query projection fetching only the needed field is often easier to use for state-waiting tests:
 
 ```java
 scenario.publish(new PaymentCaptured(orderId, "TX-103"))
@@ -298,44 +298,44 @@ scenario.publish(new PaymentCaptured(orderId, "TX-103"))
         .andVerify(value -> assertThat(value).contains(OrderStatus.PAID));
 ```
 
-**Không phải query projection luôn giải quyết mọi lỗi stale.** Nếu transaction đọc giữ snapshot tại mức isolation tương ứng, query scalar cũng có thể nhìn giá trị cũ. Nếu có query cache, application cache hoặc read replica, phải hiểu vòng đời và quy tắc đồng bộ của chúng.
+**A query projection does not automatically solve every stale-read issue.** If the read transaction holds a snapshot under its isolation level, a scalar query can still see old values. If there is a query cache, application cache, or read replica, you must understand their lifecycle and synchronization rules.
 
-Một cách sửa tốt là tổ chức reader để đọc kết quả **đã commit** qua một lời gọi/transaction thích hợp ở mỗi lần poll. Chỉ sử dụng `EntityManager.clear()` hoặc `refresh(...)` sau khi hiểu ảnh hưởng tới các thay đổi chưa flush và transaction của test; không dùng thao tác này vô điều kiện trong supplier.
+A solid fix is organizing the reader to query **committed** results through an appropriate call/transaction on each poll. Only use `EntityManager.clear()` or `refresh(...)` after understanding their impact on unflushed changes and the test transaction; never call them unconditionally inside the supplier.
 
-## 6. Isolation level và snapshot ảnh hưởng tới việc poll
+## 6. Isolation Levels and Snapshots Affect Polling
 
-Các mức isolation điển hình của cơ sở dữ liệu có tác động khác nhau đến khả năng thấy commit từ transaction khác. Ví dụ dưới đây mô tả **hành vi thông dụng**, không thay thế tài liệu cụ thể của từng database:
+Typical database isolation levels affect visibility of commits from other transactions differently. The examples below describe **common behavior** and do not replace database-specific documentation:
 
-| Tình huống reader C | Có thể thấy commit mới của B? | Lưu ý cho `Scenario` |
+| Reader C scenario | Can it see B's new commit? | Notes for `Scenario` |
 | --- | --- | --- |
-| Mỗi lần đọc là transaction mới ở `READ_COMMITTED`. | Thường có, sau khi B commit. | Cách đọc thực dụng cho dữ liệu primary khi không có cache stale. |
-| Nhiều query trong **cùng** transaction `READ_COMMITTED`. | Tùy thời điểm query và hệ CSDL, các statement thường thấy dữ liệu đã commit trước chúng. | Nếu còn JPA managed entity cũ, query vẫn có thể trả state cũ. |
-| Một transaction `REPEATABLE_READ`/snapshot kéo dài. | Có thể tiếp tục thấy snapshot ban đầu. | Poll lâu không có ích nếu snapshot không được làm mới. |
-| Query tới read replica bất đồng bộ. | Có thể thấy muộn hơn primary. | Timeout phải gắn với hợp đồng replication/độ trễ thực tế. |
-| Query có application/JPA second-level cache. | Có thể thấy dữ liệu bị cache, tùy chính sách invalidation. | Chọn read API/cache policy phù hợp. |
+| Each read is a new `READ_COMMITTED` transaction. | Typically yes, after B commits. | Practical read pattern for primary data when no stale cache exists. |
+| Multiple queries in **the same** `READ_COMMITTED` transaction. | Depending on query timing and DBMS, statements typically see data committed before them. | If an old JPA managed entity remains, queries can still return stale state. |
+| A long-lived `REPEATABLE_READ`/snapshot transaction. | May continue seeing the initial snapshot. | Long polling does not help if the snapshot never refreshes. |
+| Query hitting an asynchronous read replica. | May see updates later than primary. | Timeout must align with replication contract/actual lag. |
+| Query backed by application/JPA second-level cache. | May see cached data depending on invalidation policy. | Pick an appropriate read API/cache policy. |
 
-Một ví dụ logic:
+A logical sequence:
 
 ```text
-T0: Reader transaction C bắt đầu, snapshot thấy status = AWAITING_PAYMENT
-T1: Listener transaction B UPDATE status = PAID
-T2: B COMMIT
-T3: C đọc lại trên cùng snapshot => vẫn AWAITING_PAYMENT
-T4: C kết thúc; reader transaction C2 bắt đầu
-T5: C2 đọc tại primary => PAID
+T0: Reader transaction C starts, snapshot sees status = AWAITING_PAYMENT
+T1: Listener transaction B executes UPDATE status = PAID
+T2: B COMMITS
+T3: C reads again on the same snapshot => still AWAITING_PAYMENT
+T4: C ends; reader transaction C2 starts
+T5: C2 reads from primary => PAID
 ```
 
-Đối với một hệ thống nhất quán cuối cùng, lời gọi query công khai của consumer có thể đi qua projection riêng. Test phải xác định **hợp đồng muốn bảo đảm**: “aggregate chính được commit” hay “consumer nhìn thấy trạng thái mới”. Hai phép kiểm tra có nguồn đọc và độ trễ khác nhau; không tự suy từ trạng thái bảng gốc rằng read model đã cập nhật.
+In an eventually consistent system, a consumer's public query may go through its own projection. The test must specify **which contract it intends to verify**: "primary aggregate committed" or "consumer sees the new state". The two checks have different read sources and latencies; never assume from primary table state that a read model has updated.
 
-## 7. Viết `@ApplicationModuleTest` quan sát state sau commit
+## 7. Writing an `@ApplicationModuleTest` Observing Post-Commit State
 
-Giả định hệ thống có public event contract `PaymentCaptured`, enum `OrderStatus`, và public query API `OrderQueries`. Đây đều là kiểu ứng dụng minh họa:
+Assume the system has a public event contract `PaymentCaptured`, enum `OrderStatus`, and public query API `OrderQueries`. These are all illustrative application types:
 
 ```java
 import java.util.Optional;
 import java.util.UUID;
 
-// Các khai báo public đặt trong các file Java riêng trong dự án thật.
+// Public declarations placed in separate Java files in a real project.
 public record PaymentCaptured(UUID orderId, String transactionId) {}
 
 public enum OrderStatus {
@@ -347,7 +347,7 @@ public interface OrderQueries {
 }
 ```
 
-Bài test:
+The test:
 
 ```java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -385,85 +385,85 @@ class PaymentTransactionVisibilityTests {
 }
 ```
 
-Ở đây:
+Here:
 
-1. `OrderFixture` phải tạo và commit state ban đầu, có ID mới cho từng test.
-2. `Scenario.publish(...)` kích hoạt event trong test; chính transaction/event semantics cụ thể của `Scenario` và cấu hình dự án quyết định khi nào listener `AFTER_COMMIT` nhận sự kiện.
-3. Listener xử lý và commit transaction ghi của mình.
-4. `OrderQueries.statusOf(...)` đọc state đang có qua một API quan sát ổn định.
-5. Predicate chỉ đúng khi `Optional.of(PAID)`; `Optional.of(AWAITING_PAYMENT)` hoặc `Optional.empty()` chưa được chấp nhận.
-6. Nếu hết 8 giây minh họa mà chưa thấy `PAID`, test thất bại với timeout, cần xem xét cả writer và reader.
+1. `OrderFixture` must create and commit the initial state, with a fresh ID per test.
+2. `Scenario.publish(...)` triggers the event in the test; the exact transaction/event semantics of `Scenario` and project configuration govern when an `AFTER_COMMIT` listener receives the event.
+3. The listener handles the event and commits its own write transaction.
+4. `OrderQueries.statusOf(...)` reads current state through a stable observation API.
+5. The predicate returns true only for `Optional.of(PAID)`; `Optional.of(AWAITING_PAYMENT)` and `Optional.empty()` are not accepted.
+6. If the illustrative 8 seconds pass without seeing `PAID`, the test fails with a timeout, prompting review of both writer and reader.
 
-**Phạm vi module:** `@ApplicationModuleTest` không nhất thiết bootstrap mọi module trong ứng dụng. Nếu publisher, listener hoặc reader nằm ở module phụ thuộc chưa được bao gồm, cần đặt bài test tại đúng module, cấu hình mode/dependencies phù hợp hoặc dùng integration test có phạm vi rộng hơn. Không sửa visibility bằng cách import repository từ package `internal` của module khác.
+**Module scope:** `@ApplicationModuleTest` does not necessarily bootstrap every module in the application. If the publisher, listener, or reader lives in a dependent module that is excluded, place the test in the right module, configure appropriate mode/dependencies, or use a broader-scoped integration test. Never fix visibility by importing a repository from another module's `internal` package.
 
-### 7.1. Một state reader tốt cần thỏa gì?
+### 7.1. What Must a Good State Reader Satisfy?
 
-| Thuộc tính | Cách kiểm tra |
+| Property | How to check |
 | --- | --- |
-| Đọc từ đúng nguồn | Có thể thấy commit của transaction writer tương ứng với mục tiêu test. |
-| Gắn đúng business ID | Luôn gọi `statusOf(orderId)` của stimulus hiện tại. |
-| Không giữ entity cũ | Supplier gọi query service ở mỗi lần poll. |
-| Thuần đọc | Không gọi `save(...)`, không phát thêm event hoặc thay đổi state trong Supplier. |
-| Transaction rõ ràng | Không giữ snapshot/persistence context cũ khi cần thấy commit mới. |
-| Chi phí hợp lý | Query projection nhỏ, hạn chế tải graph lớn và tránh lock không cần thiết. |
-| Đúng ranh giới Modulith | Reader là API công khai hoặc named interface được module sở hữu cho phép dùng. |
+| Reads from the right source | Can see commits from the write transaction corresponding to the test goal. |
+| Bound to the right business ID | Always calls `statusOf(orderId)` for the current stimulus. |
+| Never holds stale entities | Supplier invokes the query service on every poll. |
+| Purely read-only | Never calls `save(...)`, publishes events, or mutates state inside the Supplier. |
+| Explicit transactions | Does not retain an old snapshot/persistence context when needing to see new commits. |
+| Reasonable cost | Small query projection, avoiding large object graphs and unnecessary locks. |
+| Respects Modulith boundaries | Reader is a public API or named interface permitted by the owning module. |
 
-Việc gọi lại supplier nhiều lần chỉ có ích nếu **mỗi lần đọc có cơ hội thấy một state mới**.
+Calling a supplier repeatedly only helps if **each read has a chance to observe new state**.
 
-## 8. Kiểm tra transaction visibility bằng các tình huống có chủ đích
+## 8. Verifying Transaction Visibility with Intentional Failure Cases
 
-Một suite kiểm thử tốt cần nhận biết lỗi do transaction chứ không chỉ happy path.
+A solid test suite should catch transaction bugs, not just happy paths.
 
-### 8.1. Writer rollback
+### 8.1. Writer Rollback
 
-Nếu listener ném exception sau khi sửa entity nhưng trước commit, database không có state mới. Predicate chờ `PAID` phải **không pass**. Có thể kiểm tra log/exception và chứng minh transaction rollback; test cần timeout hữu hạn thay vì treo vô hạn.
+If the listener throws an exception after modifying the entity but before commit, the database contains no new state. The predicate waiting for `PAID` must **not pass**. You can inspect logs/exceptions and prove transaction rollback; tests should fail within a bounded timeout rather than hanging indefinitely.
 
-### 8.2. Test giữ entity cũ
+### 8.2. Test Holding a Stale Entity
 
-Lấy aggregate trước khi phát event rồi dùng `oldEntity::isPaid` để chờ. Bài test có thể timeout khi database đã `PAID`. Đổi supplier sang public query service đọc state đã commit và so sánh kết quả.
+Fetch an aggregate before publishing the event and use `oldEntity::isPaid` to wait. The test may time out even when the database is already `PAID`. Switch the supplier to a public query service reading committed state and compare the results; perform this exercise only in an isolated test environment.
 
-### 8.3. Transaction đọc snapshot kéo dài
+### 8.3. Long-Lived Snapshot Read Transaction
 
-Giữ cùng một transaction đọc khi listener commit ở transaction khác. Với hệ DB có snapshot semantics tương ứng, reader có thể không thấy thay đổi. Kết thúc transaction đọc, mở transaction mới rồi so sánh; chỉ làm bài thực hành này trong môi trường test cô lập.
+Hold a single read transaction open while a listener commits in another transaction. On DB engines with corresponding snapshot semantics, the reader may fail to see changes. End the read transaction, open a fresh one, and compare; run this practice only in an isolated test environment.
 
-### 8.4. `AFTER_COMMIT` không được kích hoạt
+### 8.4. `AFTER_COMMIT` Never Triggered
 
-Phát event bên trong transaction test bị rollback, trong khi listener yêu cầu `AFTER_COMMIT`. Quan sát listener không đi đến state mong đợi. Sau đó tổ chức stimulus đi qua transaction thực sự commit và kiểm tra lại, không dùng `Thread.sleep(...)` để “sửa”.
+Publish the event inside a test transaction that gets rolled back while the listener requires `AFTER_COMMIT`. Observe that the listener never produces the expected state. Then structure the stimulus inside a transaction that genuinely commits and re-test—never use `Thread.sleep(...)` to "fix" it.
 
-### 8.5. Đã commit nhưng read model chậm
+### 8.5. Committed, Yet Read Model Lags
 
-Nếu primary có `PAID` nhưng public query API đọc projection cập nhật bằng event sau đó, query có thể chỉ thấy `PAID` khi projection nhận bản ghi mới. Test consumer cần chờ **consumer-visible state**; không đổi sang đọc bảng primary nếu như vậy sẽ bỏ qua hợp đồng cần bảo vệ.
+If primary holds `PAID` while the public query API reads a projection updated asynchronously by events, the query will only see `PAID` once the projection consumes the update. Consumer tests must wait for **consumer-visible state**; do not switch to reading primary tables if that bypasses the contract under test.
 
-## 9. Chẩn đoán timeout: từ commit tới read
+## 9. Diagnosing Timeouts: From Commit to Read
 
-Khi `Scenario.andWaitForStateChange(...)` timeout, thu thập các dấu hiệu sau:
+When `Scenario.andWaitForStateChange(...)` times out, collect these signals:
 
-| Quan sát | Kết luận có cơ sở | Hành động tiếp theo |
+| Observation | Grounded conclusion | Next action |
 | --- | --- | --- |
-| Không có listener log. | Chưa xác nhận event đã tới handler. | Kiểm tra test context, event type, transaction publish, `AFTER_COMMIT`. |
-| Listener chạy nhưng writer rollback. | State mới chưa được commit. | Kiểm tra exception, business rule, transaction propagation. |
-| Writer báo commit, primary vẫn state cũ. | Cần xác minh đúng ID, bảng và transaction. | So sánh `orderId` và log/SQL/commit thực tế. |
-| Primary đã `PAID`, query trong test vẫn cũ. | Vấn đề nằm ở reader visibility hoặc nguồn đọc. | Kiểm tra persistence context, isolation, cache, replica, ID. |
-| Supplier thấy `PAID` nhưng test không pass. | Predicate có thể sai hoặc test quan sát object khác. | Log giá trị thực, kiểm tra condition và correlation ID. |
-| State chỉ đổi sau timeout trên CI. | Độ trễ thực vượt ngưỡng chờ. | Đo thời gian event → commit → visible, điều chỉnh bottleneck/ngân sách hợp lệ. |
-| Test pass ngay dù state chưa đổi. | Predicate chỉ kiểm tra non-null/`isPresent`. | Chờ đúng giá trị `PAID` hoặc invariant khác. |
+| No listener logs. | Event arrival at handler is unconfirmed. | Inspect test context, event type, publish transaction, `AFTER_COMMIT`. |
+| Listener runs but writer rolls back. | New state was never committed. | Inspect exceptions, business rules, transaction propagation. |
+| Writer logs commit; primary still has old state. | Need to verify right ID, table, and transaction. | Compare `orderId` and actual logs/SQL/commits. |
+| Primary is `PAID`; test query still sees old state. | Issue lies in reader visibility or read source. | Inspect persistence context, isolation, caches, replicas, IDs. |
+| Supplier sees `PAID`, yet test fails. | Predicate may be wrong or test observes a different object. | Log actual values; inspect condition and correlation ID. |
+| State changes only after CI timeout. | Real latency exceeds wait budget. | Measure event → commit → visible latency; address bottleneck or legitimate budget. |
+| Test passes immediately without state changing. | Predicate only checks non-null/`isPresent`. | Wait specifically for `PAID` or another invariant. |
 
-Quy trình điều tra đề xuất:
+Recommended investigation order:
 
-1. **Kiểm tra fixture:** trạng thái đầu đã commit chưa? ID của bài test có đúng và riêng biệt?
-2. **Kiểm tra event:** publish diễn ra trong transaction nào? Có commit không? Event type/correlation ID khớp handler?
-3. **Kiểm tra listener:** bean có trong test context? `@Async`/`AFTER_COMMIT` hoạt động? Có exception hoặc retry?
-4. **Kiểm tra writer:** service ghi trong transaction nào? Transaction có commit? `saveAndFlush` có bị hiểu nhầm là commit?
-5. **Kiểm tra primary database:** tại cùng ID, state hiện có là gì sau commit?
-6. **Kiểm tra reader:** mỗi poll có thực hiện query mới? Có transaction snapshot cũ hoặc JPA-managed entity cũ?
-7. **Kiểm tra predicate:** điều kiện chờ có khớp trạng thái cuối của nghiệp vụ?
-8. **Kiểm tra timeout:** chỉ điều chỉnh sau khi xác định độ trễ hợp lệ và lỗi hạ tầng.
+1. **Check fixture:** was initial state committed? Is the test's ID accurate and unique?
+2. **Check event:** which transaction published it? Did it commit? Do event type and correlation ID match the handler?
+3. **Check listener:** is the bean in the test context? Are `@Async`/`AFTER_COMMIT` active? Any exceptions or retries?
+4. **Check writer:** which transaction does the service write in? Does it commit? Was `saveAndFlush` mistaken for commit?
+5. **Check primary database:** for the same ID, what is the current state after commit?
+6. **Check reader:** does every poll execute a fresh query? Is there an old snapshot transaction or stale JPA-managed entity?
+7. **Check predicate:** does the wait condition match the workflow's final state?
+8. **Check timeout:** adjust only after identifying legitimate latency versus infrastructure failures.
 
-Để phân tích, log các thông tin không nhạy cảm: `orderId`, event type, thời điểm event được publish, thời điểm listener bắt đầu và commit, state cuối supplier thấy, isolation level của reader nếu cần. Tránh lộ dữ liệu thanh toán thực.
+For analysis, log non-sensitive details: `orderId`, event type, event publish timestamp, listener start and commit timestamps, last state observed by the supplier, and reader isolation level if needed. Avoid exposing real payment data.
 
-## 10. Predicate, terminal state và giới hạn timeout
+## 10. Predicates, Terminal States, and Timeout Limits
 
-Khi hệ thống có trạng thái terminal `PAYMENT_FAILED`, predicate chỉ đợi `PAID` có thể timeout dù listener đã kết thúc bằng thất bại. Nếu `PAYMENT_FAILED` thật sự là terminal trong kịch bản, có thể dừng khi thấy một trong hai giá trị rồi assertion yêu cầu `PAID`:
+When the system has a terminal `PAYMENT_FAILED` state, a predicate waiting only for `PAID` can time out even after the listener completed with failure. If `PAYMENT_FAILED` is truly terminal in the scenario, stop on either value and let the assertion demand `PAID`:
 
 ```java
 scenario.publish(new PaymentCaptured(orderId, "TX-105"))
@@ -476,21 +476,21 @@ scenario.publish(new PaymentCaptured(orderId, "TX-105"))
                 assertThat(status).contains(OrderStatus.PAID));
 ```
 
-Khi quan sát `PAYMENT_FAILED`, scenario ngừng chờ và assertion thất bại ngay, giúp phân biệt lỗi nghiệp vụ với lỗi visibility. Không dùng mẫu này nếu `PAYMENT_FAILED` chỉ là trạng thái tạm có thể retry thành `PAID`.
+When `PAYMENT_FAILED` is observed, the scenario stops waiting and the assertion fails immediately, distinguishing a business error from a visibility issue. Do not use this pattern if `PAYMENT_FAILED` is only a transient state that can retry to `PAID`.
 
-Timeout nên được chọn từ độ trễ hợp lệ của hệ thống và môi trường test, đồng thời nhỏ hơn giới hạn tổng của phương thức test hoặc job CI. Không dùng `Thread.sleep(...)` cố định: nó không sửa snapshot cũ, lỗi commit, thiếu listener hoặc predicate sai. Khi state đạt sớm, chờ có điều kiện cho phép kết thúc sớm.
+Timeout should be derived from legitimate system and test-environment latency, while staying below the overall test method or CI job limit. Never use fixed `Thread.sleep(...)`: it cannot fix old snapshots, missing commits, missing listeners, or wrong predicates. When state arrives early, conditional waiting finishes early.
 
-## 11. Bảo vệ ranh giới kiến trúc khi xử lý visibility
+## 11. Protecting Architectural Boundaries When Solving Visibility
 
-Một cách sửa test tạm thời dễ gây hại là truy cập repository hoặc `EntityManager` nội bộ của module khác để “đọc tận bảng”. Điều này có thể giúp thấy state nhưng tạo dependency không mong muốn.
+A harmful quick workaround in tests is reaching into another module's internal repository or `EntityManager` to "read straight from the table". That might expose the state, yet introduces unwanted dependencies.
 
-Trong Spring Modulith:
+In Spring Modulith:
 
-- Module phát công bố event qua API hoặc named interface được phép dùng.
-- Module nhận sở hữu listener, transaction ghi, aggregate và repository riêng.
-- Test xuyên module quan sát state qua query API **được module sở hữu công khai**.
-- Nếu read model cho consumer là một API khác, test đúng hợp đồng consumer cần quan sát read model đó.
-- Kiểm tra phụ thuộc cấu trúc riêng, vì test state pass chưa chứng minh kiến trúc hợp lệ.
+- The publishing module publishes events via its public API or a permitted named interface.
+- The receiving module owns its listener, write transactions, aggregates, and repositories.
+- Cross-module tests observe state through a query API **publicly owned by the module**.
+- If the consumer's read model is a separate API, tests matching the consumer contract must observe that read model.
+- Verify structural dependencies separately, since passing state tests do not prove valid architecture.
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -505,53 +505,53 @@ class ModulithBoundaryTests {
 }
 ```
 
-`MySpringBootApplication` là class minh họa. Tùy ứng dụng, dùng `@ApplicationModule(allowedDependencies = ...)` và `@NamedInterface` để nêu rõ phụ thuộc được phép. `ApplicationModules.verify()` giúp phát hiện import và quan hệ sai ranh giới, còn `@ApplicationModuleTest`/`Scenario` kiểm chứng kết quả hành vi sau commit.
+`MySpringBootApplication` is an illustrative class. Depending on the application, use `@ApplicationModule(allowedDependencies = ...)` and `@NamedInterface` to declare permitted dependencies. `ApplicationModules.verify()` catches invalid imports and boundary violations, while `@ApplicationModuleTest`/`Scenario` verifies post-commit behavioral outcomes.
 
-## 12. Quality gate trong CI
+## 12. Quality Gate in CI
 
-Để phát hiện hồi quy về transaction visibility, một quality gate nên có:
+To catch transaction visibility regressions, a quality gate should include:
 
-1. **Kiểm chứng cấu trúc module:** chạy `ApplicationModules.of(...).verify()`.
-2. **Kiểm thử writer/handler:** trường hợp thành công, lỗi và rollback được thể hiện bằng state và kết quả transaction.
-3. **Kiểm thử state visible:** `Scenario` chờ state qua API đúng ranh giới, với predicate và timeout hữu hạn.
-4. **Hạ tầng xác định:** database, executor async, test container/read model cần thiết hoạt động trong test environment.
-5. **Dữ liệu độc lập:** mỗi kịch bản dùng ID riêng; cleanup được thiết kế cho commit bất đồng bộ.
-6. **Log đủ để điều tra:** khi timeout, có thể đối chiếu event ID, writer commit và state cuối của supplier.
-7. **Gate thực sự chặn lỗi:** timeout, assertion hoặc vi phạm dependency làm bước CI thất bại.
+1. **Module structure verification:** run `ApplicationModules.of(...).verify()`.
+2. **Writer/handler tests:** success, error, and rollback cases reflected in persisted state and transaction outcomes.
+3. **Visible-state tests:** `Scenario` waiting on state via boundary-compliant APIs, with bounded predicates and timeouts.
+4. **Deterministic infrastructure:** database, async executor, and required Testcontainers/read models active in the test environment.
+5. **Independent data:** each scenario uses its own ID; cleanup accounts for asynchronous commits.
+6. **Sufficient logs for investigation:** on timeout, event ID, writer commit, and last supplier state can be cross-checked.
+7. **Gate genuinely blocks failures:** timeouts, assertions, or dependency violations fail the CI step.
 
-Với dự án Gradle đã thu thập JUnit test trong task `test`, ví dụ:
+For a Gradle project collecting JUnit tests in the `test` task, for example:
 
 ```bash
 ./gradlew test
 ```
 
-Nếu integration test nằm trong task/test suite riêng, CI phải chạy cả phần đó. Không giả định mọi bài test tích hợp đều chạy qua task `test`. Việc retry tự động mà không điều tra có thể che lỗi stale context hoặc transaction setup.
+If integration tests live in a separate task/test suite, CI must run that too. Do not assume all integration tests run under `test`. Automatic retries without investigation can hide stale context or broken transaction setup.
 
-## 13. Bài tập thực hành
+## 13. Practice Exercises
 
-**Bài A — phân biệt flush và commit:** trong cơ sở dữ liệu test có hai transaction, cho writer cập nhật status và flush nhưng chưa commit; reader ở transaction độc lập thử đọc. Sau khi writer commit, mở reader mới và so sánh kết quả. Ghi lại isolation level đang sử dụng.
+**Exercise A — Distinguishing flush and commit:** in a test database with two transactions, have the writer update status and flush without committing; have a reader in an independent transaction attempt to read. After the writer commits, open a new reader and compare results. Record the active isolation level.
 
-**Bài B — sửa test transaction kéo dài:** tạo fixture `AWAITING_PAYMENT` bên trong một test method có `@Transactional` và listener `AFTER_COMMIT`. Phân tích lý do event có thể không được xử lý. Tổ chức fixture/stimulus trong ranh giới commit phù hợp và xác minh listener đổi state.
+**Exercise B — Fixing a long-lived test transaction:** create an `AWAITING_PAYMENT` fixture inside a `@Transactional` test method with an `AFTER_COMMIT` listener. Analyze why the event may not be handled. Restructure fixture/stimulus within proper commit boundaries and verify the listener updates state.
 
-**Bài C — stale JPA entity:** giữ `Order` trước event rồi dùng method reference làm supplier. Sau đó dùng query projection qua service đọc transaction mới. So sánh giá trị mà hai cách quan sát trả về khi writer đã commit.
+**Exercise C — Stale JPA entity:** retain an `Order` before the event and use a method reference as the supplier. Then switch to a query projection via a read service with a fresh transaction. Compare values returned by both observation approaches after the writer commits.
 
-**Bài D — isolation và snapshot:** thử luồng đọc giữ một transaction `REPEATABLE_READ` kéo dài so với reader transaction mới trên hệ DB hỗ trợ. Giải thích vì sao gọi cùng câu SQL không bảo đảm thấy cùng bộ dữ liệu giữa hai mô hình.
+**Exercise D — Isolation and snapshots:** compare a read path holding a long `REPEATABLE_READ` transaction against fresh reader transactions on a supporting DB engine. Explain why running the same SQL does not guarantee seeing the same data across the two models.
 
-**Bài E — lỗi terminal:** tạo listener ghi `PAYMENT_FAILED` và commit. Chờ hai terminal state nhưng assertion yêu cầu `PAID`; xác nhận test thất bại vì kết quả nghiệp vụ, không đợi vô ích tới timeout.
+**Exercise E — Terminal error:** create a listener that writes `PAYMENT_FAILED` and commits. Wait for both terminal states while the assertion expects `PAID`; confirm the test fails on business outcome instead of wasting time until timeout.
 
-**Bài F — quality gate:** đưa test state visible cạnh `ApplicationModules.verify()`. Thử tình huống import repository `internal` của module khác trên nhánh thực hành, xác minh gate kiến trúc bắt lỗi; hoàn nguyên thử nghiệm.
+**Exercise F — Quality gate:** place visible-state tests alongside `ApplicationModules.verify()`. Experimentally import another module's `internal` repository on a practice branch and verify the architecture gate catches it; then revert the experiment.
 
-**Tiêu chí hoàn thành:** giải thích được transaction A/B/C; fixture và writer có commit rõ; supplier đọc state có thể nhìn thấy commit; predicate đúng trạng thái nghiệp vụ; timeout hữu hạn; và CI phát hiện được cả hồi quy hành vi lẫn phụ thuộc module sai.
+**Completion criteria:** you can explain transactions A/B/C; fixtures and writers commit explicitly; the supplier reads state that can see commits; predicates match domain state; timeouts are bounded; and CI catches both behavioral regressions and invalid module dependencies.
 
-## 14. Ghi nhớ và tham khảo
+## 14. Takeaways and References
 
-Trong kiểm thử Spring Modulith, điều kiện thành công không chỉ là **state đã bị sửa** mà là **state mong đợi đã được quan sát qua đường đọc đúng hợp đồng**. `flush` không đồng nghĩa `commit`; listener `AFTER_COMMIT` không thừa hưởng transaction ghi phù hợp một cách tự động; entity JPA cũ hoặc snapshot isolation có thể khiến supplier chờ mãi. Hãy kiểm tra ranh giới publisher → listener → writer → reader, và dùng `Scenario` cùng predicate có ý nghĩa nghiệp vụ.
+In Spring Modulith testing, success is not merely **state was modified**, it is **the expected state was observed through the contract-compliant read path**. `flush` does not equal `commit`; `AFTER_COMMIT` listeners do not automatically inherit a write transaction; stale JPA entities or snapshot isolation can keep a supplier waiting indefinitely. Verify boundaries across publisher → listener → writer → reader, and use `Scenario` with business-meaningful predicates.
 
-Tài liệu tham khảo:
+References:
 
-- [Spring Modulith — Testing Application Modules](https://docs.spring.io/spring-modulith/reference/testing.html): `@ApplicationModuleTest`, `Scenario` và chờ state change.
-- [Spring Modulith — Working with Application Events](https://docs.spring.io/spring-modulith/reference/events.html): listener, transaction và event publication.
-- [Spring Modulith — Verifying Application Module Structure](https://docs.spring.io/spring-modulith/reference/verification.html): `ApplicationModules.verify()` và ranh giới module.
-- [Spring Framework — Transaction-bound Events](https://docs.spring.io/spring-framework/reference/data-access/transaction/event.html): pha `@TransactionalEventListener`, commit và fallback.
-- [Spring Framework — Transaction Propagation](https://docs.spring.io/spring-framework/reference/data-access/transaction/declarative/tx-propagation.html): `REQUIRED`, `REQUIRES_NEW` và ngữ nghĩa giao dịch.
-- [Spring Framework — Transaction Isolation](https://docs.spring.io/spring-framework/reference/data-access/transaction/declarative/annotations.html): cấu hình `@Transactional` và isolation.
+- [Spring Modulith — Testing Application Modules](https://docs.spring.io/spring-modulith/reference/testing.html): `@ApplicationModuleTest`, `Scenario`, and waiting for state changes.
+- [Spring Modulith — Working with Application Events](https://docs.spring.io/spring-modulith/reference/events.html): listeners, transactions, and event publication.
+- [Spring Modulith — Verifying Application Module Structure](https://docs.spring.io/spring-modulith/reference/verification.html): `ApplicationModules.verify()` and module boundaries.
+- [Spring Framework — Transaction-bound Events](https://docs.spring.io/spring-framework/reference/data-access/transaction/event.html): `@TransactionalEventListener` phases, commits, and fallbacks.
+- [Spring Framework — Transaction Propagation](https://docs.spring.io/spring-framework/reference/data-access/transaction/declarative/tx-propagation.html): `REQUIRED`, `REQUIRES_NEW`, and transaction semantics.
+- [Spring Framework — Transaction Isolation](https://docs.spring.io/spring-framework/reference/data-access/transaction/declarative/annotations.html): `@Transactional` configuration and isolation.

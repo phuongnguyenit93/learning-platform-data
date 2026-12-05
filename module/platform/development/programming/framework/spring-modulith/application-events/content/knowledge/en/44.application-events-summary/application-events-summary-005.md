@@ -1,23 +1,23 @@
-# Checklist kiểm thử
+# Testing Checklist
 
-Kiểm thử application events cần xác minh toàn bộ đường đi của một sự kiện: publisher tạo đúng event, transaction hoàn tất đúng thời điểm, listener của module nhận xử lý đúng, publication được theo dõi và phục hồi khi lỗi, còn adapter/broker giữ nguyên hợp đồng khi event đi ra ngoài ứng dụng. Một test chỉ kiểm tra rằng phương thức publish đã được gọi chưa đủ để chứng minh luồng event đáng tin cậy.
+Testing application events must verify the entire path of an event: the publisher creates the right event, the transaction completes at the right time, the module's listener receives and processes it properly, publications are tracked and recovered on failure, and the adapter/broker preserves the contract when events leave the application. A test that only checks whether the publish method was called is not enough to prove an event flow is reliable.
 
-Checklist trong bài này giúp lập kế hoạch kiểm thử theo từng lớp và theo rủi ro. Có thể dùng nó khi xây dựng module mới, thay đổi event contract, nâng cấp Spring Modulith hoặc chuẩn bị triển khai production. Mỗi mục cần được chọn theo kiến trúc thực tế; không phải hệ thống nào cũng cần broker, outbox, saga hay schema registry.
+The checklist in this lesson helps plan testing by layer and by risk. It can be used when building a new module, changing an event contract, upgrading Spring Modulith, or preparing for a production release. Each item should be selected based on the actual architecture; not every system needs a broker, outbox, saga, or schema registry.
 
-## 1. Xác định phạm vi và mục tiêu kiểm thử
+## 1. Define Testing Scope and Objectives
 
-Trước khi viết test, xác định event flow cần bảo vệ:
+Before writing tests, identify the event flow to protect:
 
-- Module nào phát event?
-- Event type và payload contract là gì?
-- Listener nào nhận event?
-- Listener chạy đồng bộ, sau commit hay bất đồng bộ?
-- Event có đi qua Event Publication Registry, outbox hoặc broker không?
-- Side effect nào phải xảy ra?
-- Có yêu cầu thứ tự, idempotency hoặc eventual consistency không?
-- SLA xử lý và thời gian phục hồi được kỳ vọng là bao lâu?
+- Which module emits the event?
+- What are the event type and payload contract?
+- Which listeners receive the event?
+- Do listeners run synchronously, after commit, or asynchronously?
+- Does the event pass through the Event Publication Registry, outbox, or broker?
+- Which side effects must occur?
+- Are there ordering, idempotency, or eventual consistency requirements?
+- What are the expected processing SLA and recovery time?
 
-Vẽ một đường đi cụ thể thay vì kiểm thử một khái niệm chung như “event hoạt động”. Ví dụ:
+Sketch a concrete path rather than testing a vague notion like "events work." For example:
 
 ~~~text
 PlaceOrder
@@ -36,41 +36,41 @@ OrderPlaced
     +--> Outbox adapter --> broker --> external consumer
 ~~~
 
-Mỗi nhánh có semantics và điểm lỗi riêng. Test cần chứng minh đúng trách nhiệm của từng nhánh, tránh một test end-to-end lớn khiến lỗi khó xác định.
+Each branch has its own semantics and failure points. Tests need to prove the exact responsibility of each branch, avoiding one huge end-to-end test that makes failures hard to pinpoint.
 
-Một mục tiêu kiểm thử nên mô tả được hành vi quan sát được, ví dụ: “Khi Order commit, listener Inventory nhận OrderPlaced đúng một lần về mặt side effect và reservation được tạo cho đúng orderId.” Tránh mục tiêu mơ hồ như “kiểm tra event chạy”.
+A test objective should describe observable behavior, for example: "When Order commits, the Inventory listener receives OrderPlaced effectively once in terms of side effects and a reservation is created for the matching orderId." Avoid vague objectives like "check that the event runs."
 
-## 2. Checklist hợp đồng event
+## 2. Event Contract Checklist
 
-Event là hợp đồng giao tiếp giữa publisher và consumer. Kiểm tra cấu trúc lẫn ý nghĩa của payload.
+An event is a communication contract between publisher and consumer. Verify both the structure and the meaning of the payload.
 
-- [ ] Tên event mô tả sự kiện nghiệp vụ đã xảy ra, không phải lệnh yêu cầu consumer thực hiện.
-- [ ] Event type ổn định và được công bố ở package/API phù hợp.
-- [ ] Payload chỉ chứa dữ liệu cần thiết cho consumer.
-- [ ] Không đưa JPA entity, lazy proxy hoặc object graph nội bộ vào event.
-- [ ] Field có kiểu dữ liệu, đơn vị, timezone và semantics rõ ràng.
-- [ ] Trường bắt buộc không bị null hoặc thiếu.
-- [ ] Null, missing và empty được phân biệt theo contract.
-- [ ] Event ID, correlation ID, causation ID hoặc aggregate version được thêm khi use case cần.
-- [ ] Consumer xử lý được unknown field hoặc unknown enum theo chính sách đã thống nhất.
-- [ ] Schema version được kiểm tra nếu payload tồn tại qua nhiều lần deploy hoặc đi qua broker.
+- [ ] The event name describes a business occurrence that already happened, not a command asking the consumer to act.
+- [ ] The event type is stable and exposed in an appropriate package/API.
+- [ ] The payload contains only data needed by consumers.
+- [ ] JPA entities, lazy proxies, or internal object graphs are not placed into events.
+- [ ] Fields have clear data types, units, timezones, and semantics.
+- [ ] Required fields are not null or missing.
+- [ ] Null, missing, and empty values are distinguished per the contract.
+- [ ] Event ID, correlation ID, causation ID, or aggregate version are added when the use case needs them.
+- [ ] Consumers handle unknown fields or unknown enums according to an agreed policy.
+- [ ] Schema versions are checked if payloads persist across deployments or travel through a broker.
 
-Test contract nên dùng fixture payload độc lập với class producer để tránh hai phía vô tình thay đổi cùng lúc mà test vẫn xanh. Với event nội bộ được build/deploy đồng bộ, có thể kiểm tra compile-time và module integration; với integration event qua broker, nên có contract test rõ ràng hơn.
+Contract tests should use payload fixtures independent of the producer class so both sides do not accidentally change simultaneously while tests still stay green. For internal events built and deployed together, compile-time checks and module integration tests can suffice; for integration events over a broker, more explicit contract tests should exist.
 
-## 3. Checklist publisher
+## 3. Publisher Checklist
 
-Publisher chịu trách nhiệm phát đúng event tại đúng thời điểm, với dữ liệu phản ánh kết quả nghiệp vụ đã được xác lập.
+The publisher is responsible for emitting the right event at the right time, with data reflecting an established business outcome.
 
-- [ ] Event chỉ được publish khi điều kiện nghiệp vụ tương ứng đã đạt.
-- [ ] Payload lấy từ kết quả nghiệp vụ đã được xác thực.
-- [ ] ID và metadata được tạo hoặc truyền theo quy tắc nhất quán.
-- [ ] Event không được phát khi validation thất bại.
-- [ ] Event không được phát nếu transaction nguồn rollback khi contract yêu cầu publish sau commit.
-- [ ] Một thao tác nghiệp vụ không vô tình publish event hai lần.
-- [ ] Các nhánh lỗi không để event mô tả một trạng thái chưa commit.
-- [ ] Thay đổi publisher giữ tương thích với listener hiện có hoặc có kế hoạch migration.
+- [ ] The event is published only when the corresponding business condition is met.
+- [ ] The payload is populated from validated business outcomes.
+- [ ] IDs and metadata are generated or propagated consistently.
+- [ ] Events are not emitted when validation fails.
+- [ ] Events are not emitted if the source transaction rolls back when the contract requires post-commit publishing.
+- [ ] A single business operation does not accidentally publish the event twice.
+- [ ] Error branches do not allow events to describe an uncommitted state.
+- [ ] Publisher changes remain compatible with existing listeners or have a migration plan.
 
-Ví dụ kiểm thử publisher bằng cách gọi application service:
+Example testing a publisher by calling an application service:
 
 ~~~java
 @Test
@@ -80,82 +80,82 @@ void publishesOrderPlacedAfterOrderCreation() {
 
     orderManagement.placeOrder(command);
 
-    // Assert event được publish và chứa dữ liệu tương ứng.
+    // Assert the event is published and contains the corresponding data.
 }
 ~~~
 
-Nếu dùng Spring Modulith Scenario, có thể dùng stimulate để gọi component công khai và chờ event mong đợi. Nếu mục tiêu chỉ là kiểm tra mapping thuần, unit test mapper riêng sẽ nhanh và dễ chẩn đoán hơn.
+If using Spring Modulith `Scenario`, you can use `stimulate` to invoke a public component and await the expected event. If the goal is solely testing pure mapping, a dedicated mapper unit test is faster and easier to diagnose.
 
-Không chỉ verify mock ApplicationEventPublisher được gọi. Cần ít nhất một test ở mức Spring context/module để chứng minh event được dispatch tới listener thực sự.
+Do not only verify that a mock `ApplicationEventPublisher` was called. At least one test at the Spring context/module level is needed to prove the event is dispatched to a real listener.
 
-## 4. Checklist listener
+## 4. Listener Checklist
 
-Listener là nơi thực thi phản ứng của module nhận. Kiểm tra cả logic nghiệp vụ và cách listener tham gia vào transaction.
+The listener is where the receiving module executes its reaction. Test both the business logic and how the listener participates in transactions.
 
-- [ ] Listener được đăng ký trong ApplicationContext.
-- [ ] Listener nhận đúng event type.
-- [ ] Listener nằm trong module sở hữu hành vi xử lý.
-- [ ] Listener gọi application service của module mình thay vì thao tác trực tiếp dữ liệu module khác.
-- [ ] Payload được kiểm tra trước khi dùng.
-- [ ] Side effect đúng với event và aggregate tương ứng.
-- [ ] Listener không thực hiện thêm hành vi ngoài contract.
-- [ ] Exception được truyền ra hoặc phân loại theo retry policy; không bị nuốt âm thầm.
-- [ ] Listener xử lý được duplicate theo chính sách idempotency.
-- [ ] Log và metric xác định được listener, event type và kết quả.
+- [ ] The listener is registered in the `ApplicationContext`.
+- [ ] The listener receives the expected event type.
+- [ ] The listener lives in the module that owns the handling behavior.
+- [ ] The listener calls its own module's application service instead of directly manipulating another module's data.
+- [ ] The payload is validated before use.
+- [ ] Side effects match the corresponding event and aggregate.
+- [ ] The listener does not perform extra actions outside the contract.
+- [ ] Exceptions are propagated or classified per retry policy, not silently swallowed.
+- [ ] The listener handles duplicates according to the idempotency policy.
+- [ ] Logs and metrics identify the listener, event type, and outcome.
 
-Với listener có nhiều nhánh nghiệp vụ, viết unit test cho từng nhánh và một module integration test cho wiring thực tế. Mock các dependency ngoài module khi mục tiêu không phải kiểm tra tích hợp với chúng.
+For listeners with multiple business branches, write unit tests for each branch and a module integration test for real wiring. Mock dependencies outside the module when the test's goal is not testing integration with them.
 
-## 5. Checklist transaction phase
+## 5. Transaction Phase Checklist
 
-Transaction là phần dễ bị kiểm thử sai vì test framework có thể tự mở transaction và rollback sau test.
+Transactions are easy to test incorrectly because test frameworks can automatically start a transaction and roll it back after the test.
 
-- [ ] Xác định listener là synchronous, AFTER_COMMIT, BEFORE_COMMIT hay asynchronous.
-- [ ] Test tạo transaction theo đúng đường gọi production.
-- [ ] Có test chứng minh AFTER_COMMIT listener chỉ chạy sau commit.
-- [ ] Có test chứng minh rollback không kích hoạt listener AFTER_COMMIT.
-- [ ] Có test cho trường hợp publisher chạy ngoài transaction nếu ứng dụng cho phép.
-- [ ] Xác minh fallbackExecution nếu có được bật có chủ đích.
-- [ ] Listener ghi dữ liệu dùng transaction manager phù hợp.
-- [ ] Không giả định nhiều datasource tự động commit nguyên tử.
-- [ ] Test phân biệt exception trước commit và exception sau commit.
-- [ ] Cleanup dữ liệu test theo transaction boundary thực tế.
+- [ ] Identify whether the listener is synchronous, AFTER_COMMIT, BEFORE_COMMIT, or asynchronous.
+- [ ] Tests create transactions following the same call path as production.
+- [ ] A test proves AFTER_COMMIT listeners run only after commit.
+- [ ] A test proves rollbacks do not trigger AFTER_COMMIT listeners.
+- [ ] A test covers the publisher running outside a transaction if the application permits it.
+- [ ] Verify `fallbackExecution` if intentionally enabled.
+- [ ] Listeners writing data use an appropriate transaction manager.
+- [ ] Do not assume multiple datasources commit atomically automatically.
+- [ ] Tests distinguish exceptions before commit from exceptions after commit.
+- [ ] Test data cleanup follows actual transaction boundaries.
 
-Đối với @TransactionalEventListener, test method có @Transactional và mặc định rollback có thể khiến AFTER_COMMIT không chạy. Hãy commit transaction stimulus thực sự hoặc dùng công cụ điều khiển transaction thích hợp.
+For `@TransactionalEventListener`, a test method annotated with `@Transactional` that rolls back by default can prevent `AFTER_COMMIT` from running. Commit the stimulus transaction for real or use appropriate transaction-control utilities.
 
-Đối với @ApplicationModuleListener, xác minh listener được kích hoạt theo semantics sau commit và transaction riêng của listener. Đừng assert ngay sau khi publisher trả về nếu listener bất đồng bộ.
+For `@ApplicationModuleListener`, verify the listener is triggered according to post-commit semantics and runs in its own transaction. Do not assert immediately after the publisher returns if the listener is asynchronous.
 
-## 6. Checklist kiểm thử ranh giới module
+## 6. Module Boundary Testing Checklist
 
-Spring Modulith giúp kiểm tra cấu trúc module và giao tiếp giữa module qua API được công bố.
+Spring Modulith helps verify module structure and inter-module communication through exposed APIs.
 
-- [ ] Test được đặt trong package module phù hợp.
-- [ ] Bootstrap scope chỉ nạp module cần thiết cho mục tiêu test.
-- [ ] Module publisher chỉ phụ thuộc API công khai của module khác.
-- [ ] Listener thuộc module nhận và không làm lộ implementation nội bộ.
-- [ ] Event class nằm ở package mà consumer được phép phụ thuộc.
-- [ ] Không có dependency vòng giữa các module.
-- [ ] ApplicationModuleTest kiểm tra được wiring của module liên quan.
-- [ ] Module verification phát hiện dependency vi phạm khi cấu trúc thay đổi.
-- [ ] Test không phải nạp toàn bộ ứng dụng nếu chỉ cần kiểm tra một module và các dependency trực tiếp.
+- [ ] Tests are placed in the appropriate module package.
+- [ ] Bootstrap scope loads only the modules needed for the test goal.
+- [ ] Publisher modules depend only on public APIs of other modules.
+- [ ] Listeners belong to the receiving module and do not expose internal implementations.
+- [ ] Event classes reside in packages that consumers are permitted to depend on.
+- [ ] No circular dependencies exist between modules.
+- [ ] `ApplicationModuleTest` verifies wiring for the relevant modules.
+- [ ] Module verification detects dependency violations when structure changes.
+- [ ] Tests do not load the entire application when testing only one module and its direct dependencies suffices.
 
-Dùng bootstrap mode phù hợp với mục tiêu. Test module độc lập có thể chạy ở scope hẹp; test giao tiếp giữa hai module cần nạp các module liên quan. Việc nạp toàn bộ ứng dụng cho mọi test làm test chậm và có thể che giấu dependency không rõ ràng.
+Choose a bootstrap mode matching the goal. Isolated module tests can run with a narrow scope; tests of communication between two modules need the involved modules loaded. Bootstrapping the entire application for every test slows tests down and can hide unclear dependencies.
 
-## 7. Checklist Scenario và asynchronous expectation
+## 7. Scenario and Asynchronous Expectation Checklist
 
-Với event bất đồng bộ, Scenario giúp đợi kết quả theo điều kiện thay vì dùng sleep cố định.
+For asynchronous events, `Scenario` helps wait for outcomes based on conditions instead of fixed sleeps.
 
-- [ ] Stimulus dùng publish khi kiểm tra listener phản ứng với event đầu vào.
-- [ ] Stimulus dùng stimulate khi kiểm tra service phát event sau hành động nghiệp vụ.
-- [ ] Kỳ vọng event đúng type.
-- [ ] matching predicate lọc theo ID ổn định như orderId hoặc eventId.
-- [ ] Assertion kiểm tra payload và invariant quan trọng.
-- [ ] Timeout hữu hạn và phù hợp với môi trường test.
-- [ ] Negative expectation chỉ dùng khi sự vắng mặt là hợp đồng cần kiểm tra.
-- [ ] State-change expectation được dùng khi trạng thái cuối quan trọng hơn event trung gian.
-- [ ] Cleanup chạy kể cả khi expectation thất bại.
-- [ ] Test không phụ thuộc vào thứ tự chạy của test khác.
+- [ ] Stimulus uses `publish` when testing a listener reacting to an incoming event.
+- [ ] Stimulus uses `stimulate` when testing a service emitting an event after a business action.
+- [ ] The expected event has the right type.
+- [ ] Matching predicates filter by a stable ID such as `orderId` or `eventId`.
+- [ ] Assertions check payload fields and key invariants.
+- [ ] Timeouts are finite and appropriate for the test environment.
+- [ ] Negative expectations are used only when absence is part of the contract under test.
+- [ ] State-change expectations are used when final state matters more than intermediate events.
+- [ ] Cleanup runs even when expectations fail.
+- [ ] Tests do not depend on the execution order of other tests.
 
-Ví dụ:
+Example:
 
 ~~~java
 @Test
@@ -172,269 +172,269 @@ void publishesInventoryReserved(Scenario scenario) {
 }
 ~~~
 
-Tên method và overload Scenario có thể khác theo phiên bản Spring Modulith. Dùng API đúng với dependency của dự án. Không thay Scenario bằng Thread.sleep vì sleep không chứng minh điều kiện đã xảy ra và thường làm test chậm, chập chờn.
+Method names and `Scenario` overloads may vary across Spring Modulith versions. Use the API matching your project's dependency version. Do not replace `Scenario` with `Thread.sleep`, because sleeping does not prove the condition occurred and makes tests slow and flaky.
 
-## 8. Checklist Event Publication Registry
+## 8. Event Publication Registry Checklist
 
-Nếu dùng Event Publication Registry, kiểm tra khả năng ghi nhận, hoàn tất và phục hồi publication.
+If using the Event Publication Registry, test recording, completion, and publication recovery.
 
-- [ ] Persistence implementation phù hợp đã được cấu hình.
-- [ ] Schema/migration của registry có mặt ở môi trường test tích hợp.
-- [ ] Publication được ghi cho listener cần theo dõi.
-- [ ] Listener thành công làm publication được đánh dấu hoàn tất.
-- [ ] Listener thất bại để lại trạng thái chưa hoàn tất theo semantics framework.
-- [ ] Publication được gắn đúng listener.
-- [ ] Có test phục hồi/resubmit sau khi nguyên nhân lỗi đã được sửa.
-- [ ] Resubmit không tạo side effect lặp.
-- [ ] Publication của listener khác đã hoàn tất không bị xử lý lại ngoài ý muốn.
-- [ ] Không dùng SQL tự sửa trạng thái registry để làm test xanh.
+- [ ] An appropriate persistence implementation is configured.
+- [ ] Registry schema/migrations are present in the integration test environment.
+- [ ] Publications are recorded for tracked listeners.
+- [ ] Successful listeners mark publications completed.
+- [ ] Failing listeners leave an incomplete state per framework semantics.
+- [ ] Publications are associated with the right listener.
+- [ ] A test covers recovery/resubmission after the root cause is fixed.
+- [ ] Resubmission does not produce duplicate side effects.
+- [ ] Completed publications of other listeners are not unintentionally reprocessed.
+- [ ] Raw SQL is never used to alter registry state just to make tests pass.
 
-Nên có test cho cửa sổ lỗi quan trọng: listener đã thực hiện side effect nhưng tiến trình lỗi trước khi publication được đánh dấu hoàn tất. Khi resubmit, listener có thể chạy lại; idempotency phải bảo vệ nghiệp vụ.
+Include a test for the critical failure window: a listener executed side effects, but the process failed before the publication was marked completed. Upon resubmission, the listener may run again; idempotency must protect business state.
 
-Registry theo dõi publication tới listener. Nó không tự thay thế event store dài hạn, transactional outbox hoặc xác nhận consumer bên ngoài đã xử lý message.
+The registry tracks publications to listeners. It does not replace a long-term event store, a transactional outbox, or confirmation that an external consumer processed the message.
 
-## 9. Checklist idempotency, duplicate và ordering
+## 9. Idempotency, Duplicates, and Ordering Checklist
 
-Event có thể được xử lý lại do retry, redelivery, resubmit hoặc replay.
+Events may be reprocessed due to retries, redelivery, resubmission, or replay.
 
-- [ ] Mỗi event có định danh ổn định khi cần deduplicate.
-- [ ] Consumer ghi nhận processed event bằng khóa phù hợp.
-- [ ] Deduplication record và side effect được commit cùng transaction khi có thể.
-- [ ] Cùng một event được giao lại không tạo thêm side effect.
-- [ ] Hai payload version đại diện cùng logical event được nhận diện theo cùng identity policy.
-- [ ] Event mới có event ID mới.
-- [ ] Retry cùng event giữ event ID gốc.
-- [ ] Aggregate version/sequence được kiểm tra khi thứ tự quan trọng.
-- [ ] Event đến muộn hoặc thiếu sequence có chính sách chờ, bỏ qua hoặc reconcile rõ ràng.
-- [ ] Test song song không chia sẻ static mutable state.
+- [ ] Every event has a stable identifier when deduplication is required.
+- [ ] Consumers record processed events using an appropriate key.
+- [ ] Deduplication records and side effects commit in the same transaction when possible.
+- [ ] Redelivery of the same event creates no additional side effects.
+- [ ] Two payload versions representing the same logical event are recognized under the same identity policy.
+- [ ] New events receive new event IDs.
+- [ ] Retries of the same event preserve the original event ID.
+- [ ] Aggregate version/sequence is checked when ordering matters.
+- [ ] Late-arriving events or sequence gaps have explicit wait, skip, or reconcile policies.
+- [ ] Parallel tests do not share static mutable state.
 
-Test duplicate phải xác minh trạng thái cuối hoặc số side effect, không chỉ verify listener được gọi bao nhiêu lần. Một listener có thể được gọi hai lần nhưng vẫn idempotent nếu side effect chỉ xảy ra một lần.
+Duplicate tests must verify final state or side-effect counts, not just how many times the listener was invoked. A listener can be called twice and still be idempotent if the side effect happens only once.
 
-## 10. Checklist retry, failure và DLQ
+## 10. Retry, Failure, and DLQ Checklist
 
-Retry chỉ phù hợp với lỗi có khả năng tự phục hồi. Lỗi contract hoặc dữ liệu cố định cần được xử lý riêng.
+Retries are only suitable for self-recovering errors. Contract or permanent data errors must be handled separately.
 
-- [ ] Phân loại lỗi tạm thời và lỗi không thể phục hồi.
-- [ ] Retry có giới hạn số lần hoặc thời gian.
-- [ ] Backoff và jitter tránh retry đồng loạt.
-- [ ] Timeout của dependency được cấu hình.
-- [ ] Requeue không tạo vòng lặp nóng.
-- [ ] Poison message được chuyển vào DLQ/quarantine.
-- [ ] DLQ giữ event ID, schema version, correlation ID và nguyên nhân.
-- [ ] Replay DLQ có quy trình chọn batch và xác minh side effect.
-- [ ] Listener idempotent trước khi bật resubmit/retry.
-- [ ] Test chứng minh lỗi cố định không retry vô hạn.
+- [ ] Transient and non-recoverable errors are classified.
+- [ ] Retries have bounded attempt counts or time limits.
+- [ ] Backoff and jitter prevent thundering retry storms.
+- [ ] Dependency timeouts are configured.
+- [ ] Requeueing does not create tight hot loops.
+- [ ] Poison messages are routed to a DLQ/quarantine.
+- [ ] DLQ entries retain event ID, schema version, correlation ID, and failure reason.
+- [ ] DLQ replay has a procedure for batch selection and side-effect verification.
+- [ ] Listeners are idempotent before enabling resubmission/retries.
+- [ ] Tests prove permanent errors do not retry infinitely.
 
-Test failure nên kiểm tra trạng thái publication/outbox/message sau lỗi, số lần thử và log/metric quan trọng. Tránh chỉ assert rằng exception được ném ra mà không xác minh trạng thái phục hồi.
+Failure tests should inspect publication/outbox/message state after failure, attempt counts, and key logs/metrics. Avoid merely asserting that an exception was thrown without verifying recovery state.
 
-## 11. Checklist transactional outbox và broker
+## 11. Transactional Outbox and Broker Checklist
 
-Nếu event được externalize, cần test transport riêng với application event nội bộ.
+If events are externalized, test transport separately from internal application events.
 
 **Transactional outbox**
 
-- [ ] Outbox record được ghi cùng transaction nghiệp vụ.
-- [ ] Rollback nghiệp vụ không để lại record cần gửi.
-- [ ] Relay chỉ đánh dấu SENT theo semantics confirm/return của transport.
-- [ ] Relay có thể phục hồi sau restart.
-- [ ] Gửi thành công nhưng cập nhật trạng thái thất bại không làm mất message.
-- [ ] Duplicate do relay retry được consumer xử lý idempotent.
-- [ ] Record PENDING/FAILED được quan sát và cảnh báo.
+- [ ] Outbox records are written in the same business transaction.
+- [ ] Business rollbacks leave no pending records to send.
+- [ ] The relay marks `SENT` only according to transport confirm/return semantics.
+- [ ] The relay can recover after restarts.
+- [ ] Sending successfully while failing to update status does not lose messages.
+- [ ] Duplicates caused by relay retries are handled idempotently by consumers.
+- [ ] `PENDING`/`FAILED` records are observable and alerted on.
 
 **RabbitMQ/AMQP**
 
-- [ ] Exchange, queue và binding đúng.
-- [ ] Routing key đưa message tới queue mong muốn.
-- [ ] Publisher confirm và returned message được xử lý.
-- [ ] Consumer acknowledgement diễn ra sau side effect theo thiết kế.
-- [ ] Retry queue, DLX và dead-letter routing hoạt động.
-- [ ] Credential và permission tối thiểu đủ cho publish/consume.
-- [ ] Redelivery không tạo side effect trùng.
+- [ ] Exchanges, queues, and bindings are correct.
+- [ ] Routing keys deliver messages to the intended queues.
+- [ ] Publisher confirms and returned messages are handled.
+- [ ] Consumer acknowledgments occur after side effects as designed.
+- [ ] Retry queues, DLX, and dead-letter routing work.
+- [ ] Minimal credentials and permissions are sufficient for publish/consume.
+- [ ] Redelivery does not produce duplicate side effects.
 
 **Kafka**
 
-- [ ] Topic, partition và key được cấu hình đúng.
-- [ ] Consumer group đọc đúng topic.
-- [ ] Offset commit phù hợp với transaction/side effect.
-- [ ] Retry topic hoặc DLT có routing đúng.
-- [ ] Rebalance không làm mất xử lý hoặc tạo duplicate ngoài khả năng idempotency.
-- [ ] Ordering theo partition key được kiểm tra.
-- [ ] Lag và retention được theo dõi.
+- [ ] Topics, partitions, and keys are configured properly.
+- [ ] Consumer groups read from the intended topics.
+- [ ] Offset commits align with transactions/side effects.
+- [ ] Retry topics or DLTs have proper routing.
+- [ ] Rebalances do not lose processing or produce duplicates beyond idempotency guarantees.
+- [ ] Ordering by partition key is verified.
+- [ ] Lag and retention are monitored.
 
-Mock broker chỉ xác minh code gọi adapter. Cần integration test với broker thật hoặc môi trường tương thích để kiểm tra topology, acknowledgement, confirm và redelivery.
+Broker mocks only verify that code calls the adapter. Integration tests against a real broker or compatible environment are required to verify topology, acknowledgments, confirms, and redelivery.
 
-## 12. Checklist serialization và schema version
+## 12. Serialization and Schema Version Checklist
 
-Payload có thể được đọc bởi consumer chạy phiên bản code khác hoặc được replay sau nhiều lần deploy.
+Payloads may be read by consumers running different code versions or replayed across multiple deployments.
 
-- [ ] Serializer/deserializer dùng đúng content type và encoding.
-- [ ] Envelope có event type và schema version khi cần.
-- [ ] Consumer hỗ trợ mọi version còn trong retention/replay window.
-- [ ] Unknown field được xử lý theo tolerant-reader policy.
-- [ ] Missing required field bị từ chối rõ ràng.
-- [ ] Unknown enum có fallback an toàn hoặc quarantine.
-- [ ] Thay đổi kiểu dữ liệu/semantics được version hóa.
-- [ ] Upcaster có tính xác định và giữ nguyên payload gốc.
-- [ ] Fixture của version cũ được giữ trong source control.
-- [ ] Unsupported version không retry vô hạn.
+- [ ] Serializers/deserializers use the proper content type and encoding.
+- [ ] Envelopes include event type and schema version when required.
+- [ ] Consumers support all versions still within the retention/replay window.
+- [ ] Unknown fields are handled per tolerant-reader policy.
+- [ ] Missing required fields are rejected explicitly.
+- [ ] Unknown enums have safe fallbacks or quarantine handling.
+- [ ] Changes to data types/semantics are versioned.
+- [ ] Upcasters are deterministic and preserve the original payload.
+- [ ] Fixtures for older versions are kept in source control.
+- [ ] Unsupported versions do not retry infinitely.
 
-Contract test nên chạy cả hai chiều cần thiết: consumer mới đọc payload cũ, và consumer cũ đọc payload mới nếu rollout yêu cầu forward compatibility. Đừng chỉ test payload do producer hiện tại tạo ra.
+Contract tests should run in both required directions: new consumers reading old payloads, and old consumers reading new payloads if rollout requires forward compatibility. Do not test only payloads generated by the current producer.
 
-## 13. Checklist correlation, logging và observability
+## 13. Correlation, Logging, and Observability Checklist
 
-Khi test thất bại, đội phát triển phải nối được log của publisher, listener và broker.
+When tests fail, the development team must be able to correlate publisher, listener, and broker logs.
 
-- [ ] Log có event type, event ID và listener/consumer name.
-- [ ] Correlation ID được truyền qua event metadata khi cần.
-- [ ] Trace context được quản lý riêng theo instrumentation.
-- [ ] MDC được thiết lập và dọn trong finally.
-- [ ] Context không rò giữa các task trên thread pool.
-- [ ] Log không chứa secret hoặc payload nhạy cảm.
-- [ ] Metric có event type/listener/outcome với cardinality kiểm soát.
-- [ ] Không dùng event ID/correlation ID làm metric label.
-- [ ] Có metric publication chưa hoàn tất, backlog age và processing latency.
-- [ ] Có alert cho retry, DLQ và backlog vượt SLA.
+- [ ] Logs include event type, event ID, and listener/consumer name.
+- [ ] Correlation ID is propagated through event metadata when needed.
+- [ ] Trace context is managed separately according to instrumentation.
+- [ ] MDC is populated and cleared in a `finally` block.
+- [ ] Context does not leak across tasks on thread pools.
+- [ ] Logs do not contain secrets or sensitive payloads.
+- [ ] Metrics include event type/listener/outcome with controlled cardinality.
+- [ ] Event ID/correlation ID are not used as metric labels.
+- [ ] Metrics exist for incomplete publications, backlog age, and processing latency.
+- [ ] Alerts exist for retries, DLQs, and backlogs exceeding SLAs.
 
-Test logging không nhất thiết phải kiểm tra từng câu log. Ưu tiên xác minh field có cấu trúc hoặc instrumentation được cấu hình đúng ở boundary quan trọng.
+Logging tests do not have to assert on every log sentence. Prioritize verifying structured fields or confirming instrumentation is configured properly at key boundaries.
 
-## 14. Checklist concurrency và tải
+## 14. Concurrency and Load Checklist
 
-Một test đơn lẻ không phát hiện được race condition hoặc bottleneck khi event tăng nhanh.
+A single isolated test cannot uncover race conditions or bottlenecks under rapid event bursts.
 
-- [ ] Nhiều event độc lập được xử lý song song đúng.
-- [ ] Event của cùng aggregate giữ invariant và ordering nếu cần.
-- [ ] Database lock và optimistic conflict được xử lý.
-- [ ] Executor queue có giới hạn.
-- [ ] Rejection policy không âm thầm bỏ công việc quan trọng.
-- [ ] Prefetch/concurrency không vượt capacity downstream.
-- [ ] Arrival rate và completion rate được đo.
-- [ ] Backlog age không tăng liên tục dưới tải dự kiến.
-- [ ] Retry storm không làm cạn connection pool.
-- [ ] Shutdown/restart không làm mất publication/message đang xử lý.
+- [ ] Multiple independent events are processed concurrently and correctly.
+- [ ] Events for the same aggregate preserve invariants and ordering if required.
+- [ ] Database locks and optimistic conflicts are handled.
+- [ ] Executor queues are bounded.
+- [ ] Rejection policies do not silently drop critical work.
+- [ ] Prefetch/concurrency does not exceed downstream capacity.
+- [ ] Arrival rate and completion rate are measured.
+- [ ] Backlog age does not grow continuously under expected load.
+- [ ] Retry storms do not exhaust connection pools.
+- [ ] Shutdown/restart does not lose in-flight publications/messages.
 
-Performance test cần dữ liệu và concurrency gần với production. Không dùng một benchmark nhỏ để kết luận hệ thống chịu được tải cao.
+Performance tests need data and concurrency representative of production. Do not use a tiny benchmark to conclude the system can sustain high load.
 
-## 15. Checklist test data và cleanup
+## 15. Test Data and Cleanup Checklist
 
-Test event thường tạo dữ liệu ở nhiều module và có thể chạy bất đồng bộ sau khi test method kết thúc.
+Event tests often create data across multiple modules and can run asynchronously after the test method finishes.
 
-- [ ] Mỗi test dùng ID riêng cho aggregate/event/correlation.
-- [ ] Test không phụ thuộc thứ tự chạy.
-- [ ] Cleanup xử lý dữ liệu do stimulus tạo ra.
-- [ ] Cleanup được gọi cả khi assertion thất bại.
-- [ ] Queue/topic test được cô lập hoặc reset có kiểm soát.
-- [ ] Không purge tài nguyên dùng chung khi test chạy song song.
-- [ ] Scheduled job không chạy ngoài ý muốn trong test.
-- [ ] Clock có thể kiểm soát khi test timestamp/timeout.
-- [ ] Async task đã hoàn tất trước khi test kết thúc hoặc được quản lý rõ.
-- [ ] Fixture payload được giữ độc lập với implementation hiện tại.
+- [ ] Each test uses unique IDs for aggregates/events/correlations.
+- [ ] Tests do not depend on execution order.
+- [ ] Cleanup removes data generated by the stimulus.
+- [ ] Cleanup runs even when assertions fail.
+- [ ] Test queues/topics are isolated or reset in a controlled way.
+- [ ] Shared resources are not purged while tests run in parallel.
+- [ ] Scheduled jobs do not fire unexpectedly during tests.
+- [ ] Clocks can be controlled when testing timestamps/timeouts.
+- [ ] Async tasks finish before tests exit or are explicitly managed.
+- [ ] Payload fixtures are kept independent of current implementations.
 
-Với Scenario, chú ý transaction của stimulus có thể độc lập với transaction của test method. Dùng cleanup callback hoặc test fixture phù hợp thay vì giả định rollback của test sẽ dọn mọi thứ.
+With `Scenario`, note that the stimulus transaction may be independent of the test method's transaction. Use cleanup callbacks or appropriate test fixtures instead of assuming test rollback cleans up everything.
 
-## 16. Checklist CI và môi trường kiểm thử
+## 16. CI and Test Environment Checklist
 
-Tổ chức test theo tầng để có phản hồi nhanh và vẫn kiểm tra được các ranh giới quan trọng.
+Organize tests into layers for fast feedback while still verifying critical boundaries.
 
-| Tầng test | Nội dung | Khi chạy |
+| Test Layer | Scope | When to Run |
 |---|---|---|
-| Unit | Mapping, validation, handler logic, upcaster | Mỗi thay đổi liên quan |
-| Module integration | Publisher/listener, transaction, module boundary | CI thường xuyên |
-| Scenario | Async event/state expectation | CI thường xuyên |
-| Persistence integration | Registry/outbox, schema, retry state | CI hoặc pipeline tích hợp |
-| Broker integration | Routing, confirm, ack, redelivery, DLQ | CI có container/service phù hợp |
-| Contract compatibility | Fixture và schema version cũ/mới | Khi event contract thay đổi |
-| Load/resilience | Throughput, backlog, restart, failure injection | Pipeline chuyên biệt hoặc trước release |
+| Unit | Mapping, validation, handler logic, upcasters | On every relevant change |
+| Module integration | Publisher/listener, transactions, module boundaries | Frequently in CI |
+| Scenario | Async event/state expectations | Frequently in CI |
+| Persistence integration | Registry/outbox, schemas, retry state | CI or integration pipeline |
+| Broker integration | Routing, confirm, ack, redelivery, DLQ | CI with appropriate containers/services |
+| Contract compatibility | Fixtures and old/new schema versions | Whenever event contracts change |
+| Load/resilience | Throughput, backlogs, restarts, fault injection | Dedicated pipeline or pre-release |
 
-- [ ] Test không phụ thuộc broker/database developer đang chạy trên máy cá nhân.
-- [ ] Test container có phiên bản rõ và cấu hình tương thích production.
-- [ ] CI không in secret hoặc payload nhạy cảm.
-- [ ] Migration/schema được áp dụng trong test tích hợp.
-- [ ] Test bất đồng bộ có timeout hữu hạn.
-- [ ] Flaky test được điều tra, không chỉ tăng timeout.
-- [ ] Có báo cáo test theo module và event flow.
-- [ ] Test contract chạy khi event DTO hoặc schema thay đổi.
+- [ ] Tests do not depend on a broker/database running manually on a developer's machine.
+- [ ] Test containers have pinned versions and production-compatible configuration.
+- [ ] CI does not print secrets or sensitive payloads.
+- [ ] Migrations/schemas are applied in integration tests.
+- [ ] Async tests have finite timeouts.
+- [ ] Flaky tests are investigated rather than merely increasing timeouts.
+- [ ] Test reporting is available per module and event flow.
+- [ ] Contract tests run whenever event DTOs or schemas change.
 
-Không cần chạy toàn bộ test broker cho mỗi unit change nếu pipeline đã phân tầng hợp lý. Nhưng thay đổi topology, converter hoặc acknowledgement phải kích hoạt integration test tương ứng.
+You do not need to run the entire broker test suite on every unit change if the pipeline is properly tiered. However, changes to topology, converters, or acknowledgments must trigger the corresponding integration tests.
 
-## 17. Ma trận tình huống tối thiểu
+## 17. Minimum Scenario Matrix
 
-Ma trận sau là bộ tình huống nền để đánh giá một event flow quan trọng:
+The following matrix provides a baseline set of scenarios to evaluate an important event flow:
 
-| Tình huống | Kết quả mong đợi |
+| Scenario | Expected Outcome |
 |---|---|
-| Publisher thành công | Event đúng type và payload được phát |
-| Validation thất bại | Không phát event mô tả nghiệp vụ chưa xảy ra |
-| Transaction commit | Listener AFTER_COMMIT được kích hoạt |
-| Transaction rollback | Listener AFTER_COMMIT không chạy |
-| Listener thành công | Side effect và publication state hoàn tất |
-| Listener ném exception | Transaction listener rollback; lỗi quan sát được |
-| Listener được resubmit | Side effect không bị nhân đôi |
-| Duplicate event | Idempotency giữ trạng thái nghiệp vụ đúng |
-| Event sai version | Từ chối/quarantine có kiểm soát |
-| Broker không sẵn sàng | Outbox giữ công việc để gửi lại |
-| Consumer restart | Message/publication được phục hồi theo semantics |
-| Backlog tăng | Metric và alert phản ánh tuổi, tốc độ và số lượng |
-| Event đến sai thứ tự | Sequence/invariant phát hiện và xử lý |
-| Shutdown khi đang xử lý | Không mất công việc đã được persistence bảo vệ |
+| Publisher succeeds | Event with right type and payload is emitted |
+| Validation fails | No event describing unoccurred business state is emitted |
+| Transaction commits | `AFTER_COMMIT` listener is triggered |
+| Transaction rolls back | `AFTER_COMMIT` listener does not run |
+| Listener succeeds | Side effects and publication state complete |
+| Listener throws exception | Listener transaction rolls back; failure is observable |
+| Listener is resubmitted | Side effects are not duplicated |
+| Duplicate event | Idempotency keeps business state accurate |
+| Wrong event version | Controlled rejection/quarantine |
+| Broker unavailable | Outbox holds work for redelivery |
+| Consumer restarts | Messages/publications recover per semantics |
+| Backlog grows | Metrics and alerts reflect age, rate, and count |
+| Out-of-order event arrives | Sequence/invariants detect and handle it |
+| Shutdown mid-processing | Work protected by persistence is not lost |
 
-Không phải mọi event cần toàn bộ ma trận. Chọn test theo mức độ quan trọng, nhưng các luồng có side effect tài chính, tồn kho hoặc trạng thái đơn hàng cần bao phủ failure và duplicate chặt chẽ.
+Not every event requires the entire matrix. Select tests according to criticality, though flows with financial, inventory, or order-state side effects must thoroughly cover failures and duplicates.
 
-## 18. Quy trình dùng checklist trong code review
+## 18. Using the Checklist in Code Reviews
 
-Khi review thay đổi event, có thể đi theo thứ tự:
+When reviewing event changes, follow this order:
 
-1. Đọc event contract và xác định producer/consumer bị ảnh hưởng.
-2. Kiểm tra transaction phase và sync/async semantics.
-3. Kiểm tra module dependency và package API.
-4. Xem unit test cho mapping/handler.
-5. Xem module/Scenario test cho event dispatch.
-6. Xem failure, retry, registry và idempotency test.
-7. Nếu có transport, xem outbox/broker integration test.
-8. Xem fixture/schema compatibility nếu payload thay đổi.
-9. Xem log, metric và alert cho đường mới.
-10. Xác nhận cleanup và test chạy ổn định trong CI.
+1. Read the event contract and identify affected producers/consumers.
+2. Check transaction phases and sync/async semantics.
+3. Check module dependencies and API packages.
+4. Review unit tests for mapping/handlers.
+5. Review module/`Scenario` tests for event dispatch.
+6. Review failure, retry, registry, and idempotency tests.
+7. If transport is involved, review outbox/broker integration tests.
+8. Review fixtures/schema compatibility if payloads changed.
+9. Review logs, metrics, and alerts for new paths.
+10. Confirm cleanup and stable test runs in CI.
 
-Một thay đổi chỉ thêm field có thể cần contract fixture; thay đổi listener async cần Scenario và failure test; thay đổi exchange hoặc routing cần broker integration test. Chọn kiểm thử theo ranh giới bị tác động.
+A change that only adds a field may require contract fixtures; changing an async listener requires `Scenario` and failure tests; changing exchanges or routing requires broker integration tests. Choose tests according to the impacted boundary.
 
-## 19. Lỗi thường gặp khi kiểm thử application events
+## 19. Common Mistakes When Testing Application Events
 
-**Chỉ verify publishEvent được gọi.** Điều đó không chứng minh listener được đăng ký hoặc side effect đúng. Bổ sung module integration/Scenario test.
+**Only verifying `publishEvent` was called.** This does not prove listeners are registered or side effects are correct. Add module integration/`Scenario` tests.
 
-**Assert async ngay sau khi publish.** Listener chưa chắc đã chạy. Chờ event hoặc state với timeout hữu hạn.
+**Asserting async results immediately after publishing.** The listener may not have run yet. Wait for events or state with a finite timeout.
 
-**Dùng @Transactional test mặc định rollback để kiểm tra AFTER_COMMIT.** Transaction không commit nên listener không chạy. Điều khiển transaction stimulus rõ ràng.
+**Using default-rollback `@Transactional` tests to verify `AFTER_COMMIT`.** The transaction never commits so the listener never runs. Control the stimulus transaction explicitly.
 
-**Dùng Thread.sleep.** Test chậm và không xác định. Dùng Scenario, Awaitility hoặc latch.
+**Using `Thread.sleep`.** Tests become slow and non-deterministic. Use `Scenario`, Awaitility, or latches.
 
-**Mock toàn bộ ApplicationContext.** Có thể bỏ qua wiring, module boundary và transaction behavior. Giữ một số test tích hợp thật.
+**Mocking the entire `ApplicationContext`.** This can bypass wiring, module boundaries, and transaction behavior. Keep real integration tests.
 
-**Không test duplicate và retry.** Side effect có thể lặp khi resubmit hoặc redelivery. Kiểm tra idempotency ở mức trạng thái nghiệp vụ.
+**Skipping duplicate and retry tests.** Side effects can repeat during resubmission or redelivery. Verify idempotency at the business-state level.
 
-**Chỉ test broker bằng mock.** Không chứng minh routing, confirm, acknowledgement hoặc DLQ. Dùng broker integration test.
+**Testing brokers only with mocks.** This does not prove routing, confirms, acknowledgments, or DLQs. Use broker integration tests.
 
-**Không giữ fixture schema cũ.** Consumer mới có thể không đọc được backlog/replay. Test tất cả version còn hỗ trợ.
+**Not keeping old schema fixtures.** New consumers might fail to read backlogs/replays. Test all still-supported versions.
 
-**Cleanup không quản lý async task.** Test sau có thể nhận event từ test trước. Dùng ID riêng, cleanup và chờ hoàn tất.
+**Cleanup that ignores async tasks.** Subsequent tests may receive events from earlier tests. Use unique IDs, cleanup, and wait for completion.
 
-**Đánh đồng registry với event store.** Test cần xác minh đúng chức năng publication tracking và dùng storage riêng cho replay dài hạn nếu cần.
+**Equating the registry with an event store.** Tests should verify publication tracking accurately and use separate storage for long-term replay when needed.
 
-## 20. Checklist trước release
+## 20. Pre-Release Checklist
 
-- [ ] Event contract và owner đã được xác định.
-- [ ] Publisher test bao phủ success và validation/rollback.
-- [ ] Listener test bao phủ hành vi nghiệp vụ chính.
-- [ ] Transaction phase được kiểm tra.
-- [ ] Module boundary và dependency rule được xác minh.
-- [ ] Async Scenario test có predicate và timeout.
-- [ ] Registry/outbox persistence được kiểm tra nếu sử dụng.
-- [ ] Retry, DLQ và resubmit được kiểm tra.
-- [ ] Idempotency và ordering được kiểm tra theo yêu cầu.
-- [ ] Broker routing/confirm/ack được kiểm tra nếu có.
-- [ ] Schema compatibility và fixture cũ được kiểm tra.
-- [ ] Correlation/log/metric có thể truy vết.
-- [ ] Load/backpressure phù hợp với SLA.
-- [ ] Test data và async cleanup ổn định.
-- [ ] CI chạy đúng các tầng test bị ảnh hưởng.
-- [ ] Runbook và cảnh báo phục hồi đã sẵn sàng.
+- [ ] Event contract and owner are defined.
+- [ ] Publisher tests cover success and validation/rollback.
+- [ ] Listener tests cover primary business behaviors.
+- [ ] Transaction phases are tested.
+- [ ] Module boundaries and dependency rules are verified.
+- [ ] Async `Scenario` tests have predicates and timeouts.
+- [ ] Registry/outbox persistence is tested if used.
+- [ ] Retries, DLQs, and resubmission are tested.
+- [ ] Idempotency and ordering are tested as required.
+- [ ] Broker routing/confirm/ack are tested if applicable.
+- [ ] Schema compatibility and old fixtures are tested.
+- [ ] Correlation/logs/metrics are traceable.
+- [ ] Load/backpressure matches SLAs.
+- [ ] Test data and async cleanup are stable.
+- [ ] CI runs all affected test layers.
+- [ ] Runbooks and recovery alerts are ready.
 
-Checklist kiểm thử application events không nhằm buộc mọi event phải có cùng một bộ test. Nó giúp chọn đúng bằng chứng cho từng ranh giới: publisher, transaction, listener, registry, broker và nghiệp vụ downstream. Khi test cả đường thành công lẫn lỗi, duplicate, replay và tải, hệ thống Spring Modulith có thể thay đổi an toàn hơn và đội vận hành có căn cứ rõ ràng để tin vào giao tiếp giữa các module.
+The application events testing checklist is not meant to force every event to carry the exact same test suite. It helps pick the right evidence for each boundary: publisher, transaction, listener, registry, broker, and downstream business logic. When tests cover both happy paths and failures, duplicates, replays, and load, Spring Modulith systems can evolve more safely and operators have concrete grounds to trust inter-module communication.

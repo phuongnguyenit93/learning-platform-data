@@ -1,26 +1,26 @@
-# Tích hợp CypherdslConditionExecutor vào repository
+# Integrating CypherdslConditionExecutor into Repositories
 
-Khi một màn hình tìm kiếm có nhiều bộ lọc tùy chọn, việc khai báo một derived query cho từng tổ hợp điều kiện sẽ nhanh chóng trở nên khó bảo trì. `@Query` giải quyết được truy vấn tùy chỉnh, nhưng nếu chỉ cần thay đổi phần điều kiện `WHERE` trong truy vấn mà Spring Data Neo4j đã biết cách sinh, ta có thể dùng **`CypherdslConditionExecutor`**.
+When a search screen has many optional filters, declaring a derived query for every combination of conditions quickly becomes difficult to maintain. `@Query` handles custom queries, but if you only need to vary the `WHERE` condition in a query that Spring Data Neo4j already knows how to generate, you can use **`CypherdslConditionExecutor`**.
 
-Đây là một repository extension của Spring Data Neo4j. Repository chỉ cần kế thừa thêm interface này để nhận các đối tượng `Condition` được tạo bằng Cypher-DSL. SDN tiếp tục tạo truy vấn và ánh xạ entity theo domain model; điều kiện do ứng dụng cung cấp được bổ sung vào truy vấn đó.
+This is a Spring Data Neo4j repository extension. A repository only needs to extend this interface to accept `Condition` objects built with Cypher-DSL. SDN continues to generate the query and map entities according to the domain model; the application-supplied condition is appended to that query.
 
-## 1. CypherdslConditionExecutor giải quyết vấn đề gì?
+## 1. What Problem Does CypherdslConditionExecutor Solve?
 
-`CypherdslConditionExecutor<T>` là một interface trong package:
+`CypherdslConditionExecutor<T>` is an interface in the package:
 
 ```java
 org.springframework.data.neo4j.repository.support.CypherdslConditionExecutor
 ```
 
-Nó có thể được thêm vào repository để thực hiện các truy vấn domain với điều kiện động. API này có từ Spring Data Neo4j 6.1 và được đánh dấu ổn định trong tài liệu API.
+It can be added to a repository to execute domain queries with dynamic conditions. This API has been available since Spring Data Neo4j 6.1 and is marked stable in the API documentation.
 
-Thay vì tự viết toàn bộ câu Cypher, ứng dụng xây dựng một `Condition` bằng Cypher-DSL. SDN dùng condition đó để bổ sung phần lọc vào truy vấn được tạo từ entity metadata. Vì vậy, kết quả vẫn được ánh xạ về kiểu domain `T` của repository.
+Instead of writing the entire Cypher query manually, the application builds a `Condition` with Cypher-DSL. SDN uses that condition to append filtering to the query generated from entity metadata. Therefore, results are still mapped to the repository's domain type `T`.
 
-Ví dụ, một form tìm kiếm người dùng có thể chỉ gửi tên hoặc trạng thái. Ở request này chỉ lọc theo tên; request khác có thể lọc theo tên và trạng thái. Service xây dựng condition tương ứng rồi gọi cùng một repository method.
+For example, a user search form might send only a name or a status. One request filters only by name; another filters by both name and status. The service builds the appropriate condition and calls the same repository method.
 
-## 2. Thêm CypherdslConditionExecutor vào repository
+## 2. Adding CypherdslConditionExecutor to a Repository
 
-Giả sử có entity `Person`:
+Suppose you have a `Person` entity:
 
 ```java
 @Node("Person")
@@ -35,7 +35,7 @@ public class Person {
 }
 ```
 
-Repository kế thừa cả `Neo4jRepository` và `CypherdslConditionExecutor`:
+The repository extends both `Neo4jRepository` and `CypherdslConditionExecutor`:
 
 ```java
 import org.springframework.data.neo4j.repository.Neo4jRepository;
@@ -47,11 +47,11 @@ public interface PersonRepository
 }
 ```
 
-Tham số generic `Person` phải là kiểu domain mà repository quản lý. Sau khi thêm interface, Spring Data Neo4j cung cấp implementation cho extension thông qua repository infrastructure; không cần tự viết lớp triển khai `CypherdslConditionExecutor`.
+The generic parameter `Person` must be the domain type managed by the repository. After adding the interface, Spring Data Neo4j provides the extension's implementation through the repository infrastructure; there is no need to write a `CypherdslConditionExecutor` implementation class yourself.
 
-## 3. Tạo Node và Property bằng Cypher-DSL
+## 3. Creating Nodes and Properties with Cypher-DSL
 
-Cypher-DSL biểu diễn các thành phần của truy vấn bằng object Java. Để tạo condition cho `Person`, trước hết khai báo node và các property cần lọc:
+Cypher-DSL represents query components as Java objects. To build a condition for `Person`, first declare the node and properties to filter:
 
 ```java
 import org.neo4j.cypherdsl.core.Cypher;
@@ -65,15 +65,15 @@ Property lastName = person.property("lastName");
 Property status = person.property("status");
 ```
 
-`Cypher.node("Person")` tạo node có label `Person`; `named("person")` đặt symbolic name cho node trong biểu thức DSL. Các lời gọi `property(...)` tạo tham chiếu đến property trên node đó.
+`Cypher.node("Person")` creates a node with the `Person` label; `named("person")` sets the symbolic name for the node in the DSL expression. The `property(...)` calls create references to properties on that node.
 
-Tên symbolic name phải tương ứng với biến root mà SDN dùng trong truy vấn được sinh. Ví dụ domain type `Person` thường được tham chiếu bằng biến `person` trong condition. Khi dùng condition trên entity hoặc relationship liên quan, cần dùng đúng symbolic name mà truy vấn sinh ra; không nên tự đặt tên tùy ý rồi giả định SDN sẽ tự nối các biến đó vào query.
+The symbolic name must match the root variable SDN uses in the generated query. For instance, the `Person` domain type is typically referenced by the `person` variable in conditions. When using conditions on related entities or relationships, use the exact symbolic name produced by the generated query; do not pick an arbitrary name assuming SDN will automatically wire those variables into the query.
 
-## 4. Tạo Condition và thực thi findAll
+## 4. Building Conditions and Executing findAll
 
-Cypher-DSL cho phép tạo các biểu thức so sánh và kết hợp chúng bằng `and`, `or`, `not` cùng các toán tử phù hợp.
+Cypher-DSL allows creating comparison expressions and combining them with `and`, `or`, `not`, and appropriate operators.
 
-Ví dụ tìm người có tên `An` hoặc họ `Nguyen`:
+Example finding people with first name `An` or last name `Nguyen`:
 
 ```java
 import java.util.Collection;
@@ -87,15 +87,15 @@ Condition condition = firstName.eq(Cypher.parameter("firstName", "An"))
 Collection<Person> people = personRepository.findAll(condition);
 ```
 
-Trong ví dụ:
+In this example:
 
-- `firstName.eq(...)` tạo điều kiện bằng trên property `firstName`.
-- `lastName.eq(...)` tạo điều kiện bằng trên property `lastName`.
-- `or(...)` kết hợp hai điều kiện thành một biểu thức OR.
-- `Cypher.parameter(name, value)` tạo tham số có tên và gắn giá trị cần truyền.
-- `findAll(condition)` yêu cầu SDN sinh truy vấn domain, bổ sung condition và ánh xạ kết quả thành `Person`.
+- `firstName.eq(...)` creates an equality condition on the `firstName` property.
+- `lastName.eq(...)` creates an equality condition on the `lastName` property.
+- `or(...)` combines the two conditions into an OR expression.
+- `Cypher.parameter(name, value)` creates a named parameter and binds the value to pass.
+- `findAll(condition)` asks SDN to generate the domain query, append the condition, and map results to `Person`.
 
-Condition tương ứng về mặt logic với:
+The condition corresponds logically to:
 
 ```cypher
 MATCH (person:Person)
@@ -104,11 +104,11 @@ WHERE person.firstName = $firstName
 RETURN person
 ```
 
-Đây là cách minh họa ý nghĩa của condition; câu truy vấn thực tế được Spring Data Neo4j sinh dựa trên metadata entity và có thể chứa thêm phần ánh xạ quan hệ.
+This illustrates the meaning of the condition; the actual query generated by Spring Data Neo4j is based on entity metadata and may include additional relationship mapping clauses.
 
-## 5. Dùng tham số thay cho nối chuỗi
+## 5. Using Parameters Instead of String Concatenation
 
-Giá trị tìm kiếm thường đến từ request của người dùng. Hãy truyền chúng qua parameter của Cypher-DSL:
+Search values usually come from user requests. Pass them via Cypher-DSL parameters:
 
 ```java
 Condition condition = firstName.eq(
@@ -120,21 +120,21 @@ Condition condition = firstName.eq(
 Collection<Person> people = personRepository.findAll(condition);
 ```
 
-Các giá trị được gắn với placeholder có tên. Không ghép chuỗi đầu vào vào một đoạn Cypher rồi cố biến đoạn đó thành condition. Parameter giúp dữ liệu được xử lý như giá trị, giữ cấu trúc truy vấn ổn định và tránh để input trở thành cú pháp truy vấn.
+Values are bound to named placeholders. Never concatenate input strings into a Cypher snippet and try to turn that snippet into a condition. Parameters ensure data is treated as values, keep the query structure stable, and prevent input from becoming query syntax.
 
-Cypher-DSL cũng cung cấp `Cypher.anonParameter(value)` khi không cần đặt tên tham số tường minh:
+Cypher-DSL also provides `Cypher.anonParameter(value)` when an explicit parameter name is unnecessary:
 
 ```java
 Condition condition = firstName.eq(Cypher.anonParameter("An"));
 ```
 
-Tham số ẩn danh phù hợp với biểu thức ngắn. Với condition được tạo từ nhiều bộ lọc hoặc cần dễ theo dõi khi debug, tham số có tên thường rõ ràng hơn.
+Anonymous parameters suit short expressions. For conditions built from multiple filters or needing easy tracing during debugging, named parameters are usually clearer.
 
-Không dùng `Cypher.literalOf(...)` cho dữ liệu request thông thường chỉ để tránh khai báo parameter. Literal là giá trị được đưa trực tiếp vào biểu thức được render; parameter là lựa chọn phù hợp hơn cho dữ liệu đầu vào.
+Do not use `Cypher.literalOf(...)` for ordinary request data just to avoid declaring parameters. A literal is a value embedded directly into the rendered expression; parameters are the proper choice for input data.
 
-## 6. Kết hợp điều kiện động trong service
+## 6. Combining Dynamic Conditions in a Service
 
-Một lợi ích chính của extension là service có thể tạo condition theo những trường người dùng thực sự nhập. Ví dụ:
+A primary benefit of the extension is that the service can build conditions based on the fields the user actually supplied. For example:
 
 ```java
 public Collection<Person> search(PersonSearchRequest request) {
@@ -156,15 +156,15 @@ public Collection<Person> search(PersonSearchRequest request) {
 }
 ```
 
-Trong ví dụ, `firstName` là bộ lọc bắt buộc; `status` chỉ được thêm nếu request có giá trị. Nếu mọi trường đều tùy chọn, hãy xử lý riêng trường hợp không có điều kiện nào: gọi `findAll()` của repository hoặc trả về kết quả rỗng theo quy tắc API, thay vì tạo một `Condition` giả.
+In this example, `firstName` is a required filter; `status` is added only if the request provides a value. If all fields are optional, handle the case with no conditions explicitly: call the repository's `findAll()` or return an empty result according to your API rules, instead of creating a dummy `Condition`.
 
-Nên validate request trước khi tạo condition: trim chuỗi, giới hạn độ dài, kiểm tra mã trạng thái và giới hạn kích thước trang. Các tên label, relationship type và property trong Cypher-DSL nên được định nghĩa trong mã ứng dụng, không lấy trực tiếp từ chuỗi tùy ý của người dùng.
+Validate the request before constructing conditions: trim strings, enforce length limits, validate status codes, and cap page sizes. Label names, relationship types, and property names in Cypher-DSL should be defined in application code, never taken directly from arbitrary user strings.
 
-## 7. Sắp xếp kết quả
+## 7. Sorting Results
 
-`CypherdslConditionExecutor` có overload nhận `SortItem` của Cypher-DSL hoặc `Sort` của Spring Data.
+`CypherdslConditionExecutor` has overloads accepting Cypher-DSL `SortItem` or Spring Data `Sort`.
 
-Sắp xếp bằng `SortItem`:
+Sorting with `SortItem`:
 
 ```java
 Collection<Person> people = personRepository.findAll(
@@ -173,7 +173,7 @@ Collection<Person> people = personRepository.findAll(
 );
 ```
 
-Có thể kết hợp nhiều tiêu chí:
+Multiple criteria can be combined:
 
 ```java
 Collection<Person> people = personRepository.findAll(
@@ -183,7 +183,7 @@ Collection<Person> people = personRepository.findAll(
 );
 ```
 
-Hoặc sử dụng `Sort` của Spring Data:
+Or using Spring Data `Sort`:
 
 ```java
 Collection<Person> people = personRepository.findAll(
@@ -193,11 +193,11 @@ Collection<Person> people = personRepository.findAll(
 );
 ```
 
-Hai cách sắp xếp là các overload khác nhau. Chọn một cách phù hợp với phần còn lại của ứng dụng và bảo đảm property dùng để sort tồn tại trong entity mapping.
+These two sorting approaches are separate overloads. Pick one consistent with the rest of your application and verify that the sort properties exist in the entity mapping.
 
-## 8. Phân trang, đếm và kiểm tra tồn tại
+## 8. Pagination, Counting, and Existence Checks
 
-Ngoài `findAll(condition)`, extension cung cấp các thao tác đọc thường gặp:
+Besides `findAll(condition)`, the extension provides common read operations:
 
 ```java
 Page<Person> page = personRepository.findAll(
@@ -210,34 +210,34 @@ long total = personRepository.count(condition);
 boolean hasMatch = personRepository.exists(condition);
 ```
 
-`Pageable` cho phép chỉ định số trang, kích thước trang và sort. `count` đếm số entity phù hợp với condition; `exists` kiểm tra có kết quả nào phù hợp hay không.
+`Pageable` lets you specify page number, page size, and sort order. `count` counts entities matching the condition; `exists` checks whether any matching result exists.
 
-Khi chỉ cần một entity:
+When only a single entity is needed:
 
 ```java
 Optional<Person> person = personRepository.findOne(condition);
 ```
 
-Chỉ dùng `findOne` nếu điều kiện được kỳ vọng khớp tối đa một entity. Nếu nhiều entity thỏa condition, phương thức sẽ báo lỗi kết quả không duy nhất. Khi kết quả có thể có nhiều phần tử, dùng `findAll`, hoặc dùng `findAll` với `Pageable` nếu cần phân trang.
+Only use `findOne` if the condition is expected to match at most one entity. If multiple entities satisfy the condition, the method throws a non-unique result error. When multiple items may match, use `findAll`, or `findAll` with `Pageable` if pagination is needed.
 
-Các phương thức chính của API imperative gồm:
+The main methods of the imperative API include:
 
-| Phương thức | Kết quả | Mục đích |
+| Method | Result | Purpose |
 |---|---|---|
-| `findAll(condition)` | `Collection<T>` | Lấy tất cả entity phù hợp |
-| `findAll(condition, sort)` | `Collection<T>` | Lấy entity và sắp xếp |
-| `findAll(condition, pageable)` | `Page<T>` | Lấy một trang kết quả |
-| `findOne(condition)` | `Optional<T>` | Lấy tối đa một entity |
-| `count(condition)` | `long` | Đếm kết quả |
-| `exists(condition)` | `boolean` | Kiểm tra có kết quả |
+| `findAll(condition)` | `Collection<T>` | Fetch all matching entities |
+| `findAll(condition, sort)` | `Collection<T>` | Fetch entities with sorting |
+| `findAll(condition, pageable)` | `Page<T>` | Fetch one page of results |
+| `findOne(condition)` | `Optional<T>` | Fetch at most one entity |
+| `count(condition)` | `long` | Count matching results |
+| `exists(condition)` | `boolean` | Check if any result exists |
 
-## 9. Dùng condition trên quan hệ đã ánh xạ
+## 9. Using Conditions on Mapped Relationships
 
-Cypher-DSL có thể tạo condition từ property của node hoặc relationship. Tuy nhiên, `CypherdslConditionExecutor` bổ sung condition vào truy vấn domain do SDN sinh; nó không tự tạo một traversal tùy ý giống như khi viết toàn bộ `MATCH` bằng Cypher.
+Cypher-DSL can create conditions from node or relationship properties. However, `CypherdslConditionExecutor` appends conditions to an SDN-generated domain query; it does not construct arbitrary traversals the way writing a full `MATCH` in Cypher does.
 
-Nếu muốn lọc theo property của node liên quan hoặc relationship đã ánh xạ, cần tham chiếu đúng symbolic name của node/relationship trong query do SDN tạo. Các tên này phụ thuộc cấu trúc entity và cách SDN sinh truy vấn. Hãy kiểm tra query được render/log trong phiên bản đang dùng trước khi xây dựng condition phụ thuộc vào các biến liên quan.
+If you want to filter by properties of mapped related nodes or relationships, you must reference the exact symbolic name of the node/relationship in the SDN-generated query. These names depend on the entity structure and how SDN generates queries. Inspect the rendered/logged query in your target version before building conditions that rely on related variables.
 
-Ví dụ về mặt ý tưởng, một điều kiện trên node liên quan có dạng:
+Conceptually, a condition on a related node looks like:
 
 ```java
 Node department = Cypher.node("Department").named("department");
@@ -248,79 +248,79 @@ Condition departmentCondition = departmentCode.eq(
 );
 ```
 
-Condition này chỉ hoạt động khi symbolic name `department` tồn tại trong truy vấn được SDN sinh cho domain model tương ứng. Không thể chỉ khai báo một node DSL mới rồi kỳ vọng executor tự thêm relationship đến node đó.
+This condition only works if the symbolic name `department` exists in the SDN-generated query for the corresponding domain model. You cannot simply declare a new DSL node and expect the executor to automatically add a relationship to that node.
 
-Nếu yêu cầu truy vấn cần tự xác định nhiều `MATCH`, lọc relationship tùy ý, `OPTIONAL MATCH`, aggregation hoặc trả về projection không theo entity, hãy dùng `@Query`, `Neo4jClient` hoặc `CypherdslStatementExecutor` thay vì cố nhồi toàn bộ logic vào `Condition`.
+If your query requirements need custom `MATCH` clauses, arbitrary relationship filtering, `OPTIONAL MATCH`, aggregations, or non-entity projections, use `@Query`, `Neo4jClient`, or `CypherdslStatementExecutor` instead of forcing all logic into a `Condition`.
 
-## 10. Phân biệt ConditionExecutor và StatementExecutor
+## 10. Distinguishing ConditionExecutor and StatementExecutor
 
-Hai extension đều sử dụng Cypher-DSL nhưng có mức kiểm soát khác nhau:
+Both extensions use Cypher-DSL but offer different levels of control:
 
-| Tiêu chí | `CypherdslConditionExecutor` | `CypherdslStatementExecutor` |
+| Criterion | `CypherdslConditionExecutor` | `CypherdslStatementExecutor` |
 |---|---|---|
-| Đầu vào | `Condition` | `Statement` hoàn chỉnh từ Cypher-DSL |
-| Phần truy vấn do SDN tạo | Có | Ứng dụng tự xây dựng statement |
-| Mục tiêu | Bổ sung điều kiện vào truy vấn domain | Kiểm soát đầy đủ cấu trúc truy vấn |
-| Kết quả | Domain type `T` của repository | Có thể làm việc với domain type hoặc projection |
-| Phù hợp | Bộ lọc động trên truy vấn entity đã ánh xạ | Truy vấn động phức tạp, graph shape hoặc projection riêng |
+| Input | `Condition` | Complete `Statement` from Cypher-DSL |
+| SDN-generated query part | Yes | Application builds the statement itself |
+| Goal | Append conditions to domain query | Full control over query structure |
+| Result | Repository domain type `T` | Can work with domain type or projection |
+| Suitable for | Dynamic filters on mapped entity queries | Complex dynamic queries, custom graph shapes, or projections |
 
-Nếu chỉ có điều kiện động, `CypherdslConditionExecutor` giữ code ngắn và tận dụng mapping của SDN. Nếu cần tự tạo pattern hoặc thay đổi hình dạng kết quả, `CypherdslStatementExecutor` là lựa chọn phù hợp hơn.
+If you only have dynamic conditions, `CypherdslConditionExecutor` keeps code concise and leverages SDN's mapping. If you need to define custom patterns or change the shape of the result, `CypherdslStatementExecutor` is the better choice.
 
-## 11. Reactive repository
+## 11. Reactive Repositories
 
-Với ứng dụng reactive, Spring Data Neo4j cung cấp `ReactiveCypherdslConditionExecutor<T>` trong package `org.springframework.data.neo4j.repository.support`. Repository reactive có thể kế thừa extension tương ứng để bổ sung condition vào truy vấn được sinh.
+For reactive applications, Spring Data Neo4j provides `ReactiveCypherdslConditionExecutor<T>` in the `org.springframework.data.neo4j.repository.support` package. Reactive repositories can extend the corresponding extension to append conditions to generated queries.
 
-Hãy dùng đúng cặp abstraction:
+Use matching abstraction pairs:
 
-- Imperative: `Neo4jRepository<T, ID>` và `CypherdslConditionExecutor<T>`.
-- Reactive: `ReactiveNeo4jRepository<T, ID>` và `ReactiveCypherdslConditionExecutor<T>`.
+- Imperative: `Neo4jRepository<T, ID>` and `CypherdslConditionExecutor<T>`.
+- Reactive: `ReactiveNeo4jRepository<T, ID>` and `ReactiveCypherdslConditionExecutor<T>`.
 
-Không trộn repository imperative với executor reactive hoặc ngược lại. Trong luồng reactive, giữ publisher xuyên suốt service/controller và tránh gọi blocking repository bên trong reactive pipeline.
+Do not mix imperative repositories with reactive executors or vice versa. In a reactive flow, keep publishers end-to-end across service/controller layers and avoid calling blocking repositories inside a reactive pipeline.
 
-## 12. Kiểm thử condition và kết quả repository
+## 12. Testing Conditions and Repository Results
 
-Nên kiểm thử cả biểu thức condition lẫn kết quả được ánh xạ từ database. Một kịch bản đơn giản:
+Test both the condition expressions and the entities mapped from the database. A simple scenario:
 
-1. Tạo ba node `Person`: An Nguyen, An Tran và Bình Nguyen.
-2. Tạo condition `firstName = 'An' OR lastName = 'Nguyen'`.
-3. Gọi `findAll(condition)` và xác nhận cả ba node đều xuất hiện đúng một lần.
-4. Thêm sort theo `lastName` và xác nhận thứ tự.
-5. Gọi `count(condition)` và `exists(condition)` để xác nhận kết quả thống kê.
-6. Dùng `Pageable` và kiểm tra nội dung, tổng phần tử và số trang.
-7. Dùng `findOne` với condition duy nhất; kiểm tra riêng trường hợp condition khớp nhiều entity.
+1. Create three `Person` nodes: An Nguyen, An Tran, and Binh Nguyen.
+2. Build the condition `firstName = 'An' OR lastName = 'Nguyen'`.
+3. Call `findAll(condition)` and verify that all three nodes appear exactly once.
+4. Add sorting by `lastName` and verify the order.
+5. Call `count(condition)` and `exists(condition)` to verify aggregate checks.
+6. Use `Pageable` and verify content, total elements, and page count.
+7. Use `findOne` with a unique condition; separately test the case where a condition matches multiple entities.
 
-Ngoài ra, kiểm tra query khi condition dùng tham số có tên, chuỗi đặc biệt và giá trị đầu vào không hợp lệ. Chạy test với Neo4j cô lập để kết quả không phụ thuộc dữ liệu từ lần chạy trước.
+In addition, test queries when conditions use named parameters, special strings, and invalid input values. Run tests against an isolated Neo4j instance so results do not depend on leftover data from prior runs.
 
-## 13. Lỗi thường gặp
+## 13. Common Errors
 
-| Hiện tượng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | How to Fix |
 |---|---|---|
-| Không gọi được `findAll(Condition)` | Repository chưa kế thừa `CypherdslConditionExecutor<T>` hoặc import sai package | Thêm đúng interface từ `org.springframework.data.neo4j.repository.support`. |
-| Condition không lọc đúng property | Property name hoặc symbolic name không khớp entity/query được sinh | Kiểm tra tên property Java và symbolic name của node root. |
-| Condition tham chiếu node liên quan nhưng query không có biến đó | Tự đặt symbolic name không thuộc generated query | Dùng biến thực tế từ query SDN sinh hoặc chuyển sang statement/query tùy chỉnh. |
-| Tham số bị nhầm thành literal | Nối chuỗi đầu vào hoặc render literal không phù hợp | Dùng `Cypher.parameter(...)` hoặc `Cypher.anonParameter(...)`. |
-| `findOne` báo nhiều kết quả | Condition không đủ tính duy nhất | Dùng `findAll`, thêm điều kiện hoặc chọn `Pageable`. |
-| Không phân trang/sort được | Dùng sai overload hoặc property sort không hợp lệ | Dùng `Pageable`, `Sort` hoặc `SortItem` đúng kiểu. |
-| Muốn tạo traversal mới nhưng chỉ có Condition | Nhầm ConditionExecutor với StatementExecutor | Dùng `CypherdslStatementExecutor`, `@Query` hoặc `Neo4jClient`. |
+| Cannot call `findAll(Condition)` | Repository does not extend `CypherdslConditionExecutor<T>` or wrong package imported | Extend the interface from `org.springframework.data.neo4j.repository.support`. |
+| Condition does not filter the expected property | Property name or symbolic name does not match the entity/generated query | Verify Java property name and root node symbolic name. |
+| Condition references related node missing from query | Arbitrary symbolic name not present in generated query | Use the actual variable from SDN's generated query or switch to a custom statement/query. |
+| Parameter treated as literal | Input string concatenated or rendered as an inappropriate literal | Use `Cypher.parameter(...)` or `Cypher.anonParameter(...)`. |
+| `findOne` reports multiple results | Condition is not unique enough | Use `findAll`, add conditions, or choose `Pageable`. |
+| Pagination/sorting fails | Wrong overload used or invalid sort property | Use `Pageable`, `Sort`, or `SortItem` with proper types. |
+| Need a new traversal but only have `Condition` | Confused ConditionExecutor with StatementExecutor | Use `CypherdslStatementExecutor`, `@Query`, or `Neo4jClient`. |
 
-## 14. Quy trình áp dụng
+## 14. Adoption Workflow
 
-1. Xác định repository đang quản lý entity nào và các property cần lọc.
-2. Kế thừa `CypherdslConditionExecutor<T>` cùng `Neo4jRepository<T, ID>`.
-3. Tạo node DSL có label và symbolic name tương ứng với root node của truy vấn SDN sinh.
-4. Lấy các `Property` từ node rồi xây dựng `Condition` bằng toán tử phù hợp.
-5. Truyền dữ liệu đầu vào qua named hoặc anonymous parameter.
-6. Gọi `findAll`, `findOne`, `count`, `exists` hoặc overload có sort/pageable.
-7. Kiểm thử các nhánh AND/OR, tham số, kết quả trùng và trường hợp không có dữ liệu.
-8. Chuyển sang `CypherdslStatementExecutor` hoặc custom Cypher nếu cần toàn quyền điều khiển graph pattern và kết quả.
+1. Identify which entity the repository manages and which properties need filtering.
+2. Extend `CypherdslConditionExecutor<T>` alongside `Neo4jRepository<T, ID>`.
+3. Create a DSL node with the label and symbolic name matching the root node of SDN's generated query.
+4. Retrieve `Property` instances from the node and build a `Condition` using appropriate operators.
+5. Pass input data via named or anonymous parameters.
+6. Call `findAll`, `findOne`, `count`, `exists`, or overloads with sort/pageable.
+7. Test AND/OR branches, parameters, duplicate matches, and empty-result cases.
+8. Switch to `CypherdslStatementExecutor` or custom Cypher if you need full control over graph patterns and results.
 
-## 15. Ghi nhớ
+## 15. Key Takeaways
 
-`CypherdslConditionExecutor<T>` là extension cho repository Spring Data Neo4j, cho phép truyền `Condition` của Cypher-DSL vào các truy vấn domain do SDN tạo. Chỉ cần thêm interface này vào repository là có thể dùng `findAll`, `findOne`, `count`, `exists`, sort và pagination với điều kiện động.
+`CypherdslConditionExecutor<T>` is a Spring Data Neo4j repository extension that lets you pass Cypher-DSL `Condition` objects into SDN-generated domain queries. Simply adding this interface to a repository enables `findAll`, `findOne`, `count`, `exists`, sorting, and pagination with dynamic conditions.
 
-Hãy tạo node/property DSL với symbolic name khớp truy vấn được sinh, dùng parameter cho giá trị đầu vào và giữ condition trong phạm vi mà generated query hỗ trợ. Extension này phù hợp khi phần thay đổi chủ yếu là `WHERE`; nếu cần tự xây dựng `MATCH`, traversal, aggregation hoặc projection riêng, hãy chuyển sang `CypherdslStatementExecutor`, `@Query` hoặc `Neo4jClient`.
+Create DSL nodes/properties with symbolic names matching the generated query, use parameters for input values, and keep conditions within what the generated query supports. This extension fits best when changes are primarily in `WHERE`; if you need custom `MATCH`, traversals, aggregations, or projections, move to `CypherdslStatementExecutor`, `@Query`, or `Neo4jClient`.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Data Neo4j – CypherdslConditionExecutor API](https://docs.spring.io/spring-data/neo4j/docs/8.1.x/api/org/springframework/data/neo4j/repository/support/CypherdslConditionExecutor.html)
 - [Spring Data Neo4j – FAQ: Is @Query the only way to use custom queries?](https://docs.spring.io/spring-data/neo4j/reference/faq.html)

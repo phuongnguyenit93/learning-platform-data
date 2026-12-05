@@ -1,31 +1,31 @@
-# Giữ test kiến trúc độc lập và dễ chẩn đoán
+# Keeping Architecture Tests Independent and Easy to Diagnose
 
-Architecture test có nhiệm vụ bảo vệ một quy tắc kiến trúc cụ thể, chẳng hạn dependency graph không có chu trình, module chỉ truy cập API được công khai hoặc domain layer không phụ thuộc vào web layer. Khi mỗi test kiểm tra một nhóm quy tắc rõ ràng, có tên dễ hiểu và phạm vi package chính xác, nhóm phát triển có thể xác định nguyên nhân thất bại nhanh hơn.
+Architecture tests exist to protect specific architectural rules, such as ensuring the dependency graph has no cycles, modules only access exposed APIs, or the domain layer does not depend on the web layer. When each test verifies a clear rule group with a descriptive name and accurate package scope, the development team can identify the root cause of failures much faster.
 
-Với Spring Modulith, nên tách kiểm tra module boundary bằng `ApplicationModules.verify()` khỏi các quy tắc layering riêng của ứng dụng khi chúng có thể được kiểm tra độc lập bằng ArchUnit. Các bài kiểm tra này thường không cần khởi tạo Spring `ApplicationContext`, database hoặc message broker. Chúng chỉ cần phân tích cấu trúc code đã biên dịch, nên có thể chạy nhanh và ổn định trong CI.
+With Spring Modulith, module boundary checks using `ApplicationModules.verify()` should be separated from application-specific layering rules when those can be verified independently with ArchUnit. These tests typically do not need to initialize a Spring `ApplicationContext`, database, or message broker. They only need to analyze compiled code structure, so they can run quickly and reliably in CI.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Tổ chức architecture test độc lập với integration test và Spring context test.
-- Tách kiểm tra module boundary khỏi các quy tắc layering riêng.
-- Đặt tên `ArchRule` để thông báo lỗi nêu rõ quy tắc bị vi phạm.
-- Thu hẹp package pattern để tránh bắt nhầm lớp ngoài phạm vi.
-- Chọn giữa `ArchRule.check()` độc lập và `VerificationOptions` tích hợp với Spring Modulith.
-- Tránh chia sẻ trạng thái kiểm tra khiến kết quả phụ thuộc thứ tự chạy test.
+- Organize architecture tests independently from integration tests and Spring context tests.
+- Separate module boundary verification from custom layering rules.
+- Name `ArchRule` instances so error messages clearly state the violated rule.
+- Narrow package patterns to avoid matching classes outside the intended scope.
+- Choose between standalone `ArchRule.check()` and `VerificationOptions` integrated with Spring Modulith.
+- Avoid shared test state that makes results depend on test execution order.
 
-## 1. Mỗi architecture test nên bảo vệ một ý định rõ ràng
+## 1. Each architecture test should protect one clear intent
 
-Một architecture test tốt trả lời một câu hỏi cụ thể:
+A good architecture test answers one specific question:
 
-- Module graph có không có chu trình không?
-- Module có truy cập package nội bộ của module khác không?
-- Domain layer có phụ thuộc vào web adapter không?
-- Application layer có phụ thuộc vào bootstrap configuration không?
-- Adapter có gọi trực tiếp adapter của module khác không?
+- Is the module graph acyclic?
+- Does any module access internal packages of another module?
+- Does the domain layer depend on web adapters?
+- Does the application layer depend on bootstrap configuration?
+- Does an adapter directly call an adapter in another module?
 
-Nếu gộp tất cả quy tắc vào một test lớn, một lần chạy thất bại có thể tạo ra nhiều thông báo khó phân loại. Tách các nhóm kiểm tra theo ý định giúp tên test chỉ ra khu vực cần xem trước.
+If all rules are combined into one large test, a single failure can produce many messages that are hard to categorize. Separating test groups by intent lets the test name point directly to the area to inspect first.
 
-Ví dụ, dùng một test riêng cho quy tắc module của Spring Modulith:
+For example, use a dedicated test for Spring Modulith's module rules:
 
 ```java
 package com.acme.shop.architecture;
@@ -43,13 +43,13 @@ class ModuleStructureTests {
 }
 ```
 
-Test này tập trung vào module arrangement: chu trình, quyền truy cập package và `allowedDependencies` đã khai báo. Tên test cho biết rõ đây là kiểm tra ranh giới giữa application module.
+This test focuses on module arrangement: cycles, package access rights, and declared `allowedDependencies`. The test name clearly indicates that it verifies boundaries between application modules.
 
-## 2. Giữ architecture test độc lập với Spring context
+## 2. Keep architecture tests independent of the Spring context
 
-`ApplicationModules.of(ShopApplication.class)` phân tích codebase để tạo module model. Lời gọi này không cần khởi động Spring Boot application context. Vì vậy, một architecture test cơ bản thường chỉ cần JUnit và Spring Modulith core.
+`ApplicationModules.of(ShopApplication.class)` analyzes the codebase to construct the module model. This call does not require starting a Spring Boot application context. Therefore, a basic architecture test typically only needs JUnit and Spring Modulith core.
 
-Không cần thêm `@SpringBootTest` cho test chỉ xác minh package và dependency graph:
+There is no need to add `@SpringBootTest` to tests that only verify packages and the dependency graph:
 
 ```java
 @SpringBootTest
@@ -62,23 +62,23 @@ class ModuleStructureTests {
 }
 ```
 
-Annotation `@SpringBootTest` làm test khởi tạo context, có thể kéo theo auto-configuration, bean wiring, cấu hình môi trường và kết nối hạ tầng. Những thành phần đó không cần thiết cho kiểm tra cấu trúc tĩnh và có thể khiến test chậm hoặc thất bại vì một dịch vụ ngoài không liên quan đến quy tắc đang kiểm tra.
+The `@SpringBootTest` annotation forces the test to initialize a context, which can pull in auto-configuration, bean wiring, environment settings, and infrastructure connections. Those components are unnecessary for static structure checks and can cause tests to run slowly or fail due to an external service unrelated to the rule under test.
 
-Một test kiến trúc tĩnh nên có đặc điểm:
+A static architecture test should have these characteristics:
 
-- Không khởi tạo `ApplicationContext` nếu chỉ kiểm tra cấu trúc package và type dependency.
-- Không cần database, broker, filesystem bên ngoài hoặc HTTP service.
-- Không phụ thuộc profile hay biến môi trường để quyết định kết quả của quy tắc tĩnh.
-- Không cần chạy trước một test khác để tạo dữ liệu hoặc thiết lập trạng thái.
-- Có thể chạy lặp lại với cùng codebase và cho cùng kết quả.
+- Does not initialize an `ApplicationContext` if it only checks package structure and type dependencies.
+- Requires no database, broker, external filesystem, or HTTP service.
+- Does not depend on profiles or environment variables to determine the outcome of a static rule.
+- Does not need to run after another test that creates data or sets up state.
+- Runs deterministically on the same codebase and produces the same result.
 
-`@ApplicationModuleTest` có mục đích khác: nó tạo test context cho một module và các dependency được chọn để kiểm tra hành vi của bean, event hoặc tích hợp trong module. Hãy dùng nó cho module integration test; dùng `ApplicationModules.verify()` cho architecture test tĩnh.
+`@ApplicationModuleTest` serves a different purpose: it creates a test context for a module and selected dependencies to test bean behavior, events, or integration within a module. Use it for module integration tests; use `ApplicationModules.verify()` for static architecture tests.
 
-## 3. Tách module boundary test khỏi layering rule
+## 3. Separate module boundary tests from layering rules
 
-Spring Modulith kiểm tra ranh giới application module. ArchUnit cho phép nhóm định nghĩa các quy tắc riêng bên trong module hoặc giữa các layer.
+Spring Modulith checks application module boundaries. ArchUnit allows teams to define custom rules inside modules or across layers.
 
-Ví dụ, dự án muốn domain model không phụ thuộc web adapter. Quy tắc này không đồng nghĩa với module boundary, vì cả hai package `domain` và `web` có thể nằm trong cùng một application module.
+For example, the project wants the domain model not to depend on web adapters. This rule is not synonymous with module boundaries, because both the `domain` and `web` packages may reside in the same application module.
 
 ```java
 package com.acme.shop.architecture;
@@ -108,22 +108,22 @@ class DomainLayerArchitectureTests {
 }
 ```
 
-`ClassFileImporter` nạp các Java type trong package ứng dụng để ArchUnit phân tích. `ArchRule.check(classes)` thực thi duy nhất quy tắc đã khai báo. Khi vi phạm, thông báo của ArchUnit nêu tên rule và các quan hệ phụ thuộc không hợp lệ.
+`ClassFileImporter` loads the Java types in the application package for ArchUnit to analyze. `ArchRule.check(classes)` executes only the declared rule. On violation, ArchUnit's message states the rule name and the invalid dependencies.
 
-Với cách tổ chức này, có thể phân biệt kết quả:
+With this organization, results can be cleanly distinguished:
 
-| Test | Phạm vi |
+| Test | Scope |
 |---|---|
-| `ModuleStructureTests` | Ranh giới giữa application module theo Spring Modulith |
-| `DomainLayerArchitectureTests` | Domain layer không phụ thuộc web layer |
-| `ApplicationLayerArchitectureTests` | Application layer không phụ thuộc bootstrap hoặc adapter cụ thể |
-| `AdapterArchitectureTests` | Quy tắc riêng giữa các adapter |
+| `ModuleStructureTests` | Boundaries between application modules per Spring Modulith |
+| `DomainLayerArchitectureTests` | Domain layer does not depend on web layer |
+| `ApplicationLayerArchitectureTests` | Application layer does not depend on bootstrap or concrete adapters |
+| `AdapterArchitectureTests` | Custom rules between adapters |
 
-Nếu một quy tắc layering thất bại, test của nó cho biết chính xác invariant nào bị phá vỡ mà không cần đọc toàn bộ báo cáo module verification.
+If a layering rule fails, its test tells you the exact invariant that was broken without needing to read through the entire module verification report.
 
-## 4. Đặt tên rule và phạm vi package để lỗi dễ hiểu
+## 4. Name rules and scope packages so errors are clear
 
-Tên biến hoặc tên rule nên mô tả điều kiện kiến trúc bằng ngôn ngữ của nhóm. ArchUnit hỗ trợ `.as(...)` để đặt mô tả cho rule:
+Variable or rule names should describe the architectural condition in the team's terminology. ArchUnit supports `.as(...)` to provide a rule description:
 
 ```java
 private static final ArchRule APPLICATION_MUST_NOT_DEPEND_ON_BOOTSTRAP = noClasses()
@@ -133,21 +133,21 @@ private static final ArchRule APPLICATION_MUST_NOT_DEPEND_ON_BOOTSTRAP = noClass
         .as("application code must not depend on bootstrap configuration");
 ```
 
-Tên `APPLICATION_MUST_NOT_DEPEND_ON_BOOTSTRAP` cho biết invariant trong code; mô tả `.as(...)` xuất hiện trong báo cáo lỗi để người đọc biết rule đang bảo vệ điều gì.
+The name `APPLICATION_MUST_NOT_DEPEND_ON_BOOTSTRAP` conveys the invariant in code; the `.as(...)` description appears in the error report so readers know what the rule protects.
 
-Phạm vi package cũng cần chính xác. Pattern `..domain..` có thể khớp mọi package có segment `domain` trong namespace được import. Nếu dự án chứa nhiều ứng dụng hoặc thư viện trong cùng classpath, hãy giới hạn root, ví dụ `com.acme.shop..domain..`.
+Package scopes must also be precise. The pattern `..domain..` can match every package containing a `domain` segment in the imported namespace. If the project includes multiple applications or libraries on the same classpath, restrict the root, such as `com.acme.shop..domain..`.
 
-Không nên tạo một rule như:
+Do not write a rule like:
 
 ```java
 noClasses().should().dependOnClassesThat().resideInAnyPackage("..internal..", "..impl..");
 ```
 
-cho toàn bộ codebase nếu có những package `internal` hợp lệ trong cùng module hoặc thư viện ngoài. Rule quá rộng dễ tạo nhiều false positive và khiến nhóm mất niềm tin vào architecture test. Hãy xác định rõ lớp nguồn, lớp đích và ranh giới mà nhóm muốn bảo vệ.
+for the entire codebase if valid `internal` packages exist within the same module or external libraries. Overly broad rules easily produce false positives and erode team trust in architecture tests. Clearly define the source classes, target classes, and boundaries the team wants to protect.
 
-## 5. Một test cho một quy tắc độc lập
+## 5. One test per independent rule
 
-Nếu có nhiều quy tắc layering, hãy đặt mỗi quy tắc trong một test riêng hoặc một test class theo nhóm layer. Ví dụ:
+If there are multiple layering rules, place each rule in its own test or in a test class grouped by layer. For example:
 
 ```java
 import com.tngtech.archunit.core.domain.JavaClasses;
@@ -185,11 +185,11 @@ class ApplicationLayerArchitectureTests {
 }
 ```
 
-Mỗi test có tên riêng và chỉ thực thi một rule. Khi một test thất bại, tên test và tên rule giúp xác định invariant bị vi phạm. Có thể tách mỗi nhóm rule thành class riêng nếu muốn kết quả báo cáo CI ngắn và dễ điều hướng hơn.
+Each test has its own name and executes only one rule. When a test fails, the test name and rule name pinpoint the violated invariant. You can split each rule group into its own class if you want CI reports to be shorter and easier to navigate.
 
-## 6. Khi nào nên tích hợp rule với `VerificationOptions`?
+## 6. When should you integrate rules with `VerificationOptions`?
 
-Nếu muốn custom ArchUnit rule chạy trong cùng lần xác minh module model của Spring Modulith, hãy đăng ký bằng `VerificationOptions`:
+If you want custom ArchUnit rules to run in the same Spring Modulith module model verification pass, register them using `VerificationOptions`:
 
 ```java
 import com.acme.shop.ShopApplication;
@@ -218,17 +218,17 @@ class ModuleAndLayerVerificationTests {
 }
 ```
 
-`andAdditionalVerifications()` giữ các additional verification mặc định và bổ sung rule riêng. Cách này phù hợp khi muốn một architecture gate duy nhất xác minh cả module boundary lẫn layering.
+`andAdditionalVerifications()` retains default additional verifications and appends custom rules. This approach fits when you want a single architecture gate verifying both module boundaries and layering.
 
-Tuy nhiên, khi nhiều custom rule được truyền trong cùng một lần verify, báo cáo có thể chứa nhiều nhóm vi phạm cùng lúc. Nếu mục tiêu là chẩn đoán từng invariant độc lập, có thể kiểm tra từng `ArchRule` bằng `check()` như phần trước. Nếu mục tiêu là một cổng kiến trúc tổng hợp, `VerificationOptions` giúp quản lý rule ở cùng nơi với module model.
+However, when multiple custom rules are passed in a single verify call, the report can contain multiple violation groups at once. If the goal is diagnosing each invariant independently, you can evaluate each `ArchRule` with `check()` as shown in the previous section. If the goal is a consolidated architecture gate, `VerificationOptions` keeps rules managed alongside the module model.
 
-`withAdditionalVerifications()` thay thế nhóm additional verification mặc định; chỉ dùng khi chủ đích là thay tập rule bổ sung. Các kiểm tra cốt lõi của Spring Modulith vẫn được thực hiện.
+`withAdditionalVerifications()` replaces the default additional verification group; only use it when intending to replace the additional rule set. Spring Modulith's core checks still execute.
 
-## 7. Tránh phụ thuộc vào thứ tự và trạng thái giữa các test
+## 7. Avoid order and state dependencies between tests
 
-Mỗi test nên tự tạo đối tượng cần thiết và có thể chạy riêng. Không chia sẻ một instance `ApplicationModules` đã được xác minh giữa các test cần chạy những tập options khác nhau.
+Each test should construct the objects it needs and be able to run independently. Do not share an already verified `ApplicationModules` instance across tests that need to run different option sets.
 
-Ví dụ, test sau có thể gây nhầm lẫn khi tái sử dụng cùng instance:
+For example, the following test can cause confusion when reusing the same instance:
 
 ```java
 class SharedModuleModelTests {
@@ -248,9 +248,9 @@ class SharedModuleModelTests {
 }
 ```
 
-`verify()` có thể không thực hiện lại việc xác minh nếu instance đó đã được xác minh. Vì vậy, test thứ hai có nguy cơ không chạy tập options mà nó muốn kiểm tra. Thứ tự chạy test cũng có thể ảnh hưởng kết quả.
+`verify()` may not re-run verification if that instance has already been verified. Therefore, the second test risks not running the option set it intends to check. Test execution order can also affect the outcome.
 
-Hãy tạo module model mới trong mỗi test:
+Create a new module model in each test:
 
 ```java
 @Test
@@ -264,26 +264,26 @@ void verifiesCustomRules() {
 }
 ```
 
-Hoặc dùng `detectViolations(options)` khi cần thực thi verification với options cụ thể và nhận đối tượng `Violations` để xử lý. API này thực hiện kiểm tra mỗi lần gọi. Đừng dùng static mutable state để lưu kết quả của một lần kiểm tra cho test khác.
+Or use `detectViolations(options)` when you need to run verification with specific options and obtain a `Violations` object for processing. This API runs the check on every call. Do not use static mutable state to store the result of one check for another test.
 
-## 8. Làm cho báo cáo lỗi có ích
+## 8. Make error reports helpful
 
-Một architecture test dễ chẩn đoán nên giúp người đọc trả lời nhanh ba câu hỏi:
+An easily diagnosable architecture test should help readers quickly answer three questions:
 
-1. Quy tắc nào bị vi phạm?
-2. Lớp hoặc package nào tạo ra vi phạm?
-3. Vì sao quy tắc đó tồn tại?
+1. Which rule was violated?
+2. Which class or package caused the violation?
+3. Why does that rule exist?
 
-Có thể cải thiện báo cáo bằng các cách:
+You can improve reports by:
 
-- Dùng tên test mô tả invariant, ví dụ `domainDoesNotDependOnWeb`.
-- Dùng `.as("...")` để đặt mô tả rõ cho `ArchRule`.
-- Giới hạn package pattern theo namespace ứng dụng.
-- Một test chỉ thực thi một rule khi cần chẩn đoán chi tiết.
-- Giữ nguyên thông báo vi phạm của ArchUnit hoặc Spring Modulith; tránh bắt exception rồi chỉ trả về một assertion boolean chung chung.
-- Không bỏ qua toàn bộ vi phạm bằng filter rộng chỉ để CI xanh.
+- Using test names that describe the invariant, e.g., `domainDoesNotDependOnWeb`.
+- Using `.as("...")` to give `ArchRule` a clear description.
+- Restricting package patterns to the application namespace.
+- Having one test run one rule when detailed diagnosis is needed.
+- Preserving the original ArchUnit or Spring Modulith violation messages; avoid catching exceptions only to return a generic boolean assertion.
+- Not ignoring all violations via broad filters just to make CI green.
 
-Ví dụ không nên làm:
+Example of what not to do:
 
 ```java
 @Test
@@ -296,11 +296,11 @@ void architectureIsFine() {
 }
 ```
 
-Test này nuốt lỗi kiến trúc và luôn thành công, nên không còn bảo vệ invariant nào. Hãy để exception truyền ra để JUnit đánh dấu test thất bại với thông báo gốc.
+This test swallows architecture errors and always passes, so it no longer protects any invariant. Let the exception propagate so JUnit marks the test failed with the original message.
 
-## 9. Đặt architecture test ở đâu trong dự án?
+## 9. Where should architecture tests live in the project?
 
-Một cấu trúc test source set dễ tìm có thể như sau:
+An easy-to-find test source set layout can look like this:
 
 ```text
 src/test/java
@@ -315,34 +315,34 @@ src/test/java
         └── InventoryModuleTests.java
 ```
 
-Nhóm `architecture` chứa các test tĩnh áp dụng cho toàn ứng dụng. Test nghiệp vụ hoặc module integration đặt gần module tương ứng để người phát triển dễ tìm. Đây là quy ước tổ chức, không phải cấu trúc bắt buộc của Spring Modulith.
+The `architecture` group holds static tests applying across the whole application. Business or module integration tests sit near their corresponding modules so developers can locate them easily. This is an organizational convention, not a mandatory Spring Modulith structure.
 
-Một pipeline CI có thể chạy các nhóm test theo thứ tự:
+A CI pipeline can run test groups in order:
 
-1. Architecture tests để phát hiện vi phạm package và dependency sớm.
-2. Unit tests cho logic nghiệp vụ.
-3. `@ApplicationModuleTest` cho hành vi và tương tác bên trong module.
-4. Integration tests cho database, broker và hệ thống ngoài.
+1. Architecture tests to detect package and dependency violations early.
+2. Unit tests for business logic.
+3. `@ApplicationModuleTest` for behavior and interactions inside a module.
+4. Integration tests for databases, brokers, and external systems.
 
-Có thể chạy song song nếu cấu hình build cho phép và các test không chia sẻ tài nguyên mutable. Architecture test tĩnh thường không cần chờ database hoặc broker sẵn sàng.
+They can run in parallel if the build configuration permits and tests do not share mutable resources. Static architecture tests generally do not need to wait for a database or broker to be ready.
 
-## 10. Checklist cho architecture test dễ bảo trì
+## 10. Checklist for maintainable architecture tests
 
-- [ ] Mỗi test có tên diễn đạt một invariant kiến trúc.
-- [ ] Module boundary test dùng `ApplicationModules.of(...).verify()`.
-- [ ] Layering rule độc lập khi cần được kiểm tra bằng `ArchRule.check()`.
-- [ ] Custom rule có mô tả `.as(...)` rõ ràng.
-- [ ] Package pattern giới hạn đúng namespace của ứng dụng.
-- [ ] Test tĩnh không khởi tạo Spring context hoặc phụ thuộc hạ tầng ngoài.
-- [ ] Không tái sử dụng `ApplicationModules` instance đã verify với options khác nhau.
-- [ ] Không nuốt exception hoặc bỏ qua toàn bộ vi phạm.
-- [ ] Architecture tests chạy tự động trong CI.
+- [ ] Each test has a name expressing a single architectural invariant.
+- [ ] Module boundary tests use `ApplicationModules.of(...).verify()`.
+- [ ] Independent layering rules are verified with `ArchRule.check()` when appropriate.
+- [ ] Custom rules have a clear `.as(...)` description.
+- [ ] Package patterns are scoped properly to the application's namespace.
+- [ ] Static tests do not initialize a Spring context or depend on external infrastructure.
+- [ ] Verified `ApplicationModules` instances are not reused with different options.
+- [ ] Exceptions are not swallowed and all violations are not ignored.
+- [ ] Architecture tests run automatically in CI.
 
-## 11. Ghi nhớ
+## 11. Summary
 
-Giữ architecture test độc lập bằng cách tách kiểm tra module boundary khỏi các quy tắc layering riêng, không khởi tạo Spring context khi chỉ cần phân tích code và để mỗi test bảo vệ một invariant rõ ràng. Dùng `ApplicationModules.verify()` cho ranh giới module; dùng `ArchRule.check()` cho rule độc lập; dùng `VerificationOptions` khi muốn tích hợp custom rule vào cùng lần xác minh Modulith. Đặt tên rule bằng `.as(...)`, giới hạn package pattern, tạo module model mới cho mỗi lần kiểm tra với options khác nhau và giữ thông báo lỗi gốc. Các test nhỏ, xác định và dễ đọc giúp CI chỉ ra chính xác quy tắc kiến trúc cần được sửa.
+Keep architecture tests independent by separating module boundary verification from custom layering rules, avoiding Spring context initialization when only static code analysis is needed, and letting each test guard one clear invariant. Use `ApplicationModules.verify()` for module boundaries; use `ArchRule.check()` for standalone rules; use `VerificationOptions` when integrating custom rules into the same Modulith verification pass. Name rules with `.as(...)`, narrow package patterns, create a fresh module model for each check with different options, and preserve original error messages. Small, deterministic, and readable tests help CI pinpoint the exact architectural rule that needs attention.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Modulith – Verifying Application Module Structure](https://docs.spring.io/spring-modulith/reference/verification.html)
 - [Spring Modulith API – `ApplicationModules`](https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/core/ApplicationModules.html)

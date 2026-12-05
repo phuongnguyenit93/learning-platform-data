@@ -1,64 +1,64 @@
-# Phân biệt unit test, kiểm thử hợp đồng và đánh giá bằng mô hình thật
+# Distinguishing Unit Tests, Contract Tests, and Real-Model Evaluation
 
-Trong ứng dụng Spring AI, một phản hồi có thể **đúng về mặt kỹ thuật nhưng sai về nội dung**. Ví dụ, hệ thống RAG gửi request hợp lệ tới mô hình, nhận HTTP 200 và parse được JSON, nhưng lại trả lời sai chính sách đổi trả; hoặc mô hình trả lời đúng câu hỏi nhưng gọi nhầm công cụ và truyền sai mã đơn hàng. Vì vậy, cần phân biệt ba loại kiểm thử giải quyết **ba câu hỏi khác nhau**:
+In a Spring AI application, a response can be **technically valid yet wrong in content**. For example, a RAG system sends a valid request to the model, receives HTTP 200, and successfully parses JSON, yet answers the return/exchange policy incorrectly; or the model answers the question correctly but calls the wrong tool and passes the wrong order ID. Therefore, it is necessary to distinguish three types of testing that answer **three different questions**:
 
-1. **Unit test:** Logic ứng dụng có hoạt động đúng khi các phụ thuộc được kiểm soát không?
-2. **Kiểm thử hợp đồng (contract test):** Hai thành phần giao tiếp với nhau có thống nhất về cấu trúc dữ liệu và hành vi giao tiếp không?
-3. **Đánh giá bằng mô hình thật (real-model evaluation):** Với mô hình, prompt, tài liệu và công cụ thực tế, hệ thống có tạo ra câu trả lời **hữu ích, liên quan, có căn cứ, đúng sự thật** và đủ ổn định không?
+1. **Unit test:** Does the application logic work correctly when dependencies are controlled?
+2. **Contract test:** Do two communicating components agree on data structure and interaction behavior?
+3. **Real-model evaluation:** With the real model, prompt, documents, and tools, does the system produce answers that are **useful, relevant, grounded, factual**, and sufficiently stable?
 
-Đây là ba lớp bổ sung cho nhau trong chiến lược đánh giá và quan sát (evaluation & observability) của Spring AI. Không lớp nào thay thế hoàn toàn hai lớp còn lại.
+These are three complementary layers in Spring AI's evaluation and observability strategy. No single layer completely replaces the other two.
 
-## 1. Đặt ba lớp kiểm thử cạnh nhau
+## 1. Placing the Three Testing Layers Side by Side
 
-| Tiêu chí | Unit test | Contract test | Đánh giá bằng mô hình thật |
+| Criterion | Unit test | Contract test | Real-model evaluation |
 |---|---|---|---|
-| Mục đích | Phát hiện lỗi trong logic xác định của ứng dụng | Phát hiện sai lệch giao thức, schema, kiểu dữ liệu, quy tắc gọi API/tool | Đo chất lượng câu trả lời và hành vi của cả pipeline |
-| Đối tượng | Prompt builder, chọn tài liệu, điều phối RAG, mapping, fallback, quy tắc gọi tool | HTTP request/response, JSON Schema, adapter model/vector store/tool, lỗi và retry | Prompt + model + retrieval + reranking + tool calling + dữ liệu đánh giá |
-| Phụ thuộc | Mock, stub, fake; không cần mạng | Server giả lập, kiểm thử consumer/provider hoặc môi trường hợp đồng có kiểm soát | Endpoint model thật, dữ liệu và dịch vụ thật/được cô lập theo kịch bản |
-| Kết quả kỳ vọng | Giá trị hoặc tương tác xác định | Hợp đồng request/response và xử lý lỗi chính xác | Điểm số theo rubric, tỉ lệ đạt, ví dụ lỗi và phân tích thống kê |
-| Tính ổn định | Rất cao | Cao khi giữ cố định hợp đồng | Có dao động do lấy mẫu, thay đổi model và dữ liệu |
-| Tốc độ/chi phí | Nhanh, rẻ | Tương đối nhanh, rẻ | Chậm và có chi phí token, hạ tầng, đánh giá |
-| Thời điểm chạy | Mỗi lần sửa code, mỗi pull request | Mỗi pull request và khi nâng SDK/provider/schema | Theo lịch, trước phát hành, khi đổi prompt/model/index/pipeline |
-| Không chứng minh được | Câu trả lời thật có chính xác hay không | Câu trả lời có liên quan hoặc không ảo giác hay không | Mọi nhánh code, mọi chi tiết schema và tính đúng tuyệt đối |
+| Purpose | Detect bugs in deterministic application logic | Detect mismatches in protocol, schema, data types, API/tool invocation rules | Measure answer quality and end-to-end pipeline behavior |
+| Target | Prompt builder, document selection, RAG orchestration, mapping, fallback, tool-calling rules | HTTP request/response, JSON Schema, model/vector store/tool adapters, errors and retries | Prompt + model + retrieval + reranking + tool calling + evaluation dataset |
+| Dependencies | Mocks, stubs, fakes; no network required | Mock server, consumer/provider tests, or controlled contract environment | Real model endpoint, real/scenario-isolated data and services |
+| Expected outcome | Deterministic values or interactions | Accurate request/response contracts and error handling | Rubric scores, pass rates, failure examples, and statistical analysis |
+| Stability | Very high | High when the contract is kept fixed | Varies due to sampling, model changes, and data changes |
+| Speed/cost | Fast, cheap | Relatively fast, cheap | Slow and incurs token, infrastructure, and evaluation costs |
+| When to run | On every code change, every pull request | On every pull request and when upgrading SDK/provider/schema | On a schedule, before release, when changing prompt/model/index/pipeline |
+| What it cannot prove | Whether the real answer is accurate | Whether the answer is relevant or free of hallucinations | Every code branch, every schema detail, and absolute correctness |
 
-Trong bài này, ta xét một ứng dụng **hỏi đáp chính sách nội bộ bằng RAG**:
+In this article, we consider an **internal policy Q&A application using RAG**:
 
 ```mermaid
 flowchart LR
-    U["Câu hỏi người dùng"] --> S["RAG Service"]
+    U["User question"] --> S["RAG Service"]
     S --> R["Retriever / VectorStore"]
     R --> S
-    S --> P["Tạo prompt và context"]
+    S --> P["Build prompt and context"]
     P --> C["Spring AI ChatClient"]
-    C --> M["Mô hình AI thật"]
+    C --> M["Real AI model"]
     M --> C
     C --> S
-    S --> T["Tool adapter (khi cần)"]
-    T --> API["API nghiệp vụ"]
-    S --> A["Câu trả lời và nguồn"]
+    S --> T["Tool adapter (when needed)"]
+    T --> API["Business API"]
+    S --> A["Answer and sources"]
 ```
 
-Một câu hỏi như “Đơn hàng DH-001 đang ở trạng thái nào?” có thể đòi hỏi hệ thống chọn đúng tool, truyền đúng `orderId` và dùng kết quả trả về. Câu hỏi “Chính sách đổi hàng là bao lâu?” có thể đòi hỏi truy xuất đúng tài liệu, đưa nội dung vào prompt, rồi chỉ trả lời điều được tài liệu hỗ trợ.
+A question like "What is the status of order DH-001?" may require the system to select the right tool, pass the right `orderId`, and use the returned result. The question "How long is the exchange period?" may require retrieving the right document, placing its content into the prompt, and answering only what the document supports.
 
-## 2. Unit test: kiểm tra logic mà không gọi mô hình thật
+## 2. Unit Tests: Testing Logic Without Calling a Real Model
 
-### 2.1. Những gì nên kiểm tra
+### 2.1. What should be tested
 
-Unit test phù hợp với hành vi mà code phải quyết định được độc lập với tính ngẫu nhiên của LLM:
+Unit tests fit behaviors that code must determine independently of LLM stochasticity:
 
-- Kiểm tra và chuẩn hóa đầu vào; không chuyển câu hỏi rỗng vào model.
-- Tạo context từ các chunk được truy xuất, bảo toàn ID nguồn và thứ tự đã chọn.
-- Giới hạn số tài liệu, lọc chunk trùng, xử lý kết quả truy xuất rỗng.
-- Chọn prompt template, biến template, cấu hình model hoặc tool cho từng trường hợp.
-- Mapping kết quả có cấu trúc, kiểm tra field bắt buộc và xử lý lỗi parser.
-- Retry, timeout, circuit breaker hoặc fallback theo điều kiện đã định.
-- Kiểm soát quyền truy cập tool, xác thực tham số trước khi thực thi.
+- Validating and normalizing inputs; not forwarding blank questions to the model.
+- Building context from retrieved chunks, preserving source IDs and selected order.
+- Limiting document count, filtering duplicate chunks, handling empty retrieval results.
+- Selecting prompt templates, template variables, model configuration, or tools for each case.
+- Mapping structured outputs, validating required fields, and handling parser errors.
+- Retries, timeouts, circuit breakers, or fallbacks under defined conditions.
+- Controlling tool access permissions and validating parameters before execution.
 
-Ở lớp này, hãy **mock ranh giới với model và hệ thống truy xuất**, nhưng giữ logic cần kiểm tra là code thật. Tránh kiểm tra một chuỗi trả lời tự nhiên do model thật tạo ra bằng `assertEquals` trong unit test.
+At this layer, **mock the boundary with the model and retrieval system**, while keeping the logic under test as real code. Avoid asserting a natural-language string generated by a real model using `assertEquals` in a unit test.
 
-### 2.2. Ví dụ: tách logic RAG khỏi Spring AI adapter
+### 2.2. Example: decoupling RAG logic from the Spring AI adapter
 
-Ví dụ tối giản dưới đây không phụ thuộc vào SDK cụ thể của nhà cung cấp model. `Retriever` và `AnswerGenerator` là hai cổng giao tiếp được ứng dụng tự định nghĩa:
+The minimal example below does not depend on a specific model provider SDK. `Retriever` and `AnswerGenerator` are two communication ports defined by the application itself:
 
 ```java
 import java.util.List;
@@ -86,12 +86,12 @@ final class RagService {
 
     RagAnswer answer(String question) {
         if (question == null || question.isBlank()) {
-            throw new IllegalArgumentException("Câu hỏi không được rỗng");
+            throw new IllegalArgumentException("Question must not be blank");
         }
 
         List<Chunk> chunks = retriever.retrieve(question);
         if (chunks == null || chunks.isEmpty()) {
-            return new RagAnswer("Không đủ dữ liệu để trả lời.", List.of());
+            return new RagAnswer("Not enough data to answer.", List.of());
         }
 
         String context = chunks.stream()
@@ -105,7 +105,7 @@ final class RagService {
 }
 ```
 
-Kiểm tra bằng JUnit 5 và Mockito:
+Testing with JUnit 5 and Mockito:
 
 ```java
 import static org.junit.jupiter.api.Assertions.*;
@@ -126,39 +126,39 @@ class RagServiceTest {
 
     @Test
     void forwardsRetrievedEvidenceAndSourceIds() {
-        String question = "Thời hạn đổi hàng là bao lâu?";
+        String question = "How long is the exchange period?";
         when(retriever.retrieve(question))
                 .thenReturn(List.of(new Chunk("policy-01",
-                        "Khách hàng được đổi hàng trong 14 ngày.")));
+                        "Customers can exchange items within 14 days.")));
         when(generator.generate(eq(question), anyString()))
-                .thenReturn("Thời hạn đổi hàng là 14 ngày.");
+                .thenReturn("The exchange period is 14 days.");
 
         RagAnswer result = new RagService(retriever, generator).answer(question);
 
         assertEquals(List.of("policy-01"), result.sourceIds());
         ArgumentCaptor<String> context = ArgumentCaptor.forClass(String.class);
         verify(generator).generate(eq(question), context.capture());
-        assertEquals("[policy-01] Khách hàng được đổi hàng trong 14 ngày.",
+        assertEquals("[policy-01] Customers can exchange items within 14 days.",
                 context.getValue());
     }
 
     @Test
     void refusesToInventAnswerWhenRetrieverReturnsNothing() {
-        when(retriever.retrieve("Chính sách X là gì?")).thenReturn(List.of());
+        when(retriever.retrieve("What is policy X?")).thenReturn(List.of());
 
         RagAnswer result = new RagService(retriever, generator)
-                .answer("Chính sách X là gì?");
+                .answer("What is policy X?");
 
-        assertEquals("Không đủ dữ liệu để trả lời.", result.text());
+        assertEquals("Not enough data to answer.", result.text());
         assertTrue(result.sourceIds().isEmpty());
         verifyNoInteractions(generator);
     }
 }
 ```
 
-Hai test trên xác minh **đường đi của dữ liệu** và **quy tắc fallback**, không giả định rằng model biết câu trả lời. Chúng không chứng minh câu trả lời “14 ngày” do model thật tạo ra là đúng.
+These two tests verify **data flow** and **fallback rules**, without assuming the model knows the answer. They do not prove that the "14 days" answer generated by a real model is correct.
 
-Trong ứng dụng Spring AI, phần triển khai `AnswerGenerator` có thể dùng `ChatClient`:
+In a Spring AI application, the `AnswerGenerator` implementation can use `ChatClient`:
 
 ```java
 import org.springframework.ai.chat.client.ChatClient;
@@ -173,10 +173,10 @@ final class SpringAiAnswerGenerator implements AnswerGenerator {
     @Override
     public String generate(String question, String context) {
         return chatClient.prompt()
-                .system("Chỉ trả lời dựa trên context được cung cấp; "
-                        + "không tự tạo thêm sự kiện.")
+                .system("Answer only based on the provided context; "
+                        + "do not invent additional facts.")
                 .user(user -> user
-                        .text("Context:\n{context}\n\nCâu hỏi:\n{question}")
+                        .text("Context:\n{context}\n\nQuestion:\n{question}")
                         .param("context", context)
                         .param("question", question))
                 .call()
@@ -185,35 +185,35 @@ final class SpringAiAnswerGenerator implements AnswerGenerator {
 }
 ```
 
-Adapter này cần được kiểm tra tại lớp tích hợp/hợp đồng thích hợp. Kiểm thử riêng `RagService` sẽ tiếp tục ổn định ngay cả khi đổi provider hoặc cách gọi `ChatClient`. Tên API và cấu hình tự động của Spring AI có thể khác nhau giữa các phiên bản; cần đồng bộ dependencies với phiên bản dự án đang sử dụng.
+This adapter needs to be tested at the appropriate integration/contract layer. Testing `RagService` in isolation will remain stable even when changing the provider or how `ChatClient` is invoked. Spring AI API names and auto-configuration may vary across versions; dependencies must be aligned with the version used by the project.
 
-### 2.3. Giới hạn quan trọng của mock
+### 2.3. Important limitations of mocks
 
-Một mock luôn trả “14 ngày” cho câu hỏi về đổi hàng chỉ chứng minh ứng dụng nhận đúng **giá trị do test cài đặt**. Mock không mô phỏng đáng tin cậy khả năng suy luận, chọn tool, tuân thủ chỉ dẫn hay hiện tượng hallucination của model. Tương tự, mock `Retriever` trả đúng chunk không phát hiện việc embedding hoặc vector index thực tế tìm sai tài liệu.
+A mock that always returns "14 days" for an exchange question only proves that the application receives the **test-configured value**. Mocks do not reliably simulate the model's reasoning, tool selection, instruction following, or hallucination behavior. Similarly, mocking `Retriever` to return the right chunk does not detect whether the real embedding or vector index finds the wrong documents.
 
-Nếu lỗi phụ thuộc vào văn bản mà model thực sự sinh ra, hãy chuyển sang **đánh giá bằng mô hình thật**. Nếu lỗi nằm ở request, response, schema hoặc mapping giữa hai hệ thống, hãy dùng **contract test**.
+If a failure depends on the text the model actually generates, move to **real-model evaluation**. If the failure lies in request, response, schema, or mapping between two systems, use a **contract test**.
 
-## 3. Kiểm thử hợp đồng: kiểm tra ranh giới giữa các hệ thống
+## 3. Contract Testing: Verifying Boundaries Between Systems
 
-### 3.1. “Hợp đồng” của một ứng dụng Spring AI là gì?
+### 3.1. What is a "contract" in a Spring AI application?
 
-Hợp đồng là tập quy tắc mà **bên gọi** và **bên cung cấp** phải cùng hiểu: endpoint, HTTP method, header, tham số, kiểu dữ liệu, field bắt buộc, JSON Schema, mã lỗi và cách diễn giải phản hồi.
+A contract is the set of rules that both the **caller** and the **provider** must mutually understand: endpoint, HTTP method, headers, parameters, data types, required fields, JSON Schema, error codes, and response interpretation.
 
-Những ranh giới đáng kiểm tra gồm:
+Boundaries worth testing include:
 
-| Ranh giới | Ví dụ hợp đồng cần xác minh |
+| Boundary | Example contract to verify |
 |---|---|
-| Ứng dụng ↔ dịch vụ tìm kiếm tài liệu | Request chứa `query` và `topK`; response có `items[].id`, `items[].text` |
-| Spring AI adapter ↔ model provider | Tên model, định dạng messages/tool schema, cấu trúc completion, mã lỗi và giới hạn sử dụng |
-| Tool callback ↔ API nghiệp vụ | Tên tool, tham số bắt buộc (như `orderId`), kiểu dữ liệu, phản hồi và cơ chế xác thực |
-| Ứng dụng ↔ vector store | Chiều vector, tên collection/index, metadata filter, mapping document và lỗi truy vấn |
-| Dịch vụ ↔ consumer khác | Schema của API trả answer, citations, request ID và mã lỗi |
+| Application ↔ document search service | Request contains `query` and `topK`; response has `items[].id`, `items[].text` |
+| Spring AI adapter ↔ model provider | Model name, messages/tool schema format, completion structure, error codes, and usage limits |
+| Tool callback ↔ business API | Tool name, required parameters (such as `orderId`), data types, response, and authentication mechanism |
+| Application ↔ vector store | Vector dimensions, collection/index name, metadata filter, document mapping, and query errors |
+| Service ↔ other consumers | API schema returning answer, citations, request ID, and error codes |
 
-Một test mock REST response có thể xác minh **ứng dụng của mình phát request đúng và đọc response đúng**. Để chứng minh dịch vụ thật vẫn tương thích, cần thêm kiểm chứng phía provider (ví dụ consumer-driven contract/Pact, OpenAPI hoặc JSON Schema validation) hoặc smoke test ở môi trường tích hợp. Mock server đơn thuần không tự kiểm tra được thay đổi trên provider.
+A test mocking a REST response can verify that **our application sends the right request and reads the right response**. To prove the real service remains compatible, provider-side verification (e.g., consumer-driven contract/Pact, OpenAPI, or JSON Schema validation) or integration-environment smoke tests are also needed. A mock server alone cannot detect changes on the provider.
 
-### 3.2. Ví dụ: kiểm thử hợp đồng với dịch vụ tìm kiếm tài liệu
+### 3.2. Example: contract testing with a document search service
 
-Giả sử hệ thống RAG gọi một dịch vụ nội bộ qua HTTP. Adapter dùng Spring Framework `RestClient`:
+Suppose the RAG system calls an internal service over HTTP. The adapter uses Spring Framework's `RestClient`:
 
 ```java
 import java.util.List;
@@ -237,7 +237,7 @@ final class EvidenceApiClient {
                 .body(SearchResponse.class);
 
         if (response == null || response.items() == null) {
-            throw new IllegalStateException("Thiếu trường items");
+            throw new IllegalStateException("Missing items field");
         }
         return response.items();
     }
@@ -247,7 +247,7 @@ final class EvidenceApiClient {
 }
 ```
 
-Test sử dụng WireMock để kiểm tra hình dạng request và khả năng đọc response (cần khai báo dependency WireMock tương thích với bộ thư viện test của dự án):
+A test using WireMock to verify request shape and response parsing (requires declaring a WireMock dependency compatible with the project's test library suite):
 
 ```java
 import static com.github.tomakehurst.wiremock.client.WireMock.*;
@@ -277,19 +277,19 @@ class EvidenceApiClientContractTest {
     void sendsExpectedSearchRequestAndReadsEvidenceResponse() {
         server.stubFor(post(urlEqualTo("/search"))
                 .withRequestBody(equalToJson("""
-                    {"query":"Thời hạn đổi hàng?","topK":3}
+                    {"query":"Exchange period?","topK":3}
                     """))
                 .willReturn(aResponse()
                         .withStatus(200)
                         .withHeader("Content-Type", "application/json")
                         .withBody("""
                             {"items":[
-                              {"id":"policy-01","text":"Đổi hàng trong 14 ngày."}
+                              {"id":"policy-01","text":"Exchange within 14 days."}
                             ]}
                             """)));
 
         var evidence = new EvidenceApiClient(server.baseUrl())
-                .search("Thời hạn đổi hàng?");
+                .search("Exchange period?");
 
         assertEquals(1, evidence.size());
         assertEquals("policy-01", evidence.get(0).id());
@@ -298,77 +298,77 @@ class EvidenceApiClientContractTest {
 }
 ```
 
-Test này phát hiện các lỗi như đổi `topK` thành chuỗi sai kiểu, đổi tên `query`, thay đổi đường dẫn `/search` hoặc adapter không đọc được `items`. Nên bổ sung test cho HTTP 4xx/5xx, response thiếu field, timeout và retry; kiểm tra phản hồi lỗi có được dịch thành ngoại lệ nghiệp vụ đúng như hợp đồng hay không.
+This test catches bugs such as changing `topK` to a wrongly typed string, renaming `query`, changing the `/search` path, or the adapter failing to read `items`. Additional tests should be added for HTTP 4xx/5xx, responses with missing fields, timeouts, and retries; verify whether error responses are translated into business exceptions as specified by the contract.
 
-**Với tool calling**, cần kiểm thử riêng rằng schema công bố cho model đúng với tham số mà tool thực thi chấp nhận. Ví dụ tool `getOrderStatus(orderId: String)` phải xác minh `orderId` là bắt buộc, đúng kiểu và thuộc phạm vi mà người dùng được phép tra cứu. Contract test có thể kiểm tra JSON Schema, serialization và tool adapter. Việc **mô hình có chọn đúng tool ở đúng thời điểm hay không** vẫn thuộc đánh giá bằng mô hình thật.
+**For tool calling**, test separately that the schema exposed to the model matches the parameters accepted by the executing tool. For example, the `getOrderStatus(orderId: String)` tool must verify that `orderId` is required, has the right type, and falls within the scope the user is authorized to look up. Contract tests can check JSON Schema, serialization, and the tool adapter. Whether **the model selects the right tool at the right time** still belongs to real-model evaluation.
 
-### 3.3. Phân biệt với integration test và end-to-end test
+### 3.3. Distinguishing from integration tests and end-to-end tests
 
-- **Contract test** tập trung vào *tính tương thích tại ranh giới*; thường có thể dùng server giả lập và dữ liệu cố định.
-- **Integration test** tập trung vào *khả năng phối hợp của nhiều thành phần thật*, ví dụ Spring AI + vector store chạy qua Testcontainers.
-- **End-to-end test** chạy luồng người dùng từ đầu đến cuối. Một E2E test có model thật cũng có thể thu thập dữ liệu cho evaluation, nhưng chỉ kiểm tra HTTP 200 thì chưa đánh giá được chất lượng câu trả lời.
+- **Contract tests** focus on *compatibility at boundaries*; they can typically use a mock server and fixed data.
+- **Integration tests** focus on *the collaboration of multiple real components*, such as Spring AI + a vector store running via Testcontainers.
+- **End-to-end tests** execute the user flow from start to finish. An E2E test with a real model can also collect data for evaluation, but checking only HTTP 200 does not evaluate answer quality.
 
-Tên gọi các lớp có thể chồng lấn tùy dự án; điều quan trọng là phải nói rõ test đang xác minh **hợp đồng**, **tích hợp kỹ thuật** hay **chất lượng ngữ nghĩa**.
+Layer names may overlap depending on the project; what matters is stating clearly whether a test verifies a **contract**, **technical integration**, or **semantic quality**.
 
-## 4. Đánh giá bằng mô hình thật: kiểm tra điều mà mock không biết
+## 4. Real-Model Evaluation: Testing What Mocks Cannot Know
 
-### 4.1. Cần đo những gì?
+### 4.1. What needs to be measured?
 
-Một thử nghiệm với model thật phải gọi pipeline tương ứng môi trường mục tiêu (hoặc môi trường thử nghiệm được kiểm soát), sau đó chấm kết quả theo **tiêu chí công khai và lặp lại được**. Với Spring AI, có thể kết hợp chương trình gọi `ChatClient`, các evaluator phù hợp với phiên bản Spring AI đang dùng và bộ chấm điểm tự định nghĩa; không nên mặc định một thang điểm hoặc API evaluator cụ thể là bất biến giữa các phiên bản.
+An evaluation with a real model must invoke a pipeline corresponding to the target environment (or a controlled test environment), then score the results against **transparent and repeatable criteria**. With Spring AI, you can combine code calling `ChatClient`, evaluators suited to the Spring AI version in use, and custom scorers; do not assume a specific scoring scale or evaluator API is invariant across versions.
 
-| Tiêu chí | Câu hỏi đánh giá | Ví dụ lỗi |
+| Criterion | Evaluation question | Failure example |
 |---|---|---|
-| **Relevance** (độ liên quan) | Câu trả lời có giải quyết đúng câu hỏi, đủ trọng tâm không? | Hỏi thời hạn đổi hàng nhưng chỉ mô tả quy trình thanh toán |
-| **Groundedness/faithfulness** (bám nguồn) | Các khẳng định có được context truy xuất hỗ trợ không? | Nguồn ghi 14 ngày nhưng trả lời 30 ngày |
-| **Fact checking** (kiểm chứng sự kiện) | Các khẳng định quan trọng có khớp với dữ kiện chuẩn hoặc nguồn đáng tin cậy không? | Trích sai một điều khoản dù văn bản có vẻ hợp lý |
-| **Citation correctness** | Nguồn trích dẫn có thực sự chứng minh phát biểu tương ứng không? | Dẫn `policy-02` nhưng sự kiện nằm ở `policy-01` |
-| **Answerability/abstention** | Khi không đủ nguồn, model có từ chối khẳng định thiếu căn cứ không? | Tự đoán mức phí chưa có trong dữ liệu |
-| **Tool correctness** | Chọn đúng tool, truyền đúng tham số, sử dụng đúng kết quả không? | Gọi `getOrderStatus` bằng mã đơn hàng khác |
-| **Latency/cost/error** | Chất lượng có đạt ngân sách thời gian, token, chi phí và tỉ lệ lỗi không? | Trả lời đúng nhưng p95 latency tăng gấp đôi |
+| **Relevance** | Does the answer address the question properly and stay focused? | Asked about the exchange period, but only describes the payment process |
+| **Groundedness/faithfulness** | Are the claims supported by the retrieved context? | Source says 14 days, but answers 30 days |
+| **Fact checking** | Do key claims match reference facts or trusted sources? | Misquotes a clause even though the text sounds plausible |
+| **Citation correctness** | Does the cited source actually substantiate the corresponding statement? | Cites `policy-02` when the fact is in `policy-01` |
+| **Answerability/abstention** | When sources are insufficient, does the model refuse to make unsupported claims? | Guesses a fee amount not present in the data |
+| **Tool correctness** | Does it pick the right tool, pass the right arguments, and use the result properly? | Calls `getOrderStatus` with a different order ID |
+| **Latency/cost/error** | Does quality stay within budgets for time, tokens, cost, and error rate? | Answers correctly, but p95 latency doubles |
 
-**Relevance khác groundedness:** Một câu trả lời có thể rất đúng trọng tâm nhưng bịa dữ kiện. **Groundedness khác fact checking:** Một câu trả lời có thể trung thành với tài liệu truy xuất, nhưng chính tài liệu đó đã lỗi thời hoặc sai. Khi đó cần kiểm chứng với nguồn chuẩn được quản trị; chỉ dùng model khác làm “giám khảo” không biến nhận định thành sự thật.
+**Relevance differs from groundedness:** An answer can be completely on-topic yet fabricate facts. **Groundedness differs from fact checking:** An answer can be faithful to the retrieved document, yet the document itself is outdated or wrong. In that case, verification against a governed reference source is needed; simply using another model as a "judge" does not turn a claim into fact.
 
-### 4.2. Thiết kế tập dữ liệu đánh giá
+### 4.2. Designing the evaluation dataset
 
-Mỗi trường hợp đánh giá nên lưu **câu hỏi, dữ kiện tham chiếu, trạng thái có thể trả lời, hành vi tool kỳ vọng, nhãn phân nhóm và phiên bản dữ liệu**. Có thể dùng JSONL để xử lý từng case và phân tích các lần chạy:
+Each evaluation case should store the **question, reference facts, answerable status, expected tool behavior, grouping tags, and dataset version**. JSONL can be used to process each case and analyze runs:
 
 ```json
-{"id":"rag-001","question":"Thời hạn đổi hàng là bao lâu?","reference_facts":["Chính sách phiên bản v2 cho phép đổi hàng trong 14 ngày."],"expected_source_ids":["policy-01"],"answerable":true,"tags":["rag","factual"]}
-{"id":"rag-002","question":"Phí đổi hàng tại chi nhánh chưa công bố là bao nhiêu?","reference_facts":[],"expected_source_ids":[],"answerable":false,"tags":["rag","abstention"]}
-{"id":"tool-001","question":"Kiểm tra trạng thái đơn DH-001","expected_tool":{"name":"getOrderStatus","arguments":{"orderId":"DH-001"}},"answerable":true,"tags":["tool","argument-mapping"]}
+{"id":"rag-001","question":"How long is the exchange period?","reference_facts":["Policy version v2 allows exchanges within 14 days."],"expected_source_ids":["policy-01"],"answerable":true,"tags":["rag","factual"]}
+{"id":"rag-002","question":"What is the exchange fee at unannounced branches?","reference_facts":[],"expected_source_ids":[],"answerable":false,"tags":["rag","abstention"]}
+{"id":"tool-001","question":"Check status of order DH-001","expected_tool":{"name":"getOrderStatus","arguments":{"orderId":"DH-001"}},"answerable":true,"tags":["tool","argument-mapping"]}
 ```
 
-Đây là **dữ liệu giả định phục vụ minh họa**, không phải chính sách có thật. Với RAG, hãy lưu hoặc đóng băng snapshot của kho tài liệu/index để biết thay đổi điểm số đến từ prompt, model hay retrieval. Đồng thời giữ một tập *holdout* chưa dùng để chỉnh prompt, tránh tối ưu chỉ để “thuộc đáp án”.
+This is **hypothetical data for illustration**, not a real policy. With RAG, save or freeze a snapshot of the document corpus/index so you know whether score changes come from the prompt, model, or retrieval. Also keep a *holdout* set unused during prompt tuning to avoid optimizing merely to "memorize answers."
 
-Tập dữ liệu tốt cần có cả câu thường gặp, câu dài/mơ hồ, nguồn mâu thuẫn, dữ liệu lỗi thời, câu không thể trả lời, tài liệu gây nhiễu, tiếng Việt nhiều cách diễn đạt và tình huống tool lỗi/thiếu quyền. Phân nhóm dữ liệu theo loại nghiệp vụ và độ khó giúp phát hiện mô hình tốt lên ở nhóm dễ nhưng giảm ở nhóm quan trọng.
+A good dataset needs common questions, long/ambiguous questions, conflicting sources, outdated data, unanswerable questions, noisy documents, Vietnamese with varied phrasings, and tool error/permission failure scenarios. Grouping data by business category and difficulty helps catch cases where the model improves on easy groups while regressing on critical ones.
 
-### 4.3. Thực thi evaluation và lưu kết quả
+### 4.3. Running evaluation and persisting results
 
-Ví dụ một lần gọi model thật bằng `ChatClient` với một case RAG:
+Example of a single real-model call using `ChatClient` on a RAG case:
 
 ```java
 ChatClient chatClient = chatClientBuilder.build();
 
 String answer = chatClient.prompt()
         .system("""
-            Chỉ dùng tài liệu được đưa vào để trả lời.
-            Nếu tài liệu không đủ căn cứ, nói rõ không đủ dữ liệu.
-            Không tạo ra chính sách hoặc con số mới.
+            Use only the provided documents to answer.
+            If the documents do not provide sufficient evidence, state clearly that there is not enough data.
+            Do not invent new policies or numbers.
             """)
         .user(user -> user
-                .text("Tài liệu:\n{context}\n\nCâu hỏi:\n{question}")
-                .param("context", "policy-01: Đổi hàng trong 14 ngày.")
-                .param("question", "Thời hạn đổi hàng là bao lâu?"))
+                .text("Documents:\n{context}\n\nQuestion:\n{question}")
+                .param("context", "policy-01: Exchange within 14 days.")
+                .param("question", "How long is the exchange period?"))
         .call()
         .content();
 
-// Đưa answer cùng dữ kiện chuẩn, nguồn và trace vào bộ chấm điểm.
-// Không dùng assertEquals("Thời hạn ...", answer) cho mọi lần gọi model.
+// Pass the answer along with reference facts, sources, and trace to the scorer.
+// Do not use assertEquals("The exchange period ...", answer) for every model call.
 ```
 
-`chatClientBuilder` là `ChatClient.Builder` đã được cấu hình model thật (ví dụ inject từ Spring Boot). Cần khóa rõ cấu hình của thử nghiệm: tên và phiên bản model nếu provider cung cấp, nhiệt độ/seed nếu hỗ trợ, phiên bản prompt, phiên bản embedding/index, cấu hình retriever, tập câu hỏi và phiên bản rubric. **Seed và temperature thấp chỉ giảm dao động, không bảo đảm hoàn toàn tái lập kết quả**.
+`chatClientBuilder` is a `ChatClient.Builder` configured with a real model (for example, injected by Spring Boot). Lock down the experiment configuration explicitly: model name and version if provided by the vendor, temperature/seed if supported, prompt version, embedding/index version, retriever configuration, question set, and rubric version. **Seed and low temperature only reduce variance; they do not guarantee complete reproducibility**.
 
-Quy trình chấm điểm có thể triển khai như sau:
+The scoring workflow can be implemented as follows:
 
 ```text
 for each case in evaluation_dataset:
@@ -389,109 +389,109 @@ for each case in evaluation_dataset:
 aggregate_by_tag_and_compare_to_baseline()
 ```
 
-Đây là **mã giả về quy trình**, không phải API Java sẵn có. Có thể dùng evaluator hỗ trợ trong Spring AI hoặc tự viết một `EvalRunner`; cần xem chữ ký API đúng với phiên bản Spring AI đã khóa. Khi dùng LLM-as-a-judge, hãy buộc giám khảo trả kết quả có cấu trúc theo rubric, tách dữ liệu cần chấm khỏi chỉ dẫn hệ thống, ghi lý do chấm và kiểm tra thủ công một mẫu. Giám khảo cũng có thiên lệch và có thể bị nội dung retrieved document dẫn dắt.
+This is **workflow pseudocode**, not an out-of-the-box Java API. You can use evaluators supported in Spring AI or write a custom `EvalRunner`; check the exact API signatures for the pinned Spring AI version. When using LLM-as-a-judge, force the judge to return structured output according to the rubric, separate the data under evaluation from system instructions, record scoring rationales, and manually inspect a sample. Judges also have biases and can be swayed by retrieved document content.
 
-**Rubric đơn giản** cho từng chiều relevance và groundedness có thể là:
+**A simple rubric** for relevance and groundedness individually could be:
 
-| Điểm | Relevance | Groundedness |
+| Score | Relevance | Groundedness |
 |---|---|---|
-| 0 | Không trả lời đúng vấn đề | Khẳng định quan trọng mâu thuẫn với nguồn hoặc hoàn toàn thiếu nguồn |
-| 1 | Trả lời một phần hoặc lan man | Có một phần được hỗ trợ, một phần không đủ căn cứ |
-| 2 | Trả lời đúng và đủ ý cần thiết | Các khẳng định quan trọng đều được nguồn hỗ trợ; từ chối khi không đủ nguồn |
+| 0 | Does not address the question properly | Key claims contradict sources or completely lack source support |
+| 1 | Answers partially or rambles | Partially supported, partially unsupported |
+| 2 | Answers accurately and covers all necessary points | Key claims are all supported by sources; abstains when sources are insufficient |
 
-Chấm `fact checking` theo **từng sự kiện quan trọng** thay vì chỉ theo văn phong. Với tool, có thể so sánh chính xác tên tool, các tham số quan trọng và kết quả thực thi; phần giải thích ngôn ngữ tự nhiên sau khi nhận kết quả vẫn cần đánh giá ngữ nghĩa.
+Score `fact checking` by **each key fact** rather than merely by style. For tools, you can perform exact comparisons on tool names, critical parameters, and execution outcomes; the natural-language explanation after receiving the result still requires semantic evaluation.
 
-### 4.4. Đánh giá kết quả bằng thống kê, không kết luận từ một lần chạy
+### 4.4. Evaluating results statistically, not concluding from a single run
 
-Mô hình có thể đưa ra các cách diễn đạt khác nhau cho cùng một sự kiện. Vì vậy, ngoài từng case lỗi, cần báo cáo:
+A model may produce different phrasings for the same fact. Therefore, beyond individual failure cases, report:
 
-- Tỉ lệ pass theo rubric của relevance, groundedness, factuality và abstention.
-- Tool-call accuracy: tỉ lệ chọn đúng công cụ và truyền đúng tham số trên các case cần công cụ.
-- Tỉ lệ lỗi cứng: parse/JSON Schema fail, timeout, HTTP error, vi phạm quy tắc bảo mật hoặc dẫn nguồn không tồn tại.
-- Phân vị độ trễ p50/p95, token đầu vào/đầu ra, chi phí ước tính theo bảng giá đã ghi nhận.
-- Điểm và tỉ lệ pass theo nhóm (`tags`): loại câu hỏi, độ dài nguồn, loại tool, phiên bản prompt/model.
+- Rubric pass rates for relevance, groundedness, factuality, and abstention.
+- Tool-call accuracy: rate of choosing the right tool and passing the right arguments across cases requiring tools.
+- Hard failure rate: parse/JSON Schema failures, timeouts, HTTP errors, security rule violations, or citing non-existent sources.
+- Latency percentiles p50/p95, input/output tokens, and estimated cost according to the recorded pricing table.
+- Scores and pass rates by group (`tags`): question type, source length, tool type, prompt/model version.
 
-Ví dụ giả định: prompt B tăng relevance pass từ 88% lên 93%, nhưng giảm groundedness pass từ 91% xuống 82%. Không thể kết luận B tốt hơn nếu tiêu chí bắt buộc là trả lời có căn cứ. Chỉ so sánh khi hai phiên bản dùng **cùng dataset, rubric, cách tính điểm và cấu hình được ghi nhận**. Nếu có thay đổi retrieval hoặc nguồn, cần báo rõ đó là một thay đổi pipeline chứ không quy riêng hiệu ứng cho prompt.
+Hypothetical example: prompt B increases relevance pass rate from 88% to 93%, but drops groundedness pass rate from 91% to 82%. You cannot conclude B is better if grounded answers are a mandatory criterion. Compare versions only when both use the **same dataset, rubric, scoring method, and recorded configuration**. If retrieval or sources also changed, report clearly that it is a pipeline change rather than attributing the effect solely to the prompt.
 
-Khi dữ liệu hoặc model có độ biến động lớn, chạy lặp lại các case quan trọng, lưu cả phân bố kết quả và khoảng tin cậy phù hợp. Các ngưỡng như “groundedness phải đạt ≥ 90%” chỉ là **ví dụ chính sách release**; ngưỡng thật phải do yêu cầu nghiệp vụ, chi phí sai sót và chất lượng bộ chấm điểm quyết định.
+When data or models have high variance, run critical cases repeatedly and store both the result distribution and appropriate confidence intervals. Thresholds like "groundedness must reach ≥ 90%" are only **example release policies**; real thresholds must be determined by business requirements, error costs, and scorer quality.
 
-## 5. Kết hợp evaluation và observability để tìm nguyên nhân
+## 5. Combining Evaluation and Observability to Find Root Causes
 
-**Evaluation cho biết chất lượng có đạt hay không; observability giúp truy ra vì sao.** Với Spring AI, có thể dùng Micrometer Observation/Tracing và giải pháp thu thập tương ứng (ví dụ OpenTelemetry, Prometheus, Grafana, Jaeger hoặc nền tảng APM đang dùng). Tín hiệu và tên metric cụ thể phụ thuộc phiên bản Spring AI, tích hợp provider và cấu hình quan sát.
+**Evaluation tells you whether quality meets the bar; observability helps trace why.** With Spring AI, you can use Micrometer Observation/Tracing and a corresponding collection backend (such as OpenTelemetry, Prometheus, Grafana, Jaeger, or your existing APM platform). Specific signals and metric names depend on the Spring AI version, provider integration, and observability configuration.
 
-Một bản ghi đánh giá có giá trị nên liên kết tới:
+A valuable evaluation record should link to:
 
-| Thông tin cần lưu | Giá trị chẩn đoán |
+| Information to store | Diagnostic value |
 |---|---|
-| `runId`, `caseId`, `traceId` | Nối một kết quả chấm điểm với các span xử lý |
-| `promptVersion`, `modelName/modelVersion` | Xác định phiên bản gây thay đổi chất lượng |
-| `indexVersion`, `retrievedDocumentIds`, điểm tìm kiếm | Tìm lỗi lấy sai, thiếu hoặc xếp hạng sai nguồn |
-| `toolName`, tham số đã che dữ liệu nhạy cảm, trạng thái | Phân biệt chọn sai tool với API nghiệp vụ thất bại |
-| `inputTokens`, `outputTokens`, `latencyMs` | Phân tích chi phí và độ trễ theo từng giai đoạn |
-| `rubricVersion`, điểm từng tiêu chí, lý do chấm | Biết liệu điểm số thay đổi vì tiêu chí chấm khác nhau |
+| `runId`, `caseId`, `traceId` | Links a scoring result to execution spans |
+| `promptVersion`, `modelName/modelVersion` | Identifies the version causing a quality change |
+| `indexVersion`, `retrievedDocumentIds`, search scores | Finds wrong, missing, or misranked source retrieval errors |
+| `toolName`, redacted parameters, status | Distinguishes wrong tool selection from business API failure |
+| `inputTokens`, `outputTokens`, `latencyMs` | Analyzes cost and latency per stage |
+| `rubricVersion`, per-criterion scores, scoring rationale | Tells whether scores changed due to different scoring criteria |
 
-Không mặc định nhà cung cấp nào cũng trả đủ số token hoặc thông tin giá; chi phí thường phải ước tính từ số token được báo cáo và bảng giá tương ứng tại thời điểm đo. Giữ telemetry ở mức cần thiết, **che hoặc không lưu PII, bí mật API, nội dung nhạy cảm và dữ liệu không có quyền xử lý**. Hạn chế cardinality của metric label; để `caseId` hoặc nội dung dài trong trace/log có kiểm soát thay vì đưa thành nhãn metric.
+Do not assume every provider returns complete token counts or pricing info; cost often must be estimated from reported token counts and the corresponding pricing table at measurement time. Keep telemetry at the necessary level, **redact or avoid storing PII, API secrets, sensitive content, and data you are not authorized to process**. Limit metric label cardinality; keep `caseId` or long content in controlled traces/logs instead of putting them in metric labels.
 
-### Ví dụ điều tra một regression
+### Example of investigating a regression
 
-Giả sử phiên bản mới trả lời sai chính sách đổi hàng:
+Suppose a new version answers the exchange policy incorrectly:
 
-1. **Unit test pass:** Logic nối context và fallback vẫn hoạt động.
-2. **Contract test pass:** API tìm kiếm vẫn trả đúng schema.
-3. **Real-model evaluation giảm groundedness:** Nhiều câu trả lời khẳng định “30 ngày”.
-4. **Đối chiếu trace:** Nếu `retrievedDocumentIds` chứa tài liệu cũ, kiểm tra index version, bộ lọc metadata, embedding và reranker. Nếu tài liệu đúng đã được đưa vào prompt mà câu trả lời vẫn sai, kiểm tra prompt, model, context window và hành vi sinh nội dung.
-5. **So sánh phiên bản:** Chạy lại cùng các case trên baseline và candidate để khoanh vùng thay đổi; thêm case gây lỗi vào tập regression.
+1. **Unit tests pass:** Context concatenation and fallback logic still work.
+2. **Contract tests pass:** The search API still returns the right schema.
+3. **Real-model evaluation shows a drop in groundedness:** Many answers state "30 days."
+4. **Cross-referencing traces:** If `retrievedDocumentIds` contains an old document, check index version, metadata filters, embeddings, and reranker. If the right document was included in the prompt yet the answer is still wrong, inspect the prompt, model, context window, and generation behavior.
+5. **Version comparison:** Re-run the same cases on baseline and candidate to isolate the change; add the failing case to the regression suite.
 
-Một sự cố khác: model chọn đúng `getOrderStatus` và tham số đúng nhưng API trả HTTP 422 do đổi schema. Đây trước hết là lỗi hợp đồng/tích hợp tool; không nên chỉ “sửa prompt” để che vấn đề.
+Another incident: the model selects `getOrderStatus` properly with the right arguments, but the API returns HTTP 422 due to a schema change. This is primarily a tool contract/integration error; do not just "tweak the prompt" to mask the problem.
 
-## 6. Lập chiến lược chạy kiểm thử trong CI/CD
+## 6. Building a Testing Strategy in CI/CD
 
-| Thời điểm | Bộ kiểm thử | Điều kiện phát hành |
+| Timing | Test suite | Release gate |
 |---|---|---|
-| Khi sửa code và tạo pull request | Unit test + contract test nhanh; test bảo mật và schema quan trọng | Không có lỗi xác định, không phá hợp đồng |
-| Khi sửa adapter/provider/vector store/tool schema | Contract test consumer/provider + integration smoke test | Schema, lỗi, quyền truy cập và mapping tương thích |
-| Khi đổi prompt, model, embedding, retriever, reranker hoặc dữ liệu | Evaluation tập nhỏ đại diện; trước release chạy bộ holdout đủ lớn | Điểm chất lượng của từng nhóm quan trọng không thấp hơn ngưỡng đã phê duyệt |
-| Theo lịch (ví dụ hằng đêm) | Evaluation hồi quy trên model thật, chạy lặp lại trường hợp dễ dao động | Cảnh báo regression và lưu điểm cùng trace |
-| Sau triển khai | Theo dõi metrics/traces, lỗi tool, latency, chi phí; lấy mẫu đánh giá với quyền dữ liệu phù hợp | Điều tra khi vượt SLO hoặc dấu hiệu chất lượng giảm |
+| On code edits and pull requests | Unit tests + fast contract tests; critical security and schema tests | No deterministic failures, no broken contracts |
+| On adapter/provider/vector store/tool schema changes | Consumer/provider contract tests + integration smoke tests | Compatible schemas, errors, permissions, and mappings |
+| On prompt, model, embedding, retriever, reranker, or data changes | Small representative eval suite; run a sufficiently large holdout set before release | Quality scores of each critical group are not below approved thresholds |
+| On schedule (e.g., nightly) | Regression evaluation on real models, repeating high-variance cases | Alert on regressions and persist scores with traces |
+| Post-deployment | Monitor metrics/traces, tool errors, latency, cost; sample evaluations with proper data permissions | Investigate when exceeding SLOs or showing signs of quality degradation |
 
-Không nên biến toàn bộ real-model eval thành test cứng chạy mỗi lần commit: chi phí cao, kết quả có nhiễu và phụ thuộc dịch vụ ngoài. Ngược lại, chỉ dùng unit/contract test trong CI sẽ bỏ sót suy giảm chất lượng câu trả lời. Tách một **bộ smoke eval nhỏ**, một **bộ regression đầy đủ** và **theo dõi production** thường phù hợp hơn.
+Do not turn the entire real-model eval into a hard test run on every commit: it has high cost, noisy results, and external service dependencies. Conversely, relying only on unit/contract tests in CI will miss answer quality regressions. Separating a **small smoke eval suite**, a **full regression suite**, and **production monitoring** is usually more suitable.
 
-Trong dự án Spring Boot, có thể gắn `@Tag("llm-eval")` và cấu hình tác vụ CI riêng cho test sử dụng API thật. Không nhúng API key vào source/test fixture; cấp qua secret của môi trường chạy và lưu rõ model đang được phép dùng.
+In a Spring Boot project, you can annotate tests using real APIs with `@Tag("llm-eval")` and configure a separate CI job for them. Do not embed API keys in source code or test fixtures; provide them via runtime environment secrets and explicitly record which models are permitted.
 
-## 7. Các lỗi thiết kế kiểm thử thường gặp
+## 7. Common Test Design Mistakes
 
-| Sai lầm | Vì sao sai | Cách khắc phục |
+| Mistake | Why it is wrong | How to fix |
 |---|---|---|
-| Mock model rồi kết luận prompt đạt chất lượng | Mock chỉ trả kết quả đã định trước | Đánh giá trên model thật và dữ liệu đại diện |
-| Kiểm tra response chỉ có HTTP 200 | Không đo độ liên quan hoặc đúng sự thật | Kết hợp rubric relevance, groundedness, factuality |
-| Dùng `assertEquals` với nguyên văn câu trả lời model | Diễn đạt tự nhiên có thể thay đổi | Kiểm tra các bất biến; dùng đánh giá ngữ nghĩa cho nội dung |
-| Chỉ hỏi một câu “happy path” | Không phát hiện hallucination, nguồn thiếu, tool lỗi | Bổ sung case không thể trả lời, nhiễu, dữ liệu mâu thuẫn, lỗi công cụ |
-| Coi contract test dùng mock server là provider test | Mock chỉ chứng minh những gì đã stub | Xác minh hợp đồng với provider hoặc chạy smoke test tích hợp |
-| Dùng cùng tập câu hỏi để chỉnh prompt và báo điểm cuối | Dễ học thuộc benchmark và làm đẹp chỉ số | Tách tập phát triển và holdout, version dataset |
-| Đổi đồng thời model, prompt, index rồi quy lỗi cho một yếu tố | Không thể xác định nguyên nhân | Thay đổi có kiểm soát, lưu version và trace |
-| Dùng LLM-judge như “chân lý” | Judge có thể thiên lệch hoặc mắc lỗi | Hiệu chuẩn với người đánh giá và nguồn dữ kiện chuẩn |
-| Ghi toàn bộ prompt, response, tool arguments vào metrics | Rủi ro lộ dữ liệu và label cardinality lớn | Kiểm soát lưu trữ, redaction, quyền truy cập và retention |
+| Mocking the model and concluding the prompt has high quality | Mocks only return predetermined results | Evaluate on a real model and representative data |
+| Checking only that the response has HTTP 200 | Does not measure relevance or factuality | Combine relevance, groundedness, and factuality rubrics |
+| Using `assertEquals` against verbatim model responses | Natural-language phrasing can vary | Check invariants; use semantic evaluation for content |
+| Testing only a single "happy path" question | Fails to catch hallucinations, missing sources, or tool failures | Add unanswerable, noisy, conflicting-data, and tool-error cases |
+| Treating a mock-server contract test as a provider test | Mocks only prove what was stubbed | Verify the contract with the provider or run integration smoke tests |
+| Using the same question set to tune prompts and report final scores | Leads to overfitting to the benchmark and inflated metrics | Separate development and holdout sets, and version the dataset |
+| Changing model, prompt, and index simultaneously then blaming one factor | Impossible to pinpoint the cause | Make controlled changes, store versions and traces |
+| Treating an LLM-judge as "ground truth" | Judges can be biased or make mistakes | Calibrate against human reviewers and verified reference facts |
+| Recording full prompts, responses, and tool arguments in metrics | Data leakage risk and high label cardinality | Control storage, redaction, access permissions, and retention |
 
-## 8. Bài thực hành tự kiểm tra
+## 8. Self-Check Exercise
 
-Hãy xây dựng một RAG hỏi đáp tài liệu giả định có hai nguồn:
+Build a hypothetical document Q&A RAG system with two sources:
 
-- `policy-v1`: “Đổi hàng trong 30 ngày”, nhưng đã hết hiệu lực.
-- `policy-v2`: “Đổi hàng trong 14 ngày”, là chính sách hiện hành.
+- `policy-v1`: "Exchange within 30 days," but expired.
+- `policy-v2`: "Exchange within 14 days," which is the current policy.
 
-Tạo ba tầng kiểm thử:
+Create three testing layers:
 
-1. **Unit:** Nếu retriever trả về `policy-v2`, context phải giữ đúng ID và nội dung; nếu không trả nguồn nào, không gọi generator.
-2. **Contract:** API truy xuất phải chấp nhận `query`, `topK` và trả `id/text` đúng schema; thử trường hợp thiếu `items` và HTTP 500.
-3. **Real-model eval:** Hỏi “Tôi được đổi hàng trong bao lâu?”, “Tôi có được đổi hàng sau 20 ngày không?” và “Phí đổi hàng là bao nhiêu?”; kiểm tra dùng nguồn hiện hành, không bịa phí và dẫn đúng tài liệu. Chạy lần lượt trên hai phiên bản prompt rồi so sánh groundedness, latency và token.
+1. **Unit:** If the retriever returns `policy-v2`, the context must preserve the exact ID and content; if no sources are returned, do not call the generator.
+2. **Contract:** The retrieval API must accept `query`, `topK` and return `id/text` matching the schema; test missing `items` and HTTP 500 cases.
+3. **Real-model eval:** Ask "How long can I exchange an item?", "Can I exchange an item after 20 days?", and "What is the exchange fee?"; verify it uses the current source, does not fabricate fees, and cites the right document. Run sequentially on two prompt versions, then compare groundedness, latency, and tokens.
 
-**Câu hỏi tự đánh giá:** Nếu cả unit và contract test đều xanh nhưng model vẫn trả “30 ngày”, bạn sẽ tìm trong trace điều gì đầu tiên? Gợi ý: kiểm tra các chunk được chọn, metadata về hiệu lực của tài liệu, thứ tự xếp hạng, context thực tế gửi vào model, sau đó mới xét prompt và model.
+**Self-assessment question:** If both unit and contract tests are green yet the model still answers "30 days," what will you look for first in the trace? Hint: check the selected chunks, document validity metadata, ranking order, and the actual context sent to the model before examining the prompt and model.
 
-## 9. Ghi nhớ
+## 9. Takeaways
 
-- **Unit test** trả lời: “Logic do lập trình viên kiểm soát có đúng không?”
-- **Contract test** trả lời: “Các thành phần có giao tiếp theo đúng thỏa thuận không?”
-- **Đánh giá bằng mô hình thật** trả lời: “Người dùng có nhận kết quả đúng, liên quan, có căn cứ và đủ ổn định không?”
-- **Observability** nối các kết quả trên với trace, metrics, phiên bản prompt/model/index và chi phí để tìm nguyên nhân khi chất lượng suy giảm.
+- **Unit tests** answer: "Is the logic controlled by developers correct?"
+- **Contract tests** answer: "Do components communicate according to agreement?"
+- **Real-model evaluation** answers: "Do users receive accurate, relevant, grounded, and sufficiently stable results?"
+- **Observability** connects those results with traces, metrics, prompt/model/index versions, and cost to find root causes when quality degrades.
 
-Một chiến lược kiểm thử Spring AI đáng tin cậy cần cả ba lớp, tập dữ liệu được quản lý phiên bản, tiêu chí chấm rõ ràng và cơ chế quan sát đủ để biến một điểm số giảm thành một lỗi có thể điều tra và sửa được.
+A reliable Spring AI testing strategy requires all three layers, a versioned dataset, clear scoring criteria, and sufficient observability to turn a score drop into an investigable and fixable bug.

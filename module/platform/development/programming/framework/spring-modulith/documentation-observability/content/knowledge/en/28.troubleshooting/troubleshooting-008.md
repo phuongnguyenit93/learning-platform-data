@@ -1,114 +1,114 @@
-# Exporter không gửi dữ liệu
+# Exporter Fails to Send Data
 
-> **Chương:** Chẩn đoán lỗi
-> **Phạm vi:** Spring Modulith Documentation & Observability trên Spring Boot. Trọng tâm là chẩn đoán khi module event metrics, module-entry spans hoặc các tín hiệu telemetry khác không xuất hiện tại OpenTelemetry Collector hay hệ thống quan sát, dù ứng dụng vẫn xử lý nghiệp vụ.
+> **Chapter:** Troubleshooting
+> **Scope:** Spring Modulith Documentation & Observability on Spring Boot. Focuses on diagnosing cases where module event metrics, module-entry spans, or other telemetry signals fail to appear in OpenTelemetry Collector or the observability backend even though the application processes business requests normally.
 
-## 1. Hiểu đúng hiện tượng “exporter không gửi dữ liệu”
+## 1. Understand the "Exporter Fails to Send Data" Symptom
 
-Ứng dụng `shop` chia thành các application module `orders`, `inventory` và `payments`. Đội phát triển đã tạo module graph bằng Spring Modulith, mở endpoint Actuator `/actuator/modulith`, phát `OrderPlaced` từ module `orders` và cấu hình xuất trace/metric sang OpenTelemetry Collector. Tuy nhiên, dashboard không có dữ liệu `module.events.published`, không tìm thấy span mô-đun, trong khi REST API trả HTTP 200.
+The `shop` application is split into `orders`, `inventory`, and `payments` application modules. The team generated the module graph with Spring Modulith, exposed `/actuator/modulith`, published `OrderPlaced` from `orders`, and configured trace/metric export to OpenTelemetry Collector. Yet the dashboard shows no `module.events.published` data and no module spans, while REST APIs return HTTP 200.
 
-Lỗi có thể xảy ra **trước exporter, tại exporter, trong Collector hoặc sau Collector**. Một log có `traceId` không chứng minh trace đã được xuất; HTTP 200 ở `/actuator/modulith` cũng chỉ chứng minh API kiến trúc đang hoạt động. Để tìm nguyên nhân, phải xác định **tín hiệu nào mất và mất ở chặng nào**.
+The fault can occur **before the exporter, at the exporter, inside the Collector, or downstream of the Collector**. A log line containing `traceId` does not prove the trace was exported; HTTP 200 on `/actuator/modulith` only proves the architecture endpoint works. To find the root cause, determine **which signal is lost and at which stage**.
 
-Sau bài học, bạn sẽ:
+After this lesson, you will be able to:
 
-1. Phân biệt module graph, Micrometer metrics, tracing và cơ chế xuất dữ liệu.
-2. Kiểm tra dependency runtime, effective configuration, sampling, endpoint, protocol và credentials.
-3. Theo dấu đường đi qua OpenTelemetry Collector và backend bằng bằng chứng có thể quan sát.
-4. Dùng probe có kiểm soát để tách lỗi tạo dữ liệu khỏi lỗi vận chuyển.
-5. Xác nhận việc sửa lỗi bằng kiểm thử hồi quy, kể cả context propagation giữa các module.
+1. Distinguish the module graph, Micrometer metrics, tracing, and data export mechanisms.
+2. Inspect runtime dependencies, effective configuration, sampling, endpoints, protocols, and credentials.
+3. Trace the path through OpenTelemetry Collector and the backend using observable evidence.
+4. Use a controlled probe to separate signal creation failures from transport failures.
+5. Verify the fix with regression tests, including cross-module context propagation.
 
-**Nguyên tắc ưu tiên:** kiểm tra từng tầng, ghi nhận kết quả và chuyển sang tầng tiếp theo. Đừng tăng sampling, bật debug toàn bộ hoặc tăng hàng loạt timeout/queue trước khi biết dữ liệu bị mất ở đâu.
+**Priority rule:** inspect one layer at a time, record the evidence, and move to the next layer. Do not crank up sampling, enable global debug logging, or raise timeouts/queues across the board before knowing where data drops.
 
-## 2. Bản đồ đường đi của telemetry
+## 2. Telemetry Path Map
 
 ~~~mermaid
 flowchart LR
-    A["Nghiệp vụ: orders, payments"] --> B["Spring Modulith instrumentation"]
+    A["Business logic: orders, payments"] --> B["Spring Modulith instrumentation"]
     B --> C["Micrometer Observation / MeterRegistry"]
     C --> D["Tracing bridge + span exporter"]
     C --> E["Metrics registry / meter exporter"]
-    D --> F["OTLP receiver của Collector"]
+    D --> F["Collector OTLP receiver"]
     E --> F
     F --> G["Processors / routing / filter"]
     G --> H["Collector exporter"]
     H --> I["Trace/metrics backend"]
     I --> J["Query / dashboard"]
-    K["ApplicationModules / Documenter"] --> L["Module graph / tài liệu"]
-    L -. "Dữ liệu kiến trúc tĩnh" .-> J
+    K["ApplicationModules / Documenter"] --> L["Module graph / docs"]
+    L -. "Static architectural data" .-> J
 ~~~
 
-Sơ đồ gộp hai luồng push để dễ chẩn đoán. `Prometheus` theo mô hình thông dụng **kéo (scrape)** từ `/actuator/prometheus`; trong trường hợp đó không có việc ứng dụng tự push metric theo luồng `E → F`. `Documenter` tạo tài liệu module ở thời điểm build, còn `/actuator/modulith` công bố cấu trúc module qua Actuator; **cả hai không phải bằng chứng trace đã tới backend**.
+The diagram combines two push paths for diagnostic clarity. `Prometheus` typically **pulls (scrapes)** from `/actuator/prometheus`; in that model, the app does not actively push metrics along `E → F`. `Documenter` builds module documentation at build time, while `/actuator/modulith` publishes module structure via Actuator; **neither proves traces reached the backend**.
 
-| Bằng chứng | Điều thực sự chứng minh | Điều chưa chứng minh |
+| Evidence | What It Actually Proves | What It Does Not Prove |
 | --- | --- | --- |
-| `/actuator/modulith` có graph | Bộ phận phát hiện application module và Actuator đang hoạt động. | Có trace/metric, tracer hoặc exporter. |
-| `/actuator/metrics/module.events.published` có giá trị | Micrometer đã đăng ký/thu thập metric phát domain event. | Metric được xuất tới Collector/backend. |
-| Log có `traceId` / `spanId` | Có trace context trong luồng ghi log. | Span đã được sample/export hoặc backend đã nhận. |
-| Exporter log cho thấy HTTP/gRPC thành công | Một request xuất dữ liệu đã được đích tiếp nhận ở lớp giao thức. | Backend lưu trữ và giao diện truy vấn hiển thị đúng signal. |
-| Collector có `receiver accepted` | Collector đã tiếp nhận dữ liệu tương ứng. | Processor không drop và downstream exporter đã gửi thành công. |
-| Backend query có metric/trace mới | Dữ liệu đến nơi có thể truy vấn. | Mọi nhánh nghiệp vụ/module đều có instrumentation đầy đủ. |
+| `/actuator/modulith` returns graph | Application module detection and Actuator are working. | Traces/metrics, tracer, or exporter are active. |
+| `/actuator/metrics/module.events.published` has a value | Micrometer registered/recorded the domain event publish metric. | The metric was exported to Collector/backend. |
+| Logs contain `traceId` / `spanId` | A trace context existed on the logging thread. | The span was sampled/exported or ingested by the backend. |
+| Exporter logs show HTTP/gRPC success | An export request was accepted at the protocol layer by the target. | The backend stored it and the query UI displays the signal. |
+| Collector reports `receiver accepted` | The Collector ingested the corresponding payload. | Processors kept it and downstream exporters delivered it. |
+| Backend query returns new metric/trace | Data arrived where it can be queried. | Every business branch/module has full instrumentation. |
 
-Spring Modulith cung cấp module-entry spans cho các lời gọi được instrument qua API module. Nó cũng tạo metric:
+Spring Modulith provides module-entry spans for instrumented calls across module APIs. It also emits metrics:
 
-- `module.events.published`: counter chung cho domain event đã phát.
-- `module.events.published.$moduleIdentifier.$simpleEventTypeName`: counter theo module và loại sự kiện.
+- `module.events.published`: aggregate counter for published domain events.
+- `module.events.published.$moduleIdentifier.$simpleEventTypeName`: per-module, per-event-type counter.
 
-Các module spans thường có thuộc tính `module.identifier`, `module.name`, `module.method` và `module.invocation-type`. **Không thấy những tín hiệu này** có thể là do chưa phát sự kiện, lời gọi không đi qua điểm được instrument, sai scope component hoặc thiếu runtime instrumentation; không mặc nhiên là lỗi mạng của exporter.
+Module spans commonly carry `module.identifier`, `module.name`, `module.method`, and `module.invocation-type`. **Missing these signals** may mean no event was published, the call bypassed instrumented points, component scope was wrong, or runtime instrumentation is absent; it is not automatically an exporter network fault.
 
-## 3. Quy trình khoanh vùng trong 10 phút đầu
+## 3. First 10-Minute Isolation Procedure
 
-Để tránh chẩn đoán theo cảm giác, ghi một phiếu sự cố nhỏ:
+To avoid guessing, fill out a compact incident card:
 
-| Trường | Ví dụ cần ghi |
+| Field | Example to Record |
 | --- | --- |
-| Artifact đang chạy | SHA-256 của JAR/image digest, Git revision nếu có |
-| Phiên bản | Spring Boot, Spring Modulith, Micrometer, OpenTelemetry SDK/Collector |
-| Môi trường | Profile, pod/host/namespace, cổng quản trị, tên service |
-| Signal mất | Traces, metrics hay cả hai; riêng module spans hay toàn bộ HTTP spans |
-| Thời điểm phát hiện | Mốc thời gian tuyệt đối và múi giờ |
-| Giao thức | OTLP HTTP 4318, gRPC 4317, Zipkin hoặc Prometheus scrape |
-| Destination thực tế | DNS/host/port/path đã được giải quyết sau khi áp dụng override |
-| Bằng chứng | Request ID kiểm thử, giá trị counter, exporter errors, receiver/collector counters |
+| Running artifact | JAR SHA-256 / image digest, Git revision if available |
+| Versions | Spring Boot, Spring Modulith, Micrometer, OpenTelemetry SDK/Collector |
+| Environment | Profile, pod/host/namespace, management port, service name |
+| Missing signal | Traces, metrics, or both; only module spans or all HTTP spans |
+| Detection time | Absolute timestamp and time zone |
+| Protocol | OTLP HTTP 4318, gRPC 4317, Zipkin, or Prometheus scrape |
+| Effective destination | Resolved DNS/host/port/path after overrides |
+| Evidence | Test request ID, counter value, exporter errors, receiver/collector counters |
 
-Sau đó chạy theo cây quyết định:
+Then follow the decision tree:
 
 ~~~mermaid
 flowchart TD
-    A["Không thấy dữ liệu ở dashboard"] --> B{"App có tạo signal?"}
-    B -->|"Không"| C["Kiểm tra event, instrumentation, sampling"]
-    B -->|"Có"| D{"Có registry / tracer và exporter đúng?"}
-    D -->|"Không"| E["Kiểm tra runtime dependencies, profile, properties"]
-    D -->|"Có"| F{"App gửi đến receiver được?"}
-    F -->|"Không"| G["DNS, port, protocol, TLS, auth, timeout"]
-    F -->|"Có"| H{"Collector nhận được signal?"}
-    H -->|"Không"| I["Receiver/pipeline/route/firewall"]
-    H -->|"Có"| J{"Collector chuyển tiếp đến backend?"}
-    J -->|"Không"| K["Processor/filter/queue/retry/exporter"]
-    J -->|"Có"| L["Query theo service, timeframe, tenant, labels"]
+    A["No data in dashboard"] --> B{"Does app generate signals?"}
+    B -->|"No"| C["Check events, instrumentation, sampling"]
+    B -->|"Yes"| D{"Right registry/tracer and exporter?"}
+    D -->|"No"| E["Check runtime dependencies, profile, properties"]
+    D -->|"Yes"| F{"Can app reach receiver?"}
+    F -->|"No"| G["DNS, port, protocol, TLS, auth, timeout"]
+    F -->|"Yes"| H{"Did Collector receive signals?"}
+    H -->|"No"| I["Receiver/pipeline/route/firewall"]
+    H -->|"Yes"| J{"Did Collector forward to backend?"}
+    J -->|"No"| K["Processor/filter/queue/retry/exporter"]
+    J -->|"Yes"| L["Query by service, timeframe, tenant, labels"]
 ~~~
 
-**Gợi ý đọc nhanh:** nếu metric có trong `/actuator/metrics` nhưng không có trong OTLP receiver, hãy tập trung vào registry/exporter hoặc transport. Nếu Collector báo accepted mà backend không có dữ liệu, hãy chuyển sang pipeline Collector và backend. Nếu ngay `/actuator/metrics` đã không có metric cần tìm, tiếp tục kiểm tra cách sinh metric trước.
+**Quick reading tip:** if the metric appears in `/actuator/metrics` but not in the OTLP receiver, focus on the registry/exporter or transport. If Collector reports accepted yet the backend has no data, inspect the Collector pipeline and backend. If `/actuator/metrics` already lacks the metric, investigate metric creation first.
 
-## 4. Kiểm tra dependency trong bản đóng gói
+## 4. Check Dependencies in the Packaged Artifact
 
-Spring Modulith **Insight starter** bao gồm hỗ trợ Actuator và module observability, nhưng cần dependency bổ sung để xuất telemetry tới hệ thống nhận như OTLP/Zipkin. Các module docs sinh graph cũng không tự cung cấp trace exporter.
+Spring Modulith's **Insight starter** includes Actuator support and module observability, yet still needs additional dependencies to export telemetry to receivers like OTLP/Zipkin. Docs modules that generate diagrams do not provide a trace exporter either.
 
-Ví dụ Gradle Groovy DSL cho **Spring Boot 4.x tương thích với Spring Modulith 2.2.x**, giả sử ứng dụng đã có Spring Boot plugin và các starter nghiệp vụ:
+Gradle Groovy DSL example for **Spring Boot 4.x compatible with Spring Modulith 2.2.x**, assuming the app already has the Spring Boot plugin and business starters:
 
 ~~~groovy
 dependencies {
     implementation platform('org.springframework.modulith:spring-modulith-bom:2.2.0')
     runtimeOnly 'org.springframework.modulith:spring-modulith-starter-insight'
 
-    // Tracer/OTLP exporter: sử dụng BOM của Spring Boot.
+    // Tracer/OTLP exporter: use Spring Boot's BOM.
     implementation 'org.springframework.boot:spring-boot-starter-opentelemetry'
 
-    // Chỉ cần nếu muốn push metrics qua OTLP.
+    // Only needed if pushing metrics via OTLP.
     runtimeOnly 'io.micrometer:micrometer-registry-otlp'
 }
 ~~~
 
-Ví dụ cho **Spring Boot 3.5.x** với Spring Modulith ở nhánh hỗ trợ Boot 3.5 (chọn đúng BOM cho dự án):
+Example for **Spring Boot 3.5.x** with Spring Modulith on a Boot 3.5-compatible line (pick the exact BOM for your project):
 
 ~~~groovy
 dependencies {
@@ -120,26 +120,26 @@ dependencies {
 }
 ~~~
 
-**Điểm dễ nhầm:** Boot 3.5 dùng `management.otlp.tracing.*`; Boot 4.x sử dụng các thuộc tính exporter theo `management.opentelemetry.tracing.export.otlp.*`. Tài liệu Boot 4.x cũng có tùy chọn cấu hình OTLP chung cho nhiều signal. Trước khi sửa YAML, xác nhận phiên bản framework và tên property đã được binder nhận. Hai snippet trên là **lựa chọn theo phiên bản**, không được gộp thành một dependency set duy nhất.
+**Common pitfall:** Boot 3.5 uses `management.otlp.tracing.*`; Boot 4.x uses exporter properties under `management.opentelemetry.tracing.export.otlp.*`. Boot 4.x docs also include shared OTLP properties across signals. Before editing YAML, confirm the framework version and which property names the binder recognizes. The two snippets above are **version-specific alternatives**, not a single set to merge together.
 
-Kiểm tra bản JAR đã phát hành:
+Inspect the packaged JAR:
 
 ~~~bash
-# Chỉ áp dụng cho executable JAR kiểu Spring Boot.
+# Only applies to Spring Boot-style executable JARs.
 jar tf shop.jar | grep 'BOOT-INF/lib/spring-modulith'
 jar tf shop.jar | grep 'BOOT-INF/lib/micrometer'
 jar tf shop.jar | grep 'BOOT-INF/lib/opentelemetry'
 ~~~
 
-Trên PowerShell có thể dùng `jar tf shop.jar | Select-String 'BOOT-INF/lib'`. Nếu Gradle/Maven có dependency ở test classpath nhưng JAR thiếu runtime exporter, mọi phép thử trong IDE có thể thành công trong khi deployment im lặng. Khi đã có các dependency, vẫn cần xem **auto-configuration condition**: exporter hoặc registry có thể đã bị tắt bởi property, bean thay thế hoặc starter không phù hợp với nhánh Spring Boot.
+On PowerShell, use `jar tf shop.jar | Select-String 'BOOT-INF/lib'`. If Gradle/Maven includes a dependency on the test classpath while the JAR lacks the runtime exporter, IDE tests may pass while deployments stay silent. Even when dependencies exist, inspect **auto-configuration conditions**: an exporter or registry might be disabled by a property, overriding bean, or a starter mismatched with the Spring Boot line.
 
-**Kiểm chứng tốt hơn:** xuất dependency tree của chính build được dùng cho JAR, đối chiếu hash của artifact đang chạy và các profile/overrides; không dựa vào `build.gradle` ở một commit khác.
+**Better verification:** generate the dependency tree from the exact build producing the JAR, cross-check the running artifact's hash and active profiles/overrides; do not rely on a `build.gradle` from another commit.
 
-## 5. Kiểm tra nguồn dữ liệu ở trong ứng dụng
+## 5. Inspect Signal Sources Inside the Application
 
-### 5.1. Bắt đầu từ signal cơ bản nhất
+### 5.1. Start from the Most Basic Signal
 
-Khi Actuator metrics có sẵn và endpoint được expose trên cổng quản trị, thử:
+When Actuator metrics are enabled and exposed on the management port, run:
 
 ~~~bash
 curl -i http://localhost:19090/actuator/health
@@ -148,31 +148,31 @@ curl -sS http://localhost:19090/actuator/metrics/jvm.memory.used
 curl -sS http://localhost:19090/actuator/metrics/module.events.published
 ~~~
 
-Cổng `19090` chỉ là ví dụ. Nếu không có cổng quản trị riêng, đường dẫn mặc định thường là `/actuator` trên cổng ứng dụng. Nếu endpoint bị giới hạn quyền, phải sử dụng danh tính hợp lệ trong môi trường thử; không bỏ xác thực để “xác minh nhanh”.
+Port `19090` is just an example. Without a separate management port, the default path is usually `/actuator` on the application port. If endpoints require authorization, authenticate with a valid test identity; do not disable security for a "quick check."
 
-Diễn giải kết quả:
+Interpreting results:
 
-- `/actuator/metrics` 404/403: trước tiên xác minh endpoint availability, `management.endpoints.web.exposure.include`, security và cổng đang gọi.
-- `jvm.memory.used` có dữ liệu, `module.events.published` chưa có: MeterRegistry đang hoạt động; kiểm tra **có domain event thực sự được phát** và Modulith instrumentation.
-- Cả các metric JVM không xuất hiện: kiểm tra Actuator, `MeterRegistry`, custom registry/filter và cơ chế expose.
-- Đã có `module.events.published` nhưng dashboard trống: khoanh vùng ở bước **xuất metric hoặc backend** thay vì thay đổi logic phát event.
+- `/actuator/metrics` returns 404/403: verify endpoint availability, `management.endpoints.web.exposure.include`, security, and target port first.
+- `jvm.memory.used` has data while `module.events.published` is missing: `MeterRegistry` works; verify **whether a domain event actually published** and check Modulith instrumentation.
+- Even JVM metrics are absent: check Actuator, `MeterRegistry`, custom registries/filters, and exposure configuration.
+- `module.events.published` exists yet the dashboard is empty: isolate to **metric export or backend** instead of modifying event-publishing logic.
 
-**Một metric có thể được đăng ký lười (lazy registration).** Hãy thực thi một nghiệp vụ thử nghiệm có phát event, lấy counter trước/sau và so sánh cùng bộ tag. Khi thử với nhiều replica, gửi request và đọc metrics trên **cùng một instance**, nếu không số đếm có thể khác do load balancing.
+**Metrics can use lazy registration.** Trigger a test flow that publishes an event, capture counters before/after, and compare using the exact same tag set. With multiple replicas, send the request and read metrics on **the exact same instance**; otherwise load balancing will skew counts.
 
-### 5.2. Phân biệt trace lỗi với context lỗi
+### 5.2. Distinguish Trace Errors from Context Errors
 
-Với module `orders` gọi `inventory`:
+When module `orders` calls `inventory`:
 
-1. Có HTTP server span nhưng **không có module-entry span**: xem interceptor của Spring Modulith, bean thuộc API module, proxy invocation, version và component scanning.
-2. Có module spans ở các trace khác nhau: xem `@Async`, task executor, Reactor, message broker và context propagation. Exporter vẫn có thể đang hoạt động.
-3. Có spans trong process/log nhưng Collector chưa nhận: chuyển sang exporter, sampling và mạng.
-4. Toàn bộ trace không tồn tại: kiểm tra tracer bridge, SDK/no-op, sampling và exporter, đồng thời bảo đảm đã thực thi một request được instrument.
+1. HTTP server span exists, **module-entry span missing**: check Spring Modulith interceptors, module API bean placement, proxy invocation, version, and component scanning.
+2. Module spans appear in separate traces: check `@Async`, task executors, Reactor, message brokers, and context propagation. The exporter may already be working fine.
+3. Spans exist in-process/logs yet Collector receives nothing: focus on exporter, sampling, and networking.
+4. No traces exist at all: check tracer bridge, SDK/no-op fallback, sampling, and exporter, and ensure an instrumented request actually ran.
 
-Việc gọi method trong **cùng bean bằng `this.someMethod()`** có thể không đi qua Spring proxy, vì vậy không nên kỳ vọng mọi method nội bộ đều tạo module span. Khi gọi HTTP sang service khác bằng `RestClient`/`WebClient`, dùng builder đã được Spring Boot cấu hình để truyền tracing context; khi qua executor hoặc reactive pipeline cần cơ chế context propagation phù hợp.
+Calling a method on the **same bean via `this.someMethod()`** can bypass the Spring proxy, so do not expect every internal method to produce a module span. When making outbound HTTP calls via `RestClient`/`WebClient`, use Spring Boot–configured builders so tracing context propagates; across executors or reactive pipelines, configure appropriate context propagation.
 
-### 5.3. Dùng một probe không phụ thuộc nghiệp vụ
+### 5.3. Use a Business-Independent Probe
 
-Nếu ứng dụng chạy được nhưng chưa chắc có telemetry, trong môi trường thử có thể tạo một probe nhỏ có chủ ý. Ví dụ chỉ bật controller sau khi kích hoạt profile `telemetry-smoke`:
+If the app runs but telemetry presence is uncertain, create a small intentional probe in a test environment. For instance, enable a controller only under profile `telemetry-smoke`:
 
 ~~~java
 package com.example.shop.diagnostics;
@@ -206,13 +206,13 @@ class TelemetryProbeController {
 }
 ~~~
 
-Đây là **đoạn kiểm thử ứng dụng mẫu**, không yêu cầu thêm vào hệ thống production. Bảo vệ endpoint bằng network policy và authentication trong môi trường thử, gỡ profile/probe sau chẩn đoán. Metric `lesson.export.probe` giúp kiểm tra pipeline metric ngay cả khi nghiệp vụ chưa phát event; `Observation` giúp quan sát span khi tracing bridge đã được cấu hình. Nếu probe tới backend nhưng không thấy `module.events.published`, vấn đề nằm ở **nguồn dữ liệu hoặc instrumentation của Modulith**, không phải kênh OTLP chung.
+This is a **sample application diagnostic snippet**, not meant to be added to production systems. Protect the endpoint with network policies and authentication in test environments, and remove the profile/probe after diagnosis. The `lesson.export.probe` metric tests the metric pipeline even before business events fire; `Observation` tests span emission when a tracing bridge is configured. If the probe reaches the backend while `module.events.published` does not, the fault lies in **Modulith's event source or instrumentation**, not the general OTLP channel.
 
-## 6. Kiểm tra cấu hình exporter theo đúng phiên bản
+## 6. Check Exporter Configuration for Your Exact Version
 
-### 6.1. Ví dụ Boot 4.x: đẩy traces và metrics qua OTLP/HTTP
+### 6.1. Boot 4.x Example: Pushing Traces and Metrics Over OTLP/HTTP
 
-Ví dụ môi trường staging, Collector nội bộ có receiver OTLP HTTP tại `otel-collector:4318`:
+Staging example where an internal Collector exposes an OTLP HTTP receiver at `otel-collector:4318`:
 
 ~~~yaml
 spring:
@@ -226,7 +226,7 @@ management:
         include: "health,info,metrics,modulith"
   tracing:
     sampling:
-      probability: 1.0  # Chỉ dùng cho phép thử ngắn có kiểm soát.
+      probability: 1.0  # Use only for short controlled tests.
   opentelemetry:
     tracing:
       export:
@@ -240,9 +240,9 @@ management:
         step: 10s
 ~~~
 
-Trên Boot 4, dependency `spring-boot-starter-opentelemetry` hỗ trợ đường tracing OpenTelemetry/OTLP. Metric push OTLP là đường riêng của `micrometer-registry-otlp`. Việc dùng chung Collector **không đồng nghĩa** chỉ cần một exporter hoặc một endpoint cho mọi loại dữ liệu.
+On Boot 4, `spring-boot-starter-opentelemetry` supports OpenTelemetry/OTLP tracing. OTLP metric pushing is a separate path handled by `micrometer-registry-otlp`. Sharing one Collector **does not mean** a single exporter or single property covers every signal type.
 
-### 6.2. Ví dụ Boot 3.5.x: cách đặt tên property tracing cũ
+### 6.2. Boot 3.5.x Example: Older Tracing Property Naming
 
 ~~~yaml
 spring:
@@ -262,86 +262,86 @@ management:
         step: 10s
 ~~~
 
-Mẫu Boot 3.5 cần `micrometer-tracing-bridge-otel` và `opentelemetry-exporter-otlp` cùng Actuator; xem `management.otlp.tracing.*` cho cấu hình tracing. **Dùng đúng Javadoc/configuration metadata của phiên bản đang triển khai**, vì nâng Boot 3 → 4 có thể khiến property cũ không còn tạo hiệu quả mong muốn.
+The Boot 3.5 example requires `micrometer-tracing-bridge-otel` and `opentelemetry-exporter-otlp` alongside Actuator; see `management.otlp.tracing.*` for tracing configuration. **Consult Javadoc/configuration metadata for your exact deployed version**, because upgrading Boot 3 → 4 can leave legacy properties silently inactive.
 
-Trong thực tế nên cấu hình URL/token bằng nguồn cấu hình ngoài hoặc secret manager. Không đưa bearer token trực tiếp vào tài liệu, mã nguồn, lệnh debug có thể bị ghi lịch sử shell hay dashboard.
+In real deployments, inject URLs/tokens via external configuration sources or a secret manager. Never put bearer tokens directly into docs, source code, debug commands logged to shell history, or dashboards.
 
-### 6.3. OTLP/HTTP và OTLP/gRPC: đúng host chưa đủ
+### 6.3. OTLP/HTTP and OTLP/gRPC: Right Host Is Not Enough
 
-| Thành phần | OTLP qua HTTP/protobuf | OTLP qua gRPC |
+| Component | OTLP over HTTP/protobuf | OTLP over gRPC |
 | --- | --- | --- |
-| Cổng quy ước thường gặp | `4318` | `4317` |
-| Đường dẫn signal | `/v1/traces`, `/v1/metrics`, `/v1/logs` | Sử dụng gRPC service/method, không phải path HTTP tương ứng |
-| Kiểu request | HTTP POST có payload Protobuf, content type thích hợp | HTTP/2 gRPC và Protobuf |
-| Lỗi cấu hình điển hình | Trỏ vào root `/` hoặc sai `/v1/...`, proxy chặn POST. | Dùng HTTP client vào gRPC receiver, TLS/h2c không phù hợp. |
+| Conventional default port | `4318` | `4317` |
+| Signal path | `/v1/traces`, `/v1/metrics`, `/v1/logs` | Uses gRPC service/method, not HTTP paths |
+| Request format | HTTP POST with Protobuf payload and appropriate content type | HTTP/2 gRPC and Protobuf |
+| Typical misconfiguration | Pointing to root `/` or wrong `/v1/...`, proxy blocking POST. | Sending HTTP client traffic to gRPC receiver, mismatched TLS/h2c. |
 
-Giá trị cổng trên là **quy ước**, không bảo đảm Collector/ingress đang nghe ở đó. Môi trường có TLS, port mapping hoặc gateway riêng phải dùng giá trị triển khai thực tế.
+The port values above are **conventions**, not guarantees that the Collector/ingress listens there. Environments with TLS, port mapping, or gateways must use actual deployment values.
 
-**Không dùng `curl GET http://host:4318/v1/traces` để kết luận exporter hỏng.** Endpoint ingest OTLP chờ POST với payload hợp lệ; phản hồi 404/405/415 từ GET hoặc POST rỗng chỉ cho biết nhiều nhất rằng đã đi tới một HTTP handler nào đó, không xác minh có một lô span hợp lệ được nhận. Cách chắc chắn hơn là gửi signal thật từ ứng dụng và quan sát receiver counters hoặc debug exporter của Collector.
+**Do not use `curl GET http://host:4318/v1/traces` to conclude an exporter is broken.** OTLP ingest endpoints expect POST requests with valid payloads; a 404/405/415 from GET or empty POST proves at most that some HTTP handler was reached, not that valid span batches are accepted. A reliable test sends real signals from the app and checks Collector receiver counters or debug exporter logs.
 
-## 7. Kiểm tra effective configuration và trạng thái bật/tắt
+## 7. Check Effective Configuration and Enable/Disable Flags
 
-Khi exporter im lặng, hãy kiểm tra **giá trị runtime đã bind**:
+When the exporter stays silent, inspect **bound runtime values**:
 
-- Profile thực tế (`spring.profiles.active`), `application-{profile}.yaml` trong/ngoài JAR và `spring.config.import`.
-- Biến môi trường, system properties, command-line arguments và cấu hình do nền tảng triển khai thêm.
-- Cờ tắt exporter, registry hoặc SDK; dấu hiệu exporter auto-configuration không được tạo bean.
-- URL signal-specific ghi đè URL chung, đặc biệt trong các nhánh Boot hỗ trợ `OTEL_EXPORTER_OTLP_ENDPOINT` và `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT`.
-- Mức sampling, các filter Observation/Meter, tên service, resource attributes, và tenant/namespace của backend.
+- Active profiles (`spring.profiles.active`), `application-{profile}.yaml` inside/outside the JAR, and `spring.config.import`.
+- Environment variables, system properties, command-line arguments, and platform-injected configs.
+- Flags disabling exporters, registries, or SDKs; signs that exporter auto-configuration did not create beans.
+- Signal-specific URLs overriding general URLs, especially on Boot lines supporting `OTEL_EXPORTER_OTLP_ENDPOINT` and `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT`.
+- Sampling rate, Observation/Meter filters, service name, resource attributes, and backend tenant/namespace.
 
-Ở Boot 4.x, các property đáng kiểm tra gồm `management.tracing.sampling.probability`, `management.opentelemetry.tracing.export.otlp.endpoint`, `management.otlp.metrics.export.url` và cờ enable tương ứng. Với OpenTelemetry SDK, `OTEL_SDK_DISABLED=true` hoặc `management.opentelemetry.enabled=false` có thể làm SDK không hoạt động. Một registry metrics Micrometer vẫn có thể hoạt động độc lập, nên không thể suy trạng thái trace từ metrics.
+On Boot 4.x, key properties include `management.tracing.sampling.probability`, `management.opentelemetry.tracing.export.otlp.endpoint`, `management.otlp.metrics.export.url`, and their enable flags. With the OpenTelemetry SDK, `OTEL_SDK_DISABLED=true` or `management.opentelemetry.enabled=false` disables the SDK. A Micrometer metrics registry can still operate independently, so do not infer trace status from metrics.
 
-Khi đã được phân quyền ở môi trường nội bộ, `/actuator/env` và `/actuator/configprops` có thể hỗ trợ xem nguồn cấu hình/binding; Spring Boot thường che các giá trị nhạy cảm. **Không mở `show-values=always` hoặc xuất toàn bộ `env` vào ticket**, vì endpoint có thể chứa secret. Nếu có thể, in bản “effective config fingerprint” đã loại token: Boot/Modulith version, active profile, exporter type, host/port/path, sampling và cờ enable.
+When authorized in internal environments, `/actuator/env` and `/actuator/configprops` help inspect config sources/bindings; Spring Boot normally masks sensitive values. **Do not enable `show-values=always` or paste full `env` dumps into tickets**, since endpoints may contain secrets. If possible, print a redacted "effective config fingerprint": Boot/Modulith versions, active profiles, exporter types, host/port/path, sampling, and enable flags.
 
-### Lỗi do cấu hình giao thoa
+### Interfering Configuration Bugs
 
-Ví dụ ứng dụng chạy trong Kubernetes, `application-staging.yaml` đặt Collector là `otel-collector:4318`; một Helm value lại đặt `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT` sang một service khác. Kết quả có thể là metric đến Collector A, trace gửi Collector B và dashboard chỉ truy vấn A.
+For example, in Kubernetes, `application-staging.yaml` sets the Collector to `otel-collector:4318`, while a Helm value sets `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT` to a different service. Consequently, metrics arrive at Collector A, traces go to Collector B, and dashboards only query A.
 
-Trên Boot 4.x, tham số **signal-specific** có thể ưu tiên hơn endpoint chung `management.opentelemetry.otlp.endpoint`. Khi dùng biến môi trường OTel, endpoint chung thường được bổ sung hậu tố `/v1/traces`, `/v1/metrics` nếu cần theo giao thức HTTP; endpoint signal-specific lại được hiểu đúng như giá trị cung cấp. Vì vậy cần xác nhận URL **sau khi bind**, không tự nối đường dẫn bằng cách đoán.
+On Boot 4.x, **signal-specific** settings can override the generic `management.opentelemetry.otlp.endpoint`. With OTel environment variables, generic endpoints often have `/v1/traces` or `/v1/metrics` appended per HTTP conventions, whereas signal-specific endpoints are taken literally as supplied. Always confirm the **post-binding** URL rather than guessing path concatenation.
 
-## 8. Kiểm tra mạng, TLS và mã lỗi xuất dữ liệu
+## 8. Check Network, TLS, and Export Error Codes
 
-Chỉ kiểm tra **từ nơi tiến trình ứng dụng thực sự chạy**. `localhost` trong container là chính container ứng dụng, không phải máy host hay Collector ở pod khác.
+Test strictly **from where the application process actually runs**. Inside a container, `localhost` refers to the app container itself, not the host machine or a Collector in another pod.
 
-Các lệnh kiểm tra kết nối cơ bản:
+Basic connectivity checks:
 
 ~~~bash
-# Thực thi trong pod/container app hoặc môi trường cùng network.
+# Run inside the app pod/container or an environment on the same network.
 getent hosts otel-collector
 nc -vz otel-collector 4318
 
-# Kiểm tra đường HTTP/TLS được sử dụng (không gửi dữ liệu OTLP hợp lệ).
+# Test the HTTP/TLS path in use (does not send valid OTLP payload).
 curl -v --connect-timeout 3 http://otel-collector:4318/
 ~~~
 
-Trên PowerShell:
+On PowerShell:
 
 ~~~powershell
 Resolve-DnsName otel-collector
 Test-NetConnection -ComputerName otel-collector -Port 4318
 ~~~
 
-Các công cụ có thể không được cài sẵn trong container tối giản; thay bằng công cụ chẩn đoán nội bộ đã được phê duyệt. **DNS resolve và TCP connect thành công không chứng minh receiver chấp nhận OTLP**.
+Minimal containers may lack these utilities; substitute approved internal diagnostic tools. **Successful DNS resolution and TCP connect do not prove the receiver accepts OTLP**.
 
-| Dấu hiệu | Nhóm lỗi có thể | Hướng khoanh vùng |
+| Symptom | Likely Error Category | Isolation Direction |
 | --- | --- | --- |
-| `UnknownHostException` / DNS thất bại | Tên service sai, DNS hoặc network namespace. | Kiểm tra service discovery từ pod/host ứng dụng. |
-| `Connection refused` | Không có listener đúng cổng, service targetPort sai, Collector tắt. | Kiểm tra địa chỉ, receiver binding, container/service port. |
-| Connect timeout | Firewall, NetworkPolicy, route, proxy hoặc đích không đáp ứng. | Kiểm tra traffic theo chiều app → collector, không chỉ chiều ngược lại. |
-| `SSLHandshakeException` / certificate verify failed | CA/truststore, hostname/SNI, mTLS hoặc thời hạn chứng chỉ. | Kiểm tra chuỗi chứng chỉ và TLS config, không tắt xác minh TLS. |
-| HTTP 401/403 | Thiếu/sai token, header auth, tenant hoặc quyền. | Kiểm tra secret injection, header và policy phía receiver/backend. |
-| HTTP 404/405/415 | Sai path `/v1/traces`/`/v1/metrics`, sai phương thức/media type hoặc ingress route. | Xác định OTLP/HTTP receiver và cấu hình exporter; tránh kết luận từ GET thử nghiệm. |
-| gRPC `UNIMPLEMENTED` hoặc HTTP/2 lỗi | Gửi sai giao thức/cổng, proxy không hỗ trợ gRPC, receiver thiếu service. | Đối chiếu OTLP/gRPC với OTLP/HTTP, TLS/h2c, ingress rules. |
-| HTTP 429/503, `RESOURCE_EXHAUSTED`, timeout | Quá tải hoặc downstream backpressure. | So accepted/failed, queue, rate limits, tài nguyên Collector/backend. |
-| HTTP 400 / `INVALID_ARGUMENT` | Payload không hợp lệ, attributes quá giới hạn, encoding/protocol sai. | Xem lỗi chi tiết và cấu hình processor/receiver; tránh retry vô hạn. |
+| `UnknownHostException` / DNS failure | Wrong service name, DNS, or network namespace. | Check service discovery from the app pod/host. |
+| `Connection refused` | No listener on that port, wrong service `targetPort`, Collector down. | Check target address, receiver binding, container/service ports. |
+| Connect timeout | Firewall, NetworkPolicy, routing, proxy, or unresponsive target. | Check traffic in the app → collector direction, not just reverse. |
+| `SSLHandshakeException` / certificate verify failed | CA/truststore, hostname/SNI, mTLS, or expired certificate. | Check certificate chain and TLS config; never disable TLS verification. |
+| HTTP 401/403 | Missing/invalid token, auth header, tenant, or permissions. | Check secret injection, headers, and receiver/backend policy. |
+| HTTP 404/405/415 | Wrong `/v1/traces`/`/v1/metrics` path, wrong HTTP method/media type, or ingress route. | Verify OTLP/HTTP receiver and exporter config; do not rely on GET probes. |
+| gRPC `UNIMPLEMENTED` or HTTP/2 errors | Wrong protocol/port, proxy lacks gRPC support, receiver missing service. | Compare OTLP/gRPC vs. OTLP/HTTP, TLS/h2c, ingress rules. |
+| HTTP 429/503, `RESOURCE_EXHAUSTED`, timeout | Overload or downstream backpressure. | Compare accepted/failed, queues, rate limits, Collector/backend resources. |
+| HTTP 400 / `INVALID_ARGUMENT` | Invalid payload, attributes exceed limits, wrong encoding/protocol. | Inspect detailed error and processor/receiver config; avoid infinite retries. |
 
-**Quy tắc với lỗi xác thực:** kiểm tra token có được nạp và gửi đến đúng đích, nhưng chỉ ghi nhận sự hiện diện của header/token đã che, không log secret hoặc chạy `curl -v` chứa token thật vào kênh lưu trữ công khai.
+**Rule for auth errors:** verify the token is loaded and sent to the right target, logging only the presence of masked headers/tokens; never log raw secrets or run `curl -v` with real tokens in shared terminals/channels.
 
-## 9. Kiểm tra Collector theo từng chặng
+## 9. Inspect the Collector Stage by Stage
 
-OpenTelemetry Collector chỉ xử lý signal khi **receiver được cấu hình và được gắn vào pipeline của signal đó**. Định nghĩa `receivers.otlp` mà quên gắn `otlp` vào `service.pipelines.traces.receivers` sẽ khiến luồng traces không được xử lý như mong đợi.
+OpenTelemetry Collector only processes a signal when its **receiver is configured and attached to that signal's pipeline**. Defining `receivers.otlp` while forgetting to add `otlp` under `service.pipelines.traces.receivers` prevents traces from flowing as expected.
 
-Ví dụ cấu hình Collector phục vụ **chẩn đoán trong môi trường cô lập**, dùng debug exporter để nhìn thấy dữ liệu đã qua pipeline:
+Example Collector config for **diagnosis in an isolated environment**, using the debug exporter to inspect data passing through the pipeline:
 
 ~~~yaml
 receivers:
@@ -371,104 +371,104 @@ service:
       exporters: [debug]
 ~~~
 
-Mẫu này giúp xác minh **app → collector**, không gửi tới backend production. Không thay cấu hình Collector đang phục vụ nhiều ứng dụng chỉ để bật debug; hãy chạy một Collector kiểm thử độc lập hoặc cấu hình route chẩn đoán riêng nếu môi trường cho phép. Debug exporter có thể in dữ liệu telemetry chứa thuộc tính nhạy cảm, nên giới hạn quyền và thời gian ghi log.
+This sample verifies **app → collector** without sending to production backends. Do not alter a shared Collector serving multiple apps just to turn on debug; run an isolated test Collector or dedicated diagnostic route if allowed. The debug exporter can print telemetry containing sensitive attributes, so restrict access and log retention.
 
-Các câu hỏi khi kiểm tra Collector:
+Questions when inspecting the Collector:
 
-1. Collector có lắng nghe `4318` và/hoặc `4317` trên interface đúng không, service/pod có map đúng cổng không?
-2. `service.pipelines.traces` và `service.pipelines.metrics` có receiver OTLP, processor và exporter không?
-3. Receiver counter có tăng sau probe? Các metric nội bộ thường có nhóm `otelcol_receiver_accepted_*` hoặc `otelcol_receiver_refused_*`.
-4. Exporter counter và log downstream ra sao? Thường có `otelcol_exporter_sent_*` hoặc `otelcol_exporter_send_failed_*` (kiểm tra tên chính xác theo bản Collector).
-5. Processor có drop/sửa tên resource hoặc route theo tenant khác không? Tail sampling có thể cố ý loại trace.
-6. Queue/retry có backlog, dữ liệu bị bỏ do hết giới hạn đợi, đầy bộ nhớ hoặc restart không?
+1. Is Collector listening on `4318` and/or `4317` on the right interface, and do services/pods map the right ports?
+2. Do `service.pipelines.traces` and `service.pipelines.metrics` list the OTLP receiver, processors, and exporters?
+3. Do receiver counters rise after the probe? Internal metrics typically include `otelcol_receiver_accepted_*` or `otelcol_receiver_refused_*`.
+4. What do downstream exporter counters and logs show? Usually `otelcol_exporter_sent_*` or `otelcol_exporter_send_failed_*` (verify exact names for your Collector version).
+5. Are processors dropping/rewriting resource names or routing to another tenant? Tail sampling may deliberately drop traces.
+6. Are queues/retries backed up, or is data dropped due to wait timeouts, memory limits, or restarts?
 
-Nếu `receiver accepted > 0` nhưng `exporter sent = 0`, hãy tập trung vào **processor, routing, queue và exporter**. Nếu `exporter sent` tăng nhưng dashboard không thấy, hãy kiểm tra tenant, quyền, retention, ingestion delay và query filters tại backend. Các metric nội bộ chỉ là chỉ dẫn: tùy phiên bản và cấu hình có thể bị đổi tên hoặc không bật.
+If `receiver accepted > 0` yet `exporter sent = 0`, focus on **processors, routing, queues, and exporters**. If `exporter sent` rises yet dashboards show nothing, check tenant, permissions, retention, ingestion lag, and backend query filters. Internal metrics are guides: depending on version and configuration, names may change or be disabled.
 
-### Khi Collector quá tải hoặc không gửi được
+### When the Collector Is Overloaded or Unable to Deliver
 
-Collector có thể xếp hàng, retry theo backoff và cuối cùng **drop data** nếu downstream ngắt lâu, queue đầy hoặc hết thời gian retry. Giảm sampling/lượng tag, kiểm tra CPU/memory, giới hạn queue/batch và khôi phục downstream trước khi tăng tài nguyên. Không tăng queue vô hạn vì có thể gây OOM. Khi yêu cầu chống mất dữ liệu qua restart, xem xét persistent queue/storage theo tài liệu Collector và hạ tầng của dự án; không giả định queue mặc định bảo đảm không mất dữ liệu.
+Collector can queue, retry with backoff, and eventually **drop data** if downstream stays unreachable, queues fill, or retry windows expire. Reduce sampling/tag volume, inspect CPU/memory, tune queue/batch limits, and restore downstream health before scaling resources. Never set unbounded queues, as they can cause OOMs. When restart-safe durability is required, consult Collector docs and project infrastructure for persistent queues/storage; never assume default in-memory queues prevent data loss.
 
-## 10. Phân biệt sự cố của ba kiểu exporter phổ biến
+## 10. Distinguish Issues Across Three Common Exporter Types
 
-| Kiểu cung cấp dữ liệu | Cách hoạt động | Điểm kiểm tra đầu tiên |
+| Delivery Model | How It Works | First Checkpoint |
 | --- | --- | --- |
-| **OTLP traces** | Ứng dụng/SDK gửi span đã sample/batch tới receiver, sau đó Collector chuyển tiếp. | Tracer/bridge, sampling, endpoint `/v1/traces` hoặc gRPC, receiver accepted spans. |
-| **OTLP metrics** | `OtlpMeterRegistry` đẩy theo chu kỳ `step` tới `/v1/metrics`. | Meter có trong app, registry OTLP, `management.otlp.metrics.export.url`, receiver accepted metric points. |
-| **Prometheus scrape** | Prometheus gọi `/actuator/prometheus` theo scrape interval. | Registry Prometheus, endpoint exposure/access, target trạng thái `UP`, relabeling. |
+| **OTLP traces** | App/SDK sends sampled/batched spans to receiver, Collector forwards them. | Tracer/bridge, sampling, `/v1/traces` or gRPC endpoint, receiver accepted spans. |
+| **OTLP metrics** | `OtlpMeterRegistry` pushes every `step` interval to `/v1/metrics`. | Meter exists in app, OTLP registry, `management.otlp.metrics.export.url`, receiver accepted metric points. |
+| **Prometheus scrape** | Prometheus calls `/actuator/prometheus` every scrape interval. | Prometheus registry, endpoint exposure/access, target `UP` status, relabeling. |
 
-Với **Prometheus**, ứng dụng không chủ động push metric qua OTLP. Chẩn đoán bằng `curl` từ **Prometheus target network**, HTTP status của `/actuator/prometheus`, cấu hình `scrape_configs`, `metrics_path`, `scheme`, TLS, auth và target labels. Nếu `/actuator/metrics` có meter nhưng `/actuator/prometheus` không có, xem việc đăng ký registry, lọc meter, thời điểm scrape và cách tên metric được chuyển sang định dạng Prometheus. Tên `module.events.published` trên Micrometer không nhất thiết giống tên hiển thị trong Prometheus.
+With **Prometheus**, the app does not actively push metrics over OTLP. Diagnose using `curl` from the **Prometheus target network**, HTTP status of `/actuator/prometheus`, `scrape_configs`, `metrics_path`, `scheme`, TLS, auth, and target labels. If `/actuator/metrics` has the meter while `/actuator/prometheus` does not, check registry registration, meter filters, scrape timing, and Prometheus metric name conversion. Micrometer's `module.events.published` name will not look identical inside Prometheus.
 
-Với **OTLP metrics**, thường có độ trễ bằng ít nhất một chu kỳ `step` cộng thời gian vận chuyển/ingest. Chờ qua vài chu kỳ khi đánh giá và kiểm tra timestamp. Với traces, sampling và batch processing là hai bước riêng: sampling có thể ngăn span được export; batching có thể khiến export diễn ra sau khi request đã trả về.
+With **OTLP metrics**, expect a delay of at least one `step` interval plus transport/ingest latency. Wait across several cycles when evaluating and check timestamps. With traces, sampling and batching are two separate steps: sampling can prevent spans from exporting; batching can export spans after the HTTP response already returned.
 
-## 11. Trường hợp dữ liệu đã tới backend nhưng không nhìn thấy
+## 11. When Data Reached the Backend but Is Invisible
 
-Một số sự cố được báo là “exporter không gửi” dù exporter hoạt động bình thường:
+Some incidents reported as "exporter not sending" happen even when the exporter works fine:
 
-- Dashboard đang lọc sai `service.name`, `deployment.environment`, tenant, namespace hoặc application/module tag.
-- Time range/timezone không bao gồm thời điểm gửi hoặc có độ lệch đồng hồ giữa ứng dụng và backend.
-- Trace được sample nhưng query đang tìm theo một span name khác; các module spans không phải mọi method call.
-- Metric được đổi tên theo convention của backend, gộp nhãn, lọc tag hoặc bị giới hạn cardinality.
-- Collector exporter trả accepted nhưng backend ingestion pipeline còn chờ xử lý, retention đã hết hoặc người dùng không có quyền xem.
-- Backend chỉ hiển thị một loại signal (traces hoặc metrics), trong khi ứng dụng đã gửi signal còn lại.
+- Dashboard filters mismatch `service.name`, `deployment.environment`, tenant, namespace, or application/module tags.
+- Time range/timezone excludes the send window, or clock skew exists between app and backend.
+- The trace was sampled, yet the query searches for another span name; module spans do not cover every method call.
+- Metrics were renamed per backend conventions, labels merged, tags dropped, or cardinality limits hit.
+- Collector exporter reported accepted, yet the backend ingestion pipeline is lagging, retention expired, or the user lacks view permissions.
+- The backend displays only one signal type (traces or metrics) while the app sent the other.
 
-Kiểm chứng bằng dữ liệu dễ tìm: một request thử với thời gian chính xác, `service.name` cố định, một counter probe tăng có kiểm soát, và trace ID từ log (không dùng ID chứa bí mật). Nếu dùng trace ID để tìm trực tiếp, xác nhận nó đã được sample; log có trace ID nhưng trace không được sample vẫn là tình huống hợp lệ.
+Verify with easily searchable data: one test request with an exact timestamp, fixed `service.name`, one controlled probe counter increment, and a `traceId` from logs (never an ID containing secrets). When searching directly by `traceId`, confirm it was sampled; a log containing a `traceId` for an unsampled trace is valid behavior.
 
-### Context propagation không phải lỗi exporter
+### Context Propagation Is Not an Exporter Bug
 
-Nếu `orders` phát event và listener `inventory` chạy `@Async`, có thể xuất hiện **hai trace rời nhau**. Kiểm tra executor, `ContextPropagatingTaskDecorator`/Micrometer Context Propagation, Reactor context và propagation qua message broker tùy công nghệ. Sau khi khôi phục context, xác minh span linkage; **đừng chỉ nhìn số lượng span** rồi kết luận exporter đã sửa được. Nội dung trace và parent/child/span links phụ thuộc cơ chế truyền context thực tế.
+If `orders` publishes an event and `inventory`'s listener runs `@Async`, **two disconnected traces** may appear. Check the executor, `ContextPropagatingTaskDecorator`/Micrometer Context Propagation, Reactor context, and message broker propagation depending on your stack. After restoring context, verify span linkage; **never look solely at span counts** and conclude the exporter was fixed. Trace structure and parent/child/span links depend on actual context propagation.
 
-## 12. Checklist khắc phục và tiêu chí xác nhận
+## 12. Remediation Checklist and Acceptance Criteria
 
-Nên tiến hành theo thứ tự, lưu bằng chứng ở mỗi bước:
+Proceed in order, capturing evidence at each gate:
 
-| Cổng kiểm tra | Hành động | Điều kiện đạt |
+| Gate | Action | Pass Condition |
 | --- | --- | --- |
-| **A. Artifact** | Kiểm tra JAR/image, dependency và phiên bản thực. | Modulith Insight/observability và tracer/exporter/registry phù hợp có trong runtime. |
-| **B. Generation** | Gửi HTTP request và event nghiệp vụ kiểm thử; truy vấn Actuator metrics. | Thấy meter và ít nhất một observation/span của luồng được instrument. |
-| **C. Configuration** | So active profiles, effective endpoint, cờ enable, sampling, exporter type. | Runtime dùng đúng URL, path, protocol và registry/tracer mong muốn. |
-| **D. Transport** | Kiểm tra DNS/TCP/TLS/auth từ chính process namespace. | Không còn lỗi kết nối, chứng chỉ hoặc quyền. |
-| **E. Collector ingest** | Đọc receiver metrics/log hoặc debug exporter cô lập. | Collector nhận signal mới sau probe. |
-| **F. Collector egress** | Kiểm tra processors, filters, queue, retry, backend exporter. | Dữ liệu tương ứng được chuyển tới backend; không có drop bất thường. |
-| **G. Query** | Tìm theo time range, tenant, service và trace ID. | Signal xuất hiện với đúng service/module tags. |
-| **H. Regression** | Chạy nghiệp vụ domain event, cross-module API và async listener. | Event metric tăng, module spans phù hợp, context được truyền theo thiết kế. |
+| **A. Artifact** | Inspect JAR/image, dependencies, and actual versions. | Modulith Insight/observability and matching tracer/exporter/registry present at runtime. |
+| **B. Generation** | Send test HTTP request and business event; query Actuator metrics. | Meter and at least one observation/span appear for the instrumented flow. |
+| **C. Configuration** | Verify active profiles, effective endpoints, enable flags, sampling, exporter type. | Runtime uses the intended URL, path, protocol, and registry/tracer. |
+| **D. Transport** | Test DNS/TCP/TLS/auth from the exact process namespace. | Zero connection, certificate, or authorization errors. |
+| **E. Collector ingest** | Check receiver metrics/logs or isolated debug exporter. | Collector ingests fresh signals after probe. |
+| **F. Collector egress** | Check processors, filters, queues, retries, backend exporter. | Corresponding data forwards to backend with no abnormal drops. |
+| **G. Query** | Search by time range, tenant, service, and trace ID. | Signals appear with expected service/module tags. |
+| **H. Regression** | Exercise domain events, cross-module APIs, and async listeners. | Event metrics increment, module spans appear, context propagates as designed. |
 
-### Tình huống thực hành: trace không có, metric cũng không có
+### Practice Scenario: Missing Both Traces and Metrics
 
-**Dữ kiện:** `/actuator/modulith` trả JSON đúng, `/actuator/health` thành công. `/actuator/metrics/module.events.published` có số đếm, nhưng Collector không ghi nhận metric points. Không có trace ở dashboard.
+**Facts:** `/actuator/modulith` returns valid JSON and `/actuator/health` succeeds. `/actuator/metrics/module.events.published` shows a count, yet Collector records zero metric points. Dashboards show zero traces.
 
-**Cách điều tra hợp lý:**
+**Sound investigation path:**
 
-1. Khẳng định runtime có `OtlpMeterRegistry`, tracing bridge/exporter và đúng dependency theo Boot 3.x/4.x. Nếu thiếu registry OTLP, Actuator metrics vẫn có thể hiển thị từ một registry khác, nên “có local metrics” chưa chứng minh đã bật push.
-2. Kiểm tra `management.otlp.metrics.export.url` và tracing endpoint theo đúng phiên bản. Nếu cả hai đều chỉ về `localhost:4318` trong pod ứng dụng nhưng Collector nằm ở pod khác, xác định đây là sai destination.
-3. Chỉnh destination bằng cấu hình môi trường, khởi động lại với artifact như cũ và gửi probe. Dùng receiver metrics để xem accepted của traces/metrics.
-4. Nếu metric tới Collector nhưng trace không có, kiểm tra tracer bridge, exporter và sampling; với `management.tracing.sampling.probability=1.0` chỉ trên staging, gửi request mới rồi đợi qua chu kỳ xuất.
-5. Nếu Collector accepted nhưng backend query trống, kiểm tra pipeline exporter và tenant/time filter. Xác nhận đúng dịch vụ bằng `service.name`.
-6. Kết thúc khi probe metric và trace xuất hiện, `module.events.published` tăng sau event thật, module-entry spans được ghi nhận cho đường gọi được instrument và không có lỗi exporter lặp lại.
+1. Confirm runtime contains `OtlpMeterRegistry`, the tracing bridge/exporter, and exact dependencies for Boot 3.x/4.x. Without the OTLP registry, Actuator metrics can still display from another registry, so "local metrics exist" does not prove OTLP push is enabled.
+2. Inspect `management.otlp.metrics.export.url` and the tracing endpoint for your exact version. If both point to `localhost:4318` inside the app pod while the Collector lives in another pod, identify this as a destination error.
+3. Fix destinations via environment configuration, restart with the exact same artifact, and send a probe. Read receiver metrics to confirm accepted traces/metrics.
+4. If metrics reach Collector while traces do not, check the tracing bridge, exporter, and sampling; with `management.tracing.sampling.probability=1.0` strictly on staging, send a new request and wait through the export flush cycle.
+5. If Collector accepts yet backend queries remain empty, check exporter pipelines and tenant/time filters. Confirm the right service via `service.name`.
+6. Conclude when probe metrics and traces appear, `module.events.published` increments after a real event, module-entry spans record instrumented cross-module calls, and no recurring exporter errors appear.
 
-**Không đạt** nếu chỉ đổi một property mà chưa có bằng chứng dữ liệu xuất hiện ở Collector/backend. **Đạt** khi chỉ ra được chặng lỗi, sửa đúng chặng, có phép thử lặp lại và xác nhận không làm hỏng tracing/metrics ở luồng nghiệp vụ khác.
+**Not complete** if you only changed one property without evidence of data arriving at Collector/backend. **Complete** when you pinpoint the failing stage, fix that stage, run a repeatable verification, and confirm no telemetry breaks in other business flows.
 
-## 13. Các thực hành vận hành nên giữ
+## 13. Operational Practices to Maintain
 
-1. **Không xuất bí mật:** tránh đưa token, cookie, chứng chỉ riêng, payload nhạy cảm hay dữ liệu khách hàng vào span attributes, event tags và log debug.
-2. **Giới hạn sampling khi thử:** `1.0` hữu ích cho chẩn đoán ngắn, nhưng có thể gây quá tải trong production. Sau kiểm chứng phải trả về chính sách sampling phù hợp.
-3. **Báo động theo nhiều chặng:** ứng dụng còn xử lý event, Collector receiver accepted, exporter failed/dropped và backend ingest/query cần được theo dõi độc lập.
-4. **Ghi nhận phiên bản/config fingerprint:** đặc biệt khi nâng Spring Boot/Modulith, thay collector image hoặc đổi giao thức OTLP.
-5. **Bảo vệ Actuator:** `/actuator/env`, `/actuator/configprops`, `/actuator/modulith` và `/actuator/prometheus` nên được giới hạn mạng và quyền theo nhu cầu vận hành.
-6. **Không dùng test slice làm bằng chứng exporter thực:** Spring Boot có thể không auto-configure exporter trong `@SpringBootTest`; phép thử tích hợp phải chạy cấu hình phù hợp hoặc artifact triển khai thực.
+1. **Never export secrets:** avoid putting tokens, cookies, private certificates, sensitive payloads, or customer data into span attributes, event tags, or debug logs.
+2. **Bound diagnostic sampling:** `1.0` helps brief troubleshooting, yet can overload production. Restore production sampling policies immediately after verification.
+3. **Alert across stages:** monitor app event processing, Collector receiver accepted, exporter failed/dropped, and backend ingest/query independently.
+4. **Record version/config fingerprints:** especially during Spring Boot/Modulith upgrades, collector image updates, or OTLP protocol changes.
+5. **Protect Actuator:** restrict `/actuator/env`, `/actuator/configprops`, `/actuator/modulith`, and `/actuator/prometheus` by network and role per operational need.
+6. **Do not treat test slices as real exporter proof:** Spring Boot may skip exporter auto-configuration in `@SpringBootTest`; integration checks must run with appropriate configs or deployed artifacts.
 
-## 14. Ghi nhớ và tài liệu tham khảo
+## 14. Key Takeaways and References
 
-**Cách xác định nguyên nhân gốc:** luôn đi từ **signal được tạo → registry/tracer → exporter → receiver → collector pipeline → backend → dashboard**. Mỗi bước phải có bằng chứng riêng. Spring Modulith cho biết hoạt động ở ranh giới module; Micrometer và Spring Boot chịu trách nhiệm bridge/registry/exporter; Collector và backend quyết định chặng nhận, xử lý và truy vấn.
+**Root-cause path:** always trace **signal created → registry/tracer → exporter → receiver → collector pipeline → backend → dashboard**. Every hop needs its own evidence. Spring Modulith covers module boundary instrumentation; Micrometer and Spring Boot handle bridges/registries/exporters; Collector and the backend handle ingest, processing, and queries.
 
-Tài liệu gốc (chọn đúng nhánh đang chạy):
+Primary references (match your running branch):
 
-1. [Spring Modulith — Production-ready Features](https://docs.spring.io/spring-modulith/reference/production-ready.html): module-entry spans, event metrics, Insight starter và Actuator.
-2. [Spring Boot 3.5 — Tracing](https://docs.spring.io/spring-boot/3.5/reference/actuator/tracing.html): bridge/exporter và `management.otlp.tracing.*`.
-3. [Spring Boot 4.0 — Tracing](https://docs.spring.io/spring-boot/4.0/reference/actuator/tracing.html): OpenTelemetry starter và `management.opentelemetry.tracing.export.otlp.*`.
-4. [Spring Boot 4.0 — Observability](https://docs.spring.io/spring-boot/4.0/reference/actuator/observability.html): exporter OTLP, environment variables, disabled SDK và context.
-5. [Spring Boot — Metrics](https://docs.spring.io/spring-boot/reference/actuator/metrics.html): registry, OTLP metrics, Prometheus và endpoint metrics.
-6. [Spring Boot — Actuator Endpoints](https://docs.spring.io/spring-boot/reference/actuator/endpoints.html): exposure và bảo vệ endpoint.
-7. [OpenTelemetry Collector — Troubleshooting](https://opentelemetry.io/docs/collector/troubleshooting/): lỗi receiver/pipeline/exporter và dấu hiệu cần quan sát.
-8. [OpenTelemetry Collector — Resiliency](https://opentelemetry.io/docs/collector/resiliency/): retry, sending queue và những điều kiện có thể mất dữ liệu.
+1. [Spring Modulith — Production-ready Features](https://docs.spring.io/spring-modulith/reference/production-ready.html): module-entry spans, event metrics, Insight starter, and Actuator.
+2. [Spring Boot 3.5 — Tracing](https://docs.spring.io/spring-boot/3.5/reference/actuator/tracing.html): bridge/exporter and `management.otlp.tracing.*`.
+3. [Spring Boot 4.0 — Tracing](https://docs.spring.io/spring-boot/4.0/reference/actuator/tracing.html): OpenTelemetry starter and `management.opentelemetry.tracing.export.otlp.*`.
+4. [Spring Boot 4.0 — Observability](https://docs.spring.io/spring-boot/4.0/reference/actuator/observability.html): OTLP exporters, environment variables, disabled SDK, and context.
+5. [Spring Boot — Metrics](https://docs.spring.io/spring-boot/reference/actuator/metrics.html): registries, OTLP metrics, Prometheus, and metrics endpoints.
+6. [Spring Boot — Actuator Endpoints](https://docs.spring.io/spring-boot/reference/actuator/endpoints.html): exposure and endpoint security.
+7. [OpenTelemetry Collector — Troubleshooting](https://opentelemetry.io/docs/collector/troubleshooting/): receiver/pipeline/exporter errors and signals to inspect.
+8. [OpenTelemetry Collector — Resiliency](https://opentelemetry.io/docs/collector/resiliency/): retries, sending queues, and conditions that drop data.
 
-**Lưu ý phiên bản:** Spring Boot 3.5 và 4.x có những tên dependency/config property khác nhau. Trong mọi tình huống, đối chiếu documentation/configuration metadata của **đúng phiên bản đã khóa trong build** trước khi sửa cấu hình hoặc viết script triển khai.
+**Version note:** Spring Boot 3.5 and 4.x use different dependency and configuration property names. Always cross-check documentation and configuration metadata for **the exact version pinned in your build** before editing configs or deployment scripts.

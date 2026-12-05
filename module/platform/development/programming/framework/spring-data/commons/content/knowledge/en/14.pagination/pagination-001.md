@@ -1,46 +1,46 @@
-# Pageable và PageRequest với chỉ số trang bắt đầu từ 0
+# Pageable and PageRequest with Zero-Based Page Indexing
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Phân trang chia tập kết quả truy vấn thành những phần có kích thước được yêu cầu. Trong Spring Data Commons, `Pageable` mô tả yêu cầu phân trang, còn `PageRequest` là một implementation thường dùng để tạo yêu cầu đó. Quy tắc nền tảng là **chỉ số trang bắt đầu từ 0**.
+Pagination divides a query result set into chunks of a requested size. In Spring Data Commons, `Pageable` describes a pagination request, while `PageRequest` is a commonly used implementation for creating that request. The fundamental rule is **zero-based page indexing**.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt yêu cầu phân trang với dữ liệu kết quả của một trang.
-- Tạo `PageRequest` với chỉ số trang, kích thước và thứ tự rõ ràng.
-- Tính đúng offset và tránh lỗi lệch một trang.
-- Chuyển đổi giữa số trang hiển thị từ 1 và chỉ số nội bộ từ 0.
-- Xử lý trang rỗng, trang vượt cuối, yêu cầu không phân trang và giới hạn đầu vào.
+- Distinguish a pagination request from the result data of a page.
+- Create a `PageRequest` with explicit page index, size, and ordering.
+- Calculate the offset accurately and avoid off-by-one page errors.
+- Convert between 1-based display page numbers and 0-based internal indices.
+- Handle empty pages, out-of-bounds pages, unpaged requests, and input limits.
 
-Các ví dụ dùng repository đồng bộ. Spring Data Commons cung cấp abstraction; module lưu trữ quyết định cách áp dụng giới hạn, offset, thứ tự và kiểu kết quả trên backend thực tế.
+The examples use synchronous repositories. Spring Data Commons provides the abstraction; the storage module determines how limits, offsets, ordering, and result types are applied on the actual backend.
 
-## 1. Yêu cầu trang và kết quả trang là hai đối tượng khác nhau
+## 1. Page Request and Page Result Are Two Different Objects
 
-| Thành phần | Vai trò |
+| Component | Role |
 | --- | --- |
-| `Pageable` | Hợp đồng mô tả vị trí trang, kích thước và thứ tự được yêu cầu |
-| `PageRequest` | Một giá trị cụ thể implement `Pageable` |
-| `Sort` | Mô tả thứ tự các phần tử trước khi lấy một phần kết quả |
-| `Page<T>` | Nội dung trang cùng metadata như tổng số phần tử và tổng số trang |
-| `Slice<T>` | Một lát dữ liệu với thông tin còn lát tiếp theo, không yêu cầu tổng số như Page |
+| `Pageable` | Contract describing the requested page position, size, and ordering |
+| `PageRequest` | A concrete value implementing `Pageable` |
+| `Sort` | Describes the ordering of elements before taking a slice of results |
+| `Page<T>` | Page content along with metadata such as total elements and total pages |
+| `Slice<T>` | A slice of data with information on whether a next slice exists, without requiring a total count like Page |
 
-Luồng sử dụng:
+Usage flow:
 
 ```text
-Tạo yêu cầu Pageable
+Create a Pageable request
         ↓
-Truyền vào repository method được store hỗ trợ
+Pass it to a store-supported repository method
         ↓
-Backend lọc, sắp xếp và lấy phần dữ liệu tương ứng
+Backend filters, sorts, and fetches the corresponding slice of data
         ↓
-Nhận kết quả theo kiểu trả về đã khai báo
+Receive results according to the declared return type
 ```
 
-Tạo một `PageRequest` không thực hiện truy vấn và không biết database có bao nhiêu phần tử. Nó chỉ mang yêu cầu. Thông tin “có trang tiếp theo không” cần được xác định từ kết quả hoặc cơ chế truy vấn phù hợp.
+Creating a `PageRequest` does not execute a query and does not know how many elements exist in the database. It only carries the request. Information about "whether there is a next page" must be determined from the result or an appropriate query mechanism.
 
-`PageRequest` cũng không phải một danh sách để tự cắt mọi collection Java. Việc áp dụng nó vào truy vấn là trách nhiệm của module repository.
+`PageRequest` is also not a list for manually slicing any Java collection. Applying it to a query is the responsibility of the repository module.
 
-## 2. Tạo PageRequest: trang đầu là 0
+## 2. Creating a PageRequest: The First Page Is 0
 
 ```java
 import org.springframework.data.domain.PageRequest;
@@ -49,56 +49,56 @@ import org.springframework.data.domain.Pageable;
 Pageable firstPage = PageRequest.of(0, 20);
 ```
 
-Hai đối số là:
+The two arguments are:
 
 ```text
-0  → chỉ số trang đầu tiên
-20 → số phần tử tối đa được yêu cầu cho một trang
+0  → index of the first page
+20 → maximum number of elements requested for one page
 ```
 
-Ví dụ tiếp theo:
+Next examples:
 
 ```java
 Pageable secondPage = PageRequest.of(1, 20);
 Pageable thirdPage = PageRequest.of(2, 20);
 ```
 
-| Trang hiển thị cho người dùng | Chỉ số truyền vào PageRequest |
+| Page displayed to the user | Index passed to PageRequest |
 | --- | --- |
-| Trang 1 | `0` |
-| Trang 2 | `1` |
-| Trang 3 | `2` |
+| Page 1 | `0` |
+| Page 2 | `1` |
+| Page 3 | `2` |
 
-`PageRequest.of(1, 20)` yêu cầu trang thứ hai. Nó không phải trang đầu có hai mươi phần tử.
+`PageRequest.of(1, 20)` requests the second page. It is not the first page with twenty elements.
 
-### Điều kiện hợp lệ của factory
+### Factory Validity Conditions
 
-- Chỉ số trang phải lớn hơn hoặc bằng `0`.
-- Kích thước trang phải lớn hơn `0`.
-- Khi dùng overload có `Sort`, cần truyền một đối tượng Sort hợp lệ, có thể là `Sort.unsorted()` nếu không yêu cầu thứ tự.
+- The page index must be greater than or equal to `0`.
+- The page size must be greater than `0`.
+- When using an overload with `Sort`, a valid Sort object must be passed, which can be `Sort.unsorted()` if no ordering is required.
 
-Các giá trị như `PageRequest.of(-1, 20)` hoặc `PageRequest.of(0, 0)` không hợp lệ và bị từ chối, thường bằng `IllegalArgumentException`. Không cần đợi tới lúc query chạy mới phát hiện những giá trị này.
+Values such as `PageRequest.of(-1, 20)` or `PageRequest.of(0, 0)` are invalid and rejected, typically with an `IllegalArgumentException`. There is no need to wait until query execution to detect these values.
 
-`size = 0` không phải cách biểu đạt “lấy tất cả”. Trường hợp không phân trang có abstraction riêng.
+`size = 0` is not a way to express "fetch all". The unpaged case has its own abstraction.
 
-## 3. Offset được tính từ chỉ số trang và kích thước
+## 3. Offset Is Calculated from Page Index and Size
 
-Với phân trang theo offset:
+With offset-based pagination:
 
 ```text
  offset = pageIndex × pageSize
 ```
 
-Nếu kích thước là 20:
+If the size is 20:
 
-| pageIndex | pageSize | offset | Vị trí khái niệm, đếm từ 0 |
+| pageIndex | pageSize | offset | Conceptual position, 0-based |
 | --- | --- | --- | --- |
-| 0 | 20 | 0 | Bắt đầu từ phần tử 0 |
-| 1 | 20 | 20 | Bắt đầu từ phần tử 20 |
-| 2 | 20 | 40 | Bắt đầu từ phần tử 40 |
-| 3 | 20 | 60 | Bắt đầu từ phần tử 60 |
+| 0 | 20 | 0 | Starts at element 0 |
+| 1 | 20 | 20 | Starts at element 20 |
+| 2 | 20 | 40 | Starts at element 40 |
+| 3 | 20 | 60 | Starts at element 60 |
 
-Có thể đọc yêu cầu bằng API:
+You can read the request via the API:
 
 ```java
 Pageable pageable = PageRequest.of(2, 20);
@@ -108,19 +108,19 @@ int pageSize = pageable.getPageSize();    // 20
 long offset = pageable.getOffset();      // 40
 ```
 
-`getOffset()` trả `long`. Khi cần tự tính cho một adapter riêng, phải dùng phép tính long đúng lúc, chẳng hạn `(long) pageIndex * pageSize`, thay vì nhân hai số int rồi mới chuyển kết quả đã có thể tràn sang long.
+`getOffset()` returns a `long`. When needing to calculate it manually for a custom adapter, use `long` arithmetic at the right point, such as `(long) pageIndex * pageSize`, instead of multiplying two `int` values and only then converting a potentially overflowed result to `long`.
 
-Đối với repository Spring Data thông thường, nên dùng thông tin của `Pageable` thay vì tính thêm một offset khác rồi truyền đồng thời hai nguồn vị trí có thể mâu thuẫn.
+For standard Spring Data repositories, you should use the information from `Pageable` rather than calculating another offset separately and passing two potentially conflicting position sources at the same time.
 
-### Offset không phải định danh bản ghi
+### Offset Is Not a Record Identifier
 
-Offset 40 nghĩa là bỏ qua bốn mươi phần tử đầu của **tập đã được lọc và sắp xếp**. Nó không có nghĩa là tìm bản ghi có `id = 40` hoặc bắt đầu từ id 40.
+An offset of 40 means skipping the first forty elements of **the filtered and sorted set**. It does not mean finding the record with `id = 40` or starting from id 40.
 
-Nếu định danh có khoảng trống, điều kiện lọc thay đổi hoặc thứ tự khác, offset vẫn được áp dụng trên tập kết quả của truy vấn đó.
+If identifiers have gaps, filter conditions change, or the ordering differs, the offset is still applied over that query's result set.
 
-## 4. Kết hợp Sort trước khi phân trang
+## 4. Combining Sort Before Pagination
 
-Giả sử domain sản phẩm có các thuộc tính:
+Suppose the product domain has the following properties:
 
 ```text
 Product
@@ -131,7 +131,7 @@ Product
 └── createdAt: Instant
 ```
 
-Yêu cầu hiển thị sản phẩm mới nhất trước:
+Requirement to display the newest products first:
 
 ```java
 import org.springframework.data.domain.PageRequest;
@@ -145,33 +145,33 @@ Sort sort = Sort.by(
 PageRequest pageable = PageRequest.of(0, 20, sort);
 ```
 
-`Sort` nằm trong yêu cầu `PageRequest`; không cần giữ một thứ tự khác không liên quan ở bên ngoài rồi hy vọng backend tự kết hợp đúng.
+`Sort` resides inside the `PageRequest` request; there is no need to keep another unrelated ordering outside and hope the backend combines them properly.
 
-Thứ tự khái niệm là:
+The conceptual order is:
 
 ```text
-Lọc đúng phạm vi dữ liệu
+Filter to the right data scope
         ↓
-Sắp xếp theo createdAt DESC, id DESC
+Sort by createdAt DESC, id DESC
         ↓
-Bỏ qua offset phần tử
+Skip offset elements
         ↓
-Lấy tối đa pageSize phần tử
+Take at most pageSize elements
 ```
 
-Đây là mô hình ngữ nghĩa của yêu cầu, không phải mô tả mọi bước vật lý trong execution plan của database.
+This is the semantic model of the request, not a description of every physical step in the database execution plan.
 
-### Khóa phụ giúp xác định thứ tự
+### A Tie-Breaker Key Helps Determine Order
 
-Nhiều sản phẩm có thể có cùng `createdAt`. Thêm `id` giúp phân biệt chúng nếu id duy nhất trong phạm vi truy vấn.
+Many products may share the same `createdAt`. Adding `id` helps distinguish them if `id` is unique within the query scope.
 
-Chỉ dùng `PageRequest.of(0, 20)` là một yêu cầu không có tiêu chí sort từ đối tượng này. Backend không bị yêu cầu trả một thứ tự ổn định chỉ vì bạn đang phân trang.
+Using only `PageRequest.of(0, 20)` is a request with no sort criteria from this object. The backend is not required to return a stable order just because you are paginating.
 
-Tên trong Sort thông thường là thuộc tính domain mà module nhận diện, chẳng hạn `createdAt`, không phải mặc nhiên tên cột SQL như `created_at`. Collation, đường dẫn lồng nhau và null ordering cần phù hợp với store.
+Names in `Sort` are typically domain properties recognized by the module, such as `createdAt`, not automatically SQL column names like `created_at`. Collation, nested paths, and null ordering must match the store.
 
-## 5. Truyền Pageable vào query method
+## 5. Passing Pageable to a Query Method
 
-Repository minh họa:
+Illustrative repository:
 
 ```java
 import org.springframework.data.domain.Page;
@@ -185,9 +185,9 @@ interface ProductRepository extends Repository<Product, Long> {
 }
 ```
 
-Ví dụ cần domain được mapping, kết nối và module repository hỗ trợ derived query cùng kiểu trả về này.
+The example requires a mapped domain, a connection, and a repository module that supports derived queries with this return type.
 
-Lời gọi:
+Invocation:
 
 ```java
 Pageable pageable = PageRequest.of(
@@ -203,75 +203,75 @@ Page<Product> page = repository.findByTenantIdAndActiveTrue(
         tenantId, pageable);
 ```
 
-Trong chữ ký trên:
+In the signature above:
 
-- `tenantId` là giá trị dùng cho điều kiện dữ liệu.
-- `ActiveTrue` là điều kiện trạng thái trong tên phương thức.
-- `Pageable` là tham số đặc biệt điều khiển việc lấy trang và thứ tự.
-- `Page<Product>` là hợp đồng kết quả được người gọi yêu cầu.
+- `tenantId` is the value used for the data condition.
+- `ActiveTrue` is the status condition in the method name.
+- `Pageable` is the special parameter controlling page retrieval and ordering.
+- `Page<Product>` is the result contract requested by the caller.
 
-Không thêm phần `AndPageable` vào tên phương thức và không coi đối tượng Pageable là một giá trị để so sánh với field của Product.
+Do not append `AndPageable` to the method name, and do not treat the `Pageable` object as a value to compare against a field of `Product`.
 
-### Phân trang không thay thế lọc hoặc kiểm tra quyền
+### Pagination Does Not Replace Filtering or Authorization Checks
 
-Mỗi trang cần được lấy trong cùng phạm vi dữ liệu đã xác định. Nếu một endpoint cho người gọi chọn tenant tùy ý mà không có kiểm tra quyền, việc chỉ trả hai mươi phần tử không giải quyết được vấn đề truy cập dữ liệu.
+Each page must be fetched within the same defined data scope. If an endpoint lets callers choose an arbitrary tenant without an authorization check, returning only twenty elements does not solve the data access issue.
 
-Khi chuyển trang, điều kiện lọc và sort cần được giữ nhất quán theo hợp đồng truy vấn. Thay điều kiện mà vẫn dùng chỉ số trang cũ có thể đưa người dùng tới một trang rỗng trong một tập hoàn toàn khác.
+When switching pages, filter and sort conditions must remain consistent with the query contract. Changing conditions while reusing the old page index can lead users to an empty page in a completely different set.
 
-## 6. Đọc Page: phân biệt kích thước yêu cầu và số phần tử thực tế
+## 6. Reading Page: Distinguishing Requested Size from Actual Element Count
 
-Với `Page<Product> page`, những thông tin thường dùng là:
+With `Page<Product> page`, commonly used information includes:
 
-| API | Ý nghĩa |
+| API | Meaning |
 | --- | --- |
-| `getContent()` | Danh sách phần tử trong trang |
-| `getNumber()` | Chỉ số trang hiện tại, bắt đầu từ 0 |
-| `getSize()` | Kích thước trang theo yêu cầu |
-| `getNumberOfElements()` | Số phần tử thực tế trong nội dung trang |
-| `getTotalElements()` | Tổng số phần tử khớp điều kiện theo kết quả đếm của Page |
-| `getTotalPages()` | Tổng số trang theo kích thước trang |
-| `hasContent()` | Nội dung trang có phần tử không |
-| `hasNext()` | Có trang tiếp theo theo metadata kết quả không |
-| `hasPrevious()` | Có trang trước theo vị trí trang không |
+| `getContent()` | List of elements in the page |
+| `getNumber()` | Current page index, starting from 0 |
+| `getSize()` | Requested page size |
+| `getNumberOfElements()` | Actual number of elements in the page content |
+| `getTotalElements()` | Total number of matching elements according to Page's count result |
+| `getTotalPages()` | Total number of pages based on the page size |
+| `hasContent()` | Whether the page content has any elements |
+| `hasNext()` | Whether there is a next page according to result metadata |
+| `hasPrevious()` | Whether there is a previous page according to the page position |
 
-Giả sử có 53 sản phẩm khớp điều kiện và kích thước trang là 20:
+Suppose there are 53 matching products and the page size is 20:
 
-| pageIndex | Số phần tử thực tế | Tổng phần tử | Tổng trang |
+| pageIndex | Actual element count | Total elements | Total pages |
 | --- | --- | --- | --- |
 | 0 | 20 | 53 | 3 |
 | 1 | 20 | 53 | 3 |
 | 2 | 13 | 53 | 3 |
 
-Trang cuối có `getSize() = 20` nhưng `getNumberOfElements() = 13`. Kích thước yêu cầu là giới hạn, không phải lời hứa luôn có đủ số phần tử đó.
+The last page has `getSize() = 20` but `getNumberOfElements() = 13`. The requested size is a limit, not a guarantee that there will always be that many elements.
 
-Tổng số trang trong ví dụ là 3, nên các chỉ số trang có dữ liệu là 0, 1 và 2. Không lấy `getTotalPages()` làm chỉ số trang cuối.
+The total number of pages in the example is 3, so the page indices with data are 0, 1, and 2. Do not use `getTotalPages()` as the last page index.
 
-Nếu không có dữ liệu, một Page rỗng có thể có tổng số trang bằng 0. Cần xử lý riêng trạng thái này thay vì tính một chỉ số trang cuối âm rồi tạo PageRequest từ nó.
+If there is no data, an empty `Page` may have 0 total pages. Handle this state separately rather than computing a negative last page index and creating a `PageRequest` from it.
 
-### Nội dung và metadata tổng có thể có chi phí khác nhau
+### Content and Total Metadata Can Have Different Costs
 
-Để tạo Page, module thường cần xác định tổng số phần tử, có thể bằng một truy vấn đếm bổ sung. Không nên khẳng định mọi Page luôn thực hiện đúng hai câu query: hạ tầng có thể tối ưu hoặc bỏ phép đếm trong những tình huống đã có đủ thông tin.
+To construct a `Page`, the module usually needs to determine the total number of elements, possibly via an additional count query. One should not claim that every `Page` always executes exactly two queries: the infrastructure may optimize or skip the count in situations where sufficient information is already available.
 
-Với dữ liệu thay đổi đồng thời, mức nhất quán giữa nội dung trang và tổng số còn phụ thuộc cách thực thi, transaction và backend. Page là hợp đồng cung cấp metadata, không tự tạo snapshot xuyên mọi lần đọc.
+With concurrently changing data, the consistency between page content and total count also depends on execution strategy, transactions, and the backend. `Page` is a contract providing metadata, not an automatic snapshot across all reads.
 
-## 7. Chuyển đổi số trang từ giao diện bắt đầu từ 1
+## 7. Converting 1-Based Page Numbers from the UI
 
-Giao diện thường hiển thị “Trang 1”, nhưng nội bộ vẫn dùng chỉ số 0. API bên ngoài có thể chọn quy ước bắt đầu từ 0 hoặc từ 1; cần công bố rõ một lựa chọn.
+User interfaces often display "Page 1", while internally 0-based indexing is still used. An external API may choose either a 0-based or 1-based convention; one choice should be clearly documented.
 
-| Hợp đồng endpoint | Yêu cầu trang đầu | Chỉ số nội bộ |
+| Endpoint contract | First page request | Internal index |
 | --- | --- | --- |
-| API bắt đầu từ 0 | `page=0` | 0 |
-| API bắt đầu từ 1 | `page=1` | 0 sau chuyển đổi |
+| 0-based API | `page=0` | 0 |
+| 1-based API | `page=1` | 0 after conversion |
 
-Đây là hai lựa chọn hợp đồng khác nhau. Không diễn giải cùng một tham số `page=1` theo hai cách trong cùng endpoint.
+These are two different contract choices. Do not interpret the same `page=1` parameter in two ways within the same endpoint.
 
-### 7.1. Ví dụ endpoint nhận số trang bắt đầu từ 1
+### 7.1. Example Endpoint Accepting 1-Based Page Numbers
 
-Chính sách của ứng dụng minh họa:
+Illustrative application policy:
 
-- `page` phải từ 1 trở lên.
-- `size` phải trong khoảng 1 đến 100.
-- Repository luôn nhận chỉ số bắt đầu từ 0.
+- `page` must be 1 or greater.
+- `size` must be between 1 and 100.
+- The repository always receives a 0-based index.
 
 ```java
 import org.springframework.data.domain.PageRequest;
@@ -285,12 +285,12 @@ final class ProductPageRequests {
 
     static Pageable fromOneBasedInput(int page, int size) {
         if (page < 1) {
-            throw new IllegalArgumentException("page phải bắt đầu từ 1");
+            throw new IllegalArgumentException("page must start from 1");
         }
 
         if (size < 1 || size > 100) {
             throw new IllegalArgumentException(
-                    "size phải nằm trong khoảng 1 đến 100");
+                    "size must be between 1 and 100");
         }
 
         int pageIndex = page - 1;
@@ -305,21 +305,21 @@ final class ProductPageRequests {
 }
 ```
 
-Giới hạn 100 là chính sách của ví dụ, không phải giới hạn chung của PageRequest.
+The limit of 100 is a policy of this example, not a general limit of `PageRequest`.
 
-Gọi `fromOneBasedInput(1, 20)` tạo yêu cầu nội bộ trang 0. Gọi với trang 0 bị từ chối theo hợp đồng bên ngoài này.
+Calling `fromOneBasedInput(1, 20)` creates an internal request for page 0. Calling with page 0 is rejected under this external contract.
 
-### 7.2. Chỉ chuyển đổi ở một nơi
+### 7.2. Convert in Only One Place
 
-Nếu tầng web hoặc argument resolver đã được cấu hình chuyển số trang bắt đầu từ 1 sang Pageable bắt đầu từ 0, service không được trừ thêm lần nữa.
+If the web layer or an argument resolver is already configured to convert 1-based page numbers to a 0-based `Pageable`, the service must not subtract 1 again.
 
-Lỗi chuyển đổi hai lần có thể biến trang đầu thành chỉ số âm hoặc khiến mọi trang bị lệch. Chọn một nơi chịu trách nhiệm chuyển đổi, rồi giữ Pageable theo quy ước nội bộ thống nhất.
+Double-conversion bugs can turn the first page into a negative index or shift every page. Choose one place responsible for conversion, then keep `Pageable` following a consistent internal convention.
 
-Khi trả metadata ra ngoài, nếu API dùng số trang bắt đầu từ 1, có thể chuyển `page.getNumber() + 1` tại ranh giới phản hồi. Không đổi quy tắc của chính PageRequest để phù hợp với nhãn hiển thị.
+When returning metadata externally, if the API uses 1-based page numbers, you can convert `page.getNumber() + 1` at the response boundary. Do not change the rules of `PageRequest` itself to match display labels.
 
-## 8. Điều hướng: Pageable mới không đồng nghĩa query mới
+## 8. Navigation: A New Pageable Does Not Mean a New Query
 
-Ví dụ:
+Example:
 
 ```java
 PageRequest current = PageRequest.of(0, 20, sort);
@@ -329,15 +329,15 @@ Pageable previous = current.previousOrFirst();
 Pageable first = current.first();
 ```
 
-Các phương thức tạo yêu cầu vị trí tương ứng. Chúng chưa gọi database.
+These methods create requests for the corresponding positions. They do not call the database yet.
 
-- `next()` tăng chỉ số trang theo yêu cầu hiện tại.
-- `previousOrFirst()` lùi một trang, hoặc giữ ở trang đầu nếu đã ở đầu.
-- `first()` tạo yêu cầu trang đầu với thông tin kích thước/thứ tự tương ứng.
+- `next()` increments the page index from the current request.
+- `previousOrFirst()` steps back one page, or stays at the first page if already at the start.
+- `first()` creates a request for the first page with the corresponding size/ordering information.
 
-`current.next()` không biết trang kế tiếp có dữ liệu hay không. Bản thân Pageable không chứa tổng số phần tử.
+`current.next()` does not know whether the next page has data. `Pageable` itself does not contain the total number of elements.
 
-### Dựa vào Page khi cần quyết định có đi tiếp
+### Rely on Page When Deciding Whether to Proceed
 
 ```java
 if (page.hasNext()) {
@@ -347,88 +347,88 @@ if (page.hasNext()) {
             repository.findByTenantIdAndActiveTrue(
                     tenantId, nextRequest);
 
-    // Sử dụng nextPage theo luồng của ứng dụng.
+    // Use nextPage according to the application flow.
 }
 ```
 
-Kiểm tra `hasNext()` giúp thể hiện ý định rõ ràng. Không coi `nextPageable()` là một tín hiệu luôn có trang tiếp theo; ở biên không có trang sau, API có thể trả biểu diễn unpaged.
+Checking `hasNext()` makes the intent explicit. Do not treat `nextPageable()` as a signal that there is always a next page; at the boundary with no following page, the API can return an unpaged representation.
 
-Tương tự, `hasPrevious()` phản ánh vị trí trang. Nó không thực hiện một query mới để kiểm tra rằng trang trước vẫn còn dữ liệu sau các thay đổi đồng thời.
+Similarly, `hasPrevious()` reflects the page position. It does not execute a new query to verify that the previous page still has data after concurrent changes.
 
-### PageRequest có tính bất biến
+### PageRequest Is Immutable
 
 ```java
 PageRequest current = PageRequest.of(0, 20, sort);
 current.next();
 
-// current vẫn là yêu cầu trang 0.
+// current is still the request for page 0.
 ```
 
-Cần giữ đối tượng được trả về nếu muốn dùng yêu cầu mới. Với các API như `withPage(...)` hoặc `withSort(...)` của dòng PageRequest đang sử dụng, nguyên tắc tạo giá trị mới cũng cần được giữ.
+You need to keep the returned object if you want to use the new request. With APIs like `withPage(...)` or `withSort(...)` in the `PageRequest` hierarchy in use, the principle of creating a new value also applies.
 
-## 9. Trang rỗng và trang vượt cuối
+## 9. Empty Pages and Out-of-Bounds Pages
 
-Có ít nhất hai lý do nội dung trang rỗng:
+There are at least two reasons why a page's content is empty:
 
-1. Không có phần tử nào khớp điều kiện.
-2. Có phần tử khớp, nhưng chỉ số yêu cầu đã vượt phần dữ liệu hiện có.
+1. No elements match the criteria.
+2. Matching elements exist, but the requested index is beyond the available data.
 
-Với 53 phần tử và size 20, yêu cầu pageIndex 3 bắt đầu từ offset 60. Trong một thực thi thông thường với dữ liệu ổn định, nội dung trang đó rỗng dù tổng số phần tử vẫn là 53.
+With 53 elements and size 20, requesting `pageIndex` 3 starts at offset 60. In a normal execution with stable data, that page's content is empty even though the total element count remains 53.
 
-PageRequest không tự biết yêu cầu này vượt cuối để từ chối ngay tại factory. Query cần được thực thi hoặc cần có thông tin tổng phù hợp trước đó.
+`PageRequest` does not know on its own that this request is out of bounds to reject it at the factory. The query needs to be executed or appropriate total information must be known beforehand.
 
-Ứng dụng cần định nghĩa chính sách:
+The application needs to define a policy:
 
-| Chính sách | Hành vi |
+| Policy | Behavior |
 | --- | --- |
-| Cho phép trang vượt cuối | Trả nội dung rỗng cùng metadata theo hợp đồng |
-| Từ chối yêu cầu vượt phạm vi | Kiểm tra ở tầng phù hợp và trả lỗi đã quy định |
-| Điều hướng giao diện về một trang hợp lệ | Thực hiện có chủ đích, tránh đổi yêu cầu ngầm gây khó hiểu |
+| Allow out-of-bounds pages | Return empty content along with metadata per the contract |
+| Reject out-of-range requests | Validate at the appropriate layer and return the specified error |
+| Navigate UI to a valid page | Perform intentionally, avoiding silent request changes that cause confusion |
 
-Không có yêu cầu chung rằng mọi repository phải ném lỗi khi chỉ số vượt tổng số trang.
+There is no universal requirement that every repository must throw an error when the index exceeds the total number of pages.
 
-Khi người dùng đổi bộ lọc, thường nên đưa chỉ số về trang đầu theo thiết kế giao diện. Ví dụ, trang thứ mười của toàn bộ sản phẩm có thể không tồn tại trong tập chỉ còn vài sản phẩm sau khi tìm theo tên.
+When a user changes filters, it is usually best to reset the index to the first page by UI design. For example, page ten of all products may not exist in a set that only has a few products after searching by name.
 
-## 10. `Pageable.unpaged()` và giới hạn của trạng thái không phân trang
+## 10. `Pageable.unpaged()` and Limits of the Unpaged State
 
-Khi một API hỗ trợ bỏ phân trang, có thể biểu đạt rõ:
+When an API supports disabling pagination, it can be expressed explicitly:
 
 ```java
 Pageable pageable = Pageable.unpaged();
 ```
 
-Không dùng null hoặc size 0 để thay thế cho ý định này.
+Do not use `null` or `size = 0` as a substitute for this intent.
 
-`unpaged` không có đầy đủ các thông số vị trí như một PageRequest thông thường. Những lời gọi lấy số trang, kích thước hay offset trên biểu diễn unpaged có thể ném `UnsupportedOperationException`.
+`unpaged` does not have all the positional parameters of a normal `PageRequest`. Calls to get page number, size, or offset on an unpaged representation may throw `UnsupportedOperationException`.
 
-Với code xử lý cả hai trường hợp:
+For code handling both cases:
 
 ```java
 if (pageable.isPaged()) {
     long offset = pageable.getOffset();
     int limit = pageable.getPageSize();
 
-    // Dùng offset và limit cho adapter hỗ trợ phân trang.
+    // Use offset and limit for an adapter that supports pagination.
 } else {
-    // Xử lý nhánh không phân trang theo hợp đồng của adapter.
+    // Handle the unpaged branch according to the adapter's contract.
 }
 ```
 
-Đoạn code minh họa một adapter tự xử lý yêu cầu; repository chuẩn thường đã có logic tương ứng của module.
+The snippet illustrates a custom adapter handling the request; standard repositories typically already have the module's corresponding logic.
 
-Không phân trang có thể trả một tập lớn. Chỉ mở lựa chọn này khi phù hợp với yêu cầu và cách tiêu thụ dữ liệu; một endpoint công cộng cần giới hạn kích thước không nên vô tình chuyển đầu vào lỗi thành unpaged.
+Unpaged queries can return a large dataset. Only enable this option when appropriate for the requirements and how the data is consumed; a public endpoint requiring size limits should not accidentally turn invalid input into unpaged.
 
-## 11. Cùng Pageable nhưng kiểu kết quả có thể khác
+## 11. Same Pageable, Different Possible Result Types
 
-Không phải mọi phương thức nhận Pageable đều cần trả Page. Những hợp đồng thường gặp, khi store hỗ trợ:
+Not every method accepting `Pageable` needs to return `Page`. Common contracts, when supported by the store:
 
-| Kiểu trả về | Người gọi nhận được |
+| Return type | What the caller receives |
 | --- | --- |
-| `Page<Product>` | Nội dung và metadata tổng số phần tử/trang |
-| `Slice<Product>` | Nội dung và thông tin có lát tiếp theo |
-| `List<Product>` với Pageable | Phần dữ liệu bị giới hạn theo yêu cầu, không có metadata trang đầy đủ |
+| `Page<Product>` | Content and total element/page metadata |
+| `Slice<Product>` | Content and information on whether a next slice exists |
+| `List<Product>` with Pageable | Limited slice of data as requested, without full page metadata |
 
-Ví dụ các lựa chọn độc lập:
+Independent choice examples:
 
 ```java
 Page<Product> findByTenantId(
@@ -441,82 +441,82 @@ List<Product> findByTenantIdAndNameStartingWith(
         String tenantId, String prefix, Pageable pageable);
 ```
 
-Các chữ ký cần import những kiểu tương ứng. Không thể khai báo hai phương thức giống hệt tên và danh sách tham số rồi chỉ đổi kiểu trả về để overload trong Java.
+The signatures need to import the corresponding types. You cannot declare two methods with the exact same name and parameter list and only change the return type to overload in Java.
 
-Nếu màn hình cần tổng số trang, Page phù hợp với nhu cầu đó. Nếu chỉ có nút “Tiếp”, Slice có thể đủ và tránh yêu cầu tổng số không cần thiết. Slice thường xác định còn dữ liệu tiếp theo bằng cách lấy thêm phần tử theo cơ chế của module, không cung cấp tổng số toàn bộ như Page.
+If the screen needs the total number of pages, `Page` fits that need. If there is only a "Next" button, `Slice` can suffice and avoid unnecessary total count requirements. `Slice` typically determines whether more data follows by fetching an extra element according to the module's mechanism, without providing an overall total like `Page`.
 
-Nếu lấy một List, không nên chỉ dựa vào `list.size() == pageSize` để kết luận chắc chắn còn trang sau: tập dữ liệu có thể kết thúc đúng tại một trang đầy.
+If retrieving a `List`, you should not rely solely on `list.size() == pageSize` to conclude there is definitely a next page: the dataset might end right at a full page.
 
-## 12. Giới hạn đầu vào và chi phí offset
+## 12. Input Limits and Offset Cost
 
-PageRequest kiểm tra tính hợp lệ cơ bản, nhưng không đặt ra mọi chính sách của ứng dụng.
+`PageRequest` checks basic validity, but does not enforce every application policy.
 
-| Điều cần quyết định | Ví dụ |
+| Decision to make | Example |
 | --- | --- |
-| Kích thước mặc định | 20 theo thiết kế của một màn hình |
-| Kích thước tối đa | 100 theo khả năng và mục tiêu của ứng dụng |
-| Chỉ số tối đa chấp nhận | Giới hạn nếu sản phẩm không cần đi tới các offset rất sâu |
-| Thuộc tính sort cho phép | Một tập tên hoặc lựa chọn nghiệp vụ đã biết |
-| Hành vi khi đầu vào lỗi | Từ chối rõ ràng hoặc chuẩn hóa theo hợp đồng đã công bố |
+| Default size | 20 per a screen's design |
+| Maximum size | 100 based on application capacity and goals |
+| Maximum accepted index | Limit if the product does not need to navigate to very deep offsets |
+| Allowed sort properties | A known set of names or business choices |
+| Behavior on invalid input | Reject explicitly or normalize per the published contract |
 
-Offset lớn có thể tốn công vì backend vẫn cần xử lý hoặc đi qua một phạm vi dữ liệu đáng kể trước khi trả phần cần lấy. Chi phí cụ thể phụ thuộc index, bộ lọc, thứ tự và công nghệ lưu trữ.
+Large offsets can be expensive because the backend still needs to process or scan through a significant range of data before returning the requested portion. Exact cost depends on indexes, filters, ordering, and storage technology.
 
-`getOffset()` trả long không có nghĩa mọi backend đều hỗ trợ mọi giá trị long hoặc mọi độ sâu trang đều có hiệu năng tương đương. Với xử lý tuần tự khối lượng lớn, cần cân nhắc cơ chế scroll/keyset hoặc cursor mà store hỗ trợ.
+`getOffset()` returning `long` does not mean every backend supports all `long` values or that every page depth has equivalent performance. For high-volume sequential processing, consider scroll/keyset or cursor mechanisms supported by the store.
 
-Thứ tự có khóa phụ giúp xác định vị trí giữa các phần tử bằng nhau, nhưng dữ liệu thay đổi vẫn có thể làm offset pagination lặp hoặc bỏ qua phần tử giữa các request. Cần đánh giá riêng yêu cầu nhất quán thay vì coi phân trang như một snapshot tự động.
+Ordering with a tie-breaker key helps determine position among equal elements, but changing data can still cause offset pagination to duplicate or skip elements between requests. Consistency requirements should be evaluated separately rather than treating pagination as an automatic snapshot.
 
-Các ca có ích để xác minh:
+Useful cases to verify:
 
-- Trang đầu 0, trang kế 1 và công thức offset.
-- Đầu vào giao diện bắt đầu từ 1 chỉ được chuyển đổi một lần.
-- Size âm, size 0 và size vượt giới hạn ứng dụng.
-- Tập rỗng, trang cuối thiếu phần tử và trang vượt cuối.
-- Nhiều phần tử trùng giá trị sắp xếp chính.
-- Thay đổi bộ lọc trong khi đang ở một chỉ số trang lớn.
-- Nhánh unpaged nếu API thật sự cho phép.
+- First page 0, next page 1, and the offset formula.
+- 1-based UI input converted only once.
+- Negative size, size 0, and size exceeding application limits.
+- Empty set, partial last page, and out-of-bounds page.
+- Multiple elements sharing the primary sort value.
+- Changing filters while on a large page index.
+- The unpaged branch if the API genuinely allows it.
 
-## 13. Bài tập tự kiểm tra
+## 13. Self-Check Exercises
 
-### Bài 1: Chỉ số và vị trí
+### Exercise 1: Index and Position
 
-`PageRequest.of(2, 15)` yêu cầu trang thứ mấy theo cách người dùng đếm từ 1, và offset là bao nhiêu?
+What user-facing 1-based page does `PageRequest.of(2, 15)` request, and what is the offset?
 
-**Gợi ý đáp án:** Trang thứ ba, offset bằng 30. Backend bắt đầu lấy sau ba mươi phần tử đầu của tập đã lọc và sắp xếp.
+**Answer Hint:** The third page, with an offset of 30. The backend starts fetching after the first thirty elements of the filtered and sorted set.
 
-### Bài 2: Trang cuối
+### Exercise 2: Last Page
 
-Có 45 phần tử, size 20. Các chỉ số trang có dữ liệu là gì và trang cuối có bao nhiêu phần tử?
+There are 45 elements, size 20. What are the page indices with data, and how many elements are on the last page?
 
-**Gợi ý đáp án:** Các chỉ số là 0, 1, 2. Trang cuối có 5 phần tử; kích thước yêu cầu của trang vẫn là 20.
+**Answer Hint:** The indices are 0, 1, 2. The last page has 5 elements; the requested page size remains 20.
 
-### Bài 3: Chuyển đổi hai lần
+### Exercise 3: Double Conversion
 
-Tầng web đã nhận `page=1` theo quy ước bên ngoài và tạo Pageable có pageIndex 0. Service có nên tiếp tục trừ 1 không?
+The web layer received `page=1` per the external convention and created a `Pageable` with `pageIndex` 0. Should the service subtract 1 again?
 
-**Gợi ý đáp án:** Không. Chuyển đổi tại một ranh giới duy nhất. Nội bộ đã là chỉ số bắt đầu từ 0.
+**Answer Hint:** No. Convert at a single boundary. Internally it is already a 0-based index.
 
-### Bài 4: Size bằng 0
+### Exercise 4: Size Equal to 0
 
-Có thể dùng `PageRequest.of(0, 0)` để lấy toàn bộ dữ liệu không?
+Can `PageRequest.of(0, 0)` be used to fetch all data?
 
-**Gợi ý đáp án:** Không. Size phải lớn hơn 0. Nếu hợp đồng cho phép không phân trang, dùng `Pageable.unpaged()` và xử lý trạng thái đó đúng cách.
+**Answer Hint:** No. Size must be greater than 0. If the contract allows no pagination, use `Pageable.unpaged()` and handle that state properly.
 
-### Bài 5: Có trang tiếp theo không?
+### Exercise 5: Is There a Next Page?
 
-Một đối tượng Pageable đang ở trang 5. Gọi `next()` có xác nhận backend đang có dữ liệu ở trang 6 không?
+A `Pageable` object is currently at page 5. Does calling `next()` confirm the backend has data at page 6?
 
-**Gợi ý đáp án:** Không. Nó chỉ tạo yêu cầu vị trí mới. Cần thông tin từ Page/Slice hoặc cơ chế truy vấn phù hợp để quyết định có dữ liệu tiếp theo.
+**Answer Hint:** No. It only creates a new position request. Information from `Page`/`Slice` or an appropriate query mechanism is needed to decide whether following data exists.
 
-### Bài 6: List vừa đủ kích thước
+### Exercise 6: List Exactly Matching Size
 
-Query trả List có đúng 20 phần tử với size 20. Có chắc chắn còn trang sau không?
+A query returns a `List` with exactly 20 elements for size 20. Is it certain that there is a next page?
 
-**Gợi ý đáp án:** Không. Có thể tổng dữ liệu kết thúc đúng ở phần tử cuối trang này. Chọn Slice hoặc Page nếu người gọi cần metadata điều hướng tương ứng.
+**Answer Hint:** No. The total dataset could end right at the last element of this page. Choose `Slice` or `Page` if the caller needs the corresponding navigation metadata.
 
-## Những điểm cần nhớ
+## Key Takeaways
 
-- PageRequest dùng chỉ số bắt đầu từ 0 và yêu cầu size lớn hơn 0.
-- Offset bằng chỉ số trang nhân kích thước; nó không phải định danh bản ghi.
-- Pageable là yêu cầu, còn Page/Slice hoặc collection là kết quả có hợp đồng riêng.
-- Chuyển đổi số trang hiển thị từ 1 ở đúng một ranh giới, rồi giữ quy ước nội bộ thống nhất.
-- Sort có khóa phụ, giới hạn đầu vào và khả năng của store quyết định chất lượng phân trang thực tế.
+- `PageRequest` uses zero-based indexing and requires a size greater than 0.
+- Offset equals page index times size; it is not a record identifier.
+- `Pageable` is the request, while `Page`/`Slice` or a collection is the result with its own contract.
+- Convert 1-based display page numbers at a single boundary, then keep a consistent internal convention.
+- `Sort` with a tie-breaker key, input limits, and store capabilities determine actual pagination quality.

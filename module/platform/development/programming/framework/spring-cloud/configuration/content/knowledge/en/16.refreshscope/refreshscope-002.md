@@ -1,60 +1,60 @@
-# Làm mất hiệu lực bộ đệm scope và thời điểm tạo lại bean
+# Scope Cache Invalidation and Bean Recreation Timing
 
-## 1. RefreshScope giải quyết vấn đề gì?
+## 1. What Problem Does RefreshScope Solve?
 
-Khi Config Client nạp cấu hình từ Spring Cloud Config Server, một số giá trị có thể thay đổi trong lúc ứng dụng đang chạy. Tuy nhiên, nhiều bean Spring chỉ được khởi tạo một lần khi ApplicationContext tạo singleton. Nếu một bean đọc thuộc tính ở constructor hoặc lúc khởi tạo, việc cập nhật `Environment` chưa chắc làm đối tượng đang tồn tại tự thay đổi.
+When a Config Client loads configuration from Spring Cloud Config Server, some values may change while the application is running. However, many Spring beans are initialized only once when the `ApplicationContext` creates singletons. If a bean reads properties in its constructor or during initialization, updating the `Environment` will not necessarily cause the existing instance to update itself.
 
-Spring Cloud Context cung cấp `@RefreshScope` để quản lý vòng đời của những bean cần được tạo lại sau khi cấu hình thay đổi. Bean được đưa vào một scope có proxy. Proxy được giữ ổn định trong các đối tượng phụ thuộc, còn đối tượng đích (target) được tạo và lưu trong bộ đệm của scope.
+Spring Cloud Context provides `@RefreshScope` to manage the lifecycle of beans that need to be recreated after configuration changes. The bean is placed into a proxied scope. The proxy remains stable inside dependent objects, while the target object is created and stored in the scope's cache.
 
-Khi scope được refresh, Spring làm mất hiệu lực target đang được lưu. Target cũ được hủy theo callback vòng đời; target mới thường chỉ được tạo khi có lời gọi tiếp theo đi qua proxy. Vì vậy, refresh scope gồm hai thời điểm khác nhau:
+When the scope is refreshed, Spring invalidates the cached target. The old target is destroyed via lifecycle callbacks; the new target is typically created only when the next call goes through the proxy. Thus, refresh scope involves two distinct moments:
 
-1. **Invalidate**: xóa target cũ khỏi bộ đệm và thực hiện callback hủy.
-2. **Recreate**: tạo target mới khi proxy cần target đó ở lần truy cập tiếp theo.
+1. **Invalidate**: remove the old target from the cache and execute destruction callbacks.
+2. **Recreate**: create a new target when the proxy needs it on the next access.
 
-RefreshScope không tự động thay đổi mọi đối tượng trong ứng dụng. Nó chỉ quản lý bean được khai báo trong scope này và những lời gọi đi qua proxy tương ứng.
+RefreshScope does not automatically modify every object in the application. It only manages beans declared in this scope and calls routed through their corresponding proxies.
 
-## 2. Proxy và target được lưu như thế nào?
+## 2. How Are the Proxy and Target Stored?
 
-Giả sử ứng dụng có bean `paymentGateway` được đánh dấu `@RefreshScope`.
+Suppose the application has a `paymentGateway` bean annotated with `@RefreshScope`.
 
-- Các bean khác được inject một proxy đại diện cho `paymentGateway`.
-- Khi một phương thức được gọi trên proxy, proxy tìm target hiện tại trong RefreshScope.
-- Nếu target đã tồn tại trong bộ đệm, scope dùng lại target đó.
-- Nếu chưa có target, scope tạo một instance mới, lưu lại và chuyển lời gọi đến instance mới.
-- Khi scope bị refresh, target được loại khỏi bộ đệm. Proxy vẫn tồn tại và vẫn được inject ở các nơi đang sử dụng bean.
+- Other beans are injected with a proxy representing `paymentGateway`.
+- When a method is invoked on the proxy, the proxy looks up the current target in `RefreshScope`.
+- If the target already exists in the cache, the scope reuses that target.
+- If no target exists yet, the scope creates a new instance, caches it, and forwards the call to the new instance.
+- When the scope is refreshed, the target is evicted from the cache. The proxy remains alive and remains injected everywhere the bean is used.
 
 ```mermaid
 flowchart TD
-    A[Service phụ thuộc] --> P[Proxy paymentGateway]
-    P --> C{Target có trong scope cache?}
-    C -->|Có| T1[Target hiện tại]
-    C -->|Không| N[Tạo target mới]
-    N --> S[Lưu target mới vào cache]
-    S --> T2[Target mới]
-    R[RefreshScope refresh] --> I[Xóa target khỏi cache]
-    I --> D[Chạy destruction callback]
+    A[Dependent service] --> P[paymentGateway proxy]
+    P --> C{Target in scope cache?}
+    C -->|Yes| T1[Current target]
+    C -->|No| N[Create new target]
+    N --> S[Store new target in cache]
+    S --> T2[New target]
+    R[RefreshScope refresh] --> I[Evict target from cache]
+    I --> D[Run destruction callbacks]
     D --> P
 ```
 
-Proxy là đối tượng được giữ lại; target là đối tượng có vòng đời được scope quản lý. Phân biệt hai đối tượng này giúp giải thích vì sao service đã inject bean từ trước vẫn có thể dùng target mới sau refresh.
+The proxy is the object that stays around; the target is the object whose lifecycle is managed by the scope. Distinguishing these two objects explains why a service that injected the bean earlier can still use a new target after a refresh.
 
-## 3. Vòng đời từ lần truy cập đầu đến lần refresh
+## 3. Lifecycle from First Access to Refresh
 
-Vòng đời điển hình của một refresh-scoped bean:
+Typical lifecycle of a refresh-scoped bean:
 
-1. Spring tạo proxy cho bean trong quá trình khởi tạo ApplicationContext.
-2. Khi có lời gọi đầu tiên qua proxy, RefreshScope chưa có target trong cache nên tạo target.
-3. Target được khởi tạo với các property hiện hành; các callback như `@PostConstruct` được thực hiện cho instance này.
-4. Những lời gọi tiếp theo qua proxy dùng lại cùng target.
-5. Khi refresh scope, target được gỡ khỏi cache và callback hủy như `@PreDestroy` hoặc `DisposableBean.destroy()` được gọi nếu bean hỗ trợ.
-6. Proxy tiếp tục tồn tại nhưng hiện chưa có target.
-7. Lời gọi tiếp theo qua proxy tạo target mới với cấu hình hiện hành; target mới được lưu vào cache.
+1. Spring creates a proxy for the bean during `ApplicationContext` initialization.
+2. On the first call through the proxy, `RefreshScope` finds no target in the cache and creates the target.
+3. The target is initialized with the current properties; callbacks such as `@PostConstruct` are executed for this instance.
+4. Subsequent calls through the proxy reuse the same target.
+5. When the scope is refreshed, the target is removed from the cache and destruction callbacks such as `@PreDestroy` or `DisposableBean.destroy()` are invoked if supported by the bean.
+6. The proxy continues to exist, but currently holds no target.
+7. The next call through the proxy creates a new target with the current configuration; the new target is stored in the cache.
 
-Điểm quan trọng: bước 5 không đồng nghĩa bước 7 xảy ra ngay lập tức. Việc tạo lại thường là lazy, tức chỉ diễn ra khi bean được dùng lại.
+Important point: step 5 does not mean step 7 happens immediately. Recreation is typically lazy, meaning it only occurs when the bean is used again.
 
-## 4. Khai báo một bean với @RefreshScope
+## 4. Declaring a Bean with `@RefreshScope`
 
-Có thể đánh dấu một component:
+You can annotate a component:
 
 ```java
 @Component
@@ -76,7 +76,7 @@ public class PaymentGatewaySettings {
 }
 ```
 
-Hoặc đánh dấu một bean được khai báo bằng `@Bean`:
+Or annotate a bean declared via `@Bean`:
 
 ```java
 @Configuration
@@ -91,13 +91,13 @@ public class PaymentClientConfiguration {
 }
 ```
 
-Khi `paymentGateway` được inject vào một service, service nhận proxy scope. Sau khi target bị invalidate, lần gọi tiếp theo sẽ tạo một `PaymentGateway` mới với endpoint và timeout hiện tại.
+When `paymentGateway` is injected into a service, the service receives the scoped proxy. After the target is invalidated, the next call creates a new `PaymentGateway` with the current endpoint and timeout.
 
-Nếu dùng `@RefreshScope` trên một lớp `@Configuration`, không nên hiểu rằng tất cả các `@Bean` method bên trong tự động trở thành refresh-scoped. Hãy đánh dấu rõ từng bean cần scope hoặc thiết kế lớp cấu hình riêng để phạm vi vòng đời dễ hiểu.
+If `@RefreshScope` is placed on a `@Configuration` class, do not assume that all `@Bean` methods inside it automatically become refresh-scoped. Annotate each scoped bean explicitly or design a dedicated configuration class so the lifecycle boundary is clear.
 
-## 5. Làm mất hiệu lực cache qua endpoint refresh
+## 5. Invalidating the Cache via the Refresh Endpoint
 
-Với Spring Boot Actuator và Spring Cloud Context, endpoint refresh thường được expose như sau:
+With Spring Boot Actuator and Spring Cloud Context, the refresh endpoint is typically exposed as follows:
 
 ```yaml
 management:
@@ -107,35 +107,35 @@ management:
         include: health,info,refresh
 ```
 
-Sau khi Config Server đã có cấu hình mới, gọi endpoint trên **Config Client**:
+Once Config Server has the new configuration, call the endpoint on the **Config Client**:
 
 ```bash
 curl -X POST http://payment-service:8080/actuator/refresh
 ```
 
-Quy trình refresh của client thường gồm:
+The client refresh workflow typically consists of:
 
-1. Lấy lại các property source từ nguồn cấu hình đã khai báo.
-2. Cập nhật `Environment` với các giá trị mới.
-3. Rebind các bean cấu hình được Spring Cloud quản lý theo cơ chế tương ứng.
-4. Làm mới RefreshScope, loại bỏ các target hiện đang được cache.
-5. Trả kết quả refresh cho người gọi.
+1. Re-fetching property sources from the declared configuration sources.
+2. Updating the `Environment` with the new values.
+3. Rebinding configuration beans managed by Spring Cloud according to the corresponding mechanism.
+4. Refreshing `RefreshScope`, evicting currently cached targets.
+5. Returning the refresh result to the caller.
 
-Endpoint có thể trả về danh sách khóa thay đổi. Điều đó cho biết quá trình refresh đã phát hiện thay đổi trong Environment; nó không chứng minh mọi target mới đã được tạo thành công, vì việc tạo target có thể chỉ xảy ra khi có lời gọi sau đó.
+The endpoint may return a list of changed keys. This indicates that the refresh process detected changes in the Environment; it does not prove every new target was successfully created, since target creation may occur only on a subsequent call.
 
-Nếu Config Server vẫn trả giá trị cũ, refresh client chỉ nạp lại giá trị cũ. Hãy kiểm tra Git fetch/cache và endpoint server trước khi gọi refresh.
+If Config Server still returns old values, refreshing the client only reloads the old values. Check Git fetch/cache and the server endpoint before calling refresh.
 
-## 6. Invalidate toàn bộ scope hay chỉ một bean?
+## 6. Invalidating the Whole Scope or Just One Bean?
 
-RefreshScope hỗ trợ làm mới toàn bộ các target đang được quản lý hoặc làm mới một bean cụ thể.
+RefreshScope supports refreshing all managed targets or refreshing a specific bean.
 
-| Cách làm | Tác động | Khi phù hợp |
+| Approach | Effect | When Appropriate |
 |---|---|---|
-| `POST /actuator/refresh` | Làm mới Environment và invalidates các target trong RefreshScope của client. | Thay đổi cấu hình có thể ảnh hưởng nhiều bean. |
-| `RefreshScope.refreshAll()` | Xóa toàn bộ target đang cache trong scope. | Mã quản trị nội bộ cần chủ động invalidate toàn scope. |
-| `RefreshScope.refresh("beanName")` | Invalidate target có tên bean tương ứng nếu đang tồn tại. | Chỉ một bean cần tạo lại và hệ thống có cơ chế quản trị riêng. |
+| `POST /actuator/refresh` | Refreshes the Environment and invalidates targets in the client's RefreshScope. | Configuration changes may affect multiple beans. |
+| `RefreshScope.refreshAll()` | Clears all cached targets in the scope. | Internal management code needs to proactively invalidate the entire scope. |
+| `RefreshScope.refresh("beanName")` | Invalidates the target with the corresponding bean name if it currently exists. | Only one bean needs recreation and the system has its own management mechanism. |
 
-Ví dụ gọi API của RefreshScope từ một thành phần quản trị nội bộ:
+Example of calling the RefreshScope API from an internal management component:
 
 ```java
 @Component
@@ -152,23 +152,23 @@ public class ScopedBeanRefresher {
 }
 ```
 
-Tên truyền vào `refresh(...)` là bean name trong Spring container, thường là tên phương thức `@Bean` nếu không chỉ định tên khác. Cần xác minh đúng tên và chỉ dùng thao tác làm mới riêng lẻ khi đã hiểu các dependency liên quan.
+The name passed to `refresh(...)` is the bean name in the Spring container, usually the `@Bean` method name unless another name is specified. Verify the exact name and use targeted refreshes only when you understand the related dependencies.
 
-Không nhầm `RefreshScope.refreshAll()` với việc xóa cache nghiệp vụ, cache HTTP, Redis hoặc cache của thư viện bên thứ ba. Nó chỉ invalidates target thuộc RefreshScope.
+Do not confuse `RefreshScope.refreshAll()` with clearing business caches, HTTP caches, Redis, or third-party library caches. It only invalidates targets belonging to RefreshScope.
 
-## 7. Khi nào target mới được tạo?
+## 7. When Is the New Target Created?
 
-Đây là điểm quan trọng nhất của RefreshScope.
+This is the most important aspect of RefreshScope.
 
-Giả sử `paymentGateway` đã có target trong cache. Sau `POST /actuator/refresh`:
+Suppose `paymentGateway` already has a target in the cache. After `POST /actuator/refresh`:
 
-- Target cũ bị loại khỏi cache.
-- Callback hủy target cũ được gọi.
-- Proxy vẫn được giữ lại.
-- Nếu chưa có lời gọi mới, target mới chưa cần được tạo.
-- Khi service gọi phương thức qua proxy lần tiếp theo, scope mới tạo target và cache instance đó.
+- The old target is evicted from the cache.
+- Destruction callbacks for the old target are invoked.
+- The proxy is retained.
+- If there are no new calls yet, the new target does not need to be created yet.
+- When a service next invokes a method through the proxy, the scope creates the target and caches that instance.
 
-Ví dụ trình tự thời gian:
+Example timeline:
 
 ```mermaid
 sequenceDiagram
@@ -181,25 +181,25 @@ sequenceDiagram
     Proxy->>Scope: get target
     Scope->>Bean: create target A (cache miss)
     Bean-->>App: execute with target A
-    Note over Scope,Bean: Target A được cache cho các lần gọi sau
+    Note over Scope,Bean: Target A is cached for subsequent calls
     App->>Scope: POST /actuator/refresh
-    Scope->>Bean: destroy target A và xóa cache
-    Note over Proxy,Scope: Proxy vẫn tồn tại, chưa có target
+    Scope->>Bean: destroy target A and clear cache
+    Note over Proxy,Scope: Proxy still exists, no target yet
     App->>Proxy: call paymentGateway.charge()
     Proxy->>Scope: get target
-    Scope->>Bean: create target B với Environment mới
+    Scope->>Bean: create target B with updated Environment
     Bean-->>App: execute with target B
 ```
 
-Nếu bean chưa từng được sử dụng trước refresh, scope chưa có target cũ để hủy. Lần truy cập đầu tiên sau đó sẽ tạo target với cấu hình mới nhất.
+If the bean was never used before the refresh, the scope has no old target to destroy. The first access afterward creates a target with the latest configuration.
 
-Vì tạo target là lazy, một lỗi trong constructor hoặc `@PostConstruct` có thể chỉ xuất hiện ở lần gọi tiếp theo sau refresh. Endpoint refresh có thể đã hoàn tất nhưng request nghiệp vụ sau đó lại thất bại vì không tạo được target mới. Cần giám sát cả kết quả refresh lẫn lần khởi tạo target tiếp theo.
+Because target creation is lazy, an error in the constructor or `@PostConstruct` may only surface on the next call after refresh. The refresh endpoint may have completed, yet a subsequent business request fails because the new target cannot be created. Monitor both refresh outcomes and subsequent target initialization.
 
-## 8. Callback hủy và tài nguyên do bean sở hữu
+## 8. Destruction Callbacks and Bean-Owned Resources
 
-Khi target bị invalidate, scope gọi callback hủy mà Spring đã đăng ký cho bean. Có thể dùng `@PreDestroy`, `DisposableBean` hoặc cơ chế destroy method của `@Bean` để giải phóng tài nguyên.
+When a target is invalidated, the scope invokes the destruction callbacks Spring registered for that bean. You can use `@PreDestroy`, `DisposableBean`, or `@Bean`'s destroy method mechanism to release resources.
 
-Ví dụ:
+Example:
 
 ```java
 @Component
@@ -224,30 +224,30 @@ public class PartnerConnection implements AutoCloseable {
 }
 ```
 
-Nếu Spring nhận diện `close()` là destroy method của bean, method này được gọi khi target bị hủy. Với `@Bean`, có thể khai báo `destroyMethod` rõ ràng khi cần.
+If Spring recognizes `close()` as the bean's destroy method, it is called when the target is destroyed. With `@Bean`, you can explicitly declare `destroyMethod` when needed.
 
-Khi bean sở hữu connection pool, thread, scheduler hoặc client có socket, phải bảo đảm callback đóng tài nguyên đúng cách. Nếu không, mỗi lần refresh có thể để lại tài nguyên của target cũ và tạo thêm tài nguyên mới, dẫn đến rò rỉ thread, socket hoặc connection.
+When a bean owns connection pools, threads, schedulers, or socket-backed clients, ensure the callback closes resources properly. Otherwise, each refresh can leave old target resources behind while creating new ones, leading to thread, socket, or connection leaks.
 
-Callback hủy cần an toàn khi được gọi trong vòng đời thực tế: đóng tài nguyên đúng một lần, xử lý timeout, không chặn refresh vô hạn và ghi log đủ để phát hiện lỗi giải phóng.
+Destruction callbacks should be safe when called in production lifecycles: close resources idempotently (once), handle timeouts, avoid blocking refresh indefinitely, and log enough detail to detect release failures.
 
-## 9. Phân biệt RefreshScope với rebind ConfigurationProperties
+## 9. Distinguishing RefreshScope from ConfigurationProperties Rebinding
 
-Hai cơ chế thường được dùng cùng nhau nhưng giải quyết các vấn đề khác nhau:
+These two mechanisms are often used together, yet they solve different problems:
 
-| Cơ chế | Điều được cập nhật | Vòng đời đối tượng |
+| Mechanism | What Gets Updated | Object Lifecycle |
 |---|---|---|
-| `@ConfigurationProperties` rebind | Các thuộc tính được bind từ Environment mới. | Bean có thể được cập nhật giá trị; không mặc nhiên tạo lại toàn bộ tài nguyên mà bean sở hữu. |
-| `@RefreshScope` | Target bean được invalidate khỏi scope cache. | Target cũ bị hủy; target mới tạo lazy ở lần truy cập tiếp theo. |
+| `@ConfigurationProperties` rebind | Properties bound from the updated Environment. | The bean can receive updated field values; it does not automatically recreate all resources owned by the bean. |
+| `@RefreshScope` | Target bean is invalidated from the scope cache. | Old target is destroyed; new target is lazily created on next access. |
 
-Ví dụ, một bean `PaymentProperties` có thể được rebind để nhận timeout mới. Nhưng một `PaymentGateway` đã tạo connection pool từ timeout cũ có thể vẫn giữ pool cũ. Đặt gateway trong RefreshScope cho phép tạo lại gateway sau khi scope bị invalidate, với điều kiện cấu hình phụ thuộc đã được cập nhật và lifecycle tài nguyên được xử lý đúng.
+For example, a `PaymentProperties` bean can be rebound to pick up a new timeout. However, a `PaymentGateway` that already built a connection pool from the old timeout may still keep the old pool. Placing the gateway in RefreshScope allows recreating the gateway after the scope is invalidated, provided dependent configuration is already updated and resource lifecycles are handled properly.
 
-Không cần đặt mọi `@ConfigurationProperties` vào RefreshScope. Hãy chọn cơ chế dựa trên nhu cầu: chỉ cập nhật giá trị hay cần thay toàn bộ target bean và tài nguyên nó sở hữu.
+You do not need to put every `@ConfigurationProperties` bean into RefreshScope. Choose the mechanism based on whether you only need updated values or need to replace the entire target bean and the resources it owns.
 
-## 10. Dependency khác có thể giữ lại giá trị cũ
+## 10. Other Dependencies Can Retain Old Values
 
-Proxy chỉ giúp những lời gọi đi qua proxy lấy target hiện hành. Một bean singleton phụ thuộc có thể vô tình lưu một bản sao giá trị cũ.
+A proxy only helps calls routed through the proxy retrieve the active target. A dependent singleton bean can inadvertently store a copy of an old value.
 
-Ví dụ không mong muốn:
+Undesired example:
 
 ```java
 @Component
@@ -255,15 +255,15 @@ public class PaymentService {
     private final Duration timeout;
 
     public PaymentService(PaymentGatewaySettings settings) {
-        // Lưu giá trị hiện tại vào field; không giữ proxy để đọc lại.
+        // Stores current value in a field; does not keep the proxy to re-read.
         this.timeout = settings.timeout();
     }
 }
 ```
 
-`PaymentService` chỉ đọc `settings.timeout()` khi constructor chạy. Nếu giữ lại `Duration` trong field, giá trị này không tự thay đổi khi target của `PaymentGatewaySettings` được tạo lại.
+`PaymentService` only reads `settings.timeout()` when the constructor runs. If it keeps `Duration` in a field, that value will not automatically change when `PaymentGatewaySettings`'s target is recreated.
 
-Một cách khác là giữ dependency proxy và đọc giá trị khi cần:
+An alternative is keeping the proxy dependency and reading the value when needed:
 
 ```java
 @Component
@@ -280,38 +280,38 @@ public class PaymentService {
 }
 ```
 
-Khi lời gọi `settings.timeout()` đi qua proxy, proxy có thể lấy target mới sau refresh. Nếu `PaymentService` tự cache kết quả trả về hoặc xây dựng tài nguyên riêng từ giá trị đó, phần cache/tài nguyên ấy vẫn cần cơ chế cập nhật tương ứng.
+When `settings.timeout()` goes through the proxy, the proxy can obtain the new target after refresh. If `PaymentService` caches the returned result itself or constructs its own resources from that value, those caches/resources still need their own update mechanism.
 
-## 11. RefreshScope và xử lý đồng thời
+## 11. RefreshScope and Concurrency
 
-Refresh có thể xảy ra trong lúc ứng dụng đang xử lý request. Không nên coi việc invalidate scope là một giao dịch nguyên tử bao trùm toàn bộ ứng dụng.
+A refresh can happen while the application is actively processing requests. Scope invalidation should not be treated as an atomic transaction spanning the entire application.
 
-- Một lời gọi đã bắt đầu trên target cũ có thể tiếp tục cho đến khi lời gọi đó hoàn tất.
-- Những lời gọi mới đi qua proxy sau khi cache bị invalidate sẽ lấy target mới.
-- Các bean khác nhau có thể được tạo lại ở những thời điểm khác nhau vì mỗi target chỉ được tạo khi có nhu cầu.
-- Nếu nhiều request đồng thời truy cập bean sau invalidation, scope quản lý quá trình tạo target/cache; tuy nhiên logic khởi tạo của bean vẫn phải an toàn với môi trường đồng thời.
+- A call that has already started on the old target can continue until that call finishes.
+- New calls routed through the proxy after cache invalidation will obtain the new target.
+- Different beans may be recreated at different times because each target is created only when needed.
+- If multiple concurrent requests access the bean after invalidation, the scope manages target creation/caching; however, the bean's initialization logic must still be safe under concurrency.
 
-Do đó, tránh thay đổi cấu hình theo cách đòi hỏi tất cả bean trong hệ thống chuyển trạng thái cùng một thời điểm tuyệt đối. Với thay đổi ảnh hưởng nhiều tài nguyên liên kết, có thể cần quy trình rollout, drain request, restart theo nhóm hoặc cơ chế chuyển đổi hai pha.
+Therefore, avoid configuration changes that require all beans in the system to switch state at an exact simultaneous instant. For changes affecting multiple linked resources, you may need a rollout process, request draining, grouped restarts, or a two-phase transition mechanism.
 
-## 12. Những trường hợp RefreshScope không giải quyết được
+## 12. Cases RefreshScope Cannot Solve
 
-RefreshScope không phải công tắc thay thế restart. Cần cân nhắc các trường hợp sau:
+RefreshScope is not a drop-in replacement for restarts. Consider the following cases:
 
-- Bean không được đánh dấu `@RefreshScope` nên target của nó không bị scope quản lý.
-- Dependency giữ một giá trị primitive/object đã copy từ trước thay vì gọi qua proxy.
-- Bean tự lưu cache nội bộ mà callback refresh không xóa.
-- Tài nguyên ngoài JVM như schema database, cấu hình network hoặc dịch vụ đối tác cần thay đổi theo quy trình riêng.
-- Cấu hình được đọc ở giai đoạn quá sớm trước khi refresh scope có thể tham gia.
-- Việc tạo target mới phụ thuộc một thành phần đang không sẵn sàng.
-- Bean có side effect khởi tạo không an toàn nếu bị tạo lại nhiều lần.
+- The bean is not annotated with `@RefreshScope`, so its target is not managed by the scope.
+- A dependency holds a previously copied primitive/object value instead of calling through the proxy.
+- The bean maintains an internal cache that the refresh callback does not clear.
+- Resources outside the JVM—such as database schemas, network configuration, or partner services—require their own change workflow.
+- Configuration is read too early, before refresh scope can participate.
+- Creating the new target depends on a component that is currently unavailable.
+- The bean has initialization side effects that are unsafe to run multiple times.
 
-Các thuộc tính ảnh hưởng đến server socket, cổng HTTP, cấu trúc ApplicationContext hoặc auto-configuration thường cần restart. Với datasource, connection pool và SDK client, hãy kiểm tra khả năng reconfigure/recreate của thư viện trước khi chọn RefreshScope.
+Properties affecting server sockets, HTTP ports, `ApplicationContext` structure, or auto-configuration generally require a restart. For datasources, connection pools, and SDK clients, check the library's reconfigure/recreate capabilities before choosing RefreshScope.
 
-## 13. Kiểm thử thời điểm invalidate và recreate
+## 13. Testing Invalidation and Recreation Timing
 
-Một bài kiểm thử hữu ích cần chứng minh cả ba sự kiện: target cũ được tạo, target cũ bị hủy, target mới chỉ được tạo khi truy cập tiếp.
+A useful test should prove all three events: the old target is created, the old target is destroyed, and the new target is created only upon the next access.
 
-Ví dụ bean có thể ghi nhận instance id:
+Example bean recording an instance ID:
 
 ```java
 @Component
@@ -325,98 +325,98 @@ public class ScopedProbe {
 }
 ```
 
-Trong integration test:
+In an integration test:
 
-1. Gọi `instanceId()` lần đầu và lưu ID A.
-2. Gọi lại trước refresh; xác nhận vẫn nhận ID A.
-3. Kích hoạt refresh scope hoặc endpoint refresh.
-4. Chưa gọi bean ngay; xác nhận refresh đã invalidate target cũ.
-5. Gọi `instanceId()` lần tiếp theo; xác nhận nhận ID B khác ID A.
-6. Gọi thêm lần nữa; xác nhận vẫn nhận ID B.
+1. Call `instanceId()` for the first time and save ID A.
+2. Call again before refresh; verify ID A is still returned.
+3. Trigger refresh scope or the refresh endpoint.
+4. Do not call the bean immediately; verify the refresh invalidated the old target.
+5. Call `instanceId()` next; verify you receive ID B, different from ID A.
+6. Call once more; verify ID B is still returned.
 
-Có thể bổ sung counter cho constructor và destruction callback để kiểm tra số lần tạo/hủy. Test cũng nên kiểm tra trường hợp constructor target mới ném exception để bảo đảm lỗi được quan sát ở lần truy cập sau refresh.
+You can add counters for the constructor and destruction callback to verify creation/destruction counts. Tests should also cover the case where a new target's constructor throws an exception, ensuring the failure is observed on the access after refresh.
 
-## 14. Bảo mật và vận hành endpoint refresh
+## 14. Securing and Operating the Refresh Endpoint
 
-Endpoint `/actuator/refresh` có thể làm thay đổi hành vi ứng dụng đang chạy. Không expose endpoint này công khai chỉ để thuận tiện thao tác.
+The `/actuator/refresh` endpoint can alter the behavior of a running application. Do not expose this endpoint publicly merely for operational convenience.
 
-- Chỉ expose endpoint refresh trên các client thực sự cần hỗ trợ.
-- Bảo vệ bằng xác thực và phân quyền; chỉ service account hoặc người vận hành được phép mới có thể gọi.
-- Giới hạn truy cập trong mạng quản trị hoặc qua gateway có policy phù hợp.
-- Theo dõi thời điểm refresh, danh tính người gọi, instance, danh sách khóa thay đổi và lỗi khởi tạo target sau refresh.
-- Không log secret hoặc toàn bộ cấu hình nhạy cảm.
-- Với Bus, bảo vệ broker và endpoint phát sự kiện; giới hạn phạm vi destination.
+- Only expose the refresh endpoint on clients that truly need to support it.
+- Protect it with authentication and authorization; only authorized service accounts or operators may call it.
+- Restrict access within an administrative network or through a gateway with appropriate policies.
+- Track refresh timestamps, caller identity, instance, list of changed keys, and post-refresh target initialization failures.
+- Do not log secrets or full sensitive configuration.
+- With Bus, secure the broker and event-publishing endpoints; restrict destination scope.
 
-Nếu refresh tạo target mới theo lazy access, chỉ ghi nhận HTTP 200 từ endpoint là chưa đủ để khẳng định dịch vụ đã hoạt động với cấu hình mới. Cần có health check nghiệp vụ hoặc kiểm thử một lời gọi thực tế đi qua bean được refresh.
+Because refresh recreates targets lazily on access, observing HTTP 200 from the endpoint is not enough to conclude that the service is operating with the new configuration. You need a business health check or test of an actual call going through the refreshed bean.
 
-## 15. Quy trình vận hành đề xuất
+## 15. Recommended Operational Workflow
 
-1. Xác định bean nào thực sự cần tạo lại khi cấu hình thay đổi.
-2. Đánh dấu `@RefreshScope` trên đúng bean hoặc `@Bean` method.
-3. Xác định dependency nào giữ proxy và dependency nào đang copy giá trị vào field/cache riêng.
-4. Thiết kế callback hủy để giải phóng tài nguyên cũ an toàn.
-5. Kiểm tra Config Server đã trả cấu hình mới và Config Client đã nạp Environment mới.
-6. Kích hoạt refresh scope qua endpoint hoặc Bus.
-7. Gọi thử bean để kích hoạt lazy recreation.
-8. Kiểm tra target mới, giá trị cấu hình, tài nguyên và hành vi nghiệp vụ.
-9. Nếu tạo target mới thất bại hoặc thay đổi không hỗ trợ refresh, rollback cấu hình hoặc restart theo kế hoạch.
-10. Ghi nhận kết quả và cập nhật danh sách thuộc tính có thể refresh trong tài liệu vận hành.
+1. Identify which beans genuinely need to be recreated when configuration changes.
+2. Annotate the right beans or `@Bean` methods with `@RefreshScope`.
+3. Identify which dependencies hold the proxy and which are copying values into private fields/caches.
+4. Design destruction callbacks to safely release old resources.
+5. Verify Config Server serves the new configuration and Config Client loaded the new Environment.
+6. Trigger refresh scope via the endpoint or Bus.
+7. Make a test call to the bean to trigger lazy recreation.
+8. Verify the new target, configuration values, resources, and business behavior.
+9. If creating the new target fails or the change does not support refresh, roll back configuration or perform a planned restart.
+10. Record the outcome and update the list of refreshable properties in operational documentation.
 
-## 16. Bài thực hành
+## 16. Hands-on Exercise
 
-### Bước 1: Tạo refresh-scoped bean
+### Step 1: Create a refresh-scoped bean
 
-Tạo `PaymentGatewaySettings` với `@RefreshScope`, đọc `payment.endpoint` và `payment.timeout`. Inject bean vào một service và gọi phương thức để tạo target đầu tiên.
+Create `PaymentGatewaySettings` with `@RefreshScope`, reading `payment.endpoint` and `payment.timeout`. Inject the bean into a service and call a method to create the first target.
 
-**Kết quả cần đạt:** hiểu proxy được inject và target chỉ tạo khi được sử dụng.
+**Expected outcome:** understand that a proxy is injected and the target is only created when used.
 
-### Bước 2: Quan sát target cache
+### Step 2: Observe the target cache
 
-Thêm instance ID và counter tạo bean. Gọi service nhiều lần để xác nhận proxy sử dụng cùng target đã cache.
+Add an instance ID and bean creation counter. Call the service multiple times to verify the proxy reuses the cached target.
 
-**Kết quả cần đạt:** phân biệt proxy ổn định với target được cache.
+**Expected outcome:** distinguish the stable proxy from the cached target.
 
-### Bước 3: Thay đổi cấu hình và invalidate
+### Step 3: Change configuration and invalidate
 
-Đổi `payment.timeout` trong Git, xác nhận Config Server trả giá trị mới, gọi `POST /actuator/refresh` trên client.
+Update `payment.timeout` in Git, verify Config Server returns the new value, and call `POST /actuator/refresh` on the client.
 
-**Kết quả cần đạt:** xác nhận target cũ đã bị invalidate và callback hủy được gọi.
+**Expected outcome:** confirm the old target is invalidated and the destruction callback is invoked.
 
-### Bước 4: Kích hoạt lazy recreation
+### Step 4: Trigger lazy recreation
 
-Sau refresh, gọi service lần đầu và kiểm tra target mới được tạo với cấu hình mới. Gọi lần tiếp theo để xác nhận target mới được cache.
+After refresh, call the service for the first time and verify the new target is created with the new configuration. Call again to confirm the new target is cached.
 
-**Kết quả cần đạt:** phân biệt thời điểm invalidate với thời điểm recreate.
+**Expected outcome:** distinguish invalidation timing from recreation timing.
 
-### Bước 5: Kiểm tra dependency và tài nguyên
+### Step 5: Check dependencies and resources
 
-Tạo một singleton giữ giá trị timeout trong constructor và so sánh với singleton gọi qua proxy mỗi lần. Thêm một client có `close()` để xác nhận destruction callback được gọi.
+Create a singleton that stores the timeout value in its constructor and compare it with a singleton that calls through the proxy every time. Add a client with `close()` to confirm the destruction callback runs.
 
-**Kết quả cần đạt:** nhận diện giá trị cũ bị giữ lại và quản lý tài nguyên của target cũ.
+**Expected outcome:** identify stale retained values and manage old target resources.
 
-### Bước 6: Kiểm thử lỗi khởi tạo
+### Step 6: Test initialization failure
 
-Đổi endpoint sang giá trị không hợp lệ, refresh, sau đó gọi bean. Quan sát lỗi xuất hiện ở giai đoạn tạo target mới. Khôi phục cấu hình và xác nhận bean có thể được tạo lại thành công.
+Change the endpoint to an invalid value, refresh, then call the bean. Observe that the error appears during new target creation. Restore the configuration and verify the bean can be recreated successfully.
 
-**Kết quả cần đạt:** hiểu refresh endpoint hoàn tất không có nghĩa target mới đã được tạo thành công.
+**Expected outcome:** understand that completion of the refresh endpoint does not mean the new target has already been created successfully.
 
-## 17. Tự kiểm tra
+## 17. Self-Check
 
-1. RefreshScope giữ proxy hay target trong các bean phụ thuộc?
-2. Điều gì xảy ra với target đang cache khi gọi `refreshAll()`?
-3. Vì sao target mới thường chỉ được tạo ở lần truy cập tiếp theo?
-4. Callback `@PreDestroy` được sử dụng ở giai đoạn nào?
-5. `RefreshScope.refresh(name)` khác gì `refreshAll()`?
-6. RefreshScope khác rebind `@ConfigurationProperties` như thế nào?
-7. Vì sao singleton lưu giá trị đọc trong constructor có thể tiếp tục dùng giá trị cũ?
-8. Điều gì có thể xảy ra nếu constructor target mới lỗi sau khi scope đã invalidate target cũ?
-9. Vì sao refresh không phải thao tác atomic trên toàn bộ ứng dụng?
-10. Khi nào nên restart thay vì dùng RefreshScope?
+1. Does RefreshScope keep the proxy or the target inside dependent beans?
+2. What happens to cached targets when `refreshAll()` is called?
+3. Why is the new target usually created only on the next access?
+4. At which stage is the `@PreDestroy` callback invoked?
+5. How does `RefreshScope.refresh(name)` differ from `refreshAll()`?
+6. How does RefreshScope differ from `@ConfigurationProperties` rebinding?
+7. Why can a singleton storing values read in its constructor continue using old values?
+8. What can happen if the new target's constructor fails after the scope has invalidated the old target?
+9. Why is refresh not an atomic operation across the entire application?
+10. When should you restart instead of using RefreshScope?
 
-Khi hoàn thành bài thực hành, người học có thể giải thích chính xác bộ đệm RefreshScope hoạt động ra sao, phân biệt thời điểm target cũ bị hủy với thời điểm target mới được tạo, và thiết kế bean có vòng đời, dependency cùng tài nguyên an toàn khi refresh.
+Upon completing the exercise, learners can accurately explain how the RefreshScope cache works, distinguish when the old target is destroyed from when the new target is created, and design beans with lifecycles, dependencies, and resources that are safe during refresh.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Cloud Commons – Refresh Scope](https://docs.spring.io/spring-cloud-commons/reference/spring-cloud-commons/application-context-services.html#refresh-scope): proxy, cache invalidation, `refreshAll()` và thời điểm target được tạo lại.
-- [Spring Cloud Commons – Refresh Endpoint](https://docs.spring.io/spring-cloud-commons/reference/spring-cloud-commons/application-context-services.html#refresh-scope): làm mới Environment và refresh scope qua Actuator.
-- [Spring Boot – Actuator Endpoints](https://docs.spring.io/spring-boot/reference/actuator/endpoints.html): expose và bảo vệ endpoint quản trị.
+- [Spring Cloud Commons – Refresh Scope](https://docs.spring.io/spring-cloud-commons/reference/spring-cloud-commons/application-context-services.html#refresh-scope): proxy, cache invalidation, `refreshAll()`, and when targets are recreated.
+- [Spring Cloud Commons – Refresh Endpoint](https://docs.spring.io/spring-cloud-commons/reference/spring-cloud-commons/application-context-services.html#refresh-scope): refreshing the Environment and refresh scope via Actuator.
+- [Spring Boot – Actuator Endpoints](https://docs.spring.io/spring-boot/reference/actuator/endpoints.html): exposing and securing management endpoints.

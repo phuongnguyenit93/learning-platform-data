@@ -1,12 +1,12 @@
-# Version trong URI
+# Versioning in URIs
 
-Version trong URI (URI path versioning) là cách đưa phiên bản hợp đồng API vào đường dẫn tài nguyên, thường bằng một segment như /api/v1 hoặc /api/v2. Client chọn phiên bản bằng URI mà nó gọi; server định tuyến request đến controller và representation tương ứng. Cách này dễ quan sát trong log, browser, gateway, tài liệu và cache vì phiên bản xuất hiện trực tiếp trong request target.
+Versioning in URIs (URI path versioning) is the practice of placing the API contract version in the resource path, typically using a segment such as /api/v1 or /api/v2. Clients choose the version through the URI they call; the server routes the request to the corresponding controller and representation. This approach is easy to observe in logs, browsers, gateways, documentation, and caches because the version appears directly in the request target.
 
-Trong REST API dùng Spring HATEOAS, version trong URI cần được áp dụng nhất quán cho toàn bộ link mà server công bố. Nếu client đang dùng phiên bản v1, self link, collection link, pagination link và action link của representation đó cần tiếp tục trỏ vào namespace v1. Spring HATEOAS hỗ trợ việc này qua link builder dựa trên mapping của controller, giúp link được tạo theo đúng phiên bản endpoint.
+In a REST API using Spring HATEOAS, URI versioning must be applied consistently across all links published by the server. If a client is using version v1, the self link, collection link, pagination links, and action links of that representation should continue pointing to the v1 namespace. Spring HATEOAS supports this through link builders based on controller mappings, ensuring links are generated for the matching endpoint version.
 
-## Vì sao đưa version vào URI?
+## Why Put the Version in the URI?
 
-Giả sử API đơn hàng đang có hợp đồng v1:
+Suppose an orders API has a v1 contract:
 
 ~~~http
 GET /api/v1/orders/o-42 HTTP/1.1
@@ -14,7 +14,7 @@ Host: shop.example
 Accept: application/hal+json
 ~~~
 
-Sau một thời gian, API cần thay đổi cấu trúc representation theo cách không tương thích. Server có thể cung cấp v2 song song:
+Over time, the API needs to change its representation structure in an incompatible way. The server can provide v2 in parallel:
 
 ~~~http
 GET /api/v2/orders/o-42 HTTP/1.1
@@ -22,9 +22,9 @@ Host: shop.example
 Accept: application/hal+json
 ~~~
 
-Hai URI cùng đại diện cho một đơn hàng nghiệp vụ nhưng công bố hai hợp đồng representation khác nhau. Client cũ tiếp tục dùng /api/v1; client đã nâng cấp chuyển sang /api/v2.
+Both URIs represent the same business order, but advertise two different representation contracts. Legacy clients continue using /api/v1; upgraded clients move to /api/v2.
 
-Một response v1 có thể là:
+A v1 response might look like:
 
 ~~~json
 {
@@ -42,7 +42,7 @@ Một response v1 có thể là:
 }
 ~~~
 
-Representation v2 có thể thay đổi cấu trúc theo hợp đồng mới:
+The v2 representation can change its structure according to the new contract:
 
 ~~~json
 {
@@ -63,38 +63,38 @@ Representation v2 có thể thay đổi cấu trúc theo hợp đồng mới:
 }
 ~~~
 
-Trong ví dụ, v2 đổi tên status thành state và nhóm giá trị tiền vào amount. Client phụ thuộc cấu trúc v1 không bị buộc phải hiểu representation mới ngay lập tức.
+In this example, v2 renames status to state and groups the monetary value into amount. Clients that depend on the v1 structure are not forced to understand the new representation immediately.
 
-## URI versioning phù hợp khi nào?
+## When Is URI Versioning Appropriate?
 
-Đưa major version vào URI thường phù hợp khi:
+Putting the major version in the URI is typically appropriate when:
 
-- Có thay đổi breaking về request hoặc response.
-- Nhiều nhóm client cần được nâng cấp theo lịch khác nhau.
-- Gateway, proxy hoặc routing cần phân biệt rõ các hợp đồng.
-- Muốn quan sát traffic theo phiên bản qua access log và metrics.
-- Cần giữ hai hợp đồng công khai cùng tồn tại trong giai đoạn migration.
+- There are breaking changes to requests or responses.
+- Multiple client groups need to upgrade on different schedules.
+- Gateways, proxies, or routing rules need to distinguish contracts clearly.
+- You want to observe traffic by version via access logs and metrics.
+- Two public contracts need to coexist during a migration period.
 
-Không cần tăng version chỉ vì thêm một field tùy chọn, thêm link relation mới hoặc thêm affordance mà client cũ có thể bỏ qua. Những thay đổi additive nên được cân nhắc trước để tránh tạo quá nhiều phiên bản cần bảo trì.
+There is no need to bump the version just for adding an optional field, a new link relation, or an affordance that older clients can ignore. Additive changes should be considered first to avoid creating too many versions to maintain.
 
-Version trong URI là một lựa chọn thiết kế, không phải yêu cầu bắt buộc của REST. Nó đặc biệt thực dụng khi tổ chức muốn chọn phiên bản rõ ràng ở tầng routing và vận hành.
+Versioning in the URI is a design choice, not a mandatory requirement of REST. It is especially practical when an organization wants explicit version selection at the routing and operations layers.
 
-## Phân biệt API version với version của dữ liệu
+## Distinguishing API Version from Data Versions
 
-Từ version có thể chỉ nhiều khái niệm khác nhau:
+The word version can refer to several different concepts:
 
-| Loại version | Ví dụ | Mục đích |
+| Version type | Example | Purpose |
 | --- | --- | --- |
-| API version | /api/v2/orders/o-42 | Chọn hợp đồng HTTP và representation. |
-| Resource revision | ETag "order-o-42-r17" | Nhận diện một revision cụ thể của resource để cache hoặc kiểm tra cập nhật. |
-| Database optimistic-lock version | Trường @Version trong entity | Phát hiện cập nhật đồng thời ở persistence layer. |
-| Application release | shop-service 3.8.1 | Phiên bản triển khai phần mềm server. |
+| API version | /api/v2/orders/o-42 | Selects the HTTP and representation contract. |
+| Resource revision | ETag "order-o-42-r17" | Identifies a specific revision of a resource for caching or update checks. |
+| Database optimistic-lock version | @Version field in an entity | Detects concurrent updates at the persistence layer. |
+| Application release | shop-service 3.8.1 | Deployment version of the server software. |
 
-Các khái niệm này không thay thế nhau. /api/v2 không có nghĩa database entity phải có version bằng 2. Một API v1 và v2 có thể cùng đọc một domain model và cùng truy cập dữ liệu nghiệp vụ. Ngược lại, một order có thể thay đổi revision nhiều lần trong khi vẫn được truy cập qua /api/v2/orders/o-42.
+These concepts do not replace one another. /api/v2 does not mean the database entity must have version equal to 2. Both v1 and v2 APIs can read the same domain model and access the same business data. Conversely, an order can change revisions many times while still being accessed via /api/v2/orders/o-42.
 
-## Lựa chọn phạm vi version
+## Choosing the Version Scope
 
-Thông thường nên version hóa hợp đồng lớn ở cấp API, chẳng hạn /api/v1 và /api/v2, rồi đặt các resource bên dưới namespace đó:
+Usually it is best to version major contracts at the API level, such as /api/v1 and /api/v2, and place resources under that namespace:
 
 ~~~text
 /api/v1
@@ -110,39 +110,39 @@ Thông thường nên version hóa hợp đồng lớn ở cấp API, chẳng h�
   /customers/{id}
 ~~~
 
-Cách tổ chức này giúp các resource có cùng một chính sách version và link traversal không vô tình trộn lẫn hợp đồng. Nếu chỉ một nhóm tài nguyên cần thay đổi độc lập, tổ chức có thể chọn phạm vi version hẹp hơn, nhưng phải tài liệu hóa cách các resource liên kết qua ranh giới đó.
+This organization ensures resources share a single versioning policy and link traversal does not accidentally mix contracts. If only one group of resources needs to evolve independently, an organization can choose a narrower versioning scope, but must document how resources link across that boundary.
 
-Tránh tạo URI như /api/v1/orders-v2/{id} hoặc version riêng lẻ cho từng field. Cấu trúc như vậy làm client khó hiểu một representation thuộc hợp đồng nào.
+Avoid creating URIs like /api/v1/orders-v2/{id} or versioning individual fields separately. Such structures make it difficult for clients to tell which contract a representation belongs to.
 
-## Version trong URI và các cách versioning khác
+## URI Versioning vs. Other Versioning Approaches
 
-Có nhiều cách để client chọn hợp đồng:
+There are several ways for clients to select a contract:
 
-| Cách | Ví dụ | Ưu điểm | Đánh đổi |
+| Approach | Example | Advantages | Trade-offs |
 | --- | --- | --- | --- |
-| URI path | /api/v2/orders | Dễ quan sát, routing và cache key rõ ràng. | Version trở thành một phần URI resource; phải duy trì các route cũ. |
-| Media type | Accept: application/vnd.shop.order-v2+json | URI có thể giữ nguyên, version chọn qua content negotiation. | Cần cấu hình converter, tài liệu và tooling rõ ràng. |
-| Custom header | API-Version: 2 | Version tách khỏi URI. | Khó nhìn thấy khi debug URL; cache cần xét header qua Vary. |
-| Query parameter | /orders?version=2 | Dễ thử nghiệm. | Dễ bị bỏ sót khi tạo link và không phải lựa chọn tốt cho hợp đồng dài hạn. |
+| URI path | /api/v2/orders | Easy to observe, clear routing and cache keys. | Version becomes part of the resource URI; old routes must be maintained. |
+| Media type | Accept: application/vnd.shop.order-v2+json | URIs can remain stable, version selected via content negotiation. | Requires clear converter configuration, documentation, and tooling. |
+| Custom header | API-Version: 2 | Version separated from the URI. | Harder to see when debugging URLs; caches must inspect the header via Vary. |
+| Query parameter | /orders?version=2 | Easy to test. | Easy to drop when generating links and not a strong choice for long-term contracts. |
 
-Bài này tập trung vào URI path versioning. Không nên đồng thời mã hóa cùng một major version trong path, media type và custom header nếu không có lý do rõ ràng; nhiều nguồn version có thể mâu thuẫn. Khi version nằm trong path, Accept: application/hal+json vẫn dùng để chọn định dạng hypermedia, không cần biến media type thành một nguồn version thứ hai.
+This guide focuses on URI path versioning. Avoid encoding the same major version simultaneously in the path, media type, and custom header without a clear reason; multiple version sources can conflict. When the version is in the path, Accept: application/hal+json is still used to choose the hypermedia format—there is no need to turn the media type into a second version source.
 
-## Ánh xạ version bằng Spring MVC
+## Mapping Versions with Spring MVC
 
-Spring MVC có thể định tuyến phiên bản qua class-level @RequestMapping. Mỗi version có controller riêng và một base path rõ ràng:
+Spring MVC can route versions via class-level @RequestMapping. Each version has its own controller and a clear base path:
 
-| Controller | Mapping ở cấp lớp | Ví dụ item URI |
+| Controller | Class-level mapping | Example item URI |
 | --- | --- | --- |
 | OrderV1Controller | /api/v1/orders | /api/v1/orders/o-42 |
 | OrderV2Controller | /api/v2/orders | /api/v2/orders/o-42 |
 
-Ví dụ controller v1 hoàn chỉnh ở phần sau dùng mapping /api/v1/orders. Controller v2 áp dụng cùng cấu trúc với base path /api/v2/orders và trả DTO/representation v2. Hai controller có thể gọi cùng application service nhưng chuyển domain object sang DTO khác nhau.
+The complete v1 controller example below uses the /api/v1/orders mapping. The v2 controller applies the same structure with the /api/v2/orders base path and returns the v2 DTO/representation. Both controllers can call the same application service while mapping domain objects to different DTOs.
 
-Spring MVC chọn controller dựa trên path. Request đến /api/v1/orders/o-42 không tự chuyển sang v2 chỉ vì server đã triển khai v2. Client chọn phiên bản bằng URI mà nó sử dụng.
+Spring MVC selects the controller based on the path. Requests to /api/v1/orders/o-42 do not automatically route to v2 just because the server has deployed v2. Clients choose the version via the URI they use.
 
-## Giữ domain service dùng chung, tách representation theo version
+## Sharing Domain Services, Separating Versioned Representations
 
-Không nên nhân đôi toàn bộ nghiệp vụ chỉ vì có hai API version. Có thể dùng chung query/command service và giữ DTO, assembler, controller riêng cho từng hợp đồng:
+Do not duplicate all business logic just because there are two API versions. You can share query/command services while keeping DTOs, assemblers, and controllers separate for each contract:
 
 ~~~text
                  HTTP request
@@ -163,7 +163,7 @@ Không nên nhân đôi toàn bộ nghiệp vụ chỉ vì có hai API version. 
                  Domain model
 ~~~
 
-Ví dụ DTO của hai version:
+Example DTOs for the two versions:
 
 ~~~java
 import java.math.BigDecimal;
@@ -189,11 +189,11 @@ public record OrderV2Dto(
 }
 ~~~
 
-V1 và v2 có thể cùng nhận một domain Order, nhưng mapping representation khác nhau. Việc tách DTO ngăn thay đổi field v2 vô tình làm thay đổi JSON của v1. Không nên serialize trực tiếp JPA entity làm hợp đồng công khai cho nhiều version vì thay đổi persistence model có thể ảnh hưởng mọi consumer.
+V1 and v2 can both accept the same domain Order, while mapping representations differently. Separating DTOs prevents v2 field changes from accidentally altering v1 JSON. Do not directly serialize JPA entities as public contracts across multiple versions because persistence model changes can affect every consumer.
 
-## Tạo link đúng version bằng Spring HATEOAS
+## Generating Version-Matched Links with Spring HATEOAS
 
-Link trong representation phải trỏ đến controller thuộc cùng version. Dùng WebMvcLinkBuilder để tạo URI theo mapping thay vì nối chuỗi /api/v1 thủ công.
+Links inside a representation must point to controllers belonging to the same version. Use WebMvcLinkBuilder to generate URIs from controller mappings instead of manually concatenating /api/v1 strings.
 
 Assembler v1:
 
@@ -224,7 +224,7 @@ class OrderV1Assembler {
 }
 ~~~
 
-Controller v1 dùng assembler và trả collection:
+Controller v1 using the assembler and returning a collection:
 
 ~~~java
 import static org.springframework.hateoas.server.mvc.WebMvcLinkBuilder.linkTo;
@@ -277,13 +277,13 @@ class OrderV1Controller {
 }
 ~~~
 
-Order và OrderQueryService là các kiểu domain/application do dự án định nghĩa; ví dụ giả định findAll() trả danh sách order và findById() trả order hoặc ném exception không tìm thấy. Controller v2 có thể dùng cùng query service nhưng cần OrderV2Assembler và DTO v2.
+Order and OrderQueryService are project-defined domain/application types; the example assumes findAll() returns a list of orders and findById() returns an order or throws a not-found exception. The v2 controller can use the same query service but requires OrderV2Assembler and v2 DTOs.
 
-Vì assembler gọi methodOn(OrderV1Controller.class), self link của item và collection link được tạo từ mapping /api/v1/orders. Khi tạo assembler v2, hãy tham chiếu OrderV2Controller; các link v2 sẽ được tạo trong namespace /api/v2. Ví dụ dùng IanaLinkRelations.COLLECTION cho relation chuẩn. Nếu cần một relation nghiệp vụ như orders, hãy tài liệu hóa semantics hoặc dùng extension relation URI theo chính sách của API.
+Because the assembler calls methodOn(OrderV1Controller.class), the item's self link and collection link are generated from the /api/v1/orders mapping. When creating the v2 assembler, reference OrderV2Controller; v2 links will be generated in the /api/v2 namespace. The example uses IanaLinkRelations.COLLECTION for a standard relation. If you need a domain relation such as orders, document its semantics or use an extension relation URI according to the API policy.
 
-## API root có thể công bố các version
+## API Root Can Advertise Versions
 
-Một API có thể cung cấp entry point ổn định /api, từ đó công bố link đến các version root:
+An API can provide a stable /api entry point from which links to version roots are published:
 
 ~~~json
 {
@@ -305,7 +305,7 @@ Một API có thể cung cấp entry point ổn định /api, từ đó công b�
 }
 ~~~
 
-Mỗi version root có thể công bố relation orders trỏ đến collection tương ứng:
+Each version root can publish an orders relation pointing to the corresponding collection:
 
 ~~~json
 {
@@ -324,26 +324,26 @@ Mỗi version root có thể công bố relation orders trỏ đến collection 
 }
 ~~~
 
-Client biết entry point /api, chọn version root theo chính sách tương thích của nó rồi theo relation api:orders. Prefix api là CURIE khai báo trong response; URI đầy đủ của extension relation được mở rộng từ template https://shop.example/rels/{rel}. Hãy tài liệu hóa semantics của từng relation. Không nên tự động chọn version cao nhất chỉ vì nó tồn tại: client chỉ nên dùng version mà nó hiểu.
+Clients know the /api entry point, choose a version root based on their compatibility policy, and then follow the api:orders relation. The prefix api is a CURIE declared in the response; the full extension relation URI expands from the template https://shop.example/rels/{rel}. Document the semantics of each relation. Do not automatically pick the highest version simply because it exists: clients should only use versions they understand.
 
-Nếu hệ thống đã công bố URI root riêng cho từng version, client có thể bắt đầu trực tiếp tại /api/v1 hoặc /api/v2. API root chung là một lựa chọn khám phá, không phải điều kiện bắt buộc của URI versioning.
+If the system already publishes separate root URIs per version, clients can start directly at /api/v1 or /api/v2. A shared API root is a discovery option, not a prerequisite for URI versioning.
 
-## Giữ toàn bộ link traversal trong cùng version
+## Keeping All Link Traversal Within the Same Version
 
-Khi client đã chọn v1, link được trả về trong representation v1 nên tiếp tục dẫn đến tài nguyên và hành động v1:
+Once a client has selected v1, links returned in v1 representations should continue pointing to v1 resources and actions:
 
-- self của order trỏ đến /api/v1/orders/{id}.
-- collection trỏ đến /api/v1/orders.
-- next và prev giữ prefix /api/v1.
-- Link approve, cancel hoặc invoice trỏ đến endpoint có hợp đồng v1.
+- An order's self points to /api/v1/orders/{id}.
+- collection points to /api/v1/orders.
+- next and prev keep the /api/v1 prefix.
+- approve, cancel, or invoice links point to endpoints with the v1 contract.
 
-Không nên để trang v1 trả next sang /api/v2/orders?page=1 chỉ vì code tái sử dụng một link builder chung có base path v2. Điều đó khiến client đang chạy v1 vô tình nhận representation v2 ở bước tiếp theo.
+Do not let a v1 page return next pointing to /api/v2/orders?page=1 just because code reused a shared link builder with a v2 base path. That causes a client running v1 to unexpectedly receive a v2 representation on the next step.
 
-Tách controller/assembler theo version là một cách làm rõ ranh giới. Nếu dùng một helper tạo link dùng chung, helper cần nhận đúng controller type hoặc version-specific link factory; tránh truyền version string tùy tiện khắp code.
+Separating controllers/assemblers by version is one way to enforce clear boundaries. If using a shared link-building helper, that helper must accept the right controller type or version-specific link factory; avoid passing arbitrary version strings throughout the codebase.
 
-## Pagination và search trong URI versioned
+## Pagination and Search in Versioned URIs
 
-Pagination link phải giữ namespace version và toàn bộ filter/sort đang áp dụng. Ví dụ:
+Pagination links must preserve the version namespace and all active filters/sorts. For example:
 
 ~~~json
 {
@@ -358,53 +358,53 @@ Pagination link phải giữ namespace version và toàn bộ filter/sort đang 
 }
 ~~~
 
-Finder hoặc search resource cũng thuộc version tương ứng:
+Finder or search resources also belong to their respective versions:
 
 ~~~text
 /api/v1/orders/search/by-status?status=PAID
 /api/v2/orders/search/by-status?state=PAID
 ~~~
 
-V2 có thể đổi tên query parameter từ status sang state nếu đây là thay đổi breaking đã được đưa vào hợp đồng mới. Client v1 tiếp tục dùng tên cũ. Không đổi default sort, page index hoặc filter semantics của v1 khi triển khai v2.
+V2 can rename a query parameter from status to state if that is a breaking change introduced in the new contract. V1 clients continue using the old name. Do not change v1's default sort, page index, or filter semantics when implementing v2.
 
-Khi server tạo link, hãy dùng URI builder gắn với controller version đó và bảo toàn query parameter. Client nên theo next/prev thay vì tự ghép path và query string.
+When the server generates links, use a URI builder tied to that version's controller and preserve query parameters. Clients should follow next/prev instead of constructing paths and query strings manually.
 
-## Error response cũng thuộc hợp đồng version
+## Error Responses Are Also Part of the Version Contract
 
-Version không chỉ áp dụng cho response thành công. Request đến /api/v1 cần tiếp tục nhận error contract mà client v1 hiểu. Request đến /api/v2 có thể dùng cấu trúc mới nếu hợp đồng v2 quy định.
+Versioning applies not only to success responses. Requests to /api/v1 must continue receiving the error contract that v1 clients understand. Requests to /api/v2 can use a new structure if specified by the v2 contract.
 
-Các phần cần xem xét:
+Aspects to consider:
 
-- HTTP status và semantics của lỗi.
-- Problem Details type, title, detail và extension code.
-- Media type như application/problem+json.
+- HTTP status codes and error semantics.
+- Problem Details type, title, detail, and extension code.
+- Media types such as application/problem+json.
 - Validation error field names.
-- Link hỗ trợ hoặc link khôi phục nếu API công bố.
+- Support or recovery links if advertised by the API.
 
-Không nên đổi 404 thành 200 hoặc đổi mã lỗi mà client v1 đang dùng chỉ vì controller v2 đã có cách xử lý mới. Có thể dùng exception mapper/advice riêng theo version hoặc giữ error contract chung nếu nó vẫn phù hợp cả hai version.
+Do not change 404 to 200 or alter error codes that v1 clients rely on just because the v2 controller has a new handling approach. You can use version-specific exception mappers/advice or keep a shared error contract if it remains suitable for both versions.
 
-## URI versioning và Spring Security
+## URI Versioning and Spring Security
 
-Mỗi version là một route namespace, nhưng không phải ranh giới phân quyền. Cấu hình Spring Security cần bảo vệ cả /api/v1/** và /api/v2/** theo chính sách thích hợp. Nếu v2 thêm chức năng mới, không được mặc định endpoint v2 an toàn chỉ vì client phải biết URI mới.
+Each version is a route namespace, not an authorization boundary. Spring Security configuration must protect both /api/v1/** and /api/v2/** under appropriate policies. If v2 adds new functionality, never assume a v2 endpoint is secure merely because clients must know the new URI.
 
-Authorization nên tiếp tục dựa trên principal, authority, tenant và resource policy. Khi client theo link hành động trong v1 hoặc v2, server phải kiểm tra quyền lại ở request thực thi. Không công bố link nhạy cảm cho người dùng không đủ quyền và cũng không dựa vào việc ẩn link để bảo vệ endpoint.
+Authorization should continue to rely on principals, authorities, tenants, and resource policies. When a client follows an action link in v1 or v2, the server must re-verify permissions on the execution request. Do not advertise sensitive links to unauthorized users, and do not rely on hiding links to protect endpoints.
 
-## Deprecation và sunset cho version cũ
+## Deprecation and Sunset for Older Versions
 
-Khi v2 thay thế v1, không nên xóa v1 ngay sau khi v2 phát hành. Các client có lịch nâng cấp khác nhau; mobile app hoặc tích hợp đối tác có thể còn dùng v1 trong nhiều tháng.
+When v2 replaces v1, do not remove v1 immediately after v2 is released. Clients have different upgrade schedules; mobile apps or partner integrations may continue using v1 for months.
 
-Một lộ trình thường gồm:
+A typical roadmap includes:
 
-1. Phát hành v2 và tài liệu migration.
-2. Duy trì v1 song song trong thời gian chuyển đổi.
-3. Thông báo v1 deprecated và cung cấp ngày sunset dự kiến.
-4. Theo dõi traffic theo version và client để tìm consumer còn sử dụng.
-5. Hỗ trợ chuyển đổi, gửi nhắc trước ngày ngừng hỗ trợ.
-6. Chỉ gỡ v1 khi đáp ứng chính sách vòng đời đã công bố.
+1. Release v2 and migration documentation.
+2. Maintain v1 in parallel during the transition period.
+3. Announce that v1 is deprecated and provide an expected sunset date.
+4. Monitor traffic by version and client to identify remaining consumers.
+5. Support migration and send reminders before the end-of-support date.
+6. Remove v1 only after meeting the published lifecycle policy.
 
-Có thể dùng HTTP Deprecation header theo RFC 9745 và Sunset header theo RFC 8594. Link relation deprecation có thể trỏ đến tài liệu giải thích thay đổi và hướng dẫn migration. Các header này thông báo vòng đời; chúng không tự động chuyển request v1 sang v2.
+You can use the HTTP Deprecation header per RFC 9745 and the Sunset header per RFC 8594. The deprecation link relation can point to documentation explaining the changes and migration instructions. These headers communicate lifecycle status; they do not automatically redirect v1 requests to v2.
 
-Ví dụ response v1 trong giai đoạn chuyển tiếp:
+Example v1 response during the transition period:
 
 ~~~http
 HTTP/1.1 200 OK
@@ -414,13 +414,13 @@ Link: <https://api.example.com/deprecations/v1>; rel="deprecation"
 Content-Type: application/hal+json
 ~~~
 
-Giá trị Deprecation dùng cú pháp Structured Fields Date; Sunset dùng HTTP-date. Chỉ công bố ngày sunset khi tổ chức đã có kế hoạch vận hành tương ứng.
+The Deprecation value uses Structured Fields Date syntax; Sunset uses HTTP-date. Only publish a sunset date when the organization has an operational plan to back it up.
 
-## Kiểm thử URI versioning bằng MockMvc
+## Testing URI Versioning with MockMvc
 
-Kiểm thử nên xác nhận route của từng version, representation tương ứng và link được tạo trong đúng namespace.
+Tests should verify each version's routes, corresponding representations, and links generated in the right namespace.
 
-Ví dụ kiểm tra self link của v1:
+Example checking the v1 self link:
 
 ~~~java
 import static org.hamcrest.Matchers.endsWith;
@@ -457,42 +457,42 @@ class OrderApiVersioningTest {
 }
 ~~~
 
-Với v2, test kiểm tra field state và amount theo schema mới, đồng thời xác nhận self link kết thúc bằng /api/v2/orders/o-42. Không nên chỉ kiểm tra status 200; route có thể trả nhầm representation hoặc link của version khác mà request vẫn thành công.
+For v2, tests check the state and amount fields according to the new schema, while verifying that the self link ends with /api/v2/orders/o-42. Do not check only status 200; a route could return the wrong representation or links from another version while still succeeding.
 
-Nên có thêm test:
+Additional tests to include:
 
-- V1 và v2 cùng hoạt động với một domain fixture.
-- Collection link và pagination link không đi chéo version.
-- Finder/search parameter đúng với từng hợp đồng.
-- Error response giữ đúng status, media type và error code.
-- Version deprecated phát ra header thông báo.
-- Security policy được áp dụng nhất quán trên cả hai namespace.
-- Unknown version trả lỗi phù hợp, thường là 404 nếu không có route tương ứng.
+- V1 and v2 both work against the same domain fixture.
+- Collection links and pagination links do not cross versions.
+- Finder/search parameters match each contract.
+- Error responses preserve the right status, media type, and error code.
+- Deprecated versions emit notification headers.
+- Security policies are enforced consistently across both namespaces.
+- Unknown versions return an appropriate error, usually 404 if no matching route exists.
 
-## Lỗi thường gặp
+## Common Pitfalls
 
-| Vấn đề | Hệ quả | Cách xử lý |
+| Issue | Consequence | How to fix |
 | --- | --- | --- |
-| Đưa version vào controller nhưng link vẫn trỏ route cũ | Client bắt đầu ở v2 nhưng traversal quay về v1. | Dùng methodOn với controller cùng version. |
-| Dùng chung DTO cho v1 và v2 | Thay đổi field v2 vô tình làm thay đổi response v1. | Tách DTO và assembler theo version. |
-| Nhân đôi domain service cho từng version | Logic nghiệp vụ bị lệch theo thời gian. | Dùng chung domain/application service, tách adapter HTTP. |
-| Version hóa mọi thay đổi nhỏ | Số phiên bản tăng và chi phí bảo trì lớn. | Chỉ tạo major version cho thay đổi breaking. |
-| Để pagination link sang version khác | Client nhận hợp đồng không mong đợi ở trang tiếp theo. | Giữ mọi link của representation trong namespace version đó. |
-| Xem API version là database version | Gắn sai vòng đời API với persistence model. | Quản lý API contract độc lập với entity revision và release server. |
-| Xóa v1 ngay khi v2 phát hành | Client cũ bị gián đoạn. | Dùng deprecation, sunset và theo dõi consumer. |
-| Chỉ kiểm thử route, không kiểm thử href | Link sai version vẫn lọt qua. | Assert self, collection, action và pagination href. |
+| Putting version in the controller while links still point to old routes | Client starts on v2 but traversal falls back to v1. | Use methodOn with the same-version controller. |
+| Sharing a DTO between v1 and v2 | V2 field changes accidentally alter v1 responses. | Separate DTOs and assemblers per version. |
+| Duplicating domain services per version | Business logic diverges over time. | Share domain/application services, separate HTTP adapters. |
+| Versioning every minor change | Version count grows and maintenance costs rise. | Only create major versions for breaking changes. |
+| Letting pagination links cross into another version | Clients receive an unexpected contract on the next page. | Keep all representation links in that version's namespace. |
+| Treating API version as database version | Incorrectly couples API lifecycle with persistence model. | Manage API contracts independently of entity revisions and server releases. |
+| Removing v1 immediately when v2 is released | Legacy clients are disrupted. | Use deprecation, sunset, and monitor consumers. |
+| Testing only routes without testing hrefs | Wrong-version links slip through. | Assert self, collection, action, and pagination hrefs. |
 
-## Nguyên tắc thiết kế
+## Design Principles
 
-- Dùng segment major như /api/v1 và /api/v2 cho hợp đồng có thay đổi không tương thích.
-- Giữ một version ổn định sau khi công bố; không tái sử dụng version number cho semantics mới.
-- Không tăng version cho thay đổi additive mà client cũ có thể bỏ qua.
-- Tách controller, DTO và assembler theo version; dùng chung domain/application service khi semantics nghiệp vụ không đổi.
-- Tạo link bằng WebMvcLinkBuilder tham chiếu controller đúng version.
-- Giữ self, collection, action, search và pagination links trong cùng namespace version.
-- Dùng API root để khám phá version nếu client cần một entry point chung.
-- Duy trì error contract và security policy phù hợp cho từng version.
-- Công bố deprecation/sunset và có lộ trình migration cho version cũ.
-- Kiểm thử representation cùng toàn bộ link traversal, không chỉ status code của route.
+- Use major segments such as /api/v1 and /api/v2 for contracts with incompatible changes.
+- Keep a version stable once published; do not reuse a version number for new semantics.
+- Do not increment the version for additive changes that older clients can ignore.
+- Separate controllers, DTOs, and assemblers by version; share domain/application services when business semantics have not changed.
+- Build links using WebMvcLinkBuilder referencing the matching-version controller.
+- Keep self, collection, action, search, and pagination links within the same version namespace.
+- Use an API root for version discovery if clients need a common entry point.
+- Maintain appropriate error contracts and security policies for each version.
+- Announce deprecation/sunset and provide a migration path for older versions.
+- Test representations along with full link traversal, not just route status codes.
 
-Version trong URI giúp client chọn rõ hợp đồng REST mà nó hiểu và cho phép nhiều major version cùng tồn tại trong giai đoạn chuyển đổi. Spring MVC định tuyến theo path, còn Spring HATEOAS tạo link dựa trên controller mapping để representation v1 tiếp tục dẫn đến tài nguyên v1 và representation v2 dẫn đến tài nguyên v2. Khi tách DTO/assembler theo version, dùng chung nghiệp vụ phù hợp và quản lý deprecation có kế hoạch, API có thể tiến hóa mà không buộc mọi consumer nâng cấp cùng lúc.
+Versioning in URIs helps clients explicitly choose the REST contract they understand and allows multiple major versions to coexist during transitions. Spring MVC routes by path, while Spring HATEOAS builds links from controller mappings so v1 representations continue leading to v1 resources and v2 representations lead to v2 resources. By separating DTOs/assemblers per version, sharing business logic appropriately, and managing deprecation deliberately, an API can evolve without forcing every consumer to upgrade at once.

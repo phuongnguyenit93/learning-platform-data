@@ -1,20 +1,20 @@
-# Repository, Template và Java SDK: vai trò và quan hệ
+# Repository, Template, and Java SDK: Roles and Relationships
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Trong hệ sinh thái **Spring Data Couchbase**, cùng một document JSON có thể được đọc hoặc ghi qua `CouchbaseRepository`, `CouchbaseTemplate` hoặc **Couchbase Java SDK**. Các API này bổ sung cho nhau vì chúng phục vụ những mức trừu tượng và quyền kiểm soát khác nhau, nhưng cùng làm việc với Couchbase cluster.
+In the **Spring Data Couchbase** ecosystem, the same JSON document can be read or written via `CouchbaseRepository`, `CouchbaseTemplate`, or the **Couchbase Java SDK**. These APIs complement one another by offering different levels of abstraction and control while operating against the same Couchbase cluster.
 
-Bài học thuộc chương **Tổng quan**, giúp bạn:
+This lesson belongs to the **Overview** chapter and helps you:
 
-- Giải thích luồng truy cập từ Spring Service qua Repository/Template/SDK tới Couchbase.
-- Chọn API cho CRUD theo document ID, truy vấn SQL++, thao tác KV nâng cao và xử lý reactive.
-- Viết entity, Repository, service, Template và SDK gateway cho một nghiệp vụ cụ thể.
-- Hiểu ranh giới của document mapping, quản lý bucket/scope/collection, index, TTL, CAS, consistency và transaction.
-- Biết cách phối hợp các API trong một hệ thống mà không làm hỏng quy tắc dữ liệu hoặc tăng độ phức tạp không cần thiết.
+- Explain the access flow from a Spring Service through Repository/Template/SDK to Couchbase.
+- Choose APIs for CRUD by document ID, SQL++ queries, advanced KV operations, and reactive handling.
+- Write an entity, Repository, service, Template DAO, and SDK gateway for a concrete business scenario.
+- Understand the boundaries of document mapping, bucket/scope/collection management, indexes, TTL, CAS, consistency, and transactions.
+- Combine multiple APIs in one system without breaking data invariants or adding unnecessary complexity.
 
-## 2. Tình huống: một service khách hàng có nhiều yêu cầu truy cập
+## 2. Scenario: A Customer Service with Multiple Access Requirements
 
-Giả sử ứng dụng thương mại điện tử có một document hồ sơ người dùng với key metadata `customer::c-1001` và body:
+Suppose an e-commerce application has a user profile document with metadata key `customer::c-1001` and body:
 
 ~~~json
 {
@@ -29,24 +29,24 @@ Giả sử ứng dụng thương mại điện tử có một document hồ sơ 
 }
 ~~~
 
-Lớp dịch vụ cần thực hiện các yêu cầu:
+The service layer needs to fulfill these requirements:
 
-1. Đọc hồ sơ theo mã khách hàng `c-1001`.
-2. Tìm khách hàng có `status = ACTIVE` và `tier = GOLD`.
-3. Cập nhật `tier` mà không làm mất thay đổi do request khác vừa ghi.
-4. Cập nhật một phần JSON bằng khả năng KV chuyên biệt.
-5. Thiết lập expiry cho session tạm, theo dõi thời gian chờ và lỗi từ database.
-6. Hỗ trợ cả ứng dụng Spring MVC truyền thống và một API WebFlux reactive.
+1. Read the profile by customer ID `c-1001`.
+2. Find customers with `status = ACTIVE` and `tier = GOLD`.
+3. Update `tier` without losing concurrent updates written by another request.
+4. Partially update JSON using specialized KV capabilities.
+5. Set expiry on temporary sessions and monitor database timeouts and errors.
+6. Support both a traditional Spring MVC application and a reactive WebFlux API.
 
-Nếu mỗi thao tác đều viết bằng một lớp API duy nhất, có thể xảy ra hai vấn đề: hoặc Repository phải mô tả những hoạt động quá đặc thù, hoặc service viết nhiều code mapping và xử lý thấp hơn cần thiết. Để thiết kế hợp lý, trước tiên cần hiểu các tầng.
+If every operation is forced through a single API layer, two problems arise: either the Repository has to express overly specialized operations, or the service writes far more low-level mapping and handling code than necessary. To design sensibly, first understand the layers.
 
-## 3. Mối quan hệ giữa Repository, Template và Java SDK
+## 3. Relationships Among Repository, Template, and Java SDK
 
 ~~~mermaid
 flowchart TD
     C["Controller / Application Service"] --> R["CouchbaseRepository"]
     C --> T["CouchbaseTemplate"]
-    C --> D["Java SDK trực tiếp"]
+    C --> D["Direct Java SDK"]
     R --> I["Spring Data Repository Infrastructure"]
     I --> M["Spring Data mapping / query operations"]
     T --> M
@@ -59,18 +59,18 @@ flowchart TD
     CB --> S["Search Service"]
 ~~~
 
-Đây là **sơ đồ quan hệ logic**, không phải lời khẳng định mọi lệnh có đúng cùng call stack. Spring Data cung cấp Repository và Template, sử dụng bộ ánh xạ object–document, converter và hạ tầng thực thi dữ liệu. Bên dưới, Couchbase Java SDK quản lý giao tiếp với cluster và thực thi các thao tác được hỗ trợ.
+This is a **logical relationship diagram**, not a claim that every call shares the exact same call stack. Spring Data provides Repository and Template abstractions, backed by object–document mappers, converters, and data execution infrastructure. Beneath them, the Couchbase Java SDK manages cluster communication and executes supported operations.
 
-Trong đó:
+Specifically:
 
-- **Repository:** người lập trình khai báo interface, Spring Data tạo implementation tại runtime. Phù hợp với các thao tác entity thường gặp.
-- **Template:** người lập trình chủ động gọi các operation/query ở mức Spring Data. Vẫn giữ mapping Java ↔ JSON và tích hợp framework.
-- **SDK:** người lập trình giao tiếp gần hơn với Couchbase, chủ động chọn collection, thao tác KV, truy vấn SQL++, Search, tùy chọn CAS/expiry/durability và xử lý kết quả thô.
-- **Server:** thực sự lưu document, vận hành Data/Query/Index/Search Service, xử lý quyền, tính nhất quán và độ bền.
+- **Repository:** Developers declare an interface; Spring Data generates the implementation at runtime. Well suited for common entity operations.
+- **Template:** Developers explicitly invoke Spring Data-level operations/queries. Preserves Java ↔ JSON mapping and framework integration.
+- **SDK:** Developers interact closer to Couchbase, explicitly selecting collections, KV operations, SQL++ queries, Search, CAS/expiry/durability options, and raw result handling.
+- **Server:** Actually stores documents, runs Data/Query/Index/Search Services, and enforces permissions, consistency, and durability.
 
-Một cách hình dung: **Repository mô tả “muốn lấy dữ liệu nào”**, **Template giúp tổ chức “thao tác bằng Spring Data như thế nào”**, còn **SDK cho phép chỉ định “giao tiếp với Couchbase bằng operation và option nào”**.
+One helpful mental model: **Repository describes "what data you want"**, **Template helps organize "how to execute it via Spring Data"**, and **SDK lets you specify "which exact Couchbase operation and options to use"**.
 
-### 3.1. Luồng đọc theo ID
+### 3.1. ID-Based Read Flow
 
 ~~~mermaid
 sequenceDiagram
@@ -80,47 +80,47 @@ sequenceDiagram
     participant SDK as Couchbase Java SDK
     participant DB as Couchbase Data Service
     S->>R: findById("customer::c-1001")
-    R->>M: Thực hiện thao tác entity
+    R->>M: Execute entity operation
     M->>SDK: KV get(collection, key)
-    SDK->>DB: Đọc document theo key
-    DB-->>SDK: JSON body và metadata
-    SDK-->>M: Kết quả KV
+    SDK->>DB: Read document by key
+    DB-->>SDK: JSON body and metadata
+    SDK-->>M: KV result
     M-->>R: Customer entity
     R-->>S: Optional<Customer>
 ~~~
 
-Khi có sẵn document ID, `findById` thường đi qua **KV**. Nếu gọi `findByEmail`, Spring Data thường cần sinh SQL++ để lọc theo trường và cần index phù hợp. Việc đều nằm trong Repository **không** khiến hai đường truy cập có cùng cách thực thi.
+When the document ID is known, `findById` typically goes through **KV**. If you call `findByEmail`, Spring Data typically needs to generate SQL++ to filter by field and requires a matching index. Both methods living in the same Repository **does not** mean both access paths execute the same way.
 
-## 4. So sánh nhanh và quy tắc lựa chọn
+## 4. Quick Comparison and Selection Rules
 
-| Đặc điểm | Repository | CouchbaseTemplate | Couchbase Java SDK |
+| Feature | Repository | CouchbaseTemplate | Couchbase Java SDK |
 | --- | --- | --- | --- |
-| Hình thức | Interface khai báo | API thao tác trong code | API trực tiếp của client |
-| Mức trừu tượng | Cao | Trung bình, vẫn thuộc Spring Data | Thấp hơn, sát Couchbase |
-| Mapping entity Java | Spring Data | Spring Data | Serializer/codec của SDK, không mặc nhiên áp dụng toàn bộ converter Spring Data |
-| CRUD theo ID | Rất thuận tiện | Hỗ trợ thao tác entity | `get`, `insert`, `upsert`, `replace`, `remove` |
-| Query theo field JSON | Derived query, `@Query` | Query/operation tùy chỉnh | `Cluster.query` / các API query tương ứng |
-| Tùy chọn nâng cao | Tùy repository API | Tùy Template API | Phạm vi SDK hỗ trợ trực tiếp |
-| Reactive | `ReactiveCouchbaseRepository` | `ReactiveCouchbaseTemplate` | Async/reactive APIs của SDK |
-| Công sức viết code | Ít với CRUD đơn giản | Vừa phải | Thường nhiều hơn |
-| Loại lỗi | Có lớp Spring Data translation/semantics | Có lớp Spring Data semantics | Exception và kết quả SDK trực tiếp |
+| Form | Declarative interface | Programmatic operations API | Direct client API |
+| Abstraction level | High | Medium, still within Spring Data | Lower, close to Couchbase |
+| Java entity mapping | Spring Data | Spring Data | SDK serializers/codecs; does not automatically apply all Spring Data converters |
+| CRUD by ID | Very convenient | Supports entity operations | `get`, `insert`, `upsert`, `replace`, `remove` |
+| Query by JSON fields | Derived queries, `@Query` | Custom queries/operations | `Cluster.query` / corresponding query APIs |
+| Advanced options | Depends on repository API | Depends on Template API | Directly supported by SDK scope |
+| Reactive | `ReactiveCouchbaseRepository` | `ReactiveCouchbaseTemplate` | SDK async/reactive APIs |
+| Code effort | Low for simple CRUD | Moderate | Typically higher |
+| Error handling | Includes Spring Data translation/semantics | Includes Spring Data semantics | Direct SDK exceptions and results |
 
-Không có kết luận chung “SDK luôn nhanh nhất” hay “Template luôn nhanh hơn Repository”. Với cùng một document ID, Repository và SDK có thể cùng sử dụng KV; với cùng truy vấn theo trạng thái, cả ba có thể dẫn đến SQL++ và một query plan tương tự. Nút thắt thường ở **index, kích thước document, kết nối, round trip, contention và tải cluster**.
+There is no universal rule that "the SDK is always fastest" or "Template is always faster than Repository." For the same document ID, Repository and SDK can both use KV; for the same status query, all three can produce SQL++ and a similar query plan. Bottlenecks usually lie in **indexes, document size, connections, round trips, contention, and cluster load**.
 
-| Yêu cầu nghiệp vụ | Lựa chọn thường hợp lý |
+| Business Need | Typically Reasonable Choice |
 | --- | --- |
-| Lấy khách hàng theo ID, lưu entity | Repository |
-| Tìm theo email/status/tier bằng vài điều kiện | Repository derived query hoặc `@Query` |
-| Xây truy vấn linh hoạt theo nhiều bộ lọc | Template hoặc custom repository |
-| Thao tác một phần JSON, dùng KV options đặc thù | SDK nếu Template/Repository chưa đáp ứng |
-| Toàn văn, Search index, Search hit | SDK Search API hoặc lớp tích hợp Search phù hợp |
-| Pipeline WebFlux nhiều I/O đồng thời | Reactive Repository/Template hoặc SDK reactive |
+| Fetch customer by ID, save entity | Repository |
+| Search by email/status/tier with a few predicates | Repository derived query or `@Query` |
+| Build dynamic queries across multiple filters | Template or custom repository |
+| Mutate part of JSON, use specialized KV options | SDK if Template/Repository does not suffice |
+| Full-text search, Search indexes, Search hits | SDK Search API or dedicated Search integration layer |
+| WebFlux pipeline with high concurrent I/O | Reactive Repository/Template or reactive SDK |
 
-## 5. Document mapping là phần chung quan trọng
+## 5. Document Mapping Is a Critical Shared Concern
 
-Giả sử ứng dụng dùng bucket `shop`, scope `crm` và collection `customers`. Document có key `customer::c-1001`, nhưng key là **metadata**; không bắt buộc lưu một bản sao `id` trong JSON body.
+Suppose the application uses bucket `shop`, scope `crm`, and collection `customers`. The document has key `customer::c-1001`, which is **metadata**; there is no requirement to store a duplicate `id` field inside the JSON body.
 
-Entity mẫu:
+Sample entity:
 
 ~~~java
 import org.springframework.data.annotation.Id;
@@ -180,28 +180,28 @@ public class Customer {
 }
 ~~~
 
-Ý nghĩa:
+Meaning:
 
-- `@Document`: entity được Spring Data Couchbase ánh xạ thành document.
-- `@Id`: biểu diễn document key, ví dụ `customer::c-1001`.
-- `@Field`: biểu diễn thuộc tính JSON trong body document.
-- `@Version`: hỗ trợ optimistic locking theo CAS khi dùng các thao tác Spring Data phù hợp.
+- `@Document`: entity mapped by Spring Data Couchbase to a document.
+- `@Id`: represents the document key, e.g., `customer::c-1001`.
+- `@Field`: represents a JSON property inside the document body.
+- `@Version`: supports CAS-based optimistic locking when using appropriate Spring Data operations.
 
-**CAS không phải một trường số nguyên `version` phải được application tự cộng lên trong JSON.** CAS là giá trị metadata do Couchbase Server quản lý. Spring Data có thể dùng thông tin đó qua `@Version`.
+**CAS is not an integer `version` field that the application manually increments in JSON.** CAS is a metadata value managed by Couchbase Server. Spring Data can leverage it via `@Version`.
 
-Spring Data có thể bổ sung metadata phân biệt Java type, thường là trường như `_class`, tùy cách cấu hình converter. Đây là chi tiết quan trọng khi SDK trực tiếp đọc/ghi document mà trước đó Repository quản lý.
+Spring Data may add metadata distinguishing Java types—commonly a field like `_class`—depending on converter configuration. This is an important detail when the SDK directly reads/writes documents previously managed by a Repository.
 
-### 5.1. Cùng document nghĩa là cùng bucket, scope, collection và ID
+### 5.1. Same Document Means Same Bucket, Scope, Collection, and ID
 
-Đừng chỉ so sánh chuỗi `customer::c-1001`. Hai collection khác nhau có thể chứa cùng key nhưng là **hai document khác nhau**. Nếu Repository được cấu hình ở `shop._default._default` còn SDK gọi `shop.crm.customers`, kết quả khác nhau dù ID giống nhau.
+Do not compare only the string `customer::c-1001`. Two different collections can hold the same key and still represent **two completely different documents**. If a Repository is configured for `shop._default._default` while the SDK targets `shop.crm.customers`, results differ even with the exact same ID.
 
-Khi dùng collection riêng, cần cấu hình mapping theo annotation/configuration được phiên bản Spring Data sử dụng. Với SDK, chọn collection trực tiếp qua bucket → scope → collection. Trong ví dụ minh họa bên dưới, hãy hiểu các thành phần đã được cấu hình để cùng trỏ tới `shop.crm.customers`.
+When using custom collections, configure mapping using the annotations/configuration supported by your Spring Data version. With the SDK, select the collection explicitly via bucket → scope → collection. In the examples below, assume all components are configured to point to `shop.crm.customers`.
 
-## 6. Repository: giải quyết CRUD và truy vấn phổ biến
+## 6. Repository: Solving CRUD and Common Queries
 
-### 6.1. Khai báo dependency và cấu hình kết nối
+### 6.1. Declaring Dependencies and Connection Config
 
-Với Spring Boot tương thích, có thể sử dụng starter:
+With a compatible Spring Boot version, you can use the starter:
 
 ~~~groovy
 dependencies {
@@ -209,7 +209,7 @@ dependencies {
 }
 ~~~
 
-Cấu hình đơn giản cho bucket (cú pháp cụ thể phụ thuộc phiên bản Spring Boot):
+Simple bucket configuration (exact property syntax depends on Spring Boot version):
 
 ~~~yaml
 spring:
@@ -222,9 +222,9 @@ spring:
       bucket-name: shop
 ~~~
 
-Các placeholder trên là tên biến cấu hình giả định; trong triển khai thật, thay bằng cơ chế environment/secret của ứng dụng. Cluster, bucket và tài khoản phải được thiết lập từ trước. Bucket-name không tự xác định scope/collection `crm.customers`; cần cấu hình mapping tương ứng. Không đặt thông tin đăng nhập thực trong mã nguồn.
+The placeholders above are sample configuration values; in real deployments, replace them with your application's environment/secret management mechanism. The cluster, bucket, and account must be provisioned in advance. `bucket-name` alone does not select scope/collection `crm.customers`; configure collection mapping accordingly. Never put real credentials in source code.
 
-### 6.2. Repository interface
+### 6.2. Repository Interface
 
 ~~~java
 import java.util.List;
@@ -238,9 +238,9 @@ public interface CustomerRepository
 }
 ~~~
 
-Các phương thức `findById`, `save`, `deleteById` và `existsById` đã được kế thừa; người lập trình không cần tự viết implementation cho CRUD phổ biến.
+Methods such as `findById`, `save`, `deleteById`, and `existsById` are inherited; developers do not have to write implementations for standard CRUD.
 
-Trong service:
+In the service:
 
 ~~~java
 import java.util.List;
@@ -269,11 +269,11 @@ public class CustomerService {
 }
 ~~~
 
-Luồng `get(...)` biết key trước nên thường truy cập **KV**; `findByStatusAndTier(...)` phải lọc theo thuộc tính JSON và thường dùng **SQL++**.
+The `get(...)` path knows the key upfront and thus typically accesses **KV**; `findByStatusAndTier(...)` must filter on JSON attributes and typically uses **SQL++**.
 
-### 6.3. Repository không tự tạo chỉ mục phù hợp
+### 6.3. Repositories Do Not Automatically Create Optimal Indexes
 
-Nếu entity nằm ở `shop.crm.customers`, truy vấn SQL++ tương đương về ý tưởng:
+If the entity lives in `shop.crm.customers`, a conceptually equivalent SQL++ query is:
 
 ~~~sql
 SELECT META(c).id AS documentId,
@@ -283,26 +283,26 @@ WHERE c.status = "ACTIVE"
   AND c.tier = "GOLD";
 ~~~
 
-Index minh họa:
+Illustrative index:
 
 ~~~sql
 CREATE INDEX ix_customer_status_tier
 ON `shop`.`crm`.`customers`(status, tier);
 ~~~
 
-Truy vấn này **không nhất thiết giống câu SQL++ Spring Data sinh ra**. Derived query có thể thêm điều kiện metadata/type để ánh xạ đúng entity. Index thực tế phải xem thêm độ chọn lọc, sắp xếp, projection, điều kiện `_class`, độ lớn dữ liệu và kết quả `EXPLAIN`.
+This query is **not necessarily identical to the SQL++ generated by Spring Data**. Derived queries may add type/metadata predicates to map the right entity. Real index design must also consider selectivity, sorting, projections, `_class` predicates, data volume, and `EXPLAIN` plans.
 
-Không tạo secondary index chỉ để `findById` chạy được: lookup theo ID đã có đường truy cập KV. Repository giúp code gọn nhưng không thay thế thiết kế index và kiểm tra query plan.
+Never create a secondary index just to make `findById` work: ID lookups already use the KV path. Repositories keep code concise, but do not replace index design and query-plan inspection.
 
-### 6.4. Khi nào Repository chưa đủ thuận tiện?
+### 6.4. When Is a Repository Not Convenient Enough?
 
-Repository vẫn có `@Query` và tùy biến query, nhưng interface có quá nhiều phương thức tên dài, lựa chọn bộ lọc động hoặc thao tác đặc thù có thể trở nên khó theo dõi. Thay vì ép mọi trường hợp vào derived query, bạn có thể đặt phần truy cập linh hoạt vào một DAO dùng Template hoặc SDK. Quyết định này phục vụ **khả năng đọc và bảo trì code**, không nhất thiết thay đổi engine của database.
+Repositories do support `@Query` and query customization, yet an interface filled with overly long method names, dynamic filter combinations, or specialized operations can quickly become hard to maintain. Instead of forcing every case into derived queries, place flexible access logic into a DAO backed by Template or the SDK. This choice improves **code readability and maintainability**, without necessarily changing the database execution engine.
 
-## 7. CouchbaseTemplate: chủ động thao tác mà vẫn giữ Spring Data mapping
+## 7. CouchbaseTemplate: Explicit Operations While Keeping Spring Data Mapping
 
-`CouchbaseTemplate` là API thao tác dữ liệu có lập trình trong Spring Data Couchbase. Nó cho phép bạn diễn đạt rõ operation tại điểm thực thi, tận dụng mapping/conversion và hạ tầng cấu hình Spring Data thay vì viết lại serializer theo từng use case.
+`CouchbaseTemplate` is the programmatic data-access API in Spring Data Couchbase. It lets you express operations explicitly at the call site while reusing Spring Data's mapping/conversion and configuration infrastructure instead of rewriting serializers per use case.
 
-Một ví dụ đọc theo ID bằng fluent operation (áp dụng cho các phiên bản có API tương ứng):
+An example of an ID-based lookup using fluent operations (for versions providing this API):
 
 ~~~java
 import org.springframework.data.couchbase.core.CouchbaseTemplate;
@@ -323,28 +323,28 @@ public class CustomerLookupDao {
 }
 ~~~
 
-Ở đây `Customer.class` chỉ kiểu entity để mapper chuyển JSON thành object. Lỗi/giá trị trả về khi không có document phụ thuộc operation và phiên bản Spring Data, nên code service cần xử lý trường hợp không tồn tại theo đúng API thực tế.
+Here `Customer.class` tells the mapper which entity type to convert JSON into. Whether a missing document returns `null` or throws depends on the operation and Spring Data version, so service code should handle missing cases according to the actual API contract.
 
-### 7.1. Template có thể giải quyết những trường hợp nào?
+### 7.1. Which Cases Can Template Solve?
 
-1. Xây dựng các query có điều kiện thay đổi linh hoạt.
-2. Gom một chuỗi thao tác vào lớp persistence khi muốn kiểm soát rõ luồng thực thi.
-3. Thao tác với entity mà vẫn cần hệ thống converter, field mapping hoặc metadata Spring Data.
-4. Xây một custom repository implementation khi interface repository thông thường không đủ diễn đạt truy vấn.
+1. Building queries whose filter conditions vary dynamically.
+2. Grouping a sequence of operations in a persistence class when explicit control over execution flow is needed.
+3. Working with entities while still relying on Spring Data converters, field mapping, or metadata.
+4. Implementing a custom repository extension when a standard repository interface cannot express the query.
 
-Template **vẫn cần secondary index** khi truy vấn SQL++ theo trường JSON. Đổi một derived query sang Template không tự sửa kế hoạch truy vấn. Khi dùng query tùy biến cần chọn đúng projection và điều kiện mapping để reconstruct entity đầy đủ.
+Template **still requires secondary indexes** when running SQL++ queries against JSON fields. Moving a derived query to Template does not magically fix a query plan. When writing custom queries, make sure projections and mapping predicates reconstruct full entities properly.
 
-### 7.2. Phân biệt Template với SQL++ thô
+### 7.2. Distinguishing Template from Raw SQL++
 
-Template không đồng nghĩa phải viết một chuỗi SQL++ ở mọi chỗ. Nó cung cấp operations ở mức Spring Data để chọn và thực thi truy cập, còn Query Service vẫn xử lý điều kiện SQL++ khi thao tác cần truy vấn. Một số trường hợp SDK `cluster.query` phù hợp nếu bạn cần tùy chọn query thấp hơn hoặc muốn xử lý kết quả không đi qua entity mapping; trường hợp đó phải chủ động quản lý kết quả và tham số.
+Using Template does not mean writing raw SQL++ strings everywhere. It provides Spring Data-level operations for composing and executing data access, while the Query Service still processes SQL++ predicates whenever querying is involved. In some cases, SDK `cluster.query` fits better if you need lower-level query options or want to process results without entity mapping; in those cases, you manage parameters and results explicitly.
 
-Nếu chỉ có một method `findById` và vài derived query, việc tạo thêm DAO Template có thể chỉ làm tăng số lớp mà chưa mang lại giá trị rõ ràng.
+If a class only has `findById` and a couple of derived queries, adding a Template DAO may simply add extra layers without clear benefit.
 
-## 8. Java SDK: kiểm soát trực tiếp Couchbase
+## 8. Java SDK: Direct Control Over Couchbase
 
-SDK biết về **Cluster → Bucket → Scope → Collection**, và cung cấp các thao tác KV, SQL++, Search cũng như các options vận hành liên quan.
+The SDK understands **Cluster → Bucket → Scope → Collection** and exposes KV, SQL++, Search, and related operational options.
 
-Ví dụ đọc JSON thô qua SDK:
+Example reading raw JSON via the SDK:
 
 ~~~java
 import com.couchbase.client.java.Cluster;
@@ -371,26 +371,26 @@ public class CustomerSdkGateway {
 }
 ~~~
 
-Trong ví dụ này, `Cluster` được giả định là bean đã cấu hình và có vòng đời được Spring quản lý. **Không tạo và đóng cluster cho mỗi request**; thao tác đó làm tăng overhead mạng và rủi ro cạn tài nguyên.
+In this example, `Cluster` is assumed to be an already-configured Spring-managed bean. **Never open and close a cluster per request**; doing so adds network overhead and risks exhausting resources.
 
-SDK `contentAsObject()` đọc body JSON hiện tại; nó không tự vận hành mọi quy tắc ánh xạ `@Id`, `@Version`, custom converter, type discriminator của Spring Data. Khi trộn SDK với Repository, hai bên phải thống nhất cấu trúc JSON.
+The SDK's `contentAsObject()` reads the raw JSON body; it does not automatically apply Spring Data's `@Id`, `@Version`, custom converters, or type discriminators. When mixing the SDK with Repositories, both sides must agree on the JSON structure.
 
-### 8.1. So sánh thao tác KV phổ biến
+### 8.1. Comparing Common KV Operations
 
-| KV operation của SDK | Hành vi | Điều cần chú ý |
+| SDK KV Operation | Behavior | Things to Watch Out For |
 | --- | --- | --- |
-| `get` | Đọc theo key | Không có document thường dẫn tới lỗi cụ thể của SDK |
-| `insert` | Tạo mới khi key chưa tồn tại | Xung đột nếu key đã có |
-| `upsert` | Tạo hoặc thay thế document theo key | Có thể ghi đè field nếu body không đầy đủ |
-| `replace` | Thay document đã tồn tại | Có thể dùng CAS để chống lost update |
-| `remove` | Xóa document | Cần quyền và quy tắc nghiệp vụ |
-| Sub-document operations | Đọc/sửa phần dữ liệu JSON | Cần kiểm soát đường dẫn, điều kiện và concurrency |
+| `get` | Read by key | Missing document typically throws a specific SDK exception |
+| `insert` | Create only if key does not exist | Conflicts if key already exists |
+| `upsert` | Create or replace document by key | Can overwrite fields if body is incomplete |
+| `replace` | Replace an existing document | Can use CAS to prevent lost updates |
+| `remove` | Delete document | Requires permissions and business checks |
+| Sub-document operations | Read/modify parts of JSON | Must control paths, conditions, and concurrency |
 
-Ở mức entity, `repository.save` không nên bị xem là một bản sao một-một của `collection.upsert`: Spring Data quyết định thao tác liên quan tới mapping, trạng thái entity và cơ chế versioning được cấu hình.
+At the entity level, `repository.save` should not be treated as a one-to-one mirror of `collection.upsert`: Spring Data chooses operations based on mapping, entity state, and configured versioning.
 
-### 8.2. Cập nhật với CAS ở SDK
+### 8.2. Updating with CAS in the SDK
 
-Giả sử hai request cùng đọc hồ sơ và một request đã ghi thay đổi trước. Dùng CAS có thể ngăn request còn lại ghi đè document trên trạng thái cũ:
+Suppose two requests concurrently read a profile and one writes its update first. Using CAS prevents the second request from overwriting the document based on stale state:
 
 ~~~java
 import com.couchbase.client.java.Collection;
@@ -420,72 +420,72 @@ public class CustomerTierUpdater {
 }
 ~~~
 
-`current.cas()` là CAS đọc được cùng document. Nếu document đã thay đổi, lệnh `replace` có điều kiện có thể bị từ chối. Khi xung đột, service phải quyết định **trả lỗi**, **đọc lại** hoặc **thử lại có giới hạn sau khi áp dụng lại thay đổi nghiệp vụ**. Không retry vô hạn hoặc lặp lại các tác dụng phụ ngoài database.
+`current.cas()` is the CAS read alongside the document. If the document has changed in the meantime, the conditional `replace` will be rejected. On conflict, the service must decide whether to **return an error**, **re-read**, or **perform a bounded retry after reapplying the business change**. Never retry infinitely or repeat external side effects.
 
-Ví dụ cố ý sửa object JSON đã đọc, tránh tạo một body mới chỉ chứa `tier`. Nếu SDK tạo lại document từ vài field, có thể làm mất dữ liệu còn lại hoặc metadata `_class` mà Spring Data dùng. Dù dùng kiểu body nào, cần kiểm tra chính sách expiry và versioning của thao tác khi cùng document được cập nhật bằng nhiều API.
+This example intentionally modifies the fetched JSON object rather than building a new body containing only `tier`. If the SDK writes a partial document with only a few fields, it can wipe out remaining fields or `_class` metadata used by Spring Data. Regardless of body construction, verify expiry and versioning behavior when the same document is updated across multiple APIs.
 
-### 8.3. SDK phù hợp khi nào?
+### 8.3. When Does the SDK Fit Best?
 
-- Cần option và operation cấp thấp chưa được lớp Spring Data đang dùng hỗ trợ thuận tiện.
-- Cần sub-document mutation, thao tác KV nâng cao hoặc một cấu hình query/search đặc thù.
-- Cần dữ liệu JSON thô hoặc một gateway chung không phụ thuộc entity mapping của Spring Data.
-- Muốn đo/kiểm soát rõ từng round trip và phân tích lỗi ở cấp SDK.
+- You need low-level options and operations not conveniently exposed by the Spring Data layer in use.
+- You need sub-document mutations, advanced KV operations, or specialized query/search options.
+- You need raw JSON or a generic gateway independent of Spring Data entity mapping.
+- You want explicit visibility and control over individual round trips and SDK-level error handling.
 
-Trước khi chọn SDK chỉ vì mục tiêu hiệu năng, kiểm tra xem phương thức Repository/Template đã dùng cùng đường KV hay SQL++ chưa. Nếu bottleneck là index thiếu, đổi API không giải quyết nguyên nhân.
+Before dropping down to the SDK purely for performance, check whether Repository/Template methods already use the same KV or SQL++ path. If the bottleneck is a missing index, switching APIs will not solve the root cause.
 
-## 9. Phối hợp ba API trong cùng ứng dụng: nên đặt ranh giới ở đâu?
+## 9. Combining All Three APIs in One Application: Where Should Boundaries Sit?
 
-Một kiến trúc hợp lý có thể là:
+A clean architecture might look like:
 
 ~~~mermaid
 flowchart TB
-    API["CustomerController"] --> S["CustomerService: nghiệp vụ, phân quyền"]
-    S --> R["CustomerRepository: CRUD, query đơn giản"]
-    S --> T["CustomerQueryDao: Template, bộ lọc động"]
-    S --> G["CustomerMutationGateway: SDK, operation đặc thù"]
+    API["CustomerController"] --> S["CustomerService: business logic, authorization"]
+    S --> R["CustomerRepository: CRUD, simple queries"]
+    S --> T["CustomerQueryDao: Template, dynamic filters"]
+    S --> G["CustomerMutationGateway: SDK, specialized operations"]
     R --> DB[("Couchbase")]
     T --> DB
     G --> DB
 ~~~
 
-Tầng service giữ quy tắc domain; lớp persistence chỉ nhận trách nhiệm truy cập dữ liệu. **Không để controller gọi thẳng SDK ở một route và dùng service kiểm tra quyền ở route khác** nếu hai route đều thay đổi cùng dữ liệu nghiệp vụ.
+The service layer owns domain rules; persistence classes own only data access. **Never let a controller call the SDK directly on one route while relying on a service for authorization on another route** if both mutate the same business data.
 
-Để phối hợp an toàn cần ít nhất bốn điều kiện:
+Safe coexistence requires at least four conditions:
 
-1. **Cùng keyspace:** bucket, scope, collection và document ID đúng.
-2. **Tương thích mapping:** tên field, kiểu dữ liệu, metadata type, custom converter và schema evolution thống nhất.
-3. **Quy tắc ghi chung:** optimistic locking/CAS, retry, TTL và durability không mâu thuẫn giữa các đường ghi.
-4. **Bất biến nghiệp vụ chung:** validation, tenant authorization, chính sách sửa/xóa, transaction đều do service hoặc domain layer kiểm soát.
+1. **Same keyspace:** bucket, scope, collection, and document IDs match.
+2. **Mapping compatibility:** field names, data types, type metadata, custom converters, and schema evolution stay consistent.
+3. **Shared write rules:** optimistic locking/CAS, retries, TTL, and durability do not conflict across write paths.
+4. **Shared business invariants:** validation, tenant authorization, edit/delete policies, and transactions are enforced at the service or domain layer.
 
-### Ví dụ đối chiếu
+### Contrasting Example
 
-**Cách nguy hiểm:**
+**Risky approach:**
 
 ~~~text
 API A: repository.findById("customer::c-1001")
-       -> sửa fullName -> repository.save(entity có @Version)
+       -> modify fullName -> repository.save(entity with @Version)
 
-Tác vụ B: SDK upsert("customer::c-1001", {"tier": "GOLD"})
+Task B: SDK upsert("customer::c-1001", {"tier": "GOLD"})
 
-Hậu quả có thể:
-  - Mất fullName, email, status và các field khác
-  - Mất metadata phục vụ Spring Data mapping
-  - Không còn bảo đảm hành vi ghi với CAS/expiry như mong đợi
+Possible consequences:
+  - Lose fullName, email, status, and other fields
+  - Lose metadata used by Spring Data mapping
+  - No longer guarantee expected write behavior with CAS/expiry
 ~~~
 
-**Cách có kiểm soát:** Đặt cập nhật `tier` trong một service có hợp đồng rõ; chọn save entity có `@Version` hoặc sub-document/CAS phù hợp; luôn kiểm tra schema và quyền trước khi ghi. Nếu một SDK gateway làm cùng một nghiệp vụ với Repository, viết rõ API nào là nơi xử lý cuối cùng thay đổi đó.
+**Controlled approach:** Keep `tier` updates inside a service with an explicit contract; choose entity `save` with `@Version` or an appropriate sub-document/CAS mutation; always validate schema and permissions before writing. If an SDK gateway touches the same business entity as a Repository, document clearly which API is the authoritative writer for each change.
 
-## 10. Reactive Repository, Reactive Template và SDK reactive
+## 10. Reactive Repository, Reactive Template, and Reactive SDK
 
-Spring Data Couchbase có API đồng bộ và reactive. Chọn theo mô hình thực thi ứng dụng, không chỉ theo sở thích cú pháp.
+Spring Data Couchbase provides both synchronous and reactive APIs. Choose based on your application's execution model, not merely syntax preference.
 
-| Truy cập đồng bộ | Truy cập reactive | Kiểu kết quả tiêu biểu |
+| Synchronous Access | Reactive Access | Typical Return Types |
 | --- | --- | --- |
-| `CouchbaseRepository` | `ReactiveCouchbaseRepository` | `Optional<T>` / `List<T>` so với `Mono<T>` / `Flux<T>` |
-| `CouchbaseTemplate` | `ReactiveCouchbaseTemplate` | Object/list so với Publisher |
-| Java SDK sync | Java SDK async/reactive | Giá trị trực tiếp so với future/publisher theo API |
+| `CouchbaseRepository` | `ReactiveCouchbaseRepository` | `Optional<T>` / `List<T>` vs. `Mono<T>` / `Flux<T>` |
+| `CouchbaseTemplate` | `ReactiveCouchbaseTemplate` | Object/list vs. Publisher |
+| Java SDK sync | Java SDK async/reactive | Direct values vs. futures/publishers per API |
 
-Ví dụ reactive repository:
+Reactive repository example:
 
 ~~~java
 import org.springframework.data.couchbase.repository.ReactiveCouchbaseRepository;
@@ -517,69 +517,69 @@ public class ReactiveCustomerReadService {
 }
 ~~~
 
-`Mono` thể hiện 0..1 kết quả, `Flux` 0..n kết quả. Ở request tìm theo `status` có thể có nhiều khách hàng, `Flux<Customer>` là lựa chọn hợp lý.
+`Mono` represents 0..1 result and `Flux` represents 0..n results. Because searching by `status` can match multiple customers, `Flux<Customer>` is the right choice.
 
-Reactive thích hợp khi muốn duy trì chuỗi I/O không chặn, đặc biệt trong Spring WebFlux. Tuy nhiên:
+Reactive fits well when maintaining a non-blocking I/O chain, especially in Spring WebFlux. However:
 
-- Không gọi `block()` trong pipeline WebFlux để lấy dữ liệu đồng bộ.
-- Không giả định thay sang reactive sẽ làm một truy vấn SQL++ thiếu index nhanh hơn.
-- Khi tìm nhiều document, kiểm soát số thao tác đồng thời, backpressure và timeout.
-- Đừng bọc lệnh SDK blocking trong `Mono.just(...)` rồi coi đó là truy cập non-blocking.
+- Never call `block()` inside a WebFlux pipeline to extract synchronous values.
+- Never assume switching to reactive makes an unindexed SQL++ query faster.
+- When fetching multiple documents, control concurrency, backpressure, and timeouts.
+- Do not wrap a blocking SDK call in `Mono.just(...)` and treat it as non-blocking access.
 
-SDK cũng có các API async/reactive riêng, nhưng cú pháp và mô hình tài nguyên phụ thuộc phiên bản. Chọn abstraction thống nhất, chỉ trộn khi có lý do rõ ràng.
+The SDK also has its own async/reactive APIs, whose syntax and resource models vary by version. Pick a consistent abstraction and mix only with a clear reason.
 
-## 11. Các yêu cầu dữ liệu không thuộc riêng một API
+## 11. Data Requirements That Belong to No Single API
 
-### 11.1. CAS và cập nhật đồng thời
+### 11.1. CAS and Concurrent Updates
 
-CAS do server quản lý giúp phát hiện **document đã đổi kể từ lần đọc trước**. Ở Spring Data, `@Version` giúp optimistic locking trong các thao tác được hỗ trợ; ở SDK có thể dùng tùy chọn CAS trực tiếp.
+Server-managed CAS detects **whether a document changed since the last read**. In Spring Data, `@Version` enables optimistic locking on supported operations; in the SDK, CAS options can be passed directly.
 
 ~~~text
-Request A đọc document (CAS = X)
-Request B đọc document (CAS = X)
-A ghi thành công -> CAS thay đổi
-B ghi kèm CAS = X -> bị từ chối nếu CAS không còn khớp
+Request A reads document (CAS = X)
+Request B reads document (CAS = X)
+A writes successfully -> CAS changes
+B writes with CAS = X -> rejected if CAS no longer matches
 ~~~
 
-CAS chủ yếu kiểm soát một document; không tự làm nhiều thao tác trên các document khác nhau thành một transaction.
+CAS primarily guards a single document; it does not automatically turn operations across multiple documents into a transaction.
 
-### 11.2. TTL và expiry
+### 11.2. TTL and Expiry
 
-TTL là metadata cho phép document tự hết hạn. Một field JSON `"expiresAt"` do ứng dụng thêm không khiến Couchbase tự xóa document nếu không cấu hình expiry thực tế.
+TTL is metadata allowing a document to expire automatically. Adding an `"expiresAt"` JSON field from the application does not cause Couchbase to delete the document unless actual expiry is configured.
 
-Khi Repository, Template và SDK cùng ghi vào một document, cần thống nhất:
-- Có đặt TTL không?
-- Khi cập nhật, expiry được giữ hay thay?
-- Giỏ hàng/session có cần thời hạn khác với hồ sơ khách hàng không?
+When Repository, Template, and SDK all write to the same document, align on:
+- Should a TTL be set?
+- On update, is expiry preserved or refreshed?
+- Should carts/sessions have different lifetimes from customer profiles?
 
-Các annotation/tùy chọn expiry cụ thể và hành vi khi mutation phụ thuộc phiên bản SDK và Spring Data, nên phải đối chiếu trước khi triển khai.
+Exact expiry annotations/options and mutation behavior depend on SDK and Spring Data versions, so verify them before implementation.
 
-### 11.3. SQL++ và độ mới của index
+### 11.3. SQL++ and Index Freshness
 
-Đọc theo ID bằng KV khác với tìm theo field qua SQL++ và secondary index. Vừa ghi xong document bằng `save` có thể đọc được bằng key, nhưng query qua index với chính sách nhất quán mặc định có thể tạm thời chưa thấy mutation.
+Reading by ID via KV differs from searching by field via SQL++ and a secondary index. Immediately after writing a document with `save`, reading by key can find it, whereas an index-backed query under default consistency may temporarily miss the mutation.
 
-Khi bắt buộc read-your-writes ở query, có thể cân nhắc scan consistency như `request_plus` hoặc nhất quán theo mutation token khi API/phiên bản hỗ trợ, đồng thời chấp nhận chi phí độ trễ. Việc gọi query từ Template hay SDK không tự làm index được cập nhật đồng bộ hơn.
+When read-your-writes is required for queries, consider scan consistency options like `request_plus` or mutation-token consistency where supported by your API/version, accepting the added latency. Calling a query from Template instead of Repository—or from the SDK—does not make index updates synchronous.
 
-### 11.4. Transaction và durability
+### 11.4. Transactions and Durability
 
-Một thao tác `save` và một thao tác `replace` không mặc định tạo giao dịch nguyên tử cho luồng nhiều document. Nếu cần cập nhật tồn kho đồng thời tạo đơn, phải xác định transaction semantics và chọn khả năng transaction được hỗ trợ bởi bộ phiên bản Spring Data/SDK/Server hiện tại.
+Calling `save` and `replace` separately does not by default create an atomic transaction across multiple documents. If you must update inventory while creating an order, define transaction semantics and use the transaction capabilities supported by your Spring Data/SDK/Server version stack.
 
-Durability trả lời câu hỏi mức xác nhận ghi bền trước khi thao tác được xem là thành công; nó khác với CAS và khác với SQL++ index consistency. Các lựa chọn này cần xuất phát từ yêu cầu nghiệp vụ, chứ không phụ thuộc Repository “đơn giản” hay SDK “cao cấp”.
+Durability governs how thoroughly a write must be acknowledged/persisted before succeeding; it is distinct from CAS and from SQL++ index consistency. These choices must come from business requirements, not from whether you use a "simple" Repository or "advanced" SDK.
 
-## 12. Khi nào nên thay Repository bằng Template hoặc SDK?
+## 12. When Should You Replace Repository with Template or SDK?
 
-| Tình huống | Nên làm gì? | Không nên mặc định |
+| Situation | What to Do | What Not to Assume |
 | --- | --- | --- |
-| Repository có vài derived query dễ đọc | Giữ Repository | Thêm Template chỉ để giảm overhead chưa đo |
-| Có nhiều điều kiện lọc động | Xây DAO bằng Template hoặc custom repository | Tạo hàng chục method tên quá dài |
-| Cần cập nhật một trường sâu của JSON rất thường xuyên | Đánh giá SDK sub-document operation | Upsert một JSON chỉ chứa trường thay đổi |
-| Cần CAS chi tiết ở một lệnh KV | Dùng chức năng Spring Data phù hợp hoặc SDK CAS | Ghi đè khi có conflict |
-| Cần Search Service và relevance score | Dùng Search API/tích hợp chuyên biệt | Dùng `findById` hay `LIKE` để thay hẳn FTS |
-| Query chậm vì thiếu index | Xem query plan, index và keyspace | Chuyển sang SDK và kỳ vọng hết chậm |
-| Nhiều lệnh phải cùng thành công | Xác định transaction API hỗ trợ | Coi một loạt `save` là transaction |
-| API WebFlux có tải I/O lớn | Ưu tiên pipeline reactive đồng nhất | Trộn truy cập blocking trong event-loop |
+| Repository has a few readable derived queries | Keep the Repository | Adding Template just to shave unmeasured overhead |
+| Many dynamic filter criteria | Build a DAO using Template or custom repository | Creating dozens of excessively long method names |
+| Frequent updates to a deep JSON field | Evaluate SDK sub-document operations | Upserting a JSON fragment with only the changed field |
+| Fine-grained CAS control on a single KV command | Use appropriate Spring Data support or SDK CAS | Blindly overwriting on conflict |
+| Need Search Service and relevance scoring | Use the Search API/dedicated integration | Using `findById` or `LIKE` as a full FTS replacement |
+| Query is slow due to missing index | Inspect query plan, indexes, and keyspace | Switching to SDK and expecting the slowness to vanish |
+| Multiple commands must succeed together | Use a supported transaction API | Treating a sequence of `save` calls as a transaction |
+| High-I/O WebFlux API | Prefer a consistent reactive pipeline | Mixing blocking calls onto the event loop |
 
-### 12.1. Anti-pattern: thử tồn tại rồi tạo mới
+### 12.1. Anti-Pattern: Check Existence Then Create
 
 ~~~text
 if (!repository.existsById(id)) {
@@ -587,9 +587,9 @@ if (!repository.existsById(id)) {
 }
 ~~~
 
-Hai request có thể cùng thấy “chưa tồn tại” trước khi một request ghi. Nếu nghiệp vụ yêu cầu không cho tạo trùng ID, phải dùng **thao tác tạo có điều kiện** hoặc cơ chế phù hợp, xử lý xung đột trực tiếp. SDK `insert` có ngữ nghĩa “chỉ tạo nếu key chưa tồn tại”; với Spring Data, hãy hiểu rõ cách một entity mới được nhận diện và chốt tại tầng ghi, không chỉ dựa vào kiểm tra tồn tại trước đó.
+Two requests can both observe "does not exist" before either writes. If business rules forbid duplicate IDs, use a **conditional creation operation** or equivalent mechanism and handle conflicts directly. SDK `insert` means "create only if key does not exist"; in Spring Data, make sure you understand how new entities are detected and enforced at write time rather than relying on a prior existence check.
 
-### 12.2. Anti-pattern: tự mở cluster trong mỗi request
+### 12.2. Anti-Pattern: Opening a Cluster on Every Request
 
 ~~~text
 GET /customer/123
@@ -600,37 +600,37 @@ GET /customer/123
   -> cluster.disconnect(...)
 ~~~
 
-Làm vậy tăng chi phí thiết lập kết nối, khó kiểm soát retry/timeout, dễ gây tải không cần thiết. Trong ứng dụng Spring, nên để client/cluster được cấu hình và quản lý vòng đời tập trung, inject vào gateway và dùng lại.
+Doing this adds connection setup overhead, makes retry/timeout control harder, and wastes resources. In a Spring application, configure and manage the client/cluster lifecycle centrally, inject it into gateways, and reuse it.
 
-## 13. Tình huống thực hành: giỏ hàng và lịch sử đơn
+## 13. Practical Exercise: Shopping Cart and Order History
 
-Ứng dụng bán hàng có các API:
+A retail application exposes these APIs:
 
-- `GET /carts/{customerId}`: lấy giỏ hàng hiện tại.
-- `POST /carts/{customerId}/items`: sửa items, có thể có nhiều tab đồng thời.
-- `GET /orders?status=PAID&from=...`: lọc danh sách đơn đã thanh toán theo thời gian.
-- `GET /orders/{orderId}`: lấy chi tiết đơn.
-- Một hệ thống nền cần cập nhật một trường lồng trong JSON giỏ hàng.
-- Session khách vãng lai phải tự hết hạn sau 30 phút.
+- `GET /carts/{customerId}`: get the current shopping cart.
+- `POST /carts/{customerId}/items`: update items, possibly from multiple tabs concurrently.
+- `GET /orders?status=PAID&from=...`: filter paid orders by time range.
+- `GET /orders/{orderId}`: get order details.
+- A background job needs to update a nested field inside the cart JSON.
+- Guest sessions must automatically expire after 30 minutes.
 
-### 13.1. Phân loại đường truy cập
+### 13.1. Classifying Access Paths
 
-| Chức năng | Đường truy cập | API gợi ý | Rủi ro cần giải quyết |
+| Feature | Access Path | Suggested API | Risks to Address |
 | --- | --- | --- | --- |
-| Đọc giỏ theo ID suy từ customerId | KV | Repository `findById` | Không tìm thấy, phân quyền |
-| Sửa items trong giỏ | KV + concurrency | Repository `@Version` hoặc SDK CAS | Lost update |
-| Lọc đơn theo trạng thái/ngày | SQL++ + index | Repository `@Query` hoặc Template | Index, phân trang, consistency |
-| Chi tiết đơn theo orderId | KV | Repository | Đúng collection và key |
-| Cập nhật phần JSON lồng nhau | Sub-document KV | SDK nếu cần tính năng đặc thù | Mapping, CAS, tác dụng phụ |
-| Session hết hạn | KV + expiry | API có hỗ trợ TTL phù hợp | Không vô tình reset TTL |
+| Read cart by ID derived from customerId | KV | Repository `findById` | Not found, authorization |
+| Update items in cart | KV + concurrency | Repository `@Version` or SDK CAS | Lost updates |
+| Filter orders by status/date | SQL++ + index | Repository `@Query` or Template | Indexes, pagination, consistency |
+| Order detail by orderId | KV | Repository | Correct collection and key |
+| Update nested JSON part | Sub-document KV | SDK if specialized features needed | Mapping, CAS, side effects |
+| Expiring sessions | KV + expiry | API with appropriate TTL support | Avoid unintentionally resetting TTL |
 
-### 13.2. Thiết kế service
+### 13.2. Service Design
 
 ~~~mermaid
 flowchart TD
     API["CartController"] --> S["CartService"]
     S --> R["CartRepository"]
-    S --> M["CartMutationGateway (SDK khi cần)"]
+    S --> M["CartMutationGateway (SDK when needed)"]
     API2["OrderController"] --> OS["OrderService"]
     OS --> OR["OrderRepository"]
     OS --> OQ["OrderQueryDao (Template)"]
@@ -640,34 +640,34 @@ flowchart TD
     OQ --> DB
 ~~~
 
-Một service chỉ nên sử dụng gateway phù hợp với hợp đồng nghiệp vụ. Ví dụ `CartService` quyết định cách giải quyết conflict; `CartMutationGateway` không tự ý ghi đè mọi dữ liệu của giỏ. `OrderQueryDao` cần index để lọc đơn; nó không có quyền thay đổi tính đúng đắn của số tiền đặt hàng dựa vào một Search hit cũ.
+A service should only use gateways that honor business contracts. For instance, `CartService` decides how conflicts are resolved; `CartMutationGateway` never arbitrarily overwrites the entire cart. `OrderQueryDao` needs indexes to filter orders; it has no business altering order amount validity based on a stale Search hit.
 
-### 13.3. Câu hỏi tự kiểm tra
+### 13.3. Self-Check Questions
 
-1. **Repository có sử dụng Couchbase Java SDK ở tầng dưới không?** Có, qua hạ tầng Spring Data.
-2. **CouchbaseTemplate có biến thao tác theo field thành KV get không?** Không. Nếu không biết ID và phải lọc field, thường cần SQL++/index.
-3. **SDK ghi JSON trực tiếp có tự chạy custom converter Spring Data không?** Không nên giả định như vậy.
-4. **`@Version` có làm toàn bộ một luồng cập nhật nhiều document thành transaction không?** Không.
-5. **Reactive Repository có sửa được vấn đề không có index cho query không?** Không.
-6. **Lấy document bằng key có cần secondary index không?** Không, khi key chính xác.
-7. **Nếu SDK upsert JSON chỉ có `tier`, điều gì có thể mất?** Các trường còn lại, metadata mapping và chính sách ghi trước đó.
-8. **Khi đã biết ID và cần xem ngay document vừa lưu, nên ưu tiên đường nào?** KV theo ID, thay vì truy vấn lại theo thuộc tính nếu không cần thiết.
+1. **Does Repository use the Couchbase Java SDK underneath?** Yes, via Spring Data infrastructure.
+2. **Does `CouchbaseTemplate` turn field-based lookups into KV gets?** No. When the ID is unknown and filtering by fields is required, SQL++/indexes are typically needed.
+3. **Does writing JSON directly via the SDK automatically run Spring Data custom converters?** Do not assume so.
+4. **Does `@Version` turn a multi-document update flow into a transaction?** No.
+5. **Can a Reactive Repository fix a query that lacks an index?** No.
+6. **Does fetching a document by key require a secondary index?** No, when the exact key is known.
+7. **If the SDK upserts JSON containing only `tier`, what can be lost?** Remaining fields, mapping metadata, and prior write semantics.
+8. **When the ID is known and you immediately need the newly saved document, which path should you prefer?** KV by ID, rather than re-querying by attribute unnecessarily.
 
-## 14. Checklist trước khi triển khai production
+## 14. Pre-Production Checklist
 
-1. **Định danh dữ liệu:** bucket, scope, collection, document ID rõ ràng, không nhầm giữa các API.
-2. **Mapping:** định dạng JSON, type discriminator, custom converter và phiên bản schema tương thích.
-3. **Quy tắc API:** Repository cho CRUD/query phổ biến; Template cho truy cập lập trình linh hoạt; SDK cho tính năng đặc thù.
-4. **Index:** mọi query SQL++ theo field có index được kiểm chứng bằng `EXPLAIN` và dữ liệu đại diện.
-5. **Concurrency:** có phương án CAS/versioning và giải quyết xung đột; retry có giới hạn.
-6. **Lưu trữ:** TTL, durability và transaction được chọn theo yêu cầu nghiệp vụ.
-7. **Consistency:** xác định mức nhất quán query khi người dùng vừa ghi vừa tìm.
-8. **Runtime:** client connection tái sử dụng, timeout, metric, log/tracing và exception mapping hợp lý.
-9. **Reactive:** luồng xử lý không chặn, giới hạn mức đồng thời, không gọi `block()` trên event loop.
-10. **Kiểm thử:** integration test với Couchbase thực/tương đương cho mapping, query, xung đột CAS và các thay đổi liên quan expiry.
+1. **Data addressing:** bucket, scope, collection, and document IDs are explicit and consistent across APIs.
+2. **Mapping:** JSON format, type discriminators, custom converters, and schema versions remain compatible.
+3. **API boundaries:** Repository for standard CRUD/queries; Template for flexible programmatic access; SDK for specialized features.
+4. **Indexes:** every field-based SQL++ query has an index verified with `EXPLAIN` and representative data.
+5. **Concurrency:** CAS/versioning and conflict resolution strategy are in place with bounded retries.
+6. **Storage policies:** TTL, durability, and transactions match business requirements.
+7. **Consistency:** query consistency requirements are defined where users write and immediately search.
+8. **Runtime:** reused client connections, timeouts, metrics, logging/tracing, and clean exception mapping.
+9. **Reactive:** non-blocking pipeline, bounded concurrency, no `block()` on event loops.
+10. **Testing:** integration tests against real/equivalent Couchbase for mapping, queries, CAS conflicts, and expiry behavior.
 
-## 15. Kết luận
+## 15. Conclusion
 
-**Repository**, **CouchbaseTemplate** và **Couchbase Java SDK** đều kết nối tới cùng nền tảng Couchbase nhưng ở mức trừu tượng khác nhau. Repository làm gọn thao tác entity, Template cho phép viết luồng truy cập linh hoạt mà vẫn dùng Spring Data mapping, còn SDK cung cấp quyền kiểm soát trực tiếp những operation và tùy chọn Couchbase.
+**Repository**, **CouchbaseTemplate**, and the **Couchbase Java SDK** all connect to the same Couchbase platform at different levels of abstraction. Repositories keep entity operations concise, Templates provide flexible programmatic flows while preserving Spring Data mapping, and the SDK grants direct control over Couchbase operations and options.
 
-Điểm cốt lõi khi xây tầng truy cập **Spring Data Couchbase** là chọn API theo **mẫu đọc/ghi và yêu cầu nghiệp vụ**: document ID dẫn đến KV; lọc theo field dẫn đến SQL++ và index; cập nhật đồng thời cần CAS; dữ liệu tạm cần TTL; luồng nhiều document có thể cần transaction; hệ thống reactive cần pipeline không chặn. Sự phối hợp hiệu quả giữa ba API phụ thuộc vào việc giữ thống nhất keyspace, metadata/mapping và cách xử lý tính nhất quán trong toàn hệ thống.
+The key when building a **Spring Data Couchbase** access layer is choosing APIs based on **read/write patterns and business requirements**: document IDs lead to KV; field filters lead to SQL++ and indexes; concurrent updates require CAS; ephemeral data requires TTL; multi-document invariants may require transactions; and reactive systems require non-blocking pipelines. Effective coexistence across all three APIs depends on keeping keyspace, metadata/mapping, and consistency rules aligned system-wide.

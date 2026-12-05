@@ -1,73 +1,73 @@
-# Idempotency và tác động phụ khi một giao dịch được chạy lại
+# Idempotency and Side Effects When a Transaction Is Re-Executed
 
-## Mục tiêu
+## Objectives
 
-Sau bài học này, bạn có thể:
+After this lesson, you can:
 
-- Giải thích vì sao một transaction callback có thể được thực thi nhiều lần.
-- Phân biệt retry của Neo4j Java Driver với transaction do Spring quản lý.
-- Nhận diện thao tác idempotent và non-idempotent trong Cypher.
-- Thiết kế idempotency key và uniqueness constraint để chống xử lý trùng.
-- Giữ các tác động phụ bên ngoài database khỏi transaction có thể được chạy lại.
-- Dùng transactional outbox và consumer deduplication để phát sự kiện đáng tin cậy.
-- Kiểm thử hành vi khi cùng một yêu cầu được gửi lại hoặc chạy đồng thời.
+- Explain why a transaction callback may be executed multiple times.
+- Distinguish Neo4j Java Driver retries from Spring-managed transactions.
+- Identify idempotent and non-idempotent operations in Cypher.
+- Design idempotency keys and uniqueness constraints to prevent duplicate processing.
+- Keep external database side effects out of transactions that may be re-executed.
+- Use a transactional outbox and consumer deduplication to reliably publish events.
+- Test behavior when the same request is resent or executed concurrently.
 
-## 1. Vì sao một giao dịch có thể được chạy lại?
+## 1. Why Can a Transaction Be Re-Executed?
 
-Neo4j Java Driver cung cấp managed transaction qua các phương thức Session.executeRead() và Session.executeWrite(). Ứng dụng truyền vào một callback chứa các câu lệnh Cypher và logic xử lý kết quả.
+The Neo4j Java Driver provides managed transactions via `Session.executeRead()` and `Session.executeWrite()`. The application passes a callback containing Cypher statements and result-handling logic.
 
-Khi gặp một lỗi được đánh dấu là transient, driver có thể tự động rollback transaction attempt hiện tại và gọi lại callback để thử lần nữa. Vì vậy, callback không có bảo đảm chỉ được gọi đúng một lần.
+When encountering an error marked as transient, the driver can automatically roll back the current transaction attempt and invoke the callback again to retry. Therefore, a callback has no guarantee of being called only once.
 
-Đây là hành vi của managed transaction qua executeRead/executeWrite. Với explicit transaction bắt đầu bằng Session.beginTransaction(), ứng dụng tự điều khiển commit/rollback và không nhận cơ chế tự gọi lại callback managed như trên. Nếu tự thêm retry quanh explicit transaction hoặc service method, vẫn phải giả định toàn bộ nghiệp vụ có thể được chạy lại.
+This is the behavior of managed transactions via `executeRead`/`executeWrite`. With explicit transactions started via `Session.beginTransaction()`, the application controls commit/rollback directly and does not get the managed callback re-invocation mechanism above. If you add custom retries around explicit transactions or service methods, you must still assume the entire business operation may be re-executed.
 
-Ví dụ, một thao tác đặt hàng có thể trải qua các bước:
+For example, an order placement operation might go through these steps:
 
-1. Tìm tồn kho của sản phẩm.
-2. Trừ số lượng tồn kho.
-3. Tạo Order.
-4. Ghi sự kiện OrderCreated.
-5. Commit transaction.
+1. Look up product inventory.
+2. Deduct inventory quantity.
+3. Create the `Order`.
+4. Record an `OrderCreated` event.
+5. Commit the transaction.
 
-Nếu lỗi tạm thời xảy ra trước khi commit hoàn tất, driver có thể chạy lại toàn bộ callback. Những thay đổi trong transaction bị rollback sẽ không còn trong database, nhưng các tác động đã xảy ra bên ngoài transaction không tự được hoàn tác.
+If a transient error happens before commit completes, the driver can re-run the entire callback. Changes inside the rolled-back transaction no longer exist in the database, but effects that happened outside the transaction are not automatically undone.
 
-Đây là lý do callback cần được thiết kế để có cùng kết quả nghiệp vụ khi được thực thi lại với cùng một yêu cầu.
+This is why callbacks must be designed to produce the same business outcome when re-executed with the same request.
 
-### Retry không có nghĩa mọi câu lệnh đã commit sẽ chạy lại
+### Retrying Does Not Mean Committed Statements Re-Run
 
-Mỗi transaction attempt là một đơn vị ACID. Nếu attempt thất bại và bị rollback, các thay đổi database trong attempt đó không được giữ lại. Callback có thể được gọi lại để tạo một attempt mới.
+Each transaction attempt is an ACID unit. If an attempt fails and rolls back, database changes from that attempt are not retained. The callback may be invoked again to start a new attempt.
 
-Tuy nhiên, một lời gọi email, HTTP API, message broker hoặc thao tác ghi file không nằm trong transaction Neo4j. Database không thể rollback những hành động đó.
+However, sending an email, calling an HTTP API, publishing to a message broker, or writing a file is not part of the Neo4j transaction. The database cannot roll back those actions.
 
-Vì vậy, hãy phân biệt:
+Therefore, distinguish:
 
-- **Database effect:** thay đổi node, relationship và property trong transaction.
-- **External side effect:** hành động trên hệ thống khác hoặc trạng thái ngoài transaction.
-- **Retry:** thực thi lại callback hoặc phương thức nghiệp vụ sau lỗi tạm thời.
+- **Database effect:** changes to nodes, relationships, and properties inside the transaction.
+- **External side effect:** actions on other systems or state outside the transaction.
+- **Retry:** re-executing the callback or business method after a transient error.
 
-## 2. Idempotency là gì?
+## 2. What Is Idempotency?
 
-Một thao tác idempotent là thao tác mà khi thực hiện nhiều lần với cùng một đầu vào, trạng thái cuối cùng tương đương với thực hiện một lần.
+An idempotent operation is one where executing it multiple times with the same input produces a final state equivalent to executing it once.
 
-Có thể mô tả:
+It can be expressed as:
 
 \[
 f(f(state, command), command) = f(state, command)
 \]
 
-Ví dụ:
+Examples:
 
-| Thao tác | Tính chất | Lý do |
+| Operation | Property | Reason |
 |---|---|---|
-| Đặt status thành CONFIRMED | Idempotent nếu cùng giá trị | Lần sau vẫn cho cùng trạng thái |
-| MERGE node theo ID ổn định | Có thể idempotent | Lần sau tìm thấy node đã có |
-| CREATE một Order mới | Non-idempotent | Mỗi lần chạy tạo thêm node |
-| Trừ tồn kho thêm 1 | Non-idempotent | Mỗi lần chạy tiếp tục giảm |
-| Tăng counter thêm 1 | Non-idempotent | Giá trị tăng theo số lần chạy |
-| Gửi email xác nhận | Non-idempotent | Người nhận có thể nhận nhiều email |
+| Set status to `CONFIRMED` | Idempotent for the same value | Subsequent runs yield the same state |
+| `MERGE` node by stable ID | Can be idempotent | Subsequent runs match the existing node |
+| `CREATE` a new `Order` | Non-idempotent | Every run creates an additional node |
+| Subtract 1 from stock | Non-idempotent | Every run subtracts further |
+| Increment counter by 1 | Non-idempotent | Value increases with every execution |
+| Send confirmation email | Non-idempotent | Recipient may receive multiple emails |
 
-Idempotency không có nghĩa query phải không thay đổi dữ liệu. Một lệnh cập nhật có thể thay đổi database ở lần đầu nhưng không tạo thêm thay đổi nghiệp vụ khi chạy lại cùng command.
+Idempotency does not mean a query must not mutate data. An update statement can change the database on the first run while producing no further business changes when re-run with the same command.
 
-Ví dụ, đặt trạng thái:
+For example, setting a status:
 
 ~~~cypher
 MATCH (o:Order {id: $orderId})
@@ -75,9 +75,9 @@ SET o.status = $status
 RETURN o
 ~~~
 
-Nếu cùng orderId và status được truyền vào nhiều lần, trạng thái cuối vẫn như nhau.
+If the same `orderId` and `status` are passed multiple times, the final state remains identical.
 
-Ngược lại:
+Conversely:
 
 ~~~cypher
 MATCH (s:Stock {sku: $sku})
@@ -85,13 +85,13 @@ SET s.available = s.available - $quantity
 RETURN s.available
 ~~~
 
-Chạy hai lần sẽ trừ tồn kho hai lần. Query này không idempotent nếu không có cơ chế chống xử lý trùng.
+Running twice deducts stock twice. This query is non-idempotent without duplicate-processing protection.
 
-## 3. MERGE hữu ích nhưng chưa đủ để bảo đảm tính duy nhất
+## 3. MERGE Is Helpful but Not Enough to Guarantee Uniqueness
 
-MERGE tìm pattern đã tồn tại; nếu không tìm thấy thì tạo pattern mới. Vì vậy, MERGE phù hợp hơn CREATE cho các thao tác có thể chạy lại.
+`MERGE` finds an existing pattern; if none is found, it creates a new pattern. Hence `MERGE` suits repeatable operations better than `CREATE`.
 
-Ví dụ:
+Example:
 
 ~~~cypher
 MERGE (p:Person {externalId: $externalId})
@@ -100,9 +100,9 @@ ON MATCH SET p.lastSeenAt = datetime()
 RETURN p
 ~~~
 
-Node Person được xác định bằng externalId. Tuy nhiên, ON MATCH SET p.lastSeenAt = datetime() vẫn làm dữ liệu thay đổi mỗi lần query chạy. Vì vậy, không thể kết luận toàn bộ query là idempotent chỉ vì nó dùng MERGE.
+The `Person` node is identified by `externalId`. However, `ON MATCH SET p.lastSeenAt = datetime()` still mutates data on every query run. Therefore, you cannot conclude an entire query is idempotent simply because it uses `MERGE`.
 
-Hãy tách property định danh khỏi property thay đổi:
+Separate identifying properties from mutable properties:
 
 ~~~cypher
 MERGE (p:Person {externalId: $externalId})
@@ -111,13 +111,13 @@ SET p.displayName = $displayName
 RETURN p
 ~~~
 
-Nếu cùng externalId, createdAt và displayName được truyền vào, lần chạy tiếp theo giữ trạng thái tương đương. Giá trị đầu vào nên ổn định qua các lần retry.
+If the same `externalId`, `createdAt`, and `displayName` are passed, subsequent runs maintain an equivalent state. Input values should stay stable across retries.
 
-### Tại sao cần uniqueness constraint?
+### Why Are Uniqueness Constraints Needed?
 
-MERGE bảo đảm pattern được tìm hoặc tạo, nhưng bản thân MERGE không thay thế uniqueness constraint khi nhiều transaction chạy đồng thời.
+`MERGE` ensures a pattern is matched or created, yet `MERGE` by itself does not replace a uniqueness constraint when multiple transactions run concurrently.
 
-Hãy tạo constraint cho khóa định danh:
+Create a constraint for the identifying key:
 
 ~~~cypher
 CREATE CONSTRAINT person_external_id_unique IF NOT EXISTS
@@ -125,7 +125,7 @@ FOR (p:Person)
 REQUIRE p.externalId IS UNIQUE
 ~~~
 
-Với idempotency key của command:
+For a command's idempotency key:
 
 ~~~cypher
 CREATE CONSTRAINT processed_command_key_unique IF NOT EXISTS
@@ -133,24 +133,24 @@ FOR (c:ProcessedCommand)
 REQUIRE c.key IS UNIQUE
 ~~~
 
-Constraint giúp database bảo vệ tính duy nhất của khóa khi nhiều request cùng đến. Nếu chỉ dùng MERGE trên một property không được ràng buộc duy nhất, các transaction đồng thời có thể tạo dữ liệu trùng ngoài ý muốn.
+Constraints help the database protect key uniqueness when multiple requests arrive concurrently. Using `MERGE` alone on an unconstrained property allows concurrent transactions to create unintended duplicate data.
 
-Cũng nên dùng khóa nghiệp vụ ổn định. Không nên MERGE theo tên hiển thị nếu nhiều người có thể trùng tên hoặc tên có thể thay đổi.
+Also use a stable business key. Do not `MERGE` by display name if multiple people can share a name or names can change.
 
-## 4. Idempotency key cho một yêu cầu nghiệp vụ
+## 4. Idempotency Keys for a Business Request
 
-Idempotency key là định danh ổn định của một yêu cầu nghiệp vụ. Client tạo hoặc nhận key trước khi gửi request, sau đó dùng lại chính key đó nếu phải gửi lại cùng yêu cầu.
+An idempotency key is a stable identifier for a business request. The client generates or receives the key before sending a request, then reuses that exact key if it must resend the same request.
 
-Ví dụ:
+Example:
 
 ~~~text
 POST /orders
 Idempotency-Key: checkout-2026-000184
 ~~~
 
-Ứng dụng lưu key cùng kết quả xử lý. Nếu request được gửi lại với cùng key, hệ thống trả lại kết quả đã tạo thay vì thực hiện nghiệp vụ lần nữa.
+The application stores the key along with the processing outcome. If the request is resent with the same key, the system returns the previously produced result instead of running the business operation again.
 
-Một command có thể chứa:
+A command can contain:
 
 ~~~java
 public record PlaceOrderCommand(
@@ -162,29 +162,29 @@ public record PlaceOrderCommand(
 }
 ~~~
 
-Cần xác định quy tắc:
+Rules to define:
 
-- Cùng key và cùng payload: trả lại kết quả đã xử lý.
-- Cùng key nhưng payload khác: trả lỗi conflict hoặc lỗi validation.
-- Key mới: xử lý như một yêu cầu mới.
-- Key phải được giữ đủ lâu để bao phủ khoảng thời gian client có thể retry.
+- Same key and same payload: return the already processed result.
+- Same key but different payload: return a conflict or validation error.
+- New key: process as a new request.
+- The key must be retained long enough to cover the window in which clients may retry.
 
-Không tự tạo key mới mỗi lần client retry. Nếu key thay đổi, server không thể biết đó là cùng một yêu cầu.
+Do not generate a new key on every client retry. If the key changes, the server cannot tell it is the same request.
 
-Nên lưu thêm các trường payload quan trọng hoặc fingerprint của payload để phát hiện việc tái sử dụng key sai mục đích.
+You should also store key payload fields or a payload fingerprint to detect misuse of an existing key.
 
-Trong hệ thống nhiều tenant hoặc nhiều loại command, hãy xác định phạm vi key. Có thể dùng key duy nhất toàn database hoặc constraint ghép tenantId với key, tùy hợp đồng API. Không để hai nghiệp vụ khác nhau vô tình dùng chung một namespace idempotency key.
+In multi-tenant or multi-command systems, define the key scope. You can use a globally unique key across the database or a composite constraint on `tenantId` and key, depending on the API contract. Do not let two different business operations accidentally share an idempotency key namespace.
 
-## 5. Ví dụ chống xử lý trùng khi đặt hàng
+## 5. Example: Preventing Duplicate Processing When Placing Orders
 
-Giả sử một yêu cầu đặt hàng cần:
+Suppose an order placement request must:
 
-1. Tạo một ProcessedCommand theo idempotency key.
-2. Trừ tồn kho đúng một lần.
-3. Tạo Order.
-4. Đánh dấu command đã hoàn tất.
+1. Create a `ProcessedCommand` by idempotency key.
+2. Deduct stock exactly once.
+3. Create an `Order`.
+4. Mark the command completed.
 
-Tạo constraint:
+Create constraints:
 
 ~~~cypher
 CREATE CONSTRAINT processed_command_key_unique IF NOT EXISTS
@@ -208,7 +208,7 @@ FOR (c:Customer)
 REQUIRE c.id IS UNIQUE;
 ~~~
 
-Mô hình dữ liệu:
+Data model:
 
 ~~~text
 (:ProcessedCommand {key, state, orderId, customerId, sku, quantity})
@@ -217,7 +217,7 @@ Mô hình dữ liệu:
 (:OutboxEvent {eventId, type, status, payload})
 ~~~
 
-Dùng một command node làm dấu vết xử lý:
+Use a command node as a processing record:
 
 ~~~cypher
 MERGE (c:ProcessedCommand {key: $key})
@@ -234,9 +234,9 @@ RETURN c.state AS state,
        c.quantity AS quantity
 ~~~
 
-Nếu command đã tồn tại và có state COMPLETED, ứng dụng trả lại orderId đã lưu. Nếu command mới được tạo, state là IN_PROGRESS và ứng dụng tiếp tục xử lý trong cùng transaction.
+If the command already exists with state `COMPLETED`, the application returns the stored `orderId`. If the command was newly created, state is `IN_PROGRESS` and the application continues processing within the same transaction.
 
-Phần trừ tồn kho và tạo order:
+Stock deduction and order creation:
 
 ~~~cypher
 MATCH (c:ProcessedCommand {
@@ -263,25 +263,25 @@ SET c.state = 'COMPLETED'
 RETURN o.id AS orderId
 ~~~
 
-Hai phần query phải chạy trong cùng một transaction. Nếu không tìm thấy Customer, không có Stock hoặc không đủ tồn kho, query thứ hai không trả record; ứng dụng cần làm transaction thất bại để command node vừa tạo và mọi thay đổi liên quan đều rollback.
+Both query parts must run inside the same transaction. If Customer is missing, Stock is missing, or stock is insufficient, the second query returns no record; the application must fail the transaction so the newly created command node and all related changes roll back.
 
-Khi request được xử lý lại:
+When the request is processed again:
 
-- Nếu transaction trước rollback, command node không tồn tại và lần chạy mới có thể xử lý lại.
-- Nếu transaction trước đã commit nhưng client không nhận được response, command có state COMPLETED; lần chạy sau trả lại orderId cũ.
-- Nếu hai request cùng key chạy đồng thời, uniqueness constraint ngăn tạo hai command node có cùng key. Tùy thời điểm tranh chấp, một request có thể gặp uniqueness conflict; hãy kết thúc transaction lỗi đó, mở transaction mới để đọc lại command và trả kết quả đã lưu sau khi xác minh payload.
+- If the previous transaction rolled back, the command node does not exist and the new run can reprocess.
+- If the previous transaction committed but the client missed the response, the command has state `COMPLETED`; the next run returns the old `orderId`.
+- If two requests with the same key run concurrently, the uniqueness constraint prevents creating two command nodes with the same key. Depending on contention timing, one request may encounter a uniqueness conflict; end that failed transaction, open a new transaction to re-read the command, and return the stored result after verifying the payload.
 
-### Kiểm tra payload khi key đã tồn tại
+### Checking Payload When Key Already Exists
 
-Sau khi đọc command node, so sánh customerId, sku và quantity đã lưu với command hiện tại. Nếu bất kỳ giá trị nào khác, từ chối request. Không được dùng lại key của đơn hàng cũ cho khách hàng, sản phẩm hoặc số lượng khác.
+After reading the command node, compare the stored `customerId`, `sku`, and `quantity` against the current command. If any value differs, reject the request. Do not reuse an old order's key for a different customer, product, or quantity.
 
-Một command node được tạo và chuyển sang COMPLETED trong cùng transaction. Nếu transaction rollback, cả node command cũng rollback. Nếu ứng dụng thiết kế quy trình nhiều transaction với trạng thái IN_PROGRESS được commit riêng, cần thêm lease, timeout và quy trình phục hồi cho command bị bỏ dở.
+A command node is created and transitioned to `COMPLETED` in the same transaction. If the transaction rolls back, the command node rolls back as well. If an application designs a multi-transaction workflow where `IN_PROGRESS` state is committed separately, it must add leases, timeouts, and a recovery process for abandoned commands.
 
-## 6. Managed transaction callback phải an toàn khi chạy lại
+## 6. Managed Transaction Callbacks Must Be Safe to Re-Run
 
-Ví dụ dưới đây minh họa cách dùng Java Driver managed transaction. Đây là API ở tầng driver; trong một ứng dụng SDN, có thể dùng repository hoặc Neo4jClient cho các query tương ứng.
+The example below illustrates using a Java Driver managed transaction. This is a driver-level API; in an SDN application, you can use repositories or `Neo4jClient` for the corresponding queries.
 
-Ví dụ này dùng trực tiếp Driver với managed transaction. Nếu service đang dùng @Transactional của Spring Data Neo4j, hãy thực hiện các query qua repository hoặc Neo4jClient tham gia transaction Spring; không mở thêm session/transaction độc lập cho cùng một đơn vị nghiệp vụ.
+This example uses the Driver directly with a managed transaction. If your service already uses Spring Data Neo4j's `@Transactional`, execute queries through repositories or `Neo4jClient` participating in the Spring transaction; do not open separate independent sessions/transactions for the same unit of work.
 
 ~~~java
 import java.util.Map;
@@ -304,7 +304,7 @@ public class OrderWriter {
             throw new IllegalArgumentException("Quantity must be positive");
         }
 
-        // Sinh một lần bên ngoài callback để giữ ổn định qua retry.
+        // Generate once outside the callback to stay stable across retries.
         String proposedOrderId = UUID.randomUUID().toString();
 
         try (Session session = driver.session()) {
@@ -408,37 +408,37 @@ public class OrderWriter {
 }
 ~~~
 
-Ví dụ giả định đã có Customer và Stock node cùng constraint cho ProcessedCommand.key, Order.id, OutboxEvent.eventId, Stock.sku và Customer.id. Trong triển khai thực tế, hãy kiểm tra kết quả cập nhật tồn kho và tạo order trong cùng transaction; nếu không đủ hàng hoặc không tìm thấy Customer/Stock, phải ném lỗi để rollback toàn bộ attempt.
+The example assumes `Customer` and `Stock` nodes already exist along with constraints on `ProcessedCommand.key`, `Order.id`, `OutboxEvent.eventId`, `Stock.sku`, and `Customer.id`. In a real implementation, verify the inventory update and order creation result within the same transaction; if stock is insufficient or `Customer`/`Stock` is missing, throw an error to roll back the entire attempt.
 
-Các điểm quan trọng:
+Key points:
 
-- proposedOrderId được tạo bên ngoài callback, nên cùng giá trị được dùng qua các lần retry trong một lời gọi.
-- Idempotency key được giữ ổn định qua các lần client gửi lại request.
-- Command đã COMPLETED không trừ tồn kho lần nữa.
-- Order và OutboxEvent được tạo trong cùng transaction với cập nhật tồn kho.
-- Callback không gọi email, HTTP API hoặc message broker.
+- `proposedOrderId` is generated outside the callback, so the same value is used across retries within a single call.
+- The idempotency key remains stable across client retries.
+- A `COMPLETED` command does not deduct stock again.
+- `Order` and `OutboxEvent` are created in the same transaction as the stock update.
+- The callback does not invoke email, HTTP APIs, or message brokers.
 
-Nếu transaction attempt rollback, command, Order, OutboxEvent và thay đổi tồn kho đều rollback cùng nhau. Nếu transaction đã commit nhưng response bị mất, lần gọi lại tìm thấy command COMPLETED và trả lại orderId cũ.
+If the transaction attempt rolls back, the command, `Order`, `OutboxEvent`, and stock change all roll back together. If the transaction committed but the response was lost, the retry finds the `COMPLETED` command and returns the existing `orderId`.
 
-Ví dụ tập trung vào luồng thành công và không trình bày nhánh xử lý uniqueness conflict giữa hai transaction đồng thời. Trong service production, bắt lỗi conflict ở ngoài transaction đã thất bại, sau đó đọc ProcessedCommand bằng key trong một transaction mới; chỉ trả kết quả nếu payload khớp và state đã COMPLETED. Không tiếp tục chạy query trên transaction đã bị đánh dấu rollback-only.
+The example focuses on the happy path and omits the branch handling a uniqueness conflict between two concurrent transactions. In a production service, catch the conflict outside the failed transaction, then read `ProcessedCommand` by key in a new transaction; return the result only if the payload matches and state is `COMPLETED`. Do not continue running queries on a transaction already marked rollback-only.
 
-## 7. Spring @Transactional và retry của Driver là hai cơ chế khác nhau
+## 7. Spring @Transactional and Driver Retries Are Two Different Mechanisms
 
-Trong Spring Data Neo4j, @Transactional xác định ranh giới transaction và phối hợp với Neo4jTransactionManager. Nó giúp commit hoặc rollback các thao tác repository, Neo4jClient và template tham gia cùng transaction.
+In Spring Data Neo4j, `@Transactional` defines transaction boundaries and coordinates with `Neo4jTransactionManager`. It ensures repository, `Neo4jClient`, and template operations participating in the same transaction commit or roll back together.
 
-Tuy nhiên, bản thân @Transactional không có nghĩa Spring sẽ tự động gọi lại method khi gặp lỗi transient.
+However, `@Transactional` by itself does not mean Spring will automatically re-invoke the method on transient errors.
 
-Cần phân biệt:
+Distinguish:
 
-| Cơ chế | Vai trò |
+| Mechanism | Role |
 |---|---|
-| Spring @Transactional | Mở ranh giới transaction, commit hoặc rollback |
-| Neo4j Java Driver executeWrite/executeRead | Managed transaction có cơ chế retry callback khi gặp lỗi transient đủ điều kiện |
-| Spring Retry hoặc retry ở tầng ứng dụng | Có thể gọi lại method/service theo policy do ứng dụng cấu hình |
+| Spring `@Transactional` | Opens a transaction boundary, commits or rolls back |
+| Neo4j Java Driver `executeWrite`/`executeRead` | Managed transaction with built-in callback retry on eligible transient errors |
+| Spring Retry or application-layer retry | Can re-invoke the method/service according to application-configured policy |
 
-Nếu ứng dụng bổ sung retry ở tầng service, method nghiệp vụ vẫn có thể được gọi nhiều lần. Hãy đặt ranh giới transaction sao cho mỗi attempt có transaction phù hợp và bảo đảm command idempotent.
+If the application adds retries at the service layer, the business method can still be invoked multiple times. Place transaction boundaries so each attempt gets an appropriate transaction and ensure the command is idempotent.
 
-Ví dụ service dùng SDN:
+SDN service example:
 
 ~~~java
 @Service
@@ -452,18 +452,18 @@ public class OrderService {
 
     @Transactional
     public Order createOrder(PlaceOrderCommand command) {
-        // Repository/Neo4jClient thao tác trong transaction này.
-        // Idempotency key phải được kiểm tra và lưu cùng kết quả.
+        // Repository/Neo4jClient operations run inside this transaction.
+        // Idempotency key must be checked and stored together with the result.
         return orders.createIdempotently(command);
     }
 }
 ~~~
 
-Phần createIdempotently ở ví dụ là method minh họa cho repository fragment hoặc custom query implementation. Hãy giữ kiểm tra key, thay đổi tồn kho, tạo order và ghi outbox trong cùng transaction nếu chúng phải thành công hoặc thất bại cùng nhau.
+`createIdempotently` in the example illustrates a repository fragment or custom query implementation method. Keep the key check, stock change, order creation, and outbox write in the same transaction if they must succeed or fail together.
 
-## 8. Vì sao không gửi email hoặc gọi API bên trong transaction callback?
+## 8. Why Should You Not Send Emails or Call APIs Inside a Transaction Callback?
 
-Ví dụ không an toàn:
+Unsafe example:
 
 ~~~java
 return session.executeWrite(tx -> {
@@ -479,29 +479,29 @@ return session.executeWrite(tx -> {
 });
 ~~~
 
-Có hai vấn đề:
+There are two problems:
 
-1. Email có thể đã gửi thành công nhưng transaction Neo4j sau đó rollback.
-2. Nếu driver chạy lại callback, email có thể được gửi nhiều lần.
+1. The email may have been sent successfully even though the Neo4j transaction subsequently rolls back.
+2. If the driver re-runs the callback, the email may be sent multiple times.
 
-Tương tự, không nên gọi API thanh toán, gửi message, cập nhật cache dùng chung hoặc ghi file trực tiếp trong callback có thể được retry.
+Similarly, do not call payment APIs, send broker messages, update shared caches, or write files directly inside a callback that may be retried.
 
-Ngay cả khi gọi external API sau khi transaction commit, ứng dụng vẫn có thể gặp trường hợp database commit thành công rồi process dừng trước khi gọi API. Vì vậy, chỉ di chuyển lệnh gọi ra sau commit chưa giải quyết được toàn bộ vấn đề giao nhận.
+Even if an external API is called after the transaction commits, the application can still encounter a crash right after database commit and before calling the API. Therefore, simply moving the call after commit does not solve the full delivery problem.
 
-## 9. Transactional outbox để phát sự kiện sau commit
+## 9. Transactional Outbox for Post-Commit Event Publishing
 
-Transactional outbox lưu ý định phát sự kiện ngay trong cùng transaction với dữ liệu nghiệp vụ.
+A transactional outbox stores the intent to emit an event in the same transaction as the business data.
 
-Trong ví dụ đặt hàng, transaction tạo:
+In the order placement example, the transaction creates:
 
-- Order.
-- Cập nhật tồn kho.
-- ProcessedCommand ở trạng thái COMPLETED.
-- OutboxEvent ở trạng thái PENDING.
+- `Order`.
+- Inventory update.
+- `ProcessedCommand` in `COMPLETED` state.
+- `OutboxEvent` in `PENDING` state.
 
-Tất cả được commit hoặc rollback cùng nhau.
+All of them commit or roll back together.
 
-Một worker riêng đọc sự kiện chưa gửi:
+A separate worker reads unpublished events:
 
 ~~~cypher
 MATCH (e:OutboxEvent {status: 'PENDING'})
@@ -512,7 +512,7 @@ ORDER BY e.createdAt
 LIMIT $batchSize
 ~~~
 
-Worker gửi message đến broker với eventId ổn định. Sau khi broker xác nhận nhận message, worker cập nhật trạng thái:
+The worker sends the message to the broker with a stable `eventId`. Once the broker acknowledges receipt, the worker updates the status:
 
 ~~~cypher
 MATCH (e:OutboxEvent {eventId: $eventId})
@@ -521,11 +521,11 @@ SET e.status = 'PUBLISHED',
 RETURN e.eventId
 ~~~
 
-Nếu worker gửi message thành công nhưng lỗi xảy ra trước khi cập nhật PUBLISHED, worker có thể gửi lại cùng event. Đây là cơ chế giao ít nhất một lần (at-least-once), không phải bảo đảm exactly-once.
+If the worker successfully sends the message but fails before updating `PUBLISHED`, the worker may resend the same event. This is at-least-once delivery, not an exactly-once guarantee.
 
-Nếu có nhiều publisher worker, hai worker có thể cùng đọc một event đang PENDING. Hãy thiết kế cơ chế claim/lease hoặc phân vùng công việc để giảm gửi trùng. Dù có cơ chế claim, vẫn phải chấp nhận khả năng gửi lại sau timeout hoặc process crash và giữ consumer idempotent.
+If multiple publisher workers run concurrently, two workers can read the same `PENDING` event. Design a claim/lease mechanism or work partitioning to reduce duplicate sends. Even with a claim mechanism, still tolerate redelivery after timeouts or process crashes and keep consumers idempotent.
 
-Consumer cần deduplicate theo eventId. Ví dụ lưu event đã xử lý trong cùng transaction với thay đổi nghiệp vụ của consumer:
+Consumers must deduplicate by `eventId`. For example, record processed events in the same transaction as the consumer's business change:
 
 ~~~cypher
 MERGE (d:ConsumedEvent {eventId: $eventId})
@@ -534,7 +534,7 @@ ON CREATE SET d.status = 'PROCESSING',
 RETURN d.status AS status
 ~~~
 
-Tạo uniqueness constraint cho ConsumedEvent.eventId. Consumer chỉ thực hiện thay đổi nghiệp vụ nếu event chưa được xử lý; việc ghi dấu đã nhận và thay đổi domain phải nằm trong cùng transaction của consumer.
+Create a uniqueness constraint for `ConsumedEvent.eventId`. The consumer performs the business change only if the event has not been processed; recording receipt and mutating domain state must happen inside the same consumer transaction.
 
 ~~~cypher
 CREATE CONSTRAINT consumed_event_id_unique IF NOT EXISTS
@@ -542,123 +542,123 @@ FOR (e:ConsumedEvent)
 REQUIRE e.eventId IS UNIQUE
 ~~~
 
-Luồng xử lý consumer có thể được tổ chức như sau:
+The consumer flow can be structured as follows:
 
-1. MERGE ConsumedEvent theo eventId và đọc trạng thái.
-2. Nếu trạng thái đã PROCESSED, kết thúc mà không áp dụng lại thay đổi.
-3. Nếu event mới, cập nhật dữ liệu domain trong transaction.
-4. Đặt trạng thái event thành PROCESSED trong chính transaction đó.
+1. `MERGE` `ConsumedEvent` by `eventId` and read status.
+2. If status is already `PROCESSED`, finish without reapplying changes.
+3. If the event is new, update domain data in the transaction.
+4. Set the event status to `PROCESSED` in that same transaction.
 
-Nếu transaction consumer rollback, cả dấu vết xử lý và thay đổi domain rollback. Nếu transaction đã commit nhưng acknowledgement gửi về broker bị mất, lần giao lại tìm thấy PROCESSED và không thực hiện lại nghiệp vụ.
+If the consumer transaction rolls back, both the processing marker and the domain change roll back. If the transaction committed but the broker acknowledgement was lost, redelivery finds `PROCESSED` and skips re-running the business logic.
 
-Nếu xử lý event có nhiều bước hoặc gọi một hệ thống ngoài khác, consumer cũng cần idempotency key ở hệ thống đích hoặc một outbox tiếp theo.
+If event processing involves multiple steps or calls another external system, the consumer also needs an idempotency key on the target system or a subsequent outbox.
 
-### Vì sao không chỉ dùng AFTER_COMMIT event listener?
+### Why Not Only Use an AFTER_COMMIT Event Listener?
 
-Spring cung cấp TransactionalEventListener với phase AFTER_COMMIT để chạy listener sau khi transaction commit. Cách này ngăn listener gửi email hoặc message trước khi dữ liệu được commit.
+Spring provides `TransactionalEventListener` with phase `AFTER_COMMIT` to run a listener after the transaction commits. This prevents the listener from sending emails or messages before data is committed.
 
-Tuy nhiên, process có thể dừng sau commit nhưng trước khi listener hoàn tất. Nếu sự kiện chỉ nằm trong bộ nhớ, không có bản ghi bền vững để worker phục hồi. Outbox lưu sự kiện trong database nên có thể được đọc và gửi lại sau khi process khởi động lại.
+However, the process can crash after commit and before the listener finishes. If the event only existed in memory, there is no durable record for a worker to recover. An outbox persists the event in the database so it can be read and sent after the process restarts.
 
-## 10. Side effect nào được phép trong callback?
+## 10. Which Side Effects Are Allowed Inside a Callback?
 
-Một quy tắc thực tế là callback chỉ nên chứa thao tác cần nằm trong transaction database và logic tính toán thuần.
+A practical rule is that a callback should contain only operations belonging inside the database transaction and pure computation logic.
 
-| Hoạt động | Có nên đặt trong callback có thể retry? | Lý do |
+| Activity | Safe Inside a Retryable Callback? | Reason |
 |---|---|---|
-| Chạy Cypher trong transaction | Có | Được commit/rollback cùng transaction |
-| Tính giá trị từ dữ liệu đã đọc | Có | An toàn nếu không sửa trạng thái bên ngoài |
-| Tạo UUID ngẫu nhiên | Nên tạo trước callback nếu cần giữ ổn định | Retry có thể sinh ID khác |
-| Đọc đồng hồ hệ thống | Nên lấy một timestamp ổn định trước callback nếu cùng một thời điểm có ý nghĩa | Retry có thể tạo thời gian khác |
-| Gửi email | Không | Không rollback được, có thể gửi trùng |
-| Gọi HTTP API | Không | Hệ thống ngoài không tham gia transaction Neo4j |
-| Gửi message broker | Không | Có thể gửi trước rollback hoặc gửi trùng |
-| Tăng biến static hoặc global | Không | Giá trị bị tăng lại khi callback chạy lại |
-| Ghi file | Không | File không được transaction Neo4j quản lý |
-| Ghi outbox node trong cùng transaction | Có | Ý định phát sự kiện commit cùng dữ liệu nghiệp vụ |
+| Running Cypher in the transaction | Yes | Committed/rolled back with the transaction |
+| Computing values from read data | Yes | Safe as long as no external state is mutated |
+| Generating a random UUID | Should be generated before callback if stability is needed | Retries could generate different IDs |
+| Reading system clock | Should capture a stable timestamp before callback if a single instant matters | Retries could produce different timestamps |
+| Sending emails | No | Cannot roll back; may send duplicates |
+| Calling HTTP APIs | No | External systems do not join Neo4j transactions |
+| Sending to a message broker | No | May publish before rollback or publish duplicates |
+| Incrementing static or global variables | No | Values increment again on callback re-execution |
+| Writing files | No | Files are not managed by Neo4j transactions |
+| Writing an outbox node in the same transaction | Yes | Event publishing intent commits alongside business data |
 
-Không dùng biến mutable bên ngoài callback làm nguồn sự thật. Nếu callback cần dữ liệu như orderId, timestamp hoặc idempotency key, hãy tạo hoặc nhận chúng trước callback rồi truyền vào dưới dạng giá trị ổn định.
+Do not use mutable variables outside the callback as a source of truth. If the callback needs data like `orderId`, `timestamp`, or `idempotencyKey`, generate or receive them before the callback and pass them in as stable values.
 
-## 11. Các tình huống cần xử lý
+## 11. Scenarios to Handle
 
-| Tình huống | Rủi ro | Cách xử lý |
+| Scenario | Risk | How to Handle |
 |---|---|---|
-| Driver retry transaction | Callback chạy nhiều lần | Thiết kế callback idempotent |
-| Client gửi lại cùng request | Tạo order hoặc trừ tồn kho hai lần | Dùng idempotency key |
-| Hai request cùng key đến đồng thời | Tạo command trùng | Unique constraint và transaction |
-| Cùng key nhưng payload khác | Trả nhầm kết quả của request cũ | So sánh payload/fingerprint và trả conflict |
-| Commit thành công nhưng response bị mất | Client tưởng thất bại rồi gửi lại | Trả kết quả cũ theo key |
-| Email gửi trước rollback | Người nhận nhận email cho order không tồn tại | Dùng outbox |
-| Worker gửi message rồi crash | Message có thể được gửi lại | Consumer deduplicate eventId |
-| Worker crash trước khi gửi message | Sự kiện bị bỏ sót nếu không có outbox | Lưu outbox trong transaction |
-| Retry sau thời gian dài | Key đã bị xóa, request bị xử lý lại | Giữ key theo chính sách retention phù hợp |
+| Driver retries transaction | Callback runs multiple times | Design idempotent callbacks |
+| Client resends the same request | Creates order or deducts stock twice | Use an idempotency key |
+| Two requests with the same key arrive concurrently | Creates duplicate commands | Unique constraint and transaction |
+| Same key but different payload | Wrongly returns result of old request | Compare payload/fingerprint and return conflict |
+| Commit succeeded but response lost | Client assumes failure and resends | Return old result by key |
+| Email sent before rollback | Recipient receives email for non-existent order | Use an outbox |
+| Worker sends message then crashes | Message may be resent | Consumer deduplicates `eventId` |
+| Worker crashes before sending message | Event is lost without outbox | Persist outbox inside the transaction |
+| Retry after a long time | Key was purged, request re-processed | Retain keys per an appropriate retention policy |
 
-## 12. Kiểm thử idempotency và side effect
+## 12. Testing Idempotency and Side Effects
 
-Không chỉ kiểm tra rằng một lần gọi thành công. Hãy kiểm tra việc gọi lặp và gọi đồng thời.
+Do not test only that a single call succeeds. Test repeated calls and concurrent calls.
 
-### Gọi cùng command hai lần
+### Calling the Same Command Twice
 
-Giả sử stock ban đầu là 10 và command đặt 2 sản phẩm.
+Suppose initial stock is 10 and the command orders 2 items.
 
-Sau khi gọi cùng idempotency key hai lần, trạng thái mong đợi:
+After calling with the same idempotency key twice, expected state:
 
-| Dữ liệu | Kết quả |
+| Data | Result |
 |---|---:|
-| Số node Order cho key đó | 1 |
-| Số node ProcessedCommand cho key đó | 1 |
-| Số OutboxEvent OrderCreated | 1 |
-| Stock còn lại | 8 |
-| Order ID trả về ở cả hai lần | Giống nhau |
+| Number of `Order` nodes for that key | 1 |
+| Number of `ProcessedCommand` nodes for that key | 1 |
+| Number of `OutboxEvent` `OrderCreated` nodes | 1 |
+| Remaining stock | 8 |
+| Returned Order ID on both calls | Identical |
 
-### Gọi đồng thời cùng key
+### Calling Concurrently with the Same Key
 
-Tạo hai thread hoặc hai request cùng gửi một idempotency key và cùng payload. Sau khi cả hai hoàn tất:
+Create two threads or two requests sending the same idempotency key and payload concurrently. After both finish:
 
-- Chỉ có một command được ghi nhận.
-- Chỉ có một order được tạo.
-- Tồn kho chỉ bị trừ một lần.
-- Cả hai request nhận cùng orderId hoặc cùng kết quả nghiệp vụ.
+- Only one command is recorded.
+- Only one order is created.
+- Stock is deducted only once.
+- Both requests receive the same `orderId` or the same business outcome.
 
-Unique constraint là phần bảo vệ ở database; kiểm tra bằng code trước khi ghi không đủ để chống race condition vì hai request có thể cùng vượt qua bước kiểm tra. Nếu một request nhận uniqueness conflict, service cần đọc lại command trong transaction mới để trả kết quả đã hoàn tất thay vì tạo một command khác.
+A unique constraint is the database-level safeguard; checking in code before writing is insufficient against race conditions because two requests can both pass the check. If one request hits a uniqueness conflict, the service should re-read the command in a new transaction to return the completed result instead of creating another command.
 
-### Gửi cùng key với payload khác
+### Sending the Same Key with a Different Payload
 
-Gửi lần đầu với quantity bằng 2, lần sau dùng cùng key nhưng quantity bằng 3. Request thứ hai phải bị từ chối. Không trả lại order của payload cũ như thể yêu cầu mới đã được xử lý.
+Send the first request with quantity 2, then send another using the same key with quantity 3. The second request must be rejected. Never return the old payload's order as if the new request succeeded.
 
-### Kiểm tra outbox và consumer
+### Testing Outbox and Consumer
 
-- Tạo Order và OutboxEvent trong cùng transaction.
-- Buộc transaction rollback và xác nhận cả hai không tồn tại.
-- Commit thành công và xác nhận event PENDING tồn tại.
-- Giả lập worker gửi message thành công rồi thất bại trước khi đánh dấu PUBLISHED.
-- Chạy lại worker và xác nhận consumer chỉ áp dụng thay đổi nghiệp vụ một lần.
+- Create `Order` and `OutboxEvent` in the same transaction.
+- Force the transaction to roll back and verify neither exists.
+- Commit successfully and verify the `PENDING` event exists.
+- Simulate a worker sending the message successfully and then failing before marking `PUBLISHED`.
+- Re-run the worker and verify the consumer applies the business change only once.
 
-Nếu có thể, bổ sung fault injection để mô phỏng lỗi transient và quan sát callback được gọi lại. Test nên xác nhận trạng thái cuối cùng của database, không chỉ số lần callback chạy.
+Where possible, add fault injection to simulate transient errors and observe callback re-execution. Tests should verify the final state of the database, not merely the number of times the callback ran.
 
-## 13. Checklist trước khi thêm retry
+## 13. Checklist Before Adding Retries
 
-Trước khi bật retry cho một thao tác SDN hoặc Neo4j Driver, hãy trả lời:
+Before enabling retries for an SDN or Neo4j Driver operation, answer:
 
-1. Command có một idempotency key ổn định không?
-2. Database có uniqueness constraint bảo vệ key không?
-3. Cùng key nhưng payload khác có bị từ chối không?
-4. Các cập nhật tăng/giảm counter có được bảo vệ khỏi xử lý lặp không?
-5. Mọi thay đổi graph cần đi cùng nhau có nằm trong cùng transaction không?
-6. Callback có gọi email, HTTP API, broker hoặc ghi file không?
-7. Timestamp và ID cần ổn định có được tạo bên ngoài callback không?
-8. Outbox event có được ghi cùng transaction nghiệp vụ không?
-9. Consumer có deduplicate theo eventId không?
-10. Test có bao phủ request lặp, request đồng thời và trường hợp response bị mất không?
+1. Does the command have a stable idempotency key?
+2. Does the database have a uniqueness constraint protecting the key?
+3. Is reusing the same key with a different payload rejected?
+4. Are counter increment/decrement updates protected against duplicate execution?
+5. Are all graph changes that belong together inside the same transaction?
+6. Does the callback call email, HTTP APIs, brokers, or file writes?
+7. Are timestamps and IDs requiring stability generated outside the callback?
+8. Is the outbox event written inside the business transaction?
+9. Does the consumer deduplicate by `eventId`?
+10. Do tests cover repeated requests, concurrent requests, and lost response scenarios?
 
-## Kết luận
+## Conclusion
 
-Một transaction callback của Neo4j Java Driver có thể được chạy lại khi driver retry lỗi transient. Vì vậy, callback cần tạo cùng hiệu ứng nghiệp vụ khi chạy nhiều lần với cùng command. MERGE hữu ích cho thao tác có thể chạy lại, nhưng cần khóa ổn định và uniqueness constraint để bảo vệ trước request đồng thời.
+A Neo4j Java Driver transaction callback may be re-executed when the driver retries transient errors. Therefore, the callback must produce the same business effect when run multiple times for the same command. `MERGE` helps repeatable operations, but requires stable keys and uniqueness constraints to protect against concurrent requests.
 
-Dùng idempotency key để nhận diện một yêu cầu, lưu kết quả đã xử lý và từ chối trường hợp tái sử dụng key với payload khác. Giữ email, HTTP API và message broker ngoài transaction callback. Khi cần phát sự kiện sau commit một cách bền vững, ghi outbox event cùng transaction nghiệp vụ và để consumer deduplicate theo eventId.
+Use an idempotency key to identify a request, store the processed result, and reject key reuse with a different payload. Keep emails, HTTP APIs, and message brokers outside transaction callbacks. When durable post-commit event publishing is required, write an outbox event in the same business transaction and have consumers deduplicate by `eventId`.
 
-Trong Spring Data Neo4j, @Transactional quản lý transaction boundary; bản thân annotation không tự động retry method. Hãy xác định rõ retry đến từ Neo4j Driver managed transaction hay từ policy ở tầng ứng dụng, rồi kiểm thử cả đường chạy lặp và tác động phụ bên ngoài.
+In Spring Data Neo4j, `@Transactional` manages transaction boundaries; the annotation itself does not automatically retry methods. Clarify whether retries come from Neo4j Driver managed transactions or an application-layer policy, then test both re-execution paths and external side effects.
 
-## Tài liệu tham khảo
+## References
 
 - [Neo4j Java Driver Manual: Managed transactions and retry behavior](https://neo4j.com/docs/java-manual/current/transactions/)
 - [Neo4j Java Driver API: Session.executeWrite and executeRead](https://neo4j.com/docs/api/java-driver/current/org.neo4j.driver/org/neo4j/driver/Session.html)

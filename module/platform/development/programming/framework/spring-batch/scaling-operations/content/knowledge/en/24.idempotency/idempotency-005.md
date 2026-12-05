@@ -1,37 +1,37 @@
-# Unique key chống ghi trùng trong Spring Batch
+# Unique Keys for Duplicate-Write Prevention in Spring Batch
 
-> **Chương:** Idempotency  
-> **Mục tiêu:** Chọn **unique key theo nghiệp vụ**, thiết lập ràng buộc `PRIMARY KEY`/`UNIQUE` ở database, xử lý an toàn khi nhiều worker ghi đồng thời, và thiết kế writer có thể chạy lại trong các tình huống retry, restart, local partitioning, remote chunking hoặc remote partitioning. Ví dụ dùng **Java 17, Spring Batch 5.2.x, Spring JDBC và PostgreSQL**.
+> **Chapter:** Idempotency  
+> **Objective:** Choose **business-aligned unique keys**, enforce `PRIMARY KEY`/`UNIQUE` constraints in the database, safely handle concurrent writes from multiple workers, and design writers that can be re-executed safely across retries, restarts, local partitioning, remote chunking, or remote partitioning. Examples use **Java 17, Spring Batch 5.2.x, Spring JDBC, and PostgreSQL**.
 
-## 1. Tại sao phải chống ghi trùng ở tầng database?
+## 1. Why prevent duplicate writes at the database layer?
 
-Một job nhập dữ liệu nhận cùng hóa đơn từ hai nguồn: file đối tác và hàng đợi sự kiện. Job sử dụng bốn worker thread để tăng tốc. Trong một lần chạy:
+An ingestion job receives the same invoice from two sources: a partner file and an event queue. The job uses four worker threads to speed up execution. During a run:
 
-1. Worker A nhận sự kiện `E-125`, ghi hóa đơn vào database.
-2. Worker B nhận lại sự kiện `E-125` do broker redelivery.
-3. Worker A commit, nhưng mất reply tới manager.
-4. Manager restart hoặc nguồn phát sự kiện lần nữa, đưa cùng dữ liệu tới worker C.
+1. Worker A receives event `E-125` and writes the invoice to the database.
+2. Worker B receives event `E-125` again due to broker redelivery.
+3. Worker A commits, then loses its reply back to the manager.
+4. The manager restarts or the source replays events, routing the same data to Worker C.
 
-Nếu mỗi worker tạo một ID mới ở database, cùng một sự kiện có thể tạo **ba hàng giống nhau** hoặc — tệ hơn — ba lần cộng tiền vào số dư.
+If each worker generates a fresh database ID, the same event can create **three identical rows** or—even worse—triple-credit an account balance.
 
-**Unique key** là tuyến phòng thủ ở database: một tập giá trị xác định **danh tính duy nhất của đối tượng hoặc sự kiện**. Một `UNIQUE` constraint/index được áp dụng nguyên tử, kể cả khi nhiều thread, JVM hoặc pod cố chèn cùng lúc.
+A **unique key** is the database-layer guardrail: a set of values defining **the unique identity of an entity or event**. A `UNIQUE` constraint/index is enforced atomically, even when multiple threads, JVMs, or pods attempt to insert concurrently.
 
-Với module `SPRING_BATCH_SCALING_OPERATIONS`, điều này quan trọng vì:
+For the `SPRING_BATCH_SCALING_OPERATIONS` module, this matters because:
 
-- **Multi-threaded step:** Nhiều chunk cùng ghi vào một bảng, có thể commit không theo thứ tự đọc.
-- **Parallel steps:** Nhiều nhánh nghiệp vụ có thể gặp cùng business record.
-- **Partitioning:** Partition không giao nhau theo dải đọc vẫn có thể chứa business key trùng nếu dữ liệu đầu vào có duplicate.
-- **Remote chunking:** Message broker có thể giao lại chunk sau khi worker chết hoặc mất ACK/reply.
-- **Remote partitioning:** Một partition được gọi lại hoặc worker cũ tiếp tục chạy sau timeout.
-- **Retry/restart:** Writer có thể được gọi lại cho item đã xử lý, kể cả khi job/step trước đó bị lỗi.
+- **Multi-threaded step:** Multiple chunks write concurrently to the same table and may commit out of read order.
+- **Parallel steps:** Separate business branches can encounter the same business record.
+- **Partitioning:** Partitions with non-overlapping read ranges can still contain duplicate business keys if source data contains duplicates.
+- **Remote chunking:** A message broker can redeliver chunks after worker crashes or lost ACKs/replies.
+- **Remote partitioning:** A partition may be re-dispatched, or a stale worker may keep running after a timeout.
+- **Retry/restart:** A writer may be re-invoked for already-processed items, even after an earlier job/step failed.
 
-**Kết luận ban đầu:** Không dựa duy nhất vào kiểm tra trong Java (`Set`, `synchronized`, `SELECT EXISTS`) để chống ghi trùng trên hệ thống phân tán. Unique constraint tại **hệ thống lưu trữ chịu trách nhiệm cuối cùng** mới là cơ chế phân xử giữa các writer.
+**Initial conclusion:** Never rely solely on in-memory Java checks (`Set`, `synchronized`, `SELECT EXISTS`) to prevent duplicate writes in distributed systems. A unique constraint in the **authoritative storage system** is what arbitrates among concurrent writers.
 
-## 2. Chọn đúng danh tính: Row, sự kiện hay phiên bản?
+## 2. Choosing the right identity: row, event, or version?
 
-Trước khi viết `UNIQUE`, phải quyết định **thế nào là trùng**.
+Before writing `UNIQUE`, decide **what constitutes a duplicate**.
 
-Giả sử một hóa đơn `INV-42` có ba sự kiện hợp lệ:
+Suppose invoice `INV-42` has three valid events:
 
 ```text
 E1: InvoiceCreated(invoice=INV-42, version=1, amount=100)
@@ -39,35 +39,35 @@ E2: InvoiceAdjusted(invoice=INV-42, version=2, amount=120)
 E3: InvoiceCancelled(invoice=INV-42, version=3)
 ```
 
-Nếu bảng lưu **trạng thái hiện tại**, unique key có thể là `(tenant_id, invoice_id)`: mỗi hóa đơn chỉ có một row hiện hành.
+If the table stores **current state**, the unique key might be `(tenant_id, invoice_id)`: one active row per invoice.
 
-Nếu bảng lưu **lịch sử sự kiện**, unique key có thể là `(tenant_id, source_system, event_id)` hoặc `(tenant_id, invoice_id, version)`: cùng hóa đơn có **nhiều sự kiện hợp lệ**.
+If the table stores **event history**, the unique key might be `(tenant_id, source_system, event_id)` or `(tenant_id, invoice_id, version)`: the same invoice has **multiple valid events**.
 
-Nếu bảng lưu **dòng tiền**, khóa thường là event ID/transfer ID ổn định; chống trùng chỉ bằng account ID sẽ ngăn cả những giao dịch mới hợp lệ.
+If the table stores **ledger cash flows**, the key is usually a stable event ID/transfer ID; deduplicating by account ID alone would block legitimate future transactions.
 
-| Dữ liệu đích | Ví dụ unique key | Đảm bảo | Không đảm bảo |
+| Target data | Example unique key | Guarantees | Does NOT guarantee |
 | --- | --- | --- | --- |
-| Trạng thái hóa đơn hiện tại | `tenant_id, invoice_id` | Một row hiện tại cho một hóa đơn | Sự kiện mới đến có đúng thứ tự không |
-| Lịch sử thay đổi hóa đơn | `tenant_id, source_system, event_id` | Một event chỉ xuất hiện một lần | Hai event khác ID nhưng cùng bản chất không bị lặp |
-| Hàng nhập từ snapshot bất biến | `snapshot_id, source_row_id` | Một dòng nguồn không nhập hai lần trong snapshot | Cùng dữ liệu ở snapshot khác có thể vẫn xuất hiện |
-| Lệnh chuyển tiền | `tenant_id, transfer_request_id` | Một yêu cầu chuyển tiền có một lần ghi nhận | Không tự chống lần gọi API ngoài DB |
-| CDC event | `source_system, table_key, change_sequence` | Không có hai row cho cùng biến đổi | Thứ tự và nội dung được kiểm tra ở nơi khác |
-| Remote chunk request | `step_execution_id, chunk_sequence` | Phát hiện cùng request bị giao lại | Restart đọc cùng item vào chunk mới sẽ có ID khác |
+| Current invoice state | `tenant_id, invoice_id` | One current row per invoice | Whether newer events arrive in order |
+| Invoice change history | `tenant_id, source_system, event_id` | Each event appears at most once | That two differently ID'd events aren't semantically redundant |
+| Rows imported from immutable snapshot | `snapshot_id, source_row_id` | One source row isn't imported twice within a snapshot | The same data might appear in another snapshot |
+| Money transfer request | `tenant_id, transfer_request_id` | One transfer request is recorded once | Does not prevent external API calls outside the DB |
+| CDC event | `source_system, table_key, change_sequence` | No two rows for the same change | Ordering and payload validity checked elsewhere |
+| Remote chunk request | `step_execution_id, chunk_sequence` | Detects redelivery of the exact same request | Restarts re-grouping items into new chunks get new IDs |
 
-**Hai câu hỏi cần hỏi người thiết kế nghiệp vụ:**
+**Two questions to ask business stakeholders:**
 
-1. **Cùng khóa, cùng payload:** Đây có phải duplicate có thể bỏ qua an toàn?
-2. **Cùng khóa, payload khác:** Đây là sự kiện cập nhật hợp lệ, vi phạm dữ liệu hay nguồn phát ID không nhất quán?
+1. **Same key, same payload:** Is this a duplicate that can be safely ignored?
+2. **Same key, different payload:** Is this a valid update event, a data quality violation, or an inconsistent upstream ID generator?
 
-Không thể trả lời cả hai câu hỏi chỉ bằng một câu lệnh `ON CONFLICT DO NOTHING`.
+You cannot answer both questions with a single `ON CONFLICT DO NOTHING` statement alone.
 
-### Natural key, composite key và surrogate key
+### Natural keys, composite keys, and surrogate keys
 
-- **Natural/business key:** ID nguồn hoặc giá trị định danh có ý nghĩa nghiệp vụ, ổn định khi replay.
-- **Composite key:** Nhiều cột ghép lại (`tenant_id` + `source_system` + `event_id`) khi một ID chỉ duy nhất trong một miền.
-- **Surrogate key:** ID nội bộ như `BIGSERIAL`/UUID của row; hữu ích cho quan hệ, nhưng **không thay thế unique business key** nếu được cấp mới ở mỗi lần ghi.
+- **Natural/business key:** Source ID or domain identifier that stays stable across replays.
+- **Composite key:** Multiple columns combined (`tenant_id` + `source_system` + `event_id`) when an ID is unique only within a namespace.
+- **Surrogate key:** Internal row ID such as `BIGSERIAL`/UUID; helpful for relations, yet **never replaces a unique business key** if regenerated on every write attempt.
 
-Ví dụ:
+Example:
 
 ```sql
 CREATE TABLE invoice_event (
@@ -84,11 +84,11 @@ CREATE TABLE invoice_event (
 );
 ```
 
-`id` là surrogate primary key; `uk_invoice_event_identity` bảo vệ **danh tính sự kiện nguồn**. Nếu hai worker cùng gửi `tenant=A, source=ERP, event=E-1`, unique constraint chỉ cho phép một bản ghi mang danh tính ấy.
+`id` is the surrogate primary key; `uk_invoice_event_identity` protects **source event identity**. If two workers both submit `tenant=A, source=ERP, event=E-1`, the unique constraint permits only one record with that identity.
 
-## 3. Điều gì xảy ra khi hai worker INSERT cùng khóa?
+## 3. What happens when two workers INSERT the same key?
 
-Giả sử worker A và B cùng chèn event `E-1` vào PostgreSQL, dùng hai transaction độc lập:
+Suppose workers A and B concurrently insert event `E-1` into PostgreSQL using two independent transactions:
 
 ```mermaid
 sequenceDiagram
@@ -97,25 +97,25 @@ sequenceDiagram
     participant DB as PostgreSQL
     A->>DB: BEGIN; INSERT key=E-1
     B->>DB: BEGIN; INSERT key=E-1
-    Note over B,DB: B có thể chờ unique-key lock của A
+    Note over B,DB: B may wait on A's unique-key lock
     A->>DB: COMMIT
     DB-->>B: unique conflict / ON CONFLICT branch
-    B->>DB: Đối chiếu payload và xử lý duplicate
-    B->>DB: COMMIT hoặc ROLLBACK
+    B->>DB: Compare payload and handle duplicate
+    B->>DB: COMMIT or ROLLBACK
 ```
 
-Nếu A **ROLLBACK** thay vì COMMIT, B có thể tiếp tục và chèn thành công. Database quyết định điều này bằng **unique index + cơ chế giao dịch**, không cần một `synchronized` chung giữa JVM.
+If A performs **ROLLBACK** instead of COMMIT, B can proceed and insert successfully. The database resolves this via the **unique index + transaction mechanics**, without any cross-JVM `synchronized` block.
 
-Cần phân biệt hai cách ghi:
+Distinguish two write styles:
 
 ```sql
--- A. Không xử lý xung đột: duplicate gây lỗi.
+-- A. No conflict clause: duplicates raise an error.
 INSERT INTO invoice_event (
     tenant_id, source_system, event_id,
     invoice_id, amount, payload_sha256
 ) VALUES (?, ?, ?, ?, ?, ?);
 
--- B. Có conflict policy: duplicate không làm INSERT lần nữa.
+-- B. With conflict policy: duplicates do not insert again.
 INSERT INTO invoice_event (
     tenant_id, source_system, event_id,
     invoice_id, amount, payload_sha256
@@ -124,11 +124,11 @@ ON CONFLICT (tenant_id, source_system, event_id)
 DO NOTHING;
 ```
 
-Ở trường hợp A, PostgreSQL thường báo SQLSTATE `23505`; Spring JDBC có thể chuyển thành `DuplicateKeyException` nếu dùng exception translation phù hợp. Trên PostgreSQL, một lỗi SQL trong transaction thông thường có thể đưa transaction vào trạng thái lỗi cho đến khi rollback; vì vậy **không nên bắt `DuplicateKeyException` rồi tiếp tục SQL trong cùng transaction như thể không có chuyện gì**. Nếu duplicate là trường hợp được chấp nhận, câu lệnh `ON CONFLICT` thích hợp hơn.
+In case A, PostgreSQL typically reports SQLSTATE `23505`; Spring JDBC can translate this to `DuplicateKeyException` when configured with appropriate exception translation. In PostgreSQL, an unhandled SQL error inside a standard transaction puts the transaction into an aborted state until rollback; therefore **never catch `DuplicateKeyException` and keep issuing SQL in the same transaction as if nothing happened**. When duplicates are acceptable, `ON CONFLICT` is the right approach.
 
-Ở trường hợp B, kết quả insert có thể là **0 row** khi duplicate. Nhưng kết quả ấy **chưa chứng minh payload tương đương** — phải kiểm tra giá trị hoặc hash đã lưu nếu nghiệp vụ yêu cầu.
+In case B, the insert count can be **0 rows** on duplicate. However, that count **does not prove payload equivalence**—compare stored fields or hashes when business rules require it.
 
-### Vì sao SELECT trước INSERT vẫn có race?
+### Why SELECT before INSERT still races
 
 ```text
 A: SELECT EXISTS(key=E-1) → false
@@ -137,27 +137,27 @@ A: INSERT(E-1)
 B: INSERT(E-1) → conflict
 ```
 
-Hai lệnh `SELECT` có thể nhìn thấy trạng thái trước khi bên kia commit. Không dùng logic “kiểm tra trước, rồi cứ insert vì chắc chưa có”. Có thể dùng `SELECT` như **tối ưu sớm**, nhưng unique constraint/UPSERT vẫn phải là **tuyến kiểm tra cuối cùng**.
+Both `SELECT` statements can observe the state before the other commits. Never rely on "check first, then assume insert is safe". You may use `SELECT` as an **early optimization**, yet a unique constraint/UPSERT must remain the **final verification gate**.
 
-Tương tự, một `ConcurrentHashMap` chỉ bảo vệ bộ nhớ của **một JVM**; nó mất sau restart và không đồng bộ giữa pod.
+Similarly, a `ConcurrentHashMap` protects only **one JVM's** memory; it vanishes on restart and is not shared across pods.
 
-## 4. Thiết kế UNIQUE đúng: NULL, chuẩn hóa chữ và phạm vi tenant
+## 4. Designing UNIQUE properly: NULLs, case normalization, and tenant scope
 
-Một unique constraint chỉ hữu ích khi cột khóa phản ánh chính xác danh tính.
+A unique constraint works only when key columns faithfully represent identity.
 
-### NULL không mặc nhiên là một giá trị giống nhau
+### NULL is not treated as equal by default
 
-Trong PostgreSQL theo semantics mặc định, `UNIQUE(email)` **có thể cho phép nhiều row có `email IS NULL`**. Nếu cột là một phần bắt buộc của khóa nghiệp vụ, hãy dùng `NOT NULL`.
+In PostgreSQL's default semantics, `UNIQUE(email)` **allows multiple rows with `email IS NULL`**. If a column is a required part of the business key, declare it `NOT NULL`.
 
 ```sql
--- Không nên để event_id có NULL nếu nó dùng để dedup.
+-- Avoid nullable event_id if used for deduplication.
 CREATE TABLE bad_event (
     tenant_id VARCHAR(64) NOT NULL,
     event_id VARCHAR(128),
     UNIQUE (tenant_id, event_id)
 );
 
--- Tốt hơn khi event_id bắt buộc:
+-- Better when event_id is mandatory:
 CREATE TABLE good_event (
     tenant_id VARCHAR(64) NOT NULL,
     event_id VARCHAR(128) NOT NULL,
@@ -165,37 +165,37 @@ CREATE TABLE good_event (
 );
 ```
 
-PostgreSQL 15+ có `UNIQUE NULLS NOT DISTINCT` nếu nghiệp vụ thật sự muốn coi NULL là bằng nhau. Tuy nhiên **không dùng NULL để biểu diễn event ID chưa biết** rồi hy vọng unique index giải quyết việc định danh; tốt hơn là fail validation hoặc đưa record vào quarantine.
+PostgreSQL 15+ supports `UNIQUE NULLS NOT DISTINCT` if the domain truly intends NULLs to collide. Still, **never use NULL to represent an unknown event ID** hoping the unique index will enforce identity; fail validation or quarantine the record instead.
 
-### Case, Unicode và khoảng trắng
+### Case, Unicode, and whitespace
 
-`ERP-42` và `erp-42` có phải cùng event không? Nếu có, phải chuẩn hóa theo **hợp đồng nguồn** trước khi ghi hoặc dùng một biểu thức/index phù hợp.
+Are `ERP-42` and `erp-42` the same event? If so, normalize per the **source contract** before writing or use an expression index.
 
 ```sql
--- Ví dụ khi business identity quy định email không phân biệt chữ hoa:
+-- Example when business identity defines email as case-insensitive:
 CREATE UNIQUE INDEX uk_user_email_canonical
 ON customer_account (tenant_id, LOWER(TRIM(email)));
 ```
 
-Trước khi sử dụng, phải quyết định quy tắc Unicode, locale, normalization và các trường hợp email/domain. Tránh mặc định `lowercase()` mọi business ID: nhiều hệ thống coi `AbC` và `abc` là hai khóa khác nhau.
+Before adopting this, settle rules for Unicode, locale, normalization, and email/domain edge cases. Avoid blindly calling `lowercase()` on every business ID: many systems treat `AbC` and `abc` as distinct keys.
 
-**Đầu vào khác nhau nhưng bị chuẩn hóa thành cùng khóa** có thể là lỗi do dữ liệu không nhất quán; cần phát hiện và báo cáo. Nếu index dùng biểu thức, mệnh đề `ON CONFLICT` và truy vấn của writer phải tương thích với index, không giả định conflict target trên tên cột thô là đủ.
+**Distinct inputs normalizing to the same key** can indicate inconsistent source data; detect and report them. If an index uses expressions, the `ON CONFLICT` target and writer queries must match the index definition rather than assuming raw column names suffice.
 
-### Luôn xác định miền duy nhất
+### Always define the uniqueness domain
 
-`event_id=123` của tenant A và tenant B có thể là hai sự kiện khác nhau. Nếu schema chỉ có `UNIQUE(event_id)`, bạn có thể **chặn nhầm** dữ liệu hợp lệ của tenant B.
+`event_id=123` for tenant A and tenant B may be two unrelated events. If your schema only enforces `UNIQUE(event_id)`, you will **wrongly block** legitimate data from tenant B.
 
-Tương tự, nhiều nguồn `ERP` và `CRM` cùng phát `E-100` có thể không liên quan. Composite key phải phản ánh namespace thực tế; không thêm tenant/source vào khóa nếu hệ thống nguồn cam kết ID toàn cục và nghiệp vụ không cần, nhưng phải đưa vào khi ID chỉ unique theo phạm vi.
+Likewise, `ERP` and `CRM` systems both emitting `E-100` may be unrelated. Composite keys must reflect the actual namespace; omit tenant/source only if upstream guarantees global IDs and business rules confirm it, and include them whenever IDs are scoped.
 
-## 5. Ba chiến lược xử lý xung đột
+## 5. Three conflict-handling strategies
 
-| Chiến lược | SQL/ý tưởng | Dùng khi | Rủi ro |
+| Strategy | SQL / idea | When to use | Risk |
 | --- | --- | --- | --- |
-| **Fail fast** | `INSERT`, duplicate ném exception | Duplicate là lỗi chất lượng dữ liệu | Cần xử lý transaction rollback |
-| **Ignore equivalent duplicate** | `ON CONFLICT DO NOTHING` rồi đối chiếu payload | Một event đã áp dụng có thể được gửi lại | Che giấu payload khác nếu bỏ bước so sánh |
-| **Upsert state** | `ON CONFLICT DO UPDATE` có điều kiện | Cùng đối tượng có các bản cập nhật hợp lệ | Ghi đè dữ liệu mới hơn nếu không có version guard |
+| **Fail fast** | `INSERT`, duplicate throws exception | Duplicates indicate a data-quality violation | Requires proper transaction rollback handling |
+| **Ignore equivalent duplicate** | `ON CONFLICT DO NOTHING`, then compare payload | Already-applied events may be redelivered | Masks differing payloads if comparison is skipped |
+| **Upsert state** | Conditional `ON CONFLICT DO UPDATE` | Same entity receives valid updates | Overwrites newer data if version guard is missing |
 
-### Chiến lược 1 — Fail fast
+### Strategy 1 — Fail fast
 
 ```sql
 INSERT INTO invoice_event (
@@ -204,9 +204,9 @@ INSERT INTO invoice_event (
 ) VALUES (?, ?, ?, ?, ?, ?);
 ```
 
-Nếu duplicate được coi là vi phạm, để exception làm fail chunk/step hoặc đưa vào chính sách skip **chính xác theo nghiệp vụ**. Không đánh dấu `DuplicateKeyException` là skippable cho toàn bộ job nếu một duplicate biểu thị lỗi logic nghiêm trọng.
+If duplicates are violations, let the exception fail the chunk/step or route it to a **domain-accurate** skip policy. Never mark `DuplicateKeyException` globally skippable across the entire job if duplicates signal serious logic errors.
 
-### Chiến lược 2 — Chấp nhận duplicate tương đương
+### Strategy 2 — Accept equivalent duplicates
 
 ```sql
 INSERT INTO invoice_event (
@@ -217,11 +217,11 @@ ON CONFLICT (tenant_id, source_system, event_id)
 DO NOTHING;
 ```
 
-Sau khi update count bằng `0`, đọc `payload_sha256`/các field cần so sánh từ row đang tồn tại. **Chỉ no-op nếu nội dung tương đương**. Nếu payload khác, báo conflict — đừng lặng lẽ coi đó là redelivery hợp lệ.
+When update count equals `0`, query `payload_sha256`/comparable fields from the existing row. **No-op only if content is equivalent**. If payloads differ, raise a conflict—never silently treat it as a valid redelivery.
 
-### Chiến lược 3 — Chỉ cập nhật state khi version mới hơn
+### Strategy 3 — Update state only for newer versions
 
-Với bảng `invoice_current` chứa một hàng cho mỗi invoice:
+For an `invoice_current` table holding one row per invoice:
 
 ```sql
 CREATE TABLE invoice_current (
@@ -233,7 +233,7 @@ CREATE TABLE invoice_current (
 );
 ```
 
-Dùng upsert có điều kiện:
+Use a conditional upsert:
 
 ```sql
 INSERT INTO invoice_current (
@@ -246,13 +246,13 @@ SET source_version = EXCLUDED.source_version,
 WHERE invoice_current.source_version < EXCLUDED.source_version;
 ```
 
-Nếu version 4 đã commit, retry version 3 sẽ không ghi đè version 4. Nhưng update count 0 có thể là **bản cũ** hoặc **cùng version**. Trường hợp cùng version nhưng payload khác vẫn phải được kiểm tra và cảnh báo.
+If version 4 already committed, retrying version 3 will not overwrite version 4. Still, an update count of 0 could mean either an **older version** or **the same version**. Same-version differing payloads must still be checked and alerted.
 
-Đây là mô hình **projection có version**, không thay thế ledger theo từng event nếu một event còn có side effect khác, và cũng không tự xử lý yêu cầu các version phải đi liên tục, không bỏ số.
+This is a **versioned projection** model; it does not replace an event-level ledger when events carry additional side effects, nor does it automatically enforce contiguous version numbers without gaps.
 
-## 6. Một ví dụ tính toán: Duplicate không được cộng tiền hai lần
+## 6. Numeric example: duplicates must not double-credit balances
 
-Một ví dụ nguy hiểm:
+A dangerous statement:
 
 ```sql
 UPDATE account_balance
@@ -260,29 +260,29 @@ SET balance = balance + 500
 WHERE account_id = 'A-1';
 ```
 
-Nếu chunk chứa sự kiện `TRANSFER-99` được thực thi lại, lệnh `UPDATE` cộng **lại 500**. Unique key trên `account_balance.account_id` không ngăn được hành vi này, vì update của row hợp lệ không vi phạm unique key.
+If the chunk carrying event `TRANSFER-99` re-executes, this `UPDATE` adds **500 again**. A unique key on `account_balance.account_id` cannot prevent this, because updating a valid row does not violate uniqueness.
 
-Muốn tránh duplicate effect, cần dùng **khóa của hành động** và làm cho việc ghi nhận hành động cùng effect trở thành một transaction:
+To stop duplicate effects, key by **the action identity** and commit recording the action alongside the effect in one transaction:
 
 ```mermaid
 flowchart TD
     EVT["Payment event<br/>eventId=TRANSFER-99"] --> TX["BEGIN database transaction"]
-    TX --> INS["INSERT vào transfer_event<br/>UNIQUE(tenant, transferId)"]
-    INS --> D{"Insert được 1 row?"}
-    D -->|Có| BAL["UPDATE account_balance<br/>balance = balance + amount"]
-    D -->|Không| CHECK{"Payload hash tương đương?"}
-    CHECK -->|Có| NOOP["Không cộng lại"]
-    CHECK -->|Không| ERR["Fail do ID conflict"]
-    BAL --> COMMIT["COMMIT cùng transaction"]
+    TX --> INS["INSERT into transfer_event<br/>UNIQUE(tenant, transferId)"]
+    INS --> D{"Inserted 1 row?"}
+    D -->|Yes| BAL["UPDATE account_balance<br/>balance = balance + amount"]
+    D -->|No| CHECK{"Payload hash equivalent?"}
+    CHECK -->|Yes| NOOP["Do not credit again"]
+    CHECK -->|No| ERR["Fail due to ID conflict"]
+    BAL --> COMMIT["COMMIT same transaction"]
     NOOP --> COMMIT
     ERR --> RB["ROLLBACK"]
 ```
 
-**Điểm cần nhớ:** Unique key chỉ ngăn trùng **đối tượng mà nó ràng buộc**. Nó không tự ngăn side effect nằm ở một bảng khác, HTTP API hoặc message broker. Muốn dùng unique event key làm cổng thực thi, tất cả side effect **được mong đợi nguyên tử** phải nằm trong cùng transaction với lần ghi event; còn side effect bên ngoài cần idempotency/outbox riêng.
+**Remember:** A unique key prevents duplication **only on the entity it constrains**. It does not automatically prevent side effects in another table, HTTP API, or message broker. To use a unique event key as an execution gate, all **expected-atomic** side effects must share the same transaction as the event insert; external side effects require dedicated idempotency/outbox handling.
 
-## 7. Ví dụ Java Spring Batch 5.2: Writer chống trùng theo business key
+## 7. Java Spring Batch 5.2 example: business-key duplicate-safe writer
 
-Bài này dùng bảng `invoice_event` ở phần 2. Mỗi event có định danh và fingerprint bất biến, writer chèn trực tiếp vào **bảng kết quả nghiệp vụ**. Vì vậy không cần một bảng marker riêng cho ví dụ này.
+This section uses the `invoice_event` table from Section 2. Because each event has an immutable identity and fingerprint, the writer inserts directly into the **business target table**, eliminating the need for a separate marker table here.
 
 ```java
 package com.example.batch.idempotency;
@@ -339,8 +339,8 @@ public class UniqueKeyInvoiceWriterConfig {
                     event.payloadSha256());
 
                 if (rows == 1) {
-                    // Event hoàn toàn mới. Insert tham gia transaction
-                    // của chunk khi DataSource được cấu hình đúng.
+                    // Brand-new event. Insert participates in the chunk
+                    // transaction when the DataSource is configured properly.
                     continue;
                 }
 
@@ -349,7 +349,7 @@ public class UniqueKeyInvoiceWriterConfig {
                             "Unexpected insert count: " + rows);
                 }
 
-                // Conflict: xác nhận là cùng event và cùng nội dung.
+                // Conflict: verify it is the same event with identical content.
                 String storedHash = jdbc.queryForObject("""
                     SELECT payload_sha256
                     FROM invoice_event
@@ -366,7 +366,7 @@ public class UniqueKeyInvoiceWriterConfig {
                     throw new ConflictingDuplicateException(event.eventId());
                 }
 
-                // Same event đã tồn tại: không ghi row thứ hai.
+                // Same event already exists: do not insert a second row.
             }
         };
     }
@@ -391,27 +391,27 @@ public class UniqueKeyInvoiceWriterConfig {
 }
 ```
 
-### Điều gì đã được bảo vệ?
+### What is protected?
 
-- `UNIQUE (tenant_id, source_system, event_id)` có tác dụng giữa **nhiều thread/JVM**.
-- `ON CONFLICT DO NOTHING` giúp duplicate không làm PostgreSQL transaction rơi vào trạng thái lỗi vì `23505`.
-- `rows=0` và hash bằng nhau → coi là **duplicate delivery tương đương**.
-- `rows=0` và hash khác nhau → **conflict**; ném exception để không âm thầm mất dữ liệu.
-- Nếu writer được gọi lại sau rollback/restart, cùng event không được chèn hai lần, trong điều kiện khóa/hợp đồng nguồn ổn định.
+- `UNIQUE (tenant_id, source_system, event_id)` works across **multiple threads and JVMs**.
+- `ON CONFLICT DO NOTHING` prevents duplicates from throwing `23505` and poisoning the PostgreSQL transaction.
+- `rows=0` with matching hashes → treated as an **equivalent duplicate delivery**.
+- `rows=0` with differing hashes → **conflict**; throws an exception to avoid silently losing data changes.
+- If the writer is re-invoked after rollback/restart, the same event is never inserted twice, assuming stable keys and source contracts.
 
-### Giới hạn của ví dụ
+### Limitations of this example
 
-1. Phải có bean `JdbcTemplate`, schema PostgreSQL, JobRepository, transaction manager, reader và job. Writer trên **không phải một ứng dụng đầy đủ**.
-2. Hash được tính sẵn từ **canonical payload**. Để phát hiện bất kỳ field nghiệp vụ nào thay đổi, canonicalization phải bao gồm **đầy đủ các field quan trọng**, nhất quán về encoding, scale số thập phân và thứ tự dữ liệu.
-3. `JdbcTemplate` phải dùng datasource do `PlatformTransactionManager` của chunk quản lý. Nếu không, JDBC writes có thể auto-commit ngoài chunk.
-4. Chống duplicate ở bảng này không tự ngăn các thao tác ngoài DB như gửi email hoặc thu tiền.
-5. Mẫu kỳ vọng row đã commit với cùng key không bị **xóa** đồng thời trước lúc kiểm tra hash. Nếu có cleanup/retention, phải định nghĩa khóa/retention và đường xử lý khi `SELECT` không tìm thấy row.
-6. `ON CONFLICT DO NOTHING` được áp dụng cho conflict target được khai báo; lỗi unique ở **constraint khác** vẫn có thể ném exception. Đó thường là hành vi tốt vì giúp phát hiện xung đột nghiệp vụ khác.
-7. Đoạn code dùng mỗi item một lệnh `INSERT` và có thêm `SELECT` cho duplicate để làm rõ logic. Khi dữ liệu rất lớn, cân nhắc JDBC batching/staging và đo hiệu năng, nhưng không bỏ kiểm tra conflict khác nội dung.
+1. Requires `JdbcTemplate`, PostgreSQL schema, `JobRepository`, transaction manager, reader, and job beans. The writer above is **not a complete standalone application**.
+2. The hash is precomputed from a **canonical payload**. To catch changes in any business field, canonicalization must include **all critical fields** with consistent encoding, decimal scale, and ordering.
+3. `JdbcTemplate` must use the datasource managed by the chunk's `PlatformTransactionManager`. Otherwise JDBC writes may autocommit outside the chunk.
+4. Preventing duplicates in this table does not automatically guard external actions like sending emails or charging cards.
+5. The pattern assumes a committed row with the same key is not concurrently **deleted** before the hash check. If cleanup/retention runs, define locking/retention rules and handle `SELECT` finding zero rows.
+6. `ON CONFLICT DO NOTHING` applies only to the declared conflict target; violations on **other unique constraints** still throw exceptions. That is usually desirable because it surfaces unrelated domain conflicts.
+7. The code executes one `INSERT` per item plus a `SELECT` on duplicate for clarity. At very high volume, evaluate JDBC batching/staging and benchmark performance without sacrificing differing-payload conflict checks.
 
-## 8. Đưa ItemWriter vào chunk Step
+## 8. Wiring ItemWriter into a chunk Step
 
-Một step tối thiểu cho writer ở trên:
+A minimal step for the writer above:
 
 ```java
 import org.springframework.batch.core.Step;
@@ -442,22 +442,22 @@ Step importInvoiceEventsStep(
 }
 ```
 
-Giả định reader do ứng dụng cung cấp, trả `InvoiceEvent` đúng schema nguồn. Spring Batch quản lý chunk transaction; nếu writer ném exception chưa được skip/retry, transaction rollback và step có thể `FAILED`.
+Assumes the application supplies a reader emitting `InvoiceEvent` records matching the source schema. Spring Batch manages the chunk transaction; if the writer throws an unskipped/unretried exception, the transaction rolls back and the step may become `FAILED`.
 
-**Không bắt buộc bật `faultTolerant()` để có idempotency.** Đây là hai lớp độc lập:
+**Enabling `faultTolerant()` is not required for idempotency.** These are two independent layers:
 
-- **Unique key/idempotency:** Dù writer có bị gọi lại bao nhiêu lần, duplicate effect không phát sinh.
-- **Retry/skip:** Lỗi nào được thử lại/bỏ qua và trong giới hạn bao nhiêu.
+- **Unique key/idempotency:** No matter how often the writer is re-invoked, duplicate effects do not occur.
+- **Retry/skip:** Which exceptions are retried or skipped and within what limits.
 
-Một lỗi `ConflictingDuplicateException` thường nên **fail/quarantine**, không tự chuyển thành skip im lặng. Một lỗi database transient phù hợp có thể retry hữu hạn nếu writer an toàn lặp.
+A `ConflictingDuplicateException` should normally **fail/quarantine** rather than be silently skipped. Transient database errors can be retried within bounds when the writer is safe to repeat.
 
-## 9. Dùng JdbcBatchItemWriter: Cẩn thận với update count bằng 0
+## 9. Using JdbcBatchItemWriter: watch out for update counts of 0
 
-Khi dữ liệu sạch rất lớn, `JdbcBatchItemWriter` giúp gửi nhiều statement theo cơ chế JDBC batch. Với SQL `ON CONFLICT DO NOTHING`, **item trùng có thể trả update count = 0**.
+On huge clean datasets, `JdbcBatchItemWriter` sends multiple statements via JDBC batching. With `ON CONFLICT DO NOTHING`, **duplicate items can return an update count of 0**.
 
-`JdbcBatchItemWriter` trong Spring Batch 5.2 có tùy chọn **`assertUpdates`**, mặc định kỳ vọng statement cập nhật được row theo hợp đồng writer. Nếu cho phép no-op duplicate, cần chủ động xét tùy chọn này.
+In Spring Batch 5.2, `JdbcBatchItemWriter` exposes **`assertUpdates`**, which by default expects statements to update rows per the writer contract. If duplicate no-ops are allowed, explicitly evaluate this setting.
 
-Ví dụ chỉ dành cho nguồn **đã có quy ước duplicate tương đương và đã được kiểm soát**:
+Example strictly for sources **with an agreed equivalent-duplicate contract under control**:
 
 ```java
 import javax.sql.DataSource;
@@ -493,17 +493,17 @@ JdbcBatchItemWriter<UniqueKeyInvoiceWriterConfig.InvoiceEvent>
                             .addValue("invoiceId", item.invoiceId())
                             .addValue("amount", item.amount())
                             .addValue("payloadSha256", item.payloadSha256()))
-            // 0 affected rows là khả năng được thiết kế do dedup.
+            // 0 affected rows is an expected outcome of deduplication.
             .assertUpdates(false)
             .build();
 }
 ```
 
-**Đổi lại:** `assertUpdates(false)` giúp writer chấp nhận count 0 nhưng **không so sánh `payload_sha256` khi duplicate**. Nó cũng có thể che một số tình huống update count không như mong muốn. Chỉ dùng nếu duplicate khác payload đã được loại trừ bằng hợp đồng, hoặc có **bước đối soát/validation** thực sự phát hiện conflict. Với dữ liệu tiền tệ/audit nghiêm ngặt, ưu tiên kiểm chứng chặt như `uniqueKeyInvoiceWriter` ở phần 7 hoặc thiết kế batch upsert trả về danh tính những row được/không được ghi để đối chiếu.
+**Trade-off:** `assertUpdates(false)` lets the writer accept a count of 0, yet **does not compare `payload_sha256` on duplicates**. It can also mask unexpected zero-update bugs. Use it only when differing-payload duplicates are ruled out by contract, or paired with a **validation/reconciliation step** that catches conflicts. For strict financial/audit workloads, prefer thorough checks like `uniqueKeyInvoiceWriter` in Section 7 or design a batch upsert returning inserted/conflicted row identities for verification.
 
-Một số JDBC driver trả các giá trị update count đặc biệt khi batch execution; cần kiểm chứng trên phiên bản driver/database đang chạy, thay vì suy từ lý thuyết rằng mỗi item luôn nhận `0` hoặc `1`.
+Some JDBC drivers return special update-count constants during batch execution; verify behavior on your exact driver and database version instead of assuming every item always yields `0` or `1`.
 
-## 10. Unique key trong trường hợp worker bị gọi lại
+## 10. Unique keys when workers are re-invoked
 
 ```mermaid
 flowchart TD
@@ -513,46 +513,46 @@ flowchart TD
     W1 --> DB[("invoice_event<br/>UNIQUE business key")]
     W2 --> DB
     DB --> C{"Insert outcome"}
-    C -->|New| N["Row được insert"]
-    C -->|Duplicate cùng payload| D["No-op"]
-    C -->|Duplicate khác payload| E["Fail / quarantine"]
-    N --> DONE["Commit theo transaction"]
+    C -->|New| N["Row inserted"]
+    C -->|Duplicate, same payload| D["No-op"]
+    C -->|Duplicate, different payload| E["Fail / quarantine"]
+    N --> DONE["Commit in transaction"]
     D --> DONE
 ```
 
 ### Multi-threaded step
 
-Các chunk có transaction độc lập và có thể commit không theo thứ tự đọc. Nếu hai chunk chứa cùng event ID, unique index vẫn phân xử đồng thời. Nhưng reader chia sẻ con trỏ, `ExecutionContext` checkpoint và processor stateless/thread-safe vẫn là vấn đề riêng; unique key **không sửa được mất item do reader race**.
+Chunks have independent transactions and may commit out of read order. If two chunks carry the same event ID, the unique index still arbitrates concurrently. However, shared reader cursors, `ExecutionContext` checkpoints, and stateless/thread-safe processors remain separate concerns; a unique key **cannot fix dropped items caused by reader races**.
 
 ### Parallel steps
 
-Hai flow nghiệp vụ có thể đọc cùng record khi cấu hình input chồng lấn. Unique key ngăn double insert, nhưng việc hai flow cùng cố **cập nhật** một row có thể tạo deadlock hoặc version conflict. Tách phạm vi dữ liệu hoặc chọn business contract rõ ràng.
+Two business flows may read the same record if input configurations overlap. A unique key prevents double inserts, yet two flows concurrently trying to **update** the same row can trigger deadlocks or version conflicts. Separate data ownership or establish explicit business contracts.
 
 ### Local/remote partitioning
 
-Một partition cần có input scope rõ, ví dụ key range hoặc file shard. Unique constraint vẫn cần vì:
+Each partition needs a clear input scope, such as key ranges or file shards. Unique constraints remain necessary because:
 
-- dữ liệu nguồn thực tế có duplicate;
-- range theo partition không tương đương business key;
-- partition có thể được xử lý lại khi crash/restart;
-- hai worker từ xa có thể chạy trùng do timeout/dispatch bug.
+- real-world source data contains duplicates;
+- partition read ranges do not always match business keys;
+- a partition may be reprocessed after crash/restart;
+- two remote workers might run duplicates due to timeouts or dispatch bugs.
 
-Mỗi partition có `StepExecution` riêng, nhưng **khóa idempotency phải theo event**, không theo `StepExecution`.
+Each partition gets its own `StepExecution`, yet **the idempotency key must follow the event**, not `StepExecution`.
 
 ### Remote chunking
 
-Broker có thể giao lại **cùng chunk** khi worker chết trước ACK, kể cả sau DB commit. Unique key nhận diện event đã tồn tại. Không dùng ACK của broker hay `ChunkResponse` làm bằng chứng unique constraint không cần thiết; chúng không đảm bảo exactly-once effect end-to-end.
+Brokers may redeliver **the exact same chunk** if a worker crashes before sending ACK, even after DB commit. Unique keys recognize already-persisted events. Never treat broker ACKs or `ChunkResponse` as a reason to skip unique constraints; they do not provide end-to-end exactly-once guarantees.
 
 ### Restart
 
-Một `JobExecution` mới có thể đọc lại cùng event theo checkpoint. Nếu khóa là `jobExecutionId + rowNumber`, lần restart tạo khóa mới và phát sinh trùng. Dùng source event ID/snapshot version ổn định qua mọi attempt.
+A new `JobExecution` may re-read the same events based on checkpoints. If keys were built from `jobExecutionId + rowNumber`, restarts produce fresh keys and create duplicates. Use source event IDs or snapshot versions that stay immutable across all attempts.
 
-## 11. Chọn unique key cho trạng thái cuối và cho sự kiện là hai việc khác nhau
+## 11. Unique keys for final state vs. events are two separate concerns
 
-Một hệ thống có thể cần **hai unique key** trong hai bảng:
+A system may need **two unique keys** across two tables:
 
 ```sql
--- Lưu mỗi event nguồn đúng một lần.
+-- Store each source event at most once.
 CREATE TABLE invoice_event_history (
     tenant_id VARCHAR(64) NOT NULL,
     event_id VARCHAR(128) NOT NULL,
@@ -563,7 +563,7 @@ CREATE TABLE invoice_event_history (
     UNIQUE (tenant_id, invoice_id, source_version)
 );
 
--- Lưu một trạng thái hiện tại cho mỗi invoice.
+-- Store one current state per invoice.
 CREATE TABLE invoice_current (
     tenant_id VARCHAR(64) NOT NULL,
     invoice_id VARCHAR(128) NOT NULL,
@@ -573,9 +573,9 @@ CREATE TABLE invoice_current (
 );
 ```
 
-`PRIMARY KEY (tenant_id, event_id)` chống một sự kiện bị ghi lặp. `UNIQUE (tenant_id, invoice_id, source_version)` trong history có thể giúp phát hiện hai event cùng tự nhận là cùng một phiên bản invoice.
+`PRIMARY KEY (tenant_id, event_id)` stops the same event from being recorded twice. `UNIQUE (tenant_id, invoice_id, source_version)` in history helps catch two distinct events falsely claiming the same invoice version.
 
-Bảng current chỉ có một row mỗi invoice, nhưng điều kiện version cần bảo vệ khỏi **event cũ tới muộn**:
+The current table keeps one row per invoice, yet a version guard must protect against **stale events arriving late**:
 
 ```sql
 INSERT INTO invoice_current (
@@ -588,57 +588,57 @@ SET source_version = EXCLUDED.source_version,
 WHERE invoice_current.source_version < EXCLUDED.source_version;
 ```
 
-Cần thêm chính sách cho hai event có **cùng version nhưng payload khác nhau** và cho khoảng trống version. Không đánh đồng “unique row” với “state hiện tại luôn chính xác”.
+Add policies for two events carrying **the same version with different payloads** and for version gaps. Never equate "unique row" with "current state is always accurate".
 
-## 12. Transaction boundary: Constraint không thay thế commit nguyên tử
+## 12. Transaction boundaries: constraints do not replace atomic commits
 
-Trong Spring Batch, writer của **một chunk** được gọi trong transaction do step mở, nếu cấu hình theo mô hình chunk imperative chuẩn. Các thao tác JDBC cùng tham gia datasource/transaction manager được commit/rollback chung.
+In Spring Batch, a **chunk's** writer is invoked inside the step's transaction under standard imperative chunk configuration. JDBC operations sharing the same datasource/transaction manager commit or roll back together.
 
-Ví dụ hai cách xử lý khác nhau:
+Comparison of write patterns:
 
-| Cách ghi | Khi transaction rollback | Khả năng duplicate |
+| Write pattern | When transaction rolls back | Duplicate risk |
 | --- | --- | --- |
-| `INSERT invoice_event` trong chunk TX | Row chưa commit bị rollback | Retry có thể insert lại; unique key vẫn bảo vệ khi đã commit |
-| `INSERT invoice_event` qua autocommit ngoài chunk TX | Row có thể đã commit | Framework rollback chunk **không undo row ấy** |
-| `INSERT event` rồi `UPDATE balance` trong cùng DB TX | Hai tác dụng cùng commit/rollback | Có thể bảo vệ balance nếu event là cổng effect |
-| `INSERT event` rồi gọi HTTP API | DB rollback không undo HTTP | Cần idempotency key ở API |
-| Worker `REQUIRES_NEW` ghi event, outer TX ghi effect | Event có thể commit dù effect rollback | Có thể bỏ sót effect khi retry |
+| `INSERT invoice_event` inside chunk TX | Uncommitted row rolls back | Retry can re-insert; unique key still protects committed rows |
+| `INSERT invoice_event` via autocommit outside chunk TX | Row may already be committed | Framework chunk rollback **cannot undo that row** |
+| `INSERT event` then `UPDATE balance` in same DB TX | Both effects commit/roll back together | Protects balance when event serves as effect gate |
+| `INSERT event` then call HTTP API | DB rollback cannot undo HTTP call | Requires API idempotency key |
+| `REQUIRES_NEW` writes event, outer TX writes effect | Event can commit even if effect rolls back | May drop effect on retry |
 
-**Không đặt `REQUIRES_NEW` cho marker/event rồi mặc định nghĩ dữ liệu nghiệp vụ sẽ commit theo.** Nó cố ý tạo transaction độc lập, có thể làm mất invariant “event tồn tại ⇔ effect đã được áp dụng”.
+**Never put `REQUIRES_NEW` on the marker/event insert assuming business data will commit along with it.** That intentionally opens an independent transaction and can break the "event exists ⇔ effect applied" invariant.
 
-Nếu `JobRepository` nằm ở DB khác với business database, metadata và effect có thể commit lệch. Unique business key giúp đối phó replay nhưng vẫn cần đối soát checkpoint và trạng thái JobInstance. Unique constraint ở metadata và unique constraint nghiệp vụ là hai thứ khác nhau.
+If `JobRepository` resides in a different database from the business database, metadata and effects can commit out of sync. Unique business keys help absorb replays, yet checkpoints and `JobInstance` states still need reconciliation. Metadata unique constraints and business unique constraints serve completely different roles.
 
-## 13. Những tình huống unique key không đủ
+## 13. Situations where a unique key is not enough
 
-| Tình huống | Vì sao unique constraint chưa đủ? | Bổ sung |
+| Situation | Why a unique constraint isn't enough | Supplement needed |
 | --- | --- | --- |
-| Một event cộng tiền nhiều lần bằng `UPDATE` | Không có row mới để vi phạm constraint | Event ledger unique, effect cùng transaction |
-| Gửi email từ writer | SMTP không tham gia transaction JDBC | Outbox, delivery ID và consumer dedup |
-| Gửi thanh toán HTTP | Dịch vụ ngoài DB có commit riêng | Idempotency key phía provider, reconciliation |
-| Upsert ghi đè state mới hơn | Unique chỉ buộc một row/key, không buộc ordering | Version guard, optimistic locking nghiệp vụ |
-| Hai nguồn dùng cùng event ID | Khóa thiếu namespace | Composite key gồm tenant/source |
-| Payload thay đổi sau restart | Unique key cũ có thể che thay đổi | Hash/version, immutable snapshot |
-| Soft delete rồi tái tạo | Unique key có thể chặn bản mới hoặc cho duplicate lịch sử | Lifecycle/key và partial unique có chủ đích |
-| Dedupe quá sớm trong RAM | Không giữ state qua JVM/pod | Constraint tại primary DB |
-| Cần đọc file không mất dòng | Unique không sửa lỗi reader/checkpoint | Partition/checkpoint và reconciliation |
-| Xóa dữ liệu đã commit/retention | Unique row bị xóa không còn chống replay | Retention, archive hoặc một dedup ledger bền vững |
+| Event credits balance multiple times via `UPDATE` | No new row inserted to trigger constraint | Unique event ledger + effect in same transaction |
+| Sending email from writer | SMTP does not join JDBC transactions | Outbox, delivery ID, and consumer deduplication |
+| Sending HTTP payment | External service commits independently | Provider idempotency key, reconciliation |
+| Upsert overwrites newer state | Unique enforces one row/key, not ordering | Version guard, domain optimistic locking |
+| Two sources reuse the same event ID | Key lacks namespace | Composite key including tenant/source |
+| Payload changes after restart | Existing unique key can mask changes | Hash/version checks, immutable snapshots |
+| Soft delete then recreate | Unique key blocks recreate or allows historical duplicates | Lifecycle-aware key and intentional partial unique index |
+| Deduplicating prematurely in RAM | State does not survive across JVMs/pods | Constraint on primary DB |
+| Reading files without losing rows | Unique keys don't fix reader/checkpoint bugs | Partitioning/checkpoints and reconciliation |
+| Purging committed rows / retention | Deleted unique rows no longer block replays | Adequate retention, archiving, or durable dedup ledger |
 
-Một ví dụ **partial unique index** cho soft delete:
+Example **partial unique index** for soft deletes:
 
 ```sql
--- Chỉ cho phép một row active trên một business key.
+-- Allow only one active row per business key.
 CREATE UNIQUE INDEX uk_active_customer
 ON customer_record (tenant_id, external_customer_id)
 WHERE deleted_at IS NULL;
 ```
 
-Giải pháp này **cố ý** cho phép nhiều row lịch sử đã bị soft-delete mang cùng business key. Nếu mục tiêu là chống một **event đã từng xử lý** bị phát lại sau khi row bị delete, partial unique index ở bảng active **không đủ**; cần event ledger/retention riêng.
+This **intentionally** allows multiple soft-deleted historical rows with the same business key. If your goal is blocking an **already-processed event** from replaying after a row is deleted, a partial unique index on the active table is **insufficient**; maintain a dedicated event ledger with proper retention.
 
-## 14. Migration: Thêm UNIQUE vào bảng đã có duplicate
+## 14. Migration: adding UNIQUE to a table with existing duplicates
 
-Đưa unique constraint vào hệ thống có hàng triệu row cần kiểm tra dữ liệu trước khi migration.
+Introducing a unique constraint into a table holding millions of rows requires data verification beforehand.
 
-### Bước 1 — Khám phá duplicate
+### Step 1 — Discover duplicates
 
 ```sql
 SELECT tenant_id, source_system, event_id,
@@ -649,78 +649,78 @@ HAVING COUNT(*) > 1
 ORDER BY duplicate_count DESC;
 ```
 
-Với bảng có dữ liệu thật, đừng mặc định **giữ row ID nhỏ nhất** là đúng. Nếu hai row cùng key nhưng payload khác, phải có chính sách hợp nhất/chọn bản đúng, đôi khi cần điều tra nguồn.
+With live production data, never blindly assume **keeping the lowest ID row** is right. If two rows share a key with differing payloads, define a merge/selection policy and investigate upstream if necessary.
 
-### Bước 2 — Chuẩn hóa dữ liệu và loại bỏ xung đột
+### Step 2 — Normalize data and resolve conflicts
 
-- Xác định business key chuẩn, namespace và liệu có giá trị NULL không.
-- Phát hiện duplicate **tương đương** vs duplicate **mâu thuẫn**.
-- Quyết định giữ, merge, quarantine hoặc sửa nguồn.
-- Chạy trên snapshot/test trước, có backup và khả năng rollback migration.
-- Đảm bảo writer hiện tại không tiếp tục tạo duplicate trong lúc clean-up.
+- Confirm the canonical business key, namespace, and whether NULL values exist.
+- Separate **equivalent** duplicates from **conflicting** duplicates.
+- Decide whether to keep, merge, quarantine, or fix upstream.
+- Dry-run on snapshots/staging first, with backups and a migration rollback plan.
+- Ensure active writers stop creating new duplicates during cleanup.
 
-### Bước 3 — Tạo unique index/constraint có kiểm soát
+### Step 3 — Create the unique index/constraint safely
 
-PostgreSQL ví dụ:
+PostgreSQL example:
 
 ```sql
--- Chỉ chạy khi đã làm sạch dữ liệu và đánh giá tải index.
+-- Run only after data cleanup and index-load assessment.
 CREATE UNIQUE INDEX CONCURRENTLY uk_invoice_event_identity_idx
 ON invoice_event (tenant_id, source_system, event_id);
 ```
 
-`CREATE INDEX CONCURRENTLY` nhằm giảm việc khóa ghi kéo dài so với tạo index thông thường, nhưng **không chạy trong transaction block** và vẫn có chi phí I/O/CPU; nếu index build thất bại có thể để lại index không hợp lệ cần xử lý qua runbook. Không sao chép câu lệnh vào migration framework vốn mặc định gói mọi migration trong một transaction mà không cấu hình đúng.
+`CREATE INDEX CONCURRENTLY` avoids long write locks compared to a standard index build, yet **cannot run inside a transaction block** and still consumes I/O and CPU; a failed build can leave an invalid index requiring runbook cleanup. Never paste it into a migration framework that wraps migrations in a single transaction without configuring non-transactional execution.
 
-Có thể gắn một unique constraint lên index đã tạo (khi phù hợp schema/cú pháp PostgreSQL), nhưng cần xác định chính sách database migration của dự án. Mỗi thay đổi trên bảng cực lớn nên có kế hoạch rollout, monitor lock waits và rollback.
+You can attach a `UNIQUE` constraint onto an existing unique index (where PostgreSQL syntax/schema permits), aligned with your team's database migration policy. Every change on massive tables needs a rollout plan, lock-wait monitoring, and rollback readiness.
 
-### Bước 4 — Đổi writer theo conflict policy
+### Step 4 — Update writers to match the conflict policy
 
-Sau khi ràng buộc unique đã có, chỉnh code `INSERT`/`ON CONFLICT` theo đúng ngữ nghĩa. Nếu rollout đa phiên bản ứng dụng, đảm bảo cả phiên bản cũ và mới tương thích với khóa và quy tắc xử lý duplicate.
+Once the unique constraint is live, update `INSERT`/`ON CONFLICT` statements to match exact semantics. During rolling multi-version deployments, ensure both old and new application versions remain compatible with the keys and duplicate handling rules.
 
-**Không xóa unique index chỉ để job chạy qua dữ liệu lỗi.** Việc làm ấy có thể biến một lỗi có thể quan sát thành duplicate khó phục hồi trong tương lai.
+**Never drop a unique index just to let a failing job push past bad data.** Doing so turns an observable error into silent duplicates that are hard to repair later.
 
-## 15. Hiệu năng: Unique index tăng chi phí nhưng giảm rủi ro
+## 15. Performance: unique indexes add cost while reducing risk
 
-Mỗi insert phải kiểm tra unique index; trên workload lớn điều đó có chi phí CPU, I/O, WAL và đôi khi lock wait. Chi phí này **có chủ đích** để ngăn lỗi toàn vẹn dữ liệu.
+Every insert checks the unique index; at scale, that costs CPU, I/O, WAL writes, and occasional lock waits. This overhead is **intentional** to safeguard data integrity.
 
-Các yếu tố ảnh hưởng:
+Key factors:
 
-- Số worker/transaction cùng insert vào index.
-- Phân bố key (ngẫu nhiên hay tuần tự, hotspot theo tenant).
-- Tỷ lệ duplicate (nhiều lần chờ conflict/SELECT).
-- Chunk size/transaction duration: transaction lớn giữ row/index locks lâu hơn.
-- Cấu trúc index, dung lượng dữ liệu, tốc độ storage và cache hit.
-- Số connection thực sự khả dụng; JobRepository có thể sử dụng cùng pool.
-- Chi phí tính fingerprint/canonicalization trước khi writer.
-- Cách batch JDBC driver báo update counts khi có `ON CONFLICT`.
+- Number of workers/transactions concurrently inserting into the index.
+- Key distribution (random vs. sequential, per-tenant hotspots).
+- Duplicate rate (causing conflict waits and follow-up `SELECT`s).
+- Chunk size / transaction duration: larger transactions hold row/index locks longer.
+- Index layout, dataset size, storage speed, and cache hit ratio.
+- Available DB connections; `JobRepository` may share the same pool.
+- Cost of payload canonicalization/hashing before the writer.
+- How the JDBC driver reports batch update counts under `ON CONFLICT`.
 
-Bảng **giả định để học cách đo**, không phải benchmark:
+**Hypothetical table for learning measurement methodology**, not a benchmark:
 
-| Worker threads | Chunk size | Duplicate rate | Throughput giả định | Nhận xét |
+| Worker threads | Chunk size | Duplicate rate | Hypothetical throughput | Observation |
 | ---: | ---: | ---: | ---: | --- |
-| 1 | 100 | 0% | 8.000 event/s | Baseline |
-| 4 | 100 | 0% | 21.000 event/s | DB còn dư tài nguyên |
-| 8 | 100 | 0% | 19.000 event/s | Lock/pool/I/O có thể bão hòa |
-| 4 | 100 | 20% | 18.000 event/s | Conflict lookup và SELECT tăng |
-| 4 | 500 | 20% | 16.500 event/s | Transaction dài gây contention |
+| 1 | 100 | 0% | 8,000 events/s | Baseline |
+| 4 | 100 | 0% | 21,000 events/s | DB has spare capacity |
+| 8 | 100 | 0% | 19,000 events/s | Locks/pool/I/O saturating |
+| 4 | 100 | 20% | 18,000 events/s | More conflict lookups and SELECTs |
+| 4 | 500 | 20% | 16,500 events/s | Long transactions raise contention |
 
-**Quy trình đo:** Giữ nguyên tập input có snapshot và tỷ lệ duplicate, thay một tham số mỗi lần; ghi `items/s`, thời gian DB insert p95, unique-conflict waits, lock waits, DB pool pending, commit/rollback, số item **newly inserted** và số duplicate được no-op. `StepExecution.writeCount` thường phản ánh item chuyển cho writer, **không nhất thiết** bằng số row mới tạo khi có `DO NOTHING`.
+**Measurement workflow:** Keep a fixed snapshotted dataset and duplicate rate, varying one parameter at a time; record `items/s`, p95 DB insert latency, unique-conflict waits, lock waits, DB pool pending count, commits/rollbacks, **newly inserted** counts, and no-op duplicate counts. `StepExecution.writeCount` typically reflects items passed to the writer, **not necessarily** newly created rows when `DO NOTHING` triggers.
 
-Không tăng concurrency chỉ để che lỗi duplicate. Khi cùng business key được gửi đến nhiều worker, tăng thread có thể tăng lock waits mà không tăng số effect có ích.
+Never raise concurrency just to work around duplicate failures. When multiple workers receive the same business keys, more threads can increase lock waits without increasing useful effects.
 
-## 16. Giám sát duplicate và conflict đúng cách
+## 16. Monitoring duplicates and conflicts properly
 
-Cần phân biệt ít nhất ba kết quả ghi:
+Distinguish at least these write outcomes:
 
-| Outcome | Ý nghĩa | Hành động |
+| Outcome | Meaning | Action |
 | --- | --- | --- |
-| `APPLIED_NEW` | Khóa chưa có, đã insert/commit row mới | Tăng chỉ số xử lý mới |
-| `DUPLICATE_EQUIVALENT` | Khóa đã có, payload khớp | No-op; ghi metric/trace phù hợp |
-| `DUPLICATE_CONFLICT` | Khóa đã có, payload khác | Fail/quarantine/alert |
-| `WRITE_FAILED` | DB/transient hoặc lỗi khác | Retry/fail theo policy |
-| `RECONCILIATION_MISMATCH` | Số row/business effect lệch so với contract | Điều tra, không đánh đồng với duplicate hợp lệ |
+| `APPLIED_NEW` | Key absent; new row inserted and committed | Increment newly applied metric |
+| `DUPLICATE_EQUIVALENT` | Key present; payload matches | No-op; emit metric/trace |
+| `DUPLICATE_CONFLICT` | Key present; payload differs | Fail / quarantine / alert |
+| `WRITE_FAILED` | DB/transient or other failure | Retry/fail per policy |
+| `RECONCILIATION_MISMATCH` | Row/business effect counts diverge from contract | Investigate; never treat as valid duplicate |
 
-Structured log ví dụ:
+Example structured logs:
 
 ```text
 INFO  job=invoiceImport step=importInvoiceEventsStep
@@ -731,78 +731,78 @@ ERROR job=invoiceImport step=importInvoiceEventsStep
       eventKeyHash=... error=ConflictingDuplicateException
 ```
 
-Với dữ liệu nhạy cảm, **không log raw account number, email hay toàn bộ payload**. Nếu dùng hash để log ID, cần xem lại yêu cầu privacy, tính dễ đoán và salt/secret theo mô hình đe dọa.
+For sensitive data, **never log raw account numbers, emails, or full payloads**. If hashing IDs in logs, review privacy requirements, predictability, and salting/secrets per your threat model.
 
-Metric nên có tag ổn định như job name, step name, outcome, source type; không gắn từng event ID, `JobExecution ID` hoặc `StepExecution ID` vào nhãn Prometheus vì cardinality rất cao. Giữ correlation IDs trong logs/traces.
+Keep metrics tagged with bounded dimensions like job name, step name, outcome, and source type; never put high-cardinality event IDs, `JobExecution ID`, or `StepExecution ID` into Prometheus labels. Keep correlation IDs in structured logs and traces.
 
-Quan sát thêm:
+Also monitor:
 
-- Tỷ lệ duplicate theo file/nguồn tăng bất thường.
-- Số lần ghi nhận payload conflict (mục tiêu thường gần bằng 0).
-- `rollbackCount`, retry rate và deadlock rate tăng sau khi scale.
-- DB unique-index growth và storage.
-- Độ tuổi message redelivery, DLQ backlog và số job restart.
-- Chênh lệch giữa số event nguồn hợp lệ và số business effect kỳ vọng sau dedup.
+- Unexpected spikes in duplicate rates by file/source.
+- Payload conflict counts (target is normally near zero).
+- `rollbackCount`, retry rate, and deadlock rate rising after scaling.
+- DB unique-index growth and storage usage.
+- Redelivered message age, DLQ backlog, and job restart counts.
+- Discrepancies between valid source events and expected business effects post-deduplication.
 
-## 17. Các lỗi thường gặp
+## 17. Common pitfalls
 
-| Triệu chứng | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | Fix |
 | --- | --- | --- |
-| Trùng row dù đã có auto-increment primary key | Surrogate ID tạo mới ở mỗi attempt | Thêm unique business key |
-| Trùng row chỉ khi chạy nhiều pod | Check-then-insert trong RAM hoặc local lock | Ràng buộc UNIQUE tại database đích |
-| Cùng ID nhưng nội dung bị bỏ qua sai | `DO NOTHING` không so sánh payload | Đối chiếu hash/field, fail conflict |
-| `DuplicateKeyException` làm transaction PostgreSQL hỏng | `INSERT` vi phạm unique, code catch rồi tiếp tục | Dùng `ON CONFLICT` hoặc rollback/retry toàn transaction |
-| `JdbcBatchItemWriter` báo lỗi vì 0 row updated | Duplicate do `ON CONFLICT DO NOTHING`, `assertUpdates` đang true | Chọn cấu hình phù hợp và kiểm tra conflict ngoài writer batch |
-| `assertUpdates(false)` che dữ liệu sai | Chấp nhận 0 count cho mọi duplicate mà không đối chiếu | Validation canonical payload, conflict auditing |
-| Khóa chỉ có `invoiceId` chặn sự kiện hợp lệ | Event mới cùng hóa đơn bị coi là trùng | Phân biệt event identity với state identity |
-| Không chống duplicate của tenant khác | Unique key thiếu tenant/source | Composite business key đúng namespace |
-| Hai payload có cùng key nhưng case khác | Quy tắc chuẩn hóa bất nhất | Định nghĩa canonicalization và index tương thích |
-| Bảng có nhiều row `NULL` dù có UNIQUE | Semantics `NULL` của unique constraint | `NOT NULL` hoặc chính sách null rõ ràng |
-| Worker A commit nhưng manager mất reply | Redelivery và output có thể đã tồn tại | Idempotent writer, reconciliation/restart |
-| Số dư cộng hai lần dù account_id UNIQUE | Update aggregate không vi phạm unique row | Event key unique + effect cùng transaction |
-| Event cũ ghi đè state mới | Upsert không kiểm tra source version | Conditional update, version conflict handling |
-| Index build migration thất bại | Có duplicate, thiếu disk hoặc lock contention | Data cleanup, monitor build, runbook rollback |
-| Job COMPLETED nhưng số row mới ít hơn writeCount | Duplicate no-op hợp lệ hoặc dữ liệu bị filter/skip | Metric newlyInserted, đối soát nguồn/đích |
-| Xóa row quá sớm làm replay tạo trùng effect | Unique constraint chỉ tồn tại khi row còn | Retention hợp lý, ledger lâu dài hoặc output uniqueness |
+| Duplicate rows despite auto-increment primary key | New surrogate ID generated on each attempt | Add a unique business key |
+| Duplicate rows only across multiple pods | In-memory deduplication or local locks | Enforce `UNIQUE` constraint in target DB |
+| Same ID with different content wrongly ignored | `DO NOTHING` without payload comparison | Compare hash/fields; fail on conflict |
+| `DuplicateKeyException` breaks PostgreSQL transaction | Unique violation caught and SQL continued | Use `ON CONFLICT` or roll back and retry full transaction |
+| `JdbcBatchItemWriter` fails on 0 rows updated | `ON CONFLICT DO NOTHING` duplicate with `assertUpdates=true` | Configure appropriately and validate conflicts outside batching |
+| `assertUpdates(false)` masks bad data | Accepts 0 counts blindly without verification | Canonical payload validation and conflict auditing |
+| Key uses only `invoiceId`, blocking valid events | New events for the same invoice treated as duplicates | Separate event identity from state identity |
+| Cross-tenant collision | Unique key missing tenant/source | Use namespaced composite business key |
+| Same logical key stored with differing casing | Inconsistent normalization rules | Define canonicalization and matching expression index |
+| Multiple `NULL` rows despite `UNIQUE` | Default `NULL` uniqueness semantics | Declare `NOT NULL` or explicit null policy |
+| Worker A commits, manager loses reply | Redelivery meets already-committed output | Idempotent writer, reconciliation/restart |
+| Balance credited twice despite `account_id` UNIQUE | Aggregate `UPDATE` doesn't violate row uniqueness | Unique event key + effect in same transaction |
+| Old event overwrites newer state | Upsert lacks source-version check | Conditional update with version conflict handling |
+| Index-build migration fails | Existing duplicates, low disk, or lock contention | Clean data first, monitor build, prepare rollback runbook |
+| Job COMPLETED, row count lower than writeCount | Valid duplicate no-ops or filters/skips | Track `newlyInserted` metric and reconcile source/target |
+| Purging old rows lets replays duplicate effects | Unique constraint protects only existing rows | Align retention with replay window or keep durable ledger |
 
-## 18. Bài thực hành và kiểm thử fault injection
+## 18. Practice exercises and fault-injection tests
 
-**Bài A — Khóa surrogate không đủ.** Tạo bảng với `id BIGSERIAL PRIMARY KEY`, không có business UNIQUE. Chạy nhập cùng 10 sự kiện hai lần. Đếm số row, giải thích vì sao primary key tự tăng không chống replay.
+**Exercise A — Surrogate key is insufficient.** Create a table with `id BIGSERIAL PRIMARY KEY` and no business `UNIQUE` constraint. Import the same 10 events twice. Count rows and explain why an auto-increment primary key does not block replays.
 
-**Bài B — Thêm composite unique key.** Tạo `UNIQUE (tenant_id, source_system, event_id)`. Chèn lại 10 sự kiện với `ON CONFLICT DO NOTHING`; kiểm tra còn 10 row.
+**Exercise B — Add a composite unique key.** Add `UNIQUE (tenant_id, source_system, event_id)`. Re-insert the 10 events using `ON CONFLICT DO NOTHING`; confirm only 10 rows exist.
 
-**Bài C — Duplicate payload conflict.** Chèn `eventId=E-1` với `amount=100` rồi gửi lại cùng key nhưng `amount=999` và hash tương ứng. Kiểm tra `ConflictingDuplicateException`, transaction rollback, không làm biến đổi row trước.
+**Exercise C — Duplicate payload conflict.** Insert `eventId=E-1` with `amount=100`, then replay the same key with `amount=999` and its corresponding hash. Verify `ConflictingDuplicateException` is thrown, the transaction rolls back, and the prior row stays untouched.
 
-**Bài D — Concurrent insert.** Hai worker thread kết nối DB bằng transaction riêng, cùng insert `E-2`. Dùng latch để gần như đồng thời; xác minh chỉ một row được commit. Thử thêm trường hợp worker A rollback để xem worker B có thể insert sau đó.
+**Exercise D — Concurrent insert.** Run two worker threads on separate DB connections and transactions, both inserting `E-2`. Use a latch to start nearly simultaneously; verify only one row commits. Also test rolling back Worker A to confirm Worker B can insert afterwards.
 
-**Bài E — Trạng thái hóa đơn theo version.** Chèn version 4, sau đó version 3. Dùng `ON CONFLICT DO UPDATE ... WHERE source_version < EXCLUDED.source_version`, xác minh version cuối vẫn là 4. Thêm cùng version 4 nhưng amount khác, thiết kế policy phát hiện conflict.
+**Exercise E — Versioned invoice state.** Insert version 4, then version 3. Use `ON CONFLICT DO UPDATE ... WHERE source_version < EXCLUDED.source_version` and confirm version 4 remains. Send another version 4 with a different amount and design conflict detection.
 
-**Bài F — Remote chunk redelivery.** Cho worker commit rồi chết trước ACK/reply; broker giao lại cùng chunk cho worker mới. Kiểm tra không thêm row và manager có đường phục hồi hợp lệ.
+**Exercise F — Remote chunk redelivery.** Let a worker commit and crash before sending ACK/reply; let the broker redeliver the same chunk to a new worker. Verify no extra rows appear and the manager retains a valid recovery path.
 
-**Bài G — Restart với JobExecution mới.** Chạy job tới một số chunk, gây `FAILED`, restart cùng JobInstance. Kiểm tra business key vẫn ổn định dù `JobExecution ID` thay đổi; đối soát kết quả cuối.
+**Exercise G — Restart with new JobExecution.** Run several chunks, force `FAILED`, and restart the same `JobInstance`. Confirm business keys stay stable across changing `JobExecution ID`s and reconcile final outcomes.
 
-**Bài H — JdbcBatchItemWriter.** Thử SQL `DO NOTHING` với `assertUpdates(true)` rồi `false`; quan sát update counts và viết test chứng minh `false` không tự phát hiện payload conflict.
+**Exercise H — JdbcBatchItemWriter.** Test SQL `DO NOTHING` with `assertUpdates(true)` then `false`; inspect update counts and write a test proving `false` does not detect payload conflicts on its own.
 
-**Bài I — NULL/case/tenant.** Thử hai row `event_id=NULL`, hai giá trị `ERP-1`/`erp-1` và cùng event ID ở hai tenant. Đặt lại constraint/normalization theo business contract để kết quả đúng.
+**Exercise I — NULL/case/tenant edge cases.** Test two rows with `event_id=NULL`, `ERP-1`/`erp-1`, and the same event ID across two tenants. Adjust constraints and normalization per business contract so results match expectations.
 
-**Bài J — Tuning.** So sánh 1/2/4/8 worker, chunk size 50/200/500, duplicate rate 0/10/40%, giữ input snapshot. Đo throughput, lock wait, p95 insert latency, số duplicate và số row mới.
+**Exercise J — Tuning.** Compare 1/2/4/8 workers, chunk sizes 50/200/500, and duplicate rates 0/10/40% on a fixed snapshotted input. Measure throughput, lock waits, p95 insert latency, duplicates, and newly inserted rows.
 
-### Checklist nghiệm thu production
+### Production acceptance checklist
 
-- [ ] Đã xác định rõ event identity, state identity và phạm vi tenant/source.
-- [ ] Unique business key nằm tại **database đích**, không chỉ ở Java.
-- [ ] Những cột bắt buộc của key được khai báo `NOT NULL`.
-- [ ] Đã thống nhất canonicalization, case, Unicode và fingerprint.
-- [ ] Duplicate tương đương được no-op; duplicate khác nội dung bị phát hiện.
-- [ ] Dữ liệu phiên bản mới hơn được xử lý có kiểm soát, không ghi đè vô ý.
-- [ ] Với nhiều effect, event key và effect được commit cùng transaction hoặc có outbox/recovery.
-- [ ] Writer chạy lại an toàn khi retry, restart, redelivery và nhiều worker đồng thời.
-- [ ] `JdbcBatchItemWriter.assertUpdates` được chọn đúng với SQL conflict policy.
-- [ ] Có đối soát newly inserted/duplicate/conflict, không coi `writeCount` là row mới.
-- [ ] Đã kiểm thử worker crash trước/sau commit và manager mất reply.
-- [ ] Có kế hoạch migration/retention unique index và giám sát hiệu năng.
+- [ ] Event identity, state identity, and tenant/source scope are clearly defined.
+- [ ] Unique business keys are enforced at the **target database**, not just in Java.
+- [ ] Mandatory key columns are declared `NOT NULL`.
+- [ ] Canonicalization, casing, Unicode, and fingerprinting rules are agreed upon.
+- [ ] Equivalent duplicates no-op; differing-payload duplicates are detected.
+- [ ] Newer versions update controllably without accidental overwrites.
+- [ ] Multi-effect events commit event keys and effects in the same transaction, or use outbox/recovery.
+- [ ] Writers re-run safely across retries, restarts, redeliveries, and concurrent workers.
+- [ ] `JdbcBatchItemWriter.assertUpdates` matches the SQL conflict policy.
+- [ ] Newly inserted, duplicate, and conflict counts are reconciled without confusing `writeCount` for new rows.
+- [ ] Worker crashes before/after commit and lost manager replies have been tested.
+- [ ] Migration/retention plans and performance monitoring are in place for unique indexes.
 
-## 19. Tài liệu tham khảo
+## 19. References
 
 - [Spring Batch 5.2 — Scaling and Parallel Processing](https://docs.spring.io/spring-batch/reference/5.2/scalability.html)
 - [Spring Batch 5.2 — Chunk-oriented Processing](https://docs.spring.io/spring-batch/reference/5.2/step/chunk-oriented-processing.html)
@@ -817,6 +817,6 @@ Quan sát thêm:
 - [PostgreSQL — CREATE INDEX / Concurrent Index Builds](https://www.postgresql.org/docs/current/sql-createindex.html)
 - [PostgreSQL — Transaction Isolation](https://www.postgresql.org/docs/current/transaction-iso.html)
 
-> **Giới hạn phiên bản:** Ví dụ sử dụng Spring Batch **5.2.x**, Java 17 và PostgreSQL, trong đó `ON CONFLICT`/`NULLS NOT DISTINCT` có semantics riêng và `NULLS NOT DISTINCT` yêu cầu PostgreSQL 15+. Không áp nguyên SQL sang Oracle/MySQL/SQL Server hoặc import API 5.2 sang Spring Batch 6 mà chưa đối chiếu. Các câu lệnh migration và benchmark chỉ để học thiết kế, cần chạy thử trên snapshot/test database và duyệt quy trình production.
+> **Version boundary:** Examples use Spring Batch **5.2.x**, Java 17, and PostgreSQL, where `ON CONFLICT` and `NULLS NOT DISTINCT` have database-specific semantics (`NULLS NOT DISTINCT` requires PostgreSQL 15+). Do not copy this SQL verbatim to Oracle/MySQL/SQL Server or import 5.2 APIs blindly into Spring Batch 6 without checking compatibility. Migration and benchmark commands are for design study; test against snapshotted/staging databases and follow production change reviews.
 
-**Ghi nhớ:** Unique key chống ghi trùng phải biểu diễn đúng **danh tính nghiệp vụ**, có namespace/version phù hợp và được ràng buộc **nguyên tử tại database**. Nó bảo vệ giữa nhiều worker, retry, restart và redelivery, nhưng không tự kiểm tra payload tương đương, thứ tự cập nhật hay side effect ngoài transaction. Một writer thực sự idempotent cần kết hợp unique constraint, conflict policy chính xác, transaction boundary, dữ liệu nguồn bất biến và kiểm thử phục hồi.
+**Takeaway:** A duplicate-preventing unique key must accurately model **business identity**, include proper namespaces/versions, and be enforced **atomically in the database**. It protects across multiple workers, retries, restarts, and redeliveries, yet does not automatically verify payload equivalence, update ordering, or out-of-transaction side effects. A truly idempotent writer combines unique constraints, accurate conflict policies, sound transaction boundaries, immutable source inputs, and recovery testing.

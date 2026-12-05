@@ -1,81 +1,81 @@
-# Dùng EmbeddingModel giả với vector xác định để kiểm tra logic
+# Using a Fake EmbeddingModel with Deterministic Vectors to Test Logic
 
-Trong ứng dụng Spring AI, EmbeddingModel chuyển văn bản thành vector số để các thành phần phía sau có thể so sánh mức tương đồng, xếp hạng kết quả hoặc đưa vector vào VectorStore. Khi kiểm thử những logic này, gọi embedding model thật cho mọi test thường làm kết quả phụ thuộc vào mạng, thông tin xác thực, giới hạn API, phiên bản model và dữ liệu đầu vào. Một test double trả về vector cố định giúp kiểm soát đầu vào của thuật toán và làm cho kết quả kiểm thử lặp lại được.
+In a Spring AI application, `EmbeddingModel` converts text into numeric vectors so downstream components can compare similarity, rank results, or insert vectors into a `VectorStore`. When testing this logic, calling a real embedding model for every test makes results depend on the network, credentials, API limits, model version, and input data. A test double returning fixed vectors gives you control over algorithm inputs and makes test results reproducible.
 
-Bài học này thuộc module **SPRING_AI_EMBEDDINGS_VECTOR_STORE**. Module tập trung vào việc tạo embedding, lưu vector, tìm kiếm theo mức tương đồng ngữ nghĩa bằng EmbeddingModel và VectorStore, xử lý tài liệu, chunking, metadata/filter, tích hợp PGvector, đánh giá chất lượng truy xuất và tối ưu chi phí tìm kiếm. Trong phạm vi đó, vector xác định là công cụ để kiểm tra phần logic do ứng dụng kiểm soát: cách tính similarity, áp dụng ngưỡng, xếp hạng, xử lý dữ liệu biên và phối hợp các thành phần.
+This lesson belongs to the **SPRING_AI_EMBEDDINGS_VECTOR_STORE** module. The module focuses on generating embeddings, storing vectors, semantic similarity search using `EmbeddingModel` and `VectorStore`, document processing, chunking, metadata/filtering, PGvector integration, retrieval quality evaluation, and search cost optimization. Within that scope, deterministic vectors are a tool for testing the logic controlled by the application: similarity calculation, threshold enforcement, ranking, edge-case data handling, and component coordination.
 
-## Kết quả cần đạt
+## Expected Outcomes
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích vì sao unit test không nên phụ thuộc vào embedding provider thật.
-- Tạo một EmbeddingModel test double trả về vector xác định theo nội dung đầu vào.
-- Thiết kế vector nhỏ, dễ tính để kiểm tra các trường hợp gần nhau, trực giao và ngược hướng.
-- Kiểm thử logic cosine similarity, ngưỡng chấp nhận và xử lý vector không hợp lệ.
-- Chọn đúng ranh giới giữa unit test, kiểm thử adapter VectorStore và kiểm thử với embedding model thật.
+- Explain why unit tests should not depend on a real embedding provider.
+- Create an `EmbeddingModel` test double that returns deterministic vectors based on input content.
+- Design small, easy-to-calculate vectors to test close, orthogonal, and opposite-direction cases.
+- Test cosine similarity logic, acceptance thresholds, and invalid vector handling.
+- Choose the right boundaries between unit tests, `VectorStore` adapter tests, and tests with a real embedding model.
 
-## Vì sao cần vector xác định?
+## Why Deterministic Vectors?
 
-Một embedding model thật có thể trả về vector nhiều chiều. Kết quả được tạo bởi model đã huấn luyện, tokenizer, cấu hình và phiên bản cụ thể. Khi gọi provider trong unit test, bài kiểm thử có thể gặp một số vấn đề:
+A real embedding model can return high-dimensional vectors. Outputs are produced by a trained model, tokenizer, configuration, and specific version. Calling a provider in unit tests introduces several problems:
 
-1. **Kết quả khó cô lập:** nếu model hoặc cấu hình thay đổi, vector có thể thay đổi dù logic nghiệp vụ không đổi.
-2. **Phụ thuộc môi trường:** test cần API key, mạng, dịch vụ ngoài và có thể bị giới hạn tốc độ.
-3. **Chi phí và thời gian:** mỗi lần chạy test có thể tạo request tính phí và làm chậm vòng phản hồi.
-4. **Khó tạo dữ liệu biên:** không dễ yêu cầu model thật tạo ra một vector có cosine similarity chính xác bằng 0, 0.8 hoặc -1.
-5. **Khó chẩn đoán lỗi:** khi assertion sai, nguyên nhân có thể nằm ở provider, dữ liệu, cấu hình hoặc thuật toán của ứng dụng.
+1. **Hard-to-isolate results:** if the model or configuration changes, vectors can change even when business logic has not.
+2. **Environment dependencies:** tests require API keys, network access, and external services, and may hit rate limits.
+3. **Cost and latency:** each test run can make billable requests and slow down the feedback loop.
+4. **Hard to craft edge cases:** it is not easy to ask a real model to produce a vector with an exact cosine similarity of 0, 0.8, or -1.
+5. **Hard to diagnose failures:** when an assertion fails, the root cause could lie in the provider, data, configuration, or application algorithm.
 
-Một test double loại bỏ các biến số đó. Test định nghĩa trước ánh xạ từ văn bản sang vector, sau đó kiểm tra kết quả mà thuật toán phải tạo ra. Cùng một input luôn nhận cùng một vector nên lỗi có thể tái hiện ổn định.
+A test double eliminates those variables. The test predefines a mapping from text to vectors, then checks the output the algorithm must produce. The same input always receives the same vector, so failures are reliably reproducible.
 
-Test double không chứng minh embedding model thật hiểu đúng ngữ nghĩa. Nó chứng minh ứng dụng xử lý đúng vector mà nó nhận được. Chất lượng ngữ nghĩa của model vẫn cần được đánh giá bằng bộ dữ liệu và kiểm thử riêng.
+A test double does not prove that a real embedding model understands semantics properly. It proves that the application handles the vectors it receives correctly. The semantic quality of the model still needs to be evaluated with a dedicated dataset and separate tests.
 
-## Chọn loại test double phù hợp
+## Choosing the Right Type of Test Double
 
-Các thuật ngữ thường được dùng gần nhau nhưng có mục đích hơi khác:
+These terms are often used closely together, though their purposes differ slightly:
 
-| Loại | Cách hoạt động | Khi nên dùng |
+| Type | How It Works | When to Use |
 |---|---|---|
-| Stub | Trả về kết quả đã định nghĩa cho input cụ thể | Kiểm tra logic với vector cố định |
-| Mock | Có thể cấu hình kết quả và xác minh lời gọi | Kiểm tra ứng dụng gọi embed đúng dữ liệu, đúng số lần |
-| Fake | Có một triển khai thay thế hoạt động được, thường đơn giản hơn triển khai thật | Kiểm tra nhiều tương tác trong môi trường kiểm thử |
-| Embedding provider thật | Gọi model thực tế | Đánh giá chất lượng embedding hoặc kiểm thử chấp nhận có kiểm soát |
+| Stub | Returns predefined results for specific inputs | Testing logic with fixed vectors |
+| Mock | Configurable return values plus call verification | Verifying the application calls `embed` with expected inputs and counts |
+| Fake | Working alternative implementation, usually simpler than the real one | Testing multiple interactions in a test environment |
+| Real embedding provider | Calls the live model | Evaluating embedding quality or controlled acceptance tests |
 
-Với unit test, một Mockito mock được cấu hình để trả về vector cố định thường là đủ. Về hành vi, nó đang đóng vai trò stub; Mockito còn cho phép xác minh tương tác khi điều đó có ý nghĩa.
+For unit tests, a Mockito mock configured to return fixed vectors is usually enough. Behaviorally, it acts as a stub; Mockito also lets you verify interactions when that is meaningful.
 
-Không nên xây một thuật toán embedding giả có vẻ giống model thật nếu mục tiêu chỉ là kiểm tra logic nghiệp vụ. Một bảng ánh xạ rõ ràng từ văn bản sang vector sẽ dễ đọc và ít tạo ra giả định sai hơn.
+Do not build a fake embedding algorithm that mimics a real model if the goal is solely to test business logic. An explicit mapping table from text to vectors is easier to read and creates fewer false assumptions.
 
-## Thiết kế bộ vector kiểm thử
+## Designing a Test Vector Set
 
-Dùng vector ba chiều giúp nhìn thấy quan hệ hình học mà không cần đọc một dãy số dài. Giả sử vector truy vấn là:
+Using three-dimensional vectors makes geometric relationships easy to see without reading a long list of numbers. Suppose the query vector is:
 
 `q = [1, 0, 0]`
 
-Có thể định nghĩa ba vector mẫu:
+You can define three sample vectors:
 
-| Trường hợp | Vector | Cosine với q | Ý nghĩa trong test |
+| Case | Vector | Cosine with q | Meaning in Test |
 |---|---|---:|---|
-| Gần truy vấn | [0.8, 0.6, 0] | 0.8 | Nằm trên ngưỡng 0.75 |
-| Trực giao | [0, 1, 0] | 0 | Không cùng hướng |
-| Ngược hướng | [-1, 0, 0] | -1 | Hướng đối lập |
+| Close to query | [0.8, 0.6, 0] | 0.8 | Above the 0.75 threshold |
+| Orthogonal | [0, 1, 0] | 0 | Unrelated direction |
+| Opposite direction | [-1, 0, 0] | -1 | Opposite direction |
 
-Cosine similarity được tính theo công thức:
+Cosine similarity is computed using the formula:
 
 `cos(a, b) = (Σᵢ aᵢ × bᵢ) / (√(Σᵢ aᵢ²) × √(Σᵢ bᵢ²))`
 
-Với q và vector gần truy vấn:
+For `q` and the close-to-query vector:
 
 `cos([1, 0, 0], [0.8, 0.6, 0]) = 0.8`
 
-Vì vậy, nếu ngưỡng là 0.75, test phải chấp nhận vector gần truy vấn và từ chối vector trực giao.
+Therefore, if the threshold is 0.75, the test must accept the close vector and reject the orthogonal vector.
 
-Các vector trên chỉ là dữ liệu toán học để kiểm tra thuật toán. Chúng không đại diện cho embedding thực của một câu tiếng Việt hay tiếng Anh. Khi kiểm thử với một VectorStore có ràng buộc số chiều, vector fixture phải có đúng số chiều mà schema hoặc cấu hình store yêu cầu. Vector ba chiều phù hợp với unit test thuật toán; nó thường không phù hợp với một bảng PGvector đã khai báo số chiều lớn hơn.
+The vectors above are purely mathematical data for testing the algorithm. They do not represent real embeddings of a Vietnamese or English sentence. When testing against a `VectorStore` with dimensionality constraints, fixture vectors must have the exact dimensionality required by the schema or store configuration. Three-dimensional vectors fit algorithm unit tests; they are usually unsuitable for a PGvector table declared with a higher dimension count.
 
-## Ví dụ: kiểm thử logic similarity bằng EmbeddingModel giả
+## Example: Testing Similarity Logic with a Fake EmbeddingModel
 
-Giả sử ứng dụng có một chính sách đơn giản: nhận hai đoạn văn, tạo embedding cho mỗi đoạn và xác định chúng có đủ tương đồng hay không. Đây là logic thuộc ứng dụng, nên ta có thể kiểm tra bằng cách thay EmbeddingModel bằng một test double.
+Suppose an application has a simple policy: take two text passages, generate an embedding for each, and decide whether they are sufficiently similar. This is application-owned logic, so we can test it by replacing `EmbeddingModel` with a test double.
 
-### Logic cần kiểm thử
+### Logic under test
 
-Ví dụ dưới đây dùng API embed(String) của EmbeddingModel. Lớp SimilarityGate giữ ngưỡng nghiệp vụ và tính cosine similarity. Trong ứng dụng thực tế, logic này có thể nằm trong service chuyên trách hoặc một thành phần domain tương đương.
+The example below uses the `embed(String)` API of `EmbeddingModel`. The `SimilarityGate` class holds the business threshold and computes cosine similarity. In a real application, this logic might reside in a dedicated service or equivalent domain component.
 
 ~~~java
 import org.springframework.ai.embedding.EmbeddingModel;
@@ -121,7 +121,7 @@ public final class SimilarityGate {
             rightNormSquared += (double) right[i] * right[i];
         }
 
-        // Quy ước của ví dụ: vector zero có similarity bằng 0.
+        // Example convention: zero vectors have similarity 0.
         if (leftNormSquared == 0.0 || rightNormSquared == 0.0) {
             return 0.0;
         }
@@ -129,17 +129,17 @@ public final class SimilarityGate {
         double denominator = Math.sqrt(leftNormSquared) * Math.sqrt(rightNormSquared);
         double similarity = dot / denominator;
 
-        // Giới hạn sai số làm tròn ở hai đầu khoảng cosine.
+        // Clamp rounding errors at both ends of the cosine range.
         return Math.max(-1.0, Math.min(1.0, similarity));
     }
 }
 ~~~
 
-Trong ví dụ này, vector zero được quy ước có similarity bằng 0. Đây là một quyết định nghiệp vụ cần được thống nhất. Một hệ thống khác có thể chọn từ chối vector zero bằng exception hoặc đánh dấu bản ghi là không hợp lệ. Điều quan trọng là hành vi đó phải được xác định và kiểm thử.
+In this example, a zero vector is defined by convention to have similarity 0. This is a business decision that needs agreement. Another system might choose to reject zero vectors with an exception or mark the record as invalid. What matters is that the behavior is explicitly defined and tested.
 
-### Tạo EmbeddingModel test double
+### Creating the EmbeddingModel test double
 
-Dùng Mockito để tạo model thay thế. Mỗi chuỗi được ánh xạ đến một vector đã định nghĩa. thenAnswer trả về bản sao của vector để mã được kiểm thử không thể vô tình sửa dữ liệu fixture dùng cho lần gọi sau.
+Use Mockito to create a replacement model. Each string is mapped to a predefined vector. `thenAnswer` returns a copy of the vector so the code under test cannot accidentally mutate fixture data reused in subsequent calls.
 
 ~~~java
 import org.springframework.ai.embedding.EmbeddingModel;
@@ -166,11 +166,11 @@ final class FixedEmbeddingModels {
 }
 ~~~
 
-Đây là một stub có giao diện EmbeddingModel. Nó chỉ hỗ trợ những input được khai báo trong map. Nếu code gọi embed với một chuỗi chưa được cấu hình, Mockito sẽ trả về giá trị mặc định của kiểu trả về, thường là null đối với mảng. Test sẽ thất bại sớm khi logic sử dụng kết quả đó. Có thể bổ sung một câu trả lời mặc định ném exception nếu nhóm muốn thông báo input thiếu fixture rõ ràng hơn.
+This is a stub implementing the `EmbeddingModel` interface. It only supports inputs declared in the map. If the code calls `embed` with an unconfigured string, Mockito returns the default value for the return type, typically `null` for arrays. The test will fail early when the logic uses that result. You can add a default answer that throws an exception if the team wants a clearer error message for missing fixture inputs.
 
-### Viết unit test
+### Writing the unit test
 
-Bài test sử dụng các vector ba chiều đã chọn. Không có request nào được gửi đến embedding provider.
+The test uses the chosen three-dimensional vectors. No requests are sent to any embedding provider.
 
 ~~~java
 import org.junit.jupiter.api.Test;
@@ -187,19 +187,19 @@ class SimilarityGateTest {
     @Test
     void acceptsCandidateAboveThresholdAndRejectsOrthogonalCandidate() {
         EmbeddingModel model = FixedEmbeddingModels.from(Map.of(
-            "truy vấn", new float[]{1.0f, 0.0f, 0.0f},
-            "tài liệu gần", new float[]{0.8f, 0.6f, 0.0f},
-            "tài liệu khác", new float[]{0.0f, 1.0f, 0.0f}
+            "query", new float[]{1.0f, 0.0f, 0.0f},
+            "close document", new float[]{0.8f, 0.6f, 0.0f},
+            "other document", new float[]{0.0f, 1.0f, 0.0f}
         ));
 
         SimilarityGate gate = new SimilarityGate(model, 0.75);
 
-        assertTrue(gate.isMatch("truy vấn", "tài liệu gần"));
-        assertFalse(gate.isMatch("truy vấn", "tài liệu khác"));
+        assertTrue(gate.isMatch("query", "close document"));
+        assertFalse(gate.isMatch("query", "other document"));
 
-        verify(model, times(2)).embed("truy vấn");
-        verify(model).embed("tài liệu gần");
-        verify(model).embed("tài liệu khác");
+        verify(model, times(2)).embed("query");
+        verify(model).embed("close document");
+        verify(model).embed("other document");
     }
 
     @Test
@@ -236,116 +236,115 @@ class SimilarityGateTest {
 }
 ~~~
 
-Test đầu tiên xác minh hai nhánh nghiệp vụ với cùng một truy vấn. Test thứ hai và thứ ba cố định hành vi ở dữ liệu biên: vector zero và vector không cùng số chiều. Test cuối xác minh dữ liệu chứa NaN không làm phép tính âm thầm trả về một kết quả không sử dụng được.
+The first test verifies both business branches with the same query. The second and third tests lock down boundary behavior: zero vectors and mismatched dimensions. The final test verifies that data containing `NaN` does not silently produce an unusable result.
 
-Nếu chỉ cần kiểm tra ngưỡng, không nhất thiết phải xác minh mọi lời gọi Mockito. Hãy dùng verify khi việc gọi đúng input hoặc đúng số lần là một phần của hợp đồng cần bảo vệ. Tránh xác minh chi tiết nội bộ không ảnh hưởng đến hành vi mà người dùng hoặc thành phần gọi đang phụ thuộc.
+If you only need to verify the threshold, you do not have to verify every Mockito invocation. Use `verify` when passing the exact input or call count is part of the contract you want to protect. Avoid verifying internal details that do not affect the behavior callers depend on.
 
-## Mở rộng kiểm thử cho xếp hạng và ngưỡng
+## Extending Tests for Ranking and Thresholds
 
-Khi ứng dụng xếp hạng nhiều kết quả, fixture nên có các vector tạo ra thứ tự similarity đã biết. Ví dụ, với truy vấn [1, 0, 0], các vector [0.9, 0.4359, 0] và [0.6, 0.8, 0] tạo ra mức tương đồng xấp xỉ 0.9 và 0.6. Test có thể xác minh tài liệu thứ nhất được xếp trước tài liệu thứ hai.
+When an application ranks multiple results, fixtures should include vectors that yield a known similarity ordering. For example, with query `[1, 0, 0]`, vectors `[0.9, 0.4359, 0]` and `[0.6, 0.8, 0]` yield similarities of approximately 0.9 and 0.6. The test can verify that the first document is ranked ahead of the second.
 
-Nên có test riêng cho các trường hợp:
+Consider writing dedicated tests for these cases:
 
-- Giá trị similarity nằm ngay dưới ngưỡng.
-- Giá trị similarity bằng ngưỡng.
-- Giá trị similarity nằm ngay trên ngưỡng.
-- Hai vector cùng hướng nhưng độ lớn khác nhau.
-- Hai vector trực giao hoặc ngược hướng.
-- Vector rỗng, vector zero, sai số chiều hoặc chứa NaN/infinity.
-- Danh sách kết quả rỗng và trường hợp có nhiều kết quả bằng điểm.
+- Similarity just below the threshold.
+- Similarity equal to the threshold.
+- Similarity just above the threshold.
+- Two vectors in the same direction with different magnitudes.
+- Two orthogonal or opposite-direction vectors.
+- Empty vectors, zero vectors, mismatched dimensions, or `NaN`/infinity values.
+- Empty result lists and ties with equal scores.
 
-Cosine similarity không phụ thuộc độ lớn của vector, vì vậy [1, 0] và [5, 0] có cosine bằng 1. Nếu logic nghiệp vụ sử dụng khoảng cách Euclidean, dot product hoặc metric do VectorStore cung cấp, hãy tạo fixture và assertion theo đúng metric đó. Không được dùng kỳ vọng cosine để kiểm thử một thuật toán khác.
+Cosine similarity is independent of vector magnitude, so `[1, 0]` and `[5, 0]` have a cosine similarity of 1. If the business logic uses Euclidean distance, dot product, or a metric provided by `VectorStore`, build fixtures and assertions for that exact metric. Do not use cosine expectations to test a different algorithm.
 
-Với ngưỡng, cần kiểm tra chính xác quy tắc so sánh. Điều kiện >= 0.75 khác với > 0.75 tại điểm biên. Chọn quy tắc theo yêu cầu nghiệp vụ và thể hiện bằng tên test rõ ràng.
+For thresholds, test the exact comparison rule. `>= 0.75` differs from `> 0.75` at the boundary. Choose the rule per business requirements and reflect it in a clear test name.
 
-## Dùng EmbeddingModel giả khi kiểm thử VectorStore
+## Using a Fake EmbeddingModel When Testing VectorStore
 
-Khi ứng dụng gọi EmbeddingModel trực tiếp, có thể thay model trong unit test như ví dụ trên. Nhưng trong nhiều kiến trúc Spring AI, service chỉ gọi VectorStore; chính implementation của VectorStore chịu trách nhiệm tạo embedding cho nội dung cần thêm hoặc truy vấn. Khi đó, test phải đặt test double ở đúng ranh giới mà VectorStore sử dụng.
+When the application calls `EmbeddingModel` directly, you can swap the model in unit tests as shown above. However, in many Spring AI architectures, the service only calls `VectorStore`; the `VectorStore` implementation itself is responsible for generating embeddings for added content or queries. In that case, tests must place the test double at the exact boundary used by `VectorStore`.
 
-Có hai hướng kiểm thử:
+There are two testing directions:
 
-1. **Kiểm thử service bằng VectorStore mock:** cấu hình kết quả similarity search đã biết để kiểm tra service xử lý kết quả, metadata, filter và quy tắc nghiệp vụ ra sao. Bài test này không xác minh cách VectorStore lưu hoặc tìm vector.
-2. **Kiểm thử adapter/store thật với EmbeddingModel giả:** khởi tạo implementation VectorStore cần kiểm tra, truyền EmbeddingModel test double vào cấu hình của adapter, rồi kiểm tra thao tác add/search trên backend kiểm thử. Cách này xác minh luồng tích hợp từ văn bản đến vector và truy xuất.
+1. **Test the service with a mocked `VectorStore`:** configure known similarity search results to test how the service processes results, metadata, filters, and business rules. This test does not verify how `VectorStore` stores or searches vectors.
+2. **Test the real adapter/store with a fake `EmbeddingModel`:** instantiate the `VectorStore` implementation under test, pass the `EmbeddingModel` test double into the adapter configuration, and test `add`/`search` operations against a test backend. This verifies the integration flow from text to vector and retrieval.
 
-Nếu backend là PGvector, kiểm thử adapter nên dùng cơ sở dữ liệu kiểm thử có extension và schema tương ứng, chẳng hạn một PostgreSQL Testcontainer được cấu hình cho PGvector. Test double chỉ thay phần tạo embedding; database vẫn thực hiện lưu trữ và tìm kiếm. Khi bảng vector được khai báo với số chiều cố định, vector trả về từ test double phải khớp chính xác số chiều đó. Một fixture ba chiều sẽ bị từ chối nếu cột vector yêu cầu số chiều lớn hơn.
+If the backend is PGvector, adapter tests should use a test database with the corresponding extension and schema, such as a PostgreSQL Testcontainer configured for PGvector. The test double replaces only the embedding step; the database still performs storage and search. When the vector table is declared with fixed dimensions, vectors returned by the test double must match that dimension count exactly. A three-dimensional fixture will be rejected if the vector column requires more dimensions.
 
-Một số adapter hoặc cấu hình có thể đọc cả thông tin số chiều từ EmbeddingModel. Nếu vậy, test double phải cung cấp giá trị dimensions() phù hợp với vector fixture và schema. Hãy kiểm tra hợp đồng của implementation VectorStore đang dùng trong phiên bản Spring AI của dự án trước khi cấu hình phần này.
+Some adapters or configurations may also read dimensionality metadata from `EmbeddingModel`. If so, the test double must provide a `dimensions()` value matching the fixture vectors and schema. Check the contract of the `VectorStore` implementation in your project's Spring AI version before configuring this part.
 
-Luồng kiểm thử có thể hình dung như sau:
+The test flow can be visualized as follows:
 
 ~~~mermaid
 flowchart TD
     A[Test case] --> B[EmbeddingModel test double]
-    B --> C[Vector xác định]
-    C --> D[Logic ứng dụng hoặc VectorStore adapter]
-    D --> E[Assertion về similarity, thứ hạng hoặc kết quả truy xuất]
-    F[Embedding provider thật] -.-> G[Kiểm thử chất lượng riêng]
+    B --> C[Deterministic vector]
+    C --> D[Application logic or VectorStore adapter]
+    D --> E[Assertions on similarity, ranking, or retrieval results]
+    F[Real embedding provider] -.-> G[Separate quality evaluation]
 ~~~
 
-Không nên dùng một unit test với VectorStore mock để kết luận rằng PGvector đã lưu đúng vector hoặc truy vấn đúng thứ tự. Ngược lại, không cần khởi động database và provider thật cho một phép kiểm tra ngưỡng đơn giản.
+Do not use a unit test with a mocked `VectorStore` to conclude that PGvector stored vectors properly or sorted queries in the right order. Conversely, there is no need to spin up a database and a real provider for a simple threshold check.
 
-## Tổ chức fixture để test dễ bảo trì
+## Organizing Fixtures for Maintainable Tests
 
-Khi số lượng test tăng, nên gom vector vào các fixture có tên theo ý nghĩa của tình huống, ví dụ queryVector, closeCandidateVector, orthogonalCandidateVector và zeroVector. Tên fixture giúp người đọc hiểu mục đích mà không cần tự tính lại mọi thành phần.
+As the test suite grows, group vectors into fixtures named after the scenario's intent, such as `queryVector`, `closeCandidateVector`, `orthogonalCandidateVector`, and `zeroVector`. Descriptive fixture names help readers understand the intent without recalculating every component.
 
-Có thể tạo một factory nhỏ để xây dựng EmbeddingModel test double cho từng test. Factory nên giữ hành vi đơn giản:
+You can create a small factory to build an `EmbeddingModel` test double per test. Keep the factory behavior simple:
 
-- Ánh xạ input rõ ràng sang vector.
-- Trả bản sao của mảng để tránh chia sẻ trạng thái có thể thay đổi.
-- Báo lỗi dễ hiểu khi input chưa được khai báo.
-- Không tạo dữ liệu ngẫu nhiên.
-- Không gọi mạng hoặc đọc credential.
-- Không âm thầm trả vector mặc định cho mọi input.
+- Map inputs explicitly to vectors.
+- Return copies of arrays to avoid sharing mutable state.
+- Fail with a clear error when an input is undeclared.
+- Do not generate random data.
+- Do not make network calls or read credentials.
+- Do not silently return a default vector for arbitrary inputs.
 
-Không nên dùng chung một map mutable cho nhiều test chạy song song. Nếu fixture cần được tái sử dụng, hãy tạo mới theo test hoặc dùng dữ liệu bất biến và không sửa mảng vector sau khi cấu hình. Mảng Java có thể bị thay đổi dù biến tham chiếu được khai báo final.
+Do not share a single mutable map across multiple parallel tests. If a fixture needs to be reused, create a fresh copy per test or use immutable data and never mutate vector arrays after setup. Java arrays remain mutable even if the reference variable is declared `final`.
 
-Nếu một test cần nhiều văn bản khác nhau nhưng có vector giống nhau, vẫn nên khai báo rõ từng input. Điều này giúp test thể hiện chính xác dữ liệu mà service phải gửi vào model và giúp Mockito phát hiện trường hợp ứng dụng truyền nhầm chuỗi.
+If a test needs multiple distinct texts with identical vectors, declare each input explicitly anyway. This ensures the test reflects the exact strings the service must send to the model and lets Mockito catch cases where the application passes the wrong string.
 
-## Những lỗi thường gặp
+## Common Mistakes
 
-**Dùng vector có số chiều không khớp.** Thuật toán cosine yêu cầu hai vector cùng số chiều. VectorStore còn có thể yêu cầu số chiều đúng bằng cấu hình index hoặc cột lưu trữ. Kiểm tra cả hai ràng buộc ở đúng lớp kiểm thử.
+**Using vectors with mismatched dimensions.** Cosine algorithms require both vectors to have the same dimension. `VectorStore` may also require dimensions matching the index or storage column definition. Verify both constraints at the appropriate test layer.
 
-**Chỉ kiểm tra vector giống hệt nhau.** Nếu mọi fixture đều là [1, 0, 0], test chỉ chứng minh trường hợp similarity bằng 1. Hãy bổ sung vector trực giao, ngược hướng, gần ngưỡng và vector zero.
+**Testing only identical vectors.** If every fixture is `[1, 0, 0]`, tests only prove the case where similarity equals 1. Add orthogonal, opposite, near-threshold, and zero vectors.
 
-**Nhầm vector giả với chất lượng ngữ nghĩa.** Một fixture gán câu “thời tiết hôm nay” cho [1, 0, 0] và câu “dự báo mưa” cho [0.8, 0.6, 0] không chứng minh model thật hiểu hai câu này giống nhau. Nó chỉ kiểm tra logic xử lý hai vector có quan hệ toán học như vậy.
+**Confusing fake vectors with semantic quality.** A fixture assigning `"today's weather"` to `[1, 0, 0]` and `"rain forecast"` to `[0.8, 0.6, 0]` does not prove a real model considers these sentences similar. It only tests logic handling two vectors with that mathematical relationship.
 
-**Để test vô tình gọi model thật.** Kiểm tra dependency injection trong test context. Nếu có nhiều bean EmbeddingModel, cấu hình test phải chọn đúng bean thay thế, ví dụ bằng @Primary trong cấu hình kiểm thử hoặc import cấu hình test một cách tường minh. Không để test phụ thuộc vào thứ tự khởi tạo bean.
+**Accidentally calling the real model in tests.** Check dependency injection in the test context. If multiple `EmbeddingModel` beans exist, the test configuration must explicitly select the replacement bean, such as with `@Primary` in test configuration or explicit test config imports. Do not let tests depend on bean initialization order.
 
-**Dùng quá nhiều SpringBootTest cho unit test.** Với logic thuần như tính cosine và áp dụng threshold, khởi động toàn bộ application context làm test chậm và tăng số cấu hình phải duy trì. Tạo service trực tiếp bằng test double là đủ. Chỉ dùng SpringBootTest khi cần xác minh wiring, cấu hình hoặc hành vi tích hợp của context.
+**Overusing `@SpringBootTest` for unit tests.** For pure logic like computing cosine similarity and applying thresholds, starting the full application context slows tests down and increases configuration overhead. Constructing the service directly with test doubles is sufficient. Only use `@SpringBootTest` when you need to verify wiring, configuration, or context integration behavior.
 
-**Mock cả VectorStore khi mục tiêu là kiểm tra persistence.** Mock có thể kiểm tra service gọi add hoặc similaritySearch, nhưng không thể chứng minh dữ liệu được ghi và truy xuất đúng trong backend. Hãy dùng adapter thật cùng backend kiểm thử cho mục tiêu đó.
+**Mocking `VectorStore` when the goal is to test persistence.** A mock can verify that the service calls `add` or `similaritySearch`, but cannot prove data is written and retrieved properly in the backend. Use the real adapter with a test backend for that goal.
 
-**Không cố định quy ước cho dữ liệu bất thường.** Vector zero, sai chiều, NaN và infinity cần có hành vi được định nghĩa. Nếu không, test có thể bỏ qua một lỗi dữ liệu và để nó xuất hiện ở tầng truy xuất.
+**Failing to define conventions for anomalous data.** Zero vectors, dimension mismatches, `NaN`, and infinity need defined behavior. Otherwise, tests may overlook a data error and let it surface at retrieval time.
 
-## Chiến lược kiểm thử theo tầng
+## Layered Testing Strategy
 
-Một bộ kiểm thử cân bằng nên chia trách nhiệm rõ ràng:
+A balanced test suite should separate responsibilities clearly:
 
-| Tầng | Thành phần được kiểm tra | EmbeddingModel | Backend |
+| Layer | Component Tested | EmbeddingModel | Backend |
 |---|---|---|---|
-| Unit test thuật toán | Similarity, threshold, ranking | Stub/mock với vector cố định | Không cần |
-| Unit test service | Quy tắc nghiệp vụ, xử lý kết quả | Test double nếu service gọi trực tiếp | VectorStore mock nếu cần cô lập |
-| Integration test adapter | Tạo vector, ghi và truy vấn | Test double có số chiều phù hợp | Backend kiểm thử thật |
-| Model evaluation | Chất lượng ngữ nghĩa, recall, ranking thực tế | Provider/model thật | Bộ dữ liệu đánh giá và store phù hợp |
-| End-to-end test | Luồng ứng dụng hoàn chỉnh | Cấu hình tích hợp được kiểm soát | Hạ tầng kiểm thử đầy đủ |
+| Algorithm unit test | Similarity, threshold, ranking | Stub/mock with fixed vectors | Not needed |
+| Service unit test | Business rules, result handling | Test double if called directly by service | Mocked `VectorStore` if isolation needed |
+| Adapter integration test | Vector creation, write, and query | Test double with matching dimensions | Real test backend |
+| Model evaluation | Semantic quality, recall, real ranking | Real provider/model | Evaluation dataset and matching store |
+| End-to-end test | Complete application flow | Controlled integration config | Full test infrastructure |
 
-Test double phù hợp nhất ở những tầng cần tính lặp lại và khả năng kiểm soát. Khi đánh giá model thật, cần ghi nhận tên model, phiên bản, cấu hình, bộ dữ liệu và metric để có thể giải thích kết quả giữa các lần chạy. Có thể chạy nhóm kiểm thử này ít thường xuyên hơn unit test và quản lý credential qua cấu hình môi trường kiểm thử.
+Test doubles fit best in layers requiring repeatability and controllability. When evaluating a real model, record the model name, version, configuration, dataset, and metrics so results across runs can be explained. You can run that suite less frequently than unit tests and manage credentials through test environment configuration.
 
-## Quy trình áp dụng vào dự án
+## Workflow for Applying to a Project
 
-Khi thêm kiểm thử cho một luồng embedding trong module Spring AI, hãy thực hiện theo thứ tự:
+When adding tests for an embedding flow in a Spring AI module, follow this sequence:
 
-1. Xác định thành phần đang gọi EmbeddingModel trực tiếp hay thông qua VectorStore.
-2. Xác định hành vi cần bảo vệ: mapping văn bản, tính similarity, threshold, ranking, metadata filter hay persistence.
-3. Chọn test double tại ranh giới phù hợp; tránh thay thế những thành phần mà test cần xác minh.
-4. Tạo vector fixture có số chiều đúng với tầng kiểm thử và chọn giá trị tạo ra kết quả dễ tính.
-5. Viết assertion cho trường hợp thành công, thất bại và dữ liệu biên.
-6. Xác minh test không gọi provider thật và chạy lặp lại vẫn có cùng kết quả.
-7. Bổ sung integration test hoặc model evaluation riêng nếu mục tiêu bao gồm backend hoặc chất lượng ngữ nghĩa.
+1. Identify whether the component calls `EmbeddingModel` directly or through `VectorStore`.
+2. Identify the behavior to protect: text mapping, similarity calculation, threshold, ranking, metadata filtering, or persistence.
+3. Place the test double at the right boundary; avoid replacing the components that the test needs to verify.
+4. Create fixture vectors with dimensions matching the test layer and values that yield easy-to-compute outcomes.
+5. Write assertions for success, failure, and boundary data.
+6. Verify the test does not call a real provider and produces identical results across repeated runs.
+7. Add separate integration tests or model evaluations if the goal includes backend behavior or semantic quality.
 
-Sau khi test chạy ổn định, khi thuật toán hoặc cấu hình threshold thay đổi, các vector fixture sẽ giúp xác định chính xác hành vi nào đã thay đổi. Nếu test thất bại, có thể đối chiếu input, vector và metric trước khi điều tra các thành phần bên ngoài.
+Once the tests run reliably, whenever the algorithm or threshold configuration changes, fixture vectors help pinpoint exactly which behavior changed. If a test fails, you can compare inputs, vectors, and metrics before investigating external components.
 
-## Kết luận
+## Conclusion
 
-EmbeddingModel giả với vector xác định giúp kiểm thử logic embedding theo cách nhanh, có thể lặp lại và dễ chẩn đoán. Hãy dùng vector nhỏ, có quan hệ toán học rõ ràng để kiểm tra similarity, threshold, ranking và dữ liệu biên. Khi chuyển sang kiểm thử VectorStore, giữ đúng số chiều và dùng backend kiểm thử thật nếu cần xác minh persistence. Cuối cùng, đánh giá chất lượng ngữ nghĩa của embedding model bằng một bộ kiểm thử riêng có model và dữ liệu được kiểm soát.
-
+A fake `EmbeddingModel` with deterministic vectors makes testing embedding logic fast, repeatable, and easy to diagnose. Use small vectors with clear mathematical relationships to verify similarity, thresholds, ranking, and edge-case data. When moving on to test `VectorStore`, preserve exact dimensionality and use a real test backend when verifying persistence. Finally, evaluate the semantic quality of the embedding model with a dedicated test suite under controlled models and data.

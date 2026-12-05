@@ -1,55 +1,55 @@
-# NetworkPolicy cho API server, ứng dụng và endpoint quản trị
+# NetworkPolicy for the API Server, Application, and Management Endpoints
 
-Bài học thuộc chương **Manifest triển khai** của module **SPRING_CLOUD_KUBERNETES**. Mục tiêu là xác định và khai báo những kết nối mà ứng dụng Spring thực sự cần: gọi Kubernetes API cho discovery/config, gọi dịch vụ nghiệp vụ, nhận thông báo từ Configuration Watcher và cung cấp endpoint quản trị cho bên được phép.
+This lesson belongs to the **Deployment Manifests** chapter of the **SPRING_CLOUD_KUBERNETES** module. Its goal is to identify and declare the network connections a Spring application actually needs: calling the Kubernetes API for discovery/config, calling business services, receiving notifications from Configuration Watcher, and exposing management endpoints to authorized callers.
 
-NetworkPolicy kiểm soát kết nối ở tầng IP, giao thức và cổng. Nó không thay thế ServiceAccount/RBAC, xác thực HTTP, TLS hoặc cấu hình endpoint Actuator. Một ứng dụng có đủ quyền đọc ConfigMap vẫn có thể không kết nối được API server; một Pod được mở cổng quản trị vẫn phải xác thực và phân quyền đúng ở ứng dụng.
+NetworkPolicy controls connectivity at the IP, protocol, and port layer. It does not replace ServiceAccount/RBAC, HTTP authentication, TLS, or Actuator endpoint configuration. An application with sufficient permission to read ConfigMaps can still fail to reach the API server; a Pod with an exposed management port must still authenticate and authorize callers at the application layer.
 
-## 1. Mục tiêu và mô hình thực hành
+## 1. Objectives and practice model
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Lập ma trận kết nối trước khi viết policy và chỉ mở những đường cần thiết.
-- Phân biệt ingress, egress, selector chọn Pod đích và selector chọn peer.
-- Viết policy cho DNS, API server, HTTP nghiệp vụ và cổng management riêng.
-- Nhận diện giới hạn khi API server hoặc DNS không phải Pod thông thường, đặc biệt với NAT và NodeLocal DNSCache.
-- Kiểm chứng cả kết nối được phép và kết nối cần bị chặn từ đúng Pod nguồn.
-- Phân biệt lỗi mạng với lỗi TLS, xác thực, RBAC và HTTP authorization.
+- Build a connectivity matrix before writing policies and open only required paths.
+- Distinguish ingress, egress, target Pod selectors, and peer selectors.
+- Write policies for DNS, the API server, business HTTP traffic, and a separate management port.
+- Recognize limits when the API server or DNS is not a regular Pod, especially with NAT and NodeLocal DNSCache.
+- Verify both allowed connections and connections that must be blocked from the exact source Pods.
+- Distinguish network errors from TLS, authentication, RBAC, and HTTP authorization errors.
 
-Tình huống xuyên suốt dùng `catalog-service` trong namespace `training`. Ứng dụng lắng nghe nghiệp vụ tại TCP `8080`, management tại TCP `9090`, gọi `inventory` và dùng một số tích hợp Spring Cloud Kubernetes đã được lựa chọn.
+The running scenario uses `catalog-service` in the `training` namespace. The application listens for business traffic on TCP `8080`, management on TCP `9090`, calls `inventory`, and uses selected Spring Cloud Kubernetes integrations.
 
-Các namespace và label dưới đây là **quy ước lab**, phải đối chiếu với cụm thật trước khi áp dụng:
+The namespaces and labels below are **lab conventions** and must be verified against your real cluster before applying:
 
-| Thành phần | Namespace | Label Pod trong lab | Vai trò |
+| Component | Namespace | Pod label in lab | Role |
 | --- | --- | --- | --- |
-| Catalog | `training` | `app: catalog-service` | Ứng dụng cần bảo vệ |
-| Checkout | `training` | `app: checkout` | HTTP client nghiệp vụ được phép gọi catalog |
-| Inventory | `training` | `app: inventory` | Dịch vụ catalog được phép gọi ra |
-| Gateway | `ingress-system` | `app: ingress-gateway` | Proxy chuyển request nghiệp vụ vào catalog |
-| Configuration Watcher | `platform-config` | `app: configuration-watcher` | Gửi thông báo HTTP quản trị khi kiến trúc sử dụng đường này |
-| Metrics collector | `observability` | `app: metrics-collector` | Thu thập metrics qua management port |
-| DNS của cụm | `kube-system` | `k8s-app: kube-dns` | Giả định CoreDNS thông thường trong ví dụ |
+| Catalog | `training` | `app: catalog-service` | Application to protect |
+| Checkout | `training` | `app: checkout` | Business HTTP client allowed to call catalog |
+| Inventory | `training` | `app: inventory` | Service catalog is allowed to call outbound |
+| Gateway | `ingress-system` | `app: ingress-gateway` | Proxy forwarding business requests into catalog |
+| Configuration Watcher | `platform-config` | `app: configuration-watcher` | Sends management HTTP notifications when the architecture uses this path |
+| Metrics collector | `observability` | `app: metrics-collector` | Scrapes metrics over the management port |
+| Cluster DNS | `kube-system` | `k8s-app: kube-dns` | Assumes standard CoreDNS in the example |
 
-Giả định thêm: CNI hỗ trợ enforcement NetworkPolicy, các namespace đã tồn tại, các workload dùng Pod network thông thường và không có một policy khác đang cho phép mọi kết nối tới catalog. Các label DNS/gateway đặc biệt cần kiểm tra vì khác nhau giữa các bản phân phối.
+Additional assumptions: the CNI supports NetworkPolicy enforcement, namespaces already exist, workloads use regular Pod networking, and no other policy already allows all traffic to catalog. DNS/gateway labels in particular must be checked because they vary across distributions.
 
-## 2. Lập ma trận kết nối theo tính năng Spring
+## 2. Building a connectivity matrix by Spring feature
 
-Trước hết xác định **process nào** tạo kết nối, không chỉ tên framework:
+First identify **which process** initiates each connection, not just the framework name:
 
-| Nguồn → Đích | Giao thức/cổng đích trong lab | Khi nào cần? |
+| Source → Destination | Target protocol/port in lab | When is it needed? |
 | --- | --- | --- |
-| Gateway → Catalog | TCP `8080` | Public route nghiệp vụ đi qua gateway |
-| Checkout → Catalog | TCP `8080` | Giao tiếp nội bộ được cho phép |
-| Catalog → Inventory | TCP `8080` | Gọi dependency nghiệp vụ |
-| Catalog → DNS | UDP và TCP `53` | Phân giải Service hoặc tên miền cần dùng |
-| Catalog → Kubernetes API | HTTPS; địa chỉ/cổng quan sát được phụ thuộc cụm | Direct DiscoveryClient hoặc đọc ConfigMap/Secret qua API |
-| Watcher → Catalog | TCP `9090` | Cơ chế thông báo HTTP vào endpoint quản trị đã cấu hình |
-| Metrics collector → Catalog | TCP `9090` | Scrape endpoint metrics đã bật |
+| Gateway → Catalog | TCP `8080` | Public business routes passing through gateway |
+| Checkout → Catalog | TCP `8080` | Permitted internal service communication |
+| Catalog → Inventory | TCP `8080` | Calling business dependency |
+| Catalog → DNS | UDP and TCP `53` | Resolving Services or required domains |
+| Catalog → Kubernetes API | HTTPS; observed address/port depends on cluster | Direct DiscoveryClient or reading ConfigMap/Secret via API |
+| Watcher → Catalog | TCP `9090` | HTTP notification mechanism to configured management endpoint |
+| Metrics collector → Catalog | TCP `9090` | Scraping enabled metrics endpoint |
 
-Nếu chỉ dùng Kubernetes Service/DNS và cấu hình được mount vào Pod, catalog không tự động cần egress tới API server. Nếu dùng HTTP DiscoveryClient thông qua DiscoveryServer, đường gọi API có thể nằm ở server thay vì từng ứng dụng. [Spring Cloud Kubernetes: các loại DiscoveryClient](https://docs.spring.io/spring-cloud-kubernetes/reference/discovery-client.html).
+If using only Kubernetes Service/DNS and mounted Pod configuration, catalog does not automatically need egress to the API server. If using HTTP DiscoveryClient via DiscoveryServer, the API call path may reside on the server rather than each application. [Spring Cloud Kubernetes: DiscoveryClient types](https://docs.spring.io/spring-cloud-kubernetes/reference/discovery-client.html).
 
-Spring Cloud LoadBalancer cũng không tự quyết định một policy duy nhất. Nếu nó chọn IP Pod từ DiscoveryClient, lưu lượng nghiệp vụ có thể đi trực tiếp tới Pod được chọn; policy phải cho phép **đích thực tế**, không chỉ địa chỉ Service mà người viết cấu hình nhìn thấy.
+Spring Cloud LoadBalancer also does not dictate a single policy. If it picks Pod IPs from DiscoveryClient, business traffic may go straight to the selected Pod; policies must permit the **actual destination**, not just the Service address visible to the person writing config.
 
-Đọc ConfigMap và đọc Secret cùng đi qua API server nên có thể dùng chung đường mạng tới API. Phân biệt được phép đọc loại tài nguyên nào và namespace nào là việc của RBAC. Standard NetworkPolicy không diễn đạt được “cho phép get ConfigMap nhưng cấm get Secret”.
+ConfigMap reads and Secret reads both go through the API server, so they can share the same network path to the API. Distinguishing which resource types and namespaces are readable is the job of RBAC. Standard NetworkPolicy cannot express “allow get ConfigMap while denying get Secret”.
 
 ```mermaid
 flowchart LR
@@ -58,41 +58,41 @@ flowchart LR
     W[Configuration Watcher] -->|TCP 9090| C
     M[Metrics collector] -->|TCP 9090| C
     C -->|TCP 8080| I[Inventory]
-    C -->|UDP và TCP 53| D[DNS thực tế của Pod]
-    C -->|HTTPS nếu dùng API integration| A[Kubernetes API]
+    C -->|UDP and TCP 53| D[Actual Pod DNS]
+    C -->|HTTPS if using API integration| A[Kubernetes API]
 ```
 
-Đây là các kết nối được khởi tạo theo một hướng. Gói phản hồi của kết nối được cho phép được xử lý theo cơ chế kết nối; không cần mở một rule nghiệp vụ ngược chiều chỉ để cho response quay về.
+These are unidirectional connection initiations. Return packets for permitted connections are handled via connection tracking; you do not need to open a reverse business rule just for responses to flow back.
 
-## 3. Những quy tắc nền tảng cần hiểu
+## 3. Foundational rules to understand
 
-### 3.1. Policy chỉ có hiệu lực khi có thành phần thực thi
+### 3.1. Policies only take effect when an enforcer exists
 
-API server chấp nhận YAML không chứng minh CNI đã chặn hay cho phép đúng lưu lượng. Một cụm không có enforcement phù hợp có thể lưu NetworkPolicy nhưng lưu lượng vẫn đi qua. [Kubernetes: NetworkPolicy và điều kiện CNI](https://kubernetes.io/docs/concepts/services-networking/network-policies/).
+The API server accepting YAML does not prove the CNI is blocking or allowing traffic properly. A cluster without suitable enforcement can store NetworkPolicies while traffic still passes freely. [Kubernetes: NetworkPolicy and CNI requirements](https://kubernetes.io/docs/concepts/services-networking/network-policies/).
 
-Do vậy phải biết CNI của cụm, chế độ thực thi và các ngoại lệ của nền tảng. Kiểm chứng lưu lượng thực là một phần của bài triển khai, không chỉ chạy `kubectl apply`.
+Therefore, you must know your cluster's CNI, enforcement mode, and platform exceptions. Verifying live traffic is part of deployment, not merely running `kubectl apply`.
 
-### 3.2. Ingress và egress được cô lập độc lập
+### 3.2. Ingress and egress are isolated independently
 
-Trong một NetworkPolicy:
+Inside a NetworkPolicy:
 
-- `spec.podSelector` chọn các Pod được policy bảo vệ trong namespace chứa policy.
-- `policyTypes: [Ingress]` đặt phạm vi kiểm soát chiều vào.
-- `policyTypes: [Egress]` đặt phạm vi kiểm soát chiều ra.
-- `ingress[].from` và `egress[].to` chọn các peer được phép.
-- `ports` chọn cổng đích và giao thức, không phải cổng ngẫu nhiên phía client.
+- `spec.podSelector` selects the Pods protected by the policy in the policy's namespace.
+- `policyTypes: [Ingress]` scopes inbound control.
+- `policyTypes: [Egress]` scopes outbound control.
+- `ingress[].from` and `egress[].to` select permitted peers.
+- `ports` selects destination ports and protocols, not ephemeral client source ports.
 
-Một kết nối Pod A → Pod B cần được chiều egress của A và ingress của B cho phép nếu hai phía đang bị cô lập. Mở ingress ở catalog không tự sửa egress đã bị chặn ở watcher hoặc checkout.
+A Pod A → Pod B connection requires A's egress and B's ingress to both allow it if both sides are isolated. Opening ingress on catalog does not automatically fix blocked egress on watcher or checkout.
 
-### 3.3. Các policy cho phép được cộng gộp
+### 3.3. Allow policies are additive
 
-Policy không hoạt động như danh sách firewall ưu tiên từ trên xuống. Với standard NetworkPolicy, các allow rule áp dụng cùng chiều được hợp lại; một policy cô lập không ghi đè một policy khác đang cho phép rộng.
+Policies do not behave like a top-down ordered firewall list. With standard NetworkPolicy, allow rules applying in the same direction are unioned; an isolating policy does not override another policy that grants broad access.
 
-Nếu namespace có policy chọn mọi Pod và `ingress: [{}]`, việc thêm policy chỉ cho phép watcher không tự thu hẹp quyền truy cập management. Phải xem toàn bộ policy đang chọn Pod, không chỉ file vừa thêm.
+If the namespace has a policy selecting all Pods with `ingress: [{}]`, adding a policy allowing only watcher will not narrow management access. Inspect all policies selecting the Pods, not only the newly added file.
 
-### 3.4. Selector cùng peer là AND, các peer tách riêng là OR
+### 3.4. Selectors in the same peer are ANDed; separate peers are ORed
 
-Để chỉ cho phép Pod watcher **trong** namespace `platform-config`, hai selector phải nằm trong cùng một peer:
+To allow only watcher Pods **inside** the `platform-config` namespace, both selectors must live in the same peer entry:
 
 ```yaml
 from:
@@ -104,10 +104,10 @@ from:
         app: configuration-watcher
 ```
 
-Nếu tách chúng thành hai phần tử như sau, phạm vi sẽ rộng hơn:
+Splitting them into two list items widens the scope:
 
 ```yaml
-# Ví dụ dễ viết nhầm, không dùng để đạt mục tiêu ở trên.
+# Easily miswritten example; do not use to achieve the goal above.
 from:
   - namespaceSelector:
       matchLabels:
@@ -117,19 +117,19 @@ from:
         app: configuration-watcher
 ```
 
-Phiên bản thứ hai cho phép tất cả Pod của `platform-config` **hoặc** Pod có label watcher trong namespace của policy. Peer chỉ có `podSelector` được hiểu trong namespace của policy; peer chỉ có `namespaceSelector` không tự giới hạn label Pod.
+The second version allows all Pods in `platform-config` **or** Pods carrying the watcher label in the policy's own namespace. A peer with only `podSelector` evaluates in the policy's namespace; a peer with only `namespaceSelector` does not restrict Pod labels.
 
-Ngoài ra, bỏ `ports` trong một allow rule có thể mở mọi cổng cho peer được chọn. [Kubernetes API: semantics của NetworkPolicy peer và rule](https://kubernetes.io/docs/reference/kubernetes-api/networking/network-policy-v1/).
+Additionally, omitting `ports` in an allow rule can open every port to the selected peers. [Kubernetes API: NetworkPolicy peer and rule semantics](https://kubernetes.io/docs/reference/kubernetes-api/networking/network-policy-v1/).
 
-Label namespace `kubernetes.io/metadata.name` giúp chọn tên namespace trong ví dụ. Vẫn phải kiểm tra label Pod và quyền thay đổi label/triển khai workload: standard NetworkPolicy không xác thực ServiceAccount của request HTTP. [Kubernetes: label namespace được nhận diện](https://kubernetes.io/docs/reference/labels-annotations-taints/).
+The namespace label `kubernetes.io/metadata.name` selects by namespace name in the example. You must still verify Pod labels and permissions to modify labels/deploy workloads: standard NetworkPolicy does not authenticate a request's HTTP identity or ServiceAccount. [Kubernetes: Well-known namespace labels](https://kubernetes.io/docs/reference/labels-annotations-taints/).
 
-## 4. Tách cổng nghiệp vụ và cổng quản trị của Spring Boot
+## 4. Separating Spring Boot's business port and management port
 
-### 4.1. Vì sao cổng riêng có ích?
+### 4.1. Why a dedicated port helps
 
-Nếu nghiệp vụ và `/actuator/refresh` đều ở TCP `8080`, một policy cho gateway vào `8080` không thể chỉ cho `/api/**` và chặn `/actuator/**`. NetworkPolicy không xét HTTP path, method hay token.
+If business routes and `/actuator/refresh` both sit on TCP `8080`, a policy allowing gateway onto `8080` cannot permit `/api/**` while blocking `/actuator/**`. NetworkPolicy does not inspect HTTP paths, methods, or tokens.
 
-Lab tách management sang `9090` để có ranh giới L4 rõ ràng. Cấu hình Spring Boot minh họa:
+The lab moves management to `9090` for a clean L4 boundary. Illustrative Spring Boot configuration:
 
 ```yaml
 server:
@@ -150,15 +150,15 @@ management:
         add-additional-paths: true
 ```
 
-`prometheus` chỉ có endpoint khi dự án có tích hợp metrics tương ứng; không cần metrics thì bỏ nó. Ví dụ chưa bật `refresh`. Chỉ thêm endpoint thay đổi trạng thái khi bộ thư viện hỗ trợ, kiến trúc thật sự dùng và đã cấu hình xác thực/phân quyền HTTP phù hợp.
+`prometheus` only exposes an endpoint when the project integrates the corresponding metrics library; omit it if metrics are not needed. The example does not yet enable `refresh`. Only add state-mutating endpoints when supported by your libraries, actually used by the architecture, and protected with proper HTTP authentication/authorization.
 
-`management.server.port` tạo listener quản trị riêng; khai báo `containerPort` hoặc Service không tự làm ứng dụng lắng nghe cổng này. Nếu cấu hình management chỉ bind loopback thì Pod khác sẽ không gọi được dù policy đã cho phép. [Spring Boot: đổi management port và địa chỉ](https://docs.spring.io/spring-boot/how-to/actuator.html).
+`management.server.port` creates a dedicated management listener; declaring `containerPort` or a Service alone does not make the application listen on that port. If management is configured to bind only to loopback, other Pods cannot reach it even if policies allow it. [Spring Boot: Changing management port and address](https://docs.spring.io/spring-boot/how-to/actuator.html).
 
-### 4.2. Health probe vẫn kiểm tra cổng nghiệp vụ
+### 4.2. Health probes still test the business port
 
-`add-additional-paths` đưa nhóm health liveness/readiness ra `/livez` và `/readyz` trên cổng chính. Điều này giúp tránh trường hợp management server trả lời trong khi HTTP server nghiệp vụ gặp lỗi. [Spring Boot: probe trên cổng ứng dụng](https://docs.spring.io/spring-boot/reference/actuator/endpoints.html).
+`add-additional-paths` exposes liveness/readiness health groups at `/livez` and `/readyz` on the main port. This avoids situations where the management server responds while the business HTTP server is failing. [Spring Boot: Probes on the application port](https://docs.spring.io/spring-boot/reference/actuator/endpoints.html).
 
-Phần Pod template liên quan có thể khai báo:
+The relevant Pod template snippet can declare:
 
 ```yaml
 spec:
@@ -190,11 +190,11 @@ spec:
               port: http
 ```
 
-Đây là đoạn để hợp nhất vào Deployment hiện có, không phải toàn bộ Deployment. Nếu có Spring Security, cho phép tác nhân probe gọi đúng health path theo thiết kế; không mở toàn bộ Actuator để chữa lỗi `401`.
+This snippet is meant to be merged into an existing Deployment, not used as a complete Deployment. If Spring Security is present, allow probe callers to hit the exact health paths by design; do not open all of Actuator to fix a `401`.
 
-### 4.3. Service và đường vào public
+### 4.3. Service and public ingress path
 
-Service nội bộ cho lab:
+Internal Service for the lab:
 
 ```yaml
 apiVersion: v1
@@ -217,17 +217,17 @@ spec:
       targetPort: management
 ```
 
-Gateway/Ingress chỉ route nghiệp vụ tới port `http`; không tạo public route tới `management`. Annotation mô tả management location có thể được Configuration Watcher tương ứng sử dụng; nó không tự bật endpoint, mở policy hoặc cấp quyền HTTP.
+Gateway/Ingress routes business traffic only to port `http`; do not create a public route to `management`. The annotation describing the management location can be used by Configuration Watcher; it does not automatically enable endpoints, open policies, or grant HTTP permissions.
 
-Cấu hình Watcher phải thống nhất với port/path thực tế. Nếu chọn thông báo qua broker thay cho HTTP, ma trận kết nối phải đổi sang đường broker tương ứng. [Spring Cloud Kubernetes: Watcher và management port](https://docs.spring.io/spring-cloud-kubernetes/reference/spring-cloud-kubernetes-configuration-watcher.html).
+Watcher configuration must align with the actual port/path. If choosing broker messaging instead of HTTP notifications, the connectivity matrix must change to the corresponding broker path. [Spring Cloud Kubernetes: Watcher and management port](https://docs.spring.io/spring-cloud-kubernetes/reference/spring-cloud-kubernetes-configuration-watcher.html).
 
-Không công bố port `9090` trên Service không phải là biện pháp cô lập đầy đủ: Pod khác vẫn có thể tìm cách gọi Pod IP nếu mạng và policy cho phép. Ngược lại, có Service management không có nghĩa port đó phải được public.
+Omitting port `9090` from the Service is not sufficient isolation: other Pods can still attempt to call the Pod IP directly if networking and policies allow it. Conversely, having a management Service port does not mean that port must be made public.
 
-## 5. Cô lập catalog và mở những nguồn ingress cần thiết
+## 5. Isolating catalog and opening required ingress sources
 
-### 5.1. Policy nền cho đúng workload
+### 5.1. Baseline policy for the specific workload
 
-Policy sau chọn catalog trong `training`, đặt cả ingress và egress vào trạng thái cô lập theo semantics của CNI:
+The following policy selects catalog in `training`, placing both ingress and egress into an isolated state according to CNI semantics:
 
 ```yaml
 apiVersion: networking.k8s.io/v1
@@ -246,9 +246,9 @@ spec:
   egress: []
 ```
 
-Policy này không chọn checkout, inventory hay toàn bộ namespace. Một baseline cho cả namespace là lựa chọn quản trị khác và phải bao phủ nhu cầu của mọi workload được chọn. [Kubernetes: thực hành khai báo policy](https://kubernetes.io/docs/tasks/administer-cluster/declare-network-policy/).
+This policy does not select checkout, inventory, or the entire namespace. A namespace-wide baseline is a different administrative choice and must cover the needs of every selected workload. [Kubernetes: Declare Network Policy](https://kubernetes.io/docs/tasks/administer-cluster/declare-network-policy/).
 
-### 5.2. Cho gateway và checkout vào cổng nghiệp vụ
+### 5.2. Allowing gateway and checkout to the business port
 
 ```yaml
 apiVersion: networking.k8s.io/v1
@@ -281,9 +281,9 @@ spec:
           port: 8080
 ```
 
-Đây là quyền nhận kết nối từ các peer đã chọn, không phải quyền gọi một danh sách path HTTP cụ thể. Gateway cần hạn chế route ở L7, còn ứng dụng vẫn thực hiện authentication/authorization nghiệp vụ.
+This grants connection acceptance from selected peers, not authorization to call a specific list of HTTP paths. Gateway must restrict routes at L7, while the application still enforces business authentication/authorization.
 
-### 5.3. Chỉ mở cổng quản trị cho watcher và metrics collector
+### 5.3. Opening the management port only to watcher and metrics collector
 
 ```yaml
 apiVersion: networking.k8s.io/v1
@@ -316,15 +316,15 @@ spec:
           port: 9090
 ```
 
-Watcher và metrics collector cùng có kết nối tới `9090` nghĩa là NetworkPolicy không thể ngăn collector thử gọi path refresh cũng trên cổng này. Dùng danh tính HTTP và quyền theo endpoint/method để collector chỉ scrape metrics, watcher chỉ thực hiện hành động được cấp.
+Both watcher and metrics collector having connectivity to `9090` means NetworkPolicy cannot stop the collector from attempting to call the refresh path on that same port. Use HTTP identities and per-endpoint/method permissions so the collector only scrapes metrics and watcher only performs granted actions.
 
-Không nhận một label như `app: configuration-watcher` làm bằng chứng xác thực HTTP. Kiểm soát ai được tạo Pod, sửa label hoặc triển khai vào namespace tin cậy là phần đi kèm của thiết kế.
+Do not treat a label like `app: configuration-watcher` as HTTP authentication proof. Controlling who can create Pods, edit labels, or deploy into trusted namespaces is an essential companion part of the design.
 
-## 6. Mở egress tới DNS và dịch vụ nghiệp vụ
+## 6. Opening egress to DNS and business services
 
-### 6.1. DNS phải có cả đường UDP và TCP cần thiết
+### 6.1. DNS must have both required UDP and TCP paths
 
-Khi cô lập egress, tên Service có thể không phân giải được dù policy tới ứng dụng đích đã đúng. Với giả định DNS là các Pod có label `k8s-app: kube-dns` trong `kube-system`, dùng:
+When isolating egress, Service names may fail to resolve even when policies to the target application are right. Assuming DNS consists of Pods labeled `k8s-app: kube-dns` in `kube-system`, use:
 
 ```yaml
 apiVersion: networking.k8s.io/v1
@@ -353,17 +353,17 @@ spec:
           port: 53
 ```
 
-Không mở UDP/TCP `53` tới mọi địa chỉ chỉ vì chưa xác định resolver. Kiểm tra DNS Service, EndpointSlice và cấu hình DNS của Pod; domain `cluster.local` trong bài là giả định, không phải hằng số của mọi cụm. [Kubernetes: DNS cho Service và Pod](https://kubernetes.io/docs/concepts/services-networking/dns-pod-service/).
+Do not open UDP/TCP `53` to all destinations just because you have not identified the resolver yet. Check the DNS Service, EndpointSlices, and Pod DNS config; the `cluster.local` domain in this lesson is an assumption, not a constant across all clusters. [Kubernetes: DNS for Services and Pods](https://kubernetes.io/docs/concepts/services-networking/dns-pod-service/).
 
-Nếu DNS Pod cũng bị cô lập ingress, phía DNS phải cho phép nguồn tương ứng. Policy ở catalog chỉ quản lý chiều ra của catalog.
+If DNS Pods also have isolated ingress, the DNS side must permit the corresponding sources. Policies on catalog govern only catalog's outbound direction.
 
-### 6.2. NodeLocal DNSCache là trường hợp khác
+### 6.2. NodeLocal DNSCache is a different case
 
-Pod có thể dùng một resolver node-local thay vì gọi trực tiếp CoreDNS Pod. Khi đó policy chỉ chọn CoreDNS bằng label có thể không mô tả đúng hop đầu tiên.
+Pods may use a node-local resolver instead of calling CoreDNS Pods directly. In that case, a policy selecting only CoreDNS by label may not match the actual first hop.
 
-Xác định nameserver thực tế, cách CNI xử lý traffic node-local/host-network và policy nền tảng đã có. Có thể cần rule theo địa chỉ resolver hoặc cơ chế riêng của CNI; không sao chép một địa chỉ link-local từ cụm khác. [Kubernetes: NodeLocal DNSCache](https://kubernetes.io/docs/tasks/administer-cluster/nodelocaldns/).
+Determine the actual nameserver, how your CNI handles node-local/host-network traffic, and existing platform policies. You may need rules for the resolver address or CNI-specific mechanisms; do not copy a link-local address blindly from another cluster. [Kubernetes: NodeLocal DNSCache](https://kubernetes.io/docs/tasks/administer-cluster/nodelocaldns/).
 
-### 6.3. Cho catalog gọi inventory
+### 6.3. Allowing catalog to call inventory
 
 ```yaml
 apiVersion: networking.k8s.io/v1
@@ -390,9 +390,9 @@ spec:
           port: 8080
 ```
 
-Policy chọn các Pod inventory theo label, không chọn Kubernetes Service theo tên. Trong lab, Service inventory và Pod đích cùng dùng cổng `8080` để tránh nhầm giữa Service port và target port.
+The policy selects inventory Pods by label, not the Kubernetes Service by name. In the lab, the inventory Service and target Pods both use port `8080` to avoid confusing Service port with target port.
 
-Nếu inventory cũng cần cô lập ingress và catalog là nguồn được phép trong lab, có thể khai báo phía nhận:
+If inventory also needs ingress isolation and catalog is a permitted source in the lab, declare on the receiving side:
 
 ```yaml
 apiVersion: networking.k8s.io/v1
@@ -419,34 +419,34 @@ spec:
           port: 8080
 ```
 
-Policy này tác động tới inventory, không chỉ catalog. Nếu inventory còn có client khác, phải mô tả các nguồn cần thiết trước khi áp dụng việc cô lập nó.
+This policy affects inventory, not just catalog. If inventory has other clients, document all needed sources before isolating it.
 
-## 7. Cho phép kết nối tới Kubernetes API server
+## 7. Allowing connections to the Kubernetes API server
 
-### 7.1. Quyền mạng và quyền API là hai lớp khác nhau
+### 7.1. Network permissions and API permissions are two separate layers
 
-Direct DiscoveryClient hoặc API config integration thường cần kết nối HTTPS đến API server. Để chức năng hoạt động cần đồng thời:
+Direct DiscoveryClient or API config integration typically requires HTTPS connectivity to the API server. For the feature to work, all of the following are needed simultaneously:
 
-1. Có đường DNS/routing và policy cho phép tới địa chỉ/cổng thực tế.
-2. Kiểm chứng certificate và hostname đúng bằng CA thích hợp.
-3. Có credential hợp lệ của workload.
-4. Có RBAC cho resource, verb và namespace mà client yêu cầu.
+1. DNS/routing and policies permitting access to the actual address/port.
+2. Proper certificate and hostname validation using the appropriate CA.
+3. Valid workload credentials.
+4. RBAC for the resource, verb, and namespace requested by the client.
 
-Policy mở TCP tới API không tự cấp quyền `list services`. Role cho phép `get configmaps` cũng không mở đường mạng.
+A policy opening TCP to the API does not grant `list services` permission. A Role allowing `get configmaps` also does not open the network path.
 
-Ứng dụng chỉ cần gọi API khi tính năng đã chọn yêu cầu điều đó. Các thành phần không cần API nên bỏ đường egress này và không tự động mount credential chỉ để khớp một template chung.
+An application only needs to call the API when its chosen features require it. Components not needing the API should omit this egress rule and avoid automounting credentials just to match a generic template.
 
-### 7.2. Không có một CIDR/cổng dùng được cho mọi cụm
+### 7.2. There is no single CIDR/port that works across every cluster
 
-Ứng dụng có thể nhìn thấy Service `kubernetes.default` ở cổng `443`, trong khi dataplane chuyển tới control-plane endpoint ở cổng khác, chẳng hạn `6443`. API server cũng có thể nằm ngoài Pod network hoặc là managed endpoint.
+An application may see Service `kubernetes.default` on port `443`, while the dataplane translates it to a control-plane endpoint on another port, such as `6443`. The API server may also sit outside the Pod network or be a managed endpoint.
 
-Thời điểm NAT so với enforcement NetworkPolicy không được standard API ấn định cho mọi tổ hợp CNI, Service implementation và nhà cung cấp. Vì vậy, một rule chỉ nhắm ClusterIP `:443` hoặc chỉ nhắm backend `:6443` không phải mẫu phổ quát.
+Whether NAT occurs before or after NetworkPolicy enforcement is not standardized across every combination of CNI, Service implementation, and provider. Thus, a rule targeting only ClusterIP `:443` or only backend `:6443` is not a universal template.
 
-Không chọn API server bằng `namespaceSelector`/`podSelector` chỉ vì tên của nó có chữ Kubernetes: control plane có thể không phải Pod thông thường, dùng `hostNetwork` hoặc nằm ngoài cụm.
+Do not select the API server with `namespaceSelector`/`podSelector` just because its name includes Kubernetes: the control plane may not be a regular Pod, may use `hostNetwork`, or may live outside the cluster.
 
-### 7.3. Mẫu cho một endpoint đã được xác định
+### 7.3. Template for an identified endpoint
 
-Policy sau chỉ minh họa trường hợp nền tảng đã xác nhận enforcement nhìn thấy API server ở **địa chỉ cụ thể, TCP 6443**. `192.0.2.10/32` là địa chỉ tài liệu, **phải thay trước khi áp dụng** bằng địa chỉ/cổng đã được kiểm chứng của cụm:
+The following policy only illustrates a case where platform enforcement has been confirmed to see the API server at a **specific address, TCP 6443**. `192.0.2.10/32` is a documentation address and **must be replaced before applying** with your cluster's verified address/port:
 
 ```yaml
 apiVersion: networking.k8s.io/v1
@@ -469,30 +469,30 @@ spec:
           port: 6443
 ```
 
-Nếu cụm thực thi theo Service VIP, địa chỉ/cổng cần khớp với cách đó. Nếu có nhiều API endpoint hoặc dual-stack, phải bao phủ đúng các đường IPv4/IPv6 thực sự dùng; không chỉ mở endpoint đang tình cờ hoạt động tại thời điểm thử.
+If the cluster enforces against the Service VIP, the address/port must match that behavior. If there are multiple API endpoints or dual-stack, cover all IPv4/IPv6 paths actually used rather than just whichever endpoint happened to answer during a test.
 
-Standard `ipBlock` nhận CIDR, không nhận hostname. Với managed endpoint thay đổi IP, sử dụng cơ chế được nền tảng quản lý, hoặc policy mở rộng của CNI nếu có và đã được kiểm chứng. Một extension theo service/entity/FQDN của CNI không phải trường có thể đưa tùy ý vào `networking.k8s.io/v1 NetworkPolicy`.
+Standard `ipBlock` accepts CIDRs, not hostnames. For managed endpoints with changing IPs, use platform-managed mechanisms or CNI-extended policies if available and verified. A CNI's service/entity/FQDN extension is not a field you can arbitrarily place inside a `networking.k8s.io/v1 NetworkPolicy`.
 
-Không mở `0.0.0.0/0` trên `443` hoặc toàn bộ node network như cách sửa chung. Phạm vi cho phép phải có nguồn dữ liệu vận hành và cách cập nhật khi endpoint thay đổi.
+Do not open `0.0.0.0/0` on `443` or the entire node network as a blanket fix. Permitted ranges must come from operational data with a plan for updating when endpoints change.
 
-### 7.4. Thu thập thông tin để viết rule
+### 7.4. Gathering information to write the rule
 
-Người vận hành có quyền khảo sát có thể kiểm tra:
+Operators with inspection permissions can check:
 
 ```powershell
 kubectl get service kubernetes -n default -o yaml
 kubectl get endpointslices -n default -l kubernetes.io/service-name=kubernetes -o yaml
 ```
 
-Không phải managed cluster nào cũng công bố đầy đủ backend qua các đối tượng này. Nếu dữ liệu không có hoặc không phản ánh enforcement, dùng thông tin từ đội nền tảng và quan sát dataplane/CNI. Chỉ thấy một IP trong Service chưa đủ chứng minh đúng cách viết policy.
+Not every managed cluster publishes full backends via these objects. If data is absent or does not reflect enforcement, get details from the platform team and observe the dataplane/CNI. Seeing a single IP in the Service is not enough to prove how to write the policy.
 
-Kiểm tra cả kết nối ban đầu và reconnect sau khi watch bị ngắt. Một kết nối watch đang giữ từ trước khi đổi policy có thể làm phép thử sai lệch; hành vi của kết nối đã tồn tại phụ thuộc implementation.
+Test both initial connections and reconnections after a watch drops. A watch connection held open before changing policies can skew tests; existing-connection behavior depends on the implementation.
 
-## 8. Chính sách ở phía watcher, metrics và gateway
+## 8. Policies on the watcher, metrics, and gateway sides
 
-Các policy ở trên chỉ quản lý catalog, ngoại trừ policy inventory được ghi rõ. Nếu watcher đã bị cô lập egress trong `platform-config`, cần thêm đường tới catalog TCP `9090` trong tập policy của watcher.
+The policies above govern only catalog, except the explicitly noted inventory policy. If watcher has isolated egress in `platform-config`, add the path to catalog TCP `9090` in watcher's policy set.
 
-Ví dụ **rule để hợp nhất** vào cấu hình egress của watcher:
+Example **rule to merge** into watcher's egress configuration:
 
 ```yaml
 egress:
@@ -508,44 +508,44 @@ egress:
         port: 9090
 ```
 
-Đây không phải toàn bộ policy cho watcher. Watcher còn có thể cần DNS, Kubernetes API, discovery và broker theo kiến trúc thực tế. Tạo một policy Egress mới chỉ chứa rule này có thể cô lập watcher và làm hỏng những đường đó nếu chưa được cho phép ở policy khác.
+This is not a complete policy for watcher. Watcher may also need DNS, the Kubernetes API, discovery, and a broker depending on the actual architecture. Creating a new Egress policy containing only this rule can isolate watcher and break those paths unless permitted by another policy.
 
-Tương tự, metrics collector hoặc gateway đang bị cô lập chiều ra cần policy ở namespace của chúng cho phép đích tương ứng. Một allow ingress ở catalog không ghi đè deny egress của nguồn.
+Similarly, a metrics collector or gateway with isolated egress needs policies in its own namespace allowing the corresponding destinations. An ingress allow on catalog does not override an egress deny on the source.
 
-Cấu hình port/path của watcher, annotation trên Service, exposure của Actuator và HTTP authorization phải đồng bộ. Nếu báo `404`, `401` hoặc `403` từ ứng dụng, đã có một phản hồi HTTP; đừng tự động sửa NetworkPolicy thành rộng hơn.
+Watcher's port/path configuration, Service annotation, Actuator exposure, and HTTP authorization must stay aligned. If `404`, `401`, or `403` comes back from the application, an HTTP response already arrived; do not automatically widen NetworkPolicy.
 
-Với Spring Cloud Bus, cần thiết kế đường tới broker, quyền broker và phạm vi nhận thông báo. Mở cổng management cho watcher không thay thế được đường messaging; giữ những rule mà kiến trúc đang dùng, bỏ rule không cần thiết.
+With Spring Cloud Bus, design the path to the broker, broker permissions, and notification scope. Opening the management port to watcher does not replace messaging paths; keep rules used by the architecture and remove unneeded ones.
 
-## 9. Giới hạn cần tính đến cho health và control plane
+## 9. Limits to factor in for health and the control plane
 
-### 9.1. Traffic từ node và `hostNetwork`
+### 9.1. Traffic from nodes and `hostNetwork`
 
-Standard NetworkPolicy không phải cơ chế cô lập toàn diện node khỏi Pod. Mô hình chuẩn có ngoại lệ cho traffic từ node nơi Pod chạy, và hành vi với `hostNetwork` phụ thuộc khả năng phân biệt của plugin.
+Standard NetworkPolicy is not a comprehensive mechanism to isolate nodes from Pods. The standard model makes exceptions for traffic from the node where the Pod runs, and behavior with `hostNetwork` depends on the plugin's ability to distinguish traffic.
 
-Do đó, không dùng một phép thử từ node để kết luận Pod ngang hàng đã bị chặn. Nếu gateway hoặc monitoring agent dùng `hostNetwork`, các selector Pod trong ví dụ có thể không hoạt động như trường hợp Pod network thông thường.
+Therefore, do not use a test from a node to conclude peer Pods are blocked. If a gateway or monitoring agent uses `hostNetwork`, the Pod selectors in the examples may not behave like regular Pod networking.
 
-Nếu cần kiểm soát host traffic, phải xét tính năng host policy/firewall của nền tảng và kiểm chứng riêng; không mô tả yêu cầu đó bằng một standard policy rồi mặc định đã đạt.
+If host traffic control is required, evaluate platform host-policy/firewall features and verify separately; do not express that requirement with a standard policy and assume it is satisfied.
 
-### 9.2. Probe, listener và đường kiểm tra
+### 9.2. Probes, listeners, and test paths
 
-Kubelet thường gọi probe từ node tới Pod. Cần kiểm tra thực tế trên CNI và cấu hình của cụm, đặc biệt khi có lớp host policy bổ sung. Không mở ingress từ mọi namespace chỉ để probe chuyển sang xanh.
+Kubelet typically calls probes from the node to the Pod. Verify actual behavior on your cluster's CNI and configuration, especially when extra host policies exist. Do not open ingress from all namespaces just to turn probes green.
 
-Probe trên management port có thể hoạt động trong khi listener nghiệp vụ lỗi; ví dụ dùng `/livez` và `/readyz` trên `8080` nhằm kiểm tra đúng HTTP server chính. Liveness không nên phụ thuộc cứng vào một hệ thống ngoài khiến mọi Pod bị restart khi API server hoặc database gặp sự cố.
+Probes on the management port can succeed while the business listener fails; the example uses `/livez` and `/readyz` on `8080` to test the main HTTP server directly. Liveness should not hard-depend on an external system that causes every Pod to restart when the API server or database has an outage.
 
-### 9.3. Những đường không được phép dùng làm bằng chứng duy nhất
+### 9.3. Paths you must not use as sole proof
 
-- `kubectl port-forward` đi qua đường điều khiển/stream khác; truy cập thành công qua đó không chứng minh policy từ một Pod client thật đúng.
-- Gọi từ máy cá nhân hoặc node không thay thế được test từ namespace và label nguồn cần kiểm soát.
-- `kubectl auth can-i` hỏi authorization của Kubernetes API, không hỏi khả năng kết nối mạng.
-- Image pull do kubelet thực hiện không phải egress HTTP do process catalog khởi tạo; `ImagePullBackOff` cần điều tra đường registry tương ứng.
+- `kubectl port-forward` travels through a separate control/stream path; succeeding through it does not prove policy from a real Pod client is right.
+- Calling from a personal laptop or node does not replace testing from the source namespace and labels under control.
+- `kubectl auth can-i` queries Kubernetes API authorization, not network reachability.
+- Image pulls performed by kubelet are not HTTP egress initiated by the catalog process; `ImagePullBackOff` requires investigating the corresponding registry path.
 
-Standard NetworkPolicy cũng không tự tạo TLS, không phân quyền theo HTTP path, không chọn ServiceAccount làm peer và không cung cấp log allow/drop theo một định dạng chuẩn. Dùng khả năng quan sát của CNI khi cần bằng chứng dataplane.
+Standard NetworkPolicy also does not establish TLS, authorize by HTTP path, select ServiceAccounts as peers, or provide allow/drop logs in a standard format. Use CNI observability when dataplane evidence is needed.
 
-## 10. Áp dụng có kiểm soát trong lab
+## 10. Applying in a controlled manner in the lab
 
-Các lệnh dưới đây là hướng dẫn cho người học trên cụm thử nghiệm đã được cấp quyền; bài học không giả định chúng đã được chạy.
+The commands below guide learners on an authorized test cluster; the lesson does not assume they have already been executed.
 
-### 10.1. Kiểm tra đầu vào
+### 10.1. Pre-flight checks
 
 ```powershell
 kubectl config current-context
@@ -558,9 +558,9 @@ kubectl get pods -n kube-system -l k8s-app=kube-dns --show-labels
 kubectl get networkpolicy -n training
 ```
 
-Đối chiếu CNI, DNS thực tế, các policy cấp cụm hoặc extension đang áp dụng và quyền quản lý namespace/label. Không kết luận chỉ vì lệnh cuối không có đối tượng thì toàn bộ nền tảng không có chính sách khác.
+Cross-check the CNI, actual DNS, active cluster-wide policies or extensions, and permissions to manage namespaces/labels. Do not conclude from an empty last command that the platform has no other policies.
 
-Trước khi thực thi, hoàn thiện địa chỉ/cổng API server và điều chỉnh rule DNS theo cụm. Giả sử những policy đã được điều chỉnh được lưu thành `catalog-networkpolicy.yaml` trong dự án lab:
+Before executing, finalize the API server address/port and adjust DNS rules for your cluster. Assuming the adjusted policies are saved as `catalog-networkpolicy.yaml` in the lab project:
 
 ```powershell
 kubectl apply --dry-run=server -f .\catalog-networkpolicy.yaml
@@ -569,15 +569,15 @@ kubectl apply -f .\catalog-networkpolicy.yaml
 kubectl describe networkpolicy -n training
 ```
 
-Server-side dry run kiểm tra cấu trúc và request API, không mô phỏng enforcement CNI. Apply cả tập cấu hình cần thiết theo quy trình quản lý của lab, tránh để một baseline cô lập tồn tại kéo dài mà các đường DNS/API cần thiết chưa được khai báo.
+Server-side dry-run checks structure and API requests, not CNI enforcement. Apply the full required configuration set per lab procedures to avoid leaving an isolating baseline active for long without declared DNS/API paths.
 
-Thực thi policy là bất đồng bộ; có thể có giai đoạn kết nối chưa phản ánh trạng thái cuối. Quan sát kết nối mới và khả năng retry của ứng dụng thay vì chỉ kiểm tra một TCP session đã mở.
+Policy enforcement is asynchronous; there may be a transient window where connections do not yet reflect final state. Observe new connections and application retry behavior rather than checking only an already-open TCP session.
 
-### 10.2. Chuẩn bị nguồn kiểm thử đúng danh tính mạng
+### 10.2. Preparing test sources with the right network identity
 
-Trong lab, dùng Pod client thật hoặc diagnostic container được cấp phép chia sẻ network namespace của Pod cần kiểm tra. Một Pod debug bất kỳ có namespace/label khác không chịu cùng tập policy.
+In the lab, use real client Pods or an authorized diagnostic container sharing the network namespace of the Pod under test. An arbitrary debug Pod with a different namespace/label is not subject to the same policy set.
 
-Các lệnh mẫu sau giả định Pod nguồn đã có `curl` và `nslookup` qua image/chẩn đoán được đội nền tảng cho phép. Không cài thêm công cụ vào image production chỉ để hoàn thành bài.
+The sample commands below assume source Pods already include `curl` and `nslookup` via a platform-approved image/diagnostic tool. Do not install extra utilities into production images just to complete the exercise.
 
 ```powershell
 $catalogPod = kubectl get pods -n training -l app=catalog-service -o 'jsonpath={.items[0].metadata.name}'
@@ -585,20 +585,20 @@ $checkoutPod = kubectl get pods -n training -l app=checkout -o 'jsonpath={.items
 $watcherPod = kubectl get pods -n platform-config -l app=configuration-watcher -o 'jsonpath={.items[0].metadata.name}'
 ```
 
-Nếu có nhiều replica, chọn rõ Pod và node của từng phép thử; lặp lại khi cần để phát hiện khác biệt giữa node. Xác nhận biến đã chứa tên Pod hợp lệ trước khi chạy tiếp.
+If multiple replicas exist, clearly select the Pod and node for each test; repeat as needed to detect per-node differences. Confirm variables hold valid Pod names before proceeding.
 
-### 10.3. Kiểm tra DNS và dependency
+### 10.3. Testing DNS and dependencies
 
 ```powershell
 kubectl exec -n training $catalogPod -- nslookup inventory.training.svc.cluster.local
 kubectl exec -n training $catalogPod -- curl --connect-timeout 2 --max-time 5 -sS http://inventory.training.svc.cluster.local:8080/api/ping
 ```
 
-`/api/ping` là endpoint GET kiểm chứng do ứng dụng lab cung cấp; thay bằng endpoint phù hợp nếu dự án dùng đường khác. Kiểm thử DNS cần bao phủ cả UDP và TCP bằng công cụ DNS phù hợp; một lần `nslookup` thành công chưa chứng minh mọi đường DNS cần thiết.
+`/api/ping` is a GET verification endpoint provided by the lab application; substitute an appropriate endpoint if your project uses another path. DNS testing should cover both UDP and TCP with suitable DNS tools; one successful `nslookup` does not prove every required DNS path works.
 
-Nếu DNS thất bại nhưng kết nối tới địa chỉ đích đã xác định hoạt động, điều tra resolver trước. Nếu DNS thành công nhưng TCP timeout, kiểm tra policy hai đầu, port và đường Service/Pod. [Kubernetes: chẩn đoán DNS](https://kubernetes.io/docs/tasks/administer-cluster/dns-debugging-resolution/), [chẩn đoán Service](https://kubernetes.io/docs/tasks/debug/debug-application/debug-service/).
+If DNS fails while connecting to a known destination IP succeeds, investigate the resolver first. If DNS succeeds yet TCP times out, check policies on both ends, ports, and the Service/Pod path. [Kubernetes: Debugging DNS Resolution](https://kubernetes.io/docs/tasks/administer-cluster/dns-debugging-resolution/), [Debug Services](https://kubernetes.io/docs/tasks/debug/debug-application/debug-service/).
 
-### 10.4. Kiểm tra ingress nghiệp vụ và management
+### 10.4. Testing business and management ingress
 
 ```powershell
 kubectl exec -n training $checkoutPod -- curl --connect-timeout 2 --max-time 5 -sS http://catalog-service.training.svc.cluster.local:8080/api/ping
@@ -606,102 +606,102 @@ kubectl exec -n training $checkoutPod -- curl --connect-timeout 2 --max-time 5 -
 kubectl exec -n platform-config $watcherPod -- curl --connect-timeout 2 --max-time 5 -sS http://catalog-service.training.svc.cluster.local:9090/actuator/health
 ```
 
-Phép thử checkout → `8080` cần tới được endpoint nghiệp vụ. Checkout → `9090` cần bị từ chối ở tầng mạng trong mô hình lab và không có allow rule khác. Watcher → `9090` cần kết nối được; mã HTTP cuối còn phụ thuộc security của endpoint.
+The checkout → `8080` test must reach the business endpoint. Checkout → `9090` must be rejected at the network layer in the lab model with no other allow rules. Watcher → `9090` must connect; the final HTTP status depends on endpoint security.
 
-Không kết luận `401` hoặc `403` là NetworkPolicy đã chặn cổng: chúng thường cho thấy server đã nhận request và trả lời ở tầng HTTP. Với endpoint quản trị có tác dụng thay đổi trạng thái, dùng danh tính hợp lệ theo cơ chế của lab và kiểm chứng quyền đúng hành động; không bỏ security để làm test xanh.
+Do not interpret `401` or `403` as NetworkPolicy blocking the port: they typically indicate the server received the request and answered at the HTTP layer. For state-mutating management endpoints, use valid credentials per lab mechanisms and verify action permissions; do not remove security just to make tests pass.
 
-### 10.5. Kiểm tra API server bằng đường thật
+### 10.5. Testing the API server via the real path
 
-Nếu Pod thực sự dùng API integration và có CA được mount theo cấu hình in-cluster, có thể dùng một request không mang token để tách kiểm tra TLS/kết nối khỏi RBAC:
+If the Pod genuinely uses API integration and has the CA mounted per in-cluster configuration, you can use an unauthenticated request without a token to separate TLS/connectivity checks from RBAC:
 
 ```powershell
 kubectl exec -n training $catalogPod -- curl --connect-timeout 2 --max-time 5 --cacert /var/run/secrets/kubernetes.io/serviceaccount/ca.crt -sS https://kubernetes.default.svc/version
 ```
 
-Một phản hồi HTTP, kể cả bị từ chối do anonymous access, giúp xác định request đã đi tới endpoint qua TLS hợp lệ. Kết quả này không chứng minh client dùng token đúng hoặc có RBAC discovery/config. Sau đó kiểm chứng bằng chính Kubernetes client của ứng dụng, không in token ra terminal và không dùng `-k` để bỏ kiểm tra certificate.
+An HTTP response, even if denied for anonymous access, confirms the request reached the endpoint over valid TLS. That result does not prove the client uses the right token or has discovery/config RBAC. Afterward, verify with the application's actual Kubernetes client, without printing tokens to the terminal and without using `-k` to skip certificate checks.
 
-## 11. Ma trận kiểm chứng cho phép và từ chối
+## 11. Allow and deny verification matrix
 
-Điền kết quả thực tế cùng CNI, thời điểm, Pod/node nguồn và địa chỉ đích. Tạo kết nối mới cho từng phép thử sau khi policy đã hội tụ.
+Fill in actual results along with CNI, timestamp, source Pod/node, and target address. Open a new connection for each test after policies have converged.
 
-| Kết nối | Kỳ vọng trong lab | Nếu khác kỳ vọng, xem trước |
+| Connection | Lab expectation | If unexpected, inspect first |
 | --- | --- | --- |
-| Checkout → Catalog `8080` | Được kết nối | Label nguồn/đích, ingress catalog, egress checkout và listener |
-| Gateway → Catalog `8080` | Được kết nối | Namespace/label gateway, hostNetwork và đường proxy |
-| Checkout → Catalog `9090` | Bị chặn ở L3/L4 | Allow rule khác, selector bị tách OR hoặc policy chưa được thực thi |
-| Gateway → Catalog `9090` | Bị chặn ở L3/L4 | Cổng public/management bị mở chung hoặc policy khác cấp rộng |
-| Watcher → Catalog `9090` | Được kết nối, HTTP theo quyền | Ingress catalog, egress watcher, port/path và HTTP identity |
-| Metrics collector → Catalog `9090` | Được kết nối, chỉ endpoint được cấp ở L7 | Registry/exposure metrics và authorization |
-| Pod không được tin cậy → Catalog | Bị chặn với kết nối Pod network thuộc phạm vi kiểm soát | Label, namespace, các policy cộng gộp và enforcement |
-| Catalog → Inventory `8080` | Được kết nối | Egress catalog và ingress inventory |
-| Catalog → DNS thực tế | DNS hoạt động theo các giao thức cần dùng | CoreDNS/NodeLocal, port 53 và phía nhận |
-| Catalog → Kubernetes API | Chỉ cần khi có API integration; TLS và chức năng phải đạt | NAT, endpoint thực, CA, token và RBAC |
-| Catalog → đích kiểm thử ngoài allowlist do lab sở hữu | Bị chặn trong phạm vi policy | Policy egress khác, host exception và CNI extension |
+| Checkout → Catalog `8080` | Connects | Source/target labels, catalog ingress, checkout egress, and listener |
+| Gateway → Catalog `8080` | Connects | Gateway namespace/label, `hostNetwork`, and proxy path |
+| Checkout → Catalog `9090` | Blocked at L3/L4 | Other allow rules, OR-split selectors, or unenforced policy |
+| Gateway → Catalog `9090` | Blocked at L3/L4 | Public/management ports exposed together or overly broad policy |
+| Watcher → Catalog `9090` | Connects, HTTP per permissions | Catalog ingress, watcher egress, port/path, and HTTP identity |
+| Metrics collector → Catalog `9090` | Connects, only permitted endpoints at L7 | Metrics registry/exposure and authorization |
+| Untrusted Pod → Catalog | Blocked for controlled Pod network traffic | Labels, namespace, additive policies, and enforcement |
+| Catalog → Inventory `8080` | Connects | Catalog egress and inventory ingress |
+| Catalog → Actual DNS | DNS works over required protocols | CoreDNS/NodeLocal, port 53, and receiver side |
+| Catalog → Kubernetes API | Needed only with API integration; TLS and function must pass | NAT, actual endpoint, CA, token, and RBAC |
+| Catalog → Lab-owned test destination outside allowlist | Blocked within policy scope | Other egress policies, host exceptions, and CNI extensions |
 
-Metrics collector và watcher cùng vào được một cổng không tự có quyền HTTP giống nhau. Bổ sung phép thử collector bị từ chối hành động refresh ở L7 nếu kiến trúc có endpoint đó.
+Metrics collector and watcher both reaching the same port do not automatically share the same HTTP permissions. Add a test verifying the collector is denied refresh actions at L7 if the architecture exposes that endpoint.
 
-Đừng chỉ chứng minh những đường được phép. Một bài triển khai chỉ có test thành công có thể bỏ sót policy đang cho phép mọi traffic.
+Do not prove only the allowed paths. A deployment with only positive tests can overlook a policy allowing all traffic.
 
-## 12. Phân biệt lỗi và điều tra theo lớp
+## 12. Distinguishing errors and investigating by layer
 
-| Triệu chứng | Lớp có khả năng liên quan | Điều cần đối chiếu |
+| Symptom | Likely layer | What to cross-check |
 | --- | --- | --- |
-| `UnknownHostException`/DNS timeout | DNS | Nameserver thật, UDP/TCP, CoreDNS/NodeLocal và resolver config |
-| TCP timeout | Mạng/dataplane | Policy hai đầu, routing, listener và flow quan sát được |
-| Connection refused | Listener/đích hoặc cơ chế từ chối mạng | Process có lắng nghe, targetPort đúng, endpoint và hành vi CNI |
-| TLS handshake/certificate error | TLS | CA, hostname, proxy và truststore |
-| HTTP `401` từ API | Xác thực API | Token, thời hạn, audience và cơ chế nạp credential |
-| HTTP `403` với thông báo không được list/get/watch | Authorization API | ServiceAccount, RBAC, namespace và resource |
-| HTTP `401/403` từ Actuator | Security ứng dụng | Danh tính HTTP và quyền endpoint/method, kể cả chính sách chống CSRF liên quan |
-| HTTP `404` ở management | Exposure/path/port | Endpoint có tồn tại, được expose, đúng base path và listener không? |
-| Readiness xanh nhưng request nghiệp vụ lỗi | Phạm vi health | Probe đang kiểm tra listener nào và startup/dependency thực tế |
-| Watch vẫn chạy sau khi đổi policy | Kết nối đã tồn tại | Tạo kết nối mới; hành vi xử lý session hiện có của CNI |
-| Apply thành công nhưng mọi nguồn vẫn truy cập được | Enforcement hoặc allow rule khác | CNI, selector, policy cấp rộng, hostNetwork và nguồn thử |
+| `UnknownHostException`/DNS timeout | DNS | Actual nameserver, UDP/TCP, CoreDNS/NodeLocal, and resolver config |
+| TCP timeout | Network/dataplane | Policies on both ends, routing, listener, and observed flows |
+| Connection refused | Listener/destination or network reject | Is process listening, right `targetPort`, endpoint, and CNI behavior |
+| TLS handshake/certificate error | TLS | CA, hostname, proxy, and truststore |
+| HTTP `401` from API | API authentication | Token, expiration, audience, and credential loading mechanism |
+| HTTP `403` saying cannot list/get/watch | API authorization | ServiceAccount, RBAC, namespace, and resource |
+| HTTP `401/403` from Actuator | Application security | HTTP identity and endpoint/method permissions, including CSRF policies |
+| HTTP `404` on management | Exposure/path/port | Does endpoint exist, is it exposed, right base path and listener? |
+| Readiness green yet business requests fail | Health scope | Which listener the probe checks and actual startup/dependencies |
+| Watch keeps running after policy change | Existing connection | Open a new connection; CNI handling of established sessions |
+| Apply succeeds yet all sources still connect | Enforcement or another allow rule | CNI, selectors, broad policies, `hostNetwork`, and test source |
 
-HTTP error đã có phản hồi không có nghĩa toàn bộ mạng luôn đúng, nhưng đủ lý do để không mặc định mở thêm CIDR/cổng. Thu thập địa chỉ/cổng thực, log client và flow của CNI trước khi đổi thiết kế.
+An HTTP error response does not mean the entire network is always right, yet it is reason enough not to blindly open more CIDRs/ports. Gather actual addresses/ports, client logs, and CNI flows before changing the design.
 
-Khi rollback trong lab, phục hồi tập manifest đã biết hoạt động và kiểm tra lại chức năng. Xóa một allow rule trong khi giữ baseline cô lập có thể tiếp tục làm ứng dụng mất kết nối; thêm một allow-all để chữa tạm cũng có thể để lại quyền rộng bị quên.
+When rolling back in the lab, restore a known-working manifest set and re-verify functionality. Deleting an allow rule while keeping an isolating baseline can leave the application disconnected; adding an allow-all rule as a temporary patch can leave forgotten broad access behind.
 
-## 13. Bài thực hành và tiêu chí hoàn thành
+## 13. Hands-on lab and completion criteria
 
-Thực hiện trên môi trường lab được quản lý:
+Perform in a managed lab environment:
 
-1. Chốt CNI, Pod/namespace label, DNS resolver và đường API server thực tế.
-2. Viết ma trận kết nối cho chức năng Spring Cloud Kubernetes đã chọn; bỏ API/watcher/broker nếu ứng dụng không sử dụng.
-3. Tách listener nghiệp vụ và management, cấu hình probe cùng HTTP security phù hợp.
-4. Điều chỉnh và áp dụng tập policy cô lập, ingress và egress; không dùng CIDR tài liệu làm cấu hình thật.
-5. Kiểm tra từ đúng Pod nguồn, bao gồm DNS, API, HTTP nghiệp vụ, watcher/metrics và các đường phải bị chặn.
-6. Gây một lần reconnect/watch hoặc tạo Pod mới có kiểm soát để kiểm chứng sau thay đổi mạng.
-7. Lưu bằng chứng kết nối và phân loại lỗi theo DNS, TCP, TLS, authentication, RBAC hoặc authorization HTTP.
-8. Đọc lại toàn bộ policy chọn workload để chắc rằng không còn allow rule rộng làm vô hiệu mục tiêu thu hẹp.
+1. Confirm CNI, Pod/namespace labels, DNS resolver, and actual API server path.
+2. Write the connectivity matrix for selected Spring Cloud Kubernetes features; omit API/watcher/broker paths if the application does not use them.
+3. Separate business and management listeners, and configure probes alongside proper HTTP security.
+4. Adjust and apply the isolation, ingress, and egress policy set; do not use documentation CIDRs as real config.
+5. Test from the exact source Pods, including DNS, API, business HTTP, watcher/metrics, and paths that must be blocked.
+6. Trigger a controlled watch reconnect or new Pod creation to verify behavior after network changes.
+7. Save connectivity evidence and classify errors by DNS, TCP, TLS, authentication, RBAC, or HTTP authorization.
+8. Re-read all policies selecting the workload to ensure no broad allow rule negates your narrowing goal.
 
-Mẫu bàn giao cho dự án thực hành:
+Sample handoff template for the practice project:
 
 ```text
-Workload/namespace/label được chọn: ...
-CNI và chế độ enforcement: ...
-DNS resolver thực tế: ...
-API endpoint nhìn từ dataplane, cổng và nguồn thông tin: ...
-Luồng nghiệp vụ cần cho phép: ...
-Luồng management cần cho phép và quyền HTTP tương ứng: ...
-Policy hoặc ngoại lệ cấp nền tảng liên quan: ...
-Phép thử được phép: ...
-Phép thử bị chặn: ...
-Giới hạn hostNetwork/node/NAT và kết nối hiện có: ...
-Phương án cập nhật endpoint hoặc rollback: ...
+Selected workload/namespace/labels: ...
+CNI and enforcement mode: ...
+Actual DNS resolver: ...
+API endpoint seen from dataplane, port, and info source: ...
+Business flows to allow: ...
+Management flows to allow and corresponding HTTP permissions: ...
+Relevant platform-level policies or exceptions: ...
+Allowed tests: ...
+Blocked tests: ...
+hostNetwork/node/NAT and existing-connection limits: ...
+Endpoint update or rollback plan: ...
 ```
 
-Hoàn thành bài khi bạn giải thích được vì sao mỗi luồng được mở, chứng minh các luồng ngoài phạm vi bị kiểm soát đúng và biết lớp bảo vệ nào chịu trách nhiệm cho IP/cổng, TLS, RBAC và quyền endpoint quản trị.
+Completed when you can explain why each flow is opened, prove out-of-scope flows are properly controlled, and know which protection layer owns IP/ports, TLS, RBAC, and management endpoint permissions.
 
-### Câu hỏi tự kiểm tra
+### Self-check questions
 
-1. Vì sao ServiceAccount có quyền `list services` vẫn có thể không gọi được Kubernetes API?
-2. Nếu chỉ cho DNS UDP `53`, trường hợp nào còn cần kiểm tra đường TCP hoặc resolver khác?
-3. Hai selector namespace và Pod nằm trong cùng peer khác gì khi tách thành hai peer?
-4. Vì sao policy chỉ chọn API Service ClusterIP `:443` chưa chắc đúng trên mọi CNI?
-5. Một policy cho gateway vào cổng `8080` có chặn được `/actuator/refresh` cũng ở `8080` không?
-6. Vì sao metrics collector được vào `9090` vẫn phải bị giới hạn quyền HTTP riêng với watcher?
-7. Vì sao `kubectl port-forward` hoặc một request từ node không phải bằng chứng đầy đủ cho kết nối Pod → Pod?
-8. NetworkPolicy mới có chắc ngắt ngay một kết nối watch đang mở không?
-9. Nếu thêm một policy hẹp mà nguồn không được phép vẫn kết nối được, bạn kiểm tra các policy cộng gộp như thế nào?
-10. Khi chuyển từ direct DiscoveryClient sang DNS hoặc DiscoveryServer, ma trận kết nối cần thay đổi ở đâu?
+1. Why can a ServiceAccount with `list services` permission still fail to call the Kubernetes API?
+2. If you allow only DNS UDP `53`, in what case do you still need to check TCP or another resolver?
+3. How do namespace and Pod selectors in the same peer differ from splitting them into two peers?
+4. Why is a policy selecting only the API Service ClusterIP `:443` not guaranteed to work on every CNI?
+5. Can a policy allowing gateway onto port `8080` block `/actuator/refresh` also on `8080`?
+6. Why must a metrics collector allowed onto `9090` still be restricted in HTTP permissions separately from watcher?
+7. Why is `kubectl port-forward` or a request from a node not full proof for Pod → Pod connectivity?
+8. Is a new NetworkPolicy guaranteed to immediately sever an already-open watch connection?
+9. If adding a narrow policy still lets an unauthorized source connect, how do you inspect additive policies?
+10. When switching from direct DiscoveryClient to DNS or DiscoveryServer, where must the connectivity matrix change?

@@ -1,46 +1,46 @@
-# Khi nào cần LWT hoặc mô hình sự kiện thay vì dựa vào timestamp trong Spring Data Cassandra
+# When to Use LWT or Event Models Instead of Relying on Timestamps in Spring Data Cassandra
 
-## 1. Bài toán: hai thao tác ghi đều thành công, trạng thái cuối vẫn sai
+## 1. The Problem: Both Writes Succeed, Yet the Final State Is Wrong
 
-Giả sử ứng dụng Spring Boot dùng **Spring Data Cassandra** lưu đơn hàng. Hai dịch vụ cùng đọc thấy đơn hàng có trạng thái `CREATED`:
+Suppose a Spring Boot application uses **Spring Data Cassandra** to store orders. Two services both read an order in status `CREATED`:
 
-- Dịch vụ thanh toán muốn đổi sang `PAID`.
-- Dịch vụ hủy đơn muốn đổi sang `CANCELLED`.
+- The payment service wants to transition it to `PAID`.
+- The cancellation service wants to transition it to `CANCELLED`.
 
-Cả hai lần ghi có thể được Cassandra xác nhận thành công. Nhưng ở trạng thái cuối, hệ thống chỉ giữ một giá trị `state` do cơ chế hòa giải xung đột. Nếu chỉ dựa vào timestamp, một thao tác có thể **ghi đè quyết định nghiệp vụ hợp lệ** của thao tác còn lại.
+Both writes can be acknowledged as successful by Cassandra. In the final state, however, the system retains only a single `state` value due to conflict reconciliation. Relying solely on timestamps allows one operation to **overwrite the valid business decision** of the other.
 
-Ba câu hỏi cần được tách biệt:
+Three questions must be separated:
 
-1. **Khi có nhiều phiên bản của một cột, replica nào thắng?** Cassandra sử dụng timestamp và các quy tắc hòa giải giá trị.
-2. **Làm sao từ chối cập nhật khi trạng thái đã thay đổi?** Cần cơ chế kiểm tra điều kiện nguyên tử phù hợp, thường là **lightweight transaction (LWT)** với `IF`.
-3. **Làm sao biết mọi sự kiện đã từng xảy ra, kể cả khi trạng thái hiện tại bị thay thế?** Cần **mô hình sự kiện** hoặc nhật ký thay đổi có thiết kế lưu trữ độc lập.
+1. **When multiple versions of a column exist, which replica value wins?** Cassandra uses timestamps and value reconciliation rules.
+2. **How do we reject an update if the state has already changed?** You need an appropriate atomic condition check, typically a **lightweight transaction (LWT)** with `IF`.
+3. **How do we know every event that ever occurred, even after the current state is replaced?** You need an **event model** or change log with an independent storage design.
 
-Bài này thuộc chương **Timestamp và xung đột** của module `SPRING_DATA_CASSANDRA`. Nội dung liên kết với entity mapping, repository, `CassandraTemplate`, truy vấn CQL, thiết kế bảng theo truy vấn, partition key, consistency, paging và hiệu năng của một hệ dữ liệu phân tán.
+This lesson belongs to the **Timestamps and Conflicts** chapter of the `SPRING_DATA_CASSANDRA` module. Its concepts tie directly into entity mapping, repositories, `CassandraTemplate`, CQL queries, query-driven table design, partition keys, consistency, paging, and performance in a distributed data store.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích **last-write-wins (LWW)** của Cassandra là **theo timestamp của mutation/cell**, không đơn giản là request nào đến sau.
-2. Nhận ra các tình huống mà **`QUORUM` hoặc `LOCAL_QUORUM` không giải quyết lost update**.
-3. Viết và đọc kết quả `INSERT ... IF NOT EXISTS`, `UPDATE ... IF version = ?`, `IF state = ?`.
-4. Phân biệt **state hiện tại**, **event log**, **projection**, **idempotency** và **sequence**.
-5. Lựa chọn giữa ghi không điều kiện, LWT, event log hoặc kết hợp cả hai theo bất biến nghiệp vụ.
-6. Kiểm thử tranh chấp, timeout, retry và lệch đồng hồ mà không đưa ra lời bảo đảm quá mức.
+1. Explain how Cassandra's **last-write-wins (LWW)** operates on **mutation/cell timestamps**, rather than simply whichever request arrived last.
+2. Identify scenarios where **`QUORUM` or `LOCAL_QUORUM` does not prevent lost updates**.
+3. Write and interpret results of `INSERT ... IF NOT EXISTS`, `UPDATE ... IF version = ?`, and `IF state = ?`.
+4. Distinguish **current state**, **event logs**, **projections**, **idempotency**, and **sequences**.
+5. Choose among unconditional writes, LWT, event logs, or combinations based on business invariants.
+6. Test contention, timeouts, retries, and clock skew without making overblown guarantees.
 
-## 2. Timestamp trong Cassandra là gì?
+## 2. What Is a Timestamp in Cassandra?
 
-### 2.1. Timestamp của mutation không phải cột timestamp nghiệp vụ
+### 2.1. Mutation Timestamps Are Not Business Timestamp Columns
 
-Cassandra quản lý **write timestamp** để hòa giải các phiên bản dữ liệu. Với các cột thông thường, timestamp này gắn với **cell/mutation**, thường tính bằng **microsecond từ Unix epoch**.
+Cassandra maintains **write timestamps** to reconcile data versions. For regular columns, this timestamp attaches to the **cell/mutation**, typically measured in **microseconds since Unix epoch**.
 
-Phân biệt ba khái niệm:
+Distinguish three concepts:
 
-| Giá trị | Ví dụ | Mục đích |
+| Value | Example | Purpose |
 | --- | --- | --- |
-| **Write timestamp nội bộ** | Một số microsecond dùng để hòa giải mutation | Xác định phiên bản nào thắng khi xung đột |
-| **Cột CQL `timestamp`** | `occurred_at timestamp` hoặc `updated_at timestamp` | Lưu thời điểm có ý nghĩa nghiệp vụ, độ chính xác mili giây |
-| **Thời điểm client nhận HTTP response** | Thời gian gateway trả 200 | Đo latency và thứ tự quan sát ở application, không tự quyết định LWW |
+| **Internal write timestamp** | A microsecond number used to reconcile mutations | Determines which version wins on conflict |
+| **CQL `timestamp` column** | `occurred_at timestamp` or `updated_at timestamp` | Stores a business-meaningful instant at millisecond precision |
+| **Time client receives HTTP response** | Time gateway returns 200 | Measures latency and application observation order; does not decide LWW |
 
-Ví dụ:
+Example:
 
 ~~~sql
 CREATE TABLE app_ks.orders_by_id (
@@ -51,50 +51,50 @@ CREATE TABLE app_ks.orders_by_id (
 );
 ~~~
 
-`updated_at` là **một cột dữ liệu do ứng dụng quản lý**. Nếu ứng dụng ghi `updated_at = '2026-11-25T09:00:00Z'` thì giá trị đó **không tự trở thành write timestamp nội bộ** được dùng để hòa giải `state`. Hai khái niệm chỉ có liên hệ nếu ứng dụng chủ động cấu hình/gắn write timestamp theo chính sách cụ thể.
+`updated_at` is **an application-managed data column**. If the application writes `updated_at = '2026-11-25T09:00:00Z'`, that value **does not automatically become the internal write timestamp** used to reconcile `state`. The two concepts are related only if the application explicitly configures or assigns write timestamps under a specific policy.
 
-### 2.2. Cassandra hòa giải theo timestamp, không theo thứ tự arrival
+### 2.2. Cassandra Reconciles by Timestamp, Not Arrival Order
 
-Giả sử cùng một hàng/cột `state` nhận hai mutation:
+Suppose the same row/cell `state` receives two mutations:
 
 ~~~text
 Mutation A: state = PAID,       write timestamp = 1_800_000_000_000_100
 Mutation B: state = CANCELLED,  write timestamp = 1_800_000_000_000_050
 
-Request B có thể tới coordinator sau A,
-nhưng A vẫn có timestamp lớn hơn và được ưu tiên khi hòa giải.
+Request B may arrive at the coordinator after A,
+yet A still has the larger timestamp and takes precedence during reconciliation.
 ~~~
 
-Do đó, cụm “last-write-wins” dễ gây hiểu lầm. Trong Cassandra, cách hiểu hữu ích hơn là **“phiên bản có timestamp phù hợp với quy tắc hòa giải thắng”**, không phải **“request Java cuối cùng theo wall clock thắng”**.
+Hence, the phrase "last-write-wins" is easily misunderstood. In Cassandra, a more helpful mental model is **"the version whose timestamp wins under reconciliation rules prevails,"** not **"the last Java request in wall-clock time wins."**
 
-Khi timestamp của các phiên bản bằng nhau, Cassandra có **quy tắc phân giải xung đột xác định** cho dữ liệu/tombstone, phụ thuộc loại giá trị và phiên bản. Không nên dựa vào tie-break đó để thực thi ưu tiên nghiệp vụ kiểu “thanh toán quan trọng hơn hủy đơn”.
+When versions share equal timestamps, Cassandra applies **deterministic conflict resolution rules** for values and tombstones depending on data type and version. Never rely on such tie-breakers to enforce business priority like "payment is more important than cancellation."
 
-### 2.3. Timestamp có thể đến từ đâu?
+### 2.3. Where Can Timestamps Originate?
 
-Tùy cấu hình và phiên bản Cassandra/Java driver, write timestamp có thể do **client-side timestamp generator** cung cấp hoặc do Cassandra quyết định khi client không gửi timestamp tường minh. CQL cũng có cú pháp `USING TIMESTAMP` cho một số thao tác ghi thông thường.
+Depending on configuration and Cassandra/Java driver versions, write timestamps can be supplied by a **client-side timestamp generator** or assigned by Cassandra when the client omits an explicit timestamp. CQL also supports `USING TIMESTAMP` for eligible regular writes.
 
 ~~~sql
--- Minh họa kiểm soát timestamp một mutation thường.
--- Đơn vị của USING TIMESTAMP là microsecond.
+-- Illustrating timestamp control on a regular mutation.
+-- The unit of USING TIMESTAMP is microseconds.
 UPDATE app_ks.orders_by_id
 USING TIMESTAMP 1800000000000100
 SET state = 'PAID'
 WHERE order_id = 11111111-1111-4111-8111-111111111111;
 
--- Dù thực thi sau, timestamp thấp hơn có thể không thắng.
+-- Even when executed afterward, a lower timestamp will not win.
 UPDATE app_ks.orders_by_id
 USING TIMESTAMP 1800000000000050
 SET state = 'CANCELLED'
 WHERE order_id = 11111111-1111-4111-8111-111111111111;
 ~~~
 
-Đây là **bài minh họa trong môi trường thử nghiệm**, không phải mẫu nên dùng cho API production. Một write timestamp quá xa trong tương lai có thể làm nhiều lần ghi thông thường về sau **khó thay thế được giá trị cũ** cho đến khi timestamp mới vượt qua nó.
+This is a **test-environment demonstration**, not a pattern to copy into production APIs. A write timestamp far in the future can make subsequent normal writes **unable to replace the old value** until newer timestamps surpass it.
 
-**Không sử dụng `USING TIMESTAMP` làm cách thay thế cho LWT.** Các tổ hợp với câu lệnh có điều kiện còn có giới hạn cú pháp/phiên bản riêng; ngay cả với ghi không điều kiện, tự gắn timestamp vẫn không kiểm tra được bất biến nghiệp vụ.
+**Never use `USING TIMESTAMP` as a substitute for LWT.** Combining it with conditional statements faces syntax/version restrictions; even on unconditional writes, manual timestamps still cannot verify business invariants.
 
-## 3. Chẩn đoán timestamp bằng WRITETIME nhưng không nhầm với lịch sử
+## 3. Diagnosing Timestamps with `WRITETIME` Without Confusing It with History
 
-Trong `cqlsh`, có thể kiểm tra write timestamp của một cột thông thường bằng `WRITETIME`:
+In `cqlsh`, you can inspect a regular column's write timestamp with `WRITETIME`:
 
 ~~~sql
 SELECT order_id, state, WRITETIME(state), updated_at
@@ -102,83 +102,83 @@ FROM app_ks.orders_by_id
 WHERE order_id = 11111111-1111-4111-8111-111111111111;
 ~~~
 
-Lệnh này giúp điều tra giá trị timestamp lưu cùng `state`. Nó **không tạo một lịch sử các phiên bản cũ**; sau khi giá trị bị thay thế, Cassandra không tự cung cấp cho ứng dụng một danh sách “state trước đó” thông qua `WRITETIME`.
+This helps inspect the timestamp stored alongside `state`. It **does not maintain a history of old versions**; once a value is replaced, Cassandra does not expose a list of "previous states" through `WRITETIME`.
 
-Những điều phải nhớ:
+Points to remember:
 
-- `WRITETIME(state)` áp dụng cho những kiểu cột/điều kiện được Cassandra hỗ trợ; không suy rộng cho mọi cấu trúc và primary key.
-- Giá trị thường là timestamp của **cell đang quan sát**, không phải ID request hay version nghiệp vụ.
-- Với cột không có giá trị, kết quả có thể null; với TTL/xóa có thể xuất hiện tombstone và hành vi đọc khác.
-- Timestamp không cho biết chắc **ai đã ghi**, **vì sao ghi** hoặc **liệu request client đã nhận thành công hay chưa**.
+- `WRITETIME(state)` applies to column types/conditions supported by Cassandra; do not generalize it to all structures or primary keys.
+- The returned value is the timestamp of **the currently observed cell**, not a request ID or business version.
+- For unset columns, the result can be null; with TTL/deletes, tombstones appear and read behavior differs.
+- Timestamps do not tell you **who wrote**, **why they wrote**, or **whether the client actually received a success response**.
 
-Muốn audit những thay đổi có ý nghĩa, phải **thiết kế audit/event log** riêng, không kỳ vọng metadata timestamp của Cassandra tự làm việc đó.
+To audit meaningful changes, **design a dedicated audit/event log** rather than expecting Cassandra's timestamp metadata to do it for you.
 
-## 4. Mất cập nhật (lost update) khi hai writer cùng sửa một hàng
+## 4. Lost Updates When Two Writers Modify the Same Row
 
-Xem hai thao tác đọc–sửa–ghi:
+Consider two read-modify-write operations:
 
 ~~~mermaid
 sequenceDiagram
-    participant A as Thanh toán
+    participant A as Payment
     participant DB as Cassandra
-    participant B as Hủy đơn
-    A->>DB: SELECT state theo order_id
+    participant B as Cancellation
+    A->>DB: SELECT state by order_id
     DB-->>A: CREATED
-    B->>DB: SELECT state theo order_id
+    B->>DB: SELECT state by order_id
     DB-->>B: CREATED
-    A->>DB: UPDATE state=PAID (không điều kiện)
+    A->>DB: UPDATE state=PAID (unconditional)
     DB-->>A: Write success
-    B->>DB: UPDATE state=CANCELLED (không điều kiện)
+    B->>DB: UPDATE state=CANCELLED (unconditional)
     DB-->>B: Write success
-    Note over DB: Giá trị cuối được hòa giải theo write timestamp
+    Note over DB: Final value reconciled by write timestamp
 ~~~
 
-Nếu nghiệp vụ quy định đơn đã thanh toán **không thể bị hủy bằng yêu cầu bình thường**, trạng thái cuối `CANCELLED` là sai dù cả hai request CQL hợp lệ. Một sai lầm thường gặp là sửa bằng cách nâng cả đọc và ghi lên `LOCAL_QUORUM`.
+If business rules dictate that a paid order **cannot be cancelled by an ordinary request**, ending up with `CANCELLED` is wrong even though both CQL requests were valid. A frequent mistake is trying to fix this by raising both reads and writes to `LOCAL_QUORUM`.
 
-Quorum giúp kiểm soát **bao nhiêu replica xác nhận và phản hồi**, nhưng **không biến hai lượt SELECT + UPDATE không điều kiện thành một compare-and-set**. Hai writer vẫn có thể đọc cùng trạng thái cũ, rồi cả hai ghi thành công.
+Quorum controls **how many replicas acknowledge and respond**, yet **does not turn two separate `SELECT` + unconditional `UPDATE` steps into an atomic compare-and-set**. Both writers can still read the same initial state, and both writes succeed.
 
-### 4.1. Vì sao sửa bằng timestamp không đáng tin cậy?
+### 4.1. Why Is Fixing This with Timestamps Unreliable?
 
-Một người có thể đề nghị: “Ghi có thời điểm sau sẽ thắng; hãy lấy timestamp mới hơn.” Giải pháp này không giải quyết đúng bất biến:
+Someone might suggest: "The later action should win; just supply a newer timestamp." This fails to enforce the invariant properly:
 
-1. Timestamp không chứng minh trạng thái cũ vẫn là `CREATED`.
-2. Nhiều client có thể có **clock skew**; timestamp lớn hơn không tương đương quyết định hợp lệ hơn.
-3. Retry sau timeout có thể tạo timestamp mới và ghi đè một mutation đã thành công của writer khác.
-4. Ở mức cell, các field của cùng hàng có thể được viết bằng **những timestamp khác nhau**, dẫn tới tổ hợp trạng thái không từng tồn tại như một bản cập nhật nghiệp vụ đơn nhất.
-5. Một future timestamp hoặc tombstone có thể ảnh hưởng nhiều lần ghi đến sau.
+1. A timestamp does not prove the prior state was still `CREATED`.
+2. Multiple clients can have **clock skew**; a larger timestamp does not mean a more valid decision.
+3. A retry after a timeout can generate a newer timestamp and overwrite a successful mutation from another writer.
+4. At the cell level, different fields of the same row can be written with **different timestamps**, producing a state combination that never existed as a single business update.
+5. Future timestamps or tombstones can interfere with many subsequent writes.
 
-**Lời giải cần một điều kiện có thể kiểm tra tại thời điểm commit**, không chỉ một con số thời gian.
+**The solution requires a condition checked at commit time**, not just a numeric timestamp.
 
-## 5. Phân biệt consistency, LWT và event log
+## 5. Distinguishing Consistency, LWT, and Event Logs
 
-| Cơ chế | Câu hỏi nó trả lời | Nó **không** tự bảo đảm |
+| Mechanism | Question it answers | What it **does not** guarantee on its own |
 | --- | --- | --- |
-| **Regular consistency** như `ONE`, `LOCAL_QUORUM` | Bao nhiêu replica phải phản hồi trước khi request hoàn tất? | Không chặn lost update do hai writer cùng đọc–ghi |
-| **Timestamp/LWW** | Phiên bản cell nào được ưu tiên khi có mutation xung đột? | Không hiểu quy tắc chuyển trạng thái và không giữ lịch sử |
-| **LWT/CAS** qua `IF` | Có áp dụng mutation nếu điều kiện trên dữ liệu vẫn đúng không? | Không tự cung cấp audit trail hay giao dịch ACID tùy ý trên nhiều partition |
-| **Event log/event sourcing** | Những sự kiện nghiệp vụ nào đã được ghi nhận? | Không tự đảm bảo thứ tự nhân quả, unique request hoặc không tranh chấp |
-| **Projection/read model** | Mô hình đọc nào có thể phục vụ truy vấn hiệu quả? | Không tự đồng bộ nguyên tử với event log |
+| **Regular consistency** like `ONE`, `LOCAL_QUORUM` | How many replicas must respond before the request finishes? | Does not stop lost updates from two read-write racers |
+| **Timestamp / LWW** | Which cell version takes precedence under conflicting mutations? | Does not understand state transition rules or retain history |
+| **LWT / CAS** via `IF` | Should the mutation apply if a condition on data still holds? | Does not provide an audit trail or arbitrary cross-partition ACID transactions |
+| **Event log / event sourcing** | Which business events have been recorded? | Does not automatically ensure causal order, request uniqueness, or contention-free writes |
+| **Projection / read model** | Which read table serves queries efficiently? | Does not stay atomically synchronized with the event log automatically |
 
-Một hệ thống có thể cần **nhiều cơ chế đồng thời**. Ví dụ:
+A system often needs **multiple mechanisms together**. For example:
 
-- Dùng **LWT** để từ chối việc chuyển `PAID → CANCELLED` không hợp lệ.
-- Dùng **event log** để ghi nhận những sự kiện `OrderPaid`, `CancellationRejected` và phục vụ audit.
-- Dùng **bảng truy vấn riêng** để hiển thị timeline theo `order_id`.
-- Dùng **consistency level** phù hợp khi đọc/ghi từng bảng.
+- Use **LWT** to reject an invalid `PAID -> CANCELLED` transition.
+- Use an **event log** to record `OrderPaid` and `CancellationRejected` events for auditing.
+- Use a **dedicated query table** to render the timeline by `order_id`.
+- Use appropriate **consistency levels** when reading/writing each table.
 
-Mấu chốt là xác định **bất biến** và **nguồn sự thật** trước khi chọn công nghệ.
+The key is identifying **invariants** and the **source of truth** before choosing tools.
 
-## 6. Khi nào chỉ dùng ghi không điều kiện và timestamp là đủ?
+## 6. When Are Unconditional Writes and Timestamps Enough?
 
-Không phải mọi write đều cần LWT. Ghi thông thường thường hợp lý khi:
+Not every write needs LWT. Regular writes make sense when:
 
-- Dữ liệu là **telemetry** hoặc số đo mới nhất, có thể chấp nhận quy tắc thay thế theo timestamp.
-- Mỗi khóa được quản lý bởi **một writer logic** và ứng dụng đã kiểm soát việc phát sinh nhiều phiên bản cạnh tranh.
-- Việc ghi lại cùng một giá trị là có thể chấp nhận, và không có **state transition** cần xác minh.
-- Không cần khôi phục mọi phiên bản cũ để audit.
-- Tập dữ liệu đáp ứng yêu cầu stale read, retry/idempotency và consistency đã thiết kế.
+- The data is **telemetry** or latest sensor readings, where timestamp-based replacement is acceptable.
+- Each key is owned by **a single logical writer**, and the application prevents competing versions.
+- Rewriting the same value is harmless, and there are no **state transitions** to validate.
+- Recovering every historical version for auditing is unnecessary.
+- The dataset satisfies your planned stale-read, retry/idempotency, and consistency requirements.
 
-Ví dụ bảng trạng thái cảm biến mới nhất:
+Example latest-sensor-state table:
 
 ~~~sql
 CREATE TABLE app_ks.sensor_latest_by_id (
@@ -188,7 +188,7 @@ CREATE TABLE app_ks.sensor_latest_by_id (
 );
 ~~~
 
-Lệnh ghi:
+Write query:
 
 ~~~sql
 UPDATE app_ks.sensor_latest_by_id
@@ -196,46 +196,46 @@ SET measured_at = ?, temperature_c = ?
 WHERE sensor_id = ?;
 ~~~
 
-Nếu nhiều thiết bị/worker có thể gửi mẫu đến **không theo thứ tự**, không nên mặc nhiên xem LWW là “mẫu có `measured_at` lớn nhất”. Timestamp của mutation và cột `measured_at` là **hai giá trị khác nhau**. Khi thật sự cần chọn mẫu có thời điểm đo lớn nhất, hãy thiết kế truy vấn theo thời gian, logic so sánh hoặc mô hình sự kiện/mẫu đo phù hợp.
+If multiple devices/workers can deliver samples **out of order**, never assume LWW automatically means "sample with the largest `measured_at`." The mutation timestamp and the `measured_at` column are **two different values**. When you truly need to keep the sample with the latest measurement time, design time-ordered queries, explicit comparison logic, or an event/sample model.
 
-Đối với telemetry, nhiều hệ thống lưu **mẫu đo append-only theo thời gian** và xây một bảng latest riêng. Cách này linh hoạt hơn nếu cần truy vấn lại lịch sử.
+For telemetry, many systems store **append-only time-ordered samples** alongside a separate latest-state table. That pattern is much more flexible if history queries are ever needed.
 
-## 7. LWT là gì và giải quyết xung đột nào?
+## 7. What Is LWT and Which Conflicts Does It Solve?
 
-**Lightweight transaction (LWT)** trong Cassandra thực thi **ghi có điều kiện** bằng cơ chế đồng thuận Paxos trong phạm vi dữ liệu/partition thích hợp. Điều kiện được kiểm tra ở server khi thực hiện thao tác, thay vì ứng dụng tự thực hiện SELECT rồi UPDATE tách rời.
+A **lightweight transaction (LWT)** in Cassandra executes a **conditional write** using Paxos consensus within the relevant data/partition scope. The condition is evaluated server-side during the operation, instead of the application performing a separate `SELECT` followed by an `UPDATE`.
 
-Các mẫu thường gặp:
+Common patterns:
 
 ~~~sql
--- Tạo hàng chỉ khi khóa chưa tồn tại.
+-- Create row only if the key does not exist yet.
 INSERT INTO app_ks.orders_by_id (order_id, state, version)
 VALUES (?, 'CREATED', 1)
 IF NOT EXISTS;
 
--- Chỉ cập nhật khi hàng có sẵn.
+-- Update only if the row exists.
 UPDATE app_ks.orders_by_id
 SET state = 'PAID'
 WHERE order_id = ?
 IF EXISTS;
 
--- Chỉ chuyển trạng thái khi trạng thái cũ còn phù hợp.
+-- Transition state only if the prior state still matches.
 UPDATE app_ks.orders_by_id
 SET state = 'PAID'
 WHERE order_id = ?
 IF state = 'CREATED';
 
--- Optimistic concurrency: chỉ cập nhật khi version chưa đổi.
+-- Optimistic concurrency: update only if version has not changed.
 UPDATE app_ks.orders_by_id
 SET state = ?, version = ?, updated_at = ?
 WHERE order_id = ?
 IF version = ?;
 ~~~
 
-**`IF EXISTS` không đủ để bảo vệ state machine:** nó chỉ xác nhận hàng tồn tại, không xác nhận state hiện tại hợp lệ cho thao tác. Khi business cần kiểm tra trước trạng thái, dùng điều kiện `IF state = ?`, `IF version = ?` hoặc kết hợp các điều kiện được phiên bản Cassandra hỗ trợ.
+**`IF EXISTS` is not enough to guard a state machine:** it only verifies the row exists, not that the current state is eligible for the transition. Whenever business rules require checking prior state, use `IF state = ?`, `IF version = ?`, or combined conditions supported by your Cassandra version.
 
-### 7.1. Kết quả [applied] không phải mã lỗi
+### 7.1. The `[applied]` Result Is Not an Error Code
 
-Một conditional write trả kết quả có cờ `[applied]`:
+A conditional write returns a result containing an `[applied]` flag:
 
 ~~~text
  [applied]
@@ -243,27 +243,27 @@ Một conditional write trả kết quả có cờ `[applied]`:
  True
 ~~~
 
-Nếu điều kiện không thỏa:
+If the condition is not satisfied:
 
 ~~~text
- [applied] | ... dữ liệu hiện tại nếu Cassandra trả về ...
------------+--------------------------------------------
+ [applied] | ... current row values if returned by Cassandra ...
+-----------+---------------------------------------------------
  False     | ...
 ~~~
 
-**Phân biệt ba trạng thái:**
+**Distinguish three outcomes:**
 
-| Kết quả | Cách hiểu |
+| Result | Interpretation |
 | --- | --- |
-| `[applied] = true` | Điều kiện được thỏa và mutation có điều kiện được chấp nhận |
-| `[applied] = false` | Điều kiện **không thỏa**; mutation không được áp dụng |
-| Timeout, unavailable, lỗi driver/schema | Không có kết quả điều kiện hợp lệ; trạng thái request có thể **chưa rõ** |
+| `[applied] = true` | Condition held and conditional mutation was accepted |
+| `[applied] = false` | Condition **did not hold**; mutation was not applied |
+| Timeout, unavailable, driver/schema error | No valid conditional outcome; request status may be **unknown** |
 
-Đừng bắt exception rồi trả `false`. `false` là **một kết quả nghiệp vụ có ý nghĩa**, khác với lỗi hạ tầng hoặc mất phản hồi sau khi mutation có thể đã diễn ra.
+Never catch an exception and return `false`. `false` is a **meaningful business outcome**, distinct from infrastructure errors or lost responses after the mutation may already have taken place.
 
-## 8. LWT với version: lựa chọn phù hợp để chặn lost update
+## 8. LWT with Versioning: A Sound Choice to Prevent Lost Updates
 
-Giả sử `orders_by_id` lưu:
+Suppose `orders_by_id` stores:
 
 ~~~text
 order_id = ...
@@ -271,15 +271,15 @@ state = CREATED
 version = 7
 ~~~
 
-Hai worker cùng đọc `version = 7`:
+Two workers both read `version = 7`:
 
 ~~~mermaid
 sequenceDiagram
     participant A as Writer A
     participant DB as Cassandra
     participant B as Writer B
-    A->>DB: Đọc version=7
-    B->>DB: Đọc version=7
+    A->>DB: Read version=7
+    B->>DB: Read version=7
     DB-->>A: CREATED, 7
     DB-->>B: CREATED, 7
     A->>DB: SET state=PAID, version=8 IF version=7
@@ -288,22 +288,22 @@ sequenceDiagram
     DB-->>B: [applied] = false
 ~~~
 
-Đây là kết quả minh họa khi A thắng cuộc đua. Nếu B thắng trước, vai trò hai kết quả có thể đảo ngược. Điều quan trọng là **không phải cả hai đều được áp dụng** với cùng expected version của một trạng thái đã được bảo vệ đúng cách.
+This illustrates A winning the race. If B wins first, the two outcomes swap. What matters is that **both cannot be applied** against the same expected version on a properly guarded state.
 
-### 8.1. Cách dùng version đúng
+### 8.1. Using Versions Properly
 
-1. Khi tạo hàng, **khởi tạo `version` một cách tường minh**, ví dụ 1.
-2. Khi đọc, lưu lại `expectedVersion` trong request/command.
-3. Khi ghi, cập nhật các field liên quan và tăng version trong **cùng conditional mutation**.
-4. Nếu `[applied] = false`, không tự động ghi không điều kiện; đọc lại, đánh giá lệnh nghiệp vụ còn hợp lệ hay trả conflict.
-5. Bảo đảm **mọi code path sửa các field được bảo vệ** tuân theo version guard. Một repository `save(entity)` không điều kiện có thể phá hợp đồng của LWT.
-6. Với dữ liệu cũ thiếu version, cần migration/chiến lược tương thích; không mặc định null là 0 ở mọi phiên bản ứng dụng.
+1. When creating a row, **explicitly initialize `version`**, e.g., to `1`.
+2. On read, capture `expectedVersion` in the request/command.
+3. On write, update relevant fields and increment `version` in the **same conditional mutation**.
+4. If `[applied] = false`, never fall back to an unconditional write; re-read, evaluate whether the business command is still valid, or return a conflict.
+5. Ensure **every code path modifying guarded fields** respects the version guard. One unconditional `repository.save(entity)` can break the LWT contract.
+6. For legacy rows missing `version`, plan a migration/compatibility strategy rather than assuming `null` equals `0` across all app versions.
 
-**Version là số thứ tự logic do ứng dụng quản lý**, không phải write timestamp. Lựa chọn version giúp diễn đạt “trạng thái vẫn là bản tôi đã đọc” thay vì “client này có đồng hồ lớn hơn”.
+**Version is an application-managed logical sequence**, not a write timestamp. Checking version expresses "the state is still the snapshot I read" rather than "this client had a faster clock."
 
-## 9. Java driver 4.x: lấy chính xác kết quả CAS
+## 9. Java Driver 4.x: Reading CAS Outcomes Accurately
 
-Khi cần đọc `[applied]` và cấu hình statement, dùng `CqlSession` của Java driver là cách rõ ràng:
+When you need to read `[applied]` and configure statement options, using the Java driver's `CqlSession` directly is clear and explicit:
 
 ~~~java
 import com.datastax.oss.driver.api.core.CqlSession;
@@ -342,20 +342,20 @@ public final class OrderTransitionGateway {
 }
 ~~~
 
-Với một `CqlSession` đã được Spring cấu hình, class chuẩn bị mẫu CQL **một lần** và tạo `BoundStatement` mới cho mỗi lần ghi. `wasApplied()` trả boolean về điều kiện, **không tự diễn giải lý do thất bại**. Trường hợp false có thể do version khác, state khác hoặc hàng không tồn tại; nếu cần thông báo chính xác, service phải đối chiếu dữ liệu hiện tại theo chính sách nhất quán.
+Given a Spring-configured `CqlSession`, this class prepares the CQL template **once** and binds a new `BoundStatement` per write. `wasApplied()` returns a boolean for the condition, **without automatically explaining why it failed**. A `false` result could mean a different version, a different state, or a missing row; if exact diagnostics are required, the service must read the current row under an appropriate consistency policy.
 
-Những điểm cần xác minh trước khi đưa vào production:
+Things to verify before production:
 
-- Ví dụ dùng **Java driver 4.x** và câu CQL `IF version = ? AND state = ?`; xác minh với **phiên bản Cassandra đang chạy**.
-- `LOCAL_QUORUM` là **regular consistency**, còn `LOCAL_SERIAL` là **serial consistency** dùng cho LWT; lựa chọn thực tế phụ thuộc topology, đặc biệt multi-datacenter.
-- `expectedVersion + 1` phải kiểm tra tràn số nếu hệ thống có vòng đời/version đặc biệt dài; số phiên bản không được giảm hoặc tái dùng tùy tiện.
-- `Instant` là timestamp nghiệp vụ; không được lấy nó thay `version` để ra quyết định CAS.
-- Không đóng `CqlSession` sau mỗi request, không tự tạo session mới cho mỗi lần gọi.
-- Nếu `session.execute(...)` ném exception, **không coi kết quả là false**; phải xử lý trạng thái chưa chắc chắn.
+- The example uses **Java driver 4.x** and `IF version = ? AND state = ?`; verify against your **running Cassandra version**.
+- `LOCAL_QUORUM` is the **regular consistency**, while `LOCAL_SERIAL` is the **serial consistency** for LWT; choose based on topology, especially across multiple datacenters.
+- Check `expectedVersion + 1` for overflow if entities have extraordinarily long lifecycles; never decrement or reuse version numbers arbitrarily.
+- `Instant` is a business timestamp; never substitute it for `version` in CAS decisions.
+- Never close `CqlSession` after each request or spin up a new session per call.
+- If `session.execute(...)` throws an exception, **never treat the outcome as `false`**; handle the uncertain state explicitly.
 
-### 9.1. Không hiểu nhầm @Query / @Modifying của repository
+### 9.1. Do Not Misunderstand Repository `@Query` / `@Modifying`
 
-Spring Data Cassandra hỗ trợ repository và khai báo CQL bằng `@Query`. Có thể thấy dạng:
+Spring Data Cassandra supports repositories and `@Query` CQL declarations. You may see:
 
 ~~~java
 @Modifying
@@ -364,66 +364,66 @@ Spring Data Cassandra hỗ trợ repository và khai báo CQL bằng `@Query`. C
 void updateIfPresent(String state, UUID orderId);
 ~~~
 
-Đây chỉ là **minh họa declaration**, cần đặt trong repository và import annotations phù hợp phiên bản. `void` **không cho biết `[applied]` là true hay false**. Nếu code cần phát hiện tranh chấp, không được suy từ “method không ném lỗi” rằng điều kiện đã được áp dụng.
+This is merely a **declaration snippet**; place it in a repository with version-appropriate annotations and imports. Returning `void` **does not tell you whether `[applied]` was true or false**. If code must detect contention, never infer from "the method didn't throw" that the condition applied.
 
-Khả năng hỗ trợ `@Modifying`, kiểu return và cách ánh xạ kết quả conditional query có thể khác theo dòng Spring Data Cassandra. Khi cần kiểm soát kết quả CAS tường minh, dùng gateway dựa trên `ResultSet.wasApplied()` và test tích hợp. `CassandraRepository.save(...)` thông thường **không tự sinh CAS chỉ vì entity có field `version`**.
+Support for `@Modifying`, return types, and conditional query result mapping can vary across Spring Data Cassandra releases. Whenever explicit CAS outcome handling is required, use a gateway built on `ResultSet.wasApplied()` and write integration tests. Standard `CassandraRepository.save(...)` **does not automatically generate CAS simply because an entity has a `version` field**.
 
-## 10. Khi nào LWT không đủ hoặc không nên dùng?
+## 10. When Is LWT Insufficient or Unsuitable?
 
-LWT có thể bảo vệ **bất biến cục bộ trên dữ liệu được điều kiện kiểm tra**, nhưng không tự giải quyết mọi vấn đề:
+LWT protects **local invariants on the conditionally checked data**, yet does not solve every problem:
 
-| Nhu cầu | LWT có đủ không? | Giải thích |
+| Requirement | Is LWT enough? | Explanation |
 | --- | --- | --- |
-| Không cho hai writer tạo cùng `order_id` | **Thường có**, với `INSERT ... IF NOT EXISTS` | Khóa mục tiêu là nơi kiểm tra tính duy nhất |
-| Chỉ đổi `CREATED → PAID` khi state còn đúng | **Thường có**, với `IF state = ?` | CAS trên hàng được định vị |
-| Không ghi đè snapshot đã có version mới hơn | **Có thể**, với `IF version = ?` | Tất cả writer phải tuân thủ guard |
-| Biết mọi lần trạng thái từng thay đổi | **Không** | Snapshot bị thay thế không còn lịch sử |
-| Audit lệnh bị từ chối, ai yêu cầu, lý do | **Không tự có** | Cần event/audit riêng |
-| Ghi nguyên tử trạng thái và một bảng timeline ở partition khác | **Không tự có** | Phải thiết kế workflow/outbox/đối soát |
-| Ghi hàng triệu điểm đo độc lập với throughput tối đa | **Thường không cần** | Paxos tạo chi phí không tương xứng |
-| Bảo đảm mọi replica/đọc ở mọi DC lập tức thấy thay đổi | **Không tự có** | Còn phụ thuộc CL, replica, topology và read path |
+| Prevent two writers from creating the same `order_id` | **Usually yes**, via `INSERT ... IF NOT EXISTS` | Target key is where uniqueness is checked |
+| Transition `CREATED -> PAID` only if state still matches | **Usually yes**, via `IF state = ?` | CAS on the addressed row |
+| Prevent overwriting a snapshot with a newer version | **Possible**, via `IF version = ?` | Every writer must obey the guard |
+| Know every historical state change | **No** | Overwritten snapshots retain no history |
+| Audit rejected commands, who requested them, and why | **Not automatically** | Needs a separate event/audit log |
+| Atomically update state and a timeline table in another partition | **Not automatically** | Requires workflow/outbox/reconciliation |
+| Ingest millions of independent sensor readings at max throughput | **Usually unnecessary** | Paxos adds disproportionate cost |
+| Guarantee all replicas/reads in every DC see changes immediately | **Not automatically** | Still depends on CL, replicas, topology, and read paths |
 
-LWT có **nhiều pha phối hợp giữa replica** hơn write thường, tốn thêm round-trip và có thể chịu contention khi nhiều writer cạnh tranh cùng partition. Nên đo P95/P99 latency, tỷ lệ `[applied] = false`, timeout và sức chịu tải trước khi dùng LWT trên đường ghi có lưu lượng cao.
+LWT involves **more coordination phases across replicas** than regular writes, adding round-trips and risking contention when many writers hit the same partition. Measure P95/P99 latency, `[applied] = false` rates, timeouts, and load capacity before placing LWT on high-traffic write paths.
 
-### 10.1. SERIAL và LOCAL_SERIAL không phải chỉ là lựa chọn tốc độ
+### 10.1. `SERIAL` and `LOCAL_SERIAL` Are Not Just Speed Knobs
 
-LWT dùng **serial consistency** để chỉ định phạm vi đồng thuận theo topology. Với hệ thống multi-DC, `LOCAL_SERIAL` và `SERIAL` có phạm vi khác nhau; không nên tùy tiện dùng một cơ chế đồng thuận local rồi giả định tất cả vùng địa lý đồng thuận tức thì.
+LWT uses **serial consistency** to scope consensus across your topology. In multi-DC deployments, `LOCAL_SERIAL` and `SERIAL` have different scopes; never casually pick local consensus and assume all geographic regions reach consensus instantaneously.
 
-Đồng thời **regular consistency** của câu ghi và đọc tiếp theo cũng cần được chọn theo yêu cầu quan sát. Không có một tổ hợp CL nào thay cho việc thiết kế đúng state machine và xử lý concurrent writers.
+Likewise, **regular consistency** on writes and subsequent reads must match visibility requirements. No combination of CLs replaces proper state-machine design and concurrent-writer handling.
 
-## 11. Khi nào nên lưu sự kiện thay vì chỉ cập nhật trạng thái?
+## 11. When Should You Store Events Instead of Only Updating State?
 
-**Mô hình sự kiện** trở nên quan trọng khi nghiệp vụ không chỉ hỏi:
+An **event model** becomes essential when the business asks not only:
 
-> “Trạng thái hiện tại là gì?”
+> "What is the current state?"
 
-mà còn hỏi:
+but also:
 
-> “Điều gì đã xảy ra, theo thứ tự nào, do ai yêu cầu, và vì sao trạng thái hiện tại như vậy?”
+> "What happened, in what order, who requested it, and why is the current state what it is?"
 
-Ví dụ với đơn hàng:
+Order example:
 
 ~~~text
-OrderCreated       (orderId, customerId, occurredAt)
-PaymentAuthorized  (orderId, paymentId, occurredAt)
-OrderPaid          (orderId, paymentId, occurredAt)
+OrderCreated          (orderId, customerId, occurredAt)
+PaymentAuthorized     (orderId, paymentId, occurredAt)
+OrderPaid             (orderId, paymentId, occurredAt)
 CancellationRequested (orderId, requestId, occurredAt)
 CancellationRejected  (orderId, reason, occurredAt)
 ~~~
 
-Nếu chỉ giữ cột `state = PAID`, ứng dụng không thể khôi phục những sự kiện trung gian chỉ bằng `WRITETIME(state)`. Một **event log** có chủ đích có thể giúp:
+If you only store `state = PAID`, the application cannot reconstruct intermediate events from `WRITETIME(state)`. An intentional **event log** enables:
 
-- **Audit** và điều tra nguyên nhân.
-- **Replay** để tái tạo projection khi logic đọc đổi.
-- **Tích hợp** với hệ thống khác mà không cần poll liên tục một cột snapshot.
-- Phân biệt **lệnh được yêu cầu** (`CancellationRequested`) với **kết quả đã được chấp nhận** (`CancellationRejected` hoặc `OrderCancelled`).
-- Phục vụ phân tích lịch sử, kiểm toán và phát hiện hành vi bất thường.
+- **Auditing** and root-cause investigation.
+- **Replaying** to rebuild projections when read logic evolves.
+- **Integrating** with downstream systems without polling a snapshot column constantly.
+- Distinguishing **requested commands** (`CancellationRequested`) from **accepted outcomes** (`CancellationRejected` or `OrderCancelled`).
+- Historical analytics, compliance checks, and anomaly detection.
 
-**Event sourcing** là một dạng mạnh hơn: **event stream là nguồn sự thật**, còn các bảng trạng thái hiện tại là projection được xây dựng từ stream. Không phải cứ có thêm bảng `audit_log` là hệ thống đã thực hiện event sourcing đúng nghĩa.
+**Event sourcing** goes further: **the event stream is the source of truth**, and current-state tables are projections derived from the stream. Simply adding an `audit_log` table does not automatically mean a system implements true event sourcing.
 
-## 12. Thiết kế bảng sự kiện theo truy vấn
+## 12. Query-Driven Event Table Design
 
-Một access pattern phổ biến là **đọc lịch sử sự kiện của một đơn hàng theo thứ tự sequence**. Có thể thiết kế:
+A common access pattern is **reading an order's event history in sequence order**. You can design:
 
 ~~~sql
 CREATE TABLE app_ks.order_events_by_order (
@@ -437,16 +437,16 @@ CREATE TABLE app_ks.order_events_by_order (
 ) WITH CLUSTERING ORDER BY (sequence_no ASC);
 ~~~
 
-| Cột | Vai trò | Lưu ý |
+| Column | Role | Notes |
 | --- | --- | --- |
-| `order_id` | Partition key | Tất cả event của một đơn hàng nằm cùng partition |
-| `sequence_no` | Clustering key | Cho phép đọc theo thứ tự logic do ứng dụng cấp phát |
-| `event_id` | Định danh sự kiện | Hỗ trợ correlation/idempotency, **chưa được dùng làm unique key toàn cục trong bảng này** |
-| `event_type` | Loại sự kiện | Tên có schema và versioning rõ ràng |
-| `occurred_at` | Thời điểm nghiệp vụ | Không tự bảo đảm thứ tự commit |
-| `payload` | Nội dung sự kiện | Cân nhắc kích thước, version và dữ liệu nhạy cảm |
+| `order_id` | Partition key | All events for one order reside in the same partition |
+| `sequence_no` | Clustering key | Supports reading in application-assigned logical order |
+| `event_id` | Event identifier | Supports correlation/idempotency; **not enforced as a global unique key by this table** |
+| `event_type` | Event kind | Name with clear schema and versioning |
+| `occurred_at` | Business timestamp | Does not guarantee commit order on its own |
+| `payload` | Event body | Consider size, schema versioning, and sensitive data |
 
-CQL đọc timeline:
+Timeline read CQL:
 
 ~~~sql
 SELECT sequence_no, event_id, event_type, occurred_at, payload
@@ -456,30 +456,30 @@ WHERE order_id = ?
 LIMIT 100;
 ~~~
 
-Với full partition key và clustering range hợp lệ, query này phù hợp cách Cassandra tổ chức hàng. Nhưng phải quyết định **sequence_no được cấp phát và bảo vệ thế nào**; chỉ ghi `sequence_no = MAX(sequence_no) + 1` sau một SELECT thông thường **có race condition**.
+With a full partition key and valid clustering range, this query aligns with Cassandra's storage layout. However, you must decide **how `sequence_no` is allocated and protected**; computing `sequence_no = MAX(sequence_no) + 1` after a plain `SELECT` **has a race condition**.
 
-### 12.1. Không được dùng write timestamp như sequence_no
+### 12.1. Never Use Write Timestamps as `sequence_no`
 
-Write timestamp có thể trùng, lệch do client clock, hoặc phản ánh thời điểm phát lệnh khác với thời điểm nghiệp vụ hoàn tất. Cột `occurred_at` có thể hữu ích để hiển thị, nhưng **không thay thế sequence được quản lý rõ** nếu cần thứ tự quyết định trạng thái.
+Write timestamps can collide, drift with client clocks, or reflect command-issue time rather than business completion time. `occurred_at` is useful for display, yet **cannot replace an explicitly managed sequence** when deterministic state ordering is needed.
 
-Nếu dùng `timeuuid` hoặc timestamp làm clustering key để đọc timeline **theo thời gian**, phải hiểu rằng **thứ tự thời gian không đồng nghĩa thứ tự nhân quả/toàn hệ thống**. Nhiều producer có clock skew và retry, nên event có thể xuất hiện “muộn” so với logic đã áp dụng.
+If you use `timeuuid` or `timestamp` as a clustering key to read a timeline **chronologically**, remember that **chronological time does not equal causal/system-wide order**. Multiple producers with clock skew and retries can cause events to appear "late" relative to already-applied logic.
 
-### 12.2. Partition có thể phát triển vô hạn
+### 12.2. Unbounded Partition Growth
 
-Bảng `order_events_by_order` đặt tất cả event của một đơn hàng trong một partition. Nó hợp lý nếu mỗi đơn có **số lượng sự kiện được giới hạn**. Với aggregate có thể phát sinh hàng triệu event, cần:
+`order_events_by_order` stores every event for an order in a single partition. That works well when each order has a **bounded number of events**. For aggregates that can accumulate millions of events, you need:
 
-- Thiết kế **bucket** hoặc chiến lược lưu trữ/archive theo quy mô.
-- Quản lý sequence xuyên bucket một cách rõ ràng.
-- Dùng paging state và giới hạn số hàng xử lý mỗi lần.
-- Không đọc toàn bộ partition thành `List` trong mỗi request.
+- **Time/sequence buckets** or archiving strategies sized to your scale.
+- Explicit sequence management across buckets.
+- Paging state and bounded row limits per query.
+- Never loading an entire partition into a `List` on every request.
 
-Đổi partition key để tối ưu kích thước cần được xem xét cùng **khả năng replay đầy đủ event stream**.
+Changing the partition key to bound size must be weighed against **the need to replay the full event stream**.
 
-## 13. Append-only cần ID ổn định, không chỉ INSERT thường
+## 13. Append-Only Requires Stable IDs, Not Just Plain `INSERT`
 
-CQL `INSERT` của Cassandra có **ngữ nghĩa upsert**. Nếu ghi lại cùng primary key `(order_id, sequence_no)`, giá trị event cũ có thể bị thay bằng mutation mới theo timestamp; bảng có tên “event log” **không tự trở thành append-only bất biến**.
+Cassandra's CQL `INSERT` has **upsert semantics**. Re-writing the same `(order_id, sequence_no)` primary key overwrites the old event by timestamp; calling a table an "event log" **does not automatically make it immutable append-only**.
 
-Để bảo vệ vị trí sự kiện:
+To protect each event slot:
 
 ~~~sql
 INSERT INTO app_ks.order_events_by_order
@@ -488,129 +488,129 @@ VALUES (?, ?, ?, ?, ?, ?)
 IF NOT EXISTS;
 ~~~
 
-`IF NOT EXISTS` giúp từ chối ghi lại **cùng khóa hàng**. Nhưng cần hiểu:
+`IF NOT EXISTS` rejects overwriting **the same row key**. Keep in mind:
 
-1. Nó bảo vệ **`(order_id, sequence_no)`**, không tự bảo đảm một `event_id` không xuất hiện dưới **hai sequence_no khác nhau**.
-2. Hai writer đều muốn append `sequence_no = 8`: một writer có thể thắng, writer còn lại phải **đọc/đối soát và quyết định** có tạo event với sequence tiếp theo không.
-3. Nếu retry bằng **event ID mới** hoặc tự đổi sequence không kiểm tra business command, hệ thống có thể tạo **hai sự kiện nghiệp vụ tương đương**.
-4. Một LWT chỉ đảm bảo điều kiện trên vị trí event; nó **không tự biết** sự kiện `OrderPaid` có hợp lệ khi state hiện tại là `CANCELLED` hay không.
-5. Nếu có thể tồn tại **khoảng trống sequence**, người đọc phải định nghĩa rõ cách xử lý, không âm thầm giả định mọi giá trị từ 1 đến N đều chắc chắn tồn tại.
+1. It guards **`(order_id, sequence_no)`**, and does not prevent the same `event_id` from appearing under **two different `sequence_no` values**.
+2. If two writers race to append `sequence_no = 8`, one wins and the other must **read/reconcile and decide** whether to retry at the next sequence.
+3. If a retry uses a **fresh event ID** or bumps the sequence without checking the business command, the system can record **two equivalent business events**.
+4. An LWT only guards the event slot; it **does not automatically know** whether `OrderPaid` is valid when the current state is `CANCELLED`.
+5. If **sequence gaps** can occur, readers must define how to handle them instead of silently assuming every integer `1..N` exists.
 
-Để có append-only đáng tin, cần phối hợp **quy tắc cấp sequence**, **idempotency key** ổn định và **validation trạng thái** trước khi chấp nhận event. Một cách thiết kế là **single writer/command processor cho mỗi aggregate**; một cách khác dùng CAS và checkpoint. Cả hai đều đòi hỏi mô hình triển khai chứ không phải chỉ một annotation Java.
+Reliable append-only logs require combining **sequence allocation rules**, stable **idempotency keys**, and **state validation** before accepting events. One design is a **single writer / command processor per aggregate**; another uses CAS and checkpoints. Both require architectural implementation, not just a Java annotation.
 
-## 14. Event sourcing: nguồn sự thật, projection và eventual consistency
+## 14. Event Sourcing: Source of Truth, Projections, and Eventual Consistency
 
-Trong **event sourcing**, event stream là dữ liệu đã cam kết của aggregate. Trạng thái hiện tại được **reduce/replay** từ các event theo thứ tự hợp lệ:
+In **event sourcing**, the event stream is the committed record of an aggregate. Current state is derived by **reducing/replaying** events in valid order:
 
 ~~~mermaid
 flowchart TD
-    A[Business command] --> B[Validate dựa trên state + version]
-    B --> C{Command hợp lệ?}
-    C -->|Không| D[Reject / conflict]
-    C -->|Có| E[Append event có ID và sequence ổn định]
-    E --> F[Event stream - nguồn sự thật]
-    F --> G[Projector cập nhật order snapshot]
-    F --> H[Projector cập nhật timeline/search table]
-    G --> I[API đọc trạng thái hiện tại]
-    H --> J[API đọc lịch sử]
+    A[Business command] --> B[Validate against state + version]
+    B --> C{Valid command?}
+    C -->|No| D[Reject / conflict]
+    C -->|Yes| E[Append event with stable ID and sequence]
+    E --> F[Event stream - source of truth]
+    F --> G[Projector updates order snapshot]
+    F --> H[Projector updates timeline/search table]
+    G --> I[API reads current state]
+    H --> J[API reads history]
 ~~~
 
-**Khác biệt cốt lõi với chỉ lưu snapshot:**
+**Core difference from snapshot-only storage:**
 
-- **Snapshot làm nguồn sự thật:** cập nhật hàng hiện tại, cần cơ chế CAS nếu bảo vệ version; event/audit là thành phần bổ sung.
-- **Event stream làm nguồn sự thật:** commit event hợp lệ trước, projector đọc event và cập nhật snapshot; snapshot có thể **trễ hơn** event stream.
+- **Snapshot as source of truth:** updates the current-state row directly, using CAS to guard version; events/audits are secondary.
+- **Event stream as source of truth:** commits valid events first, and projectors consume events to update snapshots; snapshots can **lag behind** the event stream.
 
-Không nên đồng thời tuyên bố **cả snapshot và event log đều là nguồn sự thật duy nhất** nếu hai thao tác ghi chúng không được phối hợp bằng một quy trình đảm bảo. Hãy chọn nơi commit nghiệp vụ thực sự xảy ra.
+Never simultaneously claim **both the snapshot and the event log are the single source of truth** if writing them is not coordinated by a reliable protocol. Pick where the true business commit occurs.
 
-### 14.1. Projection cần idempotent và có checkpoint
+### 14.1. Projections Must Be Idempotent and Checkpointed
 
-Giả sử một projector nhận lại `OrderPaid` hai lần do retry. Nếu nó chỉ dùng `UPDATE state = 'PAID'` với event ID ổn định, việc lặp có thể an toàn với một số field; nhưng nếu nó đồng thời **cộng tổng tiền, gửi email hoặc phát thanh toán**, chạy hai lần có thể tạo hiệu ứng sai.
+Suppose a projector receives `OrderPaid` twice due to a retry. If it merely sets `state = 'PAID'` with a stable event ID, repeating it may be harmless for some fields; however, if it also **adds to a total, sends an email, or triggers a payout**, running twice causes incorrect effects.
 
-Projector nên lưu thông tin như `last_applied_sequence` hoặc một **inbox/deduplication record** theo key phù hợp, và bảo vệ thao tác cập nhật theo mô hình nhất quán đã chọn. Việc đặt offset ở một bảng khác mà không có giao thức khôi phục lỗi vẫn có thể gặp **đã apply nhưng chưa đánh dấu** hoặc **đã đánh dấu nhưng chưa apply**.
+Projectors should record `last_applied_sequence` or an **inbox/deduplication record** under an appropriate key, guarding updates under your chosen consistency model. Storing offsets in a separate table without a recovery protocol can still leave **applied-but-unmarked** or **marked-but-unapplied** gaps.
 
-Cần thiết kế để **at-least-once delivery** có thể được xử lý an toàn, thay vì giả định mạng và consumer chỉ giao một lần.
+Design for safe **at-least-once delivery**, rather than assuming networks and consumers deliver everything strictly once.
 
-### 14.2. Read-after-write với projection có thể cần chờ
+### 14.2. Read-After-Write on Projections May Require Waiting
 
-Khi lệnh đã append event thành công nhưng projector chưa bắt kịp, API đọc bảng snapshot có thể vẫn thấy `state = CREATED`. Đây là một đặc tính **eventual consistency ở tầng ứng dụng**, khác với CL replica Cassandra.
+After a command appends an event successfully, before the projector catches up, an API reading the snapshot table may still see `state = CREATED`. This is **application-level eventual consistency**, distinct from Cassandra replica consistency levels.
 
-Các lựa chọn:
+Options:
 
-- Trả trạng thái **accepted/pending** và phiên bản event đã commit.
-- Đọc trực tiếp nguồn sự thật event stream khi nghiệp vụ bắt buộc thấy ngay quyết định vừa ghi.
-- Chờ projection đạt **sequence đã xác nhận** trong thời hạn rõ ràng, rồi trả kết quả hoặc pending.
-- Thiết kế giao diện hiển thị trạng thái đang xử lý thay vì trả thành công giả cho snapshot chưa cập nhật.
+- Return **accepted/pending** status together with the committed event version.
+- Read directly from the event-stream source of truth when business flows must immediately see the just-committed decision.
+- Wait until the projection reaches the **committed sequence** within a bounded timeout, then return the result or pending.
+- Design the UI to display an in-progress state rather than faking success on a stale snapshot.
 
-Nâng read CL từ `ONE` lên `QUORUM` **không làm projector chạy nhanh hơn** và không biến dữ liệu chưa được ghi vào snapshot thành dữ liệu sẵn có.
+Raising read CL from `ONE` to `QUORUM` **does not make the projector run faster** and cannot make data appear in a snapshot before it is written.
 
-## 15. Khi kết hợp LWT với event log, bài toán hai lần ghi vẫn còn
+## 15. Combining LWT with an Event Log Still Leaves a Dual-Write Problem
 
-Một cách triển khai dễ nghĩ tới:
+A tempting implementation:
 
 ~~~text
 1. UPDATE orders_by_id ... IF version = 7        -> [applied] = true
-2. INSERT order_events_by_order (...)           -> thất bại/timeout
-3. API thông báo trạng thái...
+2. INSERT order_events_by_order (...)           -> fails / times out
+3. API reports status...
 ~~~
 
-**LWT của bước 1 không làm bước 2 nguyên tử theo nó.** Sau bước 1, snapshot đã đổi nhưng timeline có thể thiếu event. Đảo thứ tự để ghi event trước cũng có thể tạo event đã lưu nhưng state chuyển đổi thất bại.
+**Step 1's LWT does not make Step 2 atomic with it.** After Step 1, the snapshot changed while the timeline lacks the event. Flipping the order to write the event first can likewise leave a saved event whose state transition failed.
 
 ~~~mermaid
 flowchart LR
-    A[CAS state row] --> B{Đã áp dụng?}
-    B -->|Có| C[Append event row]
-    B -->|Không| D[Conflict]
-    C --> E{Append thành công?}
-    E -->|Có| F[Hoàn tất workflow]
-    E -->|Không rõ / lỗi| G[Cần retry/đối soát bền vững]
+    A[CAS state row] --> B{Applied?}
+    B -->|Yes| C[Append event row]
+    B -->|No| D[Conflict]
+    C --> E{Append succeeded?}
+    E -->|Yes| F[Workflow complete]
+    E -->|Unknown / error| G[Needs durable retry/reconciliation]
 ~~~
 
-Các phương án phải cân nhắc **rõ ràng**:
+Options to weigh **explicitly**:
 
-1. **Một nguồn sự thật duy nhất:** event stream được chấp nhận bằng một cơ chế append/sequence an toàn, còn bảng state là projection có thể tái tạo. Khi đó cần bảo vệ state transition ngay ở quá trình commit event, không chỉ ở projector.
-2. **Snapshot làm nguồn sự thật + outbox/handoff bền vững:** ghi nhận ý định phát event theo một giao thức có thể đối soát/retry. Trong Cassandra, phải kiểm tra thật kỹ có thể đặt những dữ liệu nào trong **cùng partition/mutation** và giới hạn conditional batch của phiên bản.
-3. **Workflow/saga có đối soát:** nếu hai bảng khác partition hoặc hai hệ thống độc lập, chấp nhận các bước riêng và xây cơ chế phát hiện/chữa trạng thái giữa chừng.
-4. **Đơn giản hóa yêu cầu:** nếu chỉ cần audit kỹ thuật, có thể dùng một luồng audit được thiết kế rõ mức độ tin cậy thay vì gọi nó là event-sourcing source-of-truth.
+1. **One single source of truth:** accept the event stream via a safe append/sequence mechanism, and treat the state table as a rebuildable projection. Guard state transitions during event commit, not only in projectors.
+2. **Snapshot as source of truth + durable outbox/handoff:** record the intent to emit an event under a reconcilable/retryable protocol. In Cassandra, check carefully what data can share the **same partition/mutation** and your version's conditional batch limits.
+3. **Workflow/saga with reconciliation:** when two tables live in different partitions or separate systems, accept distinct steps and build detection/recovery for intermediate states.
+4. **Simplify the requirement:** if only technical auditing is needed, build an audit pipeline with clearly documented reliability guarantees rather than calling it an event-sourced source of truth.
 
-**Không mặc định dùng CQL `BATCH` là có transaction ACID nhiều bảng/partition.** Batch trong Cassandra có quy tắc atomicity và hiệu năng riêng, nhưng không cho bạn **isolation/serializability đa partition** tương đương RDBMS và không tự giải quyết tranh chấp nghiệp vụ xuyên các bản sao dữ liệu.
+**Never assume CQL `BATCH` gives multi-table/multi-partition ACID transactions.** Cassandra batches have specific atomicity and performance rules, yet do not offer RDBMS-style **cross-partition isolation/serializability** or automatically resolve business races across replicas.
 
-## 16. Quyết định theo yêu cầu: timestamp, LWT hay sự kiện?
+## 16. Deciding by Requirement: Timestamps, LWT, or Events?
 
-| Yêu cầu nghiệp vụ | Cơ chế phù hợp để bắt đầu | Điều phải thiết kế thêm |
+| Business requirement | Suitable starting mechanism | Additional design required |
 | --- | --- | --- |
-| Chỉ cần giá trị cuối của một cảm biến, chấp nhận write mới thay giá trị cũ | Ghi thường + quy tắc timestamp rõ | Late data, clock skew, idempotent retry |
-| Đơn hàng không được ghi đè sau khi writer khác cập nhật | LWT `IF version = ?` | Mọi write path tuân thủ version, xử lý conflict |
-| Chỉ cho phép `CREATED → PAID` | LWT `IF state = ?` hoặc guard kết hợp | State machine và test cạnh tranh |
-| Username duy nhất theo tenant | Bảng reservation khóa nghiệp vụ + `IF NOT EXISTS` | Chuẩn hóa username, workflow profile |
-| Xem toàn bộ quá trình thay đổi đơn hàng | Event log/audit có event ID | Retention, tính toàn vẹn, truy vấn timeline |
-| Replay để xây lại bảng đọc | Event sourcing | Sequence, projector, versioned schema, checkpoint |
-| Cập nhật state và phát sự kiện cho hệ khác | Event sourcing hoặc outbox/workflow phù hợp | Handoff bền vững, retry, dedup và đối soát |
-| Nhiều thay đổi cùng một account cần thứ tự nghiêm ngặt | Single-writer theo aggregate hoặc CAS + sequence | Partition hot, throughput, availability |
-| Query “đơn hàng mới nhất theo customer” | Bảng theo truy vấn + clustering key | Đồng bộ denormalization và paging |
+| Need only latest sensor value; newer write may replace old | Regular write + clear timestamp policy | Late data, clock skew, idempotent retries |
+| Order must not be overwritten after another writer updates it | LWT `IF version = ?` | All write paths honor version; conflict handling |
+| Only allow `CREATED -> PAID` | LWT `IF state = ?` or combined guard | State machine and contention tests |
+| Unique username per tenant | Keyed reservation table + `IF NOT EXISTS` | Username normalization, profile workflow |
+| View full order change history | Event log/audit with event IDs | Retention, integrity, timeline queries |
+| Replay to rebuild read tables | Event sourcing | Sequences, projectors, versioned schemas, checkpoints |
+| Update state and emit events to external systems | Event sourcing or outbox/workflow | Durable handoff, retries, dedup, reconciliation |
+| Strict ordering across many changes to one account | Single-writer per aggregate or CAS + sequence | Hot partitions, throughput, availability |
+| Query "latest orders by customer" | Query-driven table + clustering key | Denormalization sync and paging |
 
-**Chọn theo bất biến, không theo sở thích cú pháp:**
+**Choose by invariants, not syntax preference:**
 
-- Nếu **không cần ghi đè có điều kiện** và **không cần lịch sử**, timestamp/LWW có thể đủ.
-- Nếu cần **từ chối một quyết định dựa trên trạng thái cũ**, dùng LWT hoặc một cơ chế phân xử tương đương.
-- Nếu cần **lịch sử/tái tạo**, dùng event log đúng nghĩa.
-- Nếu cần **cả hai**, phải thiết kế ranh giới commit và cơ chế đối soát, không chỉ thêm hai câu INSERT vào service.
+- If you **need neither conditional overwrites nor history**, timestamps/LWW may suffice.
+- If you must **reject a decision based on stale state**, use LWT or an equivalent arbitration mechanism.
+- If you need **history/rebuilds**, build a proper event log.
+- If you need **both**, explicitly design commit boundaries and reconciliation rather than just dropping two `INSERT`s into a service method.
 
-## 17. Timeout, retry và idempotency ở cả hai mô hình
+## 17. Timeouts, Retries, and Idempotency in Both Models
 
-### 17.1. “Không nhận được success” không đồng nghĩa “chưa ghi gì”
+### 17.1. "Did Not Receive Success" Does Not Mean "Nothing Was Written"
 
-Một `WriteTimeout` có thể xảy ra khi một số replica đã nhận mutation hoặc khi kết quả LWT đã được quyết định nhưng response không đến client kịp. Không được lập trình:
+A `WriteTimeout` can occur after some replicas applied a mutation or after an LWT outcome was decided while the response failed to reach the client in time. Never write:
 
 ~~~java
 try {
     gateway.payIfUnchanged(orderId, version, now);
 } catch (Exception ex) {
-    // SAI: không thể kết luận CAS chưa xảy ra.
+    // WRONG: cannot conclude CAS did not happen.
     return "NOT_APPLIED";
 }
 ~~~
 
-Cách tiếp cận tốt hơn là **phân biệt applied, conflict và unknown**:
+A better approach **distinguishes applied, conflict, and unknown**:
 
 ~~~java
 public enum TransitionOutcome {
@@ -620,31 +620,31 @@ public enum TransitionOutcome {
 }
 ~~~
 
-Đây là enum mô tả **hợp đồng ứng dụng**, không phải mapping tự động từ mọi exception của driver. Trong thực tế, cần phân loại lỗi rõ ràng: một lỗi CQL sai schema chắc chắn không được coi là “unknown” kiểu timeout; lỗi auth/validation phải được sửa hoặc trả lỗi tương ứng.
+This enum expresses an **application contract**, not a blanket mapping of every driver exception. In practice, classify errors clearly: an invalid CQL schema error is definitely not a timeout-style "unknown"; auth/validation errors must be fixed or surfaced appropriately.
 
-### 17.2. Idempotency cho command
+### 17.2. Command Idempotency
 
-Một request `PayOrder` nên mang **requestId ổn định** qua các lần retry. Nếu lần đầu đã thành công nhưng client mất response, lần thử lại `IF version = 7` có thể nhận false vì version đã thành 8.
+A `PayOrder` request should carry a **stable `requestId`** across retries. If the first attempt succeeded while the client lost the response, retrying `IF version = 7` returns false because the version is now 8.
 
-Nếu không có request ID hoặc một dấu vết kết quả bền vững, server có thể không biết:
+Without a request ID or durable outcome trace, the server cannot tell whether:
 
-- Chính request này đã được áp dụng trước đó.
-- Một request khác đã áp dụng thao tác cạnh tranh.
-- Đơn hàng đã chuyển trạng thái hợp lệ do sự kiện khác.
+- This exact request already applied earlier.
+- Another request applied a competing change.
+- The order validly moved to another state via a different event.
 
-Giải pháp có thể là **idempotency record**, event ID, correlation ID hoặc một trường/record mô tả command đã được xử lý. Phải chọn **khóa duy nhất ổn định**, thời hạn giữ và cơ chế ghi/đọc đối soát phù hợp; một map in-memory trong một instance không đủ cho nhiều instance.
+Solutions include **idempotency records**, event IDs, correlation IDs, or processed-command fields/records. Choose a **stable unique key**, retention window, and consistent read/write reconciliation; an in-memory map on one instance fails across multiple instances.
 
-### 17.3. Retry event không được tạo event mới ngẫu nhiên
+### 17.3. Event Retries Must Not Generate Random New Events
 
-Khi client gửi lại một command, nếu mỗi lần server tạo `UUID.randomUUID()` mới cho event mà không kiểm tra request ID, event log có thể chứa **hai `OrderPaid` cho cùng ý định**. Việc event sử dụng primary key riêng không tự giải quyết idempotency.
+When a client retries a command, if the server calls `UUID.randomUUID()` for the event every time without checking the request ID, the event log can end up with **two `OrderPaid` events for the same intent**. Giving events their own primary keys does not solve idempotency.
 
-**Phải quyết định lúc nào event ID được cấp và giữ cố định giữa các lần thử**. Với log theo `sequence_no`, còn cần cơ chế bảo vệ việc cấp sequence. Retry sau timeout phải ưu tiên **đối soát event/command cũ**, không phải luôn append thêm một hàng mới.
+**Decide when the event ID is assigned and keep it fixed across attempts.** For `sequence_no`-based logs, also guard sequence allocation. Retrying after a timeout should prioritize **reconciling the prior event/command**, not blindly appending a new row.
 
-## 18. Spring Data Cassandra và ranh giới sử dụng công cụ
+## 18. Spring Data Cassandra and Tooling Boundaries
 
-### 18.1. Repository, CassandraTemplate cho đường CRUD
+### 18.1. Repositories and `CassandraTemplate` for CRUD Paths
 
-Entity snapshot:
+Snapshot entity:
 
 ~~~java
 import java.time.Instant;
@@ -693,156 +693,156 @@ public interface OrderSnapshotRepository
 }
 ~~~
 
-`repository.findById(orderId)` thuận tiện để đọc snapshot, và `CassandraTemplate` có thể thực hiện thao tác entity. Nhưng **`repository.save(snapshot)` không tự kiểm tra version** theo ý nghĩa CAS chỉ vì entity có field `version`. Khi nghiệp vụ đòi bảo vệ version, cần dùng một đường conditional write được xác minh.
+`repository.findById(orderId)` is convenient for reading snapshots, and `CassandraTemplate` handles entity operations. However, **`repository.save(snapshot)` does not automatically run CAS version checks** merely because the entity has a `version` field. When business rules require version protection, use a verified conditional write path.
 
-### 18.2. CqlSession cho thao tác cần kết quả CAS
+### 18.2. `CqlSession` for Operations Requiring CAS Outcomes
 
-Trong cùng service, có thể:
+Within the same service, you can combine:
 
 ~~~text
-OrderSnapshotRepository.findById(...) -> đọc trạng thái hiện tại
-OrderTransitionGateway.payIfUnchanged(...) -> LWT và wasApplied()
-EventRepository / CassandraTemplate -> truy cập event/projection theo schema
+OrderSnapshotRepository.findById(...)      -> read current state
+OrderTransitionGateway.payIfUnchanged(...) -> LWT and wasApplied()
+EventRepository / CassandraTemplate        -> access events/projections per schema
 ~~~
 
-Các thành phần cần dùng **đúng keyspace và session**. Với ứng dụng nhiều session, dùng `@Qualifier`; không chuẩn bị statement ở session A rồi execute tùy tiện trên session B. Spring context quản lý vòng đời `CqlSession`, không tạo/đóng connection theo từng request.
+Ensure components use the **right keyspace and session**. With multiple sessions, use `@Qualifier`; never prepare a statement on session A and accidentally execute it on session B. Let the Spring context manage `CqlSession` lifecycle rather than opening/closing connections per request.
 
-### 18.3. Event log cần mapping bất biến và schema có version
+### 18.3. Event Logs Need Immutable Mapping and Versioned Schemas
 
-Khi ánh xạ event thành entity:
+When mapping events as entities:
 
-- Khóa event/sequence **không được thay đổi** sau khi ghi.
-- `event_type` và `payload` phải có schema version hoặc cách parse tương thích.
-- Nếu payload thay đổi định dạng, consumer cũ cần có đường xử lý hoặc migration.
-- Không dùng `repository.save(existingEvent)` để “sửa lịch sử” trừ khi nghiệp vụ thực sự chấp nhận thay đổi event log; nếu cần correction, thường append một **event hiệu chỉnh**.
-- Không để việc xóa TTL tự động phá khả năng replay của một nguồn sự thật nếu retention chưa được thiết kế.
+- Event/sequence keys **must never change** once written.
+- `event_type` and `payload` need schema versions or backward-compatible parsing.
+- If payload formats evolve, older consumers need compatibility paths or migrations.
+- Never use `repository.save(existingEvent)` to "rewrite history" unless your domain explicitly permits mutating event logs; corrections normally append a **compensating event**.
+- Never let automatic TTL expiration destroy replayability of a source of truth without an explicit retention/archival plan.
 
-**Event log là một hợp đồng dữ liệu lâu dài**, không chỉ là một entity Java có nhiều field.
+**An event log is a long-lived data contract**, not just a Java entity with many fields.
 
-## 19. Kiểm thử: chứng minh timestamp không thay thế CAS
+## 19. Testing: Proving Timestamps Do Not Replace CAS
 
-### 19.1. Chuẩn bị môi trường
+### 19.1. Environment Setup
 
-Dùng Cassandra **thử nghiệm**, có keyspace `app_ks` với replication factor và datacenter phù hợp. Tạo hai bảng `orders_by_id` và `order_events_by_order` như trên. Không chạy thử node failure hoặc inject clock skew trên production.
+Use a **test** Cassandra cluster with `app_ks` configured with an appropriate replication factor and datacenter. Create both `orders_by_id` and `order_events_by_order` as shown above. Never test node failures or inject clock skew in production.
 
-### 19.2. Test xung đột write timestamp
+### 19.2. Write-Timestamp Conflict Test
 
-1. Ghi `state = PAID` ở một write timestamp đã chọn.
-2. Ghi `state = CANCELLED` với **timestamp nhỏ hơn** vào cùng cột.
-3. Đọc lại `state` và `WRITETIME(state)`.
-4. Quan sát rằng **thứ tự request không đủ để quyết định giá trị cuối**.
-5. Thực hiện test trên bản ghi mới, không tái sử dụng dữ liệu có future timestamp từ lần thử khác.
+1. Write `state = PAID` at a chosen write timestamp.
+2. Write `state = CANCELLED` with a **lower timestamp** to the same column.
+3. Read back `state` and `WRITETIME(state)`.
+4. Observe that **request order alone does not determine the final value**.
+5. Run the test on a fresh record; do not reuse keys polluted by future timestamps from earlier runs.
 
-### 19.3. Test hai writer cùng expected version
+### 19.3. Testing Two Writers Sharing the Same Expected Version
 
-Giả sử một hàng `state = CREATED`, `version = 7`. Đồng bộ hai worker để cả hai đều dùng `expectedVersion = 7`:
+Suppose a row has `state = CREATED`, `version = 7`. Synchronize two workers so both send `expectedVersion = 7`:
 
 ~~~text
 Writer A: IF version = 7 AND state = CREATED -> PAID, version = 8
 Writer B: IF version = 7 AND state = CREATED -> CANCELLED, version = 8
 
 Expected:
-  Một winner nhận [applied] = true;
-  writer còn lại nhận [applied] = false;
-  state/version cuối phản ánh kết quả được áp dụng.
+  One winner receives [applied] = true;
+  the other writer receives [applied] = false;
+  final state/version reflects the applied outcome.
 ~~~
 
-Đây là test phải chạy với Cassandra thật để kiểm tra CAS/Paxos. Một mock repository trả boolean không chứng minh được **tính loại trừ của conditional write**.
+This test must run against real Cassandra to exercise CAS/Paxos. A mock repository returning a boolean cannot prove **mutual exclusion of conditional writes**.
 
-### 19.4. Test kết quả ứng dụng
+### 19.4. Application Outcome Test Cases
 
-| Trường hợp | Hành động | Kỳ vọng |
+| Case | Action | Expected |
 | --- | --- | --- |
-| Conditional insert khi khóa chưa tồn tại | `INSERT IF NOT EXISTS` | `[applied] = true` |
-| Conditional insert khi khóa đã tồn tại | Gửi lại với cùng khóa | `false`; không upsert nội dung mới |
-| LWT chuyển trạng thái hợp lệ | `IF state = 'CREATED'` | `true` |
-| LWT chuyển trạng thái đã lỗi thời | `IF version = 7` sau khi version đã thành 8 | `false`; không ghi đè |
-| Write thông thường cùng cột | Gửi mutation với timestamp cao/thấp | Giá trị quan sát tuân theo hòa giải timestamp |
-| LWT gặp timeout | Gián đoạn response trong lab | **Không** ánh xạ thành conflict chắc chắn |
-| Event ID/sequence trùng | `INSERT ... IF NOT EXISTS` | Chỉ một hàng cùng primary key được chấp nhận |
-| Retry command với request ID ổn định | Gửi hai lần cùng ý định | Không tạo hai hiệu ứng nghiệp vụ |
-| Projection xử lý lại event | Replay cùng event | Không cộng/gửi hiệu ứng hai lần |
-| Event append xong, projection chưa chạy | Đọc snapshot | Có thể trễ; API xử lý theo hợp đồng |
+| Conditional insert when key is absent | `INSERT IF NOT EXISTS` | `[applied] = true` |
+| Conditional insert when key already exists | Re-send with same key | `false`; does not upsert new content |
+| LWT valid state transition | `IF state = 'CREATED'` | `true` |
+| LWT stale state transition | `IF version = 7` after version became 8 | `false`; no overwrite |
+| Regular write to same column | Send mutations with higher/lower timestamps | Observed value follows timestamp reconciliation |
+| LWT hits timeout | Disrupt response in lab | **Never** mapped automatically to a definite conflict |
+| Duplicate event ID / sequence | `INSERT ... IF NOT EXISTS` | Only one row per primary key is accepted |
+| Command retry with stable request ID | Send same intent twice | Does not produce two business effects |
+| Projector re-processes an event | Replay same event | Does not double-add or double-send side effects |
+| Event appended, projector hasn't run yet | Read snapshot | May lag; API handles per contract |
 
-### 19.5. Test timeout và phục hồi
+### 19.5. Timeout and Recovery Test
 
-Một tình huống khó nhưng quan trọng: gateway ghi `OrderPaid` và client mất kết nối trước khi nhận response. Sau reconnect:
+A hard but crucial scenario: the gateway commits `OrderPaid` and the client loses connection before receiving the response. After reconnecting:
 
-1. **Không tự gán** lệnh ban đầu là thất bại.
-2. Đọc trạng thái/event theo ID ổn định với CL phù hợp.
-3. Đối chiếu `requestId`/`eventId` và version.
-4. Nếu đã xử lý, trả **idempotent replay**; nếu chưa, thực hiện lại theo chính sách guarded write.
-5. Nếu vẫn không xác định được, trả một trạng thái **pending/unknown** phù hợp, có cơ chế kiểm tra lại.
+1. **Do not automatically treat** the initial command as failed.
+2. Read state/events by stable ID at an appropriate CL.
+3. Reconcile `requestId`/`eventId` and version.
+4. If already processed, return an **idempotent replay**; if not, re-execute under guarded-write rules.
+5. If still indeterminate, return an appropriate **pending/unknown** status with a follow-up check mechanism.
 
-Điều này cần kiểm thử ở mức integration/fault injection có kiểm soát; không thể chứng minh đầy đủ chỉ bằng unit test của method Java.
+This must be tested via controlled integration/fault-injection tests; unit tests on Java methods alone cannot prove it.
 
-## 20. Hiệu năng và vận hành: đừng biến mọi write thành LWT
+## 20. Performance and Operations: Do Not Turn Every Write into LWT
 
-Các chỉ số nên quan sát:
+Metrics to monitor:
 
-| Metric/tín hiệu | Vì sao quan trọng |
+| Metric / Signal | Why it matters |
 | --- | --- |
-| P50/P95/P99 latency của write thường và LWT | Đo chi phí Paxos và contention thực tế |
-| Tỷ lệ CAS `[applied] = false` | Phản ánh tranh chấp hoặc expected version cũ |
-| `WriteTimeout`, `Unavailable`, retry rate | Đánh giá xác nhận/khôi phục và trạng thái chưa rõ |
-| Hot partition, số concurrent writers trên một key | Nhiều LWT cùng khóa có thể tạo bottleneck |
-| Đồng bộ đồng hồ / timestamp anomalies | Phát hiện future timestamps và xung đột bất thường |
-| Số event theo aggregate/partition | Kiểm soát kích thước partition và chi phí replay |
-| Lag của projector (sequence/age) | Đánh giá độ trễ read model so với nguồn sự thật |
-| Số event bị xử lý lặp hoặc bỏ sót | Kiểm chứng idempotency/checkpoint |
-| Tombstone/TTL/compaction | Tránh read amplification và mất dữ liệu cần replay |
-| Độ trễ đa datacenter và failover | Không suy diễn bảo đảm xuyên vùng từ local CL |
+| P50/P95/P99 latency of regular writes and LWT | Measures real Paxos cost and contention |
+| CAS `[applied] = false` rate | Reflects contention or stale expected versions |
+| `WriteTimeout`, `Unavailable`, retry rate | Tracks confirmation/recovery health and unknown outcomes |
+| Hot partitions, concurrent writers per key | Many LWTs on the same key create bottlenecks |
+| Clock sync / timestamp anomalies | Detects future timestamps and abnormal conflicts |
+| Events per aggregate/partition | Keeps partition size and replay cost bounded |
+| Projector lag (sequence/age) | Measures read-model staleness relative to source of truth |
+| Duplicate or skipped events | Validates idempotency and checkpoints |
+| Tombstones / TTL / compaction | Prevents read amplification and accidental loss of replayable data |
+| Multi-DC latency and failover | Prevents assuming cross-region guarantees from local CL |
 
-**Bốn nguyên tắc vận hành:**
+**Four operational principles:**
 
-1. Chỉ dùng LWT khi **một bất biến nghiệp vụ cần CAS**; telemetry không có cạnh tranh quan trọng thường không cần.
-2. Nếu audit/replay là yêu cầu, thiết kế **event retention và sequence** ngay từ đầu; Cassandra TTL không phải cơ chế archive.
-3. Nếu đọc timeline, chọn partition key và clustering key theo access pattern, dùng `LIMIT`/paging; không làm `SELECT *` trên tập event không giới hạn.
-4. Đo **tải hệ thống thật**. Prepared statement tối ưu overhead chuẩn bị truy vấn, nhưng không làm các pha Paxos hay reconciliation event miễn phí.
+1. Use LWT only when **a business invariant requires CAS**; uncontended telemetry rarely needs it.
+2. When auditing/replaying is required, design **event retention and sequencing** from day one; Cassandra TTL is not an archival mechanism.
+3. When reading timelines, pick partition and clustering keys to match the access pattern and use `LIMIT`/paging; never run `SELECT *` on unbounded event sets.
+4. Measure **realistic system load**. Prepared statements optimize query preparation overhead, but do not make Paxos rounds or event reconciliation free.
 
-## 21. Bài thực hành tổng hợp: chọn cơ chế theo đúng yêu cầu
+## 21. Capstone Lab: Matching the Mechanism to the Requirement
 
-**Bối cảnh:** ứng dụng có API tạo đơn hàng, thanh toán, hủy đơn và xem timeline. Có nhiều instance Spring Boot cùng truy cập Cassandra.
+**Context:** an application exposes APIs to create orders, pay, cancel orders, and view timelines, with multiple Spring Boot instances accessing Cassandra concurrently.
 
-**Yêu cầu:**
+**Tasks:**
 
-1. Tạo schema `orders_by_id` với `state`, `version` và `updated_at`.
-2. Viết một lệnh `UPDATE` không điều kiện và quan sát lost update trong tình huống hai writer.
-3. Thử hai mutation có `USING TIMESTAMP` khác nhau, so sánh `WRITETIME(state)` với `updated_at`.
-4. Viết `INSERT IF NOT EXISTS` cho việc tạo hàng; kiểm tra hai writer cùng tạo một `order_id`.
-5. Viết `UPDATE ... IF version = ? AND state = ?` để chỉ thanh toán đơn ở trạng thái `CREATED`.
-6. Sử dụng Java driver và `ResultSet.wasApplied()`; phân biệt `APPLIED`, `CONFLICT` và lỗi/`UNKNOWN`.
-7. Kiểm tra đường `repository.save(...)` có thể phá version guard nếu được gọi không điều kiện; đưa ra quy tắc code review.
-8. Tạo `order_events_by_order` và định nghĩa event type, event ID, `sequence_no`, serialization version.
-9. Thử hai writer append cùng sequence. Giải thích vì sao `IF NOT EXISTS` chỉ bảo vệ khóa event, không tự bảo vệ state machine.
-10. Xây một projector đơn giản tạo `OrderSnapshot` từ event sequence; cho chạy lại một event và xác minh không tạo hiệu ứng hai lần.
-11. Mô phỏng bước CAS thành công nhưng append event lỗi. Đề xuất nguồn sự thật và quy trình đối soát, không tuyên bố hai bảng đã nguyên tử.
-12. Thêm retry sau timeout với `requestId` ổn định; đảm bảo không tạo hai kết quả nghiệp vụ.
-13. Đo latency, tỷ lệ CAS conflict, số event, số trang CQL và độ trễ projection.
+1. Create the `orders_by_id` schema with `state`, `version`, and `updated_at`.
+2. Write an unconditional `UPDATE` and observe a lost update with two concurrent writers.
+3. Try two mutations with different `USING TIMESTAMP` values; compare `WRITETIME(state)` with `updated_at`.
+4. Write `INSERT IF NOT EXISTS` for row creation; test two writers creating the same `order_id`.
+5. Write `UPDATE ... IF version = ? AND state = ?` to allow payment only when state is `CREATED`.
+6. Use the Java driver and `ResultSet.wasApplied()`; distinguish `APPLIED`, `CONFLICT`, and errors/`UNKNOWN`.
+7. Verify how an unconditional `repository.save(...)` can bypass version guards; write a code-review rule for it.
+8. Create `order_events_by_order` and define event type, event ID, `sequence_no`, and serialization version.
+9. Have two writers race to append the same sequence. Explain why `IF NOT EXISTS` guards only the event key, not the state machine itself.
+10. Build a simple projector constructing `OrderSnapshot` from the event sequence; replay one event and verify no duplicate side effects occur.
+11. Simulate CAS succeeding while appending the event fails. Propose a source of truth and reconciliation workflow without claiming two tables are atomic.
+12. Add timeout retries with a stable `requestId`; verify no duplicate business outcomes occur.
+13. Measure latency, CAS conflict rate, event counts, CQL page counts, and projection lag.
 
-**Tiêu chí đạt:** người học giải thích và chứng minh được **timestamp giải quyết hòa giải phiên bản**, **LWT giải quyết kiểm tra điều kiện**, còn **event log giải quyết lưu lịch sử/replay**. Khi kết hợp chúng, thiết kế phải chỉ rõ **ranh giới commit, idempotency, sequence, nguồn sự thật và phục hồi lỗi**.
+**Passing criteria:** the learner can explain and demonstrate that **timestamps handle version reconciliation**, **LWT handles conditional checks**, and **event logs handle history/replay**. When combining them, the design must explicitly specify **commit boundaries, idempotency, sequencing, source of truth, and failure recovery**.
 
-## 22. Câu hỏi tự kiểm tra
+## 22. Self-Check Questions
 
-1. Write timestamp nội bộ của Cassandra khác gì cột `updated_at timestamp`?
-2. Vì sao một request được gửi **sau** vẫn có thể không thắng mutation trước?
-3. `WRITETIME(state)` có cho biết lịch sử các trạng thái cũ không? Vì sao?
-4. Nếu cả hai writer dùng `LOCAL_QUORUM`, tại sao lost update vẫn có thể xảy ra?
-5. Khi nào ghi không điều kiện theo LWW là chấp nhận được?
-6. `IF EXISTS` có đủ để bảo vệ chuyển trạng thái `CREATED → PAID` không?
-7. `IF version = ?` giải quyết vấn đề gì mà write timestamp không giải quyết?
-8. `[applied] = false` khác với exception `WriteTimeout` thế nào?
-9. Serial consistency của LWT khác regular consistency ở đâu?
-10. Vì sao LWT thường đắt hơn một write không điều kiện?
-11. Event sourcing khác gì một bảng audit ghi thêm?
-12. Vì sao `occurred_at` hoặc timeuuid không tự bảo đảm thứ tự nhân quả của event?
-13. `INSERT IF NOT EXISTS` vào bảng event bảo vệ khóa nào, và **không** bảo vệ điều gì về `event_id`?
-14. Tại sao cách cấp `sequence_no = MAX + 1` bằng đọc rồi ghi không điều kiện có race condition?
-15. Vì sao projector phải hỗ trợ idempotency khi đọc event lặp lại?
-16. Khi event đã commit nhưng snapshot chưa cập nhật, nâng read CL của snapshot có làm dữ liệu xuất hiện ngay không?
-17. Nếu ghi snapshot bằng CAS rồi append event ở bảng khác thất bại, có thể khẳng định cả hai ghi nguyên tử không?
-18. Vì sao retry sau timeout cần request ID/event ID ổn định?
-19. Khi một aggregate có hàng triệu event, partition key và paging cần thay đổi thế nào?
-20. Với ba yêu cầu: đo nhiệt độ mới nhất, chống hủy đơn đã trả tiền, và tái tạo lịch sử thanh toán — bạn chọn cơ chế gì cho từng yêu cầu và vì sao?
+1. How does Cassandra's internal write timestamp differ from an `updated_at timestamp` column?
+2. Why can a request sent **later** still fail to beat an earlier mutation?
+3. Does `WRITETIME(state)` reveal the history of previous states? Why or why not?
+4. If both writers use `LOCAL_QUORUM`, why can lost updates still happen?
+5. When are unconditional LWW writes acceptable?
+6. Is `IF EXISTS` enough to guard a `CREATED -> PAID` state transition?
+7. What problem does `IF version = ?` solve that write timestamps cannot?
+8. How does `[applied] = false` differ from a `WriteTimeout` exception?
+9. How does LWT serial consistency differ from regular consistency?
+10. Why is LWT typically more expensive than an unconditional write?
+11. How does event sourcing differ from simply adding an audit table?
+12. Why don't `occurred_at` or `timeuuid` automatically guarantee causal event order?
+13. Which key does `INSERT IF NOT EXISTS` on an event table protect, and what does it **not** protect regarding `event_id`?
+14. Why does `sequence_no = MAX + 1` via read-then-unconditional-write have a race condition?
+15. Why must projectors support idempotency when re-reading events?
+16. When an event has committed but the snapshot has not updated yet, does raising snapshot read CL make the data appear immediately?
+17. If writing a snapshot via CAS succeeds and appending an event in another table fails, can you claim both writes are atomic?
+18. Why do retries after timeouts require a stable request ID / event ID?
+19. When an aggregate accumulates millions of events, how must partition keys and paging change?
+20. Given three requirements — recording latest temperature, preventing cancellation of paid orders, and reconstructing payment history — which mechanism do you pick for each and why?
 
-**Ghi nhớ:** **timestamp/LWW giúp Cassandra hòa giải phiên bản cell, nhưng không hiểu điều kiện nghiệp vụ và không lưu lịch sử**. Khi cần bảo vệ state transition hoặc tránh mất cập nhật, dùng **LWT với `IF version`/`IF state`** hay một cơ chế phân xử tương đương. Khi cần audit, replay và dựng nhiều read model, thiết kế **event log/event sourcing** với ID ổn định, sequence, projector và idempotency. Trong Spring Data Cassandra, các cơ chế đó vẫn phải đi cùng **partition key đúng, consistency rõ ràng, paging có giới hạn, xử lý timeout và quy trình phục hồi dữ liệu phân tán**.
+**Remember:** **timestamps/LWW let Cassandra reconcile cell versions, yet do not understand business conditions or preserve history**. Whenever you must protect state transitions or prevent lost updates, use **LWT with `IF version`/`IF state`** or an equivalent arbiter. Whenever you need auditing, replay, and multiple read models, design an **event log / event sourcing** pipeline with stable IDs, sequences, projectors, and idempotency. In Spring Data Cassandra, these mechanisms must always pair with **proper partition keys, explicit consistency, bounded paging, timeout handling, and distributed data recovery procedures**.

@@ -1,30 +1,30 @@
-# Giữ conversationId và phạm vi tenant độc lập
+# Keeping conversationId and Tenant Scope Independent
 
-Một ứng dụng RAG hội thoại phải nhớ được người dùng đang trao đổi điều gì, đồng thời chỉ tìm kiếm dữ liệu mà người dùng có quyền xem. Hai yêu cầu này liên quan với nhau nhưng có phạm vi khác nhau: `conversationId` nhận diện một cuộc hội thoại và lịch sử của nó; `tenant scope` xác định tập dữ liệu được phép truy xuất theo tổ chức, người dùng, vai trò và chính sách quyền.
+A conversational RAG application must remember what the user is discussing while searching only the data that the user is permitted to view. These two requirements are related yet have different scopes: `conversationId` identifies a conversation and its history; `tenant scope` defines the retrievable dataset by organization, user, role, and permission policy.
 
-Nếu dùng `conversationId` thay cho `tenantId`, ứng dụng có thể truy xuất sai phạm vi dữ liệu khi người dùng mở nhiều cuộc hội thoại hoặc chuyển tenant. Nếu chỉ dựa vào `tenantId` để lưu lịch sử, nhiều người dùng và nhiều cuộc hội thoại trong cùng tenant có thể bị trộn nội dung. SPRING_AI_RAG cần duy trì hai định danh độc lập từ lúc nhận request, đọc session, truy xuất vector, tạo context, gọi tool đến khi trả citation.
+If `conversationId` is used in place of `tenantId`, the application can retrieve the wrong data scope when a user opens multiple conversations or switches tenants. If only `tenantId` is used to store history, multiple users and conversations within the same tenant can have their contents mixed. SPRING_AI_RAG must maintain these two identifiers independently from request receipt, session reading, vector retrieval, context construction, and tool invocation all the way to returning citations.
 
-Bài học này trình bày cách thiết kế định danh hội thoại, quản lý session trong Spring AI, xây dựng tenant scope từ danh tính đã xác thực, áp dụng metadata filter cho retrieval, bảo vệ cache và kiểm thử chống truy cập chéo tenant.
+This lesson covers designing conversation identifiers, managing sessions in Spring AI, constructing tenant scope from authenticated identity, applying metadata filters to retrieval, protecting caches, and testing against cross-tenant access.
 
-## 1. Phân biệt conversationId và tenant scope
+## 1. Distinguishing conversationId and Tenant Scope
 
-`conversationId` là định danh của một cuộc hội thoại. Nó cho phép ứng dụng tìm đúng lịch sử trao đổi, duy trì ngữ cảnh qua nhiều lượt và quản lý vòng đời của cuộc hội thoại.
+`conversationId` is the identifier of a single conversation. It enables the application to locate the right exchange history, maintain context across turns, and manage the conversation lifecycle.
 
-`tenantId` nhận diện tổ chức hoặc không gian dữ liệu mà người dùng đang hoạt động. Trong một hệ thống SaaS, một tenant thường tương ứng với một khách hàng doanh nghiệp. Một tenant có thể có nhiều người dùng, nhiều nhóm quyền và nhiều cuộc hội thoại.
+`tenantId` identifies the organization or data space in which the user is operating. In a SaaS system, one tenant typically corresponds to one enterprise customer. One tenant can have multiple users, multiple permission groups, and multiple conversations.
 
-Một tenant có thể chứa nhiều conversation; một người dùng có thể mở nhiều conversation trong cùng tenant. Do đó hai định danh không thể thay thế nhau.
+A tenant can contain many conversations; one user can open multiple conversations within the same tenant. Therefore, the two identifiers cannot substitute for each other.
 
-| Thuộc tính | conversationId | tenant scope |
+| Attribute | conversationId | tenant scope |
 |---|---|---|
-| Mục đích | Nhận diện một cuộc hội thoại | Xác định phạm vi dữ liệu được phép |
-| Vòng đời | Theo cuộc hội thoại | Theo tổ chức và chính sách quyền |
-| Số lượng | Một tenant có nhiều ID | Một tenant có nhiều conversation |
-| Nguồn xác định | Server tạo hoặc ánh xạ từ request đã xác thực | Server lấy từ danh tính và quyền hiện tại |
-| Được dùng cho | Đọc/ghi lịch sử, session, trạng thái lượt chat | Filter tài liệu, nguồn dữ liệu, tool, cache và citation |
-| Có cấp quyền không? | Không | Là một phần của quyết định authorization |
-| Có thể thay đổi giữa các request? | Giữ nguyên khi tiếp tục cùng cuộc hội thoại | Có thể thay đổi khi người dùng đổi tenant hoặc quyền |
+| Purpose | Identify a single conversation | Define the permitted data scope |
+| Lifecycle | Per conversation | Per organization and permission policy |
+| Cardinality | One tenant has many IDs | One tenant has many conversations |
+| Source of truth | Server generates or maps from authenticated request | Server derives from current identity and permissions |
+| Used for | Reading/writing history, session, turn state | Filtering documents, data sources, tools, caches, and citations |
+| Grants access? | No | Forms part of authorization decisions |
+| Can change across requests? | Stays constant while continuing the same conversation | Can change when user switches tenant or permissions |
 
-Ví dụ:
+Example:
 
 ~~~text
 Tenant A
@@ -39,19 +39,19 @@ Tenant B
     conversationId = conv-04
 ~~~
 
-Alice có thể mở hai cuộc hội thoại khác nhau trong Tenant A. Hai cuộc hội thoại dùng lịch sử riêng nhưng cùng được giới hạn trong dữ liệu mà Alice được phép truy cập ở Tenant A.
+Alice can open two separate conversations within Tenant A. Both conversations keep separate histories yet share the same restriction to data Alice is permitted to access in Tenant A.
 
-Bob cùng tenant với Alice nhưng có thể có quyền tài liệu khác. Vì vậy, tenant scope đôi khi cần thêm user ID, role hoặc access group; chỉ tenantId có thể chưa đủ để mô tả toàn bộ quyền.
+Bob belongs to the same tenant as Alice yet may have different document permissions. Thus, tenant scope sometimes needs additional user ID, roles, or access groups; `tenantId` alone may not be enough to express full permissions.
 
-## 2. Ba lớp định danh cần tách riêng
+## 2. Three Identity Layers to Separate
 
-Trong một ứng dụng thực tế, nên phân biệt ít nhất ba khái niệm:
+In a real application, distinguish at least three concepts:
 
-1. **Principal identity:** người dùng hoặc service account đã được xác thực.
-2. **Conversation identity:** cuộc hội thoại mà request đang tiếp tục.
-3. **Retrieval scope:** phạm vi dữ liệu được phép tìm trong request hiện tại.
+1. **Principal identity:** the authenticated user or service account.
+2. **Conversation identity:** the conversation the request is continuing.
+3. **Retrieval scope:** the data scope allowed to be searched in the current request.
 
-Ví dụ cấu trúc nội bộ:
+Example internal structures:
 
 ~~~java
 public record AuthenticatedPrincipal(
@@ -74,48 +74,48 @@ public record RetrievalScope(
 ) {}
 ~~~
 
-Đây là các kiểu dữ liệu do ứng dụng định nghĩa. `sessionId` là ID lưu lịch sử mà Spring AI sử dụng; ứng dụng có thể ánh xạ nó từ `conversationId` công khai.
+These are application-defined data types. `sessionId` is the history storage ID used by Spring AI; the application can map it from the public `conversationId`.
 
-Một request có thể mang conversationId do client gửi, nhưng server phải kiểm tra ID đó thuộc tenant và principal hiện tại. RetrievalScope được tạo từ thông tin xác thực và authorization policy phía server. Không lấy tenantId từ câu hỏi, prompt hoặc metadata do model tự sinh.
+A request may carry a client-supplied conversationId, yet the server must verify that the ID belongs to the current tenant and principal. RetrievalScope is constructed from authentication information and server-side authorization policy. Never take tenantId from the question, prompt, or model-generated metadata.
 
-### Không dùng conversationId làm bằng chứng quyền
+### Never Use conversationId as Proof of Authorization
 
-Một conversationId ngẫu nhiên, khó đoán giúp giảm khả năng dò ID nhưng không phải cơ chế authorization. Người dùng có thể nhận được ID qua URL, log, lịch sử trình duyệt hoặc một liên kết được chia sẻ.
+A random, hard-to-guess conversationId reduces ID enumeration risk, but it is not an authorization mechanism. A user could obtain an ID via URLs, logs, browser history, or a shared link.
 
-Mỗi thao tác đọc, ghi, đổi tên, liệt kê, export hoặc xóa conversation cần kiểm tra quyền sở hữu hoặc quyền tham gia. Nếu request gửi ID của cuộc hội thoại thuộc tenant khác, server phải từ chối trước khi đọc lịch sử.
+Every read, write, rename, list, export, or delete operation on a conversation must check ownership or membership. If a request sends the ID of a conversation belonging to another tenant, the server must reject it before reading history.
 
-### Không dùng tenantId làm khóa lịch sử duy nhất
+### Never Use tenantId as the Sole History Key
 
-Nếu memory store chỉ được khóa bằng tenantId, tất cả người dùng trong cùng tenant có thể đọc chung lịch sử. Điều đó chỉ phù hợp với một cuộc hội thoại cộng tác được thiết kế rõ ràng và có ACL thành viên.
+If the memory store is keyed solely by tenantId, all users in the same tenant could read shared history. That is only suitable for an explicitly designed collaborative conversation with member ACLs.
 
-Thông thường, lịch sử phải được khóa theo session riêng cho từng conversation, còn tenant scope được dùng để giới hạn dữ liệu truy xuất.
+Normally, history must be keyed by a dedicated session per conversation, while tenant scope is used to restrict retrieved knowledge data.
 
-## 3. Mô hình dữ liệu cho conversation và session
+## 3. Data Model for Conversations and Sessions
 
-Có thể duy trì một bảng quản lý conversation ở tầng ứng dụng:
+A conversation management table can be maintained at the application layer:
 
-| Cột | Ý nghĩa |
+| Column | Meaning |
 |---|---|
-| conversation_id | ID công khai của cuộc hội thoại |
-| session_id | ID session nội bộ dùng bởi Spring AI |
-| tenant_id | Tenant sở hữu cuộc hội thoại |
-| owner_subject_id | Người tạo hoặc chủ sở hữu |
-| status | ACTIVE, ARCHIVED hoặc CLOSED |
-| created_at | Thời điểm tạo |
-| updated_at | Thời điểm hoạt động gần nhất |
-| expires_at | Thời điểm hết hạn nếu có |
+| conversation_id | Public ID of the conversation |
+| session_id | Internal session ID used by Spring AI |
+| tenant_id | Tenant owning the conversation |
+| owner_subject_id | Creator or owner |
+| status | ACTIVE, ARCHIVED, or CLOSED |
+| created_at | Creation timestamp |
+| updated_at | Latest activity timestamp |
+| expires_at | Expiration timestamp, if any |
 
-Các ràng buộc dữ liệu nên bảo đảm:
+Data constraints should ensure:
 
-- conversation_id duy nhất theo chính sách của hệ thống.
-- session_id không bị gắn với hai conversation khác nhau.
-- Mọi thao tác truy vấn conversation đều có điều kiện tenant và owner/ACL.
-- Không cho phép đổi tenant của một conversation đang tồn tại bằng cách cập nhật tùy ý.
-- Có chính sách xóa hoặc lưu trữ khi conversation hết hạn.
+- conversation_id is unique according to system policy.
+- session_id is never linked to two different conversations.
+- Every conversation query includes tenant and owner/ACL conditions.
+- Changing the tenant of an existing conversation via arbitrary updates is disallowed.
+- Deletion or archival policies exist when a conversation expires.
 
-Một lựa chọn là dùng UUID ngẫu nhiên cho conversationId và sessionId. Một lựa chọn khác là dùng conversationId công khai rồi ánh xạ sang sessionId nội bộ. Nếu kho memory chỉ nhận một ID, hãy bảo đảm ID đó duy nhất trên toàn hệ thống hoặc dùng một khóa lưu trữ riêng có namespace rõ ràng.
+One option is using random UUIDs for conversationId and sessionId. Another option is using a public conversationId mapped to an internal sessionId. If the memory store accepts only a single ID, ensure global uniqueness or use a dedicated storage key with an explicit namespace.
 
-Ví dụ ràng buộc trong cơ sở dữ liệu:
+Example database constraints:
 
 ~~~sql
 CREATE TABLE conversation (
@@ -133,11 +133,11 @@ CREATE INDEX idx_conversation_owner
     ON conversation (tenant_id, owner_subject_id, status);
 ~~~
 
-Đây là schema minh họa. Tùy nghiệp vụ, có thể cần bảng conversation_member để hỗ trợ cuộc hội thoại nhiều người, hoặc bảng tenant_user_role để quản lý quyền thành viên.
+This is an illustrative schema. Depending on business requirements, you may need a conversation_member table for multi-user conversations, or a tenant_user_role table to manage member permissions.
 
-### Tra cứu conversation theo quyền
+### Looking Up Conversations with Permission Checks
 
-Không nên tải conversation chỉ bằng ID rồi mới kiểm tra ở một bước UI. Hãy dùng truy vấn có điều kiện quyền ngay từ repository:
+Do not load a conversation by ID alone and then check permissions in a UI step. Enforce permission predicates directly in the repository query:
 
 ~~~java
 Conversation conversation =
@@ -150,37 +150,37 @@ Conversation conversation =
         .orElseThrow(ConversationNotFoundException::new);
 ~~~
 
-Tên repository method là ví dụ do ứng dụng định nghĩa. Với conversation cộng tác, thay điều kiện owner bằng kiểm tra thành viên hoặc policy tương ứng.
+The repository method name is an application-defined example. For collaborative conversations, replace the owner predicate with a membership check or corresponding policy.
 
-Trả về 404 thay vì tiết lộ conversation có tồn tại ở tenant khác hay không là một lựa chọn thường dùng để giảm khả năng dò ID. Quy tắc phản hồi cần nhất quán trong toàn bộ API.
+Returning 404 rather than revealing whether the conversation exists in another tenant is a common practice to reduce ID probing. Response rules should be consistent across the entire API.
 
-## 4. Session Memory trong Spring AI 2.1.0
+## 4. Session Memory in Spring AI 2.1.0
 
-Từ Spring AI 2.1.0, API `ChatMemory`, các repository của nó và `MessageChatMemoryAdvisor` đã bị deprecated để chuyển sang Session Memory; các API deprecated dự kiến bị loại bỏ ở Spring AI 3.0.0. Với ứng dụng mới, nên ưu tiên `SessionService`, `SessionRepository` và `SessionAdvisors`.
+Starting in Spring AI 2.1.0, the `ChatMemory` API, its repositories, and `MessageChatMemoryAdvisor` were deprecated in favor of Session Memory; deprecated APIs are scheduled for removal in Spring AI 3.0.0. For new applications, prefer `SessionService`, `SessionRepository`, and `SessionAdvisors`.
 
-Session đại diện cho một cuộc hội thoại liên tục. Nó có ID, thời điểm tạo, thời điểm hết hạn và metadata. Các message cùng tool event được lưu trong event log của session. ChatClient sử dụng advisor để đọc active view và ghi sự kiện của lượt hiện tại.
+A session represents an ongoing conversation. It has an ID, creation timestamp, expiration timestamp, and metadata. Messages and tool events are persisted in the session's event log. ChatClient uses advisors to read the active view and record the current turn's events.
 
-Luồng khái quát:
+High-level flow:
 
 ~~~mermaid
 flowchart TD
-    A["HTTP request"] --> B["Xác thực principal"]
+    A["HTTP request"] --> B["Authenticate principal"]
     B --> C["Resolve tenant scope"]
-    C --> D["Kiểm tra conversation ownership"]
-    D --> E["Lấy sessionId"]
+    C --> D["Verify conversation ownership"]
+    D --> E["Obtain sessionId"]
     E --> F["SessionAdvisors"]
-    F --> G["Đọc lịch sử đúng session"]
-    G --> H["Retrieval với tenant filter"]
-    H --> I["Tạo context và gọi model"]
-    I --> J["Ghi sự kiện vào session"]
-    J --> K["Trả câu trả lời"]
+    F --> G["Read history for the right session"]
+    G --> H["Retrieval with tenant filter"]
+    H --> I["Assemble context and call model"]
+    I --> J["Append events to session"]
+    J --> K["Return answer"]
 ~~~
 
-`SessionAdvisors.session(sessionId)` đặt session ID cho một lần gọi ChatClient. Spring AI yêu cầu session ID ở mỗi request dùng session advisor; nếu thiếu, advisor ném lỗi thay vì dùng một session mặc định chung. Điều này ngăn nhiều người dùng vô tình ghi vào cùng lịch sử.
+`SessionAdvisors.session(sessionId)` sets the session ID for a single ChatClient invocation. Spring AI requires a session ID on every request using session advisors; if missing, the advisor throws an error rather than falling back to a shared default session. This prevents multiple users from accidentally writing to the same history.
 
-### Cấu hình SessionAdvisors
+### Configuring SessionAdvisors
 
-Ví dụ với Spring AI 2.1.0:
+Example with Spring AI 2.1.0:
 
 ~~~java
 @Bean
@@ -196,21 +196,21 @@ ChatClient chatClient(
 }
 ~~~
 
-Khi gọi:
+When invoking:
 
 ~~~java
 String answer = chatClient.prompt()
-    .user("Xin nhắc lại điều kiện hoàn tiền.")
+    .user("Please remind me of the refund conditions.")
     .advisors(SessionAdvisors.session(sessionId))
     .call()
     .content();
 ~~~
 
-`sessionId` phải được lấy từ conversation đã xác minh quyền sở hữu ở server. Không truyền thẳng ID tùy ý từ client vào advisor trước khi kiểm tra.
+`sessionId` must come from a conversation whose ownership has been verified on the server. Never pass an arbitrary client-supplied ID straight to the advisor before checking.
 
-### Tạo session với metadata chủ sở hữu
+### Creating a Session with Owner Metadata
 
-Spring AI cho phép gắn metadata vào session khi tạo. Có thể lưu principal và tenant để hỗ trợ quản lý, liệt kê và kiểm toán:
+Spring AI allows attaching metadata to a session at creation time. You can store principal and tenant to support management, listing, and auditing:
 
 ~~~java
 Session session = sessionService.create(
@@ -229,37 +229,37 @@ Session session = sessionService.create(
 );
 ~~~
 
-Các trường metadata là thông tin mô tả session. Việc lưu `tenantId` vào metadata không tự động áp dụng quyền cho retrieval hoặc bảo vệ mọi thao tác SessionService. Ứng dụng vẫn phải kiểm tra mapping conversation, principal và tenant ở mỗi request.
+Metadata fields are descriptive session attributes. Storing `tenantId` in metadata does not automatically enforce permissions on retrieval or guard every SessionService operation. The application must still check conversation mapping, principal, and tenant on each request.
 
-Nếu session đã tồn tại, metadata được truyền qua context khi tạo session không phải cách cập nhật tenant scope cho mỗi request. Tenant scope phải được resolve lại từ danh tính hiện tại và được kiểm tra với quyền sở hữu đã lưu.
+If a session already exists, metadata passed via context at session creation is not the way to refresh tenant scope per request. Tenant scope must be resolved anew from the current identity and checked against stored ownership.
 
-## 5. Session ID và conversationId có cần giống nhau không?
+## 5. Do Session ID and conversationId Need to Be Identical?
 
-Không bắt buộc. Có thể dùng cùng một UUID cho cả hai nếu ứng dụng chỉ có một lớp định danh và đã bảo đảm uniqueness toàn cục. Tuy nhiên, tách ID công khai khỏi session ID nội bộ giúp ứng dụng đổi storage hoặc thêm nhiều loại session mà không phải thay API client.
+Not necessarily. You can use the same UUID for both if the application has a single identity layer and guarantees global uniqueness. However, separating the public ID from the internal session ID lets the application change storage or add session types without altering client APIs.
 
-| Lựa chọn | Ưu điểm | Điều cần giữ |
+| Option | Advantage | What must be preserved |
 |---|---|---|
-| conversationId = sessionId | Ít bảng ánh xạ và dễ triển khai | ID duy nhất toàn hệ thống; vẫn phải kiểm tra quyền |
-| conversationId ánh xạ sessionId | Tách API công khai khỏi storage nội bộ | Bảng mapping phải kiểm tra tenant/owner |
-| Khóa vật lý có namespace tenant | Giảm va chạm khi store chỉ hỗ trợ khóa đơn | Tenant scope vẫn phải được xác minh độc lập |
+| conversationId = sessionId | Fewer mapping tables and simpler setup | Globally unique ID; permissions still checked |
+| conversationId mapped to sessionId | Decouples public API from internal storage | Mapping table must enforce tenant/owner |
+| Physical key with tenant namespace | Reduces collisions when store supports only single key | Tenant scope must still be verified independently |
 
-Nếu dùng khóa vật lý dạng `tenantId:conversationId`, hãy coi đó là quy ước lưu trữ. Nó không thay thế RetrievalScope và không cho phép bỏ qua authorization. Không đưa tenantId do client gửi vào khóa trước khi server xác minh tenant hiện tại.
+If using a physical key like `tenantId:conversationId`, treat it strictly as a storage convention. It does not replace RetrievalScope and does not allow skipping authorization. Never include a client-sent tenantId in the key before the server verifies the active tenant.
 
-Với ứng dụng đa tenant, ID ngẫu nhiên toàn cục và bảng mapping có tenant/owner thường dễ kiểm soát hơn.
+For multi-tenant applications, globally random IDs plus a mapping table with tenant/owner are usually easier to control.
 
-## 6. Tạo RetrievalScope từ danh tính đã xác thực
+## 6. Building RetrievalScope from Authenticated Identity
 
-Tenant scope phải được xây dựng ở phía server sau khi Spring Security xác thực request. Nó có thể bao gồm:
+Tenant scope must be constructed server-side after Spring Security authenticates the request. It can include:
 
-- tenantId hiện tại.
-- subject/user ID.
-- role hoặc permission.
-- access group mà người dùng là thành viên.
-- classification level.
-- project hoặc workspace được phép.
-- thời hạn hoặc trạng thái truy cập nếu policy yêu cầu.
+- Current tenantId.
+- Subject/user ID.
+- Roles or permissions.
+- Access groups the user belongs to.
+- Classification level.
+- Authorized projects or workspaces.
+- Expiration or access status if required by policy.
 
-Ví dụ:
+Example:
 
 ~~~java
 public RetrievalScope resolveScope(Authentication authentication) {
@@ -273,13 +273,13 @@ public RetrievalScope resolveScope(Authentication authentication) {
 }
 ~~~
 
-Đây là code minh họa. `ApplicationPrincipal` và `authorizationService` là thành phần do ứng dụng định nghĩa.
+This is illustrative code. `ApplicationPrincipal` and `authorizationService` are application-defined components.
 
-Nếu người dùng có thể chuyển tenant, server phải xác minh họ là thành viên của tenant đích trước khi thay đổi active tenant. Không tin một trường `tenantId` trong JSON request chỉ vì người dùng đã đăng nhập.
+If a user can switch tenants, the server must verify they are a member of the target tenant before switching active tenant. Never trust a `tenantId` field in a JSON request body simply because the user is logged in.
 
-### Tenant scope có thể chi tiết hơn tenantId
+### Tenant Scope Can Be Finer-Grained Than tenantId
 
-Hai người dùng trong cùng tenant có thể có quyền khác nhau. Ví dụ, nhóm nhân sự được xem chính sách nhân sự nhưng không được xem hồ sơ tài chính. Khi đó filter cần kết hợp tenant với access group hoặc classification:
+Two users in the same tenant may have different permissions. For example, HR staff can view HR policies but cannot view financial records. Then the filter must combine tenant with access group or classification:
 
 ~~~text
 tenantId == 'tenant-a'
@@ -287,13 +287,13 @@ AND accessGroup IN ['support', 'public-policy']
 AND status == 'PUBLISHED'
 ~~~
 
-Biểu thức trên là mô tả logic. Cú pháp thực tế phải theo metadata filter được backend hỗ trợ.
+The expression above is a logical description. Actual syntax must follow the metadata filter supported by the backend.
 
-## 7. Gắn tenant metadata khi nạp tài liệu
+## 7. Attaching Tenant Metadata When Ingesting Documents
 
-Mọi chunk đưa vào vector store cần có metadata tenant đáng tin cậy. Metadata này phải được lấy từ nguồn ingestion đã được xác thực hoặc registry tài liệu, không lấy từ nội dung do người dùng cuối nhập vào.
+Every chunk inserted into the vector store needs trustworthy tenant metadata. This metadata must come from an authenticated ingestion source or document registry, never from end-user input.
 
-Ví dụ:
+Example:
 
 ~~~java
 Document chunk = Document.builder()
@@ -309,27 +309,27 @@ Document chunk = Document.builder()
 vectorStore.add(List.of(chunk));
 ~~~
 
-Các trường có thể gồm:
+Fields may include:
 
-| Metadata | Mục đích |
+| Metadata | Purpose |
 |---|---|
-| tenantId | Phân vùng dữ liệu theo tenant |
-| docId | Định danh tài liệu nguồn |
-| chunkId | Định danh đoạn |
-| accessGroup | Nhóm người dùng được phép xem |
-| classification | Mức phân loại dữ liệu |
-| status | Trạng thái xuất bản |
-| sourceVersion | Phiên bản nội dung |
-| effectiveFrom/effectiveTo | Khoảng hiệu lực |
-| language | Ngôn ngữ tài liệu |
+| tenantId | Partition data by tenant |
+| docId | Source document identifier |
+| chunkId | Chunk identifier |
+| accessGroup | Authorized user group |
+| classification | Data classification level |
+| status | Publication status |
+| sourceVersion | Content version |
+| effectiveFrom/effectiveTo | Effective validity window |
+| language | Document language |
 
-Không cho phép người dùng sửa metadata tenant của chunk chỉ bằng cách gửi một request cập nhật nội dung. Ingestion service cần xác minh quyền trên tài liệu nguồn, gán tenantId từ registry và áp dụng quy tắc khi upsert hoặc xóa.
+Never allow users to alter a chunk's tenant metadata merely by submitting a content update request. The ingestion service must verify permissions on the source document, assign tenantId from the registry, and enforce rules on upsert or delete.
 
-## 8. Áp dụng tenant filter cho VectorStore
+## 8. Applying Tenant Filters to VectorStore
 
-Spring AI cung cấp `SearchRequest.filterExpression` để lọc metadata khi truy xuất. Có thể dùng biểu thức text hoặc `FilterExpressionBuilder`.
+Spring AI provides `SearchRequest.filterExpression` to filter metadata at retrieval time. You can use a text expression or `FilterExpressionBuilder`.
 
-Ví dụ:
+Example:
 
 ~~~java
 FilterExpressionBuilder filters =
@@ -350,50 +350,50 @@ List<Document> documents =
     vectorStore.similaritySearch(searchRequest);
 ~~~
 
-`scope.tenantId()` phải đến từ RetrievalScope do server tạo. Không nội suy trực tiếp giá trị tenant từ prompt hoặc body của request.
+`scope.tenantId()` must come from the server-built RetrievalScope. Never interpolate a tenant value directly from the prompt or request body.
 
-Nếu người dùng có access group khác nhau, có thể bổ sung điều kiện quyền bằng FilterExpressionBuilder theo schema metadata mà backend hỗ trợ. Hãy kiểm tra implementation cụ thể có hỗ trợ các phép toán và kiểu dữ liệu cần dùng hay không.
+If users have different access groups, add permission predicates via FilterExpressionBuilder according to the metadata schema supported by your backend. Verify that the specific implementation supports the required operators and data types.
 
-### Filter phải được áp dụng trước khi tạo context
+### Filters Must Be Applied Before Context Assembly
 
-Không truy xuất tất cả tenant rồi lọc bằng Java sau khi nhận kết quả. Khi đó dữ liệu ngoài quyền có thể đã đi vào:
+Never retrieve across all tenants and filter in Java after receiving results. By then, unauthorized data may already have entered:
 
-- Bộ nhớ ứng dụng.
-- Reranker.
-- Log hoặc tracing.
-- Cache.
-- Prompt của model.
-- Tool hoặc dịch vụ bên ngoài.
+- Application memory.
+- The reranker.
+- Logs or tracing.
+- Caches.
+- Model prompts.
+- External tools or services.
 
-Hãy đẩy filter xuống vector store hoặc search backend để candidate generation chỉ xét dữ liệu được phép. Có thể kiểm tra tenant metadata lần nữa sau retrieval như một lớp phòng vệ bổ sung.
+Push filters down to the vector store or search backend so candidate generation considers only authorized data. You can re-check tenant metadata post-retrieval as defense in depth.
 
-Nếu backend không hỗ trợ một filter quan trọng, ứng dụng phải chọn cách triển khai khác hoặc từ chối truy vấn. Không được âm thầm bỏ filter và tiếp tục tìm trên toàn bộ index.
+If a backend does not support an essential filter, the application must choose a different implementation or reject the query. Never silently drop the filter and search across the whole index.
 
-## 9. Tách conversation memory khỏi knowledge retrieval
+## 9. Separating Conversation Memory from Knowledge Retrieval
 
-Lịch sử hội thoại và kho tri thức có mục đích khác nhau.
+Conversation history and the knowledge base serve different purposes.
 
-| Thành phần | Nội dung | Phạm vi |
+| Component | Content | Scope |
 |---|---|---|
-| Session memory | Message, tool call, tool result và trạng thái hội thoại | Một session/conversation |
-| Knowledge VectorStore | Chunk từ tài liệu nghiệp vụ, hướng dẫn, chính sách | Tenant và quyền tài liệu |
-| Retrieval context | Các chunk được chọn cho request hiện tại | Tenant scope hiện tại |
-| Conversation metadata | Chủ sở hữu, tenant, trạng thái và thời hạn | ACL của conversation |
+| Session memory | Messages, tool calls, tool results, and conversation state | One session/conversation |
+| Knowledge VectorStore | Chunks from business docs, guides, and policies | Tenant and document permissions |
+| Retrieval context | Chunks selected for the current request | Current tenant scope |
+| Conversation metadata | Owner, tenant, status, and expiration | Conversation ACL |
 
-Không đưa toàn bộ message hội thoại vào một vector index dùng chung rồi tìm kiếm mà thiếu filter session và tenant. Nếu cần semantic recall trên lịch sử, hãy lưu metadata sessionId, tenantId và owner/access group, sau đó lọc theo tất cả phạm vi cần thiết.
+Do not put all conversation messages into a shared vector index and search them without session and tenant filters. If semantic recall over history is needed, store sessionId, tenantId, and owner/access group metadata, then filter on all required scopes.
 
-Một user có thể có quyền truy cập knowledge base của tenant nhưng không có quyền xem mọi cuộc hội thoại của đồng nghiệp. Ngược lại, một cuộc hội thoại có thể được chia sẻ trong nhóm nhưng không được phép truy xuất mọi tài liệu của tenant. Hai ACL cần được kiểm tra độc lập.
+A user may have permission to access a tenant's knowledge base without permission to view every colleague's conversations. Conversely, a conversation may be shared within a team without permission to retrieve all tenant documents. Both ACLs must be checked independently.
 
-## 10. Dùng tenant scope với QuestionAnswerAdvisor hoặc RAG mô đun
+## 10. Using Tenant Scope with QuestionAnswerAdvisor or Modular RAG
 
-Khi dùng advisor tự động, cần bảo đảm retriever bên trong nhận được filter từ request đã xác thực. Không cấu hình một filter tenant cố định trong singleton ChatClient nếu ứng dụng phục vụ nhiều tenant.
+When using automated advisors, ensure the underlying retriever receives filters from the authenticated request. Never configure a fixed tenant filter on a singleton ChatClient if the application serves multiple tenants.
 
-Có hai hướng:
+Two approaches:
 
-1. Dùng advisor/retriever có thể nhận filter theo từng request và chỉ truyền giá trị từ server.
-2. Tách retrieval thành service riêng, truyền RetrievalScope tường minh, rồi đưa Document đã lọc vào bước generation cùng session advisor.
+1. Use an advisor/retriever that accepts per-request filters and pass values exclusively from the server.
+2. Separate retrieval into a dedicated service, pass RetrievalScope explicitly, and feed filtered Documents into generation alongside the session advisor.
 
-Ví dụ service retrieval:
+Example retrieval service:
 
 ~~~java
 public List<Document> retrieve(
@@ -421,9 +421,9 @@ public List<Document> retrieve(
 }
 ~~~
 
-Đây là skeleton minh họa; overload của `in` và cách ánh xạ collection cần theo phiên bản Spring AI cùng backend đang dùng. Nếu backend không hỗ trợ kiểu điều kiện này, có thể tạo filter tương ứng qua native client.
+This is an illustrative skeleton; `in` overloads and collection mapping must match your Spring AI version and backend. If the backend does not support this predicate type, construct the corresponding filter through the native client.
 
-Sau khi retrieval đã hoàn tất với scope được xác minh, phần generation có thể sử dụng session riêng:
+Once retrieval completes with the verified scope, generation can use the session separately:
 
 ~~~java
 String answer = chatClient.prompt()
@@ -433,13 +433,13 @@ String answer = chatClient.prompt()
     .content();
 ~~~
 
-Ví dụ này minh họa riêng hai trách nhiệm: retrieval service nhận tenant scope; SessionAdvisors nhận sessionId. Trong ứng dụng hoàn chỉnh, context đã lọc cần được bổ sung vào prompt theo template hoặc advisor phù hợp.
+This example illustrates the two responsibilities separately: the retrieval service receives tenant scope; SessionAdvisors receives sessionId. In a complete application, the filtered context must be injected into the prompt via a template or appropriate advisor.
 
-## 11. Kết hợp nhiều retriever và hybrid search
+## 11. Combining Multiple Retrievers and Hybrid Search
 
-Nếu RAG dùng vector search, lexical search, SQL hoặc API nghiệp vụ, mọi nhánh phải nhận cùng retrieval scope đã được xác thực.
+If RAG combines vector search, lexical search, SQL, or business APIs, every branch must receive the same authenticated retrieval scope.
 
-Ví dụ:
+Example:
 
 ~~~mermaid
 flowchart TD
@@ -448,7 +448,7 @@ flowchart TD
     C --> D1["Vector retriever + tenant filter"]
     C --> D2["Lexical retriever + tenant filter"]
     C --> D3["Business API + authorization"]
-    D1 --> E["Fusion và deduplication"]
+    D1 --> E["Fusion and deduplication"]
     D2 --> E
     D3 --> E
     E --> F["Reranker"]
@@ -456,22 +456,22 @@ flowchart TD
     G --> H["ChatModel"]
 ~~~
 
-Các lỗi thường gặp:
+Common mistakes:
 
-- Vector branch có tenant filter nhưng lexical branch tìm toàn index.
-- SQL query lọc tenant nhưng tool API không kiểm tra tenant.
-- Reranker nhận candidate trước khi kiểm tra quyền.
-- DocumentJoiner hợp nhất kết quả của hai tenant do ID không đủ namespace.
-- Citation resolver lấy nguồn theo docId nhưng không xác minh tenant.
-- Fallback khi một retriever lỗi chuyển sang tìm kiếm toàn cục.
+- The vector branch has a tenant filter, while the lexical branch searches the entire index.
+- The SQL query filters by tenant, while a tool API skips tenant checks.
+- The reranker receives candidates before permissions are checked.
+- DocumentJoiner merges results from two tenants because IDs are insufficiently namespaced.
+- The citation resolver fetches sources by docId without verifying tenant.
+- Fallback when one retriever fails falls back to global search.
 
-Fusion không phải nơi áp dụng quyền lần đầu. Mỗi retriever phải chỉ trả dữ liệu đã được phép. Có thể kiểm tra lại provenance sau fusion để phát hiện lỗi adapter.
+Fusion is not the place to enforce permissions for the first time. Every retriever must return only authorized data. Provenance can be re-checked after fusion to catch adapter bugs.
 
-## 12. Bảo vệ cache theo conversation và tenant
+## 12. Protecting Caches by Conversation and Tenant
 
-Cache trong RAG có thể lưu embedding query, danh sách candidate, context, câu trả lời hoặc kết quả tool. Cache key phải phản ánh mọi yếu tố làm thay đổi quyền và kết quả.
+RAG caches may store query embeddings, candidate lists, contexts, answers, or tool results. Cache keys must reflect every factor that alters permissions and outcomes.
 
-Ví dụ thành phần cache key:
+Example cache key components:
 
 ~~~text
 tenantId
@@ -481,7 +481,7 @@ tenantId
 + normalizedQueryHash
 ~~~
 
-Nếu câu trả lời phụ thuộc lịch sử, cần thêm session/conversation identity hoặc version của session view:
+If the answer depends on history, also include session/conversation identity or the session view version:
 
 ~~~text
 tenantId
@@ -492,32 +492,32 @@ tenantId
 + modelVersion
 ~~~
 
-Không dùng riêng query text làm cache key. Hai tenant hỏi cùng một câu có thể có tài liệu và câu trả lời khác nhau. Ngay cả trong cùng tenant, hai người dùng có access group khác nhau cũng có thể có kết quả khác.
+Never use query text alone as the cache key. Two tenants asking the same question can have different documents and different answers. Even within the same tenant, two users in different access groups may have different results.
 
-Không chia sẻ cache chứa conversation memory giữa các session. Khi quyền của người dùng thay đổi, cache theo authorization scope cũ phải hết hiệu lực hoặc được tái kiểm tra.
+Never share caches holding conversation memory across sessions. When a user's permissions change, caches keyed by the old authorization scope must expire or be revalidated.
 
-## 13. Kiểm soát tool và nguồn dữ liệu bên ngoài
+## 13. Controlling Tools and External Data Sources
 
-Tool được gọi trong một conversation có thể truy cập dữ liệu nghiệp vụ. Mỗi tool phải nhận tenant scope từ context đáng tin cậy và xác minh quyền trước khi đọc hoặc ghi.
+Tools invoked during a conversation can access business data. Each tool must receive tenant scope from a trusted context and verify permissions before reading or writing.
 
-Các nguyên tắc:
+Principles:
 
-- Không lấy tenantId từ lời nhắc của model.
-- Không coi conversationId là tenant authorization.
-- Truyền scope qua một context object được server tạo.
-- Tool tự xác minh quyền ở service sở hữu dữ liệu.
-- Không cho model tự thay đổi tenant hoặc access group.
-- Với thao tác ghi, kiểm tra quyền và trạng thái tài nguyên trước khi thực hiện.
-- Ghi audit event với principal, tenant, conversation và tool action.
-- Giới hạn dữ liệu trả về cho model ở mức cần thiết.
+- Never take tenantId from the model's prompt or arguments.
+- Never treat conversationId as tenant authorization.
+- Pass scope via a server-created context object.
+- Tools verify permissions in the service owning the data.
+- Never let the model alter tenant or access group itself.
+- For write operations, check permissions and resource state before executing.
+- Log audit events with principal, tenant, conversation, and tool action.
+- Restrict data returned to the model to what is necessary.
 
-Nếu bật tính năng đưa session ID vào tool context, hãy cân nhắc rằng mọi tool trong lượt gọi có thể nhìn thấy session ID và MCP server có thể nhận nó như request metadata. Chỉ bật khi các tool thực sự cần thông tin đó và được tin cậy.
+If enabling injection of session ID into tool context, remember that every tool in the call can see the session ID and an MCP server may receive it as request metadata. Enable this only when tools genuinely need it and are trusted.
 
-## 14. Session metadata và quyền sở hữu trong Spring AI
+## 14. Session Metadata and Ownership in Spring AI
 
-Trong Session Memory 2.1.0, Session không có một thuộc tính owner riêng. Chủ sở hữu được lưu trong metadata, theo quy ước `SessionAttributes.PRINCIPAL_NAME`. Session repository hỗ trợ tìm session theo metadata principal; JDBC repository mặc định index principal name.
+In Session Memory 2.1.0, Session has no dedicated owner property. Ownership is stored in metadata, by convention `SessionAttributes.PRINCIPAL_NAME`. The session repository supports querying sessions by principal metadata; the JDBC repository indexes principal name by default.
 
-Có thể bổ sung tenantId vào metadata và cấu hình repository index thuộc tính tenant nếu cần tìm danh sách session theo tenant:
+You can add tenantId to metadata and configure the repository to index the tenant attribute if you need to list sessions by tenant:
 
 ~~~java
 JdbcSessionRepository repository =
@@ -527,32 +527,32 @@ JdbcSessionRepository repository =
         .build();
 ~~~
 
-Tài liệu Spring AI mô tả `indexedAttributes` là các metadata key được index bổ sung ngoài principal name. Kiểu builder và dependency cần theo phiên bản Spring AI đang dùng.
+Spring AI documentation describes `indexedAttributes` as additional metadata keys indexed beyond principal name. Builder types and dependencies must match your Spring AI version.
 
-Tuy nhiên, index metadata chỉ giúp truy vấn nhanh. Nó không tự áp dụng authorization. Repository vẫn là nơi lưu session; ứng dụng chịu trách nhiệm xác minh session có thuộc tenant và principal hiện tại trước khi gọi advisor hoặc trả lịch sử.
+However, indexing metadata only speeds up queries. It does not automatically enforce authorization. The repository remains a session store; the application is responsible for verifying that the session belongs to the current tenant and principal before invoking advisors or returning history.
 
-Không nên chỉ gọi `sessionService.findById(sessionId)` với ID từ client rồi trả nội dung. Hãy kết hợp kiểm tra mapping conversation và quyền truy cập ở application service.
+Do not simply call `sessionService.findById(sessionId)` with a client-supplied ID and return its contents. Combine conversation mapping checks and access control in the application service.
 
-## 15. EventFilter không phải tenant filter
+## 15. EventFilter Is Not a Tenant Filter
 
-Session Memory có các bộ lọc sự kiện:
+Session Memory provides event filters:
 
-- `EventFilter` quyết định event nào trong session được đọc vào prompt.
-- `MessageFilter` quyết định message nào được lưu vào session.
+- `EventFilter` determines which events in a session are read into the prompt.
+- `MessageFilter` determines which messages are persisted into the session.
 
-Hai bộ lọc này điều khiển lịch sử hội thoại. Chúng không giới hạn tài liệu trong VectorStore.
+These two filters control conversation history. They do not restrict documents in VectorStore.
 
-Ví dụ, `EventFilter.lastN(10)` có thể giới hạn số lượt lịch sử được đưa vào prompt. Nó không có nghĩa là chỉ truy xuất 10 tài liệu hoặc chỉ truy xuất tài liệu thuộc tenant hiện tại.
+For example, `EventFilter.lastN(10)` can cap how many history turns enter the prompt. It does not mean retrieving only 10 documents or retrieving only documents belonging to the current tenant.
 
-Tương tự, `MessageFilter` có thể ngăn lưu một số message theo chính sách, nhưng không thay thế việc kiểm tra quyền trên dữ liệu nghiệp vụ.
+Similarly, `MessageFilter` can prevent persisting certain messages per policy, yet it does not replace access checks on business data.
 
-Hãy đặt tên biến rõ ràng như `sessionEventFilter` và `tenantDocumentFilter` để tránh dùng nhầm hai loại filter.
+Name variables clearly, such as `sessionEventFilter` and `tenantDocumentFilter`, to avoid confusing the two filter types.
 
-## 16. Lưu ý về ChatMemory ở các phiên bản cũ
+## 16. Notes on ChatMemory in Older Versions
 
-Trong các phiên bản Spring AI trước 2.1.0, ứng dụng có thể dùng `ChatMemory` và `MessageChatMemoryAdvisor`. Conversation ID phải được truyền cho mỗi lần gọi advisor qua `ChatMemory.CONVERSATION_ID`; không nên dùng một ID mặc định chung.
+In Spring AI versions prior to 2.1.0, applications may use `ChatMemory` and `MessageChatMemoryAdvisor`. The conversation ID must be passed per advisor call via `ChatMemory.CONVERSATION_ID`; never use a shared default ID.
 
-Ví dụ kiểu API cũ:
+Legacy API style example:
 
 ~~~java
 String answer = chatClient.prompt()
@@ -564,183 +564,183 @@ String answer = chatClient.prompt()
     .content();
 ~~~
 
-Giá trị conversationId vẫn phải được server resolve sau khi kiểm tra quyền. Tenant filter vẫn phải được tạo riêng cho retriever.
+The conversationId value must still be resolved on the server after checking permissions. The tenant filter must still be built separately for the retriever.
 
-Từ Spring AI 2.1.0, ChatMemory API và MessageChatMemoryAdvisor đã deprecated để chuyển sang Session Memory. Khi nâng cấp, có thể ánh xạ conversationId cũ sang Session ID mới và giữ bảng mapping tenant/owner. Không chuyển mọi message vào một session chung theo tenant.
+Starting in Spring AI 2.1.0, the ChatMemory API and MessageChatMemoryAdvisor were deprecated in favor of Session Memory. When upgrading, you can map legacy conversationIds to new Session IDs while keeping the tenant/owner mapping table. Never migrate all messages into a single shared session per tenant.
 
-## 17. Xử lý request đồng thời trong cùng conversation
+## 17. Handling Concurrent Requests in the Same Conversation
 
-Hai request đồng thời cùng ghi vào một session có thể làm message của hai lượt chat xen kẽ. Tài liệu Session Memory Spring AI 2.1.0 nêu rõ một session chỉ nên có một call đang chạy tại một thời điểm; ứng dụng cần serialize các call theo session.
+Two concurrent requests writing to the same session can interleave messages from two chat turns. Spring AI 2.1.0 Session Memory documentation explicitly notes that a session should have only one active call at a time; the application must serialize calls per session.
 
-Có thể dùng:
+Options include:
 
-- Hàng đợi theo sessionId.
-- Distributed lock theo sessionId nếu nhiều instance cùng phục vụ.
-- Trạng thái turn đang chạy và cơ chế từ chối hoặc chờ request tiếp theo.
-- Optimistic concurrency khi ứng dụng ghi event tùy chỉnh.
+- A per-sessionId queue.
+- A distributed lock keyed by sessionId when multiple instances serve traffic.
+- Tracking an in-progress turn state and rejecting or queuing subsequent requests.
+- Optimistic concurrency when the application writes custom events.
 
-Không khóa theo tenant vì các conversation khác nhau trong cùng tenant có thể chạy đồng thời. Khóa theo conversation/session giúp giữ đúng thứ tự của lịch sử.
+Do not lock by tenant, because different conversations within the same tenant can run concurrently. Locking by conversation/session preserves history ordering.
 
-Ví dụ:
+Example:
 
 ~~~text
 Tenant A
-  conversation-01: request được xử lý tuần tự
-  conversation-02: có thể chạy song song với conversation-01
-  conversation-03: có thể chạy song song với conversation-01
+  conversation-01: requests processed sequentially
+  conversation-02: can run in parallel with conversation-01
+  conversation-03: can run in parallel with conversation-01
 
 Tenant B
-  conversation-04: độc lập với các conversation của Tenant A
+  conversation-04: independent from Tenant A's conversations
 ~~~
 
-SessionRepository có thể thread-safe nhưng điều đó không đồng nghĩa hai lượt chat đồng thời trên cùng session có thứ tự ngữ nghĩa đúng.
+SessionRepository may be thread-safe, yet that does not mean two concurrent chat turns on the same session maintain semantically valid ordering.
 
-## 18. Vòng đời, TTL và xóa dữ liệu
+## 18. Lifecycle, TTL, and Data Deletion
 
-Conversation và tenant knowledge có vòng đời khác nhau.
+Conversations and tenant knowledge have different lifecycles.
 
-Khi người dùng đóng conversation:
+When a user closes a conversation:
 
-- Có thể archive session.
-- Có thể xóa session theo chính sách.
-- Có thể giữ audit metadata theo thời hạn.
-- Không tự động xóa knowledge document dùng chung của tenant.
+- The session can be archived.
+- The session can be deleted per policy.
+- Audit metadata can be retained per retention schedule.
+- Shared tenant knowledge documents must not be deleted automatically.
 
-Khi tenant bị xóa hoặc hết hợp đồng:
+When a tenant is deleted or its contract ends:
 
-- Thu hồi quyền truy cập tenant ngay.
-- Xóa hoặc cách ly tài liệu trong vector và lexical index theo chính sách.
-- Xóa session thuộc tenant.
-- Xóa cache, bản sao context và dữ liệu trung gian.
-- Xử lý log, export và bản sao lưu theo retention policy.
+- Revoke tenant access immediately.
+- Delete or quarantine documents in vector and lexical indexes per policy.
+- Delete sessions belonging to the tenant.
+- Purge caches, context copies, and intermediate data.
+- Handle logs, exports, and backups per retention policy.
 
-Session TTL chỉ quản lý thời hạn của session. Nó không tự xóa tài liệu tenant trong vector store hoặc cache của ứng dụng. Cần một quy trình cleanup có thể kiểm tra và chạy lại an toàn.
+Session TTL governs only session expiration. It does not automatically delete tenant documents in the vector store or application caches. You need an auditable, idempotent cleanup process.
 
-Nếu dùng Spring AI Session JDBC, session và event được lưu trong các bảng riêng. Ứng dụng cần gọi cơ chế dọn session hết hạn theo lịch; không giả định mọi session expired sẽ tự động bị xóa ngay lập tức.
+When using Spring AI Session JDBC, sessions and events are stored in separate tables. The application must invoke expired-session cleanup on a schedule; never assume every expired session is purged immediately.
 
-## 19. Chọn cách phân vùng vector store
+## 19. Choosing a Vector Store Partitioning Strategy
 
-Có ba hướng phổ biến:
+Three common approaches exist:
 
-| Cách phân vùng | Đặc điểm | Phù hợp |
+| Partitioning approach | Characteristics | Best suited for |
 |---|---|---|
-| Shared index + metadata filter | Một index chứa nhiều tenant, truy vấn lọc theo tenant | Nhiều tenant, dữ liệu có schema chung, cần tối ưu vận hành |
-| Namespace/collection theo tenant | Mỗi tenant có vùng dữ liệu riêng trong cùng backend | Cần phân vùng rõ hơn nhưng vẫn dùng chung hạ tầng |
-| Database/cluster riêng | Tách hạ tầng lưu trữ theo tenant | Yêu cầu cô lập cao, dữ liệu nhạy cảm hoặc chính sách hợp đồng đặc biệt |
+| Shared index + metadata filter | One index holds many tenants; queries filter by tenant | Many tenants, shared schema, operational efficiency |
+| Per-tenant namespace/collection | Each tenant has its own data partition within the same backend | Clearer isolation while still sharing infrastructure |
+| Dedicated database/cluster | Separate storage infrastructure per tenant | Strict isolation, sensitive data, or special contract policies |
 
-Shared index giảm chi phí quản lý nhưng phụ thuộc vào việc mọi truy vấn đều áp dụng filter chính xác. Namespace hoặc collection riêng giúp giảm rủi ro truy xuất chéo do quên filter, nhưng cần quản lý nhiều vùng dữ liệu. Database/cluster riêng tăng mức cô lập nhưng tăng chi phí vận hành.
+A shared index lowers management overhead but relies on every query applying the exact filter. Dedicated namespaces or collections reduce cross-access risk from forgotten filters, at the cost of managing more partitions. Dedicated databases/clusters maximize isolation at higher operational cost.
 
-Không có một lựa chọn đúng cho mọi hệ thống. Hãy căn cứ vào yêu cầu bảo mật, số tenant, kích thước dữ liệu, khả năng filter của backend, quy định lưu trữ và chi phí.
+No single option fits every system. Decide based on security requirements, tenant count, data volume, backend filtering capabilities, storage regulations, and cost.
 
-Dù chọn phương án nào, vẫn cần kiểm tra quyền ở application layer. Việc dùng namespace riêng không có nghĩa conversationId có thể bỏ qua authorization.
+Whichever option you pick, permission checks remain required at the application layer. Using separate namespaces does not mean conversationId can skip authorization.
 
-## 20. Quan sát và kiểm toán
+## 20. Observability and Auditing
 
-Một trace của request RAG hội thoại nên liên kết được các thành phần nhưng không để lộ dữ liệu nhạy cảm.
+A conversational RAG trace should correlate components without exposing sensitive data.
 
-Thông tin hữu ích:
+Useful fields:
 
-| Trường | Mục đích |
+| Field | Purpose |
 |---|---|
-| requestId | Theo dõi một HTTP request |
-| principalRef | Định danh chủ thể đã xác thực theo dạng an toàn |
-| tenantRef | Tenant đang hoạt động |
-| conversationRef | ID hội thoại hoặc giá trị đã băm |
-| sessionRef | Session nội bộ |
-| authorizationDecision | Kết quả kiểm tra quyền |
-| retrievalScopeVersion | Phiên bản policy hoặc fingerprint scope |
-| indexVersion | Phiên bản knowledge index |
-| retrievedChunkIds | Các chunk được chọn |
-| retrievalFilterApplied | Xác nhận filter đã được áp dụng |
-| cachePartition | Phạm vi cache |
-| toolName | Tool được gọi |
-| latencyByStage | Độ trễ từng bước |
-| resultStatus | Thành công, từ chối, partial hoặc lỗi |
+| requestId | Track a single HTTP request |
+| principalRef | Safe identifier of the authenticated principal |
+| tenantRef | Active tenant |
+| conversationRef | Conversation ID or hashed value |
+| sessionRef | Internal session |
+| authorizationDecision | Permission check outcome |
+| retrievalScopeVersion | Policy version or scope fingerprint |
+| indexVersion | Knowledge index version |
+| retrievedChunkIds | Selected chunks |
+| retrievalFilterApplied | Confirm the filter was applied |
+| cachePartition | Cache scope |
+| toolName | Invoked tool |
+| latencyByStage | Per-stage latency |
+| resultStatus | Success, denied, partial, or error |
 
-Không ghi toàn bộ conversation history, prompt hoặc nội dung tài liệu vào log mặc định. Nếu cần lưu để điều tra, hãy dùng cơ chế truy cập có kiểm soát, che dữ liệu và thời hạn lưu phù hợp.
+Do not write full conversation history, prompts, or document contents to default logs. If stored for investigation, use controlled access, redaction, and proper retention limits.
 
-Khi phát hiện retrieval chéo tenant, cần có đủ dấu vết để xác định request nào, retriever nào và filter nào đã được sử dụng.
+When cross-tenant retrieval is detected, traces must be sufficient to pinpoint which request, retriever, and filter were used.
 
-## 21. Lỗi thường gặp
+## 21. Common Mistakes
 
-| Biểu hiện | Nguyên nhân | Cách khắc phục |
+| Symptom | Cause | Fix |
 |---|---|---|
-| Hai người dùng thấy cùng lịch sử | Dùng tenantId hoặc một ID mặc định làm conversation ID | Cấp session riêng và xác minh owner |
-| Người dùng đoán được conversationId và đọc lịch sử người khác | Coi ID ngẫu nhiên là authorization | Kiểm tra tenant/owner/ACL ở mọi endpoint |
-| Câu hỏi trong tenant A trả tài liệu tenant B | Thiếu filter hoặc lấy tenant từ client | Tạo RetrievalScope phía server và lọc trước retrieval |
-| Memory đúng tenant nhưng knowledge sai tenant | Chỉ kiểm tra session ownership | Áp dụng tenant filter độc lập cho mọi retriever |
-| Vector search đã lọc nhưng lexical search không lọc | Chỉ bảo vệ một nhánh hybrid | Truyền cùng scope cho tất cả retriever |
-| Citation dẫn đến nguồn ngoài quyền | Resolve citation theo docId mà không kiểm tra tenant | Xác minh quyền trước khi trả nguồn |
-| Cache trả câu trả lời của tenant khác | Cache key chỉ có query text | Thêm tenant và authorization scope vào cache key |
-| Hai lượt chat bị xen kẽ | Concurrent call trên cùng session | Serialize theo sessionId |
-| Đổi tenant nhưng vẫn dùng session cũ | Không kiểm tra lại mapping và quyền | Xác minh conversation/session theo tenant hiện tại |
-| Xóa conversation nhưng vẫn còn dữ liệu liên quan | Chỉ xóa session, bỏ qua cache và dữ liệu phụ | Dùng lifecycle cleanup theo từng loại dữ liệu |
-| EventFilter bị dùng như ACL | Nhầm filter lịch sử với filter tài liệu | Tách session filter và tenant document filter |
-| Metadata tenant bị người dùng sửa | Tin metadata từ client hoặc file nạp | Gán tenant từ ingestion authorization phía server |
+| Two users see the same history | Using tenantId or a default ID as conversation ID | Provision separate sessions and verify owner |
+| User guesses conversationId and reads another's history | Treating random ID as authorization | Check tenant/owner/ACL on every endpoint |
+| Question in tenant A returns tenant B documents | Missing filter or taking tenant from client | Build RetrievalScope server-side and filter before retrieval |
+| Memory matches right tenant but knowledge belongs to wrong tenant | Checking only session ownership | Apply tenant filter independently on every retriever |
+| Vector search filters, yet lexical search does not | Protecting only one hybrid branch | Pass the same scope to all retrievers |
+| Citation links to unauthorized source | Resolving citation by docId without checking tenant | Verify permissions before returning sources |
+| Cache returns another tenant's answer | Cache key uses only query text | Include tenant and authorization scope in cache key |
+| Two chat turns interleave | Concurrent calls on the same session | Serialize by sessionId |
+| Switched tenant yet still uses old session | Failing to re-check mapping and permissions | Verify conversation/session against active tenant |
+| Deleted conversation yet related data remains | Deleting only session, skipping caches and secondary data | Apply per-data-type lifecycle cleanup |
+| EventFilter used as ACL | Confusing history filter with document filter | Separate session filter and tenant document filter |
+| Tenant metadata altered by user | Trusting metadata from client or uploaded file | Assign tenant from server-side ingestion authorization |
 
-## 22. Bài thực hành: hai tenant, hai cuộc hội thoại
+## 22. Practice Exercise: Two Tenants, Two Conversations
 
-Tạo một ứng dụng thử nghiệm có hai tenant:
+Build a test application with two tenants:
 
-- Tenant A: chứa tài liệu chính sách hoàn tiền và giao hàng của Công ty A.
-- Tenant B: chứa tài liệu chính sách hoàn tiền và bảo hành của Công ty B.
+- Tenant A: contains Company A's refund and shipping policy documents.
+- Tenant B: contains Company B's refund and warranty policy documents.
 
-Tạo hai người dùng, mỗi người có quyền trong một tenant. Mỗi người mở ít nhất hai cuộc hội thoại.
+Create two users, each authorized for one tenant. Each user opens at least two conversations.
 
-Thực hiện:
+Steps:
 
-1. Xác thực user A và resolve RetrievalScope của Tenant A.
-2. Tạo conversationId và sessionId riêng cho cuộc hội thoại thứ nhất.
-3. Lưu principal và tenantId vào metadata session.
-4. Nạp tài liệu Tenant A với metadata tenantId tương ứng.
-5. Tạo conversation thứ hai cho cùng user A và xác nhận lịch sử độc lập.
-6. Xác thực user B, tạo session riêng và nạp tài liệu Tenant B.
-7. Gửi cùng một câu hỏi về thời hạn hoàn tiền ở cả hai tenant.
-8. Xác nhận mỗi câu trả lời chỉ dùng tài liệu thuộc tenant tương ứng.
-9. Thử gửi conversationId của user A trong request của user B; yêu cầu server từ chối trước khi đọc history.
-10. Thử thay tenantId trong body request; xác nhận server bỏ qua giá trị đó và dùng tenant scope từ authentication.
-11. Thử hybrid retrieval và kiểm tra mọi nhánh có cùng tenant filter.
-12. Thử cache bằng cùng query ở hai tenant; xác nhận cache không trả chéo.
-13. Gửi hai request đồng thời vào cùng session; xác nhận chúng được tuần tự hóa.
-14. Xóa conversation thứ nhất và kiểm tra session/event đã được xử lý theo retention policy, knowledge base tenant vẫn còn.
-15. Xóa tenant thử nghiệm và xác nhận quy trình cleanup xóa dữ liệu theo chính sách.
+1. Authenticate user A and resolve Tenant A's RetrievalScope.
+2. Create a dedicated conversationId and sessionId for the first conversation.
+3. Store principal and tenantId in session metadata.
+4. Ingest Tenant A's documents with the corresponding tenantId metadata.
+5. Create a second conversation for the same user A and verify independent history.
+6. Authenticate user B, create a separate session, and ingest Tenant B's documents.
+7. Send the same question about refund timeframes in both tenants.
+8. Verify each answer uses only documents belonging to its corresponding tenant.
+9. Try sending user A's conversationId in user B's request; require the server to reject it before reading history.
+10. Try altering tenantId in the request body; verify the server ignores it and uses tenant scope from authentication.
+11. Test hybrid retrieval and verify all branches share the same tenant filter.
+12. Test caching with the same query across both tenants; verify the cache never leaks across tenants.
+13. Send two concurrent requests to the same session; verify they are serialized.
+14. Delete the first conversation and verify session/events are handled per retention policy while the tenant knowledge base remains intact.
+15. Delete the test tenant and verify the cleanup job removes data according to policy.
 
-Bài thực hành đạt khi:
+The exercise passes when:
 
-- Mỗi conversation giữ lịch sử riêng.
-- Một tenant có thể có nhiều conversation.
-- Tenant scope được resolve từ principal đã xác thực.
-- Không thể đọc session chỉ bằng cách biết conversationId.
-- Vector, lexical, tool, cache và citation đều tuân thủ cùng authorization scope.
-- Hai lượt trên cùng session không xen kẽ.
-- Việc xóa conversation không xóa nhầm knowledge dùng chung của tenant.
+- Each conversation keeps its own history.
+- One tenant can have multiple conversations.
+- Tenant scope is resolved from the authenticated principal.
+- A session cannot be read merely by knowing conversationId.
+- Vector, lexical, tool, cache, and citation paths all enforce the same authorization scope.
+- Two turns on the same session do not interleave.
+- Deleting a conversation does not accidentally delete shared tenant knowledge.
 
-## 23. Checklist trước khi phát hành RAG hội thoại đa tenant
+## 23. Checklist Before Releasing Multi-Tenant Conversational RAG
 
-- [ ] conversationId và tenantId là hai trường độc lập.
-- [ ] Mỗi conversation có session ID riêng hoặc mapping duy nhất.
-- [ ] Conversation ID không được xem là credential hoặc authorization token.
-- [ ] Server kiểm tra tenant, owner hoặc participant trước khi đọc/ghi session.
-- [ ] Tenant scope được tạo từ danh tính và policy đã xác thực.
-- [ ] Không nhận tenantId từ prompt hoặc model output.
-- [ ] Session metadata lưu principal và tenant khi cần quản lý.
-- [ ] SessionRepository metadata index được cấu hình đúng nếu cần tìm theo tenant.
-- [ ] Mọi Document có tenant metadata đáng tin cậy từ ingestion.
-- [ ] Mọi retriever và hybrid branch áp dụng cùng retrieval scope.
-- [ ] Filter được thực hiện trước khi candidate đi vào context/reranker.
-- [ ] Citation resolver kiểm tra nguồn và quyền trước khi trả link.
-- [ ] Cache key chứa tenant và authorization scope.
-- [ ] Tool không tự nhận tenant hoặc quyền từ model.
-- [ ] Request đồng thời trên cùng session được tuần tự hóa.
-- [ ] EventFilter không bị dùng thay cho tenant ACL.
-- [ ] TTL và cleanup bao phủ session, cache, vector và dữ liệu phụ.
-- [ ] Có kiểm thử IDOR và truy xuất chéo tenant.
-- [ ] Trace hỗ trợ điều tra mà không làm lộ nội dung nhạy cảm.
-- [ ] Đã xác định chính sách lưu trữ và xóa dữ liệu theo tenant.
+- [ ] conversationId and tenantId are two independent fields.
+- [ ] Each conversation has its own session ID or unique mapping.
+- [ ] Conversation ID is never treated as a credential or authorization token.
+- [ ] Server checks tenant, owner, or participant before reading/writing a session.
+- [ ] Tenant scope is built from authenticated identity and policy.
+- [ ] tenantId is never accepted from prompts or model output.
+- [ ] Session metadata stores principal and tenant when needed for management.
+- [ ] SessionRepository metadata index is configured properly if querying by tenant.
+- [ ] Every Document has trustworthy tenant metadata from ingestion.
+- [ ] Every retriever and hybrid branch enforces the same retrieval scope.
+- [ ] Filters run before candidates enter context/rerankers.
+- [ ] Citation resolver checks source and permissions before returning links.
+- [ ] Cache keys include tenant and authorization scope.
+- [ ] Tools never accept tenant or permissions from the model.
+- [ ] Concurrent requests on the same session are serialized.
+- [ ] EventFilter is not used in place of tenant ACLs.
+- [ ] TTL and cleanup cover sessions, caches, vectors, and auxiliary data.
+- [ ] IDOR and cross-tenant retrieval tests are in place.
+- [ ] Traces aid investigation without exposing sensitive content.
+- [ ] Per-tenant data retention and deletion policies are defined.
 
-`conversationId` giữ đúng mạch hội thoại; tenant scope giới hạn những gì cuộc hội thoại được phép biết. Trong SPRING_AI_RAG, hãy resolve session sau khi kiểm tra quyền sở hữu, resolve RetrievalScope từ principal ở mỗi request và áp dụng scope đó cho tất cả nguồn dữ liệu. Khi hai phạm vi được giữ độc lập, ứng dụng có thể duy trì nhiều cuộc hội thoại trong cùng tenant, hỗ trợ nhiều tenant trên cùng hạ tầng và giảm nguy cơ rò rỉ lịch sử hoặc tài liệu giữa các khách hàng.
+`conversationId` preserves the right conversational thread; tenant scope limits what that conversation is permitted to know. In SPRING_AI_RAG, resolve the session only after verifying ownership, resolve RetrievalScope from the principal on every request, and apply that scope across all data sources. Keeping these two scopes independent allows an application to sustain multiple conversations within a tenant, serve multiple tenants on shared infrastructure, and reduce the risk of leaking history or documents between customers.
 
-## 24. Tài liệu tham khảo
+## 24. References
 
 - Spring AI 2.1.0 — Session Memory: https://docs.spring.io/spring-ai/reference/api/session.html
 - Spring AI 2.1.0 — Session Concepts: https://docs.spring.io/spring-ai/reference/api/session/concepts.html
@@ -749,4 +749,3 @@ Bài thực hành đạt khi:
 - Spring AI 2.1.0 — Chat Memory and migration notes: https://docs.spring.io/spring-ai/reference/api/chat-memory.html
 - Spring AI 2.1.0 — Vector Databases and Metadata Filters: https://docs.spring.io/spring-ai/reference/api/vectordbs.html
 - Spring AI 2.1.0 — ChatClient API: https://docs.spring.io/spring-ai/reference/api/chatclient.html
-

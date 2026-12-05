@@ -1,53 +1,53 @@
-# Chuyển lời nói thành văn bản bằng Transcription API
+# Converting Speech to Text with the Transcription API
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Mô tả pipeline chuyển tệp âm thanh thành văn bản trong ứng dụng Spring Boot.
-- Sử dụng abstraction `AudioTranscriptionModel`, `AudioTranscriptionPrompt` và `AudioTranscriptionResponse` của Spring AI.
-- Chuẩn bị audio dưới dạng Spring `Resource` và kiểm tra tệp trước khi gửi đến provider.
-- Cấu hình ngôn ngữ, model và các tùy chọn transcription theo khả năng của provider.
-- Đọc transcript, metadata hoặc segments khi API hỗ trợ.
-- Xử lý audio dài, lỗi định dạng, timeout, nội dung rỗng và dữ liệu nhạy cảm.
-- Kiểm thử dịch vụ transcription mà không phụ thuộc vào dịch vụ AI bên ngoài.
+- Describe the pipeline for converting audio files into text in a Spring Boot application.
+- Use Spring AI's `AudioTranscriptionModel`, `AudioTranscriptionPrompt`, and `AudioTranscriptionResponse` abstractions.
+- Prepare audio as a Spring `Resource` and validate files before sending them to a provider.
+- Configure language, model, and transcription options according to provider capabilities.
+- Read transcripts, metadata, or segments when supported by the API.
+- Handle long audio, format errors, timeouts, empty content, and sensitive data.
+- Test transcription services without depending on external AI services.
 
-## 1. Transcription API giải quyết việc gì?
+## 1. What Problem Does the Transcription API Solve?
 
-Speech-to-text, hay transcription, là quá trình nhận âm thanh có lời nói và chuyển nội dung lời nói thành văn bản. Ứng dụng có thể dùng transcript để tìm kiếm cuộc gọi, tạo biên bản họp, lập phụ đề, hỗ trợ khách hàng hoặc phân tích phản hồi bằng các bước xử lý văn bản tiếp theo.
+Speech-to-text, or transcription, is the process of taking audio containing speech and converting the spoken content into text. Applications can use transcripts for call search, meeting minutes, captioning, customer support, or feedback analysis in downstream text-processing steps.
 
-Một luồng transcription điển hình gồm:
+A typical transcription flow consists of:
 
-1. Nhận tệp audio từ người dùng hoặc hệ thống khác.
-2. Xác thực quyền truy cập và kiểm tra định dạng, kích thước, thời lượng.
-3. Chọn model/provider và thiết lập tùy chọn transcription.
-4. Gửi audio đến Transcription API.
-5. Nhận transcript cùng metadata hoặc segments nếu provider hỗ trợ.
-6. Chuẩn hóa, kiểm tra và lưu kết quả theo chính sách ứng dụng.
+1. Receiving an audio file from a user or another system.
+2. Verifying access permissions and validating format, size, and duration.
+3. Selecting the model/provider and configuring transcription options.
+4. Sending the audio to the Transcription API.
+5. Receiving the transcript along with metadata or segments if supported by the provider.
+6. Normalizing, validating, and storing the result according to application policy.
 
-Transcription khác với translation. Transcription giữ nguyên ngôn ngữ được nói và chuyển lời nói thành văn bản; translation chuyển nội dung sang một ngôn ngữ khác. Một số provider cung cấp cả hai tác vụ, nhưng endpoint, model và options có thể khác nhau.
+Transcription differs from translation. Transcription preserves the spoken language and turns speech into text; translation converts content into a different language. Some providers offer both tasks, though endpoints, models, and options may differ.
 
-Transcript cũng không phải bản ghi âm. Nó thường không giữ đầy đủ ngữ điệu, âm thanh nền, khoảng ngừng, cảm xúc hoặc mọi đặc điểm của giọng nói. Nếu nghiệp vụ cần bản ghi gốc, ứng dụng phải quản lý tệp audio riêng.
+A transcript is also not an audio recording. It typically does not retain full intonation, background sounds, pauses, emotion, or all vocal characteristics. If business logic requires the original recording, the application must manage the audio file separately.
 
-## 2. Các abstraction audio trong Spring AI
+## 2. Audio Abstractions in Spring AI
 
-Spring AI cung cấp abstraction dành cho tác vụ audio. Với transcription, những kiểu thường gặp gồm:
+Spring AI provides abstractions for audio tasks. For transcription, common types include:
 
-| Thành phần | Vai trò |
+| Component | Role |
 | --- | --- |
-| `AudioTranscriptionModel` | API gọi model chuyển audio thành văn bản. |
-| `AudioTranscriptionPrompt` | Đóng gói audio đầu vào và các tùy chọn transcription. |
-| `AudioTranscriptionResponse` | Kết quả trả về từ model. |
-| `AudioTranscription` | Nội dung transcript và thông tin liên quan của kết quả. |
-| `Resource` | Đại diện nguồn audio như tệp trên filesystem hoặc dữ liệu trong bộ nhớ. |
+| `AudioTranscriptionModel` | API for invoking a model that converts audio into text. |
+| `AudioTranscriptionPrompt` | Wraps input audio and transcription options. |
+| `AudioTranscriptionResponse` | Result returned from the model. |
+| `AudioTranscription` | Transcript content and associated result details. |
+| `Resource` | Represents an audio source such as a filesystem file or in-memory data. |
 
-Provider integration chuyển các abstraction này thành request phù hợp với API của nhà cung cấp. Provider có thể khác nhau về model ID, định dạng tệp, giới hạn dung lượng, ngôn ngữ, timestamp, diarization và response format.
+Provider integrations translate these abstractions into requests matching the provider's API. Providers can differ in model IDs, file formats, size limits, languages, timestamps, diarization, and response formats.
 
-Tên package, constructor và tập options phụ thuộc phiên bản Spring AI. Hãy đối chiếu API của starter đã khai báo trong dự án. Không giả định mọi provider hỗ trợ cùng một tập tính năng chỉ vì chúng đều triển khai transcription.
+Package names, constructors, and available options depend on the Spring AI version. Check the API of the starter declared in your project. Do not assume every provider supports the same set of features just because they all implement transcription.
 
-## 3. Gọi AudioTranscriptionModel với một tệp audio
+## 3. Calling `AudioTranscriptionModel` with an Audio File
 
-Ví dụ dưới đây minh họa service nhận một `Resource`. Tệp có thể đến từ filesystem, upload HTTP hoặc kho lưu trữ do ứng dụng quản lý:
+The example below illustrates a service that accepts a `Resource`. The file may come from the filesystem, an HTTP upload, or application-managed storage:
 
 ```java
 import org.springframework.ai.audio.transcription.AudioTranscriptionModel;
@@ -73,7 +73,7 @@ public class TranscriptionService {
 
         if (response == null || response.getResult() == null
                 || response.getResult().getOutput() == null) {
-            throw new IllegalStateException("Transcription API không trả transcript");
+            throw new IllegalStateException("Transcription API did not return a transcript");
         }
 
         return response.getResult().getOutput();
@@ -81,18 +81,18 @@ public class TranscriptionService {
 }
 ```
 
-Trong ví dụ:
+In this example:
 
-- `Resource` biểu diễn nguồn audio; với tệp trên filesystem, có thể tạo bằng `new FileSystemResource(file)`.
-- `AudioTranscriptionPrompt` đóng gói audio để gửi đi.
-- `AudioTranscriptionModel.call(...)` thực hiện lời gọi đồng bộ.
-- `AudioTranscriptionResponse` chứa kết quả; `getResult().getOutput()` lấy transcript ở dạng văn bản trong API tương ứng.
+- `Resource` represents the audio source; for a file on the filesystem, it can be created with `new FileSystemResource(file)`.
+- `AudioTranscriptionPrompt` wraps the audio for sending.
+- `AudioTranscriptionModel.call(...)` performs a synchronous call.
+- `AudioTranscriptionResponse` holds the result; `getResult().getOutput()` retrieves the transcript text in the corresponding API.
 
-Đây là ví dụ tối giản. Trong ứng dụng thực tế, không nên nhận một đường dẫn filesystem tùy ý từ HTTP client rồi mở trực tiếp. Ứng dụng cần quản lý vị trí tệp, quyền truy cập và giới hạn kích thước trước khi tạo `Resource`.
+This is a minimal example. In a real application, never accept an arbitrary filesystem path from an HTTP client and open it directly. The application must manage file location, access permissions, and size limits before creating a `Resource`.
 
-## 4. Nhận audio từ HTTP upload
+## 4. Receiving Audio from an HTTP Upload
 
-Một API có thể nhận tệp bằng `MultipartFile`. Với tệp nhỏ đã giới hạn dung lượng, có thể tạo `ByteArrayResource`:
+An API can accept files via `MultipartFile`. For small files with bounded size, you can create a `ByteArrayResource`:
 
 ```java
 import java.io.IOException;
@@ -114,11 +114,11 @@ Resource toAudioResource(MultipartFile file) throws IOException {
 }
 ```
 
-Tên file trong ví dụ là tên do ứng dụng đặt sau khi xác định định dạng thực tế. Không dùng trực tiếp tên do client gửi để tạo đường dẫn lưu trữ hoặc tên file trên filesystem.
+The filename in the example is assigned by the application after detecting the actual format. Never use the client-supplied filename directly to build storage paths or filesystem filenames.
 
-`MultipartFile.getBytes()` nạp toàn bộ tệp vào bộ nhớ. Cách này phù hợp với giới hạn upload nhỏ; với audio lớn, nên dùng streaming hoặc lưu tạm vào vùng lưu trữ có kiểm soát rồi tạo `FileSystemResource`. Cần đặt giới hạn cho cả HTTP multipart và tầng xử lý nghiệp vụ.
+`MultipartFile.getBytes()` loads the entire file into memory. This works for small upload limits; for large audio files, use streaming or stage temporarily to controlled storage and create a `FileSystemResource`. Limits should be enforced at both the HTTP multipart layer and the business processing layer.
 
-Controller minh họa:
+Illustrative controller:
 
 ```java
 import java.io.IOException;
@@ -146,10 +146,10 @@ public class TranscriptionController {
     public TranscriptionResult transcribe(@RequestPart("file") MultipartFile file)
             throws IOException {
         if (file.isEmpty() || file.getSize() > 10 * 1024 * 1024) {
-            throw new IllegalArgumentException("Tệp audio rỗng hoặc vượt giới hạn 10 MB");
+            throw new IllegalArgumentException("Audio file is empty or exceeds the 10 MB limit");
         }
 
-        // Ví dụ này giả định bước kiểm tra nội dung trước đó đã xác nhận tệp WAV.
+        // This example assumes a prior content validation step confirmed a WAV file.
         byte[] bytes = file.getBytes();
         Resource audioResource = new ByteArrayResource(bytes) {
             @Override
@@ -166,62 +166,62 @@ public class TranscriptionController {
 }
 ```
 
-Controller này chỉ minh họa hợp đồng HTTP. Trước khi gọi service, ứng dụng cần xác thực người dùng, kiểm tra kích thước, MIME type và nội dung tệp, sau đó mới chuyển dữ liệu vào transcription model.
+This controller only illustrates the HTTP contract. Before calling the service, the application must authenticate the user, validate size, MIME type, and file contents, and only then pass the data to the transcription model.
 
-## 5. Cấu hình model và tùy chọn transcription
+## 5. Configuring the Model and Transcription Options
 
-Các provider thường cho phép cấu hình một số thông tin như:
+Providers typically allow configuring parameters such as:
 
-- Model ID dành cho transcription.
-- Ngôn ngữ được nói, nếu ứng dụng biết trước.
-- Prompt gợi ý từ vựng hoặc ngữ cảnh chuyên ngành.
-- Response format, ví dụ transcript thuần hoặc cấu trúc chi tiết hơn.
-- Temperature hoặc tham số riêng khác nếu model hỗ trợ.
-- Tùy chọn timestamp, segment hoặc speaker nếu endpoint cung cấp.
+- Model ID for transcription.
+- Spoken language, if known in advance by the application.
+- Prompt hinting domain vocabulary or context.
+- Response format, e.g., plain transcript or a more detailed structure.
+- Temperature or other provider parameters if supported by the model.
+- Timestamp, segment, or speaker options if offered by the endpoint.
 
-Không phải mọi model hỗ trợ tất cả các trường này. Một số API tự nhận diện ngôn ngữ; một số cho phép chỉ định language để cải thiện nhận dạng. Nếu khai báo sai ngôn ngữ, chất lượng có thể giảm.
+Not every model supports all of these fields. Some APIs auto-detect language; others allow specifying a language to improve recognition. Specifying the wrong language can degrade quality.
 
-Spring AI có thể cung cấp options chung và options riêng cho provider. Với tích hợp OpenAI, ví dụ có lớp options chuyên biệt cho transcription. Cách tạo options và tên field thay đổi theo phiên bản; hãy sử dụng kiểu options của starter đang dùng và kiểm tra tài liệu model đích.
+Spring AI can provide both common options and provider-specific options. With the OpenAI integration, for example, there is a dedicated options class for transcription. How options are built and field names vary by version; use the options type from the starter in use and check the target model's documentation.
 
-Nguyên tắc cấu hình:
+Configuration principles:
 
-- Chọn model có hỗ trợ ngôn ngữ và định dạng audio của ứng dụng.
-- Chỉ truyền những options đã được provider xác nhận hỗ trợ.
-- Dùng giá trị mặc định rõ ràng cho tác vụ thông thường.
-- Giới hạn model và options do client bên ngoài có thể chọn.
-- Không đặt API key trong mã nguồn hoặc file cấu hình được commit.
+- Choose a model that supports your application's languages and audio formats.
+- Pass only options confirmed to be supported by the provider.
+- Use clear defaults for typical tasks.
+- Restrict which models and options external clients are allowed to select.
+- Never place API keys in source code or committed configuration files.
 
-## 6. Ngôn ngữ, prompt và từ vựng chuyên ngành
+## 6. Language, Prompts, and Domain Vocabulary
 
-Transcription có thể dùng nhận diện ngôn ngữ tự động hoặc ngôn ngữ được chỉ định. Khi audio chứa nhiều ngôn ngữ, tên riêng, mã sản phẩm hoặc thuật ngữ kỹ thuật, cần kiểm tra khả năng xử lý của model.
+Transcription can use automatic language detection or an explicit language setting. When audio contains multiple languages, proper names, product codes, or technical terms, verify how well the model handles them.
 
-Một số API cho phép truyền prompt ngắn làm ngữ cảnh, ví dụ danh sách tên riêng hoặc thuật ngữ thường gặp. Prompt này hỗ trợ model nhận diện từ vựng; nó không phải bản transcript mong muốn và không nên chứa dữ liệu bí mật không cần thiết.
+Some APIs allow passing a short prompt as context, such as a list of proper nouns or frequently used terms. This prompt helps the model recognize vocabulary; it is not the expected transcript and should not contain unnecessary confidential data.
 
-Ví dụ ngữ cảnh nghiệp vụ có thể gồm:
+An example business context might look like:
 
 ```text
-Tên sản phẩm: Nova X, Nova Mini
-Thuật ngữ: bảo hành mở rộng, mã RMA, đối soát
-Tên thương hiệu: Acme
-Ngôn ngữ chính: tiếng Việt
+Product names: Nova X, Nova Mini
+Terms: extended warranty, RMA code, reconciliation
+Brand name: Acme
+Primary language: English
 ```
 
-Không nên ép transcript phải chứa từ trong prompt nếu audio không nói từ đó. Ứng dụng cần xem prompt là gợi ý ngữ cảnh và vẫn đánh giá kết quả dựa trên âm thanh thực tế.
+Do not force the transcript to include words from the prompt if those words were not spoken in the audio. The application should treat the prompt as a contextual hint and still evaluate results against the actual audio.
 
-## 7. Đọc transcript và metadata
+## 7. Reading Transcripts and Metadata
 
-Ở dạng đơn giản, ứng dụng chỉ cần lấy chuỗi transcript:
+In the simplest form, the application only needs the transcript string:
 
 ```java
 AudioTranscriptionResponse response = transcriptionModel.call(prompt);
 String transcript = response.getResult().getOutput();
 ```
 
-Một số provider còn trả metadata như model, ngôn ngữ nhận diện, thời lượng, usage hoặc request ID. Một số response format chi tiết có thể trả segments và timestamp. Những trường này phụ thuộc endpoint và có thể không được ánh xạ đầy đủ vào abstraction chung của Spring AI.
+Some providers also return metadata such as model, detected language, duration, usage, or request ID. Detailed response formats may return segments and timestamps. These fields depend on the endpoint and may not be mapped completely into Spring AI's common abstraction.
 
-Nếu ứng dụng cần timestamp hoặc speaker label, hãy xác nhận API thực sự trả các trường đó và cách Spring AI biểu diễn chúng. Không suy ra timestamp bằng cách chia đều độ dài transcript hoặc tự tạo speaker ID khi provider không cung cấp.
+If the application needs timestamps or speaker labels, verify that the API actually returns those fields and how Spring AI exposes them. Never fabricate timestamps by evenly dividing transcript length or invent speaker IDs when the provider does not supply them.
 
-Nên chuẩn hóa kết quả thành DTO do ứng dụng sở hữu, ví dụ:
+Normalize the result into an application-owned DTO, for example:
 
 ```java
 import java.util.List;
@@ -241,98 +241,98 @@ public record TranscriptionDocument(
 }
 ```
 
-Các trường `language`, `startSeconds`, `endSeconds` và `speaker` có thể không có. DTO cần biểu diễn được trường chưa biết hoặc vắng mặt thay vì giả định provider luôn trả đầy đủ.
+Fields such as `language`, `startSeconds`, `endSeconds`, and `speaker` may be absent. The DTO should represent unknown or missing fields cleanly rather than assuming the provider always returns all of them.
 
-## 8. Transcription, translation và diarization
+## 8. Transcription, Translation, and Diarization
 
-Ba tác vụ thường được nhắc đến cùng nhau nhưng có mục đích khác nhau:
+Three tasks are frequently mentioned together but serve different goals:
 
-| Tác vụ | Kết quả | Câu hỏi cần đặt ra |
+| Task | Output | Question to ask |
 | --- | --- | --- |
-| Transcription | Văn bản theo ngôn ngữ được nói. | Lời nói được nhận dạng chính xác đến đâu? |
-| Translation | Nội dung được chuyển sang ngôn ngữ đích. | Ý nghĩa có được giữ đúng khi chuyển ngôn ngữ không? |
-| Speaker diarization | Phân chia đoạn nói theo người nói. | Model có xác định đúng lượt nói và speaker không? |
+| Transcription | Text in the spoken language. | How accurately was the speech recognized? |
+| Translation | Content converted into a target language. | Was the meaning preserved across languages? |
+| Speaker diarization | Spoken segments grouped by speaker. | Did the model accurately identify turns and speakers? |
 
-Một số provider kết hợp timestamp và speaker labels trong response; một số yêu cầu endpoint hoặc model riêng. Diarization không đồng nghĩa nhận diện danh tính người nói. Speaker label như `speaker_1` chỉ là nhãn phân biệt trong bản ghi, trừ khi có một quy trình nhận dạng riêng được cho phép.
+Some providers combine timestamps and speaker labels in a single response; others require a separate endpoint or model. Diarization is not the same as identifying a speaker's real identity. A speaker label like `speaker_1` is merely a distinguishing label within the recording unless a separate authorized identification process is used.
 
-Nếu ứng dụng cần dịch transcript, nên giữ transcript gốc và bản dịch thành hai trường riêng để tránh mất dữ liệu nguồn.
+If the application needs to translate a transcript, store the original transcript and the translation in two separate fields to avoid losing source data.
 
-## 9. Xử lý audio dài và chia đoạn
+## 9. Handling Long Audio and Segmentation
 
-Provider thường đặt giới hạn về kích thước tệp, thời lượng, định dạng và thời gian xử lý. Audio dài hơn giới hạn có thể cần chia thành các đoạn trước khi gửi.
+Providers typically impose limits on file size, duration, format, and processing time. Audio exceeding these limits may need to be split into segments before sending.
 
-Khi chia đoạn:
+When segmenting audio:
 
-- Chia ở khoảng lặng hoặc ranh giới câu nếu có thể.
-- Giữ một khoảng overlap ngắn giữa các đoạn để tránh mất từ ở ranh giới.
-- Ghi offset thời gian gốc của từng đoạn.
-- Giữ thứ tự và chỉ ghép sau khi các đoạn hoàn tất.
-- Xử lý trường hợp một đoạn thất bại mà không làm mất toàn bộ tiến trình.
-- Tránh ghép lặp câu ở vùng overlap; cần logic đối chiếu có kiểm soát.
+- Split on silence or sentence boundaries when possible.
+- Keep a short overlap between segments to avoid cutting off words at boundaries.
+- Record the original time offset of each segment.
+- Preserve ordering and merge only after segments finish.
+- Handle single-segment failures without losing the entire job's progress.
+- Avoid duplicating sentences in overlap regions; use controlled reconciliation logic.
 
-Không cắt tệp chỉ dựa trên số byte nếu việc cắt làm hỏng cấu trúc container hoặc codec. Nên dùng thư viện xử lý audio phù hợp để xác định thời lượng và tạo segment hợp lệ.
+Do not split files purely by byte count if doing so corrupts the container or codec structure. Use an appropriate audio processing library to determine duration and generate valid segments.
 
-Việc chia đoạn có thể làm mất ngữ cảnh giữa các câu. Với cuộc họp dài, tên riêng hoặc nội dung nhiều lượt nói, cần lưu metadata thời gian và có bước hậu xử lý để kiểm tra tính liên tục của transcript.
+Splitting can lose context across sentences. For long meetings, proper nouns, or multi-turn content, store time metadata and include a post-processing step to check transcript continuity.
 
-## 10. Kiểm tra tệp trước khi gửi
+## 10. Validating Files Before Sending
 
-Tên phần mở rộng và MIME type do client khai báo không đủ để xác nhận nội dung tệp. Trước khi gửi audio đến provider, ứng dụng nên kiểm tra:
+Client-declared extensions and MIME types are not enough to verify file contents. Before sending audio to a provider, the application should check:
 
-1. Tệp có tồn tại và không rỗng không?
-2. Kích thước có nằm trong giới hạn upload và giới hạn provider không?
-3. Định dạng thực tế có được hỗ trợ không?
-4. Codec, sample rate và số kênh có phù hợp không?
-5. Thời lượng có nằm trong giới hạn tác vụ không?
-6. Tệp có thể giải mã và không bị cắt cụt không?
-7. Người gửi có quyền tải lên và xử lý bản ghi này không?
+1. Does the file exist and is it non-empty?
+2. Is the size within upload and provider limits?
+3. Is the actual format supported?
+4. Are the codec, sample rate, and channel count appropriate?
+5. Is the duration within task limits?
+6. Is the file decodable and not truncated?
+7. Is the sender authorized to upload and process this recording?
 
-Nếu cần chuyển đổi định dạng, dùng công cụ xử lý audio đã được kiểm soát và giới hạn thời gian CPU, bộ nhớ cùng dung lượng đầu ra. Không thực thi file hoặc script đính kèm trong upload.
+If format conversion is required, use a controlled audio processing tool and cap CPU time, memory, and output size. Never execute files or scripts attached inside an upload.
 
-## 11. Xử lý lỗi transcription
+## 11. Handling Transcription Errors
 
-Một số lỗi thường gặp:
+Common errors include:
 
-| Triệu chứng | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible Cause | Resolution |
 | --- | --- | --- |
-| Tệp bị từ chối | Định dạng, codec, dung lượng hoặc thời lượng không được hỗ trợ. | Kiểm tra nội dung tệp và giới hạn của provider. |
-| HTTP 401/403 | Credential sai hoặc thiếu quyền. | Kiểm tra secret và quyền truy cập model. |
-| HTTP 429 | Vượt rate limit hoặc quota. | Dùng backoff có giới hạn và kiểm soát concurrency. |
-| Timeout | Audio dài, provider chậm hoặc mạng không ổn định. | Đặt timeout phù hợp, chia đoạn nếu cần và theo dõi latency. |
-| Transcript rỗng | Không có lời nói, âm thanh quá nhỏ hoặc model không nhận dạng được. | Kiểm tra audio, mức âm lượng và response metadata. |
-| Nhận dạng sai ngôn ngữ | Ngôn ngữ không được hỗ trợ hoặc khai báo sai. | Kiểm tra capability và tùy chọn language. |
-| Thiếu timestamp/segments | Response format hoặc model không hỗ trợ. | Chọn endpoint phù hợp hoặc coi trường đó là không khả dụng. |
-| Transcript bị lặp ở ranh giới | Các đoạn overlap được ghép không đúng. | Lưu offset và loại phần trùng bằng logic có kiểm soát. |
+| File rejected | Unsupported format, codec, size, or duration. | Inspect file contents and provider limits. |
+| HTTP 401/403 | Invalid credentials or missing permissions. | Check secrets and model access rights. |
+| HTTP 429 | Rate limit or quota exceeded. | Use bounded backoff and control concurrency. |
+| Timeout | Long audio, slow provider, or unstable network. | Set appropriate timeouts, segment if needed, and monitor latency. |
+| Empty transcript | No speech, volume too low, or model failed to recognize. | Inspect audio, volume levels, and response metadata. |
+| Wrong language recognized | Unsupported language or incorrect language setting. | Check model capabilities and language options. |
+| Missing timestamps/segments | Not supported by response format or model. | Choose a compatible endpoint or treat the fields as unavailable. |
+| Duplicate transcript at boundaries | Overlapping segments merged improperly. | Track offsets and deduplicate overlaps with controlled logic. |
 
-Chỉ retry lỗi tạm thời như một số trường hợp 429, 5xx hoặc lỗi mạng. Không retry vô hạn với tệp sai định dạng, credential sai hoặc model không hỗ trợ. Khi chia audio thành nhiều đoạn, nên theo dõi trạng thái từng đoạn để có thể tiếp tục hoặc yêu cầu xử lý lại đúng phần thất bại.
+Retry only transient errors such as certain 429s, 5xx responses, or network failures. Do not retry indefinitely on malformed files, invalid credentials, or unsupported models. When splitting audio into multiple segments, track each segment's status so you can resume or retry only the failed segment.
 
-## 12. Kiểm tra và hậu xử lý transcript
+## 12. Validating and Post-Processing Transcripts
 
-Transcript là kết quả nhận dạng xác suất, không phải bản ghi tuyệt đối chính xác. Chất lượng phụ thuộc chất lượng micro, tiếng ồn, giọng vùng miền, tốc độ nói, từ chuyên ngành và model.
+A transcript is a probabilistic recognition output, not an infallible record. Quality depends on microphone quality, background noise, regional accents, speaking pace, domain terminology, and the model.
 
-Hậu xử lý có thể gồm:
+Post-processing may include:
 
-- Chuẩn hóa khoảng trắng và dấu câu mà không thay đổi ý nghĩa.
-- Giữ nguyên mã đơn, mã sản phẩm và tên riêng theo từ điển được phê duyệt.
-- Đánh dấu đoạn có độ tin cậy thấp nếu provider cung cấp confidence.
-- Cho phép người dùng sửa transcript trước khi dùng trong nghiệp vụ quan trọng.
-- Đối chiếu thông tin quan trọng với hệ thống nguồn thay vì chỉ dựa trên lời nói.
+- Normalizing whitespace and punctuation without altering meaning.
+- Preserving order codes, product SKUs, and proper names against an approved dictionary.
+- Flagging low-confidence segments if the provider supplies confidence scores.
+- Letting users edit the transcript before using it in critical workflows.
+- Cross-checking critical details against authoritative systems rather than relying solely on speech.
 
-Không tự động sửa từ ngữ theo cách làm thay đổi nội dung người nói. Nếu cần bản tóm tắt hoặc phân tích, giữ transcript gốc riêng với nội dung đã biên tập.
+Do not automatically rewrite words in ways that change what the speaker said. If a summary or analysis is needed, keep the original transcript separate from the edited content.
 
-## 13. Kiểm thử TranscriptionService
+## 13. Testing `TranscriptionService`
 
-Unit test nên mock `AudioTranscriptionModel` để kiểm tra service mà không gọi provider thật. Các trường hợp nên có:
+Unit tests should mock `AudioTranscriptionModel` to test the service without calling a real provider. Cases to cover include:
 
-- Transcript bình thường được trả về.
-- Response hoặc result bị null.
-- Output rỗng.
-- Model ném exception.
-- Tệp đầu vào rỗng hoặc vượt giới hạn bị chặn trước khi gọi model.
-- Tệp có MIME type khai báo không khớp nội dung.
-- Ngôn ngữ hoặc options không được hỗ trợ.
-- Audio chia đoạn có một phần thất bại.
+- Normal transcript returned.
+- Null response or null result.
+- Empty output.
+- Model throws an exception.
+- Empty or oversized input files blocked before calling the model.
+- Files whose declared MIME type does not match actual content.
+- Unsupported language or options.
+- Segmented audio where one part fails.
 
-Ví dụ test minh họa cần dùng fixture `AudioTranscriptionResponse` phù hợp với phiên bản Spring AI trong dự án:
+An illustrative test needs an `AudioTranscriptionResponse` fixture matching the Spring AI version in your project:
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -357,45 +357,45 @@ class TranscriptionServiceTest {
 
     @Test
     void sendsAudioPromptToModel() {
-        // Tạo AudioTranscriptionResponse fixture theo API của phiên bản đang dùng.
-        // Cấu hình mock để trả transcript "Xin chào".
-        // Gọi service và xác minh nội dung kết quả cùng lời gọi model.
+        // Create an AudioTranscriptionResponse fixture matching the Spring AI version in use.
+        // Configure the mock to return the transcript "Hello".
+        // Call the service and verify the returned content and model invocation.
     }
 }
 ```
 
-Phần tạo response fixture phụ thuộc builder/constructor của phiên bản Spring AI, nên cần dùng API thực tế trong dự án. Integration test có thể dùng một tệp audio ngắn, không nhạy cảm và provider test. Không đặt credential thật trong test source hoặc log.
+Building the response fixture depends on the builder/constructor in your Spring AI version, so use the actual API in your project. Integration tests can use a short, non-sensitive audio file and a test provider. Never place real credentials in test sources or logs.
 
-Đánh giá chất lượng nên dùng tập audio đại diện với transcript chuẩn đã được người có chuyên môn xác nhận. Có thể đo Word Error Rate (WER), kiểm tra tên riêng và mã nghiệp vụ, đồng thời đánh giá riêng từng ngôn ngữ hoặc điều kiện âm thanh.
+Quality evaluation should use a representative set of audio recordings with reference transcripts verified by domain experts. You can measure Word Error Rate (WER), check proper nouns and business codes, and evaluate each language or acoustic condition separately.
 
-## 14. Bảo mật và quyền riêng tư
+## 14. Security and Privacy
 
-Audio có thể chứa giọng nói, tên người, số điện thoại, thông tin tài khoản hoặc nội dung nội bộ. Trước khi gửi đến provider, cần xác định cơ sở xử lý và quyền của người gửi.
+Audio may contain voices, personal names, phone numbers, account details, or internal information. Before sending data to a provider, establish the processing basis and verify sender authorization.
 
-Các nguyên tắc vận hành:
+Operational principles:
 
-- Xác thực người dùng và kiểm tra quyền đối với bản ghi.
-- Chỉ gửi phần audio cần thiết cho tác vụ.
-- Dùng TLS và quản lý API key qua secret store hoặc biến môi trường.
-- Giới hạn kích thước, thời lượng, concurrency và thời gian xử lý.
-- Không ghi raw audio, Base64, API key hoặc transcript nhạy cảm vào log mặc định.
-- Đặt retention cho tệp gốc, transcript và tệp tạm; xóa đúng hạn.
-- Phân quyền truy cập transcript và audit thao tác đọc/tải.
-- Kiểm tra chính sách lưu trữ, huấn luyện và xử lý dữ liệu của provider.
+- Authenticate users and verify permissions on the recording.
+- Send only the portion of audio needed for the task.
+- Use TLS and manage API keys via a secret store or environment variables.
+- Bound size, duration, concurrency, and processing time.
+- Never write raw audio, Base64 payloads, API keys, or sensitive transcripts to default logs.
+- Set retention policies for original files, transcripts, and temporary files; delete on schedule.
+- Enforce access control on transcripts and audit read/download actions.
+- Review the provider's storage, training, and data-handling policies.
 
-Nếu transcript được dùng cho quyết định ảnh hưởng đến khách hàng hoặc nhân viên, cần có cơ chế kiểm tra, sửa và khiếu nại phù hợp. Không xem nhận dạng tự động là bằng chứng duy nhất cho một quyết định quan trọng.
+If a transcript is used in decisions affecting customers or employees, provide appropriate review, correction, and appeal mechanisms. Never treat automated recognition as sole evidence for a high-stakes decision.
 
-## 15. Ghi nhớ
+## 15. Key Takeaways
 
-Spring AI cung cấp `AudioTranscriptionModel` để gọi tác vụ speech-to-text. Ứng dụng đóng gói audio bằng `AudioTranscriptionPrompt`, gửi request và đọc transcript từ `AudioTranscriptionResponse`. Model/provider có thể hỗ trợ thêm ngôn ngữ, prompt gợi ý, timestamp, segments hoặc diarization, nhưng cần xác minh theo endpoint cụ thể.
+Spring AI provides `AudioTranscriptionModel` for calling speech-to-text tasks. The application wraps audio in an `AudioTranscriptionPrompt`, sends the request, and reads the transcript from `AudioTranscriptionResponse`. Models/providers may additionally support language selection, context prompts, timestamps, segments, or diarization, which must be verified per endpoint.
 
-Trước khi gọi API, hãy kiểm tra tệp, định dạng, kích thước, thời lượng và quyền xử lý. Sau khi nhận transcript, kiểm tra nội dung và metadata, xử lý lỗi có giới hạn và giữ transcript gốc khi hậu xử lý. Audio và transcript có thể chứa dữ liệu nhạy cảm, vì vậy cần quản lý credential, quyền truy cập, log và thời hạn lưu trữ.
+Before calling the API, validate the file, format, size, duration, and processing permissions. After receiving the transcript, check content and metadata, handle errors with bounded retries, and keep the original transcript separate during post-processing. Because audio and transcripts may contain sensitive data, manage credentials, access control, logs, and retention carefully.
 
-## Câu hỏi tự kiểm tra
+## Self-Check Questions
 
-1. Transcription khác translation ở mục tiêu đầu ra nào?
-2. `AudioTranscriptionModel`, `AudioTranscriptionPrompt` và `AudioTranscriptionResponse` đảm nhiệm vai trò gì?
-3. Vì sao không nên nhận đường dẫn filesystem tùy ý từ HTTP client?
-4. Những giới hạn nào cần kiểm tra trước khi gửi audio đến provider?
-5. Khi nào cần timestamp, segments hoặc speaker diarization và vì sao không nên tự suy đoán các trường này?
-6. Có thể dùng những tiêu chí nào để đánh giá chất lượng transcript?
+1. How does transcription differ from translation in its output objective?
+2. What roles do `AudioTranscriptionModel`, `AudioTranscriptionPrompt`, and `AudioTranscriptionResponse` perform?
+3. Why should you never accept an arbitrary filesystem path from an HTTP client?
+4. What limits should be validated before sending audio to a provider?
+5. When are timestamps, segments, or speaker diarization needed, and why should these fields never be guessed?
+6. What criteria can be used to evaluate transcript quality?

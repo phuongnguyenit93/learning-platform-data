@@ -1,26 +1,26 @@
-# Xử lý asynchronous trong Spring Modulith Application Events
+# Asynchronous Processing in Spring Modulith Application Events
 
-Khi một module phát application event, câu hỏi quan trọng không chỉ là **ai nhận sự kiện**, mà còn là **người nhận xử lý trên thread nào, ở thời điểm nào và trong transaction nào**. Nếu listener gửi email mất vài giây, gọi API thanh toán chập chờn hoặc cập nhật một read model lớn, việc để listener chạy đồng bộ cùng luồng đặt hàng có thể kéo dài thời gian phản hồi và làm lỗi phụ trợ ảnh hưởng nghiệp vụ chính.
+When a module publishes an application event, the critical question is not only **who receives the event**, but also **on which thread, at what moment, and in which transaction the receiver processes it**. If a listener takes several seconds to send an email, calls a flaky payment API, or updates a large read model, letting that listener run synchronously on the order-placement thread can inflate response times and allow auxiliary failures to disrupt the core business flow.
 
-**Xử lý asynchronous (bất đồng bộ)** cho phép publisher không phải chờ handler hoàn tất. Trong Spring Modulith, cách này đặc biệt hữu ích khi tách trách nhiệm giữa các module: `orders` phát `OrderPlaced`, còn `billing` và `notifications` phản ứng độc lập sau khi giao dịch đặt hàng commit. Tuy nhiên, bất đồng bộ **không tự động đồng nghĩa** bền vững, xử lý đúng một lần hoặc luôn có transaction thích hợp.
+**Asynchronous processing** allows the publisher to avoid waiting for handlers to finish. In Spring Modulith, this is especially useful for decoupling responsibilities across modules: `orders` publishes `OrderPlaced`, while `billing` and `notifications` react independently after the order transaction commits. However, asynchronous execution **does not automatically guarantee** durability, exactly-once processing, or an appropriate transaction.
 
-Bài này thuộc chương **Đồng bộ và bất đồng bộ** của dịch vụ học `SPRING_MODULITH_APPLICATION_EVENTS`. Ta sẽ triển khai các kiểu listener, hiểu thread/transaction boundary, thiết lập executor, xử lý lỗi, dùng Event Publication Registry để khôi phục publication chưa hoàn tất, thiết kế idempotency, kiểm thử và quan sát giao sự kiện đáng tin cậy.
+This lesson belongs to the **Synchronous and Asynchronous** chapter of the `SPRING_MODULITH_APPLICATION_EVENTS` learning service. We will implement listener patterns, understand thread and transaction boundaries, configure executors, handle errors, use the Event Publication Registry to recover incomplete publications, design idempotency, test, and observe reliable event delivery.
 
-## 1. Asynchronous thực sự thay đổi điều gì?
+## 1. What does asynchronous actually change?
 
-Ở cách xử lý đồng bộ mặc định, một application event được phát có thể gọi trực tiếp listener ngay trên thread publisher:
+In the default synchronous mode, publishing an application event can invoke listeners directly on the publisher's thread:
 
 ```text
 HTTP thread
   -> orders.place()
        -> save(Order)
        -> publishEvent(OrderPlaced)
-            -> billing listener (chạy xong mới trả về)
-            -> notifications listener (chạy xong mới trả về)
+            -> billing listener (returns only after completion)
+            -> notifications listener (returns only after completion)
        -> return orderId
 ```
 
-Khi listener thực thi bất đồng bộ, publisher thường chỉ **lên lịch** hoặc **giao việc** cho executor; listener có thể bắt đầu, kết thúc hoặc thất bại ở thời điểm khác:
+When listeners execute asynchronously, the publisher typically only **schedules** or **hands off** work to an executor; the listener may start, finish, or fail at a different time:
 
 ```text
 HTTP thread                     Worker threads
@@ -32,24 +32,24 @@ HTTP thread                     Worker threads
                                   -> notifications listener
 ```
 
-Hình thứ hai chỉ mô tả khái niệm; listener có thể khởi chạy trước khi HTTP response được gửi, và thứ tự phụ thuộc phase transaction cũng như cách async được cấu hình.
+The second diagram is conceptual only; a listener might start before the HTTP response is sent, and exact timing depends on the transaction phase as well as how async execution is configured.
 
-| Khía cạnh | Đồng bộ mặc định | Bất đồng bộ |
+| Aspect | Default synchronous | Asynchronous |
 | --- | --- | --- |
-| Thread chạy listener | Thường cùng thread của publisher | Thường do `TaskExecutor` cấp |
-| Publisher chờ handler | Có, với listener đồng bộ | Không chờ việc xử lý kết thúc |
-| Thời gian phản hồi | Có thể cộng thêm thời gian listener | Thường không phải đợi tác vụ phụ |
-| Exception từ handler | Có thể truyền ngược publisher | Thường được báo qua hạ tầng async/logging/registry; không truyền trực tiếp theo call stack ban đầu |
-| Transaction | Có thể cùng transaction nếu thực thi ngay | Không tự kế thừa transaction của thread nguồn |
-| Thứ tự hoàn thành | Có tính tuần tự trong một luồng gọi nhất định | Không nên mặc định có thứ tự toàn cục |
-| Giới hạn tài nguyên | Thread request có thể bị giữ lâu | Cần quản lý thread pool, queue, rejection và tải |
-| Độ bền khi crash | Không mặc định bền vững | Cũng **không** mặc định bền vững |
+| Thread running the listener | Usually the publisher's thread | Usually provided by a `TaskExecutor` |
+| Publisher waits for handler | Yes, for synchronous listeners | Does not wait for processing to finish |
+| Response time | Can add listener duration | Usually does not wait for secondary work |
+| Exceptions from handler | Can propagate back to the publisher | Usually reported via async infrastructure/logging/registry; not propagated directly on the original call stack |
+| Transaction | Can share the transaction if executed immediately | Does not automatically inherit the source thread's transaction |
+| Completion ordering | Sequential within a given call chain | Global ordering should not be assumed |
+| Resource limits | Request threads may be held longer | Requires managing thread pools, queues, rejection, and load |
+| Durability across crashes | Not durable by default | Also **not** durable by default |
 
-**Đồng bộ và bất đồng bộ là cách thực thi, không phải bảo đảm phân phối.** Một công việc chạy trên thread pool vẫn có thể mất khi tiến trình JVM dừng nếu không có cơ chế lưu publication và recovery.
+**Synchronous and asynchronous are execution styles, not delivery guarantees.** Work queued on a thread pool can still be lost when the JVM stops unless publication persistence and recovery mechanisms are in place.
 
-## 2. Bảo vệ ranh giới module trước khi bàn về thread
+## 2. Protect module boundaries before discussing threads
 
-Giả sử có những module sau:
+Suppose we have the following modules:
 
 ```text
 com.example.shop
@@ -70,24 +70,24 @@ com.example.shop
         └── NotificationService.java
 ```
 
-Ở mô hình package mặc định của Spring Modulith:
+In Spring Modulith's default package model:
 
-- `orders` sở hữu quy tắc tạo đơn và định nghĩa public event `OrderPlaced`.
-- `billing` chỉ nhập public event từ `orders`; không nhập repository hoặc entity dưới `orders.internal`.
-- `notifications` nhận cùng public event và tự quyết định cách gửi email.
-- Publisher không inject trực tiếp `InvoiceService`, `EmailSender` hoặc listener của những module khác.
+- `orders` owns order-creation rules and defines the public event `OrderPlaced`.
+- `billing` only imports the public event from `orders`; it does not import repositories or entities under `orders.internal`.
+- `notifications` consumes the same public event and decides how to send emails.
+- The publisher does not directly inject `InvoiceService`, `EmailSender`, or listeners from other modules.
 
-Xử lý asynchronous **không bù đắp** được ranh giới module sai. Nếu `billing` cập nhật trực tiếp bảng đơn hoặc gọi implementation internal của `orders`, chuyển nó sang thread khác chỉ khiến vấn đề khó theo dõi hơn.
+Asynchronous processing **cannot compensate** for broken module boundaries. If `billing` updates the orders table directly or calls an internal implementation of `orders`, moving it to another thread only makes the problem harder to trace.
 
-### Khi nào vẫn cần command đồng bộ?
+### When is a synchronous command still needed?
 
-Nếu đơn **chỉ được xác nhận khi giữ kho thành công**, `orders` có thể cần gọi public command/API của `inventory` và nhận kết quả trước khi hoàn tất. Đừng phát event async `ReserveStockRequested` rồi trả “đặt hàng thành công” nếu nghiệp vụ đòi hỏi kho phải giữ được ngay.
+If an order **may only be confirmed when inventory reservation succeeds**, `orders` may need to call a public command/API on `inventory` and receive the result before completing. Do not publish an async `ReserveStockRequested` event and immediately return "order placed successfully" if the business requires stock to be reserved right away.
 
-Ngược lại, gửi email xác nhận hoặc tạo bản ghi thống kê sau khi đơn đã hợp lệ thường thích hợp làm tác vụ phản ứng với `OrderPlaced`.
+Conversely, sending a confirmation email or creating analytics records after an order is valid is usually well suited to reacting to `OrderPlaced`.
 
-## 3. Event và publisher của module nguồn
+## 3. The event and source-module publisher
 
-Ta dùng một record bất biến làm hợp đồng:
+We use an immutable record as the contract:
 
 ```java
 // com.example.shop.orders.OrderPlaced
@@ -103,9 +103,9 @@ public record OrderPlaced(
 ) {}
 ```
 
-Event cần chứa sự thật nghiệp vụ đã được module `orders` xác nhận, không mang nguyên entity JPA mutable. `eventId` có thể phục vụ theo dõi và xử lý trùng, còn `orderId` là business key cho các nghiệp vụ phát sinh như tạo hóa đơn.
+The event should capture the business fact confirmed by the `orders` module, rather than carrying a mutable JPA entity. `eventId` can serve tracing and deduplication, while `orderId` acts as the business key for downstream operations such as issuing an invoice.
 
-Ví dụ application service phát event:
+Example application service publishing the event:
 
 ```java
 // com.example.shop.orders.internal.PlaceOrderService
@@ -137,8 +137,8 @@ class PlaceOrderService {
 
     @Transactional
     public UUID place(UUID customerId, String sku, int quantity) {
-        // Order, OrderRepository là mô hình nội bộ cần triển khai
-        // theo quy tắc nghiệp vụ và cấu hình persistence thực tế.
+        // Order and OrderRepository are internal models to be implemented
+        // according to actual business rules and persistence configuration.
         Order order = Order.place(customerId, sku, quantity);
         orders.save(order);
 
@@ -153,13 +153,13 @@ class PlaceOrderService {
 }
 ```
 
-Ví dụ giả định đã có bean `Clock` như `Clock.systemUTC()` và repository/domain model phù hợp. Nó minh họa vị trí phát sự kiện, **không phải project tự chạy độc lập**.
+The example assumes a `Clock` bean such as `Clock.systemUTC()` and an appropriate repository/domain model exist. It illustrates the event publication site, **not a standalone runnable project**.
 
-**Thời điểm quan trọng:** `publishEvent(...)` ở trong phương thức `@Transactional`, nhưng lúc gọi nó transaction nguồn **chưa nhất thiết commit**. Muốn consumer chỉ làm việc với trạng thái đã commit, phải chọn listener theo phase, không chỉ gắn `@Async`.
+**Critical timing:** `publishEvent(...)` is inside a `@Transactional` method, yet at the moment it is called the source transaction **has not necessarily committed**. If consumers must operate only on committed state, you must select a phase-aware listener, not merely add `@Async`.
 
-## 4. Ba cách thiết lập listener: không nhầm async với after-commit
+## 4. Three ways to configure listeners: do not confuse async with after-commit
 
-### 4.1. `@EventListener`: đồng bộ theo mặc định
+### 4.1. `@EventListener`: synchronous by default
 
 ```java
 package com.example.shop.orders.internal;
@@ -173,17 +173,17 @@ class OrderAuditListener {
 
     @EventListener
     void on(OrderPlaced event) {
-        // Minh họa hành vi nội bộ nhanh.
+        // Illustrative fast internal behavior.
         System.out.println("Published event " + event.eventId());
     }
 }
 ```
 
-Với event multicaster mặc định, handler chạy ngay khi publisher phát event. Nếu listener ném runtime exception, exception có thể truyền về caller và ảnh hưởng transaction đang mở.
+With the default event multicaster, the handler runs immediately when the publisher emits the event. If the listener throws a runtime exception, that exception can propagate to the caller and affect the open transaction.
 
-Không nên đặt các thao tác mạng lâu dài vào listener đồng bộ nếu chúng không phải điều kiện bắt buộc của nghiệp vụ chính.
+Avoid placing slow network operations in synchronous listeners unless they are mandatory conditions of the main business operation.
 
-### 4.2. `@Async` trên `@EventListener`: async nhưng không tự đợi commit
+### 4.2. `@Async` on `@EventListener`: async, but does not wait for commit
 
 ```java
 package com.example.shop.notifications.internal;
@@ -199,18 +199,18 @@ class AsyncLogListener {
     @Async("orderEventExecutor")
     @EventListener
     void on(OrderPlaced event) {
-        // Có thể chạy trên worker thread trước khi đơn commit.
-        // Không dùng để gửi thông báo phụ thuộc dữ liệu đã commit.
+        // May run on a worker thread before the order commits.
+        // Do not use for sending notifications that depend on committed data.
         System.out.println(event.orderId());
     }
 }
 ```
 
-Gắn `@Async` làm việc xử lý diễn ra qua executor được cấu hình. **Nhưng `@Async` không biết transaction nguồn đã commit hay chưa.** Một handler có thể chạy trong thread khác khi transaction của `orders` còn đang hoạt động; truy vấn DB ở handler có thể không thấy dữ liệu chưa commit hoặc đọc trạng thái khác mong đợi.
+Adding `@Async` dispatches execution through the configured executor. **However, `@Async` has no awareness of whether the source transaction has committed.** A handler can run on another thread while the `orders` transaction is still active; database queries in the handler may not see uncommitted data or may read unexpected state.
 
-Vì vậy, chỉ dùng `@Async @EventListener` khi việc xử lý **không yêu cầu** sự thật đã commit, hoặc bạn đã thiết kế cơ chế đồng bộ hóa rõ ràng.
+Therefore, use `@Async @EventListener` only when processing **does not require** a committed fact, or when you have designed an explicit synchronization mechanism.
 
-### 4.3. `@TransactionalEventListener`: chờ phase transaction
+### 4.3. `@TransactionalEventListener`: waits for a transaction phase
 
 ```java
 package com.example.shop.notifications.internal;
@@ -236,11 +236,11 @@ class AfterCommitListener {
 }
 ```
 
-`@TransactionalEventListener` mặc định chạy theo `AFTER_COMMIT`. Nó **không tự động bất đồng bộ**; nếu không có `@Async` hoặc cơ chế async khác, callback vẫn có thể chạy trên thread gắn với transaction tại thời điểm commit.
+`@TransactionalEventListener` defaults to `AFTER_COMMIT`. It is **not automatically asynchronous**; without `@Async` or another async mechanism, the callback can still run on the thread bound to the transaction at commit time.
 
-Event phát **ngoài transaction** thường không kích hoạt transactional listener, trừ khi cấu hình `fallbackExecution = true`. Đây là lý do cần kiểm tra transaction ở use case nguồn trước khi nhận định listener “không hoạt động”.
+Events published **outside a transaction** normally do not trigger a transactional listener unless `fallbackExecution = true` is configured. This is why you should check the transaction in the source use case before concluding a listener "is not working."
 
-### 4.4. `@ApplicationModuleListener`: cách viết thường dùng trong Spring Modulith
+### 4.4. `@ApplicationModuleListener`: the idiomatic choice in Spring Modulith
 
 ```java
 // com.example.shop.billing.internal.IssueInvoiceOnOrderPlaced
@@ -266,25 +266,25 @@ class IssueInvoiceOnOrderPlaced {
 }
 ```
 
-Trong Spring Modulith, `@ApplicationModuleListener` kết hợp xử lý **sau commit**, **bất đồng bộ** và **transaction riêng** (với semantics tương ứng của `@TransactionalEventListener`, `@Async` và `@Transactional(propagation = REQUIRES_NEW)`). Đây là lựa chọn thường phù hợp cho các phản ứng xuyên module như lập hóa đơn, cập nhật read model và xử lý thông báo sau khi đơn đã lưu.
+In Spring Modulith, `@ApplicationModuleListener` combines **post-commit** execution, **asynchronous** execution, and a **separate transaction** (with semantics corresponding to `@TransactionalEventListener`, `@Async`, and `@Transactional(propagation = REQUIRES_NEW)`). This is typically the right choice for cross-module reactions such as invoicing, read-model updates, and notification handling after an order is persisted.
 
-`InvoiceService.issueOnce(...)` là API nội bộ ví dụ của `billing`, không phải class framework tạo sẵn. Module nhận cần tự triển khai idempotency và business rule.
+`InvoiceService.issueOnce(...)` is an example internal API in `billing`, not a framework-provided class. The receiving module must implement idempotency and business rules itself.
 
-### So sánh nhanh
+### Quick comparison
 
-| Annotation | Xử lý sau commit? | Chạy async? | Transaction mới khi xử lý? |
+| Annotation | Runs after commit? | Runs async? | New transaction on execution? |
 | --- | --- | --- | --- |
-| `@EventListener` | Không theo mặc định | Không theo mặc định | Không mặc định |
-| `@Async + @EventListener` | Không theo mặc định | Có nếu async được bật/cấu hình | Không mặc định |
-| `@TransactionalEventListener` | Mặc định có | Không mặc định | Không tự mở transaction mới |
-| `@Async + @TransactionalEventListener` | Có, nếu publish trong transaction commit | Có | Không mặc định; cần service transactional thích hợp |
-| `@ApplicationModuleListener` | Có | Có | Có, theo cấu hình tổ hợp annotation |
+| `@EventListener` | No by default | No by default | Not by default |
+| `@Async + @EventListener` | No by default | Yes if async is enabled/configured | Not by default |
+| `@TransactionalEventListener` | Yes by default | No by default | Does not open a new transaction automatically |
+| `@Async + @TransactionalEventListener` | Yes, if published in a committing transaction | Yes | Not by default; requires an appropriate transactional service |
+| `@ApplicationModuleListener` | Yes | Yes | Yes, via its composed annotation configuration |
 
-Khác biệt này quan trọng hơn việc “có dùng thread pool hay không”. Đối với tác vụ tạo hóa đơn, ta cần biết dữ liệu nguồn đã commit và transaction của `billing` có thể commit độc lập.
+This distinction matters more than "whether a thread pool is used." For invoicing, we need to know the source data has committed and that `billing`'s transaction can commit independently.
 
-## 5. Asynchronous và ranh giới transaction
+## 5. Asynchronous execution and transaction boundaries
 
-Thread-local transaction context của Spring **không tự truyền** từ publisher thread sang async worker thread. Khi một `@Async @EventListener` chạy trên executor, nó không được xem như đang ở trong cùng một JDBC/JPA transaction với `orders`.
+Spring's thread-local transaction context **does not propagate automatically** from the publisher thread to an async worker thread. When an `@Async @EventListener` runs on an executor, it is not considered to be in the same JDBC/JPA transaction as `orders`.
 
 ```mermaid
 sequenceDiagram
@@ -296,47 +296,47 @@ sequenceDiagram
     participant N as notifications (worker thread)
 
     U->>O: PlaceOrder
-    O->>D: Lưu Order trong transaction
+    O->>D: Save Order in transaction
     O->>P: publishEvent(OrderPlaced)
-    alt Transaction orders commit
+    alt orders transaction commits
         O->>D: Commit
-        P-->>B: Listener sau commit
-        P-->>N: Listener sau commit
-        par Tác vụ riêng
-            B->>D: Transaction billing tạo hóa đơn
+        P-->>B: Post-commit listener
+        P-->>N: Post-commit listener
+        par Independent work
+            B->>D: billing transaction creates invoice
         and
-            N->>N: Gửi thông báo
+            N->>N: Send notification
         end
-    else Transaction orders rollback
+    else orders transaction rolls back
         O->>D: Rollback
-        Note over P,N: Không gọi AFTER_COMMIT listener
+        Note over P,N: AFTER_COMMIT listeners not invoked
     end
 ```
 
-Sơ đồ mô tả ý định, không cam kết thời điểm tuyệt đối của worker thread hoặc HTTP response.
+The diagram depicts intent, not absolute timing guarantees for worker threads or the HTTP response.
 
-### Tại sao tách transaction là lợi ích?
+### Why separating transactions is beneficial
 
-Nếu `billing` lỗi khi tạo hóa đơn sau commit:
+If `billing` fails while creating the invoice after commit:
 
-- Đơn hàng trong `orders` vẫn đã được commit; không còn transaction nguồn để rollback.
-- Việc tạo hóa đơn có thể thất bại và cần xử lý lại, nhưng không làm thay đổi sự thật `OrderPlaced`.
-- `notifications` có thể hoàn thành riêng, không phải chờ `billing`.
-- Ứng dụng phải biểu thị trạng thái nhất quán cuối cùng và khả năng recovery nếu các tác vụ quan trọng.
+- The order in `orders` is still committed; there is no longer a source transaction to roll back.
+- Invoice creation can fail and be retried without altering the fact of `OrderPlaced`.
+- `notifications` can complete independently without waiting for `billing`.
+- The application must represent eventual consistency and provide recovery capability for critical tasks.
 
-Nếu nghiệp vụ **bắt buộc** hóa đơn hoàn tất trong cùng lời gọi API để được coi là thành công, không nên âm thầm chuyển toàn bộ sang async rồi tiếp tục trả trạng thái hoàn tất. Cần cân nhắc command đồng bộ, một workflow có trạng thái hoặc chính sách chờ/timeout rõ ràng.
+If the business **requires** the invoice to be finalized within the same API call for it to count as a success, do not silently move everything to async and keep returning a completed status. Consider a synchronous command, a stateful workflow, or an explicit wait/timeout policy.
 
-### Lưu ý khi ghi DB trong `AFTER_COMMIT`
+### Note on writing to the DB in `AFTER_COMMIT`
 
-Một `@TransactionalEventListener(AFTER_COMMIT)` không tự mở transaction mới. Để ghi dữ liệu an toàn, có thể delegate sang service khác có `@Transactional(propagation = REQUIRES_NEW)` (gọi qua Spring proxy) hoặc dùng `@ApplicationModuleListener`.
+A `@TransactionalEventListener(AFTER_COMMIT)` does not automatically open a new transaction. To write data safely, delegate to another service annotated with `@Transactional(propagation = REQUIRES_NEW)` (called via a Spring proxy) or use `@ApplicationModuleListener`.
 
-Không cố “kéo dài” transaction nguồn sang thread khác để có hành vi đồng bộ giả tạo. Thread pool không được dùng để chia sẻ `EntityManager`, JDBC connection hoặc managed JPA entity của thread nguồn.
+Do not try to "stretch" the source transaction across threads for fake synchronous behavior. Thread pools must not be used to share the source thread's `EntityManager`, JDBC connection, or managed JPA entities.
 
-## 6. Tự cấu hình executor cho listener bất đồng bộ
+## 6. Configuring your own executor for async listeners
 
-Bất đồng bộ có tài nguyên hữu hạn. Nếu request tạo hàng nghìn event mỗi giây nhưng listener gửi email chậm, hàng đợi có thể lớn nhanh, chiếm bộ nhớ hoặc dẫn đến từ chối công việc.
+Asynchronous processing has finite resources. If requests produce thousands of events per second while an email listener is slow, the queue can grow rapidly, consume memory, or trigger task rejections.
 
-Có thể cấu hình một `ThreadPoolTaskExecutor` riêng cho những listener sử dụng `@Async("orderEventExecutor")`:
+You can configure a dedicated `ThreadPoolTaskExecutor` for listeners using `@Async("orderEventExecutor")`:
 
 ```java
 // com.example.shop.config.AsyncEventsConfig
@@ -367,9 +367,9 @@ class AsyncEventsConfig {
 }
 ```
 
-Đây chỉ là **giá trị minh họa**, không phải cấu hình hiệu năng tối ưu. Core size, max size, queue capacity và shutdown policy cần dựa trên tải, độ trễ downstream, đặc tính tác vụ và khả năng chịu mất mát của hệ thống.
+These are **illustrative values only**, not an optimal performance configuration. Core size, max size, queue capacity, and shutdown policy should be tuned based on load, downstream latency, task characteristics, and the system's loss tolerance.
 
-Đoạn sau dùng executor đã đặt tên cho một listener **after-commit và async**:
+The snippet below uses the named executor for an **after-commit and async** listener:
 
 ```java
 package com.example.shop.notifications.internal;
@@ -397,52 +397,52 @@ class EmailAfterCommitAsyncListener {
 }
 ```
 
-Một `@TransactionalEventListener` kết hợp `@Async` đợi commit của transaction nguồn trước khi thực thi công việc bất đồng bộ. Nhưng annotation này **không tự cấp** transaction ghi DB mới; nếu `sendConfirmationOnce(...)` có cập nhật trạng thái, service đó phải thiết lập transaction phù hợp.
+A `@TransactionalEventListener` combined with `@Async` waits for the source transaction to commit before executing the work asynchronously. However, this annotation **does not automatically provide** a new DB write transaction; if `sendConfirmationOnce(...)` updates state, that service must declare an appropriate transaction.
 
-**Không đăng ký đồng thời nhiều listener tương đương cho cùng tác vụ**. Các đoạn code ở bài là những phương án minh họa riêng, không phải hướng dẫn bật cùng lúc `AfterCommitListener`, `EmailAfterCommitAsyncListener` và `@ApplicationModuleListener` cho cùng một email.
+**Do not register multiple equivalent listeners simultaneously for the same task.** The code snippets in this lesson illustrate separate options, not instructions to enable `AfterCommitListener`, `EmailAfterCommitAsyncListener`, and `@ApplicationModuleListener` all at once for the same email.
 
-### `@ApplicationModuleListener` có dùng executor nào?
+### Which executor does `@ApplicationModuleListener` use?
 
-Bởi vì `@ApplicationModuleListener` bao gồm xử lý async, hạ tầng async executor do Spring/ứng dụng cấu hình quyết định cách chạy. Không nên suy rằng executor có tên `orderEventExecutor` ở ví dụ trên **tự động** áp dụng riêng cho mọi `@ApplicationModuleListener`. Muốn xác định executor, hãy dựa trên cấu hình async của ứng dụng và API Spring Modulith/Spring Framework của phiên bản đang sử dụng; kiểm tra tên thread và metrics bằng integration test.
+Because `@ApplicationModuleListener` includes async execution, the async executor infrastructure configured by Spring/the application governs how it runs. Do not assume that the `orderEventExecutor` bean in the example above **automatically** applies specifically to every `@ApplicationModuleListener`. To determine the executor, check the application's async configuration and the Spring Modulith/Spring Framework API of the version in use; verify thread names and metrics with an integration test.
 
-## 7. Thread pool, queue, backpressure và rejection
+## 7. Thread pools, queues, backpressure, and rejection
 
-Một số rủi ro vận hành khi chuyển sang async:
+Operational risks when moving to async:
 
-| Nguy cơ | Biểu hiện | Hướng xử lý |
+| Risk | Symptom | Mitigation |
 | --- | --- | --- |
-| Worker threads bão hòa | Event chờ lâu, delay tăng | Giới hạn concurrency, đo p95/p99 latency |
-| Queue quá lớn | Tốn RAM, thời gian chờ không đoán được | Bounded queue, cảnh báo backlog |
-| Queue đầy | Executor từ chối task | Chọn rejection policy và recovery có chủ đích |
-| Downstream chậm | Pool bị chiếm thread khi chờ I/O | Timeout, circuit breaker phù hợp, giới hạn tải |
-| Retry dồn dập | Thêm tải lên hệ thống đang lỗi | Backoff, retry budget và jitter |
-| Shutdown khi còn task | Công việc chưa xong | Drain graceful khi có thể **và** có lưu publication bền vững nếu cần |
-| Một loại event chiếm hết worker | Các tác vụ khác bị trễ | Cân nhắc tách pool/quota theo nhóm tác vụ |
+| Saturated worker threads | Events wait longer, delay increases | Bound concurrency, measure p95/p99 latency |
+| Unbounded or oversized queue | High RAM usage, unpredictable wait times | Bounded queue, alert on backlog |
+| Queue full | Executor rejects tasks | Choose an intentional rejection policy and recovery path |
+| Slow downstream | Pool threads blocked waiting on I/O | Timeouts, appropriate circuit breakers, load shedding |
+| Retry storms | Extra load on an already failing system | Backoff, retry budgets, and jitter |
+| Shutdown with remaining tasks | Unfinished work | Graceful drain where possible **plus** durable publication persistence if needed |
+| One event type starves workers | Other tasks are delayed | Consider isolating pools or quotas by task group |
 
-### Không “chữa” queue đầy bằng cách chỉ tăng số thread
+### Do not "fix" a full queue just by increasing thread count
 
-Giới hạn tài nguyên là một **quyết định nghiệp vụ và vận hành**. Nếu email có thể gửi muộn, ta có thể đưa task vào hàng chờ bền vững và xử lý theo năng lực. Nếu sự kiện bắt buộc không được mất, chỉ giao vào memory queue là chưa đủ; cần Event Publication Registry hoặc cơ chế lưu công việc phù hợp để phục hồi khi app crash.
+Resource limits are a **business and operational decision**. If emails can be delivered late, tasks can go into a durable queue and be processed at capacity. If events must never be lost, handing them only to an in-memory queue is insufficient; you need the Event Publication Registry or an equivalent durable work-storage mechanism to recover after an app crash.
 
-Cần có chính sách khi executor từ chối: ghi nhận lỗi, báo metrics, cho publication còn chưa hoàn thành và khôi phục sau. Không âm thầm bỏ task hoặc bắt exception rồi coi như thành công.
+Have an explicit policy when the executor rejects tasks: record the error, emit metrics, leave the publication incomplete, and recover later. Never silently drop tasks or catch the exception and pretend it succeeded.
 
-**Cảnh báo `CallerRunsPolicy`:** với một số executor, chính sách này có thể khiến task chạy trên thread gọi khi pool đầy. Vì thế listener được nghĩ là “async” có thể làm chậm thread xử lý commit/request, thậm chí phá giả định về cô lập tải. Hãy chọn rejection policy có ý thức và kiểm thử trong điều kiện đầy tải.
+**Warning on `CallerRunsPolicy`:** with some executors, this policy can execute the task on the calling thread when the pool is full. As a result, a listener assumed to be "async" can stall the committing/request thread, even breaking load-isolation assumptions. Choose your rejection policy deliberately and test under saturation.
 
-### Thread count không đồng nghĩa throughput vô hạn
+### More threads do not mean infinite throughput
 
-Với tác vụ I/O-bound, nhiều thread hơn có thể tăng concurrency đến giới hạn nhất định, nhưng upstream/downstream vẫn có connection limit, API rate limit hoặc database pool hữu hạn. Với tác vụ CPU-bound, tăng quá nhiều thread gây context switching. Đo tải thực trước khi điều chỉnh.
+For I/O-bound work, adding threads increases concurrency up to a point, yet upstream/downstream systems still have connection limits, API rate limits, or finite database pools. For CPU-bound work, excessive threads cause context-switching overhead. Measure real load before tuning.
 
-## 8. Exception của async listener đi đâu?
+## 8. Where do async listener exceptions go?
 
-Với listener đồng bộ, exception có thể trở về stack của publisher. Với `@Async`, phần xử lý chạy ở thread khác; publisher không tự nhận được exception như một lời gọi method thông thường.
+With synchronous listeners, an exception can unwind into the publisher's stack. With `@Async`, execution happens on another thread; the publisher does not automatically receive exceptions as in a normal method call.
 
-Các trường hợp cần phân biệt:
+Cases to distinguish:
 
-- **Async method trả `void`:** exception thường được xử lý bởi hạ tầng `AsyncUncaughtExceptionHandler` hoặc logging, tùy cấu hình.
-- **Async method trả `Future`/`CompletableFuture`:** caller có thể quan sát lỗi qua future nếu ứng dụng thật sự giữ/đợi future; điều đó không phải đường giao mặc định của mọi event listener.
-- **Transactional event listener được registry theo dõi:** publication chưa hoàn thành khi handler lỗi theo cơ chế Spring Modulith đã cấu hình; có thể phục hồi.
-- **Gửi email/HTTP bên ngoài:** timeout không chứng minh bên nhận chưa thực hiện; retry có nguy cơ tạo side effect lặp.
+- **Async method returning `void`:** exceptions are usually handled by the `AsyncUncaughtExceptionHandler` infrastructure or logging, depending on configuration.
+- **Async method returning `Future`/`CompletableFuture`:** the caller can observe failures via the future if the application actually retains and awaits it; that is not the default dispatch path for typical event listeners.
+- **Transactional event listener tracked by the registry:** the publication remains incomplete when the handler fails under the configured Spring Modulith mechanism; it can be recovered.
+- **Sending external email/HTTP:** a timeout does not prove the recipient did not process the request; retrying risks duplicate side effects.
 
-**Đừng nuốt exception** ở handler nếu chưa hoàn thành trách nhiệm quan trọng. Ví dụ anti-pattern:
+**Do not swallow exceptions** in a handler if critical responsibilities have not completed. Anti-pattern example:
 
 ```java
 @ApplicationModuleListener
@@ -450,29 +450,29 @@ void on(OrderPlaced event) {
     try {
         invoices.issueOnce(event.orderId(), event.eventId());
     } catch (Exception error) {
-        // SAI: chỉ ghi log rồi return bình thường,
-        // khiến publication có thể được coi hoàn thành dù chưa có hóa đơn.
+        // WRONG: merely logs and returns normally,
+        // allowing the publication to be marked complete without an invoice.
         log.warn("Could not issue invoice", error);
     }
 }
 ```
 
-Thay vào đó, nắm rõ chính sách retry/recovery; để lỗi được phản ánh vào publication chưa hoàn thành hoặc gửi sang cơ chế xử lý thất bại đã được thiết kế. Nếu cần bỏ qua vĩnh viễn một event không hợp lệ, ghi lý do và trạng thái nghiệp vụ **có chủ đích**, không mặc định “thành công” bằng cách nuốt lỗi.
+Instead, understand the retry/recovery policy; let failures be reflected as incomplete publications or routed to a designed failure-handling flow. When an invalid event must be permanently skipped, log the reason and record the business state **intentionally**, rather than defaulting to "success" by swallowing the error.
 
-### Phân loại lỗi trước khi retry
+### Classify errors before retrying
 
-| Loại | Ví dụ | Chiến lược |
+| Category | Example | Strategy |
 | --- | --- | --- |
-| Tạm thời | DB timeout, network unavailable, rate limit | Retry có backoff và giới hạn |
-| Cố định | Payload không đúng schema, mất quyền truy cập | Điều tra và sửa nguyên nhân; không retry liên tục |
-| Không rõ đã thành công | SMTP/API timeout sau request | Kiểm tra trạng thái bên nhận hoặc dùng idempotency key |
-| Dữ liệu nghiệp vụ không còn phù hợp | Đơn bị hủy trong khi event đặt hàng đến muộn | State machine, version hoặc compensation |
+| Transient | DB timeout, network unavailable, rate limit | Retry with backoff and cap |
+| Permanent | Invalid payload schema, revoked permissions | Investigate and fix root cause; do not retry endlessly |
+| Unknown outcome | SMTP/API timeout after sending request | Query recipient state or use an idempotency key |
+| Stale business state | Order was cancelled while order-placed event arrived late | State machine, versioning, or compensation |
 
-## 9. Event Publication Registry làm gì cho async processing?
+## 9. What does the Event Publication Registry do for async processing?
 
-**Event Publication Registry** của Spring Modulith theo dõi publication đến những transactional event listeners khi ứng dụng cấu hình một storage backend phù hợp, ví dụ JDBC/JPA/MongoDB tùy phiên bản. Mục tiêu là biết những publication chưa được ghi nhận hoàn thành, từ đó cho phép khôi phục khi handler thất bại hoặc ứng dụng bị gián đoạn.
+Spring Modulith's **Event Publication Registry** tracks publications to transactional event listeners when the application configures a suitable storage backend, such as JDBC/JPA/MongoDB depending on the version. Its purpose is to know which publications have not yet been marked complete, enabling recovery when a handler fails or the application is interrupted.
 
-Với `@ApplicationModuleListener`, registry có ý nghĩa đặc biệt: đơn hàng đã commit, còn tác vụ `billing` bất đồng bộ có thể cần hoàn tất sau đó hoặc được giao lại.
+With `@ApplicationModuleListener`, the registry is especially valuable: the order has committed, while the asynchronous `billing` work may need to finish later or be re-dispatched.
 
 ```mermaid
 sequenceDiagram
@@ -480,45 +480,45 @@ sequenceDiagram
     participant R as Publication Registry
     participant D as Database
     participant B as billing listener
-    O->>D: Lưu đơn trong transaction
-    O->>R: Ghi publication theo cấu hình
+    O->>D: Save order in transaction
+    O->>R: Record publication per configuration
     O->>D: Commit
-    R-->>B: Kích hoạt listener sau commit
-    alt Handler hoàn thành
-        B->>D: Commit hóa đơn
-        B-->>R: Đánh dấu publication completed
-    else Handler thất bại
-        B--xR: Không hoàn tất
-        Note over R,B: Publication cần quan sát/recovery
+    R-->>B: Trigger listener after commit
+    alt Handler completes
+        B->>D: Commit invoice
+        B-->>R: Mark publication completed
+    else Handler fails
+        B--xR: Not completed
+        Note over R,B: Publication needs observation/recovery
     end
 ```
 
-Sơ đồ biểu diễn cách quản lý publication ở mức khái niệm. Cách persist, ranh giới transaction và các trạng thái cụ thể cần kiểm tra theo backend/phiên bản framework đã dùng.
+The diagram illustrates publication management conceptually. Exact persistence behavior, transaction boundaries, and concrete states must be checked against your chosen backend and framework version.
 
-Những điều registry **không** tự bảo đảm:
+What the registry does **not** guarantee by itself:
 
-1. `@Async` trên bất kỳ method nào cũng không tự có publication registry bền vững; phải dùng đúng kiểu listener/integration và cấu hình lưu trữ.
-2. Registry không biến side effect gửi email thành thao tác **exactly once**.
-3. Registry không mặc nhiên kích hoạt replay vô hạn hoặc giải quyết mọi lỗi không tương thích schema.
-4. Registry không tự externalize event ra broker.
-5. Registry không thay thế queue policy, executor sizing, observability hay các ràng buộc dữ liệu của module nhận.
+1. Putting `@Async` on any arbitrary method does not automatically give you a durable publication registry; you must use the proper listener/integration model and configure persistence.
+2. The registry does not turn sending an email into an **exactly-once** side effect.
+3. The registry does not automatically enable infinite replays or fix schema incompatibilities.
+4. The registry does not automatically externalize events to a message broker.
+5. The registry does not replace queue policies, executor sizing, observability, or data constraints in the receiving module.
 
-### Incomplete publication và resubmit
+### Incomplete publications and resubmission
 
-Một publication có thể chưa hoàn thành vì handler ném exception, JVM dừng trước khi chạy hoặc lỗi xảy ra trước lúc ghi dấu completed. Chính sách recovery cần xác định cách tìm publication tồn đọng, khi nào resubmit và ai có quyền thao tác.
+A publication can remain incomplete if a handler throws an exception, the JVM stops before execution, or an error occurs before completion is recorded. Your recovery policy must define how to find outstanding publications, when to resubmit them, and who is authorized to trigger recovery.
 
-Điều quan trọng: **resubmit publication**, không gọi lại command `PlaceOrder` để cố phát event mới. Gọi lại command có thể tạo đơn/sự kiện mới và khiến hệ thống càng khó phục hồi.
+Crucial point: **resubmit the publication**, do not re-invoke the `PlaceOrder` command to emit a brand-new event. Re-running the command may create duplicate orders/events and make recovery much harder.
 
-## 10. Idempotency: async + retry = có thể xử lý nhiều lần
+## 10. Idempotency: async + retry = possible duplicate processing
 
-Trong thế giới bất đồng bộ, một handler có thể hoàn thành side effect rồi crash **trước khi registry ghi nhận completed**. Sau restart, event được giao lại: cùng một `OrderPlaced` có thể được xử lý hai lần.
+In an asynchronous world, a handler may perform its side effect and then crash **before the registry records completion**. After restart, the event is redelivered: the exact same `OrderPlaced` can be processed twice.
 
-Đối với `billing`, quy tắc nên là **một đơn có hóa đơn hợp lệ theo business key**, không phải “mỗi lần nhận event tạo một hóa đơn”.
+For `billing`, the rule should be **one valid invoice per order by business key**, not "create an invoice every time an event arrives."
 
-Pseudocode triển khai:
+Implementation pseudocode:
 
 ```java
-// Service nội bộ của billing, minh họa nghiệp vụ:
+// Internal billing service, illustrating business logic:
 @Transactional
 public void issueOnce(UUID orderId, UUID eventId) {
     if (invoices.existsByOrderId(orderId)) {
@@ -530,71 +530,71 @@ public void issueOnce(UUID orderId, UUID eventId) {
 }
 ```
 
-Đây là đoạn minh họa, không phải implementation đầy đủ. **Phải có UNIQUE constraint theo business key phù hợp** (ví dụ `order_id`) để bảo vệ khi hai worker chạy song song. Chỉ thực hiện `existsByOrderId()` trước rồi insert vẫn có race condition. Cần xử lý duplicate-key theo transaction một cách an toàn, không nuốt exception nếu transaction đã ở trạng thái rollback-only.
+This is an illustrative snippet, not a complete implementation. **There must be a UNIQUE constraint on the appropriate business key** (for example `order_id`) to protect against two workers executing concurrently. Simply checking `existsByOrderId()` before inserting still leaves a race condition. Handle duplicate-key exceptions transactionally and safely—do not swallow the exception if the transaction is already marked rollback-only.
 
-Một số thiết kế idempotency khác:
+Other idempotency patterns:
 
-- **Processed event inbox:** lưu `eventId` đã xử lý cùng side effect trong một transaction.
-- **Business key idempotency:** `orderId`/`reservationId` có unique constraint.
-- **External idempotency key:** gửi một khóa ổn định đến API bên ngoài nếu API hỗ trợ.
-- **State machine:** chỉ cho phép chuyển trạng thái hợp lệ, bỏ qua event cũ hoặc đã hoàn tất.
+- **Processed event inbox:** persist the processed `eventId` together with the side effect in a single transaction.
+- **Business key idempotency:** unique constraint on `orderId`/`reservationId`.
+- **External idempotency key:** pass a stable key to an external API if supported.
+- **State machine:** allow only valid state transitions and ignore stale or already-completed events.
 
-Nhận diện event trùng và bảo vệ business side effect là hai vấn đề liên quan nhưng không đồng nhất. Ví dụ hai eventId khác nhau cũng có thể tương ứng cùng một đơn nếu publisher hoặc command bị gọi lặp.
+Detecting duplicate events and protecting business side effects are related but distinct concerns. For instance, two different `eventId` values could still correspond to the same order if a publisher or command was invoked twice.
 
-### Không giữ trạng thái idempotency chỉ trong RAM
+### Do not keep idempotency state only in RAM
 
-Nếu lưu `Set<UUID> processedEventIds` trong singleton bean, trạng thái sẽ mất khi app restart và không chia sẻ qua các instance của ứng dụng. Những công việc quan trọng cần ghi dấu bền vững bằng database hoặc cơ chế tương đương với concurrency control phù hợp.
+If you store `Set<UUID> processedEventIds` in a singleton bean, state is lost on application restart and is not shared across instances. Critical work needs durable tracking in a database or equivalent store with proper concurrency control.
 
-## 11. Async làm thay đổi thứ tự và tính nhất quán
+## 11. Async changes ordering and consistency
 
-Giả sử `orders` phát:
+Suppose `orders` publishes:
 
 ```text
 OrderPlaced(orderId=O-42, version=1)
 OrderCancelled(orderId=O-42, version=2)
 ```
 
-Hai listener async có thể chạy lệch thứ tự. Không được mặc định `OrderPlaced` sẽ hoàn thành trước `OrderCancelled`, kể cả publisher đã phát theo thứ tự.
+Two async listeners can run out of order. Never assume `OrderPlaced` will finish before `OrderCancelled`, even when the publisher emitted them in sequence.
 
-Đối với nghiệp vụ nhạy thứ tự:
+For order-sensitive business logic:
 
-- Mang **aggregate version/sequence** khi domain cung cấp được.
-- Kiểm tra state machine và ràng buộc hợp lệ ở module nhận.
-- Nếu chỉ cần phản ứng sau một nghiệp vụ khác, hãy nghe event **kết quả** của nghiệp vụ đó thay vì dựa vào thứ tự callback.
-- Dùng optimistic locking, unique constraint hoặc serialize theo aggregate khi yêu cầu.
-- Với broker bên ngoài, chọn partition key phù hợp nhưng nhớ rằng ordering end-to-end còn phụ thuộc producer/retry/consumer concurrency.
+- Carry an **aggregate version/sequence** when the domain provides one.
+- Validate the state machine and invariants in the receiving module.
+- When you must react only after another business step finishes, listen to that step's **outcome event** rather than relying on callback order.
+- Use optimistic locking, unique constraints, or per-aggregate serialization when required.
+- With an external broker, choose an appropriate partition key, remembering that end-to-end ordering still depends on producer, retry, and consumer concurrency.
 
-Ví dụ `notifications` chỉ gửi email “hóa đơn đã phát hành” khi nhận `InvoiceIssued` từ `billing`. Không nên nghe cùng `OrderPlaced` rồi giả định `billing` sẽ hoàn thành trước thông báo.
+For example, `notifications` should send an "invoice issued" email only upon receiving `InvoiceIssued` from `billing`. It should not listen to the same `OrderPlaced` event and assume `billing` will finish before the notification runs.
 
-## 12. Truyền ngữ cảnh giữa các thread
+## 12. Propagating context across threads
 
-Một request có thể có correlation ID, MDC logging, thông tin trace và security context. Những giá trị này thường liên quan **ThreadLocal**, vì vậy async worker không mặc nhiên nhận toàn bộ thread context từ caller.
+A request may carry a correlation ID, MDC logging fields, trace information, and a security context. These values are commonly tied to **ThreadLocal**, so async workers do not automatically inherit the full thread context from the caller.
 
-Các lỗi điển hình:
+Typical failures:
 
-- Log ở publisher có `correlationId` nhưng log listener không có.
-- Listener dựa vào `SecurityContextHolder` của request mà không thấy user.
-- Handler cố dùng request-scoped bean hoặc HTTP session trên thread worker.
-- JPA entity phát ra từ publisher còn lazy field chưa load, worker truy cập và lỗi.
-- Tracing mất liên kết giữa span phát và span xử lý.
+- Publisher logs contain `correlationId`, while listener logs do not.
+- A listener relies on the request's `SecurityContextHolder` and finds no user.
+- A handler tries to access a request-scoped bean or HTTP session on a worker thread.
+- A JPA entity passed from the publisher has unloaded lazy fields, and the worker throws when accessing them.
+- Distributed tracing loses the link between the publish span and the processing span.
 
-Thiết kế tốt:
+Good design practices:
 
-1. Đưa những metadata cần thiết, không nhạy cảm và ổn định vào event, ví dụ `eventId`, `orderId`, `correlationId`.
-2. Dùng propagation/tracing integration được cấu hình phù hợp nếu cần truyền context kỹ thuật; kiểm tra bằng test thực tế.
-3. Không dùng quyền của request thread làm cơ sở duy nhất để listener thực hiện tác vụ nhạy cảm sau commit.
-4. Không truyền `EntityManager`, session/transaction object, request object hoặc JPA entity mutable qua event.
-5. Dọn context được truyền qua thread pool để tránh rò rỉ sang tác vụ tiếp theo.
+1. Include necessary, non-sensitive, stable metadata in the event, such as `eventId`, `orderId`, and `correlationId`.
+2. Use properly configured context-propagation/tracing integration if technical context must cross threads; verify with real tests.
+3. Do not rely solely on the request thread's user authority for sensitive post-commit listener actions.
+4. Never pass an `EntityManager`, session/transaction object, request object, or mutable JPA entity through an event.
+5. Clear propagated context on thread-pool workers to prevent leaks into subsequent tasks.
 
-**Security vẫn là trách nhiệm nghiệp vụ.** Nếu worker cần quyền thực hiện hành động, nên áp dụng chính sách service identity và kiểm tra quyền phù hợp, không cố giữ nguyên trạng thái request user qua các tác vụ chạy trễ.
+**Security remains a business responsibility.** If a worker needs authorization to perform an action, apply a service identity policy and proper permission checks rather than trying to cling to the original request user's state across deferred tasks.
 
-## 13. Kiểm thử xử lý async
+## 13. Testing asynchronous processing
 
-Test async khác với test đồng bộ ở chỗ **không được assert kết quả ngay sau khi gọi publish** nếu công việc còn trên executor.
+Async tests differ from synchronous tests in that **you must not assert results immediately after calling publish** while work is still pending on an executor.
 
-### 13.1. Xác minh publisher phát event
+### 13.1. Verify that the publisher emits the event
 
-Spring Modulith có `@ApplicationModuleTest` và `PublishedEvents` để kiểm tra event được phát từ use case của module:
+Spring Modulith provides `@ApplicationModuleTest` and `PublishedEvents` to verify events published by a module's use case:
 
 ```java
 package com.example.shop.orders;
@@ -624,45 +624,45 @@ class OrdersEventTest {
 }
 ```
 
-`Orders`, `PlaceOrder` và cấu hình persistence trong ví dụ là thành phần giả định của ứng dụng. Test chỉ xác minh **event đã được công bố**, không chứng minh listener async đã hoàn thành hoặc publication được đánh dấu completed.
+`Orders`, `PlaceOrder`, and persistence configuration in this example are assumed application components. The test only verifies **that the event was published**; it does not prove that async listeners finished or that the publication was marked completed.
 
-### 13.2. Kiểm tra listener đã xử lý sau commit
+### 13.2. Verify that the listener processed after commit
 
-Một integration test nên sử dụng database test và transaction thực sự commit, ví dụ mở transaction bằng `TransactionTemplate` và đợi dữ liệu đầu ra xuất hiện:
+An integration test should use a real test database and a transaction that genuinely commits—for instance, opening a transaction with `TransactionTemplate` and awaiting the expected output:
 
 ```java
-// Đoạn minh họa trong integration test có bean:
+// Illustrative snippet in an integration test with injected beans:
 transactionTemplate.executeWithoutResult(status -> {
     orders.place(customerId, "BOOK-01", 2);
 });
 
-// TransactionTemplate đã kết thúc; chờ theo điều kiện với timeout,
-// ví dụ dùng Awaitility hoặc cơ chế polling phù hợp:
+// TransactionTemplate has finished; wait conditionally with a timeout,
+// e.g., using Awaitility or an appropriate polling mechanism:
 // await().atMost(Duration.ofSeconds(10))
 //        .untilAsserted(() -> assertThat(invoices.countByOrderId(orderId))
 //                .isEqualTo(1));
 ```
 
-Đoạn snippet này minh họa ý tưởng chứ không phải test đầy đủ: cách lấy `orderId` cần được thiết kế trong test thực tế. Khi `orders.place(...)` tự có transaction, cần biết propagation của transaction bên ngoài và bảo đảm test **commit thật**. Test gắn `@Transactional` mặc định rollback ở cuối có thể khiến listener `AFTER_COMMIT` không chạy.
+This snippet illustrates the idea rather than being a complete test: obtaining `orderId` must be wired up in the actual test. When `orders.place(...)` manages its own transaction, check outer transaction propagation and make sure the test **actually commits**. Tests annotated with `@Transactional` roll back by default at the end, which can prevent `AFTER_COMMIT` listeners from running.
 
-Đừng thay chờ có điều kiện bằng `Thread.sleep(1000)` rồi hy vọng handler luôn xong đúng lúc. Timeout có giới hạn giúp test vừa đáng tin cậy vừa xác định được failure.
+Do not replace conditional waiting with `Thread.sleep(1000)` and hope the handler always finishes in time. Bounded timeouts make tests both reliable and able to pinpoint failures.
 
-### 13.3. Các ca integration test bắt buộc
+### 13.3. Essential integration test cases
 
-| Ca kiểm thử | Điều kỳ vọng |
+| Test case | Expected behavior |
 | --- | --- |
-| Source transaction commit | Listener after-commit được kích hoạt, side effect cuối cùng xuất hiện |
-| Source transaction rollback | Listener `AFTER_COMMIT` không thực hiện side effect |
-| Event phát ngoài transaction | Transactional listener mặc định không chạy |
-| Listener ném lỗi | Đơn vẫn đã commit; lỗi publication/handler được ghi nhận theo cấu hình |
-| Listener tạo hóa đơn rồi crash trước completion | Giao lại an toàn, không nhân đôi hóa đơn |
-| Executor queue đầy | Rejection được xử lý và tác vụ không bị báo hoàn thành sai |
-| App restart với publication pending | Recovery/resubmit chạy theo chính sách đã cấu hình |
-| Event trùng cùng `orderId` | Business uniqueness vẫn giữ |
-| Hai event một aggregate xử lý lệch thứ tự | State machine không chuyển sai |
-| External API timeout | Không tạo side effect trùng không kiểm soát |
+| Source transaction commits | After-commit listener is triggered and the final side effect appears |
+| Source transaction rolls back | `AFTER_COMMIT` listener produces no side effect |
+| Event published outside transaction | Transactional listener does not run by default |
+| Listener throws an error | Order remains committed; publication/handler error is recorded per configuration |
+| Listener creates invoice then crashes before completion | Safe redelivery without duplicate invoices |
+| Executor queue full | Rejection is handled and task is not falsely marked complete |
+| App restarts with pending publications | Recovery/resubmission runs according to configured policy |
+| Duplicate event with same `orderId` | Business uniqueness holds |
+| Two events for one aggregate arrive out of order | State machine does not make an invalid transition |
+| External API timeout | Does not create uncontrolled duplicate side effects |
 
-### 13.4. Bảo vệ module boundary
+### 13.4. Guarding module boundaries
 
 ```java
 package com.example.shop;
@@ -679,21 +679,21 @@ class ModularityTests {
 }
 ```
 
-Test này phát hiện những vi phạm cấu trúc module mà Spring Modulith hỗ trợ, ví dụ tham chiếu `orders.internal` hoặc vòng phụ thuộc. Nó không đo được khả năng retry, thread pool saturation hoặc idempotency; cần test hành vi và vận hành riêng.
+This test catches module structural violations supported by Spring Modulith, such as referencing `orders.internal` or dependency cycles. It does not measure retry behavior, thread pool saturation, or idempotency; behavioral and operational tests are still required separately.
 
-## 14. Observability cho hệ thống xử lý async
+## 14. Observability for async processing systems
 
-Khi người dùng phản ánh “đã đặt hàng nhưng chưa có hóa đơn”, các câu hỏi cần trả lời:
+When a user reports "I placed an order, but no invoice arrived," the questions to answer are:
 
-1. `orders` đã commit đơn chưa?
-2. Event `OrderPlaced` nào liên quan đến đơn này? Có `eventId` không?
-3. Listener `billing` đã được lên lịch, bắt đầu, kết thúc hay lỗi chưa?
-4. Publication ở registry đã hoàn thành hay vẫn pending/incomplete?
-5. Worker pool có queue backlog hoặc rejection không?
-6. Side effect tạo hóa đơn đã xảy ra nhưng trạng thái publication chưa hoàn tất?
-7. Có lỗi do retry nhiều lần, event trùng hoặc out-of-order không?
+1. Did `orders` commit the order?
+2. Which `OrderPlaced` event corresponds to this order? Does it have an `eventId`?
+3. Was the `billing` listener scheduled, started, completed, or failed?
+4. Is the publication in the registry marked completed or still pending/incomplete?
+5. Is the worker pool experiencing queue backlog or task rejections?
+6. Did the invoice-creation side effect occur while the publication status remained incomplete?
+7. Were there errors due to repeated retries, duplicate events, or out-of-order delivery?
 
-Log cấu trúc minh họa, **không phải schema Spring Modulith mặc định**:
+Illustrative structured log, **not a default Spring Modulith schema**:
 
 ```json
 {
@@ -710,80 +710,80 @@ Log cấu trúc minh họa, **không phải schema Spring Modulith mặc định
 }
 ```
 
-Các chỉ số hữu ích:
+Useful metrics:
 
-| Nhóm | Gợi ý |
+| Group | Suggested signals |
 | --- | --- |
-| Executor | Active threads, queue depth, rejected tasks, thời gian chờ |
-| Listener | Processing latency, số lần chạy, success/failure rate |
-| Registry | Số publication incomplete, tuổi lớn nhất, số resubmit |
-| Nghiệp vụ | Đơn chưa có hóa đơn quá ngưỡng, số email cần gửi |
-| Downstream | Timeout/rate limit/error rate của API bên ngoài |
+| Executor | Active threads, queue depth, rejected tasks, wait time |
+| Listener | Processing latency, invocation count, success/failure rate |
+| Registry | Incomplete publication count, max age, resubmission count |
+| Business | Orders without invoices past threshold, pending emails |
+| Downstream | External API timeout/rate-limit/error rates |
 
-Không ghi toàn bộ payload khách hàng hoặc bí mật vào log. Cần phân biệt trạng thái **event đã publish**, **transaction đã commit**, **listener hoàn tất** và **hệ thống bên ngoài đã xử lý**; đó là bốn điểm quan sát khác nhau.
+Do not log full customer payloads or secrets. Distinguish the states **event published**, **transaction committed**, **listener completed**, and **external system processed**; these are four distinct observation points.
 
-## 15. Những anti-pattern về asynchronous events
+## 15. Asynchronous event anti-patterns
 
-| Anti-pattern | Vì sao có vấn đề | Giải pháp |
+| Anti-pattern | Why it is problematic | Solution |
 | --- | --- | --- |
-| Chỉ thêm `@Async` rồi tin dữ liệu đã commit | Handler có thể chạy trước commit | Dùng transactional listener sau commit |
-| Tin rằng `@ApplicationModuleListener` tự có giao bền vững | Thiếu registry store/recovery có thể bỏ lỡ tác vụ khi crash | Cấu hình persistence, quan sát và resubmit |
-| Một thread pool vô hạn cho mọi event | Bộ nhớ/tài nguyên bị quá tải | Bounded executor, quota, backpressure |
-| Không xử lý rejection | Task bị bỏ rơi hoặc không rõ kết quả | Chính sách từ chối và recovery rõ ràng |
-| `CallerRunsPolicy` nhưng nghĩ không bao giờ block request | Task có thể chạy trên caller thread | Kiểm thử saturation và chọn policy |
-| Nuốt exception ở handler | Publication có thể được coi hoàn tất sai | Ghi nhận lỗi và retry có kiểm soát |
-| Retry mà không có idempotency | Hóa đơn/email bị tạo trùng | Unique constraint, inbox, idempotency key |
-| Dựa vào thứ tự giữa async listeners | Race condition | State machine hoặc event kết quả |
-| Dùng entity JPA từ thread publisher | Lazy loading và context lỗi | Immutable event DTO và public query API |
-| Giữ MDC/SecurityContext không kiểm soát | Thiếu trace hoặc rò context | Propagation phù hợp và dọn ThreadLocal |
-| Coi `PublishedEvents` chứng minh mọi handler hoàn thành | Nhầm publish với completion | Integration test thực với wait/registry |
-| Phát lại command đặt hàng khi listener lỗi | Thêm đơn/event mới không cần thiết | Resubmit publication chưa hoàn thành |
+| Only adding `@Async` and assuming data is committed | Handler may run before commit | Use a post-commit transactional listener |
+| Assuming `@ApplicationModuleListener` gives durable delivery by itself | Without a registry store/recovery, tasks can be lost on crash | Configure persistence, observability, and resubmission |
+| One unbounded thread pool for all events | Memory/resources can be exhausted | Bounded executor, quotas, backpressure |
+| Ignoring task rejections | Tasks are dropped or outcomes become unknown | Clear rejection policy and recovery |
+| `CallerRunsPolicy` while assuming requests are never blocked | Tasks can run on the caller thread | Test under saturation and pick policy intentionally |
+| Swallowing exceptions in a handler | Publication may be falsely marked complete | Record failure and use controlled retries |
+| Retrying without idempotency | Duplicate invoices/emails created | Unique constraint, inbox, idempotency key |
+| Relying on order between async listeners | Race conditions | State machine or outcome events |
+| Passing JPA entities from the publisher thread | Lazy-loading and session errors | Immutable event DTOs and public query APIs |
+| Unmanaged MDC/SecurityContext propagation | Missing traces or leaked context | Proper propagation and ThreadLocal cleanup |
+| Treating `PublishedEvents` as proof that all handlers finished | Confuses publish with completion | Real integration tests with awaiting/registry checks |
+| Re-running the place-order command when a listener fails | Creates unnecessary duplicate orders/events | Resubmit the incomplete publication |
 
-## 16. Bài tập thực hành
+## 16. Hands-on exercise
 
-Một ứng dụng có `orders`, `billing` và `notifications`. Yêu cầu:
+An application has `orders`, `billing`, and `notifications`. Requirements:
 
-- Đơn phải được lưu thành công trước khi listener hóa đơn chạy.
-- Tạo hóa đơn có thể mất vài giây và đôi lúc lỗi database.
-- Người dùng nhận `orderId` mà không phải chờ hóa đơn hoàn tất.
-- Mỗi đơn chỉ được tạo một hóa đơn hợp lệ, kể cả retry.
-- Sau khi ứng dụng restart, những publication hóa đơn chưa xong phải có thể được khôi phục.
+- The order must be saved successfully before the billing listener runs.
+- Creating an invoice can take several seconds and occasionally hits database errors.
+- The user receives `orderId` without waiting for invoicing to finish.
+- Each order must produce only one valid invoice, even under retries.
+- After an application restart, unfinished invoice publications must be recoverable.
 
-Hãy trả lời:
+Answer the following:
 
-1. `@EventListener` đồng bộ có phù hợp cho việc tạo hóa đơn trong ví dụ không? Vì sao?
-2. `@Async @EventListener` có tự đảm bảo chỉ chạy khi transaction `orders` đã commit không?
-3. So sánh `@Async @TransactionalEventListener(AFTER_COMMIT)` với `@ApplicationModuleListener` về transaction và khả năng chọn executor.
-4. Cần cấu hình gì để tăng khả năng phục hồi khi JVM dừng giữa lúc đơn commit và hóa đơn hoàn tất?
-5. Vì sao cần UNIQUE constraint theo `orderId` nếu đã có Event Publication Registry?
-6. Khi executor queue đầy, hành vi nào cần được kiểm chứng?
-7. Test nào xác minh event đã publish, test nào xác minh hóa đơn đã hoàn tất?
-8. Nếu email xác nhận chỉ được gửi **sau khi hóa đơn được phát hành**, listener thông báo nên nghe event nào?
+1. Is a synchronous `@EventListener` suitable for invoice creation in this scenario? Why?
+2. Does `@Async @EventListener` automatically guarantee execution only after the `orders` transaction commits?
+3. Compare `@Async @TransactionalEventListener(AFTER_COMMIT)` with `@ApplicationModuleListener` regarding transactions and executor selection.
+4. What must be configured to improve recoverability if the JVM stops between order commit and invoice completion?
+5. Why is a UNIQUE constraint on `orderId` still needed if the Event Publication Registry is already used?
+6. When the executor queue is full, what behavior must be verified?
+7. Which test verifies that an event was published, and which test verifies that invoicing completed?
+8. If the confirmation email must be sent **only after the invoice is issued**, which event should the notification listener subscribe to?
 
 <details>
-<summary>Gợi ý đáp án</summary>
+<summary>Answer hints</summary>
 
-1. Thường không phù hợp vì tạo hóa đơn lâu và lỗi phụ có thể ảnh hưởng luồng đặt hàng.
-2. Không. `@Async` chỉ thay đổi cách chạy, không tự chờ transaction commit.
-3. Cả hai có thể xử lý sau commit và async; `@ApplicationModuleListener` còn mang transaction mới theo cấu hình tổ hợp. Với cách viết tường minh, có thể đặt `@Async("orderEventExecutor")` và mở transaction mới tại service xử lý.
-4. Dùng Event Publication Registry với backend bền vững cùng chính sách resubmit/recovery và monitoring phù hợp; test crash/restart.
-5. Vì event có thể được giao lại khi side effect đã thành công nhưng publication chưa ghi completed. Registry không thể tự ngăn tạo hai hóa đơn.
-6. Executor có thể từ chối task hoặc chuyển task về caller tùy policy; không được đánh dấu publication thành công khi xử lý chưa xong, phải có cảnh báo/recovery.
-7. `PublishedEvents` kiểm tra publisher; integration test commit + chờ side effect/registry kiểm tra handler completion.
-8. Nghe `InvoiceIssued` do `billing` công bố khi hóa đơn thực sự được phát hành, thay vì trông đợi thứ tự hai listener `OrderPlaced`.
+1. Usually unsuitable because slow invoice creation and auxiliary failures can impact the order-placement flow.
+2. No. `@Async` only changes how it runs; it does not wait for transaction commit.
+3. Both can run post-commit and asynchronously; `@ApplicationModuleListener` also opens a new transaction via its composed configuration. With the explicit form, you can specify `@Async("orderEventExecutor")` and open a new transaction in the target service.
+4. Use the Event Publication Registry with a durable backend along with a resubmission/recovery policy and appropriate monitoring; test crash/restart scenarios.
+5. Because an event can be redelivered if the side effect succeeded before the publication was marked completed. The registry cannot prevent creating two invoices on its own.
+6. The executor may reject the task or run it on the caller depending on policy; the publication must not be marked successful while unfinished, and alerting/recovery must exist.
+7. `PublishedEvents` tests the publisher; an integration test that commits and waits on the side effect/registry tests handler completion.
+8. Listen to `InvoiceIssued` published by `billing` once the invoice is actually issued, rather than relying on ordering between two `OrderPlaced` listeners.
 
 </details>
 
-## 17. Tổng kết
+## 17. Summary
 
-- **Asynchronous** tách thời gian thực thi listener khỏi publisher; nó không tự tạo transaction đúng thời điểm hoặc bảo đảm durability.
-- Phân biệt rõ `@Async @EventListener` (**có thể chạy trước commit**), `@TransactionalEventListener(AFTER_COMMIT)` (**chờ commit nhưng không mặc định async**) và `@ApplicationModuleListener` (**sau commit, async, transaction mới**).
-- Dùng public event DTO để giữ module boundary; listener chỉ thay đổi dữ liệu và quy tắc do module mình sở hữu.
-- Hạ tầng async cần executor với giới hạn threads/queue, chính sách rejection, timeout và quan sát.
-- Event Publication Registry có persistence và recovery giúp quản lý publication chưa hoàn thành; listener vẫn cần **idempotency và business uniqueness** vì retry có thể giao lặp.
-- Kiểm thử nên bao gồm commit/rollback, async completion, lỗi listener, crash, restart, overload, event duplicate và ordering; phân biệt **publish** với **processing completed**.
+- **Asynchronous** decouples listener execution timing from the publisher; it does not automatically create a well-timed transaction or guarantee durability.
+- Clearly distinguish `@Async @EventListener` (**may run before commit**), `@TransactionalEventListener(AFTER_COMMIT)` (**waits for commit but is not async by default**), and `@ApplicationModuleListener` (**post-commit, async, new transaction**).
+- Use public event DTOs to preserve module boundaries; listeners only mutate data and enforce rules owned by their own module.
+- Async infrastructure requires an executor with bounded threads/queues, rejection policies, timeouts, and observability.
+- An Event Publication Registry with persistence and recovery helps manage incomplete publications; listeners still require **idempotency and business uniqueness** because retries can redeliver events.
+- Testing should cover commit/rollback, async completion, listener errors, crashes, restarts, overload, duplicate events, and ordering; distinguish **published** from **processing completed**.
 
-**Tài liệu tham khảo chính thức:**
+**Official references:**
 
 - [Spring Modulith — Working with Application Events](https://docs.spring.io/spring-modulith/reference/events.html)
 - [Spring Modulith — Testing Application Modules](https://docs.spring.io/spring-modulith/reference/testing.html)

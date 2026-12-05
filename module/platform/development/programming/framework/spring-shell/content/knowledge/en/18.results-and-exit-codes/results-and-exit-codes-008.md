@@ -1,50 +1,50 @@
-# Phạm vi xử lý lỗi chung với xử lý riêng cho một command
+# Global Error Handling Scope vs. Per-Command Handling
 
-Khi một command Spring Shell phát sinh exception, ứng dụng cần quyết định cách chuyển lỗi thành thông báo dễ hiểu và trạng thái kết thúc phù hợp. Có lỗi xuất hiện ở nhiều command, chẳng hạn lỗi kết nối dịch vụ hoặc lỗi xác thực; cũng có lỗi chỉ có ý nghĩa với một thao tác, chẳng hạn không tìm thấy báo cáo cần xuất. Đặt handler đúng phạm vi giúp tái sử dụng quy tắc chung mà vẫn giữ được thông tin riêng của từng command.
+When a Spring Shell command throws an exception, the application must decide how to turn that error into an understandable message and an appropriate exit status. Some errors appear across many commands, such as service connection failures or authentication errors; others only make sense for a single operation, such as a missing report to export. Placing handlers at the right scope lets you reuse shared rules while preserving each command's specific context.
 
-Spring Shell có cơ chế xử lý exception ở phạm vi toàn shell và phạm vi command. API cụ thể thay đổi giữa 3.x và 4.x: dòng 3.x dùng **CommandExceptionResolver** và **CommandHandlingResult**; dòng 4.x dùng **ExitStatusExceptionMapper** và **ExitStatus**. Cần xác định phiên bản trước khi áp dụng ví dụ.
+Spring Shell provides exception-handling mechanisms at both the shell-wide and command-specific scopes. The concrete APIs changed between 3.x and 4.x: the 3.x line uses **CommandExceptionResolver** and **CommandHandlingResult**; the 4.x line uses **ExitStatusExceptionMapper** and **ExitStatus**. Determine your version before applying the examples.
 
-## 1. Chọn phạm vi theo nơi cần áp dụng quy tắc
+## 1. Choosing scope based on where the rule applies
 
-Một handler chung phù hợp với quy tắc có ý nghĩa trên toàn ứng dụng:
+A global handler fits rules that apply across the whole application:
 
-- Dịch exception hạ tầng thành thông báo thống nhất.
-- Che chi tiết nội bộ và trả mã lỗi mặc định.
-- Ghi log hoặc gắn mã tương quan cho lỗi chưa được xử lý.
-- Áp dụng quy ước exit status nhất quán cho nhiều command.
+- Translating infrastructure exceptions into uniform messages.
+- Hiding internal details and returning a default error code.
+- Logging or attaching correlation IDs for unhandled errors.
+- Applying consistent exit status conventions across many commands.
 
-Handler riêng phù hợp khi một command cần diễn giải exception theo ngữ cảnh:
+A dedicated handler fits when one command needs to interpret an exception in context:
 
-- **report export** biến **ReportNotFoundException** thành “Không tìm thấy báo cáo để xuất”.
-- **user delete** biến **UserInUseException** thành thông báo rằng tài khoản vẫn còn tài nguyên phụ thuộc.
-- **backup restore** giải thích lỗi phiên bản snapshot hoặc lỗi checksum theo quy trình khôi phục.
+- **report export** turns **ReportNotFoundException** into "Report to export was not found".
+- **user delete** turns **UserInUseException** into a message explaining that the account still has dependent resources.
+- **backup restore** explains snapshot version mismatches or checksum errors in terms of the recovery workflow.
 
-| Tiêu chí | Handler chung | Handler riêng command |
+| Criterion | Global handler | Per-command handler |
 | --- | --- | --- |
-| Phạm vi | Nhiều hoặc tất cả command trong shell | Một command hoặc một nhóm command liên quan |
-| Mục tiêu | Quy tắc lỗi thống nhất, fallback | Thông báo và mã lỗi sát nghiệp vụ của command |
-| Ví dụ | Lỗi dịch vụ ngoài, lỗi xác thực chung, lỗi không dự kiến | Không tìm thấy báo cáo, tài khoản đang được tham chiếu |
-| Rủi ro nếu dùng sai | Có thể che mất ngữ cảnh cụ thể | Lặp code và tạo cách xử lý không nhất quán |
-| Thứ tự áp dụng | Thường là fallback sau quy tắc hẹp hơn | Có thể được ưu tiên trước handler chung |
+| Scope | Many or all commands in the shell | One command or a group of related commands |
+| Goal | Uniform error rules, fallback | Messages and codes tailored to the command's business logic |
+| Examples | External service errors, general auth errors, unexpected failures | Report not found, account still referenced |
+| Risk if misused | May hide command-specific context | Code duplication and inconsistent handling |
+| Application order | Typically a fallback after narrower rules | Can take precedence before global handlers |
 
-Không nên đưa mọi exception vào một handler chung rồi trả cùng một thông báo. Khi đó người dùng không biết cần sửa đầu vào, kiểm tra quyền, thử lại hay liên hệ quản trị viên. Cũng không nên sao chép cùng một logic hạ tầng vào từng command.
+Do not funnel every exception into one global handler that returns a single generic message. Users then cannot tell whether to fix input, check permissions, retry, or contact an administrator. Likewise, do not duplicate the same infrastructure error handling across every command.
 
-## 2. Phân loại exception trước khi viết handler
+## 2. Classifying exceptions before writing handlers
 
-Hãy xác định exception biểu thị loại vấn đề nào:
+Identify what kind of problem each exception represents:
 
-| Nhóm | Ví dụ | Cách xử lý thường phù hợp |
+| Category | Examples | Typically appropriate handling |
 | --- | --- | --- |
-| Cú pháp và chuyển đổi đầu vào | Thiếu option, số không chuyển được, giá trị enum không hợp lệ | Để parser/resolver mặc định báo lỗi sử dụng command; giữ mã lỗi usage |
-| Validation dữ liệu | Giá trị ngoài miền hợp lệ hoặc vi phạm constraint | Nêu trường và điều kiện hợp lệ; yêu cầu người dùng sửa đầu vào |
-| Quy tắc nghiệp vụ | Tài khoản không tồn tại, trạng thái không cho phép xóa | Thông báo nghiệp vụ cụ thể; không retry mù quáng |
-| Hạ tầng có thể tạm thời | Timeout, dịch vụ từ xa tạm ngừng, lỗi kết nối | Thông báo dịch vụ và hướng thử lại; chỉ retry khi thao tác an toàn |
-| Quyền truy cập | Không có quyền đọc hoặc cập nhật tài nguyên | Thông báo thao tác bị từ chối; không tiết lộ dữ liệu nhạy cảm |
-| Lỗi lập trình hoặc lỗi không dự kiến | Null dereference, invariant bị phá vỡ | Mã lỗi chung, log stack trace phía ứng dụng và mã tương quan |
+| Syntax and input conversion | Missing option, unparseable number, invalid enum value | Let the parser/default resolver report a command usage error; preserve usage error code |
+| Data validation | Value outside allowed range or constraint violation | State the field and valid constraint; ask the user to fix input |
+| Business rules | Account does not exist, state does not allow deletion | Specific business message; do not blindly retry |
+| Potentially transient infrastructure | Timeout, remote service temporarily down, connection error | Service message and retry guidance; retry only when the operation is safe |
+| Access permissions | Lacking permission to read or update a resource | Operation denied message; do not leak sensitive details |
+| Programming or unexpected bugs | Null dereference, broken invariant | Generic error code, log full stack trace server-side, and provide a correlation ID |
 
-Nên dùng exception có kiểu riêng cho lỗi nghiệp vụ thay vì dựa vào việc so khớp chuỗi message. Kiểu exception ổn định hơn khi nội dung thông báo được dịch hoặc chỉnh sửa.
+Use dedicated typed exceptions for business errors instead of matching message strings. Exception types remain stable even when message text is translated or reworded.
 
-Ví dụ các exception:
+Example exceptions:
 
 ```java
 public class ReportNotFoundException extends RuntimeException {
@@ -60,13 +60,13 @@ public class RemoteServiceUnavailableException extends RuntimeException {
 }
 ```
 
-Thông điệp của exception có thể chứa thông tin kỹ thuật để log, vì vậy handler cần tạo thông báo dành cho người dùng từ loại exception và dữ liệu an toàn. Tránh đưa nguyên văn thông tin nhạy cảm, token, câu truy vấn hoặc đường dẫn nội bộ ra terminal.
+An exception's message may contain technical details meant for logs, so handlers should build user-facing messages from the exception type and safe fields. Avoid printing sensitive data, tokens, queries, or internal file paths directly to the terminal.
 
-## 3. Cơ chế xử lý chung trong Spring Shell 3.x
+## 3. Global handling mechanism in Spring Shell 3.x
 
-Trong mô hình command registration của Spring Shell 3.x, **CommandExceptionResolver** là một functional interface nhận **Exception** và trả về **CommandHandlingResult**. Kết quả có thể chứa thông báo cùng exit code. Resolver có thể đăng ký thành Spring bean để áp dụng chung hoặc gắn vào một **CommandRegistration** cụ thể.
+In Spring Shell 3.x's command registration model, **CommandExceptionResolver** is a functional interface accepting an **Exception** and returning a **CommandHandlingResult**. The result can carry both a message and an exit code. A resolver can be registered as a Spring bean for global use or attached to a specific **CommandRegistration**.
 
-Resolver chung có thể được viết như sau:
+A global resolver can be written as follows:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -84,7 +84,7 @@ public class ShellErrorConfiguration {
         return exception -> {
             if (exception instanceof RemoteServiceUnavailableException) {
                 return CommandHandlingResult.of(
-                        "Dịch vụ hiện không khả dụng. Hãy thử lại sau.",
+                        "Service is currently unavailable. Please try again later.",
                         4
                 );
             }
@@ -94,13 +94,13 @@ public class ShellErrorConfiguration {
 }
 ```
 
-Phương thức **resolve** trả về **null** khi resolver không xử lý exception đó. Spring Shell tiếp tục chuỗi resolver và cho phép handler khác hoặc xử lý mặc định quyết định kết quả. Khi đã nhận diện exception, resolver trả **CommandHandlingResult** để cung cấp thông báo và mã kết thúc.
+The **resolve** method returns **null** when the resolver does not handle that exception. Spring Shell continues down the resolver chain, letting another handler or default handling decide the outcome. Once an exception is recognized, the resolver returns a **CommandHandlingResult** supplying the message and exit code.
 
-Các resolver mặc định của Spring Shell xử lý những lỗi phổ biến, bao gồm lỗi phân tích command. Có thể dùng **@Order** hoặc **Ordered** để kiểm soát thứ tự tương đối của resolver tùy chỉnh với các resolver khác. Không nên tạo resolver chung bắt mọi **Exception** và luôn trả một kết quả; làm vậy sẽ ngăn các resolver chuyên biệt và xử lý mặc định có cơ hội chạy.
+Spring Shell's default resolvers handle common errors, including command parsing errors. You can use **@Order** or **Ordered** to control the relative order of custom resolvers against others. Do not create a global resolver that catches every **Exception** and always returns a result; doing so blocks specialized resolvers and default handling from running.
 
-## 4. Gắn resolver riêng vào một command trong Spring Shell 3.x
+## 4. Attaching a dedicated resolver to a command in Spring Shell 3.x
 
-Nếu chỉ một command cần cách xử lý đặc thù, có thể gắn resolver trực tiếp vào **CommandRegistration**:
+If only one command needs specialized handling, attach a resolver directly to **CommandRegistration**:
 
 ```java
 import org.springframework.shell.command.CommandExceptionResolver;
@@ -110,7 +110,7 @@ import org.springframework.shell.command.CommandRegistration;
 CommandExceptionResolver exportResolver = exception -> {
     if (exception instanceof ReportNotFoundException) {
         return CommandHandlingResult.of(
-                "Không tìm thấy báo cáo. Kiểm tra mã báo cáo rồi thử lại.",
+                "Report not found. Check the report ID and try again.",
                 3
         );
     }
@@ -125,15 +125,15 @@ CommandRegistration exportCommand = CommandRegistration.builder()
         .build();
 ```
 
-Đoạn code tập trung minh họa phần cấu hình error handling; khi hoàn thiện command, bổ sung các option, mô tả và executor theo nghiệp vụ của ứng dụng.
+This snippet focuses on illustrating the error-handling configuration; when completing the command, add options, descriptions, and the executor per your application's logic.
 
-Trong chuỗi xử lý của Spring Shell 3.x, resolver gắn với command được xét trước resolver toàn cục. Vì vậy, command có thể xử lý **ReportNotFoundException** bằng thông báo phù hợp; nếu exception không thuộc phạm vi đó, resolver trả **null** để quy tắc chung tiếp tục xử lý.
+In Spring Shell 3.x's processing chain, command-attached resolvers are evaluated before global resolvers. Thus, the command can handle **ReportNotFoundException** with an appropriate message; if the exception falls outside its scope, the resolver returns **null** so global rules can continue processing.
 
-Mô hình này hữu ích khi một exception chỉ có ý nghĩa với một command, hoặc khi command cần mã lỗi riêng cho hệ thống gọi tự động. Không nên gắn cùng một resolver vào từng command nếu nó chỉ chứa quy tắc hạ tầng chung; hãy đăng ký thành bean toàn shell.
+This model is useful when an exception only makes sense for one command, or when a command needs a dedicated error code for an automation caller. Do not attach the same resolver to every command if it only holds general infrastructure rules; register it as a shell-wide bean instead.
 
-## 5. Dùng @ExceptionResolver trong mô hình annotation 3.x
+## 5. Using @ExceptionResolver in the 3.x annotation model
 
-Với mô hình legacy dùng **@ShellComponent** và **@ShellMethod**, có thể khai báo phương thức **@ExceptionResolver** trong component chứa command. Phương thức này xử lý exception phát sinh từ các command method thuộc component đó:
+In the legacy model using **@ShellComponent** and **@ShellMethod**, you can declare **@ExceptionResolver** methods inside the component containing the commands. These methods handle exceptions thrown by command methods in that component:
 
 ```java
 import org.springframework.shell.standard.ShellComponent;
@@ -144,7 +144,7 @@ import org.springframework.shell.command.CommandHandlingResult;
 @ShellComponent
 public class ReportCommands {
 
-    @ShellMethod(key = "report export", value = "Xuất một báo cáo.")
+    @ShellMethod(key = "report export", value = "Export a report.")
     public String export(String reportId) {
         return reportService.export(reportId);
     }
@@ -152,28 +152,28 @@ public class ReportCommands {
     @ExceptionResolver
     CommandHandlingResult handleMissingReport(ReportNotFoundException ex) {
         return CommandHandlingResult.of(
-                "Không tìm thấy báo cáo cần xuất.",
+                "Report to export was not found.",
                 3
         );
     }
 }
 ```
 
-**@ExceptionResolver** có thể giới hạn loại exception bằng giá trị annotation hoặc suy ra từ kiểu tham số của method. Nên khai báo kiểu exception cụ thể trong tham số để Spring Shell chọn đúng handler. Khi có nhiều handler khớp, exception gần nhất với loại được ném thường được ưu tiên; exception ở cause lồng bên trong cũng có thể được xét.
+**@ExceptionResolver** can restrict exception types via the annotation value or infer them from the method parameter type. Declare a specific exception type in the parameter so Spring Shell picks the right handler. When multiple handlers match, the exception closest to the thrown type normally takes precedence; nested causes can also be considered.
 
-Phạm vi của phương thức annotation này là component command tương ứng. Nếu muốn xử lý exception dùng chung cho nhiều component, hãy dùng cơ chế resolver bean toàn shell của 3.x thay vì sao chép một method **@ExceptionResolver** vào từng component.
+The scope of this annotated method is the corresponding command component. If you want shared exception handling across multiple components, use 3.x's shell-wide resolver bean mechanism rather than copying an **@ExceptionResolver** method into every component.
 
-Phương thức resolver có thể trả về:
+Resolver methods can return:
 
-- **CommandHandlingResult**: kiểm soát cả thông báo và exit code.
-- **String**: ghi nội dung ra shell; nếu không đặt mã khác, exit code theo tài liệu là **1**.
-- **void**: xem exception đã được xử lý; nếu cần ghi nội dung, có thể nhận **Terminal** và dùng **@ExitCode** để đặt mã.
+- **CommandHandlingResult**: controls both message and exit code.
+- **String**: writes content to the shell; unless another code is set, the documented exit code is **1**.
+- **void**: treats the exception as handled; to write content, it can accept **Terminal** and use **@ExitCode** to set the code.
 
-Không nên trả về **void** nếu mục tiêu là để exception tiếp tục đi tới handler khác. Một phương thức resolver đã nhận xử lý exception sẽ kết thúc nhánh xử lý tương ứng.
+Do not return **void** if your intention is for the exception to continue to another handler. A resolver method that accepts and handles the exception concludes that handling branch.
 
-## 6. Cơ chế xử lý theo command trong Spring Shell 4.x
+## 6. Per-command handling in Spring Shell 4.x
 
-Spring Shell 4.x dùng **ExitStatusExceptionMapper** để chuyển exception thành **ExitStatus**. Mapper là một hàm nhận **Exception** và trả về mã cùng mô tả trạng thái của command.
+Spring Shell 4.x uses **ExitStatusExceptionMapper** to convert exceptions into **ExitStatus**. A mapper is a function taking an **Exception** and returning a command status code and description.
 
 ```java
 import org.springframework.shell.core.command.ExitStatus;
@@ -188,18 +188,18 @@ public class ReportExportExceptionMapper implements ExitStatusExceptionMapper {
         if (exception instanceof ReportNotFoundException) {
             return new ExitStatus(
                     3,
-                    "Không tìm thấy báo cáo cần xuất."
+                    "Report to export was not found."
             );
         }
         return new ExitStatus(
                 1,
-                "Không thể xuất báo cáo do lỗi không dự kiến."
+                "Unable to export report due to an unexpected error."
         );
     }
 }
 ```
 
-Gắn mapper với command bằng tên bean trong **@Command**:
+Attach the mapper to a command by bean name in **@Command**:
 
 ```java
 import org.springframework.shell.core.command.annotation.Command;
@@ -217,7 +217,7 @@ public class ReportCommands {
 
     @Command(
         name = "report export",
-        description = "Xuất một báo cáo.",
+        description = "Export a report.",
         exitStatusExceptionMapper = "reportExportExceptionMapper"
     )
     public String export(
@@ -227,11 +227,11 @@ public class ReportCommands {
 }
 ```
 
-**ExitStatusExceptionMapper** phải là Spring bean để được tham chiếu trong annotation. Với command đăng ký bằng Java builder, có thể gắn trực tiếp mapper qua **Command.Builder.exitStatusExceptionMapper(...)**.
+**ExitStatusExceptionMapper** must be a Spring bean to be referenced in the annotation. For commands registered with the Java builder, attach the mapper directly via **Command.Builder.exitStatusExceptionMapper(...)**.
 
-### Dùng một mapper chung cho nhiều command
+### Reusing a shared mapper across multiple commands
 
-Nếu nhiều command cần cùng một chính sách, có thể tạo một mapper bean dùng chung rồi tham chiếu tên bean đó trong từng **@Command**. Mỗi command vẫn khai báo rõ mapper đang sử dụng:
+If multiple commands need the same policy, create one shared mapper bean and reference its bean name in each **@Command**. Each command still declares explicitly which mapper it uses:
 
 ```java
 @Command(
@@ -251,136 +251,136 @@ public String listProjects() {
 }
 ```
 
-Đây là cách tái sử dụng một chính sách chung trong API 4.x. Tài liệu 4.x mô tả mapper được gắn vào từng command bằng thuộc tính **exitStatusExceptionMapper** hoặc builder; không nên giả định bean mapper tự động trở thành một chuỗi fallback toàn cục giống **CommandExceptionResolver** của 3.x.
+This is how you reuse a common policy in the 4.x API. The 4.x documentation describes attaching mappers per command via the **exitStatusExceptionMapper** attribute or builder; do not assume a mapper bean automatically acts as a global fallback chain like 3.x's **CommandExceptionResolver**.
 
-Nếu một command cần quy tắc riêng, tạo mapper riêng và gắn tên bean riêng vào command đó. Giữ mapper dùng chung cho các lỗi phổ quát như lỗi kết nối hoặc lỗi không dự kiến.
+If one command needs dedicated rules, create a dedicated mapper and attach its bean name to that command. Reserve shared mappers for universal errors such as connection failures or unexpected errors.
 
-## 7. So sánh phạm vi và API giữa 3.x với 4.x
+## 7. Comparing scope and APIs between 3.x and 4.x
 
-| Nội dung | Spring Shell 3.x | Spring Shell 4.x |
+| Topic | Spring Shell 3.x | Spring Shell 4.x |
 | --- | --- | --- |
-| Kiểu xử lý exception | **CommandExceptionResolver** | **ExitStatusExceptionMapper** |
-| Kết quả | **CommandHandlingResult** chứa message/exit code | **ExitStatus** chứa code/description |
-| Xử lý chung | Đăng ký resolver bean trong application context | Tạo mapper bean dùng chung và tham chiếu trong từng command |
-| Xử lý riêng | Resolver trên **CommandRegistration**; hoặc **@ExceptionResolver** trong **@ShellComponent** | **@Command(exitStatusExceptionMapper = "beanName")** hoặc **Command.Builder** |
-| Thứ tự | Resolver gắn command được xét trước resolver global; resolver chain có precedence | Mapper được chọn theo command; không giả định có global resolver chain giống 3.x |
-| Cách bỏ qua exception | Resolver trả **null** để nhường xử lý tiếp | Mapper trả **ExitStatus**; thiết kế mapper để phân loại các exception mà command cần xử lý |
+| Exception handler type | **CommandExceptionResolver** | **ExitStatusExceptionMapper** |
+| Result | **CommandHandlingResult** containing message/exit code | **ExitStatus** containing code/description |
+| Global handling | Register a resolver bean in the application context | Create a shared mapper bean and reference it in each command |
+| Per-command handling | Resolver on **CommandRegistration**; or **@ExceptionResolver** in **@ShellComponent** | **@Command(exitStatusExceptionMapper = "beanName")** or **Command.Builder** |
+| Ordering | Command-attached resolvers run before global resolvers; resolver chain has precedence | Mapper is selected per command; do not assume a 3.x-style global resolver chain |
+| Skipping an exception | Resolver returns **null** to delegate onward | Mapper returns **ExitStatus**; design the mapper to classify the exceptions the command handles |
 
-Khi nâng cấp, không thể chỉ đổi tên **CommandExceptionResolver** thành **ExitStatusExceptionMapper**. Cần chuyển logic tạo **CommandHandlingResult** sang **ExitStatus**, đồng thời thay cách đăng ký global/per-command theo mô hình command của 4.x.
+When upgrading, you cannot merely rename **CommandExceptionResolver** to **ExitStatusExceptionMapper**. You must migrate **CommandHandlingResult** creation to **ExitStatus** and switch global/per-command registration to match the 4.x command model.
 
-## 8. Phân biệt command exit status và mã thoát của tiến trình
+## 8. Distinguishing command exit status from process exit code
 
-Mã kết quả của command và mã thoát của JVM là hai khái niệm cần kiểm tra riêng.
+A command's result code and the JVM exit code are two concepts that must be tested separately.
 
-Trong Spring Shell 3.x, **CommandHandlingResult.exitCode()** chỉ có ý nghĩa khi shell chạy ở chế độ non-interactive. Mặc định được tài liệu 3.4 mô tả:
+In Spring Shell 3.x, **CommandHandlingResult.exitCode()** only matters when the shell runs in non-interactive mode. The defaults documented in 3.4 are:
 
-| Tình huống | Exit code mặc định |
+| Scenario | Default exit code |
 | --- | ---: |
-| Lỗi phân tích option/command | **2** |
-| Lỗi chung | **1** |
-| Thành công | **0** |
+| Option/command parsing error | **2** |
+| General error | **1** |
+| Success | **0** |
 
-Trong phiên interactive, shell tiếp tục nhận lệnh sau khi hiển thị lỗi; không nên xem exit code của một command là mã thoát tiến trình tại thời điểm đó.
+In an interactive session, the shell keeps accepting commands after displaying an error; a command's exit code should not be treated as a process exit code at that moment.
 
-Trong Spring Shell 4.x, **ExitStatus** biểu diễn trạng thái của command. Tài liệu nêu rõ command status tách biệt với JVM process exit code; chỉ cấu hình **ExitStatusExceptionMapper** không tự cấu hình mã thoát của tiến trình. Nếu CI/CD cần mã thoát của process, hãy cấu hình và kiểm thử riêng cơ chế kết thúc ứng dụng/runner của Spring Boot.
+In Spring Shell 4.x, **ExitStatus** represents the command's status. The documentation states that command status is separate from the JVM process exit code; configuring **ExitStatusExceptionMapper** alone does not configure the process exit code. If CI/CD needs a process exit code, configure and test Spring Boot's application-exit/runner mechanism separately.
 
-Vì vậy, khi thiết kế CLI cho automation:
+Therefore, when designing a CLI for automation:
 
-- Chọn một quy ước mã lỗi ổn định cho command.
-- Phân biệt lỗi sử dụng command với lỗi nghiệp vụ và lỗi hệ thống.
-- Kiểm tra mã thoát thực tế của process bằng shell hoặc CI runner ở phiên bản triển khai.
-- Không giả định rằng một mapper trả code **3** thì mọi cách khởi chạy đều tự trả process exit code **3**.
+- Choose a stable error code convention for commands.
+- Distinguish command usage errors from business errors and system errors.
+- Verify the actual process exit code using the shell or CI runner on the target deployment version.
+- Do not assume that a mapper returning code **3** causes every launch mode to automatically exit the process with code **3**.
 
-## 9. Thiết kế mã lỗi có thể dùng trong automation
+## 9. Designing error codes usable in automation
 
-Mã lỗi nên ổn định theo loại vấn đề, không phụ thuộc nội dung message. Một quy ước đơn giản:
+Error codes should stay stable by problem category rather than depending on message wording. A simple convention:
 
-| Mã | Ý nghĩa gợi ý | Hành động của hệ thống gọi |
+| Code | Suggested meaning | Caller action |
 | ---: | --- | --- |
-| **0** | Thành công | Tiếp tục bước kế tiếp |
-| **1** | Lỗi không dự kiến | Dừng workflow và kiểm tra log |
-| **2** | Cú pháp hoặc cách sử dụng không hợp lệ | Sửa command/option |
-| **3** | Tài nguyên nghiệp vụ không tồn tại hoặc trạng thái không phù hợp | Kiểm tra ID hoặc trạng thái dữ liệu |
-| **4** | Dịch vụ phụ thuộc tạm thời không khả dụng | Có thể retry theo chính sách |
-| **5** | Không đủ quyền thực hiện | Kiểm tra danh tính và quyền truy cập |
+| **0** | Success | Proceed to the next step |
+| **1** | Unexpected error | Stop the workflow and inspect logs |
+| **2** | Invalid syntax or usage | Fix command/options |
+| **3** | Business resource does not exist or invalid state | Check ID or data state |
+| **4** | Dependent service temporarily unavailable | May retry according to policy |
+| **5** | Insufficient permissions | Check identity and access rights |
 
-Đây là quy ước của ứng dụng, không phải toàn bộ mã mặc định bắt buộc của Spring Shell. Hãy ghi lại mã trong tài liệu CLI và giữ nguyên ý nghĩa qua các phiên bản để script không phải thay đổi theo nội dung thông báo.
+This is an application convention, not a complete list of mandatory Spring Shell defaults. Document the codes in your CLI documentation and preserve their meaning across releases so scripts never break due to message changes.
 
-Chỉ retry những lỗi được xác định là tạm thời và thao tác có tính idempotent hoặc có cơ chế chống thực thi trùng. Không retry lỗi cú pháp, không tìm thấy tài nguyên hoặc không đủ quyền một cách tự động.
+Only retry errors identified as transient when the operation is idempotent or protected against duplicate execution. Never automatically retry syntax errors, missing-resource errors, or permission failures.
 
-## 10. Quy tắc thiết kế handler chung và handler riêng
+## 10. Rules for designing global vs. per-command handlers
 
-Một cách tổ chức dễ bảo trì:
+A maintainable organization:
 
-1. Command/service ném exception có kiểu rõ ràng.
-2. Handler riêng chuyển exception đặc thù thành thông báo nghiệp vụ ngắn.
-3. Handler chung chuyển lỗi hạ tầng đã biết thành thông báo thống nhất.
-4. Exception chưa nhận diện đi qua xử lý mặc định hoặc thành lỗi chung có mã tương quan.
-5. Log nội bộ giữ stack trace và thông tin chẩn đoán đã lọc.
+1. Commands/services throw clearly typed exceptions.
+2. Per-command handlers turn specialized exceptions into concise business messages.
+3. Global handlers turn known infrastructure errors into uniform messages.
+4. Unrecognized exceptions go to default fallback handling or become a general error with a correlation ID.
+5. Internal logs retain stack traces and sanitized diagnostic data.
 
-Handler nên làm nhiệm vụ chuyển đổi lỗi thành kết quả trình bày. Tránh đặt logic nghiệp vụ như xóa dữ liệu, retry dài hoặc cập nhật trạng thái domain trong exception resolver. Khi cần khôi phục, hãy đặt logic đó trong service/orchestrator trước khi exception đi đến lớp hiển thị.
+Handlers should focus on converting errors into presentation results. Avoid putting business logic such as deleting data, long retries, or updating domain state inside an exception resolver. When recovery is needed, place that logic in the service/orchestrator before an exception reaches the presentation layer.
 
-Không nên:
+Avoid:
 
-- Bắt **Exception** ở từng command rồi chỉ in **getMessage()** và trả thành công.
-- Trả exit code **0** cho một lỗi chỉ vì đã hiển thị thông báo.
-- Nuốt exception khiến CI tưởng rằng workflow đã thành công.
-- Đưa stack trace, SQL, token hoặc đường dẫn bí mật ra terminal.
-- Dùng cùng một mã lỗi cho tất cả trường hợp nếu automation cần phân biệt cách xử lý.
-- Để handler chung bắt trước mọi exception và ngăn handler riêng chạy.
+- Catching **Exception** in every command, printing **getMessage()**, and returning success.
+- Returning exit code **0** for an error merely because a message was displayed.
+- Swallowing exceptions so CI assumes the workflow succeeded.
+- Printing stack traces, SQL, tokens, or secret paths to the terminal.
+- Using the same error code for every case when automation needs to branch differently.
+- Letting a global handler intercept every exception before per-command handlers can run.
 
-## 11. Kiểm thử thứ tự và phạm vi handler
+## 11. Testing handler order and scope
 
-Hãy kiểm thử không chỉ nội dung thông báo mà cả resolver nào đã xử lý exception và mã kết quả được tạo ra.
+Test not only message content, but also which resolver handled the exception and what status code was produced.
 
-**Kiểm thử resolver chung:**
+**Testing a global resolver:**
 
-- Exception hạ tầng đã biết tạo đúng thông báo và mã lỗi.
-- Exception không thuộc phạm vi trả **null** trong mô hình resolver chain 3.x.
-- Exception không dự kiến đi tới fallback phù hợp.
-- Resolver không làm lộ message hoặc dữ liệu nhạy cảm.
+- Known infrastructure exceptions produce the right message and error code.
+- Out-of-scope exceptions return **null** in the 3.x resolver chain model.
+- Unexpected exceptions reach the appropriate fallback.
+- The resolver does not leak sensitive messages or data.
 
-**Kiểm thử resolver riêng command:**
+**Testing a per-command resolver:**
 
-- **report export** xử lý **ReportNotFoundException** bằng thông báo riêng.
-- Exception không thuộc command đó được nhường cho resolver chung trong 3.x.
-- Command khác không bị áp dụng nhầm thông báo đặc thù của **report export**.
-- Với 4.x, command tham chiếu đúng mapper bean và trả **ExitStatus** như mong đợi.
+- **report export** handles **ReportNotFoundException** with its tailored message.
+- Exceptions outside that command's scope are delegated to the global resolver in 3.x.
+- Other commands do not accidentally receive **report export**'s specialized message.
+- In 4.x, the command references the right mapper bean and returns the expected **ExitStatus**.
 
-**Kiểm thử mã thoát:**
+**Testing exit codes:**
 
-- Thành công trả mã **0**.
-- Lỗi cú pháp và lỗi nghiệp vụ có mã khác nhau theo quy ước.
-- Chạy non-interactive và xác nhận process exit code thực tế.
-- Chạy interactive và xác nhận shell vẫn tiếp tục nhận command sau lỗi.
-- Với 4.x, xác nhận riêng command status và process exit code.
+- Success returns code **0**.
+- Syntax errors and business errors yield distinct codes per convention.
+- Run non-interactively and confirm the actual process exit code.
+- Run interactively and confirm the shell continues accepting commands after an error.
+- In 4.x, verify command status and process exit code independently.
 
-Ví dụ bảng ca kiểm thử:
+Example test-case matrix:
 
-| Command | Exception | Handler mong đợi | Kết quả |
+| Command | Exception | Expected handler | Outcome |
 | --- | --- | --- | --- |
-| **report export** | **ReportNotFoundException** | Handler riêng của export | Thông báo báo cáo không tồn tại, mã **3** |
-| **report export** | **RemoteServiceUnavailableException** | Handler chung | Thông báo dịch vụ tạm thời không khả dụng, mã **4** |
-| **user list** | **RemoteServiceUnavailableException** | Handler chung | Cùng thông báo và mã **4** |
-| **user list** | Exception không dự kiến | Fallback chung/default | Thông báo lỗi chung, mã **1** |
-| **report export** | Sai option hoặc thiếu option | Parser/default resolver | Thông báo cách sử dụng, mã usage |
+| **report export** | **ReportNotFoundException** | Export-specific handler | Report not found message, code **3** |
+| **report export** | **RemoteServiceUnavailableException** | Global handler | Service temporarily unavailable message, code **4** |
+| **user list** | **RemoteServiceUnavailableException** | Global handler | Same message and code **4** |
+| **user list** | Unexpected exception | Global/default fallback | Generic error message, code **1** |
+| **report export** | Invalid or missing option | Parser/default resolver | Usage message, usage code |
 
-## 12. Checklist triển khai
+## 12. Implementation checklist
 
-- Xác định phiên bản Spring Shell trước khi chọn API.
-- Phân loại exception theo cú pháp, validation, nghiệp vụ, hạ tầng và lỗi không dự kiến.
-- Dùng handler chung cho chính sách áp dụng rộng.
-- Dùng handler riêng khi command cần thông báo hoặc mã lỗi đặc thù.
-- Với 3.x, đăng ký **CommandExceptionResolver** bean hoặc resolver trên **CommandRegistration**.
-- Với legacy annotation 3.x, giới hạn **@ExceptionResolver** trong component phù hợp.
-- Với 4.x, gắn **ExitStatusExceptionMapper** bean vào từng command qua annotation hoặc builder.
-- Trong resolver chain 3.x, trả **null** khi không xử lý để nhường handler tiếp theo.
-- Giữ nguyên exception chưa biết để fallback ghi log và trả lỗi chung.
-- Không để handler nuốt lỗi rồi báo thành công.
-- Tách command exit status khỏi process exit code, đặc biệt trong 4.x.
-- Kiểm thử thứ tự resolver, nội dung thông báo, mã lỗi và hành vi interactive/non-interactive.
+- Identify your Spring Shell version before choosing APIs.
+- Classify exceptions into syntax, validation, business, infrastructure, and unexpected errors.
+- Use global handlers for broadly applicable policies.
+- Use dedicated handlers when a command needs tailored messages or error codes.
+- In 3.x, register a **CommandExceptionResolver** bean or attach a resolver on **CommandRegistration**.
+- In legacy 3.x annotations, scope **@ExceptionResolver** within the appropriate component.
+- In 4.x, attach an **ExitStatusExceptionMapper** bean to each command via annotation or builder.
+- In a 3.x resolver chain, return **null** when unhandled to pass to the next handler.
+- Preserve unknown exceptions for fallback logging and generic error reporting.
+- Never let a handler swallow an error and report success.
+- Separate command exit status from process exit code, especially in 4.x.
+- Test resolver order, message content, error codes, and interactive/non-interactive behavior.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Shell 3.4 — Exception Handling](https://docs.spring.io/spring-shell/reference/3.4/commands/exceptionhandling/index.html)
 - [Spring Shell 3.4 — Exception Resolving](https://docs.spring.io/spring-shell/reference/3.4/commands/exceptionhandling/resolving.html)

@@ -1,99 +1,99 @@
-# Khi nào cần dữ liệu có cấu trúc thay cho văn bản tự do
+# When Structured Data Is Needed Instead of Free Text
 
-## Mục tiêu bài học
+## Learning Objectives
 
-Sau bài học này, bạn có thể:
+After this lesson, you can:
 
-- Phân biệt đầu ra văn bản tự do với đầu ra có cấu trúc.
-- Nhận biết khi nào ứng dụng cần các trường dữ liệu rõ ràng để xử lý tiếp.
-- Chọn giữa văn bản, JSON và kiểu Java dựa trên mục đích sử dụng.
-- Dùng Spring AI `ChatClient` để chuyển phản hồi thành đối tượng Java.
-- Thiết kế schema, kiểm tra dữ liệu và xử lý kết quả không hợp lệ hoặc thiếu thông tin.
-- Đánh giá lợi ích và giới hạn của structured output trong quy trình nghiệp vụ.
+- Distinguish free-text output from structured output.
+- Recognize when an application needs explicit data fields for downstream processing.
+- Choose between plain text, JSON, and Java types based on the intended use.
+- Use Spring AI `ChatClient` to convert responses into Java objects.
+- Design schemas, validate data, and handle invalid or missing information.
+- Evaluate the benefits and limitations of structured output in business workflows.
 
-## Hai kiểu đầu ra phục vụ hai nhu cầu khác nhau
+## Two Output Types Serving Two Different Needs
 
-Khi người dùng hỏi “Dependency injection trong Spring là gì?”, một đoạn giải thích tự nhiên thường là kết quả phù hợp. Người đọc cần câu trả lời dễ hiểu, có ví dụ và có thể hỏi tiếp. Không cần ép câu trả lời thành một object với nhiều trường.
+When a user asks "What is dependency injection in Spring?", a natural-language explanation is usually the right result. The reader needs an understandable answer with examples and the ability to ask follow-up questions. There is no need to force the answer into an object with multiple fields.
 
-Ngược lại, nếu ứng dụng cần phân loại ticket để định tuyến đến hàng đợi hỗ trợ, một đoạn văn như “Đây có vẻ là vấn đề thanh toán và có mức độ ưu tiên cao” khó xử lý tự động. Hệ thống cần những giá trị rõ ràng như `category=BILLING`, `urgency=HIGH` và `needsReview=false`.
+Conversely, if an application needs to classify a ticket for routing to a support queue, a paragraph like "This looks like a billing issue and has high priority" is difficult to process automatically. The system needs explicit values such as `category=BILLING`, `urgency=HIGH`, and `needsReview=false`.
 
-Văn bản tự do phù hợp khi kết quả chủ yếu dành cho con người đọc. Đầu ra có cấu trúc phù hợp khi phần mềm cần đọc, kiểm tra, lưu trữ, so sánh hoặc đưa kết quả vào bước tiếp theo.
+Free text fits when the output is mainly meant for human reading. Structured output fits when software needs to read, validate, store, compare, or pass the result into the next step.
 
-Structured output không làm model hiểu đúng hơn một cách tự động. Nó giúp định nghĩa hình dạng kết quả và đơn giản hóa việc chuyển đổi, nhưng ứng dụng vẫn phải xác minh dữ liệu có đúng và có căn cứ hay không.
+Structured output does not automatically make a model reason more accurately. It defines the shape of the result and simplifies conversion, but the application must still verify whether the data is accurate and grounded.
 
-## Khi nào nên dùng văn bản tự do?
+## When Should Free Text Be Used?
 
-Văn bản tự do thường là lựa chọn tốt khi:
+Free text is usually a good choice when:
 
-- Người dùng cần giải thích, hướng dẫn, brainstorming hoặc trao đổi nhiều lượt.
-- Câu trả lời có cấu trúc linh hoạt, khó xác định trước thành các trường cố định.
-- Giá trị chính nằm ở cách diễn đạt, lập luận hoặc ví dụ.
-- Kết quả được đọc trực tiếp và không điều khiển một thao tác tự động.
-- Một schema cứng sẽ làm mất ngữ cảnh hoặc khiến nội dung trở nên gượng ép.
+- Users need explanations, guidance, brainstorming, or multi-turn conversations.
+- The answer has a flexible structure that is hard to predefine as fixed fields.
+- The main value lies in phrasing, reasoning, or examples.
+- The result is read directly and does not drive an automated operation.
+- A rigid schema would strip away context or make the content feel unnatural.
 
-Ví dụ:
+Example:
 
 ```java
 String explanation = chatClient.prompt()
-    .system("Giải thích kỹ thuật bằng tiếng Việt, có ví dụ ngắn.")
-    .user("Vì sao Spring thường khuyến nghị constructor injection?")
+    .system("Explain technical concepts clearly in English, with a short example.")
+    .user("Why does Spring commonly recommend constructor injection?")
     .call()
     .content();
 ```
 
-Ở đây, một chuỗi là đủ. Nếu cố chuyển mọi câu trả lời thành JSON có các trường `title`, `summary`, `example`, `warning`, ứng dụng có thể làm phức tạp một tác vụ vốn đơn giản.
+Here, a string is enough. Trying to turn every answer into JSON with fields like `title`, `summary`, `example`, and `warning` can overcomplicate an inherently simple task.
 
-## Khi nào nên dùng dữ liệu có cấu trúc?
+## When Should Structured Data Be Used?
 
-Structured output hữu ích khi kết quả cần đi qua một hợp đồng dữ liệu ổn định:
+Structured output is useful when the result needs to pass through a stable data contract:
 
-- **Định tuyến:** chọn một nhóm, trạng thái hoặc loại yêu cầu từ tập giá trị được phép.
-- **Trích xuất:** lấy tên, ngày, số tiền, mã tham chiếu hoặc thuộc tính từ văn bản/tài liệu.
-- **Tự động hóa workflow:** tạo các trường đầu vào cho bước xử lý kế tiếp.
-- **Lưu trữ:** ghi dữ liệu vào database theo cột hoặc entity.
-- **Tích hợp API:** trả một response có schema rõ ràng cho hệ thống khác.
-- **Đánh giá:** so sánh các trường kết quả với nhãn hoặc tiêu chí kiểm thử.
-- **Tổng hợp:** gộp kết quả của nhiều tài liệu hoặc nhiều lần gọi theo cùng một cấu trúc.
+- **Routing:** select a group, status, or request type from a set of allowed values.
+- **Extraction:** pull names, dates, amounts, reference codes, or attributes from text/documents.
+- **Workflow automation:** generate input fields for the next processing step.
+- **Storage:** write data to a database by column or entity.
+- **API integration:** return a response with a well-defined schema to another system.
+- **Evaluation:** compare result fields against labels or test criteria.
+- **Aggregation:** combine results from multiple documents or multiple calls under the same structure.
 
-Ví dụ, hệ thống nhận yêu cầu hỗ trợ và cần kết quả để chọn hàng đợi:
+For example, a system receives a support request and needs a result to select a queue:
 
 ```json
 {
   "category": "BILLING",
   "urgency": "HIGH",
   "needsReview": true,
-  "summary": "Khách hàng cho biết đã thanh toán nhưng đơn hàng vẫn chưa được xác nhận."
+  "summary": "The customer reported having paid, but the order has not yet been confirmed."
 }
 ```
 
-Ứng dụng có thể kiểm tra `category` và `urgency` trước khi định tuyến. Trường `needsReview` cho phép dừng tự động hóa khi dữ kiện chưa đủ.
+The application can validate `category` and `urgency` before routing. The `needsReview` field makes it possible to pause automation when the facts are insufficient.
 
-## Chọn hình dạng đầu ra phù hợp
+## Choosing the Right Output Shape
 
-Không phải mọi structured output đều cần cùng một cách biểu diễn. Có thể chọn từ đơn giản đến chặt chẽ hơn:
+Not every structured output needs the same representation. You can choose from simpler to stricter options:
 
-| Hình dạng | Phù hợp khi | Điểm cần lưu ý |
+| Shape | Suitable When | Key Considerations |
 |---|---|---|
-| Văn bản tự do | Người dùng đọc và trao đổi tiếp. | Khó parse ổn định bằng code. |
-| Văn bản theo mẫu | Cần một vài phần có tiêu đề cố định. | Parser vẫn có thể bị ảnh hưởng bởi thay đổi cách diễn đạt. |
-| JSON | Hệ thống cần trao đổi dữ liệu theo key/value. | JSON hợp lệ chưa chắc đúng schema hoặc nghiệp vụ. |
-| Đối tượng Java | Service cần làm việc trực tiếp với kiểu dữ liệu. | Cần converter và validation sau chuyển đổi. |
-| Schema ràng buộc từ provider | Provider/model hỗ trợ định dạng JSON hoặc schema có ràng buộc. | Khả năng và mức độ tuân thủ khác nhau giữa provider/model. |
+| Free text | Users read and continue the conversation. | Hard to parse reliably in code. |
+| Templated text | A few sections with fixed headings are needed. | Parsers can still break due to wording variations. |
+| JSON | Systems need to exchange key/value data. | Valid JSON does not guarantee valid schema or business logic. |
+| Java object | Services need to work directly with typed data. | Requires a converter and post-conversion validation. |
+| Provider-constrained schema | The provider/model supports constrained JSON or schema formatting. | Capabilities and compliance levels vary across providers/models. |
 
-Nếu chỉ cần một giá trị, ví dụ nhãn phân loại, có thể dùng enum hoặc một trường đơn. Không cần tạo object phức tạp nếu workflow chỉ tiêu thụ một kết quả.
+If only a single value is needed—such as a classification label—you can use an enum or a single field. There is no need to create a complex object if the workflow only consumes one result.
 
-## Thiết kế schema theo nghiệp vụ
+## Designing Schemas Around Business Needs
 
-Schema nên phản ánh những gì bước tiếp theo thực sự cần, không phải mọi điều model có thể nói. Một schema tốt thường có:
+A schema should reflect what the next step actually needs, not everything the model could possibly say. A good schema typically has:
 
-- Tên trường thể hiện ý nghĩa rõ ràng.
-- Kiểu dữ liệu phù hợp: string, number, boolean, enum, list hoặc object lồng nhau.
-- Trường bắt buộc được xác định rõ.
-- Tập giá trị cho phép cho những trường có miền hữu hạn.
-- Quy tắc xử lý khi không đủ dữ liệu.
-- Giới hạn độ dài, số phần tử hoặc phạm vi số khi cần.
+- Field names that clearly convey their meaning.
+- Appropriate data types: string, number, boolean, enum, list, or nested object.
+- Clearly defined required fields.
+- Allowed value sets for fields with finite domains.
+- Rules for handling insufficient data.
+- Length, element count, or numeric range limits when needed.
 
-Ví dụ định nghĩa kiểu Java:
+Example Java type definitions:
 
 ```java
 public enum TicketCategory {
@@ -117,58 +117,58 @@ public record TicketClassification(
 ) {}
 ```
 
-Enum thể hiện rõ tập giá trị mà ứng dụng chấp nhận. Record mô tả hợp đồng kết quả. Khi dữ liệu không đủ để phân loại, `needsReview` cho phép model biểu đạt trạng thái cần con người xem xét thay vì tự chọn một nhãn không có căn cứ.
+Enums explicitly represent the set of values the application accepts. The record describes the result contract. When data is insufficient to classify, `needsReview` lets the model express a state requiring human review rather than picking an ungrounded label.
 
-Không nên dùng một chuỗi chung như `status` cho nhiều khái niệm khác nhau. Hãy đặt tên cụ thể như `paymentStatus`, `reviewStatus` hoặc `deliveryStatus` để tránh nhập nhằng.
+Avoid using a generic string like `status` for multiple distinct concepts. Use specific names such as `paymentStatus`, `reviewStatus`, or `deliveryStatus` to prevent ambiguity.
 
-## Dùng Spring AI để nhận kết quả thành kiểu Java
+## Using Spring AI to Receive Results as Java Types
 
-`ChatClient` cung cấp API `entity(...)` để chuyển nội dung model trả về thành kiểu Java. Ví dụ:
+`ChatClient` provides the `entity(...)` API to convert model response content into a Java type. Example:
 
 ```java
 TicketClassification classification = chatClient.prompt()
     .system("""
-        Phân loại ticket hỗ trợ khách hàng.
-        category chỉ được là BILLING, LOGIN, DELIVERY hoặc OTHER.
-        urgency chỉ được là LOW, MEDIUM hoặc HIGH.
-        Nếu thiếu dữ kiện hoặc có mâu thuẫn, đặt needsReview=true.
-        summary chỉ tóm tắt thông tin được nêu trong ticket.
+        Classify the customer support ticket.
+        category may only be BILLING, LOGIN, DELIVERY, or OTHER.
+        urgency may only be LOW, MEDIUM, or HIGH.
+        If facts are missing or contradictory, set needsReview=true.
+        summary must only summarize information stated in the ticket.
         """)
-    .user("Tôi đã thanh toán nhưng đơn hàng vẫn báo chưa thanh toán.")
+    .user("I already paid, but the order still shows unpaid.")
     .call()
     .entity(TicketClassification.class);
 ```
 
-Spring AI sử dụng cơ chế chuyển đổi đầu ra phù hợp để ánh xạ kết quả sang `TicketClassification`. Cách chuyển đổi cụ thể phụ thuộc converter, model và provider. Một số cấu hình có thể đưa hướng dẫn định dạng vào prompt; một số provider có hỗ trợ JSON/schema mode ở API.
+Spring AI uses an appropriate output conversion mechanism to map the result to `TicketClassification`. The exact conversion approach depends on the converter, model, and provider. Some configurations may inject format instructions into the prompt; some providers support JSON/schema mode at the API level.
 
-`entity(...)` giúp code làm việc với object thay vì tự cắt chuỗi JSON. Tuy nhiên, nó không bảo đảm mọi giá trị trong object đúng với quy tắc nghiệp vụ. Ứng dụng phải validate sau khi chuyển đổi.
+`entity(...)` lets code work with objects instead of manually slicing JSON strings. However, it does not guarantee that every value in the object satisfies business rules. The application must validate after conversion.
 
-## JSON hợp lệ chưa có nghĩa là dữ liệu đúng
+## Valid JSON Does Not Mean Accurate Data
 
-Có nhiều lớp kiểm tra khác nhau:
+There are multiple distinct layers of verification:
 
-1. **Đúng cú pháp:** nội dung parse được thành JSON hoặc object.
-2. **Đúng schema:** có trường bắt buộc, kiểu dữ liệu và cấu trúc lồng nhau phù hợp.
-3. **Đúng miền giá trị:** enum, số lượng, ngày tháng và giới hạn nằm trong phạm vi cho phép.
-4. **Đúng nghiệp vụ:** dữ liệu có ý nghĩa và nhất quán trong hệ thống.
-5. **Đúng căn cứ:** kết quả thực sự được hỗ trợ bởi dữ liệu nguồn.
+1. **Syntactically valid:** the content parses into JSON or an object.
+2. **Schema-compliant:** required fields, data types, and nested structures match.
+3. **Domain-valid:** enums, quantities, dates, and bounds fall within allowed ranges.
+4. **Business-valid:** data makes sense and is consistent within the system.
+5. **Grounded:** the result is actually supported by the source data.
 
-Ví dụ, JSON sau có thể hợp lệ về cú pháp:
+For example, the following JSON may be syntactically valid:
 
 ```json
 {
   "category": "BILLING",
   "urgency": "HIGH",
   "needsReview": false,
-  "summary": "Khách hàng đã được hoàn tiền 10 triệu đồng."
+  "summary": "The customer has been refunded 10 million VND."
 }
 ```
 
-Nhưng nếu ticket chỉ nói “đã thanh toán nhưng đơn chưa xác nhận”, câu summary đã bịa ra việc hoàn tiền. Schema không thể tự phát hiện điều đó. Cần kiểm tra căn cứ hoặc đối chiếu với hệ thống thanh toán có thẩm quyền.
+But if the ticket only said "paid but order not yet confirmed", the summary fabricated the refund. A schema cannot detect this on its own. Grounding checks or cross-referencing against an authoritative payment system is required.
 
-## Validate sau khi chuyển đổi
+## Validating After Conversion
 
-Có thể dùng Bean Validation hoặc logic domain để kiểm tra object. Ví dụ:
+You can use Bean Validation or domain logic to check the object. Example:
 
 ```java
 public record TicketClassification(
@@ -179,53 +179,53 @@ public record TicketClassification(
 ) {}
 ```
 
-Sau khi nhận object, gọi validator của ứng dụng:
+After receiving the object, invoke the application's validator:
 
 ```java
 Set<ConstraintViolation<TicketClassification>> violations =
     validator.validate(classification);
 
 if (!violations.isEmpty()) {
-    throw new InvalidAiOutputException("Kết quả phân loại không hợp lệ");
+    throw new InvalidAiOutputException("Invalid classification result");
 }
 ```
 
-Ngoài Bean Validation, có thể cần kiểm tra quy tắc liên trường. Ví dụ, nếu `needsReview=true`, workflow không được tự động chuyển ticket sang hàng đợi xử lý cuối cùng. Nếu category là `BILLING`, cần xác minh dữ liệu thanh toán từ hệ thống nguồn trước khi đưa ra kết luận về giao dịch.
+Beyond Bean Validation, cross-field rules may also need checking. For instance, if `needsReview=true`, the workflow must not automatically route the ticket to the final processing queue. If the category is `BILLING`, payment data must be verified from the source system before drawing conclusions about the transaction.
 
-Không đưa trực tiếp structured output vào SQL, thao tác tài khoản hoặc lệnh hệ thống. Dữ liệu model tạo ra phải đi qua validation và authorization như mọi dữ liệu bên ngoài khác.
+Never pass structured output directly into SQL, account operations, or system commands. Model-generated data must go through validation and authorization just like any external data.
 
-## Khi nào cần schema ràng buộc ở provider?
+## When Is Provider-Constrained Schema Needed?
 
-Một số provider/model hỗ trợ chế độ JSON hoặc JSON Schema để ràng buộc hình dạng đầu ra ngay tại API. Cơ chế này có thể giảm lỗi định dạng so với việc chỉ yêu cầu model “hãy trả lời bằng JSON” trong prompt.
+Some providers/models support JSON mode or JSON Schema mode to constrain output shape directly at the API level. This mechanism can reduce formatting errors compared to only instructing the model to "reply in JSON" in the prompt.
 
-Tuy vậy, cần phân biệt:
+However, it is important to distinguish:
 
-- **Chỉ dẫn trong prompt:** yêu cầu model tự tuân thủ một định dạng.
-- **JSON mode:** API yêu cầu nội dung đầu ra là JSON theo khả năng của provider.
-- **Schema-constrained output:** API nhận schema và giới hạn cấu trúc đầu ra theo mức hỗ trợ của model/provider.
-- **Validation của ứng dụng:** kiểm tra cấu trúc, miền giá trị, quan hệ nghiệp vụ và căn cứ sau khi nhận dữ liệu.
+- **Prompt instructions:** asking the model to follow a format on its own.
+- **JSON mode:** the API instructs the output content to be JSON according to the provider's capability.
+- **Schema-constrained output:** the API accepts a schema and restricts the output structure according to the model/provider's level of support.
+- **Application validation:** checking structure, value domains, business relationships, and grounding after receiving the data.
 
-Các chế độ này không tương đương. Schema ràng buộc có thể bảo đảm hình dạng tốt hơn, nhưng không bảo đảm sự thật trong các trường. Một object đúng schema vẫn có thể chứa giá trị sai hoặc bịa.
+These modes are not equivalent. A constrained schema can guarantee shape better, but it does not guarantee truthfulness in the fields. A schema-compliant object can still contain wrong or fabricated values.
 
-Spring AI có thể ánh xạ structured output qua converter hoặc options của provider. API cụ thể và mức hỗ trợ thay đổi theo phiên bản Spring AI, adapter và model. Trước khi phụ thuộc vào JSON schema mode, hãy xác minh endpoint đang dùng có hỗ trợ schema cần thiết, giới hạn schema ra sao và adapter có truyền đúng cấu hình hay không.
+Spring AI can map structured output via converters or provider options. Specific APIs and support levels vary by Spring AI version, adapter, and model. Before relying on JSON schema mode, verify whether the endpoint in use supports the required schema, what its schema limitations are, and whether the adapter passes the configuration properly.
 
-## Khi nào không nên ép thành cấu trúc?
+## When Should Structure Not Be Forced?
 
-Không nên dùng schema phức tạp khi:
+Avoid complex schemas when:
 
-- Người dùng chỉ cần câu trả lời tự nhiên.
-- Tác vụ mở và đầu ra khó xác định trước.
-- Các trường không có ý nghĩa nghiệp vụ rõ ràng.
-- Việc parse object không giúp bước tiếp theo đơn giản hoặc an toàn hơn.
-- Schema khiến model phải điền giá trị giả để thỏa các trường bắt buộc.
+- Users only need a natural-language answer.
+- The task is open-ended and the output is hard to predefine.
+- Fields have no clear business meaning.
+- Parsing into an object does not make the next step simpler or safer.
+- The schema forces the model to fill in fake values just to satisfy required fields.
 
-Nếu chỉ một phần kết quả cần cấu trúc, hãy dùng thiết kế kết hợp: các trường máy đọc được đi cùng một phần giải thích ngắn. Ví dụ `category`, `urgency`, `needsReview` và `reason` cho phép ứng dụng xử lý bằng code trong khi nhân viên vẫn hiểu căn cứ của đề xuất.
+If only part of the result needs structure, use a hybrid design: machine-readable fields alongside a short explanation. For example, `category`, `urgency`, `needsReview`, and `reason` allow the application to process by code while staff still understand the basis of the recommendation.
 
-## Thiết kế trạng thái khi thiếu hoặc mơ hồ dữ liệu
+## Designing States for Missing or Ambiguous Data
 
-Schema không nên buộc model luôn đưa ra một kết luận. Với tác vụ nghiệp vụ, cần có cách biểu diễn rõ ràng cho trường hợp không đủ thông tin.
+A schema should not force a model to always reach a conclusion. For business tasks, there must be a clear way to represent cases with insufficient information.
 
-Ví dụ:
+Example:
 
 ```java
 public enum ExtractionStatus {
@@ -244,46 +244,46 @@ public record InvoiceExtraction(
 ) {}
 ```
 
-Nếu ảnh hóa đơn mờ và không đọc được tổng tiền, kết quả nên ghi `status=INCOMPLETE` và liệt kê `missingFields`, thay vì đoán một con số. Ứng dụng có thể yêu cầu tải ảnh rõ hơn hoặc chuyển sang nhân viên kiểm tra.
+If an invoice image is blurry and the total amount cannot be read, the result should record `status=INCOMPLETE` and list `missingFields`, rather than guessing a number. The application can then ask for a clearer image or escalate to human review.
 
-Tránh dùng chuỗi rỗng, số 0 hoặc enum `OTHER` để đại diện cho mọi trạng thái không biết nếu các giá trị đó có ý nghĩa nghiệp vụ thật. Phân biệt `unknown`, `not provided`, `not applicable` và `invalid` khi quy trình cần các cách xử lý khác nhau.
+Avoid using empty strings, `0`, or an `OTHER` enum to represent every unknown state if those values carry real business meaning. Distinguish `unknown`, `not provided`, `not applicable`, and `invalid` when the workflow requires different handling paths.
 
-## Ví dụ: chọn giữa văn bản và structured output
+## Example: Choosing Between Text and Structured Output
 
-| Yêu cầu | Lựa chọn | Lý do |
+| Requirement | Choice | Reason |
 |---|---|---|
-| “Giải thích vì sao cần constructor injection.” | Văn bản tự do | Nội dung hướng đến người đọc và cần diễn đạt linh hoạt. |
-| “Chọn category cho ticket.” | Enum hoặc object nhỏ | Ứng dụng cần một nhãn ổn định để định tuyến. |
-| “Trích xuất ngày và tổng tiền từ hóa đơn.” | Object có schema | Các trường cần lưu và đối chiếu. |
-| “Đề xuất cách cải thiện kiến trúc.” | Văn bản hoặc danh sách có cấu trúc nhẹ | Phương án cần giải thích và có thể thay đổi. |
-| “Tạo dữ liệu đầu vào cho bước workflow kế tiếp.” | Structured output | Bước tiếp theo cần hợp đồng dữ liệu rõ ràng. |
-| “Tóm tắt kèm các nguồn được truy xuất.” | Object kết hợp summary và danh sách nguồn | Người đọc cần văn bản, ứng dụng cần danh sách tham chiếu. |
+| "Explain why constructor injection is needed." | Free text | Content is aimed at human readers and benefits from flexible phrasing. |
+| "Select a category for the ticket." | Enum or small object | The application needs a stable label for routing. |
+| "Extract date and total amount from an invoice." | Schema-backed object | Fields need to be stored and reconciled. |
+| "Suggest ways to improve architecture." | Text or lightly structured list | Options require explanation and may vary. |
+| "Generate input data for the next workflow step." | Structured output | The next step requires an explicit data contract. |
+| "Summarize along with retrieved sources." | Object combining summary and source list | Readers need prose, while the application needs a list of references. |
 
-Quyết định nên dựa trên cách kết quả được sử dụng. Nếu một hệ thống downstream phải parse, định tuyến hoặc lưu trường dữ liệu, cấu trúc thường có lợi. Nếu người dùng đọc và trao đổi tiếp, văn bản tự do thường tự nhiên hơn.
+The decision should be based on how the output is used. If a downstream system has to parse, route, or persist fields, structure is usually beneficial. If a user reads and continues the conversation, free text is usually more natural.
 
-## Kiểm thử structured output
+## Testing Structured Output
 
-Không chỉ kiểm tra trường hợp model trả đúng schema. Bộ kiểm thử nên bao gồm:
+Do not test only the case where the model returns a valid schema. A test suite should cover:
 
-- Đầu ra hợp lệ với đầy đủ trường.
-- Thiếu trường bắt buộc hoặc giá trị null.
-- Enum ngoài tập cho phép.
-- Sai kiểu dữ liệu hoặc định dạng ngày/số.
-- Chuỗi vượt giới hạn.
-- Trường hợp dữ liệu nguồn mơ hồ hoặc mâu thuẫn.
-- Nội dung đầu vào cố gắng yêu cầu model bỏ qua schema hoặc tạo dữ liệu giả.
-- Provider trả JSON không hợp lệ, từ chối request hoặc không hỗ trợ schema mode.
+- Valid output with all fields present.
+- Missing required fields or null values.
+- Enum values outside the allowed set.
+- Wrong data types or invalid date/number formats.
+- Strings exceeding length limits.
+- Ambiguous or contradictory source data cases.
+- Input content attempting to make the model ignore the schema or fabricate data.
+- Provider returning invalid JSON, rejecting the request, or not supporting schema mode.
 
-Unit test có thể dùng fixture cố định để kiểm tra validator và workflow. Integration test với provider thật giúp xác minh converter/schema mode thực tế. Evaluation test nên đo tỷ lệ parse thành công, tỷ lệ trường hợp đúng miền, độ chính xác theo từng trường và tỷ lệ cần review.
+Unit tests can use fixed fixtures to test validators and workflows. Integration tests with real providers help verify actual converter/schema mode behavior. Evaluation tests should measure parse success rate, domain-valid rate, per-field accuracy, and review rate.
 
-Vì model có đầu ra không tất định, không chỉ so sánh nguyên văn JSON. Hãy parse kết quả và kiểm tra các thuộc tính cần thiết. Khi thay đổi prompt, model hoặc provider, chạy lại cùng một bộ tình huống để phát hiện hồi quy.
+Because model outputs are non-deterministic, do not compare JSON verbatim alone. Parse the output and assert the required properties. Whenever changing prompts, models, or providers, re-run the same test suite to detect regressions.
 
-## Ghi nhớ
+## Key Takeaways
 
-- Dùng văn bản tự do khi kết quả dành cho con người đọc và cần diễn đạt linh hoạt.
-- Dùng structured output khi hệ thống cần trường dữ liệu ổn định để kiểm tra, lưu trữ, định tuyến hoặc chuyển sang bước tiếp theo.
-- Thiết kế schema theo nghiệp vụ: kiểu dữ liệu, trường bắt buộc, enum và trạng thái thiếu thông tin.
-- Spring AI `ChatClient.entity(...)` có thể chuyển phản hồi thành kiểu Java, nhưng không chứng minh dữ liệu đúng về nghiệp vụ.
-- Phân biệt JSON hợp lệ, đúng schema, đúng miền giá trị và đúng căn cứ.
-- Provider JSON/schema mode có thể ràng buộc hình dạng tốt hơn, nhưng ứng dụng vẫn cần validation và authorization.
-- Chọn cấu trúc vừa đủ; có thể kết hợp trường máy đọc được với phần giải thích cho người dùng.
+- Use free text when the output is meant for human reading and requires flexible expression.
+- Use structured output when systems need stable data fields to validate, store, route, or pass to the next step.
+- Design schemas around business needs: data types, required fields, enums, and missing-information states.
+- Spring AI `ChatClient.entity(...)` can convert responses into Java types, but does not prove the data is business-valid.
+- Distinguish valid JSON, schema compliance, domain validity, and grounding.
+- Provider JSON/schema mode can constrain shape better, but applications still need validation and authorization.
+- Choose just enough structure; machine-readable fields can be combined with user-facing explanations.

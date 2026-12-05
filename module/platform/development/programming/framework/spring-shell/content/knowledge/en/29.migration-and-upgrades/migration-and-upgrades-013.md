@@ -1,175 +1,175 @@
-# Đánh giá phương án thay thế cho các thành phần UI không được nhánh mới hỗ trợ
+# Evaluating Alternatives for UI Components Unsupported in the New Branch
 
-Khi nâng một ứng dụng Spring Shell lên nhánh mới, một thành phần giao diện có thể không còn biên dịch vì package đã chuyển, module đã tách hoặc dependency terminal không còn được kéo vào tự động. Một số thành phần khác vẫn tồn tại nhưng chỉ hoạt động khi chọn runner và module phù hợp. Cũng có trường hợp API mới thay thế một giao diện cũ bằng mô hình khác, hoặc tính năng mới còn ở trạng thái experimental.
+When upgrading a Spring Shell application to a new branch, a UI component may no longer compile because its package moved, its module was split, or the terminal dependency is no longer pulled in automatically. Other components still exist yet only work when the right runner and module are chosen. There are also cases where the new API replaces an old interface with a different model, or a new feature is still in experimental status.
 
-Không nên kết luận một UI component đã bị xóa chỉ vì import cũ không còn tìm thấy. Spring Shell 4 tách phần core khỏi JLine, chuyển module bảng vào module JLine và giới thiệu Terminal UI framework mới. Các Flow Components như nhập chuỗi, nhập số, chọn đường dẫn, xác nhận, chọn một hoặc nhiều mục và ComponentFlow vẫn có trong tài liệu v4. Vì vậy, việc đánh giá cần bắt đầu bằng cách phân loại chính xác trạng thái của từng component.
+Do not conclude a UI component was deleted merely because old imports can no longer be found. Spring Shell 4 separates core from JLine, moves the table module into the JLine module, and introduces a new Terminal UI framework. Flow Components such as string input, number input, path selection, confirmation, single/multi-item selection, and ComponentFlow still exist in the v4 documentation. Therefore, evaluation should start by accurately classifying each component's status.
 
-Bài này hướng dẫn cách kiểm tra API sau nâng cấp, so sánh các phương án thay thế và chọn giải pháp theo yêu cầu thực tế. Các phương án gồm Flow Components của Spring Shell, JLine, Terminal UI framework, giao diện dòng lệnh thuần, thư viện TUI bên ngoài và giao diện web.
+This lesson guides you through inspecting APIs after upgrading, comparing alternatives, and selecting solutions based on real requirements. Options include Spring Shell Flow Components, JLine, the Terminal UI framework, plain command-line interfaces, external TUI libraries, and web UIs.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt component bị xóa, chuyển package, chuyển module và component chỉ cần dependency tùy chọn.
-- Xác định thành phần UI nào còn được hỗ trợ trong Spring Shell 4.
-- Chọn giữa Flow Components, JLine và Terminal UI framework.
-- Dùng command argument/option thay cho prompt khi chạy tự động.
-- Đánh giá thư viện TUI bên ngoài như Lanterna.
-- Nhận biết khi nào một quy trình nên chuyển sang web UI.
-- So sánh chi phí migration, độ ổn định, khả năng kiểm thử và hỗ trợ terminal.
-- Thiết kế lớp nghiệp vụ độc lập để có thể thay giao diện mà không viết lại logic.
-- Lập kế hoạch prototype, kiểm thử và chuyển đổi theo từng nhóm component.
+- Distinguish components that were removed, relocated to another package, moved to another module, or require an optional dependency.
+- Identify which UI components remain supported in Spring Shell 4.
+- Choose between Flow Components, JLine, and the Terminal UI framework.
+- Use command arguments/options instead of prompts for automated runs.
+- Evaluate external TUI libraries such as Lanterna.
+- Recognize when a workflow should move to a web UI.
+- Compare migration cost, stability, testability, and terminal support.
+- Design business layers independently so UI layers can change without rewriting logic.
+- Plan prototyping, testing, and incremental migration by component group.
 
-> Ví dụ dựa trên Spring Shell 4.0.4 và tài liệu Spring Shell 4.x hiện hành. Terminal UI framework của Spring Shell được tài liệu chính thức đánh dấu experimental; hãy kiểm tra lại trạng thái và API ở đúng patch release trước khi dùng trong sản phẩm.
+> Examples are based on Spring Shell 4.0.4 and current Spring Shell 4.x documentation. Spring Shell's Terminal UI framework is marked experimental in official docs; verify its status and APIs in the exact patch release before using it in production.
 
-## 1. Xác định chính xác điều gì đã thay đổi
+## 1. Identify Exactly What Changed
 
-Một lỗi compile sau nâng cấp có thể đến từ nhiều nguyên nhân khác nhau:
+A post-upgrade compilation error can stem from several causes:
 
-1. Package của class đã thay đổi.
-2. Module chứa class đã được gộp hoặc chuyển sang dependency khác.
-3. Core không còn kéo theo thư viện terminal như trước.
-4. API cũ bị loại bỏ và có API mới thay thế.
-5. Thành phần vẫn tồn tại nhưng chỉ dùng được với interactive runner hoặc terminal có tính năng tương ứng.
-6. Tính năng mới thay thế chưa ổn định hoặc chưa đáp ứng đầy đủ hành vi cũ.
+1. The class's package changed.
+2. The module containing the class was merged or moved into another dependency.
+3. Core no longer transitively pulls in the terminal library as before.
+4. The old API was removed and replaced by a new API.
+5. The component still exists but only works with an interactive runner or capable terminal.
+6. The replacement feature is not yet stable or does not yet cover all old behavior.
 
-Hãy kiểm tra migration guide, Javadoc và dependency tree trước khi chọn thư viện thay thế. Đặc biệt, phân biệt việc một class không còn nằm trong module core với việc tính năng đó thực sự không còn được hỗ trợ.
+Check the migration guide, Javadoc, and dependency tree before selecting a replacement library. In particular, distinguish a class no longer residing in the core module from a feature actually no longer being supported.
 
-### Những thay đổi đáng chú ý trong Spring Shell 4
+### Notable Changes in Spring Shell 4
 
-| Khu vực | Thay đổi | Ảnh hưởng đến UI |
+| Area | Change | Impact on UI |
 |---|---|---|
-| Core và JLine | `spring-shell-core` không còn phụ thuộc JLine | Ứng dụng chỉ dùng core không tự có mọi tính năng terminal nâng cao |
-| Runner | Có `SystemShellRunner`, `JLineShellRunner` và `NonInteractiveShellRunner` | Cần chọn runner phù hợp với khả năng UI |
-| Table | Module `spring-shell-table` được gộp vào `spring-shell-jline` | Cần đổi dependency và package import |
-| Flow Components | Các component nhập liệu và selector vẫn có trong v4, nhưng API thuộc nhánh JLine/TUI | Kiểm tra package mới và dependency |
-| Terminal UI | Có các view như input, list, menu, dialog và progress | Phù hợp với giao diện toàn màn hình nhưng framework còn experimental |
-| Completion command | Built-in command `completion` bị loại bỏ | Cấu hình completion theo shell người dùng như Bash hoặc Zsh |
+| Core and JLine | `spring-shell-core` no longer depends on JLine | Core-only apps do not automatically get advanced terminal features |
+| Runners | Includes `SystemShellRunner`, `JLineShellRunner`, and `NonInteractiveShellRunner` | Must select a runner matching UI capabilities |
+| Table | `spring-shell-table` module merged into `spring-shell-jline` | Must update dependency and package imports |
+| Flow Components | Input and selector components remain in v4, but APIs live under the JLine/TUI branch | Check new packages and dependencies |
+| Terminal UI | Provides views like input, list, menu, dialog, and progress | Fits full-screen interfaces, though the framework is still experimental |
+| Completion command | Built-in `completion` command removed | Configure completion per user shell such as Bash or Zsh |
 
-### Phân biệt package cũ và package mới
+### Distinguish Old and New Packages
 
-Một số API UI trước đây nằm trong các package tổng quát của Spring Shell. Trong v4, các API phụ thuộc JLine được đặt dưới namespace JLine:
+Some UI APIs previously lived in general Spring Shell packages. In v4, JLine-dependent APIs are placed under the JLine namespace:
 
-| Thành phần | Package cũ thường gặp | Package v4 |
+| Component | Common old package | v4 package |
 |---|---|---|
 | Flow Components | `org.springframework.shell.component.flow` | `org.springframework.shell.jline.tui.component.flow` |
 | Table API | `org.springframework.shell.table` | `org.springframework.shell.jline.tui.table` |
-| TUI controls/views | Không có cùng mô hình view trong API cũ | `org.springframework.shell.jline.tui.component.view.control` |
+| TUI controls/views | No identical view model in old APIs | `org.springframework.shell.jline.tui.component.view.control` |
 
-Nếu compiler báo không tìm thấy `ComponentFlow`, `StringInput` hoặc `Table`, hãy kiểm tra import và module trước khi viết lại component. Với Flow Components và Table API, migration có thể chỉ cần chuyển sang package mới và thêm dependency JLine phù hợp.
+If the compiler reports missing `ComponentFlow`, `StringInput`, or `Table`, inspect imports and modules before rewriting components. For Flow Components and Table API, migration may simply require switching to the new package and adding the appropriate JLine dependency.
 
-## 2. Kiểm kê component đang được ứng dụng sử dụng
+## 2. Inventory Components Used by the Application
 
-Trước khi chọn giải pháp, hãy lập danh sách những tương tác thực tế của người dùng. Đừng chỉ ghi tên class Java; hãy ghi hành vi mà người dùng cần thực hiện.
+Before choosing a solution, list the actual user interactions. Do not list only Java class names; record the behavior users need to perform.
 
-Ví dụ:
+Example:
 
-| Hành vi người dùng | Component hoặc tính năng có thể đang dùng |
+| User behavior | Component or feature likely in use |
 |---|---|
-| Nhập tên, email hoặc token | String input |
-| Nhập số lượng hoặc giới hạn | Number input |
-| Chọn file hoặc thư mục | Path input / path search |
-| Xác nhận xóa hoặc ghi đè | Confirmation input |
-| Chọn một môi trường | Single select |
-| Chọn nhiều module | Multi select |
-| Đi qua nhiều bước cấu hình | ComponentFlow |
-| Xem danh sách có căn cột | Table |
-| Xem tiến độ hoặc trạng thái liên tục | Progress indicator / spinner |
-| Điều hướng trong menu nhiều cấp | Menu / list / dialog |
-| Nhập lệnh với history và tab completion | JLine REPL |
+| Enter name, email, or token | String input |
+| Enter quantity or limit | Number input |
+| Select file or directory | Path input / path search |
+| Confirm deletion or overwrite | Confirmation input |
+| Select one environment | Single select |
+| Select multiple modules | Multi select |
+| Step through configuration screens | ComponentFlow |
+| View column-aligned list | Table |
+| View continuous progress or status | Progress indicator / spinner |
+| Navigate multi-level menus | Menu / list / dialog |
+| Enter commands with history and tab completion | JLine REPL |
 
-Với mỗi hành vi, ghi thêm:
+For each behavior, also record:
 
-- Có bắt buộc dùng bàn phím tương tác không?
-- Có cần chuột, phím mũi tên hoặc cập nhật toàn màn hình không?
-- Có chạy trong script, CI hoặc môi trường không có TTY không?
-- Có cần history, completion, màu sắc hoặc Unicode không?
-- Có cần hoạt động trên Windows Terminal, terminal Linux qua SSH và terminal hạn chế không?
-- Người dùng có cần trình đọc màn hình hoặc một phương án không dùng màu không?
-- Thành phần có được kiểm thử tự động bằng terminal giả lập không?
+- Is an interactive keyboard strictly required?
+- Are mouse input, arrow keys, or full-screen updates required?
+- Does it run in scripts, CI, or non-TTY environments?
+- Are history, completion, colors, or Unicode needed?
+- Must it work across Windows Terminal, Linux terminals over SSH, and constrained terminals?
+- Do users need screen readers or a color-free option?
+- Is the component automatically tested with a simulated terminal?
 
-Kết quả kiểm kê giúp tránh chọn một framework TUI nặng cho một câu hỏi yes/no đơn giản, hoặc chọn một prompt một dòng cho quy trình cần nhiều màn hình và điều hướng phức tạp.
+This inventory prevents picking a heavy TUI framework for a simple yes/no prompt, or picking a single-line prompt for a workflow needing multiple screens and rich navigation.
 
-## 3. Phân loại trạng thái của các UI components trong Spring Shell 4
+## 3. Classify the Status of UI Components in Spring Shell 4
 
-Các component thường được chia thành bốn nhóm:
+Components generally fall into four groups:
 
-| Trạng thái | Ý nghĩa | Hướng xử lý |
+| Status | Meaning | Direction |
 |---|---|---|
-| Còn hỗ trợ, package thay đổi | Tính năng vẫn tồn tại nhưng import cũ không còn đúng | Chuyển package và kiểm tra API |
-| Còn hỗ trợ, module tùy chọn | Core không còn kéo dependency terminal vào tự động | Thêm `spring-shell-jline` hoặc starter tương ứng |
-| Có API mới nhưng experimental | Có thể dùng nhưng API và hành vi có thể thay đổi | Prototype, cô lập adapter và chấp nhận chi phí nâng cấp |
-| Không còn API tương đương trực tiếp | Tính năng đã bị loại bỏ hoặc thay đổi mô hình | Dùng command option, shell completion, thư viện khác hoặc web UI |
+| Supported, package changed | Feature still exists but old imports are invalid | Update package and inspect API |
+| Supported, optional module | Core no longer pulls terminal dependencies automatically | Add `spring-shell-jline` or matching starter |
+| New API available, experimental | Usable, though APIs and behavior may change | Prototype, isolate behind adapter, accept upgrade cost |
+| No direct equivalent API | Feature removed or model changed | Use command options, shell completion, another library, or web UI |
 
-### Flow Components vẫn có trong v4
+### Flow Components Still Exist in v4
 
-Tài liệu Spring Shell 4 vẫn mô tả các component:
+Spring Shell 4 documentation still covers these components:
 
-- `StringInput`: nhập chuỗi và có thể che nội dung nhạy cảm.
-- `NumberInput`: nhập số.
-- `PathInput` và `PathSearch`: nhập hoặc tìm đường dẫn.
-- `ConfirmationInput`: câu hỏi yes/no.
-- `SingleItemSelector`: chọn một mục trong danh sách.
-- `MultiItemSelector`: chọn nhiều mục.
-- `ComponentFlow`: ghép nhiều component thành một wizard, có thể có nhánh điều kiện.
+- `StringInput`: string input with optional masking for sensitive content.
+- `NumberInput`: numeric input.
+- `PathInput` and `PathSearch`: path input or search.
+- `ConfirmationInput`: yes/no question.
+- `SingleItemSelector`: select one item from a list.
+- `MultiItemSelector`: select multiple items.
+- `ComponentFlow`: chain multiple components into a wizard, optionally with conditional branching.
 
-Những component này phù hợp với tương tác theo từng bước. Nếu ứng dụng đang dùng các thành phần đó, hãy kiểm tra package v4 và bảo đảm JLine có mặt. Không cần chuyển ngay sang một TUI framework khác chỉ vì import của phiên bản cũ không biên dịch.
+These components fit step-by-step interactions. If your application uses them, inspect the v4 packages and ensure JLine is present. There is no need to jump immediately to another TUI framework just because old-version imports fail to compile.
 
-### Table API đã được chuyển module
+### Table API Moved Modules
 
-Module `spring-shell-table` đã được gộp vào `spring-shell-jline`. Table API mới nằm dưới `org.springframework.shell.jline.tui.table`. API bảng có thể định dạng dữ liệu, đặt giới hạn chiều rộng, wrap text và căn lề.
+The `spring-shell-table` module was merged into `spring-shell-jline`. The new Table API resides under `org.springframework.shell.jline.tui.table`. The table API can format data, constrain column widths, wrap text, and align cells.
 
-Nếu ứng dụng chỉ cần hiển thị vài cột trong một kết quả command, Table API vẫn là lựa chọn phù hợp. Nếu output cần được đọc bởi script hoặc công cụ khác, hãy cân nhắc CSV hoặc JSON thay vì chỉ tạo bảng ASCII.
+If the application only needs to display a few columns in command output, the Table API remains a good fit. If output must be consumed by scripts or other tools, consider CSV or JSON rather than only generating ASCII tables.
 
-### Terminal UI framework là lựa chọn mới, nhưng experimental
+### Terminal UI Framework Is a New Option, Yet Experimental
 
-Spring Shell 4 cung cấp Terminal UI framework với các view:
+Spring Shell 4 provides a Terminal UI framework with views:
 
-- `AppView`, `BoxView` và `GridView` để tổ chức bố cục.
-- `ButtonView` và `DialogView` để tạo thao tác hoặc hộp thoại.
-- `InputView` để nhập và sửa text.
-- `ListView`, `MenuView` và `MenuBarView` để điều hướng.
-- `ProgressView` và `StatusBarView` để hiển thị tiến độ và trạng thái.
+- `AppView`, `BoxView`, and `GridView` for layout organization.
+- `ButtonView` and `DialogView` for actions or dialogs.
+- `InputView` for text entry and editing.
+- `ListView`, `MenuView`, and `MenuBarView` for navigation.
+- `ProgressView` and `StatusBarView` for displaying progress and status.
 
-Framework dùng event loop, view và terminal rendering. Tài liệu chính thức cảnh báo đây là tính năng experimental và có thể có breaking changes. Nó phù hợp để thử nghiệm giao diện console phong phú, nhưng không nên coi đây là API ổn định dài hạn nếu ứng dụng chưa có ngân sách bảo trì và kiểm thử tương ứng.
+The framework uses an event loop, views, and terminal rendering. Official documentation warns that this feature is experimental and subject to breaking changes. It works well for experimenting with rich console UIs, but should not be treated as a long-term stable API unless the application has corresponding maintenance and testing budget.
 
-## 4. Các phương án thay thế và tiêu chí đánh giá
+## 4. Alternatives and Evaluation Criteria
 
-Không có một lựa chọn duy nhất phù hợp với mọi component. Hãy chọn theo mức độ tương tác cần thiết:
+No single option fits every component. Choose according to the level of interaction required:
 
-| Phương án | Phù hợp với | Ưu điểm | Chi phí hoặc giới hạn |
+| Option | Best suited for | Strengths | Costs or limits |
 |---|---|---|---|
-| Spring Shell Flow Components | Prompt, xác nhận, nhập đường dẫn, selector, wizard | Tích hợp với Spring Shell, có builder và context | Cần JLine; chủ yếu là tương tác tuần tự |
-| JLine trực tiếp | Line editor, prompt, history, completion, terminal control | Kiểm soát chi tiết terminal và tích hợp với Spring Shell | Phải tự quản lý nhiều hành vi và test terminal |
-| Spring Shell Terminal UI | Menu, dialog, list, progress và giao diện toàn màn hình | Có sẵn view, event loop và integration của Spring Shell | Experimental; có thể phải sửa khi API thay đổi |
-| SystemShellRunner và Java Console | Prompt đơn giản hoặc ứng dụng không cần UI nâng cao | Ít dependency, dễ triển khai | Không có history, tab completion và rich text |
-| Thư viện TUI bên ngoài như Lanterna | Ứng dụng cần cửa sổ, widget và screen buffer riêng | Toolkit TUI độc lập, có nhiều mức trừu tượng | Phải quản lý terminal lifecycle và tích hợp riêng |
-| Command option/argument | Script, CI, automation và thao tác có thể mô tả bằng tham số | Dễ kiểm thử, dễ lặp lại, không cần TTY | Kém thuận tiện cho người dùng cần khám phá lựa chọn |
-| Web UI | Form phức tạp, nhiều người dùng, truy cập từ xa hoặc yêu cầu accessibility cao | Có hệ sinh thái trình duyệt, form và accessibility | Cần thêm ứng dụng, bảo mật và vận hành web |
+| Spring Shell Flow Components | Prompts, confirmation, path entry, selectors, wizards | Integrates with Spring Shell, includes builder and context | Requires JLine; primarily sequential interaction |
+| Direct JLine | Line editor, prompts, history, completion, terminal control | Fine-grained terminal control and Spring Shell integration | Must manage many behaviors and terminal tests yourself |
+| Spring Shell Terminal UI | Menus, dialogs, lists, progress, and full-screen UI | Built-in views, event loop, and Spring Shell integration | Experimental; may require rework when APIs change |
+| SystemShellRunner and Java Console | Simple prompts or apps needing no advanced UI | Minimal dependencies, simple deployment | No history, tab completion, or rich text |
+| External TUI library like Lanterna | Apps needing custom windows, widgets, and screen buffers | Independent TUI toolkit with multiple abstraction layers | Must manage terminal lifecycle and integration separately |
+| Command options/arguments | Scripts, CI, automation, and parameterizable operations | Easy to test, repeatable, no TTY needed | Less convenient for users exploring choices |
+| Web UI | Complex forms, multi-user access, remote access, or high accessibility needs | Rich browser, form, and accessibility ecosystem | Requires web app, security, and web operations |
 
-### Tiêu chí nên dùng khi so sánh
+### Criteria to Use When Comparing
 
-**Độ bao phủ chức năng:** phương án mới có hỗ trợ đúng hành vi cũ không? Ví dụ một menu chọn một mục không thay thế được một selector nhiều lựa chọn có trạng thái đã chọn.
+**Functional coverage:** does the new option support the exact old behavior? For instance, a single-selection menu cannot replace a multi-select control with preselected states.
 
-**Độ ổn định API:** API đã được đánh dấu stable hay experimental? Có lịch sử thay đổi lớn không? Có thể cô lập code phụ thuộc framework trong một adapter không?
+**API stability:** is the API marked stable or experimental? Does it have a history of major changes? Can framework-dependent code be isolated in an adapter?
 
-**Khả năng chạy không tương tác:** component có thể bỏ qua prompt và nhận giá trị qua option không? Nếu chạy trong CI, ứng dụng có thể chờ người dùng vô thời hạn không?
+**Non-interactive capability:** can the component skip prompts and accept values via options? If run in CI, could the application hang waiting indefinitely for a user?
 
-**Khả năng tương thích terminal:** cần ANSI, cursor addressing, mouse, Unicode hoặc native terminal provider nào? Terminal giả lập trong IDE có thể khác terminal SSH hoặc Windows.
+**Terminal compatibility:** which ANSI features, cursor addressing, mouse support, Unicode, or native terminal providers are required? Emulated IDE terminals can differ from SSH or Windows terminals.
 
-**Khả năng kiểm thử:** có thể cung cấp input xác định và kiểm tra screen/output không? Có cần chạy test thủ công trên nhiều terminal không?
+**Testability:** can deterministic input be supplied and screen/output asserted? Are manual tests required across multiple terminals?
 
-**Accessibility:** người dùng có thể thao tác chỉ bằng bàn phím không? Thông tin có còn hiểu được khi tắt màu không? Một TUI toàn màn hình có đáp ứng được nhu cầu của người dùng trình đọc màn hình không?
+**Accessibility:** can users operate exclusively with a keyboard? Is information still understandable with colors disabled? Does a full-screen TUI meet screen reader users' needs?
 
-**Chi phí vận hành:** dependency có kéo native provider, JLine hoặc thư viện ngoài vào artifact không? Có ảnh hưởng đến native image hoặc cách đóng gói không?
+**Operational cost:** does the dependency pull native providers, JLine, or external libraries into the artifact? Does it affect native images or packaging?
 
-**Quyền sở hữu terminal:** chỉ một thư viện nên quản lý input reader, raw mode, cursor và screen buffer tại một thời điểm. Hai framework cùng điều khiển terminal có thể làm mất phím, sai vị trí con trỏ hoặc không khôi phục terminal sau lỗi.
+**Terminal ownership:** only one library should manage the input reader, raw mode, cursor, and screen buffer at a time. Two frameworks controlling the terminal simultaneously can drop keystrokes, misplace the cursor, or fail to restore the terminal after errors.
 
-## 5. Phương án 1: Giữ Flow Components và cập nhật dependency
+## 5. Option 1: Keep Flow Components and Update Dependencies
 
-Đây thường là lựa chọn đầu tiên nếu ứng dụng chỉ cần nhập dữ liệu, xác nhận hoặc chọn mục. Flow Components vẫn có trong Spring Shell 4 và có thể ghép thành wizard bằng `ComponentFlow`.
+This is usually the first choice if the application only needs data entry, confirmation, or item selection. Flow Components still exist in Spring Shell 4 and can be composed into wizards using `ComponentFlow`.
 
-### Thêm module JLine
+### Add the JLine Module
 
-Nếu ứng dụng đang dùng Spring Shell core mà không có JLine, thêm module:
+If the application uses Spring Shell core without JLine, add the module:
 
 ~~~xml
 <dependency>
@@ -178,11 +178,11 @@ Nếu ứng dụng đang dùng Spring Shell core mà không có JLine, thêm mod
 </dependency>
 ~~~
 
-Để Spring Boot BOM hoặc dependency management của Spring Shell quản lý version. Spring Shell cũng cung cấp các starter chọn JLine terminal provider như `spring-shell-starter-jansi`, `spring-shell-starter-jni` và `spring-shell-starter-jna`. Chọn starter theo môi trường đóng gói và nền tảng triển khai.
+Let the Spring Boot BOM or Spring Shell dependency management control the version. Spring Shell also offers starters choosing JLine terminal providers such as `spring-shell-starter-jansi`, `spring-shell-starter-jni`, and `spring-shell-starter-jna`. Pick a starter matching your packaging environment and deployment platform.
 
-### Dùng ComponentFlow cho wizard
+### Use ComponentFlow for Wizards
 
-Ví dụ dưới đây hỏi môi trường triển khai và xác nhận chạy thử. Builder được inject từ Spring:
+The example below asks for a deployment environment and dry-run confirmation. The builder is injected by Spring:
 
 ~~~java
 import org.springframework.shell.jline.tui.component.context.ComponentContext;
@@ -204,11 +204,11 @@ public class SetupCommands {
         ComponentFlow.ComponentFlowResult result = flowBuilder.clone()
                 .reset()
                 .withStringInput("environment")
-                    .name("Môi trường")
+                    .name("Environment")
                     .defaultValue("staging")
                     .and()
                 .withConfirmationInput("dryRun")
-                    .name("Chạy thử trước?")
+                    .name("Dry run first?")
                     .and()
                 .build()
                 .run();
@@ -217,54 +217,54 @@ public class SetupCommands {
         String environment = context.get("environment", String.class);
         Boolean dryRun = context.get("dryRun", Boolean.class);
 
-        return "Môi trường: " + environment + ", dry run: " + dryRun;
+        return "Environment: " + environment + ", dry run: " + dryRun;
     }
 }
 ~~~
 
-Ví dụ thể hiện mô hình builder của Flow Components v4. Trong ứng dụng thực tế, hãy kiểm tra trạng thái hủy flow, giá trị rỗng và kết quả chưa được cung cấp trước khi dùng dữ liệu. Không coi việc người dùng xác nhận trên UI là thay thế cho kiểm tra quyền nghiệp vụ.
+This example demonstrates the Flow Components v4 builder pattern. In real applications, check flow cancellation state, null values, and unprovided results before using data. Do not treat UI confirmation as a substitute for business authorization checks.
 
-### Khi nên giữ Flow Components?
+### When to Keep Flow Components?
 
-- Quy trình chỉ có một số câu hỏi tuần tự.
-- Người dùng cần nhập text, số, path hoặc chọn mục.
-- Giao diện không cần bố cục toàn màn hình phức tạp.
-- Có thể cung cấp một đường chạy non-interactive tương ứng.
-- Muốn giữ integration và test support sẵn có của Spring Shell.
+- The workflow only has a few sequential questions.
+- Users need to enter text, numbers, paths, or select items.
+- The interface does not need complex full-screen layouts.
+- An equivalent non-interactive execution path can be provided.
+- You want to retain Spring Shell's built-in integration and test support.
 
-Nếu chỉ cần xác nhận xóa, không cần dựng một dialog riêng. Một `ConfirmationInput` là đủ ở interactive mode; trong script nên dùng option xác nhận tường minh.
+If you only need delete confirmation, there is no need to build a custom dialog. A `ConfirmationInput` suffices in interactive mode; in scripts, use an explicit confirmation option.
 
-## 6. Phương án 2: Dùng Table API mới cho dữ liệu dạng bảng
+## 6. Option 2: Use the New Table API for Tabular Data
 
-Nếu lỗi migration đến từ package `org.springframework.shell.table`, kiểm tra dependency trước. Trong v4, table module được gộp vào `spring-shell-jline`; package mới là `org.springframework.shell.jline.tui.table`.
+If a migration error comes from package `org.springframework.shell.table`, check dependencies first. In v4, the table module is merged into `spring-shell-jline`; the new package is `org.springframework.shell.jline.tui.table`.
 
-Table API nhận một `TableModel`, sau đó áp dụng formatter, giới hạn kích thước cột, wrapping và alignment. `Table.render(totalAvailableWidth)` tạo chuỗi theo chiều rộng terminal được cung cấp.
+The Table API takes a `TableModel`, then applies formatters, column size limits, wrapping, and alignment. `Table.render(totalAvailableWidth)` produces a string sized to the given terminal width.
 
 ~~~java
 import org.springframework.shell.jline.tui.table.Table;
 import org.springframework.shell.jline.tui.table.TableModel;
 
-// Tạo TableModel từ dữ liệu nghiệp vụ bằng TableModelBuilder.
-// Tạo Table từ model và cấu hình formatter/alignment cần thiết.
+// Build a TableModel from business data using TableModelBuilder.
+// Create a Table from the model and configure required formatters/alignment.
 String rendered = table.render(terminalWidth);
 ~~~
 
-Đoạn trên minh họa điểm gọi render; việc xây dựng `TableModel` và cấu hình `TableBuilder` cần theo API của đúng patch Spring Shell đang dùng.
+The snippet above illustrates the render call site; constructing `TableModel` and configuring `TableBuilder` should follow the API of the exact Spring Shell patch you use.
 
-Nếu cần thay thế đơn giản hơn:
+If simpler alternatives are needed:
 
-- Dùng `String.format` hoặc formatter riêng cho bảng ít cột.
-- Trả về CSV khi dữ liệu cần chuyển tiếp cho spreadsheet hoặc script.
-- Trả về JSON khi hệ thống khác cần đọc có cấu trúc.
-- Giới hạn số cột và số dòng để bảng không vượt quá terminal nhỏ.
+- Use `String.format` or a custom formatter for tables with few columns.
+- Return CSV when data must pass to spreadsheets or scripts.
+- Return JSON when other systems need structured reading.
+- Cap column and row counts so tables do not overflow small terminals.
 
-Không nên dùng bảng ASCII làm định dạng máy đọc nếu người gọi cần xử lý dữ liệu tự động. Bảng là giao diện cho con người; CSV/JSON là định dạng trao đổi dữ liệu.
+Avoid using ASCII tables as a machine-readable format when callers process data automatically. Tables are human-facing UIs; CSV/JSON are data interchange formats.
 
-## 7. Phương án 3: Dùng Terminal UI framework cho giao diện toàn màn hình
+## 7. Option 3: Use the Terminal UI Framework for Full-Screen Interfaces
 
-Khi command cần menu, dialog, list, progress và nhiều vùng hiển thị đồng thời, Flow Components có thể không đủ. Spring Shell 4 có `TerminalUI` để chạy một giao diện dựa trên view và event loop.
+When commands require menus, dialogs, lists, progress indicators, and multiple simultaneous display regions, Flow Components may fall short. Spring Shell 4 includes `TerminalUI` to run an event-loop and view-based interface.
 
-Một khung tối thiểu:
+A minimal skeleton:
 
 ~~~java
 TerminalUI ui = terminalUIBuilder.build();
@@ -275,65 +275,65 @@ ui.setRoot(root, true);
 ui.run();
 ~~~
 
-`TerminalUI.run()` là thao tác blocking. Ứng dụng phải có cách kết thúc event loop, ví dụ đăng ký phím Ctrl-Q và dispatch interrupt message. Các dialog có thể được đặt làm modal view để nhận input cho tới khi đóng.
+`TerminalUI.run()` is a blocking operation. The application must provide a way to stop the event loop, such as registering Ctrl-Q and dispatching an interrupt message. Dialogs can be set as modal views to capture input until dismissed.
 
-Các view có sẵn gồm:
+Available views include:
 
-| View | Mục đích |
+| View | Purpose |
 |---|---|
-| `BoxView` | Vùng nội dung có border/title |
-| `GridView` | Bố cục nhiều vùng |
-| `InputView` | Nhập và sửa text |
-| `ListView` | Danh sách có lựa chọn |
-| `MenuView` / `MenuBarView` | Điều hướng menu |
-| `DialogView` | Hộp thoại và nút thao tác |
-| `ProgressView` | Tiến độ, spinner và phần trăm |
-| `StatusBarView` | Trạng thái ở một vùng riêng |
+| `BoxView` | Content region with border/title |
+| `GridView` | Multi-region layout |
+| `InputView` | Text input and editing |
+| `ListView` | Selectable list |
+| `MenuView` / `MenuBarView` | Menu navigation |
+| `DialogView` | Dialog box and action buttons |
+| `ProgressView` | Progress, spinner, and percentage |
+| `StatusBarView` | Status in a dedicated bar |
 
-### Vì sao cần thận trọng?
+### Why Be Cautious?
 
-Tài liệu chính thức đánh dấu Terminal UI framework là experimental và có thể thay đổi breaking API. Điều này ảnh hưởng đến:
+Official documentation marks the Terminal UI framework experimental and subject to breaking API changes. This impacts:
 
-- Cách tạo view và cấu hình event loop.
-- Cách xử lý input, mouse và key binding.
-- Cách vẽ lại màn hình và tối ưu frame.
-- Cách kiểm thử screen và event.
-- Cách đóng terminal khi command bị lỗi hoặc người dùng thoát.
+- How views are constructed and the event loop is configured.
+- How input, mouse events, and key bindings are handled.
+- How screens are redrawn and frames optimized.
+- How screens and events are tested.
+- How the terminal is closed when a command errors or the user exits.
 
-Nếu chọn phương án này, hãy đặt code TUI trong một adapter riêng, giữ nghiệp vụ ở service độc lập và viết test cho hành vi điều hướng. Khi framework đổi API, chỉ adapter và lớp trình bày cần được cập nhật.
+If choosing this option, place TUI code in a dedicated adapter, keep business logic in independent services, and write tests for navigation behavior. When framework APIs change, only the adapter and presentation layer need updating.
 
-Không chọn Terminal UI chỉ vì một prompt cũ không compile. Hãy dùng nó khi ứng dụng thực sự cần giao diện toàn màn hình.
+Do not pick Terminal UI merely because an old prompt fails to compile. Use it when the application genuinely requires a full-screen interface.
 
-## 8. Phương án 4: Dùng JLine trực tiếp cho tương tác mức thấp
+## 8. Option 4: Use JLine Directly for Low-Level Interaction
 
-JLine phù hợp khi cần kiểm soát line editor, history, completion, key binding hoặc terminal capabilities nhưng không cần toàn bộ view framework.
+JLine fits cases requiring control over line editing, history, completion, key bindings, or terminal capabilities without needing a full view framework.
 
-Các trường hợp phù hợp:
+Good fits:
 
-- Custom prompt hoặc input masking.
-- Lịch sử nhập lệnh.
-- Completion dựa trên ngữ cảnh.
-- Xử lý phím đặc biệt.
-- Terminal size và màu sắc.
-- Điều khiển cursor hoặc cập nhật dòng tiến độ.
+- Custom prompts or input masking.
+- Command entry history.
+- Context-aware completion.
+- Special key handling.
+- Terminal size and colors.
+- Cursor control or updating progress lines.
 
-Spring Shell 4 tách JLine ra khỏi core. `JLineShellRunner` cần `spring-shell-jline`. Nếu ứng dụng chỉ chọn `SystemShellRunner`, các tính năng nâng cao như history, tab completion và rich text không có sẵn theo mô tả trong migration guide.
+Spring Shell 4 separates JLine from core. `JLineShellRunner` requires `spring-shell-jline`. If an application chooses only `SystemShellRunner`, advanced features such as history, tab completion, and rich text are unavailable as noted in the migration guide.
 
-Khi dùng JLine trực tiếp, cần quản lý:
+When using JLine directly, you must manage:
 
-- Reader/writer và vòng đời terminal.
-- Chế độ raw/cooked và việc khôi phục terminal.
-- Cancel/interrupt và đóng tài nguyên.
-- Hành vi khi standard input không phải TTY.
-- Test với terminal giả lập và terminal thật.
+- Reader/writer and terminal lifecycle.
+- Raw/cooked mode and restoring the terminal.
+- Cancellation/interruption and closing resources.
+- Behavior when standard input is not a TTY.
+- Testing with simulated and real terminals.
 
-JLine là lựa chọn tốt cho một khả năng terminal cụ thể. Nếu cần một ứng dụng có nhiều cửa sổ, layout và widget, hãy so sánh với Terminal UI hoặc thư viện TUI đầy đủ.
+JLine is a good choice for targeted terminal capabilities. If you need an application with multiple windows, layouts, and widgets, compare it against Terminal UI or a full TUI library.
 
-## 9. Phương án 5: Dùng giao diện dòng lệnh thuần cho automation
+## 9. Option 5: Use a Plain Command-Line Interface for Automation
 
-Một UI component tương tác thường không phù hợp khi command được gọi từ CI, cron, container hoặc script. Trong những môi trường đó, command nên nhận mọi dữ liệu cần thiết qua argument và option.
+Interactive UI components are generally unsuitable when commands are invoked from CI, cron, containers, or scripts. In those environments, commands should accept all required data through arguments and options.
 
-Ví dụ, thay vì hiện confirmation dialog khi deploy:
+For example, instead of showing a confirmation dialog during deploy:
 
 ~~~java
 @Command(name = "deploy")
@@ -342,232 +342,232 @@ public String deploy(
         @Option(longName = "yes") boolean confirmed) {
 
     if (!confirmed) {
-        return "Thao tác cần được xác nhận bằng --yes.";
+        return "Operation must be confirmed with --yes.";
     }
 
     deploymentService.deploy(environment);
-    return "Đã triển khai lên " + environment;
+    return "Deployed to " + environment;
 }
 ~~~
 
-Người dùng tương tác có thể gọi:
+Interactive users can run:
 
 ~~~text
 deploy --environment staging --yes
 ~~~
 
-Pipeline cũng có thể gọi đúng cùng command mà không cần terminal tương tác. Đối với thao tác phá hủy dữ liệu, xác nhận bằng option chỉ là một bước trong quy trình; service vẫn phải kiểm tra quyền và điều kiện nghiệp vụ.
+Pipelines can also invoke the exact same command without an interactive terminal. For destructive operations, option confirmation is just one step in the workflow; services must still verify permissions and business preconditions.
 
-Nếu dùng `SystemShellRunner`, có thể dùng Java Console cho prompt đơn giản. Tuy nhiên, không nên giả định Java Console có history, tab completion, rich text hoặc selector như JLine.
+If using `SystemShellRunner`, Java Console can handle simple prompts. However, do not assume Java Console provides history, tab completion, rich text, or selectors like JLine does.
 
-### Khi nên chọn CLI thuần?
+### When to Choose a Plain CLI?
 
-- Command cần chạy trong CI/CD hoặc cron.
-- Các giá trị đầu vào đã biết trước.
-- Kết quả cần được script xử lý.
-- Không cần điều hướng bằng phím mũi tên hoặc mouse.
-- Muốn giảm dependency và rủi ro terminal.
+- Commands must run in CI/CD or cron.
+- Input values are known upfront.
+- Output must be processed by scripts.
+- Arrow-key or mouse navigation is unnecessary.
+- You want to minimize dependencies and terminal risks.
 
-Một nguyên tắc hữu ích là mỗi workflow interactive quan trọng nên có cách gọi non-interactive tương đương. Người dùng có thể chọn prompt để thuận tiện, còn automation truyền giá trị tường minh.
+A useful rule is that every important interactive workflow should have an equivalent non-interactive invocation. Humans can use prompts for convenience, while automation passes values explicitly.
 
-## 10. Phương án 6: Dùng thư viện TUI bên ngoài
+## 10. Option 6: Use an External TUI Library
 
-Nếu Terminal UI của Spring Shell chưa đáp ứng hoặc rủi ro experimental không phù hợp, có thể đánh giá một thư viện TUI độc lập như Lanterna.
+If Spring Shell's Terminal UI does not meet requirements or experimental risk is unacceptable, evaluate an independent TUI library such as Lanterna.
 
-Lanterna là thư viện Java cho giao diện text-mode, hỗ trợ terminal tương thích xterm và cung cấp ba tầng:
+Lanterna is a Java library for text-mode interfaces supporting xterm-compatible terminals and providing three layers:
 
-1. Terminal API cấp thấp để điều khiển cursor và ký tự.
-2. Screen buffer để dựng màn hình rồi flush thay đổi.
-3. GUI toolkit với window, button, label và các widget.
+1. Low-level Terminal API for controlling cursor and characters.
+2. Screen buffer for composing screens and flushing updates.
+3. GUI toolkit with windows, buttons, labels, and widgets.
 
-Ưu điểm:
+Pros:
 
-- Có thể xây dựng giao diện độc lập với Spring Shell.
-- Có lớp terminal, screen và GUI để chọn mức trừu tượng.
-- Chạy bằng Java thuần, không bắt buộc native library theo mô tả của dự án.
-- Phù hợp nếu cần một TUI có vòng đời riêng.
+- UI can be built independently of Spring Shell.
+- Provides terminal, screen, and GUI layers to choose an abstraction level.
+- Runs in pure Java, without requiring native libraries per project docs.
+- Suitable if you need a TUI with its own lifecycle.
 
-Chi phí:
+Costs:
 
-- Phải tích hợp với command và service của Spring Shell bằng adapter.
-- Phải quyết định framework nào sở hữu terminal input, cursor và screen buffer.
-- Cần kiểm thử trên terminal đích và xử lý encoding, resize, key mapping.
-- Cần kiểm tra điều khoản giấy phép LGPL-3.0 khi phân phối sản phẩm.
+- Must integrate with Spring Shell commands and services via an adapter.
+- Must decide which framework owns terminal input, cursor, and screen buffer.
+- Must test on target terminals and handle encoding, resizing, and key mapping.
+- Must review LGPL-3.0 license terms when distributing products.
 
-Không để JLine và Lanterna cùng điều khiển một terminal trong cùng thời điểm. Nếu chọn Lanterna, hãy thiết kế một chế độ chạy riêng hoặc một adapter quản lý quyền sở hữu terminal rõ ràng.
+Never let JLine and Lanterna control the same terminal at the same time. If choosing Lanterna, design a dedicated execution mode or an adapter that clearly manages terminal ownership.
 
-## 11. Phương án 7: Chuyển workflow sang web UI
+## 11. Option 7: Move the Workflow to a Web UI
 
-Một số quy trình đã vượt quá phạm vi hợp lý của terminal UI. Ví dụ:
+Some workflows exceed what is reasonable for a terminal UI. Examples:
 
-- Form nhiều bước có nhiều trường và validation phức tạp.
-- Bảng dữ liệu cần sort, filter, phân trang và chỉnh sửa.
-- Nhiều người dùng cùng thao tác.
-- Cần truy cập từ xa qua trình duyệt.
-- Cần hỗ trợ accessibility, trình đọc màn hình và thao tác chuột phong phú.
-- Cần upload/download file hoặc xem biểu đồ.
+- Multi-step forms with many fields and complex validation.
+- Data tables requiring sorting, filtering, pagination, and editing.
+- Multiple concurrent users collaborating.
+- Remote browser-based access requirements.
+- Strong accessibility, screen-reader, and rich mouse-interaction requirements.
+- File uploads/downloads or chart visualizations.
 
-Trong trường hợp đó, có thể giữ service nghiệp vụ hiện tại và xây một web UI làm adapter mới. Spring Shell vẫn có thể tiếp tục là công cụ vận hành hoặc automation.
+In such cases, keep existing business services and build a web UI as a new adapter. Spring Shell can still remain an operations or automation tool.
 
-Đừng chuyển toàn bộ nghiệp vụ sang controller hoặc command. Hãy giữ service/domain layer dùng chung để hai giao diện không tạo ra hai bộ quy tắc khác nhau.
+Do not move business logic into controllers or commands. Keep a shared service/domain layer so the two interfaces do not diverge into two sets of business rules.
 
-## 12. Ma trận chọn giải pháp theo loại component
+## 12. Solution Selection Matrix by Component Type
 
-| Nhu cầu cũ | Lựa chọn đầu tiên trong v4 | Phương án dự phòng |
+| Old need | First choice in v4 | Fallback option |
 |---|---|---|
-| Nhập text/number/path | Flow Components | CLI option hoặc Java Console |
-| Xác nhận yes/no | ConfirmationInput | `--yes` trong non-interactive mode |
-| Chọn một/nhiều mục | Single/Multi Item Selector | Số thứ tự qua option hoặc list-based TUI |
-| Wizard nhiều bước | ComponentFlow | Terminal UI nếu cần layout phong phú |
-| Bảng ASCII | Table API trong `spring-shell-jline` | Formatter riêng, CSV hoặc JSON |
-| History/completion | JLineShellRunner | CLI option và shell completion ngoài |
-| Dialog/menu toàn màn hình | Terminal UI nếu chấp nhận experimental | Lanterna hoặc web UI |
-| Progress bar/spinner | ProgressView trong Terminal UI | Dòng tiến độ hoặc log theo mốc |
-| Rich text/màu | JLine | Plain text khi terminal không hỗ trợ |
-| Completion command bị loại bỏ | Completion script theo Bash/Zsh | Tài liệu option và ví dụ command |
+| Text/number/path input | Flow Components | CLI options or Java Console |
+| Yes/no confirmation | ConfirmationInput | `--yes` in non-interactive mode |
+| Single/multi-item selection | Single/Multi Item Selector | Ordinal index via option or list-based TUI |
+| Multi-step wizard | ComponentFlow | Terminal UI if rich layout is required |
+| ASCII tables | Table API in `spring-shell-jline` | Custom formatter, CSV, or JSON |
+| History/completion | JLineShellRunner | CLI options and external shell completion |
+| Full-screen dialogs/menus | Terminal UI if experimental is acceptable | Lanterna or web UI |
+| Progress bar/spinner | ProgressView in Terminal UI | Milestone progress lines or logs |
+| Rich text/colors | JLine | Plain text when terminal lacks support |
+| Removed completion command | Bash/Zsh completion scripts | Option docs and command examples |
 
-Ma trận là điểm bắt đầu. Trước khi chọn, hãy xác nhận component đang dùng thuộc API nào, package nào và dependency nào trong phiên bản nguồn.
+This matrix is a starting point. Before deciding, confirm which API, package, and dependency the component belongs to in your source version.
 
-## 13. Quy trình đánh giá và migration từng component
+## 13. Component-by-Component Evaluation and Migration Process
 
-### Bước 1: Ghi nhận hành vi hiện tại
+### Step 1: Document Current Behavior
 
-Chụp lại hoặc mô tả input, output, key binding, default value, validation, cancel behavior và kết quả trả về. Nếu có nhiều nhánh trong wizard, ghi lại điều kiện chuyển nhánh.
+Capture or describe inputs, outputs, key bindings, default values, validation, cancellation behavior, and return values. If a wizard has multiple branches, record branching conditions.
 
-### Bước 2: Xác minh trạng thái API
+### Step 2: Verify API Status
 
-Tra cứu:
+Look up:
 
-- Migration guide của Spring Shell v4.
-- Javadoc của phiên bản đích.
-- Reference documentation đúng version.
-- Dependency tree của ứng dụng.
-- Release notes của patch release đang dùng.
+- Spring Shell v4 migration guide.
+- Javadoc of the target version.
+- Version-exact reference documentation.
+- Application dependency tree.
+- Release notes of the active patch release.
 
-Phân loại component là retained, relocated, optional dependency, experimental hoặc removed.
+Classify each component as retained, relocated, optional dependency, experimental, or removed.
 
-### Bước 3: Chọn tối đa hai phương án để prototype
+### Step 3: Pick at Most Two Options to Prototype
 
-Ví dụ:
+Examples:
 
-- Flow Components so với Terminal UI cho một wizard.
-- Table API mới so với CSV cho danh sách dữ liệu.
-- JLine so với plain CLI cho input trong pipeline.
+- Flow Components vs. Terminal UI for a wizard.
+- New Table API vs. CSV for data listings.
+- JLine vs. plain CLI for pipeline inputs.
 
-Không triển khai toàn bộ migration trên nhiều framework trước khi có kết quả prototype.
+Do not implement full migrations across multiple frameworks before seeing prototype results.
 
-### Bước 4: Đo hành vi thực tế
+### Step 4: Measure Real Behavior
 
-Prototype cần kiểm tra:
+Prototypes should verify:
 
-- Số bước và số thao tác của người dùng.
-- Thời gian phản hồi.
-- Hành vi khi nhấn Esc, Ctrl-C hoặc Enter.
-- Terminal hẹp, terminal rộng và resize.
-- Unicode, tiếng Việt, emoji và màu.
-- Khi không có TTY hoặc stdin được redirect.
-- Khi command bị lỗi giữa chừng.
-- Khi người dùng hủy workflow.
+- Number of steps and user interactions.
+- Response latency.
+- Behavior on Esc, Ctrl-C, or Enter.
+- Narrow terminals, wide terminals, and resizing.
+- Unicode, Vietnamese text, emojis, and colors.
+- Behavior without a TTY or with redirected stdin.
+- Mid-command errors.
+- User workflow cancellation.
 
-### Bước 5: Đánh giá chi phí dài hạn
+### Step 5: Assess Long-Term Cost
 
-Ghi lại dependency mới, kích thước artifact, yêu cầu JDK, native library, test support, mức độ ổn định API và cách nâng cấp trong tương lai. Một component trông đẹp hơn nhưng yêu cầu một event loop phức tạp có thể không đáng dùng cho command chỉ chạy vài lần mỗi ngày.
+Record new dependencies, artifact size, JDK requirements, native libraries, test support, API stability, and future upgrade paths. A nicer-looking component requiring a complex event loop may not be worth maintaining for a command run only a few times a day.
 
-### Bước 6: Chuyển đổi theo nhóm nhỏ
+### Step 6: Migrate in Small Groups
 
-Chuyển từng nhóm component, giữ hành vi nghiệp vụ và command contract ổn định. Sau mỗi nhóm, chạy test, smoke test và kiểm tra trên terminal mục tiêu.
+Migrate one component group at a time, keeping business behavior and command contracts stable. After each group, run tests, smoke tests, and verify on target terminals.
 
-### Bước 7: Giữ fallback cho automation
+### Step 7: Keep an Automation Fallback
 
-Nếu workflow cần UI tương tác, vẫn cung cấp command option hoặc file input để chạy non-interactive. Không để pipeline phải giả lập thao tác phím trên một TUI nếu có thể truyền dữ liệu trực tiếp.
+If a workflow needs an interactive UI, still provide command options or file inputs for non-interactive runs. Do not force pipelines to simulate keystrokes against a TUI when data can be passed directly.
 
-## 14. Kiểm thử sau khi thay UI component
+## 14. Testing After Replacing a UI Component
 
-UI migration cần nhiều hơn compile test. Hãy kiểm tra cả hành vi terminal và dữ liệu trả về:
+UI migration requires more than compilation tests. Verify both terminal behavior and returned data:
 
-| Nhóm test | Nội dung |
+| Test group | Content |
 |---|---|
-| Unit test | Validation, default value, điều kiện nhánh và chuyển đổi dữ liệu |
-| Component test | Input, selector, confirmation và kết quả được trả về |
-| Shell integration test | Command đăng ký đúng, terminal nhận output và flow hoạt động |
-| Non-interactive test | Command chạy không cần prompt hoặc TTY |
-| Terminal compatibility test | Width, height, Unicode, màu, cursor và key handling |
-| Failure/cancel test | Người dùng hủy, input sai, terminal đóng hoặc service ném exception |
-| Packaging test | Dependency JLine hoặc thư viện ngoài có mặt trong artifact |
+| Unit tests | Validation, default values, branching conditions, and data conversions |
+| Component tests | Input, selectors, confirmations, and returned results |
+| Shell integration tests | Command registration, terminal output, and flow execution |
+| Non-interactive tests | Commands run without prompts or TTY |
+| Terminal compatibility tests | Width, height, Unicode, colors, cursor, and key handling |
+| Failure/cancel tests | User cancellation, invalid input, closed terminal, or service exceptions |
+| Packaging tests | JLine or external library dependencies present in the artifact |
 
-Với Terminal UI experimental, test thêm:
+For experimental Terminal UI, additionally test:
 
-- Event loop dừng đúng cách.
-- Terminal được khôi phục sau Ctrl-C hoặc exception.
-- Modal view được đóng đúng.
-- Không còn thread giữ ứng dụng sau khi người dùng thoát.
-- Redraw không gây nhấp nháy hoặc mất nội dung.
+- Event loop terminates properly.
+- Terminal is restored after Ctrl-C or exceptions.
+- Modal views close cleanly.
+- No leftover threads keep the app alive after user exit.
+- Redraws do not flicker or drop content.
 
-Với thư viện ngoài, kiểm tra cả hành vi khi terminal không hỗ trợ cursor addressing hoặc màu. Một TUI cần có phương án plain-text hoặc thông báo rõ khi môi trường không đáp ứng yêu cầu.
+For external libraries, also test behavior when terminals lack cursor addressing or color support. A TUI should offer a plain-text mode or a clear message when environment requirements are unmet.
 
-## 15. Những lỗi thường gặp
+## 15. Common Pitfalls
 
-| Hiện tượng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible cause | Fix |
 |---|---|---|
-| `ComponentFlow` không tìm thấy | Import cũ hoặc thiếu module JLine | Dùng package v4 và thêm `spring-shell-jline` |
-| `Table` không tìm thấy | Dùng module/package của v3 | Chuyển sang `org.springframework.shell.jline.tui.table` |
-| Không có history hoặc tab completion | Đang chạy bằng `SystemShellRunner` | Chọn `JLineShellRunner` và dependency tương ứng |
-| Rich text không hiển thị | Core runner không dùng JLine | Dùng JLine hoặc output plain text |
-| TUI mới hoạt động không ổn định | Dùng framework experimental mà chưa có test đầy đủ | Prototype riêng, cô lập adapter và pin version |
-| Command treo trong CI | Flow đang chờ input tương tác | Cung cấp option và đường chạy non-interactive |
-| Terminal bị lỗi sau khi thoát | Không khôi phục raw mode hoặc event loop | Quản lý vòng đời và cleanup trong finally |
-| Phím bị mất hoặc cursor nhảy sai | Hai thư viện cùng đọc/ghi terminal | Chỉ để một framework sở hữu terminal tại một thời điểm |
-| Bảng ASCII khó xử lý bằng script | Output được thiết kế cho con người | Cung cấp CSV/JSON riêng |
-| UI mới làm thay đổi nghiệp vụ | Logic nằm trong component thay vì service | Chuyển quy tắc vào service/domain và test độc lập |
-| Không thể dùng với screen reader | Chỉ dựa vào màu hoặc layout toàn màn hình | Cung cấp plain-text mode hoặc web UI |
+| `ComponentFlow` not found | Old import or missing JLine module | Use v4 package and add `spring-shell-jline` |
+| `Table` not found | Using v3 module/package | Switch to `org.springframework.shell.jline.tui.table` |
+| No history or tab completion | Running on `SystemShellRunner` | Choose `JLineShellRunner` and matching dependency |
+| Rich text not rendered | Core runner does not use JLine | Use JLine or output plain text |
+| New TUI behaves unstably | Using experimental framework without thorough tests | Prototype separately, isolate adapter, and pin version |
+| Command hangs in CI | Flow waiting for interactive input | Provide options and a non-interactive execution path |
+| Terminal corrupted after exit | Failed to restore raw mode or event loop | Manage lifecycle and cleanup in finally blocks |
+| Dropped keys or jumping cursor | Two libraries reading/writing terminal concurrently | Let only one framework own the terminal at a time |
+| ASCII table hard for scripts to parse | Output designed for humans | Provide dedicated CSV/JSON formats |
+| New UI changes business behavior | Logic placed in component instead of service | Move rules to service/domain layer and test independently |
+| Unusable with screen readers | Relies solely on color or full-screen layout | Provide plain-text mode or web UI |
 
-## 16. Checklist đánh giá phương án thay thế
+## 16. Alternative Evaluation Checklist
 
-- Ghi lại hành vi của component cũ trước khi thay.
-- Xác minh API có bị xóa hay chỉ chuyển package/module.
-- Kiểm tra `spring-shell-jline` có cần được thêm vào hay không.
-- Xác nhận runner hỗ trợ đúng khả năng UI.
-- Ưu tiên Flow Components cho input, confirmation và selector đơn giản.
-- Chỉ dùng Terminal UI khi cần giao diện nhiều vùng hoặc toàn màn hình.
-- Đánh giá rủi ro experimental và chi phí nâng cấp.
-- Cân nhắc JLine trực tiếp khi chỉ cần một tính năng terminal mức thấp.
-- Dùng CLI options cho automation và non-interactive mode.
-- Đánh giá Lanterna hoặc thư viện TUI khác nếu cần toolkit độc lập.
-- Chuyển sang web UI khi workflow cần accessibility và tương tác phong phú.
-- Không để nhiều framework cùng sở hữu terminal.
-- Kiểm thử cancel, error, resize, Unicode, color và no-TTY.
-- Giữ service nghiệp vụ độc lập với giao diện.
-- Ghi quyết định kỹ thuật và lý do chọn phương án.
+- Document old component behavior before replacing it.
+- Verify whether the API was removed or merely moved to another package/module.
+- Check whether `spring-shell-jline` needs to be added.
+- Confirm the runner supports the required UI capabilities.
+- Prefer Flow Components for simple inputs, confirmations, and selectors.
+- Use Terminal UI only when multi-region or full-screen interfaces are needed.
+- Assess experimental risk and future upgrade costs.
+- Consider direct JLine when only a low-level terminal capability is needed.
+- Use CLI options for automation and non-interactive mode.
+- Evaluate Lanterna or another TUI library if an independent toolkit is needed.
+- Move to a web UI when workflows need accessibility and rich interaction.
+- Never allow multiple frameworks to own the terminal simultaneously.
+- Test cancel, errors, resize, Unicode, color, and no-TTY cases.
+- Keep business services independent of the UI layer.
+- Record technical decisions and rationale for chosen alternatives.
 
-## 17. Bài tập thực hành
+## 17. Practice Exercise
 
-Một ứng dụng quản trị đang dùng Spring Shell 3.4 với các thành phần: `ComponentFlow`, `SingleItemSelector`, `spring-shell-table` và một màn hình tiến độ tùy chỉnh. Mục tiêu là nâng lên Spring Shell 4.
+An administrative application currently uses Spring Shell 3.4 with `ComponentFlow`, `SingleItemSelector`, `spring-shell-table`, and a custom progress screen. The goal is upgrading to Spring Shell 4.
 
-1. Lập danh sách hành vi mà người dùng đang thực hiện trong từng component.
-2. Đối chiếu migration guide và Javadoc v4 để xác định component nào còn hỗ trợ, chuyển package hoặc chuyển module.
-3. Thêm `spring-shell-jline` vào một prototype và chuyển `ComponentFlow` sang package v4.
-4. Dùng Flow Components để hỏi môi trường, xác nhận dry-run và chọn một nhóm tài nguyên.
-5. Chuyển Table API sang package mới; render bảng với chiều rộng terminal xác định.
-6. Tạo một bản thử `ProgressView` trong Terminal UI và ghi nhận rủi ro do framework experimental.
-7. So sánh progress view với phương án in các mốc tiến độ plain text.
-8. Tạo đường chạy non-interactive nhận môi trường và xác nhận qua option.
-9. Kiểm tra cùng workflow trên terminal interactive, script và CI không có TTY.
-10. Viết test cho input sai, cancel, terminal resize và output Unicode.
-11. So sánh dependency, độ phức tạp, khả năng bảo trì và testability của từng phương án.
-12. Viết quyết định migration: component nào giữ, component nào thay, lý do và điều kiện chấp nhận.
+1. List the behaviors users perform in each component.
+2. Cross-reference the v4 migration guide and Javadoc to identify which components remain supported, changed packages, or changed modules.
+3. Add `spring-shell-jline` to a prototype and migrate `ComponentFlow` to v4 packages.
+4. Use Flow Components to ask for environment, confirm dry-run, and pick a resource group.
+5. Migrate the Table API to the new package; render the table with a specified terminal width.
+6. Build a `ProgressView` prototype in Terminal UI and document risks from the experimental framework.
+7. Compare progress view against printing plain-text progress milestones.
+8. Create a non-interactive path accepting environment and confirmation via options.
+9. Test the same workflow on an interactive terminal, in scripts, and in CI without a TTY.
+10. Write tests for invalid input, cancellation, terminal resize, and Unicode output.
+11. Compare dependencies, complexity, maintainability, and testability across options.
+12. Write a migration decision: which components to keep, which to replace, why, and acceptance criteria.
 
-Khi hoàn thành, hãy giải thích vì sao `ComponentFlow` không nên bị xem là đã bị xóa chỉ vì package cũ không còn, và vì sao Terminal UI framework cần được đánh giá riêng về mức độ ổn định.
+Upon completion, explain why `ComponentFlow` should not be assumed deleted just because its old package no longer exists, and why the Terminal UI framework must be evaluated separately for stability.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Shell 4 – v4 Migration Guide](https://github.com/spring-projects/spring-shell/wiki/v4-migration-guide): module changes, JLine dependency, table migration và API changes.
-- [Spring Shell 4 – Building](https://docs.spring.io/spring-shell/reference/building.html): các starter và terminal provider của JLine.
-- [Spring Shell 4 – Flow Components](https://docs.spring.io/spring-shell/reference/components/ui/index.html): nhập liệu, selector và các component tương tác.
-- [Spring Shell 4 – Flow](https://docs.spring.io/spring-shell/reference/components/flow/index.html): ghép nhiều component thành wizard và điều hướng có điều kiện.
-- [Spring Shell 4 – Terminal UI](https://docs.spring.io/spring-shell/reference/tui/index.html): trạng thái experimental và tổng quan framework.
-- [Spring Shell 4 – TerminalUI](https://docs.spring.io/spring-shell/reference/tui/intro/terminalui.html): tạo UI, cấu hình view, event loop và modal view.
-- [Spring Shell 4 – Views](https://docs.spring.io/spring-shell/reference/tui/views/index.html): danh sách view có sẵn.
-- [Spring Shell 4 – ProgressView](https://docs.spring.io/spring-shell/reference/tui/views/progress.html): progress state, spinner và phần trăm.
-- [Spring Shell 4 – Table API](https://docs.spring.io/spring-shell/reference/api/org/springframework/shell/jline/tui/table/Table.html): render bảng theo chiều rộng có sẵn.
-- [Spring Shell – Releases](https://github.com/spring-projects/spring-shell/releases): kiểm tra patch release và thay đổi mới.
-- [Lanterna – GitHub](https://github.com/mabe02/lanterna): thư viện Java xây dựng giao diện text-mode, terminal, screen buffer và GUI toolkit.
+- [Spring Shell 4 – v4 Migration Guide](https://github.com/spring-projects/spring-shell/wiki/v4-migration-guide): module changes, JLine dependency, table migration, and API changes.
+- [Spring Shell 4 – Building](https://docs.spring.io/spring-shell/reference/building.html): JLine starters and terminal providers.
+- [Spring Shell 4 – Flow Components](https://docs.spring.io/spring-shell/reference/components/ui/index.html): inputs, selectors, and interactive components.
+- [Spring Shell 4 – Flow](https://docs.spring.io/spring-shell/reference/components/flow/index.html): chaining components into wizards and conditional navigation.
+- [Spring Shell 4 – Terminal UI](https://docs.spring.io/spring-shell/reference/tui/index.html): experimental status and framework overview.
+- [Spring Shell 4 – TerminalUI](https://docs.spring.io/spring-shell/reference/tui/intro/terminalui.html): creating UI, configuring views, event loop, and modal views.
+- [Spring Shell 4 – Views](https://docs.spring.io/spring-shell/reference/tui/views/index.html): list of available views.
+- [Spring Shell 4 – ProgressView](https://docs.spring.io/spring-shell/reference/tui/views/progress.html): progress state, spinner, and percentage.
+- [Spring Shell 4 – Table API](https://docs.spring.io/spring-shell/reference/api/org/springframework/shell/jline/tui/table/Table.html): rendering tables to available width.
+- [Spring Shell – Releases](https://github.com/spring-projects/spring-shell/releases): check patch releases and new changes.
+- [Lanterna – GitHub](https://github.com/mabe02/lanterna): Java library for text-mode UIs, terminals, screen buffers, and GUI toolkit.

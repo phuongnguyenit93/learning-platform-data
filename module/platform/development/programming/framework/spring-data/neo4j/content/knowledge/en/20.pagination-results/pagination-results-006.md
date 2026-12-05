@@ -1,40 +1,40 @@
-# Slice và xác định còn kết quả phía sau
+# Slice and detecting whether more results follow
 
-Khi API cần trả từng nhóm kết quả và chỉ cần biết **có còn dữ liệu để tải tiếp hay không**, `Slice<T>` của Spring Data là lựa chọn phù hợp. Với Spring Data Neo4j (SDN), repository nhận `Pageable` để xác định vị trí và kích thước nhóm; kết quả `Slice` cung cấp `hasNext()` mà không cần biết tổng số node phù hợp.
+When an API needs to return chunks of results and only needs to know **whether more data is available to load**, Spring Data's `Slice<T>` is the right choice. With Spring Data Neo4j (SDN), the repository accepts a `Pageable` to specify chunk position and size; the resulting `Slice` provides `hasNext()` without needing to know the total number of matching nodes.
 
-Điểm khác biệt quan trọng là `Slice` không tính tổng số phần tử hoặc tổng số trang như `Page<T>`. SDN lấy thêm một kết quả so với kích thước trang để nhận biết còn dữ liệu phía sau. Cơ chế này phù hợp với danh sách cuộn vô hạn, lịch sử hoạt động, danh sách đơn hàng hoặc các màn hình chỉ hiển thị nút “Tải thêm”.
+The key difference is that `Slice` does not compute total elements or total pages like `Page<T>`. SDN fetches one extra result beyond the page size to detect whether more data follows. This mechanism fits infinite scroll lists, activity feeds, order lists, or screens displaying only a "Load more" button.
 
-## 1. `Slice` giải quyết vấn đề gì?
+## 1. What problem does `Slice` solve?
 
-Giả sử màn hình quản trị cần hiển thị người dùng đang hoạt động theo từng nhóm 20 người. Giao diện cần biết:
+Suppose an admin screen needs to display active users in batches of 20. The UI needs to know:
 
-- Nhóm hiện tại có những người nào?
-- Có thể hiển thị nút “Tiếp theo” hoặc “Tải thêm” không?
-- Nếu có, trang tiếp theo bắt đầu từ đâu?
+- Which users are in the current batch?
+- Should it show a "Next" or "Load more" button?
+- If so, where does the next page start?
 
-Màn hình không nhất thiết cần biết chính xác toàn bộ hệ thống có bao nhiêu người đang hoạt động. Nếu dùng `Page<T>`, Spring Data có thể phải chạy thêm truy vấn đếm để tính tổng số phần tử và số trang. Với `Slice<T>`, ứng dụng chỉ cần biết liệu có ít nhất một kết quả nằm sau nhóm hiện tại.
+The screen does not necessarily need to know the exact total number of active users across the entire system. Using `Page<T>` may force Spring Data to run an additional count query to compute total elements and total pages. With `Slice<T>`, the application only needs to know whether at least one result exists after the current batch.
 
-`Slice` chứa dữ liệu của một nhóm cùng metadata điều hướng như số trang, kích thước, số phần tử thực tế và trạng thái có trang tiếp theo hay không.
+`Slice` holds the data for one batch along with navigation metadata such as page number, size, actual element count, and whether a next page exists.
 
-## 2. Phân biệt `Slice`, `Page` và `List`
+## 2. Distinguishing `Slice`, `Page`, and `List`
 
-| Kiểu trả về | Dữ liệu lấy | Thông tin bổ sung | Phù hợp khi |
+| Return type | Data fetched | Additional info | Suitable when |
 | --- | --- | --- | --- |
-| `List<T>` với `Pageable` | Chỉ phạm vi được yêu cầu | Danh sách kết quả, không có `hasNext()` | Chỉ cần một nhóm dữ liệu và tự quản lý điều hướng |
-| `Slice<T>` | Tối đa `pageSize + 1` kết quả để phát hiện phần tiếp theo | `hasNext()`, `isLast()`, số phần tử trong slice và thông tin trang | Chỉ cần biết còn dữ liệu hay không |
-| `Page<T>` | Kích thước trang được yêu cầu | Tổng phần tử, tổng số trang và metadata của trang | Giao diện cần hiển thị “trang 2 trên 18” hoặc tổng số kết quả |
+| `List<T>` with `Pageable` | Only the requested range | Result list without `hasNext()` | Only a batch of data is needed and navigation is managed manually |
+| `Slice<T>` | Up to `pageSize + 1` results to detect the next chunk | `hasNext()`, `isLast()`, slice element count, and page info | You only need to know whether more data exists |
+| `Page<T>` | Requested page size | Total elements, total pages, and page metadata | UI needs to display "page 2 of 18" or total result count |
 
-Ví dụ, với `pageSize = 20`:
+For example, with `pageSize = 20`:
 
-- `List<Person>` lấy tối đa 20 kết quả. Ứng dụng không biết còn kết quả phía sau chỉ từ `List`.
-- `Slice<Person>` đọc tối đa 21 kết quả. Nếu có kết quả thứ 21, SDN trả 20 phần tử đầu và đánh dấu `hasNext() = true`.
-- `Page<Person>` trả dữ liệu của trang và có thể chạy thêm count query để tính tổng số kết quả.
+- `List<Person>` fetches at most 20 results. The application cannot tell from the `List` alone whether more results follow.
+- `Slice<Person>` reads up to 21 results. If a 21st result exists, SDN returns the first 20 elements and marks `hasNext() = true`.
+- `Page<Person>` returns page data and may run an additional count query to compute total results.
 
-Việc lấy thêm một phần tử là đủ để xác định có trang kế tiếp mà không cần đếm toàn bộ kết quả phù hợp. Nếu kết quả chỉ có 13 phần tử trong khi kích thước trang là 20, slice chứa 13 phần tử và `hasNext()` là `false`.
+Fetching one extra element is enough to determine whether a next page exists without counting all matching results. If only 13 results exist when the page size is 20, the slice contains 13 elements and `hasNext()` is `false`.
 
-## 3. Khai báo repository trả về `Slice`
+## 3. Declaring a repository returning `Slice`
 
-Giả sử domain có node `Person` với trạng thái tài khoản:
+Suppose the domain has a `Person` node with an account status:
 
 ```java
 import org.springframework.data.neo4j.core.schema.Id;
@@ -52,7 +52,7 @@ public class Person {
 }
 ```
 
-Repository chỉ cần khai báo `Slice<Person>` và nhận thêm `Pageable`:
+The repository simply declares `Slice<Person>` and accepts a `Pageable`:
 
 ```java
 import org.springframework.data.domain.Pageable;
@@ -65,11 +65,11 @@ public interface PersonRepository extends Neo4jRepository<Person, String> {
 }
 ```
 
-Đây là derived query. SDN tạo Cypher dựa trên tên phương thức, property `status` và metadata phân trang trong `Pageable`. Ứng dụng không cần tự viết `SKIP` hoặc `LIMIT` cho phương thức derived query này.
+This is a derived query. SDN generates Cypher from the method name, the `status` property, and the pagination metadata in `Pageable`. The application does not need to write `SKIP` or `LIMIT` manually for this derived query method.
 
-## 4. Tạo trang đầu và kiểm tra `hasNext()`
+## 4. Fetching the first page and checking `hasNext()`
 
-`PageRequest` tạo một `Pageable` có số trang bắt đầu từ 0. Ví dụ, trang đầu tiên có chỉ số 0 và kích thước 20:
+`PageRequest` creates a `Pageable` with zero-based page numbering. For example, the first page has index 0 and size 20:
 
 ```java
 import java.util.List;
@@ -91,13 +91,13 @@ List<Person> people = slice.getContent();
 boolean hasMore = slice.hasNext();
 ```
 
-Trong ví dụ, kết quả được sắp xếp theo tên tăng dần, sau đó theo `personId`. Trường ID đóng vai trò tiêu chí phụ để thứ tự ổn định khi nhiều người có cùng tên.
+In this example, results are sorted by name ascending, then by `personId`. The ID field serves as a secondary criterion so the ordering stays deterministic when multiple people share the same name.
 
-`hasNext()` trả về `true` nếu SDN phát hiện có ít nhất một kết quả phía sau slice hiện tại. Có thể dùng `isLast()` để kiểm tra slice hiện tại có phải slice cuối cùng hay không; hai cách diễn đạt này bổ sung cho nhau.
+`hasNext()` returns `true` if SDN detects at least one result after the current slice. You can use `isLast()` to check whether the current slice is the last one; these two expressions complement each other.
 
-## 5. Tải slice tiếp theo
+## 5. Loading the next slice
 
-Khi `hasNext()` là `true`, lấy `nextPageable()` để tạo yêu cầu cho nhóm kế tiếp:
+When `hasNext()` is `true`, call `nextPageable()` to create the request for the next batch:
 
 ```java
 if (slice.hasNext()) {
@@ -112,9 +112,9 @@ if (slice.hasNext()) {
 }
 ```
 
-`nextPageable()` chỉ nên được gọi khi `hasNext()` là `true`. Nếu không còn dữ liệu, không có trang kế tiếp để tải.
+`nextPageable()` should only be called when `hasNext()` is `true`. If no more data remains, there is no next page to load.
 
-Một service có thể đóng gói kết quả cho API:
+A service can wrap the response for an API:
 
 ```java
 import java.util.List;
@@ -153,30 +153,30 @@ public PersonSliceResponse findActivePeople(int page, int size) {
 }
 ```
 
-Client có thể dựa vào `hasNext` để hiển thị nút “Tải thêm”. Nếu `hasNext` là `false`, giao diện có thể dừng điều hướng mà không cần biết tổng số kết quả.
+Clients can rely on `hasNext` to render a "Load more" button. If `hasNext` is `false`, the UI can stop paginating without knowing the total result count.
 
-## 6. Những method thường dùng trên `Slice`
+## 6. Commonly used methods on `Slice`
 
-| Method | Ý nghĩa |
+| Method | Meaning |
 | --- | --- |
-| `getContent()` | Danh sách phần tử trong slice hiện tại |
-| `getNumber()` | Chỉ số slice hiện tại, bắt đầu từ 0 |
-| `getSize()` | Kích thước slice được yêu cầu |
-| `getNumberOfElements()` | Số phần tử thực tế trong slice |
-| `hasNext()` | Có slice tiếp theo hay không |
-| `isLast()` | Slice hiện tại có phải slice cuối hay không |
-| `hasPrevious()` | Có slice trước đó hay không |
-| `nextPageable()` | Thông tin phân trang cho slice tiếp theo |
-| `previousPageable()` | Thông tin phân trang cho slice trước đó |
-| `getSort()` | Thông tin sắp xếp của slice |
+| `getContent()` | List of elements in the current slice |
+| `getNumber()` | Zero-based index of the current slice |
+| `getSize()` | Requested slice size |
+| `getNumberOfElements()` | Actual number of elements in the slice |
+| `hasNext()` | Whether a next slice exists |
+| `isLast()` | Whether the current slice is the last slice |
+| `hasPrevious()` | Whether a previous slice exists |
+| `nextPageable()` | Pagination information for the next slice |
+| `previousPageable()` | Pagination information for the previous slice |
+| `getSort()` | Sorting information of the slice |
 
-`Slice` không có `getTotalElements()` hoặc `getTotalPages()` như `Page`, vì nó không duy trì tổng số phần tử và số trang. Nếu giao diện cần các con số đó, hãy cân nhắc `Page<T>` và chấp nhận chi phí count query tương ứng.
+`Slice` does not have `getTotalElements()` or `getTotalPages()` like `Page`, because it does not track total elements or total pages. If the UI needs those numbers, consider `Page<T>` and accept the corresponding count query cost.
 
-## 7. Dùng `Slice` với custom Cypher trong `@Query`
+## 7. Using `Slice` with custom Cypher in `@Query`
 
-Với derived query, SDN tự tạo truy vấn có phân trang. Với custom query, câu Cypher phải tự thể hiện vị trí và giới hạn kết quả bằng hai tham số đặc biệt `$skip` và `$limit`.
+For derived queries, SDN generates the paginated query automatically. For custom queries, the Cypher statement must express position and limit using the two special parameters `$skip` and `$limit`.
 
-Ví dụ, tìm người có đơn hàng thuộc một trạng thái nhất định:
+For example, finding people who have orders in a given status:
 
 ```java
 import org.springframework.data.domain.Pageable;
@@ -202,29 +202,29 @@ public interface PersonRepository extends Neo4jRepository<Person, String> {
 }
 ```
 
-Trong custom query này:
+In this custom query:
 
-- `$skip` nhận offset tính từ `Pageable`.
-- `$limit` nhận giới hạn kết quả mà cơ chế `Slice` cần để phát hiện phần tiếp theo.
-- `ORDER BY` được khai báo trực tiếp trong Cypher.
-- `WITH DISTINCT p` loại các dòng trùng người trước khi áp dụng thứ tự và phân trang, vì một người có thể có nhiều đơn hàng cùng trạng thái.
+- `$skip` receives the offset computed from `Pageable`.
+- `$limit` receives the result limit needed by `Slice` to detect whether more data follows.
+- `ORDER BY` is declared directly in Cypher.
+- `WITH DISTINCT p` eliminates duplicate person rows before applying ordering and pagination, because one person can have multiple orders with the same status.
 
-Khi dùng custom query kiểu này, hãy truyền `Pageable` không có sort, vì SDN không áp dụng thông tin sắp xếp từ `Pageable` vào câu Cypher tùy chỉnh. Ví dụ:
+When using this kind of custom query, pass an unsorted `Pageable`, because SDN does not apply sorting from `Pageable` to a custom Cypher query. For example:
 
 ```java
 Pageable pageable = PageRequest.of(0, 20, Sort.unsorted());
 Slice<Person> slice = repository.findPeopleByOrderStatus("PAID", pageable);
 ```
 
-Tự khai báo một thứ tự ổn định trong Cypher, tốt nhất có thêm khóa duy nhất làm tiêu chí phụ. Nếu bỏ `ORDER BY`, các node có thể xuất hiện ở thứ tự khác nhau giữa các lần gọi, làm việc chia trang dễ bị lặp hoặc bỏ sót phần tử.
+Declare a deterministic order in Cypher yourself, ideally with a unique key as a secondary criterion. Omitting `ORDER BY` allows nodes to appear in different orders across calls, making pagination prone to duplicate or skipped elements.
 
-Custom query trả `Slice` không cần `countQuery`, vì slice chỉ cần xác định có dữ liệu phía sau. Với custom query trả `Page`, cần cung cấp `countQuery` phù hợp để tính tổng số kết quả. Tài liệu SDN cũng yêu cầu custom Cypher cho `Slice` phải có cả `$skip` và `$limit`; nếu thiếu, SDN phát cảnh báo và kết quả có thể không như mong đợi.
+A custom query returning `Slice` does not need a `countQuery`, because a slice only needs to determine whether more data follows. For custom queries returning `Page`, provide an appropriate `countQuery` to compute the total result count. SDN documentation also requires custom Cypher for `Slice` to include both `$skip` and `$limit`; if either is missing, SDN logs a warning and results may not behave as expected.
 
-## 8. Vì sao thứ tự sắp xếp ổn định rất quan trọng?
+## 8. Why is deterministic sorting critical?
 
-Phân trang dựa trên offset chia một tập kết quả thành các đoạn. Nếu thứ tự không xác định, cùng một node có thể chuyển vị trí giữa các lần truy vấn.
+Offset-based pagination divides a result set into chunks. If the order is non-deterministic, the same node can shift positions across queries.
 
-Ví dụ, chỉ sắp xếp theo `name` có thể chưa đủ nếu nhiều người cùng tên. Hãy thêm ID làm tiêu chí phụ:
+For example, sorting only by `name` may be insufficient if multiple people share the same name. Add an ID as a secondary criterion:
 
 ```cypher
 MATCH (p:Person)
@@ -234,11 +234,11 @@ ORDER BY p.name ASC, p.personId ASC
 SKIP $skip LIMIT $limit
 ```
 
-Thứ tự này tạo ra một trình tự nhất quán hơn vì `personId` phân biệt các node có cùng tên. Với derived query, có thể truyền `Sort` vào `Pageable` theo cùng nguyên tắc.
+This ordering creates a consistent sequence because `personId` distinguishes nodes with the same name. For derived queries, pass `Sort` inside `Pageable` using the same principle.
 
-## 9. Chú ý khi truy vấn đi qua relationship
+## 9. Watch out when queries traverse relationships
 
-Một truy vấn đồ thị có thể tạo nhiều dòng cho cùng một node gốc. Ví dụ, một người có nhiều đơn hàng thỏa điều kiện sẽ xuất hiện nhiều lần sau `MATCH`:
+A graph query can produce multiple rows for the same root node. For example, a person with multiple matching orders appears multiple times after `MATCH`:
 
 ```cypher
 MATCH (p:Person)-[:PLACED]->(o:Order)
@@ -246,9 +246,9 @@ WHERE o.status = $status
 RETURN p
 ```
 
-Nếu phân trang trực tiếp trên các dòng này, cùng một người có thể chiếm nhiều vị trí trong slice. Điều đó khiến số người duy nhất trong một slice ít hơn kích thước yêu cầu và có thể gây cảm giác kết quả bị lặp.
+If you paginate directly over these rows, the same person can occupy multiple slots in the slice. That results in fewer unique people in a slice than the requested size and can make results look duplicated.
 
-Khi mục tiêu là phân trang theo node `Person`, hãy loại trùng trước khi `ORDER BY`, `SKIP` và `LIMIT`:
+When the goal is to paginate by `Person` nodes, deduplicate before `ORDER BY`, `SKIP`, and `LIMIT`:
 
 ```cypher
 MATCH (p:Person)-[:PLACED]->(o:Order)
@@ -259,48 +259,48 @@ ORDER BY p.name ASC, p.personId ASC
 SKIP $skip LIMIT $limit
 ```
 
-Thứ tự các bước rất quan trọng: `DISTINCT` phải diễn ra trước khi chia trang để mỗi node gốc chỉ chiếm một vị trí. Nếu cần trả cả thông tin tổng hợp từ relationship, hãy tính hoặc `collect` dữ liệu theo từng node gốc trước khi áp dụng pagination.
+The order of clauses matters: `DISTINCT` must happen before slicing pages so each root node occupies only one slot. If you also need aggregated info from relationships, compute or `collect` data per root node before applying pagination.
 
-## 10. Offset lớn và dữ liệu thay đổi giữa các lần tải
+## 10. Large offsets and data changing between loads
 
-`Pageable` thông thường dùng offset. Trang đầu có offset 0; trang tiếp theo có offset bằng số phần tử đã đi qua. Với những trang rất sâu, database vẫn phải duyệt hoặc bỏ qua một lượng lớn kết quả trước khi trả phần dữ liệu cần thiết. Vì vậy, offset pagination có thể kém hiệu quả khi offset tăng cao.
+`Pageable` typically uses offsets. The first page has offset 0; subsequent pages have offsets equal to the number of elements already passed. For very deep pages, the database still must traverse or skip a large number of results before returning the needed slice. Thus, offset pagination can become inefficient as offsets grow large.
 
-Ngoài ra, nếu dữ liệu được thêm hoặc xóa giữa hai lần tải, vị trí offset có thể dịch chuyển. Một node đã xuất hiện ở trang trước có thể xuất hiện lại hoặc một node khác bị bỏ qua. Thứ tự ổn định giúp giảm vấn đề do các giá trị sắp xếp trùng nhau, nhưng không tạo snapshot xuyên suốt nhiều request độc lập.
+Additionally, if data is inserted or deleted between two loads, offset positions can shift. A node from a previous page can reappear, or another node can be skipped. Deterministic ordering mitigates issues from duplicate sort values, but it does not create a snapshot across independent requests.
 
-Với danh sách rất lớn hoặc cập nhật liên tục, hãy cân nhắc cursor/keyset pagination dựa trên giá trị cuối cùng đã đọc, chẳng hạn cặp `(name, personId)`. Khi đó truy vấn tiếp theo lọc các node đứng sau khóa cuối cùng thay vì bỏ qua một offset lớn. Đây là một chiến lược truy vấn riêng; `Slice` với `PageRequest` mặc định vẫn là offset-based.
+For very large or continuously updated lists, consider cursor/keyset pagination based on the last read values, such as the `(name, personId)` pair. The next query then filters for nodes after the last key instead of skipping a large offset. This is a separate query strategy; `Slice` with `PageRequest` remains offset-based by default.
 
-## 11. Chọn `Slice` hay `Page` trong API?
+## 11. Choosing `Slice` or `Page` in an API?
 
-| Yêu cầu giao diện | Lựa chọn |
+| UI requirement | Choice |
 | --- | --- |
-| Chỉ có nút “Tải thêm” | `Slice<T>` |
-| Cuộn vô hạn, chỉ cần biết còn dữ liệu | `Slice<T>` |
-| Hiển thị “đang xem 20 kết quả” nhưng không cần tổng | `Slice<T>` |
-| Hiển thị “trang 2 / 12” | `Page<T>` |
-| Cần tổng số kết quả để hiển thị bộ đếm | `Page<T>` hoặc count query riêng |
-| Chỉ lấy một đoạn dữ liệu và không cần điều hướng tự động | `List<T>` với `Pageable` |
+| Only a "Load more" button | `Slice<T>` |
+| Infinite scroll, only need to know if more data exists | `Slice<T>` |
+| Show "viewing 20 results" without needing total | `Slice<T>` |
+| Show "page 2 / 12" | `Page<T>` |
+| Need total result count to display a counter | `Page<T>` or a separate count query |
+| Only fetch a batch of data without automatic navigation | `List<T>` with `Pageable` |
 
-Không nên dùng `Page<T>` chỉ vì giao diện có nút tiếp theo. Nếu chỉ cần `hasNext()`, `Slice<T>` tránh yêu cầu tổng số kết quả và có thể tiết kiệm một count query đáng kể trên graph lớn.
+Do not use `Page<T>` simply because the UI has a next button. If only `hasNext()` is needed, `Slice<T>` avoids requesting the total result count and can save a significant count query on large graphs.
 
-## 12. Checklist kiểm tra `Slice`
+## 12. `Slice` verification checklist
 
-Trước khi đưa phân trang vào API, hãy xác minh:
+Before exposing pagination in an API, verify:
 
-1. Repository method trả `Slice<T>` và nhận một `Pageable` không null.
-2. `PageRequest` dùng chỉ số trang bắt đầu từ 0 và kích thước hợp lý.
-3. Derived query có thứ tự sắp xếp ổn định; custom query khai báo `ORDER BY` rõ ràng.
-4. Custom `@Query` có cả `$skip` và `$limit`.
-5. Custom query truyền `Pageable` unsorted nếu thứ tự đã được viết trực tiếp trong Cypher.
-6. Nếu query đi qua nhiều relationship, loại dòng trùng của node gốc trước khi phân trang.
-7. Code chỉ gọi `nextPageable()` khi `hasNext()` là `true`.
-8. Integration test kiểm tra trang đầu, trang giữa, trang cuối, tập rỗng và dữ liệu trùng do relationship.
-9. Với offset sâu, đo hiệu năng và cân nhắc cursor/keyset pagination.
+1. The repository method returns `Slice<T>` and accepts a non-null `Pageable`.
+2. `PageRequest` uses zero-based page indices and a reasonable size.
+3. Derived queries have deterministic sorting; custom queries declare `ORDER BY` explicitly.
+4. Custom `@Query` includes both `$skip` and `$limit`.
+5. Custom queries pass an unsorted `Pageable` if ordering is written directly in Cypher.
+6. If the query traverses multiple relationships, duplicate root-node rows are eliminated before paginating.
+7. Code calls `nextPageable()` only when `hasNext()` is `true`.
+8. Integration tests cover first page, middle page, last page, empty set, and duplicates caused by relationships.
+9. For deep offsets, measure performance and consider cursor/keyset pagination.
 
-## Kết luận
+## Conclusion
 
-`Slice<T>` là abstraction phù hợp khi ứng dụng chỉ cần biết còn kết quả phía sau hay không. SDN lấy tối đa `pageSize + 1` kết quả để xác định `hasNext()` mà không cần count query như `Page<T>`. Với derived query, chỉ cần truyền `Pageable`; với custom Cypher, phải có `$skip` và `$limit`, đồng thời khai báo thứ tự ổn định và truyền `Pageable` unsorted nếu đã tự sắp xếp trong query. Khi truy vấn đi qua relationship, hãy loại node gốc trùng trước khi phân trang. Với offset sâu hoặc dữ liệu thay đổi liên tục, cân nhắc cursor/keyset pagination.
+`Slice<T>` is the right abstraction when an application only needs to know whether more results follow. SDN fetches up to `pageSize + 1` results to determine `hasNext()` without requiring a count query like `Page<T>`. For derived queries, simply pass `Pageable`; for custom Cypher, include both `$skip` and `$limit`, declare a deterministic order, and pass an unsorted `Pageable` if sorting is specified in the query. When queries traverse relationships, deduplicate root nodes before paginating. For deep offsets or continuously changing data, consider cursor/keyset pagination.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Data Neo4j 8.2.0 — Paging, Iterating Large Results, Sorting & Limiting](https://docs.spring.io/spring-data/neo4j/reference/repositories/query-methods-details.html)
 - [Spring Data Neo4j 7.0.2 — Custom queries returning Page or Slice](https://docs.spring.io/spring-data/neo4j/docs/7.0.2/reference/html/)

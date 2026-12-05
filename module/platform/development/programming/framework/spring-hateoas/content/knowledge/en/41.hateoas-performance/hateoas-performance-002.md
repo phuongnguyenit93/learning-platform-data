@@ -1,54 +1,54 @@
-# Chi phí assembler
+# Assembler Cost
 
-Trong Spring HATEOAS, assembler chuyển dữ liệu domain hoặc DTO thành representation mà client có thể điều hướng. Với một resource đơn lẻ, chi phí này thường nhỏ. Với collection có hàng chục hoặc hàng trăm phần tử, assembler được gọi lặp lại cho từng item; mỗi lần có thể tạo DTO, EntityModel, nhiều Link, kiểm tra trạng thái và đọc thêm dữ liệu liên quan.
+In Spring HATEOAS, an assembler converts domain data or DTOs into a representation that clients can navigate. For a single resource, this cost is usually small. For a collection with dozens or hundreds of items, the assembler is invoked repeatedly for each item; each call may instantiate a DTO, an EntityModel, multiple Links, evaluate state checks, and read additional related data.
 
-Điểm tốn kém thường không nằm ở một lệnh EntityModel.of(...) riêng lẻ. Chi phí lớn xuất hiện khi assembler vô tình truy vấn database, kích hoạt lazy loading, gọi service bên ngoài hoặc chạy cùng một phép kiểm tra quyền cho từng item. Vì vậy, tối ưu assembler bắt đầu bằng việc đo toàn bộ đường đi của request, sau đó đưa dữ liệu cần thiết tới assembler theo lô và giữ phần tạo representation gọn, có thể dự đoán.
+The expensive part rarely lies in a single EntityModel.of(...) call. High cost arises when an assembler inadvertently queries the database, triggers lazy loading, calls an external service, or repeats the same permission check per item. Therefore, optimizing an assembler starts by measuring the entire request path, then supplying the required data to the assembler in batches and keeping representation creation lean and predictable.
 
-## Request HATEOAS tốn thời gian ở đâu?
+## Where Does a HATEOAS Request Spend Time?
 
-Một request collection thường đi qua các bước:
+A collection request typically passes through these stages:
 
 ~~~mermaid
 flowchart LR
-    A[HTTP request] --> B[Query và phân trang]
-    B --> C[Đọc dữ liệu liên quan]
-    C --> D[Assembler tạo model]
-    D --> E[Tạo các link]
+    A[HTTP request] --> B[Query and pagination]
+    B --> C[Load related data]
+    C --> D[Assembler builds models]
+    D --> E[Build links]
     E --> F[HAL serialization]
-    F --> G[Response qua network]
+    F --> G[Response over network]
 ~~~
 
-Mỗi bước có một loại chi phí khác nhau:
+Each stage has a different type of cost:
 
-| Giai đoạn | Chi phí thường gặp | Dấu hiệu cần điều tra |
+| Stage | Common Cost | Signs to Investigate |
 | --- | --- | --- |
-| Query | SQL, round trip database, count query | Thời gian truy vấn cao hoặc số SQL tăng theo số item |
-| Đọc quan hệ | Lazy loading, N+1, gọi repository trong vòng lặp | Nhiều câu SELECT giống nhau |
-| Assembler | Chuyển DTO, tạo model, tính điều kiện | CPU và allocation tăng theo kích thước page |
-| Link building | Resolve controller mapping, tạo URI và Link | CPU đáng kể khi số link trên mỗi item lớn |
-| Serialization | Chuyển model thành HAL/HAL-FORMS JSON | JSON lớn, object graph sâu |
-| Network | Truyền payload và chờ client | Response bytes lớn hoặc latency tăng theo page size |
+| Query | SQL, database round trips, count queries | High query time or SQL count growing with item count |
+| Reading associations | Lazy loading, N+1, calling repositories in a loop | Many identical SELECT statements |
+| Assembler | DTO mapping, model creation, condition evaluation | CPU and allocations growing with page size |
+| Link building | Resolving controller mappings, building URIs and Links | Significant CPU when links per item are high |
+| Serialization | Converting models to HAL/HAL-FORMS JSON | Large JSON, deep object graphs |
+| Network | Payload transfer and waiting on clients | Large response bytes or latency scaling with page size |
 
-Đừng mặc định assembler là nút thắt chỉ vì nó chạy một lần trên mỗi item. Một query N+1 có thể tốn nhiều thời gian hơn toàn bộ việc tạo link. Cần đo riêng thời gian query, thời gian assembly, serialization, kích thước response và latency đầu cuối.
+Do not assume the assembler is the bottleneck just because it runs once per item. An N+1 query can cost far more time than all link creation combined. Measure query time, assembly time, serialization, response size, and end-to-end latency separately.
 
-## Trách nhiệm của assembler
+## Assembler Responsibilities
 
-RepresentationModelAssembler nhận một đối tượng đầu vào và tạo một representation có dữ liệu cùng link. Một assembler dễ tối ưu thường chỉ làm ba việc:
+RepresentationModelAssembler takes an input object and produces a representation containing data and links. An easily optimizable assembler usually does only three things:
 
-1. Chuyển các trường đã có thành representation DTO.
-2. Tạo các link cần thiết cho resource.
-3. Thêm affordance hoặc link tùy chọn dựa trên thông tin đã được tính trước.
+1. Map already-available fields into a representation DTO.
+2. Build the required links for the resource.
+3. Add optional links or affordances based on precomputed information.
 
-Assembler nên tránh:
+An assembler should avoid:
 
-- Gọi repository hoặc EntityManager.
-- Truy cập lazy relationship có thể phát sinh SQL.
-- Gọi REST client hoặc dịch vụ bên ngoài.
-- Tính lại quyền bằng truy vấn cho từng item.
-- Thực hiện nghiệp vụ có side effect.
-- Tạo một object graph lớn chỉ để serializer loại bỏ sau đó.
+- Calling repositories or EntityManager.
+- Accessing lazy relationships that may emit SQL.
+- Calling REST clients or external services.
+- Recomputing permissions via per-item queries.
+- Performing business logic with side effects.
+- Building a large object graph only for the serializer to drop fields afterward.
 
-Ví dụ, assembler sau đây trộn việc tạo representation với truy cập dữ liệu:
+For example, the following assembler mixes representation creation with data access:
 
 ~~~java
 @Component
@@ -73,19 +73,19 @@ class SlowOrderAssembler {
             customer.getName()
         );
 
-        // Tạo EntityModel và các link...
+        // Create EntityModel and links...
         return EntityModel.of(body);
     }
 }
 ~~~
 
-Nếu trang có 50 đơn hàng, customerRepository.findById có thể thêm 50 query. Nếu canCancel cũng truy vấn database, số query có thể tăng thêm 50. Tổng chi phí khi đó tăng theo số item dù controller chỉ gọi một lần để lấy page.
+If a page has 50 orders, customerRepository.findById can add 50 queries. If canCancel also queries the database, the query count can increase by another 50. Total cost then scales with item count even though the controller only made one call to fetch the page.
 
-Assembler không nên tự tải dữ liệu cần thiết. Hãy để query/service chuẩn bị dữ liệu trước, sau đó truyền một DTO đầy đủ cho assembler.
+The assembler should not fetch the data it needs on its own. Let the query/service layer prepare the data up front, then pass a complete DTO to the assembler.
 
-## Dùng projection để lấy đúng dữ liệu cần render
+## Using Projections to Fetch Only the Data Needed for Rendering
 
-Với collection chỉ đọc, DTO projection thường phù hợp hơn khi tải entity rồi để assembler lần theo các quan hệ. Ví dụ repository dùng interface projection:
+For read-only collections, DTO projections are often more suitable than loading full entities and letting the assembler traverse associations. Example repository using an interface projection:
 
 ~~~java
 import java.util.UUID;
@@ -121,9 +121,9 @@ interface OrderRepository extends JpaRepository<Order, UUID> {
 }
 ~~~
 
-Projection lấy các cột cần dùng và join quan hệ to-one customer ngay trong query. Nó không yêu cầu assembler gọi thêm repository để lấy tên khách hàng.
+The projection selects the required columns and joins the to-one customer association directly in the query. It does not require the assembler to call an extra repository to get the customer's name.
 
-Service chuyển projection thành DTO riêng cho representation:
+The service converts the projection into a dedicated DTO for the representation:
 
 ~~~java
 import java.util.UUID;
@@ -173,13 +173,13 @@ class OrderReadService {
 }
 ~~~
 
-Ví dụ rút gọn giả định quyền hủy phụ thuộc scope orders.cancel và trạng thái PENDING; quyền truy cập tenant đã được giới hạn trong query. Nếu policy thực tế còn phụ thuộc chủ sở hữu, hạn mức hoặc quyền riêng trên từng đơn, hãy lấy tập ID được phép bằng một batch query hoặc một policy query theo danh sách ID. Không gọi orderPolicy.canCancel(...) với truy vấn riêng cho từng row.
+This simplified example assumes cancellation permission depends on the orders.cancel scope and PENDING status; tenant access is already restricted in the query. If the real policy also depends on ownership, limits, or per-order permissions, fetch the allowed ID set via a batch query or a policy query over the ID list. Do not call orderPolicy.canCancel(...) with a separate query per row.
 
-Projection cũng giúp giảm lượng dữ liệu đọc từ database. Entity có thể chứa nhiều trường, quan hệ và collection không cần thiết cho response. DTO chỉ giữ những gì representation sử dụng.
+Projections also reduce the amount of data read from the database. Entities may contain many fields, associations, and collections unnecessary for the response. The DTO retains only what the representation uses.
 
-## Tạo representation từ DTO thuần
+## Building Representations from Plain DTOs
 
-Assembler nhận OrderSummary, không nhận JPA entity. Controller mapping được giả định như sau: OrderController có base path /orders, CustomerController có base path /customers, và OrderWorkflowController có base path /orders.
+The assembler receives OrderSummary, not a JPA entity. Controller mappings are assumed as follows: OrderController has base path /orders, CustomerController has base path /customers, and OrderWorkflowController has base path /orders.
 
 ~~~java
 import static org.springframework.hateoas.server.mvc.WebMvcLinkBuilder.linkTo;
@@ -231,9 +231,9 @@ class OrderModelAssembler implements
 }
 ~~~
 
-Assembler chỉ đọc các giá trị đã có trong DTO và tạo link. Việc kiểm tra scope đơn giản đã được tính một lần trong service; trạng thái đơn nằm ngay trong DTO. Với policy phức tạp hơn, service có thể truyền một boolean hoặc tập quyền đã được tính theo lô.
+The assembler only reads values already present in the DTO and builds links. Simple scope checking was computed once in the service; order status is right inside the DTO. For more complex policies, the service can pass a boolean or a batch-computed permission set.
 
-Nếu route có mapping phức tạp, query parameter hoặc path variable không thể biểu diễn bằng base path và slash, dùng methodOn(...) để lấy mapping từ method controller:
+If a route has complex mappings, query parameters, or path variables that cannot be expressed with base path and slash, use methodOn(...) to derive the mapping from the controller method:
 
 ~~~java
 import static org.springframework.hateoas.server.mvc.WebMvcLinkBuilder.linkTo;
@@ -244,13 +244,13 @@ model.add(linkTo(
 ).withSelfRel());
 ~~~
 
-linkTo(methodOn(...)) tiện khi cần bám sát mapping của method. Với route đơn giản có base path cố định, linkTo(Controller.class).slash(id) có thể ngắn gọn hơn. Đừng thay link builder bằng cách nối chuỗi URI thủ công chỉ để tiết kiệm vài thao tác; lợi ích CPU cần được đo và URL tự ghép dễ sai khi mapping thay đổi.
+linkTo(methodOn(...)) is convenient when you need to stay aligned with the method mapping. For simple routes with a fixed base path, linkTo(Controller.class).slash(id) can be more concise. Do not replace link builders with manual URI string concatenation just to save a few operations; CPU gains must be measured and hand-built URLs easily break when mappings change.
 
-## Tránh N+1 khi tải quan hệ
+## Avoiding N+1 When Loading Associations
 
-Nếu cần làm việc với entity thay vì projection, hãy chọn chiến lược fetch phù hợp. Ví dụ quan hệ customer là to-one:
+If you need to work with entities instead of projections, choose an appropriate fetch strategy. For example, when customer is a to-one association:
 
-Đây là phương án thay thế cho query projection ở trên; trong dự án, thêm method vào OrderRepository hiện có thay vì khai báo một interface trùng tên.
+This is an alternative to the projection query above; in a project, add the method to the existing OrderRepository rather than declaring a duplicate interface with the same name.
 
 ~~~java
 import java.util.UUID;
@@ -267,18 +267,18 @@ interface OrderRepository extends JpaRepository<Order, UUID> {
 }
 ~~~
 
-EntityGraph yêu cầu quan hệ cần dùng được tải cùng truy vấn theo fetch plan do provider triển khai. Một cách khác là dùng join fetch cho quan hệ to-one hoặc DTO projection như phần trước.
+EntityGraph directs the provider to load the required association alongside the query according to its fetch plan. Another option is a join fetch for to-one associations or a DTO projection as shown earlier.
 
-Với quan hệ to-many, cẩn thận khi dùng fetch join trong query phân trang. Join một collection có thể nhân bản row, làm sai kết quả phân trang hoặc khiến Hibernate phải phân trang trong bộ nhớ. Với collection lớn, thường nên:
+For to-many associations, be careful when using fetch join in paginated queries. Joining a collection can duplicate rows, distort pagination results, or force Hibernate to paginate in memory. For large collections, it is usually better to:
 
-- Truy vấn page ID trước, sau đó tải dữ liệu cần thiết cho danh sách ID theo batch.
-- Dùng projection hoặc aggregate query nếu response chỉ cần vài trường.
-- Dùng batch fetching để giảm số round trip khi không thể tải tất cả bằng một query.
-- Tránh serialize toàn bộ collection con nếu client chỉ cần link tới resource con.
+- Query the page of IDs first, then batch-load the necessary data for that ID list.
+- Use projections or aggregate queries if the response only needs a few fields.
+- Use batch fetching to reduce round trips when everything cannot be loaded in a single query.
+- Avoid serializing the entire child collection if the client only needs a link to child resources.
 
-Batch fetching là biện pháp giảm N+1, không phải lý do để assembler truy cập tùy ý các quan hệ lazy. Query plan vẫn cần được đo bằng dữ liệu có kích thước gần với production.
+Batch fetching is a measure to mitigate N+1, not an excuse for the assembler to access lazy associations arbitrarily. Query plans still need to be measured with production-sized data.
 
-Đặt spring.jpa.open-in-view=false trong ứng dụng API giúp phát hiện truy cập lazy ngoài ranh giới service transaction:
+Setting spring.jpa.open-in-view=false in an API application helps catch lazy access outside service transaction boundaries:
 
 ~~~yaml
 spring:
@@ -286,13 +286,13 @@ spring:
     open-in-view: false
 ~~~
 
-Khi đó, service phải tải đủ dữ liệu hoặc chuyển sang DTO trước khi kết thúc transaction. Assembler sẽ không vô tình kích hoạt SQL trong giai đoạn serialize response.
+Then, the service must load sufficient data or map to DTOs before the transaction ends. The assembler will not accidentally trigger SQL during response serialization.
 
-## Batch authorization thay vì kiểm tra từng item
+## Batch Authorization Instead of Per-Item Checks
 
-Một số policy không thể tính chỉ từ scope và trạng thái. Ví dụ người dùng chỉ được hủy các đơn thuộc nhóm cửa hàng mà họ phụ trách. Nếu canCancel(authentication, orderId) truy vấn dữ liệu cho từng đơn, assembler sẽ tạo thêm một N+1 khác dù query chính đã dùng projection.
+Some policies cannot be computed solely from scopes and status. For example, a user may only cancel orders belonging to the store group they oversee. If canCancel(authentication, orderId) queries data for each order, the assembler creates another N+1 problem even if the main query uses a projection.
 
-Lấy ID của page trước, rồi truy vấn một lần tập ID được phép:
+Fetch the page IDs first, then query the allowed ID set once:
 
 ~~~java
 import java.util.List;
@@ -322,13 +322,13 @@ Page<OrderSummary> summaries = rows.map(row -> new OrderSummary(
 ));
 ~~~
 
-findCancellableOrderIds nên thực hiện một truy vấn theo danh sách ID hoặc một phép tính batch có giới hạn. Số query không còn tăng tuyến tính theo số item trong page. Với page rỗng, bỏ qua batch query để tránh gọi database không cần thiết.
+findCancellableOrderIds should perform a single query by ID list or a bounded batch computation. The query count no longer grows linearly with the number of items on the page. For an empty page, skip the batch query to avoid unnecessary database calls.
 
-Không truyền toàn bộ danh sách ID không giới hạn vào IN (...). Page size cần có giới hạn; nếu batch rất lớn, chia thành các chunk có kích thước xác định hoặc dùng cơ chế truy vấn phù hợp với database.
+Do not pass an unbounded ID list into IN (...). Page size must be bounded; if a batch is very large, split it into fixed-size chunks or use a database-appropriate query mechanism.
 
-## Dùng PagedResourcesAssembler cho collection
+## Using PagedResourcesAssembler for Collections
 
-Không tự lặp qua page rồi bỏ metadata phân trang. Spring Data cung cấp PagedResourcesAssembler để chuyển Page<T> thành PagedModel<D> và tạo navigation links:
+Do not iterate over a page manually and discard pagination metadata. Spring Data provides PagedResourcesAssembler to convert Page<T> into PagedModel<D> and generate navigation links:
 
 ~~~java
 import java.util.UUID;
@@ -378,51 +378,51 @@ class OrderController {
 }
 ~~~
 
-PagedResourcesAssembler gọi assembler cho từng item và giữ lại metadata page, size, totalElements, totalPages cùng các link điều hướng. Công việc tạo model vẫn tăng theo số item, nhưng query không nên tăng theo số item.
+PagedResourcesAssembler invokes the assembler for each item and preserves page, size, totalElements, totalPages metadata along with navigation links. Model creation work still scales with item count, but query count should not scale with item count.
 
-Giới hạn page size ở tầng API. Một page 20 item thường dễ kiểm soát hơn một request trả 5.000 item cùng hàng chục nghìn link. Nếu client cần xuất dữ liệu lớn, cung cấp luồng export hoặc tác vụ bất đồng bộ thay vì biến collection endpoint thành bulk download.
+Limit page size at the API layer. A 20-item page is far easier to control than a request returning 5,000 items with tens of thousands of links. If clients need to export large datasets, provide an export flow or asynchronous job instead of turning a collection endpoint into a bulk download.
 
-## Kiểm soát số lượng link và độ sâu embedded resource
+## Controlling Link Count and Embedded Resource Depth
 
-Mỗi Link tạo object trong bộ nhớ và thêm JSON vào response. Nếu một page có 100 item, mỗi item có 8 link, server phải tạo và serialize khoảng 800 link cùng các object representation tương ứng.
+Every Link creates an object in memory and adds JSON to the response. If a page has 100 items and each item has 8 links, the server must build and serialize roughly 800 links along with their corresponding representation objects.
 
-Hãy giữ các link có giá trị điều hướng thực tế:
+Keep links that have real navigational value:
 
-- Giữ self cho từng item.
-- Thêm relation tới resource liên quan nếu client cần khám phá quan hệ đó.
-- Chỉ thêm action link khi hành động có thể thực hiện.
-- Đặt link phân trang ở collection model thay vì lặp lại ở từng item.
-- Tránh embed một cây object lớn nếu client có thể theo link để tải resource riêng.
+- Keep self for each item.
+- Add relations to related resources if clients need to discover those relationships.
+- Only add action links when the action can be performed.
+- Place pagination links on the collection model instead of repeating them on every item.
+- Avoid embedding a large object tree if clients can follow a link to load the resource separately.
 
-Không xóa link có ý nghĩa chỉ để giảm vài byte. Hãy cân nhắc số relation, độ sâu embedded, kích thước payload và số request tiếp theo mà client cần thực hiện. Một embedded resource vừa đủ đôi khi giảm nhiều request hơn chi phí serialize mà nó thêm vào.
+Do not remove meaningful links just to shave a few bytes. Weigh relation count, embedded depth, payload size, and the number of follow-up requests clients would have to make. A moderately sized embedded resource can sometimes eliminate more requests than the serialization cost it adds.
 
-## Không cache Link được tạo theo request
+## Do Not Cache Request-Bound Links
 
-Link được tạo từ request có thể phụ thuộc scheme, host, port, context path, forwarded headers hoặc quyền của principal. Không giữ EntityModel hay Link tuyệt đối trong application cache dùng chung nếu chúng được tạo từ request trước.
+Links generated from a request can depend on scheme, host, port, context path, forwarded headers, or the principal's permissions. Do not store EntityModel or absolute Link instances in a shared application cache if they were built from an earlier request.
 
-Với dữ liệu có thể cache:
+For cacheable data:
 
-1. Cache DTO hoặc snapshot domain theo resource và tenant.
-2. Khi request đến, lấy Authentication và request context hiện tại.
-3. Tạo EntityModel và link trong assembler.
-4. Áp dụng HTTP cache policy phù hợp cho response.
+1. Cache the DTO or domain snapshot keyed by resource and tenant.
+2. When a request arrives, obtain the current Authentication and request context.
+3. Build the EntityModel and links inside the assembler.
+4. Apply an appropriate HTTP cache policy to the response.
 
-Nếu response hoàn toàn công khai và link ổn định, có thể cân nhắc cache representation sau khi đã xác định cache key và validator. Với link cá nhân hóa, tạo link theo request giúp tránh trả affordance của người dùng này cho người dùng khác.
+If a response is completely public and links are stable, consider caching the representation after defining the cache key and validator. For personalized links, generating links per request prevents returning one user's affordances to another user.
 
-## Không dùng parallelStream để tăng tốc assembler
+## Do Not Use parallelStream to Speed Up the Assembler
 
-parallelStream() có thể hấp dẫn khi map một page lớn, nhưng không phải cách tối ưu mặc định:
+parallelStream() can look tempting when mapping a large page, but it is not a default optimization:
 
-- JPA persistence context và entity không an toàn khi nhiều thread cùng truy cập.
-- WebMvcLinkBuilder dựa vào request context của thread hiện tại; context này không tự truyền sang worker thread.
-- Tạo nhiều task song song có thể làm tăng contention và allocation.
-- CPU đã bận vì serialize hoặc xử lý request khác có thể bị tranh chấp nhiều hơn.
+- JPA persistence contexts and entities are not safe for concurrent multi-thread access.
+- WebMvcLinkBuilder relies on the current thread's request context; that context does not propagate automatically to worker threads.
+- Creating many parallel tasks can increase contention and allocations.
+- CPUs already busy with serialization or other requests may suffer higher contention.
 
-Nếu cần xử lý song song, hãy tải dữ liệu thành DTO bất biến trước, chụp rõ base URI/context cần dùng và thiết kế executor có giới hạn. Đo end-to-end trước khi triển khai. Với page thông thường, mapping tuần tự thường đơn giản và ổn định hơn.
+If parallel processing is truly needed, load data into immutable DTOs first, explicitly capture the required base URI/context, and design a bounded executor. Measure end-to-end before deploying. For typical pages, sequential mapping is usually simpler and more predictable.
 
-## Đo thời gian assembly bằng Micrometer
+## Measuring Assembly Time with Micrometer
 
-Tách timer cho query và assembly để biết thời gian nằm ở đâu. Ví dụ đo đoạn tạo PagedModel:
+Separate timers for querying and assembly to see where time goes. Example measuring PagedModel creation:
 
 ~~~java
 import org.springframework.data.domain.Page;
@@ -459,34 +459,34 @@ class OrderResponseFactory {
 }
 ~~~
 
-Đặt timer quanh đúng đoạn assembly, không bao gồm query nếu muốn so sánh riêng. Có thể tạo timer tương tự cho service query và tổng thời gian endpoint. Dùng tag có cardinality thấp như tên resource hoặc operation; không gắn orderId, userId hay tenantId vào metric tag.
+Place the timer precisely around assembly, excluding the query if you want to compare them separately. You can create similar timers for service queries and total endpoint time. Use low-cardinality tags such as resource name or operation; do not put orderId, userId, or tenantId into metric tags.
 
-Với Spring Boot Actuator và Micrometer, theo dõi thêm:
+With Spring Boot Actuator and Micrometer, also monitor:
 
-- http.server.requests để xem latency và status theo endpoint.
-- JDBC/Hikari metrics để phát hiện pool cạn hoặc chờ kết nối.
-- JVM memory, allocation và garbage collection để xem chi phí tạo model.
-- Hibernate statistics hoặc công cụ theo dõi SQL để đếm query.
+- http.server.requests for latency and status per endpoint.
+- JDBC/Hikari metrics to detect pool exhaustion or connection waits.
+- JVM memory, allocation, and garbage collection to observe model creation cost.
+- Hibernate statistics or SQL tracking tools to count queries.
 
-Timer assembler không tự cho biết vì sao chậm. Kết hợp nó với SQL log/profiler và kích thước response để tìm đúng nguyên nhân.
+An assembler timer alone does not explain why things are slow. Combine it with SQL logs/profiler output and response size to pinpoint the true cause.
 
-## Dùng profiler và benchmark đúng phạm vi
+## Using Profilers and Benchmarks at the Right Scope
 
-Để điều tra hiệu năng:
+To investigate performance:
 
-1. Chạy với page size và số quan hệ gần với dữ liệu production.
-2. Ghi thời gian query, assembly, serialization và tổng request.
-3. Dùng Java Flight Recorder hoặc profiler tương đương để xem CPU hotspot và allocation.
-4. Kiểm tra số SQL statement và phát hiện truy vấn lặp theo từng item.
-5. So sánh trước/sau bằng cùng dataset, cùng JVM warm-up và cùng tải.
+1. Run with page sizes and association counts close to production data.
+2. Record query, assembly, serialization, and total request times.
+3. Use Java Flight Recorder or an equivalent profiler to inspect CPU hotspots and allocations.
+4. Check SQL statement counts and detect repeated per-item queries.
+5. Compare before and after using the same dataset, JVM warm-up, and load.
 
-JMH phù hợp để so sánh hai cách tạo representation thuần trong isolation, ví dụ mapper A và mapper B. Nó không mô phỏng database, servlet request context, serializer, network hoặc contention trong ứng dụng. Dùng load test hoặc integration benchmark cho latency đầu cuối.
+JMH is suitable for comparing two pure representation-building approaches in isolation, such as mapper A versus mapper B. It does not simulate the database, servlet request context, serializer, network, or application contention. Use load tests or integration benchmarks for end-to-end latency.
 
-Đừng tối ưu methodOn, Link.of hoặc một phép nối chuỗi khi profiler cho thấy thời gian chủ yếu nằm ở query, serialization hoặc network. Tối ưu đúng tầng thường mang lại hiệu quả lớn hơn.
+Do not optimize methodOn, Link.of, or a string concatenation when the profiler shows time is primarily spent in queries, serialization, or the network. Optimizing the right layer usually delivers much greater gains.
 
-## Kiểm thử số query không tăng theo số item
+## Testing That Query Count Does Not Scale with Item Count
 
-Một regression test với Hibernate Statistics có thể phát hiện N+1 trong query projection:
+A regression test using Hibernate Statistics can detect N+1 issues in projection queries:
 
 ~~~java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -536,13 +536,13 @@ class OrderRepositoryPerformanceTests {
 }
 ~~~
 
-Test giả định fixture đã tạo ít nhất 21 đơn thuộc tenant, page đầu có đủ 20 item và projection query cần một query dữ liệu cùng tối đa một count query. Chuẩn bị fixture và clear statistics trước đoạn đo để không tính SQL tạo dữ liệu test. Không chạy test này song song với test khác dùng chung SessionFactory vì Hibernate Statistics là số liệu cấp SessionFactory.
+The test assumes fixtures have created at least 21 orders for the tenant, the first page has 20 items, and the projection query needs one data query plus at most one count query. Prepare fixtures and clear statistics before the measured block so test setup SQL is not counted. Do not run this test in parallel with other tests sharing the same SessionFactory because Hibernate Statistics are SessionFactory-scoped.
 
-Với entity graph hoặc batch fetching, số query có thể lớn hơn hai tùy chiến lược. Khi đó, mục tiêu quan trọng là số query bị giới hạn theo batch/page và không tăng thêm một query cho mỗi item. Có thể chạy test với page size 10 và 40 rồi so sánh số statement để phát hiện tăng tuyến tính.
+With entity graphs or batch fetching, the query count may exceed two depending on the strategy. In that case, the key goal is that query count is bounded by batch/page and does not add one query per item. You can run the test with page sizes 10 and 40 and compare statement counts to spot linear growth.
 
-## Kiểm thử link và kích thước response
+## Testing Links and Response Size
 
-Hiệu năng không phải lý do để bỏ kiểm tra hợp đồng. Integration test vẫn cần xác nhận link cần thiết và metadata phân trang tồn tại sau khi đổi assembler:
+Performance is no excuse to skip contract testing. Integration tests still need to verify that required links and pagination metadata remain intact after changing an assembler:
 
 ~~~java
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -561,7 +561,7 @@ mockMvc.perform(get("/orders")
     .andExpect(jsonPath("$._embedded.orders[0]._links.self.href").exists());
 ~~~
 
-Tên relation trong _embedded phụ thuộc cấu hình collection relation của model; ví dụ trên giả định relation là orders. Có thể đo kích thước body để theo dõi thay đổi payload:
+The relation name inside _embedded depends on the model's collection relation configuration; the example above assumes the relation is orders. You can measure body size to track payload changes:
 
 ~~~java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -583,41 +583,41 @@ int responseBytes = result.getResponse().getContentAsByteArray().length;
 assertThat(responseBytes).isLessThan(MAX_ORDER_PAGE_BYTES);
 ~~~
 
-MAX_ORDER_PAGE_BYTES là ngưỡng được chọn từ yêu cầu sản phẩm và dữ liệu đo được, không phải một con số chung cho mọi API. Nếu payload vượt ngưỡng, xem xét page size, số link, trường representation, embedded resources và compression trước khi loại bỏ thông tin client cần.
+MAX_ORDER_PAGE_BYTES is a threshold chosen from product requirements and measured data, not a universal constant for every API. If the payload exceeds the threshold, review page size, link count, representation fields, embedded resources, and compression before stripping information clients need.
 
-## Những lỗi thường gặp
+## Common Mistakes
 
-- Assembler gọi repository: một page tạo thêm query cho từng item.
-- Đọc lazy relationship trong mapper: serialization hoặc mapping kích hoạt SQL ngoài dự kiến.
-- Kiểm tra quyền theo từng ID: policy tạo ra một N+1 khác.
-- Fetch toàn bộ entity: đọc nhiều cột và quan hệ mà response không dùng.
-- Fetch join collection khi phân trang: có thể làm nhân bản row và sai pagination.
-- Tạo quá nhiều link: mỗi item có nhiều relation không cần thiết làm tăng CPU và payload.
-- Embed object graph sâu: response lớn và tốn serialization.
-- Tự nối URL: dễ tạo URI sai và khó theo dõi khi controller mapping đổi.
-- Cache Link theo request: host, scheme hoặc quyền có thể thuộc request trước.
-- Dùng parallelStream: request context và persistence context không được chia sẻ an toàn.
-- Đo mỗi assembler mà bỏ qua SQL: dễ tối ưu nhầm tầng.
-- Chỉ benchmark mapper trong JMH: kết quả không đại diện latency HTTP thực tế.
+- Assembler calling repositories: a single page generates extra queries per item.
+- Reading lazy relationships inside a mapper: serialization or mapping triggers unexpected SQL.
+- Checking permissions per ID: policy evaluation creates another N+1 issue.
+- Fetching full entities: reading many columns and associations the response never uses.
+- Fetch joining collections while paginating: can duplicate rows and break pagination.
+- Creating too many links: unnecessary relations per item increase CPU and payload size.
+- Embedding deep object graphs: large responses and heavy serialization overhead.
+- Manual URL concatenation: error-prone URI construction and hard to track when controller mappings change.
+- Caching request-bound Links: host, scheme, or permissions may belong to a previous request.
+- Using parallelStream: request context and persistence context are not safely shared.
+- Measuring only the assembler while ignoring SQL: easy to optimize the wrong layer.
+- Benchmarking only the mapper in JMH: results do not represent real HTTP latency.
 
-## Checklist tối ưu chi phí assembler
+## Assembler Cost Optimization Checklist
 
-| Hạng mục | Điều cần xác nhận |
+| Item | What to Verify |
 | --- | --- |
-| Query | Số SQL có ổn định theo số item trong page không? |
-| Data loading | DTO/projection đã có đủ trường assembler cần chưa? |
-| Lazy loading | Assembler có vô tình kích hoạt truy vấn không? |
-| Authorization | Quyền được tính một lần hoặc theo batch chưa? |
-| Link building | Có dùng mapping builder đúng cách và chỉ tạo link cần thiết không? |
-| Collection | Page size có giới hạn và metadata phân trang được giữ lại không? |
-| Payload | Số link và embedded depth có phù hợp không? |
-| Cache | Có tránh tái sử dụng representation mang link của request khác không? |
-| Measurement | Đã đo query, assembly, serialization, response bytes và p95 chưa? |
-| Regression | Có test query count và hợp đồng link sau tối ưu không? |
+| Query | Does SQL count stay stable relative to items per page? |
+| Data loading | Does the DTO/projection contain all fields the assembler needs? |
+| Lazy loading | Does the assembler accidentally trigger any queries? |
+| Authorization | Are permissions computed once or in batches? |
+| Link building | Are mapping builders used properly and only necessary links generated? |
+| Collection | Is page size bounded and is pagination metadata preserved? |
+| Payload | Are link count and embedded depth appropriate? |
+| Cache | Do we avoid reusing representations carrying another request's links? |
+| Measurement | Have query, assembly, serialization, response bytes, and p95 been measured? |
+| Regression | Are there tests for query count and link contracts after optimization? |
 
-Chi phí assembler trong Spring HATEOAS tăng theo số item, số link và độ phức tạp representation. Hãy giữ assembler thuần, tải dữ liệu bằng projection hoặc fetch plan phù hợp, batch các phép kiểm tra quyền, giới hạn page size và chỉ công bố link client cần. Dùng Micrometer, Hibernate Statistics và profiler để xác định nút thắt trước khi thay đổi cách xây link. Sau tối ưu, kiểm tra cả số query, payload, metadata phân trang và các relation trong response để bảo đảm hiệu năng tăng mà hợp đồng hypermedia vẫn đúng.
+Assembler cost in Spring HATEOAS grows with item count, link count, and representation complexity. Keep assemblers pure, load data with appropriate projections or fetch plans, batch authorization checks, bound page sizes, and publish only links clients need. Use Micrometer, Hibernate Statistics, and profilers to identify bottlenecks before changing how links are built. After optimizing, verify query counts, payload size, pagination metadata, and response relations to ensure performance improves while the hypermedia contract remains intact.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring HATEOAS – Reference Documentation](https://docs.spring.io/spring-hateoas/docs/current/reference/html/)
 - [Spring Data JPA – Projections](https://docs.spring.io/spring-data/jpa/reference/repositories/projections.html)

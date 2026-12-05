@@ -1,25 +1,25 @@
-# Collection embedded
+# Embedded Collection
 
-## Mục tiêu
+## Objectives
 
-Một representation HAL có thể chứa tài nguyên chính cùng những tài nguyên liên quan được nhúng trong _embedded. Khi tài nguyên liên quan là một danh sách, Spring HATEOAS cho phép nhúng cả collection vào representation gốc. Ví dụ, response của một đơn hàng có thể chứa thông tin đơn hàng, danh sách dòng hàng và danh sách thanh toán trong cùng một document.
+A HAL representation can contain a primary resource along with related resources embedded in `_embedded`. When a related resource is a list, Spring HATEOAS lets you embed the entire collection into the root representation. For example, an order response can include order details, a list of order lines, and a list of payments within the same document.
 
-Spring HATEOAS cung cấp HalModelBuilder để tạo những HAL document như vậy. Builder hỗ trợ nhúng object đơn, collection, stream và preview gắn với một link. Relation của collection quyết định tên thuộc tính trong _embedded, vì vậy cần thiết kế relation rõ ràng và ổn định.
+Spring HATEOAS provides `HalModelBuilder` to construct such HAL documents. The builder supports embedding single objects, collections, streams, and link-bound previews. A collection's relation determines its property name in `_embedded`, so relations must be designed clearly and kept stable.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt collection resource cấp cao nhất với collection được nhúng trong một representation khác.
-- Dùng HalModelBuilder để nhúng một hoặc nhiều collection.
-- Kiểm soát tên relation bằng @Relation hoặc LinkRelation.
-- Biểu diễn collection rỗng mà vẫn giữ relation trong HAL.
-- Dùng preview để công bố cả link tới collection và dữ liệu preview được nhúng.
-- Kiểm thử cấu trúc _embedded và các relation trong HAL JSON.
+- Distinguish a top-level collection resource from a collection embedded inside another representation.
+- Use `HalModelBuilder` to embed one or more collections.
+- Control relation names with `@Relation` or `LinkRelation`.
+- Represent empty collections while preserving the relation in HAL.
+- Use `preview` to expose both a link to the collection and embedded preview data.
+- Test `_embedded` structures and relations in HAL JSON.
 
-## Collection embedded trong HAL là gì?
+## What Is an Embedded Collection in HAL?
 
-HAL dùng _embedded để chứa representation của các tài nguyên liên quan ngay trong document hiện tại. Nếu tài nguyên được nhúng là một collection, giá trị của relation tương ứng là một mảng các representation.
+HAL uses `_embedded` to hold representations of related resources directly inside the current document. If the embedded resource is a collection, the value of the corresponding relation is an array of representations.
 
-Ví dụ, response của một đơn hàng có thể có cấu trúc:
+For example, an order response may have the following structure:
 
 ~~~json
 {
@@ -48,28 +48,28 @@ Ví dụ, response của một đơn hàng có thể có cấu trúc:
 }
 ~~~
 
-Ở đây:
+Here:
 
-- Phần dữ liệu gốc mô tả đơn hàng.
-- _links.customer cho biết URI để truy cập tài nguyên khách hàng.
-- _embedded.orderLines chứa các dòng hàng liên quan ngay trong response.
+- The root data describes the order.
+- `_links.customer` gives the URI to access the customer resource.
+- `_embedded.orderLines` contains the related line items directly in the response.
 
-Nhúng collection giúp client có dữ liệu cần thiết cho một màn hình hoặc một bước xử lý mà không phải gửi thêm request để lấy từng collection liên quan. Mỗi item nhúng có thể chỉ là DTO dữ liệu, hoặc là một representation model có links riêng.
+Embedding a collection gives clients the data needed for a screen or workflow step without sending extra requests for each related collection. Each embedded item can be a plain data DTO or a representation model with its own links.
 
-Một collection embedded vẫn là dữ liệu của tài nguyên liên quan. Nó không biến các item thành thuộc tính nghiệp vụ của entity gốc trong mô hình persistence, cũng không thay thế endpoint collection độc lập nếu client cần truy cập, lọc hoặc phân trang collection đó.
+An embedded collection is still data belonging to related resources. It does not turn those items into domain attributes of the root entity in the persistence model, nor does it replace a standalone collection endpoint when clients need to access, filter, or paginate that collection independently.
 
-## Phân biệt CollectionModel và collection embedded
+## Distinguishing CollectionModel from Embedded Collections
 
-Hai cách biểu diễn đều có thể tạo ra _embedded trong HAL, nhưng mục đích khác nhau:
+Both representations can produce `_embedded` in HAL, but they serve different purposes:
 
 | CollectionModel<T> | HalModelBuilder.embed(...) |
 |---|---|
-| Biểu diễn một collection resource làm representation chính của endpoint. | Nhúng một collection vào một representation HAL có thể đã có tài nguyên chính. |
-| Links cấp collection như self, next hoặc search thuộc collection root. | Links cấp document thuộc representation gốc; collection được đặt dưới relation trong _embedded. |
-| Phù hợp với GET /api/orders trả danh sách đơn hàng. | Phù hợp với GET /api/orders/{id} trả đơn hàng cùng các dòng hàng liên quan. |
-| Có thể dùng PagedModel khi cần metadata phân trang. | Không tự cung cấp page metadata hay links phân trang cho collection nhúng. |
+| Represents a collection resource as the endpoint's primary representation. | Embeds a collection into a HAL representation that may already have a primary resource. |
+| Collection-level links such as self, next, or search belong to the root collection. | Document-level links belong to the root representation; the collection is placed under a relation in `_embedded`. |
+| Suitable for `GET /api/orders` returning a list of orders. | Suitable for `GET /api/orders/{id}` returning an order along with its related line items. |
+| Can use `PagedModel` when pagination metadata is needed. | Does not automatically provide page metadata or pagination links for the embedded collection. |
 
-Ví dụ collection resource:
+Collection resource example:
 
 ~~~java
 import org.springframework.hateoas.CollectionModel;
@@ -83,13 +83,13 @@ CollectionModel<OrderLineModel> lines =
                         .findLines(orderId)).withSelfRel());
 ~~~
 
-Đây là representation của collection dòng hàng. Nếu muốn document đơn hàng chứa thêm collection dòng hàng, dùng HalModelBuilder để nhúng danh sách vào representation của đơn hàng. Nếu collection có thể lớn hoặc cần filter, sort và phân trang độc lập, nên công bố link tới collection resource và để client tải theo nhu cầu.
+This is a representation of the order lines collection. If you want an order document to also include the line items collection, use `HalModelBuilder` to embed the list inside the order representation. If the collection can grow large or needs independent filtering, sorting, and pagination, expose a link to the collection resource and let clients fetch it on demand.
 
-## Dùng HalModelBuilder để nhúng collection
+## Using HalModelBuilder to Embed Collections
 
-HalModelBuilder nằm trong package org.springframework.hateoas.mediatype.hal. Có thể bắt đầu bằng halModelOf(...) nếu representation có tài nguyên chính, hoặc emptyHalModel() nếu document chỉ chứa các tài nguyên nhúng và links.
+`HalModelBuilder` is in the `org.springframework.hateoas.mediatype.hal` package. You can start with `halModelOf(...)` if the representation has a primary resource, or `emptyHalModel()` if the document contains only embedded resources and links.
 
-Giả sử ứng dụng có model cho dòng hàng:
+Suppose the application has a model for an order line:
 
 ~~~java
 import org.springframework.hateoas.server.core.Relation;
@@ -115,9 +115,9 @@ public class OrderLineModel {
 }
 ~~~
 
-@Relation khai báo relation của một item và relation của collection. Với collection embedded, collectionRelation = "orderLines" sẽ được dùng làm tên key trong _embedded.
+`@Relation` declares the item relation and the collection relation. For an embedded collection, `collectionRelation = "orderLines"` is used as the key name in `_embedded`.
 
-Tạo document đơn hàng cùng collection dòng hàng:
+Creating an order document with an embedded line items collection:
 
 ~~~java
 import org.springframework.hateoas.Link;
@@ -137,11 +137,11 @@ var representation = HalModelBuilder.halModelOf(summary)
         .build();
 ~~~
 
-embed(orderLineModels, OrderLineModel.class) đưa danh sách vào _embedded và dùng relation được suy ra từ kiểu OrderLineModel. link(self) thêm link ở cấp document. build() tạo representation model chứa tài nguyên gốc, collection embedded và các links.
+`embed(orderLineModels, OrderLineModel.class)` places the list into `_embedded` using the relation inferred from `OrderLineModel`. `link(self)` adds a link at the document level. `build()` produces the representation model containing the root resource, embedded collection, and links.
 
-Khi document có embedded entries, HalModelBuilder đánh dấu HAL JSON và HAL-FORMS JSON là các media type ưu tiên cho representation được tạo. Controller vẫn cần trả representation qua HTTP message converter có hỗ trợ hypermedia; client nên gửi Accept phù hợp, chẳng hạn application/hal+json, để nhận đúng cấu trúc HAL.
+When a document has embedded entries, `HalModelBuilder` marks HAL JSON and HAL-FORMS JSON as preferred media types for the created representation. The controller must still return the representation through an HTTP message converter that supports hypermedia; clients should send an appropriate `Accept` header, such as `application/hal+json`, to receive the HAL structure.
 
-Khi cần nhúng nhiều collection, gọi embed(...) nhiều lần:
+When embedding multiple collections, call `embed(...)` multiple times:
 
 ~~~java
 var representation = HalModelBuilder.halModelOf(summary)
@@ -152,23 +152,23 @@ var representation = HalModelBuilder.halModelOf(summary)
         .build();
 ~~~
 
-Mỗi collection được đặt dưới relation riêng do kiểu phần tử cung cấp. Điều này giúp client tìm orderLines, paymentSummaries hoặc shipmentSummaries theo quan hệ thay vì dựa vào thứ tự xuất hiện trong JSON.
+Each collection is placed under its own relation supplied by the element type. This lets clients look up `orderLines`, `paymentSummaries`, or `shipmentSummaries` by relation rather than relying on JSON property order.
 
-## Xác định relation cho collection
+## Determining Relations for Collections
 
-Tên relation là tên key trong _embedded. Spring HATEOAS sử dụng LinkRelationProvider để xác định relation từ kiểu phần tử. @Relation cho phép khai báo rõ itemRelation và collectionRelation; nếu không có annotation, relation provider áp dụng quy tắc mặc định hoặc pluralization tùy cấu hình classpath.
+The relation name is the key name in `_embedded`. Spring HATEOAS uses `LinkRelationProvider` to determine the relation from the element type. `@Relation` lets you explicitly declare `itemRelation` and `collectionRelation`; without the annotation, the relation provider applies default rules or pluralization depending on classpath configuration.
 
-Có hai cách kiểm soát relation khi nhúng collection:
+There are two ways to control the relation when embedding a collection:
 
 ~~~java
-// Suy ra collection relation từ kiểu OrderLineModel và @Relation.
+// Infer the collection relation from the OrderLineModel type and @Relation.
 builder.embed(orderLineModels, OrderLineModel.class);
 
-// Chỉ định relation trực tiếp theo hợp đồng API.
+// Specify the relation directly according to the API contract.
 builder.embed(orderLineModels, LinkRelation.of("orderLines"));
 ~~~
 
-Ví dụ dùng relation tường minh:
+Example using an explicit relation:
 
 ~~~java
 import org.springframework.hateoas.LinkRelation;
@@ -179,13 +179,13 @@ var representation = HalModelBuilder.halModelOf(summary)
         .build();
 ~~~
 
-Dùng @Relation khi tên relation là đặc điểm ổn định của một kiểu representation được tái sử dụng ở nhiều nơi. Dùng LinkRelation khi document cần một relation riêng theo ngữ cảnh hoặc khi muốn kiểm soát trực tiếp hợp đồng của document đó.
+Use `@Relation` when the relation name is a stable property of a representation type reused across multiple places. Use `LinkRelation` when a document needs a contextual relation or when you want direct control over that document's contract.
 
-Không dựa vào tên class một cách ngẫu nhiên. Nếu client đang đọc _embedded.orderLines, đổi relation thành _embedded.orderLineModelList có thể phá client dù endpoint và dữ liệu không thay đổi. Hãy kiểm thử relation như một phần của hợp đồng API.
+Do not rely on arbitrary class names. If clients are reading `_embedded.orderLines`, changing the relation to `_embedded.orderLineModelList` can break clients even though the endpoint and data have not changed. Test relations as part of the API contract.
 
-## Xử lý collection rỗng
+## Handling Empty Collections
 
-Khi gọi embed(collection) mà không cung cấp kiểu hoặc relation, builder cần một phần tử để suy ra relation. Nếu collection rỗng, không có kiểu phần tử để suy luận và không có trường tương ứng được thêm vào _embedded.
+When calling `embed(collection)` without providing a type or relation, the builder needs an element to infer the relation. If the collection is empty, there is no element type to infer from and no corresponding field is added to `_embedded`.
 
 ~~~java
 var withoutTypedRelation = HalModelBuilder.emptyHalModel()
@@ -193,7 +193,7 @@ var withoutTypedRelation = HalModelBuilder.emptyHalModel()
         .build();
 ~~~
 
-Đoạn code trên không thể tạo key collection cụ thể trong _embedded. Nếu client cần phân biệt collection rỗng với collection không được cung cấp, hãy truyền kiểu phần tử hoặc relation:
+The snippet above cannot generate a specific collection key in `_embedded`. If clients need to distinguish an empty collection from an omitted collection, pass the element type or relation:
 
 ~~~java
 import java.util.Collections;
@@ -210,7 +210,7 @@ var emptyWithRelation = HalModelBuilder.emptyHalModel()
         .build();
 ~~~
 
-Representation sẽ có dạng:
+The representation will look like:
 
 ~~~json
 {
@@ -220,13 +220,13 @@ Representation sẽ có dạng:
 }
 ~~~
 
-Overload nhận Class<?> suy ra relation từ kiểu được cung cấp; overload nhận LinkRelation dùng đúng relation truyền vào. Đây là cách biểu diễn rõ ràng khi collection tồn tại nhưng hiện chưa có phần tử.
+The overload taking `Class<?>` infers the relation from the provided type; the overload taking `LinkRelation` uses the exact relation passed in. This clearly represents a collection that exists but currently has no items.
 
-Với Stream, builder cũng có các overload embed(stream, type) và embed(stream, relation). Stream được tiêu thụ ngay khi gọi phương thức; builder thu thập kết quả để đưa vào representation. Các overload có type hoặc relation cũng giữ được key cho stream rỗng. Không truyền lại cùng một Stream sau khi đã embed vì Stream chỉ được tiêu thụ một lần.
+For `Stream`, the builder also provides `embed(stream, type)` and `embed(stream, relation)` overloads. The stream is consumed immediately when the method is called; the builder collects the results into the representation. The overloads with a type or relation also preserve the key for empty streams. Do not reuse the same `Stream` after embedding because a `Stream` can only be consumed once.
 
-## Kết hợp collection embedded với link bằng preview
+## Combining Embedded Collections with Links Using preview
 
-Đôi khi client cần cả hai thông tin: một link để tải collection độc lập và một bản preview của collection ngay trong response hiện tại. preview(...).forLink(...) biểu diễn đúng mẫu này.
+Sometimes clients need both: a link to load the collection independently and a preview of the collection directly in the current response. `preview(...).forLink(...)` expresses this exact pattern.
 
 ~~~java
 import org.springframework.hateoas.Link;
@@ -242,9 +242,9 @@ var representation = HalModelBuilder.halModelOf(summary)
         .build();
 ~~~
 
-preview(...) bắt đầu khai báo dữ liệu preview. forLink(linesLink) kết thúc cấu hình preview bằng link đích. Spring HATEOAS thêm link vào _links và đặt dữ liệu preview trong _embedded dưới cùng relation orderLines.
+`preview(...)` starts declaring the preview data. `forLink(linesLink)` finishes the preview configuration with the target link. Spring HATEOAS adds the link to `_links` and places the preview data in `_embedded` under the same `orderLines` relation.
 
-Kết quả minh họa:
+Illustrative result:
 
 ~~~json
 {
@@ -268,37 +268,37 @@ Kết quả minh họa:
 }
 ~~~
 
-Khác biệt giữa hai cách:
+Difference between the two approaches:
 
-- embed(collection, ...) chỉ thêm collection vào _embedded; nó không tự tạo link tới endpoint collection.
-- preview(collection, ...).forLink(link) thêm cả link và dữ liệu preview dưới cùng relation.
+- `embed(collection, ...)` only adds the collection to `_embedded`; it does not automatically create a link to the collection endpoint.
+- `preview(collection, ...).forLink(link)` adds both the link and the preview data under the same relation.
 
-Nếu preview có thể rỗng, dùng overload preview(collection, type) để builder có kiểu dự phòng xác định relation. Điều này giữ relation nhất quán ngay cả khi không có phần tử preview.
+If the preview might be empty, use the `preview(collection, type)` overload so the builder has a fallback type to determine the relation. This keeps the relation consistent even when there are no preview elements.
 
-## Khi nào nên nhúng collection?
+## When Should You Embed a Collection?
 
-Nhúng collection hữu ích khi các phần tử liên quan nhỏ, thường được hiển thị cùng tài nguyên gốc và client cần chúng ngay trong một lần đọc. Ví dụ:
+Embedding a collection is useful when the related items are small, frequently displayed alongside the root resource, and needed immediately in a single read. Examples:
 
-- Đơn hàng cùng các dòng hàng.
-- Dự án cùng một số thành viên tham gia.
-- Hồ sơ khách hàng cùng một vài địa chỉ giao hàng.
-- Bài viết cùng danh sách nhãn hoặc tài liệu đính kèm nhẹ.
+- An order with its line items.
+- A project with a handful of participating members.
+- A customer profile with a few shipping addresses.
+- An article with its list of tags or lightweight attachments.
 
-Nên cân nhắc chỉ cung cấp link tới collection khi:
+Consider providing only a link to the collection when:
 
-- Collection có thể chứa rất nhiều phần tử.
-- Client cần filter, sort hoặc phân trang độc lập.
-- Dữ liệu thay đổi thường xuyên và không nên sao chép vào nhiều representation.
-- Client chỉ cần collection trong một số luồng sử dụng.
-- Kích thước response tăng đáng kể khi nhúng.
+- The collection may contain very many items.
+- Clients need independent filtering, sorting, or pagination.
+- The data changes frequently and should not be duplicated across multiple representations.
+- Clients only need the collection in specific user flows.
+- Response size grows significantly when embedding.
 
-Có thể kết hợp cả link và preview: client nhận một phần dữ liệu phổ biến ngay trong response, sau đó theo link để lấy collection đầy đủ hoặc mới nhất khi cần.
+You can combine a link and a preview: clients receive a common subset of data immediately in the response and then follow the link to fetch the full or latest collection when needed.
 
-Không nên nhúng toàn bộ entity persistence trực tiếp. Hãy chuyển các phần tử thành DTO hoặc representation model chỉ chứa trường được phép công khai. Nếu phần tử cần điều hướng riêng, dùng kiểu model có links; nếu chỉ cần dữ liệu tóm tắt, DTO thuần thường đủ.
+Do not embed entire persistence entities directly. Convert elements into DTOs or representation models containing only permitted public fields. If items need independent navigation, use a model type with links; if only summary data is needed, a plain DTO is usually sufficient.
 
-## Kiểm thử collection embedded
+## Testing Embedded Collections
 
-MockMvc có thể xác minh relation, dữ liệu item và link ở cấp document:
+MockMvc can verify relations, item data, and document-level links:
 
 ~~~java
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -318,7 +318,7 @@ mockMvc.perform(get("/api/orders/{id}", orderId)
                 .value(2));
 ~~~
 
-Với collection rỗng, xác minh relation vẫn tồn tại và mảng không có phần tử:
+For empty collections, verify that the relation still exists and the array has no elements:
 
 ~~~java
 mockMvc.perform(get("/api/orders/{id}", emptyOrderId)
@@ -328,27 +328,27 @@ mockMvc.perform(get("/api/orders/{id}", emptyOrderId)
         .andExpect(jsonPath("$._embedded.orderLines").isEmpty());
 ~~~
 
-Nếu dùng preview, kiểm tra cả $._links.orderLines.href và $._embedded.orderLines. Nếu dùng nhiều collection, xác minh mỗi relation chứa đúng loại phần tử. Những kiểm thử này phát hiện trường hợp đổi @Relation, đổi relation tường minh hoặc vô tình bỏ collection khỏi document.
+If using `preview`, assert both `$._links.orderLines.href` and `$._embedded.orderLines`. If embedding multiple collections, verify each relation contains the expected element type. These tests catch accidental changes to `@Relation`, changes to explicit relations, or unintentionally omitting the collection from the document.
 
-## Những lỗi thường gặp
+## Common Pitfalls
 
-- **Nhầm collection embedded với collection resource:** collection embedded nằm trong representation khác; collection resource là representation chính của endpoint. Chọn CollectionModel hoặc HalModelBuilder theo mục đích.
-- **Cho rằng embed tự tạo link:** embed(...) chỉ thêm dữ liệu vào _embedded. Dùng preview(...).forLink(...) nếu cần cả link và preview.
-- **Không đặt relation ổn định:** tên key trong _embedded là một phần hợp đồng mà client có thể phụ thuộc.
-- **Mất collection rỗng:** embed(collection) không thể suy ra relation khi collection không có phần tử. Truyền kiểu hoặc LinkRelation tường minh.
-- **Nhúng collection quá lớn:** response nặng, khó cache và khó cập nhật. Cân nhắc link tới collection phân trang.
-- **Đưa entity JPA trực tiếp vào document:** có thể lộ trường nội bộ hoặc kích hoạt lazy loading. Chuyển thành DTO/model công khai.
-- **Mong item DTO tự có links:** DTO thuần chỉ chứa dữ liệu. Dùng RepresentationModel hoặc EntityModel nếu từng item cần links.
-- **Không phân biệt link cấp document và link cấp item:** link thêm bằng HalModelBuilder.link(...) thuộc root document; links của item cần nằm trong representation của item đó.
+- **Confusing embedded collections with collection resources:** an embedded collection lives inside another representation; a collection resource is the endpoint's primary representation. Choose `CollectionModel` or `HalModelBuilder` according to purpose.
+- **Assuming embed automatically creates a link:** `embed(...)` only adds data to `_embedded`. Use `preview(...).forLink(...)` if both a link and a preview are needed.
+- **Not defining stable relations:** key names in `_embedded` are part of the contract that clients may depend on.
+- **Losing empty collections:** `embed(collection)` cannot infer a relation when the collection has no elements. Pass an explicit type or `LinkRelation`.
+- **Embedding overly large collections:** produces heavy responses that are hard to cache and keep fresh. Consider linking to a paginated collection.
+- **Putting JPA entities directly into the document:** can expose internal fields or trigger lazy loading. Convert them into public DTOs/models.
+- **Expecting plain item DTOs to have links automatically:** plain DTOs carry data only. Use `RepresentationModel` or `EntityModel` if each item needs links.
+- **Not distinguishing document-level links from item-level links:** links added with `HalModelBuilder.link(...)` belong to the root document; item links must live inside each item's representation.
 
-## Quy trình xây dựng collection embedded
+## Workflow for Building Embedded Collections
 
-1. Xác định collection là tài nguyên chính hay dữ liệu liên quan được nhúng trong tài nguyên khác.
-2. Chọn DTO hoặc representation model cho từng item và chỉ đưa trường cần công khai vào response.
-3. Định nghĩa collection relation bằng @Relation hoặc chọn LinkRelation tường minh.
-4. Dùng HalModelBuilder.halModelOf(...) để tạo document có tài nguyên gốc, hoặc emptyHalModel() nếu chỉ cần các phần nhúng.
-5. Gọi embed(collection, type/relation) để nhúng collection; dùng preview(...).forLink(...) khi cần thêm link tới collection.
-6. Truyền type hoặc relation cho collection rỗng để key trong _embedded vẫn được giữ.
-7. Kiểm thử relation, item data, link preview, collection rỗng và kích thước response.
+1. Determine whether the collection is the primary resource or related data embedded within another resource.
+2. Choose a DTO or representation model for each item and include only fields meant to be public in the response.
+3. Define the collection relation using `@Relation` or choose an explicit `LinkRelation`.
+4. Use `HalModelBuilder.halModelOf(...)` to create a document with a root resource, or `emptyHalModel()` if only embedded parts are needed.
+5. Call `embed(collection, type/relation)` to embed the collection; use `preview(...).forLink(...)` when a link to the collection is also needed.
+6. Pass a type or relation for empty collections so the key in `_embedded` is preserved.
+7. Test relations, item data, preview links, empty collections, and response size.
 
-HalModelBuilder giúp ghép tài nguyên gốc với một hoặc nhiều collection embedded theo cách rõ ràng. Khi relation được kiểm soát ổn định và collection được chọn theo nhu cầu thực tế của client, HAL document có thể cung cấp đủ dữ liệu liên quan trong một response mà vẫn giữ khả năng điều hướng tới các tài nguyên độc lập.
+`HalModelBuilder` provides a clean way to combine a root resource with one or more embedded collections. When relations are kept stable and collections are chosen based on real client needs, a HAL document can deliver sufficient related data in one response while preserving navigability to standalone resources.

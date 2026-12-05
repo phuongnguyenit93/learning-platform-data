@@ -1,24 +1,24 @@
-# AuthenticationManager và cơ chế chọn provider phù hợp
+# AuthenticationManager and Choosing the Right Provider
 
-## 1. Bối cảnh: một ứng dụng có thể có nhiều cách đăng nhập
+## 1. Context: An Application Can Support Multiple Ways to Log In
 
-Giả sử một hệ thống Spring Security chấp nhận tên người dùng/mật khẩu cho nhân viên, khóa API cho dịch vụ nội bộ và bearer token cho API công khai. Mỗi loại thông tin xác thực có cách kiểm chứng riêng. Thành phần nhận yêu cầu xác thực cần **chuyển thông tin đó đến cơ chế phù hợp**, rồi đưa ra kết quả chung cho phần còn lại của ứng dụng.
+Suppose a Spring Security system accepts username/password for staff, API keys for internal services, and bearer tokens for public APIs. Each credential type has its own verification logic. The component receiving the authentication request must **route that credential to the right mechanism**, and then return a uniform result to the rest of the application.
 
-Trong Spring Security theo mô hình Servlet, hợp đồng trung tâm là `AuthenticationManager`. Triển khai phổ biến `ProviderManager` điều phối danh sách `AuthenticationProvider` theo thứ tự đã đăng ký. Hiểu rõ việc chọn provider rất quan trọng khi kiểm thử các trường hợp đăng nhập hợp lệ, không hợp lệ, tài khoản bị vô hiệu hóa và cấu hình nhiều cơ chế bảo mật.
+In Servlet-based Spring Security, the central contract is `AuthenticationManager`. The common implementation `ProviderManager` coordinates a list of `AuthenticationProvider` instances in registration order. Understanding provider selection is essential when testing valid logins, invalid credentials, disabled accounts, and configurations with multiple security mechanisms.
 
-Bài thuộc chương **Kiểm thử thành phần** của mô-đun **SPRING_SECURITY_TESTING**. Bên cạnh kiểm thử điều phối ở mức Java, bài còn liên hệ đến `spring-security-test`, `MockMvc` và `WebTestClient` để kiểm chứng luồng HTTP, `SecurityContext` và phân quyền trong ứng dụng Servlet hoặc Reactive. Các tiện ích giả lập `@WithMockUser`, JWT/OAuth2/OIDC sẽ được phân biệt với kiểm thử xác thực thực sự.
+This lesson belongs to the **Component Testing** chapter of the **SPRING_SECURITY_TESTING** module. Beyond Java-level orchestration tests, it connects to `spring-security-test`, `MockMvc`, and `WebTestClient` to verify HTTP flows, `SecurityContext`, and authorization in Servlet or Reactive applications. Simulated helpers such as `@WithMockUser` and JWT/OAuth2/OIDC post-processors are also contrasted with testing real authentication.
 
-Sau khi học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt vai trò của `AuthenticationManager`, `ProviderManager` và `AuthenticationProvider`.
-- Giải thích cách `supports(...)`, thứ tự provider, giá trị trả về `null` và các loại ngoại lệ quyết định luồng xử lý.
-- Viết kiểm thử chứng minh provider không hỗ trợ sẽ không được gọi; provider sau có thể được thử khi provider trước từ chối.
-- Kiểm chứng hành vi ngoại lệ, parent manager và kết quả đã xác thực.
-- Nhận biết giới hạn của kiểm thử dùng mock và chọn thêm kiểm thử HTTP hoặc provider thực khi cần.
+- Distinguish the roles of `AuthenticationManager`, `ProviderManager`, and `AuthenticationProvider`.
+- Explain how `supports(...)`, provider ordering, returning `null`, and exception types determine execution flow.
+- Write tests proving that an unsupported provider is skipped, while a subsequent provider can be tried when an earlier one abstains or fails.
+- Verify exception behavior, parent managers, and authenticated results.
+- Recognize the limits of mock-based tests and add HTTP or real-provider tests when needed.
 
-## 2. Vai trò của AuthenticationManager
+## 2. Role of AuthenticationManager
 
-`AuthenticationManager` định nghĩa một phương thức:
+`AuthenticationManager` defines a single method:
 
 ~~~java
 public interface AuthenticationManager {
@@ -27,9 +27,9 @@ public interface AuthenticationManager {
 }
 ~~~
 
-Đầu vào `Authentication` chứa principal và credentials do bên gọi cung cấp; trong đăng nhập mật khẩu, đó thường là `UsernamePasswordAuthenticationToken` **chưa xác thực**. Kết quả thành công là một đối tượng `Authentication` đã xác thực với principal và authorities phù hợp. Nếu không xác thực được, phương thức ném `AuthenticationException`.
+The input `Authentication` holds the principal and credentials provided by the caller; in password login, this is typically an **unauthenticated** `UsernamePasswordAuthenticationToken`. A successful outcome returns an authenticated `Authentication` with the appropriate principal and authorities. If authentication fails, the method throws an `AuthenticationException`.
 
-`AuthenticationManager` là **hợp đồng**, không buộc mọi ứng dụng phải dùng một cách xác thực cụ thể. `ProviderManager` là triển khai điều phối một danh sách provider theo thứ tự. Mỗi `AuthenticationProvider` có hai thao tác quan trọng:
+`AuthenticationManager` is a **contract**, not a mandate that every application use one specific authentication style. `ProviderManager` is the implementation that coordinates an ordered list of providers. Each `AuthenticationProvider` exposes two key operations:
 
 ~~~java
 Authentication authenticate(Authentication authentication)
@@ -38,85 +38,85 @@ Authentication authenticate(Authentication authentication)
 boolean supports(Class<?> authentication);
 ~~~
 
-| Thành phần | Công việc | Điểm cần kiểm chứng |
+| Component | Responsibility | What to Verify |
 | --- | --- | --- |
-| `AuthenticationManager` | Nhận yêu cầu xác thực và trả kết quả/ngoại lệ | Luồng xác thực tổng thể có kết quả đúng |
-| `ProviderManager` | Duyệt danh sách provider, xử lý kết quả và tùy chọn parent | Đúng provider được gọi, đúng thứ tự, dừng/tiếp tục đúng điều kiện |
-| `AuthenticationProvider` | Chấp nhận một hay nhiều loại token và kiểm tra bằng chứng | `supports(...)` và logic `authenticate(...)` thực hiện đúng |
-| `Authentication` | Biểu diễn thông tin xác thực đầu vào và kết quả | Principal, credentials, authorities, `isAuthenticated()` |
-| `SecurityContext` | Lưu `Authentication` của ngữ cảnh bảo mật hiện tại | Có được thiết lập qua filter hoặc thành phần chủ động quản lý context |
+| `AuthenticationManager` | Accepts an authentication request and returns a result or throws | Overall authentication flow produces the right outcome |
+| `ProviderManager` | Iterates over the provider list, handles outcomes and optional parent | Right provider is invoked, in the right order, stopping or continuing under the right conditions |
+| `AuthenticationProvider` | Accepts one or more token types and verifies proof | `supports(...)` and `authenticate(...)` logic behave correctly |
+| `Authentication` | Represents both input credentials and authenticated result | Principal, credentials, authorities, `isAuthenticated()` |
+| `SecurityContext` | Stores the `Authentication` for the current security context | Populated by filters or a component that explicitly manages the context |
 
-**Điểm ranh giới:** Gọi `authenticationManager.authenticate(...)` trực tiếp không tự động đặt kết quả vào `SecurityContextHolder` và không tự sinh HTTP status. Trong một request web, các security filter phối hợp thực hiện những bước này theo cấu hình.
+**Boundary note:** Calling `authenticationManager.authenticate(...)` directly does not automatically place the result into `SecurityContextHolder` and does not generate HTTP status codes. During a web request, security filters coordinate those steps according to configuration.
 
-## 3. ProviderManager chọn provider như thế nào?
+## 3. How Does ProviderManager Select a Provider?
 
-`ProviderManager` xét từng provider theo **thứ tự trong danh sách**. Với token đầu vào, nó gọi `supports(authentication.getClass())`. Chỉ những provider trả về `true` mới được gọi `authenticate(authentication)`.
+`ProviderManager` inspects each provider in **list order**. For the input token, it calls `supports(authentication.getClass())`. Only providers returning `true` have `authenticate(authentication)` called.
 
-Kết quả từ một provider có thể là thành công, `null` để nhường provider kế tiếp, hoặc ngoại lệ. Luồng cốt lõi:
+A provider's outcome can be a successful result, `null` to defer to the next provider, or an exception. Core flow:
 
 ~~~mermaid
 flowchart TD
-    A["ProviderManager.authenticate(token)"] --> B{"Còn provider trong danh sách?"}
-    B -- "Có" --> C{"supports(token.getClass())?"}
-    C -- "Không" --> B
-    C -- "Có" --> D["provider.authenticate(token)"]
-    D -- "Trả Authentication" --> E["Hoàn tất: xóa credentials theo cấu hình, trả kết quả"]
-    D -- "Trả null" --> B
-    D -- "AuthenticationException thông thường" --> F["Ghi nhớ lỗi; xét provider tiếp theo"]
+    A["ProviderManager.authenticate(token)"] --> B{"More providers in list?"}
+    B -- "Yes" --> C{"supports(token.getClass())?"}
+    C -- "No" --> B
+    C -- "Yes" --> D["provider.authenticate(token)"]
+    D -- "Returns Authentication" --> E["Done: erase credentials if configured, return result"]
+    D -- "Returns null" --> B
+    D -- "Ordinary AuthenticationException" --> F["Record error; try next provider"]
     F --> B
-    D -- "AccountStatusException hoặc InternalAuthenticationServiceException" --> G["Dừng và ném ngoại lệ"]
-    B -- "Không" --> H{"Có parent AuthenticationManager?"}
-    H -- "Có" --> I["Thử parent"]
-    I -- "Thành công" --> E
-    I -- "Thất bại" --> J["Ném ngoại lệ phù hợp"]
-    H -- "Không" --> J
+    D -- "AccountStatusException or InternalAuthenticationServiceException" --> G["Stop and throw exception"]
+    B -- "No" --> H{"Has parent AuthenticationManager?"}
+    H -- "Yes" --> I["Try parent"]
+    I -- "Success" --> E
+    I -- "Failure" --> J["Throw appropriate exception"]
+    H -- "No" --> J
 ~~~
 
-Sơ đồ mô tả các nhánh chính của `ProviderManager`; hành vi ghi nhớ/chọn ngoại lệ cuối cùng phụ thuộc vào kết quả các provider và parent cụ thể.
+The diagram shows the main branches of `ProviderManager`; which exception is ultimately remembered or thrown depends on the specific providers and parent outcomes.
 
-### 3.1. supports(...) chọn theo loại token
+### 3.1. supports(...) Selects by Token Type
 
-Ví dụ thường gặp:
+Common examples:
 
-- `DaoAuthenticationProvider` hỗ trợ `UsernamePasswordAuthenticationToken` để kiểm tra username/password bằng `UserDetailsService` và `PasswordEncoder`.
-- Một provider tùy chỉnh có thể chỉ hỗ trợ `ApiKeyAuthenticationToken` do ứng dụng định nghĩa.
-- Provider xử lý bearer token và các cơ chế OAuth2 có những loại token hoặc hợp đồng riêng, tùy cấu hình.
+- `DaoAuthenticationProvider` supports `UsernamePasswordAuthenticationToken` to verify username/password via `UserDetailsService` and `PasswordEncoder`.
+- A custom provider might support only an application-defined `ApiKeyAuthenticationToken`.
+- Providers handling bearer tokens or OAuth2 mechanisms have their own token types or contracts depending on configuration.
 
-Nếu provider khai báo `supports(...) == false`, `ProviderManager` sẽ **bỏ qua** `authenticate(...)` của provider ấy. Việc hỗ trợ token không bảo đảm xác thực thành công: provider còn phải kiểm tra credentials, trạng thái tài khoản và những điều kiện nghiệp vụ cần thiết.
+If a provider reports `supports(...) == false`, `ProviderManager` **skips** calling `authenticate(...)` on that provider. Supporting a token type does not guarantee authentication will succeed: the provider still checks credentials, account status, and any required business rules.
 
-Không dùng `supports(...)` để kiểm tra tên người dùng, mật khẩu hoặc role; nó được thiết kế để quyết định provider có khả năng xử lý **loại Authentication** hay không. Nếu hai provider cùng hỗ trợ một lớp token, cả hai có thể lần lượt được thử.
+Never use `supports(...)` to check usernames, passwords, or roles; it is designed solely to determine whether a provider can handle an **Authentication type**. If two providers both support the same token class, both may be tried in sequence.
 
-### 3.2. Ý nghĩa của null, thành công và ngoại lệ
+### 3.2. Meaning of null, Success, and Exceptions
 
-| Kết quả của provider đang xét | Hành vi điển hình của ProviderManager |
+| Outcome of Current Provider | Typical ProviderManager Behavior |
 | --- | --- |
-| `supports(...) == false` | Không gọi `authenticate(...)`; thử provider kế tiếp |
-| `authenticate(...)` trả `null` | Provider không đưa ra kết quả; thử provider kế tiếp |
-| `authenticate(...)` trả một `Authentication` thành công | Dừng duyệt; trả kết quả, thường xóa credentials nhạy cảm |
-| Ném `BadCredentialsException` hoặc `AuthenticationException` thông thường | Ghi nhận lỗi; có thể thử provider kế tiếp |
-| Ném `AccountStatusException`, ví dụ `DisabledException` hoặc `LockedException` | Dừng ngay; không thử provider sau |
-| Ném `InternalAuthenticationServiceException` | Dừng ngay; không tiếp tục thử provider sau |
-| Không provider nào xử lý và không có parent | Ném `ProviderNotFoundException` |
-| Không provider nào thành công nhưng có parent | Có thể chuyển đến parent; kết quả/ngoại lệ của parent ảnh hưởng đến kết quả cuối |
+| `supports(...) == false` | Does not call `authenticate(...)`; tries next provider |
+| `authenticate(...)` returns `null` | Provider abstains; tries next provider |
+| `authenticate(...)` returns a successful `Authentication` | Stops iteration; returns result, usually erasing sensitive credentials |
+| Throws `BadCredentialsException` or ordinary `AuthenticationException` | Records error; may try next provider |
+| Throws `AccountStatusException`, e.g., `DisabledException` or `LockedException` | Stops immediately; does not try later providers |
+| Throws `InternalAuthenticationServiceException` | Stops immediately; does not continue to later providers |
+| No provider handles it and no parent exists | Throws `ProviderNotFoundException` |
+| No provider succeeds but a parent exists | May delegate to parent; parent's result/exception affects final outcome |
 
-**Hệ quả bảo mật cần nhớ:** `BadCredentialsException` từ một provider **không mặc nhiên ngăn** provider kế tiếp xác thực thành công nếu provider ấy cũng hỗ trợ token đầu vào. Vì vậy các provider dùng cùng loại token cần được cấu hình và kiểm thử cẩn thận; đừng giả định “sai mật khẩu ở provider đầu” là điều kiện kết thúc toàn bộ chuỗi.
+**Security implication to remember:** A `BadCredentialsException` from one provider **does not automatically prevent** a later provider from authenticating successfully if that later provider also supports the input token. Therefore, providers sharing the same token type must be configured and tested carefully; never assume "wrong password on the first provider" terminates the entire chain.
 
-### 3.3. Thứ tự provider và parent
+### 3.3. Provider Order and Parent Manager
 
-Ví dụ minh họa đăng ký hai provider:
+An example registering two providers:
 
 ~~~java
 AuthenticationManager manager = new ProviderManager(
         List.of(apiKeyProvider, daoAuthenticationProvider));
 ~~~
 
-Đoạn trên giả định hai biến provider đã được khởi tạo. Nếu `apiKeyProvider` chỉ hỗ trợ token khóa API, nó bị bỏ qua đối với `UsernamePasswordAuthenticationToken` và `daoAuthenticationProvider` xử lý. Nếu cả hai hỗ trợ cùng loại token, **thứ tự và hành vi trả về/ngoại lệ** trở thành một phần của kết quả.
+The snippet assumes both provider variables are already initialized. If `apiKeyProvider` supports only API key tokens, it is skipped for `UsernamePasswordAuthenticationToken` and `daoAuthenticationProvider` handles it. If both support the same token type, **ordering and return/exception behavior** become part of the outcome.
 
-`ProviderManager` cũng có thể nhận một `AuthenticationManager` cha. Parent cung cấp một tầng xử lý bổ sung khi chuỗi provider hiện tại chưa xác thực thành công. Khi kiểm thử nhiều chuỗi bảo mật hoặc nhiều cấu hình xác thực, cần xét cả parent; chỉ kiểm tra danh sách provider cục bộ có thể bỏ sót đường xác thực cuối.
+`ProviderManager` can also accept a parent `AuthenticationManager`. The parent provides an additional fallback layer when the local provider list does not authenticate the request. When testing multiple security chains or multi-layered authentication configs, account for the parent as well; checking only the local provider list can miss the final authentication path.
 
-## 4. Kiểm thử cơ chế chọn provider bằng JUnit 5 và Mockito
+## 4. Testing Provider Selection with JUnit 5 and Mockito
 
-Mục tiêu đầu tiên là cô lập **quy tắc điều phối của ProviderManager**. Mockito giúp quan sát chính xác provider nào được gọi, không cần phụ thuộc CSDL, BCrypt hay endpoint HTTP. Ví dụ dưới đây sử dụng Spring Security Core, JUnit Jupiter, AssertJ và Mockito (được cung cấp trong nhiều dự án qua `spring-boot-starter-test`).
+The first goal is to isolate **ProviderManager's routing rules**. Mockito lets you observe exactly which provider is called without depending on a database, BCrypt, or HTTP endpoints. The example below uses Spring Security Core, JUnit Jupiter, AssertJ, and Mockito (provided in many projects via `spring-boot-starter-test`).
 
 ~~~java
 import java.util.List;
@@ -271,21 +271,21 @@ class ProviderManagerRoutingTest {
 }
 ~~~
 
-### Đọc kết quả đúng cách
+### Reading the Results Properly
 
-Các test trên chứng minh cơ chế **chọn và thử provider** của `ProviderManager`:
+These tests demonstrate `ProviderManager`'s **provider selection and fallback** mechanism:
 
-1. Provider không hỗ trợ loại token bị bỏ qua; khi provider sau thành công, manager trả lại principal đã xác thực.
-2. Giá trị `null` khiến chuỗi tiếp tục; các ngoại lệ xác thực thông thường, như `BadCredentialsException`, cũng có thể cho phép provider tiếp theo thử.
-3. Lỗi trạng thái tài khoản `DisabledException` khiến chuỗi dừng, giúp tránh việc một provider khác bỏ qua tình trạng bị vô hiệu hóa.
-4. Nếu không có provider hỗ trợ, manager báo `ProviderNotFoundException`, trừ khi parent xử lý.
-5. Với cấu hình mặc định, `ProviderManager` yêu cầu kết quả triển khai `CredentialsContainer` xóa credentials sau khi thành công. Trong test đầu, `UsernamePasswordAuthenticationToken` bị xóa giá trị credentials, nên `getCredentials()` là `null`.
+1. A provider that does not support the token type is skipped; when a later provider succeeds, the manager returns the authenticated principal.
+2. Returning `null` lets the chain continue; ordinary authentication exceptions such as `BadCredentialsException` can also allow the next provider to try.
+3. An account-status exception like `DisabledException` halts the chain, preventing another provider from bypassing the disabled state.
+4. If no provider supports the token, the manager throws `ProviderNotFoundException` unless a parent handles it.
+5. By default, `ProviderManager` asks results implementing `CredentialsContainer` to erase credentials after success. In the first test, `UsernamePasswordAuthenticationToken` has its credentials cleared, so `getCredentials()` is `null`.
 
-Ở đây các provider bị **mock**, vì thế bài test không xác minh mật khẩu thực hoặc kết nối dịch vụ định danh. Không dùng kết quả của nó để khẳng định `DaoAuthenticationProvider` có thể đọc người dùng hay xử lý mật khẩu BCrypt đúng.
+Because the providers here are **mocked**, these tests do not verify real passwords or identity service connectivity. Do not use their results to claim `DaoAuthenticationProvider` can load users or check BCrypt passwords correctly.
 
-## 5. Thêm một kiểm thử tích hợp provider thật
+## 5. Adding a Real-Provider Integration Test
 
-Để kiểm chứng một nhánh xác thực bằng tên người dùng/mật khẩu, có thể sử dụng `DaoAuthenticationProvider` thật, `InMemoryUserDetailsManager` và `BCryptPasswordEncoder`. Ví dụ tiếp theo độc lập với lớp test ở mục 4:
+To verify a username/password authentication branch, use a real `DaoAuthenticationProvider`, `InMemoryUserDetailsManager`, and `BCryptPasswordEncoder`. The next example is independent of the test class in Section 4:
 
 ~~~java
 import java.util.List;
@@ -338,15 +338,15 @@ class ProviderManagerWithDaoTest {
 }
 ~~~
 
-Ví dụ dùng constructor `DaoAuthenticationProvider(UserDetailsService)` dành cho các phiên bản Spring Security hiện đại. Nếu dự án dùng phiên bản cũ hơn với API khởi tạo khác, điều chỉnh phần thiết lập provider theo phiên bản đó.
+The example uses the `DaoAuthenticationProvider(UserDetailsService)` constructor for modern Spring Security versions. If your project uses an older version with a different initialization API, adjust the provider setup accordingly.
 
-Điểm khác biệt so với Mockito: test này gọi `UserDetailsService`, kiểm tra password hash bằng `PasswordEncoder.matches(...)` và tạo `Authentication` đã xác thực qua provider thực. Nó vẫn **chưa xác minh** việc filter, endpoint hay quyền HTTP được cấu hình chính xác.
+Unlike Mockito tests, this test calls `UserDetailsService`, verifies the password hash with `PasswordEncoder.matches(...)`, and produces an authenticated `Authentication` via the real provider. It still **does not verify** that filters, endpoints, or HTTP permissions are configured properly.
 
-## 6. Liên hệ với kiểm thử HTTP bằng spring-security-test
+## 6. Connecting to HTTP Testing with spring-security-test
 
-Trong ứng dụng Servlet, filter xử lý đăng nhập (ví dụ `BasicAuthenticationFilter`) tạo một `Authentication` chưa xác thực rồi gọi `AuthenticationManager` đã cấu hình. Nếu xác thực thành công, kết quả được dùng trong `SecurityContext` để tiếp tục xử lý yêu cầu và kiểm tra quyền. Nếu thất bại, filter và entry point quyết định phản hồi HTTP.
+In a Servlet application, a login filter (such as `BasicAuthenticationFilter`) constructs an unauthenticated `Authentication` and invokes the configured `AuthenticationManager`. On success, the result is stored in `SecurityContext` for further request processing and authorization checks. On failure, the filter and entry point determine the HTTP response.
 
-Với ứng dụng Spring Boot đã có `SecurityFilterChain` dùng HTTP Basic, tài khoản `lan` / `correct-password`, endpoint `/api/profile` yêu cầu đăng nhập và `/api/admin` yêu cầu `ADMIN`, có thể viết kiểm thử như sau:
+With a Spring Boot application that has a `SecurityFilterChain` using HTTP Basic, account `lan` / `correct-password`, `/api/profile` requiring login, and `/api/admin` requiring `ADMIN`, you can write tests like this:
 
 ~~~java
 import org.junit.jupiter.api.Test;
@@ -392,24 +392,24 @@ class AuthenticationManagerHttpTest {
 }
 ~~~
 
-Đây là **mẫu test phụ thuộc vào cấu hình ứng dụng**: cần cung cấp endpoint thật và đảm bảo `UserDetailsService`/`AuthenticationManager` trong test context trỏ đúng provider dự kiến. Mã `401` với credential sai và `403` với thiếu quyền tương ứng với cấu hình HTTP Basic thông thường; nếu dùng form login, API key hoặc entry point tùy chỉnh, hãy điều chỉnh assertion theo phản hồi thiết kế.
+This is an **application-configuration-dependent test pattern**: you must provide real endpoints and ensure `UserDetailsService`/`AuthenticationManager` in the test context points to the intended provider. Status `401` for invalid credentials and `403` for insufficient roles reflect standard HTTP Basic configuration; if using form login, API keys, or custom entry points, adjust assertions to match your designed responses.
 
-`httpBasic(...)` gửi header Basic đến filter để kiểm tra thông tin đăng nhập. Trái lại, `@WithMockUser` và request postprocessor `user(...)` thường tạo sẵn một `Authentication` trong `SecurityContext`. Chúng hữu ích để kiểm tra phân quyền nhưng **không chứng minh** `AuthenticationManager` đã chọn provider hay kiểm tra credentials thật.
+`httpBasic(...)` sends a Basic header to the filter to verify login credentials. By contrast, `@WithMockUser` and the `user(...)` request post-processor pre-populate an `Authentication` in `SecurityContext`. They are useful for testing authorization, but they **do not prove** that `AuthenticationManager` picked a provider or verified real credentials.
 
-| Điều muốn xác nhận | Tầng kiểm thử phù hợp |
+| What You Want to Confirm | Appropriate Testing Layer |
 | --- | --- |
-| Provider nào được xét, provider nào bị bỏ qua và khi nào dừng chuỗi | JUnit + Mockito trên `ProviderManager` |
-| Mật khẩu đúng/sai được kiểm tra thực sự | `ProviderManager` + `DaoAuthenticationProvider` + encoder thật |
-| Yêu cầu HTTP đi qua bộ lọc, xác thực, phân quyền rồi trả kết quả | `MockMvc` với cấu hình Spring Security thực |
-| Controller chỉ cho phép người đã có vai trò phù hợp | `MockMvc` với `@WithMockUser` hoặc `user(...)` |
-| JWT được xác minh chữ ký, issuer, audience | Kiểm thử `JwtDecoder`/validator và resource server thật |
-| Endpoint từ chối/cho phép một người dùng có JWT giả lập | `jwt()` trong `spring-security-test`; bước giải mã JWT thật được bỏ qua |
+| Which provider is evaluated, which is skipped, and when the chain stops | JUnit + Mockito on `ProviderManager` |
+| Valid/invalid passwords are actually checked | `ProviderManager` + `DaoAuthenticationProvider` + real encoder |
+| HTTP request passes through filters, authentication, authorization, and returns a response | `MockMvc` with real Spring Security configuration |
+| Controller only allows callers with matching roles | `MockMvc` with `@WithMockUser` or `user(...)` |
+| JWT signature, issuer, and audience are verified | Test real `JwtDecoder`/validator and resource server |
+| Endpoint denies/allows a user with a simulated JWT | `jwt()` in `spring-security-test`; real JWT decoding is skipped |
 
-## 7. Cơ chế tương ứng trong Reactive và OAuth2/OIDC
+## 7. Corresponding Mechanisms in Reactive and OAuth2/OIDC
 
-**Spring WebFlux** dùng giao diện `ReactiveAuthenticationManager` với hợp đồng phản hồi `Mono<Authentication>` thay cho `AuthenticationManager` đồng bộ. Khi có nhiều cách xác thực, triển khai điều phối Reactive như `DelegatingReactiveAuthenticationManager` có thể được sử dụng; cách biểu diễn kết quả của Reactor và hành vi khi một manager không xác thực được cần được kiểm tra theo hợp đồng Reactive, không suy diễn toàn bộ logic `ProviderManager` sang WebFlux.
+**Spring WebFlux** uses the `ReactiveAuthenticationManager` interface with a `Mono<Authentication>` reactive contract instead of the synchronous `AuthenticationManager`. When multiple authentication methods exist, a reactive dispatcher such as `DelegatingReactiveAuthenticationManager` can be used; Reactor result semantics and behavior when a manager fails to authenticate must be tested against the Reactive contract rather than extrapolating all `ProviderManager` rules directly to WebFlux.
 
-Với `WebTestClient` gắn vào ứng dụng Reactive có bật HTTP Basic, có thể kiểm chứng thông tin sai ở tầng HTTP:
+With `WebTestClient` bound to a Reactive application that enables HTTP Basic, you can verify invalid credentials at the HTTP layer:
 
 ~~~java
 webTestClient.get()
@@ -419,31 +419,31 @@ webTestClient.get()
         .expectStatus().isUnauthorized();
 ~~~
 
-Đoạn trên là phần thân của test đã có `webTestClient` được cấu hình; endpoint và cơ chế HTTP Basic cần tồn tại trong ứng dụng. Để giả lập người dùng trong WebFlux, `spring-security-test` còn hỗ trợ các tiện ích phù hợp với `WebTestClient`, nhưng kết quả giả lập cũng không kiểm chứng xác thực mật khẩu thật.
+The snippet above belongs inside a test with a configured `webTestClient`; the endpoint and HTTP Basic setup must exist in the application. To simulate users in WebFlux, `spring-security-test` also provides helpers compatible with `WebTestClient`, though simulated results likewise do not verify real password authentication.
 
-Với **JWT bearer token**, việc filter chuyển token cho các thành phần xác thực trong resource server khác với luồng username/password. Kiểm thử chỉ dùng `jwt()` trong `spring-security-test` giả lập principal và authorities, nên không đủ chứng minh chữ ký hoặc các claim được validator kiểm tra chính xác. Với **OAuth2 Login/OIDC**, các tiện ích `oauth2Login()` và `oidcLogin()` giúp đặt ngữ cảnh người dùng sau đăng nhập; kiểm chứng redirect, callback, trao đổi mã và token thực tế phải sử dụng một tầng kiểm thử khác.
+For **JWT bearer tokens**, filters pass tokens to resource server authentication components differently from username/password flows. Tests using only `jwt()` from `spring-security-test` mock the principal and authorities, so they cannot prove signatures or claims are checked properly by validators. For **OAuth2 Login/OIDC**, `oauth2Login()` and `oidcLogin()` set post-login user context; verifying redirects, callbacks, code exchange, and real tokens requires a separate testing layer.
 
-## 8. Lỗi thường gặp và cách nhận diện
+## 8. Common Errors and How to Spot Them
 
-**Lẫn lộn supports với authenticate.** `supports(...)` chỉ cho biết provider có khả năng xử lý **loại token**. Không kiểm tra credentials hay phân quyền tại đó. Test nên xác nhận provider không hỗ trợ **không bị gọi**.
+**Confusing supports with authenticate.** `supports(...)` only indicates whether a provider can handle a **token type**. Do not check credentials or authorization inside it. Tests should confirm that an unsupported provider **is not called**.
 
-**Cho rằng bất kỳ AuthenticationException nào cũng dừng chuỗi.** `ProviderManager` có thể tiếp tục sau `BadCredentialsException` và dừng ngay sau `AccountStatusException` hoặc `InternalAuthenticationServiceException`. Cần có cả test “tiếp tục” lẫn “dừng”.
+**Assuming any AuthenticationException stops the chain.** `ProviderManager` can continue after `BadCredentialsException` and stop immediately after `AccountStatusException` or `InternalAuthenticationServiceException`. Write both "continue" and "stop" tests.
 
-**Hai provider cùng hỗ trợ token nhưng chấp nhận credentials theo quy tắc khác nhau.** Đăng ký provider sai thứ tự hoặc có provider chấp nhận quá rộng có thể khiến yêu cầu không được kiểm chứng như dự kiến. Hãy kiểm tra thứ tự, khả năng xử lý và toàn bộ các nhánh có thể trả thành công.
+**Two providers supporting the same token type with conflicting credential rules.** Registering providers in the wrong order or having an overly permissive provider can prevent requests from being validated as intended. Test ordering, handling capability, and every branch that can return success.
 
-**Bỏ qua parent manager.** Một test chỉ nhìn vào danh sách provider con có thể kết luận nhầm “không có provider nào xử lý”, trong khi parent vẫn xác thực thành công. Kiểm thử cần mô tả rõ có/không có parent.
+**Ignoring the parent manager.** A test inspecting only the child provider list might falsely conclude "no provider can handle this," while the parent still authenticates successfully. Make parent presence or absence explicit in tests.
 
-**Dùng token đã xác thực làm đầu vào kiểm tra đăng nhập.** `UsernamePasswordAuthenticationToken.authenticated(...)` phù hợp để mock kết quả provider trong test routing, nhưng trong test kiểm tra mật khẩu thật phải dùng `unauthenticated(...)` để provider xác thực đầu vào chưa được tin cậy.
+**Using an authenticated token as login test input.** `UsernamePasswordAuthenticationToken.authenticated(...)` is appropriate when mocking a provider's output in routing tests, but real password tests must use `unauthenticated(...)` so the provider validates untrusted input.
 
-**Tưởng gọi AuthenticationManager sẽ tự đăng nhập người dùng vào session.** Việc đặt `SecurityContext`, lưu context hoặc tạo session do các thành phần khác đảm nhiệm trong luồng ứng dụng. Kiểm thử trực tiếp manager không chứng minh các hành vi đó.
+**Assuming calling AuthenticationManager logs the user into a session.** Populating `SecurityContext`, saving the context, or creating a session is handled by other components in the application flow. Direct manager tests do not prove those behaviors.
 
-**Đặt assertion HTTP không khớp cấu hình.** Sai credentials với HTTP Basic thường nhận `401`; đã xác thực nhưng thiếu role thường nhận `403`. Form login có thể chuyển hướng; HTTP POST thất bại `403` cũng có thể do CSRF. Hãy xác định đúng tầng lỗi trước khi kết luận provider có vấn đề.
+**Writing HTTP assertions that mismatch configuration.** Wrong credentials with HTTP Basic typically return `401`; authenticated callers missing a role typically receive `403`. Form login may redirect; HTTP POST failing with `403` can also be caused by CSRF. Identify the exact failing layer before blaming the provider.
 
-## 9. Bài thực hành
+## 9. Practice Exercises
 
-1. Mở rộng `ProviderManagerRoutingTest` bằng một ca provider đầu tiên ném `BadCredentialsException` và provider sau trả về `null`. Giải thích vì sao không có kết quả xác thực thành công và ngoại lệ nào được báo khi hết chuỗi.
-2. Thêm provider đầu tiên ném `LockedException`; kiểm tra provider thứ hai không được gọi, dù nó có thể xác thực token đầu vào.
-3. Tạo một provider tùy chỉnh cho loại `Authentication` riêng (ví dụ API key) và ghép với `DaoAuthenticationProvider`. Thử cả hai loại token, sau đó đảo thứ tự để quan sát khi nào thứ tự có ảnh hưởng thực tế.
-4. Kiểm thử một endpoint thật bằng `MockMvc` và `httpBasic(...)`, rồi thay bằng `@WithMockUser`. Giải thích bằng chứng nào về `AuthenticationManager` mà test thứ hai không cung cấp.
+1. Extend `ProviderManagerRoutingTest` with a case where the first provider throws `BadCredentialsException` and the second returns `null`. Explain why authentication does not succeed and which exception is thrown when the chain finishes.
+2. Add a case where the first provider throws `LockedException`; verify that the second provider is not invoked even though it supports the input token.
+3. Create a custom provider for a dedicated `Authentication` type (e.g., API key) and combine it with `DaoAuthenticationProvider`. Test both token types, then reverse their order to observe when ordering actually matters.
+4. Test a real endpoint with `MockMvc` and `httpBasic(...)`, then replace it with `@WithMockUser`. Explain what evidence about `AuthenticationManager` the second test fails to provide.
 
-Một bộ kiểm thử tốt sẽ kiểm chứng **đường đi của token**, **điều kiện thành công/thất bại của provider**, và **tác động lên phản hồi HTTP** ở những tầng phù hợp. Với cách đó, thay đổi cấu hình Spring Security hay thêm cơ chế xác thực mới ít có khả năng âm thầm mở ra đường đăng nhập ngoài dự kiến.
+A solid test suite verifies **token routing**, **provider success/failure conditions**, and **impact on HTTP responses** at the right layers. That way, changing Spring Security configuration or adding a new authentication mechanism is far less likely to silently open an unintended login path.

@@ -1,29 +1,29 @@
-# Liên kết dấu vết yêu cầu với thao tác LDAP
+# Correlating Request Traces with LDAP Operations
 
-Trong **Spring Data LDAP**, một HTTP request có thể dẫn tới nhiều thao tác LDAP: tìm người dùng theo `uid`, đọc nhóm bằng `member`, xác thực tài khoản, sửa thuộc tính hoặc cập nhật DN. Khi endpoint phản hồi chậm hoặc báo lỗi, chỉ biết “LDAP thất bại” là chưa đủ; người vận hành cần trả lời được **request nào đã gọi thao tác LDAP nào, tốn bao lâu, lỗi ở tầng nào và phần nào cần tối ưu**.
+In **Spring Data LDAP**, a single HTTP request can trigger multiple LDAP operations: searching for a user by `uid`, reading groups via `member`, authenticating an account, modifying attributes, or updating a DN. When an endpoint responds slowly or fails, merely knowing "LDAP failed" is not enough; operators need to answer **which request triggered which LDAP operation, how long it took, which layer failed, and which part needs optimization**.
 
-**Distributed tracing** (theo dõi dấu vết phân tán) cung cấp cấu trúc `trace` và `span` để liên kết các bước này. Trong hệ sinh thái Spring, **Micrometer Observation + Micrometer Tracing** giúp tạo span cho HTTP, ghi nhận thời gian và chuyển thông tin tương quan vào log; **Spring LDAP 3.3 trở lên** còn có hỗ trợ quan sát các lời gọi `DirContext`. Khi cấu hình đúng, một thao tác truy vấn từ `LdapRepository` hoặc `LdapTemplate` có thể xuất hiện như span con của request đang xử lý.
+**Distributed tracing** provides the `trace` and `span` structure to link these steps together. In the Spring ecosystem, **Micrometer Observation + Micrometer Tracing** creates spans for HTTP, records timings, and passes correlation identifiers into logs; **Spring LDAP 3.3 and later** also supports observing `DirContext` calls. When properly configured, a query from `LdapRepository` or `LdapTemplate` can appear as a child span of the active request.
 
-Bài này tập trung vào cách **liên kết trace request với thao tác LDAP**, không chỉ bật logging. Nội dung bao gồm mô hình trace, cấu hình instrumentation, ví dụ Java, chuẩn đặt metadata an toàn, trường hợp bất đồng bộ và cách đối chiếu log ứng dụng với log directory server.
+This lesson focuses on how to **correlate request traces with LDAP operations**, going beyond merely enabling logging. It covers the tracing model, instrumentation configuration, Java examples, safe metadata conventions, asynchronous execution, and correlating application logs with directory server logs.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt `traceId`, `spanId`, parent–child span, log correlation và metric.
-- Bật quan sát LDAP qua `ContextSourceObservationPostProcessor` hoặc `ObservationContextSource` ở phiên bản Spring LDAP hỗ trợ.
-- Tạo observation nghiệp vụ cho lời gọi `LdapTemplate.search(...)` mà không nhân đôi không cần thiết các span mức thấp.
-- Thiết kế tên thao tác, tag và log **ít cardinality, không lộ DN/filter/credential nhạy cảm**.
-- Giải thích ranh giới: LDAP **không tự mang W3C `traceparent`** như HTTP; chỉ có thể đối chiếu log server bằng cơ chế riêng.
-- Kiểm thử trace khi có lỗi xác thực, timeout, pool cạn, thao tác đa bước hoặc chuyển thread.
+- Distinguish `traceId`, `spanId`, parent–child spans, log correlation, and metrics.
+- Enable LDAP observability via `ContextSourceObservationPostProcessor` or `ObservationContextSource` in supported Spring LDAP versions.
+- Create business observations for `LdapTemplate.search(...)` calls without needlessly duplicating low-level spans.
+- Design operation names, tags, and logs with **low cardinality and without exposing sensitive DNs/filters/credentials**.
+- Explain the boundary: LDAP **does not natively carry W3C `traceparent`** like HTTP; server log correlation requires separate mechanisms.
+- Test traces under authentication errors, timeouts, pool exhaustion, multi-step operations, and thread handoffs.
 
-## 1. Một trace đi từ HTTP đến LDAP như thế nào?
+## 1. How Does a Trace Flow from HTTP to LDAP?
 
-Giả sử client gọi endpoint để xem hồ sơ Lan:
+Suppose a client calls an endpoint to view Lan's profile:
 
 ```http
 GET /api/directory/users/lan
 ```
 
-Luồng xử lý có thể là:
+The execution flow might look like:
 
 ```text
 Client
@@ -37,44 +37,44 @@ DirectoryService.findPerson("lan")
   ├── PersonRepository.findByUid("lan")
   │      └── Spring LDAP / DirContext.search(...)
   │
-  └── LdapTemplate.search(...) để kiểm tra nhóm
+  └── LdapTemplate.search(...) to check groups
          └── DirContext.search(...)
                    │
                    ▼
                LDAP server
 ```
 
-Trong bộ theo dõi trace, mục tiêu là thấy:
+In the trace viewer, the goal is to see:
 
 ```text
-TraceId: aaaa1111... (ví dụ giả định)
+TraceId: aaaa1111... (hypothetical example)
 
 http.server.requests            180 ms  [server span]
-└── directory.get-user          160 ms  [business observation, tùy chọn]
+└── directory.get-user          160 ms  [business observation, optional]
     ├── spring.ldap.dir.context.operations   35 ms  [search]
     └── spring.ldap.dir.context.operations   62 ms  [search]
 ```
 
-Sơ đồ và thời gian đều **giả định để minh họa**. Một trace mô tả một hành trình logic; mỗi **span** mô tả một công đoạn có thời gian và trạng thái riêng. Các span của cùng trace thường chia sẻ `traceId` nhưng có `spanId` khác nhau. Quan hệ `parentSpanId` giải thích vì sao thao tác LDAP thuộc request ban đầu.
+Both the diagram and timings are **hypothetical for illustration**. A trace describes one logical journey; each **span** describes a single step with its own timing and status. Spans in the same trace normally share `traceId` while having different `spanId` values. The `parentSpanId` relationship explains why an LDAP operation belongs to the incoming request.
 
-### 1.1. Từ vựng cần phân biệt
+### 1.1. Terminology to Distinguish
 
-| Khái niệm | Dùng để làm gì? | Ví dụ |
+| Concept | Purpose | Example |
 | --- | --- | --- |
-| `traceId` | Liên kết các span của một luồng xử lý | Cùng ID trong HTTP span, business span và LDAP span |
-| `spanId` | Định danh **một công đoạn** trong trace | Span search LDAP khác span gọi controller |
-| Parent span | Cho biết span nào gọi công đoạn hiện tại | LDAP search là con của bước xử lý request |
-| Span duration | Đo thời gian một công đoạn | Search LDAP mất 35 ms |
-| Span attributes/tags | Mô tả loại thao tác, kết quả, endpoint ở mức an toàn | `ldap.operation=search` |
-| Span error/event | Ghi ngoại lệ hoặc sự kiện cần điều tra | Communication error khi search |
-| MDC/log correlation | Gắn `traceId`/`spanId` vào dòng log | Tìm log của request tương ứng |
-| Metric | Theo dõi xu hướng và phân vị trên nhiều request | p95 thời gian search LDAP |
+| `traceId` | Links spans belonging to one execution flow | Same ID in HTTP span, business span, and LDAP span |
+| `spanId` | Identifies **one step** within a trace | LDAP search span differs from controller span |
+| Parent span | Indicates which span invoked the current step | LDAP search is a child of request processing |
+| Span duration | Measures duration of one step | LDAP search took 35 ms |
+| Span attributes/tags | Safely describes operation type, outcome, endpoint | `ldap.operation=search` |
+| Span error/event | Records exceptions or events for investigation | Communication error during search |
+| MDC/log correlation | Attaches `traceId`/`spanId` to log lines | Find logs belonging to a corresponding request |
+| Metric | Tracks trends and percentiles across many requests | p95 LDAP search duration |
 
-**Trace không phải audit log**: trace có thể được sampling, không đảm bảo giữ mọi sự kiện ghi/xóa; audit cần luồng ghi sự kiện độc lập, chống chỉnh sửa phù hợp và chính sách bảo quản riêng.
+**A trace is not an audit log**: traces may be sampled and are not guaranteed to retain every write/delete event; auditing requires an independent event stream with appropriate tamper-resistance and dedicated retention policies.
 
-### 1.2. Tại sao log có thời gian mà vẫn khó điều tra?
+### 1.2. Why Timestamped Logs Alone Are Still Hard to Investigate
 
-Các dòng log đơn lẻ:
+Standalone log lines:
 
 ```text
 10:01:00 Search started
@@ -82,7 +82,7 @@ Các dòng log đơn lẻ:
 10:01:00 HTTP request failed
 ```
 
-không cho biết chúng thuộc request nào khi hàng trăm request đang chạy đồng thời. Với correlation:
+do not tell you which request they belong to when hundreds of requests run concurrently. With correlation:
 
 ```text
 traceId=8a7... spanId=1b2... event=http_request_started route=/api/directory/users/{uid}
@@ -90,17 +90,17 @@ traceId=8a7... spanId=2c3... event=ldap_search_completed operation=search durati
 traceId=8a7... spanId=1b2... event=http_request_completed status=200
 ```
 
-Phần `route` nên là **mẫu đường dẫn** chứ không chứa `uid` thật. `traceId` có thể giúp truy hồi log và span, nhưng **không phải bằng chứng danh tính người dùng** và không thay thế quyền kiểm soát truy cập vào log.
+`route` should be a **path template** rather than containing the real `uid`. `traceId` helps retrieve logs and spans, but it is **not proof of user identity** and does not replace access control over logs.
 
-## 2. Cấu trúc instrumentation trong Spring Data LDAP
+## 2. Instrumentation Structure in Spring Data LDAP
 
-Một ứng dụng có thể sử dụng repository hoặc `LdapTemplate`:
+An application may use repositories or `LdapTemplate`:
 
 ```text
 HTTP server observation
         │
         ▼
-DirectoryService (tùy chọn observation nghiệp vụ)
+DirectoryService (optional business observation)
         │
         ▼
 PersonRepository / LdapTemplate
@@ -115,29 +115,29 @@ DirContext.search / getAttributes / modifyAttributes ...
 LDAP server
 ```
 
-**Micrometer Observation** ghi lại lifecycle của công đoạn: bắt đầu, mở scope, kết thúc và lỗi. Khi ứng dụng cấu hình **Micrometer Tracing bridge** và exporter, các observation phù hợp được xuất thành span. Cần có cả hai phần: một `ObservationRegistry` và các handler/tracer để observation trở thành trace có thể xem trong Zipkin, Jaeger hoặc backend OTLP tương thích.
+**Micrometer Observation** records the lifecycle of a step: start, scope open, stop, and error. When the application configures a **Micrometer Tracing bridge** and exporter, eligible observations are exported as spans. Both pieces are required: an `ObservationRegistry` and handlers/tracers so observations become traces viewable in Zipkin, Jaeger, or a compatible OTLP backend.
 
-Ở phiên bản **Spring LDAP 3.3+**, thư viện hỗ trợ quan sát thao tác ở tầng `DirContext` thông qua `ObservationContextSource`. Đây là điểm mấu chốt: thay vì phải chèn tracing vào từng phương thức repository, ứng dụng có thể **bọc chính nguồn cấp context** mà repository và template sử dụng.
+Starting with **Spring LDAP 3.3+**, the library supports observing operations at the `DirContext` layer via `ObservationContextSource`. This is the key mechanism: instead of injecting tracing into every repository method, the application can **wrap the context source itself** used by repositories and templates.
 
-### 2.1. Spring LDAP tự động tạo span hết chưa?
+### 2.1. Does Spring LDAP Automatically Create All Spans?
 
-**Không nên mặc định là có.** Việc ứng dụng đã thêm Spring Data LDAP và Micrometer chưa chứng minh bean `ContextSource` đang được bọc bằng instrumentation.
+**Do not assume yes by default.** Having Spring Data LDAP and Micrometer on the classpath does not prove the `ContextSource` bean is wrapped with instrumentation.
 
-Kiểm tra cụ thể:
+Specifically verify:
 
-1. Phiên bản Spring LDAP có `ObservationContextSource`/`ContextSourceObservationPostProcessor` hay không (**từ 3.3**).
-2. Dự án đã bật Spring Boot Actuator/Tracing và có `ObservationRegistry`/tracing handler/exporter hay chưa.
-3. `ContextSource` mà `LdapTemplate` và repository thực sự sử dụng có được bọc đúng không.
-4. Request đang được lấy mẫu (sampled) và exporter đang gửi dữ liệu tới backend không.
-5. Có thao tác LDAP chạy ngoài request hoặc ở thread khác nên không có parent span hay không.
+1. Whether your Spring LDAP version includes `ObservationContextSource`/`ContextSourceObservationPostProcessor` (**3.3+**).
+2. Whether the project has enabled Spring Boot Actuator/Tracing and has an `ObservationRegistry`/tracing handler/exporter.
+3. Whether the `ContextSource` actually used by `LdapTemplate` and repositories is properly wrapped.
+4. Whether requests are being sampled and the exporter is delivering data to the backend.
+5. Whether any LDAP operations run outside a request or on another thread without a parent span.
 
-Ngay cả khi tracing đã bật, **LDAP server không đương nhiên nhận được trace context từ client**. Các span LDAP ở đây trước hết đo **thao tác phía ứng dụng**.
+Even when tracing is enabled, **the LDAP server does not automatically receive trace context from the client**. These LDAP spans primarily measure **client-side operations**.
 
-## 3. Cấu hình Spring LDAP Observation với Spring Boot
+## 3. Configuring Spring LDAP Observation with Spring Boot
 
-### 3.1. Cách ngắn nhất: BeanPostProcessor
+### 3.1. Shortest Approach: BeanPostProcessor
 
-Tài liệu chính thức của Spring LDAP hướng dẫn đăng ký `ContextSourceObservationPostProcessor`. Với phiên bản Spring LDAP hỗ trợ:
+Official Spring LDAP documentation guides registering `ContextSourceObservationPostProcessor`. On supported Spring LDAP versions:
 
 ```java
 import io.micrometer.observation.ObservationRegistry;
@@ -158,28 +158,28 @@ public class LdapObservationConfiguration {
 }
 ```
 
-**Vì sao bean dùng `static`?** Đó là cách tài liệu Spring LDAP minh họa việc đăng ký một `BeanPostProcessor` sớm trong vòng đời khởi tạo bean. Khi Spring Boot cung cấp `LdapContextSource`, processor có thể bọc nó thành `ObservationContextSource` để các lệnh `DirContext` sinh observation.
+**Why is the bean method `static`?** That is how Spring LDAP documentation demonstrates registering a `BeanPostProcessor` early in the bean initialization lifecycle. When Spring Boot provides `LdapContextSource`, the processor can wrap it in `ObservationContextSource` so `DirContext` calls emit observations.
 
-Tác dụng mong muốn:
+Intended effect:
 
 ```text
-Spring Boot tạo LdapContextSource
+Spring Boot creates LdapContextSource
             │
             ▼
 ContextSourceObservationPostProcessor
             │ wraps
             ▼
 ObservationContextSource
-            │ cấp DirContext được quan sát
+            │ provides observed DirContext
             ▼
 LdapTemplate / Spring Data LDAP Repository
 ```
 
-**Kiểm chứng wiring**, không chỉ nhìn thấy bean trong context. Nếu ứng dụng có nhiều `ContextSource`, pool connection, proxy transaction hoặc custom initialization, cần xác định bean thực tế mà từng `LdapTemplate` sử dụng và bảo đảm **không bọc observation lặp hai lần**.
+**Verify the actual wiring**, not just the presence of a bean in the context. If the application has multiple `ContextSource` beans, connection pools, transaction proxies, or custom initialization, confirm which bean each `LdapTemplate` actually uses and ensure **observation is not wrapped twice**.
 
-### 3.2. Với ContextSource tự xây dựng
+### 3.2. With a Manually Built ContextSource
 
-Khi ứng dụng không dùng Boot auto-configuration hoặc tự cấu hình nhiều nguồn LDAP, có thể bọc trực tiếp một `BaseLdapPathContextSource`:
+When the application does not use Boot auto-configuration or configures multiple LDAP sources manually, you can directly wrap a `BaseLdapPathContextSource`:
 
 ```java
 import io.micrometer.observation.ObservationRegistry;
@@ -208,7 +208,7 @@ public class CustomLdapConfiguration {
         source.setPassword(password);
         source.afterPropertiesSet();
 
-        // Chỉ chọn cách bọc thủ công NẾU không dùng post-processor ở trên.
+        // Choose manual wrapping ONLY if you are not using the post-processor above.
         return new ObservationContextSource(source, registry);
     }
 
@@ -219,16 +219,16 @@ public class CustomLdapConfiguration {
 }
 ```
 
-Các property `app.ldap.*` chỉ là **tên ví dụ của ứng dụng**, không phải những key Spring Boot tự tạo. Cần cấu hình kết nối mã hóa TLS hợp lệ, không hardcode password. Khi bọc nguồn cấp context bằng cách thủ công, xem xét lifecycle của `LdapContextSource` do bạn khởi tạo; ví dụ gọi `afterPropertiesSet()` để thiết lập các giá trị đã cấu hình.
+The `app.ldap.*` properties are only **illustrative application names**, not built-in Spring Boot keys. Configure valid TLS-encrypted connections and never hardcode passwords. When wrapping a context source manually, account for the lifecycle of the `LdapContextSource` you construct—for example, calling `afterPropertiesSet()` to apply configured values.
 
-**Chỉ chọn một chiến lược wiring** trong cùng đường gọi: post-processor **hoặc** wrapper thủ công, trừ khi đã chủ động thiết kế cách kết hợp. Nếu cả hai cùng bọc một context, hệ thống có thể tạo các span trùng nhau và làm méo số liệu.
+**Pick only one wiring strategy** along the same call path: post-processor **or** manual wrapper, unless deliberately designed together. If both wrap the same context, the system can emit duplicate spans and skew metrics.
 
-### 3.3. Kết hợp với connection pool
+### 3.3. Combining with a Connection Pool
 
-Spring LDAP có thể dùng `PooledContextSource` để tái sử dụng `DirContext`. Khi triển khai pool và observability, cần biết chính xác **thứ tự các wrapper**:
+Spring LDAP can use `PooledContextSource` to reuse `DirContext` instances. When deploying both pooling and observability, know the exact **wrapper ordering**:
 
 ```text
-Ứng dụng
+Application
   └── LdapTemplate
       └── ObservationContextSource
           └── PooledContextSource
@@ -236,33 +236,33 @@ Spring LDAP có thể dùng `PooledContextSource` để tái sử dụng `DirCon
                   └── LDAP server
 ```
 
-Hoặc thư viện/bean factory có thể tạo sơ đồ khác. Điểm cần kiểm tra là **mọi lời gọi LDAP mong muốn đều đi qua wrapper quan sát**, không chỉ quá trình mượn context. Một thao tác mượn pool lâu và một truy vấn server chậm có nguyên nhân khác nhau; observation ở `DirContext` chủ yếu đo thao tác LDAP trên context, **không nhất thiết đo đầy đủ thời gian chờ pool hoặc connect/bind**. Cần theo dõi pool riêng.
+Alternatively, your library/bean factory may assemble another order. What matters is verifying that **all intended LDAP calls pass through the observation wrapper**, not just context borrowing. A slow pool borrow and a slow server query have different causes; `DirContext` observations primarily measure LDAP operations on the context and **do not necessarily capture full pool wait or connect/bind time**. Monitor the pool separately.
 
-## 4. Span và tag mà Spring LDAP cung cấp
+## 4. Spans and Tags Provided by Spring LDAP
 
-Theo tài liệu quan sát Spring LDAP, observation có tên:
+Per Spring LDAP observability documentation, the observation is named:
 
 ```text
 spring.ldap.dir.context.operations
 ```
 
-và contextual name minh họa là `perform operation`. Metadata ví dụ của thư viện có:
+with an illustrative contextual name `perform operation`. Example metadata from the library includes:
 
-| Dữ liệu | Ví dụ | Ý nghĩa |
+| Field | Example | Meaning |
 | --- | --- | --- |
-| `operation` | `get.attributes` | Loại lời gọi trên `DirContext` |
-| `base` | `dc=example,dc=org` | Base DN cấu hình cho directory |
-| `urls` | `[ldaps://directory.example.org:636]` | Endpoint LDAP được cấu hình |
-| `name` | `uid=lan,ou=people` | Tên entry trong thao tác, có thể nhạy cảm |
-| `attribute.ids` | Danh sách attribute nếu có | Thuộc tính được yêu cầu/truy cập |
+| `operation` | `get.attributes` | Type of call on `DirContext` |
+| `base` | `dc=example,dc=org` | Base DN configured for the directory |
+| `urls` | `[ldaps://directory.example.org:636]` | Configured LDAP endpoints |
+| `name` | `uid=lan,ou=people` | Entry name in the operation, potentially sensitive |
+| `attribute.ids` | Attribute list if present | Attributes requested/accessed |
 
-Các trường phụ thuộc **phiên bản và loại thao tác thực tế**; tài liệu Spring LDAP phân loại một số trường như **low-cardinality** (ví dụ operation/base/urls), một số là **high-cardinality** (ví dụ tên entry). **Không sao chép nguyên cấu hình telemetry vào production mà không rà soát rò rỉ dữ liệu.**
+Actual fields depend on **library version and operation type**; Spring LDAP documentation classifies some fields as **low-cardinality** (e.g., operation/base/urls) and others as **high-cardinality** (e.g., entry name). **Do not copy default telemetry configurations straight into production without reviewing data leakage.**
 
-Chẳng hạn, `name=uid=lan,ou=people` chứa định danh người dùng; `base` hoặc `urls` có thể tiết lộ cấu trúc tổ chức/hạ tầng. Số lượng giá trị khác nhau còn ảnh hưởng kích thước và chi phí lưu trữ hệ thống giám sát.
+For example, `name=uid=lan,ou=people` contains a user identifier; `base` or `urls` may reveal organizational/infrastructure structure. Large numbers of distinct values also increase monitoring storage size and cost.
 
-### 4.1. Nếu đã có span mức thấp, có cần thêm span ở service?
+### 4.1. If Low-Level Spans Already Exist, Do We Need Service-Level Spans?
 
-Có thể thêm **observation nghiệp vụ** khi cần biết thao tác logic như “tìm hồ sơ” bao gồm hai hay ba LDAP operation:
+You can add a **business observation** when you need to see that a logical operation like "find profile" spans two or three LDAP operations:
 
 ```text
 HTTP GET /api/directory/users/{uid}
@@ -271,11 +271,11 @@ HTTP GET /api/directory/users/{uid}
     └── spring.ldap.dir.context.operations  (search group)
 ```
 
-Quan sát nghiệp vụ giúp thấy **toàn bộ thời gian xử lý logic**, còn observation của Spring LDAP đo **từng thao tác LDAP**. Nếu chỉ cần latency của các lệnh LDAP, không nên tạo một span service trùng tên/mục đích với span tự sinh rồi khiến dashboard khó diễn giải.
+A business observation shows the **total logical processing time**, while Spring LDAP's observation measures **each individual LDAP operation**. If you only need latency of individual LDAP commands, avoid creating a service span with a redundant name/purpose that clutters dashboards.
 
-## 5. Tạo observation nghiệp vụ bằng Micrometer
+## 5. Creating Business Observations with Micrometer
 
-Ví dụ một service truy vấn theo `uid`. `ObservationRegistry` đã được Spring Boot cấu hình với tracing handlers:
+Example of a service querying by `uid`, assuming `ObservationRegistry` is already configured by Spring Boot with tracing handlers:
 
 ```java
 import java.util.List;
@@ -321,23 +321,23 @@ public class DirectoryProfileService {
 }
 ```
 
-**Điều bài học thể hiện:**
+**What this example demonstrates:**
 
-- `Observation.createNotStarted(...)` tạo một observation riêng cho thao tác nghiệp vụ.
-- `.observe(() -> ...)` mở scope, thực thi lambda và ghi lỗi/đóng scope/kết thúc observation theo lifecycle Micrometer.
-- Trong thread request có **active HTTP observation**, observation nghiệp vụ nằm dưới HTTP span; nếu `ContextSource` được bọc bởi `ObservationContextSource`, các thao tác `DirContext` có thể tạo span con của observation nghiệp vụ.
-- `directory.operation=find-person` và `directory.branch=people` là những tag **có tập giá trị hữu hạn**. Không đưa `uid` nhận từ request vào tag low-cardinality.
-- `LdapQueryBuilder` escape giá trị `uid` dùng trong equality filter, giảm nguy cơ LDAP filter injection.
+- `Observation.createNotStarted(...)` creates a dedicated observation for the business operation.
+- `.observe(() -> ...)` opens the scope, executes the lambda, and records errors/closes the scope/stops the observation per Micrometer's lifecycle.
+- On a request thread with an **active HTTP observation**, the business observation sits beneath the HTTP span; if `ContextSource` is wrapped by `ObservationContextSource`, `DirContext` calls can become child spans of the business observation.
+- `directory.operation=find-person` and `directory.branch=people` are tags **with finite value sets**. Never pass the request's `uid` into a low-cardinality tag.
+- `LdapQueryBuilder` escapes the `uid` value used in the equality filter, reducing the risk of LDAP filter injection.
 
-Giả định `ContextSource` có base `dc=example,dc=org` nên `.base("ou=people")` là nhánh tương đối. Đoạn mã minh họa mục tiêu tracing, không xử lý đầy đủ các trường hợp attribute `cn` bị ẩn/thiếu; trong ứng dụng thật cần kiểm tra `null` và logic lỗi nghiệp vụ.
+This assumes `ContextSource` has base `dc=example,dc=org`, so `.base("ou=people")` is a relative branch. The snippet illustrates tracing and omits full handling for hidden/missing `cn` attributes; in production code, handle `null` checks and business error logic.
 
-**Không tự tạo observation khác ở chính đoạn `ldapTemplate.search`** khi Spring LDAP đã tạo span cho `DirContext.search`, trừ khi bạn cố ý cần một lớp metric độc lập. Dùng hai cấp quan sát chỉ khi có ý nghĩa nghiệp vụ khác nhau.
+**Do not wrap `ldapTemplate.search` itself in another observation** when Spring LDAP already creates spans for `DirContext.search`, unless you intentionally need an independent metric layer. Use two observation levels only when they carry distinct business meaning.
 
-## 6. Kết nối log với traceId và spanId
+## 6. Linking Logs with `traceId` and `spanId`
 
-Khi Spring Boot cấu hình **Micrometer Tracing**, các context tracing có thể đưa `traceId`/`spanId` vào **Mapped Diagnostic Context (MDC)** của hệ thống logging. Spring Boot có cấu hình correlation ID, nhờ đó log của HTTP request và log do code LDAP service ghi có thể tìm theo cùng trace ID.
+When Spring Boot configures **Micrometer Tracing**, tracing contexts can populate `traceId`/`spanId` in the logging system's **Mapped Diagnostic Context (MDC)**. Spring Boot configures correlation IDs so HTTP request logs and logs emitted by LDAP service code can be searched by the same trace ID.
 
-Ví dụ logging ở **mức nghiệp vụ**, không ghi dữ liệu cá nhân:
+Example **business-level** logging without personal data:
 
 ```java
 import org.slf4j.Logger;
@@ -346,109 +346,109 @@ import org.slf4j.LoggerFactory;
 private static final Logger log =
         LoggerFactory.getLogger(DirectoryProfileService.class);
 
-// Gọi bên trong scope Observation:
+// Called inside the Observation scope:
 log.info("directory_lookup_completed operation=find-person branch=people count={}",
         people.size());
 ```
 
-Khi MDC được cấu hình và context hiện hành tồn tại, logger có thể ghi một dòng tương tự:
+When MDC is configured and a current context exists, the logger can output a line like:
 
 ```text
 [traceId=aaa... spanId=bbb...] INFO directory_lookup_completed
     operation=find-person branch=people count=1
 ```
 
-**Không tự đưa `uid`, DN người dùng, full LDAP filter, password, group membership nhạy cảm hoặc LDAP response vào log** chỉ để điều tra nhanh. Nhiều hệ thống log được lưu lâu và cho nhiều nhóm truy cập; cần phân loại dữ liệu, giới hạn retention, masking và quyền xem.
+**Never dump `uid`, user DNs, full LDAP filters, passwords, sensitive group memberships, or LDAP responses into logs** just for quick debugging. Many logging systems have long retention and broad team access; enforce data classification, retention limits, masking, and access controls.
 
-### 6.1. Vì sao log mất traceId?
+### 6.1. Why Do Logs Lose `traceId`?
 
-MDC thường liên kết với **thread hiện hành** hoặc cơ chế truyền context của framework. Khi code chuyển sang `@Async`, executor tự tạo, thread pool, scheduler hoặc Reactor, span cha có thể không được truyền sang thread mới nếu không bật/cấu hình **context propagation**.
+MDC is typically bound to the **current thread** or framework context-propagation mechanism. When execution moves to `@Async`, custom executors, thread pools, schedulers, or Reactor, the parent span may not propagate to the new thread unless **context propagation** is enabled/configured.
 
 ```text
-Thread HTTP:     trace=A, span=HTTP
+HTTP Thread:     trace=A, span=HTTP
     │ submit task
     ▼
-Thread worker:   (mất context)
-    └── ldap search => tạo trace B hoặc span không có parent
+Worker Thread:   (lost context)
+    └── ldap search => starts trace B or an unparented span
 ```
 
-Để bảo đảm cùng trace:
+To preserve the same trace:
 
-- Sử dụng executor hoặc task decorator được framework **instrumented** để truyền context.
-- Với code bất đồng bộ tùy chỉnh, dùng khả năng **Micrometer Context Propagation** và quản lý scope rõ ràng.
-- Với Reactor, kiểm tra context propagation và cách đưa observation vào chain; không suy ra ThreadLocal tự đi theo mọi scheduler.
-- Kiểm thử thực tế `traceId` ở HTTP span, service span và LDAP span; đừng chỉ kiểm tra log ở controller.
+- Use executors or task decorators **instrumented** by the framework to propagate context.
+- For custom asynchronous code, use **Micrometer Context Propagation** and explicit scope management.
+- For Reactor, verify context propagation and how observations are wired into the reactive chain; do not assume `ThreadLocal` follows every scheduler.
+- Test actual `traceId` values across HTTP spans, service spans, and LDAP spans; do not check only controller logs.
 
-Không tự sao chép MDC bằng một map dùng chung toàn ứng dụng hoặc để ThreadLocal tồn tại sau request: sai scope có thể khiến log của hai người dùng mang cùng định danh.
+Never copy MDC via a globally shared map or leave `ThreadLocal` values lingering after a request completes: wrong scoping can cause two users' logs to share the same trace identifier.
 
-## 7. Trace nào thực sự đi tới LDAP server?
+## 7. What Trace Actually Reaches the LDAP Server?
 
-HTTP dùng các header như `traceparent` trong W3C Trace Context để gửi quan hệ trace giữa dịch vụ với nhau. **LDAP protocol theo RFC 4511 không có cơ chế tiêu chuẩn tương đương HTTP header `traceparent` được Micrometer tự chèn vào mọi search/bind/modify**.
+HTTP uses headers such as `traceparent` in W3C Trace Context to propagate trace relationships between services. **The LDAP protocol per RFC 4511 has no standard equivalent to the HTTP `traceparent` header automatically injected by Micrometer into every search/bind/modify.**
 
-Do đó, cần phân biệt:
+Therefore, distinguish clearly:
 
 ```text
 HTTP client  --traceparent-->  Spring application
                                   │
                                   ├─ HTTP + service + LDAP CLIENT spans
-                                  │  cùng một trace trong ứng dụng
+                                  │  in the same application trace
                                   │
                                   └─ LDAP request (RFC 4511)
                                           │
                                           ▼
                                      LDAP server
-                              (không mặc định nhận traceId)
+                              (does not receive traceId by default)
 ```
 
-**Spring LDAP observability trước hết quan sát ở client-side.** LDAP server có thể ghi log access riêng về connection ID, message ID, operation, kết quả, thời gian và địa chỉ kết nối tùy sản phẩm/cấu hình. Không thể mặc định mở LDAP server log là thấy `traceId` của request HTTP.
+**Spring LDAP observability is primarily client-side.** An LDAP server may write its own access logs containing connection ID, message ID, operation, outcome, duration, and client address depending on the product/configuration. Do not expect to open LDAP server logs and see the HTTP request's `traceId` out of the box.
 
-### 7.1. Đối chiếu client trace với server access log
+### 7.1. Correlating Client Traces with Server Access Logs
 
-Khi cần điều tra lỗi khó, có thể đối chiếu:
+When investigating difficult bugs, correlate using:
 
-| Thông tin từ ứng dụng | Thông tin phía LDAP server | Độ tin cậy/giới hạn |
+| Application-Side Data | LDAP Server-Side Data | Reliability / Limitation |
 | --- | --- | --- |
-| Timestamp của LDAP span | Timestamp của LDAP operation trong access log | Cần đồng bộ clock; có nhiều operation cùng lúc |
-| Địa chỉ endpoint/port của context | Socket/connection nhận request | Pool có thể tái sử dụng connection cho nhiều request |
-| Loại thao tác `search`/`modify` | Operation type và result code | Cần biết backend format log |
-| Khoảng thời gian xử lý | Thời gian server thực thi | Client duration còn có network, pool, scheduling |
-| DN hoặc search base đã được **bảo vệ phù hợp** | Base DN/filter trong server log nếu chính sách cho phép | Dữ liệu có thể nhạy cảm; không xuất tùy tiện |
-| Request/trace ID trong log ứng dụng | Không có theo mặc định | Chỉ gắn trực tiếp khi có integration tùy biến rõ ràng |
+| Timestamp of LDAP span | Timestamp of LDAP operation in access log | Requires clock sync; many operations may overlap |
+| Context endpoint/port address | Socket/connection receiving the request | Pooling may reuse one connection across many requests |
+| Operation type `search`/`modify` | Operation type and result code | Requires knowing backend log format |
+| Processing duration | Server execution time | Client duration also includes network, pool, scheduling |
+| Appropriately **protected** DN or search base | Base DN/filter in server log if policy allows | Data may be sensitive; do not export indiscriminately |
+| Request/trace ID in app logs | Absent by default | Only directly linked with explicit custom integration |
 
-Một máy chủ LDAP có thể có **connection ID + message ID** trong log. Hai giá trị này thường giúp đối chiếu operation **bên trong server**, nhưng **không phải** `traceId`. Nếu client có khả năng log cùng identity connection/message một cách an toàn và provider hỗ trợ, việc đối chiếu sẽ tốt hơn; API `LdapTemplate` thông thường không bảo đảm công khai message ID của mọi LDAP request.
+An LDAP server may log **connection ID + message ID**. Those two values help correlate operations **inside the server**, but they are **not** `traceId`. If the client can safely log matching connection/message identity and the provider supports it, correlation improves; the standard `LdapTemplate` API does not guarantee exposing the message ID of every LDAP request.
 
-### 7.2. Không dùng LDAP filter làm kênh truyền traceId
+### 7.2. Do Not Use LDAP Filters as a `traceId` Carrier
 
-Không thêm một điều kiện giả như `(traceId=...)` vào LDAP filter hay chèn trace ID vào DN để “truyền trace”: điều này **thay đổi ngữ nghĩa truy vấn**, có thể trả kết quả sai và tạo rủi ro lộ dữ liệu. Nếu server hỗ trợ extension hoặc control riêng để nhận correlation ID, đó là **tính năng đặc thù vendor** phải được tài liệu hóa và kiểm thử độc lập, không phải khả năng mặc định của Spring Data LDAP.
+Never inject a dummy condition like `(traceId=...)` into an LDAP filter or embed a trace ID into a DN to "propagate trace": doing so **alters query semantics**, can return wrong results, and creates data-leak risks. If a server supports a proprietary extension or control for correlation IDs, that is a **vendor-specific feature** that must be documented and tested independently, not a default Spring Data LDAP capability.
 
-## 8. Chọn metadata an toàn, có cardinality kiểm soát
+## 8. Choosing Safe Metadata with Controlled Cardinality
 
-Một tag được dùng để phân loại metric/trace nên có ít giá trị có thể xuất hiện. Lập kế hoạch cụ thể:
+A tag used to slice metrics/traces should have a small set of possible values. Plan explicitly:
 
-| Thông tin | Nên đưa vào low-cardinality tag? | Ví dụ/khuyến nghị |
+| Information | Put in Low-Cardinality Tag? | Example / Recommendation |
 | --- | --- | --- |
-| Loại thao tác | **Có** | `search`, `lookup`, `add`, `modify`, `delete`, `rename` |
-| Loại nhánh nghiệp vụ | **Có nếu hữu hạn** | `people`, `groups`, `services` |
-| Nhóm kết quả | **Có nếu phân loại thô** | `success`, `timeout`, `auth-error`, `other-error` |
-| LDAP server logical name | Có nếu được allowlist | `directory-primary`, `directory-secondary` |
-| DN đầy đủ của entry | **Không** | Có thể chứa tên/email và có số giá trị rất lớn |
-| `uid`, `mail`, principal | **Không** | Dữ liệu định danh người dùng |
-| Mật khẩu/bind credential | **Tuyệt đối không** | Secret |
-| Raw LDAP filter | **Không** | Chứa input, có thể có PII; cardinality cao |
-| Danh sách thành viên nhóm | **Không** | Có thể tiết lộ thông tin phân quyền |
-| TraceId | Không đưa vào **metric tag** | Vốn nằm trong trace context; mỗi request là giá trị mới |
+| Operation type | **Yes** | `search`, `lookup`, `add`, `modify`, `delete`, `rename` |
+| Business branch type | **Yes if finite** | `people`, `groups`, `services` |
+| Outcome group | **Yes if coarse-grained** | `success`, `timeout`, `auth-error`, `other-error` |
+| Logical LDAP server name | Yes if allowlisted | `directory-primary`, `directory-secondary` |
+| Full entry DN | **No** | May contain names/emails and has huge cardinality |
+| `uid`, `mail`, principal | **No** | User identifying data |
+| Password / bind credential | **Strictly no** | Secret |
+| Raw LDAP filter | **No** | Contains input, may hold PII; high cardinality |
+| Group member list | **No** | May reveal authorization data |
+| `traceId` | Do not put in **metric tags** | Already in trace context; unique per request |
 
-**Micrometer phân biệt low-cardinality và high-cardinality key-values.** High-cardinality có thể dành cho trace nhưng **không có nghĩa được tự do lưu PII**; trước khi ghi phải có chính sách rõ về quyền riêng tư, retention, truy cập và redaction. Với tên entry và filter, nhiều trường hợp an toàn nhất là **không thu thập**.
+**Micrometer distinguishes low-cardinality and high-cardinality key-values.** High-cardinality keys can be used on traces, yet **that does not mean PII can be stored freely**; establish clear policies on privacy, retention, access, and redaction before recording. For entry names and filters, the safest option in many environments is **not collecting them**.
 
-### 8.1. Ghi mô tả filter thay vì nguyên filter
+### 8.1. Log a Filter Descriptor Instead of the Raw Filter
 
-Thay vì:
+Instead of:
 
 ```text
 ldap.filter=(&(objectClass=inetOrgPerson)(uid=lan@example.org))
 ```
 
-có thể dùng:
+use:
 
 ```text
 ldap.operation=search
@@ -457,90 +457,90 @@ ldap.scope=subtree
 ldap.branch=people
 ```
 
-Các tag này mô tả mục đích và cấu trúc, giúp phân tích p95/p99 theo loại truy vấn mà không ghi giá trị đầu vào. Nếu muốn phân biệt lỗi do `uid` không tồn tại, dùng mã kết quả nghiệp vụ phân loại chung thay vì log ID cụ thể.
+These tags describe intent and structure, letting you analyze p95/p99 by query kind without recording input values. If you need to distinguish errors where `uid` does not exist, use a generic business outcome category rather than logging the specific ID.
 
-## 9. Phân biệt LDAP timeout, lỗi mạng, lỗi quyền và pool cạn
+## 9. Distinguishing LDAP Timeouts, Network Errors, Permission Errors, and Pool Exhaustion
 
-Một HTTP endpoint có thể chậm vì nhiều nguyên nhân khác nhau:
+An HTTP endpoint can be slow for very different reasons:
 
 ```text
 HTTP request 500 ms
-├── Chờ lấy context từ pool 250 ms
-├── Kết nối/bind hoặc TLS 60 ms
-├── LDAP search phía client 160 ms
+├── Wait to acquire context from pool 250 ms
+├── Connect/bind or TLS 60 ms
+├── Client-side LDAP search 160 ms
 └── Mapping + business logic 30 ms
 ```
 
-Đây là **ví dụ số liệu giả định**, không phải phân rã mặc định mà Spring LDAP tự thu thập. Một observation quanh phương thức service có thể đo tổng thời gian; observation ở `DirContext` đo thời gian của các method LDAP, nhưng **không chắc bao gồm cả thời gian chờ pool**. Để biết chi tiết, cần có metric/tracing bổ sung tại tầng pool và kết nối.
+These are **hypothetical illustrative numbers**, not a breakdown automatically collected by Spring LDAP. A service-method observation measures total duration; a `DirContext` observation measures LDAP method durations, but **does not necessarily include pool wait time**. To get the full picture, add metrics/tracing at the pool and connection layers.
 
-| Triệu chứng | Điểm cần kiểm tra | Không nên suy luận |
+| Symptom | What to Check | What Not to Infer |
 | --- | --- | --- |
-| HTTP chậm, LDAP span ngắn | Chờ pool, mapping, HTTP downstream, thread scheduling | “LDAP server chắc chắn chậm” |
-| LDAP span chậm | Filter, index, search base/scope, network/read timeout, server tải cao | “Thêm pool sẽ xử lý mọi trường hợp” |
-| Không có LDAP span | Thiếu instrumentation, không sampled, async context mất, đường code không gọi LDAP | “Ứng dụng không dùng LDAP” |
-| Lỗi `CommunicationException` | Mạng, TLS, server đóng kết nối, read timeout | “Mật khẩu sai” |
-| Lỗi xác thực/bind | Credential, trạng thái tài khoản, ACL/chính sách | “Máy chủ hỏng” |
-| Timeout mượn context | Pool cạn, context chưa được trả, request đồng thời cao | “Search thiếu index” |
-| `NameNotFoundException` | DN/search base/entry không tồn tại hoặc bị chính sách che giấu | “Hạ tầng tracing bị mất” |
+| Slow HTTP, short LDAP span | Pool wait, mapping, downstream HTTP, thread scheduling | "The LDAP server is definitely slow" |
+| Slow LDAP span | Filter, indexes, search base/scope, network/read timeout, high server load | "Adding a pool will fix everything" |
+| Missing LDAP span | Missing instrumentation, unsampled, lost async context, code path didn't call LDAP | "The application doesn't use LDAP" |
+| `CommunicationException` | Network, TLS, server closed connection, read timeout | "Wrong password" |
+| Auth/bind failure | Credentials, account status, ACL/policy | "Server crashed" |
+| Context borrow timeout | Pool exhausted, leaked/unreturned contexts, high concurrency | "Search lacks an index" |
+| `NameNotFoundException` | Missing DN/search base/entry or hidden by access policy | "Tracing infrastructure broke" |
 
-**Ghi nhận lỗi theo lớp:** đo trạng thái operation, loại exception và một nhóm error code hữu hạn; không log nguyên stack trace kèm thông tin nhạy cảm theo mặc định. Nếu cần lưu stack trace cho chẩn đoán, áp dụng cơ chế lọc và phân quyền phù hợp.
+**Record errors by layer:** track operation status, exception type, and a finite error-code group; do not log full stack traces with sensitive payloads by default. If stack traces must be stored for diagnostics, apply appropriate scrubbing and access controls.
 
-## 10. Theo dõi nhiều LDAP operation trong cùng một request
+## 10. Tracing Multiple LDAP Operations in One Request
 
-Một use case có thể gồm nhiều bước:
+A single use case can involve several steps:
 
 ```text
 GET /api/directory/profiles/{uid}
-  1. Search uid → tìm DN người dùng
-  2. Lookup DN → đọc attribute hồ sơ
-  3. Search groupOfNames → kiểm tra membership
-  4. Assemble DTO → phản hồi JSON
+  1. Search uid → locate user DN
+  2. Lookup DN → read profile attributes
+  3. Search groupOfNames → check membership
+  4. Assemble DTO → JSON response
 ```
 
-Trong trace:
+In the trace:
 
-- Mỗi thao tác `DirContext` mong muốn có span riêng nếu instrumentation được bật.
-- Một observation nghiệp vụ ở service bao phủ **toàn bộ quy trình** nếu muốn phân biệt thời gian logic so với thời gian server/client.
-- Nếu bước 3 bị lỗi, HTTP response có thể vẫn thành công một phần theo chính sách sản phẩm, nên **span error và business outcome không tự đồng nghĩa**.
-- Dùng span name ổn định; không đặt tên span theo `uid` hoặc DN của từng request.
+- Each intended `DirContext` call gets its own span when instrumentation is enabled.
+- A service-level business observation covers the **entire workflow** if you want to separate business logic duration from client/server LDAP time.
+- If step 3 fails, the HTTP response might still return partial success depending on product policy, so **span error and business outcome are not automatically identical**.
+- Use stable span names; never embed per-request `uid` or DN in span names.
 
-### 10.1. Trường hợp ghi thay đổi LDAP
+### 10.1. Write Operations Modifying LDAP
 
-Thao tác `Add`, `Modify`, `Delete` và `Modify DN` có thể tạo span riêng, nhưng **trace không làm các thao tác trở thành transaction**. Nếu service thực hiện:
+`Add`, `Modify`, `Delete`, and `Modify DN` operations can each produce spans, yet **tracing does not make them transactional**. If a service runs:
 
 ```text
 Add user → Modify group member → Rename user
 ```
 
-và bước cuối thất bại, hai bước trước có thể đã thành công. Trace giúp nhìn thứ tự và nguyên nhân; xử lý phục hồi phải dựa trên **trạng thái directory**, không phải chỉ kết luận từ span thất bại.
+and the last step fails, the earlier two steps may already be committed. Traces help show ordering and cause; recovery must rely on **actual directory state**, not solely on seeing a failed span.
 
-Khi `LdapRepository.save(...)` gọi tới `LdapTemplate`/ODM, vẫn cần kiểm tra operation thực tế. Đặc biệt, cập nhật entity có DN thay đổi có thể khác với một Modify DN tường minh. Không đặt tên span `rename` chỉ vì code sửa một field Java mà chưa biết thao tác LDAP được thực thi là gì.
+When `LdapRepository.save(...)` delegates to `LdapTemplate`/ODM, still verify the actual underlying operation. In particular, updating an entity with a changed DN can behave differently from an explicit Modify DN. Do not name a span `rename` simply because Java code updated a field without knowing which LDAP operation executed.
 
-## 11. Sampling và khả năng đối chiếu log
+## 11. Sampling and Log Correlation Impact
 
-**Sampling** chỉ giữ một phần trace để kiểm soát lượng dữ liệu. Nếu sampling ở mức 10%, phần lớn request sẽ **không có trace đầy đủ trong backend**, dù ứng dụng vẫn hoạt động. Trong môi trường test, có thể tạm tăng tỉ lệ lên 100% để kiểm chứng instrumentation:
+**Sampling** keeps only a fraction of traces to control data volume. At 10% sampling, most requests will **not have full traces in the backend**, even while the application continues running normally. In test environments, you can temporarily raise the rate to 100% to verify instrumentation:
 
 ```yaml
-# Cấu hình mẫu Spring Boot khi kiểm tra, không nên giữ mặc định ở production.
+# Sample Spring Boot config for testing; do not leave at 100% by default in production.
 management:
   tracing:
     sampling:
       probability: 1.0
 ```
 
-Sau kiểm thử, chọn tỉ lệ theo lưu lượng, chi phí, độ nhạy và mục tiêu quan sát. Với ứng dụng lưu lượng lớn, sampling quá cao có thể làm tăng CPU, băng thông và dung lượng backend.
+After testing, choose a rate based on traffic, cost, sensitivity, and observability goals. On high-throughput applications, overly high sampling can spike CPU, bandwidth, and backend storage.
 
-### 11.1. Lưu ý phiên bản và exporter
+### 11.1. Version and Exporter Notes
 
-- Với Spring Boot/Micrometer tương thích, tích hợp tracing có thể dùng **OpenTelemetry/OTLP** hoặc **Brave/Zipkin**; dependency và cấu hình exporter phụ thuộc **phiên bản Spring Boot** đang chạy.
-- Không mặc định một dependency hoặc property trong tài liệu mới hoạt động nguyên xi trên mọi bản Boot 3.x/4.x; kiểm tra dependency management và tài liệu đúng phiên bản.
-- Có `ObservationRegistry` nhưng không có tracing handler hoặc exporter thì observation có thể được dùng cho metric mà **không hiện trong tracing backend**.
-- Trong một số cấu hình test, tracing exporter không được tự bật; cần đăng ký test handler hoặc cấu hình tracing thích hợp để xác minh span.
-- Khi một trace không xuất hiện, trước tiên kiểm tra sampling, exporter, collector và cấu hình quyền/truy cập telemetry backend, rồi mới kết luận instrumentation LDAP bị lỗi.
+- With compatible Spring Boot/Micrometer versions, tracing integration can use **OpenTelemetry/OTLP** or **Brave/Zipkin**; dependencies and exporter properties depend on the **running Spring Boot version**.
+- Do not assume a dependency or property from newer docs works verbatim across all Boot 3.x/4.x releases; check dependency management and version-specific docs.
+- Having an `ObservationRegistry` without a tracing handler or exporter means observations may feed metrics while **not appearing in the tracing backend**.
+- In some test setups, tracing exporters are not enabled automatically; register a test handler or proper tracing configuration to assert spans.
+- When a trace does not appear, first check sampling, exporter, collector, and telemetry backend permissions/connectivity before concluding LDAP instrumentation is broken.
 
-## 12. Quy trình kiểm thử end-to-end
+## 12. End-to-End Testing Workflow
 
-Thiết lập directory test có dữ liệu giả:
+Set up a test directory with synthetic data:
 
 ```text
 dc=example,dc=org
@@ -551,88 +551,88 @@ dc=example,dc=org
     └── cn=backend
 ```
 
-**Bước 1 — Bật tracing cho HTTP.** Gửi request `GET /api/directory/users/lan` và xác minh HTTP span xuất hiện trong backend.
+**Step 1 — Enable HTTP tracing.** Send `GET /api/directory/users/lan` and verify the HTTP span appears in the backend.
 
-**Bước 2 — Bật Spring LDAP observability.** Đăng ký `ContextSourceObservationPostProcessor` hoặc wrapper thủ công. Dùng đúng `ContextSource` của `LdapTemplate` và repository rồi gửi lại request.
+**Step 2 — Enable Spring LDAP observability.** Register `ContextSourceObservationPostProcessor` or the manual wrapper. Ensure `LdapTemplate` and repositories use that `ContextSource`, then resend the request.
 
-**Bước 3 — Xác minh parent-child.** Trong cùng trace, phải thấy LDAP span nằm dưới HTTP span hoặc observation nghiệp vụ, với operation phù hợp. So sánh `traceId` trong log và trace backend; `spanId` từng công đoạn khác nhau.
+**Step 3 — Verify parent–child relationships.** Within the same trace, verify LDAP spans appear under the HTTP span or business observation with the expected operations. Compare `traceId` in logs and the trace backend; `spanId` values for each step should differ.
 
-**Bước 4 — Kiểm tra tag.** Xác minh không có raw DN/user principal/filter/password trong tag do ứng dụng tự thêm. Với các tag mặc định do Spring LDAP sinh ra, kiểm tra có cần điều chỉnh/tắt thu thập trường nhạy cảm theo chính sách tổ chức.
+**Step 4 — Inspect tags.** Verify no raw DNs/user principals/filters/passwords appear in application-added tags. For default tags emitted by Spring LDAP, verify whether sensitive fields need adjustment or suppression per organizational policy.
 
-**Bước 5 — Mô phỏng lỗi.** Trong directory test, tạo tình huống DN không tồn tại, quyền đọc bị từ chối và server tạm thời không phản hồi. Kiểm tra span trạng thái lỗi, thông tin exception được phân loại và log correlation phù hợp; bảo đảm secret không bị in ra.
+**Step 5 — Simulate errors.** In the test directory, trigger missing DN, denied read access, and temporarily unresponsive server cases. Verify span error status, categorized exception info, and matching log correlation; ensure no secrets are printed.
 
-**Bước 6 — Kiểm tra pooling.** Tạo nhiều request đồng thời và đo `active/idle/waiters` của Spring LDAP pool nếu dùng. Xác minh lúc chờ pool tăng nhưng thời gian operation LDAP không nhất thiết tăng tương ứng.
+**Step 6 — Check pooling.** Send concurrent requests and check `active/idle/waiters` on the Spring LDAP pool if used. Confirm that when pool wait rises, LDAP operation duration does not necessarily rise proportionally.
 
-**Bước 7 — Kiểm tra async.** Đưa một lời gọi directory vào executor có context propagation rồi thử executor không được instrumented; đối chiếu `traceId` và quan hệ parent-child.
+**Step 7 — Test async execution.** Run a directory call on an executor with context propagation and then on an uninstrumented executor; compare `traceId` and parent–child links.
 
-**Bước 8 — Kiểm tra sampling.** Tạm dùng sampling 100% để xác minh, sau đó giảm về mức vận hành và kiểm tra hệ thống không giả định mọi request đều có trace.
+**Step 8 — Check sampling.** Temporarily use 100% sampling to verify, then lower to operational levels and verify the system does not assume every request has a trace.
 
-**Bước 9 — Đối chiếu server.** Với quyền truy cập log LDAP server phù hợp, so sánh timestamp, operation và connection ID nếu có; **không kỳ vọng server thấy `traceId`** nếu chưa thiết kế integration riêng.
+**Step 9 — Correlate with server.** With appropriate access to LDAP server logs, compare timestamps, operations, and connection IDs if available; **do not expect the server to see `traceId`** unless custom integration was built.
 
-**Bước 10 — Kiểm thử tính đúng.** Tracing không được thay đổi kết quả tìm kiếm, DN, `objectClass`, filter hoặc ACL. Kiểm thử cả thao tác repository và `LdapTemplate`, bao gồm connection pool, TLS và tình huống bị lỗi.
+**Step 10 — Verify correctness.** Tracing must not alter search results, DNs, `objectClass`, filters, or ACLs. Test both repository and `LdapTemplate` operations, including connection pools, TLS, and error paths.
 
-## 13. Các lỗi quan sát thường gặp
+## 13. Common Observability Pitfalls
 
-| Hiện tượng | Nguyên nhân khả dĩ | Hướng xử lý |
+| Symptom | Likely Cause | Next Action |
 | --- | --- | --- |
-| HTTP span có, LDAP span không | Chưa bọc `ContextSource`, framework cũ, sampling hoặc exporter | Kiểm tra phiên bản, bean wiring, tracing handler, backend |
-| LDAP span xuất hiện riêng một trace | Context mất khi chuyển thread hoặc tạo scope không đúng | Bật context propagation, kiểm tra observation hiện hành |
-| Có hai LDAP span trùng operation/duration | Cùng context bị bọc observation hai lần hoặc tự tạo span trùng | Chọn một cơ chế wrap, phân cấp business span rõ ràng |
-| Chỉ có metric mà không có trace | Registry có metrics handler nhưng thiếu tracing bridge/exporter | Cấu hình Micrometer Tracing và exporter |
-| Trace không có đủ mọi request | Sampling đang bật hoặc collector drop dữ liệu | Kiểm tra tỉ lệ và pipeline telemetry |
-| LDAP server log không có traceId | LDAP không tự nhận `traceparent` qua RFC 4511 | Đối chiếu timestamp/connection ID; không giả định truyền trace |
-| Trace chứa email hoặc DN đầy đủ | Tag/log ghi dữ liệu nhận dạng; default instrument có high-cardinality | Rà soát instrumentation, tắt/redact trường không được phép |
-| p95 HTTP lớn nhưng LDAP span nhỏ | Chờ pool, bind, network ngoài phần đo hoặc xử lý Java | Bổ sung metric cho pool/kết nối và service |
-| Log trong `@Async` thiếu traceId | MDC/context không được truyền | Instrument executor hoặc dùng Context Propagation |
-| Exception làm service trả lỗi nhưng span LDAP thành công | Lỗi xảy ra **sau** thao tác LDAP, ví dụ mapping/validation | Tách span LDAP và business span, kiểm tra stack trace phù hợp |
-| Tìm trace theo `uid` không được | Chính sách không gắn uid vào trace vì PII/cardinality | Tìm theo correlation ID/request ID đã cho phép, khoảng thời gian và operation |
+| HTTP span exists, LDAP span missing | `ContextSource` not wrapped, older framework version, sampling, or exporter | Check versions, bean wiring, tracing handler, backend |
+| LDAP span appears in a separate trace | Context lost across thread handoff or improper scope handling | Enable context propagation, inspect active observation |
+| Duplicate LDAP spans with identical op/duration | Same context wrapped twice or manual duplicate span created | Pick one wrapping mechanism, clarify business span hierarchy |
+| Metrics appear without traces | Registry has metrics handler but lacks tracing bridge/exporter | Configure Micrometer Tracing and exporter |
+| Traces missing for some requests | Sampling enabled or collector dropping spans | Check sampling rate and telemetry pipeline |
+| LDAP server logs lack `traceId` | LDAP does not natively carry `traceparent` over RFC 4511 | Correlate via timestamps/connection ID; do not assume propagation |
+| Traces contain emails or full DNs | Tags/logs record identifying data; default instrumentation has high-cardinality keys | Audit instrumentation, disable/redact disallowed fields |
+| High HTTP p95 yet small LDAP spans | Pool wait, bind, uninstrumented network, or Java processing | Add pool/connection and service-level metrics |
+| Logs inside `@Async` lack `traceId` | MDC/context not propagated | Instrument executor or use Context Propagation |
+| Service throws exception while LDAP span succeeded | Failure occurred **after** the LDAP call, e.g., mapping/validation | Separate LDAP span and business span, inspect sanitized stack trace |
+| Cannot search traces by `uid` | Policy excludes `uid` from traces for PII/cardinality | Search by approved correlation/request ID, time window, and operation |
 
-## 14. Câu hỏi tự luyện
+## 14. Practice Questions
 
-**Câu 1.** Một endpoint có HTTP span nhưng không có LDAP span dù gọi `LdapTemplate.search`. Bạn sẽ kiểm tra gì đầu tiên?
+**Question 1.** An endpoint produces an HTTP span but no LDAP span despite calling `LdapTemplate.search`. What do you check first?
 
-*Đáp án gợi ý:* Spring LDAP version, `ContextSource` đã được bọc bằng `ObservationContextSource` hay chưa, `ObservationRegistry`/tracing handler/exporter, sampling và việc context có bị mất qua async không.
+*Suggested answer:* Spring LDAP version, whether `ContextSource` is wrapped with `ObservationContextSource`, `ObservationRegistry`/tracing handler/exporter setup, sampling, and whether context was lost across async boundaries.
 
-**Câu 2.** `traceId` và `spanId` khác nhau thế nào khi một request gọi hai LDAP operation?
+**Question 2.** How do `traceId` and `spanId` differ when one request triggers two LDAP operations?
 
-*Đáp án gợi ý:* Các span thuộc cùng trace chia sẻ `traceId`; mỗi span (HTTP, nghiệp vụ, LDAP operation) có `spanId` khác và quan hệ parent-child.
+*Suggested answer:* All spans in the same trace share `traceId`; each span (HTTP, business, each LDAP operation) has its own `spanId` and parent–child relationships.
 
-**Câu 3.** Có nên thêm `uid=lan` vào `lowCardinalityKeyValue("uid", uid)` để dễ tìm trên dashboard?
+**Question 3.** Should you add `uid=lan` via `lowCardinalityKeyValue("uid", uid)` to make dashboard filtering easier?
 
-*Đáp án gợi ý:* Không. UID có cardinality lớn và là dữ liệu định danh. Dùng loại thao tác, nhóm nhánh nghiệp vụ và một correlation ID được quản lý phù hợp.
+*Suggested answer:* No. `uid` has high cardinality and is identifying data. Use operation type, business branch, and a properly governed correlation ID instead.
 
-**Câu 4.** Có nên coi HTTP span 400 ms, LDAP span 30 ms là bằng chứng LDAP server chỉ mất 30 ms?
+**Question 4.** Does a 400 ms HTTP span with a 30 ms LDAP span prove the LDAP server only spent 30 ms?
 
-*Đáp án gợi ý:* Không hoàn toàn. LDAP span thường là thời gian phía client của một operation; server chỉ là một thành phần. Tổng HTTP còn chờ pool, mapping, network hoặc các thao tác khác.
+*Suggested answer:* Not entirely. The LDAP span typically reflects client-side duration of one operation; server time is one component. Total HTTP time also includes pool wait, mapping, network, or other operations.
 
-**Câu 5.** Vì sao LDAP server log không hiển thị `traceparent` của request HTTP?
+**Question 5.** Why don't LDAP server logs show the HTTP request's `traceparent`?
 
-*Đáp án gợi ý:* LDAP RFC 4511 không có cơ chế tự mang W3C HTTP trace header. Instrumentation Spring LDAP đo ở client; log server phải được đối chiếu riêng hoặc tích hợp đặc thù.
+*Suggested answer:* LDAP RFC 4511 has no mechanism that automatically carries W3C HTTP trace headers. Spring LDAP instrumentation measures on the client side; server logs must be correlated separately or via vendor-specific extensions.
 
-**Câu 6.** Một service thêm người dùng, sửa nhóm và rename rồi bị lỗi bước cuối. Trace có khôi phục hai bước trước không?
+**Question 6.** A service adds a user, modifies a group, and renames the user, then fails on the final step. Does tracing roll back the first two steps?
 
-*Đáp án gợi ý:* Không. Trace là công cụ quan sát; các LDAP operation độc lập không mặc nhiên nằm trong một transaction phân tán.
+*Suggested answer:* No. Tracing is an observability tool; independent LDAP operations are not automatically wrapped in a distributed transaction.
 
-**Câu 7.** Vì sao test tracing cần kiểm tra cả case sử dụng `LdapRepository` và `LdapTemplate`?
+**Question 7.** Why must tracing tests cover both `LdapRepository` and `LdapTemplate` paths?
 
-*Đáp án gợi ý:* Cả hai có thể dùng các bean `ContextSource` khác nhau tùy cấu hình. Chỉ khi đường gọi thực tế đi qua wrapper quan sát mới có LDAP span mong muốn.
+*Suggested answer:* Both may point to different `ContextSource` beans depending on configuration. Desired LDAP spans appear only when the actual call path passes through the observed wrapper.
 
-## 15. Ghi nhớ
+## 15. Takeaways
 
-- **Trace** liên kết các span theo `traceId`; `spanId` định danh từng công đoạn. Log correlation dựa vào context truyền đúng qua các layer/thread.
-- **Spring LDAP 3.3+** có `ObservationContextSource`/`ContextSourceObservationPostProcessor` để instrument thao tác `DirContext`; cần xác minh đúng bean wiring, tracing bridge, sampling và exporter.
-- Observation nghiệp vụ nên bao quát **use case logic**, còn observation LDAP đo **từng thao tác thực tế**. Tránh instrumentation trùng lặp.
-- **Không đưa DN, UID, raw filter, password hoặc dữ liệu nhóm nhạy cảm vào metric tags/log/trace một cách tùy tiện**. Ưu tiên metadata loại thao tác và nhánh nghiệp vụ có tập giá trị hữu hạn.
-- Trace LDAP phía client **không đồng nghĩa** server LDAP tự nhận `traceparent`; muốn đối chiếu server log phải dùng thông tin và khả năng riêng của directory.
-- Quan sát đầy đủ cần ghép **trace + log + metrics** của HTTP, dịch vụ, LDAP context và connection pool, cùng bài kiểm thử lỗi, async và sampling.
+- **Traces** link spans via `traceId`; `spanId` identifies each individual step. Log correlation depends on proper context propagation across layers and threads.
+- **Spring LDAP 3.3+** provides `ObservationContextSource`/`ContextSourceObservationPostProcessor` to instrument `DirContext` operations; verify bean wiring, tracing bridge, sampling, and exporter.
+- Business observations should cover **logical use cases**, whereas LDAP observations measure **each actual operation**. Avoid redundant instrumentation.
+- **Never arbitrarily put DNs, UIDs, raw filters, passwords, or sensitive group data into metric tags/logs/traces.** Prefer finite-cardinality operation and branch metadata.
+- Client-side LDAP traces **do not mean** the LDAP server automatically receives `traceparent`; server log correlation requires directory-side data and tooling.
+- Complete observability combines **traces + logs + metrics** across HTTP, services, LDAP contexts, and connection pools, backed by tests for errors, async propagation, and sampling.
 
-**Tài liệu tham khảo chính thức:**
+**Official References:**
 
-- [Spring LDAP — Observability Support](https://docs.spring.io/spring-ldap/reference/observability.html): `ContextSourceObservationPostProcessor`, `ObservationContextSource`, observation `spring.ldap.dir.context.operations`.
+- [Spring LDAP — Observability Support](https://docs.spring.io/spring-ldap/reference/observability.html): `ContextSourceObservationPostProcessor`, `ObservationContextSource`, `spring.ldap.dir.context.operations` observation.
 - [Spring LDAP API — ObservationContextSource](https://docs.spring.io/spring-ldap/docs/current/api/org/springframework/ldap/core/support/ObservationContextSource.html).
 - [Spring LDAP API — ContextSourceObservationPostProcessor](https://docs.spring.io/spring-ldap/docs/current/api/org/springframework/ldap/core/support/ContextSourceObservationPostProcessor.html).
-- [Spring Boot — Tracing](https://docs.spring.io/spring-boot/reference/actuator/tracing.html): Micrometer Tracing, correlation log, sampling, exporter và custom observations.
-- [Micrometer — Observation Introduction](https://docs.micrometer.io/micrometer/reference/observation/introduction.html): scope, `ObservationRegistry`, low-/high-cardinality key-values.
+- [Spring Boot — Tracing](https://docs.spring.io/spring-boot/reference/actuator/tracing.html): Micrometer Tracing, log correlation, sampling, exporters, and custom observations.
+- [Micrometer — Observation Introduction](https://docs.micrometer.io/micrometer/reference/observation/introduction.html): scopes, `ObservationRegistry`, low-/high-cardinality key-values.
 - [Micrometer — Context Propagation](https://docs.micrometer.io/context-propagation/reference/).
-- [OpenTelemetry — Context and Tracing](https://opentelemetry.io/docs/concepts/signals/traces/): trace/span/parent relationship.
-- [RFC 4511 — Lightweight Directory Access Protocol](https://www.rfc-editor.org/rfc/rfc4511): các LDAP operation, không có HTTP trace header.
+- [OpenTelemetry — Context and Tracing](https://opentelemetry.io/docs/concepts/signals/traces/): trace/span/parent relationships.
+- [RFC 4511 — Lightweight Directory Access Protocol](https://www.rfc-editor.org/rfc/rfc4511): LDAP operations, no HTTP trace headers.

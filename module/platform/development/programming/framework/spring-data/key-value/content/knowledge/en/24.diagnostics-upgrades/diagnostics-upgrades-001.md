@@ -1,32 +1,32 @@
-# Không tạo được repository do phạm vi quét hoặc cấu hình kích hoạt
+# Repository Not Created Due to Scan Scope or Activation Configuration
 
-## Bối cảnh
+## Context
 
-Khi tích hợp Spring Data KeyValue vào ứng dụng Spring Boot, một repository interface có thể biên dịch bình thường nhưng không xuất hiện thành Spring bean lúc khởi động. Khi đó, service inject repository sẽ gặp lỗi `NoSuchBeanDefinitionException` hoặc `No qualifying bean of type ... available`.
+When integrating Spring Data KeyValue into a Spring Boot application, a repository interface may compile normally but fail to appear as a Spring bean at startup. When that happens, a service injecting the repository encounters `NoSuchBeanDefinitionException` or `No qualifying bean of type ... available`.
 
-Với Map repositories, Spring Data cần được kích hoạt bằng `@EnableMapRepositories` và phải quét đúng package chứa repository interface. Phạm vi quét repository là một cấu hình riêng; việc ứng dụng có `@SpringBootApplication`, `@ComponentScan` hoặc entity có `@KeySpace` không tự động chứng minh repository đã được đăng ký.
+For Map repositories, Spring Data must be activated with `@EnableMapRepositories` and must scan the exact package containing the repository interface. Repository scan scope is a separate configuration; the fact that an application has `@SpringBootApplication`, `@ComponentScan`, or an entity with `@KeySpace` does not automatically prove that the repository has been registered.
 
-Module `SPRING_DATA_KEY_VALUE` tập trung vào entity, keyspace, `KeyValueTemplate`, repository và Map adapter. Bài này hướng dẫn kiểm tra annotation kích hoạt, package scan, điều kiện để interface được nhận diện, cấu hình template, nhiều application context và cách chẩn đoán khi repository bean không được tạo.
+The `SPRING_DATA_KEY_VALUE` module focuses on entities, keyspaces, `KeyValueTemplate`, repositories, and the Map adapter. This guide walks through checking the activation annotation, package scanning, conditions for an interface to be recognized, template configuration, multiple application contexts, and how to diagnose cases where a repository bean is not created.
 
-## 1. Phân biệt component scan và repository scan
+## 1. Distinguishing Component Scan and Repository Scan
 
-Spring Boot dùng component scan để tìm các bean thông thường như `@Component`, `@Service`, `@Controller` và các class `@Configuration`. Spring Data dùng repository configuration để tìm interface kế thừa `Repository` và tạo implementation proxy cho chúng.
+Spring Boot uses component scan to find regular beans such as `@Component`, `@Service`, `@Controller`, and `@Configuration` classes. Spring Data uses repository configuration to find interfaces extending `Repository` and create implementation proxies for them.
 
-Hai cơ chế có liên quan nhưng không giống nhau:
+The two mechanisms are related but not identical:
 
-| Cơ chế | Tìm loại thành phần | Cấu hình thường gặp |
+| Mechanism | Component Type Discovered | Common Configuration |
 | --- | --- | --- |
-| Component scan | Configuration class, service, controller, component | `@SpringBootApplication`, `@ComponentScan` |
-| Repository scan | Interface repository của Spring Data | `@EnableMapRepositories` |
-| Entity mapping | Kiểu domain, ID, keyspace và property metadata | Mapping context, `@Id`, `@KeySpace` |
+| Component scan | Configuration classes, services, controllers, components | `@SpringBootApplication`, `@ComponentScan` |
+| Repository scan | Spring Data repository interfaces | `@EnableMapRepositories` |
+| Entity mapping | Domain types, IDs, keyspaces, and property metadata | Mapping context, `@Id`, `@KeySpace` |
 
-`@ComponentScan` không thay thế `@EnableMapRepositories`. Repository interface thường không cần gắn `@Component` hoặc `@Repository` để được tạo; repository factory sẽ đăng ký bean dựa trên interface và metadata.
+`@ComponentScan` does not replace `@EnableMapRepositories`. Repository interfaces typically do not need `@Component` or `@Repository` to be created; the repository factory registers the bean based on the interface and its metadata.
 
-Tương tự, `@KeySpace("customers")` mô tả namespace dùng để lưu entity. Annotation này không kích hoạt repository scanning và không làm cho interface nằm ngoài phạm vi quét tự động xuất hiện.
+Similarly, `@KeySpace("customers")` describes the namespace used to store the entity. This annotation does not enable repository scanning and does not cause an interface outside the scan scope to appear automatically.
 
-## 2. Kích hoạt Map repositories bằng @EnableMapRepositories
+## 2. Activating Map Repositories with @EnableMapRepositories
 
-Với Map adapter, annotation kích hoạt repository infrastructure là:
+For the Map adapter, the annotation that activates the repository infrastructure is:
 
 ```java
 import org.springframework.boot.SpringApplication;
@@ -43,17 +43,17 @@ public class KeyValueApplication {
 }
 ```
 
-`@EnableMapRepositories` đăng ký infrastructure cần thiết để tạo Map repository. Nếu không có annotation này hoặc một cấu hình tương đương được import vào application context, interface `CrudRepository` không tự trở thành Map repository.
+`@EnableMapRepositories` registers the infrastructure needed to create Map repositories. Without this annotation or an equivalent configuration imported into the application context, a `CrudRepository` interface does not automatically become a Map repository.
 
-Hãy chọn annotation phù hợp với store. `@EnableJpaRepositories` kích hoạt JPA repository infrastructure, còn `@EnableMapRepositories` dành cho Map adapter. Dùng annotation của một module khác có thể khiến repository được xử lý bởi factory không phù hợp hoặc không được xử lý như Map repository.
+Choose the annotation that matches the store. `@EnableJpaRepositories` activates JPA repository infrastructure, whereas `@EnableMapRepositories` is for the Map adapter. Using an annotation from another module can cause the repository to be handled by the wrong factory or not processed as a Map repository at all.
 
-Đặt annotation trên class cấu hình được Spring nạp vào context. Có thể đặt trực tiếp trên class ứng dụng như ví dụ, hoặc tách ra một `@Configuration` riêng. Nếu class cấu hình nằm ngoài phạm vi component scan và cũng không được import, annotation trên class đó sẽ không được xử lý.
+Place the annotation on a configuration class loaded by Spring into the context. It can be placed directly on the application class as in the example, or separated into its own `@Configuration` class. If the configuration class is outside the component scan scope and is not imported, the annotation on that class will not be processed.
 
-## 3. Phạm vi quét mặc định
+## 3. Default Scan Scope
 
-Nếu không khai báo `basePackages` hoặc `basePackageClasses`, Spring Data dùng package của class được gắn `@EnableMapRepositories` làm điểm bắt đầu quét repository.
+If neither `basePackages` nor `basePackageClasses` is declared, Spring Data uses the package of the class annotated with `@EnableMapRepositories` as the starting point for repository scanning.
 
-Ví dụ cấu trúc package:
+Example package structure:
 
 ```text
 com.example.application
@@ -67,13 +67,13 @@ com.example.application
     └── OrderRepository.java
 ```
 
-Nếu `@EnableMapRepositories` nằm trên `com.example.application.KeyValueApplication`, package mặc định bao phủ các package con `customer` và `order`. Nếu annotation nằm trên class cấu hình trong `com.example.config`, phạm vi mặc định sẽ bắt đầu từ `com.example.config`, có thể không bao gồm `com.example.application.customer`.
+If `@EnableMapRepositories` is on `com.example.application.KeyValueApplication`, the default package covers the `customer` and `order` subpackages. If the annotation is on a configuration class in `com.example.config`, the default scope starts from `com.example.config`, which may not include `com.example.application.customer`.
 
-Đây là nguyên nhân phổ biến: developer nhìn vào package của `@SpringBootApplication` rồi cho rằng mọi repository đều nằm trong phạm vi của `@EnableMapRepositories`, trong khi annotation thực tế được đặt trên một class cấu hình khác.
+This is a common cause: a developer looks at the package of `@SpringBootApplication` and assumes every repository is within the scope of `@EnableMapRepositories`, while the annotation is actually placed on a different configuration class.
 
-## 4. Khai báo package scan rõ ràng
+## 4. Declaring Scan Packages Explicitly
 
-Có thể chỉ định package bằng `basePackages`:
+You can specify packages using `basePackages`:
 
 ```java
 import org.springframework.context.annotation.Configuration;
@@ -88,19 +88,19 @@ class KeyValueRepositoryConfiguration {
 }
 ```
 
-Thuộc tính `value` là alias của `basePackages`, vì vậy có thể viết ngắn:
+The `value` attribute is an alias for `basePackages`, so you can write a shorter form:
 
 ```java
 @EnableMapRepositories("com.example.customer.repository")
 ```
 
-Tên package phải là package Java, không phải đường dẫn filesystem. Ví dụ đúng là `com.example.customer.repository`; các dạng `src/main/java/com/example/...` hoặc `com/example/...` không phải giá trị package hợp lệ.
+The package name must be a Java package, not a filesystem path. A valid example is `com.example.customer.repository`; forms like `src/main/java/com/example/...` or `com/example/...` are not valid package values.
 
-Khi repository được chuyển sang package mới, hãy cập nhật cấu hình scan tương ứng. Một interface có thể vẫn biên dịch dù package mới đã nằm ngoài vùng quét.
+When a repository is moved to a new package, update the scan configuration accordingly. An interface may still compile even if the new package is already outside the scan scope.
 
-## 5. Dùng basePackageClasses để tránh package string
+## 5. Using basePackageClasses to Avoid Package Strings
 
-`basePackageClasses` cho phép chỉ định một class làm marker. Spring dùng package của class đó làm package scan:
+`basePackageClasses` lets you specify a class as a marker. Spring uses that class's package as the scan package:
 
 ```java
 import org.springframework.context.annotation.Configuration;
@@ -112,7 +112,7 @@ class CustomerRepositoryConfiguration {
 }
 ```
 
-Cách này giúp refactor package an toàn hơn vì compiler kiểm tra class marker. Có thể tạo một class marker chuyên dụng nếu không muốn cấu hình phụ thuộc trực tiếp vào repository interface:
+This approach makes package refactoring safer because the compiler checks the marker class. You can create a dedicated marker class if you do not want the configuration to depend directly on a repository interface:
 
 ```java
 package com.example.customer.repository;
@@ -123,17 +123,17 @@ public final class CustomerRepositoryPackage {
 }
 ```
 
-Sau đó:
+Then:
 
 ```java
 @EnableMapRepositories(basePackageClasses = CustomerRepositoryPackage.class)
 ```
 
-Khi có nhiều package repository độc lập, truyền nhiều class marker hoặc nhiều package string theo cấu trúc ứng dụng.
+When there are multiple independent repository packages, pass multiple marker classes or multiple package strings according to the application structure.
 
-## 6. Kiểm tra repository interface có đủ điều kiện
+## 6. Checking That the Repository Interface Qualifies
 
-Repository scanner tìm các interface thuộc hệ Spring Data Repository. Một interface thông thường có thể kế thừa `CrudRepository`:
+The repository scanner looks for interfaces belonging to the Spring Data Repository hierarchy. A typical interface can extend `CrudRepository`:
 
 ```java
 import org.springframework.data.repository.CrudRepository;
@@ -143,20 +143,20 @@ public interface CustomerRepository
 }
 ```
 
-Kiểm tra các điểm sau:
+Check the following points:
 
-- Interface kế thừa `Repository<T, ID>` hoặc một interface con như `CrudRepository<T, ID>`.
-- Kiểu `T` là domain type cụ thể, không còn generic chưa được giải quyết.
-- Kiểu `ID` khớp với kiểu thuộc tính `@Id` của entity.
-- Repository nằm trong package được `@EnableMapRepositories` quét.
-- Repository không bị filter loại trừ.
-- Interface không phải một nested repository bị tắt theo cấu hình mặc định.
+- The interface extends `Repository<T, ID>` or a sub-interface such as `CrudRepository<T, ID>`.
+- Type `T` is a concrete domain type, not an unresolved generic parameter.
+- Type `ID` matches the type of the entity's `@Id` property.
+- The repository is located in a package scanned by `@EnableMapRepositories`.
+- The repository is not excluded by a filter.
+- The interface is not a nested repository disabled by default configuration.
 
-`@Repository` trên interface không phải điều kiện thay thế cho việc kế thừa `Repository` và cũng không thay thế `@EnableMapRepositories`.
+`@Repository` on an interface is not a substitute for extending `Repository` and does not replace `@EnableMapRepositories`.
 
-## 7. Generic base repository và @NoRepositoryBean
+## 7. Generic Base Repositories and @NoRepositoryBean
 
-Ứng dụng có thể tạo một interface cơ sở để chia sẻ phương thức:
+An application can create a base interface to share methods:
 
 ```java
 import org.springframework.data.repository.CrudRepository;
@@ -166,11 +166,11 @@ import org.springframework.data.repository.NoRepositoryBean;
 public interface BaseKeyValueRepository<T, ID>
         extends CrudRepository<T, ID> {
 
-    // Các phương thức dùng chung cho repository cụ thể.
+    // Common methods shared by concrete repositories.
 }
 ```
 
-Repository cụ thể khai báo domain và ID:
+The concrete repository declares the domain and ID types:
 
 ```java
 public interface CustomerRepository
@@ -178,13 +178,13 @@ public interface CustomerRepository
 }
 ```
 
-`@NoRepositoryBean` báo cho Spring Data rằng interface generic cơ sở không phải repository bean độc lập. Nếu thiếu annotation này, scanner có thể cố tạo repository từ một interface chưa xác định domain type cụ thể, dẫn tới lỗi khởi tạo hoặc lỗi phân giải generic. Hãy đặt annotation trên base interface dùng chung và để interface domain cụ thể kế thừa nó.
+`@NoRepositoryBean` tells Spring Data that the generic base interface is not a standalone repository bean. Without this annotation, the scanner may try to create a repository from an interface without a concrete domain type, leading to initialization errors or generic resolution errors. Place the annotation on the shared base interface and let concrete domain interfaces extend it.
 
-## 8. Nested repository không được quét mặc định
+## 8. Nested Repositories Are Not Scanned by Default
 
-`@EnableMapRepositories` có thuộc tính `considerNestedRepositories`, mặc định là `false`. Nếu repository interface được khai báo lồng trong một class, scanner có thể bỏ qua nó theo cấu hình mặc định.
+`@EnableMapRepositories` has a `considerNestedRepositories` attribute, which defaults to `false`. If a repository interface is declared nested inside a class, the scanner may skip it under the default configuration.
 
-Ví dụ:
+Example:
 
 ```java
 public class CustomerPersistenceTypes {
@@ -195,7 +195,7 @@ public class CustomerPersistenceTypes {
 }
 ```
 
-Nếu thực sự cần cấu trúc này, có thể bật:
+If you genuinely need this structure, you can enable it:
 
 ```java
 @EnableMapRepositories(
@@ -203,13 +203,13 @@ Nếu thực sự cần cấu trúc này, có thể bật:
         considerNestedRepositories = true)
 ```
 
-Thông thường, repository top-level dễ tìm, dễ test và ít phụ thuộc cấu hình hơn. Chỉ bật nested scanning khi có lý do tổ chức mã rõ ràng.
+Typically, top-level repositories are easier to find, easier to test, and less dependent on configuration. Enable nested scanning only when there is a clear code organization reason.
 
-## 9. Kiểm tra includeFilters và excludeFilters
+## 9. Checking includeFilters and excludeFilters
 
-`@EnableMapRepositories` hỗ trợ include/exclude filter. Filter có thể làm repository bị bỏ qua dù package đã đúng.
+`@EnableMapRepositories` supports include/exclude filters. A filter can cause a repository to be skipped even when the package is right.
 
-Ví dụ loại trừ một interface theo tên:
+Example of excluding an interface by name:
 
 ```java
 import org.springframework.context.annotation.ComponentScan;
@@ -226,15 +226,15 @@ class FilteredKeyValueRepositoryConfiguration {
 }
 ```
 
-Khi gặp repository không được tạo, kiểm tra toàn bộ filter trong cấu hình và các annotation meta/configuration liên quan. Một include filter quá hẹp có thể chỉ cho phép một nhóm repository; exclude filter có thể loại cả package con ngoài dự kiến.
+When a repository is not created, inspect all filters in the configuration and related meta/configuration annotations. An overly narrow include filter may allow only one group of repositories; an exclude filter may exclude an unexpected subpackage.
 
-Không thêm filter để “sửa” scan trước khi xác định repository có thật sự cần được bao gồm hay không. Filter chỉ điều chỉnh tập candidate, không sửa lỗi domain mapping hoặc thiếu dependency.
+Do not add filters to "fix" scanning before determining whether the repository actually needs to be included. Filters only adjust the candidate set; they do not fix domain mapping errors or missing dependencies.
 
-## 10. Cấu hình KeyValueTemplate được tham chiếu
+## 10. Configuring the Referenced KeyValueTemplate
 
-Map repositories cần `KeyValueOperations`/`KeyValueTemplate` tương ứng để thực hiện CRUD. `@EnableMapRepositories` có thuộc tính `keyValueTemplateRef`, mặc định tham chiếu bean tên `keyValueTemplate`.
+Map repositories require a corresponding `KeyValueOperations`/`KeyValueTemplate` to perform CRUD operations. `@EnableMapRepositories` has a `keyValueTemplateRef` attribute, which defaults to referencing the bean named `keyValueTemplate`.
 
-Nếu dùng template tùy chỉnh, tên bean và thuộc tính tham chiếu phải khớp:
+If using a custom template, the bean name and the reference attribute must match:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -256,30 +256,30 @@ class CustomerRepositoryConfiguration {
 }
 ```
 
-Nếu `keyValueTemplateRef` trỏ tới tên không có bean tương ứng, repository có thể được phát hiện nhưng quá trình tạo bean repository thất bại do thiếu dependency. Đây là tình huống khác với package scan không tìm thấy interface.
+If `keyValueTemplateRef` points to a name with no corresponding bean, the repository may be discovered, but repository bean creation will fail due to the missing dependency. This is a different situation from package scanning failing to find the interface.
 
-Khi dùng cấu hình mặc định của Map repository infrastructure, không cần tự tạo thêm template nếu không có nhu cầu. Khi override template, bảo đảm adapter và template có lifecycle rõ ràng, đồng thời tránh tạo hai Map store riêng khiến repository và service nhìn thấy dữ liệu khác nhau.
+When using the default Map repository infrastructure configuration, there is no need to create an extra template manually unless required. When overriding the template, ensure the adapter and template have a clear lifecycle, and avoid creating two separate Map stores that cause the repository and services to see different data.
 
-## 11. Phân biệt “không tìm thấy repository” và “repository tạo thất bại”
+## 11. Distinguishing "Repository Not Found" from "Repository Creation Failed"
 
-Hai nhóm lỗi thường có triệu chứng khác nhau:
+The two error groups usually have different symptoms:
 
-| Triệu chứng | Khả năng cao | Hướng kiểm tra |
+| Symptom | Likely Cause | Direction to Check |
 | --- | --- | --- |
-| Không có bean tên `customerRepository` và log báo tìm thấy 0 repository | Scan không bao phủ package, annotation không được nạp hoặc filter loại interface | Kiểm tra `@EnableMapRepositories`, base package và log scanning |
-| Không có bean repository nhưng log báo phát hiện interface | Repository bean definition có thể không được đăng ký hoàn tất hoặc context khác đang được kiểm tra | Xem lỗi khởi tạo trước đó, factory configuration và application context |
-| `NoSuchBeanDefinitionException` cho `KeyValueTemplate`/`KeyValueOperations` | Template bean thiếu hoặc `keyValueTemplateRef` sai | Kiểm tra bean name và cấu hình adapter/template |
-| `UnsatisfiedDependencyException` khi tạo repository | Dependency của factory, template hoặc mapping bean thiếu | Đọc root cause sâu nhất trong stack trace |
-| Repository bean có nhưng gọi query lỗi | Lỗi query creator, entity metadata, property hoặc adapter | Kiểm tra domain mapping và query method |
-| Chỉ custom method bị thiếu | Fragment implementation không được phát hiện hoặc postfix/package sai | Kiểm tra repository fragment và `repositoryImplementationPostfix` |
+| No bean named `customerRepository` and logs report 0 repositories found | Scan does not cover the package, annotation is not loaded, or filter excludes the interface | Check `@EnableMapRepositories`, base packages, and scanning logs |
+| No repository bean, but logs report the interface was discovered | Repository bean definition may not have finished registering or a different context is being inspected | Inspect earlier startup errors, factory configuration, and application context |
+| `NoSuchBeanDefinitionException` for `KeyValueTemplate`/`KeyValueOperations` | Missing template bean or wrong `keyValueTemplateRef` | Check bean name and adapter/template configuration |
+| `UnsatisfiedDependencyException` when creating repository | Missing dependency of factory, template, or mapping bean | Read the deepest root cause in the stack trace |
+| Repository bean exists, but calling a query fails | Error in query creator, entity metadata, property, or adapter | Check domain mapping and query method |
+| Only custom method is missing | Fragment implementation not discovered or wrong postfix/package | Check repository fragment and `repositoryImplementationPostfix` |
 
-Không kết luận scan sai chỉ từ thông báo injection failure. Hãy xác định repository interface đã được phát hiện chưa và bean definition có tạo thành công không.
+Do not conclude that scanning is wrong solely from an injection failure message. Determine whether the repository interface was discovered and whether the bean definition was created successfully.
 
-## 12. Component scan không nạp cấu hình repository
+## 12. Component Scan Not Loading Repository Configuration
 
-Một lỗi khác là đặt `@EnableMapRepositories` trên class `@Configuration` nhưng class cấu hình đó nằm ngoài package được component scan và không được import.
+Another mistake is placing `@EnableMapRepositories` on a `@Configuration` class that lies outside the component-scanned packages and is not imported.
 
-Ví dụ:
+Example:
 
 ```text
 com.example.app
@@ -291,34 +291,34 @@ com.example.persistence
 └── KeyValueRepositoryConfig.java    (@Configuration, @EnableMapRepositories)
 ```
 
-Nếu component scan bắt đầu từ `com.example.app`, class cấu hình trong `com.example.persistence` có thể không được nạp. Khi đó `@EnableMapRepositories` trên class kia không có tác dụng vì configuration class chưa tham gia application context.
+If component scan starts from `com.example.app`, the configuration class in `com.example.persistence` may not be loaded. In that case, `@EnableMapRepositories` on that class has no effect because the configuration class has not joined the application context.
 
-Có thể sửa bằng một trong các cách:
+You can fix this in one of the following ways:
 
-- Đặt configuration class trong package con của application root.
-- Import configuration rõ ràng bằng `@Import(KeyValueRepositoryConfig.class)`.
-- Điều chỉnh `@ComponentScan` để bao phủ package cấu hình, nếu phù hợp với cấu trúc ứng dụng.
-- Đặt `@EnableMapRepositories` trực tiếp trên class ứng dụng.
+- Place the configuration class in a subpackage of the application root.
+- Import the configuration explicitly using `@Import(KeyValueRepositoryConfig.class)`.
+- Adjust `@ComponentScan` to cover the configuration package, if appropriate for the application structure.
+- Place `@EnableMapRepositories` directly on the application class.
 
-Không mở component scan toàn bộ root package một cách tùy tiện nếu điều đó kéo theo nhiều bean không liên quan hoặc tạo xung đột cấu hình.
+Do not widen component scanning across the entire root package indiscriminately if doing so pulls in unrelated beans or creates configuration conflicts.
 
-## 13. Nhiều @EnableMapRepositories và nhiều application context
+## 13. Multiple @EnableMapRepositories and Multiple Application Contexts
 
-Khi ứng dụng có nhiều cấu hình repository, cần kiểm tra vùng package giữa chúng:
+When an application has multiple repository configurations, check the package boundaries between them:
 
-- Hai cấu hình quét cùng package có thể cố đăng ký cùng repository bean, gây trùng bean definition hoặc phụ thuộc vào chính sách bean overriding.
-- Hai cấu hình dùng template khác nhau có thể vô tình tạo hai repository cùng domain nhưng truy cập hai store khác nhau.
-- Trong ứng dụng parent/child context, bean repository được tạo ở child context không thể được bean ở parent context tra cứu ngược lên. Child context có thể nhìn thấy bean của parent, nhưng parent không nhìn thấy bean chỉ có trong child.
-- Nếu repository chỉ được tạo trong test context hoặc profile riêng, context production có thể không có bean tương ứng.
-- Configuration class mang `@EnableMapRepositories` có thể bị vô hiệu hóa bởi `@Profile`, `@Conditional` hoặc điều kiện cấu hình khác; khi đó annotation không được áp dụng trong context hiện tại.
+- Two configurations scanning the same package may try to register the same repository bean, causing duplicate bean definitions or depending on bean overriding policies.
+- Two configurations using different templates may accidentally create two repositories for the same domain that access two different stores.
+- In parent/child context applications, a repository bean created in a child context cannot be looked up upward by beans in the parent context. The child context can see the parent's beans, but the parent cannot see beans that exist only in the child.
+- If a repository is created only in a test context or a separate profile, the production context may not have the corresponding bean.
+- A configuration class carrying `@EnableMapRepositories` may be disabled by `@Profile`, `@Conditional`, or another configuration condition; in that case, the annotation is not applied in the current context.
 
-Hãy gán mỗi package repository cho một cấu hình rõ ràng, xác định template được tham chiếu và kiểm tra đúng context nơi service được tạo.
+Assign each repository package to a clear configuration, verify the referenced template, and check the exact context where the service is created.
 
-## 14. Entity mapping không phải điều kiện scan repository
+## 14. Entity Mapping Is Not a Repository Scan Condition
 
-Repository interface được phát hiện nhờ repository scanner và marker interface. Mapping context xử lý entity metadata khi repository được cấu hình và sử dụng.
+Repository interfaces are discovered via the repository scanner and marker interfaces. The mapping context processes entity metadata when the repository is configured and used.
 
-Ví dụ entity:
+Entity example:
 
 ```java
 import org.springframework.data.annotation.Id;
@@ -342,27 +342,27 @@ public class Customer {
 }
 ```
 
-`@KeySpace` xác định keyspace cho dữ liệu và `@Id` đánh dấu thuộc tính định danh. Thiếu hoặc cấu hình sai metadata có thể gây lỗi khi lưu/đọc, nhưng không nên nhầm với package scan: interface repository vẫn có thể được đăng ký dù thao tác mapping sau đó thất bại.
+`@KeySpace` specifies the keyspace for the data and `@Id` marks the identifier property. Missing or misconfigured metadata can cause errors during save/read operations, but it should not be confused with package scanning: the repository interface can still be registered even if mapping operations fail later.
 
-Nếu không khai báo `@KeySpace`, hành vi keyspace mặc định phụ thuộc mapping strategy của Spring Data KeyValue và phiên bản đang dùng. Hãy kiểm tra mapping metadata thay vì thêm annotation vào repository để cố khắc phục lỗi scan.
+If `@KeySpace` is not declared, default keyspace behavior depends on the Spring Data KeyValue mapping strategy and the version in use. Check mapping metadata rather than adding annotations to the repository to try to fix a scan error.
 
-## 15. Dependency và phiên bản
+## 15. Dependencies and Versions
 
-Để dùng Map repository, runtime classpath phải có Spring Data KeyValue tương thích với Spring Data Commons của ứng dụng. `@EnableMapRepositories`, `MapKeyValueAdapter` và các lớp liên quan thuộc module Spring Data KeyValue.
+To use Map repositories, the runtime classpath must include a Spring Data KeyValue version compatible with the application's Spring Data Commons. `@EnableMapRepositories`, `MapKeyValueAdapter`, and related classes belong to the Spring Data KeyValue module.
 
-Các điểm cần kiểm tra:
+Points to check:
 
-- Dependency `org.springframework.data:spring-data-keyvalue` có trên compile/runtime classpath.
-- Không ép một phiên bản Spring Data KeyValue khác release train so với Spring Data Commons do Spring Boot quản lý.
-- Không trộn nhiều phiên bản `spring-data-commons` hoặc `spring-data-keyvalue` trong dependency graph.
-- Import đúng `org.springframework.data.map.repository.config.EnableMapRepositories`.
-- Với custom repository factory hoặc template, bảo đảm API được dùng tồn tại ở phiên bản project.
+- The `org.springframework.data:spring-data-keyvalue` dependency is on the compile/runtime classpath.
+- A Spring Data KeyValue version from a different release train than the Spring Data Commons managed by Spring Boot is not being forced.
+- Multiple versions of `spring-data-commons` or `spring-data-keyvalue` are not mixed in the dependency graph.
+- `org.springframework.data.map.repository.config.EnableMapRepositories` is imported correctly.
+- For a custom repository factory or template, ensure the API used exists in the project's version.
 
-Nếu annotation không resolve khi biên dịch, đó thường là lỗi dependency/import hoặc phiên bản. Nếu annotation biên dịch nhưng không có repository bean, hãy chuyển sang kiểm tra configuration loading và package scan.
+If the annotation fails to resolve at compile time, it is usually a dependency/import or version issue. If the annotation compiles but no repository bean exists, move on to checking configuration loading and package scanning.
 
-## 16. Chẩn đoán bằng log repository scanning
+## 16. Diagnosing with Repository Scanning Logs
 
-Khi khởi động ứng dụng, Spring Data ghi log quá trình bootstrapping và repository scanning. Tạm thời tăng log level:
+During application startup, Spring Data logs the bootstrapping and repository scanning process. Temporarily raise the log level:
 
 ```yaml
 logging:
@@ -372,19 +372,19 @@ logging:
     org.springframework.context.annotation.ClassPathScanningCandidateComponentProvider: TRACE
 ```
 
-Tìm các thông tin:
+Look for the following information:
 
-- Repository infrastructure có được kích hoạt không?
-- Scan bắt đầu từ package nào?
-- Bao nhiêu repository interface được phát hiện?
-- Interface nào bị bỏ qua vì không phải candidate hoặc bị filter?
-- Có lỗi tạo repository bean sau khi phát hiện interface không?
+- Was the repository infrastructure activated?
+- Which package did scanning start from?
+- How many repository interfaces were discovered?
+- Which interfaces were skipped because they were not candidates or were excluded by filters?
+- Did an error occur while creating the repository bean after the interface was discovered?
 
-Log TRACE có thể rất nhiều; chỉ bật trong lúc chẩn đoán và tắt lại sau khi tìm được nguyên nhân. Không bật lâu dài ở production nếu không cần thiết.
+TRACE logging can be very verbose; enable it only during diagnosis and turn it back off once the cause is found. Do not leave it enabled long-term in production unless necessary.
 
-## 17. Kiểm tra bean trong ApplicationContext
+## 17. Inspecting Beans in the ApplicationContext
 
-Có thể kiểm tra trực tiếp bean name và kiểu repository:
+You can directly check the bean names and repository type:
 
 ```java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -410,7 +410,7 @@ class CustomerRepositoryRegistrationTest {
 }
 ```
 
-Test này xác nhận repository bean có mặt trong đúng application context. Nếu cần kiểm tra wiring dữ liệu, thêm test lưu và đọc entity:
+This test confirms that the repository bean is present in the right application context. If you need to verify data wiring, add a test that saves and loads an entity:
 
 ```java
 @Autowired
@@ -426,28 +426,28 @@ void repositoryCanStoreAndLoadCustomer() {
 }
 ```
 
-Test lưu/đọc giúp phân biệt lỗi đăng ký bean với lỗi adapter hoặc entity mapping. Nên dùng context và store cô lập để test không phụ thuộc dữ liệu từ test khác.
+The save/load test helps separate bean registration errors from adapter or entity mapping errors. Use an isolated context and store so tests do not depend on data from other tests.
 
-## 18. Checklist xử lý khi repository không được tạo
+## 18. Troubleshooting Checklist When a Repository Is Not Created
 
-Thực hiện theo thứ tự để khoanh vùng nhanh:
+Follow these steps in order to narrow down the issue quickly:
 
-1. Xác nhận lỗi thực sự là thiếu bean repository, không phải lỗi khi gọi method.
-2. Kiểm tra `@EnableMapRepositories` có được đặt trên configuration class đang được nạp không.
-3. Xác định package của class chứa annotation.
-4. Xác nhận package repository nằm trong `basePackages`/`basePackageClasses` hoặc package mặc định.
-5. Kiểm tra `includeFilters`, `excludeFilters` và `considerNestedRepositories`.
-6. Xác nhận interface kế thừa `Repository`/`CrudRepository` với domain và ID cụ thể.
-7. Kiểm tra generic base interface có `@NoRepositoryBean`.
-8. Xác nhận `keyValueTemplateRef` trỏ tới bean có thật.
-9. Kiểm tra đúng application context và profile đang chạy.
-10. Đọc root cause khi repository bean definition được phát hiện nhưng khởi tạo thất bại.
-11. Kiểm tra dependency tree và phiên bản Spring Data.
-12. Viết context test để xác nhận bean được đăng ký và thao tác lưu/đọc hoạt động.
+1. Confirm the error is actually a missing repository bean, not an error when invoking a method.
+2. Check whether `@EnableMapRepositories` is placed on a configuration class that is being loaded.
+3. Determine the package of the class carrying the annotation.
+4. Verify the repository package is covered by `basePackages`/`basePackageClasses` or the default package.
+5. Check `includeFilters`, `excludeFilters`, and `considerNestedRepositories`.
+6. Verify the interface extends `Repository`/`CrudRepository` with concrete domain and ID types.
+7. Check that generic base interfaces have `@NoRepositoryBean`.
+8. Confirm `keyValueTemplateRef` points to an existing bean.
+9. Check the active application context and profile.
+10. Read the root cause when a repository bean definition is discovered but initialization fails.
+11. Inspect the dependency tree and Spring Data version.
+12. Write a context test to confirm the bean is registered and save/read operations work.
 
-## 19. Ví dụ cấu hình hoàn chỉnh tối thiểu
+## 19. Minimal Complete Configuration Example
 
-Một cấu trúc đơn giản có thể dùng application class làm điểm kích hoạt và marker class làm package scan:
+A simple structure can use the application class as the activation point and a marker class for package scanning:
 
 ```text
 com.example.keyvalue
@@ -490,15 +490,15 @@ public interface CustomerRepository
 }
 ```
 
-Cấu hình này nêu rõ package cần quét, tránh phụ thuộc vào package mặc định. Nếu repository được chuyển sang package khác, class marker đi cùng repository giúp compiler và refactor tool cập nhật tham chiếu.
+This configuration explicitly specifies the package to scan, avoiding reliance on the default package. If the repository is moved to another package, the marker class moving with the repository allows the compiler and refactoring tools to update the reference.
 
-## Kết luận
+## Conclusion
 
-Khi Spring Data KeyValue không tạo repository bean, cần kiểm tra riêng việc kích hoạt repository infrastructure, phạm vi package scan, điều kiện candidate của interface và wiring `KeyValueTemplate`. `@EnableMapRepositories` là điểm kích hoạt Map repositories; nếu không khai báo package, scanner dùng package của class mang annotation làm điểm bắt đầu. `basePackages` hoặc `basePackageClasses` giúp cấu hình phạm vi rõ ràng.
+When Spring Data KeyValue does not create a repository bean, you need to separately verify repository infrastructure activation, package scan scope, interface candidate eligibility, and `KeyValueTemplate` wiring. `@EnableMapRepositories` is the activation point for Map repositories; when no package is declared, the scanner uses the package of the annotated class as its starting point. `basePackages` or `basePackageClasses` helps configure the scope explicitly.
 
-Phân biệt repository scan với component scan và entity mapping. Kiểm tra nested repository, filter, generic base interface, nhiều application context, `keyValueTemplateRef` và dependency/version. Log repository scanning cùng context test sẽ cho biết interface chưa được phát hiện hay repository bean đã được phát hiện nhưng thất bại trong quá trình khởi tạo.
+Distinguish repository scanning from component scanning and entity mapping. Check nested repositories, filters, generic base interfaces, multiple application contexts, `keyValueTemplateRef`, and dependencies/versions. Repository scanning logs together with context tests will show whether the interface was never discovered or the repository bean was discovered but failed during initialization.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Data KeyValue — Map Repositories](https://docs.spring.io/spring-data/keyvalue/reference/keyvalue/repository/map-repositories.html)
 - [EnableMapRepositories API](https://docs.spring.io/spring-data/keyvalue/reference/api/java/org/springframework/data/map/repository/config/EnableMapRepositories.html)

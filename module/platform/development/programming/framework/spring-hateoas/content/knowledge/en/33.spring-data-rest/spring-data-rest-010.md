@@ -1,14 +1,14 @@
-# Giới hạn tự động sinh link
+# Limitations of Automatic Link Generation
 
-Spring Data REST tự động công bố tài nguyên dựa trên **Spring Data repository** và metadata mà ứng dụng khai báo. Từ repository, exporter có thể tạo collection resource, item resource, link tới association, search resource cho query method được export và các link phân trang. Cơ chế này giúp dựng nhanh một REST API có khả năng khám phá.
+Spring Data REST automatically publishes resources based on **Spring Data repositories** and metadata declared by the application. From a repository, the exporter can generate collection resources, item resources, links to associations, search resources for exported query methods, and pagination links. This mechanism lets you quickly stand up a discoverable REST API.
 
-Tuy nhiên, repository metadata chỉ mô tả cấu trúc truy cập dữ liệu. Nó không mô tả đầy đủ quy trình nghiệp vụ, quyền của người dùng, trạng thái workflow hoặc dịch vụ bên ngoài. Vì vậy, Spring Data REST không thể tự suy ra mọi link mà client cần. Những hành động như duyệt đơn hàng, hoàn tiền, phát hành hóa đơn, khóa tài khoản hoặc lấy dữ liệu từ hệ thống khác cần được thiết kế và công bố có chủ đích.
+However, repository metadata only describes data access structure. It does not fully describe business processes, user permissions, workflow state, or external services. Consequently, Spring Data REST cannot automatically infer every link a client needs. Actions such as approving an order, issuing a refund, generating an invoice, locking an account, or fetching data from another system must be designed and published intentionally.
 
-Hiểu giới hạn này giúp quyết định khi nào nên dùng link mặc định, khi nào bổ sung link bằng Spring HATEOAS và khi nào cần custom controller hoặc endpoint riêng.
+Understanding these boundaries helps you decide when to rely on default links, when to add links with Spring HATEOAS, and when a custom controller or dedicated endpoint is needed.
 
-## Spring Data REST tự động sinh link từ đâu?
+## Where Does Spring Data REST Auto-Generate Links From?
 
-Spring Data REST tập trung export các tài nguyên dựa trên repository. Ví dụ:
+Spring Data REST centers on exporting repository-backed resources. For example:
 
 ~~~java
 import java.util.UUID;
@@ -25,9 +25,9 @@ public interface OrderRepository extends JpaRepository<Order, UUID> {
 }
 ~~~
 
-Repository trên cho phép Spring Data REST công bố collection resource tại /orders và item resource cho từng đơn hàng tại /orders/{id}. Các HTTP method mặc định được ánh xạ dựa trên những method repository mà exporter hỗ trợ, chẳng hạn findAll, findById, save và delete.
+This repository lets Spring Data REST publish a collection resource at /orders and an item resource for each order at /orders/{id}. Default HTTP methods are mapped based on the repository methods supported by the exporter, such as findAll, findById, save, and delete.
 
-Ở mức ứng dụng, client có thể bắt đầu khám phá từ root URL. HAL response thường có link tới các collection resource đã export và link profile mô tả metadata của API:
+At the application level, clients can begin discovery from the root URL. The HAL response typically includes links to exported collection resources and a profile link describing API metadata:
 
 ~~~json
 {
@@ -42,22 +42,22 @@ Repository trên cho phép Spring Data REST công bố collection resource tại
 }
 ~~~
 
-Đây là link điều hướng được sinh từ repository discovery. Trong ví dụ, /api là base path minh họa; URI profile thực tế phụ thuộc cấu hình Spring Data REST. Nếu một repository không được export, collection resource của nó không xuất hiện ở root.
+These are navigation links generated from repository discovery. In the example, /api is an illustrative base path; the actual profile URI depends on Spring Data REST configuration. If a repository is not exported, its collection resource does not appear at the root.
 
-## Những link được tạo tự động
+## Links Generated Automatically
 
-Spring Data REST có thể tạo một số nhóm link dựa trên cấu trúc repository và domain model:
+Spring Data REST can create several groups of links based on repository structure and the domain model:
 
-| Nguồn metadata | Resource/link thường được tạo | Giới hạn |
+| Metadata Source | Resource/Link Typically Generated | Limitation |
 | --- | --- | --- |
-| Repository được export | Link collection ở root và item resource theo ID | Chỉ có với repository được phát hiện và cho phép export |
-| Các method CRUD được hỗ trợ | GET, POST, PUT, PATCH hoặc DELETE tương ứng | Phụ thuộc method repository và exposure configuration |
-| Query method của repository | Search resource và link tới từng query | Chỉ query method được export mới được công bố |
-| Association tới resource được quản lý | Link association trên item resource | Phản ánh quan hệ persistence, không phải mọi quan hệ nghiệp vụ |
-| Paging repository | Link first, prev, self, next, last khi phù hợp và page metadata | Phụ thuộc kiểu repository và cấu hình phân trang |
-| Annotation path/rel | URI và tên relation theo metadata | Chỉ đổi cách công bố resource đã có, không tự tạo nghiệp vụ mới |
+| Exported repository | Collection link at root and item resource by ID | Present only for discovered repositories permitted for export |
+| Supported CRUD methods | Matching GET, POST, PUT, PATCH, or DELETE | Depends on repository methods and exposure configuration |
+| Repository query methods | Search resource and links to individual queries | Only exported query methods are published |
+| Associations to managed resources | Association links on item resources | Reflects persistence relationships, not all business relationships |
+| Paging repository | first, prev, self, next, last links when applicable and page metadata | Depends on repository type and pagination configuration |
+| Path/rel annotations | URIs and relation names per metadata | Only changes how existing resources are published; does not create new business behavior |
 
-Ví dụ collection resource có thể chứa link search nếu repository khai báo query method:
+For example, a collection resource can contain a search link if the repository declares query methods:
 
 ~~~java
 import java.util.UUID;
@@ -81,11 +81,11 @@ public interface OrderRepository extends JpaRepository<Order, UUID> {
 }
 ~~~
 
-Query method được công bố dưới search resource, ví dụ /orders/search/by-status. Link search được exporter tạo vì repository khai báo một query có thể gọi qua HTTP. Search resource và query method resource là tài nguyên chỉ đọc, thường chỉ hỗ trợ GET. Spring Data REST không tự phát hiện mọi câu hỏi nghiệp vụ mà người dùng có thể đặt; nếu không có query method hoặc custom search endpoint, không có link tìm kiếm tương ứng.
+The query method is published under the search resource, such as /orders/search/by-status. The search link is generated by the exporter because the repository declares a query callable over HTTP. Search resources and query method resources are read-only resources, typically supporting only GET. Spring Data REST does not automatically discover every business question users might ask; without a query method or custom search endpoint, there is no corresponding search link.
 
-## Association link chỉ phản ánh quan hệ được quản lý
+## Association Links Only Reflect Managed Relationships
 
-Với item resource, Spring Data REST có thể tạo link cho association trong domain type. Ví dụ:
+For item resources, Spring Data REST can generate links for associations in the domain type. For example:
 
 ~~~java
 import java.util.UUID;
@@ -108,39 +108,39 @@ class Order {
 }
 ~~~
 
-Nếu Customer có repository được export, representation đơn hàng có thể có link relation customer. Spring Data REST cũng cung cấp association resource để đọc hoặc thay đổi quan hệ theo các method được hỗ trợ.
+If Customer has an exported repository, the order representation can include a customer relation link. Spring Data REST also provides association resources to read or modify relationships using supported methods.
 
-Exporter tạo link cho association được quản lý bởi repository. Với property đơn giản hoặc dữ liệu nhúng, nó có thể copy dữ liệu vào representation. Nó không tự tạo link tới mọi giá trị tính toán, đối tượng ngoài persistence context, API bên thứ ba hoặc dịch vụ không có repository tương ứng.
+The exporter generates links for associations managed by repositories. For simple properties or embedded data, it can copy values into the representation. It does not automatically generate links to computed values, objects outside the persistence context, third-party APIs, or services without a corresponding repository.
 
-Ví dụ, Order có thể có thuộc tính computedRiskScore hoặc một service trả về trạng thái vận chuyển từ hệ thống logistics. Hai dữ liệu này không tự biến thành resource link chỉ vì chúng xuất hiện trong domain model. Nếu client cần điều hướng tới lịch sử vận chuyển, ứng dụng phải tạo resource và link tương ứng.
+For instance, Order might have a computedRiskScore property or a service returning shipping status from a logistics system. Neither turns into a resource link simply by appearing in the domain model. If clients need to navigate to shipping history, the application must create the corresponding resource and link.
 
-## Giới hạn quan trọng: repository không phải workflow engine
+## Crucial Limitation: A Repository Is Not a Workflow Engine
 
-Các link mặc định thường mô tả thao tác dữ liệu tổng quát:
+Default links typically describe generic data operations:
 
-- Đọc collection hoặc một item.
-- Tạo item bằng POST.
-- Cập nhật item bằng PUT/PATCH nếu được export.
-- Xóa item bằng DELETE nếu được export.
-- Tìm kiếm bằng query method đã khai báo.
-- Đọc hoặc cập nhật association resource.
-- Điều hướng giữa các trang của collection.
+- Reading a collection or a single item.
+- Creating an item with POST.
+- Updating an item with PUT/PATCH if exported.
+- Deleting an item with DELETE if exported.
+- Searching via declared query methods.
+- Reading or updating association resources.
+- Navigating between collection pages.
 
-Các thao tác nghiệp vụ thường có ngữ nghĩa riêng:
+Business operations usually carry specific semantics:
 
-- Duyệt đơn hàng chỉ khi trạng thái là PENDING.
-- Hủy đơn nếu chưa giao hàng.
-- Hoàn tiền nếu thanh toán đã capture và chưa hoàn.
-- Phát hành hóa đơn sau khi đơn hoàn tất.
-- Khóa tài khoản theo chính sách bảo mật.
+- Approving an order only when status is PENDING.
+- Canceling an order if it has not shipped yet.
+- Refunding if payment has been captured and not yet refunded.
+- Issuing an invoice after order completion.
+- Locking an account under security policy.
 
-Spring Data REST không thể suy luận các điều kiện này chỉ từ tên method save hoặc delete. Nó cũng không tự tạo relation nghiệp vụ như approve-order hoặc refund-payment dựa trên tên trạng thái trong entity.
+Spring Data REST cannot infer these preconditions from method names like save or delete. Nor does it generate business relations like approve-order or refund-payment based on state names in an entity.
 
-Một item resource có link DELETE không có nghĩa người dùng hiện tại được phép xóa item. Sự hiện diện của link không thay thế authorization tại endpoint. Server luôn phải kiểm tra quyền, trạng thái và quy tắc nghiệp vụ khi request thực sự đến.
+An item resource having a DELETE link does not mean the current user is authorized to delete the item. Link presence does not replace endpoint authorization. The server must always check permissions, state, and business rules when the actual request arrives.
 
-## Path và rel chỉ tùy chỉnh resource đã được export
+## Path and Rel Only Customize Already-Exported Resources
 
-Annotation @RepositoryRestResource và @RestResource cho phép đổi path hoặc relation của resource đã có:
+The @RepositoryRestResource and @RestResource annotations let you change the path or relation of existing resources:
 
 ~~~java
 import java.util.List;
@@ -161,15 +161,15 @@ interface PersonRepository extends JpaRepository<Person, Long> {
 }
 ~~~
 
-Trong ví dụ, collection resource đổi sang /people và query method được công bố dưới /people/search/names. Các thuộc tính path và rel có nhiệm vụ đổi URI hoặc tên relation trong link.
+In the example, the collection resource changes to /people and the query method is published under /people/search/names. The path and rel attributes are responsible for changing the URI or the link relation name.
 
-Chúng không thêm hành động mới. Nếu cần link approve-order, chỉ đặt rel = "approve-order" trên một query method không khiến nó trở thành thao tác phê duyệt đúng nghĩa. Query method vẫn là query; thao tác thay đổi trạng thái cần endpoint và service nghiệp vụ tương ứng.
+They do not add new actions. If you need an approve-order link, merely placing rel = "approve-order" on a query method does not turn it into a true approval action. A query method remains a query; a state-changing action requires a corresponding business endpoint and service.
 
-## Hạn chế repository và method được export
+## Restricting Exported Repositories and Methods
 
-Không phải repository hoặc method nào cũng nên xuất hiện trên HTTP API. Có thể tắt export bằng exported = false.
+Not every repository or method should appear on the HTTP API. You can disable exporting with exported = false.
 
-Ẩn toàn bộ repository:
+Hiding an entire repository:
 
 ~~~java
 import java.util.UUID;
@@ -182,7 +182,7 @@ interface InternalAuditRepository extends JpaRepository<AuditEntry, UUID> {
 }
 ~~~
 
-Ẩn query method hoặc association:
+Hiding a query method or association:
 
 ~~~java
 import java.util.List;
@@ -208,13 +208,13 @@ import org.springframework.data.rest.core.annotation.RestResource;
 private Customer customer;
 ~~~
 
-Annotation exported = false ngăn exporter công bố resource tương ứng. Với association, điều này giúp ẩn association resource khỏi hợp đồng HTTP. Association resource thường có GET để đọc quan hệ, PUT để gán quan hệ to-one hoặc thay tập quan hệ, POST để thêm phần tử cho quan hệ collection và DELETE để gỡ liên kết theo quy tắc của exporter. Đây là các thao tác quản lý quan hệ persistence, không tự trở thành hành động nghiệp vụ như mời khách hàng vào đơn hoặc chuyển giao trách nhiệm. Cần kiểm tra cả projection đang được export: projection có thể đưa property trở lại representation và làm thay đổi hiệu quả của cấu hình ẩn. Với dữ liệu nhạy cảm, hãy kiểm tra JSON thực tế và dùng projection/DTO cùng authorization để kiểm soát trường được trả về; việc ẩn một association link không phải là chính sách bảo mật dữ liệu đầy đủ.
+The exported = false annotation prevents the exporter from publishing the corresponding resource. For associations, this hides the association resource from the HTTP contract. An association resource normally supports GET to read the relationship, PUT to bind a to-one relationship or replace a relationship set, POST to add elements to a collection relationship, and DELETE to unbind the link per exporter rules. These are persistence relationship management operations and do not automatically become business actions like inviting a customer to an order or transferring ownership. Also inspect any exported projections: a projection can bring a property back into the representation and alter the effect of hiding configuration. For sensitive data, inspect the actual JSON and use projections/DTOs alongside authorization to control returned fields; hiding an association link is not a complete data security policy.
 
-Nếu không muốn công bố method CRUD, có thể override method repository và gắn @RestResource(exported = false) lên method tương ứng. Một số method CRUD dùng chung để phục vụ nhiều HTTP method. Ví dụ save có thể được dùng cho POST, PUT và PATCH; nếu cần tắt một HTTP method nhưng vẫn giữ method khác, cấu hình exposure ở mức HTTP method sẽ phù hợp hơn.
+If you do not want to publish a CRUD method, you can override the repository method and attach @RestResource(exported = false) to that method. Some CRUD methods are shared across multiple HTTP methods. For example, save can serve POST, PUT, and PATCH; if you need to disable one HTTP method while keeping others, HTTP-method-level exposure configuration is a better fit.
 
-## Giới hạn HTTP method bằng ExposureConfiguration
+## Limiting HTTP Methods with ExposureConfiguration
 
-Spring Data REST cho phép cấu hình method exposure theo domain type hoặc toàn cục bằng RepositoryRestConfiguration:
+Spring Data REST lets you configure method exposure per domain type or globally via RepositoryRestConfiguration:
 
 ~~~java
 import org.springframework.context.annotation.Bean;
@@ -237,28 +237,28 @@ class OrderRestConfiguration {
 }
 ~~~
 
-Ví dụ trên tắt DELETE trên item resource của Order. Các method khác vẫn theo cấu hình hiện hành. Có thể dùng exposure configuration để kiểm soát method ở collection hoặc item và áp dụng quy tắc cho một domain type cụ thể.
+The example disables DELETE on Order item resources. Other methods continue following the active configuration. You can use exposure configuration to control methods on collections or items and apply rules to specific domain types.
 
-Đây là cách giới hạn HTTP method được exporter hỗ trợ. Nó vẫn không thay thế Spring Security hoặc kiểm tra nghiệp vụ. Nếu một người dùng không được xóa đơn hàng, hãy bảo vệ endpoint bằng authorization và policy phù hợp, ngay cả khi link DELETE không được công bố.
+This limits which HTTP methods the exporter supports. It still does not replace Spring Security or business checks. If a user is not permitted to delete an order, protect the endpoint with proper authorization and policies even when the DELETE link is omitted.
 
-## Repository detection cũng giới hạn link được sinh
+## Repository Detection Also Limits Generated Links
 
-Spring Data REST dùng RepositoryDetectionStrategy để quyết định repository nào được export. Các lựa chọn thường dùng:
+Spring Data REST uses RepositoryDetectionStrategy to decide which repositories are exported. Common options:
 
-| Strategy | Hành vi |
+| Strategy | Behavior |
 | --- | --- |
-| DEFAULT | Export repository public hoặc được annotation phù hợp, đồng thời tôn trọng exported = false |
-| ANNOTATED | Chỉ export repository được đánh dấu bằng RepositoryRestResource, trừ repository bị tắt |
-| VISIBILITY | Dựa vào visibility của repository public |
-| ALL | Export mọi repository được phát hiện, không phụ thuộc visibility/annotation theo cách của DEFAULT |
+| DEFAULT | Exports public or appropriately annotated repositories while respecting exported = false |
+| ANNOTATED | Exports only repositories annotated with RepositoryRestResource, unless disabled |
+| VISIBILITY | Based on public repository visibility |
+| ALL | Exports all discovered repositories regardless of visibility/annotations in the DEFAULT sense |
 
-Chọn strategy phù hợp giúp tránh tự động công bố repository nội bộ chỉ vì nó nằm trong component scan. Nếu muốn chỉ những repository được duyệt mới trở thành REST resource, ANNOTATED thường là lựa chọn dễ kiểm soát.
+Choosing the right strategy prevents accidentally publishing internal repositories just because they sit inside component scanning. If you only want explicitly approved repositories to become REST resources, ANNOTATED is usually the easiest option to control.
 
-## Bổ sung link nghiệp vụ bằng RepresentationModelProcessor
+## Adding Business Links with RepresentationModelProcessor
 
-Khi muốn thêm link vào representation mặc định của entity, Spring Data REST tích hợp với Spring HATEOAS qua **RepresentationModelProcessor**. Các bean có kiểu RepresentationModelProcessor<EntityModel<T>> được exporter phát hiện và gọi khi serialize entity kiểu T.
+When you want to add links to an entity's default representation, Spring Data REST integrates with Spring HATEOAS via **RepresentationModelProcessor**. Beans of type RepresentationModelProcessor<EntityModel<T>> are discovered by the exporter and invoked when serializing entities of type T.
 
-Ví dụ, chỉ công bố link phê duyệt khi đơn hàng đang chờ duyệt:
+For example, publish an approval link only when the order is awaiting approval:
 
 ~~~java
 import static org.springframework.hateoas.server.mvc.WebMvcLinkBuilder.linkTo;
@@ -298,13 +298,13 @@ class OrderApprovalLinkProcessor
 }
 ~~~
 
-Processor được gọi khi exporter tạo representation cho Order. Policy có thể xét trạng thái đơn hàng, người dùng hiện tại và quy tắc nghiệp vụ để quyết định có thêm link hay không. Khi đơn hàng không thể duyệt, link approve-order không xuất hiện.
+The processor is called when the exporter builds a representation for Order. The policy can evaluate order state, the current user, and business rules to decide whether to add the link. When the order cannot be approved, the approve-order link does not appear.
 
-Processor bổ sung link vào representation; nó không tự tạo endpoint. Controller và service thực hiện hành động vẫn phải được xây dựng riêng. Cũng cần tránh để processor phát sinh nhiều truy vấn phụ khi xử lý một collection lớn. Nếu cần biết khả năng thực hiện hành động, hãy thiết kế policy/query phù hợp và kiểm soát số lần truy cập dữ liệu.
+A processor adds links to representations; it does not create endpoints by itself. The controller and service executing the action must still be built separately. Also avoid letting a processor trigger extra queries when processing a large collection. If you need to know whether an action is permitted, design an appropriate policy/query and control data access frequency.
 
-## Tạo custom controller cho hành động nghiệp vụ
+## Creating a Custom Controller for Business Actions
 
-Để link approve-order có đích hợp lệ, tạo custom controller và service xử lý chuyển trạng thái:
+To give the approve-order link a valid target, create a custom controller and service handling the state transition:
 
 ~~~java
 import java.util.UUID;
@@ -331,28 +331,28 @@ public class OrderWorkflowController {
 }
 ~~~
 
-@RepositoryRestController đặt handler trong base path của Spring Data REST và cho phép dùng cơ chế handler mapping, message converter, exception handling và CORS tương ứng. Annotation này phù hợp khi custom operation gắn với không gian URI của repository. Với resource tùy chỉnh không gắn với một repository cụ thể nhưng vẫn cần nằm dưới base path, có thể dùng @BasePathAwareController.
+@RepositoryRestController places the handler within Spring Data REST's base path and lets it use the corresponding handler mapping, message converters, exception handling, and CORS mechanisms. This annotation fits when the custom operation belongs to the repository's URI space. For custom resources not tied to a specific repository that still need to sit under the base path, @BasePathAwareController can be used.
 
-Trong ví dụ, processor tạo link bằng methodOn(OrderWorkflowController.class).approve(...), nên href được suy ra từ mapping controller. Không hard-code URL nếu có thể dùng link builder để tránh sai base path khi cấu hình API.
+In the example, the processor builds the link using methodOn(OrderWorkflowController.class).approve(...), so href is derived from the controller mapping. Do not hardcode URLs when a link builder can be used, to avoid base-path mismatches when configuring the API.
 
-Service approvalService phải tự kiểm tra trạng thái, quyền người dùng và điều kiện chuyển trạng thái. Việc processor đã ẩn link không ngăn client gọi trực tiếp endpoint bằng URL cũ hoặc tự dựng request.
+The approvalService must verify state, user permissions, and transition preconditions on its own. Having the processor hide a link does not stop clients from calling the endpoint directly using an old URL or a hand-crafted request.
 
-## Khi nào nên dùng processor, khi nào nên dùng controller riêng?
+## When to Use a Processor vs. a Dedicated Controller?
 
-| Nhu cầu | Cơ chế phù hợp | Lý do |
+| Need | Appropriate Mechanism | Reason |
 | --- | --- | --- |
-| Thêm link liên quan vào representation entity mặc định | RepresentationModelProcessor<EntityModel<T>> | Mở rộng output exporter mà không thay toàn bộ representation |
-| Thêm query link cho repository search | RepresentationModelProcessor trên search representation phù hợp | Bổ sung khả năng khám phá ở search resource |
-| Tạo hành động nghiệp vụ có POST/PATCH và validation riêng | Custom controller + application service | Có endpoint và luồng nghiệp vụ rõ ràng |
-| Tùy chỉnh collection/item URI hoặc rel | RepositoryRestResource/RestResource | Thay đổi metadata export sẵn có |
-| Ẩn repository, method hoặc association | exported = false hoặc detection/exposure configuration | Giới hạn bề mặt API |
-| Tạo resource không dựa trên repository | Custom controller hoặc controller HATEOAS riêng | Exporter không có repository metadata để suy ra resource |
+| Add related links to default entity representations | RepresentationModelProcessor<EntityModel<T>> | Extends exporter output without replacing the entire representation |
+| Add query links to repository search | RepresentationModelProcessor on the appropriate search representation | Adds discoverability on the search resource |
+| Create business actions with POST/PATCH and custom validation | Custom controller + application service | Provides a clear endpoint and business flow |
+| Customize collection/item URIs or rels | RepositoryRestResource/RestResource | Modifies built-in export metadata |
+| Hide repositories, methods, or associations | exported = false or detection/exposure configuration | Limits the API surface |
+| Create resources not backed by repositories | Custom controller or standalone HATEOAS controller | Exporter has no repository metadata to infer the resource |
 
-Không dùng processor để thực hiện nghiệp vụ khi serialize response. Processor nên tập trung bổ sung metadata và link. Thay đổi dữ liệu thuộc về controller/service command path.
+Do not use a processor to execute business logic during response serialization. Processors should focus on adding metadata and links. Data mutations belong in the controller/service command path.
 
-## Kiểm thử giới hạn link tự động và link tùy chỉnh
+## Testing Automatic Link Limits and Custom Links
 
-Kiểm thử cần xác nhận cả những gì exporter tự tạo lẫn những link do ứng dụng bổ sung. Ví dụ MockMvc kiểm tra link association mặc định và link approve-order theo trạng thái:
+Tests must verify both what the exporter generates automatically and what links the application adds. MockMvc example checking default association links and state-dependent approve-order links:
 
 ~~~java
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -396,26 +396,26 @@ class OrderRepositoryLinksTests {
 }
 ~~~
 
-PENDING_ORDER_ID và COMPLETED_ORDER_ID là fixture được chuẩn bị với trạng thái tương ứng. Test cũng giả định Order có association customer được export. Nếu ứng dụng dùng CURIE, JSONPath cần kiểm tra relation đã compact và khai báo curies tương ứng.
+PENDING_ORDER_ID and COMPLETED_ORDER_ID are fixtures prepared with corresponding states. The test also assumes Order has an exported customer association. If the application uses CURIEs, JSONPath assertions must inspect compacted relations and corresponding curies declarations.
 
-Với resource đã tắt export, kiểm tra link không xuất hiện ở root/search hoặc endpoint trả 404/405 tùy resource và mapping. Với method đã tắt bằng exposure configuration, kiểm tra HTTP method bị từ chối. Không chỉ test annotation; cần xác nhận response HTTP thực tế sau khi exporter xử lý.
+For resources with export disabled, verify that links do not appear at root/search or that the endpoint returns 404/405 depending on the resource and mapping. For methods disabled via exposure configuration, verify the HTTP method is rejected. Do not test annotations alone; verify actual HTTP responses after exporter processing.
 
-## Những lỗi thường gặp
+## Common Mistakes
 
-- **Cho rằng repository tự sinh mọi link:** exporter chỉ dựa trên repository, method, association và metadata được hỗ trợ.
-- **Nhầm association với workflow:** association customer không đồng nghĩa với hành động approve-order hoặc refund-payment.
-- **Dùng path/rel để tạo nghiệp vụ:** đổi tên link không tạo ra endpoint hay quy tắc nghiệp vụ.
-- **Đưa query method thành command:** search resource được thiết kế để đọc; command cần endpoint có ngữ nghĩa riêng.
-- **Dùng link như authorization:** client có thể gọi trực tiếp endpoint; server vẫn phải kiểm tra quyền.
-- **Ẩn method chưa đủ:** một method repository có thể phục vụ nhiều HTTP method; dùng ExposureConfiguration khi cần giới hạn chính xác.
-- **Quên projection:** projection có thể đưa property trở lại representation dù cấu hình exported=false đã được đặt.
-- **Processor truy vấn quá nhiều:** xử lý mỗi entity trong collection có thể tạo N+1 nếu policy truy cập database riêng.
-- **Processor làm thay đổi dữ liệu:** side effect khi serialize làm response không ổn định và khiến GET khó dự đoán.
-- **Link không có endpoint đích:** processor thêm relation nhưng custom controller chưa được triển khai hoặc mapping sai base path.
+- **Assuming repositories auto-generate all links:** the exporter relies solely on supported repositories, methods, associations, and metadata.
+- **Confusing associations with workflows:** a customer association does not equal an approve-order or refund-payment action.
+- **Using path/rel to create business behavior:** renaming a link does not create an endpoint or business rules.
+- **Turning query methods into commands:** search resources are designed for reading; commands need endpoints with dedicated semantics.
+- **Treating links as authorization:** clients can call endpoints directly; the server must still check permissions.
+- **Incomplete method hiding:** a single repository method can back multiple HTTP methods; use ExposureConfiguration when exact HTTP-method limits are needed.
+- **Forgetting projections:** a projection can bring properties back into a representation even when exported=false is configured.
+- **Processor running too many queries:** processing every entity in a collection can cause N+1 queries if the policy queries the database individually.
+- **Processor mutating data:** side effects during serialization destabilize responses and make GET unpredictable.
+- **Links with no target endpoint:** a processor adds a relation, yet the custom controller has not been implemented or maps under the wrong base path.
 
-Spring Data REST tự động sinh link rất hữu ích cho resource có cấu trúc repository rõ ràng: collection, item, association, search và pagination. Giới hạn của nó xuất hiện khi API cần diễn đạt workflow, quyền truy cập, trạng thái hoặc dịch vụ ngoài repository. Hãy dùng annotation và exposure configuration để kiểm soát bề mặt export, dùng RepresentationModelProcessor để bổ sung link vào representation, và dùng custom controller cùng service cho hành động nghiệp vụ thực sự.
+Spring Data REST automatic link generation is very effective for resources with clear repository structures: collections, items, associations, searches, and pagination. Its limits appear when an API needs to express workflows, access permissions, state transitions, or services outside repositories. Use annotations and exposure configuration to control the exported surface, use RepresentationModelProcessor to add links to representations, and use custom controllers with services for genuine business actions.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Data REST – Repository resources](https://docs.spring.io/spring-data/rest/reference/repository-resources.html)
 - [Spring Data REST – Configuring the REST URL path and hiding exported resources](https://docs.spring.io/spring-data/rest/reference/customizing/configuring-the-rest-url-path.html)

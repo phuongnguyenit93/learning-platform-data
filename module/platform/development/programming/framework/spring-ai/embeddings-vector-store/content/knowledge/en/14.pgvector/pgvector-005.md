@@ -1,29 +1,29 @@
-# Khớp số chiều giữa mô hình embeddings với schema hiện có
+# Matching Embedding Model Dimensions with an Existing Schema
 
-Mỗi embedding là một vector có số phần tử cố định, gọi là số chiều (dimension). Cột vector trong PGvector cũng có thể khai báo số chiều cố định, chẳng hạn `vector(1536)`. Hai giá trị này phải khớp: nếu model tạo vector 1.024 chiều nhưng cột yêu cầu 1.536 chiều, thao tác ghi sẽ thất bại. Ngay cả khi số chiều bằng nhau, vector từ hai model hoặc hai không gian embedding khác nhau vẫn có thể không so sánh ngữ nghĩa được với nhau.
+Every embedding is a vector with a fixed number of elements, called its dimensionality (dimension). A vector column in PGvector can also declare a fixed dimensionality, such as `vector(1536)`. These two values must match: if the model produces 1,024-dimensional vectors while the column expects 1,536 dimensions, writes will fail. Even when dimensions match, vectors from two different models or two different embedding spaces still cannot be semantically compared against each other.
 
-Trong Spring AI, `EmbeddingModel` tạo vector và `PgVectorStore` lưu/truy vấn chúng trong PostgreSQL. Khi tích hợp vào một schema đã tồn tại, cần xác định dimension thật của model, kiểm tra kiểu cột hiện tại, cấu hình `PgVectorStore` đúng với schema và có kế hoạch tái tạo dữ liệu nếu thay model hoặc dimension.
+In Spring AI, `EmbeddingModel` generates vectors and `PgVectorStore` stores and queries them in PostgreSQL. When integrating with an existing schema, determine the model's true dimensionality, inspect the existing column type, configure `PgVectorStore` to match the schema, and plan data regeneration if switching models or dimensions.
 
-## 1. Dimension là gì và vì sao phải khớp?
+## 1. What is dimension and why must it match?
 
-Một embedding là mảng số thực biểu diễn nội dung. Nếu model trả về mảng có 1.536 phần tử thì vector có 1.536 chiều. PGvector lưu các giá trị đó trong kiểu `vector`. Cột `vector(1536)` chỉ chấp nhận vector có đúng 1.536 chiều.
+An embedding is a floating-point array representing content. If a model returns an array of 1,536 elements, the vector has 1,536 dimensions. PGvector stores those values in the `vector` type. A `vector(1536)` column accepts only vectors with exactly 1,536 dimensions.
 
-Ví dụ:
+Example:
 
-| Thành phần | Dimension |
+| Component | Dimension |
 |---|---:|
-| Embedding model tạo vector | 1.536 |
-| Cột PGvector khai báo `vector(1536)` | 1.536 |
-| Vector ghi vào database | 1.536 |
-| Vector câu hỏi dùng để tìm kiếm | 1.536 |
+| Embedding model generates vectors | 1,536 |
+| PGvector column declared as `vector(1536)` | 1,536 |
+| Vector written to database | 1,536 |
+| Query vector used for search | 1,536 |
 
-Ba phía cần đồng bộ:
+Three sides must align:
 
-1. Model tạo embedding cho tài liệu.
-2. Schema và index của PGvector lưu vector.
-3. Model tạo embedding cho câu hỏi truy vấn.
+1. The model generating embeddings for documents.
+2. The PGvector schema and index storing the vectors.
+3. The model generating embeddings for search queries.
 
-Nếu bất kỳ phía nào không khớp, có thể xuất hiện lỗi ngay khi ghi/truy vấn hoặc kết quả tìm kiếm sai về mặt ngữ nghĩa.
+If any side mismatches, errors may occur immediately on write/query or search results may become semantically wrong.
 
 ```mermaid
 flowchart LR
@@ -35,15 +35,15 @@ flowchart LR
     F --> G[Ranked Documents]
 ```
 
-Dimension chỉ mô tả độ dài vector. Nó không xác định toàn bộ ý nghĩa của vector. Hai model có thể cùng tạo vector 1.536 chiều nhưng học hai không gian biểu diễn khác nhau. Do đó, dimension bằng nhau là điều kiện cần để lưu và tính khoảng cách, nhưng chưa đủ để bảo đảm kết quả semantic search có ý nghĩa.
+Dimensionality only describes vector length. It does not capture the full meaning of the vector. Two models can both produce 1,536-dimensional vectors yet learn completely different representation spaces. Therefore, equal dimensionality is a necessary condition for storage and distance computation, but insufficient on its own to guarantee meaningful semantic search results.
 
-## 2. Xác định dimension thật của EmbeddingModel
+## 2. Determining the actual dimension of EmbeddingModel
 
-Không suy ra dimension chỉ từ tên model hoặc ví dụ trên Internet. Cùng một dòng model có thể hỗ trợ nhiều kích thước output; một số model có dimension cố định, số khác cho phép cấu hình giảm chiều.
+Do not infer dimensions solely from model names or online examples. The same model family can support multiple output sizes; some models have fixed dimensions while others allow configuring dimensionality reduction.
 
-Spring AI cung cấp phương thức `EmbeddingModel.dimensions()`. Theo API, phương thức này trả về số chiều của embedding. Implementation mặc định có thể tạo một embedding thử để xác định độ dài, vì vậy việc gọi có thể phát sinh request tới provider. Một số implementation biết trước dimension và override phương thức này.
+Spring AI provides the `EmbeddingModel.dimensions()` method. Per the API, this method returns the embedding dimensionality. The default implementation may generate a probe embedding to determine the length, so calling it can issue a request to the provider. Some implementations know the dimension upfront and override this method.
 
-Ví dụ kiểm tra trực tiếp:
+Direct inspection example:
 
 ```java
 import org.springframework.ai.embedding.EmbeddingModel;
@@ -64,30 +64,30 @@ public class EmbeddingDimensionInspector {
 }
 ```
 
-Một cách kiểm tra tường minh khác là tạo embedding từ một chuỗi ngắn:
+Another explicit check is generating an embedding from a short string:
 
 ```java
 float[] probe = embeddingModel.embed("dimension-check");
 int actualDimensions = probe.length;
 ```
 
-Chỉ nên thực hiện probe có chủ đích, chẳng hạn lúc startup hoặc trong kiểm tra triển khai. Không gọi model cho mỗi request chỉ để hỏi dimension. Nếu provider tính phí theo token, request thử cũng có thể phát sinh chi phí nhỏ.
+Only perform probes deliberately, such as at startup or during deployment checks. Do not call the model on every request merely to query its dimensions. If the provider bills per token, probe requests also incur a small cost.
 
-Có thể ghi lại thông tin sau trong cấu hình hoặc manifest của ingestion:
+You can record the following details in configuration or an ingestion manifest:
 
-- Provider và tên model chính xác.
-- Phiên bản model hoặc revision nếu provider công bố.
-- Dimension output đã cấu hình.
-- Kiểu tác vụ embedding nếu model phân biệt document và query.
-- Thời điểm kiểm tra và môi trường thực hiện.
+- Exact provider and model name.
+- Specific model version or revision if published by the provider.
+- Configured output dimensions.
+- Embedding task type if the model distinguishes between document and query.
+- Verification timestamp and target environment.
 
-Nếu model có tham số cấu hình output dimension, dimension thực tế phải được kiểm tra sau khi tham số đó được áp dụng. Không lấy dimension mặc định của model rồi giả định request runtime vẫn dùng giá trị đó.
+If a model accepts an output dimension parameter, verify the actual dimensionality after applying that parameter. Do not take the model's default dimension and assume runtime requests use that value.
 
-## 3. Cấu hình dimension cho embedding provider
+## 3. Configuring dimensions for the embedding provider
 
-Một số model cho phép chọn dimension output. Ví dụ, các model OpenAI thuộc dòng `text-embedding-3` hỗ trợ cấu hình số chiều; không phải model embedding nào cũng có tùy chọn này.
+Some models allow choosing output dimensions. For example, OpenAI models in the `text-embedding-3` family support configurable dimensions; not every embedding model offers this option.
 
-Ví dụ cấu hình minh họa với OpenAI embedding model:
+Illustrative configuration example with an OpenAI embedding model:
 
 ```yaml
 spring:
@@ -98,18 +98,18 @@ spring:
         dimensions: 1536
 ```
 
-Trong trường hợp provider không hỗ trợ giảm chiều, hãy bỏ thuộc tính dimensions của provider và dùng dimension thực tế mà model trả về. Cú pháp property có thể thay đổi theo phiên bản Spring AI và starter đang dùng; đối chiếu tài liệu đúng phiên bản của dự án.
+If the provider does not support dimensionality reduction, omit the provider's dimensions property and use the actual dimension returned by the model. Property syntax may vary by Spring AI version and starter in use; check documentation for your exact project release.
 
-Không được nhầm lẫn hai cấu hình:
+Do not confuse the two configurations:
 
-- Dimension của **EmbeddingModel** quyết định số phần tử model trả về.
-- Dimension của **PgVectorStore/schema** quyết định kích thước vector mà database lưu.
+- **EmbeddingModel** dimensions determine how many elements the model returns.
+- **PgVectorStore/schema** dimensions determine the vector size stored by the database.
 
-Hai cấu hình phải bằng nhau. Chỉ đặt `spring.ai.vectorstore.pgvector.dimensions` mà không cấu hình đúng output dimension của provider không làm model tự tạo vector theo kích thước đó, trừ khi provider/model được cấu hình riêng để hỗ trợ.
+Both configurations must match. Setting only `spring.ai.vectorstore.pgvector.dimensions` without configuring the provider's output dimension does not make the model output that size unless the provider/model is separately configured to do so.
 
-## 4. Kiểm tra dimension của cột PGvector hiện có
+## 4. Inspecting dimensions of an existing PGvector column
 
-Với schema hiện có, hãy kiểm tra kiểu cột trước khi khởi tạo store. Ví dụ schema phổ biến có bảng `vector_store` và cột `embedding`:
+For an existing schema, check the column type before initializing the store. For example, a typical schema with a `vector_store` table and `embedding` column:
 
 ```sql
 SELECT
@@ -127,9 +127,9 @@ WHERE n.nspname = 'public'
   AND NOT a.attisdropped;
 ```
 
-Kết quả có thể hiển thị `vector(1536)`. Tên schema, bảng và cột phải thay theo cấu hình thật của hệ thống.
+The result might show `vector(1536)`. Replace the schema, table, and column names according to your actual system configuration.
 
-Nếu cần kiểm tra dimension của các vector đã lưu, có thể dùng hàm PGvector:
+If you need to inspect dimensions of stored vectors, use PGvector's function:
 
 ```sql
 SELECT id, vector_dims(embedding) AS dimensions
@@ -137,13 +137,13 @@ FROM public.vector_store
 LIMIT 20;
 ```
 
-Truy vấn này chỉ trả về dimension của các hàng hiện có. Nếu bảng rỗng, không có hàng nào để kiểm tra. Khi đó, hãy kiểm tra kiểu cột bằng metadata của PostgreSQL như truy vấn đầu tiên.
+This query only returns dimensions of existing rows. If the table is empty, there are no rows to inspect. In that case, check the column type via PostgreSQL metadata as in the first query.
 
-Cột khai báo kiểu `vector` không kèm dimension có thể chấp nhận các vector có độ dài khác nhau. Điều này không có nghĩa ứng dụng nên trộn các dimension trong cùng một tập dữ liệu. Index, toán tử khoảng cách và truy vấn giữa các vector vẫn có yêu cầu tương thích; một cột không giới hạn chiều có thể khiến lỗi chỉ xuất hiện ở giai đoạn truy vấn hoặc index thay vì lúc insert. Với một embedding space nhất quán, nên dùng dimension được xác định rõ trong schema.
+A column declared simply as `vector` without a dimension constraint can accept vectors of varying lengths. That does not mean an application should mix dimensions within one dataset. Indexes, distance operators, and cross-vector comparisons still have compatibility requirements; an unconstrained column can cause errors to surface later at query or index time rather than during insert. For a consistent embedding space, specify an explicit dimension in the schema.
 
-## 5. Khai báo schema mới đúng dimension
+## 5. Declaring a new schema with the right dimension
 
-Nếu tạo bảng mới, kiểu cột embedding phải dùng dimension thực tế của model. Ví dụ sau minh họa schema với 1.536 chiều:
+When creating a new table, the embedding column type must use the model's actual dimensionality. The following example illustrates a 1,536-dimensional schema:
 
 ```sql
 CREATE EXTENSION IF NOT EXISTS vector;
@@ -162,13 +162,13 @@ ON public.vector_store
 USING hnsw (embedding vector_cosine_ops);
 ```
 
-Thay `1536` bằng dimension thực tế. Đây là ví dụ schema phổ biến; tên bảng, kiểu ID, tên cột, extension và index phải khớp phiên bản Spring AI, PGvector và cấu hình ứng dụng. Nếu adapter đã quản lý schema, không tạo một bảng khác theo ví dụ mà chưa đối chiếu schema mà adapter mong đợi.
+Replace `1536` with the actual dimension. This is a common schema example; table name, ID type, column names, extensions, and indexes must match your Spring AI version, PGvector version, and application configuration. If the adapter manages the schema, do not manually create a different table from an example without verifying what the adapter expects.
 
-Một số giới hạn của index phụ thuộc kiểu vector, phiên bản PGvector và operator class. Tài liệu Spring AI về PGvector hiện nêu giới hạn tối đa 2.000 chiều cho HNSW index trên kiểu `vector`; giới hạn cụ thể cần đối chiếu phiên bản PGvector và kiểu lưu trữ đang dùng. Nếu model tạo vector lớn hơn giới hạn của index đang chọn, cần kiểm tra khả năng hỗ trợ của phiên bản PGvector, kiểu lưu trữ/index phù hợp hoặc chọn dimension output thấp hơn nếu model hỗ trợ.
+Certain index limits depend on vector type, PGvector version, and operator class. Current Spring AI PGvector documentation states a maximum of 2,000 dimensions for HNSW indexes on the `vector` type; verify specific limits against your PGvector version and storage type. If a model produces vectors larger than the chosen index limit, check PGvector version capabilities, appropriate storage/index types, or select a lower output dimension if supported by the model.
 
-## 6. Cấu hình Spring AI PgVectorStore với schema hiện có
+## 6. Configuring Spring AI PgVectorStore with an existing schema
 
-Spring AI có thể tự cấu hình `PgVectorStore` qua Boot starter. Với schema đã được tạo và quản lý bằng migration, cấu hình thường đặt dimension đúng với cột hiện tại và tắt khởi tạo schema tự động:
+Spring AI can auto-configure `PgVectorStore` via its Boot starter. With an existing schema managed by migrations, configuration typically sets dimensions to match the existing column and disables automatic schema initialization:
 
 ```yaml
 spring:
@@ -187,9 +187,9 @@ spring:
         distance-type: COSINE_DISTANCE
 ```
 
-Trong ví dụ, dimension `1536` phải khớp cả output của embedding model lẫn cột `embedding vector(1536)`. `initialize-schema: false` phù hợp khi schema đã được tạo và quản lý riêng. Không bật xóa bảng hiện có khi khởi động trên môi trường chứa dữ liệu cần giữ.
+In this example, dimension `1536` must match both the embedding model output and the `embedding vector(1536)` column. `initialize-schema: false` is appropriate when the schema is already created and managed separately. Never enable dropping existing tables on startup in environments holding data to preserve.
 
-Nếu dùng manual configuration, builder có thể khai báo dimension:
+When using manual configuration, the builder can declare dimensions:
 
 ```java
 import org.springframework.ai.embedding.EmbeddingModel;
@@ -210,51 +210,51 @@ VectorStore vectorStore(
 }
 ```
 
-Tên package, builder method và property có thể thay đổi giữa các phiên bản Spring AI. Dùng đúng artifact và API của phiên bản đang cài. Nếu dimension không được chỉ định, PgVectorStore ở các phiên bản hiện hành có thể lấy dimension từ EmbeddingModel khi cần tạo schema; khi dùng schema đã tồn tại, cần kiểm tra cách adapter xác định dimension và validate vector theo index hiện tại.
+Package names, builder methods, and properties may change across Spring AI releases. Use the exact artifacts and APIs of the installed version. When dimensions are unspecified, current `PgVectorStore` versions can obtain dimensions from `EmbeddingModel` when creating schemas; when using an existing schema, verify how the adapter resolves dimensions and validates vectors against the existing index.
 
-## 7. Vì sao schema đã tồn tại không tự đổi dimension?
+## 7. Why doesn't an existing schema automatically change dimensions?
 
-Giả sử bảng đang có cột:
+Suppose a table currently has the column:
 
 ```sql
 embedding vector(1536)
 ```
 
-Sau đó ứng dụng đổi model và model trả về 1.024 phần tử. Việc thay property của Spring AI thành `dimensions: 1024` không tự chuyển cột đang tồn tại từ 1.536 sang 1.024 chiều. Schema database là cấu trúc đã được tạo; property cấu hình không tự migrate dữ liệu cũ.
+Later the application switches to a model returning 1,024 elements. Changing the Spring AI property to `dimensions: 1024` does not automatically alter the existing column from 1,536 to 1,024 dimensions. The database schema is an already-created structure; configuration properties do not migrate existing data.
 
-Các thao tác sau không giải quyết được vấn đề:
+The following actions do not solve the problem:
 
-- Chỉ thay dimension trong `application.yml`.
-- Chỉ thay tên model nhưng giữ vector cũ.
-- Cắt 512 phần tử cuối của vector cũ.
-- Thêm zero padding vào vector để đạt độ dài mới.
-- Giữ embedding cũ nhưng thay đổi cách tạo query vector.
+- Only changing the dimension in `application.yml`.
+- Only changing the model name while keeping old vectors.
+- Truncating the last 512 elements from old vectors.
+- Adding zero padding to reach the new length.
+- Keeping old embeddings while changing how query vectors are generated.
 
-Vector cũ được tạo trong không gian embedding cũ. Cắt hoặc thêm số 0 không tương đương với việc model tạo embedding trong không gian mới. Cách đúng là tạo lại embedding từ nội dung nguồn bằng model và cấu hình mới.
+Old vectors were created in the old embedding space. Truncating or zero-padding is not equivalent to the model generating embeddings in the new space. The proper solution is to regenerate embeddings from source content using the new model and configuration.
 
-## 8. Phân biệt lỗi dimension và lỗi khác embedding space
+## 8. Distinguishing dimension errors from embedding-space mismatches
 
-Có hai tình huống quan trọng:
+There are two critical scenarios:
 
-**Dimension không khớp:** model trả 1.024 chiều nhưng cột yêu cầu 1.536 chiều. Database hoặc adapter thường báo lỗi khi ghi hoặc tính khoảng cách. Đây là lỗi có thể phát hiện bằng kiểm tra độ dài vector.
+**Dimension mismatch:** the model returns 1,024 dimensions while the column expects 1,536. The database or adapter typically raises an error during writes or distance computation. This error can be caught by checking vector length.
 
-**Dimension bằng nhau nhưng embedding space khác:** model cũ và model mới đều trả 1.536 chiều, nhưng cách huấn luyện hoặc biểu diễn khác nhau. Database vẫn có thể nhận vector và truy vấn chạy bình thường, nhưng kết quả semantic search có thể vô nghĩa hoặc suy giảm rõ rệt. Database không thể tự biết hai vector đến từ hai model khác nhau.
+**Matching dimensions but different embedding spaces:** both the old and new models return 1,536 dimensions, yet their training or representation differs. The database may accept vectors and run queries without errors, yet semantic search results become meaningless or degrade sharply. The database cannot automatically know two vectors came from different models.
 
-Do đó, ngoài dimension, metadata hoặc manifest cần ghi nhận model và phiên bản embedding. Mỗi tập vector dùng chung cho truy vấn nên được tạo trong cùng embedding space và theo cùng quy tắc xử lý. Với model retrieval bất đối xứng, phải dùng đúng cấu hình/task type tương ứng cho document và query theo hướng dẫn provider.
+Therefore, beyond dimensions, metadata or a manifest should record the embedding model and version. Every set of vectors shared for querying should be produced in the same embedding space using the same processing rules. For asymmetric retrieval models, apply the corresponding document and query task types/configurations per the provider's guide.
 
-## 9. Quy trình kiểm tra tương thích trước khi ghi
+## 9. Compatibility check workflow before writing
 
-Nên thực hiện một bước kiểm tra tương thích trong quá trình triển khai hoặc startup trước khi cho ingestion chạy:
+Perform a compatibility check during deployment or startup before allowing ingestion to run:
 
-1. Đọc cấu hình model và dimension mong muốn.
-2. Xác định dimension thực tế từ model hoặc một probe có kiểm soát.
-3. Đọc kiểu cột embedding trong schema hiện tại.
-4. So sánh model dimension với column dimension.
-5. Kiểm tra model/version embedding space có khớp manifest của dữ liệu hiện có.
-6. Kiểm tra index/operator class có hỗ trợ dimension đó.
-7. Chỉ bật ingestion và retrieval khi các kiểm tra bắt buộc đạt.
+1. Read the desired model and dimension configuration.
+2. Determine the actual dimensionality from the model or a controlled probe.
+3. Read the embedding column type in the current schema.
+4. Compare model dimensions against column dimensions.
+5. Verify the model/version embedding space matches the existing data's manifest.
+6. Confirm the index/operator class supports that dimensionality.
+7. Enable ingestion and retrieval only after mandatory checks pass.
 
-Ví dụ kiểm tra dimension đầu ra:
+Example output dimension check:
 
 ```java
 import org.springframework.ai.embedding.EmbeddingModel;
@@ -284,103 +284,103 @@ public class EmbeddingCompatibilityCheck {
 }
 ```
 
-Đoạn code này minh họa kiểm tra ở tầng ứng dụng. `embeddingModel.dimensions()` có thể phát sinh embedding probe tùy implementation; nếu ứng dụng đã có dimension được xác minh trong cấu hình và manifest, có thể so sánh các giá trị đó rồi chạy probe trong bước health check/deployment riêng.
+This snippet illustrates an application-layer check. `embeddingModel.dimensions()` may trigger a probe embedding depending on implementation; if the application already tracks verified dimensions in configuration and manifests, compare those values and run probes during a dedicated health check or deployment step.
 
-Kiểm tra dimension model không tự đọc dimension của cột PGvector. Giá trị `schemaDimensions` cần lấy từ migration/configuration đã kiểm soát hoặc truy vấn metadata PostgreSQL. Không hard-code cùng một con số ở nhiều nơi mà không có một nguồn cấu hình chuẩn.
+Checking model dimensions does not inspect the PGvector column dimension automatically. Obtain `schemaDimensions` from controlled migrations/configuration or PostgreSQL metadata queries. Avoid hard-coding the same number in multiple places without a single authoritative source of truth.
 
-## 10. Migration khi thay đổi dimension
+## 10. Migration when changing dimensions
 
-Khi cần chuyển từ 1.536 sang 1.024 chiều, nên xem đây là một lần tái lập chỉ mục dữ liệu. Không thay đổi cột ngay khi ứng dụng vẫn đang ghi hoặc truy vấn bằng model cũ.
+When migrating from 1,536 to 1,024 dimensions, treat it as a full data re-indexing operation. Do not alter the column while the application is still writing or querying with the old model.
 
-Một quy trình an toàn có thể thực hiện theo các bước:
+A safe workflow can follow these steps:
 
-1. **Ghi nhận trạng thái hiện tại:** model, version, dimension, số document/chunk, schema, index và snapshot backup.
-2. **Tạo schema đích:** tạo bảng mới hoặc schema/version mới với `embedding vector(1024)` và index phù hợp.
-3. **Cấu hình model mới:** xác nhận provider thực sự trả vector 1.024 chiều.
-4. **Re-embedding:** đọc lại nội dung nguồn, chunk theo quy tắc đã chọn và tạo lại toàn bộ embedding bằng model mới.
-5. **Nạp và xác minh:** kiểm tra mọi vector đều đúng 1.024 chiều, số lượng chunk, metadata và truy vấn mẫu.
-6. **Đánh giá chất lượng:** chạy bộ truy vấn chuẩn để so sánh Recall@K, MRR hoặc nDCG với baseline.
-7. **Chuyển traffic:** cập nhật cấu hình để truy vấn và ingestion cùng dùng schema/model mới.
-8. **Thu hồi dữ liệu cũ:** chỉ xóa bảng/index cũ sau khi xác nhận chuyển đổi thành công và thời hạn rollback đã hết.
+1. **Record current state:** model, version, dimensions, document/chunk count, schema, index, and backup snapshot.
+2. **Create target schema:** create a new table or schema/version with appropriately sized `embedding vector(1024)` and index.
+3. **Configure new model:** confirm the provider actually returns 1,024-dimensional vectors.
+4. **Re-embed:** re-read source content, chunk according to chosen rules, and regenerate all embeddings with the new model.
+5. **Load and verify:** confirm all vectors have 1,024 dimensions, verify chunk counts, metadata, and sample queries.
+6. **Evaluate quality:** run a benchmark query set comparing Recall@K, MRR, or nDCG against the baseline.
+7. **Shift traffic:** update configuration so queries and ingestion both use the new schema/model.
+8. **Retire old data:** drop the old table/index only after confirming cutover success and completing the rollback window.
 
 ```mermaid
 flowchart TD
-    A[Schema cũ: vector 1536] --> B[Tạo bảng mới: vector 1024]
-    B --> C[EmbeddingModel mới: 1024]
-    C --> D[Đọc lại nguồn và tạo embedding]
-    D --> E[Validate dimension và metadata]
-    E --> F[Đánh giá truy xuất]
-    F --> G{Kết quả đạt?}
-    G -- Không --> H[Giữ traffic ở schema cũ]
-    G -- Có --> I[Chuyển ứng dụng sang schema mới]
-    I --> J[Theo dõi và giữ rollback window]
-    J --> K[Thu hồi schema cũ sau xác nhận]
+    A[Old schema: vector 1536] --> B[Create new table: vector 1024]
+    B --> C[New EmbeddingModel: 1024]
+    C --> D[Re-read source and generate embeddings]
+    D --> E[Validate dimensions and metadata]
+    E --> F[Evaluate retrieval]
+    F --> G{Results acceptable?}
+    G -- No --> H[Keep traffic on old schema]
+    G -- Yes --> I[Switch application to new schema]
+    I --> J[Monitor and keep rollback window]
+    J --> K[Decommission old schema after confirmation]
 ```
 
-Có thể dùng bảng song song để giảm thời gian chuyển đổi. Trong giai đoạn này, mỗi bảng phải gắn với model/dimension riêng. Không truy vấn một bảng chứa hỗn hợp embedding cũ và mới chỉ vì dimension tình cờ giống nhau.
+Parallel tables can minimize cutover downtime. During this phase, bind each table to its own model/dimensions. Never query a table holding a mix of old and new embeddings merely because their dimensions happen to match.
 
-## 11. Có thể ALTER COLUMN để đổi vector(n) không?
+## 11. Can ALTER COLUMN change vector(n)?
 
-PostgreSQL có thể thay đổi kiểu cột bằng migration, nhưng việc đổi kiểu không tạo lại embedding đúng cho model mới. Các vector cũ có số phần tử khác với dimension đích không thể chuyển đổi có ý nghĩa chỉ bằng cast.
+PostgreSQL can change column types via migrations, but altering the type does not regenerate embeddings for a new model. Old vectors with a different element count than the target dimension cannot be meaningfully converted via casting alone.
 
-Nếu bảng chưa có dữ liệu, việc thay kiểu cột hoặc tạo lại bảng có thể đơn giản. Nếu bảng đã có dữ liệu, hãy tái tạo vector từ nội dung nguồn trước. Không xóa bảng production hoặc dùng tùy chọn remove-existing-table chỉ để thử đổi dimension khi chưa có backup và kế hoạch rollback.
+If the table is empty, changing the column type or recreating the table can be straightforward. If the table already holds data, regenerate vectors from source content first. Never drop production tables or enable remove-existing-table options just to experiment with dimension changes without backups and a rollback plan.
 
-Một số hệ thống chọn tạo bảng mới rồi swap tên hoặc đổi cấu hình table name. Cách chuyển đổi cụ thể cần xét foreign key, quyền, index, view, job ingestion và ứng dụng đang chạy. Dùng migration có version và thực hiện trong quy trình triển khai được kiểm soát.
+Some systems create a new table and swap names or update the configured table name. The exact cutover approach must account for foreign keys, permissions, indexes, views, ingestion jobs, and running applications. Use versioned migrations inside a controlled deployment pipeline.
 
-## 12. Chọn dimension nhỏ hơn có lợi gì và đánh đổi gì?
+## 12. Benefits and tradeoffs of choosing smaller dimensions
 
-Một số embedding model hỗ trợ output dimension tùy chỉnh. Dimension thấp hơn có thể giảm dung lượng lưu trữ, RAM/cache và chi phí tính khoảng cách. Tuy nhiên, giảm chiều có thể làm mất một phần thông tin và ảnh hưởng chất lượng truy xuất.
+Some embedding models support customizable output dimensions. Lower dimensions can reduce storage footprint, RAM/cache usage, and distance calculation cost. However, reducing dimensions may discard information and impact retrieval quality.
 
-| Yếu tố | Dimension thấp hơn | Dimension cao hơn |
+| Factor | Lower dimensions | Higher dimensions |
 |---|---|---|
-| Dung lượng vector | Thấp hơn | Cao hơn |
-| Chi phí lưu trữ và truyền tải | Có thể thấp hơn | Có thể cao hơn |
-| Tính toán khoảng cách | Ít phép toán hơn | Nhiều phép toán hơn |
-| Chất lượng semantic | Có thể suy giảm tùy model/task | Có thể giữ nhiều thông tin hơn, không bảo đảm luôn tốt hơn |
-| Giới hạn index | Dễ đáp ứng một số giới hạn hơn | Có thể vướng giới hạn kiểu/index |
+| Vector size | Smaller | Larger |
+| Storage and transfer cost | Potentially lower | Potentially higher |
+| Distance computation | Fewer operations | More operations |
+| Semantic quality | May degrade depending on model/task | May retain more information, not guaranteed always better |
+| Index limits | Easier to stay within limits | More likely to hit type/index limits |
 
-Không chọn dimension chỉ dựa trên việc giảm dung lượng. Hãy đánh giá trên tập truy vấn đại diện, có ground truth hoặc relevance judgment. So sánh Recall@K, Precision@K, MRR, nDCG và latency; chọn dimension đáp ứng chất lượng nghiệp vụ với chi phí phù hợp.
+Do not choose dimensions solely to save storage. Evaluate on a representative query set with ground truth or relevance judgments. Compare Recall@K, Precision@K, MRR, nDCG, and latency; pick dimensions that meet business quality requirements at acceptable cost.
 
-## 13. Các lỗi thường gặp
+## 13. Common issues
 
-| Hiện tượng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible cause | Resolution |
 |---|---|---|
-| Insert báo vector dimension mismatch | Output model không khớp vector(n) | Kiểm tra dimension thật, cấu hình model và schema |
-| Search báo lỗi dimension | Query embedding khác chiều vector đã lưu | Dùng model/cấu hình tương thích với dữ liệu |
-| Insert thành công nhưng kết quả search kém | Model mới cùng dimension nhưng khác embedding space | Re-embedding toàn bộ dữ liệu theo một model/version thống nhất |
-| Đổi property nhưng schema vẫn dimension cũ | Cấu hình không tự migrate bảng hiện có | Tạo schema mới hoặc migration có tái embedding |
-| EmbeddingModel.dimensions() gọi API bất ngờ | Implementation mặc định probe bằng một input | Chỉ gọi có chủ đích, cache kết quả hoặc dùng manifest đã xác minh |
-| Index không tạo được với dimension lớn | Giới hạn của index/operator class hoặc phiên bản PGvector | Kiểm tra phiên bản, kiểu vector và giới hạn index |
-| Một số document ghi được, số khác lỗi | Dữ liệu embedding bị trộn dimension hoặc pipeline dùng nhiều model | Validate toàn bộ batch trước khi ghi và tách store theo embedding space |
-| Search chạy nhưng so sánh không đúng | Document và query dùng task type/preprocessing khác nhau | Đồng bộ cấu hình document/query theo hướng dẫn model |
+| Insert reports vector dimension mismatch | Model output does not match vector(n) | Verify actual dimensions, model config, and schema |
+| Search throws dimension error | Query embedding differs in length from stored vectors | Use model/config compatible with stored data |
+| Insert succeeds but search quality is poor | New model has same dimension but different embedding space | Re-embed all data using one unified model/version |
+| Property changed but schema keeps old dimension | Configuration does not auto-migrate existing tables | Create a new schema or migration with re-embedding |
+| EmbeddingModel.dimensions() triggers unexpected API calls | Default implementation probes with a sample input | Call deliberately, cache result, or use a verified manifest |
+| Index creation fails for large dimensions | Index/operator class or PGvector version limits | Check version, vector type, and index limits |
+| Some documents write while others fail | Mixed dimensions in embedding data or multiple models in pipeline | Validate entire batch before writing and separate stores by embedding space |
+| Search runs but similarity comparison is inaccurate | Documents and queries use different task types/preprocessing | Align document/query config per model guidelines |
 
-## 14. Checklist trước khi đưa PGvector vào sử dụng
+## 14. Checklist before putting PGvector into use
 
-- [ ] Xác định đúng provider, model và cấu hình embedding output.
-- [ ] Đo hoặc xác minh dimension thật của model.
-- [ ] Kiểm tra cột embedding trong schema hiện tại.
-- [ ] Xác nhận vector(n) khớp dimension model.
-- [ ] Kiểm tra index và operator class hỗ trợ dimension đó.
-- [ ] Cấu hình spring.ai.vectorstore.pgvector.dimensions đúng giá trị.
-- [ ] Tắt schema initialization tự động nếu migration đã quản lý schema hiện có.
-- [ ] Kiểm tra model/version của các vector đã lưu.
-- [ ] Tạo test insert, query và filter trên database thực.
-- [ ] Có kế hoạch re-embedding, backup và rollback khi thay model hoặc dimension.
+- [ ] Identify exact provider, model, and embedding output settings.
+- [ ] Measure or verify the model's true dimensionality.
+- [ ] Inspect the embedding column in the existing schema.
+- [ ] Confirm vector(n) matches model dimensions.
+- [ ] Verify the index and operator class support that dimensionality.
+- [ ] Set spring.ai.vectorstore.pgvector.dimensions to the exact value.
+- [ ] Disable automatic schema initialization if migrations manage the existing schema.
+- [ ] Verify model/version provenance of stored vectors.
+- [ ] Run test inserts, queries, and filters on a real database.
+- [ ] Maintain re-embedding, backup, and rollback plans for model or dimension changes.
 
-## 15. Ghi nhớ
+## 15. Key Takeaways
 
-- Dimension là số phần tử của vector embedding; cột vector(n) phải nhận đúng số chiều.
-- EmbeddingModel.dimensions() giúp kiểm tra dimension nhưng implementation mặc định có thể gọi model để probe.
-- Dimension model, dimension schema và dimension query phải khớp.
-- Cùng dimension không đồng nghĩa cùng embedding space; cần quản lý model/version.
-- Thay property không tự thay đổi schema hoặc chuyển đổi vector đã lưu.
-- Khi đổi dimension hoặc embedding space, hãy tái tạo embedding từ nội dung nguồn và đánh giá lại retrieval.
-- Quản lý migration bằng bảng/version mới giúp kiểm tra và rollback an toàn hơn.
-- Chọn dimension dựa trên chất lượng truy xuất, dung lượng và hiệu năng đã đo.
+- Dimension is the number of elements in an embedding vector; a vector(n) column must receive that exact count.
+- EmbeddingModel.dimensions() helps verify dimensions, though default implementations may call the model to probe.
+- Model dimensions, schema dimensions, and query dimensions must match.
+- Matching dimensions does not guarantee matching embedding spaces; track model/version explicitly.
+- Changing configuration properties does not alter schemas or convert already-stored vectors.
+- When changing dimensions or embedding spaces, regenerate embeddings from source content and re-evaluate retrieval.
+- Managing migrations with new tables/versions makes verification and rollback safer.
+- Choose dimensions based on measured retrieval quality, storage footprint, and performance.
 
-Khi kiểm tra dimension ngay từ cấu hình và schema, ứng dụng Spring AI có thể tránh lỗi ghi vector, giữ cho document/query cùng embedding space và thay đổi model có kiểm soát trong hệ thống PGvector.
+By validating dimensions across configuration and schema from the start, a Spring AI application avoids vector write failures, keeps documents and queries in the same embedding space, and evolves models safely on PGvector.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring AI – PGvector Vector Store](https://docs.spring.io/spring-ai/reference/api/vectordbs/pgvector.html)
 - [Spring AI – Embeddings Model API](https://docs.spring.io/spring-ai/reference/api/embeddings.html)

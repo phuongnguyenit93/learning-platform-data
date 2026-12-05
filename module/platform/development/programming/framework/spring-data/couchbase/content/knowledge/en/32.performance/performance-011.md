@@ -1,104 +1,104 @@
-# Đo với dữ liệu và topology đại diện trước khi chọn cấu hình
+# Measuring with Representative Data and Topology Before Choosing Configuration
 
-## 1. Vì sao benchmark nhanh trên laptop chưa đủ để quyết định production?
+## 1. Why Is a Fast Laptop Benchmark Insufficient for Production Decisions?
 
-Một API `GET /orders/{id}` sử dụng Spring Data Couchbase chạy nhanh khi thử 1.000 document trên laptop. Nhóm kỹ thuật quyết định giảm timeout, tăng số request đồng thời và chuyển toàn bộ truy vấn tìm kiếm sang SQL++ vì bài test nhỏ cho kết quả tốt. Sau khi triển khai, hệ thống chậm hẳn vào giờ cao điểm:
+A `GET /orders/{id}` API built with Spring Data Couchbase runs fast when tested on 1,000 documents on a laptop. The engineering team decides to tighten timeouts, raise concurrency, and move all search queries to SQL++ based on that small test. After deploying, the system bogs down during peak traffic:
 
-- Dữ liệu thật có hàng triệu order với **kích thước và độ sâu JSON rất khác nhau**, không phải 1.000 document đồng dạng.
-- Một số tenant cực lớn, một số SKU/order được truy cập **nóng**, nên phân bố key không đều.
-- Client ở một availability zone (AZ), Data Service ở AZ khác; Query Service phải qua Index Service và Data Service.
-- Các câu tìm kiếm có **độ chọn lọc (selectivity)** khác nhau, `ORDER BY` và `OFFSET` sâu; index hoạt động khác so với dataset nhỏ.
-- Một phần mutation dùng `@Version`/CAS, durable write, TTL và transaction; chúng có chi phí khác thao tác `get` không durability.
-- Tải thật có nhiều request đồng thời, retry, GC, compaction, index maintenance, rebalance và sự kiện tăng lưu lượng.
+- Real data holds millions of orders with **widely varying JSON sizes and nesting depths**, not 1,000 uniform documents.
+- Some tenants are massive and certain SKUs/orders are **hot**, skewing key distributions.
+- Clients sit in one availability zone (AZ) while Data Service nodes sit in another; Query Service hops through Index Service and Data Service.
+- Search queries vary in **selectivity**, `ORDER BY`, and deep `OFFSET`; indexes behave differently than on tiny datasets.
+- Some mutations use `@Version`/CAS, durable writes, TTL, and transactions, carrying very different costs from non-durable `get` calls.
+- Real load involves high concurrency, retries, GC, compaction, index maintenance, rebalances, and traffic spikes.
 
-Kết luận “cấu hình A nhanh hơn B” chỉ có nghĩa khi **dữ liệu, workload, topology, consistency và điều kiện đo** tương đương với điều cần phục vụ. Đây là trọng tâm của bài thuộc chương **Hiệu năng** của module **SPRING_DATA_COUCHBASE**: xây dựng tầng truy cập Couchbase bằng Spring Data mapping, repository, `CouchbaseTemplate`, SQL++, bucket/scope/collection, index, TTL, CAS, giao dịch và reactive API.
+Concluding "configuration A is faster than B" is meaningful only when **data, workload, topology, consistency, and measurement conditions** match what the system actually serves. That is the focus of this lesson in the **Performance** chapter of the **SPRING_DATA_COUCHBASE** module: building a Couchbase access layer using Spring Data mapping, repositories, `CouchbaseTemplate`, SQL++, buckets/scopes/collections, indexes, TTL, CAS, transactions, and reactive APIs.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Biến yêu cầu người dùng thành **SLO và giả thuyết đo được**, thay vì tối ưu theo cảm giác.
-2. Xây dataset đại diện theo số document, phân phối kích thước, tenant/key skew, nested fields, TTL, mutation history và độ chọn lọc index.
-3. Ghi nhận topology đầy đủ: node/service/replica, CPU/RAM/disk, network/AZ, SDK client và index state.
-4. Thiết kế workload trộn KV, repository/Template, SQL++, CAS, durability, transaction và reactive với tỉ lệ và mức đồng thời thực tế.
-5. Đo end-to-end p50/p95/p99, throughput hữu ích, lỗi, retry, saturation, queue và resource utilization.
-6. Sử dụng `EXPLAIN`, query profiling, SDK tracing/metrics và server metrics để khoanh vùng bottleneck.
-7. Chạy baseline → thay **một biến** → lặp lại → so sánh có kiểm soát trước khi chọn index, timeout, connection settings hoặc mức concurrency.
-8. Viết báo cáo kết quả có giới hạn áp dụng và bộ test hồi quy hiệu năng.
+1. Turn user requirements into **measurable SLOs and falsifiable hypotheses**, rather than tuning by intuition.
+2. Build representative datasets capturing document counts, size distributions, tenant/key skew, nested fields, TTL, mutation history, and index selectivity.
+3. Document full topology: nodes/services/replicas, CPU/RAM/disk, network/AZ layout, SDK clients, and index states.
+4. Design realistic mixed workloads combining KV, repository/Template, SQL++, CAS, durability, transactions, and reactive flows at realistic ratios and concurrency.
+5. Measure end-to-end p50/p95/p99, useful throughput, errors, retries, saturation, queues, and resource utilization.
+6. Use `EXPLAIN`, query profiling, SDK tracing/metrics, and server metrics to isolate bottlenecks.
+7. Execute baseline → change **one variable** → repeat → controlled comparison before selecting indexes, timeouts, connection settings, or concurrency levels.
+8. Write result reports stating scope limits alongside performance regression test suites.
 
-> **Phạm vi kỹ thuật:** Ví dụ dùng Java 17+, Spring Data Couchbase/Java SDK 3.x cùng BOM tương thích và một Couchbase Server/Capella cluster được phép đo. **Không có một cấu hình Couchbase tối ưu cho tất cả dữ liệu.** Các con số dataset, topology, SLO, lưu lượng và kết quả ví dụ trong bài đều là **giả định minh họa**, không phải số đo production hay benchmark được chạy trong tài liệu này.
+> **Technical scope:** Examples use Java 17+, Spring Data Couchbase / Java SDK 3.x with a compatible BOM, and a Couchbase Server / Capella cluster authorized for measurement. **No single Couchbase configuration is optimal for every dataset.** All dataset numbers, topologies, SLOs, traffic rates, and sample results in this lesson are **illustrative assumptions**, not production measurements or benchmarks executed in this document.
 
-## 2. Bắt đầu từ quyết định cần đưa ra, không bắt đầu từ tham số
+## 2. Start from the Decision to Be Made, Not from Configuration Knobs
 
-Một benchmark có ích trả lời một câu hỏi ra quyết định cụ thể:
+A useful benchmark answers a specific decision question:
 
-| Câu hỏi sản phẩm/vận hành | Chỉ số và phép thử | Quyết định có thể đưa ra |
+| Product / Operational Question | Metrics and Tests | Decision Enabled |
 | --- | --- | --- |
-| API mở chi tiết đơn đáp ứng SLA không? | p95/p99 end-to-end, lỗi, KV latency theo offered load | Dùng KV theo ID, giới hạn concurrency/timeout ra sao |
-| Truy vấn danh sách theo tenant có ổn định? | SQL++ p95/p99, `EXPLAIN`, index scan/fetch/sort, page depth | Chọn index và pagination nào |
-| Tạo đơn với durability cần bao lâu? | Write p99, durable timeout, replica health, commit ambiguity | Đặt durability policy theo invariant và capacity |
-| Bao nhiêu khách hàng đồng thời hệ thống chịu được? | Throughput hoàn thành, backlog, error rate, saturation | Sizing node, rate-limit, autoscale |
-| Reactive có lợi ở điều kiện nào? | Latency, CPU, thread/heap, backpressure dưới I/O concurrency cao | Chọn synchronous hay reactive theo tải thật |
-| Thay collection/topology giúp hay hại? | Benchmark A/B giữ cùng workload và data, kiểm tra rebalance/HA | Có nên tách dịch vụ, thêm node hoặc isolate tenant |
+| Does opening order details meet SLA? | End-to-end p95/p99, errors, KV latency across offered load | Use KV by ID, set concurrency/timeout bounds |
+| Are tenant list queries stable? | SQL++ p95/p99, `EXPLAIN`, index scan/fetch/sort, page depth | Choose indexes and pagination strategy |
+| How long does durable order creation take? | Write p99, durable timeouts, replica health, commit ambiguity | Set durability policy per invariants and capacity |
+| How many concurrent customers can we sustain? | Completed throughput, backlog, error rate, saturation | Node sizing, rate limits, autoscaling |
+| When does reactive actually help? | Latency, CPU, threads/heap, backpressure under high I/O concurrency | Pick synchronous vs. reactive for real load |
+| Does changing collection/topology help or hurt? | A/B benchmark holding workload and data fixed; test rebalance/HA | Split services, add nodes, or isolate tenants |
 
-### 2.1. Viết giả thuyết có tiêu chí bác bỏ
+### 2.1. Write a Hypothesis with Falsification Criteria
 
-Ví dụ:
+Example:
 
-> “Với cùng dữ liệu 5 triệu order, 20% tenant chiếm 80% lưu lượng (đây là giả định thử nghiệm), thêm index theo `(tenant_id,status,created_at_ms)` sẽ giảm p95 của query danh sách ở mức 300 requests/s mà không làm write p99 vượt ngưỡng SLO.”
+> "Given the same 5 million orders where 20% of tenants generate 80% of traffic (test assumption), adding an index on `(tenant_id, status, created_at_ms)` will lower list query p95 at 300 req/s without pushing write p99 past the SLO threshold."
 
-Giả thuyết **có thể bị bác bỏ** bởi số liệu: query p95 giảm nhưng write p99 tăng vì chi phí index maintenance, hoặc Query Service vẫn nghẽn vì sort/fetch không được index cover. Nếu không nêu tiêu chí trước, nhóm có thể chỉ chọn ra metric “đẹp” sau thử nghiệm.
+This hypothesis **can be falsified** by data: query p95 may drop while write p99 climbs from index maintenance, or Query Service may still bottleneck on un-covered sorting/fetching. Without stating criteria upfront, teams risk cherry-picking whichever metric looks "pretty" afterward.
 
-### 2.2. Định nghĩa SLO trước khi xem benchmark
+### 2.2. Define SLOs Before Looking at Benchmarks
 
-Một **bộ mục tiêu minh họa** cho hệ thống đơn hàng:
+An **illustrative target set** for an order system:
 
-| Operation | SLO ví dụ | Tính cả gì? |
+| Operation | Example SLO | What Is Included? |
 | --- | --- | --- |
-| `GET /orders/{id}` | p95 dưới 120 ms, p99 dưới 250 ms | HTTP auth, Spring Data, SDK, network, serialization |
-| `GET /orders?status=PAID` | p95 dưới 350 ms, p99 dưới 700 ms | SQL++ Query + Index + Data, mapping, response |
-| `POST /orders` | p99 dưới 900 ms | Validate, key, insert/transaction/durability, receipt |
-| `PATCH /orders/{id}` | p99 dưới 500 ms, conflict rate trong ngưỡng cho phép | Read-modify-write CAS và xử lý conflict |
-| Error rate | Dưới 0,2% lỗi server ở tải mục tiêu | Không che timeout thành `404` hoặc retry vô hạn |
+| `GET /orders/{id}` | p95 under 120 ms, p99 under 250 ms | HTTP auth, Spring Data, SDK, network, serialization |
+| `GET /orders?status=PAID` | p95 under 350 ms, p99 under 700 ms | SQL++ Query + Index + Data, mapping, response |
+| `POST /orders` | p99 under 900 ms | Validation, key build, insert/transaction/durability, receipt |
+| `PATCH /orders/{id}` | p99 under 500 ms, conflict rate within bounds | Read-modify-write CAS and conflict handling |
+| Error rate | Under 0.2% server errors at target load | Never mask timeouts as `404` or retry endlessly |
 
-**Các ngưỡng trên không có giá trị phổ quát**; phải thay bằng SLO thật do team sản phẩm/khách hàng định nghĩa. Đừng tách DB latency khỏi end-to-end SLO rồi tuyên bố đạt, nếu 80% thời gian nằm ở thread pool, serialization hoặc network.
+**Thresholds above are not universal**; replace them with real SLOs defined by product and customer needs. Never exclude thread pools, serialization, or networking from DB latency and claim the end-to-end SLO is met if 80% of total time sits outside Couchbase.
 
-### 2.3. Phân biệt latency, throughput và capacity
+### 2.3. Distinguish Latency, Throughput, and Capacity
 
-- **Latency**: thời gian một logical request hoàn tất, gồm cả queue, retries và mapping.
-- **Throughput**: số request **thành công/hữu ích** hoàn tất mỗi giây, không chỉ số HTTP requests đã gửi.
-- **Offered load**: số requests được tạo gửi vào hệ thống mỗi giây.
-- **Concurrency**: số requests đang in-flight cùng thời điểm.
-- **Capacity**: mức tải có thể duy trì **trong SLO và error budget**.
-- **Saturation**: dấu hiệu hệ thống không còn phục vụ được tải mới (queue tăng, CPU/Disk/Index lag/GC cao).
+- **Latency:** time for one logical request to complete, including queues, retries, and mapping.
+- **Throughput:** number of **successful/useful** requests completed per second, not merely HTTP requests sent.
+- **Offered load:** requests generated and submitted to the system per second.
+- **Concurrency:** requests currently in flight simultaneously.
+- **Capacity:** sustainable load **within SLOs and error budgets**.
+- **Saturation:** point where the system stops absorbing new load cleanly (rising queues, CPU/Disk/Index lag/GC).
 
-Tăng concurrency có thể làm throughput tăng tới một điểm, rồi throughput bão hòa nhưng p99 và timeout tăng mạnh. Không chọn một cấu hình chỉ vì đỉnh requests/s cao nhất nếu nó vi phạm SLO.
+Raising concurrency may boost throughput up to a point, after which throughput plateaus while p99 and timeouts surge. Never pick a configuration solely for peak requests/s if it violates SLOs.
 
-## 3. Dataset đại diện: đo mô hình thật, không phải số lượng document giả
+## 3. Representative Datasets: Model Real Data, Not Synthetic Row Counts
 
-“5 triệu document” chưa mô tả đủ dữ liệu. Cùng số document nhưng kích thước, schema, path filter và distribution khác nhau có thể cho kết quả trái ngược.
+"5 million documents" does not describe data adequately. Equal document counts with different sizes, schemas, filter paths, and distributions can yield opposite outcomes.
 
-### 3.1. Bảng mô tả dữ liệu cần lưu cùng báo cáo
+### 3.1. Dataset Characteristics to Record in Reports
 
-| Thuộc tính | Cần đo/ghi | Vì sao ảnh hưởng hiệu năng? |
+| Property | What to Measure / Record | Why It Affects Performance |
 | --- | --- | --- |
-| Tổng số document | Count theo bucket/scope/collection và trạng thái | Quy mô keyspace/index |
-| Kích thước JSON | p50/p95/p99, tối thiểu/tối đa, nén hay chưa | Network, decode, memory, disk I/O |
-| Dạng schema | Fields `MISSING`/`NULL`, nested arrays, `_class`, schema version | Mapping/index predicates và fetch |
-| Phân bố tenant | Top tenant, long tail, hot/cold tenants | Skew, isolation và tài nguyên chia sẻ |
-| Phân bố khóa | Hot keys/zipf-like skew, prefix, random IDs | Cache hit, CAS conflict, hotspot |
-| Cardinality của field | Số trạng thái, số khách hàng/SKU, số giá trị phân biệt | Selectivity, index scan |
-| Các tổ hợp filter | `tenant+status+date`, branch, nulls, nested arrays | Index coverage, sort/offset |
-| Tỷ lệ active/deleted/expired | Soft delete, TTL/retention, tombstone | Các query và background cleanup |
-| Tần suất cập nhật | Update per key, CAS conflicts, độ dài document | Write amplification/contention |
-| TTL distribution | Thời hạn ngắn/dài, expiry burst theo thời gian | Expiration/cleanup load, cache |
-| Quan hệ giữa collection | Order→Customer/Product, fan-out và JOIN | Query planner và number of fetches |
-| Data/index residency | Working set nằm trong memory hay cần disk | Warm/cold behavior |
+| Total document count | Counts per bucket/scope/collection and state | Keyspace and index scale |
+| JSON size | p50/p95/p99, min/max, compressed vs. raw | Network, decode, memory, disk I/O |
+| Schema shape | `MISSING`/`NULL` fields, nested arrays, `_class`, schema versions | Mapping, index predicates, and fetches |
+| Tenant distribution | Top tenants, long tail, hot/cold tenants | Skew, isolation, and shared resources |
+| Key distribution | Hot keys / Zipf-like skew, prefixes, random IDs | Cache hits, CAS conflicts, hotspots |
+| Field cardinality | Distinct statuses, customers/SKUs, value counts | Selectivity and index scans |
+| Filter combinations | `tenant+status+date`, branches, nulls, nested arrays | Index coverage, sorting, offsets |
+| Active/deleted/expired mix | Soft deletes, TTL/retention, tombstones | Queries and background cleanup |
+| Update frequency | Updates per key, CAS conflicts, document width | Write amplification and contention |
+| TTL distribution | Short/long lifetimes, synchronized expiry bursts | Expiration/cleanup load and caches |
+| Cross-collection relations | Order→Customer/Product, fan-out and JOINs | Query planner and fetch counts |
+| Data/index residency | Working set in RAM vs. hitting disk | Warm vs. cold behavior |
 
-### 3.2. Ví dụ hồ sơ dữ liệu giả định (để dựng benchmark)
+### 3.2. Example Hypothetical Data Profile (for Benchmark Setup)
 
 ```yaml
-# BENCHMARK SCENARIO — số liệu giả định, không phải hệ thống thật
+# BENCHMARK SCENARIO — illustrative assumptions, not a real system
 dataset:
   orders: 5000000
   customers: 600000
@@ -125,58 +125,58 @@ dataset:
     p99: 80
 ```
 
-Các con số chỉ giúp xây **một kịch bản có đặc tính rõ**. Cần thay chúng bằng phân vị/thống kê thực tế đã **ẩn danh** và được phép dùng. Với số mẫu nhỏ, p99 kích thước hoặc tenant skew dễ sai; cần lấy mẫu đủ rộng và có phân tầng theo thời gian/tenant. Không copy trực tiếp PII, thông tin thanh toán hoặc access token từ production sang test.
+These numbers merely frame a **well-specified scenario**. Replace them with actual **anonymized**, authorized production quantiles and statistics. Small samples skew size p99 and tenant skew; sample broadly across time and tenants. Never copy raw PII, payment details, or access tokens from production into tests.
 
-### 3.3. Phân bố ngẫu nhiên đều dễ làm “benchmark đẹp giả”
+### 3.3. Uniform Random Generators Produce "Falsely Pretty Benchmarks"
 
-Nếu generator tạo `tenantId` đều trên 120 tenant, mỗi tenant có gần như bằng nhau requests và documents, nó **không mô phỏng** sản phẩm có vài tenant rất lớn. Tương tự, chọn order ID đồng đều ngẫu nhiên trên toàn dataset có thể không giống cache/hot-key ratio ở thực tế.
+If a generator assigns `tenantId` uniformly across 120 tenants, every tenant receives roughly equal documents and requests—**failing to model** systems dominated by a few massive tenants. Likewise, uniform random order IDs misrepresent real cache and hot-key ratios.
 
-Để tái hiện:
+To reproduce accurately:
 
-1. Đo traffic share theo tenant/tier và theo giờ.
-2. Tạo request theo **weighted tenant distribution**, không chỉ `Random.nextInt(tenants)`.
-3. Trong mỗi tenant, chọn hot/cold keys theo histogram hoặc một phân bố lệch (ví dụ Zipf-like), nhưng **không áp đặt Zipf khi chưa có bằng chứng**.
-4. Có workload riêng cho top 1%, top 10%, median và long-tail tenant.
-5. Giữ một tập đọc lạnh từ disk và tập hot keys được đọc lặp, không chỉ chạy all-hot sau warm-up.
+1. Measure traffic shares per tenant/tier and time of day.
+2. Generate requests from a **weighted tenant distribution**, not `Random.nextInt(tenants)`.
+3. Within each tenant, pick hot/cold keys from observed histograms or a skewed curve (e.g., Zipf-like), **without blindly imposing Zipf without evidence**.
+4. Include dedicated workloads for top 1%, top 10%, median, and long-tail tenants.
+5. Keep a cold disk-resident read subset alongside repeatedly read hot keys rather than running 100% cache-hot post-warmup.
 
-### 3.4. Chọn mẫu theo thao tác, không chỉ theo bảng dữ liệu
+### 3.4. Sample by Operation Shape, Not Only by Table
 
 ```text
 KV get:
-  80% key tồn tại, 20% key không tồn tại (ví dụ tùy use case)
-  kích thước small/medium/large theo phân phối
+  80% existing keys, 20% missing keys (adjust per use case)
+  small/medium/large sizes matching distribution
 
 SQL++ list:
   filter tenant + state + createdAt
-  page1 nhiều, page100 ít, một số deep offset
-  high-selectivity vs low-selectivity filters
+  many page 1s, fewer page 100s, some deep offsets
+  high-selectivity vs. low-selectivity filters
 
 CAS update:
-  hot document nhiều writer tranh chấp
-  cold document ít conflict
+  hot documents with contending writers
+  cold documents with rare conflicts
 
 Create:
-  insert-only, duplicate/idempotent retry
-  durability đúng policy
+  insert-only, duplicate/idempotent retries
+  durability matching policy
 ```
 
-Những tỉ lệ trên là **kịch bản tham số hóa**, không mặc nhiên là traffic thật. Nếu production có hơn 99,9% GET tìm thấy thì test 20% miss sẽ đo sai mặt bằng latency/lỗi. Một benchmark đáng tin cần lưu và so các tỉ lệ với nguồn telemetry.
+These ratios are **parameterized scenario knobs**, not universal traffic defaults. If production sees 99.9% KV GET hits, testing 20% misses distorts latency and error profiles. Calibrate ratios against production telemetry.
 
-### 3.5. Dataset sau nhiều tháng hoạt động khác dataset mới seed
+### 3.5. A Months-Old Dataset Differs from a Freshly Seeded One
 
-Dữ liệu production đã trải qua:
+Production data has experienced:
 
-- Insert/update/delete, tombstone, index maintenance, fragmentation và compaction.
-- Sự khác nhau giữa `ACTIVE`, `DELETED`, TTL đã hết hạn và record tạm.
-- Document schema v1/v2, `MISSING`/`NULL`, dynamic attributes và nested arrays.
-- Rebalance, index rebuild, backup/restore và phân phối vBucket.
-- Tenant trưởng thành với lịch sử dài, không chỉ các record mới.
+- Inserts, updates, deletes, tombstones, index maintenance, fragmentation, and compaction.
+- Mixes of `ACTIVE`, `DELETED`, TTL-expired, and transient records.
+- Schema v1/v2 drift, `MISSING`/`NULL` fields, dynamic attributes, and nested arrays.
+- Rebalances, index rebuilds, backups/restores, and vBucket redistribution.
+- Mature tenants with deep histories, not just brand-new records.
 
-Do đó, ngoài dataset mới nạp, cần đo thêm một pha **steady-state aging**: mutate, delete, expire theo workload được phép; cho compaction/index maintenance chạy theo cấu hình; đo lại khi trạng thái cluster đã ổn định. Không chỉ benchmark ngay sau import khi mọi dữ liệu còn nóng trong cache.
+Therefore, beyond freshly seeded data, run a **steady-state aging phase**: mutate, delete, and expire per realistic workloads, let compaction and index maintenance run per config, and measure once the cluster stabilizes. Never benchmark solely right after bulk import when everything sits warm in memory.
 
-## 4. Topology đại diện: mô tả toàn đường đi của request
+## 4. Representative Topology: Document the Entire Request Path
 
-Trong Couchbase, **KV Get theo key** chủ yếu liên quan Data Service; **SQL++** liên quan Query Service, Index Service và Data Service tùy execution plan. Tách hay gộp service, số node, replica, AZ, disk và network có thể làm đổi hoàn toàn latency của cùng câu query.
+In Couchbase, **key-based KV Get** hits the Data Service primarily; **SQL++** traverses Query Service, Index Service, and Data Service depending on the plan. Colocating vs. separating services, node counts, replicas, AZs, disks, and networks can completely change latencies for the exact same query.
 
 ```mermaid
 flowchart LR
@@ -192,29 +192,29 @@ flowchart LR
     LOAD -->|"HTTP/gRPC"| API
 ```
 
-### 4.1. Hồ sơ topology phải ghi được tái lập
+### 4.1. Reproducible Topology Profile
 
-| Nhóm | Trường cần ghi |
+| Category | Fields to Record |
 | --- | --- |
-| Couchbase | Server version/edition, node count, service placement, bucket/scope/collection, node allocation |
-| Data Service | RAM quota, vBucket/replica count, bucket compression/eviction, disk type/IOPS |
+| Couchbase | Server version/edition, node count, service placement, bucket/scope/collection, node RAM allocation |
+| Data Service | RAM quota, vBucket/replica count, bucket compression/eviction mode, disk type/IOPS |
 | Query Service | Node count, CPU/RAM, request concurrency, service quotas, prepared-plan settings |
 | Index Service | Index node count, memory/storage, index definitions, partitions/replicas, index build state |
-| Kết nối | TLS, authentication, RTT giữa API↔server, proxy/load balancer, cross-AZ/region egress |
-| SDK | Java SDK và Spring Data versions, client count/connection reuse, timeout, retry, compression |
-| App runtime | JDK, heap/GC, CPU quota/limits, container replicas, thread pools/virtual threads/reactor usage |
-| Môi trường | VM/physical/cloud instance SKU, noisy neighbors, storage QoS, thời điểm bảo trì |
-| Dữ liệu | Total documents/bytes, working set/cache residency, TTL/deletes, index size |
-| Consistency | KV vs SQL++, query scan consistency, durability level, transaction policy |
+| Connectivity | TLS, authentication, API↔server RTT, proxies/load balancers, cross-AZ/region egress |
+| SDK | Java SDK and Spring Data versions, client count/connection reuse, timeouts, retries, compression |
+| App runtime | JDK, heap/GC, CPU quotas/limits, container replicas, thread pools / virtual threads / Reactor usage |
+| Environment | VM/bare-metal/cloud instance SKU, noisy neighbors, storage QoS, maintenance windows |
+| Data | Total documents/bytes, working set/cache residency, TTL/deletes, index footprint |
+| Consistency | KV vs. SQL++, query scan consistency, durability levels, transaction policies |
 
-**Không đồng nhất một máy chạy cả Data+Query+Index** với production phân tán qua nhiều AZ. Ngược lại, tách nhiều node trong production có thể còn nhanh hơn một node local đối với query song song nhưng có chi phí network. Không thể dự đoán hướng thay đổi chỉ từ số node.
+**Never equate a single box running Data+Query+Index** with a multi-AZ distributed production cluster. Conversely, multi-node production can sometimes outperform a single local box on parallel queries while adding network RTT. Never guess direction of change solely from node counts.
 
-### 4.2. Kịch bản topology minh họa để so sánh
+### 4.2. Illustrative Topology Spec for Comparison
 
 ```yaml
-# Giả định cho bài thực hành, không phải khuyến nghị sizing
+# Practice-exercise assumption, not a sizing recommendation
 cluster:
-  serverVersion: "điền phiên bản đã kiểm tra"
+  serverVersion: "fill in verified version"
   dataNodes: 3
   indexNodes: 2
   queryNodes: 2
@@ -223,18 +223,18 @@ cluster:
   collections: [orders, customers, products]
   replicas: 1
   tls: true
-  azLayout: "2-AZ (mô tả chính xác vị trí của từng node)"
+  azLayout: "2-AZ (document exact placement of each node)"
 application:
   instances: 4
   javaVersion: 17
-  cpuQuotaPerInstance: "điền giá trị đo"
+  cpuQuotaPerInstance: "fill in measured quota"
   sdkClientsPerInstance: 1
-  networkRttToDataP95Ms: "đo thực tế"
+  networkRttToDataP95Ms: "measure live"
 ```
 
-Đây **không phải** topology “chuẩn” của Couchbase. Với số node/replica/HA thật, phải xem service placement, failover, resource contention và yêu cầu bảo vệ dữ liệu. Một benchmark có thể chạy song song topology A (gộp) và B (tách) nhưng cần giữ **cùng dataset, workload, client placement, SLO** nếu mục tiêu là đo khác biệt topology.
+This is **not** a universal "standard" Couchbase topology. Real node/replica/HA sizing depends on service placement, failover, resource contention, and data-protection goals. A benchmark may compare Topology A (colocated) vs. B (separated) while holding **dataset, workload, client placement, and SLOs constant** when measuring topology impact.
 
-### 4.3. Replica, durability và failure domain là thành phần của cấu hình
+### 4.3. Replicas, Durability, and Failure Domains Are Part of Configuration
 
 ```java
 import com.couchbase.client.java.durability.DurabilityLevel;
@@ -244,65 +244,65 @@ collection.insert(key, document,
         insertOptions().durability(DurabilityLevel.MAJORITY));
 ```
 
-So sánh `MAJORITY` với thao tác **không durable** có thể đo một đánh đổi latency/consistency đáng kể; nhưng **không thể chọn durability yếu chỉ vì benchmark nhanh hơn** nếu business cần guarantee cao. Topology phải có replica và trạng thái cluster phù hợp mức durability; khi node bị lỗi hoặc network partition, kết quả có thể đổi.
+Comparing `MAJORITY` against **non-durable** writes measures a significant latency/consistency trade-off, **yet you cannot pick weak durability just because benchmarks look faster** if business rules demand high guarantees. Topology must support replicas and cluster health matching the durability level; under node failures or network partitions, behavior shifts.
 
-Không chỉ chạy scenario “all nodes healthy”: tối thiểu cần thử thời gian rebalance/maintenance và partial failure theo phạm vi được phép; đây là lúc retry, timeout và p99 thường trở nên đáng chú ý.
+Do not run only "all nodes healthy" scenarios: include permitted rebalance/maintenance and partial-failure tests, where retries, timeouts, and p99 really show up.
 
-## 5. Mô hình workload: đo đúng tỷ trọng API và tình huống khó
+## 5. Workload Modeling: Match API Mixes and Hard Cases
 
-### 5.1. Bản mô tả workload phải có tỷ lệ, kích thước và SLA
+### 5.1. Workload Specs Must Include Ratios, Sizes, and SLAs
 
-Một workload giả định:
+Hypothetical workload:
 
-| Operation | Tỷ trọng logical requests | Đường truy cập | Các biến cần thay đổi |
+| Operation | Share of Logical Requests | Access Path | Variables to Sweep |
 | --- | ---: | --- | --- |
-| Xem chi tiết Order | 55% | `repository.findById` → KV | Hot/cold keys, kích thước document, hit/miss |
-| Danh sách Order | 20% | SQL++ Query/Index | Selectivity, sort, page size, offset/keyset, consistency |
-| Cập nhật Order | 10% | Read + CAS `repository.save` | Số writer/key, conflict rate, document size |
-| Tạo Order | 10% | Insert-only + receipt/outbox | Durability, transaction, idempotent duplicate |
-| Báo cáo/đối soát | 5% | SQL++ aggregation hoặc export | Số row quét, khối lượng trả về, thời điểm chạy |
+| View Order detail | 55% | `repository.findById` → KV | Hot/cold keys, document sizes, hit/miss |
+| List Orders | 20% | SQL++ Query/Index | Selectivity, sort, page size, offset/keyset, consistency |
+| Update Order | 10% | Read + CAS `repository.save` | Writers/key, conflict rate, document size |
+| Create Order | 10% | Insert-only + receipt/outbox | Durability, transaction, idempotent duplicates |
+| Reports / reconciliation | 5% | SQL++ aggregation or export | Rows scanned, payload returned, schedule |
 
-Tỷ lệ **55/20/10/10/5 chỉ là kịch bản mẫu**. Trong hệ thống thật, lấy từ API/trace logs theo một giai đoạn đại diện; xem cả peak hour, ngày cuối tháng, sales campaign hoặc batch job để có **nhiều workload profiles**. Không đo riêng 100% KV GET rồi suy ra capacity của ứng dụng có 20% SQL++ và transaction.
+The **55/20/10/10/5 split is only a sample scenario**. In production, derive ratios from API/trace logs over representative periods, covering peak hours, month-end close, flash sales, and batch jobs across **multiple workload profiles**. Never benchmark 100% KV GETs and extrapolate capacity for an app carrying 20% SQL++ and transactions.
 
-### 5.2. Read/write ratio chưa đủ — phải xét hình dạng request
+### 5.2. Read/Write Ratios Alone Are Insufficient — Account for Request Shape
 
-Một `GET /orders/{id}` có thể:
+A single `GET /orders/{id}` might:
 
-- Chỉ đọc **một** Order trong KV bằng key xác định.
-- Đọc Order rồi tìm Customer/Product theo N+1 calls.
-- Truy vấn SQL++ để kiểm tra quyền/thời hạn/sort.
-- Đọc cache hit hoặc cache miss.
-- Serialize một response 2 KB hay 50 KB.
+- Read just **one** Order via KV using its known key.
+- Read Order then look up Customer/Product via N+1 calls.
+- Run SQL++ queries to check permissions, expiry, or sorting.
+- Hit or miss an application cache.
+- Serialize a 2 KB vs. 50 KB response.
 
-Mỗi phiên bản tạo chi phí khác nhau. Vì vậy **định nghĩa scenario theo logical user action** và đo thêm span riêng `repository`, `SDK`, `serialization`, `permission`, `cache`; không chỉ gọi tên endpoint.
+Each variant carries different costs. Define scenarios by **logical user action** and instrument separate spans for `repository`, `SDK`, `serialization`, `permission`, and `cache`—not just the endpoint name.
 
-Với write ratio, cần biết tỷ lệ:
+For the write ratio, break down:
 
-- `insert` mới và duplicate-key;
-- `replace` có CAS conflict;
-- `upsert` không durability hoặc durability theo policy;
-- giao dịch nhiều document (Order + Receipt + Outbox);
-- `mutateIn` chỉ sửa một path hoặc ghi cả document;
-- TTL expiry và background purge;
-- write được lặp sau timeout/idempotency.
+- Fresh `insert` vs. duplicate-key retries;
+- `replace` with CAS conflicts;
+- `upsert` without durability vs. policy-mandated durability;
+- Multi-document transactions (Order + Receipt + Outbox);
+- Single-path `mutateIn` vs. full-document writes;
+- TTL expirations and background purges;
+- Writes retried after timeouts / idempotency checks.
 
-### 5.3. Tạo các profile tải thay vì trộn mọi thứ một cách mơ hồ
+### 5.3. Build Distinct Load Profiles Instead of Blending Everything Vaguely
 
-| Profile | Dùng để trả lời | Đặc điểm |
+| Profile | Question Answered | Characteristics |
 | --- | --- | --- |
-| **Baseline** | Năng lực bình thường | Traffic mix và dữ liệu đại diện, cluster khỏe |
-| **Read-heavy** | API tra cứu chịu tải đến đâu | Tăng KV GET + list, giữ tỉ lệ hot/cold |
-| **Write-heavy** | CAS, durability và index maintenance chịu tải không | Tăng insert/replace, tranh chấp hot keys |
-| **Reporting hour** | Báo cáo có ảnh hưởng CRUD không | Aggregation/exports chạy cùng traffic tương tác |
-| **Expiry wave** | TTL burst và purge ảnh hưởng thế nào | Nhiều document đến hạn trong một cửa sổ |
-| **Tenant skew** | Tenant lớn có ảnh hưởng tenant nhỏ không | Top tenant chiếm phần lớn request |
-| **Degraded** | Hệ thống có còn đáp ứng SLO khi lỗi không | Rebalance, node failover, network RTT tăng |
+| **Baseline** | Normal capacity | Representative traffic mix and data, healthy cluster |
+| **Read-heavy** | How far do lookup APIs scale? | Increased KV GET + list traffic, fixed hot/cold ratio |
+| **Write-heavy** | Do CAS, durability, and index maintenance hold up? | Elevated insert/replace load, hot-key contention |
+| **Reporting hour** | Do reports degrade CRUD traffic? | Aggregations/exports running alongside interactive traffic |
+| **Expiry wave** | How do TTL bursts and purges impact cluster? | Many documents expiring inside one window |
+| **Tenant skew** | Does a huge tenant starve small tenants? | Top tenant drives most requests |
+| **Degraded** | Do SLOs hold under faults? | Rebalances, node failovers, elevated network RTT |
 
-Khi chọn cấu hình **cho production**, phải kiểm tra ít nhất baseline + một profile tải cao/thao tác quan trọng + kịch bản degraded/maintenance có ý nghĩa với SLA, không chỉ điểm tối đa requests/s khi tất cả thành phần khỏe.
+Before choosing configuration **for production**, validate at least Baseline + a critical peak profile + SLA-relevant degraded/maintenance scenarios—never just maximum requests/s when every component is idle-fresh.
 
-### 5.4. Bài học từ độ chọn lọc của SQL++
+### 5.4. Lessons from SQL++ Selectivity
 
-Hai truy vấn cùng cấu trúc, nhưng khác tham số có thể khác chi phí:
+Identical query structures with different parameters can differ dramatically in cost:
 
 ```sql
 SELECT META(o).id AS documentId,
@@ -316,69 +316,69 @@ ORDER BY o.created_at_ms DESC, META(o).id DESC
 LIMIT $size OFFSET $offset;
 ```
 
-Nếu tenant A có 10.000 Order ACTIVE còn tenant B có 1.000.000, cùng `LIMIT 20` nhưng query planner/index scan/cache có thể khác đáng kể. `OFFSET 500000` có thể phải xử lý rất nhiều index entries trước khi trả 20 records; đừng chỉ đo page 0.
+If Tenant A owns 10,000 ACTIVE orders while Tenant B owns 1,000,000, the same `LIMIT 20` exercises very different planner paths, index scans, and caches. `OFFSET 500000` can traverse huge numbers of index entries before returning 20 rows—never test only page 0.
 
-Tạo tập tham số **được gắn nhãn**:
+Build a **labeled parameter suite**:
 
 ```text
-Q1 = tenant nhỏ + status hiếm + page đầu
-Q2 = tenant lớn + status phổ biến + page đầu
-Q3 = tenant lớn + status phổ biến + page sâu
-Q4 = tenant lớn + khoảng ngày rộng + sort
-Q5 = tenant lớn + một số field MISSING/NULL
+Q1 = small tenant + rare status + first page
+Q2 = large tenant + common status + first page
+Q3 = large tenant + common status + deep page
+Q4 = large tenant + wide date range + sort
+Q5 = large tenant + some MISSING/NULL fields
 ```
 
-Khi benchmark một index mới, **dùng cùng bộ Q1–Q5**, cùng giá trị thời gian và cùng dữ liệu; không so index A chạy Q1 với index B chạy Q3.
+When benchmarking a new index, **run the exact same Q1–Q5 suite**, time bounds, and data; never compare Index A on Q1 against Index B on Q3.
 
-### 5.5. Đúng ngữ nghĩa trước khi so tốc độ
+### 5.5. Verify Semantic Equivalence Before Comparing Speed
 
-Các cách truy cập có thể trả **kết quả khác nhau**:
+Different access paths can return **different results**:
 
-- `repository.findById` và SDK `collection.get` đều nhắm key xác định, nhưng có thể khác entity mapping, converter, `@Version` metadata và cách xử lý `_class`.
-- Repository derived/`@Query` dùng SQL++ và có thể thêm type discriminator; raw SDK SQL++ có thể trả cả legacy documents không có `_class`.
-- `QueryScanConsistency.NOT_BOUNDED` có thể nhanh hơn `REQUEST_PLUS` nhưng có nguy cơ thấy index cũ; **không so như hai implementation tương đương** nếu SLO yêu cầu read-after-write.
-- CAS/durability levels khác nhau tạo guarantee khác nhau; giảm guarantee để đạt p99 không phải tối ưu tương đương.
-- Đường async/reactive có thể trả publisher chưa được **subscribe/consume**, khiến benchmark “đo” thời gian tạo `Mono` thay vì I/O.
+- `repository.findById` and SDK `collection.get` target an exact key, yet may differ in entity mapping, converters, `@Version` metadata, and `_class` handling.
+- Derived/`@Query` repository methods use SQL++ and may append type discriminators; raw SDK SQL++ may also match legacy documents lacking `_class`.
+- `QueryScanConsistency.NOT_BOUNDED` can beat `REQUEST_PLUS` in speed while reading stale indexes; **never treat them as equivalent** if SLOs mandate read-after-write.
+- Different CAS/durability levels offer different guarantees; weakening guarantees to cut p99 is not an apples-to-apples optimization.
+- Async/reactive paths may return an unsubscribed publisher, causing benchmarks to time `Mono` instantiation instead of actual I/O.
 
-Trước khi tính latency: xác minh **đúng tenant, đúng document ID, số row, sorting, mutation outcome và business invariants**. Chạy nhanh nhưng trả thiếu dữ liệu hoặc bỏ kiểm tra quyền không được công nhận là thắng.
+Before recording latency: verify **exact tenant isolation, document IDs, row counts, ordering, mutation outcomes, and business invariants**. Running fast while dropping rows or skipping permission checks is never a win.
 
-## 6. Dựng môi trường đo: từ seed đến steady state
+## 6. Setting Up the Test Environment: From Seeding to Steady State
 
-### 6.1. Quy trình tối thiểu
+### 6.1. Minimum Process
 
 ```mermaid
 flowchart TD
-    H["Mô tả giả thuyết & SLO"]
-    S["Snapshot/generate dataset đại diện"]
-    TOPO["Ghi topology, versions, network & indexes"]
-    SEED["Seed + hoàn thành index build"]
-    AGE["Aging/mutate/delete/TTL đến steady state"]
-    WARM["Warm-up có kiểm soát"]
-    BASE["Baseline với fixed workload"]
-    CHANGE["Đổi một cấu hình"]
-    RUN["Lặp lại benchmark cùng điều kiện"]
-    ANALYZE["So p95/p99, throughput, errors, resource"]
-    DECIDE{"Đạt SLO + tính đúng?"}
+    H["Define hypothesis & SLOs"]
+    S["Snapshot/generate representative dataset"]
+    TOPO["Record topology, versions, network & indexes"]
+    SEED["Seed + finish index builds"]
+    AGE["Age/mutate/delete/TTL to steady state"]
+    WARM["Controlled warm-up"]
+    BASE["Baseline with fixed workload"]
+    CHANGE["Change one config variable"]
+    RUN["Re-run benchmark under identical conditions"]
+    ANALYZE["Compare p95/p99, throughput, errors, resources"]
+    DECIDE{"Meets SLOs + correctness?"}
     H --> S --> TOPO --> SEED --> AGE --> WARM --> BASE --> CHANGE --> RUN --> ANALYZE --> DECIDE
-    DECIDE -->|Không| H
-    DECIDE -->|Có| REPORT["Ghi kết luận + giới hạn áp dụng"]
+    DECIDE -->|No| H
+    DECIDE -->|Yes| REPORT["Document conclusion + applicability limits"]
 ```
 
-**Không seed lúc đang đo steady-state** trừ khi seed/import chính là workload muốn đánh giá. Nếu query index còn `BUILDING`, một thử nghiệm đo “hiệu năng query” thật ra đang đo cạnh tranh tài nguyên với index builder.
+**Never seed during steady-state measurement** unless seeding/importing is itself the workload under test. If indexes are still `BUILDING`, a "query benchmark" mostly measures resource contention with index building.
 
-### 6.2. Ghi cấu hình đã cố định
+### 6.2. Lock Down Configuration Metadata
 
-Ví dụ `benchmark-manifest` cần được phiên bản hóa:
+Version a `benchmark-manifest` like:
 
 ```yaml
-# Ví dụ manifest kết quả, không phải file đã được tạo ở bước này
+# Example result manifest, not an executed artifact in this step
 scenarioId: "orders-readmix-v1"
 datasetSeed: 20261125
 datasetFingerprint: "sha256-of-generator-config-and-snapshot"
 schemaVersion: "order-v3"
-serverVersion: "ghi phiên bản thật"
-javaSdkVersion: "ghi phiên bản thật"
-springDataVersion: "ghi phiên bản thật"
+serverVersion: "record actual version"
+javaSdkVersion: "record actual version"
+springDataVersion: "record actual version"
 javaRuntime: "17, heap/GC/container limits"
 topologyId: "data3-index2-query2-2az"
 networkProfile: "API in AZ-1, RTT histogram attached"
@@ -389,8 +389,8 @@ scanConsistency: "per-query, as production"
 workloadProfile: "baseline-55-20-10-10-5"
 arrivalModel: "open-loop scheduled arrivals"
 targetOfferedRps: 300
-warmup: "điền số phút đã chạy"
-measurementWindow: "điền số phút"
+warmup: "record minutes run"
+measurementWindow: "record minutes"
 repetitions: 5
 reportArtifacts:
   - "latency-histograms"
@@ -400,11 +400,11 @@ reportArtifacts:
   - "query-explain-and-profile"
 ```
 
-Nếu kết quả không ghi rõ `serverVersion`, `topologyId`, workload và index manifest, gần như không thể giải thích vì sao lần đo sau thay đổi. **Sự tái lập quan trọng hơn một con số throughput đẹp mà không có ngữ cảnh.**
+Without `serverVersion`, `topologyId`, workload, and index manifest, explaining why future runs diverge becomes nearly impossible. **Reproducibility matters far more than an uncontextualized high throughput number.**
 
-### 6.3. Seed một phần nhỏ, rồi kiểm tra generator
+### 6.3. Seed a Small Slice First and Validate the Generator
 
-Generator cần tái lập từ seed và có khả năng tạo đúng phân phối kích thước, tenant, field null/missing và hot keys. Có thể dùng nguyên tắc:
+Generators should be seed-reproducible and emit realistic size distributions, tenants, null/missing fields, and hot keys. Example pattern:
 
 ```java
 import java.util.SplittableRandom;
@@ -426,57 +426,57 @@ public final class RepresentativeOrders {
 }
 ```
 
-Hàm này **chỉ minh họa** cách tạo phân phối lệch; các phân vị thực tế không tự bằng p50=2, p95=20, p99=80 vì phép ánh xạ có bước nhảy và random ranges. Nếu yêu cầu khớp phân vị chính xác, nên dùng histogram thực/empirical CDF và kiểm định output generator trước khi seed. Một seed cố định giúp tái lập, nhưng không thay thế nhiều seed/repetitions để kiểm tra độ ổn định.
+This function **only illustrates** skewed generation; empirical quantiles will not automatically hit p50=2, p95=20, p99=80 due to step transitions and uniform sub-ranges. To match exact quantiles, use empirical CDFs and verify generator outputs prior to full seeding. A fixed seed aids reproducibility, yet multiple seeds/repetitions remain necessary to gauge variance.
 
-**Đặc biệt:** `SplittableRandom` không thread-safe; dùng một instance per worker hoặc `split()` được quản lý, không chia một generator mutable giữa nhiều threads rồi gây data race trong benchmark. Các khóa nghiệp vụ, tenant ID và JSON payload phải được validate và **không chứa PII production chưa được phép**.
+**Important:** `SplittableRandom` is not thread-safe; give each worker its own instance or managed `.split()` rather than sharing one mutable generator across threads and causing benchmark data races. Validate all business keys, tenant IDs, and JSON payloads and **never include unauthorized production PII**.
 
-### 6.4. Xác minh dữ liệu đã tạo
+### 6.4. Verify the Generated Dataset
 
-Sau seed:
+Post-seed checks:
 
-- Đếm document theo collection, tenant, lifecycle và status.
-- Tính histogram kích thước JSON theo p50/p95/p99.
-- Kiểm tra số items nested, `MISSING`/`NULL`, số SKU/Customer distinct.
-- Kiểm tra index build hoàn tất/ONLINE và index size/fragmentation phù hợp.
-- Đo working set và data/index residency, xác nhận không vô tình all-cache trên một dataset quá nhỏ.
-- Kiểm tra TTL chưa làm biến mất 30% fixture trong lúc warm-up.
-- Chụp topology và replica health trước khi chạy.
+- Count documents per collection, tenant, lifecycle, and status.
+- Compute p50/p95/p99 JSON size histograms.
+- Check nested item counts, `MISSING`/`NULL` frequencies, and distinct SKU/Customer counts.
+- Verify all indexes finished building (`ONLINE`) with expected size and fragmentation.
+- Check working set and data/index residency so an undersized dataset does not accidentally fit 100% in RAM cache.
+- Verify TTL did not expire 30% of the fixture during warm-up.
+- Capture topology and replica health before starting runs.
 
-**Không dùng `COUNT(*)` SQL++ chưa được cho consistency phù hợp ngay sau seed để tự tin dữ liệu đã đủ.** Cần xác minh completion và index catch-up theo API/cluster state, rồi chạy query kiểm kê ở mức consistency phù hợp. Một câu `COUNT` đơn lẻ cũng không chứng minh toàn bộ phân bố field đã đúng.
+**Never rely on an unguarded `COUNT(*)` right after seeding to assume data is ready.** Verify seeding completion and index catch-up via cluster/API state, then run inventory checks with proper scan consistency. Nor does a single `COUNT` prove field distributions are accurate.
 
-### 6.5. Warm-up, steady-state và cold-start là ba phép đo khác nhau
+### 6.5. Warm-Up, Steady State, and Cold Start Are Three Separate Measurements
 
-| Giai đoạn | Mục đích | Cần quan sát |
+| Phase | Purpose | What to Observe |
 | --- | --- | --- |
-| **Cold start** | API/SDK mới khởi động, TLS/connection/setup, cache lạnh | Startup latency, first-request p99, connection storms |
-| **Warm-up** | JIT, classloading, connection pools, query plan cache, data cache hội tụ | CPU/GC/latency đang biến đổi |
-| **Steady state** | Đo khi metrics tương đối ổn định | Throughput, percentiles, errors, node resources |
-| **Soak/aging** | Phát hiện leak, GC, index/compaction, drift sau thời gian dài | Memory growth, latency drift, retry, expiry |
+| **Cold start** | Fresh API/SDK startup, TLS/connection setup, cold caches | Startup latency, first-request p99, connection storms |
+| **Warm-up** | JIT, classloading, connection pools, plan caches, data caches settle | Shifting CPU, GC, and latency |
+| **Steady state** | Measure once metrics stabilize | Throughput, percentiles, errors, node resources |
+| **Soak / aging** | Catch leaks, GC drift, index/compaction pressure over time | Memory growth, latency drift, retries, expirations |
 
-**Không bỏ cold start** nếu autoscaling hoặc rolling deploy xảy ra thường xuyên. Nhưng cũng không lấy 30 giây đầu của một JVM vừa khởi động làm bằng chứng tốc độ steady-state. Cần tách báo cáo từng giai đoạn.
+**Do not ignore cold starts** when autoscaling or rolling deploys happen frequently. Conversely, never treat the first 30 seconds of a freshly booted JVM as steady-state performance. Report each phase separately.
 
-### 6.6. Tránh benchmark tự làm nhiễu hệ thống
+### 6.6. Prevent the Benchmark Setup from Distorting the System
 
-- Load generator cần CPU/network đủ rộng; nếu generator đã 100% CPU, throughput không đo capacity database.
-- Tách tải **seed/verification** khỏi tải đo chính thức; không chạy `EXPLAIN PROFILE timings` cho mọi query trong window nếu profiling tạo overhead đáng kể.
-- Nếu monitoring scrape/tracing sample quá dày, nó có thể ảnh hưởng latency; ghi rõ mức observability overhead.
-- Không để CI builds, backups, cron compaction hoặc team khác cùng dùng cluster mà không ghi lại sự kiện.
-- Không chạy stress/failover test trên production hoặc cluster dùng chung khi chưa có quyền/phương án phục hồi; dùng môi trường đại diện, dữ liệu synthetic/anonymized, kill switch và quota an toàn.
+- Provision plenty of load-generator CPU and network; if the driver hits 100% CPU, you are not measuring database capacity.
+- Separate **seeding/verification** from measurement windows; never run `EXPLAIN`/heavy `timings` profiling on every steady-state query if profiling adds overhead.
+- Overly aggressive metric scraping or 100% trace sampling can shift latency; record instrumentation overhead.
+- Prevent concurrent CI jobs, backups, scheduled compactions, or other teams from sharing the cluster unlogged.
+- Never run stress or failover tests on production or shared clusters without authorization and recovery plans; use isolated representative environments, synthetic/anonymized data, kill switches, and safe quotas.
 
-## 7. Đo những gì: histogram end-to-end, throughput hữu ích và saturation
+## 7. What to Measure: End-to-End Histograms, Useful Throughput, and Saturation
 
-### 7.1. Không dùng trung bình latency làm kết luận chính
+### 7.1. Never Use Mean Latency as the Headline Conclusion
 
-Một API có thể trả 990 requests trong 30 ms và 10 requests mất 5 giây. Trung bình trông không quá tệ, nhưng **1% người dùng có thể chịu 5 giây**. Vì vậy:
+An API might serve 990 requests in 30 ms and 10 requests in 5 seconds. The average looks benign, yet **1% of users suffer 5-second waits**. Always:
 
-- Báo cáo ít nhất **p50, p95, p99** cho từng operation class; thêm p99.9 khi có đủ mẫu.
-- Báo cáo **histogram** hoặc dữ liệu có thể tính lại, không chỉ một giá trị trung bình.
-- Kèm **sample count** và measurement window. p99 của 100 mẫu không đủ ổn định để quyết định SLA quan trọng.
-- Đo latency **kể cả requests thất bại/timeout** trong một metric riêng; đừng loại hết lỗi rồi chỉ báo cáo p99 của những request “sống sót”.
-- Tách warm-up, steady-state, degraded; không trộn trong cùng một phân vị mà không phân nhãn.
-- Ghi cả **offered rate**, **completed goodput**, **in-flight/queue** và tỉ lệ lỗi để tránh “p99 tốt do hệ thống từ chối 70% requests”.
+- Report at least **p50, p95, p99** per operation class, plus p99.9 when sample counts justify.
+- Record **histograms** or mergeable summaries rather than just a single mean.
+- Include **sample count** and measurement window; p99 over 100 samples is far too noisy for critical SLAs.
+- Track latency **including failed/timed-out requests** in a dedicated metric—never filter out failures and report p99 solely on "survivors."
+- Separate warm-up, steady state, and degraded periods instead of mixing them into unlabeled percentiles.
+- Report **offered rate**, **completed goodput**, **in-flight/queue counts**, and error rates to expose scenarios like "low p99 achieved by rejecting 70% of requests."
 
-### 7.2. Phân biệt phép đo theo tầng
+### 7.2. Measure by Layer
 
 ```mermaid
 flowchart TB
@@ -489,7 +489,7 @@ flowchart TB
     R --> S --> A --> C --> SDK --> DB
 ```
 
-Một trace nên có:
+A trace breakdown might look like:
 
 ```text
 request_total = 270 ms
@@ -502,11 +502,11 @@ request_total = 270 ms
   response mapping + serialization = 20 ms
 ```
 
-Số liệu trên **chỉ minh họa**; không lấy tổng span con nếu spans chồng nhau một cách ngây thơ. Với reactive operations, một số thời gian **waiting/queue** không nằm trên CPU; cần đo wall-clock, active threads và in-flight operations để giải thích.
+Numbers above are **illustrative only**; never naively sum overlapping child spans. In reactive flows, **wait/queue** time often sits off-CPU; measure wall-clock time, active threads, and in-flight operations to explain delays.
 
-### 7.3. Micrometer đo logical operation tại Service
+### 7.3. Micrometer Instrumentation at the Logical Service Boundary
 
-Ví dụ đo một thao tác tìm Order bằng Spring Data:
+Example timing an Order lookup via Spring Data:
 
 ```java
 package com.example.shop.orders.application;
@@ -548,118 +548,118 @@ public class OrderReadService {
 }
 ```
 
-`OrderRepository` và `OrderNotFoundException` là kiểu do dự án định nghĩa; method **giả định** authorization tenant/resource đã được thực thi ở tầng ngoài. Trong hệ thống thật có thể đặt timer trên **toàn Service** để bao gồm authorization và mapping, rồi dùng SDK spans cho các thành phần con; ví dụ trên chủ yếu đo call repository.
+`OrderRepository` and `OrderNotFoundException` are project-defined types; the method **assumes** tenant/resource authorization already ran in an outer layer. In real systems you can wrap the **entire service** to include auth and DTO mapping, using SDK spans for inner breakdown; this snippet primarily times the repository call.
 
-**Không dùng document ID, email, raw SQL++ hoặc tenant ID không giới hạn làm tag.** Metric này chỉ là raw timer; muốn có p95/p99 ổn định cần cấu hình histogram/distribution SLO buckets phù hợp trong Micrometer/Prometheus, không mặc định mọi backend sẽ xuất percentiles. Tách `success/not_found/error` để không trộn ý nghĩa các kết quả.
+**Never tag metrics with document IDs, emails, raw SQL++, or unbounded tenant IDs.** This timer alone only records raw observations; configure appropriate Micrometer/Prometheus histogram SLO buckets to compute reliable fleet-wide p95/p99 rather than assuming every backend exports percentiles automatically. Separate `success`/`not_found`/`error` outcomes cleanly.
 
-### 7.4. Java SDK có metric/tracing riêng
+### 7.4. The Java SDK Has Its Own Metrics and Tracing
 
-Theo tài liệu Java SDK, request metrics có thể được ghi qua LoggingMeter hoặc tích hợp Micrometer/OpenTelemetry, cung cấp số requests, latency percentiles theo service/operation; request tracing/threshold logs giúp điều tra các lời gọi chậm. Các số SDK **khác** timer HTTP:
+Per Java SDK docs, request metrics can be exported via `LoggingMeter` or Micrometer/OpenTelemetry integrations, providing operation counts and latency percentiles per service/operation; request tracing and threshold logs aid slow-call investigation. SDK metrics **differ** from HTTP timers:
 
-- SDK metric đo **operation phía client/SDK**, có thể gồm internal retry và queue/dispatch, không bao gồm mọi bước Controller.
-- Server query metrics đo **Query Service execution**, không gồm toàn bộ HTTP mapping/serialization.
-- API timer đo **logical request**, có thể gọi nhiều KV/SQL++ operations.
-- Một transaction có nhiều attempts và document operations; không đồng nhất transaction p99 với KV p99.
+- SDK metrics measure **client/SDK operations**, potentially spanning internal retries and queue/dispatch waits while excluding Controller steps.
+- Server query metrics measure **Query Service execution**, excluding HTTP mapping and serialization.
+- API timers measure **logical requests**, which may invoke multiple KV or SQL++ operations.
+- Transactions involve multiple attempts and document ops—never equate transaction p99 with KV p99.
 
-So một KPI giữa các tầng cần hiểu đơn vị: SDK log có thể ghi microseconds, HTTP timer thường hiển thị seconds/milliseconds, JSON timestamps có thể là epoch milliseconds. **Không so 5.000 µs với 5.000 ms**.
+Always check units when comparing across layers: SDK logs may print microseconds, HTTP timers often report seconds/milliseconds, and JSON timestamps use epoch milliseconds. **Never confuse 5,000 µs with 5,000 ms.**
 
-Để điều tra query chậm, xem slow-operation threshold logging/orphan responses và OpenTelemetry spans; bật **sample có chủ đích** để tránh overhead cao khi benchmark. Cấu hình các exporter và sampling phải được ghi trong manifest vì chính instrumentation có thể làm đổi p99.
+To inspect slow calls, use threshold logging, orphan responses, and OpenTelemetry spans with **intentional sampling** to avoid heavy benchmark overhead. Record exporter and sampling configs in your manifest because instrumentation itself can shift p99.
 
-### 7.5. Dùng bảng đo đa chiều
+### 7.5. Use a Multi-Dimensional Diagnostic Matrix
 
-| Lớp | Metric | Dấu hiệu nghi ngờ |
+| Layer | Metrics | Warning Signals |
 | --- | --- | --- |
-| Client/load driver | Offered RPS, successful RPS, generator CPU | Driver không phát đủ tải |
-| Gateway/API | In-flight, queue, request p99, 4xx/5xx | App/gateway bão hòa |
-| JVM | CPU, heap usage, GC pause, allocation, threads | Mapping JSON/GC gây latency |
-| Reactor | Pending tasks, concurrency, backpressure, event-loop blocks | Không thật sự non-blocking |
-| SDK | Retry/timeout reasons, dispatched requests, p99 by service | Network/endpoint/queue bất ổn |
-| Data Service | Latency, ops/s, memory residency, disk I/O, replica load | KV bão hòa, cache miss |
-| Index Service | Scan throughput, queue, resident percent, index build/maintenance | Selectivity/index lag |
-| Query Service | Query p99, queue, plan cache, sort/fetch cost, active requests | Query bị nghẽn hoặc kế hoạch không tốt |
-| Cluster | Rebalance/failover, compaction, disk usage, memory quota | Nhiễu vận hành/topology |
+| Client / load driver | Offered RPS, successful RPS, generator CPU | Driver failing to generate target load |
+| Gateway / API | In-flight, queues, request p99, 4xx/5xx | App or gateway saturated |
+| JVM | CPU, heap usage, GC pauses, allocations, threads | JSON mapping or GC driving latency |
+| Reactor | Pending tasks, concurrency, backpressure, event-loop blocks | Not truly non-blocking |
+| SDK | Retry/timeout reasons, dispatched requests, p99 by service | Network, endpoint, or queue instability |
+| Data Service | Latency, ops/s, memory residency, disk I/O, replica load | KV saturated or cache misses |
+| Index Service | Scan throughput, queues, resident %, index build/maintenance | Poor selectivity or index lag |
+| Query Service | Query p99, queues, plan cache, sort/fetch cost, active requests | Query bottleneck or poor plan |
+| Cluster | Rebalance/failover, compaction, disk usage, memory quotas | Operational or topology interference |
 
-Chỉ khi biết **nút thắt nằm ở đâu** mới chọn biến cấu hình phù hợp. Ví dụ nếu p99 HTTP cao vì JSON serialization trên JVM, tăng memory quota Index Service có thể không cải thiện gì.
+Only once you know **where the bottleneck sits** can you tune the right parameter. If HTTP p99 spikes due to JVM JSON serialization, raising Index Service memory quota will fix nothing.
 
-## 8. Mô hình tạo tải: open-loop, closed-loop và coordinated omission
+## 8. Load Generation Models: Open-Loop, Closed-Loop, and Coordinated Omission
 
-### 8.1. Closed-loop dễ che giấu lúc backend chậm
+### 8.1. Closed-Loop Generators Hide Backend Slowdowns
 
-Trong mô hình closed-loop, mỗi virtual user đợi response rồi mới gửi request tiếp:
+In a closed-loop model, each virtual user waits for a response before sending the next request:
 
 ```text
 virtual user #1:
   send -> wait response -> think time -> send ...
 ```
 
-Khi backend chậm, client tự gửi ít hơn. Throughput giảm có thể làm hệ thống “dễ thở” hơn và biểu đồ latency trông ổn định, dù **người dùng đến theo thời gian thực** vẫn xếp hàng.
+When the backend slows down, clients automatically send less often. Falling throughput lets the server catch its breath, making latency graphs look stable even though **real-world users arriving by wall clock** would pile up in queues.
 
-Mô hình **open-loop/arrival-rate** gửi requests theo lịch đã chọn, ví dụ 200 requests/s, gần với nhiều workload HTTP được tạo bởi người dùng bên ngoài:
+An **open-loop / arrival-rate** model sends requests on a fixed schedule—e.g., 200 req/s—matching external user arrivals:
 
 ```text
 arrival schedule:  t=0ms, 5ms, 10ms, 15ms, ...
-responses:         có thể đến chậm và chồng lên nhau
+responses:         may lag and overlap
 ```
 
-Open-loop cũng phải có **safety cap** về in-flight/connection/queue; nếu backend quá tải, load driver không được làm sập môi trường dùng chung. Ghi **offered** và **accepted/completed** riêng.
+Open-loop generators must still enforce **safety caps** on in-flight requests, connections, and queues so an overloaded backend does not take down shared test infrastructure. Record **offered** and **accepted/completed** rates separately.
 
-### 8.2. Coordinated omission làm p99 đẹp giả
+### 8.2. Coordinated Omission Creates Artificially Pretty p99s
 
-Nếu load generator chỉ đo từ lúc **thực sự gửi** đến lúc nhận response, nó có thể bỏ qua thời gian một request **đáng lẽ phải được gửi** nhưng bị trì hoãn do thread/connection limit. Khi backend đình trệ, ít request được phát; histogram không tính đủ quãng chờ.
+If a load generator only starts timing when a request is **actually sent** until response arrival, it omits the time a request **should have been sent** yet sat delayed behind thread or connection limits. When the backend stalls, fewer requests go out and histograms miss the wait.
 
-Để giảm sai lệch:
+To reduce bias:
 
-1. Định nghĩa arrival schedule độc lập với response time.
-2. Đo **scheduled-to-complete latency** (nếu tool hỗ trợ), hoặc dùng histogram correction/phương pháp phù hợp.
-3. Ghi enqueue delay, connection wait, in-flight và số request **không được gửi đúng lịch**.
-4. Báo cáo failures/timeouts và offered load; không chỉ p99 successful responses.
-5. Kiểm thử load generator còn dư CPU/network và không tự nghẽn.
+1. Define an arrival schedule independent of response times.
+2. Measure **scheduled-to-complete latency** (where supported) or apply appropriate histogram correction.
+3. Record enqueue delays, connection waits, in-flight counts, and **missed-schedule** requests.
+4. Report failures, timeouts, and offered load—not just successful-response p99.
+5. Confirm load drivers retain spare CPU/network headroom.
 
-Không có một bộ load-driver mặc định đúng cho mọi workload. Closed-loop vẫn hữu ích để khảo sát số user đồng thời; open-loop hữu ích để xác định capacity tại **arrival rate**. Nêu rõ mô hình đang dùng và giải thích giới hạn khi so số liệu.
+No single load-driver mode fits all questions. Closed-loop helps explore fixed concurrent users; open-loop reveals capacity at **target arrival rates**. Always state the model used and its limitations.
 
-### 8.3. Little's Law để kiểm tra tính hợp lý
+### 8.3. Little's Law Sanity Checks
 
-Ở trạng thái ổn định, một gần đúng:
+In steady state, approximately:
 
 \[
 L = \lambda W
 \]
 
-Trong đó `L` là số requests trung bình đang trong hệ thống, `λ` là throughput hoàn thành/giây và `W` là **thời gian ở trong hệ thống trung bình**, bao gồm queue. Ví dụ minh họa: `λ=200/s`, `W=0.15s` thì `L≈30` in-flight requests.
+Where `L` is average requests inside the system, `λ` is completed throughput/s, and `W` is **average time inside the system** including queueing. Illustrative check: `λ=200/s`, `W=0.15s` → `L≈30` in-flight requests.
 
-Đây là **quan hệ giữa các giá trị trung bình trong hệ ổn định**, không phải công thức `concurrency = RPS × p99`. Nếu queue tăng liên tục, hệ chưa ở steady state; không được áp dụng máy móc để chọn threads theo một điểm đo transient.
+This relates **steady-state averages**—it is not `concurrency = RPS × p99`. If queues grow continuously, the system is not in steady state; never size thread pools mechanically from a transient measurement.
 
-### 8.4. Chọn các nấc tải trước khi đo
+### 8.4. Define Load Steps Before Measuring
 
 ```text
 Baseline target:      100 requests/s
 Expected production:  250 requests/s
 Peak planning:        400 requests/s
-Stress until SLO fail: nhiều nấc tăng có cap/quyền rõ
+Stress until SLO fail: controlled ascending steps with safety caps
 ```
 
-Các mức **chỉ là kịch bản**, phải thay bằng business traffic thực tế. Mỗi nấc cần warm-up thích hợp, đủ thời gian measurement để thu mẫu p99, và một khoảng nghỉ/ổn định nếu workload làm nóng cache hoặc thay đổi dữ liệu.
+These rates are **scenario placeholders**; substitute real business traffic. Each step needs proper warm-up, enough measurement time for p99 samples, and cooldown/reset if workloads warm caches or mutate state.
 
-Nếu nấc 300 requests/s có p99 vượt SLO, nấc 400 requests/s dù throughput cao hơn cũng **không phải capacity hữu ích**. Ghi nấc cuối đạt tất cả latency/error/correctness limits.
+If 300 req/s already violates the p99 SLO, 400 req/s is **not usable capacity** even if throughput is higher. Record the highest step meeting all latency, error, and correctness thresholds.
 
-### 8.5. Tránh phép thử sai vì mutation làm dataset đổi liên tục
+### 8.5. Avoid Flawed A/B Comparisons Caused by Mutating Datasets
 
-Một benchmark mix có `POST/PATCH/DELETE` khiến số lượng document, index và hot-key distribution biến đổi. Hai lần A/B chạy liên tiếp sẽ không còn cùng dữ liệu nếu không reset/clone dataset.
+A mixed `POST/PATCH/DELETE` benchmark shifts document counts, index sizes, and hot-key distributions. Running A then B back-to-back without resetting leaves B testing a different dataset.
 
-Một trong các chiến lược:
+Strategies:
 
-- Restore snapshot fixture ở đầu mỗi run.
-- Dùng **pre-generated deterministic command stream** với ID riêng và cùng outcome distribution.
-- Cho mỗi run một namespace riêng nhưng cùng phân bố và index topology.
-- Với soak test, **chấp nhận dataset drift** là đối tượng đo, nhưng không so run A/B như cùng state ban đầu.
+- Restore a clean fixture snapshot before each run.
+- Replay a **pre-generated deterministic command stream** with isolated IDs and identical outcome mixes.
+- Give each run an isolated namespace with identical distributions and index topology.
+- For soak tests, **intentionally observe dataset drift** rather than treating A and B as identical starting states.
 
-Không vô tình dùng `upsert` cho load generator “dễ reset” nếu use case production dùng insert-only/idempotent semantics. Đó là một workload khác.
+Never switch load generators from insert-only/idempotent writes to `upsert` just to make resets easier; that changes the workload itself.
 
-## 9. SQL++: đo `EXPLAIN`, Query Profile và chi phí index trước khi thêm index
+## 9. SQL++: Inspect `EXPLAIN`, Query Profiles, and Index Costs Before Adding Indexes
 
-Một index giúp query nhanh ở một tập dữ liệu không có nghĩa nó tốt khi dữ liệu tăng gấp 20 lần hoặc tenant distribution thay đổi. Hãy tìm **query plan** và xem bao nhiêu index entries/fetch/sort đã được xử lý trước khi đặt cấu hình.
+An index that speeds up a tiny dataset may fail when data grows 20x or tenant skew changes. Inspect the **query plan** and count scanned entries, fetches, and sorts before locking configuration.
 
-### 9.1. Tạo query baseline với bind parameters
+### 9.1. Parameterized Baseline Query
 
 ```sql
 SELECT META(o).id AS id,
@@ -675,9 +675,9 @@ ORDER BY o.created_at_ms DESC, META(o).id DESC
 LIMIT $pageSize;
 ```
 
-Đừng ghép `tenantId`, ngày hoặc status thành string SQL++ tùy ý. Bind parameters bảo vệ query và giúp cố định statement shape. So sánh các tham số **cùng tần suất/hình dạng** theo workload; đừng benchmark trên một tenant may mắn có 20 rows.
+Never interpolate `tenantId`, dates, or statuses into SQL++ strings. Parameter binding protects queries and stabilizes statement shapes. Test parameter sets reflecting **real frequency and selectivity**—never benchmark solely on a lucky tenant with 20 rows.
 
-### 9.2. `EXPLAIN` trước và sau khi tạo index
+### 9.2. `EXPLAIN` Before and After Index Creation
 
 ```sql
 EXPLAIN
@@ -694,16 +694,16 @@ ORDER BY o.created_at_ms DESC, META(o).id DESC
 LIMIT 20;
 ```
 
-`EXPLAIN` cho biết execution plan mà Query Service lựa chọn; đây không phải số đo end-to-end p99. Khi so:
+`EXPLAIN` shows the execution plan chosen by the Query Service, not end-to-end p99. Check:
 
-1. Kiểm tra index nào được scan, có `PrimaryScan` không.
-2. Số lượng scan/fetch dự kiến, mức độ **covering** của index.
-3. Có sort ngoài index, `OFFSET` sâu, nhiều JOIN, `UNNEST`/array operations?
-4. Có hiệu ứng `OR`, `MISSING`, `NULL` hoặc type discriminator làm predicate không phù hợp index?
-5. Liệu query phải fetch nhiều document lớn để lấy vài field?
-6. Plan có thay đổi khi tenant/status/cardinality khác nhau không?
+1. Which index is scanned, and whether `PrimaryScan` appears.
+2. Expected scan/fetch counts and whether the index **covers** the query.
+3. Out-of-index sorts, deep `OFFSET`, multiple `JOIN`s, or `UNNEST`/array operations.
+4. `OR`, `MISSING`, `NULL`, or type discriminators weakening index eligibility.
+5. Whether large documents are fetched just for a couple of fields.
+6. Whether plans shift across tenants, statuses, or cardinalities.
 
-Một index thử nghiệm:
+Candidate test index:
 
 ```sql
 CREATE INDEX ix_orders_tenant_state_status_time
@@ -715,27 +715,27 @@ ON `shop`.`sales`.`orders`(
 );
 ```
 
-Đừng tuyên bố index này **chắc chắn** cover SELECT hoặc đáp ứng toàn bộ ORDER BY gồm `META(o).id`: phải xem plan cuối và trường `total_minor` có cần fetch hay không. Có thể cần index khác hoặc thay query/pagination; mọi index mới đều tốn RAM/disk và **write maintenance**.
+Do not claim this index **definitely** covers the `SELECT` or satisfies the full `ORDER BY` including `META(o).id`: inspect the actual plan and check whether `total_minor` triggers `Fetch`. You may need another index or query/pagination change; every new index costs RAM, disk, and **write maintenance**.
 
-### 9.3. Query Profile `phases` và `timings`
+### 9.3. Query Profile `phases` and `timings`
 
-Theo tài liệu Query Service, profiling có các mức `off`, `phases`, `timings`. Trong Query Workbench hoặc REST/cbq, có thể bật profile `timings` **cho một số sample đại diện** để thấy thời gian parser, planner, scan, fetch, sort, join, aggregation và số lượng items theo operator.
+Per Query Service docs, profiling supports `off`, `phases`, and `timings`. In Query Workbench or REST/cbq, enable `timings` **on representative samples** to inspect parser, planner, scan, fetch, sort, join, and aggregation times alongside operator item counts.
 
-Điểm cần đọc:
+What to read:
 
-| Dấu hiệu profile | Giả thuyết cần kiểm chứng |
+| Profile Signal | Hypothesis to Verify |
 | --- | --- |
-| `IndexScan` xử lý rất nhiều entry | Selectivity thấp hoặc index predicate sai |
-| `Fetch` lớn | Truy vấn chưa cover hoặc SELECT nhiều field |
-| `Order`/sort tốn CPU/memory | Index không phục vụ ORDER BY, page sâu |
-| `Join` có fan-out cao | Key design/relationship/query shape chưa phù hợp |
-| Thời gian plan cao ở query động | Statement shape thay đổi, prepared-plan cache không hiệu quả |
-| Queue/waiting cao nhưng operator execution ngắn | Query Service đang quá tải hoặc concurrency config |
-| Query Service nhanh nhưng HTTP chậm | Network, mapping, serialization, retries, client queue |
+| `IndexScan` processes huge entry counts | Low selectivity or suboptimal index keys |
+| Heavy `Fetch` | Non-covering query or `SELECT` too wide |
+| `Order`/sort high CPU/memory | Index does not satisfy `ORDER BY`, or deep page |
+| High `Join` fan-out | Key design, relationship, or query shape issue |
+| High planning time on dynamic SQL++ | Shifting statement shapes hurt plan cache |
+| High queue/wait with short operators | Query Service overloaded or concurrency config |
+| Fast Query Service, slow HTTP | Network, mapping, serialization, retries, client queues |
 
-**Profiling chi tiết có overhead và có thể tạo dữ liệu profile lớn**; không bật `timings` cho mọi query trong benchmark steady-state mà không đo tác động. Có thể lưu mẫu `EXPLAIN`/profile trước và sau cấu hình, sau đó tắt profile để đo p99 production-like.
+**Detailed profiling adds overhead and large profile payloads**; never leave `timings` enabled on every steady-state benchmark query without measuring its impact. Capture `EXPLAIN`/profile samples before and after config changes, then disable profiling to measure production-like p99.
 
-Java SDK có thể trả **Query metrics trong metadata** khi bật tùy chọn tương ứng:
+The Java SDK can also return **Query metrics in metadata** when enabled:
 
 ```java
 import com.couchbase.client.java.query.QueryResult;
@@ -744,7 +744,7 @@ import static com.couchbase.client.java.query.QueryOptions.queryOptions;
 QueryResult result = cluster.query(
         sql, queryOptions().parameters(params)
                 .readonly(true).metrics(true));
-var rows = result.rowsAsObject(); // Consume để xác nhận row count.
+var rows = result.rowsAsObject(); // Consume to confirm row count.
 
 result.metaData().metrics().ifPresent(metrics -> {
     System.out.println("Query execution: "
@@ -754,9 +754,9 @@ result.metaData().metrics().ifPresent(metrics -> {
 });
 ```
 
-Trong ví dụ, `cluster`, `sql`, `params` là biến đã chuẩn bị trong adapter; không phải API Controller nhận raw SQL từ client. `executionTime` và `elapsedTime` là **thời gian phía Query Service** theo contract metadata, không thay cho timer HTTP/client end-to-end. Việc bật metrics/profiling và chi phí quan sát phải được ghi trong benchmark manifest.
+Here `cluster`, `sql`, and `params` are adapter-managed variables—never raw SQL from an API caller. `executionTime` and `elapsedTime` reflect **Query Service timings** per metadata contract and do not replace end-to-end HTTP/client timers. Record any enabled metrics/profiling overhead in the benchmark manifest.
 
-### 9.4. `NOT_BOUNDED` và `REQUEST_PLUS` không tương đương
+### 9.4. `NOT_BOUNDED` and `REQUEST_PLUS` Are Not Equivalent
 
 ```java
 import com.couchbase.client.java.query.QueryScanConsistency;
@@ -775,64 +775,64 @@ var result = cluster.query(
 );
 ```
 
-`REQUEST_PLUS` đợi secondary indexes theo kịp mutation trong phạm vi consistency contract; điều đó có thể làm query latency cao hơn `NOT_BOUNDED` khi Index Service đang lag. Nếu ứng dụng yêu cầu dữ liệu mới sau mutation, benchmark phải giữ cùng consistency **bắt buộc** khi so cấu hình.
+`REQUEST_PLUS` waits for secondary indexes to catch up per consistency contract, raising latency above `NOT_BOUNDED` during Index Service lag. When an application requires fresh post-mutation reads, benchmarks must hold that **mandatory** consistency constant across compared configurations.
 
-Một query trả dữ liệu cũ nhưng p95 thấp **không phải lựa chọn thắng** đối với nghiệp vụ cần read-your-writes. Ngược lại, các trang báo cáo có tolerance eventual consistency có thể chọn policy khác, nhưng phải nêu rõ và test tính đúng theo policy.
+A query returning stale data with low p95 is **never a winning choice** for workflows requiring read-your-writes. Conversely, reporting screens tolerating eventual consistency may pick weaker settings—provided policy and tests document it clearly.
 
-### 9.5. So truy vấn theo số row trả và công việc backend
+### 9.5. Compare Queries by Returned Rows AND Backend Work
 
-Chỉ so latency không đủ. Đối với `LIMIT 20`:
+Latency alone is insufficient. For `LIMIT 20`:
 
 ```text
 Scenario A:  scan 20 index entries   -> return 20 rows
 Scenario B:  scan 500,000 entries    -> return 20 rows
 ```
 
-Scenario B có thể nhanh khi index nằm trong cache và ít tải, nhưng rất dễ tăng p99 khi nhiều tenants/query đồng thời hoặc index phải đọc từ disk. Xem scanned entries, fetched documents, result size, sort và CPU/disk của Query/Index Service.
+Scenario B might look fast when indexes sit hot in RAM under light load, yet collapse at p99 under concurrent tenants or disk-resident scans. Track scanned entries, fetched documents, result sizes, sorts, and Query/Index CPU/disk.
 
-### 9.6. Prepared queries và `adhoc(false)`
+### 9.6. Prepared Queries and `adhoc(false)`
 
-Java SDK hỗ trợ đường prepared statement khi sử dụng `queryOptions().adhoc(false)` theo phiên bản. Prepared plans có thể giảm chi phí planning cho query lặp lại, nhưng:
+The Java SDK supports prepared-statement execution via `queryOptions().adhoc(false)` per version. Prepared plans can trim planning overhead for repeated queries, though:
 
-- Lợi ích phụ thuộc **query shape** ổn định và môi trường Query Service.
-- Dynamic SQL++ với rất nhiều tổ hợp `WHERE`/`ORDER BY` có thể sinh nhiều prepared statements.
-- Plan cache chịu ảnh hưởng DDL/index changes, Query Service topology và phiên bản.
-- Prepared plan không sửa được **index thiếu hoặc selectivity xấu**.
+- Gains depend on **stable query shapes** and Query Service environment.
+- Dynamic SQL++ with many `WHERE`/`ORDER BY` permutations fragments the plan cache.
+- Plan caches interact with DDL/index changes, Query Service topology, and versions.
+- Prepared plans cannot fix **missing indexes or poor selectivity**.
 
-Đo `adhoc(true)` và `adhoc(false)` với **cùng semantics, workload, cache/warm-up và SLO**, ghi lại plan behavior. Không bật `adhoc(false)` cho mọi query chỉ vì một truy vấn mẫu được tối ưu.
+Compare `adhoc(true)` vs. `adhoc(false)` under **identical semantics, workloads, cache/warm-up, and SLOs**, recording plan behavior. Never enable `adhoc(false)` blindly everywhere based on one tuned query.
 
-## 10. Đo chi phí ghi: CAS, durability, TTL và transaction
+## 10. Measuring Write Costs: CAS, Durability, TTL, and Transactions
 
-Các operation write khác nhau không nên gộp vào một “Couchbase write latency”:
+Distinct write operations must never be lumped into a single "Couchbase write latency":
 
-| Operation | Tác động cần đo | Chú ý tính đúng |
+| Operation | Impact to Measure | Correctness Caveat |
 | --- | --- | --- |
-| `insert` | ID generation, duplicate rate, write/index maintenance | Create-only, không dùng upsert thay thế |
-| `replace` + CAS | Read-modify-write, conflict/retry | Đọc lại và recheck domain khi conflict |
-| `upsert` | Ghi full document, CAS/expiry thay đổi | Có thể ghi đè dữ liệu hiện hữu |
-| `mutateIn` | Sub-document path update | Không mặc định nhanh hơn full replace trên mọi schema |
-| Durable write | Replication/persistence acknowledgement | Giữ mức durability theo business |
-| Multi-document transaction | Transaction coordinator, metadata, retry/commit | Đảm bảo các document cùng commit/abort |
-| TTL setting/expiry burst | Expiration metadata, cleanup/index changes | Không coi TTL là workflow business |
+| `insert` | ID generation, duplicate rate, write/index maintenance | Create-only; do not substitute `upsert` |
+| `replace` + CAS | Read-modify-write, conflicts/retries | Re-read and re-check domain rules on conflict |
+| `upsert` | Full-document write, CAS/expiry changes | Can silently overwrite existing data |
+| `mutateIn` | Sub-document path updates | Not automatically faster than full replace on all schemas |
+| Durable write | Replication/persistence acknowledgments | Keep durability aligned with business rules |
+| Multi-document transaction | Coordinator, metadata, retries/commit | Ensures documents commit or abort together |
+| TTL / expiry bursts | Expiration metadata, cleanup/index churn | Never use TTL to drive business workflows |
 
-### 10.1. Hai phép đo CAS: ít tranh chấp và key nóng
+### 10.1. Two CAS Measurements: Low Contention vs. Hot Keys
 
 ```text
-CAS-cold: mỗi worker sửa ID khác nhau
-CAS-hot:  100 workers sửa cùng 1 hoặc một nhóm ID
+CAS-cold: every worker updates a distinct ID
+CAS-hot:  100 workers update the same ID or small ID group
 ```
 
-Với CAS-hot, cần đo:
+For CAS-hot, measure:
 
-- Số conflict/1000 logical updates.
-- Số lần read-retry sau conflict.
-- Latency p95/p99 **của logical update**, không chỉ thành công cuối cùng của `replace`.
-- Throughput commit được **bao nhiêu update hợp lệ**, không phải số `save` attempts.
-- Có mất cập nhật/đổi trạng thái trái nghiệp vụ không?
+- Conflicts per 1,000 logical updates.
+- Read-retry cycles after conflicts.
+- **Logical update** p95/p99 latency—not just the final succeeding `replace`.
+- Committed **valid updates/s**—not raw `save` attempt counts.
+- Zero lost updates or invalid state transitions.
 
-Nếu chỉ đo throughput `upsert` không CAS, kết quả có thể trông nhanh nhưng **không cùng correctness contract**. Một policy retry CAS cần giới hạn attempts và budget để tránh hot key làm latency tail bùng lên.
+Measuring unguarded `upsert` throughput looks faster yet violates the **same correctness contract**. CAS retry policies need bounded attempts and latency budgets so hot keys cannot cause runaway tail latency.
 
-### 10.2. Durability nên chia thành các profile nghiệp vụ
+### 10.2. Segment Durability by Business Profile
 
 ```java
 import com.couchbase.client.java.durability.DurabilityLevel;
@@ -842,11 +842,11 @@ collection.upsert(key, body,
         upsertOptions().durability(DurabilityLevel.MAJORITY));
 ```
 
-Thử các mức durability **chỉ khi sản phẩm cho phép so sánh**. Không kết luận “`NONE` là cấu hình tốt hơn `MAJORITY`” chỉ vì latency thấp; hai mức có guarantee khác nhau. Khi benchmark, ghi số replica khả dụng, placement, disk persistence và trạng thái failover; đo `durable write` với **cùng topology**.
+Compare durability levels **only when product rules allow comparing options**. Never declare "`NONE` beats `MAJORITY`" solely on latency; they offer different survival guarantees. Record available replicas, placement, disk persistence, and failover state, benchmarking durable writes on **identical topology**.
 
-### 10.3. Transaction có nhiều lần I/O và retry nội bộ
+### 10.3. Transactions Involve Multiple I/Os and Internal Retries
 
-Tạo một Order với receipt/outbox:
+Creating an Order with receipt and outbox:
 
 ```text
 Transaction:
@@ -855,21 +855,21 @@ Transaction:
   INSERT Outbox(eventId)
 ```
 
-Không so latency của transaction này với **một** `collection.insert(order)` rồi gọi đó là sự khác biệt overhead do framework. Hai workload khác nhau về số document và guarantee.
+Never compare this transaction's latency against **one** `collection.insert(order)` and attribute the gap to framework overhead. The document counts and guarantees differ completely.
 
-Nếu muốn đo transaction overhead có kiểm soát, tạo baseline nhiều mutation riêng và transactional variant với **cùng** 3 document/size, rồi ghi rõ rằng baseline **không có atomicity**. Quyết định cuối phải tính cả hậu quả lỗi giữa các mutations, reconciliation và correctness; latency không phải yếu tố duy nhất.
+To isolate transaction overhead cleanly, compare a non-atomic multi-mutation baseline against the transactional variant across the **exact same** 3 documents/sizes, explicitly noting the baseline **lacks atomicity**. Final decisions must weigh partial-failure fallout, reconciliation, and correctness—not latency alone.
 
-### 10.4. `@Version`, expiry và index write amplification
+### 10.4. `@Version`, Expiry, and Index Write Amplification
 
-- `@Version` ánh xạ CAS metadata; chi phí chủ yếu nằm ở **đường read-modify-write và conflict/retry**, không phải một phép hash “khóa” bí ẩn trong JVM.
-- Một document có nhiều secondary indexes có thể làm write maintenance tăng. Đo write-heavy workload **trước và sau khi tạo index**, không chỉ query benefit.
-- `@Document(expiry=...)`/SDK expiry có thể làm record biến mất theo thời gian; đo đúng **trạng thái dataset** khi TTL đến hạn.
-- Một `replace` có thể reset expiry nếu không `preserveExpiry`; không thay đổi semantics retention để được latency tốt. Kiểm tra metadata expiry theo version/configuration.
-- Transaction/SDK retry khi commit ambiguous cần receipt/reconciliation; **đừng retry tạo ID mới** trong benchmark, nếu không count operations sai và dữ liệu bị nhân đôi.
+- `@Version` maps to CAS metadata; its cost stems from **read-modify-write round trips and conflict retries**, not mysterious JVM hashing.
+- Having many secondary indexes on a document amplifies write maintenance. Measure write-heavy workloads **before and after adding indexes**, not just query reads.
+- `@Document(expiry=...)` / SDK expiry expires records over time; track **active dataset state** across long runs.
+- `replace` without `preserveExpiry` can reset expiry; never alter retention semantics just for better latency. Verify expiry metadata per version/config.
+- Ambiguous commit timeouts in transactions/SDK retries need receipts/reconciliation; **never generate fresh IDs on retry** inside benchmarks, or operation counts and duplicate records skew results.
 
-### 10.5. Đừng đo chỉ “đã gửi mutation”
+### 10.5. Never Measure Only "Mutations Submitted"
 
-Một benchmark dùng asynchronous SDK có thể báo throughput cực lớn nếu đếm request khi **được submit** thay vì khi mutation được **acknowledge/commit**:
+An async SDK benchmark can boast huge throughput if it counts requests at **submission** rather than **acknowledgment/commit**:
 
 ```text
 submitted  = 50,000 mutations
@@ -878,29 +878,29 @@ timed out  = 15,000
 pending    = 3,000
 ```
 
-Thông lượng hữu ích không phải 50.000; cần đo completion, failure/ambiguous outcome và side-effect correctness. Trong transaction, thành công có nghĩa đã nhận xác nhận theo contract; nếu outcome ambiguous cần **tách loại**, không mặc định thành công/thất bại.
+Useful throughput is not 50,000; measure completions, failures/ambiguous outcomes, and side-effect correctness. In transactions, success requires commit confirmation per contract; classify ambiguous outcomes **separately** rather than assuming success or failure.
 
-## 11. Spring Data Repository, Template, SDK và Reactive: so đúng lớp trừu tượng
+## 11. Spring Data Repository, Template, SDK, and Reactive: Compare Fair Abstraction Layers
 
-Framework overhead có thể quan trọng, nhưng trước khi kết luận “Spring Data chậm”, cần chứng minh các đường đang làm **cùng thao tác I/O và cùng serialization/data mapping**.
+Framework overhead can matter, yet before claiming "Spring Data is slow," prove both paths perform **identical I/O and serialization/mapping**.
 
-### 11.1. Bảng so sánh công bằng
+### 11.1. Fair Comparison Matrix
 
-| Đường truy cập | Mẫu thao tác | Những gì phải giữ giống nhau |
+| Access Path | Operation Pattern | What Must Stay Identical |
 | --- | --- | --- |
-| SDK KV | `collection.get(id)` + decode JSON | Cùng ID, cùng field, cùng type conversion, same timeout |
-| Repository KV | `repository.findById(id)` | Cùng collection, `@Document/@Field/@Version`, type mapping |
-| Template KV | `template.findById(Entity.class).one(id)` | Cùng entity mapping và ID |
-| SDK SQL++ | `cluster.query(statement, options)` | Same WHERE, parameters, consistency, projection, row count |
-| Repository `@Query` | `@Query` mapping/projection | Cùng SQL++ semantics, type filter, result type |
-| Template Query | `findByQuery`/`QueryCriteria` | Tương đương predicate/sort/pagination/count |
-| Reactive SDK/repository | `Mono`/`Flux` consumed to completion | Cùng payload, concurrency, backpressure và timeout |
+| SDK KV | `collection.get(id)` + JSON decode | Same ID, fields, type conversions, timeout |
+| Repository KV | `repository.findById(id)` | Same collection, `@Document/@Field/@Version`, mapping |
+| Template KV | `template.findById(Entity.class).one(id)` | Same entity mapping and ID |
+| SDK SQL++ | `cluster.query(statement, options)` | Same WHERE, params, consistency, projection, row count |
+| Repository `@Query` | `@Query` mapping/projection | Same SQL++ semantics, type filter, result type |
+| Template Query | `findByQuery`/`QueryCriteria` | Equivalent predicates, sort, pagination, count |
+| Reactive SDK/repo | `Mono`/`Flux` consumed to completion | Same payload, concurrency, backpressure, timeout |
 
-**Không so** `repository.findById` (KV) với một SQL++ `SELECT *` thiếu index rồi quy kết chênh lệch cho “ORM”. Chênh lệch chủ yếu có thể đến từ **Data Service vs Query/Index Service** và query plan, không phải converter.
+**Never compare** `repository.findById` (KV) against an unindexed SQL++ `SELECT *` and blame "ORM overhead." The gap stems from **Data Service vs. Query/Index Service** and query plans, not converters.
 
-### 11.2. Đo mapping JSON và projection
+### 11.2. Measuring JSON Mapping and Projections
 
-Ví dụ entity:
+Example entity:
 
 ```java
 import org.springframework.data.annotation.Id;
@@ -918,22 +918,22 @@ public class OrderDocument {
     @Field("items") private java.util.List<OrderItemDocument> items;
     @Version private Long version;
     public OrderDocument() {}
-    // Constructor/getters/setters thực tế được lược bỏ.
+    // Actual constructors/getters/setters omitted.
 }
 ```
 
-Truy vấn danh sách chỉ cần `id,status,totalMinor`. Nếu dùng entity full document chứa hàng trăm items rồi map sang 3 field DTO, có thể tăng:
+A list query needs only `id, status, totalMinor`. Fetching full entities embedding hundreds of items only to map a 3-field DTO inflates:
 
-- Network bytes từ Data Service.
-- Số object Java được tạo/GC.
-- Thời gian converter/map nested items.
-- CPU và heap ở Spring Boot instances.
+- Network bytes from Data Service.
+- Java object allocations and GC pressure.
+- Converter and nested-item mapping CPU.
+- Spring Boot instance CPU and heap usage.
 
-Để đo projection, tạo **cùng** endpoint/authorization/pagination semantics, so `SELECT` chỉ các field cần thiết với phương án fetch entity full. Xác minh field name `@Field` mapping, `_class` discriminator và các field audit; **không cắt field cần cho permission check** rồi vô tình bỏ kiểm soát quyền.
+To benchmark projections, keep **identical** endpoints, authorization, and pagination semantics, comparing narrow `SELECT` projections against full-entity fetches. Verify `@Field` mappings, `_class` discriminators, and audit fields—**never strip fields needed for permission checks**.
 
-### 11.3. Mapping overhead có thể biến theo schema
+### 11.3. Mapping Overhead Varies with Schema Shape
 
-Đừng benchmark converter bằng một document có `items=[]` nếu production có nested arrays p99 rất lớn. Chạy:
+Do not benchmark converters with `items=[]` if production has large p99 nested arrays. Test across sizes:
 
 ```text
 Small:  1 KB,   1–2 nested items
@@ -942,18 +942,18 @@ Large:  50 KB, 80+ nested items
 Legacy: MISSING/NULL fields, schema v1
 ```
 
-Đây là các mức **ví dụ cần thay theo histogram thật**. Nếu tối ưu DTO mapping, giữ cùng chính sách handling `NULL/MISSING` và cùng dữ liệu; không làm mất field version/CAS hoặc tenant authorization.
+Replace these **sample tiers** using your real size histogram. When optimizing DTO mapping, keep `NULL`/`MISSING` semantics and data identical, without dropping `@Version`/CAS or tenant authorization.
 
-### 11.4. Reactive benchmark không được chỉ đo tạo publisher
+### 11.4. Reactive Benchmarks Must Not Time Publisher Construction Alone
 
 ```java
-// SAI: chưa làm I/O, chỉ tạo publisher.
+// WRONG: no I/O occurred, only constructed a publisher.
 long start = System.nanoTime();
 Mono<GetResult> pending = collection.reactive().get(documentId);
 long bogusLatency = System.nanoTime() - start;
 ```
 
-Phép đo đúng phải theo lifecycle thực sự:
+Measure the real subscription lifecycle instead:
 
 ```java
 import io.micrometer.core.instrument.MeterRegistry;
@@ -977,26 +977,26 @@ public Mono<GetResult> getMeasured(
 }
 ```
 
-Hàm minh họa lấy `ReactiveCollection` từ SDK và đo elapsed time của **một subscription**. `doFinally` bao gồm cả complete/error/cancel, nên phải **phân loại signal** thay vì coi `CANCEL` là thành công; với timeout/cancel mutation, server vẫn có thể commit. Không gắn raw IDs thành metric tags.
+This helper takes an SDK `ReactiveCollection` and times **one subscription**. `doFinally` fires on complete, error, or cancel, so **classify signals** rather than counting `CANCEL` as success; on timeouts or cancellations, mutations can still commit server-side. Never use raw IDs as metric tags.
 
-Khi benchmark với load generator, phải thực sự subscribe, consume kết quả, ghi outcome, giới hạn in-flight và đợi đủ terminal signals. `.block()` có thể được dùng trong một **benchmark driver blocking có chủ đích**, nhưng **không** trong WebFlux request path; dùng đúng kiểu test/client để không đo sai đặc tính reactive.
+In load generators, subscribe, consume outputs, record outcomes, bound in-flight concurrency, and await terminal signals. `.block()` may be used inside an **intentionally blocking driver**, never on a WebFlux request path; match test/client style so reactive behavior is measured faithfully.
 
-### 11.5. Synchronous và Reactive có thể thắng ở hai điều kiện khác nhau
+### 11.5. Synchronous vs. Reactive Win Under Different Conditions
 
-Reactive I/O thường hữu ích khi có nhiều operations đang chờ I/O và cần tránh giữ quá nhiều blocking threads; nhưng:
+Reactive I/O shines when many operations await I/O concurrently and blocking threads would pile up; however:
 
-- Với concurrency thấp, lợi ích có thể nhỏ hoặc bị operator/converter overhead bù trừ.
-- Với CPU-bound mapping/JSON processing, reactive không giảm chi phí CPU tự động.
-- Backpressure/in-flight limit không phù hợp có thể gây heap tăng hoặc overload SDK/Query Service.
-- Sử dụng `publishOn`/scheduler nhiều lần có context switching.
-- Blocking code trong reactive pipeline có thể làm nghẽn event-loop.
-- Thread model, JVM GC, memory và số app instances phải được ghi trong báo cáo.
+- At low concurrency, gains may be negligible or offset by operator/converter overhead.
+- On CPU-bound mapping or JSON parsing, reactive does not magically reduce CPU cost.
+- Misconfigured backpressure or in-flight limits can swell heaps or overload the SDK/Query Service.
+- Excessive `publishOn`/scheduler hops add context-switching overhead.
+- Blocking calls inside reactive pipelines stall event loops.
+- Document thread models, JVM GC, memory, and app replica counts in reports.
 
-Do vậy, thử **đường request đầy đủ** ở nhiều nấc concurrency, đo thread/heap/GC, p95/p99, throughput, error và CPU. Không dùng một microbenchmark gọi `Mono.just()` để quyết định thay tất cả `CouchbaseRepository` bằng `ReactiveCouchbaseRepository`.
+Test the **complete request path** across multiple concurrency levels, measuring threads, heap/GC, p95/p99, throughput, errors, and CPU. Never decide to replace all `CouchbaseRepository` usages with `ReactiveCouchbaseRepository` based on a `Mono.just()` microbenchmark.
 
-### 11.6. `CouchbaseTemplate`, derived query và QueryCriteria
+### 11.6. `CouchbaseTemplate`, Derived Queries, and `QueryCriteria`
 
-Một query động:
+A dynamic query:
 
 ```java
 import org.springframework.data.couchbase.core.query.Query;
@@ -1010,275 +1010,275 @@ query.addCriteria(
     QueryCriteria.where("status").is("PAID"));
 ```
 
-Ở production, `QueryCriteria`/Template có thể chuyển Java property names thành stored JSON `@Field` aliases, thêm type filter và tạo SQL++ cuối. Khi so với raw SDK SQL++, cần xem **SQL++ được sinh ra** (ẩn tham số nhạy cảm trong log), áp cùng sort, page và count; không giả định hai query tương đương vì code đều nhắc tới `status`.
+In production, `QueryCriteria`/Template translates Java property names to persisted JSON `@Field` aliases, adds type filters, and builds final SQL++. When comparing against raw SDK SQL++, inspect the **actual generated SQL++** (redacting sensitive values in logs) and match sorting, paging, and counts—never assume two queries match just because both mention `status`.
 
-**Không giữ một `Query` mutable trong singleton để tái sử dụng giữa concurrent requests.** Điều này vừa có nguy cơ rò tenant, vừa làm benchmark bị race; tạo `Query` mới mỗi invocation/subscription, cache chỉ statement/template bất biến nếu thích hợp.
+**Never reuse a mutable `Query` inside a singleton across concurrent requests.** That risks tenant data leaks and benchmark race conditions; build a fresh `Query` per invocation/subscription, caching only immutable statement templates where appropriate.
 
-## 12. Topology và network: khoanh vùng nút thắt trước khi thay tham số
+## 12. Topology and Networking: Pinpoint Bottlenecks Before Tweaking Knobs
 
-### 12.1. Khi Data Service bão hòa
+### 12.1. When the Data Service Saturates
 
-Các biểu hiện có thể bao gồm p99 KV tăng, memory residency giảm, disk I/O cao, replica/active data traffic tranh chấp và SDK timeout/retry.
+Symptoms include rising KV p99, falling memory residency, high disk I/O, active/replica traffic contention, and SDK timeouts/retries.
 
-Giả thuyết cần kiểm:
+Hypotheses to test:
 
-- Working set không còn ở memory, disk bị chạm nhiều.
-- Top hot keys/tenants tạo lưu lượng cục bộ lớn; một số partitions/node nóng.
-- Document p99 quá lớn hoặc ứng dụng fetch full JSON chỉ cần vài field.
-- Durable writes/compaction/backup đang cạnh tranh I/O.
-- Nhiều writers trên cùng key gây CAS conflict/retry.
+- Working set no longer fits in RAM, causing disk fetches.
+- Hot keys or top tenants overload specific partitions/nodes.
+- Huge p99 document sizes or full-JSON fetches when only a few fields are needed.
+- Durable writes, compaction, or backups competing for disk I/O.
+- Multiple writers contending on the same key causing CAS conflicts/retries.
 
-Đừng mặc định “tăng KV timeout” là giải pháp. Timeout cao hơn có thể chỉ giữ nhiều requests trong queue lâu hơn và làm p99 HTTP nặng hơn. Cần xem resource metrics, topology và thiết kế dữ liệu.
+Never treat "increase KV timeout" as a fix. Longer timeouts simply hold more requests in queues longer, worsening HTTP p99. Inspect resource metrics, topology, and data design.
 
-### 12.2. Khi Index Service bão hòa
+### 12.2. When the Index Service Saturates
 
-Một query có predicate không phù hợp index hoặc một workload update-heavy duy trì quá nhiều GSI có thể khiến Index Service quá tải. Hãy xem:
+Queries whose predicates mismatch indexes, or write-heavy workloads maintaining too many GSIs, overload the Index Service. Check:
 
-- Index resident percentage/working set.
-- Index scan rate, items scanned per query.
-- Index write/maintenance latency và backlog.
-- Index memory/storage pressure.
-- Index placement/replicas và tác động của rebalance.
+- Index resident percentage / working set.
+- Index scan rates and entries scanned per query.
+- Index write/maintenance latency and mutation backlog.
+- Index memory and storage pressure.
+- Index placement/replicas and rebalance impact.
 
-Đề xuất thêm composite index phải được thử dưới **write-heavy mix**; nếu chỉ đo query list một mình có thể bỏ qua chi phí của index mới trên mutations.
+Always test proposed composite indexes under a **write-heavy mix**; testing list queries alone hides mutation overhead.
 
-### 12.3. Khi Query Service bão hòa
+### 12.3. When the Query Service Saturates
 
-Query Service parse/plan/execute SQL++, điều phối IndexScan, Fetch, Sort/Join/Aggregate, rồi trả row về SDK. Nếu query execution không hiệu quả:
+Query Service parses/plans/executes SQL++, coordinates `IndexScan`, `Fetch`, `Sort`/`Join`/`Aggregate`, and streams rows to the SDK. If execution stalls:
 
-- Kiểm tra `EXPLAIN`/profile, `SELECT *`, deep `OFFSET`, `UNNEST` và fan-out JOIN.
-- Xem query concurrency, queue length, timeout và memory.
-- Đo benefit/overhead của prepared plans với statement shape đại diện.
-- Xem request consistency `REQUEST_PLUS` có chờ index catch-up không.
-- Tách reporting/batch khỏi interactive queries nếu workload tương ứng.
+- Inspect `EXPLAIN`/profiles, `SELECT *`, deep `OFFSET`, `UNNEST`, and fan-out `JOIN`s.
+- Check query concurrency, queue depth, timeouts, and memory.
+- Measure prepared-plan benefits/overhead on representative statement shapes.
+- Check whether `REQUEST_PLUS` is waiting on index catch-up.
+- Separate reporting/batch jobs from interactive queries where applicable.
 
-Tăng `queryTimeout` không giúp một query quét hàng triệu entries để trả 20 rows trở thành hiệu quả.
+Raising `queryTimeout` will not make a query scanning millions of entries for 20 rows efficient.
 
-### 12.4. Network RTT và AZ placement
+### 12.4. Network RTT and AZ Placement
 
-Đo riêng:
+Measure separately:
 
 ```text
 API -> Data Service        RTT distribution
 API -> Query Service       RTT distribution
 Query -> Index/Data        east-west traffic
-TLS handshake             cold connections
-Payload bytes             request/response size
-Cross-AZ/region            latency + egress cost
+TLS handshakes             cold connections
+Payload bytes              request/response sizes
+Cross-AZ / cross-region    latency + egress costs
 ```
 
-Chỉ đo “latency trên laptop cùng máy với Couchbase” rồi áp sang API pod ở AZ khác là sai điều kiện. TLS/connection reuse/proxy có thể ảnh hưởng first request hơn steady-state. Đo cả đường client thật và một test cùng AZ (để tách network), nhưng **không gộp** số liệu hai topology thành một benchmark.
+Measuring "latency on a laptop colocated with Couchbase" and extrapolating to API pods in another AZ is invalid. TLS, connection reuse, and proxies affect cold first requests differently from steady state. Measure both real client paths and same-AZ runs (to isolate network RTT), **never merging** two topologies into one benchmark.
 
-### 12.5. Connection/client lifecycle cũng là biến đo
+### 12.5. Connection and Client Lifecycles Are Measurement Variables Too
 
-Đối với Spring Boot, nên quản lý `Cluster`/SDK client theo lifecycle của ứng dụng và tái sử dụng connections; tạo một `Cluster.connect()` mới cho **mỗi HTTP request** có thể thêm DNS/TLS/connection bootstrap đáng kể và tăng tải lên cluster.
+In Spring Boot, let the application lifecycle manage `Cluster`/SDK clients and reuse connections; creating `Cluster.connect()` per **HTTP request** adds DNS/TLS/bootstrap overhead and stresses the cluster.
 
-Khi benchmark:
+When benchmarking:
 
-1. Ghi số JVM/app instances, số SDK clients mỗi instance.
-2. Phân biệt cold initialization với steady-state operations.
-3. Đo connection/socket count và pending operations.
-4. Thử tăng app replicas mà **không đổi client count per instance** nếu đang đo application scale-out.
-5. Khi thay network/container CPU, đừng đồng thời thay toàn bộ timeout và concurrency vì không xác định được nguyên nhân.
+1. Record JVM/app instance counts and SDK clients per instance.
+2. Separate cold initialization from steady-state operations.
+3. Measure connection/socket counts and pending operations.
+4. Scale app replicas **while holding client count per instance fixed** when testing app scale-out.
+5. When changing network or container CPU, do not simultaneously tweak all timeouts and concurrency knobs, or root causes become untraceable.
 
-### 12.6. Tách tenant ở collection/cluster có tác động tới benchmark
+### 12.6. Collection/Cluster Tenant Isolation Affects Benchmarks
 
-Shared collection với `WHERE tenant_id = ...` khác collection per tenant ở số index/keyspace, DDL, connection routing và cache locality. Để chọn mô hình multi-tenancy cần test:
+A shared collection with `WHERE tenant_id = ...` differs from per-tenant collections in index/keyspace counts, DDLs, connection routing, and cache locality. To evaluate multi-tenancy models, test:
 
-- Một tenant lớn + nhiều tenant nhỏ chạy đồng thời.
-- Query và secondary index theo mỗi mô hình.
-- Storage isolation, RBAC, tenant routing, migration/rebalance cost.
-- Admin cross-tenant report và khả năng maintain indexes.
+- One large tenant alongside many small tenants concurrently.
+- Queries and secondary indexes under each model.
+- Storage isolation, RBAC, tenant routing, and migration/rebalance costs.
+- Cross-tenant admin reports and index maintenance burden.
 
-**Không bỏ tenant predicate hoặc authorization để đạt throughput tốt hơn**. Nếu một phương án dùng credential query toàn collection nhưng không giới hạn tenant, đó là sai thiết kế chứ không phải tối ưu.
+**Never drop tenant predicates or authorization to inflate throughput.** A configuration querying an entire collection without tenant scoping is a design flaw, not an optimization.
 
-## 13. Thử nghiệm A/B có kiểm soát: từ baseline đến quyết định
+## 13. Controlled A/B Testing: From Baseline to Decision
 
-### 13.1. Chỉ thay một biến tại một thời điểm
+### 13.1. Change One Variable at a Time
 
-Giả sử muốn quyết định thêm index `ix_orders_tenant_state_status_time`. Quy trình:
+Suppose you are deciding whether to add index `ix_orders_tenant_state_status_time`. Process:
 
-1. Giữ nguyên dữ liệu seed và trạng thái index khác, topology, SDK/JVM versions, network và query statement.
-2. Chạy **A (baseline)**: hiện trạng indexes.
-3. Chạy **B**: thêm index mới, đợi build hoàn tất và hệ thống ổn định.
-4. Kiểm chứng hai lần query **trả cùng row/total/sort** trên Q1–Q5.
-5. Chạy đủ số repetitions theo kế hoạch, warm-up lại tương ứng; giữ offered load và traffic mix.
-6. Đo không chỉ query p95/p99 mà cả **write p99, index storage, CPU và memory**.
-7. Có thể chạy **A-B-A** (nếu môi trường cho phép hoàn nguyên index) để phát hiện thay đổi do cluster warming/time drift, thay vì mặc định mọi chênh lệch đều do index.
-8. Kết luận dựa trên SLO và trade-off được chấp thuận trước.
+1. Hold seed data, existing indexes, topology, SDK/JVM versions, network, and query statements fixed.
+2. Run **A (baseline)** with current indexes.
+3. Run **B** after adding the new index, waiting for build completion and stability.
+4. Verify both configurations return **identical rows, totals, and sorting** across Q1–Q5.
+5. Run planned repetitions with matched warm-up, offered load, and traffic mix.
+6. Measure not only query p95/p99, but also **write p99, index storage, CPU, and memory**.
+7. Run **A-B-A** (if index rollback is feasible) to catch cluster-warming or time-drift artifacts instead of crediting everything to the index.
+8. Decide against pre-agreed SLOs and trade-offs.
 
-Nếu trong lúc B vừa thêm index lại đồng thời tăng số Query nodes, đổi GC và tăng JVM CPU, không thể quy kết cải thiện nào đến từ **index**. Khi phải thay nhiều tham số vì phụ thuộc, mô tả đây là **một cấu hình tổ hợp** và thiết kế ma trận thí nghiệm riêng.
+If in Run B you add an index while simultaneously scaling Query nodes, changing GC, and bumping JVM CPU, you cannot credit improvements to **the index**. When coupled changes are unavoidable, treat it as a **combined configuration** and use an explicit multi-factor matrix.
 
-### 13.2. Bảng kết quả giả định để tập đọc
+### 13.2. Hypothetical Results Table for Analysis Practice
 
-**Lưu ý: TẤT CẢ con số bên dưới là tình huống giả định nhằm dạy cách phân tích; không phải kết quả đo được của bài này.**
+**Note: ALL numbers below are hypothetical scenarios for practicing analysis; they are not measured results from this lesson.**
 
-| Metric ở 300 offered RPS | A: index hiện tại | B: thêm composite index | C: thêm index + tăng query concurrency |
+| Metric at 300 Offered RPS | A: Current Index | B: Add Composite Index | C: Index + Higher Query Concurrency |
 | --- | ---: | ---: | ---: |
-| Query list p95 | 310 ms | 205 ms | 190 ms |
-| Query list p99 | 680 ms | 460 ms | 430 ms |
+| List query p95 | 310 ms | 205 ms | 190 ms |
+| List query p99 | 680 ms | 460 ms | 430 ms |
 | Write p99 (CAS + insert mix) | 300 ms | 410 ms | 620 ms |
-| Logical success rate | 99,9% | 99,9% | 99,2% |
-| Completed goodput | 299,7 RPS | 299,7 RPS | 297,6 RPS |
-| Index memory footprint | 1,0× | 1,3× | 1,3× |
-| Query CPU peak | 60% | 65% | 95% |
+| Logical success rate | 99.9% | 99.9% | 99.2% |
+| Completed goodput | 299.7 RPS | 299.7 RPS | 297.6 RPS |
+| Index memory footprint | 1.0x | 1.3x | 1.3x |
+| Peak Query CPU | 60% | 65% | 95% |
 | Data/index correctness | PASS | PASS | PASS |
 
-Giả sử **SLO query p99 dưới 700 ms**, **write p99 dưới 500 ms**, error rate dưới 0,2% và memory quota đủ cho 1,3× index footprint:
+Suppose **query p99 SLO < 700 ms**, **write p99 SLO < 500 ms**, error rate < 0.2%, and memory quota accommodates 1.3x index footprint:
 
-- **A đạt ngưỡng** nhưng có rất ít headroom query p99.
-- **B có thể là lựa chọn tốt** nếu lợi ích lặp lại ổn định trên cả Q1–Q5, profile cho thấy scan/fetch giảm và index cost nằm trong capacity.
-- **C không đạt write p99 và error budget** dù query p99 thấp hơn B. Không chọn C chỉ vì một ô metric đẹp.
+- **A passes** yet leaves minimal headroom on query p99.
+- **B looks promising** if gains repeat consistently across Q1–Q5, profiles confirm reduced scans/fetches, and index cost stays within budget.
+- **C fails write p99 and error budget** despite lower query p99 than B. Never pick C over one attractive cell.
 
-Đây là **phép suy luận có điều kiện**; không triển khai dựa trên bảng giả định. Cần dữ liệu thật, uncertainty, degraded runs và rollout guard trước khi chọn.
+This is **conditional reasoning**; never deploy based on a hypothetical table. Real measurements, uncertainty bounds, degraded tests, and rollout guards are required first.
 
-### 13.3. Không lấy trung bình của p99 từng run rồi coi là “p99 toàn bộ”
+### 13.3. Never Average Per-Run p99s and Call It "Overall p99"
 
-Ví dụ năm lần run có p99: 440, 470, 455, 520, 445 ms. Trung bình của năm số này không nhất thiết bằng p99 nếu gộp **toàn bộ samples**; phân vị **không cộng/tính trung bình tuyến tính** như latency mean.
+Suppose five runs yield p99 values: 440, 470, 455, 520, 445 ms. Their arithmetic mean does not equal the p99 of the **combined sample distribution**; percentiles **do not average linearly** like means.
 
-Quy trình báo cáo tốt:
+Sound reporting practice:
 
-- Lưu histogram/raw summary có **số mẫu** và start/end timestamp mỗi run.
-- Báo cáo median/range giữa các repetitions và có thể tính interval qua phương pháp bootstrap phù hợp; ghi điều kiện lấy mẫu.
-- Nếu gộp histograms, tính phân vị từ **phân phối gộp**, không trung bình các p99.
-- Khi workload có autocorrelation/burst, đừng giả định từng request là mẫu độc lập hoàn toàn; có thể bootstrap theo block/time-window.
-- Với p99.9 hoặc error rate rất thấp, cần nhiều requests để có đủ quan sát; thiếu mẫu phải ghi `INCONCLUSIVE`, không “làm tròn” thành chắc chắn.
+- Archive histograms/raw summaries with **sample counts** and start/end timestamps per run.
+- Report medians/ranges across repetitions and compute confidence intervals via appropriate bootstrap methods, documenting sampling rules.
+- If merging histograms, compute percentiles from the **merged distribution**, not by averaging p99s.
+- When workloads exhibit autocorrelation or bursts, avoid treating individual requests as independent; use block/time-window bootstrapping.
+- For p99.9 or very low error rates, gather sufficient requests; insufficient samples must be marked `INCONCLUSIVE`, never rounded into certainty.
 
-Không chỉ chạy một lần 60 giây và tuyên bố một thay đổi 3% là cải thiện thật nếu noise của cluster đã 5–10%.
+Never run one 60-second test and declare a 3% improvement real when cluster noise is 5–10%.
 
-### 13.4. Kiểm soát cache/warm-up drift
+### 13.4. Control Cache and Warm-Up Drift
 
-Độ nóng của cache thường thay đổi theo thứ tự chạy:
+Cache warmth often shifts with execution order:
 
 ```text
-A đầu tiên:  disk cold, plan cache cold
-B thứ hai:  data/index hot do A vừa chạy
+A first:   cold disk, cold plan cache
+B second:  warm data/index caches left by A
 ```
 
-Nếu B nhanh hơn, chưa chắc do cấu hình. Có thể:
+If B runs faster, the configuration may not be the reason. Instead:
 
-- Warm-up cả A và B đến trạng thái được định nghĩa, theo cùng script.
-- Reset/restore snapshot hoặc chọn cold-run riêng.
-- Lặp thứ tự A-B-A/B-A-B (nếu khả thi) để phát hiện drift.
-- Ghi cache residency/working set và JIT/GC metrics.
-- Tách cold start, steady state và soak thành các kết luận riêng.
+- Warm both A and B to a defined state using identical scripts.
+- Reset/restore snapshots or isolate cold-start runs.
+- Alternate A-B-A / B-A-B sequences where feasible to expose drift.
+- Record cache residency, working set, and JIT/GC metrics.
+- Separate cold-start, steady-state, and soak conclusions.
 
-**Không ngầm xóa cache production để “đo cold”**; thử nghiệm phá cache chỉ nên chạy ở môi trường được phép, với runbook.
+**Never flush production caches to "test cold starts"**; cache-clearing experiments belong strictly in authorized test environments with runbooks.
 
-### 13.5. Cấu hình thắng phải có phạm vi áp dụng
+### 13.5. Winning Configurations Must State Applicability Scope
 
-Một kết luận hoàn chỉnh có dạng:
+A complete conclusion reads like:
 
-> “Với dataset có phân bố X, topology Y, Java SDK Z, workload W ở 300–400 offered RPS, index B giảm query p99 theo histogram đo lặp và vẫn giữ write p99/error trong SLO. Kết luận áp dụng cho tenant sizes/page depth đã thử; chưa xác minh khi tenant lớn gấp 3 lần, failover kéo dài hoặc cross-region RTT tăng.”
+> "On dataset distribution X, topology Y, Java SDK Z, and workload W at 300–400 offered RPS, Index B reduced query p99 across repeated histograms while keeping write p99 and errors within SLOs. Validated for tested tenant sizes and page depths; unverified at 3x larger tenants, prolonged failovers, or elevated cross-region RTT."
 
-Đừng viết “Couchbase nhanh hơn X 4 lần” nếu chỉ đo một endpoint, một tenant, một cluster cỡ nhỏ và không kiểm tra tính tương đương semantics.
+Never claim "Couchbase is 4x faster than X" from testing one endpoint, one tenant, and a tiny cluster without verifying semantic equivalence.
 
-## 14. Đo dưới lỗi và hoạt động vận hành
+## 14. Testing Under Faults and Operational Events
 
-Production không luôn ở trạng thái ổn định lý tưởng. Ít nhất cần các tình huống được chọn **theo rủi ro thật**:
+Production does not stay in an ideal steady state. At minimum, test scenarios selected **by real operational risk**:
 
-| Kịch bản | Điều kiện mô phỏng | Metric quan trọng |
+| Scenario | Simulated Condition | Key Metrics |
 | --- | --- | --- |
-| Rolling restart của app | SDK client bootstraps, connections warm lại | Cold-start p99, connection burst, failed requests |
-| Data node unavailable (staging) | Rebalance/failover theo runbook | KV timeout/retry, durable write failures, recovery |
-| Index Service backlog | Write-heavy burst hoặc index maintenance | SQL++ `REQUEST_PLUS` wait, query p99, index lag |
-| Query node saturation | Reporting + interactive SELECT | Query queue, p99, goodput |
-| Increased network RTT | AZ/network impairment bằng fault proxy | SDK dispatch latency, timeout, retry |
-| TTL/expiry wave | Nhiều session/cache documents hết hạn | Data/index load, background cleanup lag |
-| Hot-key CAS contention | Nhiều writers cho cùng document | Conflict count, write p99, goodput |
-| Batch export/backup | Query/IO cùng thời điểm CRUD | Cross-workload interference, headroom |
-| GC pressure | Heap/allocation cao với documents lớn | JVM pause, app p99, memory |
-| Authentication/policy lookup latency | Permission store chậm | HTTP p99 vs SDK p99 |
+| App rolling restart | SDK bootstraps, connections re-warm | Cold-start p99, connection bursts, failed requests |
+| Data node unavailable (staging) | Rebalance/failover per runbook | KV timeouts/retries, durable write failures, recovery |
+| Index Service backlog | Write-heavy burst or index maintenance | SQL++ `REQUEST_PLUS` waits, query p99, index lag |
+| Query node saturation | Reporting + interactive `SELECT`s | Query queues, p99, goodput |
+| Increased network RTT | AZ/network impairment via fault proxy | SDK dispatch latency, timeouts, retries |
+| TTL / expiry wave | Mass session/cache expiration | Data/index load, background cleanup lag |
+| Hot-key CAS contention | Many writers on one document | Conflict counts, write p99, goodput |
+| Batch export / backup | Concurrent Query/I/O alongside CRUD | Cross-workload interference, headroom |
+| GC pressure | High heap/allocations with large docs | JVM pauses, app p99, memory |
+| Auth/policy store latency | Slow permission checks | HTTP p99 vs. SDK p99 |
 
-### 14.1. Stress test tìm điểm mất SLO, không phải phá cluster
+### 14.1. Stress Testing Finds Where SLOs Break, Not How to Wreck the Cluster
 
-Tăng offered load theo nấc có **trần an toàn** để tìm:
+Step up offered load under **safe ceilings** to find:
 
-- Điểm p99 vượt mục tiêu.
-- Điểm error/timeout rate tăng đột ngột.
-- Điểm queue/in-flight liên tục tăng mà goodput không tăng.
-- Nút nào/service nào đã bão hòa trước.
-- Khi giảm tải, latency và error có phục hồi hay hệ thống tiếp tục mất ổn định?
+- Where p99 crosses the SLO threshold.
+- Where error/timeout rates jump abruptly.
+- Where queues/in-flight climb without goodput gains.
+- Which node or service saturates first.
+- When load drops back down, whether latency/errors recover or stay unstable.
 
-Nếu retry storm nổ ra khi quá tải, **chỉ đo throughput đã nhận** sẽ bỏ qua amplification. Ghi internal SDK retries, logical app retries, timeout và cancellation.
+If overload triggers a retry storm, **measuring only accepted throughput** misses amplification. Track internal SDK retries, logical app retries, timeouts, and cancellations.
 
-### 14.2. Soak test phát hiện vấn đề mà 5 phút benchmark không thấy
+### 14.2. Soak Tests Reveal Issues Invisible in 5-Minute Benchmarks
 
-Một soak run đủ dài theo workload thực có thể bộc lộ:
+Sufficiently long soak runs under realistic workloads uncover:
 
-- JVM heap/GC và direct memory tăng dần.
-- Index storage/fragmentation, compaction pressure.
-- TTL cleanup backlog hoặc event/outbox backlog tăng.
-- Query plan cache/statement shapes tích lũy, leak resources.
-- SDK connections/threads tăng do tạo client không đúng lifecycle.
-- Data growth/tenant skew làm memory residency giảm.
+- Gradual JVM heap/GC and direct memory growth.
+- Index storage growth, fragmentation, and compaction pressure.
+- Growing TTL cleanup or event/outbox backlogs.
+- Plan cache or statement-shape accumulation and resource leaks.
+- SDK connection/thread leaks from mismanaged client lifecycles.
+- Falling memory residency from data growth and tenant skew.
 
-Thời lượng soak phụ thuộc chu kỳ nghiệp vụ và giới hạn môi trường: nếu job lớn nhất chạy mỗi giờ, một bài test 5 phút chưa đo được. Đặt tiêu chí dừng khi resource vượt safety threshold thay vì luôn cố chạy đủ thời gian.
+Match soak duration to business cycles and environment limits: if the heaviest hourly job runs once an hour, a 5-minute run misses it. Define safety stop thresholds when resources breach bounds rather than blindly forcing completion.
 
-### 14.3. Failover là bài test **khả năng chịu lỗi**, không phải số để tối ưu bằng cách bỏ replica
+### 14.3. Failover Tests Measure **Fault Tolerance**, Not Speed Optimized by Dropping Replicas
 
-Khi đo degraded scenario:
+When running degraded scenarios:
 
-- Ghi rõ thời điểm fault injection và phase recovery.
-- Phân biệt request đã thành công, lỗi chắc chắn và mutation **ambiguous outcome**.
-- Không sinh ID mới khi retry lệnh tạo đơn; kiểm tra receipt/transaction.
-- Đo p99 trong fault window riêng với steady-state.
-- Kiểm tra dữ liệu sau recovery: consistency, CAS/version, missing/duplicate documents.
-- Không thay đổi durability/replica count trong lúc fault test để được latency tốt hơn, trừ khi đó chính là thí nghiệm được thiết kế có đánh đổi rõ.
+- Timestamp fault injection and recovery phases clearly.
+- Distinguish succeeded requests, definitive errors, and **ambiguous mutation outcomes**.
+- Never mint fresh IDs when retrying order creation; verify receipts/transactions.
+- Measure p99 inside the fault window separately from steady state.
+- Validate data integrity post-recovery: consistency, CAS/versions, missing/duplicate docs.
+- Never drop durability or replica counts during fault tests for lower latency unless specifically studying that trade-off.
 
-**Chỉ chạy kịch bản failover/rebalance trên cluster có quyền, dữ liệu được phép phá và phương án phục hồi.** Với production, quan sát lịch sử sự cố/tracing thật có thể bổ sung cho staging mà không cần gây lỗi mới.
+**Run failover/rebalance tests strictly on authorized clusters with disposable data and recovery procedures.** For production, analyze incident history and real traces rather than injecting faults.
 
-## 15. Các anti-pattern làm benchmark “nhanh” nhưng sai
+## 15. Anti-Patterns That Make Benchmarks "Fast" Yet Wrong
 
-| Anti-pattern | Vì sao sai? | Cách sửa |
+| Anti-Pattern | Why It Is Wrong | Fix |
 | --- | --- | --- |
-| Chỉ có 1.000 document và một node local | Không đại diện working set, index, mạng | Seed đủ phân phối và topology |
-| Chỉ báo cáo avg latency | Che tail p95/p99 và timeout | Histograms, latency per operation/outcome |
-| Chỉ đo completed RPS | Không thấy backlog/drop khi offered load lớn hơn | Offered vs completed, queue và in-flight |
-| Closed-loop mà không ghi request schedule | Coordinated omission | Open-loop hoặc điều chỉnh báo cáo theo arrival |
-| So raw SDK GET với SQL++ SELECT | I/O path khác | So cùng operation/semantic, ghi layer cost |
-| Reactive benchmark không subscribe | Chỉ đo tạo publisher | Consume terminal signal, bound concurrency |
-| Thay index và tăng node cùng lúc | Không gán được nguyên nhân | A/B từng biến hoặc thiết kế factorial |
-| Index vừa BUILDING vừa chạy query test | Đo competition do index build | Chờ ONLINE, có kịch bản riêng cho build |
-| Dataset toàn keys random đều | Không phản ánh hot-key/tenant skew | Weighted distribution và histogram |
-| Bỏ tenant/auth filter để tăng tốc | Đổi correctness contract, rò dữ liệu | Giữ authorization và query tương đương |
-| So `NOT_BOUNDED` với `REQUEST_PLUS` như nhau | Consistency khác | Giữ consistency theo SLO |
-| So `insert` đơn với transaction 3 document | Số mutation/guarantee khác | So theo workload và nêu rõ trade-off |
-| Dùng `upsert` thay CAS/insert-only để thắng benchmark | Có thể mất dữ liệu hoặc tạo trùng | Bảo toàn business invariants |
-| Không tính retries/timeouts vào số liệu | Success latency “đẹp” giả | Report all outcomes/retry amplification |
-| Không reset dataset giữa A và B | A/B khác state | Snapshot, deterministic commands |
-| Không đo CPU/GC/network của load driver | Driver thành bottleneck | Capacity headroom của driver |
-| Một run 30 giây, khẳng định cải thiện 2% | Dễ do noise/randomness | Repetitions, uncertainty, A-B-A |
-| Chọn cấu hình bằng best-case max RPS | Không đáp ứng p99/error SLO | Chọn goodput tại SLO |
-| Không thử workload write-heavy sau tạo index | Bỏ qua write amplification | Mixed load trước/sau index |
-| Không thử TTL/compaction/maintenance | Thiếu thời kỳ vận hành thực | Steady/soak/degraded profiles |
+| Only 1,000 docs on one local node | Unrepresentative working set, indexes, network | Seed realistic distributions and topology |
+| Reporting only average latency | Hides p95/p99 tail and timeouts | Histograms, latency per operation/outcome |
+| Measuring only completed RPS | Hides backlogs/drops when offered load exceeds capacity | Offered vs. completed, queues, in-flight |
+| Closed-loop without recording arrival schedule | Coordinated omission | Open-loop or arrival-corrected reporting |
+| Comparing raw SDK GET against SQL++ `SELECT` | Different I/O paths | Compare identical ops/semantics; note layer costs |
+| Reactive benchmark without subscribing | Measures publisher instantiation only | Consume terminal signals; bound concurrency |
+| Changing index and adding nodes together | Confounds root cause | Isolate one variable or run factorial matrix |
+| Running query tests while index is `BUILDING` | Measures index-build contention | Wait for `ONLINE`; test builds separately |
+| Uniformly random keys everywhere | Misses hot-key/tenant skew | Weighted distributions and histograms |
+| Dropping tenant/auth filters for speed | Breaks correctness contract, leaks data | Preserve authorization and query parity |
+| Treating `NOT_BOUNDED` and `REQUEST_PLUS` alike | Different consistency guarantees | Keep consistency fixed per SLO |
+| Comparing 1 `insert` vs. 3-doc transaction | Different doc counts and guarantees | Match workload and document trade-offs |
+| Replacing CAS/insert-only with `upsert` to win | Risks lost updates or duplicates | Preserve business invariants |
+| Excluding retries/timeouts from stats | Artificially pretty success latency | Report all outcomes and retry amplification |
+| Skipping dataset resets between A and B | A and B run on different states | Restore snapshots or deterministic streams |
+| Ignoring load-driver CPU/GC/network | Driver becomes hidden bottleneck | Ensure driver capacity headroom |
+| One 30-second run claiming 2% improvement | Within noise/randomness | Repetitions, uncertainty bounds, A-B-A |
+| Picking config by peak max RPS | Violates p99/error SLOs | Pick highest goodput inside SLO |
+| Skipping write-heavy tests after adding index | Ignores write amplification | Mixed load before/after index |
+| Ignoring TTL/compaction/maintenance | Misses real operational phases | Include steady, soak, and degraded profiles |
 
-**Thước đo quan trọng:** một benchmark chỉ có giá trị quyết định nếu trả đúng data, đúng quyền, đúng durability/consistency và giữ các giới hạn SLO. Nếu không, “nhanh hơn” chỉ là **đã bỏ công việc cần làm**.
+**Crucial yardstick:** a benchmark only justifies decisions if it returns accurate data, enforces permissions, keeps durability/consistency, and stays inside SLO bounds. Otherwise, "faster" simply means **skipping required work**.
 
-## 16. Ma trận kiểm chứng: phải thử cả correctness và hiệu năng
+## 16. Verification Matrix: Test Both Correctness and Performance
 
-Chỉ có load test “200 requests/s, p95=80 ms” chưa chứng minh cấu hình đúng. Một benchmark đáng tin được bao quanh bởi **unit, integration, contract và chaos tests** để bảo đảm các phương án A/B làm cùng công việc.
+A load test reporting "200 req/s, p95 = 80 ms" alone does not prove correctness. Trustworthy benchmarks sit inside **unit, integration, contract, and chaos tests** ensuring Variants A and B perform equivalent work.
 
-### 16.1. Ma trận dữ liệu và workload
+### 16.1. Data and Workload Matrix
 
-| Trục | Giá trị cần bao phủ | Assertion |
+| Axis | Values to Cover | Assertions |
 | --- | --- | --- |
-| Document size | Small, median, p95, p99 | Row/entity mapping đúng; không bỏ field |
-| Tenant | Largest, median, long-tail | Không cross-tenant; tỉ lệ request đúng phân phối |
-| Key popularity | Hot, warm, cold | Conflict/cache hit distribution đã ghi |
-| Query selectivity | High/medium/low | `LIMIT`, row count, query plan, p99 |
-| Page depth | First, middle, deep | Sorting/pagination đúng, ghi chi phí |
-| Schema | v1/v2, `MISSING`, `NULL`, nested arrays | Converter/SQL++ semantics tương đương |
-| Lifecycle | ACTIVE, soft-deleted, TTL expired | Query/response đúng retention policy |
-| Mutation | Insert, duplicate, CAS update, hot-key | Đúng owner/version, không nhân đôi command |
-| Durability | Default và mức bắt buộc của domain | Không giả đổi guarantee để lấy latency |
-| Consistency | `NOT_BOUNDED` vs `REQUEST_PLUS` theo use case | Đúng freshness policy |
-| Service health | Healthy, index lag, rebalance/failover | Phân loại timeout/unknown, không mất dữ liệu |
-| Load | Baseline, peak, stress, soak | Goodput, p99 và error đạt/không đạt SLO |
+| Document size | Small, median, p95, p99 | Accurate row/entity mapping; no dropped fields |
+| Tenant | Largest, median, long-tail | Zero cross-tenant leaks; weighted request share |
+| Key popularity | Hot, warm, cold | Recorded conflict and cache-hit distributions |
+| Query selectivity | High / medium / low | `LIMIT`, row counts, query plan, p99 |
+| Page depth | First, middle, deep | Accurate sorting/pagination; cost recorded |
+| Schema | v1/v2, `MISSING`, `NULL`, nested arrays | Equivalent converter/SQL++ semantics |
+| Lifecycle | ACTIVE, soft-deleted, TTL-expired | Queries/responses obey retention policy |
+| Mutations | Insert, duplicate, CAS update, hot-key | Exact owner/version; no duplicated commands |
+| Durability | Default and domain-mandated levels | Never trade guarantees for latency quietly |
+| Consistency | `NOT_BOUNDED` vs. `REQUEST_PLUS` per use case | Matches freshness policy |
+| Service health | Healthy, index lag, rebalance/failover | Classify timeout/unknown; zero data loss |
+| Load | Baseline, peak, stress, soak | Goodput, p99, and errors vs. SLOs |
 
-### 16.2. Assertion tính đúng cho truy vấn hai tầng
+### 16.2. Correctness Assertions for Two-Layer Queries
 
-Ví dụ cùng một endpoint danh sách Order:
+Example for the Order list endpoint:
 
 ```text
 Expected (authoritative fixture):
@@ -1297,84 +1297,84 @@ Before recording latency:
   assert authorized tenant/resource predicates remain
 ```
 
-Nếu B trả 2 rows còn A trả 3 do type discriminator `_class` hoặc `MISSING` được xử lý khác, **không ghi B là “nhanh hơn 20%”**. Trước tiên phải làm rõ semantics và mapping tương đương.
+If B returns 2 rows while A returns 3 due to `_class` discriminators or `MISSING` handling differences, **never report B as "20% faster."** Reconcile semantics and mapping parity first.
 
-### 16.3. Assertion tính đúng cho ghi đồng thời
+### 16.3. Correctness Assertions for Concurrent Writes
 
-Một kịch bản với 50 requests cùng sửa một hot Order:
+Scenario with 50 requests concurrently editing one hot Order:
 
-- Mỗi command có `commandId` riêng và điều kiện nghiệp vụ rõ.
-- CAS conflicts được đếm; không có lost update do bỏ CAS.
-- Bounded retry không tạo event/receipt lặp lại.
-- Kết quả cuối phản ánh đúng số command **đã commit**, không phản ánh số attempts.
-- Với timeout ambiguous, kết quả vào **UNKNOWN** rồi reconciliation; không mặc định rollback.
-- Các writes không được phép về tenant/role hoặc state phải bị từ chối trước mutation.
+- Every command carries a unique `commandId` and clear business preconditions.
+- CAS conflicts are counted; zero lost updates from omitting CAS.
+- Bounded retries never produce duplicate events or receipts.
+- Final state reflects **committed** commands, not raw attempt counts.
+- On ambiguous timeouts, state moves to **UNKNOWN** for reconciliation rather than assuming rollback.
+- Unauthorized tenant/role or invalid-state writes are rejected before mutating.
 
-Đây là correctness gate trước khi so latency CAS-hot giữa các cấu hình.
+This acts as the correctness gate before comparing CAS-hot latencies across configs.
 
-### 16.4. Kiểm thử đọc theo KV và SQL++ sau mutation
+### 16.4. Testing KV and SQL++ Reads After Mutations
 
 ```text
-T0: INSERT Order K thành công qua KV.
-T1: GET K qua KV thấy document.
-T2: SELECT theo secondary index dùng NOT_BOUNDED có thể chưa thấy K.
-T3: SELECT REQUEST_PLUS hoặc read-your-writes contract thấy K
-    sau khi index bắt kịp.
+T0: INSERT Order K succeeds via KV.
+T1: GET K via KV sees the document.
+T2: Secondary-index SELECT with NOT_BOUNDED may not see K yet.
+T3: SELECT with REQUEST_PLUS or read-your-writes contract sees K
+    once the index catches up.
 ```
 
-Không coi T2 là “lỗi query cần retry 100 lần” và không coi T3 đợi index là “framework chậm không giải thích được”. Gắn kết quả vào consistency requirement và ghi chi phí. Khi test với shared cluster, cần dùng **document IDs riêng** và cleanup an toàn, tránh các câu `DELETE FROM collection` không có tenant/test prefix.
+Do not treat T2 as "a query bug needing 100 retries," nor treat T3's index wait as "unexplained framework slowness." Tie each check to its consistency contract and record the cost. On shared test clusters, use **isolated document IDs** and clean up safely—avoid un-scoped `DELETE FROM collection` statements lacking tenant/test prefixes.
 
-### 16.5. Performance regression trong CI: chọn lớp phù hợp
+### 16.5. Performance Regression in CI: Pick the Right Test Layer
 
-| Kiểu test | Chạy thường xuyên? | Mục đích |
+| Test Type | Run Frequency | Purpose |
 | --- | --- | --- |
-| Unit converter/key builder | Mỗi commit | Correctness và phân phối generator |
-| Spring Data integration trên dataset nhỏ | CI thường xuyên | Mapping/QueryCriteria/type discriminator |
-| `EXPLAIN` shape/index smoke test | Khi đổi query/index/SDK | Phát hiện full scan/unexpected sort |
-| Microbenchmark serializer/mapper | Khi sửa converter | CPU/allocation cho từng document size |
-| End-to-end load đại diện | Theo lịch/PR nhạy cảm | p95/p99, goodput, error, headroom |
-| Soak/stress/failover | Staging theo lịch/release | Capacity và resilience |
+| Unit converter / key builder | Every commit | Correctness and generator distributions |
+| Spring Data integration on small data | Regular CI | Mapping, `QueryCriteria`, type discriminators |
+| `EXPLAIN` shape / index smoke test | On query/index/SDK changes | Catch full scans and unexpected sorts |
+| Serializer/mapper microbenchmark | On converter edits | CPU/allocations across document sizes |
+| Representative end-to-end load | Scheduled / sensitive PRs | p95/p99, goodput, errors, headroom |
+| Soak / stress / failover | Scheduled staging / releases | Capacity and resilience |
 
-Không yêu cầu mỗi commit chạy một cluster đầy đủ 5 triệu document trong 3 giờ; chọn **nhiều lớp test**. Một benchmark nhỏ trong CI không chứng minh capacity production, nhưng có thể phát hiện sai mapping/query plan trước khi chạy thử nghiệm tốn kém.
+You do not need a 3-hour, 5-million-document run on every commit; build a **tiered test pyramid**. Small CI benchmarks cannot prove production capacity, yet catch broken mappings or query plans before expensive runs.
 
-## 17. Runbook: phát hiện bottleneck rồi chọn đúng thí nghiệm
+## 17. Runbook: Isolate the Bottleneck Before Picking an Experiment
 
-### 17.1. Khi API list p99 cao, xử lý theo thứ tự
+### 17.1. When List API p99 Spikes, Follow This Order
 
-1. **Xác nhận phạm vi:** cluster, tenant, giờ tải, số query, p99 sample count, error/timeouts.
-2. **Xem end-to-end trace:** thời gian nằm ở authorization, Spring Data, SDK, network, Query Service hay serialization?
-3. **Kiểm tra SQL++ thực tế:** predicate tenant/state, `OR`, `ORDER BY`, `LIMIT/OFFSET`, dynamic parameters và type filter.
-4. **Chạy `EXPLAIN`** trên tập query/tenant có selectivity đại diện.
-5. **Bật profiling có chọn lọc:** index scan, fetch, sort, plan, queue; không bật overhead nặng cho mọi query.
-6. **Đối chiếu server metrics:** Query/Index CPU, memory, index residency, disk, backlog.
-7. **Thiết kế một thay đổi:** index composite/covering, keyset pagination, projection, read-model hoặc query rewrite.
-8. **Benchmark A/B** với cùng data/workload, kiểm tra cả write p99 và index maintenance.
-9. **Đánh giá SLO và trade-off**, kể cả giá storage/memory và việc mất consistency nếu có.
-10. **Rollout có kiểm soát**, đo lại và có phương án rollback.
+1. **Confirm scope:** cluster, tenant, traffic hour, query counts, p99 sample size, errors/timeouts.
+2. **Inspect end-to-end traces:** is time spent in authorization, Spring Data, SDK, network, Query Service, or serialization?
+3. **Inspect actual SQL++:** tenant/state predicates, `OR`, `ORDER BY`, `LIMIT/OFFSET`, dynamic parameters, and type filters.
+4. **Run `EXPLAIN`** across representative queries/tenants/selectivities.
+5. **Enable targeted profiling:** check index scan, fetch, sort, plan, and queues without turning heavy overhead onto every query.
+6. **Correlate server metrics:** Query/Index CPU, memory, index residency, disk, and backlogs.
+7. **Design one change:** composite/covering index, keyset pagination, projection, read model, or query rewrite.
+8. **Run A/B benchmark** with identical data/workload, checking write p99 and index maintenance too.
+9. **Evaluate SLOs and trade-offs**, including storage/memory cost and any consistency changes.
+10. **Controlled rollout**, re-measure, and keep a rollback plan ready.
 
-Nếu profile cho thấy 80% latency nằm ở SDK network RTT, tạo thêm index có thể không giúp. Nếu Query Service chỉ mất 10 ms nhưng HTTP mất 500 ms, cần tìm bottleneck ở các tầng khác.
+If profiles show 80% of latency sits in SDK network RTT, adding another index will not help. If Query Service takes 10 ms while HTTP takes 500 ms, look at the other layers.
 
-### 17.2. Khi KV get p99 cao
+### 17.2. When KV Get p99 Spikes
 
-1. Xác minh cùng document key và kích thước JSON giữa môi trường benchmark và production.
-2. Kiểm tra client lifetime/TLS connection reuse, network RTT và SDK retries.
-3. Đo Data Service p99 theo node, CPU, memory residency, disk IOPS.
-4. So hot/cold key traffic; kiểm tra skew và tenant interference.
-5. Xem JVM JSON decode/GC nếu document p99 rất lớn.
-6. Chỉ sau khi khoanh vùng mới thử tăng resources, điều chỉnh concurrency hoặc giảm payload.
+1. Verify identical document keys and JSON sizes between benchmark and production.
+2. Check client lifecycle/TLS connection reuse, network RTT, and SDK retries.
+3. Measure Data Service p99 per node, CPU, memory residency, and disk IOPS.
+4. Compare hot vs. cold key traffic; check skew and tenant interference.
+5. Inspect JVM JSON decoding and GC if document p99 sizes are huge.
+6. Only after isolating the cause, adjust resources, tune concurrency, or trim payloads.
 
-**Không đổi đường KV get sang SQL++ SELECT chỉ vì muốn “tối ưu” mà chưa có query requirement.** Khi đã biết key, KV thường là đường phù hợp hơn vì không cần Query+Index Service; nhưng vẫn phải đo theo workflow thật.
+**Never switch a KV get path to SQL++ `SELECT` hoping to "optimize" when no query predicate is needed.** Once keys are known, KV is typically cleaner by bypassing Query and Index Services—still verify on your real workflow.
 
-### 17.3. Khi write p99 tăng sau khi thêm index
+### 17.3. When Write p99 Spikes After Adding an Index
 
-1. So write throughput/p99 trước và sau DDL.
-2. Xem Index Service maintenance, memory/disk pressure.
-3. Kiểm tra số index thật sự dùng bởi read queries; có index dư/overlap?
-4. Đo CAS conflict, durable write latency và transaction timing; không quy mọi thứ cho index.
-5. Tách write-heavy và mixed workload, xem liệu tenant hot key làm contention.
-6. Quyết định **giữ/đổi/xóa index** dựa trên tổng SLO, không chỉ một query.
+1. Compare write throughput and p99 before and after the DDL change.
+2. Inspect Index Service maintenance load and memory/disk pressure.
+3. Audit which indexes read queries actually use; look for redundant or overlapping indexes.
+4. Measure CAS conflicts, durable write latencies, and transaction timings rather than blaming everything on indexes.
+5. Separate write-heavy and mixed workloads; check if hot tenant keys cause contention.
+6. Decide to **keep, modify, or drop the index** based on aggregate SLOs—not one query.
 
-### 17.4. Khi throughput tăng nhưng error rate tăng
+### 17.4. When Throughput Rises Yet Error Rates Climb
 
 ```text
 Offered: 500 requests/s
@@ -1383,124 +1383,124 @@ Timed out / rejected: 150 requests/s
 Mean success latency: 60 ms
 ```
 
-Một dashboard chỉ hiển thị mean success latency có thể tạo ảo giác “vẫn nhanh”. Thực tế **30% requests không được phục vụ thành công**. Cần giảm offered rate/giới hạn concurrency, tìm saturation, xem retry token/circuit breaker và capacity tại mức **đạt SLO**, thay vì gọi 500 là throughput thành công.
+A dashboard showing only mean success latency creates the illusion that "it's still fast." In reality **30% of requests failed**. Lower offered rates / cap concurrency, locate saturation, check retry tokens and circuit breakers, and measure capacity at the level **meeting SLOs** instead of calling 500 successful throughput.
 
-### 17.5. Cách nhận biết kết luận chưa đủ dữ liệu
+### 17.5. Recognizing Inconclusive Results
 
-Đánh dấu `INCONCLUSIVE` khi:
+Mark results `INCONCLUSIVE` whenever:
 
-- Không biết phiên bản server/SDK/index/topology.
-- Load driver đã bão hòa hoặc có request bị bỏ qua mà không đo.
-- A và B dùng datasets/semantics khác nhau.
-- Không đủ mẫu để ước lượng p99/p99.9.
-- Benchmark run bị tác động bởi backup/rebalance không được ghi log.
-- Không có metric errors/timeouts/unknown transactions.
-- Sự cải thiện nằm trong noise giữa các repetitions.
-- Chưa đo workload write-heavy/degraded tương ứng với thay đổi.
+- Server, SDK, index, or topology versions are unknown.
+- Load drivers saturated or omitted stalled requests without measurement.
+- Variants A and B used different datasets or semantics.
+- Sample counts are too small to estimate p99/p99.9.
+- Unlogged backups or rebalances interfered during the run.
+- Error, timeout, or unknown-transaction metrics were not recorded.
+- Measured differences fall inside inter-run noise.
+- Required write-heavy or degraded workloads were not tested alongside the change.
 
-Một kết luận “chưa đủ chứng cứ” **tốt hơn** triển khai cấu hình chưa được kiểm chứng lên dữ liệu thật.
+An "inconclusive" verdict is **far safer** than shipping an unverified config onto live data.
 
-## 18. Checklist trước khi chọn cấu hình dựa trên benchmark
+## 18. Pre-Decision Benchmark Checklist
 
-### 18.1. Mục tiêu và tính đúng
+### 18.1. Goals and Correctness
 
-1. Đã viết rõ câu hỏi ra quyết định và giả thuyết có thể bác bỏ?
-2. Có SLO về p95/p99, goodput, error rate và durability/consistency?
-3. Có tách latency end-to-end khỏi SDK/Query Service latency?
-4. Cùng một query/operation giữa A và B trả **cùng dữ liệu, quyền và sorting**?
-5. Có giữ tenant/resource authorization, CAS, idempotency, TTL và transaction guarantees?
-6. Có phân loại outcome `SUCCESS`, `FAILED`, `TIMEOUT`, `UNKNOWN`?
+1. Are the decision question and falsifiable hypothesis stated clearly?
+2. Are SLOs defined for p95/p99, goodput, error rates, and durability/consistency?
+3. Are end-to-end latencies separated from SDK/Query Service latencies?
+4. Do the same queries/operations in A and B return **identical data, permissions, and sorting**?
+5. Are tenant/resource authorization, CAS, idempotency, TTL, and transaction guarantees preserved?
+6. Are outcomes classified into `SUCCESS`, `FAILED`, `TIMEOUT`, and `UNKNOWN`?
 
-### 18.2. Dữ liệu đại diện
+### 18.2. Representative Data
 
-1. Dataset có số document/bytes và **phân vị kích thước JSON** đã đo?
-2. Có tenant/key skew, hot/cold key working set, field cardinality/selectivity?
-3. Có nested arrays, `MISSING`/`NULL`, schema version, soft delete/TTL phân phối thực?
-4. Có tỷ lệ create/update/CAS conflict/durable writes/transaction tương ứng production?
-5. Dataset đã qua pha aging/maintenance nếu production không phải freshly seeded?
-6. Dữ liệu test được phép sử dụng, đã anonymize/synthesize; không lộ PII?
-7. Generator/snapshot có seed/fingerprint và kiểm định phân bố?
+1. Does the dataset have measured document/byte counts and **JSON size quantiles**?
+2. Does it include tenant/key skew, hot/cold working sets, and field cardinality/selectivity?
+3. Does it reflect realistic nested arrays, `MISSING`/`NULL`, schema versions, soft deletes, and TTL?
+4. Do create/update/CAS-conflict/durable-write/transaction ratios mirror production?
+5. Has the dataset undergone aging/maintenance if production is not freshly seeded?
+6. Is test data authorized, anonymized/synthetic, and free of leaked PII?
+7. Do generators/snapshots record seeds, fingerprints, and validated distributions?
 
-### 18.3. Topology và môi trường
+### 18.3. Topology and Environment
 
-1. Đã ghi server/SDK/Spring Data/JDK versions và dependency BOM?
-2. Đã ghi Data/Index/Query nodes, replica, service placement, AZ, disk, RAM/CPU?
-3. Đã ghi bucket/scope/collection, index manifest, build state và quotas?
-4. Có RTT histogram, TLS/proxy/connection reuse và vị trí load driver?
-5. Có JVM heap/GC/container limits, số app replicas và in-flight concurrency?
-6. SDK client lifecycle ổn định, không tạo connection per request?
-7. Có kiểm tra load generator không thành bottleneck?
-8. Có phân tách network/topology change khỏi index/query change trong thí nghiệm?
+1. Are Server, SDK, Spring Data, JDK versions, and dependency BOMs documented?
+2. Are Data/Index/Query nodes, replicas, service placements, AZs, disks, and RAM/CPU documented?
+3. Are bucket/scope/collection, index manifests, build states, and quotas documented?
+4. Are RTT histograms, TLS/proxies, connection reuse, and load-driver placement recorded?
+5. Are JVM heap/GC, container limits, app replicas, and in-flight concurrency recorded?
+6. Are SDK client lifecycles stable without opening connections per request?
+7. Was the load generator verified not to be the bottleneck?
+8. Were network/topology changes isolated from index/query changes across experiments?
 
-### 18.4. Phương pháp tạo tải và đo
+### 18.4. Load Generation and Measurement
 
-1. Có kịch bản workload mix và **per-operation** results, không chỉ tổng RPS?
-2. Có offered vs accepted/completed throughput, drop, timeout, retry?
-3. Có phân biệt open-loop vs closed-loop, kiểm soát coordinated omission?
-4. Có cold start, warm-up, steady-state, soak và degraded profiles?
-5. Có p50/p95/p99/histograms cùng sample counts và repetition IDs?
-6. Có ghi server/app/SDK metrics/traces, `EXPLAIN` và selective query profile?
-7. Có hạn an toàn cho concurrency/fault injection/cleanup?
-8. Có chừa headroom và kiểm tra latency drift dưới load peak?
+1. Are workload mixes and **per-operation** metrics reported, not just total RPS?
+2. Are offered vs. accepted/completed throughput, drops, timeouts, and retries tracked?
+3. Are open-loop vs. closed-loop models distinguished with coordinated-omission controls?
+4. Are cold-start, warm-up, steady-state, soak, and degraded profiles covered?
+5. Are p50/p95/p99 histograms recorded with sample counts and repetition IDs?
+6. Are server/app/SDK metrics, traces, `EXPLAIN`, and selective query profiles archived?
+7. Are safety caps in place for concurrency, fault injection, and cleanup?
+8. Was capacity headroom checked alongside latency drift at peak load?
 
-### 18.5. So sánh và nghiệm thu
+### 18.5. Comparison and Sign-Off
 
-1. A/B chỉ thay một biến hoặc đã mô tả thí nghiệm nhiều biến?
-2. Các runs có cùng dataset/command stream, order/warm-up ổn định?
-3. Có lặp lại và báo uncertainty/noise, không chỉ so hai số p99?
-4. Có xét **write/index maintenance** khi read index nhanh hơn?
-5. Có kiểm tra chi phí CPU/RAM/storage/network của cấu hình thắng?
-6. Có thử degraded/maintenance theo SLA nếu áp dụng production?
-7. Có test correctness gate và failure/ambiguous outcomes trước khi xét performance?
-8. Kết luận có ghi rõ phạm vi áp dụng, giới hạn chưa thử và rollback plan?
+1. Did A/B vary only one variable, or is a multi-variable design explicitly documented?
+2. Did runs share identical datasets/command streams, ordering, and warm-ups?
+3. Were runs repeated with uncertainty/noise reported rather than comparing two single p99 numbers?
+4. Was **write/index maintenance** measured when read indexes got faster?
+5. Were CPU, RAM, storage, and network costs of the winning configuration verified?
+6. Were SLA-relevant degraded/maintenance scenarios tested before production rollout?
+7. Did correctness gates and failure/ambiguous-outcome tests pass before evaluating speed?
+8. Does the conclusion document applicability scope, untested bounds, and rollback plans?
 
-## 19. Bài tập thực hành
+## 19. Practice Exercises
 
-### Bài 1 — Đặt SLO có ý nghĩa
+### Exercise 1 — Set Meaningful SLOs
 
-Một API tìm kiếm Order có average latency 40 ms nhưng p99 2,5 giây và 2% timeout. Product yêu cầu “nhanh hơn”. Hãy viết ba SLO/KPI đo được và giải thích vì sao average không đủ.
+An Order search API averages 40 ms latency yet hits 2.5 seconds at p99 with 2% timeouts. Product asks to "make it faster." Write three measurable SLOs/KPIs and explain why average latency is insufficient.
 
-**Gợi ý:** p95/p99 end-to-end theo workload, completed goodput/error rate ở peak offered load, correctness/consistency. Báo cáo timeout riêng, không loại hết requests lỗi khỏi histogram.
+**Hint:** workload-specific end-to-end p95/p99, completed goodput/error rate at peak offered load, correctness/consistency. Report timeouts explicitly rather than stripping failed requests from histograms.
 
-### Bài 2 — Dataset 5 triệu Order có đại diện chưa?
+### Exercise 2 — Is a 5-Million-Order Dataset Representative?
 
-Hai dataset cùng có 5 triệu Order. Dataset A mỗi document 1 KB và tenant/key phân bố đều; dataset B có document từ 0,5 đến 50 KB và 10% tenant nhận 70% traffic. Tại sao kết quả KV p99 và Query p99 có thể khác dù cùng số document? Đề xuất ít nhất sáu thuộc tính cần ghi trong dataset manifest.
+Two datasets each hold 5 million Orders. Dataset A has uniform 1 KB documents and even tenant/key distribution; Dataset B spans 0.5 to 50 KB with 10% of tenants driving 70% of traffic. Why can KV p99 and Query p99 diverge despite identical row counts? List at least six attributes to record in the dataset manifest.
 
-### Bài 3 — Topology Data/Query/Index
+### Exercise 3 — Data/Query/Index Topology
 
-Một benchmark chạy trên một node Data+Query+Index. Production có 3 Data nodes, 2 Query nodes, 2 Index nodes và ứng dụng ở AZ khác. Hãy liệt kê những chênh lệch khiến benchmark không chuyển thẳng được, rồi đề xuất topology thử lại.
+A benchmark runs on a single combined Data+Query+Index node. Production runs 3 Data nodes, 2 Query nodes, and 2 Index nodes with apps in a separate AZ. List the gaps preventing direct extrapolation and propose a test topology.
 
-**Đáp án gợi ý:** khác network RTT/east-west traffic, disk/I/O, memory/index residency, replica, service placement, TLS, concurrency và failover. Cần ghi cấu hình riêng từng node/service; không kết luận hướng cải thiện nếu chưa đo.
+**Suggested answer:** differences in network RTT / east-west traffic, disk I/O, memory/index residency, replicas, service placement, TLS, concurrency, and failovers. Document every node/service spec; never assume improvement direction without measuring.
 
-### Bài 4 — Độ chọn lọc của tenant
+### Exercise 4 — Tenant Selectivity
 
-Query `WHERE tenant_id=$t AND status="PAID" ORDER BY created_at_ms DESC LIMIT 20` có p95 tốt ở tenant nhỏ nhưng p99 xấu ở tenant lớn. Hãy dùng `EXPLAIN`/profiling để xác định index scan, fetch và sort. Thiết kế Q1–Q4 với các tenant và page depths khác nhau.
+`WHERE tenant_id=$t AND status="PAID" ORDER BY created_at_ms DESC LIMIT 20` shows good p95 for small tenants yet poor p99 for large tenants. Use `EXPLAIN`/profiling to inspect index scans, fetches, and sorts. Design Q1–Q4 covering varied tenants and page depths.
 
-### Bài 5 — Chọn index không chỉ từ read latency
+### Exercise 5 — Choosing Indexes Beyond Read Latency
 
-Sau khi thêm composite index, query p99 giảm từ 650 ms xuống 400 ms, nhưng write p99 tăng từ 280 ms lên 580 ms; SLO write p99 dưới 500 ms. Có nên triển khai index không? Hãy đề xuất các phương án tối ưu tiếp theo và phép đo lại.
+After adding a composite index, query p99 drops from 650 ms to 400 ms, while write p99 climbs from 280 ms to 580 ms against a write p99 SLO under 500 ms. Should the index ship? Propose follow-up optimizations and re-measurement steps.
 
-**Đáp án:** không chấp nhận phương án hiện tại nếu SLO write là bắt buộc. Cần kiểm tra index overlap/maintenance, covering index vs projection, workload mix và topology Index Service trước khi thử lại.
+**Answer:** reject the current option if the write SLO is mandatory. Audit overlapping indexes/maintenance, covering index vs. narrower projections, workload mix, and Index Service topology before retesting.
 
-### Bài 6 — Open-loop và closed-loop
+### Exercise 6 — Open-Loop vs. Closed-Loop
 
-Một generator có 20 virtual users chạy closed-loop, backend chậm từ 100 ms lên 2 giây. Tại sao offered requests/s có thể giảm mạnh, làm latency histogram không phản ánh lượng người dùng đến theo thời gian thật? Đề xuất open-loop test và metrics chống coordinated omission.
+A closed-loop generator with 20 virtual users sees the backend slow from 100 ms to 2 seconds. Why does offered req/s drop sharply, hiding true wall-clock arrival queues in latency histograms? Propose an open-loop test and anti-coordinated-omission metrics.
 
-### Bài 7 — Kiểm tra Little's Law
+### Exercise 7 — Little's Law Check
 
-Tại steady state, completed throughput là 250 requests/s, average response time 120 ms. Ước lượng average in-flight. Tại sao không thể thay average response time bằng p99=500 ms trong phép tính này?
+In steady state, completed throughput is 250 req/s and average response time is 120 ms. Estimate average in-flight requests. Why cannot p99=500 ms replace average response time in this calculation?
 
-**Đáp án:** `L ≈ 250 × 0.12 = 30` requests in-flight. Little's Law dùng **giá trị trung bình** trong trạng thái ổn định, không dùng percentile p99.
+**Answer:** `L ≈ 250 × 0.12 = 30` in-flight requests. Little's Law uses **steady-state means**, not p99 percentiles.
 
-### Bài 8 — So Repository với SDK có công bằng?
+### Exercise 8 — Is Comparing Repository vs. SDK Fair?
 
-Benchmark A dùng `repository.findById` đọc một document 5 KB, benchmark B dùng `cluster.query("SELECT * ...")` trên SQL++ có filter tenant và status. B chậm hơn A. Có thể kết luận `CouchbaseTemplate`/SDK/Repository framework nào nhanh hơn không?
+Benchmark A uses `repository.findById` for a 5 KB document; Benchmark B runs `cluster.query("SELECT * ...")` with SQL++ tenant and status filters. B is slower than A. Can you conclude which framework (`CouchbaseTemplate`/SDK/Repository) is faster?
 
-**Gợi ý:** không. Khác KV vs Query+Index, query predicate/index, mapping, payload và consistency. Muốn đo overhead framework, phải cùng operation, data shape, keyspace, result và mapping semantics.
+**Hint:** no. KV differs from Query+Index, predicates/indexes, mapping, payload, and consistency. To isolate framework overhead, match operation, data shape, keyspace, results, and mapping semantics.
 
-### Bài 9 — Reactive chỉ tạo `Mono`
+### Exercise 9 — Reactive Timing Only `Mono` Creation
 
-Đoạn benchmark:
+Benchmark snippet:
 
 ```java
 long start = System.nanoTime();
@@ -1508,85 +1508,85 @@ Mono<GetResult> operation = reactiveCollection.get(key);
 long elapsed = System.nanoTime() - start;
 ```
 
-Thời gian trên có đại diện cho DB latency không? Viết lại cách đo theo subscription đến `onComplete/onError`, đồng thời giới hạn in-flight và tính cancellations.
+Does this represent DB latency? Rewrite the measurement to span subscription through `onComplete/onError`, bounding in-flight work and tracking cancellations.
 
-### Bài 10 — CAS-hot và write semantics
+### Exercise 10 — CAS-Hot and Write Semantics
 
-Hai benchmark cùng gọi update Order: A dùng `repository.save` có `@Version`, B dùng `upsert` ghi đè. B có throughput cao hơn. Vì sao **không** thể chọn B chỉ dựa trên tốc độ? Đề xuất test đo logical update success, CAS conflict và lost-update correctness.
+Two benchmarks update Orders: A uses `repository.save` with `@Version`, while B uses overwriting `upsert`. B achieves higher throughput. Why must you **not** pick B purely on speed? Propose tests measuring logical update success, CAS conflicts, and lost-update correctness.
 
-### Bài 11 — Consistency và độ trễ
+### Exercise 11 — Consistency and Latency
 
-Sau KV insert, `SELECT` với `NOT_BOUNDED` đôi khi không thấy document mới, còn `REQUEST_PLUS` chờ lâu hơn. Product yêu cầu người dùng mở danh sách thấy ngay order vừa tạo. Hãy chọn read contract và phép đo phù hợp; có nên dùng query nhanh nhưng stale làm phương án thắng?
+Right after KV insert, `SELECT` with `NOT_BOUNDED` occasionally misses the new document, while `REQUEST_PLUS` waits longer. Product requires users opening the list right away to see newly created orders. Pick an appropriate read contract and measurement plan; can the faster stale query win?
 
-**Đáp án:** không nếu vi phạm read-after-write. Có thể dùng KV theo key, mutation-state/read-your-writes hoặc `REQUEST_PLUS` tùy kiến trúc; đo cùng correctness contract.
+**Answer:** no if it violates read-after-write. Evaluate key-based KV, mutation-state/read-your-writes, or `REQUEST_PLUS` per architecture, benchmarking under the same correctness contract.
 
-### Bài 12 — A/B không cùng trạng thái cache
+### Exercise 12 — A/B With Mismatched Cache Warmth
 
-A chạy khi cluster lạnh, B chạy ngay sau A nên index/data cache đã nóng. B tốt hơn 25%. Hãy thiết kế warm-up/restore/thứ tự A-B-A và cách ghi cache residency để phân biệt hiệu ứng cấu hình và hiệu ứng làm nóng.
+A runs on a cold cluster; B runs immediately after on warm index/data caches and finishes 25% faster. Design warm-up, snapshot restore, A-B-A ordering, and cache-residency tracking to separate config impact from cache warming.
 
-### Bài 13 — Retry và requests/s
+### Exercise 13 — Retries and Requests/s
 
-Benchmark gửi 300 logical requests/s. Do overload, mỗi request trung bình có 1,5 SDK dispatches, và 15% logical requests thất bại. Đề xuất metric cho offered, goodput, dispatch amplification và error rate. Vì sao không thể gọi 450 dispatches/s là 450 successful requests/s?
+A benchmark sends 300 logical req/s. Under overload, each request averages 1.5 SDK dispatches and 15% of logical requests fail. Define metrics for offered load, goodput, dispatch amplification, and error rate. Why cannot 450 dispatches/s be reported as 450 successful requests/s?
 
-**Gợi ý:** offered=300/s, goodput khoảng 255/s nếu mọi requests còn lại hoàn tất, SDK dispatches khoảng 450/s theo giả thiết; dispatch không tương đương logical result. Ghi riêng unknown mutation outcomes nếu có.
+**Hint:** offered = 300/s, goodput ≈ 255/s assuming remaining requests succeed, SDK dispatches ≈ 450/s under the scenario; dispatches do not equal logical outcomes. Report unknown mutation outcomes separately if present.
 
-### Bài 14 — TTL wave và retention
+### Exercise 14 — TTL Waves and Retention
 
-Một triệu session documents hết hạn trong cùng một khung giờ, đồng thời Query Service chạy report. Thiết kế kịch bản đo expiry wave: Data/Index load, query latency, cleanup lag và correctness. Vì sao không dùng TTL tự động để thay lệnh hoàn tồn kho của reservation?
+One million session documents expire within the same hour while Query Service runs reports. Design an expiry-wave benchmark measuring Data/Index load, query latency, cleanup lag, and correctness. Why should automatic TTL never replace explicit inventory release on expired reservations?
 
-### Bài 15 — Staging failover
+### Exercise 15 — Staging Failover
 
-Với cluster được phép thử, Data node tạm không sẵn sàng trong 60 giây. Hãy ghi offered traffic, p99 KV, SDK retries/timeouts, durable write outcomes và recovery. Vì sao một `AmbiguousTimeoutException` trên `POST /orders` không được đếm là “chắc chắn không có Order”?
+On an authorized test cluster, one Data node becomes unavailable for 60 seconds. Record offered traffic, KV p99, SDK retries/timeouts, durable write outcomes, and recovery. Why must an `AmbiguousTimeoutException` on `POST /orders` never be counted as "Order definitely not created"?
 
-### Bài 16 — Chọn cấu hình từ bảng giả định
+### Exercise 16 — Choosing a Config from the Hypothetical Table
 
-Ở mục 13, A có query p99 680 ms, write p99 300 ms; B có query p99 460 ms, write p99 410 ms; C có query p99 430 ms, write p99 620 ms. Với SLO query dưới 700 ms, write dưới 500 ms và error rate dưới 0,2%, phương án nào hợp lý nhất **nếu các kết quả đo lặp lại có ý nghĩa thống kê và đủ capacity**?
+In Section 13, A has query p99 680 ms, write p99 300 ms; B has query p99 460 ms, write p99 410 ms; C has query p99 430 ms, write p99 620 ms. Given query SLO < 700 ms, write SLO < 500 ms, and errors < 0.2%, which option makes the most sense **if repeated measurements are statistically significant with adequate capacity**?
 
-**Đáp án gợi ý:** B có thể là lựa chọn phù hợp hơn A vì cải thiện query trong khi vẫn đạt write SLO; C không đạt SLO, dù query tốt hơn. Cần cân nhắc index memory/storage, noise, workload khác và degraded tests trước rollout.
+**Suggested answer:** B is preferable to A because it improves query latency while still meeting the write SLO; C violates the write SLO despite slightly faster queries. Still evaluate index memory/storage, noise, other workloads, and degraded runs before rollout.
 
-### Bài 17 — Regression test cho query mới
+### Exercise 17 — Regression Tests for a Modified Query
 
-Một Pull Request thay `@Query` từ `WHERE tenant_id=$t AND state=$s` thành query động có OR và nested array. Hãy đề xuất test correctness, `EXPLAIN`, small CI integration, performance dataset và A/B workload; giải thích vì sao p99 “đẹp” không cứu được truy vấn làm lộ tenant.
+A Pull Request changes `@Query` from `WHERE tenant_id=$t AND state=$s` to a dynamic query with `OR` and nested arrays. Propose correctness tests, `EXPLAIN` checks, small CI integration tests, performance datasets, and A/B workloads; explain why a "pretty" p99 cannot rescue a query that leaks tenant data.
 
-### Bài 18 — Viết benchmark report một trang
+### Exercise 18 — Write a One-Page Benchmark Report
 
-Giả định bạn được giao chọn giữa:
+Suppose you must decide between:
 
-1. Giữ index hiện tại.
-2. Thêm index composite cho Order list.
-3. Tăng Query Service nodes.
+1. Keeping the current index.
+2. Adding a composite index for Order lists.
+3. Adding Query Service nodes.
 
-Soạn báo cáo một trang có: giả thuyết, SLO, dataset distribution, topology, SDK versions, workload mix, load model, warm-up, số repetitions, p95/p99, goodput, error, SDK retry, Query/Index metrics, correctness, chi phí và recommendation. **Đánh dấu `UNKNOWN` hoặc `NOT_TESTED` khi chưa có dữ liệu**, không điền số tưởng tượng.
+Draft a one-page report template covering hypothesis, SLOs, dataset distribution, topology, SDK versions, workload mix, load model, warm-up, repetitions, p95/p99, goodput, errors, SDK retries, Query/Index metrics, correctness, costs, and recommendation. **Mark missing measurements as `UNKNOWN` or `NOT_TESTED`**, never fabricating numbers.
 
-## 20. Tổng kết
+## 20. Summary
 
-Trong Spring Data Couchbase, cấu hình hiệu năng chỉ có ý nghĩa khi đo trên **dữ liệu và topology đủ đại diện**:
+In Spring Data Couchbase, performance configurations are meaningful only when measured on **representative data and topology**:
 
-- Bắt đầu bằng một **quyết định cần đưa ra, giả thuyết và SLO**, không bắt đầu bằng giá trị timeout hoặc số thread.
-- Dựng dataset có kích thước và schema phân bố thực tế, tenant/key hot skew, cardinality/selectivity, TTL, soft deletes và mutation history.
-- Ghi topology Data/Index/Query, replica, hardware, AZ/network, SDK/JDK/Framework versions, index state và client lifecycle.
-- Đo **workload mix** gồm KV/SQL++, repository/Template, CAS/durability/transaction, reactive, pagination, batch và concurrent traffic.
-- Dùng histogram p95/p99, goodput, errors, retry, queue, resource saturation và `EXPLAIN`/Query profiling, không chỉ average latency hay requests submitted.
-- Đo **open-loop arrival rate** hoặc nói rõ giới hạn closed-loop/coordinated omission; tách cold start/warm-up/steady/soak/degraded.
-- So A/B trên **cùng semantics** và chỉ thay một biến; đo cả hiệu quả đọc và chi phí ghi/index/storage, lặp lại để giảm nhiễu.
-- Không “thắng benchmark” bằng cách bỏ tenant authorization, giảm durability trái yêu cầu, đọc stale data không được phép hoặc bỏ CAS/receipt.
+- Start from the **decision to be made, a falsifiable hypothesis, and SLOs**, never from arbitrary timeouts or thread counts.
+- Build datasets matching real sizes and schemas, tenant/key hot skew, cardinality/selectivity, TTL, soft deletes, and mutation history.
+- Record Data/Index/Query topology, replicas, hardware, AZ/networking, SDK/JDK/Framework versions, index states, and client lifecycles.
+- Benchmark realistic **workload mixes** spanning KV/SQL++, repository/Template, CAS/durability/transactions, reactive flows, pagination, batches, and concurrency.
+- Inspect p95/p99 histograms, goodput, errors, retries, queues, resource saturation, and `EXPLAIN`/Query profiling rather than mean latency or submitted request counts alone.
+- Prefer **open-loop arrival-rate** models or explicitly state closed-loop/coordinated-omission limits; separate cold-start, warm-up, steady-state, soak, and degraded runs.
+- Run A/B comparisons with **identical semantics** changing one variable at a time; measure both read gains and write/index/storage costs across repetitions to filter noise.
+- Never "win a benchmark" by dropping tenant authorization, weakening required durability, serving forbidden stale reads, or omitting CAS/receipts.
 
-**Nguyên tắc kết luận:** cấu hình tốt nhất không phải cấu hình có một phép đo nhanh nhất, mà là cấu hình **đáp ứng SLO, giữ đúng bất biến nghiệp vụ và có chi phí vận hành chấp nhận được** trên workload/topology mà sản phẩm thực sự phải phục vụ.
+**Guiding rule:** the best configuration is not the one with the fastest single test run, but the one that **meets SLOs, upholds every business invariant, and stays within acceptable operational cost** on the real workload and topology your product must serve.
 
-## 21. Tài liệu tham khảo chính thức
+## 21. Official References
 
-- [Couchbase Java SDK — Key–Value Operations](https://docs.couchbase.com/java-sdk/current/howtos/kv-operations.html): KV access, CAS, durability, expiry và semantics của mutation.
-- [Couchbase Java SDK — SQL++ Queries](https://docs.couchbase.com/java-sdk/current/howtos/sqlpp-queries-with-sdk.html): named parameters, `adhoc(false)`, scan consistency và query options.
-- [Couchbase Java SDK — Metrics Reporting](https://docs.couchbase.com/java-sdk/current/howtos/observability-metrics.html): SDK latency distributions, logging meter và integration với Micrometer/OpenTelemetry.
-- [Couchbase Java SDK — Request Tracing](https://docs.couchbase.com/java-sdk/current/howtos/observability-tracing.html): request traces, threshold logs và sampling.
-- [Couchbase Java SDK — Slow Operations Logging](https://docs.couchbase.com/java-sdk/current/howtos/slow-operations-logging.html): threshold/orphan logging để phân tích tail latency.
-- [Couchbase Server — Query Service](https://docs.couchbase.com/server/current/learn/services-and-indexes/services/query-service.html): SQL++ execution qua Query/Index/Data Services.
-- [Couchbase Server — Query Profiling and Monitoring](https://docs.couchbase.com/server/current/n1ql/n1ql-manage/monitoring-n1ql-query.html): `EXPLAIN`/profile phases/timings và monitoring catalogs.
-- [Couchbase Server — Configure Queries](https://docs.couchbase.com/server/current/n1ql/n1ql-manage/query-settings.html): Query Service settings, profiling và consistency.
-- [Couchbase Server — Indexing Overview](https://docs.couchbase.com/server/current/indexes/indexing-overview.html): secondary indexes và quản trị hiệu năng query.
-- [Couchbase Java SDK — Durability and Consistency](https://docs.couchbase.com/java-sdk/current/concept-docs/data-durability-acid-transactions.html): durable writes, CAS và trade-off.
-- [Spring Data Couchbase — Entity Mapping](https://docs.spring.io/spring-data/couchbase/reference/couchbase/entity.html): `@Document`, `@Field`, `@Version` và mapping.
-- [Spring Data Couchbase — Template Operations](https://docs.spring.io/spring-data/couchbase/reference/couchbase/template.html): `CouchbaseTemplate`, Query/QueryCriteria và persistence API.
-- [Spring Data Couchbase — Repository](https://docs.spring.io/spring-data/couchbase/reference/couchbase/repository.html): repository CRUD/queries và projections.
-- [Micrometer — Histograms and Percentiles](https://docs.micrometer.io/micrometer/reference/concepts/histogram-quantiles.html): percentile histograms và cấu hình phân phối.
-- [OpenTelemetry — Observability Primer](https://opentelemetry.io/docs/concepts/observability-primer/): tracing, metrics và các lớp observability.
+- [Couchbase Java SDK — Key–Value Operations](https://docs.couchbase.com/java-sdk/current/howtos/kv-operations.html): KV access, CAS, durability, expiry, and mutation semantics.
+- [Couchbase Java SDK — SQL++ Queries](https://docs.couchbase.com/java-sdk/current/howtos/sqlpp-queries-with-sdk.html): named parameters, `adhoc(false)`, scan consistency, and query options.
+- [Couchbase Java SDK — Metrics Reporting](https://docs.couchbase.com/java-sdk/current/howtos/observability-metrics.html): SDK latency distributions, logging meter, and Micrometer/OpenTelemetry integrations.
+- [Couchbase Java SDK — Request Tracing](https://docs.couchbase.com/java-sdk/current/howtos/observability-tracing.html): request traces, threshold logs, and sampling.
+- [Couchbase Java SDK — Slow Operations Logging](https://docs.couchbase.com/java-sdk/current/howtos/slow-operations-logging.html): threshold and orphan logging for tail-latency analysis.
+- [Couchbase Server — Query Service](https://docs.couchbase.com/server/current/learn/services-and-indexes/services/query-service.html): SQL++ execution across Query/Index/Data Services.
+- [Couchbase Server — Query Profiling and Monitoring](https://docs.couchbase.com/server/current/n1ql/n1ql-manage/monitoring-n1ql-query.html): `EXPLAIN`/profile phases/timings and monitoring catalogs.
+- [Couchbase Server — Configure Queries](https://docs.couchbase.com/server/current/n1ql/n1ql-manage/query-settings.html): Query Service settings, profiling, and consistency.
+- [Couchbase Server — Indexing Overview](https://docs.couchbase.com/server/current/indexes/indexing-overview.html): secondary indexes and query performance management.
+- [Couchbase Java SDK — Durability and Consistency](https://docs.couchbase.com/java-sdk/current/concept-docs/data-durability-acid-transactions.html): durable writes, CAS, and trade-offs.
+- [Spring Data Couchbase — Entity Mapping](https://docs.spring.io/spring-data/couchbase/reference/couchbase/entity.html): `@Document`, `@Field`, `@Version`, and mapping.
+- [Spring Data Couchbase — Template Operations](https://docs.spring.io/spring-data/couchbase/reference/couchbase/template.html): `CouchbaseTemplate`, `Query`/`QueryCriteria`, and persistence APIs.
+- [Spring Data Couchbase — Repository](https://docs.spring.io/spring-data/couchbase/reference/couchbase/repository.html): repository CRUD/queries and projections.
+- [Micrometer — Histograms and Percentiles](https://docs.micrometer.io/micrometer/reference/concepts/histogram-quantiles.html): percentile histograms and distribution configuration.
+- [OpenTelemetry — Observability Primer](https://opentelemetry.io/docs/concepts/observability-primer/): tracing, metrics, and observability layers.

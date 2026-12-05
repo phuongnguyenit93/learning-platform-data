@@ -1,129 +1,129 @@
-# Xác định mục tiêu là structural hay behavioral verification
+# Determining Whether the Goal Is Structural or Behavioral Verification
 
-Một nhóm đang sửa module `orders` của ứng dụng Spring Modulith. Pull request có hai thay đổi: service bắt đầu sử dụng một kiểu trong `catalog.internal`, và quy tắc báo giá đổi từ “đủ hàng mới nhận” sang “nhận cả khi thiếu hàng”. Hai lỗi cần **hai loại kiểm chứng khác nhau**. Lỗi thứ nhất có thể bị phát hiện bằng phân tích quan hệ giữa các module mà không chạy luồng báo giá; lỗi thứ hai chỉ lộ ra khi thực thi nghiệp vụ với dữ liệu có chủ đích.
+A team is modifying the `orders` module of a Spring Modulith application. The pull request has two changes: a service begins using a type in `catalog.internal`, and the quoting rule changes from "accept only when sufficient stock is available" to "accept even when stock is short." The two bugs require **two different types of verification**. The first bug can be detected by analyzing relationships between modules without running the quoting flow; the second is only exposed when executing business logic with intentional data.
 
-Đó là câu hỏi của chiến lược kiểm thử: **mục tiêu hiện tại là structural verification (kiểm chứng cấu trúc) hay behavioral verification (kiểm chứng hành vi)?** Phân loại đúng giúp chọn assertion, phạm vi Spring context, test data và vị trí chạy trong CI. Phân loại sai thường dẫn tới một trong hai kết quả: test xanh nhưng không bảo vệ điều mong muốn, hoặc test nặng/chập chờn vì phải dựng hạ tầng không cần thiết.
+That is the testing strategy question: **is the current goal structural verification or behavioral verification?** Classifying correctly helps select the right assertions, Spring context scope, test data, and CI placement. Misclassification typically leads to one of two outcomes: tests pass without protecting the intended invariant, or tests become heavy/flaky because they spin up unnecessary infrastructure.
 
-Bài thuộc chương **Chọn chiến lược** của lộ trình **SPRING_MODULITH_VERIFICATION_TESTING**. Mục tiêu là xây dựng quyết định kiểm thử có thể giải thích được bằng ví dụ **Java/JUnit với Spring Modulith**, tập trung vào `ApplicationModules.verify()`, `@ApplicationModuleTest`, dependency rules, event/DB integration và cách đặt quality gate. Chúng ta không xem structural và behavioral như hai phe đối lập: một tính năng quan trọng thường cần **cả hai**, nhưng mỗi test phải có **một lời khẳng định chính xác**.
+This lesson belongs to the **Choosing a Testing Strategy** chapter of the **SPRING_MODULITH_VERIFICATION_TESTING** track. The goal is to build explainable testing decisions using **Java/JUnit examples with Spring Modulith**, focusing on `ApplicationModules.verify()`, `@ApplicationModuleTest`, dependency rules, event/DB integration, and quality gate placement. We do not treat structural and behavioral verification as opposing camps: an important feature often needs **both**, but each test must make **one precise assertion**.
 
-> **Quy tắc chọn nhanh:** Nếu câu khẳng định nói về **“mã của module nào được phép phụ thuộc vào mã nào”**, ưu tiên structural verification. Nếu câu khẳng định nói về **“với đầu vào X, hệ thống trả kết quả Y/phát sự kiện Z/lưu trạng thái S”**, ưu tiên behavioral verification. Nếu yêu cầu chứa cả hai, viết **hai nhóm test độc lập**, không cố lấy một kết quả PASS làm bằng chứng cho mọi mặt.
+> **Quick selection rule:** If the claim is about **"which module's code is allowed to depend on which code,"** prioritize structural verification. If the claim is about **"given input X, the system returns result Y / publishes event Z / persists state S,"** prioritize behavioral verification. If a requirement contains both, write **two independent test groups** rather than relying on a single PASS result as evidence for every aspect.
 
-## 1. Định nghĩa theo thứ cần chứng minh, không theo tên công cụ
+## 1. Defining by What Must Be Proven, Not by Tool Name
 
-### Structural verification: kiểm chứng quan hệ và ranh giới
+### Structural verification: verifying relationships and boundaries
 
-Structural verification kiểm tra **hình dạng kiến trúc của mã**: application module được phát hiện như thế nào, có phụ thuộc vòng không, module tiêu thụ có truy cập các package/kiểu không công bố không, và có tuân thủ `allowedDependencies` hay không.
+Structural verification checks the **architectural shape of the code**: how application modules are detected, whether cyclic dependencies exist, whether consuming modules access unexposed packages/types, and whether `allowedDependencies` are respected.
 
-Trong Spring Modulith, công cụ chính là:
+In Spring Modulith, the primary tool is:
 
 ```java
 ApplicationModules.of(ShopApplication.class).verify();
 ```
 
-`verify()` xem xét mô hình application module và các quy tắc được Spring Modulith hỗ trợ. Test không cần gọi service nghiệp vụ hay tạo bản ghi hóa đơn để xác nhận một quan hệ `orders → catalog` có hợp lệ. Dấu hiệu mạnh nhất là **test FAIL khi một dependency tĩnh trái phép xuất hiện**, kể cả nhánh mã đó chưa từng được chạy.
+`verify()` inspects the application module model and the rules supported by Spring Modulith. The test does not need to invoke business services or create invoice records to confirm whether an `orders → catalog` relationship is valid. The strongest signal is that **the test FAILS when an unauthorized static dependency appears**, even if that code branch is never executed.
 
-Structural verification **không tự** xác nhận constructor injection thành công ở mọi profile, SQL chạy đúng, event tới listener hay transaction commit.
+Structural verification **does not automatically** confirm that constructor injection succeeds across all profiles, that SQL runs correctly, that events reach listeners, or that transactions commit.
 
-### Behavioral verification: kiểm chứng kết quả khi thực thi
+### Behavioral verification: verifying execution outcomes
 
-Behavioral verification kiểm tra **hệ thống làm gì trong tình huống cụ thể**: trả giá trị, ném exception, phát event, cập nhật database hoặc phối hợp với module phụ thuộc.
+Behavioral verification checks **what the system does in a concrete scenario**: returning values, throwing exceptions, publishing events, updating the database, or collaborating with dependent modules.
 
-Công cụ thường dùng:
+Commonly used tools:
 
-- JUnit/AssertJ với test thuần Java cho business rule không cần Spring.
-- `@ApplicationModuleTest` cho bean wiring và hành vi trong phạm vi module được chọn.
-- `@RecordApplicationEvents` / `ApplicationEvents`, hoặc `Scenario` khi cần kiểm tra stimulus → event.
-- Database/integration test và `@SpringBootTest` khi cần transaction, repository, listener thực hoặc nhiều module cùng khởi tạo.
+- Plain Java JUnit/AssertJ unit tests for business rules that do not require Spring.
+- `@ApplicationModuleTest` for bean wiring and behavior within the selected module scope.
+- `@RecordApplicationEvents` / `ApplicationEvents`, or `Scenario` when verifying stimulus → event flows.
+- Database/integration tests and `@SpringBootTest` when real transactions, repositories, listeners, or multiple modules bootstrapping together are needed.
 
-Behavioral verification **không tự** chứng minh mọi phụ thuộc tĩnh hợp lệ. Một luồng có thể trả về kết quả đúng nhờ truy cập thẳng repository nội bộ của module khác; behavior test có thể PASS, nhưng kiến trúc vẫn bị phá.
+Behavioral verification **does not automatically** prove that all static dependencies are valid. A flow can return the right result by directly accessing another module's internal repository; the behavior test may PASS, yet the architecture is still broken.
 
-### Bảng so sánh phạm vi
+### Scope comparison table
 
-| Tiêu chí | Structural | Behavioral |
+| Criterion | Structural | Behavioral |
 | --- | --- | --- |
-| Đối tượng chính | Dependency graph, API module, chu trình, rule | Giá trị trả về, exception, event, DB state, side effect |
-| Câu hỏi điển hình | “Module nào được import phần nào?” | “Đầu vào này dẫn đến điều gì?” |
-| Có cần thực thi nghiệp vụ? | Thường không | Có |
-| Có cần Spring ApplicationContext? | Thường không với `ApplicationModules.verify()` | Tùy mức: unit test không; module/integration test có |
-| Có cần dữ liệu test? | Chủ yếu là mã và dependency graph | Thường cần input, fixture, event hoặc DB |
-| Lỗi dễ phát hiện | Import nội bộ, chu trình, phụ thuộc ngoài danh sách cho phép | Sai business rule, thiếu bean, event sai, transaction/DB lỗi |
-| Lỗi không đủ sức phát hiện | Sai đầu ra, runtime wiring/DB/event | Tham chiếu trái ranh giới không được chạy trong test |
-| Phép thử âm tiêu biểu | Tạo dependency vào `catalog.internal` | Đổi quy tắc trả kết quả hoặc bỏ `publishEvent` |
+| Primary target | Dependency graph, module API, cycles, rules | Return values, exceptions, events, DB state, side effects |
+| Typical question | "Which module is allowed to import which part?" | "What does this input lead to?" |
+| Requires business execution? | Usually no | Yes |
+| Requires Spring ApplicationContext? | Usually no with `ApplicationModules.verify()` | Depends on level: no for unit tests; yes for module/integration tests |
+| Requires test data? | Mainly code and dependency graph | Usually requires inputs, fixtures, events, or DB |
+| Bugs easily caught | Internal imports, cycles, disallowed dependencies | Broken business rules, missing beans, wrong events, transaction/DB bugs |
+| Bugs insufficient to catch | Wrong outputs, runtime wiring/DB/event failures | Cross-boundary references not executed during the test |
+| Typical negative test | Introduce a dependency into `catalog.internal` | Change return rule or remove `publishEvent` |
 
-Một điều cần tránh: **“structural” không đồng nghĩa mọi static analysis**. Trong bài này, chúng ta tập trung vào **cấu trúc application module do Spring Modulith phát hiện**. Quy tắc nội bộ từng class, security policy, database schema hoặc mọi dạng dependency động có thể cần công cụ/kiểm tra bổ sung.
+One pitfall to avoid: **"structural" does not mean all forms of static analysis**. In this lesson, we focus on **the application module structure detected by Spring Modulith**. Class-internal rules, security policies, database schemas, or dynamic forms of dependency may require additional checks or tools.
 
-## 2. Chuyển yêu cầu thành *invariant* có thể kiểm tra
+## 2. Turning Requirements into Testable *Invariants*
 
-Trước khi chọn annotation, hãy viết một câu có thể bị bác bỏ:
+Before choosing annotations, write a falsifiable statement:
 
-- **S1 — cấu trúc:** “`orders` chỉ được phụ thuộc vào API công khai của `catalog`.”
-- **S2 — cấu trúc:** “`orders` không phụ thuộc vòng qua `catalog` hoặc module khác.”
-- **B1 — hành vi:** “Nếu SKU có 7 sản phẩm và yêu cầu 3, báo giá phải được chấp nhận.”
-- **B2 — hành vi:** “Nếu yêu cầu 8 khi chỉ còn 7, báo giá không được chấp nhận.”
-- **B3 — hành vi:** “Một báo giá hợp lệ phát đúng một `QuoteEvaluated` mang `correlationId` và kết quả đúng.”
-- **B4 — hành vi tích hợp:** “Với component `catalog` thật, `orders` vẫn phối hợp được qua Spring DI.”
+- **S1 — structural:** "`orders` may only depend on the public API of `catalog`."
+- **S2 — structural:** "`orders` has no cyclic dependency through `catalog` or other modules."
+- **B1 — behavioral:** "If a SKU has 7 items and 3 are requested, the quote must be accepted."
+- **B2 — behavioral:** "If 8 are requested when only 7 remain, the quote must not be accepted."
+- **B3 — behavioral:** "A valid quote publishes exactly one `QuoteEvaluated` carrying the `correlationId` and the correct result."
+- **B4 — behavioral integration:** "With the real `catalog` component, `orders` collaborates properly via Spring DI."
 
-Hãy thêm **điều kiện FAIL** ngay dưới mỗi invariant. Nếu không viết được tình huống làm test FAIL, có thể ta mới có một đoạn log/chương trình minh họa chứ chưa có phép kiểm chứng.
+Add a **FAIL condition** right under each invariant. If you cannot describe a situation that makes the test FAIL, you may just have a logging script or demo program rather than a verification check.
 
-| Invariant | Loại | Kiểm tra chính | Cố ý phá để xác nhận |
+| Invariant | Type | Primary check | Intentional mutation to confirm |
 | --- | --- | --- | --- |
-| S1 | Structural | `verify()` | Cho `orders` gọi kiểu public trong `catalog.internal` |
-| S2 | Structural | `verify()` | Tạo một dependency cycle có thể biên dịch |
-| B1/B2 | Behavioral | JUnit/ `@ApplicationModuleTest` | Đổi toán tử so sánh `>=` thành `>` hoặc `<` |
-| B3 | Behavioral | `ApplicationEvents` và payload assertion | Bỏ publish/điền sai correlation ID |
-| B4 | Behavioral integration | Module test với `DIRECT_DEPENDENCIES` | Làm bean `CatalogLookup` không được đăng ký |
+| S1 | Structural | `verify()` | Have `orders` call a public type in `catalog.internal` |
+| S2 | Structural | `verify()` | Introduce a compilable dependency cycle |
+| B1/B2 | Behavioral | JUnit / `@ApplicationModuleTest` | Change comparison operator `>=` to `>` or `<` |
+| B3 | Behavioral | `ApplicationEvents` and payload assertions | Omit publish or populate wrong correlation ID |
+| B4 | Behavioral integration | Module test with `DIRECT_DEPENDENCIES` | Prevent the `CatalogLookup` bean from being registered |
 
-Chú ý: một test có thể **kiểm chứng cả wiring và logic** trong cùng method, nhưng đó vẫn là **behavioral verification**. Nếu muốn chứng minh dependency hợp lệ theo kiến trúc, phải có architectural check riêng.
+Note: a test can **verify both wiring and logic** in the same method, yet it remains **behavioral verification**. To prove that dependencies are architecturally valid, you must have a dedicated architectural check.
 
-## 3. Cây quyết định cho một thay đổi trong pull request
+## 3. Decision Tree for a Pull Request Change
 
 ```mermaid
 flowchart TD
-    R["Yêu cầu / thay đổi PR"] --> Q{"Khẳng định có nói về ranh giới giữa module, API hoặc chu trình?"}
-    Q -->|"Có"| S["Viết structural invariant và JUnit verify()"]
-    Q -->|"Không"| B{"Có kết quả, exception, event, transaction hoặc state?"}
-    B -->|"Có"| H["Viết behavioral invariant và assertion trên kết quả"]
-    B -->|"Không rõ"| C["Làm rõ tiêu chí chấp nhận trước khi chọn test"]
-    S --> M{"Thay đổi còn ảnh hưởng behavior?"}
-    M -->|"Có"| H
-    M -->|"Không"| CI["Đưa structural gate vào CI"]
-    H --> L{"Có cần Spring, DB, event listener hoặc module khác không?"}
-    L -->|"Không"| U["JUnit unit test thuần"]
-    L -->|"Có, phạm vi một module"| AM["ApplicationModuleTest"]
-    L -->|"Có, transaction / nhiều module"| IT["Integration test phù hợp"]
-    U --> CI2["Quality gates chạy đúng suite"]
+    R["PR requirement / change"] --> Q{"Does the claim address module boundaries, APIs, or cycles?"}
+    Q -->|"Yes"| S["Write structural invariant and JUnit verify()"]
+    Q -->|"No"| B{"Are there outputs, exceptions, events, transactions, or state?"}
+    B -->|"Yes"| H["Write behavioral invariant and result assertions"]
+    B -->|"Unclear"| C["Clarify acceptance criteria before choosing tests"]
+    S --> M{"Does the change also affect behavior?"}
+    M -->|"Yes"| H
+    M -->|"No"| CI["Add structural gate to CI"]
+    H --> L{"Does it need Spring, DB, event listeners, or other modules?"}
+    L -->|"No"| U["Plain JUnit unit test"]
+    L -->|"Yes, single-module scope"| AM["ApplicationModuleTest"]
+    L -->|"Yes, transactions / multiple modules"| IT["Appropriate integration test"]
+    U --> CI2["Quality gates run the appropriate suites"]
     AM --> CI2
     IT --> CI2
 ```
 
-**Không chọn `@SpringBootTest` chỉ vì code nằm trong Spring Boot.** Nếu điều cần kiểm chứng là một quy tắc thuần Java, unit test thường ít chi phí hơn. **Không chọn `verify()` chỉ vì trong tên task có từ “module”**: ví dụ “module `orders` phải trả giá đúng” là câu hỏi behavior.
+**Do not choose `@SpringBootTest` just because the code lives in Spring Boot.** If what needs verification is a pure Java rule, a unit test usually costs far less. **Do not choose `verify()` just because the task title contains the word "module"**: for instance, "the `orders` module must return the right quote" is a behavioral question.
 
-### Bốn câu hỏi nhận diện nhanh
+### Four quick identification questions
 
-1. **Lỗi có thể tồn tại ngay khi chương trình chưa chạy không?** Ví dụ module gọi trực tiếp subpackage nội bộ khác → structural.
-2. **Lỗi cần một input và trạng thái cụ thể mới lộ không?** Ví dụ tồn kho 7, yêu cầu 8 → behavioral.
-3. **Lỗi gắn với Spring wiring/transaction/event/DB không?** Behavioral ở mức module/integration, không chỉ unit test.
-4. **Một PR sửa cả contract API và cách xử lý không?** Viết cả structural gate và behavioral tests; phân tách thông điệp FAIL để review nhanh.
+1. **Can the bug exist before the program ever runs?** For example, a module directly calls another's internal subpackage → structural.
+2. **Does the bug require a specific input and state to surface?** For example, stock 7, requested 8 → behavioral.
+3. **Is the bug tied to Spring wiring/transactions/events/DB?** Behavioral at the module/integration level, not just a unit test.
+4. **Does one PR change both an API contract and processing logic?** Write both a structural gate and behavioral tests; separate failure messages for fast review.
 
-## 4. Ví dụ thống nhất: `catalog` và `orders`
+## 4. Unified Example: `catalog` and `orders`
 
-Ta dùng ứng dụng rất nhỏ để nhìn rõ **cùng một thay đổi được kiểm chứng ở hai trục**.
+Let's use a minimal application to clearly see **the same change verified along both axes**.
 
 ```text
 com.example.shop
 ├── ShopApplication.java
-├── catalog/                         ← application module catalog
-│   ├── CatalogLookup.java          ← API ở package gốc
+├── catalog/                         ← catalog application module
+│   ├── CatalogLookup.java          ← API in root package
 │   └── internal/
-│       └── FixedCatalogLookup.java ← implementation nội bộ
-└── orders/                          ← application module orders
+│       └── FixedCatalogLookup.java ← internal implementation
+└── orders/                          ← orders application module
     ├── package-info.java           ← allowedDependencies = "catalog"
     ├── OrderService.java
     ├── OrderQuote.java
-    └── QuoteEvaluated.java         ← event của use case
+    └── QuoteEvaluated.java         ← use-case event
 ```
 
-Mô hình dependency:
+Dependency model:
 
 ```mermaid
 flowchart LR
@@ -140,7 +140,7 @@ flowchart LR
         Service -->|"publish"| Event
     end
     Service -->|"allowed dependency"| API
-    Service -.->|"không dùng trực tiếp"| Impl
+    Service -.->|"do not use directly"| Impl
 ```
 
 ### 4.1. Spring Boot root class
@@ -161,9 +161,9 @@ public class ShopApplication {
 }
 ```
 
-Với cơ chế phát hiện module mặc định, `catalog` và `orders` là hai application module. Nếu dự án có chiến lược phát hiện tùy biến hoặc module bị loại khỏi classpath, phải xác minh **mô hình được phát hiện đúng phạm vi** trước khi diễn giải kết quả `verify()`.
+With the default module detection strategy, `catalog` and `orders` are two application modules. If a project uses a custom detection strategy or excludes modules from the classpath, verify that **the model detects the right scope** before interpreting `verify()` results.
 
-### 4.2. Module `catalog`: công bố contract, giấu implementation
+### 4.2. Module `catalog`: exposing the contract, hiding the implementation
 
 ```java
 // src/main/java/com/example/shop/catalog/CatalogLookup.java
@@ -192,9 +192,9 @@ class FixedCatalogLookup implements CatalogLookup {
 }
 ```
 
-`CatalogLookup` nằm ở package gốc của module và là API mặc định công khai với các module khác. `FixedCatalogLookup` nằm ở subpackage `internal`; module khác không cần import hoặc khởi tạo trực tiếp class đó.
+`CatalogLookup` resides in the module's root package and serves as the default public API for other modules. `FixedCatalogLookup` resides in the `internal` subpackage; other modules do not need to import or instantiate that class directly.
 
-### 4.3. Module `orders`: khai báo quan hệ được cho phép
+### 4.3. Module `orders`: declaring allowed dependencies
 
 File `src/main/java/com/example/shop/orders/package-info.java`:
 
@@ -205,11 +205,11 @@ File `src/main/java/com/example/shop/orders/package-info.java`:
 package com.example.shop.orders;
 ```
 
-`allowedDependencies = "catalog"` cho phép `orders` phụ thuộc vào **API mặc định** của `catalog`; nó **không** cấp quyền truy cập mọi subpackage nội bộ. Nếu `catalog` công bố thêm named interfaces, cần khai báo những quan hệ cần thiết một cách tường minh theo thiết kế.
+`allowedDependencies = "catalog"` permits `orders` to depend on the **default API** of `catalog`; it does **not** grant access to internal subpackages. If `catalog` exposes additional named interfaces, declare the required relationships explicitly by design.
 
-Ký hiệu `catalog` là tên module trong metadata Spring Modulith, **không phải** câu lệnh Java import. Dù Java cho phép import một class `public` ở `catalog.internal`, quy tắc closed module có thể từ chối dependency ấy.
+The token `catalog` is a module name in Spring Modulith metadata, **not** a Java import statement. Even though Java permits importing a `public` class in `catalog.internal`, closed-module rules will reject that dependency.
 
-### 4.4. Hợp đồng kết quả và event
+### 4.4. Result and event contracts
 
 ```java
 // src/main/java/com/example/shop/orders/OrderQuote.java
@@ -234,9 +234,9 @@ public record QuoteEvaluated(
 ) {}
 ```
 
-`QuoteEvaluated` là application event cho ví dụ kiểm chứng E1. Nó thuộc API mặc định của `orders` trong ví dụ này, nhưng **chưa có module tiêu thụ**. Nếu dự án có consumer riêng, cần thiết kế API event công bố có chủ đích thay vì xuất mọi lớp nội bộ.
+`QuoteEvaluated` is the application event for the E1 verification example. It belongs to the default API of `orders` in this example, though **it has no consuming module yet**. If a project has dedicated consumers, design the published event API intentionally rather than exporting every internal class.
 
-### 4.5. Use case có logic cần kiểm tra
+### 4.5. Use case with logic to verify
 
 ```java
 // src/main/java/com/example/shop/orders/OrderService.java
@@ -285,16 +285,16 @@ public class OrderService {
 }
 ```
 
-**Ngữ nghĩa quan trọng:** `quote` chỉ đánh giá đủ tồn kho theo một snapshot; nó **không giữ hàng, không tạo đơn và không thực hiện transaction database**. Một kết quả `accepted=true` ở đây không phải bảo đảm giao dịch đặt hàng đồng thời sẽ thành công. Đó là ranh giới hợp đồng được test, không nên phóng đại.
+**Important semantics:** `quote` only evaluates stock availability against a snapshot; it **does not reserve inventory, create an order, or perform a database transaction**. An `accepted=true` result here is not a guarantee that concurrent order placement will succeed. That is the contract boundary under test, which should not be overstated.
 
-Điểm xuất hiện hai loại kiểm chứng:
+Where the two verification types arise:
 
-- **Structural:** `OrderService` phụ thuộc `CatalogLookup`, tức **API mặc định** của `catalog`, và `orders` chỉ khai báo `catalog` là dependency cho phép.
-- **Behavioral:** với các tồn kho được định nghĩa, `quote(...)` trả đúng kết quả và phát đúng `QuoteEvaluated`.
+- **Structural:** `OrderService` depends on `CatalogLookup`, i.e., the **default API** of `catalog`, and `orders` only declares `catalog` as an allowed dependency.
+- **Behavioral:** given defined stock levels, `quote(...)` returns the right result and publishes the right `QuoteEvaluated`.
 
-## 5. Viết structural verification bằng JUnit
+## 5. Writing Structural Verification with JUnit
 
-Đặt bài test ở package gốc, không ở package `orders` để diễn giải rõ nó áp dụng cho toàn application module model:
+Place the test in the root package rather than `orders` to make clear it applies to the entire application module model:
 
 ```java
 // src/test/java/com/example/shop/ModulithArchitectureTest.java
@@ -312,20 +312,20 @@ class ModulithArchitectureTest {
 }
 ```
 
-### Một test này phải bảo vệ gì?
+### What must this single test protect?
 
-Trong ví dụ:
+In the example:
 
-1. `orders` chỉ dùng API được công bố của `catalog`.
-2. `orders` tuân thủ `allowedDependencies = "catalog"`.
-3. Không xuất hiện dependency cycle giữa các application module được phát hiện.
-4. Các quy tắc kiến trúc khác được Spring Modulith verifier hỗ trợ không bị vi phạm.
+1. `orders` uses only the published API of `catalog`.
+2. `orders` obeys `allowedDependencies = "catalog"`.
+3. No dependency cycles appear among detected application modules.
+4. Other architectural rules supported by the Spring Modulith verifier are not violated.
 
-`ApplicationModules.verify()` là **structural gate**. Nó không khởi động service để tính `accepted`, không đọc tồn kho và không chờ `QuoteEvaluated` được publish.
+`ApplicationModules.verify()` is a **structural gate**. It does not start services to compute `accepted`, read stock, or wait for `QuoteEvaluated` to be published.
 
-### Thử âm S1: import implementation nội bộ
+### Negative test S1: importing internal implementation
 
-Để tạo lỗi có thể biên dịch và kiểm chứng rõ bằng `verify()`, giả sử trong `catalog.internal` có thêm class **public** (chỉ để thực hành):
+To construct a compilable violation clearly caught by `verify()`, suppose `catalog.internal` adds a **public** class (strictly for demonstration):
 
 ```java
 // catalog/internal/PublicCatalogCache.java
@@ -338,10 +338,10 @@ public class PublicCatalogCache {
 }
 ```
 
-Nếu trong `orders` xuất hiện một dependency thực sự:
+If an actual dependency appears inside `orders`:
 
 ```java
-// Phản ví dụ đặt trong module orders: KHÔNG GIỮ LẠI.
+// Counterexample placed in the orders module: DO NOT KEEP.
 package com.example.shop.orders;
 
 import com.example.shop.catalog.internal.PublicCatalogCache;
@@ -360,21 +360,21 @@ class UnsafeOrderAdapter {
 }
 ```
 
-Java có thể biên dịch vì `PublicCatalogCache` là `public`, nhưng `catalog.internal` không phải API được `catalog` công bố. Architecture test phải **FAIL** khi công cụ nhận diện dependency này.
+Java compiles because `PublicCatalogCache` is `public`, yet `catalog.internal` is not an API exposed by `catalog`. The architecture test must **FAIL** once the tool detects this dependency.
 
-**Lưu ý:** thêm một dòng `import` không dùng tới có thể không tạo quan hệ trong bytecode. Muốn thử ranh giới, phải có **field, signature hoặc lời gọi thực sự**. Nếu class là package-private, Java có thể chặn ngay từ bước compile, trước khi Modulith test chạy.
+**Note:** adding an unused `import` line may not emit a dependency in bytecode. To test the boundary, there must be a **real field, signature, or invocation**. If the class is package-private, Java blocks it at compile time before the Modulith test even runs.
 
-### Thử âm S2: dependency ngoài danh sách
+### Negative test S2: unlisted dependency
 
-Nếu `orders` bị sửa để phụ thuộc vào một module `payments` không có trong `allowedDependencies`, `verify()` phải phát hiện quan hệ không được phép khi cả hai được phát hiện là application module. **Đừng sửa bằng cách thêm `payments` vào danh sách cho phép chỉ để test xanh**; trước tiên phải trả lời quan hệ ấy có đúng thiết kế hay không.
+If `orders` is modified to depend on a `payments` module not present in `allowedDependencies`, `verify()` must flag the disallowed relationship when both are detected as application modules. **Do not fix it by adding `payments` to the allowlist just to turn the test green**; first answer whether that relationship matches the intended design.
 
-### Khi `verify()` PASS vẫn cần review
+### When `verify()` PASSES, review is still required
 
-Một đội có thể vô tình mở rộng package công khai hoặc chuyển module thành open để loại lỗi. Khi đó test có thể PASS theo **quy tắc mới**, nhưng bề mặt API đã thay đổi. Vì vậy, review các thay đổi `package-info.java`, named interfaces, module detection và dependency conventions là việc đi kèm architecture gate.
+A team might accidentally widen exposed packages or convert a module to open to make an error disappear. In that case, the test PASSES under **the new rules**, yet the API surface has changed. Therefore, reviewing changes to `package-info.java`, named interfaces, module detection, and dependency conventions must accompany the architecture gate.
 
-## 6. Viết behavioral verification với `@ApplicationModuleTest`
+## 6. Writing Behavioral Verification with `@ApplicationModuleTest`
 
-Đối với B1/B2/B3, điều chúng ta muốn kiểm tra là **logic và event của module `orders`**. Không cần tạo bean `FixedCatalogLookup` thật từ module ngoài; một implementation test có thể đặt tồn kho theo ý đồ và cô lập hành vi.
+For B1/B2/B3, what we want to test is **the logic and events of the `orders` module**. There is no need to instantiate the real `FixedCatalogLookup` bean from the external module; a test implementation can set stock intentionally and isolate behavior.
 
 ```java
 // src/test/java/com/example/shop/orders/OrdersModuleTest.java
@@ -466,25 +466,25 @@ class OrdersModuleTest {
 }
 ```
 
-### Vì sao đây là behavioral verification?
+### Why is this behavioral verification?
 
-- Test gọi **hành vi thật của `OrderService`**, qua Spring bean.
-- `CatalogStub` trả tồn kho **4** để chủ động kiểm tra nhánh **đủ hàng** với yêu cầu 3 và **thiếu hàng** với yêu cầu 5.
-- `@RecordApplicationEvents` ghi nhận `QuoteEvaluated` được publish trong Spring test context; assertion so khớp **correlation ID** và payload.
-- Không phụ thuộc một câu `LOG.info("Quote accepted")` hay format output.
-- Nếu code đổi `>=` thành logic luôn `true`, test từ chối thiếu hàng FAIL. Nếu bỏ `publishEvent`, event assertion FAIL.
+- The test invokes **real `OrderService` behavior** via a Spring bean.
+- `CatalogStub` returns stock **4** to deliberately test the **sufficient stock** branch with request 3 and the **insufficient stock** branch with request 5.
+- `@RecordApplicationEvents` captures `QuoteEvaluated` published in the Spring test context; assertions match **correlation ID** and payload.
+- It does not rely on a `LOG.info("Quote accepted")` line or output formatting.
+- If the code changes `>=` to always-`true` logic, the insufficient-stock rejection test FAILS. If `publishEvent` is removed, the event assertion FAILS.
 
-`@TestConfiguration` và `@Import` đưa **test double** vào context. Đây là cấu hình phục vụ kiểm thử, không phải lời khẳng định rằng module `catalog` thực tế có bean này trong production. `STANDALONE` không tự nạp implementation module khác; nếu `OrderService` cần `CatalogLookup`, phải cung cấp dependency phù hợp ở test hoặc chọn mode rộng hơn theo mục đích.
+`@TestConfiguration` and `@Import` supply a **test double** to the context. This is test-specific configuration, not a claim that the real `catalog` module provides this bean in production. `STANDALONE` does not automatically load implementations from other modules; if `OrderService` needs `CatalogLookup`, supply an appropriate test dependency or pick a broader mode according to your goal.
 
-### Bài test này chưa chứng minh điều gì?
+### What has this test not proven yet?
 
-Nó **không** chứng minh `catalog` thật đã được bootstrap, không đo database, không có consumer xử lý event, và không chứng minh `orders` không truy cập `catalog.internal` ở một lớp khác. Đó là lý do cần structural verification và, khi được yêu cầu, thêm integration test.
+It **does not** prove that the real `catalog` module bootstraps, does not exercise a database, has no consumer handling the event, and does not prove that `orders` avoids accessing `catalog.internal` in some other class. That is why structural verification and, when required, integration tests are needed.
 
-**Chú ý bootstrap:** `@ApplicationModuleTest` thu hẹp phạm vi **application modules**, nhưng Spring Boot auto-configuration và test configuration vẫn có thể thêm bean hạ tầng vào context. Đừng coi “STANDALONE” là “Spring context chỉ có đúng các bean thuộc một package”.
+**Bootstrap note:** `@ApplicationModuleTest` narrows the scope of **application modules**, yet Spring Boot auto-configuration and test configurations can still add infrastructure beans to the context. Do not equate "STANDALONE" with "the Spring context contains strictly beans from one package."
 
-## 7. Khi mục tiêu là wiring thật với module phụ thuộc
+## 7. When the Goal Is Real Wiring with Dependent Modules
 
-Nếu yêu cầu đổi thành **“`orders` có hoạt động với `catalog` thật hay không?”**, một stub không đủ. Chọn `DIRECT_DEPENDENCIES` để bootstrap module `orders` cùng các application module mà nó phụ thuộc trực tiếp.
+If the requirement changes to **"does `orders` work with the real `catalog`?"**, a stub is not enough. Choose `DIRECT_DEPENDENCIES` to bootstrap the `orders` module together with the application modules it directly depends on.
 
 ```java
 // src/test/java/com/example/shop/orders/OrdersCatalogIntegrationTest.java
@@ -519,36 +519,36 @@ class OrdersCatalogIntegrationTest {
 }
 ```
 
-Bài này là **behavioral integration test ở phạm vi module**. Nó kiểm tra `FixedCatalogLookup` thật (với dữ liệu mẫu 7) được Spring cung cấp cho `OrderService` và hai bean tương tác đúng. Tuy nhiên, các giá trị tồn kho trong ví dụ đang được **hard-code** để tránh yêu cầu DB; trong dự án thật, có thể dùng test database/fixture nếu `catalog` có JPA repository.
+This is a **module-scoped behavioral integration test**. It verifies that the real `FixedCatalogLookup` (with sample stock 7) is wired by Spring into `OrderService` and that the two beans interact properly. However, stock values in the example are **hard-coded** to avoid requiring a DB; in a real project, you can use a test database/fixture if `catalog` uses a JPA repository.
 
-### So sánh hai bài test behavioral
+### Comparing the two behavioral tests
 
-| Test | Phụ thuộc được dùng | Chứng minh | Khi nào chọn |
+| Test | Dependency used | Proves | When to choose |
 | --- | --- | --- | --- |
-| `OrdersModuleTest` | `CatalogLookup` stub = 4 | Quy tắc chấp nhận/từ chối và event contract của `orders` | Cần tách logic khỏi integration, kiểm tra nhiều edge cases |
-| `OrdersCatalogIntegrationTest` | Bean thật của `catalog` = 7 | Cấu hình DI và phối hợp giữa các module phụ thuộc trực tiếp | Cần phát hiện lỗi wiring, bean registration, contract integration |
+| `OrdersModuleTest` | `CatalogLookup` stub = 4 | Acceptance/rejection rules and `orders` event contract | Need to isolate logic from integration and cover edge cases |
+| `OrdersCatalogIntegrationTest` | Real `catalog` bean = 7 | DI configuration and collaboration between directly dependent modules | Need to catch wiring errors, bean registration, integration contracts |
 
-Nếu một bài test `STANDALONE` thiếu bean, không mặc định đây là lỗi kiến trúc. Nó có thể chỉ là **bài test không cung cấp dependency ngoài module**. Ngược lại, `DIRECT_DEPENDENCIES` PASS vẫn không thay cho `ApplicationModules.verify()`, vì wiring hoạt động không đồng nghĩa module chỉ truy cập API hợp lệ.
+If a `STANDALONE` test fails due to a missing bean, do not assume it is an architecture error. It may simply be that **the test did not provide an out-of-module dependency**. Conversely, a PASS in `DIRECT_DEPENDENCIES` does not replace `ApplicationModules.verify()`, because working wiring does not guarantee the module only accesses valid APIs.
 
-### Ba chế độ trong quyết định kiểm thử
+### Three modes in testing decisions
 
-| Mode | Ý nghĩa module được bootstrap | Phù hợp khi |
+| Mode | Meaning of bootstrapped modules | Appropriate when |
 | --- | --- | --- |
-| `STANDALONE` | Module mục tiêu, không tự nạp implementation từ module phụ thuộc | Kiểm tra logic cô lập và hợp đồng API/module |
-| `DIRECT_DEPENDENCIES` | Module mục tiêu và module phụ thuộc trực tiếp | Kiểm tra wiring và tương tác gần |
-| `ALL_DEPENDENCIES` | Module mục tiêu và những module phụ thuộc bắc cầu | Kiểm tra chuỗi phụ thuộc sâu khi cần |
+| `STANDALONE` | Target module, without automatically loading implementations from dependent modules | Testing isolated logic and module/API contracts |
+| `DIRECT_DEPENDENCIES` | Target module and directly dependent modules | Testing wiring and immediate collaboration |
+| `ALL_DEPENDENCIES` | Target module and transitive dependencies | Testing deep dependency chains when necessary |
 
-`ALL_DEPENDENCIES` **không** có nghĩa “tất cả module trong ứng dụng”. Chọn mode dựa trên dependency graph và acceptance criterion; không mở rộng scope chỉ để test tìm thấy nhiều bean hơn.
+`ALL_DEPENDENCIES` **does not** mean "every module in the application." Choose the mode based on the dependency graph and acceptance criteria; do not widen scope just so the test can find more beans.
 
-## 8. Chọn `Scenario` hay `ApplicationEvents` cho behavior theo sự kiện?
+## 8. Choosing `Scenario` or `ApplicationEvents` for Event-Driven Behavior?
 
-`@RecordApplicationEvents` + `ApplicationEvents` phù hợp khi test muốn **đọc danh sách event đã được phát** ngay trong test context. `Scenario` của Spring Modulith giúp diễn đạt **“kích hoạt stimulus rồi chờ event phù hợp”**, hữu ích khi event xử lý bất đồng bộ hoặc cần một ngôn ngữ test gần với kịch bản.
+`@RecordApplicationEvents` + `ApplicationEvents` fits when the test wants to **inspect the list of published events** directly in the test context. Spring Modulith's `Scenario` expresses **"trigger stimulus and wait for a matching event"**, which is useful when events are processed asynchronously or when a scenario-oriented test DSL is preferred.
 
-Ví dụ với cùng service `OrderService`, đặt trong class `OrdersScenarioTest` thuộc package `com.example.shop.orders`, dùng `@ApplicationModuleTest(STANDALONE)` và import `CatalogStub` tương tự phần 6:
+Example with the same `OrderService`, placed in `OrdersScenarioTest` under package `com.example.shop.orders`, using `@ApplicationModuleTest(STANDALONE)` and importing `CatalogStub` as in section 6:
 
 ```java
-// Test method trích; lớp chứa cần @ApplicationModuleTest,
-// @Import(CatalogStub.class) và field OrderService orders.
+// Excerpted test method; enclosing class requires @ApplicationModuleTest,
+// @Import(CatalogStub.class), and field OrderService orders.
 @Test
 void waitsForQuoteEventBelongingToThisStimulus(Scenario scenario) {
     UUID correlationId = UUID.randomUUID();
@@ -565,51 +565,51 @@ void waitsForQuoteEventBelongingToThisStimulus(Scenario scenario) {
 }
 ```
 
-Cần import `org.springframework.modulith.test.Scenario` và các kiểu khác xuất hiện trong snippet. Tùy phiên bản Spring Modulith, timeout DSL và tùy chọn chờ chi tiết có thể khác nhau; dùng tài liệu của phiên bản thư viện thực tế.
+Import `org.springframework.modulith.test.Scenario` and the other types used in the snippet. Depending on the Spring Modulith version, timeout DSLs and wait options may vary; consult the documentation for your actual library version.
 
-**Hai điều cần phân biệt:**
+**Two things to distinguish:**
 
-1. Event được **publish** và recorder/test thấy event.
-2. Listener ở module khác **xử lý event** và trạng thái DB thay đổi.
+1. The event is **published** and observed by the recorder/test.
+2. A listener in another module **handles the event** and updates DB state.
 
-Nếu acceptance criterion chỉ nói “phát đúng `QuoteEvaluated`”, test E1 là đủ cho **claim đó**. Nếu nói “module `billing` tạo invoice sau sự kiện”, phải dùng test có consumer và state assertion. `Scenario.andWaitForEventOfType(...)` không tự chứng minh completion của listener khác.
+If the acceptance criterion only states "publishes the right `QuoteEvaluated`," test E1 suffices for **that claim**. If it states "the `billing` module creates an invoice after the event," you must use a test with the consumer and state assertions. `Scenario.andWaitForEventOfType(...)` does not automatically prove completion of another listener.
 
-### Dùng correlation ID để tránh PASS giả
+### Using correlation IDs to avoid false PASSES
 
-Một test chỉ tìm “bất kỳ `QuoteEvaluated`” có thể nhận event từ một stimulus khác. Predicate `.matching(event -> correlationId.equals(event.correlationId()))` làm claim cụ thể hơn. Trong integration test, kết hợp correlation ID với aggregate ID (`orderId`) để chắc chắn đang quan sát đúng kết quả.
+A test that only looks for "any `QuoteEvaluated`" could pick up an event from a different stimulus. The `.matching(event -> correlationId.equals(event.correlationId()))` predicate makes the claim specific. In integration tests, combine the correlation ID with the aggregate ID (`orderId`) to be certain you are observing the exact outcome.
 
-Không dùng `Thread.sleep(1000)` làm bằng chứng listener đã hoàn tất; dùng **điều kiện quan sát được** với timeout hữu hạn.
+Do not use `Thread.sleep(1000)` as proof that a listener finished; use an **observable condition** with a bounded timeout.
 
-## 9. Khi nào behavioral verification bắt buộc đi xuống database/transaction?
+## 9. When Must Behavioral Verification Go Down to the Database/Transaction?
 
-Không phải mọi behavior test đều cần database. Ví dụ `quote()` chỉ đọc một giá trị stub và phát event, nên test module có thể nhanh và độc lập. Nhưng nếu yêu cầu là:
+Not every behavior test needs a database. For example, `quote()` only reads a stub value and emits an event, so the module test can be fast and self-contained. However, if the requirement is:
 
-- “Tạo đơn phải lưu thành công trước khi listener lập hóa đơn chạy.”
-- “Transaction rollback thì không phát sinh side effect ở module nhận.”
-- “Hai yêu cầu giữ hàng đồng thời không làm số lượng âm.”
-- “Listener retry không tạo hóa đơn trùng.”
-- “Một publication còn pending có thể được xử lý lại.”
+- "Creating an order must be persisted before the invoicing listener runs."
+- "A transaction rollback must not trigger side effects in the receiving module."
+- "Two concurrent stock reservation requests must not drive inventory negative."
+- "Listener retries must not create duplicate invoices."
+- "A still-pending publication can be reprocessed."
 
-…thì **behavioral verification phải đi tới transaction/DB/event integration**, không thể chỉ assert `OrderQuote.accepted()`.
+…then **behavioral verification must reach transaction/DB/event integration**, rather than merely asserting `OrderQuote.accepted()`.
 
-### Chọn phép kiểm tra theo mốc hành vi
+### Selecting checks by behavioral milestone
 
-| Mốc | Điều muốn xác nhận | Bằng chứng phù hợp |
+| Milestone | What to confirm | Appropriate evidence |
 | --- | --- | --- |
-| **E1: publish** | Event đúng payload đã được phát | `ApplicationEvents` / `Scenario` |
-| **E2: commit** | Dữ liệu đơn đã commit | Truy vấn sau commit, test transaction/DB |
-| **E3: listener side effect** | Invoice được tạo đúng đơn | Query module nhận / `JdbcTemplate` / repository test |
-| **E4: publication completed** | Registry đã đánh dấu hoàn tất | API hoặc backend Event Publication Registry phù hợp |
-| **Duplicate/retry** | Không có side effect trùng | Unique constraint + integration/concurrency test |
+| **E1: publish** | Event with correct payload was published | `ApplicationEvents` / `Scenario` |
+| **E2: commit** | Order data was committed | Post-commit query, transaction/DB test |
+| **E3: listener side effect** | Invoice created for the right order | Consuming module query / `JdbcTemplate` / repository test |
+| **E4: publication completed** | Registry marked publication complete | Appropriate Event Publication Registry API or backend |
+| **Duplicate/retry** | No duplicate side effects | Unique constraint + integration/concurrency test |
 
-**Không suy luận E4 từ E1.** `ApplicationEvents` là recorder phục vụ Spring Test, không phải Event Publication Registry bền vững của Spring Modulith. Registry cần listener và backend đã cấu hình; semantics retry, persistence và API phụ thuộc phiên bản.
+**Do not infer E4 from E1.** `ApplicationEvents` is a Spring Test recorder, not Spring Modulith's persistent Event Publication Registry. The registry requires configured listeners and a backend; retry semantics, persistence, and APIs depend on the version.
 
-### Ví dụ integration test cho biến thể có database
+### Integration test example for a database-backed variant
 
-Giả sử dự án thật đã thay `OrderService` bằng use case `placeOrder` có `@Transactional`, listener module `billing` dùng `@ApplicationModuleListener`, và bảng `billing_invoices(order_id, correlation_id, status)` đã được migration. Khi ấy test có thể dùng:
+Suppose a real project replaced `OrderService` with a `@Transactional` `placeOrder` use case, the `billing` module's listener uses `@ApplicationModuleListener`, and a `billing_invoices(order_id, correlation_id, status)` table has been migrated. Then a test can use:
 
 ```java
-// Đoạn nằm trong @SpringBootTest đã inject:
+// Snippet inside a @SpringBootTest injecting:
 // OrderPlacementService orders; JdbcTemplate jdbc.
 UUID correlationId = UUID.randomUUID();
 
@@ -629,56 +629,56 @@ await()
     });
 ```
 
-**Đây là biến thể minh họa, không dùng nguyên xi với `quote()` ở phần 4**: phải có `OrderPlacementService`, transaction manager, schema, listener, datasource, Awaitility và test fixtures. Nó được đưa vào để chỉ ra **khi nào đổi loại behavioral test**, không phải tạo thêm một bài nhập môn event/database.
+**This is an illustrative variant and cannot be used verbatim with `quote()` from section 4**: it requires `OrderPlacementService`, a transaction manager, schema, listener, datasource, Awaitility, and test fixtures. It is included to show **when to switch behavioral test types**, not to create an extra introductory event/database tutorial.
 
-Đặc biệt, đừng gắn `@Transactional` ở cấp test end-to-end theo thói quen khi listener chạy **`AFTER_COMMIT`**: Spring Test thường rollback transaction do test quản lý; nếu service tham gia transaction đó, listener có thể **không bao giờ chạy trước khi test kết thúc**. Hãy để transaction nghiệp vụ commit thật hoặc dùng `TestTransaction`/`TransactionTemplate` có chủ đích.
+In particular, do not add `@Transactional` at the end-to-end test class level out of habit when listeners run **`AFTER_COMMIT`**: Spring Test typically rolls back test-managed transactions; if the service joins that transaction, the listener may **never execute before the test ends**. Let business transactions commit for real or intentionally use `TestTransaction`/`TransactionTemplate`.
 
-## 10. Phân loại FAIL theo chiến lược, không sửa nhầm tầng
+## 10. Classifying FAILs by Strategy, Not Fixing the Wrong Layer
 
-Một kết quả FAIL dễ bị hiểu sai nếu không biết nó thuộc nhóm structural hay behavioral.
+A FAIL result is easily misinterpreted if you do not know whether it belongs to the structural or behavioral group.
 
-| Triệu chứng | Nhóm cần điều tra trước | Hướng chẩn đoán |
+| Symptom | Group to investigate first | Diagnostic direction |
 | --- | --- | --- |
-| `verify()` báo dependency vào `catalog.internal` | Structural | Kiểm tra public API/module boundary, sửa import/contract |
-| `verify()` báo cycle | Structural | Phân tích dependency direction, tách contract/event nếu phù hợp |
-| `@ApplicationModuleTest(STANDALONE)` thiếu `CatalogLookup` | Behavioral bootstrap | Bổ sung test double hoặc chọn `DIRECT_DEPENDENCIES` đúng mục tiêu |
-| Bean có nhưng `accepted` sai | Behavioral logic | Kiểm tra rule `available >= requested`, edge cases |
-| Quote trả đúng nhưng không có `QuoteEvaluated` | Behavioral event | Kiểm tra publish/recorded event và correlation ID |
-| Test event PASS nhưng consumer không có invoice | Behavioral integration | Kiểm tra commit, listener registration, executor/DB |
-| CI chạy xanh dù code sai | Testing/CI configuration | Test có thực sự được phát hiện/chạy không, có assert đúng không? |
-| Production p95 cao, module tests vẫn PASS | Operational/performance ngoài claim của hai test trên | Thu metrics/trace dưới tải phù hợp, viết performance tests riêng |
+| `verify()` reports dependency on `catalog.internal` | Structural | Check public API / module boundary, fix import/contract |
+| `verify()` reports a cycle | Structural | Analyze dependency direction, split contract/event if appropriate |
+| `@ApplicationModuleTest(STANDALONE)` misses `CatalogLookup` | Behavioral bootstrap | Supply a test double or choose `DIRECT_DEPENDENCIES` for the right goal |
+| Bean exists but `accepted` is wrong | Behavioral logic | Check `available >= requested` rule, edge cases |
+| Quote returns right value but no `QuoteEvaluated` | Behavioral event | Check publish / recorded events and correlation ID |
+| Event test PASSES but consumer has no invoice | Behavioral integration | Check commit, listener registration, executor/DB |
+| CI runs green despite broken code | Testing/CI configuration | Are tests actually discovered/executed, and asserting the right thing? |
+| High production p95 while module tests PASS | Operational/performance outside both tests' claims | Gather metrics/traces under appropriate load, write separate performance tests |
 
-**Không chữa lỗi cấu trúc bằng cách đổi test sang `@SpringBootTest`.** Việc Spring boot thành công không biến dependency trái phép thành đúng. **Không chữa lỗi behavior bằng cách nới `allowedDependencies`.** Ranh giới hợp lệ không làm một phép tính sai thành đúng.
+**Do not fix a structural error by switching the test to `@SpringBootTest`.** Spring booting successfully does not make an unauthorized dependency valid. **Do not fix a behavioral bug by loosening `allowedDependencies`.** Valid boundaries do not turn a wrong calculation into a right one.
 
-### Bảng kết quả có thể cùng tồn tại
+### Matrix of coexisting outcomes
 
-| Structural gate | Behavioral gate | Ý nghĩa |
+| Structural gate | Behavioral gate | Meaning |
 | --- | --- | --- |
-| PASS | PASS | Ranh giới được kiểm tra hợp lệ và tình huống hành vi được kiểm tra đúng; không chứng minh mọi path/production |
-| PASS | FAIL | Graph hợp lệ, nhưng wiring/business rule/event/DB trong tình huống test có lỗi |
-| FAIL | PASS | Luồng test có thể chạy đúng dù dependency graph vi phạm quy tắc |
-| FAIL | FAIL | Cần sửa cả kiến trúc và hành vi; phải đọc từng báo cáo lỗi |
+| PASS | PASS | Checked boundaries are valid and checked behavioral scenario passes; does not prove every path/production |
+| PASS | FAIL | Graph is valid, but wiring/business rule/event/DB in the test scenario has a bug |
+| FAIL | PASS | Tested flow may run fine even though the dependency graph violates rules |
+| FAIL | FAIL | Both architecture and behavior need fixes; read each error report separately |
 
-Một nhóm kiểm thử trưởng thành **không bỏ qua structural FAIL chỉ vì behavioral PASS** và cũng **không ngừng viết behavior tests chỉ vì `verify()` PASS**.
+A mature testing team **never ignores a structural FAIL just because behavioral tests PASS**, and **never stops writing behavioral tests just because `verify()` PASSES**.
 
-## 11. Chi phí kiểm thử và phạm vi bằng chứng
+## 11. Testing Cost and Scope of Evidence
 
-Chọn test hẹp nhất có thể **bắt đúng lỗi mục tiêu**. Không phải để tối ưu thời gian bằng mọi giá, mà để giữ nguyên nhân FAIL rõ ràng.
+Choose the narrowest test capable of **catching the target bug**. Not to optimize runtime at all costs, but to keep the cause of any FAIL crystal clear.
 
-| Tầng test | Thường phải khởi tạo | Mạnh nhất cho | Không đủ cho |
+| Test tier | Typically initializes | Strongest for | Insufficient for |
 | --- | --- | --- | --- |
-| Pure JUnit unit | Object/fixture thuần Java | Rule/edge case thuần | Spring component wiring |
-| `ApplicationModules.verify()` | Dependency model/classpath | Module boundaries và cycles | Logic runtime, database |
-| `@ApplicationModuleTest(STANDALONE)` | Spring context module + test support | Bean/module behavior cô lập | Consumer ngoài module, transaction end-to-end |
-| `@ApplicationModuleTest(DIRECT_DEPENDENCIES)` | Module + dependency trực tiếp | Integration giữa module có quan hệ trực tiếp | Mọi consumer không nằm trong dependency graph |
-| `@SpringBootTest` + test DB | Context rộng, DB/hạ tầng | End-to-end event/transaction/state | Production load, mọi failure mode |
-| Load/production observability | Môi trường và traffic có kiểm soát | Latency, queue, throughput dưới tải | Quy tắc static architecture |
+| Pure JUnit unit | Plain Java objects/fixtures | Pure rules/edge cases | Spring component wiring |
+| `ApplicationModules.verify()` | Dependency model/classpath | Module boundaries and cycles | Runtime logic, database |
+| `@ApplicationModuleTest(STANDALONE)` | Module Spring context + test support | Isolated bean/module behavior | Out-of-module consumers, end-to-end transactions |
+| `@ApplicationModuleTest(DIRECT_DEPENDENCIES)` | Module + direct dependencies | Integration among directly related modules | Any consumer outside the dependency graph |
+| `@SpringBootTest` + test DB | Broad context, DB/infrastructure | End-to-end event/transaction/state | Production load, all failure modes |
+| Load/production observability | Controlled environment and traffic | Latency, queues, throughput under load | Static architecture rules |
 
-Chi phí thực tế phụ thuộc Spring context caching, Testcontainers, JDK, cấu hình và tài nguyên CI. Bài học này không yêu cầu dùng một “test pyramid” cứng cho mọi dự án; nguyên tắc là **đủ mạnh để kiểm chứng claim, đủ hẹp để dễ tái lập**.
+Actual cost depends on Spring context caching, Testcontainers, JDK, configuration, and CI resources. This lesson does not mandate a rigid "test pyramid" for every project; the principle is **strong enough to verify the claim, narrow enough to reproduce easily**.
 
-### Khi một test vừa structural vừa behavioral thì sao?
+### What if one test is both structural and behavioral?
 
-Một JUnit class có thể chứa cả:
+A single JUnit class can contain both:
 
 ```java
 @Test
@@ -688,49 +688,49 @@ void architectureIsValid() {
 
 @Test
 void orderQuoteWorks() {
-    // Gọi service và assert result.
+    // Call service and assert result.
 }
 ```
 
-Về kỹ thuật có thể, nhưng **tách tên lớp/file theo mục tiêu** thường tốt hơn để:
+Technically possible, but **separating class/file names by purpose** is usually better to:
 
-- Chạy architecture gate nhanh và nhận lỗi dependency rõ.
-- Chạy module test với fixture hoặc test double phù hợp.
-- Không tạo cảm giác “architecture test” có thể thay thế test logic.
-- Phân loại báo cáo CI theo loại hồi quy.
+- Run the architecture gate quickly and receive clear dependency errors.
+- Run module tests with appropriate fixtures or test doubles.
+- Avoid giving the impression that an "architecture test" replaces logic tests.
+- Categorize CI reports by regression type.
 
-## 12. Dùng mutation thủ công để kiểm tra độ mạnh của test
+## 12. Using Manual Mutation to Check Test Strength
 
-Chỉ thấy PASS trên baseline chưa đủ xác nhận test thực sự bảo vệ invariant. Thử một thay đổi sai **có kiểm soát**, chạy gate tương ứng rồi khôi phục.
+Seeing PASS on a baseline is not enough to confirm tests truly protect an invariant. Introduce a **controlled** broken change, run the corresponding gate, then revert.
 
-### Mutation A — Làm sai structural rule
+### Mutation A — Breaking a structural rule
 
-Thêm dependency thực sự từ `orders` vào class `public` thuộc `catalog.internal`. Kỳ vọng:
+Add a real dependency from `orders` to a `public` class in `catalog.internal`. Expected:
 
-- Compile có thể vẫn PASS.
-- `ModulithArchitectureTest` **FAIL**.
-- `OrdersModuleTest` có thể vẫn PASS nếu nhánh dependency sai không ảnh hưởng test.
+- Compilation may still PASS.
+- `ModulithArchitectureTest` **FAILS**.
+- `OrdersModuleTest` may still PASS if the invalid dependency branch does not affect the test.
 
-Suy luận: **behavior test không phải oracle cho module boundaries**.
+Inference: **behavior tests are not an oracle for module boundaries**.
 
-### Mutation B — Làm sai business rule
+### Mutation B — Breaking a business rule
 
-Đổi:
+Change:
 
 ```java
 boolean accepted = catalog.available(sku) >= quantity;
 ```
 
-thành:
+to:
 
 ```java
-// Sai tại biên bằng nhau; chỉ dùng để thử test.
+// Wrong at the equality boundary; used only to test the test suite.
 boolean accepted = catalog.available(sku) > quantity;
 ```
 
-Với test ở phần 6 chỉ có hai giá trị 3 và 5 trong khi tồn kho 4, **hai test ấy chưa chắc bắt được lỗi `>=` thành `>`**. Đây là bài học quan trọng: test case cần bao phủ **biên bằng nhau**.
+With the tests in section 6 using only values 3 and 5 while stock is 4, **those two tests would fail to catch `>=` changing to `>`**. This is an important lesson: test cases must cover the **equality boundary**.
 
-Bổ sung vào `OrdersModuleTest`:
+Add to `OrdersModuleTest`:
 
 ```java
 @Test
@@ -743,11 +743,11 @@ void acceptsExactlyAvailableQuantity() {
 }
 ```
 
-Khi đổi `>=` thành `>`, test này **FAIL**, còn architecture test có thể vẫn PASS. Đây là cách chứng minh behavioral assertion thực sự bắt được mutation đã chọn.
+When `>=` changes to `>`, this test **FAILS**, while the architecture test may still PASS. This demonstrates that the behavioral assertion genuinely catches the chosen mutation.
 
-### Mutation C — Bỏ publication
+### Mutation C — Dropping publication
 
-Bỏ:
+Remove:
 
 ```java
 events.publishEvent(new QuoteEvaluated(
@@ -755,59 +755,59 @@ events.publishEvent(new QuoteEvaluated(
 ));
 ```
 
-Kỳ vọng `acceptsWhenEnoughStockAndPublishesMatchingEvent()` **FAIL** vì danh sách event phù hợp rỗng, dù `OrderQuote` vẫn đúng. Nếu test chỉ assert giá trị trả về, nó sẽ bỏ sót hồi quy event contract.
+Expect `acceptsWhenEnoughStockAndPublishesMatchingEvent()` to **FAIL** because the matching event list is empty, even though `OrderQuote` remains right. If the test only asserts the return value, it will miss an event contract regression.
 
-### Mutation D — Đổi log text
+### Mutation D — Changing log text
 
-Đổi `"Quote accepted"` thành `"Quote evaluated"` hoặc tắt `INFO` khi không có logging contract. Structural và behavioral tests **vẫn phải PASS** nếu hành vi không đổi. Nếu một test FAIL chỉ do format log, nó đang phụ thuộc implementation detail không ổn định.
+Change `"Quote accepted"` to `"Quote evaluated"` or turn off `INFO` when there is no logging contract. Structural and behavioral tests **must still PASS** if behavior has not changed. If a test FAILS solely due to log formatting, it is coupled to an unstable implementation detail.
 
-### Đọc kết quả mutation đúng cách
+### Reading mutation results properly
 
-Không giữ mutation ở nhánh chính. Mục tiêu không phải đạt một “mutation score” tùy ý mà là **đặt đúng test case vào đúng claim**. Nếu mutation dự tính không làm test FAIL, hãy kiểm tra: test có chạy không, fixture có chạm biên không, assertion có đủ mạnh không và có cách nào sửa test để bảo vệ invariant đúng hơn không?
+Never keep mutations on the main branch. The goal is not an arbitrary "mutation score" but **aligning the right test case with the right claim**. If an intended mutation fails to break the test, check: did the test run, do fixtures touch the boundary, are assertions strong enough, and how can the test be improved to protect the invariant better?
 
-## 13. Ma trận thiết kế test cho thay đổi thực tế
+## 13. Test Design Matrix for Real-World Changes
 
-Một PR thường chứa nhiều loại thay đổi. Có thể định nghĩa chiến lược ngay trong review:
+A PR often contains multiple kinds of changes. Strategy can be defined right during review:
 
-| Thay đổi PR | Structural test | Behavioral test | Tại sao |
+| PR change | Structural test | Behavioral test | Why |
 | --- | --- | --- | --- |
-| Chuyển class từ `catalog.internal` ra API | **Bắt buộc xem lại topology và `verify()`** | Contract tests nếu API mới được gọi | Thay đổi bề mặt phụ thuộc và kỳ vọng hành vi |
-| Thêm dependency `orders → payments` | **Có** | Có nếu logic phối hợp mới | `allowedDependencies` là một quyết định kiến trúc |
-| Đổi ngưỡng tồn kho từ `>=` sang `>` | Thường không tăng coverage structural | **Có, đặc biệt boundary value** | Lỗi là logic runtime |
-| Đổi constructor sang bean `CatalogLookup` khác | Có nếu đổi module dependency | **Có, module wiring test** | Code có thể hợp lệ nhưng Spring DI lỗi |
-| Thêm event `QuoteEvaluated` | Có nếu event công bố sang module khác | **Có, payload và điều kiện phát** | API event và semantics phát đều cần bảo vệ |
-| Chuyển listener sang `AFTER_COMMIT` | Có nếu đổi dependency graph | **Có, transaction/integration** | Timing và side effect thay đổi |
-| Đưa logic từ monolith vào module mới | **Có** | **Có** | Vừa đổi ranh giới vừa đổi behavior/wiring |
-| Chỉ đổi format log không phải contract | Không cần test mới nếu graph giữ nguyên | Business tests không nên đổi kết quả | Log không phải oracle nghiệp vụ |
-| Thêm repository cho `catalog` | Có nếu lộ ra module khác | Có, data/transaction test | Cần chắc chắn ranh giới và persistence đều đúng |
+| Move class from `catalog.internal` to API | **Must review topology and `verify()`** | Contract tests if the new API is called | Changes dependency surface and behavioral expectations |
+| Add dependency `orders → payments` | **Yes** | Yes if new collaborative logic exists | `allowedDependencies` is an architectural decision |
+| Change stock threshold from `>=` to `>` | Usually adds no structural coverage | **Yes, especially boundary value** | Bug is runtime logic |
+| Switch constructor to another `CatalogLookup` bean | Yes if module dependency changes | **Yes, module wiring test** | Code may be valid while Spring DI fails |
+| Add `QuoteEvaluated` event | Yes if event is exposed to other modules | **Yes, payload and emission condition** | Both event API and emission semantics need protection |
+| Move listener to `AFTER_COMMIT` | Yes if dependency graph changes | **Yes, transaction/integration** | Timing and side effects change |
+| Extract logic from monolith into a new module | **Yes** | **Yes** | Changes both boundaries and behavior/wiring |
+| Change only non-contract log format | No new test needed if graph stays intact | Business tests should not change outcome | Logs are not a business oracle |
+| Add repository for `catalog` | Yes if exposed to other modules | Yes, data/transaction test | Must ensure both boundaries and persistence are sound |
 
-**Lưu ý:** “Structural test có” trong bảng nghĩa là kiến trúc phải được kiểm chứng/review phù hợp khi PR đổi quan hệ, không có nghĩa phải thêm một lớp JUnit mới cho mỗi dòng code. Một test `verify()` toàn mô hình đã là nền tảng tốt; quan trọng là nó **được CI chạy thật**.
+**Note:** "Structural test: yes" in the table means architecture must be verified/reviewed appropriately when the PR changes relationships, not that a new JUnit class must be added for every line of code. One model-wide `verify()` test is a solid foundation; what matters is that it **actually runs in CI**.
 
-## 14. Thiết kế CI quality gate không tạo kết luận sai
+## 14. Designing CI Quality Gates That Do Not Draw False Conclusions
 
-Mục tiêu CI là **chặn merge khi các invariants quan trọng bị phá**, và cung cấp báo cáo đủ rõ để phân loại lỗi. Một cách tổ chức:
+The goal of CI is to **block merges when critical invariants are broken**, and provide clear enough reporting to triage failures. One way to organize it:
 
-1. **Compile:** bảo đảm Java compile, signatures nhất quán.
-2. **Structural gate:** chạy `ModulithArchitectureTest` hoặc toàn suite có chứa test đó; `verify()` FAIL phải làm job FAIL.
-3. **Module behavior gate:** chạy `OrdersModuleTest` và test các hợp đồng module khác.
-4. **Integration gate khi có hạ tầng:** chạy test dependency/DB/event listener/retry theo cấu hình repository.
-5. **Bằng chứng lỗi:** giữ JUnit reports, stack traces, dữ liệu cấu hình không nhạy cảm và correlation ID nếu có.
+1. **Compile:** ensure Java compiles and signatures are consistent.
+2. **Structural gate:** run `ModulithArchitectureTest` or the full suite containing it; a `verify()` FAIL must fail the job.
+3. **Module behavior gate:** run `OrdersModuleTest` and tests for other module contracts.
+4. **Integration gate when infrastructure exists:** run dependency/DB/event listener/retry tests per repository configuration.
+5. **Failure evidence:** retain JUnit reports, stack traces, non-sensitive config data, and correlation IDs if available.
 
-Với Gradle/JUnit 5:
+With Gradle/JUnit 5:
 
 ```bash
 ./gradlew test
 ```
 
-Với Maven/Surefire đã cấu hình:
+With configured Maven/Surefire:
 
 ```bash
 mvn -B test
 ```
 
-**Không giả định** một lệnh `test` chạy những integration tests được tách sang Gradle `integrationTest` hoặc Maven Failsafe. Nếu dự án dùng source set/task riêng, CI phải gọi đúng task/plugin của nó.
+**Do not assume** a single `test` command runs integration tests separated into Gradle `integrationTest` or Maven Failsafe. If a project uses dedicated source sets/tasks, CI must invoke the right task/plugin.
 
-### Ví dụ GitHub Actions
+### GitHub Actions example
 
 ```yaml
 name: Modulith structural and behavioral gates
@@ -834,7 +834,7 @@ jobs:
       - name: Run architecture and module behavior tests
         run: bash ./gradlew --no-daemon test
 
-      # Chỉ bật nếu project đã định nghĩa integrationTest task:
+      # Enable only if the project defines an integrationTest task:
       # - name: Run database/event integration tests
       #   run: bash ./gradlew --no-daemon integrationTest
 
@@ -849,89 +849,89 @@ jobs:
           if-no-files-found: warn
 ```
 
-Đây là **workflow minh họa**, chưa được chạy trên repository được giao. Nó giả định Gradle wrapper ở root, Java tương thích, dependencies của JUnit/Spring Modulith có sẵn; các integration tests dùng database cần cấu hình môi trường riêng.
+This is an **illustrative workflow**, not executed against the provided repository. It assumes a Gradle wrapper at the root, compatible Java, and JUnit/Spring Modulith dependencies available; database-backed integration tests require their own environment setup.
 
-Để ngăn merge sai, branch protection/ruleset phải yêu cầu job `verify-modulith` PASS. `if: always()` chỉ giúp lưu reports khi test thất bại, **không biến FAIL thành PASS**.
+To prevent bad merges, branch protection/rulesets must require the `verify-modulith` job to PASS. `if: always()` only preserves reports when tests fail—it **does not turn FAIL into PASS**.
 
-### Không dùng log thay assertion
+### Do not use logs instead of assertions
 
-Một job có thể chứa dòng `"Architecture verified"` nhưng kết thúc thành công dù chưa chạy `ModulithArchitectureTest`. Vì vậy, xác minh bằng **exit code, số test được thực thi, JUnit reports và required status checks**; không chỉ grep chuỗi `SUCCESS`.
+A job might print `"Architecture verified"` and exit successfully without ever running `ModulithArchitectureTest`. Therefore, verify via **exit codes, executed test counts, JUnit reports, and required status checks**, not merely by grepping `SUCCESS`.
 
-Một `verify()` PASS cũng không chứng minh đã chạy hết tests hành vi, và một suite hành vi xanh không chứng minh các rules cấu trúc đã được thực thi.
+A `verify()` PASS also does not prove that all behavioral tests ran, and a green behavioral suite does not prove structural rules were enforced.
 
-## 15. Bài thực hành: chọn chiến lược trước khi viết test
+## 15. Hands-On Exercise: Choosing Strategy Before Writing Tests
 
-### Bối cảnh
+### Context
 
-Một đội cần sửa `OrderService.quote()` và sắp bổ sung module `payments`. Reviewer đưa ra bốn yêu cầu: (1) `orders` không dùng internal API của `catalog`; (2) báo giá xử lý đúng tồn kho bằng nhau; (3) event mang đúng correlation ID; (4) module `orders` dùng được `CatalogLookup` thật. Học viên phải gán mỗi yêu cầu vào **đúng nhóm test** rồi chứng minh gate có khả năng FAIL.
+A team needs to update `OrderService.quote()` and will soon add a `payments` module. Reviewers specify four requirements: (1) `orders` must not use internal APIs of `catalog`; (2) quoting must handle equal-to-stock quantities properly; (3) events must carry the right correlation ID; (4) the `orders` module must work with the real `CatalogLookup`. Learners must map each requirement to the **right test category** and then prove each gate can FAIL.
 
-### Thực hiện
+### Execution
 
-1. **Ghi bốn invariants:** viết chúng thành câu “nếu ... thì ...” hoặc “không được ...”.
-2. **Dán nhãn S/B:** xác định (1) là structural; (2), (3), (4) là behavioral ở các phạm vi khác nhau.
-3. **Tạo module:** theo cấu trúc `catalog` và `orders` ở phần 4, khai báo `allowedDependencies = "catalog"`.
-4. **Viết structural test:** `ApplicationModules.of(ShopApplication.class).verify()`.
-5. **Viết module behavioral test:** dùng `@ApplicationModuleTest(STANDALONE)`, `CatalogLookup` stub và `@RecordApplicationEvents`.
-6. **Viết ít nhất ba input biên:** yêu cầu 3, 4, 5 khi stub trả tồn kho 4; thêm `0` để kiểm tra validation.
-7. **Assert event contract:** filter `QuoteEvaluated` theo `correlationId`, kiểm tra payload tương ứng với `OrderQuote`.
-8. **Viết integration test trực tiếp:** `@ApplicationModuleTest(DIRECT_DEPENDENCIES)`, gọi bean `catalog` thật và xác nhận kết quả với tồn kho 7.
-9. **Tạo lỗi S1:** từ `orders` tham chiếu kiểu public giả lập trong `catalog.internal`; xác nhận `verify()` FAIL.
-10. **Tạo lỗi B1:** đổi `>=` sang `>`; xác nhận case quantity 4 FAIL.
-11. **Tạo lỗi B3:** bỏ publish event; xác nhận event test FAIL dù kết quả báo giá đúng.
-12. **Tạo lỗi wiring:** bỏ annotation/bean registration của `FixedCatalogLookup` trong một nhánh thực hành; test `DIRECT_DEPENDENCIES` phải FAIL khi không có bean phù hợp.
-13. **Khôi phục code:** trả lại cấu trúc đúng, chạy các suite trong CI và kiểm tra test runner thực sự thực thi mọi class.
-14. **Lập báo cáo:** với từng claim, ghi loại test, input/điều kiện, assertion, expected FAIL mutation và các phạm vi chưa được bao phủ.
+1. **Write four invariants:** express them as "if ... then ..." or "must not ..." statements.
+2. **Label S/B:** identify (1) as structural; (2), (3), and (4) as behavioral at different scopes.
+3. **Create modules:** follow the `catalog` and `orders` layout from section 4, declaring `allowedDependencies = "catalog"`.
+4. **Write structural test:** `ApplicationModules.of(ShopApplication.class).verify()`.
+5. **Write module behavioral test:** use `@ApplicationModuleTest(STANDALONE)`, a `CatalogLookup` stub, and `@RecordApplicationEvents`.
+6. **Write at least three boundary inputs:** request 3, 4, and 5 when the stub returns stock 4; add `0` to verify validation.
+7. **Assert event contract:** filter `QuoteEvaluated` by `correlationId` and verify payload matches `OrderQuote`.
+8. **Write direct integration test:** `@ApplicationModuleTest(DIRECT_DEPENDENCIES)`, invoke the real `catalog` bean, and verify results against stock 7.
+9. **Inject bug S1:** from `orders`, reference a simulated public type in `catalog.internal`; confirm `verify()` FAILS.
+10. **Inject bug B1:** change `>=` to `>`; confirm the quantity 4 case FAILS.
+11. **Inject bug B3:** omit publishing the event; confirm the event test FAILS even though the quote result is right.
+12. **Inject wiring bug:** remove annotation/bean registration from `FixedCatalogLookup` in a practice branch; the `DIRECT_DEPENDENCIES` test must FAIL due to no matching bean.
+13. **Restore code:** restore proper structure, run suites in CI, and verify the test runner executes every class.
+14. **Write report:** for each claim, record test type, inputs/conditions, assertions, expected FAIL mutation, and uncovered scopes.
 
-### Ma trận nghiệm thu
+### Acceptance matrix
 
-| Lỗi cố ý | `verify()` | Module behavior test với stub | Integration test với catalog thật |
+| Intentional bug | `verify()` | Module behavior test with stub | Integration test with real catalog |
 | --- | --- | --- | --- |
-| Không có lỗi, cấu trúc và logic đúng | PASS | PASS | PASS |
-| Dùng `catalog.internal` ngoài module | **FAIL** | Có thể PASS nếu không chạy nhánh sai | Có thể PASS |
-| Đổi `>=` thành `>` | Có thể PASS | **FAIL** ở quantity bằng tồn kho | **FAIL** ở quantity 7 nếu test biên |
-| Bỏ publish `QuoteEvaluated` | Có thể PASS | **FAIL** ở assertion event | Có thể PASS nếu chỉ assert kết quả quote |
-| Stub trả sai dữ liệu so với fixture | Có thể PASS | FAIL theo case liên quan | Không ảnh hưởng nếu dùng bean thật |
-| Bean catalog thật không được đăng ký | Có thể PASS | Có thể PASS vì đã dùng stub | **FAIL** khi bootstrap/injection |
-| Nới `allowedDependencies` để hợp thức hóa phụ thuộc sai | Có thể PASS theo quy tắc mới | Có thể PASS | Có thể PASS; **cần review thiết kế** |
+| No bugs, valid structure and logic | PASS | PASS | PASS |
+| Use `catalog.internal` outside module | **FAIL** | May PASS if the bad branch is not executed | May PASS |
+| Change `>=` to `>` | May PASS | **FAIL** at quantity equal to stock | **FAIL** at quantity 7 if boundary tested |
+| Omit publishing `QuoteEvaluated` | May PASS | **FAIL** at event assertion | May PASS if only asserting quote result |
+| Stub returns wrong data vs. fixture | May PASS | FAILS on affected cases | Unaffected when using real bean |
+| Real catalog bean not registered | May PASS | May PASS because a stub is used | **FAIL** at bootstrap/injection |
+| Widen `allowedDependencies` to legitimize bad dependency | May PASS under new rules | May PASS | May PASS; **requires design review** |
 
-Bảng là **kỳ vọng theo mô hình thí nghiệm**, không phải kết quả Gradle/JUnit đã chạy trên workspace.
+The table reflects **experimental model expectations**, not Gradle/JUnit output executed in the workspace.
 
-### Câu hỏi tự đánh giá
+### Self-assessment questions
 
-**1. Một lời yêu cầu “module A không được truy cập internal của B” thuộc loại nào?** Structural verification, vì nó phát biểu ràng buộc dependency giữa các application module.
+**1. Which category does a requirement "module A must not access B's internals" belong to?** Structural verification, because it states a dependency constraint between application modules.
 
-**2. Tại sao `@ApplicationModuleTest` PASS không đủ để bảo vệ ranh giới?** Nó chạy một tập hành vi và wiring trong một test context; có thể không đụng tới dependency trái phép ở nhánh mã khác.
+**2. Why is a PASS from `@ApplicationModuleTest` insufficient to protect boundaries?** It runs a set of behaviors and wiring inside a test context; it may never touch an unauthorized dependency in another code branch.
 
-**3. Khi nào nên dùng `DIRECT_DEPENDENCIES` thay `STANDALONE`?** Khi mục tiêu thật sự là kiểm tra wiring và phối hợp với các module mà module đích phụ thuộc trực tiếp, không chỉ logic riêng.
+**3. When should `DIRECT_DEPENDENCIES` be used instead of `STANDALONE`?** When the real goal is verifying wiring and collaboration with modules that the target module directly depends on, not isolated logic alone.
 
-**4. Vì sao cần quantity bằng đúng stock trong test?** Đó là boundary value phân biệt `>=` và `>`; nếu chỉ test 3 và 5 khi stock = 4, mutation sai có thể không bị phát hiện.
+**4. Why must tests include a quantity equal to stock?** It is the boundary value distinguishing `>=` from `>`; testing only 3 and 5 when stock = 4 could miss that wrong mutation.
 
-**5. Recorder nhìn thấy event chứng minh listener đã cập nhật DB chưa?** Không. `ApplicationEvents` chỉ chứng minh publish; cần integration test sau commit để xác nhận side effect.
+**5. Does the recorder seeing an event prove the listener updated the DB?** No. `ApplicationEvents` only proves publishing; post-commit integration tests are needed to confirm side effects.
 
-**6. Tại sao không dùng `verify()` để kiểm tra kết quả `OrderQuote.accepted()`?** `verify()` đọc cấu trúc module và rules; nó không thực thi business rule với input.
+**6. Why not use `verify()` to check the `OrderQuote.accepted()` result?** `verify()` inspects module structure and rules; it does not execute business rules against inputs.
 
-**7. Khi CI PASS nhưng PR vừa thêm `@ApplicationModule(allowedDependencies = "...")` rộng hơn, nên làm gì?** Review việc mở rộng quyền vì structural verifier chỉ xác nhận theo các rules hiện được khai báo; nó không tự biết chủ đích thiết kế của nhóm.
+**7. When CI PASSES but a PR widened `@ApplicationModule(allowedDependencies = "...")`, what should you do?** Review the expanded permissions because the structural verifier only checks against currently declared rules; it does not know the team's design intent.
 
-**8. Một test `@SpringBootTest` có phải là sự thay thế tốt cho mọi structural test không?** Không. Context có thể khởi tạo bình thường dù dependency graph dùng API nội bộ trái phép.
+**8. Is a `@SpringBootTest` a good substitute for all structural tests?** No. The context can boot normally even if the dependency graph uses unauthorized internal APIs.
 
-## 16. Checklist chốt chiến lược cho một PR
+## 16. Strategy Finalization Checklist for a PR
 
-Trước khi merge, trả lời:
+Before merging, verify:
 
-- [ ] Mỗi yêu cầu có một invariant được viết rõ và **phép kiểm tra có thể FAIL** khi invariant bị phá.
-- [ ] Các claim về **dependency graph/module API** được bảo vệ bằng `ApplicationModules.verify()` và review bề mặt API.
-- [ ] Các claim về **giá trị, exception và event payload** có test behavior với dữ liệu biên đủ mạnh.
-- [ ] Các claim về **Spring wiring** được kiểm tra ở đúng `BootstrapMode` hoặc integration scope, không chỉ nhờ test double.
-- [ ] Nếu liên quan **commit, listener hoặc database**, có test tích hợp tương ứng; không suy luận từ event recorder.
-- [ ] Test không dùng log, số bean hoặc format `toString()` làm bằng chứng thay cho hành vi/kiến trúc.
-- [ ] CI thực sự chạy các test bắt buộc, giữ reports khi FAIL và có required status check.
-- [ ] Những giới hạn chưa kiểm tra (concurrency, tải production, retry, SLO) được ghi rõ thay vì báo PASS chung chung.
+- [ ] Every requirement has a clearly written invariant and **a check capable of FAILING** when the invariant breaks.
+- [ ] Claims about **dependency graph/module API** are protected by `ApplicationModules.verify()` and API surface review.
+- [ ] Claims about **values, exceptions, and event payloads** have behavioral tests with strong boundary data.
+- [ ] Claims about **Spring wiring** are verified at the right `BootstrapMode` or integration scope, not just via test doubles.
+- [ ] If **commits, listeners, or databases** are involved, corresponding integration tests exist; do not infer from event recorders.
+- [ ] Tests do not rely on logs, bean counts, or `toString()` formatting as evidence in place of behavior/architecture.
+- [ ] CI genuinely runs required tests, preserves reports on FAIL, and enforces required status checks.
+- [ ] Uncovered limitations (concurrency, production load, retries, SLOs) are documented explicitly instead of reporting a blanket PASS.
 
-## 17. Ghi nhớ
+## 17. Key Takeaways
 
-**Chọn structural hay behavioral verification bằng cách nhìn vào invariant cần bảo vệ.** Structural verification với **`ApplicationModules.verify()`** kiểm tra phụ thuộc, API công bố, `allowedDependencies` và cycles; nó không cần chạy nghiệp vụ để phát hiện quan hệ mã trái phép. Behavioral verification với **JUnit, `@ApplicationModuleTest`**, `ApplicationEvents`/`Scenario` và integration tests kiểm tra **kết quả thực thi, event, wiring, transaction và state**; nó không tự chứng minh mọi dependency tĩnh đều đúng. Một thay đổi lớn có thể cần cả hai, nhưng **mỗi test cần một claim và tình huống FAIL rõ ràng**. Chọn phạm vi hẹp nhất đủ sức kiểm chứng, đặt dữ liệu biên, thử mutation âm và để CI chặn khi bất kỳ invariant bắt buộc nào thất bại.
+**Choose structural or behavioral verification by looking at the invariant you need to protect.** Structural verification with **`ApplicationModules.verify()`** checks dependencies, exposed APIs, `allowedDependencies`, and cycles; it does not need to run business logic to catch unauthorized code relationships. Behavioral verification with **JUnit, `@ApplicationModuleTest`**, `ApplicationEvents`/`Scenario`, and integration tests checks **execution outcomes, events, wiring, transactions, and state**; it does not automatically prove every static dependency is valid. A large change may need both, yet **each test needs a clear claim and FAIL scenario**. Choose the narrowest scope strong enough to verify the claim, supply boundary data, test negative mutations, and let CI block when any mandatory invariant fails.
 
-### Tài liệu tham khảo
+### References
 
 - [Spring Modulith Reference — Verifying Application Module Structure](https://docs.spring.io/spring-modulith/reference/verification.html)
 - [Spring Modulith Reference — Integration Testing Application Modules](https://docs.spring.io/spring-modulith/reference/testing.html)

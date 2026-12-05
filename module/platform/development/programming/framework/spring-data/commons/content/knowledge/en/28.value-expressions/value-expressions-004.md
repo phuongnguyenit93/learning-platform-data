@@ -1,158 +1,158 @@
-# Biểu thức trong annotation mapping và phạm vi store hỗ trợ
+# Expressions in mapping annotations and supported store scope
 
-## 1. Annotation chứa chuỗi chưa đồng nghĩa chuỗi đó được thực thi
+## 1. An annotation holding a string does not mean that string is executed
 
-Trong chương **Biểu thức giá trị** của module **SPRING_DATA_COMMONS**, một điểm dễ nhầm là nhìn thấy một thuộc tính annotation có kiểu `String` rồi cho rằng có thể đặt `${...}` hoặc `#{...}` vào đó ở mọi nơi.
+In the **Value Expressions** chapter of the **SPRING_DATA_COMMONS** module, a common misconception is seeing an annotation attribute of type `String` and assuming `${...}` or `#{...}` can be placed there everywhere.
 
-Ví dụ, chuỗi sau có thể xuất hiện trong một annotation hỗ trợ tên tài nguyên bằng biểu thức:
+For example, the following string can appear in an annotation that supports resource names via expressions:
 
 ~~~text
 #{@collectionNames.orders}
 ~~~
 
-Nhưng để nó trở thành tên collection thực tế, phải có thành phần đọc annotation, nhận diện cú pháp, tạo ngữ cảnh đánh giá và sử dụng kết quả.
+However, for it to become an actual collection name, there must be a component that reads the annotation, recognizes the syntax, builds an evaluation context, and consumes the result.
 
-Spring Data Commons cung cấp các abstraction dùng chung cho biểu thức giá trị. Khả năng dùng biểu thức trong một annotation cụ thể thuộc về module và thành phần tiêu thụ metadata đó.
+Spring Data Commons provides shared abstractions for value expressions. Whether expressions can be used in a particular annotation belongs to the module and the component consuming that metadata.
 
-Bài học trả lời bốn câu hỏi:
+This lesson answers four questions:
 
-1. Chuỗi annotation đang là literal, property placeholder hay biểu thức?
-2. Thuộc tính annotation này có được store hỗ trợ đánh giá không?
-3. Biểu thức được cung cấp bean, property hoặc biến nào?
-4. Kết quả được dùng lúc nào và ảnh hưởng đến những thao tác persistence nào?
+1. Is the annotation string a literal, a property placeholder, or an expression?
+2. Does the store support evaluating this annotation attribute?
+3. Which beans, properties, or variables are provided to the expression?
+4. When is the result used, and which persistence operations does it affect?
 
-Đây là nền tảng để áp dụng biểu thức đúng trong mapping, repository và cấu hình, thay vì suy rộng từ một ví dụ MongoDB sang tất cả store.
+This forms the foundation for applying expressions properly in mappings, repositories, and configuration, rather than extrapolating from a MongoDB example to every store.
 
-## 2. Ba dạng giá trị cần phân biệt
+## 2. Three value forms to distinguish
 
-Ở một consumer hỗ trợ cú pháp tương ứng, có thể phân biệt:
+For a consumer supporting the corresponding syntax, you can distinguish:
 
-| Dạng | Ví dụ | Ý nghĩa |
+| Form | Example | Meaning |
 | --- | --- | --- |
-| Literal | `orders` | Tên cố định |
-| Property placeholder | `${app.orders.collection}` | Lấy giá trị từ cấu hình mà consumer có thể truy cập |
-| SpEL template | `#{@collectionNames.orders}` | Đánh giá biểu thức trong ngữ cảnh được cung cấp |
-| Giá trị kết hợp | `orders-${app.env}-#{@partitionNames.suffix}` | Ghép phần cố định với các phần được phân giải |
+| Literal | `orders` | Fixed name |
+| Property placeholder | `${app.orders.collection}` | Retrieves a value from configuration accessible to the consumer |
+| SpEL template | `#{@collectionNames.orders}` | Evaluates an expression in the supplied context |
+| Combined value | `orders-${app.env}-#{@partitionNames.suffix}` | Combines static parts with resolved segments |
 
-Dòng kết hợp minh họa khả năng của value expression khi consumer hỗ trợ nó; không phải lời khẳng định mọi annotation mapping đều chấp nhận cả hai loại cú pháp.
+The combined row illustrates what a value expression can do when a consumer supports it; it is not a claim that every mapping annotation accepts both syntax forms.
 
-### 2.1. Placeholder lấy cấu hình
+### 2.1. Placeholders retrieve configuration
 
-Theo quy ước placeholder của Spring, một biểu thức như:
+Following Spring's placeholder convention, an expression such as:
 
 ~~~text
 ${app.orders.collection:orders}
 ~~~
 
-có thể lấy giá trị cấu hình và dùng `orders` làm mặc định khi không có property tương ứng.
+can retrieve a configuration value and use `orders` as a default when no matching property exists.
 
-Tuy nhiên, dấu `${...}` không tự kích hoạt cơ chế này. Thành phần đọc thuộc tính annotation phải thực hiện việc phân giải.
+However, the `${...}` syntax does not trigger this mechanism on its own. The component reading the annotation attribute must perform resolution.
 
-Một annotation được JPA provider xử lý không đương nhiên đi qua cùng bộ phân giải với một tham số `@Value` trong bean Spring.
+An annotation processed by a JPA provider does not automatically pass through the same resolver as a `@Value` parameter on a Spring bean.
 
-### 2.2. SpEL cần evaluation context
+### 2.2. SpEL requires an evaluation context
 
-Trong biểu thức:
+In the expression:
 
 ~~~text
 #{@collectionNames.orders}
 ~~~
 
-- `#{...}` xác định phần biểu thức theo cú pháp template.
-- `@collectionNames` yêu cầu tra cứu một bean.
-- `orders` là thuộc tính được truy cập trên bean đó, chẳng hạn qua getter `getOrders()`.
+- `#{...}` marks the expression segment using template syntax.
+- `@collectionNames` requests looking up a bean.
+- `orders` is a property accessed on that bean, such as via the getter `getOrders()`.
 
-Tra cứu bean chỉ hoạt động khi evaluation context có cơ chế hỗ trợ truy cập bean. Việc ứng dụng có một `ApplicationContext` không tự bảo đảm mọi bộ đánh giá biểu thức đều đã được nối với nó.
+Bean lookup only works when the evaluation context has a mechanism supporting bean access. Having an `ApplicationContext` in the application does not guarantee that every expression evaluator is wired to it.
 
-Tương tự:
+Similarly:
 
 ~~~text
 #{#tenantId}
 ~~~
 
-chỉ có ý nghĩa nếu consumer đã đưa biến `tenantId` vào ngữ cảnh. Nó không tự tìm tenant từ HTTP request.
+is meaningful only if the consumer has placed the `tenantId` variable into the context. It does not automatically discover the tenant from an HTTP request.
 
-### 2.3. Chuỗi biểu thức vẫn phải là hằng Java hợp lệ trong annotation
+### 2.3. The expression string must still be a valid Java constant in the annotation
 
-Java yêu cầu đối số annotation đáp ứng quy tắc của giá trị annotation, chẳng hạn một hằng chuỗi cho thuộc tính kiểu `String`.
+Java requires annotation arguments to satisfy annotation value rules, such as a compile-time string constant for a `String` attribute.
 
-Đoạn sau dùng một hằng chuỗi:
+The following uses a string constant:
 
 ~~~java
 @Document(collection = "#{@collectionNames.orders}")
 ~~~
 
-Lời gọi getter không được Java thực hiện khi biên dịch. Nó nằm bên trong chuỗi, được một consumer phù hợp xử lý sau đó.
+The getter call is not executed by Java at compile time. It sits inside the string and is processed later by an appropriate consumer.
 
-Ngược lại, không thể thay đối số annotation bằng một lời gọi phương thức Java tùy ý ở runtime:
+Conversely, you cannot replace the annotation argument with an arbitrary runtime Java method call:
 
 ~~~text
 collection = collectionNames.getOrders()
 ~~~
 
-Đây là hai cơ chế khác nhau: giá trị annotation hợp lệ ở mức ngôn ngữ và nội dung chuỗi được diễn giải ở mức framework.
+These are two different mechanisms: a valid annotation value at the language level and string content interpreted at the framework level.
 
-## 3. Luồng từ annotation đến thao tác persistence
+## 3. Flow from annotation to persistence operation
 
-Có thể hình dung luồng xử lý như sau:
+The processing flow can be visualized as follows:
 
 ~~~mermaid
 flowchart TD
-    A["Chuỗi trong thuộc tính annotation"] --> B["Metadata của module hoặc store"]
-    B --> C{"Thuộc tính có hỗ trợ biểu thức?"}
-    C -->|"Có"| D["Parser và ngữ cảnh đánh giá"]
-    D --> E["Kết quả được kiểm tra và chuyển đổi nếu có"]
-    E --> F["Tên tài nguyên hoặc giá trị mapping"]
-    F --> G["Đọc, ghi hoặc tạo truy vấn"]
-    C -->|"Không"| H["Được xử lý theo hợp đồng riêng: literal hoặc lỗi"]
+    A["String in annotation attribute"] --> B["Module or store metadata"]
+    B --> C{"Does attribute support expressions?"}
+    C -->|"Yes"| D["Parser and evaluation context"]
+    D --> E["Result validated and converted if applicable"]
+    E --> F["Resource name or mapping value"]
+    F --> G["Read, write, or build query"]
+    C -->|"No"| H["Handled per its own contract: literal or error"]
 ~~~
 
-Một parser nhận diện được biểu thức không đủ để bảo đảm thao tác database sẽ đúng.
+A parser being able to recognize an expression is not enough to guarantee database operations will behave correctly.
 
-Cần có đủ các mắt xích:
+All of the following links must be in place:
 
-1. Consumer chủ động đọc và đánh giá đúng thuộc tính annotation.
-2. Cú pháp được consumer hỗ trợ.
-3. Ngữ cảnh cung cấp những phụ thuộc mà biểu thức cần.
-4. Kết quả có kiểu và giá trị hợp lệ.
-5. Kết quả được đưa vào đúng đường mapping hoặc truy vấn.
-6. Cách đánh giá và caching phù hợp với vòng đời ứng dụng.
+1. The consumer actively reads and evaluates the exact annotation attribute.
+2. The syntax is supported by that consumer.
+3. The context supplies the dependencies required by the expression.
+4. The result has a valid type and value.
+5. The result enters the proper mapping or query path.
+6. Evaluation and caching fit the application lifecycle.
 
-Nếu thiếu một mắt xích, lỗi có thể xuất hiện khi khởi tạo metadata, khi bắt đầu thao tác repository hoặc lúc store nhận câu lệnh.
+If any link is missing, errors may surface during metadata initialization, when repository operations start, or when the store receives the command.
 
-Không nên chỉ kiểm tra biểu thức bằng một parser độc lập rồi kết luận annotation của store hỗ trợ nó.
+You should not test an expression solely with a standalone parser and conclude that a store's annotation supports it.
 
-## 4. Commons cung cấp abstraction, store quyết định điểm tích hợp
+## 4. Commons provides the abstraction; the store decides integration points
 
-Spring Data Commons có mô hình value expression để biểu diễn và đánh giá các giá trị chứa placeholder, SpEL hoặc phần văn bản kết hợp.
+Spring Data Commons has a value expression model for representing and evaluating values containing placeholders, SpEL, or combined text segments.
 
-Các vai trò cần phân biệt là:
+The roles to distinguish are:
 
-- **Parser:** đọc cú pháp và tạo biểu diễn của biểu thức.
-- **Nguồn cấu hình:** cung cấp property cho phần placeholder.
-- **Evaluation context:** cung cấp root object, biến, hàm hoặc khả năng truy cập bean tùy cấu hình.
-- **Consumer:** quyết định khi nào đánh giá và dùng kết quả vào việc gì.
+- **Parser:** reads syntax and builds the expression representation.
+- **Configuration source:** provides properties for placeholder segments.
+- **Evaluation context:** provides the root object, variables, functions, or bean access depending on configuration.
+- **Consumer:** decides when to evaluate and how to use the result.
 
-Một abstraction dùng chung không phải bộ xử lý tự động quét tất cả annotation trong mọi module.
+A shared abstraction is not an automatic processor scanning every annotation across all modules.
 
-Ví dụ, việc một module dùng infrastructure của Commons cho tên collection không dẫn đến các kết luận sau:
+For instance, the fact that one module uses Commons infrastructure for collection names does not imply any of the following:
 
-- Mọi thuộc tính tên field đều hỗ trợ cùng cú pháp.
-- Mọi biến dùng trong query đều có trong mapping.
-- Tên bảng của một JPA entity cũng được đánh giá tương tự.
-- Có thể lấy dữ liệu của entity hiện tại trong mọi biểu thức annotation.
+- Every field-naming attribute supports the same syntax.
+- Every variable available in queries is available in mapping.
+- Table names of a JPA entity are evaluated in the same way.
+- Data from the current entity is accessible in every annotation expression.
 
-Khi mở rộng repository hoặc viết công cụ đọc metadata, cũng cần giữ ranh giới này. Việc tự đọc chuỗi annotation bằng reflection không tái tạo toàn bộ pipeline của store.
+When extending repositories or writing metadata inspection tools, preserve this boundary as well. Reading annotation strings yourself via reflection does not reproduce the store's full pipeline.
 
-## 5. Ví dụ MongoDB: chọn collection từ một bean cấu hình
+## 5. MongoDB example: choosing a collection from a configuration bean
 
-Spring Data MongoDB là ví dụ về module có hỗ trợ SpEL cho tên collection trong `@Document`.
+Spring Data MongoDB is an example of a module that supports SpEL for the collection name in `@Document`.
 
-Ví dụ dưới đây giả định ứng dụng đã có hạ tầng Spring Data MongoDB tương ứng. Nó minh họa một collection được quyết định từ cấu hình ổn định, không phụ thuộc request.
+The example below assumes the application already has the corresponding Spring Data MongoDB infrastructure. It illustrates a collection determined from stable configuration, independent of requests.
 
-### 5.1. Bean cung cấp tên collection
+### 5.1. Bean providing the collection name
 
-Đặt public type này trong một file Java riêng khi áp dụng:
+Place this public type in a separate Java file when applying it:
 
 ~~~java
 import java.util.Objects;
@@ -194,17 +194,17 @@ public class MappingNamesConfiguration {
 }
 ~~~
 
-Quy tắc tên trong ví dụ là chính sách do ứng dụng tự chọn. Nó không mô tả đầy đủ giới hạn đặt tên của MongoDB hay mọi store.
+The naming rule in the example is an application-chosen policy. It does not fully describe MongoDB's naming limits or those of every store.
 
-Bean này chỉ cung cấp tên đã được kiểm tra. Nó không gọi repository, không kiểm tra database và không đọc trạng thái request.
+This bean only provides a validated name. It does not call repositories, inspect the database, or read request state.
 
-Cấu hình minh họa:
+Illustrative configuration:
 
 ~~~properties
 app.mongodb.orders-collection=orders_archive
 ~~~
 
-### 5.2. Entity tham chiếu bean đó
+### 5.2. Entity referencing that bean
 
 ~~~java
 import org.springframework.data.annotation.Id;
@@ -239,9 +239,9 @@ public class OrderDocument {
 }
 ~~~
 
-Biểu thức tìm bean tên `collectionNames` và đọc thuộc tính `orders`. Với cấu hình nêu trên, giá trị mong đợi là `orders_archive` khi đường mapping đánh giá tên collection.
+The expression looks up the bean named `collectionNames` and reads the `orders` property. With the configuration above, the expected value is `orders_archive` when the mapping path evaluates the collection name.
 
-Repository vẫn khai báo theo domain type:
+The repository is still declared in terms of the domain type:
 
 ~~~java
 import org.springframework.data.repository.CrudRepository;
@@ -251,66 +251,66 @@ public interface OrderRepository
 }
 ~~~
 
-Không cần đưa chuỗi biểu thức vào tên phương thức repository.
+There is no need to put expression strings into repository method names.
 
-### 5.3. Hai điểm đánh giá độc lập trong cùng ví dụ
+### 5.3. Two independent evaluation points in the same example
 
-Ví dụ có hai consumer khác nhau:
+The example has two different consumers:
 
-1. Spring xử lý `@Value("${app.mongodb.orders-collection:orders}")` khi tạo bean cấu hình.
-2. Hạ tầng mapping MongoDB xử lý biểu thức của thuộc tính `collection` trong `@Document`.
+1. Spring processes `@Value("${app.mongodb.orders-collection:orders}")` when creating the configuration bean.
+2. MongoDB mapping infrastructure processes the expression in `@Document`'s `collection` attribute.
 
-Việc placeholder hoạt động ở bước 1 không chứng minh rằng cùng placeholder được hỗ trợ trong một thuộc tính annotation khác ở bước 2.
+The fact that the placeholder works in step 1 does not prove that the same placeholder is supported in another annotation attribute in step 2.
 
-Cách tổ chức này cũng không yêu cầu dựa vào thời điểm đánh giá collection chưa được xác định: bean trả về một tên ổn định trong suốt vòng đời của nó.
+This organization also avoids relying on an unspecified collection evaluation timing: the bean returns a stable name throughout its lifecycle.
 
-Nếu thay đổi file cấu hình sau khi ứng dụng đã chạy, không nên mặc định bean hoặc metadata sẽ tự cập nhật. Cần một cơ chế refresh được cấu hình rõ hoặc khởi động lại theo hợp đồng vận hành của ứng dụng.
+If the configuration file changes after the application is already running, do not assume the bean or metadata will automatically update. An explicitly configured refresh mechanism or restart is required per the application's operational contract.
 
-## 6. Không suy rộng hỗ trợ từ collection sang mọi thuộc tính mapping
+## 6. Do not generalize support from collection to all mapping attributes
 
-Một annotation có thể có nhiều thuộc tính như tên collection, cấu hình collation hoặc các tùy chọn khác. Mỗi thuộc tính có hợp đồng riêng.
+An annotation can have multiple attributes such as collection name, collation configuration, or other options. Each attribute has its own contract.
 
-Điều cần kiểm tra là:
+What must be checked is:
 
 ~~~text
-module + annotation đầy đủ package + thuộc tính + phiên bản
+module + fully qualified annotation package + attribute + version
 ~~~
 
-Chỉ hỏi “annotation này hỗ trợ SpEL không?” thường chưa đủ chính xác.
+Merely asking "does this annotation support SpEL?" is usually not precise enough.
 
-Ví dụ:
+For example:
 
-- `@Document(collection = ...)` hỗ trợ biểu thức không tự chứng minh mọi annotation `@Field` cũng hỗ trợ.
-- Một thuộc tính chấp nhận placeholder không chắc hỗ trợ truy cập bean bằng SpEL.
-- Một thuộc tính chấp nhận SpEL không chắc dùng root object là entity hiện tại.
-- Hai annotation cùng tên `Document` nhưng khác package thuộc hai module khác nhau.
+- `@Document(collection = ...)` supporting expressions does not automatically prove every `@Field` annotation does too.
+- An attribute accepting placeholders does not necessarily support bean access via SpEL.
+- An attribute accepting SpEL does not necessarily use the current entity as the root object.
+- Two annotations both named `Document` in different packages belong to different modules.
 
-Khi viết mã, nên đọc và ghi rõ import để tránh nhầm giữa MongoDB và Elasticsearch:
+When writing code, read and write imports carefully to avoid confusing MongoDB and Elasticsearch:
 
 ~~~text
 org.springframework.data.mongodb.core.mapping.Document
 org.springframework.data.elasticsearch.annotations.Document
 ~~~
 
-Việc tên class giống nhau không phải bằng chứng về cùng semantics hoặc cùng vòng đời đánh giá.
+Having the same class name is not evidence of the same semantics or the same evaluation lifecycle.
 
-## 7. Phạm vi hỗ trợ theo store và hạ tầng
+## 7. Support scope by store and infrastructure
 
-Bảng dưới đây giúp xác định đúng nơi cần kiểm tra, không thay thế hợp đồng của phiên bản đang dùng.
+The table below helps identify where to check, rather than replacing the contract of the version you are using.
 
-| Hạ tầng | Ví dụ liên quan | Điều có thể kết luận |
+| Infrastructure | Related example | What can be concluded |
 | --- | --- | --- |
-| Spring Data Commons | Abstraction value expression | Có infrastructure dùng chung; không bảo đảm mọi annotation mapping tự được xử lý |
-| Spring Data MongoDB | `@Document(collection = ...)` | Có hỗ trợ SpEL cho tên collection; cần ngữ cảnh và cấu hình module tương ứng |
-| Spring Data Elasticsearch | `@Document(indexName = ...)` | Có hỗ trợ biểu thức SpEL cho tên index; phải xét thêm vòng đời index và thao tác tạo mapping |
-| Spring Data JDBC/R2DBC | Metadata tên bảng, schema và cột | Phải kiểm tra đúng annotation và thuộc tính ở phiên bản Spring Data Relational đang dùng; không suy từ ví dụ MongoDB |
-| Spring Data JPA | `jakarta.persistence.Table`, `Column` | JPA provider xử lý mapping; không có cơ chế Spring SpEL chung tự áp dụng vào các tên này |
-| Spring Data Redis | Keyspace và khóa | Cần dùng đúng cơ chế mapping hoặc cấu hình keyspace của module; không giả định chuỗi có `#{...}` sẽ được đánh giá |
-| Spring bean configuration | `@Value` trong bean | Consumer là Spring container; kết quả này không chứng minh hỗ trợ ở annotation persistence |
+| Spring Data Commons | Value expression abstraction | Shared infrastructure exists; does not guarantee every mapping annotation is processed automatically |
+| Spring Data MongoDB | `@Document(collection = ...)` | Supports SpEL for collection name; requires corresponding module context and setup |
+| Spring Data Elasticsearch | `@Document(indexName = ...)` | Supports SpEL expressions for index name; must also consider index lifecycle and mapping creation operations |
+| Spring Data JDBC/R2DBC | Table, schema, and column name metadata | Must check the exact annotation and attribute in the Spring Data Relational version in use; do not infer from MongoDB examples |
+| Spring Data JPA | `jakarta.persistence.Table`, `Column` | The JPA provider handles mapping; no generic Spring SpEL mechanism is automatically applied to these names |
+| Spring Data Redis | Keyspace and keys | Must use the module's mapping or keyspace configuration mechanism; do not assume strings with `#{...}` will be evaluated |
+| Spring bean configuration | `@Value` on beans | The consumer is the Spring container; this result does not prove support on persistence annotations |
 
-### 7.1. Ví dụ Elasticsearch cần được đọc trong phạm vi của module
+### 7.1. Elasticsearch example must be read within the module's scope
 
-Một dạng khai báo tên index bằng bean:
+One way to declare an index name via a bean:
 
 ~~~java
 import org.springframework.data.elasticsearch.annotations.Document;
@@ -322,299 +322,299 @@ public class SearchOrder {
 }
 ~~~
 
-Đoạn này chỉ minh họa điểm tích hợp tên index. Nó chưa cấu hình bean `indexNames`, kết nối Elasticsearch hoặc vòng đời tạo index.
+This snippet only illustrates the index name integration point. It does not configure the `indexNames` bean, the Elasticsearch connection, or the index creation lifecycle.
 
-Đổi tên index trong biểu thức không tự bảo đảm index mới đã tồn tại, có mapping, alias và chính sách lưu trữ thích hợp.
+Changing the index name in the expression does not automatically guarantee the new index exists, has appropriate mappings, aliases, or storage policies.
 
-Không nên chuyển nguyên xi thiết kế từ collection MongoDB sang index Elasticsearch chỉ vì cả hai annotation đều có tên `Document`.
+Do not copy a MongoDB collection design verbatim to an Elasticsearch index merely because both annotations are named `Document`.
 
-### 7.2. JPA không tự đánh giá biểu thức trong Table.name
+### 7.2. JPA does not automatically evaluate expressions in Table.name
 
-Chuỗi sau là một hằng Java nhưng không phải hợp đồng cấu hình SpEL chung của JPA:
+The following string is a Java constant, not a general SpEL configuration contract for JPA:
 
 ~~~java
 @jakarta.persistence.Table(name = "#{@tableNames.orders}")
 ~~~
 
-Không thể dựa vào Spring Data JPA để mặc định biến nó thành tên bảng lấy từ bean. Tùy provider và cách kiểm tra mapping, nó có thể bị hiểu như tên literal hoặc dẫn đến lỗi.
+You cannot rely on Spring Data JPA to automatically turn it into a table name fetched from a bean. Depending on the provider and mapping validation, it may be treated as a literal name or cause an error.
 
-Nếu cần chọn schema hoặc chiến lược đa tenant với JPA, phải dùng cơ chế mà provider và cấu hình persistence thực sự hỗ trợ.
+If you need schema selection or a multi-tenancy strategy with JPA, use a mechanism genuinely supported by the provider and persistence setup.
 
-Khả năng dùng biểu thức trong một số query của Spring Data JPA là một tính năng ở tầng query. Nó không tự mở rộng sang `Table.name` hoặc `Column.name`.
+The ability to use expressions in some Spring Data JPA queries is a query-layer feature. It does not automatically extend to `Table.name` or `Column.name`.
 
-### 7.3. Relational cần phân biệt SQL identifier với giá trị tham số
+### 7.3. Relational stores must distinguish SQL identifiers from parameter values
 
-Ở JDBC hoặc R2DBC, tên bảng, schema và cột là SQL identifier. Chúng không cùng loại với giá trị trong điều kiện `WHERE`.
+In JDBC or R2DBC, table, schema, and column names are SQL identifiers. They are not the same kind of thing as values in a `WHERE` condition.
 
-Ngay cả khi phiên bản module hỗ trợ biểu thức ở một thuộc tính mapping, vẫn cần xem:
+Even if a module version supports expressions in a mapping attribute, you still need to check:
 
-- Kết quả có được xử lý bằng abstraction identifier của module không?
-- Quy tắc quote và phân biệt chữ hoa, chữ thường của dialect là gì?
-- Giá trị được tính lúc nào?
-- Đường repository và đường SQL viết tay có dùng cùng metadata không?
+- Is the result processed through the module's identifier abstraction?
+- What are the dialect's quoting and case-sensitivity rules?
+- When is the value computed?
+- Do repository paths and hand-written SQL paths share the same metadata?
 
-Không thể dùng cơ chế bind tham số giá trị để thay thế tùy ý tên bảng. Nếu cần chọn tên tài nguyên, phải giới hạn đầu vào và sử dụng API thích hợp cho identifier.
+Value parameter binding cannot be used to arbitrarily substitute table names. If resource names must be selected dynamically, constrain inputs and use the appropriate API for identifiers.
 
-## 8. Mapping expression không có sẵn mọi ngữ cảnh của query
+## 8. Mapping expressions do not have every query context available
 
-Trong Spring Data có nhiều nơi sử dụng biểu thức. Cú pháp gần giống nhau không có nghĩa chúng dùng cùng context.
+Expressions are used in multiple places across Spring Data. Similar syntax does not mean they share the same context.
 
-| Vị trí | Consumer | Ngữ cảnh chỉ nên dùng khi được cam kết |
+| Location | Consumer | Context to rely on only when contracted |
 | --- | --- | --- |
-| Annotation tên collection hoặc index | Mapping của store | Bean, cấu hình, root object hoặc biến mà mapping hỗ trợ |
-| Query có biểu thức | Query infrastructure của module | Tham số phương thức và biến đặc thù của query |
-| Open projection | Projection infrastructure | Đối tượng đích và các giá trị mà projection cung cấp |
-| `@Value` trên bean | Spring container | Cấu hình, bean và ngữ cảnh do container tạo |
-| Chuyển đổi khi đọc entity | Mapping converter | Tài liệu hoặc nguồn dữ liệu và cơ chế constructor/property của store |
+| Collection or index name annotation | Store mapping | Beans, configuration, root object, or variables supported by mapping |
+| Query with expressions | Module's query infrastructure | Method parameters and query-specific variables |
+| Open projection | Projection infrastructure | Target object and values supplied by the projection |
+| `@Value` on a bean | Spring container | Configuration, beans, and container-created context |
+| Conversion when reading entities | Mapping converter | Document or data source and the store's constructor/property mechanism |
 
-Ví dụ, một biến có sẵn trong query không đương nhiên xuất hiện trong biểu thức collection.
+For example, a variable available in a query does not automatically appear in a collection expression.
 
-Tương tự, `target` trong một open projection không có nghĩa biểu thức mapping tên bảng cũng có một đối tượng `target` đại diện cho entity sắp lưu.
+Likewise, `target` in an open projection does not mean a table-name mapping expression also has a `target` object representing the entity about to be saved.
 
-Không nên lấy một biểu thức chạy được trong projection rồi dán vào annotation mapping mà không xác định lại consumer và context.
+Do not take an expression that works in a projection and paste it into a mapping annotation without re-verifying the consumer and context.
 
-## 9. Thời điểm đánh giá và caching quyết định hành vi
+## 9. Evaluation timing and caching determine behavior
 
-Một biểu thức đúng về cú pháp vẫn có thể sai về thiết kế nếu ứng dụng hiểu nhầm khi nào nó được đánh giá.
+A syntactically valid expression can still be a flawed design if the application misunderstands when it is evaluated.
 
-Cần phân biệt ít nhất ba loại dữ liệu được giữ lại:
+Distinguish at least three kinds of retained data:
 
-1. **Chuỗi biểu thức gốc:** nội dung annotation.
-2. **Biểu diễn đã parse:** có thể được tái sử dụng để tránh parse lại.
-3. **Kết quả đánh giá:** có thể cố định hoặc thay đổi tùy consumer và vòng đời metadata.
+1. **Original expression string:** the annotation content.
+2. **Parsed representation:** may be reused to avoid re-parsing.
+3. **Evaluation result:** may be fixed or dynamic depending on the consumer and metadata lifecycle.
 
-Cache biểu diễn đã parse không đồng nghĩa cache kết quả.
+Caching the parsed representation is not the same as caching the evaluation result.
 
-Ngược lại, việc expression engine có thể đánh giá nhiều lần không bảo đảm store sẽ gọi nó cho mỗi entity hoặc mỗi request.
+Conversely, the fact that an expression engine can evaluate multiple times does not guarantee the store will invoke it for every entity or every request.
 
-Những câu hỏi cần được trả lời bằng hợp đồng của module và kiểm chứng đường thực thi:
+Questions to answer via the module's contract and by verifying execution paths:
 
-- Metadata được tạo lúc khởi động hay khi sử dụng lần đầu?
-- Giá trị được tính một lần, cho mỗi thao tác hay ở một ranh giới khác?
-- Có cache tên tài nguyên đã phân giải không?
-- Những thao tác nào bỏ qua đường mapping mặc định?
-- Refresh cấu hình có cập nhật bean và metadata liên quan không?
+- Is metadata created at startup or on first use?
+- Is the value computed once, per operation, or at another boundary?
+- Are resolved resource names cached?
+- Which operations bypass the default mapping path?
+- Does configuration refresh update the related beans and metadata?
 
-### 9.1. Tránh tên tài nguyên phụ thuộc trực tiếp vào đồng hồ
+### 9.1. Avoid resource names that depend directly on the wall clock
 
-Biểu thức chọn collection hoặc index theo ngày hiện tại có thể trông thuận tiện, nhưng tạo ra ranh giới thời gian:
+An expression selecting a collection or index by the current date may look convenient, but it introduces time boundaries:
 
-- Một thao tác bắt đầu trước nửa đêm và hoàn tất sau nửa đêm sẽ dùng tên nào?
-- Đọc lại một entity cũ bằng repository sẽ tìm trong tài nguyên nào?
-- Delete hoặc count có cùng quy tắc định tuyến không?
-- Tài nguyên của ngày mới đã được chuẩn bị chưa?
+- Which name will an operation use if it starts before midnight and finishes after midnight?
+- Which resource will reading back an older entity via the repository search?
+- Do delete or count use the same routing rule?
+- Has the new day's resource already been provisioned?
 
-Nếu dữ liệu cần phân vùng theo ngày sự kiện, “ngày hiện tại của máy chủ” chưa chắc là tiêu chí đúng.
+If data needs to be partitioned by event date, "the server's current date" is not necessarily the right criterion.
 
-Nên mô hình hóa khóa phân vùng và chọn đường truy cập có chủ đích. Annotation động chỉ phù hợp khi hợp đồng đánh giá thật sự đáp ứng thiết kế.
+Model the partition key explicitly and choose access paths intentionally. Dynamic annotations are appropriate only when the evaluation contract truly matches the design.
 
-### 9.2. Tránh gọi I/O từ bean cung cấp tên
+### 9.2. Avoid performing I/O from a name-supplying bean
 
-Getter trong biểu thức nên ngắn, có kết quả dễ dự đoán và không tạo phụ thuộc vòng.
+Getters used in expressions should be short, predictable, and free of circular dependencies.
 
-Nếu bean cung cấp tên gọi repository để tìm collection, repository lại cần metadata collection để hoạt động, ứng dụng có thể tạo vòng phụ thuộc hoặc hành vi khó chẩn đoán.
+If a name-supplying bean calls a repository to find a collection, and the repository needs collection metadata to operate, the application can create a dependency cycle or hard-to-diagnose behavior.
 
-Việc đánh giá metadata cũng không nên bất ngờ gọi mạng, ghi dữ liệu hoặc tạo tài nguyên.
+Metadata evaluation should also not unexpectedly make network calls, write data, or provision resources.
 
-## 10. Tenant động là một bài toán định tuyến đầy đủ
+## 10. Dynamic tenancy is a complete routing problem
 
-Biểu thức như:
+An expression like:
 
 ~~~text
 #{@tenantNames.currentOrders}
 ~~~
 
-không tự tạo một hệ thống đa tenant hoàn chỉnh.
+does not by itself create a complete multi-tenant system.
 
-Trước khi sử dụng, cần có hợp đồng cho:
+Before using it, establish a contract for:
 
-- Nguồn tenant và thời điểm tenant được xác thực.
-- Cách ánh xạ tenant sang tên tài nguyên hợp lệ.
-- Hành vi khi không có tenant.
-- Phạm vi của bean và dữ liệu ngữ cảnh.
-- Tính nhất quán giữa save, find, count, delete và transaction.
-- Chuẩn bị index, schema hoặc tài nguyên cho từng tenant.
+- The source of the tenant and when the tenant is authenticated.
+- How the tenant maps to a valid resource name.
+- Behavior when no tenant is present.
+- Scope of beans and context data.
+- Consistency across save, find, count, delete, and transactions.
+- Provisioning indexes, schemas, or resources for each tenant.
 
-Đặc biệt, metadata có thể được dùng chung cho nhiều request. Không được mặc định một tên đã tính trong context của tenant A có thể được cache toàn cục rồi dùng cho tenant B.
+In particular, metadata may be shared across multiple requests. Never assume a name computed in tenant A's context can be cached globally and used for tenant B.
 
-Ngược lại, cũng không nên mặc định consumer luôn đánh giá lại tên với context mới.
+Conversely, also do not assume the consumer always re-evaluates the name with a fresh context.
 
-### 10.1. ThreadLocal không tự áp dụng cho reactive context
+### 10.1. ThreadLocal does not automatically apply to reactive contexts
 
-Một bean đọc tenant từ `ThreadLocal` phụ thuộc vào luồng thực thi.
+A bean reading the tenant from a `ThreadLocal` depends on the execution thread.
 
-Trong ứng dụng reactive, tác vụ có thể chuyển luồng và tenant có thể được giữ trong cơ chế context khác. Một expression evaluator đồng bộ không tự nhìn thấy context của subscriber.
+In a reactive application, work can switch threads and the tenant may be held in another context mechanism. A synchronous expression evaluator does not automatically see the subscriber's context.
 
-Nếu hạ tầng không cam kết hỗ trợ ngữ cảnh cần thiết, nên dùng cơ chế định tuyến được module hỗ trợ hoặc truyền lựa chọn tài nguyên tường minh ở tầng thao tác.
+If the infrastructure does not guarantee the required context, use a routing mechanism supported by the module or pass the resource selection explicitly at the operation layer.
 
-Không nên dùng giá trị mặc định âm thầm cho tenant thiếu nếu điều đó làm dữ liệu rơi vào một collection chung ngoài ý định.
+Do not silently fall back to a default for a missing tenant if doing so causes data to land in an unintended shared collection.
 
-## 11. Kiểu kết quả, null và tính hợp lệ của tên
+## 11. Result types, null, and name validity
 
-Một expression đánh giá được chưa chắc tạo ra tên tài nguyên hợp lệ.
+An expression that evaluates successfully does not necessarily produce a valid resource name.
 
-Các tình huống khác nhau cần được xử lý riêng:
+Different situations must be handled separately:
 
-| Tình huống | Ví dụ | Điều cần xác định |
+| Situation | Example | What to determine |
 | --- | --- | --- |
-| Không tìm thấy property | `${app.orders.collection}` thiếu cấu hình | Có mặc định hay báo lỗi? |
-| Không tìm thấy bean | `@collectionNames` chưa được đăng ký | Có lỗi context hoặc cấu hình scan không? |
-| Không có thuộc tính | Bean không có getter tương ứng | Tên property trong biểu thức có đúng không? |
-| Kết quả null | Getter trả về `null` | Consumer có từ chối hay dùng quy tắc riêng? |
-| Chuỗi rỗng | Getter trả về `""` | Có phải tên hợp lệ hay có fallback? |
-| Sai kiểu | Biểu thức trả một collection Java | Có chuyển đổi kiểu được hỗ trợ không? |
-| Sai identifier | Tên chứa ký tự không được chấp nhận | Do chính sách ứng dụng hay giới hạn store? |
+| Property not found | `${app.orders.collection}` is missing from config | Is there a default or an error? |
+| Bean not found | `@collectionNames` is not registered | Is there a context or component-scan misconfiguration? |
+| Property absent on bean | Bean lacks the corresponding getter | Is the property name in the expression right? |
+| Null result | Getter returns `null` | Does the consumer reject it or apply its own rule? |
+| Empty string | Getter returns `""` | Is it a valid name or does a fallback apply? |
+| Wrong type | Expression returns a Java collection | Is type conversion supported? |
+| Invalid identifier | Name contains disallowed characters | Due to application policy or store limits? |
 
-Không nên mặc định `null`, chuỗi rỗng và property không tồn tại có cùng hành vi.
+Do not assume `null`, an empty string, and a missing property behave the same way.
 
-Nếu tên tài nguyên bắt buộc phải có, nên kiểm tra cấu hình ở thời điểm sớm và báo lỗi rõ ràng.
+If a resource name is required, validate configuration early and report a clear error.
 
-Thông báo lỗi cần đủ để xác định property hoặc bean bị thiếu. Không cần đưa giá trị bí mật trong môi trường cấu hình vào log chỉ để giải thích một lỗi tên collection.
+Error messages should provide enough detail to identify the missing property or bean. Avoid dumping secret configuration values into logs just to explain a collection naming error.
 
-## 12. Giữ biểu thức trong phạm vi cấu hình được tin cậy
+## 12. Keep expressions within trusted configuration
 
-Biểu thức có khả năng gọi bean hoặc phương thức là một cơ chế mạnh hơn phép thay chuỗi đơn giản.
+An expression capable of invoking beans or methods is more powerful than simple string substitution.
 
-Ứng dụng nên sở hữu cấu trúc biểu thức trong mã nguồn hoặc cấu hình được quản lý. Đầu vào người dùng nên là dữ liệu được kiểm tra, không trở thành một biểu thức mới để đánh giá.
+The application should own the expression structure in source code or managed configuration. User input should be validated data, never turned into a new expression to evaluate.
 
-Ví dụ, người dùng chọn một loại dữ liệu:
+For example, the user selects a data category:
 
 ~~~text
 orders
 archivedOrders
 ~~~
 
-Ứng dụng có thể ánh xạ các khóa này sang một tập tên đã cho phép. Không cần nhận nguyên chuỗi `#{...}` từ request.
+The application can map these keys to an allowed set of names. There is no need to accept a raw `#{...}` string from a request.
 
-Có hai phép kiểm tra riêng:
+There are two separate checks:
 
-1. Người dùng có quyền chọn tài nguyên đó không?
-2. Tên tài nguyên có hợp lệ với chính sách đặt tên và store không?
+1. Is the user authorized to select that resource?
+2. Is the resource name valid under naming policies and store rules?
 
-Kiểm tra ký tự hợp lệ không thay thế kiểm tra quyền. Một collection khác có tên hoàn toàn hợp lệ vẫn có thể không thuộc phạm vi được phép truy cập.
+Validating allowed characters does not replace authorization checks. Another collection with a completely valid name may still be outside the permitted access scope.
 
-Tương tự, cơ chế bind tham số query không tự bảo vệ việc chọn tên collection, index hoặc bảng nếu tên đó đến từ đầu vào không được kiểm soát.
+Similarly, query parameter binding does not automatically protect collection, index, or table selection if that name comes from uncontrolled input.
 
-## 13. Ảnh hưởng đến các abstraction dùng chung của Spring Data
+## 13. Impact on shared Spring Data abstractions
 
-### 13.1. CRUD và đường truy cập dữ liệu
+### 13.1. CRUD and data access paths
 
-Tên tài nguyên trong mapping có thể ảnh hưởng nhiều thao tác CRUD. Cần kiểm tra hành vi của từng API thực sự được dùng.
+Resource names in mapping can affect many CRUD operations. Verify the behavior of every API actually used.
 
-Một lời gọi template có tên collection được truyền tường minh có thể chọn tài nguyên khác với đường repository dùng metadata entity.
+A template call passing an explicit collection name may target a different resource than the repository path using entity metadata.
 
-Nếu ứng dụng kết hợp cả hai cách, phải ghi rõ quy tắc. Không nên kỳ vọng biểu thức annotation ghi đè mọi tên tài nguyên đã được truyền trực tiếp.
+If the application mixes both approaches, document the rule clearly. Do not expect annotation expressions to override resource names passed directly as arguments.
 
-### 13.2. Derived query
+### 13.2. Derived queries
 
-Derived query phân tích tên thuộc tính của domain model.
+Derived queries parse property names of the domain model.
 
-Việc collection được chọn bằng biểu thức không đổi `orderNumber` thành một tên Java khác và không thay thế quy tắc phân giải property path.
+Selecting a collection via an expression does not change `orderNumber` into a different Java name and does not replace property-path resolution rules.
 
-Cũng không bảo đảm mọi toán tử derived query đều được store hỗ trợ. Chọn tài nguyên và tạo điều kiện truy vấn là các bước có trách nhiệm khác nhau.
+Nor does it guarantee all derived query operators are supported by the store. Resource selection and query predicate construction are separate responsibilities.
 
-### 13.3. Phân trang và sắp xếp
+### 13.3. Paging and sorting
 
-`Pageable` và `Sort` không tự hợp nhất kết quả từ nhiều collection hoặc nhiều index.
+`Pageable` and `Sort` do not automatically merge results from multiple collections or multiple indexes.
 
-Nếu biểu thức đổi tài nguyên theo tenant hay thời gian, một trang kết quả chỉ có ý nghĩa trong phạm vi mà đường truy vấn thực sự truy cập.
+If an expression changes the resource per tenant or time period, a page of results is meaningful only within the scope actually accessed by that query path.
 
-Muốn phân trang toàn cục qua nhiều phân vùng cần thiết kế truy vấn, thứ tự và cách ghép kết quả tương ứng. Annotation chọn tên không thực hiện công việc đó.
+Global pagination across multiple partitions requires designing the query, ordering, and result-merging strategy accordingly. A name-selecting annotation does not do that work.
 
-### 13.4. Projection
+### 13.4. Projections
 
-Biểu thức trong projection dùng để tạo giá trị hiển thị hoặc thuộc tính kết quả theo cơ chế projection được hỗ trợ.
+Expressions in projections are used to compute display values or result properties according to the supported projection mechanism.
 
-Nó không tự quyết định tài nguyên lưu trữ của entity. Không nên lấy việc projection truy cập được một biến làm bằng chứng cho mapping expression.
+They do not determine the entity's storage resource. Do not treat a projection's ability to access a variable as proof that a mapping expression can access it too.
 
 ### 13.5. Auditing
 
-Auditing có thể gán người tạo và thời điểm tạo khi hạ tầng đã được bật đúng.
+Auditing can populate the creator and creation timestamp when the infrastructure is properly enabled.
 
-Nó không tự xác định collection của tenant, tạo index mới hoặc bảo đảm biểu thức tên tài nguyên có tenant hợp lệ.
+It does not automatically determine a tenant's collection, create new indexes, or ensure a resource-name expression has a valid tenant.
 
-Nếu tenant là một phần của dữ liệu nghiệp vụ, cần mô hình hóa và xác thực nó rõ ràng thay vì kỳ vọng metadata auditing giải quyết toàn bộ việc định tuyến.
+If the tenant is part of business data, model and validate it explicitly rather than expecting auditing metadata to handle routing.
 
 ### 13.6. Query by Example
 
-Probe trong Query by Example mô tả dữ liệu cần đối sánh theo matcher và khả năng store.
+A probe in Query by Example describes data to match according to matchers and store capabilities.
 
-Một field `tenantId` trong probe không mặc nhiên được cung cấp thành biến `#tenantId` cho biểu thức của annotation mapping. Hai cơ chế chỉ liên hệ khi có một đường tích hợp được thiết kế và hỗ trợ rõ ràng.
+A `tenantId` field on a probe is not automatically exposed as a `#tenantId` variable to a mapping annotation expression. The two mechanisms relate only when an explicit, supported integration path exists.
 
-## 14. Kiểm chứng hỗ trợ theo từng thuộc tính
+## 14. Verifying support attribute by attribute
 
-Khi đưa biểu thức mapping vào dự án, có thể lập một bảng ngắn:
+When introducing a mapping expression into a project, you can prepare a short checklist table:
 
-| Mục | Ví dụ cần ghi nhận |
+| Item | Example to record |
 | --- | --- |
-| Module và phiên bản | Spring Data MongoDB ở phiên bản dự án đang dùng |
-| Annotation đầy đủ | `org.springframework.data.mongodb.core.mapping.Document` |
-| Thuộc tính | `collection` |
-| Cú pháp | SpEL template tham chiếu bean |
-| Phụ thuộc | Bean `collectionNames` và property cấu hình |
-| Kiểu kết quả | Chuỗi tên collection không rỗng |
-| Phạm vi kết quả | Cố định theo cấu hình khởi động của ví dụ |
-| Đường sử dụng | Repository và những template operation có liên quan |
-| Cơ chế chuẩn bị tài nguyên | Index, mapping hoặc schema theo kế hoạch của store |
+| Module and version | Spring Data MongoDB at the project's active version |
+| Fully qualified annotation | `org.springframework.data.mongodb.core.mapping.Document` |
+| Attribute | `collection` |
+| Syntax | SpEL template referencing a bean |
+| Dependencies | `collectionNames` bean and configuration property |
+| Result type | Non-empty collection name string |
+| Result scope | Fixed per startup configuration in the example |
+| Usage paths | Repositories and related template operations |
+| Resource provisioning mechanism | Indexes, mappings, or schema per store plan |
 
-Sau đó kiểm chứng các tình huống có ý nghĩa:
+Then verify meaningful scenarios:
 
-- Cấu hình hợp lệ dẫn đến đọc và ghi đúng tài nguyên.
-- Bean hoặc property bắt buộc bị thiếu tạo lỗi có thể nhận biết.
-- Các thao tác count và delete theo cùng quy tắc với save và find.
-- Đường template truyền tên tường minh có hành vi đã dự kiến.
-- Các context đồng thời không làm lẫn tenant nếu có định tuyến động.
-- Tài nguyên mới có index hoặc mapping cần thiết.
-- Bản ghi cũ vẫn có đường truy cập khi cấu hình tên thay đổi.
+- Valid configuration leads to reading and writing the right resource.
+- Missing required bean or property produces an identifiable error.
+- Count and delete operations follow the same rule as save and find.
+- Template paths with explicit names behave as intended.
+- Concurrent contexts do not mix tenants if dynamic routing is used.
+- New resources have required indexes or mappings.
+- Old records still have an access path when name configuration changes.
 
-Một kiểm tra chỉ gọi getter `getOrders()` không xác minh integration với mapping. Một kiểm tra chỉ parse chuỗi cũng không xác minh repository sử dụng kết quả.
+A test that only calls the `getOrders()` getter does not verify integration with mapping. A test that only parses the string does not verify that the repository uses the result.
 
-Các ví dụ trong bài là mã minh họa và hướng dẫn kiểm chứng. Chúng không phải báo cáo đã chạy một store hoặc xác nhận cấu hình dự án cụ thể.
+The examples in this lesson are illustrative code and verification guidance. They are not a report of having run against a store or validated a specific project configuration.
 
-## 15. Chẩn đoán các lỗi thường gặp
+## 15. Troubleshooting common issues
 
-| Biểu hiện | Khả năng cần xem xét | Hướng xử lý |
+| Symptom | Possibilities to check | How to handle |
 | --- | --- | --- |
-| Tên tài nguyên chứa nguyên `#{...}` | Thuộc tính không được đánh giá hoặc đang đi qua consumer khác | Kiểm tra đúng annotation, package, thuộc tính và đường API |
-| Placeholder không được thay | Consumer không hỗ trợ hoặc không có nguồn cấu hình | Kiểm tra cơ chế phân giải của điểm tích hợp đó |
-| Không tìm thấy bean | Sai tên bean, thiếu cấu hình hoặc evaluator không có bean resolver | Kiểm tra context thực tế của mapping |
-| Getter chạy nhưng tên không đổi | Kết quả đã được giữ lại hoặc đường thao tác chọn tên khác | Kiểm tra vòng đời metadata và đối số tường minh |
-| Ghi đúng nhưng đọc không thấy | Hai đường truy cập chọn tài nguyên khác nhau | Đối chiếu tên đã phân giải cho từng thao tác |
-| Sau đổi cấu hình thấy dữ liệu trống | Ứng dụng chuyển sang collection hoặc index mới | Xác định đường đọc dữ liệu cũ và kế hoạch chuyển đổi |
-| Count hoặc delete khác find | Một API không theo cùng quy tắc định tuyến | Kiểm tra riêng đường thực thi của từng thao tác |
-| Reactive không có tenant | Dùng ngữ cảnh dựa vào luồng hoặc thiếu tích hợp context | Chọn cơ chế định tuyến phù hợp với reactive pipeline |
-| Tên index hợp lệ nhưng query lỗi | Tài nguyên hoặc mapping chưa được chuẩn bị | Kiểm tra vòng đời index ngoài bước đánh giá biểu thức |
+| Resource name still contains literal `#{...}` | Attribute is not evaluated or goes through a different consumer | Verify exact annotation, package, attribute, and API path |
+| Placeholder is not substituted | Consumer lacks support or configuration source is missing | Check the resolution mechanism of that integration point |
+| Bean not found | Wrong bean name, missing config, or evaluator lacks bean resolver | Inspect the mapping's actual evaluation context |
+| Getter runs but name never changes | Result was retained or operation path selects a different name | Check metadata lifecycle and explicit arguments |
+| Writes succeed but reads find nothing | Two access paths select different resources | Compare resolved names for each operation |
+| Data appears empty after config change | Application switched to a new collection or index | Identify read path for old data and migration plan |
+| Count or delete differs from find | One API does not follow the same routing rule | Inspect each operation's execution path individually |
+| Reactive path loses tenant | Thread-based context used or missing context integration | Choose a routing mechanism suited to the reactive pipeline |
+| Index name is valid but query fails | Resource or mapping has not been provisioned | Check index lifecycle separately from expression evaluation |
 
-Không nên xử lý mọi lỗi đánh giá bằng cách âm thầm trở về một tài nguyên mặc định. Điều đó có thể biến lỗi cấu hình thành việc đọc hoặc ghi sai nơi.
+Do not handle every evaluation error by silently falling back to a default resource. Doing so can turn a configuration error into reading from or writing to the wrong place.
 
-Cũng không nên xóa cache hoặc làm biểu thức phức tạp hơn trước khi xác định consumer nào đang xử lý annotation.
+Nor should you clear caches or complicate the expression before identifying which consumer actually processes the annotation.
 
-## 16. Tự kiểm tra kiến thức
+## 16. Self-check questions
 
-**Vì sao một thuộc tính annotation kiểu String không tự hỗ trợ SpEL?**
+**Why does a String annotation attribute not automatically support SpEL?**
 
-Vì Java chỉ lưu chuỗi annotation trong metadata. Một consumer phải chủ động nhận diện và đánh giá nội dung đó.
+Because Java only stores the annotation string in metadata. A consumer must actively recognize and evaluate that content.
 
-**Spring Data Commons có làm mọi annotation mapping dùng được value expression không?**
+**Does Spring Data Commons make every mapping annotation support value expressions?**
 
-Không. Commons cung cấp infrastructure; module và thuộc tính cụ thể quyết định cách tích hợp.
+No. Commons provides the infrastructure; each specific module and attribute determines how it integrates.
 
-**MongoDB Document hỗ trợ biểu thức collection có chứng minh Field cũng hỗ trợ không?**
+**Does MongoDB Document supporting collection expressions prove Field supports them too?**
 
-Không. Hợp đồng phải được kiểm tra theo từng thuộc tính và đúng phiên bản.
+No. The contract must be verified per attribute and for the exact version.
 
-**Có thể dùng biến từ query trong mapping expression không?**
+**Can variables from queries be used in mapping expressions?**
 
-Chỉ khi consumer mapping cung cấp biến đó. Query, projection, bean configuration và mapping có các context riêng.
+Only when the mapping consumer supplies that variable. Queries, projections, bean configuration, and mapping have separate contexts.
 
-**Cache biểu thức có luôn làm tên tài nguyên cố định không?**
+**Does caching an expression always make the resource name fixed?**
 
-Không. Cache biểu diễn đã parse và cache kết quả đánh giá là hai việc khác nhau. Cần xác định consumer giữ lại loại nào và trong bao lâu.
+No. Caching the parsed representation and caching the evaluation result are two different things. Check which kind the consumer retains and for how long.
 
-**Đổi tên collection bằng cấu hình có tự chuyển dữ liệu cũ không?**
+**Does changing a collection name via configuration automatically migrate old data?**
 
-Không. Chọn một tài nguyên khác không tự di chuyển dữ liệu, tạo index hoặc cập nhật các đường truy cập viết tay.
+No. Selecting a different resource does not migrate data, create indexes, or update hand-written access paths.
 
-**Điều gì cần nhớ khi mở rộng repository sử dụng metadata động?**
+**What should be kept in mind when extending repositories using dynamic metadata?**
 
-Xác định đúng store, thuộc tính annotation, ngữ cảnh, thời điểm đánh giá và phạm vi kết quả. Sau đó kiểm chứng các thao tác đọc, ghi và truy vấn thực sự dùng cùng hợp đồng tài nguyên.
+Verify the exact store, annotation attribute, context, evaluation timing, and result scope. Then test read, write, and query operations to confirm they actually use the same resource contract.

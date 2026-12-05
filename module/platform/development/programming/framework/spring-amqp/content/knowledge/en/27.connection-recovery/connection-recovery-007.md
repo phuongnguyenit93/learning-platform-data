@@ -1,47 +1,47 @@
-# Exclusive queue, AnonymousQueue và thay đổi tên sau phục hồi
+# Exclusive Queues, AnonymousQueue, and Name Changes After Recovery
 
-> **Chương:** Phục hồi kết nối  
-> **Công nghệ:** Spring AMQP, RabbitMQ  
-> **Trọng tâm:** Vòng đời của queue độc quyền theo connection, cơ chế đặt tên của `AnonymousQueue`, sự khác biệt với queue **do broker tự đặt tên**, và cách cập nhật listener/binding khi kết nối được tái lập.
+> **Chapter:** Connection Recovery  
+> **Technology:** Spring AMQP, RabbitMQ  
+> **Focus:** Connection-scoped exclusive queue lifecycles, `AnonymousQueue` naming mechanics, differences from **broker-named** queues, and keeping listeners/bindings aligned when connections are re-established.
 
-## 1. Tình huống: ứng dụng đã kết nối lại nhưng không nhận được message
+## 1. Scenario: The Application Reconnected, Yet Receives No Messages
 
-Một dịch vụ Spring Boot dùng `RabbitTemplate` phát sự kiện qua RabbitMQ; mỗi instance tạo một queue tạm để `@RabbitListener` nhận những sự kiện dành riêng cho instance đó. Sau một lần broker restart hoặc đứt mạng, ứng dụng báo đã kết nối lại nhưng listener không nhận được dữ liệu. Quan sát RabbitMQ Management UI thấy queue cũ không còn tồn tại, hoặc xuất hiện queue mới với tên khác.
+A Spring Boot service uses `RabbitTemplate` to emit events through RabbitMQ; each instance creates a temporary queue so `@RabbitListener` receives events intended specifically for that instance. After a broker restart or network drop, the application reports reconnecting, yet the listener receives no data. Inspecting RabbitMQ Management UI shows either the old queue is gone or a new queue appeared under a different name.
 
-Vấn đề có thể nằm ở **vòng đời của exclusive queue**, ở **nguồn sinh tên queue**, hoặc ở việc **listener đang theo dõi tên cũ**. Spring AMQP có các cơ chế phục hồi connection, channel và topology, nhưng phải hiểu rõ chúng *không đồng nghĩa* một queue tạm đã bị broker xóa sẽ giữ lại các message cũ.
+The cause may lie in **exclusive queue lifecycles**, the **source of queue naming**, or **listeners still watching an old name**. Spring AMQP provides connection, channel, and topology recovery mechanisms, but you must understand they *do not imply* a temporary queue deleted by the broker will retain old messages.
 
-Sau bài này, bạn sẽ:
+After this lesson, you will:
 
-- Phân biệt `exclusive`, `autoDelete`, `durable` và trường hợp queue bị xóa khi connection đóng.
-- Hiểu vì sao `AnonymousQueue` của Spring AMQP **không giống** một queue có tên sinh tại broker.
-- Giải thích khi nào tên queue được giữ nguyên, khi nào đổi sau reconnect, và vai trò của `Queue.getActualName()`.
-- Cấu hình `RabbitAdmin`, `@RabbitListener`, `SimpleMessageListenerContainer` và các binding phù hợp cho từng kiểu queue.
-- Chẩn đoán `RESOURCE_LOCKED`, `NOT_FOUND`, lỗi race khi khôi phục, cũng như giới hạn về mất message và replay.
+- Distinguish `exclusive`, `autoDelete`, `durable`, and when a queue is deleted on connection close.
+- Understand why Spring AMQP's `AnonymousQueue` is **not the same** as a broker-generated queue name.
+- Explain when queue names stay the same vs. change after reconnect, and the role of `Queue.getActualName()`.
+- Configure `RabbitAdmin`, `@RabbitListener`, `SimpleMessageListenerContainer`, and bindings appropriately for each queue type.
+- Diagnose `RESOURCE_LOCKED`, `NOT_FOUND`, recovery race conditions, and limitations around message loss and replay.
 
-## 2. Hiểu đúng `exclusive`, `autoDelete` và `durable`
+## 2. Understanding `exclusive`, `autoDelete`, and `durable` Properly
 
-RabbitMQ phân biệt ba thuộc tính này; chúng có liên quan nhưng **không đồng nghĩa**:
+RabbitMQ distinguishes these three attributes; they are related, yet **not synonymous**:
 
-| Thuộc tính | Ý nghĩa | Sự kiện ảnh hưởng |
+| Attribute | Meaning | Triggering Event |
 | --- | --- | --- |
-| `exclusive=true` | Queue thuộc về **connection đã khai báo** và chỉ connection đó có quyền truy cập theo quy tắc exclusive của RabbitMQ. | Khi connection sở hữu đóng hoặc mất hẳn, broker xóa queue. |
-| `autoDelete=true` | Queue được xóa khi **consumer cuối cùng** hủy đăng ký hoặc biến mất, **sau khi queue đã từng có consumer**. | Không phải cơ chế xóa ngay lập tức chỉ vì chưa có consumer nào từ lúc tạo. |
-| `durable=true` | Định nghĩa queue được thiết kế để tồn tại sau broker restart trong các điều kiện hỗ trợ. | Không có nghĩa message luôn được lưu bền vững; còn phụ thuộc delivery mode và loại queue. |
+| `exclusive=true` | The queue belongs to the **declaring connection** and only that connection can access it under RabbitMQ's exclusive rules. | When the owning connection closes or drops completely, the broker deletes the queue. |
+| `autoDelete=true` | The queue is deleted when its **last consumer** cancels or disappears, **after the queue has had at least one consumer**. | It does not delete immediately merely because no consumer has subscribed yet since creation. |
+| `durable=true` | The queue definition is designed to survive broker restarts under supported conditions. | Does not mean messages are always persisted; also depends on delivery mode and queue type. |
 
-**`exclusive` ràng buộc theo connection, không phải theo channel, thread, bean hay tên ứng dụng.** Hai channel cùng dùng một RabbitMQ connection có thể truy cập queue đó; một connection độc lập của cùng ứng dụng không mặc nhiên có quyền truy cập. Nếu connection khác cố consume/purge queue đang bị khóa, broker có thể trả lỗi `RESOURCE_LOCKED` (AMQP reply code **405**).
+**`exclusive` binds to the connection—not to a channel, thread, bean, or application name.** Two channels sharing the same RabbitMQ connection can access that queue; a separate connection from the same application does not automatically have access. If another connection attempts to consume or purge a locked queue, the broker returns `RESOURCE_LOCKED` (AMQP reply code **405**).
 
-Một exclusive queue là tài nguyên tạm gắn với connection, nên cấu hình hợp lý thường là:
+An exclusive queue is an ephemeral connection-bound resource, so a sensible configuration is typically:
 
 ```java
 new Queue("temp.events", false, true, true);
 // name = "temp.events"; durable=false; exclusive=true; autoDelete=true
 ```
 
-Đây chỉ là minh họa constructor `Queue(name, durable, exclusive, autoDelete)`, **không phải cấu hình nên dùng với tên cố định `temp.events` trong production**. Tên cố định cho exclusive queue dễ gây tranh chấp/race lúc phục hồi.
+This only demonstrates the `Queue(name, durable, exclusive, autoDelete)` constructor—**it is not recommended to use a fixed name like `temp.events` in production**. Fixed names for exclusive queues easily cause contention/races during recovery.
 
-Không nên cố tạo exclusive quorum queue hoặc giả định `exclusive + durable` sẽ giữ dữ liệu sau khi mất connection. Exclusive queue trong RabbitMQ là queue tạm, không phù hợp cho các tác vụ đòi hỏi backlog bền vững, chia sẻ bởi nhiều instance hoặc còn message sau reconnect.
+Never try to create an exclusive quorum queue or assume `exclusive + durable` preserves data after connection loss. Exclusive queues in RabbitMQ are ephemeral and unsuitable for durable backlogs, multi-instance load sharing, or retaining messages across reconnects.
 
-### 2.1. Mất mạng không chỉ là “consumer tạm dừng”
+### 2.1. Network Drops Are Not Just "Paused Consumers"
 
 ```mermaid
 sequenceDiagram
@@ -50,50 +50,50 @@ sequenceDiagram
     participant L as Listener
 
     A->>B: Declare exclusive queue Q
-    B-->>A: Queue Q tồn tại
-    A->>L: Bắt đầu consume Q
-    Note over A,B: Mất TCP connection / broker phát hiện connection đóng
-    B->>B: Xóa Q cùng các message còn trong Q
-    A->>B: Tạo connection mới
-    A->>B: Re-declare queue và binding
-    B-->>A: Tài nguyên Q mới, không phải backlog cũ
-    A->>L: Consumer được khởi tạo lại
+    B-->>A: Queue Q exists
+    A->>L: Start consuming Q
+    Note over A,B: TCP connection drops / broker detects close
+    B->>B: Delete Q along with remaining messages in Q
+    A->>B: Open new connection
+    A->>B: Re-declare queue and binding
+    B-->>A: Fresh resource Q, not the old backlog
+    A->>L: Consumer re-initialized
 ```
 
-Nếu connection chỉ gián đoạn ngắn nhưng broker **chưa kết luận connection đã đóng**, thời điểm xóa có thể phụ thuộc heartbeat, network và trạng thái broker. Khi broker đã xóa exclusive queue, phục hồi chỉ có thể **tạo queue mới** và đăng ký consumer lại; những message chỉ tồn tại trong queue cũ **không tự xuất hiện lại**.
+If a connection experiences a brief glitch before the broker **concludes the connection closed**, deletion timing depends on heartbeats, network conditions, and broker state. Once the broker deletes an exclusive queue, recovery can only **create a new queue** and re-register consumers; messages that existed solely in the old queue **do not reappear**.
 
-## 3. Ba kiểu tên thường bị nhầm lẫn
+## 3. Three Commonly Confused Naming Modes
 
-Giả sử muốn tạo queue tạm độc quyền cho một instance:
+Suppose you want a temporary per-instance exclusive queue:
 
-| Cách khai báo | Ai chọn tên? | Tên lúc mới tạo | Sau mất connection rồi khai báo lại | Khi app restart |
+| Declaration | Who Picks the Name? | Initial Name | After Connection Loss & Redeclaration | When App Restarts |
 | --- | --- | --- | --- | --- |
-| `new Queue("orders.instance-1", false, true, true)` | Lập trình viên chọn tên tĩnh | `orders.instance-1` | Cố dùng **cùng tên**, có thể đụng queue cũ/chủ sở hữu khác. | Vẫn cùng tên nếu cấu hình không đổi. |
-| `new AnonymousQueue()` | **Spring AMQP sinh tên tại phía ứng dụng** lúc tạo bean | Ví dụ `spring.gen-A1b2...` | `RabbitAdmin` dùng lại **cùng tên trong vòng đời bean**, nếu cấu hình tự khai báo phù hợp. | Bean mới thường có tên ngẫu nhiên **mới**. |
-| `new Queue("", false, true, true)` | **RabbitMQ broker sinh tên** lúc `queue.declare` | Ví dụ `amq.gen-XYZ...`, phản ánh trong `actualName` | Broker thường trả **một tên mới**; `Queue.actualName` được cập nhật. | Lại sinh tên mới. |
+| `new Queue("orders.instance-1", false, true, true)` | Developer picks a static name | `orders.instance-1` | Attempts **same name**, risking collision with old queue/owner. | Same name if config unchanged. |
+| `new AnonymousQueue()` | **Spring AMQP generates name app-side** when creating the bean | e.g. `spring.gen-A1b2...` | `RabbitAdmin` reuses the **same name within the bean's lifecycle**, if auto-declare is configured properly. | New bean typically gets a **new** random name. |
+| `new Queue("", false, true, true)` | **RabbitMQ broker generates name** during `queue.declare` | e.g. `amq.gen-XYZ...`, reflected in `actualName` | Broker typically returns **a new name**; `Queue.actualName` updates. | Generates a new name again. |
 
-**Điểm dễ sai nhất:** `AnonymousQueue` trong Spring AMQP **không phải** server-named queue. Tên của nó được Spring sinh **trước khi kết nối broker** và lưu trong bean `AnonymousQueue`. Khi connection mất, bean vẫn còn trong JVM, nên `RabbitAdmin` có thể tái khai báo queue **với chính tên ấy**. Ngược lại, khi truyền chuỗi rỗng `""` cho tên queue, broker chọn tên ở mỗi lần khai báo mới.
+**Most common pitfall:** `AnonymousQueue` in Spring AMQP is **not** a server-named queue. Its name is generated by Spring **before connecting to the broker** and stored in the `AnonymousQueue` bean. When the connection drops, the bean stays in the JVM, so `RabbitAdmin` can re-declare the queue **under that exact same name**. Conversely, passing an empty string `""` as the queue name lets the broker pick a fresh name on every new declaration.
 
-Tên mặc định của `AnonymousQueue` có tiền tố `spring.gen-` và phần ngẫu nhiên theo UUID được mã hóa Base64 URL-safe. Tên do broker sinh thường có tiền tố `amq.gen-`. **Đừng dùng tiền tố làm phép kiểm tra duy nhất**: cách đáng tin hơn là xem code tạo `Queue` và phân biệt `getName()`/`getActualName()`.
+`AnonymousQueue` names default to the `spring.gen-` prefix plus URL-safe Base64-encoded UUID randomness. Broker-generated names typically use the `amq.gen-` prefix. **Do not rely solely on prefixes as a check**: inspect the `Queue` construction code and distinguish `getName()` from `getActualName()`.
 
-### 3.1. Minh họa tên theo dòng thời gian
+### 3.1. Name Timeline Comparison
 
 ```text
-Thời điểm               AnonymousQueue của Spring           Queue có name="" do broker đặt
+Time                     Spring AnonymousQueue                 Broker-named Queue (name="")
 ------------------------------------------------------------------------------------------------
-T0: ứng dụng tạo bean    name=spring.gen-Fx7...               name="", actualName chưa có
+T0: app creates bean     name=spring.gen-Fx7...                name="", actualName not yet set
 T1: broker declare       spring.gen-Fx7...                     actualName=amq.gen-Q1...
-T2: mất connection       queue vật lý bị xóa                 queue vật lý bị xóa
-T3: kết nối mới          declare lại spring.gen-Fx7...       declare với name="" lần nữa
-T4: declare thành công   tên vẫn spring.gen-Fx7...          actualName=amq.gen-R2... (đổi)
-T5: restart ứng dụng     bean mới -> spring.gen-Kp9...       actualName mới do broker sinh
+T2: connection lost      physical queue deleted                physical queue deleted
+T3: new connection       re-declares spring.gen-Fx7...         declares with name="" again
+T4: declare succeeds     name remains spring.gen-Fx7...        actualName=amq.gen-R2... (changed)
+T5: app restart          new bean -> spring.gen-Kp9...         new broker-generated actualName
 ```
 
-Đây là **sự ổn định của tên**, không phải sự sống còn của **message cũ**. Với cả hai loại queue exclusive, khi broker xóa queue vì connection mất, dữ liệu đang giữ trong queue đó có thể mất; các producer cũng có thể publish trong khoảng không có queue/binding.
+This is **name stability**, not survival of **old messages**. For both exclusive queue types, when the broker deletes the queue upon connection loss, messages held inside are lost; producers may also publish during the gap when no queue/binding exists.
 
-## 4. Ví dụ A: `AnonymousQueue` và `@RabbitListener` phục hồi với tên ổn định
+## 4. Example A: `AnonymousQueue` and `@RabbitListener` Recovering with a Stable Name
 
-Ứng dụng Spring Boot có `spring-boot-starter-amqp` và RabbitMQ đang chạy. Ta khai báo `DirectExchange`, một `AnonymousQueue` và binding. Với Spring Boot thông thường, `RabbitAdmin` được auto-configure khi tính năng khai báo động bật (`spring.rabbitmq.dynamic=true`, giá trị mặc định trong cấu hình thường gặp). Nếu tự quản lý cấu hình Spring AMQP, cần đảm bảo tồn tại một `RabbitAdmin` phù hợp cho `ConnectionFactory` đang dùng.
+A Spring Boot application has `spring-boot-starter-amqp` and RabbitMQ running. We declare a `DirectExchange`, an `AnonymousQueue`, and a binding. In standard Spring Boot setups, `RabbitAdmin` is auto-configured when dynamic declaration is enabled (`spring.rabbitmq.dynamic=true`, the typical default). If managing Spring AMQP configuration manually, ensure an appropriate `RabbitAdmin` exists for your `ConnectionFactory`.
 
 ### 4.1. Java Config
 
@@ -118,7 +118,7 @@ public class SessionEventsConfig {
 
     @Bean
     AnonymousQueue sessionEventsQueue() {
-        // Non-durable, exclusive, auto-delete; Spring sinh tên ngay khi tạo bean.
+        // Non-durable, exclusive, auto-delete; Spring generates the name at bean creation.
         return new AnonymousQueue();
     }
 
@@ -132,9 +132,9 @@ public class SessionEventsConfig {
 }
 ```
 
-`BindingBuilder.bind(sessionEventsQueue)` lấy tên đã được Spring sinh trong bean, vì vậy exchange và binding có thể được ghép đúng **ngay cả trước khi broker sẵn sàng**. Sau reconnect, cùng các bean exchange/queue/binding được `RabbitAdmin` phát hiện và khai báo lại với tên queue như cũ.
+`BindingBuilder.bind(sessionEventsQueue)` reads the Spring-generated name from the bean, so exchange and binding wiring works **even before the broker is ready**. After reconnect, `RabbitAdmin` finds the exact same exchange/queue/binding beans and re-declares them with the original queue name.
 
-### 4.2. Consumer và producer
+### 4.2. Consumer and Producer
 
 ```java
 import org.springframework.amqp.rabbit.annotation.RabbitListener;
@@ -149,7 +149,7 @@ public class SessionEventsListener {
 }
 ```
 
-SpEL `#{sessionEventsQueue.name}` trỏ đến thuộc tính `name` **ổn định trong vòng đời bean**. Listener không cần lưu bản sao tên vào cấu hình bên ngoài. Mỗi instance có `AnonymousQueue` riêng nên mỗi instance đang kết nối có thể nhận cùng một sự kiện được route tới binding của nó, phù hợp với mô hình nhận sự kiện phát tán đến từng instance còn sống.
+SpEL `#{sessionEventsQueue.name}` points to the `name` property that stays **constant for the bean's lifetime**. The listener does not need an external copy of the name. Each instance gets its own `AnonymousQueue`, so every connected instance receives matching events routed to its binding—fitting fan-out/broadcast notifications to live instances.
 
 ```java
 import org.springframework.amqp.rabbit.core.RabbitTemplate;
@@ -170,11 +170,11 @@ public class SessionEventsPublisher {
 }
 ```
 
-Trong ví dụ, dùng **một exchange/routing key ổn định**, không publish trực tiếp tới chuỗi `spring.gen-...`. Khi queue được tạo lại và binding được khôi phục, các publish **mới** được route đúng; các publish trong lúc queue chưa tồn tại vẫn có thể không đến nơi, tùy topology và cách producer xử lý unroutable messages.
+This example publishes to **a stable exchange and routing key**, not directly to the `spring.gen-...` string. Once the queue and binding are restored, **new** publishes route properly; publishes sent while the queue was absent may still not arrive depending on topology and unroutable handling.
 
-### 4.3. Tùy chỉnh kiểu tên
+### 4.3. Customizing the Naming Pattern
 
-Muốn đổi tiền tố, hãy **thay thế** bean `sessionEventsQueue()` ở mục 4.1 bằng phiên bản dưới đây (không tạo thêm một bean cùng loại nếu cấu hình đang tiêm theo kiểu `AnonymousQueue`):
+To change the prefix, **replace** the `sessionEventsQueue()` bean in section 4.1 with the version below (do not add a second bean of the same type if wiring injects by `AnonymousQueue`):
 
 ```java
 @Bean
@@ -184,13 +184,13 @@ AnonymousQueue sessionEventsQueue() {
 }
 ```
 
-Cơ chế trên **chỉ thay đổi định dạng của tên được sinh ngẫu nhiên**, không biến queue thành durable, không xóa `exclusive` và không giữ cùng tên qua lần tạo bean mới. Tên sinh phải duy nhất giữa các instance; nếu dùng tên cố định giống nhau cho nhiều queue độc quyền sẽ dễ phát sinh `RESOURCE_LOCKED`.
+This **only changes the format of the generated random name**; it does not make the queue durable, remove `exclusive`, or preserve the same name across new bean creation. Generated names must stay unique across instances; sharing identical static names across multiple exclusive queues triggers `RESOURCE_LOCKED`.
 
-## 5. Ví dụ B: broker-named queue và `Queue.actualName` thay đổi sau phục hồi
+## 5. Example B: Broker-Named Queues and `Queue.actualName` Changing After Recovery
 
-Khi dùng `new Queue("", false, true, true)`, RabbitMQ chỉ biết tên queue sau khi xử lý lệnh khai báo. Spring AMQP giữ cả **tên khai báo** (`name`, vẫn là chuỗi rỗng) và **tên thực tế** (`actualName`, do broker trả về). Sau khi connection mất và khai báo lại, `actualName` có thể đổi thành tên mới.
+When using `new Queue("", false, true, true)`, RabbitMQ learns/assigns the queue name only when executing the declaration. Spring AMQP tracks both the **declared name** (`name`, which remains empty) and the **actual name** (`actualName`, returned by the broker). After connection loss and redeclaration, `actualName` can change to a new name.
 
-### 5.1. Cấu hình container với chính `Queue` object
+### 5.1. Configuring the Container with the `Queue` Object Directly
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -216,9 +216,9 @@ public class BrokerNamedDemoConfig {
         SimpleMessageListenerContainer container =
                 new SimpleMessageListenerContainer(connectionFactory);
 
-        // Phải truyền Queue object, KHÔNG truyền tên hiện tại.
+        // Must pass the Queue object, NOT the current name string.
         container.setQueues(queue);
-        // Khi khôi phục, container có thể tìm queue cũ trước khi admin khai báo mới.
+        // During recovery, the container may check before admin declares the new queue.
         container.setMissingQueuesFatal(false);
 
         container.setMessageListener((MessageListener) message -> {
@@ -230,20 +230,20 @@ public class BrokerNamedDemoConfig {
 }
 ```
 
-**Hai dòng cấu hình không thể bỏ qua trong mô hình này:**
+**Two configuration lines you cannot omit in this pattern:**
 
 ```java
 container.setQueues(queue);
 container.setMissingQueuesFatal(false);
 ```
 
-`setQueues(Queue...)` giữ **tham chiếu đến bean Queue**, cho phép container đọc `actualName` mới khi broker đặt lại tên. `setQueueNames(queue.getActualName())` chỉ truyền **một chuỗi tại thời điểm khởi tạo**; sau reconnect chuỗi đó có thể thành tên queue đã bị xóa. Tương tự, `@RabbitListener(queues = "#{brokerNamedQueue.actualName}")` là một cấu hình **không nên mặc định coi là tự đổi theo reconnect** vì expression có thể đã được đánh giá lúc khởi tạo endpoint. Với broker-named queue, ưu tiên mô hình `setQueues(queue)` được Spring AMQP tài liệu hóa.
+`setQueues(Queue...)` keeps a **reference to the `Queue` bean**, allowing the container to read the updated `actualName` when the broker assigns a new name. `setQueueNames(queue.getActualName())` only passes **a string snapshot captured at startup**; after reconnect that string may point to a deleted queue. Similarly, `@RabbitListener(queues = "#{brokerNamedQueue.actualName}")` **should not be assumed to update automatically on reconnect** because the SpEL expression may be evaluated once during endpoint registration. For broker-named queues, prefer the documented `setQueues(queue)` container pattern.
 
-`missingQueuesFatal=false` cho phép container tiếp tục thử khởi tạo khi queue chưa sẵn có do race giữa reconnect/restart listener và `RabbitAdmin` khai báo queue mới. Nó **không tự sửa binding bị lỗi** hay bù lại message đã mất.
+`missingQueuesFatal=false` lets the container keep retrying initialization if the queue is briefly absent due to a race between reconnect/listener restart and `RabbitAdmin` declaring the new queue. It **does not fix broken bindings** or restore lost messages.
 
-**Lưu ý:** Trong ví dụ dùng tên broker sinh, không cấu hình sẵn một binding bằng một chuỗi tên cũ. RabbitMQ tự binding mỗi queue vào **default exchange** (`""`) theo routing key bằng chính tên queue thực tế. Khi cần tạo binding với exchange nghiệp vụ, phải bảo đảm khai báo lại binding tham chiếu tới **tên queue mới**, theo đúng lifecycle của `RabbitAdmin` và container.
+**Note:** In the broker-named example, no pre-built binding uses an old name string. RabbitMQ automatically binds every queue to the **default exchange** (`""`) with a routing key equal to the actual queue name. If you also bind to a business exchange, ensure the binding re-declares against the **new queue name** in alignment with `RabbitAdmin` and container lifecycles.
 
-### 5.2. Sử dụng `actualName` thay vì lưu cứng tên cũ
+### 5.2. Reading `actualName` Instead of Caching an Old Name
 
 ```java
 public void sendToCurrentInstance(RabbitTemplate template, Queue queue,
@@ -253,178 +253,178 @@ public void sendToCurrentInstance(RabbitTemplate template, Queue queue,
         throw new IllegalStateException("Queue has not been declared yet");
     }
 
-    // Chỉ dùng cho demo; production nên định tuyến qua exchange ổn định.
+    // Demo only; production should route through a stable exchange.
     template.convertAndSend("", currentQueueName, payload);
 }
 ```
 
-Trong đoạn minh họa, `queue` là bean `brokerNamedQueue`. Việc gọi `getActualName()` **mỗi lần cần tên đích** tốt hơn cache một tên `amq.gen-...` từ trước reconnect. Tuy nhiên vẫn có race giữa lúc đọc tên và lúc publish: queue có thể biến mất ngay sau đó. Nếu cần phát hiện message không route được, phải cấu hình publisher returns/`mandatory` và xử lý kết quả. Không nên gửi lệnh nghiệp vụ quan trọng tới một exclusive queue tạm như một điểm lưu trữ lâu dài.
+Here `queue` is the `brokerNamedQueue` bean. Calling `getActualName()` **each time you need the target name** beats caching a pre-reconnect `amq.gen-...` string. Even so, a race remains between reading the name and publishing: the queue could vanish right afterward. To detect unroutable messages, configure publisher returns/`mandatory` and check outcomes. Do not send critical business commands to a temporary exclusive queue as a durable mailbox.
 
-### 5.3. So sánh `name` với `actualName`
+### 5.3. Comparing `name` vs. `actualName`
 
 ```text
 Queue q = new Queue("", false, true, true);
 
-Ban đầu:         q.getName() = ""
-                 q.getActualName() = "" (chưa có tên broker)
+Initially:       q.getName() = ""
+                 q.getActualName() = "" (no broker name yet)
 
-Sau khai báo 1:  q.getName() = ""
+After declare 1: q.getName() = ""
                  q.getActualName() = "amq.gen-AAA..."
 
-Sau reconnect:   q.getName() = ""
-                 q.getActualName() = "amq.gen-BBB..."  // đã cập nhật
+After reconnect: q.getName() = ""
+                 q.getActualName() = "amq.gen-BBB..."  // updated
 ```
 
-Chỉ số `getActualName()` có ý nghĩa **sau khi `RabbitAdmin` đã khai báo thành công**. Không thiết kế logic đọc tên queue ở constructor trước khi connection được thiết lập. Với `AnonymousQueue`, `name` đã có ngay từ lúc tạo bean và không cần dựa vào tên broker sinh.
+`getActualName()` is meaningful **only after `RabbitAdmin` has successfully declared the queue**. Never write constructor logic that reads the queue name before a connection exists. With `AnonymousQueue`, `name` is populated right when the bean is created and does not wait on a broker-generated name.
 
-## 6. Vì sao tên exclusive queue cố định có thể gây race khi recovery?
+## 6. Why Can Static Exclusive Queue Names Cause Races During Recovery?
 
-Giả sử dịch vụ dùng tên tĩnh `events.instance-A`:
+Suppose a service uses a static name `events.instance-A`:
 
 ```mermaid
 sequenceDiagram
-    participant Old as Connection cũ
+    participant Old as Old connection
     participant B as RabbitMQ
-    participant New as Connection mới
+    participant New as New connection
 
     Old->>B: Declare exclusive queue events.instance-A
-    Note over Old,B: Mạng gián đoạn, client nghĩ connection đã chết
-    New->>B: Declare exclusive queue cùng tên
-    B--xNew: RESOURCE_LOCKED: queue vẫn thuộc connection cũ
-    Note over B: Sau heartbeat/cleanup, queue cũ mới bị xóa
-    New->>B: Thử lại khai báo
-    B-->>New: Queue mới có thể được tạo
+    Note over Old,B: Network hiccup; client thinks connection is dead
+    New->>B: Declare exclusive queue with same name
+    B--xNew: RESOURCE_LOCKED: queue still owned by old connection
+    Note over B: After heartbeat/cleanup, old queue is deleted
+    New->>B: Retry declaration
+    B-->>New: New queue can now be created
 ```
 
-Khi client reconnect nhanh hơn tốc độ broker phát hiện connection cũ đã mất, queue có thể vẫn **thuộc connection cũ**. Khai báo lại tên cố định trên connection mới dẫn tới `RESOURCE_LOCKED`. Nếu nhiều instance dùng cùng tên, xung đột còn kéo dài suốt thời gian cả hai connection cùng tồn tại. Ngoài ra, khai báo một queue đã có nhưng khác `durable`, `exclusive`, `autoDelete` hoặc các arguments quan trọng có thể phát sinh `PRECONDITION_FAILED` (**406**) do thuộc tính không tương đương.
+When a client reconnects faster than the broker notices the old connection died, the queue may still **belong to the old connection**. Re-declaring a static name on the new connection triggers `RESOURCE_LOCKED`. If multiple instances share the same name, the conflict lasts as long as both connections stay open. Additionally, declaring an existing queue with different `durable`, `exclusive`, `autoDelete`, or key arguments triggers `PRECONDITION_FAILED` (**406**) for attribute incompatibility.
 
-RabbitMQ thường khuyên dùng tên do broker sinh cho exclusive queue để tránh xung đột kiểu này. Tài liệu Spring AMQP lại khuyên dùng `AnonymousQueue` **trong phạm vi Spring-managed topology** vì tên đã biết lúc wiring bean và được giữ khi tái khai báo. Hai khuyến nghị phản ánh **hai ưu tiên khác nhau**:
+RabbitMQ generally recommends broker-generated names for exclusive queues to avoid such conflicts. Spring AMQP documentation recommends `AnonymousQueue` **within Spring-managed topology** because the name is known at bean-wiring time and stays stable across redeclarations. The two recommendations reflect **different priorities**:
 
-- **Broker-named:** Tránh tranh chấp tên sau khi kết nối mới được tạo; đổi tên sau reconnect là hành vi bình thường phải xử lý.
-- **Spring `AnonymousQueue`:** Dễ ghép bean/SpEL/binding và giữ tên trong cùng vòng đời ứng dụng; có thể vẫn gặp race rất ngắn khi tên cũ chưa được broker giải phóng, nên cần recovery/retry thích hợp.
+- **Broker-named:** avoids name contention as soon as a new connection opens; handling name changes after reconnect is expected.
+- **Spring `AnonymousQueue`:** easy bean/SpEL/binding wiring and name continuity within one app lifecycle; can still hit a brief race if the broker hasn't cleaned up the old name yet, requiring recovery/retry handling.
 
-Không có lựa chọn nào làm exclusive queue trở thành bền vững; mục tiêu là **phục hồi subscriber**, không phải **giữ backlog cũ**.
+Neither option makes an exclusive queue durable; the goal is **subscriber recovery**, not **preserving old backlogs**.
 
-## 7. `RabbitAdmin` khôi phục topology như thế nào?
+## 7. How Does `RabbitAdmin` Restore Topology?
 
-Trong hệ thống Spring AMQP, phục hồi thường diễn ra theo các bước:
+In a Spring AMQP system, recovery typically flows through these steps:
 
-1. `CachingConnectionFactory` phát hiện lỗi và lần sử dụng tiếp theo tạo connection/channel mới theo cơ chế Spring.
-2. `RabbitAdmin` theo dõi sự kiện kết nối và khai báo lại các **bean exchange, queue, binding** phù hợp trong `ApplicationContext`.
-3. Listener container khởi động lại việc consume; nó phải trỏ tới queue mới/đúng tên, hoặc đợi khai báo hoàn tất.
-4. Producer gửi thông điệp mới theo exchange/routing key; phải xử lý publish thất bại hoặc unroutable trong thời gian topology chưa sẵn sàng.
+1. `CachingConnectionFactory` detects the failure and opens a new connection/channel on subsequent use via Spring's mechanism.
+2. `RabbitAdmin` listens for connection events and re-declares managed **exchange, queue, and binding beans** in `ApplicationContext`.
+3. The listener container restarts consumption; it must point to the new/correct queue name or wait for declarations to finish.
+4. Producers send new messages to the exchange/routing key; they must handle failed or unroutable publishes while topology is not yet ready.
 
 ```mermaid
 flowchart TD
-    A["Mất connection"] --> B["Exclusive queue cũ bị broker xóa"]
-    B --> C["Spring tạo connection mới"]
-    C --> D["RabbitAdmin khai báo lại bean"]
-    D --> E{"Tên queue được chọn ở đâu?"}
-    E -->|"AnonymousQueue: Spring"| F["Khai báo tên cũ trong bean"]
-    E -->|"Tên rỗng: broker"| G["Nhận tên mới, cập nhật actualName"]
-    F --> H["Khai báo lại binding"]
-    G --> I["Container đọc Queue.actualName mới"]
-    H --> J["Consumer hoạt động trở lại"]
+    A["Connection lost"] --> B["Old exclusive queue deleted by broker"]
+    B --> C["Spring creates new connection"]
+    C --> D["RabbitAdmin re-declares beans"]
+    D --> E{"Where is queue name chosen?"}
+    E -->|"AnonymousQueue: Spring"| F["Declares existing name from bean"]
+    E -->|"Empty name: broker"| G["Receives new name, updates actualName"]
+    F --> H["Re-declares binding"]
+    G --> I["Container reads new Queue.actualName"]
+    H --> J["Consumer resumes"]
     I --> J
 ```
 
-**Điều kiện cần kiểm tra:** `RabbitAdmin` chỉ tự re-declare những declarable được Spring quản lý phù hợp. Mặc định, các lần gọi `rabbitAdmin.declareQueue(...)` tùy ý trong mã runtime **không chắc được tự khôi phục** như các bean. Từ Spring AMQP 2.4, `RabbitAdmin` hỗ trợ `redeclareManualDeclarations` nếu thực sự muốn ghi nhớ và tái khai báo các khai báo thủ công; cần quản lý vòng đời/xóa tài nguyên và phiên bản thư viện.
+**Condition to verify:** `RabbitAdmin` only auto-redeclares Spring-managed declarables appropriately. By default, ad-hoc runtime calls like `rabbitAdmin.declareQueue(...)` are **not automatically tracked for recovery** like context beans. Since Spring AMQP 2.4, `RabbitAdmin` offers `redeclareManualDeclarations` if you genuinely need to track and re-declare manual declarations; manage cleanup/deletion lifecycles and check library versions.
 
-Auto-declaration thông thường dựa trên `CachingConnectionFactory` với cache mode **`CHANNEL`** (mặc định). Nếu ứng dụng chuyển sang `CacheMode.CONNECTION`, không được mặc định kỳ vọng cơ chế tự khai báo topology của `RabbitAdmin` hoạt động y như cấu hình mặc định, nhất là đối với tài nguyên phụ thuộc connection.
+Standard auto-declaration relies on `CachingConnectionFactory` in **`CHANNEL`** cache mode (the default). If your application switches to `CacheMode.CONNECTION`, do not assume `RabbitAdmin` auto-declaration behaves identically to the default setup, especially for connection-scoped resources.
 
-### 7.1. Đừng bật chồng hai tầng auto-recovery một cách tùy tiện
+### 7.1. Do Not Arbitrarily Layer Two Auto-Recovery Engines
 
-Thư viện RabbitMQ Java client có cơ chế automatic connection/topology recovery, nhưng **Spring AMQP đã cung cấp cơ chế riêng** cùng với listener containers và `RabbitAdmin`. Spring thường vô hiệu automatic recovery ở client gốc để tránh những cuộc đua giữa hai tầng khôi phục. Nếu tạo `com.rabbitmq.client.ConnectionFactory` thủ công rồi đưa vào `CachingConnectionFactory`, hãy tuân theo cách quản lý recovery được Spring khuyến nghị thay vì bật lại client auto-recovery mà không kiểm chứng.
+The RabbitMQ Java client includes automatic connection/topology recovery, yet **Spring AMQP provides its own recovery** alongside listener containers and `RabbitAdmin`. Spring normally disables underlying client auto-recovery to avoid races between two recovery layers. If you manually construct `com.rabbitmq.client.ConnectionFactory` and wrap it in `CachingConnectionFactory`, follow Spring's recommended recovery management instead of turning client auto-recovery back on without verification.
 
-Việc khai báo lại thành công **không đồng nghĩa** yêu cầu publish lúc mất kết nối được tự replay hoặc request/reply đang chờ được tiếp tục. `RabbitTemplate` có thể ném exception khi gửi, publisher confirm có thể chưa có kết quả, consumer có thể redeliver ở queue bền vững khác; mỗi luồng cần chính sách retry và idempotency riêng.
+Successful redeclaration **does not mean** failed publishes during the outage are automatically replayed or pending request/reply calls resume. `RabbitTemplate` may throw on send, publisher confirms may be unresolved, and consumers may redeliver from other durable queues; each flow needs its own retry and idempotency strategy.
 
-## 8. Reply queue: tác động của thay đổi tên tới request/reply
+## 8. Reply Queues: Impact of Name Changes on Request/Reply
 
-Trong mô hình RPC qua RabbitMQ, requester có thể gắn địa chỉ reply trong message property `replyTo`. Nếu reply queue là server-named queue `amq.gen-AAA...`, rồi connection của requester mất:
+In RabbitMQ RPC patterns, the requester sets a reply address in the `replyTo` message property. If the reply queue is a server-named queue `amq.gen-AAA...` and the requester's connection drops:
 
 ```text
-t0  Requester khai báo reply queue: amq.gen-AAA
-t1  Requester gửi request M, replyTo = amq.gen-AAA
-t2  Requester mất connection; broker xóa amq.gen-AAA
-t3  Requester reconnect; reply queue mới = amq.gen-BBB
-t4  Responder xử lý xong M, gửi reply tới amq.gen-AAA (tên cũ)
-t5  Reply có thể không route được / bị loại bỏ; requester cũ không còn đợi M
+t0  Requester declares reply queue: amq.gen-AAA
+t1  Requester sends request M, replyTo = amq.gen-AAA
+t2  Requester loses connection; broker deletes amq.gen-AAA
+t3  Requester reconnects; new reply queue = amq.gen-BBB
+t4  Responder finishes M, sends reply to amq.gen-AAA (old name)
+t5  Reply is unroutable / dropped; original requester is no longer waiting for M
 ```
 
-Đổi `actualName` chỉ giúp **các request mới** sử dụng queue mới. Nó **không sửa lại** thuộc tính `replyTo` đã nằm trong request cũ trên broker. Tương tự, queue `AnonymousQueue` có thể được tái tạo cùng tên nhưng mất khoảng thời gian giữa lúc bị xóa và tái khai báo; reply gửi vào khoảng đó vẫn có thể mất.
+Updating `actualName` only gives **new requests** the new queue name. It **does not rewrite** `replyTo` inside older requests already on the broker. Similarly, an `AnonymousQueue` can be recreated under the same name, yet there is still a window between deletion and redeclaration where incoming replies are lost.
 
-`RabbitTemplate` mặc định thường ưu tiên cơ chế **Direct Reply-To** khi broker hỗ trợ; đây không phải một reply queue bền vững và không giải quyết vấn đề mất reply khi requester mất connection. Với yêu cầu nghiệp vụ quan trọng, cần định nghĩa `replyTimeout`, `correlationId`/`operationId`, xử lý trạng thái **UNKNOWN**, kiểm tra kết quả tại hệ thống đích và tránh retry mù. Nếu reply cần bền vững, thiết kế một reply queue phù hợp (không phải exclusive temporary queue) cùng cơ chế correlation và lưu trạng thái riêng.
+By default, `RabbitTemplate` often favors **Direct Reply-To** when supported by the broker; this is not a durable reply queue and does not prevent lost replies when the requester disconnects. For critical business requests, define `replyTimeout`, `correlationId`/`operationId`, handle **UNKNOWN** states, check target-system state, and avoid blind retries. If replies must be durable, design a dedicated durable (non-exclusive) reply queue with explicit correlation and state persistence.
 
-## 9. Quan sát, chẩn đoán và thử nghiệm recovery
+## 9. Observing, Diagnosing, and Testing Recovery
 
-### 9.1. Triệu chứng thường gặp
+### 9.1. Common Symptoms
 
-| Triệu chứng | Nguyên nhân khả dĩ | Bước kiểm tra |
+| Symptom | Likely Cause | Next Check |
 | --- | --- | --- |
-| Listener báo queue `NOT_FOUND` (**404**) sau reconnect | Container vẫn dùng tên broker-generated cũ, queue mới chưa khai báo hoặc khai báo thất bại. | Với broker-named queue, kiểm tra `setQueues(queue)` và `Queue.getActualName()` sau khi admin declare. |
-| `RESOURCE_LOCKED` (**405**) | Connection khác đang sở hữu exclusive queue, hoặc connection cũ chưa được broker giải phóng. | Kiểm tra kiểu tên, connection đang mở và race trong recovery; tránh tên cố định dùng chung. |
-| `PRECONDITION_FAILED` (**406**) khi declare | Thuộc tính queue hiện có không tương đương với thuộc tính mới. | So sánh durable/exclusive/autoDelete/arguments; không sửa ngầm queue đang sống. |
-| Queue có tên đúng nhưng không có dữ liệu | Binding chưa được khôi phục, routing key sai hoặc message gửi khi queue vắng mặt. | Kiểm tra exchange/binding, publisher returns, số publish và route sau reconnect. |
-| Tên `spring.gen-...` thay đổi giữa hai lần chạy app | `AnonymousQueue` bean được tạo mới sau restart. | Đây là hành vi bình thường; không lưu tên vào cấu hình bền vững. |
-| Tên `amq.gen-...` thay đổi sau reconnect | Dùng broker-named queue (name `""`). | Theo dõi `actualName` mới, không cache old name; container phải dùng `Queue` object. |
-| Có listener nhưng message cũ mất | Queue exclusive đã bị broker xóa khi connection chết. | Cần queue durable và kiến trúc khác nếu muốn bảo quản backlog. |
+| Listener reports queue `NOT_FOUND` (**404**) after reconnect | Container still uses an old broker-generated name, new queue not yet declared, or declaration failed. | For broker-named queues, verify `setQueues(queue)` and `Queue.getActualName()` after admin declares. |
+| `RESOURCE_LOCKED` (**405**) | Another connection owns the exclusive queue, or the broker has not cleaned up the old connection yet. | Check naming strategy, open connections, and recovery races; avoid shared static names. |
+| `PRECONDITION_FAILED` (**406**) on declare | Existing queue attributes are incompatible with the new declaration. | Compare durable/exclusive/autoDelete/arguments; never silently alter live queues. |
+| Queue has the right name, yet receives no data | Binding was not restored, wrong routing key, or messages published while queue was missing. | Check exchanges/bindings, publisher returns, publish counts, and post-reconnect routing. |
+| `spring.gen-...` name changes between app runs | A new `AnonymousQueue` bean was created on restart. | Expected behavior; never persist generated names in durable config. |
+| `amq.gen-...` name changes after reconnect | Broker-named queue (`name=""`) is in use. | Read updated `actualName`, never cache old names; container must use the `Queue` object. |
+| Listener is back, yet old messages are gone | Exclusive queue was deleted by the broker when the connection died. | Use durable queues and a different architecture if backlogs must survive. |
 
-`RabbitMQ Management UI` có thể cho thấy queue mới xuất hiện, consumers và bindings; song nếu queue tạm được tạo rồi xóa nhanh, một ảnh chụp UI đơn lẻ dễ bỏ sót. Nên ghi log **queue bean name**, tên thực tế `actualName`, thời điểm reconnect, tên exchange, routing key, consumer count và exception code. Không ghi nội dung nhạy cảm của message vào log.
+`RabbitMQ Management UI` shows new queues, consumers, and bindings; however, if ephemeral queues come and go quickly, a single UI snapshot easily misses them. Log the **queue bean name**, `actualName`, reconnect timestamp, exchange name, routing key, consumer count, and exception codes. Never log sensitive message bodies.
 
-### 9.2. Kịch bản kiểm thử có kiểm soát
+### 9.2. Controlled Test Scenarios
 
-1. Tạo một ứng dụng demo với `AnonymousQueue` ở mục 4 và một ứng dụng khác với broker-named queue ở mục 5, dùng queue/exchange riêng.
-2. Ghi lại tên queue và kiểm tra listener thực sự đang consume trước khi gây lỗi.
-3. Chủ động đóng **connection của ứng dụng demo** hoặc restart RabbitMQ trong môi trường thử nghiệm, không can thiệp broker sản xuất.
-4. Chờ quá trình tái kết nối/khai báo/đăng ký consumer hoàn tất, rồi ghi lại tên và binding.
-5. Với `AnonymousQueue`, đối chiếu tên cũ/mới **trong cùng JVM** (dự kiến giống nhau nếu khai báo lại thành công); với broker-named queue, đối chiếu `actualName` (dự kiến đổi).
-6. Publish một message **mới sau recovery** và kiểm tra listener nhận được; đồng thời ghi nhận message trước khi disconnect có thể không còn.
-7. Lặp lại khi chạy hai instance và khi có tranh chấp tên cố định để nhận diện `RESOURCE_LOCKED`; không kết luận chỉ dựa vào việc app đã log "connection recovered".
+1. Build one demo app using `AnonymousQueue` from section 4 and another using a broker-named queue from section 5, with isolated queues/exchanges.
+2. Record the queue name and verify the listener is actively consuming before injecting a failure.
+3. Close **the demo app's connection** deliberately or restart RabbitMQ in a test environment—never touch a production broker.
+4. Wait for reconnection/declaration/consumer registration to complete, then record the new queue name and binding.
+5. With `AnonymousQueue`, compare old vs. new names **within the same JVM** (expected to match if redeclaration succeeded); with a broker-named queue, compare `actualName` (expected to change).
+6. Publish a **new post-recovery** message and verify the listener receives it; also note that messages sent before or during disconnect may be gone.
+7. Repeat with two instances and with static name contention to observe `RESOURCE_LOCKED`; never declare success solely because logs say "connection recovered."
 
-### 9.3. Những metric nên quan sát
+### 9.3. Metrics Worth Watching
 
-- **Connection/container:** số lần reconnect, thời gian từ mất connection đến consumer active, lỗi declare/redeclare, số lần khởi tạo consumer, consumer count.
-- **Topology:** số queue tạm theo instance, sự tồn tại của binding, `actualName` hiện tại, trường hợp queue bị xóa bất ngờ, queue không có consumer.
-- **Gửi:** publisher confirms/returns, `NO_ROUTE`, retry publish, khoảng thời gian gửi khi không có queue.
-- **Nghiệp vụ:** message/event bị bỏ lỡ trong downtime, tốc độ đồng bộ lại trạng thái, số request RPC timeout, idempotency và khối lượng replay.
+- **Connection/container:** reconnect count, time from connection loss to active consumer, declare/redeclare errors, consumer creation count, consumer count.
+- **Topology:** ephemeral queue count per instance, binding presence, current `actualName`, unexpected queue deletions, queues with zero consumers.
+- **Publishing:** publisher confirms/returns, `NO_ROUTE`, publish retries, duration spent publishing while no queue existed.
+- **Business:** missed events during downtime, state catch-up rate, RPC timeout counts, idempotency hits, and replay volume.
 
-**Một hệ thống có thể phục hồi kết nối rất nhanh nhưng vẫn mất event.** Đo thời gian recovery là cần thiết nhưng không đủ; phải đo thêm số message được khôi phục hoặc bỏ lỡ so với yêu cầu nghiệp vụ.
+**A system can reconnect very quickly and still lose events.** Measuring recovery duration is necessary but insufficient; also track recovered vs. missed messages against business requirements.
 
-## 10. Quyết định dùng loại queue nào?
+## 10. Deciding Which Queue Type to Use
 
-| Nhu cầu | Cách chọn thường phù hợp | Lý do |
+| Requirement | Typical Choice | Rationale |
 | --- | --- | --- |
-| Nhận thông báo best-effort cho mỗi instance đang hoạt động (cache invalidation cục bộ, event tức thời) | `AnonymousQueue` + exchange + binding khai báo bằng bean. | Mỗi instance có tên tạm riêng; wiring dễ và reconnect được Spring quản lý. |
-| Muốn broker tạo tên ngẫu nhiên ở mỗi lần kết nối; đã có logic cập nhật container theo `actualName` | Broker-named queue + `setQueues(queue)`. | Tránh tên cố định và chấp nhận thay đổi tên sau recovery. |
-| Nhiều worker chia tải từ một backlog, cần giữ message qua consumer restart | **Durable, non-exclusive queue** đặt tên ổn định. | Queue không bị xóa chỉ vì một consumer/connection rời đi. |
-| Gửi yêu cầu RPC với phản hồi nhanh nhưng chấp nhận mất reply khi requester disconnect | Direct Reply-To hoặc reply queue tạm đúng thiết kế. | Độ trễ thấp; cần timeout/correlation và xử lý UNKNOWN. |
-| Cần bảo đảm không bỏ sót event trong lúc instance tạm offline | Queue bền vững hoặc lưu event ở nguồn và hỗ trợ replay. | Exclusive/auto-delete queue không bảo quản backlog sau khi bị xóa. |
+| Best-effort broadcast per live instance (local cache invalidation, ephemeral events) | `AnonymousQueue` + exchange + binding beans. | Each instance gets an isolated temporary name; easy wiring and Spring-managed reconnects. |
+| Broker-generated random name per connection; container tracks `actualName` | Broker-named queue + `setQueues(queue)`. | Avoids static name collisions and embraces name changes on recovery. |
+| Multiple workers sharing a backlog that must survive consumer restarts | **Durable, non-exclusive queue** with a stable name. | Queue is not deleted just because one consumer/connection disconnects. |
+| Low-latency RPC accepting lost replies if the requester disconnects | Direct Reply-To or properly designed temporary reply queue. | Low overhead; pair with timeouts/correlation and UNKNOWN handling. |
+| Guarantee no events are dropped while an instance is temporarily offline | Durable queue or source-side event storage with replay support. | Exclusive/auto-delete queues do not retain backlogs once deleted. |
 
-**Nguyên tắc thiết kế:** Chỉ dùng exclusive queue khi dữ liệu trong queue đúng là *connection/session-scoped và có thể tái tạo hoặc bỏ qua*. Nếu cần bảo đảm giao nhận đầu cuối, phải phối hợp topology phù hợp với publisher confirms, consumer acknowledgements, retry, dead-letter, idempotency và quan sát trạng thái — những cơ chế này không thể thay thế bằng việc chỉ bật reconnect.
+**Design rule:** Use exclusive queues only when the queued data is strictly *connection/session-scoped and can be regenerated or safely skipped*. When end-to-end delivery guarantees are required, pair suitable topology with publisher confirms, consumer acknowledgments, retries, dead-lettering, idempotency, and observability—turning on reconnect alone cannot replace any of them.
 
-## 11. Tóm tắt những điều dễ nhớ sai
+## 11. Summary of Common Misconceptions
 
-| Nhận định sai | Kết luận đúng |
+| Misconception | Accurate Fact |
 | --- | --- |
-| “Exclusive queue chỉ riêng cho bean Java, nên reconnect vẫn được quyền dùng.” | Exclusive ràng buộc theo **RabbitMQ connection**. Connection mới là chủ thể khác. |
-| “`autoDelete` và `exclusive` có cùng điều kiện xóa.” | Exclusive bị xóa khi connection sở hữu đóng; auto-delete phụ thuộc vòng đời consumer sau khi từng có consumer. |
-| “`AnonymousQueue` là tên broker sinh nên mỗi reconnect đổi tên.” | Spring sinh tên cho `AnonymousQueue`; **cùng bean trong cùng app** thường khai báo lại với tên cũ. |
-| “`new Queue("", false, true, true)` có tên ổn định như `AnonymousQueue`.” | Đây là **broker-named queue**; `actualName` thường thay đổi khi khai báo lại. |
-| “`setQueueNames(queue.getActualName())` tự cập nhật sau reconnect.” | Đây là một chuỗi được chụp tại thời điểm cấu hình; với broker-named queue nên dùng `setQueues(queue)`. |
-| “`missingQueuesFatal=false` làm Spring tạo ra mọi queue bị mất.” | Nó cho phép container tiếp tục thử khi queue thiếu; vẫn cần admin/topology đúng và quyền declare. |
-| “Admin đã khai báo lại queue thì message cũ chắc vẫn còn.” | Queue exclusive cũ đã bị xóa thì backlog cũ cũng có thể mất; queue mới không phải dữ liệu cũ. |
-| “Bật cả Java client auto-recovery và Spring recovery sẽ an toàn hơn.” | Hai cơ chế có thể tranh nhau; Spring AMQP thường nên quản lý recovery của chính nó. |
+| "Exclusive queues belong to the Java bean, so reconnecting keeps access." | Exclusive is bound to the **RabbitMQ connection**. A new connection is a different owner. |
+| "`autoDelete` and `exclusive` share the exact same deletion trigger." | Exclusive deletes when its owning connection closes; auto-delete tracks consumer lifecycle after at least one consumer existed. |
+| "`AnonymousQueue` is broker-named, so it changes names on every reconnect." | Spring generates `AnonymousQueue` names; the **same bean in the same app** re-declares with the existing name. |
+| "`new Queue("", false, true, true)` keeps a stable name like `AnonymousQueue`." | That is a **broker-named queue**; `actualName` typically changes on redeclaration. |
+| "`setQueueNames(queue.getActualName())` updates automatically after reconnect." | That captures a static string at setup time; for broker-named queues, use `setQueues(queue)`. |
+| "`missingQueuesFatal=false` makes Spring create any missing queue." | It lets the container keep retrying when queues are absent; proper admin/topology definitions and declare permissions are still required. |
+| "Once admin re-declares the queue, old messages are still there." | Once an exclusive queue is deleted, its backlog is gone; a recreated queue is empty. |
+| "Enabling both Java client auto-recovery and Spring recovery is safer." | Both mechanisms can compete; let Spring AMQP manage its own recovery. |
 
-## 12. Kết luận
+## 12. Conclusion
 
-**Exclusive queue** thuộc về một RabbitMQ connection và có thể biến mất khi connection đó chết. `AnonymousQueue` của **Spring AMQP** là queue non-durable, exclusive, auto-delete **được Spring sinh tên**, nhờ đó các bean exchange, binding và listener có thể dùng cùng tên khi framework tái khai báo sau reconnect. Một **broker-named queue** tạo với `new Queue("", false, true, true)` lại được RabbitMQ sinh tên; sau recovery, `Queue.actualName` có thể đổi và listener container phải giữ tham chiếu tới **`Queue` object** qua `setQueues(queue)` để theo đúng tên mới, kết hợp `missingQueuesFatal(false)` nhằm chịu được race khai báo.
+An **exclusive queue** belongs to a single RabbitMQ connection and vanishes when that connection dies. **Spring AMQP's `AnonymousQueue`** is a non-durable, exclusive, auto-delete queue **named by Spring**, enabling exchange, binding, and listener beans to reuse that same name across reconnects. By contrast, a **broker-named queue** created with `new Queue("", false, true, true)` is named by RabbitMQ; after recovery, `Queue.actualName` can change, so the listener container must hold a reference to the **`Queue` object** via `setQueues(queue)` combined with `missingQueuesFatal(false)` to tolerate declaration races.
 
-Sự phục hồi thành công của connection, queue và consumer **không khôi phục message đã mất** trong exclusive queue cũ. Hãy chọn `AnonymousQueue`/broker-named cho dữ liệu tạm gắn với instance; dùng queue bền vững không exclusive và cơ chế replay khi nghiệp vụ yêu cầu độ tin cậy đầu cuối.
+Successful recovery of connections, queues, and consumers **never restores lost messages** from a deleted exclusive queue. Reserve `AnonymousQueue` or broker-named queues for ephemeral instance-scoped data; use durable non-exclusive queues and replay mechanisms whenever business requirements demand end-to-end reliability.
 
-### Tài liệu tham khảo
+### References
 
-- [Spring AMQP — Configuring the Broker / `AnonymousQueue`](https://docs.spring.io/spring-amqp/reference/amqp/broker-configuration.html): tên do Spring sinh, naming strategy, quy tắc tự khai báo và khôi phục auto-delete queue.
-- [Spring AMQP — Containers and Broker-Named Queues](https://docs.spring.io/spring-amqp/reference/amqp/containers-and-broker-named-queues.html): `Queue.actualName`, `setQueues(queue)`, `missingQueuesFatal(false)` và thay đổi tên sau reconnect.
-- [Spring AMQP — Connection and Resource Management](https://docs.spring.io/spring-amqp/reference/amqp/connections.html): quản lý connection, channel và phạm vi auto-recovery của Spring.
-- [Spring AMQP — Resilience: Recovering from Errors and Broker Failures](https://docs.spring.io/spring-amqp/reference/amqp/resilience-recovering-from-errors-and-broker-failures.html): `RabbitAdmin` khôi phục exchange/queue/binding khi connection bị gián đoạn.
-- [RabbitMQ — Queues](https://www.rabbitmq.com/docs/queues): exclusive queue, auto-delete, server-named queue, `RESOURCE_LOCKED` và race khi recovery.
+- [Spring AMQP — Configuring the Broker / `AnonymousQueue`](https://docs.spring.io/spring-amqp/reference/amqp/broker-configuration.html): Spring-generated names, naming strategies, auto-declaration rules, and `auto-delete` queue recovery.
+- [Spring AMQP — Containers and Broker-Named Queues](https://docs.spring.io/spring-amqp/reference/amqp/containers-and-broker-named-queues.html): `Queue.actualName`, `setQueues(queue)`, `missingQueuesFatal(false)`, and name changes after reconnect.
+- [Spring AMQP — Connection and Resource Management](https://docs.spring.io/spring-amqp/reference/amqp/connections.html): connection/channel management and Spring's auto-recovery scope.
+- [Spring AMQP — Resilience: Recovering from Errors and Broker Failures](https://docs.spring.io/spring-amqp/reference/amqp/resilience-recovering-from-errors-and-broker-failures.html): `RabbitAdmin` restoring exchanges/queues/bindings after connection interruptions.
+- [RabbitMQ — Queues](https://www.rabbitmq.com/docs/queues): exclusive queues, auto-delete, server-named queues, `RESOURCE_LOCKED`, and recovery races.

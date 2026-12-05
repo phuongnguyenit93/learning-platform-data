@@ -1,130 +1,130 @@
-# Tránh mất vai trò hoặc sai thứ tự khi chuyển đổi thông điệp
+# Avoiding Role Loss or Order Corruption When Converting Messages
 
-> **Chương:** Thông điệp  
+> **Chapter:** Messages  
 > **Module:** SPRING_AI_MEMORY_ADVISORS  
-> **Bối cảnh:** Quản lý ngữ cảnh hội thoại Spring AI qua `ChatMemory`, `ChatMemoryRepository`, các Advisor kết nối `ChatClient` và truy hồi ngữ nghĩa với `VectorStore`.  
-> **Phạm vi ví dụ:** API `Message`/`ChatMemory` của Spring AI 2.0.x, Java 17+. Những thay đổi ở Spring AI 2.1.x được ghi chú riêng.
+> **Context:** Managing Spring AI conversational context via `ChatMemory`, `ChatMemoryRepository`, Advisors connected to `ChatClient`, and semantic retrieval with `VectorStore`.  
+> **Example scope:** Spring AI 2.0.x `Message`/`ChatMemory` APIs, Java 17+. Changes in Spring AI 2.1.x are noted separately.
 
-## 1. Vì sao vai trò và thứ tự quan trọng?
+## 1. Why Do Role and Order Matter?
 
-Khi xây dựng trợ lý AI, ứng dụng thường chuyển đổi thông điệp qua nhiều lớp: dữ liệu HTTP, mô hình nghiệp vụ, Spring AI `Message`, kho lưu trữ, định dạng của model provider và dữ liệu hiển thị trên giao diện. **Chuyển đổi đúng chuỗi văn bản nhưng làm mất vai trò hoặc đảo thứ tự vẫn có thể khiến mô hình hiểu sai toàn bộ cuộc hội thoại.**
+When building an AI assistant, an application typically converts messages across multiple layers: HTTP payloads, domain models, Spring AI `Message`, storage repositories, model provider formats, and UI display structures. **Preserving the exact text string while losing the role or inverting the order can still cause the model to misunderstand the entire conversation.**
 
-Ví dụ, cùng một câu “Chỉ xuất JSON”, nhưng:
+For example, take the same sentence "Output JSON only", but:
 
-- Trong `SystemMessage`, đó có thể là chỉ dẫn hệ thống do ứng dụng tin cậy thiết lập.
-- Trong `UserMessage`, đó là yêu cầu của người dùng cho một lượt hỏi.
-- Trong `AssistantMessage`, đó là điều trợ lý đã nói trước đây, không phải yêu cầu mới.
-- Trong dữ liệu trả về từ tool, đó có thể chỉ là **nội dung bên ngoài**, không có thẩm quyền chỉ đạo mô hình.
+- Inside a `SystemMessage`, it may be a system instruction set by a trusted application.
+- Inside a `UserMessage`, it is a user request for a query turn.
+- Inside an `AssistantMessage`, it is something the assistant previously said, not a new instruction.
+- Inside data returned from a tool, it may simply be **external content** with no authority to instruct the model.
 
-Nếu bộ chuyển đổi tái tạo **mọi thông điệp thành `UserMessage`**, mô hình sẽ mất dấu những gì đã do trợ lý nói, những gì là chỉ dẫn hệ thống và những gì là dữ liệu từ tool. Nếu đảo hai câu “Mật khẩu này đã hết hạn” và “Tôi đã đổi mật khẩu”, trợ lý cũng có thể đưa lời khuyên dựa trên trạng thái cũ.
+If a converter reconstructs **every message as a `UserMessage`**, the model loses track of what was spoken by the assistant, what is a system instruction, and what is tool data. Similarly, swapping "This password has expired" and "I have changed my password" can cause the assistant to give advice based on stale state.
 
-Sau bài học, bạn sẽ biết nhận diện `MessageType`, giữ thứ tự khi lưu/đọc, viết bộ chuyển đổi text-only có kiểm tra, xử lý riêng tool call và nội dung đa phương tiện, đồng thời thiết kế kiểm thử và vận hành để phát hiện sai lệch sớm.
+After this lesson, you will know how to identify `MessageType`, preserve order during persistence/readback, write a validated text-only converter, handle tool calls and multimodal content separately, and design tests and operations to catch drift early.
 
-## 2. Các loại thông điệp trong Spring AI
+## 2. Message Types in Spring AI
 
-`org.springframework.ai.chat.messages.Message` là giao diện chung. Các phương thức liên quan:
+`org.springframework.ai.chat.messages.Message` is the common interface. Relevant methods:
 
 ```java
 Message message = ...;
 
-MessageType role = message.getMessageType();     // Vai trò
-String text = message.getText();                  // Phần văn bản, có thể null
+MessageType role = message.getMessageType();     // Role
+String text = message.getText();                  // Text portion, may be null
 Map<String, Object> metadata = message.getMetadata();
 ```
 
-Những loại thông điệp thường gặp:
+Common message types:
 
-| `MessageType` | Lớp Spring AI điển hình | Ý nghĩa | Thông tin dễ mất khi chuyển đổi |
+| `MessageType` | Typical Spring AI Class | Meaning | Information Easily Lost During Conversion |
 | --- | --- | --- | --- |
-| `SYSTEM` | `SystemMessage` | Chỉ dẫn cấp ứng dụng/hệ thống | Phân biệt với lời người dùng; phạm vi tin cậy |
-| `USER` | `UserMessage` | Câu hỏi, yêu cầu hoặc nội dung từ người dùng | File, ảnh, audio và các `Media` kèm theo |
-| `ASSISTANT` | `AssistantMessage` | Câu trả lời hoặc lời gọi tool do mô hình tạo | `toolCalls`, ID lời gọi, dữ liệu phi văn bản |
-| `TOOL` | `ToolResponseMessage` | Kết quả do công cụ trả về | Danh sách kết quả, ID liên kết với lời gọi, tên tool |
+| `SYSTEM` | `SystemMessage` | Application/system-level instructions | Separation from user utterances; trust boundary |
+| `USER` | `UserMessage` | Question, request, or content from the user | Attached files, images, audio, and `Media` |
+| `ASSISTANT` | `AssistantMessage` | Answer or tool-call requests generated by the model | `toolCalls`, call IDs, non-text data |
+| `TOOL` | `ToolResponseMessage` | Results returned by tools | List of results, IDs linking back to calls, tool names |
 
-**Không suy role từ nội dung text.** Câu `"Assistant: Xin chào"` nằm trong một `UserMessage` vẫn là dữ liệu người dùng gửi. Role phải đến từ loại `Message` hoặc trường role được thiết lập bởi một nguồn đáng tin cậy.
+**Never infer role from text content.** The string `"Assistant: Hello"` inside a `UserMessage` is still user-submitted data. The role must come from the `Message` type or a role field established by a trusted source.
 
-### Một cuộc hội thoại đúng thứ tự
+### A Properly Ordered Conversation
 
 ```mermaid
 sequenceDiagram
-    participant U as Người dùng
+    participant U as User
     participant A as ChatClient / LLM
     participant T as Tool
-    U->>A: USER: "Đơn hàng A đang ở đâu?"
+    U->>A: USER: "Where is order A?"
     A-->>T: ASSISTANT: tool_call traCuu(A), id=call-17
-    T-->>A: TOOL: result id=call-17, "Đang giao"
-    A-->>U: ASSISTANT: "Đơn hàng đang được giao"
+    T-->>A: TOOL: result id=call-17, "In transit"
+    A-->>U: ASSISTANT: "The order is currently in transit"
 ```
 
-Trong transcript đầy đủ, một vòng gọi tool có dạng:
+In the full transcript, a tool-calling round looks like:
 
 ```text
-0 SYSTEM     Hướng dẫn ứng dụng [do server cung cấp]
-1 USER       Đơn hàng A đang ở đâu?
+0 SYSTEM     Application instructions [provided by server]
+1 USER       Where is order A?
 2 ASSISTANT  tool_call: traCuu(A), id=call-17
-3 TOOL       result for call-17: Đang giao
-4 ASSISTANT  Đơn hàng đang được giao
+3 TOOL       result for call-17: In transit
+4 ASSISTANT  The order is currently in transit
 ```
 
-Nếu kết quả tool đứng **trước** lời gọi tool, hoặc nếu message số 2 được chuyển thành một câu trả lời assistant bình thường chỉ chứa text rỗng, lời gọi sẽ không còn hợp lệ đối với nhiều model provider. Kết quả có thể là lỗi request, thiếu bằng chứng hoặc câu trả lời thiếu ngữ cảnh.
+If the tool result appears **before** the tool call, or if message #2 is converted into a plain assistant reply with empty text, the sequence becomes invalid for many model providers. The outcome may be a request error, missing evidence, or an out-of-context reply.
 
-## 3. Những kiểu lỗi chuyển đổi thường gặp
+## 3. Common Conversion Bugs
 
-| Kiểu lỗi | Ví dụ mã hoặc dữ liệu có vấn đề | Hậu quả |
+| Bug Type | Problematic Code or Data Example | Consequence |
 | --- | --- | --- |
-| Gộp thành chuỗi | `history.stream().map(Message::getText).collect(joining("\\n"))` | Mất role, metadata, ranh giới từng message và tool payload |
-| Ép mọi phần tử thành user | `new UserMessage(oldMessage.getText())` | Phát ngôn assistant hoặc system bị biến thành lời người dùng |
-| Lưu bằng `Map` keyed theo role | `Map<String, String> messages` với key `user`, `assistant` | Nhiều message cùng role bị ghi đè; thứ tự biến mất |
-| Sắp xếp theo role | `ORDER BY role` hoặc sort `SYSTEM → USER → ASSISTANT` | Các lượt hội thoại bị nhóm sai, mất diễn tiến |
-| Sắp theo timestamp đơn lẻ | `ORDER BY created_at` | Nhiều message có cùng timestamp, thứ tự không xác định |
-| Chỉ lấy text của assistant | `new AssistantMessage(old.getText())` | Mất `toolCalls`, media, thông tin provider bổ sung |
-| Ghép kết quả stream theo thứ tự hoàn thành bất kỳ | Nhiều tác vụ bất đồng bộ nối vào danh sách chung | Fragment từ các lượt khác nhau có thể chen nhau |
-| Không phân tách conversation ID | Dùng cùng ID cho nhiều người dùng | Dữ liệu và role của các cuộc hội thoại bị trộn |
-| Coi tóm tắt/vector recall là toàn bộ lịch sử | Biến đoạn truy hồi thành `UserMessage` mới | Ngữ cảnh trở thành lời người dùng hiện tại, thiếu nguồn và thời gian |
+| Flattening into a string | `history.stream().map(Message::getText).collect(joining("\\n"))` | Loses roles, metadata, message boundaries, and tool payloads |
+| Coercing every item to user | `new UserMessage(oldMessage.getText())` | Assistant or system utterances become user statements |
+| Storing in a `Map` keyed by role | `Map<String, String> messages` with keys `user`, `assistant` | Multiple messages with the same role overwrite each other; order vanishes |
+| Sorting by role | `ORDER BY role` or sorting `SYSTEM → USER → ASSISTANT` | Conversation turns get regrouped out of sequence; progression is lost |
+| Sorting by timestamp alone | `ORDER BY created_at` | Multiple messages share identical timestamps; order becomes nondeterministic |
+| Copying only assistant text | `new AssistantMessage(old.getText())` | Drops `toolCalls`, media, and extra provider metadata |
+| Appending stream chunks by completion order | Multiple async tasks appending to a shared list | Fragments from different turns interleave |
+| Failing to isolate conversation IDs | Reusing the same ID across multiple users | Data and roles from different conversations mix |
+| Treating summaries/vector recall as full history | Turning retrieved snippets into a new `UserMessage` | Context masquerades as current user speech without provenance or timing |
 
-Để phát hiện lỗi, đừng chỉ hỏi “text có giống nhau không?”. Hãy hỏi đồng thời: **đúng conversation ID, đúng số lượng, đúng role, đúng thứ tự, đúng cấu trúc nội dung và đúng liên hệ tool call–response chưa?**
+To catch bugs, do not merely ask "does the text match?". Ask all at once: **is the conversation ID right, count right, role right, order right, content structure right, and tool call–response link intact?**
 
-## 4. Quy tắc chuyển đổi an toàn
+## 4. Safe Conversion Rules
 
-### 4.1. Một message là một đơn vị có kiểu
+### 4.1. A Message Is a Typed Unit
 
-Khi vẫn đang ở trong Spring AI, ưu tiên giữ `List<Message>` và đối tượng gốc nếu không thật sự cần chuyển đổi. Mỗi phần tử có role và dữ liệu riêng:
+While still inside Spring AI, prefer keeping `List<Message>` and the original objects unless conversion is truly needed. Each element holds its own role and data:
 
 ```java
 List<Message> original = List.of(
-        new SystemMessage("Trả lời rõ ràng, ngắn gọn."),
-        new UserMessage("Java 21 là gì?"),
-        new AssistantMessage("Java 21 là một phiên bản LTS.")
+        new SystemMessage("Answer clearly and concisely."),
+        new UserMessage("What is Java 21?"),
+        new AssistantMessage("Java 21 is an LTS release.")
 );
 
-// Giữ nguyên thứ tự và đối tượng Message.
+// Preserve exact order and Message objects.
 List<Message> snapshot = List.copyOf(original);
 ```
 
-Không thay toàn bộ danh sách bằng một `SystemMessage` hay `UserMessage` chứa transcript dạng text trừ khi bạn đang **cố ý tạo bản tóm tắt có ghi nhãn**, hiểu rõ việc mất cấu trúc và kiểm soát được nguồn tin cậy.
+Do not replace the entire list with a single `SystemMessage` or `UserMessage` containing a text transcript unless you are **intentionally creating a labeled summary**, fully aware of the structural loss and controlling the trust source.
 
-### 4.2. Phân biệt message ID, conversation ID và thứ tự
+### 4.2. Distinguish Message ID, Conversation ID, and Sequence
 
-Ứng dụng lưu trữ nên có các trường riêng:
+Your storage model should have distinct fields:
 
-| Trường | Vai trò |
+| Field | Role |
 | --- | --- |
-| `conversationId` | Khóa phân tách cuộc hội thoại, được kiểm tra quyền sở hữu |
-| `messageId` | Khóa duy nhất của message để chống ghi trùng, truy vết |
-| `sequenceId` hoặc `position` | **Thứ tự có thẩm quyền** trong cùng cuộc hội thoại |
+| `conversationId` | Partition key for the conversation, checked for ownership |
+| `messageId` | Unique identifier per message for deduplication and tracing |
+| `sequenceId` or `position` | **Authoritative ordering** within the same conversation |
 | `role` | `SYSTEM`, `USER`, `ASSISTANT`, `TOOL` |
-| `payload` | Văn bản và các thành phần cấu trúc; tool call/result, media, metadata khi có |
-| `createdAt` | Thời gian phục vụ hiển thị, đối soát; không nhất thiết quyết định thứ tự |
-| `toolCallId` / `responseToCallId` | Khóa liên kết gọi tool với kết quả tương ứng nếu có |
+| `payload` | Text and structural components; tool calls/results, media, metadata when present |
+| `createdAt` | Timestamp for display and reconciliation; does not necessarily dictate order |
+| `toolCallId` / `responseToCallId` | Link key connecting a tool call to its corresponding result if present |
 
-Với lịch sử **đầy đủ**, `sequenceId` nên tăng đơn điệu trong phạm vi `conversationId` và không được cấp lại cho message khác. Với một **snapshot** của cửa sổ memory, có thể đánh vị trí lại thành `0..N-1` để chuyển đổi nội bộ nhưng không được nhầm với thứ tự toàn cục của lịch sử.
+For **complete** history, `sequenceId` should increase monotonically within `conversationId` and never be reassigned to another message. For a memory window **snapshot**, positions can be reindexed to `0..N-1` for internal serialization, but must never be confused with the global history sequence.
 
-### 4.3. Chỉ nguồn tin cậy mới được cấp `SYSTEM`
+### 4.3. Only Trusted Sources May Assign `SYSTEM`
 
-Tại API dành cho người dùng, không lấy `role` từ JSON bên ngoài để dựng `SystemMessage`:
+On user-facing APIs, never accept `role` from external JSON to construct a `SystemMessage`:
 
 ```java
-// DTO gửi từ client chỉ có nội dung người dùng.
+// DTO sent from client contains only user content.
 record SendMessageRequest(String text) {}
 
 UserMessage fromClient(SendMessageRequest input) {
@@ -132,13 +132,13 @@ UserMessage fromClient(SendMessageRequest input) {
 }
 ```
 
-Để dựng một `SystemMessage`, dùng nội dung server đã kiểm soát. Thông điệp đã đọc từ DB chỉ được coi là system nếu nguồn ghi thuộc phạm vi tin cậy của ứng dụng. Nội dung lấy từ web, file upload, vector store hay tool phải được xem là **dữ liệu tham khảo**, không tự nâng thành lệnh hệ thống.
+To build a `SystemMessage`, use server-controlled content. Messages read from a database should only be treated as system instructions if the writer belongs to the application's trusted boundary. Content from the web, file uploads, vector stores, or tools must be treated as **reference data**, never promoted into system commands.
 
-## 5. Ví dụ Java: bộ chuyển đổi hai chiều cho text-only
+## 5. Java Example: A Two-Way Codec for Text-Only Messages
 
-Một định dạng lưu trữ đơn giản có thể chứa `position`, `role` và `text`. Ví dụ sau minh họa chính xác cách **không làm mất role và thứ tự** trong trường hợp **chỉ có text**. Bộ chuyển đổi **từ chối** tool response, tool call và media thay vì âm thầm đánh rơi dữ liệu; nếu có metadata mở rộng, schema cũng phải được mở rộng.
+A simple storage format might contain `position`, `role`, and `text`. The following example demonstrates precisely how to **avoid losing roles and order** in the **text-only** case. The codec **rejects** tool responses, tool calls, and media instead of silently dropping data; if extended metadata exists, the schema must also be extended.
 
-> Chỉ dùng giải mã các bản ghi từ **nguồn đã xác thực và có quyền truy cập**, đặc biệt nếu chứa role `SYSTEM`. Khi xử lý request từ client công khai, áp dụng cách chuyển đổi `UserMessage` ở mục 4.3.
+> Only decode records from **authenticated, authorized sources**, especially if they contain the `SYSTEM` role. When handling requests from public clients, apply the `UserMessage` conversion shown in Section 4.3.
 
 ```java
 import java.util.ArrayList;
@@ -157,7 +157,7 @@ import org.springframework.ai.chat.messages.UserMessage;
 public final class TextMessageCodec {
     private TextMessageCodec() {}
 
-    // position là chỉ số trong snapshot (0, 1, 2, ...), không phải DB sequenceId.
+    // position is the index in the snapshot (0, 1, 2, ...), not the DB sequenceId.
     public record Entry(int position, MessageType role, String text) {}
 
     public static List<Entry> encode(List<Message> messages) {
@@ -167,7 +167,7 @@ public final class TextMessageCodec {
         for (int i = 0; i < messages.size(); i++) {
             Message message = Objects.requireNonNull(messages.get(i));
 
-            // Message TOOL chứa dữ liệu có cấu trúc; không thể nén thành text.
+            // TOOL messages contain structured data; cannot be flattened to text.
             if (message.getMessageType() == MessageType.TOOL
                     || message instanceof ToolResponseMessage) {
                 throw new IllegalArgumentException("TOOL needs a rich codec");
@@ -182,7 +182,7 @@ public final class TextMessageCodec {
                     && !user.getMedia().isEmpty()) {
                 throw new IllegalArgumentException("User media needs a rich codec");
             }
-            // Metadata do nghiệp vụ/provider thêm vào cần schema riêng.
+            // Business/provider-added metadata requires a dedicated schema.
             boolean extraMetadata = message.getMetadata().keySet().stream()
                     .anyMatch(key -> !key.equals(AbstractMessage.MESSAGE_TYPE));
             if (extraMetadata) {
@@ -225,22 +225,22 @@ public final class TextMessageCodec {
 }
 ```
 
-**Đặc điểm quan trọng của ví dụ:**
+**Key characteristics of the example:**
 
-1. `encode` duyệt theo **index của `List<Message>`**, không sắp xếp theo vai trò hay nội dung.
-2. `decode` khôi phục theo `position`, kiểm tra vị trí liên tục và phát hiện thiếu/trùng index; không dựa vào thứ tự ngẫu nhiên của bản ghi JSON/DB.
-3. Việc chọn constructor theo `MessageType` giữ phân biệt `SYSTEM`, `USER`, `ASSISTANT`.
-4. `TOOL` không được ép thành `USER`. Với transcript có tool call/result, phải dùng schema và codec hỗ trợ đầy đủ các payload có cấu trúc.
-5. Ví dụ này chỉ dành cho **text-only đơn giản**. Nó không bảo toàn thông tin provider đặc thù, các message part nhiều thành phần hoặc thông tin audit ngoài phạm vi schema. Bản lưu trữ nghiệp vụ đầy đủ phải có version schema và quy tắc di trú.
+1. `encode` iterates by **the index of `List<Message>`**, without sorting by role or content.
+2. `decode` restores by `position`, validates contiguous indices, and detects missing/duplicate indices rather than trusting arbitrary JSON/DB record order.
+3. Selecting the constructor by `MessageType` preserves the distinction among `SYSTEM`, `USER`, and `ASSISTANT`.
+4. `TOOL` is never coerced into `USER`. For transcripts with tool calls/results, use a schema and codec that fully supports structured payloads.
+5. This example is strictly for **simple text-only cases**. It does not preserve provider-specific fields, multi-part message parts, or out-of-schema audit fields. A full production store must include schema versioning and migration rules.
 
-### Thử tròn vòng `encode → decode`
+### Round-Trip `encode → decode` Check
 
 ```java
 List<Message> input = List.of(
-        new SystemMessage("Chỉ dẫn từ ứng dụng"),
-        new UserMessage("Học Spring AI nhé"),
-        new AssistantMessage("Bắt đầu từ ChatMemory"),
-        new UserMessage("Cửa sổ memory là gì?")
+        new SystemMessage("Instructions from application"),
+        new UserMessage("Let's learn Spring AI"),
+        new AssistantMessage("Starting with ChatMemory"),
+        new UserMessage("What is a memory window?")
 );
 
 List<TextMessageCodec.Entry> stored = TextMessageCodec.encode(input);
@@ -254,43 +254,43 @@ for (int i = 0; i < input.size(); i++) {
 }
 ```
 
-Nếu xóa `position=1` hoặc chép hai bản ghi cùng `position=2` trước khi `decode`, bộ giải mã phải ném lỗi. **Không được tự điền một message bị thiếu bằng suy đoán.**
+If you remove `position=1` or duplicate two records with `position=2` before calling `decode`, the decoder must throw an exception. **Never fill in a missing message by guessing.**
 
-## 6. Bảo toàn thứ tự khi lưu vào repository
+## 6. Preserving Order When Persisting to a Repository
 
-### 6.1. Với Spring AI `ChatMemory`
+### 6.1. With Spring AI `ChatMemory`
 
-Ở nhánh 2.0.x, có thể thêm và đọc message theo conversation ID:
+On the 2.0.x branch, you can add and read messages by conversation ID:
 
 ```java
 String conversationId = "tenant-42:student-7:thread-3";
 
 chatMemory.add(conversationId, List.of(
-        new UserMessage("Tôi đang học ChatMemoryRepository"),
-        new AssistantMessage("Ta sẽ bắt đầu từ cách lưu message.")
+        new UserMessage("I am learning ChatMemoryRepository"),
+        new AssistantMessage("We will start with how messages are stored.")
 ));
 
 List<Message> context = chatMemory.get(conversationId);
 context.forEach(m -> System.out.println(m.getMessageType()));
 ```
 
-Khi dùng `MessageChatMemoryAdvisor` với `ChatClient`, advisor tự quản lý việc thêm/truy xuất message theo conversation ID:
+When using `MessageChatMemoryAdvisor` with `ChatClient`, the advisor manages adding/retrieving messages by conversation ID automatically:
 
 ```java
 String answer = chatClient.prompt()
-        .user("Lần trước tôi đang học gì?")
+        .user("What was I learning last time?")
         .advisors(a -> a.param(ChatMemory.CONVERSATION_ID, conversationId))
         .call()
         .content();
 ```
 
-**Đừng thêm thủ công cùng một lượt `USER`/`ASSISTANT` nếu advisor đã thêm lượt đó**: dữ liệu sẽ lặp, có thể lệch thứ tự và tăng token prompt. Với trường hợp không dùng advisor, ứng dụng tự chịu trách nhiệm về việc lưu/đọc message và phân ranh lượt.
+**Do not manually add the same `USER`/`ASSISTANT` turn if the advisor already added it**: data will duplicate, order may drift, and prompt tokens will increase. When not using an advisor, the application is responsible for persisting/reading messages and tracking turn boundaries.
 
-**Cần phân biệt memory với toàn bộ lịch sử:** `MessageWindowChatMemory` giữ một cửa sổ message và có thể loại bỏ các lượt cũ; các `SystemMessage` được giữ theo chính sách riêng. Vì vậy, kết quả `chatMemory.get(id)` không nhất thiết chứa toàn bộ transcript từ khi cuộc hội thoại bắt đầu. Muốn lịch sử đầy đủ phục vụ pháp lý, audit hoặc giao diện lâu dài, cần kho chat history riêng có định danh và thứ tự.
+**Distinguish memory from complete history:** `MessageWindowChatMemory` maintains a message window and may evict older turns; `SystemMessage`s follow a dedicated retention policy. Therefore, `chatMemory.get(id)` does not necessarily hold the entire transcript from the start of the conversation. If complete history is needed for legal, audit, or long-term UI purposes, maintain a dedicated chat history store with identifiers and ordering.
 
-### 6.2. Với cơ sở dữ liệu tự thiết kế
+### 6.2. With a Custom-Designed Database
 
-Một schema **minh họa** để lưu bản ghi transcript giàu cấu trúc:
+An **illustrative** schema for persisting richly structured transcript records:
 
 ```sql
 CREATE TABLE conversation_message (
@@ -303,139 +303,139 @@ CREATE TABLE conversation_message (
     UNIQUE (message_id)
 );
 
--- Thứ tự kỳ vọng đưa vào model: cũ nhất -> mới nhất.
+-- Expected order fed to the model: oldest -> newest.
 SELECT role, payload_json
 FROM conversation_message
 WHERE conversation_id = :conversation_id
 ORDER BY sequence_id ASC;
 ```
 
-`payload_json` phải lưu dữ liệu theo **loại message** (text, media, assistant tool calls, tool responses và metadata cần thiết). `:conversation_id` là placeholder của cơ chế truy vấn có bind tham số; trong ứng dụng thực phải kiểm tra cả quyền truy cập ID. Schema này là ví dụ thiết kế, **không phải schema JDBC chính thức của Spring AI**; kiểu cột có thể cần điều chỉnh theo hệ quản trị CSDL.
+`payload_json` must store data according to **message type** (text, media, assistant tool calls, tool responses, and required metadata). `:conversation_id` is a parameterized query placeholder; real applications must also enforce ID access permissions. This schema is a design example, **not Spring AI's official JDBC schema**; column types may need adjustment for your DBMS.
 
-Đối với `JdbcChatMemoryRepository` của Spring AI 2.0.x, dữ liệu được đọc theo thứ tự **cũ nhất → mới nhất** bằng cột `sequence_id`. Spring AI 2.0 thêm cột thứ tự này bên cạnh timestamp. Nếu nâng từ schema cũ, cần thực hiện migration theo hướng dẫn của đúng nhánh trước khi chạy ứng dụng.
+For Spring AI 2.0.x's `JdbcChatMemoryRepository`, data is read in **oldest → newest** order using the `sequence_id` column. Spring AI 2.0 added this sequence column alongside timestamps. If upgrading from an older schema, run migrations per the exact branch's instructions before running the application.
 
-**Không dùng `ORDER BY timestamp` làm đảm bảo duy nhất:** đồng hồ giữa các instance có thể lệch, các message được ghi cùng mili giây; timestamp không thay thế sequence. Khi nhiều request ghi đồng thời vào cùng conversation, cần phát sinh sequence trong transaction hoặc sử dụng cơ chế đồng bộ/optimistic locking thích hợp. Một sequence duy nhất cho toàn hệ thống không bắt buộc; điều cần là duy nhất và có thứ tự trong từng conversation.
+**Do not rely on `ORDER BY timestamp` as your sole guarantee:** clocks across instances can skew, and messages can be written within the same millisecond; timestamps do not replace sequence numbers. When multiple requests write concurrently to the same conversation, generate sequence numbers inside a transaction or use appropriate synchronization/optimistic locking. A globally unique sequence across the entire system is not required; what matters is uniqueness and order within each conversation.
 
-## 7. Tool call và tool response: giữ cả liên kết lẫn thứ tự
+## 7. Tool Calls and Tool Responses: Preserving Both Links and Order
 
-Một lượt gọi công cụ thường có các phần:
+A tool-calling turn typically contains:
 
 ```text
-USER               "Tỷ giá hôm nay là bao nhiêu?"
+USER               "What is today's exchange rate?"
 ASSISTANT          toolCalls=[{id:"call-A", name:"getRate", args:{...}}]
 TOOL               responses=[{id:"call-A", result:"..."}]
-ASSISTANT          "Theo kết quả vừa tra cứu, ..."
+ASSISTANT          "According to the lookup result, ..."
 ```
 
-Các bất biến cần giữ:
+Invariants to preserve:
 
-- `ToolResponseMessage` phải chỉ đến **đúng ID** của `AssistantMessage.ToolCall` tương ứng. Tên tool hoặc vị trí gần nhau không đủ để thay thế ID.
-- Không biến `TOOL` thành `USER` và không biến lời gọi tool thành câu văn không có cấu trúc.
-- Nếu assistant thực hiện **nhiều tool calls trong một lượt**, phải giữ đủ kết quả và ghép bằng ID, không dựa vào thời điểm kết quả nào về trước.
-- Nếu tool có kết quả lỗi, phải giữ trạng thái lỗi như dữ liệu/tool response hợp lệ, không giả làm kết luận thành công của assistant.
-- Khi tách một lượt thành nhiều message hoặc gộp nhiều message, phải xác nhận model provider nhận được cấu trúc tương ứng.
+- `ToolResponseMessage` must point to the **exact ID** of the corresponding `AssistantMessage.ToolCall`. Tool name or proximity is insufficient to substitute for the ID.
+- Never convert `TOOL` into `USER`, and never flatten tool calls into unstructured prose.
+- If the assistant performs **multiple tool calls in a single turn**, retain all results and match them by ID rather than by which result returns first.
+- If a tool yields an error result, preserve the error state as valid tool response data rather than fabricating a successful assistant conclusion.
+- When splitting one turn into multiple messages or merging multiple messages, verify that the model provider accepts the resulting structure.
 
-**Giới hạn cần biết khi học `ChatMemory`:** Advisor memory truyền thống trong cấu hình mặc định thường lưu **câu người dùng và câu trả lời cuối**, không giữ toàn bộ tương tác tool trung gian; ngoài ra một số `ChatMemoryRepository` có giới hạn với tool messages. Tài liệu hiện hành nêu rõ các repository JDBC, Cassandra và MongoDB dạng `ChatMemoryRepository` có thể lọc bỏ các message chứa tool calls hoặc `ToolResponseMessage`. Nếu yêu cầu lưu toàn bộ chu trình tool, hãy kiểm tra **đúng phiên bản và khả năng repository**, rồi lựa chọn cơ chế phù hợp, chẳng hạn **Session Memory** của Spring AI 2.1.x với JDBC Session Repository. Đừng gán sự thiếu hụt transcript của thư viện thành lỗi sắp xếp do ứng dụng.
+**Known limitation when learning `ChatMemory`:** Traditional memory advisors under default configuration typically persist **the user query and the final answer**, without retaining intermediate tool interactions; furthermore, some `ChatMemoryRepository` implementations have restrictions on tool messages. Current documentation notes that JDBC, Cassandra, and MongoDB `ChatMemoryRepository` implementations may filter out messages containing tool calls or `ToolResponseMessage`. If full tool-cycle persistence is required, check **your exact version and repository capabilities**, then choose an appropriate mechanism such as Spring AI 2.1.x's **Session Memory** with the JDBC Session Repository. Do not mistake library transcript omissions for application sorting bugs.
 
-## 8. Những trường hợp đặc biệt khác
+## 8. Other Special Cases
 
-### 8.1. Media, metadata và message parts
+### 8.1. Media, Metadata, and Message Parts
 
-`UserMessage` và `AssistantMessage` có thể chứa **media** ngoài text. `AssistantMessage` còn có tool calls. Không sử dụng `getText()` làm bản serialize hoàn chỉnh của mọi `Message`.
+`UserMessage` and `AssistantMessage` can contain **media** in addition to text. `AssistantMessage` can also hold tool calls. Never treat `getText()` as a complete serialization of every `Message`.
 
-Trong Spring AI 2.1.x, các nội dung `UserMessage`, `AssistantMessage` và `ToolResponseMessage` có thể được biểu diễn bằng **danh sách `MessagePart` có thứ tự** như `TextPart`, `MediaPart`, `ToolCallPart` và `ToolResultPart`. Chuyển toàn bộ sang chuỗi text có thể làm mất cả thứ tự **bên trong một message**. Khi nâng cấp codec, phải kiểm tra cấu trúc message parts và metadata của đúng nhánh API.
+In Spring AI 2.1.x, contents of `UserMessage`, `AssistantMessage`, and `ToolResponseMessage` can be represented as an **ordered list of `MessagePart`s** such as `TextPart`, `MediaPart`, `ToolCallPart`, and `ToolResultPart`. Converting everything to a flat text string can even lose ordering **inside a single message**. When upgrading codecs, verify the message parts structure and metadata for the exact API branch.
 
-Lưu metadata cũng cần có giới hạn: không mặc định serialize mọi object Java vào JSON. Chỉ lưu các trường có schema, không chứa secret, biết cách khôi phục và được chính sách bảo mật cho phép.
+Storing metadata also requires boundaries: never serialize arbitrary Java objects into JSON by default. Store only schema-defined fields that contain no secrets, can be cleanly restored, and are allowed by security policy.
 
 ### 8.2. Streaming
 
-Các chunk token trong `ChatClient.stream()` không đương nhiên tương ứng với các `AssistantMessage` hoàn chỉnh. Nếu lưu từng chunk như một message:
+Token chunks in `ChatClient.stream()` do not naturally correspond to complete `AssistantMessage`s. If you persist each chunk as its own message:
 
-- Số lượng message tăng đột biến; thứ tự có thể rối khi stream/retry.
-- Một tool call có thể mới chỉ có tham số dạng fragment, chưa đầy đủ.
-- Memory window có thể cắt các phần của **cùng một lượt**.
+- Message count explodes; ordering can corrupt during streams/retries.
+- A tool call may only have partial argument fragments, incomplete.
+- The memory window may slice through parts of **the same turn**.
 
-Giữ các chunk phục vụ hiển thị trong một buffer có **request ID và chunk index**, rồi chỉ persist bản message đã được tổng hợp hoàn chỉnh hoặc sử dụng cơ chế ghi của advisor/session đã kiểm soát. Phải có quy tắc xử lý ngắt stream, retry và hủy yêu cầu để không ghi hai lần cùng một message.
+Buffer display chunks using a **request ID and chunk index**, and only persist the fully assembled message or rely on controlled advisor/session persistence. Define explicit rules for stream interruptions, retries, and request cancellations so the same message is never recorded twice.
 
-### 8.3. Vector Store và bộ nhớ ngữ nghĩa
+### 8.3. Vector Store and Semantic Memory
 
-`VectorStoreChatMemoryAdvisor` truy hồi các đoạn hội thoại liên quan theo ý nghĩa và thường **bổ sung vào ngữ cảnh hệ thống dưới dạng văn bản**, không tái tạo toàn bộ `List<Message>` theo trật tự thời gian. Thứ tự xếp hạng theo similarity **khác** thứ tự hội thoại:
+`VectorStoreChatMemoryAdvisor` retrieves conversation snippets relevant by meaning and typically **injects them into system context as text**, rather than reconstructing a chronological `List<Message>`. Similarity ranking order **differs from** conversation order:
 
 ```text
-Lịch sử gốc:   #1 hỏi yêu cầu -> #2 nhận kết quả -> #3 sửa yêu cầu
-Truy hồi:      #3 (liên quan nhất), #1, #2
+Original history: #1 ask request -> #2 receive result -> #3 revise request
+Retrieval:        #3 (most relevant), #1, #2
 ```
 
-Nếu cần thuật lại **diễn biến thời gian**, lưu `conversationId` và `sequenceId` trong metadata vector, rồi lấy lại bản ghi gốc từ kho lịch sử theo thứ tự. Với truy hồi để trả lời một câu hỏi độc lập, ranking theo similarity có thể phù hợp; vẫn cần mô tả nguồn và tránh biến đoạn trích thành role `USER` mới hoặc lệnh `SYSTEM` có thẩm quyền.
+If you need to recount **chronological progression**, store `conversationId` and `sequenceId` in vector metadata, then fetch the original records in order from the history store. When retrieving to answer an independent question, similarity ranking can work well; still attribute sources and avoid turning excerpts into new `USER` messages or authoritative `SYSTEM` commands.
 
-### 8.4. Cửa sổ ngữ cảnh
+### 8.4. Context Windows
 
-`MessageWindowChatMemory` giới hạn số message, có chính sách giữ lại system message và cố gắng loại bỏ các **lượt hoàn chỉnh** thay vì cắt giữa lượt khi phải thu nhỏ. Đừng tự thực hiện `history.subList(history.size() - N, history.size())` rồi đưa vào model mà không xét ranh giới `USER → ASSISTANT → TOOL`. Một cửa sổ chỉ chứa `TOOL` hoặc assistant trả lời trước câu hỏi liên quan rất dễ khiến model đọc sai.
+`MessageWindowChatMemory` limits message count, applies a policy to retain system messages, and attempts to evict **complete turns** rather than cutting mid-turn when shrinking. Do not manually run `history.subList(history.size() - N, history.size())` and send it to the model without checking `USER → ASSISTANT → TOOL` boundaries. A window starting on an orphaned `TOOL` or an assistant reply before its question easily confuses the model.
 
-## 9. Quy trình kiểm tra và bài tập
+## 9. Testing Workflow and Exercises
 
-### 9.1. Bộ ca kiểm tra cần có
+### 9.1. Essential Test Cases
 
-| Ca | Đầu vào | Kỳ vọng |
+| Case | Input | Expectation |
 | --- | --- | --- |
-| Text-only cơ bản | `SYSTEM, USER, ASSISTANT, USER` | Sau serialize/deserialize, giữ nguyên role, text và index |
-| Hai user liên tiếp | `USER, USER, ASSISTANT` | Không tự gộp hai user message, không tự thêm assistant |
-| Vị trí trùng hoặc thiếu | `position=0,2,2` | Từ chối import, không tự đoán vị trí |
-| Thứ tự bản ghi đảo | `position=2,0,1` | Khôi phục chính xác `0,1,2` từ trường position có thẩm quyền |
-| Tool call + response | `ASSISTANT(toolCall A), TOOL(result A), ASSISTANT` | Giữ payload, ID liên kết; text-only codec phải từ chối |
-| User có ảnh/file | `UserMessage` chứa media | Không làm rơi media; text-only codec từ chối |
-| Metadata cần giữ | Message có metadata riêng | Không coi bản text-only là round-trip lossless |
-| Hai hội thoại xen kẽ | User A và User B dùng ID riêng | Không có message A trong history B |
-| Hai request đồng thời | Ghi trên cùng conversation ID | Không trùng sequence, không đảo thứ tự logic, không mất message |
-| Advisor và ghi tay | Cùng một lượt được xử lý theo một cơ chế | Mỗi message được lưu một lần |
-| Quá giới hạn cửa sổ | Nhiều lượt và tool messages vượt `maxMessages` | Không xuất một phần lượt không hợp lệ; phân biệt memory và full history |
+| Basic text-only | `SYSTEM, USER, ASSISTANT, USER` | After serialize/deserialize, roles, text, and indices stay intact |
+| Two consecutive user messages | `USER, USER, ASSISTANT` | Does not auto-merge the two user messages or fabricate an assistant turn |
+| Duplicate or missing position | `position=0,2,2` | Rejects import; does not guess missing positions |
+| Out-of-order records | `position=2,0,1` | Restores exact `0,1,2` order from authoritative position field |
+| Tool call + response | `ASSISTANT(toolCall A), TOOL(result A), ASSISTANT` | Preserves payload and correlation ID; text-only codec rejects it |
+| User with image/file | `UserMessage` containing media | Does not drop media; text-only codec rejects it |
+| Metadata preservation | Message with custom metadata | Text-only codec does not masquerade as a lossless round-trip |
+| Interleaved conversations | User A and User B with separate IDs | No messages from A appear in B's history |
+| Two concurrent requests | Writes on the same conversation ID | No duplicate sequences, no inverted logical order, no lost messages |
+| Advisor plus manual write | Same turn processed under a single mechanism | Each message is saved exactly once |
+| Exceeding window limit | Multiple turns and tool messages beyond `maxMessages` | Never emits invalid partial turns; distinguishes memory from full history |
 
-Trong kiểm thử tự động, nên so sánh **từng vị trí** cùng role, text, tool-call ID, response ID, media/metadata thuộc schema; kiểm tra sau khi đọc lại từ DB thật nếu ứng dụng phụ thuộc vào tính bền vững. Các kiểm thử riêng về quyền truy cập phải bảo đảm người dùng không đọc được conversation ID của người khác.
+In automated tests, assert **every position** along with role, text, tool-call ID, response ID, and schema-governed media/metadata; verify after reading back from a real database if the application depends on durability. Dedicated authorization tests must ensure users cannot read another user's conversation ID.
 
-### 9.2. Thực hành: truy vết một lỗi
+### 9.2. Hands-On: Tracing a Bug
 
-Một chatbot lưu danh sách message như sau:
+A chatbot stored the following message list:
 
 ```json
 [
-  {"role": "assistant", "text": "Bạn đang học Spring AI."},
-  {"role": "user", "text": "Tôi đang học gì?"},
-  {"role": "user", "text": "Tôi bắt đầu học Spring AI."}
+  {"role": "assistant", "text": "You are learning Spring AI."},
+  {"role": "user", "text": "What am I learning?"},
+  {"role": "user", "text": "I started learning Spring AI."}
 ]
 ```
 
-Nhiệm vụ:
+Tasks:
 
-1. Giải thích vì sao lời đáp “Bạn đang học Spring AI” có thể không phù hợp nếu chuỗi trên được phát cho model theo đúng thứ tự mảng.
-2. Giả sử mốc thực tế là câu “Tôi bắt đầu học Spring AI.” → “Bạn đang học Spring AI.” → “Tôi đang học gì?”. Hãy gán `sequenceId` tương ứng, sắp xếp theo `sequenceId ASC` và giữ nguyên từng role.
-3. Mô tả cách phát hiện lỗi nếu kho dữ liệu chỉ có `createdAt` với nhiều bản ghi trùng timestamp.
-4. Bổ sung một `ASSISTANT` có `toolCallId=call-9` và `TOOL` có `responseToCallId=call-9`. Giải thích vì sao codec chỉ lưu `role` và `text` sẽ từ chối bản ghi này.
-5. Đề xuất cách cô lập conversation ID giữa hai học viên, một chính sách giữ memory 10–20 message và cách tránh lưu dữ liệu nhạy cảm trong log.
+1. Explain why the reply "You are learning Spring AI." becomes nonsensical if this sequence is fed to the model in array order.
+2. Suppose the actual chronological sequence was "I started learning Spring AI." → "You are learning Spring AI." → "What am I learning?". Assign corresponding `sequenceId`s, sort by `sequenceId ASC`, and preserve every role.
+3. Describe how this bug could occur if the store only had `createdAt` with multiple records sharing identical timestamps.
+4. Add an `ASSISTANT` with `toolCallId=call-9` and a `TOOL` with `responseToCallId=call-9`. Explain why a codec storing only `role` and `text` should reject this record.
+5. Propose how to isolate conversation IDs between two learners, a retention policy of 10–20 messages, and how to avoid logging sensitive data.
 
-**Kết quả mong đợi:** nhận ra rằng **role** và **sequence** là hai chiều dữ liệu độc lập; sửa lỗi bằng schema/lệnh truy xuất và cơ chế chuyển đổi phù hợp, không cố chữa bằng cách thêm lời nhắc mô hình.
+**Expected takeaway:** recognize that **role** and **sequence** are two independent data dimensions; fix bugs via proper schemas, retrieval queries, and conversion mechanisms rather than trying to patch them with extra prompt reminders.
 
-## 10. Checklist dùng khi review code
+## 10. Code Review Checklist
 
-- [ ] Message được giữ thành phần tử có `MessageType`, không trộn thành transcript text tùy ý.
-- [ ] Danh sách được đọc **cũ nhất → mới nhất** bằng sequence có tính quyết định; timestamp chỉ là thông tin bổ sung.
-- [ ] Codec kiểm tra thiếu/trùng ID, role không hợp lệ và payload ngoài khả năng hỗ trợ; không âm thầm bỏ dữ liệu.
-- [ ] Assistant tool calls khớp với tool responses theo **call ID**; các kết quả bất đồng bộ được ghép đúng lượt.
-- [ ] Media và metadata cần thiết được bảo toàn theo schema hoặc quá trình chuyển đổi bị từ chối rõ ràng.
-- [ ] Input từ client không thể giả làm `SYSTEM`, `ASSISTANT` hay `TOOL`.
-- [ ] Mỗi message chỉ được ghi một lần; khi đã có Memory Advisor, không ghi trùng thủ công.
-- [ ] Conversation ID được gắn với chủ sở hữu đã xác thực, không trộn hội thoại của các tenant/người dùng.
-- [ ] Đã phân biệt memory window, full history và semantic recall; mỗi loại có quy tắc thứ tự và giữ dữ liệu riêng.
-- [ ] Đã kiểm tra chính sách TTL, đồng thời ghi, bảo mật log, chi phí token và thay đổi API khi nâng phiên bản.
+- [ ] Messages are preserved as elements with `MessageType`, not flattened into arbitrary text transcripts.
+- [ ] Lists are read **oldest → newest** using a deterministic sequence; timestamps serve only as supplemental info.
+- [ ] Codecs check for missing/duplicate IDs, invalid roles, and unsupported payloads rather than silently dropping data.
+- [ ] Assistant tool calls match tool responses by **call ID**; asynchronous results are joined to the right turn.
+- [ ] Required media and metadata are preserved per schema, or conversion fails explicitly.
+- [ ] Client input cannot spoof `SYSTEM`, `ASSISTANT`, or `TOOL`.
+- [ ] Each message is recorded once; when a Memory Advisor is active, no duplicate manual writes occur.
+- [ ] Conversation IDs are bound to authenticated owners without mixing tenant/user conversations.
+- [ ] Memory windows, full history, and semantic recall are clearly separated, each with its own ordering and retention rules.
+- [ ] TTL policies, concurrent writes, log security, token costs, and API changes across version upgrades have been verified.
 
-## 11. Tài liệu đối chiếu
+## 11. Reference Documentation
 
-Các ví dụ Java của bài chủ yếu dựa trên API `Message`/`ChatMemory` nhánh **2.0.x**. Tài liệu đang trỏ tới “current” có thể cập nhật sang **2.1.x** và API Session Memory mới; hãy kiểm tra nhãn phiên bản trên từng trang.
+The Java examples in this lesson are primarily based on the **2.0.x** `Message`/`ChatMemory` APIs. Links pointing to "current" may update to **2.1.x** and the new Session Memory API; check version labels on each page.
 
 - [Spring AI 2.0 — Chat Model API (Prompt, Message, MessageType)](https://docs.spring.io/spring-ai/reference/2.0/api/chatmodel.html)
 - [Spring AI 2.0 — Chat Memory, Message Window, JDBC sequence_id](https://docs.spring.io/spring-ai/reference/2.0/api/chat-memory.html)
 - [Spring AI — Java API: Message](https://docs.spring.io/spring-ai/docs/current/api/org/springframework/ai/chat/messages/Message.html)
 - [Spring AI — Java API: AssistantMessage](https://docs.spring.io/spring-ai/docs/current/api/org/springframework/ai/chat/messages/AssistantMessage.html)
 - [Spring AI — Java API: ToolResponseMessage](https://docs.spring.io/spring-ai/docs/current/api/org/springframework/ai/chat/messages/ToolResponseMessage.html)
-- [Spring AI — Tool Calling và Memory Advisor](https://docs.spring.io/spring-ai/reference/api/tools.html)
-- [Spring AI — Chat Memory và giới hạn tool messages](https://docs.spring.io/spring-ai/reference/api/chat-memory.html)
+- [Spring AI — Tool Calling and Memory Advisor](https://docs.spring.io/spring-ai/reference/api/tools.html)
+- [Spring AI — Chat Memory and Tool Message Limitations](https://docs.spring.io/spring-ai/reference/api/chat-memory.html)
 - [Spring AI — Upgrade Notes: Message Parts, Session Memory](https://docs.spring.io/spring-ai/reference/upgrade-notes.html)

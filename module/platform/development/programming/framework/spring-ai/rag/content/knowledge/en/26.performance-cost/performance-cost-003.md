@@ -1,147 +1,147 @@
-# Điều chỉnh topK, kích thước đoạn và token ngữ cảnh
+# Tuning topK, Chunk Size, and Context Tokens
 
-Trong ứng dụng **SPRING_AI_RAG**, hiệu năng và chi phí của một request RAG phụ thuộc nhiều vào ba quyết định liên quan chặt chẽ: kích thước đoạn tài liệu (chunk size), số kết quả truy xuất (topK) và ngân sách token dành cho ngữ cảnh gửi đến chat model. Chunk quá nhỏ có thể làm mất ngữ cảnh; chunk quá lớn có thể chứa nhiều nội dung không liên quan. topK thấp có thể bỏ sót bằng chứng, còn topK cao có thể đưa nhiều đoạn nhiễu vào bước reranking và generation. Context token budget quá hẹp làm thiếu bằng chứng, nhưng quá rộng làm tăng chi phí, độ trễ và nguy cơ câu trả lời bị phân tán.
+In a **SPRING_AI_RAG** application, the performance and cost of a RAG request depend heavily on three closely coupled decisions: chunk size, number of retrieved results (`topK`), and the token budget reserved for context sent to the chat model. Chunks that are too small can lose surrounding context; chunks that are too large can carry irrelevant content. A low `topK` can miss necessary evidence, while a high `topK` can feed noisy passages into reranking and generation. A context token budget that is too tight leaves out evidence, whereas one that is too wide raises cost, latency, and the risk of unfocused answers.
 
-Không có một bộ giá trị tối ưu cho mọi loại câu hỏi và mọi corpus. Cần điều chỉnh ba tham số dựa trên tập câu hỏi có nhãn, đặc điểm tài liệu, model context window, giới hạn của vector store và mục tiêu chất lượng. Bài học này trình bày cách hiểu từng tham số, cách chúng tác động lẫn nhau, cách đo hiệu quả và một quy trình tuning có thể lặp lại cho pipeline Spring AI.
+There is no single optimal set of values for every question type and every corpus. You must tune all three parameters based on a labeled question set, document characteristics, model context window, vector store constraints, and quality goals. This lesson explains how to understand each parameter, how they interact, how to measure their effects, and a repeatable tuning workflow for Spring AI pipelines.
 
-## 1. Nhìn ba tham số trong cùng một pipeline
+## 1. Viewing All Three Parameters Within One Pipeline
 
-Một pipeline RAG thường có các bước:
+A RAG pipeline typically consists of these steps:
 
-1. Nạp tài liệu và chuẩn hóa nội dung.
-2. Chia tài liệu thành chunk.
-3. Tạo embedding và lưu chunk cùng metadata vào vector store.
-4. Nhận câu hỏi và tạo query embedding.
-5. Truy xuất topK ứng viên.
-6. Lọc trùng, mở rộng ngữ cảnh hoặc rerank.
-7. Chọn evidence trong ngân sách token.
-8. Gửi prompt cùng evidence tới chat model.
-9. Tạo câu trả lời và citation.
+1. Ingest documents and normalize content.
+2. Split documents into chunks.
+3. Generate embeddings and store chunks with metadata in the vector store.
+4. Receive a question and generate a query embedding.
+5. Retrieve `topK` candidates.
+6. Deduplicate, expand context, or rerank.
+7. Select evidence within the token budget.
+8. Send the prompt and evidence to the chat model.
+9. Generate the answer and citations.
 
-Ba tham số nằm ở những điểm khác nhau:
+The three parameters sit at different points:
 
-| Tham số | Quyết định | Tác động chính |
+| Parameter | Decision | Primary impact |
 |---|---|---|
-| Chunk size | Mỗi vector đại diện cho bao nhiêu nội dung | Độ hạt của evidence, ngữ cảnh nội tại, số lượng vector |
-| topK | Bao nhiêu chunk được lấy từ retriever | Recall, nhiễu, chi phí retrieval/reranking |
-| Context token budget | Bao nhiêu token evidence được đưa vào prompt | Độ đầy đủ, chi phí model, độ trễ và mức tập trung |
+| Chunk size | How much content each vector represents | Evidence granularity, local context, total vector count |
+| topK | How many chunks are fetched from the retriever | Recall, noise, retrieval/reranking cost |
+| Context token budget | How many evidence tokens enter the prompt | Completeness, model cost, latency, and focus |
 
-Không nên đánh đồng topK với số đoạn cuối cùng đưa vào prompt. Retriever có thể lấy 20 ứng viên, sau đó reranker chọn 6 đoạn, context assembler gộp các đoạn liền kề và cuối cùng chỉ giữ phần vừa ngân sách token. Mỗi tầng có một mục tiêu riêng.
+Do not equate `topK` with the final number of passages placed into the prompt. The retriever might fetch 20 candidates, the reranker might select 6 passages, the context assembler might merge adjacent passages, and finally only those fitting within the token budget are kept. Each layer has its own objective.
 
-## 2. Chunk size quyết định độ hạt của bằng chứng
+## 2. Chunk Size Determines Evidence Granularity
 
-Chunk size là lượng nội dung được giữ trong một đơn vị index. Tùy splitter, kích thước có thể được đo bằng token, ký tự, câu, đoạn hoặc cấu trúc tài liệu. Khi đánh giá, cần ghi rõ đơn vị và cách đếm.
+Chunk size is the amount of content kept in one indexed unit. Depending on the splitter, size may be measured in tokens, characters, sentences, paragraphs, or document structure. When evaluating, always specify the unit and counting method.
 
-### 2.1. Chunk quá nhỏ
+### 2.1. Chunks Too Small
 
-Chunk nhỏ có một số lợi thế:
+Small chunks offer some advantages:
 
-- Nội dung thường tập trung vào một chủ đề hoặc mệnh đề.
-- Embedding ít bị pha loãng bởi các ý không liên quan.
-- Retriever có thể định vị chính xác một câu hoặc một dữ kiện.
-- Mỗi kết quả có thể tiêu tốn ít token hơn khi đưa vào context.
+- Content usually focuses on a single topic or statement.
+- Embeddings are less diluted by unrelated ideas.
+- The retriever can pinpoint a specific sentence or fact accurately.
+- Each result may consume fewer tokens when added to context.
 
-Nhưng chunk quá nhỏ dễ làm mất thông tin cần để hiểu đoạn:
+However, overly small chunks easily lose information needed to interpret the passage:
 
-- Một con số bị tách khỏi đối tượng hoặc đơn vị.
-- Một điều kiện bị tách khỏi quy tắc chính.
-- Một câu trong bảng bị tách khỏi tiêu đề cột.
-- Đại từ như “quy trình này” không còn tham chiếu rõ.
-- Một đoạn code bị chia giữa khai báo và cách sử dụng.
-- Câu trả lời cần nhiều chunk rời rạc, làm tăng số lượng kết quả và chi phí hợp nhất.
+- A number gets separated from its subject or unit.
+- A condition gets separated from the main rule.
+- A table row gets separated from column headers.
+- Pronouns like "this procedure" lose their clear referent.
+- A code snippet gets split between declaration and usage.
+- Answering requires many fragmented chunks, increasing result counts and merging overhead.
 
-Ví dụ, chunk chỉ chứa “45 ngày” không đủ để biết thời hạn đó áp dụng cho loại log nào, tenant nào hoặc môi trường nào.
+For example, a chunk containing only "45 days" is not enough to know which log type, tenant, or environment that period applies to.
 
-### 2.2. Chunk quá lớn
+### 2.2. Chunks Too Large
 
-Chunk lớn giữ được nhiều ngữ cảnh cục bộ, phù hợp với nội dung cần đọc liền mạch. Tuy nhiên:
+Large chunks retain rich local context, making them suited for prose that must be read continuously. However:
 
-- Một chunk có thể chứa nhiều chủ đề, làm embedding kém tập trung.
-- Nội dung liên quan chỉ chiếm một phần nhỏ của chunk.
-- Khi retriever trả về chunk, prompt phải nhận cả phần không cần thiết.
-- Các chunk lớn có thể chồng lặp nhiều nội dung.
-- Số vector giảm nhưng mỗi vector đại diện cho một vùng ngữ nghĩa rộng hơn.
-- Reranker và chat model phải xử lý nhiều token hơn.
+- One chunk may span multiple topics, making the embedding less focused.
+- Relevant content accounts for only a small fraction of the chunk.
+- When the retriever returns the chunk, the prompt must carry the unnecessary parts as well.
+- Large chunks may overlap heavily in content.
+- Vector count drops, but each vector represents a broader semantic region.
+- Rerankers and chat models have to process more tokens.
 
-Chunk lớn không nhất thiết làm chi phí embedding giảm theo cùng tỷ lệ với số vector. Tổng token văn bản phải embedding vẫn gần như không đổi, ngoại trừ chi phí bổ sung do overlap, lặp nội dung hoặc giới hạn request theo batch.
+Larger chunks do not necessarily reduce embedding cost proportionally to the drop in vector count. Total text tokens to embed remain nearly unchanged, aside from extra overhead from overlap, repeated content, or per-batch request limits.
 
-### 2.3. Chọn đơn vị chunk phù hợp với loại tài liệu
+### 2.3. Matching Chunking Units to Document Types
 
-| Loại nội dung | Cách chia nên cân nhắc | Lý do |
+| Content type | Chunking approach to consider | Reason |
 |---|---|---|
-| Chính sách, quy định | Theo heading, mục và điều khoản | Giữ điều kiện, ngoại lệ và số mục |
-| Hướng dẫn thao tác | Theo bước hoặc nhóm bước | Giữ thứ tự và tiền điều kiện |
-| Code | Theo class, method hoặc khối logic | Tránh tách khai báo khỏi hành vi |
-| FAQ | Theo từng cặp câu hỏi–trả lời | Giữ quan hệ trực tiếp |
-| Bảng | Theo hàng/nhóm hàng kèm header | Giữ cột, đơn vị và chú thích |
-| Tài liệu dài dạng văn xuôi | Theo đoạn/heading, sau đó giới hạn token | Giữ ngữ cảnh và kiểm soát kích thước |
-| Log hoặc sự kiện | Theo record hoặc nhóm sự kiện có cấu trúc | Bảo toàn timestamp và field |
+| Policies, regulations | By heading, section, and clause | Preserves conditions, exceptions, and clause numbers |
+| How-to guides | By step or group of steps | Preserves sequence and preconditions |
+| Code | By class, method, or logical block | Avoids separating declarations from behavior |
+| FAQ | By question–answer pair | Keeps direct pairing intact |
+| Tables | By row/row group with headers | Preserves columns, units, and notes |
+| Long prose documents | By paragraph/heading, then token cap | Keeps context while controlling size |
+| Logs or events | By structured record or event group | Preserves timestamps and fields |
 
-Nếu có thể, ưu tiên ranh giới cấu trúc trước rồi mới áp dụng giới hạn kích thước. Cắt theo số ký tự cố định có thể chia đôi câu, bảng, code hoặc điều khoản.
+Whenever possible, prioritize structural boundaries first and apply size caps afterward. Splitting on a fixed character count can slice sentences, tables, code, or clauses in half.
 
-## 3. Overlap và chi phí nội dung lặp
+## 3. Overlap and the Cost of Repeated Content
 
-Overlap là phần nội dung được lặp lại giữa hai chunk liên tiếp. Nó giúp giữ ngữ cảnh khi một ý quan trọng nằm gần ranh giới chunk.
+Overlap is the portion of content repeated between two consecutive chunks. It helps preserve continuity when an important idea lies near a chunk boundary.
 
-Ví dụ, nếu chunk A kết thúc bằng điều kiện và chunk B bắt đầu bằng phần ngoại lệ, overlap có thể giúp một trong hai chunk chứa đủ thông tin để hiểu quan hệ giữa chúng.
+For example, if chunk A ends with a condition and chunk B starts with an exception, overlap can ensure at least one chunk captures enough context to preserve their relationship.
 
-Overlap quá thấp có thể làm mất liên kết giữa các đoạn. Overlap quá cao lại gây:
+Too little overlap can break links between adjacent sections. Too much overlap causes:
 
-- Nhiều vector gần như trùng nhau.
-- Tăng storage và indexing work.
-- TopK chứa nhiều chunk lặp từ cùng một tài liệu.
-- Giảm độ đa dạng nguồn.
-- Tăng token context nhưng không tăng lượng thông tin mới.
+- Many nearly identical vectors.
+- Higher storage and indexing work.
+- `topK` filling up with overlapping chunks from the same document.
+- Lower source diversity.
+- More context tokens without adding new information.
 
-Không chọn overlap theo một tỷ lệ cố định mà không đo. Hãy thử vài mức phù hợp với cấu trúc tài liệu, sau đó đánh giá evidence coverage, duplicate rate và chi phí.
+Do not pick overlap as a fixed percentage without measuring. Test a few levels suited to your document structure, then evaluate evidence coverage, duplicate rate, and cost.
 
-Một cách ước lượng đơn giản: nếu chunk có độ dài C và overlap O, phần nội dung mới mỗi bước xấp xỉ C - O. Khi O tiến gần C, số chunk tăng mạnh. Đây chỉ là ước lượng cho splitter dạng cửa sổ; splitter theo cấu trúc có thể tạo kích thước không đều.
+A simple rule of thumb: if a chunk has length C and overlap O, new content per step is roughly C - O. As O approaches C, chunk count grows rapidly. This is only an approximation for sliding-window splitters; structure-aware splitters can produce variable sizes.
 
-## 4. topK quyết định số ứng viên retrieval
+## 4. topK Determines Retrieval Candidate Count
 
-topK là số kết quả tối đa mà retriever được yêu cầu trả về. Giá trị này thường được đặt trong SearchRequest của Spring AI hoặc cấu hình retriever tương ứng.
+`topK` is the maximum number of results requested from the retriever. This value is typically set in Spring AI's `SearchRequest` or the corresponding retriever configuration.
 
-topK thấp giúp giới hạn số ứng viên và giảm tải cho bước sau. Nhưng nếu câu hỏi cần nhiều bằng chứng, topK thấp có thể bỏ sót facet hoặc nguồn cần thiết.
+A low `topK` bounds candidate counts and lightens downstream work. Yet if a question requires multiple pieces of evidence, a low `topK` can miss necessary facets or sources.
 
-topK cao có thể tăng Recall@k, nhưng thường kéo theo:
+A high `topK` can improve Recall@k, but often introduces:
 
-- Nhiều chunk ít liên quan hơn.
-- Nhiều đoạn trùng hoặc gần trùng.
-- Nhiều tài liệu cũ hoặc sai phạm vi nếu filter chưa đủ.
-- Reranker phải chấm nhiều ứng viên hơn.
-- Context assembler cần thêm công việc khử trùng và chọn lọc.
-- Tăng chi phí token nếu nhiều đoạn được giữ lại.
+- More marginally relevant chunks.
+- More duplicate or near-duplicate passages.
+- More outdated or out-of-scope documents if filters are insufficient.
+- More candidates for the reranker to score.
+- More deduplication and filtering work for the context assembler.
+- Higher token cost if more passages are kept.
 
-topK cao không bảo đảm câu trả lời tốt hơn. Nếu evidence được chọn không cải thiện, thêm chunk chỉ làm prompt dài hơn và có thể khiến model chú ý sai chỗ.
+A high `topK` does not guarantee a better answer. If the selected evidence does not improve, extra chunks simply bloat the prompt and can distract the model's attention.
 
-### 4.1. Phân biệt candidate topK và final context K
+### 4.1. Separating Candidate topK from Final Context K
 
-Một pipeline có thể dùng ba số lượng:
+A pipeline can use three distinct counts:
 
-- Retrieval topK: số ứng viên lấy từ vector store.
-- Rerank topN: số ứng viên đưa qua reranker hoặc số kết quả sau rerank.
-- Context selection: số đoạn hoặc lượng token thực tế đưa vào model.
+- Retrieval `topK`: candidates fetched from the vector store.
+- Rerank `topN`: candidates passed through the reranker or kept after reranking.
+- Context selection: passages or token volume actually passed to the model.
 
-Ví dụ minh họa:
+Illustrative example:
 
-| Giai đoạn | Số lượng |
+| Stage | Count |
 |---|---:|
 | Vector retrieval | 30 chunks |
-| Sau dedup và metadata validation | 22 chunks |
-| Sau reranking | 8 chunks |
-| Sau context budget selection | 5 chunks |
+| After dedup and metadata validation | 22 chunks |
+| After reranking | 8 chunks |
+| After context budget selection | 5 chunks |
 
-Các con số chỉ minh họa. Context selection không nhất thiết chỉ dựa vào số đoạn; một đoạn dài có thể chiếm nhiều token hơn vài đoạn ngắn.
+These numbers are illustrative only. Context selection does not have to depend solely on chunk count; one long passage can consume more tokens than several short ones.
 
-### 4.2. topK phải đi cùng filter
+### 4.2. topK Must Work Alongside Filters
 
-Nếu retrieval không có filter tenant, ACL, phiên bản hoặc trạng thái tài liệu, tăng topK có thể làm tăng khả năng một kết quả ngoài phạm vi xuất hiện. Filter bảo mật và phạm vi phải được áp dụng ngay trong retrieval nếu adapter hỗ trợ; không dùng topK nhỏ để che một filter sai.
+If retrieval lacks tenant, ACL, version, or document status filters, raising `topK` increases the chance that an out-of-scope result appears. Security and scope filters must be applied directly at retrieval when the adapter supports it; never rely on a small `topK` to hide a missing or wrong filter.
 
-## 5. Context token budget là giới hạn cho evidence và prompt
+## 5. Context Token Budget Limits Evidence and Prompts
 
-Context window của model là giới hạn tổng lượng token mà model có thể xử lý trong một request. Ngân sách này phải dành chỗ cho system/developer instructions, câu hỏi, lịch sử hội thoại, evidence, metadata/citation, tool output và phần output dự kiến.
+A model's context window is the total token ceiling a model can handle in one request. This budget must leave room for system/developer instructions, the user question, conversation history, evidence, metadata/citations, tool outputs, and expected output tokens.
 
-Công thức khái quát:
+General formula:
 
 ```text
 evidence_budget =
@@ -154,111 +154,111 @@ evidence_budget =
     - safety_margin
 ```
 
-Không dùng toàn bộ context window cho retrieved documents. Cần giữ phần dự phòng cho tokenization thực tế, template mở rộng, citation, metadata và output.
+Do not spend the entire context window on retrieved documents. Reserve headroom for actual tokenization differences, template expansion, citations, metadata, and output.
 
-### 5.1. Ví dụ phân bổ ngân sách
+### 5.1. Budget Allocation Example
 
-Giả sử model có context window 16.000 token. Một request có thể phân bổ minh họa như sau:
+Suppose a model has a 16,000-token context window. An illustrative request allocation could look like:
 
-| Thành phần | Token |
+| Component | Tokens |
 |---|---:|
-| System/developer instructions | 1.200 |
-| Lịch sử hội thoại đã chọn | 1.500 |
-| Câu hỏi hiện tại | 300 |
-| Metadata, citation và format overhead | 500 |
-| Dự phòng | 1.000 |
-| Output dự kiến | 1.500 |
-| **Evidence budget còn lại** | **10.000** |
-| **Tổng** | **16.000** |
+| System/developer instructions | 1,200 |
+| Selected conversation history | 1,500 |
+| Current question | 300 |
+| Metadata, citations, and format overhead | 500 |
+| Safety margin | 1,000 |
+| Reserved output | 1,500 |
+| **Remaining evidence budget** | **10,000** |
+| **Total** | **16,000** |
 
-Đây không phải cấu hình mặc định. Nếu lịch sử dài hơn hoặc output cần nhiều token hơn, evidence budget phải giảm. Nếu câu hỏi độc lập, không có tool và yêu cầu trả lời ngắn, có thể dành nhiều ngân sách hơn cho evidence.
+This is not a universal default. If history grows longer or the answer requires more tokens, the evidence budget must shrink. If the question is standalone, uses no tools, and expects a brief reply, more budget can go to evidence.
 
-### 5.2. Token count không phải số ký tự
+### 5.2. Token Count Is Not Character Count
 
-Không nên quy đổi ký tự sang token bằng một tỷ lệ cố định. Tỷ lệ phụ thuộc tokenizer và model; tiếng Việt có dấu, mã nguồn, JSON, URL và chuỗi định danh có thể có mật độ token khác nhau.
+Do not convert characters to tokens using a fixed ratio. Ratios vary by tokenizer and model; diacritics in Vietnamese, source code, JSON, URLs, and identifier strings all have different token densities.
 
-Nên dùng tokenizer phù hợp với model/provider nếu có. Nếu không có tokenizer tại thời điểm chọn context, dùng ước lượng bảo thủ và chừa safety margin. Sau khi gọi model, ghi lại usage thực tế để hiệu chỉnh ước lượng.
+Use a tokenizer matching the target model/provider whenever available. If no tokenizer is available during context selection, use a conservative estimate and keep a safety margin. After calling the model, log actual usage to calibrate your estimator.
 
-### 5.3. Reserved output tokens
+### 5.3. Reserved Output Tokens
 
-Nếu chỉ dành ngân sách cho input mà quên output, request có thể bị cắt hoặc model không còn đủ chỗ trả lời. Cần đặt giới hạn output theo độ phức tạp của tác vụ, ví dụ trả lời một dữ kiện, so sánh nhiều nguồn hay tạo báo cáo nhiều phần.
+If you budget only for inputs and forget outputs, requests can be truncated or the model can run out of space to finish answering. Set output caps according to task complexity—such as single-fact lookup, multi-source comparison, or multi-part reporting.
 
-Không để model tự dùng hết context window cho câu trả lời dài. Output token cũng có chi phí và độ trễ.
+Do not let the model consume the entire remaining context window with overly verbose answers. Output tokens carry both cost and latency.
 
-## 6. Ba tham số tương tác với nhau như thế nào?
+## 6. How Do the Three Parameters Interact?
 
-Chunk size, topK và context budget không độc lập.
+Chunk size, `topK`, and context budget are not independent.
 
-### 6.1. Chunk nhỏ thường cần nhiều ứng viên hơn
+### 6.1. Smaller Chunks Often Require More Candidates
 
-Khi chunk nhỏ, một câu trả lời có thể nằm rải trên nhiều đoạn. Để tìm đủ bằng chứng, retrieval có thể cần topK lớn hơn. Tuy nhiên, nếu tăng topK mà không deduplicate, nhiều chunk kề nhau có thể chiếm phần lớn danh sách.
+When chunks are small, a single answer may be spread across several passages. To gather enough evidence, retrieval may need a larger `topK`. However, increasing `topK` without deduplication can fill most of the list with adjacent chunks.
 
-### 6.2. Chunk lớn thường cần ít ứng viên hơn nhưng nhiều token hơn
+### 6.2. Larger Chunks Often Require Fewer Candidates but More Tokens
 
-Chunk lớn có thể bao phủ nhiều thông tin trong một kết quả. topK thấp hơn đôi khi đã đủ, nhưng mỗi chunk có thể tiêu tốn nhiều context token và chứa phần không liên quan.
+Large chunks can cover more information per hit. A lower `topK` may sometimes suffice, yet each chunk can eat up many context tokens and include irrelevant text.
 
-### 6.3. Context budget đặt giới hạn thực tế cho topK
+### 6.3. Context Budget Sets a Practical Ceiling on topK
 
-Dù topK là 30, nếu evidence budget chỉ đủ cho 5 chunk thì context assembler phải chọn lọc. Ngược lại, tăng evidence budget không có nghĩa phải tăng topK nếu retrieval đã tìm đúng nguồn.
+Even if `topK` is 30, if the evidence budget only fits 5 chunks, the context assembler must filter aggressively. Conversely, enlarging the evidence budget does not require raising `topK` if retrieval already captures the right sources.
 
-### 6.4. Ví dụ so sánh cấu hình
+### 6.4. Configuration Comparison Example
 
-| Cấu hình | Chunk size | topK | Evidence budget | Đặc điểm |
+| Configuration | Chunk size | topK | Evidence budget | Characteristics |
 |---|---:|---:|---:|---|
-| A | 250 tokens | 20 | 4.000 | Chunk nhỏ, nhiều kết quả, dễ phân mảnh |
-| B | 600 tokens | 10 | 4.000 | Chunk trung bình, candidate ít hơn |
-| C | 1.000 tokens | 6 | 4.000 | Chunk lớn, ít candidate nhưng mỗi đoạn dài |
-| D | 600 tokens | 20 | 8.000 | Nhiều candidate, có thể giữ nhiều evidence hơn |
+| A | 250 tokens | 20 | 4,000 | Small chunks, many hits, prone to fragmentation |
+| B | 600 tokens | 10 | 4,000 | Medium chunks, fewer candidates |
+| C | 1,000 tokens | 6 | 4,000 | Large chunks, fewer candidates but long passages |
+| D | 600 tokens | 20 | 8,000 | More candidates, can retain more evidence |
 
-Các con số chỉ là điểm khởi đầu để tạo thí nghiệm, không phải khuyến nghị phổ quát. Cấu hình tốt nhất phụ thuộc corpus và query distribution.
+These numbers are starting points for designing experiments, not universal recommendations. The best configuration depends on your corpus and query distribution.
 
-## 7. Đo chất lượng retrieval trước khi tối ưu generation
+## 7. Measure Retrieval Quality Before Optimizing Generation
 
-Nếu câu trả lời sai do retriever không tìm được evidence, thay prompt generation hoặc tăng output token thường không giải quyết được nguyên nhân.
+If answers are wrong because the retriever missed the evidence, tweaking generation prompts or raising output tokens usually will not fix the root cause.
 
-Dùng tập câu hỏi có gold evidence để đo:
+Use a question set with gold evidence to measure:
 
-- Recall@k: bằng chứng chuẩn có xuất hiện trong topK không?
-- Precision@k: tỷ lệ kết quả có liên quan trong topK.
-- MRR: vị trí của kết quả đúng đầu tiên.
-- nDCG: chất lượng thứ hạng khi có nhiều mức relevance.
-- Facet coverage: các phần bắt buộc của câu hỏi có được hỗ trợ không?
-- Source/version correctness: nguồn có đúng thẩm quyền và phiên bản không?
-- Duplicate rate: tỷ lệ kết quả trùng hoặc gần trùng.
-- Context evidence coverage: sau khi chọn theo token budget, còn giữ đủ bằng chứng chuẩn không?
+- Recall@k: does the gold evidence appear within `topK`?
+- Precision@k: share of relevant results within `topK`.
+- MRR: rank position of the first correct hit.
+- nDCG: ranking quality when relevance is graded.
+- Facet coverage: are all required parts of the question supported?
+- Source/version correctness: are sources authoritative and the right version?
+- Duplicate rate: proportion of identical or near-identical hits.
+- Context evidence coverage: after filtering to the token budget, is enough gold evidence still retained?
 
-Cần đo cả retrieval candidate set và final context. Một cấu hình có Recall@20 cao nhưng context selector loại mất đoạn quan trọng vẫn có thể tạo câu trả lời sai.
+Measure both the retrieval candidate set and the final context. A setup with high Recall@20 can still produce wrong answers if the context selector drops a crucial passage.
 
-## 8. Đo chất lượng câu trả lời và chi phí cùng lúc
+## 8. Measure Answer Quality and Cost Together
 
-Tối ưu RAG không chỉ là tối đa hóa Recall. Cần đo các chỉ số đầu ra:
+Optimizing RAG is not just maximizing Recall. Track output metrics as well:
 
-| Nhóm | Chỉ số |
+| Group | Metrics |
 |---|---|
-| Chất lượng | Correctness, groundedness, completeness, citation accuracy |
+| Quality | Correctness, groundedness, completeness, citation accuracy |
 | Retrieval | Recall@k, MRR, nDCG, facet coverage |
-| Token | Input tokens, evidence tokens, output tokens |
-| Độ trễ | p50, p95 cho retrieval, reranking và generation |
-| Chi phí | Embedding, reranking, input token, output token |
-| Ổn định | Timeout, retry, invalid output, empty retrieval |
-| Dữ liệu | Số chunk, storage, index size, duplicate rate |
+| Tokens | Input tokens, evidence tokens, output tokens |
+| Latency | p50, p95 for retrieval, reranking, and generation |
+| Cost | Embedding, reranking, input tokens, output tokens |
+| Reliability | Timeouts, retries, invalid output, empty retrieval |
+| Data | Chunk count, storage, index size, duplicate rate |
 
-Nên đặt mục tiêu theo ràng buộc, ví dụ: đạt groundedness tối thiểu và completeness tối thiểu, sau đó giảm p95 latency và chi phí trung bình. Không chọn cấu hình rẻ nhất nếu nó làm giảm chất lượng dưới ngưỡng sản phẩm.
+Set constraint-based targets—for example, meet minimum groundedness and completeness thresholds first, then minimize p95 latency and average cost. Do not choose the cheapest configuration if it pushes quality below product thresholds.
 
-## 9. Ước lượng chi phí theo từng thành phần
+## 9. Estimating Cost by Component
 
-Một request RAG có thể phát sinh chi phí ở nhiều bước:
+A RAG request can incur costs across multiple steps:
 
 - Query embedding.
-- Vector database read/search.
-- Keyword search hoặc hybrid retrieval.
+- Vector database reads/searches.
+- Keyword search or hybrid retrieval.
 - Reranking.
-- Context compression hoặc query rewriting.
+- Context compression or query rewriting.
 - Chat model input tokens.
 - Chat model output tokens.
-- Logging, storage và network nếu tính theo usage.
+- Logging, storage, and network if billed by usage.
 
-Một công thức tổng quát:
+A general formula:
 
 ```text
 cost_per_request =
@@ -270,7 +270,7 @@ cost_per_request =
     + other_service_cost
 ```
 
-Nếu provider tính giá theo token:
+If the provider prices per token:
 
 ```text
 model_cost =
@@ -278,86 +278,86 @@ model_cost =
     + output_tokens * output_price_per_token
 ```
 
-Đơn giá cần lấy từ hợp đồng hoặc bảng giá hiện hành của provider tại thời điểm đo. Không hardcode giá vào benchmark nếu có thể thay đổi theo model, region hoặc tier.
+Pull unit prices from the active contract or current provider pricing at measurement time. Do not hardcode prices into benchmarks if they can change by model, region, or tier.
 
-Cần phân biệt chi phí ingestion một lần với chi phí online theo request. Chunking và embedding tài liệu ảnh hưởng chi phí ingestion, storage và index; query topK, reranking và context budget ảnh hưởng chi phí phục vụ request. Khi tính tổng chi phí sở hữu, phân bổ cả hai theo lượng request và chu kỳ cập nhật corpus.
+Separate one-time/periodic ingestion costs from online per-request costs. Document chunking and embedding drive ingestion, storage, and index costs; query `topK`, reranking, and context budgets drive per-request serving costs. For total cost of ownership, amortize both across request volume and corpus refresh cycles.
 
-## 10. Chọn topK theo loại truy vấn
+## 10. Choosing topK by Query Type
 
-Không phải câu hỏi nào cũng cần cùng số lượng bằng chứng.
+Not every question needs the same amount of evidence.
 
-| Query type | Hướng chọn ban đầu |
+| Query type | Initial selection strategy |
 |---|---|
-| Tra cứu một dữ kiện | topK nhỏ, ưu tiên passage trực tiếp |
-| Câu hỏi nhiều facet | topK lớn hơn hoặc decomposition theo facet |
-| So sánh hai phiên bản | Bảo đảm truy xuất từ cả hai version cần so sánh |
-| Multi-hop | Candidate pool rộng hơn, sau đó rerank và kiểm tra từng bước |
-| FAQ đơn giản | topK nhỏ nếu câu trả lời thường nằm trong một passage |
-| Câu hỏi mơ hồ | Làm rõ trước retrieval; không dùng topK lớn để đoán ý |
-| Không có đáp án | Dùng threshold/abstention; không tăng topK vô hạn |
+| Single-fact lookup | Small `topK`, prefer direct passages |
+| Multi-facet question | Larger `topK` or per-facet decomposition |
+| Two-version comparison | Ensure retrieval covers both versions being compared |
+| Multi-hop | Broader candidate pool, then rerank and verify step-by-step |
+| Simple FAQ | Small `topK` if answers usually reside in one passage |
+| Ambiguous question | Clarify before retrieval; avoid high `topK` guessing |
+| Unanswerable | Use thresholds/abstention; do not raise `topK` indefinitely |
 
-Có thể xây topK thích ứng dựa trên query type, độ phức tạp, số facet hoặc độ tin cậy của kết quả. Tuy nhiên, mọi policy thích ứng cần được đánh giá trên benchmark để tránh nhóm truy vấn khó bị cấp quá ít candidate.
+You can build adaptive `topK` policies based on query type, complexity, facet count, or result confidence. However, every adaptive policy must be evaluated on benchmarks to avoid starving harder query classes of candidates.
 
-Một chiến lược đơn giản:
+A simple strategy:
 
-- Query đơn: topK nhỏ.
-- Query nhiều facet: topK lớn hơn hoặc chạy retrieval theo từng facet.
-- Multi-hop: lấy candidate rộng, rerank rồi kiểm tra evidence coverage.
-- Kết quả score thấp hoặc thiếu facet: có thể thực hiện một vòng retrieval bổ sung có giới hạn.
-- Query mơ hồ: hỏi lại thay vì mở rộng tìm kiếm một cách mù quáng.
+- Single query: small `topK`.
+- Multi-facet query: larger `topK` or per-facet retrieval.
+- Multi-hop: broad candidates, rerank, then check evidence coverage.
+- Low scores or missing facets: optionally run one bounded supplemental retrieval pass.
+- Ambiguous query: ask for clarification instead of blindly widening search.
 
-## 11. Reranking, deduplication và diversity trước khi dùng token
+## 11. Reranking, Deduplication, and Diversity Before Spending Tokens
 
-Khi topK retrieval lớn, không nên gửi toàn bộ candidate vào chat model. Có thể dùng các bước trung gian.
+When retrieval `topK` is large, do not send all candidates to the chat model. Use intermediate filtering stages.
 
 ### 11.1. Deduplication
 
-Loại các chunk giống nhau hoặc có overlap quá lớn. Dedup có thể dựa trên chunk ID, document ID, content hash hoặc similarity giữa nội dung.
+Remove identical chunks or chunks with excessive overlap. Deduplication can rely on chunk ID, document ID, content hash, or content similarity.
 
-Không loại hai đoạn chỉ vì chúng cùng document. Một tài liệu có thể có hai đoạn khác nhau hỗ trợ hai facet riêng.
+Do not drop two passages solely because they come from the same document. One document may contain two distinct passages supporting separate facets.
 
 ### 11.2. Reranking
 
-Reranker sắp xếp candidate theo mức liên quan sâu hơn so với embedding similarity. Có thể lấy topK rộng từ vector store rồi rerank thành topN nhỏ hơn.
+A reranker ranks candidates with deeper relevance scoring than embedding similarity alone. You can fetch a wider `topK` from the vector store and rerank down to a smaller `topN`.
 
-Reranking tăng thêm chi phí và độ trễ. Cần đo xem mức cải thiện MRR, nDCG, facet coverage và answer quality có đủ bù chi phí không.
+Reranking adds cost and latency. Measure whether gains in MRR, nDCG, facet coverage, and answer quality justify that overhead.
 
 ### 11.3. Diversity
 
-Nếu topK toàn là các chunk từ một tài liệu, câu trả lời có thể thiếu nguồn bổ sung. Có thể áp dụng diversity theo document, source hoặc facet, nhưng không ép đa dạng khi một nguồn chính thức là đủ.
+If `topK` consists entirely of chunks from one document, the answer may lack corroborating sources. You can apply diversity by document, source, or facet, but do not force diversity when a single authoritative source suffices.
 
-Một cách là giới hạn số chunk tối đa từ cùng tài liệu, sau đó kiểm tra lại evidence completeness. Diversity là mục tiêu xếp hạng phụ; tính đúng và thẩm quyền của nguồn vẫn ưu tiên hơn.
+One approach is capping the maximum chunks taken from the same document, then rechecking evidence completeness. Diversity is a secondary ranking goal; correctness and source authority still take priority.
 
-### 11.4. Mở rộng ngữ cảnh liền kề
+### 11.4. Expanding Adjacent Context
 
-Nếu retriever tìm được một chunk rất liên quan, có thể lấy thêm chunk liền trước/sau từ cùng tài liệu để giữ điều kiện hoặc định nghĩa. Việc mở rộng phải tuân thủ cùng ACL, tenant và token budget. Không tự động mở rộng sang phần tài liệu có quyền khác.
+If the retriever finds a highly relevant chunk, you can pull preceding/following chunks from the same document to keep conditions or definitions intact. Expansion must respect the same ACL, tenant, and token budget constraints. Never expand automatically into document sections with different permissions.
 
-## 12. Chọn context theo token budget
+## 12. Selecting Context Within the Token Budget
 
-Context assembler quyết định đoạn nào được đưa vào prompt. Một chiến lược có thể:
+The context assembler decides which passages enter the prompt. A sound strategy can:
 
-1. Giữ các passage hỗ trợ trực tiếp facet bắt buộc.
-2. Giữ điều kiện, ngoại lệ và định nghĩa cần thiết.
-3. Loại duplicate và nội dung chỉ liên quan chủ đề.
-4. Ưu tiên nguồn đúng thẩm quyền và phiên bản.
-5. Thêm nguồn bổ sung nếu còn ngân sách.
-6. Dừng khi đạt evidence budget.
-7. Ghi lại lý do loại đoạn và các facet còn thiếu.
+1. Keep passages that directly support required facets.
+2. Keep necessary conditions, exceptions, and definitions.
+3. Remove duplicates and merely topically related filler.
+4. Prioritize authoritative and current-version sources.
+5. Add corroborating sources if budget remains.
+6. Stop once the evidence budget is reached.
+7. Log why passages were dropped and which facets remain uncovered.
 
-Không chỉ sắp xếp theo similarity rồi cắt phần cuối. Nếu một facet chỉ được hỗ trợ bởi đoạn xếp hạng thấp hơn, cắt theo top rank có thể làm mất một phần quan trọng của câu trả lời.
+Do not simply sort by similarity and truncate the tail. If a facet is only supported by a lower-ranked passage, truncating strictly by top rank can drop a critical part of the answer.
 
-Có thể phân bổ ngân sách theo facet:
+You can allocate budget by facet:
 
-- Mỗi facet bắt buộc có ít nhất một bằng chứng đủ dùng.
-- Dành thêm token cho facet phức tạp hoặc cần nhiều nguồn.
-- Dành một phần cho ngoại lệ và mâu thuẫn.
-- Giới hạn số token từ một tài liệu nếu có nguy cơ lặp.
+- Ensure each required facet has at least one sufficient piece of evidence.
+- Allocate extra tokens for complex facets or those needing multiple sources.
+- Reserve space for exceptions and conflicts.
+- Cap tokens taken from a single document if repetition risk is high.
 
-Nếu không đủ ngân sách để giữ evidence cần thiết, ứng dụng nên giảm phần history hoặc yêu cầu một truy vấn hẹp hơn; không âm thầm loại bằng chứng quan trọng rồi yêu cầu model trả lời đầy đủ.
+If the budget cannot hold all required evidence, the application should trim history or ask for a narrower query; never silently drop key evidence and ask the model to answer completely.
 
-## 13. Ví dụ cấu hình retrieval trong Spring AI
+## 13. Retrieval Configuration Example in Spring AI
 
-Spring AI cung cấp abstraction VectorStore và SearchRequest. Có thể cấu hình topK cho một lần tìm kiếm:
+Spring AI provides the `VectorStore` and `SearchRequest` abstractions. You can configure `topK` for a search call:
 
 ```java
 SearchRequest request = SearchRequest.builder()
@@ -369,9 +369,9 @@ List<Document> candidates =
         vectorStore.similaritySearch(request);
 ```
 
-Đây là ví dụ minh họa. API builder và filter expression cần được xác minh theo phiên bản Spring AI cùng vector store adapter. topK là số ứng viên retrieval; nó không tự quyết định số đoạn cuối cùng được đưa vào prompt.
+This is an illustrative example. Builder APIs and filter expressions should be verified against your Spring AI version and vector store adapter. `topK` sets the retrieval candidate count; it does not directly dictate how many passages end up in the prompt.
 
-Một context selection service có thể nhận candidate, token budget và yêu cầu facet:
+A context selection service can accept candidates, token budget, and facet requirements:
 
 ```java
 public record ContextSelectionRequest(
@@ -388,89 +388,89 @@ public record SelectedContext(
 }
 ```
 
-Đây là kiểu dữ liệu do ứng dụng định nghĩa. Selection service có thể thực hiện deduplication, kiểm tra metadata, reranking, ưu tiên facet và ước lượng token. Trong production, token count nên dùng tokenizer phù hợp với model đích; không dùng số ký tự làm số token chính xác.
+These are application-defined data types. The selection service can handle deduplication, metadata checks, reranking, facet prioritization, and token estimation. In production, token counting should use a tokenizer matching the target model; do not treat character count as exact token count.
 
-### 13.1. Tách cấu hình retrieval khỏi context assembly
+### 13.1. Decoupling Retrieval Config from Context Assembly
 
-Không nên gộp topK và evidence token budget thành một tham số. Chúng phục vụ hai mục tiêu khác nhau:
+Do not collapse `topK` and evidence token budget into a single setting. They serve two distinct purposes:
 
-- Retriever tìm candidate để tối đa hóa khả năng có bằng chứng.
-- Context assembler chọn evidence có giá trị trong ngân sách model.
+- The retriever fetches candidates to maximize the chance of finding evidence.
+- The context assembler selects high-value evidence within the model's budget.
 
-Tách cấu hình giúp điều chỉnh retrieval mà không phải thay đổi prompt assembly, và ngược lại.
+Keeping them separate lets you tune retrieval without altering prompt assembly, and vice versa.
 
-## 14. Ví dụ thiết kế một tuning experiment
+## 14. Designing a Tuning Experiment Example
 
-Giả sử nhóm có benchmark 300 câu hỏi, trong đó có câu hỏi một facet, nhiều facet, so sánh phiên bản và multi-hop. Mỗi câu có gold evidence, expected source và facet label.
+Suppose the team has a 300-question benchmark covering single-facet, multi-facet, version-comparison, and multi-hop questions. Each question has gold evidence, expected sources, and facet labels.
 
-### 14.1. Chọn baseline
+### 14.1. Establishing the Baseline
 
-Ghi lại cấu hình hiện tại:
+Record the current configuration:
 
-- Chunk size và đơn vị.
+- Chunk size and unit.
 - Overlap.
-- topK.
-- Reranker topN.
+- `topK`.
+- Reranker `topN`.
 - Evidence token budget.
-- Model và context window.
+- Model and context window.
 - Prompt version.
-- Vector store filter.
+- Vector store filters.
 - Corpus snapshot.
 
-Đo retrieval metrics, answer metrics, p50/p95 latency, token usage và chi phí.
+Measure retrieval metrics, answer metrics, p50/p95 latency, token usage, and cost.
 
-### 14.2. Thử từng nhóm tham số có kiểm soát
+### 14.2. Testing Controlled Parameter Groups
 
-Không thay mọi thứ cùng lúc ngay từ đầu. Có thể chạy:
+Do not change everything at once upfront. You can run:
 
-| Experiment | Chunk size | topK | Token budget | Mục tiêu |
+| Experiment | Chunk size | topK | Token budget | Goal |
 |---|---:|---:|---:|---|
-| Baseline | 600 | 10 | 4.000 | Mốc so sánh |
-| E1 | 350 | 10 | 4.000 | Đo ảnh hưởng chunk nhỏ |
-| E2 | 900 | 10 | 4.000 | Đo ảnh hưởng chunk lớn |
-| E3 | 600 | 20 | 4.000 | Đo recall và nhiễu khi tăng topK |
-| E4 | 600 | 10 | 6.000 | Đo ảnh hưởng evidence budget |
-| E5 | 600 | 20 | 6.000 | Đo tương tác topK và budget |
+| Baseline | 600 | 10 | 4,000 | Comparison anchor |
+| E1 | 350 | 10 | 4,000 | Measure impact of smaller chunks |
+| E2 | 900 | 10 | 4,000 | Measure impact of larger chunks |
+| E3 | 600 | 20 | 4,000 | Measure recall and noise when raising topK |
+| E4 | 600 | 10 | 6,000 | Measure impact of evidence budget |
+| E5 | 600 | 20 | 6,000 | Measure interaction of topK and budget |
 
-Các con số chỉ là ví dụ. Cần giữ nguyên corpus snapshot, query set, model, prompt và filter khi so sánh một yếu tố. Khi thay chunk size, phải tạo index mới vì chunking làm thay đổi đơn vị lưu trữ.
+These numbers are examples only. Keep corpus snapshot, query set, model, prompt, and filters fixed when comparing a factor. Whenever chunk size changes, rebuild the index because chunking changes the stored units.
 
-### 14.3. Đánh giá theo từng nhóm câu hỏi
+### 14.3. Evaluating by Question Group
 
-Một cấu hình có thể tốt cho FAQ nhưng kém cho multi-hop. Báo cáo cần chia theo query type, độ dài tài liệu, số facet và mức độ khó.
+A configuration may excel on FAQs while underperforming on multi-hop questions. Reports should slice results by query type, document length, facet count, and difficulty.
 
-Ví dụ, tăng chunk size có thể cải thiện completeness cho câu hỏi cần ngữ cảnh điều khoản nhưng giảm precision cho câu hỏi tìm một con số. topK cao có thể giúp multi-hop nhưng làm tăng latency của FAQ đơn giản.
+For instance, increasing chunk size can raise completeness on clause-context questions while reducing precision on single-number lookups. A high `topK` can help multi-hop queries while adding unnecessary latency to simple FAQs.
 
-### 14.4. Chọn cấu hình theo ràng buộc
+### 14.4. Choosing a Configuration Under Constraints
 
-Không nhất thiết chọn cấu hình có điểm tổng cao nhất. Có thể chọn cấu hình Pareto: không có phương án khác vừa cải thiện chất lượng vừa giảm chi phí/độ trễ.
+You do not have to pick the configuration with the highest overall score. You can pick a Pareto-optimal configuration: no other option simultaneously improves quality and lowers cost/latency.
 
-Một policy chọn cấu hình:
+A selection policy:
 
-1. Loại cấu hình có critical failure hoặc vi phạm bảo mật.
-2. Loại cấu hình dưới ngưỡng correctness, groundedness hoặc completeness.
-3. Trong các cấu hình còn lại, so sánh p95 latency và cost/request.
-4. Chọn phương án đáp ứng SLO với chi phí thấp nhất.
-5. Giữ một tập regression để kiểm tra sau mỗi lần thay đổi.
+1. Reject configurations with critical failures or security violations.
+2. Reject configurations below correctness, groundedness, or completeness thresholds.
+3. Among remaining candidates, compare p95 latency and cost/request.
+4. Pick the option meeting SLOs at the lowest cost.
+5. Maintain a regression suite to verify after every change.
 
-## 15. Đọc các dấu hiệu khi tuning
+## 15. Interpreting Signals During Tuning
 
-| Dấu hiệu | Nguyên nhân có thể | Hướng điều tra |
+| Signal | Possible cause | Investigation direction |
 |---|---|---|
-| Recall@k thấp ở mọi topK | Chunking, embedding hoặc query không phù hợp | Kiểm tra passage mapping, chunk boundary và query |
-| Recall tăng nhưng answer quality giảm | Candidate nhiễu hoặc context selection kém | Rerank, dedup, filter và facet coverage |
-| Context token tăng nhưng completeness không tăng | Đoạn lặp hoặc ít thông tin mới | Dedup và đo evidence contribution |
-| Chunk nhỏ làm topK tăng mạnh | Evidence bị phân mảnh | Điều chỉnh chunk boundary/overlap |
-| Chunk lớn làm precision giảm | Nhiều chủ đề trong một embedding | Chia theo cấu trúc và giới hạn token |
-| p95 tăng khi topK tăng | Search/reranker/context processing nặng hơn | Tối ưu candidate pool và rerank topN |
-| Token usage cao nhưng câu trả lời vẫn thiếu | Evidence cần thiết bị loại hoặc bị cắt | Kiểm tra facet selection và token count |
-| Chi phí generation tăng đột ngột | Context budget hoặc history tăng | Theo dõi input token theo thành phần |
-| Kết quả dao động giữa các lần chạy | Corpus, index hoặc model không cố định | Khóa snapshot và ghi cấu hình |
+| Low Recall@k across all `topK` values | Mismatched chunking, embedding, or query | Check passage mapping, chunk boundaries, and queries |
+| Recall improves but answer quality drops | Noisy candidates or poor context selection | Reranking, dedup, filters, and facet coverage |
+| Context tokens rise without completeness gains | Repeated passages or low marginal information | Dedup and measure evidence contribution |
+| Small chunks force steep `topK` increases | Fragmented evidence | Adjust chunk boundaries/overlap |
+| Large chunks hurt precision | Multiple topics in one embedding | Split by structure and cap tokens |
+| p95 increases as `topK` increases | Heavier search/reranker/context work | Tune candidate pool and rerank `topN` |
+| High token usage yet incomplete answers | Needed evidence dropped or truncated | Check facet selection and token counting |
+| Generation cost spikes unexpectedly | Growing context budget or history | Track input tokens by component |
+| Results fluctuate between runs | Unpinned corpus, index, or model | Pin snapshots and log configurations |
 
-## 16. Tối ưu theo chi phí trên một câu trả lời đạt
+## 16. Optimizing by Cost per Passing Answer
 
-Một chỉ số thực tế là chi phí trung bình cho một câu trả lời đạt tiêu chí chất lượng. Cấu hình rẻ nhưng fail nhiều có thể có tổng chi phí cao nếu phải retry, escalations hoặc xử lý thủ công.
+A practical metric is the average cost per answer that passes quality criteria. A cheap configuration that fails often can end up costing more overall due to retries, escalations, or manual handling.
 
-Có thể theo dõi:
+You can track:
 
 ```text
 cost_per_passing_answer =
@@ -478,89 +478,89 @@ cost_per_passing_answer =
     / number_of_answers_that_pass
 ```
 
-Cũng cần theo dõi tỷ lệ pass để tránh cách tính này che giấu số lượng request thất bại. Báo cáo nên có cả cost/request, pass rate và cost/passing answer.
+Also track the pass rate so this ratio does not hide high failure volumes. Reports should include cost/request, pass rate, and cost/passing answer together.
 
-Nếu hệ thống có retry retrieval hoặc gọi model lần hai khi evidence thiếu, tính toàn bộ chi phí retry vào request gốc. Không chỉ ghi chi phí của lần gọi cuối.
+If the system retries retrieval or invokes the model a second time when evidence is missing, attribute all retry costs to the original request. Do not record only the final call's cost.
 
-## 17. Adaptive retrieval và budget theo độ phức tạp
+## 17. Adaptive Retrieval and Budgets by Complexity
 
-Sau khi có baseline ổn định, có thể dùng policy thích ứng:
+Once you have a stable baseline, you can apply adaptive policies:
 
-- Câu hỏi đơn giản: topK thấp và budget nhỏ.
-- Câu hỏi nhiều facet: retrieval theo từng facet hoặc topK cao hơn.
-- Câu hỏi multi-hop: candidate pool rộng hơn, rerank và kiểm tra coverage.
-- Evidence thiếu: một vòng retrieval bổ sung với query mở rộng có kiểm soát.
-- Câu hỏi mơ hồ: yêu cầu clarification trước khi tăng tài nguyên.
-- Câu hỏi cần tổng hợp nhiều nguồn: tăng budget có giới hạn và ưu tiên nguồn đa dạng, có thẩm quyền.
+- Simple questions: low `topK` and small budget.
+- Multi-facet questions: per-facet retrieval or higher `topK`.
+- Multi-hop questions: wider candidate pool, reranking, and coverage checks.
+- Missing evidence: one bounded supplemental retrieval round with controlled query expansion.
+- Ambiguous questions: request clarification before spending more resources.
+- Multi-source synthesis questions: bounded budget increase prioritizing diverse, authoritative sources.
 
-Adaptive policy phải có giới hạn tối đa để tránh một câu hỏi bất thường tiêu tốn quá nhiều token hoặc thời gian. Ghi lý do hệ thống chọn topK và budget cho từng request để có thể phân tích.
+Adaptive policies must enforce hard upper limits so anomalous questions cannot consume excessive tokens or time. Log why the system selected a given `topK` and budget for each request to enable analysis.
 
-## 18. Quan sát hiệu năng và chi phí trong production
+## 18. Observing Performance and Cost in Production
 
-Ghi metadata theo từng stage:
+Log stage-level metadata:
 
-- Chunking configuration version, chunk size, overlap và splitter.
-- Corpus snapshot và index generation.
-- topK yêu cầu và số candidate thực tế.
-- Số candidate sau filter, dedup và rerank.
-- Evidence token budget và token thực tế đã chọn.
-- Số facet được hỗ trợ và còn thiếu.
-- Input/output token usage của model.
-- Retrieval, reranking, context assembly và generation latency.
-- Retry count, timeout và empty retrieval.
-- Cost estimate theo model/provider và service.
+- Chunking configuration version, chunk size, overlap, and splitter.
+- Corpus snapshot and index generation.
+- Requested `topK` and actual candidates returned.
+- Candidate counts after filtering, deduplication, and reranking.
+- Evidence token budget and actual selected tokens.
+- Covered and missing facet counts.
+- Model input/output token usage.
+- Retrieval, reranking, context assembly, and generation latencies.
+- Retry counts, timeouts, and empty retrievals.
+- Estimated cost by model/provider and service.
 
-Không ghi toàn bộ nội dung tài liệu hoặc prompt nhạy cảm vào metric label. Dùng ID và metadata đã kiểm soát, tránh cardinality quá lớn trong hệ thống metrics.
+Do not put full document text or sensitive prompts into metric labels. Use controlled IDs and metadata to prevent cardinality explosions in metrics systems.
 
-Các percentile như p50, p95 và p99 hữu ích hơn chỉ số trung bình khi có request phức tạp. Theo dõi latency riêng theo query type và theo stage để biết topK, reranker hay model đang tạo bottleneck.
+Percentiles like p50, p95, and p99 are more informative than averages when complex requests are present. Track latency separately by query type and stage so you know whether `topK`, the reranker, or the model is creating the bottleneck.
 
-## 19. Những sai lầm thường gặp
+## 19. Common Mistakes
 
-| Sai lầm | Hệ quả | Cách khắc phục |
+| Mistake | Consequence | Remedy |
 |---|---|---|
-| Chỉ tăng topK khi câu trả lời sai | Thêm nhiễu mà không sửa chunking hoặc query | Kiểm tra gold evidence và retrieval miss |
-| Dùng chunk size cố định cho mọi loại tài liệu | Mất cấu trúc hoặc tạo chunk quá lớn | Chia theo cấu trúc và giới hạn token |
-| Tăng overlap quá cao | Chunk lặp, index lớn và context dư thừa | Đo duplicate rate và evidence coverage |
-| Dùng topK như số đoạn gửi model | Prompt phình to | Tách candidate topK và final context selection |
-| Cắt context theo thứ hạng đơn thuần | Bỏ mất facet quan trọng | Chọn theo evidence coverage và token budget |
-| Dùng số ký tự thay token | Vượt context hoặc ước lượng sai chi phí | Dùng tokenizer/ước lượng bảo thủ |
-| Quên reserved output tokens | Model không đủ chỗ trả lời | Trừ output budget trước khi chọn evidence |
-| So sánh cấu hình trên corpus khác nhau | Kết luận không công bằng | Khóa corpus snapshot và index manifest |
-| Chỉ đo điểm tổng | Không thấy nhóm truy vấn bị suy giảm | Phân tích theo query type và facet |
-| Bỏ qua chi phí ingestion | Đánh giá thiếu tổng chi phí vận hành | Tách batch ingestion và online serving cost |
-| Tối ưu chỉ theo cost/request | Cấu hình rẻ nhưng tỷ lệ fail cao | Theo dõi cost/passing answer và pass rate |
+| Only increasing `topK` when answers are wrong | Adds noise without fixing chunking or queries | Inspect gold evidence and retrieval misses |
+| Using one fixed chunk size for all document types | Breaks structure or produces oversized chunks | Split by structure and cap tokens |
+| Setting overlap too high | Duplicate chunks, bloated index, redundant context | Measure duplicate rate and evidence coverage |
+| Using `topK` as the exact number of prompt passages | Bloated prompts | Separate candidate `topK` from final context selection |
+| Truncating context strictly by rank | Drops important facets | Select by evidence coverage and token budget |
+| Substituting character count for token count | Context overflows or inaccurate cost estimates | Use a tokenizer or conservative estimator |
+| Forgetting reserved output tokens | Model lacks room to complete answers | Subtract output budget before selecting evidence |
+| Comparing configs across different corpora | Unfair conclusions | Lock corpus snapshots and index manifests |
+| Measuring only aggregate scores | Hides regressions in specific query cohorts | Break down by query type and facet |
+| Ignoring ingestion costs | Underestimates total operating cost | Separate batch ingestion and online serving costs |
+| Optimizing only cost/request | Cheap setup with high failure rate | Track cost/passing answer and pass rate |
 
-## 20. Quy trình điều chỉnh theo từng bước
+## 20. Step-by-Step Tuning Workflow
 
-1. Đóng băng corpus snapshot, benchmark, model và prompt version.
-2. Ghi baseline chunk size, overlap, topK, reranker topN và evidence token budget.
-3. Đo Recall@k, MRR, nDCG, facet coverage và duplicate rate.
-4. Kiểm tra chunk boundary trên các mẫu truy vấn đúng và sai.
-5. Thử một số chunk size/overlap có kiểm soát và tạo index tương ứng.
-6. Chọn topK theo query type và đo candidate quality.
-7. Đánh giá reranking, deduplication và diversity.
-8. Đo token thực tế của prompt và phân bổ evidence budget.
-9. Chạy answer evaluation với cùng rubric/evaluator version.
-10. Ghi p50/p95 latency, token usage, cost/request và cost/passing answer.
-11. Chọn cấu hình đáp ứng ngưỡng chất lượng và SLO.
-12. Lưu manifest để tái lập và theo dõi regression sau triển khai.
+1. Freeze the corpus snapshot, benchmark, model, and prompt version.
+2. Record baseline chunk size, overlap, `topK`, reranker `topN`, and evidence token budget.
+3. Measure Recall@k, MRR, nDCG, facet coverage, and duplicate rate.
+4. Inspect chunk boundaries on both passing and failing query samples.
+5. Test controlled chunk size/overlap variants and build corresponding indexes.
+6. Choose `topK` by query type and measure candidate quality.
+7. Evaluate reranking, deduplication, and diversity.
+8. Measure actual prompt tokens and allocate the evidence budget.
+9. Run answer evaluation using the same rubric/evaluator version.
+10. Record p50/p95 latency, token usage, cost/request, and cost/passing answer.
+11. Select the configuration satisfying quality thresholds and SLOs.
+12. Save manifests for reproducibility and monitor for regressions post-deployment.
 
-## 21. Checklist trước khi đưa cấu hình vào production
+## 21. Pre-Production Configuration Checklist
 
-- [ ] Chunk size có đơn vị rõ ràng và phù hợp cấu trúc tài liệu.
-- [ ] Chunk không tách rời điều kiện, ngoại lệ, header bảng hoặc code logic.
-- [ ] Overlap được đo để cân bằng continuity và duplicate rate.
-- [ ] Mọi chunk giữ metadata nguồn, phiên bản và quyền truy cập.
-- [ ] topK là candidate count, tách biệt final context selection.
-- [ ] Filter tenant/ACL và trạng thái tài liệu được áp dụng trong retrieval.
-- [ ] Có deduplication và reranking khi cần.
-- [ ] Context assembler ưu tiên facet bắt buộc và nguồn có thẩm quyền.
-- [ ] Evidence budget được tính sau khi trừ instruction, history, question, overhead và output.
-- [ ] Token usage được đo bằng tokenizer phù hợp hoặc ước lượng có safety margin.
-- [ ] Có benchmark cho query đơn, multi-facet, multi-hop và unanswerable.
-- [ ] Đo retrieval metrics và answer quality trên cùng corpus snapshot.
-- [ ] Theo dõi p50/p95 latency, input/output tokens và cost/request.
-- [ ] Có ngưỡng chất lượng tối thiểu trước khi tối ưu chi phí.
-- [ ] Lưu cấu hình, index generation và evaluation manifest để tái lập.
+- [ ] Chunk size has a clear unit and fits document structure.
+- [ ] Chunks do not split conditions, exceptions, table headers, or code logic.
+- [ ] Overlap is measured to balance continuity and duplicate rate.
+- [ ] Every chunk retains source, version, and access-control metadata.
+- [ ] `topK` acts as candidate count, separate from final context selection.
+- [ ] Tenant/ACL and document status filters are enforced at retrieval.
+- [ ] Deduplication and reranking are applied where needed.
+- [ ] The context assembler prioritizes required facets and authoritative sources.
+- [ ] Evidence budget is computed after subtracting instructions, history, question, overhead, and output.
+- [ ] Token usage is measured with an appropriate tokenizer or estimated with a safety margin.
+- [ ] Benchmarks cover single-fact, multi-facet, multi-hop, and unanswerable queries.
+- [ ] Retrieval metrics and answer quality are measured on the same corpus snapshot.
+- [ ] p50/p95 latency, input/output tokens, and cost/request are tracked.
+- [ ] Minimum quality thresholds are defined before optimizing cost.
+- [ ] Configuration, index generation, and evaluation manifests are saved for reproducibility.
 
-Điều chỉnh topK, kích thước đoạn và token ngữ cảnh là bài toán cân bằng giữa khả năng tìm đủ bằng chứng, độ tập trung của nội dung và tài nguyên xử lý. Chunk size xác định độ hạt của evidence; topK mở rộng tập ứng viên; context token budget chọn lượng bằng chứng thực sự được model sử dụng. Khi đo riêng từng stage rồi đánh giá kết hợp trên cùng benchmark, nhóm phát triển có thể chọn cấu hình đáp ứng chất lượng và SLO với chi phí hợp lý cho ứng dụng Spring AI RAG.
+Tuning `topK`, chunk size, and context tokens is a balancing act between finding sufficient evidence, keeping content focused, and controlling processing resources. Chunk size sets evidence granularity; `topK` expands the candidate pool; the context token budget chooses how much evidence the model actually consumes. By measuring each stage separately and then evaluating them together on the same benchmark, development teams can select a configuration that satisfies quality and SLO targets at a sustainable cost for Spring AI RAG applications.

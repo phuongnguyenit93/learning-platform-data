@@ -1,48 +1,48 @@
-# Cấu hình header tĩnh bằng writer phù hợp
+# Configuring Static Headers with the Appropriate Writer
 
-## 1. Khi nào nên dùng một header tĩnh?
+## 1. When Should You Use a Static Header?
 
-Trong chương **Kiến trúc HTTP header** của module `SPRING_SECURITY_HTTP_PROTECTION`, Spring Security phối hợp các lớp bảo vệ HTTP và trình duyệt: CSRF, CORS, security headers, Content Security Policy (CSP), HTTP Strict Transport Security (HSTS), HTTP firewall và bảo vệ session. Một nhóm biện pháp hoạt động bằng cách **máy chủ gửi HTTP response header**, sau đó **trình duyệt đọc và thực thi chính sách mà nó hỗ trợ**.
+In the **HTTP Header Architecture** chapter of the `SPRING_SECURITY_HTTP_PROTECTION` module, Spring Security coordinates HTTP and browser defense layers: CSRF, CORS, security headers, Content Security Policy (CSP), HTTP Strict Transport Security (HSTS), the HTTP firewall, and session protection. One group of defenses works by having **the server send HTTP response headers**, after which **the browser reads and enforces the policies it supports**.
 
-Nhiều chính sách có giá trị **cố định đối với một nhóm response**. Ví dụ, một trang quản trị nội bộ hoàn toàn không dùng camera, micro hoặc định vị có thể phát:
+Many policies have a **fixed value for a group of responses**. For example, an internal admin page that never uses the camera, microphone, or geolocation can emit:
 
 ```http
 Permissions-Policy: camera=(), microphone=(), geolocation=()
 ```
 
-Các dấu ngoặc `()` ở ví dụ trên biểu thị danh sách origin được phép là rỗng đối với ba tính năng. Trên trình duyệt hỗ trợ chỉ thị tương ứng, tài liệu mang policy đó không được sử dụng những tính năng ấy, kể cả khi ứng dụng có script cố gắng gọi API. Điều này không thay thế cơ chế xin quyền của trình duyệt hoặc authorization ở máy chủ.
+The empty parentheses `()` in the example above represent an empty allowed-origin list for those three features. In browsers supporting the corresponding directives, the document carrying that policy cannot use those features, even if application scripts attempt to call the APIs. This does not replace browser permission prompts or server-side authorization.
 
-Đây là tình huống phù hợp với **static header writer**: tên header và giá trị được xác định từ cấu hình, không cần tính lại cho từng người dùng hoặc phản hồi. Trên hai stack, Spring Security cung cấp cách tiếp cận tương ứng:
+This is the right scenario for a **static header writer**: the header name and value are fixed in configuration and do not need recalculation per user or per response. Across both stacks, Spring Security provides the corresponding approach:
 
-| Stack | Writer tĩnh | Nơi cấu hình | Bộ điều phối header |
+| Stack | Static writer | Where configured | Header coordinator |
 | --- | --- | --- | --- |
 | Servlet / Spring MVC | `StaticHeadersWriter` | `HttpSecurity.headers(...)` | `HeaderWriterFilter` |
 | Reactive / Spring WebFlux | `StaticServerHttpHeadersWriter` | `ServerHttpSecurity.headers(...)` | `HttpHeaderWriterWebFilter` |
 
-**Đầu ra mong muốn:** response HTML của `/admin/**` nhận thêm `Permissions-Policy` do ứng dụng lựa chọn; những writer đang bật khác như `X-Content-Type-Options: nosniff`, frame policy, cache headers và HSTS khi đáp ứng điều kiện HTTPS vẫn tiếp tục hoạt động.
+**Desired output:** HTML responses under `/admin/**` additionally receive the application's chosen `Permissions-Policy`, while other enabled writers such as `X-Content-Type-Options: nosniff`, frame policy, cache headers, and HSTS (when HTTPS conditions are met) continue operating.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt header **tĩnh**, header **theo điều kiện request** và header **cần sinh giá trị động**.
-2. Chọn `StaticHeadersWriter` cho Servlet, `StaticServerHttpHeadersWriter` cho Reactive và cấu hình qua đúng security chain.
-3. Biết lúc nào nên ưu tiên writer/DSL chuyên biệt thay vì writer tĩnh.
-4. Giới hạn writer theo URL bằng matcher khi policy chỉ áp cho một phần ứng dụng.
-5. Kiểm thử giá trị header, phạm vi áp dụng, sự hiện diện của mặc định còn lại và hành vi trên trình duyệt.
-6. Chẩn đoán xung đột khi proxy, controller hoặc nhiều writer cùng phát một header.
+1. Distinguish **static** headers, **request-conditional** headers, and headers requiring **dynamically generated values**.
+2. Choose `StaticHeadersWriter` for Servlet, `StaticServerHttpHeadersWriter` for Reactive, and configure them on the right security chain.
+3. Know when to prefer specialized writers/DSLs over a static writer.
+4. Scope a writer to specific URLs using a matcher when a policy applies only to part of the application.
+5. Test header values, scope of application, preservation of remaining defaults, and browser behavior.
+6. Diagnose conflicts when a proxy, controller, or multiple writers emit the same header.
 
-## 2. “Tĩnh” là tính chất của giá trị, không có nghĩa an toàn cho mọi response
+## 2. "Static" Describes the Value, Not Universal Safety for Every Response
 
-Header tĩnh là một cặp **tên–giá trị** được khai báo trước:
+A static header is a pre-declared **name–value** pair:
 
 ```text
 Header-Name: fixed-value
 ```
 
-Nó thích hợp nếu cùng một giá trị đúng cho **mọi response nằm trong phạm vi writer**. Phạm vi này có thể là toàn bộ security chain hoặc chỉ một nhóm URL khi có matcher.
+It is suitable when the exact same value is right for **every response within the writer's scope**. That scope may be the entire security chain or just a group of URLs when using a matcher.
 
-Ví dụ:
+Examples:
 
 ```http
 Permissions-Policy: camera=(), microphone=(), geolocation=()
@@ -50,68 +50,68 @@ Cross-Origin-Resource-Policy: same-origin
 Referrer-Policy: strict-origin-when-cross-origin
 ```
 
-Ba header có vai trò khác nhau:
+These three headers serve different roles:
 
-- `Permissions-Policy` điều khiển việc tài liệu và những frame liên quan có thể sử dụng một số tính năng của trình duyệt.
-- `Cross-Origin-Resource-Policy` có thể hạn chế việc một tài nguyên được nạp từ context cross-origin không phù hợp.
-- `Referrer-Policy` hướng dẫn trình duyệt mức thông tin URL nguồn được gửi trong header `Referer`.
+- `Permissions-Policy` controls whether the document and related frames may use certain browser features.
+- `Cross-Origin-Resource-Policy` can restrict a resource from being loaded from inappropriate cross-origin contexts.
+- `Referrer-Policy` instructs the browser on how much source URL data to send in the `Referer` header.
 
-Có thể phát các giá trị trên bằng static writer khi chúng thực sự phù hợp phạm vi. Nhưng với những header Spring Security đã có **builder chuyên biệt** như `Referrer-Policy` hoặc CSP, nên ưu tiên DSL của framework để giảm nguy cơ xung đột và giúp thể hiện ý định rõ hơn.
+You can emit these values with a static writer when they genuinely fit the scope. However, for headers where Spring Security already has a **dedicated builder** like `Referrer-Policy` or CSP, prefer the framework DSL to reduce conflict risk and express intent more clearly.
 
-### 2.1. Quy trình chọn writer
+### 2.1. Writer Selection Workflow
 
 ```mermaid
 flowchart TD
-    A[Cần thêm hoặc thay HTTP response header] --> B{Có DSL / writer chuyên biệt phù hợp?}
-    B -->|Có| C[Dùng cấu hình chuyên biệt]
-    B -->|Không| D{Giá trị có cố định trong phạm vi áp dụng?}
-    D -->|Không| E[Thiết kế writer động hoặc cơ chế riêng]
-    D -->|Có| F{Chỉ một nhóm request cần header?}
-    F -->|Có| G[Static writer + matcher]
-    F -->|Không| H[Static writer trong chain phù hợp]
-    C --> I[Kiểm thử header và các mặc định]
+    A[Need to add or replace an HTTP response header] --> B{Is there a suitable dedicated DSL / writer?}
+    B -->|Yes| C[Use the dedicated configuration]
+    B -->|No| D{Is the value fixed within the target scope?}
+    D -->|No| E[Design a dynamic writer or separate mechanism]
+    D -->|Yes| F{Does only a subset of requests need the header?}
+    F -->|Yes| G[Static writer + matcher]
+    F -->|No| H[Static writer in the matching chain]
+    C --> I[Test the header and defaults]
     E --> I
     G --> I
     H --> I
-    I --> J[Kiểm tra response thật và hành vi browser]
+    I --> J[Verify live response and browser behavior]
 ```
 
-**Một quy tắc đơn giản:** việc `StaticHeadersWriter` có thể phát một chuỗi bất kỳ **không có nghĩa** nên dùng nó để thay thế toàn bộ những cơ chế có sẵn.
+**A simple rule:** the fact that `StaticHeadersWriter` can emit any arbitrary string **does not mean** you should use it to replace all built-in mechanisms.
 
-| Nhu cầu | Khuyến nghị | Lý do |
+| Requirement | Recommendation | Rationale |
 | --- | --- | --- |
-| Header giá trị cố định chưa có DSL thuận tiện trong version đang dùng | Static writer | Cấu hình rõ tên và giá trị, dễ kiểm thử. |
-| `X-Frame-Options` | `frameOptions(...)` | Tránh thêm writer tĩnh trùng với writer mặc định. |
-| HSTS | Builder HSTS chuyên biệt | Điều kiện HTTPS, `max-age` và phạm vi subdomain cần được quản lý đúng. |
-| CSP tĩnh của một trang | Ưu tiên `contentSecurityPolicy(...)` | Tránh trùng policy và thể hiện rõ chế độ enforce/report-only. |
-| CSP với nonce khác nhau mỗi response | Cơ chế sinh nonce an toàn cho request/template | Giá trị không còn tĩnh; nonce cố định làm mất mục tiêu của nonce. |
-| CORS theo Origin/credentials | Cấu hình CORS của Spring Security/Web | CORS có request/preflight và ngữ nghĩa credentials; không phát `*` bừa bãi. |
-| `Set-Cookie` chứa session/token | Cơ chế cookie/session | Cookie và token cần giá trị, thuộc tính và vòng đời riêng. |
-| `Cache-Control` cho HTML nhạy cảm và asset fingerprint | Cấu hình cache theo loại response | Không thể ép cùng một cache policy cho mọi nội dung. |
-| `Content-Type` | Handler/content negotiation/static resource configuration | MIME type tùy nội dung, không nên đặt cứng trên mọi response. |
+| Fixed-value header without a convenient DSL in the active version | Static writer | Clear name and value configuration, easy to test. |
+| `X-Frame-Options` | `frameOptions(...)` | Avoids adding a static writer conflicting with the default writer. |
+| HSTS | Dedicated HSTS builder | HTTPS conditions, `max-age`, and subdomain scope must be managed properly. |
+| Static CSP for a page | Prefer `contentSecurityPolicy(...)` | Avoids duplicate policies and makes enforce/report-only mode explicit. |
+| CSP with a distinct nonce per response | Secure nonce generation per request/template | Value is no longer static; a fixed nonce defeats the purpose of nonces. |
+| Origin/credential-based CORS | Spring Security/Web CORS config | CORS involves preflight requests and credential semantics; never blindly emit `*`. |
+| `Set-Cookie` holding session/tokens | Cookie/session management | Cookies and tokens require specific values, flags, and lifecycles. |
+| `Cache-Control` for sensitive HTML vs. fingerprinted assets | Response-type caching config | Cannot force a single static cache policy on all content. |
+| `Content-Type` | Handler/content negotiation/static resource config | MIME types depend on content and must not be hardcoded for every response. |
 
-### 2.2. Đừng dùng static writer để giả lập sự linh hoạt
+### 2.2. Do Not Use a Static Writer to Fake Flexibility
 
-Ví dụ sai về mặt thiết kế:
+Flawed design example:
 
 ```http
 Access-Control-Allow-Origin: *
 Access-Control-Allow-Credentials: true
 ```
 
-Tổ hợp này không hợp lệ cho một response CORS có credential được browser chấp nhận. Static writer không thay thế xử lý preflight hoặc allowlist origin. Khi nhiều origin và credentials tham gia, cần dùng cơ chế CORS của framework.
+This combination is invalid for a credentialed CORS response accepted by browsers. A static writer does not replace preflight handling or origin allowlists. When multiple origins and credentials are involved, use the framework's CORS mechanism.
 
-Ví dụ khác: gửi một nonce CSP giống hệt nhau qua nhiều response:
+Another example: sending the exact same CSP nonce across multiple responses:
 
 ```http
 Content-Security-Policy: script-src 'nonce-fixed-secret'
 ```
 
-Đây không phải cách triển khai nonce an toàn. **Nonce CSP nên được tạo ngẫu nhiên, đủ khó đoán và mới cho mỗi response HTML cần nó**, đồng thời gắn đúng vào các `<script>` tương ứng. Nếu trang chỉ cần một policy CSP tĩnh không dùng nonce, có thể cấu hình bằng builder CSP chuyên biệt và kiểm thử nguồn tài nguyên.
+This is not a secure nonce implementation. **A CSP nonce must be randomly generated, unpredictable, and fresh for every HTML response that needs it**, and attached properly to the corresponding `<script>` tags. If a page only needs a static CSP policy without nonces, configure it with the dedicated CSP builder and test resource origins.
 
-## 3. Static writer đi vào response theo đường nào?
+## 3. How Does a Static Writer Reach the Response?
 
-Một static writer **không tự chạy chỉ vì được tạo bằng `new`**. Nó phải được đăng ký vào security chain quản lý request.
+A static writer **does not run just because it was instantiated with `new`**. It must be registered into the security chain managing the request.
 
 ```mermaid
 sequenceDiagram
@@ -120,33 +120,33 @@ sequenceDiagram
     participant W as Static header writer
     participant H as Handler
     B->>S: GET /admin/dashboard
-    Note over S: Request khớp chain
-    S->>H: Tiếp tục xử lý
-    Note over S,W: Writer được điều phối trước commit
-    S->>W: Ghi header cố định
-    W-->>S: Permissions-Policy đã được đặt
+    Note over S: Request matches chain
+    S->>H: Continue processing
+    Note over S,W: Writer coordinated before commit
+    S->>W: Write fixed header
+    W-->>S: Permissions-Policy set
     H-->>S: Response
-    S-->>B: Response chứa security headers
-    Note over B: Browser áp policy được hỗ trợ
+    S-->>B: Response containing security headers
+    Note over B: Browser enforces supported policies
 ```
 
-Sơ đồ chỉ mô tả trách nhiệm. Với Servlet, `HeaderWriterFilter` phối hợp việc gọi các `HeaderWriter`; với Reactive, `HttpHeaderWriterWebFilter` điều phối các `ServerHttpHeadersWriter` theo vòng đời response. Thời điểm chính xác writer chạy có thể phụ thuộc stack và phiên bản, nhưng **header phải được ghi trước khi response commit**.
+The diagram only describes responsibilities. On Servlet, `HeaderWriterFilter` coordinates calling `HeaderWriter`s; on Reactive, `HttpHeaderWriterWebFilter` coordinates `ServerHttpHeadersWriter`s according to the response lifecycle. Exact execution timing can depend on stack and version, but **headers must be written before the response commits**.
 
-Nếu một Servlet filter khác chỉ gọi `response.setHeader(...)` sau `chain.doFilter(...)`, handler có thể đã flush/redirect/commit từ trước. Nếu WebFlux viết header trong `doFinally(...)` sau khi stream kết thúc, cũng có thể quá muộn. Tích hợp static writer qua Spring Security giúp sử dụng cơ chế ghi header của framework.
+If another Servlet filter simply calls `response.setHeader(...)` after `chain.doFilter(...)`, the handler may already have flushed/redirected/committed earlier. If WebFlux writes headers in `doFinally(...)` after the stream ends, that can also be too late. Integrating static writers through Spring Security leverages the framework's header-writing lifecycle.
 
-### Điều kiện để nhìn thấy header
+### Conditions for the Header to Appear
 
-- Request phải được xử lý bởi **security chain** chứa writer đó.
-- Writer chỉ ghi khi **matcher** tương ứng cho phép, nếu có matcher.
-- Response phải còn nằm trong vòng đời ghi header do framework quản lý.
-- Không có controller, proxy/CDN hay writer khác xóa/ghi đè header sau đó.
-- Browser phải hỗ trợ header/chỉ thị thì chính sách mới có tác dụng tương ứng.
+- The request must be processed by the **security chain** containing that writer.
+- The writer only writes if the corresponding **matcher** allows it, when a matcher is used.
+- The response must still be within the framework-managed header-writing lifecycle.
+- No controller, proxy/CDN, or other writer deletes/overwrites the header afterward.
+- The browser must support the header/directive for the policy to take effect.
 
-`permitAll()` chỉ quyết định cho phép truy cập, vẫn giữ request trong chain. Cơ chế bỏ qua security chain trên Servlet hoặc tài nguyên do CDN phục vụ trực tiếp có thể khiến header từ Spring Security không xuất hiện.
+`permitAll()` only decides access authorization while keeping the request in the chain. Bypassing the security chain on Servlet or serving resources directly from a CDN can prevent Spring Security's headers from appearing.
 
 ## 4. Servlet: `StaticHeadersWriter`
 
-Giao diện Servlet cơ bản:
+Core Servlet interface:
 
 ```java
 package org.springframework.security.web.header;
@@ -159,11 +159,11 @@ public interface HeaderWriter {
 }
 ```
 
-Đây là chữ ký tham khảo cho Spring Security 6.x dùng Jakarta Servlet. Spring Security 5.x thường dùng `javax.servlet.*`. `StaticHeadersWriter` là một implementation có sẵn trong package `org.springframework.security.web.header.writers`.
+This is the reference signature for Spring Security 6.x using Jakarta Servlet. Spring Security 5.x typically uses `javax.servlet.*`. `StaticHeadersWriter` is a built-in implementation in the `org.springframework.security.web.header.writers` package.
 
-### 4.1. Cấu hình header tĩnh trong chain hiện tại
+### 4.1. Configuring a Static Header in an Existing Chain
 
-Ví dụ trang quản trị luôn từ chối camera, microphone và geolocation:
+Example where admin pages always deny camera, microphone, and geolocation:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -196,33 +196,33 @@ public class ServletStaticHeadersConfig {
 }
 ```
 
-**Chú ý phạm vi:** vì chưa có matcher cho writer, `Permissions-Policy` trong ví dụ trên áp cho **tất cả response đi qua chain**, kể cả `/public/**`. Dù public được `permitAll`, nó vẫn nằm trong chain. Chỉ dùng cấu hình như vậy nếu chính sách thực sự phù hợp mọi trang trong chain.
+**Watch the scope:** because the writer has no matcher yet, `Permissions-Policy` in the example above applies to **all responses passing through the chain**, including `/public/**`. Even though public paths are `permitAll`, they still traverse the chain. Only configure it this way if the policy genuinely suits every page in the chain.
 
-Không dùng đoạn config minh họa để thay thế một `SecurityFilterChain` production đã có authentication, CSRF, CORS, session và thứ tự matcher riêng. Hãy **bổ sung đúng phần `.headers(...)`** vào chain hiện có. Header writer chỉ quản lý header; nó không thay các filter xác thực hay CSRF.
+Do not use this illustrative config to replace a production `SecurityFilterChain` that already has authentication, CSRF, CORS, sessions, and custom matcher order. **Add only the `.headers(...)` section** to the existing chain. A header writer only manages headers; it does not replace authentication or CSRF filters.
 
-### 4.2. Tách việc thêm header khỏi việc thay một header mặc định
+### 4.2. Separating Adding a Header from Replacing a Default Header
 
-Đoạn trên **bổ sung** `Permissions-Policy`. Các writer mặc định đang bật như `ContentTypeOptionsHeaderWriter` và `FrameOptionsHeaderWriter` vẫn được Spring Security quản lý; `addHeaderWriter(...)` không tự yêu cầu bỏ các writer mặc định.
+The snippet above **adds** `Permissions-Policy`. Enabled default writers such as `ContentTypeOptionsHeaderWriter` and `FrameOptionsHeaderWriter` remain managed by Spring Security; `addHeaderWriter(...)` does not automatically drop default writers.
 
-Đừng nhầm với kiểu cấu hình:
+Do not confuse this with configurations like:
 
 ```java
-// KHÔNG dùng để chỉ thêm một header mới.
+// DO NOT use just to add one new header.
 http.headers(headers -> headers.disable());
 ```
 
-Tắt toàn bộ headers là thay đổi rộng. Nếu chỉ cần đổi `X-Frame-Options: DENY` sang `SAMEORIGIN`, hãy dùng:
+Disabling all headers is a broad change. If you only need to change `X-Frame-Options: DENY` to `SAMEORIGIN`, use:
 
 ```java
 http.headers(headers -> headers
     .frameOptions(frame -> frame.sameOrigin()));
 ```
 
-Tương tự, nếu cần HSTS thời hạn cụ thể hoặc CSP cho trang, ưu tiên DSL chuyên biệt để không có hai writer cùng phát một header.
+Similarly, if you need a specific HSTS max-age or page CSP, prefer the dedicated DSL so two writers do not emit the same header.
 
-### 4.3. Chỉ áp static header trên `/admin/**`
+### 4.3. Applying a Static Header Only to `/admin/**`
 
-Nếu `Permissions-Policy` trên chỉ phù hợp với các **document HTML của khu vực admin**, một matcher sẽ giới hạn nơi writer hoạt động. Với các phiên bản Spring Security 6.x còn hỗ trợ `AntPathRequestMatcher`:
+If the `Permissions-Policy` above only belongs on **HTML documents in the admin area**, a matcher limits where the writer runs. On Spring Security 6.x versions still supporting `AntPathRequestMatcher`:
 
 ```java
 import org.springframework.security.web.header.HeaderWriter;
@@ -230,7 +230,7 @@ import org.springframework.security.web.header.writers.StaticHeadersWriter;
 import org.springframework.security.web.header.writers.DelegatingRequestMatcherHeaderWriter;
 import org.springframework.security.web.util.matcher.AntPathRequestMatcher;
 
-// Đoạn bên trong phương thức cấu hình HttpSecurity:
+// Snippet inside the HttpSecurity configuration method:
 HeaderWriter restrictedPolicy = new StaticHeadersWriter(
     "Permissions-Policy",
     "camera=(), microphone=(), geolocation=()"
@@ -243,13 +243,13 @@ http.headers(headers -> headers
 );
 ```
 
-`DelegatingRequestMatcherHeaderWriter` chỉ gọi writer được ủy quyền nếu `RequestMatcher` khớp request. `AntPathRequestMatcher` bị deprecated ở một số bản Spring Security mới; dự án mới nên kiểm tra cách dùng `PathPatternRequestMatcher` hoặc matcher tương ứng với phiên bản đang sử dụng. Đừng sao chép import từ một phiên bản khác mà không kiểm tra dependency.
+`DelegatingRequestMatcherHeaderWriter` invokes the delegated writer only if the `RequestMatcher` matches the request. `AntPathRequestMatcher` is deprecated in some newer Spring Security releases; new projects should check `PathPatternRequestMatcher` or the matcher appropriate for their version. Never copy imports from another version without verifying dependencies.
 
-**Giới hạn quan trọng:** trình duyệt áp `Permissions-Policy` chủ yếu trong ngữ cảnh **document** nhận policy. Nếu giao diện admin được tải tại `/index.html` rồi JavaScript mới gọi `/admin/api/**`, việc chỉ phát policy ở API response không tự áp policy mong muốn cho document ở `/index.html`. Matcher phải nhắm đúng **URL của tài liệu được browser tải**, kể cả sau khi proxy rewrite URL. Đây là lý do cần kiểm thử bằng trình duyệt, không chỉ dựa vào một API endpoint.
+**Important limitation:** browsers enforce `Permissions-Policy` primarily in the context of the **document** receiving the policy. If the admin UI loads at `/index.html` and JavaScript subsequently calls `/admin/api/**`, emitting the policy only on API responses does not automatically apply the desired policy to the `/index.html` document. The matcher must target **the URL of the document loaded by the browser**, even after proxy URL rewrites. This is why browser testing is essential rather than relying solely on an API endpoint check.
 
-### 4.4. Khi cần đúng một nhóm response có `Cross-Origin-Resource-Policy`
+### 4.4. When Only One Group of Responses Needs `Cross-Origin-Resource-Policy`
 
-Một ví dụ khác là chỉ cho phép tài nguyên nhạy cảm ở `/reports/**` được tải trong ngữ cảnh cùng origin:
+Another example is allowing sensitive resources under `/reports/**` to be loaded only in same-origin contexts:
 
 ```java
 HeaderWriter reportPolicy = new StaticHeadersWriter(
@@ -263,11 +263,11 @@ http.headers(headers -> headers
 );
 ```
 
-Policy này tác động đến các tình huống nạp tài nguyên liên origin mà trình duyệt hỗ trợ CORP; nó không thay CORS hoặc authorization. Chỉ áp khi tài nguyên report thực sự không cần nhúng hoặc chia sẻ trong luồng bên thứ ba. Nếu đặt trên ảnh hoặc font dùng công khai, tích hợp CDN/cross-origin có thể hỏng.
+This policy affects cross-origin resource loading scenarios where browsers support CORP; it does not replace CORS or authorization. Apply it only when report resources truly do not need third-party embedding or sharing. Placing it on public images or fonts can break CDN/cross-origin integrations.
 
 ## 5. Reactive: `StaticServerHttpHeadersWriter`
 
-WebFlux sử dụng `ServerHttpSecurity`, `SecurityWebFilterChain`, `HttpHeaderWriterWebFilter` và hợp đồng:
+WebFlux uses `ServerHttpSecurity`, `SecurityWebFilterChain`, `HttpHeaderWriterWebFilter`, and the contract:
 
 ```java
 package org.springframework.security.web.server.header;
@@ -280,9 +280,9 @@ public interface ServerHttpHeadersWriter {
 }
 ```
 
-Writer nhận một `ServerWebExchange` thay vì `HttpServletRequest`/`HttpServletResponse`. `Mono<Void>` biểu diễn công việc ghi header như một publisher được framework phối hợp trong vòng đời response. Các ứng dụng Reactive không thể dùng trực tiếp `StaticHeadersWriter` Servlet vì hai giao diện có chữ ký khác nhau.
+The writer receives a `ServerWebExchange` instead of `HttpServletRequest`/`HttpServletResponse`. `Mono<Void>` represents the header-writing task as a publisher coordinated by the framework within the response lifecycle. Reactive apps cannot directly use Servlet's `StaticHeadersWriter` because the two interfaces have different signatures.
 
-### 5.1. Thêm header tĩnh trên WebFlux
+### 5.1. Adding a Static Header on WebFlux
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -317,13 +317,13 @@ public class ReactiveStaticHeadersConfig {
 }
 ```
 
-`StaticServerHttpHeadersWriter` đóng vai trò tương đương static writer Servlet. Nếu không có matcher riêng, writer áp cho mọi request thuộc Reactive security chain. Chính sách được ghi vào `ServerHttpResponse` khi framework xử lý request, không phải vào một response dùng chung lúc ứng dụng khởi động.
+`StaticServerHttpHeadersWriter` serves the equivalent role of the Servlet static writer. Without its own matcher, the writer applies to every request in the Reactive security chain. The policy is written to `ServerHttpResponse` when the framework processes a request, not to a shared response at application startup.
 
-Nếu hệ thống đã có `SecurityWebFilterChain` với route, phân quyền, CSRF/CORS hoặc cơ chế đăng nhập riêng, hãy thêm writer vào **chain hiện hữu** thay vì tạo một chain cạnh tranh.
+If the system already has a `SecurityWebFilterChain` with routes, authorization, CSRF/CORS, or custom login rules, add the writer to the **existing chain** rather than creating a competing chain.
 
-### 5.2. Chỉ áp trên path cụ thể bằng `ServerWebExchangeMatcher`
+### 5.2. Applying Only to Specific Paths via `ServerWebExchangeMatcher`
 
-Một cách tách rõ điều kiện và thao tác ghi là viết adapter:
+A clean way to separate the condition from the write action is an adapter:
 
 ```java
 import org.springframework.security.web.server.header.ServerHttpHeadersWriter;
@@ -352,16 +352,16 @@ public final class MatchedServerHeadersWriter implements ServerHttpHeadersWriter
 }
 ```
 
-Với một request không khớp, adapter trả `Mono.empty()` và không thêm header đó. Không tự gọi `subscribe()` trong writer: nó tách thao tác khỏi pipeline và có thể làm header được ghi quá muộn.
+For a non-matching request, the adapter returns `Mono.empty()` without adding that header. Never manually call `subscribe()` inside a writer: it detaches the action from the pipeline and can cause headers to be written too late.
 
-Đăng ký adapter trong `ServerHttpSecurity`:
+Registering the adapter in `ServerHttpSecurity`:
 
 ```java
 import org.springframework.security.web.server.header.ServerHttpHeadersWriter;
 import org.springframework.security.web.server.header.StaticServerHttpHeadersWriter;
 import org.springframework.security.web.server.util.matcher.PathPatternParserServerWebExchangeMatcher;
 
-// Đoạn chèn vào phương thức đang cấu hình ServerHttpSecurity:
+// Snippet inserted inside the method configuring ServerHttpSecurity:
 ServerHttpHeadersWriter policyForAdmin = new MatchedServerHeadersWriter(
     new PathPatternParserServerWebExchangeMatcher("/admin/**"),
     new StaticServerHttpHeadersWriter(
@@ -372,24 +372,24 @@ ServerHttpHeadersWriter policyForAdmin = new MatchedServerHeadersWriter(
 http.headers(headers -> headers.addHeaderWriter(policyForAdmin));
 ```
 
-Đây là **đoạn code cần đặt trong một method cấu hình**, không phải một class Java có thể biên dịch độc lập. Pattern phải khớp request mà WebFlux thực sự thấy, đặc biệt nếu gateway rewrite path. Nếu cả security chain không khớp request, writer cũng không được gọi. Khi phiên bản đã có writer/matcher chuyên biệt đáp ứng cùng nhu cầu, có thể ưu tiên API đó thay cho adapter minh họa.
+This is a **code snippet to place inside a configuration method**, not a standalone compilable Java class. The pattern must match the request WebFlux actually sees, especially if a gateway rewrites paths. If the entire security chain does not match the request, the writer is never called either. When your version provides a built-in specialized writer/matcher meeting the same requirement, prefer that API over the illustrative adapter.
 
-### 5.3. Tại sao không đặt header trong `doFinally`?
+### 5.3. Why Not Set Headers in `doFinally`?
 
 ```java
-// ANTI-PATTERN: response có thể đã commit khi callback này chạy.
+// ANTI-PATTERN: response may already be committed when this callback runs.
 return chain.filter(exchange)
     .doFinally(signal -> exchange.getResponse().getHeaders()
         .set("Permissions-Policy", "camera=()"));
 ```
 
-Với stream hoặc response đã được commit, thay đổi trong `doFinally` có thể không tới client. `HttpHeaderWriterWebFilter` có cơ chế ghi header theo vòng đời response để tránh lỗi thông dụng này. Nếu viết một WebFilter riêng, cần hiểu `ServerHttpResponse.beforeCommit(...)`; thông thường cấu hình bằng `ServerHttpSecurity.headers(...)` đơn giản hơn.
+With streams or already-committed responses, edits inside `doFinally` may never reach the client. `HttpHeaderWriterWebFilter` ties header writing to the response lifecycle to avoid this common mistake. When writing a custom WebFilter, understand `ServerHttpResponse.beforeCommit(...)`; normally configuring via `ServerHttpSecurity.headers(...)` is simpler.
 
-## 6. Cách kiểm tra writer đơn lẻ
+## 6. How to Test a Single Writer
 
-Trước khi kiểm tra toàn bộ security chain, có thể kiểm thử static writer để xác minh tên/giá trị header.
+Before testing the full security chain, you can unit test a static writer to verify the header name/value.
 
-### 6.1. Unit test Servlet với `MockHttpServletResponse`
+### 6.1. Servlet Unit Test with `MockHttpServletResponse`
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -419,9 +419,9 @@ class ServletStaticHeadersWriterTest {
 }
 ```
 
-`MockHttpServletRequest` và `MockHttpServletResponse` thuộc `spring-test`. Test này kiểm tra writer, **chưa chứng minh** security chain, matcher hoặc proxy gọi writer đúng nơi.
+`MockHttpServletRequest` and `MockHttpServletResponse` belong to `spring-test`. This test checks the writer, **without proving** that the security chain, matcher, or proxy calls the writer in the right place.
 
-### 6.2. Unit test Reactive với `MockServerWebExchange`
+### 6.2. Reactive Unit Test with `MockServerWebExchange`
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -454,11 +454,11 @@ class ReactiveStaticHeadersWriterTest {
 }
 ```
 
-`StepVerifier` thuộc `reactor-test`. Test xác minh publisher hoàn tất và response mock có header, chưa mô phỏng TLS/gateway hoặc hành vi trình duyệt.
+`StepVerifier` belongs to `reactor-test`. This test confirms the publisher completes and the mock response carries the header, without simulating TLS/gateways or browser behavior.
 
-### 6.3. Unit test cho adapter matcher Reactive
+### 6.3. Unit Test for the Reactive Matcher Adapter
 
-Giả định đã xây dựng `MatchedServerHeadersWriter` ở mục 5:
+Assuming `MatchedServerHeadersWriter` was built in section 5:
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -497,13 +497,13 @@ class MatchedHeadersWriterTest {
 }
 ```
 
-Kiểm tra cả **đường dẫn được phép áp dụng** và **đường dẫn không được phép** rất quan trọng. Một cấu hình matcher sai có thể làm header thừa xuất hiện trên trang tích hợp bên thứ ba, dù test “header có mặt” vẫn thành công.
+Testing both **allowed paths** and **disallowed paths** is crucial. A misconfigured matcher can leak extra headers onto third-party integrated pages even though a "header is present" test passes.
 
-## 7. Kiểm thử trên toàn bộ Servlet/Reactive security chain
+## 7. Testing on the Full Servlet/Reactive Security Chain
 
-Writer đơn lẻ hoạt động chưa chứng minh nó đã được đăng ký hoặc chạy trên endpoint mong muốn. Cần integration test qua security chain.
+A passing unit test on a single writer does not prove it is registered or runs on the intended endpoints. You need integration tests through the security chain.
 
-### 7.1. Một route minh họa cho Servlet
+### 7.1. Sample Routes for Servlet
 
 ```java
 import org.springframework.web.bind.annotation.GetMapping;
@@ -514,21 +514,21 @@ class AdminDocumentController {
 
     @GetMapping("/admin/dashboard")
     String dashboard() {
-        return "Trang quản trị thử nghiệm";
+        return "Test admin page";
     }
 
     @GetMapping("/public/info")
     String publicInfo() {
-        return "Thông tin công khai";
+        return "Public information";
     }
 }
 ```
 
-Trong ứng dụng thực, trang HTML có thể được render bằng template; các endpoint trên giúp kiểm tra routing/filter. Nếu `Permissions-Policy` chỉ cần cho HTML document, hãy bổ sung điều kiện response/document phù hợp trong thiết kế hoặc bảo đảm matcher trúng đúng URL HTML; API trả text không tự mang ý nghĩa kiểm soát quyền của document khác.
+In a real app, HTML pages may be rendered by templates; the endpoints above help test routing/filtering. If `Permissions-Policy` is only needed for HTML documents, add appropriate response/document checks in your design or make sure the matcher targets the exact HTML URL; a plain text API does not automatically govern permissions of another document.
 
-### 7.2. MockMvc: header mới và mặc định cùng tồn tại
+### 7.2. MockMvc: New Header and Defaults Coexist
 
-Ví dụ sau giả định ứng dụng Servlet sử dụng cấu hình **không có matcher riêng cho static writer** tại mục 4.1. `spring-security-test` được dùng để tạo authentication giả lập:
+The example below assumes the Servlet app uses the configuration **without a separate static-writer matcher** from section 4.1. `spring-security-test` provides mock authentication:
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -564,9 +564,9 @@ class ServletStaticHeaderIntegrationTest {
 }
 ```
 
-Giả định các header `nosniff`, frame options và HSTS chưa bị app tùy chỉnh. Nếu security chain thực dùng khác, phải cập nhật expected values theo **hợp đồng bảo mật** đã chọn. `secure(true)` mô phỏng request HTTPS ở MockMvc, không xác minh chứng chỉ/TLS thật. Package test trong một số đời Spring Boot mới có thể khác; hãy đối chiếu phiên bản thực.
+This assumes `nosniff`, frame options, and HSTS have not been customized by the app. If the real security chain differs, update expected values per your chosen **security contract**. `secure(true)` simulates an HTTPS request in MockMvc without verifying real certificates/TLS. Test packages in newer Spring Boot versions may differ; verify against your actual version.
 
-Với cấu hình matcher `/admin/**` ở mục 4.3, cần thêm test cho `/public/info`:
+With the `/admin/**` matcher configuration from section 4.3, add a test for `/public/info`:
 
 ```java
 @Test
@@ -578,11 +578,11 @@ void publicPathDoesNotReceiveAdminOnlyPolicy() throws Exception {
 }
 ```
 
-Đoạn này là **phần mở rộng của test class**, giả định đã cấu hình writer theo matcher và import các matcher test như ở trên. Nếu gateway thêm `Permissions-Policy` ở mọi response public, test backend có thể pass nhưng header cuối từ gateway vẫn khác; cần quan sát ở deployment.
+This is an **extension of the test class**, assuming the matcher-scoped writer is configured and test matchers are imported as above. If a gateway injects `Permissions-Policy` on all public responses, backend tests may pass while final headers from the gateway differ; inspect in the deployed environment.
 
-### 7.3. WebTestClient: xác minh Reactive chain
+### 7.3. WebTestClient: Verifying the Reactive Chain
 
-Trong WebFlux, dùng `WebTestClient` cho endpoint đi qua `SecurityWebFilterChain`. Giả sử route `/admin/dashboard` có handler trả `200`, `spring-security-test` cung cấp `@WithMockUser` và writer đang được thêm vào chain:
+In WebFlux, use `WebTestClient` on an endpoint passing through `SecurityWebFilterChain`. Assuming `/admin/dashboard` returns `200`, `spring-security-test` provides `@WithMockUser`, and the writer is added to the chain:
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -612,149 +612,149 @@ class ReactiveStaticHeaderIntegrationTest {
 }
 ```
 
-Để test matcher Reactive mục 5.2, viết thêm một test cho `/public/info` và xác nhận `Permissions-Policy` **không có** nếu policy không đến từ nguồn khác. Với HSTS cần test request được nhận diện là HTTPS hoặc deployment HTTPS thực, bởi WebTestClient mock HTTP có thể không tạo HSTS.
+To test the Reactive matcher from section 5.2, add a test for `/public/info` asserting `Permissions-Policy` is **absent** unless supplied elsewhere. For HSTS, test a request recognized as HTTPS or a real HTTPS deployment, since mocked HTTP `WebTestClient` requests may not emit HSTS.
 
-## 8. Kiểm chứng trên HTTP response và trình duyệt
+## 8. Verification on HTTP Responses and Browsers
 
-### 8.1. Kiểm tra response bên ngoài
+### 8.1. Inspecting External Responses
 
 ```bash
 curl -sS -D - -o /dev/null https://app.example.test/admin/dashboard
 curl -sS -D - -o /dev/null https://app.example.test/public/info
 ```
 
-Với Windows PowerShell, có thể dùng `curl.exe` và `-o NUL`. Nếu endpoint cần đăng nhập, hãy kiểm tra bằng phiên thử nghiệm hợp lệ hoặc chọn một endpoint công khai cùng chính sách để quan sát. Không ghi cookie/token thật vào tài liệu hoặc command chia sẻ. Khi không đăng nhập, server có thể trả `302`/`401`; response đó vẫn hữu ích để kiểm tra writer, nhưng cần phân biệt policy trên login page với document admin thực.
+With Windows PowerShell, use `curl.exe` and `-o NUL`. If the endpoint requires login, test using a valid test session or pick a public endpoint sharing the same policy to observe. Never put real cookies/tokens in shared docs or commands. When unauthenticated, the server may return `302`/`401`; that response is still useful for checking writers, but distinguish the login page's policy from the actual admin document.
 
-Dùng `curl -i` hoặc `curl -D -` để đọc tên và giá trị header cuối cùng. Đừng dùng `curl -I`/`HEAD` để kết luận tuyệt đối về `GET` nếu proxy/controller xử lý hai method khác nhau.
+Use `curl -i` or `curl -D -` to inspect final header names and values. Do not use `curl -I`/`HEAD` to make absolute conclusions about `GET` if a proxy/controller treats the two methods differently.
 
-### 8.2. Kiểm tra trong browser
+### 8.2. Inspecting in the Browser
 
-Mở **Developer Tools → Network**, tải lại document ở `/admin/**` và chọn response HTML. Kiểm tra `Permissions-Policy` trong **Response Headers**. Tại tab **Console**, thử tính năng liên quan trong môi trường được phép; trình duyệt hỗ trợ policy có thể báo rằng camera/micro/geolocation không được phép theo document policy.
+Open **Developer Tools → Network**, reload the document under `/admin/**`, and select the HTML response. Check `Permissions-Policy` in **Response Headers**. In the **Console** tab, test the relevant feature in an allowed environment; supporting browsers may report that camera/microphone/geolocation are blocked by document policy.
 
-**Cần kiểm tra chính document:** nếu frontend là SPA luôn tải HTML ở `/index.html`, còn các call `/admin/**` chỉ trả JSON, thì chính sách ở các API JSON không thay chính sách của document `/index.html`. Định vị đúng response sở hữu trang để cấu hình matcher.
+**Verify the actual document:** if the frontend is an SPA that always loads HTML at `/index.html` while `/admin/**` calls only return JSON, policies on JSON APIs do not change the policy on `/index.html`. Locate the exact response owning the document before configuring the matcher.
 
-Đối với `Cross-Origin-Resource-Policy`, kiểm tra tài nguyên được tải bởi trang có origin khác khi thiết kế yêu cầu; nếu browser chặn một ảnh, font hoặc file hợp lệ, cần xem header của **resource response** và CORS/CORP liên quan. `curl` chỉ xác minh server gửi giá trị, không thay được thử nghiệm browser.
+For `Cross-Origin-Resource-Policy`, test resources loaded by a cross-origin page when required by design; if the browser blocks a valid image, font, or file, inspect the **resource response** headers and related CORS/CORP settings. `curl` only verifies what the server sends and cannot replace browser testing.
 
-### 8.3. Các response phải thử
+### 8.3. Responses to Test
 
-| Tình huống | Cần kiểm chứng |
+| Scenario | What to verify |
 | --- | --- |
-| HTML document `200` | Header mới đúng tên/giá trị, mặc định khác vẫn còn. |
-| `302` redirect hoặc `401` chưa đăng nhập | Header trên response redirect và response đích; chain nào tạo từng response. |
-| `403` do authorization hoặc CSRF | Writer có được thực thi trên lỗi từ security chain hay không. |
-| `404`/`500` | Response do app, container hay proxy tạo; có chạy đúng chain không. |
-| HTTP so với HTTPS | HSTS trên HTTPS phù hợp; không nhầm thiếu HSTS trên HTTP là lỗi writer tĩnh. |
-| Static asset hoặc response từ CDN | Header do ứng dụng hay CDN phát; tránh giá trị sai phạm vi. |
-| Streaming/SSE | Header phải đến client trước chunk/event đầu tiên. |
-| Nhiều security chain | Mỗi URL được xử lý bởi đúng chain và writer được giới hạn. |
+| `200` HTML document | New header has exact name/value; other defaults remain. |
+| `302` redirect or `401` unauthenticated | Headers on both redirect response and target response; which chain produced each. |
+| `403` from authorization or CSRF | Whether writers execute on security-chain errors. |
+| `404`/`500` | Whether response comes from app, container, or proxy; whether it runs through the right chain. |
+| HTTP vs. HTTPS | HSTS appropriate on HTTPS; do not mistake missing HSTS on HTTP for a static writer bug. |
+| Static assets or CDN responses | Whether app or CDN emits headers; avoid mis-scoped values. |
+| Streaming/SSE | Headers must reach the client before the first chunk/event. |
+| Multiple security chains | Each URL handled by the right chain and scoped writer. |
 
-## 9. Tránh duplicate writer và xung đột policy
+## 9. Avoiding Duplicate Writers and Policy Conflicts
 
-Một static writer có thể rất dễ sử dụng, nhưng chính vì nó ghi chuỗi cố định nên dễ đụng với writer mặc định hoặc tầng HTTP khác.
+A static writer is very easy to use, yet precisely because it writes a fixed string, it can easily collide with default writers or other HTTP layers.
 
 ```mermaid
 flowchart LR
     A[Spring Security defaults] --> D[Backend response]
-    B[Static writer của ứng dụng] --> D
+    B[Application static writer] --> D
     C[Controller / custom filter] --> D
     D --> E[Proxy / CDN]
-    F[Policy tại proxy] --> E
-    E --> G[Headers browser nhận]
+    F[Policy at proxy] --> E
+    E --> G[Headers received by browser]
 ```
 
-### 9.1. Không dùng static writer để sửa một header đã có writer chuyên biệt
+### 9.1. Do Not Use a Static Writer to Change a Header That Already Has a Dedicated Writer
 
-Ví dụ dễ gây lỗi:
+Error-prone example:
 
 ```java
-// ANTI-PATTERN: thêm writer cùng tên với writer mặc định.
+// ANTI-PATTERN: adding a writer with the same name as a default writer.
 http.headers(headers -> headers
     .addHeaderWriter(new StaticHeadersWriter(
         "X-Frame-Options", "SAMEORIGIN")));
 ```
 
-Nếu framework đã có `FrameOptionsHeaderWriter` phát `DENY`, kết quả có thể phụ thuộc vào thứ tự ghi hoặc thêm nhiều giá trị. Để thay policy, sử dụng DSL:
+If the framework already has `FrameOptionsHeaderWriter` emitting `DENY`, the outcome can depend on write order or emit multiple values. To change the policy, use the DSL:
 
 ```java
 http.headers(headers -> headers
     .frameOptions(frame -> frame.sameOrigin()));
 ```
 
-Nếu app cũng phát `Content-Security-Policy: frame-ancestors 'none'`, browser vẫn có thể chặn iframe dù `X-Frame-Options` đã là `SAMEORIGIN`. Cần thiết kế hai policy nhất quán. Đừng dùng static writer thứ hai để cố “ghi đè” CSP đã cưỡng chế; nhiều CSP có thể được browser áp dụng đồng thời.
+If the app also emits `Content-Security-Policy: frame-ancestors 'none'`, the browser can still block the iframe even after `X-Frame-Options` is `SAMEORIGIN`. Design both policies consistently. Never use a second static writer to try to "override" an already-enforced CSP; browsers can enforce multiple CSPs simultaneously.
 
-### 9.2. `setHeader`, `addHeader` và giá trị trùng lặp
+### 9.2. `setHeader`, `addHeader`, and Duplicate Values
 
-Trong Servlet, `setHeader(name, value)` thay các giá trị hiện có cho tên header, còn `addHeader(name, value)` thêm giá trị. Trong Reactive, `HttpHeaders.set(...)` và `add(...)` có ý nghĩa tương tự. Nhưng **không nên dựa vào thứ tự nhiều writer để đạt một policy bảo mật**: container, proxy và trình duyệt có thể xử lý header lặp khác nhau tùy ngữ nghĩa header.
+In Servlet, `setHeader(name, value)` replaces existing values for a header name, whereas `addHeader(name, value)` appends a value. In Reactive, `HttpHeaders.set(...)` and `add(...)` behave similarly. However, **you should never rely on ordering multiple writers to achieve a security policy**: containers, proxies, and browsers can handle repeated headers differently depending on header semantics.
 
-Ví dụ nếu một proxy thêm `Permissions-Policy: camera=(self)` trong khi backend đã phát `camera=()`, browser có thể nhận nhiều policy với ý nghĩa không như mong muốn. Giải pháp là xác định **một lớp chịu trách nhiệm** cho policy hoặc có quy ước hợp nhất rõ ràng, rồi xác minh response public.
+For instance, if a proxy adds `Permissions-Policy: camera=(self)` while the backend already emits `camera=()`, the browser may receive conflicting policies with unintended effects. The fix is establishing **one responsible layer** for the policy or a clear merging convention, then verifying the public response.
 
-### 9.3. Một giá trị tĩnh không có nghĩa bất biến theo thời gian triển khai
+### 9.3. A Static Value Is Not Immutable Over Deployment Time
 
-Policy có thể tĩnh **trong một phiên bản deploy** nhưng thay đổi khi yêu cầu ứng dụng thay đổi. Ví dụ một công cụ họp nội bộ được thêm khả năng video; `Permissions-Policy: camera=()` trên document của công cụ họp sẽ chặn chức năng mới trên browser hỗ trợ. Phải cập nhật chính sách, test và tài liệu triển khai cùng với chức năng mới.
+A policy may be static **within a single deployment version** yet change as application requirements evolve. For instance, an internal meeting tool gains video support; leaving `Permissions-Policy: camera=()` on the meeting tool's document will break the new feature in supporting browsers. Update policies, tests, and deployment docs alongside the new feature.
 
-Vì vậy, hãy đặt policy ở một nơi dễ tìm, đặt tên biến có ý nghĩa và tránh nhiều chuỗi giá trị bị sao chép ở controller, security config và gateway.
+Keep policies in an easy-to-find location, name constants meaningfully, and avoid duplicating string literals across controllers, security configs, and gateways.
 
-## 10. Tương tác với CSRF, CORS, HSTS, session và firewall
+## 10. Interactions with CSRF, CORS, HSTS, Sessions, and the Firewall
 
-Static header writer giải quyết việc **phát một header**. Nó không đảm nhiệm các cơ chế phòng vệ khác.
+A static header writer solves **emitting a header**. It does not handle other defense mechanisms.
 
-| Cơ chế | Thành phần/chính sách liên quan | Khi điều tra cần lưu ý |
+| Mechanism | Related components/policies | Watch out when investigating |
 | --- | --- | --- |
-| CORS | Cấu hình CORS, preflight `OPTIONS` và `Access-Control-*` | Không dùng static writer `Access-Control-Allow-Origin` tùy tiện khi có credential. |
-| CSRF | `CsrfFilter`/`CsrfWebFilter` và token | POST thiếu token vẫn có thể `403` dù security headers đầy đủ. |
-| HSTS | Writer/DSL HSTS chuyên biệt và HTTPS | Header cần điều kiện secure, đúng `max-age` và phạm vi subdomain. |
-| CSP | CSP writer/DSL, nonce/hash và nguồn tài nguyên | CSP tĩnh phù hợp một số trang; nonce của script phải đổi mỗi response. |
-| Session/cookie | `Set-Cookie`, `Secure`, `HttpOnly`, `SameSite` và session management | Cookie có vòng đời riêng; không phát session token bằng static writer. |
-| HTTP firewall | Request validation và đường đi filter chain | Request bị từ chối quá sớm có thể không nhận header từ writer thông thường. |
-| Authentication/authorization | Các security filters và access rules | Có header không chứng minh người dùng có quyền truy cập trang. |
-| Cache | `Cache-Control`, `Pragma`, `Expires` | Không áp một cache policy tĩnh cho cả dữ liệu cá nhân và asset công khai nếu mục tiêu khác nhau. |
+| CORS | CORS configuration, `OPTIONS` preflight, and `Access-Control-*` | Never use a static `Access-Control-Allow-Origin` writer arbitrarily when credentials are involved. |
+| CSRF | `CsrfFilter`/`CsrfWebFilter` and tokens | A POST missing a token still returns `403` despite full security headers. |
+| HSTS | Dedicated HSTS writer/DSL and HTTPS | Header requires secure flag, accurate `max-age`, and proper subdomain scope. |
+| CSP | CSP writer/DSL, nonces/hashes, and resource origins | Static CSP fits some pages; script nonces must rotate on every response. |
+| Session/cookie | `Set-Cookie`, `Secure`, `HttpOnly`, `SameSite`, and session management | Cookies have their own lifecycle; never issue session tokens via a static writer. |
+| HTTP firewall | Request validation and filter chain traversal | Requests rejected early may not receive headers from normal writers. |
+| Authentication/authorization | Security filters and access rules | Header presence does not prove the user is authorized to access the page. |
+| Caching | `Cache-Control`, `Pragma`, `Expires` | Do not apply one static cache policy to both personal data and public assets if goals differ. |
 
-**Ví dụ CORS:** frontend tại `https://frontend.example.test` gọi API có cookie ở `https://api.example.test`. Nếu server phát `Access-Control-Allow-Origin: *` bằng static writer và `Access-Control-Allow-Credentials: true`, browser không chấp nhận cấu hình credential CORS đó. Hãy cấu hình allowlist origin, method, header và preflight bằng cơ chế CORS chuẩn.
+**CORS example:** a frontend at `https://frontend.example.test` calls a cookie-authenticated API at `https://api.example.test`. If the server emits `Access-Control-Allow-Origin: *` via a static writer alongside `Access-Control-Allow-Credentials: true`, browsers reject that credentialed CORS configuration. Configure origin allowlists, methods, headers, and preflight handling via the standard CORS mechanism.
 
-**Ví dụ CSRF:** form POST thiếu CSRF token trả `403`. Nếu `Permissions-Policy` vẫn có mặt trong response, static writer đang hoạt động nhưng nó không liên quan đến quyết định từ chối POST. Kiểm tra CSRF/session thay vì sửa Permissions-Policy.
+**CSRF example:** a form POST missing a CSRF token returns `403`. If `Permissions-Policy` is still present in the response, the static writer is working, and it is unrelated to the POST rejection. Check CSRF/session rather than editing `Permissions-Policy`.
 
-## 11. Chẩn đoán lỗi khi đưa vào thực tế
+## 11. Troubleshooting in Practice
 
-| Triệu chứng | Khả năng cần kiểm tra | Cách xử lý |
+| Symptom | Likely causes to check | Resolution |
 | --- | --- | --- |
-| Tạo `new StaticHeadersWriter(...)` nhưng response thiếu header | Chưa đăng ký bằng `addHeaderWriter(...)` hoặc chain không khớp | Đăng ký vào chain xử lý URL; thử bằng MockMvc. |
-| Writer chạy trên mọi URL dù chỉ muốn `/admin/**` | Thiếu matcher hoặc phạm vi chain quá rộng | Dùng `DelegatingRequestMatcherHeaderWriter` hoặc chain/path matching phù hợp. |
-| WebFlux writer không xuất hiện | Dùng nhầm class Servlet, chưa thêm vào `ServerHttpSecurity.headers(...)` | Dùng `StaticServerHttpHeadersWriter` và kiểm tra `SecurityWebFilterChain`. |
-| Header có ở API nhưng document HTML không bị giới hạn tính năng | Writer áp trên API JSON thay vì response của document | Chuyển matcher đến document URL, thử trong browser. |
-| `X-Frame-Options` có hai giá trị | Static writer trùng writer mặc định hoặc proxy thêm | Dùng DSL `frameOptions(...)`; truy nguồn header. |
-| `Content-Security-Policy` có nhiều policy khiến script vẫn bị chặn | Backend và proxy cùng cưỡng chế CSP | Thiết kế một policy nhất quán; nhớ nhiều CSP có thể cùng hiệu lực. |
-| Mặc định `nosniff`/HSTS biến mất sau khi thêm header | Vô tình tắt `headers(...)` hoặc chain thay đổi | Giữ default writers, chỉ bổ sung writer; test regression. |
-| HSTS thiếu trên backend HTTP | Request không được nhận diện secure; TLS terminate ở gateway | Kiểm tra HTTPS public, trusted forwarding và nơi phát HSTS. |
-| Browser báo lỗi camera dù app đã xin quyền người dùng | `Permissions-Policy: camera=()` vẫn đang chặn document | Đánh giá lại yêu cầu tính năng và scope policy. |
-| Static CORP làm hỏng tài nguyên dùng bởi đối tác | `same-origin` áp quá rộng | Chỉ định matcher đúng tài nguyên thực sự cần hạn chế. |
-| Response khác giữa local và production | Proxy/CDN ghi đè, deploy khác version, route khác chain | So backend và response public, tra dependency runtime. |
-| Handler đã flush/stream trước khi filter tự ghi | Ghi header quá muộn | Sử dụng header writer trong security chain hoặc beforeCommit đúng thời điểm. |
-| Header thiếu trên response lỗi từ gateway | Gateway tự tạo lỗi, không qua backend | Cấu hình security headers ở tầng gateway nếu được yêu cầu. |
+| Instantiated `new StaticHeadersWriter(...)` but response lacks header | Not registered via `addHeaderWriter(...)` or chain does not match | Register in the chain handling the URL; verify with MockMvc. |
+| Writer runs on all URLs when only `/admin/**` was intended | Missing matcher or overly broad chain scope | Use `DelegatingRequestMatcherHeaderWriter` or appropriate chain/path matching. |
+| WebFlux writer header never appears | Used Servlet class by mistake, or not added to `ServerHttpSecurity.headers(...)` | Use `StaticServerHttpHeadersWriter` and check `SecurityWebFilterChain`. |
+| Header appears on API but HTML document features remain unrestricted | Writer applies to JSON API instead of the document response | Move matcher to the document URL and test in a browser. |
+| `X-Frame-Options` has two values | Static writer duplicates default writer, or proxy adds one | Use `frameOptions(...)` DSL; trace header emitters. |
+| Multiple `Content-Security-Policy` headers keep scripts blocked | Both backend and proxy enforce CSP | Design one consistent policy; remember multiple CSPs apply cumulatively. |
+| Default `nosniff`/HSTS vanished after adding header | Accidentally disabled `headers(...)` or matched a different chain | Keep default writers, only add the new writer, and run regression tests. |
+| HSTS missing on HTTP backend | Request not recognized as secure; TLS terminates at gateway | Check public HTTPS, trusted forwarding, and where HSTS is emitted. |
+| Browser reports camera error even after user granted permission | `Permissions-Policy: camera=()` is still blocking the document | Re-evaluate feature requirements and policy scope. |
+| Static CORP breaks partner-embedded resources | `same-origin` applied too broadly | Scope matcher strictly to resources needing restriction. |
+| Local and production responses differ | Proxy/CDN overwrites, different deployed version, different chain route | Compare backend and public responses; inspect runtime dependencies. |
+| Handler flushed/streamed before custom filter wrote header | Header written too late | Use a security-chain header writer or properly timed `beforeCommit`. |
+| Gateway error responses lack headers | Gateway generated the error without hitting backend | Configure security headers at the gateway layer if required. |
 
-Thứ tự điều tra hữu ích: **request URL/method/scheme → chain phù hợp → writer được đăng ký → matcher → response backend → response qua proxy/CDN → browser Network/Console**. Mỗi bước loại trừ một nhóm nguyên nhân khác nhau.
+Helpful investigation order: **request URL/method/scheme → matching chain → registered writer → matcher → backend response → proxy/CDN response → browser Network/Console**. Each step rules out a distinct class of root causes.
 
-## 12. Thực hành tổng hợp
+## 12. Comprehensive Practice Scenarios
 
-### Tình huống A: giới hạn quyền API trình duyệt cho admin document
+### Scenario A: Restricting Browser API Permissions on Admin Documents
 
-Yêu cầu: trang HTML admin không được dùng camera, microphone, geolocation; trang họp video ở `/meeting/**` phải giữ quyền hoạt động theo thiết kế.
+Requirement: admin HTML pages must not use camera, microphone, or geolocation; video meeting pages at `/meeting/**` must retain functionality by design.
 
-- Dùng static writer với giá trị `camera=(), microphone=(), geolocation=()`.
-- Gắn matcher vào **document URL** thuộc admin.
-- Kiểm thử document admin có header, document meeting không nhận policy này từ writer.
-- Kiểm tra trong browser có hỗ trợ Permissions-Policy và không làm hỏng tính năng meeting.
+- Use a static writer with `camera=(), microphone=(), geolocation=()`.
+- Attach a matcher targeting admin **document URLs**.
+- Verify admin documents carry the header while meeting documents do not receive this policy from the writer.
+- Test in browsers supporting `Permissions-Policy` and confirm meeting features remain intact.
 
-**Kết quả cần hiểu:** chỉ khác nhau về response nhận writer; một API JSON trong khu vực admin không tự kiểm soát document đã tải từ URL khác.
+**Key takeaway:** only responses matched by the writer differ; a JSON API under `/admin` does not control permissions of a document loaded from a different URL.
 
-### Tình huống B: API public cần CORS có credential
+### Scenario B: Public API Needing Credentialed CORS
 
-Yêu cầu: nhiều frontend hợp lệ truy cập API dùng cookie. Nhóm dự án định phát `Access-Control-Allow-Origin: *` bằng static writer.
+Requirement: multiple legitimate frontends access a cookie-based API. The team plans to emit `Access-Control-Allow-Origin: *` using a static writer.
 
-**Phân tích:** không phù hợp. Khi dùng credential, wildcard origin không giải quyết được yêu cầu CORS và preflight; cần cấu hình CORS theo allowlist và chính sách cookie/session. Static writer không tự xác minh `Origin` được phép.
+**Analysis:** unsuitable. When credentials are used, a wildcard origin cannot satisfy CORS and preflight rules; configure CORS with an origin allowlist and align cookie/session policies. A static writer cannot validate allowed `Origin` values.
 
-### Tình huống C: đội vận hành muốn thêm HSTS bằng static writer
+### Scenario C: Ops Team Wants to Add HSTS via Static Writer
 
-Một người đề xuất:
+Someone proposes:
 
 ```java
 new StaticHeadersWriter(
@@ -762,39 +762,39 @@ new StaticHeadersWriter(
     "max-age=31536000; includeSubDomains")
 ```
 
-**Phân tích:** nên ưu tiên HSTS writer/DSL vì điều kiện HTTPS và phạm vi subdomain cần được quản lý rõ. Nếu phát HSTS ở gateway, phải bảo đảm HTTPS public hợp lệ và quản lý nguồn chính sách duy nhất. Đừng gửi HSTS tĩnh trên mọi HTTP response chỉ để “bộ header đầy đủ”.
+**Analysis:** prefer the HSTS writer/DSL because HTTPS conditions and subdomain scope need proper management. If emitting HSTS at the gateway, verify valid public HTTPS and maintain a single policy source. Never send static HSTS on plain HTTP responses just to make the "header list look complete."
 
-### Tình huống D: policy cố định vẫn có thể sai scope
+### Scenario D: A Fixed Policy Can Still Have the Wrong Scope
 
-Header `Cross-Origin-Resource-Policy: same-origin` được áp cho tất cả route. Một thư viện ảnh công khai sử dụng CDN cross-origin bắt đầu bị chặn.
+`Cross-Origin-Resource-Policy: same-origin` is applied to every route. A public image library served via a cross-origin CDN starts failing.
 
-**Phân tích:** giá trị tĩnh không sai về cú pháp; **phạm vi áp dụng sai**. Giới hạn writer theo path tài nguyên cần bảo vệ hoặc thiết kế origin/caching riêng.
+**Analysis:** the static value is not syntactically wrong; **its scope is wrong**. Restrict the writer to paths of resources that genuinely need protection, or design origin/caching separately.
 
-### Tình huống E: writer hoạt động nhưng mặc định biến mất
+### Scenario E: New Writer Works, Default Disappears
 
-Sau khi thêm `Permissions-Policy`, `X-Content-Type-Options: nosniff` không còn.
+After adding `Permissions-Policy`, `X-Content-Type-Options: nosniff` vanishes.
 
-**Phân tích:** kiểm tra chain/matcher và xem có dùng `headers.disable()` hoặc chiến lược bỏ default headers hay không. `addHeaderWriter(...)` bình thường không tự tắt toàn bộ mặc định. Viết test khẳng định cả header mới và các chính sách còn lại.
+**Analysis:** inspect chains/matchers and check whether `headers.disable()` or a defaults-disabling strategy was used. Normal `addHeaderWriter(...)` does not turn off all defaults. Write tests asserting both the new header and the preserved policies.
 
-### Tình huống F: React SPA và URL document
+### Scenario F: React SPA and Document URLs
 
-Ứng dụng chỉ có document `/index.html`, mọi trang admin là client-side route `/admin/dashboard`. Static writer được match trên API `/api/admin/**` nhưng browser vẫn cho trang dùng geolocation.
+The app serves only one document at `/index.html`, and all admin pages are client-side routes under `/admin/dashboard`. A static writer matches `/api/admin/**`, yet the browser still lets the page use geolocation.
 
-**Phân tích:** cần phát Permissions-Policy trên HTTP response của **document tải thật**, có thể là `/index.html`. Client-side route và API URL không nhất thiết là document request. Kiểm tra DevTools Network để tìm tài liệu HTML đúng.
+**Analysis:** `Permissions-Policy` must be emitted on the HTTP response of the **actual loaded document**, which may be `/index.html`. Client-side routes and API URLs are not necessarily document requests. Check DevTools Network to locate the true HTML document request.
 
-## 13. Checklist trước khi hoàn thành cấu hình
+## 13. Checklist Before Finalizing Configuration
 
-1. **Xác định header và mục tiêu:** muốn chặn hành vi nào, browser nào thực thi, path/document/resource nào cần policy.
-2. **Chọn writer đúng stack:** `StaticHeadersWriter` cho Servlet; `StaticServerHttpHeadersWriter` cho WebFlux.
-3. **Ưu tiên API chuyên biệt nếu có:** `frameOptions`, HSTS, CSP, referrer policy và CORS có ngữ nghĩa riêng.
-4. **Xác nhận tính tĩnh:** giá trị không cần nonce, origin động, token/session hay thông tin theo người dùng.
-5. **Giới hạn phạm vi:** nếu chỉ áp cho một phần ứng dụng, dùng matcher đúng URL mà server thấy và đúng response mà browser dùng.
-6. **Giữ mặc định bảo mật:** thêm writer vào chain hiện có, không tắt cả nhóm headers; tránh duplicate writer.
-7. **Kiểm thử ba tầng:** unit test writer, integration test Servlet/WebFlux chain, kiểm tra HTTPS public và trình duyệt.
-8. **Kiểm thử cả không khớp:** xác minh policy không rò sang trang cần camera/iframe/CDN/cross-origin.
-9. **Rà lại các lớp bảo vệ khác:** CSRF, CORS, session/cookie, firewall và authorization phải được cấu hình theo trách nhiệm riêng.
+1. **Identify the header and goal:** which behavior to block, which browsers enforce it, and which paths/documents/resources need the policy.
+2. **Pick the stack-appropriate writer:** `StaticHeadersWriter` for Servlet; `StaticServerHttpHeadersWriter` for WebFlux.
+3. **Prefer specialized APIs when available:** `frameOptions`, HSTS, CSP, referrer policy, and CORS have dedicated semantics.
+4. **Confirm static nature:** the value needs no per-response nonce, dynamic origin, token/session, or per-user data.
+5. **Limit scope:** if applying to part of the app, use a matcher matching the URL the server sees and the response the browser consumes.
+6. **Preserve security defaults:** add the writer to the existing chain without disabling the headers group; avoid duplicate writers.
+7. **Test across three layers:** unit test the writer, integration test the Servlet/WebFlux chain, and check public HTTPS and browsers.
+8. **Test non-matching paths too:** verify the policy does not leak onto pages needing cameras/iframes/CDNs/cross-origin access.
+9. **Review other protection layers:** CSRF, CORS, sessions/cookies, the firewall, and authorization must each be configured for their own responsibilities.
 
-### Tài liệu tham khảo
+### References
 
 - [Spring Security Reference — Servlet Security HTTP Response Headers](https://docs.spring.io/spring-security/reference/servlet/exploits/headers.html)
 - [Spring Security Reference — Reactive Security HTTP Response Headers](https://docs.spring.io/spring-security/reference/reactive/exploits/headers.html)
@@ -805,4 +805,3 @@ Sau khi thêm `Permissions-Policy`, `X-Content-Type-Options: nosniff` không cò
 - [MDN — Permissions-Policy](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Permissions-Policy)
 - [MDN — Cross-Origin-Resource-Policy](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Cross-Origin-Resource-Policy)
 - [MDN — Content Security Policy](https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/CSP)
-

@@ -1,61 +1,61 @@
-# Hủy yêu cầu và giới hạn thời gian cho từng công đoạn
+# Request Cancellation and Time Limits per Stage
 
-Trong ứng dụng **SPRING_AI_RAG**, một yêu cầu có thể đi qua nhiều công đoạn trước khi trả lời: chuẩn bị truy vấn, tạo embedding, tìm tài liệu, xếp hạng lại, ghép ngữ cảnh, gọi chat model và kiểm tra trích dẫn. Mỗi công đoạn có độ trễ và cách hủy khác nhau. Nếu chỉ đặt một timeout chung ở HTTP endpoint, ứng dụng có thể ngừng chờ phản hồi nhưng các tác vụ phía dưới vẫn tiếp tục chạy, tiêu tốn tài nguyên hoặc phát sinh chi phí.
+In a **SPRING_AI_RAG** application, a request may traverse multiple stages before returning an answer: query preparation, embedding generation, document retrieval, reranking, context assembly, chat model invocation, and citation verification. Each stage has its own latency profile and cancellation behavior. Placing only a single global timeout at the HTTP endpoint lets the application stop waiting for a response while downstream tasks keep running, wasting resources and incurring costs.
 
-Cần thiết kế hai cơ chế phối hợp: **deadline tổng cho toàn request** và **timeout riêng cho từng công đoạn**. Deadline tổng giới hạn thời gian từ lúc nhận yêu cầu đến khi hoàn tất hoặc hủy. Timeout công đoạn giới hạn thời gian một bước được phép sử dụng trong ngân sách đó. Khi client ngắt kết nối hoặc request bị hủy, tín hiệu hủy cần được truyền xuống các bước đang chạy để dừng công việc có thể dừng, giải phóng tài nguyên và không khởi chạy các bước tiếp theo.
+Two coordinated mechanisms are needed: an **overall deadline for the entire request** and **per-stage timeouts**. The overall deadline bounds total time from receiving the request until completion or cancellation. Each stage timeout caps how much time a single step may consume within that budget. When a client disconnects or a request is canceled, the cancellation signal must propagate down to running steps to stop cancelable work, release resources, and prevent subsequent stages from starting.
 
-Bài học này trình bày cách phân bổ ngân sách thời gian, phân biệt timeout với cancellation, áp dụng trong pipeline Spring AI đồng bộ và reactive, xử lý streaming, retry, lỗi kỹ thuật và quan sát trạng thái hủy.
+This lesson explains how to allocate time budgets, distinguish timeout from cancellation, apply them in synchronous and reactive Spring AI pipelines, handle streaming, retries, technical failures, and observe cancellation state.
 
-## 1. Vì sao cần timeout và cancellation ở nhiều tầng?
+## 1. Why Are Multi-Layer Timeouts and Cancellation Needed?
 
-Một pipeline RAG có thể mất thời gian ở nhiều vị trí:
+A RAG pipeline can spend time across many locations:
 
-| Công đoạn | Ví dụ công việc | Nguyên nhân chậm |
+| Stage | Example Work | Cause of Slowness |
 |---|---|---|
-| Tiếp nhận và xác thực | Kiểm tra token, tenant, quyền | Dịch vụ xác thực hoặc cơ sở dữ liệu chậm |
-| Pre-retrieval | Chuẩn hóa, viết lại hoặc phân rã câu hỏi | Gọi chat model hoặc dịch vụ NLP |
-| Embedding truy vấn | Tạo vector cho câu hỏi | Embedding provider, mạng hoặc giới hạn tốc độ |
-| Retrieval | Tìm kiếm vector/keyword | Vector store, index, filter hoặc tải hệ thống |
-| Reranking | Xếp hạng lại các chunk | Model reranker hoặc dịch vụ bên ngoài |
-| Context assembly | Chọn, sắp xếp và nén bằng chứng | Xử lý văn bản, tokenizer hoặc model compression |
-| Generation | Chat model tạo câu trả lời | Thời gian chờ model, độ dài đầu ra và tải provider |
-| Citation/answer validation | Kiểm tra nguồn và cấu trúc đầu ra | Gọi model phụ hoặc truy vấn metadata |
+| Ingress and authentication | Validate token, tenant, permissions | Slow auth service or database |
+| Pre-retrieval | Normalize, rewrite, or decompose question | Chat model or NLP service call |
+| Query embedding | Generate vector for question | Embedding provider, network, or rate limits |
+| Retrieval | Vector/keyword search | Vector store, index, filters, or system load |
+| Reranking | Reorder chunks | Reranker model or external service |
+| Context assembly | Select, order, and compress evidence | Text processing, tokenizer, or compression model |
+| Generation | Chat model generates answer | Model latency, output length, and provider load |
+| Citation/answer validation | Verify sources and output structure | Secondary model call or metadata lookup |
 
-Nếu không có giới hạn riêng, một công đoạn chậm có thể chiếm hết thời gian request. Ví dụ, reranker chờ 8 giây khiến generation không còn đủ thời gian, dù tổng SLA của endpoint chỉ là 10 giây.
+Without stage limits, one slow stage can consume the entire request budget. For instance, a reranker waiting 8 seconds leaves insufficient time for generation when the endpoint SLA is 10 seconds.
 
-Nếu chỉ dùng timeout ở controller hoặc gateway, request có thể trả lỗi cho client trong khi lệnh truy vấn vector store hoặc lời gọi model vẫn chạy. Tình trạng này tạo ra công việc mồ côi (orphan work), làm tăng số kết nối đang sử dụng, chiếm thread, GPU, quota provider và chi phí.
+With timeouts only at the controller or gateway, requests return errors to clients while vector store queries or model calls continue running. This creates orphan work, consuming connections, threads, GPUs, provider quotas, and cost.
 
-Một thiết kế tốt phải trả lời được:
+A solid design must answer:
 
-- Request được phép chạy tối đa bao lâu?
-- Mỗi stage có bao nhiêu thời gian?
-- Khi stage hết giờ, có hủy được lời gọi bên dưới không?
-- Khi client ngắt kết nối, những stage nào đang chạy được dừng?
-- Có được retry không và còn bao nhiêu thời gian?
-- Làm sao phân biệt request bị hủy với dịch vụ tự timeout?
-- Kết quả một phần có được lưu hoặc trả về không?
+- What is the maximum allowed duration for the request?
+- How much time does each stage get?
+- When a stage times out, can the underlying call be canceled?
+- When the client disconnects, which running stages stop?
+- Are retries allowed and how much time remains?
+- How do we distinguish a canceled request from a service timeout?
+- Should partial results be persisted or returned?
 
-## 2. Phân biệt deadline, timeout và cancellation
+## 2. Distinguishing Deadline, Timeout, and Cancellation
 
-Ba khái niệm thường được dùng cùng nhau nhưng có ý nghĩa khác nhau.
+These three concepts are often used together but carry distinct meanings.
 
-| Khái niệm | Ý nghĩa | Ví dụ |
+| Concept | Meaning | Example |
 |---|---|---|
-| Deadline | Thời điểm muộn nhất mà toàn request phải hoàn thành | Trả lời trước 10 giây kể từ khi nhận request |
-| Timeout | Giới hạn thời gian chờ của một thao tác hoặc một stage | Vector search không được chờ quá 800 ms |
-| Cancellation | Tín hiệu yêu cầu dừng công việc đang chạy | Người dùng đóng trang hoặc hủy thao tác |
+| Deadline | Latest wall-clock point by which the entire request must finish | Answer within 10 seconds of receiving request |
+| Timeout | Wait-time limit for a single operation or stage | Vector search must not wait beyond 800 ms |
+| Cancellation | Signal requesting running work to stop | User closes page or cancels action |
 
-**Deadline tổng** là giới hạn xuyên suốt pipeline. Nếu một stage dùng nhiều thời gian hơn dự kiến, các stage còn lại phải dùng phần ngân sách còn lại, không được bắt đầu lại đồng hồ từ đầu.
+**Overall deadline** is an end-to-end pipeline bound. If one stage takes longer than expected, remaining stages must work within the remaining budget instead of resetting the clock.
 
-**Timeout công đoạn** là giới hạn cục bộ. Nó có thể ngắn hơn deadline tổng để dành thời gian cho các bước sau. Khi timeout xảy ra, ứng dụng cần xác định đó là timeout của stage hay deadline toàn request đã hết.
+**Stage timeout** is a local bound. It can be shorter than the overall deadline to preserve time for later steps. When a timeout fires, the application should distinguish whether the stage budget expired or the request-wide deadline ran out.
 
-**Cancellation** là hành động dừng công việc. Timeout thường kích hoạt cancellation, nhưng không phải mọi thao tác đều dừng được ngay. Một lời gọi HTTP đồng bộ có thể tiếp tục ở thread hoặc phía server nếu client library không hỗ trợ hủy. Một request đã gửi đến model provider cũng có thể tiếp tục được xử lý dù ứng dụng đã ngừng chờ.
+**Cancellation** is the action of stopping work. Timeouts often trigger cancellation, though not every operation stops immediately. A synchronous HTTP call may keep running on a thread or remote server if the client library lacks cancellation support. A request already sent to a model provider may also continue executing even after the application stops waiting.
 
-Vì vậy, timeout ở tầng ứng dụng chỉ bảo đảm caller ngừng chờ theo giới hạn đã đặt. Muốn giảm công việc còn chạy, cần cấu hình timeout ở HTTP client/SDK, dùng API reactive có hỗ trợ cancellation, đóng stream hoặc connection và truyền tín hiệu hủy đến các tác vụ con.
+Therefore, application-level timeouts alone only guarantee the caller stops waiting on schedule. To cut ongoing work, configure HTTP client/SDK timeouts, use cancellation-aware reactive APIs, close streams or connections, and propagate cancellation signals to child tasks.
 
-## 3. Dùng deadline tổng cho toàn pipeline
+## 3. Using an Overall Deadline Across the Pipeline
 
-Khi request bắt đầu, tạo một deadline duy nhất. Mỗi stage lấy thời gian còn lại từ deadline đó và giới hạn thời gian riêng của mình bằng giá trị nhỏ hơn.
+Create a single deadline when the request begins. Each stage derives its remaining time from that deadline and bounds itself by the smaller value.
 
 ```text
 remaining_time = overall_deadline - current_time
@@ -63,27 +63,27 @@ remaining_time = overall_deadline - current_time
 stage_timeout = min(stage_budget, remaining_time)
 ```
 
-Ví dụ ngân sách minh họa cho request có giới hạn 8 giây:
+Illustrative budget for a request with an 8-second cap:
 
-| Công đoạn | Ngân sách mục tiêu |
+| Stage | Target Budget |
 |---|---:|
-| Xác thực và chuẩn bị truy vấn | 400 ms |
-| Embedding truy vấn | 500 ms |
+| Authentication and query preparation | 400 ms |
+| Query embedding | 500 ms |
 | Retrieval | 800 ms |
 | Reranking | 700 ms |
 | Context assembly | 300 ms |
-| Generation | 4.200 ms |
+| Generation | 4,200 ms |
 | Citation validation | 500 ms |
-| Phần dự phòng và trả response | 600 ms |
-| **Tổng** | **8.000 ms** |
+| Buffer and response return | 600 ms |
+| **Total** | **8,000 ms** |
 
-Đây chỉ là ví dụ để minh họa cách chia ngân sách. Thời gian thực tế phải dựa trên phân bố latency, SLA, model, vector store, kích thước context và tải của hệ thống. Một số integration thực hiện embedding bên trong thao tác vector search, nên không nhất thiết có thể tách hai stage thành hai lời gọi riêng.
+This table only illustrates budget allocation. Real numbers must reflect latency distributions, SLAs, models, vector stores, context sizes, and system load. Some integrations perform embedding inside the vector search operation, so those two stages cannot always be separated into two distinct calls.
 
-### 3.1. Dùng đồng hồ monotonic
+### 3.1. Use a Monotonic Clock
 
-Để đo thời gian trôi qua, dùng đồng hồ monotonic như `System.nanoTime()`, không dùng đồng hồ lịch như `LocalDateTime.now()`. Đồng hồ hệ thống có thể được điều chỉnh bởi đồng bộ thời gian hoặc thay đổi cấu hình; điều đó không phù hợp để tính thời lượng còn lại.
+To measure elapsed time, use a monotonic clock like `System.nanoTime()`, never a wall-clock time like `LocalDateTime.now()`. System clocks can jump due to time synchronization or configuration changes, making them unsuitable for remaining-duration math.
 
-Ví dụ một đối tượng deadline do ứng dụng định nghĩa:
+Example of an application-defined deadline object:
 
 ```java
 public record RequestDeadline(long expiresAtNanos) {
@@ -121,112 +121,112 @@ public record RequestDeadline(long expiresAtNanos) {
 }
 ```
 
-Đây là kiểu dữ liệu minh họa của ứng dụng. Có thể lưu deadline trong request context hoặc truyền tường minh qua các service. Không nên tạo deadline mới ở mỗi stage vì như vậy tổng thời gian có thể vượt SLA ban đầu.
+This is an illustrative application type. Store the deadline in the request context or pass it explicitly across services. Never create a fresh deadline at each stage, or total execution time can breach the original SLA.
 
-### 3.2. Trừ thời gian đã dùng và giữ phần dự phòng
+### 3.2. Subtract Elapsed Time and Reserve a Buffer
 
-Nếu request còn 2 giây nhưng generation thường cần 3 giây, không nên bắt đầu generation rồi hy vọng nó hoàn thành. Ứng dụng có thể trả trạng thái quá hạn, dùng một phản hồi một phần đã được xác minh nếu chính sách cho phép, hoặc chuyển sang fallback có ngân sách nhỏ hơn.
+If a request has 2 seconds left while generation normally takes 3 seconds, do not start generation hoping it finishes in time. Return a deadline-exceeded status, return a verified partial result if policy permits, or switch to a smaller-budget fallback.
 
-Luôn dành thời gian cho:
+Always reserve time for:
 
-- Xác thực và kiểm tra quyền trước khi gọi dịch vụ tốn kém.
-- Kiểm tra citation và định dạng đầu ra.
-- Ghi telemetry tối thiểu.
-- Đóng stream, connection và tài nguyên.
-- Serialize và gửi response.
+- Authentication and permission checks before calling expensive services.
+- Citation and output format validation.
+- Minimal telemetry recording.
+- Closing streams, connections, and resources.
+- Serializing and sending the response.
 
-Không dùng toàn bộ deadline cho generation. Nếu không còn thời gian xác thực trích dẫn, ứng dụng có thể tạo ra câu trả lời nhưng không nên trả nó như một kết quả đã được kiểm chứng.
+Do not spend the entire deadline on generation. If no time remains for citation verification, the application might generate an answer yet must not return it as a verified result.
 
-## 4. Đặt timeout riêng cho từng công đoạn
+## 4. Setting Per-Stage Timeouts
 
-Timeout cần được đặt tại lớp sở hữu thao tác và cả transport bên dưới khi có thể. Một timeout ứng dụng không thay thế timeout của kết nối mạng.
+Timeouts belong on the layer owning the operation and on the underlying transport whenever possible. An application timeout does not replace network connection timeouts.
 
-### 4.1. Timeout ở HTTP client hoặc SDK
+### 4.1. HTTP Client or SDK Timeouts
 
-Khi gọi embedding provider, chat model, reranker hoặc vector service qua HTTP, cần xem xét các giới hạn:
+When calling an embedding provider, chat model, reranker, or vector service over HTTP, configure:
 
-- **Connection-pool acquisition timeout:** thời gian chờ lấy connection từ pool.
-- **Connect timeout:** thời gian thiết lập kết nối.
-- **Response timeout:** thời gian chờ phản hồi theo định nghĩa của client.
-- **Read timeout:** thời gian chờ dữ liệu đọc tiếp theo hoặc thao tác đọc.
-- **Write timeout:** thời gian ghi request.
-- **Request/call timeout:** giới hạn tổng thời gian của một lần gọi nếu client hỗ trợ.
+- **Connection-pool acquisition timeout:** time waiting to borrow a connection from the pool.
+- **Connect timeout:** time to establish a TCP/TLS connection.
+- **Response timeout:** time waiting for a response as defined by the client.
+- **Read timeout:** time waiting for the next read payload or read operation.
+- **Write timeout:** time to write the request.
+- **Request/call timeout:** total cap for a single call if supported by the client.
 
-Ý nghĩa và cách áp dụng khác nhau giữa Reactor Netty, JDK HttpClient, Apache HttpClient và SDK của nhà cung cấp. Với streaming, response/read timeout có thể được tính theo khoảng không có dữ liệu thay vì toàn bộ thời lượng stream. Hãy đọc tài liệu của transport cụ thể và kiểm tra bằng integration test.
+Exact semantics and configuration vary across Reactor Netty, JDK HttpClient, Apache HttpClient, and vendor SDKs. With streaming, response/read timeouts may apply to idle gaps between chunks rather than total stream duration. Read the transport documentation and verify with integration tests.
 
-### 4.2. Timeout ở stage orchestration
+### 4.2. Stage Orchestration Timeouts
 
-Ở tầng pipeline, đặt giới hạn cho từng công đoạn để các bước không vượt quá ngân sách dự kiến. Ví dụ, retrieval có thể có ngân sách 800 ms dù vector store client được cấu hình response timeout dài hơn cho các use case khác.
+At the pipeline layer, cap each stage so steps do not overrun expected budgets. For example, retrieval may have an 800 ms budget even if the vector store client configures a longer response timeout for other use cases.
 
-Timeout orchestration giúp bảo vệ SLA của request. Timeout transport giúp thao tác mạng thực sự kết thúc hoặc giải phóng tài nguyên sớm hơn. Cần phối hợp cả hai.
+Orchestration timeouts protect the request SLA. Transport timeouts ensure network operations actually terminate or release resources earlier. Coordinate both.
 
-### 4.3. Timeout phía server và gateway
+### 4.3. Server and Gateway Timeouts
 
-Các tầng có thể có timeout riêng:
+Multiple tiers may enforce independent timeouts:
 
-- Browser hoặc mobile client.
-- API gateway/load balancer.
-- Ingress/reverse proxy.
-- Servlet container hoặc WebFlux server.
+- Browser or mobile client.
+- API gateway / load balancer.
+- Ingress / reverse proxy.
+- Servlet container or WebFlux server.
 - Application service.
-- HTTP client gọi provider.
-- Provider hoặc vector database.
+- HTTP client calling providers.
+- Provider or vector database.
 
-Nên thiết kế để ứng dụng có cơ hội kết thúc có kiểm soát trước khi gateway đóng kết nối. Nếu gateway timeout ngắn hơn application deadline, client có thể chỉ nhận lỗi gateway trong khi ứng dụng tiếp tục làm việc. Nếu client timeout ngắn hơn server, ứng dụng cần phát hiện disconnect và hủy tác vụ nếu có thể.
+Design so the application can finish gracefully before the gateway closes the connection. If the gateway timeout is shorter than the application deadline, clients receive gateway errors while the application keeps working. If the client timeout is shorter than the server's, the application should detect the disconnect and cancel work when possible.
 
-## 5. Cancellation cần truyền xuyên suốt pipeline
+## 5. Propagating Cancellation Through the Pipeline
 
-Khi một request bị hủy, không nên chỉ ngừng gửi response. Cần truyền trạng thái hủy đến các stage đang chạy và ngăn các stage tiếp theo bắt đầu.
+When a request is canceled, do not merely stop sending the response. Propagate cancellation to active stages and prevent subsequent stages from starting.
 
-Các nguồn cancellation thường gặp:
+Common cancellation sources:
 
-- Người dùng bấm nút hủy.
-- Client đóng tab hoặc ngắt kết nối.
-- Gateway đóng request.
-- Deadline tổng hết hạn.
-- Quản trị viên hoặc hệ thống vận hành hủy tác vụ.
-- Request mới thay thế request cũ trong một luồng tương tác.
-- Ứng dụng shutdown hoặc mất tài nguyên cần thiết.
+- User clicks a cancel button.
+- Client closes the tab or drops the connection.
+- Gateway closes the request.
+- Overall deadline expires.
+- Administrator or operations system cancels the task.
+- A newer request supersedes an older one in an interactive flow.
+- Application shuts down or loses a required resource.
 
-Có thể biểu diễn luồng hủy:
+The cancellation flow can be illustrated as:
 
 ```mermaid
 flowchart TD
-    A["Request đang chạy"] --> B{"Có cancellation hoặc deadline?"}
-    B -- "Không" --> C["Tiếp tục stage hiện tại"]
+    A["Request running"] --> B{"Cancellation or deadline?"}
+    B -- "No" --> C["Continue current stage"]
     C --> B
-    B -- "Có" --> D["Đánh dấu request cancelled"]
-    D --> E["Không khởi chạy stage mới"]
-    E --> F["Hủy publisher/future hoặc đóng stream"]
-    F --> G["Hủy truy vấn/HTTP call nếu được hỗ trợ"]
-    G --> H["Giải phóng tài nguyên và ghi telemetry"]
-    H --> I["Kết thúc với trạng thái phù hợp"]
+    B -- "Yes" --> D["Mark request cancelled"]
+    D --> E["Do not start new stages"]
+    E --> F["Cancel publisher/future or close stream"]
+    F --> G["Cancel query/HTTP call if supported"]
+    G --> H["Release resources and record telemetry"]
+    H --> I["Finish with appropriate status"]
 ```
 
-Nên dùng một cancellation context hoặc token riêng của request. Token này không nên là biến mutable toàn cục hoặc field được chia sẻ trong singleton bean. Mỗi request có trạng thái hủy độc lập để tránh một người dùng hủy nhầm công việc của người khác.
+Use a request-specific cancellation context or token. Never store this token as a global mutable variable or shared field in a singleton bean. Each request needs independent cancellation state so one user cannot accidentally cancel another's work.
 
-### 5.1. Không khởi chạy stage tiếp theo sau khi đã hủy
+### 5.1. Do Not Start Later Stages After Cancellation
 
-Trước khi bắt đầu một thao tác tốn kém, kiểm tra deadline và cancellation. Ví dụ, nếu retrieval đã hết giờ, không tiếp tục gọi reranker hoặc chat model bằng danh sách rỗng chỉ để hoàn tất pipeline.
+Before launching an expensive operation, check the deadline and cancellation flag. For example, if retrieval timed out, do not proceed to call the reranker or chat model with an empty list just to finish the pipeline.
 
-Các bước dọn dẹp cần chạy ngay cả khi request bị hủy: dừng timer, giải phóng semaphore, đóng response body, bỏ tác vụ khỏi hàng đợi nếu chưa chạy và ghi trạng thái kết thúc. Việc dọn dẹp nên ngắn và không chờ một dịch vụ bên ngoài khác.
+Cleanup must run even when canceled: stop timers, release semaphores, close response bodies, remove queued tasks if not yet started, and log terminal state. Cleanup should be fast and never wait on another external service.
 
-### 5.2. Cancellation là best-effort
+### 5.2. Cancellation Is Best-Effort
 
-Một lệnh hủy không đồng nghĩa máy chủ từ xa đã dừng xử lý. Ví dụ:
+Issuing a cancellation does not guarantee a remote server stopped processing. For example:
 
-- `Future.cancel(true)` yêu cầu hủy và có thể ngắt thread đang chạy, nhưng chỉ có tác dụng nếu tác vụ và thư viện bên dưới phản hồi với interruption.
-- Hủy một Reactor subscription truyền tín hiệu cancellation upstream, nhưng nguồn phải hỗ trợ cancellation để dừng thực sự.
-- Đóng HTTP response hoặc connection có thể ngừng đọc ở client; provider vẫn có thể đã nhận và tiếp tục xử lý request.
-- Hủy một query có thể cần API cancel riêng của database driver hoặc dịch vụ.
+- `Future.cancel(true)` requests cancellation and can interrupt the running thread, but only works if the task and underlying library respond to interruption.
+- Canceling a Reactor subscription propagates a cancel signal upstream, but the source must support cancellation to actually halt.
+- Closing an HTTP response or connection stops client reads; the provider may still have received and kept processing the request.
+- Canceling a query may require a database driver or service-specific cancel API.
 
-Do đó, phải kết hợp cancellation với timeout ở transport, giới hạn tài nguyên và cơ chế đối soát. Không báo rằng provider đã dừng xử lý nếu chỉ biết ứng dụng đã ngừng chờ.
+Therefore, combine cancellation with transport timeouts, resource caps, and reconciliation mechanisms. Do not report that a provider stopped processing if you only know the application stopped waiting.
 
-## 6. Xử lý thao tác đồng bộ và thread interruption
+## 6. Handling Synchronous Operations and Thread Interruption
 
-Một số API của Spring AI hoặc integration được gọi theo kiểu đồng bộ, ví dụ `VectorStore.similaritySearch(...)` hoặc `ChatClient.call()`. Nếu thao tác này chặn thread, cần đặt nó trên executor phù hợp và cấu hình timeout ở client thực hiện I/O.
+Some Spring AI or integration APIs are synchronous, such as `VectorStore.similaritySearch(...)` or `ChatClient.call()`. If such an operation blocks a thread, run it on an appropriate executor and configure timeouts on the underlying I/O client.
 
-Có thể bọc thao tác blocking trong Reactor:
+Blocking work can be wrapped in Reactor:
 
 ```java
 Mono<List<Document>> retrieval =
@@ -236,18 +236,18 @@ Mono<List<Document>> retrieval =
             .timeout(Duration.ofMillis(800));
 ```
 
-Ví dụ trên minh họa cách giới hạn thời gian chờ ở reactive pipeline. Việc timeout/cancel publisher không bảo đảm một lệnh blocking đã bắt đầu sẽ dừng ngay. Tác vụ có thể tiếp tục chạy nếu driver hoặc HTTP client không hỗ trợ interruption/cancellation. Vì vậy:
+This illustrates bounding wait time in a reactive pipeline. Timing out or canceling the publisher does not guarantee an already-started blocking call stops immediately. The task may keep running if the driver or HTTP client ignores interruption/cancellation. Therefore:
 
-- Cấu hình connect/read/response timeout trên client thật.
-- Dùng pool có giới hạn, tránh tạo thread không giới hạn.
-- Không chạy I/O blocking trên event-loop của WebFlux.
-- Giới hạn số tác vụ blocking đồng thời bằng bulkhead/semaphore.
-- Theo dõi tác vụ còn chạy sau khi caller đã timeout.
-- Ưu tiên API reactive hoặc async của integration khi cần cancellation tốt hơn.
+- Configure connect/read/response timeouts on the real client.
+- Use bounded pools; avoid unbounded thread creation.
+- Never run blocking I/O on the WebFlux event loop.
+- Cap concurrent blocking tasks via bulkheads/semaphores.
+- Monitor tasks still running after callers timed out.
+- Prefer genuinely reactive or async integration APIs when stronger cancellation is needed.
 
-### 6.1. Không nuốt interruption
+### 6.1. Never Swallow Interruption
 
-Nếu code bắt `InterruptedException`, phải giữ tín hiệu interruption hoặc truyền exception lên tầng gọi. Ví dụ:
+If code catches `InterruptedException`, preserve the interrupt flag or propagate an exception upward. Example:
 
 ```java
 try {
@@ -260,13 +260,13 @@ catch (InterruptedException ex) {
 }
 ```
 
-Không bắt exception rồi tiếp tục chạy các stage sau như thể request vẫn bình thường. Việc khôi phục cờ interrupt giúp các lớp phía trên nhận biết thread đã được yêu cầu dừng.
+Never catch the exception and proceed to later stages as if the request were still healthy. Restoring the interrupt flag lets upper layers recognize the thread was signaled to stop.
 
-## 7. Dùng reactive cancellation với Spring AI
+## 7. Using Reactive Cancellation with Spring AI
 
-Trong WebFlux và các API reactive, cancellation được biểu diễn qua tín hiệu của Reactive Streams. Khi subscriber hủy subscription, tín hiệu cancellation có thể truyền ngược qua chuỗi publisher đến nguồn dữ liệu.
+In WebFlux and reactive APIs, cancellation is represented via Reactive Streams signals. When a subscriber cancels its subscription, cancellation propagates upstream through the publisher chain toward the data source.
 
-Với Spring AI, một số lời gọi chat có thể dùng streaming qua `ChatClient`:
+With Spring AI, chat calls can stream via `ChatClient`:
 
 ```java
 Flux<String> tokenStream = chatClient.prompt()
@@ -275,42 +275,42 @@ Flux<String> tokenStream = chatClient.prompt()
         .content();
 ```
 
-Khi controller trả trực tiếp publisher cho WebFlux, client disconnect có thể dẫn đến cancellation của subscription. Không nên gọi `subscribe()` bên trong service chỉ để tự chạy pipeline rồi tách công việc khỏi subscription của request. Cách đó làm mất đường truyền cancellation tự nhiên và dễ tạo tác vụ mồ côi.
+When a controller returns the publisher directly to WebFlux, client disconnect triggers subscription cancellation. Avoid calling `subscribe()` inside a service just to drive the pipeline independently of the request subscription. Doing so severs natural cancellation propagation and creates orphan work.
 
-Có thể đặt timeout chờ token hoặc khoảng không có tín hiệu:
+You can apply timeouts waiting for tokens or idle gaps:
 
 ```java
 Flux<String> guardedStream = tokenStream
         .timeout(Duration.ofSeconds(4))
         .doFinally(signalType -> {
-            // Ghi nhận COMPLETE, ERROR hoặc CANCEL.
-            // Giải phóng tài nguyên thuộc request.
+            // Record COMPLETE, ERROR, or CANCEL.
+            // Release request-owned resources.
         });
 ```
 
-Với Flux, timeout theo khoảng thời gian giữa các tín hiệu thường được dùng để phát hiện stream bị im lặng quá lâu; nó không đồng nghĩa giới hạn tổng thời lượng stream. Deadline tổng cần được quản lý riêng ở cấp request và phải hủy subscription khi hết hạn. Nếu cần phân biệt timeout tổng với client cancellation, lưu nguyên nhân hủy trong request context hoặc orchestration state.
+With `Flux`, an inter-signal timeout detects streams that go silent for too long; it does not cap total stream duration. Overall deadlines must be managed separately at the request level and cancel the subscription when expired. To distinguish overall timeout from client cancellation, record the cancellation cause in the request context or orchestration state.
 
-### 7.1. Phân biệt time-to-first-token và inter-token timeout
+### 7.1. Distinguishing Time-to-First-Token from Inter-Token Timeout
 
-Với generation streaming, có ít nhất hai chỉ số thời gian:
+For streaming generation, at least three timing boundaries matter:
 
-- **Time to first token (TTFT):** từ lúc bắt đầu gọi model đến khi nhận token đầu tiên.
-- **Inter-token idle timeout:** khoảng tối đa được phép giữa hai token liên tiếp.
-- **Total generation deadline:** giới hạn tổng thời gian generation hoặc toàn request.
+- **Time to first token (TTFT):** from invoking the model to receiving the first token.
+- **Inter-token idle timeout:** maximum allowed gap between two consecutive tokens.
+- **Total generation deadline:** cap on total generation or overall request duration.
 
-Model có thể mất nhiều thời gian để chuẩn bị token đầu tiên nhưng sau đó stream đều; hoặc trả token đầu nhanh rồi ngừng giữa chừng. Một timeout duy nhất không mô tả được cả hai tình huống.
+A model might take a while before emitting the first token and then stream steadily, or emit the first token fast and stall mid-stream. A single timeout cannot capture both patterns.
 
-Có thể đặt TTFT và idle timeout riêng, đồng thời giữ deadline tổng. Khi deadline tổng hết hạn, hủy stream dù token vẫn đang được phát đều.
+Configure TTFT and idle timeouts separately while enforcing the overall deadline. When the overall deadline expires, cancel the stream even if tokens are still flowing steadily.
 
-### 7.2. Không coi stream bị hủy là câu trả lời hoàn chỉnh
+### 7.2. Never Treat a Canceled Stream as a Complete Answer
 
-Nếu người dùng ngắt kết nối hoặc deadline hết hạn giữa generation, nội dung đã phát có thể chỉ là một phần. Không lưu nó vào cache như câu trả lời hoàn chỉnh, không đánh dấu tác vụ thành công và không tạo citation cuối cùng nếu bước xác thực chưa chạy.
+If the user disconnects or the deadline expires mid-generation, emitted content may be partial. Do not cache it as a complete answer, do not mark the task successful, and do not emit final citations if validation has not run.
 
-Nếu sản phẩm có hỗ trợ kết quả một phần, cần đánh dấu rõ trạng thái `PARTIAL`, lưu metadata về lý do dừng và không khẳng định các kiểm tra cuối cùng đã hoàn tất.
+If the product supports partial outputs, clearly mark status as `PARTIAL`, store stop-reason metadata, and never claim final checks passed.
 
-## 8. Kết hợp timeout stage với deadline trong pipeline
+## 8. Combining Stage Timeouts with Pipeline Deadlines
 
-Ví dụ sau minh họa cách mỗi stage dùng giới hạn nhỏ hơn giữa ngân sách riêng và thời gian còn lại. Các interface orchestration là thành phần do ứng dụng định nghĩa; code tập trung vào cách tổ chức deadline và timeout.
+The following example shows each stage taking the minimum of its own budget and remaining deadline time. The orchestration interfaces are application-defined; the snippet focuses on organizing deadlines and timeouts.
 
 ```java
 public Mono<RagAnswer> answer(
@@ -369,203 +369,203 @@ private Mono<RankedEvidence> rerank(
 }
 ```
 
-Đây là ví dụ kiến trúc, không phải chữ ký API cố định của Spring AI. Các service được giả định trả về publisher. Với thao tác đồng bộ, cần bọc bằng executor phù hợp như phần trước và cấu hình timeout cho I/O thực tế.
+This is an architectural illustration, not fixed Spring AI API signatures. Services are assumed to return publishers. Wrap synchronous calls on an appropriate executor as shown earlier and configure real I/O timeouts.
 
-Ở code thực tế, nên chuyển lỗi timeout thành lỗi có tên stage để telemetry và chính sách fallback phân biệt được. Ngoài timeout từng stage, deadline tổng cần được tạo một lần tại ingress và truyền xuyên suốt. Khi một stage timeout, pipeline phải quyết định dừng, thử lại trong ngân sách còn lại hoặc dùng fallback có giới hạn.
+In production code, wrap timeout errors with the failing stage name so telemetry and fallback policies can distinguish them. In addition to per-stage timeouts, create the overall deadline once at ingress and pass it throughout. When a stage times out, the pipeline must decide whether to halt, retry within remaining budget, or apply a bounded fallback.
 
-### 8.1. Tránh tính timeout quá sớm
+### 8.1. Avoid Computing Timeouts Too Early
 
-Nếu tính `deadline.remaining()` khi dựng pipeline nhưng subscription chỉ bắt đầu sau một khoảng chờ dài, giá trị timeout có thể không còn chính xác. Dùng `Mono.defer(...)` hoặc cơ chế tương đương để tính thời gian còn lại ngay khi stage thực sự bắt đầu.
+If `deadline.remaining()` is evaluated while building the pipeline but subscription starts after a long queue delay, the timeout value will be stale. Use `Mono.defer(...)` or an equivalent mechanism to compute remaining time right when the stage actually starts.
 
-Đồng thời, không được khởi chạy stage mới nếu deadline đã hết. Một publisher có thể được tạo trước nhưng chỉ thực hiện I/O khi subscribe; cần hiểu rõ thời điểm thực thi của từng API để tránh tác vụ chạy sau khi request đã kết thúc.
+Likewise, never start a new stage after the deadline expires. A publisher may be constructed eagerly yet execute I/O only on subscription; understand each API's execution timing to prevent work starting after the request has already ended.
 
-## 9. Retry phải nằm trong ngân sách deadline
+## 9. Retries Must Stay Within the Deadline Budget
 
-Retry có thể xử lý lỗi mạng tạm thời, HTTP 429 hoặc lỗi dịch vụ có thể phục hồi. Nhưng retry không được kéo dài request vượt deadline.
+Retries can recover from transient network errors, HTTP 429s, or recoverable service errors, but retries must never push a request past its deadline.
 
-Trước mỗi lần thử:
+Before every retry attempt:
 
-1. Kiểm tra request chưa bị hủy.
-2. Tính thời gian còn lại.
-3. Trừ thời gian backoff dự kiến và phần dự phòng cho bước sau.
-4. Chỉ retry nếu còn đủ thời gian cho một attempt có ý nghĩa.
-5. Giới hạn số lần thử và dùng backoff có jitter.
+1. Check that the request has not been canceled.
+2. Compute remaining time.
+3. Subtract expected backoff delay and buffers for subsequent steps.
+4. Retry only if enough time remains for a meaningful attempt.
+5. Cap retry count and use backoff with jitter.
 
-Ví dụ, retrieval có ngân sách tối đa 800 ms. Attempt đầu dùng 500 ms rồi timeout, còn 300 ms. Nếu backoff cần 200 ms, attempt tiếp theo chỉ còn 100 ms. Có thể không đáng để retry vì khó hoàn thành truy vấn và không còn thời gian cho generation.
+For example, retrieval has an 800 ms maximum budget. Attempt one takes 500 ms and times out, leaving 300 ms. If backoff takes 200 ms, the next attempt gets only 100 ms. Retrying is likely pointless because the query probably cannot finish and no time remains for generation.
 
-Không retry trong các trường hợp:
+Never retry when:
 
-- Request đã bị client hủy.
-- Deadline tổng đã hết.
-- Lỗi xác thực hoặc lỗi quyền truy cập.
-- Request không hợp lệ hoặc filter sai cú pháp.
-- Lỗi nghiệp vụ không thể phục hồi bằng thử lại.
-- Provider không hỗ trợ thao tác lặp an toàn và có nguy cơ tính phí hoặc tạo tác dụng phụ trùng.
+- The client has canceled the request.
+- The overall deadline has expired.
+- Authentication or authorization failed.
+- The request is invalid or filters have syntax errors.
+- A business error is non-recoverable via retry.
+- The provider does not support safe retries and risks double billing or duplicate side effects.
 
-### 9.1. Retry có thể làm tăng chi phí model
+### 9.1. Retries Can Increase Model Costs
 
-Một lần gọi chat model timeout không có nghĩa provider chưa xử lý request. Nếu ứng dụng gửi lại, có thể phát sinh hai lần inference và hai lần tính phí. Với tác vụ có side effect, cần idempotency key hoặc cơ chế đối soát trạng thái.
+A chat model call timing out does not mean the provider never processed it. Re-sending the request can trigger two inferences and double billing. For operations with side effects, use idempotency keys or state reconciliation.
 
-Với generation streaming, retry sau khi đã gửi một phần token cho client có thể tạo câu trả lời bị lặp hoặc ghép hai lần generation. Chỉ retry trước khi phát nội dung hoặc dùng giao thức có ID tác vụ và cơ chế resume được thiết kế rõ.
+For streaming generation, retrying after tokens have already reached the client can duplicate text or splice two generations together. Only retry before emitting content or use a protocol with task IDs and well-defined resume semantics.
 
-Không dùng retry để che một timeout quá ngắn hoặc một pool quá tải. Trước tiên cần phân tích p95/p99 latency, tỷ lệ lỗi và năng lực hệ thống.
+Never use retries to mask overly aggressive timeouts or saturated pools. Analyze p95/p99 latency, error rates, and system capacity first.
 
-## 10. Xử lý timeout theo chính sách sản phẩm
+## 10. Handling Timeouts According to Product Policy
 
-Timeout không phải lúc nào cũng cần trả cùng một phản hồi. Cần phân biệt stage bị timeout và mức độ quan trọng của stage đó.
+Not every timeout warrants the same response. Distinguish which stage timed out and how critical that stage is.
 
-| Stage timeout | Hành động có thể phù hợp |
+| Stage Timeout | Potentially Suitable Action |
 |---|---|
-| Query rewriting | Dùng câu hỏi gốc nếu việc bỏ rewriting vẫn an toàn |
-| Embedding | Dừng retrieval hoặc dùng embedding cache hợp lệ nếu có |
-| Retrieval | Thử một nguồn dự phòng đã được phê duyệt trong ngân sách còn lại |
-| Reranking | Dùng thứ hạng retrieval ban đầu nếu chính sách chất lượng cho phép |
-| Context compression | Dùng tập bằng chứng đã chọn nhưng chưa nén nếu vẫn trong token budget |
-| Generation | Trả timeout hoặc kết quả một phần được đánh dấu rõ; không giả vờ hoàn tất |
-| Citation validation | Không công bố câu trả lời như đã xác minh; có thể trả trạng thái chưa kiểm chứng |
-| Telemetry | Dùng log/metrics không chặn; không giữ request vô thời hạn để ghi log |
+| Query rewriting | Use original question if skipping rewriting remains safe |
+| Embedding | Stop retrieval or use valid cached embeddings if available |
+| Retrieval | Try an approved backup source within remaining budget |
+| Reranking | Use initial retrieval ranking if quality policy allows |
+| Context compression | Use selected uncompressed evidence if within token budget |
+| Generation | Return timeout or clearly marked partial result; never pretend completion |
+| Citation validation | Do not publish answer as verified; optionally return unverified status |
+| Telemetry | Use non-blocking logs/metrics; never stall requests to flush logs |
 
-Fallback phải giữ nguyên filter bảo mật, phiên bản và phạm vi. Ví dụ, reranker timeout có thể cho phép dùng thứ hạng vector ban đầu, nhưng không được bỏ kiểm tra tenant hoặc đưa tài liệu chưa xác minh vào prompt.
+Fallbacks must preserve security filters, versions, and scope. For example, a reranker timeout may permit falling back to initial vector ranks, never dropping tenant checks or injecting unverified documents into the prompt.
 
-Không biến timeout thành empty retrieval. Nếu vector store timeout, ứng dụng không biết liệu tài liệu có tồn tại hay không. Trạng thái phải là lỗi kỹ thuật để người dùng và telemetry không hiểu nhầm là kho tri thức không có bằng chứng.
+Never turn a timeout into empty retrieval. If the vector store times out, the application does not know whether matching documents exist. Report a technical error status so users and telemetry do not mistake an outage for an empty knowledge base.
 
-## 11. Giải phóng tài nguyên và ngăn công việc mồ côi
+## 11. Releasing Resources and Preventing Orphan Work
 
-Khi request kết thúc do success, error, timeout hoặc cancellation, cần dọn dẹp:
+When a request ends due to success, error, timeout, or cancellation, clean up:
 
-- Hủy timer và scheduled task không còn cần thiết.
-- Dispose subscription hoặc cancel future.
-- Đóng response body, stream và connection nếu API yêu cầu.
-- Trả semaphore/permit đã mượn.
-- Hủy tác vụ đang chờ trong queue nếu chưa chạy.
-- Không giữ reference đến request context hoặc dữ liệu lớn sau khi kết thúc.
-- Ghi nhận stage nào đã dừng và stage nào vẫn chưa xác nhận được đã dừng ở phía remote.
+- Cancel unnecessary timers and scheduled tasks.
+- Dispose subscriptions or cancel futures.
+- Close response bodies, streams, and connections if required by the API.
+- Release borrowed semaphores/permits.
+- Remove queued tasks that have not started running.
+- Drop references to request contexts or large payloads after completion.
+- Record which stages stopped and which remote calls remain unconfirmed as stopped.
 
-Dùng `doFinally` hoặc cơ chế cleanup tương ứng để xử lý các đường kết thúc. Đảm bảo cleanup không chạy hai lần gây trả permit âm hoặc đóng tài nguyên đã được giải phóng.
+Use `doFinally` or equivalent cleanup hooks to cover all termination paths. Ensure cleanup is idempotent so running twice does not underflow permit counts or close already-released resources.
 
-Với executor blocking, theo dõi số task còn chạy sau khi caller đã timeout. Nếu con số này tăng, có thể client library không phản hồi interruption hoặc timeout transport chưa được cấu hình đúng. Tăng thread pool chỉ làm trì hoãn vấn đề và có thể khiến hệ thống quá tải nặng hơn.
+With blocking executors, monitor tasks still running after callers timed out. If that count climbs, client libraries may ignore interruption or transport timeouts may be misconfigured. Enlarging thread pools only delays the symptoms and can worsen overload.
 
-## 12. Quan sát timeout và cancellation
+## 12. Observing Timeouts and Cancellation
 
-Một request cần có correlation ID và deadline để nối các log từ ingress đến provider. Nên ghi nhận các trường:
+Every request needs a correlation ID and deadline linking logs from ingress to provider. Record:
 
-- Request ID và loại endpoint.
-- Deadline tổng và thời gian còn lại tại lúc bắt đầu mỗi stage.
-- Tên stage, thời gian bắt đầu/kết thúc và timeout budget.
-- Kết quả: success, error, stage timeout, deadline exceeded hoặc cancelled.
-- Nguyên nhân hủy: client disconnect, user cancel, server deadline, shutdown hoặc superseded.
-- Provider, model, vector store và phiên bản integration.
-- Số lần retry, thời gian backoff và attempt.
-- Số token, TTFT, inter-token gap và thời lượng generation.
-- Tác vụ còn chạy sau khi caller đã timeout nếu đo được.
-- Kết quả cuối: complete, partial, failed hoặc cancelled.
+- Request ID and endpoint type.
+- Overall deadline and remaining time at the start of each stage.
+- Stage name, start/end timestamps, and timeout budget.
+- Outcome: `success`, `error`, `stage timeout`, `deadline exceeded`, or `cancelled`.
+- Cancellation cause: client disconnect, user cancel, server deadline, shutdown, or superseded.
+- Provider, model, vector store, and integration versions.
+- Retry count, backoff duration, and attempt details.
+- Token counts, TTFT, inter-token gaps, and generation duration.
+- Tasks still running after caller timeout, when measurable.
+- Final outcome: `complete`, `partial`, `failed`, or `cancelled`.
 
-Các metric hữu ích:
+Useful metrics:
 
-| Metric | Ý nghĩa |
+| Metric | Meaning |
 |---|---|
-| Request deadline exceeded rate | Tỷ lệ request vượt deadline tổng |
-| Stage timeout rate | Tỷ lệ timeout theo từng công đoạn |
-| Cancellation rate | Tỷ lệ request bị hủy |
-| Client disconnect rate | Tỷ lệ kết nối bị đóng trước khi hoàn tất |
-| Orphan task count | Số tác vụ còn chạy sau khi request đã kết thúc |
-| Provider timeout rate | Tỷ lệ timeout theo nhà cung cấp |
-| Retry amplification | Số attempt trung bình trên mỗi request |
-| TTFT | Thời gian nhận token đầu tiên |
-| Inter-token gap | Khoảng thời gian giữa các token |
-| Partial response rate | Tỷ lệ generation dừng trước khi hoàn tất |
-| Resource saturation | Mức sử dụng thread, connection pool và semaphore |
+| Request deadline exceeded rate | Fraction of requests exceeding overall deadline |
+| Stage timeout rate | Timeout rate broken down by stage |
+| Cancellation rate | Fraction of requests canceled |
+| Client disconnect rate | Fraction of connections closed prior to completion |
+| Orphan task count | Tasks still running after the request ended |
+| Provider timeout rate | Timeout rate per provider |
+| Retry amplification | Average attempts per request |
+| TTFT | Time to first token |
+| Inter-token gap | Interval between emitted tokens |
+| Partial response rate | Fraction of generations stopping prior to completion |
+| Resource saturation | Utilization of threads, connection pools, and semaphores |
 
-Không ghi API key, prompt nhạy cảm hoặc nội dung tài liệu vào log chỉ để chẩn đoán timeout. Có thể dùng ID, stage, model, thời lượng, số token và trạng thái. Log cancellation cần phân biệt với lỗi để không làm sai tỷ lệ chất lượng hoặc cảnh báo vận hành.
+Never log API keys, sensitive prompts, or document contents just to diagnose timeouts. Use IDs, stage names, models, durations, token counts, and statuses. Separate cancellation logs from error logs so cancellations do not skew quality rates or operational alerts.
 
-## 13. Kiểm thử timeout và cancellation
+## 13. Testing Timeouts and Cancellation
 
-Không chỉ kiểm tra rằng endpoint trả lỗi sau một khoảng thời gian. Cần kiểm tra tác vụ phía dưới có dừng, stage tiếp theo có bị ngăn khởi chạy và tài nguyên có được giải phóng không.
+Do not merely assert that an endpoint returns an error after some delay. Verify that underlying tasks halt, subsequent stages do not start, and resources are freed.
 
-### 13.1. Unit test cho orchestration
+### 13.1. Unit Testing Orchestration
 
-Dùng fake service có thể điều khiển thời gian hoàn thành:
+Use fake services with controllable completion times:
 
-- Preprocessor trả kết quả ngay.
-- Retriever cố ý chậm hơn stage budget.
-- Reranker xác nhận không được gọi sau khi retrieval timeout.
-- Generation bị hủy khi deadline tổng hết hạn.
-- Citation validator không chạy nếu generation thất bại.
-- Cleanup được gọi khi success, error, timeout và cancel.
+- Preprocessor returns immediately.
+- Retriever deliberately exceeds its stage budget.
+- Verify reranker is never called after retrieval times out.
+- Verify generation cancels when overall deadline expires.
+- Verify citation validator never runs if generation fails.
+- Verify cleanup runs across success, error, timeout, and cancel paths.
 
-### 13.2. Reactive test
+### 13.2. Reactive Tests
 
-Với pipeline Reactor, có thể dùng `StepVerifier` và virtual time để kiểm tra timeout, delay, retry và cancellation mà không phải chờ thời gian thực trong mọi unit test. Cần thêm integration test với HTTP client thật để xác minh connect/read/response timeout và hành vi đóng connection.
+For Reactor pipelines, use `StepVerifier` with virtual time to test timeouts, delays, retries, and cancellation without waiting in real time during unit tests. Add integration tests with real HTTP clients to verify connect/read/response timeouts and connection closing behavior.
 
-Kiểm tra các tín hiệu kết thúc:
+Inspect terminal signals:
 
-- `ON_COMPLETE`: pipeline hoàn thành bình thường.
-- `ON_ERROR`: pipeline kết thúc do lỗi.
-- `CANCEL`: subscriber đã hủy subscription.
+- `ON_COMPLETE`: pipeline completed normally.
+- `ON_ERROR`: pipeline terminated with an error.
+- `CANCEL`: subscriber canceled the subscription.
 
-Không đồng nhất `CANCEL` với `ON_ERROR`. Một request client disconnect có thể tạo cancellation mà không phải lỗi nghiệp vụ.
+Do not equate `CANCEL` with `ON_ERROR`. A client disconnect can produce a cancellation without representing a business error.
 
-### 13.3. Kiểm thử streaming và client disconnect
+### 13.3. Testing Streaming and Client Disconnects
 
-- Client nhận token đầu tiên rồi đóng kết nối.
-- Model không phát token đầu tiên trong TTFT budget.
-- Model đang stream thì có khoảng im lặng dài hơn idle timeout.
-- Stream kéo dài vượt deadline tổng dù vẫn phát token đều.
-- Deadline hết hạn trước khi citation validation hoàn tất.
-- Tác vụ remote tiếp tục sau khi client hủy và được ghi nhận đúng.
+- Client receives the first token, then closes the connection.
+- Model fails to emit the first token within the TTFT budget.
+- Model stalls mid-stream longer than the idle timeout.
+- Stream exceeds the overall deadline even while still emitting tokens steadily.
+- Deadline expires before citation validation finishes.
+- Remote call continues after client cancellation and is recorded accurately.
 
-Với các trường hợp này, kiểm tra publisher bị cancel, response stream được đóng, tác vụ tiếp theo không chạy và nội dung một phần không bị lưu như câu trả lời hoàn chỉnh.
+Across these cases, verify the publisher is canceled, the response stream closes, subsequent stages do not run, and partial content is never cached as a complete answer.
 
-### 13.4. Kiểm thử tải và sự cố
+### 13.4. Load and Fault Testing
 
-Thử tải đồng thời với vector store hoặc provider phản hồi chậm. Quan sát connection pool, bounded elastic scheduler, semaphore và số tác vụ mồ côi. Một timeout đúng ở mức đơn request nhưng không có giới hạn concurrency vẫn có thể dẫn đến quá tải khi nhiều request cùng chờ.
+Run concurrent load tests with a slow vector store or slow model provider. Watch connection pools, `boundedElastic` schedulers, semaphores, and orphan task counts. A timeout that behaves well for a single request can still exhaust pools when many requests wait concurrently without concurrency bounds.
 
-## 14. Những lỗi triển khai thường gặp
+## 14. Common Implementation Mistakes
 
-| Lỗi | Hệ quả | Cách xử lý |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Mỗi stage tạo timeout mới không liên quan deadline tổng | Tổng request vượt SLA | Dùng một deadline xuyên suốt |
-| Chỉ đặt timeout ở gateway | Tác vụ phía server vẫn chạy | Truyền cancellation và cấu hình timeout transport |
-| Cho rằng `Future.cancel(true)` dừng mọi I/O | Thread hoặc remote call vẫn chạy | Xác minh interruption và client cancellation |
-| Bọc blocking call bằng Reactor rồi coi là reactive hoàn toàn | Timeout có thể chỉ dừng caller | Dùng executor phù hợp và timeout ở HTTP/SDK |
-| Chạy blocking I/O trên event-loop | Chặn các request khác | Dùng API reactive hoặc bounded elastic/executor |
-| Dùng `subscribe()` tách pipeline khỏi request | Mất cancellation và deadline context | Trả publisher cho caller quản lý |
-| Retry sau client disconnect | Tạo thêm tải và chi phí không cần thiết | Không retry khi cancellation đã xảy ra |
-| Retry generation sau khi đã phát token | Câu trả lời trùng hoặc ghép sai | Chỉ retry trước khi stream hoặc dùng resume protocol |
-| Timeout bị chuyển thành danh sách rỗng | Nhầm lỗi kỹ thuật với no-evidence | Giữ trạng thái timeout riêng |
-| Dùng toàn bộ deadline cho generation | Không còn thời gian xác minh citation | Dành ngân sách cho validation và response |
-| Không theo dõi orphan task | Quá tải tăng dù client đã nhận timeout | Đo tác vụ còn chạy và điều chỉnh transport/pool |
+| Each stage creates a fresh timeout unrelated to the overall deadline | Total request breaches SLA | Use one end-to-end deadline |
+| Setting timeouts only at the gateway | Server-side tasks keep running | Propagate cancellation and configure transport timeouts |
+| Assuming `Future.cancel(true)` stops all I/O | Threads or remote calls keep running | Verify interruption support and client cancellation |
+| Wrapping blocking calls in Reactor and assuming full reactivity | Timeouts may only unblock the caller | Use proper executors and HTTP/SDK timeouts |
+| Running blocking I/O on the event loop | Blocks unrelated requests | Use reactive APIs or bounded elastic/executors |
+| Calling `subscribe()` to detach pipeline from request | Loses cancellation and deadline context | Return publishers to callers |
+| Retrying after client disconnect | Wastes load and cost unnecessarily | Skip retries once cancellation occurs |
+| Retrying generation after tokens were emitted | Duplicated or spliced answers | Retry only before streaming starts or use a resume protocol |
+| Converting timeouts into empty result lists | Confuses technical failures with no-evidence | Keep a dedicated timeout status |
+| Spending the whole deadline on generation | No time left to verify citations | Reserve budget for validation and response |
+| Not tracking orphan tasks | Overload grows even though clients timed out | Measure lingering tasks and tune transport/pools |
 
-## 15. Quy trình triển khai thực tế
+## 15. Practical Implementation Sequence
 
-Có thể triển khai theo trình tự:
+Implement in this order:
 
-1. Xác định SLA end-to-end cho từng loại request, bao gồm cả streaming và non-streaming.
-2. Đo p50, p95, p99 latency của từng stage trên tải thực tế.
-3. Tạo deadline tổng một lần tại ingress và truyền qua request context.
-4. Phân bổ ngân sách riêng cho preprocessing, embedding, retrieval, reranking, generation và validation.
-5. Cấu hình timeout connection, pool acquisition, response/read và request ở từng client/SDK.
-6. Dùng reactive cancellation hoặc API async khi có thể; với blocking call, dùng executor có giới hạn.
-7. Khi client disconnect hoặc deadline hết hạn, hủy stage đang chạy và không khởi chạy stage mới.
-8. Giới hạn retry theo thời gian còn lại, số attempt và tính idempotent.
-9. Phân biệt timeout, cancellation, no-evidence và lỗi kỹ thuật trong trạng thái response.
-10. Đo orphan task, stage timeout, TTFT, retry amplification và tài nguyên sau khi triển khai.
+1. Define end-to-end SLAs per request type, covering both streaming and non-streaming.
+2. Measure p50, p95, and p99 latency per stage under realistic load.
+3. Create the overall deadline once at ingress and pass it via the request context.
+4. Allocate dedicated budgets for preprocessing, embedding, retrieval, reranking, generation, and validation.
+5. Configure connection, pool acquisition, response/read, and request timeouts on every client/SDK.
+6. Use reactive cancellation or async APIs wherever possible; isolate blocking calls on bounded executors.
+7. When clients disconnect or deadlines expire, cancel active stages and block new stages from starting.
+8. Bound retries by remaining time, attempt limits, and idempotency.
+9. Distinguish timeout, cancellation, no-evidence, and technical failures in response statuses.
+10. Monitor orphan tasks, stage timeouts, TTFT, retry amplification, and resource utilization after rollout.
 
-## 16. Checklist trước khi đưa timeout vào production
+## 16. Production Readiness Checklist for Timeouts
 
-- [ ] Mỗi request có một deadline tổng duy nhất.
-- [ ] Deadline dùng đồng hồ monotonic và được truyền xuyên suốt pipeline.
-- [ ] Mỗi stage có ngân sách phù hợp với thời gian còn lại.
-- [ ] Có phần dự phòng cho citation validation, cleanup và response.
-- [ ] HTTP client/SDK có timeout kết nối và phản hồi phù hợp.
-- [ ] Blocking I/O không chạy trên event-loop.
-- [ ] Cancellation được truyền đến publisher, future hoặc tác vụ con.
-- [ ] Đã xác minh thao tác hủy có dừng được I/O thật hay chỉ dừng caller.
-- [ ] Client disconnect không làm pipeline tiếp tục vô ích.
-- [ ] Retry bị giới hạn bởi deadline và không chạy sau cancellation.
-- [ ] Timeout không bị chuyển nhầm thành empty retrieval.
-- [ ] Stream bị dừng không được đánh dấu là câu trả lời hoàn chỉnh.
-- [ ] Có metric riêng cho stage timeout, cancellation và orphan task.
-- [ ] Có unit, reactive và integration test cho timeout/disconnect.
+- [ ] Every request has a single overall deadline.
+- [ ] Deadlines use a monotonic clock and propagate through the entire pipeline.
+- [ ] Each stage has a budget bounded by remaining time.
+- [ ] Buffer time is reserved for citation validation, cleanup, and response delivery.
+- [ ] HTTP clients/SDKs configure appropriate connect and response timeouts.
+- [ ] Blocking I/O never runs on the event loop.
+- [ ] Cancellation propagates to publishers, futures, or child tasks.
+- [ ] Verified whether cancellation actually halts I/O or only stops the caller.
+- [ ] Client disconnects do not leave the pipeline running uselessly.
+- [ ] Retries are bounded by the deadline and never execute after cancellation.
+- [ ] Timeouts are never misclassified as empty retrieval.
+- [ ] Interrupted streams are never marked as complete answers.
+- [ ] Dedicated metrics exist for stage timeouts, cancellations, and orphan tasks.
+- [ ] Unit, reactive, and integration tests cover timeouts and disconnects.
 
-Trong RAG, timeout và cancellation là một phần của thiết kế độ tin cậy, không chỉ là cấu hình HTTP. Một deadline tổng giữ request trong SLA; timeout từng stage bảo vệ ngân sách của từng dịch vụ; cancellation giúp dừng công việc không còn cần thiết. Khi ba cơ chế được phối hợp với giới hạn ở transport, retry có kiểm soát và telemetry theo stage, ứng dụng Spring AI có thể phản hồi đúng hạn, giảm tác vụ mồ côi và hạn chế chi phí phát sinh từ các lời gọi đã không còn giá trị.
+In RAG, timeouts and cancellation are core reliability design, not mere HTTP tuning. An overall deadline keeps requests within SLA; stage timeouts protect each service's budget; cancellation halts work that is no longer needed. When combined with transport limits, controlled retries, and per-stage telemetry, Spring AI applications respond on time, curb orphan work, and avoid wasted spend on calls that no longer matter.

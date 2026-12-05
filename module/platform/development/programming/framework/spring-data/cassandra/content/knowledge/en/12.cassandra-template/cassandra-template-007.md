@@ -1,40 +1,40 @@
-# Ghi giá trị null, bỏ qua giá trị và cập nhật một phần
+# Writing Null Values, Skipping Values, and Partial Updates
 
-> **Chương:** CassandraTemplate  
-> **Bối cảnh:** Spring Data Cassandra truy cập Apache Cassandra theo mô hình dữ liệu phân tán, thông qua entity mapping, repository, `CassandraTemplate` và Java driver/CQL.  
-> **Trọng tâm:** hiểu ba ý nghĩa hoàn toàn khác nhau của **ghi null**, **không cập nhật cột** và **cập nhật một phần**; tránh vô tình xóa dữ liệu hoặc tạo tombstone khi triển khai API PATCH.
+> **Chapter:** CassandraTemplate  
+> **Context:** Spring Data Cassandra accesses Apache Cassandra using a distributed data model through entity mapping, repositories, `CassandraTemplate`, and the Java driver/CQL.  
+> **Focus:** Understand the three completely different meanings of **writing null**, **omitting a column update**, and **partial updates**; avoid accidentally deleting data or creating tombstones when implementing PATCH APIs.
 
-## 1. Tình huống: thay đổi một thuộc tính thiết bị mà không làm mất thuộc tính khác
+## 1. Scenario: Updating One Device Attribute Without Losing Others
 
-Một hệ thống IoT có bảng trạng thái thiết bị. Mỗi thiết bị có tên hiển thị, mức pin, firmware, thời điểm cập nhật; hệ thống cũng lưu lịch sử sự kiện ở một bảng khác theo thiết bị và ngày UTC.
+An IoT system has a device state table. Each device has a display name, battery level, firmware version, and updated timestamp; the system also stores event history in a separate table keyed by device and UTC day.
 
-Ví dụ trạng thái hiện tại:
+Example current state:
 
 ~~~text
 device_id       = 11111111-1111-4111-8111-111111111111
-display_name    = "Cảm biến kho A"
+display_name    = "Warehouse A sensor"
 battery_percent = 72
 firmware        = "1.2.3"
 updated_at      = 2026-11-25T08:00:00Z
 ~~~
 
-Người vận hành gọi API PATCH để thay đổi **chỉ phần trăm pin** thành `68`. Nếu ứng dụng đọc một entity chỉ có `batteryPercent=68` còn `displayName=null` rồi thực hiện một phép ghi không đúng, nó có thể xóa tên hiện có thay vì giữ nguyên.
+An operator calls a PATCH API to change **only the battery percentage** to `68`. If the application builds an entity with only `batteryPercent=68` and `displayName=null` and performs the wrong write operation, it can wipe out the existing display name instead of preserving it.
 
-Một yêu cầu khác cho phép người vận hành **xóa tên hiển thị**, khi đó gửi `"displayName": null` là hành động có chủ đích. Trường hợp client **không gửi `displayName`** lại có ý nghĩa “không đụng đến cột này”.
+Another request lets the operator **clear the display name**, where sending `"displayName": null` is intentional. Meanwhile, when a client **omits `displayName`**, the intent is "do not touch this column."
 
-Đây chính là ba trạng thái quan trọng:
+These are the three critical states:
 
-| Trường trong yêu cầu PATCH | Ý định nghiệp vụ | Hành động trên Cassandra |
+| Field in PATCH Request | Business Intent | Action in Cassandra |
 | --- | --- | --- |
-| Không có `displayName` | Giữ nguyên tên | **Không ghi** vào cột `display_name` |
-| Có `displayName: null` | Xóa giá trị tên | Ghi `NULL`/`DELETE` cho cột, tạo thông tin xóa |
-| Có `displayName: "Kho B"` | Đổi sang giá trị mới | Ghi một giá trị mới cho cột |
+| `displayName` omitted | Keep existing name | **Do not write** to the `display_name` column |
+| `displayName: null` present | Clear name value | Write `NULL`/`DELETE` for the column, creating deletion metadata |
+| `displayName: "Warehouse B"` present | Change to new value | Write a new value to the column |
 
-**Không nên đồng nhất null với “không có gì để cập nhật”.** Đây là khác biệt cốt lõi giữa `CassandraTemplate`, câu CQL được sinh ra và mutation thực tế trên Cassandra.
+**Do not equate null with "nothing to update."** This is the core distinction across `CassandraTemplate`, the generated CQL, and the actual mutation in Cassandra.
 
-## 2. Chuẩn bị bảng và entity để học xuyên suốt
+## 2. Preparing the Table and Entity for the Running Example
 
-Ví dụ dùng keyspace `telemetry`. Trong môi trường demo một node:
+The examples use the `telemetry` keyspace. In a single-node demo environment:
 
 ~~~sql
 CREATE KEYSPACE IF NOT EXISTS telemetry
@@ -52,9 +52,9 @@ CREATE TABLE IF NOT EXISTS telemetry.device_state_by_id (
 );
 ~~~
 
-`SimpleStrategy` và RF=1 chỉ phù hợp học tập. Sản xuất nhiều node/datacenter cần replication strategy và consistency được đánh giá theo topology thực.
+`SimpleStrategy` and RF=1 are suitable only for learning. Multi-node/multi-datacenter production environments require a replication strategy and consistency evaluated against actual topology.
 
-Khóa chính của bảng là `device_id` nên một lần sửa trạng thái chỉ cần biết thiết bị; Cassandra có thể định tuyến đến partition tương ứng. Truy vấn trạng thái:
+The table's primary key is `device_id`, so modifying state only requires knowing the device; Cassandra can route directly to the corresponding partition. State query:
 
 ~~~sql
 SELECT device_id, display_name, battery_percent, firmware, updated_at
@@ -62,21 +62,21 @@ FROM telemetry.device_state_by_id
 WHERE device_id = 11111111-1111-4111-8111-111111111111;
 ~~~
 
-Nạp dữ liệu mẫu:
+Seed sample data:
 
 ~~~sql
 INSERT INTO telemetry.device_state_by_id
 (device_id, display_name, battery_percent, firmware, updated_at)
 VALUES (
     11111111-1111-4111-8111-111111111111,
-    'Cảm biến kho A',
+    'Warehouse A sensor',
     72,
     '1.2.3',
     '2026-11-25T08:00:00Z'
 );
 ~~~
 
-Mapping Java:
+Java mapping:
 
 **`DeviceState.java`**
 
@@ -125,9 +125,9 @@ public class DeviceState {
 }
 ~~~
 
-Dùng `Integer` thay vì `int` cho một giá trị có thể thiếu/null. Kiểu Java nullable **không tự quy định** Cassandra sẽ bỏ qua cột hay ghi tombstone: điều đó phụ thuộc câu lệnh được gửi và cách binding/mapping.
+Use `Integer` instead of `int` for a value that can be absent/null. A nullable Java type **does not by itself dictate** whether Cassandra skips the column or writes a tombstone: that depends on the statement sent and how binding/mapping works.
 
-Trong Spring Boot với `spring-boot-starter-data-cassandra`, cấu hình kết nối demo:
+In Spring Boot with `spring-boot-starter-data-cassandra`, demo connection configuration:
 
 ~~~yaml
 spring:
@@ -139,20 +139,20 @@ spring:
     schema-action: none
 ~~~
 
-Tên datacenter phải khớp cluster; `datacenter1` chỉ là ví dụ. Tạo schema bằng migration trước khi chạy ứng dụng, không coi entity là bằng chứng bảng đã tồn tại.
+The datacenter name must match the cluster; `datacenter1` is only an example. Create the schema via migrations before starting the application; do not treat an entity class as proof the table already exists.
 
-## 3. Ba trạng thái ở tầng CQL: VALUE, NULL và UNSET
+## 3. Three States at the CQL Level: VALUE, NULL, and UNSET
 
-Cassandra sử dụng khái niệm **cell mutation**. Đối với một cột thông thường:
+Cassandra uses the concept of a **cell mutation**. For a regular column:
 
-1. **Ghi giá trị thật:** một mutation ghi/cập nhật cell.
-2. **Ghi null hoặc DELETE:** ghi ý nghĩa xóa giá trị, thường sinh **tombstone** để hệ thống phân tán hòa giải giữa replica.
-3. **Không gửi cột hoặc bind marker là UNSET:** không yêu cầu thay đổi cell tương ứng trong statement đó.
+1. **Write a real value:** a mutation creates/updates the cell.
+2. **Write null or DELETE:** records deletion semantics, typically generating a **tombstone** so the distributed system reconciles replicas.
+3. **Omit the column or bind marker as UNSET:** makes no modification to that cell in the statement.
 
-Ví dụ:
+Examples:
 
 ~~~sql
--- Ghi giá trị: thay phần trăm pin; tên và firmware không bị đề cập.
+-- Write value: change battery percentage; name and firmware are untouched.
 UPDATE telemetry.device_state_by_id
 SET battery_percent = 68,
     updated_at = '2026-11-25T08:05:00Z'
@@ -160,13 +160,13 @@ WHERE device_id = 11111111-1111-4111-8111-111111111111;
 ~~~
 
 ~~~sql
--- Xóa tên hiện tại: ghi tombstone cho cột display_name.
+-- Clear current name: writes a tombstone for the display_name column.
 UPDATE telemetry.device_state_by_id
 SET display_name = null
 WHERE device_id = 11111111-1111-4111-8111-111111111111;
 ~~~
 
-Cách diễn đạt xóa cột tường minh hơn:
+More explicit syntax for clearing a column:
 
 ~~~sql
 DELETE display_name
@@ -174,13 +174,13 @@ FROM telemetry.device_state_by_id
 WHERE device_id = 11111111-1111-4111-8111-111111111111;
 ~~~
 
-Trong hai ví dụ xóa, cột `display_name` không còn giá trị đang hiển thị. Nhưng điều đó **không** đồng nghĩa Cassandra đã xóa vật lý dữ liệu cũ ngay lập tức. Tombstone và compaction quyết định quá trình loại bỏ dữ liệu đã bị xóa.
+In both delete examples, `display_name` no longer holds a visible value. However, that **does not** mean Cassandra immediately purged the old bytes from disk. Tombstones and compaction govern when deleted data is physically removed.
 
-**UNSET không phải một literal CQL giống `NULL`.** Nó là trạng thái của **bind variable** khi dùng prepared/bound statement qua driver. Bạn không viết `SET display_name = UNSET` như một từ khóa CQL thông thường. Khi muốn giữ nguyên cột, đơn giản nhất là **không đưa cột đó vào mệnh đề `SET`** hoặc dùng marker `UNSET` nếu câu CQL chuẩn bị sẵn có marker ấy.
+**`UNSET` is not a CQL literal like `NULL`.** It is a state of a **bind variable** when executing prepared/bound statements via the driver. You do not write `SET display_name = UNSET` as normal CQL syntax. When you want to leave a column untouched, the simplest approach is to **omit it from the `SET` clause** or bind `UNSET` if the prepared CQL statement includes that placeholder.
 
-## 4. UNSET khác gì với NULL trong prepared statement?
+## 4. How Does UNSET Differ from NULL in Prepared Statements?
 
-Giả sử truy vấn chuẩn bị có hai cột cần xử lý:
+Suppose a prepared query handles two columns:
 
 ~~~sql
 UPDATE telemetry.device_state_by_id
@@ -188,15 +188,15 @@ SET display_name = ?, updated_at = ?
 WHERE device_id = ?;
 ~~~
 
-Với bind marker thứ nhất:
+For the first bind marker:
 
-| Giá trị bind của `display_name` | Hành vi mong muốn |
+| Bound Value for `display_name` | Expected Behavior |
 | --- | --- |
-| Chuỗi `"Kho B"` | Cập nhật tên thành `Kho B` |
-| `NULL` bằng API `setToNull(...)` | Xóa tên hiện có, tạo mutation/tombstone |
-| `UNSET` bằng API `unset(...)` | Không tác động tới tên; các cột khác vẫn được cập nhật |
+| String `"Warehouse B"` | Updates name to `Warehouse B` |
+| `NULL` via `setToNull(...)` | Clears existing name, producing a mutation/tombstone |
+| `UNSET` via `unset(...)` | Leaves name untouched; other columns are still updated |
 
-Trong Java driver 4.x có `BoundStatementBuilder`. Đoạn mã sau biểu diễn ba trạng thái:
+Java Driver 4.x provides `BoundStatementBuilder`. The following snippet expresses all three states:
 
 ~~~java
 import java.time.Instant;
@@ -239,17 +239,17 @@ public final class DeviceNameWriter {
 }
 ~~~
 
-Các index `0`, `1`, `2` khớp thứ tự marker trong prepared statement. `KEEP` được minh họa cùng thao tác cập nhật `updated_at`; nếu request **không thay bất cứ field nào**, service nên từ chối hoặc trả no-op thay vì ghi `updated_at` vô nghĩa.
+Indices `0`, `1`, `2` correspond to marker positions in the prepared statement. `KEEP` is shown alongside updating `updated_at`; if a request **changes no fields at all**, the service should reject it or return a no-op rather than writing a meaningless `updated_at`.
 
-**Các ràng buộc phải có:** không chấp nhận `SET` với value null; không nhận `deviceId` null; kiểm tra độ dài tên, quyền truy cập và chính sách timestamp. Nên đặt constructor/validator cho `NameChange` để giữ invariant thay vì tin caller tạo object đúng.
+**Required invariants:** disallow `SET` with a null value; disallow a null `deviceId`; validate name length, authorization, and timestamp policy. Place constructors/validators on `NameChange` to enforce invariants instead of trusting callers to build valid objects.
 
-Dùng `unset(0)` chỉ áp dụng cho marker trong statement thích hợp; **không thể bỏ qua partition key bắt buộc**. Nếu `device_id` là UNSET/NULL thì Cassandra không có khóa định tuyến hợp lệ. Không suy diễn từ việc driver cho phép unset một cột dữ liệu rằng mọi khóa chính cũng có thể unset.
+Calling `unset(0)` applies only to eligible markers in a statement; **you cannot unset a required partition key**. If `device_id` is UNSET/NULL, Cassandra has no valid routing key. Do not infer from unsetting a data column that primary key columns can be unset as well.
 
-## 5. CassandraTemplate: cập nhật một phần không cần dựng entity đầy đủ
+## 5. CassandraTemplate: Partial Updates Without Constructing a Full Entity
 
-Spring Data Cassandra cung cấp `CassandraTemplate` và các abstraction `Query`, `Criteria`, `Update`. Đối với thao tác đổi **một cột** nhưng giữ nguyên những cột khác, dùng cập nhật dựa trên query/update thay vì tạo entity với hàng loạt field null.
+Spring Data Cassandra provides `CassandraTemplate` and the `Query`, `Criteria`, and `Update` abstractions. To change **one column** while keeping others intact, use a query/update operation instead of creating an entity filled with null fields.
 
-Ví dụ service cập nhật phần trăm pin:
+Example service updating battery percentage:
 
 ~~~java
 import java.time.Instant;
@@ -273,7 +273,7 @@ public class DeviceBatteryService {
         if (deviceId == null || percent == null
                 || percent < 0 || percent > 100) {
             throw new IllegalArgumentException(
-                "deviceId hoặc batteryPercent không hợp lệ");
+                "Invalid deviceId or batteryPercent");
         }
 
         Query query = Query.query(
@@ -288,24 +288,24 @@ public class DeviceBatteryService {
 }
 ~~~
 
-Về ý nghĩa, câu lệnh sinh ra chỉ cần cập nhật `battery_percent` và `updated_at` trong partition có `device_id` tương ứng. `display_name` và `firmware` **không nằm trong yêu cầu ghi**, nên chúng được giữ nguyên.
+Semantically, the generated statement only needs to update `battery_percent` and `updated_at` in the matching `device_id` partition. `display_name` and `firmware` **are not in the write request**, so they remain untouched.
 
-`CassandraTemplate` có trách nhiệm chuyển các `Criteria` và `Update` thành truy vấn tương ứng với entity mapping; nó không biến một truy vấn thiếu partition key thành truy vấn hiệu quả. Với bảng một partition key như `device_state_by_id`, cập nhật bằng `device_id` là lựa chọn định tuyến đúng.
+`CassandraTemplate` translates `Criteria` and `Update` into a query using entity mapping; it does not turn a query missing a partition key into an efficient query. For a single-partition-key table like `device_state_by_id`, updating by `device_id` routes cleanly.
 
-### Lựa chọn giữa các API
+### Choosing Between APIs
 
-| API | Mục tiêu chính | Chú ý khi cập nhật một phần |
+| API | Primary Goal | Notes for Partial Updates |
 | --- | --- | --- |
-| `CassandraTemplate.update(Query, Update, Class)` | Chỉ rõ các cột cần đổi, tái sử dụng mapping | Phù hợp để tránh vô tình ghi các field không được gửi |
-| `CassandraTemplate.update(entity)` | Ghi lại entity đã ánh xạ | Không giả định nó tự suy luận trường nào được gửi trong PATCH |
-| `CassandraRepository.save(entity)` | Lưu entity theo ID | Không thay thế hợp đồng PATCH ba trạng thái |
-| `CqlSession` với prepared statement | Kiểm soát `setToNull`, `unset`, TTL, consistency và CQL cụ thể | Phải tự chịu trách nhiệm bind, mapping và giới hạn truy vấn |
+| `CassandraTemplate.update(Query, Update, Class)` | Explicitly lists columns to change while reusing mapping | Ideal for avoiding accidental writes to omitted fields |
+| `CassandraTemplate.update(entity)` | Persists a mapped entity | Do not assume it infers which fields were sent in a PATCH |
+| `CassandraRepository.save(entity)` | Saves an entity by ID | Does not replace a tri-state PATCH contract |
+| `CqlSession` with prepared statements | Controls `setToNull`, `unset`, TTL, consistency, and exact CQL | You handle binding, mapping, and query constraints directly |
 
-**Quan trọng:** cách framework xử lý giá trị null khi chuyển **toàn bộ entity** thành statement có thể chịu tác động của phiên bản Spring Data Cassandra, write options và mapping. Không nên gắn cho `save(entity)` một quy tắc “null luôn được bỏ qua” hoặc “null luôn tạo tombstone” mà không kiểm tra câu CQL thực tế. Với PATCH, nên định nghĩa rõ mutation qua `Update` hoặc prepared statement có chủ đích.
+**Important:** how the framework handles null fields when turning a **full entity** into a statement can depend on the Spring Data Cassandra version, write options, and mapping behavior. Do not assume `save(entity)` follows a universal rule like "null is always skipped" or "null always creates a tombstone" without inspecting the actual CQL. For PATCH operations, explicitly define mutations via `Update` or intentional prepared statements.
 
-## 6. Vì sao entity có field null không đủ để biểu diễn PATCH?
+## 6. Why an Entity with Null Fields Cannot Represent PATCH
 
-Giả sử client chỉ gửi:
+Suppose a client sends only:
 
 ~~~json
 {
@@ -313,14 +313,14 @@ Giả sử client chỉ gửi:
 }
 ~~~
 
-Nếu deserializer tạo object:
+If a deserializer creates an object:
 
 ~~~java
 DeviceState input = new DeviceState();
 input.setBatteryPercent(68);
 ~~~
 
-thì `input.getDisplayName() == null`. Nhưng Java object **không cho biết** client đã bỏ qua field hay cố tình gửi `"displayName": null`. Hai request khác nhau có thể dẫn đến cùng một entity:
+then `input.getDisplayName() == null`. Yet the Java object **cannot tell** whether the client omitted the field or explicitly sent `"displayName": null`. Two distinct requests produce the exact same entity:
 
 ~~~json
 {"batteryPercent": 68}
@@ -330,17 +330,17 @@ thì `input.getDisplayName() == null`. Nhưng Java object **không cho biết** 
 {"batteryPercent": 68, "displayName": null}
 ~~~
 
-Vì vậy, một DTO thông thường chỉ có `String displayName` chưa đủ để giữ thông tin **field có được gửi hay không** nếu cả hai tình huống có ngữ nghĩa khác nhau.
+Therefore, a plain DTO with `String displayName` cannot preserve **field presence** when omitted and null carry different meanings.
 
-### Thiết kế DTO ba trạng thái
+### Designing a Tri-State DTO
 
-Có thể mô tả một field bằng:
+Each field can be modeled as:
 
 ~~~java
 public enum PatchKind {
-    ABSENT,  // không có field trong request
-    CLEAR,   // field được gửi với null
-    SET      // field có giá trị mới
+    ABSENT,  // field omitted from request
+    CLEAR,   // field explicitly sent as null
+    SET      // field has a new value
 }
 
 public record FieldPatch<T>(PatchKind kind, T value) {
@@ -359,7 +359,7 @@ public record FieldPatch<T>(PatchKind kind, T value) {
 }
 ~~~
 
-Một yêu cầu cập nhật có thể chứa:
+An update request can hold:
 
 ~~~java
 public record DeviceStatePatch(
@@ -369,7 +369,7 @@ public record DeviceStatePatch(
 ) { }
 ~~~
 
-Trong ứng dụng thật, controller/deserializer phải giữ được trạng thái có/không của property. Có thể parse JSON bằng Jackson `JsonNode` rồi kiểm tra `has(...)`:
+In a real application, the controller/deserializer must retain property presence. You can parse JSON with Jackson `JsonNode` and check `has(...)`:
 
 ~~~java
 import com.fasterxml.jackson.databind.JsonNode;
@@ -386,20 +386,20 @@ FieldPatch<String> displayNamePatch(JsonNode body) {
 
     if (!node.isTextual()) {
         throw new IllegalArgumentException(
-            "displayName phải là chuỗi hoặc null");
+            "displayName must be a string or null");
     }
 
     return FieldPatch.set(node.asText());
 }
 ~~~
 
-`JsonNode.has("displayName")` cho phép phân biệt property không tồn tại với property có `null` (khi giá trị `null` được biểu diễn bằng NullNode). Đối với các field khác, vẫn phải kiểm tra kiểu, range và dữ liệu cho phép; không nên biến mọi node thành chuỗi một cách âm thầm.
+`JsonNode.has("displayName")` distinguishes an omitted property from a property set to `null` (represented by `NullNode`). For all other fields, still validate types, ranges, and allowed values; never silently coerce arbitrary nodes to strings.
 
-**Quy ước PATCH là quyết định API.** Nếu sản phẩm không cho phép xóa `batteryPercent`, yêu cầu `"batteryPercent": null` phải bị từ chối, không được tự xóa field hoặc đổi thành số 0.
+**PATCH rules are an API contract decision.** If the product forbids clearing `batteryPercent`, a `"batteryPercent": null` request must be rejected rather than clearing the field or turning it into `0`.
 
-## 7. Xử lý PATCH ở tầng service mà không ghi các trường vắng mặt
+## 7. Handling PATCH in the Service Without Writing Absent Fields
 
-Với một số field được phép clear, service cần tạo danh sách mutation từ DTO đã validate. Ví dụ logic ở mức ý tưởng:
+For fields allowed to be cleared, the service builds mutations from the validated DTO. Conceptual flow:
 
 ~~~text
 Input:
@@ -411,12 +411,12 @@ Mutation:
   UPDATE battery_percent = 68
   UPDATE updated_at = currentTime
 
-Không cập nhật:
+Not updated:
   display_name
   firmware
 ~~~
 
-Khi field có `CLEAR`, tạo mutation riêng có chủ đích:
+When a field is `CLEAR`, produce an intentional deletion mutation:
 
 ~~~text
 Input:
@@ -426,10 +426,10 @@ Input:
 
 Mutation:
   DELETE display_name
-  hoặc UPDATE display_name = null
+  or UPDATE display_name = null
 ~~~
 
-Cách tổ chức đơn giản cho một field tùy chọn:
+Simple organization for an optional field:
 
 ~~~java
 public void applyDisplayName(
@@ -445,19 +445,19 @@ public void applyDisplayName(
 }
 ~~~
 
-Các hàm `clearDisplayName` và `rename` phải thực sự dùng CQL/`Update` chỉ tác động cột tương ứng; không gọi `repository.save` một entity thiếu các field khác rồi mặc nhiên coi đó là patch.
+`clearDisplayName` and `rename` must use CQL/`Update` targeting only that column; do not call `repository.save` with a partial entity and assume it behaves as a patch.
 
-Nếu cập nhật nhiều field trong **cùng row**, có thể xây một statement có các column set tương ứng thay vì gửi nhiều update độc lập. Điều này giúp giảm round trip và làm rõ một mutation, nhưng không tự đem lại transaction ACID xuyên nhiều partition.
+When updating multiple fields in **the same row**, build a single statement setting those columns instead of issuing multiple independent updates. This reduces round-trips and makes the mutation explicit, though it does not create multi-partition ACID transactions.
 
-### Cảnh báo về timestamp cập nhật
+### Warning About Update Timestamps
 
-Nếu request chỉ có `ABSENT` cho mọi field, đừng vô tình nâng `updated_at`; như vậy API đã tạo một thay đổi khi người dùng không yêu cầu gì. Hãy chọn một chính sách: trả 400/no-op theo contract, hoặc chỉ cập nhật `updated_at` khi thực sự có thay đổi được chấp nhận.
+If a request has `ABSENT` for every field, do not accidentally bump `updated_at`; doing so creates a mutation when the user requested no changes. Pick a clear policy: return 400 or a no-op per contract, and update `updated_at` only when actual changes are accepted.
 
-## 8. Ghi null sinh tombstone: điều đó có ý nghĩa gì?
+## 8. Writing Null Creates Tombstones: What Does That Mean?
 
-Cassandra được thiết kế để lưu trữ phân tán trên nhiều replica. Xóa dữ liệu không đơn giản là xóa byte ngay khỏi một ổ đĩa: replica có thể tạm thời chưa nhận được mutation xóa. Cassandra dùng **tombstone** để biểu diễn dữ liệu đã bị xóa và hỗ trợ hòa giải trạng thái.
+Cassandra is designed for distributed storage across multiple replicas. Deleting data is not as simple as erasing bytes on one disk: another replica might temporarily miss the deletion mutation. Cassandra uses **tombstones** to represent deleted data and enable state reconciliation.
 
-Khi chạy:
+When executing:
 
 ~~~sql
 UPDATE telemetry.device_state_by_id
@@ -465,7 +465,7 @@ SET display_name = null
 WHERE device_id = 11111111-1111-4111-8111-111111111111;
 ~~~
 
-hoặc:
+or:
 
 ~~~sql
 DELETE display_name
@@ -473,30 +473,30 @@ FROM telemetry.device_state_by_id
 WHERE device_id = 11111111-1111-4111-8111-111111111111;
 ~~~
 
-thông tin xóa phải được duy trì theo quy tắc lưu trữ, replica repair, TTL và compaction. Ghi null liên tục trên nhiều field/row có thể tạo tombstone không cần thiết, tăng chi phí đọc và xử lý nền.
+deletion markers must be retained according to retention rules, replica repair, TTL, and compaction. Continuously writing nulls across many fields/rows creates unnecessary tombstones, increasing read costs and background overhead.
 
-**Nhưng không phải mọi tombstone đều là lỗi.** Khi nghiệp vụ thật sự cần xóa giá trị, tombstone là ngữ nghĩa bình thường của Cassandra. Vấn đề là tạo rất nhiều tombstone do hiểu nhầm null là “bỏ qua field”.
+**Not all tombstones are bugs.** When business logic genuinely needs to clear a value, tombstones are Cassandra's normal semantics. The problem is generating massive tombstones by mistaking null for "skip field."
 
-### Minh họa hai luồng
+### Comparing Both Flows
 
 ~~~text
-Luồng đúng:
+Correct flow:
   PATCH {batteryPercent:68}
     → UPDATE battery_percent=68
-    → display_name, firmware không đổi
+    → display_name, firmware unchanged
 
-Luồng sai:
+Wrong flow:
   PATCH {batteryPercent:68}
-    → dựng entity: name=null, battery=68, firmware=null
-    → phát mutation xóa name và firmware
-    → mất dữ liệu + tombstone không cần thiết
+    → build entity: name=null, battery=68, firmware=null
+    → emit mutations deleting name and firmware
+    → data loss + unnecessary tombstones
 ~~~
 
-Khi giám sát, theo dõi latency đọc/ghi, số tombstone được scan, compaction backlog và kích thước partition. Không giải quyết tình trạng nhiều tombstone bằng cách giảm bừa `gc_grace_seconds`: việc giữ/xóa tombstone liên quan đến repair và khả năng dữ liệu cũ xuất hiện lại nếu các replica không đồng bộ.
+When monitoring, track read/write latency, tombstones scanned, compaction backlog, and partition size. Do not try to fix excessive tombstones by recklessly lowering `gc_grace_seconds`: tombstone retention is tied to repair and preventing deleted data from resurrecting if replicas fall out of sync.
 
-## 9. NULL trong kết quả đọc không nói lên lịch sử dữ liệu
+## 9. A NULL Read Result Does Not Tell Data History
 
-Giả sử query:
+Suppose you query:
 
 ~~~sql
 SELECT display_name
@@ -504,39 +504,39 @@ FROM telemetry.device_state_by_id
 WHERE device_id = 11111111-1111-4111-8111-111111111111;
 ~~~
 
-Ứng dụng nhận `null`. Có thể do:
+The application receives `null`. This could happen because:
 
-- Cột chưa từng được ghi trên row đó.
-- Giá trị đã được xóa bằng `DELETE`/`SET ... = null`.
-- TTL của cột đã hết hạn.
-- Đọc từ replica hoặc ở consistency chưa nhìn thấy mutation mới nhất, tùy hoàn cảnh.
+- The column was never written on that row.
+- The value was cleared with `DELETE` / `SET ... = null`.
+- The column's TTL expired.
+- A read hit a replica or consistency level that has not yet seen the latest mutation, depending on conditions.
 
-Chỉ từ giá trị `null` được đọc ra, **không thể biết chắc** đó là “chưa từng có” hay “đã từng có rồi xóa”. Nếu sản phẩm cần phân biệt các trạng thái này, phải mô hình hóa thông tin nghiệp vụ riêng, chẳng hạn trạng thái `neverSet`/`clearedAt`/lịch sử audit ở bảng chuyên dụng.
+From a returned `null` alone, **you cannot determine with certainty** whether a value "never existed" or "existed and was later deleted." If the product must distinguish these states, model explicit business metadata—such as `neverSet` / `clearedAt` flags or an audit history table.
 
-Đừng dùng `NULL` như một trạng thái nghiệp vụ phức tạp nếu ứng dụng cần truy vấn theo trạng thái ấy. Cassandra không phải cơ sở dữ liệu quan hệ với những điều kiện `IS NULL` tổng quát được lập index mặc định cho mọi cột.
+Do not overload `NULL` as a complex business state if the application needs to query by that state. Cassandra is not a relational database with general-purpose `IS NULL` predicates indexed across arbitrary columns.
 
-## 10. Omitted column và UNSET không phải hai thao tác hoàn toàn đồng nhất ở mọi trường hợp
+## 10. Omitted Columns and UNSET Are Not Identical in Every Scenario
 
-Về mục tiêu **giữ nguyên một regular column**, hai cách sau thường tương đương:
+For the goal of **preserving a regular column**, these two approaches are generally equivalent:
 
-1. Sinh CQL chỉ chứa các cột thực sự cần sửa.
-2. Dùng một prepared statement có đủ marker, bind `UNSET` vào cột không cần sửa.
+1. Generate CQL containing only the columns actually being modified.
+2. Use a prepared statement with all markers and bind `UNSET` to untouched columns.
 
-Tuy nhiên:
+However:
 
-- Omit column làm câu CQL ngắn và rõ hơn; nếu có nhiều tổ hợp field, số dạng prepared statement có thể tăng.
-- `UNSET` giúp tái sử dụng một prepared statement có danh sách cột ổn định, nhưng cần kiểm tra semantics của statement cụ thể.
-- Partition key và clustering key bắt buộc **không được thiếu** khi statement cần xác định row.
-- Các thao tác như điều kiện `IF`, collection mutation, batch hoặc statement đặc biệt có giới hạn riêng đối với UNSET theo phiên bản driver/server.
-- Nếu đồng thời cập nhật `updated_at`, dù mọi field nghiệp vụ đều UNSET, thao tác vẫn là một write vào `updated_at`.
+- Omitting columns keeps CQL shorter and clearer; with many field combinations, the number of distinct prepared statements grows.
+- `UNSET` allows reusing a single prepared statement with a fixed column list, though you must check statement-specific semantics.
+- Required partition keys and clustering keys **cannot be omitted** when the statement must identify a row.
+- Operations such as `IF` conditions, collection mutations, batches, or special statements have version-specific driver/server rules for `UNSET`.
+- If `updated_at` is also updated, even when every business field is `UNSET`, the operation still performs a write to `updated_at`.
 
-Một quy tắc đơn giản: dùng `CassandraTemplate` `Update` cho tập thay đổi nhỏ, rõ ràng; dùng driver `UNSET` khi thực sự cần giữ một prepared statement mà vẫn biểu diễn ba trạng thái. Bất kể lựa chọn nào, kiểm thử **giá trị cột cũ có còn nguyên** mới là bằng chứng chính.
+A simple rule: use `CassandraTemplate` `Update` for small, clear sets of changes; use driver `UNSET` when you genuinely need a single prepared statement while representing three states. Either way, testing **whether untouched columns remain intact** is the ultimate proof.
 
-## 11. UPSERT: cập nhật một phần có thể tạo row mới
+## 11. UPSERT: Partial Updates Can Create New Rows
 
-Trong Cassandra, `UPDATE` thông thường có semantics gần với **upsert**: không nhất thiết row đã tồn tại như SQL `UPDATE WHERE` trong RDBMS.
+In Cassandra, a normal `UPDATE` has **upsert** semantics: the row does not need to exist beforehand like SQL `UPDATE WHERE` in an RDBMS.
 
-Ví dụ:
+Example:
 
 ~~~sql
 UPDATE telemetry.device_state_by_id
@@ -544,15 +544,15 @@ SET battery_percent = 68
 WHERE device_id = 99999999-9999-4999-8999-999999999999;
 ~~~
 
-Nếu row của thiết bị trên chưa tồn tại, Cassandra vẫn có thể tạo dữ liệu ở khóa đó với `battery_percent` được ghi; `display_name`, `firmware` và `updated_at` có thể vắng mặt. Do đó, `CassandraTemplate.update(query, update, ...)` **không nên được hiểu là “chỉ sửa nếu row đã tồn tại”** trừ khi bạn thực thi thêm điều kiện với cơ chế hỗ trợ rõ ràng.
+If that device row did not exist, Cassandra can still create data at that key with `battery_percent` populated, leaving `display_name`, `firmware`, and `updated_at` absent. Thus, `CassandraTemplate.update(query, update, ...)` **should not be interpreted as "update only if the row already exists"** unless you explicitly enforce a condition with a supported mechanism.
 
-Nếu nghiệp vụ yêu cầu “chỉ sửa thiết bị đã tồn tại”, xem xét:
+If business logic requires "update only existing devices," consider:
 
-- Thực thi ràng buộc ở **luồng tạo thiết bị** và quản lý lifecycle, tránh gửi patch tới thiết bị chưa đăng ký.
-- Sử dụng thao tác điều kiện `IF EXISTS` khi cần bảo đảm ở Cassandra, hiểu rõ chi phí LWT.
-- Tránh dùng `existsById` rồi `update` như bảo đảm atomic: hai thao tác đó có race.
+- Enforcing registration in the **device creation flow** and lifecycle management so patches are not sent to unregistered devices.
+- Using conditional `IF EXISTS` when Cassandra-level enforcement is required, understanding LWT cost.
+- Avoiding `existsById` followed by `update` as an atomic check: those two calls have a race condition.
 
-Ví dụ CQL điều kiện:
+Conditional CQL example:
 
 ~~~sql
 UPDATE telemetry.device_state_by_id
@@ -561,49 +561,49 @@ WHERE device_id = 11111111-1111-4111-8111-111111111111
 IF EXISTS;
 ~~~
 
-Phải đọc kết quả `[applied]` để biết điều kiện có được áp dụng; LWT sử dụng cơ chế đồng thuận, thường đắt hơn write thông thường và không phải lựa chọn mặc định cho mọi luồng cảm biến.
+You must read the `[applied]` result to see whether the condition passed; LWT uses consensus, is typically costlier than normal writes, and is not the default choice for every sensor telemetry stream.
 
-## 12. TTL và write timestamp khi cập nhật một phần
+## 12. TTL and Write Timestamps in Partial Updates
 
-Cassandra hỗ trợ TTL cho giá trị được ghi. Ví dụ:
+Cassandra supports TTL on written values. Example:
 
 ~~~sql
 UPDATE telemetry.device_state_by_id
 USING TTL 3600
-SET display_name = 'Tên tạm thời'
+SET display_name = 'Temporary name'
 WHERE device_id = 11111111-1111-4111-8111-111111111111;
 ~~~
 
-Cần hiểu rằng TTL áp dụng theo ngữ nghĩa **những cell được ghi** trong mutation; không được mặc định mọi cột khác trong row tự hết hạn sau một giờ. Nếu một cột đã có TTL nhưng được ghi lại với mutation khác, thời điểm hết hạn của giá trị mới có thể thay đổi theo chính sách TTL/default TTL hiện hành.
+Understand that TTL applies to **the cells written** in that mutation; never assume all other columns in the row automatically expire after one hour. If a column already had a TTL and is rewritten by another mutation, the new value's expiration changes according to the active TTL/default TTL policy.
 
-Vì vậy, khi thực hiện PATCH:
+Therefore, when executing a PATCH:
 
-- `ABSENT` → không sửa cell, tránh làm mới TTL của nó.
-- `SET` → ghi giá trị mới; xác định TTL nếu giá trị cần hết hạn.
-- `CLEAR` → tạo mutation xóa; không có ý nghĩa “đặt TTL 0 để bỏ qua”.
-- Nếu có `updated_at`, hãy hiểu nó là thời gian ứng dụng ghi/nhận sự kiện, không mặc nhiên tương đương **Cassandra writetime**.
+- `ABSENT` → do not touch the cell, avoiding resetting its TTL.
+- `SET` → write the new value; specify TTL if that value should expire.
+- `CLEAR` → issue a delete mutation; do not treat "TTL 0" as "skip."
+- If `updated_at` is present, treat it as the application event/write time, not automatically identical to **Cassandra writetime**.
 
-Cassandra sử dụng timestamp của mutation trong quá trình giải quyết xung đột giữa các replica. `updated_at` là cột nghiệp vụ, có thể khác writetime. Nếu nhiều writer đồng thời sửa cùng cột, “request đến API sau cùng” không nhất thiết là quy tắc xác định thắng/thua trên mọi replica; cần hiểu xử lý timestamp và consistency, hoặc dùng cơ chế đồng bộ phù hợp.
+Cassandra uses the mutation timestamp during replica conflict resolution. `updated_at` is a business column and may differ from `writetime`. If multiple writers modify the same column concurrently, "the request that arrived last at an API node" does not necessarily win across all replicas; understand timestamp handling and consistency, or use an appropriate synchronization mechanism.
 
-## 13. Bảo toàn collection: null không phải collection rỗng
+## 13. Preserving Collections: Null Is Not an Empty Collection
 
-Nếu row có collection như `tags set<text>` hoặc `labels map<text,text>`, PATCH cần phân biệt:
+If a row contains collections such as `tags set<text>` or `labels map<text,text>`, PATCH must distinguish:
 
-- **Omit `tags`**: không sửa tập tag.
-- **Clear `tags`**: yêu cầu xóa giá trị collection hoặc xóa các entry tùy contract.
-- **Set `tags`**: thay toàn tập tag.
-- **Add/remove một tag**: dùng partial collection mutation, không phải thay cả collection.
+- **Omit `tags`**: leave the tag set untouched.
+- **Clear `tags`**: request clearing the collection value or its entries per contract.
+- **Set `tags`**: replace the entire tag set.
+- **Add/remove one tag**: use partial collection mutations rather than replacing the entire collection.
 
-Ví dụ:
+Example:
 
 ~~~sql
--- Cập nhật một entry map, giữ các entry khác.
+-- Update one map entry, keeping other entries intact.
 UPDATE telemetry.device_state_by_id
 SET firmware = '1.2.4'
 WHERE device_id = 11111111-1111-4111-8111-111111111111;
 ~~~
 
-Bảng mẫu ở đây dùng `firmware text`, chưa chứa map. Nếu ứng dụng bổ sung `labels map<text,text>` bằng migration, mutation đúng trên map có thể là:
+The sample table above uses `firmware text` and does not yet include a map. If the application adds `labels map<text,text>` via migration, a valid map mutation would be:
 
 ~~~sql
 UPDATE telemetry.device_state_by_id
@@ -611,13 +611,13 @@ SET labels['firmware'] = '1.2.4'
 WHERE device_id = 11111111-1111-4111-8111-111111111111;
 ~~~
 
-Điều kiện tiên quyết: cột `labels` phải tồn tại và được khai báo là **non-frozen map**. Với `frozen<map<...>>`, không được giả định partial update entry vẫn hoạt động như non-frozen. Ghi đè hoặc xóa collection có thể tạo nhiều tombstone; khi collection lớn hoặc cập nhật liên tục, nên đánh giá bảng riêng theo truy vấn.
+Prerequisite: `labels` must exist and be declared as a **non-frozen map**. With `frozen<map<...>>`, do not assume partial entry updates behave like non-frozen maps. Overwriting or deleting collections can generate tombstones; when collections grow large or update continuously, evaluate a separate query-driven table.
 
-**Lưu ý:** collection rỗng và null không phải hai trạng thái có semantics nghiệp vụ giống nhau trên mọi phiên bản CQL/driver hoặc cách mapping. Nếu API cần phân biệt, hãy kiểm thử round-trip trên phiên bản cụ thể và mô hình hóa một trường trạng thái riêng nếu cần.
+**Note:** an empty collection and `null` do not have identical business semantics across all CQL/driver versions or mappers. If the API must distinguish them, test round-trip behavior on your exact version and model a separate status field if needed.
 
-## 14. Kết hợp CassandraTemplate và repository có chủ đích
+## 14. Intentionally Combining CassandraTemplate and Repositories
 
-Một ứng dụng có thể dùng repository cho CRUD thông thường và `CassandraTemplate` cho các cập nhật chính xác hơn.
+An application can use a repository for standard CRUD and `CassandraTemplate` for targeted updates.
 
 ~~~java
 import java.util.UUID;
@@ -628,7 +628,7 @@ public interface DeviceStateRepository
 }
 ~~~
 
-Ví dụ đọc:
+Read example:
 
 ~~~java
 import java.util.Optional;
@@ -650,23 +650,23 @@ public class DeviceStateReader {
 }
 ~~~
 
-Ví dụ cập nhật có chủ đích qua template đã ở mục 5. Nên đặt các thao tác patch vào một service chuyên trách thay vì để controller lẫn lộn:
+Targeted update via the template was shown in Section 5. Keep patch logic inside a dedicated service instead of mixing concerns in controllers:
 
 ~~~text
 Controller
-    ↓ parse PATCH, giữ ABSENT/CLEAR/SET
+    ↓ parse PATCH, preserve ABSENT/CLEAR/SET
 Service
-    ↓ validate quyền, key, kiểu và invariant
+    ↓ validate permissions, keys, types, and invariants
 CassandraTemplate Query+Update / CqlSession prepared statement
-    ↓ đúng các cột cần đổi
-Apache Cassandra partition theo device_id
+    ↓ update only the target columns
+Apache Cassandra partition by device_id
 ~~~
 
-Khi cần điều kiện/ràng buộc phức tạp hơn hoặc cần set/unset rõ từng marker, `CqlSession` có thể là mức kiểm soát phù hợp. Việc dùng `CqlSession` không làm mất giá trị của Spring Data repository; hai đường nên cùng tuân theo một contract nghiệp vụ và chính sách consistency.
+When complex conditions/constraints or explicit per-marker set/unset are required, `CqlSession` may provide the right level of control. Using `CqlSession` does not diminish the value of Spring Data repositories; both paths should share one business contract and consistency policy.
 
-## 15. Thiết kế theo truy vấn và khóa phân vùng vẫn là điều kiện tiên quyết
+## 15. Query-Driven Design and Partition Keys Remain Prerequisites
 
-Ví dụ `device_state_by_id` có khóa đơn `device_id`, nên các UPDATE trong bài chỉ cần cột đó. Nhưng bảng event time series có thể dùng khóa:
+In our example, `device_state_by_id` has a single key `device_id`, so the `UPDATE` statements only needed that column. By contrast, a time-series events table might use:
 
 ~~~sql
 CREATE TABLE IF NOT EXISTS telemetry.events_by_device_day (
@@ -680,9 +680,9 @@ CREATE TABLE IF NOT EXISTS telemetry.events_by_device_day (
 ) WITH CLUSTERING ORDER BY (event_time DESC, event_id ASC);
 ~~~
 
-Muốn cập nhật một row sự kiện ở bảng này phải định vị bằng **đủ full primary key** phù hợp: `device_id`, `event_day`, `event_time` và `event_id`. Chỉ có `event_id` hoặc chỉ có `device_id` không phải khóa đầy đủ của một row.
+Updating a single event row in this table requires specifying the **complete full primary key**: `device_id`, `event_day`, `event_time`, and `event_id`. Having only `event_id` or only `device_id` is not a full row key.
 
-Ví dụ UPDATE một row sự kiện:
+Example `UPDATE` of one event row:
 
 ~~~sql
 UPDATE telemetry.events_by_device_day
@@ -693,22 +693,22 @@ WHERE device_id = 11111111-1111-4111-8111-111111111111
   AND event_id = 22222222-2222-4222-8222-222222222222;
 ~~~
 
-Không dùng `ALLOW FILTERING` hay tăng request timeout để “sửa” câu UPDATE thiếu khóa. Nếu một yêu cầu nghiệp vụ mới cần cập nhật hàng loạt theo `event_type`, phải đánh giá access pattern, bảng projection hoặc pipeline phù hợp, không xem `CassandraTemplate` là cơ chế quét/cập nhật mọi row tự do.
+Never use `ALLOW FILTERING` or bump request timeouts to "fix" an `UPDATE` missing keys. If a new business requirement calls for bulk updates by `event_type`, evaluate the access pattern, projection tables, or an appropriate pipeline—do not treat `CassandraTemplate` as a tool for arbitrary row scanning/updating.
 
-## 16. Đồng thời: partial update tốt hơn full replace nhưng chưa phải transaction
+## 16. Concurrency: Partial Updates Beat Full Replacements, Yet Are Not Transactions
 
-Xét hai yêu cầu cùng lúc:
+Consider two concurrent requests:
 
 ~~~text
-A: PATCH {displayName:"Kho B"}
+A: PATCH {displayName:"Warehouse B"}
 B: PATCH {batteryPercent:68}
 ~~~
 
-Nếu mỗi request chỉ cập nhật cột mình cần:
+If each request updates only its target column:
 
 ~~~sql
 UPDATE telemetry.device_state_by_id
-SET display_name = 'Kho B'
+SET display_name = 'Warehouse B'
 WHERE device_id = 11111111-1111-4111-8111-111111111111;
 
 UPDATE telemetry.device_state_by_id
@@ -716,70 +716,70 @@ SET battery_percent = 68
 WHERE device_id = 11111111-1111-4111-8111-111111111111;
 ~~~
 
-thì hai cột độc lập thường tránh được vấn đề lost update do client đọc một snapshot cũ rồi ghi lại mọi cột.
+two independent columns usually avoid the lost-update problem caused when a client reads a stale snapshot and overwrites every column.
 
-Tuy nhiên:
+However:
 
-- Nếu A và B cùng sửa `display_name`, vẫn có xung đột theo write timestamp.
-- Nếu một thay đổi có **invariant nhiều cột** (ví dụ `min <= max`), hai partial update độc lập có thể làm trạng thái trung gian không hợp lệ.
-- Nếu hai row/bảng khác nhau cần cập nhật đồng bộ, `CassandraTemplate` không tự tạo transaction ACID đa partition.
-- Nếu client timeout rồi retry, cần xét mutation idempotent, TTL, timestamp và side effect bên ngoài.
-- Nếu dùng nhiều mức consistency khác nhau, read có thể thấy trạng thái chưa cập nhật khi một replica chậm.
+- If A and B both edit `display_name`, conflicts still resolve by write timestamp.
+- If a change has a **multi-column invariant** (e.g., `min <= max`), two independent partial updates can produce an invalid intermediate state.
+- If two different rows or tables must be updated synchronously, `CassandraTemplate` does not provide multi-partition ACID transactions.
+- If a client times out and retries, evaluate mutation idempotency, TTL, timestamps, and external side effects.
+- If mismatched consistency levels are used, reads may see stale state while a replica lags.
 
-Với bất biến cần điều kiện, cân nhắc LWT `IF ...` theo CQL phù hợp và đo chi phí; không nên mặc định chuyển mọi PATCH thành LWT.
+For invariants requiring conditions, consider LWT `IF ...` in appropriate CQL and measure its cost; do not turn every PATCH into an LWT by default.
 
-## 17. Read consistency, write consistency và PATCH
+## 17. Read Consistency, Write Consistency, and PATCH
 
-Cassandra là hệ phân tán. Trong keyspace RF=3 của một datacenter, `LOCAL_QUORUM` cần đa số replica (2/3). `LOCAL_ONE` chỉ cần một replica ở datacenter địa phương.
+Cassandra is a distributed system. In a single-datacenter keyspace with RF=3, `LOCAL_QUORUM` requires a majority of replicas (2/3). `LOCAL_ONE` requires only one replica in the local datacenter.
 
-Một patch có thể ghi `LOCAL_QUORUM`, còn query đọc ở `LOCAL_ONE`. Trong một số tình huống, read từ replica chưa cập nhật có thể trả trạng thái cũ. Vì vậy, nếu API cần bảo đảm “ngay sau PATCH phải đọc thấy giá trị mới”, hãy đánh giá **cả** read/write consistency, luồng xác nhận và khả năng có nhiều writer, không chỉ cấu hình write.
+A PATCH might write at `LOCAL_QUORUM` while reads use `LOCAL_ONE`. In some situations, reading from a lagging replica can return stale state. Therefore, if the API must guarantee "immediately after PATCH, reads see the new value," evaluate **both** read and write consistency, acknowledgment flows, and multiple concurrent writers—not just the write setting.
 
-Consistency level không biến việc kiểm tra `existsById` rồi cập nhật thành nguyên tử; cũng không làm một projection bất đồng bộ xuất hiện trước khi pipeline ghi projection ấy.
+Consistency level does not make `existsById` followed by `update` atomic; nor does it make an asynchronous projection appear before the pipeline writes that projection.
 
-Một lựa chọn thực hành tốt là định nghĩa rõ:
+A solid practice is to define these contracts explicitly:
 
-| Operation | Hợp đồng cần chốt | Ví dụ câu hỏi |
+| Operation | Contract to Lock Down | Example Questions |
 | --- | --- | --- |
-| `PATCH /device/{id}` | Cần xác nhận bao nhiêu replica? | Có chấp nhận trường hợp read ngay sau đó hơi cũ không? |
-| `GET /device/{id}` | Read consistency và thời gian đáp ứng | Có cần read-your-writes không? |
-| Sync job | Retry/backoff, idempotency | Nếu client timeout, mutation có thể đã thành công không? |
-| Audit log | Nguyên nhân và thời điểm thay đổi | Có cần lưu sự kiện `CLEAR` riêng để phân biệt với chưa từng đặt? |
+| `PATCH /device/{id}` | How many replicas must acknowledge? | Is slightly stale immediate readback acceptable? |
+| `GET /device/{id}` | Read consistency and latency budget | Is read-your-writes required? |
+| Sync job | Retry/backoff, idempotency | If a client times out, could the mutation have succeeded? |
+| Audit log | Reason and timestamp of change | Must we record an explicit `CLEAR` event to distinguish it from never-set? |
 
-## 18. Kiểm thử: chứng minh KEEP, CLEAR và SET không bị lẫn
+## 18. Testing: Proving KEEP, CLEAR, and SET Are Never Mixed Up
 
-Nên dùng Cassandra thật trong môi trường cô lập hoặc Testcontainers với schema tạo bằng migration. Mock template không chứng minh được semantics CQL, tombstone và UNSET.
+Use real Cassandra in an isolated environment or Testcontainers with schemas applied via migrations. Mocking the template cannot prove CQL semantics, tombstones, or `UNSET`.
 
-### Ma trận kiểm thử
+### Test Matrix
 
-| Trạng thái trước | PATCH | Trạng thái mong đợi sau |
+| Prior State | PATCH | Expected State After |
 | --- | --- | --- |
-| `display_name = Kho A` | Không có `displayName` | Vẫn `Kho A` |
-| `display_name = Kho A` | `"displayName": null` | Không còn tên |
-| `display_name = Kho A` | `"displayName": "Kho B"` | Thành `Kho B` |
-| `battery_percent = 72` | `"batteryPercent": 68` | Pin thành 68, các field khác giữ nguyên |
-| `battery_percent = 72` | `"batteryPercent": null` nhưng không cho clear | Request bị từ chối |
-| Row không tồn tại | UPDATE thường theo key | Kiểm tra semantics upsert đã chốt |
-| Row không tồn tại | UPDATE `IF EXISTS` | `[applied]` là false |
-| Nhiều writer cập nhật hai cột khác nhau | Hai partial update | Không làm mất field không liên quan |
-| Có TTL trên một cột | PATCH field khác | Không vô tình làm mới TTL của cột không cập nhật |
+| `display_name = Warehouse A` | `displayName` omitted | Remains `Warehouse A` |
+| `display_name = Warehouse A` | `"displayName": null` | Name cleared |
+| `display_name = Warehouse A` | `"displayName": "Warehouse B"` | Becomes `Warehouse B` |
+| `battery_percent = 72` | `"batteryPercent": 68` | Battery becomes 68; other fields unchanged |
+| `battery_percent = 72` | `"batteryPercent": null` when clear is disallowed | Request rejected |
+| Row does not exist | Standard keyed UPDATE | Verify agreed upsert semantics |
+| Row does not exist | UPDATE `IF EXISTS` | `[applied]` is false |
+| Multiple writers updating two different columns | Two partial updates | Unrelated fields are not lost |
+| One column has a TTL | PATCH another field | Does not accidentally refresh the untouched column's TTL |
 
-### Ví dụ thử với CQL
+### CQL Verification Example
 
-Sau khi nạp dữ liệu mẫu:
+After seeding sample data:
 
 ~~~sql
--- Chỉ cập nhật pin.
+-- Update battery only.
 UPDATE telemetry.device_state_by_id
 SET battery_percent = 68
 WHERE device_id = 11111111-1111-4111-8111-111111111111;
 
--- Tên hiển thị phải giữ nguyên nếu không có mutation cho tên.
+-- Display name must remain intact if no mutation targeted it.
 SELECT display_name, battery_percent
 FROM telemetry.device_state_by_id
 WHERE device_id = 11111111-1111-4111-8111-111111111111;
 ~~~
 
-Sau đó thử xóa:
+Then test clearing:
 
 ~~~sql
 DELETE display_name FROM telemetry.device_state_by_id
@@ -790,51 +790,51 @@ FROM telemetry.device_state_by_id
 WHERE device_id = 11111111-1111-4111-8111-111111111111;
 ~~~
 
-Khi dùng prepared statements, thêm test cho `unset(0)` và `setToNull(0)` với cùng dữ liệu ban đầu. Cần kiểm tra cả giá trị các cột khác sau ghi, không chỉ kiểm tra statement không ném exception.
+When using prepared statements, add tests for `unset(0)` and `setToNull(0)` against identical initial data. Assert the values of other columns after writing—do not merely verify that no exception was thrown.
 
-### Không biến kiểm thử thành sửa dữ liệu production
+### Never Turn Tests into Production Data Modifications
 
-Dùng keyspace test riêng, UUID ngẫu nhiên hoặc bộ dữ liệu cô lập. Nếu dùng Testcontainers, khởi động đúng phiên bản Cassandra tương thích, áp DDL trước khi test, cấu hình local datacenter và kết nối phù hợp. Test ghi/xóa trên keyspace production có thể làm mất dữ liệu thật.
+Use a dedicated test keyspace, random UUIDs, or an isolated dataset. When using Testcontainers, start a compatible Cassandra version, apply DDL before tests, and configure the local datacenter and connection properly. Running write/delete tests against a production keyspace can destroy live data.
 
-## 19. Quan sát và xử lý lỗi thường gặp
+## 19. Observability and Common Error Handling
 
-| Triệu chứng | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible Cause | Remediation |
 | --- | --- | --- |
-| PATCH pin làm mất tên thiết bị | Mapped entity với field null bị ghi/xóa ngoài ý muốn | Dùng `Query + Update` chỉ chứa pin và updated_at |
-| Gửi `displayName:null` nhưng tên không bị xóa | Mọi null bị coi là ABSENT/UNSET | Lưu trạng thái property present và gọi clear có chủ đích |
-| Client không gửi tên nhưng tên vẫn bị xóa | DTO không phân biệt vắng mặt và null | Dùng tri-state PATCH hoặc JSON presence-aware parsing |
-| Thêm `UNSET` nhưng query lỗi | Marker đặt sai vị trí hoặc dùng cho khóa bắt buộc | Chỉ unset regular column hợp lệ; bind đủ khóa |
-| UPDATE thông báo thành công nhưng tạo row thiếu field | Cassandra UPDATE có thể upsert | Kiểm tra quy tắc create/update, dùng `IF EXISTS` nếu cần |
-| LWT chậm hơn ghi thông thường | Chi phí đồng thuận | Chỉ dùng cho bất biến nghiệp vụ cần bảo đảm |
-| Nhiều tombstone sau PATCH | Vô tình ghi null hoặc ghi lại/xóa nhiều cột | Đo CQL/mutation thực, giảm clear không cần thiết |
-| Patch đã thành công nhưng GET thấy cũ | Read consistency hoặc replica chưa cập nhật | Xem RF, read/write consistency, tải và topology |
-| TTL của field thay đổi ngoài dự tính | Đã ghi lại cell có TTL hoặc dùng write options khác | Kiểm tra TTL/writetime và chỉ ghi cột cần sửa |
-| `@Transient` khiến field không được lưu | Field bị loại khỏi entity mapping | Đánh giá annotation và schema; không dùng nó để điều khiển PATCH theo request |
-| Query cập nhật sai partition | Không bind đủ primary key khi dùng bảng composite key | Thiết kế query theo schema thật, không dùng filtering để chữa |
+| Battery PATCH wipes out device name | Mapped entity with null fields accidentally wrote/deleted them | Use `Query + Update` containing only battery and `updated_at` |
+| Sent `displayName:null` yet name was not cleared | Every null was treated as ABSENT/UNSET | Track property presence and invoke clear explicitly |
+| Client omitted name yet name was still deleted | DTO failed to distinguish absence from null | Use tri-state PATCH or presence-aware JSON parsing |
+| Added `UNSET` and query failed | Marker placed at wrong index or used on required key | Unset only valid regular columns; bind all keys |
+| UPDATE reported success yet created an incomplete row | Cassandra UPDATE can upsert | Verify create/update rules; use `IF EXISTS` if needed |
+| LWT is slower than regular writes | Consensus overhead | Reserve for business invariants requiring guarantees |
+| Many tombstones after PATCH | Accidentally writing nulls or rewriting/deleting many columns | Inspect actual CQL/mutations; cut unnecessary clears |
+| PATCH succeeded yet GET shows old data | Read consistency or lagging replica | Check RF, read/write consistency, load, and topology |
+| Field TTL changed unexpectedly | Rewrote a TTL cell or used different write options | Inspect TTL/writetime and write only target columns |
+| `@Transient` caused field not to persist | Field excluded from entity mapping | Review annotations and schema; do not use it for per-request PATCH control |
+| Query updates wrong partition | Incomplete primary key bound on composite-key table | Query according to real schema; do not patch with filtering |
 
-Khi debug, log **tên field được cập nhật và loại thao tác (KEEP/CLEAR/SET)** thay vì log nội dung nhạy cảm. Có thể ghi nhận request correlation ID, query timeout, p95/p99 latency, tỷ lệ retry, số tombstone scan và compaction backlog. Không log password, token hoặc toàn bộ dữ liệu cảm biến không cần thiết.
+When debugging, log **updated field names and operation kinds (KEEP/CLEAR/SET)** rather than sensitive payloads. Record request correlation IDs, query timeouts, p95/p99 latency, retry rates, tombstone scans, and compaction backlogs. Never log passwords, tokens, or full sensor payloads unnecessarily.
 
-## 20. Quy trình triển khai PATCH an toàn
+## 20. Safe PATCH Implementation Workflow
 
-Một quy trình từ yêu cầu đến production:
+A workflow from requirements to production:
 
-1. **Chốt API contract:** field nào optional, field nào cho clear, field nào chỉ cho SET; quy định ABSENT/CLEAR/SET và HTTP response.
-2. **Xác minh schema:** mọi câu UPDATE có đủ partition key; cột và type khớp mapping Java.
-3. **Thiết kế DTO ba trạng thái:** giữ thông tin property có xuất hiện trong JSON; validate type, range, quyền và số lượng field.
-4. **Chọn API ghi:** `CassandraTemplate.update(Query, Update, ...)` cho field-set cụ thể; dùng `CqlSession` nếu cần `setToNull`/`unset`/LWT chi tiết.
-5. **Kiểm soát lifecycle:** tránh upsert trái ý định; cân nhắc `IF EXISTS` khi contract đòi hỏi.
-6. **Phân tích consistency và concurrency:** xác định khi nào cần read-your-writes, cùng-key conflict và retry idempotent.
-7. **Kiểm thử tích hợp:** KEEP giữ nguyên, CLEAR xóa, SET cập nhật; thử TTL, row chưa tồn tại và nhiều writer.
-8. **Đo hiệu năng:** số round trip, write latency, tombstone, compaction, timeout, tải cao nhất của thiết bị.
-9. **Triển khai theo đợt:** canary, quan sát, xác minh dữ liệu hiện hữu không bị xóa ngoài ý muốn; chuẩn bị rollback ứng dụng.
+1. **Lock down the API contract:** which fields are optional, which can be cleared, which are SET-only; specify ABSENT/CLEAR/SET semantics and HTTP responses.
+2. **Verify schema:** every `UPDATE` supplies the full partition key; columns and types match Java mappings.
+3. **Design a tri-state DTO:** preserve property presence from JSON; validate types, ranges, permissions, and field counts.
+4. **Choose the write API:** `CassandraTemplate.update(Query, Update, ...)` for fixed field sets; `CqlSession` when detailed `setToNull`/`unset`/LWT is needed.
+5. **Control lifecycle:** avoid unintended upserts; consider `IF EXISTS` when required by the contract.
+6. **Analyze consistency and concurrency:** determine where read-your-writes, same-key conflicts, and idempotent retries apply.
+7. **Integration test:** KEEP preserves, CLEAR deletes, SET updates; test TTL, non-existent rows, and concurrent writers.
+8. **Measure performance:** round-trips, write latency, tombstones, compaction, timeouts, and peak device load.
+9. **Staged rollout:** canary, observe, verify existing data is not unexpectedly cleared; prepare application rollback.
 
-**Lưu ý:** rollback code không tự khôi phục giá trị đã bị xóa và bị compaction xử lý. Nếu đã ghi null sai vào production, việc khôi phục có thể cần dữ liệu audit, snapshot/backup hoặc nguồn dữ liệu khác. Do đó cần test PATCH semantics **trước** khi mở traffic.
+**Note:** rolling back code does not restore values already deleted and compacted away. If erroneous nulls were written to production, recovery may require audit logs, snapshots/backups, or another source of truth. That is why PATCH semantics must be tested **before** opening traffic.
 
-## 21. Bài tập vận dụng
+## 21. Practice Exercises
 
-### Bài A — Ba trạng thái của field
+### Exercise A — Three Field States
 
-Dữ liệu ban đầu: `display_name="Cảm biến kho A"`, `battery_percent=72`. Với ba JSON sau, hãy xác định các mutation:
+Initial data: `display_name="Warehouse A sensor"`, `battery_percent=72`. For the three JSON payloads below, determine the resulting mutations:
 
 ~~~json
 {"batteryPercent": 68}
@@ -845,55 +845,55 @@ Dữ liệu ban đầu: `display_name="Cảm biến kho A"`, `battery_percent=72
 ~~~
 
 ~~~json
-{"displayName": "Cảm biến kho B"}
+{"displayName": "Warehouse B sensor"}
 ~~~
 
-**Gợi ý:** request thứ nhất chỉ set pin; request thứ hai clear tên; request thứ ba set tên. Không gửi field không phải clear field.
+**Hint:** the first request only sets battery; the second clears name; the third sets name. Omitting a field is not clearing the field.
 
-### Bài B — UNSET và NULL trên prepared statement
+### Exercise B — UNSET and NULL on a Prepared Statement
 
-Một prepared statement có `SET display_name = ?, updated_at = ? WHERE device_id = ?`. Hãy viết hai lần bind marker thứ nhất bằng `unset(0)` và `setToNull(0)`. Giải thích vì sao trường hợp đầu giữ nguyên tên còn trường hợp sau tạo mutation xóa; vì sao marker `device_id` không thể unset.
+A prepared statement has `SET display_name = ?, updated_at = ? WHERE device_id = ?`. Write two bindings for the first marker using `unset(0)` and `setToNull(0)`. Explain why the first preserves the name while the second creates a delete mutation, and why the `device_id` marker cannot be unset.
 
-### Bài C — Chọn CassandraTemplate hay repository
+### Exercise C — Choosing CassandraTemplate vs. Repository
 
-Service chỉ cần cập nhật `battery_percent` và `updated_at` của một thiết bị. Viết query `Criteria.where("device_id")` kết hợp `Update.update(...)`. Tại sao không dựng entity với các trường khác null rồi gọi `save` khi API PATCH phải giữ nguyên cột khác?
+A service only needs to update `battery_percent` and `updated_at` for a device. Write a query combining `Criteria.where("device_id")` with `Update.update(...)`. Why shouldn't you construct an entity with other fields null and call `save` when the PATCH API must preserve other columns?
 
-### Bài D — Race và read-modify-save
+### Exercise D — Races and Read-Modify-Save
 
-Hai request đồng thời sửa tên và pin, cả hai đều đọc entity cũ rồi lưu cả entity. Mô tả một kịch bản mất cập nhật và đề xuất partial update theo cột để giảm xung đột. Vì sao vẫn cần xử lý riêng nếu cả hai sửa cùng một cột?
+Two concurrent requests modify name and battery, both reading the old entity and saving the whole entity back. Describe a lost-update scenario and propose column-level partial updates to reduce contention. Why is separate handling still needed if both edit the same column?
 
-### Bài E — TTL và tombstone
+### Exercise E — TTL and Tombstones
 
-Một cột có TTL một giờ, request PATCH chỉ sửa cột khác. Hãy giải thích vì sao không nên ghi lại toàn bộ entity; những phép đo nào chứng minh số tombstone và latency thay đổi do các mutation không cần thiết?
+One column has a one-hour TTL, and a PATCH request edits only another column. Explain why you should not rewrite the entire entity; which measurements prove tombstone counts and latency change due to unnecessary mutations?
 
-### Bài F — Kiểm tra tồn tại
+### Exercise F — Existence Checks
 
-Product yêu cầu PATCH chỉ được thực hiện khi thiết bị đã đăng ký. Vì sao `existsById` rồi `update` chưa đủ để tạo bảo đảm nguyên tử? Hãy dùng `IF EXISTS` trong CQL và giải thích chi phí LWT cùng cách đọc `[applied]`.
+Product requirements state a PATCH may execute only when the device is already registered. Why is `existsById` followed by `update` insufficient for an atomic guarantee? Use `IF EXISTS` in CQL and explain LWT cost and how to read `[applied]`.
 
-### Bài G — Schema theo truy vấn
+### Exercise G — Query-Driven Schema
 
-Một bảng sự kiện có `PRIMARY KEY ((device_id, event_day), event_time, event_id)`. API chỉ có `eventId` và muốn xóa `payload` của một event. Có thể dùng `CassandraTemplate.update` trực tiếp theo eventId không? Thiết kế một bảng tra cứu vị trí event hoặc thay đổi API để có đủ khóa; đánh giá chi phí đồng bộ bảng lookup.
+An event table has `PRIMARY KEY ((device_id, event_day), event_time, event_id)`. The API only receives `eventId` and wants to clear `payload` of an event. Can `CassandraTemplate.update` be used directly by `eventId`? Design an event-location lookup table or adjust the API to provide full keys; evaluate the synchronization cost of the lookup table.
 
-**Tiêu chí đạt:** người học phân biệt rõ NULL/tombstone, UNSET/giữ nguyên và update giá trị; viết được partial update đúng partition key; thiết kế PATCH ba trạng thái; biết rủi ro upsert, TTL, consistency và concurrency; kiểm chứng bằng Cassandra thật thay vì chỉ nhìn object Java.
+**Completion criteria:** learners clearly distinguish NULL/tombstone, UNSET/preserve, and value updates; write partial updates matching the partition key; design tri-state PATCH contracts; understand upsert, TTL, consistency, and concurrency risks; and verify against real Cassandra instead of inspecting Java objects alone.
 
-## 22. Checklist khi review một cập nhật một phần
+## 22. Checklist When Reviewing a Partial Update
 
-- [ ] API phân biệt được field **không có**, field có **null** và field có **giá trị**?
-- [ ] Những field không được gửi **không** xuất hiện trong mutation?
-- [ ] NULL/CLEAR chỉ được dùng ở field sản phẩm cho phép xóa?
-- [ ] Dùng `CassandraTemplate Update` hoặc statement binding có chủ đích thay vì full entity save ngoài ý muốn?
-- [ ] Query chứa đủ partition key; với row có clustering key, đã xác định đủ khóa chưa?
-- [ ] Đã quyết định UPDATE cho phép upsert hay bắt buộc `IF EXISTS`?
-- [ ] Đã kiểm tra TTL và tránh ghi lại cell không thay đổi?
-- [ ] Retry có an toàn, consistency và race condition đã được phân tích?
-- [ ] Có integration test xác minh KEEP, CLEAR, SET và các field không liên quan?
-- [ ] Tombstone, latency, compaction được giám sát; có kế hoạch khôi phục nếu clear sai?
+- [ ] Does the API distinguish **absent** fields, **null** fields, and fields with **values**?
+- [ ] Are omitted fields **excluded** from the mutation?
+- [ ] Is NULL/CLEAR permitted only on fields the product allows clearing?
+- [ ] Are `CassandraTemplate Update` or explicit statement bindings used instead of unintended full-entity saves?
+- [ ] Does the query include the full partition key, and for rows with clustering keys, are all key columns specified?
+- [ ] Is it decided whether UPDATE permits upserts or requires `IF EXISTS`?
+- [ ] Are TTLs checked so untouched cells are not rewritten?
+- [ ] Are retry safety, consistency, and race conditions analyzed?
+- [ ] Do integration tests verify KEEP, CLEAR, SET, and unrelated fields?
+- [ ] Are tombstones, latency, and compaction monitored, with a recovery plan for accidental clears?
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Data Cassandra — CassandraTemplate](https://docs.spring.io/spring-data/cassandra/reference/cassandra/template.html): thao tác `Query`, `Criteria`, `Update` và entity mapping.
-- [Spring Data Cassandra — Object Mapping](https://docs.spring.io/spring-data/cassandra/reference/object-mapping.html): ánh xạ field, annotation và kiểu dữ liệu.
-- [Spring Data Cassandra — Repositories](https://docs.spring.io/spring-data/cassandra/reference/cassandra/repositories/repositories.html): `save` và truy cập theo key.
-- [Java Driver 4 — Bound statements](https://docs.datastax.com/en/developer/java-driver/4.17/manual/core/statements/prepared/): bind values, `setToNull` và `unset`.
-- [Apache Cassandra — CQL Reference](https://cassandra.apache.org/doc/stable/cassandra/developing/cql/cql_singlefile.html): `UPDATE`, `DELETE`, `NULL`, `TTL`, `IF EXISTS` và primary key.
-- [Apache Cassandra — Data Modeling](https://cassandra.apache.org/doc/stable/cassandra/developing/data-modeling/): mô hình theo truy vấn, partition key và giới hạn update.
+- [Spring Data Cassandra — CassandraTemplate](https://docs.spring.io/spring-data/cassandra/reference/cassandra/template.html): `Query`, `Criteria`, `Update` operations, and entity mapping.
+- [Spring Data Cassandra — Object Mapping](https://docs.spring.io/spring-data/cassandra/reference/object-mapping.html): field mapping, annotations, and data types.
+- [Spring Data Cassandra — Repositories](https://docs.spring.io/spring-data/cassandra/reference/cassandra/repositories/repositories.html): `save` and key-based access.
+- [Java Driver 4 — Bound statements](https://docs.datastax.com/en/developer/java-driver/4.17/manual/core/statements/prepared/): binding values, `setToNull`, and `unset`.
+- [Apache Cassandra — CQL Reference](https://cassandra.apache.org/doc/stable/cassandra/developing/cql/cql_singlefile.html): `UPDATE`, `DELETE`, `NULL`, `TTL`, `IF EXISTS`, and primary keys.
+- [Apache Cassandra — Data Modeling](https://cassandra.apache.org/doc/stable/cassandra/developing/data-modeling/): query-driven modeling, partition keys, and update limits.

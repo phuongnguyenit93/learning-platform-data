@@ -1,65 +1,65 @@
-# Quan hệ giữa một trace và nhiều module
+# Relationship Between One Trace and Multiple Modules
 
-Trong ứng dụng Spring Boot sử dụng **Spring Modulith**, một yêu cầu nghiệp vụ thường đi qua nhiều *application module* trước khi hoàn thành. Chẳng hạn, thao tác đặt hàng bắt đầu ở module `order`, gọi `inventory` để giữ hàng, gọi `payment` để thanh toán, rồi phát sự kiện cho `notification`. Các module có ranh giới kiến trúc riêng nhưng vẫn có thể chạy trong **cùng một tiến trình ứng dụng**.
+In a Spring Boot application built with **Spring Modulith**, a single business request typically traverses multiple *application modules* before completing. For example, placing an order starts in the `order` module, calls `inventory` to reserve stock, calls `payment` to capture funds, and publishes an event for `notification`. The modules have distinct architectural boundaries yet can all run inside the **same application process**.
 
-**Một trace** mô tả hành trình thực thi của một thao tác qua các bước đó; **một module** mô tả ranh giới sở hữu mã nguồn và trách nhiệm nghiệp vụ. Vì vậy, quan hệ giữa hai khái niệm là **một trace có thể chứa nhiều span thuộc nhiều module**, chứ không phải mỗi module có một trace độc lập.
+**One trace** describes the execution journey of a single operation through those steps; **one module** describes code-ownership boundaries and business responsibilities. Consequently, the relationship between the two concepts is that **one trace can contain multiple spans belonging to multiple modules**, rather than each module having an independent trace.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt `trace`, `span`, `traceId`, quan hệ cha–con giữa các span và danh tính application module.
-- Đọc một trace đi qua nhiều module trong cùng ứng dụng Spring Boot.
-- Giải thích khi nào lời gọi đồng bộ giữ cùng trace và vì sao tác vụ bất đồng bộ có thể làm mất liên kết quan sát.
-- Kết hợp module graph, Actuator, Micrometer Tracing, log và event metrics để kiểm chứng ranh giới module khi hệ thống chạy.
-- Nhận biết giới hạn của tracing: thiếu span không đồng nghĩa không có lời gọi; cùng trace không tự chứng minh kiến trúc đúng.
+- Distinguish `trace`, `span`, `traceId`, parent–child relationships between spans, and application module identity.
+- Read a trace crossing multiple modules within the same Spring Boot application.
+- Explain when synchronous calls stay in the same trace and why asynchronous work can break observability linkage.
+- Combine the module graph, Actuator, Micrometer Tracing, logs, and event metrics to verify module boundaries at runtime.
+- Recognize tracing limitations: a missing span does not mean no call occurred; sharing a trace does not by itself prove valid architecture.
 
-## 1. Hai góc nhìn: cấu trúc module và hành trình thực thi
+## 1. Two Perspectives: Module Structure and Execution Journey
 
-Spring Modulith tổ chức ứng dụng thành các application module. Thông thường, những package nghiệp vụ trực tiếp dưới package gốc của ứng dụng được nhận diện thành module; module có API công khai và phần triển khai nội bộ. Spring Modulith có thể phân tích quan hệ phụ thuộc để tạo **module graph** và kiểm chứng các ranh giới đã khai báo.
+Spring Modulith organizes an application into application modules. Typically, business packages directly beneath the application root package are detected as modules, each with a public API and internal implementation. Spring Modulith can analyze dependencies to produce a **module graph** and verify declared boundaries.
 
-Module graph trả lời câu hỏi: **“Module nào được phép phụ thuộc vào module nào?”** Tracing trả lời câu hỏi khác: **“Yêu cầu cụ thể này đã thực thi những công việc gì, theo thứ tự nào và mất bao lâu?”**
+The module graph answers: **"Which module is allowed to depend on which?"** Tracing answers a different question: **"Which work did this specific request execute, in what order, and how long did it take?"**
 
-Ví dụ một cấu trúc đơn giản:
+Example simple structure:
 
 ```text
 com.example.shop
-├── order          # Tiếp nhận và điều phối đơn hàng
-├── inventory      # Kiểm tra và giữ tồn kho
-├── payment        # Xử lý thanh toán
-└── notification   # Gửi thông báo
+├── order          # Receives and orchestrates orders
+├── inventory      # Checks and reserves stock
+├── payment        # Processes payments
+└── notification   # Sends notifications
 ```
 
-Một luồng nghiệp vụ có thể được mô tả như sau:
+A business flow can be illustrated as follows:
 
 ```mermaid
 flowchart LR
     HTTP[POST /orders] --> O[order]
-    O -->|gọi API công khai| I[inventory]
-    O -->|gọi API công khai| P[payment]
-    O -.->|phát OrderPlaced| N[notification]
+    O -->|calls public API| I[inventory]
+    O -->|calls public API| P[payment]
+    O -.->|publishes OrderPlaced| N[notification]
 ```
 
-Sơ đồ này chỉ là **luồng nghiệp vụ minh họa**, không phải bằng chứng rằng mọi lần chạy đều gọi tất cả module. Cạnh nét liền biểu thị lời gọi đồng bộ; cạnh nét đứt biểu thị xử lý dựa trên sự kiện, có thể diễn ra sau khi giao dịch đặt hàng hoàn tất.
+This diagram is an **illustrative business flow**, not proof that every execution invokes every module. Solid arrows represent synchronous calls; the dashed arrow represents event-driven processing, which may happen after the order transaction completes.
 
-| Đối tượng | Nó đại diện cho điều gì? | Dùng để trả lời câu hỏi nào? |
+| Subject | What does it represent? | Which question does it answer? |
 | --- | --- | --- |
-| Application module | Ranh giới mã nguồn, API được công khai và trách nhiệm nghiệp vụ | Ai sở hữu chức năng? Phụ thuộc nào hợp lệ? |
-| Trace | Một hành trình xử lý có thể trải qua nhiều thành phần | Yêu cầu này đã đi qua những bước nào? |
-| Span | Một thao tác được đo trong trace, có thời điểm bắt đầu, kết thúc và ngữ cảnh | Bước nào chậm/lỗi? Ai gọi bước đó? |
-| Module graph | Sơ đồ quan hệ phụ thuộc ở mức kiến trúc | Các module được liên kết ra sao? |
+| Application module | Code boundaries, exposed API, and business responsibility | Who owns the capability? Which dependencies are valid? |
+| Trace | An execution journey that may span multiple components | Which steps did this request pass through? |
+| Span | A measured operation within a trace, with start/end times and context | Which step was slow or failed? Who invoked it? |
+| Module graph | Dependency relationship diagram at the architectural level | How are modules connected? |
 
-Một trace có thể xuất hiện nhiều span trong cùng module, và một span có thể mô tả thao tác hạ tầng không gán cho module nghiệp vụ cụ thể nào. Do đó, không tồn tại phép ánh xạ một–một cố định giữa module và span.
+A single trace can contain multiple spans within the same module, and a span can describe an infrastructure operation not tied to any specific business module. Therefore, there is no fixed one-to-one mapping between modules and spans.
 
-## 2. Trace, span và dấu vết module
+## 2. Traces, Spans, and Module Footprints
 
-Trong mô hình phân tán dựa trên Micrometer Tracing và OpenTelemetry, các thông tin thường gặp gồm:
+In a distributed tracing model based on Micrometer Tracing and OpenTelemetry, common fields include:
 
-- **`traceId`**: định danh dùng để nhóm các span của cùng một trace.
-- **`spanId`**: định danh riêng của một span.
-- **`parentSpanId`**: liên kết span với thao tác cha, khi quan hệ cha–con tồn tại.
-- **Tên span và thời lượng**: mô tả việc đang đo, ví dụ `order.place` hoặc một lời gọi HTTP.
-- **Attributes/tags**: ngữ cảnh bổ sung như tên operation, kết quả, loại span, tên ứng dụng hoặc tên module nếu instrumentation cung cấp.
+- **`traceId`**: identifier grouping all spans belonging to the same trace.
+- **`spanId`**: unique identifier of an individual span.
+- **`parentSpanId`**: links a span to its parent operation when a parent–child relationship exists.
+- **Span name and duration**: describes the measured work, such as `order.place` or an HTTP call.
+- **Attributes/tags**: extra context such as operation name, outcome, span kind, application name, or module name if supplied by instrumentation.
 
-Giả sử một yêu cầu tạo ra trace `8f19...c42a`. Công cụ quan sát có thể hiển thị cây span như sau:
+Suppose a request creates trace `8f19...c42a`. The observability UI might display a span tree like this:
 
 ```text
 Trace 8f19...c42a
@@ -70,38 +70,38 @@ Trace 8f19...c42a
         └── event.publish OrderPlaced  [module: order]
 ```
 
-Trong ví dụ này, các span có **cùng `traceId`** nhưng **`spanId` khác nhau**. `inventory.reserve` và `payment.capture` là span con của thao tác điều phối ở `order`; việc quay về `order` sau mỗi lời gọi không làm phát sinh trace mới.
+In this example, the spans share the **same `traceId`** but have **different `spanId`s**. `inventory.reserve` and `payment.capture` are child spans of the orchestration step in `order`; returning to `order` after each call does not start a new trace.
 
-Đây là một **trace minh họa**: tên span, số lượng span và thuộc tính `module` thực tế phụ thuộc vào phiên bản thư viện, cấu hình Spring Modulith observability, Micrometer/Tracing và các observation do ứng dụng tự tạo. Không mặc định mọi phương thức Java hay mọi ranh giới module đều có span.
+This is an **illustrative trace**: actual span names, span counts, and `module` attributes depend on library versions, Spring Modulith observability setup, Micrometer/Tracing configuration, and custom application observations. Do not assume every Java method or every module boundary automatically emits a span.
 
-### Cùng tiến trình vẫn có thể đi qua nhiều module
+### Same Process, Multiple Modules
 
-Đừng đồng nhất “distributed tracing” với việc bắt buộc có nhiều microservice. Một ứng dụng Modulith có thể triển khai dưới **một `service.name`** nhưng trace vẫn đi qua nhiều module trong cùng JVM. Nếu một module gọi dịch vụ bên ngoài, trace còn có thể đi qua **nhiều `service.name`**, miễn là ngữ cảnh tracing được truyền tiếp và phía nhận tham gia tracing.
+Do not equate "distributed tracing" with requiring multiple microservices. A Modulith application may deploy under a **single `service.name`** while a trace still crosses multiple modules inside the same JVM. If a module calls an external service, the trace can also span **multiple `service.name`s**, provided trace context propagates and the downstream service participates in tracing.
 
-Khi phân tích, có thể xem `service.name` là danh tính đơn vị triển khai, còn tên application module (nếu được gắn vào span) là ranh giới nghiệp vụ ở bên trong đơn vị đó. Chúng thuộc hai cấp độ khác nhau.
+During analysis, treat `service.name` as the deployment unit's identity, and the application module name (when attached to spans) as the business boundary inside that unit. They operate at two different levels.
 
-### Quan hệ span mới giúp thấy đường đi
+### Span Relationships Reveal the Call Path
 
-Việc trong cùng một trace xuất hiện các span gắn `order`, `inventory` và `payment` cho biết các thao tác liên quan cùng một hành trình. Để nhận ra **ai gọi ai**, cần xem thêm `parentSpanId`, thời điểm thực thi và loại thao tác; chỉ lọc theo tên module không đủ để khẳng định hướng gọi.
+Seeing spans tagged `order`, `inventory`, and `payment` in the same trace tells you those operations relate to one journey. To determine **who called whom**, also inspect `parentSpanId`, timestamps, and operation types; filtering by module name alone cannot establish call direction.
 
-Ví dụ, `order` có thể gọi `inventory` hai lần trong một trace: lần đầu để kiểm tra tồn kho và lần sau để xác nhận giữ hàng. Khi đó cùng một module xuất hiện ở nhiều nhánh hoặc nhiều vị trí của cây span. Nếu instrumentation chỉ đo HTTP mà không đo lời gọi giữa các bean, trace có thể chỉ hiện một span HTTP dù bên trong đã thực thi nhiều module.
+For instance, `order` might call `inventory` twice in a single trace: first to check stock and later to confirm reservation. The same module then appears across multiple branches or positions in the span tree. If instrumentation only captures HTTP and not inter-bean calls, a trace might show only one HTTP span even though multiple modules executed inside.
 
-## 3. Ví dụ: một yêu cầu đặt hàng xuyên các module
+## 3. Example: An Order Request Spanning Modules
 
-Xét luồng đồng bộ sau:
+Consider this synchronous flow:
 
-1. `OrderController` nhận `POST /orders`.
-2. `order` gọi API công khai của `inventory` để giữ hàng.
-3. `order` gọi API công khai của `payment` để thu tiền.
-4. `order` lưu trạng thái và phát `OrderPlaced` để module khác xử lý.
+1. `OrderController` receives `POST /orders`.
+2. `order` calls `inventory`'s public API to reserve stock.
+3. `order` calls `payment`'s public API to capture payment.
+4. `order` saves state and publishes `OrderPlaced` for other modules to handle.
 
-Trong phần đồng bộ, observation/span hiện hành thường nằm trong ngữ cảnh của thread thực thi. Nếu lời gọi sang `inventory` hoặc `payment` được instrument, span mới có thể dùng span hiện hành làm cha và giữ nguyên `traceId`. Tracing ghi lại sự thực thi; **Spring Modulith không cần biến mỗi module thành một microservice** để làm được điều này.
+During the synchronous phase, the active observation/span typically lives in the executing thread's context. If calls to `inventory` or `payment` are instrumented, new spans can use the active span as parent and preserve the same `traceId`. Tracing records execution; **Spring Modulith does not need to turn each module into a microservice** to achieve this.
 
-Có thể bổ sung một observation nghiệp vụ bằng Micrometer để thao tác `order.place` hiện rõ trong trace:
+You can add a business observation using Micrometer so `order.place` stands out clearly in the trace:
 
 ```java
-// Mã minh họa: các kiểu PlaceOrder, InventoryPort, PaymentPort
-// và OrderPlaced thuộc API nghiệp vụ của ứng dụng.
+// Illustrative code: PlaceOrder, InventoryPort, PaymentPort,
+// and OrderPlaced belong to the application's business API.
 @Service
 class OrderService {
 
@@ -130,9 +130,9 @@ class OrderService {
 }
 ```
 
-`Observation` là API quan sát ở mức ứng dụng. Khi các handler phù hợp của Micrometer được cấu hình, một observation có thể cung cấp metric và/hoặc span; **gọi `Observation` không tự bảo đảm dữ liệu trace đã được xuất sang backend**. Khóa `app.module` ở đây là thuộc tính **do ví dụ tự đặt**, không phải tên tag mặc định bắt buộc của Spring Modulith. Với các lời gọi đã được Spring Modulith tự instrument, cần kiểm tra trace trước khi thêm span thủ công để tránh đo trùng.
+`Observation` is an application-level observability API. When appropriate Micrometer handlers are configured, an observation can yield metrics and/or spans; **calling `Observation` does not by itself guarantee trace data is exported to a backend**. The `app.module` key here is a **custom attribute chosen for this example**, not a mandatory default tag name from Spring Modulith. For calls already auto-instrumented by Spring Modulith, inspect traces before adding manual spans to avoid duplicate instrumentation.
 
-Module `notification` có thể phản ứng với sự kiện bằng một listener:
+The `notification` module can react to the event with a listener:
 
 ```java
 @Component
@@ -140,60 +140,60 @@ class OrderNotificationListener {
 
     @ApplicationModuleListener
     void on(OrderPlaced event) {
-        // Gửi thông báo cho đơn hàng tương ứng.
+        // Send notification for the corresponding order.
     }
 }
 ```
 
-`@ApplicationModuleListener` của Spring Modulith hỗ trợ kiểu xử lý sự kiện theo ranh giới module và thường thực thi bất đồng bộ, gắn với giao dịch. **Không được suy ra rằng listener chắc chắn thuộc cùng trace với `POST /orders`**: cần kiểm tra cơ chế truyền ngữ cảnh giữa nơi phát sự kiện và nơi xử lý, cũng như thời điểm/giao dịch thực tế.
+Spring Modulith's `@ApplicationModuleListener` supports module-boundary event handling and typically runs asynchronously in connection with a transaction. **Never infer that the listener is guaranteed to belong to the same trace as `POST /orders`**: inspect context propagation between event publication and consumption as well as actual timing and transactions.
 
-## 4. Khi nào nhiều module thuộc cùng trace?
+## 4. When Do Multiple Modules Share the Same Trace?
 
-Điểm quyết định không nằm ở số lượng module mà nằm ở **sự liên tục của tracing context**.
+The deciding factor is not the number of modules, but the **continuity of tracing context**.
 
-| Tình huống | Điều thường quan sát được | Điều cần kiểm tra |
+| Scenario | Typical observation | What to check |
 | --- | --- | --- |
-| Gọi đồng bộ giữa các bean/module trên cùng thread | Các span được instrument có thể là cha–con và cùng `traceId` | Có observation/span ở ranh giới cần xem hay không |
-| Gọi HTTP sang ứng dụng khác | Span client/server có thể nằm trong cùng distributed trace | Header propagation, cấu hình tracing của hai phía và sampling |
-| Chuyển việc sang `@Async` hoặc executor | Span ở thread mới có thể mất quan hệ với span trước đó | Có cơ chế capture/restore context khi chuyển thread không |
-| Xử lý sự kiện bất đồng bộ trong Modulith | Listener có thể tiếp tục trace cũ hoặc bắt đầu trace riêng | Ngữ cảnh có được truyền qua bộ phát/nhận sự kiện không |
-| Gửi qua message broker, xử lý muộn hoặc retry | Có thể là trace mới, đôi khi có span link tới trace trước | Propagation qua message header, thời gian lưu và semantics của consumer |
-| Không được lấy mẫu hoặc không có instrumentation | Một số span/traces không xuất hiện | Sampling, exporter, collector và phạm vi instrumentation |
+| Synchronous calls between beans/modules on the same thread | Instrumented spans can form parent–child links with the same `traceId` | Are observations/spans present at the boundaries you care about? |
+| HTTP call to another application | Client/server spans can sit in the same distributed trace | Header propagation, tracing config on both sides, and sampling |
+| Offloading to `@Async` or an executor | Spans on the new thread may lose linkage to earlier spans | Is context capture/restore configured at the thread handoff? |
+| Async event processing in Modulith | Listener may continue the old trace or start a new one | Is context propagated across event dispatch/handling? |
+| Sending via message broker, delayed work, or retries | May start a new trace, sometimes with a span link to the prior trace | Message-header propagation, retention windows, and consumer semantics |
+| Unsampled or uninstrumented paths | Some spans/traces never appear | Sampling, exporter, collector, and instrumentation coverage |
 
-### Gọi đồng bộ: giữ ngữ cảnh hiện hành
+### Synchronous Calls: Preserving Active Context
 
-Giả sử `order.place` đang có span hiện hành `S1`. Khi `inventory.reserve` bắt đầu một span `S2` trong cùng ngữ cảnh, `S2` kế thừa `traceId` và tham chiếu `S1` như span cha. Sau khi `S2` kết thúc, luồng trở về `S1`. Cơ chế tương tự có thể lặp lại với `payment`.
+Suppose `order.place` currently has active span `S1`. When `inventory.reserve` starts span `S2` in the same context, `S2` inherits the `traceId` and references `S1` as its parent span. After `S2` finishes, execution returns to `S1`. The same mechanism repeats for `payment`.
 
-Tuy nhiên, chỉ **gọi một phương thức qua ranh giới module** chưa đủ để bảo đảm có span mới. Nếu phương thức không được instrument, thao tác vẫn chạy bình thường nhưng không tạo mục riêng trên giao diện tracing.
+However, simply **calling a method across a module boundary** does not guarantee a new span. If the method is not instrumented, the operation executes normally without creating a separate entry in the tracing UI.
 
-### Bất đồng bộ: tracing context có thể bị đứt
+### Asynchronous Calls: Tracing Context Can Break
 
-Khi chuyển từ thread nhận HTTP sang thread xử lý tác vụ, ngữ cảnh dựa trên thread-local không tự nhiên đi theo trong mọi cấu hình. Kết quả có thể là:
+When switching from the HTTP worker thread to a background task thread, thread-local context does not automatically follow in every configuration. The outcome can diverge:
 
 ```mermaid
 flowchart TB
     A[HTTP /orders - trace T1] --> B[order.publish OrderPlaced - T1]
-    B --> C{Tracing context có được truyền?}
-    C -->|Có| D[notification.handle - tiếp tục T1]
-    C -->|Không| E[notification.handle - trace T2 hoặc không có span]
+    B --> C{Is tracing context propagated?}
+    C -->|Yes| D[notification.handle - continues T1]
+    C -->|No| E[notification.handle - trace T2 or no span]
 ```
 
-Nếu cần giữ liên kết, hãy sử dụng cơ chế context propagation do stack Spring/Micrometer hỗ trợ, chẳng hạn cấu hình executor với `ContextPropagatingTaskDecorator` trên các phiên bản Spring Framework hỗ trợ, hoặc capture/restore `ContextSnapshot` đúng vị trí chuyển thread. Với hàng đợi/broker, thường cần truyền trace context theo chuẩn như W3C Trace Context qua message headers. Các cách này có điều kiện về phiên bản, loại executor, instrumentation và vòng đời xử lý; **không thể chỉ gắn `@Async` rồi mặc định đã truyền trace**.
+To preserve linkage, use context propagation supported by your Spring/Micrometer stack, such as configuring an executor with `ContextPropagatingTaskDecorator` on supported Spring Framework versions, or capturing/restoring `ContextSnapshot` at the exact thread boundary. With queues/brokers, trace context typically must travel via standards like W3C Trace Context in message headers. These mechanisms depend on library versions, executor types, instrumentation, and execution lifecycle; **simply adding `@Async` does not guarantee trace propagation**.
 
-Với công việc chạy rất lâu, chạy lại nhiều lần hoặc được thực hiện qua hệ thống khác, việc bắt đầu một trace mới và dùng **span link**/business correlation để diễn tả quan hệ nhân quả đôi khi phù hợp hơn việc cố tạo cây cha–con kéo dài. Một trace ID cũng không phải khóa nghiệp vụ có tính bền vững.
+For very long-running jobs, repeated retries, or cross-system work, starting a new trace and expressing causality with **span links** or business correlation is sometimes cleaner than forcing an overly long parent–child tree. Nor is a trace ID a durable business key.
 
-### Trace ID và mã nghiệp vụ phục vụ hai mục đích
+### Trace IDs and Business Identifiers Serve Two Purposes
 
-Giả sử một đơn hàng có `orderId = ORD-1042`. Yêu cầu ban đầu có trace `T1`, sau đó listener gửi mail thất bại và retry vào thời điểm khác với trace `T2`. Hai trace có thể đều liên quan đến **cùng đơn hàng**.
+Suppose an order has `orderId = ORD-1042`. The initial request has trace `T1`; later the email listener fails and retries at another time under trace `T2`. Both traces relate to the **same order**.
 
-- Dùng **`traceId`** để điều tra từng lần thực thi và quan hệ giữa các span đã quan sát được.
-- Dùng **`orderId`/event ID** để đối chiếu nghiệp vụ giữa các lần chạy, retry, log và thông điệp.
+- Use **`traceId`** to investigate an individual execution attempt and the relationships among observed spans.
+- Use **`orderId`/event ID** to reconcile business activity across runs, retries, logs, and messages.
 
-Nên đặt mã nghiệp vụ ở nơi log và dữ liệu nghiệp vụ phù hợp. Tránh dùng mã đơn hàng, email khách hoặc dữ liệu nhạy cảm làm **metric tag có cardinality cao**; cân nhắc chính sách bảo mật, quyền truy cập và chi phí lưu trữ trước khi đưa chúng vào span/log.
+Place business keys in logs and appropriate business metadata. Avoid using order IDs, customer emails, or sensitive values as **high-cardinality metric tags**; weigh security policies, access controls, and storage costs before putting them into spans or logs.
 
-## 5. Thiết lập quan sát ở mức ứng dụng
+## 5. Setting Up Application-Level Observability
 
-Một bộ quan sát thực tế thường có các lớp sau:
+A practical observability pipeline typically includes these layers:
 
 ```mermaid
 flowchart LR
@@ -202,51 +202,51 @@ flowchart LR
     TR --> EXP[Exporter / Collector]
     EXP --> UI[Trace backend: Tempo, Jaeger, Zipkin...]
     OBS --> MET[Metrics registry / monitoring]
-    APP --> LOG[Application logs có traceId]
+    APP --> LOG[Application logs with traceId]
 ```
 
-**Spring Modulith** cung cấp hiểu biết về ranh giới module và khả năng bổ sung observability ở các ranh giới đó. **Spring Boot Actuator** cung cấp nền tảng quản trị và observability, **Micrometer** cung cấp API observation/metrics và cầu nối tracing, còn **tracing backend** tập hợp và hiển thị trace. Actuator không mặc định cung cấp một màn hình hay REST endpoint chứa toàn bộ cây distributed trace.
+**Spring Modulith** supplies module-boundary awareness and optional observability at those boundaries. **Spring Boot Actuator** provides management and observability foundations, **Micrometer** provides the observation/metrics APIs and tracing bridges, and the **tracing backend** stores and visualizes traces. Actuator does not out of the box provide a screen or REST endpoint displaying full distributed trace trees.
 
-Khi chuẩn bị môi trường thực hành, hãy kiểm tra những thành phần sau:
+When preparing a lab environment, verify these pieces:
 
-1. Ứng dụng có Actuator, thành phần observability của Spring Modulith tương ứng với phiên bản đang dùng và Micrometer Tracing với bridge phù hợp.
-2. Có reporter/exporter đưa span đến collector/backend đang chạy; endpoint và giao thức OTLP/Zipkin phải khớp với backend.
-3. Có cấu hình sampling thích hợp. Trong môi trường học tập có thể lấy mẫu 100% để dễ quan sát; trong production phải cân nhắc lưu lượng và chi phí.
-4. Logging có thông tin correlation (`traceId`, `spanId`) nếu muốn đối chiếu log với trace.
-5. Module API thực sự được instrument hoặc có observation nghiệp vụ do ứng dụng định nghĩa.
+1. The application has Actuator, the Spring Modulith observability artifact matching your version, and Micrometer Tracing with an appropriate bridge.
+2. A reporter/exporter ships spans to a running collector/backend; endpoint URLs and OTLP/Zipkin protocols must match the backend.
+3. Sampling is configured appropriately. In learning environments you can sample 100% for visibility; in production balance traffic volume and cost.
+4. Logs include correlation fields (`traceId`, `spanId`) if you want to jump between logs and traces.
+5. Module APIs are actually instrumented or have application-defined business observations.
 
-Ví dụ **mang tính tham khảo** cho cấu hình Spring Boot 3.x dùng Micrometer Tracing và exporter OTLP, với collector lắng nghe HTTP tại cổng `4318`:
+**Reference** example for a Spring Boot 3.x configuration using Micrometer Tracing and an OTLP exporter, with a collector listening over HTTP on port `4318`:
 
 ```yaml
 management:
   tracing:
     sampling:
-      probability: 1.0 # Chỉ dùng khi thực hành / lượng truy cập nhỏ
+      probability: 1.0 # For lab / low-traffic testing only
   otlp:
     tracing:
       endpoint: http://localhost:4318/v1/traces
 ```
 
-Đoạn YAML này chỉ quy định sampling và endpoint, **không tự cài đặt các dependency** và không thay thế cấu hình collector. Tên property hoặc starter có thể khác theo dòng Spring Boot/Spring Modulith; phải đối chiếu tài liệu của phiên bản dự án trước khi áp dụng.
+This YAML snippet only configures sampling and the endpoint; it **does not install dependencies** or replace collector setup. Property names or starter coordinates can differ across Spring Boot / Spring Modulith lines; check your project version's official documentation before applying.
 
-### Metrics, logs và traces bổ trợ cho nhau
+### Metrics, Logs, and Traces Complement Each Other
 
-Một trace trả lời chính xác đường đi của **một lần thực thi được ghi nhận**, nhưng khó trả lời tổng số yêu cầu lỗi hoặc xu hướng trong một giờ. Dùng metrics để theo dõi số lượng, tỷ lệ lỗi, độ trễ và các sự kiện được xử lý; dùng logs để xem ngữ cảnh chi tiết; dùng traces để xác định đường đi và bước tốn thời gian. Với event, các metric về số lần phát, xử lý thành công/thất bại hoặc retry (nếu có instrument) giúp phát hiện bất thường không thể suy ra từ một trace đơn lẻ.
+A trace accurately reveals the path of **one recorded execution**, yet struggles to answer total error counts or hourly trends. Use metrics to track volume, error rates, latency, and processed events; use logs for detailed context; use traces to pinpoint paths and slow steps. For events, metrics on publications, listener successes/failures, or retries (when instrumented) catch anomalies you cannot deduce from a single trace.
 
-Ví dụ: trace cho thấy `order.place` mất 800 ms, trong đó `payment.capture` chiếm 650 ms; metric theo thời gian sẽ cho biết vấn đề này xảy ra thường xuyên hay chỉ ở yêu cầu đang điều tra. Khi listener bất đồng bộ tạo trace khác, `orderId`/event ID trong log có thể giúp liên kết hai lần thực thi.
+For example, a trace shows `order.place` taking 800 ms, with `payment.capture` accounting for 650 ms; time-series metrics reveal whether this happens chronically or only on the request under investigation. When an async listener creates a separate trace, `orderId`/event ID in logs links the two executions.
 
-## 6. Đọc trace để kiểm chứng ranh giới module
+## 6. Reading Traces to Verify Module Boundaries
 
-Hãy bắt đầu từ một yêu cầu **đã biết** và lần theo dữ liệu thực thi theo thứ tự:
+Start from a **known** request and follow execution evidence step by step:
 
-1. **Xác định trace gốc.** Gửi một yêu cầu thử `POST /orders`, lấy trace ID từ log hoặc giao diện tracing, rồi mở toàn bộ span thuộc trace đó.
-2. **Tìm các thao tác nghiệp vụ.** Xem span của `order`, `inventory`, `payment` nếu có. Đối chiếu tên span và module attribute với API/module thực tế; phân biệt span do Spring Modulith tạo và observation thủ công.
-3. **Kiểm tra quan hệ và thời gian.** Xem parent-child, thời điểm bắt đầu/kết thúc, lỗi, status và duration. Không kết luận “module A gọi module B” chỉ vì tên hai module cùng xuất hiện.
-4. **Kiểm tra nhánh sự kiện.** Theo dõi `OrderPlaced` được publish khi nào, listener chạy ở thread/giao dịch nào và có giữ trace context không. Nếu trace khác, đối chiếu event ID và mã nghiệp vụ.
-5. **Đối chiếu module graph.** Xem quan hệ phụ thuộc công khai do Spring Modulith phân tích và chạy kiểm tra kiến trúc; trace phản ánh một đường chạy, còn module graph phản ánh cấu trúc phụ thuộc có thể tồn tại.
-6. **Đối chiếu metrics và logs.** Xem tỷ lệ lỗi, độ trễ và event metrics trên nhiều yêu cầu trước khi kết luận có vấn đề mang tính hệ thống.
+1. **Locate the root trace.** Send a test `POST /orders` request, grab the trace ID from logs or the tracing UI, and open all spans in that trace.
+2. **Find business operations.** Inspect spans for `order`, `inventory`, and `payment` if present. Compare span names and module attributes against actual APIs/modules; distinguish Spring Modulith–generated spans from manual observations.
+3. **Check hierarchy and timing.** Inspect parent–child links, start/end timestamps, errors, statuses, and durations. Do not conclude "module A called module B" just because both module names appear.
+4. **Inspect the event branch.** Check when `OrderPlaced` was published, which thread/transaction ran the listener, and whether trace context carried over. If it started a separate trace, match event IDs and business keys.
+5. **Compare against the module graph.** Review public dependencies analyzed by Spring Modulith and run architecture tests; a trace reflects one execution path, whereas the module graph reflects all allowed/detected structural dependencies.
+6. **Cross-check metrics and logs.** Review error rates, latencies, and event metrics across many requests before concluding there is a systemic problem.
 
-Để kiểm tra kiến trúc ở mức mã nguồn, có thể dùng API kiểm chứng module của Spring Modulith trong một test phù hợp:
+To verify architecture at the source level, use Spring Modulith's module verification API in an appropriate test:
 
 ```java
 @Test
@@ -255,43 +255,43 @@ void moduleBoundariesAreValid() {
 }
 ```
 
-Test này kiểm chứng các quy tắc module mà Spring Modulith hiểu được. Nó **không tạo distributed trace** và cũng không chứng minh rằng mọi luồng thời gian chạy đều đã được quan sát. Hai phương pháp bổ sung cho nhau: module graph và verification kiểm chứng cấu trúc, còn trace giúp nhận biết hành vi khi hệ thống vận hành.
+This test verifies module rules understood by Spring Modulith. It **does not generate distributed traces** and does not prove all runtime paths have been observed. The two approaches complement each other: the module graph and verification test validate structure, while traces expose runtime behavior.
 
-### Một ví dụ chẩn đoán
+### Diagnostic Example
 
-Giả sử backend cho thấy:
+Suppose the backend shows:
 
-| Span | Module được gắn | Thời lượng minh họa | Nhận xét ban đầu |
+| Span | Tagged module | Illustrative duration | Initial observation |
 | --- | --- | ---: | --- |
-| `HTTP POST /orders` | — | 920 ms | Tổng thời gian yêu cầu |
-| `order.place` | `order` | 875 ms | Span điều phối bao trùm phần lớn công việc |
-| `inventory.reserve` | `inventory` | 55 ms | Không phải phần chậm chính |
-| `payment.capture` | `payment` | 690 ms | Ứng viên cần kiểm tra độ trễ |
+| `HTTP POST /orders` | — | 920 ms | Overall request duration |
+| `order.place` | `order` | 875 ms | Orchestrating span covering most work |
+| `inventory.reserve` | `inventory` | 55 ms | Not the main bottleneck |
+| `payment.capture` | `payment` | 690 ms | Primary candidate for latency investigation |
 
-Các thời lượng này **chỉ để minh họa**; span con có thể nằm chồng nhau, vì vậy **không cộng cơ học** thời lượng các span để suy ra duration của trace. Cần xem timeline và cách thực thi đồng bộ/bất đồng bộ để tính thời gian đóng góp thực tế.
+These durations are **illustrative only**; child spans can overlap, so **never mechanically sum** span durations to derive trace duration. Examine the timeline and synchronous/asynchronous execution to understand real time contribution.
 
-Nếu một lỗi xuất hiện sau khi `order.place` kết thúc, có thể nó nằm trong listener sự kiện chạy bất đồng bộ và được ghi ở trace khác. Khi ấy, việc chỉ mở trace HTTP ban đầu sẽ bỏ sót một phần luồng nghiệp vụ.
+If an error happens after `order.place` finishes, it may reside inside an asynchronously executing event listener recorded in another trace. Looking only at the initial HTTP trace would miss that part of the business flow.
 
-## 7. Những ngộ nhận dễ gặp
+## 7. Common Misconceptions
 
-| Ngộ nhận | Cách hiểu đúng |
+| Misconception | Accurate understanding |
 | --- | --- |
-| “Mỗi module phải có một trace.” | Một yêu cầu có thể đi qua nhiều module và vẫn cùng trace khi ngữ cảnh được duy trì. |
-| “Một trace đi qua ba module nghĩa là ba microservice.” | Ba module có thể cùng chạy trong một ứng dụng Spring Boot với một `service.name`. |
-| “Không thấy span của `inventory` nghĩa là không gọi `inventory`.” | Lời gọi có thể không được instrument, không được lấy mẫu hoặc span chưa được xuất/thu thập. |
-| “Cùng `traceId` chứng minh module phụ thuộc đúng quy tắc.” | Trace không thay thế kiểm tra ranh giới bằng Spring Modulith; cần đối chiếu API và module graph. |
-| “`@ApplicationModuleListener` luôn giữ trace của request.” | Cần kiểm tra context propagation qua thread và cơ chế xử lý sự kiện. |
-| “Trace ID có thể thay mã đơn hàng.” | Trace ID phục vụ observability; mã nghiệp vụ mới giữ vai trò định danh lâu dài. |
-| “Cứ thêm span là có thông tin tốt hơn.” | Span quá dày làm tăng chi phí, nhiễu và có thể trùng lặp với instrumentation tự động. |
+| "Each module must have its own trace." | One request can traverse multiple modules and share one trace when context is maintained. |
+| "A trace crossing three modules means three microservices." | All three modules can run inside one Spring Boot application under one `service.name`. |
+| "No `inventory` span means `inventory` wasn't called." | The call may be uninstrumented, unsampled, or the span not yet exported/collected. |
+| "Sharing a `traceId` proves valid module dependencies." | Traces do not replace Spring Modulith boundary verification; check APIs and the module graph. |
+| "`@ApplicationModuleListener` always preserves the request trace." | Check thread context propagation and the event-handling setup. |
+| "A Trace ID can replace an order ID." | Trace IDs serve observability; business identifiers provide durable domain identity. |
+| "Adding more spans always gives better insight." | Overly dense spans add overhead, noise, and can duplicate auto-instrumentation. |
 
-## 8. Bài thực hành tự kiểm tra
+## 8. Self-Check Practice Exercise
 
-Trong ứng dụng Spring Modulith có các module `order`, `inventory`, `payment`, `notification`, hãy thực hiện một luồng đặt hàng thành công và một luồng thanh toán thất bại. Mở trace của mỗi yêu cầu rồi trả lời:
+In a Spring Modulith application containing `order`, `inventory`, `payment`, and `notification` modules, execute one successful order flow and one failed payment flow. Open each request's trace and answer:
 
-1. Các span của `order`, `inventory`, `payment` có chung `traceId` không? Quan hệ `parentSpanId` thể hiện thứ tự gọi thế nào?
-2. Span nào chiếm nhiều thời gian nhất? Số liệu có thay đổi khi chạy lại nhiều yêu cầu không?
-3. Listener `notification` có xuất hiện trong cùng trace không? Nếu không, nó có trace riêng, chỉ có log hay hoàn toàn chưa được instrument?
-4. Từ module graph và kết quả `ApplicationModules.verify()`, phụ thuộc giữa các module có hợp lệ không? Trace nào cho thấy hành vi, bằng chứng nào cho thấy tính hợp lệ của cấu trúc?
-5. Nếu tắt lấy mẫu hoặc bỏ instrumentation của một thao tác, điều gì biến mất khỏi giao diện tracing, và điều gì vẫn có thể được xác minh qua log/metric/test?
+1. Do the `order`, `inventory`, and `payment` spans share the same `traceId`? How do `parentSpanId` links reflect the call sequence?
+2. Which span takes the longest? Do the timings vary when repeating multiple requests?
+3. Does the `notification` listener appear in the same trace? If not, does it have its own trace, only logs, or no instrumentation at all?
+4. Looking at the module graph and `ApplicationModules.verify()` results, are inter-module dependencies valid? Which trace shows runtime behavior, and which evidence proves structural validity?
+5. If you disable sampling or remove instrumentation from an operation, what disappears from the tracing UI, and what remains verifiable via logs, metrics, or tests?
 
-**Kết quả mong đợi:** bạn phân biệt được một hành trình thực thi với các ranh giới module mà hành trình ấy đi qua; đọc được các span theo quan hệ cha–con; biết khi nào trace context cần được truyền tiếp; và biết kết hợp quan sát runtime với kiểm chứng kiến trúc tĩnh để đánh giá một Spring Modulith đang vận hành.
+**Expected outcome:** You can distinguish an execution journey from the module boundaries it crosses, read spans by parent–child relationships, know when trace context must be propagated, and combine runtime observability with static architecture verification to evaluate a running Spring Modulith system.

@@ -1,138 +1,138 @@
-# Session hết hạn trong lúc người dùng đang nhập liệu
+# Session Expiration While the User Is Entering Data
 
-Trong các ứng dụng web sử dụng Spring Security và cookie phiên, người dùng có thể mở một biểu mẫu, nhập dữ liệu trong thời gian dài rồi nhấn **Lưu** sau khi phiên đăng nhập đã hết hạn. Khi đó, HTML vẫn còn trên màn hình nhưng phía máy chủ không còn nhận ra phiên trước đó hoặc không còn CSRF token đã gắn với phiên. Nếu xử lý thiếu cẩn thận, request bị từ chối, người dùng mất dữ liệu hoặc ứng dụng vô tình nới lỏng chính sách bảo mật để tránh thông báo lỗi.
+In web applications using Spring Security and session cookies, a user may open a form, spend a long time typing, and click **Save** after their login session has already expired. At that moment, the HTML is still visible on screen, yet the server no longer recognizes the previous session or the CSRF token tied to it. If handled carelessly, the request is rejected, the user loses data, or the application accidentally relaxes security policies to avoid showing errors.
 
-Bài thuộc chương **CSRF và biểu mẫu** của module `SPRING_SECURITY_HTTP_PROTECTION`. Mục tiêu là phối hợp **CSRF, session, trải nghiệm người dùng, quản lý bản nháp và kiểm thử** trong Spring MVC/Servlet và WebFlux/Reactive. Đây là vấn đề khác với trường hợp người dùng chỉ bấm nút gửi hai lần hoặc sửa nội dung từ trang cũ: cần xác định chính xác **trạng thái phiên**, **token hợp lệ** và **trạng thái dữ liệu nghiệp vụ** trước khi quyết định cho lưu.
+This lesson belongs to the **CSRF and Forms** chapter of the `SPRING_SECURITY_HTTP_PROTECTION` module. Its goal is to coordinate **CSRF, sessions, user experience, draft management, and testing** in Spring MVC/Servlet and WebFlux/Reactive. This differs from cases where a user simply double-clicks submit or edits content from an older page: you must accurately determine **session state**, **valid tokens**, and **business data state** before deciding to save.
 
-## 1. Kết quả học tập
+## 1. Learning Outcomes
 
-Sau khi học, người đọc có thể:
+After studying this lesson, readers can:
 
-- Mô tả nguyên nhân trang HTML vẫn hiển thị dù `HttpSession` hoặc `WebSession` đã hết hạn trên server.
-- Giải thích quan hệ giữa session timeout, `HttpSessionCsrfTokenRepository`, CSRF token và quyền truy cập một POST.
-- Phân biệt **403 do CSRF**, redirect về trang đăng nhập, **401** từ API và **409** do xung đột bản nháp; không suy luận một mã phản hồi luôn có duy nhất một nguyên nhân.
-- Thiết kế cách cảnh báo trước hết phiên, giữ dữ liệu nhập và khôi phục bản nháp sau khi đăng nhập lại.
-- Cấu hình session timeout mà không dùng hoạt động “giữ phiên sống” vô hạn làm mất ý nghĩa của idle timeout.
-- Triển khai form Thymeleaf, ví dụ Spring Security, kiểm thử MockMvc và phác thảo luồng Reactive tương ứng.
-- Chẩn đoán cookie, filter chain, CSRF token, session repository và vấn đề khi ứng dụng chạy nhiều máy chủ.
+- Describe why an HTML page remains visible even after `HttpSession` or `WebSession` has expired on the server.
+- Explain the relationship between session timeout, `HttpSessionCsrfTokenRepository`, CSRF tokens, and access to a POST endpoint.
+- Distinguish **403 due to CSRF**, redirect to the login page, **401** from an API, and **409** due to a draft conflict; never assume a single status code always has one unique cause.
+- Design pre-expiration warnings, preserve entered data, and restore drafts after re-logging in.
+- Configure session timeout without using infinite "keep-alive" activity that defeats the purpose of an idle timeout.
+- Implement Thymeleaf forms, Spring Security configuration, MockMvc tests, and outline the corresponding Reactive flow.
+- Diagnose cookies, filter chains, CSRF tokens, session repositories, and issues when running across multiple servers.
 
-## 2. Tình huống: một form dài 20 phút, session 15 phút
+## 2. Scenario: A 20-Minute Form, a 15-Minute Session
 
-Giả sử người dùng đăng nhập vào hệ thống tuyển dụng, mở trang `GET /application/edit` lúc 10:00 rồi nhập phần giới thiệu. Ứng dụng cấu hình **session idle timeout 15 phút**. Không có HTTP request nào khác sử dụng phiên trong lúc người dùng đang gõ. Đến 10:20, họ nhấn **Lưu**:
+Suppose a user logs into a recruitment system, opens `GET /application/edit` at 10:00, and starts writing an introduction. The application configures a **15-minute session idle timeout**. No other HTTP requests use the session while the user is typing. At 10:20, they click **Save**:
 
 ```text
 10:00   GET /application/edit
-        ├── Server trả HTML chứa form và CSRF token A
-        ├── Cookie JSESSIONID gắn với session S
-        └── Trình duyệt vẫn hiển thị trang
+        ├── Server returns HTML with form and CSRF token A
+        ├── JSESSIONID cookie bound to session S
+        └── Browser continues displaying the page
 
 10:01 ─ 10:19
-        Người dùng nhập vào textarea
-        (Gõ phím thường KHÔNG gửi HTTP request đến server)
+        User types in textarea
+        (Normal typing does NOT send HTTP requests to the server)
 
-~10:15  Session S không còn hợp lệ do idle timeout
-        (Thời điểm/chi tiết dọn dẹp phụ thuộc container/store)
+~10:15  Session S is no longer valid due to idle timeout
+        (Exact cleanup timing/details depend on container/store)
 
 10:20   POST /application/submit
-        ├── Trình duyệt có thể vẫn gửi JSESSIONID cũ
-        ├── Body chứa nội dung vừa nhập + CSRF token A
-        └── Server không tìm được trạng thái session S / token kỳ vọng
+        ├── Browser may still send old JSESSIONID
+        ├── Body contains typed content + CSRF token A
+        └── Server cannot find session S state / expected token
                  │
-                 ├── CSRF filter từ chối, thường HTTP 403
-                 ├── Cơ chế invalid-session có thể redirect
-                 └── Nếu xử lý khác, security có thể yêu cầu đăng nhập
+                 ├── CSRF filter rejects, typically HTTP 403
+                 ├── invalid-session mechanism may redirect
+                 └── Otherwise, security may require logging in
 
-        Không có xác nhận lưu thành công → giữ nội dung trên form
-        và hướng dẫn tải lại token / đăng nhập để lưu an toàn.
+        No confirmed save → keep content in the form
+        and guide the user to reload token / log in to save safely.
 ```
 
-**Người dùng vẫn nhìn thấy trang không có nghĩa server còn giữ phiên.** HTML là dữ liệu đã tải trước đó; trình duyệt không tự xóa DOM khi `HttpSession` mất hiệu lực. Ngược lại, bàn phím đang hoạt động cũng không tự gia hạn phiên, trừ khi ứng dụng có autosave/polling hoặc request khác.
+**Just because the user still sees the page does not mean the server still holds the session.** HTML is previously downloaded data; the browser does not automatically clear the DOM when `HttpSession` expires. Conversely, keyboard activity does not renew the session unless the app runs autosave/polling or other requests.
 
-### 2.1. “Hết hạn” có nhiều nghĩa
+### 2.1. "Expired" Has Multiple Meanings
 
-| Loại hết hạn/thay đổi | Trạng thái bị ảnh hưởng | Điều có thể xảy ra khi POST |
+| Type of Expiration/Change | Affected State | What Can Happen on POST |
 | --- | --- | --- |
-| Session idle timeout | Phiên server, security context và dữ liệu lưu trong session không còn dùng được | Token session cũ không khớp; CSRF 403 hoặc cơ chế session/authentication xử lý theo cấu hình. |
-| Người dùng logout ở tab khác | Security context/session thay đổi; CSRF token cũ có thể bị xóa | Form tab cũ bị từ chối; cần login lại và render token mới. |
-| Đăng nhập lại / xoay vòng session | Token và phiên xác thực có thể khác trước | Form cũ chứa token hoặc phiên không còn phù hợp. |
-| Bản nháp nghiệp vụ hết hạn | Nội dung lưu nháp không còn hoặc quá thời hạn | Có thể trả 404/409/410 theo API, ngay cả khi CSRF vẫn hợp lệ. |
-| Access token hết hạn (kiến trúc token riêng) | Quyền gọi API bị mất, có thể trả 401 | Phụ thuộc loại xác thực; không đồng nghĩa `HttpSession` hay CSRF token session hết hạn. |
-| Trang được khôi phục từ history / bfcache | HTML, hidden input và dữ liệu form có thể cũ | Request cần kiểm tra lại phiên/token và phiên bản bản nháp. |
+| Session idle timeout | Server session, security context, and session-stored data are no longer usable | Old session token mismatches; CSRF 403 or session/authentication handling per configuration. |
+| User logs out in another tab | Security context/session changes; old CSRF token may be cleared | Form in old tab is rejected; must log in again and render a new token. |
+| Re-login / session rotation | Token and authentication session may differ from before | Old form contains a token or session that no longer matches. |
+| Business draft expires | Saved draft content is gone or past its lifetime | May return 404/409/410 per API, even if CSRF is still valid. |
+| Access token expires (separate token architecture) | API call permission is lost, may return 401 | Depends on auth type; does not mean `HttpSession` or session CSRF token expired. |
+| Page restored from history / bfcache | HTML, hidden inputs, and form data may be stale | Request must re-verify session/token and draft version. |
 
-Các giá trị **15 phút** trong bài là cấu hình minh họa. Không có thời lượng hết hạn chung mặc định cho mọi Spring Boot/Spring Security, nhất là khi có Spring Session, load balancer hoặc session store riêng.
+The **15-minute** value in this lesson is an illustrative setting. There is no single default expiration shared across all Spring Boot/Spring Security setups, especially with Spring Session, load balancers, or custom session stores.
 
-## 3. Spring Security xử lý CSRF thế nào khi session hết hạn?
+## 3. How Does Spring Security Handle CSRF When a Session Expires?
 
-### 3.1. Cơ chế mặc định của Servlet
+### 3.1. Servlet Default Mechanism
 
-Spring Security bật CSRF theo mặc định trong cấu hình web thông thường. Bộ lọc `CsrfFilter` yêu cầu token đối với các method không an toàn như `POST`, `PUT`, `PATCH` và `DELETE`. `GET` chỉ được dùng để đọc, không để tạo lệnh lưu hoặc xác nhận giao dịch.
+Spring Security enables CSRF by default in standard web configurations. `CsrfFilter` requires a token for unsafe methods such as `POST`, `PUT`, `PATCH`, and `DELETE`. `GET` should only be used for reading, never for issuing save commands or confirming transactions.
 
-Với Servlet, `HttpSessionCsrfTokenRepository` là repository mặc định: token kỳ vọng nằm trong `HttpSession`. Template Thymeleaf hoặc Spring MVC form tags có thể tích hợp với `CsrfRequestDataValueProcessor` để xuất một hidden input:
+On Servlet, `HttpSessionCsrfTokenRepository` is the default repository: the expected token lives in `HttpSession`. Thymeleaf templates or Spring MVC form tags integrate with `CsrfRequestDataValueProcessor` to output a hidden input:
 
 ```html
 <form action="/application/submit" method="post">
     <textarea name="about"></textarea>
-    <button type="submit">Lưu</button>
+    <button type="submit">Save</button>
     <input type="hidden"
            name="_csrf"
-           value="gia-tri-do-spring-security-render">
+           value="value-rendered-by-spring-security">
 </form>
 ```
 
-Trình duyệt gửi cookie phiên và token đã render. Khi session biến mất, server có thể tạo hoặc tải token kỳ vọng trong **ngữ cảnh phiên mới**. Token từ form cũ không khớp với token kỳ vọng: trong luồng mặc định, CSRF filter thường trả **403 Forbidden**, có thể thông qua `MissingCsrfTokenException` hoặc `InvalidCsrfTokenException` tùy nguyên nhân và cách cấu hình.
+The browser sends the session cookie and rendered token. Once the session is gone, the server may create or load an expected token in **a new session context**. The token from the old form does not match the expected token: in the default flow, the CSRF filter typically returns **403 Forbidden**, potentially via `MissingCsrfTokenException` or `InvalidCsrfTokenException` depending on the cause and configuration.
 
-Spring Security sử dụng cơ chế **lazy/deferred token** và handler che token (XOR/BREACH protection) trong các phiên bản hiện đại. Hai lần render cùng một phiên có thể tạo hai **chuỗi input khác nhau**, mà token repository chưa hề đổi. Khi điều tra lỗi, đừng kết luận token “hết hạn” chỉ vì chuỗi `_csrf` trên hai trang không giống nhau.
+Modern Spring Security uses **lazy/deferred tokens** and a masking handler (XOR/BREACH protection). Two renders within the same session can produce two **different input strings**, even though the token in the repository has not changed. When investigating errors, do not conclude a token "expired" solely because the `_csrf` string differs across two pages.
 
-### 3.2. CSRF, xác thực và phiên là ba bước khác nhau
+### 3.2. CSRF, Authentication, and Session Are Three Separate Steps
 
 ```mermaid
 flowchart TD
-  A["Trình duyệt gửi POST form cũ"] --> B{"CSRF được yêu cầu?"}
-  B -- "Có" --> C{"Token hợp lệ trong ngữ cảnh hiện tại?"}
-  C -- "Không" --> D["403 hoặc cách xử lý session/CSRF đã cấu hình"]
-  C -- "Có" --> E{"Còn được xác thực và phân quyền?"}
-  B -- "Không" --> E
-  E -- "Không" --> F["Trang đăng nhập, 401 hoặc 403 tùy luồng"]
-  E -- "Có" --> G{"Draft/version còn hợp lệ?"}
-  G -- "Không" --> H["409/410 theo quy tắc nghiệp vụ"]
-  G -- "Có" --> I["Lưu, xác nhận rồi Redirect GET"]
+  A["Browser sends POST from old form"] --> B{"Is CSRF required?"}
+  B -- "Yes" --> C{"Token valid in current context?"}
+  C -- "No" --> D["403 or configured session/CSRF handling"]
+  C -- "Yes" --> E{"Still authenticated and authorized?"}
+  B -- "No" --> E
+  E -- "No" --> F["Login page, 401, or 403 depending on flow"]
+  E -- "Yes" --> G{"Draft/version still valid?"}
+  G -- "No" --> H["409/410 per business rules"]
+  G -- "Yes" --> I["Save, confirm, then Redirect GET"]
 ```
 
-Đây là mô hình **logic** để chẩn đoán, không phải cam kết thứ tự tuyệt đối của mọi filter chain tùy chỉnh. Một cấu hình `InvalidSessionStrategy` có thể xử lý request có session ID không hợp lệ; các entry point cho request chưa xác thực cũng khác nhau giữa form login và REST API.
+This is a **logical** diagnostic model, not a guarantee of exact ordering across every custom filter chain. An `InvalidSessionStrategy` configuration can intercept requests carrying an invalid session ID; entry points for unauthenticated requests also differ between form login and REST APIs.
 
-**Không dựa riêng vào HTTP 403 để khẳng định session đã hết hạn.** 403 cũng xảy ra khi người dùng thiếu quyền hoặc CSRF token bị sửa. Ngược lại, việc chuyển về `/login` chỉ chứng minh một luồng yêu cầu xác thực; phải xem cookie, trạng thái phiên và log để xác định nguyên nhân.
+**Never rely on HTTP 403 alone to conclude the session expired.** 403 also occurs when the user lacks permissions or when the CSRF token was tampered with. Conversely, redirecting to `/login` only proves a flow required authentication; examine cookies, session state, and logs to identify the root cause.
 
-### 3.3. Vì sao không nên tắt CSRF để “cứu” form?
+### 3.3. Why Shouldn't You Disable CSRF to "Save" the Form?
 
-Các cách như `csrf.disable()`, cho phép mọi POST không cần token hoặc chuyển lệnh lưu sang GET đều làm suy yếu bảo vệ request trình duyệt dùng cookie. CORS hay cookie `SameSite` là những lớp bảo vệ bổ sung, không mặc nhiên thay thế CSRF token trong mô hình đồng bộ token.
+Approaches such as `csrf.disable()`, allowing all POSTs without tokens, or moving save actions to GET weaken protection for browser requests using cookies. CORS or `SameSite` cookies are complementary defense layers and do not automatically replace CSRF tokens in the synchronizer token pattern.
 
-Nếu phiên đã hết hạn, cách xử lý an toàn là **giữ dữ liệu chưa gửi ở phía người dùng theo chính sách ứng dụng, yêu cầu đăng nhập/tạo phiên hợp lệ rồi lấy token mới**. Chỉ thực hiện lưu sau khi request mới được xác thực và qua bảo vệ CSRF.
+If a session has expired, the safe handling is to **preserve unsent data on the client per application policy, require logging in/establishing a valid session, and then obtain a fresh token**. Only persist changes after the new request is authenticated and passes CSRF protection.
 
-## 4. Cấu hình timeout và bảo vệ form trên Spring MVC
+## 4. Configuring Timeout and Protecting Forms in Spring MVC
 
-Các ví dụ tập trung Spring Boot 3.x, Spring Security 6.x và Java 17+ với Spring MVC/Servlet. Cách gọi lambda cấu hình cũng dùng được ở nhiều phiên bản mới, nhưng cần đối chiếu version thực tế của dự án.
+Examples focus on Spring Boot 3.x, Spring Security 6.x, and Java 17+ with Spring MVC/Servlet. Lambda configuration style works across many recent versions, though you should verify against your project's exact version.
 
-### 4.1. Cấu hình timeout cho Servlet
+### 4.1. Configuring Timeout for Servlet
 
-Trong `application.properties`:
+In `application.properties`:
 
 ```properties
-# Chỉ là thời gian minh họa cho bài thực hành
+# Illustrative duration for this lab exercise only
 server.servlet.session.timeout=15m
 
-# Các thiết lập cookie cơ bản cho ứng dụng dùng HTTPS
+# Baseline cookie settings for HTTPS applications
 server.servlet.session.cookie.http-only=true
 server.servlet.session.cookie.secure=true
 server.servlet.session.cookie.same-site=lax
 ```
 
-**Ý nghĩa:** `server.servlet.session.timeout` đặt thời gian không hoạt động của session theo cấu hình Servlet container. Các request HTTP hợp lệ dùng phiên có thể làm thay đổi thời điểm truy cập cuối. Không đồng nhất nó với đồng hồ đếm từ khi form hiển thị; các tab khác, polling và autosave có thể gia hạn phiên dù người dùng không bấm vào form này.
+**Meaning:** `server.servlet.session.timeout` sets the session inactivity duration at the Servlet container level. Valid HTTP requests using the session can update the last accessed time. Do not equate this with a countdown from when the form appeared; other tabs, polling, and autosave can extend the session even if the user never interacts with this form.
 
-`cookie.secure=true` giả định ứng dụng truy cập qua HTTPS. Khi deploy sau reverse proxy, phải bảo đảm proxy/container hiểu thông tin giao thức và cookie có thuộc tính mong muốn. Với hệ thống dùng Spring Session và store riêng, còn cần xét cơ chế timeout/TTL của **session repository**, tránh nghĩ rằng chỉ một thuộc tính của container quyết định toàn bộ vòng đời.
+`cookie.secure=true` assumes the application is accessed over HTTPS. When deployed behind a reverse proxy, ensure the proxy/container forwards protocol details properly and cookies receive the intended attributes. For systems using Spring Session and an external store, also account for the **session repository's** timeout/TTL mechanism rather than assuming a single container property governs the entire lifecycle.
 
-### 4.2. SecurityFilterChain tối thiểu
+### 4.2. Minimal SecurityFilterChain
 
-Ví dụ bảo vệ khu vực `/application/**`, dùng trang đăng nhập mặc định để không phải viết lại phần xác thực:
+Example protecting `/application/**` using the default login page so we do not have to rewrite authentication:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -158,18 +158,18 @@ public class SecurityConfig {
 }
 ```
 
-Trong đoạn này:
+In this snippet:
 
-- `formLogin` cung cấp luồng đăng nhập cho người chưa xác thực.
-- `/application/**` yêu cầu authenticated user.
-- `csrf` vẫn được bật, vì thế một POST cần có CSRF token đúng phiên.
-- `/session-expired` được chuẩn bị như đường dẫn GET công khai có thể dùng khi ứng dụng muốn giải thích nguyên nhân và hướng dẫn mở form mới; controller/view tùy chọn cần được tạo riêng.
+- `formLogin` provides the login flow for unauthenticated users.
+- `/application/**` requires an authenticated user.
+- `csrf` remains enabled, so a POST requires a CSRF token matching the session.
+- `/session-expired` is prepared as a public GET path usable when the app wants to explain the reason and guide the user to open a fresh form; an optional controller/view must be created separately.
 
-Các dependency cho ví dụ gồm `spring-boot-starter-web`, `spring-boot-starter-security`, `spring-boot-starter-thymeleaf`; kiểm thử dùng `spring-boot-starter-test` và `spring-security-test`.
+Dependencies for the example include `spring-boot-starter-web`, `spring-boot-starter-security`, and `spring-boot-starter-thymeleaf`; testing uses `spring-boot-starter-test` and `spring-security-test`.
 
-### 4.3. Controller và template form cơ bản
+### 4.3. Controller and Basic Form Template
 
-Tạo controller nhỏ để minh họa POST thành công:
+Create a small controller demonstrating a successful POST:
 
 ```java
 import org.springframework.stereotype.Controller;
@@ -191,100 +191,100 @@ public class ApplicationFormController {
     @PostMapping("/application/submit")
     String submit(@RequestParam String about,
                   RedirectAttributes attributes) {
-        // Ví dụ: sau khi đi qua SecurityFilterChain,
-        // service thực tế còn phải kiểm tra quyền, validate và lưu dữ liệu.
-        attributes.addFlashAttribute("notice", "Đã nhận biểu mẫu");
+        // Example: after passing through SecurityFilterChain,
+        // a real service must still verify authorization, validate, and persist data.
+        attributes.addFlashAttribute("notice", "Form submission received");
         return "redirect:/application/edit";
     }
 }
 ```
 
-Tạo `src/main/resources/templates/application-edit.html`:
+Create `src/main/resources/templates/application-edit.html`:
 
 ```html
 <!DOCTYPE html>
-<html lang="vi" xmlns:th="http://www.thymeleaf.org">
+<html lang="en" xmlns:th="http://www.thymeleaf.org">
 <head>
     <meta charset="UTF-8">
-    <title>Chỉnh sửa hồ sơ</title>
+    <title>Edit Profile</title>
 </head>
 <body>
-    <h1>Chỉnh sửa hồ sơ</h1>
+    <h1>Edit Profile</h1>
     <p th:if="${notice}" th:text="${notice}"></p>
 
     <form th:action="@{/application/submit}" method="post">
-        <label for="about">Giới thiệu</label>
+        <label for="about">About</label>
         <textarea id="about"
                   name="about"
                   th:text="${about}"
                   rows="8"></textarea>
-        <button type="submit">Lưu</button>
+        <button type="submit">Save</button>
     </form>
 </body>
 </html>
 ```
 
-Khi Thymeleaf tích hợp với Spring MVC/Spring Security đúng cách, `th:action` cho form POST tự thêm hidden input CSRF. Kiểm tra **HTML đã render** trong Network/Response, vì mã template không chứa dòng `_csrf` tường minh. Nếu form viết bằng JSP thuần, có thể dùng `<sec:csrfInput />` của `spring-security-taglibs` hoặc thuộc tính request `_csrf`; chỉ dùng một cơ chế chèn token trong mỗi form.
+When Thymeleaf integrates properly with Spring MVC/Spring Security, `th:action` on a POST form automatically adds the hidden CSRF input. Check the **rendered HTML** in Network/Response, because the template source does not contain an explicit `_csrf` line. If writing the form in plain JSP, you can use `<sec:csrfInput />` from `spring-security-taglibs` or the `_csrf` request attribute; use only one token insertion mechanism per form.
 
-### 4.4. Tùy chọn chuyển hướng khi session ID không hợp lệ
+### 4.4. Optional Redirect on Invalid Session ID
 
-Spring Security Servlet hỗ trợ cấu hình `invalidSessionUrl`:
+Spring Security Servlet supports `invalidSessionUrl`:
 
 ```java
-// Chèn vào SecurityFilterChain nếu ứng dụng có trang GET /session-expired:
+// Add to SecurityFilterChain if the application has a GET /session-expired page:
 .sessionManagement(session ->
         session.invalidSessionUrl("/session-expired"))
 ```
 
-Đây là **tùy chọn** cho tình huống request mang session ID không còn hợp lệ. Nó không thay thế xử lý CSRF, không bao phủ mọi trường hợp hết authentication và cũng không bảo đảm tất cả POST hết phiên luôn redirect cùng một URL. Trang `/session-expired` nên đưa ra thông báo và liên kết GET an toàn để người dùng đăng nhập/lấy form mới.
+This is **optional** for requests carrying a session ID that is no longer valid. It does not replace CSRF handling, does not cover every unauthenticated case, and does not guarantee every expired-session POST redirects to the same URL. `/session-expired` should present a message and a safe GET link for the user to log in or open a fresh form.
 
-Tài liệu Spring Security cảnh báo một trường hợp đặc biệt: sau logout/login, browser có thể còn gửi cookie session ID cũ và bị báo invalid session dù đó không phải một lần idle timeout. Nếu dùng cơ chế này, kiểm tra cách xóa cookie `JSESSIONID` khi logout trên container/proxy thực tế.
+Spring Security documentation warns of a specific edge case: after logout/login, the browser may still send an old session ID cookie and trigger invalid-session handling even though no idle timeout occurred. If using this option, verify how the `JSESSIONID` cookie is cleared on logout in your actual container/proxy.
 
-## 5. Thiết kế UX để người dùng không mất bài đang nhập
+## 5. Designing UX So Users Do Not Lose In-Progress Work
 
-### 5.1. Thông báo trung thực về thời gian còn lại
+### 5.1. Honest Communication About Remaining Time
 
-Một cảnh báo như “Bạn đã không hoạt động 14 phút, phiên có thể hết hạn; hãy lưu bản nháp” hữu ích hơn là để lỗi 403 xuất hiện đột ngột. Nhưng frontend **không tự biết chắc** session còn bao lâu chỉ từ `Date.now()`: phiên có thể được gia hạn bởi tab khác, do HTTP request nền hoặc bị hủy chủ động.
+A warning such as "You have been inactive for 14 minutes; your session may expire soon—please save a draft" is far better than a sudden 403 error. However, the frontend **cannot know for certain** how much session time remains from `Date.now()` alone: the session may have been extended by another tab, a background HTTP request, or explicitly invalidated.
 
-Hai hướng thiết kế:
+Two design approaches:
 
-1. **Cảnh báo ước lượng cục bộ:** Server trả về chính sách thời gian không hoạt động; trình duyệt hiển thị lời nhắc sau một khoảng không có tương tác, nhưng không khẳng định đó là thời điểm hết hạn thật.
-2. **Kiểm tra trạng thái phiên có kiểm soát:** Backend cung cấp trạng thái/ước lượng hết hạn, frontend gọi khi thực sự cần, có xử lý 401/403/redirect. Bản thân request kiểm tra có thể làm mới thời điểm truy cập session, nên cần cân nhắc chính sách idle timeout.
+1. **Local estimated warning:** The server communicates the inactivity timeout policy; the browser shows a prompt after a period without interaction, without claiming it as the exact server expiration time.
+2. **Controlled session status check:** The backend exposes status/expiration estimates, and the frontend queries only when truly needed while handling 401/403/redirects. Because the check request itself may refresh the session's last access time, evaluate it against your idle timeout policy.
 
-Không gửi request `setInterval` mỗi vài giây chỉ để giữ session sống: việc này có thể làm **idle timeout không bao giờ xảy ra**, trái mục đích bảo mật. Nếu nghiệp vụ yêu cầu kéo dài phiên, hãy dùng **hành động gia hạn do người dùng chủ động xác nhận**, kiểm tra lại authentication và áp dụng CSRF cho POST gia hạn nếu nó thay đổi trạng thái.
+Never send `setInterval` requests every few seconds purely to keep the session alive: doing so can prevent **idle timeout from ever occurring**, defeating the security policy. If business rules require extending a session, use an **explicit user-confirmed extension action**, re-verify authentication, and apply CSRF to the extension POST if it mutates state.
 
-### 5.2. Giữ nội dung trong DOM cho đến khi lưu thành công
+### 5.2. Keep Content in the DOM Until Saving Succeeds
 
-Giả sử form dùng nút Lưu hoặc một thao tác `fetch`. Khi nhận lỗi, **đừng gọi `form.reset()`, xóa textarea hoặc tự động chuyển trang làm mất dữ liệu**. Có thể giữ nội dung trong DOM, hiện banner dễ hiểu, mở luồng đăng nhập lại trong cùng tab hoặc tab mới tùy UX, rồi yêu cầu người dùng xác nhận gửi lại với token mới.
+Suppose the form uses a Save button or a `fetch` call. When an error occurs, **never call `form.reset()`, clear the textarea, or auto-navigate away and wipe data**. You can keep the content in the DOM, display a clear banner, open a re-login flow in the same tab or a new tab depending on UX, and ask the user to confirm resubmitting with a fresh token.
 
-Nếu POST dùng **HTML form truyền thống**, browser có thể chuyển đến trang lỗi trước khi ứng dụng có cơ hội giữ nội dung. Với biểu mẫu dài, nên có cơ chế bản nháp đáng tin cậy ở server hoặc giải pháp lưu tạm có đánh giá rủi ro dữ liệu. Chỉ trông chờ nút Back của trình duyệt là không đủ: bfcache, tải lại, đăng nhập lại hoặc chế độ riêng tư có thể làm mất trạng thái.
+If the POST uses a **traditional HTML form**, the browser may navigate to an error page before the app has a chance to preserve content. For long forms, provide a reliable server-side draft mechanism or temporary storage with proper data risk assessment. Relying on the browser's Back button is not enough: bfcache, reloads, re-login, or private browsing can lose state.
 
-**Phân biệt lưu bản nháp và gia hạn phiên:** Một lần autosave được xác thực sẽ tạo HTTP request, và request đó có thể đồng thời cập nhật thời điểm truy cập session. Vì vậy cần thiết kế sao cho chính sách session phản ánh đúng yêu cầu bảo mật, có thể kết hợp **thời hạn xác thực tối đa** hoặc bắt đăng nhập lại trước bước nhạy cảm.
+**Distinguish saving a draft from extending a session:** An authenticated autosave issues an HTTP request, which can simultaneously update the session's last accessed time. Design session policy to reflect true security requirements, optionally combining it with a **maximum authentication lifetime** or requiring re-authentication before sensitive steps.
 
-### 5.3. Ba cách giữ dữ liệu và đánh đổi
+### 5.3. Three Data-Retention Approaches and Trade-offs
 
-| Cách lưu | Ưu điểm | Nguy cơ / giới hạn | Khi phù hợp |
+| Storage Method | Pros | Risks / Limitations | When Appropriate |
 | --- | --- | --- | --- |
-| Chỉ giữ trong DOM | Đơn giản, không lưu thêm dữ liệu | Mất khi điều hướng, reload, crash hoặc bị thay trang lỗi | Form ngắn hoặc thao tác ít quan trọng. |
-| Lưu tạm trong `sessionStorage` | Có thể khôi phục sau reload trong cùng tab | Dữ liệu hiện diện phía client, JavaScript/XSS có thể đọc; không bảo đảm giữ sau mọi sự kiện và không dùng để lưu mật khẩu/thông tin nhạy cảm | Dữ liệu không nhạy cảm, có thời hạn xóa và thông báo phù hợp. |
-| Lưu bản nháp ở server/database | Có thể tiếp tục sau đăng nhập lại, dùng được đa thiết bị nếu thiết kế | Cần xác thực, phân quyền chủ sở hữu, version, thời hạn lưu, chống submit lặp và chính sách xóa | Form dài hoặc nghiệp vụ có giá trị cao. |
+| Keep in DOM only | Simple, no extra storage | Lost on navigation, reload, crash, or error page replacement | Short forms or low-stakes actions. |
+| Temporary `sessionStorage` | Can survive reloads within the same tab | Data resides client-side, readable by JavaScript/XSS; not guaranteed across all events and unsuitable for passwords/sensitive data | Non-sensitive data with clear cleanup and user notice. |
+| Server/database drafts | Survives re-login and works across devices if designed | Requires authentication, owner authorization, versioning, retention limits, duplicate-submit protection, and deletion policy | Long forms or high-value workflows. |
 
-`localStorage` giữ dữ liệu qua nhiều phiên trình duyệt nên mức độ rò rỉ trên thiết bị dùng chung cao hơn. Không mặc định lưu thông tin sức khỏe, tài chính, giấy tờ, mật khẩu, token xác thực hoặc dữ liệu cá nhân nhạy cảm trong Web Storage. Nếu cần lưu phía client, giới hạn field, TTL, xóa khi gửi thành công/logout và áp dụng phòng chống XSS; Web Storage không phải kho bí mật.
+`localStorage` persists across browser sessions, increasing exposure risk on shared devices. Never store health records, financial data, IDs, passwords, authentication tokens, or sensitive personal data in Web Storage by default. When client storage is justified, limit fields, enforce TTL, clear on successful submission/logout, and defend against XSS; Web Storage is not a secret vault.
 
-## 6. Lưu bản nháp trên server mà không phụ thuộc session còn sống mãi
+## 6. Storing Drafts on the Server Without Relying on Forever-Alive Sessions
 
-Một phương án phù hợp hơn cho biểu mẫu dài là **lưu bản nháp gắn với người dùng đã xác thực**, tách khỏi `HttpSession`. Sau session timeout, người dùng đăng nhập lại và tải bản nháp từ database bằng identity mới. Bản nháp không tự trở thành bằng chứng xác thực hay CSRF token.
+A stronger approach for long forms is **storing drafts tied to the authenticated user**, separate from `HttpSession`. After a session timeout, the user logs back in and loads their draft from the database under their new identity. The draft itself never serves as proof of authentication or a CSRF token.
 
-### 6.1. Hợp đồng endpoint
+### 6.1. Endpoint Contract
 
-| Endpoint | Method | Vai trò | Điều kiện |
+| Endpoint | Method | Role | Requirements |
 | --- | --- | --- | --- |
-| `GET /application/drafts/{id}` | GET | Tải bản nháp của người dùng hiện tại | Đăng nhập; kiểm tra người dùng sở hữu id. |
-| `POST /application/drafts/{id}` | POST | Ghi bản nháp, tăng version | Đăng nhập; CSRF hợp lệ; version đúng; validate payload. |
-| `POST /application/submit` | POST | Xác nhận dữ liệu cuối | Đăng nhập; CSRF hợp lệ; dữ liệu đủ; chống gửi lặp nếu nghiệp vụ cần. |
-| `GET /application/edit?id=...` | GET | Render form với dữ liệu bản nháp và CSRF mới | Đăng nhập; kiểm tra quyền và draft ID. |
+| `GET /application/drafts/{id}` | GET | Load the current user's draft | Logged in; verify the user owns `id`. |
+| `POST /application/drafts/{id}` | POST | Save draft, increment version | Logged in; valid CSRF; matching version; validate payload. |
+| `POST /application/submit` | POST | Confirm final submission | Logged in; valid CSRF; complete data; duplicate-submit protection if needed. |
+| `GET /application/edit?id=...` | GET | Render form with draft data and fresh CSRF | Logged in; verify permissions and draft ID. |
 
-Bản nháp trong database cần có `draftId`, `ownerId`, `version`, `updatedAt`, `expiresAt`, dữ liệu được phép lưu và trạng thái (ví dụ `EDITING` / `SUBMITTED`). Có thể thêm optimistic locking bằng `@Version` của JPA hoặc cập nhật SQL có điều kiện:
+A database draft should include `draftId`, `ownerId`, `version`, `updatedAt`, `expiresAt`, allowed fields, and status (e.g., `EDITING` / `SUBMITTED`). You can add optimistic locking via JPA `@Version` or a conditional SQL update:
 
 ```sql
 UPDATE application_draft
@@ -297,19 +297,19 @@ WHERE id = :draft_id
   AND status = 'EDITING';
 ```
 
-Nếu số dòng cập nhật bằng 0, xác minh bản nháp còn tồn tại/quyền sở hữu và trả lỗi phù hợp (ví dụ **409 Conflict** với bản nháp cũ). Tài liệu này chỉ minh họa câu SQL; cách bind tham số và mapping thực tế tùy JPA/JDBC. Không tin `ownerId` do client tự gửi, phải lấy từ principal đã xác thực.
+If zero rows are updated, check whether the draft exists and verify ownership, returning an appropriate error (such as **409 Conflict** for a stale draft). This snippet only illustrates the SQL statement; actual parameter binding and mapping depend on JPA/JDBC. Never trust a client-supplied `ownerId`; always take it from the authenticated principal.
 
-### 6.2. Controller lưu bản nháp sau khi CSRF đã được kiểm tra
+### 6.2. Draft-Saving Controller After CSRF Validation
 
-Ví dụ API trả JSON để frontend biết version mới. Định nghĩa các kiểu nhỏ trước:
+Example JSON API so the frontend knows the updated version. Define small types first:
 
 ```java
 public record DraftSaveRequest(long expectedVersion, String content) {}
 
 public record DraftSaveResponse(long version, String status) {}
 
-// DraftService là hợp đồng minh họa.
-// Implementation phải dùng database, kiểm soát owner và atomic version update.
+// DraftService is an illustrative contract.
+// Implementation must use a database, enforce ownership, and perform atomic version updates.
 public interface DraftService {
     DraftSaveResponse save(String username, String draftId,
                            DraftSaveRequest request);
@@ -341,18 +341,18 @@ public class DraftController {
     DraftSaveResponse save(@AuthenticationPrincipal UserDetails user,
                            @PathVariable String id,
                            @RequestBody DraftSaveRequest request) {
-        // SecurityFilterChain yêu cầu authentication và CSRF;
-        // service kiểm soát owner, validate và concurrency.
+        // SecurityFilterChain requires authentication and CSRF;
+        // the service enforces ownership, validation, and concurrency.
         return service.save(user.getUsername(), id, request);
     }
 }
 ```
 
-Đây là **mẫu hợp đồng API**, cần implementation của `DraftService` để chạy thật. Endpoint POST vẫn phải gửi CSRF token trong header hoặc trường form phù hợp. Không thêm `csrf.ignoringRequestMatchers("/application/drafts/**")` chỉ để autosave chạy được.
+This is an **API contract sample** requiring a real `DraftService` implementation to run. The POST endpoint still requires the CSRF token in the appropriate header or form field. Never add `csrf.ignoringRequestMatchers("/application/drafts/**")` just to make autosave work.
 
-### 6.3. Gọi autosave có CSRF token và giữ dữ liệu khi lỗi
+### 6.3. Calling Autosave with CSRF Token and Preserving Data on Error
 
-Từ trang Thymeleaf đã render, có thể expose token vào meta tag:
+From a rendered Thymeleaf page, you can expose the token in meta tags:
 
 ```html
 <meta name="_csrf" th:content="${_csrf.token}">
@@ -360,10 +360,10 @@ Từ trang Thymeleaf đã render, có thể expose token vào meta tag:
 
 <form th:action="@{/application/submit}" method="post">
     <textarea id="about" name="about"></textarea>
-    <button type="submit">Gửi chính thức</button>
+    <button type="submit">Submit Application</button>
 </form>
 
-<button id="saveDraft" type="button">Lưu bản nháp</button>
+<button id="saveDraft" type="button">Save Draft</button>
 <p id="saveMessage" role="status"></p>
 
 <script th:inline="javascript">
@@ -391,47 +391,47 @@ Từ trang Thymeleaf đã render, có thể expose token vào meta tag:
                 })
             });
 
-            // Form login HTML có thể đến qua redirect sau khi session hết hạn.
+            // HTML login page may arrive via redirect after session expires.
             if (result.redirected || result.status === 401 ||
                 result.status === 403) {
                 message.textContent =
-                    "Phiên có thể đã kết thúc. Nội dung vẫn ở trên trang; " +
-                    "hãy đăng nhập lại rồi tải token mới trước khi lưu.";
+                    "Your session may have ended. Content remains on this page; " +
+                    "please log in again and obtain a fresh token before saving.";
                 return;
             }
             if (result.status === 409) {
                 message.textContent =
-                    "Bản nháp đã thay đổi ở nơi khác. Hãy tải bản mới và so sánh.";
+                    "The draft was modified elsewhere. Load the newer version and compare.";
                 return;
             }
             if (!result.ok) {
-                throw new Error("Không thể lưu: " + result.status);
+                throw new Error("Could not save: " + result.status);
             }
 
             const saved = await result.json();
             draftVersion = saved.version;
-            message.textContent = "Đã lưu bản nháp.";
+            message.textContent = "Draft saved.";
         } catch (error) {
             message.textContent =
-                "Chưa lưu được. Nội dung vẫn ở trên trang.";
+                "Save failed. Content remains on this page.";
         }
     });
 </script>
 ```
 
-Trong mã trên, URL `123` và version `0` chỉ là **dữ liệu minh họa**. Ứng dụng thật phải cấp `draftId` và version đã đọc từ database, kiểm tra chủ sở hữu rồi render chúng vào template. Nếu người dùng sửa textarea trong lúc request đang chạy, không được đánh dấu các thay đổi mới ấy là đã lưu chỉ vì request trước hoàn tất; cần quản lý revision/dirty state trên frontend nếu triển khai autosave liên tục.
+In the code above, URL `123` and version `0` are **illustrative values only**. A real application must supply the `draftId` and version read from the database, verify ownership, and render them into the template. If the user edits the textarea while a request is in flight, do not mark those new edits as saved simply because the earlier request finished; track revision/dirty state on the frontend if implementing continuous autosave.
 
-**Không tự động gửi lại request POST cũ ngay sau một redirect login.** Sau khi đăng nhập, cần lấy HTML/token mới, kiểm tra bản nháp và cho người dùng xác nhận lưu lại. Một trang được trả về bởi `fetch` có thể là HTML login với status cuối 200; vì vậy ví dụ có kiểm tra `result.redirected` thay vì chỉ dựa trên `result.ok`. Ứng dụng API thực tế nên có cơ chế trả **401 JSON** cho endpoint API khi chưa xác thực để frontend xử lý rõ ràng.
+**Never automatically resend the old POST request immediately after a login redirect.** After logging in, obtain fresh HTML/tokens, check the draft, and let the user confirm saving again. A response returned by `fetch` may be a login HTML page with final status 200; that is why the example checks `result.redirected` rather than relying solely on `result.ok`. Real API endpoints should return **401 JSON** when unauthenticated so the frontend can handle it cleanly.
 
-### 6.4. Khi dùng sessionStorage như bản lưu tạm
+### 6.4. Using sessionStorage as Temporary Backup
 
-Nếu nghiệp vụ cho phép dữ liệu không nhạy cảm được lưu ở client, phiên bản đơn giản:
+If business rules permit storing non-sensitive data on the client, a minimal version looks like:
 
 ```javascript
 const input = document.getElementById("about");
 const key = "draft:application:about";
 
-// Chỉ với dữ liệu được phép lưu phía client.
+// Only for data permitted to be stored client-side.
 const previous = sessionStorage.getItem(key);
 if (previous !== null && input.value === "") {
     input.value = previous;
@@ -441,31 +441,31 @@ input.addEventListener("input", () => {
     sessionStorage.setItem(key, input.value);
 });
 
-// Chỉ xóa sau khi server xác nhận lưu/thao tác thành công.
+// Clear only after the server confirms the save/action succeeded.
 // sessionStorage.removeItem(key);
 ```
 
-Cần giải thích rõ cho người dùng cách lưu/khôi phục, giới hạn thời hạn và loại dữ liệu; bản tạm trong `sessionStorage` không có xác thực/ủy quyền server và có thể bị XSS đọc. Tránh lưu CSRF token, session cookie hoặc credential trong Web Storage để “tái sử dụng” khi session đã hết hạn.
+Clearly explain storage/recovery behavior, retention limits, and permitted data types to users; temporary data in `sessionStorage` has no server authentication/authorization and can be read via XSS. Avoid storing CSRF tokens, session cookies, or credentials in Web Storage to "reuse" after a session expires.
 
-## 7. Khi muốn xử lý lỗi CSRF thân thiện
+## 7. Providing User-Friendly CSRF Error Handling
 
-### 7.1. Nguyên tắc
+### 7.1. Principles
 
-Một thông báo 403 mặc định thường không giải thích đủ cho người dùng. Ứng dụng có thể cung cấp trang lỗi với nội dung:
+A default 403 message rarely explains enough to the user. The application can display an error page stating:
 
-> **Không thể lưu biểu mẫu.** Phiên của bạn có thể đã kết thúc hoặc yêu cầu không còn hợp lệ. Hãy đăng nhập lại, mở form mới và khôi phục bản nháp nếu có.
+> **Unable to save the form.** Your session may have ended or the request is no longer valid. Please log in again, open a new form, and restore your draft if available.
 
-Đừng khẳng định “đã hết phiên” khi chỉ quan sát 403: đây cũng có thể là một request giả mạo. Việc xử lý lỗi cần:
+Do not claim "your session has expired" solely from observing a 403: it could equally be a forged request. Error handling must:
 
-- Giữ **HTTP 403** cho CSRF invalid/missing hoặc xử lý response rõ ràng; không coi một token sai là token đúng chỉ để tiếp tục thao tác.
-- Không phản hồi lại CSRF token kỳ vọng trong log, URL hoặc thông báo lỗi.
-- Không gửi thông tin form nhạy cảm qua query string khi điều hướng đến trang lỗi.
-- Không tự ghi dữ liệu POST vào database trong error handler khi request chưa vượt qua CSRF.
-- Hỗ trợ luồng GET an toàn để tải form mới, lấy token mới và khôi phục dữ liệu theo quyền sở hữu bản nháp.
+- Keep **HTTP 403** for invalid/missing CSRF or return an explicit denial response; never treat a bad token as valid just to let the action proceed.
+- Never echo the expected CSRF token in logs, URLs, or error messages.
+- Never pass sensitive form data in query strings when redirecting to an error page.
+- Never persist POST data to the database inside an error handler when the request has not passed CSRF.
+- Provide a safe GET flow to load a fresh form, obtain a new token, and restore data according to draft ownership.
 
-### 7.2. Ví dụ AccessDeniedHandler chỉ minh họa thông báo CSRF
+### 7.2. AccessDeniedHandler Example Illustrating a CSRF Message
 
-Spring Security Servlet có thể dùng `AccessDeniedHandler` để tùy chỉnh phản hồi. Nếu muốn hiển thị thông báo đặc biệt với lỗi CSRF, phải phân biệt lỗi CSRF với các lỗi từ chối truy cập khác:
+Spring Security Servlet can use `AccessDeniedHandler` to customize responses. If you want a specific message for CSRF failures, distinguish CSRF exceptions from other access-denied errors:
 
 ```java
 import jakarta.servlet.http.HttpServletResponse;
@@ -487,7 +487,7 @@ public class FriendlyAccessDeniedHandler implements AccessDeniedHandler {
         if (exception instanceof InvalidCsrfTokenException ||
             exception instanceof MissingCsrfTokenException) {
             response.sendError(HttpServletResponse.SC_FORBIDDEN,
-                    "Biểu mẫu không còn hợp lệ. Hãy mở lại trang.");
+                    "The form is no longer valid. Please reopen the page.");
             return;
         }
 
@@ -496,31 +496,31 @@ public class FriendlyAccessDeniedHandler implements AccessDeniedHandler {
 }
 ```
 
-Gắn vào cấu hình `HttpSecurity` bằng `exceptionHandling`:
+Wire it into `HttpSecurity` via `exceptionHandling`:
 
 ```java
-// Tham số handler được inject vào phương thức tạo SecurityFilterChain.
+// The handler parameter is injected into the SecurityFilterChain bean method.
 .exceptionHandling(exceptions ->
         exceptions.accessDeniedHandler(friendlyAccessDeniedHandler))
 ```
 
-Đây là đoạn tùy chọn, cần tích hợp bean handler vào `SecurityFilterChain` đúng cách. `sendError` có thể được container map tới trang lỗi; hãy kiểm tra cách ứng dụng render trang lỗi. Tên ngoại lệ và luồng có thể chịu ảnh hưởng cấu hình filter, vì vậy **không thay thế chẩn đoán log và thử nghiệm thật**.
+This is an optional snippet; wire the handler bean properly into `SecurityFilterChain`. `sendError` may be mapped by the container to an error page; verify how your application renders error pages. Exception names and flow can be affected by filter configuration, so **never replace log diagnostics and real testing**.
 
-Trong môi trường SPA/JSON, có thể tùy chỉnh phản hồi lỗi phù hợp API, nhưng vẫn phải giữ trạng thái bị từ chối và không tự replay POST trên một phiên khác.
+In SPA/JSON environments, customize API error responses accordingly while keeping the denied status and never auto-replaying a POST onto a different session.
 
-### 7.3. Cookie repository không phải phương án khôi phục phiên
+### 7.3. A Cookie Repository Is Not a Session Recovery Mechanism
 
-Spring Security còn có `CookieCsrfTokenRepository`. Việc chuyển token repository từ session sang cookie có thể giải quyết một khía cạnh **CSRF token bị mất cùng session**, nhưng **không khôi phục authentication**, dữ liệu bản nháp trong session hay quyền xử lý POST. Khi dùng JavaScript/SPA và cookie CSRF, cần đặc biệt lưu ý cơ chế handler che token (BREACH), deferred token và xoay vòng token sau login/logout.
+Spring Security also provides `CookieCsrfTokenRepository`. Switching the token repository from session to cookie addresses one narrow aspect—**the CSRF token disappearing alongside the session**—but **does not restore authentication**, session-stored drafts, or permission to process the POST. When using JavaScript/SPA with cookie-based CSRF, pay special attention to masking handlers (BREACH), deferred tokens, and token rotation after login/logout.
 
-Vì vậy, không đổi repository chỉ để làm biến mất thông báo 403 mà không phân tích đầy đủ bảo mật và vòng đời dữ liệu.
+Therefore, do not switch repositories just to make a 403 go away without analyzing full security and data lifecycle implications.
 
-## 8. Kiểm thử có và không có session hợp lệ trên Servlet
+## 8. Testing With and Without a Valid Session on Servlet
 
-Để xác minh hành vi, sử dụng `spring-security-test` và `MockMvc`. Các phép thử nên tách riêng **render token**, **POST hợp lệ**, **thiếu token** và **token của phiên cũ**.
+To verify behavior, use `spring-security-test` and `MockMvc`. Tests should separate **token rendering**, **valid POST**, **missing token**, and **token from an old session**.
 
-### 8.1. Test form render token và POST bình thường
+### 8.1. Testing Form Token Rendering and Normal POST
 
-Ví dụ dùng controller `/application/edit` / `/application/submit` ở mục 4 và mô phỏng user đã xác thực:
+Example using the `/application/edit` / `/application/submit` controller from Section 4 with a simulated authenticated user:
 
 ```java
 import static org.hamcrest.Matchers.containsString;
@@ -554,7 +554,7 @@ class ApplicationSessionCsrfTests {
     void postMissingCsrfFails() throws Exception {
         mvc.perform(post("/application/submit")
                         .with(user("learner"))
-                        .param("about", "Nội dung dài"))
+                        .param("about", "Long content"))
                 .andExpect(status().isForbidden());
     }
 
@@ -563,17 +563,17 @@ class ApplicationSessionCsrfTests {
         mvc.perform(post("/application/submit")
                         .with(user("learner"))
                         .with(csrf())
-                        .param("about", "Nội dung dài"))
+                        .param("about", "Long content"))
                 .andExpect(status().is3xxRedirection());
     }
 }
 ```
 
-`csrf()` từ `spring-security-test` tạo request có token hợp lệ cho kiểm thử, **không xác minh Thymeleaf thực sự tự chèn token**; test GET là phần độc lập để bao phủ đúng yêu cầu giao diện.
+`csrf()` from `spring-security-test` creates a request with a valid token for testing, **not proving Thymeleaf actually auto-inserts the token**; the GET test is a separate check covering the UI requirement.
 
-### 8.2. Mô phỏng token thuộc session cũ
+### 8.2. Simulating a Token from an Old Session
 
-Không cần chờ 15 phút trong bộ kiểm thử. Có thể render form để lấy token ở ngữ cảnh thứ nhất, sau đó gửi token ấy trên request có **session khác**:
+You do not need to wait 15 minutes in a test suite. Render the form to obtain a token in a first context, then send that token on a request with **a different session**:
 
 ```java
 import org.springframework.mock.web.MockHttpSession;
@@ -590,51 +590,51 @@ void csrfFromOldSessionCannotBeUsedInNewSession() throws Exception {
     CsrfToken oldToken = (CsrfToken) initialPage.getRequest()
             .getAttribute(CsrfToken.class.getName());
 
-    // Session khác tượng trưng ngữ cảnh sau khi phiên ban đầu đã mất.
+    // Another session represents the context after the original session is lost.
     MockHttpSession anotherSession = new MockHttpSession();
 
     mvc.perform(post("/application/submit")
                     .with(user("learner"))
                     .session(anotherSession)
                     .param(oldToken.getParameterName(), oldToken.getToken())
-                    .param("about", "Nội dung đang nhập"))
+                    .param("about", "Content being typed"))
             .andExpect(status().isForbidden());
 }
 ```
 
-Bổ sung method này vào class test ở mục 8.1. Nó mô phỏng **token cũ được gửi trong một session khác**, chứ không tạo timeout thực bằng đồng hồ container. `.with(user("learner"))` giữ test tập trung vào CSRF; một request thật sau session timeout còn có thể mất authentication và đi vào luồng redirect/login khác. Nếu ứng dụng cấu hình `invalidSessionUrl`, cần có integration test riêng với cookie session ID không hợp lệ để kiểm tra response đúng môi trường triển khai.
+Add this method to the test class in Section 8.1. It simulates **an old token sent in a different session**, rather than creating a real container clock timeout. `.with(user("learner"))` keeps the test focused on CSRF; a real request after session timeout may also lose authentication and enter a different redirect/login flow. If the application configures `invalidSessionUrl`, write a separate integration test with an invalid session ID cookie to verify the response in your deployment environment.
 
-### 8.3. Ma trận kiểm thử tích hợp
+### 8.3. Integration Test Matrix
 
-| Trường hợp | Dữ liệu | Kỳ vọng |
+| Case | Inputs | Expectation |
 | --- | --- | --- |
-| GET form khi authenticated | User hợp lệ, session đang sống | HTML có hidden CSRF token. |
-| POST form thiếu CSRF | Authenticated mock user, không có token | 403 mặc định. |
-| POST form token sai | `csrf().useInvalidToken()` | 403 mặc định. |
-| POST form token hợp lệ | `csrf()` | Controller chạy, redirect hoặc kết quả nghiệp vụ phù hợp. |
-| POST form có token từ session cũ | Token từ GET trước, gửi với session khác | Thường 403 với repository session mặc định. |
-| GET form khi chưa xác thực | Không có principal | Redirect login hoặc phản hồi theo entry point đã cấu hình. |
-| Truy cập bằng session ID đã hết hạn | Cookie ID cũ; container/store đã bỏ session | Kiểm tra luồng invalid-session, CSRF và authentication thực tế. |
-| Autosave sau hết phiên | POST JSON + token cũ | Không lưu; frontend hiển thị thông báo và giữ dữ liệu. |
-| Autosave sau đăng nhập lại | Token mới, identity hợp lệ, version mới nhất | Có thể tiếp tục lưu draft sau kiểm tra quyền và xung đột. |
-| Gửi đồng thời hai bản nháp cùng version | Cùng draft ID/owner/version | Chỉ một cập nhật hợp lệ nếu persistence đảm bảo atomic version check. |
+| GET form while authenticated | Valid user, active session | HTML contains hidden CSRF token. |
+| POST form missing CSRF | Authenticated mock user, no token | 403 by default. |
+| POST form wrong token | `csrf().useInvalidToken()` | 403 by default. |
+| POST form valid token | `csrf()` | Controller runs, returns redirect or expected business result. |
+| POST form with token from old session | Token from previous GET, sent with different session | Typically 403 with default session repository. |
+| GET form while unauthenticated | No principal | Redirect to login or response per configured entry point. |
+| Access with expired session ID | Old cookie ID; container/store dropped session | Verify actual invalid-session, CSRF, and authentication flow. |
+| Autosave after session expiration | JSON POST + old token | Does not save; frontend shows notice and preserves data. |
+| Autosave after re-login | New token, valid identity, latest version | Can resume saving draft after ownership and conflict checks. |
+| Concurrent submit of two drafts with same version | Same draft ID/owner/version | Only one update succeeds if persistence guarantees atomic version checks. |
 
-Nếu request có CSRF token hợp lệ nhưng thiếu quyền, phản hồi vẫn có thể là 403. Kiểm thử phải xem log lỗi hoặc loại exception để phân biệt nguyên nhân, không chỉ nhìn status code.
+If a request has a valid CSRF token yet lacks authorization, the response can still be 403. Tests must inspect error logs or exception types to distinguish causes rather than checking status codes alone.
 
-## 9. Spring WebFlux/Reactive: WebSession cũng có thể hết hạn
+## 9. Spring WebFlux/Reactive: WebSession Can Also Expire
 
-Trên WebFlux, Spring Security áp dụng `CsrfWebFilter`; repository mặc định là `WebSessionServerCsrfTokenRepository`, lưu token trong `WebSession`. Spring WebFlux đưa token cho view dưới dạng **`Mono<CsrfToken>`** trong thuộc tính `ServerWebExchange` mang khóa `CsrfToken.class.getName()`.
+On WebFlux, Spring Security applies `CsrfWebFilter`; the default repository is `WebSessionServerCsrfTokenRepository`, storing tokens in `WebSession`. Spring WebFlux exposes the token to views as a **`Mono<CsrfToken>`** inside the `ServerWebExchange` attribute under key `CsrfToken.class.getName()`.
 
-| Nội dung | Servlet / Spring MVC | Reactive / WebFlux |
+| Aspect | Servlet / Spring MVC | Reactive / WebFlux |
 | --- | --- | --- |
-| Bộ lọc | `CsrfFilter` | `CsrfWebFilter` |
+| Filter | `CsrfFilter` | `CsrfWebFilter` |
 | Session | `HttpSession` | `WebSession` |
-| Repository mặc định | `HttpSessionCsrfTokenRepository` | `WebSessionServerCsrfTokenRepository` |
-| Expose token cho view | Request attribute `_csrf` / `CsrfToken` | Exchange attribute `Mono<CsrfToken>` |
-| Tích hợp template | Thymeleaf/Spring MVC form tags | Thymeleaf Reactive hoặc renderer có thể resolve publisher |
-| Kiểm thử | `MockMvc` + `csrf()` | `WebTestClient` + `SecurityMockServerConfigurers.csrf()` |
+| Default repository | `HttpSessionCsrfTokenRepository` | `WebSessionServerCsrfTokenRepository` |
+| Token exposed to view | Request attribute `_csrf` / `CsrfToken` | Exchange attribute `Mono<CsrfToken>` |
+| Template integration | Thymeleaf/Spring MVC form tags | Reactive Thymeleaf or a renderer that resolves the publisher |
+| Testing | `MockMvc` + `csrf()` | `WebTestClient` + `SecurityMockServerConfigurers.csrf()` |
 
-### 9.1. Cấu hình Reactive riêng
+### 9.1. Dedicated Reactive Configuration
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -660,7 +660,7 @@ public class ReactiveSecurityConfig {
 }
 ```
 
-Ví dụ dành cho **ứng dụng WebFlux**, không ghép vào cùng runtime với `SecurityFilterChain` Servlet của ví dụ trước. Nếu dùng view tự tạo, controller Reactive lấy token bất đồng bộ:
+This example is for a **WebFlux application**; do not combine it in the same runtime with the Servlet `SecurityFilterChain` from earlier. If using a custom view, the Reactive controller obtains the token asynchronously:
 
 ```java
 import org.springframework.security.web.server.csrf.CsrfToken;
@@ -680,7 +680,7 @@ public class ReactiveFormPageController {
 
         if (tokenPublisher == null) {
             return Mono.error(new IllegalStateException(
-                    "CSRF token publisher chưa được expose"));
+                    "CSRF token publisher has not been exposed"));
         }
 
         return tokenPublisher.map(token -> {
@@ -692,67 +692,67 @@ public class ReactiveFormPageController {
 }
 ```
 
-Nếu Thymeleaf Reactive đã tự sinh CSRF input, không thêm thủ công lần nữa. Đoạn controller này phù hợp khi **template cần nhận token trong model thủ công**. Không cast `Mono<CsrfToken>` thành `CsrfToken`, cũng không gọi `block()` trong event loop.
+If Reactive Thymeleaf already generates the CSRF input automatically, do not add it manually again. This controller snippet applies when **the template needs the token in the model manually**. Never cast `Mono<CsrfToken>` to `CsrfToken`, and never call `block()` on the event loop.
 
-### 9.2. Timeout của WebSession và kiểm thử
+### 9.2. WebSession Timeout and Testing
 
-`WebSession` có khả năng cấu hình `maxIdleTime`; thiết lập ở mức `WebSessionManager` hoặc thành phần quản lý session phù hợp kiến trúc (có thể là Spring Session), ví dụ khi đã có `WebSession`:
+`WebSession` supports configuring `maxIdleTime`; configure it at the `WebSessionManager` or session management layer suited to your architecture (such as Spring Session), for example when operating on a `WebSession`:
 
 ```java
 import java.time.Duration;
 import org.springframework.web.server.WebSession;
 
-// Khi cấu hình session tại lớp quản lý phù hợp:
+// When configuring session at the appropriate management layer:
 session.setMaxIdleTime(Duration.ofMinutes(15));
 ```
 
-Đây là ví dụ về **API chỉnh idle timeout của một WebSession**, không phải một controller đầy đủ. Cách đặt timeout toàn cục phụ thuộc runtime WebFlux, cấu hình Boot và store thực tế; đừng chuyển nguyên thuộc tính `server.servlet.session.timeout` của Servlet sang WebFlux mà giả định có hiệu lực.
+This illustrates the **API for setting a `WebSession` idle timeout**, not a complete controller. How global timeouts are configured depends on your WebFlux runtime, Boot settings, and actual store; do not copy Servlet's `server.servlet.session.timeout` property to WebFlux assuming it takes effect.
 
-Trong kiểm thử Reactive, dùng `WebTestClient` kết hợp `SecurityMockServerConfigurers.csrf()` để gửi request hợp lệ. Muốn tái hiện timeout, cần kiểm tra WebSession store hoặc mô phỏng session/token đã bị thay thế; thêm các bài test không có token, token sai và có token nhưng chưa authenticated. Cũng cần xác nhận form HTML thực sự render token, vì mutator kiểm thử không kiểm tra template.
+In Reactive tests, use `WebTestClient` with `SecurityMockServerConfigurers.csrf()` to send valid requests. To reproduce expiration, inspect the `WebSession` store or simulate a replaced session/token; add tests for missing token, invalid token, and valid token while unauthenticated. Also verify the HTML form actually renders the token, since the test mutator does not check templates.
 
-## 10. Chẩn đoán trong môi trường triển khai thực
+## 10. Diagnostics in Real Deployment Environments
 
-| Dấu hiệu | Giả thuyết ưu tiên | Cách xác minh và xử lý |
+| Symptom | Primary Hypothesis | How to Verify and Fix |
 | --- | --- | --- |
-| Người dùng nhập lâu rồi POST trả 403 | Session/CSRF token không còn phù hợp hoặc request thiếu token | Kiểm tra thời điểm truy cập phiên, cookie, payload `_csrf`, log `CsrfFilter` và exception. |
-| GET sau idle redirect về login | Security context đã hết hiệu lực | Xác nhận thời hạn session và cấu hình authentication entry point; tải form mới sau login. |
-| POST 302 tới `/session-expired` | Có `InvalidSessionStrategy` xử lý session ID không hợp lệ | Kiểm tra cookie session cũ, vị trí filter và trang nhận redirect. |
-| Autosave trả HTML login status 200 | `fetch` đã theo redirect và nhận trang login | Kiểm tra `response.redirected` và Content-Type; API nên trả 401 JSON cho unauthenticated request. |
-| Form cũ 403 sau khi đăng nhập lại | CSRF token đã bị xóa/đổi ở authentication transition | Render lại form hoặc lấy token mới trước khi submit. |
-| Đã lưu nháp rồi đăng nhập lại không tìm thấy | Nháp chỉ lưu trong `HttpSession` / `WebSession` cũ | Dùng persistent draft store với owner và TTL phù hợp. |
-| Session hết hạn nhanh hơn cấu hình | Session store TTL khác, logout/tab khác, mất route affinity hoặc reverse proxy/cookie sai | So sánh TTL store, session ID, sticky session/distributed sessions và proxy headers. |
-| Session “không bao giờ” hết hạn | Polling hoặc autosave liên tục truy cập session | Rà request nền; cân nhắc idle timeout cộng giới hạn tuổi thọ tối đa. |
-| Một số POST 403, GET vẫn chạy | Token không được render/sent, cookie khác phiên, repository/handler không khớp | Đối chiếu request HTML và Network payload, kiểm tra từng security chain. |
-| 409 sau đăng nhập lại | Bản nháp trên server đã được sửa ở thiết bị/tab khác | Đối chiếu `version`, hỗ trợ người dùng tải lại và giải quyết xung đột. |
+| User types for a long time, then POST returns 403 | Session/CSRF token no longer matches or request lacks token | Check session last access time, cookies, `_csrf` payload, `CsrfFilter` logs, and exceptions. |
+| GET after idle redirects to login | Security context expired | Check session lifetime and authentication entry point configuration; load a fresh form after login. |
+| POST returns 302 to `/session-expired` | An `InvalidSessionStrategy` handled an invalid session ID | Check old session cookie, filter order, and redirect target page. |
+| Autosave returns login HTML with status 200 | `fetch` followed a redirect and received the login page | Check `response.redirected` and `Content-Type`; APIs should return 401 JSON for unauthenticated requests. |
+| Old form returns 403 after re-login | CSRF token was cleared/rotated at authentication transition | Re-render the form or fetch a new token before submitting. |
+| Saved draft cannot be found after re-login | Draft was stored only in old `HttpSession` / `WebSession` | Use a persistent draft store with owner and appropriate TTL. |
+| Session expires sooner than configured | Different session store TTL, logout in another tab, lost route affinity, or wrong reverse proxy/cookie setup | Compare store TTL, session IDs, sticky sessions/distributed sessions, and proxy headers. |
+| Session "never" expires | Polling or autosave continuously touches the session | Audit background requests; consider idle timeout plus an absolute maximum lifetime. |
+| Some POSTs return 403 while GETs work | Token not rendered/sent, mismatched session cookie, or repository/handler mismatch | Compare HTML and Network payloads; inspect each security chain. |
+| 409 after re-login | Draft on server was modified in another device/tab | Compare `version`, help the user reload, and resolve the conflict. |
 
-Cần kiểm tra đặc biệt nếu ứng dụng chạy sau load balancer: các request phải tới môi trường có thể truy xuất cùng session, thông qua **sticky sessions** hoặc session repository chia sẻ. Mất trạng thái giữa hai node có thể biểu hiện gần giống timeout. Với Spring Session/Redis, kiểm tra TTL/session serialization và khả năng hạ tầng hoạt động trước khi quy kết mọi lỗi cho CSRF.
+Pay special attention if the application runs behind a load balancer: requests must reach nodes able to access the same session, via **sticky sessions** or a shared session repository. Losing state across two nodes can look very similar to a timeout. With Spring Session/Redis, check TTL, session serialization, and infrastructure health before blaming CSRF for every failure.
 
-Về mặt phòng vệ tổng thể, CSRF phối hợp cùng HTTPS/HSTS, cookie `Secure`/`HttpOnly`/`SameSite`, CSP và encode output để giảm XSS, CORS đúng origin, HTTP firewall và chính sách session. XSS có thể đọc DOM/token dù CSRF đang bật; do đó việc đưa nội dung người dùng trở lại form cần escape phù hợp, không dùng `innerHTML` cho nội dung tùy ý.
+In overall defense-in-depth, CSRF works alongside HTTPS/HSTS, `Secure`/`HttpOnly`/`SameSite` cookies, CSP and output encoding to mitigate XSS, strict CORS origins, HTTP firewall, and session policies. XSS can read the DOM/tokens even when CSRF is enabled; therefore, re-rendering user input back into forms must use proper escaping—never `innerHTML` for arbitrary content.
 
-## 11. Bài thực hành cuối bài
+## 11. End-of-Lesson Practice
 
-**Tình huống:** Trang ứng tuyển có textarea dài. Session timeout 15 phút, CSRF mặc định, người dùng thường mất 20–30 phút để viết nội dung và nhiều người mở hai tab.
+**Scenario:** An application form page has a long textarea. Session timeout is 15 minutes, CSRF is at defaults, users typically spend 20–30 minutes writing, and many open two tabs.
 
-Thực hiện:
+Carry out:
 
-1. Tạo `/application/edit` và `/application/submit` bằng Spring MVC + Thymeleaf; xác minh HTML GET chứa hidden CSRF token.
-2. Đặt `server.servlet.session.timeout=15m` cho môi trường thử nghiệm và giải thích vì sao việc gõ phím liên tục không nhất thiết làm mới session.
-3. Gửi POST đúng token khi session đang sống; ghi nhận status và redirect từ controller.
-4. Dùng MockMvc gửi token của phiên cũ trong phiên mới; kiểm tra request bị từ chối. Phân biệt bài test này với test timeout thật.
-5. Dùng browser thử với session hết hạn hoặc logout ở tab khác; kiểm tra response là 403, redirect hay lỗi khác theo cấu hình hiện hành.
-6. Thêm thông báo sắp hết phiên theo cách không dùng polling giữ phiên sống liên tục. Khi lưu thất bại, bảo đảm textarea chưa bị xóa.
-7. Thiết kế autosave bản nháp trong database với `ownerId` và `version`; sau đăng nhập lại, tải bản nháp bằng GET và lấy CSRF token mới trước khi tiếp tục.
-8. Thử hai tab sửa cùng bản nháp, dùng optimistic locking để một update không vô tình ghi đè update còn lại.
-9. Nếu dùng WebFlux, giải thích cách `WebSession` và `Mono<CsrfToken>` ảnh hưởng quá trình render, kiểm thử lại request bằng WebTestClient.
+1. Create `/application/edit` and `/application/submit` with Spring MVC + Thymeleaf; verify the GET HTML contains the hidden CSRF token.
+2. Set `server.servlet.session.timeout=15m` in your test environment and explain why continuous typing does not automatically refresh the session.
+3. Send a POST with a valid token while the session is active; record the status and redirect from the controller.
+4. Use MockMvc to submit a token from an old session inside a new session; verify the request is rejected. Distinguish this test from a true time-based timeout test.
+5. Test in a browser with an expired session or after logging out in another tab; check whether the response is 403, a redirect, or another error under your configuration.
+6. Add an upcoming-expiration warning without continuously polling to keep the session alive. When saving fails, ensure the textarea is not cleared.
+7. Design database draft autosave with `ownerId` and `version`; after re-login, load the draft via GET and obtain a fresh CSRF token before continuing.
+8. Test two tabs editing the same draft, using optimistic locking so one update does not silently overwrite the other.
+9. If using WebFlux, explain how `WebSession` and `Mono<CsrfToken>` affect rendering, and re-test requests with `WebTestClient`.
 
-**Tiêu chí hoàn thành:** Người học có thể tái hiện và phân biệt lỗi CSRF khi session không còn, không tắt bảo vệ POST để khắc phục, giữ dữ liệu theo chính sách phù hợp và phục hồi bản nháp với xác thực, CSRF token và version mới.
+**Completion criteria:** The learner can reproduce and distinguish CSRF failures when a session is gone, does not disable POST protection to work around it, preserves data according to policy, and recovers drafts with fresh authentication, CSRF tokens, and versions.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Security Reference — Servlet CSRF](https://docs.spring.io/spring-security/reference/servlet/exploits/csrf.html): `HttpSessionCsrfTokenRepository`, lỗi token, tương tác session timeout và hướng xử lý.
-- [Spring Security Reference — Authentication Persistence and Session Management](https://docs.spring.io/spring-security/reference/servlet/authentication/session-management.html): `invalidSessionUrl`, `InvalidSessionStrategy` và các tình huống session hết hạn.
-- [Spring Security Reference — Reactive CSRF](https://docs.spring.io/spring-security/reference/reactive/exploits/csrf.html): `CsrfWebFilter`, `WebSession`, token publisher và CSRF form.
-- [Spring Security Reference — MockMvc CSRF Testing](https://docs.spring.io/spring-security/reference/servlet/test/mockmvc/csrf.html): `csrf()` và `useInvalidToken()`.
-- [Spring Security Reference — WebFlux CSRF Testing](https://docs.spring.io/spring-security/reference/reactive/test/web/csrf.html): `WebTestClient` cùng `SecurityMockServerConfigurers.csrf()`.
-- [Spring Framework Javadoc — WebSession](https://docs.spring.io/spring-framework/docs/current/javadoc-api/org/springframework/web/server/WebSession.html): `getLastAccessTime()`, `getMaxIdleTime()` và `setMaxIdleTime()` trong WebFlux.
-- [OWASP — Cross-Site Request Forgery Prevention Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Cross-Site_Request_Forgery_Prevention_Cheat_Sheet.html): mẫu bảo vệ CSRF và lưu ý cho ứng dụng web.
+- [Spring Security Reference — Servlet CSRF](https://docs.spring.io/spring-security/reference/servlet/exploits/csrf.html): `HttpSessionCsrfTokenRepository`, token errors, session timeout interactions, and handling guidance.
+- [Spring Security Reference — Authentication Persistence and Session Management](https://docs.spring.io/spring-security/reference/servlet/authentication/session-management.html): `invalidSessionUrl`, `InvalidSessionStrategy`, and session expiration scenarios.
+- [Spring Security Reference — Reactive CSRF](https://docs.spring.io/spring-security/reference/reactive/exploits/csrf.html): `CsrfWebFilter`, `WebSession`, token publisher, and CSRF forms.
+- [Spring Security Reference — MockMvc CSRF Testing](https://docs.spring.io/spring-security/reference/servlet/test/mockmvc/csrf.html): `csrf()` and `useInvalidToken()`.
+- [Spring Security Reference — WebFlux CSRF Testing](https://docs.spring.io/spring-security/reference/reactive/test/web/csrf.html): `WebTestClient` with `SecurityMockServerConfigurers.csrf()`.
+- [Spring Framework Javadoc — WebSession](https://docs.spring.io/spring-framework/docs/current/javadoc-api/org/springframework/web/server/WebSession.html): `getLastAccessTime()`, `getMaxIdleTime()`, and `setMaxIdleTime()` in WebFlux.
+- [OWASP — Cross-Site Request Forgery Prevention Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Cross-Site_Request_Forgery_Prevention_Cheat_Sheet.html): CSRF protection patterns and web application notes.

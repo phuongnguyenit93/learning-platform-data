@@ -1,18 +1,18 @@
-# Kiểm tra tenant boundary giữa module
+# Testing Tenant Boundaries Between Modules
 
-## 1. Tenant boundary là một bất biến nghiệp vụ, không phải quy tắc package
+## 1. Tenant boundaries are a business invariant, not a package rule
 
-Trong ứng dụng Spring Modulith đa tenant, module `orders` công bố `OrderCommands.cancel(orderId)` để module khác gọi mà không truy cập `orders.internal`. Module `billing` có thể lắng nghe `OrderCancelled` để cập nhật trạng thái thanh toán. Quan hệ phụ thuộc giữa module có thể **hoàn toàn hợp lệ**, nhưng vẫn có lỗi nghiêm trọng: một lời gọi dưới danh tính tenant B làm thay đổi dữ liệu của tenant A.
+In a multi-tenant Spring Modulith application, the `orders` module exposes `OrderCommands.cancel(orderId)` so other modules can call it without accessing `orders.internal`. The `billing` module may listen to `OrderCancelled` to update billing status. Inter-module dependencies can be **completely valid**, yet a critical bug still exists: a call under tenant B's identity modifies tenant A's data.
 
-Đây là ranh giới cần kiểm chứng trong chương **Security testing** của học phần `SPRING_MODULITH_VERIFICATION_TESTING`. Học phần dùng `ApplicationModules.verify()` để kiểm tra phụ thuộc module, `@ApplicationModuleTest` để kiểm tra hành vi, test database/event/integration và quality gate CI để chống hồi quy. Trong bài này, trọng tâm là **tenant isolation xuyên public module API, repository và application event**; các kiểm thử kiến trúc là lớp bổ sung, không thay thế authorization.
+This is the boundary to verify in the **Security testing** chapter of the `SPRING_MODULITH_VERIFICATION_TESTING` module. The module uses `ApplicationModules.verify()` to check module dependencies, `@ApplicationModuleTest` to test behavior, and database/event/integration tests plus CI quality gates to prevent regressions. In this lesson, the focus is on **tenant isolation across public module APIs, repositories, and application events**; architecture tests serve as an additional layer, not a replacement for authorization.
 
-**Bất biến xuyên suốt:** với một lời gọi `cancel(orderId)` dưới principal của tenant `tenant-a`:
+**Core invariant:** for a `cancel(orderId)` call under a `tenant-a` principal:
 
-- Chỉ hàng `orders` của `tenant-a` được phép thay đổi.
-- Nếu cùng `orderId` xuất hiện ở `tenant-b`, hàng `tenant-b` không được thay đổi.
-- `OrderCancelled` chỉ được phát khi mutation hợp lệ, chứa `tenantId` đã suy ra từ danh tính **đáng tin**.
-- Listener của `billing` chỉ thay đổi projection có **cùng cặp (`tenantId`, `orderId`)**.
-- Thiếu quyền, thiếu tenant đã xác thực hoặc không tìm thấy hàng phù hợp phải **fail closed**, không có event và không có side effect.
+- Only `orders` rows belonging to `tenant-a` may be modified.
+- If the same `orderId` exists in `tenant-b`, `tenant-b`'s row must not be touched.
+- `OrderCancelled` is emitted only when the mutation succeeds, carrying the `tenantId` derived from a **trusted** identity.
+- `billing`'s listener only updates projections with **the same (`tenantId`, `orderId`) pair**.
+- Missing authority, missing verified tenant, or no matching row must **fail closed**, emitting no events and causing no side effects.
 
 ```mermaid
 flowchart LR
@@ -23,35 +23,35 @@ flowchart LR
     DB --> EVT["OrderCancelled<br/>tenantId + orderId"]
     EVT --> BILLING["billing listener"]
     BILLING --> PROJ[("billing_projection<br/>WHERE tenant_id = tenant-a")]
-    OTHER[("tenant-b rows")] -.->|"Không được tác động"| DB
+    OTHER[("tenant-b rows")] -.->|"Must remain untouched"| DB
 ```
 
-### Vì sao test chỉ có một tenant quá yếu?
+### Why single-tenant tests are too weak
 
-Nếu chỉ tạo một đơn `tenant-a` với `orderId=42`, câu SQL sai `UPDATE orders SET status='CANCELLED' WHERE order_id=?` vẫn qua. Để test có khả năng phát hiện rò rỉ, ta cố ý tạo **hai hàng có cùng `orderId` nhưng thuộc hai tenant khác nhau**. Một câu UPDATE thiếu `tenant_id` sẽ thay đổi cả hai hàng và test phải đỏ.
+If you only seed one `tenant-a` order with `orderId=42`, a buggy SQL statement `UPDATE orders SET status='CANCELLED' WHERE order_id=?` still passes. For tests to catch leaks, intentionally seed **two rows with the same `orderId` belonging to two different tenants**. An UPDATE missing `tenant_id` modifies both rows and forces the test to fail.
 
-| Lớp kiểm chứng | Câu hỏi | Công cụ |
+| Verification layer | Question | Tool |
 | --- | --- | --- |
-| Authentication/tenant selection | Tenant lấy từ đâu, có đáng tin không? | Spring Security test principal, JWT integration |
-| Public module API | Caller thiếu scope có bị chặn trước mutation không? | `@ApplicationModuleTest` + method security |
-| Data access | SQL có lọc tenant ở **điểm ghi** không? | PostgreSQL Testcontainers |
-| Cross-module event | Event và listener có giữ tenant scope không? | Spring event integration + database assertions |
-| Kiến trúc | Module khác có phụ thuộc implementation trái luật không? | `ApplicationModules.verify()` |
-| CI | Negative test có thực sự chạy và chặn merge không? | Required checks, báo cáo JUnit |
+| Authentication/tenant selection | Where does tenant come from, and is it trustworthy? | Spring Security test principal, JWT integration |
+| Public module API | Are callers missing scope blocked before mutation? | `@ApplicationModuleTest` + method security |
+| Data access | Does SQL filter by tenant **at the point of write**? | PostgreSQL Testcontainers |
+| Cross-module events | Do events and listeners preserve tenant scope? | Spring event integration + database assertions |
+| Architecture | Do other modules depend on forbidden implementations? | `ApplicationModules.verify()` |
+| CI | Do negative tests actually run and block merges? | Required checks, JUnit reports |
 
-## 2. Nguồn tenant đáng tin: JWT claim đã xác minh, không phải header tự khai
+## 2. Trusted tenant source: verified JWT claim, not self-declared headers
 
-Đối với ví dụ, identity provider phát JWT có claim `tenant_id` biểu thị **tenant đang được ủy quyền** của request. Trong production, phải cấu hình `JwtDecoder` xác minh **signature, issuer, audience, expiration** và bảo đảm cơ chế cấp claim/tenant membership đúng chính sách. Chỉ sau đó module mới đọc tenant.
+For this example, the identity provider issues a JWT containing a `tenant_id` claim representing the **authorized tenant** for the request. In production, configure `JwtDecoder` to verify **signature, issuer, audience, and expiration** and ensure claim issuance and tenant membership policies are sound. Only then should the module read the tenant.
 
-Không nên lấy tenant từ:
+Never take tenant from:
 
-- Header `X-Tenant-Id` hoặc query param bất kỳ **mà không kiểm membership**.
-- `tenantId` trong request body do caller có thể tự sửa.
-- `orderId` và suy đoán tenant từ một cache không có ranh giới truy cập.
-- `SecurityContextHolder` của một HTTP request trước đó trong worker thread tái sử dụng.
-- Một event/message do nguồn chưa được xác thực tự công bố.
+- An `X-Tenant-Id` header or arbitrary query param **without checking membership**.
+- A `tenantId` in the request body that callers can freely alter.
+- Looking up `orderId` and inferring tenant from a cache without access boundaries.
+- `SecurityContextHolder` from an earlier HTTP request on a reused worker thread.
+- An event/message published by an unauthenticated source.
 
-Trong mô hình một active tenant được issuer cấp, resolver có thể như sau:
+In a single active-tenant model issued by the IdP, a resolver can look like this:
 
 ```java
 // src/main/java/com/example/shop/orders/internal/TenantIdentity.java
@@ -93,14 +93,14 @@ class TenantIdentity {
 }
 ```
 
-**Cần hiểu đúng:**
+**Understand accurately:**
 
-- `JwtAuthenticationToken` là kết quả authentication trong Spring Security; đoạn resolver **không tự xác minh chữ ký**. Đây là trách nhiệm của security filter và decoder ở request ingress.
-- `@WithMockUser` tạo authentication kiểu khác, nên **không phù hợp để test resolver này**. Các ví dụ dùng `JwtAuthenticationToken` test được tạo chủ động hoặc `jwt()` của Spring Security Test.
-- `jwt()` trong MockMvc cũng **không kiểm cryptographic signature**; nó chỉ thiết lập test authentication. JWT decoder và claim mapping cần test riêng.
-- Nếu một user thuộc **nhiều tenant** và được phép chọn tenant qua request, đừng đơn giản thay đoạn trên bằng `request.getHeader("X-Tenant-Id")`. Phải kiểm tenant được chọn thuộc **danh sách membership đáng tin**, sau đó truyền active tenant đã xác nhận vào scope của command.
+- `JwtAuthenticationToken` is the authentication outcome in Spring Security; this resolver **does not verify signatures itself**. That is the responsibility of the security filter and decoder at request ingress.
+- `@WithMockUser` creates a different authentication type, so **it is unsuitable for testing this resolver**. Examples use explicitly constructed test `JwtAuthenticationToken` instances or Spring Security Test's `jwt()`.
+- MockMvc's `jwt()` also **does not check cryptographic signatures**; it only establishes a test authentication. JWT decoders and claim mapping require separate tests.
+- If a user belongs to **multiple tenants** and may select one per request, never simply replace the code above with `request.getHeader("X-Tenant-Id")`. Verify the chosen tenant belongs to the **trusted membership list**, then pass the verified active tenant into the command's scope.
 
-### Method security bật ở ranh giới API
+### Enabling method security at the API boundary
 
 ```java
 // src/main/java/com/example/shop/orders/internal/
@@ -117,11 +117,11 @@ class OrdersMethodSecurityConfiguration {
 }
 ```
 
-Một `@PreAuthorize` chỉ hoạt động khi lời gọi đi qua **Spring-managed proxy** và method security đã được bật. Module khác phải inject public API, không dùng `new` hoặc tự tham chiếu implementation để bỏ qua interceptor.
+`@PreAuthorize` only works when calls pass through a **Spring-managed proxy** and method security is enabled. Other modules must inject the public API rather than using `new` or referencing the implementation directly to bypass the interceptor.
 
-## 3. Public `orders` API: tenant scope trước khi phát event
+## 3. Public `orders` API: tenant scope before emitting events
 
-Cấu trúc tối thiểu của hai module:
+Minimal structure of the two modules:
 
 ```text
 com.example.shop
@@ -141,7 +141,7 @@ com.example.shop
         └── BillingCancellationListener.java
 ```
 
-API công khai không nhận `tenantId` tự khai:
+Public API does not accept a self-declared `tenantId`:
 
 ```java
 // src/main/java/com/example/shop/orders/OrderCommands.java
@@ -154,7 +154,7 @@ public interface OrderCommands {
 }
 ```
 
-Event công khai mang **tenant đã được service xác nhận**, không chứa bearer token hoặc cả `SecurityContext`:
+Public event carries the **service-verified tenant**, never bearer tokens or the entire `SecurityContext`:
 
 ```java
 // src/main/java/com/example/shop/orders/OrderCancelled.java
@@ -170,7 +170,7 @@ public record OrderCancelled(
 }
 ```
 
-Service hiện thực:
+Implementing service:
 
 ```java
 // src/main/java/com/example/shop/orders/internal/
@@ -226,16 +226,16 @@ class OrderCommandService implements OrderCommands {
 }
 ```
 
-**Tại sao giữ cả `@PreAuthorize` và tenant predicate?**
+**Why keep both `@PreAuthorize` and the tenant predicate?**
 
-- `@PreAuthorize` kiểm **authority chức năng** trên public API.
-- `TenantIdentity` buộc có tenant từ nguồn đã authenticated.
-- `cancelInTenant(...)` bảo vệ **object-level scope tại database**, kể cả khi caller biết UUID của tenant khác.
-- Chỉ khi đúng một hàng đổi trạng thái service mới phát event. Không tiết lộ tenant nào sở hữu UUID khác trong exception.
+- `@PreAuthorize` checks **functional authority** on the public API.
+- `TenantIdentity` requires a tenant from an authenticated source.
+- `cancelInTenant(...)` enforces **object-level scope in the database**, even if a caller knows another tenant's UUID.
+- Only when exactly one row changes state does the service emit the event. Exceptions never disclose which tenant owns another UUID.
 
-Trong ví dụ này, `@Transactional` bao quanh mutation và publish Spring event. Với `@EventListener` đồng bộ và JDBC cùng datasource, listener phía `billing` có thể tham gia transaction hiện tại. Nếu chuyển sang `@Async`, `@TransactionalEventListener(AFTER_COMMIT)` hoặc broker, **transaction/identity behavior thay đổi** và cần test riêng; không coi hai hệ thống đã commit atomically.
+In this example, `@Transactional` wraps the mutation and Spring event publication. With a synchronous `@EventListener` and JDBC on the same datasource, `billing`'s listener can join the current transaction. If switching to `@Async`, `@TransactionalEventListener(AFTER_COMMIT)`, or a broker, **transaction and identity behavior changes** and needs separate tests; never assume two systems commit atomically.
 
-Controller HTTP:
+HTTP controller:
 
 ```java
 // src/main/java/com/example/shop/orders/internal/
@@ -269,11 +269,11 @@ class OrderHttpController {
 }
 ```
 
-Một module khác có thể gọi `OrderCommands` bằng injection và chịu **cùng policy**. Authorization không được đặt **chỉ ở controller**, vì inter-module Java caller không đi qua HTTP filter chain.
+Another module can inject and call `OrderCommands` and be subject to the **same policy**. Authorization must not live **only on the controller**, because inter-module Java callers do not pass through the HTTP filter chain.
 
-## 4. Cô lập ở database và listener module khác
+## 4. Isolation in the database and in another module's listener
 
-### Schema thiết kế theo composite tenant key
+### Schema designed around a composite tenant key
 
 ```sql
 CREATE TABLE orders (
@@ -291,9 +291,9 @@ CREATE TABLE billing_projection (
 );
 ```
 
-Ngay cả nếu các `orderId` được tạo bằng UUID ngẫu nhiên toàn cục, mọi truy vấn nhạy cảm vẫn phải **ràng buộc tenant**. Composite key trong bài giúp kiểm tra lỗi cực rõ: hai tenant có thể có **cùng `orderId`** để phát hiện SQL thiếu predicate.
+Even when `orderId` values are globally random UUIDs, every sensitive query must still **constrain by tenant**. The composite key here makes bug detection crystal clear: two tenants can share the **same `orderId`** to catch SQL statements missing the predicate.
 
-Port ghi dữ liệu của `orders`:
+Write port for `orders`:
 
 ```java
 // src/main/java/com/example/shop/orders/internal/
@@ -307,7 +307,7 @@ interface OrderWriteRepository {
 }
 ```
 
-Adapter JDBC:
+JDBC adapter:
 
 ```java
 // src/main/java/com/example/shop/orders/internal/
@@ -343,17 +343,17 @@ class JdbcOrderWriteRepository implements OrderWriteRepository {
 }
 ```
 
-Điều kiện `tenant_id = ?`, `order_id = ?` và `status = 'CONFIRMED'` nằm **trong cùng câu UPDATE**. Không chỉ làm:
+The predicates `tenant_id = ?`, `order_id = ?`, and `status = 'CONFIRMED'` reside **in the same UPDATE statement**. Never do merely:
 
 ```java
-// Anti-pattern: kiểm tenant ở SELECT rồi UPDATE chỉ theo orderId.
+// Anti-pattern: check tenant in SELECT, then UPDATE only by orderId.
 // boolean allowed = repository.belongsToTenant(orderId, tenantId);
 // if (allowed) repository.cancelById(orderId);
 ```
 
-Giữa SELECT và UPDATE có thể xảy ra thay đổi concurrent; khi thiếu điều kiện tenant trên câu ghi còn có thể đổi cả hàng tenant khác. Đây là rủi ro **TOCTOU**. Điều kiện tại DB là phép bảo vệ cần kiểm với integration test, không thể chứng minh bằng Mockito.
+Concurrent changes can occur between SELECT and UPDATE; omitting the tenant predicate on the write statement can even overwrite another tenant's row. That is a **TOCTOU** risk. Database-level conditions must be verified with integration tests and cannot be proven by Mockito.
 
-### `billing` phải giữ tenant trong mọi cập nhật projection
+### `billing` must preserve tenant in every projection update
 
 ```java
 // src/main/java/com/example/shop/billing/internal/
@@ -390,15 +390,15 @@ class BillingCancellationListener {
 }
 ```
 
-Đường dependency Java là **`billing → orders`** qua public event `orders.OrderCancelled`. Listener không import `orders.internal`; Spring Modulith có thể kiểm dependency tĩnh này. SQL của billing chỉ cập nhật bảng do billing quản lý trong ví dụ, không trực tiếp đọc internal repository của orders.
+The Java dependency path is **`billing → orders`** via the public event `orders.OrderCancelled`. The listener does not import `orders.internal`; Spring Modulith can statically verify this dependency. Billing's SQL updates only the table owned by billing in this example, without directly reading orders' internal repository.
 
-**Giới hạn bảo mật cần nói rõ:** `tenantId` bên trong event là **routing metadata, không phải authentication**. Ví dụ tin tưởng event được tạo **bên trong cùng process từ command đã được authorize**. Nếu event nhận từ Kafka/RabbitMQ hay endpoint có thể bị publisher ngoài kiểm soát, consumer phải xác thực nguồn, quyền publish, schema/provenance và/hoặc đối chiếu dữ liệu nghiệp vụ. Chỉ copy `tenantId` từ một message không đáng tin vào `WHERE` **không đủ** để bảo vệ tenant.
+**Security boundary limitation to state clearly:** `tenantId` inside the event is **routing metadata, not authentication**. This example trusts events created **in-process from an authorized command**. If events arrive from Kafka/RabbitMQ or an endpoint exposed to external publishers, the consumer must verify origin, publish permissions, schema/provenance, and/or cross-check business records. Simply copying `tenantId` from an untrusted message into `WHERE` **is not sufficient** for tenant protection.
 
-## 5. Module test: authority, tenant scope và không phát event khi bị từ chối
+## 5. Module test: authority, tenant scope, and no event emitted on denial
 
-Mục tiêu của `@ApplicationModuleTest` là test **Spring bean/proxy thật** của module `orders`, nhưng có thể mock port `OrderWriteRepository` để tập trung vào decision logic. Vì service ở mục 3 có `@Transactional`, test cần một Spring transaction manager; có thể dùng H2 **chỉ cho module test** hoặc Testcontainers database test, không nối production.
+The goal of `@ApplicationModuleTest` is to test the **real Spring bean/proxy** of the `orders` module, while optionally mocking `OrderWriteRepository` to focus on decision logic. Because the service in section 3 uses `@Transactional`, the test needs a Spring transaction manager; H2 **for module tests only** or a Testcontainers database test can be used, never connecting to production.
 
-Ví dụ test dùng H2 test datasource và `@RecordApplicationEvents` của Spring Test:
+Example test using an H2 test datasource and Spring Test's `@RecordApplicationEvents`:
 
 ```java
 // src/test/java/com/example/shop/orders/internal/
@@ -449,7 +449,7 @@ class OrdersTenantModuleTests {
     @MockitoBean
     OrderWriteRepository orders;
 
-    // Đảm bảo cấu hình resource server không cần IdP thật.
+    // Allows resource server config to load without a real IdP.
     @MockitoBean
     JwtDecoder decoder;
 
@@ -498,7 +498,7 @@ class OrdersTenantModuleTests {
         UUID tenantAOrderId = UUID.randomUUID();
         authenticate("tenant-b", "orders:cancel");
 
-        // Tenant B không có hàng tương ứng.
+        // Tenant B has no matching row.
         when(orders.cancelInTenant("tenant-b", tenantAOrderId))
                 .thenReturn(0);
 
@@ -538,23 +538,23 @@ class OrdersTenantModuleTests {
 }
 ```
 
-**Điều kiện và mức chứng minh:**
+**Conditions and scope of proof:**
 
-- `@ApplicationModuleTest` bootstrap module `orders`; một `OrderCommands` bean được inject qua Spring proxy để `@PreAuthorize` và `@Transactional` hoạt động. Kiểm tra `OrdersMethodSecurityConfiguration` có thực sự được nạp trong module/test context.
-- `@MockitoBean JwtDecoder` giúp bootstrap cấu hình resource server mà **không kết nối IdP thật**. Module test không gọi decoder; việc xác minh JWT chữ ký/issuer/audience thuộc một lớp test riêng.
-- Dự án cần `spring-security-test` nếu dùng các tiện ích bảo mật test khác, `spring-security-oauth2-resource-server`/`spring-security-oauth2-jose` cho JWT types và H2 test dependency. Cấu hình H2 trên chỉ dùng cho Spring transaction manager trong module test; port JDBC đã được mock.
-- `JwtAuthenticationToken` được test tạo trực tiếp. Nó **không kiểm chứng chữ ký JWT**; bài này chỉ kiểm logic module và tenant được chọn trong authentication đã có.
-- `@RecordApplicationEvents` ghi nhận Spring application event để test **không có event** sau deny, trong khi `Scenario.stimulate(...)` quan sát event thực được command tạo.
-- Không dùng `@WithMockUser` với resolver chỉ chấp nhận `JwtAuthenticationToken`; đó là loại principal không phù hợp và test có thể đỏ do lý do sai.
-- `verifyNoInteractions(orders)` trong test thiếu authority xác nhận method body không chạy. Test thiếu `tenant_id` xác nhận resolver **fail closed trước repository**. Test sai tenant cho phép gọi repository với **tenant-b**, nhưng repository báo 0 và event không được phát.
+- `@ApplicationModuleTest` bootstraps the `orders` module; an `OrderCommands` bean is injected through a Spring proxy so `@PreAuthorize` and `@Transactional` operate. Verify that `OrdersMethodSecurityConfiguration` is actually loaded in the module/test context.
+- `@MockitoBean JwtDecoder` lets the resource server configuration bootstrap without **connecting to a real IdP**. The module test does not invoke the decoder; verifying JWT signatures, issuer, and audience belongs to a separate test layer.
+- The project needs `spring-security-test` if using other test security utilities, `spring-security-oauth2-resource-server`/`spring-security-oauth2-jose` for JWT types, and an H2 test dependency. The H2 setup above is solely for Spring's transaction manager in the module test; the JDBC port is mocked.
+- `JwtAuthenticationToken` is constructed directly by the test. It **does not verify JWT signatures**; this test checks only module logic and tenant selection from an already-established authentication.
+- `@RecordApplicationEvents` records Spring application events to assert **no event** is emitted after denial, while `Scenario.stimulate(...)` observes real events emitted by the command.
+- Do not use `@WithMockUser` with a resolver that only accepts `JwtAuthenticationToken`; that is the wrong principal type and tests could fail for the wrong reason.
+- `verifyNoInteractions(orders)` in the missing-authority test confirms the method body never executes. The missing `tenant_id` test confirms the resolver **fails closed before touching the repository**. The wrong-tenant test permits calling the repository with **tenant-b**, which returns 0 and prevents event emission.
 
-**Giới hạn:** vì `orders` là mock, bài này **không chứng minh SQL có `WHERE tenant_id`**. Database test ở mục 6 sẽ kiểm điều đó với PostgreSQL và cả module `billing`.
+**Limitation:** because `orders` is mocked, this test **does not prove SQL has `WHERE tenant_id`**. The database test in section 6 verifies that against PostgreSQL together with the `billing` module.
 
-## 6. End-to-end integration: cùng `orderId` ở hai tenant, không rò rỉ qua module
+## 6. End-to-end integration: same `orderId` in two tenants, zero cross-module leakage
 
-Integration test sử dụng **HTTP MockMvc → Spring Security → public `OrderCommands` → JDBC update `orders` → `OrderCancelled` → listener `billing` → PostgreSQL**. Đây là một luồng thực tế trong process, không cần Kafka hay secret thật.
+The integration test exercises **HTTP MockMvc → Spring Security → public `OrderCommands` → JDBC update `orders` → `OrderCancelled` → `billing` listener → PostgreSQL**. This is a real in-process flow without needing Kafka or real secrets.
 
-### Security filter cho API stateless trong ví dụ
+### Security filter for the stateless API in the example
 
 ```java
 // src/main/java/com/example/shop/orders/internal/
@@ -589,7 +589,7 @@ class OrdersHttpSecurityConfiguration {
 }
 ```
 
-**Chỉ áp dụng CSRF-disable cho API bearer stateless với chính sách CSRF phù hợp**. Với ứng dụng có cookie/session browser, phải thiết kế/test CSRF tương ứng. Production resource server cần `JwtDecoder` cấu hình xác thực issuer/audience/signature/expiry; test dùng mock decoder **chỉ để bootstrap context**, còn `jwt()` là request post-processor tạo authentication giả.
+**Apply CSRF disabling only to stateless bearer APIs with a matching CSRF policy**. For applications using browser cookies/sessions, design and test CSRF accordingly. A production resource server requires a `JwtDecoder` configured to validate issuer, audience, signature, and expiry; tests use a mock decoder **solely to bootstrap the context**, while `jwt()` is a request post-processor creating a fake authentication.
 
 ### Spring Boot + PostgreSQL Testcontainers + MockMvc
 
@@ -687,7 +687,7 @@ class TenantBoundaryHttpIT {
     }
 
     private String statusOf(String table, String tenant, UUID id) {
-        // Tên bảng là hằng số nội bộ của test, không nhận input client.
+        // Table name is an internal test constant, never client input.
         String sql = switch (table) {
             case "orders" ->
                     "SELECT status FROM orders "
@@ -769,25 +769,25 @@ class TenantBoundaryHttpIT {
 }
 ```
 
-**Điều kiện để ví dụ chạy:** Spring Boot/JUnit Jupiter, Spring Web/Security/resource server, Spring JDBC, PostgreSQL driver, Testcontainers PostgreSQL/JUnit và `spring-security-test`; Spring Framework 6.2+ cho `@MockitoBean`; `ShopApplication` nằm ở root `com.example.shop` và quét cả hai module. Spring Data/JDBC cần transaction manager được Boot tạo từ datasource. Trong project thật, nên quản lý schema bằng Flyway/Liquibase; `@BeforeEach` ở đây giúp bài **tự chứa**.
+**Prerequisites for the example to run:** Spring Boot/JUnit Jupiter, Spring Web/Security/resource server, Spring JDBC, PostgreSQL driver, Testcontainers PostgreSQL/JUnit, and `spring-security-test`; Spring Framework 6.2+ for `@MockitoBean`; `ShopApplication` at root `com.example.shop` scanning both modules. Spring Data/JDBC needs the transaction manager Boot creates from the datasource. In a real project, manage schemas with Flyway/Liquibase; `@BeforeEach` here keeps the lesson **self-contained**.
 
-**Các giới hạn đã chủ ý:**
+**Intentional limitations:**
 
-- Các test dùng chung một database/container trong class và xóa bảng ở `@BeforeEach`; **không chạy song song trên cùng schema**. Muốn song song, dùng schema/container riêng hoặc fixture cleanup theo namespace.
-- `@MockitoBean JwtDecoder` và MockMvc `jwt()` **không chứng minh JWT signature/issuer/audience validation**. Đây là bài test **tenant boundary sau khi authentication đã được cung cấp**. Cần resource-server/JWT verification test độc lập.
-- `BillingCancellationListener` là synchronous `@EventListener`. Test này chứng minh cross-module effect trong cùng process, **không** chứng minh broker consumer, DLT hoặc eventual consistency sau async delivery.
-- Trường hợp `tenant-b` cố hủy hàng chỉ có ở `tenant-a` kỳ vọng 403 do service cố tình dùng một lỗi chung “not found or not permitted” để tránh tiết lộ tồn tại đối tượng. HTTP error mapping thực tế phải được cấu hình phù hợp.
-- Nếu service không có `@Transactional`/transaction manager, event listener có thể cập nhật trong thời điểm không nhất quán; giữ test transaction/retry riêng khi production chuyển sang async/broker.
+- Tests share one database/container in the class and wipe tables in `@BeforeEach`; **do not run in parallel on the same schema**. To parallelize, use separate schemas/containers or namespaced fixture cleanup.
+- `@MockitoBean JwtDecoder` and MockMvc `jwt()` **do not prove JWT signature/issuer/audience validation**. This is a test of **tenant boundaries once authentication is supplied**. Dedicated resource-server/JWT verification tests are required.
+- `BillingCancellationListener` is a synchronous `@EventListener`. This test proves cross-module effects in-process, **not** broker consumers, DLTs, or eventual consistency under async delivery.
+- The case where `tenant-b` attempts to cancel a `tenant-a`-only order expects 403 because the service deliberately uses a generic "not found or not permitted" error to avoid object existence disclosure. Actual HTTP error mapping must be configured appropriately.
+- If the service lacks `@Transactional`/a transaction manager, the event listener could update at an inconsistent point; add dedicated transaction/retry tests if production moves to async or a broker.
 
-### Vì sao hai phép thử có giá trị mạnh?
+### Why are these two tests particularly strong?
 
-Test `tenantBCannotCancelTenantAOrder` phát hiện API xử lý sai tenant. Test `sameOrderIdInTwoTenantsUpdatesOnlyActiveTenant` đặc biệt phát hiện **câu UPDATE thiếu tenant predicate ở một trong hai module**: nếu `orders` hoặc `billing` cập nhật chỉ theo `order_id`, hàng tenant còn lại cũng bị đổi và assertion phải fail.
+`tenantBCannotCancelTenantAOrder` catches APIs handling the wrong tenant. `sameOrderIdInTwoTenantsUpdatesOnlyActiveTenant` specifically catches **UPDATE statements missing the tenant predicate in either module**: if either `orders` or `billing` updates solely by `order_id`, the other tenant's row also changes and assertions fail.
 
-Chỉ `verify(repository).cancel...` với Mockito **không thể phát hiện lỗi SQL**; đó là lý do tích hợp PostgreSQL là một phần của quality gate.
+Using only Mockito `verify(repository).cancel...` **cannot catch SQL bugs**; that is why PostgreSQL integration is part of the quality gate.
 
-## 7. Event và async/broker boundary: không biến `tenantId` thành quyền
+## 7. Event and async/broker boundaries: never turn `tenantId` into permission
 
-Sơ đồ trust boundary:
+Trust boundary diagram:
 
 ```mermaid
 sequenceDiagram
@@ -801,111 +801,111 @@ sequenceDiagram
     API->>DB: UPDATE WHERE tenant_id=tenant-a AND order_id=id
     DB-->>API: 1 row
     API->>EVT: OrderCancelled(tenant-a, id)
-    EVT->>BILL: Event trong process
-    BILL->>BILL: Không lấy tenant từ SecurityContext HTTP
+    EVT->>BILL: In-process event
+    BILL->>BILL: Does not read tenant from HTTP SecurityContext
     BILL->>DB: UPDATE billing_projection WHERE tenant_id=tenant-a
 ```
 
-Trong ví dụ, Spring event được publish **sau khi update tenant-scoped thành công**. Listener dùng `event.tenantId()` cho **phạm vi cập nhật**, không cố lấy tenant từ `SecurityContextHolder` của request trước đó.
+In this example, the Spring event is published **after the tenant-scoped update succeeds**. The listener uses `event.tenantId()` to **scope its update**, without trying to read tenant from a prior request's `SecurityContextHolder`.
 
-Khi chuyển sang `@Async`, `@TransactionalEventListener(AFTER_COMMIT)` hoặc Kafka/RabbitMQ:
+When moving to `@Async`, `@TransactionalEventListener(AFTER_COMMIT)`, or Kafka/RabbitMQ:
 
-- Worker thread thường **không có `SecurityContext` HTTP**; `ThreadLocal` không được tự động nhân sang thread/process khác.
-- Event có thể được phát lại/nhận trùng; cần `eventId` để idempotency và transaction/outbox/recovery policy nếu cần.
-- Source identity khác tenant metadata. `tenantId` trong JSON không xác thực được **ai** được phép gửi message.
-- Ingress từ broker cần **quyền publish/service identity, topic ACL, schema validation và provenance** phù hợp. Nếu consumer có thể nhận event giả, chỉ lọc `WHERE tenant_id=:tenant` chưa đảm bảo chống một publisher độc hại biết tenant ID và order ID.
-- Cross-tenant ordering/retry phải giữ tenant key trong partition/cache/idempotency keys; không dùng `orderId` đơn lẻ nếu không toàn cục.
-- Nếu listener ghi vào DB transaction khác, cần test eventual consistency và no-leak sau retry/rollback, không suy luận atomicity từ Spring event test đồng bộ.
+- Worker threads typically **lack HTTP `SecurityContext`**; `ThreadLocal` is not automatically propagated across threads or processes.
+- Events can be replayed or delivered twice; `eventId` is needed for idempotency along with transaction/outbox/recovery policies as required.
+- Source identity differs from tenant metadata. `tenantId` in JSON does not authenticate **who** was permitted to send the message.
+- Ingress from a broker requires **publish permissions/service identity, topic ACLs, schema validation, and provenance**. If consumers can receive forged events, filtering only with `WHERE tenant_id=:tenant` does not stop a malicious publisher that knows a tenant ID and order ID.
+- Cross-tenant ordering and retries must retain tenant keys in partition, cache, and idempotency keys; never key solely by `orderId` unless globally unique and scoped.
+- If a listener writes in a separate DB transaction, test eventual consistency and no-leak behavior after retries/rollbacks rather than inferring atomicity from synchronous Spring event tests.
 
-### Test negative cho event không đáng tin
+### Negative tests for untrusted events
 
-Không dùng test sau để **tuyên bố authorization đã được kiểm chứng**:
+Do not use the following test to **claim authorization has been verified**:
 
 ```java
-// Chỉ test listener có thể nhận event này;
-// KHÔNG đi qua OrderCommands và tenant authorization.
+// Only tests that the listener can consume this event;
+// DOES NOT go through OrderCommands and tenant authorization.
 events.publishEvent(new OrderCancelled(
         UUID.randomUUID(), "tenant-a", orderId
 ));
 ```
 
-Đây chỉ là **listener contract test**. Nếu caller không đáng tin có thể publish event, cần xác thực nguồn tại ingress hoặc thay event bằng command được authorize. Một test broker an toàn phải mô phỏng message **không được tin cậy**, bảo đảm validation/rejection hoặc quarantine trước khi có effect, thay vì cho phép nó tự quyết định tenant bằng payload.
+This is merely a **listener contract test**. If untrusted callers can publish events, verify origin at ingress or replace events with authorized commands. A proper broker security test must simulate **untrusted messages**, ensuring validation/rejection or quarantine occurs before side effects rather than letting payloads self-declare tenant scope.
 
-**Không dùng tenant ID làm secret**: tenant ID có thể đoán được hoặc lộ trong metadata; bảo vệ dựa trên identity, authorization, data predicates và nguồn event, không phải tính bí mật của một chuỗi.
+**Never treat tenant IDs as secrets**: tenant IDs can be guessed or exposed in metadata; protection relies on identity, authorization, data predicates, and event provenance—not the secrecy of an identifier string.
 
-## 8. Ma trận negative cases và lỗi thường gặp
+## 8. Matrix of negative cases and common bugs
 
-| Kịch bản | Kết quả kỳ vọng | Nếu chỉ test happy path sẽ bỏ sót |
+| Scenario | Expected outcome | What happy-path-only tests miss |
 | --- | --- | --- |
-| Tenant B gọi hủy đơn chỉ thuộc tenant A | 403 hoặc policy deny; không đổi dữ liệu A | Thiếu `tenant_id` trong UPDATE |
-| A và B cùng có `orderId` | Chỉ đúng cặp (`tenant-a`, `orderId`) đổi | Câu UPDATE có `WHERE order_id` nhưng không tenant |
-| Principal thiếu `tenant_id` | Deny, không gọi repository | Fallback vào tenant mặc định/toàn hệ thống |
-| User có tenant A nhưng thiếu `orders:cancel` | Deny trước mutation | Quên `@EnableMethodSecurity`/`@PreAuthorize` |
-| Caller tự gửi `X-Tenant-Id: tenant-b` | Không đổi tenant nếu chưa xác thực membership | Tin header thay cho validated claim |
-| Tenant A truy vấn order của tenant B | Không lộ tồn tại/dữ liệu ngoài chính sách | Query đọc/cache không tenant-aware |
-| Event mang `tenant-a` nhưng được gửi từ nguồn không xác thực | Reject/validate provenance trước side effect | Tin mọi incoming event payload |
-| `billing` listener dùng `orderId` mà không tenant | Không đổi projection tenant khác | Cross-module leak sau event |
-| Hai job/test chạy cùng schema | Không ảnh hưởng nhau | Cleanup/xóa dữ liệu toàn cục |
-| Tenant identity đặt trong ThreadLocal không cleanup | Không rò rỉ tenant qua request/job kế tiếp | Reused worker context |
-| Cache key chỉ là `orderId` | Không trả data khác tenant | Cache contamination |
-| RLS session variable giữ nguyên trong connection pool | Không “mượn” tenant context từ lần dùng trước | Session leakage qua pooling |
+| Tenant B tries to cancel an order belonging only to tenant A | 403 or policy deny; A's data unchanged | Missing `tenant_id` in UPDATE |
+| Both A and B have the same `orderId` | Only the (`tenant-a`, `orderId`) pair changes | UPDATE has `WHERE order_id` without tenant |
+| Principal missing `tenant_id` | Deny, repository never called | Fallback to a default or system-wide tenant |
+| User in tenant A lacks `orders:cancel` | Deny before mutation | Missing `@EnableMethodSecurity` or `@PreAuthorize` |
+| Caller sends `X-Tenant-Id: tenant-b` | Does not switch tenant without verified membership | Trusting headers over validated claims |
+| Tenant A queries tenant B's order | No existence/data disclosure outside policy | Read queries or caches not tenant-aware |
+| Event carries `tenant-a` from unauthenticated source | Reject/validate provenance before side effects | Trusting every incoming event payload |
+| `billing` listener filters by `orderId` without tenant | Must not modify another tenant's projection | Cross-module leak after events |
+| Two jobs/tests run on the same schema | Must not interfere with each other | Global table wipe/cleanup |
+| Tenant identity stored in ThreadLocal without cleanup | Must not leak tenant into next request/job | Reused worker context |
+| Cache key uses only `orderId` | Must not serve another tenant's data | Cache contamination |
+| RLS session variable persists across connection pool | Must not "borrow" prior tenant context | Session leakage across pooling |
 
-### Những anti-pattern cần chặn bằng test hồi quy
+### Anti-patterns to block with regression tests
 
-**1. Repository cập nhật không có tenant predicate.**
+**1. Repository updates without a tenant predicate.**
 
 ```sql
--- Sai:
+-- Wrong:
 UPDATE orders SET status='CANCELLED'
 WHERE order_id = ?;
 
--- Đúng cho ví dụ:
+-- Right for this example:
 UPDATE orders SET status='CANCELLED'
 WHERE tenant_id = ? AND order_id = ?
   AND status = 'CONFIRMED';
 ```
 
-**2. Tenant từ header chưa xác minh.**
+**2. Taking tenant from unverified headers.**
 
 ```java
-// Sai: caller có thể tự đổi header.
+// Wrong: caller can forge the header.
 String tenantId = request.getHeader("X-Tenant-Id");
 repository.cancelInTenant(tenantId, orderId);
 ```
 
-Nếu business cho phép chọn active tenant bằng header, **header chỉ là yêu cầu lựa chọn**; backend phải kiểm membership/entitlements bằng identity đáng tin rồi mới tạo một tenant scope được xác nhận.
+If business rules allow selecting an active tenant via header, **the header is only a selection request**; the backend must verify membership/entitlements using a trusted identity before establishing a confirmed tenant scope.
 
-**3. Projection/cache chỉ dùng business ID.**
+**3. Projections/caches keyed only by business ID.**
 
 ```java
-// Sai khi orderId có thể trùng giữa tenants:
+// Wrong when orderId can collide across tenants:
 // cache.get(orderId);
 // repository.findById(orderId);
 
-// Đúng về nguyên tắc:
+// Right in principle:
 // cache.get(new TenantOrderKey(tenantId, orderId));
 // repository.findByTenantIdAndOrderId(tenantId, orderId);
 ```
 
-Cả query đọc và ghi đều cần tenant, kể cả khi API chỉ phơi bày UUID khó đoán.
+Both read and write queries need tenant scoping, even when APIs expose hard-to-guess UUIDs.
 
-**4. Chỉ có `@PreAuthorize` mà không có DB guard.**
+**4. Having only `@PreAuthorize` without DB guards.**
 
-Ngay cả khi method security đúng, một câu SQL thiếu tenant predicate có thể sửa nhiều hàng. Đồng thời, nếu có thay đổi ownership/tenant giữa precheck và update, cần conditional mutation/locking phù hợp để chống **TOCTOU**.
+Even when method security is right, a SQL statement lacking a tenant predicate can modify multiple rows. Likewise, if ownership/tenant changes between precheck and update, conditional mutation or locking is needed to prevent **TOCTOU**.
 
-**5. Dùng `@WithMockUser` rồi cho rằng tenant claim được kiểm.**
+**5. Using `@WithMockUser` and assuming tenant claims were tested.**
 
-`@WithMockUser` không tạo `JwtAuthenticationToken` với `tenant_id`. Test phải cung cấp test JWT authentication phù hợp hoặc một tenant-selection policy seam được kiểm riêng.
+`@WithMockUser` does not construct a `JwtAuthenticationToken` with `tenant_id`. Tests must supply a suitable test JWT authentication or a separately tested tenant-selection policy seam.
 
-**6. Dùng test listener event để chứng minh ingress authorization.**
+**6. Using event listener tests to claim ingress authorization is proven.**
 
-Gọi `publishEvent` trực tiếp bỏ qua command và các policy của caller. Listener test chứng minh event handling, không chứng minh nguồn được phép phát event.
+Calling `publishEvent` directly bypasses commands and caller policies. Listener tests verify event handling, not whether the source was authorized to emit the event.
 
-## 9. Architecture verification, database hardening và CI quality gate
+## 9. Architecture verification, database hardening, and CI quality gates
 
-### `ApplicationModules.verify()` kiểm tra kiểu phụ thuộc, không kiểm tenant scope
+### `ApplicationModules.verify()` checks dependency types, not tenant scope
 
-Ví dụ:
+Example:
 
 ```java
 // src/test/java/com/example/shop/ModuleArchitectureTests.java
@@ -923,34 +923,34 @@ class ModuleArchitectureTests {
 }
 ```
 
-`ApplicationModules.verify()` có thể phát hiện module `billing` import `orders.internal.OrderWriteRepository`, vi phạm named interface hoặc tạo vòng dependency. Nhưng nó **không** phân tích nội dung SQL để biết `UPDATE` có `tenant_id`, không xác minh JWT claim hoặc event provenance.
+`ApplicationModules.verify()` detects if `billing` imports `orders.internal.OrderWriteRepository`, violates a named interface, or creates a dependency cycle. However, it **does not** inspect SQL to check whether `UPDATE` has `tenant_id`, nor does it verify JWT claims or event provenance.
 
-Để bảo vệ sâu hơn, có thể bổ sung architecture rule dự án (ví dụ ArchUnit) ngăn module khác import implementation, và database tests quan sát dữ liệu thật. **Không tuyên bố `verify()` đủ để bảo vệ multi-tenancy.**
+For deeper protection, add project-specific architecture rules (e.g., ArchUnit) preventing modules from importing internal implementations, paired with database tests inspecting real records. **Never claim `verify()` alone is enough to protect multi-tenancy.**
 
-### Defense in depth tại database
+### Defense in depth at the database
 
-Với PostgreSQL, có thể cân nhắc **Row-Level Security (RLS)** khi threat model yêu cầu. RLS phải được cấu hình policy, quyền DB role và tenant session variable một cách chính xác; khi dùng connection pool cần set/reset theo transaction để không rò rỉ tenant giữa requests. Một ứng dụng dùng cùng DB role có quyền bypass RLS hoặc table owner có thể vượt policy theo cấu hình PostgreSQL.
+With PostgreSQL, consider **Row-Level Security (RLS)** when the threat model warrants it. RLS policies, database role privileges, and tenant session variables must be configured accurately; with connection pooling, set/reset session state per transaction so tenants never leak across requests. An application connecting as a role with `BYPASSRLS` or as table owner can bypass policies depending on PostgreSQL configuration.
 
-**Trong bài này**, SQL predicate tường minh là cơ chế chính và được test end-to-end. RLS nếu áp dụng là **lớp bảo vệ bổ sung**, phải có integration tests riêng cho session context, pooled connection và admin/bypass roles. Không tắt tenant filter vì “đã có RLS”.
+**In this lesson**, explicit SQL predicates are the primary mechanism and are tested end-to-end. RLS, if applied, is an **additional defense layer** requiring dedicated integration tests for session contexts, pooled connections, and admin/bypass roles. Never remove tenant filters because "RLS is already enabled."
 
 ### Quality gate
 
 ```mermaid
 flowchart TD
     PR["Pull request"] --> ARCH["ApplicationModules.verify()"]
-    ARCH -->|"Fail"| BLOCK["Required check đỏ"]
+    ARCH -->|"Fail"| BLOCK["Required check fails"]
     ARCH -->|"Pass"| MODULE["@ApplicationModuleTest: tenant + authority"]
     MODULE -->|"Fail"| BLOCK
-    MODULE -->|"Pass"| DB["PostgreSQL: cùng orderId ở 2 tenants"]
+    MODULE -->|"Pass"| DB["PostgreSQL: same orderId in 2 tenants"]
     DB -->|"Fail"| BLOCK
     DB -->|"Pass"| EVENT["Cross-module event/projection isolation"]
     EVENT -->|"Fail"| BLOCK
-    EVENT -->|"Pass"| API["JWT decoder/claims hoặc broker tests khi có"]
+    EVENT -->|"Pass"| API["JWT decoder/claims or broker tests if applicable"]
     API -->|"Fail"| BLOCK
-    API -->|"Pass"| READY["Required checks đạt"]
+    API -->|"Pass"| READY["Required checks pass"]
 ```
 
-Ví dụ lệnh chạy theo build đã cấu hình:
+Example execution commands depending on build setup:
 
 ```bash
 ./mvnw test
@@ -960,41 +960,41 @@ Ví dụ lệnh chạy theo build đã cấu hình:
 ./gradlew check
 ```
 
-- Với Maven, class `*IT` thường cần Failsafe/config tương ứng; `mvn test` không mặc định bảo đảm nó đã chạy. Gradle cần integrationTest task được link vào `check` nếu dùng source set riêng.
-- CI chạy Testcontainers phải có Docker và PostgreSQL schema fixture cô lập; không dùng DB production/staging với credential thật.
-- Không gắn `@Disabled` cho negative tenant tests hoặc cho phép required checks `continue-on-error: true`.
-- Báo cáo JUnit phải liệt kê trường hợp cross-tenant, shared-orderId và missing authority; kiểm tra **test discovery**, không chỉ build exit 0.
-- Trên nhánh thử nghiệm, bỏ `tenant_id = ?` trong `orders` hoặc `billing` UPDATE: test `sameOrderIdInTwoTenantsUpdatesOnlyActiveTenant` **phải đỏ**. Bỏ `@PreAuthorize`: missing-authority test phải đỏ. Hoàn nguyên thay đổi sau kiểm chứng.
+- With Maven, `*IT` classes generally require Failsafe/matching config; `mvn test` does not guarantee they ran. Gradle needs an integrationTest task wired into `check` if using a separate source set.
+- CI running Testcontainers needs Docker and isolated PostgreSQL schema fixtures; never connect to production/staging DBs with real credentials.
+- Never apply `@Disabled` to negative tenant tests or set `continue-on-error: true` on required checks.
+- JUnit reports must list cross-tenant, shared-orderId, and missing-authority cases; verify **test discovery**, not just exit code 0.
+- On an experimental branch, remove `tenant_id = ?` in either `orders` or `billing` UPDATE: `sameOrderIdInTwoTenantsUpdatesOnlyActiveTenant` **must fail**. Remove `@PreAuthorize`: the missing-authority test must fail. Revert changes after verification.
 
-## 10. Checklist trước khi merge và bài tập phản chứng
+## 10. Pre-merge checklist and counter-example exercises
 
-### Checklist tenant boundary
+### Tenant boundary checklist
 
-- **Tenant selection:** tenant được lấy từ authentication/authorization đáng tin; header/body chỉ là input chưa được xác thực.
-- **Quyền:** public `OrderCommands` có method-security policy đúng; test gọi Spring proxy, không `new` service.
-- **Missing tenant:** thiếu/blank/invalid claim phải fail closed; không fallback tenant chung.
-- **Repository:** read/write/query/count/delete đều mang tenant predicate; mutation bảo vệ tenant và status tại **câu SQL thực**.
-- **Database schema:** uniqueness/key có tenant scope nếu business IDs có thể trùng; indexes/constraints đúng.
-- **Side effect:** denied command không đổi dữ liệu, không phát event và không làm thay đổi projection của module khác.
-- **Event:** `OrderCancelled` có tenant đã xác nhận; listener dùng cặp (`tenantId`, `orderId`) cho cập nhật.
-- **Trust:** event tenant metadata không cấp quyền; consumer broker xác thực nguồn và áp dụng tenant policy riêng.
-- **Threading:** async worker không dựa vào HTTP `SecurityContext`; mọi tenant scope tạm phải được cleanup đúng lifecycle.
-- **Caches/RLS:** cache key tenant-aware, pooled connection/RLS session state không rò rỉ.
-- **Architecture:** `ApplicationModules.verify()` kiểm module boundaries, không thay SQL/auth tests.
-- **CI:** module test, PostgreSQL Testcontainers test, negative scenarios và required checks thực sự chạy.
+- **Tenant selection:** tenant comes from trusted authentication/authorization; headers/bodies are untrusted inputs until validated.
+- **Permissions:** public `OrderCommands` enforces method-security policies; tests call the Spring proxy, not `new` on the service.
+- **Missing tenant:** missing/blank/invalid claims fail closed; no default or global tenant fallback.
+- **Repositories:** reads, writes, queries, counts, and deletes all include tenant predicates; mutations guard tenant and status in **actual SQL**.
+- **Database schema:** uniqueness and keys are tenant-scoped when business IDs can collide; indexes and constraints are correct.
+- **Side effects:** denied commands alter no data, emit no events, and leave other modules' projections untouched.
+- **Events:** `OrderCancelled` carries a verified tenant; listeners update using the (`tenantId`, `orderId`) pair.
+- **Trust:** event tenant metadata does not grant authority; broker consumers verify origin and enforce independent tenant policies.
+- **Threading:** async workers never rely on HTTP `SecurityContext`; any temporary tenant scope is cleaned up per lifecycle.
+- **Caches/RLS:** cache keys are tenant-aware; pooled connections and RLS session state never leak.
+- **Architecture:** `ApplicationModules.verify()` enforces module boundaries without replacing SQL/auth tests.
+- **CI:** module tests, PostgreSQL Testcontainers tests, negative scenarios, and required checks actually execute.
 
-### Ba bài tập kiểm tra hiểu đúng ranh giới
+### Three exercises to verify boundary understanding
 
-**1.** `ApplicationModules.verify()` đạt, cả `orders` và `billing` đều chỉ import API công khai. Nhưng `billing` cập nhật `WHERE order_id=?`. Hệ thống đã an toàn tenant chưa?
+**1.** `ApplicationModules.verify()` passes, and both `orders` and `billing` import only public APIs. Yet `billing` updates `WHERE order_id=?`. Is the system tenant-safe?
 
-**Chưa.** Quan hệ Java hợp lệ không chứng minh SQL tenant isolation. Test hai tenant có cùng `orderId` sẽ phát hiện row của tenant khác bị thay đổi.
+**Not yet.** Valid Java dependencies do not prove SQL tenant isolation. A test with two tenants sharing the same `orderId` will catch another tenant's row being modified.
 
-**2.** Request chứa `X-Tenant-Id: tenant-b`, JWT được xác minh chỉ xác nhận user thuộc `tenant-a`. Module có thể nhận header làm tenant active không?
+**2.** A request carries `X-Tenant-Id: tenant-b`, while the verified JWT confirms the user belongs only to `tenant-a`. May the module accept the header as the active tenant?
 
-**Không trực tiếp.** Nếu muốn hỗ trợ chọn tenant, phải kiểm membership/entitlements và chính sách cho `tenant-b` từ nguồn đáng tin. Trong ví dụ, active tenant lấy từ claim issuer đã cấp, nên header không thay đổi tenant scope.
+**Not directly.** If tenant selection is supported, membership/entitlements and policies for `tenant-b` must be verified against a trusted source. In this example, the active tenant comes from the issuer's claim, so the header cannot alter tenant scope.
 
-**3.** Kafka consumer nhận `OrderCancelled(tenant-b, orderId)` từ một nguồn không xác thực; nó dùng `WHERE tenant_id='tenant-b'` nên không đụng tenant-a. Đã đủ bảo vệ chưa?
+**3.** A Kafka consumer receives `OrderCancelled(tenant-b, orderId)` from an unauthenticated source; it runs `WHERE tenant_id='tenant-b'` so it does not touch `tenant-a`. Is that enough protection?
 
-**Chưa.** Người gửi có thể làm thay đổi dữ liệu của chính `tenant-b` nếu biết ID. Tenant predicate chỉ giới hạn phạm vi hàng; consumer vẫn phải xác minh **nguồn và quyền phát message** trước khi coi event là một command có hiệu lực.
+**No.** The sender can still alter `tenant-b`'s own data if it knows the ID. The tenant predicate only narrows row scope; the consumer must still verify **the message origin and publish permissions** before treating the event as a valid command.
 
-**Kết luận:** Kiểm tra tenant boundary giữa module đòi hỏi kiểm cả **nguồn identity**, **public API authorization**, **tenant predicate ở database**, **event scope** và **side effect trong module nhận**. Bài test mạnh phải dùng hai tenant có **cùng business ID**, kiểm cả hàng được phép lẫn hàng không được phép, rồi thêm negative cases cho quyền và tenant claim. `ApplicationModules.verify()` bảo vệ cấu trúc; `@ApplicationModuleTest`, PostgreSQL Testcontainers, event integration và CI required checks bảo vệ tenant isolation thực tế.
+**Conclusion:** Testing tenant boundaries between modules requires verifying **identity sources**, **public API authorization**, **database tenant predicates**, **event scoping**, and **side effects in receiving modules**. Strong tests seed two tenants with **the same business ID**, check both permitted and forbidden rows, and add negative cases for authorities and tenant claims. `ApplicationModules.verify()` protects structure; `@ApplicationModuleTest`, PostgreSQL Testcontainers, event integration, and CI required checks protect real tenant isolation.

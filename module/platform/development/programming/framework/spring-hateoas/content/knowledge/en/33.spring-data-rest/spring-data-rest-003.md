@@ -1,32 +1,32 @@
-# Collection resource của repository
+# Repository Collection Resources
 
-## Mục tiêu
+## Objectives
 
-Sau bài này, bạn có thể giải thích collection resource mà Spring Data REST tạo ra từ một repository, phân biệt collection resource với item resource, cấu hình URI path và relation bằng `@RepositoryRestResource`, công bố truy vấn tìm kiếm bằng `@RestResource`, đọc cấu trúc HAL có embedded items và links, đồng thời kiểm soát phân trang, sắp xếp và phạm vi repository được export.
+After this lesson, you will be able to explain the collection resource that Spring Data REST generates from a repository, distinguish a collection resource from an item resource, configure URI paths and relations with `@RepositoryRestResource`, expose search queries with `@RestResource`, read HAL structures with embedded items and links, and control pagination, sorting, and the scope of exported repositories.
 
-## 1. Spring Data REST biến repository thành tài nguyên HTTP
+## 1. Spring Data REST Turns Repositories into HTTP Resources
 
-Spring Data REST xây dựng REST API trên các Spring Data repository. Khi repository được export, framework tự tạo endpoint cho collection và từng item, đồng thời công bố các liên kết hypermedia để client khám phá tài nguyên.
+Spring Data REST builds REST APIs on top of Spring Data repositories. When a repository is exported, the framework automatically creates endpoints for the collection and individual items, and publishes hypermedia links so clients can discover resources.
 
-Ví dụ repository quản lý `Person` có thể tự động cung cấp:
+For example, a repository managing `Person` can automatically provide:
 
-| Request | Tài nguyên hoặc hành động |
+| Request | Resource or Action |
 |---|---|
-| `GET /people` | Đọc collection people |
-| `POST /people` | Tạo một person mới |
-| `GET /people/{id}` | Đọc một person |
-| `PUT /people/{id}` | Thay thế dữ liệu person |
-| `PATCH /people/{id}` | Cập nhật một phần person |
-| `DELETE /people/{id}` | Xóa person |
-| `GET /people/search` | Khám phá các truy vấn tìm kiếm được export |
+| `GET /people` | Read the people collection |
+| `POST /people` | Create a new person |
+| `GET /people/{id}` | Read a single person |
+| `PUT /people/{id}` | Replace person data |
+| `PATCH /people/{id}` | Partially update a person |
+| `DELETE /people/{id}` | Delete a person |
+| `GET /people/search` | Discover exported search queries |
 
-Các đường dẫn cụ thể phụ thuộc cấu hình repository, base path và loại ID. Spring Data REST tạo những endpoint này từ metadata của repository; bạn không cần viết controller CRUD thủ công cho từng thao tác cơ bản.
+The exact paths depend on repository configuration, the base path, and the ID type. Spring Data REST generates these endpoints from repository metadata; you do not need to manually write CRUD controllers for basic operations.
 
-**Collection resource** đại diện cho một tập hợp tài nguyên cùng các khả năng điều hướng liên quan. **Item resource** đại diện cho một phần tử cụ thể trong collection. Hai loại tài nguyên có cấu trúc và mục đích khác nhau.
+A **collection resource** represents a set of resources along with related navigation capabilities. An **item resource** represents a specific element in the collection. The two resource types have different structures and purposes.
 
-## 2. Khai báo repository được export
+## 2. Declaring an Exported Repository
 
-Giả sử ứng dụng quản lý danh bạ. Entity `Person` có ID, tên và họ:
+Suppose an application manages a directory. The `Person` entity has an ID, first name, and last name:
 
 ```java
 import jakarta.persistence.Entity;
@@ -91,30 +91,30 @@ public interface PersonRepository
 }
 ```
 
-Hai thuộc tính trong `@RepositoryRestResource` có vai trò riêng:
+The two attributes in `@RepositoryRestResource` serve distinct roles:
 
-- `path = "people"` xác định path segment của collection resource, nên endpoint collection là `/people`.
-- `collectionResourceRel = "people"` xác định relation dùng khi liên kết đến collection và khi đặt các item trong `_embedded`.
+- `path = "people"` sets the path segment of the collection resource, so the collection endpoint is `/people`.
+- `collectionResourceRel = "people"` sets the relation used when linking to the collection and when placing items inside `_embedded`.
 
-Nếu không khai báo, Spring Data REST suy ra path và relation từ domain type theo quy tắc mặc định. Với API public, khai báo tường minh giúp URL và relation ít bị ảnh hưởng bởi việc đổi tên class Java.
+If omitted, Spring Data REST derives the path and relation from the domain type using default rules. For public APIs, declaring them explicitly keeps URLs and relations insulated from Java class renames.
 
-Repository phải nằm trong phạm vi package được Spring Data scan. Ứng dụng cũng cần cấu hình Spring Data REST và module repository tương ứng, ví dụ Spring Data JPA cùng Spring Data REST starter trong ứng dụng Spring Boot.
+The repository must reside within the package scope scanned by Spring Data. The application also needs Spring Data REST and the matching repository module configured, such as Spring Data JPA along with the Spring Data REST starter in a Spring Boot application.
 
-## 3. Collection resource khác item resource
+## 3. Collection Resource vs. Item Resource
 
-Khi client gọi `GET /people`, Spring Data REST trả collection representation. Khi client gọi `GET /people/42`, framework trả representation của một item cụ thể.
+When a client calls `GET /people`, Spring Data REST returns the collection representation. When a client calls `GET /people/42`, the framework returns the representation of a specific item.
 
-Collection resource có thể chứa:
+A collection resource may contain:
 
-- `_embedded`: các item thuộc collection.
-- `_links.self`: link đến collection hiện tại.
-- `_links.profile`: link đến profile mô tả cấu trúc hoặc semantics của resource.
-- `_links.search`: link đến các truy vấn tìm kiếm được export.
-- `page`: metadata phân trang khi kết quả được phân trang.
+- `_embedded`: the items belonging to the collection.
+- `_links.self`: link to the current collection.
+- `_links.profile`: link to the profile describing the structure or semantics of the resource.
+- `_links.search`: link to exported search queries.
+- `page`: pagination metadata when results are paginated.
 
-Item resource thường chứa dữ liệu của một `Person` cùng các link như `self` và link liên quan đến collection.
+An item resource typically contains the data of a single `Person` along with links such as `self` and links related to the collection.
 
-Ví dụ response HAL minh họa cho `GET /people`:
+Illustrative HAL response for `GET /people`:
 
 ```json
 {
@@ -161,20 +161,20 @@ Ví dụ response HAL minh họa cho `GET /people`:
 }
 ```
 
-Đây là response minh họa; host, số lượng link và metadata thực tế phụ thuộc cấu hình, dữ liệu và phiên bản Spring Data REST.
+This is an illustrative response; the actual host, number of links, and metadata depend on configuration, data, and the Spring Data REST version.
 
-Điểm quan trọng là collection không được biểu diễn như một JSON array trần. HAL bọc các item trong `_embedded` và cung cấp `_links` ở cấp collection. Client có thể khám phá trang tiếp theo hoặc endpoint tìm kiếm từ response mà không cần tự đoán URL.
+The key point is that a collection is not represented as a bare JSON array. HAL wraps items inside `_embedded` and provides `_links` at the collection level. Clients can discover the next page or search endpoint from the response without guessing URLs.
 
-## 4. Khám phá repository từ API root
+## 4. Discovering Repositories from the API Root
 
-Spring Data REST có thể công bố các repository được export tại API root. Với repository trên, request:
+Spring Data REST can publish exported repositories at the API root. With the repository above, the request:
 
 ```http
 GET /
 Accept: application/hal+json
 ```
 
-có thể trả link đến collection:
+can return a link to the collection:
 
 ```json
 {
@@ -189,9 +189,9 @@ có thể trả link đến collection:
 }
 ```
 
-Relation `people` xuất phát từ `collectionResourceRel`. Client bắt đầu ở root, tìm relation cần thiết rồi theo `href` để đến collection resource.
+The `people` relation comes from `collectionResourceRel`. Clients start at the root, locate the required relation, and follow `href` to reach the collection resource.
 
-Nếu ứng dụng đặt base path:
+If the application sets a base path:
 
 ```yaml
 spring:
@@ -200,19 +200,19 @@ spring:
       base-path: /api
 ```
 
-thì collection có thể nằm ở `/api/people`. Các link do Spring Data REST tạo sẽ phản ánh base path được cấu hình. Client nên theo các link trong response thay vì hard-code `/people`.
+then the collection can reside at `/api/people`. Links generated by Spring Data REST will reflect the configured base path. Clients should follow links in responses rather than hardcoding `/people`.
 
-## 5. Tùy chỉnh path và relation
+## 5. Customizing Path and Relation
 
-`path` và relation là hai phần khác nhau của hợp đồng:
+`path` and relation are two separate parts of the contract:
 
-| Cấu hình | Ảnh hưởng |
+| Configuration | Effect |
 |---|---|
-| `path` | URI path của collection resource |
-| `collectionResourceRel` | Relation dùng để khám phá collection và đặt collection trong HAL |
-| `exported` | Quyết định repository có được công bố hay không |
+| `path` | URI path of the collection resource |
+| `collectionResourceRel` | Relation used to discover the collection and place the collection in HAL |
+| `exported` | Determines whether the repository is published |
 
-Ví dụ, nếu domain class tên `Person` nhưng API muốn dùng tên `contacts`:
+For example, if the domain class is named `Person` but the API should use the name `contacts`:
 
 ```java
 @RepositoryRestResource(
@@ -224,13 +224,13 @@ public interface PersonRepository
 }
 ```
 
-Collection được truy cập qua `/contacts`, và relation collection là `contacts`. Đổi path không làm đổi tên class Java hoặc bảng database.
+The collection is accessed via `/contacts`, and the collection relation is `contacts`. Changing the path does not rename the Java class or database table.
 
-Đừng nhầm relation với endpoint path. `contacts` trong `_links` là ngữ nghĩa của liên kết; `/contacts` là URI cụ thể mà server đang dùng. Hai giá trị có thể giống nhau nhưng chúng phục vụ hai mục đích khác nhau.
+Do not confuse a relation with an endpoint path. `contacts` in `_links` is the semantics of the link; `/contacts` is the concrete URI the server uses. The two values may look identical, but they serve different purposes.
 
-## 6. Công bố truy vấn tìm kiếm của repository
+## 6. Exposing Repository Search Queries
 
-Spring Data REST có thể export các query method trong repository dưới một search resource. Ví dụ tìm người theo họ:
+Spring Data REST can export repository query methods under a search resource. For example, finding people by last name:
 
 ```java
 import org.springframework.data.domain.Page;
@@ -257,47 +257,47 @@ public interface PersonRepository
 }
 ```
 
-Spring Data REST công bố truy vấn này dưới search resource:
+Spring Data REST publishes this query under the search resource:
 
 ```http
 GET /people/search
 Accept: application/hal+json
 ```
 
-Search resource liệt kê các query method được export. Client có thể thấy relation `byLastName` và theo link đến truy vấn tương ứng.
+The search resource lists exported query methods. Clients can see the `byLastName` relation and follow the link to the corresponding query.
 
-Request tìm người theo họ:
+Request to find people by last name:
 
 ```http
 GET /people/search/by-last-name?name=Nguyen&page=0&size=20
 Accept: application/hal+json
 ```
 
-Ý nghĩa annotation:
+Annotation meanings:
 
-- `@RestResource(path = "by-last-name")` đặt path của query endpoint.
-- `rel = "byLastName"` đặt tên relation mà search resource công bố.
-- `@Param("name")` xác định tên query parameter nhận giá trị họ.
-- `Pageable` cho phép truy vấn trả kết quả theo trang.
+- `@RestResource(path = "by-last-name")` sets the path of the query endpoint.
+- `rel = "byLastName"` sets the relation name published by the search resource.
+- `@Param("name")` specifies the query parameter name receiving the last name value.
+- `Pageable` enables the query to return paginated results.
 
-Nếu không tùy chỉnh bằng `@RestResource`, Spring Data REST suy ra path và relation từ tên phương thức repository. Đặt tên tường minh khi client cần một relation ổn định, dễ hiểu.
+If not customized with `@RestResource`, Spring Data REST derives the path and relation from the repository method name. Set explicit names when clients need a stable, easy-to-understand relation.
 
-## 7. Phân trang và sắp xếp collection
+## 7. Collection Pagination and Sorting
 
-Collection resource có thể được phân trang. Các query parameter mặc định thường dùng:
+Collection resources can be paginated. Common default query parameters:
 
-- `page`: chỉ số trang, mặc định bắt đầu từ 0.
-- `size`: số phần tử tối đa trong trang.
-- `sort`: thuộc tính và hướng sắp xếp.
+- `page`: page index, starting from 0 by default.
+- `size`: maximum number of elements in a page.
+- `sort`: property and sort direction.
 
-Ví dụ:
+Example:
 
 ```http
 GET /people?page=0&size=20&sort=lastName,asc
 Accept: application/hal+json
 ```
 
-Spring Data REST trả các item của trang hiện tại cùng metadata:
+Spring Data REST returns the items of the current page along with metadata:
 
 ```json
 {
@@ -321,9 +321,9 @@ Spring Data REST trả các item của trang hiện tại cùng metadata:
 }
 ```
 
-Các relation `first`, `prev`, `self`, `next` và `last` xuất hiện tùy vị trí trang. Client nên theo href do server cung cấp; không tự ghép URL hoặc tự tính số trang tiếp theo.
+The `first`, `prev`, `self`, `next`, and `last` relations appear depending on the page position. Clients should follow the href values provided by the server; do not assemble URLs manually or calculate the next page number yourself.
 
-Có thể điều chỉnh chính sách phân trang trong cấu hình Spring Boot:
+You can adjust the pagination policy in Spring Boot configuration:
 
 ```yaml
 spring:
@@ -333,13 +333,13 @@ spring:
       max-page-size: 100
 ```
 
-`default-page-size` được dùng khi client không truyền `size`. `max-page-size` giới hạn số phần tử tối đa server chấp nhận cho một request. Giá trị mặc định và giới hạn nên được chọn dựa trên chi phí truy vấn, kích thước representation và khả năng của client.
+`default-page-size` is used when the client omits `size`. `max-page-size` caps the maximum number of elements the server accepts for a single request. Defaults and limits should be chosen based on query cost, representation size, and client capabilities.
 
-Nếu thay đổi tên tham số page, size hoặc sort, cần cập nhật tài liệu API và kiểm thử các link được sinh ra. Không nên giả định client luôn dùng tên query parameter mặc định nếu ứng dụng đã tùy chỉnh cấu hình.
+If you change the names of the page, size, or sort parameters, update the API documentation and test the generated links. Never assume clients will always use the default query parameter names if the application has customized the configuration.
 
-## 8. Collection resource và dữ liệu nhúng
+## 8. Collection Resources and Embedded Data
 
-Relation collection quyết định tên khóa trong `_embedded`. Với:
+The collection relation determines the key name inside `_embedded`. With:
 
 ```java
 @RepositoryRestResource(
@@ -351,17 +351,17 @@ public interface PersonRepository
 }
 ```
 
-các item được nhúng dưới `_embedded.people`.
+items are embedded under `_embedded.people`.
 
-Đây là một phần của hợp đồng hypermedia. Nếu đổi relation thành `contacts`, client đang đọc `_embedded.people` có thể không tìm thấy collection nữa dù dữ liệu entity không thay đổi.
+This is part of the hypermedia contract. If you change the relation to `contacts`, clients reading `_embedded.people` will no longer find the collection even though the entity data has not changed.
 
-Không nên nhúng toàn bộ quan hệ entity chỉ vì Spring Data REST có thể phát hiện association. Hãy xem xét dữ liệu nào được phép công bố, kích thước response và khả năng truy cập của client. Với quan hệ cần điều hướng riêng, Spring Data REST thường công bố link đến tài nguyên liên quan; client có thể theo link đó khi cần.
+Do not embed all entity relationships just because Spring Data REST can discover associations. Consider which data is allowed to be published, response size, and client access permissions. For relationships requiring separate navigation, Spring Data REST typically publishes links to related resources; clients can follow those links when needed.
 
-Các liên kết association và dữ liệu nhúng cũng chịu ảnh hưởng của cấu hình repository, projection, Jackson và quyền truy cập. Hãy kiểm thử response thực tế thay vì giả định mọi quan hệ JPA đều xuất hiện trực tiếp trong `_embedded`.
+Association links and embedded data are also affected by repository configuration, projections, Jackson, and access permissions. Test actual responses rather than assuming all JPA relationships will appear directly inside `_embedded`.
 
-## 9. Kiểm soát repository nào được export
+## 9. Controlling Which Repositories Are Exported
 
-Không phải repository nào trong ứng dụng cũng nên trở thành API public. Có thể tắt export ở cấp repository:
+Not every repository in an application should become a public API. You can disable exporting at the repository level:
 
 ```java
 @RepositoryRestResource(exported = false)
@@ -370,24 +370,24 @@ public interface InternalAuditRepository
 }
 ```
 
-Có thể ẩn một query method riêng:
+You can hide an individual query method:
 
 ```java
 @RestResource(exported = false)
 List<Person> findByInternalFlagTrue();
 ```
 
-Khi một method không được export, client không thể gọi nó thông qua endpoint repository tương ứng. Điều này giúp giới hạn bề mặt API, nhưng không thay thế authorization.
+When a method is not exported, clients cannot call it through the corresponding repository endpoint. This helps limit the API surface, though it does not replace authorization.
 
-Nếu repository được export, hãy cấu hình Spring Security để kiểm soát ai được đọc collection, tạo item, cập nhật hoặc xóa tài nguyên. Không dựa vào việc một link có xuất hiện hay không để bảo vệ dữ liệu; server phải kiểm tra quyền ở từng request.
+If a repository is exported, configure Spring Security to control who can read the collection, create items, update, or delete resources. Do not rely on whether a link appears to protect data; the server must check permissions on every request.
 
-Cũng cần cân nhắc các method kế thừa từ `CrudRepository` hoặc `JpaRepository`. Spring Data REST có quy tắc export mặc định cho các thao tác repository. Nếu một thao tác không phù hợp với hợp đồng hoặc chính sách bảo mật, hãy cấu hình rõ ràng thay vì giả định client sẽ không tìm thấy endpoint đó.
+Also consider methods inherited from `CrudRepository` or `JpaRepository`. Spring Data REST has default export rules for repository operations. If an operation does not fit the contract or security policy, configure it explicitly instead of assuming clients will not find the endpoint.
 
-## 10. Projection và hình dạng item trong collection
+## 10. Projections and Item Shape in Collections
 
-Mặc định, representation của item phản ánh các thuộc tính được Spring Data REST expose từ domain object. Nếu collection cần một góc nhìn gọn hơn, có thể dùng projection để công bố một tập trường cụ thể.
+By default, an item's representation reflects the properties exposed by Spring Data REST from the domain object. If the collection needs a leaner view, you can use a projection to expose a specific set of fields.
 
-Ví dụ projection:
+Example projection:
 
 ```java
 import org.springframework.data.rest.core.config.Projection;
@@ -401,22 +401,22 @@ public interface PersonSummary {
 }
 ```
 
-Client có thể yêu cầu projection đã đăng ký:
+Clients can request a registered projection:
 
 ```http
 GET /people?projection=summary
 Accept: application/hal+json
 ```
 
-Projection thay đổi hình dạng dữ liệu item trong representation; collection resource vẫn giữ vai trò tập hợp cùng links và metadata phân trang.
+The projection changes the shape of item data in the representation; the collection resource keeps its role as a container along with links and pagination metadata.
 
-Projection không phải cơ chế phân quyền. Nếu một trường nhạy cảm không được phép truy cập, cần kiểm soát việc expose ở domain/API và authorization, không chỉ dựa vào việc client không chọn projection chứa trường đó.
+Projections are not an authorization mechanism. If a sensitive field must not be accessible, control exposure at the domain/API and authorization layers rather than relying on clients not selecting a projection containing that field.
 
-## 11. Kiểm thử collection resource
+## 11. Testing Collection Resources
 
-Có thể kiểm tra endpoint Spring Data REST bằng MockMvc trong một test context có repository và cấu hình Spring Data REST.
+You can test Spring Data REST endpoints with MockMvc in a test context that has the repository and Spring Data REST configuration.
 
-Ví dụ kiểm tra collection HAL:
+Example testing a HAL collection:
 
 ```java
 mockMvc.perform(get("/people")
@@ -430,7 +430,7 @@ mockMvc.perform(get("/people")
     .andExpect(jsonPath("$.page.number").value(0));
 ```
 
-Kiểm tra search resource:
+Testing the search resource:
 
 ```java
 mockMvc.perform(get("/people/search")
@@ -439,7 +439,7 @@ mockMvc.perform(get("/people/search")
     .andExpect(jsonPath("$._links.byLastName.href").exists());
 ```
 
-Kiểm tra query endpoint:
+Testing a query endpoint:
 
 ```java
 mockMvc.perform(get("/people/search/by-last-name")
@@ -453,58 +453,57 @@ mockMvc.perform(get("/people/search/by-last-name")
             .value(containsString("name=Nguyen")));
 ```
 
-Các assertion trên giả định repository method được export với relation `byLastName`, collection relation là `people` và ứng dụng dùng HAL. Hãy điều chỉnh theo base path, cấu hình relation và response thực tế của dự án.
+The assertions above assume the repository method is exported with the `byLastName` relation, the collection relation is `people`, and the application uses HAL. Adjust them for your project's base path, relation configuration, and actual responses.
 
-Nên kiểm tra thêm:
+You should also verify:
 
-1. API root có relation `people` trỏ đến collection.
-2. Collection rỗng vẫn giữ cấu trúc và relation theo hợp đồng.
-3. Item trong `_embedded.people` có self link hợp lệ.
-4. `page`, `size` và `sort` được áp dụng đúng.
-5. Link điều hướng giữ lại query parameter tìm kiếm khi phù hợp.
-6. Query method bị đánh dấu `exported = false` không xuất hiện trong search resource.
-7. Repository bị tắt export không được công bố ở API root.
-8. Người dùng không có quyền nhận status phù hợp khi truy cập collection hoặc item.
+1. The API root has the `people` relation pointing to the collection.
+2. An empty collection still preserves the contract's structure and relations.
+3. Items in `_embedded.people` have valid self links.
+4. `page`, `size`, and `sort` are applied accurately.
+5. Navigation links preserve search query parameters when appropriate.
+6. Query methods marked `exported = false` do not appear in the search resource.
+7. Repositories with export disabled are not published at the API root.
+8. Unauthorized users receive the appropriate status when accessing the collection or items.
 
-## 12. Những lỗi thường gặp
+## 12. Common Mistakes
 
-**Nhầm collection resource với JSON array.** Spring Data REST trả một hypermedia resource có `_embedded`, `_links` và có thể có metadata phân trang. Client cần đọc cấu trúc HAL.
+**Confusing a collection resource with a JSON array.** Spring Data REST returns a hypermedia resource containing `_embedded`, `_links`, and potentially pagination metadata. Clients need to parse the HAL structure.
 
-**Nhầm path với relation.** `path` xác định URI; `collectionResourceRel` xác định tên relation. Đổi một giá trị không nhất thiết đổi giá trị còn lại.
+**Confusing path with relation.** `path` determines the URI; `collectionResourceRel` determines the relation name. Changing one does not necessarily change the other.
 
-**Đổi tên repository hoặc domain class làm thay đổi hợp đồng.** Nếu dựa hoàn toàn vào tên suy ra, refactor Java có thể ảnh hưởng path hoặc relation mặc định. Khai báo tường minh cho API public.
+**Renaming repositories or domain classes and breaking the contract.** If relying solely on derived names, Java refactoring can alter default paths or relations. Declare them explicitly for public APIs.
 
-**Cho rằng search resource tự công bố mọi method service.** Chỉ các query method repository đủ điều kiện export mới được công bố. Dùng `@RestResource` để tùy chỉnh path, relation hoặc tắt export.
+**Assuming the search resource automatically publishes every service method.** Only eligible repository query methods are published. Use `@RestResource` to customize path, relation, or disable export.
 
-**Để lộ repository nội bộ.** Repository được scan có thể trở thành endpoint. Kiểm tra repository nào được export và giới hạn method không dành cho client.
+**Exposing internal repositories.** Scanned repositories can become endpoints. Audit which repositories are exported and restrict methods not intended for clients.
 
-**Coi projection là bảo mật.** Projection chỉ định hình representation. Authorization vẫn phải kiểm tra quyền truy cập dữ liệu.
+**Treating projections as security.** Projections only shape representations. Authorization must still enforce data access rights.
 
-**Tự ghép URL phân trang.** Client có thể làm mất sort hoặc filter. Theo các link mà collection resource cung cấp.
+**Constructing pagination URLs manually.** Clients may drop sort or filter parameters. Follow the links provided by the collection resource.
 
-**Tạo controller CRUD trùng với repository resource.** Có thể gây xung đột mapping hoặc tạo hai hợp đồng khác nhau cho cùng dữ liệu. Dùng controller tùy chỉnh khi có yêu cầu nghiệp vụ riêng và xác định rõ ranh giới với endpoint repository.
+**Creating CRUD controllers that duplicate repository resources.** This can cause mapping conflicts or produce two different contracts for the same data. Use custom controllers when specific business requirements exist and define clear boundaries with repository endpoints.
 
-## 13. Nguyên tắc thiết kế
+## 13. Design Principles
 
-- Dùng Spring Data REST khi muốn expose repository như REST resource với ít mã controller CRUD.
-- Dùng `@RepositoryRestResource` để đặt path và collection relation tường minh.
-- Phân biệt collection resource với item resource.
-- Đọc `_embedded`, `_links` và `page` như các phần của hợp đồng HAL.
-- Công bố query method có chủ đích bằng `@RestResource`.
-- Giới hạn kích thước trang và cho phép sort theo thuộc tính phù hợp.
-- Dùng `exported = false` để loại repository hoặc method khỏi bề mặt API khi cần.
-- Dùng projection để định hình dữ liệu, đồng thời áp dụng authorization độc lập.
-- Kiểm thử API root, collection, search resource, pagination và quyền truy cập bằng MockMvc.
-- Giữ path và relation ổn định để client có thể khám phá API qua hypermedia.
+- Use Spring Data REST when you want to expose repositories as REST resources with minimal CRUD controller boilerplate.
+- Use `@RepositoryRestResource` to set paths and collection relations explicitly.
+- Distinguish collection resources from item resources.
+- Treat `_embedded`, `_links`, and `page` as parts of the HAL contract.
+- Expose query methods intentionally using `@RestResource`.
+- Limit page sizes and allow sorting on appropriate properties.
+- Use `exported = false` to exclude repositories or methods from the API surface when needed.
+- Use projections to shape data while enforcing authorization independently.
+- Test the API root, collections, search resources, pagination, and access control with MockMvc.
+- Keep paths and relations stable so clients can discover the API via hypermedia.
 
-## Kết luận
+## Conclusion
 
-Spring Data REST biến repository được export thành các REST resource. Collection resource đại diện cho tập hợp, chứa các item trong `_embedded`, các link trong `_links` và metadata phân trang khi cần; item resource đại diện cho một entity cụ thể. `@RepositoryRestResource` kiểm soát path và collection relation, còn `@RestResource` điều chỉnh query endpoint. Hãy giới hạn repository và method được export, giữ relation ổn định, cấu hình pagination hợp lý và kiểm thử response HAL thực tế để bảo vệ hợp đồng hypermedia.
+Spring Data REST turns exported repositories into REST resources. A collection resource represents a set of entities, containing items in `_embedded`, links in `_links`, and pagination metadata when needed; an item resource represents a specific entity. `@RepositoryRestResource` controls the path and collection relation, while `@RestResource` adjusts query endpoints. Restrict exported repositories and methods, keep relations stable, configure sensible pagination, and test real HAL responses to protect the hypermedia contract.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Data REST Reference – Repository resources](https://docs.spring.io/spring-data/rest/reference/repository-resources.html)
 - [Spring Data REST Reference – Excerpt projections and projections](https://docs.spring.io/spring-data/rest/reference/projections-excerpts.html)
 - [Spring Data REST Reference – Customizing the REST API](https://docs.spring.io/spring-data/rest/reference/customizing-sdr.html)
 - [Spring Data REST Reference – Paging and sorting](https://docs.spring.io/spring-data/rest/reference/paging-and-sorting.html)
-

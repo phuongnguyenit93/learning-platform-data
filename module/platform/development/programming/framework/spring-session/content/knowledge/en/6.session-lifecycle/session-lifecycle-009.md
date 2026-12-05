@@ -1,114 +1,114 @@
-# Yêu cầu đang chạy khi phiên bị hết hạn hoặc bị thu hồi
+# In-Flight Requests When a Session Expires or Is Revoked
 
-Trong ứng dụng Spring Session, một phiên có thể hết hạn vì không hoạt động, bị người dùng đăng xuất, bị quản trị viên thu hồi hoặc bị hệ thống bảo mật vô hiệu hóa. Tình huống khó xử lý xuất hiện khi một request đã bắt đầu chạy nhưng phiên của nó bị hết hạn hoặc thu hồi trước khi request hoàn tất.
+In a Spring Session application, a session can expire due to inactivity, be logged out by the user, be revoked by an administrator, or be invalidated by the security system. A tricky situation arises when a request has already started running, yet its session expires or is revoked before the request finishes.
 
-Điều cần hiểu đầu tiên là việc phiên bị xóa khỏi Redis, JDBC hoặc repository không tự động dừng thread đang xử lý request. Request đó có thể đã đọc session và xác thực người dùng trước khi phiên bị thu hồi. Vì vậy, ứng dụng cần phân biệt trạng thái của phiên trong kho lưu trữ với trạng thái xử lý đang diễn ra trong request, đồng thời quyết định những thao tác nghiệp vụ nào phải được kiểm tra lại quyền trước khi hoàn tất.
+The first thing to understand is that deleting a session from Redis, JDBC, or another repository does not automatically stop the thread processing the request. That request may already have read the session and authenticated the user before the session was revoked. Therefore, the application must distinguish the session's state in the data store from the ongoing processing state inside the request, and decide which business operations must re-check authorization before completing.
 
-## Mục tiêu
+## Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt hết hạn do inactivity với thu hồi chủ động.
-- Giải thích request đang chạy có thể tiếp tục thế nào sau khi phiên bị xóa.
-- Nhận diện race condition giữa request đang ghi phiên và thao tác logout/thu hồi.
-- Thiết kế kiểm tra trạng thái phiên cho các thao tác nhạy cảm.
-- Xử lý an toàn lỗi phiên đã invalidated và các request chạy lâu.
-- Kiểm thử tình huống nhiều request và nhiều instance cùng truy cập một phiên.
+- Distinguish expiration due to inactivity from active revocation.
+- Explain how an in-flight request can continue after a session is deleted.
+- Identify race conditions between a request writing a session and a logout/revocation operation.
+- Design session-state checks for sensitive operations.
+- Safely handle invalidated-session errors and long-running requests.
+- Test scenarios where multiple requests and multiple instances access the same session concurrently.
 
-## 1. Phân biệt hết hạn và thu hồi phiên
+## 1. Distinguishing Session Expiration and Revocation
 
-Hai nhóm sự kiện thường khiến một phiên không còn được chấp nhận:
+Two categories of events typically cause a session to stop being accepted:
 
-| Trường hợp | Nguyên nhân | Ý nghĩa |
+| Scenario | Cause | Meaning |
 |---|---|---|
-| Hết hạn do không hoạt động | Không có request truy cập phiên trong khoảng thời gian cấu hình | Repository hoặc Servlet container coi phiên đã quá thời gian inactivity |
-| Thu hồi chủ động | Người dùng logout, quản trị viên kết thúc phiên, tài khoản bị khóa hoặc chính sách bảo mật yêu cầu thu hồi | Phiên bị vô hiệu hóa dù thời gian timeout chưa hết |
+| Inactivity expiration | No request accessed the session within the configured interval | Repository or Servlet container considers the session past its inactivity timeout |
+| Active revocation | User logs out, admin ends session, account is locked, or security policy requires revocation | Session is invalidated even though the timeout has not elapsed |
 
-Với Servlet, `HttpSession.setMaxInactiveInterval(seconds)` đặt khoảng thời gian tối đa một phiên có thể không được truy cập trước khi hết hạn. Giá trị được tính bằng giây. Giá trị bằng không hoặc âm biểu thị phiên không hết hạn do inactivity theo hợp đồng Servlet; trong hệ thống thực tế, vẫn cần cân nhắc chính sách bảo mật và giới hạn lưu trữ.
+With Servlets, `HttpSession.setMaxInactiveInterval(seconds)` sets the maximum duration a session may remain unaccessed before expiring. The value is in seconds. A zero or negative value indicates the session does not expire from inactivity per the Servlet contract; in real systems, security policies and storage limits still apply.
 
-Spring Session áp dụng timeout thông qua repository và cấu hình của ứng dụng. Khi dùng Redis, TTL của dữ liệu phiên được quản lý theo chính sách repository. Khi dùng JDBC, repository và cơ chế dọn dẹp xác định cách phát hiện và xóa phiên hết hạn. Chi tiết thời điểm xóa vật lý và phát sự kiện có thể khác nhau giữa các repository.
+Spring Session applies timeouts via the repository and application configuration. With Redis, session data TTL is managed according to repository policy. With JDBC, the repository and cleanup mechanism determine how expired sessions are detected and removed. Exact physical deletion timing and event emission can differ across repositories.
 
-Thu hồi chủ động thường bắt đầu từ thao tác như:
+Active revocation typically starts from operations such as:
 
-- `HttpSession.invalidate()` trong ứng dụng Servlet.
-- Logout của Spring Security.
-- Xóa session ID thông qua `SessionRepository.deleteById(...)` hoặc API tương ứng của repository.
-- Chính sách thu hồi tất cả phiên của một tài khoản khi đổi mật khẩu, khóa tài khoản hoặc phát hiện rủi ro.
-- Kiểm soát số phiên đồng thời trong Spring Security.
+- `HttpSession.invalidate()` in a Servlet application.
+- Spring Security logout.
+- Deleting a session ID via `SessionRepository.deleteById(...)` or the repository's corresponding API.
+- Policies that revoke all sessions of an account upon password change, account lock, or risk detection.
+- Concurrent session control in Spring Security.
 
-Hết hạn và thu hồi đều làm cho các request sau không thể tiếp tục sử dụng phiên như trước. Tuy nhiên, chúng có thể có cách phát hiện, thời điểm dọn dữ liệu và sự kiện vòng đời khác nhau.
+Both expiration and revocation prevent subsequent requests from continuing to use the session as before. However, they may differ in how they are detected, when data is cleaned up, and which lifecycle events fire.
 
-## 2. Điều gì xảy ra với request đã bắt đầu?
+## 2. What Happens to an Already-Started Request?
 
-Khi một request đi qua Spring Session, `SessionRepositoryFilter` bọc request và response. Trong quá trình xử lý, ứng dụng hoặc Spring Security có thể đã lấy `HttpSession`, đọc thuộc tính và tạo `SecurityContext` cho request hiện tại.
+When a request passes through Spring Session, `SessionRepositoryFilter` wraps the request and response. During processing, the application or Spring Security may already have retrieved `HttpSession`, read attributes, and constructed `SecurityContext` for the current request.
 
-Nếu một request khác hoặc một tác vụ nền xóa phiên trong lúc request đầu tiên vẫn chạy, không có cơ chế chung tự động gửi tín hiệu hủy tới thread đang chạy. Thread đó thường tiếp tục thực thi với dữ liệu đã đọc vào bộ nhớ của request. Những lần truy cập tiếp theo vào đối tượng session có thể gặp hành vi khác nhau tùy phiên bản, repository, thời điểm invalidation và cách session được lưu.
+If another request or a background task deletes the session while the first request is still running, there is no universal mechanism that automatically sends a cancellation signal to the running thread. That thread usually keeps executing with the data already read into request memory. Subsequent accesses to the session object can behave differently depending on the version, repository, timing of invalidation, and how sessions are saved.
 
 ~~~mermaid
 sequenceDiagram
     participant C as Client
     participant A as Instance A
-    participant R as Repository dùng chung
-    participant B as Instance B hoặc Logout
-    C->>A: Request 1 mang session ID
-    A->>R: Tìm session
-    R-->>A: Trả session đang hoạt động
-    A->>A: Xác thực và bắt đầu xử lý nghiệp vụ
-    C->>B: Request 2: logout hoặc thu hồi
-    B->>R: Xóa hoặc đánh dấu session bị thu hồi
-    R-->>B: Hoàn tất thao tác repository
-    Note over A: Request 1 vẫn đang chạy
-    A->>A: Tiếp tục xử lý với trạng thái đã đọc
-    A->>R: Có thể phát sinh thao tác lưu cuối request
-    A-->>C: Response của request 1
-    C->>A: Request tiếp theo với session ID cũ
-    A->>R: Tìm session
-    R-->>A: Không tìm thấy hoặc đã hết hạn
-    A-->>C: Yêu cầu xác thực lại
+    participant R as Shared Repository
+    participant B as Instance B or Logout
+    C->>A: Request 1 carrying session ID
+    A->>R: Look up session
+    R-->>A: Return active session
+    A->>A: Authenticate and start business processing
+    C->>B: Request 2: logout or revocation
+    B->>R: Delete or mark session revoked
+    R-->>B: Complete repository operation
+    Note over A: Request 1 is still running
+    A->>A: Continue processing with previously read state
+    A->>R: May issue end-of-request save operation
+    A-->>C: Response for Request 1
+    C->>A: Next request with old session ID
+    A->>R: Look up session
+    R-->>A: Not found or expired
+    A-->>C: Require re-authentication
 ~~~
 
-Sơ đồ mô tả tình huống tổng quát. Việc request A có ghi lại dữ liệu cũ sau khi B thu hồi hay không phụ thuộc repository, chế độ flush/save, cách cập nhật session và thời điểm hai thao tác cạnh tranh. Không nên giả định mọi repository đều xử lý race condition giống nhau.
+The diagram illustrates the general scenario. Whether request A overwrites old data after B revokes the session depends on the repository, flush/save mode, how the session is updated, and the timing between the two competing operations. Do not assume every repository handles this race condition identically.
 
-Có ba điều quan trọng:
+Three points are essential:
 
-1. **Request đang chạy không tự động bị dừng.** Việc xóa session trong repository không tương đương với hủy request HTTP, ngắt thread hoặc rollback giao dịch nghiệp vụ.
-2. **Dữ liệu request có thể đã được đọc trước khi thu hồi.** `Authentication`, `SecurityContext` và các thuộc tính đã copy vào biến cục bộ có thể vẫn tồn tại trong bộ nhớ request.
-3. **Thao tác lưu cuối request có thể cạnh tranh với thao tác xóa.** Một request cũ có thể cố lưu session sau khi một request khác đã thu hồi; kết quả chính xác phụ thuộc repository và cấu hình.
+1. **In-flight requests are not automatically stopped.** Deleting a session in the repository does not equate to aborting an HTTP request, interrupting a thread, or rolling back a business transaction.
+2. **Request data may already have been read prior to revocation.** `Authentication`, `SecurityContext`, and attributes copied into local variables may remain in request memory.
+3. **End-of-request saves can race with deletion.** An older request may attempt to save the session after another request has revoked it; the exact outcome depends on the repository and configuration.
 
-Do đó, logout thành công thường bảo đảm các request tiếp theo không thể dùng phiên cũ sau khi repository đã xử lý việc thu hồi. Nó không phải cam kết rằng mọi request đã được xác thực trước thời điểm logout sẽ bị dừng ngay lập tức.
+Therefore, a successful logout usually guarantees that subsequent requests cannot use the old session after the repository processes the revocation. It is not a guarantee that every request already authenticated before logout will stop immediately.
 
-## 3. Hết hạn trong khi request đang chạy
+## 3. Expiration While a Request Is Running
 
-Timeout của session thường biểu thị thời gian không hoạt động, không phải giới hạn tuyệt đối cho thời gian thực thi của một request. Tuy nhiên, request dài vẫn có thể gặp vấn đề nếu thời gian xử lý vượt quá timeout hoặc nếu repository không gia hạn TTL như ứng dụng kỳ vọng.
+A session timeout normally expresses inactivity duration, not an absolute cap on the execution time of a single request. Nevertheless, a long request can still encounter issues if processing exceeds the timeout or if the repository does not refresh TTL the way the application expects.
 
-Thời điểm cập nhật `lastAccessedTime`, gia hạn TTL và ghi session phụ thuộc cách Spring Session cùng repository xử lý request. Một request có thể cập nhật thời gian truy cập khi bắt đầu, trong lúc lưu hoặc theo chính sách flush. Vì vậy:
+When `lastAccessedTime` updates, when TTL extends, and when the session is written depend on how Spring Session and the repository process the request. A request might update the access timestamp at the start, during save, or according to a flush policy. Therefore:
 
-- Không suy ra rằng một request còn chạy thì session chắc chắn không thể hết hạn.
-- Không giả định request dài tự động gia hạn TTL liên tục.
-- Không dùng `maxInactiveInterval` như timeout cho tác vụ nghiệp vụ hoặc giới hạn thời gian chạy của HTTP request.
-- Cần kiểm tra hành vi thực tế với repository, `FlushMode`, `SaveMode` và cấu hình timeout của ứng dụng.
+- Do not assume a running request guarantees the session cannot expire.
+- Do not assume a long request continuously extends TTL automatically.
+- Do not use `maxInactiveInterval` as a business task timeout or an HTTP request execution limit.
+- Verify actual behavior against your repository, `FlushMode`, `SaveMode`, and application timeout configuration.
 
-Ví dụ, một request tạo báo cáo mất 20 phút trong khi timeout phiên là 15 phút. Nếu phiên hết hạn trong thời gian đó, phần code đã chạy có thể tiếp tục, nhưng các request mới dùng session ID cũ có thể không tìm thấy phiên. Nếu request báo cáo cần ghi kết quả nhạy cảm hoặc thay đổi dữ liệu quan trọng, phải xác định lại quyền tại ranh giới nghiệp vụ thay vì dựa duy nhất vào trạng thái đã xác thực lúc request bắt đầu.
+For example, a report-generation request takes 20 minutes while the session timeout is 15 minutes. If the session expires during that time, code already running may continue, yet new requests carrying the old session ID will fail to find the session. If the reporting request writes sensitive results or modifies critical data, re-verify authorization at the business boundary rather than relying solely on the authentication state at request start.
 
-Đối với tác vụ dài, hãy cân nhắc chuyển công việc sang hàng đợi hoặc job worker. Request HTTP tạo job và nhận mã theo dõi; worker kiểm tra quyền, trạng thái tài khoản và chính sách truy cập theo thiết kế của job. Không giữ `HttpSession` hoặc đối tượng request trong một tác vụ nền để sử dụng sau khi request kết thúc.
+For long-running tasks, consider offloading work to a queue or job worker. The HTTP request creates a job and returns a tracking ID; the worker checks permissions, account status, and access policies according to job design. Never retain `HttpSession` or request objects inside a background task for use after the request ends.
 
-## 4. Khi session bị invalidate trong cùng request
+## 4. When a Session Is Invalidated Within the Same Request
 
-Nếu chính request hiện tại gọi `session.invalidate()`, phiên bị vô hiệu hóa theo hợp đồng Servlet. Sau thao tác này, không tiếp tục dùng session như một đối tượng còn hiệu lực. Những thao tác truy cập trạng thái phiên đã invalidated, chẳng hạn đọc hoặc ghi thuộc tính, có thể ném `IllegalStateException`.
+If the current request itself calls `session.invalidate()`, the session is invalidated per the Servlet contract. After this operation, do not keep using the session as a valid object. Operations that access invalidated session state, such as reading or writing attributes, may throw `IllegalStateException`.
 
-Ví dụ không an toàn:
+Unsafe example:
 
 ~~~java
 HttpSession session = request.getSession(false);
 if (session != null) {
     session.invalidate();
 
-    // Không dùng session sau khi invalidate.
+    // Do not use the session after invalidation.
     Object cart = session.getAttribute("cart");
 }
 ~~~
 
-Hãy đọc dữ liệu cần thiết trước khi invalidate, hoặc kết thúc xử lý phiên ngay sau thao tác thu hồi:
+Read any needed data before invalidating, or end session interaction immediately after revocation:
 
 ~~~java
 HttpSession session = request.getSession(false);
@@ -116,41 +116,41 @@ if (session != null) {
     session.invalidate();
 }
 
-// Không truy cập lại đối tượng session đã bị vô hiệu hóa.
+// Do not access the invalidated session object again.
 return "redirect:/login";
 ~~~
 
-Trong ứng dụng có Spring Security, nên dùng logout flow đã cấu hình thay vì tự gọi `invalidate()` rời rạc ở một controller. Logout handler có thể xóa SecurityContext, xóa cookie hoặc header session ID, cập nhật session registry và thực hiện các thao tác liên quan khác.
+In applications using Spring Security, use the configured logout flow rather than scattering standalone `invalidate()` calls in a controller. The logout handler can clear `SecurityContext`, delete session ID cookies or headers, update the session registry, and perform related cleanup tasks.
 
-## 5. Thu hồi từ request khác hoặc instance khác
+## 5. Revocation from Another Request or Another Instance
 
-Trong môi trường nhiều instance, request A có thể đang xử lý tại instance A trong khi request B thực hiện logout tại instance B. Cả hai cùng dùng Redis hoặc JDBC làm repository. Repository dùng chung giúp các instance nhìn thấy cùng trạng thái lưu trữ, nhưng không tạo ra một khóa tự động bao quanh toàn bộ thời gian xử lý request.
+In a multi-instance environment, request A may be processing on instance A while request B performs logout on instance B. Both share Redis or JDBC as the repository. The shared repository lets instances see the same stored state, but it does not place an automatic lock around the entire duration of request processing.
 
-Ví dụ:
+Example:
 
-- Request A tải session và bắt đầu xử lý thanh toán.
-- Request B logout và xóa session.
-- Request A tiếp tục xử lý với `Authentication` đã được tạo trước đó.
-- Request A ghi kết quả nghiệp vụ hoặc lưu thuộc tính session vào cuối request.
+- Request A loads the session and begins processing a payment.
+- Request B logs out and deletes the session.
+- Request A continues processing with the previously built `Authentication`.
+- Request A writes the business result or saves session attributes at the end of the request.
 
-Nếu nghiệp vụ chỉ là xem dữ liệu công khai, việc request A hoàn tất có thể không gây hậu quả đáng kể. Nếu nghiệp vụ là chuyển tiền, đổi email, cấp quyền hoặc thay đổi thông tin bảo mật, việc chỉ kiểm tra session ở đầu request có thể không đáp ứng yêu cầu thu hồi tức thời.
+If the operation is merely viewing public data, allowing request A to finish may have negligible impact. If the operation transfers funds, changes an email, grants permissions, or updates security settings, checking the session only at the start of the request may fail immediate revocation requirements.
 
-Để xử lý đúng, hãy xác định mức bảo đảm cần thiết:
+To handle this properly, determine the required guarantee level:
 
-| Yêu cầu | Cách tiếp cận |
+| Requirement | Approach |
 |---|---|
-| Request đã bắt đầu được phép hoàn tất | Chấp nhận ngữ nghĩa request đã xác thực tại thời điểm bắt đầu; tài liệu hóa chính sách |
-| Request mới phải từ chối ngay sau logout | Xóa session khỏi repository và xác minh request kế tiếp không còn tải được phiên |
-| Thao tác nhạy cảm phải kiểm tra lại quyền | Kiểm tra trạng thái tài khoản/phiên tại ranh giới nghiệp vụ trước khi ghi dữ liệu |
-| Thu hồi phải thắng mọi ghi đồng thời | Dùng cơ chế đồng bộ hoặc fencing token/phiên bản trạng thái trong kho dùng chung, phối hợp với giao dịch nghiệp vụ |
+| Already-started requests may finish | Accept request semantics authenticated at start; document the policy |
+| New requests must be rejected immediately after logout | Delete session from repository and verify subsequent requests cannot load the session |
+| Sensitive operations must re-verify authorization | Check account/session status at the business boundary before writing data |
+| Revocation must win over all concurrent writes | Use synchronization or fencing tokens/state versions in a shared store coordinated with business transactions |
 
-Không thể đạt tính nguyên tử chỉ bằng cách gọi `getSession(false)` lần thứ hai. Request wrapper có thể đang giữ đối tượng session đã tải trước đó. Nếu cần trạng thái thu hồi mới nhất, việc kiểm tra phải đọc từ nguồn trạng thái dùng chung có thẩm quyền, không dựa trên một bản sao cũ trong request.
+Atomicity cannot be achieved simply by calling `getSession(false)` a second time. The request wrapper may hold the previously loaded session object. If the latest revocation status is needed, the check must read from an authoritative shared state source, not a stale in-request copy.
 
-## 6. Kiểm tra lại quyền trước thao tác nhạy cảm
+## 6. Re-Checking Authorization Before Sensitive Operations
 
-Với thao tác có hậu quả lớn, nên đặt một bước kiểm tra trạng thái ngay trước khi thực hiện thay đổi nghiệp vụ. Một cách triển khai là duy trì trạng thái thu hồi tập trung theo session ID hoặc theo tài khoản. Mỗi instance đều truy vấn cùng nguồn dữ liệu.
+For high-impact operations, place a status check right before executing the business change. One implementation approach is maintaining centralized revocation status by session ID or by account. Every instance queries the same data source.
 
-Ví dụ dưới đây dùng một interface minh họa để tách chính sách kiểm tra khỏi controller:
+The example below uses an illustrative interface to decouple the verification policy from controllers:
 
 ~~~java
 public interface SessionLiveness {
@@ -158,7 +158,7 @@ public interface SessionLiveness {
 }
 ~~~
 
-Service kiểm tra phiên hiện có và trạng thái thu hồi:
+A service checking the existing session and revocation status:
 
 ~~~java
 public class ActiveSessionGuard {
@@ -190,9 +190,9 @@ public class ActiveSessionGuard {
 }
 ~~~
 
-`SessionLiveness` không phải API có sẵn của Spring Session; đây là abstraction của ứng dụng. Phần triển khai cần đọc một nguồn trạng thái dùng chung có thẩm quyền, chẳng hạn bảng trạng thái phiên hoặc kho revocation riêng. Không triển khai nó bằng một map trong bộ nhớ của từng instance vì các instance sẽ có kết quả khác nhau.
+`SessionLiveness` is not a built-in Spring Session API; it is an application abstraction. Its implementation should read from an authoritative shared state source, such as a session status table or dedicated revocation store. Do not implement it using an in-memory map per instance because instances will produce inconsistent results.
 
-Ví dụ sử dụng ở service nghiệp vụ:
+Usage example in a business service:
 
 ~~~java
 public Receipt confirmTransfer(
@@ -203,23 +203,23 @@ public Receipt confirmTransfer(
 }
 ~~~
 
-Đây là một bước kiểm tra bổ sung, không tự tạo ra bảo đảm nguyên tử. Phiên vẫn có thể bị thu hồi ngay sau khi `isActive` trả về `true` và trước khi giao dịch hoàn tất. Nếu yêu cầu bảo mật bắt buộc thao tác thu hồi phải thắng mọi cập nhật đang chạy, việc kiểm tra và cập nhật nghiệp vụ phải được phối hợp bằng transaction, khóa phân tán hoặc fencing token trên cùng nguồn trạng thái có thể đồng bộ.
+This is an additional check, not an atomic guarantee by itself. The session could still be revoked immediately after `isActive` returns `true` and before the transaction commits. If security requirements dictate that revocation must win over any concurrent update, the check and business update must be coordinated via transactions, distributed locks, or fencing tokens against the same synchronizable state source.
 
-Một thiết kế mạnh hơn có thể gắn `sessionVersion` hoặc `revocationVersion` vào thông tin xác thực và so sánh với phiên bản hiện tại của tài khoản trong kho dữ liệu. Khi logout toàn bộ phiên hoặc khóa tài khoản, tăng phiên bản thu hồi. Các thao tác nhạy cảm kiểm tra phiên bản trong cùng transaction với cập nhật nghiệp vụ. Cách này giúp phát hiện request mang thông tin xác thực cũ, kể cả khi request vẫn giữ `SecurityContext` trong bộ nhớ.
+A stronger design can attach a `sessionVersion` or `revocationVersion` to authentication metadata and compare it against the account's current version in the datastore. When logging out all sessions or locking an account, increment the revocation version. Sensitive operations verify the version inside the same transaction as the business update. This detects requests carrying stale authentication even when the request still holds `SecurityContext` in memory.
 
-## 7. Xử lý request khi phiên không còn hoạt động
+## 7. Handling Requests When the Session Is No Longer Active
 
-Khi ứng dụng phát hiện phiên đã hết hạn hoặc bị thu hồi, hãy kết thúc request theo ngữ nghĩa của endpoint:
+When the application detects that a session has expired or been revoked, terminate the request according to the endpoint's semantics:
 
-- API yêu cầu đăng nhập: trả về `401 Unauthorized` hoặc lỗi xác thực tương ứng theo hợp đồng API.
-- Endpoint giao diện web: chuyển hướng người dùng tới trang đăng nhập, có thể kèm thông báo phiên đã hết hạn.
-- Thao tác nhạy cảm chưa thực hiện: dừng trước khi ghi dữ liệu và yêu cầu xác thực lại.
-- Thao tác đã hoàn tất trong transaction: trả về kết quả giao dịch đã commit; không giả vờ rollback nếu dữ liệu đã được ghi.
-- Request chạy nền: kiểm tra lại quyền theo danh tính và chính sách job, không phụ thuộc session HTTP đã kết thúc.
+- Authenticated APIs: return `401 Unauthorized` or the matching authentication error per the API contract.
+- Web UI endpoints: redirect the user to the login page, optionally with a session-expired message.
+- Unexecuted sensitive operations: stop before writing data and require re-authentication.
+- Operations already committed in a transaction: return the committed transaction result; do not pretend a rollback occurred if data was already written.
+- Background requests: re-verify authorization based on identity and job policy, independent of the ended HTTP session.
 
-Không nên bắt `IllegalStateException` rồi tiếp tục nghiệp vụ như thể phiên vẫn hợp lệ. Nếu session đã bị invalidated, hãy kết thúc luồng xử lý hoặc chuyển sang một nhánh không cần phiên đã được thiết kế rõ ràng.
+Do not catch `IllegalStateException` and proceed with business logic as if the session were still valid. If a session has been invalidated, end the processing flow or transition to an explicitly designed sessionless branch.
 
-Ví dụ xử lý lỗi trong controller advice:
+Example error handling in controller advice:
 
 ~~~java
 @RestControllerAdvice
@@ -230,23 +230,23 @@ public class SessionExceptionHandler {
         return ResponseEntity.status(HttpStatus.UNAUTHORIZED)
                 .body(Map.of(
                         "code", "SESSION_EXPIRED",
-                        "message", "Phiên làm việc không còn hiệu lực"));
+                        "message", "Session is no longer valid"));
     }
 }
 ~~~
 
-Với ứng dụng MVC trả về view, có thể dùng exception handler tương ứng để redirect. Không đưa session ID, token hoặc chi tiết repository vào nội dung lỗi gửi cho client.
+For MVC applications returning views, use a corresponding exception handler to redirect. Never include session IDs, tokens, or repository details in error payloads sent to clients.
 
-## 8. Sự kiện hết hạn và thu hồi không phải tín hiệu hủy request
+## 8. Expiration and Revocation Events Are Not Request Cancellation Signals
 
-Spring Session có các sự kiện vòng đời như `SessionDeletedEvent` và `SessionExpiredEvent` khi repository và cấu hình hỗ trợ phát các sự kiện tương ứng. Ứng dụng có thể lắng nghe để:
+Spring Session provides lifecycle events such as `SessionDeletedEvent` and `SessionExpiredEvent` when the repository and configuration support publishing them. Applications can listen to them to:
 
-- Ghi nhận metric số phiên hết hạn hoặc bị xóa.
-- Dọn dữ liệu phụ trợ liên quan đến phiên.
-- Cập nhật dashboard hoặc audit log.
-- Gửi tín hiệu cho thành phần khác biết một phiên đã bị thu hồi.
+- Record metrics on expired or deleted sessions.
+- Clean up auxiliary data associated with the session.
+- Update dashboards or audit logs.
+- Signal other components that a session has been revoked.
 
-Ví dụ listener:
+Example listener:
 
 ~~~java
 @Component
@@ -254,110 +254,110 @@ public class SessionLifecycleListener {
 
     @EventListener
     public void onSessionDeleted(SessionDeletedEvent event) {
-        // Ghi metric hoặc dọn dữ liệu phụ trợ theo chính sách ứng dụng.
+        // Record metrics or clean up auxiliary data according to application policy.
     }
 
     @EventListener
     public void onSessionExpired(SessionExpiredEvent event) {
-        // Ghi nhận phiên hết hạn.
+        // Record expired session.
     }
 }
 ~~~
 
-Tên sự kiện và package import cần khớp với phiên bản Spring Session đang sử dụng. Khả năng phát sự kiện phụ thuộc repository. Chẳng hạn, Redis cần cấu hình keyspace notifications phù hợp để nhận biết sự kiện hết hạn; các repository khác có thể phát hiện hoặc dọn phiên theo cơ chế riêng.
+Event names and package imports must match the Spring Session version in use. Event emission capability depends on the repository. For instance, Redis requires appropriate keyspace notifications configuration to detect expiration events; other repositories may detect or clean up sessions through their own mechanisms.
 
-Sự kiện thường được xử lý bất đồng bộ hoặc tại thời điểm repository phát hiện thay đổi. Không dùng listener làm cơ chế duy nhất để chặn một request đang chạy. Listener không thể bảo đảm đã chạy trước khi request khác ghi dữ liệu nghiệp vụ. Với kiểm soát truy cập, hãy dùng một nguồn trạng thái thu hồi có thể kiểm tra đồng bộ tại điểm cần bảo vệ.
+Events are typically processed asynchronously or when the repository detects a change. Never use listeners as the sole mechanism to block an in-flight request. A listener cannot guarantee execution before another request writes business data. For access control, use a revocation state source that can be checked synchronously at the protected point.
 
-## 9. Request dài, async processing và job nền
+## 9. Long Requests, Async Processing, and Background Jobs
 
-Servlet hỗ trợ xử lý bất đồng bộ thông qua `AsyncContext`, `Callable`, `DeferredResult` hoặc các cơ chế tương tự của framework. Khi request chuyển sang xử lý async, công việc có thể tiếp tục sau khi thread ban đầu nhường lại container. Thời gian xử lý có thể dài hơn thời gian sống của session.
+Servlets support asynchronous processing via `AsyncContext`, `Callable`, `DeferredResult`, or similar framework mechanisms. When a request switches to async processing, work may continue after the initial thread returns to the container. Processing time may outlive the session's lifetime.
 
-Một số nguyên tắc:
+Guidelines:
 
-1. Chỉ đọc các thuộc tính cần thiết từ session khi request còn hợp lệ.
-2. Truyền dữ liệu tối thiểu như principal ID, tenant ID và mã job vào job context.
-3. Không giữ `HttpServletRequest`, `HttpSession` hoặc mutable session attribute trong worker thread.
-4. Kiểm tra lại trạng thái tài khoản, quyền và phiên bản thu hồi trước thao tác nhạy cảm.
-5. Xác định chính sách nếu người dùng logout trong lúc job chạy: tiếp tục, hủy job hay yêu cầu xác nhận lại.
+1. Read only necessary attributes from the session while the request is still valid.
+2. Pass minimal data such as principal ID, tenant ID, and job ID into the job context.
+3. Do not retain `HttpServletRequest`, `HttpSession`, or mutable session attributes in worker threads.
+4. Re-check account status, permissions, and revocation version before sensitive actions.
+5. Define a policy if the user logs out while the job runs: continue, cancel the job, or require re-confirmation.
 
-Nếu nghiệp vụ yêu cầu logout phải hủy cả job đang chạy, cần có cơ chế cancellation riêng. Ví dụ, lưu job ID theo tài khoản và phát tín hiệu hủy tới worker. Việc xóa session trong Redis hoặc JDBC không tự động hủy một tác vụ đã được đưa vào executor hoặc message queue.
+If business rules require logout to cancel running jobs as well, build a dedicated cancellation mechanism. For example, store job IDs per account and send cancellation signals to workers. Deleting a session in Redis or JDBC does not automatically cancel a task already submitted to an executor or message queue.
 
-## 10. Kiểm thử race condition giữa request và thu hồi
+## 10. Testing Race Conditions Between Requests and Revocation
 
-Unit test cho một controller đơn lẻ không đủ để xác minh hành vi khi hai request chạy đồng thời trên hai instance. Hãy kiểm thử với repository thật hoặc môi trường tích hợp tương đương production.
+Unit tests on a single controller are not enough to verify behavior when two requests run concurrently across two instances. Test against a real repository or an integration environment equivalent to production.
 
-Các kịch bản quan trọng:
+Key scenarios:
 
-| Kịch bản | Kết quả cần xác minh |
+| Scenario | What to Verify |
 |---|---|
-| Request A bắt đầu, request B logout | Request B thu hồi phiên; request mới sau đó không dùng được session ID cũ |
-| Request A đọc session, request B xóa session, A tiếp tục ghi | Xác định repository có thể ghi lại dữ liệu cũ hay không và chính sách ứng dụng xử lý ra sao |
-| Phiên hết hạn trong request dài | Request đang chạy hoàn tất hoặc bị chặn theo chính sách; request mới không được dùng phiên hết hạn |
-| Hai request đồng thời cập nhật cùng thuộc tính | Xác định hành vi lost update và cách đồng bộ |
-| Quản trị viên thu hồi phiên từ instance khác | Tất cả instance nhận biết trạng thái thu hồi theo thời gian và mức nhất quán đã thiết kế |
-| Tài khoản bị khóa khi request nhạy cảm đang chạy | Thao tác nghiệp vụ kiểm tra lại trạng thái tài khoản trước khi commit |
-| Job nền tiếp tục sau logout | Job tuân theo chính sách tiếp tục/hủy và không dùng session object đã kết thúc |
+| Request A starts, Request B logs out | Request B revokes the session; new requests afterward cannot use the old session ID |
+| Request A reads session, Request B deletes session, A continues writing | Determine whether the repository can write back old data and how application policy handles it |
+| Session expires during a long request | Running request finishes or is blocked per policy; new requests cannot use the expired session |
+| Two concurrent requests update the same attribute | Identify lost-update behavior and synchronization strategy |
+| Admin revokes session from another instance | All instances observe revocation status within designed latency and consistency bounds |
+| Account locked while sensitive request is running | Business operation re-checks account status before committing |
+| Background job continues after logout | Job follows continue/cancel policy and does not touch ended session objects |
 
-Có thể dùng latch hoặc barrier trong integration test để tạo đúng thứ tự:
+You can use a latch or barrier in integration tests to force an exact sequence:
 
-1. Request A tải session và tạm dừng ngay trước thao tác ghi.
-2. Test gửi request B thực hiện logout hoặc gọi API thu hồi.
-3. Xác nhận repository không còn phiên hoạt động.
-4. Cho request A tiếp tục ghi.
-5. Kiểm tra trạng thái repository, kết quả nghiệp vụ và request kế tiếp.
+1. Request A loads the session and pauses right before the write operation.
+2. Test sends Request B to log out or call the revocation API.
+3. Verify the repository no longer has an active session.
+4. Allow Request A to proceed with writing.
+5. Inspect repository state, business outcome, and subsequent requests.
 
-Đừng chỉ kiểm tra response của request B. Cần kiểm tra cả repository sau khi request A hoàn tất để phát hiện trường hợp ghi cũ làm xuất hiện lại trạng thái phiên.
+Do not check only Request B's response. Also inspect the repository after Request A finishes to catch cases where stale writes resurrect session state.
 
-## 11. Giảm rủi ro trong môi trường nhiều instance
+## 11. Reducing Risk in Multi-Instance Environments
 
-Khi triển khai nhiều instance Spring Session, cần thống nhất chính sách và cơ chế đồng bộ:
+When deploying multiple Spring Session instances, align policies and synchronization mechanisms:
 
-- Mọi instance dùng cùng repository, namespace, serializer và cấu hình timeout.
-- Logout hoặc thu hồi phải cập nhật nguồn trạng thái dùng chung.
-- Không dựa vào cache cục bộ để quyết định phiên còn hiệu lực nếu cache có thể giữ trạng thái cũ.
-- Với thao tác quan trọng, kiểm tra trạng thái thu hồi tại ranh giới nghiệp vụ.
-- Nếu cần tính nguyên tử, dùng transaction hoặc cơ chế khóa/fencing có phạm vi toàn cụm.
-- Theo dõi độ trễ replication, consistency và lỗi kết nối của Redis/database.
+- All instances use the same repository, namespace, serializer, and timeout configuration.
+- Logout or revocation must update the shared state source.
+- Do not rely on local caches to decide if a session is valid when caches can hold stale state.
+- For critical operations, verify revocation status at the business boundary.
+- If atomicity is required, use transactions or cluster-wide locking/fencing mechanisms.
+- Monitor replication lag, consistency, and Redis/database connection errors.
 
-Nếu Redis được triển khai theo mô hình replication hoặc cluster, hãy hiểu chính sách consistency và failover của hạ tầng. Một lần xóa được xác nhận ở primary không nhất thiết đồng nghĩa mọi replica hoặc cache phụ đã quan sát thay đổi tại cùng một thời điểm. Tương tự, transaction JDBC chỉ bảo vệ các thao tác nằm trong transaction và cùng nguồn dữ liệu; nó không tự khóa mọi request đang chạy ở instance khác.
+If Redis is deployed in replication or cluster mode, understand your infrastructure's consistency and failover semantics. An acknowledged deletion on the primary does not necessarily mean every replica or secondary cache saw the change at the exact same instant. Similarly, a JDBC transaction only protects operations inside that transaction on the same datasource; it does not automatically lock requests running on other instances.
 
-Không nên dùng `synchronized` trên controller hoặc service singleton để bảo vệ phiên trong hệ thống nhiều instance. Khóa đó chỉ có tác dụng trong một JVM. Nếu cần khóa phân tán, phải có thời hạn, cơ chế gia hạn phù hợp, xử lý chủ sở hữu khóa bị chết và fencing để tránh chủ khóa cũ tiếp tục ghi sau khi khóa đã hết hạn.
+Do not use `synchronized` on singleton controllers or services to protect sessions in multi-instance systems. That lock only works within a single JVM. If distributed locking is needed, ensure it has a lease duration, proper renewal, handling for dead lock-holders, and fencing to prevent an expired lock-holder from continuing to write.
 
-## 12. Quan sát và chẩn đoán
+## 12. Observability and Diagnostics
 
-Nên theo dõi các chỉ số:
+Monitor these metrics:
 
-- Số phiên tạo mới, hết hạn, logout và thu hồi.
-- Số request bị từ chối vì session không còn hiệu lực.
-- Số lần truy cập session gặp `IllegalStateException`.
-- Số lần ghi session thất bại hoặc phát hiện xung đột cập nhật.
-- Thời gian request và số request còn chạy khi session hết hạn.
-- Độ trễ đọc, ghi và xóa session tại Redis/JDBC.
+- Counts of created, expired, logged-out, and revoked sessions.
+- Requests rejected because the session is no longer valid.
+- Session accesses encountering `IllegalStateException`.
+- Failed session writes or detected update conflicts.
+- Request durations and requests still running when sessions expire.
+- Read, write, and delete latency at Redis/JDBC.
 
-Khi điều tra, ghi correlation ID của request, instance xử lý, loại sự kiện và một định danh session đã được băm. Tránh ghi session ID nguyên vẹn, cookie, access token hoặc dữ liệu thuộc tính. Cần phân biệt rõ sự kiện `expired`, `deleted`, `logout` và `request rejected` để tránh hiểu nhầm rằng mọi session bị xóa đều do timeout.
+When investigating, log the request correlation ID, handling instance, event type, and a hashed session identifier. Avoid logging raw session IDs, cookies, access tokens, or attribute values. Clearly distinguish `expired`, `deleted`, `logout`, and `request rejected` events so operators do not assume every removed session resulted from a timeout.
 
-## 13. Các lỗi thường gặp
+## 13. Common Issues
 
-| Triệu chứng | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible Cause | Resolution |
 |---|---|---|
-| Logout trả thành công nhưng một request đang chạy vẫn cập nhật dữ liệu | Request đã xác thực trước khi phiên bị thu hồi | Kiểm tra lại quyền ở ranh giới nghiệp vụ; dùng transaction/fencing nếu cần bảo đảm mạnh |
-| Session xuất hiện lại sau khi logout | Request cũ ghi snapshot session sau thao tác xóa | Kiểm thử race với repository thực tế; ngăn stale write hoặc dùng trạng thái thu hồi độc lập |
-| Request dài báo lỗi khi truy cập session | Phiên bị invalidated hoặc dữ liệu session không còn hợp lệ | Không tiếp tục dùng session; kết thúc request hoặc xử lý nhánh yêu cầu xác thực lại |
-| Listener hết hạn chạy nhưng request vẫn hoàn tất | Sự kiện vòng đời không phải cơ chế hủy request | Dùng kiểm tra đồng bộ tại điểm bảo vệ và cancellation riêng nếu cần |
-| Instance A nhận logout chậm hơn instance B | Cache, replication hoặc nguồn trạng thái chưa nhất quán | Xác định mức consistency, giảm cache stale và kiểm tra nguồn revocation dùng chung |
-| Job nền lỗi sau khi request kết thúc | Job giữ tham chiếu đến request/session hoặc giả định session còn sống | Truyền job context tối thiểu và kiểm tra quyền theo chính sách job |
+| Logout returns success yet a running request still updates data | Request was authenticated before session revocation | Re-check authorization at the business boundary; use transactions/fencing if strong guarantees are needed |
+| Session reappears after logout | Old request wrote a session snapshot after deletion | Test races against real repository; prevent stale writes or use independent revocation state |
+| Long request throws error accessing session | Session was invalidated or session data is no longer valid | Stop using the session; end the request or route to re-authentication branch |
+| Expiration listener runs yet request still completes | Lifecycle events are not request cancellation mechanisms | Use synchronous checks at protected points and dedicated cancellation if needed |
+| Instance A observes logout slower than Instance B | Cache, replication, or state source inconsistency | Define consistency requirements, reduce stale caching, and check shared revocation source |
+| Background job fails after request ends | Job holds a reference to request/session or assumes session stays alive | Pass minimal job context and check permissions per job policy |
 
-## 14. Checklist thiết kế
+## 14. Design Checklist
 
-- [ ] Đã xác định request đang chạy có được phép hoàn tất sau logout hay không.
-- [ ] Đã phân biệt timeout do inactivity và thu hồi chủ động.
-- [ ] Không giả định xóa session tự động dừng request hoặc job đang chạy.
-- [ ] Không truy cập đối tượng `HttpSession` sau khi gọi `invalidate()`.
-- [ ] Các thao tác nhạy cảm kiểm tra lại trạng thái tài khoản/quyền ở ranh giới nghiệp vụ.
-- [ ] Nếu yêu cầu thu hồi thắng mọi cập nhật, có transaction, khóa hoặc fencing phù hợp.
-- [ ] Không dùng listener bất đồng bộ làm cơ chế bảo vệ duy nhất.
-- [ ] Request async/job nền không giữ `HttpSession` hoặc request object.
-- [ ] Integration test bao gồm race giữa đọc, ghi, logout và hết hạn.
-- [ ] Metric và log phân biệt được expired, deleted, logout và request bị từ chối.
+- [ ] Decided whether in-flight requests are allowed to complete after logout.
+- [ ] Distinguished inactivity timeout from active revocation.
+- [ ] Not assuming session deletion automatically halts running requests or jobs.
+- [ ] No accesses to `HttpSession` after calling `invalidate()`.
+- [ ] Sensitive operations re-check account/permission status at the business boundary.
+- [ ] Appropriate transactions, locks, or fencing exist if revocation must override all updates.
+- [ ] Asynchronous listeners are not used as the sole protection mechanism.
+- [ ] Async requests/background jobs do not retain `HttpSession` or request objects.
+- [ ] Integration tests cover races between reads, writes, logout, and expiration.
+- [ ] Metrics and logs distinguish expired, deleted, logout, and rejected requests.
 
-Trong Spring Session, hết hạn hoặc thu hồi phiên ngăn các request sau sử dụng phiên cũ sau khi repository đã xử lý thay đổi. Request đã bắt đầu có thể vẫn tiếp tục với trạng thái đã đọc, và thao tác lưu cuối request có thể cạnh tranh với việc xóa phiên. Hãy xác định rõ chính sách cho request đang chạy, kiểm tra lại quyền trước thao tác nhạy cảm và kiểm thử race condition trên repository dùng chung để bảo vệ dữ liệu khi ứng dụng vận hành nhiều instance.
+In Spring Session, session expiration or revocation prevents subsequent requests from using the old session once the repository processes the change. Already-started requests may continue with previously read state, and end-of-request saves can compete with session deletion. Define a clear policy for in-flight requests, re-check authorization before sensitive operations, and test race conditions on your shared repository to protect data when operating multiple instances.

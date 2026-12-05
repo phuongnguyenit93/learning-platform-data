@@ -1,70 +1,70 @@
-# Xử lý kết nối ngắt và khả năng tiếp tục luồng khi được hỗ trợ
+# Handling Dropped Connections and Stream Resumption When Supported
 
-## 1. Bài toán khi MCP Server chạy qua HTTP
+## 1. The Problem When Running an MCP Server over HTTP
 
-Một trợ lý AI sử dụng **Spring AI MCP** có thể gọi MCP Server qua HTTP để tra cứu dữ liệu, tìm tài nguyên hoặc thực hiện thao tác nghiệp vụ. Với một tool chạy nhanh, client gửi request và nhận kết quả ngay. Nhưng nếu một thao tác kéo dài, server trả dữ liệu qua **Server-Sent Events (SSE)** hoặc mạng không ổn định, kết nối có thể bị đóng trước khi client nhận phản hồi cuối.
+An AI assistant using **Spring AI MCP** can call an MCP Server over HTTP to look up data, fetch resources, or run business operations. For a fast tool, the client sends a request and gets the result immediately. However, if an operation takes a long time, the server streams results over **Server-Sent Events (SSE)**, or the network is unstable, the connection may close before the client receives the final response.
 
-Ví dụ, ứng dụng `support-assistant` gọi tool `generate_report` trên `reports-mcp-server`. Server đã xử lý phần lớn báo cáo, nhưng reverse proxy đóng kết nối SSE vì timeout. Client chỉ thấy một lỗi mạng. Điều đó **không chứng minh** tool chưa chạy, chưa hoàn thành hoặc đã bị hủy. Nếu client tự gửi lại tool ghi dữ liệu, hệ thống có thể tạo hai báo cáo hoặc thực hiện trùng một giao dịch.
+For example, the `support-assistant` application calls the `generate_report` tool on `reports-mcp-server`. The server has already generated most of the report, yet a reverse proxy closes the SSE connection due to a timeout. The client sees only a network error. That **does not prove** the tool never ran, failed to finish, or was canceled. If the client automatically resends a write tool, the system might create two reports or duplicate a transaction.
 
-Trong chương **Triển khai MCP Server qua HTTP**, bài học này đi sâu vào hai câu hỏi:
+In the **Deploying an MCP Server over HTTP** chapter, this lesson examines two questions:
 
-1. Ứng dụng Spring phải phát hiện và xử lý mất kết nối, timeout hoặc session hết hạn thế nào?
-2. Khi MCP Server và SDK hỗ trợ, client có thể **tiếp tục luồng SSE (resumption)** ra sao để nhận những sự kiện đã bỏ lỡ?
+1. How should a Spring application detect and handle dropped connections, timeouts, or expired sessions?
+2. When supported by the MCP Server and SDK, how can the client perform **SSE stream resumption** to recover missed events?
 
-Sau bài học, bạn sẽ có thể phân biệt **kết nối HTTP**, **session MCP**, **luồng SSE**, **lời gọi JSON-RPC** và **trạng thái nghiệp vụ**; thiết kế chính sách reconnect/retry; mô tả cách lưu và phát lại SSE event an toàn; kiểm thử tích hợp MCP Server/Client của Spring AI, kể cả khi sử dụng tools, resources và prompts qua cùng hợp đồng MCP.
+After this lesson, you will be able to distinguish **HTTP connections**, **MCP sessions**, **SSE streams**, **JSON-RPC calls**, and **business state**; design reconnect/retry policies; describe how to store and replay SSE events safely; and write integration tests for Spring AI MCP Server/Client, including when using tools, resources, and prompts under the same MCP contract.
 
-## 2. Phân biệt năm tầng trạng thái khi kết nối bị ngắt
+## 2. Distinguish Five State Layers When a Connection Drops
 
 ```mermaid
 flowchart TD
-    U[Người dùng yêu cầu tác vụ] --> A[Spring AI ChatClient / MCP Host]
+    U[User requests task] --> A[Spring AI ChatClient / MCP Host]
     A --> C[MCP Client]
     C -->|HTTP POST tools/call| S[MCP Server]
-    S --> B[Spring Service nghiệp vụ]
+    S --> B[Business Spring Service]
     B --> D[(Database / Job Store)]
-    S -->|JSON hoặc SSE| C
-    X{Kết nối HTTP bị ngắt} -.-> C
+    S -->|JSON or SSE| C
+    X{HTTP connection dropped} -.-> C
     X -.-> S
-    C --> R{Có thể xác minh kết quả?}
-    R -->|Resume được| E[GET với Last-Event-ID]
+    C --> R{Can outcome be verified?}
+    R -->|Resumable| E[GET with Last-Event-ID]
     E --> S
-    R -->|Không resume được| Q[Tra cứu trạng thái nghiệp vụ]
+    R -->|Not resumable| Q[Query business status]
     Q --> B
 ```
 
-| Tầng | Định danh hoặc tín hiệu | Khi mất kết nối, điều gì còn có thể tồn tại? |
+| Layer | Identifier or Signal | When Connection Drops, What May Still Exist? |
 |---|---|---|
-| HTTP request/connection | HTTP status, socket, timeout | Kết nối có thể chết trong khi server vẫn xử lý hoặc đã ghi dữ liệu |
-| SSE stream | Các event `id:`, `data:`; `Last-Event-ID` | Dòng truyền bị cắt; có thể phát lại event nếu server triển khai lưu và resume |
-| MCP session | `Mcp-Session-Id` nếu server cấp | Session có thể còn hiệu lực dù một HTTP request đã kết thúc; cũng có thể đã hết hạn |
-| JSON-RPC request | Trường `id` trong JSON-RPC, ví dụ `id: 42` | Tool call đã được gửi có thể còn đang chạy; client có thể chưa nhận response |
-| Giao dịch nghiệp vụ | `operationId`, trạng thái job, idempotency key | Nghiệp vụ có thể chưa chạy, đang chạy hoặc đã hoàn thành độc lập với HTTP |
+| HTTP request/connection | HTTP status, socket, timeout | The connection may die while the server is still processing or has already written data |
+| SSE stream | Events `id:`, `data:`; `Last-Event-ID` | Transmission was cut; events can be replayed if the server implements storage and resume |
+| MCP session | `Mcp-Session-Id` if issued by server | Session may remain valid even though an HTTP request ended; or it may have expired |
+| JSON-RPC request | `id` field in JSON-RPC, e.g., `id: 42` | Sent tool call may still be running; client may have missed the response |
+| Business transaction | `operationId`, job status, idempotency key | Business work may not have started, be running, or have completed independently of HTTP |
 
-**Nguyên tắc vận hành:** một lần đọc SSE thất bại chỉ cho biết kết nối truyền thông bị gián đoạn. Muốn kết luận kết quả nghiệp vụ, cần có phản hồi JSON-RPC cuối được xác minh hoặc tra cứu trạng thái ở hệ thống nghiệp vụ.
+**Operational principle:** a failed SSE read only indicates the transport connection was interrupted. To determine the business outcome, you need a verified final JSON-RPC response or a status query against the business system.
 
-### 2.1. Các dạng đứt kết nối cần nhận diện
+### 2.1. Disconnect Scenarios to Recognize
 
-- **Trước khi gửi request:** không tạo được TCP/TLS connection, DNS sai hoặc server chưa chạy. Thường chưa có bằng chứng server nhận tool call.
-- **Sau khi gửi request nhưng trước khi có response:** client timeout hoặc proxy trả `502`/`504`. Không biết server đã xử lý đến đâu.
-- **Đang nhận SSE:** client đã có một số event nhưng chưa thấy JSON-RPC response tương ứng. Chỉ có thể khôi phục qua cơ chế resume nếu phía server hỗ trợ.
-- **Sau khi nhận phản hồi cuối:** thao tác được xác nhận ở cấp MCP; connection đóng sau đó không nên bị hiểu thành thất bại của tool vừa hoàn thành.
-- **Session bị xóa hoặc hết hạn:** request mới không thuộc session hợp lệ. Thường cần khởi tạo lại và khám phá capability; không nên mù quáng gửi lại các tool đang ở trạng thái chưa rõ.
-- **Server process restart:** kết nối chắc chắn mất; khả năng tiếp tục còn phụ thuộc state/session/event store có được duy trì sau restart hay không.
+- **Before sending the request:** TCP/TLS connection failed, DNS wrong, or server not running. Usually there is no evidence the server received the tool call.
+- **After sending the request but before receiving a response:** client timeout or proxy returns `502`/`504`. Unknown how far the server processed it.
+- **Mid-SSE stream:** client received some events, but not the final JSON-RPC response. Recoverable via resumption only if supported by the server.
+- **After receiving the final response:** operation is confirmed at the MCP level; a subsequent connection close must not be misinterpreted as a failure of the completed tool.
+- **Session deleted or expired:** new requests no longer belong to a valid session. Typically requires re-initialization and capability discovery; never blindly resend tools whose status is unknown.
+- **Server process restart:** connections are certainly lost; whether resumption works depends on whether state/session/event stores survive restarts.
 
-## 3. Nền tảng Streamable HTTP và SSE
+## 3. Streamable HTTP and SSE Fundamentals
 
-### 3.1. Một lời gọi tool có thể trả JSON hoặc SSE
+### 3.1. A Tool Call May Return JSON or SSE
 
-Với **Streamable HTTP**, MCP Client gửi JSON-RPC message qua **HTTP POST** tới MCP endpoint. Khi một JSON-RPC request cần response, server có thể trả `application/json` với một JSON-RPC response hoặc `text/event-stream` với các SSE event chứa thông điệp JSON-RPC. JSON-RPC notification từ client thường được xác nhận bằng HTTP `202 Accepted` không có body.
+With **Streamable HTTP**, the MCP Client sends JSON-RPC messages via **HTTP POST** to the MCP endpoint. When a JSON-RPC request requires a response, the server can return `application/json` with a single JSON-RPC response or `text/event-stream` with SSE events carrying JSON-RPC messages. Client-sent JSON-RPC notifications are typically acknowledged with an empty-body HTTP `202 Accepted`.
 
 ```mermaid
 sequenceDiagram
     participant C as MCP Client
     participant S as MCP HTTP Server
     C->>S: POST /mcp (tools/call id=42)
-    alt Phản hồi thường
+    alt Normal response
         S-->>C: 200 application/json, response id=42
-    else Phản hồi dạng SSE
+    else SSE response
         S-->>C: 200 text/event-stream
         S-->>C: SSE event 1
         S-->>C: SSE event 2
@@ -72,17 +72,17 @@ sequenceDiagram
     end
 ```
 
-SSE trong MCP truyền **thông điệp JSON-RPC**, không phải token của mô hình ngôn ngữ. Một `ChatClient` có thể stream văn bản từ LLM đến giao diện người dùng, nhưng đó là một luồng riêng với SSE giữa MCP Client và MCP Server.
+SSE in MCP carries **JSON-RPC messages**, not language model tokens. A `ChatClient` may stream LLM text to a UI, but that is a separate stream from SSE between the MCP Client and MCP Server.
 
-### 3.2. GET SSE là khả năng tùy chọn
+### 3.2. GET SSE Is an Optional Capability
 
-MCP Server có thể hỗ trợ **HTTP GET** tới cùng MCP endpoint để client mở luồng SSE nhận thông điệp chủ động từ server. Nếu server không hỗ trợ GET stream, việc trả `405 Method Not Allowed` là bình thường; tool call qua POST vẫn có thể dùng tốt.
+An MCP Server may support **HTTP GET** on the same MCP endpoint so the client can open an SSE stream for server-initiated messages. If the server does not support GET streams, returning `405 Method Not Allowed` is normal; POST tool calls can still work fine.
 
-Trong thiết kế hỗ trợ **resumption**, client có thể thực hiện **GET kèm `Last-Event-ID`** để yêu cầu server phát lại các event sau một mốc đã nhận. Điều này cần **cơ chế lưu và khôi phục event** phía server; chỉ bật HTTP hoặc chỉ trả SSE chưa đủ.
+In designs supporting **resumption**, the client can issue **GET with `Last-Event-ID`** to ask the server to replay events after a previously received checkpoint. This requires a **server-side event storage and recovery mechanism**; merely enabling HTTP or returning SSE is insufficient.
 
-### 3.3. Ví dụ SSE có event ID
+### 3.3. Example of SSE with Event IDs
 
-Một phản hồi streaming minh họa của lời gọi `tools/call`:
+An illustrative streaming response to a `tools/call` request:
 
 ```http
 HTTP/1.1 200 OK
@@ -96,163 +96,163 @@ id: run-42-002
 data: {"jsonrpc":"2.0","method":"notifications/progress","params":{"progressToken":"job-42","progress":75,"total":100}}
 
 id: run-42-003
-data: {"jsonrpc":"2.0","id":42,"result":{"content":[{"type":"text","text":"Báo cáo đã sẵn sàng"}],"isError":false}}
+data: {"jsonrpc":"2.0","id":42,"result":{"content":[{"type":"text","text":"Report is ready"}],"isError":false}}
 
 ```
 
-Đây là **ví dụ về định dạng**. Progress notification chỉ hợp lệ khi client đã đề nghị/cung cấp token tiến độ và các capability liên quan cho phép. Không phải server Spring AI nào cũng phát progress, gắn `id:` hoặc hỗ trợ khôi phục luồng. Event ID ở đây là chuỗi minh họa do server tạo; không được nhầm với JSON-RPC `id=42`.
+This is a **format example**. Progress notifications are valid only when the client proposed/supplied a progress token and relevant capabilities allow them. Not every Spring AI server emits progress events, attaches `id:`, or supports stream resumption. The event ID here is an illustrative server-generated string; do not confuse it with JSON-RPC `id=42`.
 
-Giả sử client đã xử lý và lưu `run-42-001`, nhưng kết nối đứt trước khi nhận `run-42-002`. Khi khả năng resume được triển khai, yêu cầu nối lại có thể có dạng:
+Suppose the client processed and saved `run-42-001`, then the connection dropped before receiving `run-42-002`. When resumption is implemented, the reconnect request may look like:
 
 ```http
 GET /mcp HTTP/1.1
 Host: localhost:8081
 Accept: text/event-stream
 Last-Event-ID: run-42-001
-Mcp-Session-Id: <session-id-neu-server-cap>
-MCP-Protocol-Version: <protocol-version-da-thuong-luong>
-Authorization: Bearer <token-neu-can>
+Mcp-Session-Id: <session-id-if-issued-by-server>
+MCP-Protocol-Version: <negotiated-protocol-version>
+Authorization: Bearer <token-if-required>
 ```
 
-Server xác định session/luồng của client, kiểm tra quyền, tìm event còn lưu và có thể phát lại các event sau mốc `run-42-001`. Nếu event `run-42-003` (response cuối) cũng đã lưu, client có thể nhận response mà **không gọi lại** `tools/call`.
+The server identifies the client's session/stream, validates permissions, locates stored events, and can replay events after `run-42-001`. If event `run-42-003` (the final response) is also stored, the client can receive the response **without re-invoking** `tools/call`.
 
-## 4. Resumption hoạt động như thế nào?
+## 4. How Does Resumption Work?
 
-### 4.1. Điều kiện để có thể tiếp tục luồng
+### 4.1. Conditions for Resuming a Stream
 
-Theo mô hình Streamable HTTP, **resumption là khả năng tùy chọn**, không phải lời hứa mặc định của MCP. Cần thỏa mãn đồng thời các điều kiện thực tế sau:
+In the Streamable HTTP model, **resumption is an optional capability**, not a default MCP guarantee. All of the following practical conditions must hold:
 
-1. Server sử dụng SSE và gắn **event ID** cho các event cần khôi phục.
-2. Server lưu trữ các event cùng thông tin liên kết session/stream, có chính sách dung lượng và thời gian lưu phù hợp.
-3. Server hỗ trợ truy vấn phát lại theo `Last-Event-ID` ở request GET khi tiếp tục luồng.
-4. Client ghi nhận ID của **event đã xử lý an toàn**, khởi tạo lại kết nối với đúng MCP endpoint/session và phiên bản protocol.
-5. Session và quyền truy cập còn hợp lệ; các event được phát lại chỉ thuộc đúng luồng, session và người dùng được phép nhận.
-6. Client và server/SDK có hỗ trợ tương thích; nếu SDK không cung cấp hook hoặc cơ chế resumption, không nên cho rằng chỉ thêm một header sẽ làm tính năng hoạt động.
+1. The server uses SSE and attaches **event IDs** to events that may need recovery.
+2. The server stores events along with session/stream associations, governed by appropriate capacity and retention policies.
+3. The server supports replay queries by `Last-Event-ID` on GET requests when resuming a stream.
+4. The client persists the ID of the **last safely processed event** and reconnects to the right MCP endpoint/session and protocol version.
+5. The session and access permissions remain valid; replayed events must belong strictly to the stream, session, and authorized user.
+6. Both client and server/SDK provide compatible support; if the SDK lacks resumption hooks or mechanisms, never assume simply adding a header will make it work.
 
-Một GET SSE dùng để nhận thông điệp chủ động **không tự động đồng nghĩa** với khả năng phát lại một POST stream cũ. Khi triển khai, cần thử đúng kịch bản ngắt một POST SSE rồi nối lại theo SDK đang sử dụng.
+Supporting GET SSE for proactive server notifications **does not automatically imply** replaying an old POST stream. During implementation, specifically test disconnecting a POST SSE stream and reconnecting using the SDK in use.
 
-### 4.2. Lưu ý về phạm vi event ID
+### 4.2. Notes on Event ID Scope
 
-Event ID nên được tạo sao cho không đụng nhau giữa các luồng có thể phát lại trong cùng session. Một server phải đảm bảo **không phát lại thông điệp của stream khác** chỉ vì client gửi một ID bất kỳ. Khi có nhiều replica, kho event cần có cách định tuyến hoặc lưu trữ dùng chung; nếu chỉ lưu event trong RAM của một pod rồi load balancer chuyển client sang pod khác, resumption có thể thất bại.
+Event IDs should be generated so they do not collide across resumable streams within the same session. A server must guarantee **it never replays messages from another stream** just because a client sends an arbitrary ID. With multiple replicas, the event store needs routing or shared storage; if events live only in one pod's RAM and the load balancer routes the client to another pod, resumption will fail.
 
-| Loại ID | Công dụng | Có dùng để resume SSE? |
+| ID Type | Purpose | Used to Resume SSE? |
 |---|---|---|
-| `id` trong JSON-RPC request | Tương quan request/response | Không; cùng một request ID không định vị event bị bỏ lỡ |
-| SSE `id:` | Đánh dấu một event trên stream | Có, khi được server lưu và hỗ trợ `Last-Event-ID` |
-| `Mcp-Session-Id` | Nhận diện phiên MCP do server cấp | Là thông tin ngữ cảnh; bản thân nó không là mốc resume |
-| `operationId` | Theo dõi tác vụ ở service nghiệp vụ | Dùng để tra cứu trạng thái job/giao dịch, không là SSE offset |
-| Idempotency key | Chống thực thi trùng thao tác ghi | Không thay thế SSE event ID |
+| `id` in JSON-RPC request | Correlate request/response | No; the same request ID does not locate missed events |
+| SSE `id:` | Mark an event on a stream | Yes, when stored by the server and `Last-Event-ID` is supported |
+| `Mcp-Session-Id` | Identify server-issued MCP session | Context metadata; not a resume cursor by itself |
+| `operationId` | Track work in a business service | Used to query job/transaction status, not an SSE offset |
+| Idempotency key | Prevent duplicate write execution | Does not replace SSE event IDs |
 
-### 4.3. Luồng khôi phục có điều kiện
+### 4.3. Conditional Recovery Flow
 
 ```mermaid
 flowchart TD
-    A[Nhận SSE event và lưu event ID cuối đã xử lý] --> B{Luồng SSE kết thúc bất thường?}
-    B -->|Không| Z[Hoàn tất khi có response phù hợp]
-    B -->|Có| C{Đã nhận JSON-RPC response cuối?}
-    C -->|Có| Z
-    C -->|Chưa| D{Server/SDK hỗ trợ resumption?}
-    D -->|Có| E[Kiểm tra session còn hiệu lực và kết nối lại]
+    A[Receive SSE event and save last processed event ID] --> B{Did SSE stream end abnormally?}
+    B -->|No| Z[Complete on valid response]
+    B -->|Yes| C{Received final JSON-RPC response?}
+    C -->|Yes| Z
+    C -->|No| D{Do Server/SDK support resumption?}
+    D -->|Yes| E[Verify session validity and reconnect]
     E --> F[GET + Last-Event-ID]
-    F --> G{Phát lại thành công?}
-    G -->|Có| H[Khử trùng lặp event, nhận response cuối]
+    F --> G{Replay succeeded?}
+    G -->|Yes| H[Deduplicate events, receive final response]
     H --> Z
-    G -->|Không| I[Truy vấn trạng thái nghiệp vụ / báo chưa rõ]
-    D -->|Không| I
-    I --> J{Tool có thể retry an toàn?}
-    J -->|Đọc và retry có giới hạn| K[Gọi lại theo chính sách]
-    J -->|Ghi hoặc chưa rõ trạng thái| L[Đối soát, dùng operation ID/idempotency]
+    G -->|No| I[Query business status / report uncertain]
+    D -->|No| I
+    I --> J{Is tool safe to retry?}
+    J -->|Read-only with bounded retry| K[Retry per policy]
+    J -->|Write or unknown status| L[Reconcile using operation ID/idempotency]
 ```
 
-Khi chưa nhận JSON-RPC response cuối, client không nên phát thông báo “thực hiện thất bại” chỉ dựa trên sự kiện mất kết nối. Mức độ không chắc chắn cần được hiển thị rõ cho ứng dụng hoặc người dùng.
+Before receiving the final JSON-RPC response, the client should not announce “execution failed” solely because the connection dropped. Uncertainty must be surfaced clearly to the application or user.
 
-### 4.4. Phát lại có thể giao trùng sự kiện
+### 4.4. Replay Can Deliver Duplicate Events
 
-Sau reconnect, client có thể nhận lại một event mà nó vừa xử lý trước lúc mất mạng (chẳng hạn ACK nội bộ chưa kịp lưu). Vì vậy phía nhận nên lưu mốc **sự kiện đã xử lý**, so sánh event ID và thiết kế xử lý event idempotent khi cần. Đồng thời, không được áp một event ID của session A cho session B hoặc lấy SSE event từ tool call khác làm response của request hiện tại.
+After reconnecting, a client may receive an event it had just processed before the network drop (e.g., an internal checkpoint hadn't been flushed yet). Therefore, the receiver should persist the **last processed event**, compare event IDs, and handle events idempotently where needed. Likewise, never apply an event ID from session A to session B, nor treat an SSE event from another tool call as the response to the current request.
 
-MCP resumption hướng đến **khôi phục thông điệp truyền tải**; nó không tạo ra bảo đảm exactly-once cho hành động kinh doanh. Một sự kiện kết quả được phát lại không có nghĩa service phải chạy nghiệp vụ thêm một lần.
+MCP resumption aims at **transport message recovery**; it does not create an exactly-once guarantee for business actions. A replayed result event does not mean the service should execute the business action again.
 
-## 5. Thiết kế MCP HTTP Server có khả năng chống lỗi
+## 5. Designing a Fault-Tolerant HTTP MCP Server
 
-### 5.1. Phân tách transport, session và nghiệp vụ
+### 5.1. Separating Transport, Sessions, and Business Logic
 
 ```mermaid
 flowchart LR
     C[MCP Client] <-->|POST / GET SSE| H[Spring HTTP Transport]
     H <--> S[Session Manager]
-    H <--> E[Event Store tùy chọn]
+    H <--> E[Optional Event Store]
     H --> M[MCP Tool Handler]
     M --> W[Spring Service]
     W <--> J[(Job Store / DB)]
-    E <--> P[(Bộ nhớ có TTL / Redis / DB)]
+    E <--> P[(TTL Memory / Redis / DB)]
 ```
 
-**Transport:** tiếp nhận POST, duy trì kết nối SSE và xử lý đóng kết nối; không nên là nơi quyết định một đơn hàng đã hoàn tất hay chưa.
+**Transport:** accepts POSTs, maintains SSE connections, and handles disconnects; it should never be the authority deciding whether an order has completed.
 
-**Session manager:** quản lý session do server cấp, thời gian sống, quyền truy cập và quan hệ giữa phiên với các HTTP request. Session có thể còn sống trong khi một stream bị cắt; mỗi phiên bản SDK có chính sách riêng.
+**Session manager:** manages server-issued sessions, lifetimes, access control, and relationships between sessions and HTTP requests. A session may stay alive after a stream drops; each SDK version has its own policy.
 
-**Event store (nếu hỗ trợ resume):** lưu thông điệp cần phát lại, khóa truy xuất theo session/stream và event ID. Có giới hạn TTL, số lượng event, dung lượng và cơ chế dọn dẹp khi session hết hạn. Không nên lưu vĩnh viễn toàn bộ payload chứa dữ liệu nhạy cảm.
+**Event store (if resumption is supported):** stores replayable messages keyed by session/stream and event ID. Enforce TTLs, max event counts, memory limits, and cleanup on session expiry. Never persist full sensitive payloads indefinitely.
 
-**Service/job store:** theo dõi `PENDING`, `RUNNING`, `SUCCEEDED`, `FAILED` dựa trên trạng thái thật. Một lời gọi HTTP có thể ngắt mà công việc nền vẫn tiếp tục, tùy cách ứng dụng thiết kế và cơ chế hủy của SDK.
+**Service/job store:** tracks `PENDING`, `RUNNING`, `SUCCEEDED`, and `FAILED` from actual state. An HTTP call may drop while background work continues, depending on application design and SDK cancellation behavior.
 
-### 5.2. Gợi ý thiết kế kho event
+### 5.2. Event Store Design Sketch
 
-Mô hình dữ liệu **minh họa ở cấp thiết kế**, không phải một API `EventStore` cụ thể có sẵn trong tất cả phiên bản Spring AI:
+**Design-level data model** for illustration, not a built-in `EventStore` API guaranteed across all Spring AI versions:
 
 ```text
 StoredMcpEvent
-  sessionId       định danh session, nếu có
-  streamId        định danh luồng gốc
-  eventId         ID duy nhất trong phạm vi yêu cầu của transport
-  sequence        thứ tự sự kiện trong luồng
-  jsonRpcPayload  nội dung JSON-RPC đã gửi
-  createdAt       thời điểm lưu
-  expiresAt       thời điểm hết hạn
-  ownerKey        thông tin liên kết quyền người nhận
+  sessionId       session identifier, if any
+  streamId        original stream identifier
+  eventId         unique ID within transport scope
+  sequence        event order within stream
+  jsonRpcPayload  sent JSON-RPC payload
+  createdAt       creation timestamp
+  expiresAt       expiration timestamp
+  ownerKey        recipient authorization binding info
 ```
 
-Luồng ghi và phát lại đề xuất:
+Recommended write and replay flow:
 
-1. Tạo event ID và lưu nội dung trước hoặc cùng thời điểm phát ra stream, với cơ chế nhất quán phù hợp.
-2. Ghi nhận mối liên kết giữa event, session, stream và danh tính đã xác thực.
-3. Khi có GET kèm `Last-Event-ID`, kiểm tra phiên và quyền trước khi truy vấn event.
-4. Xác định đúng luồng gốc rồi phát **những event sau mốc đã nhận** theo thứ tự.
-5. Nếu event đã hết TTL, session không hợp lệ hoặc server không hỗ trợ resume, trả trạng thái/lỗi rõ ràng theo SDK thay vì trả dữ liệu sai luồng.
-6. Xóa hoặc hết hạn event theo chính sách retention; ghi số lượng event phát lại để theo dõi lỗi vận hành.
+1. Generate the event ID and persist the payload before or atomically with emitting to the stream, using an appropriate consistency mechanism.
+2. Record the binding between event, session, stream, and authenticated identity.
+3. On GET with `Last-Event-ID`, verify session and permissions before querying events.
+4. Locate the exact original stream and emit **events after the received cursor** in order.
+5. If events have expired, the session is invalid, or the server lacks resume support, return a clear SDK-compliant status/error rather than leaking data from the wrong stream.
+6. Evict or expire events per retention policy; track replay counts to monitor operational errors.
 
-Để tránh mất dữ liệu nhạy cảm, có thể chỉ lưu nội dung tối thiểu cần phục hồi. Mặt khác, chỉ lưu event ID mà bỏ payload thì thường **không đủ** để phát lại response; lựa chọn này phải được cân nhắc từ mục tiêu khôi phục thực tế.
+To limit sensitive exposure, store only the minimum payload required for recovery. Conversely, storing event IDs without payloads is generally **insufficient** to replay a response; weigh this against your actual recovery goals.
 
-### 5.3. Không mặc định công việc nền vẫn chạy sau disconnect
+### 5.3. Do Not Assume Background Work Continues After Disconnect
 
-Server có thể hủy xử lý khi client ngắt kết nối, giữ tác vụ tiếp tục chạy hoặc tách tác vụ thành job riêng. Hành vi phụ thuộc SDK, Reactor/Servlet stack, cơ chế cancellation, timeout và việc ứng dụng có chuyển tác vụ sang worker queue hay không. Với công việc dài, nên quản lý bằng một `operationId` có thể tra cứu thay vì dựa vào HTTP connection sống mãi.
+The server may cancel processing when a client disconnects, let the task run to completion, or offload the task to a separate job. Behavior depends on the SDK, Reactor/Servlet stack, cancellation hooks, timeouts, and whether the app dispatches work to a worker queue. For long-running tasks, manage them with a queryable `operationId` instead of relying on an HTTP connection staying open forever.
 
-Thiết kế một quy trình lập báo cáo thường gồm hai tool:
+A report-generation workflow typically splits into two tools:
 
-| Tool | Tính chất | Kết quả tối thiểu |
+| Tool | Nature | Minimum Output |
 |---|---|---|
-| `start_report` | Khởi tạo job, có idempotency key và quyền thao tác | `operationId`, trạng thái `QUEUED` hoặc `RUNNING` |
-| `get_report_status` | Chỉ đọc trạng thái job | `operationId`, `status`, `resultUri` nếu hoàn tất |
+| `start_report` | Initiates job, uses idempotency key and permissions | `operationId`, status `QUEUED` or `RUNNING` |
+| `get_report_status` | Read-only job status check | `operationId`, `status`, `resultUri` if finished |
 
-Khi stream mất hoặc không thể resume, client hỏi `get_report_status` thay vì tự gọi `start_report` lần nữa. Nếu server chưa hỗ trợ resumption, mẫu job/status vẫn giải quyết tốt nhu cầu đối soát nghiệp vụ.
+When a stream drops or cannot resume, the client queries `get_report_status` instead of blindly calling `start_report` again. Even when a server does not support resumption, the job/status pattern cleanly solves business reconciliation.
 
-## 6. Ví dụ Spring AI MCP HTTP Server và Client
+## 6. Spring AI MCP HTTP Server and Client Examples
 
-### 6.1. Chọn dependency và phiên bản
+### 6.1. Choosing Dependencies and Versions
 
-Đối với ứng dụng Spring Boot, các starter trong nhánh Spring AI có MCP thường gồm:
+For Spring Boot applications, starters in MCP-enabled Spring AI releases typically include:
 
-| Vai trò | Dependency tham khảo | Ghi chú |
+| Role | Reference Dependency | Notes |
 |---|---|---|
-| MCP Server qua Spring MVC | `org.springframework.ai:spring-ai-starter-mcp-server-webmvc` | Servlet/web MVC, cấu hình transport HTTP phù hợp |
-| MCP Server qua WebFlux | `org.springframework.ai:spring-ai-starter-mcp-server-webflux` | Reactive HTTP stack |
-| MCP Client | `org.springframework.ai:spring-ai-starter-mcp-client` | Kết nối MCP Server |
-| Ứng dụng hội thoại | Starter mô hình tương ứng | Cho `ChatClient` gọi LLM và sử dụng tool |
+| MCP Server via Spring MVC | `org.springframework.ai:spring-ai-starter-mcp-server-webmvc` | Servlet/Web MVC, appropriate HTTP transport config |
+| MCP Server via WebFlux | `org.springframework.ai:spring-ai-starter-mcp-server-webflux` | Reactive HTTP stack |
+| MCP Client | `org.springframework.ai:spring-ai-starter-mcp-client` | Connects to MCP Server |
+| Conversational app | Matching model starter | Lets `ChatClient` call LLMs and use tools |
 
-Import BOM `org.springframework.ai:spring-ai-bom` theo một phiên bản Spring AI đã được xác minh tương thích với Spring Boot và JDK. **Tên starter, property và hỗ trợ stream resumption thay đổi theo bản Spring AI/MCP Java SDK**; các ví dụ cấu hình dưới đây là điểm khởi đầu cho nhánh có tính năng tương ứng. Không tự suy ra chỉ vì thấy SSE trong HTTP response là starter đã có event store và API reconnect.
+Import the `org.springframework.ai:spring-ai-bom` for a Spring AI version verified compatible with your Spring Boot and JDK versions. **Starter names, properties, and stream resumption support vary across Spring AI/MCP Java SDK versions**; the configuration snippets below are starting points for lines with matching features. Never assume that seeing SSE in an HTTP response means the starter already includes an event store and reconnect API.
 
-### 6.2. Cấu hình server Streamable HTTP
+### 6.2. Configuring a Streamable HTTP Server
 
-Với phiên bản Spring AI có thuộc tính server protocol hỗ trợ `STREAMABLE`, cấu hình tham khảo:
+For Spring AI versions whose server protocol property supports `STREAMABLE`, reference config:
 
 ```yaml
 # reports-mcp-server/application.yml
@@ -268,11 +268,11 @@ spring:
         protocol: STREAMABLE
 ```
 
-Ví dụ chỉ minh họa cách chọn **Streamable HTTP**, **chưa bật cơ chế resume**. Cần kiểm tra tài liệu phiên bản để biết server đang dùng endpoint nào (thường có dạng `/mcp`), có cấp session ID không, có hỗ trợ GET SSE và event resumption không. Nếu SDK yêu cầu đăng ký event store hoặc handler riêng, phải cấu hình theo API được tài liệu xác nhận; không nên tự bịa một property kiểu `resumption.enabled=true` rồi kỳ vọng có tác dụng.
+This example only shows selecting **Streamable HTTP**; it **does not enable resumption**. Check your version's documentation to see which endpoint the server exposes (typically `/mcp`), whether it issues session IDs, and whether GET SSE and event resumption are supported. If the SDK requires registering a custom event store or handler, configure it via documented APIs; never invent a property like `resumption.enabled=true` hoping it works.
 
-### 6.3. Tool Spring gọi service có trạng thái bền vững
+### 6.3. Spring Tool Calling a Durable Stateful Service
 
-Đối với tác vụ dễ mất kết nối, phần nghiệp vụ nên quản lý job. Đoạn sau là **mẫu Java về ranh giới thiết kế**, trong đó `ReportJobService` và các record được ứng dụng tự định nghĩa:
+For disconnect-prone tasks, business logic should manage jobs. Below is a **Java design-boundary pattern**, where `ReportJobService` and the records are defined by your application:
 
 ```java
 import org.springframework.ai.tool.annotation.Tool;
@@ -291,25 +291,25 @@ class ReportTools {
         this.jobs = jobs;
     }
 
-    @Tool(description = "Tạo hoặc truy xuất yêu cầu báo cáo theo khóa chống lặp")
+    @Tool(description = "Create or retrieve a report request by deduplication key")
     public StartReportResult start_report(
-            @ToolParam(description = "Mã yêu cầu duy nhất phía ứng dụng") String requestKey,
-            @ToolParam(description = "Mã loại báo cáo được phép tạo") String reportType) {
-        // Service kiểm tra quyền và xử lý requestKey theo nguyên tắc idempotency.
+            @ToolParam(description = "Unique application-side request key") String requestKey,
+            @ToolParam(description = "Authorized report type code") String reportType) {
+        // Service checks permissions and processes requestKey per idempotency rules.
         return jobs.startOrGetExisting(requestKey, reportType);
     }
 
-    @Tool(description = "Kiểm tra trạng thái báo cáo theo mã công việc")
+    @Tool(description = "Check report status by operation ID")
     public ReportStatusResult get_report_status(
-            @ToolParam(description = "Mã công việc do server cấp") String operationId) {
+            @ToolParam(description = "Server-issued operation ID") String operationId) {
         return jobs.findAuthorizedStatus(operationId);
     }
 }
 ```
 
-`ReportJobService` là lớp **cần tự triển khai** bằng transaction, database hoặc hàng đợi. Không đưa quyền quyết định idempotency cho LLM: `requestKey` nên do application layer tạo hoặc xác minh, gắn với actor/tenant và tham số nghiệp vụ. Nếu mô hình tự phát sinh khóa mới mỗi lần retry, cơ chế chống lặp sẽ không còn hiệu quả.
+`ReportJobService` is a class **you must implement** using transactions, a database, or a queue. Never delegate idempotency key generation to the LLM: `requestKey` should be created or validated by the application layer, bound to actor/tenant and business parameters. If the model invents a fresh key on every retry, deduplication breaks down.
 
-Đăng ký các tool cho MCP Server bằng provider:
+Register the tools with the MCP Server via a provider:
 
 ```java
 import org.springframework.ai.tool.ToolCallbackProvider;
@@ -328,11 +328,11 @@ class McpReportToolsConfiguration {
 }
 ```
 
-Những đoạn Java trên chỉ thể hiện **tool orchestration**, không chứa logic event replay ở tầng transport. API đăng ký resumption thực tế cần dựa vào MCP SDK của phiên bản đang dùng; việc tự viết tool không khiến GET `Last-Event-ID` hoạt động.
+The Java snippets above only demonstrate **tool orchestration**, not transport-level event replay logic. Actual resumption registration APIs depend on the MCP SDK in your version; writing tools alone does not make GET `Last-Event-ID` work.
 
-### 6.4. Cấu hình MCP Client
+### 6.4. Configuring the MCP Client
 
-Tại ứng dụng `support-assistant`, cấu hình kết nối theo dạng thường gặp của Spring AI:
+In the `support-assistant` application, configure the connection following common Spring AI patterns:
 
 ```yaml
 spring:
@@ -346,93 +346,93 @@ spring:
               url: http://localhost:8081
 ```
 
-`url`, endpoint và thuộc tính session cần được đối chiếu với starter đúng phiên bản. Một số cấu hình cho phép chỉ định riêng path MCP, timeout, xác thực và HTTP transport client; nếu thiếu chúng, hãy bổ sung bằng những extension point được SDK hỗ trợ. **`type: SYNC` không có nghĩa không thể dùng SSE**; mô hình thực thi API và kiểu phản hồi transport là hai trục khác nhau.
+Cross-check `url`, endpoints, and session properties against your exact starter version. Some configurations allow specifying custom MCP paths, timeouts, authentication, and HTTP transport clients; where absent, use extension points supported by the SDK. **`type: SYNC` does not prevent using SSE**; API execution style and transport response format are orthogonal axes.
 
-Khi đã đưa callback MCP vào `ChatClient`, ứng dụng có thể yêu cầu mô hình chọn `get_report_status` hoặc `start_report`; việc xử lý lỗi kết nối vẫn cần nằm ở MCP Client/host và service. Không để mô hình tuyên bố “báo cáo đã hoàn tất” nếu chỉ nhận progress 75% hoặc một HTTP 200 nhưng chưa có kết quả cuối.
+Once MCP callbacks are wired into `ChatClient`, the app can let the model pick `get_report_status` or `start_report`; connection-error handling still belongs in the MCP Client/host and service. Never let the model proclaim “the report is complete” when only 75% progress or an HTTP 200 without a final result was received.
 
-## 7. Chính sách reconnect, retry và idempotency phía client
+## 7. Client-Side Reconnect, Retry, and Idempotency Policies
 
-### 7.1. Quy tắc quyết định sau disconnect
+### 7.1. Decision Rules After Disconnect
 
-| Điều kiện quan sát | Hành động của client | Lý do |
+| Observed Condition | Client Action | Rationale |
 |---|---|---|
-| Có JSON-RPC response cuối của tool | Hoàn tất request và lưu kết quả | Đã có xác nhận ở cấp MCP |
-| Mất SSE sau event ID, server hỗ trợ resume | Reconnect bằng đường đi SDK hỗ trợ và `Last-Event-ID` | Lấy event bị bỏ lỡ mà không gọi lại tool |
-| Mất SSE, server không hỗ trợ resume | Trả trạng thái chưa rõ; tra cứu trạng thái nghiệp vụ nếu có | Không thể kết luận kết quả từ transport |
-| Session không còn hợp lệ | Reinitialize và khám phá capability mới; đối soát call cũ | Session mới không tự khôi phục công việc cũ |
-| Tool chỉ đọc, không có hiệu ứng phụ | Có thể retry có giới hạn với cùng tham số sau khi đánh giá lỗi | Retry đọc thường dễ chấp nhận hơn |
-| Tool ghi hoặc không biết tính idempotent | Tra cứu `operationId`, dùng cùng idempotency key nếu phải retry | Tránh phát sinh giao dịch trùng |
-| Lỗi `401`/`403` | Sửa quyền/xác thực thay vì retry hàng loạt | Lỗi quyền không khắc phục bằng reconnect |
+| Final JSON-RPC tool response received | Complete request and store result | Confirmed at the MCP level |
+| SSE dropped after event ID, server supports resume | Reconnect via SDK-supported path and `Last-Event-ID` | Fetch missed events without re-invoking the tool |
+| SSE dropped, server lacks resume support | Return uncertain status; query business status if available | Cannot determine outcome from transport |
+| Session no longer valid | Re-initialize and re-discover capabilities; reconcile prior call | A new session does not automatically restore prior work |
+| Read-only tool, no side effects | Bounded retry with same arguments after classifying error | Read retries are generally safer |
+| Write tool or unknown idempotency | Query `operationId`; reuse same idempotency key if retrying | Prevent duplicate transactions |
+| `401`/`403` error | Fix permissions/credentials instead of retrying in a loop | Auth errors cannot be fixed by reconnecting |
 
-### 7.2. Backoff và ngân sách retry
+### 7.2. Backoff and Retry Budget
 
-Một chiến lược chung cho retry có thể gồm **exponential backoff có jitter**, số lần retry tối đa, timeout tổng cho cả chuỗi và ngừng khi nhận lỗi không thể retry. Ví dụ minh họa cho lỗi kết nối tạm thời với một **tool chỉ đọc**:
+A general retry strategy can combine **exponential backoff with jitter**, a maximum retry count, an overall timeout budget, and immediate stop on non-retryable errors. Illustrative example for transient connection failures on a **read-only tool**:
 
-| Lần thử tiếp theo | Khoảng chờ minh họa trước jitter | Điều kiện |
+| Next Attempt | Illustrative Delay Before Jitter | Condition |
 |---|---|---|
-| 1 | 250 ms | Chỉ khi lỗi mạng/5xx mang tính tạm thời |
-| 2 | 500 ms | Request vẫn còn trong ngân sách thời gian |
-| 3 | 1.000 ms | Dừng nếu vượt giới hạn hoặc nhận 401/403 |
+| 1 | 250 ms | Only for transient network/5xx errors |
+| 2 | 500 ms | Request remains within time budget |
+| 3 | 1,000 ms | Stop if budget exceeded or `401`/`403` received |
 
-Đây là chính sách ứng dụng minh họa, không phải giá trị mặc định của Spring AI SDK. Retry phải dựa trên **kết quả phân loại lỗi và tính chất tool**, không dựa vào việc thấy exception nào cũng gửi lại `tools/call`.
+This is an illustrative application policy, not a Spring AI SDK default. Retries must depend on **error classification and tool semantics**, never blindly re-sending `tools/call` on every exception.
 
-### 7.3. Resume event không đồng nghĩa retry nghiệp vụ
+### 7.3. Resuming Events Does Not Mean Business Retry
 
-Với một tool ghi, có ba thao tác khác nhau:
+For a write tool, distinguish three distinct actions:
 
-1. **Reconnect SSE:** mở lại kênh nhận theo event ID; mục tiêu là lấy kết quả đã gửi hoặc đang được gửi.
-2. **Query status:** gọi công cụ đọc trạng thái dựa trên operation ID; mục tiêu là biết công việc đã thực thi đến đâu.
-3. **Retry command:** đề nghị thực thi lại nghiệp vụ; chỉ được thực hiện khi có bằng chứng an toàn hoặc khóa idempotency được service bảo đảm.
+1. **Reconnect SSE:** reopen the receive channel from an event ID; goal is to fetch results already sent or in flight.
+2. **Query status:** call a read-only status tool using an operation ID; goal is to learn how far the work progressed.
+3. **Retry command:** request re-execution of business logic; permitted only when proven safe or backed by a service-enforced idempotency key.
 
-Một sơ đồ vận hành có thể cho phép bước 1 hoặc bước 2, nhưng hạn chế bước 3. Lưu ý session MCP không phải idempotency key, và JSON-RPC request ID cũng không tự bảo đảm chống gọi lặp.
+An operational policy might permit step 1 or step 2 while restricting step 3. Remember that an MCP session is not an idempotency key, and a JSON-RPC request ID alone does not prevent duplicate calls.
 
-## 8. Bảo mật và tính nhất quán khi khôi phục SSE
+## 8. Security and Consistency During SSE Recovery
 
-### 8.1. Xác thực lại trên mỗi kết nối
+### 8.1. Re-Authenticate Every Connection
 
-HTTP GET dùng để resume là **một request mạng mới**. Server phải áp dụng xác thực và phân quyền như các request khác, kể cả khi client gửi đúng `Mcp-Session-Id` và `Last-Event-ID`. Hai header đó không phải bằng chứng danh tính.
+An HTTP GET used for resumption is **a new network request**. The server must enforce authentication and authorization just like any other request, even when the client sends valid `Mcp-Session-Id` and `Last-Event-ID` headers. Those two headers are not proof of identity.
 
-Các yêu cầu quan trọng:
+Key requirements:
 
-- Sử dụng HTTPS khi kết nối qua mạng; cấu hình kiểm tra `Origin` hợp lệ với MCP HTTP server, hạn chế rủi ro DNS rebinding.
-- Kiểm tra phiên/token, actor và tenant trước khi truy xuất event store.
-- Không dùng event ID dễ đoán làm cơ chế cấp quyền. Nếu một ID bị lộ, người ngoài vẫn không được phép đọc event.
-- Giới hạn và bảo vệ payload lưu trong event store, đặc biệt nếu chứa thông tin khách hàng, credentials hoặc dữ liệu công cụ nhạy cảm.
-- Ngăn replay chéo luồng: event thuộc session/người dùng A không được phát vào stream của B.
-- Không ghi nguyên token/session ID, tham số nhạy cảm hay toàn bộ SSE payload vào access log thông thường.
+- Use HTTPS over networks; configure strict `Origin` checks on the MCP HTTP server to mitigate DNS rebinding risks.
+- Verify session/token, actor, and tenant before accessing the event store.
+- Never treat unpredictable event IDs as access control. Even if an ID leaks, outsiders must remain blocked from reading events.
+- Bound and protect payloads stored in the event store, especially if they include customer details, credentials, or sensitive tool outputs.
+- Prevent cross-stream replay: events belonging to session/user A must never be emitted onto B's stream.
+- Never log raw tokens/session IDs, sensitive parameters, or full SSE payloads into standard access logs.
 
-### 8.2. Scale nhiều replica
+### 8.2. Scaling Across Multiple Replicas
 
-Với hai pod Spring Boot sau load balancer, một SSE stream có thể do pod A xử lý nhưng reconnect lại đến pod B. Nếu event store nằm trong RAM của pod A, pod B sẽ không thể phát lại các event cũ. Có hai hướng thiết kế:
+With two Spring Boot pods behind a load balancer, an SSE stream may be handled by pod A while reconnect hits pod B. If the event store resides in pod A's RAM, pod B cannot replay prior events. Two design approaches exist:
 
-| Phương án | Ưu điểm | Rủi ro hoặc điều kiện |
+| Approach | Advantages | Risks or Conditions |
 |---|---|---|
-| Sticky session/định tuyến về instance gốc | Ít thay đổi kiến trúc khi server còn sống | Không khôi phục được nếu instance gốc chết; vẫn cần TTL và kiểm soát quyền |
-| Event store dùng chung có phạm vi rõ ràng | Có thể resume qua replica nếu SDK/ứng dụng hỗ trợ | Cần nhất quán thứ tự, giới hạn bộ nhớ, lưu trữ an toàn và quản lý session |
+| Sticky sessions / routing back to origin instance | Minimal architecture change while origin stays alive | Cannot recover if origin instance dies; still requires TTL and access controls |
+| Clearly scoped shared event store | Can resume across replicas if supported by SDK/app | Requires ordering consistency, memory caps, secure storage, and session management |
 
-Không mặc định rằng Redis hoặc DB tự khiến Spring AI hỗ trợ resumption. **Transport SDK phải biết cách đọc/ghi event store đó** theo API của phiên bản, và ứng dụng vẫn cần kiểm thử khi load balancer chuyển replica.
+Do not assume Redis or a DB makes Spring AI support resumption automatically. **The transport SDK must know how to read/write that event store** using your version's API, and you must test failover when the load balancer switches replicas.
 
-### 8.3. Quan sát và cảnh báo
+### 8.3. Observability and Alerts
 
-Để điều tra kết nối ngắt, nên theo dõi các chỉ số tách biệt:
+To investigate dropped connections, track separated metrics:
 
-- `mcp_http_requests_total` theo method/status/endpoint (nhãn do đội dự án tự định nghĩa).
-- Số SSE stream đang mở, số stream bị đóng trước response cuối và thời gian tồn tại stream.
-- Số lần reconnect, tỉ lệ resume thành công, lỗi không tìm thấy event ID, event đã hết TTL.
-- Tỉ lệ session hết hạn, lỗi `401`/`403`, `404` và `405` khi client yêu cầu GET SSE.
-- Thời gian xử lý tool và trạng thái nghiệp vụ thực tế, bao gồm các lệnh đang chạy khi client mất kết nối.
+- `mcp_http_requests_total` by method/status/endpoint (project-defined labels).
+- Open SSE streams, streams closed prior to final response, and stream durations.
+- Reconnect counts, resume success rates, unknown event ID errors, and expired-TTL events.
+- Session expiration rates, `401`/`403` errors, `404`s, and `405`s when clients request GET SSE.
+- Tool execution latencies and actual business job states, including commands running when clients disconnect.
 
-Các tên metric trên chỉ là **gợi ý đặt tên**, không phải metric được Spring AI xuất tự động. Dùng correlation ID ở application logging để ghép trace HTTP, JSON-RPC, tool call và operation ID, nhưng bảo vệ những định danh chứa thông tin nhạy cảm.
+These metric names are **naming suggestions**, not metrics auto-exported by Spring AI. Use correlation IDs in application logs to stitch together HTTP, JSON-RPC, tool calls, and operation IDs, while redacting sensitive identifiers.
 
-## 9. Thực hành: mô phỏng đứt kết nối và khôi phục
+## 9. Hands-On Lab: Simulating Disconnects and Recovery
 
-### 9.1. Chuẩn bị môi trường
+### 9.1. Preparing the Environment
 
-Chạy `reports-mcp-server` qua HTTP và `support-assistant` qua MCP Client. Dùng một tool đọc nhanh như `get_report_status` để kiểm tra cơ bản, sau đó dùng một tool mô phỏng tác vụ dài hoặc trả event tiến độ nếu SDK hỗ trợ. Nếu chưa có event store/resumption trong phiên bản Spring AI đang dùng, **thực hiện nhánh không resume**, quan sát lỗi và dùng status tool để đối soát; không giả tạo hành vi resume.
+Run `reports-mcp-server` over HTTP and `support-assistant` via MCP Client. Use a fast read tool like `get_report_status` for baseline verification, then use a simulated long-running tool or one emitting progress events if supported by your SDK. If your Spring AI version lacks an event store/resumption, **exercise the non-resumable branch**, observe the error, and reconcile via the status tool; do not fake resumption behavior.
 
-Đối chiếu endpoint thực tế được starter công bố trước khi thử raw HTTP. Các ví dụ sau giả sử MCP endpoint là `http://localhost:8081/mcp` và client/server hỗ trợ protocol version minh họa `2025-03-26`.
+Verify the actual endpoint exposed by your starter before issuing raw HTTP calls. The examples below assume the MCP endpoint is `http://localhost:8081/mcp` and client/server support the illustrative protocol version `2025-03-26`.
 
-**Bước 1 — Initialize qua HTTP:**
+**Step 1 — Initialize over HTTP:**
 
 ```bash
 curl -i -N -X POST 'http://localhost:8081/mcp' \
@@ -441,9 +441,9 @@ curl -i -N -X POST 'http://localhost:8081/mcp' \
   --data '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26","capabilities":{},"clientInfo":{"name":"resume-lab","version":"1.0"}}}'
 ```
 
-Ghi nhận phiên bản protocol được thương lượng và `Mcp-Session-Id` nếu có. Hoàn tất khởi tạo bằng `notifications/initialized`, sau đó gọi `tools/list` qua POST trước khi gọi tool. Khi raw HTTP, phải gửi đúng header `MCP-Protocol-Version` và session header theo quy tắc của server.
+Record the negotiated protocol version and `Mcp-Session-Id` if issued. Complete initialization with `notifications/initialized`, then call `tools/list` via POST before invoking a tool. With raw HTTP, send the exact `MCP-Protocol-Version` and session headers required by the server.
 
-**Bước 2 — Gọi tool qua POST:**
+**Step 2 — Call a tool via POST:**
 
 ```http
 POST /mcp HTTP/1.1
@@ -451,16 +451,16 @@ Host: localhost:8081
 Content-Type: application/json
 Accept: application/json, text/event-stream
 MCP-Protocol-Version: 2025-03-26
-Mcp-Session-Id: <chi-them-neu-server-da-cap>
+Mcp-Session-Id: <include-only-if-server-issued>
 
 {"jsonrpc":"2.0","id":42,"method":"tools/call","params":{"name":"get_report_status","arguments":{"operationId":"RPT-42"}}}
 ```
 
-Đừng chép nguyên placeholder session header nếu server không dùng session; thay `operationId` bằng mã có thật trong dữ liệu thử nghiệm. Dùng MCP Inspector hoặc MCP Client SDK khi cần xem schema và parse SSE tự động.
+Do not copy the session header placeholder verbatim if the server does not use sessions; replace `operationId` with a real ID from your test dataset. Use MCP Inspector or the MCP Client SDK when you want schema inspection and automatic SSE parsing.
 
-**Bước 3 — Tạo lỗi có kiểm soát:** đóng kết nối client giữa SSE stream sau một event, hoặc cấu hình proxy thử nghiệm đóng kết nối sớm. Không tắt toàn bộ server nếu mục tiêu kiểm tra **resume khi server vẫn còn event**; tắt server là kịch bản riêng để kiểm tra mất session và khôi phục sau restart.
+**Step 3 — Induce a controlled failure:** close the client connection mid-SSE stream after one event, or configure a test proxy to terminate the connection early. Do not shut down the entire server if testing **resume while the server still holds events**; shutting down the server is a separate test for session loss and restart recovery.
 
-**Bước 4 — Tiếp tục nếu được hỗ trợ:** nếu SDK/server có lưu event ID và hỗ trợ khôi phục, dùng cơ chế reconnect của SDK hoặc request GET kèm `Last-Event-ID` đã lưu. Ví dụ giao thức:
+**Step 4 — Resume if supported:** if your SDK/server persists event IDs and supports recovery, use the SDK's reconnect hook or issue a GET request with the saved `Last-Event-ID`. Protocol example:
 
 ```http
 GET /mcp HTTP/1.1
@@ -468,65 +468,65 @@ Host: localhost:8081
 Accept: text/event-stream
 Last-Event-ID: run-42-001
 MCP-Protocol-Version: 2025-03-26
-Mcp-Session-Id: <chi-them-neu-server-da-cap>
+Mcp-Session-Id: <include-only-if-server-issued>
 ```
 
-Một `GET` trả `405 Method Not Allowed` có thể chỉ có nghĩa server không cung cấp GET stream. Nếu server hỗ trợ GET nhưng không thể replay ID cũ, ghi lại mã lỗi và mô tả từ SDK; **không tự suy đoán** rằng mọi server phải trả cùng một mã HTTP cho trường hợp này.
+A `GET` returning `405 Method Not Allowed` may simply mean the server does not offer a GET stream. If the server supports GET yet cannot replay the old ID, record the error code and SDK message; **do not assume** every server returns the same HTTP status code for this case.
 
-**Bước 5 — Đối soát nghiệp vụ:** kiểm tra trạng thái job `RPT-42` bằng công cụ đọc hoặc dịch vụ backend. Nếu kết quả hoàn thành nhưng MCP response bị mất, ứng dụng nên thông báo trạng thái xác thực từ service và không tạo lại job khi không cần.
+**Step 5 — Business reconciliation:** query the status of job `RPT-42` via the read tool or backend service. If the work completed while the MCP response was lost, the application should surface the verified status from the service and avoid recreating the job unnecessarily.
 
-### 9.2. Ma trận kiểm thử tối thiểu
+### 9.2. Minimum Test Matrix
 
-| Kịch bản | Cách gây lỗi | Kết quả mong đợi |
+| Scenario | How to Trigger | Expected Outcome |
 |---|---|---|
-| JSON response hoàn tất | Tool trả nhanh | Client đọc được JSON-RPC response, không cần SSE resume |
-| SSE không đứt | Tool có stream, server hỗ trợ | Event đúng thứ tự, response cuối đúng JSON-RPC ID |
-| SSE đứt, có resumption | Cắt stream sau event đầu, server giữ event | GET `Last-Event-ID` nhận những event còn thiếu và response nếu còn trong retention |
-| SSE đứt, không hỗ trợ | Server không có event store/GET stream | Client báo chưa rõ, dùng tool tra trạng thái hoặc retry có điều kiện |
-| Đứt sau khi tool ghi hoàn tất | Cắt response trước client nhận | Không tạo trùng giao dịch; đối soát bằng operation ID/idempotency |
-| Session hết hạn | Dùng session ID cũ | Reinitialize, kiểm tra lại quyền/capability trước request mới |
-| Event ID sai/thuộc user khác | Gửi `Last-Event-ID` không thuộc phiên hiện tại | Server không phát lộ event, từ chối hoặc thông báo không thể resume |
-| Server restart | Restart giữa stream | Khôi phục nếu state và event store vẫn còn và SDK hỗ trợ; nếu không, chuyển sang đối soát |
-| Proxy đóng idle SSE | Hạ timeout idle, để stream im lặng | Phát hiện disconnect, reconnect trong ngân sách; cấu hình proxy nếu phù hợp |
-| GET SSE không được hỗ trợ | Gửi GET tới server chỉ hỗ trợ POST | `405` là tình huống hợp lệ; POST tools vẫn hoạt động |
+| Complete JSON response | Tool responds quickly | Client parses JSON-RPC response; no SSE resume needed |
+| Uninterrupted SSE | Streaming tool, server supported | Events arrive in order; final response matches JSON-RPC ID |
+| Interrupted SSE with resumption | Drop stream after first event; server retains events | GET `Last-Event-ID` receives missed events and response if within retention |
+| Interrupted SSE without support | Server lacks event store/GET stream | Client reports uncertain; queries status tool or performs conditional retry |
+| Drop after write tool completes | Cut response before client receives it | No duplicate transaction; reconciled via operation ID/idempotency |
+| Expired session | Use stale session ID | Re-initialize; re-verify permissions/capabilities before new requests |
+| Invalid or cross-user event ID | Send `Last-Event-ID` from another session | Server refuses to leak events; rejects or reports unable to resume |
+| Server restart | Restart mid-stream | Recovers only if state and event store survive and SDK supports it; otherwise reconcile |
+| Proxy closes idle SSE | Lower idle timeout, keep stream quiet | Detect disconnect, reconnect within budget; tune proxy if appropriate |
+| GET SSE unsupported | Send GET to POST-only server | `405` is valid; POST tools remain functional |
 
-### 9.3. Tiêu chí đánh giá kết quả
+### 9.3. Result Evaluation Criteria
 
-Một bài thực hành được xem là đạt khi:
+The lab passes when:
 
-1. Xác minh được `tools/list` và `tools/call` trước khi gây lỗi mạng.
-2. Có log/trace cho thấy HTTP connection đóng **trước hoặc sau** JSON-RPC response cuối.
-3. Phân biệt chính xác JSON-RPC request ID, SSE event ID, session ID và operation ID.
-4. Chứng minh được resume **chỉ khi** SDK/server có hỗ trợ lưu và replay event.
-5. Khi không resume được, ứng dụng hiển thị trạng thái chưa xác minh và truy vấn lại trạng thái nghiệp vụ thay vì tự suy đoán.
-6. Với tool ghi, mất kết nối không làm tăng số giao dịch nhờ cơ chế idempotency ở service.
-7. Không thể truy xuất event bằng session/event ID của người dùng khác.
+1. `tools/list` and `tools/call` are verified before inducing network faults.
+2. Logs/traces show the HTTP connection closing **before or after** the final JSON-RPC response.
+3. JSON-RPC request IDs, SSE event IDs, session IDs, and operation IDs are accurately distinguished.
+4. Resumption is demonstrated **only when** the SDK/server genuinely supports event storage and replay.
+5. When unable to resume, the app displays an unverified status and queries business state instead of guessing.
+6. For write tools, dropped connections do not increase transaction counts thanks to service-level idempotency.
+7. Events cannot be retrieved using another user's session/event ID.
 
-## 10. Những nhầm lẫn phổ biến và checklist vận hành
+## 10. Common Misconceptions and Operational Checklist
 
-### 10.1. Các nhận định dễ sai
+### 10.1. Easy-to-Make Mistakes
 
-- **“Dùng Streamable HTTP là tự có resume.”** Không: cần event ID, event store, hỗ trợ từ server/SDK và xử lý `Last-Event-ID`.
-- **“Cứ nhận SSE là nhận được toàn bộ kết quả.”** Không: luồng có thể đóng trước JSON-RPC response cuối.
-- **“GET SSE là bắt buộc cho mọi MCP Server.”** Không: server có thể chỉ dùng POST và trả `405` cho GET.
-- **“`Mcp-Session-Id` là mã event cuối.”** Không: session ID và SSE event ID phục vụ hai mục đích riêng.
-- **“Mất kết nối đồng nghĩa tool đã bị hủy.”** Không: việc hủy hay tiếp tục phụ thuộc implementation và trạng thái backend.
-- **“Retry `tools/call` luôn an toàn.”** Không: tool ghi có thể đã thực thi; cần đối soát/idempotency.
-- **“Resume đảm bảo exactly-once cho lệnh nghiệp vụ.”** Không: resume chỉ liên quan phát lại thông điệp, không thay thế transaction hoặc chống lặp.
-- **“Có `Last-Event-ID` thì có thể bỏ xác thực.”** Không: GET resume là request mới và phải được kiểm soát quyền đầy đủ.
+- **“Using Streamable HTTP automatically gives you resume.”** False: it requires event IDs, an event store, server/SDK support, and `Last-Event-ID` handling.
+- **“Receiving SSE means receiving the entire result.”** False: the stream can close before the final JSON-RPC response.
+- **“GET SSE is mandatory for every MCP Server.”** False: a server may support POST only and return `405` for GET.
+- **“`Mcp-Session-Id` is the last event ID.”** False: session IDs and SSE event IDs serve two separate purposes.
+- **“A dropped connection means the tool was canceled.”** False: cancellation or continuation depends on implementation and backend state.
+- **“Retrying `tools/call` is always safe.”** False: write tools may already have executed; reconcile with idempotency.
+- **“Resume guarantees exactly-once business execution.”** False: resume only replays transport messages; it does not replace transactions or deduplication.
+- **“Having `Last-Event-ID` means authentication can be skipped.”** False: a GET resume is a new request and must undergo full access control.
 
-### 10.2. Checklist trước khi triển khai
+### 10.2. Pre-Deployment Checklist
 
-| Câu hỏi | Bằng chứng cần xác minh |
+| Question | Evidence to Verify |
 |---|---|
-| Server có thực sự hỗ trợ Streamable HTTP và SSE không? | Tài liệu phiên bản, `Content-Type` và initialize/tools call thành công |
-| Có hỗ trợ GET SSE/resumption hay không? | API SDK, cấu hình event store và thử reconnect với `Last-Event-ID` |
-| Event store lưu ở đâu, TTL bao lâu? | Thiết kế retention, quota, giám sát lưu trữ và trường hợp server restart |
-| Session được quản lý như thế nào? | Quy trình cấp/hết hạn `Mcp-Session-Id`, hành vi khi 404 hoặc session mất |
-| Kết nối bị cắt trước response cuối sẽ xử lý thế nào? | Quyết định resume, query trạng thái hoặc báo chưa rõ |
-| Tool nào được phép retry? | Danh sách read-only/idempotent, ngân sách retry và chính sách lỗi |
-| Có phát lại chéo user/tenant/stream không? | Kiểm thử phân quyền trên endpoint GET, event ID và session |
-| Có đo được tỷ lệ kết nối ngắt không? | HTTP/SSE metrics, correlation ID và trạng thái job thực tế |
-| `ChatClient` phản hồi thế nào khi tool chưa rõ kết quả? | Không khẳng định thành công/thất bại khi chưa có bằng chứng |
+| Does the server genuinely support Streamable HTTP and SSE? | Version docs, `Content-Type`, and successful initialize/tools call |
+| Are GET SSE and resumption supported? | SDK APIs, event store config, and reconnect test with `Last-Event-ID` |
+| Where is the event store kept and what is its TTL? | Retention design, quotas, storage monitoring, and restart behavior |
+| How are sessions managed? | Issuance/expiry flow for `Mcp-Session-Id`, behavior on 404 or lost sessions |
+| How are drops before the final response handled? | Decision tree across resume, status query, or uncertain reporting |
+| Which tools are safe to retry? | List of read-only/idempotent tools, retry budgets, and error policies |
+| Can replay cross user/tenant/stream boundaries? | Authorization tests on GET endpoint, event IDs, and sessions |
+| Are connection drop rates measured? | HTTP/SSE metrics, correlation IDs, and actual job statuses |
+| How does `ChatClient` respond when tool status is uncertain? | Never claims success or failure without evidence |
 
-Điểm quan trọng nhất của xử lý đứt kết nối là **giữ tách biệt trạng thái truyền thông và trạng thái nghiệp vụ**. Trong Spring AI MCP qua HTTP, SSE resumption có thể giúp client lấy lại các thông điệp đã bỏ lỡ **khi server và SDK thực sự hỗ trợ**, nhưng không bảo đảm giao dịch chỉ thực thi một lần. Kết hợp xác thực mỗi request, quản lý session, lưu event có kiểm soát, idempotency và công cụ tra cứu trạng thái sẽ giúp ứng dụng MCP Server/Client ứng xử đúng ngay cả khi mạng không ổn định.
+The core rule for handling dropped connections is to **keep transport state separated from business state**. In Spring AI MCP over HTTP, SSE resumption can help clients recover missed messages **when genuinely supported by the server and SDK**, yet it never guarantees single execution of business transactions. Combining per-request authentication, session management, bounded event storage, idempotency, and status lookup tools ensures MCP Server/Client applications behave reliably even on unstable networks.

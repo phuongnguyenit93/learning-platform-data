@@ -1,69 +1,69 @@
-# Quản lý API key, địa chỉ dịch vụ và tên mô hình
+# Managing API Keys, Service Endpoints, and Model Names
 
-Một ứng dụng Spring Boot dùng Spring AI cần biết cách xác thực với nhà cung cấp, địa chỉ dịch vụ nhận request và model sẽ xử lý tác vụ. Ba thông tin này thường thay đổi theo môi trường triển khai hoặc theo provider. Nếu ghi trực tiếp chúng trong mã nguồn, ứng dụng khó chuyển môi trường, khó thay model và có nguy cơ làm lộ thông tin xác thực.
+A Spring Boot application using Spring AI needs to know how to authenticate with the provider, which service address receives requests, and which model will process tasks. These three values typically vary by deployment environment or provider. Hardcoding them in source code makes the application difficult to move across environments, hard to switch models, and prone to leaking credentials.
 
-Spring AI cung cấp các abstraction như `ChatModel`, `ChatClient`, `Prompt` và `ChatResponse`; Spring Boot cung cấp cơ chế nạp cấu hình từ file, profile, biến môi trường và nguồn cấu hình ngoài. Kết hợp hai phần này giúp ứng dụng giữ cấu hình kết nối ở tầng triển khai, đồng thời dùng API thống nhất trong code. Bài học tập trung vào ba giá trị cốt lõi: API key, địa chỉ dịch vụ (base URL/endpoint) và tên mô hình (model ID hoặc deployment name).
+Spring AI provides abstractions such as `ChatModel`, `ChatClient`, `Prompt`, and `ChatResponse`; Spring Boot provides mechanisms to load configuration from files, profiles, environment variables, and external sources. Combining the two keeps connection configuration at the deployment layer while using a unified API in code. This lesson focuses on three core values: API key, service address (base URL/endpoint), and model name (model ID or deployment name).
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt API key, base URL và model ID.
-- Cấu hình provider Spring AI bằng property của Spring Boot.
-- Cấp bí mật từ biến môi trường hoặc secret manager mà không commit vào repository.
-- Tách cấu hình local, test, staging và production.
-- Chọn model mặc định và kiểm soát trường hợp override model theo request.
-- Cấu hình endpoint tùy chỉnh hoặc dịch vụ tương thích API của provider.
-- Nhận biết và xử lý các lỗi xác thực, endpoint, model, quota và kết nối.
-- Kiểm thử việc bind cấu hình và tích hợp provider một cách an toàn.
+- Distinguish between an API key, base URL, and model ID.
+- Configure a Spring AI provider using Spring Boot properties.
+- Supply secrets via environment variables or a secret manager without committing them to the repository.
+- Separate local, test, staging, and production configurations.
+- Choose a default model and control per-request model overrides.
+- Configure custom endpoints or API-compatible provider services.
+- Recognize and handle authentication, endpoint, model, quota, and connection errors.
+- Safely test configuration binding and provider integration.
 
-## 1. Phân biệt ba thông tin kết nối
+## 1. Distinguishing the Three Connection Details
 
-### API key: ứng dụng được xác thực như thế nào?
+### API Key: How Does the Application Authenticate?
 
-API key là thông tin xác thực do provider hoặc nền tảng gateway cấp. Ứng dụng gửi key theo cơ chế xác thực mà API yêu cầu để provider xác định project, tài khoản, quyền truy cập và giới hạn sử dụng.
+An API key is a credential issued by the provider or gateway platform. The application sends the key using the authentication mechanism required by the API so the provider can identify the project, account, permissions, and usage limits.
 
-API key thường có các đặc điểm sau:
+An API key typically has the following characteristics:
 
-- Gắn với một tài khoản, project, workspace hoặc phạm vi quyền cụ thể.
-- Có thể bị giới hạn theo model, endpoint, ngân sách hoặc quyền truy cập.
-- Có thể bị thu hồi hoặc xoay vòng khi nghi ngờ bị lộ.
-- Không phải dữ liệu nghiệp vụ và không được gửi cho trình duyệt hoặc người dùng cuối.
+- Tied to a specific account, project, workspace, or permission scope.
+- May be restricted by model, endpoint, budget, or access permissions.
+- Can be revoked or rotated if suspected of compromise.
+- Is not business data and must never be sent to browsers or end users.
 
-Không nhầm API key với tên model. Một key hợp lệ không có nghĩa tài khoản được phép gọi mọi model. Provider có thể trả lỗi quyền hoặc model không khả dụng dù xác thực đã thành công.
+Do not confuse an API key with a model name. A valid key does not mean the account is permitted to call every model. A provider may return an authorization or model-unavailable error even when authentication succeeds.
 
-### Địa chỉ dịch vụ: request được gửi tới đâu?
+### Service Address: Where Are Requests Sent?
 
-Địa chỉ dịch vụ thường được cấu hình dưới dạng base URL. Nó xác định máy chủ hoặc gateway mà HTTP client của provider adapter sẽ gọi. Tùy provider, adapter có thể tự ghép đường dẫn API vào base URL.
+The service address is usually configured as a base URL. It identifies the server or gateway called by the provider adapter's HTTP client. Depending on the provider, the adapter may append API paths to the base URL automatically.
 
-Ví dụ về các kiểu địa chỉ:
+Examples of address types:
 
-- Endpoint mặc định do provider công bố.
-- Endpoint riêng của một tổ chức hoặc cloud region.
-- Gateway nội bộ dùng để định tuyến, ghi nhận usage hoặc áp dụng chính sách.
-- Dịch vụ chạy cục bộ, chẳng hạn một model server trong mạng phát triển.
+- Default endpoint published by the provider.
+- Dedicated organizational or cloud-region endpoint.
+- Internal gateway used for routing, usage tracking, or policy enforcement.
+- Locally running service, such as a model server on a development network.
 
-Không nên tự suy ra đường dẫn API hoàn chỉnh chỉ từ host. Hãy dùng đúng định dạng base URL mà Spring AI starter và provider yêu cầu; một số adapter tự thêm path và version vào URL.
+Do not guess the full API path solely from the host. Use the exact base URL format required by the Spring AI starter and provider; some adapters append paths and versions to the URL themselves.
 
-### Tên mô hình: request yêu cầu model nào?
+### Model Name: Which Model Does the Request Target?
 
-Model ID là tên định danh mà provider dùng để chọn model. Tên này có thể là tên model công khai, alias do gateway đặt hoặc deployment name do tổ chức tạo. Với một số nền tảng, tên deployment mà ứng dụng truyền vào khác với tên model nền bên dưới.
+The model ID is the identifier used by the provider to select a model. It can be a public model name, a gateway-assigned alias, or an organization-created deployment name. On some platforms, the deployment name passed by the application differs from the underlying base model name.
 
-Model ID cần khớp với provider và tài khoản đang sử dụng. Một tên model tồn tại ở provider A không nhất thiết tồn tại hoặc có cùng khả năng ở provider B. Model cũng có thể khác nhau về context window, giới hạn đầu ra, hỗ trợ streaming, tool calling, structured output và media.
+The model ID must match the provider and account in use. A model name that exists on provider A does not necessarily exist or have the same capabilities on provider B. Models can also differ in context window, output limits, streaming support, tool calling, structured output, and media handling.
 
-| Thuộc tính | Trả lời câu hỏi | Ví dụ minh họa |
+| Property | Question Answered | Illustrative Example |
 |---|---|---|
-| API key | Ai được phép gọi? | Secret do provider cấp |
-| Base URL | Gọi máy chủ nào? | Endpoint provider hoặc gateway nội bộ |
-| Model ID | Máy chủ dùng model nào? | `gpt-4o-mini`, `llama3.2` hoặc deployment name |
+| API key | Who is allowed to call? | Secret issued by the provider |
+| Base URL | Which server is called? | Provider endpoint or internal gateway |
+| Model ID | Which model does the server use? | `gpt-4o-mini`, `llama3.2`, or deployment name |
 
-Ba giá trị có quan hệ với nhau nhưng không thay thế nhau. Khi request lỗi, cần xác định lỗi nằm ở xác thực, địa chỉ mạng hay định danh model trước khi thay đổi cấu hình.
+These three values are related but not interchangeable. When a request fails, determine whether the failure lies in authentication, network addressing, or model identification before changing configuration.
 
-## 2. Spring Boot nạp cấu hình như thế nào?
+## 2. How Spring Boot Loads Configuration
 
-Spring Boot gom các giá trị cấu hình từ nhiều nguồn, chẳng hạn `application.yml`, file theo profile, biến môi trường, system properties và tham số dòng lệnh. Nguồn có độ ưu tiên cao hơn có thể ghi đè giá trị mặc định trong file cấu hình. Cơ chế này cho phép giữ cấu hình mặc định trong repository và cung cấp giá trị riêng khi triển khai.
+Spring Boot aggregates configuration values from multiple sources, such as `application.yml`, profile-specific files, environment variables, system properties, and command-line arguments. Higher-precedence sources can override defaults in configuration files. This lets you keep defaults in the repository while supplying environment-specific values at deployment time.
 
-Ví dụ, file cấu hình có thể tham chiếu biến môi trường:
+For example, a configuration file can reference environment variables:
 
 ```yaml
 spring:
@@ -78,35 +78,35 @@ spring:
           max-tokens: 800
 ```
 
-Trong ví dụ:
+In this example:
 
-- `OPENAI_API_KEY` phải được môi trường cung cấp; không có giá trị bí mật mặc định trong YAML.
-- `OPENAI_BASE_URL` có thể ghi đè endpoint mặc định khi dùng gateway hoặc endpoint riêng.
-- `OPENAI_CHAT_MODEL` có thể thay model theo môi trường; nếu không khai báo, ví dụ dùng model mặc định minh họa.
-- `temperature` và `max-tokens` là tham số request; giá trị hợp lệ và cách hỗ trợ phụ thuộc model/provider.
+- `OPENAI_API_KEY` must be supplied by the environment; there is no default secret in YAML.
+- `OPENAI_BASE_URL` can override the default endpoint when using a gateway or private endpoint.
+- `OPENAI_CHAT_MODEL` can switch models per environment; if omitted, the example uses an illustrative default model.
+- `temperature` and `max-tokens` are request parameters; valid ranges and support depend on the model and provider.
 
-Prefix và tên property ở ví dụ trên thuộc cấu hình OpenAI starter của Spring AI. Provider khác có namespace và tên thuộc tính riêng. Luôn đối chiếu tài liệu của đúng phiên bản Spring AI và starter trong dự án; không sao chép property của OpenAI sang Ollama, Azure OpenAI hoặc provider khác.
+The prefix and property names above belong to Spring AI's OpenAI starter configuration. Other providers have their own namespaces and property names. Always consult the documentation for your exact Spring AI and starter version; do not copy OpenAI properties to Ollama, Azure OpenAI, or other providers.
 
-Nếu một giá trị là bắt buộc, hãy để ứng dụng phát hiện việc thiếu giá trị sớm. Ví dụ `${OPENAI_API_KEY}` không có default sẽ khiến Spring không thể resolve placeholder khi cấu hình được bind. Đây thường là tín hiệu tốt hơn việc khởi động thành công rồi chỉ thất bại khi người dùng gọi tính năng AI.
+If a value is required, let the application detect its absence early. For example, `${OPENAI_API_KEY}` without a default prevents Spring from resolving the placeholder during binding. That is usually much better than starting successfully and failing only when a user invokes an AI feature.
 
-## 3. Quản lý API key an toàn
+## 3. Managing API Keys Safely
 
-### Không đặt key trong mã nguồn
+### Never Place Keys in Source Code
 
-Không ghi API key trực tiếp vào:
+Do not write API keys directly into:
 
-- `application.yml`, `application.properties` hoặc file cấu hình được commit.
-- Mã Java, test fixture hoặc ví dụ trong tài liệu nội bộ có chứa key thật.
-- Dockerfile, image layer, script triển khai hoặc command line được lưu lại.
-- Log, exception message, trace, metric label hoặc response trả về client.
+- `application.yml`, `application.properties`, or any committed configuration file.
+- Java source code, test fixtures, or internal documentation examples containing real keys.
+- Dockerfiles, image layers, deployment scripts, or recorded command lines.
+- Logs, exception messages, traces, metric labels, or responses returned to clients.
 
-Một key đã bị commit vẫn cần được xem là có khả năng lộ, kể cả khi commit sau đó xóa key khỏi file. Hãy thu hồi hoặc xoay vòng key tại provider, kiểm tra nơi key đã được sử dụng và cập nhật secret ở các môi trường liên quan.
+A key that was once committed must still be treated as potentially compromised, even if a later commit removes it from the file. Revoke or rotate the key with the provider, audit where it was used, and update secrets across affected environments.
 
-### Cấp key qua biến môi trường
+### Supplying Keys via Environment Variables
 
-Trong môi trường phát triển, có thể cấu hình biến môi trường trong Run Configuration của IDE hoặc trong phiên terminal. Trong production, nền tảng triển khai nên inject secret vào tiến trình ứng dụng hoặc cung cấp qua secret manager.
+In development, environment variables can be configured in the IDE's Run Configuration or in a terminal session. In production, the deployment platform should inject secrets into the application process or provide them via a secret manager.
 
-Ví dụ YAML chỉ tham chiếu tên biến:
+Example YAML referencing only the variable name:
 
 ```yaml
 spring:
@@ -115,38 +115,38 @@ spring:
       api-key: ${OPENAI_API_KEY}
 ```
 
-Tên biến môi trường là quy ước của ứng dụng; giá trị thực do môi trường cung cấp. Không đưa giá trị key vào file `.env` được commit. Nếu dùng file `.env` cho local, hãy đưa file đó vào `.gitignore`, giới hạn quyền đọc và không chia sẻ nó qua chat hoặc ticket.
+The environment variable name is an application convention; the actual value is provided by the environment. Do not store real key values in a committed `.env` file. If using a local `.env` file, add it to `.gitignore`, restrict read permissions, and never share it over chat or tickets.
 
-### Dùng secret manager khi triển khai
+### Using a Secret Manager in Deployment
 
-Trong hệ thống thật, secret manager hoặc kho bí mật của nền tảng triển khai giúp kiểm soát ai được đọc key, ghi nhận việc truy cập, xoay vòng và thu hồi. Quy trình triển khai có thể lấy secret từ kho rồi inject vào container hoặc process. Ứng dụng chỉ cần đọc cấu hình theo interface mà Spring Boot hỗ trợ.
+In real systems, a secret manager or deployment platform vault controls who can read keys, audits access, and handles rotation and revocation. Deployment pipelines can fetch secrets from the vault and inject them into containers or processes. The application simply reads configuration through interfaces supported by Spring Boot.
 
-Nên cấp key riêng cho từng môi trường hoặc workload khi provider hỗ trợ. Nếu key của môi trường thử nghiệm bị lộ, phạm vi ảnh hưởng sẽ không tự động bao gồm production. Cấp quyền tối thiểu cần thiết, đặt giới hạn ngân sách và thiết lập cảnh báo usage bất thường nếu provider có hỗ trợ.
+Issue separate keys per environment or workload when supported by the provider. If a test environment key leaks, the blast radius will not automatically include production. Grant minimum required permissions, set budget caps, and configure unusual-usage alerts if the provider supports them.
 
-### Không chuyển API key tới frontend
+### Never Send API Keys to the Frontend
 
-Nếu ứng dụng có giao diện web hoặc mobile, chỉ backend Spring Boot giữ API key. Trình duyệt gọi endpoint của ứng dụng; backend xác thực người dùng, kiểm tra quyền và gọi provider. Không nhúng key trong JavaScript, biến build frontend, ứng dụng mobile hoặc URL query string. Mã phía client có thể bị trích xuất và key có thể bị lạm dụng ngoài ý muốn.
+If the application has a web or mobile frontend, only the Spring Boot backend holds the API key. The browser calls application endpoints; the backend authenticates the user, checks authorization, and calls the provider. Never embed keys in JavaScript, frontend build variables, mobile apps, or URL query strings. Client-side code can be extracted and keys can be abused unexpectedly.
 
-### Xoay vòng và thu hồi
+### Rotation and Revocation
 
-Khi xoay vòng key, một quy trình an toàn thường gồm:
+When rotating keys, a safe workflow typically includes:
 
-1. Tạo key mới với quyền tối thiểu cần thiết.
-2. Cập nhật secret ở môi trường đích.
-3. Triển khai hoặc reload ứng dụng theo cơ chế cấu hình của nền tảng.
-4. Kiểm tra request thành công bằng một smoke test có giới hạn.
-5. Thu hồi key cũ sau khi xác nhận không còn workload cần dùng.
-6. Kiểm tra log và usage để phát hiện key cũ vẫn bị sử dụng hoặc key mới bị lỗi.
+1. Create a new key with the minimum required permissions.
+2. Update the secret in the target environment.
+3. Deploy or reload the application using the platform's configuration mechanism.
+4. Verify requests succeed with a bounded smoke test.
+5. Revoke the old key after confirming no workloads still depend on it.
+6. Monitor logs and usage to catch lingering calls with the old key or errors with the new key.
 
-Không ghi key vào log để xác nhận việc xoay vòng. Chỉ cần xác nhận cấu hình đã được nạp và request kiểm tra thành công.
+Never log the key to confirm rotation. Confirm only that the configuration loaded and the test request succeeded.
 
-## 4. Cấu hình địa chỉ dịch vụ
+## 4. Configuring the Service Address
 
-### Dùng endpoint mặc định của provider
+### Using the Provider's Default Endpoint
 
-Nếu ứng dụng gọi API công khai theo cấu hình mặc định của starter, thường không cần tự đặt base URL. Chỉ cấu hình endpoint khi có yêu cầu cụ thể như gateway, private endpoint, proxy hoặc dịch vụ tương thích API.
+If the application calls the public API using the starter's default configuration, you usually do not need to set the base URL manually. Configure an endpoint only when you have a specific requirement such as a gateway, private endpoint, proxy, or API-compatible service.
 
-Ví dụ cấu hình OpenAI với endpoint mặc định được ghi rõ:
+Example OpenAI configuration with the default endpoint explicitly written:
 
 ```yaml
 spring:
@@ -156,26 +156,26 @@ spring:
       base-url: ${OPENAI_BASE_URL:https://api.openai.com}
 ```
 
-Giá trị mặc định trong ví dụ là endpoint minh họa. Nếu starter đang dùng có default riêng, có thể bỏ thuộc tính `base-url` để sử dụng default của starter.
+The default value in this example is illustrative. If your starter already supplies its own default, you can omit `base-url` to use the starter default.
 
-### Dùng gateway hoặc endpoint tùy chỉnh
+### Using a Gateway or Custom Endpoint
 
-Một tổ chức có thể đặt gateway giữa ứng dụng và provider để quản lý tập trung, áp dụng quota, ghi nhận usage hoặc kiểm soát mạng. Khi đó, base URL trỏ tới gateway theo định dạng mà adapter hỗ trợ.
+An organization may place a gateway between the application and provider for centralized management, quota enforcement, usage tracking, or network control. In that case, the base URL points to the gateway in the format supported by the adapter.
 
-Trước khi đổi endpoint, cần xác minh:
+Before changing the endpoint, verify:
 
-- Gateway có hỗ trợ đúng API path, version và HTTP method mà adapter gửi không.
-- Cơ chế xác thực có tương thích với provider adapter không.
-- Gateway có chuyển tiếp streaming, tool calling và structured output nếu ứng dụng cần không.
-- TLS certificate, DNS, proxy và network policy có phù hợp không.
-- Endpoint có được phép nhận loại dữ liệu ứng dụng gửi không.
-- Timeout và giới hạn request của gateway có tương thích với ứng dụng không.
+- Whether the gateway supports the exact API paths, versions, and HTTP methods sent by the adapter.
+- Whether the authentication mechanism is compatible with the provider adapter.
+- Whether the gateway forwards streaming, tool calling, and structured output if required by the application.
+- Whether TLS certificates, DNS, proxies, and network policies align properly.
+- Whether the endpoint is authorized to receive the types of data the application sends.
+- Whether gateway timeouts and request limits are compatible with the application.
 
-Không giả định mọi dịch vụ “tương thích OpenAI” đều hỗ trợ toàn bộ tính năng hoặc cùng cách diễn giải option. Cần kiểm thử những khả năng mà ứng dụng thực sự sử dụng.
+Do not assume every "OpenAI-compatible" service supports all features or interprets options identically. Test the exact capabilities your application actually uses.
 
-### Dịch vụ chạy cục bộ
+### Locally Running Services
 
-Một số provider có server chạy trong máy phát triển hoặc trong mạng nội bộ. Ví dụ với Ollama, cấu hình có thể trông như sau:
+Some providers run a server on a developer workstation or internal network. For example, with Ollama, configuration might look like:
 
 ```yaml
 spring:
@@ -187,21 +187,21 @@ spring:
           model: ${OLLAMA_CHAT_MODEL:llama3.2}
 ```
 
-Tên model phải là model đã có sẵn trong môi trường Ollama và được provider hỗ trợ. Nếu Spring Boot chạy trong container, `localhost` thường trỏ tới chính container đó; khi Ollama chạy ở container hoặc máy khác, cần dùng hostname/network address mà container ứng dụng có thể truy cập.
+The model name must already be available in the Ollama environment and supported by the provider. If Spring Boot runs in a container, `localhost` typically points to that container itself; when Ollama runs in another container or host, use a hostname or network address reachable from the application container.
 
-Địa chỉ HTTP không mã hóa chỉ nên dùng trong phạm vi local hoặc mạng được kiểm soát theo chính sách. Với kết nối qua mạng không tin cậy, dùng HTTPS và xác minh chứng thư TLS. Không tắt kiểm tra TLS chỉ để khắc phục tạm lỗi certificate.
+Unencrypted HTTP addresses should only be used locally or on networks controlled per policy. Over untrusted networks, use HTTPS and verify TLS certificates. Never disable TLS verification just as a temporary workaround for certificate errors.
 
-### Không nhận base URL tùy ý từ người dùng
+### Never Accept Arbitrary Base URLs from Users
 
-Base URL là cấu hình hạ tầng do đội triển khai quản lý. Không cho người dùng cuối gửi một URL tùy ý rồi để backend gọi tới URL đó. Cách làm này có thể tạo lỗ hổng SSRF, cho phép request tới metadata service, mạng nội bộ hoặc dịch vụ không được phép.
+The base URL is infrastructure configuration managed by the deployment team. Never let end users submit an arbitrary URL for the backend to call. Doing so can introduce SSRF vulnerabilities, enabling requests to metadata services, internal networks, or unauthorized services.
 
-Nếu sản phẩm thật sự cần chọn endpoint, hãy ánh xạ một mã lựa chọn đã được kiểm soát sang danh sách endpoint allowlist ở server. Kiểm tra scheme, hostname, port và đích mạng theo chính sách; không dùng chuỗi URL do người dùng nhập trực tiếp để tạo HTTP client.
+If the product genuinely needs endpoint selection, map a controlled selection code to a server-side endpoint allowlist. Validate scheme, hostname, port, and network destination against policy; never build an HTTP client directly from user-supplied URL strings.
 
-## 5. Quản lý model ID và tên deployment
+## 5. Managing Model IDs and Deployment Names
 
-### Chọn model mặc định
+### Selecting a Default Model
 
-Model mặc định thường được cấu hình trong phần `chat.options` của provider. Ví dụ:
+The default model is typically configured under the provider's `chat.options` section. For example:
 
 ```yaml
 spring:
@@ -212,37 +212,37 @@ spring:
           model: ${OPENAI_CHAT_MODEL:gpt-4o-mini}
 ```
 
-Tên `gpt-4o-mini` trong ví dụ chỉ minh họa. Hãy chọn model đang khả dụng trong project/provider của bạn và xác minh quyền truy cập, giá, giới hạn token, vùng triển khai và tính năng được hỗ trợ.
+The name `gpt-4o-mini` in the example is illustrative. Choose a model available in your project/provider and verify access permissions, pricing, token limits, deployment region, and supported features.
 
-Không nhầm model dùng cho chat với model dùng cho embedding, reranking hoặc tác vụ media. Mỗi loại tác vụ có thể cần starter, model và option riêng. Ví dụ, model embedding không nhất thiết có thể được dùng làm `ChatModel`.
+Do not confuse models meant for chat with models meant for embeddings, reranking, or media tasks. Each task type may require a separate starter, model, and options. For example, an embedding model cannot necessarily be used as a `ChatModel`.
 
-### Model ID và deployment name
+### Model IDs and Deployment Names
 
-Một số nền tảng cung cấp deployment riêng do tổ chức tạo. Ứng dụng có thể phải truyền deployment name thay vì tên model nền. Tên chính xác và vị trí property phụ thuộc provider adapter. Vì vậy, cần ghi rõ trong tài liệu triển khai liệu biến cấu hình là model ID, deployment name hay alias của gateway.
+Some platforms offer organization-created private deployments. The application may need to pass a deployment name instead of the underlying base model name. Exact names and property locations depend on the provider adapter. Therefore, document clearly in deployment notes whether a configuration variable represents a model ID, deployment name, or gateway alias.
 
-Tránh đặt tên biến quá chung như `MODEL` nếu một ứng dụng có nhiều model cho các tác vụ khác nhau. Các tên như `OPENAI_CHAT_MODEL`, `SUMMARY_CHAT_MODEL` hoặc `EMBEDDING_MODEL` thể hiện mục đích rõ hơn, miễn là chúng không tạo ra hai nguồn cấu hình mâu thuẫn.
+Avoid overly generic variable names like `MODEL` when one application uses multiple models for different tasks. Names such as `OPENAI_CHAT_MODEL`, `SUMMARY_CHAT_MODEL`, or `EMBEDDING_MODEL` express intent much better, provided they do not create conflicting configuration sources.
 
-### Kiểm soát model override theo request
+### Controlling Per-Request Model Overrides
 
-Spring AI cho phép một số option được đặt ở cấu hình mặc định và có thể ghi đè trong request thông qua `ChatOptions` hoặc option riêng của provider. Tính năng này hữu ích khi một ứng dụng có nhiều tác vụ cần model khác nhau.
+Spring AI allows certain options to be set in default configuration and overridden per request via `ChatOptions` or provider-specific options. This is useful when a single application has multiple tasks requiring different models.
 
-Nếu cho phép chọn model theo tác vụ:
+If allowing per-task model selection:
 
-- Xây dựng danh sách model được phê duyệt ở backend.
-- Ánh xạ mã tác vụ nghiệp vụ sang model ID đã cấu hình.
-- Kiểm tra model có hỗ trợ tính năng cần dùng và có quyền truy cập.
-- Giới hạn quyền override ở service/adapter; không lấy tên model tùy ý từ request công khai.
-- Ghi nhận model thực tế đã dùng trong telemetry mà không ghi secret.
+- Maintain an approved model list on the backend.
+- Map business task codes to configured model IDs.
+- Verify the model supports required features and has access permissions.
+- Restrict override privileges to the service/adapter; never accept arbitrary model names from public requests.
+- Record the actual model used in telemetry without logging secrets.
 
-Ví dụ, use case có thể yêu cầu tác vụ `summary` hoặc `classification`; adapter ánh xạ hai tác vụ này sang cấu hình đã duyệt. Use case không cần biết tên model của provider. Cách này giúp thay model theo môi trường hoặc theo chính sách chi phí mà không để người dùng điều khiển trực tiếp tài nguyên AI.
+For example, a use case can request a `summary` or `classification` task; the adapter maps those two tasks to approved configuration. The use case does not need to know provider model names. This makes it easy to change models per environment or cost policy without letting users control AI resources directly.
 
-### Model thay đổi có thể làm thay đổi hành vi
+### Changing Models Can Change Behavior
 
-Model mới có thể có cách token hóa, giới hạn context, chất lượng, latency, chi phí và hành vi tool khác model cũ. Trước khi thay model mặc định, cần kiểm tra prompt, structured output, streaming, usage metadata và các tiêu chí chất lượng của use case. Đừng coi việc đổi một chuỗi cấu hình là đủ để bảo đảm tương thích.
+A new model may differ from the old one in tokenization, context limits, quality, latency, cost, and tool behavior. Before changing the default model, test prompts, structured output, streaming, usage metadata, and quality criteria for your use cases. Never assume changing a configuration string is enough to guarantee compatibility.
 
-## 6. Tách cấu hình theo môi trường
+## 6. Separating Configuration by Environment
 
-Một ứng dụng có thể giữ property chung trong `application.yml` và phần khác biệt trong các file profile:
+An application can keep shared properties in `application.yml` and environment differences in profile files:
 
 ```text
 src/main/resources/
@@ -253,7 +253,7 @@ src/main/resources/
   application-prod.yml
 ```
 
-Ví dụ file chung:
+Example shared file:
 
 ```yaml
 spring:
@@ -265,7 +265,7 @@ spring:
           model: ${OPENAI_CHAT_MODEL}
 ```
 
-Ví dụ `application-local.yml` có thể dùng endpoint gateway local hoặc model server trong mạng phát triển:
+For example, `application-local.yml` can point to a local gateway endpoint or a model server on the development network:
 
 ```yaml
 spring:
@@ -274,13 +274,13 @@ spring:
       base-url: ${OPENAI_BASE_URL:http://localhost:8081}
 ```
 
-Production nên nhận API key và endpoint từ hệ thống triển khai hoặc secret/config manager. Không lưu key thật trong `application-prod.yml`. Việc profile local dùng HTTP hoặc model cục bộ không có nghĩa cấu hình đó được mang sang production.
+Production should obtain API keys and endpoints from the deployment system or a secret/config manager. Never store real keys in `application-prod.yml`. Using HTTP or a local model in the local profile does not mean that configuration should ever carry over to production.
 
-Kích hoạt profile bằng cấu hình của môi trường chạy, chẳng hạn `SPRING_PROFILES_ACTIVE=local`. Cần kiểm tra profile thực sự được kích hoạt trong log khởi động hoặc actuator/config diagnostics đã được bảo vệ; không in giá trị secret khi hiển thị thông tin cấu hình.
+Activate profiles through the runtime environment configuration, such as `SPRING_PROFILES_ACTIVE=local`. Verify the active profile in startup logs or secured actuator/config diagnostics; never print secret values when displaying configuration details.
 
-## 7. Dùng cấu hình với `ChatClient` và `ChatModel`
+## 7. Using Configuration with `ChatClient` and `ChatModel`
 
-Khi starter Spring AI tự cấu hình `ChatModel`, ứng dụng có thể inject `ChatClient.Builder` để tạo client:
+When a Spring AI starter auto-configures `ChatModel`, the application can inject `ChatClient.Builder` to construct a client:
 
 ```java
 @Configuration
@@ -293,7 +293,7 @@ public class AiClientConfiguration {
 }
 ```
 
-Sau đó tầng tích hợp hoặc adapter dùng `ChatClient` để gửi prompt:
+The integration or adapter layer then uses `ChatClient` to send prompts:
 
 ```java
 @Service
@@ -306,7 +306,7 @@ public class ProductAnswerService {
 
     public String answer(String question) {
         return chatClient.prompt()
-            .system("Trả lời ngắn gọn dựa trên dữ liệu được cung cấp.")
+            .system("Answer concisely based on the provided data.")
             .user(question)
             .call()
             .content();
@@ -314,94 +314,94 @@ public class ProductAnswerService {
 }
 ```
 
-Ví dụ này minh họa cách dùng client đã được cấu hình. Trong ứng dụng có phân lớp rõ ràng, `ProductAnswerService` nên là adapter hoặc thành phần tích hợp; use case nghiệp vụ nên phụ thuộc vào interface của ứng dụng để có thể thay adapter và kiểm thử độc lập.
+This example illustrates using an already-configured client. In a cleanly layered application, `ProductAnswerService` should serve as an adapter or integration component; business use cases should depend on an application interface so adapters can be swapped and tested independently.
 
-`ChatClient.Builder` thường kế thừa `ChatModel` đã được auto-configure từ starter. Khi cấu hình nhiều provider hoặc nhiều model, phải xác định builder/model nào được inject. Có thể dùng `@Qualifier`, `@Primary` hoặc cấu hình bean có điều kiện; không để ứng dụng chọn nhầm provider do có nhiều bean cùng loại.
+`ChatClient.Builder` typically inherits the `ChatModel` auto-configured by the starter. When configuring multiple providers or multiple models, determine explicitly which builder/model is injected. Use `@Qualifier`, `@Primary`, or conditional bean configuration; never let the application pick the wrong provider because multiple beans of the same type exist.
 
-## 8. Kiểm tra cấu hình và phát hiện lỗi sớm
+## 8. Validating Configuration and Failing Early
 
-Một cấu hình hợp lệ cần đáp ứng ít nhất ba điều kiện: key có thể được nạp và dùng để xác thực, endpoint có thể truy cập và đúng API, model ID hợp lệ với provider/tài khoản. Việc bind property thành công chưa chứng minh ba điều kiện này đều đúng.
+A valid configuration must satisfy at least three conditions: the key can be loaded and used for authentication, the endpoint is reachable and serves the right API, and the model ID is valid for the provider/account. Successful property binding alone does not prove all three conditions hold.
 
-### Kiểm tra khi khởi động
+### Startup Checks
 
-Có thể dùng validation cho các thuộc tính do ứng dụng tự quản lý, chẳng hạn tên profile logic, giới hạn đầu vào hoặc danh sách alias được phép. Không nên sao chép API key vào một properties class tùy chỉnh nếu starter đã có property tương ứng.
+You can use validation for application-managed properties, such as logical profile names, input limits, or allowed alias lists. Avoid copying API keys into a custom properties class if the starter already provides the corresponding property.
 
-Kiểm tra cấu hình tĩnh nên xác nhận:
+Static configuration checks should confirm:
 
-- Biến môi trường bắt buộc đã được cấp.
-- Base URL có scheme và host hợp lệ theo chính sách.
-- Model ID không rỗng và thuộc danh sách được triển khai cho môi trường.
-- Các giới hạn token và timeout là số dương, nằm trong phạm vi đã chọn.
-- Profile và provider starter phù hợp với cấu hình.
+- Required environment variables are supplied.
+- The base URL has a valid scheme and host per policy.
+- The model ID is non-empty and belongs to the list deployed for the environment.
+- Token limits and timeouts are positive numbers within chosen bounds.
+- The active profile and provider starter match the configuration.
 
-### Smoke test có kiểm soát
+### Controlled Smoke Tests
 
-Một smoke test có thể gửi prompt ngắn đến provider sau khi deploy để xác nhận authentication, endpoint và model hoạt động. Cần giới hạn chi phí, không đưa dữ liệu người dùng thật vào request và không chạy quá thường xuyên. Không nên thực hiện request tốn phí mỗi lần health check của load balancer gọi endpoint.
+A smoke test can send a short prompt to the provider after deployment to confirm authentication, endpoint, and model work. Keep costs bounded, omit real user data from the request, and avoid running it too frequently. Do not make paid model requests every time a load balancer hits a health check endpoint.
 
-### Không log cấu hình nhạy cảm
+### Never Log Sensitive Configuration
 
-Có thể ghi provider, model ID, profile, host đã được lọc và trạng thái cấu hình. Không ghi API key, Authorization header hoặc toàn bộ environment. Khi ghi endpoint, cần cân nhắc endpoint nội bộ có thông tin nhạy cảm trong path/query hay không.
+You may log the provider, model ID, profile, filtered host, and configuration status. Never log API keys, Authorization headers, or the full environment. When logging endpoints, check whether internal endpoints contain sensitive info in paths or query parameters.
 
-## 9. Chẩn đoán lỗi thường gặp
+## 9. Diagnosing Common Errors
 
-| Dấu hiệu | Nguyên nhân có thể | Cách kiểm tra và xử lý |
+| Symptom | Possible Cause | Investigation and Fix |
 |---|---|---|
-| `401 Unauthorized` | Key thiếu, sai, hết hiệu lực hoặc không đúng cách truyền | Kiểm tra biến môi trường, secret binding và cơ chế xác thực; xoay key nếu cần |
-| `403 Forbidden` | Key hợp lệ nhưng project không có quyền | Kiểm tra quyền, project, region hoặc chính sách của provider |
-| `404` hoặc model not found | Sai base URL/path hoặc model/deployment name | Đối chiếu endpoint và định danh model theo provider |
-| DNS/connection refused | Host sai, dịch vụ chưa chạy hoặc network không thông | Kiểm tra DNS, port, firewall, container network và trạng thái dịch vụ |
-| TLS/certificate error | Chứng thư không hợp lệ hoặc trust store thiếu CA | Sửa chain/chứng thư hoặc trust store; không tắt xác minh TLS trong production |
-| `429 Too Many Requests` | Rate limit hoặc quota | Kiểm tra quota, concurrency, retry-after và backoff |
-| Quota/billing error | Hết ngân sách hoặc billing chưa được bật | Kiểm tra project, billing và giới hạn usage |
-| Request chạy nhưng dùng model ngoài dự kiến | Profile/property override hoặc request option ghi đè | Kiểm tra nguồn cấu hình có độ ưu tiên cao và model option cuối cùng |
-| Request timeout | Endpoint chậm, gateway hoặc timeout quá ngắn | Kiểm tra latency từng hop và đặt timeout phù hợp với tác vụ |
+| `401 Unauthorized` | Missing, invalid, expired key, or wrong transmission method | Check environment variables, secret binding, and auth mechanism; rotate key if needed |
+| `403 Forbidden` | Valid key, but project lacks permissions | Check permissions, project, region, or provider policies |
+| `404` or model not found | Wrong base URL/path or wrong model/deployment name | Verify endpoint and model identifier against the provider |
+| DNS/connection refused | Wrong host, service not running, or network blocked | Check DNS, port, firewall, container networking, and service status |
+| TLS/certificate error | Invalid certificate or trust store missing CA | Fix certificate chain or trust store; never disable TLS verification in production |
+| `429 Too Many Requests` | Rate limit or quota exceeded | Check quota, concurrency, retry-after headers, and backoff |
+| Quota/billing error | Budget exhausted or billing not enabled | Check project, billing status, and usage limits |
+| Request succeeds but uses unexpected model | Profile/property override or request-level option override | Check higher-precedence config sources and final model option |
+| Request timeout | Slow endpoint, gateway latency, or timeout too short | Measure per-hop latency and set timeouts suited for the task |
 
-Khi chẩn đoán, không gửi API key hoặc Authorization header vào ticket. Có thể cung cấp request ID, thời điểm, provider, model, mã lỗi và endpoint đã được che thông tin nhạy cảm.
+When troubleshooting, never paste API keys or Authorization headers into tickets. You can provide request IDs, timestamps, provider, model, error codes, and sanitized endpoints.
 
-## 10. Kiểm thử cấu hình và tích hợp
+## 10. Testing Configuration and Integration
 
-Nên chia kiểm thử thành các mức khác nhau:
+Divide tests into distinct levels:
 
-1. **Kiểm thử property binding**: xác nhận giá trị mặc định, biến môi trường ghi đè và cấu hình thiếu bắt buộc được phát hiện.
-2. **Kiểm thử profile**: xác nhận local/test/prod nạp đúng endpoint và model đã định nghĩa.
-3. **Kiểm thử bean wiring**: khi có nhiều `ChatModel` hoặc `ChatClient`, xác nhận adapter nhận đúng bean.
-4. **Kiểm thử adapter**: dùng mock hoặc fake để xác nhận prompt, options và response được ánh xạ đúng.
-5. **Integration test**: gọi provider thật với key test có quyền giới hạn, model đã phê duyệt và dữ liệu không nhạy cảm.
+1. **Property binding tests**: confirm defaults, environment variable overrides, and detection of missing required properties.
+2. **Profile tests**: confirm local/test/prod load their defined endpoints and models.
+3. **Bean wiring tests**: when multiple `ChatModel` or `ChatClient` beans exist, verify adapters receive the right bean.
+4. **Adapter tests**: use mocks or fakes to confirm prompts, options, and responses map properly.
+5. **Integration tests**: call a real provider using a scoped test key, approved model, and non-sensitive data.
 
-Ví dụ kiểm thử cấu hình nên tập trung vào việc ứng dụng đọc đúng property, thay vì so sánh API key thật. Có thể dùng giá trị giả cho test context nếu adapter không thực hiện request mạng. Nếu test khởi động đầy đủ Spring AI auto-configuration, bảo đảm các giá trị giả không thể vô tình trỏ tới production.
+Configuration test examples should focus on verifying the application reads the right properties rather than comparing real API keys. Use dummy values for test contexts when adapters make no network calls. If a test boots full Spring AI auto-configuration, guarantee that dummy values cannot accidentally target production.
 
-Integration test nên xác nhận provider có thể xác thực, endpoint nhận request và model được chỉ định có phản hồi. Do nội dung LLM không tất định, không nên phụ thuộc vào một chuỗi câu trả lời cố định. Hãy kiểm tra trạng thái hoàn tất, định dạng, trường bắt buộc và tiêu chí chất lượng phù hợp.
+Integration tests should confirm the provider authenticates, the endpoint accepts requests, and the specified model responds. Because LLM output is non-deterministic, do not assert on a fixed response string. Verify completion status, format, required fields, and appropriate quality criteria instead.
 
-## 11. Những sai lầm cần tránh
+## 11. Mistakes to Avoid
 
-| Sai lầm | Tác động | Cách làm phù hợp |
+| Mistake | Impact | Better Practice |
 |---|---|---|
-| Commit API key vào YAML | Lộ bí mật qua lịch sử Git và bản build | Dùng secret injection |
-| Gửi key từ frontend | Người dùng có thể trích xuất và lạm dụng key | Chỉ backend gọi provider |
-| Đặt endpoint tùy ý từ request người dùng | Nguy cơ SSRF và truy cập mạng nội bộ | Dùng endpoint allowlist do server quản lý |
-| Dùng model ID của provider khác | Lỗi model không tồn tại hoặc sai tính năng | Kiểm tra model theo provider và tài khoản |
-| Dùng một biến `MODEL` cho mọi tác vụ | Khó biết model nào phục vụ chức năng nào | Đặt tên cấu hình theo provider/tác vụ |
-| Đổi model mà không chạy integration test | Có thể hỏng tool, streaming hoặc structured output | Kiểm thử tương thích và chất lượng |
-| In toàn bộ cấu hình khi startup | Có thể làm lộ key hoặc endpoint nội bộ | Log trạng thái và giá trị đã lọc |
-| Dùng HTTP hoặc tắt TLS ở production | Dữ liệu và thông tin xác thực có thể bị lộ | Dùng HTTPS và xác minh chứng thư |
+| Committing API keys to YAML | Secrets leaked in Git history and build artifacts | Use secret injection |
+| Sending keys from the frontend | Users can extract and abuse the key | Call providers only from the backend |
+| Accepting arbitrary endpoints from user requests | SSRF risk and internal network access | Use a server-managed endpoint allowlist |
+| Using another provider's model ID | Model-not-found errors or mismatched capabilities | Verify models per provider and account |
+| Reusing one `MODEL` variable for every task | Hard to tell which model serves which feature | Name configuration properties by provider/task |
+| Switching models without running integration tests | Can break tools, streaming, or structured output | Run compatibility and quality tests |
+| Printing full configuration at startup | Can expose keys or internal endpoints | Log status and sanitized values only |
+| Using HTTP or disabling TLS in production | Data and credentials can be intercepted | Use HTTPS and verify certificates |
 
-## 12. Quy trình cấu hình khi triển khai
+## 12. Deployment Configuration Checklist
 
-Khi đưa một tính năng Spring AI lên môi trường mới, hãy thực hiện theo thứ tự:
+When rolling out a Spring AI feature to a new environment, follow this sequence:
 
-1. Chọn provider và xác nhận starter/version đang dùng.
-2. Xác định endpoint mặc định, gateway hoặc endpoint riêng mà ứng dụng được phép gọi.
-3. Chọn model ID hoặc deployment name tương thích với provider và tính năng cần dùng.
-4. Tạo API key riêng cho môi trường, với quyền tối thiểu cần thiết.
-5. Cấp key qua secret manager hoặc biến môi trường; không đưa secret vào repository.
-6. Đặt base URL và model trong cấu hình Spring Boot/profile phù hợp.
-7. Xác nhận property được bind, bean `ChatModel`/`ChatClient` được tạo đúng và không có xung đột provider.
-8. Chạy smoke test có giới hạn để xác minh authentication, endpoint và model.
-9. Theo dõi usage, latency, quota và lỗi; xoay vòng key theo chính sách bảo mật.
-10. Khi thay provider hoặc model, chạy lại integration test và đánh giá chất lượng trước khi rollout.
+1. Choose the provider and confirm the starter/version in use.
+2. Identify the default endpoint, gateway, or private endpoint the application is permitted to call.
+3. Select a model ID or deployment name compatible with the provider and required features.
+4. Create an environment-specific API key with minimum necessary permissions.
+5. Supply the key via a secret manager or environment variable; never place secrets in the repository.
+6. Set base URL and model in the appropriate Spring Boot/profile configuration.
+7. Verify properties bind properly, `ChatModel`/`ChatClient` beans initialize cleanly, and no provider conflicts exist.
+8. Run a bounded smoke test to verify authentication, endpoint, and model.
+9. Monitor usage, latency, quotas, and errors; rotate keys according to security policy.
+10. When changing providers or models, re-run integration tests and quality evaluations before rollout.
 
-## Kết luận
+## Conclusion
 
-API key xác định quyền xác thực, base URL xác định đích gửi request và model ID xác định mô hình xử lý. Spring Boot giúp cung cấp các giá trị này từ cấu hình theo môi trường; Spring AI dùng property của provider starter để tạo và cấu hình `ChatModel`, từ đó `ChatClient` có thể gọi model qua API thống nhất.
+The API key establishes authentication credentials, the base URL determines the request destination, and the model ID identifies the processing model. Spring Boot supplies these values from environment-specific configuration; Spring AI uses provider starter properties to build and configure `ChatModel`, enabling `ChatClient` to call models through a unified API.
 
-Giữ API key trong secret manager hoặc biến môi trường, quản lý endpoint như cấu hình hạ tầng đáng tin cậy và chọn model từ danh sách đã được kiểm tra. Khi ba giá trị này được cấu hình rõ ràng, ứng dụng dễ triển khai giữa các môi trường, dễ chẩn đoán lỗi và giảm nguy cơ lộ bí mật hoặc gọi nhầm model.
+Keep API keys in a secret manager or environment variables, treat endpoints as trusted infrastructure configuration, and select models from a verified list. When these three values are configured clearly, applications deploy smoothly across environments, errors are easier to diagnose, and the risk of leaked secrets or calling the wrong model drops significantly.

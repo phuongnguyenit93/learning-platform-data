@@ -1,50 +1,50 @@
-# Truy vấn thời gian và khoảng thời gian với kiểu dữ liệu phù hợp
+# Querying Time and Time Ranges with Appropriate Data Types
 
-Ứng dụng quản lý đơn hàng, lịch hẹn, đặt phòng và lịch sử hoạt động thường xuyên cần lọc dữ liệu theo ngày, thời điểm hoặc khoảng thời gian. Một truy vấn thời gian chính xác bắt đầu từ việc chọn đúng kiểu dữ liệu: ngày lịch, giờ địa phương, thời điểm có múi giờ hay một lượng thời gian đã trôi qua.
+Applications managing orders, appointments, reservations, and activity history frequently need to filter data by date, point in time, or time range. An accurate temporal query starts with choosing the right data type: calendar date, local time, point in time with a time zone, or an elapsed amount of time.
 
-Neo4j Cypher có các kiểu temporal riêng như `DATE`, `LOCAL DATETIME`, `ZONED DATETIME` và `DURATION`. Spring Data Neo4j (SDN) ánh xạ các kiểu này với `java.time` để entity và tham số truy vấn giữ đúng ngữ nghĩa. Nếu lưu thời gian dưới dạng chuỗi tùy ý hoặc số nguyên mà không có quy ước rõ ràng, việc so sánh, lọc khoảng và xử lý múi giờ sẽ khó chính xác.
+Neo4j Cypher has dedicated temporal types such as `DATE`, `LOCAL DATETIME`, `ZONED DATETIME`, and `DURATION`. Spring Data Neo4j (SDN) maps these types to `java.time` so that entities and query parameters preserve their exact semantics. Storing time as arbitrary strings or integers without clear conventions makes comparison, range filtering, and time zone handling difficult to get right.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Chọn kiểu temporal phù hợp với ngày, giờ, thời điểm và thời lượng.
-- Ánh xạ các kiểu `java.time` sang kiểu temporal của Neo4j.
-- Truyền temporal parameter an toàn qua repository, template và driver.
-- Viết truy vấn khoảng theo biên bao gồm/loại trừ rõ ràng.
-- Tìm các sự kiện giao với một khoảng thời gian.
-- Xử lý múi giờ, giờ mùa hè (DST) và ngày địa phương.
-- Dùng `DURATION` cho thời lượng lịch hoặc thời gian đã trôi qua.
-- Tạo range index và kiểm tra kế hoạch truy vấn thời gian.
+- Choose the appropriate temporal type for dates, times, points in time, and durations.
+- Map `java.time` types to Neo4j temporal types.
+- Pass temporal parameters safely through repositories, templates, and drivers.
+- Write range queries with explicit inclusive/exclusive boundaries.
+- Find events that overlap with a time range.
+- Handle time zones, Daylight Saving Time (DST), and local dates.
+- Use `DURATION` for calendar durations or elapsed time.
+- Create range indexes and inspect temporal query plans.
 
-## 1. Chọn đúng kiểu dữ liệu trước khi viết truy vấn
+## 1. Choosing the Right Data Type Before Writing Queries
 
-Neo4j hỗ trợ năm kiểu biểu diễn temporal instant và một kiểu biểu diễn lượng thời gian:
+Neo4j supports five types representing temporal instants and one type representing an amount of time:
 
-| Kiểu Cypher | Ý nghĩa | Kiểu Java thường dùng |
+| Cypher Type | Meaning | Common Java Type |
 |---|---|---|
-| `DATE` | Ngày lịch, không có giờ hoặc múi giờ | `LocalDate` |
-| `LOCAL TIME` | Giờ trong ngày, không có ngày và múi giờ | `LocalTime` |
-| `ZONED TIME` | Giờ trong ngày kèm offset múi giờ | `OffsetTime` |
-| `LOCAL DATETIME` | Ngày và giờ địa phương, không có múi giờ | `LocalDateTime` |
-| `ZONED DATETIME` | Một thời điểm có ngày, giờ và múi giờ | `ZonedDateTime` |
-| `DURATION` | Lượng thời gian giữa hai mốc hoặc lượng thời gian để cộng/trừ | `Duration`, `Period` hoặc `IsoDuration` |
+| `DATE` | Calendar date without time or time zone | `LocalDate` |
+| `LOCAL TIME` | Time of day without date or time zone | `LocalTime` |
+| `ZONED TIME` | Time of day with a time zone offset | `OffsetTime` |
+| `LOCAL DATETIME` | Local date and time without a time zone | `LocalDateTime` |
+| `ZONED DATETIME` | A point in time with date, time, and time zone | `ZonedDateTime` |
+| `DURATION` | Amount of time between two points or an amount to add/subtract | `Duration`, `Period`, or `IsoDuration` |
 
-Chọn theo ý nghĩa nghiệp vụ:
+Choose based on business semantics:
 
-- Ngày sinh, ngày giao hàng dự kiến hoặc ngày nghỉ: dùng `LocalDate`/`DATE`.
-- Giờ mở cửa hằng ngày: dùng `LocalTime`/`LOCAL TIME`; nếu quy tắc phụ thuộc vùng địa lý, lưu thêm `ZoneId`.
-- Thời điểm một đơn hàng được tạo: dùng `ZonedDateTime` hoặc `Instant` theo quy ước UTC.
-- Lịch hẹn lúc 09:00 tại một thành phố: dùng kiểu có múi giờ hoặc lưu ngày/giờ địa phương cùng mã vùng thời gian.
-- Thời gian xử lý 90 phút: dùng `Duration` hoặc `DURATION`.
+- Date of birth, expected delivery date, or holiday: use `LocalDate`/`DATE`.
+- Daily opening hours: use `LocalTime`/`LOCAL TIME`; if the rule depends on geographic region, also store `ZoneId`.
+- Timestamp when an order was created: use `ZonedDateTime` or `Instant` following a UTC convention.
+- Appointment at 09:00 in a specific city: use a zoned type or store the local date/time together with the time zone ID.
+- Processing time of 90 minutes: use `Duration` or `DURATION`.
 
-Không dùng `LocalDateTime` để biểu diễn một thời điểm toàn cầu nếu hệ thống có người dùng ở nhiều múi giờ. Ví dụ `2026-11-27T09:00` không xác định duy nhất một thời điểm nếu thiếu thông tin múi giờ.
+Do not use `LocalDateTime` to represent a global point in time if the system has users across multiple time zones. For example, `2026-11-27T09:00` does not uniquely identify a point in time without time zone information.
 
-## 2. Múi giờ và cách Neo4j lưu temporal instant
+## 2. Time Zones and How Neo4j Stores Temporal Instants
 
-Với `ZONED DATETIME`, Neo4j nhận thời điểm cùng offset hoặc tên múi giờ. Tên vùng như `Asia/Ho_Chi_Minh` hoặc `Europe/Berlin` dựa trên cơ sở dữ liệu múi giờ IANA. Neo4j lưu thời điểm theo UTC nội bộ và áp dụng múi giờ khi biểu diễn giá trị.
+For `ZONED DATETIME`, Neo4j accepts a point in time along with an offset or a time zone name. Zone names such as `Asia/Ho_Chi_Minh` or `Europe/Berlin` are based on the IANA time zone database. Neo4j stores the instant internally in UTC and applies the time zone when representing the value.
 
-Điều này giúp so sánh hai thời điểm theo thứ tự thời gian thực tế, kể cả khi chúng được nhập ở các múi giờ khác nhau. Hai giá trị cùng một instant UTC nhưng mang timezone khác nhau không được xem là bằng nhau; timezone vẫn được giữ lại để biểu diễn và phân biệt giá trị.
+This allows comparing two points in time in real chronological order, even if they were entered in different time zones. Two values representing the same UTC instant but carrying different time zones are not considered equal; the time zone is preserved for representation and distinguishing values.
 
-Ví dụ:
+For example:
 
 ~~~cypher
 RETURN
@@ -52,11 +52,11 @@ RETURN
     datetime('2026-11-27T02:00:00Z') AS utcTime
 ~~~
 
-Hai giá trị trên biểu diễn cùng một thời điểm. Khi hiển thị, giá trị có thể giữ offset hoặc tên vùng thời gian được cung cấp.
+The two values above represent the same point in time. When displayed, each value can retain the offset or time zone name that was provided.
 
-### Dùng tên múi giờ IANA cho lịch hẹn
+### Using IANA Time Zone Names for Appointments
 
-Offset cố định như `+07:00` đủ để biểu diễn một thời điểm đã xác định. Nhưng khi tính lịch trong tương lai ở vùng có DST, nên dùng tên vùng IANA thay vì viết cứng offset:
+A fixed offset like `+07:00` is sufficient to represent an already determined instant. However, when scheduling future times in regions with DST, use an IANA zone name instead of hardcoding an offset:
 
 ~~~cypher
 RETURN datetime({
@@ -69,47 +69,47 @@ RETURN datetime({
 }) AS appointmentTime
 ~~~
 
-Tên vùng cho phép áp dụng quy tắc DST theo ngày cụ thể. Quy tắc múi giờ có thể được cập nhật trong cơ sở dữ liệu IANA; khi quy tắc thay đổi, cách hiển thị giờ địa phương trong tương lai có thể thay đổi trong khi instant UTC đã lưu vẫn giữ nguyên.
+Zone names allow DST rules to be applied for a specific date. Time zone rules can be updated in the IANA database; when rules change, how a future local time is displayed may change while the stored UTC instant remains unchanged.
 
-Nếu gọi các hàm temporal mà không truyền timezone, Neo4j dùng timezone mặc định của database, có thể cấu hình bằng `db.temporal.timezone`. Để kết quả không phụ thuộc cấu hình môi trường, hãy truyền timezone rõ ràng khi tạo thời điểm nghiệp vụ.
+If temporal functions are called without passing a time zone, Neo4j uses the database's default time zone, which can be configured via `db.temporal.timezone`. To keep results independent of environment configuration, pass the time zone explicitly when creating business timestamps.
 
-Nếu nghiệp vụ cần bảo toàn cả ý định lịch ban đầu, ví dụ lịch hẹn được tạo lúc 09:00 theo giờ địa phương, có thể lưu thêm `localDateTime` và `zoneId` bên cạnh `startsAt` kiểu `ZONED DATETIME`. Điều này hữu ích khi phải giải thích hoặc tái tính lịch sau khi quy tắc vùng thời gian thay đổi.
+If the business logic needs to preserve the original scheduling intent—for example, an appointment created at 09:00 local time—you can also store `localDateTime` and `zoneId` alongside the `ZONED DATETIME` `startsAt` property. This is useful when you need to explain or recalculate a schedule after time zone rules change.
 
-### Local time không phải instant
+### Local Time Is Not an Instant
 
-`LOCAL TIME` chỉ có giờ, phút, giây và phần lẻ giây; nó không có ngày. `ZONED TIME` có thêm offset nhưng vẫn không có ngày. Hai kiểu này phù hợp với giờ trong ngày, chẳng hạn giờ mở cửa hoặc thời điểm lặp lại mỗi ngày. Chúng không đủ để xác định một thời điểm tuyệt đối khi cần sắp xếp sự kiện qua nhiều ngày.
+`LOCAL TIME` only has hours, minutes, seconds, and fractional seconds; it has no date. `ZONED TIME` adds an offset but still has no date. These two types are suitable for time-of-day values, such as opening hours or daily recurring times. They are not sufficient to identify an absolute point in time when sorting events across multiple days.
 
-## 3. Ánh xạ Java Time với Spring Data Neo4j
+## 3. Mapping Java Time with Spring Data Neo4j
 
-SDN hỗ trợ chuyển đổi sẵn nhiều kiểu Java temporal sang kiểu Cypher:
+SDN provides built-in conversion for many Java temporal types to Cypher types:
 
-| Kiểu Java | Kiểu Cypher | Ánh xạ native của Driver |
+| Java Type | Cypher Type | Native Driver Mapping |
 |---|---|---|
-| `LocalDate` | `DATE` | Có |
-| `LocalTime` | `LOCAL TIME` | Có |
-| `OffsetTime` | `ZONED TIME` | Có |
-| `LocalDateTime` | `LOCAL DATETIME` | Có |
-| `ZonedDateTime` | `ZONED DATETIME` | Có |
-| `OffsetDateTime` | `ZONED DATETIME` | Có |
-| `Instant` | `ZONED DATETIME` | Qua converter của SDN |
-| `Period` | `DURATION` | Có điều kiện: không có giây/nano giây |
-| `Duration` | `DURATION` | Có điều kiện: không có tháng/ngày |
+| `LocalDate` | `DATE` | Yes |
+| `LocalTime` | `LOCAL TIME` | Yes |
+| `OffsetTime` | `ZONED TIME` | Yes |
+| `LocalDateTime` | `LOCAL DATETIME` | Yes |
+| `ZonedDateTime` | `ZONED DATETIME` | Yes |
+| `OffsetDateTime` | `ZONED DATETIME` | Yes |
+| `Instant` | `ZONED DATETIME` | Via SDN converter |
+| `Period` | `DURATION` | Conditional: no seconds/nanoseconds |
+| `Duration` | `DURATION` | Conditional: no months/days |
 
-Neo4j Java Driver nhận trực tiếp các kiểu temporal Java được hỗ trợ khi truyền query parameter. Trong đó, `ZonedDateTime` và `OffsetDateTime` là kiểu Java cho `ZONED DATETIME`. `Instant` không có múi giờ riêng để Driver ánh xạ native; SDN cung cấp converter cho kiểu này. Driver cũng hỗ trợ `Period` khi duration chỉ có thành phần lịch và `Duration` khi duration chỉ có thành phần giây/nano giây. SDN có converter riêng cho cả hai kiểu này.
+The Neo4j Java Driver directly accepts supported Java temporal types when passing query parameters. Specifically, `ZonedDateTime` and `OffsetDateTime` are the Java types for `ZONED DATETIME`. `Instant` does not have its own time zone for native driver mapping; SDN provides a converter for this type. The driver also supports `Period` when the duration only has calendar components and `Duration` when the duration only has seconds/nanoseconds components. SDN has dedicated converters for both of these types.
 
-Khi đọc kết quả trực tiếp bằng Driver, giá trị được bọc trong `Value`. Có thể dùng `asLocalDate()`, `asZonedDateTime()`, `asLocalDateTime()` hoặc phương thức tương ứng để lấy kiểu Java.
+When reading results directly with the Driver, values are wrapped in a `Value`. You can use `asLocalDate()`, `asZonedDateTime()`, `asLocalDateTime()`, or the corresponding method to retrieve the Java type.
 
-### Instant và ZonedDateTime nên dùng khi nào?
+### When to Use Instant vs. ZonedDateTime?
 
-- Dùng `Instant` khi nghiệp vụ chỉ cần một mốc UTC tuyệt đối, ví dụ thời điểm log hoặc thời điểm thanh toán. SDN chuyển đổi nó sang `ZONED DATETIME` theo quy ước UTC.
-- Dùng `ZonedDateTime` khi cần giữ cả instant và vùng thời gian, ví dụ lịch hẹn ở một địa điểm cụ thể.
-- Dùng `LocalDateTime` khi giá trị thực sự là ngày/giờ trên đồng hồ địa phương và múi giờ được quản lý riêng.
+- Use `Instant` when the business only needs an absolute UTC timestamp, such as a log timestamp or payment timestamp. SDN converts it to `ZONED DATETIME` in UTC.
+- Use `ZonedDateTime` when you need to preserve both the instant and the time zone, such as an appointment at a specific location.
+- Use `LocalDateTime` when the value truly represents a date/time on a local wall clock and the time zone is managed separately.
 
-Đối với mã dùng Neo4j Java Driver trực tiếp, nếu có `Instant` hãy chuyển nó sang `ZonedDateTime` ở UTC hoặc `OffsetDateTime` ở UTC trước khi bind parameter.
+For code using the Neo4j Java Driver directly, if you have an `Instant`, convert it to a UTC `ZonedDateTime` or UTC `OffsetDateTime` before binding the parameter.
 
-### Period và Duration trong Java
+### Period and Duration in Java
 
-`Period` biểu diễn khoảng thời gian theo lịch như năm, tháng và ngày. `Duration` biểu diễn lượng thời gian theo giây và nano giây. Ví dụ:
+`Period` represents a calendar-based amount of time such as years, months, and days. `Duration` represents an amount of time in seconds and nanoseconds. For example:
 
 ~~~java
 Period oneCalendarMonth = Period.ofMonths(1);
@@ -119,13 +119,13 @@ Duration ninetyMinutes = Duration.ofMinutes(90);
 Duration twentyFourHours = Duration.ofHours(24);
 ~~~
 
-Neo4j `DURATION` có các thành phần tháng, ngày, giây và nano giây. Khi dùng Driver trực tiếp, `Period` được hỗ trợ nếu không có thành phần giây/nano giây; `Duration` được hỗ trợ nếu không có thành phần tháng/ngày. Nếu cần một duration kết hợp các nhóm thành phần, dùng `org.neo4j.driver.types.IsoDuration`.
+Neo4j `DURATION` has months, days, seconds, and nanoseconds components. When using the Driver directly, `Period` is supported if it has no seconds/nanoseconds components; `Duration` is supported if it has no months/days components. If you need a duration combining both component groups, use `org.neo4j.driver.types.IsoDuration`.
 
-SDN có converter cho cả `Period` và `Duration` sang `DURATION`. Hãy chọn kiểu Java theo ý nghĩa nghiệp vụ, tránh coi một tháng lịch luôn bằng 30 ngày hoặc một ngày lịch luôn bằng đúng 24 giờ.
+SDN provides converters for both `Period` and `Duration` to `DURATION`. Choose the Java type according to business meaning, and avoid assuming a calendar month is always 30 days or a calendar day is always exactly 24 hours.
 
-## 4. Mô hình entity có ngày và thời điểm
+## 4. Modeling an Entity with Dates and Instants
 
-Ví dụ hệ thống quản lý lịch hẹn. Mỗi lịch có ngày dịch vụ, thời điểm bắt đầu và kết thúc:
+Consider an appointment management system. Each appointment has a service date, a start time, and an end time:
 
 ~~~java
 package com.acme.graph.domain;
@@ -171,11 +171,11 @@ public class Appointment {
 }
 ~~~
 
-`serviceDate` phù hợp để lọc ngày nghiệp vụ. `startsAt` và `endsAt` xác định thời điểm thực tế có timezone. Lưu cả ngày dịch vụ và thời điểm bắt đầu có thể là dư thừa về mặt thông tin, nhưng hữu ích nếu ngày nghiệp vụ khác với ngày UTC hoặc cần truy vấn báo cáo theo lịch địa phương.
+`serviceDate` is suitable for filtering by business date. `startsAt` and `endsAt` define the actual instants with time zone. Storing both the service date and the start time may be redundant from a pure data standpoint, but it is useful when the business date differs from the UTC date or when reporting queries need to run by local calendar date.
 
-## 5. Truy vấn theo ngày bằng DATE
+## 5. Querying by Date with DATE
 
-Nếu property lưu kiểu `LocalDate`/`DATE`, truy vấn theo ngày rất trực tiếp:
+If a property is stored as `LocalDate`/`DATE`, querying by date is straightforward:
 
 ~~~java
 import java.time.LocalDate;
@@ -201,9 +201,9 @@ public interface AppointmentRepository
 }
 ~~~
 
-Tham số `LocalDate` được Driver/SDN chuyển thành Cypher `DATE`. Không cần chuyển ngày thành chuỗi rồi ghép vào câu Cypher.
+The `LocalDate` parameter is converted by the Driver/SDN into a Cypher `DATE`. There is no need to convert the date to a string and concatenate it into the Cypher query.
 
-Nếu cần tìm một dải ngày, dùng hai tham số ngày cùng kiểu:
+If you need to find a range of dates, use two date parameters of the same type:
 
 ~~~cypher
 MATCH (a:Appointment)
@@ -213,18 +213,18 @@ RETURN a
 ORDER BY a.serviceDate, a.startsAt
 ~~~
 
-Ví dụ khoảng từ ngày 1 đến trước ngày 8 bao gồm các ngày 1–7. Cách viết này tránh phải tính ngày cuối cùng theo độ chính xác của thời gian.
+For example, a range from day 1 to before day 8 includes days 1–7. This avoids having to calculate the last day based on time precision.
 
-## 6. Truy vấn thời điểm bằng khoảng nửa mở
+## 6. Querying Instants with Half-Open Intervals
 
-Với property kiểu `ZONED DATETIME`, nên biểu diễn khoảng bằng hai biên:
+For `ZONED DATETIME` properties, represent intervals using two boundaries:
 
-- `fromInclusive`: biên đầu được tính vào kết quả.
-- `untilExclusive`: biên cuối không được tính vào kết quả.
+- `fromInclusive`: the start boundary, included in the results.
+- `untilExclusive`: the end boundary, excluded from the results.
 
-Khoảng này thường được viết là `[from, until)`. Một sự kiện đúng tại thời điểm kết thúc sẽ thuộc khoảng tiếp theo, không bị tính hai lần ở hai truy vấn liền nhau.
+This interval is commonly written as `[from, until)`. An event occurring exactly at the end boundary belongs to the next interval and will not be counted twice across consecutive queries.
 
-Phương thức trong `AppointmentRepository`:
+Method in `AppointmentRepository`:
 
 ~~~java
 @Query("""
@@ -240,7 +240,7 @@ List<Appointment> findStartingInRange(
 );
 ~~~
 
-Service gọi repository với hai mốc cùng kiểu:
+The service calls the repository with two boundaries of the same type:
 
 ~~~java
 ZonedDateTime from = ZonedDateTime.parse(
@@ -254,11 +254,11 @@ List<Appointment> appointments =
     appointmentRepository.findStartingInRange(from, until);
 ~~~
 
-Không nên viết `a.startsAt >= $from AND a.startsAt <= $until` nếu hai khoảng liên tiếp có chung biên. Biên trên loại trừ giúp tránh một sự kiện tại đúng nửa đêm bị trả về ở cả ngày hôm trước và ngày hôm sau.
+Avoid writing `a.startsAt >= $from AND a.startsAt <= $until` if two consecutive intervals share a boundary. An exclusive upper bound prevents an event at exact midnight from being returned for both the previous day and the next day.
 
-### Tìm mọi sự kiện trong một ngày địa phương
+### Finding All Events on a Local Day
 
-Nếu người dùng chọn một ngày tại vùng thời gian cụ thể, hãy tạo đầu ngày và đầu ngày kế tiếp trong chính vùng đó:
+If the user selects a day in a specific time zone, compute the start of that day and the start of the next day in that exact zone:
 
 ~~~java
 import java.time.LocalDate;
@@ -275,11 +275,11 @@ List<Appointment> appointments =
     appointmentRepository.findStartingInRange(from, until);
 ~~~
 
-Hãy dùng `plusDays(1).atStartOfDay(zone)` thay vì cộng cứng 24 giờ. Ở vùng có DST, một ngày địa phương có thể dài 23 hoặc 25 giờ. Cách tạo biên theo lịch bảo đảm truy vấn phản ánh đúng ngày địa phương mà người dùng chọn.
+Use `plusDays(1).atStartOfDay(zone)` instead of adding a fixed 24 hours. In regions with DST, a local day can be 23 or 25 hours long. Constructing boundaries by calendar date ensures the query reflects the exact local day selected by the user.
 
-## 7. Tìm các khoảng thời gian giao nhau
+## 7. Finding Overlapping Time Ranges
 
-Một lịch hẹn hoặc đặt phòng thường chiếm một khoảng `[startsAt, endsAt)`. Để tìm tất cả lịch giao với khoảng yêu cầu `[requestedFrom, requestedUntil)`, dùng điều kiện:
+An appointment or booking typically occupies an interval `[startsAt, endsAt)`. To find all appointments that overlap with a requested interval `[requestedFrom, requestedUntil)`, use the condition:
 
 ~~~cypher
 MATCH (a:Appointment)
@@ -289,17 +289,17 @@ RETURN a
 ORDER BY a.startsAt
 ~~~
 
-Điều kiện này loại trừ hai trường hợp không giao nhau:
+This condition excludes the two non-overlapping cases:
 
-- Lịch kết thúc đúng lúc khoảng yêu cầu bắt đầu.
-- Lịch bắt đầu đúng lúc khoảng yêu cầu kết thúc.
+- An appointment that ends exactly when the requested interval starts.
+- An appointment that starts exactly when the requested interval ends.
 
-Ví dụ lịch A từ 09:00 đến 10:00 và lịch B từ 10:00 đến 11:00 không bị xem là chồng lấn nếu dùng khoảng nửa mở. Đây là quy ước hữu ích cho đặt phòng, đặt lịch và phân ca.
+For example, appointment A from 09:00 to 10:00 and appointment B from 10:00 to 11:00 are not considered overlapping when using half-open intervals. This is a useful convention for room bookings, scheduling, and shift assignments.
 
-Có thể dùng cùng truy vấn trong repository:
+The same query can be used in the repository:
 
 ~~~java
-// Thêm vào AppointmentRepository.
+// Add to AppointmentRepository.
 @Query("""
     MATCH (a:Appointment)
     WHERE a.startsAt < $requestedUntil
@@ -313,11 +313,11 @@ List<Appointment> findOverlapping(
 );
 ~~~
 
-Trước khi truy vấn, service nên kiểm tra `requestedFrom.isBefore(requestedUntil)`. Khoảng rỗng hoặc đảo ngược thường là lỗi đầu vào nghiệp vụ.
+Before querying, the service should validate `requestedFrom.isBefore(requestedUntil)`. An empty or inverted interval is usually a business input error.
 
-## 8. Truyền temporal parameter bằng Neo4jTemplate và Neo4jClient
+## 8. Passing Temporal Parameters with Neo4jTemplate and Neo4jClient
 
-Các kiểu Java Time có thể được truyền trực tiếp qua map tham số của `Neo4jTemplate`:
+Java Time types can be passed directly through the parameter map of `Neo4jTemplate`:
 
 ~~~java
 import java.util.List;
@@ -341,7 +341,7 @@ List<Appointment> results = neo4jTemplate.findAll(
 );
 ~~~
 
-Với `Neo4jClient`, bind cùng các kiểu temporal:
+With `Neo4jClient`, bind the same temporal types:
 
 ~~~java
 import java.time.ZonedDateTime;
@@ -387,11 +387,11 @@ public class AppointmentQueryService {
 }
 ~~~
 
-Tham số temporal phải có kiểu tương thích với property đang so sánh. Ví dụ, property `serviceDate` là `DATE` thì dùng `LocalDate`; property `startsAt` là `ZONED DATETIME` thì dùng `ZonedDateTime` hoặc kiểu được SDN converter hỗ trợ tương ứng.
+The temporal parameter must have a type compatible with the property being compared. For example, if `serviceDate` is `DATE`, use `LocalDate`; if `startsAt` is `ZONED DATETIME`, use `ZonedDateTime` or a corresponding type supported by an SDN converter.
 
-## 9. Dùng DURATION để tính thời lượng
+## 9. Using DURATION to Compute Durations
 
-`DURATION` biểu diễn lượng thời gian, không phải thời điểm bắt đầu hay kết thúc. Có thể tạo duration bằng chuỗi ISO-8601:
+`DURATION` represents an amount of time, not a start or end instant. You can construct a duration using an ISO-8601 string:
 
 ~~~cypher
 RETURN
@@ -400,29 +400,29 @@ RETURN
     duration('P1D') AS oneCalendarDay
 ~~~
 
-Các tiền tố quan trọng:
+Important designators:
 
-| Ký hiệu | Ý nghĩa |
+| Symbol | Meaning |
 |---|---|
-| `P` | Bắt đầu một duration |
-| `Y` | Năm |
-| `M` trước `T` | Tháng |
-| `W` | Tuần |
-| `D` | Ngày |
-| `T` | Bắt đầu phần thời gian |
-| `H` | Giờ |
-| `M` sau `T` | Phút |
-| `S` | Giây |
+| `P` | Starts a duration |
+| `Y` | Years |
+| `M` before `T` | Months |
+| `W` | Weeks |
+| `D` | Days |
+| `T` | Starts the time part |
+| `H` | Hours |
+| `M` after `T` | Minutes |
+| `S` | Seconds |
 
-Ví dụ:
+Examples:
 
-- `P1M`: một tháng lịch.
-- `P7D`: bảy ngày lịch.
-- `PT24H`: hai mươi bốn giờ.
-- `PT90M`: chín mươi phút.
-- `P1DT2H30M`: một ngày, hai giờ và ba mươi phút.
+- `P1M`: one calendar month.
+- `P7D`: seven calendar days.
+- `PT24H`: twenty-four hours.
+- `PT90M`: ninety minutes.
+- `P1DT2H30M`: one day, two hours, and thirty minutes.
 
-### Cộng duration vào temporal instant
+### Adding a Duration to a Temporal Instant
 
 ~~~cypher
 WITH datetime('2026-11-27T09:00:00+07:00') AS startsAt
@@ -430,52 +430,52 @@ RETURN
     startsAt + duration('PT90M') AS endsAt
 ~~~
 
-Có thể dùng duration tham số:
+A parameterized duration can also be used:
 
 ~~~cypher
 MATCH (a:Appointment {appointmentCode: $code})
 RETURN a.startsAt + $duration AS estimatedEnd
 ~~~
 
-Trong Java, `Duration.ofMinutes(90)` phù hợp với thời lượng 90 phút. Nếu cần cộng một tháng lịch, dùng `Period.ofMonths(1)` để giữ ngữ nghĩa lịch.
+In Java, `Duration.ofMinutes(90)` fits a 90-minute duration. If you need to add one calendar month, use `Period.ofMonths(1)` to preserve calendar semantics.
 
-### Tính chênh lệch giữa hai thời điểm
+### Computing the Difference Between Two Instants
 
-Cypher cung cấp `duration.between(from, to)` để tính duration theo các thành phần lịch:
+Cypher provides `duration.between(from, to)` to calculate a duration using calendar components:
 
 ~~~cypher
 MATCH (a:Appointment {appointmentCode: $code})
 RETURN duration.between(a.startsAt, a.endsAt) AS elapsed
 ~~~
 
-Nếu cần số giây nguyên chênh lệch, dùng `duration.inSeconds(from, to)` và đọc thành phần `seconds`:
+If you need the whole-number difference in seconds, use `duration.inSeconds(from, to)` and read the `seconds` component:
 
 ~~~cypher
 MATCH (a:Appointment {appointmentCode: $code})
 RETURN duration.inSeconds(a.startsAt, a.endsAt).seconds AS elapsedSeconds
 ~~~
 
-Nếu cần độ chính xác dưới một giây, đọc thêm thành phần `nanoseconds` và cộng phần đó theo đơn vị giây. Các hàm `duration.inDays` và `duration.inMonths` bỏ qua phần chênh lệch nhỏ hơn một đơn vị nguyên tương ứng. Vì vậy, hãy chọn hàm theo ý nghĩa báo cáo: số giây thực tế, số ngày lịch hay số tháng lịch.
+If you need sub-second precision, also read the `nanoseconds` component and add it in seconds. The `duration.inDays` and `duration.inMonths` functions truncate fractional differences smaller than one whole unit. Therefore, choose the function based on the reporting meaning: actual elapsed seconds, calendar days, or calendar months.
 
-Không so sánh trực tiếp hai `DURATION` bằng toán tử `<` hoặc `>` để quyết định duration nào dài hơn. Tháng và năm có độ dài thay đổi; Cypher không xác định một thứ tự tổng quát cho hai duration và phép so sánh có thể trả `null`. Nếu nghiệp vụ cần so sánh thời gian đã trôi qua, hãy chuẩn hóa về giây/nano giây hoặc so sánh hai instant trên cùng quy ước.
+Do not compare two `DURATION` values directly with `<` or `>` to decide which duration is longer. Months and years have variable lengths; Cypher does not define a total ordering for two durations, and the comparison can return `null`. If the business logic needs to compare elapsed time, normalize to seconds/nanoseconds or compare two instants under the same convention.
 
-## 10. Phân biệt thời gian đã trôi qua và thời gian lịch
+## 10. Distinguishing Elapsed Time from Calendar Time
 
-Một ngày lịch không phải lúc nào cũng tương đương 24 giờ thực tế. Khi DST bắt đầu hoặc kết thúc, đồng hồ địa phương có thể nhảy tiến hoặc lùi.
+A calendar day is not always equivalent to 24 actual hours. When DST begins or ends, the local clock can jump forward or backward.
 
-Trong Java:
+In Java:
 
-- `ZonedDateTime.plusDays(1)` tăng một ngày theo lịch tại vùng thời gian.
-- `ZonedDateTime.plusHours(24)` cộng 24 giờ đã trôi qua.
-- `LocalDate.plusDays(1)` tăng ngày lịch mà không xét timezone.
-- `Duration.ofHours(24)` biểu diễn 24 giờ.
-- `Period.ofDays(1)` biểu diễn một ngày theo lịch.
+- `ZonedDateTime.plusDays(1)` advances by one calendar day in that time zone.
+- `ZonedDateTime.plusHours(24)` adds 24 elapsed hours.
+- `LocalDate.plusDays(1)` advances the calendar date without considering time zones.
+- `Duration.ofHours(24)` represents 24 hours.
+- `Period.ofDays(1)` represents one calendar day.
 
-Với lịch làm việc, ngày nghỉ hoặc lịch hẹn định kỳ, ưu tiên phép toán theo lịch và timezone. Với timeout, thời gian xử lý hoặc thời gian thuê tính theo số giây, ưu tiên duration theo thời gian đã trôi qua.
+For work schedules, holidays, or recurring appointments, prefer calendar- and time-zone-aware operations. For timeouts, processing times, or rental durations billed by the second, prefer elapsed-time durations.
 
-## 11. Tối ưu truy vấn temporal bằng range index
+## 11. Optimizing Temporal Queries with Range Indexes
 
-Neo4j hỗ trợ index cho các temporal value. Index trên temporal instant hỗ trợ lookup chính xác và range lookup. Ví dụ tạo range index cho thời điểm bắt đầu lịch hẹn:
+Neo4j supports indexes for temporal values. An index on a temporal instant supports exact lookups and range lookups. For example, creating a range index on appointment start times:
 
 ~~~cypher
 CREATE RANGE INDEX appointment_starts_at IF NOT EXISTS
@@ -483,7 +483,7 @@ FOR (a:Appointment)
 ON (a.startsAt)
 ~~~
 
-Truy vấn dạng:
+A query of the form:
 
 ~~~cypher
 MATCH (a:Appointment)
@@ -493,18 +493,18 @@ RETURN a
 ORDER BY a.startsAt
 ~~~
 
-có thể tận dụng index để tìm các lịch trong khoảng thời gian.
+can leverage the index to find appointments within the time range.
 
-Hạn chế biến đổi property được index ngay trong điều kiện lọc:
+Avoid transforming the indexed property directly inside the filter condition:
 
 ~~~cypher
-// Nên tránh khi cần range index trên a.startsAt.
+// Avoid when you need the range index on a.startsAt.
 MATCH (a:Appointment)
 WHERE date(a.startsAt) = $serviceDate
 RETURN a
 ~~~
 
-Thay vào đó, tính hai biên thời gian ở Java rồi truyền vào truy vấn range. Cách này giữ property ở dạng trực tiếp trong predicate:
+Instead, compute the two time boundaries in Java and pass them into a range query. This keeps the property directly in the predicate:
 
 ~~~cypher
 MATCH (a:Appointment)
@@ -513,11 +513,11 @@ WHERE a.startsAt >= $from
 RETURN a
 ~~~
 
-Sau khi tạo index, dùng `EXPLAIN` để xem kế hoạch và `PROFILE` trên dữ liệu đại diện để xác nhận operator, số dòng và database hits. Index không bảo đảm truy vấn luôn nhanh nếu điều kiện lọc không chọn lọc hoặc truy vấn phải mở rộng quá nhiều relationship.
+After creating the index, use `EXPLAIN` to inspect the plan and `PROFILE` on representative data to confirm operators, row counts, and database hits. An index does not guarantee a fast query if the filter is not selective or if the query expands too many relationships.
 
-## 12. Tham số hóa và kiểm tra kiểu dữ liệu
+## 12. Parameterization and Type Checking
 
-Luôn truyền temporal value qua parameter:
+Always pass temporal values through parameters:
 
 ~~~java
 Map<String, Object> parameters = Map.of(
@@ -525,25 +525,25 @@ Map<String, Object> parameters = Map.of(
 );
 ~~~
 
-Tránh ghép chuỗi ngày giờ trực tiếp vào Cypher:
+Avoid concatenating date/time strings directly into Cypher:
 
 ~~~java
-// Không nên: dữ liệu đầu vào được nối vào câu query.
+// Avoid: input data is concatenated into the query string.
 String cypher =
     "MATCH (a:Appointment) WHERE a.startsAt >= datetime('" + input + "') RETURN a";
 ~~~
 
-Parameter giúp Driver gửi đúng kiểu dữ liệu và tách giá trị khỏi cấu trúc truy vấn. Nếu nhận ngày giờ từ HTTP request dưới dạng chuỗi, hãy parse và validate ở tầng biên ứng dụng:
+Parameters allow the Driver to send the proper data type and separate values from the query structure. If receiving date/time strings from an HTTP request, parse and validate them at the application boundary:
 
 ~~~java
 ZonedDateTime startsAt = ZonedDateTime.parse(input);
 ~~~
 
-Nếu chuỗi đầu vào không có offset hoặc zone nhưng nghiệp vụ yêu cầu một instant, cần yêu cầu client gửi timezone hoặc áp dụng timezone nghiệp vụ đã xác định. Không tự dùng timezone mặc định của máy chủ mà không có quy ước.
+If the input string lacks an offset or zone but the business logic requires an instant, either require the client to send a time zone or apply a clearly defined business time zone. Do not silently rely on the server's default time zone without an explicit convention.
 
-Khi so sánh temporal instant, hãy giữ hai vế cùng kiểu Cypher, ví dụ `ZONED DATETIME` với `ZONED DATETIME` hoặc `DATE` với `DATE`. Cypher không tự diễn giải một `DATE` là đầu ngày của một `ZONED DATETIME`; hãy tạo biên thời gian rõ ràng trong ứng dụng.
+When comparing temporal instants, keep both sides in the same Cypher type—for example, `ZONED DATETIME` with `ZONED DATETIME`, or `DATE` with `DATE`. Cypher does not automatically interpret a `DATE` as the start of day of a `ZONED DATETIME`; construct explicit time boundaries in the application.
 
-Có thể kiểm tra kiểu property bằng Cypher:
+You can inspect property types using Cypher:
 
 ~~~cypher
 MATCH (a:Appointment)
@@ -552,44 +552,44 @@ RETURN valueType(a.startsAt) AS startsAtType,
 LIMIT 5
 ~~~
 
-Điều này giúp phát hiện dữ liệu cũ đã bị ghi dưới dạng STRING thay vì temporal native.
+This helps detect legacy data that was written as `STRING` instead of native temporal types.
 
-## 13. Những lỗi thường gặp
+## 13. Common Pitfalls
 
-**Dùng STRING cho ngày giờ.** Chuỗi ISO có thể sắp xếp đúng trong một số trường hợp, nhưng thiếu kiểu temporal native, timezone semantics và toán tử temporal. Hãy dùng `DATE`, `LOCAL DATETIME` hoặc `ZONED DATETIME`.
+**Using STRING for dates and times.** ISO strings may sort correctly in some cases, but they lack native temporal types, time zone semantics, and temporal operators. Use `DATE`, `LOCAL DATETIME`, or `ZONED DATETIME`.
 
-**Dùng LocalDateTime cho thời điểm toàn cầu.** `LocalDateTime` không có timezone nên có thể mơ hồ khi dữ liệu đến từ nhiều vùng. Dùng `ZonedDateTime` hoặc `Instant` theo quy ước UTC.
+**Using LocalDateTime for global instants.** `LocalDateTime` has no time zone, so it becomes ambiguous when data comes from multiple regions. Use `ZonedDateTime` or `Instant` with a UTC convention.
 
-**Nhầm Duration với thời điểm.** Duration là lượng thời gian, không có mốc bắt đầu/kết thúc. Lưu start/end bằng temporal instant và dùng duration để tính chênh lệch.
+**Confusing Duration with an instant.** Duration is an amount of time with no start/end point. Store start/end as temporal instants and use duration to compute differences.
 
-**Cộng 24 giờ để lấy ngày tiếp theo ở mọi timezone.** DST có thể làm một ngày dài 23 hoặc 25 giờ. Tính đầu ngày kế tiếp bằng `date.plusDays(1).atStartOfDay(zone)`.
+**Adding 24 hours to get the next day in every time zone.** DST can make a day 23 or 25 hours long. Compute the start of the next day using `date.plusDays(1).atStartOfDay(zone)`.
 
-**Dùng biên trên bao gồm cho hai khoảng liền nhau.** Điều kiện `<= until` có thể khiến sự kiện ở đúng ranh giới xuất hiện hai lần. Dùng khoảng nửa mở `[from, until)`.
+**Using an inclusive upper bound for adjacent intervals.** A `<= until` condition can cause an event on the exact boundary to appear twice. Use half-open intervals `[from, until)`.
 
-**So sánh duration trực tiếp.** Cypher không có thứ tự tổng quát cho hai duration vì tháng và năm có độ dài khác nhau. Chuẩn hóa theo đơn vị nghiệp vụ trước khi so sánh.
+**Comparing durations directly.** Cypher has no total ordering for two durations because months and years vary in length. Normalize to a business unit before comparing.
 
-**Dùng kiểu Java không khớp property.** So sánh `LocalDate` với `ZONED DATETIME` không tự biến thành truy vấn ngày mong muốn. Dùng tham số có kiểu tương ứng với property.
+**Using a Java type that mismatches the property.** Comparing `LocalDate` against `ZONED DATETIME` does not automatically turn into the intended date query. Use a parameter whose type matches the property.
 
-**Bọc property trong hàm khi lọc range.** `date(a.startsAt)` có thể làm planner không sử dụng range index trên `startsAt` như mong đợi. Tính biên ở Java rồi lọc trực tiếp property.
+**Wrapping the property in a function during range filtering.** `date(a.startsAt)` can prevent the planner from using the range index on `startsAt` as expected. Compute boundaries in Java and filter the property directly.
 
-**Quên phần nano giây.** Temporal values và Java Time hỗ trợ độ chính xác nano giây. Không giả định dữ liệu chỉ có millisecond khi so sánh hoặc kiểm thử biên.
+**Forgetting nanoseconds.** Temporal values and Java Time support nanosecond precision. Do not assume data only has millisecond precision when comparing or testing boundaries.
 
-## 14. Tự kiểm tra
+## 14. Self-Check
 
-1. `DATE`, `LOCAL DATETIME` và `ZONED DATETIME` khác nhau như thế nào?
-2. Vì sao `LocalDateTime` không đủ để biểu diễn một thời điểm toàn cầu?
-3. Neo4j xử lý timezone và UTC nội bộ như thế nào?
-4. SDN ánh xạ `LocalDate`, `ZonedDateTime`, `Instant`, `Period` và `Duration` sang kiểu Cypher nào?
-5. Vì sao nên dùng khoảng nửa mở `[from, until)` cho truy vấn thời gian?
-6. Điều kiện Cypher nào tìm các lịch hẹn giao với một khoảng yêu cầu?
-7. `Period.ofDays(1)` khác `Duration.ofHours(24)` như thế nào khi xử lý DST?
-8. Vì sao không nên so sánh trực tiếp hai `DURATION` bằng `<` hoặc `>`?
-9. Range index hỗ trợ truy vấn temporal nào?
-10. Vì sao nên tính biên thời gian trong Java thay vì gọi `date()` trên property ở điều kiện lọc?
+1. How do `DATE`, `LOCAL DATETIME`, and `ZONED DATETIME` differ?
+2. Why is `LocalDateTime` insufficient to represent a global point in time?
+3. How does Neo4j handle time zones and internal UTC storage?
+4. Which Cypher types does SDN map `LocalDate`, `ZonedDateTime`, `Instant`, `Period`, and `Duration` to?
+5. Why should you use half-open intervals `[from, until)` for temporal queries?
+6. Which Cypher condition finds appointments overlapping a requested interval?
+7. How does `Period.ofDays(1)` differ from `Duration.ofHours(24)` when handling DST?
+8. Why should you avoid comparing two `DURATION` values directly with `<` or `>`?
+9. Which temporal queries does a range index support?
+10. Why should you compute time boundaries in Java instead of calling `date()` on a property in the filter condition?
 
-**Bài tập thực hành:** Tạo entity `Appointment` với `serviceDate: LocalDate`, `startsAt: ZonedDateTime` và `endsAt: ZonedDateTime`. Viết repository tìm lịch bắt đầu trong một ngày, dùng khoảng `[from, until)` và tạo biên ngày theo `ZoneId` được truyền vào. Viết thêm truy vấn tìm lịch chồng lấn một khoảng đặt mới. Tạo range index trên `startsAt`, dùng `EXPLAIN`/`PROFILE` để kiểm tra. Cuối cùng, tính thời lượng lịch bằng `duration.between()` và số giây bằng `duration.inSeconds()`, rồi kiểm thử trường hợp qua ngày có DST để phân biệt ngày lịch với 24 giờ đã trôi qua.
+**Hands-on Exercise:** Create an `Appointment` entity with `serviceDate: LocalDate`, `startsAt: ZonedDateTime`, and `endsAt: ZonedDateTime`. Write a repository method to find appointments starting within a day using `[from, until)` and computing day boundaries with a passed `ZoneId`. Also write a query to find appointments overlapping a new booking interval. Create a range index on `startsAt` and inspect it with `EXPLAIN`/`PROFILE`. Finally, compute appointment duration using `duration.between()` and seconds using `duration.inSeconds()`, then test across a DST transition day to distinguish a calendar day from 24 elapsed hours.
 
-## Tài liệu tham khảo
+## References
 
 - [Neo4j Cypher Manual — Temporal values and time zones](https://neo4j.com/docs/cypher-manual/current/values-and-types/temporal/)
 - [Neo4j Cypher Manual — Temporal functions](https://neo4j.com/docs/cypher-manual/current/functions/temporal/)

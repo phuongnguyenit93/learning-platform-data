@@ -1,54 +1,54 @@
-# ButtonView, MenuView và MenuBarView
+# ButtonView, MenuView, and MenuBarView
 
-Spring Shell 3.x cung cấp các view để xây dựng giao diện terminal có thể điều hướng bằng bàn phím và chuột. Ba thành phần thường gặp là **ButtonView**, **MenuView** và **MenuBarView**. Chúng cùng thuộc nhóm **View**, có thể được đặt trong một layout và được **TerminalUI** điều phối, nhưng phục vụ những thao tác khác nhau:
+Spring Shell 3.x provides views for building terminal interfaces that can be navigated by keyboard and mouse. Three commonly used components are **ButtonView**, **MenuView**, and **MenuBarView**. They belong to the **View** hierarchy, can be placed inside a layout, and are coordinated by **TerminalUI**, but each serves a distinct kind of interaction:
 
-- **ButtonView** biểu diễn một nút để kích hoạt một hành động.
-- **MenuView** hiển thị danh sách lựa chọn theo chiều dọc, có thể chứa menu con.
-- **MenuBarView** hiển thị các nhóm menu theo chiều ngang, thường nằm ở đầu màn hình.
+- **ButtonView** represents a button that triggers an action.
+- **MenuView** displays a vertical list of choices, which may contain submenus.
+- **MenuBarView** displays menu groups horizontally, typically at the top of the screen.
 
-Tài liệu Spring Shell 3.4.3 đánh dấu Terminal UI là tính năng experimental và có thể thay đổi trong các phiên bản tiếp theo. Vì vậy, hãy kiểm tra API của minor version đang dùng và chạy thử trên terminal mục tiêu trước khi phát hành.
+Spring Shell 3.4.3 documentation marks Terminal UI as an experimental feature that may change in future releases. Always check the API of the exact minor version you use and test on the target terminal before releasing.
 
-## 1. Vị trí của ba view trong Terminal UI
+## 1. Where the Three Views Fit in Terminal UI
 
-Terminal UI là bộ công cụ xây dựng giao diện terminal có trạng thái và tương tác. Một view có thể vẽ nội dung, nhận focus và xử lý sự kiện bàn phím hoặc chuột. **TerminalUI** kết nối terminal, event loop và cấu trúc view để hiển thị một màn hình hoàn chỉnh.
+Terminal UI is a toolkit for building stateful, interactive terminal interfaces. A view can render content, receive focus, and handle keyboard or mouse events. **TerminalUI** connects the terminal, event loop, and view structure to display a complete screen.
 
-Ba view trong bài đều kế thừa **BoxView**, nên có thể sử dụng các khả năng chung như đường viền, tiêu đề, màu và padding:
+All three views in this lesson extend **BoxView**, so they support common features like borders, titles, colors, and padding:
 
-| View | Cách hiển thị | Vai trò chính |
+| View | Visual Form | Primary Role |
 | --- | --- | --- |
-| **ButtonView** | Một nút có đường viền và nhãn | Kích hoạt một hành động cụ thể |
-| **MenuView** | Danh sách các mục theo chiều dọc | Điều hướng tới chức năng hoặc nhóm chức năng |
-| **MenuBarView** | Các mục menu theo chiều ngang | Tạo thanh menu cấp cao như File, View, Help |
+| **ButtonView** | A bordered button with a label | Triggers a specific action |
+| **MenuView** | Vertical list of items | Navigates to a feature or feature group |
+| **MenuBarView** | Horizontal menu items | Builds a top-level menu bar like File, View, Help |
 
-Có thể hình dung bố cục một ứng dụng terminal:
+You can visualize the layout of a terminal application:
 
 ```text
 ┌──────────────────────────────────────────────────────────┐
-│ File  Project  Help                         MenuBarView   │
+│ File  Project  Help                         MenuBarView  │
 ├──────────────────────────────────────────────────────────┤
 │ ┌──────────────────────┐  ┌────────────────────────────┐ │
 │ │ Workspace            │  │                            │ │
-│ │   Overview           │  │   Nội dung màn hình        │ │
+│ │   Overview           │  │   Screen content           │ │
 │ │   Build              │  │                            │ │
 │ │   Deploy             │  │   [ Deploy ]               │ │
 │ └──────────────────────┘  └────────────────────────────┘ │
-│             MenuView                  ButtonView          │
+│             MenuView                  ButtonView         │
 └──────────────────────────────────────────────────────────┘
 ```
 
-**MenuBarView** cung cấp lối vào các nhóm chức năng, **MenuView** giúp chọn một chức năng trong danh sách và **ButtonView** thực hiện một hành động đang được hiển thị trên màn hình. Một ứng dụng có thể chỉ cần một trong ba view; không bắt buộc phải dùng chúng cùng nhau.
+**MenuBarView** provides entry points into functional groups, **MenuView** lets users select a feature from a list, and **ButtonView** executes an action currently displayed on screen. An application may use just one of the three views; they do not all have to be used together.
 
-## 2. Package API trong Spring Shell 3.x
+## 2. API Packages in Spring Shell 3.x
 
-Các lớp chính trong nhánh 3.x nằm trong những package sau:
+Core classes in the 3.x branch live in the following packages:
 
-| Thành phần | Package |
+| Component | Package |
 | --- | --- |
 | **TerminalUI** | **org.springframework.shell.component.view** |
 | **ButtonView**, **MenuView**, **MenuBarView**, **GridView** | **org.springframework.shell.component.view.control** |
-| **KeyEvent**, **MouseEvent** và các kiểu sự kiện | **org.springframework.shell.component.view.event** |
+| **KeyEvent**, **MouseEvent**, and event types | **org.springframework.shell.component.view.event** |
 
-Ví dụ import:
+Example imports:
 
 ```java
 import org.springframework.shell.component.view.TerminalUI;
@@ -58,69 +58,69 @@ import org.springframework.shell.component.view.control.MenuBarView;
 import org.springframework.shell.component.view.control.GridView;
 ```
 
-Khi đọc tài liệu hoặc nâng cấp, không trộn các import 3.x với package **org.springframework.shell.jline.tui...** của Spring Shell 4.x. Tên lớp có thể giống nhau nhưng package và API có thể khác.
+When reading documentation or upgrading, do not mix 3.x imports with Spring Shell 4.x's **org.springframework.shell.jline.tui...** packages. Class names may look similar, while packages and APIs differ.
 
-## 3. ButtonView: nút kích hoạt hành động
+## 3. ButtonView: Action Trigger Button
 
-**ButtonView** là một view có đường viền và nhãn, hoạt động như một nút. Có thể tạo nút rỗng rồi đặt nội dung và hành động bằng setter, hoặc truyền cả hai vào constructor:
+**ButtonView** is a view with a border and label that behaves like a button. You can instantiate an empty button and set its label and action via setters, or pass both to the constructor:
 
 ```java
 import org.springframework.shell.component.view.control.ButtonView;
 
 ButtonView saveButton = new ButtonView();
-saveButton.setText("Lưu cấu hình");
+saveButton.setText("Save configuration");
 saveButton.setAction(() -> configurationService.save());
 ```
 
-Dạng ngắn:
+Shorthand form:
 
 ```java
 ButtonView deployButton = new ButtonView(
-        "Triển khai",
+        "Deploy",
         () -> deploymentService.deploy()
 );
 ```
 
-Khi người dùng chọn nút, **Runnable** đã đăng ký sẽ được gọi. Trong ví dụ, hành động gọi service nghiệp vụ; view chỉ nhận tương tác và kích hoạt hành động.
+When the user selects the button, the registered **Runnable** is invoked. In this example, the action delegates to a business service; the view only receives interaction and triggers the action.
 
-### Phím và chuột mặc định
+### Default Keyboard and Mouse Bindings
 
-**ButtonView** có các binding mặc định:
+**ButtonView** comes with default bindings:
 
-| Thiết bị | Thao tác | Kết quả |
+| Device | Action | Result |
 | --- | --- | --- |
-| Bàn phím | **Enter** | Chọn nút |
-| Chuột | Thả nút trái (**Button1**) | Chọn nút |
+| Keyboard | **Enter** | Selects the button |
+| Mouse | Left button release (**Button1**) | Selects the button |
 
-Nút cũng phát sự kiện **ButtonViewSelectEvent** khi được chọn. Có thể dùng **Runnable** được truyền vào constructor hoặc **setAction(...)** để xử lý trực tiếp. Nếu cần quan sát sự kiện ở cấp event loop, có thể đăng ký subscriber cho event này. Tránh thực hiện cùng một nghiệp vụ ở cả callback và subscriber vì thao tác có thể bị gọi hai lần.
+The button also emits **ButtonViewSelectEvent** when selected. You can use the **Runnable** passed to the constructor or **setAction(...)** to handle it directly. If you need to observe the selection at the event-loop level, register a subscriber for this event. Avoid executing the same business logic in both the callback and the subscriber, or the operation may run twice.
 
-Ví dụ chỉ quan sát sự kiện:
+Example observing the event only:
 
 ```java
 ui.getEventLoop().events()
         .map(message -> message.getPayload())
         .ofType(ButtonView.ButtonViewSelectEvent.class)
         .subscribe(event ->
-                logger.info("Button được chọn: {}", event.view())
+                logger.info("Button selected: {}", event.view())
         );
 ```
 
-**ButtonViewSelectEvent** chứa view phát sự kiện và **ButtonViewItemEventArgs**. Phần args hiện không mang dữ liệu bổ sung; có thể dùng **event.view()** để nhận diện nút phát sự kiện.
+**ButtonViewSelectEvent** holds the emitting view and **ButtonViewItemEventArgs**. The args currently carry no extra payload; you can use **event.view()** to identify which button emitted the event.
 
-### Khi nào nên dùng ButtonView?
+### When Should You Use ButtonView?
 
-Dùng **ButtonView** khi có một hành động rõ ràng cần người dùng kích hoạt, ví dụ:
+Use **ButtonView** when there is an explicit action for the user to trigger, such as:
 
-- Lưu thay đổi.
-- Chạy build hoặc deploy.
-- Làm mới dữ liệu.
-- Xác nhận một thao tác đã được chuẩn bị.
+- Saving changes.
+- Running a build or deployment.
+- Refreshing data.
+- Confirming a prepared operation.
 
-Không nên tạo nhiều nút cho mọi chức năng nếu người dùng cần điều hướng qua một danh sách dài. Trong trường hợp đó, **MenuView** phù hợp hơn.
+Do not create many buttons for every feature when the user needs to navigate a long list. In that case, **MenuView** is a better fit.
 
-## 4. MenuView: danh sách lựa chọn theo chiều dọc
+## 4. MenuView: Vertical Selection List
 
-**MenuView** hiển thị các mục theo chiều dọc. Mỗi mục là một **MenuView.MenuItem**, có thể có tiêu đề, kiểu đánh dấu và hành động. Có thể khởi tạo menu bằng constructor nhận danh sách hoặc mảng item:
+**MenuView** displays items vertically. Each entry is a **MenuView.MenuItem**, which can have a title, check style, and action. You can initialize a menu using a constructor taking a list or array of items:
 
 ```java
 import java.util.List;
@@ -128,65 +128,65 @@ import org.springframework.shell.component.view.control.MenuView;
 
 MenuView menu = new MenuView(List.of(
         MenuView.MenuItem.of(
-                "Làm mới",
+                "Refresh",
                 MenuView.MenuItemCheckStyle.NOCHECK,
                 () -> projectService.refresh()
         ),
         MenuView.MenuItem.of(
-                "Xem build",
+                "View builds",
                 MenuView.MenuItemCheckStyle.NOCHECK,
                 () -> projectService.showBuilds()
         ),
         MenuView.MenuItem.of(
-                "Triển khai",
+                "Deploy",
                 MenuView.MenuItemCheckStyle.NOCHECK,
                 () -> deploymentService.deploy()
         )
 ));
 ```
 
-**MenuView** cũng hỗ trợ cập nhật danh sách sau khi tạo:
+**MenuView** also supports updating the list after creation:
 
 ```java
 menu.setItems(List.of(
-        MenuView.MenuItem.of("Tổng quan"),
-        MenuView.MenuItem.of("Cấu hình"),
-        MenuView.MenuItem.of("Nhật ký")
+        MenuView.MenuItem.of("Overview"),
+        MenuView.MenuItem.of("Configuration"),
+        MenuView.MenuItem.of("Logs")
 ));
 ```
 
-**setItems(...)** thay thế danh sách item hiện tại. Truyền **null** sẽ làm danh sách rỗng.
+**setItems(...)** replaces the current item list. Passing **null** makes the list empty.
 
-### Phím và chuột mặc định
+### Default Keyboard and Mouse Bindings
 
-| Thiết bị | Thao tác | Kết quả |
+| Device | Action | Result |
 | --- | --- | --- |
-| Bàn phím | **CursorUp** | Di chuyển lựa chọn lên |
-| Bàn phím | **CursorDown** | Di chuyển lựa chọn xuống |
-| Bàn phím | **Enter** | Mở hoặc chọn item đang active |
-| Chuột | Cuộn lên/xuống | Di chuyển lựa chọn |
-| Chuột | Thả nút trái (**Button1**) | Chọn item |
+| Keyboard | **CursorUp** | Moves selection up |
+| Keyboard | **CursorDown** | Moves selection down |
+| Keyboard | **Enter** | Opens or selects the active item |
+| Mouse | Scroll up/down | Moves selection |
+| Mouse | Left button release (**Button1**) | Selects item |
 
-Menu phát hai loại event:
+A menu emits two types of events:
 
-- **MenuViewSelectedItemChangedEvent**: item đang được chọn thay đổi.
-- **MenuViewOpenSelectedItemEvent**: người dùng yêu cầu mở item đang chọn.
+- **MenuViewSelectedItemChangedEvent**: the highlighted item changed.
+- **MenuViewOpenSelectedItemEvent**: the user requested to open the selected item.
 
-Event chứa **MenuViewItemEventArgs**; có thể đọc item qua **event.args().item()**. Event đầu phù hợp để cập nhật phần xem trước hoặc status khi người dùng di chuyển qua các lựa chọn. Event thứ hai phù hợp khi cần phản ứng sau thao tác mở/chọn.
+The event carries **MenuViewItemEventArgs**; read the item via **event.args().item()**. The first event suits updating a preview or status bar as the user moves across choices. The second suits reacting when an item is opened or chosen.
 
-### Menu con với MenuView.Menu
+### Submenus with MenuView.Menu
 
-**MenuView.Menu** là một loại **MenuItem** đặc biệt có thể chứa danh sách menu con. Dùng nó để nhóm các lựa chọn liên quan:
+**MenuView.Menu** is a special type of **MenuItem** that can hold a list of child menu items. Use it to group related choices:
 
 ```java
 MenuView menu = new MenuView(List.of(
         MenuView.MenuItem.of(
-                "Tổng quan",
+                "Overview",
                 MenuView.MenuItemCheckStyle.NOCHECK,
                 () -> screenService.showOverview()
         ),
         MenuView.Menu.of(
-                "Xuất dữ liệu",
+                "Export data",
                 MenuView.MenuItem.of(
                         "CSV",
                         MenuView.MenuItemCheckStyle.NOCHECK,
@@ -201,36 +201,36 @@ MenuView menu = new MenuView(List.of(
 ));
 ```
 
-Ở đây, **Xuất dữ liệu** là menu cha; **CSV** và **JSON** là các mục con. Dùng menu con khi nhóm có nhiều hành động cùng một chủ đề, nhưng không nên lồng quá sâu vì người dùng sẽ khó nhớ vị trí của chức năng.
+Here, **Export data** is the parent menu; **CSV** and **JSON** are child items. Use submenus when a group has multiple actions on the same topic, but avoid nesting too deeply so users do not lose track of where features live.
 
-### Kiểu đánh dấu của MenuItem
+### MenuItem Check Styles
 
-**MenuView.MenuItemCheckStyle** điều khiển cách hiển thị trạng thái chọn:
+**MenuView.MenuItemCheckStyle** controls how selection state is displayed:
 
-| Kiểu | Ý nghĩa | Tình huống dùng |
+| Style | Meaning | Use Case |
 | --- | --- | --- |
-| **NOCHECK** | Hiển thị bình thường, không có dấu chọn | Lệnh hoặc hành động thông thường |
-| **CHECKED** | Hiển thị trạng thái đã bật/chưa bật | Tùy chọn có thể bật hoặc tắt |
-| **RADIO** | Hiển thị trạng thái chọn trong nhóm radio | Các lựa chọn loại trừ lẫn nhau |
+| **NOCHECK** | Normal display, no check marker | Standard commands or actions |
+| **CHECKED** | Shows checked/unchecked state | Options that can be toggled on or off |
+| **RADIO** | Shows selection state in a radio group | Mutually exclusive options |
 
-Ví dụ:
+Example:
 
 ```java
 MenuView.MenuItem verboseItem = MenuView.MenuItem.of(
-        "Hiển thị chi tiết",
+        "Verbose output",
         MenuView.MenuItemCheckStyle.CHECKED,
         () -> settings.toggleVerbose(),
         true
 );
 ```
 
-Tham số cuối là trạng thái checked ban đầu. **MenuView.toggle(item)** có thể dùng để đảo trạng thái đánh dấu của một item. Hãy giữ trạng thái hiển thị đồng bộ với cấu hình thật trong ứng dụng; dấu check chỉ nên phản ánh trạng thái đã được lưu hoặc trạng thái hiện tại có thể xác định.
+The last argument is the initial checked state. **MenuView.toggle(item)** can be used to flip an item's check state. Keep the displayed state synchronized with actual application configuration; check markers should only reflect saved state or determinable current state.
 
-## 5. MenuBarView: thanh menu theo chiều ngang
+## 5. MenuBarView: Horizontal Menu Bar
 
-**MenuBarView** hiển thị các nhóm menu theo chiều ngang. Mỗi phần tử là một **MenuBarView.MenuBarItem**, có tiêu đề và danh sách **MenuView.MenuItem** bên trong. Khi người dùng mở một nhóm, các item tương ứng được hiển thị qua cơ chế menu của **MenuView**.
+**MenuBarView** displays menu groups horizontally. Each element is a **MenuBarView.MenuBarItem**, having a title and an inner list of **MenuView.MenuItem** entries. When the user opens a group, its items are displayed via **MenuView**'s menu mechanism.
 
-Ví dụ:
+Example:
 
 ```java
 import org.springframework.shell.component.view.control.MenuBarView;
@@ -242,7 +242,7 @@ MenuBarView menuBar = MenuBarView.of(
         MenuBarView.MenuBarItem.of(
                 "File",
                 MenuView.MenuItem.of(
-                        "Làm mới",
+                        "Refresh",
                         MenuView.MenuItemCheckStyle.NOCHECK,
                         () -> projectService.refresh()
                 )
@@ -250,7 +250,7 @@ MenuBarView menuBar = MenuBarView.of(
         MenuBarView.MenuBarItem.of(
                 "Help",
                 MenuView.MenuItem.of(
-                        "Giới thiệu",
+                        "About",
                         MenuView.MenuItemCheckStyle.NOCHECK,
                         () -> screenService.showAbout()
                 )
@@ -258,39 +258,39 @@ MenuBarView menuBar = MenuBarView.of(
 );
 ```
 
-**MenuBarItem.setHotKey(...)** đặt phím tắt để kích hoạt một nhóm menu. Ví dụ, **Alt+F** mở nhóm **File**, còn **Alt+H** mở nhóm **Help**. Các item con vẫn dùng **Runnable** riêng để thực hiện hành động.
+**MenuBarItem.setHotKey(...)** assigns a shortcut to activate a menu group. For instance, **Alt+F** opens **File**, and **Alt+H** opens **Help**. Child items still use their own **Runnable** to perform actions.
 
-### Phím và chuột mặc định
+### Default Keyboard and Mouse Bindings
 
-| Thiết bị | Thao tác | Kết quả |
+| Device | Action | Result |
 | --- | --- | --- |
-| Bàn phím | **CursorLeft** | Di chuyển lựa chọn sang nhóm menu bên trái |
-| Bàn phím | **CursorRight** | Di chuyển lựa chọn sang nhóm menu bên phải |
-| Chuột | Thả nút trái (**Button1**) | Chọn nhóm menu |
-| Bàn phím | Hot key đã cấu hình | Kích hoạt nhóm menu tương ứng |
+| Keyboard | **CursorLeft** | Moves selection to the menu group on the left |
+| Keyboard | **CursorRight** | Moves selection to the menu group on the right |
+| Mouse | Left button release (**Button1**) | Selects the menu group |
+| Keyboard | Configured hot key | Activates the corresponding menu group |
 
-**MenuBarView** không phát event riêng. Hành động được xử lý bởi **Runnable** trên các **MenuItem** thuộc từng **MenuBarItem**. Nếu cần theo dõi lựa chọn của item, hãy dùng event của **MenuView** được dùng bên trong menu.
+**MenuBarView** does not emit its own events. Actions are handled by the **Runnable** on each **MenuItem** inside a **MenuBarItem**. If you need to observe item selections, use the events of the underlying **MenuView** used inside the menu.
 
-**MenuBarView.setSelected(index)** có thể đặt nhóm đang được chọn bằng chỉ số. Nếu chỉ số nằm ngoài phạm vi danh sách, không có nhóm nào được chọn. Khi cập nhật menu động, hãy kiểm tra lại chỉ số để tránh giữ lựa chọn cũ không còn hợp lệ.
+**MenuBarView.setSelected(index)** sets the selected group by index. If the index is out of range, no group is selected. When updating menus dynamically, recheck the index to avoid keeping a stale invalid selection.
 
-## 6. Phân biệt ba view
+## 6. Comparing the Three Views
 
-| Tiêu chí | ButtonView | MenuView | MenuBarView |
+| Criterion | ButtonView | MenuView | MenuBarView |
 | --- | --- | --- | --- |
-| Hình thức | Một nút có viền và nhãn | Danh sách dọc | Thanh menu ngang |
-| Thành phần nội dung | Text và một action | Nhiều MenuItem, có thể có submenu | Nhiều MenuBarItem, mỗi nhóm chứa MenuItem |
-| Phím mặc định | Enter | Lên/xuống, Enter | Trái/phải |
-| Chuột mặc định | Click nút trái | Cuộn và click | Click nhóm menu |
-| Event riêng | ButtonViewSelectEvent | Selection changed và open selected | Không có |
-| Dùng khi | Một hành động chính | Chọn chức năng trong danh sách | Điều hướng giữa các nhóm chức năng |
+| Appearance | A bordered button with a label | Vertical list | Horizontal menu bar |
+| Content structure | Text and one action | Multiple MenuItems, optional submenus | Multiple MenuBarItems, each holding MenuItems |
+| Default keys | Enter | Up/Down, Enter | Left/Right |
+| Default mouse | Left click | Scroll and click | Click menu group |
+| Own events | ButtonViewSelectEvent | Selection changed and open selected | None |
+| Use when | Single primary action | Choosing a feature from a list | Navigating across feature groups |
 
-Ba view có thể phối hợp: **MenuBarView** cung cấp menu cấp cao, **MenuView** hiển thị chức năng trong một vùng nội dung, còn **ButtonView** đặt hành động nổi bật ở vị trí dễ nhận biết.
+The three views can work together: **MenuBarView** provides top-level menus, **MenuView** lists features in a side pane, and **ButtonView** places a prominent action in a clear spot.
 
-## 7. Đặt ba view vào cùng một màn hình
+## 7. Placing All Three Views on the Same Screen
 
-Các view không tự tạo một ứng dụng terminal hoàn chỉnh. Cần một root view để bố trí chúng và **TerminalUI** để điều phối vòng lặp tương tác. **GridView** là layout container có thể đặt view theo hàng/cột.
+Individual views do not form a full terminal application by themselves. You need a root view to arrange them and **TerminalUI** to drive the interaction loop. **GridView** is a layout container that positions views by rows and columns.
 
-Ví dụ sau tạo thanh menu ở hàng đầu, menu dọc ở bên trái và nút triển khai ở vùng nội dung:
+The following example places a menu bar in the top row, a vertical menu on the left, and a deploy button in the content area:
 
 ```java
 import java.util.List;
@@ -312,12 +312,12 @@ public class ProjectTerminalScreen {
 
         MenuView menu = new MenuView(List.of(
                 MenuView.MenuItem.of(
-                        "Tổng quan",
+                        "Overview",
                         MenuView.MenuItemCheckStyle.NOCHECK,
                         refreshAction
                 ),
                 MenuView.MenuItem.of(
-                        "Xuất dữ liệu",
+                        "Export data",
                         MenuView.MenuItemCheckStyle.NOCHECK,
                         exportAction
                 )
@@ -327,7 +327,7 @@ public class ProjectTerminalScreen {
                 MenuBarView.MenuBarItem.of(
                         "Project",
                         MenuView.MenuItem.of(
-                                "Làm mới",
+                                "Refresh",
                                 MenuView.MenuItemCheckStyle.NOCHECK,
                                 refreshAction
                         )
@@ -335,7 +335,7 @@ public class ProjectTerminalScreen {
                 MenuBarView.MenuBarItem.of(
                         "Help",
                         MenuView.MenuItem.of(
-                                "Giới thiệu",
+                                "About",
                                 MenuView.MenuItemCheckStyle.NOCHECK,
                                 aboutAction
                         )
@@ -343,7 +343,7 @@ public class ProjectTerminalScreen {
         );
 
         ButtonView deployButton = new ButtonView(
-                "Triển khai",
+                "Deploy",
                 deployAction
         );
 
@@ -364,15 +364,15 @@ public class ProjectTerminalScreen {
 }
 ```
 
-Đoạn code nhận một **Terminal** đã được ứng dụng quản lý và các **Runnable** cho nghiệp vụ. **TerminalUI.run()** bắt đầu event loop và chặn luồng gọi cho đến khi vòng lặp kết thúc. **setRoot(root, true)** đặt view gốc ở chế độ toàn màn hình; **setFocus(menu)** đặt focus ban đầu vào menu dọc.
+This snippet accepts an application-managed **Terminal** and **Runnable** business actions. **TerminalUI.run()** starts the event loop and blocks the calling thread until the loop ends. **setRoot(root, true)** sets the root view in full-screen mode; **setFocus(menu)** gives initial focus to the vertical menu.
 
-**GridView.addItem(...)** nhận view, vị trí hàng/cột, số hàng/cột chiếm dụng và ngưỡng kích thước layout. Trong ví dụ, tất cả ngưỡng đều là **0**, nghĩa là vị trí đó được dùng ở mọi kích thước terminal. Với giao diện phức tạp, có thể đặt **minGridWidth** hoặc **minGridHeight** khác **0** để dùng bố cục khác khi terminal đủ rộng hoặc đủ cao.
+**GridView.addItem(...)** takes the view, row/column coordinates, row/column spans, and layout size thresholds. In this example, all thresholds are **0**, meaning the placements apply at any terminal size. For complex UIs, you can set **minGridWidth** or **minGridHeight** to non-zero values to switch layouts when the terminal is wide or tall enough.
 
-Khi ứng dụng đã có **Terminal** do Spring Shell/JLine quản lý, hãy dùng lại terminal đó thay vì tạo thêm một terminal độc lập. Không chạy đồng thời hai **TerminalUI** trên cùng một terminal; chúng sẽ tranh quyền đọc input và ghi nội dung màn hình.
+When the application already has a **Terminal** managed by Spring Shell/JLine, reuse that terminal instead of creating a separate one. Never run two **TerminalUI** instances concurrently on the same terminal; they will compete to read input and write screen output.
 
-## 8. EventLoop và cách quan sát sự kiện
+## 8. EventLoop and Observing Events
 
-**TerminalUI** có một **EventLoop** điều phối sự kiện và thời điểm redraw. Các event trong event loop được biểu diễn dưới dạng Spring **Message**. Có thể đăng ký subscriber để quan sát event:
+**TerminalUI** owns an **EventLoop** that coordinates events and redraw timing. Events in the event loop are represented as Spring **Message** objects. You can register subscribers to observe events:
 
 ```java
 ui.getEventLoop().events()
@@ -380,152 +380,152 @@ ui.getEventLoop().events()
         .ofType(MenuView.MenuViewOpenSelectedItemEvent.class)
         .subscribe(event -> {
             String title = event.args().item().getTitle();
-            logger.info("Người dùng mở menu item: {}", title);
+            logger.info("User opened menu item: {}", title);
         });
 ```
 
-**MenuViewOpenSelectedItemEvent** cho biết người dùng yêu cầu mở một item; **MenuViewSelectedItemChangedEvent** cho biết item đang chọn đã thay đổi. **ButtonViewSelectEvent** cho biết nút được chọn. Các subscriber phù hợp để cập nhật telemetry, status hoặc điều phối view; tránh đặt nghiệp vụ quan trọng ở nhiều nơi cùng lúc.
+**MenuViewOpenSelectedItemEvent** indicates the user requested to open an item; **MenuViewSelectedItemChangedEvent** indicates the active selection changed. **ButtonViewSelectEvent** indicates a button was selected. Subscribers are useful for updating telemetry, status bars, or coordinating views; avoid duplicating critical business logic in multiple places.
 
-Đăng ký subscriber trước khi gọi **ui.run()** để không bỏ lỡ sự kiện đầu tiên. Nếu view được tạo và hủy nhiều lần, hãy quản lý subscription theo vòng đời view và dispose khi không còn cần lắng nghe.
+Register subscribers before calling **ui.run()** so you do not miss initial events. If views are created and destroyed repeatedly, tie subscriptions to the view lifecycle and dispose of them when no longer needed.
 
-## 9. Tách hành động giao diện khỏi nghiệp vụ
+## 9. Separating UI Actions from Business Logic
 
-Một **Runnable** được gắn vào button hoặc menu item nên gọi service hoặc một lớp điều phối. Không nên đặt toàn bộ logic nghiệp vụ trong lambda:
+A **Runnable** attached to a button or menu item should call a service or coordinator layer. Avoid putting full business logic inside lambdas:
 
 ```java
 ButtonView deployButton = new ButtonView(
-        "Triển khai",
+        "Deploy",
         () -> deploymentService.deploy(projectId, environment)
 );
 ```
 
-Service cần chịu trách nhiệm kiểm tra quyền, validation, trạng thái hiện tại và xử lý lỗi. View chỉ nên khởi chạy thao tác và cập nhật giao diện theo kết quả.
+The service should handle authorization checks, validation, current state checks, and error handling. The view should only trigger the operation and update the UI according to the result.
 
-Với tác vụ kéo dài, không nên chạy công việc đồng bộ lâu trên event loop vì giao diện có thể ngừng phản hồi. Hãy chạy tác vụ qua executor/service bất đồng bộ, sau đó gửi cập nhật về event loop và gọi **ui.redraw()** khi cần hiển thị trạng thái mới.
+For long-running tasks, do not execute blocking work synchronously on the event loop, as the UI will become unresponsive. Run the task via an async executor/service, then send updates back to the event loop and call **ui.redraw()** when the new state needs to be displayed.
 
-Nên xử lý exception trong hành động giao diện:
+Handle exceptions inside UI actions:
 
 ```java
-ButtonView deployButton = new ButtonView("Triển khai", () -> {
+ButtonView deployButton = new ButtonView("Deploy", () -> {
     try {
         deploymentService.deploy(projectId, environment);
-        statusService.setMessage("Triển khai thành công");
+        statusService.setMessage("Deployment succeeded");
     }
     catch (DeploymentException ex) {
-        statusService.setMessage("Không thể triển khai: " + ex.getMessage());
+        statusService.setMessage("Deployment failed: " + ex.getMessage());
     }
 });
 ```
 
-Ví dụ minh họa cách phân tách xử lý thành công/thất bại; **statusService** đại diện cho thành phần cập nhật trạng thái của màn hình. Thông báo hiển thị cho người dùng cần được lọc để không lộ token, đường dẫn nội bộ hoặc chi tiết hạ tầng.
+This example illustrates separating success and failure handling; **statusService** represents the component updating the screen's status. Messages shown to users should be sanitized so they do not expose tokens, internal paths, or infrastructure details.
 
-## 10. Thay đổi menu trong lúc ứng dụng chạy
+## 10. Updating Menus at Runtime
 
-Các view hỗ trợ cập nhật item sau khi khởi tạo:
+Views support updating items after initialization:
 
-- **MenuView.setItems(...)** thay toàn bộ danh sách menu.
-- **MenuView.toggle(item)** đảo trạng thái check của một item.
-- **MenuBarView.setItems(...)** thay danh sách nhóm menu.
-- **MenuBarView.setSelected(index)** đổi nhóm đang được chọn.
-- **ButtonView.setText(...)** đổi nhãn nút.
-- **ButtonView.setAction(...)** thay hành động được gọi khi chọn nút.
+- **MenuView.setItems(...)** replaces the entire menu list.
+- **MenuView.toggle(item)** toggles the check state of an item.
+- **MenuBarView.setItems(...)** replaces the list of menu groups.
+- **MenuBarView.setSelected(index)** changes the currently selected group.
+- **ButtonView.setText(...)** changes the button label.
+- **ButtonView.setAction(...)** replaces the action invoked when the button is selected.
 
-Ví dụ cập nhật danh sách menu sau khi tải quyền người dùng:
+Example updating menu items after loading user permissions:
 
 ```java
 if (authorizationService.canDeploy()) {
     menu.setItems(List.of(
-            MenuView.MenuItem.of("Tổng quan"),
-            MenuView.MenuItem.of("Triển khai")
+            MenuView.MenuItem.of("Overview"),
+            MenuView.MenuItem.of("Deploy")
     ));
 }
 else {
     menu.setItems(List.of(
-            MenuView.MenuItem.of("Tổng quan")
+            MenuView.MenuItem.of("Overview")
     ));
 }
 ui.redraw();
 ```
 
-Việc ẩn một menu item không thay thế kiểm tra quyền ở service. Người dùng có thể gọi command hoặc API khác; nghiệp vụ vẫn phải kiểm tra quyền tại nơi thực hiện thao tác.
+Hiding a menu item does not replace service-layer authorization checks. Users can still invoke commands or other APIs; the business layer must enforce permissions where operations are executed.
 
-## 11. Binding bàn phím, hot key và chuột
+## 11. Keyboard Bindings, Hot Keys, and Mouse Input
 
-Các binding mặc định đủ cho phần lớn tương tác cơ bản. Khi cần phím tắt riêng, một số view cho phép đăng ký hot key hoặc binding tùy chỉnh. Hot key được xử lý trước key binding thông thường.
+Default bindings cover most standard interactions. When custom shortcuts are needed, some views allow registering hot keys or custom bindings. Hot keys are evaluated before regular key bindings.
 
-Ví dụ menu bar có hot key:
+Example menu bar with hot keys:
 
 ```java
 MenuBarView.MenuBarItem fileMenu = MenuBarView.MenuBarItem
-        .of("File", MenuView.MenuItem.of("Làm mới"))
+        .of("File", MenuView.MenuItem.of("Refresh"))
         .setHotKey(Key.f | KeyMask.AltMask);
 ```
 
-Nếu tùy chỉnh phím, hãy giữ các thao tác điều hướng quen thuộc như lên/xuống, trái/phải và Enter nếu chúng vẫn có ý nghĩa trong view. Tránh gán cùng một tổ hợp phím cho nhiều hành động cạnh tranh trong cùng vùng focus.
+When customizing keys, preserve familiar navigation actions such as Up/Down, Left/Right, and Enter if they still make sense in the view. Avoid assigning the same key combination to competing actions within the same focus region.
 
-Đối với chuột, kiểm tra cả sự kiện nhấn và thả theo hành vi mà view hỗ trợ. Tài liệu mặc định mô tả lựa chọn bằng sự kiện thả nút trái; không giả định mọi terminal hoặc môi trường SSH đều hỗ trợ đầy đủ mouse reporting.
+For mouse input, test both press and release behavior according to what the view supports. Default documentation specifies selection on left-button release; do not assume every terminal or SSH session fully supports mouse reporting.
 
-## 12. Giới hạn môi trường terminal
+## 12. Terminal Environment Constraints
 
-**ButtonView**, **MenuView** và **MenuBarView** cần một terminal có thể nhận input tương tác. Chúng phù hợp với phiên CLI trực tiếp, nơi người dùng có thể dùng phím mũi tên, Enter hoặc chuột.
+**ButtonView**, **MenuView**, and **MenuBarView** require a terminal capable of receiving interactive input. They fit direct CLI sessions where users can press arrow keys, Enter, or use a mouse.
 
-Với CI/CD, script hoặc non-interactive runner:
+For CI/CD, scripts, or non-interactive runners:
 
-- Không yêu cầu người dùng điều hướng menu.
-- Cung cấp command và option tường minh để automation gọi.
-- Giữ logic nghiệp vụ trong service để cả command thường và TUI có thể dùng chung.
-- Không giả định chuột hoạt động khi chạy qua SSH hoặc terminal giả lập.
-- Cung cấp cách thoát hoặc quay lại rõ ràng nếu màn hình có nhiều cấp.
+- Do not require users to navigate menus.
+- Provide explicit commands and options for automation.
+- Keep business logic in services so regular commands and TUIs can share it.
+- Do not assume mouse support works over SSH or emulated terminals.
+- Provide a clear exit or back path when screens have multiple levels.
 
-Terminal UI là một lớp trải nghiệm bổ sung cho CLI. Những thao tác quan trọng vẫn nên có command tương ứng để có thể chạy tự động, ghi log và kiểm thử mà không cần mô phỏng phím bấm.
+Terminal UI is an optional experience layer on top of the CLI. Critical operations should still expose corresponding commands so they can be automated, logged, and tested without simulating keystrokes.
 
-## 13. Kiểm thử ba view
+## 13. Testing the Three Views
 
-Kiểm thử nên bao gồm hành vi tương tác lẫn hành động nghiệp vụ:
+Testing should cover both interactive behavior and business actions:
 
-| Thành phần | Ca kiểm thử cần có |
+| Component | Test Cases to Cover |
 | --- | --- |
-| **ButtonView** | Enter kích hoạt action; click kích hoạt action; action xử lý lỗi; đổi text/action khi chạy |
-| **MenuView** | Lên/xuống thay đổi lựa chọn; Enter mở item; submenu điều hướng đúng; event selection/open phát đúng |
-| **MenuBarView** | Trái/phải đổi nhóm; click mở nhóm; hot key kích hoạt đúng menu; item con gọi đúng action |
-| Layout | Focus ban đầu đúng; view không chồng lấn; resize terminal không làm mất vùng thao tác |
-| EventLoop | Subscriber nhận đúng event; subscription được dọn khi màn hình kết thúc |
-| Service | Nghiệp vụ được gọi đúng; lỗi không làm hỏng vòng lặp UI; quyền được kiểm tra ở service |
+| **ButtonView** | Enter triggers action; click triggers action; action handles errors; changing text/action at runtime |
+| **MenuView** | Up/Down changes selection; Enter opens item; submenu navigation works; selection/open events emit properly |
+| **MenuBarView** | Left/Right switches group; click opens group; hot key activates right menu; child items invoke right actions |
+| Layout | Initial focus is right; views do not overlap; terminal resize keeps interactive areas intact |
+| EventLoop | Subscribers receive expected events; subscriptions are cleaned up when the screen exits |
+| Service | Business logic is called properly; errors do not break the UI loop; permissions are checked in service |
 
-Tách logic nghiệp vụ khỏi view giúp unit test service mà không cần tạo terminal. Sau đó kiểm thử tích hợp giao diện trên terminal thật hoặc terminal test phù hợp với môi trường build. Nên kiểm tra cả terminal hẹp, terminal rộng, Unicode và phiên SSH nếu đó là môi trường người dùng sẽ sử dụng.
+Separating business logic from views lets you unit test services without constructing a terminal. Then run UI integration tests on a real terminal or a test terminal suited for your build environment. Test narrow terminals, wide terminals, Unicode, and SSH sessions if users will run there.
 
-## 14. Lỗi thường gặp
+## 14. Common Issues
 
-| Hiện tượng | Nguyên nhân có thể có | Cách xử lý |
+| Symptom | Possible Cause | Resolution |
 | --- | --- | --- |
-| Nhấn Enter nhưng button không chạy | View chưa có focus hoặc action chưa được gắn | Kiểm tra **setAction(...)** và focus |
-| Menu không di chuyển bằng phím mũi tên | Focus đang nằm ở view khác hoặc key binding bị thay thế | Đặt focus cho MenuView và kiểm tra binding |
-| Menu con không xuất hiện | Dùng MenuItem thường thay vì MenuView.Menu | Khai báo menu cha bằng **MenuView.Menu.of(...)** |
-| Dấu check không phản ánh cấu hình | Trạng thái item và trạng thái nghiệp vụ không đồng bộ | Cập nhật check state theo nguồn dữ liệu thật |
-| Hot key không kích hoạt menu | Giá trị key hoặc mask không đúng | Dùng **Key** và **KeyMask** đúng package 3.x |
-| MenuBarView không có event để subscribe | View này không phát event riêng | Đặt action ở MenuItem; theo dõi event của MenuView nếu cần |
-| Màn hình bị treo khi chọn nút | Runnable chạy tác vụ dài ngay trên event loop | Chuyển tác vụ dài sang executor và cập nhật UI sau |
-| Hai màn hình ghi đè nhau | Nhiều TerminalUI cùng điều khiển một terminal | Chỉ chạy một UI loop trên một terminal |
-| UI không hoạt động trong CI | Không có input terminal tương tác | Dùng command/option tường minh cho automation |
+| Pressing Enter does not activate button | View lacks focus or action is not set | Check **setAction(...)** and focus |
+| Menu does not move with arrow keys | Focus is on another view or key bindings were overridden | Set focus on MenuView and check bindings |
+| Submenu does not appear | Used regular MenuItem instead of MenuView.Menu | Declare parent menu with **MenuView.Menu.of(...)** |
+| Check mark does not match config | Item state and business state are out of sync | Update check state from the true data source |
+| Hot key does not trigger menu | Incorrect key value or mask | Use **Key** and **KeyMask** from the 3.x package |
+| MenuBarView has no events to subscribe to | This view does not emit its own events | Put actions on MenuItem; observe MenuView events if needed |
+| Screen freezes when clicking a button | Runnable runs a long task directly on the event loop | Move long work to an executor and update UI afterwards |
+| Two screens overwrite each other | Multiple TerminalUI instances control the same terminal | Run only one UI loop per terminal |
+| UI fails in CI | No interactive terminal input available | Use explicit commands/options for automation |
 
-## 15. Checklist triển khai
+## 15. Implementation Checklist
 
-- Xác nhận đang dùng package Terminal UI của Spring Shell 3.x.
-- Nhớ rằng Terminal UI 3.4.3 được đánh dấu experimental.
-- Chọn **ButtonView** cho hành động đơn, **MenuView** cho danh sách dọc và **MenuBarView** cho nhóm menu ngang.
-- Dùng **MenuView.Menu** để tạo submenu.
-- Chọn **NOCHECK**, **CHECKED** hoặc **RADIO** đúng ngữ nghĩa.
-- Gắn action vào button hoặc menu item bằng **Runnable**.
-- Dùng đúng key binding mặc định và hot key.
-- Đặt view vào root layout và khởi chạy bằng **TerminalUI**.
-- Đặt focus ban đầu cho view phù hợp.
-- Quản lý event subscription theo vòng đời giao diện.
-- Không chạy nghiệp vụ dài trực tiếp trên event loop.
-- Kiểm tra quyền và validation trong service.
-- Giữ command/option để automation không cần tương tác bằng phím.
-- Kiểm thử bàn phím, chuột, resize terminal và hành vi khi lỗi.
+- Confirm you are using Spring Shell 3.x Terminal UI packages.
+- Keep in mind that Terminal UI 3.4.3 is marked experimental.
+- Use **ButtonView** for single actions, **MenuView** for vertical lists, and **MenuBarView** for horizontal menu groups.
+- Use **MenuView.Menu** to create submenus.
+- Choose **NOCHECK**, **CHECKED**, or **RADIO** according to semantics.
+- Attach actions to buttons or menu items using **Runnable**.
+- Use proper default key bindings and hot keys.
+- Place views into the root layout and launch with **TerminalUI**.
+- Set initial focus on the appropriate view.
+- Manage event subscriptions along with the UI lifecycle.
+- Avoid running long business operations directly on the event loop.
+- Enforce permissions and validation in services.
+- Keep commands/options available so automation does not require interactive keystrokes.
+- Test keyboard, mouse, terminal resizing, and error handling behavior.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Shell 3.4.3 — Terminal UI](https://docs.spring.io/spring-shell/reference/3.4/tui/index.html)
 - [Spring Shell 3.4.3 — Views](https://docs.spring.io/spring-shell/reference/3.4/tui/views/index.html)

@@ -1,31 +1,31 @@
-# Auditing phản ứng và xác định người thao tác từ ngữ cảnh
+# Reactive Auditing and Resolving the Actor from Context
 
-Trong **SPRING_DATA_COUCHBASE**, nghiệp vụ thường cần biết một document được tạo khi nào, ai tạo, ai sửa lần cuối và lần sửa gần nhất xảy ra khi nào. Khi ứng dụng dùng Spring WebFlux và `ReactiveCouchbaseRepository`, thông tin người thao tác không còn an toàn nếu chỉ lấy từ một `ThreadLocal` gắn với thread HTTP: một pipeline Reactor có thể thực thi qua nhiều thread, còn một job xử lý nền thậm chí không có HTTP request.
+In **SPRING_DATA_COUCHBASE**, business requirements often ask when a document was created, who created it, who modified it last, and when the latest modification occurred. When an application uses Spring WebFlux and `ReactiveCouchbaseRepository`, reading the actor solely from a `ThreadLocal` bound to an HTTP thread is no longer safe: a Reactor pipeline can run across multiple threads, and a background job may have no HTTP request at all.
 
-**Auditing phản ứng** là cách gắn metadata kiểm toán với **vòng đời subscription và thao tác lưu dữ liệu**, đồng thời lấy danh tính từ **ngữ cảnh đáng tin cậy** như Spring Security reactive context hoặc một thông điệp công việc đã được xác minh. Trong module **SPRING_DATA_COUCHBASE**, bài này thuộc chương **Truy cập phản ứng** và đặt auditing vào bối cảnh document mapping, repository, `ReactiveCouchbaseTemplate`, SQL++, bucket/scope/collection, index, TTL, CAS, giao dịch và các yêu cầu vận hành của Couchbase.
+**Reactive auditing** binds audit metadata to **the subscription lifecycle and save operation**, while obtaining identity from a **trusted context** such as the Spring Security reactive context or a verified job message. Within the **SPRING_DATA_COUCHBASE** module, this lesson belongs to the **Reactive Access** chapter and situates auditing alongside document mapping, repositories, `ReactiveCouchbaseTemplate`, SQL++, buckets/scopes/collections, indexes, TTL, CAS, transactions, and Couchbase operational requirements.
 
-> **Nguyên tắc chính:** Người thao tác phải đến từ identity đã xác thực hoặc một nguồn nghiệp vụ được kiểm chứng; metadata auditing cần được áp dụng **ở đúng đường ghi**; `@CreatedBy`/`@LastModifiedBy` không tự biến document thành **nhật ký lịch sử bất biến**. Muốn bảo đảm vừa cập nhật document vừa ghi audit event nguyên tử, cần một transaction/outbox đúng phạm vi và phiên bản API hỗ trợ.
+> **Core principle:** The actor must come from an authenticated identity or verified business source; audit metadata must be applied **on the right write path**; and `@CreatedBy`/`@LastModifiedBy` do not turn a document into an **immutable history log**. To guarantee atomic document updates together with audit events, use a properly scoped transaction/outbox supported by your API version.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-1. Phân biệt **entity auditing metadata** và **audit trail/event log**.
-2. Mô tả ý nghĩa của `@CreatedBy`, `@LastModifiedBy`, `@CreatedDate` và `@LastModifiedDate`.
-3. Sử dụng `ReactiveAuditorAware<T>` của Spring Data Commons để biểu diễn cách lấy người thao tác theo publisher.
-4. Đọc danh tính từ `ReactiveSecurityContextHolder` mà không tin tên người dùng hoặc tenant do client tự gửi.
-5. Hiểu `Reactor Context`, `contextWrite`, `deferContextual` và tại sao `ThreadLocal`/MDC thông thường không phải lựa chọn mặc định.
-6. Thiết kế chính sách cho request người dùng, service account, scheduled job và công việc được ủy quyền.
-7. Kiểm tra **hỗ trợ auditing reactive trong Spring Data Couchbase version thực tế**, không sao chép cấu hình của JPA/MongoDB/R2DBC rồi giả định hoạt động.
-8. Chọn giữa auditing qua entity callback và **gắn audit metadata tường minh trong service**.
-9. Bảo vệ `createdBy`/`createdAt` không bị thay đổi bởi JSON do client gửi, và xử lý cập nhật cạnh tranh bằng CAS.
-10. Nhận diện đường ghi **bỏ qua entity auditing**: SDK trực tiếp, SQL++ DML, sub-document và bulk operations.
-11. Thiết kế audit event có ID ổn định, idempotency, retention và transaction/outbox khi cần.
-12. Kiểm chứng bằng `StepVerifier`, integration tests và metrics trong điều kiện retry, timeout, cancellation và background jobs.
+1. Distinguish **entity auditing metadata** from an **audit trail/event log**.
+2. Describe the roles of `@CreatedBy`, `@LastModifiedBy`, `@CreatedDate`, and `@LastModifiedDate`.
+3. Use Spring Data Commons' `ReactiveAuditorAware<T>` to resolve the actor as a publisher.
+4. Read identity from `ReactiveSecurityContextHolder` without trusting client-supplied usernames or tenants.
+5. Understand `Reactor Context`, `contextWrite`, `deferContextual`, and why ordinary `ThreadLocal`/MDC is not the default choice.
+6. Design policies for user requests, service accounts, scheduled jobs, and delegated ("on-behalf-of") work.
+7. Verify **reactive auditing support in your actual Spring Data Couchbase version**, rather than copying JPA/MongoDB/R2DBC configs assuming they work identically.
+8. Choose between entity callback auditing and **explicit audit metadata stamping in services**.
+9. Protect `createdBy`/`createdAt` from client JSON overwrites, and handle concurrent updates with CAS.
+10. Identify write paths that **bypass entity auditing**: direct SDK calls, SQL++ DML, sub-document ops, and bulk imports.
+11. Design audit events with deterministic IDs, idempotency, retention, and transactions/outboxes where needed.
+12. Verify behavior using `StepVerifier`, integration tests, and metrics under retries, timeouts, cancellations, and background jobs.
 
-## 2. Hai khái niệm phải tách biệt: metadata và lịch sử
+## 2. Two Concepts That Must Stay Separate: Metadata and History
 
-Một document khách hàng có thể chứa:
+A customer document may contain:
 
 ```json
 {
@@ -40,65 +40,65 @@ Một document khách hàng có thể chứa:
 }
 ```
 
-Đây là **metadata của trạng thái hiện tại**. Nó trả lời:
+This is **current-state metadata**. It answers:
 
-- Ai tạo document ban đầu?
-- Document được tạo vào thời điểm nào?
-- Lần ghi cuối được ứng dụng ghi nhận bởi ai?
-- Thời điểm cập nhật gần nhất được ứng dụng ghi nhận là khi nào?
+- Who initially created the document?
+- When was the document created?
+- Who performed the last write recorded by the application?
+- When did the latest application-recorded update happen?
 
-Nó **không** tự trả lời:
+It does **not** automatically answer:
 
-- Mỗi lần trước đó ai đã sửa?
-- Thay đổi từ giá trị nào sang giá trị nào?
-- Lệnh bị từ chối vì lý do gì?
-- Một thay đổi có thực sự được phép theo chính sách không?
-- Có thể chứng minh audit history không bị sửa hoặc xóa không?
+- Who modified it on every prior edit?
+- What changed from which old value to which new value?
+- Which commands were rejected and why?
+- Whether a change was actually permitted by policy?
+- Can you prove the audit history was never edited or deleted?
 
-Để trả lời các câu hỏi này, cần một **audit trail** riêng, ví dụ mỗi event có `eventId`, `commandId`, `actorId`, `tenantId`, `action`, `entityId`, `occurredAt` và thông tin thay đổi được phép lưu.
+To answer those questions, you need a separate **audit trail**, such as events carrying `eventId`, `commandId`, `actorId`, `tenantId`, `action`, `entityId`, `occurredAt`, and permitted change details.
 
-| Cơ chế | Mục đích | Giới hạn |
+| Mechanism | Purpose | Limitations |
 | --- | --- | --- |
-| `@CreatedBy` / `@LastModifiedBy` | Metadata người tạo/người sửa trên entity | Có thể bị ghi đè khi update, không có toàn bộ lịch sử. |
-| `@CreatedDate` / `@LastModifiedDate` | Metadata thời gian trên entity | Không chứng minh đồng hồ chuẩn, không ghi các lần trước. |
-| App audit event | Lưu từng sự kiện nghiệp vụ | Cần thiết kế lưu bền, chống trùng và quyền truy cập. |
-| Outbox | Đồng bộ thay đổi dữ liệu và sự kiện cần phát | Cần transaction/consumer/idempotency được triển khai. |
-| Database/server access logs | Theo dõi request/operation ở hạ tầng | Không thay thế danh tính nghiệp vụ và lý do thay đổi. |
+| `@CreatedBy` / `@LastModifiedBy` | Creator/modifier metadata on the entity | Overwritten on updates; holds no full history. |
+| `@CreatedDate` / `@LastModifiedDate` | Timestamp metadata on the entity | Does not prove synchronized clocks; keeps no prior timestamps. |
+| App audit event | Records each business event | Needs durable storage, deduplication, and access control. |
+| Outbox | Syncs data mutations and emitted events | Requires implemented transactions, consumers, and idempotency. |
+| Database/server access logs | Tracks infrastructure requests/operations | Does not replace business identity or change rationale. |
 
-**Không ghi trong tài liệu bảo mật rằng chỉ cần thêm bốn annotation là đã có audit trail đầy đủ hoặc chống giả mạo.**
+**Never claim in security documentation that adding four annotations provides a complete or tamper-proof audit trail.**
 
-## 3. Đường đi của người thao tác trong ứng dụng reactive
+## 3. Actor Flow in a Reactive Application
 
-Một request có thể đi theo chuỗi:
+A request can flow through:
 
 ```mermaid
 flowchart TD
-    A[HTTP request] --> B[Spring Security xác thực]
+    A[HTTP request] --> B[Spring Security authentication]
     B --> C[Reactive SecurityContext]
-    C --> D[Service lấy actor/tenant đáng tin cậy]
+    C --> D[Service extracts trusted actor/tenant]
     D --> E[Repository / ReactiveCouchbaseTemplate]
-    E --> F[Entity mapping / auditing callback nếu hỗ trợ]
-    F --> G[Couchbase SDK và KV/Query Service]
-    G --> H[Document đã lưu]
-    D --> I[Audit event / outbox khi cần]
+    E --> F[Entity mapping / auditing callback if supported]
+    F --> G[Couchbase SDK and KV/Query Service]
+    G --> H[Saved document]
+    D --> I[Audit event / outbox when needed]
 ```
 
-Một số quyết định quan trọng:
+Key design questions:
 
-1. **Danh tính** là gì: username, user ID bất biến, service principal hay actor thay mặt người khác?
-2. **Nguồn** có đáng tin cậy không: principal do server xác thực hay header do client tự đặt?
-3. **Vòng đời**: publisher có được trả về cho WebFlux/worker và giữ chung một subscription không?
-4. **Đường ghi**: có thực sự chạy qua entity lifecycle auditing callback, hay là SDK/SQL++ trực tiếp?
-5. **Độ bền**: dữ liệu và audit event cần cùng commit hay cho phép eventual consistency?
-6. **Lỗi/cancel**: metadata đã được gửi tới Couchbase chưa, request có thể retry hoặc commit dù caller timeout không?
+1. What is the **identity**: username, immutable user ID, service principal, or delegated actor?
+2. Is the **source** trustworthy: server-authenticated principal or client-set header?
+3. **Lifecycle**: is the publisher returned to WebFlux/workers within one shared subscription?
+4. **Write path**: does it go through entity lifecycle auditing callbacks, or directly via SDK/SQL++?
+5. **Durability**: must data and audit event commit atomically, or is eventual consistency acceptable?
+6. **Errors/cancellation**: was metadata sent to Couchbase already; might the request retry or commit despite caller timeout?
 
-### 3.1. Auditing không thay phân quyền
+### 3.1. Auditing Does Not Replace Authorization
 
-Một document có `last_modified_by = user-123` không chứng minh `user-123` được phép cập nhật. Phải kiểm tra tenant, role và quy tắc nghiệp vụ **trước mutation**, đồng thời chống tình trạng TOCTOU bằng CAS/transaction nếu điều kiện có thể thay đổi.
+A document carrying `last_modified_by = user-123` does not prove `user-123` is authorized to update it. Enforce tenant, role, and business-rule checks **before mutating**, and guard against TOCTOU races using CAS/transactions when conditions can change.
 
-## 4. Document mapping và annotation auditing
+## 4. Document Mapping and Auditing Annotations
 
-Giả sử CRM dùng bucket `app`, scope `crm`, collection `customers`. Entity minh họa:
+Suppose the CRM uses bucket `app`, scope `crm`, collection `customers`. Illustrative entity:
 
 ```java
 package example.crm;
@@ -174,22 +174,22 @@ public class Customer {
         this.status = value;
     }
 
-    // Constructors/factory và các accessors khác được lược bỏ.
+    // Constructors/factories and other accessors omitted.
 }
 ```
 
-Ở đây:
+Here:
 
-- `@CreatedBy` xác định property nhận người tạo theo auditing infrastructure hỗ trợ.
-- `@LastModifiedBy` xác định property nhận người sửa gần nhất.
-- `@CreatedDate` và `@LastModifiedDate` xác định các mốc thời gian auditing.
-- `@Field` ánh xạ tên Java sang JSON field.
-- `@Id` ánh xạ document ID Couchbase; `@Version` phục vụ optimistic locking/CAS khi đường ghi hỗ trợ.
-- `Instant` yêu cầu converter/JSON serialization phù hợp phiên bản; xác nhận readback thay vì giả định mọi config lưu ISO string giống ví dụ JSON.
+- `@CreatedBy` marks the property receiving the creator from supported auditing infrastructure.
+- `@LastModifiedBy` marks the property receiving the latest modifier.
+- `@CreatedDate` and `@LastModifiedDate` mark auditing timestamps.
+- `@Field` maps Java names to JSON fields.
+- `@Id` maps the Couchbase document ID; `@Version` supports optimistic locking/CAS when the write path supports it.
+- `Instant` requires version-compatible converters/JSON serialization; verify via readback rather than assuming every config stores ISO strings like the JSON example.
 
-**Quan trọng:** Các annotation trên là metadata. Chỉ thêm annotation **chưa chứng minh** giá trị sẽ được điền trong mọi thao tác reactive. Cần kích hoạt auditing bằng cấu hình mà Spring Data Couchbase **release thật sự hỗ trợ**, và phải test cả reactive save, update, callback, mapping và cách lấy auditor.
+**Important:** These annotations are metadata only. Adding annotations **does not prove** fields will be populated in every reactive operation. Enable auditing using configuration **genuinely supported by your Spring Data Couchbase release**, and test reactive saves, updates, callbacks, mappings, and auditor resolution.
 
-Repository minh họa cho các ví dụ CRUD và truy vấn theo auditor:
+Illustrative repository for CRUD and auditor queries:
 
 ```java
 package example.crm;
@@ -204,35 +204,35 @@ public interface CustomerRepository
 }
 ```
 
-Method truy vấn theo field Java `lastModifiedBy` cần secondary index và phải được xác minh theo từ khóa/kiểu trả về của Spring Data Couchbase version sử dụng. Các method `findById`/`save` được kế thừa từ repository.
+Querying by Java field `lastModifiedBy` needs a secondary index and keyword/return-type verification in your Spring Data Couchbase version. `findById`/`save` are inherited from the repository.
 
-## 5. Vòng đời trường tạo/sửa
+## 5. Lifecycle of Created/Modified Fields
 
-Một mô hình nghiệp vụ hợp lý:
+A sensible business model:
 
-| Giai đoạn | `createdBy` | `createdAt` | `lastModifiedBy` | `lastModifiedAt` |
+| Phase | `createdBy` | `createdAt` | `lastModifiedBy` | `lastModifiedAt` |
 | --- | --- | --- | --- | --- |
-| Tạo document lần đầu | Actor tạo | Thời điểm tạo | Theo chính sách: actor tạo hoặc chưa có | Theo chính sách: thời điểm tạo hoặc chưa có |
-| Update hợp lệ | **Giữ nguyên** | **Giữ nguyên** | Actor cập nhật | Thời điểm cập nhật |
-| Save không thay đổi nội dung | Giữ nguyên | Giữ nguyên | Có thể thay đổi nếu callback coi là modification | Có thể thay đổi theo chính sách auditing |
-| Upsert/replace | Phụ thuộc nhận diện create/update và đường API | Cần kiểm chứng | Có thể bị ghi lại | Có thể bị ghi lại |
-| Xóa cứng | Document không còn để chứa field | Document không còn | Không thể đọc từ document sau xóa | Không thể đọc từ document sau xóa |
+| Initial creation | Creating actor | Creation time | Per policy: creator or unset | Per policy: creation time or unset |
+| Valid update | **Preserved** | **Preserved** | Updating actor | Update time |
+| Save with no content change | Preserved | Preserved | May change if callback treats save as modification | May change per auditing policy |
+| Upsert/replace | Depends on create/update detection and API path | Must verify | May be overwritten | May be overwritten |
+| Hard delete | Document gone, no fields remain | Document gone | Unreadable after deletion | Unreadable after deletion |
 
-Hệ thống không được hứa `createdAt` sẽ luôn bất biến nếu client được phép gửi nguyên entity có chứa giá trị này rồi gọi replace/save. Đảm bảo bất biến ở tầng service, quyền field, transaction/CAS và test.
+Never promise `createdAt` is immutable if clients can send raw entities containing that field straight into replace/save. Enforce immutability in services, field permissions, transactions/CAS, and tests.
 
-### 5.1. Auditing khi insert và update không giống nhau
+### 5.1. Auditing Differs Between Insert and Update
 
-Ở create, actor phải được xác định **trước khi ghi**. Ở update, created fields cần được bảo toàn, còn modified fields lấy từ context của **lần thao tác này**. Một job sửa hàng nghìn documents với cùng actor có thể dùng một actor ID ổn định, nhưng timestamp có thể được xác định theo từng document/lần lưu tùy chính sách.
+On create, the actor must be resolved **before writing**. On update, created fields must stay intact while modified fields come from **this operation's** context. A job updating thousands of documents as one actor may share one stable actor ID while assigning timestamps per document/save depending on policy.
 
-### 5.2. `save` thành công không chứng minh người sửa đã được stamp
+### 5.2. A Successful `save` Does Not Prove the Modifier Was Stamped
 
-Nếu auditing callback chưa được bật, thiếu `ReactiveAuditorAware`, không có context, hoặc đường save bỏ qua callback, `lastModifiedBy` có thể còn null/cũ. **Phải test readback** từ Couchbase thật.
+If auditing callbacks are disabled, `ReactiveAuditorAware` is missing, context is absent, or the save path skips callbacks, `lastModifiedBy` can remain null or stale. **Verify with readbacks** from real Couchbase.
 
-## 6. `ReactiveAuditorAware<T>` là gì?
+## 6. What Is `ReactiveAuditorAware<T>`?
 
-Spring Data Commons có abstraction `ReactiveAuditorAware<T>` để tìm auditor bằng `Mono<T>` thay vì lấy một giá trị đồng bộ.
+Spring Data Commons provides `ReactiveAuditorAware<T>` to resolve the auditor via `Mono<T>` instead of a synchronous value.
 
-Khái niệm:
+Concept:
 
 ```java
 import org.springframework.data.domain.ReactiveAuditorAware;
@@ -243,37 +243,37 @@ public class ExampleAuditorAware
 
     @Override
     public Mono<String> getCurrentAuditor() {
-        // Phải đọc nguồn identity tin cậy.
+        // Must read from a trusted identity source.
         return Mono.empty();
     }
 }
 ```
 
-`Mono.empty()` ở đây chỉ để mô tả chữ ký; **không phải implementation production** vì không trả actor. Auditor chỉ có thể được áp dụng tự động khi Couchbase integration/version thực sự gọi abstraction này trong lifecycle auditing.
+`Mono.empty()` only illustrates the signature; **it is not a production implementation** because it returns no actor. An auditor is populated automatically only if your Couchbase integration/version actually invokes this abstraction during auditing lifecycles.
 
-### 6.1. Vì sao auditor phải reactive?
+### 6.1. Why Must the Auditor Be Reactive?
 
-Trên WebFlux, security context gắn với **Reactor subscription**, không nhất thiết nằm trong thread đang chạy. Một `ReactiveAuditorAware` có thể đọc principal khi được subscribe, sau đó trả `Mono<String>` để auditing subsystem kết hợp với thao tác ghi nếu được hỗ trợ.
+In WebFlux, the security context attaches to the **Reactor subscription**, not necessarily the current thread. A `ReactiveAuditorAware` can read the principal on subscription and return `Mono<String>` for the auditing subsystem to compose with writes when supported.
 
-Một `AuditorAware<String>` đồng bộ chuyên đọc `SecurityContextHolder.getContext()` trong môi trường imperative không được xem là thay thế tương đương cho luồng WebFlux khi context không được bridge đúng cách.
+A synchronous `AuditorAware<String>` calling imperative `SecurityContextHolder.getContext()` is not an equivalent substitute in WebFlux flows unless context is bridged properly.
 
-### 6.2. Không ngầm định mọi Couchbase release hỗ trợ cùng cách bật auditing
+### 6.2. Never Assume Every Couchbase Release Enables Auditing Identically
 
-Cần kiểm tra chính xác:
+Check specifically:
 
-- Version Spring Data Couchbase, Spring Data Commons, Spring Boot và Java SDK.
-- Annotation/extension nào bật auditing Couchbase trong release đó.
-- Cơ chế đó chọn `AuditorAware` hay `ReactiveAuditorAware` cho **reactive** operations.
-- Các callbacks được đăng ký cho repository/template nào.
-- Converter và loại dữ liệu ngày giờ.
-- Thao tác nào **không đi qua** entity callback.
-- Thứ tự callback với CAS/version, insert/update và custom conversions.
+- Versions of Spring Data Couchbase, Spring Data Commons, Spring Boot, and Java SDK.
+- Which annotation/extension enables Couchbase auditing in that release.
+- Whether that mechanism selects `AuditorAware` or `ReactiveAuditorAware` for **reactive** operations.
+- Which repositories/templates trigger registered callbacks.
+- Date/time converters and JSON types.
+- Which operations **bypass** entity callbacks.
+- Callback ordering relative to CAS/version, insert/update, and custom conversions.
 
-**Không sao chép `@EnableJpaAuditing`, `@EnableR2dbcAuditing` hay `@EnableMongoAuditing` vào dự án Couchbase.** Ngay cả tên annotation Couchbase tương ứng cũng phải được xác nhận là hỗ trợ auditor reactive theo dependency/version thực tế.
+**Never copy `@EnableJpaAuditing`, `@EnableR2dbcAuditing`, or `@EnableMongoAuditing` into a Couchbase project.** Even the Couchbase-specific annotation must be verified to support reactive auditors in your exact dependencies/version.
 
-## 7. Lấy auditor từ Spring Security reactive context
+## 7. Resolving the Auditor from Spring Security Reactive Context
 
-Spring Security trong WebFlux cung cấp `ReactiveSecurityContextHolder`. Một implementation minh họa cho actor ID:
+Spring Security in WebFlux provides `ReactiveSecurityContextHolder`. Illustrative actor-ID implementation:
 
 ```java
 package example.crm;
@@ -308,23 +308,23 @@ public class SecurityReactiveAuditorAware
 }
 ```
 
-Code này là ví dụ **lấy principal name theo reactive context**, không phải một bảo đảm rằng `Authentication.getName()` là user ID bất biến. Trong production, ưu tiên ánh xạ claims/principal đã xác thực sang **subject ID ổn định**; username/email/display name có thể thay đổi hoặc trùng trong nhiều tenant.
+This illustrates **reading the principal name from reactive context**, not a guarantee that `Authentication.getName()` is an immutable user ID. In production, prefer mapping authenticated claims/principals to a **stable subject ID**; usernames, emails, and display names can change or collide across tenants.
 
-### 7.1. Anonymous có thể có `isAuthenticated() == true`
+### 7.1. Anonymous Tokens Can Have `isAuthenticated() == true`
 
-Trong Spring Security, `AnonymousAuthenticationToken` có thể được đánh dấu authenticated. Vì thế chỉ lọc `authentication.isAuthenticated()` là chưa đủ để phân biệt một người dùng đăng nhập thật với anonymous. Ví dụ trên loại riêng token anonymous.
+In Spring Security, `AnonymousAuthenticationToken` can report authenticated=true. Checking only `authentication.isAuthenticated()` is insufficient to tell a real logged-in user from anonymous traffic. The example explicitly filters out anonymous tokens.
 
-Ngoài ra, một hệ thống có nhiều kiểu token (JWT, OAuth2, API key, internal service) cần validate loại principal và issuer/claims theo cấu hình bảo mật, không chỉ nhìn một chuỗi name.
+Additionally, systems supporting multiple token types (JWT, OAuth2, API keys, internal services) must validate principal types and issuer/claims per security config, not just a name string.
 
-### 7.2. `Mono.empty()` không tự phải là actor “system”
+### 7.2. `Mono.empty()` Should Not Default to Actor `"SYSTEM"`
 
-Khi không có `SecurityContext`, provider có thể trả `Mono.empty()`. Điều này thường có nghĩa “không xác định được auditor” đối với abstraction; **không** nên âm thầm biến mọi request mất context thành `"SYSTEM"`.
+When no `SecurityContext` exists, the provider can return `Mono.empty()`. That signals "auditor unknown" to the abstraction; **never** silently convert every context-less request into `"SYSTEM"`.
 
-Với hành động nhạy cảm, tầng service cần **fail closed** nếu thiếu actor; với scheduled job thật sự chạy bằng service account, phải có actor của job được xác minh và gắn nhãn rõ.
+For sensitive actions, services must **fail closed** when the actor is missing; for true scheduled jobs running under service accounts, use a verified, clearly labeled job actor.
 
-### 7.3. Actor không chỉ gồm username
+### 7.3. An Actor Is More Than Just a Username
 
-Một đối tượng actor nghiệp vụ có thể chứa:
+A business actor model can include:
 
 ```java
 public record AuditActor(
@@ -337,19 +337,19 @@ public record AuditActor(
 }
 ```
 
-Ví dụ:
+For example:
 
-- `subjectId`: ID bất biến của người hoặc service.
-- `tenantId`: tenant từ quyền đã xác thực.
-- `actorType`: `HUMAN`, `SERVICE` hoặc `SCHEDULED_JOB`.
-- `initiatedBy`: actor gốc nếu service làm thay người dùng.
-- `executionId`: job/request correlation ID an toàn.
+- `subjectId`: immutable ID of the user or service.
+- `tenantId`: tenant from verified permissions.
+- `actorType`: `HUMAN`, `SERVICE`, or `SCHEDULED_JOB`.
+- `initiatedBy`: originating actor when a service acts on a user's behalf.
+- `executionId`: safe job/request correlation ID.
 
-Các field phải được **kiểm chứng nguồn gốc**, không map trực tiếp từ HTTP request body rồi dùng như nguồn quyền.
+All fields must be **verified at their source**, never mapped directly from an HTTP request body as authorization.
 
-## 8. Reactor Context và vòng đời subscriber
+## 8. Reactor Context and Subscriber Lifecycles
 
-`Reactor Context` là cơ chế truyền dữ liệu theo **subscription** qua pipeline. Nó không gắn mặc định với thread cụ thể.
+`Reactor Context` carries data along a **subscription** across a pipeline. It is not tied to a single thread.
 
 ```java
 import reactor.core.publisher.Mono;
@@ -364,11 +364,11 @@ Mono<String> result = currentActor.contextWrite(
 );
 ```
 
-Ở subscription, `result` phát `user-123`. Trong ví dụ này, key `"audit.actor"` chỉ là metadata ứng dụng; nó **không** là Spring Security principal và không tự tạo quyền hay một giao dịch Couchbase.
+On subscription, `result` emits `user-123`. Here `"audit.actor"` is purely application metadata; it is **not** a Spring Security principal and creates neither permissions nor a Couchbase transaction.
 
-### 8.1. Hướng truyền context dễ gây nhầm
+### 8.1. Context Propagation Direction Easily Trips People Up
 
-`contextWrite` đặt downstream có thể làm context khả dụng cho các operator **upstream** trong subscription:
+`contextWrite` placed downstream makes context visible to operators **upstream** in the subscription:
 
 ```java
 Mono<String> id = Mono.deferContextual(ctx ->
@@ -380,9 +380,9 @@ Mono<String> withId = id
     .contextWrite(Context.of("requestId", "req-001"));
 ```
 
-Nếu tách một publisher ra subscription độc lập bằng `subscribe()`, context của HTTP pipeline không được bảo đảm tự chuyển sang subscription mới.
+If you detach a publisher into an independent subscription via `subscribe()`, the HTTP pipeline's context is not guaranteed to carry into the new subscription.
 
-### 8.2. `publishOn`/`subscribeOn` không biến Context thành ThreadLocal
+### 8.2. `publishOn`/`subscribeOn` Do Not Turn Context into ThreadLocal
 
 ```java
 Mono<String> actor = Mono.just(1)
@@ -397,18 +397,18 @@ Mono<String> actor = Mono.just(1)
     .contextWrite(Context.of("audit.actor", "user-123"));
 ```
 
-Reactor Context được thiết kế theo subscriber context; code đọc bằng `deferContextual` có thể hoạt động qua scheduler trong một chuỗi compose đúng. Ngược lại, code đọc một `ThreadLocal` tự gắn từ HTTP thread có thể mất giá trị khi đổi scheduler.
+Reactor Context follows the subscriber context; code reading via `deferContextual` works across scheduler switches in a properly composed chain. By contrast, code reading a custom `ThreadLocal` set on the HTTP thread loses values when switching schedulers.
 
-### 8.3. MDC/tracing là chuyện khác
+### 8.3. MDC/Tracing Is a Separate Concern
 
-SLF4J MDC thông thường dựa vào thread-local và có thể cần context propagation bridge để log đúng trong reactive. Dù app đã cấu hình bridge tracing/MDC, điều đó **không chứng minh** một `AuditorAware` đồng bộ đọc đúng user trong mọi thao tác. Nên lấy identity từ API reactive và kiểm thử tách biệt.
+Traditional SLF4J MDC uses thread-locals and may need a context-propagation bridge to log properly in reactive code. Even with tracing/MDC bridging configured, that **does not prove** a synchronous `AuditorAware` reads the right user in all operations. Read identity from reactive APIs and test it separately.
 
-## 9. Context từ client không phải bằng chứng quyền
+## 9. Client-Supplied Context Is Not Proof of Authorization
 
-Sai:
+Wrong:
 
 ```java
-// Anti-pattern: client tự khai người sửa.
+// Anti-pattern: client self-declares the modifier.
 public Mono<Customer> change(
         String id,
         String userIdFromHeader,
@@ -426,26 +426,26 @@ public Mono<Customer> change(
 }
 ```
 
-Đoạn trên mang tính minh họa anti-pattern; entity ở mục 4 không chủ trương expose setter cho `lastModifiedBy`. Nếu copy trực tiếp header `X-User-Id` vào audit field, client có thể mạo danh người sửa.
+This illustrates the anti-pattern; section 4's entity intentionally avoids exposing a public setter for `lastModifiedBy`. Copying an `X-User-Id` header directly into audit fields lets clients impersonate anyone.
 
-Đúng về nguyên tắc:
+Sound principles:
 
-1. Security filter xác thực request/token.
-2. Lớp identity ánh xạ principal sang actor ID bền vững và tenant từ claims/quyền đã xác minh.
-3. Service kiểm tra quyền trên document trước khi ghi.
-4. Auditing/callback hoặc service stamping dùng actor đó.
-5. Không cho DTO từ client chứa `createdBy`, `createdAt`, `lastModifiedBy`, `lastModifiedAt`.
-6. Nếu có impersonation/on-behalf-of, lưu **cả actor thực thi và actor được ủy quyền** theo chính sách, không ghi đè danh tính gốc.
+1. Security filters authenticate the request/token.
+2. The identity layer maps the principal to a stable actor ID and tenant from verified claims/permissions.
+3. Services check document authorization before writing.
+4. Auditing callbacks or service stamping use that verified actor.
+5. Client DTOs never accept `createdBy`, `createdAt`, `lastModifiedBy`, or `lastModifiedAt`.
+6. For impersonation/on-behalf-of, store **both executing actor and delegated actor** per policy rather than overwriting the original identity.
 
-### 9.1. Tenant có thể cần được kiểm tra lại sau khi đọc
+### 9.1. Tenant May Need Re-Verification After Reading
 
-Một document ID do client gửi có thể thuộc tenant khác. `repository.findById(id)` theo key-value thường **không tự thêm điều kiện tenant**. Service cần kiểm tra tenant từ principal sau khi đọc; với điều kiện có thể thay đổi đồng thời, sử dụng CAS/transaction khi cần.
+A client-supplied document ID can belong to another tenant. Key-value `repository.findById(id)` typically **does not add a tenant filter**. Services must check the document's tenant against the principal after reading, using CAS/transactions if concurrent modifications matter.
 
-## 10. Cấu hình auditing: kiểm chứng framework trước khi dựa vào annotation
+## 10. Auditing Configuration: Verify the Framework Before Relying on Annotations
 
-Một hệ thống Spring Data có thể dùng auditing entity callbacks để điền `@CreatedBy`/`@LastModifiedBy` và ngày giờ. Nhưng **mức hỗ trợ reactive theo module/version là một yêu cầu kiểm chứng**, không phải điều được suy ra từ tên annotation.
+A Spring Data app can use auditing entity callbacks to populate `@CreatedBy`/`@LastModifiedBy` and timestamps. However, **reactive support per module/version must be verified**, never inferred from annotation names.
 
-Một bean provider thuần có thể khai báo:
+A standalone provider bean can be declared:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -462,43 +462,43 @@ public class AuditPrincipalConfiguration {
 }
 ```
 
-**Đây mới là khai báo provider, chưa phải cấu hình Couchbase auditing hoàn chỉnh.** Trong thực tế, nếu class `SecurityReactiveAuditorAware` đã có `@Component` thì tránh khai báo bean trùng như ví dụ này. Chọn **một** cách đăng ký bean; thêm cơ chế kích hoạt auditing **đúng API và release Couchbase** sau khi xác minh nó tiêu thụ `ReactiveAuditorAware` như mong muốn.
+**This only declares the provider, not complete Couchbase auditing configuration.** In practice, if `SecurityReactiveAuditorAware` is already annotated with `@Component`, avoid declaring a duplicate `@Bean`. Pick **one** registration style, and enable auditing using the **exact API and Couchbase release** after verifying it actually consumes `ReactiveAuditorAware`.
 
-### 10.1. Checklist kích hoạt auditing
+### 10.1. Auditing Activation Checklist
 
-- Module Couchbase auditing tương ứng đã được enable chưa?
-- Repository đang dùng reactive hay imperative?
-- Provider nào được chọn khi có nhiều bean?
-- Callback được gọi ở create và update không?
-- Auditor có được đọc tại **subscription/write time**, không phải lúc khởi tạo service không?
-- Field tạo có được bảo toàn khi update không?
-- Mapping `Instant` và `@Field` ra JSON đúng không?
-- `@Version`/CAS có đi cùng auditing update mà không bị mất không?
-- Dòng ghi bằng template/SDK có bỏ qua callback không?
-- Khi context không có actor, hệ thống xử lý fail-closed ở tầng nào?
+- Is the corresponding Couchbase auditing module enabled?
+- Are repositories reactive or imperative?
+- Which provider bean wins if multiple exist?
+- Are callbacks invoked on both create and update?
+- Is the auditor read at **subscription/write time**, not service construction time?
+- Are created fields preserved during updates?
+- Do `Instant` and `@Field` map properly to JSON?
+- Does `@Version`/CAS work alongside auditing updates without being lost?
+- Do template/SDK write paths bypass callbacks?
+- When context lacks an actor, which layer enforces fail-closed behavior?
 
-Đừng dùng một unit test trả `Mono.just("user-123")` rồi khẳng định toàn bộ đường Couchbase auditing đã hoạt động. Cần integration test ghi và đọc lại document.
+Never run a unit test returning `Mono.just("user-123")` and claim Couchbase auditing works end to end. Write integration tests that save and read back documents.
 
-## 11. Khi framework chưa hỗ trợ reactive auditing theo yêu cầu
+## 11. When the Framework Does Not Support Reactive Auditing as Required
 
-Một hướng rõ ràng và có thể kiểm soát là **gắn audit metadata tường minh trong service**, sử dụng một `ActorProvider` reactive được kiểm tra quyền. Cách này không phụ thuộc một callback không được version hỗ trợ, nhưng có chi phí quản trị: **mọi đường ghi phải tuân thủ cùng quy tắc**.
+A clear, controllable alternative is **stamping audit metadata explicitly in the service** using an authorized reactive `ActorProvider`. This avoids relying on callbacks unsupported by a version, at the cost of discipline: **every write path must follow the same rule**.
 
-Ví dụ interface:
+Example interface:
 
 ```java
 import reactor.core.publisher.Mono;
 
-// Port ứng dụng, không phải Spring Data API.
+// Application port, NOT a Spring Data API.
 public interface ActorProvider {
     Mono<AuditActor> requireCurrentActor();
 }
 ```
 
-Triển khai cho HTTP phải lấy context xác thực đáng tin cậy và `switchIfEmpty(Mono.error(...))` khi thiếu actor.
+The HTTP implementation reads the trusted authentication context and uses `switchIfEmpty(Mono.error(...))` when the actor is missing.
 
-### 11.1. Entity với setter auditing ở phạm vi nội bộ
+### 11.1. Entity with Internal-Scope Auditing Methods
 
-Nếu chọn stamping tường minh, có thể cung cấp phương thức chuyên dụng thay vì setter public cho client:
+When choosing explicit stamping, expose dedicated methods rather than public setters for clients:
 
 ```java
 public void markUpdated(String actorId, Instant at) {
@@ -507,7 +507,7 @@ public void markUpdated(String actorId, Instant at) {
 }
 ```
 
-Đây là phương thức đặt **bên trong class `Customer` ở mục 4**, không phải Java top-level method. Để bảo vệ created fields, không dùng request DTO để ghi đè metadata; khi tạo mới có thể dùng factory:
+This method lives **inside the `Customer` class from section 4**, not as a top-level Java method. To protect created fields, never overwrite metadata from request DTOs; on creation use a factory or:
 
 ```java
 public void markCreated(String actorId, Instant at) {
@@ -518,11 +518,11 @@ public void markCreated(String actorId, Instant at) {
 }
 ```
 
-Hai phương thức trên là cơ chế **thay thế có chủ đích** khi auditing callback tự động chưa đáp ứng yêu cầu. **Không đồng thời cho callback và service cùng stamp một field mà không xác định chính sách ưu tiên**, vì timestamp/actor có thể bị ghi hai lần khác nhau.
+These methods are a **deliberate alternative** when automatic auditing callbacks fall short. **Never let both callbacks and services stamp the same fields without an explicit precedence rule**, or timestamps and actors may be written inconsistently twice.
 
-## 12. Ví dụ update customer với actor từ context
+## 12. Example: Updating a Customer with Context-Resolved Actor
 
-Giả sử `ActorProvider` trả `AuditActor(subjectId, tenantId, ...)` tin cậy; service có `Clock` để kiểm soát thời gian trong test.
+Assume `ActorProvider` returns a trusted `AuditActor(subjectId, tenantId, ...)` and the service injects a `Clock` for deterministic tests.
 
 ```java
 import java.time.Clock;
@@ -578,29 +578,29 @@ public final class CustomerEditService {
 }
 ```
 
-`CustomerRepository` là `ReactiveCouchbaseRepository<Customer,String>` tương ứng. Hai method `markUpdated`/`markCreated` ở mục 11 phải được đưa vào entity thật; `AuditActor` là record minh họa mục 7.
+`CustomerRepository` is the matching `ReactiveCouchbaseRepository<Customer,String>`. `markUpdated`/`markCreated` from section 11 must live on the entity; `AuditActor` is the record from section 7.
 
-Pipeline trên thực hiện:
+This pipeline:
 
-1. Lấy actor từ reactive context khi được subscribe.
-2. Đọc document theo ID.
-3. Không tiết lộ document của tenant khác bằng chính sách not-found thống nhất.
-4. Validate input và quyền.
-5. Stamp actor/timestamp phía server.
-6. Gọi `save` thông qua publisher được compose.
-7. Trả lỗi khi actor thiếu, document không tồn tại, CAS conflict hoặc Couchbase lỗi.
+1. Resolves the actor from reactive context upon subscription.
+2. Reads the document by ID.
+3. Hides cross-tenant document existence via a unified not-found contract.
+4. Validates input and permissions.
+5. Stamps actor and timestamp server-side.
+6. Calls `save` as a composed publisher.
+7. Errors on missing actor, missing document, CAS conflict, or Couchbase failures.
 
-### 12.1. Không có transaction chỉ vì dùng `flatMap`
+### 12.1. Using `flatMap` Does Not Create a Transaction
 
-Đọc → sửa → save vẫn có cửa sổ cạnh tranh. `@Version`/CAS có thể phát hiện lost update theo đường API/version phù hợp. Nếu cần cập nhật nhiều documents/audit event nguyên tử, phải dùng transaction-aware API thật, không chỉ thêm một lần `flatMap`.
+Read → modify → save still has a concurrency window. `@Version`/CAS detects lost updates on compatible API/version paths. To update multiple documents and an audit event atomically, use a real transaction-aware API rather than adding another `flatMap`.
 
-### 12.2. Thời gian stamp phải có ngữ nghĩa rõ
+### 12.2. Stamp Timestamps Must Have Clear Semantics
 
-`Instant.now(clock)` ở callback sau khi đọc phản ánh thời điểm ứng dụng chuẩn bị update, **không phải chắc chắn thời điểm Couchbase Server commit**. Một thao tác có thể bị queue, timeout hoặc retry. Nếu luật nghiệp vụ cần thời gian commit/server chính xác, phải thiết kế cơ chế ghi nhận tương ứng và xác minh API hỗ trợ, thay vì gọi timestamp do app sinh là “DB commit time”.
+`Instant.now(clock)` in the callback after reading reflects when the app prepared the update, **not necessarily when Couchbase Server committed it**. Operations can queue, time out, or retry. If business rules demand exact server commit times, use an appropriate mechanism verified on your API rather than calling an app-generated timestamp "DB commit time."
 
-## 13. Vì sao không tự `subscribe()` trong audit callback?
+## 13. Why Not Call `subscribe()` Inside an Audit Callback?
 
-Sai:
+Wrong:
 
 ```java
 Mono<Customer> saved = repository.save(customer)
@@ -611,17 +611,17 @@ Mono<Customer> saved = repository.save(customer)
     );
 ```
 
-Đây là **anti-pattern**:
+This is an **anti-pattern**:
 
-- Tạo subscription audit riêng, mất lifecycle/cancellation/context của publisher chính.
-- Lỗi audit không đi về caller.
-- Retry upstream có thể làm audit được gửi nhiều lần.
-- Ghi customer và audit không thành transaction chung.
-- Khi WebFlux hủy response, audit subscription có thể vẫn tiếp tục ngoài owner rõ ràng.
+- Creates an unlinked audit subscription, losing the main publisher's lifecycle, cancellation, and context.
+- Audit errors never reach the caller.
+- Upstream retries can emit duplicate audits.
+- Customer save and audit save do not share a transaction.
+- When WebFlux cancels the response, the audit subscription may keep running without a clear owner.
 
-Nếu audit là **best effort**, vẫn cần cơ chế owner, queue/job và metrics rõ; không biến `subscribe()` ẩn trong service thành giải pháp đảm bảo độ bền.
+Even if auditing is **best effort**, give it a proper owner, bounded queue/job, and metrics—never hide `subscribe()` inside a service as a durability strategy.
 
-### 13.1. Compose không đồng nghĩa atomicity
+### 13.1. Composition Does Not Equal Atomicity
 
 ```java
 Mono<Customer> savedWithAudit = repository.save(customer)
@@ -632,17 +632,17 @@ Mono<Customer> savedWithAudit = repository.save(customer)
     );
 ```
 
-Code này tốt hơn về **composition** vì audit publisher được trả và lỗi có thể lan truyền, nhưng **chưa bảo đảm all-or-nothing**. Nếu customer đã save rồi audit lỗi, customer có thể vẫn thay đổi.
+This is better **composition** because the audit publisher is returned and errors propagate, yet it still **does not guarantee all-or-nothing**. If the customer saves and the audit fails, the customer change remains persisted.
 
-`AuditEvent.forCustomerUpdate`/`auditRepository` là các helper ứng dụng minh họa; muốn nguyên tử nhiều documents phải dùng một Couchbase transaction thực và bảo đảm cả hai mutation tham gia.
+`AuditEvent.forCustomerUpdate`/`auditRepository` are illustrative application helpers; for multi-document atomicity, use a real Couchbase transaction with both mutations participating.
 
-## 14. Transaction-aware auditing khi cần ghi event nguyên tử
+## 14. Transaction-Aware Auditing for Atomic Events
 
-Một yêu cầu:
+Requirement:
 
-> Khi đổi status customer sang `ARCHIVED`, phải ghi cả trạng thái mới và audit event; nếu không ghi được event thì không được xác nhận transaction thành công.
+> When changing a customer's status to `ARCHIVED`, record both the new status and an audit event; if the event cannot be saved, the transaction must not succeed.
 
-Thiết kế có thể gồm:
+Design flow:
 
 ```text
 HTTP request / trusted background command
@@ -656,7 +656,7 @@ HTTP request / trusted background command
     -> return success
 ```
 
-Ví dụ **pseudocode**, không phải Java code của một SDK version cụ thể:
+**Pseudocode** example, not specific SDK version Java code:
 
 ```text
 transactionRunner.execute(attempt -> {
@@ -675,49 +675,49 @@ transactionRunner.execute(attempt -> {
 });
 ```
 
-Không được thay `attempt.replace` bằng `repository.save` thường trong SDK transaction callback rồi mặc định repository tự tham gia. **Transaction context của SDK** và **Reactor Context/Spring Security context** là các loại context khác nhau. Muốn đọc actor bên trong attempt, xác định actor trước callback hoặc compose nguồn actor vào transaction flow mà vẫn giữ đúng boundary.
+Never replace `attempt.replace` with ordinary `repository.save` inside an SDK transaction callback assuming the repository auto-enlists. **SDK transaction context** and **Reactor Context/Spring Security context** are distinct. To read the actor inside an attempt, resolve the actor before the callback or compose the actor publisher into the flow while preserving boundaries.
 
-### 14.1. Callback transaction có thể bị retry
+### 14.1. Transaction Callbacks Can Be Retried
 
-Nếu engine transaction thử lại attempt do conflict, callback có thể chạy nhiều lần. Vì vậy:
+If the transaction engine retries an attempt on conflict, the callback can run multiple times. Therefore:
 
-- `commandId` và `eventId` cần ổn định qua retries.
-- Không gửi email/HTTP thanh toán trực tiếp trong callback.
-- Nếu cần outbox, ghi outbox record có ID xác định trong transaction.
-- Không lấy biến đếm in-memory làm duy nhất để sinh ID audit.
-- Đừng ghi nhận event là `COMMITTED` ở external system trước khi transaction được xác nhận.
+- Keep `commandId` and `eventId` deterministic across retries.
+- Never send emails or external payment HTTP calls directly inside the callback.
+- If using an outbox, insert the outbox record with a deterministic ID inside the transaction.
+- Never use an in-memory counter alone to generate audit IDs.
+- Never mark an event `COMMITTED` in an external system before commit confirmation.
 
-### 14.2. `@Transactional` không tự bao Couchbase SDK attempt
+### 14.2. `@Transactional` Does Not Automatically Wrap Couchbase SDK Attempts
 
-`@Transactional`/`TransactionalOperator` của Spring chỉ quản lý resource nếu có **transaction manager và integration tương thích**. Đặt annotation lên service không chứng minh các operation repository, SQL++ DML và SDK subdocument cùng nằm trong một transaction. Cần xác minh version, manager, context và đọc trạng thái thực sau lỗi.
+Spring's `@Transactional`/`TransactionalOperator` only manages resources with a **compatible transaction manager and integration**. Placing the annotation on a service does not prove repository calls, SQL++ DML, and SDK sub-document ops share one transaction. Verify versions, managers, contexts, and real backend state after failures.
 
-## 15. Service account, scheduled jobs và “on behalf of”
+## 15. Service Accounts, Scheduled Jobs, and "On Behalf Of"
 
-Không phải mọi mutation đến từ request người dùng đang online. Ví dụ:
+Not every mutation originates from an interactive user request. Examples:
 
-- Job đánh dấu customer hết hạn.
-- Worker đọc message từ queue.
-- Admin thực hiện tác vụ thay mặt khách hàng.
-- Service A gọi service B để cập nhật dữ liệu.
-- Data migration chạy qua một account vận hành.
+- A job marking expired customers.
+- A worker consuming queue messages.
+- An admin acting on behalf of a customer.
+- Service A calling service B to update records.
+- Data migrations running under an operational account.
 
-Nếu job không có Spring Security HTTP context, `ReactiveSecurityContextHolder.getContext()` có thể trả empty. **Không nên** mặc định mọi empty thành `user-unknown` hoặc `SYSTEM` vì sẽ che lỗi mất context của HTTP request.
+When a job has no Spring Security HTTP context, `ReactiveSecurityContextHolder.getContext()` returns empty. **Never** default every empty context to `user-unknown` or `SYSTEM`, as that masks context loss on HTTP routes.
 
-### 15.1. Mô hình actor nguồn gốc rõ ràng
+### 15.1. Clear Actor Provenance Model
 
-| Loại tác vụ | `subjectId` đề xuất | Metadata bổ sung |
+| Task type | Suggested `subjectId` | Additional metadata |
 | --- | --- | --- |
-| Người dùng trực tiếp | Stable user subject | Tenant, request ID, auth method khi cần. |
+| Direct interactive user | Stable user subject | Tenant, request ID, auth method if needed. |
 | Service-to-service | Verified service identity | Caller service, signed request context. |
-| Scheduled job | Định danh job/service account | Job ID, execution ID, reason. |
-| Worker theo yêu cầu người dùng | Worker identity **và** original initiator | `initiatedBy`, command ID, tenant đã xác minh. |
-| Admin impersonation hợp lệ | Admin thực thi và người được đại diện | Approved delegation reason, policy reference. |
+| Scheduled job | Job/service account identifier | Job ID, execution ID, reason. |
+| Worker on user's behalf | Worker identity **and** original initiator | `initiatedBy`, command ID, verified tenant. |
+| Valid admin impersonation | Executing admin and represented user | Approved delegation reason, policy reference. |
 
-**Không thay thế actor thực thi bằng người được đại diện.** Audit phải trả lời “ai trực tiếp thực hiện” và “thay mặt ai” khi hai vai trò khác nhau.
+**Never replace the executing actor with the represented user.** Audits must answer both "who executed it directly" and "on whose behalf" whenever those roles differ.
 
-### 15.2. Context của background job phải được dựng từ metadata đã xác minh
+### 15.2. Background Job Context Must Come from Verified Metadata
 
-Mẫu dùng Reactor Context cho một actor tin cậy:
+Reactor Context pattern for a trusted actor:
 
 ```java
 public final class AuditContextKeys {
@@ -735,10 +735,10 @@ Mono<AuditActor> trustedActor = Mono.deferContextual(ctx ->
           )
         : Mono.error(new IllegalStateException(
             "Missing trusted job actor"
-          ))
+        ))
 );
 
-// verifiedJobActor được tạo từ một job envelope đã xác thực.
+// verifiedJobActor is constructed from an authenticated job envelope.
 Mono<Customer> work = trustedActor
     .flatMap(actor ->
         jobService.updateCustomerAs(actor, command)
@@ -748,15 +748,15 @@ Mono<Customer> work = trustedActor
     );
 ```
 
-`jobService`, `command` và `verifiedJobActor` là các thành phần minh họa. **Không lấy `verifiedJobActor` trực tiếp từ payload do client/producer không tin cậy gửi**; phải xác minh nguồn, signature/ACL, tenant và quyền thực thi. Context truyền actor, không tự xác thực actor.
+`jobService`, `command`, and `verifiedJobActor` are illustrative components. **Never read `verifiedJobActor` straight from untrusted client/producer payloads**; verify source, signatures/ACLs, tenant, and execution permissions. Context propagates the actor; it does not authenticate the actor.
 
-### 15.3. Không đưa attempt context của giao dịch vào job lâu dài
+### 15.3. Never Pass a Transaction Attempt Context into a Long-Lived Job
 
-Một transaction attempt chỉ sống trong vòng đời callback/runner của nó. Nếu job chạy sau HTTP disconnect, nó phải **mở transaction mới theo đúng job actor**, không tái sử dụng attempt context cũ từ request đã kết thúc.
+A transaction attempt lives only for its callback/runner duration. If a job runs after an HTTP disconnect, it must **start a fresh transaction under the job actor**, never reusing an old attempt context from a finished request.
 
-## 16. Trường created không được phép đến từ request DTO
+## 16. Created Fields Must Never Come from Request DTOs
 
-Một endpoint kiểu:
+An endpoint like:
 
 ```java
 @PostMapping("/customers")
@@ -765,85 +765,85 @@ public Mono<Customer> create(@RequestBody Customer customer) {
 }
 ```
 
-là **anti-pattern bảo vệ auditing** nếu JSON của client có thể bind vào `createdBy`, `createdAt`, `lastModifiedBy` hoặc tenant mà không bị lọc. Client có thể mạo danh hoặc ghi lùi thời gian.
+is an **auditing security anti-pattern** if client JSON can bind into `createdBy`, `createdAt`, `lastModifiedBy`, or `tenantId` unfiltered. Clients can spoof identities or backdate timestamps.
 
-Thiết kế tốt hơn:
+Better design:
 
-- Request DTO chỉ có các field được phép, ví dụ `customerCode`, `displayName`.
-- Tenant lấy từ authenticated context.
-- Actor lấy từ reactive principal/job metadata đã xác minh.
-- Service factory tạo entity với server-side ID và protected metadata.
-- Validate uniqueness/status và chính sách quyền.
-- Ghi qua đường có auditing callback thực hoặc explicit stamping.
-- Response dùng DTO không lộ internal CAS/version hay metadata không cần thiết.
+- Request DTO includes only allowed fields, such as `customerCode` and `displayName`.
+- Tenant comes from authenticated context.
+- Actor comes from verified reactive principal/job metadata.
+- Service factory constructs the entity with server-side ID and protected metadata.
+- Validate uniqueness/status and authorization policies.
+- Persist through a path with real auditing callbacks or explicit stamping.
+- Map responses to DTOs without exposing internal CAS/version or unnecessary metadata.
 
-### 16.1. Update cũng cần chống mass assignment
+### 16.1. Updates Must Also Prevent Mass Assignment
 
-HTTP PUT có đủ JSON từ client không được phép thay `createdBy` hoặc `createdAt`. Đừng map DTO nguyên bản lên entity rồi overwrite tất cả fields trước `save`. Dùng whitelist hoặc service update từng field được phép.
+An HTTP PUT sending full JSON from the client must never alter `createdBy` or `createdAt`. Never bind a raw DTO onto an entity and overwrite all fields before `save`. Use a whitelist or update only permitted fields inside the service.
 
-## 17. CAS, concurrent updates và actor “người sửa cuối”
+## 17. CAS, Concurrent Updates, and the "Last Modifier" Actor
 
-Hai request có thể cùng đọc customer version/CAS V1:
+Two requests can read the same customer at version/CAS V1:
 
 ```text
-Request A: actor=user-111, đọc V1, đổi displayName
-Request B: actor=user-222, đọc V1, đổi status
-A save thành công -> CAS V2, lastModifiedBy=user-111
-B save với V1 -> CAS conflict (nếu optimistic locking được áp dụng)
+Request A: actor=user-111, reads V1, changes displayName
+Request B: actor=user-222, reads V1, changes status
+A saves successfully -> CAS V2, lastModifiedBy=user-111
+B saves with V1 -> CAS conflict (when optimistic locking is enforced)
 ```
 
-Với `@Version`/CAS được triển khai đúng, B không nên âm thầm overwrite metadata của A. Nếu B cần retry, service phải **đọc lại entity mới**, kiểm tra tenant/quy tắc mới, stamp actor B và lưu lại với CAS hiện tại khi nghiệp vụ cho phép.
+With `@Version`/CAS properly applied, B must not silently overwrite A's metadata. If B retries, the service must **re-read the newer entity**, re-check tenant/rules, stamp actor B, and save with the current CAS if business rules allow.
 
-### 17.1. Không retry một object stale vô hạn
+### 17.1. Never Infinitely Retry a Stale Object
 
 ```java
-// Anti-pattern: có thể retry cùng CAS cũ.
+// Anti-pattern: keeps retrying with the same stale CAS.
 repository.save(staleCustomer).retry(20);
 ```
 
-Không thể giải quyết xung đột CAS bằng cách chỉ lặp lại một object giữ version cũ. Đồng thời, retry sau timeout mutation có outcome chưa rõ **khác** retry một CAS conflict đã được xác nhận.
+Repeating an object holding an old version cannot resolve a CAS conflict. Also, retrying an ambiguous mutation timeout differs from retrying a confirmed CAS conflict.
 
-### 17.2. Auditing metadata không chứng minh mỗi attempt thành công
+### 17.2. In-Memory Auditing Metadata Does Not Prove a Save Succeeded
 
-Một method Java gọi `customer.markUpdated(actor, now)` chỉ thay object trong RAM. Nếu `save` lỗi hoặc CAS conflict, giá trị đó **chưa được xác nhận đã lưu**. Audit event nghiệp vụ “đã cập nhật thành công” phải dựa trên kết quả mutation/transaction được xác nhận, không dựa vào việc callback được gọi.
+Calling `customer.markUpdated(actor, now)` only mutates RAM. If `save` errors or hits a CAS conflict, those values **were never confirmed saved**. A business audit event saying "updated successfully" must depend on confirmed mutation/transaction completion, not on callback entry.
 
-## 18. Retry, timeout và cancellation ảnh hưởng auditing thế nào?
+## 18. How Do Retries, Timeouts, and Cancellation Affect Auditing?
 
-Một luồng:
+A stream:
 
 ```java
 Mono<Customer> updated = service.rename(id, newName)
     .timeout(java.time.Duration.ofSeconds(3));
 ```
 
-Nếu timeout xảy ra sau khi SDK gửi mutation, Couchbase có thể đã ghi. Caller không nhận success **không chứng minh** audit metadata chưa thay đổi.
+If a timeout occurs after the SDK sent the mutation, Couchbase may have written it. The caller lacking a success response **does not prove** audit metadata stayed unchanged.
 
-| Tình huống | Rủi ro |
+| Scenario | Risk |
 | --- | --- |
-| Retry một create với ID mới | Tạo trùng customer và audit event. |
-| Retry update sau timeout không rõ | Ghi lại metadata/side effect khi mutation đầu đã commit. |
-| Transaction attempt tự retry | Audit event callback có thể được tạo nhiều lần nếu ID không ổn định. |
-| Client disconnect | Request owner hủy subscription; mutation/audit vẫn có thể commit. |
-| Fallback khi không có principal | Ghi sai `SYSTEM`, che lỗi propagation. |
-| Replay event của worker | `lastModifiedBy`/timestamp bị stamp lại dù command đã xử lý. |
+| Retrying a create with a new ID | Duplicate customer and duplicate audit event. |
+| Retrying an update after ambiguous timeout | Re-stamps metadata/side effects even though first write committed. |
+| Transaction attempt auto-retries | Callback audit event could duplicate if IDs are unstable. |
+| Client disconnects | Request owner cancels subscription; mutation/audit may still commit. |
+| Fallback when principal is missing | Stamps false `SYSTEM`, hiding context propagation bugs. |
+| Worker replays an event | Re-stamps `lastModifiedBy`/timestamp even though command already ran. |
 
-### 18.1. Idempotency phải gắn với command nghiệp vụ
+### 18.1. Tie Idempotency to the Business Command
 
-Dùng một `commandId`/`eventId` ổn định cho cùng thao tác. Nếu request được xử lý lại:
+Use a stable `commandId`/`eventId` per operation. When a request replays:
 
-1. Xác minh ID và payload fingerprint/tenant.
-2. Nếu command đã commit, trả kết quả tương đương thay vì ghi lại.
-3. Nếu outcome chưa rõ, đối chiếu trạng thái ledger/document.
-4. Nếu có xung đột thực, báo conflict hoặc xử lý theo protocol.
-5. Không phát audit event thứ hai cho cùng một mutation được xác nhận một lần.
+1. Verify ID and payload fingerprint/tenant.
+2. If the command already committed, return the equivalent outcome instead of re-writing.
+3. If the outcome is unknown, reconcile against ledger/document state.
+4. On true conflict, report conflict or follow protocol.
+5. Never emit a second audit event for the same single confirmed mutation.
 
-**Tính idempotent của metadata cập nhật** không tự chứng minh exactly-once của mọi side effect: lần save thứ hai có thể đổi CAS, modified time hoặc sinh events.
+**Value idempotency of updated metadata** does not guarantee exactly-once side effects: a second save still alters CAS, modified timestamps, or downstream events.
 
-## 19. Auditing với SQL++ UPDATE/DELETE và sub-document operations
+## 19. Auditing with SQL++ UPDATE/DELETE and Sub-Document Operations
 
-Đường ghi quyết định liệu auditing callbacks có chạy.
+The write path determines whether auditing callbacks execute.
 
-Ví dụ SQL++ DML trực tiếp:
+Direct SQL++ DML example:
 
 ```sql
 UPDATE `app`.`crm`.`customers` AS c
@@ -852,70 +852,70 @@ WHERE c.`tenant_id` = $tenantId
   AND c.`customer_code` = $customerCode;
 ```
 
-Câu SQL++ này có thể thay đổi document **mà không đi qua object Java `Customer` và entity auditing callbacks**. Không được mặc định `@LastModifiedBy` tự cập nhật khi chạy query DML qua SDK.
+This SQL++ updates documents **without passing through Java `Customer` objects or entity auditing callbacks**. Never assume `@LastModifiedBy` updates automatically during SDK DML queries.
 
-Nếu chọn DML, phải bảo đảm:
+If you use DML, ensure:
 
-- Tenant/authorization được ràng buộc vào query từ context tin cậy.
-- Field audit được cập nhật có chủ đích nếu chính sách yêu cầu.
-- Actor/command ID được bind an toàn, không ghép chuỗi SQL++ trực tiếp.
-- CAS/điều kiện concurrent update được kiểm soát theo loại mutation/API.
-- Index và Query Service plan phù hợp.
-- Truy vết và kết quả mutation được kiểm chứng.
-- Nếu cần log bất biến, dùng transaction/outbox hỗ trợ đúng phạm vi.
+- Tenant/authorization predicates bind from trusted context.
+- Audit fields are updated explicitly if required by policy.
+- Actor/command IDs bind safely without string concatenation into SQL++.
+- CAS/concurrency preconditions are enforced per mutation/API type.
+- Indexes and Query Service plans fit the statement.
+- Tracing and mutation outcomes are verified.
+- Immutable logs use properly scoped transactions/outboxes when required.
 
-### 19.1. Sub-document mutation cũng cần kiểm chứng
+### 19.1. Sub-Document Mutations Also Require Verification
 
-SDK `mutateIn`/sub-document ops có thể sửa vài JSON paths trực tiếp. Vì không nhất thiết chạy qua Spring Data entity lifecycle, metadata auditing annotation có thể **không được áp dụng**. Nếu dùng sub-document path update, thêm các audit fields trong cùng mutation khi API hỗ trợ và xử lý CAS/TTL nhất quán; đừng lấy một ví dụ repository `save` để suy ra hành vi mọi API.
+SDK `mutateIn`/sub-document ops modify specific JSON paths directly. Because they do not automatically pass through the Spring Data entity lifecycle, auditing annotation metadata may **not apply**. When updating sub-document paths, include audit fields in the same mutation where supported and manage CAS/TTL consistently—never extrapolate repository `save` behavior to every API.
 
-### 19.2. Bulk imports và migrations
+### 19.2. Bulk Imports and Migrations
 
-Import hàng triệu documents có thể bỏ qua callbacks hoặc chủ động giữ `createdAt` lịch sử từ nguồn. Đây là chính sách migration cần được tài liệu hóa:
+Importing millions of documents may skip callbacks or intentionally preserve historical `createdAt` values from source systems. Document this migration policy explicitly:
 
-- `createdBy` gốc được bảo tồn hay thay bằng migration service?
-- `lastModifiedBy` là migration actor hay actor lịch sử?
-- Có lưu provenance/source system không?
-- Có dùng index/TTL/expiration khác so với CRUD thông thường không?
-- Có record một lần cho cả batch hay event cho từng document?
-- Có thể replay mà không tạo trùng/ghi sai timestamps không?
+- Are original `createdBy` values preserved or replaced by the migration service?
+- Does `lastModifiedBy` record the migration actor or historical actor?
+- Is provenance/source system recorded?
+- Do indexes/TTL/expiration differ from ordinary CRUD?
+- Is auditing recorded once per batch or per document?
+- Can replays run without duplicating events or corrupting timestamps?
 
-Không áp dụng auditing web-request một cách vô thức cho data backfill.
+Never blindly apply interactive web-request auditing rules to data backfills.
 
-## 20. Xóa document: auditing metadata một mình không đủ
+## 20. Deleting Documents: Auditing Metadata Alone Is Not Enough
 
-Một `deleteById(id)` hoặc `remove` có thể xóa cả document, kể cả `createdBy` và `lastModifiedBy`. Nếu cần biết ai xóa, khi nào, vì sao, có hai hướng:
+A `deleteById(id)` or `remove` deletes the whole document, including `createdBy` and `lastModifiedBy`. When you must know who deleted it, when, and why, two patterns exist:
 
-**Hướng A — Soft delete/tombstone:** cập nhật `deleted`, `deletedBy`, `deletedAt`, `reason` với CAS/transaction.
+**Pattern A — Soft delete/tombstone:** set `deleted`, `deletedBy`, `deletedAt`, and `reason` with CAS/transactions.
 
-**Hướng B — Hard delete và audit event:** ghi một audit event bền vững với ID bất biến, rồi delete trong transaction nếu yêu cầu cùng commit; nếu không, dùng workflow/outbox/compensation và chấp nhận mô hình nhất quán đã thiết kế.
+**Pattern B — Hard delete plus audit event:** write a durable audit event with an immutable ID and delete inside a transaction if same-commit is required; otherwise use a workflow/outbox/compensation under an accepted consistency model.
 
-### 20.1. Soft delete không chỉ là thêm một field
+### 20.1. Soft Delete Is Not Just Adding One Field
 
-Query đọc danh sách phải lọc `deleted = false` hoặc cấu trúc tương đương; index cần theo predicate, TTL/retention hold phải được xét. Nếu vô tình gọi `findAll()` không lọc tombstone, tài liệu đã xóa mềm có thể xuất hiện lại với client.
+List queries must filter `deleted = false` or equivalent; indexes must match predicates; and TTL/retention holds must be evaluated. Calling `findAll()` without filtering tombstones can resurface soft-deleted records to clients.
 
-### 20.2. Hard delete cần quy tắc retention
+### 20.2. Hard Delete Requires Retention Rules
 
-Một audit event có thể chứa thông tin nhạy cảm, cần retention, quyền truy cập và chính sách xóa hợp pháp. Không mặc định “audit phải lưu mãi mãi”; cũng không dùng TTL quá ngắn khiến mất bằng chứng trước thời gian có thể retry/đối soát.
+Audit events can contain sensitive details requiring retention, access control, and legal deletion policies. Never assume "audits stay forever," nor set TTLs so short that evidence vanishes before retry/reconciliation windows close.
 
-## 21. Phân biệt application time, server time và event time
+## 21. Distinguish Application Time, Server Time, and Event Time
 
-Có ít nhất ba mốc:
+There are at least three timestamps:
 
-| Mốc | Ý nghĩa |
+| Timestamp | Meaning |
 | --- | --- |
-| **Received/command time** | Khi ứng dụng nhận lệnh. |
-| **Audit stamp time** | Khi callback/service đặt `lastModifiedAt`. |
-| **Commit-confirmed time** | Khi ứng dụng nhận xác nhận commit theo transaction/mutation API. |
+| **Received/command time** | When the application received the command. |
+| **Audit stamp time** | When the callback/service set `lastModifiedAt`. |
+| **Commit-confirmed time** | When the application received commit confirmation from the transaction/mutation API. |
 
-Trong một request tải cao, chúng có thể khác nhau. Thời gian do `Instant.now(clock)` sinh dựa trên clock JVM; không tự bằng commit time ở Couchbase. Một client event có `occurredAt` cũng cần được xem là dữ liệu đầu vào, không thay thế server stamp cho mục đích chống giả mạo.
+Under heavy load, these diverge. Timestamps from `Instant.now(clock)` come from the JVM clock, not Couchbase commit time. Client events carrying `occurredAt` must also be treated as untrusted input rather than replacing tamper-resistant server stamps.
 
-### 21.1. Đồng hồ các node có thể lệch
+### 21.1. Node Clocks Can Drift
 
-Khi nhiều app instances cùng stamp metadata, đồng hồ cần đồng bộ để giảm lệch, nhưng không dùng `lastModifiedAt` làm nguồn duy nhất giải quyết lost update. CAS/`@Version` mới phù hợp để phát hiện cạnh tranh trên document theo API.
+Across multiple app instances, synchronize clocks to minimize drift, yet never rely solely on `lastModifiedAt` to resolve lost updates. Use CAS/`@Version` to detect concurrent document edits per API.
 
-### 21.2. Query theo thời gian vẫn cần index
+### 21.2. Time-Based Queries Still Need Indexes
 
-Nếu muốn lấy danh sách customer sửa gần đây:
+To list recently modified customers:
 
 ```sql
 SELECT c.customer_code, c.last_modified_by, c.last_modified_at
@@ -926,7 +926,7 @@ ORDER BY c.last_modified_at DESC,
 LIMIT 50;
 ```
 
-Index mẫu:
+Sample index:
 
 ```sql
 CREATE INDEX ix_customers_tenant_modified_code
@@ -937,18 +937,18 @@ ON `app`.`crm`.`customers`(
 );
 ```
 
-Đây là index **minh họa**; cần xét type discriminator và field mapping Spring Data, thời gian lưu thực tế, missing/null và plan `EXPLAIN`. `LIMIT 50` chỉ giới hạn row trả về, không bảo đảm query scan 50 document nếu index/sort chưa phù hợp.
+This is an **illustrative** index; factor in Spring Data type discriminators and field mappings, actual stored timestamp formats, missing/null values, and `EXPLAIN` plans. `LIMIT 50` only caps returned rows, not scanned documents if indexes/sorts mismatch.
 
-## 22. Read-after-write và audit query qua secondary index
+## 22. Read-After-Write and Audit Queries via Secondary Indexes
 
-Sau khi lưu entity có `lastModifiedBy=user-123`, một KV read theo ID thường có đường truy cập khác với SQL++ query tìm mọi customer vừa sửa bởi user đó.
+After saving an entity with `lastModifiedBy=user-123`, a KV read by ID takes a different path than a SQL++ query finding all customers modified by that user.
 
 ```java
 Mono<Customer> byId = repository.save(customer)
     .flatMap(saved -> repository.findById(saved.getId()));
 ```
 
-Trong khi:
+Versus:
 
 ```java
 Flux<Customer> byActor = repository.save(customer)
@@ -957,21 +957,21 @@ Flux<Customer> byActor = repository.save(customer)
     );
 ```
 
-`findByLastModifiedBy` là repository method minh họa đã khai báo ở mục 4; cần kiểm tra hỗ trợ và index theo phiên bản. Query Service có thể chưa thấy mutation vừa ghi do secondary index đang cập nhật tại scan consistency thông thường.
+`findByLastModifiedBy` is the illustrative repository method from section 4; verify version support and indexes. The Query Service may not see the fresh write yet because secondary indexes update asynchronously at default scan consistency.
 
-Không dùng việc SQL++ chưa thấy document ngay để kết luận auditing callback không chạy. Cần phân biệt:
+Never conclude auditing callbacks failed solely because SQL++ did not immediately return the document. Check step by step:
 
-1. Đọc theo ID trực tiếp có field audit đúng không?
-2. Field JSON và mapping `@Field` có khớp không?
-3. Có type discriminator/collection/scope đúng không?
-4. Query SQL++ có index/predicate đúng không?
-5. Có cần scan consistency như `REQUEST_PLUS` theo SDK/framework version không?
+1. Does a direct KV read by ID show the right audit fields?
+2. Do JSON fields and `@Field` mappings match?
+3. Are type discriminator, collection, and scope right?
+4. Do the SQL++ query's indexes and predicates match?
+5. Is scan consistency like `REQUEST_PLUS` needed per SDK/framework version?
 
-Consistency mạnh hơn có thể làm query đợi index, tăng latency. Không tự bật cho mọi audit reporting query nếu không có yêu cầu cần dữ liệu ngay sau mutation.
+Stronger consistency makes queries wait for index updates, raising latency. Do not enable it globally for all audit reporting queries unless immediate read-after-write visibility is required.
 
-## 23. Audit trail bền vững và outbox
+## 23. Durable Audit Trails and Outboxes
 
-Nếu cần một lịch sử sự kiện không bị ghi đè, định nghĩa schema riêng:
+When an un-overwritable event history is required, define a dedicated schema:
 
 ```json
 {
@@ -989,15 +989,15 @@ Nếu cần một lịch sử sự kiện không bị ghi đè, định nghĩa s
 }
 ```
 
-**Đây là schema ví dụ**, không phải định dạng chuẩn Couchbase. Chỉ lưu đủ dữ liệu phục vụ audit; tránh snapshot toàn bộ document chứa PII/secret nếu không cần.
+**This is an example schema**, not a built-in Couchbase format. Store only what auditing needs; avoid snapshotting entire documents containing PII/secrets unnecessarily.
 
-### 23.1. Một event cần có ID ổn định
+### 23.1. Events Need Deterministic IDs
 
-Nếu transaction callback bị retry, `event_id` không nên thay đổi mỗi attempt. Khi replay cùng `command_id`, hệ thống phải nhận diện cùng tác vụ nghiệp vụ để không tạo event trùng hoặc ghi mutation thêm lần nữa.
+If a transaction callback retries, `event_id` must not change on each attempt. When replaying the same `command_id`, the system must recognize the same business action to avoid creating duplicate events or re-applying mutations.
 
-### 23.2. Outbox là một phần của workflow bền
+### 23.2. Outbox as Part of a Durable Workflow
 
-Ví dụ:
+Example:
 
 ```text
 Couchbase transaction:
@@ -1012,29 +1012,29 @@ Worker:
   retry safely when transport fails
 ```
 
-Transaction bảo vệ mutation và event trong **cùng phạm vi Couchbase hỗ trợ**. Worker xử lý phát ra ngoài có thể gửi trùng khi crash sau khi publish nhưng trước checkpoint; consumer phải có idempotency/dedup. Không khẳng định outbox tạo exactly-once end-to-end nếu thiếu các cơ chế đó.
+The transaction covers the mutation and event within **the supported Couchbase scope**. External publishing workers can still duplicate messages if they crash after publishing and before checkpointing; consumers must enforce idempotency/deduplication. Never claim an outbox provides end-to-end exactly-once delivery without those safeguards.
 
-### 23.3. Quyền ghi audit event phải được giới hạn
+### 23.3. Restrict Write Access to Audit Events
 
-Nếu người dùng ứng dụng có thể trực tiếp sửa/xóa `audit_events`, event log không có tính tin cậy cao dù dùng `eventId`. Thiết kế RBAC, phân tách credentials, retention và giám sát việc thay đổi lịch sử, cộng với cơ chế chống sửa/xóa theo mức bảo đảm yêu cầu.
+If application users can edit or delete `audit_events` directly, the log lacks trustworthiness even with `eventId`. Enforce RBAC, credential separation, retention, tamper monitoring, and immutability controls matching your assurance requirements.
 
-## 24. Dữ liệu nhạy cảm trong auditing
+## 24. Sensitive Data in Auditing
 
-Audit có thể trở thành một kho dữ liệu nhạy cảm nếu lưu quá mức:
+Audits can become toxic sensitive-data stores if they capture too much:
 
-- Không dùng email/username có thể đổi như actor ID duy nhất nếu đã có immutable subject ID.
-- Tránh lưu password, access token, session cookie, secret và nguyên JSON chứa thông tin khách hàng.
-- `reason` nhập từ client cần validate/sanitize, không xem là sự thật được xác minh.
-- Audit `before`/`after` nên chỉ lưu fields được phép, có mask hoặc hash theo chính sách.
-- Khi một người có quyền yêu cầu xóa dữ liệu, phải xem xét chính sách retention/audit và yêu cầu pháp lý liên quan, không mặc định lưu vĩnh viễn.
-- Log và tracing không nên ghi toàn bộ Reactor Context vì có thể chứa principal, token hoặc object nội bộ.
-- Quyền đọc audit event thường cần chặt hơn quyền xem entity thông thường.
+- Never use mutable emails/usernames as the sole actor ID when an immutable subject ID exists.
+- Avoid storing passwords, access tokens, session cookies, secrets, or raw full-customer JSON.
+- Validate/sanitize client-supplied `reason` fields; never treat them as verified facts.
+- `before`/`after` diffs should include only permitted fields, masked or hashed per policy.
+- When users exercise data-deletion rights, reconcile legal/retention rules with audit needs rather than assuming infinite retention.
+- Never dump full Reactor Contexts into logs/traces, as they can contain principals, tokens, or internal objects.
+- Audit-read permissions usually need stricter access controls than ordinary entity reads.
 
-**Mục tiêu auditing là truy vết có kiểm soát, không phải sao chép mọi thông tin nhạy cảm sang một nơi khác.**
+**The goal of auditing is controlled traceability, not copying all sensitive data into another store.**
 
-## 25. Test `ReactiveAuditorAware` bằng `StepVerifier`
+## 25. Testing `ReactiveAuditorAware` with `StepVerifier`
 
-Unit test có thể xác minh provider đọc `ReactiveSecurityContextHolder` từ subscription.
+Unit tests can verify the provider reads `ReactiveSecurityContextHolder` from the subscription.
 
 ```java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -1081,21 +1081,21 @@ class SecurityReactiveAuditorAwareTest {
 }
 ```
 
-**Kiểm tra được:** provider phát actor từ reactive security context và không bịa actor khi thiếu context.
+**What this tests:** the provider emits the actor from reactive security context and fabricates no actor when context is absent.
 
-**Chưa kiểm tra được:** Couchbase auditing callback có được kích hoạt trong `repository.save` hay không; created/modified fields có được lưu đúng; SQL++/SDK mutations có bypass hay không.
+**What this does not test:** whether Couchbase auditing callbacks fire during `repository.save`, whether created/modified fields persist properly, or whether SQL++/SDK mutations bypass callbacks.
 
-### 25.1. Test anonymous đúng nghĩa
+### 25.1. Explicitly Test Anonymous Tokens
 
-Nếu ứng dụng cho phép anonymous ở một số endpoint, bổ sung một test với `AnonymousAuthenticationToken` theo Spring Security version thực tế để bảo đảm nó không được dùng làm `createdBy` của mutation cần xác thực.
+If the app permits anonymous access on some routes, add a test with `AnonymousAuthenticationToken` matching your Spring Security version to confirm it never populates `createdBy` on authenticated mutations.
 
-### 25.2. Đừng gắn actor giả vào mọi test rồi coi là đã xong phân quyền
+### 25.2. Never Inject Fake Actors Everywhere and Consider Authorization Done
 
-`contextWrite(ReactiveSecurityContextHolder.withAuthentication(...))` giúp mô phỏng principal trong unit test, nhưng không thay integration test của authentication filter, tenant mapping và ACL trên document thật.
+`contextWrite(ReactiveSecurityContextHolder.withAuthentication(...))` simulates a principal in unit tests, not integration tests for authentication filters, tenant mapping, and document ACLs.
 
-## 26. Kiểm thử Reactor Context khi đổi scheduler
+## 26. Testing Reactor Context Across Scheduler Switches
 
-Một test cho thấy metadata theo subscription, không lệ thuộc một ThreadLocal tự viết:
+A test showing subscription-scoped metadata without custom ThreadLocals:
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -1139,19 +1139,19 @@ class AuditReactorContextTest {
 }
 ```
 
-Đây là test Reactor thuần. Nó chỉ chứng minh `contextWrite`/`deferContextual` trong một publisher được compose; không chứng minh Spring Data Couchbase auditing được gọi.
+This is a pure Reactor test. It verifies `contextWrite`/`deferContextual` inside a composed publisher, not that Spring Data Couchbase auditing was invoked.
 
-## 27. Integration test: tạo mới và cập nhật có audit metadata
+## 27. Integration Tests: Create and Update with Audit Metadata
 
-Một test trên Couchbase thật cần:
+A test against real Couchbase needs:
 
-- Cluster/bucket/scope/collection **dành riêng cho test**.
-- Cấu hình auditing reactive đúng phiên bản hoặc explicit stamping đúng service.
-- Fixture ID ổn định và quyền test phù hợp.
-- Converter ngày giờ được kiểm tra bằng readback.
-- Không dùng collection production để thử insert/delete.
+- A **test-dedicated** cluster/bucket/scope/collection.
+- Version-appropriate reactive auditing config or explicit service stamping.
+- Deterministic fixture IDs and appropriate test permissions.
+- Date/time converters verified via readback.
+- Never testing inserts/deletes on production collections.
 
-Khung:
+Skeleton:
 
 ```java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -1159,8 +1159,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 import org.junit.jupiter.api.Test;
 import reactor.test.StepVerifier;
 
-// Khung minh họa: service, fixture, test security context,
-// constructors và repository được ứng dụng cung cấp.
+// Illustrative skeleton: service, fixtures, test security context,
+// constructors, and repository provided by the application.
 @Test
 void stampsCreatedFieldsFromAuthenticatedActor() {
     StepVerifier.create(
@@ -1184,76 +1184,76 @@ void stampsCreatedFieldsFromAuthenticatedActor() {
 }
 ```
 
-`CreateCustomerCommand`, `trustedTestSecurityContext` và `service` là thành phần test/app **phải triển khai**; đây không phải Java test file độc lập.
+`CreateCustomerCommand`, `trustedTestSecurityContext`, and `service` are test/app components **you must implement**; this is not a standalone Java test file.
 
-### 27.1. Test update giữ created fields
+### 27.1. Testing Updates Preserve Created Fields
 
-1. Seed customer được tạo bởi user A.
-2. Đọc lại và ghi nhớ `createdBy`/`createdAt` và CAS/version.
-3. Chạy update bằng user B.
-4. Đọc lại từ Couchbase theo ID.
-5. Assert `createdBy`/`createdAt` không đổi, `lastModifiedBy` là B và thời gian sửa phù hợp.
-6. Assert business field đúng và version/CAS được xử lý theo API.
+1. Seed a customer created by user A.
+2. Read back and record `createdBy`/`createdAt` and CAS/version.
+3. Run an update as user B.
+4. Read back from Couchbase by ID.
+5. Assert `createdBy`/`createdAt` stayed unchanged while `lastModifiedBy` is B with the updated timestamp.
+6. Assert business fields are accurate and version/CAS updated per API.
 
-### 27.2. Test không có actor
+### 27.2. Testing Missing Actor
 
-Gọi mutation qua route/service được yêu cầu authentication nhưng thiếu security context. Xác minh nó **không** ghi metadata thành `SYSTEM` hoặc user giả. Nếu chính sách fail-closed, assert không có mutation sau lỗi. Nếu framework auditing chỉ để field null, tầng service vẫn phải enforce actor requirement cho operation nhạy cảm.
+Invoke a mutation through an authenticated route/service with no security context. Verify it **does not** write `SYSTEM` or a fake user. Under fail-closed policy, assert no mutation occurred after the error. If framework auditing leaves fields null, the service layer must still enforce actor presence on sensitive operations.
 
-### 27.3. Test không tin field từ client
+### 27.3. Testing Untrusted Client Fields
 
-Gửi DTO cố tình chứa `createdBy`/`lastModifiedBy` hoặc tenant tự khai (nếu API tiếp nhận dạng dữ liệu này). Assert field giả bị từ chối/bỏ qua, actor/tenant từ security context thắng. Không để test chỉ kiểm tra HTTP 200 mà không đọc document cuối.
+Send a DTO intentionally containing `createdBy`/`lastModifiedBy` or a spoofed tenant (if the API accepts such payloads). Assert forged fields are rejected/ignored and security context actor/tenant wins. Never assert only HTTP 200 without reading back the final document.
 
-### 27.4. Test SQL++/SDK bypass
+### 27.4. Testing SQL++/SDK Bypass Paths
 
-Nếu hệ thống có một đường `UPDATE` SQL++ hoặc `mutateIn` SDK, tạo test riêng kiểm tra audit fields sau operation. Điều quan trọng là **không mặc định callbacks luôn chạy**; hãy xác định đường ghi nào phải stamp thủ công hoặc sử dụng transaction/outbox.
+If the system uses SQL++ `UPDATE` or SDK `mutateIn`, add dedicated tests checking audit fields afterward. Never assume callbacks always run; define which write paths stamp manually or use transactions/outboxes.
 
-## 28. Integration test: concurrency, transaction và idempotency
+## 28. Integration Tests: Concurrency, Transactions, and Idempotency
 
-### 28.1. CAS conflict không được làm sai người sửa cuối
+### 28.1. CAS Conflicts Must Never Misreport the Last Modifier
 
-1. Đọc hai instance entity độc lập từ cùng version.
-2. Request A dùng actor A stamp và save.
-3. Request B dùng actor B với CAS cũ cố save.
-4. Xác minh conflict behavior theo Spring Data Couchbase version.
-5. Đọc lại: `lastModifiedBy` phản ánh mutation thực sự commit; không lấy actor từ object B chưa ghi.
-6. Nếu business cho phép retry B, phải re-read, re-authorize và stamp B theo attempt mới.
+1. Read two independent entity instances at the same version.
+2. Request A stamps actor A and saves.
+3. Request B stamps actor B with stale CAS and tries to save.
+4. Verify conflict behavior for your Spring Data Couchbase version.
+5. Read back: `lastModifiedBy` reflects the committed mutation, never actor B's failed write.
+6. If business rules allow B to retry, re-read, re-authorize, and stamp B on the new attempt.
 
-### 28.2. Transaction mutation + audit event
+### 28.2. Transactional Mutations + Audit Events
 
-Nếu ứng dụng cam kết atomicity:
+When guaranteeing atomicity:
 
-- Test commit: business entity và event cùng tồn tại.
-- Test lỗi trước commit: cả hai không được xác nhận ghi.
-- Test duplicate `commandId`: không tạo hai event hoặc hai business mutations.
-- Test timeout/unknown outcome: reconcile theo command ID trước retry.
-- Test callback được transaction engine retry: event ID không đổi và không có email/HTTP side effect trùng.
-- Test cross-tenant access: không thể dùng actor A sửa document tenant B.
+- Test commit: both business entity and event exist.
+- Test pre-commit error: neither is confirmed written.
+- Test duplicate `commandId`: no duplicate events or duplicate business mutations.
+- Test timeout/unknown outcome: reconcile by command ID before retrying.
+- Test retried transaction callbacks: event ID stays constant with zero duplicate email/HTTP side effects.
+- Test cross-tenant access: actor A cannot edit tenant B's document.
 
-### 28.3. TTL/expiration
+### 28.3. TTL/Expiration
 
-Document hết hạn có thể không tồn tại khi job xử lý; không được tự tạo lại document chỉ vì một retry. Audit event/idempotency record có TTL/retention khác customer record, cần xác minh thời gian giữ phù hợp quy định nghiệp vụ.
+Expired documents may vanish before a job runs; retries must never recreate expired documents unintentionally. Audit events/idempotency records often have different TTL/retention than customer records; verify retention aligns with business rules.
 
-## 29. Observability: làm sao biết actor có bị mất context?
+## 29. Observability: How to Spot Context Loss?
 
-Bảng metric và dấu hiệu hữu ích:
+Useful metrics and signals:
 
-| Tín hiệu | Giá trị chẩn đoán |
+| Signal | Diagnostic value |
 | --- | --- |
-| Mutation attempts | Biết có bao nhiêu lần try/retry. |
-| Missing authenticated actor | Phát hiện mất context hoặc route không bảo vệ. |
-| Auditing callback invoked | Kiểm tra callback thực sự chạy theo đường repository/template. |
-| Actor kind | Phân biệt người dùng, service và job. |
-| CAS conflict | Thao tác không ghi vì version stale. |
-| Confirmed mutation | Có kết quả ghi/transaction được xác nhận. |
-| Unknown write outcome | Cần reconciliation/idempotency. |
-| Audit event insert failure | Không che lỗi sự kiện nếu nghiệp vụ cần. |
-| Outbox pending/delivered/retried | Biết event phát ra ngoài có tiến triển. |
-| SQL++ index/query latency | Phân biệt query audit chậm với lỗi auditing metadata. |
-| Created/modified field missing | Báo rủi ro callback/config/context. |
+| Mutation attempts | Tracks attempts and retries. |
+| Missing authenticated actor | Detects lost context or unprotected routes. |
+| Auditing callback invoked | Verifies callbacks run on repository/template paths. |
+| Actor kind | Separates human users, services, and jobs. |
+| CAS conflicts | Writes rejected due to stale versions. |
+| Confirmed mutations | Confirmed writes/transactions. |
+| Unknown write outcomes | Signals need for reconciliation/idempotency. |
+| Audit event insert failures | Ensures event failures are never masked if required. |
+| Outbox pending/delivered/retried | Tracks external event delivery progress. |
+| SQL++ index/query latency | Separates slow audit queries from metadata bugs. |
+| Created/modified field missing | Flags callback/config/context failures. |
 
-Không đưa actor ID đầy đủ vào mọi tag metrics nếu cardinality quá lớn; có thể dùng nhóm actor type, endpoint và mã lỗi. Actor ID cụ thể chỉ trong log/tracing đã kiểm soát quyền truy cập và bảo vệ dữ liệu.
+Avoid putting high-cardinality actor IDs into every metric tag; group by actor type, endpoint, and error code. Keep exact actor IDs in access-controlled, privacy-safe logs and traces.
 
-### 29.1. `doOnNext` không phải “audit đã commit”
+### 29.1. `doOnNext` Does Not Mean "Audit Committed"
 
 ```java
 Mono<Customer> observed = repository.save(customer)
@@ -1262,161 +1262,161 @@ Mono<Customer> observed = repository.save(customer)
     );
 ```
 
-Publisher phát entity cho thấy API đã trả kết quả theo hợp đồng, nhưng chưa chứng minh một **audit event riêng** đã commit. Nếu audit event cần cùng transaction, đo kết quả transaction runner, không chỉ hook sau một `save` thường.
+Emitting the entity shows the API returned a result per contract, not that a separate **audit event** committed. When an audit event must share a transaction, measure transaction runner outcomes rather than hooking onto a plain `save`.
 
-### 29.2. Cancellation có thể che trạng thái cuối của mutation
+### 29.2. Cancellation Can Mask Final Mutation State
 
-Khi client disconnect hoặc `timeout` cancel publisher, mutation vẫn có thể đã gửi/commit phía Couchbase. Không đặt `lastModifiedBy` hoặc audit ledger thành “chưa ghi” chỉ vì HTTP client không nhận response. Dùng trạng thái outcome/command ID và đọc lại.
+When clients disconnect or `timeout` cancels a publisher, mutations may still dispatch/commit in Couchbase. Never mark `lastModifiedBy` or audit ledgers as "unwritten" solely because the HTTP client lost the response. Use outcome states, command IDs, and readbacks.
 
-## 30. Những lỗi thiết kế phổ biến
+## 30. Common Design Mistakes
 
-| Sai lầm | Hậu quả | Hướng sửa |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Lấy actor từ header `X-User-Id` do client gửi | Mạo danh người sửa. | Identity đã xác thực, stable subject. |
-| Dùng `SecurityContextHolder` ThreadLocal mặc định trong WebFlux | Có thể mất/sai context khi chuyển thread. | `ReactiveSecurityContextHolder`/Reactor Context đúng lifecycle. |
-| Chỉ thêm `@CreatedBy` mà không bật auditing | Field không được stamp. | Cấu hình hỗ trợ version và integration test. |
-| Tin `ReactiveAuditorAware` tự được Couchbase version bất kỳ gọi | Cảm giác an toàn giả. | Kiểm tra callback/annotation hỗ trợ thực tế. |
-| Fallback mọi missing auditor thành `SYSTEM` | Che lỗi auth/context. | Fail closed; service actor chỉ ở job có kiểm chứng. |
-| Dùng username/email thay stable subject ID | Mất liên kết lịch sử khi tên đổi. | Immutable actor key, tenant rõ. |
-| Cho client bind entity audit fields | Ghi đè created/modified metadata. | Request DTO whitelist và stamping server-side. |
-| Dùng `subscribe()` trong auditing side effect | Mất lifecycle/error/context, có thể ghi trùng. | Compose hoặc outbox/job owner. |
-| Xem `then(saveAudit)` là transaction | Mutation trước có thể commit dù event lỗi. | Transaction-aware operations khi cần atomicity. |
-| Gọi repository thường trong SDK transaction callback | Audit có thể nằm ngoài attempt. | Transaction-aware API/context. |
-| Retry với event ID ngẫu nhiên mới | Tạo audit event trùng. | ID dựa trên command ID ổn định. |
-| Stamp `createdAt` lại khi update | Mất nguồn gốc tạo ban đầu. | Bảo toàn created fields và test. |
-| SQL++ UPDATE tự động kích hoạt entity auditing | Bỏ qua callbacks do không qua entity. | Stamp audit fields/DML hoặc transaction/outbox có chủ đích. |
-| SDK subdocument update tự stamp `lastModifiedBy` | Metadata cũ dù dữ liệu thay đổi. | Xử lý field trong mutation theo API hỗ trợ. |
-| Chỉ log `lastModifiedBy` trên entity rồi gọi là audit trail | Mất toàn bộ lịch sử các lần trước. | Event log/ledger bền vững. |
-| Coi `Instant.now()` bằng thời điểm DB commit | Sai timestamp semantics. | Phân biệt stamp time/commit time. |
-| Đánh giá thành công khi callback được gọi | Mutation có thể lỗi/CAS conflict. | Đọc kết quả ghi/transaction confirmation. |
-| Không có quyền đọc audit riêng | Lộ dữ liệu nhạy cảm. | RBAC, redaction và retention. |
-| Dùng TTL audit quá ngắn | Mất bằng chứng/idempotency khi replay. | Retention theo nghiệp vụ/pháp lý. |
-| Không phân biệt audit của job và user | Không truy vết đúng người/nguồn tác động. | Actor type, executedBy và initiatedBy. |
+| Taking actor from client `X-User-Id` header | Modifier spoofing. | Authenticated identity, stable subject ID. |
+| Using `SecurityContextHolder` ThreadLocal in WebFlux | Context lost/swapped on thread hops. | `ReactiveSecurityContextHolder`/lifecycle-scoped Reactor Context. |
+| Adding `@CreatedBy` without enabling auditing | Fields stay unpopulated. | Version-accurate config and integration tests. |
+| Assuming `ReactiveAuditorAware` is auto-invoked everywhere | False security. | Test actual callback/annotation support. |
+| Falling back missing auditors to `SYSTEM` | Masks auth/context bugs. | Fail closed; service actors only on verified jobs. |
+| Using mutable usernames/emails as sole actor ID | Breaks history when names change. | Immutable actor keys and explicit tenants. |
+| Letting clients bind entity audit fields | Overwrites created/modified metadata. | Whitelisted request DTOs and server-side stamping. |
+| Calling `subscribe()` for audit side effects | Lost lifecycle/errors/context, duplicate writes. | Compose or use outbox/job owner. |
+| Treating `then(saveAudit)` as a transaction | Data commits even if event fails. | Transaction-aware ops when atomicity is needed. |
+| Calling plain repositories inside SDK txn callbacks | Audit can execute outside attempt. | Transaction-aware API/context. |
+| Retrying with random new event IDs | Duplicate audit events. | Deterministic IDs from `commandId`. |
+| Re-stamping `createdAt` on updates | Loses creation provenance. | Preserve created fields and test. |
+| Assuming SQL++ UPDATE fires entity callbacks | Bypasses callbacks completely. | Explicit DML audit stamps or transactions/outboxes. |
+| Assuming SDK sub-document ops stamp `lastModifiedBy` | Stale metadata despite data edits. | Update audit fields in the mutation per API support. |
+| Treating entity `lastModifiedBy` as an audit trail | Prior edit history lost. | Durable event log/ledger. |
+| Equating `Instant.now()` with DB commit time | Wrong timestamp semantics. | Separate stamp time from commit time. |
+| Counting callback entry as write success | Mutation may error/CAS-conflict. | Check write results/transaction confirmation. |
+| No dedicated read permissions on audits | Sensitive data leakage. | RBAC, redaction, and retention. |
+| Setting overly short audit TTLs | Loses evidence/idempotency on replays. | Business/legal-aligned retention. |
+| Mixing job and user audits without distinction | Unclear provenance. | `actorType`, `executedBy`, and `initiatedBy`. |
 
-## 31. Bài tập vận dụng
+## 31. Practice Exercises
 
-### Bài A — Annotation có đủ không?
+### Exercise A — Are Annotations Enough?
 
-Một entity có `@CreatedBy` và `@LastModifiedBy`. Khi chạy `repository.save` reactive, có thể khẳng định chúng luôn được điền?
+An entity carries `@CreatedBy` and `@LastModifiedBy`. On reactive `repository.save`, are they guaranteed to be populated?
 
-**Đáp án:** Không. Cần đúng cấu hình auditing Spring Data Couchbase hỗ trợ trên release đang dùng, auditor provider, lifecycle callback và context. Kiểm tra bằng readback sau create/update.
+**Answer:** No. You need the Spring Data Couchbase auditing config supported by your release, an auditor provider, lifecycle callbacks, and context. Verify via readback after create and update.
 
-### Bài B — Principal từ đâu?
+### Exercise B — Where Should Principal Come From?
 
-Client gửi `X-User-Id: admin`, còn Spring Security đã xác thực subject `user-123`. Audit field nên lấy giá trị nào?
+A client sends `X-User-Id: admin`, while Spring Security authenticated subject `user-123`. Which value should the audit field use?
 
-**Đáp án:** Lấy immutable subject từ identity/security context đã xác thực, không lấy header client tự khai.
+**Answer:** Use the immutable subject from the authenticated identity/security context, never the self-declared client header.
 
-### Bài C — ThreadLocal
+### Exercise C — ThreadLocal
 
-Một callback reactive chuyển sang scheduler khác rồi đọc `SecurityContextHolder.getContext()`. Vì sao có thể sai?
+A reactive callback switches schedulers and reads `SecurityContextHolder.getContext()`. Why can that fail?
 
-**Đáp án:** ThreadLocal không tự gắn với subscription. Dùng `ReactiveSecurityContextHolder` hoặc cơ chế context propagation được xác minh, không giả định cùng thread.
+**Answer:** ThreadLocal does not automatically follow subscriptions across threads. Use `ReactiveSecurityContextHolder` or verified context propagation, never assuming the same thread.
 
-### Bài D — Anonymous
+### Exercise D — Anonymous
 
-Vì sao chỉ kiểm tra `Authentication.isAuthenticated()` có thể chưa đủ?
+Why is checking `Authentication.isAuthenticated()` alone insufficient?
 
-**Đáp án:** `AnonymousAuthenticationToken` có thể được đánh dấu authenticated; cần loại anonymous và xác minh loại token/identity đáng tin cậy.
+**Answer:** `AnonymousAuthenticationToken` can return authenticated=true; filter out anonymous tokens and validate trusted token/identity types.
 
-### Bài E — Không có principal
+### Exercise E — Missing Principal
 
-Một job thật sự cần sửa customer nhưng không có HTTP security context. Có nên mặc định actor `SYSTEM` cho mọi trường hợp?
+A real job needs to update customers without an HTTP security context. Should every missing-context case default to actor `SYSTEM`?
 
-**Đáp án:** Không. Job cần identity service/job và execution metadata được xác minh; mất context của HTTP request phải được nhận diện và xử lý fail-closed khi policy yêu cầu.
+**Answer:** No. Jobs need verified service/job identities and execution metadata; missing HTTP request context must be detected and fail closed per policy.
 
-### Bài F — Created fields bị đổi
+### Exercise F — Altered Created Fields
 
-Client gửi DTO có `createdBy=user-999` khi cập nhật. Điều gì cần làm?
+A client sends a DTO with `createdBy=user-999` during an update. What should you do?
 
-**Đáp án:** Không cho client quyết định created metadata. Dùng request DTO chỉ chứa field được phép, giữ created fields từ entity lưu trước đó và cập nhật modified fields server-side.
+**Answer:** Never let clients set created metadata. Accept only whitelisted fields in request DTOs, keep created fields from the stored entity, and update modified fields server-side.
 
-### Bài G — Transaction audit event
+### Exercise G — Transactional Audit Events
 
-Ghi customer thành công nhưng ghi event lỗi. `then`/`flatMap` có rollback customer không?
+Customer save succeeds while event save fails. Do `then`/`flatMap` roll back the customer save?
 
-**Đáp án:** Không. Nếu cần all-or-nothing, dùng transaction API hỗ trợ, bảo đảm cả hai mutation tham gia đúng attempt.
+**Answer:** No. When all-or-nothing is required, use a supported transaction API ensuring both mutations join the same attempt.
 
-### Bài H — SDK mutation
+### Exercise H — SDK Mutations
 
-Một `mutateIn` SDK đổi status mà không qua entity callback. Có chắc `@LastModifiedBy` được cập nhật không?
+An SDK `mutateIn` changes status without going through entity callbacks. Will `@LastModifiedBy` update automatically?
 
-**Đáp án:** Không. Cần xử lý audit metadata trong đường mutation hoặc transaction/outbox có chủ đích và test readback.
+**Answer:** No. Include audit metadata deliberately in the mutation path or transaction/outbox and verify via readback.
 
-### Bài I — Retry
+### Exercise I — Retries
 
-Transaction callback bị retry hai lần và mỗi lần sinh `eventId` mới. Hệ quả?
+A transaction callback retries twice and generates a new `eventId` each time. What happens?
 
-**Đáp án:** Có nguy cơ event trùng hoặc khó reconcile. Giữ `commandId`/`eventId` ổn định và dùng idempotency theo nghiệp vụ.
+**Answer:** Risks duplicate events and painful reconciliation. Keep `commandId`/`eventId` deterministic and enforce business idempotency.
 
-### Bài J — CAS conflict
+### Exercise J — CAS Conflicts
 
-Request B stamp `lastModifiedBy=user-B` trên object nhưng save bị CAS conflict. Có thể khẳng định Couchbase đã lưu actor B không?
+Request B stamps `lastModifiedBy=user-B` on the object, then `save` fails with a CAS conflict. Did Couchbase store actor B?
 
-**Đáp án:** Không. Stamp trong bộ nhớ không phải commit; đọc lại document để biết metadata thực.
+**Answer:** No. In-memory stamping is not a commit; read back the document to inspect persisted metadata.
 
-### Bài K — Soft delete
+### Exercise K — Soft Delete
 
-Thêm `deletedBy` và `deletedAt` là đủ để ngăn customer đã xóa mềm xuất hiện trong danh sách?
+Are `deletedBy` and `deletedAt` enough to keep soft-deleted customers out of lists?
 
-**Đáp án:** Chưa. Query/derived repository phải lọc tombstone, index phù hợp và có chính sách riêng cho quyền đọc/khôi phục.
+**Answer:** No. Queries and derived repositories must filter tombstones, indexes must match, and read/restore permissions need explicit rules.
 
-### Bài L — Audit retention
+### Exercise L — Audit Retention
 
-Idempotency/audit record hết TTL trước thời gian client được phép retry. Có rủi ro gì?
+An idempotency/audit record expires via TTL before the client retry window ends. What is the risk?
 
-**Đáp án:** Mất bằng chứng request cũ đã xử lý, dẫn đến tạo audit event hoặc mutation trùng. Retention phải phù hợp thời gian replay/reconciliation.
+**Answer:** Evidence that the earlier request ran disappears, causing duplicate audit events or duplicate mutations. Retention must cover replay and reconciliation windows.
 
-### Bài M — Actor on behalf of
+### Exercise M — Actor On Behalf Of
 
-Admin thực hiện thay mặt một customer. Có nên chỉ lưu ID customer như người thao tác?
+An admin performs an action on behalf of a customer. Should only the customer's ID be recorded as the actor?
 
-**Đáp án:** Không. Cần tách actor thực thi (admin/service) và người được đại diện, kèm cơ sở ủy quyền nếu policy yêu cầu.
+**Answer:** No. Separate the executing actor (admin/service) from the represented party, along with delegation authority if policy requires.
 
-### Bài N — Read-after-write SQL++
+### Exercise N — Read-After-Write SQL++
 
-KV read thấy audit fields mới, còn SQL++ query theo `lastModifiedBy` chưa thấy. Có thể kết luận auditing lỗi?
+KV read shows new audit fields, while a SQL++ query on `lastModifiedBy` does not see the document yet. Is auditing broken?
 
-**Đáp án:** Chưa. Kiểm tra index, field mapping, query predicate, type discriminator và scan consistency; secondary index có thể chưa thấy mutation ngay.
+**Answer:** Not yet. Check indexes, field mappings, query predicates, type discriminators, and scan consistency; secondary indexes can lag behind fresh mutations.
 
-### Bài O — Time stamp
+### Exercise O — Timestamps
 
-`lastModifiedAt = Instant.now(clock)` có bằng chính xác thời điểm Couchbase commit không?
+Does `lastModifiedAt = Instant.now(clock)` equal the exact instant Couchbase committed?
 
-**Đáp án:** Không mặc định. Đó là application stamp time; commit-confirmed time là mốc khác và cần hỗ trợ/đo riêng nếu nghiệp vụ yêu cầu.
+**Answer:** Not by default. That is application stamp time; commit-confirmed time is a distinct milestone requiring dedicated support/measurement if business rules demand it.
 
-### Checklist trước khi đưa auditing reactive vào production
+### Pre-Production Checklist for Reactive Auditing
 
-| Câu hỏi | Bằng chứng cần có |
+| Question | Required evidence |
 | --- | --- |
-| Cần metadata gần nhất hay lịch sử bất biến? | Phân biệt entity fields và audit trail. |
-| Actor ID có bất biến và thuộc identity đáng tin? | Auth principal/claims mapping được kiểm chứng. |
-| Tenant lấy từ đâu? | Security context và authorization; không tin request body/header. |
-| `ReactiveAuditorAware` có đúng version và được gọi? | Unit + Couchbase integration test. |
-| Auditing configuration Couchbase đã được enable đúng chưa? | Bean/callback registrations, create/update readback. |
-| Anonymous/unauthenticated được xử lý đúng? | Test thiếu context và anonymous. |
-| Jobs/service accounts có actor riêng? | Verified job envelope và execution ID. |
-| Có lưu actor thực thi và người được đại diện? | Schema/audit policy rõ. |
-| Có dùng `ThreadLocal` trong reactive flow? | Review, `Reactor Context`/SecurityContext tests. |
-| Có nested `subscribe()`/fire-and-forget? | Không tách publisher khỏi owner. |
-| Client có thể ghi đè protected audit fields? | DTO whitelist và test mass assignment. |
-| `createdBy`/`createdAt` có bất biến khi update? | Test hai actor và kiểm tra database. |
-| `Instant` converter/timestamp được xác nhận? | JSON readback, timezone và clock policy. |
-| Có SDK/SQL++/sub-document bypass callbacks? | Mỗi đường ghi có quy tắc stamp. |
-| CAS/version áp dụng khi concurrent updates? | Test conflict và actor trên document cuối. |
-| Audit event có ID cố định qua retry? | Command replay/idempotency tests. |
-| Nếu cần atomic audit, có transaction-aware path? | Test commit/abort và API version. |
-| Có outbox/worker cho external effects? | Checkpoint, dedup và retry an toàn. |
-| Cancel/timeout không bị xem là rollback? | Outcome reconciliation. |
-| Soft/hard delete có audit policy? | Tombstone/query filters hoặc ledger. |
-| TTL/retention đáp ứng audit và idempotency? | Chứng cứ retention/replay policy. |
-| Audit chứa PII/secret tối thiểu? | Data minimization, RBAC, redaction. |
-| SQL++ audit query có index/consistency thích hợp? | `EXPLAIN`, query tests, latency. |
-| Có metrics missing actor và callback? | Phát hiện mất context/lỗi config. |
-| Có integration test đúng release Spring Data/SDK/Server? | Fixture create/update/delete/retry và readback. |
+| Need latest metadata or immutable history? | Separation of entity fields vs. audit trail. |
+| Is actor ID immutable and from a trusted identity? | Verified auth principal/claims mapping. |
+| Where does tenant come from? | Security context and authorization, never client bodies/headers. |
+| Does `ReactiveAuditorAware` match your version and get called? | Unit + Couchbase integration tests. |
+| Is Couchbase auditing properly enabled? | Bean/callback registrations and create/update readbacks. |
+| Are anonymous/unauthenticated callers handled properly? | Missing-context and anonymous tests. |
+| Do jobs/service accounts have distinct actors? | Verified job envelopes and execution IDs. |
+| Are executing and delegated actors both recorded? | Clear schema/audit policy. |
+| Is `ThreadLocal` avoided in reactive flows? | Code review and Reactor Context/SecurityContext tests. |
+| Are nested `subscribe()`/fire-and-forget absent? | Publishers stay attached to owners. |
+| Can clients overwrite protected audit fields? | DTO whitelists and mass-assignment tests. |
+| Are `createdBy`/`createdAt` immutable on updates? | Two-actor update tests and DB checks. |
+| Are `Instant` converters/timestamps verified? | JSON readback, timezones, and clock policy. |
+| Do SDK/SQL++/sub-document paths bypass callbacks? | Stamping rules for every write path. |
+| Does CAS/version protect concurrent updates? | Conflict tests and final-document actor checks. |
+| Do audit events keep deterministic IDs across retries? | Command replay/idempotency tests. |
+| If atomic auditing is needed, is there a transaction-aware path? | Commit/abort tests on real API version. |
+| Are external effects handled via outbox/workers? | Checkpoints, deduplication, and safe retries. |
+| Are cancel/timeout never treated as rollback? | Outcome reconciliation. |
+| Do soft/hard deletes follow audit policies? | Tombstone/query filters or ledgers. |
+| Do TTL/retention satisfy auditing and idempotency? | Retention/replay policy evidence. |
+| Do audits minimize PII/secrets? | Data minimization, RBAC, and redaction. |
+| Do SQL++ audit queries have proper indexes/consistency? | `EXPLAIN`, query tests, and latency checks. |
+| Are missing-actor and callback metrics tracked? | Detects lost context or misconfiguration. |
+| Are integration tests run on real Spring Data/SDK/Server versions? | Create/update/delete/retry fixtures and readbacks. |
 
-## 32. Ghi nhớ
+## 32. Summary
 
-**Auditing phản ứng** cần đồng thời **đúng danh tính**, **đúng ngữ cảnh subscription**, **đúng đường ghi**, và **đúng mức bảo đảm dữ liệu**. Các annotation `@CreatedBy`, `@CreatedDate`, `@LastModifiedBy` và `@LastModifiedDate` mô tả metadata trên entity; `ReactiveAuditorAware` có thể cung cấp actor qua `Mono` từ `ReactiveSecurityContextHolder`, nhưng phải xác minh **Spring Data Couchbase version** thực sự hỗ trợ và kích hoạt đúng callback. Khi không đáp ứng, explicit stamping trong service với actor đã xác thực là một lựa chọn cần được triển khai nhất quán.
+**Reactive auditing** requires **accurate identity**, **proper subscription context**, **the right write path**, and **appropriate data guarantees** all at once. `@CreatedBy`, `@CreatedDate`, `@LastModifiedBy`, and `@LastModifiedDate` describe entity metadata; `ReactiveAuditorAware` can supply the actor via `Mono` from `ReactiveSecurityContextHolder`, provided you verify that your **Spring Data Couchbase version** actually supports and invokes those callbacks. Otherwise, explicit service-level stamping with an authenticated actor is a solid option when applied consistently across write paths.
 
-Đừng lấy actor từ header client, dựa bừa vào `ThreadLocal`, fallback mọi missing context thành `SYSTEM`, cho phép mass assignment vào created fields, hoặc tự `subscribe()` một audit write. Đừng xem `lastModifiedBy` là audit trail bất biến, `then(saveAudit)` là transaction, hay timeout là bằng chứng chưa ghi. Với yêu cầu truy vết bền vững, hãy thiết kế **audit event/outbox, command ID ổn định, CAS/transaction đúng API, retention và reconciliation**, rồi kiểm chứng bằng **StepVerifier cùng readback trên Couchbase thật**. Chỉ khi cả identity, lifecycle và mutation outcome đều được kiểm chứng, metadata kiểm toán mới đáng tin cậy trong một ứng dụng reactive.
+Never trust actors from client headers, rely blindly on `ThreadLocal`, default missing contexts to `SYSTEM`, allow mass assignment into created fields, or call `subscribe()` inside audit side effects. Never mistake `lastModifiedBy` for an immutable audit trail, `then(saveAudit)` for a transaction, or timeouts for proof of non-execution. For durable traceability, design **audit events/outboxes, deterministic command IDs, version-accurate CAS/transactions, retention, and reconciliation**, verified with **`StepVerifier` and readbacks on real Couchbase**. Only when identity, lifecycle, and mutation outcomes are all verified is audit metadata truly trustworthy in a reactive application.

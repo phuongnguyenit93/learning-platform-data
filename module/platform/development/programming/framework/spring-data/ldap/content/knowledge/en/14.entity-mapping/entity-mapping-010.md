@@ -1,35 +1,35 @@
-# Ánh xạ thuộc tính nhiều giá trị và kiểu nhị phân
+# Mapping Multi-Valued Attributes and Binary Types
 
-Trong LDAP, một attribute có thể chứa **một hoặc nhiều giá trị**. Giá trị có thể là chuỗi, DN, số, thời gian hoặc dữ liệu nhị phân. Khi dùng Spring Data LDAP, entity Java cần biểu diễn đúng cả **cardinality** (số lượng giá trị) lẫn **kiểu dữ liệu** của attribute. Nếu mô hình Java chỉ có String trong khi directory lưu nhiều giá trị, ứng dụng có thể làm mất dữ liệu khi cập nhật. Nếu một attribute nhị phân bị đọc như chuỗi, byte có thể bị chuyển đổi sai và làm hỏng ảnh hoặc chứng thư.
+In LDAP, an attribute can hold **one or multiple values**. Values can be strings, DNs, numbers, timestamps, or binary data. When using Spring Data LDAP, the Java entity must accurately represent both the **cardinality** (number of values) and the **data type** of each attribute. If the Java model uses only `String` while the directory stores multiple values, the application may lose data on updates. If a binary attribute is read as a string, bytes may be misconverted and corrupt images or certificates.
 
-Spring Data LDAP repository sử dụng entity được ánh xạ bằng **Spring LDAP Object-Directory Mapping (ODM)**. ODM cung cấp các annotation như @Entry, @Id, @Attribute và converter để chuyển giữa entry LDAP với object Java. Bài học này tập trung vào cách biểu diễn thuộc tính đa trị bằng collection, ánh xạ DN-valued attribute, đọc/ghi dữ liệu nhị phân bằng byte array, cấu hình JNDI binary attributes và xử lý trường hợp Active Directory trả thuộc tính lớn theo từng range.
+Spring Data LDAP repositories use entities mapped with **Spring LDAP Object-Directory Mapping (ODM)**. ODM provides annotations such as `@Entry`, `@Id`, and `@Attribute`, along with converters to translate between LDAP entries and Java objects. This lesson focuses on representing multi-valued attributes with collections, mapping DN-valued attributes, reading/writing binary data with byte arrays, configuring JNDI binary attributes, and handling Active Directory's ranged retrieval for large attributes.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích vì sao một LDAP attribute có thể có nhiều giá trị và khi nào schema giới hạn một giá trị.
-- Chọn String, Set<String>, Name, Set<Name> hoặc byte[] phù hợp với attribute.
-- Ánh xạ thuộc tính nhiều giá trị bằng Spring LDAP ODM.
-- Ánh xạ giá trị DN như member/uniqueMember thành Name.
-- Dùng @Attribute(type = Attribute.Type.BINARY) để đánh dấu thuộc tính nhị phân.
-- Cấu hình JNDI LDAP provider trả custom binary attribute dưới dạng byte[].
-- Phân biệt Base64 trong LDIF với kiểu dữ liệu Java và dữ liệu truyền trên LDAP.
-- Đọc/ghi thuộc tính nhị phân có kiểm soát kích thước và quyền truy cập.
-- Xử lý thuộc tính đa trị rất lớn trên Active Directory bằng incremental retrieval.
-- Kiểm thử mapping, cập nhật từng giá trị, dữ liệu nhị phân và trường hợp thiếu thuộc tính.
+- Explain why an LDAP attribute can hold multiple values and when a schema restricts it to a single value.
+- Choose `String`, `Set<String>`, `Name`, `Set<Name>`, or `byte[]` appropriately for an attribute.
+- Map multi-valued attributes using Spring LDAP ODM.
+- Map DN values such as `member`/`uniqueMember` to `Name`.
+- Use `@Attribute(type = Attribute.Type.BINARY)` to mark binary attributes.
+- Configure the JNDI LDAP provider to return custom binary attributes as `byte[]`.
+- Distinguish Base64 in LDIF from Java data types and LDAP wire data.
+- Read/write binary attributes with size limits and access controls.
+- Handle very large multi-valued attributes in Active Directory using incremental retrieval.
+- Test mappings, single-value updates, binary data, and missing-attribute cases.
 
-## 2. Cardinality của LDAP attribute
+## 2. Cardinality of LDAP Attributes
 
-LDAP attribute không giống một cột SQL luôn có một ô dữ liệu. Mỗi attribute trên một entry có thể có:
+An LDAP attribute is not like an SQL column that always holds a single cell. Each attribute on an entry can have:
 
-- Không có giá trị: attribute không xuất hiện trong entry.
-- Một giá trị: ví dụ một cn, một jpegPhoto.
-- Nhiều giá trị: ví dụ nhiều địa chỉ mail, nhiều thành viên member.
+- No values: the attribute does not appear on the entry.
+- One value: for example, one `cn`, one `jpegPhoto`.
+- Multiple values: for example, multiple `mail` addresses, multiple `member` entries.
 
-Schema attribute type quyết định liệu attribute có được phép có nhiều giá trị hay không. Nếu định nghĩa có SINGLE-VALUE, entry chỉ được có tối đa một giá trị cho attribute đó. Nếu không có ràng buộc này, attribute thường có thể đa trị, trừ khi một quy tắc schema/vendor khác giới hạn.
+The schema's attribute type definition determines whether an attribute is allowed to have multiple values. If the definition includes `SINGLE-VALUE`, the entry may hold at most one value for that attribute. Without this constraint, the attribute is generally multi-valued unless another schema/vendor rule restricts it.
 
-Ví dụ entry:
+Entry example:
 
 ```ldif
 dn: uid=alice,ou=people,dc=example,dc=org
@@ -44,32 +44,32 @@ mail: alice@example.org
 mail: alice@work.example.org
 ```
 
-mail có hai giá trị. Một entity chỉ có String mail không thể biểu diễn đầy đủ cả hai giá trị. Dùng collection phù hợp với schema và nghiệp vụ.
+`mail` has two values. An entity with only `String mail` cannot represent both values faithfully. Use a collection matching the schema and business logic.
 
-### 2.1. Giá trị LDAP không mặc định có thứ tự
+### 2.1. LDAP values are unordered by default
 
-LDAP attribute thông thường là tập giá trị không có thứ tự. Không nên dựa vào thứ tự server trả về để xác định email chính, thành viên đầu tiên, giá trị ưu tiên hoặc giá trị mới nhất.
+Standard LDAP attributes are unordered sets of values. Do not rely on the order returned by the server to determine the primary email, first member, preferred value, or latest value.
 
-Nếu nghiệp vụ cần một giá trị chính, hãy biểu diễn quy tắc đó rõ ràng, chẳng hạn bằng một attribute riêng primaryMail hoặc một thuộc tính đánh dấu. Không suy ra ý nghĩa từ vị trí của phần tử trong collection.
+If business logic needs a primary value, express that rule explicitly—such as with a separate `primaryMail` attribute or a marker attribute. Do not infer semantics from an element's position in a collection.
 
-Trong Java, Set<T> thường phù hợp với semantics tập hợp của LDAP. Nếu cần giữ thứ tự ở tầng ứng dụng, có thể chuyển sang List<T> sau khi đọc và áp dụng quy tắc sắp xếp xác định; thứ tự đó là quy ước ứng dụng, không phải thứ tự do LDAP bảo đảm.
+In Java, `Set<T>` generally matches LDAP's set semantics. If ordering is needed at the application layer, convert to `List<T>` after reading and apply deterministic sorting rules; that order is an application convention, not an LDAP guarantee.
 
-### 2.2. Không suy luận cardinality từ dữ liệu mẫu
+### 2.2. Do not infer cardinality from sample data
 
-Nếu một entry chỉ có một giá trị mail, điều đó không chứng minh schema giới hạn mail là single-value. Hãy kiểm tra định nghĩa schema:
+If an entry has only one `mail` value, that does not prove the schema restricts `mail` to single-valued. Inspect the schema definition:
 
-- SINGLE-VALUE có xuất hiện không?
-- Object class nào cho phép attribute?
-- Attribute có được kế thừa từ superclass không?
-- Server có extension hoặc policy riêng không?
+- Is `SINGLE-VALUE` present?
+- Which object class permits the attribute?
+- Is the attribute inherited from a superclass?
+- Does the server have custom extensions or policies?
 
-Kiểu Java phải theo schema thực tế, không theo số giá trị đang có trong một fixture.
+The Java type must follow the actual schema, not the number of values currently present in a fixture.
 
-## 3. Ánh xạ thuộc tính nhiều giá trị bằng ODM
+## 3. Mapping Multi-Valued Attributes with ODM
 
-Spring LDAP ODM ánh xạ field của entity sang attribute LDAP. Với thuộc tính chuỗi đa trị, collection như Set<String> có thể biểu diễn tập giá trị. Với thuộc tính chứa DN, ODM hỗ trợ Set<Name>.
+Spring LDAP ODM maps entity fields to LDAP attributes. For multi-valued string attributes, collections like `Set<String>` can represent the value set. For attributes holding DNs, ODM supports `Set<Name>`.
 
-### 3.1. Ví dụ Person có nhiều địa chỉ email
+### 3.1. Example of `Person` with multiple email addresses
 
 LDIF:
 
@@ -146,17 +146,17 @@ public class Person {
 }
 ```
 
-Các điểm quan trọng:
+Key points:
 
-- @Entry khai báo object class mà entity đại diện.
-- @Id ánh xạ DN, field phải là javax.naming.Name hoặc kiểu dẫn xuất.
-- @Attribute(name = "mail") ánh xạ field mailAddresses sang attribute mail.
-- Set<String> biểu diễn nhiều giá trị chuỗi.
-- Khởi tạo collection giúp code nghiệp vụ thêm/xóa giá trị thuận tiện. Cần kiểm tra cách mapper xử lý attribute vắng mặt trong phiên bản Spring LDAP đang dùng.
+- `@Entry` declares the object classes the entity represents.
+- `@Id` maps the DN; the field must be `javax.naming.Name` or a subtype.
+- `@Attribute(name = "mail")` maps the `mailAddresses` field to the `mail` attribute.
+- `Set<String>` represents multiple string values.
+- Initializing the collection makes adding/removing values convenient in business code. Verify how the mapper handles absent attributes in your Spring LDAP version.
 
-Tên field Java có thể khác tên attribute LDAP khi chỉ định name. Nếu bỏ @Attribute, ODM mặc định ánh xạ field theo tên field Java; vì vậy hãy dùng annotation khi tên khác nhau hoặc cần cấu hình syntax/type.
+Java field names can differ from LDAP attribute names when `name` is specified. If `@Attribute` is omitted, ODM maps fields by Java field name by default; therefore, use the annotation when names differ or when configuring `syntax`/`type`.
 
-Repository dùng cùng entity ODM:
+Repository using the same ODM entity:
 
 ```java
 package com.example.directory;
@@ -169,11 +169,11 @@ public interface PersonRepository extends LdapRepository<Person> {
 }
 ```
 
-Field uid kiểu String trong ví dụ giả định directory profile của ứng dụng bảo đảm một uid cho mỗi entry. Một số schema cho phép uid nhiều giá trị; nếu server mục tiêu cho phép điều đó, hãy ánh xạ uid thành Set<String> và kiểm thử với dữ liệu thực tế.
+The `String` field `uid` in the example assumes the application's directory profile guarantees one `uid` per entry. Some schemas permit multi-valued `uid`; if the target server permits that, map `uid` as `Set<String>` and test against real data.
 
-### 3.2. Cập nhật một giá trị trong tập
+### 3.2. Updating one value in a set
 
-Sau khi đọc entity:
+After reading the entity:
 
 ```java
 Person person = ldapTemplate.findByDn(personDn, Person.class);
@@ -184,23 +184,23 @@ person.removeMailAddress("alice@work.example.org");
 ldapTemplate.update(person);
 ```
 
-ODM tính toán các thay đổi attribute khi gọi update. Với tập giá trị chuỗi, hãy xác định trước quy tắc equality của schema và cách ứng dụng chuẩn hóa địa chỉ email. LDAP matching rule và String.equals() của Java không nhất thiết giống nhau về hoa thường hoặc chuẩn hóa.
+ODM computes the attribute changes when `update` is called. For string value sets, clarify the schema's equality matching rule and how the application normalizes email addresses beforehand. LDAP matching rules and Java's `String.equals()` do not necessarily match regarding case sensitivity or normalization.
 
-Nếu không muốn cập nhật toàn bộ entity, có thể dùng LdapTemplate.modifyAttributes(...) để thêm/xóa đúng attribute. Cách này hữu ích khi chỉ cần thay đổi một phần dữ liệu và muốn tránh ghi đè các field khác.
+If you do not want to update the entire entity, use `LdapTemplate.modifyAttributes(...)` to add/remove specific attributes. This is helpful when only a subset of data needs changing and you want to avoid overwriting other fields.
 
-### 3.3. Không thay toàn bộ collection khi chỉ muốn thêm một giá trị
+### 3.3. Do not replace the entire collection when adding a single value
 
 ```java
-// Có thể làm mất các email khác nếu collection chưa được đọc đầy đủ.
+// Can lose other emails if the collection was not read completely.
 person.setMailAddresses(Set.of("new@example.org"));
 ldapTemplate.update(person);
 ```
 
-Nếu mail đang có nhiều giá trị, việc thay collection bằng một tập mới có thể xóa những giá trị không được giữ lại. Trước khi dùng setMailAddresses, phải biết collection hiện tại có đầy đủ hay không và service có quyền sở hữu toàn bộ tập giá trị hay không.
+If `mail` currently holds multiple values, replacing the collection with a new set can delete values that were not preserved. Before calling `setMailAddresses`, verify whether the current collection is complete and whether the service owns the entire value set.
 
-## 4. Ánh xạ thuộc tính chứa DN
+## 4. Mapping Attributes Containing DNs
 
-Nhiều thuộc tính đa trị lưu DN của entry khác thay vì chuỗi mô tả thông thường. Ví dụ member của group có thể chứa DN người dùng:
+Many multi-valued attributes store DNs of other entries instead of plain descriptive strings. For example, a group's `member` attribute can hold user DNs:
 
 ```ldif
 dn: cn=backend,ou=groups,dc=example,dc=org
@@ -211,11 +211,11 @@ member: uid=alice,ou=people,dc=example,dc=org
 member: uid=bob,ou=people,dc=example,dc=org
 ```
 
-Spring LDAP ODM hỗ trợ javax.naming.Name làm giá trị attribute. Đây là lựa chọn tốt hơn String nếu ứng dụng cần so sánh DN theo cấu trúc.
+Spring LDAP ODM supports `javax.naming.Name` as an attribute value. This is a better choice than `String` when the application needs structural DN comparison.
 
-### 4.1. Dùng Set<Name> cho uniqueMember
+### 4.1. Using `Set<Name>` for `uniqueMember`
 
-Ví dụ với groupOfUniqueNames:
+Example with `groupOfUniqueNames`:
 
 ```ldif
 dn: cn=backend,ou=groups,dc=example,dc=org
@@ -280,11 +280,11 @@ public class DirectoryGroup {
 }
 ```
 
-Spring LDAP ODM dùng DN equality khi tính toán thay đổi tập DN trong ví dụ group membership. Điều này giúp không coi hai cách viết văn bản khác nhau của cùng một DN là hai thành viên khác nhau chỉ vì khác format.
+Spring LDAP ODM uses DN equality when computing diffs on the DN set in this group membership example. This prevents treating two differently formatted text representations of the exact same DN as two distinct members.
 
-### 4.2. Tạo LdapName an toàn
+### 4.2. Building `LdapName` safely
 
-Không ghép DN từ chuỗi do người dùng nhập bằng phép nối thủ công. Dùng LdapNameBuilder hoặc LdapName:
+Do not assemble DNs from user-supplied strings via manual concatenation. Use `LdapNameBuilder` or `LdapName`:
 
 ```java
 import javax.naming.ldap.LdapName;
@@ -300,31 +300,31 @@ LdapName memberDn = LdapNameBuilder.newInstance()
 group.addMember(memberDn);
 ```
 
-Name biểu diễn cấu trúc DN, không phải một chuỗi tùy ý. Khi hiển thị/log, có thể gọi toString(), nhưng không nên dùng chuỗi format để thay thế so sánh DN theo semantics LDAP.
+`Name` represents a structured DN, not an arbitrary string. When displaying/logging, `toString()` can be called, though formatted strings should not replace LDAP-semantic DN comparison.
 
-### 4.3. DnAttribute khác với attribute-valued DN
+### 4.3. `@DnAttribute` vs. attribute-valued DNs
 
-Ba trường hợp khác nhau:
+Three different cases:
 
-- @Id Name dn: DN của chính entry hiện tại.
-- @Attribute(name = "uniqueMember") Set<Name> members: DN của các entry khác được lưu trong attribute.
-- @DnAttribute("cn") String name: lấy một thành phần RDN từ DN của entry hiện tại.
+- `@Id Name dn`: the DN of the current entry itself.
+- `@Attribute(name = "uniqueMember") Set<Name> members`: DNs of other entries stored inside an attribute.
+- `@DnAttribute("cn") String name`: extracts an RDN component from the current entry's DN.
 
-@DnAttribute chỉ hỗ trợ field String. Nó không phải annotation để ánh xạ Set<Name> hoặc DN đầy đủ. Nếu field chỉ lấy từ DN mà không phải LDAP attribute riêng, kết hợp @Transient theo hướng dẫn ODM.
+`@DnAttribute` only supports `String` fields. It is not an annotation for mapping `Set<Name>` or full DNs. If a field comes solely from the DN rather than a separate LDAP attribute, combine it with `@Transient` per ODM guidance.
 
-## 5. Ánh xạ thuộc tính nhị phân
+## 5. Mapping Binary Attributes
 
-Một số attribute chứa octet hoặc dữ liệu ASN.1/binary, chẳng hạn:
+Some attributes hold octets or ASN.1/binary data, such as:
 
-- jpegPhoto: ảnh JPEG.
-- userCertificate: chứng thư X.509.
-- cACertificate: chứng thư CA.
-- userSMIMECertificate: chứng thư S/MIME.
-- photo, personalSignature hoặc custom attribute có syntax nhị phân.
+- `jpegPhoto`: JPEG image.
+- `userCertificate`: X.509 certificate.
+- `cACertificate`: CA certificate.
+- `userSMIMECertificate`: S/MIME certificate.
+- `photo`, `personalSignature`, or custom attributes with binary syntax.
 
-JNDI LDAP provider có thể trả attribute dạng String hoặc byte[]. Spring LDAP ODM cho phép chỉ rõ cách provider cần trả field bằng @Attribute(type = Attribute.Type.BINARY).
+The JNDI LDAP provider can return attributes as `String` or `byte[]`. Spring LDAP ODM lets you specify how the provider should return a field using `@Attribute(type = Attribute.Type.BINARY)`.
 
-### 5.1. Entity có ảnh JPEG
+### 5.1. Entity with a JPEG photo
 
 ```java
 package com.example.directory;
@@ -363,11 +363,11 @@ public class PersonPhoto {
 }
 ```
 
-Attribute.Type.BINARY có nghĩa JNDI provider trả giá trị của field dưới dạng byte[]. Nó không tự kiểm tra nội dung thật sự là JPEG, cũng không thay thế validation định dạng ảnh ở tầng ứng dụng.
+`Attribute.Type.BINARY` means the JNDI provider returns the field's value as `byte[]`. It does not verify that the content is genuinely a JPEG, nor does it replace application-layer image format validation.
 
-Nếu schema attribute có syntax OID cụ thể, có thể khai báo syntax trong @Attribute. Syntax giúp ODM chọn converter phù hợp và tăng độ chính xác khi chuyển đổi.
+If the schema attribute has a specific syntax OID, you can declare `syntax` in `@Attribute`. `syntax` helps ODM select an appropriate converter and improves conversion accuracy.
 
-### 5.2. Ví dụ attribute chứng thư
+### 5.2. Certificate attribute example
 
 ```java
 @Attribute(
@@ -377,27 +377,27 @@ Nếu schema attribute có syntax OID cụ thể, có thể khai báo syntax tro
 private byte[] userCertificate;
 ```
 
-Đây là ví dụ một giá trị. Nếu directory lưu nhiều chứng thư trong cùng attribute, cần xác minh kiểu collection và converter được hỗ trợ trong phiên bản ODM đang dùng. Với nhiều giá trị binary hoặc yêu cầu kiểm soát từng byte array, có thể đọc javax.naming.directory.Attributes trực tiếp qua AttributesMapper và chuyển đổi tường minh thay vì giả định mọi collection binary đều được map giống collection chuỗi.
+This is a single-valued example. If the directory stores multiple certificates in the same attribute, verify supported collection types and converters in your ODM version. For multiple binary values or when per-array control is needed, you can read `javax.naming.directory.Attributes` directly via an `AttributesMapper` and convert explicitly instead of assuming all binary collections map identically to string collections.
 
-### 5.3. Phân biệt Base64 trong LDIF với byte[]
+### 5.3. Distinguishing Base64 in LDIF from `byte[]`
 
-LDIF dùng Base64 để biểu diễn giá trị có byte không thể ghi an toàn dưới dạng văn bản. Ví dụ:
+LDIF uses Base64 to represent values containing bytes that cannot be written safely as plain text. Example:
 
 ```ldif
 jpegPhoto:: /9j/4AAQSkZJRgABAQ...
 ```
 
-Hai dấu hai chấm (::) báo rằng giá trị LDIF được mã hóa Base64. Khi đọc bằng JNDI/ODM, ứng dụng nhận byte gốc dưới dạng byte[] nếu provider được cấu hình đúng. Không cần tự giải mã Base64 lần nữa nếu JNDI đã trả byte gốc.
+The double colon (`::`) indicates that the LDIF value is Base64-encoded. When read via JNDI/ODM, the application receives the raw bytes as `byte[]` if the provider is configured properly. Do not Base64-decode it again if JNDI has already returned the raw bytes.
 
-Không chuyển byte[] sang new String(bytes) để lưu ảnh/chứng thư. Việc giải mã theo charset có thể làm thay đổi byte và làm hỏng dữ liệu. Base64 chỉ nên dùng ở ranh giới cần biểu diễn binary thành văn bản, chẳng hạn JSON hoặc LDIF.
+Do not convert `byte[]` via `new String(bytes)` to store images/certificates. Charset decoding can alter bytes and corrupt data. Base64 should only be used at boundaries requiring a text representation of binary data, such as JSON or LDIF.
 
-## 6. Cấu hình JNDI cho custom binary attributes
+## 6. Configuring JNDI for Custom Binary Attributes
 
-JNDI LDAP provider có danh sách attribute nhị phân mặc định. Nếu ứng dụng sử dụng một custom attribute có syntax không phải chuỗi, có thể khai báo thuộc tính đó qua environment property:
+The JNDI LDAP provider has a default list of binary attributes. If the application uses a custom attribute with a non-string syntax, you can declare that attribute via the environment property:
 
-java.naming.ldap.attributes.binary
+`java.naming.ldap.attributes.binary`
 
-Giá trị là danh sách tên attribute cách nhau bằng dấu cách. Ví dụ:
+The value is a space-separated list of attribute names. Example:
 
 ```java
 import java.util.Map;
@@ -426,34 +426,34 @@ public class LdapConfiguration {
 }
 ```
 
-Ví dụ minh họa một bean LdapContextSource; trong ứng dụng thực tế hãy quản lý URL, bind DN và password bằng cấu hình bên ngoài/secret store. Không ghi credential vào source code.
+This example illustrates an `LdapContextSource` bean; in real applications, manage URLs, bind DNs, and passwords through external configuration/secret stores. Never hardcode credentials in source code.
 
-Lưu ý:
+Notes:
 
-- Property này dành cho JNDI LDAP provider; provider khác có thể có cách cấu hình riêng.
-- Nó mở rộng danh sách attribute được provider coi là binary, không biến mọi attribute thành binary.
-- Tên attribute phải khớp tên server trả về.
-- @Attribute(type = BINARY) và cấu hình provider cần nhất quán: ODM mong byte[], còn JNDI phải thực sự trả byte[].
-- Sau khi cấu hình, kiểm tra giá trị bằng integration test trên cùng loại JDK/provider với môi trường triển khai.
+- This property is specific to the JNDI LDAP provider; other providers may have different configuration mechanisms.
+- It extends the list of attributes the provider treats as binary; it does not turn all attributes into binary.
+- Attribute names must match the names returned by the server.
+- `@Attribute(type = BINARY)` and provider configuration must agree: ODM expects `byte[]`, and JNDI must actually return `byte[]`.
+- After configuring, verify values with integration tests on the same JDK/provider type used in deployment.
 
-### 6.1. ;binary là attribute option, không phải Base64
+### 6.1. `;binary` is an attribute option, not Base64
 
-LDAP có attribute option ;binary dùng cho một số trường hợp truyền dữ liệu binary, đặc biệt dữ liệu ASN.1 encoded như certificate. Đây là option trong tên thuộc tính yêu cầu trên giao thức, không phải ký hiệu Base64 trong LDIF.
+LDAP has a `;binary` attribute option used in certain binary data transfer scenarios, especially ASN.1-encoded data like certificates. This is an option on the attribute name requested over the protocol, not LDIF's Base64 notation.
 
-| Ký hiệu | Ý nghĩa |
+| Notation | Meaning |
 | --- | --- |
-| jpegPhoto:: ... trong LDIF | Giá trị LDIF được biểu diễn bằng Base64. |
-| userCertificate;binary | Attribute description có option binary khi truy cập theo giao thức. |
-| Attribute.Type.BINARY | ODM yêu cầu JNDI provider trả byte[]. |
-| java.naming.ldap.attributes.binary | JNDI provider property để chỉ định thêm attribute được trả dạng byte[]. |
+| `jpegPhoto:: ...` in LDIF | LDIF value represented in Base64. |
+| `userCertificate;binary` | Attribute description with the binary option when accessed over the protocol. |
+| `Attribute.Type.BINARY` | ODM instruction expecting the JNDI provider to return `byte[]`. |
+| `java.naming.ldap.attributes.binary` | JNDI provider property specifying additional attributes to return as `byte[]`. |
 
-Không tự thêm ;binary vào mọi attribute có dữ liệu byte. Hãy làm theo schema, quy tắc của attribute và yêu cầu của LDAP server.
+Do not blindly append `;binary` to every attribute holding byte data. Follow the schema, the attribute's rules, and the LDAP server's requirements.
 
-## 7. Đọc nhiều giá trị binary bằng AttributesMapper
+## 7. Reading Multiple Binary Values with `AttributesMapper`
 
-Khi một attribute binary có nhiều giá trị hoặc cần xử lý trực tiếp từng giá trị, có thể dùng LdapTemplate.lookup(...) với AttributesMapper.
+When a binary attribute has multiple values or needs direct per-value handling, you can use `LdapTemplate.lookup(...)` with `AttributesMapper`.
 
-Ví dụ:
+Example:
 
 ```java
 import java.util.ArrayList;
@@ -510,67 +510,67 @@ public class CertificateReader {
 }
 ```
 
-Đoạn code giả định JNDI provider đã được cấu hình để trả userCertificate dưới dạng byte[]. NamingEnumeration được đóng trong finally ngay cả khi việc chuyển đổi thất bại.
+This code assumes the JNDI provider is configured to return `userCertificate` as `byte[]`. `NamingEnumeration` is closed in `finally` even if conversion fails.
 
-Ví dụ này đọc toàn bộ giá trị vào bộ nhớ; không dùng cho binary payload rất lớn nếu không có giới hạn kích thước.
+This example loads all values into memory; do not use it for very large binary payloads without size limits.
 
-## 8. Hiểu converter và syntax
+## 8. Understanding Converters and `syntax`
 
-@Attribute có bốn thành phần thường cần quan tâm:
+`@Attribute` has four elements to note:
 
-| Thành phần | Ý nghĩa |
+| Element | Meaning |
 | --- | --- |
-| name | Tên LDAP attribute mà field đại diện. |
-| type | Chọn dữ liệu JNDI trả về dạng String hay byte[]. |
-| syntax | Syntax OID của attribute, có thể giúp converter chọn phép chuyển đổi chính xác hơn. |
-| readonly | Cho phép đọc nhưng không persist field trở lại LDAP. |
+| `name` | Name of the LDAP attribute the field represents. |
+| `type` | Selects whether JNDI returns data as `String` or `byte[]`. |
+| `syntax` | Syntax OID of the attribute, which can help converters pick a more accurate conversion. |
+| `readonly` | Allows reading while preventing persisting the field back to LDAP. |
 
-Spring LDAP ODM dùng converter manager để chuyển giá trị giữa LDAP và Java. Nếu không có converter phù hợp, quá trình mapping có thể ném ConverterException.
+Spring LDAP ODM uses a converter manager to convert values between LDAP and Java. If no matching converter exists, mapping may throw `ConverterException`.
 
-### 8.1. Khi nào cần converter tùy chỉnh?
+### 8.1. When is a custom converter needed?
 
-Converter hữu ích khi:
+Converters are helpful when:
 
-- Attribute LDAP là Generalized Time nhưng Java model muốn dùng Instant.
-- Giá trị LDAP là chuỗi mã hóa theo format nghiệp vụ.
-- Attribute binary chứa cấu trúc ASN.1 cần chuyển thành X509Certificate.
-- Custom syntax cần một Java value object.
-- Ứng dụng muốn chuẩn hóa dữ liệu trước khi lưu.
+- The LDAP attribute is Generalized Time while the Java model wants `Instant`.
+- The LDAP value is a string formatted per business rules.
+- A binary attribute contains an ASN.1 structure that should convert to `X509Certificate`.
+- A custom syntax requires a Java value object.
+- The application wants to normalize data before saving.
 
-Với Spring Boot, có thể đăng ký Converter như bean để ObjectDirectoryMapper sử dụng qua ConversionService theo cấu hình hiện hành. Nếu không dùng Boot, cần cấu hình ObjectDirectoryMapper/ConversionService tương ứng. Kiểm tra API converter của đúng phiên bản Spring LDAP trước khi triển khai.
+With Spring Boot, you can register a `Converter` as a bean for `ObjectDirectoryMapper` to use via `ConversionService` under the current configuration. Without Boot, configure `ObjectDirectoryMapper`/`ConversionService` explicitly. Check the converter API for your exact Spring LDAP version before implementing.
 
-### 8.2. Không nhầm syntax với Attribute.Type
+### 8.2. Do not confuse `syntax` with `Attribute.Type`
 
-syntax mô tả kiểu dữ liệu theo schema LDAP. Attribute.Type quyết định JNDI provider trả Java value dưới dạng String hay byte[].
+`syntax` describes the data type in the LDAP schema. `Attribute.Type` determines whether the JNDI provider returns the Java value as `String` or `byte[]`.
 
-Ví dụ:
+For example:
 
-- Attribute có syntax Directory String thường được đọc dạng String.
-- Attribute có syntax Octet String thường cần dữ liệu nhị phân.
-- Attribute.Type.BINARY không xác nhận schema là Octet String; nó chỉ điều khiển cách JNDI provider trả giá trị cho field.
+- An attribute with Directory String syntax is normally read as `String`.
+- An attribute with Octet String syntax normally requires binary data.
+- `Attribute.Type.BINARY` does not validate that the schema is Octet String; it only controls how the JNDI provider returns the value for the field.
 
-Hai thông tin phải phù hợp với schema và provider thực tế.
+Both settings must align with the actual schema and provider.
 
-## 9. Giới hạn kích thước và thuộc tính đa trị rất lớn
+## 9. Size Limits and Very Large Multi-Valued Attributes
 
-Thuộc tính đa trị có thể chứa rất nhiều giá trị. Một ví dụ điển hình là membership của group trong Active Directory.
+Multi-valued attributes can hold a huge number of values. A classic example is group membership in Active Directory.
 
-Active Directory thường không trả toàn bộ giá trị của một thuộc tính đa trị có số lượng rất lớn trong một response. Với thuộc tính vượt khoảng **1.500 giá trị**, server có thể trả theo cơ chế incremental retrieval/ranged retrieval. Client cần yêu cầu các range tiếp theo để lấy đủ dữ liệu.
+Active Directory typically does not return all values of a very large multi-valued attribute in a single response. For attributes exceeding roughly **1,500 values**, the server may return values via an incremental retrieval/ranged retrieval mechanism. The client must request subsequent ranges to retrieve all data.
 
-Điều này khác với LDAP paged results:
+This differs from LDAP paged results:
 
-| Cơ chế | Giải quyết vấn đề |
+| Mechanism | Problem Solved |
 | --- | --- |
-| Paged results control | Chia tập **entry kết quả search** thành nhiều trang. |
-| AD ranged retrieval | Chia các **giá trị của một attribute trên một entry** thành nhiều range. |
+| Paged results control | Splits the set of **search result entries** across multiple pages. |
+| AD ranged retrieval | Splits the **values of a single attribute on one entry** across multiple ranges. |
 
-Một search trả về một group vẫn có thể chỉ chứa một phần giá trị member, dù search không có paging.
+A search returning one group can still contain only a subset of `member` values, even when the search itself does not use paging.
 
-### 9.1. Dùng DefaultIncrementalAttributesMapper
+### 9.1. Using `DefaultIncrementalAttributesMapper`
 
-Spring LDAP cung cấp DefaultIncrementalAttributesMapper để đọc đầy đủ các giá trị của thuộc tính theo cơ chế ranged retrieval của Active Directory.
+Spring LDAP provides `DefaultIncrementalAttributesMapper` to read all attribute values under Active Directory's ranged retrieval mechanism.
 
-Ví dụ lookup một group theo DN:
+Example looking up a group by DN:
 
 ```java
 import javax.naming.Name;
@@ -588,33 +588,33 @@ public Attributes readAllMembers(
 }
 ```
 
-lookupAttributes thực hiện các lookup tiếp theo khi server trả range marker. Có thể dùng lookupAttributeValues(...) nếu chỉ cần list giá trị của một attribute.
+`lookupAttributes` performs subsequent lookups when the server returns range markers. You can use `lookupAttributeValues(...)` if you only need the value list of a single attribute.
 
-Lưu ý quan trọng:
+Important notes:
 
-- Mapper này được thiết kế cho **lookup theo DN**, không hỗ trợ search trực tiếp.
-- Instance mapper có trạng thái; không chia sẻ một instance giữa nhiều thread.
-- Nếu cần điều khiển page size hoặc xử lý từng vòng, tạo instance riêng cho mỗi thao tác và gọi tiếp với getAttributesForLookup() khi hasMore() còn đúng.
-- Không mặc định mọi LDAP server đều dùng cơ chế range giống Active Directory.
-- Cần test với phiên bản AD/domain controller thực tế và quyền đọc attribute.
+- This mapper is designed for **DN lookups**, not direct searches.
+- Mapper instances are stateful; never share one instance across threads.
+- If you need page-size control or step-by-step iteration, create a separate instance per operation and keep calling with `getAttributesForLookup()` while `hasMore()` is true.
+- Do not assume all LDAP servers use Active Directory's range mechanism.
+- Test against your actual AD/domain controller version and attribute read permissions.
 
-### 9.2. Không tải toàn bộ membership vào entity một cách vô điều kiện
+### 9.2. Do not load entire memberships into entities unconditionally
 
-Một group có hàng chục nghìn thành viên có thể làm tăng bộ nhớ heap, thời gian bind/mapping, payload qua mạng và thời gian cập nhật entity.
+A group with tens of thousands of members can inflate heap memory, bind/mapping time, network payload, and entity update time.
 
-Nếu chỉ cần kiểm tra một thành viên, dùng filter/operation phù hợp thay vì đọc toàn bộ member. Nếu cần toàn bộ danh sách, dùng incremental retrieval và xử lý theo batch. Cân nhắc thiết kế phân trang ở tầng ứng dụng hoặc mô hình membership riêng cho các trường hợp rất lớn.
+If you only need to check a single member, use an appropriate filter/operation instead of reading all members. If you need the full list, use incremental retrieval and process in batches. Consider application-layer pagination or a separate membership model for very large groups.
 
-## 10. Cập nhật collection và thao tác từng attribute
+## 10. Updating Collections and Per-Attribute Operations
 
-Khi cập nhật nhiều giá trị, cần chọn đúng operation:
+When updating multiple values, choose the right operation:
 
-| LDAP modification | Tác dụng | Tình huống |
+| LDAP Modification | Effect | Scenario |
 | --- | --- | --- |
-| ADD_ATTRIBUTE | Thêm một hoặc nhiều giá trị. | Thêm email hoặc thành viên mới. |
-| REMOVE_ATTRIBUTE | Xóa attribute hoặc giá trị được chỉ định theo request. | Xóa một thành viên hoặc xóa toàn bộ attribute. |
-| REPLACE_ATTRIBUTE | Thay tập giá trị hiện tại. | Thay toàn bộ danh sách khi ứng dụng sở hữu tập dữ liệu. |
+| `ADD_ATTRIBUTE` | Adds one or more values. | Adding a new email or member. |
+| `REMOVE_ATTRIBUTE` | Removes the attribute or specified values per request. | Removing a member or deleting the whole attribute. |
+| `REPLACE_ATTRIBUTE` | Replaces the current value set. | Replacing the entire list when the application owns the dataset. |
 
-Ví dụ thêm một thành viên:
+Example adding a member:
 
 ```java
 import javax.naming.Name;
@@ -640,7 +640,7 @@ public void addGroupMember(
 }
 ```
 
-Ví dụ xóa đúng một thành viên:
+Example removing exactly one member:
 
 ```java
 public void removeGroupMember(
@@ -660,41 +660,41 @@ public void removeGroupMember(
 }
 ```
 
-Các ví dụ giả định schema và ACL cho phép sửa uniqueMember. Với groupOfUniqueNames, schema chuẩn yêu cầu có ít nhất một uniqueMember; xóa thành viên cuối cùng có thể bị server từ chối do vi phạm schema. Hãy xử lý trường hợp nhóm rỗng theo mô hình dữ liệu được directory cho phép.
+These examples assume the schema and ACLs permit modifying `uniqueMember`. For `groupOfUniqueNames`, the standard schema requires at least one `uniqueMember`; removing the last member may be rejected by the server as a schema violation. Handle empty-group states according to a data model permitted by your directory.
 
-### 10.1. Tránh ghi đè các giá trị không được đọc
+### 10.1. Avoid overwriting unread values
 
-Nếu server trả một phần giá trị (ví dụ AD range retrieval) nhưng entity chỉ chứa tập giá trị đó, gọi update(entity) có thể làm mất các giá trị còn lại tùy cách mapping/update. Đối với attribute rất lớn:
+If the server returns partial values (such as AD range retrieval) while the entity holds only that subset, calling `update(entity)` may drop the remaining values depending on mapping/update behavior. For very large attributes:
 
-- Không dùng ODM entity partial như thể nó chứa toàn bộ tập.
-- Dùng incremental retrieval để đọc đầy đủ nếu cần reconcile.
-- Dùng ADD_ATTRIBUTE/REMOVE_ATTRIBUTE để thay đổi đúng một giá trị.
-- Không dùng REPLACE_ATTRIBUTE trừ khi đã có toàn bộ tập mong muốn.
+- Do not treat a partial ODM entity as holding the full set.
+- Use incremental retrieval to read all values if reconciliation is needed.
+- Use `ADD_ATTRIBUTE`/`REMOVE_ATTRIBUTE` to change a single value cleanly.
+- Avoid `REPLACE_ATTRIBUTE` unless you hold the complete desired set.
 
-## 11. Tối ưu truy vấn và xử lý binary
+## 11. Optimizing Queries and Binary Handling
 
-Binary attributes có thể lớn hơn nhiều so với chuỗi thông thường. Một truy vấn trả về nhiều ảnh hoặc chứng thư cùng lúc có thể tăng đáng kể băng thông và heap.
+Binary attributes can be much larger than ordinary strings. A query returning many photos or certificates at once can significantly increase bandwidth and heap usage.
 
-Các thực hành tốt:
+Best practices:
 
-- Chỉ yêu cầu binary attribute khi thật sự cần.
-- Khi tìm danh sách người dùng, chỉ trả uid, cn, mail; không tải jpegPhoto trong mọi search.
-- Dùng lookup theo DN cho thao tác lấy ảnh/chứng thư của một entry cụ thể.
-- Giới hạn kích thước file ở tầng ứng dụng trước khi ghi.
-- Xác thực nội dung (magic bytes, parser ảnh/chứng thư) thay vì tin vào phần mở rộng hoặc MIME type do client gửi.
-- Kiểm tra quyền đọc/ghi; binary attribute có thể chứa dữ liệu nhạy cảm.
-- Không log byte array, certificate private material hoặc nội dung ảnh.
-- Nếu payload lớn, cân nhắc lưu file/object storage và chỉ lưu metadata/reference trong LDAP.
+- Request binary attributes only when genuinely needed.
+- When listing users, return only `uid`, `cn`, `mail`; do not load `jpegPhoto` in every search.
+- Use a DN lookup when fetching a specific entry's photo/certificate.
+- Enforce file size limits at the application layer before writing.
+- Validate content (magic bytes, image/certificate parser) rather than trusting client-supplied extensions or MIME types.
+- Check read/write permissions; binary attributes may contain sensitive data.
+- Never log byte arrays, certificate private material, or image contents.
+- For large payloads, consider storing files in object storage and keeping only metadata/references in LDAP.
 
-byte[] giữ toàn bộ payload trong heap. Một ảnh 8 MB được tải vào hàng trăm request đồng thời có thể gây áp lực lớn lên bộ nhớ dù từng request riêng lẻ có vẻ nhỏ. Đặt giới hạn kích thước, số request đọc binary đồng thời, timeout và giới hạn response ở tầng API.
+`byte[]` holds the entire payload in heap. An 8 MB image loaded across hundreds of concurrent requests can create severe memory pressure even when each individual request looks small. Set size limits, concurrent binary read limits, timeouts, and response limits at the API layer.
 
-## 12. Kiểm thử mapping nhiều giá trị và binary
+## 12. Testing Multi-Valued and Binary Mappings
 
-Unit test cho service không đủ chứng minh JNDI provider trả đúng kiểu dữ liệu. Cần integration test với directory test cùng cấu hình binary attribute.
+Service unit tests are insufficient to prove the JNDI provider returns the right data types. Integration tests against a test directory with matching binary attribute configuration are required.
 
-### 12.1. Fixture LDIF
+### 12.1. LDIF fixture
 
-Ví dụ người dùng có nhiều email và ảnh:
+Example user with multiple emails and a photo:
 
 ```ldif
 dn: uid=alice,ou=people,dc=example,dc=org
@@ -710,9 +710,9 @@ mail: alice@work.example.org
 jpegPhoto:: AQIDBA==
 ```
 
-AQIDBA== chỉ là byte mẫu để kiểm tra luồng binary, không phải ảnh JPEG hợp lệ. Test xử lý ảnh thật cần fixture JPEG hợp lệ và kiểm tra magic bytes/decoder.
+`AQIDBA==` is only sample bytes to verify the binary pipeline, not a valid JPEG image. Tests handling real images need valid JPEG fixtures and magic-byte/decoder validation.
 
-### 12.2. Integration test cho nhiều giá trị
+### 12.2. Integration test for multi-valued attributes
 
 ```java
 package com.example.directory;
@@ -744,9 +744,9 @@ class MultiValuedAttributeIT {
 }
 ```
 
-Test giả định repository có method findByUid và directory test đã seed fixture. Không chạy fixture ghi dữ liệu trên LDAP production.
+The test assumes the repository has `findByUid` and the test directory has seeded the fixture. Never run data-seeding fixtures against production LDAP.
 
-### 12.3. Integration test cho binary
+### 12.3. Integration test for binary attributes
 
 ```java
 package com.example.directory;
@@ -780,94 +780,94 @@ class BinaryAttributeIT {
 }
 ```
 
-Test giả định profile integration-test kết nối tới directory test, base DN là dc=example,dc=org, JNDI provider nhận jpegPhoto dưới dạng binary và fixture dùng AQIDBA==. Nếu môi trường dùng base DN đầy đủ trong LdapName, điều chỉnh DN cho đúng cấu hình.
+The test assumes the `integration-test` profile connects to the test directory, base DN is `dc=example,dc=org`, the JNDI provider recognizes `jpegPhoto` as binary, and the fixture uses `AQIDBA==`. If the environment uses full base DNs in `LdapName`, adjust the DN to match the configuration.
 
-### 12.4. Các trường hợp cần có trong test suite
+### 12.4. Cases that should be in the test suite
 
-| Trường hợp | Kết quả mong đợi |
+| Case | Expected Result |
 | --- | --- |
-| Attribute đa trị có hai giá trị | ODM map đủ cả hai giá trị. |
-| Attribute vắng mặt | Java field phản ánh trạng thái không có giá trị theo mapping/configuration. |
-| Thêm một giá trị | Các giá trị cũ vẫn còn. |
-| Xóa một giá trị | Chỉ giá trị được chọn bị xóa. |
-| Replace toàn bộ tập | Chỉ dùng khi tập đầu vào là đầy đủ và có chủ đích. |
-| Attribute DN-valued | Mapping thành Set<Name> và equality theo DN. |
-| Binary attribute | JNDI trả byte[], byte không bị chuyển qua charset. |
-| Custom binary attribute | JNDI property được cấu hình và test xác nhận byte array. |
-| Binary rỗng/vắng mặt | Xử lý null/empty theo contract. |
-| Binary vượt giới hạn | Ứng dụng từ chối hoặc xử lý theo policy. |
-| AD group trên 1.500 members | Incremental retrieval lấy đủ values khi lookup. |
-| Attribute bị giới hạn bởi ACL | Lỗi quyền được phân biệt với lỗi mapping. |
+| Multi-valued attribute with two values | ODM maps both values completely. |
+| Missing attribute | Java field reflects absence per mapping/configuration. |
+| Adding one value | Existing values remain intact. |
+| Removing one value | Only the selected value is removed. |
+| Replacing entire set | Used only when the input set is complete and intentional. |
+| DN-valued attribute | Maps to `Set<Name>` with DN equality. |
+| Binary attribute | JNDI returns `byte[]`; bytes are not passed through a charset. |
+| Custom binary attribute | JNDI property configured and test confirms byte array. |
+| Empty/missing binary | Null/empty handled per contract. |
+| Oversized binary | Application rejects or handles per policy. |
+| AD group with over 1,500 members | Incremental retrieval fetches all values on lookup. |
+| Attribute restricted by ACL | Permission error distinguished from mapping error. |
 
-## 13. Lỗi thường gặp và cách khắc phục
+## 13. Common Errors and Troubleshooting
 
-| Triệu chứng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | How to Handle |
 | --- | --- | --- |
-| Chỉ thấy một giá trị trong Java | Field scalar trong khi LDAP attribute đa trị. | Dùng collection phù hợp và xác minh schema/cardinality. |
-| Mất các giá trị cũ sau update | Replace collection bằng tập chưa đầy đủ. | Đọc đủ dữ liệu hoặc dùng ADD_ATTRIBUTE/REMOVE_ATTRIBUTE. |
-| Giá trị group không so sánh đúng | DN được lưu thành chuỗi và so sánh text. | Dùng Name/Set<Name> khi ODM hỗ trợ. |
-| ConverterException | Không có converter cho kiểu Java/syntax. | Kiểm tra syntax OID, Attribute.Type, converter và Java field. |
-| Binary bị lỗi hoặc không phải byte[] | JNDI provider coi custom attribute là string. | Cấu hình java.naming.ldap.attributes.binary và type = BINARY. |
-| Ảnh/chứng thư hỏng sau round trip | Chuyển byte[] qua charset hoặc Base64 sai số lần. | Giữ nguyên byte[], chỉ Base64 tại ranh giới văn bản. |
-| ODM không đọc attribute | Sai tên, thiếu quyền hoặc projection không yêu cầu field. | Kiểm tra schema, ACL, attribute name và danh sách attributes truy vấn. |
-| Active Directory chỉ trả một phần member | Thuộc tính dùng ranged retrieval. | Dùng DefaultIncrementalAttributesMapper cho lookup theo DN. |
-| Incremental mapper trả thiếu dữ liệu khi search | Mapper chỉ hỗ trợ lookup, không hỗ trợ search. | Lookup từng DN hoặc thiết kế xử lý range phù hợp. |
-| Update group rỗng bị từ chối | Schema groupOfNames/groupOfUniqueNames yêu cầu ít nhất một member. | Thiết kế trạng thái nhóm rỗng theo schema và nghiệp vụ. |
-| Heap tăng khi đọc ảnh | Tải nhiều binary attribute cùng lúc hoặc không giới hạn size. | Projection, concurrency limit, payload limit hoặc lưu binary ngoài LDAP. |
+| Only one value seen in Java | Scalar field used for a multi-valued LDAP attribute. | Use an appropriate collection and verify schema/cardinality. |
+| Old values lost after update | Replaced collection with an incomplete set. | Read full data or use `ADD_ATTRIBUTE`/`REMOVE_ATTRIBUTE`. |
+| Group values compare incorrectly | DNs stored as strings and compared as text. | Use `Name`/`Set<Name>` when supported by ODM. |
+| `ConverterException` | Missing converter for Java type/syntax. | Check syntax OID, `Attribute.Type`, converters, and Java field. |
+| Binary fails or is not `byte[]` | JNDI provider treats custom attribute as string. | Configure `java.naming.ldap.attributes.binary` and `type = BINARY`. |
+| Image/certificate corrupted after round trip | Converted `byte[]` via charset or Base64 wrong number of times. | Keep raw `byte[]`, use Base64 only at text boundaries. |
+| ODM fails to read attribute | Wrong name, missing permissions, or projection omitted field. | Check schema, ACLs, attribute name, and requested attribute list. |
+| Active Directory returns only partial members | Attribute uses ranged retrieval. | Use `DefaultIncrementalAttributesMapper` for DN lookups. |
+| Incremental mapper returns incomplete data on search | Mapper only supports lookup, not search. | Look up each DN or design appropriate range handling. |
+| Updating group to empty is rejected | `groupOfNames`/`groupOfUniqueNames` schema requires at least one member. | Model empty-group state per schema and business rules. |
+| Heap grows when reading photos | Fetching many binary attributes at once or missing size limits. | Use projection, concurrency limits, payload limits, or external binary storage. |
 
-## 14. Bài tập thực hành
+## 14. Practice Exercises
 
-**Bài 1.** Một LDAP entry có hai giá trị mail. Java field nên dùng String hay Set<String>?
+**Exercise 1.** An LDAP entry has two `mail` values. Should the Java field use `String` or `Set<String>`?
 
-**Đáp án:** Dùng Set<String> nếu attribute được schema cho phép nhiều giá trị và ứng dụng cần giữ toàn bộ giá trị. String chỉ phù hợp khi schema/profile bảo đảm một giá trị.
+**Answer:** Use `Set<String>` if the attribute is allowed multiple values by the schema and the application must retain all values. `String` is only appropriate when the schema/profile guarantees a single value.
 
-**Bài 2.** Vì sao uniqueMember phù hợp với Set<Name> hơn Set<String>?
+**Exercise 2.** Why is `uniqueMember` better suited to `Set<Name>` than `Set<String>`?
 
-**Đáp án:** Mỗi giá trị là DN có cấu trúc. Name cho phép xử lý DN theo cấu trúc và equality thay vì chỉ so sánh chuỗi biểu diễn.
+**Answer:** Each value is a structured DN. `Name` enables structural DN handling and equality rather than comparing raw string representations.
 
-**Bài 3.** @Attribute(type = Attribute.Type.BINARY) có biến một chuỗi Base64 thành ảnh JPEG hợp lệ không?
+**Exercise 3.** Does `@Attribute(type = Attribute.Type.BINARY)` turn a Base64 string into a valid JPEG image?
 
-**Đáp án:** Không. Annotation chỉ chỉ định kiểu dữ liệu JNDI provider trả về dạng byte[]. Nó không xác thực nội dung hoặc giải mã Base64 tùy tiện.
+**Answer:** No. The annotation only specifies that the JNDI provider returns data as `byte[]`. It does not validate contents or arbitrarily decode Base64.
 
-**Bài 4.** Vì sao không nên dùng new String(photoBytes) để lưu ảnh?
+**Exercise 4.** Why should `new String(photoBytes)` not be used to store images?
 
-**Đáp án:** Charset decoding có thể thay đổi byte. Binary phải được giữ dưới dạng byte[]; Base64 chỉ dùng khi cần biểu diễn binary thành văn bản.
+**Answer:** Charset decoding can alter bytes. Binary data must remain `byte[]`; Base64 is only used when binary data must be represented as text.
 
-**Bài 5.** Custom binary attribute không được JNDI nhận dạng mặc định. Cần cấu hình gì?
+**Exercise 5.** A custom binary attribute is not recognized by JNDI by default. What needs to be configured?
 
-**Đáp án:** Có thể thêm tên attribute vào java.naming.ldap.attributes.binary qua base environment properties của ContextSource, đồng thời khai báo Attribute.Type.BINARY trong ODM khi phù hợp.
+**Answer:** Add the attribute name to `java.naming.ldap.attributes.binary` via `ContextSource`'s base environment properties, and declare `Attribute.Type.BINARY` in ODM where appropriate.
 
-**Bài 6.** Một group trong Active Directory có hơn 1.500 thành viên nhưng lookup chỉ thấy một phần. Vì sao?
+**Exercise 6.** An Active Directory group has over 1,500 members, yet a lookup only returns part of them. Why?
 
-**Đáp án:** AD có thể dùng ranged retrieval cho multi-valued attribute lớn. Dùng DefaultIncrementalAttributesMapper để lấy các range tiếp theo khi lookup theo DN.
+**Answer:** AD can use ranged retrieval for large multi-valued attributes. Use `DefaultIncrementalAttributesMapper` to fetch subsequent ranges when looking up by DN.
 
-**Bài 7.** Có thể dùng DefaultIncrementalAttributesMapper trực tiếp cho search trả về nhiều group không?
+**Exercise 7.** Can `DefaultIncrementalAttributesMapper` be used directly for a search returning multiple groups?
 
-**Đáp án:** Không. Utility này hỗ trợ lookup theo DN, không hỗ trợ search. Cần lấy DN từng group rồi lookup attribute hoặc triển khai cơ chế range phù hợp.
+**Answer:** No. This utility supports DN lookups, not searches. Retrieve each group's DN first and then look up attributes or implement appropriate range handling.
 
-**Bài 8.** Khi xóa thành viên cuối cùng khỏi groupOfUniqueNames, vì sao server có thể từ chối?
+**Exercise 8.** When removing the last member from `groupOfUniqueNames`, why might the server reject it?
 
-**Đáp án:** Schema chuẩn yêu cầu uniqueMember hiện diện. Entry không còn member sẽ vi phạm object class; cần mô hình hóa trạng thái nhóm rỗng phù hợp schema.
+**Answer:** The standard schema requires `uniqueMember` to be present. An entry with zero members violates the object class; model empty-group states in a schema-compliant way.
 
-## 15. Ghi nhớ
+## 15. Key Takeaways
 
-- LDAP attribute có thể có nhiều giá trị; schema SINGLE-VALUE mới giới hạn tối đa một giá trị.
-- Với thuộc tính chuỗi đa trị, dùng collection như Set<String>; với thuộc tính chứa DN, ODM hỗ trợ Set<Name>.
-- Giá trị LDAP không mặc định có thứ tự. Không dùng vị trí trong collection để biểu diễn ưu tiên nghiệp vụ.
-- @Attribute(type = Attribute.Type.BINARY) yêu cầu JNDI provider trả byte[]; syntax giúp converter hiểu dạng dữ liệu.
-- Với custom binary attribute, có thể cấu hình java.naming.ldap.attributes.binary qua ContextSource.setBaseEnvironmentProperties(...).
-- Base64 trong LDIF chỉ là cách biểu diễn văn bản; không chuyển binary sang String để lưu trữ.
-- Khi cập nhật tập giá trị, phân biệt ADD_ATTRIBUTE, REMOVE_ATTRIBUTE và REPLACE_ATTRIBUTE; replace có thể xóa các giá trị không được giữ lại.
-- Active Directory có thể trả attribute đa trị lớn theo range; Spring LDAP DefaultIncrementalAttributesMapper hỗ trợ incremental retrieval cho lookup theo DN.
-- Không tải binary hoặc membership rất lớn khi không cần; giới hạn kích thước, concurrency và quyền truy cập.
-- Kiểm thử trên đúng JNDI provider/directory server của môi trường triển khai, bao gồm multi-value, binary và ranged retrieval.
+- LDAP attributes can hold multiple values; only `SINGLE-VALUE` schemas cap them at one value.
+- For multi-valued string attributes, use collections like `Set<String>`; for DN-valued attributes, ODM supports `Set<Name>`.
+- LDAP values are unordered by default. Never use collection position to represent business priority.
+- `@Attribute(type = Attribute.Type.BINARY)` tells the JNDI provider to return `byte[]`; `syntax` helps converters understand data format.
+- For custom binary attributes, configure `java.naming.ldap.attributes.binary` via `ContextSource.setBaseEnvironmentProperties(...)`.
+- Base64 in LDIF is only a text representation; never convert binary data to `String` for storage.
+- When updating value sets, distinguish `ADD_ATTRIBUTE`, `REMOVE_ATTRIBUTE`, and `REPLACE_ATTRIBUTE`; replace can delete unpreserved values.
+- Active Directory can return large multi-valued attributes in ranges; Spring LDAP's `DefaultIncrementalAttributesMapper` supports incremental retrieval for DN lookups.
+- Avoid loading large binaries or memberships unnecessarily; enforce size limits, concurrency caps, and access controls.
+- Test on the exact JNDI provider and directory server used in deployment, covering multi-value, binary, and ranged retrieval cases.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring LDAP — Object-Directory Mapping (ODM)](https://docs.spring.io/spring-ldap/reference/odm.html): @Entry, @Id, @Attribute, mapping Set<Name> và LdapTemplate.
-- [Spring LDAP API — Attribute](https://docs.spring.io/spring-ldap/docs/3.3.x/api/org/springframework/ldap/odm/annotations/Attribute.html): type, syntax, readonly và binary/string mapping.
-- [Spring LDAP API — DefaultIncrementalAttributesMapper](https://docs.spring.io/spring-ldap/reference/api/java/org/springframework/ldap/core/support/DefaultIncrementalAttributesMapper.html): incremental retrieval cho multi-valued properties của Active Directory.
-- [Spring LDAP — Utilities](https://docs.spring.io/spring-ldap/reference/utilities.html): xử lý thuộc tính đa trị lớn trên Active Directory.
-- [Oracle — JNDI/LDAP Supplement: LDAP-specific Properties](https://docs.oracle.com/javase/8/docs/technotes/guides/jndi/jndi-ldap-gl.html): java.naming.ldap.attributes.binary.
-- [Oracle — JNDI LDAP Attributes](https://docs.oracle.com/javase/jndi/tutorial/ldap/misc/attrs.html): binary attribute, attribute options và cách JNDI trả byte array.
-- [Spring LDAP — Spring LDAP Repositories](https://docs.spring.io/spring-ldap/reference/repositories.html): repository sử dụng entity ODM và giới hạn đặc thù của LDAP repository.
+- [Spring LDAP — Object-Directory Mapping (ODM)](https://docs.spring.io/spring-ldap/reference/odm.html): `@Entry`, `@Id`, `@Attribute`, `Set<Name>` mapping, and `LdapTemplate`.
+- [Spring LDAP API — Attribute](https://docs.spring.io/spring-ldap/docs/3.3.x/api/org/springframework/ldap/odm/annotations/Attribute.html): `type`, `syntax`, `readonly`, and binary/string mapping.
+- [Spring LDAP API — DefaultIncrementalAttributesMapper](https://docs.spring.io/spring-ldap/reference/api/java/org/springframework/ldap/core/support/DefaultIncrementalAttributesMapper.html): incremental retrieval for Active Directory multi-valued properties.
+- [Spring LDAP — Utilities](https://docs.spring.io/spring-ldap/reference/utilities.html): handling large multi-valued attributes in Active Directory.
+- [Oracle — JNDI/LDAP Supplement: LDAP-specific Properties](https://docs.oracle.com/javase/8/docs/technotes/guides/jndi/jndi-ldap-gl.html): `java.naming.ldap.attributes.binary`.
+- [Oracle — JNDI LDAP Attributes](https://docs.oracle.com/javase/jndi/tutorial/ldap/misc/attrs.html): binary attributes, attribute options, and how JNDI returns byte arrays.
+- [Spring LDAP — Spring LDAP Repositories](https://docs.spring.io/spring-ldap/reference/repositories.html): repositories using ODM entities and LDAP repository-specific limitations.

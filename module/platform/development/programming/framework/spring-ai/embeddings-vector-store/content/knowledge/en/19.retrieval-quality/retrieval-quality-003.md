@@ -1,33 +1,33 @@
-# Đo Precision@K, Recall@K, MRR và nDCG
+# Measuring Precision@K, Recall@K, MRR, and nDCG
 
-Một hệ thống tìm kiếm vector có thể trả về kết quả nhanh nhưng chưa chắc đưa đúng tài liệu lên đầu danh sách. Khi đánh giá chất lượng retrieval trong Spring AI, cần một tập truy vấn có nhãn liên quan và các chỉ số phản ánh những khía cạnh khác nhau của thứ hạng. Bốn chỉ số thường dùng là **Precision@K, Recall@K, Mean Reciprocal Rank (MRR) và normalized Discounted Cumulative Gain (nDCG)**.
+A vector search system may return results quickly without necessarily placing the right documents at the top of the list. When evaluating retrieval quality in Spring AI, you need a query set with relevance labels and metrics that reflect different aspects of ranking. Four commonly used metrics are **Precision@K, Recall@K, Mean Reciprocal Rank (MRR), and normalized Discounted Cumulative Gain (nDCG)**.
 
-Precision@K cho biết trong K kết quả đầu có bao nhiêu kết quả liên quan. Recall@K đo tỷ lệ tài liệu liên quan đã tìm được trong tổng số tài liệu liên quan đã biết. MRR tập trung vào vị trí của kết quả liên quan đầu tiên. nDCG đánh giá thứ hạng với nhiều mức độ liên quan, đồng thời ưu tiên tài liệu phù hợp xuất hiện ở vị trí cao.
+Precision@K tells you how many of the top K results are relevant. Recall@K measures the proportion of known relevant documents retrieved out of all known relevant documents. MRR focuses on the rank of the first relevant result. nDCG evaluates ranking across multiple relevance grades while rewarding relevant documents placed higher in the list.
 
-Các chỉ số này bổ sung cho nhau. Không nên dùng riêng một con số để kết luận hệ thống retrieval tốt hay kém. Kết quả cần được tính trên tập truy vấn đại diện, với nhãn relevance rõ ràng, cùng corpus và cấu hình được ghi phiên bản.
+These metrics complement one another. You should not rely on a single number to conclude whether a retrieval system is good or bad. Results must be computed over a representative query set, with clear relevance labels and versioned corpus and configuration metadata.
 
-## 1. Chuẩn bị dữ liệu đánh giá retrieval
+## 1. Preparing retrieval evaluation data
 
-Trước khi tính metric, cần có một tập truy vấn và danh sách tài liệu được đánh giá mức độ liên quan cho từng truy vấn. Tập nhãn này thường được gọi là relevance judgments hoặc qrels.
+Before computing metrics, you need a query set and a list of documents assessed for relevance per query. This label set is commonly called relevance judgments or qrels.
 
-Một bản ghi đánh giá nên chứa:
+An evaluation record should include:
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 |---|---|
-| queryId | Định danh truy vấn ổn định |
-| queryText | Nội dung câu hỏi hoặc truy vấn |
-| expectedContext | Ngữ cảnh người dùng và điều kiện nghiệp vụ liên quan |
-| relevantDocumentIds | Các tài liệu được đánh giá là liên quan |
-| relevanceGrade | Mức độ liên quan của từng tài liệu nếu dùng nhãn nhiều mức |
-| corpusVersion | Phiên bản tập dữ liệu được tìm kiếm |
-| evaluatorVersion | Phiên bản hướng dẫn hoặc quy trình gán nhãn |
+| queryId | Stable query identifier |
+| queryText | Question or query text |
+| expectedContext | User context and relevant business conditions |
+| relevantDocumentIds | Documents judged to be relevant |
+| relevanceGrade | Relevance grade per document when using graded labels |
+| corpusVersion | Version of the searched dataset |
+| evaluatorVersion | Version of the labeling guidelines or workflow |
 
-Ví dụ một truy vấn:
+Example query:
 
 ~~~json
 {
   "queryId": "q-refund-001",
-  "queryText": "Tôi có thể yêu cầu hoàn tiền trong bao lâu?",
+  "queryText": "How long do I have to request a refund?",
   "relevance": {
     "policy-refund-eligibility": 3,
     "policy-refund-process": 2,
@@ -37,178 +37,178 @@ Ví dụ một truy vấn:
 }
 ~~~
 
-Mức relevance có thể được quy ước như sau:
+Relevance grades can follow a convention such as:
 
-| Điểm | Ý nghĩa gợi ý |
+| Score | Suggested meaning |
 |---:|---|
-| 3 | Trực tiếp trả lời câu hỏi, có đủ điều kiện hoặc thông tin cần thiết |
-| 2 | Liên quan rõ ràng và hỗ trợ trả lời, nhưng chưa đầy đủ |
-| 1 | Có ngữ cảnh hữu ích hoặc liên quan gián tiếp |
-| 0 | Không liên quan hoặc không hỗ trợ trả lời |
+| 3 | Directly answers the question with required conditions or details |
+| 2 | Clearly relevant and supports answering, though incomplete |
+| 1 | Provides helpful context or indirect relevance |
+| 0 | Not relevant or does not help answer |
 
-Rubric phải được thống nhất với nghiệp vụ. Một tài liệu chỉ nhắc cùng chủ đề chưa chắc đã đủ liên quan để trả lời câu hỏi. Nếu câu hỏi yêu cầu thời hạn hoàn tiền, tài liệu nói về phương thức thanh toán có thể chỉ có liên quan gián tiếp.
+The rubric must be aligned with the business domain. A document merely mentioning the same topic is not necessarily relevant enough to answer the question. If the question asks for a refund deadline, a document describing payment methods may only be indirectly relevant.
 
-## 2. Xây dựng qrels đáng tin cậy
+## 2. Building reliable qrels
 
-Chất lượng metric phụ thuộc trực tiếp vào chất lượng nhãn. Nếu qrels thiếu tài liệu liên quan hoặc đánh giá không nhất quán, metric có thể phản ánh lỗi của tập nhãn thay vì lỗi retrieval.
+Metric quality depends directly on label quality. If qrels omit relevant documents or are labeled inconsistently, metrics may reflect errors in the labels rather than retrieval errors.
 
-Quy trình gán nhãn nên gồm:
+A labeling workflow should include:
 
-1. Thu thập truy vấn thực tế hoặc truy vấn được xây dựng từ các nhu cầu nghiệp vụ đại diện.
-2. Xác định tài liệu nào trong corpus có thể trả lời hoặc hỗ trợ từng truy vấn.
-3. Tạo tập ứng viên bằng nhiều phương pháp, chẳng hạn lexical search, vector search và truy xuất hiện tại.
-4. Đưa các ứng viên cho người có hiểu biết nghiệp vụ đánh giá theo rubric thống nhất.
-5. Ghi nhận tài liệu liên quan bị bỏ sót và bất đồng giữa người đánh giá.
-6. Rà soát các truy vấn có nhãn không đủ hoặc có nhiều cách hiểu.
+1. Collecting real-world queries or queries constructed from representative business needs.
+2. Identifying which documents in the corpus can answer or support each query.
+3. Building a candidate pool using multiple methods, such as lexical search, vector search, and current retrieval.
+4. Having domain-knowledgeable annotators evaluate candidates using a standardized rubric.
+5. Recording missed relevant documents and annotator disagreements.
+6. Reviewing queries with insufficient labels or multiple valid interpretations.
 
-Không chỉ gán nhãn những tài liệu mà hệ thống hiện tại đã trả về. Nếu chỉ đánh giá kết quả hiện có, tập qrels có thể bỏ sót tài liệu mà một hệ thống tốt hơn tìm được. Nên tạo candidate pool từ nhiều phương pháp và bổ sung đánh giá khi phát hiện tài liệu liên quan mới.
+Do not label only the documents returned by the current system. If you only judge current outputs, qrels will miss documents that a better system would find. Build candidate pools from multiple methods and add judgments whenever new relevant documents are discovered.
 
-Tài liệu chưa được đánh giá không nhất thiết là tài liệu không liên quan. Trong một số bộ qrels, tài liệu không có nhãn được quy ước như non-relevant để tính metric; điều này có thể làm giảm độ tin cậy nếu candidate pool chưa đầy đủ. Cần ghi rõ chính sách đối với tài liệu unjudged.
+An unjudged document is not necessarily irrelevant. In some qrels benchmarks, unlabeled documents are treated as non-relevant when computing metrics; this can reduce reliability if the candidate pool is incomplete. Document the policy used for unjudged documents.
 
 ## 3. Precision@K
 
-Precision@K đo tỷ lệ kết quả liên quan trong K vị trí đầu của danh sách retrieval:
+Precision@K measures the proportion of relevant results within the top K positions of the retrieval list:
 
 \[
-P@K = \frac{\text{số tài liệu liên quan trong top K}}{K}
+P@K = \frac{\text{number of relevant documents in top K}}{K}
 \]
 
-Với đánh giá nhị phân, tài liệu được xem là liên quan khi relevance grade lớn hơn 0 hoặc đạt ngưỡng nghiệp vụ đã chọn.
+With binary evaluation, a document is considered relevant when its relevance grade exceeds 0 or meets the chosen business threshold.
 
-Ví dụ, hệ thống trả 5 tài liệu và có 3 tài liệu liên quan:
+For example, the system returns 5 documents and 3 are relevant:
 
 \[
 P@5 = \frac{3}{5} = 0.6
 \]
 
-Precision@5 bằng 0.6 nghĩa là 60% vị trí trong top 5 chứa tài liệu liên quan theo qrels.
+Precision@5 of 0.6 means 60% of the slots in the top 5 contain documents judged relevant by qrels.
 
-### 3.1. Khi nào Precision@K hữu ích?
+### 3.1. When is Precision@K useful?
 
-Precision@K phù hợp khi ứng dụng muốn hạn chế kết quả nhiễu trong danh sách ngắn mà người dùng hoặc LLM sẽ đọc:
+Precision@K fits when the application needs to minimize noisy results in a short list read by users or an LLM:
 
-- Chỉ hiển thị ba đến năm tài liệu đầu.
-- Giới hạn số chunk đưa vào context window.
-- Chi phí xử lý mỗi tài liệu cao.
-- Kết quả không liên quan có thể làm câu trả lời sai lệch.
+- Displaying only the top three to five documents.
+- Limiting how many chunks enter the context window.
+- High per-document processing cost.
+- Irrelevant results could mislead the generated answer.
 
-Precision cao cho biết danh sách đầu ít nhiễu. Tuy nhiên, precision cao không có nghĩa hệ thống tìm được tất cả tài liệu liên quan. Một truy vấn có 20 tài liệu liên quan nhưng hệ thống chỉ trả hai tài liệu đúng trong top 2 vẫn có P@2 bằng 1.0.
+High precision indicates low noise at the top of the list. However, high precision does not mean the system found every relevant document. A query with 20 relevant documents where the system returns only two valid ones in the top 2 still achieves P@2 of 1.0.
 
-### 3.2. Trường hợp trả ít hơn K kết quả
+### 3.2. When fewer than K results are returned
 
-Quy ước phổ biến của Precision@K dùng mẫu số K, ngay cả khi hệ thống trả ít hơn K tài liệu. Ví dụ, yêu cầu top 5 nhưng chỉ có hai kết quả và cả hai đều liên quan thì P@5 bằng 2/5 = 0.4. Một số công cụ hoặc báo cáo có thể dùng số kết quả thực trả làm mẫu số; nếu chọn cách đó, phải ghi rõ vì các giá trị không còn so sánh trực tiếp được với quy ước chuẩn.
+The standard convention for Precision@K uses K as the denominator, even if the system returns fewer than K documents. For example, requesting top 5 but receiving only two results, both relevant, yields P@5 = 2/5 = 0.4. Some tools or reports use the actual returned count as the denominator; if you choose that approach, state it explicitly because values are no longer directly comparable with the standard convention.
 
-Trong bài đánh giá retrieval, nên yêu cầu backend trả đủ K nếu có thể và thống nhất một quy ước cho mọi lần đo.
+In retrieval evaluations, configure backends to return K results when possible and apply a single convention consistently across all runs.
 
 ## 4. Recall@K
 
-Recall@K đo tỷ lệ tài liệu liên quan đã tìm thấy trong K vị trí đầu, trên tổng số tài liệu liên quan đã biết:
+Recall@K measures the fraction of known relevant documents found within the top K positions out of all known relevant documents:
 
 \[
-R@K = \frac{\text{số tài liệu liên quan trong top K}}{\text{tổng số tài liệu liên quan trong qrels}}
+R@K = \frac{\text{number of relevant documents in top K}}{\text{total number of relevant documents in qrels}}
 \]
 
-Ví dụ, qrels có bốn tài liệu liên quan và top 5 tìm được ba tài liệu:
+For example, qrels contain four relevant documents and top 5 finds three of them:
 
 \[
 R@5 = \frac{3}{4} = 0.75
 \]
 
-Recall@5 bằng 0.75 nghĩa là hệ thống tìm được 75% số tài liệu liên quan đã được gán nhãn.
+Recall@5 of 0.75 means the system found 75% of the labeled relevant documents.
 
-### 4.1. Khi nào Recall@K hữu ích?
+### 4.1. When is Recall@K useful?
 
-Recall@K quan trọng khi bỏ sót tài liệu có thể làm câu trả lời thiếu thông tin:
+Recall@K matters when missing a document could leave the answer incomplete:
 
-- Câu hỏi cần tổng hợp nhiều quy định hoặc nhiều nguồn.
-- Quy trình nghiệp vụ có nhiều điều kiện nằm ở các tài liệu khác nhau.
-- Hệ thống cần tìm đủ bằng chứng trước khi tổng hợp.
-- Retrieval là bước candidate generation cho reranker hoặc bước xử lý tiếp theo.
+- Questions requiring synthesis across multiple rules or sources.
+- Business workflows with conditions spread across different documents.
+- Systems needing complete evidence before synthesizing.
+- Retrieval acting as candidate generation for a reranker or downstream stage.
 
-Recall thấp có thể khiến tài liệu quan trọng không bao giờ tới được reranker hoặc LLM, dù các bước sau hoạt động tốt.
+Low recall means critical documents never reach the reranker or LLM, even if downstream stages work well.
 
-### 4.2. Recall phụ thuộc vào độ đầy đủ của qrels
+### 4.2. Recall depends on qrels completeness
 
-Mẫu số của Recall@K là số tài liệu liên quan đã biết. Nếu qrels bỏ sót tài liệu liên quan, recall tính được có thể cao hoặc thấp sai lệch. Với truy vấn có nhiều tài liệu phù hợp, cần đầu tư vào việc tìm và đánh giá đủ candidate.
+The denominator of Recall@K is the number of known relevant documents. If qrels omit relevant documents, computed recall can be skewed upward or downward. For queries with many eligible documents, invest in discovering and labeling enough candidates.
 
-Nếu một truy vấn không có tài liệu liên quan trong qrels, Recall không xác định vì mẫu số bằng 0. Nên loại truy vấn đó khỏi phép tính Recall trung bình và báo cáo số truy vấn bị loại; hoặc xử lý nó trong nhóm truy vấn không có câu trả lời theo một quy ước riêng.
+If a query has zero relevant documents in qrels, Recall is undefined because the denominator is 0. Exclude such queries from the average Recall calculation and report the excluded count, or handle them under a separate no-answer query group with its own rules.
 
 ## 5. Mean Reciprocal Rank (MRR)
 
-MRR đo vị trí của kết quả liên quan đầu tiên. Reciprocal Rank (RR) của một truy vấn là nghịch đảo vị trí của tài liệu liên quan đầu tiên:
+MRR measures the position of the first relevant result. The Reciprocal Rank (RR) of a query is the inverse rank of the first relevant document:
 
 \[
 RR(q) = \frac{1}{rank_{\text{first relevant}}}
 \]
 
-Nếu không có kết quả liên quan trong danh sách được đánh giá, RR bằng 0. MRR là trung bình RR trên tập truy vấn:
+If no relevant result appears in the evaluated list, RR is 0. MRR is the mean RR over the query set:
 
 \[
 MRR = \frac{1}{|Q|}\sum_{q \in Q} RR(q)
 \]
 
-Ví dụ:
+Example:
 
-| Truy vấn | Vị trí tài liệu liên quan đầu tiên | RR |
+| Query | Rank of first relevant document | RR |
 |---|---:|---:|
 | Q1 | 1 | 1.00 |
 | Q2 | 2 | 0.50 |
 | Q3 | 4 | 0.25 |
-| Q4 | Không tìm thấy | 0.00 |
+| Q4 | Not found | 0.00 |
 
 \[
 MRR = \frac{1 + 0.5 + 0.25 + 0}{4} = 0.4375
 \]
 
-MRR cao hơn cho biết người dùng thường gặp một kết quả liên quan sớm hơn trong danh sách.
+Higher MRR indicates users encounter a relevant result earlier in the list on average.
 
-### 5.1. Khi nào MRR hữu ích?
+### 5.1. When is MRR useful?
 
-MRR phù hợp với tình huống người dùng chỉ cần tìm thấy một kết quả tốt đầu tiên:
+MRR fits scenarios where users only need to find one good result first:
 
-- Hỏi đáp có một tài liệu chính trả lời câu hỏi.
-- Tìm một hướng dẫn hoặc một trang quy định phù hợp nhất.
-- Search UI ưu tiên tài liệu đầu tiên để người dùng mở.
-- Hệ thống cần đo khả năng đưa câu trả lời đầu tiên lên vị trí cao.
+- Q&A where a single primary document answers the question.
+- Locating the best-matching guide or policy page.
+- Search UI prioritizing the top result for the user to open.
+- Systems measuring how well they place the first answer near the top.
 
-MRR không đo số lượng tài liệu liên quan sau kết quả đầu tiên. Một danh sách có một tài liệu tốt ở vị trí 1 và nhiều tài liệu liên quan khác ở cuối có thể có MRR cao dù recall thấp. Vì vậy, không dùng MRR thay cho Recall@K hoặc nDCG.
+MRR does not measure how many relevant documents appear after the first one. A list with one good document at rank 1 and many relevant ones missed or buried at the bottom can still have high MRR despite low recall. Therefore, do not use MRR as a replacement for Recall@K or nDCG.
 
-### 5.2. MRR theo cutoff
+### 5.2. MRR with a cutoff
 
-Nếu chỉ lấy top K, có thể tính reciprocal rank trên danh sách top K: tài liệu liên quan đầu tiên nằm ngoài K được xem như không tìm thấy và RR bằng 0. Cần ghi rõ cutoff, ví dụ MRR@10, nếu danh sách đánh giá bị giới hạn.
+When taking only the top K, you can compute reciprocal rank over the top K list: a first relevant document beyond K counts as not found and gives RR = 0. State the cutoff explicitly, such as MRR@10, when the evaluated list is truncated.
 
-Với truy vấn vốn không có tài liệu trả lời, cần xác định có đưa vào MRR hay không. Nếu mục tiêu là đo khả năng tìm được câu trả lời cho các truy vấn có đáp án, nên tách nhóm no-answer ra khỏi mẫu số MRR và báo cáo riêng tỷ lệ false positive/no-result. Nếu đưa truy vấn no-answer vào, quy tắc tính cần được công bố rõ.
+For queries that inherently have no answering document, decide whether to include them in MRR. If the goal is to measure answer retrieval for answerable queries, exclude the no-answer group from the MRR denominator and report false-positive/no-result rates separately. If no-answer queries are included, publish the exact calculation rule.
 
 ## 6. normalized Discounted Cumulative Gain (nDCG)
 
-nDCG đánh giá thứ hạng khi tài liệu có nhiều mức độ liên quan. Chỉ số này thưởng cho tài liệu có relevance cao xuất hiện ở vị trí đầu và giảm điểm của tài liệu xuất hiện càng sâu trong danh sách.
+nDCG evaluates ranking when documents have multiple relevance grades. This metric rewards placing high-relevance documents near the top and discounts documents appearing deeper in the list.
 
-Đầu tiên tính Discounted Cumulative Gain (DCG):
+First, compute Discounted Cumulative Gain (DCG):
 
 \[
 DCG@K = \sum_{i=1}^{K}
 \frac{2^{rel_i}-1}{\log_2(i+1)}
 \]
 
-Trong đó:
+Where:
 
-- \(rel_i\) là relevance grade của tài liệu ở vị trí i.
-- \(2^{rel_i}-1\) là gain, thể hiện mức lợi ích của tài liệu.
-- \(\log_2(i+1)\) là discount, làm giảm đóng góp của tài liệu ở vị trí thấp hơn.
+- \(rel_i\) is the relevance grade of the document at position i.
+- \(2^{rel_i}-1\) is the gain, representing the document's utility.
+- \(\log_2(i+1)\) is the discount, reducing the contribution of lower-ranked documents.
 
-Tiếp theo, sắp xếp các tài liệu theo relevance grade giảm dần để tính Ideal DCG (IDCG), tức DCG tối đa có thể đạt được với tập tài liệu liên quan đó:
+Next, sort the documents in descending order of relevance grade to compute Ideal DCG (IDCG), the maximum DCG achievable with that set of relevant documents:
 
 \[
 nDCG@K = \frac{DCG@K}{IDCG@K}
 \]
 
-Nếu IDCG bằng 0 vì không có tài liệu liên quan được gán nhãn, nDCG không xác định cho truy vấn đó. Cần loại khỏi phép tính trung bình hoặc xử lý theo chính sách đánh giá riêng.
+If IDCG is 0 because no relevant documents are labeled, nDCG is undefined for that query. Exclude it from the average or apply an explicit evaluation policy.
 
-Với quy ước gain trên, nDCG nằm trong khoảng 0 đến 1 khi thứ hạng được tính trên cùng tập qrels và chính sách nhãn. Giá trị càng gần 1 nghĩa là thứ hạng càng gần thứ tự lý tưởng.
+With the gain formula above, nDCG falls between 0 and 1 when evaluated over the same qrels and labeling policy. Values closer to 1 indicate rankings closer to the ideal order.
 
-## 7. Ví dụ tính cả bốn chỉ số
+## 7. Example computing all four metrics
 
-Giả sử một truy vấn có bốn tài liệu liên quan trong qrels:
+Suppose a query has four relevant documents in qrels:
 
 | Document | Relevance grade |
 |---|---:|
@@ -217,28 +217,28 @@ Giả sử một truy vấn có bốn tài liệu liên quan trong qrels:
 | doc-D | 1 |
 | doc-F | 1 |
 
-Hệ thống trả top 4:
+The system returns the top 4:
 
-| Vị trí | Document | Relevance grade |
+| Rank | Document | Relevance grade |
 |---:|---|---:|
 | 1 | doc-A | 3 |
 | 2 | doc-X | 0 |
 | 3 | doc-C | 2 |
 | 4 | doc-D | 1 |
 
-Với ngưỡng relevant lớn hơn 0:
+With a relevance threshold greater than 0:
 
 \[
 P@4 = \frac{3}{4} = 0.75
 \]
 
-Trong bốn tài liệu liên quan, hệ thống tìm được ba:
+Out of four relevant documents, the system retrieved three:
 
 \[
 R@4 = \frac{3}{4} = 0.75
 \]
 
-Tài liệu liên quan đầu tiên ở vị trí 1:
+The first relevant document is at rank 1:
 
 \[
 RR = \frac{1}{1} = 1
@@ -256,7 +256,7 @@ DCG@4 = (2^3-1) + \frac{0}{\log_2 3}
 DCG@4 \approx 7 + 0 + 1.5 + 0.4307 = 8.9307
 \]
 
-Thứ tự lý tưởng là doc-A, doc-C, doc-D, doc-F với grade 3, 2, 1, 1:
+The ideal ordering is doc-A, doc-C, doc-D, doc-F with grades 3, 2, 1, 1:
 
 \[
 IDCG@4 = (2^3-1) + \frac{2^2-1}{\log_2 3}
@@ -268,98 +268,98 @@ IDCG@4 = (2^3-1) + \frac{2^2-1}{\log_2 3}
 IDCG@4 \approx 7 + 1.8928 + 0.5 + 0.4307 = 9.8235
 \]
 
-Do đó:
+Therefore:
 
 \[
 nDCG@4 \approx \frac{8.9307}{9.8235} \approx 0.909
 \]
 
-Kết quả minh họa:
+Summary of illustrative results:
 
-| Metric | Giá trị | Diễn giải |
+| Metric | Value | Interpretation |
 |---|---:|---|
-| Precision@4 | 0.75 | Ba trong bốn vị trí đầu là liên quan |
-| Recall@4 | 0.75 | Tìm được ba trong bốn tài liệu liên quan |
-| RR | 1.00 | Tài liệu liên quan đầu tiên ở vị trí 1 |
-| nDCG@4 | 0.909 | Thứ hạng khá gần thứ tự lý tưởng nhưng có một vị trí nhiễu |
+| Precision@4 | 0.75 | Three of the top four slots are relevant |
+| Recall@4 | 0.75 | Retrieved three of four relevant documents |
+| RR | 1.00 | First relevant document is at rank 1 |
+| nDCG@4 | 0.909 | Ranking is close to ideal, with one noisy slot |
 
-Ví dụ cho thấy MRR đạt 1.0 nhưng nDCG vẫn thấp hơn 1 vì các tài liệu liên quan còn lại chưa được xếp theo thứ tự tốt nhất. Chỉ số đầu tiên không phản ánh chất lượng của toàn bộ danh sách.
+This example shows MRR reaching 1.0 while nDCG stays below 1 because the remaining relevant documents are not ordered optimally. The first-position metric alone does not reflect the quality of the entire list.
 
-## 8. So sánh ý nghĩa của bốn metric
+## 8. Comparing the meaning of the four metrics
 
-| Metric | Câu hỏi metric trả lời | Tập trung vào | Hạn chế chính |
+| Metric | Question answered | Focuses on | Main limitation |
 |---|---|---|---|
-| Precision@K | Trong top K có bao nhiêu kết quả đúng? | Độ sạch của danh sách đầu | Không phản ánh tài liệu liên quan bị bỏ sót ngoài top K |
-| Recall@K | Đã tìm được bao nhiêu trong tổng tài liệu liên quan? | Độ bao phủ | Phụ thuộc qrels đầy đủ |
-| MRR | Kết quả liên quan đầu tiên xuất hiện ở vị trí nào? | First useful result | Bỏ qua các kết quả liên quan phía sau |
-| nDCG@K | Các tài liệu có mức liên quan khác nhau được xếp tốt đến đâu? | Chất lượng thứ hạng toàn danh sách | Cần rubric relevance nhiều mức đáng tin cậy |
+| Precision@K | How many of the top K results are right? | Cleanliness of the top list | Ignores relevant documents missed beyond top K |
+| Recall@K | How many of all relevant documents were found? | Coverage | Depends on complete qrels |
+| MRR | Where does the first relevant result appear? | First useful result | Ignores relevant results appearing later |
+| nDCG@K | How well are documents of varying relevance ordered? | Full-list ranking quality | Requires a reliable graded relevance rubric |
 
-Chọn metric chính theo mục tiêu sản phẩm:
+Choose primary metrics based on product goals:
 
-- Nếu context window nhỏ và cần ít nhiễu, theo dõi Precision@K.
-- Nếu cần thu thập đủ bằng chứng từ nhiều tài liệu, theo dõi Recall@K.
-- Nếu người dùng cần một kết quả tốt đầu tiên, theo dõi MRR.
-- Nếu mức độ liên quan khác nhau và vị trí tài liệu quan trọng, theo dõi nDCG@K.
+- If the context window is small and noise must stay low, track Precision@K.
+- If gathering sufficient evidence across multiple documents matters, track Recall@K.
+- If users need one good result right away, track MRR.
+- If relevance varies by degree and rank order matters, track nDCG@K.
 
-Một dashboard retrieval nên hiển thị nhiều metric cạnh nhau thay vì gộp thành một điểm duy nhất. Nếu buộc phải có một mục tiêu tối ưu chính, hãy chọn theo rủi ro nghiệp vụ và giữ các metric còn lại làm guardrail.
+A retrieval dashboard should display multiple metrics side by side instead of collapsing them into a single score. If you must select one primary optimization target, base it on business risk and keep the remaining metrics as guardrails.
 
-## 9. Chọn K và ngưỡng relevance
+## 9. Choosing K and the relevance threshold
 
-K là số vị trí đầu được dùng để đánh giá. K nên phản ánh số tài liệu mà hệ thống thực sự sử dụng:
+K is the number of top positions evaluated. K should reflect how many documents the system actually consumes:
 
-- Search UI có thể quan tâm P@3 hoặc MRR@5.
-- RAG có thể cần Recall@10 hoặc nDCG@10 trước khi đưa context vào bước generation.
-- Candidate generation cho reranker có thể cần Recall@50 hoặc Recall@100.
+- Search UIs may care about P@3 or MRR@5.
+- RAG may require Recall@10 or nDCG@10 before passing context to generation.
+- Candidate generation for a reranker may require Recall@50 or Recall@100.
 
-Không chỉ báo cáo một K. Đo ở nhiều cutoff như 1, 3, 5, 10 và 20 để thấy chất lượng thay đổi theo độ sâu. Khi so sánh hai cấu hình, dùng cùng cutoff và cùng tập truy vấn.
+Do not report only one K. Measure across multiple cutoffs such as 1, 3, 5, 10, and 20 to observe how quality shifts with depth. When comparing two configurations, use the same cutoffs and the same query set.
 
-Với Precision và Recall nhị phân, phải xác định ngưỡng grade được xem là relevant. Ví dụ:
+For binary Precision and Recall, specify the grade threshold treated as relevant. For example:
 
-- grade lớn hơn 0: mọi tài liệu có ích đều được tính.
-- grade từ 2 trở lên: chỉ tài liệu có liên quan rõ ràng mới được tính.
-- grade bằng 3: chỉ tài liệu trả lời trực tiếp mới được tính.
+- grade greater than 0: every helpful document counts.
+- grade 2 or higher: only clearly relevant documents count.
+- grade equal to 3: only directly answering documents count.
 
-Ngưỡng thay đổi sẽ làm P@K và Recall@K thay đổi. Lưu ngưỡng trong cấu hình đánh giá và không thay giữa các lần benchmark mà không ghi nhận.
+Changing the threshold changes P@K and Recall@K. Store the threshold in evaluation configuration and never alter it between benchmark runs without documenting it.
 
-## 10. Macro-average và cách tổng hợp qua nhiều truy vấn
+## 10. Macro-average and aggregating across queries
 
-Thông thường, metric được tính riêng cho từng truy vấn rồi lấy trung bình:
+Typically, metrics are computed per query and then averaged:
 
 \[
 MacroMetric = \frac{1}{|Q|}\sum_{q \in Q} Metric(q)
 \]
 
-Macro-average cho mỗi truy vấn trọng số như nhau. Điều này phù hợp khi muốn đo chất lượng trải nghiệm trên các câu hỏi khác nhau, kể cả truy vấn có ít hoặc nhiều tài liệu liên quan.
+Macro-averaging gives each query equal weight. This fits when measuring experience quality across diverse questions, regardless of whether a query has few or many relevant documents.
 
-Với Precision và Recall, có thể tính micro-average bằng cách cộng số hit và mẫu số trên toàn bộ truy vấn rồi chia. Micro-average khiến truy vấn có nhiều tài liệu liên quan hoặc nhiều vị trí được đánh giá có trọng số lớn hơn. Hai cách trả lời câu hỏi khác nhau; báo cáo phải ghi rõ dùng macro hay micro.
+For Precision and Recall, micro-averaging can be computed by summing hits and denominators across all queries before dividing. Micro-averaging gives heavier weight to queries with more relevant documents or more evaluated slots. The two methods answer different questions; reports must state whether macro or micro is used.
 
-MRR và nDCG thường được tính trung bình theo truy vấn. Không cộng trực tiếp các RR hoặc nDCG của toàn bộ tài liệu rồi chia theo số tài liệu.
+MRR and nDCG are normally averaged per query. Do not sum RR or nDCG across documents and divide by document count.
 
-Nên báo cáo thêm:
+Also report:
 
-- Số truy vấn được đánh giá.
-- Số truy vấn bị loại vì không có qrels hợp lệ.
-- Số truy vấn không tìm thấy tài liệu liên quan.
-- Phân phối metric theo nhóm câu hỏi.
-- Khoảng tin cậy hoặc độ biến động khi tập truy vấn đủ lớn.
+- Number of evaluated queries.
+- Number of queries excluded due to missing valid qrels.
+- Number of queries returning zero relevant documents.
+- Metric distribution across question groups.
+- Confidence intervals or variance when the query set is large enough.
 
-## 11. Chú ý về tài liệu, chunk và ID trùng
+## 11. Handling documents, chunks, and duplicate IDs
 
-Trong RAG, VectorStore thường trả về chunk, nhưng qrels đôi khi được gán ở cấp tài liệu. Hai cấp này không thể thay thế nhau một cách tùy tiện.
+In RAG, `VectorStore` usually returns chunks, whereas qrels are sometimes labeled at the document level. These two levels cannot be interchanged arbitrarily.
 
-Ví dụ một tài liệu có 10 chunk. Nếu top 5 chứa năm chunk từ cùng một tài liệu, metric ở cấp chunk có thể tính năm hit trong khi người dùng chỉ nhận được một nguồn duy nhất. Cần quyết định đánh giá ở cấp nào:
+Suppose a document has 10 chunks. If the top 5 contains five chunks from that same document, chunk-level metrics may count five hits even though the user receives only one unique source. Decide which granularity to evaluate:
 
-- **Chunk-level:** mỗi chunk là một kết quả riêng; phù hợp khi LLM tiêu thụ trực tiếp các chunk.
-- **Document-level:** gom chunk theo sourceId/documentId và chỉ tính một tài liệu; phù hợp khi giao diện hoặc nghiệp vụ quan tâm nguồn.
-- **Passage-level:** đánh giá đoạn bằng chứng cụ thể, có thể khác ranh giới chunk hiện tại.
+- **Chunk-level:** each chunk is an independent result; suitable when the LLM consumes chunks directly.
+- **Document-level:** group chunks by `sourceId`/`documentId` and count each document once; suitable when the UI or business cares about sources.
+- **Passage-level:** evaluate concrete evidence passages, which may differ from current chunk boundaries.
 
-Nếu mục tiêu là đo tài liệu nguồn, hãy deduplicate theo documentId trước khi tính metric. Nếu mục tiêu là đo chất lượng chunk context, giữ chunk riêng và gán nhãn ở cấp chunk hoặc passage.
+If the goal is to measure source documents, deduplicate by `documentId` before computing metrics. If the goal is to measure chunk context quality, keep chunks separate and label at the chunk or passage level.
 
-Không để nhiều chunk gần như giống nhau của cùng một nguồn chiếm toàn bộ topK mà không nhận biết. Có thể theo dõi thêm tỷ lệ nguồn duy nhất trong topK hoặc diversity, nhưng không dùng chỉ số này thay thế Precision/Recall.
+Do not allow near-identical chunks from a single source to occupy the entire topK unnoticed. You can also track unique source ratio in topK or diversity, though not as a substitute for Precision/Recall.
 
-## 12. Đánh giá retrieval trong Spring AI
+## 12. Evaluating retrieval in Spring AI
 
-Spring AI cung cấp abstraction VectorStore để thực hiện similarity search. Có thể dùng SearchRequest để cố định query, topK, filter expression và các tham số tìm kiếm được backend hỗ trợ:
+Spring AI provides the `VectorStore` abstraction for running similarity search. Use `SearchRequest` to fix query, `topK`, filter expressions, and backend-supported search parameters:
 
 ~~~java
 import java.util.List;
@@ -387,13 +387,13 @@ public class RetrievalRunner {
 }
 ~~~
 
-Một evaluator bên ngoài nhận queryId, danh sách Document đã xếp hạng và qrels tương ứng, sau đó tính các metric. Giữ retrieval và metric calculation tách biệt để có thể so sánh nhiều VectorStore hoặc cấu hình mà không thay đổi cách tính.
+An external evaluator takes `queryId`, the ranked list of `Document`s, and the corresponding qrels, then computes the metrics. Keep retrieval and metric calculation decoupled so you can compare multiple `VectorStore` implementations or configurations without changing the scoring logic.
 
-Nếu truy vấn có metadata filter, cần đưa đúng filter vào SearchRequest và lưu điều kiện đó trong bộ dữ liệu đánh giá. Không đánh giá một truy vấn trong phạm vi tenant A bằng kết quả không filter hoặc filter tenant khác.
+If a query requires a metadata filter, supply that exact filter in `SearchRequest` and persist that condition in the evaluation dataset. Never evaluate a tenant-A-scoped query using unfiltered results or another tenant's filter.
 
-## 13. Ví dụ Java tính Precision@K, Recall@K, MRR và nDCG
+## 13. Java example computing Precision@K, Recall@K, MRR, and nDCG
 
-Đoạn mã sau minh họa evaluator độc lập với backend. Danh sách rankedIds phải phản ánh đúng thứ tự kết quả sau khi áp dụng chính sách deduplication đã chọn. Map relevance chứa grade cho từng tài liệu được đánh giá:
+The following code illustrates a backend-independent evaluator. `rankedIds` must reflect the exact ranking order after applying the chosen deduplication policy. The `relevanceById` map holds the grade for each judged document:
 
 ~~~java
 import java.util.ArrayList;
@@ -512,13 +512,13 @@ public final class RetrievalMetrics {
 }
 ~~~
 
-Evaluator này dùng grade lớn hơn 0 làm relevant cho Precision/Recall nhị phân và dùng grade nguyên cho nDCG. Cần kiểm tra dữ liệu qrels trước khi tính: grade không âm, ID không rỗng, mỗi tài liệu có một nhãn thống nhất cho một query và danh sách kết quả đã được xử lý duplicate theo đúng granularity.
+This evaluator uses grades greater than 0 as relevant for binary Precision/Recall and integer grades for nDCG. Validate qrels data before computing: grades must be non-negative, IDs non-empty, each document must have one consistent label per query, and result lists must be deduplicated at the appropriate granularity.
 
-Trong ví dụ, tài liệu không có trong map relevance được xem như grade 0. Điều đó chỉ hợp lý khi qrels đã đánh giá đủ candidate hoặc chính sách benchmark quy định tài liệu unjudged được xem là không liên quan. Nếu candidate pool chưa đầy đủ, hãy bổ sung đánh giá thay vì mặc định mọi tài liệu chưa có nhãn đều sai.
+In this example, documents absent from the relevance map receive grade 0. That is valid only when qrels have judged enough candidates or the benchmark policy treats unjudged documents as non-relevant. If the candidate pool is incomplete, add judgments instead of assuming every unlabeled document is wrong.
 
-## 14. Tính trung bình metric qua tập truy vấn
+## 14. Averaging metrics across a query set
 
-Sau khi tính metric cho từng query, lấy trung bình các giá trị hợp lệ:
+After computing metrics per query, average the valid values:
 
 ~~~java
 import java.util.List;
@@ -545,131 +545,131 @@ public final class MetricAggregation {
 }
 ~~~
 
-Trong ứng dụng thực tế, nên lưu metric từng query cùng queryId và cấu hình benchmark. Khi một truy vấn không có qrels liên quan, Recall và nDCG có thể không xác định; không đưa giá trị NaN vào phép trung bình. Ghi rõ số query bị bỏ qua và lý do.
+In production systems, store per-query metrics alongside `queryId` and benchmark configuration. When a query has no relevant qrels, Recall and nDCG may be undefined; never feed `NaN` values into averages. Record the number of skipped queries and the reasons.
 
-Không chỉ lưu số trung bình. Phân phối theo truy vấn giúp phát hiện một nhóm câu hỏi có chất lượng thấp bị che khuất bởi các nhóm dễ. Có thể báo cáo median, percentile hoặc tỷ lệ truy vấn đạt ngưỡng mục tiêu bên cạnh macro-average.
+Do not store only averages. Per-query distributions expose low-performing question groups masked by easier ones. You can report medians, percentiles, or the percentage of queries meeting a target threshold alongside the macro-average.
 
-## 15. Đánh giá trước và sau reranking
+## 15. Evaluating before and after reranking
 
-Nếu pipeline có reranker, đo chất lượng ở hai điểm:
+If the pipeline includes a reranker, measure quality at two points:
 
-1. Candidate retrieval từ VectorStore.
-2. Danh sách sau reranking và trước khi đưa vào context.
+1. Candidate retrieval from `VectorStore`.
+2. The list after reranking and before entering the context.
 
-Candidate retrieval cần Recall@K đủ cao để không bỏ sót tài liệu cần thiết. Reranker có thể cải thiện Precision@K và nDCG@K bằng cách đưa tài liệu phù hợp lên đầu, nhưng không thể xếp hạng một tài liệu chưa được candidate retrieval tìm thấy.
+Candidate retrieval needs high enough Recall@K so required documents are not omitted. A reranker can improve Precision@K and nDCG@K by lifting fitting documents to the top, but it cannot rank a document that candidate retrieval never found.
 
-Ví dụ:
+Example:
 
-| Giai đoạn | Recall@20 | nDCG@5 | Vai trò |
+| Stage | Recall@20 | nDCG@5 | Role |
 |---|---:|---:|---|
-| Vector retrieval | 0.92 | 0.68 | Thu thập candidate đủ rộng |
-| Sau reranking | 0.90 | 0.84 | Cải thiện thứ tự kết quả đầu |
+| Vector retrieval | 0.92 | 0.68 | Gather broad enough candidates |
+| After reranking | 0.90 | 0.84 | Improve top-rank ordering |
 
-Recall có thể giảm nhẹ nếu bước sau cắt danh sách từ 20 xuống 5. Điều cần kiểm tra là tài liệu thiết yếu có còn trong context cuối không và chất lượng xếp hạng đầu có cải thiện theo mục tiêu hay không. Không so sánh hai giai đoạn nếu cutoff và tập qrels khác nhau mà không ghi rõ.
+Recall may drop slightly if the downstream step truncates the list from 20 down to 5. What matters is whether essential documents remain in the final context and whether top-rank ordering improves toward the goal. Do not compare two stages across different cutoffs or qrels sets without explicitly noting it.
 
-## 16. Đánh giá theo nhóm truy vấn
+## 16. Evaluating by query group
 
-Metric trung bình toàn bộ có thể che giấu điểm yếu theo ngôn ngữ, loại tài liệu hoặc kiểu câu hỏi. Nên phân nhóm:
+Overall averages can hide weaknesses by language, document type, or question style. Segment by:
 
-- Truy vấn ngắn và truy vấn dài.
-- Tiếng Việt có dấu, không dấu hoặc truy vấn đa ngôn ngữ.
-- Câu hỏi tìm định nghĩa, tìm quy trình, tìm con số hoặc tìm điều kiện.
-- Truy vấn có tên riêng, mã sản phẩm hoặc thuật ngữ chuyên ngành.
-- Truy vấn cần một tài liệu và truy vấn cần tổng hợp nhiều tài liệu.
-- Truy vấn có metadata filter và truy vấn không filter.
-- Tenant, quyền truy cập hoặc collection khác nhau.
+- Short queries vs. long queries.
+- Diacritic Vietnamese, unaccented Vietnamese, or multilingual queries.
+- Definition, procedural, numeric, or conditional questions.
+- Queries with proper nouns, product codes, or domain terminology.
+- Single-document queries vs. multi-document synthesis queries.
+- Queries with metadata filters vs. unfiltered queries.
+- Different tenants, access scopes, or collections.
 
-Ví dụ bảng phân tích:
+Example breakdown table:
 
-| Nhóm truy vấn | Precision@5 | Recall@10 | MRR | nDCG@10 |
+| Query group | Precision@5 | Recall@10 | MRR | nDCG@10 |
 |---|---:|---:|---:|---:|
-| Định nghĩa | 0.88 | 0.91 | 0.92 | 0.90 |
-| Quy trình | 0.76 | 0.84 | 0.81 | 0.79 |
-| Tìm con số/thời hạn | 0.69 | 0.72 | 0.74 | 0.70 |
-| Thuật ngữ chuyên ngành | 0.71 | 0.80 | 0.77 | 0.75 |
+| Definitions | 0.88 | 0.91 | 0.92 | 0.90 |
+| Procedures | 0.76 | 0.84 | 0.81 | 0.79 |
+| Numbers/deadlines | 0.69 | 0.72 | 0.74 | 0.70 |
+| Domain terminology | 0.71 | 0.80 | 0.77 | 0.75 |
 
-Các giá trị trên chỉ minh họa cách trình bày. Nếu nhóm truy vấn có ít mẫu, metric dao động mạnh; cần báo cáo số lượng query trong từng nhóm và tránh kết luận từ vài ví dụ.
+These values illustrate reporting format only. When a query group has few samples, metrics fluctuate widely; report the query count in each group and avoid drawing conclusions from just a few examples.
 
-## 17. So sánh cấu hình retrieval một cách công bằng
+## 17. Comparing retrieval configurations fairly
 
-Khi thay embedding model, chunk size, overlap, distance metric, filter hoặc topK, cần giữ các yếu tố khác ổn định để biết thay đổi nào tạo ra khác biệt.
+When changing embedding model, chunk size, overlap, distance metric, filter, or `topK`, hold other factors constant so you know which change made the difference.
 
-Một benchmark có thể ghi:
+A benchmark can record:
 
-| Thành phần | Thông tin cần cố định hoặc lưu phiên bản |
+| Component | Information to fix or version |
 |---|---|
-| Corpus | Snapshot hoặc corpusVersion |
-| Parser | Tên và parserVersion |
-| Chunking | Kích thước, overlap và chunkerVersion |
+| Corpus | Snapshot or `corpusVersion` |
+| Parser | Name and `parserVersion` |
+| Chunking | Size, overlap, and `chunkerVersion` |
 | Embedding | Provider, model, version, dimensions |
-| VectorStore | Backend, index name, metric và index algorithm |
-| SearchRequest | topK, threshold, filter và tham số tìm kiếm |
-| Reranker | Model và cấu hình nếu có |
-| Qrels | Phiên bản nhãn và rubric |
-| Evaluator | Công thức, cutoff và chính sách unjudged |
+| VectorStore | Backend, index name, metric, and index algorithm |
+| SearchRequest | `topK`, threshold, filter, and search parameters |
+| Reranker | Model and configuration, if present |
+| Qrels | Label version and rubric |
+| Evaluator | Formulas, cutoffs, and unjudged policy |
 
-Chạy cùng một tập query trên các cấu hình và dùng cùng qrels. Nếu corpus hoặc qrels thay đổi, đó là một benchmark mới hoặc cần đánh giá lại toàn bộ cấu hình cũ trên snapshot mới.
+Run the exact same query set across configurations using the same qrels. If the corpus or qrels change, treat it as a new benchmark or re-evaluate all previous configurations on the new snapshot.
 
-## 18. Những sai lầm thường gặp khi đọc metric
+## 18. Common mistakes when interpreting metrics
 
-| Sai lầm | Vì sao sai | Cách khắc phục |
+| Mistake | Why it is wrong | How to fix |
 |---|---|---|
-| Chỉ báo cáo Precision@K | Không thấy tài liệu liên quan bị bỏ sót | Báo cáo thêm Recall@K |
-| Chỉ báo cáo MRR | Chỉ đo kết quả liên quan đầu tiên | Bổ sung nDCG hoặc Recall |
-| Dùng nDCG nhưng không có rubric grade | Điểm relevance thiếu nhất quán | Chuẩn hóa hướng dẫn gán nhãn |
-| Qrels chỉ chứa kết quả của hệ thống hiện tại | Candidate pool thiên lệch | Lấy ứng viên từ nhiều phương pháp |
-| Không cố định cutoff K | Kết quả không thể so sánh trực tiếp | Ghi rõ K trong từng metric |
-| Không nói cách tính khi trả ít hơn K | Precision có thể khác quy ước | Công bố mẫu số được dùng |
-| Trộn chunk và document ID | Một nguồn có thể được tính nhiều lần | Chọn granularity và deduplicate nhất quán |
-| Xem tài liệu unjudged là chắc chắn irrelevant | Qrels thiếu có thể làm sai metric | Mở rộng pool và ghi chính sách unjudged |
-| Gộp mọi query thành một điểm | Nhóm truy vấn khó bị che khuất | Báo cáo metric theo nhóm |
-| So sánh trên corpus khác nhau | Thay đổi dữ liệu làm thay đổi qrels | Cố định corpus snapshot |
-| Xem kết quả rỗng là retrieval failure | Có thể không có tài liệu phù hợp | Tách no-result khỏi lỗi kỹ thuật |
+| Reporting only Precision@K | Misses omitted relevant documents | Also report Recall@K |
+| Reporting only MRR | Measures only the first relevant result | Supplement with nDCG or Recall |
+| Using nDCG without a graded rubric | Relevance scores lack consistency | Standardize labeling guidelines |
+| Qrels only contain current system outputs | Biased candidate pool | Pool candidates from multiple methods |
+| Not fixing cutoff K | Results cannot be compared directly | Specify K for every metric |
+| Not stating behavior when fewer than K returned | Precision may follow different conventions | Publish the denominator used |
+| Mixing chunk and document IDs | A single source can be counted multiple times | Choose granularity and deduplicate consistently |
+| Assuming unjudged documents are definitely irrelevant | Incomplete qrels distort metrics | Expand pool and document unjudged policy |
+| Collapsing all queries into one score | Weak query groups get masked | Report metrics per group |
+| Comparing across different corpora | Data changes alter qrels | Freeze the corpus snapshot |
+| Treating empty results as retrieval failure | No matching document may exist | Separate no-result cases from technical errors |
 
-## 19. Quy trình đánh giá chất lượng retrieval
+## 19. Retrieval quality evaluation workflow
 
 ~~~mermaid
 flowchart TD
-    A["Xác định mục tiêu retrieval"] --> B["Tạo tập query đại diện"]
-    B --> C["Thu thập candidate từ nhiều phương pháp"]
-    C --> D["Gán relevance grade và rà soát qrels"]
-    D --> E["Cố định corpus và cấu hình"]
-    E --> F["Chạy VectorStore similarity search"]
-    F --> G["Lưu danh sách ID theo thứ hạng"]
-    G --> H["Tính Precision@K, Recall@K, MRR, nDCG"]
-    H --> I["Phân tích theo nhóm truy vấn"]
-    I --> J["So sánh baseline và cấu hình mới"]
-    J --> K{"Đạt mục tiêu và guardrail?"}
-    K -->|Có| L["Lưu benchmark và cấu hình"]
-    K -->|Không| M["Điều chỉnh embedding, chunking, filter hoặc reranking"]
+    A["Define retrieval goals"] --> B["Build representative query set"]
+    B --> C["Pool candidates from multiple methods"]
+    C --> D["Assign relevance grades and review qrels"]
+    D --> E["Freeze corpus and configuration"]
+    E --> F["Run VectorStore similarity search"]
+    F --> G["Record ranked ID list"]
+    G --> H["Compute Precision@K, Recall@K, MRR, nDCG"]
+    H --> I["Analyze by query group"]
+    I --> J["Compare baseline and candidate config"]
+    J --> K{"Meets targets and guardrails?"}
+    K -->|Yes| L["Save benchmark and configuration"]
+    K -->|No| M["Tune embedding, chunking, filter, or reranking"]
     M --> E
 ~~~
 
-Các bước thực hiện:
+Execution steps:
 
-1. Chọn mục tiêu sản phẩm và metric chính.
-2. Tạo query set có đại diện cho người dùng, ngôn ngữ và nghiệp vụ.
-3. Xây dựng qrels có nhãn nhị phân hoặc nhiều mức.
-4. Cố định corpus, model, chunker, index và SearchRequest.
-5. Chạy retrieval và lưu ranked document IDs.
-6. Tính các metric tại nhiều cutoff.
-7. Phân tích kết quả tổng thể và theo nhóm.
-8. Điều chỉnh từng thành phần, sau đó chạy lại cùng benchmark.
-9. Lưu kết quả, phiên bản cấu hình và quyết định triển khai.
+1. Choose product goals and primary metrics.
+2. Create a query set representative of users, languages, and business domains.
+3. Build qrels with binary or graded labels.
+4. Freeze corpus, model, chunker, index, and `SearchRequest`.
+5. Run retrieval and store ranked document IDs.
+6. Compute metrics at multiple cutoffs.
+7. Analyze results overall and by group.
+8. Tune one component at a time, then rerun the same benchmark.
+9. Archive results, configuration versions, and deployment decisions.
 
-## 20. Nguyên tắc áp dụng
+## 20. Application principles
 
-Khi đo Precision@K, Recall@K, MRR và nDCG, hãy nhớ:
+When measuring Precision@K, Recall@K, MRR, and nDCG, keep these principles in mind:
 
-1. Cần có query set và qrels đáng tin cậy trước khi tính metric.
-2. Precision@K đo độ chính xác của danh sách đầu; Recall@K đo độ bao phủ tài liệu liên quan.
-3. MRR tập trung vào kết quả liên quan đầu tiên.
-4. nDCG đánh giá toàn bộ thứ hạng với nhiều mức relevance.
-5. Công bố cutoff K, ngưỡng relevant và chính sách tài liệu unjudged.
-6. Chọn granularity chunk/document nhất quán và xử lý duplicate đúng mục tiêu.
-7. Tính metric theo từng query rồi tổng hợp; ghi rõ macro hoặc micro.
-8. Đánh giá riêng candidate retrieval và reranking nếu pipeline có nhiều tầng.
-9. Phân tích theo nhóm truy vấn để tìm điểm yếu bị trung bình che khuất.
-10. Cố định corpus, embedding model, chunker, index và qrels khi so sánh cấu hình.
+1. Have a reliable query set and qrels before computing metrics.
+2. Precision@K measures top-list accuracy; Recall@K measures coverage of relevant documents.
+3. MRR focuses on the first relevant result.
+4. nDCG evaluates the full ranking across graded relevance levels.
+5. State cutoff K, relevance threshold, and unjudged document policy explicitly.
+6. Choose consistent chunk/document granularity and handle duplicates appropriately.
+7. Compute metrics per query before aggregating; specify macro or micro averaging.
+8. Evaluate candidate retrieval and reranking separately in multi-stage pipelines.
+9. Break down metrics by query group to uncover weaknesses hidden by averages.
+10. Hold corpus, embedding model, chunker, index, and qrels constant when comparing configurations.
 
-Spring AI cung cấp VectorStore và SearchRequest để lấy danh sách Document theo thứ hạng. Qrels và evaluator bổ sung lớp đo lường bên ngoài, cho phép biến kết quả retrieval thành các chỉ số có thể so sánh qua thời gian. Khi dùng đúng mục tiêu và đọc đồng thời cả Precision@K, Recall@K, MRR và nDCG, đội phát triển có thể xác định hệ thống đang thiếu độ chính xác, bỏ sót bằng chứng hay xếp hạng chưa tốt để chọn hướng cải thiện phù hợp.
+Spring AI provides `VectorStore` and `SearchRequest` to retrieve ranked `Document` lists. Qrels and evaluators add an external measurement layer that turns retrieval outputs into metrics comparable over time. Used together with clear objectives and read side by side—Precision@K, Recall@K, MRR, and nDCG—they let development teams diagnose whether the system lacks precision, misses evidence, or ranks poorly, and pick the right improvements.

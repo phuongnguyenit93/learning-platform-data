@@ -1,132 +1,132 @@
-# Sampling probability và tỷ lệ thu thập
+# Sampling Probability and Collection Rate
 
-Trong ứng dụng Spring Boot, một request có thể tạo nhiều span: HTTP server span, module entry span của `orders`, span của `payments` và các span gọi database hoặc dịch vụ bên ngoài. Khi lưu mọi trace ở lưu lượng lớn, chi phí truyền, lưu trữ và truy vấn tăng nhanh. **Sampling** quyết định trace nào được giữ lại để xuất tới hệ thống tracing; **sampling probability** là xác suất/tỷ lệ mục tiêu của một bộ lấy mẫu xác suất.
+In a Spring Boot application, a single request can create multiple spans: an HTTP server span, a module entry span for `orders`, a span for `payments`, and spans for database or external service calls. Storing every trace at high traffic rapidly increases transmission, storage, and query costs. **Sampling** determines which traces are retained for export to the tracing system; **sampling probability** is the target probability/rate of a probabilistic sampler.
 
-Với Spring Boot, thuộc tính thường dùng là `management.tracing.sampling.probability`. Giá trị mặc định được tài liệu Spring Boot mô tả là **0.1 (10%)**. Nếu đặt `1.0`, các trace gốc đủ điều kiện được sampler chọn toàn bộ; nếu đặt `0.0`, sampler tỷ lệ không chọn trace gốc nào. Tuy nhiên, số trace thu được trong một cửa sổ quan sát **không nhất thiết bằng chính xác tỷ lệ cấu hình**, và quyết định của trace cha trong hệ thống phân tán có thể ảnh hưởng các span con.
+In Spring Boot, the commonly used property is `management.tracing.sampling.probability`. The default value described in Spring Boot documentation is **0.1 (10%)**. Setting `1.0` selects all eligible root traces via the sampler; setting `0.0` causes the ratio sampler to select no root traces. However, the number of traces collected within an observation window **does not necessarily equal the exact configured ratio**, and a parent trace's decision in a distributed system can affect child spans.
 
-Bài thuộc chương **Sampling**, trong mô-đun **SPRING_MODULITH_DOCUMENTATION_OBSERVABILITY**. Mục tiêu của mô-đun là dùng Spring Modulith để sinh tài liệu ranh giới application module và quan sát tương tác trong Spring Boot qua module graph, Actuator, event metrics, tracing và context propagation. Bài này giải thích xác suất sampling, cách tính tỷ lệ thu thập, các sampler của OpenTelemetry và cách lựa chọn chính sách phù hợp.
+This lesson belongs to the **Sampling** chapter in the **SPRING_MODULITH_DOCUMENTATION_OBSERVABILITY** module. The module's goal is to use Spring Modulith to generate application module boundary documentation and observe interactions in Spring Boot via module graphs, Actuator, event metrics, tracing, and context propagation. This lesson explains sampling probability, how to calculate collection rates, OpenTelemetry samplers, and how to choose an appropriate policy.
 
-> Ví dụ cấu hình chính dùng Spring Boot 4.2 và Spring Modulith 2.2 tương thích. Các thuộc tính tracing cơ bản cũng xuất hiện ở các nhánh Boot trước đó, nhưng danh sách sampler và tên starter phụ thuộc phiên bản. Đối chiếu tài liệu của BOM thực tế trước khi áp dụng.
+> Main configuration examples use Spring Boot 4.2 and compatible Spring Modulith 2.2. Basic tracing properties also appear in earlier Boot branches, though sampler lists and starter names depend on version. Check the documentation for your actual BOM before applying.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích sampling, sampling probability, sampled trace và tỷ lệ thu thập thực tế.
-2. Tính số trace kỳ vọng từ lưu lượng request và xác suất sampling.
-3. Hiểu vì sao 10% sampling không có nghĩa cứ 10 request thì giữ đúng một trace.
-4. Phân biệt head sampling và tail sampling.
-5. Đọc hành vi của `parent-based-trace-id-ratio` và các sampler OpenTelemetry được Spring Boot hỗ trợ.
-6. Cấu hình sampling probability trong `application.yml`.
-7. Giải thích ảnh hưởng của sampled flag từ trace cha tới các service/module con.
-8. Phân biệt sampling của tracing với metrics, logging, module graph và event publication registry.
-9. Chọn sampling strategy phù hợp cho local development, staging và production.
-10. Chẩn đoán trace thiếu, trace không đầy đủ hoặc tỷ lệ thu thập khác kỳ vọng.
+1. Explain sampling, sampling probability, sampled traces, and actual collection rates.
+2. Calculate expected trace counts from request traffic and sampling probability.
+3. Understand why 10% sampling does not mean keeping exactly 1 trace out of every 10 requests.
+4. Distinguish head sampling and tail sampling.
+5. Interpret the behavior of `parent-based-trace-id-ratio` and OpenTelemetry samplers supported by Spring Boot.
+6. Configure sampling probability in `application.yml`.
+7. Explain the effect of the parent trace's sampled flag on downstream services and modules.
+8. Distinguish tracing sampling from metrics, logging, the module graph, and the event publication registry.
+9. Choose a suitable sampling strategy for local development, staging, and production.
+10. Diagnose missing traces, incomplete traces, or unexpected collection rates.
 
-## 2. Sampling là gì?
+## 2. What is Sampling?
 
-**Sampling** là chọn một phần trace/span để ghi nhận và gửi tới backend tracing. Khi lưu lượng tăng, sampling giúp giảm:
+**Sampling** is selecting a subset of traces/spans to record and send to the tracing backend. As traffic grows, sampling helps reduce:
 
-- Số lượng spans được xuất.
-- Băng thông từ ứng dụng tới collector/backend.
-- Dung lượng lưu trữ và chi phí ingest.
-- Tải truy vấn và hiển thị trong Jaeger, Zipkin, Tempo hoặc hệ thống tương đương.
+- The number of exported spans.
+- Bandwidth from the application to the collector/backend.
+- Storage capacity and ingest costs.
+- Query and rendering load in Jaeger, Zipkin, Tempo, or equivalent systems.
 
-Một trace có thể chứa nhiều span. Với sampler **parent-based**, quyết định thường được đưa ra ở root span rồi được các span con tuân theo, nhờ đó trace được giữ nhất quán hơn giữa các service.
+A trace can contain many spans. With a **parent-based** sampler, the decision is usually made at the root span and followed by child spans, keeping traces more consistent across services.
 
 ~~~mermaid
 flowchart TD
-    R["Request mới / root span"] --> S{"Sampling decision"}
-    S -->|"sampled"| K["Ghi nhận spans"]
-    S -->|"not sampled"| D["Không xuất trace spans"]
+    R["New request / root span"] --> S{"Sampling decision"}
+    S -->|"sampled"| K["Record spans"]
+    S -->|"not sampled"| D["Do not export trace spans"]
     K --> E["Exporter / Collector"]
     E --> B["Trace backend"]
-    D -. "Context có thể vẫn được truyền<br/>với sampled flag = 0" .-> C["Service downstream"]
+    D -. "Context may still be propagated<br/>with sampled flag = 0" .-> C["Downstream service"]
 ~~~
 
-Việc **không xuất span** không nhất thiết có nghĩa trace ID bị xóa khỏi context; trace context vẫn có thể được truyền để downstream biết parent và trạng thái sampled.
+**Not exporting spans** does not necessarily mean the trace ID is stripped from context; trace context can still be propagated so downstream services know the parent and sampled state.
 
-### 2.1. Sampling không phải context propagation
+### 2.1. Sampling is Not Context Propagation
 
-| Cơ chế | Câu hỏi | Tác động |
+| Mechanism | Question | Impact |
 | --- | --- | --- |
-| **Sampling** | Có ghi và xuất trace này không? | Quyết định giữ/bỏ dữ liệu span |
-| **Context propagation** | Hoạt động tiếp theo có biết trace/span cha không? | Truyền trace ID, parent context và sampled flag qua thread/service |
-| **Instrumentation** | Operation nào được tạo span? | Xác định các HTTP, database, module entry hoặc custom operations được quan sát |
-| **Exporter** | Dữ liệu đã ghi được gửi tới đâu? | Chuyển spans đến collector/backend |
+| **Sampling** | Should this trace be recorded and exported? | Decides whether to keep or drop span data |
+| **Context propagation** | Does the next operation know the parent trace/span? | Passes trace ID, parent context, and sampled flag across threads/services |
+| **Instrumentation** | Which operations create spans? | Determines which HTTP, database, module entry, or custom operations are observed |
+| **Exporter** | Where is recorded data sent? | Ships spans to the collector/backend |
 
-Vì thế, có thể **truyền trace context nhưng không xuất span** khi trace không được sampling. Ngược lại, nếu instrumentation hoặc exporter không hoạt động, đặt probability 1.0 cũng không tự tạo trace.
+Thus, it is possible to **propagate trace context without exporting spans** when a trace is not sampled. Conversely, if instrumentation or the exporter is not working, setting probability to 1.0 will not produce traces on its own.
 
-## 3. Sampling probability có nghĩa gì?
+## 3. What Does Sampling Probability Mean?
 
-Trong cấu hình xác suất đơn giản, probability `p` nằm trong khoảng:
+In simple probabilistic configuration, probability `p` lies in the range:
 
 \[
 0 \leq p \leq 1
 \]
 
-| Giá trị | Diễn giải |
+| Value | Interpretation |
 | ---: | --- |
-| `0.0` | Xác suất chọn trace gốc bằng 0% |
-| `0.01` | Mục tiêu khoảng 1% trace gốc |
-| `0.05` | Mục tiêu khoảng 5% |
-| `0.1` | Mục tiêu khoảng 10%; mặc định Spring Boot được tài liệu hóa |
-| `0.25` | Mục tiêu khoảng 25% |
-| `0.5` | Mục tiêu khoảng 50% |
-| `1.0` | Chọn 100% trace gốc đủ điều kiện theo sampler |
+| `0.0` | 0% probability of selecting root traces |
+| `0.01` | Target roughly 1% of root traces |
+| `0.05` | Target roughly 5% |
+| `0.1` | Target roughly 10%; documented Spring Boot default |
+| `0.25` | Target roughly 25% |
+| `0.5` | Target roughly 50% |
+| `1.0` | Select 100% of eligible root traces according to the sampler |
 
-**Probability là tham số của sampler, không phải cam kết số lượng chính xác trên từng phút.** Nếu 100 request đến trong một cửa sổ nhỏ với p = 0.1, ta không thể đảm bảo chính xác 10 trace sẽ xuất hiện.
+**Probability is a sampler parameter, not an exact per-minute count guarantee.** If 100 requests arrive within a short window with p = 0.1, you cannot guarantee that exactly 10 traces will appear.
 
-### 3.1. Số trace kỳ vọng
+### 3.1. Expected Trace Count
 
-Nếu có `N` trace gốc độc lập và cùng xác suất sampling `p`, số trace được giữ kỳ vọng là:
+If there are `N` independent root traces each with sampling probability `p`, the expected number of retained traces is:
 
 \[
 E[X] = N \times p
 \]
 
-| Trace gốc trong kỳ | Probability | Số trace kỳ vọng |
+| Root traces in period | Probability | Expected trace count |
 | ---: | ---: | ---: |
-| 1.000 | 0.1 | 100 |
-| 10.000 | 0.1 | 1.000 |
-| 50.000 | 0.05 | 2.500 |
-| 100.000 | 0.01 | 1.000 |
-| 20.000 | 0.5 | 10.000 |
+| 1,000 | 0.1 | 100 |
+| 10,000 | 0.1 | 1,000 |
+| 50,000 | 0.05 | 2,500 |
+| 100,000 | 0.01 | 1,000 |
+| 20,000 | 0.5 | 10,000 |
 
-Đây là **giá trị kỳ vọng**, không phải kết quả bắt buộc của từng lần chạy.
+This is an **expected value**, not a guaranteed outcome for every individual run.
 
-### 3.2. Dao động quanh giá trị kỳ vọng
+### 3.2. Variance Around the Expected Value
 
-Với mô hình Bernoulli độc lập, độ lệch chuẩn của số trace được chọn là:
+Under an independent Bernoulli model, the standard deviation of the number of selected traces is:
 
 \[
 \sigma = \sqrt{N p (1-p)}
 \]
 
-Ví dụ `N = 1.000`, `p = 0.1`:
+Example `N = 1,000`, `p = 0.1`:
 
 \[
 E[X] = 100,\qquad
 \sigma = \sqrt{1000 \times 0.1 \times 0.9} \approx 9.49
 \]
 
-Trong mô hình xấp xỉ chuẩn khi số mẫu đủ lớn, khoảng `E[X] \pm 2\sigma` chứa phần lớn kết quả. Với ví dụ này, số trace thực tế quanh **81 đến 119** vẫn không bất thường.
+Under a normal approximation when sample size is large enough, the interval `E[X] \pm 2\sigma` contains most outcomes. In this example, an actual count around **81 to 119** is completely normal.
 
-Con số trên giúp hiểu dao động thống kê. Sampler ratio theo trace ID có thể dùng quyết định xác định từ ID/hash thay vì tung đồng xu độc lập mỗi request; với tập trace ID phân bố phù hợp, tỷ lệ tổng thể vẫn tiến gần probability mục tiêu khi số lượng đủ lớn.
+These numbers illustrate statistical fluctuation. A trace-ID ratio sampler may use a deterministic decision from the ID/hash rather than flipping an independent coin per request; given appropriately distributed trace IDs, the overall ratio still approaches the target probability as volume grows.
 
-### 3.3. Vì sao cửa sổ ngắn dễ lệch?
+### 3.3. Why Do Short Windows Skew Easily?
 
-Giả sử p = 0.1:
+Suppose p = 0.1:
 
-- 10 trace gốc: có thể không có trace nào được chọn, hoặc có 1–3 trace.
-- 100 trace gốc: kết quả thường gần 10 hơn, nhưng vẫn có dao động.
-- 100.000 trace gốc: tỷ lệ tổng thể thường ổn định hơn nếu traffic và sampler đồng nhất.
+- 10 root traces: zero traces might be selected, or 1–3 traces.
+- 100 root traces: results tend to be closer to 10, though variance remains.
+- 100,000 root traces: the overall ratio tends to stabilize if traffic and sampler are uniform.
 
-Đừng kết luận sampler sai chỉ vì một phút có 7% hoặc 14% trace được thu thập. Hãy xem cửa sổ dài hơn, số lượng gốc đủ lớn và các service có đang dùng cùng chính sách hay không.
+Do not conclude the sampler is broken just because a single minute collects 7% or 14% of traces. Inspect a longer window with sufficient root volume and check whether services share the same policy.
 
-## 4. Cấu hình sampling trong Spring Boot
+## 4. Configuring Sampling in Spring Boot
 
-Spring Boot cung cấp thuộc tính `management.tracing.sampling.probability`. Giá trị mặc định được tài liệu hóa là `0.1`.
+Spring Boot provides the property `management.tracing.sampling.probability`. The documented default is `0.1`.
 
 ~~~yaml
 management:
@@ -135,7 +135,7 @@ management:
       probability: 0.1
 ~~~
 
-Đặt sampling 100% trong lab:
+Set 100% sampling in a lab:
 
 ~~~yaml
 management:
@@ -144,7 +144,7 @@ management:
       probability: 1.0
 ~~~
 
-Hoặc tắt sampling của trace gốc bằng ratio sampler:
+Or disable sampling of root traces under the ratio sampler:
 
 ~~~yaml
 management:
@@ -153,11 +153,11 @@ management:
       probability: 0.0
 ~~~
 
-**Lưu ý:** Ý nghĩa cuối cùng còn phụ thuộc sampler implementation. Với OpenTelemetry và sampler parent-based mặc định, probability áp dụng cho **root trace chưa có parent**; child spans sẽ tuân theo sampled decision của parent. Vì vậy, `1.0` ở một service không tự biến trace upstream đã đánh dấu unsampled thành sampled.
+**Note:** The final behavior still depends on the sampler implementation. With OpenTelemetry and the default parent-based sampler, probability applies to **root traces with no parent**; child spans obey the parent's sampled decision. Therefore, `1.0` on one service will not automatically turn an upstream trace already marked unsampled into a sampled trace.
 
-### 4.1. Dependency ví dụ với OpenTelemetry
+### 4.1. Example Dependencies with OpenTelemetry
 
-Trong dự án Spring Boot 4.2 đã quản lý version qua BOM:
+In a Spring Boot 4.2 project whose versions are managed via BOM:
 
 ~~~gradle
 dependencies {
@@ -169,7 +169,7 @@ dependencies {
 }
 ~~~
 
-Cấu hình export OTLP/HTTP minh họa:
+Illustrative OTLP/HTTP export configuration:
 
 ~~~yaml
 spring:
@@ -187,22 +187,22 @@ management:
           endpoint: http://localhost:4318/v1/traces
 ~~~
 
-Cần có collector/backend nhận dữ liệu ở endpoint đó. Probability chỉ quyết định trace có được sampler giữ hay không; nó không thay thế dependency tracer, instrumentation, exporter hoặc network.
+A collector/backend must be listening at that endpoint. Probability only decides whether the sampler retains the trace; it does not replace tracer dependencies, instrumentation, exporter, or network connectivity.
 
-### 4.2. Chọn sampler OpenTelemetry
+### 4.2. Choosing an OpenTelemetry Sampler
 
-Với OpenTelemetry trong Spring Boot, có thể cấu hình sampler qua `management.opentelemetry.tracing.sampler`.
+With OpenTelemetry in Spring Boot, you can configure the sampler via `management.opentelemetry.tracing.sampler`.
 
-| Sampler | Hành vi |
+| Sampler | Behavior |
 | --- | --- |
-| `always-on` | Sample mọi trace/span được sampler xử lý |
-| `always-off` | Không sample trace/span |
-| `trace-id-ratio` | Chọn một tỷ lệ theo trace ID và `management.tracing.sampling.probability` |
-| `parent-based-always-on` | Nếu có parent, theo sampled decision của parent; nếu không có parent, luôn sample |
-| `parent-based-always-off` | Nếu có parent, theo sampled decision của parent; nếu không có parent, không sample |
-| `parent-based-trace-id-ratio` | Nếu có parent, theo sampled decision của parent; nếu không có parent, dùng tỷ lệ theo trace ID |
+| `always-on` | Sample every trace/span processed by the sampler |
+| `always-off` | Sample no traces/spans |
+| `trace-id-ratio` | Select a ratio based on trace ID and `management.tracing.sampling.probability` |
+| `parent-based-always-on` | If a parent exists, follow the parent's sampled decision; if no parent, always sample |
+| `parent-based-always-off` | If a parent exists, follow the parent's sampled decision; if no parent, do not sample |
+| `parent-based-trace-id-ratio` | If a parent exists, follow the parent's sampled decision; if no parent, use trace-ID ratio |
 
-Sampler mặc định của Spring Boot khi dùng OpenTelemetry là **`parent-based-trace-id-ratio`**. Nếu không khai báo sampler, vẫn có thể điều chỉnh xác suất bằng `management.tracing.sampling.probability`.
+Spring Boot's default sampler when using OpenTelemetry is **`parent-based-trace-id-ratio`**. If no sampler is declared, you can still tune the probability with `management.tracing.sampling.probability`.
 
 ~~~yaml
 management:
@@ -214,55 +214,55 @@ management:
       sampler: parent-based-trace-id-ratio
 ~~~
 
-Trong ví dụ, root trace được chọn theo tỷ lệ 10%; các child spans theo quyết định của parent. Đây là lựa chọn phù hợp cho distributed trace cần tính nhất quán qua nhiều service.
+In this example, root traces are selected at a 10% ratio while child spans follow the parent's decision. This is suitable for distributed traces requiring cross-service consistency.
 
-**Không áp dụng thuộc tính sampler OpenTelemetry này cho Brave một cách máy móc.** Với Brave, cách cấu hình sampler và exporter phụ thuộc tích hợp Micrometer Tracing/Boot tương ứng; hãy dùng tài liệu đúng bridge.
+**Do not mechanically apply this OpenTelemetry sampler property to Brave.** With Brave, sampler and exporter configuration depends on the corresponding Micrometer Tracing/Boot integration; consult the documentation for the exact bridge.
 
-## 5. Head sampling và tail sampling
+## 5. Head Sampling and Tail Sampling
 
-- **Head sampling:** quyết định ngay khi trace/span bắt đầu, trước khi biết toàn bộ kết quả của request.
-- **Tail sampling:** đợi nhận được phần lớn hoặc toàn bộ trace rồi mới quyết định giữ/bỏ dựa trên dữ liệu đã quan sát.
+- **Head sampling:** decides immediately when the trace/span starts, before knowing the final outcome of the request.
+- **Tail sampling:** waits until most or all of the trace is received before deciding to keep or drop based on observed data.
 
 ~~~mermaid
 flowchart TB
     subgraph H["Head sampling — SDK"]
-        A["Root span bắt đầu"] --> B{"Sampler quyết định sớm"}
-        B -->|"keep"| C["Gửi spans được sample"]
-        B -->|"drop"| D["Không xuất spans"]
+        A["Root span starts"] --> B{"Sampler decides early"}
+        B -->|"keep"| C["Send sampled spans"]
+        B -->|"drop"| D["Do not export spans"]
     end
     subgraph T["Tail sampling — Collector"]
-        E["Collector nhận spans"] --> F["Buffer theo trace ID"]
-        F --> G["Đánh giá status / latency / attributes"]
+        E["Collector receives spans"] --> F["Buffer by trace ID"]
+        F --> G["Evaluate status / latency / attributes"]
         G -->|"keep"| I["Export trace"]
-        G -->|"drop"| J["Bỏ trace"]
+        G -->|"drop"| J["Drop trace"]
     end
 ~~~
 
-### 5.1. Head sampling
+### 5.1. Head Sampling
 
-Ưu điểm:
+Advantages:
 
-- Quyết định sớm, đơn giản và chi phí thấp.
-- Giảm dữ liệu ngay tại ứng dụng/SDK trước khi gửi qua mạng.
-- Phù hợp hệ thống có lưu lượng lớn và cần tỷ lệ cố định.
-- Dễ áp dụng parent-based để giữ trace nhất quán xuyên service.
+- Early decision, simple, and low cost.
+- Reduces data right at the application/SDK before sending over the network.
+- Fits high-traffic systems needing a fixed target rate.
+- Easy to pair with parent-based sampling to keep traces consistent across services.
 
-Giới hạn quan trọng:
+Critical limitation:
 
-**Head sampler chưa biết kết quả tương lai.** Khi root span bắt đầu, nó chưa biết request sẽ trả 500, mất 5 giây hay đi qua một listener lỗi sau đó. Vì vậy, head sampling theo xác suất không thể bảo đảm “giữ 100% trace lỗi” chỉ dựa trên error xảy ra về sau.
+**A head sampler does not know future outcomes.** When the root span starts, it does not know whether the request will return 500, take 5 seconds, or pass through a failing listener later. Thus, probabilistic head sampling cannot guarantee "keeping 100% of error traces" based on errors occurring later.
 
-Nếu p = 0.1 và một request lỗi rơi vào 90% bị loại, ứng dụng không thể khôi phục trace đã không ghi/gửi từ đầu bằng cách nhìn thấy lỗi ở cuối request.
+If p = 0.1 and a failing request falls into the dropped 90%, the application cannot retroactively recover a trace that was never recorded/sent from the start upon seeing an error at the end of the request.
 
-### 5.2. Tail sampling
+### 5.2. Tail Sampling
 
-Tail sampler thường đặt trong **OpenTelemetry Collector**. Collector buffer spans theo trace ID, chờ một khoảng thời gian rồi áp dụng policy, ví dụ:
+Tail samplers typically live in the **OpenTelemetry Collector**. The collector buffers spans by trace ID, waits for a configured duration, and applies policies such as:
 
-- Giữ trace có span status `ERROR`.
-- Giữ trace có tổng duration vượt ngưỡng.
-- Giữ trace có attribute cụ thể.
-- Giữ một tỷ lệ xác suất của phần trace còn lại.
+- Keep traces containing a span with status `ERROR`.
+- Keep traces whose total duration exceeds a threshold.
+- Keep traces carrying a specific attribute.
+- Keep a probabilistic percentage of the remaining traces.
 
-Ví dụ cấu hình rút gọn cho Collector Contrib:
+Abbreviated example configuration for Collector Contrib:
 
 ~~~yaml
 processors:
@@ -285,67 +285,67 @@ processors:
           sampling_percentage: 5
 ~~~
 
-Đây là **cấu hình phía Collector**, không phải `application.yml` của Spring Boot. Để tail sampling đánh giá được trace, Collector phải nhận được các spans liên quan trước khi quyết định. Cấu hình pipeline, phiên bản Collector Contrib, policy semantics và exporter cần được kiểm tra theo deployment thực tế.
+This is **Collector-side configuration**, not Spring Boot's `application.yml`. For tail sampling to evaluate a trace, the Collector must receive the relevant spans before making a decision. Pipeline configuration, Collector Contrib version, policy semantics, and exporters must be verified against your actual deployment.
 
-### 5.3. Các điều kiện vận hành của tail sampling
+### 5.3. Operational Prerequisites for Tail Sampling
 
-1. Collector phải **buffer trace** trong lúc chờ quyết định; cần RAM và giới hạn `num_traces`.
-2. `decision_wait` quá ngắn có thể ra quyết định trước khi span cuối cùng đến.
-3. Các spans cùng trace ID phải được định tuyến tới **cùng một Collector instance/shard** để quyết định trên đủ dữ liệu.
-4. Nếu SDK đã head-sample và loại 90% trace trước khi gửi, tail sampler chỉ thấy 10% còn lại; nó không thể khôi phục 90% đã bị loại.
-5. Collector phải có khả năng chịu tải, theo dõi số trace bị drop do thiếu buffer và độ trễ quyết định.
+1. The Collector must **buffer traces** while waiting for a decision; this requires RAM and a `num_traces` limit.
+2. Too short a `decision_wait` may trigger a decision before the final span arrives.
+3. Spans with the same trace ID must be routed to **the same Collector instance/shard** to decide with complete data.
+4. If the SDK already head-sampled and dropped 90% of traces before sending, the tail sampler only sees the remaining 10%; it cannot recover the dropped 90%.
+5. The Collector must handle the load, monitoring traces dropped due to buffer exhaustion and decision latency.
 
-Nếu mục tiêu là giữ trace lỗi theo status/latency, thường cần cấu hình SDK gửi đầy đủ dữ liệu cần thiết tới Collector (ví dụ sampler phù hợp như `always-on` ở đầu vào của pipeline tail sampling), sau đó để Collector quyết định. Phải thiết kế nhất quán ở các service tham gia trace; chỉ đổi một service có thể vẫn làm thiếu spans.
+If the goal is to retain error traces by status/latency, you typically configure the SDK to send all required data to the Collector (for example, an appropriate sampler like `always-on` at the input of the tail-sampling pipeline), and then let the Collector decide. Configuration must be consistent across participating services; changing only one service can still leave spans missing.
 
-### 5.4. So sánh nhanh
+### 5.4. Quick Comparison
 
-| Tiêu chí | Head sampling | Tail sampling |
+| Criterion | Head sampling | Tail sampling |
 | --- | --- | --- |
-| Thời điểm quyết định | Khi span/trace bắt đầu | Sau khi Collector nhận đủ dữ liệu theo chính sách |
-| Biết lỗi/latency cuối cùng? | Không | Có thể, nếu span chứa thông tin và đến kịp |
-| Giảm băng thông từ SDK? | Có, loại span trước export | Không nếu SDK gửi tất cả tới Collector |
-| Nơi cấu hình | SDK / Spring Boot sampler | Collector processor |
-| Tài nguyên chính | Ứng dụng/SDK và backend nhận | RAM/buffer/CPU của Collector |
-| Giữ 100% trace lỗi? | Không thể chỉ bằng probability head sampling | Có thể theo policy, nếu Collector nhận đủ trace và policy được cấu hình đúng |
+| Decision timing | When the span/trace starts | After Collector receives sufficient data per policy |
+| Knows final error/latency? | No | Possible, if spans carry the info and arrive in time |
+| Reduces bandwidth from SDK? | Yes, drops spans before export | No if SDK sends everything to Collector |
+| Where configured | SDK / Spring Boot sampler | Collector processor |
+| Primary resource cost | Application/SDK and receiving backend | Collector RAM/buffers/CPU |
+| Keeps 100% error traces? | Impossible with probabilistic head sampling alone | Possible per policy if Collector receives full traces and policy is configured properly |
 
-## 6. Parent-based sampling và trace phân tán
+## 6. Parent-Based Sampling and Distributed Traces
 
-Một request có thể đi qua gateway, service orders và service payments. Mỗi service đều có sampler, nhưng để trace không bị cắt khúc, child service cần tôn trọng quyết định của parent theo trace context.
+A request may traverse an API gateway, an orders service, and a payments service. Each service has a sampler, yet to avoid broken traces, child services must respect the parent's decision carried in the trace context.
 
 ~~~mermaid
 sequenceDiagram
     participant G as API Gateway
     participant O as orders
     participant P as payments
-    G->>G: Root sampler quyết định
+    G->>G: Root sampler decides
     G->>O: HTTP + traceparent
-    Note over O: Parent-based sampler<br/>đọc sampled flag
+    Note over O: Parent-based sampler<br/>reads sampled flag
     O->>P: HTTP + traceparent
-    Note over P: Tiếp tục quyết định<br/>của parent
+    Note over P: Continues parent's<br/>decision
 ~~~
 
-### 6.1. Traceparent và sampled flag
+### 6.1. Traceparent and the Sampled Flag
 
-Với W3C Trace Context, header `traceparent` chứa trace ID, parent span ID và flags. Bit sampled thể hiện parent mong muốn trace được ghi nhận theo quyết định sampling trước đó.
+With W3C Trace Context, the `traceparent` header carries the trace ID, parent span ID, and flags. The sampled bit indicates whether the parent wants the trace recorded according to the prior sampling decision.
 
-- Parent sampled: parent-based sampler ở service con tiếp tục sample child.
-- Parent not sampled: parent-based sampler thường không sample child.
-- Không có parent: sampler quyết định như một root trace mới.
+- Parent sampled: the child service's parent-based sampler continues sampling the child.
+- Parent not sampled: the parent-based sampler typically does not sample the child.
+- No parent: the sampler decides as a new root trace.
 
-Điều này giúp các service không tự đưa ra những quyết định mâu thuẫn cho cùng trace. Các service cần tương thích về propagator và sampling policy.
+This prevents services from making conflicting decisions for the same trace. Services must share compatible propagators and sampling policies.
 
-### 6.2. Vì sao probability 1.0 vẫn có thể không thấy trace?
+### 6.2. Why Might Probability 1.0 Still Show No Trace?
 
-Một tình huống thường gặp:
+A common scenario:
 
-- Gateway nhận request và quyết định `sampled=0`.
-- Gateway truyền trace context unsampled sang `orders`.
-- `orders` dùng `parent-based-trace-id-ratio` với probability 1.0.
-- Sampler của `orders` tôn trọng parent unsampled nên child vẫn không được sample.
+- The gateway receives a request and decides `sampled=0`.
+- The gateway propagates the unsampled trace context to `orders`.
+- `orders` uses `parent-based-trace-id-ratio` with probability 1.0.
+- The `orders` sampler respects the unsampled parent, so the child is still not sampled.
 
-Do đó, **1.0 không phải lệnh cưỡng ép resample mọi trace đã bị upstream loại** khi dùng parent-based sampler. Nếu muốn đổi chính sách ở ranh giới dịch vụ, phải hiểu rõ semantics và tác động tới trace completeness; tránh tự ý bỏ parent decision làm trace bị chia đoạn hoặc duplicate.
+Therefore, **1.0 is not a command to forcibly resample traces already dropped upstream** when using a parent-based sampler. If you want to change policy at a service boundary, you must understand the semantics and impact on trace completeness; avoid arbitrarily ignoring parent decisions, which fragments or duplicates traces.
 
-### 6.3. Các service cấu hình khác nhau
+### 6.3. Services with Different Configurations
 
 | Service | Probability | Sampler |
 | --- | ---: | --- |
@@ -353,139 +353,139 @@ Do đó, **1.0 không phải lệnh cưỡng ép resample mọi trace đã bị 
 | Orders | 1.0 | parent-based ratio |
 | Payments | 0.1 | parent-based ratio |
 
-Với một root trace được gateway chọn, orders và payments tiếp tục sample theo parent. Với root trace bị gateway loại, các child thông thường không được sample. Vì vậy, không thể cộng riêng tỷ lệ của từng service để tính tỷ lệ toàn trace.
+For a root trace selected by the gateway, orders and payments continue sampling according to the parent. For a root trace dropped by the gateway, children normally are not sampled. Therefore, you cannot simply add each service's individual ratio to calculate the overall trace rate.
 
-Nếu có service dùng sampler độc lập không tôn trọng parent, backend có thể nhận **một phần trace** hoặc các đoạn trace rời rạc. Khi điều tra, xem trace ID, parent span ID và sampled flags tại từng ranh giới.
+If a service uses an independent sampler that ignores the parent, the backend may receive **partial traces** or disconnected fragments. When investigating, inspect trace IDs, parent span IDs, and sampled flags at every boundary.
 
-## 7. Đo tỷ lệ thu thập thực tế
+## 7. Measuring Actual Collection Rate
 
-Sampling probability là **cấu hình**. Tỷ lệ thu thập thực tế phải đo từ dữ liệu đầu vào và dữ liệu đã được sampler/exporter giữ lại.
+Sampling probability is a **configuration setting**. Actual collection rate must be measured from incoming traffic and data retained by the sampler/exporter.
 
 \[
 \text{Observed sampling ratio}
 =
-\frac{\text{Số trace được backend nhận}}
-{\text{Số trace gốc đủ điều kiện}}
+\frac{\text{Number of traces received by backend}}
+{\text{Number of eligible root traces}}
 \]
 
-Ví dụ trong một giờ:
+Example over one hour:
 
-- Gateway ghi nhận 10.000 root requests đủ điều kiện.
-- Backend có 1.020 traces tương ứng.
-- Tỷ lệ quan sát xấp xỉ:
+- Gateway records 10,000 eligible root requests.
+- Backend has 1,020 corresponding traces.
+- Observed ratio is approximately:
 
 \[
 \frac{1\,020}{10\,000}=10.2\%
 \]
 
-Con số 10.2% gần mục tiêu 10%. Tuy nhiên, mẫu số phải được định nghĩa nhất quán: request nào tạo root trace, request loại health-check nào được loại trước, có upstream parent không, có retry hoặc nhiều root operation cho cùng một business transaction không.
+10.2% is close to the 10% target. However, the denominator must be defined consistently: which requests create root traces, whether health-check routes are excluded beforehand, whether an upstream parent exists, and whether retries or multiple root operations occur for a single business transaction.
 
-### 7.1. Đừng lấy tổng span chia tổng request
+### 7.1. Do Not Divide Total Spans by Total Requests
 
-Một trace có thể có 1 span hoặc 30 spans. Vì vậy, `số spans / số requests` không phải sampling ratio. Tỷ lệ cần tính theo **trace gốc/trace đủ điều kiện**, không phải số spans.
+One trace may have 1 span or 30 spans. Therefore, `span count / request count` is not the sampling ratio. Ratios must be calculated over **root/eligible traces**, not span counts.
 
-Cũng không nên lấy số trace trong UI chia số log lines: một trace có thể có hàng trăm log, hoặc không có log nào.
+Nor should you divide UI trace count by log line count: one trace might produce hundreds of log lines or none at all.
 
-### 7.2. Tỷ lệ export khác tỷ lệ sampler
+### 7.2. Export Ratio Differs from Sampler Ratio
 
-| Tỷ lệ | Ý nghĩa |
+| Ratio | Meaning |
 | --- | --- |
-| **Sampler decision ratio** | Tỷ lệ root traces được sampler chọn |
-| **Exporter delivery ratio** | Tỷ lệ spans/trace được export thành công tới collector |
-| **Backend ingest ratio** | Tỷ lệ dữ liệu collector/backend thực sự nhận và lưu được |
+| **Sampler decision ratio** | Fraction of root traces selected by the sampler |
+| **Exporter delivery ratio** | Fraction of spans/traces successfully exported to the collector |
+| **Backend ingest ratio** | Fraction of data actually received and stored by the collector/backend |
 
-Nếu sampler chọn 10% nhưng exporter lỗi hoặc collector drop dữ liệu, backend có thể nhận ít hơn 10%. Muốn chẩn đoán cần metrics/logs của SDK exporter, Collector và backend.
+If the sampler selects 10% but the exporter errors or the collector drops data, the backend may receive less than 10%. Diagnosing this requires SDK exporter, Collector, and backend metrics/logs.
 
-### 7.3. Thử nghiệm xác suất trong lab
+### 7.3. Testing Probability in a Lab
 
-1. Đặt `probability: 1.0`, gửi 1.000 request và xác nhận gần như toàn bộ trace đủ điều kiện được ghi/export.
-2. Đặt `probability: 0.1`, gửi 10.000 request và đếm số root traces ở backend.
-3. Lặp lại nhiều lần với cùng điều kiện.
-4. So sánh observed ratio với 10%, không đòi mỗi lần đúng chính xác 10%.
-5. Kiểm tra lỗi export, sampling ở gateway và các upstream parent trước khi kết luận.
+1. Set `probability: 1.0`, send 1,000 requests, and confirm nearly all eligible traces are recorded/exported.
+2. Set `probability: 0.1`, send 10,000 requests, and count root traces in the backend.
+3. Repeat several times under identical conditions.
+4. Compare the observed ratio against 10% without expecting an exact 10% every time.
+5. Check for exporter errors, gateway sampling, and upstream parents before drawing conclusions.
 
-Không dùng số liệu từ một tải thử nhỏ để suy ra tỷ lệ ổn định của production.
+Do not use numbers from a tiny test load to extrapolate steady-state production rates.
 
-## 8. Sampling ảnh hưởng gì trong Spring Modulith?
+## 8. What Does Sampling Affect in Spring Modulith?
 
-Spring Modulith bổ sung quan sát ở ranh giới application module. Khi bật instrumentation, một request có thể tạo module entry spans với metadata như:
+Spring Modulith adds observability at application module boundaries. When instrumentation is enabled, a request can create module entry spans with metadata such as:
 
 - `module.identifier`
 - `module.name`
 - `module.invocation-type`
 - `module.method`
 
-Nếu root trace được sample và các span con tuân theo parent, module entry spans có thể xuất hiện trong trace backend. Nếu root trace bị loại ở head sampling, module spans thường không được export như các trace spans được sample.
+If the root trace is sampled and child spans follow the parent, module entry spans can appear in the trace backend. If the root trace is dropped during head sampling, module spans are usually not exported as sampled trace spans.
 
-### 8.1. Sampling không tắt module instrumentation
+### 8.1. Sampling Does Not Disable Module Instrumentation
 
-Cần phân biệt:
+Distinguish between:
 
-- **Instrumentation:** framework tạo observation/span cho operation.
-- **Sampling:** sampler quyết định có ghi/export span hay không.
-- **Export:** exporter gửi span đã được ghi tới collector/backend.
+- **Instrumentation:** the framework creates an observation/span for an operation.
+- **Sampling:** the sampler decides whether to record/export the span.
+- **Export:** the exporter ships recorded spans to the collector/backend.
 
-Có thể instrumentation vẫn chạy nhưng span không được export vì sampling. Không thấy module span trong UI chưa chứng minh module không được gọi.
+Instrumentation may still execute while the span is not exported due to sampling. Not seeing a module span in the UI does not prove the module was never called.
 
-### 8.2. Sampling không làm giảm event publication metrics
+### 8.2. Sampling Does Not Reduce Event Publication Metrics
 
-Spring Modulith có các metric publication như `module.events.published`. Metrics được ghi qua `MeterRegistry`; tracing sampling quyết định trace nào được giữ. Hai pipeline này độc lập.
+Spring Modulith provides publication metrics such as `module.events.published`. Metrics are recorded via `MeterRegistry`; tracing sampling decides which traces to keep. These two pipelines are independent.
 
-| Tín hiệu | Sau 1.000 lần publish event với trace sampling 10% |
+| Signal | After 1,000 event publications with 10% trace sampling |
 | --- | --- |
-| Event publication counter | Có thể tăng khoảng 1.000 nếu instrumentation và metric registry hoạt động đầy đủ |
-| Root traces được sample | Kỳ vọng khoảng 100 trace nếu 1.000 root traces độc lập đủ điều kiện |
-| Module entry spans được export | Phụ thuộc các trace chứa span, parent sampling, instrumentation và exporter |
-| Listener completion | Cần Event Publication Registry hoặc metrics xử lý riêng |
+| Event publication counter | May increase by ~1,000 if instrumentation and metric registry are fully active |
+| Sampled root traces | Expected ~100 traces if 1,000 independent root traces are eligible |
+| Exported module entry spans | Depends on traces containing the span, parent sampling, instrumentation, and exporter |
+| Listener completion | Requires Event Publication Registry or dedicated processing metrics |
 
-**Không nhân `module.events.published` với 0.1 để ước lượng số event đã phát.** Metric publication không bị trace sampler giảm 90%.
+**Do not multiply `module.events.published` by 0.1 to estimate published events.** Publication metrics are not reduced by 90% by the trace sampler.
 
-### 8.3. Sampling không thay thế module graph hoặc Actuator
+### 8.3. Sampling Does Not Replace the Module Graph or Actuator
 
-`GET /actuator/modulith` trả mô hình module/dependency. Module graph mô tả cấu trúc được nhận diện từ code; sampling không làm thay đổi đồ thị đó. Sampling chỉ tác động tới dữ liệu trace được thu thập.
+`GET /actuator/modulith` returns the module/dependency model. The module graph describes the structure discovered from code; sampling does not alter that graph. Sampling only affects collected trace data.
 
-Do vậy:
+Accordingly:
 
-- Dùng module graph/Actuator để biết module và dependency.
-- Dùng event metrics để đếm publication.
-- Dùng tracing/module entry spans để phân tích các lần thực thi được sample.
-- Dùng Event Publication Registry/logs để xem trạng thái xử lý event cụ thể.
+- Use the module graph / Actuator to understand modules and dependencies.
+- Use event metrics to count publications.
+- Use tracing / module entry spans to analyze sampled executions.
+- Use the Event Publication Registry / logs to inspect specific event processing states.
 
-## 9. Chọn probability theo môi trường
+## 9. Choosing Probability by Environment
 
-Không có một tỷ lệ tối ưu cho mọi ứng dụng. Hãy cân nhắc lưu lượng, độ quan trọng nghiệp vụ, chi phí lưu trữ, mục tiêu điều tra và khả năng tail sampling.
+There is no single optimal ratio for every application. Weigh traffic volume, business criticality, storage cost, investigative goals, and tail-sampling capability.
 
-| Môi trường | Cách tiếp cận thường dùng | Mục tiêu |
+| Environment | Common approach | Goal |
 | --- | --- | --- |
-| Local development | `1.0` trong thời gian debug | Dễ quan sát mọi request trong lab |
-| Integration test | Tỷ lệ cao hoặc `1.0` cho test cần assert trace | Tái hiện và kiểm tra quan hệ span |
-| Staging | Tỷ lệ đủ lớn để quan sát tải đại diện; có thể bật 100% trong test ngắn | Phát hiện regression mà không tạo tải dữ liệu quá lớn |
-| Production lưu lượng thấp | Có thể chọn tỷ lệ cao hơn | Trace đủ chi tiết với chi phí vừa phải |
-| Production lưu lượng lớn | Chọn tỷ lệ theo ngân sách, có thể kết hợp tail sampling | Giới hạn ingest nhưng giữ trace có giá trị điều tra |
+| Local development | `1.0` while debugging | Easily observe every request in the lab |
+| Integration test | High rate or `1.0` for tests asserting traces | Reproduce and verify span relationships |
+| Staging | High enough rate to observe representative load; can toggle 100% for short tests | Catch regressions without excessive data volume |
+| Low-traffic production | Can choose a higher rate | Sufficiently detailed traces at moderate cost |
+| High-traffic production | Budget-based rate, optionally combined with tail sampling | Bound ingest while retaining traces of investigative value |
 
-Các dòng trên là **hướng dẫn quyết định**, không phải tỷ lệ khuyến nghị cố định. Trước khi tăng sampling ở production, cần xem dung lượng backend, ingest quotas, retention, độ nhạy dữ liệu và lưu lượng đỉnh.
+These rows are **decision guidelines**, not fixed recommended rates. Before increasing sampling in production, check backend capacity, ingest quotas, retention, data sensitivity, and peak traffic.
 
-### 9.1. Tăng sampling có chi phí
+### 9.1. Increasing Sampling Has a Cost
 
-Nếu hệ thống tạo 100.000 root traces mỗi giờ:
+If a system generates 100,000 root traces per hour:
 
-| Probability | Số trace kỳ vọng mỗi giờ |
+| Probability | Expected traces per hour |
 | ---: | ---: |
-| 1.0 | 100.000 |
-| 0.5 | 50.000 |
-| 0.1 | 10.000 |
-| 0.05 | 5.000 |
-| 0.01 | 1.000 |
+| 1.0 | 100,000 |
+| 0.5 | 50,000 |
+| 0.1 | 10,000 |
+| 0.05 | 5,000 |
+| 0.01 | 1,000 |
 
-Đây mới là số trace; số span và dung lượng bytes phụ thuộc số operation, attributes, events, resource metadata và payload span. Một trace dài với nhiều span có thể tốn hơn trace ngắn nhiều lần.
+That is only the trace count; span count and byte volume depend on operation count, attributes, events, resource metadata, and span payloads. A long trace with many spans can cost many times more than a short trace.
 
-### 9.2. Không hạ sampling chỉ để sửa exporter lỗi
+### 9.2. Do Not Lower Sampling Just to Hide Exporter Failures
 
-Nếu backend nhận thiếu trace vì Collector quá tải, exporter timeout, network chập chờn, Collector drop do thiếu buffer hoặc backend vượt ingest quota, hạ probability có thể giảm áp lực nhưng cần đo đúng nơi drop. Đừng coi tỷ lệ sampler là nguyên nhân duy nhất khi exporter delivery hoặc backend ingestion mới là nút thắt.
+If the backend receives too few traces because the Collector is overloaded, the exporter times out, the network is flaky, the Collector drops spans due to buffer exhaustion, or the backend exceeds ingest quotas, lowering probability may relieve pressure, but you must measure where drops actually happen. Do not blame the sampler ratio alone when exporter delivery or backend ingestion is the bottleneck.
 
-## 10. Cấu hình minh họa theo mục tiêu
+## 10. Illustrative Configurations by Goal
 
-### 10.1. Local lab: thu thập tối đa trace gốc
+### 10.1. Local Lab: Capture Maximum Root Traces
 
 ~~~yaml
 management:
@@ -497,9 +497,9 @@ management:
       sampler: parent-based-trace-id-ratio
 ~~~
 
-Dùng khi debug ngắn hạn, với lưu lượng thấp và kiểm soát được upstream parent. Nếu parent từ bên ngoài đã unsampled, parent-based sampler vẫn có thể không tạo trace đầy đủ ở service này.
+Use for short-term debugging with low traffic and controlled upstream parents. If an external parent arrives unsampled, a parent-based sampler will still omit a full trace in this service.
 
-### 10.2. Production: ratio 5%
+### 10.2. Production: 5% Ratio
 
 ~~~yaml
 management:
@@ -511,9 +511,9 @@ management:
       sampler: parent-based-trace-id-ratio
 ~~~
 
-Với root traces mới, mục tiêu khoảng 5%; child spans tôn trọng parent. Đánh giá số trace thực tế, chi phí ingest và khả năng điều tra trước khi chọn tỷ lệ dài hạn.
+For new root traces, targets ~5%; child spans respect the parent. Evaluate actual trace counts, ingest costs, and investigative capability before locking in a long-term rate.
 
-### 10.3. Không ghi trace ở SDK
+### 10.3. Do Not Record Traces at the SDK
 
 ~~~yaml
 management:
@@ -525,129 +525,129 @@ management:
       sampler: parent-based-trace-id-ratio
 ~~~
 
-Với root trace mới, sampler ratio chọn 0. Không dùng cấu hình này nếu vẫn cần trace để điều tra; metrics/logging có thể vẫn hoạt động nhưng không thay thế trace spans.
+For new root traces, the ratio sampler selects 0. Do not use this configuration if you still rely on traces for debugging; metrics and logging may continue working, but they do not replace trace spans.
 
-### 10.4. Collector tail sampling cho lỗi và trace chậm
+### 10.4. Collector Tail Sampling for Errors and Slow Traces
 
 ~~~text
 Spring Boot services
-  SDK gửi spans cần thiết
+  SDK sends required spans
         |
         v
 OpenTelemetry Collector
   tail_sampling processor
-    - giữ trace có ERROR
-    - giữ trace latency > ngưỡng
-    - sample xác suất phần còn lại
+    - keep traces with ERROR
+    - keep traces with latency > threshold
+    - probabilistically sample the rest
         |
         v
 Trace backend
 ~~~
 
-Ở đầu vào, SDK phải gửi đủ dữ liệu để Collector có thể đánh giá. Với OpenTelemetry, có thể chọn sampler phù hợp như `always-on` cho pipeline được tail-sample; nhưng cần kiểm soát lưu lượng đến Collector và cấu hình nhất quán giữa các service. Tail sampling có thể giảm dữ liệu ở bước Collector → backend, nhưng không giảm lượng span SDK gửi đến Collector.
+At the ingress, the SDK must send enough data for the Collector to evaluate. With OpenTelemetry, you can choose an appropriate sampler like `always-on` for a tail-sampled pipeline, while controlling traffic into the Collector and configuring services consistently. Tail sampling can reduce data at the Collector → backend step, but does not reduce the span volume sent from the SDK to the Collector.
 
-## 11. Những hiểu nhầm thường gặp
+## 11. Common Misconceptions
 
-| Nhận định | Cách hiểu đúng |
+| Claim | Accurate understanding |
 | --- | --- |
-| “Probability 0.1 nghĩa cứ 10 request giữ đúng một.” | Đây là xác suất/tỷ lệ mục tiêu; kết quả cửa sổ nhỏ dao động. |
-| “1.0 bảo đảm service luôn có trace.” | Chỉ đúng với trace gốc đủ điều kiện, sampler phù hợp, instrumentation/exporter hoạt động và parent policy không loại trace. |
-| “Không thấy module span nghĩa module không được gọi.” | Có thể trace bị sampling bỏ hoặc span không được export. |
-| “Sampling giảm 90% event metrics.” | Không; event publication metrics là pipeline khác với trace sampling. |
-| “Tất cả spans được lấy mẫu độc lập.” | Parent-based sampler thường làm child theo quyết định parent để giữ trace nhất quán. |
-| “Head sampling có thể giữ mọi trace có ERROR.” | Head sampler không biết lỗi tương lai khi quyết định root span. |
-| “Tail sampling có thể khôi phục trace SDK đã drop.” | Không; Collector chỉ đánh giá spans đã nhận. |
-| “Tail sampling chỉ cần thêm processor là xong.” | Cần buffer, decision wait, routing theo trace ID, sizing và giám sát Collector. |
-| “Mỗi service có thể chọn tỷ lệ tùy ý mà trace vẫn đầy đủ.” | Khác biệt sampler/propagator có thể làm trace bị chia hoặc thiếu spans. |
-| “Sampling probability là tỷ lệ backend ingest.” | Còn exporter delivery, collector drop, tail policy và backend ingest. |
-| “Giảm sampling là cách duy nhất giảm chi phí.” | Có thể tối ưu attributes, span volume, retention, collector policies và instrumentation. |
-| “Sampling và context propagation là một.” | Sampling chọn dữ liệu; propagation truyền trace context và quan hệ parent. |
+| "Probability 0.1 means keeping exactly 1 out of every 10 requests." | It is a target probability/ratio; small-window results fluctuate. |
+| "1.0 guarantees the service always has traces." | Only true for eligible root traces with an appropriate sampler, working instrumentation/exporter, and no upstream unsampled parent policy dropping it. |
+| "Missing module span means the module was not called." | The trace may have been sampled out or the span failed to export. |
+| "Sampling reduces event metrics by 90%." | No; event publication metrics use a separate pipeline from trace sampling. |
+| "All spans are sampled independently." | A parent-based sampler typically makes children follow the parent's decision to keep traces consistent. |
+| "Head sampling can keep every trace with an ERROR." | Head samplers do not know future errors when deciding at the root span. |
+| "Tail sampling can recover traces dropped by the SDK." | No; the Collector only evaluates spans it actually receives. |
+| "Tail sampling only needs adding a processor." | Requires buffering, decision wait, trace-ID routing, sizing, and Collector monitoring. |
+| "Each service can pick an arbitrary rate and traces stay complete." | Mismatched samplers/propagators can split traces or drop spans. |
+| "Sampling probability equals backend ingest rate." | Exporter delivery, collector drops, tail policies, and backend ingest also apply. |
+| "Lowering sampling is the only way to cut costs." | You can also optimize attributes, span volume, retention, collector policies, and instrumentation. |
+| "Sampling and context propagation are the same." | Sampling selects data; propagation carries trace context and parent relationships. |
 
-## 12. Quy trình chẩn đoán khi tỷ lệ thu thập sai kỳ vọng
+## 12. Diagnostic Procedure When Collection Rate Differs from Expectations
 
-Khi probability cấu hình 10% nhưng backend chỉ thấy 2% hoặc 30%, hãy kiểm tra theo lớp:
+When configured probability is 10% but the backend shows 2% or 30%, inspect layer by layer:
 
-1. **Xác định mẫu số:** đang đếm root requests, traces, spans hay business transactions?
-2. **Xem sampler:** `management.tracing.sampling.probability` có được bind đúng profile/environment không?
-3. **Xem sampler type:** OTel đang dùng `parent-based-trace-id-ratio`, `trace-id-ratio` hay sampler khác?
-4. **Kiểm tra parent sampled flag:** upstream có truyền trace context unsampled không?
-5. **Kiểm tra instrumentation:** có phải mọi request đều tạo root span? Có filter bỏ health-check hoặc route đặc biệt?
-6. **Kiểm tra exporter:** spans được sample có gửi thành công tới collector không?
-7. **Kiểm tra Collector:** tail policy, memory limit, `decision_wait`, routing theo trace ID và dropped traces.
-8. **Kiểm tra backend:** ingest quotas, retention, query time range và service name filter.
-9. **So sánh cửa sổ đủ lớn:** traffic nhỏ có thể dao động; đừng kết luận từ một vài request.
+1. **Check the denominator:** are you counting root requests, traces, spans, or business transactions?
+2. **Check the sampler:** is `management.tracing.sampling.probability` bound correctly for the active profile/environment?
+3. **Check the sampler type:** is OTel using `parent-based-trace-id-ratio`, `trace-id-ratio`, or another sampler?
+4. **Check the parent sampled flag:** is an upstream caller propagating an unsampled trace context?
+5. **Check instrumentation:** do all requests create root spans? Are health-checks or special routes filtered out?
+6. **Check the exporter:** are sampled spans successfully sent to the collector?
+7. **Check the Collector:** tail policies, memory limits, `decision_wait`, trace-ID routing, and dropped traces.
+8. **Check the backend:** ingest quotas, retention, query time range, and service name filters.
+9. **Compare across a sufficiently large window:** low traffic fluctuates; do not conclude from a handful of requests.
 
-### 12.1. Triệu chứng và hướng xử lý
+### 12.1. Symptoms and Troubleshooting Steps
 
-| Triệu chứng | Nguyên nhân có thể | Bước kiểm tra |
+| Symptom | Possible cause | Check step |
 | --- | --- | --- |
-| Probability 1.0 nhưng không có trace | Upstream parent unsampled, tracer/exporter không hoạt động | Kiểm tra parent context, sampler, dependency, collector |
-| Probability 0.1 nhưng backend gần 0% | Exporter/Collector drop, profile override, parent unsampled | Kiểm tra config runtime và pipeline |
-| Probability 0.1 nhưng backend >10% | Đếm span thay trace, có nhiều root traces, upstream policy khác, tail sampling | Chuẩn hóa mẫu số và xem sampler ở từng tầng |
-| Trace thiếu span module con | Child instrumentation/propagation khác, sampled flag không nhất quán, exporter drop | Kiểm tra service con, parent span, exporter |
-| Trace lỗi không xuất hiện | Head sampling bỏ trước khi lỗi xảy ra | Xem tail sampling hoặc targeted debug policy |
-| Metrics event vẫn tăng nhưng trace ít | Trace sampling thấp là hành vi bình thường | Phân biệt metrics với tracing |
-| Trace ID có trong log nhưng backend không có trace | Log context được tạo nhưng trace bị drop hoặc export lỗi | Kiểm tra sampled decision và exporter |
-| Collector tail sampler thiếu spans | `decision_wait` quá ngắn, routing không gom cùng trace, buffer đầy | Kiểm tra trace-aware load balancing và Collector metrics |
+| Probability 1.0 but no traces | Upstream parent unsampled, tracer/exporter inactive | Check parent context, sampler, dependencies, collector |
+| Probability 0.1 but backend near 0% | Exporter/Collector drops, profile override, unsampled parent | Check runtime config and pipeline |
+| Probability 0.1 but backend >10% | Counting spans instead of traces, multiple root traces, differing upstream policy, tail sampling | Normalize denominator and inspect samplers at every tier |
+| Trace missing child module spans | Different child instrumentation/propagation, inconsistent sampled flag, exporter drop | Check child service, parent span, exporter |
+| Error trace does not appear | Head sampling dropped before the error occurred | Consider tail sampling or targeted debug policy |
+| Event metrics keep rising while traces are few | Low trace sampling is normal behavior | Separate metrics from tracing |
+| Trace ID in logs but missing in backend | Log context created but trace dropped or export failed | Check sampled decision and exporter |
+| Collector tail sampler missing spans | `decision_wait` too short, routing not grouping same trace, buffer full | Check trace-aware load balancing and Collector metrics |
 
-## 13. Bài thực hành
+## 13. Hands-On Exercises
 
-### Bài 1 — Tính kỳ vọng sampling
+### Exercise 1 — Calculating Expected Sampling
 
-Một ứng dụng nhận 20.000 root traces trong một giờ. Tính số trace kỳ vọng ở `p = 1.0`, `p = 0.25`, `p = 0.1` và `p = 0.01`.
+An application receives 20,000 root traces in one hour. Calculate the expected trace count for `p = 1.0`, `p = 0.25`, `p = 0.1`, and `p = 0.01`.
 
-**Đáp án định hướng:** 20.000; 5.000; 2.000; 200. Đây là kỳ vọng, không phải số đếm chính xác của mọi giờ.
+**Suggested answer:** 20,000; 5,000; 2,000; 200. These are expectations, not exact counts for every hour.
 
-### Bài 2 — Quan sát dao động
+### Exercise 2 — Observing Variance
 
-Đặt `p = 0.1`, gửi 100 request trong ba lần chạy. Ghi số trace backend nhận được. Giải thích vì sao ba kết quả có thể khác nhau dù cấu hình không đổi.
+Set `p = 0.1` and send 100 requests in three separate runs. Record how many traces the backend receives. Explain why the three results can differ even though the configuration stayed unchanged.
 
-### Bài 3 — Parent-based sampling
+### Exercise 3 — Parent-Based Sampling
 
-Mô phỏng gateway, orders và payments. Cho gateway chọn root trace unsampled, rồi gửi trace context tới orders. Đặt orders probability = 1.0 với sampler `parent-based-trace-id-ratio`. Dự đoán child có được sample không và giải thích dựa trên parent sampled flag.
+Simulate gateway, orders, and payments. Have the gateway mark a root trace unsampled and propagate trace context to orders. Set orders probability = 1.0 with the `parent-based-trace-id-ratio` sampler. Predict whether the child will be sampled and explain based on the parent sampled flag.
 
-### Bài 4 — Head sampling và error
+### Exercise 4 — Head Sampling and Errors
 
-Đặt head sampling probability = 0.1. Tạo một endpoint lỗi có xác suất 100% trả 500. Giải thích vì sao backend không thấy tất cả các trace lỗi dù mọi request đều lỗi. Đề xuất cách giữ trace lỗi bằng tail sampling và các điều kiện cần có.
+Set head sampling probability = 0.1. Create a failing endpoint that returns 500 100% of the time. Explain why the backend does not show all error traces even though every request failed. Propose how to keep error traces via tail sampling and list the prerequisites.
 
-### Bài 5 — Phân biệt metric với trace
+### Exercise 5 — Distinguishing Metrics from Traces
 
-Gửi 1.000 domain events với trace sampling 10%. Kiểm tra `module.events.published` tăng bao nhiêu và backend nhận khoảng bao nhiêu root traces. Có thể suy số listener thành công từ hai con số đó không? Giải thích vai trò của Event Publication Registry nếu cần xác định completion.
+Publish 1,000 domain events with 10% trace sampling. Check how much `module.events.published` increases and roughly how many root traces the backend receives. Can you infer successful listener count from those two numbers? Explain the role of the Event Publication Registry if you need to determine completion.
 
-### Bài 6 — Đo pipeline
+### Exercise 6 — Measuring the Pipeline
 
-Tạo bảng ghi số lượng ở bốn điểm: root traces đủ điều kiện, traces sampler chọn, spans exporter gửi thành công và traces backend ingest. Tìm tầng có tỷ lệ giảm lớn nhất; không gộp các tỷ lệ này thành một con số không rõ mẫu số.
+Create a table recording counts at four points: eligible root traces, traces selected by the sampler, spans successfully sent by the exporter, and traces ingested by the backend. Identify the layer with the largest drop ratio; do not merge these ratios into one number with an unclear denominator.
 
-## 14. Câu hỏi ôn tập
+## 14. Review Questions
 
-1. `management.tracing.sampling.probability` nhận giá trị trong khoảng nào?
-2. Giá trị mặc định Spring Boot được tài liệu hóa là bao nhiêu?
-3. Với 10.000 root traces và p = 0.1, số trace kỳ vọng là bao nhiêu?
-4. Vì sao số trace thực tế không nhất thiết bằng số kỳ vọng?
-5. `parent-based-trace-id-ratio` quyết định thế nào khi có parent và khi không có parent?
-6. Vì sao service đặt p = 1.0 vẫn có thể không sample trace từ parent unsampled?
-7. Head sampling khác tail sampling ở thời điểm ra quyết định nào?
-8. Vì sao head sampling không thể bảo đảm giữ mọi trace có lỗi phát sinh về sau?
-9. Tail sampling cần những điều kiện nào ở Collector?
-10. Vì sao Collector không thể khôi phục span đã bị SDK drop?
-11. Sampling có làm giảm `module.events.published` không?
-12. Tỷ lệ sampler, exporter delivery và backend ingest khác nhau thế nào?
-13. Vì sao không dùng tổng số spans chia tổng request để tính sampling ratio?
-14. Khi module entry span không xuất hiện, cần kiểm tra những lớp nào trước khi kết luận module không chạy?
+1. What range of values does `management.tracing.sampling.probability` accept?
+2. What is the documented Spring Boot default value?
+3. With 10,000 root traces and p = 0.1, what is the expected trace count?
+4. Why does the actual trace count not necessarily equal the expected count?
+5. How does `parent-based-trace-id-ratio` decide when a parent is present versus when no parent is present?
+6. Why might a service configured with p = 1.0 still fail to sample a trace from an unsampled parent?
+7. How does head sampling differ from tail sampling in decision timing?
+8. Why can't head sampling guarantee retaining every trace whose error occurs later?
+9. What conditions does tail sampling require at the Collector?
+10. Why can't the Collector recover spans already dropped by the SDK?
+11. Does sampling reduce `module.events.published`?
+12. How do sampler ratio, exporter delivery ratio, and backend ingest ratio differ?
+13. Why shouldn't you divide total spans by total requests to compute the sampling ratio?
+14. When a module entry span is missing, which layers must you check before concluding the module did not run?
 
-## 15. Ghi nhớ
+## 15. Key Takeaways
 
-**Sampling probability là xác suất/tỷ lệ mục tiêu để sampler chọn trace, không phải cam kết số lượng chính xác trên từng cửa sổ thời gian.** Spring Boot mặc định lấy mẫu 10% request theo tài liệu tracing; `management.tracing.sampling.probability` điều chỉnh giá trị từ 0.0 đến 1.0.
+**Sampling probability is a target probability/rate for the sampler to select traces, not an exact count guarantee over any single time window.** Spring Boot defaults to sampling 10% of requests per its tracing documentation; `management.tracing.sampling.probability` tunes values from 0.0 to 1.0.
 
-Với OpenTelemetry, sampler mặc định `parent-based-trace-id-ratio` chọn root trace theo tỷ lệ và để child spans tuân theo quyết định của parent. **Head sampling** giảm dữ liệu ngay ở SDK nhưng không thể dựa vào lỗi/latency xuất hiện sau đó; **tail sampling** có thể chọn theo kết quả tại Collector, đổi lại cần buffer, routing và tài nguyên phù hợp.
+With OpenTelemetry, the default `parent-based-trace-id-ratio` sampler selects root traces by ratio and has child spans obey the parent's decision. **Head sampling** reduces data right at the SDK but cannot act on errors or latency occurring later; **tail sampling** can decide based on outcomes at the Collector, in exchange for buffering, routing, and sufficient resources.
 
-Trong Spring Modulith, sampling tác động đến module entry spans được xuất, **không làm giảm event publication metrics hay thay đổi module graph**. Để chẩn đoán đúng, hãy phân biệt sampler decision, context propagation, exporter delivery và backend ingest; đồng thời dùng metrics/registry cho các câu hỏi không thể trả lời từ trace đã lấy mẫu.
+In Spring Modulith, sampling affects exported module entry spans, **does not reduce event publication metrics, and does not change the module graph**. To diagnose accurately, separate sampler decisions, context propagation, exporter delivery, and backend ingest; and rely on metrics/registries for questions that sampled traces cannot answer.
 
-### Tài liệu tham khảo
+### References
 
-- [Spring Boot 4.2 — Tracing: Sampling, probability và OpenTelemetry samplers](https://docs.spring.io/spring-boot/reference/actuator/tracing.html).
+- [Spring Boot 4.2 — Tracing: Sampling, probability and OpenTelemetry samplers](https://docs.spring.io/spring-boot/reference/actuator/tracing.html).
 - [Spring Boot — Common Application Properties: management.tracing.sampling.probability](https://docs.spring.io/spring-boot/appendix/application-properties/index.html).
-- [OpenTelemetry — Sampling concepts: Head sampling và Tail sampling](https://opentelemetry.io/docs/concepts/sampling/).
+- [OpenTelemetry — Sampling concepts: Head sampling and Tail sampling](https://opentelemetry.io/docs/concepts/sampling/).
 - [OpenTelemetry Collector Contrib — Tail Sampling Processor](https://github.com/open-telemetry/opentelemetry-collector-contrib/tree/main/processor/tailsamplingprocessor).
 - [OpenTelemetry — Trace API and sampling specification](https://opentelemetry.io/docs/specs/otel/trace/sdk/).
-- [Spring Modulith — Production-ready Features: Observing Application Modules và event metrics](https://docs.spring.io/spring-modulith/reference/production-ready.html).
+- [Spring Modulith — Production-ready Features: Observing Application Modules and event metrics](https://docs.spring.io/spring-modulith/reference/production-ready.html).

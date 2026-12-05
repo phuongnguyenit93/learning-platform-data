@@ -1,38 +1,38 @@
-# Nhiều SecurityFilterChain và lựa chọn chuỗi theo securityMatcher
+# Multiple SecurityFilterChains and Chain Selection with securityMatcher
 
-## 1. Vì sao một ứng dụng cần nhiều filter chain?
+## 1. Why Does an Application Need Multiple Filter Chains?
 
-Một ứng dụng có thể phục vụ nhiều nhóm request với cách xác thực và bảo vệ khác nhau:
+An application may serve multiple request groups with different authentication and protection requirements:
 
-- API dành cho mobile hoặc service-to-service dùng Bearer JWT, stateless, không dùng session.
-- Web UI dùng session cookie và form login.
-- Endpoint vận hành như health/info có chính sách truy cập riêng.
+- APIs for mobile apps or service-to-service calls use Bearer JWTs, are stateless, and do not use sessions.
+- A Web UI uses session cookies and form login.
+- Operational endpoints such as health/info have their own access policy.
 
-Nếu gom tất cả vào một `SecurityFilterChain`, cấu hình dễ trở nên phức tạp: API có thể vô tình chịu redirect đăng nhập của web; trang web có thể bị áp dụng chính sách stateless; CSRF, CORS, session và entry point có thể không phù hợp với từng nhóm request.
+Combining all of them into a single `SecurityFilterChain` makes configuration error-prone: API calls might accidentally receive web login redirects; web pages might get stateless policies; and CSRF, CORS, sessions, and entry points may not suit every request group.
 
-Spring Security cho phép khai báo nhiều `SecurityFilterChain`. Mỗi request được chọn **chain đầu tiên có matcher khớp** theo thứ tự chain. Bên trong chain đã chọn, các matcher authorization lại được xét theo thứ tự để quyết định request có được phép thực hiện hay không.
+Spring Security allows declaring multiple `SecurityFilterChain` beans. Each request selects **the first chain whose matcher matches** according to chain order. Inside the selected chain, authorization matchers are evaluated in order to decide whether the request is allowed.
 
-Trong module **SPRING_SECURITY_TESTING**, người học dùng `spring-security-test`, `MockMvc`, `WebTestClient`, `@WithMockUser`, `SecurityContext` và JWT/OAuth2/OIDC giả lập để kiểm chứng xác thực, phân quyền và bảo vệ HTTP. Bài này giúp bạn thiết kế, lựa chọn và kiểm thử nhiều chain mà không nhầm hai tầng matcher.
+In the **SPRING_SECURITY_TESTING** module, learners use `spring-security-test`, `MockMvc`, `WebTestClient`, `@WithMockUser`, `SecurityContext`, and simulated JWT/OAuth2/OIDC principals to verify authentication, authorization, and HTTP protections. This lesson helps you design, select, and test multiple chains without confusing the two matcher levels.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt `securityMatcher` với `requestMatchers`/`pathMatchers`.
-- Hiểu vai trò của `@Order` và nguyên tắc first matching chain.
-- Tách API Bearer token và web session/form login thành các chain riêng.
-- Thiết kế chain cuối để bảo vệ request không thuộc các vùng chuyên biệt.
-- Kiểm tra session, CSRF, CORS, authentication entry point và fallback theo từng chain.
-- Viết test chứng minh request đi vào đúng chain và các request ngoài dự kiến vẫn được bảo vệ.
+- Distinguish `securityMatcher` from `requestMatchers`/`pathMatchers`.
+- Understand the role of `@Order` and the first-matching-chain principle.
+- Separate a Bearer-token API and a session/form-login web UI into distinct chains.
+- Design a final chain to protect requests outside specialized areas.
+- Verify sessions, CSRF, CORS, authentication entry points, and fallbacks per chain.
+- Write tests proving requests enter the right chain and unexpected requests remain protected.
 
-## 2. Hai tầng lựa chọn: chain trước, authorization sau
+## 2. Two Selection Levels: Chain First, Authorization Second
 
-Có hai câu hỏi khác nhau:
+There are two separate questions:
 
-| Tầng | API | Vai trò | Kết quả |
+| Level | API | Role | Result |
 | --- | --- | --- | --- |
-| Chọn filter chain | `HttpSecurity.securityMatcher(...)` hoặc `ServerHttpSecurity.securityMatcher(...)` | Chọn bộ filter/security configuration xử lý request | Một `SecurityFilterChain` hoặc `SecurityWebFilterChain` |
-| Chọn authorization rule | `authorizeHttpRequests(...).requestMatchers(...)` hoặc `authorizeExchange(...).pathMatchers(...)` | Chọn chính sách quyền bên trong chain đã chọn | `permitAll`, `authenticated`, `hasRole`, `denyAll`... |
+| Select filter chain | `HttpSecurity.securityMatcher(...)` or `ServerHttpSecurity.securityMatcher(...)` | Selects the filter/security configuration handling the request | One `SecurityFilterChain` or `SecurityWebFilterChain` |
+| Select authorization rule | `authorizeHttpRequests(...).requestMatchers(...)` or `authorizeExchange(...).pathMatchers(...)` | Selects the permission policy inside the chosen chain | `permitAll`, `authenticated`, `hasRole`, `denyAll`, etc. |
 
-Ví dụ:
+Example:
 
 ```java
 http
@@ -45,34 +45,34 @@ http
         .anyRequest().denyAll());
 ```
 
-`securityMatcher("/api/**")` xác định chain chỉ nhận request thuộc vùng API. Hai `requestMatchers` bên trong chỉ có tác dụng **sau khi request đã vào chain**.
+`securityMatcher("/api/**")` limits the chain to requests in the API area. The two `requestMatchers` rules inside only take effect **after the request has entered this chain**.
 
-Nếu request `/web/profile` không khớp `securityMatcher("/api/**")`, các rule `requestMatchers` của chain API không được xét. Request sẽ tiếp tục được kiểm tra với các chain tiếp theo theo thứ tự.
+If a `/web/profile` request does not match `securityMatcher("/api/**")`, the `requestMatchers` rules inside the API chain are never evaluated. The request continues to be tested against subsequent chains in order.
 
-## 3. FilterChainProxy chọn chain đầu tiên khớp
+## 3. FilterChainProxy Selects the First Matching Chain
 
-Spring Security đăng ký một `FilterChainProxy` làm entry point cho các filter chain. Về khái niệm, quá trình chọn chain:
+Spring Security registers a `FilterChainProxy` as the entry point for filter chains. Conceptually, chain selection works as follows:
 
 ```mermaid
 flowchart TD
-    A[HTTP request] --> B{Chain @Order 1 matcher khớp?}
-    B -- Có --> C[Chọn chain 1]
-    B -- Không --> D{Chain @Order 2 matcher khớp?}
-    D -- Có --> E[Chọn chain 2]
-    D -- Không --> F{Chain tiếp theo khớp?}
-    F -- Có --> G[Chọn chain đầu tiên khớp]
-    F -- Không --> H[Không có chain nào xử lý request]
-    C --> I[Chạy filters của chain đã chọn]
+    A[HTTP request] --> B{Chain @Order 1 matcher matches?}
+    B -- Yes --> C[Select chain 1]
+    B -- No --> D{Chain @Order 2 matcher matches?}
+    D -- Yes --> E[Select chain 2]
+    D -- No --> F{Next chain matches?}
+    F -- Yes --> G[Select first matching chain]
+    F -- No --> H[No chain handles the request]
+    C --> I[Run filters of selected chain]
     E --> I
     G --> I
-    I --> J[Authorization rules bên trong chain]
+    I --> J[Authorization rules inside chain]
 ```
 
-**Chỉ một chain đầu tiên khớp được dùng cho request đó.** Các chain phía sau không tiếp tục chạy để bổ sung filter hoặc quyền. Vì vậy, thứ tự chain khác với thứ tự rule trong `authorizeHttpRequests`.
+**Only the first matching chain is used for that request.** Subsequent chains do not continue running to add filters or permissions. Therefore, chain ordering differs from rule ordering inside `authorizeHttpRequests`.
 
-### Ý nghĩa của @Order
+### Role of `@Order`
 
-`@Order` hoặc thứ tự bean tương ứng xác định chain nào được xét trước. Giá trị order nhỏ hơn được ưu tiên trước. Ví dụ:
+`@Order` or corresponding bean ordering determines which chain is evaluated first. Lower order values take precedence. For example:
 
 ```java
 @Bean
@@ -88,18 +88,18 @@ SecurityFilterChain webChain(HttpSecurity http) throws Exception {
 }
 ```
 
-API chain được xét trước web chain. Nếu đặt một chain tổng quát có matcher mặc định bao phủ mọi request ở `@Order(1)`, các chain chuyên biệt ở order sau có thể không bao giờ được chọn.
+The API chain is evaluated before the web chain. If you place a catch-all chain with a default matcher covering all requests at `@Order(1)`, specialized chains at higher order numbers may never be selected.
 
-## 4. Thiết kế API chain và Web chain
+## 4. Designing an API Chain and a Web Chain
 
-Giả sử ứng dụng có hai vùng:
+Suppose an application has two areas:
 
-| Vùng | Xác thực | Session | CSRF | Anonymous |
+| Area | Authentication | Session | CSRF | Anonymous |
 | --- | --- | --- | --- | --- |
-| `/api/**` | OAuth2 Resource Server JWT | Stateless | Có thể tắt nếu chỉ dùng Bearer token, không dùng cookie | Trả 401 qua Bearer entry point |
-| `/web/**` | Form login | Session | Bật cho request thay đổi trạng thái | Redirect đến trang login |
+| `/api/**` | OAuth2 Resource Server JWT | Stateless | May be disabled if using Bearer tokens only, without cookies | Returns 401 via Bearer entry point |
+| `/web/**` | Form login | Session | Enabled for state-changing requests | Redirects to login page |
 
-Một cấu hình Servlet minh họa:
+An illustrative Servlet configuration:
 
 ```java
 @Configuration
@@ -151,23 +151,23 @@ class MultiChainSecurityConfig {
 }
 ```
 
-Đây là ví dụ về **phân vùng bảo mật**, không phải cấu hình đầy đủ cho mọi ứng dụng. Cần có controller/login page phù hợp và các bean JWT decoder cần thiết. `fallbackChain` không khai báo `securityMatcher` nên nhận các request còn lại chưa được chain trước xử lý, rồi từ chối theo mặc định.
+This is an example of **security partitioning**, not a complete configuration for every application. You still need the corresponding controllers/login page and required `JwtDecoder` beans. `fallbackChain` declares no `securityMatcher`, so it catches remaining requests not handled by earlier chains and denies them by default.
 
-### Vì sao API chain có thể tắt CSRF?
+### Why Can the API Chain Disable CSRF?
 
-Ví dụ giả định API chỉ xác thực bằng Bearer token trong `Authorization` header và không dựa vào cookie được browser tự động gửi. Trong mô hình đó, CSRF protection có thể được tắt cho API chain.
+The example assumes the API authenticates exclusively via Bearer tokens in the `Authorization` header and does not rely on cookies automatically sent by browsers. In that model, CSRF protection can be disabled for the API chain.
 
-Nếu API dùng cookie/session, hoặc một phần endpoint nhận thông tin xác thực tự động từ browser, không được sao chép cấu hình tắt CSRF một cách máy móc. Hãy bật CSRF phù hợp, kiểm thử token hợp lệ/thiếu/sai, và tách chính sách đó khỏi test role/scope.
+If an API uses cookies/sessions, or some endpoints accept browser-sent credentials automatically, never copy a CSRF-disabled configuration mechanically. Keep CSRF enabled properly, test valid/missing/invalid tokens, and isolate that policy from role/scope tests.
 
-### Login endpoint cũng phải thuộc phạm vi web chain
+### The Login Endpoint Must Also Belong to the Web Chain
 
-Form login mặc định dùng `/login` cho trang đăng nhập và xử lý POST credentials. Vì vậy, matcher của web chain phải bao gồm cả `/web/**` và `/login`. Ví dụ trên dùng overload `securityMatcher(String...)` để nhận cả hai vùng; rule `requestMatchers("/login").permitAll()` cho phép truy cập trang đăng nhập.
+Default form login uses `/login` for the login page and credential POST processing. Therefore, the web chain's matcher must cover both `/web/**` and `/login`. The example above uses the `securityMatcher(String...)` overload to include both areas; `requestMatchers("/login").permitAll()` allows access to the login page.
 
-## 5. Chain cuối và nguy cơ không có chain nào khớp
+## 5. The Final Chain and the Risk of No Matching Chain
 
-`anyRequest().denyAll()` chỉ là fallback **bên trong chain đã được chọn**. Nó không phải fallback toàn cục cho mọi request của ứng dụng.
+`anyRequest().denyAll()` is only a fallback **within the selected chain**. It is not a global fallback across the entire application.
 
-Ví dụ chỉ có hai chain:
+Example with only two chains:
 
 ```java
 @Bean
@@ -189,9 +189,9 @@ SecurityFilterChain webChain(HttpSecurity http) throws Exception {
 }
 ```
 
-Request `/internal/health` không khớp chain nào. Khi không có `SecurityFilterChain` nào khớp, `FilterChainProxy` không tự lấy `anyRequest()` của API hoặc web chain để áp dụng. Request có thể đi tiếp mà không qua các security filters do những chain đó cung cấp.
+A request to `/internal/health` matches neither chain. When no `SecurityFilterChain` matches, `FilterChainProxy` does not pull `anyRequest()` from the API or web chain to apply. The request can proceed without passing through the security filters provided by those chains.
 
-Vì vậy, ứng dụng có nhiều chain thường nên khai báo một chain cuối có phạm vi nhận phần còn lại và chính sách rõ ràng:
+Therefore, applications with multiple chains should normally declare a final chain catching the remainder with an explicit policy:
 
 ```java
 @Bean
@@ -204,15 +204,15 @@ SecurityFilterChain fallbackChain(HttpSecurity http) throws Exception {
 }
 ```
 
-Không đặt chain fallback tổng quát ở order trước các chain chuyên biệt. Nếu fallback có matcher mặc định bao phủ mọi request và được xét trước, nó sẽ che API/Web chain.
+Do not place a catch-all fallback chain at an order before specialized chains. If the fallback has a default matcher covering every request and runs first, it shadows the API/Web chains.
 
-Một số ứng dụng chủ ý không dùng fallback chain vì có filter chain khác ở container/gateway hoặc vùng request cần bỏ qua. Khi đó phải ghi rõ ranh giới và kiểm thử request ngoài các matcher; đừng mặc định rằng không khớp chain đồng nghĩa được bảo vệ.
+Some applications intentionally omit a fallback chain because another filter chain exists at the container/gateway or certain request areas must be bypassed. In that case, document the boundary explicitly and test requests outside the matchers; never assume that matching no chain means being protected.
 
-## 6. Nhiều chain với cùng path nhưng khác authentication
+## 6. Multiple Chains with Overlapping Paths but Different Authentication
 
-Có thể dùng nhiều chain theo path, nhưng cũng có thể phân chia bằng các điều kiện request khác như servlet path hoặc matcher tùy chỉnh. Cần thận trọng: nếu hai chain có matcher chồng lấp, chain ở order trước sẽ nhận request, dù chain sau có cấu hình authentication phù hợp hơn.
+Multiple chains can be partitioned by path, or by other request conditions such as servlet path or custom matchers. Be careful: if two chains have overlapping matchers, the earlier-ordered chain receives the request, even if the later chain has a better-suited authentication configuration.
 
-Ví dụ:
+Example:
 
 ```java
 @Bean
@@ -239,21 +239,21 @@ SecurityFilterChain generalApi(HttpSecurity http) throws Exception {
 }
 ```
 
-`/api/admin/**` khớp cả hai matcher, nhưng admin chain đứng trước được chọn. Một request admin có Bearer token mà không có HTTP Basic credentials có thể không được xác thực theo cách mong đợi, vì chain đầu tiên dùng Basic. Nếu muốn admin API cũng dùng JWT, hãy cấu hình authentication phù hợp ngay trong admin chain hoặc thiết kế matcher để hai vùng không chồng lấp ngoài ý muốn.
+`/api/admin/**` matches both matchers, but the admin chain comes first and is selected. An admin request carrying a Bearer token without HTTP Basic credentials may fail to authenticate as expected because the first chain uses Basic. If the admin API should also use JWT, configure the appropriate authentication directly in the admin chain or design matchers so the two areas do not overlap unintentionally.
 
-Đừng chỉ nhìn authorization rule để kết luận request sẽ được xử lý bởi JWT hay Basic. **Authentication filter nằm trong chain được chọn**, do đó việc chọn chain quyết định cả cơ chế xác thực.
+Never look only at authorization rules to conclude whether a request uses JWT or Basic. **Authentication filters live inside the selected chain**, so chain selection determines the authentication mechanism as well.
 
-## 7. Kiểm thử chain selection bằng MockMvc
+## 7. Testing Chain Selection with MockMvc
 
-Để chứng minh chain nào được chọn, có thể kiểm tra những hành vi đặc trưng của từng chain. Trong ví dụ API dùng Bearer Resource Server và web dùng form login:
+To prove which chain was selected, test behaviors characteristic of each chain. In the example with a Bearer Resource Server API and form-login web UI:
 
-- Anonymous vào `/api/orders` nhận `401` với challenge Bearer.
-- Anonymous vào `/web/profile` được chuyển hướng đến `/web/login`.
-- Người có `SCOPE_orders.read` vào API được phép.
-- Người đã đăng nhập vào web profile được phép.
-- Request ngoài hai vùng được fallback chain từ chối.
+- Anonymous hitting `/api/orders` receives `401` with a Bearer challenge.
+- Anonymous hitting `/web/profile` redirects to `/web/login`.
+- A caller with `SCOPE_orders.read` can access the API.
+- A logged-in user can access the web profile.
+- Requests outside both areas are rejected by the fallback chain.
 
-Controller fixture:
+Fixture controller:
 
 ```java
 @RestController
@@ -272,7 +272,7 @@ class MultiChainController {
 }
 ```
 
-Test:
+Tests:
 
 ```java
 @SpringBootTest
@@ -321,9 +321,9 @@ class MultiChainSelectionTest {
 }
 ```
 
-Ví dụ test giả định context có đủ `JwtDecoder` để khởi tạo Resource Server. `@WithMockUser` tạo Authentication cho authorization test; nó không gửi Bearer token và không kiểm tra JWT decoder. Ca anonymous của API chứng minh entry point Bearer đang được dùng; nếu cần kiểm tra token thật, thêm integration test gửi `Authorization: Bearer` qua decoder thật.
+The test example assumes the context includes a `JwtDecoder` to initialize the Resource Server. `@WithMockUser` creates an Authentication for authorization tests; it does not send a Bearer token and does not test the JWT decoder. The anonymous API test proves the Bearer entry point is active; when real token verification must be tested, add integration tests sending `Authorization: Bearer` through a real decoder.
 
-### Kiểm tra role admin của web chain
+### Testing the Web Chain's Admin Role
 
 ```java
 @Test
@@ -341,21 +341,21 @@ void adminCanEnterWebAdmin() throws Exception {
 }
 ```
 
-Các test trên xác minh authorization bên trong web chain. Nếu cấu hình sai thứ tự và API chain có matcher rộng hơn, hành vi đặc trưng của chain (entry point, headers, session behavior) sẽ giúp phát hiện request đi nhầm chain.
+These tests verify authorization inside the web chain. If chain ordering is wrong and the API chain has a broader matcher, chain-specific behaviors (entry points, headers, session handling) help detect requests entering the wrong chain.
 
-## 8. Kiểm thử Session, CSRF và trạng thái stateless theo chain
+## 8. Testing Session, CSRF, and Statelessness per Chain
 
-API chain và web chain thường có cấu hình session khác nhau:
+API chains and web chains typically have different session configurations:
 
-| Thuộc tính | API Bearer | Web form login |
+| Property | Bearer API | Form-login Web |
 | --- | --- | --- |
-| Session creation | `STATELESS` | `IF_REQUIRED` mặc định thường phù hợp |
-| Authentication | Bearer JWT | Session SecurityContext sau login |
-| CSRF | Có thể tắt khi không dùng cookie | Thường bật |
-| Anonymous | Bearer 401 | Redirect login |
-| Logout/session | Không dùng session API | Có logout và invalidation |
+| Session creation | `STATELESS` | Default `IF_REQUIRED` is usually appropriate |
+| Authentication | Bearer JWT | Session SecurityContext after login |
+| CSRF | May be disabled when not using cookies | Normally enabled |
+| Anonymous | Bearer 401 | Login redirect |
+| Logout/session | API uses no session | Supports logout and invalidation |
 
-Để kiểm thử session web, có thể dùng `formLogin()` của MockMvc:
+To test web sessions, you can use MockMvc's `formLogin()`:
 
 ```java
 @Test
@@ -374,9 +374,9 @@ void loginCreatesAuthenticatedSession() throws Exception {
 }
 ```
 
-Đoạn test giả định test context có user `alice` với password `password` trong authentication provider và form login xử lý thành công. Đây là test xác thực session; khác với `@WithMockUser`, nó đi qua form login filter. Không dùng password ví dụ này trong môi trường thật.
+This snippet assumes the test context has user `alice` with password `password` in an authentication provider and form login succeeds. This is a session-authentication test; unlike `@WithMockUser`, it runs through the form-login filter. Never use this example password in real environments.
 
-Với web chain có CSRF, request POST/PATCH/DELETE từ session phải gửi token:
+In a web chain with CSRF enabled, session-backed POST/PATCH/DELETE requests must include a token:
 
 ```java
 @Test
@@ -390,13 +390,13 @@ void webPostNeedsCsrf() throws Exception {
 }
 ```
 
-Nếu API chain stateless tắt CSRF và chỉ dùng Bearer header, test API POST không nên nhận CSRF failure. Hãy giữ test theo đúng chain đã chọn, không áp dụng cấu hình CSRF của web cho API hoặc ngược lại.
+If the stateless API chain disables CSRF and relies solely on Bearer headers, API POST tests should not encounter CSRF failures. Write tests matching the selected chain—never apply web CSRF expectations to a Bearer API or vice versa.
 
-## 9. Nhiều SecurityFilterChain trong WebFlux
+## 9. Multiple SecurityFilterChains in WebFlux
 
-WebFlux sử dụng `SecurityWebFilterChain` và `ServerHttpSecurity`. Nguyên tắc lựa chọn vẫn tương tự: chain đầu tiên có `securityMatcher` khớp request được chọn.
+WebFlux uses `SecurityWebFilterChain` and `ServerHttpSecurity`. The selection principle remains the same: the first chain whose `securityMatcher` matches the request is chosen.
 
-Ví dụ:
+Example:
 
 ```java
 @Configuration
@@ -441,11 +441,11 @@ class ReactiveMultiChainConfig {
 }
 ```
 
-Các matcher cụ thể của WebFlux dùng `ServerWebExchangeMatcher`; ví dụ `PathPatternParserServerWebExchangeMatcher` kiểm tra path theo semantics Reactive. Không sử dụng `HttpServletRequest`, `MvcRequestMatcher` hoặc `SecurityFilterChain` trong ứng dụng WebFlux.
+WebFlux-specific matchers use `ServerWebExchangeMatcher`; for example, `PathPatternParserServerWebExchangeMatcher` evaluates paths using Reactive semantics. Do not use `HttpServletRequest`, `MvcRequestMatcher`, or `SecurityFilterChain` in a WebFlux application.
 
-### Kiểm thử WebTestClient
+### Testing with WebTestClient
 
-Giả sử controller Reactive có các route tương ứng:
+Assuming the Reactive controller provides matching routes:
 
 ```java
 @WebFluxTest(ReactiveMultiChainController.class)
@@ -486,50 +486,50 @@ class ReactiveMultiChainSelectionTest {
 }
 ```
 
-Trong WebFlux, `mockJwt` thuộc `SecurityMockServerConfigurers`. Nếu Resource Server yêu cầu decoder để tạo context, cung cấp bean decoder trong test slice; `mockJwt()` chỉ giả lập principal cho authorization. Cần kiểm tra response redirect cụ thể nếu login page tùy chỉnh, và bảo đảm WebTestClient được gắn với ứng dụng cùng `SecurityWebFilterChain`.
+In WebFlux, `mockJwt` belongs to `SecurityMockServerConfigurers`. If the Resource Server requires a decoder to build the context, provide a decoder bean in the test slice; `mockJwt()` only mocks the principal for authorization. Verify specific redirect locations if using a custom login page, and ensure `WebTestClient` is wired to the application and `SecurityWebFilterChain`.
 
-## 10. Những lỗi thường gặp khi có nhiều chain
+## 10. Common Mistakes with Multiple Chains
 
-| Lỗi | Hậu quả | Cách phát hiện |
+| Mistake | Consequence | How to detect |
 | --- | --- | --- |
-| Chain tổng quát đứng trước chain API | API request đi vào chain web | Test entry point/WWW-Authenticate hoặc session behavior của API |
-| API chain thiếu `securityMatcher` | Chain API có thể nhận cả web request | Kiểm tra phạm vi matcher và test URL web |
-| Không có fallback chain | Request ngoài mọi matcher có thể không qua Spring Security chain nào | Gửi request lạ và kiểm tra FilterChainProxy/response |
-| Fallback chain ở order đầu | Che toàn bộ chain chuyên biệt | Kiểm tra `@Order` và matcher mặc định |
-| Nhầm `securityMatcher` với `requestMatchers` | Rule bên trong chain không bao giờ được áp dụng vì request không vào chain | Test cả chain selection và authorization |
-| Tắt CSRF ở web chain | Request dùng session/cookie có nguy cơ CSRF | Test POST thiếu/sai token |
-| Bật redirect login cho API | Client API nhận HTML redirect thay vì lỗi HTTP phù hợp | Kiểm tra entry point và challenge Bearer |
-| Dùng `@WithMockUser` để kết luận JWT decoder đúng | Bỏ qua xác thực chữ ký/issuer/audience | Thêm test Bearer token thật |
-| MockMvc/WebTestClient không gắn security | Test đi thẳng tới controller | Tích hợp security filters và kiểm tra ca anonymous |
+| Broad chain placed before API chain | API requests enter the web chain | Test API entry point/`WWW-Authenticate` or session behavior |
+| API chain missing `securityMatcher` | API chain may also capture web requests | Inspect matcher scope and test web URLs |
+| Missing fallback chain | Requests outside all matchers may bypass Spring Security chains altogether | Send unknown requests and inspect `FilterChainProxy`/responses |
+| Fallback chain placed first | Shadows all specialized chains | Check `@Order` and default matchers |
+| Confusing `securityMatcher` with `requestMatchers` | Rules inside a chain never run because requests never enter the chain | Test both chain selection and authorization |
+| Disabling CSRF on the web chain | Session/cookie requests are exposed to CSRF | Test POST with missing/invalid token |
+| Enabling login redirect for the API | API clients get HTML redirects instead of proper HTTP errors | Check entry point and Bearer challenge |
+| Using `@WithMockUser` to conclude the JWT decoder works | Skips signature/issuer/audience verification | Add real Bearer-token tests |
+| MockMvc/WebTestClient not wired with security | Tests go straight to controllers | Integrate security filters and test anonymous cases |
 
-### Checklist review
+### Review Checklist
 
-- Mỗi chain có `securityMatcher` hoặc phạm vi mặc định được hiểu rõ không?
-- Các chain có `@Order` không chồng lấp ngoài dự kiến không?
-- Có chain cuối bảo vệ phần request còn lại không?
-- Authentication mechanism có phù hợp từng vùng không?
-- CSRF, CORS, session và exception handling được cấu hình riêng đúng nhu cầu không?
-- Authorization matcher bên trong mỗi chain có thứ tự đúng không?
-- Test chứng minh API dùng Bearer entry point, web dùng login entry point và request lạ bị xử lý theo fallback không?
-- Các test phân quyền có tách biệt với test decoder/token thật không?
+- Does each chain have an explicit `securityMatcher` or clearly understood default scope?
+- Do `@Order` values avoid unintended overlap among chains?
+- Is there a final chain protecting remaining requests?
+- Does each area use the right authentication mechanism?
+- Are CSRF, CORS, sessions, and exception handling configured independently per area's needs?
+- Are authorization matchers inside each chain ordered properly?
+- Do tests prove the API uses the Bearer entry point, web uses the login entry point, and unknown requests hit the fallback?
+- Are authorization tests separated from real decoder/token tests?
 
-## 11. Thực hành: tách API và Web UI thành các chain
+## 11. Practice: Separate API and Web UI into Distinct Chains
 
-Một ứng dụng bán hàng có ba vùng:
+An e-commerce application has three areas:
 
-| Vùng | Yêu cầu |
+| Area | Requirements |
 | --- | --- |
-| `/api/**` | Bearer JWT, stateless; `GET /api/orders/**` cần `SCOPE_orders.read`; các request khác bị từ chối |
-| `/web/**` | Form login, session; `/web/login` và assets công khai; `/web/admin/**` cần `ROLE_ADMIN`; phần còn lại cần đăng nhập |
-| Còn lại | Không thuộc hai vùng trên thì bị từ chối |
+| `/api/**` | Bearer JWT, stateless; `GET /api/orders/**` needs `SCOPE_orders.read`; other requests are denied |
+| `/web/**` | Form login, session; `/web/login` and assets are public; `/web/admin/**` needs `ROLE_ADMIN`; the rest require login |
+| Remainder | Anything outside the two areas is denied |
 
-Hãy thực hiện:
+Complete these tasks:
 
-1. Tạo ba `SecurityFilterChain` với thứ tự API, Web, fallback.
-2. Khai báo `securityMatcher` cho API và Web; fallback nhận phần còn lại.
-3. Kiểm tra API stateless, Bearer entry point và quyền scope; kiểm tra Web form login, session, CSRF và role admin.
-4. Viết MockMvc test cho anonymous API, API reader, anonymous Web, user Web, admin Web và request ngoài hai vùng.
-5. Viết cấu hình tương ứng với `SecurityWebFilterChain` nếu ứng dụng dùng WebFlux; kiểm tra `mockJwt`/`mockUser` qua WebTestClient.
-6. Thử đặt một chain tổng quát ở order đầu trong nhánh thử nghiệm; xác nhận test chain selection phát hiện request đi nhầm chain.
+1. Create three `SecurityFilterChain` beans ordered API, Web, fallback.
+2. Declare `securityMatcher` for API and Web; let fallback catch the remainder.
+3. Verify stateless API, Bearer entry point, and scope permissions; verify Web form login, session, CSRF, and admin role.
+4. Write MockMvc tests for anonymous API, API reader, anonymous Web, Web user, Web admin, and requests outside both areas.
+5. Write an equivalent configuration with `SecurityWebFilterChain` if the app uses WebFlux; test `mockJwt`/`mockUser` with `WebTestClient`.
+6. Try placing a broad chain first in an experimental branch; verify that chain-selection tests catch requests entering the wrong chain.
 
-**Tiêu chí hoàn thành:** mỗi request đi vào đúng chain đầu tiên khớp; cơ chế xác thực và filter của chain phù hợp vùng request; authorization rule bên trong chain có hiệu lực; request ngoài các vùng chuyên biệt vẫn được bảo vệ; các ca test phân biệt được lỗi chain selection, lỗi authorization và lỗi xác thực.
+**Completion criteria:** every request enters the right first-matching chain; the chain's authentication mechanism and filters match the request area; authorization rules inside the chain take effect; requests outside specialized areas remain protected; and test cases clearly distinguish chain-selection errors, authorization errors, and authentication errors.

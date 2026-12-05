@@ -1,12 +1,12 @@
-# Kiểm tra prompt cuối mà không ghi lộ nội dung nhạy cảm
+# Inspecting the Final Prompt Without Leaking Sensitive Content
 
-Trong ứng dụng Spring AI RAG, prompt gửi đến mô hình thường chứa câu hỏi người dùng, chỉ dẫn hệ thống và các đoạn tài liệu được truy xuất. Những thành phần này có thể mang dữ liệu cá nhân, thông tin khách hàng, mã nguồn nội bộ, bí mật vận hành hoặc nội dung chỉ một nhóm người được phép xem. Khi cần điều tra vì sao mô hình trả lời sai, nhóm phát triển thường muốn xem prompt cuối cùng. Ghi nguyên prompt vào log hoặc trace có thể biến công cụ chẩn đoán thành một kênh rò rỉ dữ liệu.
+In a Spring AI RAG application, the prompt sent to the model typically contains the user's question, system instructions, and retrieved document passages. These components may carry personal data, customer details, internal source code, operational secrets, or content restricted to specific user groups. When investigating why the model gave a wrong answer, development teams often want to inspect the final prompt. Writing the raw prompt to logs or traces can turn diagnostic tooling into a data leak channel.
 
-Mục tiêu của việc kiểm tra prompt an toàn là xác minh cấu trúc, nguồn ngữ cảnh, phiên bản template, giới hạn token và các điều kiện bảo mật mà không lưu nội dung nhạy cảm ở dạng đọc được. Có thể kiểm tra đầy đủ nội dung trong unit test với dữ liệu tổng hợp, còn môi trường chạy thật nên ưu tiên metadata, số liệu và dấu vết đã được giảm thiểu hoặc che theo chính sách.
+The goal of safe prompt inspection is to verify structure, context provenance, template version, token limits, and security conditions without storing sensitive content in readable form. You can inspect full content in unit tests using synthetic data, whereas production environments should favor metadata, metrics, and traces minimized or redacted according to policy.
 
-## 1. Prompt cuối hình thành ở đâu?
+## 1. Where Is the Final Prompt Assembled?
 
-Trong Spring AI, nội dung ban đầu từ `ChatClient` có thể tiếp tục được thay đổi bởi advisor. Với RAG, advisor có thể viết lại query, truy xuất `Document`, bổ sung context, thêm chỉ dẫn hoặc thay đổi message trước khi gọi `ChatModel`. Vì vậy, nội dung người dùng truyền vào `.user(...)` chưa chắc là prompt cuối cùng mà provider nhận được.
+In Spring AI, initial content from `ChatClient` can be modified further by advisors. With RAG, advisors may rewrite queries, retrieve `Document`s, enrich context, add instructions, or mutate messages before calling `ChatModel`. Therefore, the text passed to `.user(...)` is not necessarily the final prompt received by the provider.
 
 ```mermaid
 flowchart LR
@@ -15,64 +15,64 @@ flowchart LR
     C --> D[Query transformation]
     D --> E[Document retrieval]
     E --> F[Context augmentation]
-    F --> G[Prompt cuối]
+    F --> G[Final Prompt]
     G --> H[ChatModel / provider]
     H --> I[Response]
 ```
 
-Để kiểm tra prompt thực sự được gửi đi, cần quan sát ở ranh giới cuối cùng trước lời gọi mô hình, sau khi các advisor đã hoàn tất. Quan sát quá sớm chỉ cho biết prompt đầu vào; quan sát quá muộn ở tầng HTTP có thể làm lộ payload đã serialize cùng header hoặc thông tin xác thực.
+To inspect the prompt actually being sent, observe at the final boundary right before the model call, after all advisors have finished. Observing too early only shows the input prompt; observing too late at the HTTP layer risks exposing serialized payloads alongside headers or credentials.
 
-Trong kiểm thử, có thể thay `ChatModel` bằng mock hoặc fake để bắt `Prompt` mà `ChatClient` chuyển đến model. Trong runtime, nếu cần instrumentation riêng, đặt một decorator ở ranh giới `ChatModel` cuối cùng hoặc dùng observation của Spring AI. Không tạo một advisor quan sát ở vị trí tùy ý rồi mặc định nó nhìn thấy toàn bộ thay đổi của các advisor chạy sau.
+In tests, you can replace `ChatModel` with a mock or fake to capture the `Prompt` passed by `ChatClient` to the model. At runtime, if custom instrumentation is needed, place a decorator at the final `ChatModel` boundary or use Spring AI observations. Never place an observation advisor at an arbitrary position and assume it sees all changes made by downstream advisors.
 
-## 2. Xác định loại dữ liệu nhạy cảm trong prompt
+## 2. Identifying Sensitive Data Types in a Prompt
 
-Một prompt RAG có thể chứa nhiều loại dữ liệu khác nhau. Cần phân loại trước khi quyết định trường nào được ghi nhận.
+A RAG prompt can hold many types of data. Classify them before deciding which fields may be recorded.
 
-| Thành phần | Dữ liệu có thể xuất hiện | Cách xử lý khi quan sát |
+| Component | Data That May Appear | How to Handle in Observability |
 |---|---|---|
-| System message | Chỉ dẫn nội bộ, chính sách, cấu trúc prompt hoặc bí quyết sản phẩm | Ghi template ID/version; không ghi nguyên văn nếu chưa được phép |
-| User message | Câu hỏi, tên, email, mã đơn hàng, thông tin tài khoản | Ghi độ dài, loại request và trace ID; che hoặc loại nội dung |
-| Retrieved context | Tài liệu nội bộ, hợp đồng, hồ sơ khách hàng, mã nguồn | Ghi số lượng, ID nguồn đã giả danh, version và điểm retrieval; không ghi text |
-| Tool call | Tên công cụ, tham số, kết quả từ hệ thống ngoài | Cho phép danh sách tên tool; lọc tham số và output theo schema |
-| Multimodal content | Ảnh, âm thanh, tệp đính kèm hoặc payload tham chiếu | Ghi loại MIME, kích thước và số lượng; không ghi base64 hoặc nội dung nhị phân |
-| Model response | Câu trả lời có thể lặp lại dữ liệu nhạy cảm từ context | Áp dụng chính sách dữ liệu cho response giống prompt; không mặc định response là an toàn |
+| System message | Internal instructions, policies, prompt structure, or product IP | Record template ID/version; do not log verbatim unless authorized |
+| User message | Questions, names, emails, order IDs, account details | Record length, request type, and trace ID; mask or strip content |
+| Retrieved context | Internal docs, contracts, customer records, source code | Record count, pseudonymized source IDs, version, and retrieval score; never log text |
+| Tool call | Tool names, parameters, outputs from external systems | Allowlist tool names; filter parameters and outputs per schema |
+| Multimodal content | Images, audio, attachments, or reference payloads | Record MIME type, size, and count; never log base64 or binary data |
+| Model response | Answer that may echo sensitive context data | Apply data policy to responses just like prompts; never assume responses are safe |
 
-Phân loại cả dữ liệu do người dùng gửi và dữ liệu được lấy từ kho tri thức. Một tài liệu nội bộ vẫn là dữ liệu nhạy cảm dù nó đã được embedding và truy xuất thành công. Việc mô hình cần đọc nội dung để trả lời không đồng nghĩa log, trace hoặc dashboard cũng cần lưu nội dung đó.
+Classify both user-submitted data and data fetched from the knowledge base. An internal document remains sensitive data even after being embedded and retrieved successfully. Just because the model must read content to answer does not mean logs, traces, or dashboards need to store that content.
 
-## 3. Tách kiểm tra prompt khỏi việc ghi nội dung prompt
+## 3. Separating Prompt Inspection from Logging Prompt Content
 
-Có ba mục đích thường bị trộn lẫn:
+Three distinct goals are frequently conflated:
 
-1. **Kiểm thử cấu trúc:** xác nhận message role, template, placeholder, thứ tự tài liệu, source reference và giới hạn token.
-2. **Quan sát vận hành:** biết request đi qua mô hình nào, có bao nhiêu message và tài liệu, mất bao lâu, dùng bao nhiêu token, có lỗi hoặc fallback không.
-3. **Lưu nội dung để điều tra:** giữ prompt hoặc một phần nội dung có thể đọc lại nhằm phân tích trường hợp cụ thể.
+1. **Structural testing:** verifying message roles, templates, placeholders, document order, source references, and token limits.
+2. **Operational observability:** knowing which model a request used, how many messages and documents were included, latency, token usage, and whether errors or fallbacks occurred.
+3. **Retaining content for investigation:** keeping readable prompts or partial content to analyze specific incidents.
 
-Hai mục đích đầu thường có thể đáp ứng bằng fixture tổng hợp và metadata. Mục đích thứ ba cần chính sách riêng: mục đích sử dụng, phân loại dữ liệu, quyền truy cập, thời hạn lưu, mã hóa, kiểm toán truy cập và quy trình xóa. Không bật ghi toàn bộ prompt chỉ vì một dashboard đang thiếu thông tin.
+The first two goals can usually be met with synthetic fixtures and metadata. The third goal requires a dedicated policy: purpose limitation, data classification, access controls, retention period, encryption, access auditing, and deletion workflows. Never enable full prompt logging simply because a dashboard lacks information.
 
-Một sự kiện quan sát an toàn có thể chứa:
+A safe observation event can include:
 
-| Trường | Ví dụ | Tác dụng |
+| Field | Example | Purpose |
 |---|---|---|
-| `trace_id` | ID trace của request | Nối các span trong một lần xử lý |
-| `prompt_template_id` | `rag-answer-v4` | Xác định template đã dùng |
-| `prompt_template_version` | `4.2.1` | So sánh các lần thay đổi prompt |
-| `model_provider`, `model_id` | Tên provider và model | Xác định cấu hình generation |
-| `message_count` | `4` | Kiểm tra số message |
-| `role_counts` | `system=1,user=1,tool=2` | Kiểm tra cấu trúc vai trò |
-| `retrieved_document_count` | `5` | Biết có bao nhiêu tài liệu được đưa vào context |
-| `source_refs` | ID tài liệu đã giả danh | Truy nguyên nguồn mà không lưu nội dung |
-| `estimated_input_tokens` | `2,450` | Theo dõi ngân sách prompt |
-| `prompt_bytes` | `11,820` | Theo dõi kích thước payload gần đúng |
-| `redaction_status` | `APPLIED` | Xác nhận bước lọc dữ liệu đã chạy |
-| `duration_ms` | `840` | Theo dõi độ trễ |
+| `trace_id` | Request trace ID | Correlates spans within a single execution |
+| `prompt_template_id` | `rag-answer-v4` | Identifies the template used |
+| `prompt_template_version` | `4.2.1` | Compares prompt revisions |
+| `model_provider`, `model_id` | Provider and model names | Identifies generation configuration |
+| `message_count` | `4` | Checks message count |
+| `role_counts` | `system=1,user=1,tool=2` | Verifies role structure |
+| `retrieved_document_count` | `5` | Shows how many documents entered context |
+| `source_refs` | Pseudonymized document IDs | Traces provenance without storing text |
+| `estimated_input_tokens` | `2,450` | Monitors prompt budget |
+| `prompt_bytes` | `11,820` | Tracks approximate payload size |
+| `redaction_status` | `APPLIED` | Confirms data filtering step ran |
+| `duration_ms` | `840` | Tracks latency |
 
-Các trường này thường đủ để xác định prompt có thiếu context, sai template, quá dài hoặc dùng nhầm model mà không cần ghi lại câu hỏi hay toàn bộ tài liệu.
+These fields are usually enough to diagnose missing context, wrong templates, oversized prompts, or wrong models without recording questions or full document text.
 
-## 4. Kiểm tra cấu trúc bằng Prompt trong unit test
+## 4. Structural Verification with Prompt in Unit Tests
 
-Trong unit test, dùng dữ liệu giả lập và bắt `Prompt` ở lời gọi `ChatModel`. Có thể xác minh role, số message, nội dung fixture, nhãn nguồn và các chỉ dẫn bắt buộc. Vì dữ liệu là tổng hợp, test có thể kiểm tra nội dung chi tiết mà không làm lộ dữ liệu production.
+In unit tests, use mock data and capture the `Prompt` at the `ChatModel` call. You can verify roles, message counts, fixture contents, source labels, and required instructions. Because the data is synthetic, tests can inspect detailed content without exposing production data.
 
-Ví dụ khung kiểm thử với Mockito:
+Example test skeleton with Mockito:
 
 ```java
 @Test
@@ -80,10 +80,10 @@ void finalPromptContainsQuestionAndRetrievedEvidence() {
     ArgumentCaptor<Prompt> promptCaptor =
         ArgumentCaptor.forClass(Prompt.class);
 
-    // chatClient đã được cấu hình với ChatModel mock và RAG advisor.
-    // Stub ChatModel.call(Prompt) để trả về ChatResponse giả lập.
+    // chatClient is configured with a mock ChatModel and RAG advisor.
+    // Stub ChatModel.call(Prompt) to return a mock ChatResponse.
     chatClient.prompt()
-        .user("Điều kiện triển khai là gì?")
+        .user("What are the deployment conditions?")
         .call()
         .content();
 
@@ -93,32 +93,32 @@ void finalPromptContainsQuestionAndRetrievedEvidence() {
     assertThat(finalPrompt.getInstructions())
         .anySatisfy(message ->
             assertThat(message.getText())
-                .contains("Điều kiện triển khai là gì?"));
+                .contains("What are the deployment conditions?"));
     assertThat(finalPrompt.getInstructions())
         .anySatisfy(message ->
             assertThat(message.getText())
-                .contains("Readiness probe phải thành công"));
+                .contains("Readiness probe must succeed"));
 }
 ```
 
-Đây là khung minh họa; test cần cấu hình mock `ChatModel` trả về `ChatResponse` hợp lệ theo phiên bản Spring AI đang dùng và cấu hình retriever trả fixture xác định. Tùy loại `ChatClient` và advisor, message có thể được biểu diễn thành system, user hoặc tool message; vì vậy nên kiểm tra role cùng nội dung ở đúng message thay vì giả định toàn bộ prompt nằm trong một chuỗi.
+This is an illustrative skeleton; the test must configure the mock `ChatModel` to return a valid `ChatResponse` for your Spring AI version and configure the retriever to return deterministic fixtures. Depending on the `ChatClient` and advisors, messages may be represented as system, user, or tool messages; inspect roles alongside content in the appropriate message rather than assuming the entire prompt sits in one string.
 
-Các assertion hữu ích khác:
+Other useful assertions:
 
-- Có đúng system instruction và phiên bản template mong đợi.
-- Câu hỏi đã được rewrite hoặc compress theo quy tắc đã kiểm thử.
-- Context chứa đúng source reference của fixture và không chứa tài liệu ngoài scope.
-- Nội dung được giữ nguyên với code block, bảng hoặc identifier quan trọng.
-- Tổng token ước tính nằm trong ngân sách đã định.
-- Khi retrieval rỗng, prompt tuân theo chính sách empty context.
+- Expected system instructions and template version are present.
+- Questions were rewritten or compressed according to tested rules.
+- Context contains the fixture's exact source references and no out-of-scope documents.
+- Content is preserved intact for code blocks, tables, or critical identifiers.
+- Total estimated tokens fit within the configured budget.
+- When retrieval is empty, the prompt follows the empty-context policy.
 
-Unit test không nên in `finalPrompt` ra console khi thất bại. Assertion message cũng cần tránh hiển thị toàn bộ actual value nếu fixture có thể chứa dữ liệu nhạy cảm trong các môi trường dùng chung.
+Unit tests should not print `finalPrompt` to the console on failure. Assertion messages should also avoid printing full actual values if fixtures might contain sensitive data in shared environments.
 
-## 5. Dùng dữ liệu canary để phát hiện rò rỉ
+## 5. Using Canary Data to Detect Leaks
 
-Một cách kiểm tra pipeline redaction là thêm các giá trị giả có thể nhận diện, gọi luồng RAG, rồi xác nhận chúng không xuất hiện trong log, trace hoặc sự kiện audit.
+One way to test the redaction pipeline is to inject recognizable fake values, invoke the RAG flow, and verify they never appear in logs, traces, or audit events.
 
-Ví dụ fixture có các chuỗi giả:
+Example fixture with fake strings:
 
 ```text
 CANARY_EMAIL=qa-user-482@example.test
@@ -126,32 +126,32 @@ CANARY_TOKEN=TEST_ONLY_SECRET_7f31a9
 CANARY_ACCOUNT=ACCOUNT-TEST-00482
 ```
 
-Test có thể kiểm tra:
+Tests can verify:
 
-1. Nội dung canary xuất hiện trong fixture đầu vào và prompt gửi model nếu đó là hành vi nghiệp vụ cần thiết.
-2. Bản ghi audit chỉ có trường đã cho phép hoặc giá trị đã che.
-3. Log ứng dụng, trace exporter và mock HTTP recorder không chứa chuỗi canary nguyên văn.
-4. Exception và log ở nhánh lỗi cũng không chứa payload request.
-5. Việc redaction không làm thay đổi prompt thực tế gửi đến model nếu mục đích chỉ là che dữ liệu trong log.
+1. Canary content appears in the input fixture and model prompt if required by business behavior.
+2. Audit records contain only allowlisted fields or masked values.
+3. Application logs, trace exporters, and mock HTTP recorders never contain raw canary strings.
+4. Exceptions and error-branch logs do not contain request payloads either.
+5. Redaction does not alter the actual prompt sent to the model when the goal is strictly log masking.
 
-Canary phải là dữ liệu tổng hợp, không dùng email, token hoặc mã tài khoản thật. Nên đặt các giá trị giả ở nhiều vị trí: user message, retrieved document, tool argument và response để kiểm tra tất cả đường đi.
+Canary values must be synthetic—never use real emails, tokens, or account IDs. Place fake values in multiple locations: user messages, retrieved documents, tool arguments, and responses to verify every path.
 
-## 6. Redaction an toàn trước khi tạo log hoặc trace
+## 6. Safe Redaction Before Creating Logs or Traces
 
-Nếu cần giữ một phần nội dung để điều tra, hãy tạo một bản chiếu dành riêng cho quan sát (*safe projection*) rồi mới serialize. Không sửa trực tiếp `Prompt` đang được gửi đến model chỉ để che log; điều đó sẽ thay đổi hành vi của ứng dụng.
+If you need to retain partial details for investigation, build a dedicated observation projection (*safe projection*) before serializing. Never mutate the `Prompt` being sent to the model just to redact logs; doing so changes application behavior.
 
-Quy trình nên là:
+The workflow should be:
 
-1. Chọn các trường được phép ghi theo allowlist.
-2. Lấy bản sao hoặc cấu trúc quan sát từ `Prompt`, không giữ tham chiếu có thể bị sửa.
-3. Áp dụng bộ phân loại và redactor cho trường văn bản được cho phép.
-4. Loại bỏ trường không cần thiết, đặc biệt là secret, nội dung tài liệu và tool arguments.
-5. Kiểm tra kích thước, schema và trạng thái redaction.
-6. Chỉ sau đó mới gửi sự kiện tới log, tracing hoặc audit storage.
+1. Select allowed fields using an allowlist.
+2. Extract a copy or observation structure from `Prompt`, holding no mutable references.
+3. Apply classifiers and redactors to allowed text fields.
+4. Strip unnecessary fields, especially secrets, document bodies, and tool arguments.
+5. Validate size, schema, and redaction status.
+6. Only then emit the event to logs, tracing, or audit storage.
 
-Ưu tiên allowlist: chỉ ghi các trường đã được phê duyệt. Denylist dựa trên một số tên như `password`, `token` hoặc `email` dễ bỏ sót dữ liệu nhạy cảm được đặt tên khác hoặc nằm trong văn bản tự do.
+Prefer an allowlist: log only explicitly approved fields. A denylist based on field names like `password`, `token`, or `email` easily misses sensitive data under other names or inside free-form text.
 
-Ví dụ một sự kiện an toàn được tạo từ prompt:
+Example of a safe event constructed from a prompt:
 
 ```java
 record SafePromptEvent(
@@ -168,43 +168,43 @@ record SafePromptEvent(
 ) {}
 ```
 
-Sự kiện này không có trường `promptText`, `messageContent` hoặc `documentText`. Nếu cần kiểm tra nội dung, hãy dùng fixture trong test hoặc quy trình điều tra riêng đã được phê duyệt. Tránh đưa nội dung đã che một phần vào metric label vì label thường được lưu lâu, lập chỉ mục rộng và có thể tạo cardinality rất cao.
+This event has no `promptText`, `messageContent`, or `documentText` fields. When content inspection is needed, use synthetic test fixtures or a separate approved investigation workflow. Avoid placing partially masked content in metric labels because labels are retained long-term, widely indexed, and can cause explosive cardinality.
 
-### Không phụ thuộc regex đơn lẻ
+### Do not rely on regex alone
 
-Regex hữu ích để phát hiện mẫu rõ ràng như email hoặc một số định dạng token, nhưng không đủ để nhận diện mọi dữ liệu cá nhân hoặc bí mật. Secret có thể xuất hiện trong URL, JSON lồng nhau, code block, câu tự nhiên hoặc trường metadata. Nên kết hợp schema-aware redaction, secret scanner và DLP/classifier phù hợp với loại dữ liệu của tổ chức.
+Regex helps catch obvious patterns like emails or certain token formats, yet cannot detect every kind of personal data or secret. Secrets can appear inside URLs, nested JSON, code blocks, natural sentences, or metadata fields. Combine schema-aware redaction, secret scanners, and DLP/classifiers tailored to your organization's data types.
 
-Nếu phải giữ một phần nội dung, thay bằng placeholder có kiểu như `[REDACTED_EMAIL]` hoặc `[REDACTED_SECRET]`. Không ghi lại giá trị gốc trong exception hoặc trường debug. Với dữ liệu có thể đoán được từ không gian giá trị nhỏ, hash thường không ẩn danh; nếu cần nhận diện cùng một giá trị qua nhiều sự kiện, cân nhắc HMAC với khóa được quản lý và luân chuyển, đồng thời coi kết quả vẫn là dữ liệu có thể liên kết.
+If partial content must be retained, replace sensitive spans with typed placeholders like `[REDACTED_EMAIL]` or `[REDACTED_SECRET]`. Never record raw values in exceptions or debug fields. For values guessable from a small value space, plain hashing does not anonymize; if you need to correlate identical values across events, consider HMAC with managed, rotated keys, while still treating the output as linkable data.
 
-## 7. Quan sát bằng Spring AI và Micrometer
+## 7. Observability with Spring AI and Micrometer
 
-Spring AI tích hợp observability qua Micrometer Observation để ghi nhận hoạt động của `ChatClient`, `ChatModel`, embedding model và vector store. Những observation này giúp theo dõi số lần gọi, thời gian, model và token usage mà không cần tự ghi prompt thô.
+Spring AI integrates observability via Micrometer Observation to record activity across `ChatClient`, `ChatModel`, embedding models, and vector stores. These observations track call counts, durations, models, and token usage without logging raw prompts yourself.
 
-Khi cấu hình tracing và metrics:
+When configuring tracing and metrics:
 
-- Dùng trace/span ID để nối bước retrieval, augmentation và chat model.
-- Theo dõi model/provider, thời gian xử lý, trạng thái lỗi và token usage nếu provider trả về.
-- Chỉ bật các tùy chọn đưa prompt, completion, query hoặc document content vào observation khi đã có phê duyệt dữ liệu rõ ràng.
-- Kiểm tra mặc định của đúng phiên bản Spring AI; không giả định mọi release có cùng tên property hoặc cùng mặc định.
-- Xem xét cả exporter, collector và backend vì một trường đã được tạo ở ứng dụng có thể tiếp tục được lưu ở hệ thống quan sát bên ngoài.
+- Use trace/span IDs to correlate retrieval, augmentation, and chat model steps.
+- Track model/provider, processing duration, error status, and token usage if returned by the provider.
+- Enable options that attach prompt, completion, query, or document contents to observations only with explicit data governance approval.
+- Verify defaults for your exact Spring AI version; do not assume every release shares identical property names or defaults.
+- Audit exporters, collectors, and backends as well, because any field emitted by the application may persist in external observability systems.
 
-Một số release Spring AI có tùy chọn include prompt/completion hoặc nội dung query/document trong observation. Hãy xác minh tên cấu hình và phạm vi tác động theo tài liệu release đang dùng trước khi bật hoặc tắt. Việc tắt nội dung trong một observation không tự động tắt HTTP wire logging, log của SDK provider, debug log của proxy hoặc log do ứng dụng tự viết.
+Some Spring AI releases provide options to include prompt/completion or query/document content in observations. Verify configuration names and impact scope against your release documentation before enabling or disabling them. Disabling content in an observation does not automatically disable HTTP wire logging, provider SDK logs, proxy debug logs, or custom application logging.
 
-### Phân biệt metrics, traces và audit
+### Distinguishing metrics, traces, and audits
 
-| Kênh | Nên lưu | Tránh lưu |
+| Channel | Store | Avoid Storing |
 |---|---|---|
-| Metrics | Số request, latency, token, lỗi, số document, tỷ lệ empty context | Prompt text, user ID trực tiếp, source text hoặc label có cardinality cao |
-| Traces | Trace ID, model, template version, bước xử lý, số lượng và trạng thái | Toàn bộ message, tài liệu, tool arguments hoặc payload ảnh |
-| Application logs | Sự kiện có cấu trúc, mã lỗi, request ID, trạng thái redaction | Request/response body và exception chứa payload nhạy cảm |
-| Audit store | Ai thực hiện hành động nào, khi nào, trên resource nào, kết quả ra sao | Nội dung prompt nếu không cần cho mục đích audit |
-| Test artifacts | Fixture tổng hợp và snapshot đã được kiểm soát | Prompt hoặc response production chưa được phê duyệt |
+| Metrics | Request counts, latency, tokens, errors, document counts, empty-context rate | Prompt text, direct user IDs, source text, or high-cardinality labels |
+| Traces | Trace ID, model, template version, processing steps, counts, and statuses | Full messages, documents, tool arguments, or image payloads |
+| Application logs | Structured events, error codes, request IDs, redaction status | Request/response bodies and exceptions holding sensitive payloads |
+| Audit store | Who performed what action, when, on which resource, and outcome | Prompt content unless required for audit purposes |
+| Test artifacts | Synthetic fixtures and controlled snapshots | Unapproved production prompts or responses |
 
-Metrics nên dùng label có tập giá trị nhỏ như `provider`, `model_family`, `operation` và `status`. Không dùng prompt hash, user ID, document ID hoặc câu hỏi làm metric label; các giá trị này có thể tạo hàng triệu time series.
+Metrics should use low-cardinality labels such as `provider`, `model_family`, `operation`, and `status`. Never use prompt hashes, user IDs, document IDs, or questions as metric labels; those can generate millions of time series.
 
-## 8. Kiểm tra ở ranh giới ChatModel cuối cùng
+## 8. Inspecting at the Final ChatModel Boundary
 
-Khi cần xác minh đúng prompt mà model nhận, có thể dùng một `ChatModel` decorator ở phía ngoài cùng. Decorator nhận `Prompt`, tạo sự kiện metadata an toàn rồi chuyển nguyên prompt cho delegate. Mã dưới đây là skeleton kiến trúc; chữ ký và các phương thức cần delegate phải được điều chỉnh theo interface của phiên bản Spring AI đang dùng.
+When you need to verify the exact prompt received by the model, you can place a `ChatModel` decorator on the outermost boundary. The decorator receives `Prompt`, emits a safe metadata event, and forwards the original prompt untouched to the delegate. The code below is an architectural skeleton; exact signatures and delegated methods must match the `ChatModel` interface of your Spring AI version.
 
 ```java
 final class ObservedChatModel implements ChatModel {
@@ -231,96 +231,96 @@ final class ObservedChatModel implements ChatModel {
 }
 ```
 
-`SafePromptAudit` chỉ nên trích xuất metadata đã được allowlist. Không gọi `prompt.toString()`, không lưu `Message.getText()` và không serialize toàn bộ object. Với streaming, chỉ ghi một sự kiện khi request bắt đầu; không ghi lại từng token hoặc chunk response trừ khi có mục đích và chính sách riêng.
+`SafePromptAudit` must extract only allowlisted metadata. Never call `prompt.toString()`, never store `Message.getText()`, and never serialize the whole object. For streaming, emit a single event when the request starts; do not log individual tokens or response chunks unless backed by a dedicated purpose and policy.
 
-Decorator phải được đặt đúng vị trí trong dependency graph: advisor chain sử dụng decorator như model cuối cùng, còn decorator delegate đến provider model thật. Nếu đặt instrumentation ở model bên trong trước một lớp wrapper hoặc adapter khác, cần xác minh prompt đã ở dạng cuối cùng. Cũng cần bảo đảm không tạo vòng lặp khi decorator được dùng trong chính một client phụ dành cho query transformation.
+The decorator must sit in the right place in the dependency graph: the advisor chain uses the decorator as the final model, while the decorator delegates to the real provider model. If instrumenting an inner model behind another wrapper or adapter, verify the prompt is already in its final form. Also ensure no infinite loop occurs if the decorator is used inside an auxiliary client dedicated to query transformation.
 
-Nếu không cần decorator, có thể dùng observation hooks hoặc instrumentation sẵn có. Dù chọn cách nào, nguyên tắc vẫn là quan sát sau khi prompt được hình thành và chỉ xuất bản safe projection.
+If a custom decorator is unnecessary, use built-in observation hooks or instrumentation. Either way, the principle remains: observe after the prompt is fully assembled and emit only a safe projection.
 
-## 9. Không để log HTTP hoặc SDK làm lộ payload
+## 9. Preventing HTTP or SDK Logs from Leaking Payloads
 
-Ngay cả khi ứng dụng không log prompt, payload vẫn có thể bị ghi ở tầng HTTP client, SDK, reverse proxy hoặc API gateway. Một cấu hình debug wire log có thể ghi request body gồm system prompt, user content, retrieved context, tool call và response.
+Even when the application avoids logging prompts, payloads can still be logged at the HTTP client, SDK, reverse proxy, or API gateway layer. Enabling debug wire logging can record request bodies containing system prompts, user content, retrieved context, tool calls, and responses.
 
-Trước khi triển khai, kiểm tra:
+Before deployment, verify:
 
-- HTTP client không bật logging body ở production.
-- SDK provider không bật chế độ debug ghi request/response payload.
-- Reverse proxy, gateway và service mesh không ghi body hoặc header chứa credential.
-- Exception handler không gắn toàn bộ request object vào message hoặc structured field.
-- Retry middleware không log lại payload mỗi lần thử.
-- APM agent không tự động capture body hoặc local variable nhạy cảm.
-- Crash dump và heap dump được bảo vệ vì prompt có thể còn trong bộ nhớ.
+- HTTP client body logging is disabled in production.
+- Provider SDK debug modes that dump request/response payloads are disabled.
+- Reverse proxies, gateways, and service meshes do not log bodies or headers containing credentials.
+- Exception handlers do not embed full request objects into error messages or structured fields.
+- Retry middleware does not re-log payloads on every attempt.
+- APM agents do not auto-capture request bodies or sensitive local variables.
+- Crash dumps and heap dumps are protected because prompts may remain in memory.
 
-API key, bearer token và credential phải được che hoặc loại bỏ khỏi header logs. Nếu provider trả error message có chứa một phần request, cần lọc trước khi ghi log. Không cho rằng việc tắt log trong Spring AI đồng nghĩa các tầng mạng khác cũng đã an toàn.
+API keys, bearer tokens, and credentials must be masked or stripped from header logs. If a provider returns an error message echoing part of the request, scrub it before logging. Never assume disabling logs in Spring AI automatically secures every lower network layer.
 
-## 10. Giữ khả năng điều tra bằng metadata và fingerprint
+## 10. Maintaining Debuggability via Metadata and Fingerprints
 
-Khi không lưu prompt thô, nhóm vẫn có thể điều tra nhiều lỗi bằng metadata có cấu trúc:
+Even without storing raw prompts, teams can diagnose many failures using structured metadata:
 
-- `prompt_template_id` và version để biết prompt nào đã chạy.
-- `retrieval_policy_version` để biết filter và `topK` nào được dùng.
-- Danh sách source reference đã giả danh cùng version để xác định tài liệu nào được chọn.
-- Số message theo role, số document, số token và kích thước context.
-- Model/provider, tham số generation và trạng thái provider.
-- Kết quả redaction, fallback, validation và citation verification.
+- `prompt_template_id` and version to identify which prompt ran.
+- `retrieval_policy_version` to know which filters and `topK` were applied.
+- Pseudonymized source reference lists and versions to identify selected documents.
+- Message counts per role, document counts, token counts, and context size.
+- Model/provider, generation parameters, and provider status.
+- Outcomes of redaction, fallbacks, validation, and citation verification.
 
-Nếu cần phát hiện hai prompt có cùng cấu trúc mà không lưu nội dung, có thể tạo fingerprint bằng HMAC trên biểu diễn đã canonicalize. Không dùng hash thuần cho prompt có nội dung dễ đoán: kẻ có log có thể thử từ điển câu hỏi để suy ra nội dung. HMAC cần khóa được quản lý ngoài log, có phân quyền và kế hoạch luân chuyển. Fingerprint vẫn là dữ liệu có thể liên kết giữa các sự kiện, nên chỉ giữ khi có nhu cầu thực tế.
+If you need to detect two prompts with identical structure without storing content, compute a fingerprint via HMAC over a canonicalized representation. Never use plain hashing for prompts with predictable inputs: anyone reading logs could run a dictionary attack to infer contents. HMAC requires keys managed outside logs, with access controls and a rotation schedule. Fingerprints remain linkable across events, so retain them only when genuinely needed.
 
-Không đưa fingerprint hoặc source reference vào metric label. Có thể lưu chúng trong trace hoặc audit record có quyền truy cập hạn chế, tùy chính sách retention.
+Never put fingerprints or source references into metric labels. Store them in restricted-access traces or audit records subject to retention policies.
 
-## 11. Chính sách lưu giữ và truy cập dữ liệu quan sát
+## 11. Retention and Access Policies for Observability Data
 
-Observability data thường được sao chép sang nhiều hệ thống: agent trên ứng dụng, collector, backend tracing, dashboard, hệ thống cảnh báo và kho lưu trữ dài hạn. Chính sách cần bao phủ toàn bộ chuỗi đó.
+Observability data is commonly replicated across many systems: application agents, collectors, tracing backends, dashboards, alerting systems, and long-term archives. Policies must cover the entire chain.
 
-Một chính sách thực tế nên quy định:
+A practical policy should define:
 
-1. **Mục đích:** dữ liệu nào cần cho vận hành, bảo mật, kiểm toán hoặc đánh giá chất lượng.
-2. **Phân loại:** trường nào là công khai, nội bộ, bí mật hoặc dữ liệu cá nhân.
-3. **Tối thiểu hóa:** chỉ thu thập trường cần thiết để trả lời câu hỏi vận hành.
-4. **Quyền truy cập:** ai được xem trace, audit record và dữ liệu đã che.
-5. **Retention:** thời hạn lưu theo loại dữ liệu và yêu cầu tổ chức.
-6. **Mã hóa:** bảo vệ dữ liệu khi truyền và khi lưu.
-7. **Xóa:** đồng bộ yêu cầu xóa qua collector, backend và bản sao lưu theo chính sách.
-8. **Kiểm toán:** ghi nhận ai truy cập hoặc xuất dữ liệu quan sát nhạy cảm.
+1. **Purpose:** which data is needed for operations, security, audits, or quality evaluation.
+2. **Classification:** which fields are public, internal, confidential, or personal data.
+3. **Minimization:** collect only fields required to answer operational questions.
+4. **Access control:** who can view traces, audit records, and redacted data.
+5. **Retention:** retention durations per data type and organizational requirements.
+6. **Encryption:** protect data in transit and at rest.
+7. **Deletion:** propagate deletion requests across collectors, backends, and backups per policy.
+8. **Auditing:** log who accesses or exports sensitive observability data.
 
-Không dùng một thời hạn retention chung cho mọi loại dữ liệu. Metrics tổng hợp có thể cần thời gian dài hơn prompt debug; audit event có thể có yêu cầu lưu khác với trace kỹ thuật. Nếu tổ chức cho phép lưu một phần nội dung đã che, cần quy định rõ ai phê duyệt, phạm vi request, thời gian mở quyền và cách xóa sau điều tra.
+Do not apply one blanket retention window to every data category. Aggregated metrics may need longer retention than debugging traces; audit events may carry different retention rules from technical traces. If the organization permits storing partially masked content, specify explicitly who approves access, request scope, access expiration, and post-investigation deletion.
 
-## 12. Kiểm thử redaction trên toàn đường đi
+## 12. Testing Redaction End-to-End
 
-Kiểm thử redaction chỉ ở một helper chưa đủ. Nội dung có thể rò rỉ qua một logger khác, một exporter khác hoặc nhánh lỗi chưa được test.
+Testing redaction on a single helper is insufficient. Content can still leak through another logger, another exporter, or an untested error branch.
 
-| Kịch bản | Điều cần xác minh |
+| Scenario | What to Verify |
 |---|---|
-| Request thành công | Log và trace chỉ có trường allowlist |
-| Retriever trả tài liệu chứa canary secret | Source text không xuất hiện trong observation |
-| Tool call có token giả | Tool arguments được che hoặc loại bỏ |
-| Model timeout | Exception không chứa prompt hoặc HTTP body |
-| Retry provider | Mỗi lần thử không ghi lại payload thô |
-| Streaming response | Không log từng token hoặc nội dung chunk |
-| Redactor lỗi | Hệ thống fail closed: bỏ sự kiện nội dung, vẫn ghi trạng thái lỗi an toàn |
-| Exporter lỗi | Fallback logger không in object prompt hoặc request |
-| Metric scrape | Không có label chứa prompt, email, ID người dùng hoặc source text |
-| Trace export | Không có attribute hoặc event chứa nội dung nhạy cảm |
+| Successful request | Logs and traces contain only allowlisted fields |
+| Retriever returns doc with canary secret | Source text does not appear in observations |
+| Tool call contains fake token | Tool arguments are masked or stripped |
+| Model timeout | Exception does not contain prompt or HTTP body |
+| Provider retry | Retries do not log raw payloads |
+| Streaming response | No per-token or chunk content logging |
+| Redactor failure | System fails closed: drops content event while logging a safe error status |
+| Exporter failure | Fallback logger does not print prompt or request objects |
+| Metric scrape | No label contains prompts, emails, user IDs, or source text |
+| Trace export | No attribute or event contains sensitive content |
 
-Đối với đường đi nhạy cảm, nếu redaction thất bại thì nên bỏ phần nội dung khỏi sự kiện thay vì gửi bản chưa xử lý. Có thể vẫn ghi `redaction_status=FAILED` và mã lỗi không chứa dữ liệu. Với telemetry không bắt buộc, có thể bỏ sự kiện và tăng một metric lỗi an toàn để tránh làm gián đoạn request nghiệp vụ; nếu audit là yêu cầu bắt buộc, áp dụng chính sách fail-closed đã được thiết kế cho nghiệp vụ đó. Không để lỗi của công cụ che dữ liệu trở thành lý do ghi nguyên prompt để debug.
+For sensitive paths, if redaction fails, strip the content from the event rather than emitting an unredacted copy. You can still record `redaction_status=FAILED` and a data-free error code. For non-mandatory telemetry, drop the event and increment a safe error counter to avoid disrupting business requests; if auditing is mandatory, apply the fail-closed policy designed for that workflow. Never let a failing redaction tool become an excuse to log raw prompts for debugging.
 
-## 13. Ví dụ quy trình safe prompt inspection
+## 13. Example Safe Prompt Inspection Workflow
 
-Một quy trình triển khai có thể được tổ chức như sau:
+An implementation workflow can be structured as follows:
 
 ```mermaid
 flowchart TD
-    A[Prompt sau advisor chain] --> B[ChatModel boundary]
+    A[Prompt after advisor chain] --> B[ChatModel boundary]
     B --> C[SafePromptSnapshot]
     C --> D[Allowlist metadata]
-    D --> E[Redaction và validation]
-    E --> F{Hợp lệ?}
-    F -->|Có| G[Metrics / Trace / Audit]
-    F -->|Không| H[Chỉ ghi trạng thái redaction lỗi]
+    D --> E[Redaction and validation]
+    E --> F{Valid?}
+    F -->|Yes| G[Metrics / Trace / Audit]
+    F -->|No| H[Record redaction failure status only]
     B --> I[Provider ChatModel]
 ```
 
-Pseudocode cho lớp audit:
+Pseudocode for the audit class:
 
 ```java
 public final class SafePromptAudit {
@@ -342,33 +342,33 @@ public final class SafePromptAudit {
 }
 ```
 
-`PromptMetadataExtractor` phải không trả text message, document body, tool arguments hoặc multimodal payload. `PromptEventSink` nên nhận một kiểu dữ liệu đã được định nghĩa rõ thay vì `Object` tùy ý. Trong code production, cần tránh bắt lỗi rồi ghi `ex.getMessage()` nếu message có thể chứa nội dung request; chỉ ghi mã lỗi đã kiểm soát và correlation ID.
+`PromptMetadataExtractor` must never return message text, document bodies, tool arguments, or multimodal payloads. `PromptEventSink` should accept a strongly typed data structure rather than an arbitrary `Object`. In production code, avoid catching errors and logging `ex.getMessage()` if the message could contain request contents; log only controlled error codes and correlation IDs.
 
-Luồng thực tế gửi nguyên `Prompt` cho model; `SafePromptAudit` chỉ nhận một bản chiếu metadata. Nếu tổ chức cần redaction nội dung trước khi gửi provider, đó là một bước xử lý dữ liệu riêng trong pipeline, phải được kiểm thử về tác động lên ý nghĩa và không được nhầm với redaction chỉ dành cho log.
+The live execution path sends the untouched `Prompt` to the model; `SafePromptAudit` receives only a metadata projection. If the organization requires redacting content *before* sending to the provider, that is a separate data-processing step in the pipeline, which must be tested for semantic impact and not confused with log-only redaction.
 
-## 14. Các lỗi thường gặp
+## 14. Common Mistakes
 
-| Biểu hiện | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | Fix |
 |---|---|---|
-| Log có câu hỏi và tài liệu truy xuất | Ghi `Prompt.toString()` hoặc `Message.getText()` | Thay bằng safe projection chỉ gồm metadata allowlist |
-| Trace chứa prompt dù application log đã sạch | Observation include content hoặc exporter tự capture | Kiểm tra cấu hình Spring AI, Micrometer và backend exporter |
-| HTTP debug log lộ request body | Wire logging hoặc SDK debug được bật | Tắt body logging và lọc header/payload ở tầng mạng |
-| Redaction bỏ sót secret trong JSON hoặc code | Chỉ dùng regex trên chuỗi phẳng | Dùng schema-aware redaction, secret scanner và fixture canary |
-| Metric cardinality tăng đột biến | Dùng user ID, document ID hoặc prompt hash làm label | Chuyển dữ liệu định danh sang trace/audit có kiểm soát |
-| Không xác định được prompt version | Chỉ lưu model ID mà không lưu template version | Gắn template ID/version và retrieval policy version |
-| Test thất bại in nguyên prompt | Assertion hoặc test logger hiển thị actual value | Dùng fixture tổng hợp và assertion message không chứa payload |
-| Prompt thực tế khác prompt đã quan sát | Instrumentation đặt trước advisor cuối | Quan sát tại ranh giới ChatModel sau advisor chain |
-| Redactor lỗi nhưng payload vẫn được gửi log | Fail-open khi xử lý sự kiện | Fail closed đối với nội dung; chỉ ghi mã lỗi an toàn |
+| Logs contain questions and retrieved docs | Logging `Prompt.toString()` or `Message.getText()` | Replace with a safe projection containing only allowlisted metadata |
+| Traces contain prompts despite clean app logs | Observation includes content or exporter auto-captures | Check Spring AI, Micrometer, and backend exporter settings |
+| HTTP debug logs expose request bodies | Wire logging or SDK debug enabled | Disable body logging and scrub headers/payloads at network layer |
+| Redaction misses secrets in JSON or code | Relying only on regex over flat strings | Use schema-aware redaction, secret scanners, and canary fixtures |
+| Metric cardinality spikes | Using user IDs, document IDs, or prompt hashes as labels | Move identifiers into access-controlled traces or audits |
+| Cannot identify prompt version | Logged only model ID without template version | Attach template ID/version and retrieval policy version |
+| Failing tests print entire prompts | Assertions or test loggers dump actual values | Use synthetic fixtures and payload-free assertion messages |
+| Actual prompt differs from observed prompt | Instrumentation placed before final advisor | Observe at `ChatModel` boundary after the advisor chain |
+| Redactor fails yet payload still gets logged | Fail-open event handling | Fail closed on content; record only safe error codes |
 
-## 15. Quy trình áp dụng trong ứng dụng Spring AI RAG
+## 15. Implementation Workflow in Spring AI RAG Applications
 
-Trước tiên, lập danh sách dữ liệu có thể xuất hiện trong system message, user message, context, tool call và response. Xác định mục đích quan sát và trường metadata tối thiểu cần có. Sau đó gắn template ID/version và retrieval policy version để mỗi request có thể được giải thích mà không cần lưu prompt thô.
+First, inventory the data types that can appear in system messages, user messages, context, tool calls, and responses. Define observability goals and the minimum required metadata fields. Then attach template ID/version and retrieval policy version so every request can be explained without storing raw prompts.
 
-Trong test, dùng mock `ChatModel` để bắt prompt sau advisor chain, kiểm tra role, template, bằng chứng, filter và token budget bằng fixture tổng hợp. Bổ sung canary test để quét log, trace, exporter và nhánh lỗi. Trong runtime, dùng Micrometer Observation hoặc decorator ở ranh giới model để ghi safe projection; tắt mọi cơ chế wire logging hoặc SDK debug có thể ghi payload.
+In tests, use a mock `ChatModel` to capture prompts after the advisor chain and verify roles, templates, evidence, filters, and token budgets using synthetic fixtures. Add canary tests scanning logs, traces, exporters, and error branches. At runtime, use Micrometer Observation or a model-boundary decorator to emit safe projections; disable any wire logging or SDK debug settings capable of recording payloads.
 
-Cuối cùng, kiểm tra retention và quyền truy cập ở toàn bộ hệ thống quan sát. Chỉ mở quy trình lưu nội dung prompt khi có nhu cầu điều tra cụ thể, dữ liệu đã được phân loại và có cơ chế phê duyệt, che, mã hóa, kiểm toán cùng thời hạn xóa. Cách làm này vẫn cho phép nhóm hiểu prompt cuối được cấu thành như thế nào, đồng thời giảm nguy cơ biến log và trace thành bản sao của kho dữ liệu nhạy cảm.
+Finally, verify retention and access controls across the entire observability stack. Open a prompt-content retention workflow only for concrete investigative needs, with classified data, formal approval, masking, encryption, auditing, and enforced deletion deadlines. This approach still gives teams visibility into how final prompts are built while preventing logs and traces from becoming a shadow copy of sensitive repositories.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring AI Reference — Observability](https://docs.spring.io/spring-ai/reference/observability/index.html)
 - [Spring AI Reference — ChatClient](https://docs.spring.io/spring-ai/reference/api/chatclient.html)

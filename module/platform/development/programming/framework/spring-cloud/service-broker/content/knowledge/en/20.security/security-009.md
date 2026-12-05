@@ -1,14 +1,14 @@
-# Vòng đời credentials: cấp mới, phân phối, luân chuyển và thu hồi
+# Credential Lifecycle: Issuance, Distribution, Rotation, and Revocation
 
-Service broker cấp quyền để ứng dụng hoặc workload sử dụng tài nguyên mà broker quản lý. Với một PostgreSQL service instance, broker có thể tạo database role riêng cho từng binding; với Redis, broker có thể tạo ACL user; với object storage, broker có thể cấp access key hoặc policy; với API service, broker có thể tạo client credential hoặc token. Các thông tin này thường được gọi chung là credentials.
+A service broker grants applications or workloads permission to use resources managed by the broker. For a PostgreSQL service instance, the broker may create a dedicated database role per binding; for Redis, an ACL user; for object storage, an access key or policy; for an API service, a client credential or token. These items are commonly referred to collectively as credentials.
 
-Credentials không chỉ là một chuỗi password. Chúng có thể gồm username, password, API key, access token, client secret, private key, certificate, endpoint và các thuộc tính kết nối. Broker phải quản lý toàn bộ vòng đời: cấp mới theo quyền tối thiểu, phân phối đến consumer đúng cách, luân chuyển mà không gây gián đoạn ngoài dự kiến và thu hồi quyền ở provider khi binding kết thúc hoặc có sự cố bảo mật.
+Credentials are not just a password string. They can include usernames, passwords, API keys, access tokens, client secrets, private keys, certificates, endpoints, and connection properties. The broker must manage the entire lifecycle: issuing with least privilege, distributing safely to consumers, rotating without unexpected downtime, and revoking access at the provider when a binding ends or a security incident occurs.
 
-Với `SPRING_CLOUD_SERVICE_BROKER`, service binding là ranh giới chính để cấp credentials cho consumer. Mỗi binding cần có mapping đến principal hoặc secret riêng ở provider để broker có thể kiểm soát, audit và thu hồi độc lập.
+With `SPRING_CLOUD_SERVICE_BROKER`, the service binding is the primary boundary for issuing credentials to consumers. Each binding needs a mapping to a dedicated principal or secret at the provider so the broker can control, audit, and revoke access independently.
 
-## 1. Credentials nằm ở đâu trong vòng đời service binding?
+## 1. Where Do Credentials Fit in the Service Binding Lifecycle?
 
-Service instance là tài nguyên dịch vụ mà broker quản lý, ví dụ database `orders-db`. Service binding là quan hệ giữa instance đó và một consumer, chẳng hạn ứng dụng `orders-api`. Khi tạo binding, broker thường tạo một principal hoặc quyền truy cập riêng, sau đó trả credentials cho nền tảng.
+A service instance is a service resource managed by the broker, such as database `orders-db`. A service binding is the relationship between that instance and a consumer, such as application `orders-api`. When creating a binding, the broker typically creates a dedicated principal or access grant and returns credentials to the platform.
 
 ```mermaid
 flowchart TD
@@ -22,24 +22,24 @@ flowchart TD
     S2 --> A2[Consumer reporting-job]
 ```
 
-Mỗi binding có thể có credential riêng với scope khác nhau. Ví dụ `orders-api` cần quyền đọc/ghi, còn `reporting-job` chỉ cần quyền đọc. Khi unbind `orders-api`, broker thu hồi principal của binding đó mà không làm mất quyền của `reporting-job` hoặc xóa database.
+Each binding can have its own credentials with different scopes. For example, `orders-api` needs read/write permissions, whereas `reporting-job` needs only read permissions. When unbinding `orders-api`, the broker revokes that binding's principal without breaking `reporting-job` or deleting the database.
 
-Không nên dùng một tài khoản quản trị chung cho mọi consumer nếu provider hỗ trợ tạo principal riêng. Credential riêng giúp giới hạn ảnh hưởng khi một ứng dụng bị xâm nhập và cho phép thu hồi đúng binding.
+Never use one shared admin account for all consumers if the provider supports creating separate principals. Per-binding credentials limit the blast radius if one application is compromised and allow revoking the exact binding.
 
-## 2. Phân biệt thông tin kết nối và secret
+## 2. Distinguishing Connection Details from Secrets
 
-Một binding response có thể chứa nhiều trường, nhưng không phải trường nào cũng là secret.
+A binding response can contain many fields, not all of which are secrets.
 
-| Nhóm | Ví dụ | Yêu cầu bảo vệ |
+| Category | Example | Protection Requirement |
 |---|---|---|
-| Endpoint | `hostname`, `port`, `database` | Có thể là thông tin nội bộ; giới hạn hiển thị theo tenant và network policy |
-| Danh tính | `username`, `client_id`, `role` | Bảo vệ theo chính sách; thường không bí mật như password nhưng vẫn nhạy cảm |
-| Secret xác thực | `password`, `client_secret`, API key, token | Không log; lưu trong secret manager hoặc mã hóa mạnh |
-| Khóa riêng/chứng thư | `private_key`, client certificate | Bảo vệ nghiêm ngặt, quản lý version, expiry và rotation |
-| Quyền/phạm vi | database grants, scopes, bucket policy | Cấp tối thiểu và thu hồi theo binding |
-| Metadata | credential version, expiry, rotation time | Dùng cho lifecycle, audit và cảnh báo |
+| Endpoint | `hostname`, `port`, `database` | May be internal info; restrict visibility by tenant and network policy |
+| Identity | `username`, `client_id`, `role` | Protect per policy; usually less secret than passwords yet still sensitive |
+| Auth secrets | `password`, `client_secret`, API key, token | Never log; store in secret manager or strong encryption |
+| Private keys/certificates | `private_key`, client certificate | Strictly protect; manage versions, expiry, and rotation |
+| Permissions/scopes | database grants, scopes, bucket policies | Grant least privilege and revoke per binding |
+| Metadata | credential version, expiry, rotation time | Used for lifecycle, auditing, and alerting |
 
-Ví dụ binding response:
+Example binding response:
 
 ```json
 {
@@ -55,41 +55,41 @@ Ví dụ binding response:
 }
 ```
 
-`hostname` và `port` mô tả nơi kết nối; `password` là secret; `credential_version` là metadata hỗ trợ luân chuyển. Không nên đưa giá trị secret vào các trường description, log, metric label hoặc error message.
+`hostname` and `port` describe where to connect; `password` is a secret; `credential_version` is metadata supporting rotation. Never place secret values in description fields, logs, metric labels, or error messages.
 
-## 3. Cấp mới credentials khi bind
+## 3. Issuing New Credentials on Bind
 
-Trong OSB API, nền tảng gọi endpoint tạo service binding. Spring Cloud Open Service Broker chuyển request đến `createServiceInstanceBinding()` của `ServiceInstanceBindingService` hoặc API tương ứng theo phiên bản thư viện.
+In the OSB API, the platform calls the create service binding endpoint. Spring Cloud Open Service Broker routes the request to `createServiceInstanceBinding()` on `ServiceInstanceBindingService` or the corresponding API for your library version.
 
-Một quy trình cấp mới an toàn gồm:
+A safe issuance workflow includes:
 
-1. Xác thực nền tảng và xác định tenant/consumer từ context đáng tin cậy.
-2. Tra cứu service instance và xác minh instance đang ở trạng thái cho phép bind.
-3. Kiểm tra plan, schema parameters và quyền mà consumer yêu cầu.
-4. Tạo principal hoặc policy riêng tại provider với quyền tối thiểu.
-5. Sinh secret bằng bộ sinh số ngẫu nhiên mật mã hoặc dùng cơ chế credential do provider cấp.
-6. Lưu provider principal ID và secret reference/version vào kho dữ liệu an toàn.
-7. Tạo binding record gắn với instance, tenant và consumer.
-8. Trả `credentials` trong binding response theo hợp đồng OSB API.
+1. Authenticate the platform and resolve tenant/consumer from trusted context.
+2. Look up the service instance and verify the instance is in a state that permits binding.
+3. Validate the plan, parameter schema, and permissions requested by the consumer.
+4. Create a dedicated principal or policy at the provider with least privilege.
+5. Generate secrets using a cryptographic random number generator or use a provider-issued credential mechanism.
+6. Persist the provider principal ID and secret reference/version in a secure store.
+7. Create the binding record linked to the instance, tenant, and consumer.
+8. Return `credentials` in the binding response per the OSB API contract.
 
-Nếu provider tự sinh password, broker cần nhận và chuyển secret an toàn đến secret manager. Nếu broker tự sinh password, không dùng UUID, timestamp, tên ứng dụng hoặc chuỗi dễ đoán làm password. Dùng `SecureRandom` hoặc dịch vụ quản lý secret chuyên dụng.
+If the provider generates passwords itself, the broker must receive and transfer the secret securely to the secret manager. If the broker generates passwords, never use UUIDs, timestamps, application names, or predictable strings as passwords. Use `SecureRandom` or a dedicated secret management service.
 
-### Quyền tối thiểu theo consumer
+### Least Privilege per Consumer
 
-Broker nên ánh xạ role của ứng dụng sang quyền provider rõ ràng. Ví dụ:
+The broker should map application roles to explicit provider permissions. Example:
 
-| Consumer | Quyền cần thiết | Quyền không nên cấp mặc định |
+| Consumer | Required Permissions | Permissions Not Granted by Default |
 |---|---|---|
-| Backend API | SELECT, INSERT, UPDATE, DELETE trên schema ứng dụng | SUPERUSER, CREATE ROLE, quyền quản trị cluster |
-| Reporting job | SELECT trên view hoặc schema báo cáo | INSERT, UPDATE, DELETE |
-| Migration job | DDL trong phạm vi schema được quản lý | Quyền quản trị toàn bộ database server |
-| Object storage worker | Đọc/ghi bucket hoặc prefix cụ thể | Quyền truy cập mọi bucket trong account |
+| Backend API | `SELECT`, `INSERT`, `UPDATE`, `DELETE` on application schema | `SUPERUSER`, `CREATE ROLE`, cluster admin privileges |
+| Reporting job | `SELECT` on reporting views or schema | `INSERT`, `UPDATE`, `DELETE` |
+| Migration job | DDL within the managed schema | Admin privileges across the entire database server |
+| Object storage worker | Read/write on a specific bucket or prefix | Access to every bucket in the account |
 
-Không tin `role=admin` trong request parameters nếu đó là giá trị do consumer tự chọn. Broker phải áp dụng policy của service/plan và tenant.
+Never trust `role=admin` in request parameters if that value comes directly from the consumer. The broker must enforce service/plan and tenant policies.
 
-## 4. Sinh secret bằng nguồn ngẫu nhiên an toàn
+## 4. Generating Secrets with a Secure Random Source
 
-Nếu broker tự sinh secret, dùng bộ sinh ngẫu nhiên mật mã. Ví dụ Java:
+If the broker generates secrets itself, use a cryptographic random generator. Java example:
 
 ```java
 import java.security.SecureRandom;
@@ -112,24 +112,24 @@ public final class SecretGenerator {
 }
 ```
 
-Với 32 byte ngẫu nhiên, entropy đầu vào là 256 bit. Encoding Base64 URL-safe chỉ chuyển biểu diễn byte thành chuỗi thuận tiện; nó không phải mã hóa bí mật. Secret phải được bảo vệ khi lưu và truyền.
+With 32 random bytes, input entropy is 256 bits. URL-safe Base64 encoding only converts bytes into a convenient string; it is not secret encryption. The secret must still be protected in storage and transit.
 
-Nếu provider yêu cầu quy tắc password riêng, broker cần sinh secret đáp ứng policy mà vẫn giữ entropy cao. Tránh tự viết thuật toán ngẫu nhiên bằng `Math.random()`, `Random`, thời gian hệ thống hoặc hash của dữ liệu công khai.
+If the provider enforces custom password rules, the broker must generate secrets meeting the policy while preserving high entropy. Avoid writing custom randomness with `Math.random()`, `Random`, system time, or hashes of public data.
 
-Trong nhiều trường hợp, để provider sinh credential sẽ tốt hơn vì provider quản lý password policy, token format và principal lifecycle. Broker vẫn phải nhận diện credential đó, lưu secret an toàn nếu cần tái sử dụng response, và biết cách thu hồi principal.
+In many cases, letting the provider generate credentials is preferable because the provider manages password policies, token formats, and principal lifecycles. The broker must still track that credential, store secrets safely if responses must be retrievable, and know how to revoke the principal.
 
-## 5. Lưu credentials và secret reference
+## 5. Storing Credentials and Secret References
 
-Broker cần phân biệt dữ liệu có thể đọc lại và dữ liệu chỉ cần xác minh. Nếu broker chỉ cần kiểm tra một token do client gửi lên, hash có thể đủ. Nhưng khi broker phải trả lại credentials trong lần fetch binding hoặc retry theo hợp đồng, chỉ lưu hash sẽ không thể khôi phục secret.
+The broker must distinguish data that needs to be read back from data that only needs verification. If the broker only verifies a client-sent token, hashing may suffice. However, when the broker must return credentials again on binding fetch or contract retries, storing only a hash prevents recovering the secret.
 
-Các lựa chọn phổ biến:
+Common options:
 
-- **Secret manager:** lưu secret trong Vault hoặc dịch vụ quản lý secret của cloud; database broker chỉ lưu `secret_ref` và version.
-- **Envelope encryption:** nếu buộc phải lưu trong database, mã hóa bằng data encryption key và bảo vệ key bằng KMS/HSM; không lưu key giải mã cùng dữ liệu.
-- **Provider-managed secret:** lưu principal ID và tham chiếu do provider quản lý; chỉ lấy secret qua API có kiểm soát khi cần.
-- **Không lưu lại secret:** chỉ phù hợp nếu broker có cách tái tạo hoặc rotate an toàn và không cần fetch lại credential cũ.
+- **Secret manager:** Store secrets in Vault or a cloud secret management service; the broker database stores only `secret_ref` and version.
+- **Envelope encryption:** If database storage is unavoidable, encrypt with a data encryption key protected by KMS/HSM; never store decryption keys alongside the data.
+- **Provider-managed secret:** Store the principal ID and provider-managed reference; fetch secrets via controlled APIs only when needed.
+- **Do not retain secret:** Suitable only when the broker can regenerate or rotate safely and never needs to re-fetch old credentials.
 
-Ví dụ binding record:
+Example binding record:
 
 ```json
 {
@@ -143,88 +143,88 @@ Ví dụ binding record:
 }
 ```
 
-Không lưu password plaintext trong bảng binding. Nếu secret manager có versioning, lưu version chính xác để response và rotation có thể tái tạo trạng thái nhất quán.
+Never store plaintext passwords in the binding table. If the secret manager supports versioning, store the exact version so responses and rotations reproduce consistent state.
 
-## 6. Phân phối credentials đến consumer
+## 6. Distributing Credentials to Consumers
 
-Sau khi tạo binding, broker trả credentials cho nền tảng. Nền tảng chịu trách nhiệm phân phối thông tin kết nối đến consumer theo cách tích hợp của nó.
+After creating a binding, the broker returns credentials to the platform. The platform is responsible for distributing connection details to the consumer via its integration mechanism.
 
 ### Cloud Foundry
 
-Trong Cloud Foundry, service binding credentials thường được nền tảng cung cấp cho ứng dụng qua `VCAP_SERVICES` hoặc cơ chế binding tương ứng. Ứng dụng đọc cấu hình binding từ môi trường runtime. Broker không nên gửi credentials trực tiếp đến process của ứng dụng; broker trả response cho nền tảng theo OSB API.
+In Cloud Foundry, service binding credentials are usually delivered to applications via `VCAP_SERVICES` or an equivalent binding mechanism. The application reads binding config from the runtime environment. The broker should not push credentials directly to application processes; the broker returns the response to the platform per the OSB API.
 
-Ứng dụng cần tránh in toàn bộ `VCAP_SERVICES` ra log, vì nội dung có thể chứa password và token. Khi cập nhật credentials, việc consumer nhận giá trị mới có thể cần restage/restart hoặc quy trình cập nhật binding tùy nền tảng và loại ứng dụng.
+Applications must avoid printing the entire `VCAP_SERVICES` to logs, as it may contain passwords and tokens. When credentials are updated, consumers receiving new values may require restage/restart or a binding update flow depending on the platform and app type.
 
 ### Kubernetes
 
-Một nền tảng tích hợp service binding trên Kubernetes có thể lưu credentials trong Kubernetes Secret rồi mount vào Pod dưới dạng file hoặc environment variables. Broker thường trả response cho control plane hoặc binding controller; controller tạo Secret trong namespace của workload.
+A platform integrating service bindings on Kubernetes may store credentials in a Kubernetes Secret and mount it into Pods as files or environment variables. The broker typically returns the response to a control plane or binding controller; the controller creates the Secret in the workload's namespace.
 
-Kubernetes Secret mặc định được biểu diễn bằng base64 trong manifest/API, điều đó không tự bảo đảm mã hóa dữ liệu ở etcd. Cần cấu hình encryption at rest, RBAC giới hạn đọc Secret, TLS, namespace isolation và kiểm soát quyền của service account. Không đưa secret vào ConfigMap hoặc image layer.
+Kubernetes Secrets are Base64-encoded by default in manifests/APIs, which does not automatically ensure encryption in etcd. Configure encryption at rest, RBAC limiting Secret reads, TLS, namespace isolation, and service account permission controls. Never place secrets in a ConfigMap or container image layers.
 
-### Quy tắc phân phối chung
+### General Distribution Rules
 
-- Chỉ truyền credentials qua TLS và endpoint đã xác thực.
-- Không gửi secret qua query string, URL hoặc log.
-- Giới hạn consumer được đọc binding theo tenant/namespace.
-- Ưu tiên mount secret dưới dạng file nếu ứng dụng hỗ trợ và cần giảm lộ qua process environment.
-- Hỗ trợ reload/restart có kiểm soát khi credential được rotate.
-- Không để secret xuất hiện trong CI output, crash dump hoặc diagnostic bundle.
+- Transmit credentials only over TLS and authenticated endpoints.
+- Never send secrets in query strings, URLs, or logs.
+- Restrict consumers allowed to read bindings by tenant/namespace.
+- Prefer mounting secrets as files when supported by the application to reduce exposure via process environments.
+- Support controlled reload/restart when credentials rotate.
+- Never allow secrets to appear in CI output, crash dumps, or diagnostic bundles.
 
-## 7. `bindings_retrievable` và khả năng trả lại credentials
+## 7. `bindings_retrievable` and Returning Credentials Again
 
-OSB API cho phép broker công bố capability `bindings_retrievable` trong catalog. Nếu broker khai báo hỗ trợ fetch binding, nền tảng có thể gọi endpoint GET binding để truy xuất thông tin binding theo hợp đồng.
+The OSB API allows brokers to advertise the `bindings_retrievable` capability in the catalog. If a broker declares binding fetch support, the platform may call the GET binding endpoint to retrieve binding info per contract.
 
-Điều này ảnh hưởng đến cách lưu secret. Nếu broker không thể trả lại credentials sau khi bind thành công, không nên khai báo khả năng retrievable cho binding đó. Nếu cần hỗ trợ fetch, broker phải giữ secret trong secret manager hoặc có cơ chế tái tạo an toàn tương đương.
+This directly affects secret storage. If the broker cannot return credentials after binding succeeds, it must not advertise retrievable capability for that binding. If fetch must be supported, the broker must retain the secret in a secret manager or maintain an equivalent safe reconstruction mechanism.
 
-Khi xử lý GET binding:
+When handling GET binding:
 
-1. Xác thực caller và xác minh binding thuộc instance/tenant.
-2. Đọc binding record và kiểm tra trạng thái `ACTIVE`.
-3. Lấy đúng secret version từ secret manager.
-4. Tạo response chỉ gồm trường được phép trả cho binding.
-5. Không trả secret của binding khác hoặc phiên bản đã bị thu hồi.
+1. Authenticate the caller and verify the binding belongs to the instance/tenant.
+2. Read the binding record and check that status is `ACTIVE`.
+3. Fetch the exact secret version from the secret manager.
+4. Build the response containing only fields allowed for the binding.
+5. Never return another binding's secret or a revoked version.
 
-Không dùng GET binding như một endpoint tùy ý để xem secret của mọi consumer. Phải kiểm tra quyền và capability đã công bố.
+Never treat GET binding as an arbitrary endpoint to inspect any consumer's secrets. Enforce permissions and advertised capabilities.
 
-## 8. Luân chuyển credentials là gì?
+## 8. What Is Credential Rotation?
 
-Rotation thay credential hiện tại bằng credential mới để giảm thời gian sử dụng của secret, ứng phó rò rỉ hoặc tuân thủ chính sách bảo mật. Rotation có thể thay password, API key, certificate, token hoặc principal.
+Rotation replaces the current credential with a new credential to shorten secret lifetimes, respond to leaks, or satisfy security compliance. Rotation can replace passwords, API keys, certificates, tokens, or principals.
 
-Các lý do phổ biến:
+Common drivers:
 
-- Credential sắp hết hạn hoặc đã vượt thời hạn sử dụng.
-- Nhân sự hoặc workload có quyền truy cập đã thay đổi.
-- Có dấu hiệu credential bị lộ trong log, repository hoặc thiết bị.
-- Provider yêu cầu thay khóa theo policy.
-- Tổ chức muốn giảm thời gian tồn tại của secret và giới hạn tác động khi bị đánh cắp.
+- Credentials are nearing expiration or past their lifetime limit.
+- Personnel or workloads with access have changed.
+- Suspected credential exposure in logs, repositories, or devices.
+- Provider policies mandate key replacement.
+- The organization wants shorter secret lifetimes to limit impact if stolen.
 
-Rotation cần phối hợp giữa provider và consumer. Nếu broker đổi password ngay lập tức trong khi ứng dụng vẫn dùng password cũ, kết nối sẽ thất bại. Nếu broker phân phối secret mới trước khi provider chấp nhận nó, consumer cũng không thể kết nối. Vì vậy cần một quy trình chuyển tiếp có kiểm soát.
+Rotation requires coordination between the provider and the consumer. If the broker changes the password immediately while the application still uses the old password, connections will fail. If the broker distributes the new secret before the provider accepts it, the consumer also cannot connect. Thus, a controlled transition workflow is required.
 
-## 9. OSB API có endpoint rotation credentials riêng không?
+## 9. Does the OSB API Have a Dedicated Credential Rotation Endpoint?
 
-OSB API định nghĩa các thao tác vòng đời như provision, update, bind, unbind và deprovision. Giao thức không định nghĩa một endpoint chuẩn riêng chỉ để “rotate credentials” của một service binding đang tồn tại.
+The OSB API defines lifecycle operations such as provision, update, bind, unbind, and deprovision. The protocol does not define a dedicated standard endpoint specifically to "rotate credentials" on an existing service binding.
 
-Do đó, broker cần chọn chiến lược rotation phù hợp với provider và nền tảng:
+Therefore, the broker must select a rotation strategy suited to the provider and platform:
 
-- Dùng API quản trị hoặc extension riêng của sản phẩm để rotate secret, nếu nền tảng và broker hỗ trợ.
-- Tạo credential mới song song cho cùng consumer, cập nhật secret distribution, xác nhận consumer đã chuyển sang credential mới rồi thu hồi credential cũ.
-- Tạo một binding thay thế với binding ID mới, triển khai consumer dùng binding mới, sau đó unbind binding cũ.
-- Với provider hỗ trợ nhiều key trên cùng principal, tạo key mới, chuyển consumer, rồi disable key cũ.
+- Use a dedicated management API or product-specific extension to rotate secrets, if supported by both platform and broker.
+- Create a new credential in parallel for the same consumer, update secret distribution, confirm the consumer switched to the new credential, and then revoke the old credential.
+- Create a replacement binding with a new binding ID, roll out the consumer onto the new binding, and then unbind the old binding.
+- For providers supporting multiple keys on one principal, create a new key, transition the consumer, and then disable the old key.
 
-Không giả định `PATCH service instance` tự động rotate credential của mọi binding. Update instance và rotation binding là hai nghiệp vụ khác nhau. Cần mô tả rõ cơ chế rotation trong tài liệu dịch vụ và bảo đảm không phá vỡ hợp đồng OSB API.
+Do not assume `PATCH service instance` automatically rotates credentials for all bindings. Instance updates and binding rotation are two distinct operations. Document the rotation mechanism clearly in service documentation and ensure it does not break the OSB API contract.
 
-## 10. Quy trình rotation không gián đoạn với hai credential cùng hiệu lực
+## 10. Zero-Downtime Rotation Workflow with Two Concurrent Valid Credentials
 
-Nếu provider cho phép hai credential hoặc hai principal cùng hoạt động trong một khoảng thời gian, có thể dùng quy trình overlap:
+If the provider allows two credentials or two principals to remain active during a transition window, an overlap workflow can be used:
 
-1. Tạo credential mới ở provider, giữ credential cũ còn hiệu lực.
-2. Lưu secret mới ở secret manager với version mới.
-3. Cập nhật binding response hoặc Secret ở nền tảng.
-4. Yêu cầu consumer reload/restart hoặc triển khai phiên bản mới.
-5. Xác minh consumer kết nối thành công bằng credential mới.
-6. Theo dõi một khoảng overlap đủ để các replica/workload chuyển đổi.
-7. Thu hồi credential cũ ở provider.
-8. Đánh dấu version cũ là `REVOKED`, ghi audit và hoàn tất rotation.
+1. Create a new credential at the provider while keeping the old credential active.
+2. Store the new secret in the secret manager under a new version.
+3. Update the binding response or Secret on the platform.
+4. Trigger consumer reload/restart or deploy a new version.
+5. Verify the consumer connects successfully with the new credential.
+6. Monitor an overlap window long enough for all replicas/workloads to switch over.
+7. Revoke the old credential at the provider.
+8. Mark the old version `REVOKED`, write an audit record, and complete rotation.
 
 ```mermaid
 sequenceDiagram
@@ -232,126 +232,126 @@ sequenceDiagram
     participant P as Provider
     participant V as Secret Manager
     participant C as Consumer
-    B->>P: Tạo credential v2
+    B->>P: Create credential v2
     P-->>B: Principal/key v2
-    B->>V: Lưu secret version v2
-    B->>C: Nền tảng phân phối version v2
-    C->>P: Kết nối bằng v2
-    P-->>C: Kết nối thành công
-    C-->>B: Xác nhận/health signal
-    B->>P: Thu hồi credential v1
-    B->>V: Đánh dấu version v1 revoked
+    B->>V: Store secret version v2
+    B->>C: Platform distributes version v2
+    C->>P: Connect with v2
+    P-->>C: Connection succeeds
+    C-->>B: Confirmation/health signal
+    B->>P: Revoke credential v1
+    B->>V: Mark version v1 revoked
 ```
 
-Không thu hồi credential cũ chỉ vì secret mới đã được ghi vào Vault. Cần có bằng chứng consumer đã nhận và sử dụng secret mới hoặc có quyết định chấp nhận downtime theo chính sách.
+Never revoke the old credential merely because the new secret was written to Vault. Obtain evidence that consumers received and are using the new secret, or have a policy decision explicitly accepting downtime.
 
-## 11. Rotation khi provider không hỗ trợ hai credential đồng thời
+## 11. Rotation When the Provider Supports Only One Credential at a Time
 
-Một số provider chỉ cho phép một password trên một principal. Khi đổi password, credential cũ mất hiệu lực ngay. Có thể cân nhắc:
+Some providers allow only one password per principal. Changing the password immediately invalidates the old credential. Options to consider:
 
-- Tạo principal thứ hai với cùng scope, chuyển consumer sang principal mới rồi xóa principal cũ.
-- Tạo binding thay thế và triển khai consumer song song.
-- Dùng cửa sổ bảo trì có thông báo nếu không thể chuyển đổi không gián đoạn.
-- Với API key, tạo client/key mới nếu provider hỗ trợ nhiều key; nếu không, phối hợp đổi key và restart consumer trong một transaction vận hành.
+- Create a second principal with the same scope, switch the consumer to the new principal, and then delete the old principal.
+- Create a replacement binding and roll out the consumer in parallel.
+- Schedule an announced maintenance window if zero-downtime cutover is impossible.
+- For API keys, create a new client/key if multiple keys are supported; otherwise, coordinate key swap and consumer restart within one operational transaction.
 
-Nếu provider chỉ cho phép một credential và không có khả năng xác minh consumer đã chuyển đổi, broker phải công bố rõ downtime/risk và dùng quy trình có kiểm soát. Không thể bảo đảm rotation không gián đoạn khi provider và consumer không hỗ trợ overlap hoặc reload.
+If the provider permits only one credential and there is no way to verify consumer cutover, the broker must clearly document the downtime/risk and follow a controlled procedure. Zero-downtime rotation cannot be guaranteed when neither provider nor consumer supports overlap or reload.
 
-## 12. Trạng thái credential và binding
+## 12. Credential and Binding States
 
-Credential có vòng đời riêng, không nhất thiết trùng với trạng thái service instance. Một mô hình nội bộ có thể gồm:
+Credentials have their own lifecycle, which does not necessarily match the service instance state. An internal model might look like:
 
 ```mermaid
 stateDiagram-v2
     [*] --> PENDING
-    PENDING --> ACTIVE: provider tạo và secret được lưu
-    ACTIVE --> ROTATING: bắt đầu rotation
-    ROTATING --> ACTIVE: version mới hoạt động, version cũ thu hồi
-    ROTATING --> ROTATION_FAILED: không thể hoàn tất
-    ROTATION_FAILED --> ROTATING: retry hoặc can thiệp
-    ACTIVE --> REVOKING: unbind hoặc sự cố bảo mật
+    PENDING --> ACTIVE: provider created and secret stored
+    ACTIVE --> ROTATING: rotation started
+    ROTATING --> ACTIVE: new version active, old version revoked
+    ROTATING --> ROTATION_FAILED: unable to complete
+    ROTATION_FAILED --> ROTATING: retry or intervention
+    ACTIVE --> REVOKING: unbind or security incident
     ROTATING --> REVOKING: emergency revoke
-    REVOKING --> REVOKED: provider xác nhận
-    REVOKING --> REVOCATION_FAILED: provider chưa thu hồi được
+    REVOKING --> REVOKED: provider confirmed
+    REVOKING --> REVOCATION_FAILED: provider has not revoked yet
     REVOCATION_FAILED --> REVOKING: retry/reconciliation
 ```
 
-Đây là state machine nội bộ minh họa. Một binding có thể chứa nhiều credential version trong thời gian overlap. Cần lưu version hiện tại, version đang chuyển đổi, trạng thái provider principal và thời điểm hết hiệu lực.
+This is an illustrative internal state machine. A binding may hold multiple credential versions during an overlap period. Persist the active version, transitioning version, provider principal status, and expiration timestamps.
 
-Không đánh dấu binding `REVOKED` chỉ vì secret reference đã bị xóa khỏi Vault. Quyền ở provider phải được thu hồi hoặc vô hiệu hóa thực tế. Ngược lại, nếu provider đã revoke nhưng broker chưa cập nhật database do crash, cần reconciliation để hoàn tất trạng thái.
+Never mark a binding `REVOKED` merely because the secret reference was deleted from Vault. Provider access must actually be revoked or disabled. Conversely, if the provider already revoked access but the broker crashed before updating its database, reconciliation must finish the state transition.
 
-## 13. Thu hồi credentials khi unbind
+## 13. Revoking Credentials on Unbind
 
-Khi nền tảng gửi DELETE binding, broker phải thu hồi principal hoặc quyền đã cấp trong thao tác bind. Quy trình:
+When the platform sends `DELETE` binding, the broker must revoke the principal or permissions granted during bind. Workflow:
 
-1. Xác thực request và tìm binding theo `binding_id`, `instance_id`, tenant.
-2. Claim binding để tránh hai worker/request thu hồi đồng thời.
-3. Lấy provider principal ID và credential references đã lưu.
-4. Vô hiệu hóa key/token, thu hồi grants hoặc xóa principal ở provider.
-5. Nếu cần, chấm dứt session đang hoạt động theo khả năng provider.
-6. Xác nhận credential cũ không còn được dùng để truy cập.
-7. Đánh dấu credential version `REVOKED`, binding `REVOKED` và ghi audit.
-8. Xóa hoặc hết hạn secret material theo retention policy.
+1. Authenticate the request and locate the binding by `binding_id`, `instance_id`, and tenant.
+2. Claim the binding to prevent two workers/requests from revoking concurrently.
+3. Retrieve the persisted provider principal ID and credential references.
+4. Disable keys/tokens, revoke grants, or delete the principal at the provider.
+5. If needed, terminate active sessions as supported by the provider.
+6. Confirm the old credential can no longer access the resource.
+7. Mark the credential version `REVOKED`, mark the binding `REVOKED`, and write an audit log.
+8. Delete or expire secret material per retention policy.
 
-Unbind không xóa service instance dùng chung. Ví dụ thu hồi user `orders_api` không được xóa database `orders-db` hoặc user `reporting_reader`.
+Unbinding must not delete shared service instances. For example, revoking user `orders_api` must not delete database `orders-db` or user `reporting_reader`.
 
-Nếu provider trả timeout, không xóa binding mapping. Giữ trạng thái `REVOKING` để retry hoặc đối soát. Nếu provider xác nhận principal đã không còn tồn tại, broker có thể hoàn tất thu hồi theo quy tắc idempotent.
+If the provider times out, do not delete the binding mapping. Keep `REVOKING` state for retries or reconciliation. If the provider confirms the principal no longer exists, the broker can complete revocation idempotently.
 
-## 14. Thu hồi khẩn cấp khi credential bị lộ
+## 14. Emergency Revocation When Credentials Are Compromised
 
-Trong sự cố rò rỉ, ưu tiên ngăn truy cập trái phép hơn việc giữ consumer hoạt động. Một runbook khẩn cấp có thể:
+During a leak incident, stopping unauthorized access takes priority over keeping consumers running. An emergency runbook might:
 
-1. Đánh dấu credential version nghi bị lộ là `COMPROMISED`.
-2. Xác định binding, instance, tenant và provider principal liên quan.
-3. Vô hiệu hóa credential ở provider ngay khi có thể.
-4. Chấm dứt session/token còn hiệu lực nếu provider hỗ trợ.
-5. Phát cảnh báo cho chủ sở hữu service và đội vận hành.
-6. Tạo credential thay thế và phân phối qua secret manager.
-7. Khôi phục consumer sau khi xác minh credential mới.
-8. Kiểm tra audit/provider logs để xác định hoạt động bất thường.
-9. Xóa secret cũ khỏi cache, deployment manifest hoặc nơi lưu trữ do broker quản lý.
-10. Ghi biên bản sự cố và nguyên nhân gốc.
+1. Mark the suspected compromised credential version as `COMPROMISED`.
+2. Identify the affected binding, instance, tenant, and provider principal.
+3. Disable the credential at the provider as soon as possible.
+4. Terminate active sessions/tokens if supported by the provider.
+5. Alert service owners and operations teams.
+6. Issue a replacement credential and distribute it via the secret manager.
+7. Restore consumer connectivity after verifying the new credential.
+8. Inspect audit/provider logs for anomalous activity.
+9. Purge the old secret from caches, deployment manifests, or broker-managed stores.
+10. Document the incident report and root cause.
 
-Không trì hoãn revoke chỉ để chờ tất cả consumer xác nhận nếu credential đã bị xâm phạm. Trong tình huống này, downtime có thể là hệ quả cần chấp nhận để ngăn truy cập trái phép.
+Do not delay revocation waiting for every consumer to confirm if a credential has been compromised. In this scenario, downtime may be an acceptable trade-off to halt unauthorized access.
 
-## 15. Idempotency và xử lý lỗi khi cấp/rotate/revoke
+## 15. Idempotency and Error Handling for Issuance, Rotation, and Revocation
 
-Các thao tác provider có thể timeout hoặc được retry. Broker phải thiết kế từng bước có thể lặp an toàn.
+Provider operations can time out or be retried. The broker must design every step to be safely repeatable.
 
-| Tình huống | Hành vi cần có |
+| Scenario | Required Behavior |
 |---|---|
-| Bind request gửi lại cùng binding ID | Tìm binding hiện có và trả kết quả tương ứng, không tạo principal trùng |
-| Provider tạo principal nhưng broker crash trước khi lưu | Tìm principal theo idempotency key/tag hoặc provider request reference |
-| Vault lưu secret thành công nhưng database chưa cập nhật | Dùng secret version/idempotency key để nối lại mapping |
-| Rotation được gửi lại | Tiếp tục cùng rotation operation/version, không tạo nhiều credential mới |
-| Consumer chưa dùng credential mới | Giữ credential cũ còn hiệu lực nếu policy overlap cho phép |
-| Provider revoke timeout | Giữ trạng thái `REVOKING`, đối soát trước khi retry |
-| Provider báo principal không tồn tại | Xác minh trạng thái thực tế rồi hoàn tất revoke idempotent |
-| Hai rotation chạy đồng thời | Dùng optimistic lock/lease để chỉ một rotation được điều phối |
+| Bind request resent with same binding ID | Locate existing binding and return matching result without creating a duplicate principal |
+| Provider created principal but broker crashed before saving | Locate principal by idempotency key/tag or provider request reference |
+| Vault stored secret but database has not updated | Re-link mapping using secret version/idempotency key |
+| Rotation retried | Resume the same rotation operation/version without creating multiple new credentials |
+| Consumer not yet using new credential | Keep old credential valid if overlap policy allows |
+| Provider revoke times out | Retain `REVOKING` state, reconcile before retrying |
+| Provider reports principal does not exist | Verify actual state then complete revocation idempotently |
+| Two rotations run concurrently | Use optimistic locking/leases so only one rotation executes |
 
-Nên có operation/fingerprint riêng cho rotation nội bộ. Vì OSB API không định nghĩa endpoint rotation chuẩn, operation này có thể thuộc workflow quản trị hoặc extension của broker; không được giả mạo nó thành operation chuẩn của endpoint khác.
+Use dedicated internal operations/fingerprints for rotation. Because the OSB API does not define a standard rotation endpoint, this operation may belong to an admin workflow or broker extension; never disguise it as a standard operation of another endpoint.
 
-## 16. Thiết kế lưu trữ credential metadata
+## 16. Designing Credential Metadata Storage
 
-Database broker có thể lưu metadata mà không lưu secret plaintext:
+The broker database can persist metadata without storing plaintext secrets:
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 |---|---|
-| `binding_id` | Binding sở hữu credential |
-| `provider_principal_id` | User/client/key identity ở provider |
-| `secret_ref` | Đường dẫn/ID trong secret manager |
-| `secret_version` | Phiên bản secret được phân phối |
+| `binding_id` | Binding owning the credential |
+| `provider_principal_id` | User/client/key identity at the provider |
+| `secret_ref` | Path/ID in the secret manager |
+| `secret_version` | Distributed secret version |
 | `credential_type` | Password, API key, certificate, token |
 | `status` | Pending, active, rotating, revoked, compromised |
-| `created_at`, `expires_at` | Thời gian tạo và hết hạn |
-| `rotated_at`, `revoked_at` | Thời gian luân chuyển/thu hồi |
-| `rotation_id` | Workflow rotation hiện tại nếu có |
-| `last_verified_at` | Thời điểm xác minh gần nhất |
+| `created_at`, `expires_at` | Creation and expiration timestamps |
+| `rotated_at`, `revoked_at` | Rotation/revocation timestamps |
+| `rotation_id` | Active rotation workflow ID, if any |
+| `last_verified_at` | Most recent verification timestamp |
 
-Không lưu giá trị password trong cột `secret_value` dạng rõ. Nếu cần ciphertext, lưu riêng và bảo vệ bằng envelope encryption. Database backup cũng phải được coi là dữ liệu nhạy cảm vì metadata có thể tiết lộ secret path, account và principal.
+Never store plaintext passwords in a `secret_value` column. If ciphertext is needed, store it separately and protect it with envelope encryption. Database backups must also be treated as sensitive data because metadata can reveal secret paths, accounts, and principals.
 
-## 17. Ví dụ Spring use case cấp binding credential
+## 17. Spring Use Case Example for Issuing Binding Credentials
 
-Tách logic tạo principal, lưu secret và binding record khỏi adapter OSB:
+Separate principal creation, secret storage, and binding record persistence from the OSB adapter:
 
 ```java
 public Mono<BindingResult> createBinding(CreateBindingCommand command) {
@@ -372,13 +372,13 @@ public Mono<BindingResult> createBinding(CreateBindingCommand command) {
 }
 ```
 
-Đây là pseudocode minh họa, cần điều chỉnh transaction và reactive API theo implementation thực tế. Không giữ secret trong log hoặc Reactor Context. Nếu provider đã tạo principal nhưng bước lưu secret/database thất bại, cần compensation hoặc reconciliation để thu hồi principal mồ côi.
+This is illustrative pseudocode; adapt transactions and reactive APIs to the actual implementation. Never retain secrets in logs or Reactor Context. If the provider created a principal but saving the secret/database fails, run compensation or reconciliation to revoke the orphaned principal.
 
-Trong handler `ServiceInstanceBindingService`, adapter ánh xạ kết quả thành `CreateServiceInstanceBindingResponse` với credentials theo đúng response contract. Không để domain use case phụ thuộc trực tiếp vào response model của Spring Cloud Open Service Broker.
+In the `ServiceInstanceBindingService` handler, the adapter maps the result into `CreateServiceInstanceBindingResponse` with credentials following the response contract. Never couple domain use cases directly to Spring Cloud Open Service Broker response models.
 
-## 18. Ví dụ quy trình rotation có version
+## 18. Versioned Rotation Workflow Example
 
-Một workflow rotation nội bộ có thể thực hiện:
+An internal rotation workflow might execute:
 
 ```java
 public RotationResult rotate(RotationCommand command) {
@@ -397,93 +397,93 @@ public RotationResult rotate(RotationCommand command) {
 }
 ```
 
-Pseudocode trên mới mô tả giai đoạn tạo version mới. Workflow thực tế cần bước phân phối, xác minh consumer, thu hồi version cũ và xử lý rollback. Không đánh dấu rotation hoàn tất ngay khi provider tạo secret mới.
+The pseudocode above covers only creating the new version. A real workflow needs distribution, consumer verification, revoking the old version, and rollback handling. Never mark rotation complete immediately when the provider generates a new secret.
 
-Nếu consumer không có callback xác nhận, có thể dùng health check hoặc quy trình rollout do nền tảng quản lý. Nếu không có cách xác minh, cần có thời gian overlap và quyết định vận hành rõ ràng trước khi revoke version cũ.
+If consumers lack a confirmation callback, use health checks or platform-managed rollout procedures. If verification is impossible, require a clear overlap window and operational sign-off before revoking the old version.
 
-## 19. Audit, logging và quan sát
+## 19. Auditing, Logging, and Observability
 
-Credential lifecycle cần audit đủ để trả lời ai đã cấp, rotate hoặc revoke quyền, nhưng log không được chứa secret.
+The credential lifecycle needs sufficient auditing to answer who issued, rotated, or revoked access, while ensuring logs never contain secrets.
 
-Nên ghi:
+Recommended fields to record:
 
 - `tenant_id`, `instance_id`, `binding_id`.
-- Actor/service account yêu cầu thao tác.
-- Provider và principal reference đã được kiểm soát.
-- Credential version, loại credential và trạng thái.
+- Actor/service account requesting the action.
+- Controlled provider and principal references.
+- Credential version, credential type, and state.
 - Rotation/revocation operation ID.
-- Thời điểm bắt đầu, hoàn tất, lỗi đã chuẩn hóa.
-- Lý do rotation hoặc emergency revoke nếu có.
+- Start time, completion time, and normalized error codes.
+- Reason for rotation or emergency revocation, if applicable.
 
-Không ghi password, access token, private key, secret response body hoặc toàn bộ `VCAP_SERVICES`/Kubernetes Secret. Nếu cần trace request, dùng correlation ID và che các field nhạy cảm ở mọi lớp log.
+Never log passwords, access tokens, private keys, secret response bodies, or entire `VCAP_SERVICES`/Kubernetes Secrets. For request tracing, use correlation IDs and mask sensitive fields across all logging layers.
 
-Metric hữu ích:
+Useful metrics:
 
-- Số credential sắp hết hạn.
-- Số rotation đang chờ consumer rollout.
-- Thời gian rotation từ tạo version mới đến revoke version cũ.
-- Số revoke thất bại hoặc credential ở trạng thái `COMPROMISED`.
-- Số binding không có provider principal mapping.
-- Số lần provider trả lỗi khi create/revoke principal.
+- Credentials nearing expiration.
+- Rotations awaiting consumer rollout.
+- Rotation duration from new version creation to old version revocation.
+- Failed revocations or credentials in `COMPROMISED` state.
+- Bindings lacking a provider principal mapping.
+- Provider errors when creating/revoking principals.
 
-## 20. Kiểm thử vòng đời credentials
+## 20. Testing the Credential Lifecycle
 
-Kiểm thử cần bao phủ cả broker, secret manager, provider và cách nền tảng phân phối secret.
+Testing must cover the broker, secret manager, provider, and platform secret distribution mechanisms.
 
-| Trường hợp | Kết quả cần xác minh |
+| Case | What to Verify |
 |---|---|
-| Bind mới | Principal riêng được tạo với least privilege |
-| Secret generation | Dùng nguồn ngẫu nhiên an toàn, không trùng hoặc dễ đoán |
-| Secret storage | Database chỉ lưu reference/version hoặc ciphertext an toàn |
-| Binding response | Chỉ trả credentials của binding hiện tại qua TLS |
-| Fetch binding | Chỉ hoạt động khi capability được công bố và secret version còn hiệu lực |
-| Cloud Foundry distribution | Consumer nhận credentials qua binding mechanism, không lộ trong log |
-| Kubernetes distribution | Secret có RBAC và encryption-at-rest phù hợp |
-| Rotation overlap | Consumer chuyển sang version mới trước khi version cũ bị revoke |
-| Rotation lỗi giữa chừng | Có thể retry/reconcile mà không tạo credential vô hạn |
-| Emergency revoke | Provider credential cũ bị vô hiệu hóa và audit được ghi |
-| Unbind | Principal đúng binding bị thu hồi, instance và binding khác còn nguyên |
-| Provider timeout | Mapping được giữ để retry; không đánh dấu revoke thành công sớm |
-| Concurrent rotation | Chỉ một workflow được thực hiện cho binding |
-| Secret rotation in Vault | Version reference được cập nhật và consumer nhận đúng version |
+| New bind | Dedicated principal created with least privilege |
+| Secret generation | Uses secure random source; non-repeating and unpredictable |
+| Secret storage | Database stores only reference/version or secure ciphertext |
+| Binding response | Returns only credentials for the current binding over TLS |
+| Fetch binding | Succeeds only when capability is advertised and secret version is valid |
+| Cloud Foundry distribution | Consumer receives credentials via binding mechanism without leaking to logs |
+| Kubernetes distribution | Secret has appropriate RBAC and encryption at rest |
+| Rotation overlap | Consumer switches to new version before old version is revoked |
+| Mid-rotation failure | Safely retryable/reconcilable without creating unbounded credentials |
+| Emergency revoke | Old provider credential is disabled and audited |
+| Unbind | Only that binding's principal is revoked; instance and other bindings remain intact |
+| Provider timeout | Mapping retained for retry; never prematurely marked revoked |
+| Concurrent rotation | Only one workflow executes per binding |
+| Secret rotation in Vault | Version reference updated and consumer receives the right version |
 
-Ngoài unit test, nên có integration test với provider giả lập và secret manager test instance. Kiểm tra rằng credential cũ thực sự không còn truy cập được sau revoke, không chỉ kiểm tra database có trạng thái `REVOKED`.
+In addition to unit tests, run integration tests with a simulated provider and a secret manager test instance. Verify that old credentials truly lose access after revocation—do not just check that the database shows `REVOKED`.
 
-## 21. Những lỗi triển khai thường gặp
+## 21. Common Implementation Mistakes
 
-**Dùng chung credential quản trị:** một binding bị lộ có thể ảnh hưởng toàn bộ instance. Tạo principal riêng và quyền tối thiểu.
+**Sharing administrative credentials:** One compromised binding can impact the entire instance. Create dedicated principals with least privilege.
 
-**Dùng `Random` hoặc timestamp để sinh password:** secret có thể đoán được. Dùng `SecureRandom` hoặc provider/secret manager.
+**Using `Random` or timestamps to generate passwords:** Secrets become predictable. Use `SecureRandom` or the provider/secret manager.
 
-**Lưu password plaintext trong database:** backup, query hoặc log có thể làm lộ secret. Dùng secret manager hoặc envelope encryption.
+**Storing plaintext passwords in the database:** Backups, queries, or logs can leak secrets. Use a secret manager or envelope encryption.
 
-**Chỉ cập nhật Vault mà không cập nhật provider:** consumer nhận password mới nhưng provider không chấp nhận. Phối hợp provider và secret version trong một workflow.
+**Updating only Vault without updating the provider:** Consumers receive new passwords that the provider rejects. Coordinate provider and secret versions in one workflow.
 
-**Revoke credential cũ ngay khi tạo credential mới:** consumer chưa reload có thể mất kết nối. Dùng overlap nếu provider hỗ trợ và xác minh rollout.
+**Revoking old credentials immediately upon creating new ones:** Consumers that have not reloaded lose connectivity. Use overlap when supported by the provider and verify rollout.
 
-**Cho rằng OSB có endpoint rotation chuẩn:** dễ tạo API không tương thích. Thiết kế rotation như workflow riêng hoặc replacement binding.
+**Assuming OSB has a standard rotation endpoint:** Easily yields non-compliant APIs. Design rotation as an internal workflow or replacement binding.
 
-**Chỉ xóa secret khi unbind:** principal ở provider có thể vẫn hoạt động. Thu hồi quyền thực tế trước khi xóa secret material.
+**Deleting only the secret on unbind:** The principal at the provider may remain active. Revoke actual access before deleting secret material.
 
-**Đánh dấu revoked khi provider timeout:** trạng thái broker không phản ánh thực tế. Giữ `REVOKING` và reconciliation.
+**Marking revoked on provider timeout:** Broker state no longer matches reality. Keep `REVOKING` and reconcile.
 
-**Không kiểm tra consumer sau rotation:** secret mới có thể chưa được phân phối. Dùng health check, rollout signal hoặc cửa sổ overlap.
+**Not verifying consumers after rotation:** The new secret may not have been distributed yet. Use health checks, rollout signals, or an overlap window.
 
-## 22. Trình tự triển khai cho service broker
+## 22. Implementation Sequence for a Service Broker
 
-Khi xây dựng credential lifecycle cho `SPRING_CLOUD_SERVICE_BROKER`, có thể đi theo trình tự:
+When building a credential lifecycle for `SPRING_CLOUD_SERVICE_BROKER`, follow this sequence:
 
-1. Xác định loại credential và principal mà từng plan/service cần.
-2. Thiết kế quyền tối thiểu theo consumer và tenant.
-3. Chọn cơ chế sinh secret hoặc provider-managed credential.
-4. Tích hợp secret manager, lưu reference/version và kiểm soát quyền đọc.
-5. Triển khai `createServiceInstanceBinding()` để tạo principal, lưu mapping và trả credentials.
-6. Công bố `bindings_retrievable` chỉ khi có thể trả lại binding an toàn theo hợp đồng.
-7. Thiết kế phân phối secret qua Cloud Foundry/Kubernetes và hướng dẫn consumer reload.
-8. Xây dựng rotation workflow có version, overlap, verification và rollback.
-9. Triển khai unbind để revoke provider principal, vô hiệu hóa secret và ghi audit.
-10. Xử lý idempotency, provider timeout, partial failure và reconciliation.
-11. Thiết lập cảnh báo expiry, rotation backlog, revoke failure và credential compromise.
-12. Kiểm thử end-to-end từ cấp mới đến phân phối, rotation và thu hồi.
+1. Identify the credential and principal types required by each plan/service.
+2. Design least-privilege permissions per consumer and tenant.
+3. Select a secret generation mechanism or provider-managed credentials.
+4. Integrate a secret manager, store references/versions, and enforce read permissions.
+5. Implement `createServiceInstanceBinding()` to create principals, persist mappings, and return credentials.
+6. Advertise `bindings_retrievable` only when bindings can be safely retrieved per contract.
+7. Design secret distribution across Cloud Foundry/Kubernetes and document consumer reload behavior.
+8. Build a rotation workflow with versioning, overlap, verification, and rollback.
+9. Implement unbind to revoke provider principals, disable secrets, and write audit records.
+10. Handle idempotency, provider timeouts, partial failures, and reconciliation.
+11. Set up alerts for expiration, rotation backlogs, revocation failures, and credential compromise.
+12. Test end-to-end from issuance through distribution, rotation, and revocation.
 
-Vòng đời credentials chỉ hoàn tất khi quyền được cấp đúng consumer, secret được phân phối an toàn, phiên bản mới được xác minh trước khi thay thế phiên bản cũ và quyền cũ thực sự mất hiệu lực sau khi thu hồi. Quản lý chặt từng bước giúp service broker bảo vệ dữ liệu của service instance, giảm gián đoạn khi rotation và giới hạn ảnh hưởng khi credential bị lộ.
+The credential lifecycle is complete only when permissions are issued to the right consumer, secrets are distributed safely, new versions are verified before replacing old ones, and old permissions genuinely stop working after revocation. Rigorous management of every step helps the service broker protect service instance data, minimize rotation disruption, and contain the impact of leaked credentials.

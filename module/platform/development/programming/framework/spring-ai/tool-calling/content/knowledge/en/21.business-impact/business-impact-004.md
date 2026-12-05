@@ -1,27 +1,27 @@
-# Phạm vi transaction trong một lần gọi công cụ
+# Transaction Scope Within a Single Tool Call
 
-Một tool call có thể đọc nhiều bảng, cập nhật nhiều bản ghi và ghi audit event. Những thao tác thuộc cùng một thay đổi nghiệp vụ thường cần thành công hoặc thất bại cùng nhau. Spring AI giúp ứng dụng dispatch ToolCallback và đưa kết quả về mô hình, nhưng bản thân tool-calling loop không tự tạo một database transaction cho mỗi tool call.
+A single tool call may read multiple tables, update several records, and persist an audit event. Operations belonging to the same business change typically need to succeed or fail together. Spring AI helps the application dispatch `ToolCallback` and return results to the model, but the tool-calling loop itself does not automatically create a database transaction for each tool call.
 
-Ứng dụng phải quyết định ranh giới transaction. Với một tool thực hiện một use case nghiệp vụ, ranh giới phù hợp thường là một service method ngắn, bao gồm các thao tác database cần atomic. Khi service method kết thúc, transaction commit hoặc rollback trước khi tool result được chuyển về mô hình. Những lần gọi model tiếp theo và các hệ thống bên ngoài nằm ngoài transaction đó.
+The application must decide transaction boundaries. For a tool executing a single business use case, the appropriate boundary is usually a short service method enclosing the database operations that must be atomic. When the service method exits, the transaction commits or rolls back before the tool result is returned to the model. Subsequent model invocations and external systems sit outside that transaction.
 
-Bài này dùng Spring AI 2.1.0 và Spring Framework làm mốc. Nội dung tập trung vào:
+This lesson uses Spring AI 2.1.0 and Spring Framework as its reference baseline. It focuses on:
 
-- Ranh giới của một lần thực thi ToolCallback và một transaction nghiệp vụ.
-- Cách đặt @Transactional trong service được Spring quản lý.
-- Phạm vi của REQUIRED, REQUIRES_NEW và NESTED.
-- Rollback, exception và cách xử lý lỗi tool.
-- Các giới hạn khi tool gọi nhiều hệ thống hoặc nhiều tool call cùng một lượt.
-- Kiểm thử để chứng minh transaction thực sự commit hoặc rollback.
+- The boundary between a `ToolCallback` execution and a business transaction.
+- Placing `@Transactional` on a Spring-managed service.
+- Scopes of `REQUIRED`, `REQUIRES_NEW`, and `NESTED`.
+- Rollback, exceptions, and tool error handling.
+- Limitations when a tool calls external systems or multiple tool calls run in a single turn.
+- Testing to prove transactions actually commit or roll back.
 
-## Một tool invocation không tự động là một transaction
+## A Tool Invocation Is Not Automatically a Transaction
 
-Trong Spring AI 2.x, ToolCallingAdvisor quản lý vòng gọi công cụ. Khi model trả về tool call, advisor chuyển yêu cầu đến ToolCallingManager. Manager tìm ToolCallback tương ứng, thực thi callback, nối tool result vào conversation history rồi gọi model tiếp. Chu trình lặp cho đến khi model trả về câu trả lời không còn tool call.
+In Spring AI 2.x, `ToolCallingAdvisor` manages the tool-calling loop. When the model returns a tool call, the advisor forwards the request to `ToolCallingManager`. The manager resolves the matching `ToolCallback`, executes it, appends the tool result to conversation history, and calls the model again. This cycle repeats until the model returns a response without further tool calls.
 
-Luồng này mô tả việc điều phối AI. Nó không định nghĩa ranh giới transaction của database. ToolCallback chỉ là hợp đồng thực thi công cụ và trả kết quả dạng String; transaction phụ thuộc vào code nghiệp vụ và transaction manager mà ứng dụng cấu hình.
+This flow describes AI orchestration. It does not define database transaction boundaries. `ToolCallback` is simply the contract for executing a tool and returning a `String` result; transactions depend on your business code and the transaction manager configured by the application.
 
 ~~~mermaid
 sequenceDiagram
-    participant Model as Mô hình
+    participant Model as Model
     participant Advisor as ToolCallingAdvisor
     participant Manager as ToolCallingManager
     participant Tool as ToolCallback
@@ -31,68 +31,68 @@ sequenceDiagram
     Model->>Advisor: Tool call + arguments
     Advisor->>Manager: Dispatch tool call
     Manager->>Tool: call(input, context)
-    Tool->>Service: Gọi use case
+    Tool->>Service: Invoke use case
     activate Service
-    Service->>DB: Begin transaction / đọc và ghi
-    DB-->>Service: Kết quả truy vấn
-    Service->>DB: Commit hoặc rollback
-    DB-->>Service: Transaction kết thúc
-    Service-->>Tool: DTO hoặc domain result
+    Service->>DB: Begin transaction / reads and writes
+    DB-->>Service: Query results
+    Service->>DB: Commit or roll back
+    DB-->>Service: Transaction ends
+    Service-->>Tool: DTO or domain result
     deactivate Service
     Tool-->>Manager: Tool result
     Manager-->>Advisor: Tool execution result
-    Advisor->>Model: Tool response trong lịch sử
-    Model-->>Advisor: Câu trả lời hoặc tool call tiếp theo
+    Advisor->>Model: Tool response in history
+    Model-->>Advisor: Answer or next tool call
 ~~~
 
-Các bước quan trọng:
+Key steps:
 
-1. Model đề xuất tool name và arguments. Chưa có transaction nghiệp vụ nào bắt đầu chỉ vì model tạo ra tool call.
-2. ToolCallingManager dispatch callback.
-3. Callback gọi service nghiệp vụ.
-4. Spring transaction interceptor mở hoặc tham gia transaction khi lời gọi đi qua proxy của service.
-5. Service thực hiện các thao tác database và kết thúc transaction.
-6. Callback nhận kết quả rồi Spring AI chuyển kết quả thành tool response.
-7. Advisor gửi tool response cho model để tiếp tục hội thoại.
+1. The model proposes a tool name and arguments. No business transaction starts merely because the model emitted a tool call.
+2. `ToolCallingManager` dispatches the callback.
+3. The callback calls the business service.
+4. Spring's transaction interceptor opens or joins a transaction when the call passes through the service proxy.
+5. The service performs database operations and completes the transaction.
+6. The callback receives the result, and Spring AI converts it into a tool response.
+7. The advisor sends the tool response to the model to continue the conversation.
 
-Một transaction nên bao trùm các thao tác database cần atomic trong use case của tool. Nó không nên bao trùm thời gian model suy luận, stream token, chờ người dùng phê duyệt hoặc toàn bộ vòng ToolCallingAdvisor.
+A transaction should wrap the database operations that must be atomic within the tool's use case. It should not span model reasoning time, token streaming, waiting for human approval, or the entire `ToolCallingAdvisor` loop.
 
-## Xác định ranh giới theo use case nghiệp vụ
+## Defining Boundaries by Business Use Case
 
-Đừng quyết định transaction chỉ dựa trên số câu lệnh SQL hoặc số repository được gọi. Hãy bắt đầu từ invariant nghiệp vụ: dữ liệu nào phải cùng thay đổi hoặc cùng không thay đổi?
+Do not decide transactions purely based on the number of SQL statements or repositories invoked. Start from business invariants: which data must change together or not change at all?
 
-Ví dụ xác nhận đơn hàng:
+Order confirmation example:
 
-- Đơn hàng chuyển từ PENDING sang CONFIRMED.
-- Các dòng reservation được ghi nhận.
-- Lịch sử thay đổi trạng thái được thêm.
-- Outbox event OrderConfirmed được lưu cùng database.
+- The order transitions from `PENDING` to `CONFIRMED`.
+- Reservation rows are recorded.
+- Status change history is appended.
+- An `OrderConfirmed` outbox event is stored in the same database.
 
-Nếu bốn thay đổi này nằm trong cùng một database và cần atomic, chúng nên tham gia một transaction. Nếu chỉ cập nhật trạng thái đơn hàng nhưng không ghi reservation hoặc event, dữ liệu có thể rơi vào trạng thái không nhất quán.
+If these four changes live in the same database and must be atomic, they should participate in one transaction. Updating only the order status without persisting reservations or the event leaves the data inconsistent.
 
-| Phạm vi | Nên nằm trong transaction? | Lý do |
+| Scope | Should It Be Inside the Transaction? | Reason |
 |---|---|---|
-| Đọc trạng thái đơn và kiểm tra điều kiện cập nhật | Có, nếu cần cùng snapshot/lock với thao tác ghi. | Tránh kiểm tra một trạng thái rồi cập nhật dựa trên trạng thái đã cũ. |
-| Cập nhật đơn hàng và các dòng liên quan trong cùng database | Có. | Các thay đổi tạo thành một use case atomic. |
-| Ghi audit/outbox row trong cùng database | Thường có. | Không để dữ liệu chính commit nhưng mất dấu vết hoặc sự kiện cần phát. |
-| Gọi model để diễn giải tool result | Không. | Network/model latency không thuộc transaction dữ liệu. |
-| Gọi API thanh toán hoặc gửi email | Không nằm trong local DB transaction. | Transaction manager không thể rollback side effect ở hệ thống ngoài. |
-| Stream câu trả lời cuối về browser | Không. | Stream có thể kéo dài và bị hủy sau khi transaction đã commit. |
-| Chờ người dùng xác nhận | Không. | Không giữ connection, lock hoặc transaction trong lúc chờ con người. |
+| Reading order status and checking update preconditions | Yes, if the same snapshot/lock as the write is required. | Prevents checking one state and updating based on stale state. |
+| Updating the order and related rows in the same database | Yes. | The changes form a single atomic use case. |
+| Writing an audit/outbox row in the same database | Usually yes. | Prevents committing primary data while losing audit trails or events to publish. |
+| Calling the model to interpret the tool result | No. | Network/model latency does not belong inside a data transaction. |
+| Calling a payment API or sending an email | Not inside the local DB transaction. | The transaction manager cannot roll back side effects in external systems. |
+| Streaming the final answer to the browser | No. | Streaming can take time and be canceled after the transaction already committed. |
+| Waiting for user confirmation | No. | Never hold connections, locks, or transactions while waiting on a human. |
 
-### Một tool nên đại diện cho một thao tác nghiệp vụ có ý nghĩa
+### One Tool Should Represent One Meaningful Business Operation
 
-Nếu model phải gọi ba tool liên tiếp để hoàn thành một thao tác mà nghiệp vụ yêu cầu atomic, không nên dựa vào việc model sẽ luôn gọi đúng thứ tự hoặc không dừng giữa chừng.
+If the model has to call three tools sequentially to complete an operation that the business requires to be atomic, do not rely on the model always calling them in order or never stopping halfway.
 
-Ví dụ, nếu xác nhận đơn cần cập nhật order, giữ tồn kho và tạo audit event, hãy cung cấp một tool confirmOrder. Tool này gọi một application service thực hiện cả ba thao tác trong cùng transaction.
+For example, if confirming an order requires updating the order, reserving inventory, and creating an audit event, expose a single `confirmOrder` tool. That tool invokes one application service performing all three operations inside a single transaction.
 
-Nếu ba bước thực sự độc lập, chúng có thể là ba tool riêng và có transaction riêng. Nếu chúng là một workflow nhiều hệ thống, hãy dùng workflow/saga và trạng thái bền vững; một transaction database không thể bao trùm toàn bộ quá trình.
+If the three steps are genuinely independent, they can be three separate tools with separate transactions. If they form a cross-system workflow, use a workflow/saga with durable state; a single database transaction cannot span the entire process.
 
-## Đặt transaction ở application service
+## Placing Transactions on the Application Service
 
-Một cách triển khai dễ kiểm soát là để phương thức @Tool làm adapter mỏng: nhận arguments, lấy context đáng tin cậy, gọi service nghiệp vụ và trả DTO. Service riêng chịu trách nhiệm transaction.
+An easy-to-control implementation keeps the `@Tool` method as a thin adapter: receive arguments, extract trusted context, call the business service, and return a DTO. The dedicated service owns the transaction.
 
-Ví dụ:
+Example:
 
 ~~~java
 public record ConfirmOrderResult(
@@ -110,9 +110,9 @@ class OrderTools {
         this.orderCommandService = orderCommandService;
     }
 
-    @Tool(description = "Xác nhận đơn hàng nếu đơn đang ở trạng thái có thể xác nhận")
+    @Tool(description = "Confirm an order if it is currently in a confirmable state")
     public ConfirmOrderResult confirmOrder(
-            @ToolParam(description = "Mã đơn hàng") String orderId,
+            @ToolParam(description = "Order ID") String orderId,
             ToolContext toolContext) {
 
         String tenantId = (String) toolContext.getContext().get("tenantId");
@@ -123,7 +123,7 @@ class OrderTools {
 }
 ~~~
 
-Service nghiệp vụ:
+Business service:
 
 ~~~java
 @Service
@@ -172,86 +172,86 @@ class OrderCommandService {
 }
 ~~~
 
-Lời gọi từ OrderTools sang OrderCommandService đi qua Spring bean proxy. Transaction interceptor mở transaction trước khi vào method service và kết thúc khi method trả về hoặc ném exception. Các repository dùng cùng transaction manager và cùng resource sẽ tham gia transaction đó theo propagation mặc định REQUIRED.
+The call from `OrderTools` to `OrderCommandService` passes through a Spring bean proxy. The transaction interceptor starts a transaction before entering the service method and ends it when the method returns or throws an exception. Repositories sharing the same transaction manager and resource join that transaction under the default `REQUIRED` propagation.
 
-Đây là một ranh giới rõ ràng: tool adapter không quản lý transaction; service quản lý use case; repository không tự tạo transaction độc lập nếu không cần.
+This establishes a clean boundary: the tool adapter does not manage transactions; the service manages the use case; repositories do not open independent transactions unnecessarily.
 
-### Vì sao không nên chỉ đặt @Transactional ở mọi repository?
+### Why Not Put `@Transactional` Only on Every Repository?
 
-Nếu mỗi repository method tự mở transaction, từng thao tác có thể commit riêng. Khi thao tác thứ ba thất bại, hai thao tác đầu đã commit và dữ liệu bị cập nhật một phần.
+If each repository method opens its own transaction, each operation commits individually. When the third operation fails, the first two have already committed, leaving partially updated data.
 
-Đặt transaction ở service facade giúp nhiều repository operation cùng tham gia một transaction. Repository vẫn có thể có transaction metadata, nhưng thông thường các method được gọi từ service sẽ tham gia transaction hiện tại bằng REQUIRED.
+Putting the transaction on the service facade lets multiple repository operations participate in one transaction. Repositories can still carry transaction metadata, yet methods invoked from the service will normally join the active transaction via `REQUIRED`.
 
-## Proxy và những trường hợp @Transactional không có hiệu lực
+## Proxies and Cases Where `@Transactional` Has No Effect
 
-Spring dùng AOP proxy để áp dụng transaction interceptor. Annotation @Transactional chỉ là metadata; transaction hoạt động khi lời gọi đi qua bean proxy có transaction management được bật và có transaction manager phù hợp.
+Spring uses AOP proxies to apply the transaction interceptor. The `@Transactional` annotation is only metadata; transactions take effect only when calls go through a bean proxy with transaction management enabled and an appropriate transaction manager configured.
 
-Các lỗi thường gặp:
+Common pitfalls:
 
-| Trường hợp | Hệ quả |
+| Case | Consequence |
 |---|---|
-| Tạo tool bằng new OrderCommandService(...) | Không có Spring proxy; @Transactional không được áp dụng. |
-| Method trong cùng class tự gọi method @Transactional khác | Self-invocation không đi qua proxy mặc định; transaction của method bên trong không được mở riêng. |
-| Đặt @Transactional trên private/static tool method | Proxy-based transaction không chặn được lời gọi theo cách mong đợi. |
-| Không bật transaction management hoặc thiếu transaction manager | Annotation không tạo transaction runtime. |
-| Gọi một bean không được Spring quản lý | Không có transaction advice. |
-| Chạy data access trên thread mới với imperative transaction | Transaction thread-bound không tự truyền sang thread mới. |
+| Instantiating via `new OrderCommandService(...)` | No Spring proxy; `@Transactional` is never applied. |
+| Method in the same class calling another `@Transactional` method | Self-invocation bypasses the default proxy; the inner method's transaction configuration is not applied independently. |
+| Placing `@Transactional` on a private/static tool method | Proxy-based transactions cannot intercept the call as expected. |
+| Transaction management not enabled or missing transaction manager | Annotation creates no runtime transaction. |
+| Calling an unmanaged non-Spring bean | No transaction advice is present. |
+| Running data access on a new thread with imperative transactions | Thread-bound transactions do not propagate automatically to new threads. |
 
-Spring AI cho phép @Tool trên nhiều visibility, kể cả private hoặc static method. Khả năng phát hiện và gọi tool không có nghĩa mọi method đó đều là một transactional proxy boundary. Cách ổn định là để tool method gọi một public service method trên bean Spring riêng như ví dụ trên.
+Spring AI allows `@Tool` on various visibilities, including private or static methods. The ability to discover and invoke a tool does not mean every such method forms a transactional proxy boundary. The reliable pattern is for the tool method to call a public service method on a separate Spring bean as shown above.
 
-Kiểm thử rollback thực tế quan trọng hơn chỉ kiểm tra annotation có mặt. Hãy xác minh dữ liệu đã rollback trong database sau khi service ném exception.
+Testing actual rollback behavior matters more than checking that an annotation is present. Verify in the database that data rolled back after the service throws an exception.
 
-## Propagation: transaction của service tham gia như thế nào?
+## Propagation: How Service Transactions Participate
 
-Spring mặc định dùng PROPAGATION_REQUIRED. Nếu chưa có transaction, service tạo transaction mới; nếu đã có transaction cùng resource và thread/context, service tham gia transaction hiện tại.
+Spring defaults to `PROPAGATION_REQUIRED`. If no transaction exists, the service starts a new one; if an active transaction already exists for the same resource and thread/context, the service joins it.
 
-| Propagation | Hành vi | Dùng khi |
+| Propagation | Behavior | When to Use |
 |---|---|---|
-| REQUIRED | Tham gia transaction hiện tại hoặc tạo transaction mới. | Mặc định phù hợp cho application service và repository cùng use case. |
-| REQUIRES_NEW | Tạm dừng transaction hiện tại và tạo transaction vật lý độc lập. | Một ghi nhận cần commit độc lập với transaction ngoài, sau khi đánh giá kỹ tài nguyên. |
-| NESTED | Tạo savepoint trong cùng transaction vật lý nếu transaction manager hỗ trợ. | Cần rollback một phần scope JDBC nhưng outer transaction tiếp tục. |
-| SUPPORTS | Tham gia transaction nếu có; nếu không thì chạy không transaction. | Operation có thể chạy trong hoặc ngoài transaction mà không yêu cầu bắt buộc. |
-| MANDATORY | Yêu cầu phải có transaction hiện tại. | Một bước nội bộ chỉ hợp lệ khi caller đã mở transaction. |
-| NOT_SUPPORTED | Tạm dừng transaction hiện tại và chạy không transaction. | Tác vụ không nên giữ transaction hiện có, sau khi đánh giá tác động. |
+| `REQUIRED` | Joins the existing transaction or creates a new one. | Appropriate default for application services and repositories in the same use case. |
+| `REQUIRES_NEW` | Suspends the current transaction and creates an independent physical transaction. | When a record must commit independently of the outer transaction, after carefully evaluating resource usage. |
+| `NESTED` | Creates a savepoint inside the same physical transaction if supported by the transaction manager. | Need to roll back a partial JDBC scope while the outer transaction continues. |
+| `SUPPORTS` | Joins a transaction if present; otherwise runs non-transactionally. | Operations that can run inside or outside a transaction without requiring one. |
+| `MANDATORY` | Requires an existing active transaction. | Internal step valid only when the caller has already opened a transaction. |
+| `NOT_SUPPORTED` | Suspends the current transaction and executes non-transactionally. | Work that must not hold an active transaction, after assessing its impact. |
 
-### REQUIRED là lựa chọn thường dùng cho một tool use case
+### `REQUIRED` Is the Typical Choice for a Tool Use Case
 
-Nếu confirm() gọi orderRepository, reservationRepository và outboxRepository, cả ba cùng tham gia transaction của confirm() khi dùng cùng transaction manager. Một lỗi khiến transaction bị đánh dấu rollback-only sẽ ảnh hưởng đến toàn bộ transaction vật lý.
+If `confirm()` calls `orderRepository`, `reservationRepository`, and `outboxRepository`, all three join `confirm()`'s transaction when sharing the same transaction manager. An error marking the transaction rollback-only affects the entire physical transaction.
 
-Nếu inner scope đánh dấu rollback-only nhưng outer scope vẫn cố commit, Spring có thể ném UnexpectedRollbackException để caller không tưởng rằng transaction đã commit.
+If an inner scope marks the transaction rollback-only yet the outer scope attempts to commit, Spring may throw `UnexpectedRollbackException` so the caller does not mistakenly think the transaction committed.
 
-### REQUIRES_NEW không phải cách mặc định để tách mọi tool call
+### `REQUIRES_NEW` Is Not the Default Way to Split Every Tool Call
 
-REQUIRES_NEW tạo transaction vật lý độc lập. Transaction ngoài bị suspend; transaction mới cần tài nguyên riêng, thường là một connection khác. Nếu nhiều request đồng thời đều giữ transaction ngoài rồi chờ connection cho REQUIRES_NEW, connection pool có thể cạn hoặc deadlock.
+`REQUIRES_NEW` starts an independent physical transaction. The outer transaction is suspended; the new transaction needs its own resources, typically another database connection. If many concurrent requests hold an outer transaction while waiting for a connection for `REQUIRES_NEW`, the connection pool can exhaust or deadlock.
 
-Chỉ dùng khi có yêu cầu commit độc lập rõ ràng, ví dụ ghi một audit record cần tồn tại ngay cả khi transaction nghiệp vụ bên ngoài rollback. Cần cân nhắc thứ tự, tính đúng đắn của audit và cấu hình connection pool.
+Use it only with a clear requirement for independent commits—such as writing an audit record that must survive even if the outer business transaction rolls back. Carefully evaluate ordering, audit accuracy, and connection pool sizing.
 
-### NESTED thường dựa trên savepoint JDBC
+### `NESTED` Usually Relies on JDBC Savepoints
 
-NESTED không phải một transaction độc lập. Nó thường dùng savepoint trong cùng transaction vật lý, cho phép rollback phần nested scope mà outer scope tiếp tục. Hỗ trợ phụ thuộc transaction manager và JDBC resource; không giả định mọi database hoặc reactive transaction manager đều hỗ trợ.
+`NESTED` is not an independent transaction. It typically uses a savepoint within the same physical transaction, allowing the nested scope to roll back while the outer scope continues. Support depends on the transaction manager and JDBC resource; never assume all databases or reactive transaction managers support it.
 
-## Rollback rules và cách tool xử lý exception
+## Rollback Rules and Tool Exception Handling
 
-Theo mặc định của Spring:
+By default in Spring:
 
-- RuntimeException và Error làm transaction rollback.
-- Checked exception không tự làm transaction rollback.
-- Có thể cấu hình rollbackFor/noRollbackFor để điều chỉnh.
+- `RuntimeException` and `Error` trigger transaction rollback.
+- Checked exceptions do not automatically trigger rollback.
+- You can configure `rollbackFor`/`noRollbackFor` to customize behavior.
 
-Ví dụ:
+Example:
 
 ~~~java
 @Transactional(rollbackFor = InventoryUnavailableException.class)
 public ConfirmOrderResult confirm(String orderId) throws InventoryUnavailableException {
-    // Đọc order, giữ tồn kho, cập nhật order và ghi event.
+    // Read order, reserve inventory, update order, and record event.
 }
 ~~~
 
-Nếu nghiệp vụ cần rollback khi gặp checked exception, khai báo rollbackFor rõ ràng. Không dựa vào tên exception hoặc suy đoán rằng mọi exception đều rollback.
+If business logic must roll back on a checked exception, declare `rollbackFor` explicitly. Never rely on exception names or assume every exception rolls back automatically.
 
-### Không nuốt exception rồi trả lỗi dạng bình thường nếu cần rollback
+### Do Not Swallow Exceptions and Return Normal Failure DTOs When Rollback Is Required
 
-Đoạn code sau có thể commit các thay đổi trước đó vì exception đã bị bắt và method trả về bình thường:
+The code below can commit prior writes because the exception is caught and the method returns normally:
 
 ~~~java
 @Transactional
@@ -263,12 +263,12 @@ public ToolResult updateOrder(String orderId) {
         return ToolResult.success();
     }
     catch (ReservationException ex) {
-        return ToolResult.failure("Không thể giữ hàng");
+        return ToolResult.failure("Unable to reserve inventory");
     }
 }
 ~~~
 
-Nếu muốn cả thay đổi trạng thái order rollback, hãy để exception phù hợp thoát khỏi transactional method:
+If the order status update must also roll back, let an appropriate exception propagate out of the transactional method:
 
 ~~~java
 @Transactional
@@ -279,74 +279,74 @@ public ToolResult updateOrder(String orderId) {
 }
 ~~~
 
-Hoặc nếu cần bắt lỗi để bổ sung ngữ cảnh, phải đánh dấu transaction rollback-only theo cách có chủ đích hoặc dùng rollback rule phù hợp. Không trả một failure DTO rồi kỳ vọng Spring tự hiểu rằng cần rollback.
+Or, if catching the exception to enrich context, intentionally mark the transaction rollback-only or configure an appropriate rollback rule. Never return a failure DTO and expect Spring to infer that a rollback is needed.
 
-### ToolExecutionExceptionProcessor nằm sau ranh giới service
+### `ToolExecutionExceptionProcessor` Sits Outside the Service Boundary
 
-Spring AI bọc lỗi thực thi tool trong ToolExecutionException và chuyển tới ToolExecutionExceptionProcessor. Processor có thể:
+Spring AI wraps tool execution errors in `ToolExecutionException` and delegates to `ToolExecutionExceptionProcessor`. The processor can:
 
-- Tạo error message để gửi lại mô hình, cho phép mô hình giải thích hoặc thử cách khác.
-- Ném exception để caller xử lý.
+- Build an error message to send back to the model so it can explain or try another approach.
+- Throw the exception for the caller to handle.
 
-Trong cấu hình mặc định Spring AI 2.1.0, thông điệp của RuntimeException có thể được gửi lại mô hình; có thể đặt spring.ai.tools.throw-exception-on-error=true để ném lỗi cho caller.
+In Spring AI 2.1.0's default configuration, a `RuntimeException`'s message can be sent back to the model; setting `spring.ai.tools.throw-exception-on-error=true` throws the error to the caller.
 
-Điều này không thay đổi rollback rule của Spring transaction. Nếu RuntimeException thoát khỏi service proxy, transaction có thể rollback trước khi lỗi được chuyển thành tool error message. Nhưng nếu service bắt exception và trả failure DTO, transaction có thể commit trước khi Spring AI nhìn thấy kết quả đó.
+This does not change Spring transaction rollback rules. If a `RuntimeException` escapes the service proxy, the transaction can roll back before the error is converted into a tool error message. However, if the service catches the exception and returns a failure DTO, the transaction can commit before Spring AI ever sees that result.
 
-Không gửi exception message thô chứa SQL, tên bảng, stack trace, internal URL hoặc secret cho mô hình. Hãy dùng lỗi nghiệp vụ đã lọc và giữ chi tiết kỹ thuật trong log an toàn.
+Never send raw exception messages containing SQL, table names, stack traces, internal URLs, or secrets to the model. Return sanitized business errors and keep technical details in secure logs.
 
-## Thời điểm commit và tool result serialization
+## Commit Timing and Tool Result Serialization
 
-Với một tool method trả DTO, service transaction thường kết thúc trước khi Spring AI chuyển DTO thành String để tạo tool response message:
+For a tool method returning a DTO, the service transaction usually finishes before Spring AI serializes the DTO into a `String` for the tool response message:
 
-1. Tool method gọi transactional service.
-2. Service commit hoặc rollback.
-3. Tool method nhận DTO hoặc exception.
-4. Tool callback/result converter serialize DTO thành String.
-5. ToolCallingManager thêm kết quả vào conversation history.
-6. Advisor gọi model tiếp.
+1. Tool method invokes the transactional service.
+2. Service commits or rolls back.
+3. Tool method receives the DTO or exception.
+4. Tool callback/result converter serializes the DTO into a `String`.
+5. `ToolCallingManager` appends the result to conversation history.
+6. Advisor invokes the model next.
 
-Điều này tạo ra một trường hợp cần thiết kế trước: database đã commit nhưng serialization hoặc request model tiếp theo thất bại. Người dùng có thể không nhận được câu trả lời dù thao tác nghiệp vụ đã thành công.
+This creates a failure mode you must design for ahead of time: the database commits, yet serialization or the subsequent model request fails. The user may not receive an answer even though the business operation succeeded.
 
-Với tool có side effect:
+For side-effecting tools:
 
-- Tạo operation ID/idempotency key trước khi thực thi.
-- Lưu kết quả và trạng thái operation cùng transaction nếu phù hợp.
-- Nếu client/model retry, tra cứu operation cũ và trả kết quả đã lưu thay vì thực thi lại.
-- Có API truy vấn trạng thái theo operation ID khi kết quả trả về bị mất.
+- Create an operation ID/idempotency key before execution.
+- Persist the operation result and status in the same transaction when appropriate.
+- If the client/model retries, look up the prior operation and return the stored result instead of executing again.
+- Provide an API to query status by operation ID when the returned result is lost.
 
-Không xem việc mô hình chưa nhận được tool result là bằng chứng transaction đã rollback.
+Never treat the model failing to receive a tool result as proof that the transaction rolled back.
 
-## Không giữ transaction qua model loop
+## Do Not Hold Transactions Across the Model Loop
 
-ToolCallingAdvisor có thể gọi model nhiều lần và thực thi nhiều tool call trước khi trả câu trả lời cuối. Đừng đặt @Transactional trên một method bao trùm toàn bộ ChatClient.call() hoặc toàn bộ workflow nếu mục tiêu chỉ là atomic một thao tác database.
+`ToolCallingAdvisor` may call the model multiple times and execute several tool calls before returning the final answer. Never place `@Transactional` on a method wrapping an entire `ChatClient.call()` or entire workflow when the goal is only to make a single database operation atomic.
 
-Trong blocking flow, transaction imperative dùng thread-bound context. Nếu một transaction bên ngoài còn mở trong lúc ChatClient chạy loop, các service call dùng REQUIRED trên cùng thread có thể tham gia transaction ngoài. Điều đó có thể giữ connection và lock trong khi ứng dụng chờ network/model hoặc nhiều vòng suy luận.
+In blocking flows, imperative transactions use thread-bound context. If an outer transaction stays open while `ChatClient` runs its loop, `REQUIRED` service calls on the same thread may join that outer transaction. That can hold connections and locks while waiting on network/model calls or multiple reasoning turns.
 
-Trong streaming/reactive flow, reactive transaction dùng Reactor Context; không thể suy ra rằng transaction thread-bound tự truyền qua scheduler hoặc thread mới. Các thao tác tham gia reactive transaction phải nằm trong cùng reactive pipeline/context. Tool method đồng bộ hoặc callback chạy trên thread khác không tự động tham gia transaction reactive của caller.
+In streaming/reactive flows, reactive transactions use Reactor Context; you cannot assume thread-bound transactions automatically propagate across schedulers or new threads. Operations participating in a reactive transaction must stay within the same reactive pipeline/context. Synchronous tool methods or callbacks executing on another thread do not automatically join the caller's reactive transaction.
 
-Thiết kế nên là:
+The design should be:
 
-- Mỗi service use case mở một transaction ngắn quanh các thao tác database cần atomic.
-- Transaction kết thúc trước khi tool result được gửi lại model.
-- Mỗi tool invocation tiếp theo mở transaction riêng nếu cần.
-- Nếu cần một workflow nhiều bước, lưu trạng thái workflow bền vững và phối hợp qua saga/outbox hoặc cơ chế phù hợp.
+- Each service use case opens a short transaction around the database operations requiring atomicity.
+- The transaction completes before the tool result is sent back to the model.
+- Each subsequent tool invocation opens its own transaction if needed.
+- If a multi-step workflow is required, persist durable workflow state and coordinate via saga/outbox or a suitable mechanism.
 
-## Isolation, locking và cập nhật đồng thời
+## Isolation, Locking, and Concurrent Updates
 
-Transaction không tự giải quyết mọi race condition. Isolation mặc định thường là ISOLATION_DEFAULT, nghĩa là dùng cấu hình của transaction manager/database. Hãy xác định invariant cần bảo vệ:
+Transactions do not automatically solve every race condition. Default isolation is usually `ISOLATION_DEFAULT`, meaning whatever the transaction manager/database configures. Identify the invariants that need protection:
 
-| Vấn đề | Cơ chế thường dùng |
+| Problem | Common Mechanism |
 |---|---|
-| Hai request cùng cập nhật một order | Optimistic locking bằng @Version hoặc pessimistic row lock. |
-| Hai request cùng giữ đơn vị tồn kho cuối cùng | Atomic conditional update, row lock hoặc constraint phù hợp. |
-| Đọc rồi cập nhật dựa trên trạng thái có thể thay đổi | Kiểm tra trạng thái trong transaction và dùng locking/version. |
-| Không cho phép trùng mã nghiệp vụ | Unique constraint ở database, không chỉ kiểm tra bằng Java trước insert. |
-| Một tool được retry sau timeout | Idempotency key và operation ledger. |
-| Transaction giữ lock quá lâu | Thu hẹp phạm vi transaction, không gọi model/API ngoài trong transaction. |
+| Two requests update the same order concurrently | Optimistic locking via `@Version` or pessimistic row locks. |
+| Two requests reserve the last unit of inventory | Atomic conditional update, row lock, or suitable constraint. |
+| Read-then-update on state that can change | Check state inside the transaction and use locking/versioning. |
+| Duplicate business codes disallowed | Database unique constraint, not just a Java pre-check before insert. |
+| Tool retried after timeout | Idempotency key and operation ledger. |
+| Transaction holds locks too long | Narrow transaction scope; never call models/external APIs inside a transaction. |
 
-### Optimistic locking
+### Optimistic Locking
 
-Với entity có version:
+With a versioned entity:
 
 ~~~java
 @Entity
@@ -362,11 +362,11 @@ class Order {
 }
 ~~~
 
-Nếu hai transaction cùng đọc một version và cùng ghi, transaction cập nhật sau có thể gặp optimistic locking failure. Ứng dụng phải quyết định retry, trả conflict hoặc đọc lại trạng thái rồi xử lý.
+If two transactions read the same version and both write, the second writer encounters an optimistic locking failure. The application must decide whether to retry, return a conflict, or reload state and handle it.
 
-### Pessimistic locking
+### Pessimistic Locking
 
-Khi cần khóa bản ghi trong thời gian ngắn để kiểm tra và cập nhật, repository có thể dùng lock mode phù hợp:
+When a record must be locked briefly for checking and updating, a repository can use an appropriate lock mode:
 
 ~~~java
 @Lock(LockModeType.PESSIMISTIC_WRITE)
@@ -376,13 +376,13 @@ Optional<Order> findForUpdate(
         @Param("tenantId") String tenantId);
 ~~~
 
-Lock chỉ bảo vệ trong transaction và phụ thuộc database. Không giữ pessimistic lock trong lúc gọi model hoặc đợi một tool khác.
+Locks protect only within the transaction and depend on database behavior. Never hold a pessimistic lock while calling the model or waiting on another tool.
 
-## Một transaction không thể tự bao trùm hệ thống bên ngoài
+## One Transaction Cannot Automatically Span External Systems
 
-Một tool có thể cập nhật database rồi gọi API thanh toán, gửi email hoặc publish message. Transaction manager của database không thể tự rollback side effect ở dịch vụ khác.
+A tool may update a database and then call a payment API, send an email, or publish a message. The database transaction manager cannot automatically roll back side effects in other services.
 
-Ví dụ nguy hiểm:
+Dangerous example:
 
 ~~~java
 @Transactional
@@ -397,13 +397,13 @@ public PaymentResult payOrder(String orderId) {
 }
 ~~~
 
-Nếu payment provider capture thành công nhưng database commit thất bại, hệ thống có thể thu tiền nhưng order chưa được đánh dấu PAID. Ngược lại, timeout khi gọi provider không cho biết provider đã xử lý hay chưa.
+If the payment provider captures funds successfully yet the database commit fails, the system charges the customer without marking the order `PAID`. Conversely, a timeout calling the provider leaves it unknown whether the provider processed the request.
 
-Đừng giả định @Transactional làm hai hệ thống commit/rollback cùng nhau. Hãy dùng idempotency key của provider, lưu operation state, đối soát kết quả và áp dụng outbox/saga/compensation khi workflow cần phối hợp nhiều hệ thống. Phần thiết kế outbox và compensation có thể được triển khai như một chủ đề riêng.
+Never assume `@Transactional` makes two systems commit/roll back together. Use provider idempotency keys, persist operation state, reconcile outcomes, and apply outbox/saga/compensation patterns when workflows coordinate across multiple systems. Outbox and compensation design can be treated as a dedicated topic.
 
-## Timeout và read-only transaction
+## Timeouts and Read-Only Transactions
 
-Một transaction của tool nên có timeout phù hợp với thời gian xử lý database, không phải toàn bộ thời gian AI suy luận:
+A tool's transaction should have a timeout sized for database processing, not for total AI reasoning duration:
 
 ~~~java
 @Transactional(timeout = 5)
@@ -419,49 +419,49 @@ public OrderSnapshot findOrder(String orderId, String tenantId) {
 }
 ~~~
 
-readOnly=true là hint cho transaction manager/provider và có thể giúp tối ưu truy cập dữ liệu. Không coi nó là cơ chế authorization hoặc bảo đảm tuyệt đối rằng database không thể ghi.
+`readOnly=true` is a hint to the transaction manager/provider and can help optimize data access. Do not treat it as an authorization mechanism or an absolute guarantee that the database cannot perform writes.
 
-Timeout có thể không được hỗ trợ đồng nhất bởi mọi transaction manager/resource. Hãy kiểm tra hành vi của database driver và cấu hình thực tế. Timeout của transaction cũng khác timeout của model request, HTTP client hoặc toàn workflow.
+Timeouts may not be supported uniformly across every transaction manager/resource. Verify your actual database driver behavior and configuration. Transaction timeouts also differ from model request, HTTP client, or overall workflow timeouts.
 
-## Khi một response có nhiều tool call
+## When One Response Contains Multiple Tool Calls
 
-Một response của model có thể chứa nhiều tool call. ToolCallingManager dispatch các callback tương ứng, nhưng không có một transaction chung mặc định bao trùm tất cả tool call chỉ vì chúng nằm trong cùng một assistant response.
+A single model response may contain multiple tool calls. `ToolCallingManager` dispatches the corresponding callbacks, yet there is no default shared transaction wrapping all tool calls simply because they appear in the same assistant response.
 
-Ví dụ model đề xuất:
+For example, the model proposes:
 
-1. getOrderDetails(orderId)
-2. getShipmentStatus(orderId)
-3. addOrderNote(orderId, note)
+1. `getOrderDetails(orderId)`
+2. `getShipmentStatus(orderId)`
+3. `addOrderNote(orderId, note)`
 
-Mỗi invocation có thể dùng transaction riêng. Nếu bước 3 thất bại, kết quả đọc từ bước 1 và 2 vẫn hợp lệ; không có nghĩa các thao tác trước phải rollback.
+Each invocation can use its own transaction. If step 3 fails, the read results from steps 1 and 2 remain valid; prior operations do not need to roll back.
 
-Nếu ba bước phải thành công cùng nhau, hãy xây dựng một tool command cấp use case và một service transaction cho các thay đổi local atomic. Nếu chúng gồm nhiều hệ thống hoặc cần chờ, dùng workflow bền vững và compensation. Không dựa vào mô hình để tạo một transaction kéo dài qua nhiều tool call.
+If three steps must succeed together, build a single use-case-level command tool and one service transaction for the atomic local changes. If they span multiple systems or require waiting, use a durable workflow and compensation. Never rely on the model to span one transaction across multiple tool calls.
 
-## Kiểm thử transaction của tool
+## Testing Tool Transactions
 
-Không chỉ kiểm tra service trả về đúng DTO. Cần xác minh dữ liệu commit/rollback trong database và kiểm tra transaction có thực sự được kích hoạt qua Spring proxy.
+Do not test only that the service returns the expected DTO. Verify committed/rolled-back data in the database and confirm transactions are actually activated through the Spring proxy.
 
-| Tình huống | Kết quả cần xác minh |
+| Scenario | What to Verify |
 |---|---|
-| Một tool cập nhật hai bảng trong cùng service | Cả hai thay đổi commit cùng nhau. |
-| Lỗi sau lần ghi đầu tiên | Tất cả thay đổi trong transaction rollback. |
-| Checked exception | Rollback chỉ xảy ra khi rollbackFor được cấu hình phù hợp. |
-| Service bắt exception và trả failure DTO | Kiểm tra rõ transaction commit hay rollback theo policy. |
-| Tool được tạo bằng new thay vì Spring bean | Test phát hiện transaction proxy không hoạt động. |
-| Self-invocation tới method @Transactional | Test chứng minh lời gọi nội bộ không tạo transaction mới trong proxy mode. |
-| REQUIRED trong transaction ngoài | Service tham gia transaction hiện tại. |
-| REQUIRES_NEW | Inner transaction commit/rollback độc lập với outer transaction. |
-| NESTED với savepoint | Chỉ nested scope rollback khi transaction manager/database hỗ trợ. |
-| Hai request cập nhật cùng bản ghi | Optimistic/pessimistic locking bảo vệ invariant. |
-| Tool result serialization thất bại sau commit | Operation đã commit vẫn được truy vấn lại bằng operation ID. |
-| Model call tiếp theo thất bại | Transaction tool trước đó vẫn ở trạng thái commit đã ghi nhận. |
-| Tool gọi API bên ngoài rồi DB rollback | Test xác minh API ngoài không tự rollback và policy đối soát được kích hoạt. |
-| Nhiều tool call trong một response | Không giả định chúng dùng chung một transaction. |
-| Transaction timeout | Transaction kết thúc theo hành vi thực tế của transaction manager. |
+| Tool updates two tables in the same service | Both changes commit together. |
+| Error after the first write | All changes in the transaction roll back. |
+| Checked exception | Rollback occurs only when `rollbackFor` is configured appropriately. |
+| Service catches exception and returns failure DTO | Explicitly verify whether transaction commits or rolls back per policy. |
+| Tool instantiated with `new` instead of Spring bean | Test catches that transaction proxy is inactive. |
+| Self-invocation to `@Transactional` method | Test proves internal call does not start a new transaction in proxy mode. |
+| `REQUIRED` inside an outer transaction | Service joins the active transaction. |
+| `REQUIRES_NEW` | Inner transaction commits/rolls back independently of the outer transaction. |
+| `NESTED` with savepoint | Only the nested scope rolls back when supported by transaction manager/database. |
+| Two requests update the same record | Optimistic/pessimistic locking protects invariants. |
+| Tool result serialization fails after commit | Committed operation remains queryable by operation ID. |
+| Subsequent model call fails | Earlier tool transaction remains committed as recorded. |
+| Tool calls external API then DB rolls back | Test verifies external API does not auto-rollback and reconciliation policy triggers. |
+| Multiple tool calls in one response | Do not assume they share one transaction. |
+| Transaction timeout | Transaction terminates according to actual transaction manager behavior. |
 
-### Kiểm thử rollback bằng dữ liệu thật trong test transaction
+### Testing Rollback Against Real Data in Tests
 
-Một bài test có thể kiểm tra cả số bản ghi trước và sau lỗi:
+A test can verify record state before and after an error:
 
 ~~~java
 @SpringBootTest
@@ -492,49 +492,49 @@ class OrderCommandServiceTest {
 }
 ~~~
 
-Test này cần cấu hình fake reservation failure tại đúng thời điểm. Nếu test method bên ngoài cũng được gắn @Transactional và tự rollback khi kết thúc, hãy chú ý cách dữ liệu được seed, flush và đọc lại để không nhầm rollback của test với rollback của service. Có thể dùng test không transactional hoặc kiểm tra transaction boundary qua integration test riêng.
+This test needs a simulated reservation failure at the right moment. If the outer test method is also annotated with `@Transactional` and rolls back at the end, pay close attention to how data is seeded, flushed, and re-read so you do not confuse test rollback with service rollback. Consider non-transactional tests or verifying transaction boundaries via dedicated integration tests.
 
-## Bài tập thực hành
+## Hands-On Exercise
 
-Xây dựng tool confirmOrder:
+Build the `confirmOrder` tool:
 
-1. Tool nhận orderId và lấy tenantId/actorId từ ToolContext đáng tin cậy.
-2. Tool gọi OrderCommandService thay vì trực tiếp thực hiện nhiều repository operation.
-3. Service có @Transactional và cập nhật order, reservation, audit event trong cùng database.
-4. Tạo một lỗi sau lần ghi đầu tiên và xác minh tất cả thay đổi rollback.
-5. Thử checked exception và cấu hình rollbackFor.
-6. Thử bắt exception rồi trả failure DTO để quan sát transaction có commit hay không.
-7. Thử REQUIRED và REQUIRES_NEW để thấy sự khác biệt về transaction vật lý.
-8. Thêm @Version để kiểm thử hai request xác nhận cùng một đơn.
-9. Thêm idempotency key để một tool call retry không xác nhận hoặc ghi event trùng.
-10. Mô phỏng lỗi xảy ra sau commit nhưng trước khi model nhận tool result; truy vấn lại operation để trả kết quả cũ.
+1. The tool accepts `orderId` and extracts `tenantId`/`actorId` from a trusted `ToolContext`.
+2. The tool calls `OrderCommandService` instead of directly performing multiple repository operations.
+3. The service uses `@Transactional` and updates order, reservation, and audit event in the same database.
+4. Inject a failure after the first write and verify all changes roll back.
+5. Try a checked exception and configure `rollbackFor`.
+6. Try catching the exception and returning a failure DTO to observe whether the transaction commits.
+7. Try `REQUIRED` and `REQUIRES_NEW` to observe physical transaction differences.
+8. Add `@Version` to test two concurrent requests confirming the same order.
+9. Add an idempotency key so a retried tool call does not confirm or write duplicate events.
+10. Simulate an error after commit but before the model receives the tool result; query the operation again to return the stored result.
 
-Bạn hoàn thành khi có thể chỉ ra transaction bắt đầu tại service method nào, những repository operation nào tham gia, điều gì làm transaction rollback và trạng thái nào vẫn tồn tại sau khi tool result hoặc model call gặp lỗi.
+You are done when you can point to which service method starts the transaction, which repository operations participate, what triggers rollback, and what state persists when tool result serialization or a model call fails.
 
-## Danh sách kiểm tra trước khi triển khai
+## Pre-Deployment Checklist
 
-- [ ] Mỗi tool command có use case và invariant nghiệp vụ rõ ràng.
-- [ ] Transaction bao trùm các thao tác database cần atomic trong use case.
-- [ ] Tool method là adapter mỏng và gọi service bean qua Spring proxy.
-- [ ] Không tạo transactional service bằng new hoặc dựa vào self-invocation.
-- [ ] Không mở transaction bao trùm ChatClient model loop hoặc thời gian chờ người dùng.
-- [ ] Các repository cùng resource tham gia transaction service theo propagation phù hợp.
-- [ ] Đã chọn REQUIRED, REQUIRES_NEW hoặc NESTED dựa trên yêu cầu thật.
-- [ ] Đã cấu hình rollbackFor cho checked exception khi cần.
-- [ ] Không bắt exception rồi trả failure result nếu vẫn kỳ vọng tự động rollback.
-- [ ] ToolExecutionExceptionProcessor không bị nhầm với rollback policy của transaction.
-- [ ] Tool result serialization/model continuation thất bại không làm ứng dụng thực thi side effect lần nữa.
-- [ ] Có idempotency key và operation lookup cho command có side effect.
-- [ ] Đã kiểm tra isolation, optimistic/pessimistic locking và unique constraints.
-- [ ] Không gọi model hoặc dịch vụ ngoài trong transaction database ngắn.
-- [ ] Không giả định transaction local rollback được payment, email hoặc message đã gửi.
-- [ ] Có test commit, rollback, proxy, propagation, concurrency và lỗi sau commit.
+- [ ] Each tool command maps to a clear use case and business invariant.
+- [ ] The transaction covers the database operations requiring atomicity within the use case.
+- [ ] The tool method is a thin adapter calling a service bean through a Spring proxy.
+- [ ] Transactional services are never created with `new` or relied upon via self-invocation.
+- [ ] Transactions are never opened around the `ChatClient` model loop or human wait times.
+- [ ] Repositories sharing the resource join the service transaction with appropriate propagation.
+- [ ] `REQUIRED`, `REQUIRES_NEW`, or `NESTED` is chosen based on real requirements.
+- [ ] `rollbackFor` is configured for checked exceptions where needed.
+- [ ] Exceptions are not swallowed to return failure results if automatic rollback is expected.
+- [ ] `ToolExecutionExceptionProcessor` is not confused with transaction rollback policy.
+- [ ] Tool result serialization or model continuation failures do not cause the application to re-execute side effects.
+- [ ] Side-effecting commands have an idempotency key and operation lookup.
+- [ ] Isolation, optimistic/pessimistic locking, and unique constraints have been verified.
+- [ ] Neither models nor external services are called inside short database transactions.
+- [ ] Local transactions are never assumed to roll back sent payments, emails, or messages.
+- [ ] Tests cover commit, rollback, proxies, propagation, concurrency, and post-commit failures.
 
-Transaction trong một lần gọi công cụ nên đại diện cho một use case dữ liệu có thể commit hoặc rollback rõ ràng. Spring AI điều phối tool call và conversation; application service quyết định phạm vi atomic của dữ liệu. Giữ transaction ngắn, đặt ranh giới qua Spring proxy và xử lý riêng các tác động ngoài database giúp kết quả tool nhất quán ngay cả khi model loop tiếp tục, thất bại hoặc bị retry.
+A transaction within a tool call should represent a clean data use case that commits or rolls back deterministically. Spring AI orchestrates tool calls and the conversation; the application service decides atomic data boundaries. Keeping transactions short, enforcing boundaries through Spring proxies, and handling external side effects separately ensures tool outcomes stay consistent even when the model loop continues, fails, or retries.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring AI 2.1.0 – Tool Calling và ToolCallback lifecycle](https://docs.spring.io/spring-ai/reference/api/tools.html)
+- [Spring AI 2.1.0 – Tool Calling and ToolCallback lifecycle](https://docs.spring.io/spring-ai/reference/api/tools.html)
 - [Spring Framework – Using @Transactional](https://docs.spring.io/spring-framework/reference/data-access/transaction/declarative/annotations.html)
 - [Spring Framework – Transaction Propagation](https://docs.spring.io/spring-framework/reference/data-access/transaction/declarative/tx-propagation.html)
 - [Spring Framework – Rolling Back a Declarative Transaction](https://docs.spring.io/spring-framework/reference/data-access/transaction/declarative/rolling-back.html)

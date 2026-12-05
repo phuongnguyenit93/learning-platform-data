@@ -1,10 +1,10 @@
-# Xây dựng retry giới hạn, DLQ và quy trình phát lại có kiểm soát
+# Building Bounded Retries, DLQs, and a Controlled Replay Workflow
 
-## 1. Bài toán thực hành: xử lý lệnh đơn hàng mà không mất dấu lỗi
+## 1. Practice Problem: Handling Order Commands Without Losing Failure Visibility
 
-Trong module **SPRING_AMQP**, chúng ta dùng `RabbitTemplate` gửi message qua **exchange**, **routing key**, **binding** và **queue**; dùng `@RabbitListener` nhận lệnh, xác nhận **consumer ACK**, xử lý **retry**, **dead-letter**, transaction và quan sát hệ thống. Bài thực hành tổng hợp này đưa các thành phần đó vào một luồng có **quy trình ứng cứu và phát lại** cụ thể.
+In the **SPRING_AMQP** module, we use `RabbitTemplate` to send messages through an **exchange**, **routing key**, **binding**, and **queue**; and `@RabbitListener` to receive commands, handle **consumer ACKs**, **retries**, **dead-lettering**, transactions, and observability. This comprehensive hands-on lab brings those pieces together into a concrete **remediation and replay workflow**.
 
-Giả sử dịch vụ `order-worker` nhận lệnh:
+Suppose the `order-worker` service receives a command:
 
 ```json
 {
@@ -15,41 +15,41 @@ Giả sử dịch vụ `order-worker` nhận lệnh:
 }
 ```
 
-Một message có thể gặp ít nhất bốn kết quả:
+A message can experience at least four outcomes:
 
-1. **Thành công:** kiểm tra dữ liệu, cập nhật PostgreSQL trong transaction, trả về bình thường; Spring container ACK.
-2. **Lỗi tạm thời:** database deadlock, mất kết nối dịch vụ phụ trợ hoặc timeout có thể hồi phục; thử lại **tối đa một số lần** với backoff.
-3. **Lỗi cố định:** JSON sai, schema không hỗ trợ, trạng thái nghiệp vụ không hợp lệ; **không retry vô ích**, chuyển sang DLQ/quarantine.
-4. **Lỗi hết số lần thử:** sau các lần retry đã định vẫn thất bại; reject không requeue, để broker dead-letter sang queue lỗi, chờ con người hoặc quy trình đã phê duyệt quyết định tiếp theo.
+1. **Success:** validate data, update PostgreSQL inside a transaction, return normally; the Spring container ACKs.
+2. **Transient failure:** database deadlock, temporary loss of a downstream service, or recoverable timeout; retry **up to a bounded number of times** with backoff.
+3. **Permanent failure:** malformed JSON, unsupported schema, invalid business state; **do not retry pointlessly**, move to DLQ/quarantine.
+4. **Retries exhausted:** still failing after the configured retry attempts; reject without requeue so the broker dead-letters to the error queue, awaiting a human operator or approved workflow to decide the next step.
 
-Phần khó nằm ở **phát lại**: làm thế nào để người vận hành chọn đúng message cần cứu, kiểm tra nguyên nhân đã được sửa, tránh vô tình chạy lại lệnh thanh toán, không làm rơi message giữa bước lấy khỏi DLQ và bước publish lại, và vẫn quan sát được mọi lần replay?
+The hard part is **replay**: how do operators select the exact message to rescue, verify the root cause is fixed, avoid accidentally re-running a payment command, avoid dropping a message between pulling from the DLQ and republishing, and still observe every replay attempt?
 
-Bài này xây một **mini-project có thể phát triển thành production pattern**:
+This lesson builds a **mini-project ready to evolve into a production pattern**:
 
-- Lớp ingress: `RabbitTemplate` → `orders.commands.exchange` → `orders.commands.q`.
-- Consumer: validate, idempotent transaction, retry **4 lần tổng cộng trong một lượt delivery** (1 lần đầu + 3 lần thử lại).
+- Ingress layer: `RabbitTemplate` → `orders.commands.exchange` → `orders.commands.q`.
+- Consumer: validation, idempotent transaction, **4 total attempts per delivery** (1 initial try + 3 retries).
 - Terminal failure: broker DLX → `orders.commands.dlq`.
-- Quarantine: một **tác vụ thủ công có giới hạn tốc độ** chép message DLQ vào kho cách ly bền vững, ACK bản DLQ sau khi lưu thành công.
-- Operator gate: chỉ message được điều tra, phê duyệt và kiểm tra điều kiện mới được đưa vào **replay outbox**.
-- Replay dispatcher: publish có **correlated confirms + returns**, theo dõi trạng thái không xác định, sử dụng **cùng business event ID** để consumer chống xử lý trùng.
-- Observability/test: chứng minh mọi đường success, transient, permanent, exhausted, redelivery và replay bằng integration test với RabbitMQ thật.
+- Quarantine: a **rate-limited manual task** copies DLQ messages into a durable quarantine store, ACKing the DLQ copy only after the DB commit succeeds.
+- Operator gate: only messages that were investigated, approved, and checked against policy enter the **replay outbox**.
+- Replay dispatcher: publishes with **correlated confirms + returns**, tracks indeterminate outcomes, and preserves the **same business event ID** so the consumer prevents duplicate processing.
+- Observability/testing: proves success, transient, permanent, exhausted, redelivery, and replay paths with real-RabbitMQ integration tests.
 
-**Phạm vi phiên bản minh họa:** Java 17+, Spring Boot 3.x, Spring AMQP 3.x, Spring Retry 2.x, PostgreSQL và RabbitMQ AMQP 0-9-1. Hãy dùng BOM và API phù hợp với bản đang triển khai; không chuyển ví dụ trực tiếp sang RabbitMQ Streams hoặc AMQP 1.0 mà không xét lại semantics.
+**Illustrative Version Scope:** Java 17+, Spring Boot 3.x, Spring AMQP 3.x, Spring Retry 2.x, PostgreSQL, and RabbitMQ AMQP 0-9-1. Use the BOM and APIs matching your deployment version; do not port examples straight to RabbitMQ Streams or AMQP 1.0 without revisiting semantics.
 
-### Mục tiêu hoàn thành
+### Completion Goals
 
-Người học hoàn thành bài khi có thể chứng minh:
+Learners complete this lab when they can prove:
 
-- Message hợp lệ chỉ tạo **một** side effect nghiệp vụ dù bị gửi lại.
-- Lỗi transient được retry trong giới hạn, có độ trễ giữa các lần thử.
-- Message lỗi cố định **không** chiếm consumer bằng vòng lặp vô hạn.
-- Khi hết retry, message nằm ở DLQ **nếu** DLX/binding/broker vận hành đúng.
-- Không ai có thể replay một message chưa được phê duyệt.
-- Sau phê duyệt, replay dùng một outbox bền vững; mất kết nối giữa publish và cập nhật DB **không được tuyên bố exactly-once**.
-- Sau replay, có thể truy vết nguồn gốc, operator, ticket, số lần, outcome và trạng thái nghiệp vụ.
-- Khi broker hoặc database lỗi, hệ thống giữ message ở trạng thái cần điều tra, không âm thầm bỏ qua.
+- A valid message produces only **one** business side effect even if sent multiple times.
+- Transient failures are retried within bounds with delays between attempts.
+- Permanent-failure messages **do not** monopolize consumers in an infinite loop.
+- Once retries are exhausted, the message lands in the DLQ **when** DLX/binding/broker operate properly.
+- Nobody can replay an unapproved message.
+- After approval, replay uses a durable outbox; a disconnect between publish and DB update **is never claimed to be exactly-once**.
+- After replay, you can trace origin, operator, ticket, attempt count, outcome, and business state.
+- On broker or database failure, the system keeps the message in an investigable state instead of silently dropping it.
 
-## 2. Nhận diện bốn ranh giới giao nhận
+## 2. Identifying the Four Delivery Boundaries
 
 ```mermaid
 flowchart LR
@@ -71,65 +71,65 @@ flowchart LR
     DISP -->|approved replay| EX
 ```
 
-Một publish là một yêu cầu đến broker, không phải bảo đảm xử lý thành công end-to-end.
+A publish is a request to the broker, not an end-to-end processing guarantee.
 
-| Mốc | Tín hiệu | Ý nghĩa | Điều chưa được bảo đảm |
+| Milestone | Signal | Meaning | What Is Not Yet Guaranteed |
 |---|---|---|---|
-| Publish call hoàn tất | `RabbitTemplate.send/convertAndSend` return | Java call không ném lỗi đồng bộ | Broker đã xác nhận |
-| Publisher confirm ACK | `CorrelationData.getFuture()` ACK | Broker xác nhận publish theo cấu hình | Message đến đúng queue/consumer |
-| Publisher return | `CorrelationData.getReturned()` khác null | Publish được broker trả vì unroutable trong đường phù hợp | Đã phát đến queue mong đợi |
-| Delivery tới listener | Broker `basic.deliver` | Consumer nhận một delivery | DB đã commit |
-| Business commit | PostgreSQL transaction commit | Side effect nghiệp vụ đã bền vững | RabbitMQ đã nhận consumer ACK |
-| Consumer ACK | Container gửi `basic.ack` | Delivery được consumer xác nhận | Event chưa bao giờ bị redeliver trước đó |
-| Broker dead-letter | Reject/NACK không requeue + DLX/binding | Broker cố chuyển message sang dead-letter destination | Quarantine store đã lưu hoặc replay an toàn |
-| Replay confirm ACK | Publisher của replay nhận confirm | Broker xử lý publish lại | Consumer xử lý replay và commit xong |
+| Publish call returns | `RabbitTemplate.send/convertAndSend` returns | Java call did not throw synchronously | Broker confirmed receipt |
+| Publisher confirm ACK | `CorrelationData.getFuture()` ACK | Broker confirmed the publish per configuration | Message reached the right queue/consumer |
+| Publisher return | `CorrelationData.getReturned()` non-null | Publish was returned by the broker as unroutable on that path | Delivered to the expected queue |
+| Delivery to listener | Broker `basic.deliver` | Consumer received a delivery | DB committed |
+| Business commit | PostgreSQL transaction commit | Business side effect is durable | RabbitMQ received consumer ACK |
+| Consumer ACK | Container sends `basic.ack` | Delivery acknowledged by consumer | Event was never redelivered earlier |
+| Broker dead-letter | Reject/NACK no requeue + DLX/binding | Broker attempts moving message to dead-letter destination | Quarantine store archived it or replay is safe |
+| Replay confirm ACK | Replay publisher receives confirm | Broker handled the republish | Consumer processed the replay and committed |
 
-**Đặc biệt:** broker có thể confirm ACK một message không route được tới queue. Với publisher returns và `mandatory=true`, ứng dụng cần xử lý **ACK + returned** như một kết quả không đạt yêu cầu định tuyến.
+**Crucial detail:** a broker can confirm ACK an unroutable message. With publisher returns and `mandatory=true`, the application must treat **ACK + returned** as a routing failure.
 
-## 3. Đặt hợp đồng bất biến trước khi code
+## 3. Defining Contract Invariants Before Writing Code
 
-Một hệ thống retry/DLQ/replay đáng tin cần những **invariant** được kiểm thử.
+A reliable retry/DLQ/replay system needs testable **invariants**.
 
-| ID | Invariant | Cách kiểm chứng |
+| ID | Invariant | How to Verify |
 |---|---|---|
-| I01 | Một business event có `eventId` ổn định qua mọi retry/replay | Contract test và log |
-| I02 | Một event chỉ áp dụng side effect một lần theo domain key | Unique constraint trong DB |
-| I03 | Dữ liệu sai contract không retry như lỗi transient | Đếm số lần handler được gọi |
-| I04 | Retry sau một delivery không vượt 4 attempts theo policy lab | Unit/integration test |
-| I05 | Exhausted failure không requeue về chính queue mãi | DLQ assertions, metric redelivery |
-| I06 | Không xóa DLQ message trước khi quarantine transaction commit | Fault injection giữa lưu và ACK |
-| I07 | Replay chỉ được tạo khi có approval và kiểm tra policy | Authorization test |
-| I08 | Replay luôn có audit record và generation/attempt ID riêng | SQL constraints và log |
-| I09 | Publish replay được đối chiếu confirm/return, không dùng return `void` làm success | Publisher integration test |
-| I10 | Timeout confirm tạo trạng thái `UNKNOWN` chứ không chứng minh chưa gửi | Simulated network timeout |
-| I11 | Worker crash sau DB commit trước ACK không nhân đôi side effect | Redelivery/idempotency integration |
-| I12 | Replay được giới hạn tốc độ, số lần và có kill switch | Operations test |
+| I01 | A business event keeps a stable `eventId` across all retries/replays | Contract tests and logs |
+| I02 | An event applies its side effect at most once per domain key | Unique constraint in DB |
+| I03 | Contract-invalid data is not retried like a transient failure | Count handler invocations |
+| I04 | Retries within a single delivery do not exceed 4 attempts per lab policy | Unit/integration tests |
+| I05 | Exhausted failures do not requeue onto the same queue forever | DLQ assertions, redelivery metrics |
+| I06 | Never delete a DLQ message before the quarantine transaction commits | Fault injection between save and ACK |
+| I07 | Replays are created only after approval and policy checks | Authorization tests |
+| I08 | Every replay carries an audit record and distinct generation/attempt ID | SQL constraints and logs |
+| I09 | Replay publishes inspect confirms/returns rather than treating `void` return as success | Publisher integration tests |
+| I10 | Confirm timeout yields `UNKNOWN`, not proof the message was not sent | Simulated network timeout |
+| I11 | Worker crash after DB commit before ACK does not duplicate side effects | Redelivery/idempotency integration tests |
+| I12 | Replays have rate limits, quotas, and a kill switch | Operational tests |
 
-**Không có cơ chế đơn lẻ nào thực hiện toàn bộ 12 invariant.** Retry chỉ lặp công việc, DLQ chỉ giữ delivery lỗi theo cấu hình, replay chỉ tạo một publish mới. Transaction, outbox, idempotency, ACL và quy trình phê duyệt mới ghép thành hành vi đáng tin.
+**No single mechanism enforces all 12 invariants.** Retry only repeats work, DLQ only holds failed deliveries per config, and replay only emits a new publish. Transactions, outboxes, idempotency, ACLs, and approval workflows combine to deliver reliable behavior.
 
-## 4. Chọn chiến lược retry: ba lựa chọn khác nhau
+## 4. Choosing a Retry Strategy: Three Distinct Options
 
-### 4.1. Retry ngay trong listener
+### 4.1. In-Listener Retry
 
-Khi một delivery đang được xử lý, `RetryTemplate` có thể gọi lại nghiệp vụ vài lần trước khi listener kết thúc:
+While a delivery is being processed, `RetryTemplate` can re-invoke business logic several times before the listener returns:
 
 ```text
-Broker deliver 1 message
+Broker delivers 1 message
   -> attempt #1 -> DB timeout
   -> backoff 200 ms
   -> attempt #2 -> DB timeout
   -> backoff 400 ms
   -> attempt #3 -> success
   -> DB commit
-  -> listener return
+  -> listener returns
   -> consumer ACK
 ```
 
-Ưu điểm: dễ triển khai, không cần queue retry. Nhược điểm: giữ delivery `unacked` và chiếm consumer thread trong thời gian backoff; nếu worker crash hoặc delivery được giao lại từ broker, **bộ đếm trong bộ nhớ sẽ bắt đầu một chu kỳ retry mới**.
+Pros: simple to implement, no retry queues needed. Cons: keeps the delivery `unacked` and occupies a consumer thread during backoff; if the worker crashes or the broker redelivers, **the in-memory counter resets for a fresh retry cycle**.
 
-### 4.2. Retry qua queue với TTL/DLX
+### 4.2. Queue-Based Retry with TTL/DLX
 
-Một thiết kế khác chuyển message sang **retry queue** rồi nhờ TTL/DLX đưa trở lại queue nguồn:
+Another design moves messages to **retry queues** and relies on TTL/DLX to return them to the source queue:
 
 ```mermaid
 flowchart LR
@@ -139,39 +139,39 @@ flowchart LR
     R2["orders.retry.30s"]
     D["orders.commands.dlq"]
     Q --> C
-    C -->|transient, lượt 1| R1 -->|TTL + DLX| Q
-    C -->|transient, lượt 2| R2 -->|TTL + DLX| Q
-    C -->|hết hạn thử| D
+    C -->|transient, attempt 1| R1 -->|TTL + DLX| Q
+    C -->|transient, attempt 2| R2 -->|TTL + DLX| Q
+    C -->|attempts exhausted| D
 ```
 
-Ưu điểm: không giữ consumer thread trong backoff dài; retry có thể sống qua việc restart ứng dụng. Nhược điểm: cần cấu trúc queue, số lần thử **bền vững**, routing đúng, quan sát việc dead-letter và tránh **cycle vô hạn**. Không có nghĩa RabbitMQ tự sinh “ba lần retry có backoff” chỉ vì bạn khai báo DLQ.
+Pros: avoids blocking consumer threads during long backoffs; retry state survives app restarts. Cons: requires retry queue topology, **durable attempt counts**, accurate routing, dead-letter monitoring, and protection against **infinite cycles**. Declaring a DLQ does not make RabbitMQ magically perform "three backoff retries".
 
-Muốn nâng cấp sang cách này cần thiết kế riêng: retry topology, attempt ledger có độ tin cậy rõ, TTL queues hoặc delayed-message mechanism và terminal DLQ. Không dựa **duy nhất** vào một custom header do publisher tự đặt để quyết định đã thử mấy lần; với `x-death` cũng phải hiểu broker-managed history và giới hạn của từng phiên bản.
+Upgrading to this approach requires dedicated design: retry topology, a reliable attempt ledger, TTL queues or a delayed-message mechanism, and a terminal DLQ. Never rely **solely** on a publisher-supplied custom header to count attempts; even with `x-death`, understand broker-managed history and version caveats.
 
-### 4.3. Retry bên ngoài qua outbox/job
+### 4.3. External Retry via Outbox/Job
 
-Khi cần delay hàng phút/giờ, quota nhiều hệ thống hoặc business workflow có trạng thái, có thể lưu **retry job** trong database rồi schedule publish lại. Khi đó cần locking, attempts, idempotency và confirm/return giống replay dispatcher.
+When minutes/hours of delay, cross-system quotas, or stateful business workflows are required, persist a **retry job** in the database and schedule republishes. That requires locking, attempt tracking, idempotency, and confirms/returns just like a replay dispatcher.
 
-**Bài thực hành này chọn retry trong listener cho các lỗi transient ngắn, rồi DLQ và replay thủ công cho lỗi dài hoặc chưa rõ.** Ở mục mở rộng, ta so sánh với queue-based retry và quorum queue delivery limit.
+**This lab picks in-listener retries for brief transient failures, followed by DLQ and manual replay for long or indeterminate failures.** Later extension sections compare queue-based retries and quorum queue delivery limits.
 
-### 4.4. “Tối đa 4 attempts” nghĩa là gì?
+### 4.4. What Does "Max 4 Attempts" Mean?
 
-`RetryTemplate.maxAttempts(4)` thường tính **cả lần chạy ban đầu**:
+`RetryTemplate.maxAttempts(4)` normally includes **the initial execution**:
 
-| Attempt | Thời điểm so với delivery | Kết quả giả định |
+| Attempt | Time Relative to Delivery | Assumed Outcome |
 |---|---:|---|
 | 1 | 0 ms | DB timeout |
-| 2 | sau khoảng 200 ms | DB timeout |
-| 3 | sau khoảng 400 ms nữa | DB timeout |
-| 4 | sau khoảng 800 ms nữa | DB timeout; exhausted |
+| 2 | after ~200 ms | DB timeout |
+| 3 | after ~400 ms more | DB timeout |
+| 4 | after ~800 ms more | DB timeout; exhausted |
 
-Backoff trong ví dụ là 200/400/800 ms, không phải 4 lần ngủ. Những thời gian thực có sai số do scheduling, CPU và latency của callback.
+Backoffs in the example are 200/400/800 ms—three sleeps, not four. Actual timings vary due to scheduling, CPU, and callback latency.
 
-**Giới hạn đặc biệt:** policy 4 attempts áp dụng cho **một invocation/delivery xử lý qua RetryTemplate**. Nếu consumer crash ở attempt #3, broker redeliver và listener tạo RetryContext mới, tổng số lần xử lý vật lý có thể lớn hơn 4. Muốn có giới hạn **toàn cục qua nhiều redelivery**, cần durable attempt ledger, broker delivery-limit (khi phù hợp với quorum queue) hoặc retry workflow có trạng thái.
+**Important limitation:** the 4-attempt policy applies to **one invocation/delivery handled through `RetryTemplate`**. If the consumer crashes on attempt #3, the broker redelivers and the listener creates a fresh `RetryContext`, so total physical executions can exceed 4. Enforcing a **global cap across redeliveries** requires a durable attempt ledger, a broker delivery limit (where appropriate with quorum queues), or a stateful retry workflow.
 
-## 5. Cấu trúc mini-project và dependencies
+## 5. Mini-Project Structure and Dependencies
 
-Một cách chia lớp có thể triển khai:
+One way to organize layers:
 
 ```text
 src/main/java/com/example/orders/
@@ -207,9 +207,9 @@ src/test/java/com/example/orders/
   ReplayFailureWindowIT.java
 ```
 
-Danh sách là **sơ đồ một dự án mẫu**, không yêu cầu tạo những file thật ngoài bài Markdown đang được giao.
+This listing is a **reference project layout**, not files required to be created outside this assigned Markdown lesson.
 
-Maven dependencies theo Spring Boot 3.x BOM:
+Maven dependencies under the Spring Boot 3.x BOM:
 
 ```xml
 <dependencies>
@@ -261,11 +261,11 @@ Maven dependencies theo Spring Boot 3.x BOM:
 </dependencies>
 ```
 
-Tùy BOM/Testcontainers version có thể cần thêm `junit-jupiter` module hoặc integration của Testcontainers. Tránh trộn Spring AMQP 3.x với các dependency Spring Framework 7.x chỉ vì copy số phiên bản. Việc chạy integration test cần RabbitMQ và PostgreSQL thật trong môi trường thử nghiệm, không chỉ mock `RabbitTemplate`.
+Depending on your BOM/Testcontainers version, you may also need the `junit-jupiter` module or Testcontainers integration starters. Avoid mixing Spring AMQP 3.x with Spring Framework 7.x dependencies simply by copying version numbers. Integration tests require real RabbitMQ and PostgreSQL in the test environment, not just mocked `RabbitTemplate`.
 
-## 6. Khởi tạo môi trường lab
+## 6. Initializing the Lab Environment
 
-Nếu người học đã có broker và PostgreSQL riêng, chỉ cần tạo vhost/credential, database và queue dành cho bài. Nếu dùng Docker Compose (minh họa):
+If you already have a broker and PostgreSQL instance, create a dedicated vhost/credential, database, and queues for this lab. If using Docker Compose (illustrative):
 
 ```yaml
 services:
@@ -297,9 +297,9 @@ volumes:
   pg-data:
 ```
 
-Ví dụ dùng environment substitution của Compose; người học phải tự cung cấp các biến bí mật trong môi trường lab. **Không dùng password production hoặc bind Management UI ra Internet.** Với máy chia sẻ/network công ty, giới hạn host binding và firewall thay vì công khai port.
+This example uses Compose environment substitution; learners must supply secret variables in their lab environment. **Never use production passwords or expose the Management UI to the Internet.** On shared machines or corporate networks, restrict host bindings and firewall ports rather than exposing them publicly.
 
-Cấu hình ứng dụng Spring Boot:
+Spring Boot application configuration:
 
 ```yaml
 spring:
@@ -332,11 +332,11 @@ management:
         include: health,info,metrics,prometheus
 ```
 
-Trong sản phẩm thật nên dùng Kubernetes Secret/secret manager và TLS cho kết nối cần bảo vệ. Các giá trị `max-concurrency`, `prefetch` chỉ là cấu hình bắt đầu thử nghiệm; quan sát DB pool và lượng `unacked` để chỉnh.
+In production, use Kubernetes Secrets/secret managers and TLS for protected connections. `max-concurrency` and `prefetch` values are merely starting points for experimentation; tune them by watching the DB pool and `unacked` depth.
 
-## 7. Khai báo topology: queue chính và DLQ tách biệt
+## 7. Declaring Topology: Separating Main Queue and DLQ
 
-Lược đồ:
+Diagram:
 
 ```mermaid
 flowchart LR
@@ -350,7 +350,7 @@ flowchart LR
     C -->|"reject(requeue=false)"| DLX -->|"orders.dead"| DLQ
 ```
 
-Code Spring AMQP:
+Spring AMQP code:
 
 ```java
 import org.springframework.amqp.core.Binding;
@@ -416,26 +416,26 @@ public class OrderTopology {
 }
 ```
 
-**Lưu ý khi đưa vào production:** RabbitMQ khuyến nghị dùng **policies** cho DLX khi cần thay đổi vận hành mà không tái khai báo queue với immutable arguments. Ví dụ hard-coded queue arguments phục vụ lab dễ theo dõi. Với queue đã tồn tại, thay các arguments không tương thích có thể dẫn tới `PRECONDITION_FAILED`. Cần quản lý topology bằng IaC/permissions và kiểm thử thay đổi.
+**Production note:** RabbitMQ recommends **policies** for DLX when operational adjustments may be needed without redeclaring queues with immutable arguments. Hardcoded queue arguments are used here for lab readability. On existing queues, changing incompatible arguments causes `PRECONDITION_FAILED`. Manage topology through IaC/permissions and test changes ahead of time.
 
-### 7.1. Cái gì khiến message đi vào DLQ?
+### 7.1. What Sends a Message to the DLQ?
 
-Với queue chính có DLX và binding trên, các lý do dead-letter có thể gồm:
+Given a primary queue with the DLX and binding above, dead-letter triggers include:
 
-- Consumer `basic.reject` hoặc `basic.nack` với `requeue=false`.
-- Message hết TTL/expiration.
-- Queue vượt giới hạn độ dài theo chính sách/overflow.
-- Queue type/feature có thêm điều kiện dead-letter, chẳng hạn delivery limit ở quorum queue.
+- Consumer `basic.reject` or `basic.nack` with `requeue=false`.
+- Message TTL/expiration elapsed.
+- Queue exceeded length limits per overflow policy.
+- Queue-type-specific triggers, such as `delivery-limit` on quorum queues.
 
-Đó là các **cơ chế broker**, không phải mọi loại exception Java tự động sinh ra DLQ. Java exception cần được listener container ánh xạ thành reject/nack phù hợp.
+These are **broker mechanisms**—not every Java exception automatically creates a DLQ item. Java exceptions must be mapped by the listener container into the corresponding reject/nack.
 
-### 7.2. Giới hạn độ tin cậy của dead-letter
+### 7.2. Reliability Limits of Dead-Lettering
 
-Việc broker cố dead-letter **không tạo giao dịch nguyên tử mặc định giữa source và target** cho mọi queue/phiên bản. Với những yêu cầu mất dữ liệu gần như bằng không, phải xem kỹ RabbitMQ docs về **at-least-once dead lettering của quorum queues**, điều kiện bật và giới hạn theo version, hoặc thiết kế lưu lỗi bền vững ở application layer.
+Broker dead-lettering **does not form a default atomic transaction between source and target queues** across all queue types and versions. For near-zero-loss requirements, review the RabbitMQ docs on **quorum queue at-least-once dead-lettering**, its prerequisites and version limits, or implement durable error storage at the application layer.
 
-Trong lab, sau mỗi test lỗi phải **xác minh DLQ nhận message thật**, không chỉ dựa vào annotation/queue arguments. Nếu DLX hoặc binding không tồn tại, một message reject không requeue có thể bị mất khỏi luồng mong đợi.
+In the lab, after every failure test, **verify the DLQ actually received the message** rather than trusting annotations/queue arguments alone. If the DLX or binding is missing, a message rejected without requeue can vanish from the expected flow.
 
-## 8. Contract dữ liệu: business ID và replay metadata
+## 8. Data Contract: Business ID and Replay Metadata
 
 Java record:
 
@@ -463,21 +463,21 @@ public record OrderCommand(
 ) {}
 ```
 
-Trong service cần xác minh `schemaVersion == 1`, tenant/authorization và trạng thái đơn hàng. `eventId` phải ổn định qua **các lần broker redelivery, retries và replay**. Không tạo event ID mới chỉ để tránh unique constraint; như vậy sẽ mở đường xử lý trùng nghiệp vụ.
+Inside the service, also validate `schemaVersion == 1`, tenant/authorization, and order state. `eventId` must remain stable across **broker redeliveries, retries, and replays**. Never mint a new event ID just to bypass a unique constraint; that opens the door to duplicate business execution.
 
-### 8.1. Tách ba loại ID
+### 8.1. Separating Three Types of IDs
 
-| ID | Vai trò | Có đổi khi replay? |
+| ID | Role | Changes on Replay? |
 |---|---|---|
-| `eventId` | Danh tính command/event nghiệp vụ dùng cho idempotency | **Không** với phát lại chính event cũ |
-| `publishAttemptId` | Correlation publisher confirm cho một lần gửi vào broker | Có |
-| `replayRequestId` | Dấu vết quyết định phát lại của operator | Có, cho một quyết định hợp lệ |
-| `quarantineId` | Định danh record lưu trữ một dead-letter/error instance | Không đổi |
-| `traceId` | Tracing một luồng quan sát | Có thể tạo span/trace mới, phải giữ liên kết |
+| `eventId` | Business command/event identity used for idempotency | **No** when replaying the same event |
+| `publishAttemptId` | Publisher confirm correlation for one send to the broker | Yes |
+| `replayRequestId` | Audit trail of an operator's replay decision | Yes, per approved decision |
+| `quarantineId` | Record identifier for a stored dead-letter/error instance | Unchanged |
+| `traceId` | Distributed tracing correlation for an observation flow | May start a new span/trace; keep linkage |
 
-**Replay** đúng nghĩa là phát lại một business event chưa xử lý thành công. Nếu muốn **thay đổi nội dung command** (ví dụ sửa amount/orderId), thường cần một **command mới có ID mới**, phê duyệt nghiệp vụ và quan hệ `supersedesEventId`, không lén sửa body của event cũ rồi giữ `eventId`.
+A true **replay** re-emits an unprocessed business event. If you must **modify command content** (e.g., fix an amount or `orderId`), issue a **new command with a new ID**, business approval, and a `supersedesEventId` link rather than silently editing the old payload under the same `eventId`.
 
-### 8.2. Header tối thiểu
+### 8.2. Minimum Headers
 
 ```text
 messageId = eventId
@@ -486,15 +486,15 @@ contentEncoding = UTF-8
 deliveryMode = PERSISTENT
 x-app-schema-version = 1
 x-app-source = order-api
-x-app-replay-request-id = <chỉ có khi replay>
-x-app-replay-generation = <số lần replay đã phê duyệt>
+x-app-replay-request-id = <present only on replay>
+x-app-replay-generation = <approved replay count>
 ```
 
-Custom headers đều là dữ liệu không tin cậy từ publisher; không dùng `x-app-source` hoặc `x-app-replay-generation` để cấp quyền/giới hạn số lần một cách độc lập. **Quyền và replay quota phải nằm ở kho phê duyệt đáng tin**, còn header chỉ giúp correlation. Không sao chép tùy ý `x-death`/retry headers từ DLQ sang publish mới.
+Custom headers are untrusted data from publishers; never trust `x-app-source` or `x-app-replay-generation` alone for authorization or quota enforcement. **Permissions and replay quotas must live in a trusted approval store**, with headers serving correlation only. Never blindly copy `x-death`/retry headers from the DLQ onto a fresh publish.
 
-## 9. Cấu hình publisher gửi message có confirm/return
+## 9. Configuring a Confirm/Return-Aware Publisher
 
-Producer dùng JSON bytes đã kiểm soát. Ví dụ:
+The producer sends controlled JSON bytes. Example:
 
 ```java
 import com.fasterxml.jackson.core.JsonProcessingException;
@@ -538,20 +538,20 @@ public class OrderPublisher {
                 new Message(body, props),
                 correlation);
 
-        return correlation; // Future của broker confirm, chưa phải business ACK.
+        return correlation; // Broker confirm future, not business ACK.
     }
 }
 ```
 
-Đây là producer đơn giản để lab. Khi production gọi `publish` rồi mất kết nối, kết quả có thể **unknown** dù message đã đến broker. Muốn đảm bảo event không bị bỏ lỡ sau DB commit, dùng **transactional outbox của producer**, publisher confirms/returns và đối soát. Không đưa side effect publish trực tiếp vào một DB transaction rồi cho rằng RabbitMQ và DB commit nguyên tử.
+This is a simple lab producer. In production, losing connection right after calling `publish` leaves the outcome **unknown** even if the broker received the message. To avoid dropping events after a DB commit, use a **producer transactional outbox**, publisher confirms/returns, and reconciliation. Never place a direct publish side effect inside a DB transaction assuming RabbitMQ and the DB commit atomically.
 
-### 9.1. Xác minh sau publish
+### 9.1. Post-Publish Verification
 
 ```java
 CorrelationData correlation = publisher.publish(command);
 
-// Chỉ chờ trong test/job/worker có timeout hữu hạn,
-// tránh block HTTP request thread vô giới hạn.
+// Wait only in tests/jobs/workers with a bounded timeout;
+// avoid blocking HTTP request threads indefinitely.
 CorrelationData.Confirm confirm =
         correlation.getFuture().get(5, TimeUnit.SECONDS);
 
@@ -563,20 +563,20 @@ if (correlation.getReturned() != null) {
 }
 ```
 
-`TimeUnit` cần import từ `java.util.concurrent`. Mọi exception/timeout phải được phân loại và quản lý outstanding publish. `ACK + no return` không chứng minh consumer đã commit, chỉ là một **điều kiện tối thiểu** để coi publish tới topology hợp lệ theo thiết kế.
+`TimeUnit` comes from `java.util.concurrent`. All exceptions/timeouts must be classified and in-flight publishes bounded. `ACK + no return` does not prove the consumer committed; it is only a **minimum precondition** to consider the publish accepted by the intended topology.
 
-## 10. Lớp nghiệp vụ: idempotency và transaction
+## 10. Business Layer: Idempotency and Transactions
 
-Một consumer có thể xử lý một delivery nhiều lần vì:
+A consumer can receive and process a delivery more than once because:
 
-- Producer timeout rồi gửi lại.
-- Broker redeliver khi channel/consumer chết trước ACK.
-- Operator replay cùng event.
-- Một delivery retry sau timeout không biết side effect đã xảy ra chưa.
+- Producer timed out and resent.
+- Broker redelivered when the channel/consumer died before ACK.
+- An operator replayed the same event.
+- A retry ran after a timeout with unknown side-effect state.
 
-Do đó transaction phải kiểm tra **đã xử lý command ID chưa** trước khi tạo side effect.
+Therefore the transaction must check **whether the command ID was already processed** before applying side effects.
 
-### 10.1. Schema PostgreSQL tối giản
+### 10.1. Minimal PostgreSQL Schema
 
 ```sql
 CREATE TABLE processed_order_commands (
@@ -594,7 +594,7 @@ CREATE TABLE order_projection (
 );
 ```
 
-### 10.2. Transaction đúng
+### 10.2. Proper Transaction
 
 ```java
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -611,7 +611,7 @@ public class OrderCommandService {
 
     @Transactional
     public boolean applyOnceAndCommit(OrderCommand cmd) {
-        // Với PostgreSQL; unique eventId chống double side effect.
+        // PostgreSQL: unique eventId prevents double side effects.
         int inserted = jdbc.update("""
             INSERT INTO processed_order_commands(
                 event_id, order_id, action)
@@ -621,10 +621,10 @@ public class OrderCommandService {
             cmd.eventId(), cmd.orderId(), cmd.action());
 
         if (inserted == 0) {
-            return false; // Duplicate đã commit trong lần xử lý trước.
+            return false; // Duplicate already committed in an earlier run.
         }
 
-        // Demo projection: production cần kiểm tra state/version/authorization.
+        // Demo projection: production needs state/version/authorization checks.
         jdbc.update("""
             INSERT INTO order_projection(
                 order_id, last_action, last_event_id)
@@ -642,11 +642,11 @@ public class OrderCommandService {
 }
 ```
 
-Khi method được gọi qua Spring transaction proxy, việc insert vào inbox và cập nhật projection thuộc **cùng database transaction**. Nếu cập nhật projection lỗi, insert `processed_order_commands` phải rollback, không được giữ trạng thái “đã xử lý” giả.
+When invoked through the Spring transaction proxy, the inbox insert and projection update share **the same database transaction**. If updating the projection fails, inserting into `processed_order_commands` rolls back rather than leaving a false "processed" marker.
 
-**Chưa hoàn chỉnh cho production:** đây là projection đơn giản, có thể bị đảo thứ tự nếu nhiều event cùng order được xử lý song song. Muốn per-order ordering cần aggregate version, checkpoint/optimistic locking hoặc shard queue. Nếu nghiệp vụ gửi email/payment HTTP sau DB commit, phải dùng **outbox/side-effect idempotency** riêng; DB transaction không bao trùm HTTP call.
+**Not yet production-complete:** this simple projection can reorder updates if multiple events for the same order run concurrently. Per-order ordering requires aggregate versions, checkpoints/optimistic locking, or sharded queues. If business logic triggers emails/payment HTTP calls after DB commit, use a separate **outbox/side-effect idempotency** pattern; a DB transaction does not cover HTTP calls.
 
-### 10.3. Thử nghiệm crash window
+### 10.3. Testing the Crash Window
 
 ```mermaid
 sequenceDiagram
@@ -664,11 +664,11 @@ sequenceDiagram
     C-->>Q: ACK
 ```
 
-**Đây là at-least-once delivery + idempotent processing**, không phải exactly-once delivery của broker. Message có thể được giao nhiều lần nhưng side effect trong phạm vi transaction trên được áp dụng tối đa một lần theo event ID.
+**This is at-least-once delivery + idempotent processing**, not broker-guaranteed exactly-once delivery. Messages may be delivered multiple times, while transactional side effects apply at most once per event ID.
 
-## 11. Phân loại lỗi: cái gì được retry?
+## 11. Failure Classification: What Should Be Retried?
 
-Định nghĩa hai nhóm exception do ứng dụng kiểm soát:
+Define two application-controlled exception hierarchies:
 
 ```java
 public class TransientOrderException extends RuntimeException {
@@ -684,24 +684,24 @@ public class PermanentOrderException extends RuntimeException {
 }
 ```
 
-| Ví dụ | Loại | Retry trong bài? | Giải thích |
+| Example | Class | Retried in Lab? | Explanation |
 |---|---|---|---|
-| DB deadlock/lock timeout được phân loại | Transient | Có, tối đa 4 attempts | Có thể hồi phục sau backoff |
-| API đối tác 503 ngắn hạn | Transient | Có, nếu operation idempotent | Không retry mù khi outcome remote unknown |
-| JSON malformed | Permanent | Không | Body cũ không tự trở thành JSON đúng |
-| Thiếu eventId/schema sai | Permanent | Không | Contract không đạt |
-| Action không được hỗ trợ | Permanent | Không | Nghiệp vụ không thể tự sửa bằng retry |
-| Tenant không được phép | Permanent/security | Không | Không retry cấp quyền |
-| Database password sai | Configuration/incident | Thường không retry nhanh | Cần sửa cấu hình và cảnh báo |
-| Remote payment timeout sau side effect | Unknown | Không retry trước khi đối soát | Có thể đã trừ tiền |
-| Duplicate đã xử lý | Success-idempotent | Không | ACK an toàn, không side effect |
-| Programming bug NPE | Unexpected | Không giả định transient | Alert, quarantine/debug |
+| Classified DB deadlock/lock timeout | Transient | Yes, max 4 attempts | Can recover after backoff |
+| Brief partner API 503 | Transient | Yes, if operation is idempotent | Never blindly retry when remote outcome is unknown |
+| Malformed JSON | Permanent | No | Broken bytes will not turn into valid JSON |
+| Missing `eventId` / bad schema | Permanent | No | Contract violation |
+| Unsupported action | Permanent | No | Retries cannot fix unsupported business semantics |
+| Unauthorized tenant | Permanent/security | No | Never retry permission denials |
+| Wrong DB password | Configuration/incident | Usually not fast-retried | Fix configuration and alert |
+| Remote payment timeout after side effect | Unknown | Do not retry before reconciling | Payment may already have been charged |
+| Already-processed duplicate | Success-idempotent | No | Safe to ACK with no side effect |
+| Programming bug NPE | Unexpected | Never assume transient | Alert, quarantine/debug |
 
-Một lỗi `DataAccessException` không nên được coi là transient trong mọi trường hợp. Phải phân loại theo **exception cụ thể/driver và ý nghĩa nghiệp vụ**. Với lỗi từ remote API, ngoài status code phải hiểu operation có idempotent hay không.
+Never treat every `DataAccessException` as transient in all cases. Classify by **specific exception/driver cause and business semantics**. For remote API errors, besides status codes, verify whether the operation is idempotent.
 
-## 12. RetryTemplate: giới hạn nỗ lực và backoff
+## 12. RetryTemplate: Bounding Attempts and Backoff
 
-### 12.1. Cấu hình riêng để policy dễ kiểm thử
+### 12.1. Isolated Configuration for Testable Policy
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -722,19 +722,19 @@ public class OrderRetryConfig {
 }
 ```
 
-Ý nghĩa trong Spring Retry 2.x:
+Semantics in Spring Retry 2.x:
 
-- `maxAttempts(4)`: 1 lượt đầu + tối đa 3 retry.
-- `exponentialBackoff(200, 2.0, 2_000)`: khoảng chờ bắt đầu 200 ms, nhân hệ số 2, cap 2 giây.
-- `retryOn(TransientOrderException.class)`: **chỉ** loại được phân loại transient mới nên được retry theo policy này.
-- Đây là retry **trong một listener invocation**, không giữ durable attempt count qua restart.
-- Backoff trong thread tiêu thụ consumer capacity. Nếu cần delay dài, xem retry queue/outbox, không giữ thread ngủ hàng phút.
+- `maxAttempts(4)`: 1 initial try + up to 3 retries.
+- `exponentialBackoff(200, 2.0, 2_000)`: initial wait 200 ms, multiplier 2, capped at 2 seconds.
+- `retryOn(TransientOrderException.class)`: **only** failures classified as transient are retried under this policy.
+- Retries run **within a single listener invocation**, without persisting attempt counts across restarts.
+- Backoff sleeps on the consumer thread, consuming capacity. For long delays, use retry queues/outboxes instead of sleeping threads for minutes.
 
-**Điểm kiểm tra trên dự án thật:** builder API và tên method cần phù hợp với Spring Retry version được BOM quản lý. Một số ứng dụng cũ cấu hình `SimpleRetryPolicy`/`ExponentialBackOffPolicy` thay vì builder; mục tiêu semantics vẫn là giới hạn attempt và retry đúng exception class.
+**Production check:** builder APIs and method names must match the Spring Retry version managed by your BOM. Older apps may configure `SimpleRetryPolicy`/`ExponentialBackOffPolicy` instead of the builder; the semantics remain bounding attempts and retrying only matching exception classes.
 
-### 12.2. Đo số lần thử
+### 12.2. Tracking Attempt Count
 
-`RetryTemplate.execute` truyền `RetryContext` với `getRetryCount()`, thường bắt đầu từ 0 cho invocation đầu tiên. Ví dụ trong listener:
+`RetryTemplate.execute` passes a `RetryContext` with `getRetryCount()`, typically starting at 0 for the first invocation. Example inside the listener:
 
 ```java
 retryTemplate.execute(context -> {
@@ -745,11 +745,11 @@ retryTemplate.execute(context -> {
 });
 ```
 
-Đừng tự tăng custom header `x-retry-count` **chỉ trong RAM** rồi tuyên bố đã có retry count bền vững. Nếu consumer chết và broker redeliver, RetryContext mới được tạo. Lưu `retryCount` vào metrics với label nhóm lỗi nhưng không gắn `eventId` làm metric label.
+Never increment a custom `x-retry-count` header **only in RAM** and assume you have a durable retry count. If the consumer dies and the broker redelivers, a new `RetryContext` starts. Export `retryCount` in metrics tagged by error class, never attaching `eventId` as a metric label.
 
-## 13. Listener: validate → bounded retry → ACK hoặc DLQ
+## 13. Listener: Validate → Bounded Retry → ACK or DLQ
 
-### 13.1. Listener factory
+### 13.1. Listener Factory
 
 ```java
 import org.springframework.amqp.core.AcknowledgeMode;
@@ -774,16 +774,16 @@ public class OrderListenerConfig {
         factory.setMaxConcurrentConsumers(2);
         factory.setPrefetchCount(10);
 
-        // Sau lỗi không được xử lý, không requeue vô hạn.
+        // On unhandled failure, do not requeue infinitely.
         factory.setDefaultRequeueRejected(false);
         return factory;
     }
 }
 ```
 
-**Spring `AcknowledgeMode.AUTO` không phải RabbitMQ auto-ack.** Container gửi ACK sau khi listener hoàn thành bình thường; khi callback ném lỗi, nó dùng error policy để reject/nack. `defaultRequeueRejected(false)` khiến exception chưa được xử lý đi tới reject không requeue, nên **phải có DLX hoạt động** và monitoring rõ. Không dùng setting này để che lỗi mà không xem DLQ.
+**Spring `AcknowledgeMode.AUTO` is not RabbitMQ auto-ack.** The container sends ACK after the listener finishes normally; when the callback throws, it rejects/nacks per error policy. `defaultRequeueRejected(false)` maps unhandled exceptions to reject without requeue, so **a working DLX and monitoring are mandatory**. Never use this setting to hide failures without inspecting the DLQ.
 
-### 13.2. Listener nhận raw Message để kiểm tra trước Jackson
+### 13.2. Listener Receiving Raw Message to Validate Before Jackson
 
 ```java
 import com.fasterxml.jackson.core.JsonProcessingException;
@@ -832,14 +832,14 @@ public class OrderCommandListener {
                 return null;
             });
         } catch (TransientOrderException exhausted) {
-            // Sau tối đa 4 attempts trong lượt delivery này.
+            // After up to 4 attempts in this delivery.
             throw new AmqpRejectAndDontRequeueException(
                     "RETRY_EXHAUSTED", exhausted);
         } catch (PermanentOrderException permanent) {
             throw new AmqpRejectAndDontRequeueException(
                     "BUSINESS_PERMANENT", permanent);
         }
-        // Return bình thường -> container ACK sau khi service commit.
+        // Normal return -> container ACKs after service commit.
     }
 
     private OrderCommand parseAndValidate(Message raw) {
@@ -879,21 +879,21 @@ public class OrderCommandListener {
 }
 ```
 
-Các điểm phải hiểu:
+Key takeaways:
 
-- **Validation nằm ngoài retry block**: body/schema sai bị loại ngay, không chạy bốn attempts.
-- `RetryTemplate` chỉ retry `TransientOrderException`. `OrderProcessingPort` ở mục 13.4 chuyển lỗi DB transient thành class này **sau khi transaction service rollback**; không “retry mọi RuntimeException”.
-- Sau exhausted, `AmqpRejectAndDontRequeueException` khiến container reject không requeue, broker dead-letter nếu queue + DLX/binding đúng.
-- Khi `applyOnceAndCommit` trả bình thường, Spring container AUTO ACK. Nếu event duplicate thì service trả không có side effect và listener vẫn ACK.
-- `raw Message` giúp kiểm tra body bytes trước khi gọi Jackson, nhưng body/header đã được RabbitMQ client nhận vào JVM; muốn bảo vệ khỏi payload khổng lồ từ sớm cần giới hạn broker/ingress.
-- Code không phân loại lỗi `schemaVersion` null ngoài Bean Validation; `@NotNull` làm đảm bảo không unbox null trước khi so sánh.
-- `PermanentOrderException` là lỗi nghiệp vụ **sau parse**. Trong trường hợp này retry policy không retry, và listener map nó sang reject không requeue.
+- **Validation sits outside the retry block**: malformed bodies/schemas are rejected immediately without wasting four attempts.
+- `RetryTemplate` retries only `TransientOrderException`. `OrderProcessingPort` in Section 13.4 translates transient DB exceptions into that type **after the service transaction rolls back**; never "retry every `RuntimeException`".
+- After exhaustion, `AmqpRejectAndDontRequeueException` triggers reject without requeue, and the broker dead-letters when queue + DLX/binding are right.
+- When `applyOnceAndCommit` returns normally, the Spring container sends AUTO ACK. On duplicate events, the service skips side effects and the listener still ACKs.
+- `raw Message` allows inspecting body bytes before Jackson runs, though the RabbitMQ client has already buffered the message into the JVM; enforce oversized-payload limits earlier at broker/ingress boundaries too.
+- `@NotNull` on `schemaVersion` ensures Bean Validation catches nulls before unboxing during comparison.
+- `PermanentOrderException` represents a **post-parse** business error. The retry policy skips retrying it, and the listener maps it to reject without requeue.
 
-**Chú ý:** code snippet ở trên là phần lõi cho lab. Ở production cần parser constraints (JSON depth, string length), UTF-8 strict decode nếu contract yêu cầu, header allowlist, kiểm soát authorization/tenant và audit. Không log nguyên body chứa dữ liệu nhạy cảm vào exception.
+**Note:** the snippet above is the lab core. Production needs parser constraints (JSON depth, string length), strict UTF-8 decoding if required by contract, header allowlists, tenant/authorization checks, and auditing. Never dump raw bodies containing sensitive data into exception messages.
 
-### 13.3. Xử lý lỗi DB tạm thời sau transaction
+### 13.3. Handling Transient DB Failures After Transaction Rollback
 
-Ví dụ một adapter phân loại một số exception của Spring DataAccess:
+Example adapter classifying Spring DataAccess exceptions:
 
 ```java
 import org.springframework.dao.TransientDataAccessException;
@@ -908,13 +908,13 @@ public void applyClassified(OrderCommand command) {
 }
 ```
 
-**Đặt đúng ranh giới transaction:** nếu method bọc có `@Transactional` và exception đã khiến transaction rollback-only, retry **trong cùng transaction** sẽ không làm transaction mới có hiệu lực. Trong bài, `OrderCommandService.applyOnceAndCommit` là một method `@Transactional` được gọi qua Spring proxy ở mỗi attempt; exception thoát khỏi proxy thì transaction được rollback trước lần gọi kế tiếp.
+**Place the transaction boundary carefully:** if the enclosing method has `@Transactional` and an exception marks the transaction rollback-only, retrying **within the same transaction** cannot start a clean transaction. Here, `OrderCommandService.applyOnceAndCommit` is a `@Transactional` method invoked through the Spring proxy on every attempt; when an exception exits the proxy, that transaction rolls back before the next retry attempt starts.
 
-Đoạn `applyClassified` ở trên chỉ minh họa **vị trí chuyển exception**, không cần dùng song song với `OrderProcessingPort` ở mục kế tiếp. Listener mục 13.2 đã gọi `processingPort.apply(command)`, nên cần triển khai bean `OrderProcessingPort` như mục 13.4. **Không được mặc định** `TransientDataAccessException` tự được retry khi template chỉ `retryOn(TransientOrderException.class)`; nếu không map, lỗi sẽ đi thẳng theo fallback của container.
+The `applyClassified` snippet above only illustrates **where to translate exceptions**—do not keep both it and `OrderProcessingPort` from the next section. Section 13.2's listener already calls `processingPort.apply(command)`, so implement `OrderProcessingPort` per Section 13.4. **Never assume** `TransientDataAccessException` is retried automatically when the template only configures `retryOn(TransientOrderException.class)`; without mapping it, errors fall straight through to container error handling.
 
-### 13.4. Triển khai OrderProcessingPort để retry DB transient
+### 13.4. Implementing OrderProcessingPort to Retry Transient DB Errors
 
-Tách một `OrderProcessingPort` làm nơi phân loại lỗi và inject vào listener thay cho service trực tiếp:
+Isolate exception classification inside `OrderProcessingPort` and inject it into the listener instead of the service directly:
 
 ```java
 import org.springframework.dao.TransientDataAccessException;
@@ -939,48 +939,48 @@ public class OrderProcessingPort {
 }
 ```
 
-`OrderCommandListener` ở mục 13.2 đã inject `OrderProcessingPort` và gọi `processingPort.apply(command)` trong retry callback. Vì vậy, khi ghép các file Java cho lab, triển khai bean này **trước khi chạy listener**; nó hoàn tất chuỗi `@RabbitListener → RetryTemplate → OrderProcessingPort → @Transactional OrderCommandService`. Phân loại phải được đặt ở nơi transaction proxy đã thoát exception.
+`OrderCommandListener` in Section 13.2 injects `OrderProcessingPort` and calls `processingPort.apply(command)` inside the retry callback. Implement this bean **before running the listener** when assembling lab files; it completes the chain `@RabbitListener → RetryTemplate → OrderProcessingPort → @Transactional OrderCommandService`. Classification must sit outside the transaction proxy boundary.
 
-## 14. Hành vi cụ thể cho từng loại message
+## 14. Concrete Behavior for Each Message Type
 
-| Test input | Số lần attempt theo logic lab | Listener result | RabbitMQ outcome kỳ vọng |
+| Test Input | Attempts per Lab Logic | Listener Outcome | Expected RabbitMQ Outcome |
 |---|---:|---|---|
-| Hợp lệ, DB thành công | 1 | Return bình thường | ACK |
-| Hợp lệ, trùng `eventId` | 1 | No-op transaction | ACK |
-| JSON sai | 0 business attempt | Throw reject không requeue | DLQ |
-| Schema version = 2 | 0 business attempt | Throw reject không requeue | DLQ |
-| DB transient 2 lần rồi thành công | 3 | Return bình thường | ACK |
-| DB transient liên tục | 4 | Throw `RETRY_EXHAUSTED` | DLQ |
-| Business permanent | 1 | Throw reject không requeue | DLQ |
-| App crash giữa retry | Không cố định toàn cục | Channel đóng, delivery redeliver | Có thể nhận lại, tăng physical attempts |
-| DB commit rồi crash trước ACK | Tối thiểu một attempt mới | Duplicate no-op | ACK sau redelivery |
+| Valid, DB succeeds | 1 | Normal return | ACK |
+| Valid, duplicate `eventId` | 1 | No-op transaction | ACK |
+| Malformed JSON | 0 business attempts | Reject without requeue | DLQ |
+| Schema version = 2 | 0 business attempts | Reject without requeue | DLQ |
+| Transient DB error twice then success | 3 | Normal return | ACK |
+| Persistent transient DB error | 4 | Throws `RETRY_EXHAUSTED` | DLQ |
+| Permanent business error | 1 | Reject without requeue | DLQ |
+| App crash mid-retry | Not globally bounded | Channel closes, broker redelivers | May redeliver, increasing physical attempts |
+| DB commit then crash before ACK | At least one new attempt | Duplicate no-op | ACK after redelivery |
 
-**Test phải phân biệt số lần business method được gọi và số delivery từ broker.** Một message có thể được broker giao một lần nhưng code thử DB ba lần. Ngược lại, broker có thể redeliver nhiều lần dù mỗi delivery chỉ có một attempt.
+**Tests must separate business method invocation counts from broker delivery counts.** One broker delivery can invoke DB logic three times; conversely, the broker can redeliver multiple times even with one attempt per delivery.
 
-## 15. Quan sát DLQ và metadata lỗi
+## 15. Inspecting the DLQ and Failure Metadata
 
-Sau khi một message bị dead-letter:
+After a message is dead-lettered:
 
-- Source queue có thể giảm `ready/unacked`.
-- DLQ tăng `ready` nếu nó tồn tại và broker route thành công.
-- RabbitMQ có thể gắn `x-death` hoặc metadata dead-letter tương ứng với lý do và nguồn gốc.
-- Message body **vẫn là dữ liệu gốc**, có thể chứa PII/token hoặc payload độc hại.
+- The source queue's `ready/unacked` drops.
+- The DLQ's `ready` rises if it exists and routing succeeded.
+- RabbitMQ may attach `x-death` or matching dead-letter metadata describing reason and origin.
+- The message body **is still the original payload**, potentially containing PII/tokens or malicious input.
 
-`x-death` không phải là audit log đủ mạnh cho nghiệp vụ; nó phản ánh lịch sử dead-letter theo cấu trúc và phiên bản broker, có thể gộp các sự kiện theo queue/reason. Đừng biến `x-death.count` thành business event ID hay đơn vị “đã retry chính xác N lần trong mọi tình huống”.
+`x-death` is not a full business audit log; it reflects broker-specific dead-letter history and may collapse entries by queue/reason. Never treat `x-death.count` as a business event ID or a universal guarantee of "retried exactly N times".
 
-### 15.1. DLQ không phải kho lưu trữ đã được kiểm duyệt
+### 15.1. A DLQ Is Not an Audited Archive Store
 
-Một queue tên `.dlq` chỉ là một queue RabbitMQ bình thường:
+A queue named `.dlq` is still an ordinary RabbitMQ queue:
 
-- Có thể bị purge/delete theo thao tác quản trị.
-- Có thể tăng không giới hạn nếu không có chính sách dung lượng.
-- Có thể giữ raw payload nhạy cảm, cần ACL/retention/encryption.
-- Có thể không route được nếu DLX/binding sai.
-- Nếu có consumer tự động, message có thể bị ACK mất khỏi DLQ.
+- It can be purged or deleted by admin actions.
+- It can grow unbounded without capacity/retention limits.
+- It can hold sensitive raw payloads needing ACLs, retention limits, and encryption.
+- It can miss messages if the DLX/binding is wrong.
+- If an automated consumer attaches, messages can be ACKed out of the DLQ and lost.
 
-Với sự cố quan trọng, phải theo dõi DLQ size, oldest message age khi có metric thích hợp, retry exhaustion, storage pressure, và **tách quyền đọc/consume DLQ** khỏi consumer chính.
+For critical flows, monitor DLQ depth, oldest message age (where supported), retry exhaustion, and storage pressure, and **separate DLQ consume permissions** from primary consumers.
 
-### 15.2. Không tự bật consumer replay DLQ
+### 15.2. Never Enable an Auto-Replay DLQ Consumer
 
 Anti-pattern:
 
@@ -994,42 +994,41 @@ public void autoReplay(Message deadMessage) {
 }
 ```
 
-Nếu lỗi gốc chưa sửa, message quay ngay về source queue, tiếp tục fail, rồi lại vào DLQ; có thể tạo **vòng lặp nóng**. Đoạn này còn có nguy cơ mất message nếu DLQ consumer ACK nhưng publish mới chưa được broker confirm. Và việc copy nguyên `x-death`/header từ dead-letter không phải chính sách metadata sạch.
+If the underlying fault is unfixed, the message goes straight back to the source queue, fails again, and re-enters the DLQ—creating a **hot loop**. It also risks losing messages if the DLQ consumer ACKs before the new publish is confirmed by the broker. And copying raw `x-death`/headers from a dead-lettered message is poor metadata hygiene.
 
-**Không dùng code này cho production.** Phần tiếp theo xây một đường replay có phê duyệt và outbox.
+**Never use this pattern in production.** The next sections build an approval-gated replay path backed by an outbox.
 
-## 16. Tại sao phát lại trực tiếp từ DLQ là nguy hiểm?
+## 16. Why Replaying Directly from the DLQ Is Dangerous
 
-RabbitMQ queue không có chức năng **random access theo event ID** giống một database có index. Một lệnh “replay eventId=evt-2026-0001” không tự tìm đúng message giữa hàng nghìn message trong DLQ. Nếu dùng `basicGet` theo thứ tự, ứng dụng nhận message kế tiếp trong queue, chưa chắc là message operator phê duyệt.
+A RabbitMQ queue does not support **random access by event ID** like an indexed database. A command saying "replay `eventId=evt-2026-0001`" cannot seek to that message among thousands in the DLQ. Using `basicGet` sequentially pulls the next queued message, which may not be the one an operator approved.
 
-Ngoài ra, một replay direct điển hình:
+Furthermore, a naive direct replay:
 
 ```text
 basicGet(DLQ, autoAck=true)
-  -> message bị xác nhận ngay khỏi DLQ
-  -> publish lại
-  -> network error
-  -> không còn bản gốc trong DLQ
+  -> immediately acknowledged out of DLQ
+  -> republish fails on network error
+  -> original copy is gone from DLQ
 ```
 
-Điều này không an toàn. Thậm chí với manual ACK:
+is unsafe. Even with manual ACK:
 
 ```text
 basicGet(DLQ, autoAck=false)
-  -> publish source
+  -> publish to source
   -> broker confirm ACK
   -> crash before DLQ ACK
 ```
 
-Sau crash, original DLQ delivery có thể quay lại; cả source publish và DLQ message cùng tồn tại, sinh **duplicate**. Đây là một khoảng lỗi không thể loại bỏ chỉ bằng đổi thứ tự hai thao tác của **hai resource độc lập**.
+After the crash, the original DLQ delivery returns; both the source publish and the DLQ copy exist, causing a **duplicate**. That failure window cannot be eliminated merely by reordering two calls across **two independent resources**.
 
-**Giải pháp trong bài:** không trực tiếp chọn rồi replay ngẫu nhiên trên queue. Ta **lưu DLQ vào quarantine database có khóa tra cứu**, tách quyết định của operator khỏi việc phát message, và dùng **durable replay outbox**. Tính đúng đắn cuối cùng dựa trên idempotency.
+**This lesson's solution:** never pick and replay ad hoc directly off the queue. Instead, **archive DLQ messages into an indexed quarantine database**, decouple operator approval from publishing, and drive publishing through a **durable replay outbox**. End-to-end correctness relies on consumer idempotency.
 
-## 17. Thiết kế Quarantine Store
+## 17. Designing the Quarantine Store
 
-Quarantine Store lưu **raw body** và metadata tối thiểu; không ép body phải là JSON hợp lệ vì DLQ có thể chứa message bị lỗi parse.
+The Quarantine Store persists the **raw body** and minimal metadata; do not require the body to be valid JSON because the DLQ can contain unparseable payloads.
 
-Một schema tối giản:
+Minimal schema:
 
 ```sql
 CREATE TABLE quarantine_messages (
@@ -1059,27 +1058,27 @@ CREATE INDEX idx_quarantine_status_created
     ON quarantine_messages(status, first_seen_at);
 ```
 
-Quarantine body có thể chứa dữ liệu không tin cậy/nhạy cảm. Trong production phải bổ sung:
+Quarantined bodies may contain untrusted or sensitive data. Production must add:
 
-- Encryption-at-rest, giới hạn kích thước, access control theo vai trò, audit đọc payload.
-- Retention, backup, purge theo chính sách dữ liệu cá nhân.
-- Tách raw payload khỏi UI list; operator chỉ thấy **metadata sanitize** cho tới khi được cấp quyền xem chi tiết.
-- Nếu data không đạt contract an toàn để lưu vào DB, chuyển sang encrypted object storage với pointer, checksum và access policy.
-- Không cho người dùng tải raw payload rồi thực thi script/link từ nội dung đó.
+- Encryption-at-rest, size limits, role-based access control, and payload-read audit logs.
+- Retention, backup, and purge policies compliant with privacy rules.
+- Separation of raw payloads from list views; operators see **sanitized metadata** unless authorized to view details.
+- Encrypted object storage with a pointer, checksum, and access policy if payloads are unsafe or too large for the DB.
+- Never allow downloading raw payloads in a way that executes scripts/links from untrusted content.
 
-### 17.1. Idempotency ở bước archive
+### 17.1. Idempotency in the Archive Step
 
-Nếu archive thành công nhưng consumer crash trước ACK của DLQ, broker có thể giao lại cùng DLQ message. Quarantine archive cần **dedup theo identity bền vững của lần dead-letter** hoặc dùng một khóa ổn định do hệ thống ingress tạo ra.
+If archiving commits yet the worker crashes before ACKing the DLQ, the broker redelivers the same DLQ message. Quarantine archiving must **deduplicate on a durable dead-letter identity** or a stable ID stamped at ingress.
 
-Đối với hệ thống của bài, producer yêu cầu **`messageId/eventId` bắt buộc**. Nhưng một message lỗi có thể thiếu ID. Vì vậy **không dùng chỉ mỗi eventId làm khóa chính cho toàn bộ DLQ**, và không tự coi SHA-256 của body là unique business identity: hai message độc lập có body giống nhau vẫn có thể là hai sự kiện riêng.
+In our system, producers require **`messageId/eventId`**, yet broken messages can lack an ID. Therefore **do not make `eventId` alone the primary key for the whole DLQ**, and do not treat a SHA-256 of the body as a unique business identity: two separate events can share identical bodies.
 
-Một giải pháp production là gắn một **ingressDeliveryId** duy nhất ở ranh giới được kiểm soát trước khi publish; lưu lại trong message và quarantine. Với message legacy không có ID, cần policy riêng để tránh tự động gộp các sự kiện có payload trùng. Ở lab có thể kiểm tra `messageId` hợp lệ và đánh dấu `IDENTITY_MISSING` cần review thủ công thay vì tuyên bố dedup an toàn.
+A production solution stamps a unique **`ingressDeliveryId`** at a controlled ingress boundary before publishing, preserving it in messages and quarantine. For legacy messages without IDs, define a policy rather than collapsing identical-body events automatically. In the lab, check for a valid `messageId` and flag `IDENTITY_MISSING` for manual review instead of claiming safe deduplication.
 
-## 18. Quarantine Pull Job: không xóa DLQ trước khi lưu thành công
+## 18. Quarantine Pull Job: Never Remove from DLQ Before Commit
 
-Ta dùng **maintenance job được operator kích hoạt**, không chạy vô hạn trên mọi DLQ message. Mỗi invocation lấy tối đa **một** message, lưu vào DB, ACK delivery ở DLQ **sau khi transaction commit**.
+We use an **operator-triggered maintenance job**, not an unbounded loop draining every DLQ message. Each run pulls at most **one** message, saves it to the DB, and ACKs the DLQ delivery **after the transaction commits**.
 
-### 18.1. Mẫu RabbitTemplate.execute + basicGet(false)
+### 18.1. `RabbitTemplate.execute` + `basicGet(false)` Pattern
 
 ```java
 import com.rabbitmq.client.GetResponse;
@@ -1100,7 +1099,7 @@ public class QuarantinePullJob {
 
     public boolean pullOne() {
         Boolean success = rabbitTemplate.execute(channel -> {
-            // autoAck=false: broker giữ delivery unacked.
+            // autoAck=false: broker keeps delivery unacked.
             GetResponse delivery =
                     channel.basicGet(OrderTopology.DLQ, false);
 
@@ -1111,19 +1110,19 @@ public class QuarantinePullJob {
             long tag = delivery.getEnvelope().getDeliveryTag();
 
             try {
-                // Service ở bean riêng; @Transactional commit
-                // trước khi return.
+                // Service on another bean; @Transactional commits
+                // before returning.
                 archive.storeCommitted(
                         delivery.getBody(),
                         delivery.getProps(),
                         delivery.getEnvelope());
 
-                // Chỉ ACK DLQ sau durable archive.
+                // ACK DLQ only after durable archive commits.
                 channel.basicAck(tag, false);
                 return true;
             } catch (RuntimeException ex) {
-                // Trả lại DLQ, rồi job kết thúc và báo operator.
-                // Không gọi pullOne() trong vòng lặp nóng khi DB lỗi.
+                // Return to DLQ, then stop job and alert operator.
+                // Never tight-loop pullOne() when DB is failing.
                 channel.basicNack(tag, false, true);
                 throw ex;
             }
@@ -1134,11 +1133,11 @@ public class QuarantinePullJob {
 }
 ```
 
-**Điều kiện để mẫu an toàn hơn auto-ACK:** `QuarantineArchiveService.storeCommitted` là Spring bean **khác**, dùng `@Transactional` qua proxy và chỉ return khi DB transaction đã commit. Nếu ACK gặp IOException hoặc process crash sau commit, DLQ message có thể redeliver; archive phải có cơ chế dedup/đối soát. Dùng `RabbitTemplate.execute` trong job giúp lấy message và ACK trên **cùng channel**; không lấy deliveryTag rồi ACK trên một channel khác.
+**Why this is safer than auto-ACK:** `QuarantineArchiveService.storeCommitted` lives on a **separate Spring bean**, executes `@Transactional` via proxy, and returns only after DB commit. If ACK throws `IOException` or the process crashes after commit, the DLQ message redelivers, so the archive must deduplicate/reconcile cleanly. Using `RabbitTemplate.execute` keeps `basicGet` and `basicAck` on the **same channel**; never take a `deliveryTag` on one channel and ACK it on another.
 
-Đây là **mẫu lab**, không phải một công cụ quản trị production hoàn chỉnh. Việc truy xuất `basicGet` khỏi DLQ trong production phải được phê duyệt, rate-limit, có observability, và không chạy đồng thời nhiều maintenance jobs không có ownership/locking. Khi `basicNack(requeue=true)`, việc gọi job lặp lại ngay sẽ tạo hot loop nếu archive database vẫn lỗi; job cần **dừng và cảnh báo**.
+This is a **lab pattern**, not a complete production admin tool. Pulling via `basicGet` from a DLQ in production requires authorization, rate limiting, observability, and locking/ownership so multiple maintenance jobs do not collide. When `basicNack(requeue=true)` runs, calling the job in a tight loop while the archive DB is down causes a hot loop; the job must **stop and alert**.
 
-### 18.2. Interface và transaction archive
+### 18.2. Archive Interface and Transaction
 
 ```java
 import com.rabbitmq.client.AMQP;
@@ -1152,7 +1151,7 @@ public interface QuarantineArchiveService {
 }
 ```
 
-Một implementation cần thực hiện trong **transaction**:
+An implementation runs inside a **transaction**:
 
 ```java
 @Service
@@ -1172,64 +1171,64 @@ class JdbcQuarantineArchiveService
             AMQP.BasicProperties props,
             Envelope envelope) {
 
-        // 1. Giới hạn body và metadata, tính checksum.
-        // 2. Xác định archive identity theo policy tin cậy.
-        // 3. INSERT hoặc dedup theo khóa ổn định đã thiết kế.
-        // 4. Ghi eventId, original exchange/routing,
-        //    raw bytes và thông tin cần audit.
-        // 5. Return chỉ sau khi transactional proxy commit.
+        // 1. Validate body/metadata bounds and compute checksum.
+        // 2. Resolve archive identity per trusted policy.
+        // 3. INSERT or deduplicate on the designed stable key.
+        // 4. Persist eventId, original exchange/routing,
+        //    raw bytes, and audit metadata.
+        // 5. Return only after transactional proxy commits.
         repository.persistSafely(body, props, envelope);
     }
 }
 ```
 
-Đây là **mảnh kiến trúc Java**, cần import Spring annotations, khai báo `QuarantineRepository` và triển khai repository theo schema thực tế. Chưa thể copy/paste như một service hoàn chỉnh mà bỏ qua việc xác định **archive identity**, encryption, retention và SQL locking.
+This is a **Java architectural sketch**; you must add Spring imports, define `QuarantineRepository`, and implement it against your real schema. Do not copy-paste it as a complete service without defining **archive identity**, encryption, retention, and SQL locking.
 
-### 18.3. Archive khác với replay
+### 18.3. Archiving Is Not Replaying
 
-Thành công `pullOne()` chỉ nghĩa là **một DLQ delivery đã được lưu bền vững vào Quarantine Store rồi ACK**. Nó **không tạo replay**; status mặc định vẫn `NEEDS_REVIEW`. Đây là ranh giới quan trọng giúp ngăn những message chưa được điều tra tự quay về queue nguồn.
+`pullOne()` succeeding only means **one DLQ delivery was durably saved into the Quarantine Store and ACKed**. It **does not schedule a replay**; the default status stays `NEEDS_REVIEW`. This boundary keeps uninvestigated messages from bouncing back into the main queue.
 
-## 19. Operator approval: ai được phép quyết định replay?
+## 19. Operator Approval: Who Can Authorize a Replay?
 
-Một record `NEEDS_REVIEW` cần qua quy trình kiểm tra:
+A `NEEDS_REVIEW` record goes through review:
 
-1. Xác định lỗi gốc (schema, DB, quyền, bug, business invariant).
-2. Xác minh nguyên nhân đã được sửa hoặc có kế hoạch xử lý an toàn.
-3. Xác định event chưa được xử lý trong DB, hoặc nếu đã được xử lý thì replay chỉ tạo **idempotent no-op**.
-4. Xác minh raw payload còn đúng contract/version; không giải mã arbitrary type header hoặc Java serialized object.
-5. Xem ảnh hưởng tới tiền, đơn hàng, external API hoặc thứ tự event.
-6. Chọn destination từ **allowlist do ứng dụng sở hữu**, không từ một arbitrary header.
-7. Kiểm tra replay quota và cooldown; chuẩn bị rollback/runbook.
-8. Ghi operator identity, approval ticket, lý do và thời điểm.
-9. Đưa một replay request đã được phê duyệt vào outbox bằng DB transaction.
-10. Chỉ dispatcher mới được publish tới exchange xử lý.
+1. Identify the root cause (schema, DB, permissions, bug, business invariant).
+2. Confirm the root cause is fixed or a safe handling plan exists.
+3. Verify the event has not already committed in the DB—or if it has, confirm replay produces an **idempotent no-op**.
+4. Verify the raw payload still satisfies the contract/version; never deserialize arbitrary type headers or Java-serialized objects.
+5. Assess impact on money, orders, external APIs, and event ordering.
+6. Select the destination from an **application-owned allowlist**, never from an arbitrary message header.
+7. Check replay quotas and cooldowns; prepare a rollback/runbook.
+8. Record operator identity, approval ticket, reason, and timestamp.
+9. Insert an approved replay request into the outbox inside a DB transaction.
+10. Allow only the dispatcher to publish to the processing exchange.
 
-### 19.1. Ma trận quyết định
+### 19.1. Decision Matrix
 
-| Quarantine reason | Điều kiện trước replay | Kết quả |
+| Quarantine Reason | Precondition Before Replay | Outcome |
 |---|---|---|
-| DB outage, code không đổi | DB đã hồi phục, event chưa commit | Có thể replay |
-| JSON bị hỏng | Không thể tự sửa body cũ trong replay | Không replay nguyên bản; cần command mới qua business flow |
-| Schema version cũ | Có converter tương thích được test hoặc migration hợp lệ | Có thể replay nếu xác minh contract |
-| Unauthorized tenant | Không có bằng chứng cấp quyền mới | **Từ chối replay** |
-| Event đã được commit trước đó | Đã đối soát DB | Thường không cần replay; nếu replay để audit, bắt buộc idempotent |
-| External payment outcome unknown | Có kết quả tra cứu từ payment provider theo idempotency key | Chỉ replay khi an toàn |
-| Bug đã sửa bằng deployment mới | Có integration test chứng minh | Có thể replay theo batch nhỏ |
-| Event phụ thuộc event khác | Đã xét thứ tự và aggregate version | Chỉ replay theo thứ tự được duyệt |
+| DB outage, code unchanged | DB recovered, event not yet committed | Eligible for replay |
+| Corrupted JSON | Cannot silently fix old body during replay | Do not replay verbatim; issue a new command via business flow |
+| Older schema version | Tested compatible converter or valid migration exists | Eligible if contract verified |
+| Unauthorized tenant | No evidence of newly granted permission | **Deny replay** |
+| Event already committed previously | Verified against DB | Usually unnecessary; if replayed for audit, must be idempotent |
+| External payment outcome unknown | Reconciled with payment provider by idempotency key | Replay only once proven safe |
+| Bug fixed in new deployment | Proven by integration test | Eligible in small batches |
+| Event depends on another event | Ordering and aggregate version verified | Replay only in approved sequence |
 
-**Không cấp quyền replay qua `x-app-approved=true` trên message.** Ai có quyền publish một header như vậy có thể tự vượt kiểm soát. Approval phải ở database/identity provider tin cậy.
+**Never authorize replay via `x-app-approved=true` on a message.** Any publisher allowed to set headers could bypass controls. Approvals must reside in a trusted database/identity provider.
 
-### 19.2. Bảo vệ quyền
+### 19.2. Access Controls
 
-- Chỉ role `REPLAY_REVIEWER` có thể xem metadata và quyết định approve/reject.
-- Với nghiệp vụ nhạy cảm, yêu cầu **hai người phê duyệt** (four-eyes principle).
-- Role `REPLAY_DISPATCHER` chỉ được đọc outbox và publish tới exchange allowlist.
-- Worker chính chỉ cần consume queue chính, không có quyền browse DLQ/Quarantine Store.
-- Audit tất cả thao tác xem raw payload, phê duyệt, hủy, dispatch, retry dispatch và thay đổi quota.
+- Only `REPLAY_REVIEWER` can inspect metadata and approve/reject.
+- Sensitive operations require **two-person approval** (four-eyes principle).
+- `REPLAY_DISPATCHER` can only read the outbox and publish to allowlisted exchanges.
+- Primary workers only consume the main queue and lack permissions to browse DLQ/Quarantine Store.
+- Audit all raw-payload reads, approvals, cancellations, dispatches, dispatch retries, and quota changes.
 
-## 20. Replay Store và Outbox: hai bảng cần phân biệt
+## 20. Replay Store and Outbox: Two Tables to Keep Distinct
 
-Schema tham khảo:
+Reference schema:
 
 ```sql
 CREATE TABLE replay_requests (
@@ -1270,9 +1269,9 @@ CREATE INDEX idx_replay_outbox_pending
     ON replay_outbox(status, next_attempt_at);
 ```
 
-### 20.1. Vì sao phải tạo request và outbox trong cùng transaction?
+### 20.1. Why Create Request and Outbox in One Transaction?
 
-Một approval không nên chỉ đổi status rồi gọi RabbitTemplate ngay trong transaction:
+An approval must not simply flip a status and call `RabbitTemplate` mid-transaction:
 
 ```text
 BEGIN
@@ -1281,9 +1280,9 @@ RabbitTemplate.publish(...)
 COMMIT
 ```
 
-Nếu broker publish thành công nhưng transaction DB rollback, message được replay **không có approval được commit**. Nếu transaction commit rồi JVM crash trước publish, approval tồn tại nhưng message **chưa được gửi**.
+If the broker publish succeeds and the DB rolls back, an event replays **with no committed approval**. If the DB commits and the JVM crashes before publishing, an approval exists yet the message **was never sent**.
 
-Thiết kế an toàn hơn:
+Safer design:
 
 ```text
 BEGIN
@@ -1296,13 +1295,13 @@ COMMIT
 Independent dispatcher:
   read PENDING rows with lease
   publish message
-  wait for confirm + return outcome
+  await confirm + return outcome
   mark SENT (with audit)
 ```
 
-Điều này **không tạo atomicity giữa RabbitMQ và PostgreSQL**, nhưng đảm bảo có record bền vững để tiếp tục dispatch và phát hiện pending/unknown. Duplicate sau crash vẫn có thể xảy ra; consumer phải idempotent.
+This **does not create cross-system atomicity between RabbitMQ and PostgreSQL**, yet guarantees a durable record to resume dispatching and detect pending/unknown publishes. Duplicates after crashes can still occur; consumers must be idempotent.
 
-### 20.2. Pseudocode phê duyệt
+### 20.2. Approval Pseudocode
 
 ```java
 @Transactional
@@ -1341,33 +1340,33 @@ public UUID approveReplay(
 }
 ```
 
-Đây là **pseudocode theo Java**, không phải class biên dịch độc lập: `QuarantineRecord`, `repository`, `authorization` và `policy` là các abstraction người học cần triển khai. Với hệ thống 2-person approval, phải lưu và xác minh hai danh tính độc lập; không dùng cùng `operator` làm cả requester và approver.
+This is **Java-style pseudocode**, not a standalone compilable class: `QuarantineRecord`, `repository`, `authorization`, and `policy` are abstractions for learners to implement. In two-person approval systems, persist and verify two distinct identities; never allow the same `operator` as both requester and approver.
 
-**Quan trọng về race condition:** `nextGeneration` phải được bảo vệ bằng row lock/unique constraint, không lấy `MAX(generation)+1` ở hai transaction song song không khóa. Nếu hai request cạnh tranh, chỉ một request được phép tạo generation đó.
+**Crucial race-condition guard:** `nextGeneration` must be protected by the row lock and unique constraint, never by an unlocked `MAX(generation)+1` across concurrent transactions. If two requests race, only one can win that generation number.
 
-### 20.3. Phân biệt status
+### 20.3. Distinguishing Statuses
 
-| Status | Ý nghĩa |
+| Status | Meaning |
 |---|---|
-| `NEEDS_REVIEW` | Quarantine record cần điều tra |
-| `REJECTED` | Không được replay |
-| `APPROVED` | Đã có quyết định hợp lệ và outbox |
-| `PENDING` | Outbox chờ dispatch |
-| `IN_PROGRESS` | Dispatcher đang giữ lease, có thể crash |
-| `PUBLISHED` | Broker confirm ACK và không có return theo contract |
-| `UNKNOWN` | Timeout hoặc outcome chưa thể xác nhận |
-| `FAILED_PERMANENT` | Unroutable/config invalid; cần người xử lý |
-| `CONSUMED` | Business đã commit (nếu có cơ chế receipt riêng) |
+| `NEEDS_REVIEW` | Quarantine record awaiting investigation |
+| `REJECTED` | Not permitted to replay |
+| `APPROVED` | Valid approval and outbox row created |
+| `PENDING` | Outbox row awaiting dispatch |
+| `IN_PROGRESS` | Dispatcher holds lease; may crash |
+| `PUBLISHED` | Broker confirmed ACK with no return per contract |
+| `UNKNOWN` | Timed out or outcome indeterminate |
+| `FAILED_PERMANENT` | Unroutable/invalid config; needs human intervention |
+| `CONSUMED` | Business logic committed (if a separate receipt mechanism exists) |
 
-Không gọi outbox `PUBLISHED` là `CONSUMED`. Broker confirm ACK không chứng minh listener đã nhận hoặc xử lý replay.
+Never label outbox `PUBLISHED` as `CONSUMED`. Broker confirm ACK does not prove the listener received or processed the replay.
 
-## 21. Replay Dispatcher: xác nhận cả confirm và return
+## 21. Replay Dispatcher: Checking Both Confirms and Returns
 
-Dispatcher hoạt động trên các outbox row **đã được commit**. Nó không duyệt DLQ trực tiếp và không dựa vào một HTTP request vẫn còn mở.
+The dispatcher processes **committed** outbox rows. It never scans the DLQ directly and never relies on an open HTTP request.
 
-### 21.1. Lựa chọn claim/lease
+### 21.1. Claim/Lease Query
 
-Ở PostgreSQL có thể dùng:
+In PostgreSQL:
 
 ```sql
 SELECT outbox_id
@@ -1380,11 +1379,11 @@ FOR UPDATE SKIP LOCKED
 LIMIT 10;
 ```
 
-Đây là **một phần của transaction claim**, chưa đủ để đồng thời set status/lease. Một worker phải update `status=IN_PROGRESS` và `locked_until` trong cùng transaction trước khi release lock, rồi mới publish bên ngoài transaction claim.
+This is **part of the claim transaction** and does not set status/lease on its own. A worker must update `status=IN_PROGRESS` and `locked_until` inside the same transaction before releasing locks, and then publish outside the claim transaction.
 
-Nếu nhiều worker cùng claim, cần atomic claim và fencing/lease owner để tránh dispatcher chậm ghi đè status của một worker mới. Khi lease hết hạn, outcome của publish cũ có thể unknown, vì thế retry vẫn có nguy cơ duplicate. **Không xóa row khi timeout.**
+When multiple workers compete, enforce atomic claims and lease-owner fencing so a slow dispatcher cannot overwrite a newer worker's status. When a lease expires, the prior publish outcome is unknown, so retrying still carries duplicate risk. **Never delete rows on timeout.**
 
-### 21.2. Code publisher cho một outbox record
+### 21.2. Publisher Code for One Outbox Record
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -1410,7 +1409,7 @@ public class ReplayPublisher {
     public ReplayPublishResult send(ReplayOutboxRow row)
             throws Exception {
 
-        // Không chấp nhận exchange/routing key lấy tùy ý từ DLQ header.
+        // Reject arbitrary exchange/routing keys taken from DLQ headers.
         if (!OrderTopology.COMMAND_EXCHANGE.equals(
                 row.destinationExchange())
                 || !OrderTopology.COMMAND_KEY.equals(
@@ -1466,21 +1465,21 @@ enum ReplayPublishResult {
 }
 ```
 
-`ReplayOutboxRow` là immutable DTO của repository cần tự triển khai, tối thiểu gồm `outboxId`, `replayRequestId`, `replayGeneration`, `eventId`, `destinationExchange`, `destinationRoutingKey`, `payload`. Tránh bỏ qua `InterruptedException`; khi thread bị interrupt, cần khôi phục cờ interrupt và bảo tồn trạng thái outbox.
+`ReplayOutboxRow` is an immutable repository DTO you implement containing at least `outboxId`, `replayRequestId`, `replayGeneration`, `eventId`, `destinationExchange`, `destinationRoutingKey`, and `payload`. Never swallow `InterruptedException`; restore the interrupt flag and preserve outbox state.
 
-**Đây là adapter phát một message đã approved**, không phải toàn bộ dispatcher. Dispatcher còn cần:
+**This is a single-message publish adapter**, not the entire dispatcher. The dispatcher still needs:
 
-- Transaction claim/lease đúng.
-- Timeout, backoff và giới hạn số attempts.
-- Lưu outcome vào DB với lease owner để tránh stale update.
-- Không retry `FORBIDDEN_DESTINATION` hay `UNROUTABLE` như lỗi tạm thời.
-- Với `UNKNOWN`, giữ row để retry/reconcile; cùng business `eventId` để chống duplicate.
-- Theo dõi pending, stuck lease và operator approval.
-- Chỉ đánh dấu `PUBLISHED` sau confirm ACK và kiểm tra returned.
+- Proper claim/lease transactions.
+- Timeouts, backoff, and attempt limits.
+- Persisting outcomes keyed by lease owner to block stale updates.
+- Never retrying `FORBIDDEN_DESTINATION` or `UNROUTABLE` as transient errors.
+- Retaining `UNKNOWN` rows for retry/reconciliation using the same business `eventId` to block duplicates.
+- Monitoring pending rows, stuck leases, and operator approvals.
+- Marking `PUBLISHED` only after confirm ACK and checking `returned`.
 
-### 21.3. Vì sao không thể loại bỏ mọi duplicate?
+### 21.3. Why Can't Every Duplicate Be Eliminated?
 
-Xét timeline:
+Consider this timeline:
 
 ```mermaid
 sequenceDiagram
@@ -1500,60 +1499,60 @@ sequenceDiagram
     C->>C: Inbox unique eventId prevents duplicate side effect
 ```
 
-Giữa RabbitMQ publish và PostgreSQL outbox update **không có atomic transaction chung**. Do đó hệ thống dùng **at-least-once publication**, chấp nhận trùng delivery và dựa vào **idempotent consumer**. Đây là thiết kế có thể kiểm chứng, không hứa exactly-once delivery.
+There is **no atomic transaction spanning RabbitMQ publish and PostgreSQL outbox update**. Thus the system uses **at-least-once publication**, accepts duplicate deliveries, and relies on an **idempotent consumer**. That is a verifiable engineering design, not a false promise of exactly-once delivery.
 
-## 22. Không phát lại một message xấu vào consumer cũ
+## 22. Never Replay a Bad Message Back Into an Unchanged Consumer
 
-Một lỗi cố định như payload JSON sai hoặc schema cũ không được giải quyết bằng cách “thử lại nhiều lần hơn”:
+Permanent errors like malformed JSON or an old schema are not solved by "trying more times":
 
 ```text
 Bad payload -> DLQ -> replay -> same parse failure -> DLQ -> replay -> ...
 ```
 
-Để ngăn vòng lặp:
+To prevent loops:
 
-1. Replay policy phải thấy **root cause đã được giải quyết**.
-2. Đặt **maximum replay generation** theo Quarantine Store (ví dụ 2 lần), không dựa vào client header.
-3. Lưu **mỗi lần replay** bằng một `replayRequestId` và outbox row riêng.
-4. Dùng thời gian chờ tối thiểu giữa các lần replay khi có lỗi transient dài.
-5. Dừng nếu DLQ hoặc error rate tăng trở lại sau một batch.
-6. Khi schema không tương thích, dùng migration tool có kiểm thử để tạo **command mới** (và approval mới) thay vì lặng lẽ sửa nguyên bản.
-7. Nếu phát lại event đã commit, consumer dùng inbox unique constraint và trả success no-op.
+1. Replay policy must verify the **root cause is resolved**.
+2. Enforce a **maximum replay generation** in the Quarantine Store (e.g., 2), never trusting client headers.
+3. Record **each replay** with a distinct `replayRequestId` and outbox row.
+4. Apply a minimum cooldown between replays for prolonged transient issues.
+5. Halt automatically if DLQ depth or error rates spike after a batch.
+6. When schemas are incompatible, use a tested migration tool to emit a **new command** (with new approval) rather than silently altering the original.
+7. If an already-committed event is replayed, the consumer hits its inbox unique constraint and returns a no-op success.
 
-### 22.1. Event gốc bị lỗi permission
+### 22.1. When the Original Event Failed Authorization
 
-Nếu ban đầu `tenantId` không hợp lệ, dù operator có quyền replay cũng **không có nghĩa tenant đó được cấp quyền**. Business authorization phải được kiểm tra lại theo nguồn identity đáng tin cậy, không tin custom header replay. Với các command tài chính, thêm bước đối soát trạng thái bên ngoài trước khi replay.
+If `tenantId` was originally invalid, an operator having replay permission **does not grant that tenant permission**. Re-check business authorization against a trusted identity source instead of trusting replay headers. For financial commands, add an external state reconciliation check before replaying.
 
-### 22.2. Sửa bug rồi replay: giữ nguyên hay đổi ID?
+### 22.2. Replaying After a Bug Fix: Keep or Change the ID?
 
-| Tình huống | Cách làm |
+| Situation | Approach |
 |---|---|
-| Consumer bug khiến event hợp lệ không được commit | Replay cùng `eventId` sau fix |
-| DB timeout, transaction rollback | Replay cùng `eventId` |
-| Consumer commit rồi ACK lỗi | Có thể replay cùng `eventId`; inbox bảo vệ no-op |
-| Payload chứa amount sai do producer bug | Tạo **correction command mới** theo business workflow |
-| Event schema legacy cần nâng cấp | Migrate theo schema version có audit; quyết định giữ hoặc tạo command mới theo ngữ nghĩa |
-| Event đã bị hệ thống khác xử lý theo side effect non-idempotent | Đối soát trước khi làm gì tiếp |
+| Consumer bug prevented a valid event from committing | Replay with the same `eventId` after the fix |
+| DB timeout rolled back the transaction | Replay with the same `eventId` |
+| Consumer committed then ACK failed | Safe to replay with the same `eventId`; inbox ensures no-op |
+| Payload held a wrong amount due to a producer bug | Issue a **new correction command** via business workflow |
+| Legacy schema event needs upgrading | Migrate with audited schema versioning; decide whether to keep ID or issue a new command by semantics |
+| Event already triggered a non-idempotent external side effect | Reconcile before taking any action |
 
-Không dùng “replay” như đường tắt sửa dữ liệu nghiệp vụ ngoài quy trình.
+Never use "replay" as an informal shortcut to patch business data outside proper workflows.
 
-## 23. Giới hạn replay theo tốc độ, số lượng và thời gian
+## 23. Rate, Volume, and Time Limits on Replays
 
-Ngay cả khi approval hợp lệ, một đợt replay 50.000 messages có thể làm consumer/DB quá tải và khiến traffic mới bị chậm.
+Even with valid approvals, replaying 50,000 messages at once can overwhelm consumers/DBs and starve live traffic.
 
-Một replay batch nên có:
+A replay batch should track:
 
-- **Batch ID**, ticket, người phê duyệt, tổng số message, destination.
-- Max messages/second và max concurrent publish confirmations.
-- Ngưỡng tạm dừng nếu DB pool wait, p99 event-to-commit, consumer DLQ rate vượt giới hạn.
-- Retry dispatcher có backoff/limit riêng; không đồng nhất với 4 attempts của listener.
-- Cơ chế pause/kill switch và tiếp tục dựa trên outbox PENDING.
-- Canary 10–100 message trước khi chạy số lượng lớn.
-- Dashboard phân tách traffic **live** và **replay**.
-- Kiểm tra queue depth/drain time và downstream capacity sau mỗi đợt.
-- Audit outcome từng replay request.
+- **Batch ID**, ticket, approver, total message count, and destination.
+- Max messages/second and max concurrent in-flight publish confirmations.
+- Circuit-breaker thresholds if DB pool wait, p99 event-to-commit latency, or consumer DLQ rate exceeds limits.
+- Dedicated dispatcher retry backoff/limits separate from the listener's 4 attempts.
+- Pause/kill switch and resumption from `PENDING` outbox rows.
+- A canary of 10–100 messages before large runs.
+- Dashboards separating **live** vs. **replay** traffic.
+- Post-batch checks on queue depth/drain time and downstream capacity.
+- Auditing every replay request outcome.
 
-Ví dụ policy giả định:
+Illustrative policy configuration:
 
 ```yaml
 app:
@@ -1568,52 +1567,52 @@ app:
     stop-if-dlq-rate-per-minute-exceeds: 30
 ```
 
-Đây là **cấu hình ứng dụng tự định nghĩa**, Spring Boot/RabbitMQ không tự hiểu `app.replay.*` nếu bạn chưa khai báo `@ConfigurationProperties` và code enforcement. Tránh copy YAML này rồi mặc định hệ thống đã có rate-limit.
+This is **custom application configuration**; Spring Boot/RabbitMQ do not interpret `app.replay.*` unless you bind `@ConfigurationProperties` and enforce them in code. Do not copy this YAML and assume rate limiting works automatically.
 
-### 23.1. Vì sao max-generation trên header không đủ?
+### 23.1. Why `max-generation` in a Header Is Not Enough
 
-Replay header `x-app-replay-generation=1` có thể bị publisher khác giả mạo hoặc bị thay đổi. Nếu chỉ kiểm tra header, kẻ gửi có thể đặt lại 0. Quota phải được xác thực bằng **replay_requests** trong database với unique constraint và authorization. Header chỉ phục vụ tracing.
+Header `x-app-replay-generation=1` can be spoofed or altered by another publisher. If you check only the header, someone can reset it to 0. Quotas must be enforced in the database **`replay_requests`** table with unique constraints and authorization; headers are for tracing only.
 
-## 24. Retry, DLQ và replay: tác động tới ordering
+## 24. Retries, DLQs, and Replays: Impact on Ordering
 
-Nếu business yêu cầu lệnh của cùng một đơn hàng đúng thứ tự, retry/replay có thể phá kỳ vọng:
+When business logic requires commands for the same order to execute in order, retries/replays can break expectations:
 
 ```text
-ord-1024 v1 -> lỗi -> DLQ
-ord-1024 v2 -> xử lý thành công
-operator replay v1 sau vài giờ
+ord-1024 v1 -> fails -> DLQ
+ord-1024 v2 -> succeeds
+operator replays v1 hours later
 ```
 
-Nếu consumer áp dụng v1 không kiểm tra version, trạng thái có thể bị **rollback về dữ liệu cũ**.
+If the consumer applies v1 without version checks, state can **regress to stale data**.
 
-Các chiến lược:
+Mitigation strategies:
 
-| Yêu cầu | Cách kiểm soát |
+| Requirement | Control Mechanism |
 |---|---|
-| Không cần strict ordering | Dùng idempotent handler, phù hợp competing consumers |
-| Per-order ordering | Route consistent key tới shard queue hoặc một active consumer/shard |
-| State đã có version | Validate `version == currentVersion + 1` trong transaction |
-| Replay event cũ | So version/checkpoint; không apply event stale |
-| Retry giữ chỗ message | Chọn retry in-process hoặc cơ chế ordering khác theo domain |
-| Global strict order | Hạn chế concurrency; throughput chịu giới hạn |
+| No strict ordering needed | Idempotent handlers, fits competing consumers |
+| Per-order ordering | Route consistent key to sharded queues or Single Active Consumer per shard |
+| Versioned state | Validate `version == currentVersion + 1` inside the transaction |
+| Replaying older events | Check version/checkpoint; ignore stale events |
+| Preserving slot during retry | Use in-process retries or domain-specific ordering mechanisms |
+| Global strict order | Limit concurrency; throughput is bounded |
 
-**Replay cùng eventId không tự đảm bảo đúng thứ tự.** Idempotency chỉ ngăn lặp **một event**, còn ordering/version check ngăn **event cũ được áp dụng sau event mới**.
+**Replaying with the same `eventId` does not guarantee ordering.** Idempotency only prevents duplicating **one event**, whereas ordering/version checks stop **an older event from overwriting a newer event**.
 
-## 25. Khi dùng quorum queue delivery-limit
+## 25. Using Quorum Queue `delivery-limit`
 
-RabbitMQ quorum queues có cơ chế **delivery limit** để xử lý một số kiểu redelivery vượt ngưỡng, có thể dead-letter/drop theo cấu hình. Đây là một công cụ **broker-side** hỗ trợ giới hạn redelivery, nhưng không thay thế Spring RetryTemplate:
+RabbitMQ quorum queues offer a **`delivery-limit`** to dead-letter or drop messages exceeding redelivery thresholds per configuration. It is a **broker-side** redelivery cap, not a replacement for Spring `RetryTemplate`:
 
-- Spring RetryTemplate chạy lại method **bên trong một delivery**; broker không thấy mỗi attempt Java là một delivery mới.
-- Broker delivery limit liên quan tới delivery/redelivery semantics của **quorum queue**.
-- Khi message bị vượt delivery limit, cần DLX/binding phù hợp để giữ message thay vì drop.
-- Hành vi, default, cách tính delivery count và khả năng cấu hình thay đổi theo RabbitMQ version; kiểm tra tài liệu của version bạn vận hành.
-- Quorum queue có chi phí replication/I/O khác classic queue; benchmark theo yêu cầu durability.
+- Spring `RetryTemplate` re-runs the method **within one delivery**; the broker does not see each Java attempt as a separate delivery.
+- Broker `delivery-limit` governs **quorum queue** delivery/redelivery semantics.
+- When a message exceeds `delivery-limit`, ensure a DLX/binding exists to keep it rather than dropping it.
+- Behavior, defaults, delivery-count rules, and configuration vary across RabbitMQ versions; consult docs for your exact version.
+- Quorum queues have different replication/I/O costs than classic queues; benchmark against your durability needs.
 
-**Không cộng máy móc “maxAttempts=4 × broker delivery-limit=5 nên chính xác 20 thử”**. Crash, requeue, consumer cancel, exceptions và broker semantics khiến con số thực có thể khác; muốn bảo đảm giới hạn **global business attempts** cần durable ledger với định nghĩa attempt rõ.
+**Never multiply blindly: "`maxAttempts=4 × delivery-limit=5` equals exactly 20 tries".** Crashes, requeues, consumer cancellations, exceptions, and broker rules alter actual counts; enforcing a **global business attempt cap** requires a durable ledger with explicit attempt definitions.
 
-## 26. Retry queue với TTL/DLX: bản mở rộng
+## 26. TTL/DLX Retry Queues: Extension Design
 
-Nếu muốn backoff 5 giây, 30 giây, 2 phút mà không giữ consumer thread, có thể dùng retry queues:
+If you need 5-second, 30-second, or 2-minute backoffs without tying up consumer threads, use retry queues:
 
 ```text
 orders.work
@@ -1623,9 +1622,9 @@ orders.work
   -> orders.dead
 ```
 
-Để điều này hoạt động, application phải có một **retry router** quyết định đưa message tới đúng retry queue dựa trên attempt state bền vững, publish có confirm và ACK original an toàn. Đừng chỉ thêm ba queue TTL rồi kỳ vọng broker tự biết message nên đi queue nào ở lần thứ hai.
+To make this work, the app needs a **retry router** choosing the next retry queue from a durable attempt state, publishing with confirms, and safely ACKing the original delivery. Do not just declare three TTL queues and expect the broker to know which queue a message belongs in on its second failure.
 
-### 26.1. Mẫu queue TTL
+### 26.1. TTL Queue Example
 
 ```java
 @Bean
@@ -1638,42 +1637,42 @@ Queue retryFiveSecondsQueue() {
 }
 ```
 
-Muốn dùng thật cần thêm exchange/binding đưa message **vào** retry queue, routing policy cho từng attempt, DLQ terminal và giám sát. TTL là **thời gian hết hạn** chứ không phải scheduler chính xác từng millisecond: message có thể ở queue lâu hơn dự kiến do semantics của queue, độ trễ vận hành và loại queue.
+Production use also requires exchanges/bindings routing **into** the retry queues, per-attempt routing policies, a terminal DLQ, and monitoring. TTL is an **expiration bound**, not a millisecond-accurate scheduler: messages can remain queued longer due to queue semantics, operational lag, and queue type.
 
-### 26.2. Kiểm soát rủi ro khi retry router republish
+### 26.2. Controlling Risks When a Retry Router Republishes
 
-Nếu consumer nhận event rồi publish sang retry queue và ACK original:
+If a consumer receives an event, publishes to a retry queue, and ACKs the original:
 
-- Nếu publish thất bại nhưng consumer ACK original → **mất message**.
-- Nếu publish thành công nhưng consumer crash trước ACK original → **có thể trùng**.
-- Nếu retry header bị giả mạo → vòng lặp/hạn mức có thể bị vượt.
+- Publish fails yet consumer ACKs original → **lost message**.
+- Publish succeeds yet consumer crashes before ACKing original → **possible duplicate**.
+- Tampered retry headers → loop/quota bypass.
 
-Dùng publisher confirm/return, outbox hoặc at-least-once strategy phù hợp, business event ID ổn định và durable attempt ledger để giảm lỗi. **Không hứa atomic move** giữa hai queue qua hai publish/ACK khác nhau.
+Use publisher confirms/returns, an outbox or suitable at-least-once pattern, a stable business event ID, and a durable attempt ledger to bound failures. **Never promise an atomic move** across two queues via separate publish and ACK calls.
 
-## 27. Metrics và tracing phải phân biệt retry/replay
+## 27. Metrics and Tracing Must Separate Retries from Replays
 
-Dashboard tối thiểu:
+Minimum dashboard:
 
-| Metric | Nguồn | Mục đích |
+| Metric | Source | Purpose |
 |---|---|---|
-| `orders_consumer_deliveries_total` | Listener | Số delivery callback |
-| `orders_consumer_attempts_total` | Retry callback | Số business attempts |
-| `orders_business_commits_total` | Service/DB | Sự kiện mới áp dụng thành công |
-| `orders_duplicates_total` | Inbox check | Event trùng bị bỏ qua |
-| `orders_retry_exhausted_total` | Listener | Hết retry trong một delivery |
-| `orders_permanent_rejects_total` | Listener | Dữ liệu lỗi cố định |
-| `rabbitmq_queue_messages_ready` | RabbitMQ metrics tương ứng | Queue backlog |
-| `orders_dlq_ready` | Dashboard broker | Message còn nằm DLQ |
-| `orders_quarantine_archived_total` | Archive job | DLQ message đã lưu DB |
-| `orders_replay_approved_total` | Approval service | Số request được duyệt |
+| `orders_consumer_deliveries_total` | Listener | Delivery callbacks received |
+| `orders_consumer_attempts_total` | Retry callback | Business attempts |
+| `orders_business_commits_total` | Service/DB | New events committed |
+| `orders_duplicates_total` | Inbox check | Duplicate events skipped |
+| `orders_retry_exhausted_total` | Listener | Retries exhausted within a delivery |
+| `orders_permanent_rejects_total` | Listener | Permanent invalid inputs |
+| `rabbitmq_queue_messages_ready` | Matching RabbitMQ metric | Queue backlog |
+| `orders_dlq_ready` | Broker dashboard | Messages currently sitting in DLQ |
+| `orders_quarantine_archived_total` | Archive job | DLQ messages persisted to DB |
+| `orders_replay_approved_total` | Approval service | Approved replay requests |
 | `orders_replay_dispatch_total{outcome=...}` | Dispatcher | Confirmed, returned, NACK, unknown |
-| `orders_replay_inflight` | Outbox leases | Chống backlog kẹt |
-| `orders_dlq_rate` | Broker/consumer | Phát hiện replay loop |
-| `orders_event_to_commit_seconds` | Trace/metrics ứng dụng | SLO tổng thể |
+| `orders_replay_inflight` | Outbox leases | Detect stuck dispatchers |
+| `orders_dlq_rate` | Broker/consumer | Detect replay loops |
+| `orders_event_to_commit_seconds` | App trace/metrics | End-to-end SLO |
 
-Tên metric RabbitMQ chính xác phụ thuộc phiên bản/exporter và cấu hình per-queue; kiểm tra endpoint scrape trước khi viết cảnh báo. Metric labels phải **cardinality thấp** (`queue`, `outcome`, `error_class`). Không dùng `eventId`, `orderId`, `replayRequestId` làm Prometheus labels; các ID chi tiết nằm trong structured log/tracing với sampling và quyền truy cập phù hợp.
+Exact RabbitMQ metric names depend on broker version/exporter and per-queue scraping configuration; inspect the scrape endpoint before writing alerts. Metric labels must stay **low-cardinality** (`queue`, `outcome`, `error_class`). Never put `eventId`, `orderId`, or `replayRequestId` into Prometheus labels; keep detailed IDs in structured logs/traces with appropriate sampling and access controls.
 
-### 27.1. Một log có thể điều tra được
+### 27.1. Investigable Log Pattern
 
 ```text
 action=ORDER_RETRY_ATTEMPT
@@ -1704,13 +1703,13 @@ publishAttemptId=...
 outcome=CONFIRMED_NOT_RETURNED
 ```
 
-Đây là mẫu **trường log**, không phải giá trị thật. Không log raw payload hoặc thông tin nhạy cảm; `operator`/`ticket` phải được bảo vệ theo chính sách audit.
+This shows **log field patterns**, not real values. Never log raw payloads or sensitive info; protect `operator`/`ticket` per audit policy.
 
-## 28. Chiến lược kiểm thử theo tầng
+## 28. Layered Testing Strategy
 
-### 28.1. Unit test cho retry policy
+### 28.1. Unit Testing the Retry Policy
 
-Mockito và JUnit 5 đủ để xác minh một callback transient fail hai lần rồi success:
+Mockito and JUnit 5 suffice to verify a callback failing transiently twice then succeeding:
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -1778,34 +1777,34 @@ class OrderRetryPolicyTest {
 }
 ```
 
-`fixedBackoff(1)` chỉ dùng để test nhanh, không đại diện production. Unit test này chứng minh RetryTemplate policy, **không** chứng minh RabbitMQ đã dead-letter message.
+`fixedBackoff(1)` is only for fast unit tests, not production. This test verifies `RetryTemplate` policy, **not** that RabbitMQ dead-lettered the message.
 
-### 28.2. Unit test listener từ chối invalid JSON
+### 28.2. Unit Testing Listener Rejection of Invalid JSON
 
-Tạo `Message` có `contentType=application/json` và body `{broken`. Mock service; gọi listener trực tiếp và xác minh:
+Build a `Message` with `contentType=application/json` and body `{broken`. Mock the service, invoke the listener directly, and assert:
 
 - `AmqpRejectAndDontRequeueException`.
-- `OrderProcessingPort` chưa được gọi.
-- Không có attempt business nào.
-- Không log body đầy đủ.
+- `OrderProcessingPort` was never called.
+- Zero business attempts occurred.
+- Full body was not logged.
 
-Để test xác thực JSON strict hơn, thêm Jackson parser constraints trên mapper riêng.
+For stricter JSON validation tests, add Jackson parser constraints on a dedicated mapper.
 
-### 28.3. Integration test DLQ bắt buộc dùng broker thật
+### 28.3. DLQ Integration Tests Require a Real Broker
 
-Một test Mockito `verify(rabbitTemplate)` không biết queue/binding/consumer ACK thực tế. Dùng RabbitMQ thật hoặc Testcontainers, với namespace/queue riêng:
+Mockito `verify(rabbitTemplate)` knows nothing about real queues, bindings, or consumer ACKs. Use real RabbitMQ or Testcontainers with an isolated namespace/queues:
 
-1. Declare source exchange, queue chính có DLX, DLQ và bindings.
-2. Khởi động listener Spring AMQP thật.
-3. Publish command hợp lệ, chờ DB commit và queue drain.
-4. Publish malformed JSON, chờ DLQ có message.
-5. Publish event mà processing port transient fail 4 lần, chờ DLQ.
-6. Publish event transient fail 2 lần rồi success, xác minh không vào DLQ.
-7. Kiểm tra `x-death` metadata và error metrics theo broker version.
-8. Cố ý cấu hình DLX sai trên broker **test** để thấy hệ thống không thể giả định DLQ an toàn khi routing sai.
-9. Thử DB commit rồi consumer crash trước ACK; xác minh duplicate no-op.
+1. Declare source exchange, primary queue with DLX, DLQ, and bindings.
+2. Start the real Spring AMQP listener.
+3. Publish a valid command; wait for DB commit and queue drain.
+4. Publish malformed JSON; wait for the DLQ copy.
+5. Publish an event where the processing port fails transiently 4 times; verify DLQ.
+6. Publish an event failing transiently twice then succeeding; verify it stays out of the DLQ.
+7. Inspect `x-death` metadata and error metrics per broker version.
+8. Intentionally misconfigure DLX on a **test** broker to verify DLQ delivery cannot be assumed when routing is broken.
+9. Test DB commit followed by consumer crash before ACK; verify duplicate no-op.
 
-### 28.4. Testcontainers khung minh họa
+### 28.4. Illustrative Testcontainers Skeleton
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -1834,315 +1833,315 @@ class OrderDlqIntegrationTest {
 
     @Test
     void invalidMessageEventuallyAppearsInDlq() {
-        // 1. Dùng RabbitTemplate thật publish malformed JSON.
-        // 2. Awaitility/poll bounded để DLQ xuất hiện message.
-        // 3. Assert listener không commit DB.
-        // 4. Dọn queue test sau khi kiểm tra.
+        // 1. Use real RabbitTemplate to publish malformed JSON.
+        // 2. Use Awaitility/bounded polling to check DLQ for the message.
+        // 3. Assert the listener did not commit to the DB.
+        // 4. Clean up the test queue after verification.
     }
 }
 ```
 
-Đây là **khung kiểm thử**, không phải test đầy đủ; phải bổ sung datasource PostgreSQL/Testcontainers, bean context, topology, assertions và Awaitility. Với Testcontainers version mới có thể khác package/artifact/method; đối chiếu tài liệu và BOM đang dùng. Không chạy integration test trên broker/queue production.
+This is a **test skeleton**, not a full test; add PostgreSQL Testcontainers/DataSource, Spring context beans, topology, assertions, and Awaitility. Newer Testcontainers versions may change package/artifact/method names; check your version's docs and BOM. Never run integration tests against production brokers/queues.
 
-### 28.5. Test phê duyệt và outbox
+### 28.5. Approval and Outbox Tests
 
-Các case quan trọng:
+Key test cases:
 
-| Case | Hành động | Expected |
+| Case | Action | Expected |
 |---|---|---|
-| Không có approval | Dispatcher scan quarantine | Không publish |
-| Operator không đủ quyền | Gọi approve | Từ chối, không tạo outbox |
-| Quota generation vượt ngưỡng | Gọi approve | Từ chối |
-| Schema chưa sửa | Gọi approve | Từ chối |
-| Hai operator race cùng generation | Hai transaction approve | Chỉ một record hợp lệ |
-| Approved hợp lệ | Gọi approve | Replay request + outbox cùng commit |
-| DB crash trước commit approval | Transaction rollback | Không có outbox rời rạc |
-| Publish confirm ACK | Dispatcher xử lý | Mark PUBLISHED nếu không return |
-| ACK + return | Dispatcher xử lý | UNROUTABLE, không mark PUBLISHED |
-| Confirm timeout | Dispatcher xử lý | UNKNOWN/PENDING có retry theo policy |
-| Publish ACK rồi crash trước DB update | Restart dispatcher | Có thể duplicate, consumer idempotent |
-| Replay cùng eventId đã xử lý | Listener nhận lại | No-op + ACK |
-| Replay lỗi cố định trở lại | Listener fail | DLQ, không auto replay tiếp |
+| No approval | Dispatcher scans quarantine | No publish |
+| Insufficient operator permission | Call approve | Rejected; no outbox row created |
+| Generation quota exceeded | Call approve | Rejected |
+| Schema still unfixed | Call approve | Rejected |
+| Two operators race on same generation | Two concurrent approve transactions | Only one valid record succeeds |
+| Valid approval | Call approve | Replay request + outbox commit together |
+| DB crash before approval commit | Transaction rolls back | No orphaned outbox row |
+| Publish confirm ACK | Dispatcher processes | Marks `PUBLISHED` if no return |
+| ACK + return | Dispatcher processes | `UNROUTABLE`, not marked `PUBLISHED` |
+| Confirm timeout | Dispatcher processes | `UNKNOWN`/`PENDING` retried per policy |
+| Publish ACK then crash before DB update | Restart dispatcher | Possible duplicate; consumer idempotent |
+| Replay same already-processed `eventId` | Listener receives again | No-op + ACK |
+| Replay permanent failure again | Listener fails | Returns to DLQ; no auto-replay loop |
 
-### 28.6. Không dùng Thread.sleep làm điều kiện thành công
+### 28.6. Never Use `Thread.sleep` as a Success Condition
 
-Đối với asynchronous broker test:
+For asynchronous broker tests:
 
 ```java
-// Không nên:
+// Avoid:
 Thread.sleep(300);
 assertEquals(1, dlqSize);
 ```
 
-Thay bằng polling có timeout hữu hạn hoặc Awaitility, đồng thời chờ **kết quả nghiệp vụ** (DB row, DLQ message) chứ không chỉ method listener đã được gọi. Với broker thật, network/GC/startup có thể làm event tới chậm hơn trên CI.
+Use bounded polling or Awaitility instead, waiting on **business outcomes** (DB row, DLQ message) rather than merely listener invocation. On a real broker in CI, network, GC, or startup delays can make events take longer.
 
-## 29. Runbook xử lý sự cố và phát lại
+## 29. Incident and Replay Runbook
 
-### 29.1. Khi DLQ tăng đột ngột
+### 29.1. When DLQ Depth Spikes Suddenly
 
-1. **Tạm dừng replay dispatcher** nếu đang chạy.
-2. Xác minh queue/vhost/broker, DLQ size, error rate và loại lỗi chính.
-3. Kiểm tra consumer vừa được deploy, DB/API health, schema version và recent changes.
-4. Không purge queue, không bật auto-ack, không requeue hàng loạt.
-5. Đối soát một số event ID với DB inbox/business state.
-6. Nếu root cause là code, sửa và kiểm thử trên staging với payload mẫu đã sanitize.
-7. Nếu root cause là hạ tầng, xác minh phục hồi bền vững trước khi retry/replay.
-8. Tăng giám sát DLQ storage, replication và capacity; không để backlog vượt giới hạn an toàn.
-9. Chỉ sau điều tra mới kích hoạt archive/approval/replay batch.
-10. Theo dõi sau replay: DLQ mới, DB commits, duplicates, p99, downstream load.
+1. **Pause the replay dispatcher** if running.
+2. Verify queue/vhost/broker, DLQ depth, error rate, and primary error class.
+3. Check recent consumer deployments, DB/API health, schema versions, and recent changes.
+4. Never purge the queue, enable auto-ack, or bulk-requeue blindly.
+5. Reconcile sample event IDs against the DB inbox/business state.
+6. If the root cause is code, fix and test on staging with sanitized sample payloads.
+7. If the root cause is infrastructure, verify sustained recovery before retrying/replaying.
+8. Monitor DLQ storage, replication, and capacity closely; never let backlogs breach safe limits.
+9. Only after investigation, trigger archive/approval/replay batches.
+10. Monitor post-replay metrics: new DLQ items, DB commits, duplicates, p99 latency, and downstream load.
 
-### 29.2. Khi quarantine archive thất bại
+### 29.2. When Quarantine Archiving Fails
 
-- Không ACK DLQ nếu transaction archive chưa commit.
-- Nếu đã NACK requeue, **dừng job**, không gọi `pullOne()` lặp vô hạn.
-- Cảnh báo lỗi database/storage/permission.
-- Nếu commit đã thành công nhưng ACK thất bại, chuẩn bị nhận lại cùng message; archive phải dedup an toàn.
-- Không bỏ qua message không có eventId; đưa vào `IDENTITY_MISSING`/quy trình điều tra, tránh tự gộp hai event giống body.
-- Đối chiếu số lượng DLQ giảm và số record archive tăng, lưu ý redelivery/duplicate có thể làm hai số không tuyệt đối bằng nhau.
+- Never ACK the DLQ if the archive transaction did not commit.
+- If `basicNack` requeues, **halt the job** rather than calling `pullOne()` in an infinite loop.
+- Alert on database/storage/permission failures.
+- If commit succeeded yet ACK failed, expect redelivery of the same message; archiving must deduplicate safely.
+- Never ignore messages missing `eventId`; route them to `IDENTITY_MISSING`/investigation rather than merging identical bodies blindly.
+- Reconcile DLQ count drops against archive row increases, noting redeliveries/duplicates can cause slight divergence.
 
-### 29.3. Khi publisher replay trả UNKNOWN
+### 29.3. When Replay Publisher Returns `UNKNOWN`
 
-- Giữ replay outbox row, không xóa.
-- Phân biệt transport exception, confirm NACK, return unroutable, timeout.
-- Nếu timeout, không khẳng định broker chưa nhận; retry cùng `eventId` theo chính sách.
-- Kiểm tra event đã có trong `processed_order_commands` chưa.
-- Nếu đã commit, đánh dấu outcome nghiệp vụ phù hợp, không tạo command có ID mới.
-- Giám sát outbox lease quá hạn và dispatcher restart.
-- Nếu có quá nhiều UNKNOWN, dừng batch, điều tra broker/network trước khi tiếp tục.
+- Keep the replay outbox row; never delete it.
+- Distinguish transport exception, confirm NACK, unroutable return, and timeout.
+- On timeout, never assume the broker missed it; retry with the same `eventId` per policy.
+- Check whether the event already exists in `processed_order_commands`.
+- If already committed, mark the matching business outcome rather than generating a new command ID.
+- Watch for expired outbox leases and dispatcher restarts.
+- If `UNKNOWN` surges, halt the batch and investigate broker/network health before resuming.
 
-### 29.4. Khi replay gây DLQ lần nữa
+### 29.4. When Replay Sends Messages Back to the DLQ
 
-- Dừng batch tương ứng; không tự approve generation tiếp theo.
-- Ghi `replayRequestId` và nguyên nhân lỗi mới.
-- Đối chiếu code version, payload schema và business state.
-- Kiểm tra lỗi đó có cùng root cause hay failure khác.
-- Nếu đã tới replay generation quota, khóa manual override theo quy trình phê duyệt đặc biệt.
-- Cập nhật postmortem và regression tests để không tái diễn.
+- Halt that batch immediately; never auto-approve the next generation.
+- Record `replayRequestId` and the new failure reason.
+- Cross-check code version, payload schema, and business state.
+- Verify whether the failure shares the original root cause or is a new fault.
+- Once the replay generation quota is reached, lock manual overrides behind special approval.
+- Update the postmortem and add regression tests to prevent recurrence.
 
-## 30. Bảng chọn giải pháp theo mức độ tin cậy
+## 30. Choosing Solutions by Reliability Level
 
-| Mục tiêu | Giải pháp cơ bản | Khi nào cần nâng cấp |
+| Goal | Baseline Solution | When to Upgrade |
 |---|---|---|
-| Retry vài trăm ms | Spring RetryTemplate in-process | Delay dài hoặc muốn state qua restart |
-| Hạn chế retry trong một delivery | `maxAttempts` + exception classification | Cần global cap qua redelivery |
-| Dead-letter message lỗi | Source queue DLX + DLQ | Cần stronger transfer guarantees/archival |
-| Replay toàn queue | Không khuyến nghị tự động | Thường cần tách approval/selection |
-| Chọn replay theo event ID | Quarantine Store có index | Kho lưu rất lớn → object storage + metadata |
-| Không phát unapproved event | RBAC + approval DB + replay outbox | Two-person approval/audit độc lập |
-| Không mất replay khi app crash | Durable outbox + dispatcher | Multi-region/HA và replication |
-| Không duplicate side effect | DB unique inbox + transaction | External side effects → outbox/provider idempotency |
-| Không phá ordering | Aggregate version/shard routing | Hot key/global strict ordering |
-| Không làm sập downstream | Rate-limit + batch canary + kill switch | Adaptive controller theo SLO |
-| Audit phát lại | Replay request, attempt, outcome, ticket | Compliance/forensic retention |
-| Chứng minh end-to-end | RabbitMQ integration + DB state + failure injection | Chaos testing/production SLO |
+| Hundreds-of-ms retry | In-process Spring `RetryTemplate` | Long delays or surviving restarts |
+| Bounding retries per delivery | `maxAttempts` + exception classification | Need a global cap across redeliveries |
+| Dead-letter failed messages | Source queue DLX + DLQ | Need stronger transfer guarantees/archival |
+| Replay an entire queue | Not recommended automatically | Usually requires selective approval |
+| Replay by event ID | Indexed Quarantine Store | Very large archives → object storage + metadata |
+| Block unapproved events | RBAC + approval DB + replay outbox | Independent two-person approval/audit |
+| Survive app crash during replay | Durable outbox + dispatcher | Multi-region/HA and replication |
+| Prevent duplicate side effects | DB unique inbox + transaction | External side effects → outbox/provider idempotency |
+| Protect ordering | Aggregate version/sharded routing | Hot keys / global strict ordering |
+| Protect downstream from overload | Rate limits + canary batches + kill switch | Adaptive SLO-driven controller |
+| Replay audit trail | Replay request, attempt, outcome, ticket | Compliance/forensic retention |
+| End-to-end verification | Real RabbitMQ + DB state + fault injection | Chaos testing / production SLOs |
 
-**Không đồng nhất retry count với replay count**: retry trong listener là một số lần gọi handler ở một delivery, broker redelivery là lần giao lại delivery, còn replay generation là một quyết định vận hành phát lại event.
+**Never equate retry count with replay count**: listener retries are in-process handler attempts on one delivery, broker redeliveries are physical re-deliveries, and replay generations are operator-approved re-emissions.
 
-## 31. Checklist trước khi chạy workshop
+## 31. Pre-Workshop Checklist
 
-### Hạ tầng
+### Infrastructure
 
-- [ ] Có RabbitMQ và PostgreSQL **không phải production**.
-- [ ] RabbitMQ vhost, account, exchange và queues đã được tạo đúng.
-- [ ] Source queue có DLX và binding tới DLQ.
-- [ ] Publisher confirms/returns/mandatory được bật.
-- [ ] DB migrations đã chạy; bảng inbox có unique constraint theo event ID.
-- [ ] Mỗi handler dùng transaction proxy đúng chỗ.
-- [ ] Có dashboard/log xác định event ID và outcomes.
+- [ ] Non-production RabbitMQ and PostgreSQL running.
+- [ ] RabbitMQ vhost, credentials, exchange, and queues created properly.
+- [ ] Source queue has DLX and binding to DLQ.
+- [ ] Publisher confirms/returns/mandatory enabled.
+- [ ] DB migrations applied; inbox table has a unique constraint on event ID.
+- [ ] Every handler invokes transactional services through a Spring proxy.
+- [ ] Dashboards/logs track event IDs and outcomes.
 
-### Chức năng
+### Functionality
 
-- [ ] Listener nhận raw Message, giới hạn size và validate schema.
-- [ ] Lỗi transient được map thành `TransientOrderException`.
-- [ ] RetryTemplate tối đa 4 attempts cho một delivery.
-- [ ] Lỗi permanent không retry.
-- [ ] Exhausted failure bị reject không requeue.
-- [ ] DLQ có message thực sự khi lỗi.
-- [ ] Duplicate event không tạo side effect.
-- [ ] Quarantine archive chỉ ACK sau DB commit.
-- [ ] Không có consumer auto replay DLQ.
-- [ ] Approval tạo replay request + outbox atomically.
-- [ ] Dispatcher kiểm tra allowlisted route, confirm và returned.
-- [ ] Timeout là UNKNOWN, không phải NOT_SENT.
-- [ ] Replay có quota/rate-limit/kill switch.
-- [ ] Đã kiểm thử crash sau commit trước ACK.
+- [ ] Listener accepts raw `Message`, enforces size limits, and validates schema.
+- [ ] Transient errors map to `TransientOrderException`.
+- [ ] `RetryTemplate` allows at most 4 attempts per delivery.
+- [ ] Permanent errors are not retried.
+- [ ] Exhausted failures are rejected without requeue.
+- [ ] DLQ actually receives messages on failure.
+- [ ] Duplicate events produce no duplicate side effects.
+- [ ] Quarantine archive ACKs DLQ only after DB commit.
+- [ ] No auto-replay consumer listens on the DLQ.
+- [ ] Approval atomically writes replay request + outbox rows.
+- [ ] Dispatcher checks allowlisted routes, confirms, and returns.
+- [ ] Timeouts classify as `UNKNOWN`, not `NOT_SENT`.
+- [ ] Replays enforce quotas, rate limits, and a kill switch.
+- [ ] Crash between commit and ACK has been tested.
 
-### Vận hành
+### Operations
 
-- [ ] Permission đọc DLQ chỉ dành cho maintenance role.
-- [ ] Permission approve/replay không thuộc publisher/consumer thông thường.
-- [ ] Audit và retention cho raw body/quarantine đã được thiết kế.
-- [ ] Có runbook xử lý DB outage, confirm timeout và DLQ burst.
-- [ ] Không log PII/secrets, không dùng event ID làm metric label.
-- [ ] Đã chạy canary replay trước khi replay batch lớn.
+- [ ] DLQ read permissions restricted to maintenance roles.
+- [ ] Approve/replay permissions separated from ordinary producers/consumers.
+- [ ] Audit and retention defined for raw bodies/quarantine.
+- [ ] Runbooks exist for DB outages, confirm timeouts, and DLQ spikes.
+- [ ] No PII/secrets logged; no event IDs used as metric labels.
+- [ ] Canary replay tested before large batch replays.
 
-## 32. Bài thực hành có đáp án kỳ vọng
+## 32. Practice Scenarios with Expected Outcomes
 
-### Bài 1 — Thành công bình thường
+### Exercise 1 — Normal Success
 
-Publish một `OrderCommand` hợp lệ vào `orders.commands.exchange`. Kiểm tra `processed_order_commands` và `order_projection` có dữ liệu, queue trở về trạng thái rỗng.
+Publish a valid `OrderCommand` to `orders.commands.exchange`. Check `processed_order_commands` and `order_projection` for rows and verify the queue drains.
 
-**Kỳ vọng:** một commit và consumer ACK, không có DLQ.
+**Expected:** one commit and consumer ACK, nothing in DLQ.
 
-### Bài 2 — JSON sai không retry
+### Exercise 2 — Malformed JSON Never Retried
 
-Gửi body `{broken-json` với `contentType=application/json`. Đếm số lần business port được gọi.
+Send `{broken-json` with `contentType=application/json`. Count invocations of the business port.
 
-**Kỳ vọng:** 0 business attempts, message bị reject không requeue và DLQ nhận message nếu topology đúng.
+**Expected:** 0 business attempts, rejected without requeue, DLQ receives the message when topology is right.
 
-### Bài 3 — Schema version không hỗ trợ
+### Exercise 3 — Unsupported Schema Version
 
-Gửi command `schemaVersion=2`, listener chỉ hỗ trợ version 1.
+Send command `schemaVersion=2` when the listener supports only version 1.
 
-**Kỳ vọng:** reject ngay, không chiếm 4 attempts.
+**Expected:** rejected immediately without consuming 4 attempts.
 
-### Bài 4 — Transient hai lần rồi thành công
+### Exercise 4 — Two Transient Failures Then Success
 
-Giả lập `TransientOrderException` ở hai lần đầu, lần thứ ba thành công.
+Simulate `TransientOrderException` on the first two attempts and succeed on the third.
 
-**Kỳ vọng:** 3 attempts trong một delivery, một business commit, consumer ACK, không DLQ.
+**Expected:** 3 attempts in one delivery, one business commit, consumer ACK, no DLQ entry.
 
-### Bài 5 — Hết retry
+### Exercise 5 — Retries Exhausted
 
-Cho adapter luôn ném `TransientOrderException`.
+Make the adapter always throw `TransientOrderException`.
 
-**Kỳ vọng:** 4 attempts rồi reject không requeue; message xuất hiện trong DLQ.
+**Expected:** 4 attempts then rejected without requeue; message lands in DLQ.
 
-### Bài 6 — Restart giữa retry
+### Exercise 6 — Restart Mid-Retry
 
-Kill consumer ở lần attempt thứ ba, khởi động lại worker.
+Kill the consumer on attempt #3 and restart the worker.
 
-**Kỳ vọng:** broker có thể redeliver, RetryContext được tạo lại; tổng attempts có thể vượt 4, nhưng không duplicate business side effect.
+**Expected:** broker may redeliver, a fresh `RetryContext` starts, total attempts can exceed 4, yet business side effects do not duplicate.
 
-### Bài 7 — Crash sau DB commit trước ACK
+### Exercise 7 — Crash After DB Commit Before ACK
 
-Dùng integration test hoặc fault injection để dừng consumer ngay sau commit nhưng trước broker ACK.
+Use an integration test or fault injection to stop the consumer right after commit before broker ACK.
 
-**Kỳ vọng:** redelivery no-op dựa trên unique eventId, không nhân đôi projection/ledger.
+**Expected:** redelivery is a no-op via unique `eventId`, never duplicating projection/ledger updates.
 
-### Bài 8 — DLQ không tồn tại
+### Exercise 8 — Missing DLQ
 
-Trên broker **test**, cố ý xóa/sai DLX binding rồi gửi message lỗi.
+On a **test** broker, intentionally break/delete the DLX binding and send a failing message.
 
-**Kỳ vọng:** thấy rằng reject không requeue **không tự bảo đảm** DLQ có message; phục hồi topology và bổ sung monitoring/alert.
+**Expected:** observe that reject without requeue **does not guarantee** DLQ delivery on its own; restore topology and add monitoring/alerts.
 
-### Bài 9 — Archive với manual ACK
+### Exercise 9 — Archiving with Manual ACK
 
-Gọi `QuarantinePullJob.pullOne()` trên DLQ có message hợp lệ. Kiểm tra quarantine row được commit rồi DLQ giảm một message.
+Call `QuarantinePullJob.pullOne()` when the DLQ holds a valid message. Verify the quarantine row commits before the DLQ drops by one message.
 
-**Kỳ vọng:** message được lưu bền vững trước khi DLQ ACK.
+**Expected:** message durably saved before DLQ ACK.
 
-### Bài 10 — Archive DB lỗi
+### Exercise 10 — Archive DB Failure
 
-Tắt PostgreSQL trước `storeCommitted`, chỉ gọi pullOne một lần rồi dừng.
+Stop PostgreSQL before `storeCommitted`, invoke `pullOne` once, and stop.
 
-**Kỳ vọng:** job báo lỗi, message được requeue (hoặc trở lại sau channel close); không bị ACK khi archive chưa commit.
+**Expected:** job throws, message is requeued (or returns on channel close); never ACKed while archive failed to commit.
 
-### Bài 11 — Archive commit rồi ACK lỗi
+### Exercise 11 — Archive Commits Then ACK Fails
 
-Giả lập lỗi tại `basicAck` sau khi DB đã commit. Cho broker giao lại cùng message.
+Simulate an error on `basicAck` after DB commit. Let the broker redeliver the same message.
 
-**Kỳ vọng:** archive xử lý idempotently; không tạo hai quarantine records trái chính sách.
+**Expected:** archive handles it idempotently without violating policy with duplicate quarantine rows.
 
-### Bài 12 — Không cho replay thiếu approval
+### Exercise 12 — Unapproved Replay Blocked
 
-Đảm bảo quarantine status `NEEDS_REVIEW`, dispatcher chạy.
+Keep quarantine status `NEEDS_REVIEW` and run the dispatcher.
 
-**Kỳ vọng:** không có publish nào từ record này.
+**Expected:** zero publishes from this record.
 
-### Bài 13 — Approval có race
+### Exercise 13 — Approval Race
 
-Hai operator cùng approve một quarantine record/generation.
+Have two operators concurrently approve the same quarantine record/generation.
 
-**Kỳ vọng:** transaction locking và unique constraint ngăn tạo hai replay outbox rows cho cùng quyết định.
+**Expected:** transaction locking and unique constraints prevent creating two replay outbox rows for the same decision.
 
-### Bài 14 — ACK + returned
+### Exercise 14 — ACK + Returned
 
-Publish replay tới exchange đúng nhưng routing key không có binding (chỉ trong lab), với `mandatory=true`.
+Publish a replay to the right exchange with an unbound routing key (lab only) and `mandatory=true`.
 
-**Kỳ vọng:** confirm ACK có thể đi cùng returned; dispatcher **không** mark `PUBLISHED`.
+**Expected:** confirm ACK may arrive alongside `returned`; dispatcher **does not** mark `PUBLISHED`.
 
-### Bài 15 — Publish timeout
+### Exercise 15 — Publish Timeout
 
-Giả lập publisher confirm không đến trong deadline.
+Simulate publisher confirm missing the deadline.
 
-**Kỳ vọng:** outbox ở `UNKNOWN/PENDING` để reconcile, không bị xóa; retry dùng cùng eventId.
+**Expected:** outbox remains `UNKNOWN`/`PENDING` for reconciliation rather than deleted; retries preserve `eventId`.
 
-### Bài 16 — Crash sau replay confirm trước outbox update
+### Exercise 16 — Crash After Replay Confirm Before Outbox Update
 
-Bắt dispatcher crash đúng sau ACK từ broker nhưng trước khi ghi `PUBLISHED`.
+Force the dispatcher to crash right after broker ACK before writing `PUBLISHED`.
 
-**Kỳ vọng:** dispatcher mới có thể publish trùng; consumer inbox unique constraint bảo vệ side effect.
+**Expected:** a new dispatcher may republish; the consumer inbox unique constraint protects side effects.
 
-### Bài 17 — Replay lỗi fixed quay lại DLQ
+### Exercise 17 — Replay of Unfixed Permanent Failure Returns to DLQ
 
-Approve có chủ đích một event lỗi chưa được sửa trong môi trường test. Theo dõi nó quay lại DLQ.
+Intentionally approve an unfixed failing event in a test environment and watch it return to the DLQ.
 
-**Kỳ vọng:** alert và stop batch, không có auto-loop tiếp tục replay.
+**Expected:** alerts fire and batch halts with no automatic replay loop.
 
-### Bài 18 — Replay thay đổi business state
+### Exercise 18 — Replay Altering Business State
 
-Lấy một event cũ đã bị vượt qua bởi event mới cùng order. Thử replay và kiểm tra aggregate version.
+Pick an older event already superseded by a newer event for the same order. Attempt replay and check aggregate version.
 
-**Kỳ vọng:** event stale không làm ghi đè state mới; nếu nghiệp vụ cần correction, tạo command mới.
+**Expected:** stale event cannot overwrite newer state; if a correction is needed, issue a new command.
 
-### Bài 19 — Batch canary và rate-limit
+### Exercise 19 — Canary Batch and Rate Limiting
 
-Tạo 1.000 replay requests hợp lệ, đặt batch-size 20 và max 10 publish/s.
+Create 1,000 valid replay requests with `batch-size` 20 and max 10 publishes/s.
 
-**Kỳ vọng:** dispatcher không vượt giới hạn, canary nhỏ được xác minh trước khi tiếp tục, business traffic không bị starvation.
+**Expected:** dispatcher stays within limits, small canary is verified before proceeding, and live business traffic is not starved.
 
-### Bài 20 — Postmortem
+### Exercise 20 — Postmortem
 
-Viết một báo cáo gồm event ID, publish attempts, retry attempts, DLQ reason, quarantine ID, operator/ticket, replay request, outbox outcome và DB commit status.
+Write a report tracing event ID, publish attempts, retry attempts, DLQ reason, quarantine ID, operator/ticket, replay request, outbox outcome, and DB commit status.
 
-**Kỳ vọng:** từ một event ID có thể giải thích **nó đã đi đâu, vì sao lỗi, ai cho phép replay và có tạo side effect hay không**.
+**Expected:** from a single event ID you can explain **where it went, why it failed, who authorized replay, and whether any side effect occurred**.
 
-## 33. Câu hỏi tự kiểm tra
+## 33. Self-Check Questions
 
-1. Vì sao `maxAttempts(4)` không bảo đảm một business event chỉ thực thi tối đa bốn lần trong toàn bộ vòng đời?
-2. Retry in-process và retry queue khác nhau ở nơi lưu delay và trạng thái delivery như thế nào?
-3. Vì sao JSON malformed không nên retry như DB deadlock?
-4. `AcknowledgeMode.AUTO` của Spring khác RabbitMQ auto-ack ở điểm nào?
-5. Exception nào có thể yêu cầu reject không requeue trong Spring AMQP?
-6. Có khai báo DLX trên queue nguồn đã đủ chứng minh DLQ chắc chắn nhận message chưa?
-7. Tại sao publisher confirm ACK không chứng minh consumer đã commit?
-8. Khi nào ACK + publisher return có thể cùng tồn tại?
-9. Vì sao message ID/event ID phải ổn định giữa retry, redelivery và replay?
-10. Khi DB commit rồi consumer chết trước ACK, sự kiện gì có thể xảy ra?
-11. Unique constraint giải quyết duplicate theo event ID, nhưng có tự giải quyết per-aggregate ordering không?
-12. Vì sao không dùng `@RabbitListener(queues="...dlq")` để lập tức publish mọi message trở lại source?
-13. `basicGet(queue, autoAck=true)` có nguy cơ gì khi publish lại lỗi?
-14. Nếu đã archive DB thành công nhưng ACK DLQ chưa tới broker, điều gì có thể xảy ra?
-15. DLQ queue có hỗ trợ truy vấn một event ID ngẫu nhiên như database không?
-16. Approval gate cần lưu những thông tin gì để audit?
-17. Vì sao header `x-app-approved` không phải bằng chứng phê duyệt đáng tin?
-18. Một replay outbox row được mark PUBLISHED ở thời điểm nào?
-19. Timeout publisher confirm có chứng minh message chưa đến RabbitMQ không?
-20. Vì sao outbox không loại bỏ hoàn toàn khả năng publish duplicate?
-21. Replay cùng eventId và tạo correction event với ID mới khác nhau thế nào?
-22. Khi replay event cũ, phải kiểm tra những gì về ordering/state version?
-23. Những metric nào cho thấy đang có vòng lặp replay → DLQ?
-24. Khi nào nên dừng batch replay dù các operator đã approve?
-25. Test nào phải chạy trên RabbitMQ thật thay vì chỉ dùng Mockito?
-26. Tại sao nên tách retry quota trong listener, redelivery count và replay generation trong audit?
-27. Nếu queue đang chứa dữ liệu nhạy cảm, những quyền nào phải hạn chế trên DLQ/quarantine?
-28. Khi nào cần quorum queue at-least-once dead lettering hoặc application error store?
-29. Vì sao service dùng `@Transactional` phải được gọi qua Spring proxy ở đúng mỗi attempt?
-30. Một tiêu chí kỹ thuật nào chứng minh việc replay đã hoàn thành **nghiệp vụ**, không chỉ broker accepted publish?
+1. Why does `maxAttempts(4)` not guarantee a business event executes at most four times over its entire lifecycle?
+2. How do in-process retries and retry queues differ in where delays and delivery states live?
+3. Why shouldn't malformed JSON be retried like a DB deadlock?
+4. How does Spring's `AcknowledgeMode.AUTO` differ from RabbitMQ auto-ack?
+5. Which exception signals reject without requeue in Spring AMQP?
+6. Is declaring a DLX on the source queue enough to prove the DLQ always receives failed messages?
+7. Why does a publisher confirm ACK not prove the consumer committed?
+8. When can an ACK and a publisher return occur together?
+9. Why must `messageId`/`eventId` stay stable across retries, redeliveries, and replays?
+10. When DB commit succeeds and the consumer dies before ACK, what can happen next?
+11. A unique constraint prevents duplicate event IDs, but does it automatically enforce per-aggregate ordering?
+12. Why shouldn't `@RabbitListener(queues="...dlq")` immediately republish every message back to the source?
+13. What risk does `basicGet(queue, autoAck=true)` introduce if republishing fails?
+14. If DB archiving commits yet the DLQ ACK fails to reach the broker, what can happen?
+15. Does a DLQ support random-access queries by event ID like a database?
+16. Which details must an approval gate store for auditing?
+17. Why is an `x-app-approved` header not trustworthy proof of approval?
+18. At what moment is a replay outbox row marked `PUBLISHED`?
+19. Does a publisher confirm timeout prove RabbitMQ never received the message?
+20. Why does an outbox not eliminate the possibility of duplicate publishes?
+21. How does replaying with the same `eventId` differ from emitting a correction event with a new ID?
+22. When replaying an older event, what must be checked regarding ordering and state versions?
+23. Which metrics indicate a replay → DLQ loop?
+24. When should a replay batch be stopped even if operators already approved it?
+25. Which tests must run against real RabbitMQ instead of Mockito alone?
+26. Why should listener retry counts, redelivery counts, and replay generations be tracked separately in audits?
+27. When queues hold sensitive data, which permissions should be restricted on DLQs/quarantine?
+28. When are quorum queue at-least-once dead-lettering or an application error store needed?
+29. Why must a `@Transactional` service be invoked through its Spring proxy on every retry attempt?
+30. What technical criterion proves a replay completed **business processing**, not merely broker publish acceptance?
 
-## Ghi nhớ
+## Key Takeaways
 
-- **Retry có giới hạn** cần cả **exception classification** và **backoff**, không chỉ `maxAttempts`. `4 attempts` của Spring RetryTemplate là giới hạn trong một lượt xử lý; restart/redelivery có thể làm tổng attempts tăng.
-- **DLQ không phải nơi auto replay**. Reject không requeue chỉ tạo đường dead-letter khi DLX/binding đúng; raw message cần ACL, retention, monitoring và kiểm tra tính bền vững.
-- **Lưu DLQ trước khi ACK** bằng một quarantine archive có transaction; nếu lưu/ACK thất bại, phải chịu được redelivery và dedup.
-- **Replay có kiểm soát** bắt đầu từ root-cause review, authorization, approval ticket, quota và **durable replay outbox**, không từ một custom header.
-- **Publisher confirms + returns** tách broker acceptance khỏi unroutable. Timeout là outcome **chưa xác định**.
-- **Outbox không tạo exactly-once publish**. Khi broker publish và DB update không atomic, duplicate là khả năng thực tế; dùng **eventId ổn định + consumer idempotency**.
-- **Ordering, schema và authorization vẫn phải được kiểm tra khi replay**. Phát lại event cũ sai thứ tự có thể phá business state dù hệ thống không double-process event ID.
-- **Quan sát đủ vòng đời**: publish attempts, listener attempts, rejects, DLQ, quarantine, approvals, replay dispatch, DB commits và duplicates. Dừng replay khi error rate/SLO xấu.
+- **Bounded retries** require both **exception classification** and **backoff**, not just `maxAttempts`. Spring `RetryTemplate`'s `4 attempts` caps a single delivery invocation; restarts/redeliveries can increase total executions.
+- **A DLQ is not an auto-replay target**. Reject without requeue only routes to a DLQ when DLX/bindings are right; raw messages need ACLs, retention, monitoring, and durability verification.
+- **Persist DLQ items before ACKing** via a transactional quarantine archive; if saving or ACKing fails, handle redeliveries and deduplication safely.
+- **Controlled replay** starts with root-cause review, authorization, approval tickets, quotas, and a **durable replay outbox**, never a custom header.
+- **Publisher confirms + returns** separate broker acceptance from unroutability. Timeouts yield an **indeterminate (`UNKNOWN`)** outcome.
+- **An outbox does not create exactly-once publishing**. Because broker publish and DB updates are not atomic, duplicates remain possible; rely on a **stable `eventId` + consumer idempotency**.
+- **Ordering, schema, and authorization still need checking during replay**. Replaying stale events out of order can corrupt business state even without double-processing an event ID.
+- **Observe the full lifecycle**: publish attempts, listener attempts, rejects, DLQ, quarantine, approvals, replay dispatches, DB commits, and duplicates. Halt replays whenever error rates or SLOs degrade.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring AMQP — Reference Documentation](https://docs.spring.io/spring-amqp/reference/)
 - [Spring AMQP — Exception Handling and Retry](https://docs.spring.io/spring-amqp/reference/amqp/resilience-recovering-from-errors-and-broker-failures.html)

@@ -1,76 +1,76 @@
 # EventSerializer
 
-Trong module **SPRING_MODULITH_APPLICATION_EVENTS**, application event có thể được lưu cùng publication để Spring Modulith theo dõi việc giao sự kiện đến listener và phục hồi khi xử lý chưa hoàn tất. Muốn lưu và đọc lại publication, ứng dụng cần chuyển object event thành một dạng dữ liệu có thể lưu trữ, sau đó tái tạo event khi cần. **EventSerializer** là điểm mở rộng đảm nhiệm ranh giới chuyển đổi này trong cơ chế publication của Spring Modulith.
+In the **SPRING_MODULITH_APPLICATION_EVENTS** module, an application event can be stored along with its publication so Spring Modulith can track event delivery to listeners and recover when processing is incomplete. To persist and read back a publication, the application must convert the event object into a storable data format, then reconstruct the event when needed. **EventSerializer** is the extension point responsible for this conversion boundary in Spring Modulith's publication mechanism.
 
-Serialization ảnh hưởng trực tiếp đến khả năng phục hồi. Một event có thể được ghi ở phiên bản ứng dụng hôm nay nhưng chỉ được đọc lại sau một lần deploy, khi class, package hoặc cấu trúc dữ liệu đã thay đổi. Vì vậy, serializer phải tạo ra biểu diễn ổn định, có thể đọc lại và có chiến lược tương thích theo thời gian.
+Serialization directly affects recoverability. An event written by today's application version might only be read back after a deployment, when classes, packages, or data structures have changed. Therefore, the serializer must produce a representation that is stable, readable again, and backed by a compatibility strategy over time.
 
-## 1. EventSerializer giải quyết vấn đề gì?
+## 1. What problem does EventSerializer solve?
 
-Trong bộ nhớ, application event là một object Java. Database hoặc kho publication cần lưu một dạng biểu diễn như JSON hoặc chuỗi có cấu trúc. Khi publication được phục hồi, ứng dụng phải giải mã biểu diễn đó thành object phù hợp để listener tiếp tục xử lý.
+In memory, an application event is a Java object. A database or publication store needs to store a representation such as JSON or a structured string. When the publication is recovered, the application must decode that representation back into a suitable object so the listener can continue processing.
 
-Luồng khái niệm:
+Conceptual flow:
 
-1. Publisher tạo application event.
-2. Publication registry ghi nhận event và listener liên quan.
-3. EventSerializer chuyển object event thành dữ liệu có thể lưu trữ.
-4. Publication cùng dữ liệu đã serialize được lưu theo transaction và cơ chế lưu trữ đã cấu hình.
-5. Khi cần phục hồi, dữ liệu được đọc và EventSerializer tái tạo object event.
-6. Listener nhận event và tiếp tục xử lý theo cơ chế publication.
+1. The publisher creates an application event.
+2. The publication registry records the event and associated listeners.
+3. EventSerializer converts the event object into storable data.
+4. The publication and serialized data are persisted according to the configured transaction and storage mechanism.
+5. When recovery is needed, the data is read and EventSerializer reconstructs the event object.
+6. The listener receives the event and continues processing per the publication mechanism.
 
-EventSerializer vì vậy tạo ranh giới giữa object Java trong runtime và biểu diễn event được lưu bền vững. Nó giúp registry không phải tự biết chi tiết cách chuyển đổi từng kiểu event.
+EventSerializer thus creates a boundary between the runtime Java object and the persistently stored event representation. It relieves the registry from knowing the conversion details of every event type.
 
-Cần phân biệt ba lớp thường bị nhầm lẫn:
+Distinguish three layers that are often confused:
 
-| Lớp | Câu hỏi cần trả lời | Ví dụ |
+| Layer | Question to answer | Example |
 |---|---|---|
-| Event object | Ứng dụng đang phát ra sự thật nghiệp vụ nào? | Record OrderConfirmed |
-| Serialization cho publication | Làm sao lưu object và đọc lại nó khi phục hồi? | EventSerializer chuyển object thành payload lưu trữ |
-| Serialization cho transport | Làm sao đóng gói message để broker hoặc hệ thống ngoài hiểu? | JSON message, header, content type, key và partition |
+| Event object | What business fact is the application emitting? | Record OrderConfirmed |
+| Serialization for publication | How do we store the object and read it back on recovery? | EventSerializer converts the object into a stored payload |
+| Serialization for transport | How do we package the message so a broker or external system understands it? | JSON message, headers, content type, key, and partition |
 
-EventSerializer của publication registry phục vụ việc lưu và phục hồi publication trong ứng dụng. Cơ chế externalization có thể sử dụng adapter hoặc message converter của transport để tạo message gửi ra ngoài. Hai luồng có thể cùng dùng JSON nhưng không mặc nhiên là cùng một serializer hoặc cùng một hợp đồng. Khi thay đổi EventSerializer, cần hiểu chính xác phạm vi dữ liệu bị ảnh hưởng.
+The publication registry's EventSerializer serves internal publication persistence and recovery. The externalization mechanism may use a transport adapter or message converter to build outgoing messages. Both flows might use JSON, yet they are not automatically the same serializer or contract. When modifying EventSerializer, understand precisely which data scope is affected.
 
-## 2. Vị trí của EventSerializer trong Spring Modulith
+## 2. Where EventSerializer sits in Spring Modulith
 
-Spring Modulith tổ chức publication registry để theo dõi trạng thái giao application event. Registry cần lưu đủ thông tin để biết event nào được giao cho listener nào, publication đã hoàn tất hay còn dang dở và có thể phục hồi thế nào.
+Spring Modulith organizes the publication registry to track application event delivery status. The registry must store enough information to know which event is delivered to which listener, whether the publication is completed or incomplete, and how it can be recovered.
 
-EventSerializer là một SPI (Service Provider Interface) cho bước chuyển đổi dữ liệu event. Ứng dụng có thể sử dụng implementation mặc định phù hợp với cấu hình và phiên bản Spring Modulith, hoặc cung cấp implementation riêng khi có yêu cầu cụ thể.
+EventSerializer is an SPI (Service Provider Interface) for the event data conversion step. An application can use the default implementation matching its configuration and Spring Modulith version, or provide a custom implementation when specific requirements arise.
 
-Trong các cấu hình phổ biến, serialization dựa trên Jackson là lựa chọn thuận tiện vì JSON dễ quan sát, hỗ trợ nhiều kiểu dữ liệu và có thể được tiêu thụ bởi công cụ khác. Tuy vậy, định dạng lưu trữ thực tế, cách ghi nhận kiểu event và API của SPI phụ thuộc phiên bản Spring Modulith cùng module lưu trữ được sử dụng.
+In common configurations, Jackson-based serialization is a convenient choice because JSON is easy to inspect, supports many data types, and can be consumed by other tools. However, the actual storage format, how event types are recorded, and the SPI API depend on the Spring Modulith version and the storage module in use.
 
-Khi triển khai, hãy xem tài liệu API đúng phiên bản đang dùng để xác nhận package, chữ ký phương thức, kiểu dữ liệu trả về và cách đăng ký bean. Không nên sao chép chữ ký từ một phiên bản khác hoặc tự tạo một interface cùng tên trong ứng dụng.
+When implementing, consult the API documentation for the exact version in use to verify packages, method signatures, return types, and bean registration. Do not copy signatures from another version or declare a custom interface with the same name in your application.
 
-## 3. Chọn định dạng serialization
+## 3. Choosing a serialization format
 
 ### JSON
 
-JSON là lựa chọn phổ biến cho event vì dễ đọc, dễ kiểm tra và không gắn chặt với runtime Java. Các hệ thống viết bằng ngôn ngữ khác có thể đọc JSON nếu hợp đồng trường và kiểu dữ liệu được mô tả rõ.
+JSON is a popular choice for events because it is human-readable, easy to inspect, and not tightly coupled to the Java runtime. Systems written in other languages can read JSON if field contracts and data types are clearly documented.
 
-JSON phù hợp khi:
+JSON is suitable when:
 
-- Event có cấu trúc dữ liệu tương đối ổn định.
-- Payload cần được quan sát trong quá trình vận hành.
-- Consumer hoặc công cụ khác cần đọc dữ liệu.
-- Có yêu cầu tương thích giữa nhiều phiên bản ứng dụng.
+- The event has a relatively stable data structure.
+- Payloads need to be inspected during operations.
+- Other consumers or tools need to read the data.
+- Compatibility across multiple application versions is required.
 
-JSON không tự giải quyết schema evolution. Nếu publisher đổi tên trường, đổi đơn vị hoặc đổi ý nghĩa một thuộc tính, payload vẫn là JSON hợp lệ nhưng consumer có thể xử lý sai.
+JSON does not solve schema evolution on its own. If a publisher renames a field, changes units, or alters an attribute's meaning, the payload remains valid JSON, yet consumers may process it incorrectly.
 
-### Định dạng nhị phân
+### Binary formats
 
-Định dạng nhị phân hoặc schema-based như Avro hay Protocol Buffers có thể phù hợp khi hệ thống cần payload nhỏ, schema rõ ràng, kiểm soát tương thích và thông lượng lớn. Đổi lại, nhóm phát triển phải quản lý schema, schema registry hoặc cơ chế phân phối schema, code generation và quy trình nâng cấp.
+Binary or schema-based formats such as Avro or Protocol Buffers can fit when a system needs compact payloads, explicit schemas, compatibility enforcement, and high throughput. In return, the development team must manage schemas, a schema registry or schema distribution mechanism, code generation, and upgrade workflows.
 
-Chọn định dạng theo nhu cầu thực tế của hệ thống. Đừng chuyển sang định dạng phức tạp chỉ vì nó có benchmark tốt hơn trong một phép đo riêng lẻ.
+Choose a format based on the actual needs of the system. Do not switch to a complex format just because it scored better in an isolated benchmark.
 
 ### Java native serialization
 
-Không nên dùng Java native serialization làm hợp đồng lưu trữ dài hạn cho application event. Nó gắn dữ liệu với class Java và cơ chế serialization của JVM, khiến thay đổi class khó kiểm soát và làm giảm khả năng đọc từ hệ thống khác. Dữ liệu serialized không đáng tin cậy cũng tạo thêm rủi ro bảo mật nếu bị deserialize không an toàn.
+Do not use Java native serialization as a long-term storage contract for application events. It ties data to Java classes and JVM serialization internals, making class changes hard to control and reducing readability from other systems. Untrusted serialized data also introduces additional security risks if deserialized unsafely.
 
-## 4. Thiết kế event để có thể serialize ổn định
+## 4. Designing events for stable serialization
 
-Serializer chỉ chuyển đổi object; nó không thể tự làm cho mô hình event trở nên ổn định. Chất lượng serialization bắt đầu từ thiết kế event.
+A serializer only converts objects; it cannot make an event model stable by itself. Serialization quality starts with event design.
 
-Ưu tiên DTO hoặc record bất biến với trường dữ liệu rõ ràng. Tránh lưu trực tiếp entity ORM, aggregate có quan hệ lazy-loading, proxy, object chứa session hoặc object graph quá lớn.
+Prefer immutable DTOs or records with clear data fields. Avoid directly storing ORM entities, aggregates with lazy-loading relationships, proxies, session-holding objects, or overly large object graphs.
 
-Ví dụ event gọn:
+Example of a concise event:
 
 ~~~java
 import java.math.BigDecimal;
@@ -87,27 +87,27 @@ public record OrderConfirmed(
 ) {}
 ~~~
 
-Event này chứa định danh, thời điểm, version và số tiền. Những trường này có ý nghĩa nghiệp vụ rõ ràng, không phụ thuộc vào trạng thái persistence của entity Order.
+This event contains identifiers, a timestamp, a version, and a monetary amount. These fields have clear business meaning and do not depend on the persistence state of the Order entity.
 
-Các kiểu dữ liệu thường phù hợp:
+Commonly suitable data types:
 
-| Dữ liệu | Cách biểu diễn nên cân nhắc |
+| Data | Representation to consider |
 |---|---|
-| Định danh | UUID hoặc chuỗi có quy tắc rõ |
-| Thời điểm | Instant theo quy ước UTC hoặc timestamp có offset |
-| Tiền | BigDecimal kèm currency |
-| Số lượng | Kiểu số cùng đơn vị được xác định |
-| Trạng thái | Mã chuỗi ổn định và quy tắc xử lý giá trị mới |
-| Danh sách | Collection có schema phần tử rõ ràng |
-| Giá trị tùy chọn | Quy định rõ khác biệt giữa thiếu, null và giá trị mặc định |
+| Identifiers | UUID or string with clear conventions |
+| Timestamps | Instant in UTC convention or timestamp with offset |
+| Money | BigDecimal paired with currency |
+| Quantities | Numeric type with a defined unit |
+| Statuses | Stable string codes and rules for handling new values |
+| Lists | Collections with clear element schemas |
+| Optional values | Clear distinction between missing, null, and default values |
 
-Không serialize một object chỉ vì nó có thể chuyển thành JSON. Cần xác định mỗi trường có ý nghĩa gì, ai sở hữu nó và liệu consumer có thể hiểu trường đó sau nhiều lần triển khai hay không.
+Do not serialize an object just because it can be converted to JSON. Determine what each field means, who owns it, and whether consumers will still understand that field across multiple deployments.
 
-## 5. Cấu hình Jackson cho event
+## 5. Configuring Jackson for events
 
-Khi sử dụng Jackson làm nền tảng serialization, cấu hình ObjectMapper phải nhất quán giữa lúc ghi và lúc đọc. Các kiểu như Instant, LocalDate hoặc OffsetDateTime cần module và quy ước biểu diễn phù hợp. Nên dùng chuỗi thời gian có định dạng xác định thay vì số timestamp không có quy ước rõ.
+When using Jackson as the serialization foundation, the ObjectMapper configuration must be consistent between writing and reading. Types such as Instant, LocalDate, or OffsetDateTime require appropriate modules and representation conventions. Use formatted date-time strings instead of numeric timestamps without clear conventions.
 
-Ví dụ cấu hình ObjectMapper cho DTO event:
+Example ObjectMapper configuration for event DTOs:
 
 ~~~java
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -121,7 +121,7 @@ ObjectMapper eventObjectMapper = JsonMapper.builder()
     .build();
 ~~~
 
-Ví dụ chuyển đổi DTO để minh họa nguyên tắc round-trip:
+Example DTO conversion illustrating the round-trip principle:
 
 ~~~java
 String payload = eventObjectMapper.writeValueAsString(event);
@@ -132,41 +132,41 @@ OrderConfirmed restored = eventObjectMapper.readValue(
 );
 ~~~
 
-Đây là minh họa sử dụng Jackson trực tiếp. Trong ứng dụng Spring Modulith, implementation EventSerializer cần tuân thủ SPI của đúng phiên bản và sử dụng cấu hình mapper phù hợp với registry. Không mặc định rằng việc tạo một ObjectMapper bất kỳ sẽ tự động thay thế serializer đang được Spring Modulith sử dụng.
+This illustrates direct Jackson usage. In a Spring Modulith application, the EventSerializer implementation must conform to the SPI of the exact version and use a mapper configuration compatible with the registry. Do not assume that creating an arbitrary ObjectMapper bean will automatically replace the serializer used by Spring Modulith.
 
-Các quyết định cấu hình cần được thống nhất:
+Configuration decisions that should be standardized:
 
-- Quy tắc đặt tên field, ví dụ camelCase hoặc snake_case.
-- Cách biểu diễn ngày giờ, timezone và độ chính xác.
-- Cách biểu diễn enum.
-- Quy tắc xử lý field không biết hoặc field bị thiếu.
-- Cách xử lý null và giá trị mặc định.
-- Kiểu số và độ chính xác của tiền tệ.
-- Quy tắc polymorphism nếu event có kiểu con.
-- Charset và content type của payload.
+- Field naming conventions, such as camelCase or snake_case.
+- Date/time representation, timezone, and precision.
+- Enum representation.
+- Rules for handling unknown fields or missing fields.
+- Null and default value handling.
+- Numeric types and currency precision.
+- Polymorphism rules if events have subtypes.
+- Payload charset and content type.
 
-Tránh bật polymorphic default typing rộng cho dữ liệu đến từ nguồn không tin cậy. Nếu cần hỗ trợ nhiều kiểu event, hãy dùng cơ chế type mapping có kiểm soát và chỉ cho phép những kiểu đã được đăng ký.
+Avoid enabling broad polymorphic default typing for data coming from untrusted sources. If multiple event types must be supported, use a controlled type mapping mechanism and permit only registered types.
 
-## 6. Event type và metadata
+## 6. Event types and metadata
 
-Để đọc lại payload, hệ thống cần biết kiểu event đích. Metadata kiểu event có thể được lưu riêng hoặc được mang trong biểu diễn đã serialize, tùy implementation. Không nên giả định payload JSON luôn đủ để suy ra class Java nếu hợp đồng không có thông tin type rõ ràng.
+To read back a payload, the system needs to know the target event type. Event type metadata may be stored separately or carried inside the serialized representation, depending on the implementation. Do not assume a JSON payload alone is always enough to infer the Java class if the contract lacks explicit type information.
 
-Tên class và package Java thường không phải định danh hợp đồng bền vững. Khi đổi package hoặc refactor class, dữ liệu cũ có thể vẫn chứa tên kiểu cũ. Nếu cơ chế lưu trữ dùng tên kiểu Java, cần có kế hoạch tương thích hoặc ánh xạ tên cũ sang kiểu mới.
+Java class and package names are usually not durable contract identifiers. When renaming a package or refactoring a class, old data may still contain the old type name. If the storage mechanism relies on Java type names, you need a compatibility plan or a mapping from old names to new types.
 
-Với event công khai, nên phân biệt:
+For public events, distinguish:
 
-- **Event type:** tên nghiệp vụ ổn định, ví dụ orders.order-confirmed.
-- **Schema version:** phiên bản cấu trúc payload.
-- **Java class:** implementation cụ thể trong codebase.
-- **Transport headers:** metadata phục vụ định tuyến, trace hoặc content negotiation.
+- **Event type:** a stable business name, such as orders.order-confirmed.
+- **Schema version:** the payload structure version.
+- **Java class:** the concrete implementation in the codebase.
+- **Transport headers:** metadata for routing, tracing, or content negotiation.
 
-Không dùng một trường duy nhất để gánh tất cả vai trò trên. Event type có thể ổn định trong khi class Java thay đổi; schema version có thể tăng mà ngữ nghĩa event vẫn giữ nguyên.
+Do not use a single field to carry all of these roles. An event type can stay stable while the Java class changes; the schema version can increment while event semantics remain intact.
 
-## 7. Schema evolution và khả năng đọc dữ liệu cũ
+## 7. Schema evolution and reading old data
 
-Publication có thể tồn tại lâu hơn vòng đời của một bản build. Khi ứng dụng được deploy phiên bản mới, event đã serialize từ phiên bản cũ vẫn có thể cần deserialize và giao lại.
+A publication can outlive the lifecycle of a single build. When a new version of the application is deployed, events serialized by an earlier version may still need to be deserialized and redelivered.
 
-Ví dụ phiên bản đầu có payload:
+For example, the initial version has the payload:
 
 ~~~json
 {
@@ -179,72 +179,72 @@ Ví dụ phiên bản đầu có payload:
 }
 ~~~
 
-Sau đó phiên bản mới cần bổ sung kênh bán hàng. Nếu trường mới là tùy chọn và có giá trị mặc định hợp lý, consumer cũ và mới có thể tương thích tùy theo quy tắc đọc.
+Later, a new version needs to add a sales channel. If the new field is optional and has a sensible default value, old and new consumers can remain compatible depending on the reading rules.
 
-Các nguyên tắc an toàn:
+Safe practices:
 
-- Ưu tiên thêm trường tùy chọn thay vì đổi hoặc xóa trường đang dùng.
-- Xác định giá trị mặc định khi đọc payload thiếu trường.
-- Không đổi đơn vị hoặc ngữ nghĩa của trường mà giữ nguyên tên.
-- Không tái sử dụng một giá trị enum cũ cho ý nghĩa mới.
-- Giữ khả năng đọc payload cũ trong thời gian publication còn được phép phục hồi.
-- Có fixture của các schema cũ để kiểm tra sau mỗi lần nâng cấp.
-- Dùng upcaster hoặc migration có kiểm soát khi cấu trúc cũ cần chuyển đổi trước khi listener xử lý.
+- Prefer adding optional fields rather than changing or removing fields in use.
+- Define default values when reading payloads missing a field.
+- Never change the unit or semantics of a field while keeping the same name.
+- Never reuse an old enum value for a new meaning.
+- Maintain the ability to read old payloads for as long as publications are allowed to be recovered.
+- Keep fixtures of old schemas to test against after every upgrade.
+- Use controlled upcasters or migrations when old structures must be transformed before listener processing.
 
-Nếu thay đổi không tương thích, hãy phát hành schema hoặc event type mới và lập kế hoạch chuyển đổi consumer. Không xóa hỗ trợ schema cũ khi vẫn còn publication cũ có thể được gửi lại.
+If a change is incompatible, release a new schema or event type and plan a consumer migration. Do not drop support for an old schema while old publications can still be re-sent.
 
-## 8. Deserialize an toàn và xử lý lỗi
+## 8. Safe deserialization and error handling
 
-Deserialize là một thao tác có thể thất bại. Nguyên nhân thường gặp gồm:
+Deserialization is an operation that can fail. Common causes include:
 
-- Payload bị cắt, sai encoding hoặc hỏng dữ liệu.
-- Field bắt buộc không tồn tại hoặc có kiểu không hợp lệ.
-- Class hoặc event type cũ không còn được nhận diện.
-- Schema version không được hỗ trợ.
-- Cấu hình mapper lúc đọc khác với lúc ghi.
-- Payload có giá trị nằm ngoài miền hợp lệ của event.
+- Truncated payloads, wrong encoding, or corrupted data.
+- Required fields missing or having invalid types.
+- Old classes or event types no longer recognized.
+- Unsupported schema versions.
+- Reader mapper configuration differing from writer configuration.
+- Payloads containing values outside the event's valid domain.
 
-Không nên xử lý lỗi deserialize bằng cách âm thầm trả về object rỗng hoặc bỏ qua publication. Làm vậy có thể khiến hệ thống đánh dấu event đã hoàn tất dù listener chưa thực sự xử lý đúng.
+Do not handle deserialization errors by silently returning an empty object or skipping the publication. Doing so can cause the system to mark the event as completed even though the listener never actually processed it properly.
 
-Một quy trình xử lý lỗi nên:
+An error-handling workflow should:
 
-1. Ghi nhận publication ID, event type, schema version và nguyên nhân lỗi.
-2. Giữ lại dữ liệu gốc theo chính sách bảo mật và retention để có thể điều tra.
-3. Phân biệt lỗi tạm thời do cấu hình hoặc hạ tầng với lỗi payload không thể đọc.
-4. Cách ly publication lỗi định dạng hoặc schema không hỗ trợ để tránh retry vô hạn.
-5. Chỉ resubmit sau khi nguyên nhân đã được khắc phục.
-6. Ghi lại kết quả phục hồi và bảo đảm publication chỉ được đánh dấu hoàn tất sau khi listener xử lý thành công.
+1. Record the publication ID, event type, schema version, and error cause.
+2. Retain the original data in accordance with security and retention policies for investigation.
+3. Distinguish transient configuration or infrastructure errors from unreadable payload errors.
+4. Quarantine malformed or unsupported-schema publications to avoid infinite retries.
+5. Resubmit only after the root cause has been resolved.
+6. Log the recovery outcome and ensure the publication is marked completed only after the listener succeeds.
 
-Không log toàn bộ payload nếu nó có dữ liệu cá nhân hoặc bí mật. Có thể dùng hash, event ID, type, version và thông tin lỗi đã được làm sạch để truy vết.
+Do not log the entire payload if it contains personal data or secrets. Use hashes, event IDs, types, versions, and sanitized error details for tracing.
 
-## 9. Tùy biến EventSerializer khi nào?
+## 9. When to customize EventSerializer?
 
-Implementation mặc định thường đủ dùng nếu event là DTO đơn giản, định dạng lưu trữ phù hợp và cấu hình Jackson hiện có đáp ứng yêu cầu.
+The default implementation is usually sufficient if events are simple DTOs, the storage format is appropriate, and the existing Jackson configuration meets requirements.
 
-Cân nhắc implementation riêng khi có nhu cầu cụ thể:
+Consider a custom implementation when specific needs arise:
 
-- Định dạng serialization bắt buộc theo chuẩn tổ chức.
-- Cần ánh xạ event type ổn định thay vì phụ thuộc class name.
-- Cần xử lý schema version hoặc chuyển đổi payload cũ.
-- Cần hỗ trợ kiểu dữ liệu đặc thù.
-- Cần chuẩn hóa metadata hoặc content type.
-- Có yêu cầu mã hóa payload ở lớp lưu trữ với khóa và quy trình quản lý rõ ràng.
+- An organization-mandated serialization format.
+- Need for stable event type mapping instead of relying on class names.
+- Need to handle schema versions or transform old payloads.
+- Need to support specialized data types.
+- Need to standardize metadata or content types.
+- Requirement for payload encryption at the storage layer with explicit keys and key management processes.
 
-Một custom EventSerializer nên tuân thủ các đặc tính:
+A custom EventSerializer should satisfy these properties:
 
-- **Deterministic:** cùng một event và cùng cấu hình tạo ra biểu diễn nhất quán.
-- **Round-trip:** dữ liệu được serialize có thể deserialize thành event tương đương về ngữ nghĩa.
-- **Thread-safe:** có thể được sử dụng đồng thời nếu ứng dụng chạy nhiều listener hoặc instance.
-- **Không có side effect nghiệp vụ:** không gọi dịch vụ ngoài hoặc thay đổi trạng thái domain trong lúc serialize.
-- **Có lỗi rõ ràng:** không che giấu payload không hợp lệ bằng giá trị mặc định.
-- **Tương thích:** có chính sách đọc dữ liệu từ các phiên bản trước.
-- **Quan sát được:** lỗi có event type và publication context đủ để điều tra mà không lộ payload nhạy cảm.
+- **Deterministic:** the same event and configuration produce a consistent representation.
+- **Round-trip:** serialized data can be deserialized into a semantically equivalent event.
+- **Thread-safe:** can be used concurrently when the application runs multiple listeners or instances.
+- **No business side effects:** does not call external services or mutate domain state during serialization.
+- **Explicit errors:** does not mask invalid payloads with default values.
+- **Compatible:** has a policy for reading data from previous versions.
+- **Observable:** errors include event type and publication context sufficient for investigation without exposing sensitive payloads.
 
-Không tùy biến serializer chỉ để đổi cách format JSON cho đẹp. Nếu thay đổi không giải quyết yêu cầu lưu trữ, tương thích hoặc vận hành cụ thể, implementation mặc định thường dễ bảo trì hơn.
+Do not customize a serializer just to make JSON formatting look prettier. If the change does not address a concrete storage, compatibility, or operational requirement, the default implementation is generally easier to maintain.
 
-## 10. Minh họa ranh giới của custom serializer
+## 10. Illustrating the custom serializer boundary
 
-Hợp đồng dưới đây là pseudocode để mô tả trách nhiệm, không phải chữ ký API chính thức của Spring Modulith:
+The contract below is pseudocode to describe responsibilities, not an official Spring Modulith API signature:
 
 ~~~java
 interface EventSerializer {
@@ -254,9 +254,9 @@ interface EventSerializer {
 }
 ~~~
 
-Một implementation thực tế cần sử dụng đúng interface và kiểu dữ liệu do phiên bản Spring Modulith cung cấp. Pseudocode chỉ làm rõ hai chiều chuyển đổi: từ event object sang representation và từ representation về event object.
+A real implementation must use the exact interface and data types provided by your Spring Modulith version. The pseudocode only clarifies the two conversion directions: from an event object to a representation and from a representation back to an event object.
 
-Ví dụ logic nội bộ dựa trên Jackson có thể được hình dung như sau:
+An example of Jackson-based internal logic can be visualized as follows:
 
 ~~~java
 final class JsonEventCodec {
@@ -278,37 +278,37 @@ final class JsonEventCodec {
 }
 ~~~
 
-Đây là codec minh họa, chưa phải implementation EventSerializer hoàn chỉnh. Adapter thực tế còn phải đáp ứng kiểu metadata, type resolution, exception contract và cách đăng ký mà SPI của phiên bản ứng dụng yêu cầu.
+This is an illustrative codec, not a complete EventSerializer implementation. An actual adapter must also satisfy the metadata types, type resolution, exception contract, and registration mechanism required by the application version's SPI.
 
-Khi viết custom serializer, không nên tự đoán package hoặc chữ ký API. Hãy dựa vào dependency và tài liệu đúng phiên bản Spring Modulith của dự án để tích hợp adapter.
+When writing a custom serializer, do not guess packages or API signatures. Rely on the dependencies and documentation of the exact Spring Modulith version in your project to integrate the adapter.
 
-## 11. Serialization cho publication và externalization
+## 11. Serialization for publication vs. externalization
 
-Một ứng dụng có thể vừa lưu publication nội bộ vừa externalize event ra broker. Hai mục tiêu này liên quan nhưng khác nhau:
+An application can both persist publications internally and externalize events to a broker. These two goals are related yet distinct:
 
-- Publication registry cần lưu dữ liệu để phục hồi việc giao event đến listener.
-- Externalization cần tạo message theo hợp đồng transport, destination và metadata mà consumer bên ngoài hiểu.
-- Broker có thể yêu cầu key, header, partition, content type hoặc schema registry riêng.
-- Consumer bên ngoài có thể dùng một schema không trùng với class Java nội bộ.
+- The publication registry needs to store data to recover event delivery to listeners.
+- Externalization needs to produce messages conforming to the transport contract, destination, and metadata understood by external consumers.
+- Brokers may require dedicated keys, headers, partitions, content types, or a schema registry.
+- External consumers may use a schema that does not match internal Java classes.
 
-Do đó, không nên coi EventSerializer là nơi duy nhất quyết định wire format của mọi message. Hãy xác định rõ serializer nào được dùng ở mỗi chặng và kiểm tra cả hai luồng khi thay đổi DTO hoặc schema.
+Therefore, do not treat EventSerializer as the sole place that determines the wire format of every message. Clearly identify which serializer is used at each stage and test both flows whenever DTOs or schemas change.
 
-Ví dụ, event nội bộ có thể chứa thêm dữ liệu phục vụ listener trong ứng dụng. Integration payload nên được ánh xạ thành DTO riêng, chỉ giữ các trường công bố cho consumer. Điều này giúp thay đổi nội bộ không làm thay đổi hợp đồng bên ngoài một cách vô tình.
+For example, an internal event may carry extra data for in-app listeners. The integration payload should be mapped into a separate DTO, keeping only the fields published to consumers. This prevents internal changes from inadvertently breaking external contracts.
 
-## 12. Kiểm thử EventSerializer
+## 12. Testing EventSerializer
 
-Kiểm thử serializer cần xác minh dữ liệu có thể đi từ object sang representation và trở lại mà không mất ngữ nghĩa.
+Testing a serializer must verify that data can go from an object to a representation and back without losing semantics.
 
-### Round-trip test
+### Round-trip tests
 
-Với mỗi loại event quan trọng:
+For every important event type:
 
-1. Tạo event có giá trị đại diện, bao gồm Unicode, số tiền, thời gian, null hoặc collection nếu có.
-2. Serialize event.
-3. Deserialize thành kiểu event mong đợi.
-4. So sánh các trường nghiệp vụ và metadata quan trọng.
+1. Create an event with representative values, including Unicode, monetary amounts, timestamps, nulls, or collections if applicable.
+2. Serialize the event.
+3. Deserialize into the expected event type.
+4. Compare important business fields and metadata.
 
-Ví dụ kiểm thử codec Jackson:
+Example Jackson codec test:
 
 ~~~java
 @Test
@@ -330,78 +330,78 @@ void shouldRoundTripOrderConfirmed() throws Exception {
 }
 ~~~
 
-### Backward compatibility test
+### Backward compatibility tests
 
-Lưu fixture payload của các phiên bản schema cũ trong test resources hoặc bộ fixture được quản lý. Kiểm tra phiên bản ứng dụng hiện tại có thể đọc chúng và tạo ra event đúng ngữ nghĩa.
+Store payload fixtures from old schema versions in test resources or a managed fixture suite. Verify that the current application version can read them and produce semantically valid events.
 
-### Error test
+### Error tests
 
-Kiểm tra payload hỏng, thiếu trường bắt buộc, kiểu dữ liệu sai và schema version không được hỗ trợ. Xác nhận lỗi được báo rõ và publication không bị đánh dấu hoàn tất sai.
+Test corrupted payloads, missing required fields, wrong data types, and unsupported schema versions. Confirm that errors are reported clearly and publications are not falsely marked as completed.
 
-### Persistence integration test
+### Persistence integration tests
 
-Kiểm tra toàn bộ đường đi của publication với kho lưu trữ đang dùng: ghi event, commit, đọc lại publication và deserialize. Kiểm tra thêm trường hợp rollback và trường hợp ứng dụng cần phục hồi publication chưa hoàn tất.
+Test the full publication path with the active storage backend: write the event, commit, read back the publication, and deserialize. Also test rollback scenarios and cases where the application must recover incomplete publications.
 
-### Externalization contract test
+### Externalization contract tests
 
-Nếu event được gửi ra broker, kiểm tra message thực tế có đúng event type, schema, content type, headers và payload mà consumer mong đợi. Round-trip của EventSerializer không thay thế kiểm thử wire contract.
+If events are sent to a broker, verify that the actual message has the exact event type, schema, content type, headers, and payload expected by consumers. EventSerializer round-trip tests do not replace wire contract tests.
 
-## 13. Hiệu năng và kích thước payload
+## 13. Performance and payload size
 
-Serialization nằm trên đường ghi publication và có thể ảnh hưởng đến thời gian xử lý. Với event có tần suất cao, cần đo:
+Serialization sits on the publication write path and can affect processing time. For high-frequency events, measure:
 
-- Thời gian serialize và deserialize.
-- Kích thước payload sau serialization.
-- Chi phí cấp phát bộ nhớ.
-- Tỷ lệ lỗi theo event type.
-- Độ trễ khi đọc lại backlog lớn.
-- Tác động của schema migration hoặc upcasting.
+- Serialization and deserialization duration.
+- Payload size after serialization.
+- Memory allocation overhead.
+- Error rate by event type.
+- Latency when reading back a large backlog.
+- Impact of schema migration or upcasting.
 
-Giảm payload bằng cách chỉ lưu trường cần thiết. Không serialize entity lớn rồi cố tối ưu bằng nén nếu thiết kế DTO nhỏ có thể giải quyết vấn đề ngay từ đầu.
+Reduce payload size by storing only required fields. Do not serialize large entities and then try to optimize with compression if designing a compact DTO solves the problem upfront.
 
-Nén có thể hữu ích với payload lớn nhưng cần cân nhắc CPU, khả năng quan sát, giới hạn kích thước và cách tương thích khi giải nén. Nếu payload chứa dữ liệu nhạy cảm, mã hóa và nén phải được thiết kế cùng chính sách bảo vệ dữ liệu, quản lý khóa và retention.
+Compression can be useful for large payloads, but consider CPU cost, observability, size limits, and decompression compatibility. If payloads contain sensitive data, encryption and compression must be designed alongside data protection, key management, and retention policies.
 
-## 14. Sơ đồ luồng serialization và phục hồi
+## 14. Serialization and recovery flow diagram
 
 ~~~mermaid
 flowchart TD
-    A[Publisher tạo application event] --> B[Publication registry ghi nhận event]
-    B --> C[EventSerializer serialize]
-    C --> D[Lưu publication và payload]
-    D --> E{Cần phục hồi publication?}
-    E -- Không --> F[Listener xử lý theo luồng bình thường]
-    E -- Có --> G[Đọc publication từ storage]
-    G --> H[EventSerializer deserialize]
-    H --> I{Payload hợp lệ và type được hỗ trợ?}
-    I -- Có --> J[Giao event cho listener]
-    I -- Không --> K[Giữ thông tin lỗi và cách ly để điều tra]
-    J --> L{Listener xử lý thành công?}
-    L -- Có --> M[Đánh dấu publication hoàn tất]
-    L -- Không --> N[Giữ publication chưa hoàn tất và retry theo chính sách]
+    A[Publisher creates application event] --> B[Publication registry records event]
+    B --> C[EventSerializer serializes]
+    C --> D[Store publication and payload]
+    D --> E{Needs publication recovery?}
+    E -- No --> F[Listener processes in normal flow]
+    E -- Yes --> G[Read publication from storage]
+    G --> H[EventSerializer deserializes]
+    H --> I{Valid payload and supported type?}
+    I -- Yes --> J[Deliver event to listener]
+    I -- No --> K[Retain error info and quarantine for investigation]
+    J --> L{Listener succeeded?}
+    L -- Yes --> M[Mark publication completed]
+    L -- No --> N[Keep publication incomplete and retry per policy]
 ~~~
 
-Sơ đồ thể hiện trách nhiệm của serializer trong luồng publication. Externalization ra broker là một chặng tích hợp riêng, có thể có adapter và message converter riêng.
+The diagram illustrates the serializer's responsibilities within the publication flow. Externalizing to a broker is a separate integration stage, which may have its own adapter and message converter.
 
-## 15. Checklist trước khi đưa serializer vào production
+## 15. Production readiness checklist for serializers
 
-- [ ] Event được biểu diễn bằng DTO hoặc record có cấu trúc ổn định.
-- [ ] Định dạng serialization đã được chọn theo nhu cầu lưu trữ và tích hợp.
-- [ ] EventSerializer đang dùng đúng SPI và phiên bản Spring Modulith.
-- [ ] Cấu hình mapper nhất quán giữa lúc serialize và deserialize.
-- [ ] Thời gian, tiền tệ, enum, null và collection có quy ước rõ.
-- [ ] Metadata event type và schema version được quản lý.
-- [ ] Payload cũ có thể được đọc trong thời gian publication còn tồn tại.
-- [ ] Có chiến lược xử lý schema evolution hoặc upcasting.
-- [ ] Deserialize lỗi không làm publication bị đánh dấu hoàn tất.
-- [ ] Không bật polymorphic deserialization thiếu kiểm soát.
-- [ ] Payload không chứa dữ liệu nhạy cảm không cần thiết.
-- [ ] Có round-trip, backward compatibility và error tests.
-- [ ] Có kiểm thử persistence và externalization riêng biệt.
-- [ ] Đã đo thời gian xử lý và kích thước payload ở tải dự kiến.
-- [ ] Có metric và log đủ để điều tra mà không ghi lộ payload.
+- [ ] Events are represented by DTOs or records with a stable structure.
+- [ ] The serialization format was chosen based on storage and integration needs.
+- [ ] EventSerializer uses the correct SPI and Spring Modulith version.
+- [ ] Mapper configuration is consistent between serialization and deserialization.
+- [ ] Timestamps, currency, enums, nulls, and collections follow clear conventions.
+- [ ] Event type and schema version metadata are managed.
+- [ ] Old payloads remain readable for as long as publications exist.
+- [ ] A strategy exists for schema evolution or upcasting.
+- [ ] Deserialization failures do not mark publications as completed.
+- [ ] Uncontrolled polymorphic deserialization is not enabled.
+- [ ] Payloads do not contain unnecessary sensitive data.
+- [ ] Round-trip, backward compatibility, and error tests are in place.
+- [ ] Separate persistence and externalization tests exist.
+- [ ] Processing time and payload sizes have been measured under expected load.
+- [ ] Metrics and logs are sufficient for investigation without leaking payloads.
 
-## 16. Nguyên tắc sử dụng EventSerializer
+## 16. Principles for using EventSerializer
 
-EventSerializer là ranh giới chuyển đổi giữa application event object và dữ liệu publication được lưu trữ. Hãy bắt đầu với implementation mặc định phù hợp phiên bản Spring Modulith, DTO bất biến và định dạng có thể đọc lâu dài. Chỉ tùy biến khi có yêu cầu rõ về schema, type mapping, định dạng, chuyển đổi dữ liệu cũ hoặc bảo vệ payload.
+EventSerializer is the conversion boundary between application event objects and persisted publication data. Start with the default implementation matching your Spring Modulith version, immutable DTOs, and a format that remains readable long term. Only customize when there are clear requirements for schemas, type mapping, formatting, old-data transformation, or payload protection.
 
-Đặc biệt, hãy duy trì khả năng đọc publication qua nhiều lần triển khai. Một event serialize thành công hôm nay chỉ thực sự hữu ích khi ứng dụng còn có thể deserialize và xử lý đúng ngữ nghĩa sau này. Kiểm thử round-trip, backward compatibility và lỗi deserialize là phần thiết yếu của độ tin cậy khi giao sự kiện.
+In particular, preserve the ability to read publications across multiple deployments. An event serialized successfully today is only truly useful when the application can still deserialize and process it with accurate semantics later. Round-trip, backward compatibility, and deserialization error testing are essential parts of reliable event delivery.

@@ -1,49 +1,49 @@
-# Liên kết trace giữa câu hỏi, bước truy xuất và phản hồi cuối
+# Linking Traces Across Questions, Retrieval Steps, and Final Responses
 
-Một request RAG đi qua nhiều thành phần: API nhận câu hỏi, chuẩn hóa query, kiểm tra quyền, retriever gọi vector store, reranker sắp xếp kết quả, prompt composer ghép context, chat model sinh câu trả lời và các bước kiểm chứng kiểm tra citation. Khi chỉ có log rời rạc của từng thành phần, nhóm vận hành khó xác định câu trả lời cuối được tạo từ lần truy xuất nào, tài liệu nào đã được chọn hoặc độ trễ phát sinh ở bước nào.
+A RAG request traverses multiple components: the API receives the question, normalizes the query, checks permissions, the retriever calls the vector store, the reranker orders the results, the prompt composer assembles the context, the chat model generates the answer, and validation steps check citations. When only isolated logs from individual components exist, operations teams struggle to determine which retrieval run produced the final answer, which documents were selected, or which step introduced latency.
 
-Distributed tracing giải quyết vấn đề này bằng cách liên kết các hoạt động thuộc cùng một request trong một trace. Mỗi hoạt động quan trọng được biểu diễn bằng một span có thời gian bắt đầu/kết thúc, quan hệ cha-con và các thuộc tính mô tả. Nhờ vậy, người vận hành có thể đi từ câu hỏi đến các nhánh retrieval, lần gọi model và phản hồi cuối trong cùng một hành trình.
+Distributed tracing solves this problem by linking operations belonging to the same request into a single trace. Each significant operation is represented by a span with start/end timestamps, parent-child relationships, and descriptive attributes. This allows operators to follow the path from the question through the retrieval branches, model calls, and final response within one journey.
 
-Trong module **SPRING_AI_RAG**, trace cần cho thấy mối quan hệ giữa câu hỏi, bước truy xuất, context thực tế đã đưa vào model và phản hồi được trả về. Bài học này trình bày cách tổ chức trace cho pipeline RAG, dùng observability của Spring AI cùng Micrometer và OpenTelemetry, truyền context qua xử lý bất đồng bộ, bổ sung thuộc tính nghiệp vụ, bảo vệ dữ liệu nhạy cảm và điều tra sự cố từ một trace hoàn chỉnh.
+In the **SPRING_AI_RAG** module, traces need to show the relationship between the question, retrieval steps, actual context sent to the model, and returned response. This lesson explains how to structure traces for a RAG pipeline, use Spring AI observability with Micrometer and OpenTelemetry, propagate context across asynchronous processing, add business attributes, protect sensitive data, and investigate incidents from a complete trace.
 
-## 1. Vì sao cần liên kết trace xuyên suốt RAG?
+## 1. Why Link Traces End-to-End Across RAG?
 
-Một câu trả lời sai có thể bắt nguồn từ nhiều lớp:
+An incorrect answer can originate from many layers:
 
-- Query normalization làm mất một điều kiện trong câu hỏi.
-- ACL filter loại nhầm tài liệu người dùng được phép xem.
-- Vector store trả về candidate không phù hợp.
-- Reranker đưa nguồn cũ lên trước nguồn hiện hành.
-- Context selector bỏ mất đoạn chứa ngoại lệ.
-- Prompt composer không truyền citation metadata.
-- Chat model sinh nội dung không được context hỗ trợ.
-- Citation validator hoặc evaluator gặp lỗi.
-- Cache trả về câu trả lời cũ mà không chạy retrieval.
+- Query normalization drops a condition from the question.
+- ACL filtering mistakenly removes a document the user is permitted to view.
+- The vector store returns unsuitable candidates.
+- The reranker ranks an outdated source ahead of the current one.
+- The context selector drops a passage containing an exception.
+- The prompt composer omits citation metadata.
+- The chat model generates content not supported by the context.
+- The citation validator or evaluator encounters an error.
+- The cache returns a stale answer without running retrieval.
 
-Nếu các log chỉ ghi “retrieval completed” và “model response generated”, nhóm vận hành không biết bước nào đã làm thay đổi bằng chứng. Một trace tốt cho phép mở một request và xem thứ tự hoạt động, thời gian từng bước, số lượng candidate, các ID nguồn được chọn, model/provider, token usage và trạng thái kiểm chứng.
+If logs only say "retrieval completed" and "model response generated," the operations team has no way to tell which step altered the evidence. A good trace lets you open a request and see the sequence of operations, step durations, candidate counts, selected source IDs, model/provider, token usage, and validation status.
 
-Tracing cũng giúp trả lời câu hỏi hiệu năng. Tổng latency có thể cao vì vector database chậm, embedding query chậm, reranking tốn thời gian, model phản hồi chậm hoặc nhiều nhánh retrieval chạy tuần tự ngoài ý muốn. Trace hiển thị khoảng thời gian và quan hệ phụ thuộc của từng span.
+Tracing also helps answer performance questions. Total latency can be high because the vector database is slow, query embedding is slow, reranking is time-consuming, the model responds slowly, or multiple retrieval branches run sequentially by mistake. A trace displays the duration and dependency relationships of each span.
 
-## 2. Phân biệt trace, span, log và metric
+## 2. Distinguishing Trace, Span, Log, and Metric
 
-Bốn khái niệm thường được dùng cùng nhau nhưng có vai trò khác nhau:
+These four concepts are often used together, yet serve different roles:
 
-| Thành phần | Trả lời câu hỏi | Ví dụ trong RAG |
+| Signal | Question Answered | Example in RAG |
 |---|---|---|
-| Trace | Toàn bộ hành trình của một request | Một câu hỏi từ API tới phản hồi cuối |
-| Span | Một hoạt động trong hành trình | Vector search, rerank, model call |
-| Log | Sự kiện hoặc thông tin chi tiết tại một thời điểm | Retrieval trả về 8 candidate |
-| Metric | Xu hướng tổng hợp qua nhiều request | p95 latency, token/request, tỷ lệ lỗi |
+| Trace | The entire journey of a single request | A question from API entry to final response |
+| Span | A single operation within that journey | Vector search, rerank, model call |
+| Log | A detailed event or message at a point in time | Retrieval returned 8 candidates |
+| Metric | Aggregated trends across many requests | p95 latency, tokens/request, error rate |
 
-Một trace gồm nhiều span. Span có thể có quan hệ cha-con hoặc liên kết với một span khác khi công việc không nằm trong cùng cây gọi trực tiếp. Log có thể mang trace ID và span ID để mở đúng trace. Metric thường tổng hợp theo operation, provider, model hoặc trạng thái có cardinality thấp.
+A trace consists of multiple spans. Spans can have parent-child relationships or link to another span when work does not sit in the same direct call tree. Logs can carry a trace ID and span ID to open the corresponding trace. Metrics are typically aggregated by low-cardinality attributes such as operation, provider, model, or status.
 
-Không nên dùng trace thay cho metric. Trace rất hữu ích để điều tra một request cụ thể nhưng tốn tài nguyên hơn nếu giữ mọi request trong thời gian dài. Metric cho biết xu hướng tổng thể; trace giúp giải thích một điểm bất thường.
+Do not use traces as a substitute for metrics. Traces are invaluable for investigating a specific request, but become expensive if retained for every request over long periods. Metrics reveal overall trends; traces explain individual anomalies.
 
-## 3. Trace ID và span ID
+## 3. Trace ID and Span ID
 
-Mỗi trace có một trace ID để nhận diện toàn bộ hành trình. Mỗi span có một span ID riêng. Span con giữ cùng trace ID và tham chiếu parent span ID.
+Each trace has a trace ID that identifies the entire journey. Each span has its own span ID. Child spans keep the same trace ID and reference a parent span ID.
 
-Ví dụ:
+Example:
 
 ~~~text
 trace_id = 4bf92f3577b34da6a3ce929d0e0e4736
@@ -65,13 +65,13 @@ span: chat.model
   parent = b7ad6b7169203331
 ~~~
 
-Các ID trên chỉ là ví dụ định dạng. Trong hệ thống thực tế, thư viện tracing tạo ID và quản lý quan hệ span. Ứng dụng không nên tự tạo UUID rồi gọi đó là trace ID nếu muốn tương thích với distributed tracing.
+The IDs above are only format examples. In a real system, the tracing library generates IDs and manages span relationships. The application should not generate a random UUID and call it a trace ID if distributed tracing compatibility is desired.
 
-Trace ID dùng để liên kết hoạt động trong một request. Conversation ID dùng để nhóm nhiều lượt hội thoại. Request ID hoặc interaction ID có thể dùng cho nghiệp vụ hoặc support. Ba định danh này có vòng đời khác nhau và không nên thay thế cho nhau.
+A trace ID links operations within a single request. A conversation ID groups multiple conversation turns. A request ID or interaction ID can be used for business workflows or support. These three identifiers have different lifecycles and should not be used interchangeably.
 
-## 4. Thiết kế cây span cho một request RAG
+## 4. Designing the Span Tree for a RAG Request
 
-Một trace nên phản ánh các ranh giới xử lý có ý nghĩa. Cây span tham khảo:
+A trace should reflect meaningful processing boundaries. Reference span tree:
 
 ~~~text
 HTTP POST /chat
@@ -95,43 +95,43 @@ HTTP POST /chat
     └── response.serialize
 ~~~
 
-Không phải pipeline nào cũng có tất cả bước. Hãy tạo span cho những ranh giới có thể đo, lỗi hoặc cần điều tra. Không tạo span cho từng phép nối chuỗi hay từng dòng code nhỏ vì trace sẽ quá dày và khó đọc.
+Not every pipeline has all of these steps. Create spans for boundaries that need measurement, can fail, or require investigation. Do not create spans for every string concatenation or tiny line of code, because the trace will become overly dense and hard to read.
 
-Nếu retrieval có ba nhánh chạy song song, mỗi nhánh nên là một span con của retrieval orchestration. Nếu reranker phụ thuộc kết quả merge, nó nên bắt đầu sau các nhánh search. Cây span giúp nhìn thấy cả thời gian chờ và mức song song.
+If retrieval has three branches running in parallel, each branch should be a child span of retrieval orchestration. If the reranker depends on the merge result, it should start after the search branches finish. The span tree reveals both wait times and concurrency.
 
-## 5. Chọn ranh giới span theo trách nhiệm
+## 5. Choosing Span Boundaries by Responsibility
 
-Một span nên đại diện cho một operation có tên rõ và thời gian đo được. Ví dụ:
+A span should represent a clearly named operation with a measurable duration. For example:
 
-- retrieval: toàn bộ quá trình tìm candidate.
-- vector search: một lần query vector store.
-- rerank: sắp xếp candidate theo query.
-- context selection: chọn evidence theo budget.
-- prompt composition: tạo message cuối.
-- chat model: gọi model và nhận response.
-- answer validation: kiểm tra claim hoặc relevancy.
-- citation validation: xác minh nguồn trích dẫn.
+- `retrieval`: the overall process of finding candidates.
+- `vector search`: a single vector store query.
+- `rerank`: ordering candidates against the query.
+- `context selection`: selecting evidence within a budget.
+- `prompt composition`: building the final messages.
+- `chat model`: calling the model and receiving the response.
+- `answer validation`: checking claims or relevance.
+- `citation validation`: verifying cited sources.
 
-Tên span nên ổn định giữa các request. Không đưa query text, document ID hoặc user ID vào span name. Những giá trị biến thiên nên là attribute có kiểm soát hoặc lưu trong hệ thống chi tiết riêng.
+Span names should remain stable across requests. Do not put query text, document IDs, or user IDs into span names. Variable values should be controlled attributes or stored in a separate detail store.
 
-Một operation có thể có span con do framework tự instrument. Ví dụ, ChatClient span có thể chứa advisor span và model span. Tránh tạo một custom span trùng tên và trùng phạm vi với span framework nếu không có mục đích bổ sung.
+An operation may have child spans automatically instrumented by the framework. For example, a `ChatClient` span can contain an advisor span and a model span. Avoid creating a custom span with the same name and scope as a framework span unless it serves an additional purpose.
 
-## 6. Liên kết câu hỏi với các nhánh retrieval
+## 6. Linking the Question to Retrieval Branches
 
-Một trace cần cho biết truy vấn nào được dùng để tìm tài liệu. Với query rewriting hoặc multi-query retrieval, một câu hỏi gốc có thể tạo ra nhiều truy vấn con.
+A trace needs to show which queries were used to find documents. With query rewriting or multi-query retrieval, one original question can produce multiple sub-queries.
 
-Có thể ghi:
+You can record:
 
-- Query operation type: original, rewritten hoặc expansion.
-- Số lượng query con.
-- Query version hoặc rewrite strategy.
-- Query hash thay cho raw query nếu nội dung nhạy cảm.
-- Top K, similarity threshold và filter category.
-- Số candidate trả về.
-- Provider hoặc vector store được gọi.
-- Thời gian và trạng thái từng nhánh.
+- Query operation type: `original`, `rewritten`, or `expansion`.
+- Number of sub-queries.
+- Query version or rewrite strategy.
+- Query hash instead of raw query if the content is sensitive.
+- Top K, similarity threshold, and filter category.
+- Number of returned candidates.
+- Provider or vector store invoked.
+- Duration and status of each branch.
 
-Ví dụ:
+Example:
 
 ~~~text
 rag.pipeline
@@ -145,52 +145,52 @@ rag.pipeline
     └── result.merge
 ~~~
 
-Tên nhánh có thể dùng ordinal hoặc operation type ổn định. Không đưa nguyên văn truy vấn con vào tên span. Nếu cần xem query gốc trong quá trình điều tra, hãy dùng kho debug có kiểm soát quyền và retention thay vì ghi trực tiếp vào mọi trace.
+Branch names can use an ordinal or stable operation type. Do not put the verbatim sub-query into the span name. If you need to inspect the original query during investigation, use an access-controlled debug store with retention limits instead of writing it directly into every trace.
 
-## 7. Theo dõi candidate, rerank và context selection
+## 7. Tracking Candidates, Reranking, and Context Selection
 
-Một lỗi RAG thường xảy ra giữa candidate set và context cuối. Trace cần ghi được các mốc số lượng:
+A common RAG failure occurs between the candidate set and the final context. The trace needs to record key count checkpoints:
 
-| Giai đoạn | Thuộc tính gợi ý |
+| Stage | Suggested Attributes |
 |---|---|
-| Retrieval | candidate.count |
-| ACL filtering | authorized.count, filtered.count |
-| Deduplication | unique.count, duplicate.count |
-| Reranking | reranked.count, reranker.model |
-| Context selection | selected.count, selected.token_estimate |
-| Evidence coverage | requirement.count, requirement.covered_count |
-| Prompt composition | prompt.input_token_estimate |
+| Retrieval | `candidate.count` |
+| ACL filtering | `authorized.count`, `filtered.count` |
+| Deduplication | `unique.count`, `duplicate.count` |
+| Reranking | `reranked.count`, `reranker.model` |
+| Context selection | `selected.count`, `selected.token_estimate` |
+| Evidence coverage | `requirement.count`, `requirement.covered_count` |
+| Prompt composition | `prompt.input_token_estimate` |
 
-Có thể ghi ID của các chunk được chọn dưới dạng high-cardinality attribute nếu backend tracing, retention và quyền truy cập cho phép. Với corpus lớn, nên lưu context manifest ở kho riêng và ghi manifest ID vào trace. Manifest chứa document ID/version, chunk ID, citation locator, thứ tự và lý do chọn; trace chỉ giữ tham chiếu.
+You can record the IDs of selected chunks as a high-cardinality attribute if the tracing backend, retention, and access controls permit it. For a large corpus, store a context manifest in a separate store and record only the manifest ID in the trace. The manifest holds document ID/version, chunk ID, citation locator, ordering, and selection reason; the trace holds only a reference.
 
-Không nên ghi toàn bộ nội dung chunk vào span. Một trace chứa văn bản nguồn có thể trở thành bản sao dữ liệu nhạy cảm và làm tăng mạnh dung lượng telemetry.
+Do not record full chunk text inside a span. A trace containing source text can become a duplicate store of sensitive data and dramatically increase telemetry volume.
 
-## 8. Liên kết context thực tế với phản hồi cuối
+## 8. Linking the Actual Context to the Final Response
 
-Điểm quan trọng là trace phải cho biết response được tạo từ context nào. Chỉ ghi retrieval candidate IDs chưa đủ nếu sau đó reranker, selector hoặc prompt composer thay đổi tập dữ liệu.
+Crucially, the trace must show which context produced the response. Recording retrieval candidate IDs alone is insufficient if the reranker, selector, or prompt composer subsequently modifies the dataset.
 
-Nên tạo một context manifest sau bước selection. Manifest có thể gồm:
+Create a context manifest after the selection step. The manifest can include:
 
 - Request/trace reference.
-- Query hoặc query hash.
-- Document ID và source version.
+- Query or query hash.
+- Document ID and source version.
 - Chunk ID.
 - Citation locator.
-- Thứ tự đưa vào prompt.
+- Order placed in the prompt.
 - Token estimate.
 - Selection reason.
 - ACL/policy version.
-- Hash của nội dung đã chọn nếu cần phát hiện thay đổi.
+- Hash of the selected content if change detection is needed.
 
-Sau khi generation hoàn tất, ghi manifest ID cùng response metadata: model, prompt version, finish reason, usage và số citation được tạo. Như vậy, điều tra viên có thể lần từ câu trả lời về đúng evidence set.
+After generation completes, record the manifest ID along with response metadata: model, prompt version, finish reason, usage, and generated citation count. This lets an investigator trace from the answer back to the exact evidence set.
 
-Nếu context được thay đổi giữa selection và generation, manifest phải phản ánh message thực tế gửi đi. Không tạo manifest từ candidate list trước rerank rồi coi đó là context cuối.
+If context is modified between selection and generation, the manifest must reflect the actual messages sent. Do not create a manifest from the pre-rerank candidate list and treat it as the final context.
 
-## 9. Trace xuyên qua các service
+## 9. Tracing Across Services
 
-Một hệ thống RAG có thể gọi nhiều service: API gateway, application service, identity service, vector database, reranker, model gateway và observability collector.
+A RAG system may call multiple services: API gateway, application service, identity service, vector database, reranker, model gateway, and observability collector.
 
-Distributed tracing dùng propagation header, phổ biến là W3C Trace Context với traceparent và tracestate. Khi service A gọi service B, instrumentation truyền context để span phía B tiếp tục cùng trace.
+Distributed tracing uses propagation headers, commonly W3C Trace Context with `traceparent` and `tracestate`. When service A calls service B, instrumentation propagates the context so spans on service B continue the same trace.
 
 ~~~text
 Client
@@ -213,47 +213,47 @@ RAG Application
           LLM Provider
 ~~~
 
-Mỗi service cần instrumentation và exporter tương thích. Nếu một downstream service không hỗ trợ propagation, trace sẽ bị đứt tại ranh giới đó. Có thể ghi một correlation key hoặc span link theo khả năng hệ thống, nhưng không nên giả vờ rằng các log rời rạc cùng request ID tự tạo thành distributed trace.
+Each service needs compatible instrumentation and exporters. If a downstream service does not support propagation, the trace breaks at that boundary. You can record a correlation key or span link as supported by the system, but do not pretend that isolated logs sharing a request ID automatically form a distributed trace.
 
-Không truyền thông tin bí mật qua baggage hoặc tracing header. Trace context là metadata phục vụ liên kết, không phải nơi chuyển token xác thực hoặc dữ liệu người dùng.
+Do not pass secrets over baggage or tracing headers. Trace context is metadata for correlation, not a channel for auth tokens or user data.
 
-## 10. Correlation ID, request ID và conversation ID
+## 10. Correlation ID, Request ID, and Conversation ID
 
-Các ID thường dùng:
+Common identifiers:
 
-| Định danh | Phạm vi | Mục đích |
+| Identifier | Scope | Purpose |
 |---|---|---|
-| trace ID | Một hành trình phân tán | Liên kết span qua service |
-| span ID | Một operation | Xác định bước cụ thể |
-| request ID | Một lần gọi API | Hỗ trợ support và log |
-| conversation ID | Nhiều lượt hội thoại | Nhóm lịch sử hội thoại |
-| user/tenant ID | Chủ thể và phạm vi dữ liệu | Authorization, partitioning |
-| document/chunk ID | Nguồn evidence | Provenance và citation |
+| trace ID | One distributed journey | Correlating spans across services |
+| span ID | One operation | Identifying a specific step |
+| request ID | One API invocation | Supporting operations and logs |
+| conversation ID | Multiple conversation turns | Grouping conversation history |
+| user/tenant ID | Principal and data scope | Authorization, partitioning |
+| document/chunk ID | Evidence source | Provenance and citation |
 
-Không dùng conversation ID làm trace ID vì một conversation có thể kéo dài nhiều request. Không dùng user ID làm trace ID vì một người có thể tạo nhiều trace và ID có thể là dữ liệu định danh.
+Do not use conversation ID as trace ID because a conversation can span multiple requests. Do not use user ID as trace ID because one user can generate many traces and the ID can be identifying data.
 
-Có thể ghi request ID và conversation ID dưới dạng trace attribute với chính sách bảo vệ phù hợp. Với user/tenant ID, nên dùng định danh nội bộ đã pseudonymize hoặc hash theo chính sách; không đưa chúng vào metric label có cardinality cao.
+Request ID and conversation ID can be recorded as trace attributes under appropriate protection policies. For user/tenant IDs, use internal identifiers that are pseudonymized or hashed per policy; never place them in high-cardinality metric labels.
 
-## 11. Spring AI hỗ trợ observability ở đâu?
+## 11. Where Does Spring AI Support Observability?
 
-Spring AI xây dựng observability trên hệ sinh thái Spring và Micrometer. Các thành phần cốt lõi có instrumentation cho metrics và tracing, gồm:
+Spring AI builds observability on the Spring and Micrometer ecosystem. Core components include instrumentation for metrics and tracing, covering:
 
-- ChatClient và advisor.
-- ChatModel.
-- EmbeddingModel ở các implementation/provider được hỗ trợ.
-- VectorStore.
+- `ChatClient` and advisors.
+- `ChatModel`.
+- `EmbeddingModel` in supported implementations/providers.
+- `VectorStore`.
 
-Khi ChatClient gọi call hoặc stream, observation ở tầng ChatClient đo thời gian thực hiện và truyền tracing context. Advisor có observation riêng để đo thời gian thực thi trong chuỗi advisor. ChatModel có observation cho lời gọi model; VectorStore có observation cho các thao tác như query, add, upsert và delete.
+When `ChatClient` calls `call` or `stream`, the `ChatClient`-layer observation measures execution time and propagates tracing context. Advisors have their own observations to measure execution time across the advisor chain. `ChatModel` has observations for model calls; `VectorStore` has observations for operations such as query, add, upsert, and delete.
 
-Điều này giúp có sẵn trace cho nhiều phần của pipeline mà không phải tự tạo span cho từng operation framework. Tuy nhiên, nghiệp vụ RAG như query rewriting, evidence coverage, context manifest hoặc citation validation vẫn có thể cần custom observation.
+This gives you traces out of the box for many parts of the pipeline without manually creating spans for every framework operation. However, RAG business logic such as query rewriting, evidence coverage, context manifests, or citation validation may still need custom observations.
 
-Chi tiết instrumentation và thuộc tính có thể thay đổi theo phiên bản Spring AI, Spring Boot và provider. Hãy đối chiếu với reference tương ứng dependency đang dùng.
+Exact instrumentation details and attributes can vary across Spring AI, Spring Boot, and provider versions. Check the reference documentation matching your active dependencies.
 
-## 12. Bật Micrometer tracing trong Spring Boot
+## 12. Enabling Micrometer Tracing in Spring Boot
 
-Trong ứng dụng Spring Boot, có thể dùng Actuator cùng tracing bridge và exporter OpenTelemetry. Dependency version nên được quản lý bởi Spring Boot dependency management hoặc BOM tương thích.
+In a Spring Boot application, you can use Actuator with a tracing bridge and an OpenTelemetry exporter. Dependency versions should be managed by Spring Boot dependency management or a compatible BOM.
 
-Ví dụ Maven dependency:
+Maven dependency example:
 
 ~~~xml
 <dependencies>
@@ -274,9 +274,9 @@ Ví dụ Maven dependency:
 </dependencies>
 ~~~
 
-Bridge chuyển abstraction tracing của Micrometer sang OpenTelemetry. Exporter gửi trace tới collector hoặc backend tương thích OTLP. Có thể dùng backend như Jaeger, Tempo hoặc nền tảng quan sát nội bộ.
+The bridge adapts Micrometer's tracing abstraction to OpenTelemetry. The exporter sends traces to an OTLP-compatible collector or backend. You can use backends such as Jaeger, Tempo, or an internal observability platform.
 
-Ví dụ cấu hình minh họa:
+Illustrative configuration example:
 
 ~~~yaml
 management:
@@ -288,75 +288,75 @@ management:
       endpoint: http://otel-collector:4318/v1/traces
 ~~~
 
-Endpoint và sampling probability cần được cấu hình theo môi trường. Trong production, không nên gửi trace tới endpoint thử nghiệm hoặc dùng sampling 100% cho mọi request có lưu lượng lớn nếu chưa đánh giá chi phí và dữ liệu.
+The endpoint and sampling probability should be configured per environment. In production, do not send traces to a test endpoint or use 100% sampling on high-traffic endpoints without evaluating cost and data exposure.
 
-## 13. Quan sát mặc định của ChatClient và ChatModel
+## 13. Default Observations of ChatClient and ChatModel
 
-Spring AI ghi nhận observation cho ChatClient khi gọi call hoặc stream. Observation này đo thời gian operation và truyền tracing context. Các thuộc tính có thể cho biết loại operation, provider framework, chế độ streaming và advisor được cấu hình.
+Spring AI records an observation for `ChatClient` when `call` or `stream` is invoked. This observation measures operation duration and propagates tracing context. Attributes can indicate operation type, provider framework, streaming mode, and configured advisors.
 
-ChatModel ghi nhận operation gọi model, thời gian thực thi và token usage khi provider cung cấp. Các thông tin hữu ích có thể gồm:
+`ChatModel` records the model call operation, execution duration, and token usage when supplied by the provider. Useful information can include:
 
-- Model được yêu cầu và model phản hồi.
+- Requested model and response model.
 - Provider/system.
 - Operation name.
 - Input/output token usage.
-- Response finish reason nếu được hỗ trợ.
-- Thời gian gọi model.
-- Trạng thái lỗi.
+- Response finish reason if supported.
+- Model call duration.
+- Error status.
 
-Tên observation và key cụ thể phụ thuộc phiên bản. Hãy dùng tên trong Spring AI observability reference của phiên bản đang chạy thay vì hard-code một danh sách thuộc tính cũ.
+Exact observation names and keys depend on the version. Use the names from the Spring AI observability reference for your running version rather than hardcoding an outdated list of attributes.
 
-Không bật ghi prompt hoặc completion chỉ để có trace phong phú hơn. Nội dung prompt và câu trả lời thường chứa dữ liệu người dùng, tài liệu nội bộ hoặc thông tin nhạy cảm.
+Do not enable prompt or completion logging merely to enrich traces. Prompt and answer text frequently contains user data, internal documents, or sensitive information.
 
-## 14. Quan sát VectorStore và EmbeddingModel
+## 14. Observing VectorStore and EmbeddingModel
 
-Spring AI instrument các thao tác VectorStore thông qua Micrometer. Trace có thể cho thấy query, add, upsert hoặc delete, hệ quản trị vector, top K và các thông tin truy vấn được hỗ trợ.
+Spring AI instruments `VectorStore` operations via Micrometer. Traces can show query, add, upsert, or delete operations, the vector store provider, top K, and supported query metadata.
 
-Đối với retrieval, các thuộc tính hữu ích gồm:
+For retrieval, useful attributes include:
 
 - Operation type.
 - Vector database/provider.
 - Top K.
 - Similarity threshold.
-- Filter metadata ở dạng an toàn.
-- Số document trả về nếu instrumentation/provider cung cấp.
-- Duration và error.
+- Metadata filters in a safe form.
+- Returned document count if supplied by the instrumentation/provider.
+- Duration and error.
 
-EmbeddingModel observation giúp đo thời gian và token usage của thao tác embedding ở các provider được hỗ trợ. Khi một request RAG tạo embedding cho query, span này có thể nằm dưới trace của request nếu context propagation được duy trì.
+`EmbeddingModel` observations measure duration and token usage of embedding operations on supported providers. When a RAG request generates a query embedding, this span can appear beneath the request trace if context propagation is preserved.
 
-Không phải mọi provider đều cung cấp cùng mức instrumentation. Nếu vector store hoặc embedding adapter tùy chỉnh không phát observation, có thể bọc lời gọi bằng custom Observation để đo thời gian và trạng thái.
+Not all providers offer the same level of instrumentation. If a custom vector store or embedding adapter does not emit observations, you can wrap the call in a custom `Observation` to measure duration and status.
 
-## 15. Thuộc tính low-cardinality và high-cardinality
+## 15. Low-Cardinality and High-Cardinality Attributes
 
-Micrometer phân biệt thuộc tính có cardinality thấp và cao:
+Micrometer distinguishes between low-cardinality and high-cardinality attributes:
 
-- **Low-cardinality:** có số lượng giá trị hữu hạn, phù hợp cho metric và trace.
-- **High-cardinality:** có thể có rất nhiều giá trị, thường chỉ nên gắn với trace.
+- **Low-cardinality:** has a bounded number of values, suitable for both metrics and traces.
+- **High-cardinality:** can have very many distinct values, generally only appropriate for traces.
 
-Ví dụ:
+Examples:
 
-| Thuộc tính | Phân loại thường phù hợp |
+| Attribute | Usually Appropriate Classification |
 |---|---|
-| operation = query | Low |
-| provider = pgvector | Low |
-| model family = embedding-vX | Low nếu tập giá trị giới hạn |
-| outcome = success/error | Low |
-| trace ID | High |
-| request ID | High |
-| document ID | High |
-| conversation ID | High |
-| raw query text | High và có thể nhạy cảm |
-| chunk ID list | High và có thể lớn |
+| `operation = query` | Low |
+| `provider = pgvector` | Low |
+| `model family = embedding-vX` | Low if the value set is bounded |
+| `outcome = success/error` | Low |
+| `trace ID` | High |
+| `request ID` | High |
+| `document ID` | High |
+| `conversation ID` | High |
+| `raw query text` | High and potentially sensitive |
+| `chunk ID list` | High and potentially large |
 
-Không đưa trace ID, request ID, user ID hoặc raw query vào metric tag. Nếu mỗi request tạo một giá trị mới, số time series tăng nhanh và làm metrics backend quá tải.
+Do not put trace ID, request ID, user ID, or raw query into metric tags. If every request generates a new value, the number of time series grows rapidly and overloads the metrics backend.
 
-Với high-cardinality attribute, chỉ ghi những gì thực sự giúp điều tra, giới hạn kích thước và áp dụng retention phù hợp. Nếu một danh sách chunk ID quá dài, lưu manifest ngoài trace rồi chỉ ghi manifest ID.
+For high-cardinality attributes, record only what truly aids investigation, bound their size, and apply appropriate retention. If a chunk ID list is too long, store a manifest outside the trace and record only the manifest ID.
 
-## 16. Tạo custom observation cho bước nghiệp vụ
+## 16. Creating Custom Observations for Business Steps
 
-Các observation có sẵn không nhất thiết biết ý nghĩa nghiệp vụ của query rewrite, evidence selection hoặc citation validation. Có thể dùng Micrometer Observation để bao quanh các bước này.
+Built-in observations do not inherently know the business semantics of query rewriting, evidence selection, or citation validation. You can use Micrometer `Observation` to wrap these steps.
 
-Ví dụ:
+Example:
 
 ~~~java
 import java.util.function.Supplier;
@@ -387,23 +387,23 @@ public class RagPipelineTracer {
 }
 ~~~
 
-Đây là ví dụ minh họa sử dụng API Micrometer Observation; kiểu dữ liệu, tên operation và thuộc tính là do ứng dụng chọn. Với tenant scope có số lượng lớn, nên cân nhắc pseudonymize hoặc bỏ khỏi trace nếu không cần thiết. Không dùng tenant ID tùy ý làm low-cardinality tag.
+This is an illustrative example using the Micrometer Observation API; data types, operation names, and attributes are chosen by the application. If `tenantScope` has many values, consider pseudonymizing it or omitting it from traces when unnecessary. Do not use an arbitrary tenant ID as a low-cardinality tag.
 
-Có thể tạo observation riêng cho:
+Separate observations can be created for:
 
-- rag.query.rewrite
-- rag.context.select
-- rag.prompt.compose
-- rag.answer.validate
-- rag.citation.validate
+- `rag.query.rewrite`
+- `rag.context.select`
+- `rag.prompt.compose`
+- `rag.answer.validate`
+- `rag.citation.validate`
 
-Nên thống nhất naming convention và thuộc tính chung để dashboard và trace query dễ dùng. Tránh tạo operation name động từ query hoặc document title.
+Standardize naming conventions and shared attributes so dashboards and trace queries remain easy to use. Avoid generating dynamic operation names from queries or document titles.
 
-## 17. Ghi nhận số lượng và kết quả mà không ghi nội dung nhạy cảm
+## 17. Recording Counts and Outcomes Without Sensitive Content
 
-Trace nên chứa metadata đủ để giải thích pipeline, không nhất thiết phải chứa raw prompt hoặc context.
+A trace should carry enough metadata to explain the pipeline without necessarily holding raw prompts or context.
 
-Một tập thuộc tính có ích:
+A useful attribute set:
 
 ~~~text
 rag.request.mode = "conversational"
@@ -419,30 +419,30 @@ rag.response.citation_count = 4
 rag.response.validation = "passed"
 ~~~
 
-Các key ở trên là convention do ứng dụng định nghĩa, không phải key mặc định của Spring AI. Nên phân biệt low-cardinality outcome với các ID có cardinality cao. Count và duration nên được ghi thành giá trị đo của metric; model family, provider, strategy và outcome có thể làm nhãn metric nếu tập giá trị được giới hạn. Request-specific manifest ID thích hợp hơn cho trace.
+The keys above are application-defined conventions, not Spring AI default keys. Distinguish low-cardinality outcomes from high-cardinality IDs. Counts and durations should be recorded as metric measurement values; model family, provider, strategy, and outcome can serve as metric labels if their value sets are bounded. Request-specific manifest IDs belong in traces.
 
-Nếu cần điều tra nội dung cụ thể, hãy dùng một hệ thống evidence/debug riêng với quyền truy cập, retention và audit. Trace chỉ nên tham chiếu đến record đó.
+When specific content must be inspected, use a dedicated evidence/debug store with access controls, retention, and auditing. Traces should only reference that record.
 
-## 18. Truyền tracing context qua xử lý bất đồng bộ
+## 18. Propagating Tracing Context Across Asynchronous Processing
 
-RAG có thể chạy nhiều retrieval branch song song, gọi model theo stream hoặc đưa tác vụ sang executor. Nếu tracing context không được truyền, span con có thể trở thành trace mới hoặc bị tách khỏi parent.
+RAG may run multiple retrieval branches in parallel, stream model output, or offload tasks to executors. If tracing context is not propagated, child spans can start new traces or become detached from their parent.
 
-Các tình huống cần chú ý:
+Situations requiring attention:
 
-- CompletableFuture và custom Executor.
-- @Async method.
-- Reactor Mono/Flux.
-- Message broker và background worker.
-- Streaming SDK sử dụng thread pool riêng.
-- Batch embedding hoặc indexing.
+- `CompletableFuture` and custom `Executor`s.
+- `@Async` methods.
+- Reactor `Mono`/`Flux`.
+- Message brokers and background workers.
+- Streaming SDKs using their own thread pools.
+- Batch embedding or indexing.
 
-Trong Spring, nên dùng cơ chế context propagation được hỗ trợ bởi Micrometer/Spring Boot và cấu hình executor phù hợp. Với Reactor, cần bảo đảm context được truyền theo Reactor Context thay vì dựa vào ThreadLocal thuần túy. Với executor tùy chỉnh, có thể cần TaskDecorator hoặc context-aware executor.
+In Spring, use the context propagation mechanisms supported by Micrometer/Spring Boot and configure executors properly. With Reactor, ensure context flows via Reactor Context rather than relying solely on `ThreadLocal`. With custom executors, a `TaskDecorator` or context-aware executor may be needed.
 
-Không giả định mọi async boundary tự động truyền context. Hãy viết integration test kiểm tra trace ID và parent span của các operation chạy bất đồng bộ. Nếu một tác vụ được xử lý sau thời điểm request kết thúc, có thể dùng span link hoặc correlation reference thay vì ép nó thành child span kéo dài quá lâu.
+Do not assume every async boundary automatically propagates context. Write integration tests verifying the trace ID and parent span of asynchronously executed operations. If a task runs after the request completes, use a span link or correlation reference rather than forcing it into an overly long-lived child span.
 
-## 19. Trace cho retrieval song song và background ingestion
+## 19. Tracing Parallel Retrieval and Background Ingestion
 
-Khi nhiều truy vấn con chạy song song, chúng nên có cùng trace ID nhưng span ID khác nhau và cùng parent orchestration span.
+When multiple sub-queries execute in parallel, they should share the same trace ID while having distinct span IDs and the same parent orchestration span.
 
 ~~~text
 rag.retrieval
@@ -457,17 +457,17 @@ rag.retrieval
   rerank
 ~~~
 
-Thời gian retrieval tổng thể không nhất thiết bằng tổng thời gian các nhánh vì chúng có thể chạy đồng thời. Trace UI giúp nhìn rõ khoảng thời gian overlap.
+Overall retrieval duration does not necessarily equal the sum of branch durations because they may run concurrently. The trace UI makes overlapping intervals clear.
 
-Background ingestion thường là một workflow độc lập, không phải child span của request upload nếu nó chạy sau khi HTTP request kết thúc. Có thể lưu ingestion job ID và source document ID trong trace attributes, đồng thời tạo trace riêng cho job. Nếu cần liên kết với request upload, dùng span link hoặc correlation ID theo mô hình hỗ trợ của tracing SDK.
+Background ingestion is usually an independent workflow rather than a child span of the upload request if it executes after the HTTP request finishes. You can store the ingestion job ID and source document ID in trace attributes while creating a separate trace for the job. If linking back to the upload request is needed, use a span link or correlation ID as supported by the tracing SDK.
 
-Không giữ một span HTTP mở trong nhiều phút chỉ để chờ ingestion bất đồng bộ nếu API đã trả job ID. Tách lifecycle request và job giúp đo latency, retry và trạng thái chính xác.
+Do not keep an HTTP span open for minutes waiting on asynchronous ingestion if the API has already returned a job ID. Separating the request lifecycle and job lifecycle enables accurate latency, retry, and status tracking.
 
-## 20. Liên kết trace với log
+## 20. Correlating Traces with Logs
 
-Khi log có trace ID và span ID, điều tra viên có thể đi từ một log line đến đúng trace. Trong Spring Boot với Micrometer Tracing, các trường correlation thường được tích hợp vào logging context khi bridge được cấu hình.
+When logs include trace ID and span ID, investigators can jump from a log line directly to the corresponding trace. In Spring Boot with Micrometer Tracing, correlation fields are typically integrated into the logging context once the bridge is configured.
 
-Ví dụ log có cấu trúc:
+Structured log example:
 
 ~~~json
 {
@@ -483,110 +483,110 @@ Ví dụ log có cấu trúc:
 }
 ~~~
 
-Đây là ví dụ cấu trúc log. Không ghi raw query, prompt, document text hoặc access token chỉ để tiện tìm kiếm. Log nên chứa event name, status, duration, counts và các ID được bảo vệ.
+This is an example log structure. Do not log raw queries, prompts, document text, or access tokens merely for search convenience. Logs should contain event names, statuses, durations, counts, and protected IDs.
 
-Không tự tạo trace ID khác trong log nếu tracing context hiện tại đã có ID. Nếu cần request ID cho support, lưu nó thành trường riêng.
+Do not generate another trace ID in logs when the active tracing context already has one. If a request ID is needed for support, store it as a separate field.
 
-## 21. Theo dõi model usage và chi phí trên trace
+## 21. Tracking Model Usage and Cost on Traces
 
-Một trace RAG có thể chứa nhiều model operation: query rewriting, embedding, reranking bằng model, answer generation và evaluation. Cần phân biệt token usage theo operation để biết chi phí đến từ đâu.
+A RAG trace can include multiple model operations: query rewriting, embedding, model-based reranking, answer generation, and evaluation. Token usage must be broken down by operation to know where cost comes from.
 
-Có thể ghi:
+You can record:
 
-- Model/provider cho từng operation.
+- Model/provider per operation.
 - Input/output token usage.
-- Số lần gọi.
+- Invocation count.
 - Batch size.
 - Retry count.
 - Duration.
 - Finish reason.
-- Estimated cost theo bảng giá/config version nếu ứng dụng tính được.
+- Estimated cost based on pricing tables/config version if computed by the application.
 
-Không cộng token usage của mọi span rồi coi đó là token generation duy nhất. Query rewrite, embedding và evaluator cũng tiêu thụ tài nguyên riêng. Một request có thể gọi nhiều model, nên cost attribution cần giữ operation type và model.
+Do not sum token usage across all spans and treat it as a single generation token count. Query rewriting, embedding, and evaluators also consume their own resources. One request can invoke multiple models, so cost attribution must preserve operation type and model.
 
-Không nên lưu giá tiền thành metric label. Có thể ghi cost estimate vào trace hoặc tổng hợp theo model/operation trong metrics và billing analytics.
+Do not store monetary amounts as metric labels. You can record cost estimates in traces or aggregate by model/operation in metrics and billing analytics.
 
-## 22. Bảo mật dữ liệu trong trace
+## 22. Securing Data in Traces
 
-Trace có thể chứa query, document ID, tenant, model metadata và đôi khi cả prompt/completion. Đây là dữ liệu vận hành nhưng vẫn có thể nhạy cảm.
+Traces may contain queries, document IDs, tenants, model metadata, and sometimes prompts/completions. Even as operational data, this information can still be sensitive.
 
-Nguyên tắc:
+Principles:
 
-- Mặc định không xuất prompt và completion.
-- Không ghi raw query nếu không cần.
-- Không ghi nội dung Document hoặc vector payload.
-- Không ghi API key, bearer token hoặc secret.
-- Pseudonymize user/tenant identifier nếu cần.
-- Hạn chế quyền xem trace.
-- Đặt retention theo mục đích và phân loại dữ liệu.
-- Bảo vệ exporter, collector và backend.
-- Áp dụng redaction trước khi export nếu instrumentation có thể thu thập dữ liệu nhạy cảm.
-- Audit truy cập trace trong môi trường có dữ liệu nhạy cảm.
+- Do not export prompts and completions by default.
+- Do not record raw queries unless necessary.
+- Do not record `Document` contents or vector payloads.
+- Do not record API keys, bearer tokens, or secrets.
+- Pseudonymize user/tenant identifiers when needed.
+- Restrict permissions to view traces.
+- Set retention based on purpose and data classification.
+- Protect exporters, collectors, and backends.
+- Apply redaction before export if instrumentation can collect sensitive data.
+- Audit trace access in environments handling sensitive data.
 
-Spring AI mặc định không xuất prompt/completion content trong observation vì kích thước và rủi ro riêng tư. Các property cho phép bật logging nội dung cần được quản lý chặt và chỉ bật tạm thời trong môi trường kiểm soát, với dữ liệu đã được phê duyệt.
+By default, Spring AI does not export prompt/completion content in observations due to size and privacy risks. Properties that enable content logging must be tightly controlled and enabled only temporarily in controlled environments with approved data.
 
-Trace backend thường có quyền truy cập rộng cho đội vận hành. Không đưa vào trace bất kỳ nội dung nào mà toàn bộ người có quyền xem telemetry không được phép đọc.
+Trace backends often grant broad read access to operations teams. Do not place any content into traces that not everyone with telemetry access is authorized to read.
 
-## 23. Sampling và retention
+## 23. Sampling and Retention
 
-Không phải request nào cũng cần lưu trace đầy đủ. Sampling giúp cân bằng chi phí, hiệu năng và khả năng điều tra.
+Not every request needs a full trace stored. Sampling balances cost, performance, and investigative capability.
 
-Một chiến lược có thể:
+A strategy might:
 
-- Giữ tỷ lệ nhỏ request bình thường.
-- Giữ trace có lỗi hoặc exception.
-- Giữ trace latency cao.
-- Giữ trace có outcome evaluation fail.
-- Tăng sampling tạm thời trong thời gian điều tra.
-- Rút ngắn retention cho trace có thuộc tính nhạy cảm.
+- Keep a small percentage of normal requests.
+- Keep traces with errors or exceptions.
+- Keep high-latency traces.
+- Keep traces with failed evaluation outcomes.
+- Temporarily increase sampling during incident investigation.
+- Shorten retention for traces containing sensitive attributes.
 
-Head sampling quyết định từ đầu trace có được lấy mẫu hay không. Tail sampling có thể quyết định sau khi thấy trạng thái hoặc latency, nhưng cần collector và cấu hình phù hợp. Không phải mọi backend đều hỗ trợ tail sampling giống nhau.
+Head sampling decides at the start of a trace whether it is sampled. Tail sampling can decide after observing status or latency, but requires a compatible collector and configuration. Not all backends support tail sampling identically.
 
-Sampling không được dùng để bỏ qua audit bắt buộc. Nếu nghiệp vụ cần lưu một sự kiện bảo mật hoặc giao dịch, hãy dùng audit log chuyên dụng; tracing không phải kho audit bất biến.
+Sampling must never be used to skip mandatory auditing. When business requirements call for recording a security or transaction event, use a dedicated audit log; tracing is not an immutable audit store.
 
-## 24. Đọc trace để chẩn đoán câu trả lời sai
+## 24. Reading Traces to Diagnose Incorrect Answers
 
-Khi người dùng báo một câu trả lời sai, điều tra theo trình tự:
+When a user reports an incorrect answer, investigate in sequence:
 
-1. Tìm trace bằng request ID hoặc interaction ID.
-2. Xác nhận trace thuộc đúng tenant và request.
-3. Kiểm tra query gốc và query rewrite metadata.
-4. Xem retrieval candidate count và nhánh search.
-5. Kiểm tra ACL filtering và số candidate được phép.
-6. Xem rerank order và context selection.
-7. Mở context manifest để xác nhận evidence thực tế.
-8. Kiểm tra prompt version và model operation metadata.
-9. Xem token usage, finish reason và model errors.
-10. Kiểm tra answer/citation validation.
-11. Đối chiếu response metadata với nguồn được chọn.
-12. Phân loại lỗi ở retrieval, context assembly, generation hoặc validation.
+1. Find the trace using the request ID or interaction ID.
+2. Verify the trace belongs to the right tenant and request.
+3. Inspect the original query and query rewrite metadata.
+4. Check retrieval candidate count and search branches.
+5. Check ACL filtering and the number of authorized candidates.
+6. Check rerank order and context selection.
+7. Open the context manifest to confirm the actual evidence.
+8. Check prompt version and model operation metadata.
+9. Review token usage, finish reason, and model errors.
+10. Check answer/citation validation.
+11. Cross-check response metadata against selected sources.
+12. Classify the fault under retrieval, context assembly, generation, or validation.
 
-Ví dụ: retrieval tìm đúng tài liệu, nhưng context selection loại chunk chứa ngoại lệ vì budget. Trace sẽ cho thấy candidate ID có mặt nhưng không có trong selected evidence manifest. Khi đó, lỗi nằm ở selection policy; đổi model có thể không giải quyết được nguyên nhân.
+For example, retrieval finds the right document, yet context selection drops the chunk containing an exception due to budget constraints. The trace will show the candidate ID present during retrieval but absent from the selected evidence manifest. In that case, the fault lies in selection policy; switching models will not fix the root cause.
 
-## 25. Đọc trace để chẩn đoán latency
+## 25. Reading Traces to Diagnose Latency
 
-Tổng thời gian request có thể được phân tích theo span:
+Total request time can be analyzed span by span:
 
-| Span | Duration | Diễn giải |
+| Span | Duration | Interpretation |
 |---|---:|---|
-| request.normalize | 5 ms | Chuẩn hóa input |
-| vector.search | 180 ms | Truy vấn vector store |
-| keyword.search | 75 ms | Truy vấn full-text |
-| result.merge | 12 ms | Hợp nhất |
-| rerank | 240 ms | Xếp hạng lại |
-| prompt.compose | 8 ms | Ghép context |
-| chat.model | 1.850 ms | Sinh câu trả lời |
-| citation.validate | 45 ms | Kiểm tra citation |
+| `request.normalize` | 5 ms | Input normalization |
+| `vector.search` | 180 ms | Vector store query |
+| `keyword.search` | 75 ms | Full-text query |
+| `result.merge` | 12 ms | Merging |
+| `rerank` | 240 ms | Reranking |
+| `prompt.compose` | 8 ms | Context assembly |
+| `chat.model` | 1,850 ms | Answer generation |
+| `citation.validate` | 45 ms | Citation check |
 
-Số liệu là ví dụ. Nếu hai search span chạy song song, không cộng duration của chúng để suy ra tổng retrieval wall-clock. Xem timeline và parent-child relationship để hiểu thời gian thực.
+These numbers are examples. If two search spans run in parallel, do not add their durations together to infer total retrieval wall-clock time. Inspect the timeline and parent-child relationships to understand actual elapsed time.
 
-Một span dài không luôn có nghĩa thành phần đó chậm bất thường. Có thể nó bao gồm thời gian chờ queue, retry hoặc network. Cần xem child span, event và error attribute để tìm phần chiếm thời gian.
+A long span does not always mean that component itself is abnormally slow. It may include queue wait time, retries, or network latency. Inspect child spans, events, and error attributes to locate where time was spent.
 
-## 26. Xử lý lỗi và trạng thái span
+## 26. Error Handling and Span Status
 
-Khi operation thất bại, span nên ghi trạng thái lỗi và loại lỗi phù hợp. Không bắt exception rồi đánh dấu span thành công chỉ để trace không đỏ.
+When an operation fails, the span should record error status and an appropriate error type. Do not catch an exception and mark the span successful just to keep traces from turning red.
 
-Nên phân loại:
+Suggested classifications:
 
 - Retrieval timeout.
 - Vector store unavailable.
@@ -600,30 +600,30 @@ Nên phân loại:
 - Evaluation failed.
 - Client cancellation.
 
-Một request có thể trả fallback thành công dù một nhánh retrieval lỗi. Trace nên phản ánh trạng thái từng nhánh và outcome cuối; không đánh dấu toàn bộ pipeline là thất bại nếu fallback là hành vi được thiết kế, nhưng cũng không che giấu lỗi ở child span.
+A request can return a successful fallback even when one retrieval branch fails. The trace should reflect each branch's status alongside the final outcome; do not mark the entire pipeline as failed if fallback is designed behavior, yet do not hide the error in the child span either.
 
-Với exception, ghi exception type và error code. Tránh đưa exception message chứa raw query, URL có credential hoặc payload nhạy cảm vào trace.
+For exceptions, record the exception type and error code. Avoid putting exception messages containing raw queries, URLs with credentials, or sensitive payloads into traces.
 
-## 27. Kiểm tra trace propagation bằng integration test
+## 27. Verifying Trace Propagation with Integration Tests
 
-Unit test cho một service không đủ để xác minh trace qua HTTP, async executor và model adapter. Nên có integration test với tracer/exporter in-memory hoặc test observation handler.
+Unit tests on a single service are not sufficient to verify tracing across HTTP, async executors, and model adapters. Include integration tests using an in-memory tracer/exporter or a test observation handler.
 
-Các điều kiện có thể kiểm tra:
+Conditions to verify:
 
-- Request HTTP tạo trace root.
-- RAG pipeline span là child của request span.
-- Retrieval và vector query nằm trong cùng trace.
-- ChatClient và ChatModel span được liên kết đúng.
-- Async branch giữ trace ID và có parent/link hợp lệ.
-- Error span ghi trạng thái lỗi.
-- Log correlation chứa trace ID.
-- Không có raw prompt/completion trong attributes khi logging content tắt.
+- The HTTP request creates a root trace.
+- The RAG pipeline span is a child of the request span.
+- Retrieval and vector queries belong to the same trace.
+- `ChatClient` and `ChatModel` spans are properly linked.
+- Async branches preserve the trace ID and have valid parents/links.
+- Error spans record error status.
+- Log correlation contains the trace ID.
+- No raw prompts/completions appear in attributes when content logging is disabled.
 
-Không nên assert span ID cụ thể vì ID được tạo ngẫu nhiên. Hãy kiểm tra trace ID bằng nhau, quan hệ parent, operation name và các thuộc tính ổn định.
+Do not assert specific span IDs because IDs are randomly generated. Assert matching trace IDs, parent relationships, operation names, and stable attributes.
 
-## 28. Cấu hình Spring AI observability an toàn
+## 28. Configuring Spring AI Observability Safely
 
-Các property cụ thể phụ thuộc phiên bản Spring AI. Với các phiên bản hiện hành, các tùy chọn liên quan nội dung thường có dạng:
+Exact properties depend on the Spring AI version. In current releases, content-related options commonly look like:
 
 ~~~yaml
 spring:
@@ -640,54 +640,54 @@ spring:
         log-query-response: false
 ~~~
 
-Đây là ví dụ cấu hình. Cần xác minh prefix và property có trong phiên bản dependency của ứng dụng; một số property đã được đổi tên qua các release. Giữ logging nội dung ở trạng thái tắt trong production trừ khi có phê duyệt và biện pháp bảo vệ cụ thể.
+This is an example configuration. Verify the exact prefixes and properties available in your application's dependency version; some properties have been renamed across releases. Keep content logging disabled in production unless specific approval and safeguards are in place.
 
-Spring AI ghi observation metadata ngay cả khi prompt/completion content không được xuất. Vì vậy, có thể xây dựng trace có giá trị từ duration, operation, provider, token usage, counts và IDs được bảo vệ mà không lưu nguyên văn nội dung.
+Spring AI records observation metadata even when prompt/completion content is not exported. Therefore, you can build valuable traces from durations, operations, providers, token usage, counts, and protected IDs without storing verbatim content.
 
-## 29. Giới hạn của tracing
+## 29. Limitations of Tracing
 
-Tracing cho biết hoạt động đã diễn ra và quan hệ thời gian giữa chúng; nó không tự chứng minh chất lượng nội dung.
+Tracing shows that operations occurred and their timing relationships; it does not by itself prove content quality.
 
-Một trace có thể cho thấy vector search trả về 10 document, nhưng không chứng minh 10 document đó có liên quan. Một trace có thể ghi model trả về 1.200 output token, nhưng không chứng minh câu trả lời đúng. Một citation ID trong attribute cũng không chứng minh citation trỏ tới đoạn hỗ trợ claim.
+A trace can show that vector search returned 10 documents, without proving those 10 documents are relevant. A trace can record that the model returned 1,200 output tokens, without proving the answer is accurate. A citation ID in an attribute likewise does not prove the citation points to a passage supporting the claim.
 
-Cần kết hợp tracing với:
+Combine tracing with:
 
-- Retrieval evaluation và relevance judgments.
+- Retrieval evaluation and relevance judgments.
 - Evidence coverage.
 - Faithfulness/fact checking.
 - Citation validation.
 - ACL tests.
 - Golden query regression.
-- Human review cho trường hợp rủi ro cao.
+- Human review for high-risk cases.
 
-Trace cung cấp khả năng tái hiện đường đi của dữ liệu. Evaluator và test dataset mới đánh giá nội dung có đạt tiêu chí hay không.
+Traces provide reproducibility of the data path. Evaluators and test datasets are what assess whether content meets quality criteria.
 
-## 30. Checklist triển khai
+## 30. Implementation Checklist
 
-- Mỗi request RAG có trace context được khởi tạo từ HTTP boundary.
-- Trace ID và span ID do tracing framework quản lý.
-- Span tree phản ánh query, retrieval, rerank, selection, generation và validation.
-- Các nhánh retrieval song song có quan hệ parent/link phù hợp.
-- ChatClient, ChatModel, advisor và VectorStore observations được bật.
-- Custom observation chỉ bao quanh bước nghiệp vụ cần thiết.
-- Request ID và conversation ID được phân biệt với trace ID.
-- Query và document provenance được liên kết bằng context manifest.
-- Low-cardinality và high-cardinality attributes được phân loại đúng.
-- Không dùng trace ID, user ID hoặc raw query làm metric label.
-- Async executor và Reactor context propagation được kiểm thử.
-- Log có trace ID/span ID để mở đúng trace.
-- Token usage được gắn với đúng model operation.
-- Error status và finish reason được ghi nhận.
-- Prompt/completion và vector response content mặc định không được xuất.
-- Exporter, collector và backend có quyền truy cập cùng retention phù hợp.
-- Sampling giữ được tỷ lệ trace lỗi/latency cao theo mục tiêu.
-- Có integration test xác minh trace propagation.
-- Có runbook dùng trace để điều tra lỗi retrieval, context và generation.
-- Chất lượng nội dung được đánh giá bằng evaluator/test riêng, không suy ra từ trace.
+- Every RAG request has trace context initialized at the HTTP boundary.
+- Trace IDs and span IDs are managed by the tracing framework.
+- The span tree reflects query, retrieval, rerank, selection, generation, and validation.
+- Parallel retrieval branches have appropriate parent/link relationships.
+- `ChatClient`, `ChatModel`, advisor, and `VectorStore` observations are enabled.
+- Custom observations wrap only necessary business steps.
+- Request IDs and conversation IDs are kept distinct from trace IDs.
+- Queries and document provenance are linked via a context manifest.
+- Low-cardinality and high-cardinality attributes are properly classified.
+- Trace IDs, user IDs, or raw queries are never used as metric labels.
+- Async executors and Reactor context propagation are tested.
+- Logs include trace ID/span ID to open the corresponding trace.
+- Token usage is attributed to the right model operation.
+- Error status and finish reason are recorded.
+- Prompt/completion and vector response contents are not exported by default.
+- Exporters, collectors, and backends have appropriate access controls and retention.
+- Sampling captures error and high-latency traces at target rates.
+- Integration tests verify trace propagation.
+- Runbooks exist for using traces to investigate retrieval, context, and generation issues.
+- Content quality is evaluated with dedicated evaluators/tests rather than inferred from traces.
 
-Liên kết trace giữa câu hỏi, bước truy xuất và phản hồi cuối giúp nhóm vận hành nhìn thấy một request RAG như một hành trình có cấu trúc. Spring AI đã instrument nhiều thành phần thông qua Micrometer, còn ứng dụng bổ sung observation cho các bước nghiệp vụ như query rewrite, context selection và citation validation. Khi trace ID được truyền xuyên service, context manifest liên kết response với evidence thực tế, thuộc tính được phân loại đúng và nội dung nhạy cảm không bị xuất mặc định, việc điều tra chất lượng, latency và chi phí trở nên có căn cứ hơn.
+Linking traces across questions, retrieval steps, and final responses enables operations teams to view a RAG request as a structured journey. Spring AI already instruments many components through Micrometer, while applications add observations for business steps such as query rewriting, context selection, and citation validation. When trace IDs propagate across services, context manifests link responses to actual evidence, attributes are properly classified, and sensitive content is not exported by default, investigating quality, latency, and cost becomes evidence-driven.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring AI — Observability](https://docs.spring.io/spring-ai/reference/observability/index.html)
 - [Spring AI — Chat Client API](https://docs.spring.io/spring-ai/reference/api/chatclient.html)

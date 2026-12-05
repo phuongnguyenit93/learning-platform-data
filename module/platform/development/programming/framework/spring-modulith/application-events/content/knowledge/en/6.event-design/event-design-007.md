@@ -1,83 +1,83 @@
-# Correlation identifier
+# Correlation Identifier
 
-## 1. Tại sao event cần correlation identifier?
+## 1. Why do events need a correlation identifier?
 
-Trong một **modular monolith**, một yêu cầu nghiệp vụ có thể tạo ra nhiều application event. Chẳng hạn, khi hệ thống ghi nhận một đơn hàng đã thanh toán, module `orders` phát `OrderPaid`; module `loyalty` cộng điểm rồi phát `PointsGranted`; module `notifications` tiếp tục gửi thông báo. Các bước có thể diễn ra trong những transaction và những luồng thực thi khác nhau.
+In a **modular monolith**, one business request can generate multiple application events. For example, when the system records that an order has been paid, the `orders` module publishes `OrderPaid`; the `loyalty` module awards points and publishes `PointsGranted`; the `notifications` module then sends a notification. These steps may run across different transactions and execution threads.
 
-Khi khách hàng báo “tôi đã thanh toán nhưng chưa nhận được thông báo cộng điểm”, chỉ biết có event `OrderPaid` và `PointsGranted` là chưa đủ. Người vận hành cần trả lời: **những event, bản ghi publication, lần retry và dòng log nào thuộc cùng một quy trình?**
+When a customer reports “I paid, yet I haven't received a points notification,” merely knowing that `OrderPaid` and `PointsGranted` exist is not enough. Operators need to answer: **which events, publication records, retry attempts, and log lines belong to the same workflow?**
 
-**Correlation identifier (correlation ID, `correlationId`)** là một định danh được **giữ ổn định xuyên suốt các thao tác thuộc cùng một luồng nghiệp vụ**. Mỗi event trong chuỗi mang theo định danh ấy để có thể tìm, đối chiếu và truy vết các bước có liên quan.
+A **correlation identifier (correlation ID, `correlationId`)** is an identifier kept **constant across operations belonging to the same business flow**. Every event in the chain carries that identifier so related steps can be found, correlated, and traced.
 
-Ví dụ:
+Example:
 
 ~~~mermaid
 flowchart LR
-    R["Yêu cầu ghi nhận thanh toán<br/>correlationId = C-42"] --> O["orders<br/>OrderPaid<br/>eventId = E-1"]
+    R["Payment recording request<br/>correlationId = C-42"] --> O["orders<br/>OrderPaid<br/>eventId = E-1"]
     O --> L["loyalty<br/>PointsGranted<br/>eventId = E-2"]
-    L --> N["notifications<br/>Xử lý thông báo"]
+    L --> N["notifications<br/>Handle notification"]
     O -.-> CID["correlationId = C-42"]
     L -.-> CID
     N -.-> CID
 ~~~
 
-Các giá trị `C-42`, `E-1`, `E-2` chỉ là ký hiệu minh họa; hệ thống thực tế nên dùng định dạng có độ duy nhất cao như UUID. **`correlationId` của chuỗi là một**, còn **`eventId` của mỗi event là khác nhau**.
+Values `C-42`, `E-1`, and `E-2` are illustrative symbols; production systems should use a high-uniqueness format such as UUID. **The chain shares one `correlationId`**, whereas **each event has its own `eventId`**.
 
-Đối với module `SPRING_MODULITH_APPLICATION_EVENTS`, correlation ID là một thành phần thiết kế hợp đồng event giúp giảm phụ thuộc trực tiếp giữa các module, đồng thời hỗ trợ quan sát các listener chạy sau commit, kiểm tra publication bị lỗi và phân tích lần xử lý lại. Bản thân correlation ID **không tạo ra cơ chế retry hay bảo đảm giao nhận**; nó cung cấp ngữ cảnh để hiểu chúng.
+For the `SPRING_MODULITH_APPLICATION_EVENTS` module, correlation IDs are an event contract design element that reduces direct inter-module coupling while supporting observability of post-commit listeners, inspection of failed publications, and analysis of retries. By itself, a correlation ID **does not provide a retry mechanism or delivery guarantees**; it supplies the context to understand them.
 
-Sau bài học, bạn cần có thể:
+After this lesson, you should be able to:
 
-- Phân biệt `correlationId`, `eventId`, `causationId`, khóa nghiệp vụ và tracing `traceId`.
-- Xác định nơi khởi tạo và cách truyền correlation ID giữa các event, kể cả qua `@ApplicationModuleListener` bất đồng bộ.
-- Thiết kế event bất biến mang metadata đủ để tìm chuỗi xử lý sau commit và trong quá trình phục hồi.
-- Viết log và test kiểm tra chuỗi correlation, không nhầm correlation ID với khóa chống xử lý trùng.
+- Distinguish `correlationId`, `eventId`, `causationId`, business keys, and tracing `traceId`.
+- Identify where to initialize and how to propagate a correlation ID across events, including across asynchronous `@ApplicationModuleListener`s.
+- Design immutable events carrying sufficient metadata to trace a processing chain post-commit and during recovery.
+- Write logs and tests verifying correlation chains without confusing correlation IDs with deduplication keys.
 
-## 2. Phân biệt các loại định danh
+## 2. Distinguishing different types of identifiers
 
-Các hệ thống thường có nhiều định danh cùng xuất hiện trong một event, nhưng mỗi loại trả lời một câu hỏi khác nhau:
+Systems often include several identifiers within a single event, each answering a different question:
 
-| Trường | Câu hỏi trả lời | Phạm vi ổn định | Ví dụ |
+| Field | Question answered | Stability scope | Example |
 | --- | --- | --- | --- |
-| `correlationId` | Những công việc nào thuộc cùng một quy trình? | Giữ nguyên cho cả chuỗi sự kiện liên quan | UUID của luồng ghi nhận thanh toán |
-| `eventId` | Đây là lần xuất hiện sự kiện nào? | Riêng cho một event logic, giữ nguyên khi phát lại event đó | UUID của `OrderPaid` |
-| `causationId` | Event nào trực tiếp dẫn đến event này? | Trỏ tới `eventId` của event nguyên nhân gần nhất | `PointsGranted.causationId = OrderPaid.eventId` |
-| `orderId` / business key | Dữ liệu nghiệp vụ nào đang được xử lý? | Theo thực thể/quy tắc nghiệp vụ | UUID đơn hàng |
-| `traceId` | Các span kỹ thuật của một trace phân tán nào liên quan? | Theo ngữ cảnh tracing hiện hoạt | ID do hệ tracing quản lý |
-| `publicationId` | Bản ghi giao event đến một listener cụ thể nào? | Theo bản ghi trong publication registry | ID nội bộ do registry quản lý |
+| `correlationId` | Which tasks belong to the same workflow? | Constant across the entire chain of related events | UUID of the payment recording flow |
+| `eventId` | Which event occurrence is this? | Unique to one logical event; preserved when replaying that event | UUID of `OrderPaid` |
+| `causationId` | Which event directly led to this event? | Points to `eventId` of the immediate causing event | `PointsGranted.causationId = OrderPaid.eventId` |
+| `orderId` / business key | Which business entity is being processed? | Follows the entity/business rule | Order UUID |
+| `traceId` | Which technical spans of a distributed trace relate? | Follows active tracing context | ID managed by the tracing system |
+| `publicationId` | Which delivery record targets a specific listener? | Follows the record in the publication registry | Internal ID managed by the registry |
 
-Những khác biệt cần nhớ:
+Key distinctions to remember:
 
-1. **`eventId` không phải `correlationId`.** Hai event sinh ra trong cùng quy trình có hai `eventId` khác nhau nhưng thường dùng chung một `correlationId`.
-2. **`causationId` không phải `correlationId`.** Hai event anh em cùng do `OrderPaid` kích hoạt có thể cùng `causationId` nhưng mỗi event có `eventId` riêng; cả hai chia sẻ `correlationId`.
-3. **`orderId` không thay thế `correlationId`.** Một đơn có thể đi qua nhiều quy trình độc lập: đặt hàng, thanh toán, hoàn tiền, xử lý khiếu nại. Các quy trình này có thể cần correlation ID khác nhau.
-4. **`traceId` không mặc nhiên là correlation ID nghiệp vụ.** Trace kỹ thuật có thể kết thúc khi HTTP request hoàn thành; một listener được retry ngày hôm sau hoặc một message được nhận ở tiến trình khác có thể có trace mới.
-5. **ID của Event Publication Registry không phải ID sự kiện do bạn thiết kế.** Registry theo dõi bản ghi giao nhận cho listener; không nên phụ thuộc vào cấu trúc ID nội bộ của registry để biểu diễn luồng nghiệp vụ.
+1. **`eventId` is not `correlationId`.** Two events produced in the same workflow have different `eventId` values, yet usually share one `correlationId`.
+2. **`causationId` is not `correlationId`.** Two sibling events both triggered by `OrderPaid` may share `causationId`, yet each has its own `eventId`; both share `correlationId`.
+3. **`orderId` does not replace `correlationId`.** A single order can pass through multiple independent workflows: placement, payment, refund, dispute handling. Those workflows may require distinct correlation IDs.
+4. **`traceId` is not automatically a business correlation ID.** A technical trace may end when the HTTP request finishes; a listener retried the next day or a message received in another process may have a new trace.
+5. **The Event Publication Registry's ID is not your designed event ID.** The registry tracks delivery records per listener; do not rely on the registry's internal ID structure to represent a business flow.
 
-Correlation ID thường là một **chuỗi định danh opaque**: bên nhận so sánh, ghi log và chuyển tiếp mà không cần phân tích nội dung. UUID là lựa chọn phổ biến, nhưng một chuỗi do tổ chức quản lý cũng có thể phù hợp nếu chuẩn hóa độ dài, cú pháp và nguồn tin cậy.
+A correlation ID is typically an **opaque identifier string**: recipients compare, log, and forward it without parsing its contents. UUIDs are a common choice, though an organization-managed string can also work if length, syntax, and trusted origin are standardized.
 
-## 3. Chọn ranh giới của một correlation ID
+## 3. Choosing the boundary of a correlation ID
 
-Câu hỏi khó nhất là “**cùng một quy trình**” nghĩa là gì trong hệ thống cụ thể. Nếu mỗi thao tác nhỏ đều tạo một correlation ID mới, việc truy vết chuỗi sẽ bị đứt. Nếu dùng một ID cho toàn bộ vòng đời khách hàng, tập kết quả quá rộng và mất khả năng phân biệt các công việc.
+The hardest question is what “**the same workflow**” means in a concrete system. If every tiny operation generates a new correlation ID, chain tracing breaks. If a single ID covers a customer's entire lifetime, result sets become too broad and lose the ability to distinguish individual operations.
 
-Một số quy ước thực tế:
+Practical conventions:
 
-| Tình huống | Quy tắc thường phù hợp |
+| Scenario | Typically appropriate rule |
 | --- | --- |
-| Một lần đặt đơn kích hoạt kiểm tra tồn kho và gửi xác nhận | Tất cả event do lần đặt đơn này gây ra mang cùng correlation ID |
-| Một event tạo nhiều event phản ứng ở các module | Mỗi event con có `eventId` riêng, kế thừa `correlationId` của event cha |
-| Listener lỗi rồi nhận lại **chính event cũ** | Giữ nguyên `eventId` và `correlationId` của event cũ |
-| Người dùng chủ động bắt đầu thao tác hoàn tiền mới cho cùng một đơn | Thường tạo correlation ID mới cho quy trình hoàn tiền; liên kết với đơn qua business key |
-| Một tác vụ định kỳ quét 1.000 đơn độc lập | Có thể dùng một `batchId` để liên kết cả lượt chạy và correlation ID riêng cho từng đơn, tùy yêu cầu vận hành |
-| Một thao tác từ đối tác có request ID đã xác thực | Có thể dùng hoặc ánh xạ ID upstream theo chính sách; kiểm tra nguồn và định dạng trước khi tin cậy |
+| An order placement triggers inventory check and confirmation | All events caused by that placement share the same correlation ID |
+| One event triggers multiple reaction events across modules | Each child event gets its own `eventId` and inherits the parent's `correlationId` |
+| Listener fails and receives **the same old event** again | Keep the old event's `eventId` and `correlationId` intact |
+| User actively initiates a new refund operation on the same order | Usually create a new correlation ID for the refund flow; link to the order via business key |
+| Scheduled job scans 1,000 independent orders | May use a `batchId` to link the entire run plus a separate correlation ID per order, per operational needs |
+| Partner operation includes a validated request ID | May adopt or map upstream IDs per policy; validate origin and format before trusting |
 
-**Không tự động coi mọi event có cùng `orderId` là cùng correlation.** Một correlation ID mô tả **một luồng nguyên nhân / công việc**, trong khi business key mô tả **đối tượng mà công việc tác động lên**.
+**Do not automatically treat every event with the same `orderId` as having the same correlation.** A correlation ID describes **one causal/execution flow**, whereas a business key describes **the object that flows act upon**.
 
-Khi có quy trình cha và quy trình con kéo dài nhiều ngày, có thể giữ thêm `workflowId` hoặc `parentCorrelationId` để liên kết ở cấp cao hơn. Đừng thêm các trường này nếu chưa có nhu cầu truy vết cụ thể và quy ước rõ ràng.
+When parent and child workflows span multiple days, you can also keep `workflowId` or `parentCorrelationId` for higher-level linking. Do not add such fields until there is a concrete tracing need and clear convention.
 
-## 4. Đặt metadata ngay trong hợp đồng event
+## 4. Placing metadata right in the event contract
 
-Trong Spring Modulith, các module nên giao tiếp bằng kiểu event công khai, bất biến và có ý nghĩa nghiệp vụ. Correlation ID nên được **mang theo trong payload hoặc metadata bền vững đi cùng event**, thay vì chỉ nằm trong biến của request hiện tại.
+In Spring Modulith, modules should communicate via public, immutable, semantically meaningful event types. The correlation ID should be **carried inside the payload or durable metadata alongside the event**, rather than living only in variables of the current request.
 
-Ví dụ `orders` công bố event sau khi đã xác nhận thanh toán thành công:
+Example where `orders` publishes an event after confirming payment succeeded:
 
 ~~~java
 // com/example/shop/orders/OrderPaid.java
@@ -101,66 +101,66 @@ public record OrderPaid(
         Objects.requireNonNull(orderId, "orderId");
         Objects.requireNonNull(customerId, "customerId");
         Objects.requireNonNull(occurredAt, "occurredAt");
-        // causationId = null khi đây là event gốc của chuỗi.
+        // causationId = null when this is the root event of the chain.
     }
 }
 ~~~
 
-Một số lựa chọn thiết kế trong ví dụ:
+Design choices in this example:
 
-- `record` làm payload khó bị thay đổi ngoài ý muốn sau khi publish.
-- `eventId` xác định duy nhất một event logic; **không tạo lại ID này khi retry cùng event**.
-- `correlationId` bắt buộc để listener không phải đoán ngữ cảnh từ request đang chạy.
-- `causationId` có thể `null` khi không có event trực tiếp đứng trước; nếu ứng dụng yêu cầu non-null tuyệt đối, có thể mô hình bằng kiểu metadata khác.
-- `occurredAt` thể hiện thời điểm xảy ra sự kiện nghiệp vụ, không phải thời điểm listener chạy hoặc được retry.
-- `orderId` và `customerId` cung cấp dữ liệu cần thiết để consumer hoạt động; không truyền entity JPA, Spring bean hay đối tượng mutable nội bộ.
+- `record` makes the payload resistant to accidental mutation after publication.
+- `eventId` uniquely identifies a logical event; **never regenerate this ID when retrying the same event**.
+- `correlationId` is mandatory so listeners do not have to guess context from an active request.
+- `causationId` may be `null` when there is no immediate preceding event; if the application requires strict non-nullability, model it with another metadata type.
+- `occurredAt` represents when the business event occurred, not when a listener runs or is retried.
+- `orderId` and `customerId` supply the data consumers need to act; do not pass JPA entities, Spring beans, or internal mutable objects.
 
-Hợp đồng chung kiểu `EventMetadata` cũng có thể được dùng nếu nhiều event cần cùng cấu trúc. Tuy nhiên, không nên buộc toàn bộ module phụ thuộc vào một thư viện “common” chứa cả entity và service nghiệp vụ. Một kiểu metadata nhỏ, ổn định với quy tắc sở hữu rõ ràng là đủ.
+A shared contract like `EventMetadata` can also be used when many events need the same structure. However, avoid forcing every module to depend on a “common” library containing business entities and services. A small, stable metadata type with clear ownership rules suffices.
 
-Nếu event được lưu bền, externalize hoặc trao đổi với hệ thống khác, **cách serialize/deserialize metadata phải được kiểm thử** theo backend và phiên bản thư viện đang dùng. Thay đổi kiểu dữ liệu của correlation ID có thể làm bản ghi publication cũ không đọc lại được nếu không có chiến lược tương thích.
+If events are persisted durably, externalized, or exchanged with other systems, **metadata serialization/deserialization must be tested** for the active backend and library versions. Changing the correlation ID's data type can make legacy publication records unreadable without a compatibility strategy.
 
-## 5. Luồng mẫu: orders → loyalty → notifications
+## 5. Sample flow: orders → loyalty → notifications
 
-Giả sử module `orders` phát `OrderPaid` sau khi đã ghi nhận thanh toán hợp lệ. `loyalty` cộng điểm cho đơn đã thanh toán, phát `PointsGranted` và `notifications` gửi email thông báo điểm. Mỗi module tự sở hữu dữ liệu và hành vi của mình.
+Suppose the `orders` module publishes `OrderPaid` after recording a valid payment. `loyalty` awards points for the paid order, publishes `PointsGranted`, and `notifications` sends an email announcing the points. Each module owns its own data and behavior.
 
 ~~~mermaid
 sequenceDiagram
-    participant API as Cổng vào
+    participant API as Ingress
     participant O as orders
     participant R as Event Publication Registry
     participant L as loyalty
     participant N as notifications
-    API->>O: Ghi nhận thanh toán (correlationId=C1)
-    O->>O: Commit thay đổi OrderPaid
-    O-->>R: Publication của OrderPaid (C1, E1)
+    API->>O: Record payment (correlationId=C1)
+    O->>O: Commit OrderPaid change
+    O-->>R: Publication of OrderPaid (C1, E1)
     R-->>L: OrderPaid (C1, E1)
-    L->>L: Cộng điểm trong transaction riêng
-    L-->>R: Publication của PointsGranted (C1, E2, cause=E1)
+    L->>L: Credit points in separate transaction
+    L-->>R: Publication of PointsGranted (C1, E2, cause=E1)
     R-->>N: PointsGranted (C1, E2)
-    N->>N: Ghi nhận/gửi thông báo
+    N->>N: Record/send notification
 ~~~
 
-Sơ đồ thể hiện **quan hệ nhân quả**, lược bỏ chi tiết thời điểm registry ghi publication trong transaction nguồn. Khi registry bền vững được cấu hình đúng, các bản ghi publication cho transactional listeners được ghi theo cơ chế transaction của Spring Modulith và dùng để phát hiện lần xử lý chưa hoàn tất.
+The diagram shows **causal relationships**, omitting details of when the registry writes publications within the source transaction. When a durable registry is configured properly, publication records for transactional listeners are written according to Spring Modulith's transaction mechanism and used to detect incomplete runs.
 
-### 5.1. Tạo correlation ID ở điểm bắt đầu quy trình
+### 5.1. Generating the correlation ID at the workflow entry point
 
-Điểm bắt đầu có thể là HTTP controller, webhook đã xác thực, scheduler hoặc một listener bắt đầu quy trình mới. Chính điểm này phải xác định **correlation ID chuẩn của lần xử lý**.
+The entry point may be an HTTP controller, a verified webhook, a scheduler, or a listener starting a new workflow. That entry point must establish **the canonical correlation ID for the run**.
 
-Ví dụ trong lớp tiếp nhận kết quả thanh toán **đã được xác thực**:
+Example in a handler receiving **already verified** payment results:
 
 ~~~java
-// Phương thức minh họa tại boundary nhận thông tin thanh toán hợp lệ
+// Illustrative method at the boundary receiving valid payment information
 public void onVerifiedPayment(UUID orderId) {
     UUID correlationId = UUID.randomUUID();
     orderPaymentService.recordVerifiedPayment(orderId, correlationId);
 }
 ~~~
 
-Ứng dụng thực cần xác thực webhook/chữ ký, kiểm tra giao dịch và chống xử lý lại yêu cầu thanh toán trước khi đánh dấu đơn đã trả tiền. Nếu thao tác do một bước nghiệp vụ trước đó kích hoạt, nên **truyền correlation ID sẵn có** thay vì tạo mới tùy ý.
+A real application must verify webhook signatures, inspect the transaction, and deduplicate payment requests before marking an order paid. If the operation is triggered by a prior business step, **pass the existing correlation ID** rather than generating a new one arbitrarily.
 
-Với header HTTP như `X-Correlation-ID` do client gửi, không mặc nhiên tin cậy giá trị đó: hãy giới hạn kích thước, kiểm tra định dạng, tránh ký tự có thể làm hỏng log và phân biệt ID bên ngoài với ID nội bộ. Một lựa chọn an toàn là tạo UUID nội bộ và chỉ lưu ID phía đối tác dưới tên riêng (`externalRequestId`) nếu cần đối soát.
+For client-supplied HTTP headers such as `X-Correlation-ID`, do not trust the value blindly: limit length, validate format, avoid characters that can corrupt logs, and distinguish external IDs from internal IDs. A safe option is to generate an internal UUID and store the partner's ID under its own name (`externalRequestId`) if reconciliation is needed.
 
-### 5.2. Publisher tạo event gốc với correlation ID được truyền vào
+### 5.2. Publisher creates the root event with the passed-in correlation ID
 
 ~~~java
 // com/example/shop/orders/internal/OrderPaymentService.java
@@ -192,14 +192,14 @@ public class OrderPaymentService {
     public void recordVerifiedPayment(UUID orderId, UUID correlationId) {
         OrderEntity order = orders.findById(orderId).orElseThrow();
         if (order.isPaid()) {
-            return; // Giao dịch đã ghi nhận, không tạo event mới.
+            return; // Transaction already recorded; do not emit a new event.
         }
-        order.markPaid(); // Kiểm tra quy tắc và cập nhật trạng thái.
+        order.markPaid(); // Check rules and update state.
 
         publisher.publishEvent(new OrderPaid(
-                UUID.randomUUID(), // eventId riêng cho OrderPaid
-                correlationId,      // Giữ từ boundary
-                null,               // Event gốc không có causationId
+                UUID.randomUUID(), // dedicated eventId for OrderPaid
+                correlationId,      // Preserved from the boundary
+                null,               // Root event has no causationId
                 order.getId(),
                 order.getCustomerId(),
                 Instant.now(clock)));
@@ -207,13 +207,13 @@ public class OrderPaymentService {
 }
 ~~~
 
-`OrderRepository`, `OrderEntity` và bean `Clock` là những thành phần giả định đã có. Mã minh họa tập trung vào thiết kế event: việc kiểm chứng thanh toán và tính nguyên tử khi hai callback đến đồng thời cần được xử lý bởi logic nghiệp vụ/constraint riêng.
+`OrderRepository`, `OrderEntity`, and the `Clock` bean are assumed components. The snippet focuses on event design: payment verification and atomicity when two callbacks arrive concurrently must be handled by separate business logic/constraints.
 
-**`publishEvent(...)` không đồng nghĩa transaction đã commit.** Listener đồng bộ thông thường có thể chạy ngay; listener sau commit sẽ chỉ chạy sau khi transaction nguồn commit thành công. Nếu transaction nguồn rollback, các listener `AFTER_COMMIT` sẽ không được gọi như thể việc thanh toán đã hoàn tất.
+**`publishEvent(...)` does not mean the transaction has committed.** Regular synchronous listeners can run immediately; post-commit listeners will only run after the source transaction commits successfully. If the source transaction rolls back, `AFTER_COMMIT` listeners will not be invoked as if payment completed.
 
-### 5.3. Consumer kế thừa correlation ID khi phát event tiếp theo
+### 5.3. Consumer inherits the correlation ID when publishing the next event
 
-`loyalty` công bố event trong public API của chính nó:
+`loyalty` publishes an event in its own public API:
 
 ~~~java
 // com/example/shop/loyalty/PointsGranted.java
@@ -233,7 +233,7 @@ public record PointsGranted(
 ) {}
 ~~~
 
-Listener `loyalty` tiêu thụ API event của `orders`:
+The `loyalty` listener consumes `orders`' event API:
 
 ~~~java
 // com/example/shop/loyalty/internal/OrderPaidListener.java
@@ -264,15 +264,15 @@ class OrderPaidListener {
 
     @ApplicationModuleListener
     void on(OrderPaid parent) {
-        // Trả về true khi thực sự ghi thêm một khoản thưởng mới.
+        // Returns true when a new reward entry is actually recorded.
         if (!ledger.creditOnce(parent.orderId(), parent.customerId(), 10)) {
             return;
         }
 
         publisher.publishEvent(new PointsGranted(
-                UUID.randomUUID(),   // Event con có eventId mới
-                parent.correlationId(), // Giữ nguyên correlationId
-                parent.eventId(),      // Ghi nhận nguyên nhân trực tiếp
+                UUID.randomUUID(),   // Child event gets a new eventId
+                parent.correlationId(), // Preserve correlationId
+                parent.eventId(),      // Record direct cause
                 parent.orderId(),
                 parent.customerId(),
                 10,
@@ -281,13 +281,13 @@ class OrderPaidListener {
 }
 ~~~
 
-`LoyaltyLedger.creditOnce(...)` là hợp đồng minh họa. Cần cài đặt nó với unique constraint phù hợp trên đơn/vai trò phần thưởng, bảo đảm **ghi sổ điểm và cập nhật số dư trong cùng transaction**, đồng thời xử lý cạnh tranh khi hai listener chạy đồng thời.
+`LoyaltyLedger.creditOnce(...)` is an illustrative contract. Implement it with an appropriate unique constraint on the order/reward role, ensuring **ledger entry and balance update occur in the same transaction**, while handling concurrency if two listeners execute simultaneously.
 
-`@ApplicationModuleListener` của Spring Modulith cung cấp mẫu listener bất đồng bộ, xử lý sau commit và trong transaction mới (`REQUIRES_NEW`). Ứng dụng phải cấu hình hỗ trợ async/executor phù hợp, ví dụ bật `@EnableAsync` nếu cần. Trong transaction của listener, việc ghi điểm và phát `PointsGranted` nên cùng cơ chế commit; nếu dùng Event Publication Registry bền vững, publication cho event con cũng cần được ghi một cách nhất quán.
+Spring Modulith's `@ApplicationModuleListener` provides an asynchronous listener pattern executing after commit and in a new transaction (`REQUIRES_NEW`). The application must configure appropriate async/executor support, such as enabling `@EnableAsync` if needed. Within the listener's transaction, crediting points and publishing `PointsGranted` should commit together; if a persistent Event Publication Registry is used, publications for child events must also be recorded consistently.
 
-**Đừng copy `parent.eventId()` vào `PointsGranted.eventId`**: đó là hai sự kiện khác nhau. Event con phải có ID mới; `parent.eventId()` thuộc trường `causationId`. `correlationId` vẫn giữ nguyên.
+**Never copy `parent.eventId()` into `PointsGranted.eventId`**: those are two distinct events. The child event must receive a new ID; `parent.eventId()` belongs in `causationId`. `correlationId` remains preserved.
 
-### 5.4. Listener cuối đọc trực tiếp correlation ID từ event
+### 5.4. Final listener reads the correlation ID directly from the event
 
 ~~~java
 // com/example/shop/notifications/internal/PointsNotificationListener.java
@@ -330,81 +330,81 @@ class PointsNotificationListener {
 }
 ~~~
 
-Để correlation ID thực sự hiện ra trên log, cấu hình logging phải xuất khóa MDC `correlationId` (ví dụ trong pattern hoặc JSON structured logging). `NotificationService` và các bean khác trong ví dụ là hợp đồng minh họa; hiệu ứng gửi email cần cơ chế idempotency riêng.
+For the correlation ID to actually appear in logs, logging configuration must output the MDC key `correlationId` (for example in the log pattern or JSON structured logging). `NotificationService` and other beans in the example are illustrative contracts; email delivery side effects require their own idempotency mechanism.
 
-**Lý do phải lấy ID từ event:** listener `@ApplicationModuleListener` có thể chạy trên thread khác với HTTP request gốc. `MDC` thường là thread-local; giá trị trong thread publisher không được bảo đảm tự xuất hiện ở thread listener. Hơn nữa, khi retry hoặc restart, thread ban đầu không còn tồn tại. Việc phục hồi từ event đã lưu mới là nguồn ngữ cảnh phù hợp.
+**Why read the ID from the event:** an `@ApplicationModuleListener` may run on a different thread from the original HTTP request. `MDC` is typically thread-local; values on the publisher thread are not guaranteed to appear automatically on the listener thread. Moreover, during a retry or restart, the original thread no longer exists. Restoring from the persisted event is the reliable source of context.
 
-## 6. Event metadata và context kỹ thuật không phải cùng một thứ
+## 6. Event metadata and technical context are not the same thing
 
-Một request HTTP có thể mang:
+An HTTP request may carry:
 
-- `X-Correlation-ID`: quy ước ứng dụng/đối tác, có thể được sinh hoặc kiểm tra tại boundary.
-- `traceparent` theo W3C Trace Context: metadata để hệ thống tracing nối các span kỹ thuật.
-- `X-Request-ID`: định danh một HTTP request cụ thể, không nhất thiết bao trùm toàn bộ quy trình event.
+- `X-Correlation-ID`: an application/partner convention, possibly generated or validated at the boundary.
+- `traceparent` per W3C Trace Context: metadata for the tracing system to link technical spans.
+- `X-Request-ID`: identifies one specific HTTP request, not necessarily spanning the entire event workflow.
 
-Trong hệ thống có Micrometer Tracing/OpenTelemetry, `traceId` giúp xem độ trễ và quan hệ giữa các span. Còn `correlationId` do ứng dụng chọn có thể duy trì **xuyên qua các lần chạy bất đồng bộ và retry** ngay cả khi trace kỹ thuật được tạo mới.
+In a system with Micrometer Tracing/OpenTelemetry, `traceId` shows latency and relationships between spans. Meanwhile, the application-chosen `correlationId` can persist **across asynchronous runs and retries** even when a new technical trace is started.
 
-Một sự kiện trong DB có thể được phục hồi sau nhiều giờ. Khi đó:
+An event in the DB might be recovered many hours later. At that point:
 
 ~~~text
-Ngày 1:
+Day 1:
   correlationId = C1
   eventId       = E1
   traceId       = T1
-  listener lỗi trước khi hoàn tất
+  listener fails before completing
 
-Ngày 2:
-  correlationId = C1   # Kế thừa từ cùng event được phát lại
-  eventId       = E1   # Vẫn là event logic E1
-  traceId       = T2   # Trace kỹ thuật có thể khác
+Day 2:
+  correlationId = C1   # Inherited from the same replayed event
+  eventId       = E1   # Still logical event E1
+  traceId       = T2   # Technical trace may differ
 ~~~
 
-Không giả định Spring Modulith tự đồng bộ `correlationId` với tracing framework. Nếu cần nối trace/span khi xử lý ở thread khác, cấu hình propagation/instrumentation tương ứng và kiểm chứng hành vi. Dù có tracing, việc **ghi correlation ID vào event** vẫn giúp truy vết tại mức nghiệp vụ lâu dài hơn thời gian giữ trace.
+Do not assume Spring Modulith automatically synchronizes `correlationId` with the tracing framework. If spans/traces must be linked when processing on another thread, configure the corresponding propagation/instrumentation and verify its behavior. Even with tracing in place, **recording a correlation ID in the event** enables business-level tracing beyond trace retention windows.
 
-Khi thiết kế log và metrics:
+When designing logs and metrics:
 
-1. Ghi `correlationId`, `eventId`, `causationId` và business key cần thiết ở **log/event audit** có kiểm soát quyền truy cập.
-2. Ghi trạng thái giao nhận: received, succeeded, failed, resubmitted; dùng timestamp và latency để đối soát.
-3. Với hệ metrics, **không đặt UUID correlation ID làm label/tag cho từng time series**: số lượng giá trị khác nhau rất lớn, dễ gây vấn đề cardinality. Dùng tên event, tên module, trạng thái và loại lỗi làm metric tags; ID chi tiết giữ trong log/trace.
-4. Không đặt email, token, thông tin thanh toán hay dữ liệu cá nhân vào correlation ID, và không đưa payload nhạy cảm nguyên vẹn vào log.
+1. Log `correlationId`, `eventId`, `causationId`, and necessary business keys in **access-controlled logs/audit events**.
+2. Record delivery states: received, succeeded, failed, resubmitted; use timestamps and latency for reconciliation.
+3. For metrics systems, **do not use UUID correlation IDs as labels/tags on time series**: the huge number of unique values causes cardinality explosions. Use event name, module name, status, and error category as metric tags; keep detailed IDs in logs/traces.
+4. Never embed emails, tokens, payment info, or personal data in correlation IDs, and never dump sensitive payloads verbatim into logs.
 
-## 7. Tác dụng khi retry và Event Publication Registry
+## 7. Role in retries and the Event Publication Registry
 
-**Event Publication Registry** của Spring Modulith giúp theo dõi việc publish đến các transactional listeners, nhận diện publication chưa hoàn tất và hỗ trợ phục hồi tùy implementation/cấu hình. Nó không phải cơ chế tự sinh `correlationId`, `eventId` hoặc `causationId` cho domain event của bạn. Các trường ấy phải được thiết kế trong hợp đồng event và bảo toàn trong khi serialize, lưu, phục hồi.
+Spring Modulith's **Event Publication Registry** helps track publications to transactional listeners, identify incomplete publications, and support recovery depending on implementation/configuration. It is not a mechanism that automatically generates `correlationId`, `eventId`, or `causationId` for your domain events. Those fields must be designed into the event contract and preserved during serialization, persistence, and recovery.
 
-Một ví dụ sự cố:
+An example incident:
 
 ~~~mermaid
 sequenceDiagram
     participant O as orders
     participant R as Publication Registry
     participant L as loyalty
-    O->>R: OrderPaid(E1, C1) được ghi publication
-    R-->>L: Giao OrderPaid(E1, C1)
-    L--xR: Xử lý lỗi, publication chưa hoàn tất
-    Note over R,L: Sau khi sửa lỗi / kích hoạt phục hồi
-    R-->>L: Giao lại OrderPaid(E1, C1)
-    L->>L: Ghi điểm idempotent
-    L-->>R: Hoàn tất publication
+    O->>R: OrderPaid(E1, C1) publication recorded
+    R-->>L: Deliver OrderPaid(E1, C1)
+    L--xR: Processing fails, publication incomplete
+    Note over R,L: After bug fix / triggering recovery
+    R-->>L: Redeliver OrderPaid(E1, C1)
+    L->>L: Credit points idempotently
+    L-->>R: Complete publication
 ~~~
 
-Khi giao lại **cùng một event**, ID của event và correlation phải giữ nguyên. Nếu listener sau đó phát một event mới `PointsGranted`, event mới có `eventId` riêng và `causationId = E1`. Điều này giúp truy vấn toàn bộ chuỗi, kể cả đoạn đã từng thất bại.
+When redelivering **the same event**, the event ID and correlation ID must remain unchanged. If the listener subsequently emits a new event `PointsGranted`, the new event receives its own `eventId` and `causationId = E1`. This allows querying the entire chain, including segments that previously failed.
 
-Lưu ý:
+Notes:
 
-- **Correlation ID không phải khóa idempotency.** Hai event hợp lệ trong cùng quy trình có cùng correlation ID; việc deduplicate toàn bộ sự kiện theo ID này sẽ làm mất event.
-- Khi xử lý một event cho một listener, có thể dùng `eventId` làm khóa nhận biết event đã xử lý, hoặc dùng business key như `(orderId, rewardType)` khi chính quy tắc nghiệp vụ yêu cầu chỉ một lần thực hiện. Hai loại khóa giải quyết các mục tiêu khác nhau.
-- **Giao lại có thể xảy ra ngay cả sau khi tác động bên ngoài thành công** nếu tiến trình dừng trước khi registry ghi completion. Vì vậy listener cần idempotency; publication registry không tự cung cấp exactly-once cho gửi email hoặc gọi API bên ngoài.
-- Cần chọn implementation registry bền vững (ví dụ JDBC/JPA), bảo đảm quản lý transaction và cấu hình chính sách resubmit phù hợp. Không được mặc định tất cả sự kiện lỗi tự retry vô hạn chỉ vì dùng `@ApplicationModuleListener`.
-- Đối với dead-letter/đối soát, lưu nguyên correlation ID và event ID trong hồ sơ lỗi để người vận hành thấy đúng quan hệ với event gốc.
+- **Correlation ID is not an idempotency key.** Multiple valid events in the same workflow share the same correlation ID; deduplicating all events by this ID would drop events.
+- When processing an event in one listener, you can use `eventId` as the key indicating the event was processed, or a business key such as `(orderId, rewardType)` when business rules require single execution. These two key types solve different problems.
+- **Redelivery can occur even after external side effects succeed** if the process stops before the registry records completion. Listeners therefore need idempotency; the publication registry does not by itself deliver exactly-once guarantees for sending emails or calling external APIs.
+- Choose a durable registry implementation (e.g., JDBC/JPA), ensure transaction management, and configure an appropriate resubmission policy. Never assume every failed event retries infinitely just because `@ApplicationModuleListener` is used.
+- For dead-letter/reconciliation records, retain the original correlation ID and event ID in error records so operators can see the exact link to the source event.
 
-Không nên tạo `correlationId` mới mỗi lần listener bắt đầu xử lý. Việc làm này khiến lần xử lý lỗi, retry và các event con không còn cùng một chuỗi khi tra cứu log.
+Do not generate a fresh `correlationId` every time a listener starts processing. Doing so breaks the link across failed attempts, retries, and child events when searching logs.
 
-## 8. Trường hợp fan-out, fan-in và quy trình mới
+## 8. Fan-out, fan-in, and new workflows
 
-### 8.1. Một event kích hoạt nhiều listener
+### 8.1. One event triggers multiple listeners
 
-Ví dụ `OrderPaid(E1, C1)` kích hoạt đồng thời `loyalty` và `reporting`:
+For example, `OrderPaid(E1, C1)` triggers `loyalty` and `reporting` simultaneously:
 
 ~~~text
 OrderPaid      eventId=E1, correlationId=C1, causationId=null
@@ -412,36 +412,36 @@ OrderPaid      eventId=E1, correlationId=C1, causationId=null
 └── RevenueRecorded eventId=E3, correlationId=C1, causationId=E1
 ~~~
 
-Hai event con chia sẻ correlation ID vì cùng một luồng; cùng causation ID vì do cùng event cha trực tiếp gây ra. Chúng **không chia sẻ event ID**, vì là hai sự kiện khác nhau. Thứ tự hoàn tất của hai listener async không được bảo đảm, nên không được suy luận nhân quả chỉ từ timestamp.
+Both child events share the correlation ID because they belong to one flow, and share the causation ID because they were directly triggered by the same parent event. They **do not share an event ID**, as they are two distinct events. Completion order of the two async listeners is not guaranteed, so causality must not be inferred solely from timestamps.
 
-### 8.2. Nhiều event cùng góp phần tạo event mới
+### 8.2. Multiple events contribute to creating a new event
 
-Ví dụ một quy trình kết hợp `PaymentCaptured` và `StockReserved` mới phát `OrderReadyToShip`. Lúc này quan hệ nhân quả có **nhiều đầu vào**: một trường `causationId` đơn lẻ có thể không mô tả được mọi nguyên nhân. Có thể lưu danh sách `causationIds` hoặc trạng thái workflow với ID các event liên quan, tùy nhu cầu truy vết.
+For example, a workflow combines `PaymentCaptured` and `StockReserved` before publishing `OrderReadyToShip`. Here causality has **multiple inputs**: a single `causationId` field cannot describe every cause. You can store a list of `causationIds` or workflow state with the IDs of involved events, depending on tracing needs.
 
-Không nên tự chọn correlation ID của event đến cuối cùng nếu hai event thuộc hai quy trình độc lập. Cần quy ước rõ **workflow sở hữu quá trình ghép**, khóa liên kết nghiệp vụ và cách tham chiếu hai luồng. Đây là quyết định thiết kế domain, không phải hành vi tự động của Spring Modulith.
+Do not arbitrarily pick the correlation ID of whichever event arrived last if the two events came from independent workflows. Define explicitly **which workflow owns the join**, the business linking key, and how both flows are referenced. That is a domain design decision, not automatic Spring Modulith behavior.
 
-### 8.3. Chuyển tiếp ra hệ thống khác
+### 8.3. Forwarding to external systems
 
-Nếu application event được externalize qua Kafka/RabbitMQ hoặc dịch vụ HTTP khác, `correlationId` cần được chuyển trong payload hay message headers theo hợp đồng của hệ thống đích. Đảm bảo consumer ở phía ngoài có thể đọc ID và đưa lại vào event tiếp theo; đồng thời kiểm soát giá trị header từ những bên không tin cậy.
+If application events are externalized via Kafka/RabbitMQ or another HTTP service, `correlationId` must be forwarded in the payload or message headers per the target system's contract. Ensure external consumers can read the ID and pass it into subsequent events, while validating header values coming from untrusted parties.
 
-**ApplicationEventPublisher** cơ bản chỉ giao event trong cùng application Spring. Dùng `correlationId` không tự biến event thành message giữa các tiến trình và không giải quyết việc phát tán bền vững ra broker.
+**`ApplicationEventPublisher`** fundamentally delivers events only within the same Spring application. Adding `correlationId` does not automatically turn an event into an inter-process message or solve durable broker distribution.
 
-## 9. Thiết kế kiểm thử cho correlation identifier
+## 9. Testing strategy for correlation identifiers
 
-Kiểm thử phải nhìn vào **hợp đồng event** và hành vi của listener. Có thể chia thành các mức:
+Tests must verify both the **event contract** and listener behavior. They can be divided into tiers:
 
-| Mức | Điều cần khẳng định | Cách kiểm tra |
+| Tier | What to assert | How to verify |
 | --- | --- | --- |
-| Unit test publisher | Event gốc mang đúng correlation ID của boundary | Capture tham số `publishEvent` và kiểm tra `OrderPaid` |
-| Unit test listener | Event con kế thừa correlation, tạo event ID mới và đặt causation ID đúng | Stub ledger thành công, capture `PointsGranted` |
-| Integration test sau commit | Listener chỉ xử lý khi transaction nguồn commit | Test commit thật và chờ async có timeout |
-| Retry/resubmit | Event được phát lại giữ ID, có thể tìm cùng chuỗi log | Gây lỗi listener, khôi phục publication và kiểm tra metadata |
-| Idempotency | Hai lần nhận cùng event không tạo hai khoản thưởng | Unique constraint + integration test concurrency |
-| Quan sát | Log chứa correlation và event ID ngay cả khi xử lý ở thread khác | Capture structured log/MDC trong listener |
+| Publisher unit test | Root event carries the boundary's exact correlation ID | Capture `publishEvent` argument and inspect `OrderPaid` |
+| Listener unit test | Child event inherits correlation, generates new event ID, and sets causation ID properly | Stub ledger success, capture `PointsGranted` |
+| Post-commit integration test | Listener runs only when source transaction commits | Test real commit and await async execution with timeout |
+| Retry/resubmission | Replayed event preserves IDs and correlates in logs | Induce listener failure, recover publication, inspect metadata |
+| Idempotency | Receiving the same event twice does not create two rewards | Unique constraint + concurrency integration test |
+| Observability | Logs contain correlation and event IDs even on another thread | Capture structured logs/MDC inside listener |
 
-### 9.1. Ví dụ unit test listener
+### 9.1. Example listener unit test
 
-Minh họa kiểm thử bằng JUnit 5, Mockito và AssertJ. `LoyaltyLedger` trả `true` khi thực sự cộng điểm:
+Illustrating testing with JUnit 5, Mockito, and AssertJ. `LoyaltyLedger` returns `true` when points are actually credited:
 
 ~~~java
 package com.example.shop.loyalty.internal;
@@ -495,63 +495,63 @@ class OrderPaidListenerTest {
 }
 ~~~
 
-Test trên gọi trực tiếp method listener để kiểm tra **metadata propagation**, không khởi chạy Spring async hoặc transaction. Các lớp event và `OrderPaidListener` là kiểu minh họa đã định nghĩa trong bài. Để kiểm tra việc transaction commit, Event Publication Registry, retries và giải phóng thread, cần integration test chạy Spring context cùng persistence backend thật hoặc database kiểm thử tương thích.
+The test above calls the listener method directly to verify **metadata propagation**, without starting Spring async or transactions. The event classes and `OrderPaidListener` are illustrative types defined in this lesson. To verify transaction commits, the Event Publication Registry, retries, and thread handoffs, you need integration tests running a Spring context with a real persistence backend or compatible test database.
 
-### 9.2. Những tình huống thường bị bỏ sót
+### 9.2. Commonly overlooked scenarios
 
-1. **Thiếu correlation ID:** publisher không được phát event thiếu correlation theo hợp đồng; hãy xác nhận validation tại boundary và constructor.
-2. **Phát lại event:** cùng payload logic cần giữ `eventId`, `correlationId`; chỉ ghi nhận attempt/time xử lý ở metadata riêng.
-3. **Event con mới:** ID mới, correlation giữ nguyên, causation trỏ đúng event cha.
-4. **Listener chạy bất đồng bộ:** không dựa vào MDC của HTTP thread để suy ra correlation.
-5. **Rollback:** sự kiện sau commit không được coi là hoàn tất nếu transaction gốc rollback.
-6. **Nhiều listener:** mỗi consumer xử lý idempotent, cùng correlation nhưng có publication record riêng nếu registry hỗ trợ.
-7. **Triển khai phiên bản mới:** event cũ lưu bền vẫn phải deserialize được correlation/causation theo quy ước đã chọn.
+1. **Missing correlation ID:** publishers must not emit events missing correlation per the contract; verify validation at the boundary and constructor.
+2. **Event replay:** the same logical payload must preserve `eventId` and `correlationId`; track attempt count/processing time only in separate metadata.
+3. **New child event:** new ID, preserved correlation, causation pointing to the exact parent event.
+4. **Asynchronous listener:** never rely on the HTTP thread's MDC to infer correlation.
+5. **Rollback:** post-commit events must not be treated as completed if the originating transaction rolls back.
+6. **Multiple listeners:** each consumer handles idempotently, sharing correlation while having its own publication record if supported by the registry.
+7. **Deploying new versions:** persisted legacy events must still deserialize correlation/causation under the chosen convention.
 
-## 10. Các sai lầm thường gặp
+## 10. Common mistakes
 
-**Tạo ID tại từng listener.** Cách này làm đứt chuỗi nguyên nhân. Hãy khởi tạo ở boundary của workflow, sau đó chuyển nguyên qua event.
+**Generating an ID inside each listener.** This breaks the causal chain. Initialize at the workflow boundary, then pass it unchanged through events.
 
-**Lấy `UUID.randomUUID()` làm `correlationId` cho mọi event mới.** Điều này tạo một định danh khác cho mỗi event và mất giá trị correlation. `UUID.randomUUID()` nên dùng cho `eventId` của event mới; `correlationId` nhận từ parent.
+**Using `UUID.randomUUID()` as `correlationId` for every new event.** This gives every event a different identifier and destroys correlation value. `UUID.randomUUID()` should be used for the new event's `eventId`; `correlationId` comes from the parent.
 
-**Dùng `orderId` làm correlation ID cho mọi quy trình.** Các workflow đặt đơn, thanh toán, hoàn tiền trên cùng một đơn bị nhập chung thành một luồng rất khó phân tích.
+**Using `orderId` as the correlation ID for every workflow.** Order placement, payment, and refund workflows on the same order collapse into a single noisy stream that is hard to analyze.
 
-**Dùng correlation ID để deduplicate.** Một quy trình chứa nhiều event hợp lệ. Phải dựa trên `eventId` hoặc khóa nghiệp vụ gắn với tác động cần bảo vệ.
+**Using correlation ID for deduplication.** One workflow contains many valid events. Deduplicate using `eventId` or a business key tied to the protected effect.
 
-**Chỉ dựa vào `MDC` hoặc `ThreadLocal`.** Listener async, job khôi phục và process restart thường mất context ở thread cũ. Hãy mang ID trong dữ liệu event được lưu bền.
+**Relying solely on `MDC` or `ThreadLocal`.** Async listeners, recovery jobs, and process restarts lose old thread context. Carry the ID in persisted event data.
 
-**Giả định registry sinh ID nghiệp vụ.** Registry theo dõi publication, không thay bạn định nghĩa hợp đồng event và quan hệ causation.
+**Assuming the registry generates business IDs.** The registry tracks publications; it does not define event contracts or causal links for you.
 
-**Gắn UUID vào metric labels.** Số lượng giá trị ID rất lớn và có thể làm nổ cardinality. Giữ ID trong structured logs/traces, dùng tags hữu hạn cho metrics.
+**Putting UUIDs into metric labels.** The huge cardinality of IDs can cause cardinality explosions. Keep IDs in structured logs/traces and use bounded tags for metrics.
 
-**Tin tưởng ID do bên ngoài cung cấp.** ID chưa được xác thực có thể làm rối truy vết, gây lỗi log injection hoặc đụng ID; cần validation và phân biệt nguồn nội bộ với nguồn ngoài.
+**Blindly trusting externally supplied IDs.** Unvalidated IDs can scramble tracing, enable log injection, or collide; validate and separate external sources from internal ones.
 
-## 11. Bài thực hành
+## 11. Practice exercise
 
-Thiết kế một luồng `orders → loyalty → notifications` sử dụng Spring Modulith application events. Một lần ghi nhận thanh toán có correlation ID `C1` và tạo `OrderPaid(E1)`. `loyalty` phát `PointsGranted(E2)`; `notifications` gửi email sau khi nhận event.
+Design an `orders → loyalty → notifications` flow using Spring Modulith application events. A payment recording has correlation ID `C1` and produces `OrderPaid(E1)`. `loyalty` emits `PointsGranted(E2)`; `notifications` sends an email upon receiving the event.
 
-Yêu cầu:
+Requirements:
 
-1. Đặt `correlationId`, `eventId`, `causationId` trong hai public event. Làm rõ trường nào được kế thừa, trường nào được sinh mới.
-2. Sửa publisher để nhận correlation ID từ boundary và đặt `causationId = null` cho event gốc.
-3. Sửa listener `loyalty` để dùng `@ApplicationModuleListener`, cộng điểm idempotent và phát event con mang cùng correlation ID.
-4. Ghi log có `correlationId`, `eventId` và `causationId` khi `notifications` nhận event; bảo đảm MDC được khôi phục hoặc dọn sạch khi kết thúc.
-5. Thử làm listener lỗi sau khi đã commit đơn, sau đó phục hồi publication. Kiểm tra correlation ID và event ID vẫn giữ nguyên trong lần phát lại, và sổ điểm không bị cộng hai lần.
-6. Thử một thao tác hoàn tiền mới cho **cùng `orderId`**: quyết định khi nào dùng correlation ID mới, và giải thích khác biệt giữa workflow ID và business key.
+1. Include `correlationId`, `eventId`, and `causationId` in both public events. Clarify which fields are inherited and which are newly generated.
+2. Update the publisher to accept a correlation ID from the boundary and set `causationId = null` for the root event.
+3. Update the `loyalty` listener to use `@ApplicationModuleListener`, credit points idempotently, and emit a child event carrying the same correlation ID.
+4. Log `correlationId`, `eventId`, and `causationId` when `notifications` receives the event; ensure MDC is restored or cleared upon completion.
+5. Induce a listener failure after the order commits, then recover the publication. Verify that the correlation ID and event ID remain unchanged on replay, and points are not credited twice.
+6. Try a new refund operation for **the same `orderId`**: decide when to create a new correlation ID, and explain the difference between a workflow ID and a business key.
 
-**Câu hỏi tự kiểm tra:**
+**Self-check questions:**
 
-- Vì sao `PointsGranted` cần `eventId` khác với `OrderPaid` nhưng có cùng `correlationId`?
-- Nếu cùng event được retry trong một thread khác, vì sao không thể chỉ dùng MDC của request đầu tiên?
-- Nếu `OrderPaid` được phát đến hai listener độc lập, nên dùng correlation ID hay event ID để phân biệt hai event con?
-- Event Publication Registry giúp phục hồi tác vụ nào, và phần nào vẫn do business listener phải xử lý?
+- Why does `PointsGranted` need a different `eventId` from `OrderPaid` while sharing the same `correlationId`?
+- If the same event is retried on another thread, why can't you rely solely on the initial request's MDC?
+- If `OrderPaid` is delivered to two independent listeners, should you use the correlation ID or event ID to distinguish the two child events?
+- Which recovery tasks does the Event Publication Registry help with, and what must business listeners still handle themselves?
 
-## 12. Tổng kết kỹ thuật
+## 12. Technical summary
 
-Một **correlation identifier** có giá trị khi tất cả module tham gia cùng một quy trình **chủ động giữ nguyên nó trong metadata của event**. `eventId` xác định từng event riêng; `causationId` mô tả event gây ra event tiếp theo; business key xác định thực thể nghiệp vụ; còn `traceId` phản ánh ngữ cảnh tracing kỹ thuật. Phân biệt đúng các định danh giúp cả thiết kế API lẫn hoạt động giám sát đáng tin cậy.
+A **correlation identifier** is valuable when every module participating in a workflow **actively preserves it in event metadata**. `eventId` identifies each individual event; `causationId` describes the event that caused the next; business keys identify domain entities; and `traceId` reflects technical tracing context. Properly distinguishing these identifiers improves both API design and reliable operational monitoring.
 
-Với Spring Modulith, kết hợp event bất biến, `@ApplicationModuleListener` sau commit, Event Publication Registry được cấu hình bền vững, listener idempotent và structured logs để lần theo một quy trình qua nhiều transaction, lỗi và retry. **Correlation ID giúp tìm và hiểu điều đã xảy ra; giao nhận tin cậy và tính đúng đắn vẫn do transaction, registry, retry có kiểm soát và quy tắc nghiệp vụ đảm bảo.**
+With Spring Modulith, combine immutable events, post-commit `@ApplicationModuleListener`s, a durably configured Event Publication Registry, idempotent listeners, and structured logs to follow a workflow across transactions, failures, and retries. **The correlation ID helps find and understand what happened; reliable delivery and correctness still depend on transactions, the registry, controlled retries, and business rules.**
 
-**Đọc thêm (tài liệu chính thức):**
+**Further reading (official documentation):**
 
 - [Spring Modulith — Working with Application Events](https://docs.spring.io/spring-modulith/reference/events.html)
 - [Spring Modulith — Application Module Fundamentals](https://docs.spring.io/spring-modulith/reference/fundamentals.html)

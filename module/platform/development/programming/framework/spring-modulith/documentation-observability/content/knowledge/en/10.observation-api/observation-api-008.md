@@ -1,62 +1,62 @@
 # ObservationRegistryCustomizer
 
-## 1. Bối cảnh: vì sao cần tùy chỉnh ObservationRegistry?
+## 1. Context: Why Customize ObservationRegistry?
 
-Trong Spring Boot có tổ chức theo **Spring Modulith**, các application module như **order**, **payment** và **notification** tương tác qua public API hoặc sự kiện miền. Module graph giúp kiểm tra phụ thuộc kiến trúc, còn **Micrometer Observation** giúp ghi nhận những lần tương tác thật khi ứng dụng chạy: thời lượng, lỗi, thuộc tính để phân nhóm và mối liên hệ giữa các spans.
+In a Spring Boot application organized with **Spring Modulith**, application modules such as **order**, **payment**, and **notification** interact through public APIs or domain events. The module graph helps verify architectural dependencies, while **Micrometer Observation** records real interactions at runtime: durations, errors, grouping attributes, and relationships across spans.
 
-**ObservationRegistryCustomizer** là điểm mở rộng của Spring Boot cho phép can thiệp vào cấu hình **ObservationRegistry** do Spring Boot tự tạo. Nhờ đó, ứng dụng có thể áp dụng một chính sách quan sát chung, chẳng hạn gắn một nhóm nhãn ổn định, loại bỏ observation không hữu ích hoặc đăng ký bộ xử lý theo vòng đời observation.
+**ObservationRegistryCustomizer** is a Spring Boot extension point that lets you intervene in the configuration of the **ObservationRegistry** auto-configured by Spring Boot. Through it, an application can apply a uniform observation policy—such as attaching a stable set of tags, dropping unhelpful observations, or registering lifecycle processors.
 
-Bài thuộc chương **Observation API** của module **SPRING_MODULITH_DOCUMENTATION_OBSERVABILITY**. Module học này hướng đến tài liệu hóa ranh giới application module và quan sát tương tác trong Spring Boot bằng module graph, Actuator, event metrics, tracing và context propagation. Mục tiêu riêng ở đây là hiểu **ObservationRegistryCustomizer** và áp dụng nó một cách có kiểm soát để những quan sát ở ranh giới module dễ tìm, dễ so sánh và không tạo quá nhiều telemetry.
+This lesson belongs to the **Observation API** chapter of the **SPRING_MODULITH_DOCUMENTATION_OBSERVABILITY** module. This learning module focuses on documenting application module boundaries and observing interactions in Spring Boot using the module graph, Actuator, event metrics, tracing, and context propagation. The specific goal here is understanding **ObservationRegistryCustomizer** and applying it in a controlled manner so module-boundary observations are easy to find, easy to compare, and do not generate excessive telemetry.
 
-Sau bài học, bạn cần giải thích được:
+After this lesson, you should be able to explain:
 
-1. **ObservationRegistryCustomizer** là gì và được Spring Boot áp dụng khi nào.
-2. Khác biệt giữa **ObservationRegistry**, **Observation**, **ObservationHandler**, **ObservationFilter**, **ObservationPredicate** và **ObservationConvention**.
-3. Cách khai báo bean customizer với package import đúng trên Spring Boot **3.x** và **4.x**.
-4. Khi nào dùng cấu hình **management.observations.\***, khi nào dùng bean thành phần, khi nào dùng customizer.
-5. Cách kiểm chứng tác động của customizer trên metric, trace, module spans và xử lý bất đồng bộ.
+1. What **ObservationRegistryCustomizer** is and when Spring Boot applies it.
+2. Differences among **ObservationRegistry**, **Observation**, **ObservationHandler**, **ObservationFilter**, **ObservationPredicate**, and **ObservationConvention**.
+3. How to declare a customizer bean with the right package import on Spring Boot **3.x** and **4.x**.
+4. When to use **management.observations.\*** properties, when to use standalone component beans, and when to use a customizer.
+5. How to verify the impact of a customizer on metrics, traces, module spans, and asynchronous processing.
 
-## 2. Observation API: các thành phần cần phân biệt
+## 2. Observation API: Components to Distinguish
 
-Micrometer Observation cung cấp một lớp mô tả **hoạt động đang diễn ra**, độc lập với việc sau này hoạt động đó được ghi thành meter hay tracing span. Một đoạn mã có thể tạo Observation, còn handler nào được gắn vào registry sẽ quyết định dữ liệu nào được phát ra.
+Micrometer Observation provides an abstraction describing an **ongoing operation**, independent of whether that operation is later recorded as a meter or a tracing span. Application code can create an Observation, while the handlers attached to the registry decide what telemetry is emitted.
 
-| Thành phần | Vai trò chính | Ví dụ |
+| Component | Primary Role | Example |
 | --- | --- | --- |
-| **ObservationRegistry** | Chứa cấu hình chung của các Observation: handler, predicate, filter, convention. | Registry do Spring Boot auto-configure. |
-| **Observation** | Đại diện một hoạt động được bắt đầu, ghi lỗi và kết thúc. | Một lần xử lý nghiệp vụ tạo đơn. |
-| **Observation.Context** | Dữ liệu ngữ cảnh khả biến được handler/filter dùng trong vòng đời Observation. | Tên operation, KeyValues, thông tin lỗi. |
-| **ObservationHandler** | Nhận callback vòng đời và tạo metric/span/log hoặc xử lý khác. | Handler tạo timer, handler tracing. |
-| **ObservationPredicate** | Quyết định observation có được ghi nhận hay trở thành no-op. | Bỏ observation polling quá nhiễu. |
-| **ObservationFilter** | Điều chỉnh Context khi observation sắp kết thúc. | Thêm nhãn cố định vào dữ liệu xuất. |
-| **ObservationConvention** | Chuẩn hóa tên và các KeyValues của một loại instrumentation. | Quy ước đặt tên HTTP/server observation. |
-| **GlobalObservationConvention** | Convention áp dụng toàn cục cho loại Context tương thích. | Quy chuẩn metadata dùng lại trên nhiều instrumentation. |
-| **ObservationRegistryCustomizer** | Callback của **Spring Boot** để tùy chỉnh registry được auto-configure. | Đăng ký filter/predicate hoặc thay đổi cấu hình registry lúc startup. |
+| **ObservationRegistry** | Holds shared configuration for Observations: handlers, predicates, filters, conventions. | The registry auto-configured by Spring Boot. |
+| **Observation** | Represents an operation that starts, records errors, and stops. | A single order-creation business execution. |
+| **Observation.Context** | Mutable context data used by handlers/filters across the Observation lifecycle. | Operation name, KeyValues, error details. |
+| **ObservationHandler** | Receives lifecycle callbacks and produces metrics/spans/logs or other actions. | Timer handler, tracing handler. |
+| **ObservationPredicate** | Decides whether an observation is recorded or becomes a no-op. | Dropping excessively noisy polling observations. |
+| **ObservationFilter** | Modifies Context as the observation is about to finish. | Adding a fixed tag to exported telemetry. |
+| **ObservationConvention** | Standardizes name and KeyValues for one instrumentation type. | Naming convention for HTTP server observations. |
+| **GlobalObservationConvention** | Convention applied globally to compatible Context types. | Shared metadata standard reused across multiple instrumentations. |
+| **ObservationRegistryCustomizer** | **Spring Boot** callback to customize the auto-configured registry. | Registering filters/predicates or adjusting registry settings at startup. |
 
-Lưu ý rằng **ObservationRegistryCustomizer không phải một khái niệm thay thế cho ObservationHandler**. Customizer chỉ đăng ký hoặc điều chỉnh các thành phần cấu hình; nếu không có đoạn mã hay instrumentation tạo Observation thì customizer không tự phát sinh metric/span nào.
+Note that **ObservationRegistryCustomizer does not replace ObservationHandler**. A customizer only registers or tunes configuration components; if no code or instrumentation creates Observations, the customizer emits no metrics or spans on its own.
 
-### Sơ đồ vòng đời rút gọn
+### Simplified Lifecycle Diagram
 
 ~~~mermaid
 flowchart TD
-    Boot["Spring Boot auto-configures ObservationRegistry"] --> Custom["Áp dụng các ObservationRegistryCustomizer"]
-    Custom --> Config["Registry chứa predicates, filters, conventions, handlers"]
-    App["Instrumentation / application code"] --> Create["Tạo Observation và Context"]
+    Boot["Spring Boot auto-configures ObservationRegistry"] --> Custom["Apply ObservationRegistryCustomizers"]
+    Custom --> Config["Registry holds predicates, filters, conventions, handlers"]
+    App["Instrumentation / application code"] --> Create["Create Observation and Context"]
     Config --> Create
-    Create --> Pred{"ObservationPredicate cho phép?"}
-    Pred -->|"Không"| Noop["No-op: không tạo telemetry cho observation đó"]
-    Pred -->|"Có"| Start["start / openScope"]
-    Start --> Work["Mã nghiệp vụ thực thi"]
-    Work --> Err["error nếu có lỗi"]
-    Err --> Filter["Filter chỉnh Context khi stop"]
+    Create --> Pred{"Does ObservationPredicate allow?"}
+    Pred -->|"No"| Noop["No-op: no telemetry produced for that observation"]
+    Pred -->|"Yes"| Start["start / openScope"]
+    Start --> Work["Business code executes"]
+    Work --> Err["error if an error occurs"]
+    Err --> Filter["Filter adjusts Context on stop"]
     Filter --> Handlers["Handler onStop"]
-    Handlers --> Out["Metrics / spans / xử lý khác"]
+    Handlers --> Out["Metrics / spans / other processing"]
 ~~~
 
-Sơ đồ là khái quát về các bước chính, không mô tả mọi callback như scope, event hay trình tự nội bộ của từng handler. **ObservationFilter được gọi trước onStop của handler**, nên nhãn được thêm ở giai đoạn này không có nghĩa đã tồn tại ngay tại onStart. Nếu cần dữ liệu sớm cho handler, cân nhắc khởi tạo nó ngay trong context hoặc convention của instrumentation.
+This diagram summarizes the main steps and does not show every callback such as scope, events, or internal ordering within each handler. **`ObservationFilter` runs before handler `onStop`**, so tags added here are not guaranteed to exist at `onStart`. If handlers need data early, consider initializing it right in the instrumentation's context or convention.
 
-## 3. ObservationRegistryCustomizer hoạt động ra sao?
+## 3. How Does ObservationRegistryCustomizer Work?
 
-Interface mang dạng khái quát:
+The interface has the general form:
 
 ~~~java
 @FunctionalInterface
@@ -65,59 +65,59 @@ public interface ObservationRegistryCustomizer<T extends ObservationRegistry> {
 }
 ~~~
 
-Đây là **callback tùy chỉnh registry do Spring Boot auto-configure**. Spring Boot nhận các bean của interface này và áp dụng chúng trong quá trình chuẩn bị registry, trước khi ứng dụng dùng registry để thu thập Observation.
+This is a **customization callback for the registry auto-configured by Spring Boot**. Spring Boot detects beans implementing this interface and applies them while preparing the registry, before the application uses it to collect Observations.
 
-Các đặc điểm quan trọng:
+Key characteristics:
 
-- Có thể khai báo **nhiều bean customizer** trong cùng Spring ApplicationContext.
-- Có thể dùng lambda vì interface chỉ có một abstract method **customize(...)**.
-- Kiểu generic **T** cho phép tùy chỉnh registry cụ thể khi cần. Với bài học thông thường, **ObservationRegistryCustomizer<ObservationRegistry>** là đủ.
-- Callback cấu hình registry **một lần trong giai đoạn khởi tạo**; nó không phải callback được gọi mỗi khi xuất hiện một Observation.
-- Các bean **ObservationPredicate**, **GlobalObservationConvention**, **ObservationFilter**, **ObservationHandler** cũng được Spring Boot tự đăng ký. Nếu chỉ cần thêm một bean thành phần, không nhất thiết phải bọc nó vào customizer.
+- You can declare **multiple customizer beans** in the same Spring `ApplicationContext`.
+- Lambdas work because the interface has a single abstract method **customize(...)**.
+- The generic type **T** lets you target a specific registry subtype when needed. For ordinary use, **`ObservationRegistryCustomizer<ObservationRegistry>`** suffices.
+- The callback configures the registry **once during initialization**; it is not invoked per Observation.
+- Beans of type **ObservationPredicate**, **GlobalObservationConvention**, **ObservationFilter**, and **ObservationHandler** are also auto-registered by Spring Boot. If you only need to add one component bean, wrapping it in a customizer is unnecessary.
 
-Không nên tạo một bean **ObservationRegistry** mới chỉ để thêm một filter. Registry thủ công có thể làm khác đi cơ chế auto-configuration và khiến các bộ xử lý tracing/metrics sẵn có không được gắn như dự kiến. Nên ưu tiên tùy chỉnh registry do framework quản lý.
+Avoid creating a brand-new **ObservationRegistry** bean solely to attach a filter. A manual registry can diverge from auto-configuration and miss built-in tracing/metrics handlers. Always prefer customizing the framework-managed registry.
 
-### So sánh với MeterRegistryCustomizer
+### Comparison with MeterRegistryCustomizer
 
-| Tiêu chí | ObservationRegistryCustomizer | MeterRegistryCustomizer |
+| Criterion | ObservationRegistryCustomizer | MeterRegistryCustomizer |
 | --- | --- | --- |
-| Đối tượng tác động | **ObservationRegistry** | **MeterRegistry** |
-| Thay đổi gì? | Predicates, filters, conventions, handlers cho observation lifecycle. | Meter filters, common tags, naming convention, cấu hình meter backend. |
-| Liên hệ với traces | Có, gián tiếp thông qua observation/tracing handler. | Không phải điểm cấu hình tracing span. |
-| Dùng khi nào? | Chính sách chung cho Observation trước khi chuyển thành telemetry. | Chính sách chỉ dành cho metrics/MeterRegistry. |
+| Target object | **ObservationRegistry** | **MeterRegistry** |
+| What it modifies | Predicates, filters, conventions, handlers for the observation lifecycle. | Meter filters, common tags, naming conventions, meter backend settings. |
+| Relation to traces | Yes, indirectly via observation/tracing handlers. | Not a configuration point for tracing spans. |
+| When to use | Cross-cutting policy for Observations before they become telemetry. | Policy solely for metrics/`MeterRegistry`. |
 
-**Observation metric và event publication counter không phải cùng một loại:** các metrics được Spring Modulith tạo trực tiếp qua Micrometer MeterRegistry có thể không đi qua mọi ObservationFilter. Muốn thay đổi nhãn của một meter được tạo trực tiếp, cần xem đúng API customizer của meter hoặc Spring Modulith, thay vì kỳ vọng ObservationRegistryCustomizer tác động lên tất cả meters.
+**Observation metrics and event publication counters are not the same kind:** metrics created by Spring Modulith directly via Micrometer `MeterRegistry` may bypass `ObservationFilter` instances. To alter tags on a directly created meter, check the meter's or Spring Modulith's dedicated customizer API rather than expecting `ObservationRegistryCustomizer` to affect all meters.
 
-## 4. Hai package import: Spring Boot 3.x và 4.x
+## 4. Two Import Packages: Spring Boot 3.x and 4.x
 
-Một khác biệt dễ gây lỗi biên dịch khi nâng phiên bản là **package** chứa interface:
+One detail that easily causes compile errors during upgrades is the **package** containing the interface:
 
-| Spring Boot | Import của ObservationRegistryCustomizer |
+| Spring Boot | Import for ObservationRegistryCustomizer |
 | --- | --- |
-| **3.x**, ví dụ 3.5 | **org.springframework.boot.actuate.autoconfigure.observation.ObservationRegistryCustomizer** |
+| **3.x**, e.g., 3.5 | **org.springframework.boot.actuate.autoconfigure.observation.ObservationRegistryCustomizer** |
 | **4.x** | **org.springframework.boot.micrometer.observation.autoconfigure.ObservationRegistryCustomizer** |
 
-Cả hai đều thực hiện chức năng tùy chỉnh ObservationRegistry do Spring Boot tạo, nhưng **không dùng lẫn import của hai dòng phiên bản**. Đường dẫn mới thuộc cách Spring Boot 4 tách nhóm auto-configuration Micrometer/Observation. Khi viết mã, hãy kiểm tra tài liệu API đúng release train mà dự án đã chọn.
+Both perform the same role of customizing Spring Boot's `ObservationRegistry`, but **never mix imports across the two major versions**. The new path reflects how Spring Boot 4 reorganized Micrometer/Observation auto-configuration modules. When writing code, verify the API docs for the exact release train chosen by your project.
 
-Đối với ứng dụng dùng Spring Modulith, cần bảo đảm **BOM Spring Boot, Spring Modulith và Micrometer** tương thích; không nên chọn phiên bản từng artifact thủ công mà bỏ qua dependency management của dự án.
+For Spring Modulith applications, make sure the **Spring Boot, Spring Modulith, and Micrometer BOMs** are compatible; avoid picking individual artifact versions manually while bypassing project dependency management.
 
-### Dependency ví dụ cho Spring Boot 3.x
+### Example Dependencies for Spring Boot 3.x
 
 ~~~groovy
 dependencies {
     implementation 'org.springframework.boot:spring-boot-starter-actuator'
-    // Bật hỗ trợ module spans và Actuator của Spring Modulith.
+    // Enable Spring Modulith module spans and Actuator support.
     runtimeOnly 'org.springframework.modulith:spring-modulith-starter-insight'
 }
 ~~~
 
-Đoạn này nhằm giới thiệu **ObservationRegistry và Modulith instrumentation**. Nếu cần xuất spans đến Zipkin hay Collector qua OTLP, phải thêm **tracing bridge/exporter đúng phiên bản**, cấu hình endpoint và sampling; starter Insight một mình không cung cấp backend tracing.
+This snippet introduces **ObservationRegistry and Modulith instrumentation**. To export spans to Zipkin or a Collector via OTLP, you must add the **version-matched tracing bridge/exporter**, configure the endpoint, and set sampling; the Insight starter alone does not provide a tracing backend.
 
-Với Spring Boot 4.x, sử dụng starter và module auto-configuration đúng dòng 4.x, ví dụ **spring-boot-starter-opentelemetry** nếu chọn đường OTLP. Không dùng lại cấu hình exporter Boot 3.x mà không kiểm tra property mới.
+With Spring Boot 4.x, use the 4.x-compatible starters and auto-configuration modules—such as **spring-boot-starter-opentelemetry** if choosing OTLP. Do not reuse Boot 3.x exporter properties without checking new property names.
 
-## 5. Ví dụ cơ bản: thêm nhãn có cardinality thấp
+## 5. Basic Example: Adding a Low-Cardinality Tag
 
-Ta muốn mọi Observation thuộc nhóm nghiệp vụ **shop.** có nhãn **business.area=commerce**, phục vụ dashboard và truy vấn metrics/traces theo nhóm.
+Suppose we want every Observation in the **`shop.`** business group to carry **`business.area=commerce`** for grouping metrics/traces on dashboards and queries.
 
 ~~~java
 package com.example.shop.observability;
@@ -146,28 +146,28 @@ class ShopObservationConfiguration {
 }
 ~~~
 
-Đoạn Java trên dùng **import Spring Boot 3.x**. Nếu dự án sử dụng Spring Boot 4.x, chỉ thay import của ObservationRegistryCustomizer bằng:
+The Java snippet above uses the **Spring Boot 3.x import**. If your project runs Spring Boot 4.x, replace only the `ObservationRegistryCustomizer` import with:
 
 ~~~java
 import org.springframework.boot.micrometer.observation.autoconfigure.ObservationRegistryCustomizer;
 ~~~
 
-Các import Micrometer và Spring Context còn lại giữ nguyên ở phạm vi ví dụ.
+The remaining Micrometer and Spring Context imports stay identical within the scope of this example.
 
-**Giải thích từng bước:**
+**Step-by-step explanation:**
 
-1. Spring Boot tạo/chuẩn bị một **ObservationRegistry**.
-2. Bean **addBusinessArea** được gọi để đăng ký **ObservationFilter** vào cấu hình registry.
-3. Khi một Observation có tên bắt đầu bằng **shop.** kết thúc, filter bổ sung low-cardinality KeyValue vào Context.
-4. Các handler phù hợp có thể dùng KeyValue đó khi ghi dữ liệu metric/span.
+1. Spring Boot creates/prepares an **ObservationRegistry**.
+2. The **addBusinessArea** bean runs to register an **ObservationFilter** in the registry config.
+3. When an Observation whose name starts with **`shop.`** stops, the filter appends the low-cardinality `KeyValue` to the Context.
+4. Matching handlers can emit that `KeyValue` when recording metrics/spans.
 
-Ví dụ dùng giá trị **commerce** cố định nên số lượng giá trị nhãn có giới hạn. Nếu muốn phân loại nhiều nghiệp vụ, dùng danh sách giá trị xác định (chẳng hạn **order**, **payment**, **notification**) và đặt nhãn ở instrumentation nơi biết chính xác module nào đang xử lý.
+This example uses a constant **`commerce`** value, so the number of tag values is bounded. If you want to classify multiple business areas, use a fixed list of values (e.g., **order**, **payment**, **notification**) and attach the tag in instrumentation that knows exactly which module is executing.
 
-**Không giả định tên observation của Spring Modulith bắt đầu bằng shop.** Bộ lọc trên chỉ dành cho các Observation do ứng dụng đặt tên theo tiền tố đó. Khi muốn gắn một nhãn chung lên module spans do Spring Modulith instrument, hãy kiểm tra tên/context thực tế hoặc dùng chính sách toàn cục với nhãn ổn định.
+**Do not assume Spring Modulith observation names start with `shop.`.** The filter above only targets Observations explicitly named by the application with that prefix. To attach a common label to Spring Modulith-instrumented module spans, inspect the real name/context or apply a global policy with a stable label.
 
-## 6. Ví dụ tạo Observation nghiệp vụ để kiểm chứng
+## 6. Example Creating a Business Observation to Verify Behavior
 
-Một service có thể inject registry chung rồi tạo Observation:
+A service can inject the shared registry and create an Observation:
 
 ~~~java
 package com.example.shop.order;
@@ -189,22 +189,22 @@ class OrderConfirmationService {
         Observation.createNotStarted("shop.order.confirm", observations)
             .lowCardinalityKeyValue("operation", "confirm")
             .observe(() -> {
-                // Gọi logic nghiệp vụ cần quan sát ở đây.
+                // Call the business logic to observe here.
                 performConfirmation();
             });
     }
 
     private void performConfirmation() {
-        // Ví dụ tự chứa để minh họa điểm instrument.
+        // Self-contained example illustrating the instrumentation point.
     }
 }
 ~~~
 
-Sau khi gọi **confirmOrder()** ở môi trường đã bật metric handler, một Observation có tên **shop.order.confirm** có thể tạo timer, mang nhãn **operation=confirm** và **business.area=commerce**. Nếu có tracing handler và sampler/exporter đúng cấu hình, cùng Observation này cũng có thể sinh span.
+After calling **`confirmOrder()`** in an environment with a metrics handler enabled, an Observation named **`shop.order.confirm`** can produce a timer carrying tags **`operation=confirm`** and **`business.area=commerce`**. If a tracing handler and properly configured sampler/exporter are present, the same Observation can also emit a span.
 
-Khi ứng dụng đã có instrumentation tương tự ở một API public module, cần kiểm tra nguy cơ **duplicate observations** trước khi bọc thêm Observation thủ công. Hai lớp observation lồng nhau là hợp lệ nếu đo **hai công việc khác nhau**, nhưng vô ích nếu cùng đo một khoảng thời gian mà không thêm thông tin.
+When the application already has similar instrumentation on a public module API, check for **duplicate observations** before wrapping with an extra manual Observation. Two nested observation layers are valid if they measure **two distinct tasks**, but pointless if they measure the exact same interval without adding information.
 
-### Low cardinality và high cardinality
+### Low Cardinality and High Cardinality
 
 ~~~java
 Observation.createNotStarted("shop.order.confirm", observations)
@@ -213,13 +213,13 @@ Observation.createNotStarted("shop.order.confirm", observations)
     .observe(this::performConfirmation);
 ~~~
 
-- **Low-cardinality KeyValue** dùng cho cả metrics và traces; nên là các nhóm giá trị ít và ổn định.
-- **High-cardinality KeyValue** dùng cho tracing, không được dùng làm metric tag qua handler tiêu chuẩn.
-- High-cardinality **không có nghĩa được phép ghi dữ liệu nhạy cảm**. Không thêm email, token, số thẻ hoặc toàn bộ payload. Correlation ID chỉ nên ghi nếu phù hợp chính sách dữ liệu và yêu cầu điều tra.
+- **Low-cardinality KeyValues** feed both metrics and traces; they should use small, stable value sets.
+- **High-cardinality KeyValues** target tracing and are excluded from metric tags by standard handlers.
+- High cardinality **does not authorize recording sensitive data**. Never add emails, tokens, card numbers, or full payloads. Only record a correlation ID if permitted by data policies and diagnostic needs.
 
-## 7. ObservationPredicate: lọc bỏ công việc không cần quan sát
+## 7. ObservationPredicate: Filtering Out Unneeded Work
 
-Nếu ứng dụng có vòng polling nội bộ xảy ra rất thường xuyên, có thể muốn không tạo Observation cho thao tác này. **ObservationPredicate** quyết định việc tạo Observation có hữu ích không; khi bị từ chối, Observation trở thành **no-op**.
+If an application has a very frequent internal polling loop, you may want to avoid creating Observations for it. **ObservationPredicate** decides whether creating an Observation is useful; when rejected, the Observation becomes a **no-op**.
 
 ~~~java
 @Bean
@@ -230,9 +230,9 @@ ObservationRegistryCustomizer<ObservationRegistry> skipNoisyPolling() {
 }
 ~~~
 
-Ví dụ này có thể đặt trong class cấu hình ở mục 5 và dùng import tương ứng với Spring Boot version. Trong ứng dụng thật, ưu tiên chính sách hẹp theo tên observation đã biết. Một predicate quá rộng như **name.startsWith("http.")** có thể làm mất dữ liệu HTTP quan trọng, gây khó điều tra lỗi hoặc tạo khoảng mù trong dashboard.
+This snippet can be placed in the configuration class from Section 5 using the import matching your Spring Boot version. In real applications, prefer narrow policies targeting known observation names. An overly broad predicate such as **`name.startsWith("http.")`** can erase critical HTTP telemetry, making incidents hard to diagnose and creating blind spots on dashboards.
 
-Spring Boot còn cung cấp cách bật/tắt theo tên hoặc prefix qua property:
+Spring Boot also offers a way to enable/disable by name or prefix via properties:
 
 ~~~yaml
 management:
@@ -243,13 +243,13 @@ management:
           polling: false
 ~~~
 
-Với quy tắc đơn giản theo observation name, property thường dễ đọc và dễ điều chỉnh giữa môi trường hơn mã Java. Chỉ dùng predicate khi cần điều kiện phức tạp hơn, chẳng hạn phụ thuộc thông tin Context hoặc cấu hình riêng của ứng dụng.
+For simple rules based on observation names, properties are usually easier to read and adjust across environments than Java code. Only use a predicate when you need richer conditions, such as inspecting Context details or application-specific configuration.
 
-**Thứ tự logic:** Predicate được đánh giá khi Observation được tạo, còn Filter chỉnh Context ở giai đoạn gần kết thúc. Vì vậy, đừng dùng filter như cơ chế bảo đảm chặn việc thu thập một Observation; dùng predicate hoặc cấu hình enable khi muốn không ghi nhận nó.
+**Logical order:** Predicates are evaluated when the Observation is created, whereas Filters modify Context near the end. Therefore, never use a filter as a mechanism to suppress collecting an Observation; use a predicate or `enable` property when you want to skip recording it.
 
-## 8. ObservationFilter: bổ sung hoặc chuẩn hóa metadata
+## 8. ObservationFilter: Adding or Normalizing Metadata
 
-Filter thích hợp khi cần thêm nhãn chung hoặc chỉnh Context trước khi handlers hoàn tất việc xuất dữ liệu.
+Filters fit well when you need to add common tags or adjust Context right before handlers finish exporting telemetry.
 
 ~~~java
 @Bean
@@ -263,9 +263,9 @@ ObservationRegistryCustomizer<ObservationRegistry> addDeploymentLabel() {
 }
 ~~~
 
-Ví dụ trên áp dụng **cho tất cả Observation sử dụng registry này**. Đây là chính sách khá rộng, nên chỉ dùng nhãn ổn định, không tăng mạnh cardinality và không lộ thông tin nội bộ nhạy cảm. Khi triển khai nhiều môi trường, giá trị môi trường nên đến từ cấu hình đã được kiểm soát thay vì hardcode trong bài minh họa.
+The example above applies **to all Observations using this registry**. That is a fairly broad policy, so only use stable tags that do not inflate cardinality or expose sensitive internal details. Across multiple environments, the environment value should come from controlled configuration rather than a hard-coded demo literal.
 
-Trong Spring Boot có một lựa chọn đơn giản hơn cho common tags:
+Spring Boot has a simpler option for common static tags:
 
 ~~~yaml
 management:
@@ -275,25 +275,25 @@ management:
       service.group: shop
 ~~~
 
-Với common tags tĩnh, ưu tiên property trên. **Không cần customizer chỉ để gắn hai nhãn cố định.** Dùng customizer/filter khi cần logic có điều kiện, chọn nhóm Observation hoặc chuẩn hóa thông tin mà property không biểu diễn được.
+For static common tags, prefer the properties above. **You do not need a customizer just to attach two fixed tags.** Use a customizer/filter when you need conditional logic, selective context targeting, or normalization that properties cannot express.
 
-Lưu ý: filter được áp dụng trước khi Observation kết thúc; các handler đã dùng Context ở **onStart** có thể không thấy những giá trị chỉ được thêm sau này. Nếu một thuộc tính cần hiện diện ngay khi bắt đầu, đặt nó vào Context từ nguồn instrumentation hoặc convention thích hợp.
+Note: filters apply before the Observation stops; handlers that already read Context during **`onStart`** may not see values added later. If an attribute must be present at start time, put it into Context from the instrumentation source or convention.
 
-## 9. Customizer, bean thành phần và ObservationConvention
+## 9. Customizer, Component Beans, and ObservationConvention
 
-Spring Boot tự động đăng ký các bean kiểu **ObservationPredicate**, **GlobalObservationConvention**, **ObservationFilter** và **ObservationHandler** vào registry. Vì thế cùng một mục tiêu có thể có nhiều cách cấu hình:
+Spring Boot automatically registers **ObservationPredicate**, **GlobalObservationConvention**, **ObservationFilter**, and **ObservationHandler** beans onto the registry. Thus, the same goal can be configured in several ways:
 
-| Mục tiêu | Cách nên ưu tiên | Lý do |
+| Goal | Preferred Approach | Reason |
 | --- | --- | --- |
-| Nhãn chung tĩnh | **management.observations.key-values** | Ít mã, dễ đổi theo môi trường. |
-| Tắt observation theo name/prefix | **management.observations.enable** | Rõ ràng và tránh predicate Java không cần thiết. |
-| Thêm một filter độc lập | **@Bean ObservationFilter** | Spring Boot tự gắn vào registry. |
-| Thêm một predicate độc lập | **@Bean ObservationPredicate** | Dễ đọc và test theo unit. |
-| Chuẩn hóa tên/tags một instrumentation | **ObservationConvention** phù hợp | Nơi đúng để định nghĩa hợp đồng metadata cho loại observation. |
-| Nhiều thao tác cấu hình registry có liên quan | **ObservationRegistryCustomizer** | Tập trung chính sách cấu hình và điều kiện. |
-| Thêm hành vi vào vòng đời Observation | **@Bean ObservationHandler** hoặc customizer đăng ký handler | Có callback start/stop/error/event nếu hỗ trợ Context. |
+| Static common tags | **management.observations.key-values** | Less code, easy to vary per environment. |
+| Disable observations by name/prefix | **management.observations.enable** | Clear and avoids unnecessary Java predicates. |
+| Add a standalone filter | **@Bean ObservationFilter** | Auto-attached to the registry by Spring Boot. |
+| Add a standalone predicate | **@Bean ObservationPredicate** | Easy to read and unit test. |
+| Standardize names/tags for an instrumentation | Appropriate **ObservationConvention** | Proper place to define metadata contract for an observation type. |
+| Multiple related registry configurations | **ObservationRegistryCustomizer** | Centralizes registry policy and conditional setup. |
+| Add behavior to Observation lifecycle | **@Bean ObservationHandler** or customizer registering handler | Receives start/stop/error/event callbacks if Context is supported. |
 
-Ví dụ chỉ cần bean filter, không cần customizer:
+Example needing only a filter bean, no customizer:
 
 ~~~java
 import io.micrometer.common.KeyValue;
@@ -309,40 +309,40 @@ ObservationFilter addShopTag() {
 }
 ~~~
 
-Đoạn method có thể đặt trong một class **@Configuration**. Nếu bean filter này đã được auto-register, **đừng đăng ký cùng instance lần nữa qua customizer**, vì có thể khiến chính sách bị áp dụng lặp lại hoặc làm khó lý giải thứ tự cấu hình.
+This method can live inside a **`@Configuration`** class. If this filter bean is already auto-registered, **do not register the same instance again via a customizer**, as that can apply the policy twice or obscure configuration ordering.
 
-### ObservationHandler là gì trong mô hình này?
+### What Is ObservationHandler in This Model?
 
-Một handler nhận các callback như **onStart**, **onError**, **onEvent** và **onStop**, tùy loại Context mà **supportsContext** cho phép. Handler có thể tạo timer, span hoặc ghi sự kiện phục vụ điều tra.
+A handler receives callbacks such as **onStart**, **onError**, **onEvent**, and **onStop**, depending on which Context types **`supportsContext`** accepts. A handler can record timers, spans, or diagnostic events.
 
-Với Spring Boot + Actuator + tracing, framework đã cấu hình các handler phù hợp theo dependency. **Không tự thêm một handler tạo metric hoặc tracing thứ hai chỉ để thấy dữ liệu**, vì có nguy cơ tạo phép đo/span trùng. Khi cần thêm một handler, nên có mục tiêu rõ ràng (ví dụ audit một loại Observation) và kiểm tra dữ liệu xuất ra không lặp.
+With Spring Boot + Actuator + tracing, the framework already configures appropriate handlers based on dependencies. **Do not manually add a second metrics or tracing handler just to see data**, as that risks duplicating meters or spans. When adding a custom handler, define a clear purpose (e.g., auditing one Observation type) and verify telemetry is not duplicated.
 
-### Convention và Filter khác nhau ra sao?
+### How Do Convention and Filter Differ?
 
-**ObservationConvention** thường cung cấp hợp đồng tên và KeyValues khi instrumentation tạo Observation; còn **ObservationFilter** hoạt động trong lifecycle khi Context đã tồn tại và có thể chứa dữ liệu runtime. Nếu cần đổi hẳn tên hay schema của HTTP observation, convention chuyên biệt đáng tin cậy hơn một filter toàn cục chỉ kiểm tra chuỗi name.
+**ObservationConvention** typically provides the naming and KeyValues contract when instrumentation creates an Observation, whereas **ObservationFilter** runs during the lifecycle after Context exists and may carry runtime state. To change the entire name or schema of HTTP observations, a dedicated convention is more reliable than a global filter matching name strings.
 
-## 10. Tác động của customizer lên Spring Modulith module spans
+## 10. Impact of Customizers on Spring Modulith Module Spans
 
-Spring Modulith có instrumentation cho tương tác tại API application module, có thể sinh **Module Entry Span** khi có tracing support. Các thuộc tính được tài liệu hóa gồm:
+Spring Modulith instruments interactions at application module APIs, which can emit **Module Entry Spans** when tracing support is active. Documented attributes include:
 
-| Thuộc tính module span | Mục đích |
+| Module Span Attribute | Purpose |
 | --- | --- |
-| **module.identifier** | Mã module kỹ thuật, ví dụ **order**. |
-| **module.name** | Tên module. |
-| **module.method** | Phương thức được gọi. |
-| **module.invocation-type** | Hình thức gọi, chẳng hạn **bean** hoặc **event listener**. |
+| **module.identifier** | Technical module ID, e.g., **order**. |
+| **module.name** | Module name. |
+| **module.method** | Invoked method. |
+| **module.invocation-type** | Invocation style, such as **bean** or **event listener**. |
 
-Nếu module instrumentation dùng **ObservationRegistry do Spring Boot quản lý**, chính sách chung do customizer đăng ký có thể tác động lên những Observation này. Ví dụ filter toàn cục thêm **deployment.environment=training** vào Observation có thể xuất hiện trên span tương ứng nếu tracing handler ghi nhận KeyValue đó.
+When module instrumentation uses the **Spring Boot-managed ObservationRegistry**, global policies registered by a customizer can affect those Observations. For example, a global filter adding **`deployment.environment=training`** to Observations can appear on the corresponding span if the tracing handler records that `KeyValue`.
 
-Tuy nhiên, phải tách bạch:
+However, keep these distinctions clear:
 
-- **Customizer không tự bật module spans**. Cần Spring Modulith observability/Insight starter, Micrometer Tracing, tracer bridge/exporter và cấu hình tương thích.
-- **Customizer không đổi module graph**. Ranh giới module và quan hệ phụ thuộc được xác định từ cấu trúc mã nguồn và cấu hình Modulith.
-- **Customizer không tự đổi Event Publication Registry**. Trạng thái xử lý sự kiện là vấn đề persistence/lifecycle riêng.
-- **Customizer không bảo đảm thay đổi tất cả event metrics**. Một số counter được ghi trực tiếp trên MeterRegistry thay vì phát sinh từ Observation.
-- **Customizer không sửa context propagation**. Nếu listener async xử lý trên thread khác, cần cơ chế chuyển context riêng.
+- **A customizer does not enable module spans by itself.** You still need Spring Modulith observability/Insight starter, Micrometer Tracing, tracer bridge/exporter, and compatible config.
+- **A customizer does not change the module graph.** Module boundaries and dependencies come from source code structure and Modulith configuration.
+- **A customizer does not alter the Event Publication Registry.** Event processing state is a separate persistence/lifecycle concern.
+- **A customizer is not guaranteed to change all event metrics.** Some counters are recorded directly on `MeterRegistry` rather than originating from an Observation.
+- **A customizer does not fix context propagation.** If an async listener runs on another thread, dedicated context propagation is required.
 
-### Sơ đồ kiến trúc và dữ liệu vận hành
+### Architecture and Telemetry Flow Diagram
 
 ~~~mermaid
 flowchart LR
@@ -357,13 +357,13 @@ flowchart LR
     Modules --> Graph["Module graph + /actuator/modulith"]
 ~~~
 
-Đường từ **Customizer tới Registry** là **cấu hình chung**, không phải một luồng gửi event theo thời gian thực. Đường module graph nằm riêng vì metadata kiến trúc và telemetry runtime có bản chất khác nhau.
+The arrow from **Customizer to Registry** is **configuration-time wiring**, not a real-time event stream. The module graph path sits separately because architectural metadata and runtime telemetry differ in nature.
 
-## 11. Một kịch bản sử dụng thực tế
+## 11. A Practical Usage Scenario
 
-Giả sử đội vận hành muốn thống nhất nhãn **deployment.environment** và loại bỏ polling observation quá dày trước khi xuất đến Prometheus hoặc tracing backend. Đồng thời, nhóm muốn giữ lại module spans của **order**, **payment** và **notification** để tìm tương tác bất thường.
+Suppose the operations team wants a consistent **`deployment.environment`** label and wants to drop overly frequent polling observations before exporting to Prometheus or a tracing backend. At the same time, they want to keep module spans for **order**, **payment**, and **notification** to spot abnormal interactions.
 
-Một cấu hình hợp lý:
+A sensible configuration:
 
 ~~~yaml
 spring:
@@ -384,18 +384,18 @@ management:
         include: health,info,metrics,modulith
 ~~~
 
-Nếu chỉ cần hai chính sách này, **không phải viết ObservationRegistryCustomizer**. Nếu sau này cần chính sách có điều kiện phức tạp, có thể bổ sung customizer:
+If only these two policies are needed, **there is no need to write an ObservationRegistryCustomizer**. If complex conditional policies are needed later, a customizer can be added:
 
 ~~~java
 @Bean
 ObservationRegistryCustomizer<ObservationRegistry> shopRegistryPolicy() {
     return registry -> registry.observationConfig()
         .observationPredicate((name, context) -> {
-            // Chỉ loại bỏ đúng nhóm hoạt động đã xác định là không cần theo dõi.
+            // Only exclude the exact group of operations confirmed unnecessary to track.
             return !"shop.legacy.polling".equals(name);
         })
         .observationFilter(context -> {
-            // Gắn metadata cho một nhóm observation nghiệp vụ.
+            // Attach metadata to a group of business observations.
             if (context.getName() != null
                     && context.getName().startsWith("shop.order.")) {
                 context.addLowCardinalityKeyValue(
@@ -406,19 +406,19 @@ ObservationRegistryCustomizer<ObservationRegistry> shopRegistryPolicy() {
 }
 ~~~
 
-Với chính sách chung, cần quan sát số lượng time series mới, độ trễ xử lý và sự khác biệt giữa trước/sau cấu hình. Nếu có khả năng trùng tên nhãn, quy định nguồn nào được phép đặt hoặc thay thế trước khi đưa vào production.
+With global policies, watch new time-series counts, processing latency, and before/after behavior. If tag names might collide, establish which source owns setting or replacing them before deploying to production.
 
-## 12. Kiểm chứng kết quả ở runtime
+## 12. Verifying Results at Runtime
 
-### Bước 1 — Xác định registry đang được dùng
+### Step 1 — Confirm Which Registry Is Used
 
-Trong Spring Boot context, inject **ObservationRegistry** vào service tạo Observation và xác nhận app chạy với các starter cần thiết. **Không tạo ObservationRegistry.create() trong business code** rồi dùng registry riêng nếu mong customizer Spring Boot tự được áp dụng.
+In the Spring Boot context, inject **ObservationRegistry** into the service creating Observations and verify the app runs with the required starters. **Do not call `ObservationRegistry.create()` in business code** and use a private registry if you expect Spring Boot customizers to apply automatically.
 
-### Bước 2 — Tạo một Observation có thể dự đoán
+### Step 2 — Trigger a Predictable Observation
 
-Gọi **OrderConfirmationService.confirmOrder()** ở mục 6. Nếu có metrics handler, kiểm tra timer với tên **shop.order.confirm** và các low-cardinality tags **operation=confirm**, **business.area=commerce**.
+Invoke **`OrderConfirmationService.confirmOrder()`** from Section 6. If a metrics handler is active, inspect the timer named **`shop.order.confirm`** and low-cardinality tags **`operation=confirm`**, **`business.area=commerce`**.
 
-Ví dụ HTTP Actuator sau khi đã expose và có quyền truy cập:
+Example Actuator HTTP checks once exposed and authorized:
 
 ~~~bash
 curl -fsS http://localhost:8080/actuator/metrics
@@ -426,49 +426,49 @@ curl -fsS http://localhost:8080/actuator/metrics
 curl -fsS http://localhost:8080/actuator/metrics/shop.order.confirm
 ~~~
 
-Nếu không thấy meter, kiểm tra đã gọi phương thức, registry có metrics handler và Actuator/MeterRegistry có được thiết lập hay chưa. Một **Observation** không nhất thiết dẫn tới một metric nếu handler tương ứng không có mặt.
+If the meter is missing, check whether the method was actually called, whether the registry has a metrics handler, and whether Actuator/`MeterRegistry` are set up. An **Observation** does not automatically produce a metric if the corresponding handler is absent.
 
-### Bước 3 — Quan sát trace nếu được cấu hình
+### Step 3 — Inspect Traces If Configured
 
-Khi ứng dụng có Micrometer Tracing và exporter đến Zipkin/OTLP, gửi request rồi tìm service **shop-modulith** trên trace backend. Kiểm tra span của Observation nghiệp vụ hoặc module entry span, cùng các attributes/tag liên quan. Nếu có sampling, **không có trace sau một request đơn lẻ chưa đủ bằng chứng có lỗi**.
+When the application has Micrometer Tracing and an exporter to Zipkin/OTLP, send a request and search for the **`shop-modulith`** service in the trace backend. Inspect the business Observation span or module entry span along with its attributes/tags. When sampling is active, **the absence of a trace after a single request is not proof of an error**.
 
-Trong môi trường lab, có thể đặt tỉ lệ sampling cao để xác minh; production cần cân nhắc chi phí/retention.
+In a lab environment, you can set a high sampling rate for verification; production must balance cost and retention.
 
-### Bước 4 — Kiểm tra negative case của predicate
+### Step 4 — Verify the Predicate Negative Case
 
-Tạo Observation có tên **shop.internal.polling**; nếu cấu hình chặn ở mục 7 có hiệu lực, nó sẽ không tạo telemetry bình thường. Sau đó tạo **shop.order.confirm** để xác nhận policy không làm mất Observation quan trọng.
+Create an Observation named **`shop.internal.polling`**; if the blocking setting in Section 7 is active, it will not emit normal telemetry. Then trigger **`shop.order.confirm`** to confirm the policy did not suppress important Observations.
 
-### Bước 5 — Kiểm tra với module spans
+### Step 5 — Verify Alongside Module Spans
 
-Khi Spring Modulith Insight và tracing đã bật, thực hiện một luồng giữa các module. Trong trace backend, tìm module span theo **module.identifier** và **module.invocation-type**. Kiểm tra nhãn toàn cục có xuất hiện như kỳ vọng nhưng vẫn giữ lại các thuộc tính module cốt lõi.
+With Spring Modulith Insight and tracing enabled, execute a cross-module flow. In the trace backend, locate module spans via **`module.identifier`** and **`module.invocation-type`**. Confirm the global label appears as expected while core module attributes remain intact.
 
-**Đừng kiểm tra chỉ bằng /actuator/modulith**: endpoint này mô tả kiến trúc module, không xác minh từng Observation đã được tạo hay exporter gửi span thành công.
+**Do not verify solely via `/actuator/modulith`:** that endpoint describes module architecture and does not prove individual Observations were created or spans reached the exporter.
 
-## 13. Kiểm thử tích hợp và những giới hạn cần nhớ
+## 13. Integration Testing and Key Limitations
 
-Một bộ kiểm thử nhỏ nên có cả **trường hợp được ghi nhận** và **trường hợp bị chặn**:
+A compact test suite should cover both **recorded cases** and **excluded cases**:
 
-| Trường hợp | Hành động | Bằng chứng mong đợi |
+| Case | Action | Expected Evidence |
 | --- | --- | --- |
-| Customizer được Spring Boot áp dụng | Khởi động application context thật, inject registry do Boot quản lý. | Filter/predicate tác động lên Observation được tạo trong context. |
-| Filter thêm low-cardinality tag | Tạo **shop.order.confirm**, kết thúc Observation. | Metric/span có nhãn hợp lệ khi handler có mặt. |
-| Predicate chặn observation | Tạo **shop.internal.polling**. | Không có telemetry tương ứng. |
-| Observation khác không bị chặn | Tạo **shop.payment.authorize**. | Observation vẫn được ghi khi handler phù hợp. |
-| Không làm mất module spans | Thực hiện tương tác module đã instrument. | Span giữ metadata module cần thiết. |
-| Async listener | Chuyển việc sang executor. | Trace/log correlation phù hợp với chính sách propagation. |
-| Không nhân đôi telemetry | So meter count và số span trước/sau cấu hình. | Không có handler được đăng ký trùng gây tăng đếm. |
+| Customizer applied by Spring Boot | Boot a real application context and inject the Boot-managed registry. | Filter/predicate affects Observations created in the context. |
+| Filter adds low-cardinality tag | Create **`shop.order.confirm`** and stop the Observation. | Metric/span carries the valid tag when handlers are present. |
+| Predicate blocks observation | Create **`shop.internal.polling`**. | No corresponding telemetry emitted. |
+| Other observations unblocked | Create **`shop.payment.authorize`**. | Observation still recorded when matching handlers exist. |
+| Module spans preserved | Execute an instrumented module interaction. | Span retains essential module metadata. |
+| Async listener | Hand off work to an executor. | Trace/log correlation matches propagation configuration. |
+| No duplicated telemetry | Compare meter counts and span counts before/after config. | No duplicate handler registrations inflating counts. |
 
-Để kiểm thử **riêng logic** của lambda, có thể tạo registry thủ công trong unit test và **gọi customizer.customize(registry) một cách tường minh**. Registry được tạo thủ công không tự trải qua Spring Boot auto-configuration, nên unit test như vậy **không chứng minh** wiring production. Muốn xác nhận wiring, phải dùng application context có auto-configuration tương ứng.
+To unit test **only the lambda logic**, you can manually construct a registry in a unit test and **call `customizer.customize(registry)` explicitly**. A manually created registry does not go through Spring Boot auto-configuration, so such a unit test **does not prove** production wiring. To verify wiring, use an application context with the corresponding auto-configuration.
 
-Nếu test đo metrics, cần một MeterRegistry/metrics handler. Nếu test trace, cần tracer handler, sampler và exporter hoặc công cụ kiểm thử tracing. Không coi việc gọi **Observation.observe(...)** không ném exception là bằng chứng telemetry đã tới backend.
+If a test checks metrics, a `MeterRegistry`/metrics handler is required. If a test checks traces, a tracing handler, sampler, and exporter or tracing test harness are required. Never treat calling **`Observation.observe(...)`** without exceptions as proof that telemetry reached the backend.
 
-## 14. Context propagation khi listener xử lý bất đồng bộ
+## 14. Context Propagation When Listeners Process Asynchronously
 
-Trong Spring Modulith, listener sự kiện có thể chạy sau commit và trên executor khác, ví dụ qua **@ApplicationModuleListener**. **ObservationRegistryCustomizer không tự mang trace context từ thread publisher sang thread listener**. Nếu context không được chuyển, span của listener có thể là trace mới hoặc log bị thiếu traceId.
+In Spring Modulith, event listeners can execute after commit and on another executor, such as via **`@ApplicationModuleListener`**. **ObservationRegistryCustomizer does not automatically carry trace context from the publisher thread to the listener thread**. Without propagation, the listener span may start a new trace or logs may lack `traceId`.
 
-Với Spring Boot 3.x, tài liệu observability mô tả **ContextPropagatingTaskDecorator** cho executor khi dùng **@Async** hoặc AsyncTaskExecutor. Với Spring Boot 4.x, khi dùng auto-configured AsyncTaskExecutor, có thể opt-in qua **spring.task.execution.propagate-context**; nếu tự tạo executor, vẫn cần cấu hình decorator phù hợp.
+In Spring Boot 3.x, observability docs describe **`ContextPropagatingTaskDecorator`** for executors used with **`@Async`** or `AsyncTaskExecutor`. In Spring Boot 4.x, when using the auto-configured `AsyncTaskExecutor`, you can opt in via **`spring.task.execution.propagate-context`**; if configuring a custom executor, you still must configure an appropriate decorator.
 
-Ví dụ một TaskDecorator bean:
+Example of a `TaskDecorator` bean:
 
 ~~~java
 import org.springframework.context.annotation.Bean;
@@ -485,51 +485,51 @@ class AsyncObservationConfiguration {
 }
 ~~~
 
-Ví dụ chỉ cho thấy cách cung cấp decorator trong context. **Phải xác nhận executor thực sự dùng decorator đó**. Khi ứng dụng tự quản lý executor hay có nhiều executor, cần nối đúng bean với tác vụ async đang chạy. Không kết luận context propagation hoạt động chỉ vì bean hiện diện.
+This snippet only shows how to provide the decorator in the context. **You must verify that the executor actually uses that decorator**. When the application manages its own executor or has multiple executors, ensure the right bean is wired to the async tasks being executed. Do not conclude context propagation works merely because the bean exists.
 
-Trace context và transaction context khác nhau: chuyển observation context không mang transaction JDBC của publisher sang listener. Đối với tác vụ được retry sau restart hoặc qua message broker, nên dùng **eventId** trong payload/log làm tương quan nghiệp vụ bền vững, đồng thời thiết kế propagation phù hợp với boundary thực tế.
+Trace context and transaction context are distinct: propagating observation context does not carry the publisher's JDBC transaction to the listener. For tasks retried after a restart or sent via a message broker, use **`eventId`** in payloads/logs as a durable business correlation key while designing propagation to match real boundaries.
 
-## 15. Những lỗi hay gặp khi dùng ObservationRegistryCustomizer
+## 15. Common Pitfalls with ObservationRegistryCustomizer
 
-| Hiện tượng | Nguyên nhân thường gặp | Cách xử lý |
+| Symptom | Common Cause | How to Fix |
 | --- | --- | --- |
-| Import không tồn tại | Dùng package Boot 3.x trên Boot 4.x hoặc ngược lại. | Kiểm tra version và đổi import đúng bảng mục 4. |
-| Customizer không tác động | Business code tạo registry riêng hoặc bean không nằm trong Spring context. | Inject ObservationRegistry do Boot quản lý, kiểm tra component scan/auto-config. |
-| Metric không có dù Observation chạy | Thiếu metrics handler/MeterRegistry hoặc chưa tạo đúng loại Observation. | Kiểm tra dependencies, handlers, tên metric và việc gọi nghiệp vụ. |
-| Không có tracing span | Thiếu tracing bridge/exporter, sampling thấp, collector/backend lỗi. | Kiểm tra pipeline riêng của tracing. |
-| Nhãn thêm vào metric nhưng không thấy tại onStart | ObservationFilter áp dụng gần stop. | Đặt nhãn sớm hơn qua instrumentation/convention nếu cần. |
-| Nhiều time series bất thường | Gắn orderId/email/requestId vào low-cardinality label. | Giới hạn giá trị nhãn, chuyển định danh sang logs/traces nếu phù hợp. |
-| Double-count metric hoặc trùng span | Đăng ký handler lặp, thêm instrumentation lên phương thức đã được quan sát. | Loại bỏ handler/instrumentation dư và test count. |
-| Mất module spans sau khi thêm predicate | Predicate quá rộng, chặn cả Observation của module. | Thu hẹp tên/context match và thử nghiệm với trace thật. |
-| Listener async có traceId khác | Không propagate context qua executor hoặc xử lý diễn ra muộn. | Cấu hình propagation, giữ eventId và kiểm tra behavior thực. |
-| Thấy nhãn nhưng không có module graph | Observation metadata khác metadata kiến trúc. | Kiểm tra Modulith Actuator và cấu trúc application module riêng. |
-| Event metric không đổi theo ObservationFilter | Metric được tạo trực tiếp qua MeterRegistry. | Chọn API customizer đúng cho nguồn metric cụ thể. |
+| Import does not resolve | Using the Boot 3.x package on Boot 4.x or vice versa. | Check Boot version and switch imports per the Section 4 table. |
+| Customizer has no effect | Business code created a private registry or bean is outside Spring context. | Inject Boot's managed `ObservationRegistry`; check component scan/auto-config. |
+| No metrics even though Observation runs | Missing metrics handler/`MeterRegistry` or wrong Observation type created. | Check dependencies, handlers, metric name, and business call path. |
+| No tracing spans | Missing tracing bridge/exporter, low sampling, collector/backend error. | Inspect the tracing pipeline independently. |
+| Tag added to metric, missing at `onStart` | `ObservationFilter` applies near stop. | Set the tag earlier via instrumentation/convention if needed. |
+| Unusual spike in time series | Placing `orderId`/`email`/`requestId` into low-cardinality tags. | Bound label values; move identifiers to logs/traces where appropriate. |
+| Double-counted metrics or duplicate spans | Duplicate handler registration or extra instrumentation on an already observed method. | Remove redundant handlers/instrumentation and test counts. |
+| Module spans disappear after adding predicate | Overly broad predicate blocking module Observations. | Narrow name/context matching and test with real traces. |
+| Async listener has a different `traceId` | Context not propagated across executor or execution happened later. | Configure propagation, keep `eventId`, and verify runtime behavior. |
+| Tags visible, no module graph | Observation metadata is distinct from architectural metadata. | Check Modulith Actuator and application module structure separately. |
+| Event metric unchanged by `ObservationFilter` | Metric recorded directly via `MeterRegistry`. | Choose the right customizer API for that specific metric source. |
 
-Một nguyên tắc quan trọng: **không che lỗi thiết kế bằng filter**. Nếu một quan hệ module vi phạm ranh giới, cần sửa kiến trúc và dùng kiểm thử **ApplicationModules.verify()**; customizer chỉ tác động telemetry, không làm quan hệ phụ thuộc trở nên hợp lệ.
+One crucial principle: **never hide design flaws with a filter**. If a module relationship violates boundaries, fix the architecture and run **`ApplicationModules.verify()`** tests; a customizer only affects telemetry and does not make an invalid dependency valid.
 
-## 16. Nguyên tắc vận hành và quản trị telemetry
+## 16. Operational and Telemetry Governance Principles
 
-**Chọn nhãn ít giá trị.** Các nhóm module, environment, outcome hoặc operation thường phù hợp hơn ID từng đơn hàng. Thiết kế danh sách label cho cả metrics và traces trước khi đưa vào production.
+**Choose low-value-count tags.** Module groups, environments, outcomes, or operations usually fit much better than individual order IDs. Design the label schema for both metrics and traces before going to production.
 
-**Giữ cấu hình dễ kiểm soát.** Với common tags hay enable/disable đơn giản, ưu tiên properties. Chỉ dùng ObservationRegistryCustomizer khi có lợi ích từ logic Java. Hạn chế tạo nhiều customizer có quy tắc chồng chéo khiến kết quả khó đoán.
+**Keep configuration easy to reason about.** For static common tags or simple enable/disable rules, prefer properties. Only use `ObservationRegistryCustomizer` when Java logic brings clear benefits. Avoid creating multiple customizers with overlapping rules that make outcomes hard to predict.
 
-**Không làm mất dữ liệu quan trọng.** Predicate có thể chặn cả metrics và tracing tạo ra từ Observation. Trước khi chặn một observation quá nhiễu, xác nhận nó không cần cho SLO, cảnh báo hoặc điều tra bảo mật.
+**Do not drop critical data.** A predicate can block both metrics and traces produced from an Observation. Before suppressing a noisy observation, confirm it is not needed for SLOs, alerts, or security investigations.
 
-**Đối chiếu nhiều nguồn.** Module graph xác nhận kiến trúc; Actuator cung cấp endpoint quan sát sức khỏe/metrics; tracing thể hiện những lời gọi đã sampled/export; Event Publication Registry theo dõi trạng thái công bố sự kiện khi cấu hình. Một customizer không thay thế các chức năng ấy.
+**Cross-check multiple sources.** The module graph verifies architecture; Actuator exposes health/metrics endpoints; tracing shows sampled/exported calls; the Event Publication Registry tracks event publication status when configured. A customizer does not replace any of those capabilities.
 
-**Giữ dữ liệu an toàn.** Cấu hình dùng tags/span attributes không được làm lộ bí mật, thông tin cá nhân hoặc payload nhạy cảm. Bảo vệ endpoint Actuator bằng network và authentication/authorization; kiểm soát retention của backend.
+**Keep data safe.** Tag/span attribute configurations must never leak secrets, personal information, or sensitive payloads. Protect Actuator endpoints via network policies and authentication/authorization, and govern backend retention.
 
-## 17. Tài liệu tham khảo chính thức
+## 17. Official References
 
-- **Spring Boot 3.5 — Observability:** https://docs.spring.io/spring-boot/3.5/reference/actuator/observability.html — ObservationRegistry, bean auto-registration, common tags, predicate, context propagation.
-- **Spring Boot 4.x — Observability:** https://docs.spring.io/spring-boot/reference/actuator/observability.html — registry customization, các lựa chọn cấu hình observation và context propagation.
-- **Spring Boot 3.5 — ObservationRegistryCustomizer API:** https://docs.spring.io/spring-boot/3.5/api/java/org/springframework/boot/actuate/autoconfigure/observation/ObservationRegistryCustomizer.html — interface/package trên Boot 3.x.
-- **Spring Boot 4.0 — ObservationRegistryCustomizer API:** https://docs.spring.io/spring-boot/4.0/api/java/org/springframework/boot/micrometer/observation/autoconfigure/ObservationRegistryCustomizer.html — interface/package trên Boot 4.x.
-- **Micrometer — Observation Components:** https://docs.micrometer.io/micrometer/reference/observation/components.html — các handler, filter, predicate, convention và trình tự vòng đời.
-- **Spring Modulith — Production-ready Features:** https://docs.spring.io/spring-modulith/reference/production-ready.html — Insight starter, module spans, Actuator và event metrics.
+- **Spring Boot 3.5 — Observability:** https://docs.spring.io/spring-boot/3.5/reference/actuator/observability.html — `ObservationRegistry`, bean auto-registration, common tags, predicates, context propagation.
+- **Spring Boot 4.x — Observability:** https://docs.spring.io/spring-boot/reference/actuator/observability.html — registry customization, observation configuration options, and context propagation.
+- **Spring Boot 3.5 — ObservationRegistryCustomizer API:** https://docs.spring.io/spring-boot/3.5/api/java/org/springframework/boot/actuate/autoconfigure/observation/ObservationRegistryCustomizer.html — interface/package on Boot 3.x.
+- **Spring Boot 4.0 — ObservationRegistryCustomizer API:** https://docs.spring.io/spring-boot/4.0/api/java/org/springframework/boot/micrometer/observation/autoconfigure/ObservationRegistryCustomizer.html — interface/package on Boot 4.x.
+- **Micrometer — Observation Components:** https://docs.micrometer.io/micrometer/reference/observation/components.html — handlers, filters, predicates, conventions, and lifecycle ordering.
+- **Spring Modulith — Production-ready Features:** https://docs.spring.io/spring-modulith/reference/production-ready.html — Insight starter, module spans, Actuator, and event metrics.
 
-## 18. Tổng kết
+## 18. Summary
 
-**ObservationRegistryCustomizer** là một callback của Spring Boot giúp thay đổi cấu hình **ObservationRegistry auto-configured** một cách tập trung. Nó hữu ích khi cần kết hợp filter, predicate, handler hoặc chính sách registry; tuy nhiên nhiều yêu cầu đơn giản đã có thể đáp ứng bằng **management.observations.\*** hoặc các bean **ObservationFilter/ObservationPredicate** mà Spring Boot tự đăng ký.
+**ObservationRegistryCustomizer** is a Spring Boot callback for centrally adjusting the configuration of the **auto-configured ObservationRegistry**. It is useful when combining filters, predicates, handlers, or registry policies; however, many simple needs can already be satisfied with **`management.observations.*`** properties or **`ObservationFilter`/`ObservationPredicate`** beans that Spring Boot auto-registers.
 
-Khi áp dụng vào ứng dụng Spring Modulith, hãy phân biệt **customization của telemetry** với **kiến trúc module** và **độ tin cậy event processing**. Kết quả chỉ có ý nghĩa khi registry thực sự được dùng bởi instrumentation, có handlers/exporters phù hợp và context được truyền đúng qua các ranh giới bất đồng bộ. Kết hợp module graph, Actuator, event metrics, tracing và structured logs sẽ giúp xác nhận tương tác giữa các module bằng dữ liệu chạy thật, đồng thời giữ telemetry nhất quán, có kiểm soát và dễ vận hành.
+When applying it to a Spring Modulith application, distinguish **telemetry customization** from **module architecture** and **event processing reliability**. Results are only meaningful when instrumentation actually uses that registry, appropriate handlers/exporters are configured, and context propagates cleanly across asynchronous boundaries. Combining the module graph, Actuator, event metrics, tracing, and structured logs validates cross-module interactions with real runtime data while keeping telemetry consistent, controlled, and operable.

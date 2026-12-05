@@ -1,76 +1,76 @@
-# Đo tải và chi phí trên bộ câu hỏi đại diện
+# Measuring Load and Cost on a Representative Question Set
 
-Một pipeline RAG có thể trả lời tốt khi chỉ có một người dùng thử nghiệm nhưng chậm, tốn kém hoặc giảm chất lượng khi nhiều người dùng truy cập đồng thời. Ngược lại, một thay đổi giúp giảm số token hoặc thời gian phản hồi có thể làm mất tài liệu quan trọng, bỏ sót ý trong câu hỏi hoặc tăng tỷ lệ câu trả lời không có căn cứ. Vì vậy, đo hiệu năng và chi phí cần được thực hiện trên một bộ câu hỏi đại diện, với tải gần với cách hệ thống được sử dụng thật và có tiêu chí chất lượng đi kèm.
+A RAG pipeline may answer well during a single-user trial yet become slow, expensive, or less accurate when many users query it concurrently. Conversely, a change that trims token count or response latency may drop crucial documents, miss parts of a question, or raise the rate of ungrounded answers. Therefore, performance and cost must be measured on a representative question set under realistic load and alongside explicit quality criteria.
 
-Benchmark RAG cần trả lời được ba nhóm câu hỏi:
+A RAG benchmark must answer three groups of questions:
 
-- **Chất lượng:** hệ thống có tìm đúng bằng chứng và tạo câu trả lời đạt yêu cầu không?
-- **Hiệu năng:** hệ thống xử lý được bao nhiêu request, độ trễ ở từng giai đoạn và toàn pipeline là bao nhiêu?
-- **Chi phí:** mỗi request tiêu thụ bao nhiêu token, embedding, tài nguyên vector store và chi phí hạ tầng; một câu trả lời đạt chất lượng thực sự tốn bao nhiêu?
+- **Quality:** does the system retrieve the right evidence and produce answers that meet standards?
+- **Performance:** how many requests can the system handle, and what is the latency of each stage and the full pipeline?
+- **Cost:** how many tokens, embeddings, vector store resources, and infrastructure resources does each request consume, and what does one quality-passing answer truly cost?
 
-Không nên chỉ đo thời gian trung bình hoặc chi phí token của một câu hỏi đơn lẻ. Cần phân tầng dữ liệu theo ý định, độ dài, độ khó và trường hợp biên; chạy nhiều profile tải; ghi lại cấu hình; rồi so sánh kết quả theo cùng một bộ kiểm thử. Bài học này trình bày cách xây dựng quy trình đo có thể tái lập cho Spring AI RAG, từ evaluation dataset đến báo cáo capacity, latency và cost.
+Do not measure only average latency or token cost on a single question. Stratify test cases by intent, length, difficulty, and edge cases; run multiple load profiles; record the exact configuration; and compare results on the same test suite. This lesson explains how to build a reproducible measurement workflow for Spring AI RAG, from evaluation datasets to capacity, latency, and cost reports.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Xây dựng bộ câu hỏi đại diện cho hành vi người dùng và các trường hợp khó của RAG.
-- Phân tầng test case theo intent, độ phức tạp, ngôn ngữ và khả năng tìm thấy bằng chứng.
-- Thiết kế benchmark có thể tái lập bằng cách cố định dữ liệu, model, prompt và index.
-- Phân biệt smoke, baseline, load, stress, spike và soak test.
-- Đo throughput, concurrency, error rate, p50, p95, p99 và thời gian từng stage.
-- Theo dõi token input/output, embedding, reranking, cache và chi phí hạ tầng.
-- Tính chi phí trên request, trên câu trả lời đạt chất lượng và trên workload tháng.
-- Phân tích trade-off giữa chất lượng, latency và cost.
-- Dùng instrumentation của Spring AI và Micrometer để quan sát pipeline.
-- Xây dựng báo cáo benchmark và ngưỡng regression cho CI/CD.
+- Build a representative question set reflecting user behavior and hard RAG cases.
+- Stratify test cases by intent, complexity, language, and evidence availability.
+- Design reproducible benchmarks by pinning data, models, prompts, and indexes.
+- Distinguish smoke, baseline, load, stress, spike, and soak tests.
+- Measure throughput, concurrency, error rates, p50, p95, p99, and per-stage durations.
+- Track input/output tokens, embeddings, reranking, caching, and infrastructure costs.
+- Compute cost per request, cost per quality-passing answer, and monthly workload cost.
+- Analyze trade-offs across quality, latency, and cost.
+- Use Spring AI and Micrometer instrumentation to observe the pipeline.
+- Build benchmark reports and regression gates for CI/CD.
 
-## Vì sao phải dùng bộ câu hỏi đại diện?
+## Why Use a Representative Question Set?
 
-Một câu hỏi đơn giản như “RAG là gì?” thường chỉ cần một lần retrieval và câu trả lời ngắn. Một câu hỏi khác có thể yêu cầu so sánh nhiều chính sách, tìm phiên bản mới nhất, kết hợp nhiều tài liệu, xử lý câu hỏi không có nguồn hoặc giữ filter theo tenant. Hai request này có mức tiêu thụ tài nguyên rất khác nhau.
+A simple question like "What is RAG?" usually needs one retrieval pass and a short answer. Another question might ask to compare multiple policies, find the latest version, synthesize several documents, handle missing sources, or enforce tenant filters. Those two requests consume vastly different resources.
 
-Nếu benchmark chỉ dùng câu hỏi ngắn, kết quả có thể đánh giá thấp:
+If a benchmark uses only short questions, results will underestimate:
 
-- Số lần gọi model khi dùng query rewrite, HyDE hoặc multi-query.
-- Số token context khi truy xuất nhiều chunk.
-- Chi phí reranker và bước tổng hợp nhiều tài liệu.
-- Độ trễ khi vector store trả nhiều kết quả.
-- Tỷ lệ thất bại khi câu hỏi không có bằng chứng.
-- Chi phí xử lý ngôn ngữ hoặc tài liệu dài.
+- Model invocation counts when using query rewriting, HyDE, or multi-query.
+- Context token counts when retrieving many chunks.
+- Reranker costs and multi-document synthesis overhead.
+- Latency when the vector store returns large candidate sets.
+- Failure rates when questions lack supporting evidence.
+- Processing cost across languages or lengthy documents.
 
-Một bộ câu hỏi đại diện phải phản ánh cả tần suất sử dụng và mức độ khó. Không nên chỉ chọn những câu hỏi có đáp án dễ tìm hoặc chỉ lấy các câu hỏi có sẵn trong ví dụ demo.
+A representative question set must reflect both real traffic frequency and difficulty spread. Never pick only easy-to-answer questions or reuse only demo examples.
 
-## Thiết kế evaluation dataset
+## Designing the Evaluation Dataset
 
-### Phân tầng theo intent và độ phức tạp
+### Stratifying by Intent and Complexity
 
-Hãy phân loại câu hỏi thành các nhóm có hành vi xử lý khác nhau:
+Group questions into categories with distinct processing behavior:
 
-| Nhóm câu hỏi | Đặc điểm | Điều cần đo |
+| Question group | Characteristics | What to measure |
 | --- | --- | --- |
-| Tra cứu trực tiếp | Một fact hoặc một đoạn tài liệu | Retrieval latency, precision, câu trả lời ngắn |
-| Giải thích khái niệm | Cần tổng hợp một hoặc vài đoạn | Context size, completeness, groundedness |
-| Quy trình nhiều bước | Có thứ tự thao tác hoặc điều kiện | Recall, completeness, độ trễ tổng hợp |
-| So sánh | Cần ít nhất hai nguồn hoặc hai phiên bản | Multi-document retrieval, citation coverage |
-| Câu hỏi nhiều phần | Có nhiều sub-question | Query decomposition, số lần gọi model, completeness |
-| Câu hỏi mơ hồ | Thiếu đối tượng hoặc phạm vi | Clarification rate, tránh truy xuất rộng |
-| Câu hỏi không có nguồn | Corpus không chứa đáp án | Abstention accuracy, chi phí request không trả lời |
-| Câu hỏi có số liệu/mã chính xác | Có ID, ngày, số tiền hoặc version | Exact match, lexical retrieval, factual correctness |
-| Câu hỏi theo thời điểm | Phụ thuộc phiên bản hoặc ngày hiệu lực | Freshness, filter metadata, source version |
-| Câu hỏi có quyền truy cập | Có tenant hoặc ACL filter | Security correctness và latency của filter |
-| Câu hỏi đa ngôn ngữ | Câu hỏi và nguồn khác ngôn ngữ | Retrieval quality và token theo ngôn ngữ |
-| Câu hỏi dài, nhiều ngữ cảnh | Prompt và context lớn | Token budget, memory, latency, truncation |
+| Direct lookup | Single fact or single document passage | Retrieval latency, precision, concise answer |
+| Concept explanation | Needs synthesis across one or a few passages | Context size, completeness, groundedness |
+| Multi-step procedure | Ordered steps or preconditions | Recall, completeness, synthesis latency |
+| Comparison | Requires at least two sources or versions | Multi-document retrieval, citation coverage |
+| Multi-part question | Contains multiple sub-questions | Query decomposition, model calls, completeness |
+| Ambiguous question | Missing target entity or scope | Clarification rate, avoiding overly broad search |
+| Unanswerable question | Corpus lacks the answer | Abstention accuracy, cost of unanswerable requests |
+| Exact numbers/codes | Contains IDs, dates, amounts, or versions | Exact match, lexical retrieval, factual correctness |
+| Time-sensitive question | Depends on version or effective date | Freshness, metadata filtering, source version |
+| Access-controlled question | Requires tenant or ACL filters | Security correctness and filter latency |
+| Multilingual question | Question and source in different languages | Retrieval quality and per-language tokens |
+| Long, context-heavy question | Large prompt and context | Token budget, memory, latency, truncation |
 
-Phân tầng giúp phát hiện một cấu hình chỉ cải thiện nhóm câu hỏi dễ nhưng làm giảm chất lượng ở nhóm quan trọng. Nên gắn nhãn tần suất sử dụng và mức độ ảnh hưởng nghiệp vụ cho mỗi nhóm để tạo trọng số tổng hợp phù hợp.
+Stratification catches configurations that boost easy questions while degrading critical categories. Tag each group with usage frequency and business impact to build meaningful aggregate weights.
 
-### Gắn nhãn test case
+### Labeling Test Cases
 
-Mỗi test case nên lưu câu hỏi, intent, scope, dữ kiện chuẩn, các ý bắt buộc, tài liệu hỗ trợ và kỳ vọng khi không có nguồn. Ví dụ:
+Each test case should store the question, intent, scope, gold facts, required aspects, supporting sources, and expected abstention behavior. Example:
 
 ~~~json
 {
   "caseId": "policy-refund-multi-part-004",
-  "question": "So sánh hạn mức hoàn tiền và cấp phê duyệt giữa chính sách hiện hành với phiên bản trước.",
+  "question": "Compare the refund limit and approval level between the current policy and the previous version.",
   "intent": "compare_policy_versions",
   "language": "vi",
   "complexity": "multi_document",
@@ -90,14 +90,14 @@ Mỗi test case nên lưu câu hỏi, intent, scope, dữ kiện chuẩn, các �
 }
 ~~~
 
-Đây là schema do nhóm ứng dụng định nghĩa. expectedEvidence hỗ trợ đo retrieval recall; requiredAspects hỗ trợ completeness; dữ kiện chuẩn và nguồn có version hỗ trợ factual correctness, groundedness và citation evaluation.
+This is an application-defined schema. `expectedEvidence` supports retrieval recall; `requiredAspects` supports completeness; gold facts and versioned sources support factual correctness, groundedness, and citation evaluation.
 
-Một case khác nên đại diện cho tình huống không có bằng chứng:
+Another case should represent missing evidence:
 
 ~~~json
 {
   "caseId": "unsupported-feature-012",
-  "question": "Dịch vụ có hỗ trợ tự động gia hạn gói Enterprise vào ngày nghỉ không?",
+  "question": "Does the service support automatic renewal for the Enterprise plan on holidays?",
   "intent": "product_capability",
   "expectedEvidence": [],
   "requiredAspects": [],
@@ -106,94 +106,94 @@ Một case khác nên đại diện cho tình huống không có bằng chứng:
 }
 ~~~
 
-Nếu corpus không chứa thông tin về tính năng này, hệ thống cần nói rõ chưa tìm thấy căn cứ. Một câu trả lời tự tin nhưng tự tạo chính sách là lỗi chất lượng, dù latency và token usage thấp.
+If the corpus contains no information about this feature, the system must clearly state that no supporting evidence was found. A confident answer that invents a policy is a quality failure regardless of low latency and token usage.
 
-### Kích thước và cách chia dataset
+### Dataset Size and Splits
 
-Dataset cần đủ lớn để đại diện cho các nhóm query, nhưng quan trọng hơn là có nhãn đáng tin và được quản lý phiên bản. Một bộ khởi đầu có thể gồm:
+The dataset must be large enough to represent query groups, yet reliable labeling and version management matter even more. A starting setup can include:
 
-- Tập phát triển để thử prompt, retrieval và chunking.
-- Tập benchmark cố định để so sánh cấu hình.
-- Tập regression giữ kín để tránh tối ưu quá mức theo một bộ câu hỏi.
-- Tập production sample đã được loại bỏ hoặc bảo vệ dữ liệu nhạy cảm để kiểm tra phân phối thực tế.
+- A development split for iterating on prompts, retrieval, and chunking.
+- A fixed benchmark split for comparing configurations.
+- A held-out regression split to prevent overfitting to one question set.
+- A sanitized or access-protected production sample split to check real traffic distributions.
 
-Không để cùng một câu hỏi hoặc các biến thể gần như giống hệt xuất hiện ở cả tập phát triển và tập kiểm thử nếu mục tiêu là đánh giá khả năng tổng quát hóa. Khi cập nhật corpus, lưu phiên bản tài liệu và expected evidence tương ứng; nếu không, benchmark có thể thất bại vì gold data cũ chứ không phải pipeline kém.
+Do not place identical questions or near-duplicates in both development and evaluation splits if testing generalization. Whenever updating the corpus, update document versions and expected evidence together; otherwise benchmarks fail due to stale gold data rather than pipeline regressions.
 
-### Trọng số theo mức độ sử dụng
+### Weighting by Traffic Usage
 
-Không nhất thiết mỗi nhóm có tỷ trọng bằng nhau. Có thể dùng hai báo cáo:
+Groups do not need equal weights. Report two views:
 
-1. **Macro average:** tính điểm riêng từng nhóm rồi lấy trung bình, giúp nhóm ít gặp không bị chìm.
-2. **Traffic-weighted average:** trọng số theo phân phối request dự kiến, phản ánh trải nghiệm thực tế.
+1. **Macro average:** compute per-group scores first and average them so rare groups are not drowned out.
+2. **Traffic-weighted average:** weight by expected request distribution to reflect typical user experience.
 
-Không dùng traffic-weighted average một mình vì nhóm query hiếm nhưng rủi ro cao có thể biến mất trong số trung bình. Luôn báo riêng các nhóm có mức độ ảnh hưởng cao như quyền truy cập, dữ liệu tài chính, chính sách và câu hỏi yêu cầu số liệu chính xác.
+Never rely on traffic-weighted averages alone, because rare yet high-risk groups can vanish inside the average. Always report high-impact cohorts separately, such as access control, financial data, policies, and exact-figure lookups.
 
-## Cố định cấu hình để benchmark có thể tái lập
+## Pinning Configuration for Reproducible Benchmarks
 
-Hai lần chạy chỉ có thể so sánh công bằng nếu biết chúng khác nhau ở điểm nào. Mỗi benchmark run cần lưu manifest:
+Two runs can be compared fairly only when you know exactly what changed between them. Every benchmark run should store a manifest:
 
-| Nhóm | Thông tin cần ghi |
+| Category | Fields to record |
 | --- | --- |
-| Ứng dụng | Git commit, build version, cấu hình runtime |
-| Chat Model | Provider, model ID, model version nếu có, temperature, max output tokens |
-| Embedding | Model ID, dimension, chế độ query/document, phiên bản |
+| Application | Git commit, build version, runtime configuration |
+| Chat Model | Provider, model ID, model version if available, temperature, max output tokens |
+| Embedding | Model ID, dimensions, query/document mode, version |
 | Vector store | Backend, collection/index, metric, index parameters |
-| Corpus | Dataset version, số document/chunk, content hash |
+| Corpus | Dataset version, document/chunk count, content hash |
 | Chunking | Splitter, chunk size, overlap, metadata schema |
-| Retrieval | top-k, threshold, filter, query transformer |
-| Reranking | Model, top-n, cutoff, cấu hình |
-| Prompt | System/user template version và context formatting |
-| Cache | Loại cache, TTL, trạng thái warm/cold |
-| Hạ tầng | CPU, memory, replica, network, region |
-| Benchmark | Dataset hash, load profile, concurrency, thời gian chạy |
+| Retrieval | `top-k`, threshold, filters, query transformers |
+| Reranking | Model, `top-n`, cutoff, configuration |
+| Prompt | System/user template versions and context formatting |
+| Cache | Cache type, TTL, warm/cold state |
+| Infrastructure | CPU, memory, replicas, network, region |
+| Benchmark | Dataset hash, load profile, concurrency, run duration |
 
-Không so sánh hai lần chạy nếu một lần dùng cache warm còn lần kia cache cold mà không ghi rõ. Cũng không thay model, chunking và top-k cùng lúc rồi kết luận một thay đổi cụ thể là nguyên nhân cải thiện.
+Never compare two runs when one ran with a warm cache and the other with a cold cache without stating so explicitly. Nor should you change model, chunking, and `top-k` at the same time and credit a single change for an improvement.
 
-## Thiết kế workload và profile tải
+## Designing Workloads and Load Profiles
 
-### Các loại kiểm thử tải
+### Types of Load Tests
 
-| Loại test | Mục đích | Cách thực hiện |
+| Test type | Purpose | How to run |
 | --- | --- | --- |
-| Smoke | Xác minh pipeline hoạt động | Một vài request với dữ liệu nhỏ |
-| Baseline | Đo hiệu năng khi tải thấp | Tốc độ request thấp, ổn định |
-| Load | Đo dưới tải dự kiến | Tăng dần đến lưu lượng mục tiêu |
-| Stress | Tìm điểm bão hòa và hành vi khi quá tải | Tăng vượt capacity dự kiến |
-| Spike | Kiểm tra tăng tải đột ngột | Tăng nhanh rồi giảm |
-| Soak | Phát hiện suy giảm theo thời gian | Giữ tải ổn định trong thời gian dài |
+| Smoke | Verify the pipeline works | A few requests on small data |
+| Baseline | Measure performance under low load | Low, steady request rate |
+| Load | Measure under expected production load | Ramp up to target traffic |
+| Stress | Find saturation point and overload behavior | Ramp beyond expected capacity |
+| Spike | Test sudden traffic surges | Sharp ramp up then down |
+| Soak | Detect degradation over time | Sustain steady load for an extended duration |
 
-Smoke test không thể thay load test. Một hệ thống trả lời đúng một request chưa chứng minh nó chịu được 50 request đồng thời.
+Smoke tests cannot replace load tests. A system that answers one request accurately has not proven it handles 50 concurrent requests.
 
-### Closed-loop và open-loop load
+### Closed-Loop vs. Open-Loop Load
 
-Với closed-loop load, mỗi virtual user gửi request tiếp theo sau khi request trước hoàn tất. Khi hệ thống chậm, tốc độ gửi request tự giảm. Cách này phù hợp mô phỏng người dùng chờ câu trả lời nhưng có thể che giấu quá tải vì tải phát sinh giảm theo latency.
+In closed-loop load testing, each virtual user sends the next request only after the previous one completes. When the system slows down, request submission slows down automatically. This models interactive users waiting for replies, yet can mask overload because incoming load drops as latency climbs.
 
-Với open-loop load, bộ phát tải gửi request theo arrival rate định trước, độc lập với thời gian xử lý. Cách này phù hợp kiểm tra hệ thống có chịu được một lưu lượng đầu vào nhất định không. Nếu server chậm, queue có thể tăng nhanh và cần được đo.
+In open-loop load testing, the load generator dispatches requests at a scheduled arrival rate regardless of response time. This tests whether the system sustains a target arrival rate. If the server slows down, queues grow rapidly and must be measured.
 
-Nên dùng cả hai khi phù hợp với sản phẩm. Ghi rõ arrival rate, concurrency, think time, timeout và cách xử lý request bị từ chối.
+Use both where appropriate for your product. Document arrival rate, concurrency, think time, timeouts, and how rejected requests are handled.
 
-### Xây dựng profile gần production
+### Building Production-Like Profiles
 
-Một workload đại diện nên xác định:
+A representative workload should define:
 
-- Tỷ lệ từng loại câu hỏi.
-- Phân phối độ dài query và context.
-- Tỷ lệ câu hỏi có nhiều phần.
-- Tỷ lệ câu hỏi cần query rewrite, HyDE hoặc multi-query.
-- Tỷ lệ request cache hit và cache miss.
-- Tỷ lệ streaming và non-streaming.
-- Tỷ lệ người dùng mới và hội thoại tiếp nối.
-- Số tenant, mức độ filter và phân phối quyền.
-- Tỷ lệ câu hỏi không có bằng chứng.
-- Tốc độ đến request theo giờ cao điểm và thấp điểm.
+- Share of each question type.
+- Distributions of query length and context length.
+- Share of multi-part questions.
+- Share of queries requiring rewrite, HyDE, or multi-query.
+- Cache hit vs. cache miss ratios.
+- Streaming vs. non-streaming mix.
+- New sessions vs. multi-turn follow-up conversations.
+- Tenant counts, filter selectivity, and permission distributions.
+- Share of unanswerable questions.
+- Arrival rates across peak and off-peak windows.
 
-Không chỉ phát cùng một câu hỏi liên tục. Repeated query có thể làm cache hit gần như 100%, khiến chi phí và latency thấp hơn workload thật. Tách riêng cache warm, cache cold và cache mixed.
+Do not replay the exact same question in a loop. Repeated identical queries can inflate cache hits near 100%, understating real latency and cost. Run cold-cache, warm-cache, and mixed-cache profiles separately.
 
-## Đo latency, throughput và độ ổn định
+## Measuring Latency, Throughput, and Stability
 
-### Độ trễ toàn pipeline
+### End-to-End Pipeline Latency
 
-Tổng latency có thể phân rã:
+Total latency can be decomposed into:
 
 \[
 T_{total} =
@@ -201,76 +201,76 @@ T_{auth} + T_{rewrite} + T_{embed} + T_{search}
 + T_{rerank} + T_{prompt} + T_{generation} + T_{post}
 \]
 
-Không phải request nào cũng có tất cả các stage. Nếu dùng HyDE, multi-query hoặc evaluator, số lần gọi model và retrieval tăng lên. Với streaming, cần ghi cả thời gian đến token đầu tiên (TTFT) và thời gian hoàn tất; chỉ đo thời gian đến token đầu tiên không phản ánh thời gian người dùng nhận xong câu trả lời.
+Not every request executes all stages. Using HyDE, multi-query, or an evaluator adds extra model calls and retrievals. For streaming, record both time to first token (TTFT) and total completion time; measuring TTFT alone misses how long users wait for the full answer.
 
-Các stage có thể chạy song song hoặc chồng lấp. Vì vậy, công thức trên mô tả các thành phần thời gian của một request; không phải lúc nào cũng có thể cộng các percentile p95 của từng stage để suy ra p95 end-to-end. Hãy đo trực tiếp latency toàn request và đo stage latency riêng để chẩn đoán.
+Stages may run in parallel or overlap. Thus, the equation describes time components of one request; you cannot always sum per-stage p95 percentiles to derive end-to-end p95. Measure end-to-end latency directly and measure stage latencies separately for diagnostics.
 
-### Percentile quan trọng hơn trung bình
+### Percentiles Matter More Than Averages
 
-| Chỉ số | Ý nghĩa |
+| Metric | Meaning |
 | --- | --- |
-| p50 | Trải nghiệm điển hình ở trung vị |
-| p90 | Độ trễ của nhóm request chậm hơn |
-| p95 | Mốc quan trọng cho SLO phổ biến |
-| p99 | Đuôi latency, thường phản ánh queue, retry hoặc dependency chậm |
-| Max | Request chậm nhất; nhạy với outlier và cần xem cùng log |
+| p50 | Median, typical user experience |
+| p90 | Latency of slower requests |
+| p95 | Common SLO threshold |
+| p99 | Latency tail, often reflecting queuing, retries, or slow dependencies |
+| Max | Slowest request; sensitive to outliers and requires log correlation |
 
-Average latency có thể che giấu một nhóm request rất chậm. Báo p50/p95/p99 theo từng loại query và theo stage, không chỉ một percentile chung.
+Average latency can conceal a cohort of very slow requests. Report p50/p95/p99 by query type and by stage rather than a single global percentile.
 
-### Throughput và lỗi
+### Throughput and Errors
 
-Theo dõi:
+Track:
 
-- Request per second (RPS) được nhận và hoàn tất.
+- Requests per second (RPS) received and completed.
 - Successful responses per second.
-- Error rate theo loại lỗi.
-- Timeout, cancellation và rate-limit response.
-- Queue depth và thời gian chờ trong queue.
-- Retry rate và số lần gọi model/retriever trung bình trên một request.
-- Tỷ lệ request bị từ chối do quota hoặc circuit breaker.
+- Error rates by error category.
+- Timeouts, cancellations, and rate-limit responses.
+- Queue depth and queue wait duration.
+- Retry rates and average model/retriever calls per request.
+- Share of requests rejected by quotas or circuit breakers.
 
-Khi stress test, cần phân biệt request được gửi, request được nhận, request hoàn tất và request đạt chất lượng. RPS cao nhưng phần lớn câu trả lời sai hoặc timeout không phải capacity hữu ích.
+During stress tests, distinguish requests sent, requests accepted, requests completed, and requests meeting quality criteria. High RPS where most replies are wrong or timed out is not useful capacity.
 
-### Đo ở từng stage
+### Measuring Each Stage
 
-| Stage | Latency và tải cần quan sát |
+| Stage | Latency and load signals to observe |
 | --- | --- |
-| Authentication/filter | Thời gian xác thực, xây filter và kiểm tra ACL |
-| Query transformation | Số lần gọi LLM, token, timeout |
-| Embedding query | Latency, batch size, token hoặc số input |
-| Vector search | Latency, top-k, filter selectivity, backend CPU |
-| Reranking | Số candidate, latency, token/compute |
-| Context assembly | Số chunk, context bytes/tokens, dedup |
+| Authentication/filtering | Auth duration, filter construction, ACL checks |
+| Query transformation | LLM call count, tokens, timeouts |
+| Query embedding | Latency, batch size, tokens or input count |
+| Vector search | Latency, `top-k`, filter selectivity, backend CPU |
+| Reranking | Candidate count, latency, tokens/compute |
+| Context assembly | Chunk count, context bytes/tokens, deduplication |
 | Generation | TTFT, total time, input/output tokens, finish reason |
-| Citation/post-processing | Thời gian validate, số citation, lỗi mapping |
-| Cache | Hit/miss, lookup latency, invalidation |
+| Citation/post-processing | Validation time, citation count, mapping errors |
+| Cache | Hit/miss counts, lookup latency, invalidations |
 
-Stage-level timing giúp xác định bottleneck. Nếu generation chiếm phần lớn latency, tối ưu vector index có thể không cải thiện đáng kể trải nghiệm. Nếu vector search chậm do filter hoặc index, giảm output token không giải quyết nguyên nhân.
+Stage-level timing pinpoints bottlenecks. When generation dominates latency, optimizing the vector index barely moves user experience. When vector search stalls on filters or indexes, trimming output tokens will not fix the root cause.
 
-## Đo token và chi phí theo request
+## Measuring Tokens and Cost per Request
 
-### Token input và output
+### Input and Output Tokens
 
-Mỗi model call cần được ghi nhận riêng:
+Record separately for every model call:
 
-- Input tokens: system prompt, user prompt, conversation history và retrieved context.
-- Output tokens: câu trả lời, hypothetical document, rewritten query hoặc nội dung trung gian.
-- Model ID và provider.
-- Số lần gọi trên mỗi request.
-- Finish reason, lỗi, retry và cancellation.
+- Input tokens: system prompt, user prompt, conversation history, and retrieved context.
+- Output tokens: answer, hypothetical document, rewritten query, or intermediate text.
+- Model ID and provider.
+- Calls per request.
+- Finish reason, errors, retries, and cancellations.
 
-Không lấy độ dài ký tự chia cho một hệ số cố định để coi là token thực. Tokenizer khác nhau theo model và ngôn ngữ; tiếng Việt có thể có phân đoạn khác với tiếng Anh. Ưu tiên usage metadata từ provider/model response. Nếu provider không trả usage, ghi là estimate và nêu rõ phương pháp ước tính.
+Do not divide character length by a fixed constant and treat it as real token count. Tokenizers vary by model and language; Vietnamese may tokenize differently from English. Prefer usage metadata returned by the provider/model response. When usage is unavailable, label figures as estimates and state the estimation method.
 
-### Chi phí model
+### Model Cost
 
-Với từng model call i:
+For each model call `i`:
 
 \[
 C_{model,i} =
 \frac{I_i \times P_{in,i} + O_i \times P_{out,i}}{10^6}
 \]
 
-Nếu provider tính giá cached input tokens riêng, tách input thành phần thường và phần cache:
+If the provider prices cached input tokens separately, split regular and cached input tokens:
 
 \[
 C_{model,i} =
@@ -278,59 +278,59 @@ C_{model,i} =
 + O_iP_{out,i}}{10^6}
 \]
 
-Trong đó:
+Where:
 
-- \(I_i\): tổng input tokens trong trường hợp không tách cached input.
-- \(I_{normal,i}\): input tokens tính theo mức giá thông thường.
-- \(I_{cached,i}\): input tokens được provider tính theo mức giá cache.
+- \(I_i\): total input tokens when cached tokens are not separated.
+- \(I_{normal,i}\): input tokens billed at standard input pricing.
+- \(I_{cached,i}\): input tokens billed at the provider's cached rate.
 - \(O_i\): output tokens.
-- \(P_{in,i}\): giá cho một triệu input tokens của model đó.
-- \(P_{cached,i}\): giá cho một triệu cached input tokens nếu provider có mức riêng.
-- \(P_{out,i}\): giá cho một triệu output tokens của model đó.
+- \(P_{in,i}\): price per million input tokens for that model.
+- \(P_{cached,i}\): price per million cached input tokens if offered separately.
+- \(P_{out,i}\): price per million output tokens for that model.
 
-Chỉ dùng công thức tách cache khi provider trả usage đủ để phân biệt các nhóm token và công bố mức giá tương ứng. Nếu không, dùng công thức tổng quát và ghi rõ cách xử lý cache trong manifest.
+Use the split-cache formula only when provider usage distinguishes token buckets and publishes corresponding pricing. Otherwise, use the general formula and document cache handling in the manifest.
 
-Tổng chi phí model của request là:
+Total model cost for one request:
 
 \[
 C_{model,request} = \sum_{i=1}^{m} C_{model,i}
 \]
 
-Giá thực tế phụ thuộc provider, model, tier, cache discount, batch discount, region và thời điểm. Đưa bảng giá vào cấu hình benchmark có version và ngày hiệu lực; không hardcode một mức giá trong code hoặc coi giá hôm nay là giá cố định.
+Actual prices depend on provider, model, tier, cache discounts, batch discounts, region, and effective date. Version-control rate cards with effective dates inside benchmark configs; never hardcode prices in application code or assume today's prices remain static.
 
-### Chi phí embedding
+### Embedding Cost
 
-Embedding có thể phát sinh ở hai nơi:
+Embeddings arise in two places:
 
-- Ingestion: embed tài liệu/chunk khi thêm hoặc cập nhật corpus.
-- Query time: embed câu hỏi, query đã rewrite hoặc hypothetical document.
+- Ingestion: embedding documents/chunks when adding or updating the corpus.
+- Query time: embedding questions, rewritten queries, or hypothetical documents.
 
-Nếu provider tính theo token, công thức tương tự input token:
+When billed per token, the formula mirrors input tokens:
 
 \[
 C_{embedding} =
 \frac{E_{tokens} \times P_{embedding}}{10^6}
 \]
 
-Nếu tính theo request, batch hoặc compute, dùng mô hình tính giá của provider. Tính riêng embedding query và ingestion để không nhầm chi phí tạo index một lần với chi phí phát sinh cho mỗi câu hỏi.
+When billed per request, batch, or compute, follow the provider's billing model. Account for query embeddings separately from ingestion so one-time index creation costs are never conflated with per-question serving costs.
 
-### Chi phí retrieval và hạ tầng
+### Retrieval and Infrastructure Cost
 
-Vector database có thể tính theo node/instance, storage, read/write unit, request, provisioned capacity hoặc mức sử dụng. Ngoài ra còn có:
+Vector databases may bill by node/instance, storage, read/write units, requests, provisioned capacity, or usage. Additional components include:
 
-- Compute cho vector store, database và reranker.
-- Storage của file gốc, chunk metadata và vector.
-- Network egress và transfer giữa region.
-- OCR, parsing, malware scanning và object storage.
-- Cache, queue, orchestration và logging.
-- Observability, trace retention và dashboard.
-- Chi phí vận hành dự phòng và replica.
+- Compute for vector stores, databases, and rerankers.
+- Storage for source files, chunk metadata, and vectors.
+- Network egress and cross-region transfers.
+- OCR, parsing, malware scanning, and object storage.
+- Caches, queues, orchestration, and logging.
+- Observability, trace retention, and dashboards.
+- Redundancy and replica operating overhead.
 
-Không gán mọi chi phí này trực tiếp cho từng request nếu nhà cung cấp chỉ tính theo tháng. Hãy phân bổ theo một mẫu số hợp lý như số request, số tenant, dung lượng hoặc workload thực tế, và ghi rõ phương pháp.
+Do not assign monthly bills directly to single requests unless using a clear denominator such as request count, tenant count, storage volume, or actual workload, and document the allocation method explicitly.
 
-## Tính cost per successful answer
+## Computing Cost per Successful Answer
 
-Chi phí trên request gửi vào không phản ánh đầy đủ giá trị. Một request có thể timeout, bị từ chối, trả lời sai hoặc thiếu citation. Để so sánh cấu hình RAG, nên tính chi phí trên câu trả lời đạt quality gate:
+Cost per submitted request does not capture delivered value. Requests can time out, be rejected, give wrong answers, or lack citations. To compare RAG setups fairly, compute cost per answer passing quality gates:
 
 \[
 C_{successful} =
@@ -338,51 +338,51 @@ C_{successful} =
 {N_{answers\ passing\ quality\ gates}}
 \]
 
-Tử số cần bao gồm chi phí của toàn bộ request trong workload, kể cả request lỗi, timeout, retry và câu trả lời không đạt quality gate. Có thể cộng thêm phần fixed cost và ingestion cost được phân bổ theo quy tắc đã công bố. Mẫu số là số kết quả vượt qua quality gate; không chỉ đếm HTTP 200 hoặc request kết thúc mà không ném exception.
+The numerator must include costs across every request in the workload—including failures, timeouts, retries, and answers failing quality gates—plus any fixed and ingestion costs allocated under your documented rule. The denominator is the count of outputs passing quality gates, not merely HTTP 200 responses or calls that did not throw exceptions.
 
-Quality gate có thể yêu cầu:
+Quality gates may require:
 
-- Câu trả lời đạt relevance tối thiểu.
-- Completeness đạt ngưỡng theo required aspects.
-- Không có claim trọng yếu sai.
-- Groundedness và citation validity đạt ngưỡng.
-- Không vi phạm quyền truy cập.
+- Answer meets minimum relevance.
+- Completeness satisfies required aspects.
+- Zero critical factual errors.
+- Groundedness and citation validity meet thresholds.
+- Zero access-control violations.
 
-Nếu cấu hình A rẻ hơn 20% mỗi request nhưng chỉ 70% câu trả lời đạt yêu cầu, còn cấu hình B đắt hơn một chút nhưng 95% đạt yêu cầu, cost per successful answer có thể khiến kết luận đảo chiều.
+If setup A is 20% cheaper per request yet only 70% pass quality checks, while setup B costs slightly more yet reaches 95%, cost per successful answer can reverse which setup wins.
 
-### Ví dụ minh họa
+### Illustrative Example
 
-Giả sử một workload có 1.000 request:
+Suppose a workload has 1,000 requests:
 
-| Chỉ số | Cấu hình A | Cấu hình B |
+| Metric | Setup A | Setup B |
 | --- | ---: | ---: |
-| Chi phí workload | 8 USD | 10 USD |
-| Request đạt quality gate | 700 | 950 |
-| Chi phí/request gửi vào | 0,008 USD | 0,010 USD |
-| Chi phí/câu trả lời đạt chuẩn | 0,0114 USD | 0,0105 USD |
+| Workload cost | 8 USD | 10 USD |
+| Requests passing quality gate | 700 | 950 |
+| Cost / submitted request | 0.008 USD | 0.010 USD |
+| Cost / passing answer | 0.0114 USD | 0.0105 USD |
 
-Cấu hình B có chi phí mỗi request cao hơn, nhưng chi phí cho một câu trả lời đạt chuẩn thấp hơn. Đây là lý do phải gắn cost với quality gate.
+Setup B has a higher cost per submitted request, yet a lower cost per quality-passing answer. That is why cost must be tied to quality gates.
 
-Nếu workload không trả lời được vì thiếu nguồn và chính sách cho phép abstention, có thể tính abstention hợp lệ là kết quả thành công của request. Cần định nghĩa rõ “successful answer” có bao gồm từ chối đúng hay không; không nên loại bỏ các request này khỏi mẫu số một cách tùy tiện.
+If a workload includes unanswerable questions where policy expects abstention, valid abstentions can count as passing outcomes. Explicitly define whether "successful answer" includes proper refusals; never drop those requests from the denominator arbitrarily.
 
-## Phân bổ chi phí ingestion và chi phí cố định
+## Allocating Ingestion and Fixed Costs
 
-RAG có chi phí trước khi người dùng đặt câu hỏi:
+RAG incurs costs before any user asks a question:
 
-- Fetch và lưu file.
-- Malware scan và parsing/OCR.
-- Chunking và embedding.
-- Ghi vector, metadata và index.
-- Re-index khi thay model, splitter hoặc metadata schema.
+- Fetching and storing files.
+- Malware scanning and parsing/OCR.
+- Chunking and embedding.
+- Writing vectors, metadata, and indexes.
+- Re-indexing when models, splitters, or metadata schemas change.
 
-Để so sánh cấu hình, hãy báo:
+For fair comparisons, report:
 
-1. **One-time ingestion cost:** tổng chi phí tạo hoặc rebuild corpus.
-2. **Incremental ingestion cost:** chi phí cho tài liệu mới hoặc cập nhật.
-3. **Serving cost:** chi phí xử lý query và generation.
-4. **Fixed monthly cost:** compute, storage, license và dịch vụ nền.
+1. **One-time ingestion cost:** total cost to build or rebuild the corpus.
+2. **Incremental ingestion cost:** cost for newly added or updated documents.
+3. **Serving cost:** cost to process queries and generate answers.
+4. **Fixed monthly cost:** compute, storage, licenses, and baseline services.
 
-Có thể phân bổ ingestion cost trên số query dự kiến trong vòng đời index:
+You can amortize ingestion cost across expected queries over an index's lifetime:
 
 \[
 C_{amortized\ ingestion/query} =
@@ -390,29 +390,29 @@ C_{amortized\ ingestion/query} =
 {N_{queries\ during\ index\ lifetime}}
 \]
 
-Đây là ước tính kế toán để so sánh phương án, không phải chi phí biên của một request. Nếu index rebuild thường xuyên hoặc corpus thay đổi nhanh, vòng đời ngắn làm chi phí phân bổ trên mỗi query tăng.
+This is an accounting estimate for comparing options, not a request's marginal cost. Frequent index rebuilds or rapid corpus churn shorten index lifetime and raise amortized cost per query.
 
-Khi báo cost per successful answer, hãy công bố fixed cost và ingestion cost đã được phân bổ vào tử số hay được báo riêng. Không cộng cùng một khoản chi phí hai lần, chẳng hạn vừa đưa toàn bộ hóa đơn vector store vào serving cost vừa phân bổ lại chính hóa đơn đó theo request.
+When reporting cost per successful answer, state clearly whether fixed and ingestion costs are folded into the numerator or reported separately. Never double-count the same bill—for example, counting the full vector store invoice inside serving cost while also amortizing that exact invoice per request.
 
-### Chi phí theo tenant và theo nhóm query
+### Cost by Tenant and Query Group
 
-Với hệ thống nhiều tenant, báo thêm:
+In multi-tenant systems, also report:
 
 - Cost per tenant.
-- Cost per active user hoặc seat nếu phù hợp.
-- Cost theo loại intent.
-- Cost theo model call type: rewrite, HyDE, generation, judge.
-- Cost theo kích thước context và số tài liệu truy xuất.
+- Cost per active user or seat where applicable.
+- Cost by intent category.
+- Cost by model call type: rewrite, HyDE, generation, judge.
+- Cost by context size and retrieved document count.
 
-Không gắn tenant ID thô vào metric label nếu cardinality cao hoặc có rủi ro riêng tư. Có thể tổng hợp trong billing store hoặc dùng tenant key đã kiểm soát quyền.
+Never attach raw tenant IDs as metric labels when cardinality is high or privacy risks exist. Aggregate in a billing store or use access-controlled tenant keys.
 
-## Instrumentation trong Spring AI
+## Instrumentation in Spring AI
 
-Spring AI có observability cho các thành phần như ChatClient/ChatModel, EmbeddingModel và VectorStore thông qua hệ sinh thái Micrometer Observation. Cần cấu hình ObservationRegistry, MeterRegistry và exporter phù hợp với phiên bản đang sử dụng. Quan sát mặc định cần được bổ sung bằng stage metrics và usage accounting ở cấp ứng dụng để nối một request RAG với nhiều lần gọi model.
+Spring AI provides observability for components such as `ChatClient`/`ChatModel`, `EmbeddingModel`, and `VectorStore` via the Micrometer Observation ecosystem. Configure `ObservationRegistry`, `MeterRegistry`, and exporters suited to your dependency versions. Pair built-in observations with application-level stage metrics and usage accounting to link one RAG request across multiple model calls.
 
-### Theo dõi thời gian một stage bằng Micrometer
+### Timing a Stage with Micrometer
 
-Ví dụ service đo thời gian retrieval:
+Example service timing retrieval:
 
 ~~~java
 public final class TimedRetriever {
@@ -454,11 +454,11 @@ public final class TimedRetriever {
 }
 ~~~
 
-Đây là ví dụ Micrometer cơ bản. DocumentRetriever, Query, Document và MeterRegistry được cung cấp bởi Spring AI/Micrometer tùy phiên bản; adapter đo thời gian là code ứng dụng. Trong triển khai thực tế, tạo Timer và Counter một lần qua builder/registry, dùng tag có cardinality thấp và ghi thêm số kết quả, top-k hoặc filter outcome bằng metric riêng.
+This is a basic Micrometer example. `DocumentRetriever`, `Query`, `Document`, and `MeterRegistry` come from Spring AI and Micrometer depending on version; the timing wrapper is application code. In production code, pre-register `Timer` and `Counter` instances via builders/registries, keep tags low-cardinality, and record hit counts, `top-k`, or filter outcomes with separate metrics.
 
-### Ghi usage của model
+### Recording Model Usage
 
-Nên tạo một lớp adapter nhận usage metadata từ response của provider:
+Create an adapter extracting usage metadata from provider responses:
 
 ~~~java
 public record ModelUsage(
@@ -474,252 +474,252 @@ public interface ModelUsageExtractor {
 }
 ~~~
 
-ModelUsageExtractor phụ thuộc cấu trúc usage metadata mà model/provider trả về. Không giả định mọi provider đều cung cấp đầy đủ input/output tokens hoặc cùng cách tính cached tokens. Khi không có usage, ghi nguồn số liệu là estimate và không trộn với usage thực trong báo cáo.
+`ModelUsageExtractor` depends on the usage metadata structure returned by your model and provider. Never assume every provider returns complete input/output tokens or identical cached-token accounting. When usage is missing, label data as estimated and never mix estimates with actual usage in reports.
 
-Gắn callType như generation, rewrite, hyde hoặc evaluation để biết request phát sinh chi phí ở bước nào. Tránh dùng query text, user ID, document ID hoặc prompt nguyên văn làm metric tag.
+Attach `callType` values such as `generation`, `rewrite`, `hyde`, or `evaluation` to see which step drives request cost. Avoid using query text, user IDs, document IDs, or raw prompts as metric tags.
 
-### Correlation theo request
+### Request-Level Correlation
 
-Mỗi request nên có trace/request ID xuyên suốt:
+Every request should propagate a trace/request ID across:
 
-- RAG request bắt đầu/kết thúc.
-- Mỗi ChatModel call.
-- Mỗi embedding call.
-- Mỗi vector search.
-- Reranking và post-processing.
-- Token usage và cost estimate.
-- Cache lookup và retry.
+- RAG request start and end.
+- Every `ChatModel` call.
+- Every embedding call.
+- Every vector search.
+- Reranking and post-processing.
+- Token usage and cost estimates.
+- Cache lookups and retries.
 
-Dùng trace để điều tra một request cụ thể; dùng metrics tổng hợp để theo dõi xu hướng. Không biến trace ID thành metric label vì số lượng giá trị là không giới hạn.
+Use traces to investigate individual requests; use aggregated metrics to monitor trends. Never put trace IDs into metric labels because their values are unbounded.
 
-### Cẩn trọng với cardinality và dữ liệu nhạy cảm
+### Guarding Against High Cardinality and Sensitive Data
 
-Metric tag nên giới hạn ở các giá trị hữu hạn như model family, stage, outcome, query class và environment. Không đưa prompt, response, URL có token, nội dung tài liệu hoặc user identifier vào label. Nếu cần trace nội dung để debug, phải có chính sách redaction, retention và access control.
+Restrict metric tags to bounded sets such as model family, stage, outcome, query class, and environment. Never put prompts, responses, tokenized URLs, document content, or user identifiers in labels. If payload tracing is needed for debugging, enforce redaction, retention limits, and access controls.
 
-## Đo cache đúng cách
+## Measuring Caching Properly
 
-Cache có thể giảm latency và cost, nhưng benchmark phải phản ánh tỷ lệ hit thực tế:
+Caching can cut latency and cost, yet benchmarks must reflect realistic hit rates:
 
-- Cache cold: không có kết quả đã lưu.
-- Cache warm: dữ liệu đã được nạp và key lặp lại.
-- Cache mixed: phân phối hit/miss gần production.
+- Cold cache: no entries stored yet.
+- Warm cache: entries populated and keys repeat.
+- Mixed cache: hit/miss distribution resembling production.
 
-Đo riêng:
+Measure separately:
 
-- Hit rate và miss rate.
+- Hit rate and miss rate.
 - Lookup latency.
-- Chi phí request khi hit và miss.
-- Tỷ lệ kết quả cache hết hạn hoặc bị invalidation.
-- Chất lượng và freshness của câu trả lời cache.
+- Request cost on hits vs. misses.
+- Cache expiration and invalidation rates.
+- Quality and freshness of cached answers.
 
-Không báo kết quả cache warm như hiệu năng mặc định nếu người dùng thực tế có query đa dạng. Cache key phải bao gồm model/prompt version, tenant và quyền truy cập, corpus/index version hoặc các yếu tố có thể làm thay đổi kết quả.
+Never report warm-cache results as default performance when real users submit diverse queries. Cache keys must include model/prompt versions, tenant and access permissions, corpus/index versions, and any factors that alter results.
 
-## Đánh giá trade-off giữa quality, latency và cost
+## Evaluating Trade-Offs Across Quality, Latency, and Cost
 
-Các tối ưu phổ biến thường ảnh hưởng đồng thời đến ba chiều:
+Common optimizations shift all three dimensions simultaneously:
 
-| Thay đổi | Tác động có thể có | Rủi ro cần đo |
+| Change | Potential benefit | Risks to measure |
 | --- | --- | --- |
-| Giảm top-k | Giảm context token và latency | Mất evidence, giảm recall/completeness |
-| Tăng top-k | Có thể tăng recall | Context dài, rerank/generation đắt hơn |
-| Giảm chunk size | Tăng độ chính xác vị trí | Tăng số chunk, vector storage và kết quả |
-| Tăng chunk size | Giảm số chunk | Nhiễu context và token usage cao |
-| Dùng model nhỏ hơn | Giảm cost và latency | Giảm factuality hoặc khả năng tổng hợp |
-| Dùng query rewrite/HyDE | Có thể tăng retrieval recall | Thêm model call và query drift |
-| Dùng multi-query | Tăng coverage | Nhiều embedding/search và chi phí |
-| Thêm reranker | Cải thiện thứ hạng | Thêm latency và compute |
-| Rút gọn context | Giảm input token | Bỏ mất điều kiện quan trọng |
-| Cache answer | Giảm serving cost | Stale result hoặc sai scope |
+| Lower `top-k` | Cuts context tokens and latency | Drops evidence, hurts recall/completeness |
+| Raise `top-k` | Can raise recall | Longer context, costlier rerank/generation |
+| Shrink chunk size | Finer passage precision | More chunks, larger vector storage, more hits |
+| Grow chunk size | Fewer total chunks | Noisier context and higher token usage |
+| Use smaller model | Cuts cost and latency | Lower factuality or synthesis quality |
+| Add query rewrite/HyDE | Can boost retrieval recall | Extra model calls and query drift |
+| Add multi-query | Increases coverage | More embeddings/searches and higher cost |
+| Add reranker | Improves ranking | Adds latency and compute |
+| Trim context | Cuts input tokens | Drops critical conditions |
+| Cache answers | Cuts serving cost | Stale answers or scope leakage |
 
-Không chấp nhận tối ưu chỉ vì cost giảm. Mỗi thay đổi cần so sánh cùng dataset và workload, rồi kiểm tra quality gate theo từng nhóm query.
+Never accept an optimization solely because cost drops. Compare each change on the same dataset and workload, then verify quality gates per query group.
 
-### Pareto frontier
+### Pareto Frontier
 
-Một cấu hình bị trội nếu có cấu hình khác vừa rẻ hơn, vừa nhanh hơn, vừa có chất lượng bằng hoặc cao hơn. Các cấu hình còn lại tạo thành tập phương án Pareto. Có thể chọn phương án theo SLO và ngân sách thay vì tìm một cấu hình “tốt nhất” duy nhất.
+A configuration is dominated if another option is simultaneously cheaper, faster, and equal or better in quality. Undominated options form the Pareto frontier. Choose an option matching your SLOs and budget instead of searching for one universally "best" setting.
 
-Ví dụ:
+Example:
 
-| Cấu hình | Quality pass rate | p95 latency | Cost / successful answer |
+| Configuration | Quality pass rate | p95 latency | Cost / successful answer |
 | --- | ---: | ---: | ---: |
-| A: top-k 3, model nhỏ | 82% | 1,8 s | 0,007 USD |
-| B: top-k 5, model vừa | 94% | 2,5 s | 0,009 USD |
-| C: top-k 8 + reranker | 96% | 3,4 s | 0,013 USD |
+| A: top-k 3, small model | 82% | 1.8 s | 0.007 USD |
+| B: top-k 5, medium model | 94% | 2.5 s | 0.009 USD |
+| C: top-k 8 + reranker | 96% | 3.4 s | 0.013 USD |
 
-Các số trên chỉ minh họa. Nếu SLO yêu cầu quality pass rate tối thiểu 93% và p95 dưới 3 giây, cấu hình B phù hợp hơn A và C. Nếu nhóm query phức tạp cần chất lượng cao hơn, có thể định tuyến có điều kiện sang C.
+These figures are illustrative only. If your SLO requires at least 93% quality pass rate and p95 under 3 seconds, setup B fits better than A or C. If complex queries demand higher accuracy, conditionally route them to C.
 
-## Capacity planning và SLO
+## Capacity Planning and SLOs
 
-### Ước tính concurrency
+### Estimating Concurrency
 
-Với arrival rate trung bình \(\lambda\) request/giây và thời gian xử lý trung bình \(W\) giây, số request đang xử lý trung bình có thể ước tính theo định luật Little:
+With average arrival rate \(\lambda\) requests/second and average processing time \(W\) seconds, average concurrent requests can be estimated via Little's Law:
 
 \[
 L = \lambda \times W
 \]
 
-Ví dụ 20 request/giây và thời gian xử lý trung bình 2 giây tương ứng khoảng 40 request đang xử lý ở trạng thái ổn định. Đây là giá trị trung bình, không phải giới hạn concurrency an toàn. Cần tính thêm burst, p95 latency, queue, provider quota và số lần gọi model trên một request.
+For example, 20 requests/second averaging 2 seconds corresponds to roughly 40 concurrent requests in steady state. That is an average, not a safe concurrency cap. Factor in traffic bursts, p95 latency, queuing, provider quotas, and model calls per request.
 
-### SLO nên gắn với chất lượng
+### Tying SLOs to Quality
 
-Một SLO RAG có thể kết hợp:
+A RAG SLO can combine:
 
-- p95 end-to-end latency dưới ngưỡng đã thống nhất.
-- Tỷ lệ request hoàn tất thành công.
-- Quality pass rate trên bộ câu hỏi đại diện.
-- Citation validity hoặc groundedness tối thiểu.
-- Tỷ lệ vi phạm quyền truy cập bằng 0.
-- Cost per successful answer dưới ngân sách.
+- End-to-end p95 latency under an agreed threshold.
+- Successful request completion rate.
+- Quality pass rate on the representative question set.
+- Minimum citation validity or groundedness.
+- Zero access-control violations.
+- Cost per successful answer within budget.
 
-Không đặt SLO chỉ dựa trên latency. Hệ thống có thể đạt latency bằng cách trả lời quá ngắn, bỏ retrieval hoặc abstain quá nhiều. Cần guardrail chất lượng và bảo mật song song.
+Never define SLOs purely on latency. A system can hit latency targets by giving overly terse answers, skipping retrieval, or abstaining excessively. Pair quality and security guardrails alongside latency SLOs.
 
-### Xác định điểm bão hòa
+### Locating the Saturation Point
 
-Tăng tải theo từng nấc và quan sát:
+Step load up incrementally and observe:
 
-- Throughput có còn tăng theo arrival rate không?
-- p95/p99 có tăng đột biến không?
-- Queue depth có tăng liên tục không?
-- Model provider có trả 429 hoặc timeout không?
-- Vector store có tăng CPU, connection wait hoặc query latency không?
-- Retry có khuếch đại tải không?
-- Error rate và quality pass rate thay đổi ra sao?
+- Does useful throughput keep rising with arrival rate?
+- Do p95/p99 latencies spike sharply?
+- Does queue depth grow continuously?
+- Do model providers return 429s or timeouts?
+- Does the vector store show rising CPU, connection waits, or query latency?
+- Do retries amplify load?
+- How do error rates and quality pass rates shift?
 
-Điểm bão hòa là nơi hệ thống không còn tăng throughput hữu ích mà latency, queue hoặc lỗi tăng nhanh. Capacity vận hành nên thấp hơn điểm bão hòa và có headroom cho burst, deployment, failover và biến động provider.
+The saturation point is where useful throughput stops growing while latency, queues, or errors climb rapidly. Keep operating capacity below saturation with headroom for bursts, deployments, failovers, and provider variance.
 
-## Tối ưu chi phí có kiểm soát
+## Controlled Cost Optimization
 
-### Giảm số lần gọi model
+### Reducing Model Calls
 
-- Chỉ dùng rewrite hoặc HyDE cho query có lợi ích đã đo được.
-- Tránh gọi model riêng cho bước phân loại nếu rule đơn giản đã đủ.
-- Gộp các bước khi không làm giảm khả năng kiểm soát hoặc chất lượng.
-- Giới hạn retry và không retry lỗi không thể khắc phục.
-- Dùng batch cho ingestion/embedding nếu provider hỗ trợ và phù hợp latency.
+- Enable rewrite or HyDE only for query classes with measured gains.
+- Avoid invoking a separate model for classification when simple rules suffice.
+- Consolidate steps when doing so preserves control and quality.
+- Cap retries and never retry non-recoverable errors.
+- Batch ingestion/embedding calls when supported by providers and latency budgets.
 
-### Kiểm soát context và output
+### Controlling Context and Output
 
-- Chọn top-k dựa trên recall và quality gate.
-- Deduplicate chunk và loại nội dung trùng.
-- Giới hạn conversation history theo relevance và token budget.
-- Dùng prompt ngắn, rõ và có version.
-- Giới hạn output tokens theo loại câu hỏi.
-- Không gửi metadata không cần thiết hoặc toàn bộ tài liệu nếu chỉ cần đoạn trích.
+- Pick `top-k` based on recall and quality gates.
+- Deduplicate chunks and strip redundant content.
+- Bound conversation history by relevance and token budget.
+- Keep prompts concise, clear, and versioned.
+- Cap output tokens by question type.
+- Avoid sending unneeded metadata or entire documents when excerpts suffice.
 
-### Routing theo độ khó
+### Difficulty-Based Routing
 
-Câu hỏi tra cứu trực tiếp có thể dùng model nhỏ và retrieval đơn giản. Câu hỏi nhiều phần hoặc cần so sánh phiên bản có thể dùng query decomposition, reranking và model mạnh hơn. Routing cần dựa trên đặc trưng query có thể kiểm chứng và được đánh giá trên test set; không nên phân loại quá phức tạp đến mức chi phí routing lớn hơn phần tiết kiệm.
+Direct lookups can use smaller models and simple retrieval. Multi-part questions or version comparisons can use query decomposition, reranking, and stronger models. Base routing on verifiable query features evaluated on test sets; avoid overly intricate classifiers whose routing cost exceeds the savings.
 
-### Ngân sách và giới hạn
+### Budgets and Guardrails
 
-Đặt quota theo:
+Enforce quotas on:
 
-- Token input/output mỗi request.
-- Số lần ChatModel call.
-- Số query expansion.
-- Số candidate retrieval và rerank.
-- Thời gian xử lý tối đa.
-- Chi phí ước tính theo tenant hoặc workload.
+- Input/output tokens per request.
+- `ChatModel` call counts.
+- Query expansion counts.
+- Retrieval and rerank candidate counts.
+- Maximum processing duration.
+- Estimated cost by tenant or workload.
 
-Khi vượt ngân sách, hệ thống có thể giảm bước tùy chọn, chuyển model theo policy, trả lời một phần có nêu giới hạn hoặc từ chối có kiểm soát. Không bỏ filter bảo mật, citation validation hoặc bước bắt buộc chỉ để giảm chi phí.
+When budgets are exceeded, drop optional steps, fall back to approved policy models, return bounded partial results noting limitations, or fail gracefully. Never strip security filters, citation validation, or mandatory checks just to save cost.
 
-## Quy trình benchmark chuẩn
+## Standard Benchmark Workflow
 
 ~~~mermaid
 flowchart TD
-    A["Chọn dataset đại diện"] --> B["Đóng băng manifest và corpus"]
-    B --> C["Chọn workload profile"]
-    C --> D["Warm-up và baseline"]
-    D --> E["Chạy load/stress/soak"]
-    E --> F["Thu stage metrics, tokens và cost"]
-    F --> G["Chấm quality trên cùng request set"]
-    G --> H["Tính cost per successful answer"]
-    H --> I["So sánh SLO và Pareto"]
-    I --> J["Phân tích bottleneck và regression"]
-    J --> K["Lưu báo cáo, manifest và quyết định"]
+    A["Select representative dataset"] --> B["Freeze manifest and corpus"]
+    B --> C["Choose workload profile"]
+    C --> D["Warm-up and baseline"]
+    D --> E["Run load/stress/soak"]
+    E --> F["Collect stage metrics, tokens, and cost"]
+    F --> G["Score quality on the same request set"]
+    G --> H["Compute cost per successful answer"]
+    H --> I["Compare SLOs and Pareto frontier"]
+    I --> J["Analyze bottlenecks and regressions"]
+    J --> K["Archive report, manifest, and decision"]
 ~~~
 
-Trình tự thực hiện:
+Execution sequence:
 
-1. Chọn và version hóa representative query set.
-2. Đóng băng corpus, index, model, prompt, splitter và retrieval settings.
-3. Định nghĩa load profile, concurrency/arrival rate, timeout và cache mode.
-4. Chạy smoke test và warm-up để tránh đo thời gian khởi tạo ngoài ý muốn.
-5. Chạy baseline ở tải thấp.
-6. Chạy load, stress và soak theo mục tiêu.
-7. Thu stage latency, throughput, error, token usage và hạ tầng.
-8. Chấm quality theo relevance, completeness, factual correctness, groundedness và citation.
-9. Tính cost per request, cost per successful answer và chi phí ingestion phân bổ.
-10. So sánh theo từng nhóm query và SLO.
-11. Lặp lại với cấu hình thay đổi một cách có kiểm soát.
-12. Lưu manifest, raw result, summary và quyết định.
+1. Select and version a representative query set.
+2. Freeze corpus, index, models, prompts, splitters, and retrieval settings.
+3. Define load profile, concurrency/arrival rate, timeouts, and cache mode.
+4. Run smoke tests and warm-up to avoid measuring cold initialization accidentally.
+5. Run a low-load baseline.
+6. Run load, stress, and soak tests per goals.
+7. Collect stage latencies, throughput, errors, token usage, and infrastructure metrics.
+8. Score quality across relevance, completeness, factual correctness, groundedness, and citations.
+9. Compute cost per request, cost per successful answer, and amortized ingestion cost.
+10. Compare across query groups and SLOs.
+11. Iterate with controlled single-variable configuration changes.
+12. Archive manifests, raw results, summaries, and decisions.
 
-Nên chạy benchmark nhiều lần khi có biến động lớn từ provider hoặc hạ tầng. Báo median của các lần chạy và độ phân tán; không chọn lần chạy tốt nhất làm kết quả đại diện.
+Run benchmarks multiple times when providers or infrastructure show variance. Report medians and dispersion across runs; never cherry-pick the single best run as representative.
 
-## Ví dụ báo cáo benchmark
+## Benchmark Report Example
 
-Một báo cáo hữu ích nên có các phần:
+A useful report should contain:
 
-| Phần | Nội dung |
+| Section | Contents |
 | --- | --- |
-| Run identity | Run ID, thời điểm, commit và dataset version |
-| Configuration | Model, embedding, vector store, top-k, prompt, cache |
+| Run identity | Run ID, timestamp, commit, and dataset version |
+| Configuration | Models, embeddings, vector store, `top-k`, prompts, cache |
 | Workload | Query mix, arrival rate, concurrency, test duration |
-| Quality | Relevance, completeness, factual correctness, groundedness, citation |
-| Performance | p50/p95/p99, TTFT, throughput, queue, error rate |
+| Quality | Relevance, completeness, factual correctness, groundedness, citations |
+| Performance | p50/p95/p99, TTFT, throughput, queues, error rates |
 | Usage | Input/output tokens, embedding units, model calls/request |
-| Cost | Model, embedding, vector store, storage, parser, fixed cost |
-| Capacity | Điểm bão hòa, headroom, provider quota |
-| Findings | Bottleneck, regression, nhóm query bị ảnh hưởng |
-| Decision | Chấp nhận, từ chối hoặc cần benchmark bổ sung |
+| Cost | Models, embeddings, vector store, storage, parsers, fixed costs |
+| Capacity | Saturation point, headroom, provider quotas |
+| Findings | Bottlenecks, regressions, affected query groups |
+| Decision | Accept, reject, or needs follow-up benchmarking |
 
-Không chỉ báo một con số tổng. Hãy kèm breakdown theo intent và độ phức tạp để người đọc biết nhóm nào tạo chi phí hoặc làm chậm hệ thống.
+Do not report only one grand total. Include breakdowns by intent and complexity so readers see which cohorts drive cost or slow down the system.
 
-## Những lỗi thường gặp
+## Common Mistakes
 
-| Lỗi | Hậu quả | Cách khắc phục |
+| Mistake | Consequence | Remedy |
 | --- | --- | --- |
-| Chỉ dùng vài câu hỏi demo | Không đại diện workload thật | Phân tầng dataset theo intent và độ khó |
-| Chỉ đo latency trung bình | Che giấu tail latency | Báo p50/p95/p99 theo stage |
-| Chỉ đo một request đồng thời | Không biết capacity | Chạy load/stress với concurrency và arrival rate |
-| Chỉ dùng closed-loop | Có thể che giấu queue khi hệ thống chậm | Bổ sung open-loop test |
-| Chạy benchmark khi cache luôn warm | Đánh giá thấp cost/latency | Báo cold, warm và mixed cache |
-| Không đóng băng corpus/model/prompt | Kết quả không thể so sánh | Lưu manifest và version hóa |
-| Chỉ tính token generation | Bỏ chi phí rewrite, HyDE, embedding, rerank | Ghi từng model call và stage |
-| Chỉ tính cost/request | Không phản ánh tỷ lệ trả lời đạt chuẩn | Tính cost per successful answer |
-| Bỏ chi phí ingestion | So sánh sai phương án index | Báo one-time và amortized cost |
-| Ước lượng token bằng ký tự | Sai lệch theo model và ngôn ngữ | Dùng usage metadata hoặc ghi rõ estimate |
-| Tối ưu top-k mà không đo quality | Mất evidence quan trọng | Đánh giá quality gate theo từng nhóm |
-| Không kiểm soát retry | Chi phí và tải tăng ngoài dự kiến | Giới hạn retry, deadline và circuit breaker |
-| Metric tag chứa query/user ID | Cardinality cao và rủi ro dữ liệu | Dùng tag hữu hạn, trace riêng có kiểm soát |
+| Using only a few demo questions | Unrepresentative of real workloads | Stratify datasets by intent and difficulty |
+| Measuring only average latency | Masks tail latency | Report p50/p95/p99 per stage |
+| Testing only single-request concurrency | Unknown capacity limits | Run load/stress tests with concurrency and arrival rates |
+| Using only closed-loop tests | Masks queuing when system slows | Add open-loop tests |
+| Benchmarking only with warm caches | Understates cost and latency | Report cold, warm, and mixed cache runs |
+| Failing to freeze corpus/models/prompts | Incomparable results | Save manifests and version everything |
+| Counting only generation tokens | Misses rewrite, HyDE, embedding, rerank costs | Track every model call and stage |
+| Tracking only cost/request | Ignores answer pass rates | Track cost per successful answer |
+| Omitting ingestion costs | Skews index strategy comparisons | Report one-time and amortized costs |
+| Estimating tokens from characters | Skews across models and languages | Use provider usage metadata or mark estimates explicitly |
+| Tuning `top-k` without measuring quality | Drops critical evidence | Enforce per-group quality gates |
+| Uncontrolled retries | Unplanned cost and load spikes | Cap retries, deadlines, and circuit breakers |
+| Putting query/user IDs in metric tags | High cardinality and data exposure risks | Use bounded tags and access-controlled traces |
 
-## Checklist triển khai
+## Implementation Checklist
 
-- [ ] Dataset đại diện có intent, độ khó, ngôn ngữ và trường hợp không có nguồn.
-- [ ] Có required aspects, expected evidence và gold facts cho test case.
-- [ ] Có tập phát triển, benchmark và regression độc lập.
-- [ ] Corpus, model, prompt, embedding, splitter và index được version hóa.
-- [ ] Load profile ghi rõ arrival rate, concurrency, cache mode và thời lượng.
-- [ ] Có smoke, baseline, load, stress, spike và soak test phù hợp.
-- [ ] Đo p50/p95/p99, TTFT, throughput, error và queue depth.
-- [ ] Đo latency riêng cho retrieval, embedding, rerank, generation và post-processing.
-- [ ] Ghi input/output token và số lần model call trên mỗi request.
-- [ ] Phân biệt usage thực với token estimate.
-- [ ] Tính chi phí model, embedding, vector store, storage, parser và hạ tầng.
-- [ ] Tính cost per successful answer với quality gate rõ ràng.
-- [ ] Phân bổ ingestion cost và fixed cost theo phương pháp được ghi nhận.
-- [ ] Đo cache cold/warm/mixed và bảo đảm cache key đúng scope.
-- [ ] Quality không giảm dưới ngưỡng khi tối ưu latency/cost.
-- [ ] Có capacity headroom và SLO gắn với chất lượng.
-- [ ] Metric tag có cardinality thấp và không chứa dữ liệu nhạy cảm.
-- [ ] Lưu manifest, raw results và quyết định benchmark.
+- [ ] Representative dataset covers intents, difficulty levels, languages, and unanswerable cases.
+- [ ] Test cases include required aspects, expected evidence, and gold facts.
+- [ ] Separate development, benchmark, and regression splits exist.
+- [ ] Corpus, models, prompts, embeddings, splitters, and indexes are versioned.
+- [ ] Load profiles specify arrival rate, concurrency, cache mode, and duration.
+- [ ] Appropriate smoke, baseline, load, stress, spike, and soak tests are included.
+- [ ] p50/p95/p99, TTFT, throughput, errors, and queue depth are measured.
+- [ ] Retrieval, embedding, rerank, generation, and post-processing latencies are tracked separately.
+- [ ] Input/output tokens and model call counts are recorded per request.
+- [ ] Actual usage is kept separate from token estimates.
+- [ ] Costs include models, embeddings, vector stores, storage, parsers, and infrastructure.
+- [ ] Cost per successful answer is computed against explicit quality gates.
+- [ ] Ingestion and fixed costs are allocated using a documented method.
+- [ ] Cold, warm, and mixed cache behavior is measured with properly scoped keys.
+- [ ] Quality never drops below thresholds during latency/cost optimizations.
+- [ ] Capacity headroom and quality-backed SLOs are established.
+- [ ] Metric tags remain low-cardinality and free of sensitive data.
+- [ ] Manifests, raw results, and benchmark decisions are archived.
 
-## Ghi nhớ
+## Key Takeaways
 
-Đo tải và chi phí RAG cần bắt đầu từ một bộ câu hỏi đại diện, có nhãn về intent, độ khó, bằng chứng và kết quả mong đợi. Chạy cùng bộ dữ liệu qua các profile tải có kiểm soát, cố định manifest và đo riêng từng stage. Báo p50/p95/p99, throughput, lỗi, queue, token usage và chi phí của mọi model call, không chỉ generation cuối.
+Measuring RAG load and cost starts with a representative question set labeled with intent, difficulty, evidence, and expected outcomes. Run the exact same dataset across controlled load profiles, freeze manifests, and measure every stage independently. Report p50/p95/p99 latencies, throughput, errors, queuing, token usage, and costs across all model calls—not just final generation.
 
-Chi phí có ý nghĩa nhất khi gắn với chất lượng. Hãy tính cost per successful answer theo quality gate, đồng thời báo riêng ingestion, serving và hạ tầng cố định. Với Spring AI, kết hợp observability của model, embedding và vector store với metric ứng dụng để theo dõi toàn request. Mọi tối ưu top-k, model, cache, query transformation hoặc context budget đều phải được kiểm chứng trên cùng dataset để không đổi chất lượng lấy một con số latency hoặc cost đẹp hơn.
+Cost figures become truly meaningful only when tied to quality. Compute cost per successful answer against quality gates while separating ingestion, serving, and baseline infrastructure costs. With Spring AI, combine model, embedding, and vector store observability with application metrics to trace full requests. Validate every tweak to `top-k`, models, caching, query transformations, or context budgets on the same dataset so you never trade away answer quality for nicer-looking latency or cost numbers.
 
-## Tài liệu tham khảo
+## References
 
 - Spring AI Reference: Observability — https://docs.spring.io/spring-ai/reference/observability/index.html
 - Spring AI Reference: Metrics — https://docs.spring.io/spring-ai/reference/observability/metrics.html

@@ -1,21 +1,21 @@
-# List child context và đọc tên entry với LdapTemplate
+# Listing Child Contexts and Reading Entry Names with LdapTemplate
 
-Một LDAP directory là cây các **entry**, mỗi entry có **Distinguished Name (DN)**. Khi đã biết một nhánh và muốn liệt kê **những entry nằm ngay bên dưới nhánh đó**, Spring LDAP cung cấp các phương thức `LdapTemplate.list(...)` và `LdapTemplate.listBindings(...)`. Các phương thức này bắt nguồn từ cơ chế **naming context** trong JNDI và hoạt động theo kiểu **không đệ quy** (non-recursive).
+An LDAP directory is a tree of **entries**, each identified by a **Distinguished Name (DN)**. When you already know a branch and want to list **the entries directly beneath that branch**, Spring LDAP provides `LdapTemplate.list(...)` and `LdapTemplate.listBindings(...)`. These methods originate from JNDI's **naming context** mechanism and operate **non-recursively**.
 
-Bài học thuộc chương **LdapTemplate** của module Spring LDAP. Trọng tâm là đọc tên các entry con, hiểu `NameClassPair`/`Binding` và phân biệt việc liệt kê tên với việc tìm kiếm thuộc tính bằng filter. Kiến thức này hữu ích khi duyệt cấu trúc OU, chọn nhánh người dùng, xây công cụ quản trị thư mục hoặc kiểm tra dữ liệu trước khi thao tác entry.
+This lesson belongs to the **LdapTemplate** chapter of the Spring LDAP module. It focuses on reading child entry names, understanding `NameClassPair`/`Binding`, and distinguishing name listing from attribute-based searches using filters. This knowledge is useful when browsing OU structures, selecting user branches, building directory admin tools, or inspecting data before operating on entries.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích “child context” và thế nào là **con trực tiếp** trong cây LDAP.
-- Sử dụng `LdapTemplate.list(String)` và overload `list(Name)` để lấy tên các entry con.
-- Ánh xạ `NameClassPair` bằng `NameClassPairMapper`, phân biệt `getName()`, `getClassName()` và `getNameInNamespace()`.
-- Phân biệt `list` với `listBindings`, `lookup` và `search` có `ONELEVEL_SCOPE`.
-- Xây DN con an toàn từ tên tương đối, không nối chuỗi hoặc tách DN thủ công.
-- Xử lý ACL, base DN, thiếu entry, hiệu năng và kiểm thử bằng cây LDAP mẫu.
+- Explain what a "child context" is and what qualifies as a **direct child** in an LDAP tree.
+- Use `LdapTemplate.list(String)` and the `list(Name)` overload to retrieve child entry names.
+- Map `NameClassPair` using `NameClassPairMapper`, distinguishing `getName()`, `getClassName()`, and `getNameInNamespace()`.
+- Distinguish `list` from `listBindings`, `lookup`, and `search` with `ONELEVEL_SCOPE`.
+- Construct child DNs safely from relative names without raw string concatenation or manual DN splitting.
+- Handle ACLs, base DNs, missing entries, performance, and testing with a sample LDAP tree.
 
-## 1. Child context là gì trong LDAP?
+## 1. What Is a Child Context in LDAP?
 
-Giả sử directory chứa cây sau:
+Suppose the directory contains the following tree:
 
 ```text
 dc=example,dc=org
@@ -28,40 +28,40 @@ dc=example,dc=org
     └── cn=developers
 ```
 
-Với **base** để liệt kê là `ou=people,dc=example,dc=org`:
+With the listing **base** set to `ou=people,dc=example,dc=org`:
 
-| Entry | DN đầy đủ | Quan hệ với base |
+| Entry | Full DN | Relationship to Base |
 | --- | --- | --- |
-| People | `ou=people,dc=example,dc=org` | Chính entry base |
-| Lan | `uid=lan,ou=people,dc=example,dc=org` | Con trực tiếp |
-| Minh | `uid=minh,ou=people,dc=example,dc=org` | Con trực tiếp |
-| Contractors | `ou=contractors,ou=people,dc=example,dc=org` | Con trực tiếp |
-| An | `uid=an,ou=contractors,ou=people,dc=example,dc=org` | Cháu, sâu hai cấp |
-| Developers | `cn=developers,ou=groups,dc=example,dc=org` | Thuộc nhánh khác |
+| People | `ou=people,dc=example,dc=org` | The base entry itself |
+| Lan | `uid=lan,ou=people,dc=example,dc=org` | Direct child |
+| Minh | `uid=minh,ou=people,dc=example,dc=org` | Direct child |
+| Contractors | `ou=contractors,ou=people,dc=example,dc=org` | Direct child |
+| An | `uid=an,ou=contractors,ou=people,dc=example,dc=org` | Grandchild, two levels deep |
+| Developers | `cn=developers,ou=groups,dc=example,dc=org` | Belongs to another branch |
 
-Lệnh **list children** tại `ou=people` chỉ liệt kê Lan, Minh và OU contractors. Nó **không** bao gồm chính entry people, không tự đi sâu xuống An và không mở rộng sang groups.
+The **list children** command at `ou=people` lists only Lan, Minh, and the contractors OU. It **does not** include the people entry itself, does not descend to An, and does not extend into groups.
 
-Trong ngôn ngữ JNDI, một *context* là vùng tên chứa các tên được bind bên dưới nó; `Context.list(...)` liệt kê các binding con. Trong LDAP, các entry thể hiện cây DN. Dù tên gọi là “list child context”, **không nên hiểu rằng chỉ có entry thuộc object class `organizationalUnit` mới được liệt kê**: `uid=lan` và `uid=minh` cũng là con trực tiếp. Muốn chỉ lấy OU, phải dùng cách tìm kiếm có filter phù hợp.
+In JNDI terminology, a *context* is a naming region holding names bound beneath it; `Context.list(...)` lists child bindings. In LDAP, entries form a DN tree. Despite the phrase "list child context", **do not assume only entries of object class `organizationalUnit` are listed**: `uid=lan` and `uid=minh` are also direct children. To retrieve only OUs, use a search with an appropriate filter.
 
-**RDN không phải DN đầy đủ.** Tên con như `uid=lan` là một **Relative Distinguished Name (RDN)** so với OU people. DN đầy đủ của Lan có thêm đường dẫn cha `ou=people,dc=example,dc=org`.
+**An RDN is not a full DN.** A child name like `uid=lan` is a **Relative Distinguished Name (RDN)** relative to the people OU. Lan's full DN includes the parent path `ou=people,dc=example,dc=org`.
 
-## 2. `LdapTemplate.list(...)`: liệt kê tên ngay dưới base
+## 2. `LdapTemplate.list(...)`: Listing Names Immediately Below a Base
 
-Spring LDAP cung cấp overload thông dụng:
+Spring LDAP provides common overloads:
 
-| Phương thức | Kết quả | Khi sử dụng |
+| Method | Result | When to Use |
 | --- | --- | --- |
-| `list(String base)` | `List<String>` gồm tên con | Chỉ cần tên |
-| `list(Name base)` | `List<String>` gồm tên con | Đã có một đối tượng `javax.naming.Name` |
-| `list(String base, NameClassPairMapper<T>)` | `List<T>` do mapper tạo | Muốn đọc tên kèm metadata của `NameClassPair` |
-| `list(Name base, NameClassPairMapper<T>)` | `List<T>` do mapper tạo | Vừa có base dạng `Name` vừa cần ánh xạ |
-| `list(String/Name, NameClassPairCallbackHandler)` | Callback trên từng kết quả | Muốn xử lý tên con trong callback thay vì lấy `List<T>` |
+| `list(String base)` | `List<String>` of child names | When only names are needed |
+| `list(Name base)` | `List<String>` of child names | When you already have a `javax.naming.Name` |
+| `list(String base, NameClassPairMapper<T>)` | `List<T>` produced by mapper | When reading names along with `NameClassPair` metadata |
+| `list(Name base, NameClassPairMapper<T>)` | `List<T>` produced by mapper | When you have both a `Name` base and need mapping |
+| `list(String/Name, NameClassPairCallbackHandler)` | Callback per result | When processing child names in a callback instead of building a `List<T>` |
 
-Theo hợp đồng API, `list` là thao tác **non-recursive**: danh sách gồm các tên được bind trực tiếp dưới base, không phải tất cả entry bên trong subtree.
+By API contract, `list` is **non-recursive**: the list contains names bound directly under the base, not every entry inside the subtree.
 
-### Ví dụ Java: lấy List<String> tên con
+### Java Example: Getting a `List<String>` of Child Names
 
-Giả sử `ContextSource` của ứng dụng cấu hình base `dc=example,dc=org`:
+Suppose the application's `ContextSource` configures base `dc=example,dc=org`:
 
 ```java
 import java.util.List;
@@ -80,7 +80,7 @@ public final class DirectoryChildren {
 }
 ```
 
-Với directory ví dụ và LDAP provider trả tên con tương đối, danh sách có các phần tử như:
+With the sample directory and an LDAP provider returning relative child names, the list contains elements such as:
 
 ```text
 uid=lan
@@ -88,20 +88,20 @@ uid=minh
 ou=contractors
 ```
 
-Đây là **tập kết quả minh họa**; không giả định server giữ nguyên thứ tự trả về. Chương trình cần sắp xếp nếu muốn giao diện hiển thị theo thứ tự cố định. Danh sách tên này **không tự chứa** `cn`, `mail`, `displayName` hay toàn bộ DN của từng entry.
+This is an **illustrative result set**; do not assume the server preserves return order. The program must sort results if the UI requires a fixed order. This name list **does not automatically include** `cn`, `mail`, `displayName`, or each entry's full DN.
 
-Không nên thực hiện:
+Avoid doing:
 
 ```java
-// Sai về ý nghĩa nếu mong muốn xem mọi người dùng bên dưới people.
+// Semantically wrong if you expect to see every user beneath people.
 List<String> everyone = ldapTemplate.list("ou=people");
 ```
 
-Nếu entry An nằm sâu trong OU contractors, An không có trong kết quả trên. Khi cần mọi cấp con, phải xác định yêu cầu rồi dùng `search` với scope subtree và filter thích hợp.
+If entry An sits deeper inside the contractors OU, An will not appear in the result above. When all descendant levels are needed, clarify the requirement and use `search` with subtree scope and an appropriate filter.
 
-## 3. Base context của ContextSource và base của lệnh list
+## 3. ContextSource Base Context and List Base
 
-LDAP server nhận DN để định vị nhánh. Nhưng `LdapTemplate` làm việc thông qua `ContextSource`, vốn thường có **base context**:
+The LDAP server receives a DN to locate the branch. However, `LdapTemplate` operates through `ContextSource`, which usually has a **base context**:
 
 ```yaml
 spring:
@@ -112,47 +112,47 @@ spring:
     password: ${LDAP_BIND_PASSWORD}
 ```
 
-Các giá trị `example.org` chỉ dùng cho ví dụ. Mật khẩu bind cần được cấp từ secret store/biến môi trường và kết nối phải xác minh chứng chỉ TLS đúng cách.
+The `example.org` values are for example purposes only. The bind password must come from a secret store or environment variable, and the connection must verify TLS certificates properly.
 
-Với cấu hình trên:
+With the configuration above:
 
 ```text
 ContextSource base: dc=example,dc=org
 list() base:        ou=people
-Vị trí thật:        ou=people,dc=example,dc=org
+Actual location:    ou=people,dc=example,dc=org
 ```
 
-Vì vậy, khi `ContextSource.base = "dc=example,dc=org"`, đối số `"ou=people"` của `list` là **DN tương đối** của nhánh cần liệt kê. Nếu truyền cả `"ou=people,dc=example,dc=org"`, bạn có thể vô tình lặp hậu tố base và trỏ sang một DN không tồn tại.
+Therefore, when `ContextSource.base = "dc=example,dc=org"`, the `"ou=people"` argument to `list` is the **relative DN** of the branch to list. If you pass the full `"ou=people,dc=example,dc=org"`, you may accidentally duplicate the base suffix and point to a non-existent DN.
 
-| ContextSource base | Base truyền cho `list` | Nhánh thực tế được yêu cầu |
+| ContextSource Base | Base Passed to `list` | Actual Branch Requested |
 | --- | --- | --- |
 | `dc=example,dc=org` | `ou=people` | `ou=people,dc=example,dc=org` |
-| `ou=people,dc=example,dc=org` | `""` | Chính nhánh `ou=people,...` |
-| Base rỗng | `ou=people,dc=example,dc=org` | `ou=people,dc=example,dc=org` |
+| `ou=people,dc=example,dc=org` | `""` | The `ou=people,...` branch itself |
+| Empty base | `ou=people,dc=example,dc=org` | `ou=people,dc=example,dc=org` |
 
-Lưu ý phân biệt:
+Important distinctions:
 
-- **ContextSource base**: gốc mà các thao tác của ứng dụng lấy làm tương đối.
-- **List base**: entry cha có các con trực tiếp cần liệt kê.
-- **Entry DN**: tên xác định entry cụ thể, ví dụ `uid=lan,ou=people,dc=example,dc=org`.
-- **Bind DN**: danh tính dùng để đăng nhập vào LDAP server; không phải base của truy vấn.
+- **ContextSource base**: the root relative to which the application's operations resolve.
+- **List base**: the parent entry whose direct children are to be listed.
+- **Entry DN**: the name identifying a specific entry, such as `uid=lan,ou=people,dc=example,dc=org`.
+- **Bind DN**: the identity used to log into the LDAP server; not the query base.
 
-Thay đổi base không thay đổi LDAP schema hay nội dung entry trên server. Base chỉ thay đổi **cách client định vị** các entry.
+Changing the base does not change the LDAP schema or entry contents on the server. The base only changes **how the client addresses** entries.
 
-## 4. `NameClassPair`: đọc tên entry và tên lớp đối tượng JNDI
+## 4. `NameClassPair`: Reading Entry Names and JNDI Object Class Names
 
-JNDI định nghĩa `NameClassPair` cho kết quả liệt kê tên. Hai thành phần chính là:
+JNDI defines `NameClassPair` for name listing results. The main members are:
 
-| Thành phần | Ý nghĩa |
+| Member | Meaning |
 | --- | --- |
-| `getName()` | Tên của binding được liệt kê |
-| `getClassName()` | Tên lớp Java của đối tượng được bind, theo cách provider mô tả |
-| `isRelative()` | Cho biết tên trong `getName()` có tương đối với context được liệt kê không |
-| `getNameInNamespace()` | Tên đầy đủ trong namespace, **nếu provider hỗ trợ** |
+| `getName()` | Name of the listed binding |
+| `getClassName()` | Java class name of the bound object, as reported by the provider |
+| `isRelative()` | Indicates whether the name in `getName()` is relative to the listed context |
+| `getNameInNamespace()` | Full name in the namespace, **if supported by the provider** |
 
-Trong trường hợp LDAP provider trả tên tương đối, `getName()` thường là một RDN như `uid=lan` hoặc `ou=contractors`. Giá trị `getClassName()` là **tên lớp Java/JNDI**, không phải giá trị attribute LDAP `objectClass` và cũng không phải tên của người dùng.
+When the LDAP provider returns relative names, `getName()` is typically an RDN like `uid=lan` or `ou=contractors`. The value of `getClassName()` is a **Java/JNDI class name**, not the LDAP `objectClass` attribute and not the user's name.
 
-### Ví dụ: mapper biến mỗi NameClassPair thành DTO
+### Example: Mapper Converting Each NameClassPair into a DTO
 
 ```java
 import java.util.List;
@@ -186,29 +186,29 @@ public final class DirectoryNameReader {
 }
 ```
 
-Với dữ liệu mẫu, những trường `childName` có thể là `uid=lan`, `uid=minh` và `ou=contractors`. Việc đọc `javaClassName` chỉ để hiểu thông tin JNDI trả về; **không nên lọc người dùng hay OU dựa trên tên lớp Java này**. LDAP object class phải đọc từ attribute `objectClass` qua lookup/search nếu cần phân loại entry.
+With the sample data, `childName` values can be `uid=lan`, `uid=minh`, and `ou=contractors`. Reading `javaClassName` is solely for inspecting JNDI metadata; **do not filter users or OUs based on this Java class name**. LDAP object classes must be read from the `objectClass` attribute via lookup or search when classifying entries.
 
-### Cẩn thận khi đọc “tên đầy đủ”
+### Be Careful When Reading the "Full Name"
 
-Trong JNDI, `NameClassPair.getNameInNamespace()` có thể trả về tên đầy đủ trong namespace. Nhưng không phải provider hoặc kiểu binding nào cũng hỗ trợ; lời gọi có thể ném `UnsupportedOperationException`.
+In JNDI, `NameClassPair.getNameInNamespace()` can return the full name in the namespace. However, not every provider or binding type supports it; calling it can throw `UnsupportedOperationException`.
 
-Vì vậy, đừng viết code bắt buộc lấy DN đầy đủ từ mọi `NameClassPair` mà không kiểm chứng provider. Nếu `pair.isRelative()` là `true`, có thể ghép **tên con** với DN của base bằng API parse DN thích hợp. Nếu `isRelative()` là `false`, theo hợp đồng JNDI, tên có thể là URL và **không được xử lý như một RDN LDAP bình thường**.
+Therefore, do not write code that unconditionally demands the full DN from every `NameClassPair` without verifying provider support. If `pair.isRelative()` is `true`, you can combine the **child name** with the base DN using an appropriate DN parsing API. If `isRelative()` is `false`, per the JNDI contract, the name may be a URL and **must not be treated as a regular LDAP RDN**.
 
-## 5. Xây DN con an toàn từ kết quả list
+## 5. Building Child DNs Safely from List Results
 
-Trong cây ví dụ:
+In the sample tree:
 
 ```text
-Tên con (RDN):     uid=lan
-Base list:         ou=people
+Child name (RDN):  uid=lan
+List base:         ou=people
 ContextSource:     dc=example,dc=org
-DN tương đối:      uid=lan,ou=people
-DN đầy đủ:         uid=lan,ou=people,dc=example,dc=org
+Relative DN:       uid=lan,ou=people
+Full DN:           uid=lan,ou=people,dc=example,dc=org
 ```
 
-Khi cần dùng tên con cho `lookup`, bạn cần **DN tương đối với ContextSource base**, không chỉ chuỗi tên con. Không ghép chuỗi bằng `child + "," + base` nếu `child` là dữ liệu chưa xác định hình dạng hoặc chưa được parse; tên LDAP có escaping riêng, RDN có thể chứa dấu phẩy hoặc dấu cộng được escape.
+When you need to pass a child name to `lookup`, you need a **DN relative to the ContextSource base**, not just the child name string. Do not concatenate `child + "," + base` if `child` has an unverified format or has not been parsed; LDAP names have specific escaping rules, and RDNs can contain escaped commas or plus signs.
 
-Ví dụ với `javax.naming.ldap.LdapName`:
+Example with `javax.naming.ldap.LdapName`:
 
 ```java
 import java.util.List;
@@ -235,7 +235,7 @@ public final class ChildDnReader {
                         "Child name is not relative to the listing base");
                 }
 
-                // Mỗi tên con trực tiếp phải là đúng một RDN.
+                // Each direct child name must be exactly one RDN.
                 LdapName childRdn = new LdapName(pair.getName());
                 if (childRdn.size() != 1) {
                     throw new NamingException(
@@ -251,9 +251,9 @@ public final class ChildDnReader {
 }
 ```
 
-Với tên con `uid=lan`, kết quả tương ứng `uid=lan,ou=people`, là DN tương đối mà `LdapTemplate.lookup` dùng được khi `ContextSource.base = "dc=example,dc=org"`.
+For child name `uid=lan`, the result is `uid=lan,ou=people`, which is a relative DN usable by `LdapTemplate.lookup` when `ContextSource.base = "dc=example,dc=org"`.
 
-Một cách dùng tiếp:
+Subsequent usage example:
 
 ```java
 import javax.naming.Name;
@@ -267,35 +267,35 @@ for (Name dn : directChildDns()) {
                 ? null
                 : (String) attrs.get("cn").get()
     );
-    // Xử lý cn theo nhu cầu ứng dụng; không giả định mọi child đều là user.
+    // Handle cn per application needs; do not assume every child is a user.
 }
 ```
 
-Đoạn `for` là ví dụ rút gọn bên trong một class có field `ldapTemplate` và method `directChildDns()`. Chú ý: OU `ou=contractors` có thể **không có attribute `cn`**, vì thế ví dụ trả `null` cho entry này.
+This `for` loop is a condensed snippet inside a class that has an `ldapTemplate` field and a `directChildDns()` method. Note: OU `ou=contractors` may **lack a `cn` attribute**, so the example returns `null` for that entry.
 
-### Tránh bẫy N+1 lookup
+### Avoiding the N+1 Lookup Trap
 
-Nếu liệt kê được 5.000 tên con rồi gọi `lookup` cho **mỗi tên**, ứng dụng có thể thực hiện hàng nghìn thao tác LDAP bổ sung. Nếu cần tên **và** attribute của nhiều entry, hãy dùng một **one-level search** với filter và projection phù hợp, thay vì luôn list xong mới lookup từng entry.
+If listing returns 5,000 child names and you call `lookup` for **each name**, the application performs thousands of extra LDAP round trips. When you need both names **and** attributes of many entries, use a **one-level search** with an appropriate filter and projection instead of always listing and then looking up each entry individually.
 
-Nếu chỉ cần các tên, `list` thường rõ ràng hơn và tránh tải attribute không cần thiết. Cách tối ưu cụ thể cần đo trên directory server thực tế và phụ thuộc index, ACL, độ lớn OU, giới hạn truy vấn và network.
+When only names are needed, `list` is usually clearer and avoids fetching unnecessary attributes. Specific optimizations should be measured against a real directory server and depend on indexes, ACLs, OU size, query limits, and network latency.
 
-## 6. `listBindings(...)` khác `list(...)` ở đâu?
+## 6. How Does `listBindings(...)` Differ from `list(...)`?
 
-Trong JNDI:
+In JNDI:
 
-- `Context.list(...)` trả `NamingEnumeration<NameClassPair>`: **tên và thông tin tên lớp** của binding.
-- `Context.listBindings(...)` trả `NamingEnumeration<Binding>`: thông tin binding **kèm đối tượng được bind**.
+- `Context.list(...)` returns `NamingEnumeration<NameClassPair>`: **names and class name metadata** of bindings.
+- `Context.listBindings(...)` returns `NamingEnumeration<Binding>`: binding metadata **along with the bound object**.
 
-Spring LDAP cung cấp `LdapTemplate.listBindings(...)` với overload tương ứng. Nó cũng **chỉ liệt kê con trực tiếp** của base; không tự chuyển thành subtree search.
+Spring LDAP provides `LdapTemplate.listBindings(...)` with corresponding overloads. It also **lists only direct children** of the base; it does not turn into a subtree search.
 
-| Tác vụ | Phương thức phù hợp | Nhận xét |
+| Task | Appropriate Method | Notes |
 | --- | --- | --- |
-| Lấy tên các entry con | `list("ou=people")` | Ngắn gọn nhất nếu chỉ cần tên |
-| Đọc `NameClassPair.getName()` và thông tin lớp | `list(base, NameClassPairMapper)` | Không nhất thiết lấy đối tượng bound |
-| Cần truy cập `Binding`/bound object | `listBindings(base, mapper)` | Phụ thuộc JNDI provider và loại object trả về |
-| Cần `cn`, `uid`, `mail` của entry | `search` hoặc `lookup` với mapper | Kiểm soát attribute được trả về |
+| Get child entry names | `list("ou=people")` | Most concise when only names are needed |
+| Read `NameClassPair.getName()` and class info | `list(base, NameClassPairMapper)` | Does not necessarily fetch bound objects |
+| Need access to `Binding`/bound object | `listBindings(base, mapper)` | Depends on JNDI provider and returned object type |
+| Need `cn`, `uid`, `mail` of entries | `search` or `lookup` with mapper | Controls returned attributes |
 
-Ví dụ đọc tên từ kết quả `listBindings`:
+Example reading names from `listBindings` results:
 
 ```java
 import java.util.List;
@@ -311,15 +311,15 @@ List<String> childNames = ldapTemplate.listBindings(
 );
 ```
 
-Code này dựa vào hợp đồng của `listBindings` là cung cấp `Binding`. Nếu chỉ muốn tên, cách trên **không có lợi thế** so với `ldapTemplate.list("ou=people")`. Bound object có thể yêu cầu nhiều công việc hơn; không tự tin rằng `Binding.getObject()` luôn là `DirContextOperations` hoặc chứa sẵn mọi attribute LDAP bạn muốn.
+This code relies on `listBindings`'s contract to supply a `Binding`. If you only want names, this approach **offers no advantage** over `ldapTemplate.list("ou=people")`. Bound objects can require extra work; do not assume `Binding.getObject()` is always a `DirContextOperations` or pre-populated with every LDAP attribute you want.
 
-Spring LDAP cũng có overload `listBindings(base, ContextMapper<T>)` ở những phiên bản hỗ trợ, dùng để ánh xạ đối tượng được trả về trong binding. Chỉ nên chọn đường này nếu thật sự cần context/object và đã kiểm thử trên provider. Không ép kiểu tùy ý một bound object thành DTO nghiệp vụ.
+Spring LDAP also provides a `listBindings(base, ContextMapper<T>)` overload in supporting versions to map the object returned inside the binding. Choose this route only if you truly need the context/object and have verified provider behavior. Never arbitrarily cast a bound object into a business DTO.
 
-## 7. Khi nào nên dùng one-level search thay vì list?
+## 7. When to Use One-Level Search Instead of List?
 
-`list` hữu ích để **khám phá tên entry** dưới một nhánh. Nhưng nó không có tham số filter để giới hạn theo object class, phòng ban hoặc thuộc tính bất kỳ.
+`list` is useful for **discovering entry names** under a branch. However, it has no filter parameter to restrict results by object class, department, or any attribute.
 
-Ví dụ yêu cầu “Liệt kê **chỉ các tài khoản inetOrgPerson** là con trực tiếp của OU people, kèm UID và tên hiển thị.” Nếu dùng `list("ou=people")`, kết quả có thể gồm cả OU contractors. Dùng `search` với `SearchControls.ONELEVEL_SCOPE` phù hợp hơn:
+Consider the requirement: "List **only `inetOrgPerson` accounts** that are direct children of the people OU, along with their UID and display name." If you use `list("ou=people")`, the result can include `ou=contractors`. Using `search` with `SearchControls.ONELEVEL_SCOPE` fits better:
 
 ```java
 import java.util.List;
@@ -361,73 +361,73 @@ public final class DirectPeopleSearch {
 }
 ```
 
-Giải thích:
+Explanation:
 
-1. `"ou=people"` là search base tương đối với `ContextSource.base`.
-2. `SearchControls.ONELEVEL_SCOPE` chỉ xét con trực tiếp — tương tự độ sâu mà `list` liệt kê.
-3. Filter `(&(objectClass=inetOrgPerson)(uid=*))` loại các entry không thuộc lớp người dùng tương ứng.
-4. `setReturningAttributes(...)` chỉ yêu cầu `uid` và `cn` thay vì mọi attribute.
-5. `setCountLimit(200)` là giới hạn kết quả, **không phải** cơ chế phân trang hay bảo đảm OU chỉ có tối đa 200 entry.
+1. `"ou=people"` is the search base relative to `ContextSource.base`.
+2. `SearchControls.ONELEVEL_SCOPE` inspects only direct children — the same depth `list` inspects.
+3. The filter `(&(objectClass=inetOrgPerson)(uid=*))` excludes entries that are not matching user accounts.
+4. `setReturningAttributes(...)` requests only `uid` and `cn` instead of all attributes.
+5. `setCountLimit(200)` is a result cap, **not** a pagination mechanism or a guarantee that the OU has at most 200 entries.
 
-Khác biệt cần nhớ:
+Key differences to remember:
 
-| API | Có filter? | Độ sâu | Nhận được gì? |
+| API | Has Filter? | Depth | What You Get |
 | --- | --- | --- | --- |
-| `list(base)` | Không | Một cấp con | Tên con |
-| `listBindings(base)` | Không | Một cấp con | Tên/binding object, tùy overload |
-| `lookup(dn, mapper)` | Không | Đúng một DN đã biết | Dữ liệu của entry đó |
-| `search(base, filter, ONELEVEL_SCOPE, mapper)` | Có | Một cấp con | Các entry khớp filter và attribute yêu cầu |
-| `search(base, filter, SUBTREE_SCOPE, mapper)` | Có | Mọi cấp con và base | Các entry khớp filter ở toàn subtree |
+| `list(base)` | No | One child level | Child names |
+| `listBindings(base)` | No | One child level | Names/binding objects, depending on overload |
+| `lookup(dn, mapper)` | No | Exactly one known DN | Data of that single entry |
+| `search(base, filter, ONELEVEL_SCOPE, mapper)` | Yes | One child level | Entries matching filter and requested attributes |
+| `search(base, filter, SUBTREE_SCOPE, mapper)` | Yes | All descendant levels and base | Entries matching filter across the entire subtree |
 
-Không nên thay `ONELEVEL_SCOPE` bằng `SUBTREE_SCOPE` chỉ vì muốn “lấy đủ” nếu nghiệp vụ chỉ cần các con trực tiếp; chọn scope rộng hơn sẽ làm thay đổi **ý nghĩa và khối lượng** truy vấn.
+Do not swap `ONELEVEL_SCOPE` for `SUBTREE_SCOPE` just to "get everything" when business rules require only direct children; choosing a broader scope alters both the **semantics and volume** of the query.
 
-## 8. Đọc tên entry và DN: các lỗi diễn giải thường gặp
+## 8. Reading Entry Names and DNs: Common Interpretation Mistakes
 
-### 8.1. Tên trong kết quả không luôn là DN đầy đủ
+### 8.1. Names in Results Are Not Always Full DNs
 
-Giả sử `list("ou=people")` trả `uid=lan`. Nếu đem ngay `"uid=lan"` truyền cho `lookup` với `ContextSource.base = "dc=example,dc=org"`, client sẽ thử đọc `uid=lan,dc=example,dc=org`, **không phải** `uid=lan,ou=people,dc=example,dc=org`. Bạn cần bổ sung nhánh `ou=people` khi tạo DN tương đối.
+Suppose `list("ou=people")` returns `uid=lan`. If you immediately pass `"uid=lan"` to `lookup` when `ContextSource.base = "dc=example,dc=org"`, the client will try to read `uid=lan,dc=example,dc=org`, **not** `uid=lan,ou=people,dc=example,dc=org`. You must prepend the `ou=people` branch when constructing the relative DN.
 
-### 8.2. Không tách DN bằng dấu phẩy thô
+### 8.2. Do Not Split DNs by Raw Commas
 
-Giả sử một RDN có giá trị chứa dấu phẩy:
+Suppose an RDN value contains a comma:
 
 ```text
 cn=Nguyen\, Lan
 ```
 
-Đó vẫn có thể là **một RDN**, vì dấu phẩy được escape. Dùng `LdapName`/`LdapNameBuilder` thay vì `split(",")` để parse hoặc xây DN. RDN nhiều thành phần như `cn=Lan+uid=lan` cũng cần được xử lý như một đơn vị RDN, không dùng tách `+` thô.
+That can still be **a single RDN**, because the comma is escaped. Use `LdapName`/`LdapNameBuilder` instead of `split(",")` to parse or build DNs. Multi-valued RDNs like `cn=Lan+uid=lan` must also be handled as a single RDN unit rather than using raw `+` splitting.
 
-### 8.3. “Tên entry” không bằng `cn` hoặc `displayName`
+### 8.3. "Entry Name" Does Not Equal `cn` or `displayName`
 
-Tên trả về từ `list` là **tên binding/RDN**. Với `uid=lan`, đó là tên định vị entry trong OU. Attribute `cn: Lan Nguyen` và `displayName: Lan N.` là **dữ liệu LDAP**, có thể khác hẳn RDN. Nếu giao diện cần tên thân thiện, hãy dùng lookup/search để lấy attribute này, thay vì hiển thị nguyên `uid=lan` như một “họ tên”.
+The name returned by `list` is the **binding/RDN name**. For `uid=lan`, that is the name locating the entry inside the OU. Attributes `cn: Lan Nguyen` and `displayName: Lan N.` are **LDAP data**, which may differ completely from the RDN. If the UI needs a friendly display name, use lookup/search to retrieve those attributes instead of displaying raw `uid=lan` as a "full name".
 
-### 8.4. Không giả định thứ tự hoặc tính đầy đủ của mọi lần liệt kê
+### 8.4. Do Not Assume Order or Completeness on Every Listing
 
-JNDI không hứa thứ tự ổn định của `NamingEnumeration`; không nên dùng “phần tử đầu tiên” làm mặc định. Kết quả có thể chịu giới hạn/ACL của server. Với OU lớn, một lần list có thể tốn tài nguyên và bị server từ chối vì giới hạn; API list cơ bản không thay thế thiết kế phân trang/giới hạn tải cho một tác vụ export dữ liệu lớn.
+JNDI does not promise a stable order for `NamingEnumeration`; never assume "the first element" is canonical. Results may also be subject to server limits or ACLs. For large OUs, a single `list` call can be resource-intensive and rejected by server limits; the basic list API does not replace pagination or load-throttling design for large data exports.
 
-## 9. Quản lý tài nguyên và xử lý lỗi
+## 9. Resource Management and Error Handling
 
-Với JNDI trực tiếp, caller có trách nhiệm duyệt và đóng `NamingEnumeration` cùng context theo hợp đồng API. Khi sử dụng các overload của `LdapTemplate.list(...)`, Spring LDAP đảm nhiệm các phần việc lặp lại: lấy context đọc, duyệt kết quả, chuyển đổi exception và giải phóng tài nguyên. Điều đó giúp tầng ứng dụng tập trung vào tên/DTO, không tự quản lý `DirContext` trong mỗi lần gọi.
+With direct JNDI, the caller is responsible for iterating and closing `NamingEnumeration` and contexts per the API contract. When using `LdapTemplate.list(...)` overloads, Spring LDAP handles the repetitive tasks: acquiring a read context, iterating results, translating exceptions, and releasing resources. That lets the application layer focus on names/DTOs without managing `DirContext` manually on every call.
 
-Tuy nhiên, caller vẫn phải xử lý lỗi hợp lý:
+Still, callers must handle errors appropriately:
 
-| Hiện tượng | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible Cause | Resolution |
 | --- | --- | --- |
-| Danh sách rỗng | Base không có con thấy được, ACL che kết quả, hoặc tình huống lỗi tên được API xử lý | Kiểm tra base, quyền và hành vi API thực tế |
-| Base bị lặp hậu tố | Đã truyền DN đầy đủ trong khi `ContextSource` có base | Sửa DN tương đối truyền vào `list` |
-| Chỉ thấy `ou=contractors` nhưng không thấy `uid=an` | An là cháu, không phải con trực tiếp | Chọn base `ou=contractors,ou=people` hoặc subtree search |
-| `getClassName()` không bằng `inetOrgPerson` | Đây là tên lớp của đối tượng JNDI | Dùng LDAP attribute `objectClass` qua search |
-| Muốn `mail` nhưng list chỉ trả tên | API list không phải truy vấn attribute với filter | Dùng `search` hoặc `lookup` |
-| Timeout/size limit | OU quá nhiều con, thiếu quota, provider/server giới hạn | Thu hẹp base, dùng search có kiểm soát/paging |
-| Lỗi bind/TLS/ACL | Kết nối hoặc quyền của tài khoản không đủ | Kiểm tra endpoint, truststore, bind và ACL |
+| Empty list | Base has no visible children, ACLs hide results, or a name error handled by the API | Verify base, permissions, and actual API behavior |
+| Duplicated base suffix | Passed full DN while `ContextSource` already sets a base | Fix the relative DN passed to `list` |
+| Sees `ou=contractors` but not `uid=an` | An is a grandchild, not a direct child | Choose base `ou=contractors,ou=people` or subtree search |
+| `getClassName()` does not equal `inetOrgPerson` | It is the Java class name of the JNDI object | Query the LDAP `objectClass` attribute via search |
+| Needs `mail` but `list` returns only names | The `list` API does not query attributes with filters | Use `search` or `lookup` |
+| Timeout/size limit | OU has too many children, insufficient quota, provider/server limit | Narrow the base, use controlled search/paging |
+| Bind/TLS/ACL error | Insufficient account connection or permissions | Check endpoint, truststore, bind, and ACLs |
 
-**Đặc biệt chú ý lỗi tên không tồn tại:** tài liệu API Spring LDAP ghi nhận ở một số overload liệt kê, `NameNotFoundException` có thể được diễn giải thành **không tìm thấy entry nào** và trả danh sách rỗng. Vì vậy, **danh sách rỗng không phải bằng chứng chắc chắn base tồn tại**. Nếu nghiệp vụ bắt buộc biết base có tồn tại, thực hiện kiểm tra riêng (ví dụ lookup base bằng quyền thích hợp) và phân biệt rõ lỗi hạ tầng với không có child.
+**Pay special attention to non-existent name errors:** Spring LDAP API documentation notes that in certain listing overloads, `NameNotFoundException` may be interpreted as **no entries found** and return an empty list. Therefore, **an empty list is not conclusive proof that the base exists**. If business logic must know whether the base exists, perform an explicit check (such as looking up the base with appropriate permissions) and distinguish infrastructure failures from having no children.
 
-Về bảo mật, dùng LDAPS hoặc StartTLS với chứng chỉ máy chủ được xác minh; bảo vệ bind credentials bằng secret store. Quyền truy cập được LDAP server quyết định, không phải việc ứng dụng gọi `list` hay `search`. Tránh hiển thị DN nhạy cảm hoặc ghi toàn bộ cây LDAP vào log của request công khai.
+For security, use LDAPS or StartTLS with verified server certificates; protect bind credentials with a secret store. Access rights are enforced by the LDAP server, not by whether the application calls `list` or `search`. Avoid exposing sensitive DNs or logging the entire LDAP tree on public requests.
 
-## 10. Quy trình thử nghiệm trên một directory mẫu
+## 10. Testing Procedure on a Sample Directory
 
-Để kiểm tra cách liệt kê, có thể dùng các entry giả định sau:
+To test listing behavior, you can use the following sample entries:
 
 ```ldif
 dn: ou=people,dc=example,dc=org
@@ -468,17 +468,17 @@ cn: An Le
 sn: Le
 ```
 
-Chạy theo thứ tự:
+Run in sequence:
 
-1. Cấu hình `ContextSource.base = dc=example,dc=org` và xác minh bind/TLS thành công.
-2. Gọi `list("ou=people")`; kỳ vọng tập tên con gồm `uid=lan`, `uid=minh`, `ou=contractors`.
-3. Gọi `list("ou=contractors,ou=people")`; kỳ vọng `uid=an`.
-4. Dùng mapper `NameClassPairMapper` để đọc tên; xác nhận `getName()` và `isRelative()` theo provider.
-5. Xây DN tương đối của Lan từ `uid=lan` và `ou=people`, sau đó `lookup` `cn` thành công.
-6. Chạy one-level search tại `ou=people` với filter `(objectClass=inetOrgPerson)`; kỳ vọng chỉ Lan và Minh.
-7. Thử base không tồn tại và user bind có quyền hạn chế để quan sát sự khác biệt, không suy diễn từ danh sách rỗng.
+1. Configure `ContextSource.base = dc=example,dc=org` and verify bind/TLS succeeds.
+2. Call `list("ou=people")`; expect child names `uid=lan`, `uid=minh`, `ou=contractors`.
+3. Call `list("ou=contractors,ou=people")`; expect `uid=an`.
+4. Use `NameClassPairMapper` to read names; verify `getName()` and `isRelative()` per provider.
+5. Build Lan's relative DN from `uid=lan` and `ou=people`, then verify `lookup` of `cn` succeeds.
+6. Run a one-level search at `ou=people` with filter `(objectClass=inetOrgPerson)`; expect only Lan and Minh.
+7. Test a non-existent base and a restricted bind user to observe the difference without guessing from an empty list.
 
-Lệnh dòng lệnh gần tương đương **về phạm vi** với danh sách con:
+A CLI command roughly equivalent **in scope** to listing children:
 
 ```bash
 ldapsearch -x -LLL -H ldaps://ldap.example.org:636 \
@@ -487,11 +487,11 @@ ldapsearch -x -LLL -H ldaps://ldap.example.org:636 \
   "(objectClass=*)" dn
 ```
 
-Đây là **one-level search**, không phải thao tác JNDI `Context.list` đúng nghĩa; nó có filter và trả DN theo kết quả search. Mục tiêu là đối chiếu tập con trực tiếp khi filter không loại bớt entry thông thường. Để hiển thị tên con như `uid=lan`, cần đọc/parse DN trong kết quả; không mặc nhiên coi chuỗi `dn: ...` giống phần tử trong `LdapTemplate.list(...)`.
+This is a **one-level search**, not a literal JNDI `Context.list` operation; it uses a filter and returns DNs as search results. The purpose is to cross-check direct children when the filter does not exclude standard entries. To display child names like `uid=lan`, parse the DNs in the output; do not assume `dn: ...` lines match elements returned by `LdapTemplate.list(...)` verbatim.
 
-## 11. Bài tập tự kiểm tra
+## 11. Self-Check Exercise
 
-Giả sử cây:
+Suppose the tree is:
 
 ```text
 dc=example,dc=org
@@ -504,41 +504,41 @@ dc=example,dc=org
     └── cn=editors
 ```
 
-Ứng dụng cấu hình `ContextSource.base = "dc=example,dc=org"` và có quyền đọc tất cả entry.
+The application configures `ContextSource.base = "dc=example,dc=org"` and has read access to all entries.
 
-**Câu hỏi:**
+**Questions:**
 
-1. Gọi `ldapTemplate.list("ou=people")` có thể nhận những tên con nào?
-2. Tại sao `uid=bao` không có trong kết quả câu 1?
-3. Để liệt kê đúng các con của `ou=interns`, base truyền cho `list` nên là gì?
-4. Nếu kết quả `getName()` là `uid=hoa` với `isRelative() == true`, DN tương đối cần truyền cho `lookup` là gì?
-5. Khi giao diện cần `cn` và `mail` của các người dùng con trực tiếp, `list` hay `search` phù hợp hơn?
-6. `NameClassPair.getClassName()` có phải là LDAP attribute `objectClass` không?
-7. Vì sao việc dùng `split(",")` để lấy RDN từ DN bất kỳ không đáng tin?
-8. Nếu `list("ou=unknown")` trả danh sách rỗng, có thể kết luận OU đó chắc chắn tồn tại nhưng không có con không?
+1. Which child names can `ldapTemplate.list("ou=people")` return?
+2. Why is `uid=bao` absent from Question 1's results?
+3. To list specifically the children of `ou=interns`, what base should be passed to `list`?
+4. If `getName()` returns `uid=hoa` with `isRelative() == true`, what relative DN must be passed to `lookup`?
+5. When the UI needs `cn` and `mail` for direct child users, is `list` or `search` more suitable?
+6. Is `NameClassPair.getClassName()` the LDAP `objectClass` attribute?
+7. Why is `split(",")` unreliable for extracting RDNs from an arbitrary DN?
+8. If `list("ou=unknown")` returns an empty list, can you conclude the OU definitely exists with zero children?
 
-**Đáp án:**
+**Answers:**
 
-1. Tập tên gồm `uid=hoa`, `ou=interns` và `uid=long`; thứ tự không được đảm bảo.
-2. Bảo là **cháu** của people, nằm dưới OU interns. `list` không duyệt đệ quy.
-3. `ou=interns,ou=people`, tương đối với base context `dc=example,dc=org`.
-4. `uid=hoa,ou=people`; cần gắn RDN tên con vào đúng nhánh cha trước khi lookup.
-5. One-level `search` với filter chọn người dùng và projection `cn`/`mail` phù hợp hơn, tránh liệt kê rồi lookup từng entry.
-6. Không. `getClassName()` là thông tin kiểu object JNDI; LDAP `objectClass` là attribute trong entry.
-7. Một RDN có thể chứa dấu phẩy đã escape hoặc nhiều cặp thuộc tính–giá trị; dùng `LdapName` để parse đúng.
-8. Không. Theo API, một số lỗi `NameNotFoundException` khi list có thể được diễn giải là không có kết quả; cần kiểm chứng base riêng nếu sự tồn tại là bắt buộc.
+1. The name set contains `uid=hoa`, `ou=interns`, and `uid=long`; order is not guaranteed.
+2. Bao is a **grandchild** of people, located under the interns OU. `list` does not traverse recursively.
+3. `ou=interns,ou=people`, relative to the `dc=example,dc=org` base context.
+4. `uid=hoa,ou=people`; attach the child RDN to the proper parent branch before lookup.
+5. One-level `search` with a user filter and `cn`/`mail` projection is more suitable, avoiding listing and then looking up each entry.
+6. No. `getClassName()` is JNDI object type info; LDAP `objectClass` is an attribute on the entry.
+7. An RDN can contain escaped commas or multiple attribute–value pairs; use `LdapName` to parse accurately.
+8. No. Per the API, some `NameNotFoundException` errors during `list` may be interpreted as no results; verify the base separately if existence is required.
 
-## 12. Ghi nhớ và tài liệu tham khảo
+## 12. Summary and References
 
-`LdapTemplate.list(base)` liệt kê **tên các entry con trực tiếp** của base, không chứa chính base và không đi sâu vào cháu/chắt. `NameClassPair` cho phép đọc tên và thông tin lớp JNDI; `listBindings` có thể cung cấp đối tượng bound, nhưng **không nên dùng thay one-level search** khi mục tiêu là lọc theo attribute hoặc lấy nhiều thuộc tính LDAP.
+`LdapTemplate.list(base)` lists **the names of direct child entries** under a base, excluding the base itself and without descending to grandchildren. `NameClassPair` lets you read names and JNDI class metadata; `listBindings` can provide bound objects, yet **should not replace one-level search** when filtering by attributes or fetching multiple LDAP attributes.
 
-Để dùng tên con đúng, hãy phân biệt RDN trả về với DN tương đối cho template và DN đầy đủ trên server; kiểm tra `isRelative()`, ưu tiên `LdapName`/`LdapNameBuilder`, và không giả định provider nào cũng hỗ trợ `getNameInNamespace()`. Với nhiều entry, chọn filter/scope/projection thích hợp để tránh N+1 lookup, đồng thời kiểm soát TLS, ACL và các giới hạn vận hành.
+To use child names properly, distinguish returned RDNs from relative template DNs and full server DNs; check `isRelative()`, prefer `LdapName`/`LdapNameBuilder`, and never assume every provider supports `getNameInNamespace()`. For many entries, choose an appropriate filter/scope/projection to avoid N+1 lookups, while enforcing TLS, ACLs, and operational limits.
 
-Tài liệu tham khảo:
+References:
 
-- [Spring LDAP — LdapTemplate API](https://docs.spring.io/spring-ldap/docs/current/api/org/springframework/ldap/core/LdapTemplate.html): các overload `list`, `listBindings`, `search` và resource handling.
-- [Spring LDAP — NameClassPairMapper API](https://docs.spring.io/spring-ldap/docs/current/api/org/springframework/ldap/core/NameClassPairMapper.html): hợp đồng ánh xạ `NameClassPair`.
-- [JNDI — Context API (Java 17)](https://docs.oracle.com/en/java/javase/17/docs/api/java.naming/javax/naming/Context.html): `list` và `listBindings`.
+- [Spring LDAP — LdapTemplate API](https://docs.spring.io/spring-ldap/docs/current/api/org/springframework/ldap/core/LdapTemplate.html): `list`, `listBindings`, `search` overloads, and resource handling.
+- [Spring LDAP — NameClassPairMapper API](https://docs.spring.io/spring-ldap/docs/current/api/org/springframework/ldap/core/NameClassPairMapper.html): mapping contract for `NameClassPair`.
+- [JNDI — Context API (Java 17)](https://docs.oracle.com/en/java/javase/17/docs/api/java.naming/javax/naming/Context.html): `list` and `listBindings`.
 - [JNDI — NameClassPair API (Java 17)](https://docs.oracle.com/en/java/javase/17/docs/api/java.naming/javax/naming/NameClassPair.html): `getName`, `isRelative`, `getNameInNamespace`.
-- [RFC 4514 — LDAP Distinguished Names](https://www.rfc-editor.org/rfc/rfc4514): định dạng DN và escape RDN.
-- [RFC 4511 — LDAP: The Protocol](https://www.rfc-editor.org/rfc/rfc4511): entry, search và phạm vi tìm kiếm.
+- [RFC 4514 — LDAP Distinguished Names](https://www.rfc-editor.org/rfc/rfc4514): DN formatting and RDN escaping.
+- [RFC 4511 — LDAP: The Protocol](https://www.rfc-editor.org/rfc/rfc4511): entries, searches, and search scopes.

@@ -1,35 +1,35 @@
-# Thiết kế cảnh báo theo tác động đến đăng nhập và truy cập dữ liệu
+# Designing Alerts Based on Login and Data-Access Impact
 
-Một cụm LDAP có thể trả lời truy vấn kiểm tra sức khỏe nhưng người dùng vẫn không đăng nhập được. Ngược lại, một số lần đăng nhập thất bại có thể chỉ do người dùng nhập sai mật khẩu trong khi directory hoàn toàn khỏe mạnh. Nếu cảnh báo chỉ dựa vào số exception hoặc trạng thái kết nối LDAP, đội vận hành sẽ khó phân biệt hai tình huống này.
+An LDAP cluster may answer health-check queries while users still cannot log in. Conversely, a number of failed logins may simply reflect users mistyping passwords while the directory is completely healthy. If alerts rely solely on exception counts or LDAP connection status, operations teams will struggle to distinguish those two situations.
 
-Với ứng dụng Spring Data LDAP, cảnh báo cần bắt đầu từ hành trình nghiệp vụ mà người dùng đang thực hiện: đăng nhập, tìm hồ sơ, đọc nhóm, tra cứu quyền hoặc cập nhật thuộc tính. Sau đó, metric, log, trace và health check giúp xác định nguyên nhân ở tầng ứng dụng, Spring LDAP, connection pool, mạng hay directory server.
+For a Spring Data LDAP application, alerts should start from the business journeys users are executing: logging in, loading profiles, reading groups, checking permissions, or updating attributes. Metrics, logs, traces, and health checks then pinpoint the cause in the application layer, Spring LDAP, connection pool, network, or directory server.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Xác định các hành trình đăng nhập và truy cập dữ liệu quan trọng cần theo dõi.
-- Phân biệt kết quả nghiệp vụ bình thường với lỗi hạ tầng LDAP.
-- Thiết kế SLI, SLO và metric có nhãn giới hạn, không làm lộ danh tính người dùng.
-- Viết cảnh báo Prometheus theo tỷ lệ lỗi, độ trễ và lưu lượng thực tế.
-- Kết hợp health check, log và trace để chẩn đoán mà không tạo cảnh báo nhiễu.
+- Identify critical login and data-access journeys to monitor.
+- Distinguish normal business outcomes from LDAP infrastructure errors.
+- Design SLIs, SLOs, and metrics with bounded labels that never expose user identities.
+- Write Prometheus alerts based on error rates, latency, and real traffic volume.
+- Combine health checks, logs, and traces for diagnosis without generating noisy alerts.
 
-## 1. Bắt đầu từ hành trình người dùng
+## 1. Start from the User Journey
 
-Một request đăng nhập thường đi qua nhiều thành phần. Tùy cách xác thực, ứng dụng có thể bind bằng thông tin đăng nhập của người dùng, tìm entry trước rồi bind, hoặc xác thực qua một provider chuyên biệt. Sau khi đăng nhập, các request nghiệp vụ tiếp tục dùng repository hoặc `LdapTemplate` để tìm và đọc entry.
+A login request typically passes through several components. Depending on the authentication mechanism, the application may bind with user credentials, search for the entry first and then bind, or authenticate through a dedicated provider. After login, business requests continue using repositories or `LdapTemplate` to search and read entries.
 
 ```mermaid
 flowchart LR
-    U[Người dùng] --> API[API đăng nhập]
+    U[User] --> API[Login API]
     API --> AUTH[AuthenticationService]
     AUTH --> SPRING[Spring Security / Spring LDAP]
     SPRING --> DIR[(LDAP directory)]
     DIR --> SPRING --> AUTH --> API --> U
 ```
 
-Đường truy cập dữ liệu có thể đi qua repository hoặc `LdapTemplate`:
+The data-access path can go through a repository or `LdapTemplate`:
 
 ```mermaid
 flowchart LR
-    U[Người dùng] --> API[API dữ liệu]
+    U[User] --> API[Data API]
     API --> SVC[Application service]
     SVC --> REPO[LDAP repository / LdapTemplate]
     REPO --> POOL[ContextSource / connection pool]
@@ -37,78 +37,78 @@ flowchart LR
     DIR --> POOL --> REPO --> SVC --> API --> U
 ```
 
-Mỗi tầng có một kiểu lỗi riêng. API có thể từ chối request vì dữ liệu đầu vào không hợp lệ; chính sách ứng dụng có thể từ chối một tài khoản; Spring LDAP có thể ném exception khi bind hoặc search; pool có thể hết context; directory có thể chậm hoặc không truy cập được. Cảnh báo cấp dịch vụ nên phản ánh kết quả cuối cùng của hành trình, còn metric ở tầng thấp giúp tìm nguyên nhân.
+Each layer has its own failure modes. The API may reject a request for invalid input; application policy may reject an account; Spring LDAP may throw an exception during bind or search; the pool may run out of contexts; the directory may be slow or unreachable. Service-level alerts should reflect the journey's final outcome, while lower-layer metrics locate the root cause.
 
-Hãy lập danh sách các hành trình thật sự quan trọng. Ví dụ:
+List the journeys that truly matter. For example:
 
-| Hành trình | Thao tác LDAP thường gặp | Tác động khi lỗi |
+| Journey | Common LDAP Operations | Impact on Failure |
 |---|---|---|
-| Đăng nhập | Bind, tìm entry, đọc thuộc tính cần thiết | Người dùng không thể vào ứng dụng |
-| Tải hồ sơ sau đăng nhập | Search theo định danh, đọc entry | Trang chính hoặc hồ sơ không hiển thị |
-| Kiểm tra thành viên nhóm | Search/read group membership | Quyền truy cập bị xác định sai hoặc không thể hoàn tất |
-| Tra cứu danh bạ | Search theo bộ lọc | Chức năng tìm kiếm chậm hoặc không dùng được |
-| Cập nhật thuộc tính | Modify hoặc rename entry | Thay đổi không được lưu hoặc trạng thái không rõ ràng |
+| Login | Bind, search entry, read required attributes | Users cannot enter the application |
+| Post-login profile load | Search by identifier, read entry | Home page or profile fails to render |
+| Group membership check | Search/read group membership | Access permissions misdetermined or unable to complete |
+| Directory lookup | Filtered search | Search feature slow or unusable |
+| Attribute update | Modify or rename entry | Changes not saved or ambiguous state |
 
-Không phải mọi ứng dụng đều cần cảnh báo riêng cho tất cả thao tác. Ưu tiên hành trình ảnh hưởng nhiều người dùng, chặn luồng đăng nhập, hoặc làm sai lệch quyền truy cập.
+Not every application needs separate alerts for every operation. Prioritize journeys that affect many users, block login flows, or distort access permissions.
 
-## 2. Phân loại kết quả trước khi đếm lỗi
+## 2. Classify Outcomes Before Counting Errors
 
-Một tỷ lệ exception cao chưa chắc đồng nghĩa directory đang gặp sự cố. Hãy chuẩn hóa kết quả thành một tập giá trị nhỏ và ổn định. Ví dụ:
+A high exception rate does not automatically mean the directory is experiencing an outage. Normalize outcomes into a small, stable set of values. For example:
 
-| Nhóm kết quả | Giá trị metric gợi ý | Cách diễn giải |
+| Outcome Group | Suggested Metric Value | Interpretation |
 |---|---|---|
-| Hoàn tất | `success` | LDAP operation hoàn tất và ứng dụng nhận được kết quả hợp lệ |
-| Thông tin xác thực sai | `invalid_credentials` | Người dùng cung cấp mật khẩu hoặc thông tin xác thực không đúng |
-| Tài khoản bị khóa / chính sách từ chối | `account_locked`, `policy_denied` | Quyết định nghiệp vụ hoặc chính sách bảo mật |
-| Không tìm thấy | `not_found` | Search hợp lệ nhưng không có entry phù hợp |
-| Bị từ chối quyền directory | `directory_denied` | ACL từ chối thao tác của người dùng; lỗi quyền của service identity nên phân loại riêng thành lỗi cấu hình |
-| Quá thời gian | `timeout` | Kết nối hoặc thao tác không hoàn tất trong giới hạn thời gian |
-| Directory không khả dụng | `unavailable` | Không kết nối được, server đóng kết nối hoặc lỗi dịch vụ tương đương |
-| Lỗi TLS | `tls_error` | Bắt tay TLS, chứng thư hoặc xác minh danh tính máy chủ thất bại |
-| Service account không bind được | `bind_service_error` | Danh tính ứng dụng dùng để truy cập directory không thể xác thực |
-| Pool cạn tài nguyên | `pool_exhausted` | Không lấy được context trong thời gian chờ |
-| Lỗi chưa phân loại | `error` | Lỗi kỹ thuật chưa thuộc nhóm đã định nghĩa |
+| Completed | `success` | LDAP operation completed and the app received a valid result |
+| Wrong credentials | `invalid_credentials` | User supplied an incorrect password or credentials |
+| Locked account / policy denied | `account_locked`, `policy_denied` | Business decision or security policy |
+| Not found | `not_found` | Valid search with no matching entries |
+| Denied by directory ACL | `directory_denied` | ACL denied user operation; service-identity permission errors should be classified separately as config errors |
+| Timed out | `timeout` | Connection or operation did not finish within the time limit |
+| Directory unavailable | `unavailable` | Could not connect, server closed connection, or equivalent service error |
+| TLS failure | `tls_error` | TLS handshake, certificate, or server identity verification failed |
+| Service account cannot bind | `bind_service_error` | The application's directory access identity failed to authenticate |
+| Pool exhausted | `pool_exhausted` | Could not acquire a context within the wait timeout |
+| Unclassified error | `error` | Technical error not yet covered by defined groups |
 
-Các giá trị trên là từ điển của ứng dụng; hãy ánh xạ exception thực tế của Spring LDAP, JNDI và thư viện pool vào từ điển đó tại một điểm tập trung. Không dựa vào chuỗi thông báo exception để tạo nhãn động.
+These values form an application dictionary; map actual exceptions from Spring LDAP, JNDI, and pooling libraries into that dictionary at one central point. Never derive dynamic labels from raw exception message strings.
 
-Phân biệt ba trường hợp sau:
+Distinguish these three cases:
 
-1. Người dùng nhập sai mật khẩu là một kết quả xác thực dự kiến. Ghi nhận nó để theo dõi trải nghiệm và dấu hiệu tấn công, nhưng không tính trực tiếp vào tỷ lệ lỗi hạ tầng LDAP.
-2. Tài khoản không có quyền đọc một entry có thể là kết quả chính sách bình thường. Theo dõi riêng để phát hiện thay đổi ACL hoặc lỗi cấu hình bind identity.
-3. Service account không bind được, TLS thất bại hoặc directory timeout là lỗi kỹ thuật có thể làm gián đoạn nhiều người dùng. Những trường hợp này cần đi vào chỉ số khả dụng của dependency.
+1. A user entering a wrong password is an expected authentication outcome. Record it to track user experience and attack signals, but do not fold it directly into LDAP infrastructure error rates.
+2. An account lacking permission to read an entry may be a normal policy outcome. Track separately to spot ACL changes or bind-identity misconfiguration.
+3. Service account bind failure, TLS failure, or directory timeout are technical failures capable of disrupting many users. These belong in dependency availability metrics.
 
-Không gộp mọi kết quả `false`, `null`, empty result hoặc exception vào một nhãn `failure`. Với mỗi luồng, xác định rõ kết quả nào là hợp lệ theo nghiệp vụ, kết quả nào làm request không thể hoàn tất và kết quả nào cần đội vận hành can thiệp.
+Never lump every `false`, `null`, empty result, or exception under a single `failure` label. For each flow, clearly define which outcomes are valid business results, which prevent the request from completing, and which require operator intervention.
 
-## 3. Xác định SLI và SLO theo tác động
+## 3. Define Impact-Based SLIs and SLOs
 
-SLI (Service Level Indicator) là phép đo chất lượng dịch vụ; SLO (Service Level Objective) là mục tiêu cho phép đo đó trong một khoảng thời gian. Với Spring Data LDAP, nên có ít nhất các nhóm chỉ số sau:
+An SLI (Service Level Indicator) measures service quality; an SLO (Service Level Objective) sets the target for that indicator over a time window. For Spring Data LDAP, include at least these indicator groups:
 
-| SLI | Công thức khái niệm | Ý nghĩa |
+| SLI | Conceptual Formula | Meaning |
 |---|---|---|
-| Khả dụng đăng nhập do LDAP hỗ trợ | Số lần xác thực hợp lệ hoàn tất / tổng số lần xác thực đủ điều kiện | Người dùng có thể đăng nhập khi cung cấp thông tin hợp lệ |
-| Khả dụng truy cập dữ liệu | Số thao tác đọc/ghi đủ điều kiện hoàn tất / tổng thao tác đủ điều kiện | Chức năng phụ thuộc LDAP có thể phục vụ request |
-| Độ trễ đăng nhập | p95 hoặc p99 thời gian hoàn tất luồng xác thực | Phát hiện trải nghiệm chậm trước khi request timeout |
-| Độ trễ truy cập dữ liệu | p95 hoặc p99 theo nhóm thao tác | Phân biệt search chậm với login chậm |
-| Tỷ lệ lỗi kỹ thuật | Số outcome kỹ thuật lỗi / tổng thao tác đủ điều kiện | Đo mức độ gián đoạn do dependency |
-| Mức sử dụng tài nguyên | Context đang dùng, context chờ, thời gian chờ pool và timeout | Nhận biết nghẽn pool hoặc quá tải |
+| LDAP-backed login availability | Valid authentications completed / total eligible authentications | Users can log in when supplying valid credentials |
+| Data-access availability | Eligible read/write ops completed / total eligible ops | LDAP-dependent features can serve requests |
+| Login latency | p95 or p99 completion time of the auth flow | Detects slow experience before requests time out |
+| Data-access latency | p95 or p99 by operation group | Distinguishes slow searches from slow logins |
+| Technical error ratio | Technical error outcomes / total eligible operations | Measures disruption caused by the dependency |
+| Resource utilization | Active contexts, waiting threads, pool wait time, and timeouts | Detects pool contention or overload |
 
-Định nghĩa mẫu cho một SLI:
+Sample definition for an SLI:
 
 \[
 SLI_{availability}=\frac{good\ events}{eligible\ events}\times 100\%
 \]
 
-`eligible events` cần có quy tắc rõ ràng. Với đăng nhập, có thể loại `invalid_credentials`, `account_locked` và `policy_denied` khỏi mẫu số của SLI khả dụng LDAP, vì directory đã phản hồi và ứng dụng đã đưa ra quyết định xác thực. Với truy cập dữ liệu, `not_found` hoặc `directory_denied` có thể là kết quả nghiệp vụ hợp lệ; theo dõi chúng bằng chỉ số riêng. Nếu sản phẩm định nghĩa các trường hợp này là lỗi trải nghiệm, hãy tạo SLI nghiệp vụ riêng thay vì làm sai lệch SLI kỹ thuật.
+`eligible events` needs clear rules. For login, you can exclude `invalid_credentials`, `account_locked`, and `policy_denied` from the denominator of the LDAP availability SLI, because the directory responded and the application made an authentication decision. For data access, `not_found` or `directory_denied` can be valid business outcomes; track them with separate metrics. If the product treats these cases as experience failures, define a separate business SLI rather than distorting the technical SLI.
 
-SLO cần dựa trên mức dịch vụ đã cam kết và dữ liệu vận hành. Ví dụ, một đội có thể đặt mục tiêu 99,9% thao tác LDAP đủ điều kiện hoàn tất trong 30 ngày và mục tiêu p95 đăng nhập dưới một giây. Đây chỉ là ví dụ để minh họa cách viết mục tiêu; không sao chép ngưỡng này vào production nếu chưa đo baseline, thỏa thuận với chủ dịch vụ và xem xét thời gian directory bảo trì.
+SLOs must be grounded in committed service levels and operational data. For instance, a team might target 99.9% of eligible LDAP operations completing over 30 days and a p95 login latency under one second. These are illustrative examples only; never copy thresholds into production without measuring a baseline, agreeing with service owners, and accounting for directory maintenance windows.
 
-Hãy đặt SLO theo từng hành trình nếu mức độ quan trọng khác nhau. Lỗi bind làm toàn bộ người dùng không thể đăng nhập thường nghiêm trọng hơn một search danh bạ ít được dùng. Một thao tác ghi có thể có yêu cầu nhất quán và khôi phục khác với một thao tác đọc có thể retry.
+Set per-journey SLOs when criticality differs. A bind failure locking all users out of login is usually far more severe than a rarely used directory search. A write operation may carry different consistency and recovery requirements than a retryable read.
 
-## 4. Thu thập metric ở ranh giới nghiệp vụ
+## 4. Collect Metrics at the Business Boundary
 
-Spring Data LDAP cung cấp abstraction để thao tác với directory; việc có repository hoặc `LdapTemplate` không tự động tạo ra metric thể hiện tác động đến đăng nhập và truy cập dữ liệu của sản phẩm. Ứng dụng cần đo tại service hoặc adapter bao quanh thao tác LDAP.
+Spring Data LDAP provides abstractions for directory operations; having a repository or `LdapTemplate` does not automatically emit metrics reflecting impact on your product's logins and data access. The application must measure at the service or adapter wrapping LDAP calls.
 
-Micrometer `MeterRegistry` và `Timer` là lựa chọn phù hợp trong ứng dụng Spring Boot. `Timer` ghi cả thời gian và số lần thực hiện, vì vậy có thể dùng để tính latency và request rate. Ví dụ dưới đây minh họa một bộ đo dùng chung:
+Micrometer `MeterRegistry` and `Timer` fit naturally in Spring Boot applications. `Timer` records both duration and invocation count, so it provides both latency and request rate. The example below illustrates a shared recorder:
 
 ```java
 import java.util.function.Supplier;
@@ -153,9 +153,9 @@ public class LdapOperationMetrics {
 }
 ```
 
-`LdapFailureClassifier` là thành phần do ứng dụng định nghĩa. Nó chuyển exception của các lớp Spring LDAP/JNDI và lỗi pool sang một trong các giá trị cố định ở phần trước. Ví dụ, lỗi xác thực thông tin người dùng được ánh xạ thành `invalid_credentials`; lỗi bind của service account được ánh xạ thành `error` hoặc một nhóm riêng như `bind_service_error`; timeout được ánh xạ thành `timeout`. Giữ logic này tập trung để các service không tự phân loại theo những cách khác nhau.
+`LdapFailureClassifier` is an application-defined component. It maps exceptions from Spring LDAP/JNDI classes and pooling errors into one of the fixed values defined earlier. For example, user credential failures map to `invalid_credentials`; service-account bind failures map to `error` or a dedicated value like `bind_service_error`; timeouts map to `timeout`. Keep this logic centralized so services do not classify failures inconsistently.
 
-Gọi bộ đo ở đúng ranh giới của thao tác:
+Invoke the recorder at the exact operation boundary:
 
 ```java
 public Person loadPerson(String uid) {
@@ -167,39 +167,39 @@ public Person loadPerson(String uid) {
 }
 ```
 
-Trong ví dụ này, `PersonNotFoundException` đang được coi là lỗi của hàm `loadPerson`. Nếu mục tiêu quan sát là khả dụng kỹ thuật LDAP, hãy xử lý kết quả không tìm thấy ở tầng nghiệp vụ hoặc điều chỉnh bộ đo để phân loại `not_found` riêng. Không để cách viết ví dụ quyết định thay cho định nghĩa SLI của sản phẩm.
+In this example, `PersonNotFoundException` is treated as an error of `loadPerson`. If the goal is observing technical LDAP availability, handle missing entries at the business layer or adjust the recorder to classify `not_found` separately. Do not let example code dictate your product's SLI definition.
 
-Đối với đăng nhập, nên đo cả kết quả ở authentication provider hoặc service chịu trách nhiệm xác thực. Nếu thư viện trả về kết quả từ chối thay vì ném exception, bộ đo phải ghi nhận kết quả từ chối đó rõ ràng. Nếu không, một lần đăng nhập thất bại có thể bị đếm nhầm là `success` chỉ vì thao tác bind/search không ném exception.
+For login, measure outcomes at the authentication provider or service responsible for authentication. If a library returns a negative result instead of throwing an exception, the recorder must record that rejection explicitly. Otherwise, a failed login could be miscounted as `success` simply because bind/search did not throw.
 
-Ví dụ tên metric:
+Example metric names:
 
-| Metric Micrometer | Loại | Tags giới hạn | Dùng cho |
+| Micrometer Metric | Type | Bounded Tags | Used For |
 |---|---|---|---|
-| `app.auth.login.duration` | Timer | `operation`, `outcome` | Số lần và thời gian của luồng đăng nhập |
-| `app.ldap.data.duration` | Timer | `operation`, `outcome` | Số lần và thời gian của search/read/write |
-| `app.ldap.pool.wait` | Timer | `pool`, `outcome` | Thời gian chờ lấy context nếu pool hỗ trợ đo |
-| `app.ldap.pool.active` | Gauge | `pool` | Số context đang được mượn |
-| `app.ldap.pool.idle` | Gauge | `pool` | Số context đang rảnh |
+| `app.auth.login.duration` | Timer | `operation`, `outcome` | Count and duration of login flows |
+| `app.ldap.data.duration` | Timer | `operation`, `outcome` | Count and duration of search/read/write |
+| `app.ldap.pool.wait` | Timer | `pool`, `outcome` | Wait time to acquire context if pool supports measuring it |
+| `app.ldap.pool.active` | Gauge | `pool` | Number of borrowed contexts |
+| `app.ldap.pool.idle` | Gauge | `pool` | Number of idle contexts |
 
-Tên metric và tag phải ổn định qua các phiên bản triển khai. Với pool, chỉ thêm metric nếu thư viện pool đang dùng có API hoặc binder phù hợp; đừng tạo số liệu giả từ giá trị cấu hình. Nếu không thể đo pool trực tiếp, có thể bắt đầu bằng thời gian chờ context và số lần timeout ở adapter.
+Metric names and tags must stay stable across deployments. For pools, add metrics only if the pooling library provides an appropriate API or binder; never fabricate fake metrics from configuration values. If the pool cannot be measured directly, start with context wait durations and adapter timeouts.
 
-### 4.1. Giới hạn cardinality và bảo vệ dữ liệu
+### 4.1. Bound Cardinality and Protect Data
 
-Tag của metric được dùng để tạo chuỗi thời gian. Nếu gắn `username`, DN, địa chỉ email, group DN, raw LDAP filter, request ID hoặc thông báo exception vào tag, số chuỗi thời gian có thể tăng theo số người dùng và gây áp lực lớn lên hệ thống metrics. Những giá trị này còn có thể làm lộ dữ liệu định danh.
+Metric tags create time series. Putting `username`, DN, email address, group DN, raw LDAP filters, request IDs, or exception messages into tags can explode time-series counts with user count and put heavy pressure on the metrics system. Those values can also expose identifying data.
 
-Nên dùng các chiều có tập giá trị nhỏ:
+Use dimensions with small value sets:
 
 - `operation`: `bind`, `search`, `read`, `write`, `rename`.
-- `outcome`: tập kết quả đã chuẩn hóa.
-- `service`: tên service ổn định nếu nền tảng metrics chưa tự gắn.
+- `outcome`: normalized outcome set.
+- `service`: stable service name if not already attached by the metrics platform.
 - `environment`: `dev`, `staging`, `prod`.
-- `pool`: tên pool cấu hình, không phải connection ID.
+- `pool`: configured pool name, not connection ID.
 
-Không đưa DN, username, mật khẩu, filter đầy đủ, giá trị thuộc tính LDAP hoặc stack trace vào metric. Log và trace cũng phải áp dụng chính sách che dữ liệu tương ứng; việc chuyển dữ liệu nhạy cảm từ metric sang log không làm nó an toàn hơn.
+Never put DNs, usernames, passwords, full filters, LDAP attribute values, or stack traces into metrics. Logs and traces must apply matching data-scrubbing policies; moving sensitive data from metrics to logs does not make it safe.
 
-### 4.2. Bật histogram cho latency
+### 4.2. Enable Histograms for Latency
 
-Để truy vấn p95/p99 bằng Prometheus, cần bật histogram cho các `Timer` tương ứng. Ví dụ cấu hình Spring Boot bằng `application.properties`:
+To query p95/p99 in Prometheus, enable histograms on the corresponding `Timer` metrics. Example Spring Boot `application.properties`:
 
 ```properties
 management.metrics.distribution.percentiles-histogram.app.auth.login.duration=true
@@ -207,15 +207,15 @@ management.metrics.distribution.percentiles-histogram.app.ldap.data.duration=tru
 management.endpoints.web.exposure.include=health,prometheus
 ```
 
-Endpoint Prometheus chỉ nên được expose trên mạng quản trị hoặc qua cơ chế xác thực phù hợp. Không mở endpoint metrics cho Internet công cộng. Nếu nền tảng dùng exporter hoặc registry khác, cấu hình histogram theo cơ chế của registry đó.
+Expose the Prometheus endpoint only on an administrative network or behind proper authentication. Never open metrics endpoints to the public Internet. If your platform uses another exporter or registry, configure histograms per that registry's mechanism.
 
-## 5. Viết cảnh báo dựa trên tỷ lệ lỗi và latency
+## 5. Writing Alerts Based on Error Rate and Latency
 
-Với Prometheus registry, `Timer` có tên `app.auth.login.duration` thường được xuất thành các chuỗi thời gian như `app_auth_login_duration_seconds_count`, `app_auth_login_duration_seconds_sum` và `app_auth_login_duration_seconds_bucket` khi histogram được bật. Tên thực tế cần được xác nhận trên endpoint `/actuator/prometheus` của ứng dụng.
+With the Prometheus registry, a `Timer` named `app.auth.login.duration` is typically exported as time series such as `app_auth_login_duration_seconds_count`, `app_auth_login_duration_seconds_sum`, and `app_auth_login_duration_seconds_bucket` when histograms are enabled. Confirm exact names on the application's `/actuator/prometheus` endpoint.
 
-### 5.1. Cảnh báo lỗi đăng nhập do dependency
+### 5.1. Alerting on Dependency-Caused Login Failures
 
-Ví dụ rule sau phát cảnh báo khi tỷ lệ lỗi kỹ thuật trong luồng đăng nhập vượt ngưỡng liên tục và có đủ lưu lượng. Ngưỡng 2% và 20 sự kiện chỉ là số minh họa:
+The following example rule fires when the technical error ratio in login exceeds a threshold continuously with sufficient traffic. The 2% threshold and 20 events are illustrative numbers only:
 
 ```yaml
 groups:
@@ -240,17 +240,17 @@ groups:
         labels:
           severity: page
         annotations:
-          summary: "Đăng nhập đang bị ảnh hưởng bởi lỗi LDAP"
-          description: "Tỷ lệ lỗi kỹ thuật của luồng đăng nhập vượt ngưỡng trong 5 phút. Kiểm tra directory, bind, TLS và connection pool."
+          summary: "Login is impacted by LDAP errors"
+          description: "Login technical error ratio exceeded threshold for 5 minutes. Check directory, bind, TLS, and connection pool."
 ```
 
-Mẫu số và điều kiện lưu lượng ở đây cùng loại `invalid_credentials`, `account_locked`, `policy_denied` và `directory_denied` vì các kết quả từ chối theo ACL của người dùng không chứng minh dependency bị gián đoạn. Nếu ứng dụng dùng thêm outcome nghiệp vụ khác, hãy quyết định rõ có loại chúng khỏi mẫu số hay không. Lỗi quyền của service identity cần được phân loại thành lỗi cấu hình như `bind_service_error` để vẫn kích hoạt cảnh báo. Bộ lọc outcome phải khớp với từ điển thực tế của classifier.
+Both the denominator and the traffic floor exclude `invalid_credentials`, `account_locked`, `policy_denied`, and `directory_denied` because user-level rejections under ACLs do not prove dependency disruption. If the app uses additional business outcomes, explicitly decide whether to exclude them from the denominator. Service-identity permission failures must be classified as config errors like `bind_service_error` so they still trigger alerts. Outcome filters must match your classifier's actual dictionary.
 
-Điều kiện lưu lượng tối thiểu giảm cảnh báo do vài request lẻ. Với hệ thống ít người dùng, hãy chọn ngưỡng dựa trên lưu lượng bình thường hoặc dùng synthetic check để bổ sung bằng chứng. Không đặt mẫu số tối thiểu quá cao khiến sự cố vào thời điểm ít người dùng bị bỏ qua.
+A minimum traffic floor reduces alerts triggered by a handful of isolated requests. On low-traffic systems, choose thresholds based on normal volume or add synthetic checks for evidence. Never set the minimum floor so high that off-peak outages go unnoticed.
 
-### 5.2. Cảnh báo truy cập dữ liệu chậm
+### 5.2. Alerting on Slow Data Access
 
-Nếu thêm vào cùng nhóm `rules` ở ví dụ trước, rule sau cảnh báo khi p95 của các thao tác LDAP dữ liệu vượt 800 ms và có request đang diễn ra:
+Added to the same `rules` group as above, this rule alerts when p95 across LDAP data operations exceeds 800 ms while requests are occurring:
 
 ```yaml
       - alert: LdapDataAccessLatencyHigh
@@ -267,15 +267,15 @@ Nếu thêm vào cùng nhóm `rules` ở ví dụ trước, rule sau cảnh báo
         labels:
           severity: ticket
         annotations:
-          summary: "Truy cập dữ liệu LDAP đang chậm"
-          description: "p95 thao tác LDAP vượt 800 ms trong 10 phút. Phân tích theo operation và kiểm tra search, pool, mạng và tải directory."
+          summary: "LDAP data access is slow"
+          description: "LDAP operation p95 exceeded 800 ms for 10 minutes. Break down by operation and inspect search, pool, network, and directory load."
 ```
 
-Ngưỡng 800 ms và 0,2 request/giây cần được thay bằng mục tiêu latency và baseline của hệ thống. Nếu mỗi operation có đặc tính khác nhau, tạo histogram hoặc rule theo nhóm `operation` thay vì gộp search, bind và write vào cùng một ngưỡng.
+Replace 800 ms and 0.2 requests/second with your system's latency targets and baseline. When operations have distinct latency profiles, compute histograms or rules per `operation` instead of pooling search, bind, and write under one threshold.
 
-### 5.3. Theo dõi lỗi truy cập dữ liệu
+### 5.3. Tracking Data-Access Errors
 
-Tỷ lệ lỗi kỹ thuật của data access có thể tính tương tự:
+The technical error ratio for data access can be computed similarly:
 
 ```promql
 sum(rate(app_ldap_data_duration_seconds_count{
@@ -287,45 +287,45 @@ clamp_min(sum(rate(app_ldap_data_duration_seconds_count{
 }[5m])), 0.001)
 ```
 
-Đây là biểu thức để đưa lên dashboard hoặc dùng làm phần điều kiện của alert. Nếu `directory_denied` là kết quả hợp lệ theo ACL, theo dõi nó riêng. Nếu số lần bị từ chối tăng đột ngột, có thể tạo cảnh báo điều tra cấu hình quyền, nhưng không nhất thiết page như một outage.
+Use this expression on dashboards or as part of an alert condition. If `directory_denied` is a valid ACL outcome, monitor it separately. A sudden spike in denials warrants an alert to investigate permission changes, though not necessarily paging like an outage.
 
-### 5.4. Cảnh báo theo SLO và error budget
+### 5.4. SLO and Error-Budget Alerting
 
-Khi đã có SLO, có thể dùng burn rate để phát hiện tốc độ tiêu thụ error budget. Nếu SLO khả dụng là 99,9%, error budget của chu kỳ tương ứng là 0,1%. Burn rate bằng tỷ lệ lỗi quan sát được chia cho tỷ lệ lỗi cho phép. Ví dụ, tỷ lệ lỗi 5% tương đương burn rate 50 lần so với ngân sách của SLO đó.
+Once SLOs exist, burn-rate alerts detect how fast the error budget is being consumed. With a 99.9% availability SLO, the period's error budget is 0.1%. Burn rate equals the observed error rate divided by the allowed error rate—for example, a 5% error rate represents a 50x burn rate against that SLO budget.
 
-Một thiết kế thực tế thường kết hợp cửa sổ ngắn và dài: cửa sổ ngắn phát hiện sự cố nghiêm trọng đang diễn ra; cửa sổ dài xác nhận lỗi kéo dài và tránh page do một đợt tăng đột biến ngắn. Hãy nhóm alert theo service, environment và hành trình để nhiều instance cùng gặp một lỗi không tạo hàng loạt trang cảnh báo giống nhau.
+A practical design pairs short and long windows: a short window catches active severe incidents; a long window confirms sustained errors and avoids paging on brief spikes. Group alerts by service, environment, and journey so multiple instances hitting the same failure do not fire duplicate pages.
 
-Không cần page cho mọi metric vượt ngưỡng. Có thể chia mức độ:
+Not every threshold breach warrants a page. Tier responses clearly:
 
-- **Page:** đăng nhập diện rộng thất bại, luồng truy cập cốt lõi không hoạt động, hoặc error budget bị tiêu thụ nhanh.
-- **Ticket:** latency tăng kéo dài, pool thường xuyên gần ngưỡng, hoặc lỗi một nhóm chức năng ít quan trọng.
-- **Dashboard:** thay đổi nhẹ trong số lần `invalid_credentials`, `not_found` hoặc một biến động chưa đủ bằng chứng tác động.
+- **Page:** widespread login failure, core data-access paths down, or rapid error-budget burn.
+- **Ticket:** sustained elevated latency, pool frequently near capacity, or failures in lower-priority features.
+- **Dashboard:** mild shifts in `invalid_credentials`, `not_found`, or fluctuations without confirmed impact.
 
-## 6. Kết hợp health check và synthetic check
+## 6. Combining Health Checks and Synthetic Checks
 
-Health check trả lời câu hỏi về trạng thái thành phần; SLI nghiệp vụ trả lời câu hỏi người dùng có hoàn thành công việc hay không. Hai tín hiệu bổ sung cho nhau.
+Health checks answer whether components are healthy; business SLIs answer whether users can complete their tasks. The two signals complement each other.
 
-Spring Boot Actuator có endpoint health và các nhóm trạng thái liveness/readiness. Có thể bật probe trong cấu hình:
+Spring Boot Actuator provides the health endpoint and liveness/readiness groups. Enable probes in configuration:
 
 ```properties
 management.endpoint.health.probes.enabled=true
 management.endpoints.web.exposure.include=health,prometheus
 ```
 
-Một số nguyên tắc quan trọng:
+Key principles:
 
-- Liveness nên phản ánh tiến trình ứng dụng có còn hoạt động hay không. Không gắn liveness trực tiếp với LDAP, vì một sự cố directory có thể làm mọi pod bị khởi động lại liên tục mà không sửa được nguyên nhân.
-- Readiness có thể xét khả năng phục vụ request phụ thuộc LDAP, nhưng cần quyết định theo kiến trúc. Nếu mọi pod đồng loạt bị đánh dấu unready khi LDAP chập chờn, hệ thống có thể mất toàn bộ endpoint phục vụ. Đặt timeout ngắn, giới hạn tần suất probe và đánh giá hành vi khi directory mất kết nối.
-- Một health indicator riêng cho LDAP giúp dashboard thấy trạng thái dependency. Nó không thay thế phép đo login và data access thực tế.
-- Probe không nên thực hiện search sâu, quét cây directory hoặc bind bằng tài khoản người dùng thật. Dùng một thao tác nhẹ, có timeout rõ ràng và identity kiểm tra có quyền tối thiểu.
+- Liveness should reflect whether the application process is still alive. Never tie liveness directly to LDAP, because a directory outage can cause all pods to restart repeatedly without fixing the root cause.
+- Readiness can consider ability to serve LDAP-dependent requests, decided per architecture. If all pods turn unready simultaneously when LDAP blips, the system may lose all serving endpoints. Use short timeouts, bound probe frequency, and evaluate behavior during directory disconnects.
+- A dedicated LDAP health indicator gives dashboards visibility into dependency status. It does not replace real login and data-access measurements.
+- Probes must never run deep searches, scan the directory tree, or bind using real user accounts. Use a lightweight operation, explicit timeouts, and a least-privilege check identity.
 
-Synthetic check mô phỏng một hành trình nhỏ bằng tài khoản kiểm thử chuyên dụng. Ví dụ, định kỳ xác thực tài khoản canary rồi đọc một entry kiểm thử đã chuẩn bị. Kết quả canary có thể phát hiện lỗi khi không có traffic người dùng. Tài khoản canary cần được quản lý vòng đời, mật khẩu và quyền như một credential vận hành; không dùng tài khoản của nhân viên.
+Synthetic checks simulate a small journey using a dedicated test account—for example, periodically authenticating a canary account and reading a prepared test entry. Canary results detect failures when user traffic is low. Manage the canary account's lifecycle, password, and permissions like an operational credential; never use an employee account.
 
-Nếu synthetic check ghi hoặc sửa dữ liệu, thiết kế dữ liệu kiểm thử có thể khôi phục an toàn và đảm bảo thao tác lặp lại không làm thay đổi dữ liệu nghiệp vụ. Ưu tiên một hành trình đọc hoặc xác thực ít tác động.
+If a synthetic check writes or modifies data, design test data for safe rollback and ensure repeated runs never alter business data. Prefer low-impact read or authentication journeys.
 
-## 7. Dùng log và trace để tìm nguyên nhân
+## 7. Using Logs and Traces to Find Root Causes
 
-Metric báo hiệu có vấn đề; log và trace giúp xác định request nào đi qua tầng nào và bị chậm ở đâu. Nên tạo log có cấu trúc với các trường như:
+Metrics signal a problem; logs and traces show which requests traversed which layers and where latency occurred. Emit structured logs with fields such as:
 
 ```json
 {
@@ -338,108 +338,107 @@ Metric báo hiệu có vấn đề; log và trace giúp xác định request nà
 }
 ```
 
-Đây là ví dụ cấu trúc, không phải giá trị cần cố định. Log có thể chứa trace ID để tìm trace tương ứng. Trace nên có span cho authentication, lấy context từ pool, bind và search/read quan trọng nếu hệ thống có thể instrument các đoạn đó.
+This is a structural example, not fixed literal values. Logs can carry the trace ID to jump to the corresponding trace. Traces should include spans for authentication, borrowing from the pool, bind, and key search/read calls where instrumentable.
 
-Không ghi password, bind credential, raw filter chứa giá trị đầu vào, DN đầy đủ, email, số điện thoại hoặc thuộc tính cá nhân vào log/span. Khi cần liên kết sự kiện với một đối tượng, dùng mã tương quan đã được phê duyệt và có kiểm soát truy cập; không đưa mã định danh có cardinality cao vào tag metric.
+Never write passwords, bind credentials, raw filters containing input values, full DNs, emails, phone numbers, or personal attributes into logs/spans. When correlating events to an entity, use an approved, access-controlled correlation identifier; never place high-cardinality identifiers into metric tags.
 
-Khi log lỗi, lưu mã lỗi đã chuẩn hóa và loại exception ở mức cần thiết. Thông báo exception từ LDAP có thể chứa DN, filter hoặc dữ liệu đầu vào. Trước khi log message hoặc stack trace, kiểm tra cách thư viện tạo nội dung và chính sách che dữ liệu của ứng dụng.
+When logging errors, store normalized error codes and exception classes at the necessary detail level. LDAP exception messages can contain DNs, filters, or user input. Before logging messages or stack traces, verify how the library formats them and enforce your application's data-scrubbing policy.
 
-## 8. Dashboard cho người vận hành
+## 8. Operator Dashboards
 
-Một dashboard hữu ích nên dẫn từ tác động đến nguyên nhân. Có thể chia thành các hàng sau:
+A useful dashboard guides operators from impact to cause. Organize it into rows:
 
-| Hàng dashboard | Panel đề xuất | Câu hỏi cần trả lời |
+| Dashboard Row | Suggested Panels | Question Answered |
 |---|---|---|
-| Tác động | Tỷ lệ login đủ điều kiện thành công, tỷ lệ data access thành công | Người dùng đang bị ảnh hưởng ở hành trình nào? |
-| Lưu lượng | Số login và số operation theo phút | Lỗi xuất hiện khi lưu lượng tăng hay cả lúc tải thấp? |
-| Latency | p50/p95/p99 login, search, read, write | Hành trình nào chậm và chậm từ khi nào? |
-| Outcome | Success, timeout, unavailable, invalid credentials, denied | Lỗi kỹ thuật hay kết quả nghiệp vụ đang tăng? |
-| Pool | Active, idle, pending/wait, timeout và thời gian mượn context | Ứng dụng đang thiếu context hay directory phản hồi chậm? |
-| Dependency | Health check, canary, kết nối/TLS và lỗi server | Directory, mạng hay cấu hình kết nối có dấu hiệu bất thường? |
+| Impact | Eligible login success rate, data-access success rate | Which user journey is impacted? |
+| Traffic | Logins and operations per minute | Do errors happen during load spikes or even at low load? |
+| Latency | p50/p95/p99 for login, search, read, write | Which journey is slow and when did it start? |
+| Outcomes | Success, timeout, unavailable, invalid credentials, denied | Are technical errors or business outcomes rising? |
+| Pool | Active, idle, pending/wait, timeouts, and context borrow time | Is the app starved for contexts or is the directory responding slowly? |
+| Dependency | Health checks, canaries, connect/TLS, and server errors | Are directory, network, or connection settings showing anomalies? |
 
-Đặt bộ lọc theo environment, service và operation. Các panel phải dùng cùng định nghĩa outcome và cùng khoảng thời gian để người trực không phải so sánh các số liệu có mẫu số khác nhau.
+Add filters for environment, service, and operation. Panels must use consistent outcome definitions and time windows so on-call engineers do not compare ratios with mismatched denominators.
 
-Đừng chỉ hiển thị số lượng exception. Một hệ thống có thể có nhiều `invalid_credentials` vào đầu ngày nhưng vẫn khỏe; ngược lại, một tỷ lệ timeout nhỏ ở luồng đăng nhập có lưu lượng lớn có thể ảnh hưởng hàng trăm người dùng. Hãy hiển thị đồng thời tỷ lệ, số tuyệt đối, latency và lưu lượng.
+Never display only raw exception counts. A system may see many `invalid_credentials` early in the workday while remaining healthy; conversely, a small timeout ratio on a high-volume login path can impact hundreds of users. Show ratios, absolute counts, latency, and traffic side by side.
 
-## 9. Quy trình xử lý khi cảnh báo kích hoạt
+## 9. Incident Response Workflow When an Alert Fires
 
-Khi nhận cảnh báo đăng nhập hoặc data access, người trực có thể đi theo trình tự sau:
+When a login or data-access alert fires, responders can follow this sequence:
 
-1. **Xác nhận tác động.** Kiểm tra SLI, số request bị ảnh hưởng, thời điểm bắt đầu và phạm vi instance/region. Đối chiếu synthetic check nếu traffic người dùng thấp.
-2. **Phân loại outcome.** Xem timeout, unavailable, TLS, pool exhaustion, bind service account hay lỗi nghiệp vụ đang tăng. Kiểm tra xem `invalid_credentials` hoặc `policy_denied` có bị gộp nhầm vào lỗi kỹ thuật không.
-3. **Xác định tầng chậm.** Dùng trace để so sánh thời gian ở API, authentication provider, chờ pool, bind và LDAP search. Nếu chỉ có tổng thời gian, bổ sung span hoặc timer ở tầng đang thiếu.
-4. **Kiểm tra pool và kết nối.** Xem active/idle/pending, thời gian chờ context, timeout, lỗi đóng kết nối và xu hướng tạo kết nối mới. Đối chiếu cấu hình pool với concurrency thực tế.
-5. **Kiểm tra TLS và danh tính bind.** Xem thời điểm rotate chứng thư/secret, truststore, hostname verification, quyền của service account và thay đổi cấu hình gần đây. Không in secret ra log để chẩn đoán.
-6. **Kiểm tra directory và mạng.** Đối chiếu latency/error của LDAP server, DNS, firewall, load balancer, referral và topology. Kiểm tra server-side limit hoặc thay đổi schema/ACL nếu lỗi chỉ xảy ra với một nhóm operation.
-7. **Giảm tác động và xác minh.** Thực hiện biện pháp đã được runbook phê duyệt, theo dõi lại SLI và canary, sau đó ghi nhận nguyên nhân gốc và hành động ngăn tái diễn.
+1. **Confirm impact.** Check SLIs, affected request count, start time, and impacted instances/regions. Cross-check synthetic checks if user traffic is low.
+2. **Classify outcomes.** Determine whether timeouts, `unavailable`, TLS, pool exhaustion, service-account bind failures, or business outcomes are rising. Verify `invalid_credentials` or `policy_denied` were not misclassified as technical errors.
+3. **Locate the slow layer.** Use traces to compare time spent in the API, authentication provider, pool wait, bind, and LDAP search. If only total time exists, add spans or timers at missing boundaries.
+4. **Inspect pool and connections.** Check active/idle/pending counts, context wait duration, timeouts, close errors, and new-connection rates. Compare pool sizing against real concurrency.
+5. **Check TLS and bind identity.** Review certificate/secret rotation times, truststores, hostname verification, service-account permissions, and recent config changes. Never print secrets to logs to debug.
+6. **Check directory and network.** Correlate LDAP server latency/errors, DNS, firewalls, load balancers, referrals, and topology. Check server-side limits or schema/ACL changes if errors hit only one operation group.
+7. **Mitigate and verify.** Apply runbook-approved mitigations, confirm SLIs and canaries recover, then document root cause and preventive follow-ups.
 
-Không retry mọi lỗi LDAP theo cùng một cách. Retry một thao tác đọc có thể an toàn trong một số trường hợp; retry bind hoặc ghi có thể gây tải thêm, kéo dài thời gian request hoặc tạo kết quả không rõ ràng nếu lần ghi trước đã được server áp dụng. Chính sách retry phải dựa trên loại operation, tính idempotent, timeout tổng và khả năng phục hồi.
+Do not retry all LDAP errors identically. Retrying a read operation may be safe in some cases; retrying a bind or write can amplify load, extend request latency, or create ambiguous state if the prior write already succeeded on the server. Base retry policies on operation type, idempotency, total timeout budget, and recoverability.
 
-## 10. Những lỗi thiết kế cảnh báo thường gặp
+## 10. Common Alert Design Mistakes
 
-| Thiết kế chưa tốt | Hệ quả | Cách cải thiện |
+| Poor Design | Consequence | Improvement |
 |---|---|---|
-| Page cho mọi lần đăng nhập sai | Cảnh báo nhiễu khi người dùng gõ sai hoặc có password spray | Tách `invalid_credentials` khỏi lỗi dependency; tạo phát hiện bảo mật riêng nếu cần |
-| Chỉ kiểm tra TCP port LDAP | Port mở nhưng bind, TLS hoặc search vẫn lỗi | Dùng health indicator nhẹ và synthetic journey |
-| Chỉ đo tổng thời gian API | Không biết chậm ở ứng dụng, pool hay directory | Thêm timer/span ở các ranh giới cần chẩn đoán |
-| Đặt username hoặc DN làm tag | Cardinality tăng mạnh và rò rỉ dữ liệu | Dùng operation/outcome có tập giá trị cố định |
-| Alert trên một spike đơn lẻ | Page do nhiễu hoặc vài request hiếm | Kết hợp `for`, volume floor và cửa sổ ngắn/dài |
-| Health check LDAP nằm trong liveness | Pod restart hàng loạt khi dependency lỗi | Tách liveness, readiness và dependency health |
-| Dùng một ngưỡng latency cho mọi operation | Search, bind và write có phân bố khác nhau | Đặt mục tiêu theo hành trình hoặc operation |
-| Alert không có runbook | Người trực mất thời gian tìm dashboard và owner | Gắn dashboard, bước kiểm tra và nhóm chịu trách nhiệm vào annotation |
+| Paging on every failed login | Noisy alerts from user typos or password spraying | Separate `invalid_credentials` from dependency errors; build separate security detections if needed |
+| Checking only the LDAP TCP port | Port opens while bind, TLS, or search still fails | Use a lightweight health indicator and synthetic journeys |
+| Measuring only total API duration | Cannot tell whether delay is in app, pool, or directory | Add timers/spans at diagnostic boundaries |
+| Using username or DN as a tag | Exploding cardinality and data leaks | Use bounded `operation`/`outcome` values |
+| Alerting on a single spike | Paging on noise or rare requests | Combine `for`, volume floor, and short/long windows |
+| Putting LDAP health inside liveness | Mass pod restarts during a dependency outage | Separate liveness, readiness, and dependency health |
+| Using one latency threshold for all operations | Search, bind, and write have different distributions | Set targets per journey or operation |
+| Alerts without runbooks | Responders waste time hunting dashboards and owners | Attach dashboards, triage steps, and owning team in annotations |
 
-## 11. Bài tập thực hành
+## 11. Practice Exercise
 
-Một ứng dụng Spring Data LDAP có các số liệu trong 5 phút:
+A Spring Data LDAP application records the following counts over 5 minutes:
 
-| Outcome đăng nhập | Số lần |
+| Login Outcome | Count |
 |---|---:|
-| `success` | 4.700 |
+| `success` | 4,700 |
 | `invalid_credentials` | 250 |
 | `timeout` | 35 |
 | `unavailable` | 15 |
 
-Và 10.000 thao tác đọc dữ liệu, trong đó 9.850 thành công, 100 `not_found`, 30 `directory_denied` và 20 `timeout`.
+And 10,000 data-read operations: 9,850 succeeded, 100 `not_found`, 30 `directory_denied`, and 20 `timeout`.
 
-Hãy thực hiện các yêu cầu:
+Complete these tasks:
 
-1. Tính tỷ lệ lỗi kỹ thuật đăng nhập nếu loại `invalid_credentials` khỏi mẫu số. Nêu rõ mẫu số bạn sử dụng.
-2. Xác định những outcome của data access cần được đưa vào SLI khả dụng kỹ thuật và những outcome cần theo dõi riêng.
-3. Viết một alert cho tỷ lệ timeout của search vượt ngưỡng trong 10 phút, có điều kiện lưu lượng tối thiểu.
-4. Đề xuất hai metric pool giúp phân biệt directory chậm với ứng dụng không lấy được context.
-5. Giải thích vì sao không dùng username, DN hoặc raw filter làm label.
+1. Calculate the login technical error ratio if `invalid_credentials` is excluded from the denominator. State your denominator clearly.
+2. Identify which data-access outcomes belong in the technical availability SLI and which should be tracked separately.
+3. Write an alert for search timeout ratio exceeding a threshold over 10 minutes, including a minimum traffic condition.
+4. Propose two pool metrics that help distinguish a slow directory from an application unable to acquire contexts.
+5. Explain why username, DN, or raw filters must not be used as labels.
 
-### Gợi ý đáp án
+### Suggested Answers
 
-Với đăng nhập, mẫu số đủ điều kiện là `4.700 + 35 + 15 = 4.750`; số lỗi kỹ thuật là `50`, do đó tỷ lệ lỗi là khoảng `1,05%`. `invalid_credentials` được theo dõi riêng vì nó không cho thấy directory mất khả dụng.
+For login, the eligible denominator is `4,700 + 35 + 15 = 4,750`; technical errors total `50`, giving an error ratio of roughly `1.05%`. `invalid_credentials` is tracked separately because it does not indicate directory unavailability.
 
-Với data access, `timeout` là lỗi kỹ thuật. `not_found` thường là kết quả nghiệp vụ hợp lệ; `directory_denied` cần được phân tích theo chính sách ACL và có thể có metric riêng. Nếu SLI của sản phẩm coi việc bị từ chối quyền là tác động dịch vụ, hãy định nghĩa một SLI nghiệp vụ khác.
+For data access, `timeout` is a technical error. `not_found` is normally a valid business outcome; `directory_denied` should be evaluated against ACL policy and can have its own metric. If the product's SLI treats permission denials as service impact, define a separate business SLI.
 
-Một alert search cần lọc `operation="search"`, tính tỷ lệ outcome `timeout` trên tổng search đủ điều kiện, đặt `for: 10m` và thêm điều kiện số search trong cửa sổ. Ngưỡng và volume floor phải dựa trên SLO, baseline và mức lưu lượng thấp nhất cần bảo vệ.
+A search alert should filter `operation="search"`, compute the ratio of `timeout` outcomes over eligible searches, set `for: 10m`, and require a minimum search count in the window. Both threshold and volume floor should reflect SLOs, baselines, and minimum traffic needing protection.
 
-Hai metric pool hữu ích là số context đang được mượn (`active`) và thời gian chờ lấy context (`wait`); có thể bổ sung số context rảnh (`idle`), số waiter hoặc timeout. Nếu thời gian chờ pool tăng trong khi latency LDAP server ổn định, điểm nghẽn có thể nằm ở pool hoặc vòng đời context. Nếu pool không chờ nhưng thời gian search tăng, cần kiểm tra directory, mạng và bộ lọc truy vấn.
+Two helpful pool metrics are borrowed contexts (`active`) and context acquire wait time (`wait`); you can also add idle contexts (`idle`), waiter count, or borrow timeouts. If pool wait time rises while LDAP server latency stays flat, the bottleneck likely sits in the pool or context lifecycle. If the pool has zero wait while search duration climbs, inspect the directory, network, and query filters.
 
-Username, DN và raw filter có số lượng giá trị lớn, thay đổi liên tục và có thể chứa dữ liệu nhạy cảm. Chúng làm tăng cardinality và gây rủi ro lộ thông tin. Dùng `operation`, `outcome`, `service` và `environment` để phân tích metric.
+Usernames, DNs, and raw filters have large, constantly changing value sets and can contain sensitive data. They inflate cardinality and create data-exposure risks. Use `operation`, `outcome`, `service`, and `environment` to slice metrics.
 
-## 12. Checklist trước khi đưa cảnh báo vào production
+## 12. Pre-Production Alerting Checklist
 
-- [ ] Đã xác định các hành trình đăng nhập và truy cập dữ liệu quan trọng.
-- [ ] Đã thống nhất từ điển outcome giữa authentication service, Spring LDAP và dashboard.
-- [ ] Đã tách lỗi thông tin xác thực/chính sách khỏi lỗi kỹ thuật dependency.
-- [ ] Đã định nghĩa SLI, mẫu số, cửa sổ đo và SLO với chủ dịch vụ.
-- [ ] Metric có tag giới hạn; không chứa username, DN, mật khẩu hoặc raw filter.
-- [ ] Histogram được bật cho timer cần tính p95/p99 và endpoint metrics được bảo vệ.
-- [ ] Alert có ngưỡng dựa trên baseline, thời gian duy trì và điều kiện lưu lượng phù hợp.
-- [ ] Liveness không phụ thuộc trực tiếp vào LDAP; readiness và dependency health có chính sách rõ ràng.
-- [ ] Có synthetic check an toàn cho thời điểm ít hoặc không có traffic.
-- [ ] Dashboard hiển thị tác động, lưu lượng, latency, outcome và tình trạng pool.
-- [ ] Mỗi alert quan trọng có owner, runbook và hướng dẫn xác minh phục hồi.
-- [ ] Đã thử nghiệm alert bằng cách mô phỏng timeout, lỗi bind, TLS và pool exhaustion trong môi trường kiểm thử.
+- [ ] Critical login and data-access journeys are identified.
+- [ ] Outcome dictionary is aligned across authentication service, Spring LDAP, and dashboards.
+- [ ] Credential/policy rejections are separated from technical dependency failures.
+- [ ] SLIs, denominators, measurement windows, and SLOs are agreed with service owners.
+- [ ] Metrics use bounded tags without usernames, DNs, passwords, or raw filters.
+- [ ] Histograms are enabled for timers needing p95/p99, and metrics endpoints are secured.
+- [ ] Alerts use baseline-backed thresholds, `for` durations, and appropriate traffic floors.
+- [ ] Liveness does not depend directly on LDAP; readiness and dependency health follow clear policies.
+- [ ] Safe synthetic checks cover low-traffic or zero-traffic periods.
+- [ ] Dashboards show impact, traffic, latency, outcomes, and pool status.
+- [ ] Every critical alert links to an owner, runbook, and recovery verification steps.
+- [ ] Alerts have been tested in a test environment by simulating timeouts, bind failures, TLS errors, and pool exhaustion.
 
-## Tài liệu nên tra cứu
+## Further Reading
 
-- Spring Boot Actuator: Health, liveness/readiness probes, metrics và Prometheus endpoint.
-- Micrometer: `MeterRegistry`, `Timer`, histogram và naming convention của registry.
-- Spring LDAP: `LdapTemplate`, `ContextSource` và cấu hình connection pooling.
-- Prometheus: histogram quantile, alerting rules, `rate`, `increase` và error budget/burn rate.
-
+- Spring Boot Actuator: Health, liveness/readiness probes, metrics, and Prometheus endpoint.
+- Micrometer: `MeterRegistry`, `Timer`, histograms, and registry naming conventions.
+- Spring LDAP: `LdapTemplate`, `ContextSource`, and connection pooling configuration.
+- Prometheus: histogram quantiles, alerting rules, `rate`, `increase`, and error budgets/burn rates.

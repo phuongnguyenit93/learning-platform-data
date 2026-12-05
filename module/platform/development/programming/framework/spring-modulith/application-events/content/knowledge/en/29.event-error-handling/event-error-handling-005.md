@@ -1,12 +1,12 @@
-# Lỗi phụ thuộc ngoài
+# External Dependency Errors
 
-Application event thường kích hoạt công việc cần gọi tới một hệ thống nằm ngoài module hoặc ngoài ứng dụng: dịch vụ tồn kho, cổng thanh toán, hệ thống vận chuyển, API đối tác hay một dịch vụ nội bộ khác. Những hệ thống này có thể chậm, tạm ngừng, giới hạn lưu lượng hoặc trả về lỗi dữ liệu. Khi listener xử lý event gặp lỗi từ dependency ngoài, ứng dụng cần quyết định có thử lại, trì hoãn, chuyển sang quy trình phục hồi hay yêu cầu can thiệp vận hành.
+Application events frequently trigger work that must call a system outside the module or outside the application: an inventory service, payment gateway, shipping system, partner API, or another internal service. These systems can be slow, temporarily down, rate-limited, or return data errors. When a listener processing an event encounters an error from an external dependency, the application must decide whether to retry, defer, move to a recovery workflow, or require operational intervention.
 
-Trong Spring Modulith, lỗi ở listener xảy ra sau khi transaction nghiệp vụ phát event đã commit. Vì vậy, lỗi gọi dịch vụ ngoài thường không thể rollback thay đổi ban đầu. Muốn giao sự kiện đáng tin cậy, cần kết hợp phân loại lỗi, timeout, retry có giới hạn, idempotency, khả năng cô lập dependency và theo dõi publication chưa hoàn tất.
+In Spring Modulith, listener errors occur after the business transaction that published the event has committed. Therefore, failures when calling external services usually cannot roll back the initial change. Reliable event delivery requires combining error classification, timeouts, bounded retries, idempotency, dependency isolation, and tracking of incomplete publications.
 
-## 1. Lỗi phụ thuộc ngoài là gì?
+## 1. What Is an External Dependency Error?
 
-Lỗi phụ thuộc ngoài là lỗi phát sinh khi listener gọi một thành phần mà nó không kiểm soát trực tiếp. Ví dụ, Orders đã xác nhận đơn hàng và phát `OrderConfirmed`; listener Fulfillment gọi API của hãng vận chuyển để tạo yêu cầu giao hàng. API có thể timeout, trả HTTP 503 hoặc từ chối dữ liệu.
+An external dependency error is an error that occurs when a listener calls a component it does not directly control. For example, Orders confirms an order and emits `OrderConfirmed`; the Fulfillment listener calls a carrier API to create a shipment request. The API may time out, return HTTP 503, or reject the data.
 
 ~~~mermaid
 sequenceDiagram
@@ -15,51 +15,51 @@ sequenceDiagram
     participant R as Event Publication Registry
     participant L as Event listener
     participant X as External service
-    O->>DB: Commit đơn hàng
-    O->>R: Đăng ký publication
-    R->>L: Giao OrderConfirmed
-    L->>X: Gọi API tạo yêu cầu giao
+    O->>DB: Commit order
+    O->>R: Register publication
+    R->>L: Deliver OrderConfirmed
+    L->>X: Call API to create shipment request
     X-->>L: Timeout / 503
-    L-->>R: Báo lỗi xử lý
-    Note over R,L: Publication chưa hoàn tất
+    L-->>R: Report processing error
+    Note over R,L: Publication incomplete
 ~~~
 
-Dependency ngoài có thể lỗi dù code listener không thay đổi. Do đó, handler phải được thiết kế cho tình huống dependency chậm hoặc không sẵn sàng, thay vì giả định mọi lời gọi mạng đều thành công.
+External dependencies can fail even when listener code has not changed. Therefore, handlers must be designed for slow or unavailable dependencies rather than assuming every network call succeeds.
 
-## 2. Phân loại lỗi trước khi retry
+## 2. Classify Errors Before Retrying
 
-Không nên retry mọi exception giống nhau. Trước tiên hãy xác định lỗi có khả năng tự phục hồi hay không:
+Do not treat every exception the same way for retries. First determine whether the error can self-recover:
 
-| Nhóm lỗi | Ví dụ | Hướng xử lý thường dùng |
+| Error Category | Examples | Common Handling Approach |
 | --- | --- | --- |
-| Lỗi mạng tạm thời | Connection reset, DNS tạm thời không phân giải được, connect timeout | Retry có backoff và giới hạn số lần |
-| Dependency quá tải | HTTP 429, 503, 502 hoặc 504 | Giảm tốc độ, tôn trọng `Retry-After`, retry có giới hạn |
-| Lỗi dữ liệu/hợp đồng | HTTP 400, payload thiếu trường bắt buộc, schema không tương thích | Không retry nguyên trạng; sửa dữ liệu hoặc hợp đồng |
-| Lỗi xác thực/phân quyền | HTTP 401 hoặc 403, credential hết hạn, ACL sai | Cảnh báo và sửa cấu hình; retry sau khi nguyên nhân được khắc phục |
-| Từ chối nghiệp vụ | Không đủ tồn kho, đơn hàng không hợp lệ, trạng thái không cho phép | Áp dụng quy tắc nghiệp vụ hoặc chuyển quy trình xử lý; không retry vô hạn |
-| Kết quả không xác định | Request timeout sau khi server có thể đã thực hiện side effect | Tra cứu trạng thái hoặc gửi lại bằng idempotency key ổn định |
+| Transient network error | Connection reset, temporary DNS resolution failure, connect timeout | Retry with backoff and attempt limit |
+| Overloaded dependency | HTTP 429, 503, 502, or 504 | Slow down, respect `Retry-After`, bounded retry |
+| Data/contract error | HTTP 400, payload missing required field, incompatible schema | Do not retry as-is; fix data or contract |
+| Authentication/authorization error | HTTP 401 or 403, expired credentials, wrong ACL | Alert and fix configuration; retry after root cause is resolved |
+| Business rejection | Insufficient inventory, invalid order, disallowed state | Apply business rules or route workflow; do not retry infinitely |
+| Unknown outcome | Request timeout after server may have executed side effect | Look up state or resend with a stable idempotency key |
 
-Điểm khó là timeout không luôn có nghĩa thao tác thất bại. Server có thể đã tạo yêu cầu giao hàng nhưng phản hồi bị mất trên đường về. Nếu client gửi lại một request tạo mới mà không có idempotency, hệ thống có thể tạo hai yêu cầu giao hàng.
+The tricky part is that a timeout does not always mean the operation failed. The server may have created the shipment request, with the response lost on the way back. If the client resends a create request without idempotency, the system may create two shipment requests.
 
-## 3. Đặt timeout cho mọi lời gọi mạng
+## 3. Set Timeouts on Every Network Call
 
-Timeout giới hạn thời gian listener chờ dependency. Nếu không đặt timeout, một request có thể giữ thread, connection và tài nguyên giao dịch quá lâu khi hệ thống đích bị treo.
+Timeouts bound how long a listener waits for a dependency. Without timeouts, a single request can hold threads, connections, and transaction resources far too long when the target system hangs.
 
-Nên xác định riêng:
+Define separately:
 
-- **Connect timeout:** thời gian tối đa để thiết lập kết nối.
-- **Response/read timeout:** thời gian tối đa chờ dữ liệu phản hồi.
-- **Call/deadline timeout:** giới hạn tổng thời gian cho toàn bộ lời gọi, gồm cả các lần retry nếu có.
+- **Connect timeout:** maximum time to establish a connection.
+- **Response/read timeout:** maximum time to wait for response data.
+- **Call/deadline timeout:** total time limit for the entire call, including any retries.
 
-Timeout phải phù hợp với SLA của dependency và ngân sách thời gian của listener. Nếu mỗi lần gọi chờ 30 giây, retry 5 lần, một event có thể chiếm worker trong nhiều phút. Hãy tính tổng thời gian tối đa, bao gồm backoff, và bảo đảm nó phù hợp với thread pool, thời gian xử lý và chính sách phục hồi.
+Timeouts must fit the dependency's SLA and the listener's time budget. If each call waits 30 seconds and retries 5 times, a single event can tie up a worker for several minutes. Calculate the maximum total duration, including backoff, and ensure it fits the thread pool, processing time, and recovery policy.
 
-Ví dụ, với HTTP client, cấu hình timeout nên được tập trung ở bean dùng chung thay vì để từng listener tự đặt một giá trị khác nhau. Giá trị cụ thể phụ thuộc client như `RestClient`, `WebClient` hoặc HTTP client đang được ứng dụng sử dụng.
+For example, with an HTTP client, timeout configuration should be centralized in a shared bean rather than letting each listener choose a different value. Exact values depend on the client, such as `RestClient`, `WebClient`, or whichever HTTP client the application uses.
 
-## 4. Retry có giới hạn và backoff
+## 4. Bounded Retries and Backoff
 
-Retry phù hợp khi lỗi có khả năng biến mất sau một khoảng thời gian ngắn. Dùng số lần thử hữu hạn và khoảng chờ tăng dần để tránh gửi liên tục vào dependency đang quá tải.
+Retries are appropriate when an error is likely to clear after a brief interval. Use a finite attempt count and increasing delays to avoid hammering an overloaded dependency.
 
-Ví dụ, một lời gọi có thể thử tối đa bốn lần, bắt đầu sau 500 ms, tăng theo hệ số 2 và không vượt quá 5 giây. Các giá trị chỉ mang tính minh họa; hãy điều chỉnh theo SLA, giới hạn API và thời gian phục hồi thực tế.
+For instance, a call can try up to four times, starting after 500 ms, multiplying by 2, and capping at 5 seconds. These numbers are illustrative only; tune them according to SLA, API limits, and actual recovery times.
 
 ~~~java
 import java.net.ConnectException;
@@ -95,27 +95,27 @@ class ShippingGateway {
 }
 ~~~
 
-Đây là ví dụ minh họa với Spring Retry; ứng dụng cần dependency và cấu hình retry phù hợp, chẳng hạn bật retry annotation processing bằng `@EnableRetry`. Phương thức cần được gọi qua Spring proxy; self-invocation trong cùng bean có thể bỏ qua interceptor. Hãy kiểm tra các loại exception thực tế do HTTP client ném ra và chỉ đưa lỗi có thể retry vào danh sách.
+This is an illustrative example using Spring Retry; the application needs the retry dependency and configuration, such as enabling retry annotation processing via `@EnableRetry`. The method must be invoked through a Spring proxy; self-invocation within the same bean can bypass the interceptor. Check the actual exception types thrown by your HTTP client and include only retryable errors in the list.
 
-Không retry lỗi validation hoặc lỗi nghiệp vụ cố định. Với HTTP 429 hoặc 503, nếu dependency trả `Retry-After`, hãy cân nhắc tôn trọng thời gian đó. Trong môi trường có nhiều worker, thêm jitter vào backoff để tránh tất cả worker cùng retry tại một thời điểm.
+Do not retry validation errors or permanent business errors. For HTTP 429 or 503, if the dependency returns `Retry-After`, consider honoring that duration. In multi-worker environments, add jitter to backoff to keep all workers from retrying at the exact same moment.
 
-## 5. Tránh retry chồng nhiều tầng
+## 5. Avoid Stacking Retries Across Multiple Layers
 
-Spring Modulith Event Publication Registry có thể theo dõi listener chưa hoàn tất và hỗ trợ phục hồi publication theo cấu hình. Spring Retry hoặc Resilience4j có thể thử lại một lời gọi dependency bên trong listener. Đây là hai tầng khác nhau:
+The Spring Modulith Event Publication Registry can track incomplete listeners and support publication recovery per configuration. Spring Retry or Resilience4j can retry a dependency call inside a listener. These are two different layers:
 
-| Tầng | Phạm vi retry | Ví dụ lỗi |
+| Layer | Retry Scope | Error Examples |
 | --- | --- | --- |
-| Retry lời gọi dependency | Một thao tác HTTP hoặc RPC trong lần xử lý listener hiện tại | Timeout, 503, connection reset |
-| Phục hồi publication | Giao lại application event cho listener khi publication chưa hoàn tất | Listener kết thúc bằng exception hoặc tiến trình dừng khi đang xử lý |
-| Retry message broker | Consumer bên ngoài đã nhận message nhưng xử lý thất bại | Consumer Kafka lỗi khi ghi read model |
+| Dependency call retry | A single HTTP or RPC operation within the current listener execution | Timeout, 503, connection reset |
+| Publication recovery | Redelivering an application event to the listener when publication is incomplete | Listener exits with exception or process stops mid-processing |
+| Message broker retry | External consumer received message but failed processing | Kafka consumer fails writing read model |
 
-Nếu listener thử lại một lời gọi bốn lần, sau đó publication được giao lại ba lần, dependency có thể nhận tới mười hai request cho cùng một event. Cần tính tổng retry budget xuyên suốt các tầng, đặt giới hạn thời gian và ghi nhận attempt để tránh retry nhân lên ngoài dự kiến.
+If a listener retries a call four times and then the publication is redelivered three times, the dependency can receive up to twelve requests for the same event. Calculate the total retry budget across layers, set time limits, and record attempts to prevent unintended retry multiplication.
 
-Không bắt exception cuối cùng rồi trả về bình thường chỉ để registry đánh dấu publication hoàn tất. Nếu công việc nghiệp vụ chưa thành công, hãy để lỗi được truyền ra hoặc ghi nhận một trạng thái pending/deferred rõ ràng theo thiết kế. Ngược lại, nếu listener đã chuyển trách nhiệm sang một hàng đợi bền vững và việc enqueue đã commit thành công, publication có thể hoàn tất vì chặng bàn giao đã thành công; consumer xử lý hàng đợi sẽ có vòng đời retry riêng.
+Do not catch the final exception and return normally just so the registry marks the publication complete. If the business work has not succeeded, let the error propagate or record an explicit pending/deferred state by design. Conversely, if the listener handed off responsibility to a durable queue and the enqueue committed successfully, the publication may complete because the handoff leg succeeded; the queue consumer will have its own retry lifecycle.
 
-## 6. Idempotency khi dependency có thể đã thực hiện side effect
+## 6. Idempotency When a Dependency May Have Executed Side Effects
 
-Đối với thao tác tạo hoặc thay đổi dữ liệu ở hệ thống ngoài, retry phải dùng một idempotency key ổn định. Có thể dùng `eventId` hoặc một ID nghiệp vụ được tạo trước và giữ nguyên qua mọi lần thử.
+For operations that create or mutate data in an external system, retries must use a stable idempotency key. You can use `eventId` or a pre-generated business ID preserved across every attempt.
 
 ~~~java
 import org.springframework.modulith.events.ApplicationModuleListener;
@@ -132,74 +132,74 @@ void on(OrderConfirmed event) {
 }
 ~~~
 
-Ví dụ này giả định API vận chuyển hỗ trợ idempotency key và trả lại cùng kết quả cho những request trùng khóa. Nếu API ngoài không hỗ trợ, ứng dụng cần một cơ chế khác như tra cứu theo external reference, đối soát trước khi gửi lại hoặc quy trình xử lý thủ công khi kết quả không xác định.
+This example assumes the shipping API supports idempotency keys and returns the same result for duplicate keys. If the external API does not support them, the application needs another mechanism such as querying by external reference, reconciling before resending, or a manual handling workflow when the outcome is unknown.
 
-Chỉ lưu `eventId` đã xử lý trong database của ứng dụng không đủ để ngăn side effect trùng ở hệ thống ngoài nếu server đã thực hiện thao tác nhưng client mất response. Khóa chống trùng phải được hệ thống đích hiểu hoặc phải có cách xác minh trạng thái thao tác từ xa.
+Storing processed `eventId` values solely in the application's database is insufficient to prevent duplicate side effects at an external system if the server already executed the operation but the client lost the response. The deduplication key must be understood by the target system or there must be a way to verify operation status remotely.
 
-## 7. Circuit breaker, bulkhead và rate limit
+## 7. Circuit Breakers, Bulkheads, and Rate Limits
 
-Retry hữu hạn vẫn có thể làm dependency quá tải hơn nếu tất cả listener cùng gửi request. Các cơ chế bảo vệ bổ sung giúp giới hạn tác động:
+Finite retries can still overwhelm a dependency if all listeners send requests simultaneously. Additional safeguards limit blast radius:
 
-- **Circuit breaker:** khi tỷ lệ lỗi vượt ngưỡng, ngắt lời gọi trong một khoảng thời gian. Sau đó chuyển sang half-open để thử một số request trước khi đóng mạch lại.
-- **Bulkhead:** giới hạn số request đồng thời tới một dependency để lỗi ở dependency đó không chiếm hết worker của ứng dụng.
-- **Rate limiter:** giới hạn tốc độ request theo quota của dịch vụ ngoài.
-- **Concurrency limit:** kiểm soát số listener hoặc worker xử lý song song.
+- **Circuit breaker:** when the failure rate crosses a threshold, short-circuits calls for a period. It then transitions to half-open to probe a few requests before closing again.
+- **Bulkhead:** limits concurrent requests to a dependency so failures in that dependency do not exhaust all application workers.
+- **Rate limiter:** caps request rate to match the external service's quota.
+- **Concurrency limit:** controls how many listeners or workers process in parallel.
 
-Circuit breaker không thay thế retry. Khi mạch đang mở, request thường bị từ chối nhanh; retry liên tục trong trạng thái này chỉ tiêu tốn tài nguyên. Hãy phối hợp chính sách: retry lỗi tạm thời trong giới hạn, circuit breaker ngăn gọi khi dependency suy giảm kéo dài, và hàng đợi bền vững giữ công việc để xử lý sau.
+A circuit breaker does not replace retries. While the circuit is open, requests are typically rejected fast; retrying continuously in this state merely wastes resources. Coordinate policies: retry transient errors within a budget, use a circuit breaker to block calls during sustained degradation, and use a durable queue to hold work for later processing.
 
-Fallback chỉ nên dùng khi nghiệp vụ định nghĩa rõ kết quả thay thế. Ví dụ, có thể ghi trạng thái `SHIPMENT_PENDING` và để worker xử lý sau. Không nên giả vờ tạo vận đơn thành công hoặc đánh dấu event đã hoàn tất nếu hệ thống ngoài chưa xác nhận.
+Fallbacks should only be used when the business clearly defines an alternative outcome. For example, you might record `SHIPMENT_PENDING` and let a worker process it later. Do not pretend shipment creation succeeded or mark the event finished if the external system has not confirmed it.
 
-## 8. Giữ transaction ngắn và tách công việc dài
+## 8. Keep Transactions Short and Decouple Long-Running Work
 
-`@ApplicationModuleListener` xử lý event sau khi transaction phát event commit và listener có transaction riêng theo cấu hình Spring Modulith. Nếu listener gọi API chậm trong lúc transaction đang mở, transaction và connection database có thể bị giữ lâu hơn cần thiết.
+`@ApplicationModuleListener` processes events after the publishing transaction commits, and the listener runs in its own transaction as configured by Spring Modulith. If the listener calls a slow API while a transaction is open, database transactions and connections can be held longer than necessary.
 
-Với dependency nhanh và timeout ngắn, lời gọi trực tiếp có thể đủ. Với dependency chậm hoặc không ổn định, cân nhắc tách thành hai bước:
+For fast dependencies with short timeouts, a direct call may suffice. For slow or unstable dependencies, consider splitting into two steps:
 
-1. Listener ghi một yêu cầu tích hợp bền vững vào database, có event ID và trạng thái PENDING, rồi commit.
-2. Worker riêng lấy yêu cầu, gọi dependency ngoài với timeout, retry, idempotency và circuit breaker; sau đó ghi kết quả vào một transaction ngắn.
+1. The listener writes a durable integration request to the database with the event ID and `PENDING` status, then commits.
+2. A separate worker picks up the request, calls the external dependency with timeout, retry, idempotency, and circuit breaker, and then writes the outcome in a short transaction.
 
 ~~~mermaid
 flowchart TD
-    A[Application event] --> B[Listener ghi integration task]
+    A[Application event] --> B[Listener writes integration task]
     B --> C[(Task table / outbox)]
-    C --> D[Worker lấy task]
+    C --> D[Worker picks up task]
     D --> E[Call external dependency]
-    E -->|Thành công| F[Đánh dấu COMPLETED]
-    E -->|Lỗi tạm thời| G[Đặt next_attempt_at]
+    E -->|Succeeded| F[Mark COMPLETED]
+    E -->|Transient error| G[Set next_attempt_at]
     G --> D
-    E -->|Lỗi không thể retry| H[Quarantine / cần xử lý]
+    E -->|Non-retryable error| H[Quarantine / action required]
 ~~~
 
-Trong mô hình này, publication của application event hoàn tất khi task đã được ghi bền vững. Việc gọi dịch vụ ngoài có trạng thái, retry và quan sát riêng. Nếu dùng outbox, cần bảo đảm việc ghi task và thay đổi dữ liệu nghiệp vụ nằm trong cùng transaction thích hợp; worker phải có khóa hoặc cơ chế claim để tránh nhiều instance xử lý cùng task ngoài ý muốn.
+In this model, the application event publication completes once the task is durably recorded. Calling the external service has its own state, retries, and observability. If using an outbox, ensure writing the task and mutating business data occur within the appropriate shared transaction; workers must use locks or a claiming mechanism to prevent multiple instances from unintentionally processing the same task.
 
-Không cần tách mọi lời gọi thành worker riêng. Hãy chọn dựa trên thời gian phản hồi, SLA, mức độ quan trọng và khả năng chịu lỗi của dependency.
+Not every call needs to be split into a separate worker. Choose based on response time, SLA, criticality, and the dependency's fault tolerance.
 
-## 9. Xử lý lỗi cuối cùng và quarantine
+## 9. Final Failure Handling and Quarantine
 
-Khi đã hết retry mà dependency vẫn lỗi, không nên để event biến mất hoặc retry vô hạn. Cần quyết định trạng thái nghiệp vụ tiếp theo:
+When retries are exhausted and the dependency still fails, do not let the event vanish or retry endlessly. Decide the next business state:
 
-- **Pending:** công việc vẫn cần hoàn thành và sẽ được thử lại sau một khoảng thời gian dài hơn.
-- **Quarantined:** message hoặc task được cô lập để điều tra vì dữ liệu hoặc hợp đồng không hợp lệ.
-- **Rejected:** nghiệp vụ từ chối rõ ràng và cần thông báo tới module sở hữu quy trình.
-- **Compensation required:** một bước trước đó đã hoàn thành và cần hành động bù trừ.
+- **Pending:** the work still needs to complete and will be retried after a longer interval.
+- **Quarantined:** the message or task is isolated for investigation because data or contract is invalid.
+- **Rejected:** the business explicitly rejects it and the workflow-owning module must be notified.
+- **Compensation required:** a prior step completed and a compensating action is needed.
 
-Quarantine record nên giữ event ID, event type, dependency, request reference, số lần thử, thời điểm lỗi cuối, loại exception và correlation ID. Chỉ lưu payload khi thực sự cần, có kiểm soát quyền truy cập và che dữ liệu nhạy cảm.
+A quarantine record should retain `eventId`, event type, dependency, request reference, attempt count, last failure timestamp, exception type, and correlation ID. Store payloads only when truly necessary, with access control and sensitive data masking.
 
-Quy trình phục hồi cần xác định ai xử lý, cách sửa nguyên nhân, cách replay và cách tránh side effect trùng. Không tự động replay toàn bộ quarantine khi dependency vừa hoạt động lại; lỗi dữ liệu hoặc lỗi nghiệp vụ có thể vẫn còn nguyên.
+The recovery workflow must specify who handles it, how to fix the root cause, how to replay, and how to prevent duplicate side effects. Do not automatically replay the entire quarantine as soon as a dependency comes back online; data or business errors may still remain.
 
-## 10. Phối hợp với Event Publication Registry
+## 10. Coordinating with the Event Publication Registry
 
-Event Publication Registry theo dõi publication tới listener. Khi listener hoàn tất thành công, publication được đánh dấu hoàn tất; nếu listener ném lỗi, publication có thể còn chưa hoàn tất để được phát hiện và phục hồi theo cấu hình.
+The Event Publication Registry tracks publications to listeners. When a listener finishes successfully, the publication is marked completed; if the listener throws an error, the publication can remain incomplete to be detected and recovered per configuration.
 
-Để phục hồi sau khi ứng dụng dừng, cần cấu hình persistence bền vững cho registry. Theo dõi publication chưa hoàn tất và tuổi của publication lâu nhất. Cần có quy trình retry hoặc resubmit publication phù hợp với phiên bản Spring Modulith và chính sách vận hành của ứng dụng.
+To recover after application shutdown, configure durable persistence for the registry. Monitor incomplete publications and the age of the oldest publication. Establish a retry or publication-resubmission process aligned with your Spring Modulith version and operational policy.
 
-Registry ghi nhận listener đã hoàn tất, không tự chứng minh một hệ thống ngoài đã hoàn tất nghiệp vụ. Nếu listener chỉ enqueue công việc, sự kiện hoàn tất có nghĩa task đã được bàn giao bền vững. Nếu listener gọi API trực tiếp, chỉ đánh dấu hoàn tất sau khi kết quả được xác nhận theo hợp đồng của dependency.
+The registry records that the listener completed; it does not by itself prove an external system finished the business action. If the listener merely enqueues work, completion means the task was durably handed off. If the listener calls an API directly, mark completion only after the outcome is confirmed according to the dependency's contract.
 
-Registry cũng không phải kho lưu lịch sử nghiệp vụ vô thời hạn. Publication hoàn tất có thể được dọn theo retention. Nếu cần audit hoặc đối soát lâu dài, lưu kết quả tích hợp và dấu vết nghiệp vụ trong mô hình riêng.
+The registry is also not an indefinite business history store. Completed publications can be purged per retention rules. If long-term auditing or reconciliation is needed, store integration results and business audit trails in a dedicated model.
 
-## 11. Ví dụ thiết kế listener và gateway
+## 11. Listener and Gateway Design Example
 
-Listener nên điều phối công việc; gateway chịu trách nhiệm giao tiếp với dependency và ánh xạ lỗi kỹ thuật thành loại lỗi mà ứng dụng hiểu:
+The listener should orchestrate work; the gateway is responsible for talking to the dependency and mapping technical errors into error types the application understands:
 
 ~~~java
 import org.springframework.modulith.events.ApplicationModuleListener;
@@ -237,53 +237,53 @@ class ShipmentApplicationService {
 }
 ~~~
 
-Ví dụ tách trách nhiệm để dễ kiểm thử. Trong triển khai thật, cần bảo đảm các exception sau retry vẫn được truyền lên listener nếu công việc chưa hoàn thành. Nếu ứng dụng chuyển sang mô hình task bền vững, service sẽ tạo task và worker thực hiện lời gọi mạng ở bước riêng.
+The example separates responsibilities for easier testing. In real deployments, ensure post-retry exceptions still propagate up to the listener if the work did not complete. If the application moves to a durable task model, the service creates the task and a worker executes the network call in a separate step.
 
-## 12. Kiểm thử lỗi dependency
+## 12. Testing Dependency Errors
 
-Kiểm thử cần bao phủ cả phản hồi bình thường và các tình huống lỗi:
+Tests should cover both normal responses and failure scenarios:
 
-1. Dependency trả thành công; listener hoàn tất và publication được đánh dấu hoàn tất.
-2. Dependency timeout hoặc trả 503; số lần retry và backoff tuân theo cấu hình.
-3. Dependency trả lỗi 400 hoặc 403; listener không retry vô ích.
-4. Dependency thực hiện side effect nhưng response bị mất; retry cùng idempotency key không tạo bản ghi trùng.
-5. Circuit breaker mở; request mới bị chặn nhanh và không làm cạn worker.
-6. Hết retry; publication vẫn có thể được phục hồi hoặc task được đưa vào quarantine theo chính sách.
-7. Ứng dụng dừng giữa quá trình xử lý; sau restart, registry hoặc task store cho phép tiếp tục.
-8. Dependency hoạt động trở lại; công việc pending được xử lý và projection/trạng thái nghiệp vụ hội tụ.
+1. Dependency returns success; listener finishes and publication is marked complete.
+2. Dependency times out or returns 503; retry count and backoff match configuration.
+3. Dependency returns 400 or 403; listener does not retry pointlessly.
+4. Dependency executes side effect but response is lost; retry with the same idempotency key does not create a duplicate record.
+5. Circuit breaker opens; new requests fail fast and do not exhaust workers.
+6. Retries exhausted; publication remains recoverable or task moves to quarantine per policy.
+7. Application stops mid-processing; after restart, the registry or task store allows resuming.
+8. Dependency recovers; pending tasks are processed and projections/business state converge.
 
-Dùng HTTP mock server hoặc fake gateway để mô phỏng timeout, status code và response chậm. Kiểm tra số request, idempotency key và trạng thái cuối cùng; tránh dùng `Thread.sleep` cố định để chờ retry nếu có thể đồng bộ bằng điều kiện và timeout.
+Use an HTTP mock server or fake gateway to simulate timeouts, status codes, and slow responses. Assert request counts, idempotency keys, and final state; avoid fixed `Thread.sleep` waits for retries when you can synchronize using conditions and timeouts.
 
-## 13. Quan sát và vận hành
+## 13. Observability and Operations
 
-Theo dõi theo từng dependency và từng loại event:
+Monitor per dependency and per event type:
 
-| Chỉ số | Mục đích |
+| Metric | Purpose |
 | --- | --- |
-| Request latency p50/p95/p99 | Nhận biết dependency chậm |
-| Timeout và error rate | Phân biệt lỗi mạng, lỗi server và lỗi nghiệp vụ |
-| Retry attempts | Biết retry có đang tăng bất thường hay không |
-| Circuit breaker state | Biết dependency đang đóng, mở hay half-open |
-| Pending publication count/age | Phát hiện listener chưa hoàn tất trong registry |
-| Pending task age | Theo dõi công việc đã bàn giao nhưng chưa xử lý xong |
-| Quarantine/DLT count | Theo dõi message cần điều tra |
+| Request latency p50/p95/p99 | Detect slow dependencies |
+| Timeouts and error rate | Distinguish network, server, and business errors |
+| Retry attempts | See whether retries are spiking abnormally |
+| Circuit breaker state | Know whether the dependency circuit is closed, open, or half-open |
+| Pending publication count/age | Detect incomplete listeners in the registry |
+| Pending task age | Track work handed off but not yet finished |
+| Quarantine/DLT count | Track messages needing investigation |
 
-Log nên có `eventId`, `eventType`, `correlationId`, tên dependency, attempt, timeout, HTTP status hoặc exception class và thời điểm xử lý. Không ghi token, credential hay toàn bộ payload nhạy cảm.
+Logs should include `eventId`, `eventType`, `correlationId`, dependency name, attempt, timeout, HTTP status or exception class, and processing timestamp. Do not log tokens, credentials, or full sensitive payloads.
 
-Runbook khi dependency lỗi nên trả lời: dependency nào đang suy giảm, circuit breaker đang ở trạng thái nào, backlog có tăng không, lỗi nào được retry, lỗi nào cần xử lý thủ công, và cách replay an toàn sau khi phục hồi. Khi dependency đã hoạt động lại, tăng tải xử lý từ từ để tránh tạo đợt request dồn.
+A runbook for dependency outages should answer: which dependency is degraded, what state the circuit breaker is in, whether backlog is growing, which errors are retried, which require manual intervention, and how to replay safely after recovery. When the dependency comes back up, ramp processing load gradually to avoid a thundering herd of requests.
 
-## 14. Những sai lầm cần tránh
+## 14. Mistakes to Avoid
 
-- Không đặt timeout cho HTTP/RPC call.
-- Retry lỗi validation, xác thực hoặc lỗi nghiệp vụ cố định.
-- Retry vô hạn hoặc dùng backoff quá ngắn khi dependency đang quá tải.
-- Không dùng idempotency key khi request có thể đã tạo side effect nhưng response bị mất.
-- Bắt exception rồi trả về bình thường dù công việc chưa hoàn thành.
-- Để retry của gateway, listener và broker nhân lên mà không có retry budget tổng.
-- Giữ transaction hoặc database connection trong lúc chờ một lời gọi mạng dài.
-- Coi publication hoàn tất là bằng chứng hệ thống ngoài đã hoàn thành nghiệp vụ.
-- Xóa publication pending hoặc quarantine để làm sạch dashboard mà chưa xử lý nguyên nhân.
+- Omitting timeouts on HTTP/RPC calls.
+- Retrying validation, authentication, or permanent business errors.
+- Retrying infinitely or using too-short backoff when a dependency is overloaded.
+- Omitting idempotency keys when a request may have created a side effect before the response was lost.
+- Catching exceptions and returning normally even though the work did not complete.
+- Letting gateway, listener, and broker retries multiply without an overall retry budget.
+- Holding a transaction or database connection open while waiting on a long network call.
+- Treating publication completion as proof that an external system finished the business operation.
+- Deleting pending publications or quarantine entries just to clean a dashboard without fixing the root cause.
 
-## Kết luận
+## Conclusion
 
-Lỗi phụ thuộc ngoài là tình huống bình thường trong hệ thống bất đồng bộ. Với Spring Modulith, hãy phân loại lỗi trước khi retry, đặt timeout và retry budget rõ ràng, dùng idempotency key cho side effect từ xa, bảo vệ dependency bằng circuit breaker/bulkhead và tách công việc dài thành task bền vững khi cần. Event Publication Registry giúp theo dõi listener chưa hoàn tất; trạng thái xử lý ở hệ thống ngoài cần được quản lý và quan sát riêng. Cách tổ chức này giúp event không bị mất dấu, tránh side effect trùng và cho phép phục hồi có kiểm soát khi dependency gặp sự cố.
+External dependency errors are normal in asynchronous systems. With Spring Modulith, classify errors before retrying, set clear timeouts and retry budgets, use idempotency keys for remote side effects, protect dependencies with circuit breakers/bulkheads, and split long-running work into durable tasks when needed. The Event Publication Registry helps track incomplete listeners; processing state at external systems must be managed and observed separately. Organizing things this way keeps events from getting lost, prevents duplicate side effects, and enables controlled recovery when dependencies fail.

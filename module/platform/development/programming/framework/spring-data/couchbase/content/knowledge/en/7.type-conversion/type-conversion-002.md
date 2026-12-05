@@ -1,22 +1,22 @@
-# Kiểu số, boolean, chuỗi và biểu diễn JSON trong Spring Data Couchbase
+# Numeric, Boolean, String Types and JSON Representation in Spring Data Couchbase
 
-## 1. Mục tiêu và bối cảnh
+## 1. Objectives and Context
 
-Trong module **SPRING_DATA_COUCHBASE**, tầng truy cập Couchbase được xây dựng bằng document mapping, repository, `CouchbaseTemplate` và truy vấn SQL++. Dù entity Java có nhiều kiểu dữ liệu, nội dung document JSON chỉ có một tập kiểu cơ bản. Sự khác biệt này ảnh hưởng trực tiếp đến kết quả ghi/đọc dữ liệu, tính đúng đắn của truy vấn, thiết kế index và khả năng tương thích với các client khác.
+In the **SPRING_DATA_COUCHBASE** module, the Couchbase access layer is built with document mapping, repositories, `CouchbaseTemplate`, and SQL++ queries. Although Java entities have many data types, JSON document content only has a basic set of types. This difference directly affects data write/read results, query correctness, index design, and compatibility with other clients.
 
-Sau bài học, bạn cần:
+After this lesson, you should be able to:
 
-1. Phân biệt kiểu số, boolean và chuỗi trong Java với biểu diễn JSON tương ứng.
-2. Giải thích việc `MappingCouchbaseConverter` chuyển field của entity sang JSON và đọc lại theo kiểu Java đã khai báo.
-3. Chọn kiểu dữ liệu phù hợp cho số đếm, tiền, tỷ lệ, cờ trạng thái và mã định danh.
-4. Phân biệt `null`, field không tồn tại (`MISSING`) và giá trị mặc định của kiểu nguyên thủy.
-5. Nhận diện lỗi sai kiểu, mất độ chính xác số và khó khăn khi query bằng SQL++.
+1. Distinguish numeric, boolean, and string types in Java from their corresponding JSON representations.
+2. Explain how `MappingCouchbaseConverter` converts entity fields to JSON and reads them back according to the declared Java type.
+3. Choose appropriate data types for counts, money, ratios, status flags, and identifiers.
+4. Distinguish `null`, a missing field (`MISSING`), and default values of primitive types.
+5. Identify type mismatches, numeric precision loss, and difficulties when querying with SQL++.
 
-Nội dung tập trung vào **kiểu đơn giản và biểu diễn JSON**; các cơ chế tùy biến converter phức tạp, CAS, TTL, giao dịch và reactive access chỉ được liên hệ khi cần làm rõ đường đi dữ liệu.
+The content focuses on **simple types and JSON representation**; complex converter customization, CAS, TTL, transactions, and reactive access are only referenced when needed to clarify the data path.
 
-## 2. JSON có những kiểu giá trị nào?
+## 2. What Value Types Does JSON Have?
 
-JSON có sáu nhóm giá trị: `string`, `number`, `boolean`, `null`, `array` và `object`.
+JSON has six value categories: `string`, `number`, `boolean`, `null`, `array`, and `object`.
 
 ```json
 {
@@ -30,41 +30,41 @@ JSON có sáu nhóm giá trị: `string`, `number`, `boolean`, `null`, `array` v
 }
 ```
 
-Ở ví dụ này:
+In this example:
 
-- `"Lan"` thuộc **string**; mọi chuỗi JSON phải được đặt trong dấu nháy kép.
-- `29` và `0.125` đều thuộc **number**. JSON không gắn nhãn `int`, `long`, `float` hay `double`.
-- `false` là **boolean**; `"false"` lại là **string**.
-- `null` biểu diễn một giá trị rỗng đã được ghi tường minh.
-- `tags` là array, `address` là object. Array/object có thể chứa các kiểu đơn giản ở nhiều cấp lồng nhau.
+- `"Lan"` is a **string**; all JSON strings must be enclosed in double quotes.
+- `29` and `0.125` are both **number**. JSON does not attach labels like `int`, `long`, `float`, or `double`.
+- `false` is a **boolean**; `"false"` is a **string**.
+- `null` represents an explicitly written empty value.
+- `tags` is an array, and `address` is an object. Arrays/objects can contain simple types at multiple nesting levels.
 
-JSON chuẩn viết literal `true`, `false` và `null` bằng **chữ thường**. JSON không cho phép token `NaN`, `Infinity`, `undefined`, dấu phẩy thừa, comment, hay số nguyên viết `007` với số 0 ở đầu. Các giá trị kiểu `007` cần được lưu thành chuỗi `"007"` nếu số 0 có ý nghĩa.
+Standard JSON writes the literals `true`, `false`, and `null` in **lowercase**. JSON does not allow tokens such as `NaN`, `Infinity`, `undefined`, trailing commas, comments, or integer literals written with leading zeros like `007`. Values like `007` must be stored as a string `"007"` if leading zeros are meaningful.
 
-**Phân biệt phạm vi**: SQL++ trên Couchbase có thêm khái niệm `MISSING` và cách viết literal tương tự ngôn ngữ truy vấn. `MISSING` **không phải một literal hợp lệ trong JSON đã lưu**.
+**Scope distinction**: SQL++ on Couchbase adds the concept of `MISSING` and query-language literal syntax. `MISSING` **is not a valid literal in stored JSON**.
 
-## 3. Từ kiểu Java đến JSON qua `MappingCouchbaseConverter`
+## 3. From Java Types to JSON via `MappingCouchbaseConverter`
 
-Bảng sau mô tả ánh xạ đơn giản được Spring Data Couchbase hỗ trợ mặc định:
+The following table describes simple mappings supported by default in Spring Data Couchbase:
 
-| Kiểu thuộc tính Java | Kiểu JSON | Ví dụ trong JSON | Lưu ý |
+| Java Property Type | JSON Type | Example in JSON | Notes |
 | --- | --- | --- | --- |
-| `byte`, `Byte` | `number` | `12` | Giới hạn giá trị Java nhỏ; phải kiểm tra overflow khi đọc. |
-| `short`, `Short` | `number` | `1200` | JSON không nhớ đây vốn là `short`. |
-| `int`, `Integer` | `number` | `29` | Dùng cho số đếm trong phạm vi 32-bit. |
-| `long`, `Long` | `number` | `125000` | Cân nhắc độ chính xác khi dữ liệu đi qua hệ thống dùng JavaScript Number. |
-| `float`, `Float` | `number` | `0.125` | Số thực dấu phẩy động có sai số nhị phân. |
-| `double`, `Double` | `number` | `0.125` | Phù hợp đại lượng gần đúng, không phù hợp tính toán tiền chính xác. |
-| `boolean`, `Boolean` | `boolean` | `true` | Không phải số `1` và không phải chuỗi `"true"`. |
-| `String` | `string` | `"00042"` | Giữ nguyên cách viết mã, kể cả số 0 đầu và ký tự Unicode. |
-| Giá trị Java `null` của field | Thường không ghi field | Không có khóa tương ứng | Hành vi mặc định khi **ghi entity bằng Spring Data Couchbase**; khác với JSON có `"key": null`. |
+| `byte`, `Byte` | `number` | `12` | Small Java value range; check for overflow when reading. |
+| `short`, `Short` | `number` | `1200` | JSON does not remember that this was originally a `short`. |
+| `int`, `Integer` | `number` | `29` | Used for counts within the 32-bit range. |
+| `long`, `Long` | `number` | `125000` | Consider precision when data passes through systems using JavaScript `Number`. |
+| `float`, `Float` | `number` | `0.125` | Binary floating-point numbers have binary rounding error. |
+| `double`, `Double` | `number` | `0.125` | Suitable for approximate quantities, not suitable for exact monetary calculations. |
+| `boolean`, `Boolean` | `boolean` | `true` | Not the number `1` and not the string `"true"`. |
+| `String` | `string` | `"00042"` | Preserves exact formatting, including leading zeros and Unicode characters. |
+| Java `null` field value | Usually field is not written | No corresponding key | Default behavior when **writing entities with Spring Data Couchbase**; differs from JSON containing `"key": null`. |
 
-Với kiểu nguyên thủy `int`, `long`, `double`, `boolean`, Java luôn có một giá trị mặc định khi object được khởi tạo theo cách thông thường: `0`, `0.0`, `false`. Các **wrapper** như `Integer`, `Long`, `Double`, `Boolean` có thể nhận `null`. Khi schema thay đổi và document cũ thiếu field, lựa chọn primitive hay wrapper ảnh hưởng đến khả năng dựng lại entity.
+For primitive types `int`, `long`, `double`, and `boolean`, Java always has a default value when an object is instantiated in the usual way: `0`, `0.0`, `false`. **Wrappers** such as `Integer`, `Long`, `Double`, and `Boolean` can hold `null`. When schemas evolve and old documents omit fields, choosing primitives versus wrappers affects whether an entity can be reconstructed.
 
-`Character`/`char`, `BigInteger` và `BigDecimal` không nằm trong bảng primitive được tài liệu Couchbase liệt kê. Nếu dùng chúng, hãy xác minh biểu diễn trong phiên bản ứng dụng hoặc đăng ký cơ chế chuyển đổi rõ ràng. Nếu dữ liệu là ký tự hay mã gồm một chữ, `String` kèm validation độ dài thường là hợp đồng JSON dễ hiểu nhất.
+`Character`/`char`, `BigInteger`, and `BigDecimal` are not listed in the primitive table in the Couchbase documentation. If you use them, verify their representation in your application version or register explicit conversion rules. If the data is a single character or single-character code, `String` with length validation is usually the clearest JSON contract.
 
-## 4. Ví dụ xuyên suốt: entity chỉ chứa kiểu đơn giản
+## 4. End-to-End Example: Entity Containing Only Simple Types
 
-Giả sử một hệ thống bán hàng cần lưu số lần giao dịch, trạng thái xác minh, số tiền nhỏ nhất theo đơn vị đồng và tỷ lệ giảm giá.
+Suppose a sales system needs to store transaction attempts, verification status, the smallest monetary amount in VND (dong), and a discount rate.
 
 ```java
 package com.example.metrics;
@@ -85,7 +85,7 @@ public record CustomerMetrics(
 ) {}
 ```
 
-Tạo một entity:
+Create an entity:
 
 ```java
 CustomerMetrics metrics = new CustomerMetrics(
@@ -99,7 +99,7 @@ CustomerMetrics metrics = new CustomerMetrics(
 );
 ```
 
-Body JSON minh họa mà tầng mapping thông thường tạo ra:
+Illustrative JSON body produced by the standard mapping layer:
 
 ```json
 {
@@ -112,43 +112,43 @@ Body JSON minh họa mà tầng mapping thông thường tạo ra:
 }
 ```
 
-Giải thích từng điểm:
+Point-by-point explanation:
 
-- `@Id String id` trở thành **document key** `metrics::00042` do Couchbase quản lý; ID không cần xuất hiện như field `id` trong body.
-- `@Field("customer_code")` đổi tên field JSON từ `customerCode` thành `customer_code`.
-- `attempts` và `balanceDong` đều lưu thành JSON number, dù Java dùng `int` và `long`.
-- `verified: false` là trạng thái **có giá trị**, không tương đương với không có field.
-- `"00042"` phải là chuỗi để bảo toàn số 0 đầu.
-- `note == null` nên field `note` được bỏ qua trong hành vi ghi mặc định.
-- `_class` là type hint của Spring Data trong cấu hình thông dụng. Tên class được minh họa theo package ở ví dụ; cấu hình type mapper/alias có thể làm biểu diễn khác đi.
+- `@Id String id` becomes the **document key** `metrics::00042` managed by Couchbase; the ID does not need to appear as an `id` field in the body.
+- `@Field("customer_code")` renames the JSON field from `customerCode` to `customer_code`.
+- `attempts` and `balanceDong` are both stored as JSON numbers, even though Java uses `int` and `long`.
+- `verified: false` is a **valued** state, not equivalent to an absent field.
+- `"00042"` must be a string to preserve leading zeros.
+- `note == null`, so the `note` field is omitted under default write behavior.
+- `_class` is Spring Data's type hint in standard configurations. The class name is shown with the example package; type mapper/alias settings can alter this representation.
 
-Đối với bài học này, hãy phân biệt **giá trị JSON trong body** với **document key, CAS, expiry/TTL** là metadata của Couchbase. CAS và TTL không tự nhiên trở thành JSON number chỉ vì bản chất của chúng có giá trị số.
+For this lesson, distinguish **JSON values in the body** from **document key, CAS, and expiry/TTL**, which are Couchbase metadata. CAS and TTL do not automatically become JSON numbers just because they are inherently numeric.
 
-## 5. Đọc và ghi diễn ra như thế nào?
+## 5. How Do Reading and Writing Occur?
 
-Khi ứng dụng gọi `repository.save(metrics)` hoặc thao tác lưu entity tương ứng của `CouchbaseTemplate`, luồng khái quát là:
+When the application calls `repository.save(metrics)` or the corresponding entity save operation on `CouchbaseTemplate`, the general flow is:
 
 ```mermaid
 flowchart LR
-    A["Entity Java"] --> B["MappingCouchbaseConverter.write"]
+    A["Java Entity"] --> B["MappingCouchbaseConverter.write"]
     B --> C["CouchbaseDocument"]
     C --> D["JSON body + metadata"]
     D --> E["Couchbase Server"]
     E --> F["JSON body + metadata"]
     F --> G["MappingCouchbaseConverter.read"]
-    G --> H["Entity Java"]
+    G --> H["Java Entity"]
 ```
 
-Ở chiều **ghi**, converter dùng metadata của entity để xác định property nào được persist, lấy tên lưu trữ từ `@Field`, phân loại các giá trị số/boolean/chuỗi, xử lý field `null` rồi tạo biểu diễn `CouchbaseDocument`. Sau đó tầng Couchbase SDK mới gửi dữ liệu đến server.
+On the **write** path, the converter uses entity metadata to determine which properties are persisted, resolves stored names from `@Field`, classifies numeric/boolean/string values, handles `null` fields, and builds a `CouchbaseDocument` representation. Only then does the Couchbase SDK layer send the data to the server.
 
-Ở chiều **đọc**, SDK lấy payload và metadata, converter áp dụng kiểu Java đích để dựng object. Ví dụ số JSON `3` có thể được chuyển về `int attempts`, còn `0.125` được chuyển về `double discountRate`. Kiểu Java đích, custom conversions và hình dạng JSON quyết định việc đọc có thành công hay không.
+On the **read** path, the SDK retrieves the payload and metadata, and the converter applies the target Java type to reconstruct the object. For example, JSON number `3` can be converted back to `int attempts`, while `0.125` is converted to `double discountRate`. The target Java type, custom conversions, and JSON shape determine whether reading succeeds.
 
-Vì JSON chỉ có kiểu `number`, **không nên dựa vào JSON để đoán lại Java field là `Integer`, `Long` hay `Double`**. Khi cần đọc document thành entity, hãy cung cấp kiểu đích rõ ràng. Với `Map<String, Object>` không khai báo kiểu cụ thể cho các giá trị, loại `Number` thu được phụ thuộc vào đường giải mã và cấu hình serializer.
+Because JSON only has the `number` type, **do not rely on JSON alone to guess whether the original Java field was `Integer`, `Long`, or `Double`**. When reading a document into an entity, provide an explicit target type. With an untyped `Map<String, Object>` where value types are not declared, the exact `Number` subtype returned depends on the decoding path and serializer configuration.
 
-Một round-trip ở mức ánh xạ có thể minh họa bằng:
+A mapping-level round-trip can be illustrated as:
 
 ```java
-// converter là bean đã được Spring cấu hình.
+// converter is a Spring-configured bean.
 CouchbaseDocument intermediate = new CouchbaseDocument();
 converter.write(metrics, intermediate);
 
@@ -156,36 +156,36 @@ CustomerMetrics restored =
     converter.read(CustomerMetrics.class, intermediate);
 ```
 
-Lưu ý: `write`/`read` của converter là thao tác chuyển đổi **trong bộ nhớ**; đoạn này không thực hiện ghi mạng, không kiểm chứng index và cũng không phát sinh transaction.
+Note: converter `write`/`read` are **in-memory** conversion operations; this snippet performs no network writes, validates no indexes, and starts no transactions.
 
-## 6. Kiểu nguyên và wrapper: đặc biệt với field thiếu dữ liệu
+## 6. Primitives and Wrappers: Especially with Missing Fields
 
-Hãy xét hai phiên bản entity:
+Consider two entity versions:
 
 ```java
-// Phiên bản A
+// Version A
 @Field int retryCount;
 
-// Phiên bản B
+// Version B
 @Field Integer retryCount;
 ```
 
-Khi một document cũ không có `retryCount`, mã ứng dụng phải xử lý sự thiếu dữ liệu theo cách hợp lệ với constructor và kiểu Java. `Integer` có thể đại diện cho trạng thái chưa biết bằng `null`; `int` thì không. Với constructor bất biến bắt buộc một tham số `int`, không được mặc định rằng mọi document thiếu field đều đọc thành `0` một cách an toàn: cách khởi tạo và cơ chế chuyển đổi của phiên bản cụ thể cần được kiểm thử.
+When an old document lacks `retryCount`, application code must handle the missing data in a way compatible with the constructor and Java type. `Integer` can represent an unknown state using `null`; `int` cannot. With an immutable constructor requiring an `int` parameter, do not assume every document missing the field will safely read as `0`: the instantiation path and conversion behavior of your specific version must be tested.
 
-Gợi ý thiết kế:
+Design guidance:
 
-- Dùng `int`/`long` cho các trường luôn có giá trị hợp lệ và được bảo đảm bằng hợp đồng schema/migration.
-- Dùng `Integer`/`Long` khi cần phân biệt “chưa biết” với số `0`.
-- Dùng `Boolean` khi nghiệp vụ thực sự có ba trạng thái: `true`, `false` và “chưa xác định”.
-- Dùng `boolean` khi yêu cầu nghiệp vụ là hai trạng thái rõ ràng và tất cả document phải có chính sách mặc định nhất quán.
+- Use `int`/`long` for fields that always have valid values guaranteed by schema/migration contracts.
+- Use `Integer`/`Long` when you need to distinguish "unknown" from the number `0`.
+- Use `Boolean` when the domain genuinely has three states: `true`, `false`, and "undetermined".
+- Use `boolean` when the domain requirement is strictly two clear states and all documents follow a consistent default policy.
 
-**Ví dụ sai về mặt nghiệp vụ**: hệ thống kiểm duyệt dùng `boolean approved` và coi mọi field bị thiếu là `false`. Dữ liệu cũ chưa được kiểm duyệt sẽ bị hiểu nhầm thành “đã từ chối”. `Boolean approved` cộng quy tắc xử lý `null` có thể phản ánh đúng hơn trạng thái “chưa đánh giá”.
+**Business-logic anti-pattern**: a moderation system uses `boolean approved` and treats any missing field as `false`. Legacy unreviewed data will be misinterpreted as "rejected". `Boolean approved` combined with explicit `null` handling can more accurately reflect the "not yet evaluated" state.
 
-## 7. Số nguyên: phạm vi, mất độ chính xác và mã định danh
+## 7. Integers: Range, Precision Loss, and Identifiers
 
-### 7.1. JSON number không ghi nhớ độ rộng của kiểu Java
+### 7.1. JSON Numbers Do Not Remember Java Type Width
 
-Một object có `int quantity = 12` và `long total = 12L` đều có giá trị JSON là `12`. Đó là biểu diễn hợp lệ; Spring Data sử dụng kiểu thuộc tính để khôi phục. Tuy nhiên, không nên tùy ý đổi field từ `long` thành `int` nếu dữ liệu cũ có thể vượt phạm vi `int` (`-2_147_483_648` đến `2_147_483_647`).
+An object with `int quantity = 12` and `long total = 12L` both produce the JSON value `12`. That is a valid representation; Spring Data uses the property type to restore it. However, do not arbitrarily change a field from `long` to `int` if legacy data could exceed the `int` range (`-2_147_483_648` to `2_147_483_647`).
 
 ```json
 {
@@ -194,11 +194,11 @@ Một object có `int quantity = 12` và `long total = 12L` đều có giá tr�
 }
 ```
 
-`largeCounter` không thể nhét nguyên vẹn vào Java `int`. Tùy đường chuyển đổi, lỗi tràn số hoặc lỗi mapping có thể xuất hiện. Khuyến nghị là **chọn kiểu từ giới hạn nghiệp vụ**, không từ các giá trị mẫu đang còn nhỏ.
+`largeCounter` cannot fit intact into a Java `int`. Depending on the conversion path, overflow or mapping errors can occur. The recommendation is to **choose types from domain bounds**, not from sample values that happen to be small today.
 
-### 7.2. Số nguyên lớn và ranh giới JavaScript
+### 7.2. Large Integers and the JavaScript Boundary
 
-Java `long` là số nguyên có dấu 64 bit. Trong khi đó, `Number` của JavaScript chỉ biểu diễn **chính xác mọi số nguyên trong khoảng từ `-(2^53 - 1)` đến `2^53 - 1`**. Do đó, giá trị như:
+Java `long` is a 64-bit signed integer. Meanwhile, JavaScript `Number` only represents **integers exactly within the range `-(2^53 - 1)` to `2^53 - 1`**. Consequently, a value like:
 
 ```json
 {
@@ -206,9 +206,9 @@ Java `long` là số nguyên có dấu 64 bit. Trong khi đó, `Number` của Ja
 }
 ```
 
-có thể bị làm tròn nếu JSON được đọc rồi ghi lại bởi một client dùng JavaScript `Number`. Đây là **rủi ro xuyên hệ thống**; không nên kết luận rằng mọi server hoặc mọi client Couchbase đều làm tròn theo cùng cách.
+can be rounded if the JSON is read and rewritten by a client using JavaScript `Number`. This is a **cross-system risk**; do not conclude that every Couchbase server component or client rounds in the same way.
 
-Đối với mã giao dịch, mã khách hàng, số định danh tài liệu hoặc số thứ tự lớn chỉ dùng để so sánh bằng nhau, cân nhắc lưu dạng string:
+For transaction codes, customer IDs, document identifiers, or large sequence numbers used only for equality comparison, consider storing them as strings:
 
 ```json
 {
@@ -217,45 +217,45 @@ có thể bị làm tròn nếu JSON được đọc rồi ghi lại bởi một
 }
 ```
 
-Khi dùng string, các so sánh và sắp xếp là theo chuỗi, không tự nhiên là số. Chẳng hạn `"100"` có thể đứng trước `"20"` khi sắp xếp từ điển. Cần chọn kiểu dựa vào mục đích sử dụng thực tế.
+When using strings, comparisons and sorting are lexicographical rather than naturally numeric. For instance, `"100"` may sort before `"20"` in lexicographical order. Choose the type based on actual usage.
 
-## 8. Số thực: `float` và `double` không phải số thập phân chính xác
+## 8. Floating-Point Numbers: `float` and `double` Are Not Exact Decimals
 
-`float` và `double` dùng biểu diễn dấu phẩy động nhị phân theo IEEE 754. Một số giá trị thập phân như `0.1` không thể được mã hóa chính xác hữu hạn dưới dạng nhị phân:
+`float` and `double` use IEEE 754 binary floating-point representation. Some decimal values such as `0.1` cannot be encoded with finite exactness in binary:
 
 ```java
 double a = 0.1;
 double b = 0.2;
-boolean exact = (a + b == 0.3); // thường là false
+boolean exact = (a + b == 0.3); // usually false
 ```
 
-Điều này không phải lỗi của Couchbase. JSON có thể hiển thị `0.3`, nhưng phép tính trong bộ nhớ vẫn phải tuân theo độ chính xác của kiểu số và bộ máy tính toán.
+This is not a Couchbase bug. JSON may display `0.3`, yet in-memory arithmetic still obeys the precision of the numeric type and computation engine.
 
-**Chọn kiểu theo mục đích**:
+**Choosing types by purpose**:
 
-| Nhu cầu | Cách biểu diễn đề xuất | Lý do |
+| Need | Recommended Representation | Reason |
 | --- | --- | --- |
-| Số lượng sản phẩm | `int` hoặc `long` | Là số đếm nguyên, cần kiểm soát overflow. |
-| Số tiền VND nguyên đơn vị đồng | `long amountDong`, nếu giới hạn nghiệp vụ cho phép | Không phát sinh sai số nhị phân do số lẻ. |
-| Số tiền có phần thập phân cố định | Số nguyên ở đơn vị nhỏ nhất hoặc hợp đồng decimal rõ ràng | Tránh cộng/trừ tiền bằng `double`. |
-| Tỷ lệ, dữ liệu cảm biến gần đúng | `double` | Chấp nhận sai số do biểu diễn dấu phẩy động, nhưng phải quy định tolerance. |
-| Mã khách hàng gồm chữ số | `String` | Không nên làm mất số 0 đầu hoặc áp dụng phép toán số học. |
+| Item quantity | `int` or `long` | Integer count; manage overflow. |
+| Whole-unit VND amount | `long amountDong`, if domain bounds allow | Avoids binary error from fractional values. |
+| Money with fixed decimal places | Integer in smallest unit or explicit decimal contract | Avoid adding/subtracting money with `double`. |
+| Ratios, approximate sensor readings | `double` | Accepts floating-point rounding error, with defined tolerance. |
+| Digit-only customer code | `String` | Should never lose leading zeros or undergo arithmetic operations. |
 
-Nếu dùng `BigDecimal`, hãy xác định và kiểm thử **hợp đồng lưu trữ**: JSON number có thể không bảo toàn độ chính xác xuyên mọi codec/ngôn ngữ và các phép toán truy vấn; JSON string bảo toàn dạng thập phân nhưng không có sẵn thứ tự/so sánh số; một số nguyên theo đơn vị nhỏ nhất cho phép tính toán chính xác trong phạm vi của kiểu số đã chọn. Đừng giả định `BigDecimal` được xử lý giống `double` chỉ vì cả hai đều là số trong Java.
+If using `BigDecimal`, define and test the **storage contract**: a JSON number may not preserve precision across all codecs/languages and query operations; a JSON string preserves exact decimal formatting but lacks native numeric ordering/comparison; an integer in the smallest unit allows exact arithmetic within the chosen integer type's range. Do not assume `BigDecimal` behaves like `double` just because both are numbers in Java.
 
-JSON chuẩn cũng **không hỗ trợ** `Double.NaN`, `Double.POSITIVE_INFINITY` hay `Double.NEGATIVE_INFINITY`. Trước khi lưu:
+Standard JSON also **does not support** `Double.NaN`, `Double.POSITIVE_INFINITY`, or `Double.NEGATIVE_INFINITY`. Before persisting:
 
 ```java
 if (!Double.isFinite(metrics.discountRate())) {
-    throw new IllegalArgumentException("discountRate phải là số hữu hạn");
+    throw new IllegalArgumentException("discountRate must be a finite number");
 }
 ```
 
-Cách serializer phản ứng với các giá trị không hữu hạn có thể phụ thuộc cấu hình. Validation ở tầng nghiệp vụ giúp hợp đồng JSON ổn định.
+How a serializer reacts to non-finite values can depend on configuration. Validating at the business layer keeps the JSON contract stable.
 
-## 9. Boolean: `true`, `false` và chuỗi trông giống boolean
+## 9. Booleans: `true`, `false`, and Boolean-Looking Strings
 
-Các biểu diễn dưới đây khác nhau về kiểu:
+The representations below differ in type:
 
 ```json
 {
@@ -267,43 +267,43 @@ Các biểu diễn dưới đây khác nhau về kiểu:
 }
 ```
 
-- `enabled`/`verified` là JSON boolean.
-- `legacyEnabled` là string; không nên giả định converter tự hiểu mọi biến thể như `"TRUE"`, `"yes"`, `"1"`.
-- `numericEnabled` là number; chuyển từ kiểu lưu cũ sang boolean cần quy tắc migration/tùy biến rõ ràng.
-- `pending` có giá trị `null`, khác hoàn toàn với `false`.
+- `enabled`/`verified` are JSON booleans.
+- `legacyEnabled` is a string; do not assume the converter automatically understands variants like `"TRUE"`, `"yes"`, or `"1"`.
+- `numericEnabled` is a number; converting from legacy numeric storage to boolean requires explicit migration/customization rules.
+- `pending` has value `null`, completely distinct from `false`.
 
-Trong SQL++, việc lọc entity theo một boolean nên dùng điều kiện đúng kiểu, ví dụ `WHERE d.verified = TRUE`, với `verified` thực sự được lưu là JSON boolean. Không sử dụng `WHERE d.verified = "true"` trừ khi trường này có hợp đồng lưu kiểu string từ trước.
+In SQL++, filtering entities by a boolean should use a type-accurate predicate, such as `WHERE d.verified = TRUE`, assuming `verified` is actually stored as a JSON boolean. Do not use `WHERE d.verified = "true"` unless that field has a prior string storage contract.
 
-Đừng chuyển cờ nghiệp vụ thành `"Y"`/`"N"` hoặc `0`/`1` chỉ để tiết kiệm vài ký tự nếu không có lý do tương thích cụ thể. JSON boolean thể hiện ý nghĩa rõ và giảm nguy cơ query nhầm kiểu.
+Do not turn business flags into `"Y"`/`"N"` or `0`/`1` merely to save a few characters unless there is a concrete compatibility reason. JSON booleans express intent clearly and reduce the risk of type-mismatched queries.
 
-## 10. Chuỗi: ký tự, Unicode, escape và mã mang hình dạng số
+## 10. Strings: Characters, Unicode, Escaping, and Numeric-Looking Codes
 
-JSON string đặt trong **dấu nháy kép** và hỗ trợ ký tự Unicode. Ví dụ:
+JSON strings are enclosed in **double quotes** and support Unicode characters. Example:
 
 ```json
 {
   "displayName": "Nguyễn Ánh",
   "customerCode": "00042",
-  "line": "Dòng 1\nDòng 2",
-  "quoted": "Khách nói: \"đồng ý\"",
+  "line": "Line 1\nLine 2",
+  "quoted": "Customer said: \"agreed\"",
   "contact": "lan@example.com"
 }
 ```
 
-`\n` và `\"` là các escape trong văn bản JSON; khi giải mã thành Java `String`, chúng lần lượt tương ứng với xuống dòng và dấu nháy kép. JSON không đặt giới hạn độ dài chuỗi theo một kiểu Java `char`; nếu chỉ chấp nhận một ký tự mã, hãy kiểm tra độ dài/Unicode theo yêu cầu nghiệp vụ.
+`\n` and `\"` are JSON text escapes; when decoded into a Java `String`, they correspond to a newline and a double quote respectively. JSON does not impose a single-character length limit like Java `char`; if only one code character is allowed, validate length/Unicode rules per business requirements.
 
-Một số lưu ý khi thiết kế:
+Design notes:
 
-1. **Giữ mã định danh dưới dạng string**: số điện thoại, mã bưu chính, mã khách hàng, số tài khoản hoặc SKU có thể chứa số 0 đầu, dấu `+`, gạch nối hay chữ cái.
-2. **Phân biệt rỗng và thiếu**: `""` là string có độ dài 0; `null` là giá trị rỗng; không có field là `MISSING` khi query.
-3. **Thống nhất quy ước so sánh**: chữ hoa/chữ thường, khoảng trắng ở đầu/cuối và Unicode normalization là chính sách của ứng dụng, không phải trách nhiệm tự động của `MappingCouchbaseConverter`.
-4. **Không giả định `toString()` là JSON serializer**: dữ liệu cần được xử lý qua tầng mapping/serializer phù hợp, đặc biệt khi chứa dấu nháy, xuống dòng và ký tự đặc biệt.
+1. **Keep identifiers as strings**: phone numbers, postal codes, customer codes, account numbers, or SKUs can contain leading zeros, `+` signs, hyphens, or letters.
+2. **Distinguish empty from missing**: `""` is a zero-length string; `null` is a null value; omitting the field is `MISSING` when queried.
+3. **Standardize comparison conventions**: case sensitivity, leading/trailing whitespace, and Unicode normalization are application policies, not automatic responsibilities of `MappingCouchbaseConverter`.
+4. **Do not assume `toString()` is a JSON serializer**: data must go through the proper mapping/serializer layer, especially when containing quotes, newlines, and special characters.
 
-Với dữ liệu cần tìm kiếm, so khớp hay lập chỉ mục, hãy nhất quán giữa giá trị lúc ghi, lúc xây query và lúc chuẩn hóa. Việc đổi định dạng string đã lưu có thể làm các truy vấn SQL++ hiện hữu không còn khớp dù kiểu Java vẫn là `String`.
+For searchable, matchable, or indexed data, stay consistent across write time, query construction, and normalization. Changing the stored string format can cause existing SQL++ queries to stop matching even though the Java type remains `String`.
 
-## 11. `null`, field vắng mặt và giá trị mặc định
+## 11. `null`, Absent Fields, and Default Values
 
-Hãy xét ba JSON body:
+Consider three JSON bodies:
 
 ```json
 {"verified": false}
@@ -317,42 +317,42 @@ Hãy xét ba JSON body:
 {}
 ```
 
-Ba trường hợp có ý nghĩa khác nhau:
+These three cases have distinct meanings:
 
-| JSON | `verified` khi query SQL++ | Ý nghĩa thường dùng |
+| JSON | `verified` in SQL++ Queries | Common Meaning |
 | --- | --- | --- |
-| `{"verified": false}` | Boolean `FALSE` | Đã có kết luận phủ định. |
-| `{"verified": null}` | `NULL` | Field tồn tại nhưng chưa có giá trị. |
-| `{}` | `MISSING` | Field không tồn tại trong document. |
+| `{"verified": false}` | Boolean `FALSE` | A negative conclusion has been recorded. |
+| `{"verified": null}` | `NULL` | The field exists but has no value yet. |
+| `{}` | `MISSING` | The field does not exist in the document. |
 
-Tài liệu Spring Data Couchbase ghi rõ giá trị Java `null` **được bỏ qua ở chiều ghi mặc định** cho các thuộc tính kiểu đơn giản. Tuy nhiên, document có thể chứa JSON `null` nếu được ghi bằng SDK, import hoặc một luồng dữ liệu khác. Ở chiều đọc sang `Boolean`, cả trường hợp `NULL` và field vắng mặt có thể đưa đến giá trị Java `null`, tùy constructor và mapping, nên không mặc định suy ngược được tình trạng gốc chỉ từ entity.
+Spring Data Couchbase documentation states that Java `null` values **are omitted on the default write path** for simple-typed properties. However, documents can still contain JSON `null` if written via the SDK, imports, or another pipeline. When reading into `Boolean`, both `NULL` and an absent field can result in Java `null`, depending on constructor and mapping, so you cannot infer the original state from the entity alone.
 
-Với SQL++, có thể chủ động truy vấn trạng thái của một field:
+With SQL++, you can explicitly query the state of a field:
 
 ```sql
--- Field tồn tại và có giá trị null
+-- Field exists and has value null
 SELECT META(d).id
 FROM `shop`.`crm`.`customers` AS d
 WHERE d.verified IS NULL;
 
--- Field hoàn toàn không tồn tại
+-- Field does not exist at all
 SELECT META(d).id
 FROM `shop`.`crm`.`customers` AS d
 WHERE d.verified IS MISSING;
 
--- Field tồn tại và không null
+-- Field exists and is not null
 SELECT META(d).id
 FROM `shop`.`crm`.`customers` AS d
 WHERE d.verified IS VALUED;
 ```
 
-Các ví dụ trên giả định bucket `shop`, scope `crm`, collection `customers` và index phù hợp đã tồn tại. Các biểu thức `IS NULL`, `IS MISSING`, `IS VALUED` phục vụ ba trường hợp khác nhau; đặc biệt `IS NULL` không thay thế được `IS MISSING`.
+The examples above assume bucket `shop`, scope `crm`, collection `customers`, and suitable indexes exist. `IS NULL`, `IS MISSING`, and `IS VALUED` serve three distinct cases; in particular, `IS NULL` cannot substitute for `IS MISSING`.
 
-Khi cần lưu tường minh cả trạng thái “không có” và “chưa xử lý”, cân nhắc một field trạng thái nghiệp vụ, ví dụ `"verificationState": "PENDING"`, kết hợp migration. Không buộc toàn bộ ý nghĩa nghiệp vụ vào khác biệt `NULL` và `MISSING` nếu hệ thống có nhiều luồng ghi JSON.
+When you need to explicitly store both "not present" and "unprocessed", consider a domain status field such as `"verificationState": "PENDING"`, paired with migration. Do not overload the entire business meaning onto the difference between `NULL` and `MISSING` if multiple JSON writers exist in the system.
 
-## 12. Các phép kiểm tra kiểu bằng SQL++
+## 12. Type Checks Using SQL++
 
-SQL++ cung cấp `TYPE(expression)` để nhận diện kiểu của biểu thức trong dữ liệu Couchbase.
+SQL++ provides `TYPE(expression)` to identify the type of an expression in Couchbase data.
 
 ```sql
 SELECT TYPE(42)      AS integerValue,
@@ -363,9 +363,9 @@ SELECT TYPE(42)      AS integerValue,
        TYPE(MISSING) AS missingValue;
 ```
 
-Các giá trị trả về tương ứng là `"number"`, `"number"`, `"string"`, `"boolean"`, `"null"` và `"missing"`. `TYPE(42)` và `TYPE(0.125)` cùng là `number`, vì SQL++ không trả về nhãn `int`/`double` trong hàm này.
+The returned values are `"number"`, `"number"`, `"string"`, `"boolean"`, `"null"`, and `"missing"`, respectively. `TYPE(42)` and `TYPE(0.125)` both return `number`, because SQL++ does not return `int`/`double` labels in this function.
 
-Một ví dụ kiểm tra document thực:
+An example checking a real document:
 
 ```sql
 SELECT META(d).id AS docId,
@@ -376,13 +376,13 @@ FROM `shop`.`crm`.`customers` AS d
 WHERE META(d).id = "metrics::00042";
 ```
 
-Với body ở mục 4, giá trị mong đợi theo thứ tự là `"string"`, `"number"` và `"boolean"`. Nếu kết quả khác, nên kiểm tra dữ liệu nguồn hoặc migration trước khi nghi ngờ converter.
+With the body from Section 4, the expected values in order are `"string"`, `"number"`, and `"boolean"`. If the result differs, inspect the source data or migration before suspecting the converter.
 
-Các truy vấn thực tế cần xem xét **index trên field dùng để lọc**, kiểm soát tham số SQL++ và bảo đảm tên field JSON nhất quán. Tên `customer_code` trong câu truy vấn phải là tên đã lưu, không nhất thiết trùng `customerCode` trong class Java.
+Real-world queries must consider **indexes on filter fields**, SQL++ parameter control, and consistent JSON field names. The name `customer_code` in the query must match the stored name, not necessarily `customerCode` in the Java class.
 
-## 13. Array, object và giá trị số/chuỗi lồng nhau
+## 13. Nested Arrays, Objects, and Numeric/String Values
 
-Tuy trọng tâm là kiểu đơn giản, chúng thường nằm trong `List` và `Map`. Spring Data Couchbase có thể mapping các collection chứa kiểu được hỗ trợ theo cấu trúc JSON tự nhiên:
+Although the focus is on simple types, they often live inside `List` and `Map`. Spring Data Couchbase can map collections containing supported types using natural JSON structures:
 
 ```java
 @Field
@@ -395,7 +395,7 @@ Map<String, Integer> quantities;
 List<Boolean> auditFlags;
 ```
 
-Biểu diễn JSON:
+JSON representation:
 
 ```json
 {
@@ -405,69 +405,69 @@ Biểu diễn JSON:
 }
 ```
 
-Các key của JSON object là string; các phần tử của array có thể mang nhiều kiểu JSON khác nhau. Với dữ liệu có cấu trúc rõ, ưu tiên kiểu Java cụ thể như `Map<String, Integer>` hoặc `List<String>` để giảm nhập nhằng khi giải mã. Với `Map<String, Object>` từ dữ liệu tùy ý, việc nhận lại `Integer`, `Long`, `Double` hay một kiểu `Number` khác không nên được coi là hợp đồng ổn định nếu chưa kiểm chứng codec.
+JSON object keys are strings; array elements can hold heterogeneous JSON types. For well-structured data, prefer concrete Java types like `Map<String, Integer>` or `List<String>` to reduce decoding ambiguity. With `Map<String, Object>` over arbitrary data, receiving `Integer`, `Long`, `Double`, or another `Number` subtype should not be relied upon as a stable contract unless verified against the codec.
 
-Tránh lưu số lượng dưới dạng `"2"` trong một phần tử và `2` ở phần tử khác: JSON vẫn hợp lệ nhưng code và query sẽ phải xử lý nhiều schema khác nhau.
+Avoid storing quantities as `"2"` in one element and `2` in another: the JSON remains valid, but application code and queries will have to cope with inconsistent schemas.
 
-## 14. Sai sót thực tế và hướng xử lý
+## 14. Practical Pitfalls and Troubleshooting
 
-| Triệu chứng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Causes | Resolution |
 | --- | --- | --- |
-| `Boolean verified` đọc thành `null` | Field không tồn tại hoặc chứa JSON `null`; ghi `null` đã bỏ field | Kiểm tra body thật, dùng `IS NULL`/`IS MISSING`, xác định default nghiệp vụ. |
-| Đọc số vào `int` bị lỗi | JSON number vượt phạm vi 32-bit hoặc đã bị lưu thành string | Chọn kiểu Java phù hợp, validate dữ liệu và migration trước khi đổi schema. |
-| Số tiền lệch vài đơn vị nhỏ | Tính toán bằng `float`/`double` gây sai số | Dùng đơn vị nguyên nhỏ nhất hoặc decimal contract được kiểm thử. |
-| Mã `"00042"` trở thành `"42"` | Mã đã từng bị xử lý như số | Lưu mã định danh kiểu `String` ngay từ đầu; bổ sung kiểm tra đầu vào. |
-| Số nguyên lớn thay đổi sau round-trip | Client trung gian dùng JavaScript `Number` hoặc codec khác | Xác định client gây đổi, dùng string cho mã lớn không cần số học. |
-| Điều kiện `verified = TRUE` không khớp | Dữ liệu cũ chứa `"true"` hoặc `1` | Chuẩn hóa/migrate về boolean JSON; hạn chế conversion tùy tiện trong query. |
-| Truy vấn không tìm thấy field vừa thêm | JSON cũ thiếu field; hoặc tên lưu khác với property Java | Kiểm tra `@Field`, dữ liệu thực, index và giá trị mặc định. |
-| Exception khi ghi `NaN` hoặc `Infinity` | Đây không phải số hợp lệ của JSON chuẩn | Validate giá trị hữu hạn trước khi mapping. |
-| Đọc từ `Map<String, Object>` mất loại số Java mong đợi | JSON chỉ giữ `number`, serializer chọn kiểu trung gian | Dùng DTO/entity có kiểu rõ, test riêng theo serializer được cấu hình. |
+| `Boolean verified` reads as `null` | Field absent or holds JSON `null`; writing `null` omitted the field | Inspect actual body, use `IS NULL`/`IS MISSING`, define business default. |
+| Reading a number into `int` fails | JSON number exceeds 32-bit range or was stored as a string | Pick an appropriate Java type, validate data, and migrate before changing schema. |
+| Monetary total off by a few minor units | Arithmetic with `float`/`double` caused rounding error | Use smallest integer unit or a tested decimal contract. |
+| Code `"00042"` becomes `"42"` | Code was processed as a number at some point | Store identifier codes as `String` from the start; add input validation. |
+| Large integer changes after round-trip | Intermediate client uses JavaScript `Number` or different codec | Identify the altering client; use strings for large IDs needing no arithmetic. |
+| `verified = TRUE` predicate fails to match | Legacy data contains `"true"` or `1` | Normalize/migrate to JSON boolean; avoid ad-hoc conversions in queries. |
+| Query cannot find newly added field | Old JSON lacks the field; or stored name differs from Java property | Check `@Field`, actual data, index, and default values. |
+| Exception when writing `NaN` or `Infinity` | Not valid numbers in standard JSON | Validate finite numbers before mapping. |
+| Reading from `Map<String, Object>` loses expected Java numeric type | JSON only preserves `number`; serializer picks intermediate type | Use strongly typed DTOs/entities and test specifically against the configured serializer. |
 
-Để tìm nguyên nhân, lần lượt kiểm tra **kiểu Java trước ghi → biểu diễn JSON đã lưu → kết quả truy vấn SQL++ → kiểu Java sau đọc**. Sự sai lệch xuất hiện ở ranh giới nào thường cho biết cần chỉnh mapping, serializer, migration hay query.
+To isolate the cause, check step by step: **Java type before write → stored JSON representation → SQL++ query result → Java type after read**. Which boundary exhibits the mismatch typically reveals whether to fix mapping, serializer, migration, or query logic.
 
-## 15. Bài thực hành: kiểm tra hợp đồng kiểu dữ liệu
+## 15. Practice Lab: Verifying the Data Type Contract
 
-### Bài 1 — Đọc đúng JSON từ entity
+### Exercise 1 — Producing Accurate JSON from an Entity
 
-Tạo `CustomerMetrics` theo mục 4 và lưu bằng repository trong một collection thử nghiệm. Đọc lại document dưới dạng JSON để xác nhận:
+Create `CustomerMetrics` from Section 4 and persist it via a repository into a test collection. Read back the document as JSON to verify:
 
-1. `customer_code` là JSON string `"00042"` và không có field `customerCode`.
-2. `attempts` và `balanceDong` đều là JSON number.
-3. `verified` là JSON boolean `false`, không phải chuỗi `"false"`.
-4. `note` bị bỏ qua khi ghi giá trị `null` theo mapping mặc định.
-5. Document key là `metrics::00042`, tách khỏi JSON body.
+1. `customer_code` is JSON string `"00042"` and there is no `customerCode` field.
+2. `attempts` and `balanceDong` are both JSON numbers.
+3. `verified` is JSON boolean `false`, not string `"false"`.
+4. `note` is omitted when writing a `null` value under default mapping.
+5. The document key is `metrics::00042`, separate from the JSON body.
 
-### Bài 2 — Đọc schema cũ
+### Exercise 2 — Reading Legacy Schemas
 
-Chuẩn bị ba document có `verified: false`, `verified: null` và không có field `verified`. Dùng `TYPE`, `IS NULL`, `IS MISSING` và `IS VALUED` để phân loại. Đọc từng document sang entity chứa `Boolean verified` và ghi nhận thông tin nào còn phân biệt được sau mapping.
+Prepare three documents containing `verified: false`, `verified: null`, and no `verified` field. Use `TYPE`, `IS NULL`, `IS MISSING`, and `IS VALUED` to classify them. Read each document into an entity with `Boolean verified` and record which distinctions remain observable after mapping.
 
-### Bài 3 — Thử giới hạn và độ chính xác
+### Exercise 3 — Testing Limits and Precision
 
-- Thử một giá trị lớn hơn `Integer.MAX_VALUE` rồi đọc vào `Integer` và `Long`, ghi lại hành vi.
-- Dùng `double` tính `0.1 + 0.2` và so với `0.3`; từ đó đề xuất kiểu dữ liệu để lưu tiền.
-- Truyền `9007199254740993` qua một môi trường có JavaScript Number, nếu có, và so với dạng string `"9007199254740993"`.
-- Thử validate `Double.NaN` bằng `Double.isFinite()` trước ghi.
+- Try a value larger than `Integer.MAX_VALUE` and read it into both `Integer` and `Long`, recording the behavior.
+- Compute `0.1 + 0.2` using `double` and compare with `0.3`; from that, propose a type for storing money.
+- Pass `9007199254740993` through an environment using JavaScript `Number`, if available, and compare with string `"9007199254740993"`.
+- Try validating `Double.NaN` with `Double.isFinite()` before writing.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. Vì sao JSON `29` không cho biết property gốc của Java là `int` hay `long`?
-2. Khi nào cần `Boolean` thay vì `boolean`?
-3. Khác biệt giữa `{"active": false}`, `{"active": null}` và `{}` là gì?
-4. Tại sao mã khách hàng `"00042"` nên là string?
-5. Vì sao một giá trị Java `long` có thể gặp rủi ro độ chính xác ở client khác?
-6. Khi nào dùng `long amountDong`, khi nào cần một hợp đồng decimal riêng?
-7. `TYPE(1)` và `TYPE(1.0)` có cho hai kết quả khác nhau không?
-8. Vì sao `NaN` không nên được đưa vào dữ liệu JSON?
-9. Bước nào chịu trách nhiệm mapping Java field và bước nào thực sự gửi JSON đến Couchbase?
-10. Khi SQL++ cho biết `TYPE(d.verified) = "string"`, cần kiểm tra điều gì trước khi sửa entity Java?
+1. Why does JSON `29` not reveal whether the original Java property was `int` or `long`?
+2. When is `Boolean` needed instead of `boolean`?
+3. What is the difference between `{"active": false}`, `{"active": null}`, and `{}`?
+4. Why should customer code `"00042"` be stored as a string?
+5. Why can a Java `long` face precision risks in another client?
+6. When should you use `long amountDong`, and when do you need a dedicated decimal contract?
+7. Do `TYPE(1)` and `TYPE(1.0)` return two different results?
+8. Why should `NaN` not be placed into JSON data?
+9. Which step is responsible for mapping Java fields, and which step actually sends JSON to Couchbase?
+10. When SQL++ reports `TYPE(d.verified) = "string"`, what should you check before modifying the Java entity?
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Data Couchbase — Modeling Entities / Datatypes and Converters](https://docs.spring.io/spring-data/couchbase/reference/couchbase/entity.html): bảng kiểu Java nguyên thủy và biểu diễn JSON, field `null` được bỏ qua khi ghi, `Map` và `List`.
-- [Couchbase Server — SQL++ Data Types](https://docs.couchbase.com/server/current/n1ql/n1ql-language-reference/datatypes.html): định nghĩa `number`, `string`, `boolean`, `NULL` và `MISSING`.
-- [Couchbase Server — Type Functions](https://docs.couchbase.com/server/current/n1ql/n1ql-language-reference/typefun.html): `TYPE()`, các hàm kiểm tra/chuyển kiểu.
+- [Spring Data Couchbase — Modeling Entities / Datatypes and Converters](https://docs.spring.io/spring-data/couchbase/reference/couchbase/entity.html): primitive Java types table and JSON representation, `null` fields skipped on write, `Map` and `List`.
+- [Couchbase Server — SQL++ Data Types](https://docs.couchbase.com/server/current/n1ql/n1ql-language-reference/datatypes.html): definitions of `number`, `string`, `boolean`, `NULL`, and `MISSING`.
+- [Couchbase Server — Type Functions](https://docs.couchbase.com/server/current/n1ql/n1ql-language-reference/typefun.html): `TYPE()`, type-checking/conversion functions.
 - [Couchbase Server — Comparison Operators](https://docs.couchbase.com/server/current/n1ql/n1ql-language-reference/comparisonops.html): `IS NULL`, `IS MISSING`, `IS VALUED`.
-- [Couchbase Java SDK — JSON Modelling](https://docs.couchbase.com/java-sdk/current/howtos/json.html): SDK serializer, `JsonObject` và JSON mapping.
-- [Couchbase Eventing — JSON Number Precision](https://docs.couchbase.com/server/current/eventing/eventing-Terminologies.html): giới hạn số nguyên chính xác trong môi trường JavaScript/V8.
+- [Couchbase Java SDK — JSON Modelling](https://docs.couchbase.com/java-sdk/current/howtos/json.html): SDK serializer, `JsonObject`, and JSON mapping.
+- [Couchbase Eventing — JSON Number Precision](https://docs.couchbase.com/server/current/eventing/eventing-Terminologies.html): exact integer limits in JavaScript/V8 environments.
 
-> **Ghi nhớ:** Chọn kiểu Java theo ngữ nghĩa và giới hạn dữ liệu; xác định hợp đồng JSON độc lập với kiểu Java; thử round-trip bằng chính phiên bản Spring Data, SDK và các client sẽ dùng trong hệ thống.
+> **Remember:** Choose Java types by data semantics and bounds; define the JSON contract independently of Java types; test round-trips with the exact versions of Spring Data, SDK, and clients used in your system.

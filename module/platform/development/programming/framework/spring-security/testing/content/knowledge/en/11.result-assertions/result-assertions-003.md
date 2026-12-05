@@ -1,26 +1,26 @@
-# `withUsername`, `withRoles` và kiểm tra authorities theo API phù hợp
+# `withUsername`, `withRoles`, and Checking Authorities with the Right API
 
-## 1. Mục tiêu của bài học
+## 1. Lesson Objective
 
-Khi viết kiểm thử bảo mật, việc xác nhận một request đã được xác thực mới là bước đầu. Người dùng có thể đăng nhập thành công nhưng hệ thống lại gắn sai tên tài khoản, cấp nhầm role `ADMIN` hoặc thiếu authority `SCOPE_report:read`. Những sai sót này có thể khiến endpoint trả về kết quả ngoài chính sách dự kiến.
+When writing security tests, verifying that a request is authenticated is only the first step. A user might log in successfully, yet the system could assign the wrong account name, mistakenly grant the `ADMIN` role, or omit the `SCOPE_report:read` authority. Such mistakes can cause endpoints to return results outside the intended policy.
 
-Trong module **SPRING_SECURITY_TESTING**, chúng ta kiểm chứng xác thực, phân quyền và bảo vệ HTTP bằng `spring-security-test` trên ứng dụng Servlet và Reactive. Chương **Khẳng định kết quả** tập trung vào cách kiểm tra kết quả sau request. Riêng bài này hướng dẫn ba nhóm khẳng định trên **Spring MVC/Servlet với `MockMvc`**:
+In the **SPRING_SECURITY_TESTING** module, we verify authentication, authorization, and HTTP protection using `spring-security-test` on Servlet and Reactive applications. The **Result Assertions** chapter focuses on checking outcomes after a request. This lesson specifically covers three assertion groups on **Spring MVC/Servlet with `MockMvc`**:
 
-- `authenticated().withUsername(...)`: kiểm tra danh tính của người dùng.
-- `authenticated().withRoles(...)`: kiểm tra danh sách role theo tiền tố chuẩn `ROLE_`.
-- `authenticated().withAuthorities(...)`: kiểm tra authority đầy đủ, bao gồm role, permission hoặc scope OAuth2.
+- `authenticated().withUsername(...)`: checks the user's identity.
+- `authenticated().withRoles(...)`: checks the list of roles using the standard `ROLE_` prefix.
+- `authenticated().withAuthorities(...)`: checks full authorities, including roles, permissions, or OAuth2 scopes.
 
-Điểm quan trọng: các overload của `withAuthorities` **khác nhau theo phiên bản Spring Security**. Cần chọn đúng chữ ký API trước khi sao chép ví dụ vào dự án.
+Important note: the overloads of `withAuthorities` **differ across Spring Security versions**. Choose the right API signature before copying examples into your project.
 
-Kết thúc bài, bạn có thể phân biệt username, role và authority; viết phép kiểm tra trên một request thành công hoặc bị từ chối; và lựa chọn cách khẳng định phù hợp cho `@WithMockUser`, HTTP Basic và JWT/OAuth2/OIDC giả lập.
+By the end of this lesson, you will be able to distinguish username, role, and authority; write assertions on both successful and denied requests; and select appropriate assertions for `@WithMockUser`, HTTP Basic, and mocked JWT/OAuth2/OIDC.
 
-## 2. Ba khái niệm liên quan nhưng không đồng nghĩa
+## 2. Three Related but Non-Identical Concepts
 
-Một `Authentication` thường chứa principal, tên danh tính và tập hợp `GrantedAuthority`:
+An `Authentication` typically contains a principal, an identity name, and a collection of `GrantedAuthority`:
 
 ```mermaid
 flowchart TD
-    A["Authentication của request"] --> B["Principal / tên danh tính"]
+    A["Request Authentication"] --> B["Principal / identity name"]
     A --> C["Collection<GrantedAuthority>"]
     B --> D["withUsername(\"mai\")"]
     C --> E["ROLE_USER"]
@@ -32,17 +32,17 @@ flowchart TD
     G --> I
 ```
 
-| Khía cạnh | Dữ liệu thường gặp | Matcher thích hợp | Cần lưu ý |
+| Aspect | Typical Values | Appropriate Matcher | Notes |
 | --- | --- | --- | --- |
-| Tên tài khoản | `mai`, `quantri`, `account-42` | `withUsername("mai")` | Không phải tên hiển thị của người dùng |
-| Role | `USER`, `ADMIN` | `withRoles("USER")` | Matcher gắn tiền tố `ROLE_` theo quy ước mặc định |
-| Authority của role | `ROLE_USER`, `ROLE_ADMIN` | `withAuthorities(...)` | Phải dùng giá trị đầy đủ |
-| Scope của OAuth2/JWT | `SCOPE_report:read` | `withAuthorities(...)` | Scope không tự trở thành role |
-| Quyền chi tiết của ứng dụng | `document:approve` | `withAuthorities(...)` | Không cần tiền tố `ROLE_` nếu policy dùng `hasAuthority` |
+| Account name | `mai`, `quantri`, `account-42` | `withUsername("mai")` | Not the user's display name |
+| Role | `USER`, `ADMIN` | `withRoles("USER")` | The matcher adds the `ROLE_` prefix by default convention |
+| Role authority | `ROLE_USER`, `ROLE_ADMIN` | `withAuthorities(...)` | Must pass the full value |
+| OAuth2/JWT scope | `SCOPE_report:read` | `withAuthorities(...)` | Scopes do not automatically become roles |
+| Fine-grained app permission | `document:approve` | `withAuthorities(...)` | No `ROLE_` prefix needed if the policy uses `hasAuthority` |
 
-Theo quy ước phổ biến của Spring Security, `hasRole("ADMIN")` yêu cầu authority `ROLE_ADMIN`; `hasAuthority("SCOPE_report:read")` kiểm tra đúng chuỗi `SCOPE_report:read`. Các so sánh này phân biệt hoa/thường. Một tên authority tùy biến có thể dùng tiền tố khác, nhưng cần khớp với cách ứng dụng cấu hình và tạo quyền.
+Under Spring Security's standard convention, `hasRole("ADMIN")` requires the `ROLE_ADMIN` authority; `hasAuthority("SCOPE_report:read")` checks for the exact string `SCOPE_report:read`. These comparisons are case-sensitive. A custom authority name may use a different prefix, as long as it matches how the application configures and creates authorities.
 
-Sự phân biệt này rất quan trọng khi một người dùng có nhiều quyền. Ví dụ:
+This distinction matters greatly when a user holds multiple authorities. For example:
 
 ```text
 username: mai
@@ -52,14 +52,14 @@ authorities:
   - document:approve
 ```
 
-Người dùng này có role `USER`, đồng thời có thêm một scope và một permission. Việc kiểm tra riêng `withRoles("USER")` không đủ để chứng minh cả hai quyền còn lại đã được cấp đúng.
+This user has the `USER` role, along with a scope and a permission. Checking `withRoles("USER")` alone is not enough to prove the other two authorities were granted properly.
 
-## 3. Chuẩn bị `MockMvc` với Spring Security
+## 3. Setting Up `MockMvc` with Spring Security
 
-Trong ứng dụng Spring Boot Servlet sử dụng `spring-boot-starter-web`, `spring-boot-starter-security` và `spring-boot-starter-test`, cần thêm `spring-security-test` vào phạm vi test:
+In a Spring Boot Servlet application using `spring-boot-starter-web`, `spring-boot-starter-security`, and `spring-boot-starter-test`, add `spring-security-test` in the test scope:
 
 ```xml
-<!-- Maven: version được quản lý bởi Spring Boot BOM khi có -->
+<!-- Maven: version is managed by the Spring Boot BOM when present -->
 <dependency>
     <groupId>org.springframework.security</groupId>
     <artifactId>spring-security-test</artifactId>
@@ -67,13 +67,13 @@ Trong ứng dụng Spring Boot Servlet sử dụng `spring-boot-starter-web`, `s
 </dependency>
 ```
 
-Hoặc Gradle:
+Or Gradle:
 
 ```groovy
 testImplementation 'org.springframework.security:spring-security-test'
 ```
 
-Cấu hình kiểm thử tích hợp phổ biến:
+Common integration test configuration:
 
 ```java
 @SpringBootTest
@@ -83,9 +83,9 @@ class SecurityResultTest {
 }
 ```
 
-Nếu tự dựng `MockMvc` bằng `MockMvcBuilders.webAppContextSetup(context)`, hãy dùng `.apply(springSecurity())` để gắn chuỗi filter bảo mật cùng cơ chế hỗ trợ `SecurityContext` thử nghiệm. Những `ResultMatcher` trong bài dành cho `MockMvc`; không gọi trực tiếp chúng trên `WebTestClient` của WebFlux.
+If you construct `MockMvc` manually with `MockMvcBuilders.webAppContextSetup(context)`, call `.apply(springSecurity())` to attach the security filter chain and test `SecurityContext` support. The `ResultMatcher` instances in this lesson are for `MockMvc`; do not call them directly on WebFlux's `WebTestClient`.
 
-Các import tĩnh cần thiết:
+Required static imports:
 
 ```java
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.*;
@@ -94,9 +94,9 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 ```
 
-### Một ứng dụng ví dụ
+### A Sample Application
 
-Giả sử có ba endpoint: xem thông tin chính mình, xem bảng quản trị và xem báo cáo. Controller dùng `Authentication` để trả về tên người dùng ở endpoint đầu tiên:
+Suppose there are three endpoints: viewing your own profile, viewing an admin dashboard, and viewing reports. The controller uses `Authentication` to return the username in the first endpoint:
 
 ```java
 @RestController
@@ -120,7 +120,7 @@ class ExampleController {
 }
 ```
 
-Áp dụng chính sách URL theo hai kiểu khác nhau: role và authority:
+Apply URL policies in two different styles—role and authority:
 
 ```java
 @Configuration
@@ -150,11 +150,11 @@ class ExampleSecurityConfig {
 }
 ```
 
-Các lớp ví dụ cần nằm trong vùng quét component của ứng dụng Spring Boot. Để tập trung vào matcher, các import Java/Spring thông thường được lược bớt. `{noop}` chỉ dành cho dữ liệu demo; ứng dụng thực tế phải dùng phương pháp mã hóa mật khẩu phù hợp. HTTP Basic giúp phân biệt test dùng thông tin đăng nhập đi qua filter với test giả lập danh tính bằng `user()`.
+The sample classes must reside within the Spring Boot application's component scan scope. Standard Java/Spring imports are omitted to keep focus on the matchers. `{noop}` is only for demo data; real applications must use an appropriate password encoding method. HTTP Basic helps distinguish tests whose credentials pass through the filter from tests that mock an identity with `user()`.
 
-## 4. `withUsername`: đúng tài khoản đã được nhận diện
+## 4. `withUsername`: The Expected Account Was Recognized
 
-`authenticated()` chỉ cho biết request có danh tính đã xác thực. `withUsername` bổ sung yêu cầu **danh tính đó phải đúng tên**:
+`authenticated()` only tells you that the request has an authenticated identity. `withUsername` adds the requirement that **this identity must have the expected name**:
 
 ```java
 @Test
@@ -167,9 +167,9 @@ void basicAuthShouldIdentifyMai() throws Exception {
 }
 ```
 
-Nếu hệ thống nhận nhầm một principal khác, phép kiểm tra username sẽ phát hiện lỗi ngay cả khi response vẫn trả `200`. Phép kiểm tra `jsonPath` giúp đối chiếu thêm dữ liệu JSON mà controller gửi về client.
+If the system mistakenly resolves a different principal, the username check catches the bug even when the response still returns `200`. The `jsonPath` check cross-verifies the JSON payload returned by the controller to the client.
 
-Khi username được tạo sẵn bằng `@WithMockUser`, ý nghĩa sẽ khác:
+When the username is pre-populated via `@WithMockUser`, the meaning differs:
 
 ```java
 @Test
@@ -181,19 +181,19 @@ void mockIdentityShouldMatchUsername() throws Exception {
 }
 ```
 
-Test này chứng minh endpoint xử lý đúng **danh tính giả lập** được Spring Security Test cung cấp; nó không kiểm tra quá trình xác minh mật khẩu. Khi cần xác minh đường đi thật của HTTP Basic, dùng `httpBasic(...)` như ví dụ trước.
+This test proves the endpoint handles the **mock identity** supplied by Spring Security Test properly; it does not test password verification. When you need to verify the real HTTP Basic path, use `httpBasic(...)` as in the previous example.
 
-Phân biệt thêm:
+Further distinction:
 
-- `withUsername("mai")` kiểm tra username gắn với principal trong kết quả test.
-- `withAuthenticationName("mai")` kiểm tra `Principal.getName()` của `Authentication` theo API matcher. Nó có ích khi cần làm rõ trường name được xác định bởi loại authentication cụ thể.
-- Không đánh đồng username với tên đầy đủ, email hoặc mã nhân viên nếu principal của ứng dụng dùng một trường khác làm tên định danh.
+- `withUsername("mai")` checks the username associated with the principal in the test result.
+- `withAuthenticationName("mai")` checks `Principal.getName()` on the `Authentication` via the matcher API. This is useful when you need to verify the name field resolved by a specific authentication type.
+- Do not equate username with full name, email, or employee ID if your application's principal uses a different field as its identifier name.
 
-Đối với JWT/OIDC, tên của `Authentication` có thể dựa trên `sub` hoặc một claim được cấu hình. Khi cần chắc chắn một claim cụ thể đúng, hãy kiểm tra trực tiếp principal/token thay vì mặc định claim `email` chính là username.
+For JWT/OIDC, the `Authentication` name may be derived from `sub` or a configured claim. When you need to be certain about a specific claim, inspect the principal/token directly rather than assuming the `email` claim is the username.
 
-## 5. `withRoles`: xác minh role và tiền tố `ROLE_`
+## 5. `withRoles`: Verifying Roles and the `ROLE_` Prefix
 
-Một role được mô hình hóa bằng `GrantedAuthority`. Mặc định Spring Security sử dụng tiền tố `ROLE_`; phương thức `withRoles` **tự thêm** tiền tố này vào role được truyền vào.
+A role is modeled as a `GrantedAuthority`. By default, Spring Security uses the `ROLE_` prefix; the `withRoles` method **automatically prepends** this prefix to the roles passed in.
 
 ```java
 @Test
@@ -208,9 +208,9 @@ void adminRoleShouldAllowDashboard() throws Exception {
 }
 ```
 
-Ở đây `user("quantri").roles("ADMIN")` tạo authority `ROLE_ADMIN`. Bởi vậy matcher đúng là `withRoles("ADMIN")`, không phải `withRoles("ROLE_ADMIN")`. Việc viết thêm tiền tố thủ công dễ dẫn tới so khớp sai (ví dụ kỳ vọng `ROLE_ROLE_ADMIN`).
+Here `user("quantri").roles("ADMIN")` creates the `ROLE_ADMIN` authority. Hence the correct matcher is `withRoles("ADMIN")`, not `withRoles("ROLE_ADMIN")`. Adding the prefix manually easily causes a mismatch (for example, expecting `ROLE_ROLE_ADMIN`).
 
-Nếu một người dùng có nhiều role:
+If a user has multiple roles:
 
 ```java
 mockMvc.perform(get("/api/me")
@@ -221,23 +221,23 @@ mockMvc.perform(get("/api/me")
                .withRoles("USER", "AUDITOR"));
 ```
 
-Với role ít nhất một quyền khác nhau, dùng bộ giá trị role mong đợi phù hợp, đừng dùng `withRoles("ADMIN")` chỉ vì một phần quyền trong hệ thống có chữ `ADMIN`.
+When roles differ by at least one entry, pass the matching expected set of roles rather than passing `withRoles("ADMIN")` just because part of the system's permissions includes the word `ADMIN`.
 
-**Hạn chế cần biết:** `withRoles` không phải công cụ kiểm kê mọi quyền. Ở dòng Spring Security 7.x, tài liệu API mô tả matcher này chỉ xác minh những authority bắt đầu bằng `ROLE_` và bỏ qua authority không phải role. Với dự án có hỗn hợp `ROLE_USER`, `SCOPE_report:read` và permission tùy biến, hãy dùng `withAuthorities(...)` hoặc assertion riêng trên `Authentication` để kiểm tra toàn bộ quyền. Không mặc định hành vi xử lý tập authority hỗn hợp của các phiên bản là giống hệt nhau.
+**Limitation to know:** `withRoles` is not an inventory tool for every authority. In Spring Security 7.x, the API documentation states that this matcher only verifies authorities starting with `ROLE_` and ignores non-role authorities. For projects mixing `ROLE_USER`, `SCOPE_report:read`, and custom permissions, use `withAuthorities(...)` or a custom assertion on `Authentication` to verify the full authority set. Do not assume mixed-authority handling is identical across versions.
 
-## 6. `withAuthorities`: chọn đúng overload theo phiên bản
+## 6. `withAuthorities`: Choosing the Right Overload for Your Version
 
-Authority là chuỗi mà `GrantedAuthority.getAuthority()` biểu diễn, chẳng hạn `ROLE_USER`, `SCOPE_report:read` hay `document:approve`. Khác `withRoles`, việc kiểm tra authority cần truyền **giá trị đầy đủ**, gồm tiền tố nếu có.
+An authority is the string represented by `GrantedAuthority.getAuthority()`, such as `ROLE_USER`, `SCOPE_report:read`, or `document:approve`. Unlike `withRoles`, checking authorities requires passing **the full value**, including any prefix.
 
-### 6.1. Ví dụ tương thích Spring Security 6.x và 7.x
+### 6.1. Example Compatible with Spring Security 6.x and 7.x
 
-Trong Spring Security **6.5.x**, `AuthenticatedMatcher` công khai overload:
+In Spring Security **6.5.x**, `AuthenticatedMatcher` exposes the overload:
 
 ```java
 withAuthorities(Collection<? extends GrantedAuthority> expected)
 ```
 
-Spring Security **7.x** vẫn có overload này. Vì vậy ví dụ sử dụng `List.of(new SimpleGrantedAuthority(...))` là lựa chọn dùng được ở cả hai dòng:
+Spring Security **7.x** still includes this overload. Therefore, using `List.of(new SimpleGrantedAuthority(...))` works across both lines:
 
 ```java
 import java.util.List;
@@ -259,30 +259,30 @@ void reportAccessShouldHaveExactAuthorities() throws Exception {
 }
 ```
 
-`withAuthorities(Collection<? extends GrantedAuthority>)` dùng collection để đối chiếu `Authentication.getAuthorities()`. Khi muốn khẳng định **toàn bộ tập quyền dự kiến**, hãy liệt kê tất cả authority áp dụng cho request đó. Nếu trong chính sách có cả role và scope, đừng chỉ đưa role mà bỏ quên scope.
+`withAuthorities(Collection<? extends GrantedAuthority>)` compares a collection against `Authentication.getAuthorities()`. When asserting the **entire expected set of authorities**, list every authority that applies to that request. If the policy includes both a role and a scope, do not include only the role and forget the scope.
 
-Đây cũng là cách tránh một lỗi biên dịch phổ biến trên Spring Security 6.x:
+This also avoids a common compilation error on Spring Security 6.x:
 
 ```java
-// Sai trên Spring Security 6.5.x: chưa có overload với String...
+// Fails on Spring Security 6.5.x: no String... overload yet
 // .andExpect(authenticated().withAuthorities("SCOPE_report:read"));
 
-// Đúng trên 6.5.x và 7.x:
+// Works on 6.5.x and 7.x:
 .andExpect(authenticated().withAuthorities(
         List.of(new SimpleGrantedAuthority("SCOPE_report:read"))));
 ```
 
-Ví dụ thứ hai chỉ phù hợp với request có **duy nhất** authority `SCOPE_report:read`; nếu request còn `ROLE_USER` hoặc authority khác thì phải đưa chúng vào collection mong đợi hoặc chọn chiến lược kiểm tra một phần như mục 6.3.
+The second snippet only applies to a request whose **only** authority is `SCOPE_report:read`; if the request also carries `ROLE_USER` or other authorities, include them in the expected collection or use a partial-check strategy as in section 6.3.
 
-### 6.2. Overload mới trên Spring Security 7.x
+### 6.2. New Overload in Spring Security 7.x
 
-Ở Spring Security 7.x, API có thêm:
+In Spring Security 7.x, the API adds:
 
 ```java
 withAuthorities(String... authorities)
 ```
 
-Khi dự án đã dùng phiên bản hỗ trợ overload này, có thể viết gọn:
+When your project uses a version that supports this overload, you can write it concisely:
 
 ```java
 mockMvc.perform(get("/api/reports")
@@ -294,13 +294,13 @@ mockMvc.perform(get("/api/reports")
                "ROLE_USER", "SCOPE_report:read"));
 ```
 
-Nếu IDE báo không có `withAuthorities(String...)`, hãy kiểm tra phiên bản **`spring-security-test`** thực tế trong classpath, vì bạn có thể đang dùng dòng 6.x. Đừng đoán phiên bản từ tài liệu đang mở trên web; hãy dùng Javadoc đúng phiên bản ứng dụng hoặc phiên bản do Spring Boot BOM quản lý.
+If your IDE reports that `withAuthorities(String...)` does not exist, check the actual **`spring-security-test`** version on your classpath, as you may be on the 6.x line. Do not guess the version from whatever documentation page is open in your browser; use the Javadoc matching your application's version or the version managed by the Spring Boot BOM.
 
-Một overload khác `withRoles(String rolePrefix, String[] roles)` xuất hiện từ Spring Security 7.0, dành cho tiền tố role tùy biến. Không áp dụng ví dụ overload này cho Spring Security 6.x; với 6.x, khi hệ thống dùng authority khác tiền tố `ROLE_`, có thể kiểm tra bằng `withAuthorities`.
+Another overload, `withRoles(String rolePrefix, String[] roles)`, was introduced in Spring Security 7.0 for custom role prefixes. Do not use this overload in Spring Security 6.x; on 6.x, when the system uses authorities with a prefix other than `ROLE_`, assert them with `withAuthorities`.
 
-### 6.3. Chỉ cần kiểm tra một authority trong nhiều quyền
+### 6.3. Checking Just One Authority Among Many
 
-Đôi khi không cần khẳng định **toàn bộ collection** mà chỉ muốn chứng minh tài khoản có một scope nhất định, không có role nguy hiểm, hoặc các authority đến từ nhiều nguồn. Khi đó sử dụng `withAuthentication(Consumer<Authentication>)`:
+Sometimes you do not want to assert **the entire collection**, but only prove that an account has a specific scope, lacks a dangerous role, or receives authorities from multiple sources. In that case, use `withAuthentication(Consumer<Authentication>)`:
 
 ```java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -319,15 +319,15 @@ mockMvc.perform(get("/api/reports")
        }));
 ```
 
-Điểm khác biệt: `contains(...)` ở đây chỉ kiểm tra quyền bắt buộc có mặt; `doesNotContain(...)` xác nhận quyền không được xuất hiện. Kiểu khẳng định này hữu ích khi tập quyền được bổ sung động hoặc khi muốn kiểm tra chính xác rủi ro leo thang đặc quyền, nhưng không thay thế được kiểm tra toàn bộ authority nếu hợp đồng bảo mật yêu cầu một tập quyền cố định.
+The difference: `contains(...)` only checks that the required authority is present; `doesNotContain(...)` confirms an authority is absent. This style of assertion is useful when authorities are added dynamically or when testing specifically for privilege-escalation risks, though it does not replace checking the full set of authorities if the security contract requires an exact fixed set.
 
-### 6.4. Vai trò của `GrantedAuthority` phức tạp
+### 6.4. Role of Complex `GrantedAuthority` Implementations
 
-`SimpleGrantedAuthority` phù hợp với role, scope và quyền được biểu diễn bằng chuỗi. Nếu ứng dụng tự xây một implementation `GrantedAuthority` chứa dữ liệu phức tạp, `getAuthority()` có thể trả về `null`. Khi đó không thể dựa vào phép so sánh chuỗi để hiểu toàn bộ chính sách; nên kiểm tra đối tượng authority thực tế bằng `withAuthentication(...)` và một assertion phù hợp với cấu trúc dữ liệu đó.
+`SimpleGrantedAuthority` fits roles, scopes, and permissions represented as strings. If an application builds a custom `GrantedAuthority` implementation holding complex data, `getAuthority()` might return `null`. In that situation, string comparisons alone cannot capture the whole policy; inspect the actual authority objects using `withAuthentication(...)` and an assertion tailored to that data structure.
 
-## 7. Các ca bị từ chối cũng cần kiểm tra danh tính và quyền
+## 7. Denied Cases Also Need Identity and Authority Checks
 
-Trong nhiều hệ thống, hai request có cùng status `403` nhưng nguyên nhân khác nhau. Nếu `ROLE_USER` yêu cầu endpoint admin, người dùng có thể **đã được xác thực** nhưng không có `ROLE_ADMIN`:
+In many systems, two requests can both return `403` for different reasons. If `ROLE_USER` requests an admin endpoint, the user may **already be authenticated** but lack `ROLE_ADMIN`:
 
 ```java
 @Test
@@ -341,7 +341,7 @@ void ordinaryUserCannotOpenAdminDashboard() throws Exception {
 }
 ```
 
-Nếu `/api/reports` yêu cầu scope `SCOPE_report:read`, người dùng chỉ có `SCOPE_report:write` bị từ chối:
+If `/api/reports` requires `SCOPE_report:read`, a user who only has `SCOPE_report:write` is denied:
 
 ```java
 @Test
@@ -357,9 +357,9 @@ void userWithoutReadScopeCannotViewReports() throws Exception {
 }
 ```
 
-Hai test kiểm chứng đồng thời status của policy và **quyền thực tế của request bị chặn**. Nếu chỉ kiểm tra `isForbidden()`, test không cho biết request thất bại do sai role, sai scope, CSRF hay filter khác.
+Both tests simultaneously verify the policy status and **the actual authorities of the blocked request**. If you only assert `isForbidden()`, the test does not reveal whether the request failed due to a wrong role, wrong scope, CSRF, or another filter.
 
-Ngược lại, với request anonymous:
+Conversely, for an anonymous request:
 
 ```java
 mockMvc.perform(get("/api/admin/dashboard"))
@@ -367,11 +367,11 @@ mockMvc.perform(get("/api/admin/dashboard"))
        .andExpect(unauthenticated());
 ```
 
-Với `httpBasic()` như cấu hình ví dụ, status anonymous là `401`. Trong ứng dụng dùng form login, request không đăng nhập thường bị chuyển hướng tới trang login; không mặc định `401` là kết quả của mọi cơ chế xác thực.
+With `httpBasic()` as in the sample configuration, the anonymous status is `401`. In an application using form login, unauthenticated requests are typically redirected to the login page; do not assume `401` is the outcome for every authentication mechanism.
 
-## 8. JWT, OAuth2/OIDC: kiểm tra đúng trường và loại quyền
+## 8. JWT, OAuth2/OIDC: Checking the Right Fields and Authority Types
 
-Trong resource server, Spring Security thường ánh xạ scope thành authority có tiền tố `SCOPE_`. Chẳng hạn scope `report:read` có thể trở thành authority `SCOPE_report:read`. Request post-processor `jwt()` giúp mô phỏng principal JWT đã được xác thực:
+In a resource server, Spring Security commonly maps scopes to authorities with the `SCOPE_` prefix. For instance, the `report:read` scope can become the `SCOPE_report:read` authority. The `jwt()` request post-processor simulates an authenticated JWT principal:
 
 ```java
 mockMvc.perform(get("/api/reports")
@@ -389,11 +389,11 @@ mockMvc.perform(get("/api/reports")
        }));
 ```
 
-Ở đây `/api/reports` là endpoint trong ví dụ mục 3; để chạy riêng đoạn này, dự án cũng phải có các dependency JWT phù hợp. `jwt()` chỉ đưa token đã được giả lập vào `SecurityContext`, **không thực thi xác minh chữ ký, `iss`, `aud` hay `exp` như một request Bearer token thật**. Vì thế, dùng matcher để kiểm tra quyền sau ánh xạ và viết ca kiểm thử riêng cho quá trình xác minh JWT nếu đó là yêu cầu.
+Here `/api/reports` is the endpoint from section 3's example; to run this snippet independently, the project must also include the appropriate JWT dependencies. `jwt()` simply puts a mocked token into `SecurityContext` and **does not verify signature, `iss`, `aud`, or `exp` like a real Bearer token request**. Therefore, use the matcher to verify mapped authorities and write separate test cases for JWT verification if that is a requirement.
 
-Với OAuth2/OIDC Login, `oauth2Login()` và `oidcLogin()` cũng tạo principal và authority phục vụ test. Tuy nhiên, `withUsername(...)` không nên bị dùng như cách mặc định để kiểm tra mọi claim của OIDC. Nếu yêu cầu là email, subject, issuer hoặc quyền riêng, hãy dùng `withAuthentication(...)` để lấy `OAuth2AuthenticationToken`/`OidcUser` và kiểm tra trực tiếp các giá trị đó.
+With OAuth2/OIDC Login, `oauth2Login()` and `oidcLogin()` also create principals and authorities for testing. However, `withUsername(...)` should not be used by default to check arbitrary OIDC claims. If the requirement involves email, subject, issuer, or custom claims, use `withAuthentication(...)` to obtain the `OAuth2AuthenticationToken`/`OidcUser` and assert those values directly.
 
-Ví dụ minh họa khi endpoint `/api/oidc-profile` tồn tại và nhận OIDC principal:
+Illustrative example assuming an `/api/oidc-profile` endpoint exists and accepts an OIDC principal:
 
 ```java
 mockMvc.perform(get("/api/oidc-profile")
@@ -407,13 +407,13 @@ mockMvc.perform(get("/api/oidc-profile")
        }));
 ```
 
-Đây là tình huống mở rộng, không phải endpoint của controller mẫu; URL, các bộ lọc và cơ chế phân quyền phải phù hợp với ứng dụng cần kiểm thử. Kiểm thử giả lập OIDC không chứng minh toàn bộ authorization code flow hay xác minh ID Token của nhà cung cấp danh tính.
+This is an extended scenario, not an endpoint of the sample controller; the URL, filters, and authorization rules must match the application under test. Mocked OIDC tests do not prove the full authorization code flow or ID Token verification against the identity provider.
 
-## 9. Khác biệt khi dùng WebTestClient trên Reactive
+## 9. Differences When Using WebTestClient in Reactive Applications
 
-`authenticated().withUsername(...)`, `withRoles(...)` và `withAuthorities(...)` đang nói tới `SecurityMockMvcResultMatchers`, thuộc đường xử lý Servlet. **Không** chuyển nguyên các matcher này sang `WebTestClient` trong Spring WebFlux.
+`authenticated().withUsername(...)`, `withRoles(...)`, and `withAuthorities(...)` refer to `SecurityMockMvcResultMatchers`, which belong to the Servlet processing path. Do **not** port these matchers verbatim to `WebTestClient` in Spring WebFlux.
 
-WebFlux sử dụng các cấu hình thử nghiệm như `SecurityMockServerConfigurers.mockUser()` và `mockJwt()`, kết hợp assertion HTTP và body của WebTestClient:
+WebFlux uses test configurers such as `SecurityMockServerConfigurers.mockUser()` and `mockJwt()`, combined with WebTestClient's HTTP and body assertions:
 
 ```java
 // import static org.springframework.security.test.web.reactive.server
@@ -427,43 +427,43 @@ webTestClient.mutateWith(mockUser("mai").roles("USER"))
              .jsonPath("$.username").isEqualTo("mai");
 ```
 
-Đoạn này giả định một endpoint Reactive `/api/me` trả JSON có trường `username`. Muốn kiểm tra authority trong logic Reactive, có thể kiểm tra response phản ánh quyền được phép hoặc kiểm tra thành phần `ReactiveSecurityContextHolder` tại tầng service/controller bằng phương pháp phù hợp. `mockUser()` và `mockJwt()` chỉ giả lập danh tính; chúng không thay thế ca kiểm tra pipeline xác thực thật.
+This snippet assumes a Reactive `/api/me` endpoint returning JSON with a `username` field. To test authorities in Reactive logic, you can verify a response that reflects allowed permissions or test components using `ReactiveSecurityContextHolder` at the service/controller layer with the appropriate approach. `mockUser()` and `mockJwt()` only mock identity; they do not replace tests for the real authentication pipeline.
 
-## 10. Cách đọc lỗi và thiết kế assertion có ý nghĩa
+## 10. Diagnosing Errors and Designing Meaningful Assertions
 
-| Triệu chứng | Nguyên nhân thường gặp | Hướng xử lý |
+| Symptom | Common Cause | Resolution |
 | --- | --- | --- |
-| `authenticated()` pass nhưng `withUsername` fail | Đã đăng nhập nhưng nhận nhầm principal, hoặc test kỳ vọng tên không đúng | Kiểm tra `Authentication` của request và trường định danh thực tế |
-| `withRoles("ROLE_ADMIN")` fail | Đưa tiền tố `ROLE_` vào giá trị role | Dùng `withRoles("ADMIN")`; kiểm tra đủ authority với `ROLE_ADMIN` nếu cần |
-| `withRoles("USER")` pass nhưng thiếu `SCOPE_report:read` | Chỉ kiểm tra role, không kiểm tra scope/permission | Thêm `withAuthorities(...)` hoặc assertion riêng với `withAuthentication(...)` |
-| `withAuthorities("SCOPE_x")` không biên dịch | Dùng Spring Security 6.x, thiếu overload `String...` | Dùng `withAuthorities(List.of(new SimpleGrantedAuthority("SCOPE_x")))` |
-| Request `403` dù `authenticated()` pass | Người dùng đã xác thực nhưng thiếu quyền hoặc bị chặn bởi lớp bảo vệ khác | So sánh `hasRole`, `hasAuthority`, CSRF và các handler tùy chỉnh |
-| Test giả lập `jwt()` pass nhưng token HTTP thật thất bại | Giả lập bỏ qua việc xác minh chữ ký/claim theo decoder | Viết thêm ca gửi Bearer token qua filter và `JwtDecoder` |
-| Matcher đúng nhưng endpoint không có policy như dự kiến | `MockMvc` không gắn filter chain hoặc test dùng cấu hình khác | Tích hợp Spring Security với MockMvc và kiểm tra cấu hình test |
+| `authenticated()` passes but `withUsername` fails | Logged in with a different principal than expected, or test expects the wrong name | Inspect the request's `Authentication` and actual identifier field |
+| `withRoles("ROLE_ADMIN")` fails | Included the `ROLE_` prefix in the role value | Use `withRoles("ADMIN")`; assert full authorities with `ROLE_ADMIN` if needed |
+| `withRoles("USER")` passes yet `SCOPE_report:read` is missing | Only checked roles, not scopes/permissions | Add `withAuthorities(...)` or a custom assertion with `withAuthentication(...)` |
+| `withAuthorities("SCOPE_x")` does not compile | Using Spring Security 6.x, which lacks the `String...` overload | Use `withAuthorities(List.of(new SimpleGrantedAuthority("SCOPE_x")))` |
+| Request returns `403` even though `authenticated()` passes | User is authenticated but lacks authority or is blocked by another protection layer | Check `hasRole`, `hasAuthority`, CSRF, and custom handlers |
+| Mocked `jwt()` test passes but real HTTP token fails | Mock bypasses signature/claim verification by the decoder | Add a test sending a Bearer token through the filter and `JwtDecoder` |
+| Matcher passes but endpoint lacks expected policy | `MockMvc` does not have the filter chain attached or test loads a different config | Integrate Spring Security with MockMvc and verify test configuration |
 
-### Checklist khi viết một phép kiểm tra kết quả bảo mật
+### Checklist When Writing a Security Result Assertion
 
-1. **Xác định danh tính kỳ vọng**: người dùng là ai (`withUsername`) hay đối tượng token/claim nào (`withAuthentication`).
-2. **Xác định policy**: endpoint yêu cầu role qua `hasRole` hay authority qua `hasAuthority`.
-3. **Chọn API khớp với chính sách**: `withRoles` cho role mặc định; `withAuthorities` cho authority đầy đủ; lambda khi cần kiểm tra một phần hoặc cấu trúc đặc biệt.
-4. **Đối chiếu phiên bản**: với Spring Security 6.x, dùng overload collection của `withAuthorities`; overload chuỗi có ở 7.x.
-5. **Kiểm tra status và payload riêng**: `authenticated()` không tự chứng minh được phép truy cập và `status().isOk()` không tự chứng minh danh tính.
+1. **Identify the expected identity**: who the user is (`withUsername`) or which token/claim object is expected (`withAuthentication`).
+2. **Identify the policy**: whether the endpoint requires a role via `hasRole` or an authority via `hasAuthority`.
+3. **Choose the API matching the policy**: `withRoles` for default roles; `withAuthorities` for full authorities; a lambda when partial checks or special structures are needed.
+4. **Check your version**: on Spring Security 6.x, use the collection overload of `withAuthorities`; the string overload is available in 7.x.
+5. **Check status and payload separately**: `authenticated()` alone does not prove access was granted, and `status().isOk()` alone does not prove identity.
 
-Không nên so sánh toàn bộ `Authentication` khi mục tiêu chỉ là username hoặc một authority. Principal có thể chứa dữ liệu runtime như details, token, session; assertion quá rộng dễ trở nên giòn và không phản ánh yêu cầu nghiệp vụ.
+Do not compare the entire `Authentication` when the goal is just a username or a single authority. The principal may contain runtime data such as details, tokens, or session info; overly broad assertions become brittle and fail to reflect business requirements.
 
-## 11. Bài tập áp dụng
+## 11. Practice Exercise
 
-Từ controller ví dụ, thực hiện các yêu cầu sau:
+Starting from the sample controller, complete the following tasks:
 
-1. Thêm tài khoản `quantri` với role `ADMIN`. Viết test được phép truy cập `/api/admin/dashboard`, kiểm tra đồng thời `status().isOk()`, `withUsername("quantri")` và `withRoles("ADMIN")`.
-2. Tạo một người dùng có `ROLE_USER` và `SCOPE_report:read`. Viết test cho `/api/reports` bằng overload collection của `withAuthorities`; sau đó thêm `document:approve` vào tài khoản và điều chỉnh assertion để phản ánh đúng tập quyền.
-3. Viết test `/api/reports` với chỉ `SCOPE_report:write`, kỳ vọng `403` và xác nhận rằng danh tính vẫn được xác thực. Giải thích tại sao kiểm tra `withRoles("USER")` sẽ không trả lời đủ câu hỏi về scope.
-4. Viết hai đoạn assertion cùng ý nghĩa cho Spring Security 6.x và 7.x. Chỉ ra đoạn nào sử dụng `withAuthorities(Collection<? extends GrantedAuthority>)`, đoạn nào sử dụng `withAuthorities(String...)`.
-5. Với JWT giả lập, kiểm tra `sub=account-42`, authority `SCOPE_report:read` và giải thích giới hạn của phép kiểm thử đối với chữ ký JWT.
+1. Add an `quantri` account with the `ADMIN` role. Write a test that is allowed to access `/api/admin/dashboard`, checking `status().isOk()`, `withUsername("quantri")`, and `withRoles("ADMIN")` together.
+2. Create a user with `ROLE_USER` and `SCOPE_report:read`. Write a test for `/api/reports` using the collection overload of `withAuthorities`; then add `document:approve` to the account and update the assertion to reflect the full set of authorities.
+3. Write a test for `/api/reports` with only `SCOPE_report:write`, expecting `403` and confirming that the identity is still authenticated. Explain why checking `withRoles("USER")` would not answer the question about scope.
+4. Write two equivalent assertions for Spring Security 6.x and 7.x. Point out which one uses `withAuthorities(Collection<? extends GrantedAuthority>)` and which one uses `withAuthorities(String...)`.
+5. With a mocked JWT, verify `sub=account-42` and authority `SCOPE_report:read`, and explain the limitation of this test regarding JWT signature verification.
 
-**Tiêu chí hoàn thành:** Người học chọn đúng matcher cho từng loại dữ liệu, lý giải được tiền tố `ROLE_`, xử lý đúng sự khác biệt overload giữa Spring Security 6.x và 7.x, đồng thời kiểm tra cả kết quả HTTP và thông tin bảo mật của request.
+**Completion criteria:** The learner chooses the right matcher for each type of data, explains the `ROLE_` prefix, handles the overload difference between Spring Security 6.x and 7.x properly, and asserts both HTTP results and request security information.
 
-## Tài liệu tham khảo chính thức
+## Official References
 
 - [Spring Security — SecurityMockMvcResultMatchers](https://docs.spring.io/spring-security/reference/servlet/test/mockmvc/result-matchers.html)
 - [Spring Security 6.5 — AuthenticatedMatcher API](https://docs.spring.io/spring-security/reference/6.5/api/java/org/springframework/security/test/web/servlet/response/SecurityMockMvcResultMatchers.AuthenticatedMatcher.html)

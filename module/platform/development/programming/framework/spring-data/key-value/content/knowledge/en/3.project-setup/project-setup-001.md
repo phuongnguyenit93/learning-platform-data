@@ -1,52 +1,52 @@
-# Lựa chọn Java, Spring Framework và Spring Data tương thích
+# Selecting Compatible Java, Spring Framework, and Spring Data Versions
 
-Khi khởi tạo một dự án Spring Data KeyValue, quyết định phiên bản cần được thực hiện theo một bộ thống nhất. Java quyết định môi trường biên dịch và chạy ứng dụng; Spring Framework cung cấp container và các hạ tầng nền; Spring Data bổ sung mô hình repository, mapping và thao tác dữ liệu. Nếu các thành phần này lệch khỏi ma trận tương thích, dự án có thể không biên dịch, không khởi động hoặc gặp lỗi liên kết lớp khi chạy.
+When initializing a Spring Data KeyValue project, version decisions must be made as a unified set. Java determines the build and runtime environment; Spring Framework provides the container and foundational infrastructure; Spring Data adds the repository model, mapping, and data operations. If these components drift out of the compatibility matrix, the project may fail to compile, fail to start, or encounter class linkage errors at runtime.
 
-Cách dễ quản lý nhất trong một ứng dụng Spring Boot là chọn phiên bản Spring Boot trước, sau đó để dependency management của Boot quản lý Spring Framework và Spring Data. Với ứng dụng không dùng Spring Boot, cần chọn Spring Framework và Spring Data theo ma trận tương thích chính thức, rồi quản lý các phiên bản bằng BOM tương ứng.
+The easiest way to manage versions in a Spring Boot application is to choose the Spring Boot version first and let Boot's dependency management handle Spring Framework and Spring Data. For applications that do not use Spring Boot, you need to choose Spring Framework and Spring Data according to the official compatibility matrix, and then manage versions with the corresponding BOM.
 
-## 1. Hiểu vai trò của từng phiên bản
+## 1. Understanding the Role of Each Version
 
-Ba nhóm phiên bản có quan hệ với nhau nhưng giải quyết các vấn đề khác nhau:
+Three version groups are interrelated but address different concerns:
 
-| Thành phần | Vai trò trong dự án | Điều cần kiểm tra |
+| Component | Role in the Project | What to Verify |
 |---|---|---|
-| Java JDK | Biên dịch mã nguồn, cung cấp runtime và API của ngôn ngữ | Phiên bản tối thiểu mà Spring Boot/Spring Framework đã chọn yêu cầu; JDK thực tế của Maven hoặc Gradle |
-| Spring Framework | IoC container, dependency injection, application context, transaction và các API nền | Phiên bản được Spring Boot quản lý hoặc phiên bản tương thích với Spring Data |
-| Spring Data | Mapping metadata, repository abstraction, template và tích hợp với kiểu lưu trữ | Release train tương thích với Spring Framework và Java; phiên bản module KeyValue |
-| Spring Boot (nếu dùng) | Tập hợp cấu hình mặc định, dependency management và tích hợp ứng dụng | Phiên bản Boot hỗ trợ JDK đang dùng và quản lý đúng các module Spring cần thiết |
+| Java JDK | Compiles source code, provides runtime and language APIs | Minimum version required by the selected Spring Boot/Spring Framework; actual JDK used by Maven or Gradle |
+| Spring Framework | IoC container, dependency injection, application context, transactions, and core APIs | Version managed by Spring Boot or version compatible with Spring Data |
+| Spring Data | Mapping metadata, repository abstraction, template, and store integration | Release train compatible with Spring Framework and Java; KeyValue module version |
+| Spring Boot (if used) | Default configuration set, dependency management, and application integration | Boot version supports the Java version in use and properly manages the required Spring modules |
 
-Spring Data KeyValue không thay thế Spring Framework. Nó sử dụng các hạ tầng Spring để tạo bean, quản lý repository và kết nối các thành phần. Tương tự, Spring Data KeyValue không phải là một JDK hoặc một database độc lập; đây là module cung cấp mô hình truy cập dữ liệu dạng key–value.
+Spring Data KeyValue does not replace Spring Framework. It uses Spring infrastructure to create beans, manage repositories, and wire components together. Likewise, Spring Data KeyValue is not a JDK or a standalone database; it is a module that provides a key–value data access model.
 
-Một bộ phiên bản hợp lệ cần thỏa đồng thời các điều kiện:
+A valid version set must satisfy all of the following conditions simultaneously:
 
-1. JDK dùng để chạy ứng dụng đáp ứng yêu cầu tối thiểu của phiên bản Spring Boot hoặc Spring Framework.
-2. Phiên bản Spring Data thuộc release train tương thích với phiên bản Spring Framework.
-3. Các module Spring Data trong cùng ứng dụng được quản lý theo cùng một release train.
-4. Công cụ build biên dịch mã nguồn với mức Java phù hợp với runtime mục tiêu.
-5. Dependency không bị kéo về nhiều phiên bản xung đột do khai báo version thủ công hoặc do thư viện bên thứ ba.
+1. The JDK used to run the application meets the minimum requirement of the Spring Boot or Spring Framework version.
+2. The Spring Data version belongs to a release train compatible with the Spring Framework version.
+3. Spring Data modules within the same application are managed under the same release train.
+4. The build tool compiles source code at a Java level matching the target runtime.
+5. Dependencies do not pull in multiple conflicting versions due to manual version declarations or third-party libraries.
 
-## 2. Chọn Java trước khi khóa cấu hình build
+## 2. Choosing Java Before Locking Build Configuration
 
-Hãy phân biệt JDK cài trên máy, JDK mà Maven/Gradle thực sự sử dụng và mức Java mà bytecode được biên dịch ra. Ba giá trị này có thể khác nhau.
+Distinguish between the JDK installed on your machine, the JDK Maven/Gradle actually uses, and the Java level to which bytecode is compiled. These three values can differ.
 
-Ví dụ, máy có thể cài nhiều JDK. Lệnh `java -version` hiển thị runtime được tìm thấy qua PATH, nhưng Maven có thể được khởi chạy bằng một JDK khác do `JAVA_HOME` hoặc cấu hình IDE. Vì vậy, hãy kiểm tra cả công cụ build:
+For example, a machine may have multiple JDKs installed. The `java -version` command shows the runtime found via PATH, whereas Maven might be launched with a different JDK due to `JAVA_HOME` or IDE configuration. Therefore, check the build tool as well:
 
 ```bash
 java -version
 mvn -version
 ```
 
-Với Gradle Wrapper:
+With Gradle Wrapper:
 
 ```bash
 ./gradlew -version
 ```
 
-Kết quả của Maven hoặc Gradle cho biết JVM đang chạy công cụ build. Đây là thông tin quan trọng khi xử lý lỗi phiên bản class hoặc lỗi plugin.
+The Maven or Gradle output indicates the JVM running the build tool. This is important information when troubleshooting class version errors or plugin failures.
 
-### 2.1. Dùng Java toolchain hoặc compiler release
+### 2.1. Using a Java Toolchain or Compiler Release
 
-Ví dụ cấu hình Maven để biên dịch với Java 17:
+Example Maven configuration to compile with Java 17:
 
 ```xml
 <properties>
@@ -55,7 +55,7 @@ Ví dụ cấu hình Maven để biên dịch với Java 17:
 </properties>
 ```
 
-Với Gradle, có thể khóa toolchain:
+With Gradle, you can lock the toolchain:
 
 ```groovy
 java {
@@ -65,28 +65,28 @@ java {
 }
 ```
 
-Java 17 là baseline thường gặp ở các dòng Spring Boot 3.x. Nếu chọn một major Spring Boot hoặc Spring Framework khác, hãy kiểm tra yêu cầu hệ thống của đúng phiên bản đó trước khi đặt toolchain. Không nên chỉ nâng JDK trên máy phát triển mà quên cập nhật JDK trong CI, container hoặc môi trường triển khai.
+Java 17 is a common baseline across Spring Boot 3.x lines. If you choose a different Spring Boot or Spring Framework major version, check the system requirements for that exact version before configuring the toolchain. Do not upgrade the JDK only on your development machine while forgetting to update the JDK in CI, containers, or deployment environments.
 
-### 2.2. Phân biệt JDK chạy build và mức tương thích của ứng dụng
+### 2.2. Distinguishing the Build JDK from Application Compatibility
 
-- **JDK chạy build** là JVM khởi chạy Maven hoặc Gradle.
-- **Compiler release/toolchain** quyết định phiên bản ngôn ngữ và API mà mã nguồn được phép sử dụng.
-- **JRE/JDK triển khai** là môi trường chạy ứng dụng sau khi đóng gói.
+- **Build JDK** is the JVM launching Maven or Gradle.
+- **Compiler release/toolchain** determines the language version and APIs that source code is allowed to use.
+- **Deployment JRE/JDK** is the environment running the packaged application.
 
-Nếu build bằng JDK mới nhưng triển khai bằng JDK cũ hơn mức bytecode yêu cầu, ứng dụng có thể thất bại ngay khi khởi động. Cần bảo đảm môi trường triển khai đáp ứng mức Java mà ứng dụng đã biên dịch.
+If you build with a newer JDK but deploy on a JDK older than the required bytecode level, the application may fail immediately at startup. Ensure the deployment environment matches the Java level the application was compiled for.
 
-## 3. Chọn Spring Boot và để BOM quản lý Spring Framework, Spring Data
+## 3. Choosing Spring Boot and Letting the BOM Manage Spring Framework and Spring Data
 
-Nếu dự án sử dụng Spring Boot, hãy bắt đầu bằng việc chọn một phiên bản Boot còn được hỗ trợ và phù hợp với JDK, môi trường triển khai cùng các thư viện khác trong hệ thống.
+If the project uses Spring Boot, start by selecting a Boot version that is still supported and compatible with your JDK, deployment environment, and other libraries in the system.
 
-Spring Boot cung cấp dependency management thông qua BOM `spring-boot-dependencies`. BOM này khóa một tập phiên bản đã được kiểm thử cùng nhau, bao gồm Spring Framework và các module Spring Data mà nó quản lý. Nhờ vậy, ứng dụng thường không cần chỉ định version riêng cho từng dependency Spring.
+Spring Boot provides dependency management through the `spring-boot-dependencies` BOM. This BOM locks a set of versions tested together, including Spring Framework and the Spring Data modules it manages. As a result, applications usually do not need to specify individual versions for each Spring dependency.
 
-Một Maven cấu hình theo hướng dùng BOM có thể có dạng:
+A Maven configuration using the BOM might look like this:
 
 ```xml
 <properties>
     <java.version>17</java.version>
-    <!-- Thay bằng phiên bản Spring Boot đã chọn và còn được hỗ trợ. -->
+    <!-- Replace with the selected, supported Spring Boot version. -->
     <spring-boot.version>REPLACE_WITH_BOOT_VERSION</spring-boot.version>
 </properties>
 
@@ -121,28 +121,28 @@ Một Maven cấu hình theo hướng dùng BOM có thể có dạng:
 </dependencies>
 ```
 
-Đây là phần cấu hình minh họa việc import BOM; cần thay `REPLACE_WITH_BOOT_VERSION` bằng phiên bản Boot cụ thể đã chọn. Nếu dự án dùng `spring-boot-starter-parent`, parent đã cung cấp dependency management của Boot và có thể không cần import BOM lần nữa.
+This configuration illustrates importing the BOM; replace `REPLACE_WITH_BOOT_VERSION` with the specific Boot version you selected. If the project uses `spring-boot-starter-parent`, the parent already provides Boot's dependency management and you may not need to import the BOM again.
 
-Với Map repositories, dependency trực tiếp cần thiết là module `org.springframework.data:spring-data-keyvalue`. Không cần thêm driver của Redis hay một database bên ngoài nếu bài thực hành chỉ sử dụng Map adapter trong bộ nhớ. Hãy kiểm tra danh mục starter của phiên bản Boot đang dùng trước khi thêm một starter có tên tương tự; không nên tự suy ra tọa độ artifact từ tên module.
+For Map repositories, the required direct dependency is the `org.springframework.data:spring-data-keyvalue` module. You do not need to add a Redis driver or an external database if the exercises only use the in-memory Map adapter. Check the starter catalog of your Spring Boot version before adding a similarly named starter; do not guess artifact coordinates from module names.
 
-### 3.1. Vì sao không nên tự đặt version cho từng module Spring?
+### 3.1. Why Should You Avoid Setting Versions Manually for Individual Spring Modules?
 
-Giả sử dự án đang dùng BOM của Spring Boot nhưng lại ghi version thủ công cho `spring-data-keyvalue`, `spring-data-commons` hoặc `spring-context`. Khi đó dependency có thể bị tách khỏi bộ phiên bản mà Boot đã chọn. Một số lỗi chỉ xuất hiện lúc chạy, chẳng hạn `NoSuchMethodError`, `NoClassDefFoundError` hoặc lỗi tạo bean do API giữa các module không còn tương thích.
+Suppose a project uses the Spring Boot BOM, yet manually specifies versions for `spring-data-keyvalue`, `spring-data-commons`, or `spring-context`. That dependency can then drift away from the version set Boot selected. Some errors only surface at runtime, such as `NoSuchMethodError`, `NoClassDefFoundError`, or bean creation failures because APIs between modules are no longer compatible.
 
-Khi dùng Boot:
+When using Boot:
 
-- Khai báo dependency Spring mà không ghi version nếu BOM đã quản lý nó.
-- Không ghi đè riêng Spring Framework hoặc Spring Data chỉ để xử lý một lỗi chưa rõ nguyên nhân.
-- Nếu buộc phải override version, kiểm tra ma trận tương thích và dependency tree của toàn ứng dụng.
-- Nâng phiên bản Boot theo một đợt có kiểm soát để các dependency được cập nhật đồng bộ.
+- Declare Spring dependencies without specifying a version if the BOM already manages them.
+- Do not override Spring Framework or Spring Data individually just to work around an undiagnosed error.
+- If you must override a version, check the compatibility matrix and the entire application's dependency tree.
+- Upgrade the Boot version in a controlled step so dependencies are updated together.
 
-## 4. Nếu không dùng Spring Boot
+## 4. When Not Using Spring Boot
 
-Một ứng dụng Spring Framework thuần vẫn có thể sử dụng Spring Data KeyValue. Tuy nhiên, nhóm phát triển phải tự chịu trách nhiệm chọn và quản lý phiên bản.
+A plain Spring Framework application can still use Spring Data KeyValue. However, the development team is responsible for choosing and managing versions themselves.
 
-Spring Data phát hành các module theo **release train**. Các module trong cùng train được thiết kế để hoạt động cùng nhau. Hãy tra bảng tương thích của Spring Data để chọn train phù hợp với phiên bản Spring Framework và Java dự kiến. Không chọn train chỉ vì nó là bản mới nhất; phải kiểm tra yêu cầu của ứng dụng và các thư viện tích hợp đang dùng.
+Spring Data releases its modules in **release trains**. Modules in the same train are designed to work together. Consult Spring Data's compatibility matrix to choose a train matching your target Spring Framework and Java versions. Do not pick a train just because it is the latest; verify the requirements of your application and the integration libraries in use.
 
-Có thể import BOM của Spring Data để quản lý các module Spring Data cùng release train:
+You can import the Spring Data BOM to manage Spring Data modules from the same release train:
 
 ```xml
 <dependencyManagement>
@@ -165,13 +165,13 @@ Có thể import BOM của Spring Data để quản lý các module Spring Data 
 </dependencies>
 ```
 
-Trong ví dụ này, `spring-data.version` phải được đặt thành một release train cụ thể đã xác minh tương thích. Spring Data BOM quản lý các module Spring Data; nhóm phát triển vẫn phải chọn phiên bản Spring Framework phù hợp theo ma trận tương thích và quản lý nó bằng cấu hình dependency management tương ứng.
+In this example, `spring-data.version` must be set to a specific release train verified for compatibility. The Spring Data BOM manages Spring Data modules; the development team must still choose a matching Spring Framework version per the compatibility matrix and manage it via appropriate dependency management configuration.
 
-Không trộn tùy tiện module từ nhiều release train, ví dụ một module Spring Data mới với một module Spring Data cũ chỉ vì cả hai đều phân giải được dependency. Việc phân giải thành công không chứng minh các API tương thích lúc chạy.
+Do not arbitrarily mix modules from different release trains—for example, a newer Spring Data module with an older Spring Data module—just because both resolve as dependencies. Successful resolution does not prove runtime API compatibility.
 
-## 5. Chọn dependency đúng cho Spring Data KeyValue
+## 5. Choosing the Right Dependency for Spring Data KeyValue
 
-Với bài thực hành sử dụng Map adapter, dependency cốt lõi là:
+For exercises using the Map adapter, the core dependency is:
 
 ```xml
 <dependency>
@@ -180,9 +180,9 @@ Với bài thực hành sử dụng Map adapter, dependency cốt lõi là:
 </dependency>
 ```
 
-Nếu dự án dùng Spring Boot, version của dependency nên được lấy từ BOM Boot. Nếu dự án không dùng Boot, version nên được quản lý bởi Spring Data BOM sau khi đã chọn release train phù hợp.
+If the project uses Spring Boot, the dependency version should come from the Boot BOM. If the project does not use Boot, the version should be managed by the Spring Data BOM after selecting the appropriate release train.
 
-Sau khi dependency được thêm vào, ứng dụng có thể cấu hình Map repositories:
+Once the dependency is added, the application can configure Map repositories:
 
 ```java
 import org.springframework.context.annotation.Configuration;
@@ -194,7 +194,7 @@ public class KeyValueConfiguration {
 }
 ```
 
-Package scan cần trỏ đến package chứa các interface repository. Ví dụ repository:
+Package scanning should point to the package containing the repository interfaces. Example repository:
 
 ```java
 import org.springframework.data.keyvalue.repository.KeyValueRepository;
@@ -204,72 +204,72 @@ public interface CustomerRepository
 }
 ```
 
-Ví dụ trên minh họa việc bật Map repositories trong một cấu hình Spring. Nó không tạo ra một database bên ngoài. Map adapter lưu dữ liệu trong bộ nhớ của tiến trình, vì vậy dữ liệu phù hợp cho thực hành, dữ liệu tạm thời hoặc trường hợp có thể tái tạo.
+The example above demonstrates enabling Map repositories in a Spring configuration. It does not create an external database. The Map adapter stores data in the process's memory, so it is suitable for exercises, transient data, or reproducible state.
 
-Nếu dự án chuyển sang một backend khác, cần chọn module Spring Data tích hợp dành cho backend đó hoặc một adapter được triển khai riêng. Việc backend có mô hình key–value không tự động làm cho nó tương thích với Map repositories.
+If the project switches to another backend, you must choose the Spring Data integration module for that backend or a custom adapter implementation. Having a key–value data model on a backend does not automatically make it compatible with Map repositories.
 
-## 6. Kiểm tra dependency sau khi cấu hình
+## 6. Verifying Dependencies After Configuration
 
-Sau khi chọn phiên bản và khai báo dependency, hãy xác minh cây dependency thực tế thay vì chỉ nhìn vào file build.
+After choosing versions and declaring dependencies, verify the actual dependency tree rather than relying solely on the build file.
 
-Với Maven:
+With Maven:
 
 ```bash
 mvn dependency:tree
 mvn help:effective-pom
 ```
 
-Có thể lọc cây dependency theo các nhóm liên quan khi cần:
+You can filter the dependency tree by relevant groups when needed:
 
 ```bash
 mvn dependency:tree -Dincludes=org.springframework,org.springframework.data,org.springframework.boot
 ```
 
-Với Gradle:
+With Gradle:
 
 ```bash
 ./gradlew dependencies --configuration runtimeClasspath
 ./gradlew dependencyInsight --dependency spring-data-keyvalue --configuration runtimeClasspath
 ```
 
-Các lệnh này giúp trả lời:
+These commands help answer:
 
-- Có đúng một phiên bản dự kiến của từng module Spring Data không?
-- Spring Framework có đang được quản lý bởi cùng bộ dependency management không?
-- Có dependency bắc cầu nào kéo một phiên bản khác vào không?
-- Dependency `spring-data-keyvalue` có mặt trong classpath biên dịch và runtime không?
+- Is there exactly one expected version of each Spring Data module?
+- Is Spring Framework managed by the same dependency management setup?
+- Is any transitive dependency pulling in a different version?
+- Is the `spring-data-keyvalue` dependency present on both the compile and runtime classpaths?
 
-Tiếp theo, chạy build và kiểm tra việc tạo ApplicationContext:
+Next, run the build and verify `ApplicationContext` creation:
 
 ```bash
 mvn test
 ```
 
-Một bài kiểm tra khởi động context có thể phát hiện sớm lỗi thiếu dependency, sai package scan hoặc cấu hình repository không hợp lệ. Nếu có repository, nên thêm một kiểm tra lưu rồi đọc entity để xác nhận hạ tầng Map repositories thực sự hoạt động.
+A context startup test can catch missing dependencies, wrong package scans, or invalid repository configurations early. If repositories exist, add a test that saves and reads back an entity to confirm that the Map repositories infrastructure actually works.
 
-## 7. Nhận biết và xử lý lỗi lệch phiên bản
+## 7. Recognizing and Resolving Version Mismatch Errors
 
-| Triệu chứng | Nguyên nhân thường gặp | Hướng kiểm tra |
+| Symptom | Common Cause | How to Check |
 |---|---|---|
-| `UnsupportedClassVersionError` | Runtime Java thấp hơn phiên bản bytecode | Kiểm tra JDK chạy ứng dụng và mức compiler release |
-| `NoSuchMethodError` | Các module được biên dịch với API khác nhau hoặc có version bị ghi đè | Xem dependency tree, effective POM và BOM đang áp dụng |
-| `ClassNotFoundException` hoặc `NoClassDefFoundError` | Thiếu artifact hoặc dependency không có trong runtime classpath | Kiểm tra dependency khai báo và scope |
-| Không tìm thấy repository bean | Chưa bật repository hoặc package scan sai | Kiểm tra `@EnableMapRepositories` và package của repository |
-| Lỗi tạo bean khi khởi động | Cấu hình trùng, dependency lệch hoặc thiếu thành phần cần thiết | Đọc nguyên nhân gốc trong stack trace và kiểm tra context configuration |
+| `UnsupportedClassVersionError` | Java runtime is older than the bytecode version | Check the JDK running the application and the compiler release level |
+| `NoSuchMethodError` | Modules were compiled against different APIs or a version was overridden | Inspect the dependency tree, effective POM, and active BOM |
+| `ClassNotFoundException` or `NoClassDefFoundError` | Missing artifact or dependency absent from the runtime classpath | Check declared dependencies and scopes |
+| Repository bean not found | Repositories not enabled or wrong package scan | Check `@EnableMapRepositories` and the repository package |
+| Bean creation error at startup | Duplicate configuration, mismatched dependencies, or missing required components | Read the root cause in the stack trace and inspect the context configuration |
 
-Không nên xử lý các lỗi này bằng cách thêm nhiều dependency ngẫu nhiên hoặc loại trừ thư viện theo cảm tính. Trước tiên hãy tìm module nào đưa phiên bản không mong muốn vào cây dependency, sau đó điều chỉnh BOM hoặc dependency management ở đúng cấp.
+Do not fix these errors by adding random dependencies or excluding libraries by guesswork. First find which module is introducing the unexpected version into the dependency tree, then adjust the BOM or dependency management at the right level.
 
-## 8. Quy trình lựa chọn trước khi bắt đầu viết mã
+## 8. Selection Workflow Before Writing Code
 
-Có thể dùng quy trình sau cho một dự án Spring Data KeyValue mới:
+You can use the following workflow for a new Spring Data KeyValue project:
 
-1. **Xác định môi trường Java mục tiêu.** Ghi nhận JDK của máy phát triển, CI và môi trường triển khai.
-2. **Chọn Spring Boot nếu dự án dùng Boot.** Chọn một phiên bản được hỗ trợ, phù hợp với JDK và hệ sinh thái thư viện hiện có.
-3. **Để Boot BOM quản lý Spring Framework và Spring Data.** Tránh khai báo version thủ công cho các module mà BOM đã quản lý.
-4. **Nếu không dùng Boot, chọn Spring Framework và Spring Data theo compatibility matrix.** Import Spring Data BOM để giữ các module cùng release train.
-5. **Thêm `spring-data-keyvalue`.** Chỉ thêm các tích hợp khác khi ứng dụng thực sự cần backend tương ứng.
-6. **Bật Map repositories và kiểm tra package scan.** Xác nhận repository được Spring tạo bean.
-7. **Kiểm tra dependency tree và chạy test.** Xác nhận classpath nhất quán và thao tác lưu/đọc hoạt động.
-8. **Ghi lại bộ phiên bản trong dự án.** Cập nhật cấu hình CI và môi trường triển khai để dùng cùng mức Java.
+1. **Identify the target Java environment.** Record the JDK for the development machine, CI, and deployment environment.
+2. **Choose Spring Boot if the project uses Boot.** Select a supported version compatible with the JDK and existing library ecosystem.
+3. **Let the Boot BOM manage Spring Framework and Spring Data.** Avoid manually declaring versions for modules managed by the BOM.
+4. **If not using Boot, choose Spring Framework and Spring Data per the compatibility matrix.** Import the Spring Data BOM to keep modules on the same release train.
+5. **Add `spring-data-keyvalue`.** Only add other integrations when the application genuinely requires the corresponding backend.
+6. **Enable Map repositories and verify package scanning.** Confirm that Spring creates the repository beans.
+7. **Inspect the dependency tree and run tests.** Confirm classpath consistency and verify save/read operations work.
+8. **Document the version set in the project.** Update CI and deployment configurations to use the same Java level.
 
-Khi hoàn thành các bước này, nhóm phát triển có một nền tảng phiên bản nhất quán để tiếp tục học entity, keyspace, KeyValueTemplate và repository. Đặc biệt, hãy nhớ rằng việc chọn đúng Java, Spring Framework và Spring Data chỉ bảo đảm nền tảng tương thích; nó không thay đổi đặc tính lưu trữ trong bộ nhớ của Map adapter và không tạo ra độ bền dữ liệu sau khi JVM dừng.
+Completing these steps gives the development team a consistent version baseline to continue learning entities, keyspaces, `KeyValueTemplate`, and repositories. In particular, remember that choosing the right Java, Spring Framework, and Spring Data versions only ensures a compatible foundation; it does not change the in-memory storage behavior of the Map adapter and does not provide data durability after the JVM stops.

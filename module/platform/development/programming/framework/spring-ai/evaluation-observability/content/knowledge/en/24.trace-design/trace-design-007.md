@@ -1,24 +1,24 @@
-# Phân tích retry, chờ đợi và các nhánh thực thi
+# Analyzing Retries, Waits, and Execution Branches
 
-Một request Spring AI có thể nhìn như một operation duy nhất ở API, nhưng bên trong có nhiều lần gọi model, retry HTTP, backoff, chờ connection pool, chờ queue, fan-out sang nhiều retrievers hoặc tool, rồi join kết quả trước khi trả lời. Nếu trace chỉ có một span tổng dài vài giây, ta biết request chậm nhưng không biết **thời gian nằm ở đâu, lần thử nào thất bại, nhánh nào quyết định latency cuối cùng và có operation nào bị chạy lặp ngoài dự kiến**.
+A Spring AI request may look like a single operation at the API boundary, yet inside it performs multiple model calls, HTTP retries, backoffs, connection pool waits, queue waits, fan-outs to multiple retrievers or tools, and joins results before answering. If the trace only contains a single multi-second outer span, we know the request was slow without knowing **where time went, which attempt failed, which branch dictated final latency, or whether an operation ran repeatedly unexpectedly**.
 
-Bài học thuộc chương **Thiết kế trace** của module `SPRING_AI_EVALUATION_OBSERVABILITY`. Module giúp đánh giá chất lượng ứng dụng Spring AI bằng dataset, relevance, fact checking và kiểm thử RAG/tool calling; đồng thời theo dõi metrics, traces, chi phí và độ trễ qua các phiên bản prompt, model và pipeline. Vì vậy, việc instrument retry, wait và execution branches phải giúp giải thích cả độ tin cậy vận hành lẫn biến động chất lượng/cost.
+This lesson belongs to the **Trace Design** chapter of the `SPRING_AI_EVALUATION_OBSERVABILITY` module. The module teaches evaluating Spring AI application quality via datasets, relevance, fact checking, and RAG/tool-calling tests, while tracking metrics, traces, cost, and latency across prompt, model, and pipeline versions. Accordingly, instrumenting retries, waits, and execution branches must explain both operational reliability and shifts in quality or cost.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt logical operation, attempt, retry backoff và thời gian chờ dependency.
-- Thiết kế span tree cho retry, queue wait, fan-out/fan-in và tool loop.
-- Tính latency theo wall-clock và critical path, tránh cộng trùng các nhánh chạy song song.
-- Đặt timeout/deadline, retry budget, exponential backoff và jitter hợp lý.
-- Nhận diện retry amplification giữa SDK, HTTP client, service và job runner.
-- Theo dõi cancellation, fallback, idempotency và trạng thái cuối.
-- Dùng Micrometer Observation/OpenTelemetry để tạo trace có thể điều tra trong Spring AI.
+- Distinguish logical operations, attempts, retry backoff, and dependency wait time.
+- Design span trees for retries, queue waits, fan-out/fan-in, and tool loops.
+- Compute wall-clock and critical-path latency while avoiding double-counting parallel branches.
+- Set sensible timeouts/deadlines, retry budgets, exponential backoff, and jitter.
+- Identify retry amplification across SDKs, HTTP clients, services, and job runners.
+- Track cancellations, fallbacks, idempotency, and final outcomes.
+- Use Micrometer Observation/OpenTelemetry to build actionable traces in Spring AI.
 
-## 1. Một logical operation có thể có nhiều attempts
+## 1. One logical operation can have multiple attempts
 
-**Logical operation** là công việc nghiệp vụ mà hệ thống muốn hoàn tất, ví dụ “trả lời câu hỏi”, “tìm nguồn cho query” hoặc “đánh giá một case”. **Attempt** là một lần thực thi cụ thể của operation hoặc một dependency call. Một logical operation có thể có một hoặc nhiều attempts.
+A **logical operation** is the business work the system aims to complete, such as "answer question", "retrieve sources for query", or "evaluate a case". An **attempt** is one concrete execution of the operation or a dependency call. One logical operation can span one or more attempts.
 
-Ví dụ model provider timeout ở lần đầu, trả HTTP 503 ở lần hai và thành công ở lần ba:
+For example, the model provider times out on attempt 1, returns HTTP 503 on attempt 2, and succeeds on attempt 3:
 
 ```text
 app.ai.answer                         [logical operation]
@@ -30,64 +30,64 @@ app.ai.answer                         [logical operation]
     └── HTTP CLIENT attempt=3         success
 ```
 
-Ở đây:
+Here:
 
-- `app.ai.answer` đo toàn bộ thời gian tạo answer.
-- `app.ai.model.generate` đo logical model call gồm retry policy.
-- Các HTTP client spans phản ánh request thực tế tới provider.
-- Backoff là khoảng chờ giữa các attempts; có thể là event hoặc span nếu đủ dài/quan trọng.
+- `app.ai.answer` measures the entire answer-generation flow.
+- `app.ai.model.generate` measures the logical model call including its retry policy.
+- HTTP client spans reflect real outbound requests to the provider.
+- Backoff is the wait between attempts; it can be an event or a span if long/significant enough.
 
-Nếu instrumentation HTTP đã tạo spans cho từng request, không cần tạo một span thủ công trùng y hệt từng HTTP attempt. Span logical operation có thể bao quanh retry policy và chứa tổng attempt count/final outcome.
+If HTTP instrumentation already emits spans per request, do not add manual spans duplicating each HTTP attempt identically. The logical operation span can wrap the retry policy and carry total attempt count and final outcome.
 
-### 1.1. Không gộp mọi thứ vào một span “retry”
+### 1.1. Do not collapse everything into one "retry" span
 
-Một span duy nhất tên `retry` kéo dài từ đầu đến cuối sẽ che mất:
+A single span named `retry` running from start to finish hides:
 
-- Số lần request thực tế đã gửi.
-- Attempt nào timeout, attempt nào trả 429/503.
-- Thời gian xử lý dependency so với thời gian backoff.
-- Retry có xảy ra ở tầng SDK hay tầng application.
-- Attempt cuối có thành công hay vẫn thất bại.
+- How many real requests were sent.
+- Which attempt timed out vs. returned 429/503.
+- Dependency processing time vs. backoff time.
+- Whether retries occurred at the SDK layer or application layer.
+- Whether the final attempt succeeded or failed.
 
-Hãy giữ ranh giới operation, attempts và wait phù hợp với mục tiêu điều tra.
+Keep boundaries for operations, attempts, and waits aligned with investigation needs.
 
-### 1.2. Không tạo span cho mọi vòng lặp vô nghĩa
+### 1.2. Do not emit spans for trivial loops
 
-Không phải mỗi vòng lặp nội bộ đều cần span. Nếu một vòng lặp chỉ kiểm tra một biến trong vài microseconds, attribute/event hoặc counter là đủ. Tạo span khi có operation có duration, I/O, retry, side effect hoặc ranh giới cần điều tra.
+Not every internal loop needs a span. If a loop checks a variable in a few microseconds, an attribute/event or counter suffices. Create spans when an operation has meaningful duration, I/O, retries, side effects, or an investigable boundary.
 
-## 2. Mô hình timeline: duration, wait và attempt
+## 2. Timeline model: duration, wait, and attempt
 
-Một operation kéo dài có thể gồm nhiều loại thời gian:
+A long operation can contain multiple kinds of elapsed time:
 
-| Thành phần | Ý nghĩa | Ví dụ |
+| Component | Meaning | Example |
 |---|---|---|
-| Queue wait | Chờ message được consumer nhận | 1.200 ms |
-| Executor wait | Chờ thread/pool slot | 80 ms |
-| Connection pool wait | Chờ connection | 45 ms |
-| Dependency duration | Thời gian HTTP/DB/model call thực hiện | 600 ms |
-| Backoff | Chờ trước attempt tiếp theo | 200 ms |
-| Serialization/mapping | Chuẩn bị request hoặc xử lý response | 12 ms |
-| Join wait | Chờ nhánh song song còn lại | 350 ms |
+| Queue wait | Waiting for a consumer to pick up a message | 1,200 ms |
+| Executor wait | Waiting for a thread/pool slot | 80 ms |
+| Connection pool wait | Waiting for a connection | 45 ms |
+| Dependency duration | Actual HTTP/DB/model call execution time | 600 ms |
+| Backoff | Waiting before the next attempt | 200 ms |
+| Serialization/mapping | Preparing requests or parsing responses | 12 ms |
+| Join wait | Waiting for slower parallel branches | 350 ms |
 
-Một span tổng có thể bao phủ nhiều thành phần. Để phân tích đúng, cần biết thành phần nào có span riêng, thành phần nào chỉ là khoảng chờ, và thành phần nào chồng thời gian với nhánh khác.
+An outer span can cover multiple components. To analyze accurately, know which components have dedicated spans, which are pure waits, and which overlap in time with sibling branches.
 
 ### 2.1. Wall-clock duration
 
-Wall-clock duration là thời gian thực từ start đến end của một operation:
+Wall-clock duration is the real elapsed time from start to end of an operation:
 
 \[
 T_{\text{wall}} = t_{\text{end}} - t_{\text{start}}
 \]
 
-Đây là thời gian người dùng hoặc caller phải chờ nếu operation nằm trên đường phản hồi.
+This is the time the user or caller waits when the operation sits on the response path.
 
-### 2.2. Self-time và child duration
+### 2.2. Self-time and child durations
 
-Một span cha có thể chứa các spans con. Self-time là phần thời gian cha thực thi ngoài các khoảng được tính cho child spans theo cách backend hiển thị. Tùy công cụ, self-time có thể được tính xấp xỉ và không nhất thiết bằng phép trừ đơn giản khi children chạy song song hoặc không bao phủ toàn bộ operation.
+A parent span can contain child spans. Self-time is the portion of parent execution outside intervals attributed to child spans as displayed by the backend. Depending on the tool, self-time may be approximated and does not necessarily equal simple subtraction when children run concurrently or do not cover all parent work.
 
-Không cộng duration của tất cả child spans để suy ra wall-clock. Nếu hai child chạy song song, tổng duration của chúng có thể lớn hơn duration cha.
+Never sum all child span durations to derive wall-clock time. When two children run in parallel, their summed durations can exceed the parent's duration.
 
-### 2.3. Một timeline có retry
+### 2.3. A timeline with retries
 
 ```text
 Time (ms)  0       300  500       950  1100
@@ -100,21 +100,21 @@ backoff                           [--]
 attempt 3                              [---]
 ```
 
-Giả sử:
+Suppose:
 
-- Attempt 1 mất 300 ms.
-- Backoff 1 mất 200 ms.
-- Attempt 2 mất 450 ms.
-- Backoff 2 mất 150 ms.
-- Attempt 3 mất 150 ms.
+- Attempt 1 takes 300 ms.
+- Backoff 1 takes 200 ms.
+- Attempt 2 takes 450 ms.
+- Backoff 2 takes 150 ms.
+- Attempt 3 takes 150 ms.
 
-Logical operation mất 1.250 ms. Tổng dependency time là 900 ms; tổng backoff là 350 ms. Nếu chỉ nhìn span model 1.250 ms, khó biết 28% thời gian là chờ retry.
+The logical operation takes 1,250 ms. Total dependency time is 900 ms; total backoff is 350 ms. Looking only at a 1,250 ms model span hides that 28% of the time was spent waiting to retry.
 
-## 3. Thiết kế span cho retry
+## 3. Designing spans for retries
 
-### 3.1. Span logical operation và attempt spans
+### 3.1. Logical operation span and attempt spans
 
-Một mô hình phổ biến:
+A common layout:
 
 ```text
 app.ai.model.generate
@@ -129,197 +129,197 @@ app.ai.model.generate
   └── gen_ai.client.request / HTTP attempt 3   OK
 ```
 
-Tên HTTP/GenAI spans phụ thuộc instrumentation; không tự giả định một tên cụ thể cho mọi Spring AI version. Nếu provider client tự instrument retries, hãy xem trace thực tế trước khi thêm attempt spans thủ công.
+Exact HTTP/GenAI span names depend on instrumentation; never assume fixed names across all Spring AI versions. If the provider client instruments retries itself, inspect real traces before adding manual attempt spans.
 
-### 3.2. Attributes cần cho retry
+### 3.2. Attributes needed for retries
 
-| Key gợi ý | Kiểu | Ví dụ | Ý nghĩa |
+| Suggested key | Type | Example | Meaning |
 |---|---|---|---|
-| `app.retry.policy` | string | `model-transient-v2` | Policy áp dụng |
-| `app.retry.max_attempts` | integer | `3` | Giới hạn attempts |
-| `app.retry.attempt` | integer | `2` | Attempt hiện tại |
-| `app.retry.reason` | string enum | `timeout` | Lý do đã phân loại |
-| `app.retry.delay_ms` | integer | `400` | Backoff được chọn |
-| `app.retry.final_outcome` | string enum | `success` | Kết quả cuối |
-| `app.retry.exhausted` | boolean | `false` | Đã hết budget chưa |
+| `app.retry.policy` | string | `model-transient-v2` | Applied policy |
+| `app.retry.max_attempts` | integer | `3` | Attempt limit |
+| `app.retry.attempt` | integer | `2` | Current attempt |
+| `app.retry.reason` | string enum | `timeout` | Categorized reason |
+| `app.retry.delay_ms` | integer | `400` | Chosen backoff |
+| `app.retry.final_outcome` | string enum | `success` | Final outcome |
+| `app.retry.exhausted` | boolean | `false` | Whether budget was exhausted |
 
-Giữ attribute values trong tập hữu hạn nếu có thể. Không dùng exception message, raw URL hoặc request payload làm retry reason.
+Keep attribute values in finite sets whenever possible. Never use exception messages, raw URLs, or request payloads as retry reasons.
 
-### 3.3. Event hay span cho backoff?
+### 3.3. Event or span for backoff?
 
-Chọn theo độ dài và ý nghĩa:
+Choose based on length and significance:
 
-- Backoff 10–30 ms có thể ghi attribute/event trên logical operation.
-- Backoff hàng trăm milliseconds hoặc seconds có thể đáng để tạo span `app.retry.backoff` nhằm thấy rõ thời gian chờ.
-- Nếu scheduler/queue đã tạo span chờ hoặc delay, không tạo span trùng lặp.
-- Event `retry_scheduled` có thể ghi attempt tiếp theo, delay và reason; span backoff đo duration thực tế nếu cần.
+- Short 10–30 ms backoffs can be attributes/events on the logical operation.
+- Backoffs lasting hundreds of milliseconds or seconds often merit an `app.retry.backoff` span so wait time stands out clearly.
+- If a scheduler/queue already emits a wait or delay span, avoid creating a duplicate.
+- A `retry_scheduled` event can record next attempt, delay, and reason; a backoff span measures actual elapsed wait if needed.
 
-### 3.4. Error status của attempts và logical operation
+### 3.4. Error status on attempts vs. logical operations
 
-Một attempt lỗi nhưng logical operation cuối cùng thành công:
+When an attempt fails yet the logical operation ultimately succeeds:
 
-- Attempt span có thể là ERROR theo lỗi của request đó.
-- Logical operation cuối cùng có thể không ERROR vì retry phục hồi thành công.
-- Attribute `app.retry.attempt_count` và `app.retry.recovered` giải thích quá trình.
-- Metrics vẫn phải đếm số dependency failures/attempts, không chỉ logical failures.
+- The attempt span can be marked ERROR for that failed request.
+- The logical operation need not be marked ERROR since retries recovered.
+- Attributes `app.retry.attempt_count` and `app.retry.recovered` explain what happened.
+- Metrics must still count dependency failures/attempts, not only logical failures.
 
-Nếu mọi attempt thất bại, logical operation nên có ERROR và `app.retry.exhausted=true`. Không xóa lỗi attempt trước chỉ vì attempt sau thành công; lịch sử này giải thích latency và cost.
+If all attempts fail, mark the logical operation ERROR with `app.retry.exhausted=true`. Never erase earlier attempt errors just because a later attempt succeeded; that history explains latency and cost.
 
-## 4. Retry ở nhiều tầng và retry amplification
+## 4. Multi-layer retries and retry amplification
 
-Một ứng dụng Spring AI có thể có retry ở:
+A Spring AI application may have retries at:
 
-1. SDK của model provider.
-2. HTTP client/transport.
-3. Spring Retry hoặc Resilience4j.
+1. The model provider SDK.
+2. The HTTP client/transport.
+3. Spring Retry or Resilience4j.
 4. Service orchestration.
 5. Message broker redelivery.
-6. Evaluation runner/scheduler.
+6. The evaluation runner/scheduler.
 
-Nếu mỗi tầng đều cho phép nhiều attempts, số request thực tế có thể lớn hơn dự kiến.
+If every layer allows multiple attempts, actual requests can greatly exceed expectations.
 
-### 4.1. Ví dụ retry amplification
+### 4.1. Example of retry amplification
 
-Giả sử:
+Suppose:
 
-- Application service thử tối đa 3 lần.
-- HTTP client tự retry tối đa 2 lần cho mỗi lần gọi.
-- SDK provider tự retry tối đa 3 lần cho mỗi HTTP request.
+- Application service tries up to 3 times.
+- HTTP client retries up to 2 times per call.
+- Provider SDK retries up to 3 times per HTTP request.
 
-Trong trường hợp xấu, số provider requests có thể lên tới:
+In the worst case, provider requests can reach:
 
 \[
 3 \times 2 \times 3 = 18
 \]
 
-Đây là phép nhân minh họa khi các tầng retry độc lập và mỗi tầng có thể kích hoạt tối đa số attempts nêu trên. Một số thư viện chia sẻ retry budget hoặc không retry cho mọi lỗi, vì vậy phải đo số request thật ở transport/stub/provider metrics.
+This multiplication illustrates independent retry layers each firing their maximum attempts. Some libraries share retry budgets or skip retrying certain errors, so always measure real request counts via transport/stub/provider metrics.
 
-### 4.2. Chọn một owner cho retry policy
+### 4.2. Designate one owner for retry policy
 
-Với mỗi dependency, xác định rõ:
+For each dependency, define clearly:
 
-- Tầng nào sở hữu retry policy chính.
-- Các tầng thấp hơn có retry hay không.
-- Lỗi nào retry được.
-- Tổng attempts và tổng deadline.
-- Cách tính Retry-After, backoff và jitter.
-- Cách ghi attempt count và final outcome.
+- Which layer owns the primary retry policy.
+- Whether lower layers retry at all.
+- Which errors are retryable.
+- Total attempts and total deadline.
+- How `Retry-After`, backoff, and jitter are computed.
+- How attempt counts and final outcomes are recorded.
 
-Nếu SDK provider đã retry transient failures, application không nên bọc thêm retry rộng mà không hiểu hành vi đó. Hãy cấu hình một retry owner hoặc giới hạn rõ retry ở từng tầng.
+If the provider SDK already retries transient failures, the application should not wrap another broad retry layer without understanding that behavior. Configure a single retry owner or tightly cap per-layer retries.
 
-### 4.3. Phân biệt retry với fallback
+### 4.3. Distinguish retries from fallbacks
 
-Retry thực hiện lại cùng operation vì lỗi tạm thời. Fallback chuyển sang một chiến lược khác:
+Retries repeat the same operation after a transient failure. Fallbacks switch to a different strategy:
 
-- Retry vector search sau timeout.
-- Fallback từ semantic retrieval sang keyword retrieval khi backend semantic unavailable.
-- Retry model call sau HTTP 429.
-- Fallback sang cached answer hoặc model khác theo policy.
+- Retry vector search after a timeout.
+- Fall back from semantic retrieval to keyword retrieval when the semantic backend is unavailable.
+- Retry a model call after HTTP 429.
+- Fall back to a cached answer or another model per policy.
 
-Trace nên thể hiện fallback rõ ràng bằng span/event/attribute riêng. Không gọi fallback là retry vì semantics, latency, quality và cost khác nhau.
+Traces must distinguish fallbacks explicitly via dedicated spans/events/attributes. Never label a fallback as a retry—their semantics, latency, quality, and cost differ.
 
-## 5. Backoff, jitter và Retry-After
+## 5. Backoff, jitter, and Retry-After
 
-Retry cần có khoảng chờ để tránh gửi request liên tục vào một dependency đang quá tải. Một công thức exponential backoff cơ bản:
+Retries need delays to avoid hammering an overloaded dependency. A basic exponential backoff formula:
 
 \[
 d_n = \min(d_{\max}, d_0 \times 2^{n-1})
 \]
 
-Trong đó \(d_0\) là delay ban đầu, \(n\) là số thứ tự attempt tiếp theo và \(d_{\max}\) là giới hạn delay.
+where \(d_0\) is the initial delay, \(n\) is the next attempt index, and \(d_{\max}\) is the delay cap.
 
-Ví dụ \(d_0=200\) ms, \(d_{\max}=2.000\) ms:
+Example with \(d_0=200\) ms, \(d_{\max}=2{,}000\) ms:
 
-| Attempt tiếp theo | Delay trước jitter |
+| Next attempt | Delay before jitter |
 |---:|---:|
 | 2 | 200 ms |
 | 3 | 400 ms |
 | 4 | 800 ms |
-| 5 | 1.600 ms |
-| 6 | 2.000 ms (cap) |
+| 5 | 1,600 ms |
+| 6 | 2,000 ms (cap) |
 
-### 5.1. Jitter tránh đồng loạt retry
+### 5.1. Jitter prevents synchronized retry storms
 
-Nếu hàng nghìn clients nhận lỗi cùng lúc và cùng retry sau đúng 1 giây, hệ thống có thể nhận một đợt request mới đồng loạt. Jitter thêm ngẫu nhiên vào delay để phân tán tải.
+If thousands of clients fail simultaneously and all retry after exactly 1 second, the system faces another synchronized wave of requests. Jitter adds randomness to spread load.
 
-Một biến thể full jitter:
+A full jitter variant:
 
 \[
 d_n^{\text{actual}} \sim U(0, d_n)
 \]
 
-Trong đó \(U(0,d_n)\) là phân phối đều từ 0 tới delay cap của attempt. Các chiến lược khác có thể dùng equal jitter hoặc decorrelated jitter; chọn một thuật toán thống nhất và ghi policy version.
+where \(U(0,d_n)\) is a uniform distribution from 0 to the attempt's delay cap. Other strategies include equal jitter or decorrelated jitter; pick one consistent algorithm and record the policy version.
 
 ### 5.2. Retry-After
 
-HTTP 429 hoặc 503 có thể trả header `Retry-After`. Nếu provider gửi giá trị hợp lệ:
+HTTP 429 or 503 responses may return a `Retry-After` header. When the provider sends a valid value:
 
-- Ưu tiên tôn trọng server hint trong giới hạn deadline và policy.
-- Không retry sớm hơn thời điểm server yêu cầu chỉ vì local backoff nhỏ hơn.
-- Nếu Retry-After vượt request deadline, kết thúc bằng timeout/deadline exceeded thay vì chờ vô hạn.
-- Ghi nguồn delay như `server_hint` hoặc `client_backoff`, không ghi nguyên response body.
+- Honor the server hint within deadline and policy limits.
+- Never retry earlier than the server requested simply because local backoff is smaller.
+- If `Retry-After` exceeds the request deadline, fail fast with timeout/deadline exceeded instead of waiting uselessly.
+- Record the delay source such as `server_hint` or `client_backoff`, never the raw response body.
 
-### 5.3. Không retry mọi lỗi
+### 5.3. Do not retry every error
 
-Thông thường có thể retry một số lỗi tạm thời như timeout, connection reset, 429 hoặc một số 5xx. Không nên retry mặc định:
+Typically only transient failures—timeouts, connection resets, 429s, or certain 5xx codes—are retryable. Do not retry by default on:
 
-- Validation error do request sai.
-- Authentication/authorization failure.
-- Tool policy denied.
-- Judge trả verdict FAIL hợp lệ.
-- 4xx nghiệp vụ không được xác định là transient.
-- Operation có side effect không idempotent khi chưa có cơ chế chống lặp.
+- Validation errors from malformed requests.
+- Authentication/authorization failures.
+- Tool policy denials.
+- Valid FAIL verdicts from a judge.
+- Business 4xx errors not classified as transient.
+- Non-idempotent side-effecting operations without deduplication.
 
-Danh sách chính xác phải theo provider API, transport và business contract; không dùng một rule “retry mọi exception”.
+The exact retryable list must match the provider API, transport, and business contract; never use a blanket "retry all exceptions" rule.
 
-### 5.4. Retry budget và deadline
+### 5.4. Retry budgets and deadlines
 
-Đặt giới hạn theo cả:
+Bound retries by all of:
 
 - Maximum attempts.
-- Tổng thời gian operation.
-- Tổng số provider requests.
-- Tổng token/cost budget nếu operation gọi model.
-- Deadline còn lại của request/job.
+- Total operation elapsed time.
+- Total provider requests.
+- Total token/cost budget if calling models.
+- Remaining caller/job deadline.
 
-Một attempt mới chỉ nên bắt đầu nếu còn đủ thời gian cho attempt và xử lý response. Retry không được kéo operation vượt deadline của caller một cách âm thầm.
+Start a new attempt only if enough time remains for the attempt and response handling. Retries must never silently stretch an operation past the caller's deadline.
 
-## 6. Timeout, deadline và cancellation
+## 6. Timeouts, deadlines, and cancellation
 
-Ba khái niệm thường bị nhầm:
+Three frequently confused concepts:
 
-- **Timeout:** giới hạn thời gian cho một operation hoặc một lần chờ/call cụ thể.
-- **Deadline:** thời điểm tuyệt đối mà toàn bộ logical operation phải hoàn tất.
-- **Cancellation:** tín hiệu dừng công việc vì caller không còn cần kết quả hoặc deadline đã hết.
+- **Timeout:** time limit for one specific operation, wait, or call.
+- **Deadline:** absolute point in time by which the entire logical operation must complete.
+- **Cancellation:** signal stopping work because the caller no longer needs the result or the deadline expired.
 
-Ví dụ HTTP request có deadline 3 giây. Model call có timeout 2 giây, nhưng request đã tiêu tốn 1,5 giây cho retrieval và tool. Không thể bắt đầu một attempt model mới với timeout 2 giây nếu deadline còn lại chỉ 1,5 giây.
+For instance, an HTTP request has a 3-second deadline. The model call has a 2-second timeout, yet the request already spent 1.5 seconds on retrieval and tools. You cannot start a new model attempt with a 2-second timeout when only 1.5 seconds remain.
 
-### 6.1. Propagate deadline còn lại
+### 6.1. Propagate the remaining deadline
 
-Mỗi downstream call nên nhận timeout nhỏ hơn hoặc bằng deadline còn lại. Có thể tính:
+Each downstream call should receive a timeout less than or equal to the remaining deadline:
 
 \[
 T_{\text{remaining}} =
 \max(0, T_{\text{deadline}} - T_{\text{now}})
 \]
 
-Khi \(T_{\text{remaining}}=0\), không bắt đầu attempt mới. Với HTTP/gRPC, truyền timeout/deadline theo cơ chế transport/framework hỗ trợ; không chỉ đặt timeout ở UI hoặc ở outer controller.
+When \(T_{\text{remaining}}=0\), start no new attempts. Over HTTP/gRPC, propagate timeouts/deadlines using mechanisms supported by your transport/framework rather than putting timeouts only in the UI or outer controller.
 
-### 6.2. Span cho timeout và cancellation
+### 6.2. Spans for timeouts and cancellations
 
-Ghi rõ operation bị kết thúc vì:
+Record clearly why an operation ended:
 
-- `timeout`: dependency không trả kết quả trong giới hạn.
-- `deadline_exceeded`: logical operation hết tổng budget.
-- `cancelled_by_caller`: caller đóng request hoặc hủy future.
-- `cancelled_by_parent`: parent operation bị hủy.
-- `shutdown`: service dừng và task bị hủy.
+- `timeout`: dependency failed to respond within limit.
+- `deadline_exceeded`: logical operation exhausted overall budget.
+- `cancelled_by_caller`: caller closed the request or cancelled the future.
+- `cancelled_by_parent`: parent operation was cancelled.
+- `shutdown`: service is shutting down and cancelled the task.
 
-Đây là error/outcome categories gợi ý. Không ghi raw cancellation message nếu có thể chứa thông tin nhạy cảm.
+These are suggested error/outcome categories. Never log raw cancellation messages if they might contain sensitive info.
 
-Một span bị cancel nên kết thúc đúng lifecycle và không để child spans tiếp tục chạy vô hạn. Nếu task không thể hủy ngay (ví dụ blocking JDBC call), ghi nhận cancellation requested và operation thực sự kết thúc ở thời điểm nào; đừng giả định cancel future đồng nghĩa dependency đã dừng.
+A cancelled span must close cleanly and not leave child spans running indefinitely. If a task cannot abort immediately (e.g., blocking JDBC), record when cancellation was requested and when execution truly ended; never assume cancelling a future means the dependency actually stopped.
 
-### 6.3. Không retry sau deadline
+### 6.3. Never retry past the deadline
 
 Pseudo-flow:
 
@@ -345,15 +345,15 @@ while attempts remain:
   wait(delay)
 ```
 
-Pseudo-flow cần thêm cancellation checks, Retry-After và idempotency policy theo dependency. Nó mô tả logic, không phải code production hoàn chỉnh.
+Real implementations must add cancellation checks, `Retry-After`, and dependency-specific idempotency policies. This illustrates logic, not complete production code.
 
-## 7. Phân tích các khoảng chờ
+## 7. Analyzing wait times
 
-Một trace có duration lớn không có nghĩa dependency thực thi chậm. Operation có thể tiêu tốn phần lớn thời gian để **chờ được thực thi**.
+A long trace duration does not automatically mean the dependency itself ran slowly. An operation may spend most of its time **waiting to execute**.
 
 ### 7.1. Queue wait
 
-Với message-driven evaluation:
+With message-driven evaluation:
 
 ```text
 TRACE T1: answer request
@@ -371,87 +371,87 @@ TRACE T2: evaluation worker
     └── evaluation.result.persist
 ```
 
-Queue wait không nhất thiết là duration của một span child vì producer và consumer có thể thuộc hai traces/lifecycles khác nhau. Ghi timestamps/metrics từ broker hoặc messaging instrumentation:
+Queue wait is not necessarily a child span duration because producer and consumer can belong to separate traces/lifecycles. Capture timestamps/metrics from the broker or messaging instrumentation:
 
 - Message publish time.
 - Consumer start time.
-- Queue/partition/consumer group đã chuẩn hóa.
+- Normalized queue/partition/consumer group.
 - Delivery count.
 - Queue/lag/wait duration.
 
-Không dùng raw message body hoặc user ID làm attributes. Nếu consumer trace là trace riêng, có thể link tới producer span theo thiết kế messaging; correlation IDs nghiệp vụ vẫn cần trong event/result store.
+Never use raw message bodies or user IDs as attributes. When the consumer runs in a separate trace, link to the producer span per messaging design while keeping business correlation IDs in the event/result store.
 
-### 7.2. Executor wait và pool saturation
+### 7.2. Executor wait and pool saturation
 
-Nếu task được submit vào executor nhưng thread chỉ bắt đầu sau 500 ms, thời gian đó là queueing delay trong executor. Span được tạo **sau khi task bắt đầu** có thể không bao gồm thời gian chờ này.
+If a task is submitted to an executor yet only starts executing 500 ms later, those 500 ms are executor queueing delay. Spans started **inside the task body** miss this wait.
 
-Để đo:
+To measure it:
 
-- Ghi submit timestamp và task start timestamp.
-- Dùng executor metrics: active threads, queue size, completed tasks, rejected tasks.
-- Có thể tạo một span/job operation từ lúc submit đến lúc hoàn tất nếu operation có ý nghĩa và context/lifecycle phù hợp.
-- Tạo event hoặc attribute `queue_wait_ms` trên job span.
+- Record submit timestamp and task start timestamp.
+- Monitor executor metrics: active threads, queue size, completed tasks, rejected tasks.
+- Optionally wrap a job span from submission through completion when lifecycle/context fits.
+- Emit an event or `queue_wait_ms` attribute on the job span.
 
-Đừng chỉ tăng thread pool khi chưa xác định bottleneck; thread nhiều hơn có thể tăng contention, connection pressure và model provider rate limit.
+Do not blindly enlarge thread pools without finding the bottleneck; extra threads can worsen contention, DB connection pressure, and model provider rate limits.
 
 ### 7.3. Connection pool wait
 
-Một DB span có thể chỉ đo thời gian query sau khi đã lấy connection, trong khi request chờ pool slot trước đó. Theo dõi:
+A DB span may measure only query time after acquiring a connection, missing time spent waiting for a pool slot beforehand. Track:
 
 - Connection acquire latency.
 - Active/idle/pending connections.
-- Pool timeout/rejection.
-- SQL duration riêng.
+- Pool timeouts/rejections.
+- SQL duration separately.
 
-Nếu backend instrumentation không tạo span riêng cho acquire wait, dùng pool metrics hoặc custom observation ở ranh giới acquire. Không nhầm pool wait với database query duration.
+If backend instrumentation lacks a span for acquire wait, use pool metrics or a custom observation at the acquire boundary. Never confuse pool wait with database query duration.
 
-### 7.4. Lock contention và rate limiter wait
+### 7.4. Lock contention and rate limiter wait
 
-Các operation có thể chờ:
+Operations can also wait on:
 
-- Semaphore/concurrency limiter.
-- Rate limiter token.
-- Distributed lock.
-- Circuit breaker half-open permit.
-- Application-level queue.
+- Semaphores/concurrency limiters.
+- Rate limiter tokens.
+- Distributed locks.
+- Circuit breaker half-open permits.
+- Application-level queues.
 
-Nếu thời gian chờ ảnh hưởng latency, ghi duration/metrics ở ranh giới đó. Span/event nên dùng tên rõ như `app.ai.rate_limit.wait` hoặc `app.ai.semaphore.acquire`, không dùng tên chung `wait`.
+When wait time impacts latency, record duration/metrics at that boundary. Use clear span/event names like `app.ai.rate_limit.wait` or `app.ai.semaphore.acquire`, never a vague name like `wait`.
 
-## 8. Circuit breaker, bulkhead và retry
+## 8. Circuit breakers, bulkheads, and retries
 
-Retry có thể giúp vượt lỗi transient, nhưng nếu dependency đang down, retries làm tăng tải. Circuit breaker và bulkhead giới hạn ảnh hưởng lan rộng.
+Retries help ride out transient glitches, yet if a dependency is down, retries amplify load. Circuit breakers and bulkheads contain cascading failures.
 
-### 8.1. Circuit breaker
+### 8.1. Circuit breakers
 
-Circuit breaker có các trạng thái thường gặp:
+Common circuit breaker states:
 
-- **CLOSED:** cho phép calls; thống kê lỗi.
-- **OPEN:** chặn calls nhanh trong thời gian reset.
-- **HALF_OPEN:** cho phép một số probe calls để kiểm tra dependency hồi phục.
+- **CLOSED:** permits calls; tracks failure rates.
+- **OPEN:** fails fast during reset cooldown without calling the dependency.
+- **HALF_OPEN:** lets a few probe calls through to check recovery.
 
-Trace nên thể hiện:
+Traces should show:
 
-- Operation bị short-circuit không gọi dependency thật.
-- Circuit state và outcome đã chuẩn hóa.
-- Probe attempt ở HALF_OPEN.
-- Fallback nếu được kích hoạt.
+- Short-circuited operations that skipped calling the real dependency.
+- Normalized circuit state and outcome.
+- Probe attempts in `HALF_OPEN`.
+- Any triggered fallback.
 
-Không tạo HTTP client span giả cho một call bị circuit breaker chặn trước transport. Có thể tạo span/event `circuit_breaker.rejected` và attribute `dependency.name`.
+Never emit a fake HTTP client span for a call blocked by a circuit breaker before transport. Emit a `circuit_breaker.rejected` span/event with `dependency.name` instead.
 
-### 8.2. Bulkhead
+### 8.2. Bulkheads
 
-Bulkhead giới hạn concurrency hoặc cô lập tài nguyên. Khi không lấy được permit:
+Bulkheads limit concurrency or isolate resource pools. When a permit is unavailable:
 
-- Ghi outcome `rejected` hoặc `bulkhead_full`.
-- Đo thời gian chờ permit nếu có queueing.
-- Không đánh đồng rejection với dependency timeout.
-- Theo dõi active permits, queue size và rejection counter.
+- Record `rejected` or `bulkhead_full`.
+- Measure permit wait time if queueing is enabled.
+- Never conflate bulkhead rejection with dependency timeouts.
+- Monitor active permits, queue depth, and rejection counters.
 
-### 8.3. Circuit breaker không phải retry
+### 8.3. A circuit breaker is not a retry
 
-Retry thử lại operation; circuit breaker quyết định có cho phép call đi tiếp không. Nếu circuit OPEN, retry liên tục thường không có ích. Chỉ retry khi breaker policy cho phép và dependency có cơ hội hồi phục.
+Retries re-attempt operations; circuit breakers decide whether calls are allowed through. When a circuit is `OPEN`, hammering retries is pointless. Only retry when breaker policy permits and the dependency can recover.
 
-### 8.4. Trace model cho resilience
+### 8.4. Trace model for resilience
 
 ```text
 app.ai.tool.execute
@@ -463,16 +463,16 @@ app.ai.tool.execute
   └── fallback.cache.read    SUCCESS
 ```
 
-Đây là mô hình minh họa; implementation có thể đặt circuit breaker quanh toàn logical operation hoặc từng attempt. Span hierarchy phải phản ánh vị trí thực tế của decorator/aspect.
+This is illustrative; implementations may wrap the circuit breaker around the entire logical operation or per attempt. Your span hierarchy must match the actual decorator/aspect ordering.
 
-## 9. Fan-out và fan-in: nhiều nhánh thực thi trong một operation
+## 9. Fan-out and fan-in: multiple execution branches in one operation
 
-RAG hybrid thường chạy semantic search và keyword search song song. Tool orchestration cũng có thể gọi nhiều tool độc lập rồi tổng hợp kết quả. Đây là **fan-out/fan-in**:
+Hybrid RAG commonly runs semantic search and keyword search in parallel. Tool orchestration can also invoke multiple independent tools and combine results. This is **fan-out/fan-in**:
 
-- Fan-out: một parent operation khởi chạy nhiều nhánh.
-- Fan-in: parent chờ hoặc tổng hợp kết quả từ các nhánh.
+- Fan-out: one parent operation launches multiple branches.
+- Fan-in: parent awaits or merges results across branches.
 
-### 9.1. Cây span cho hai retrievers song song
+### 9.1. Span tree for two parallel retrievers
 
 ```text
 app.rag.hybrid.retrieve
@@ -482,41 +482,41 @@ app.rag.hybrid.retrieve
         └── DB/HTTP client
 ```
 
-Hai child spans có cùng parent, có thể chồng thời gian. Nếu parent chờ cả hai hoàn tất, latency của parent thường bị chi phối bởi nhánh chậm nhất cộng overhead trước/sau fan-out.
+Both child spans share the same parent and can overlap in time. When the parent waits for both, parent latency is governed by the slowest branch plus pre/post fan-out overhead.
 
-### 9.2. Wall-clock và critical path
+### 9.2. Wall-clock and critical path
 
-Giả sử:
+Suppose:
 
-- Semantic search mất 420 ms.
-- Keyword search mất 260 ms.
-- Hai nhánh bắt đầu gần như cùng lúc.
-- Merge mất 40 ms.
+- Semantic search takes 420 ms.
+- Keyword search takes 260 ms.
+- Both branches start nearly simultaneously.
+- Merge takes 40 ms.
 
-Latency gần đúng của retrieval:
+Approximate retrieval latency:
 
 \[
 T_{\text{retrieve}} \approx
 \max(420,260)+40 = 460\text{ ms}
 \]
 
-Không phải \(420+260+40=720\) ms, vì hai nhánh chạy song song. Nếu có 80 ms chuẩn bị trước fan-out và 30 ms overhead sau merge, tổng wall-clock có thể khoảng 570 ms. Hãy xem timeline thực tế thay vì cộng tất cả child durations.
+Not \(420+260+40=720\) ms, because both branches run concurrently. With 80 ms setup before fan-out and 30 ms post-merge overhead, total wall-clock time is roughly 570 ms. Inspect actual timelines instead of summing all child durations.
 
-### 9.3. Một nhánh chậm có thể quyết định toàn operation
+### 9.3. One slow branch can dominate the entire operation
 
-Nếu semantic mất 420 ms và keyword mất 1.800 ms, parent chờ cả hai có thể mất khoảng 1.840 ms hoặc hơn. Cần xem:
+If semantic search takes 420 ms and keyword search takes 1,800 ms, a parent waiting for both takes roughly 1,840 ms or longer. Examine:
 
-- Có thật sự cần chờ cả hai không?
-- Có thể dùng early result/first-success strategy không?
-- Nhánh chậm có timeout riêng không?
-- Khi một nhánh lỗi, có thể fallback sang nhánh còn lại không?
-- Merge có đợi một future bị treo vì cancellation không?
+- Do we truly need to wait for both?
+- Can we use an early-result/first-success strategy?
+- Does the slow branch have its own timeout?
+- When one branch fails, can we fall back to the remaining branch?
+- Is merge blocked on a hung future due to missing cancellation?
 
-Nếu logic yêu cầu cả hai nguồn, timeout/cancel cần có policy rõ; không âm thầm bỏ nhánh rồi vẫn báo đủ evidence.
+If business logic requires both sources, define explicit timeout/cancellation policies—never silently drop a branch while claiming full evidence.
 
-### 9.4. Fan-out nhiều tool
+### 9.4. Multi-tool fan-out
 
-Một agent có thể gọi tool inventory và tool policy song song:
+An agent may call an inventory tool and a policy tool in parallel:
 
 ```text
 app.ai.answer
@@ -526,19 +526,19 @@ app.ai.answer
   └── app.ai.model.generate
 ```
 
-Nếu model yêu cầu hai tools trong cùng một lượt và ứng dụng thực thi song song, hai execution spans là siblings. Model generation tiếp theo chỉ bắt đầu sau khi kết quả được tổng hợp, nếu protocol/orchestration yêu cầu.
+When the model requests two tools in one turn and the app runs them concurrently, the two execution spans are siblings. The subsequent model turn starts only after results are gathered, per protocol/orchestration rules.
 
-## 10. Timeout và partial result trong nhánh song song
+## 10. Timeouts and partial results in parallel branches
 
-Fan-out thường cần một trong ba chính sách:
+Fan-out typically needs one of three policies:
 
-1. **All required:** đợi tất cả nhánh; một nhánh lỗi làm operation thất bại hoặc kích hoạt fallback đã định nghĩa.
-2. **First successful/quorum:** hoàn tất khi có một hoặc đủ số nhánh thành công; hủy nhánh còn lại nếu không cần.
-3. **Best effort:** chờ tới deadline, dùng các nhánh hoàn tất và ghi rõ nguồn thiếu.
+1. **All required:** wait for every branch; any failure fails the operation or triggers an explicit fallback.
+2. **First successful/quorum:** complete once one or enough branches succeed; cancel unneeded branches.
+3. **Best effort:** wait until deadline, use completed branches, and clearly record missing sources.
 
-### 10.1. Ghi partial result đúng nghĩa
+### 10.1. Recording partial results accurately
 
-Một response có thể được tạo từ một trong hai retrievers vì nhánh còn lại timeout. Trace cần cho thấy:
+A response may be built from one of two retrievers because the other timed out. The trace must show:
 
 ```text
 app.rag.hybrid.retrieve
@@ -550,40 +550,40 @@ app.rag.hybrid.retrieve
   └── keyword.search    TIMEOUT / CANCELLED
 ```
 
-`partial_result=true` là outcome vận hành, không tự động nói retrieval quality FAIL. Evaluation phải xem nguồn thực tế đã dùng và chấm relevance/groundedness theo rubric.
+`partial_result=true` is an operational outcome, not automatically a retrieval quality FAIL. Evaluation must inspect the actual sources used and grade relevance/groundedness by the rubric.
 
-### 10.2. Cancellation phải truyền xuống nhánh
+### 10.2. Propagate cancellation down to branches
 
-Khi parent đạt quorum hoặc deadline:
+Once the parent reaches quorum or deadline:
 
-- Hủy futures/Reactive subscriptions còn lại nếu operation cho phép.
-- Propagate cancellation tới HTTP client/driver nếu hỗ trợ.
-- Kết thúc child spans với outcome phù hợp.
-- Đo thời gian từ cancellation request tới khi task thực sự dừng.
-- Không tính một child đã hủy là thành công.
+- Cancel remaining futures/Reactive subscriptions if the operation allows.
+- Propagate cancellation to HTTP clients/drivers if supported.
+- Close child spans with accurate outcomes.
+- Measure elapsed time from cancellation request to actual task termination.
+- Never mark a cancelled child as succeeded.
 
-Một future bị cancel ở caller không bảo đảm socket/DB query đã dừng. Nếu dependency tiếp tục chạy, trace và metrics nên phản ánh điều đó để phát hiện resource leak.
+Cancelling a future at the caller does not guarantee the underlying socket/DB query stopped. If the dependency keeps running, traces and metrics should expose it so resource leaks are caught.
 
 ### 10.3. Branch identifiers
 
-Nếu cần xác định từng nhánh, dùng attribute có giá trị giới hạn:
+If individual branches must be identified, use bounded-value attributes:
 
-| Key | Ví dụ |
+| Key | Example |
 |---|---|
 | `app.ai.branch.name` | `semantic` / `keyword` |
 | `app.ai.branch.strategy` | `hybrid` |
 | `app.ai.branch.required` | `true` |
 | `app.ai.branch.outcome` | `success` / `timeout` / `cancelled` |
 
-Không nhúng query, document ID hoặc customer ID vào span name. Nếu cần provenance từng nguồn, lưu source IDs trong result artifact theo chính sách.
+Never embed queries, document IDs, or customer IDs in span names. For per-source provenance, store source IDs in result artifacts per policy.
 
-## 11. Parallel execution, executor và Reactor
+## 11. Parallel execution, executors, and Reactor
 
-Một nhánh chạy trên thread khác vẫn có thể là child span của parent nếu context được capture/propagate đúng và công việc thuộc cùng logical operation.
+A branch running on another thread can remain a child span of its parent if context is captured/propagated properly and the work belongs to the same logical operation.
 
 ### 11.1. Executor context propagation
 
-Với Spring Framework 6.1+, có thể cấu hình executor sử dụng `ContextPropagatingTaskDecorator`:
+In Spring Framework 6.1+, configure executors with `ContextPropagatingTaskDecorator`:
 
 ```java
 import java.util.concurrent.Executor;
@@ -609,11 +609,11 @@ class AiExecutorConfiguration {
 }
 ```
 
-Task decorator capture/restore context được hỗ trợ trong lúc submit và thực thi. Cần cấu hình context propagation phù hợp với Micrometer/Tracing bridge đang dùng; class này không tự instrument mọi operation và không quyết định retry/branch policy. Với Spring Framework cũ hơn, chọn cơ chế tương thích version.
+The task decorator captures/restores supported contexts across submission and execution. Configure context propagation compatible with your Micrometer/Tracing bridge; this class neither instruments every operation automatically nor decides retry/branch policies. On older Spring Framework versions, pick a version-compatible mechanism.
 
-### 11.2. Chạy hai nhánh và đợi kết quả
+### 11.2. Running two branches and joining results
 
-Ví dụ minh họa bằng `CompletableFuture`:
+Illustrative `CompletableFuture` example:
 
 ```java
 CompletableFuture<List<Document>> semanticFuture =
@@ -634,27 +634,27 @@ CompletableFuture<List<Document>> mergedFuture =
 List<Document> documents = mergedFuture.join();
 ```
 
-Đây là đoạn minh họa orchestration; các retrievers nên instrument operation bên trong, hoặc dùng instrumentation framework hiện có. Không tạo thêm span bọc từng future nếu một observation đã được tạo ở retriever/service layer.
+This illustrates orchestration; retrievers should instrument internal operations or rely on existing framework instrumentation. Do not add extra spans wrapping each future if observations already exist at the retriever/service layer.
 
 ### 11.3. Reactor context
 
-Trong pipeline Reactor, thread có thể thay đổi qua scheduler operators. Không dựa vào ThreadLocal thông thường để giữ trace context. Dùng Micrometer Context Propagation/Reactor integration tương thích với Spring Boot version, và kiểm tra:
+In Reactor pipelines, threads switch across scheduler operators. Never rely on plain `ThreadLocal` to hold trace context. Use Micrometer Context Propagation/Reactor integration matching your Spring Boot version, and verify:
 
-- Span trước và sau `publishOn`/`subscribeOn` có đúng parent.
-- Context được khôi phục khi signal chạy ở thread khác.
-- Cancellation signal kết thúc child spans.
-- Retry operator tạo attempt spans hoặc events theo policy.
-- Không tạo nhiều active spans bị giữ mở sau `onError`/`cancel`.
+- Spans before and after `publishOn`/`subscribeOn` share the proper parent.
+- Context restores when signals run on different threads.
+- Cancellation signals terminate child spans.
+- Retry operators emit attempt spans or events per policy.
+- No active spans remain leaked open after `onError`/`cancel`.
 
-### 11.4. Không dùng common pool không kiểm soát
+### 11.4. Avoid uncontrolled use of the common pool
 
-`ForkJoinPool.commonPool()` có thể dùng chung cho nhiều workload không liên quan. Khi model/RAG tasks blocking hoặc chờ network, common pool có thể bị starvation. Dùng executor có giới hạn, queue capacity, rejection policy và metrics phù hợp; đo queue wait và active threads.
+`ForkJoinPool.commonPool()` is shared across unrelated workloads. When model/RAG tasks block on network I/O, the common pool can suffer starvation. Use bounded executors with explicit queue capacities, rejection policies, and metrics; monitor queue wait and active threads.
 
-## 12. Ví dụ Java: instrument logical call, attempt và backoff
+## 12. Java example: instrumenting logical calls, attempts, and backoff
 
-Ví dụ dưới đây minh họa một retry owner ở tầng ứng dụng bằng Micrometer Observation. Nó không thay thế retry mechanism của provider SDK; trước khi dùng cần tắt hoặc giới hạn retry ở tầng khác để tránh amplification.
+The example below demonstrates an application-level retry owner using Micrometer Observation. It does not replace provider SDK retry mechanisms; disable or cap retries at other layers first to prevent amplification.
 
-### 12.1. Retry executor có observation riêng
+### 12.1. Retry executor with dedicated observations
 
 ```java
 import io.micrometer.observation.Observation;
@@ -758,11 +758,11 @@ final class ObservedRetryExecutor {
 }
 ```
 
-Đây là ví dụ giáo dục rút gọn, chưa có jitter, Retry-After, deadline propagation, cancellation token hoặc retry budget tổng. Danh sách retryable exceptions phải theo contract dependency; `IOException` trong ví dụ không có nghĩa mọi lỗi I/O đều retry an toàn. Production cần thêm giới hạn thời gian và idempotency.
+This is a simplified educational example without jitter, `Retry-After`, deadline propagation, cancellation tokens, or a total retry budget. Retryable exceptions must follow your dependency contract; `IOException` here does not mean every I/O failure is safe to retry. Production requires time bounds and idempotency.
 
-### 12.2. Gọi ChatClient qua retry owner
+### 12.2. Calling ChatClient through the retry owner
 
-Nếu ứng dụng thực sự sở hữu retry policy cho model call:
+If the application genuinely owns the retry policy for model calls:
 
 ```java
 String answer = retryExecutor.execute(
@@ -774,29 +774,29 @@ String answer = retryExecutor.execute(
                 .content());
 ```
 
-Trước khi áp dụng, kiểm tra ChatModel/provider SDK/HTTP client hiện có retry chưa. Nếu đã có, ưu tiên quan sát attempts do client phát ra hoặc cấu hình một retry layer duy nhất. Không bọc thêm retry chỉ để có span.
+Before applying this, verify whether `ChatModel`/provider SDK/HTTP client already retries. If so, observe client-emitted attempts or configure a single retry layer. Never add extra retry wrappers just to produce spans.
 
-### 12.3. Lưu ý về Observation lifecycle
+### 12.3. Notes on Observation lifecycle
 
-- Logical observation bao toàn bộ attempts và backoff.
-- Attempt observation chỉ bao một lần gọi dependency.
-- Backoff observation chỉ bao khoảng sleep thực tế.
-- Khi attempt lỗi, observation kết thúc cùng exception để handler có thể đánh dấu error.
-- Khi retry phục hồi, logical operation kết thúc thành công; metrics vẫn đếm attempt failures.
+- The logical observation wraps all attempts and backoffs.
+- Each attempt observation wraps one dependency call.
+- Each backoff observation wraps only the actual sleep interval.
+- When an attempt throws, its observation terminates with the exception so handlers mark the error.
+- When retries recover, the logical operation ends cleanly; metrics still count attempt failures.
 
-Nếu muốn thêm `attempt_count` cuối cùng lên logical span, dùng API cập nhật context/observation phù hợp phiên bản và chỉ cập nhật trước khi observation dừng. Không giả định mọi key-values đều có thể sửa sau khi start.
+To attach the final `attempt_count` onto the logical span, use the context/observation update API supported by your version before the observation stops. Never assume every key-value can be mutated after start.
 
-## 13. Queue wait, redelivery và job retry
+## 13. Queue waits, redelivery, and job retries
 
-Với evaluation worker, cần phân biệt:
+For evaluation workers, distinguish:
 
-- **Queue wait:** thời gian message nằm trong broker trước khi consumer bắt đầu.
-- **Processing duration:** thời gian một consumer invocation xử lý message.
-- **Retry backoff:** thời gian worker chờ trước khi thử lại dependency.
-- **Redelivery delay:** thời gian broker chờ trước khi phát lại message sau lỗi/nack/visibility timeout.
-- **Scheduled retry:** job runner lên lịch một invocation mới sau một khoảng thời gian.
+- **Queue wait:** time a message sits in the broker before a consumer starts.
+- **Processing duration:** time one consumer invocation takes to process the message.
+- **Retry backoff:** time the worker waits before retrying a dependency.
+- **Redelivery delay:** time the broker waits before redelivering after a failure/nack/visibility timeout.
+- **Scheduled retry:** job runner scheduling a fresh invocation after a delay.
 
-### 13.1. Một message được retry bên trong worker
+### 13.1. A message retried inside the worker
 
 ```text
 app.ai.evaluation.process
@@ -808,23 +808,23 @@ app.ai.evaluation.process
   └── evaluation.persist  SUCCESS
 ```
 
-Các attempts là child của cùng worker invocation vì cùng một lần xử lý message và cùng deadline/budget. Ghi `delivery_count` riêng nếu broker cung cấp; không nhầm attempt nội bộ với số lần broker redelivery.
+Attempts are children of the same worker invocation because they share one message-handling pass and deadline/budget. Record `delivery_count` separately if supplied by the broker; never confuse internal attempts with broker redelivery counts.
 
-### 13.2. Broker redelivery tạo invocation mới
+### 13.2. Broker redelivery starts a new invocation
 
-Nếu worker chết trước khi ack hoặc message visibility timeout, broker có thể giao lại message. Lần xử lý mới có thể có trace mới hoặc tiếp tục producer context theo messaging convention, nhưng cần giữ:
+If a worker crashes before acking or exceeds visibility timeout, the broker may redeliver the message. The new handling may start a fresh trace or continue producer context per messaging conventions, yet must preserve:
 
-- Event/message ID ổn định.
-- Delivery count/attempt metadata từ broker.
-- Run/case/variant/rubric version.
-- Trace ID của từng invocation.
-- Final result key/idempotency key.
+- Stable event/message ID.
+- Broker delivery count/attempt metadata.
+- Run/case/variant/rubric versions.
+- Each invocation's trace ID.
+- Final result/idempotency key.
 
-Trace mới không có nghĩa là một evaluation case mới. Một case có thể có nhiều processing attempts nhưng chỉ một final result hợp lệ theo run contract.
+A new trace does not mean a new evaluation case. One case can have multiple processing attempts while keeping a single valid final result per the run contract.
 
-### 13.3. Queue delay và end-to-end job latency
+### 13.3. Queue delay and end-to-end job latency
 
-Đo riêng:
+Measure separately:
 
 \[
 T_{\text{job}} =
@@ -832,7 +832,7 @@ T_{\text{queue wait}} +
 T_{\text{processing}}
 \]
 
-Nếu có scheduled retry/redelivery:
+With scheduled retries/redeliveries:
 
 \[
 T_{\text{job total}} =
@@ -841,34 +841,34 @@ T_{\text{job total}} =
 \sum T_{\text{scheduled delay},i}
 \]
 
-Đây là phép cộng theo timeline tuần tự. Nếu job có nhiều nhánh song song, phải tính wall-clock/critical path chứ không cộng duration của tất cả nhánh.
+This sums sequential timeline stages. If a job runs parallel branches, compute wall-clock/critical-path duration instead of summing all branch durations.
 
-### 13.4. Dead-letter queue
+### 13.4. Dead-letter queues
 
-Khi vượt delivery/retry limit, message có thể chuyển sang DLQ. Trace/event cần cho biết:
+Once delivery/retry limits are exceeded, messages may move to a DLQ. Traces/events must record:
 
-- Lý do đưa vào DLQ đã phân loại.
-- Delivery count cuối.
-- Error type cuối.
-- Event/case ID opaque để tra result.
-- Hành động tiếp theo: manual review, replay hoặc mark ERROR.
+- Categorized DLQ reason.
+- Final delivery count.
+- Final error type.
+- Opaque event/case ID to look up results.
+- Next action: manual review, replay, or mark ERROR.
 
-Không ghi toàn bộ payload vào log/trace DLQ. DLQ không đồng nghĩa evaluation FAIL; có thể là ERROR vì operation chưa hoàn thành.
+Never log full payloads into DLQ logs/traces. DLQ does not mean evaluation FAIL; it is usually ERROR because grading never completed.
 
-## 14. Idempotency và side effects khi retry
+## 14. Idempotency and side effects on retries
 
-Retry an toàn với một số read-only operations, nhưng nguy hiểm khi operation tạo side effect:
+Retries are safe for certain read-only operations, yet dangerous for side-effecting operations:
 
-- Tool đặt hàng hoặc hoàn tiền.
-- Gửi email/notification.
-- Ghi dữ liệu hoặc cập nhật trạng thái workflow.
-- Tạo evaluation result mới hoặc charge model usage.
+- Tools placing orders or issuing refunds.
+- Sending emails/notifications.
+- Writing records or advancing workflow state.
+- Creating duplicate evaluation results or billing model usage twice.
 
-Nếu client timeout sau khi server đã thực hiện side effect nhưng response bị mất, retry có thể thực hiện side effect lần thứ hai.
+If a client times out after the server already executed the side effect and the response was lost, a retry can execute the side effect a second time.
 
-### 14.1. Idempotency key
+### 14.1. Idempotency keys
 
-Một tool execution có thể dùng key nghiệp vụ ổn định:
+A tool execution can use a stable business key:
 
 ```text
 tool_operation_key =
@@ -881,47 +881,47 @@ evaluation_result_key =
   (run_id, case_id, variant, rubric_version)
 ```
 
-Đây là ví dụ; key thật phải theo business contract. Tracing IDs không phải idempotency keys. Một retry có thể có attempt span ID khác nhưng phải giữ cùng idempotency key cho cùng một logical side effect.
+These are examples; real keys must match the business contract. Tracing IDs are not idempotency keys. A retry may have a new attempt span ID while keeping the same idempotency key for the same logical side effect.
 
-### 14.2. Ghi trace để phân biệt duplicate và retry
+### 14.2. Tracing to distinguish duplicates from retries
 
-Các thuộc tính gợi ý:
+Suggested attributes:
 
-| Key | Ví dụ | Ý nghĩa |
+| Key | Example | Meaning |
 |---|---|---|
-| `app.operation.idempotency_supported` | `true` | Operation có cơ chế chống lặp |
-| `app.operation.idempotency_result` | `created` / `replayed` | Kết quả xử lý key |
-| `app.operation.duplicate_detected` | `true` | Request trùng được nhận diện |
-| `app.retry.attempt` | `2` | Attempt hiện tại |
-| `app.operation.logical_id` | Opaque ID | Tra logical operation |
+| `app.operation.idempotency_supported` | `true` | Operation supports deduplication |
+| `app.operation.idempotency_result` | `created` / `replayed` | Key resolution outcome |
+| `app.operation.duplicate_detected` | `true` | Duplicate request detected |
+| `app.retry.attempt` | `2` | Current attempt |
+| `app.operation.logical_id` | Opaque ID | Look up logical operation |
 
-Không ghi idempotency key có chứa customer/order data trực tiếp vào telemetry nếu có thể liên kết tới dữ liệu nhạy cảm. Có thể dùng opaque hash/pseudonymous identifier theo policy.
+Never log idempotency keys containing raw customer/order data directly into telemetry if they could expose sensitive data. Use opaque hashes/pseudonymous identifiers per policy.
 
-### 14.3. Tool calling trong Spring AI
+### 14.3. Tool calling in Spring AI
 
-Model có thể phát cùng tool call lại sau timeout hoặc sau khi hội thoại được replay. Ứng dụng cần xác định:
+A model may emit the same tool call again after a timeout or conversation replay. The application must determine:
 
-- Tool có read-only hay có side effect.
-- Tool call ID có ổn định qua retry hay không.
-- Server downstream có hỗ trợ idempotency key không.
-- Kết quả đã thực hiện nhưng response bị mất được khôi phục thế nào.
-- Retry có giữ nguyên arguments/operation intent hay model được gọi lại và tạo tool call mới.
+- Whether the tool is read-only or side-effecting.
+- Whether `tool_call_id` stays stable across retries.
+- Whether the downstream server honors an idempotency key.
+- How already-executed results are recovered when responses were lost.
+- Whether retries keep identical arguments/intent or re-prompt the model to generate a new tool call.
 
-Không coi hai tool calls giống tên là cùng một operation. Dùng tool call ID/business operation ID để phân biệt.
+Do not assume two tool calls with the same tool name are the same operation. Distinguish them by tool call ID/business operation ID.
 
-## 15. Đọc một trace để tìm bottleneck
+## 15. Reading a trace to find bottlenecks
 
-Hãy phân tích timeline theo thứ tự:
+Analyze timelines in order:
 
-1. Xác định root operation và user-visible deadline.
-2. Tìm các khoảng chờ trước khi dependency bắt đầu.
-3. Đếm attempts thực tế và phân biệt tầng retry.
-4. Xác định backoff, Retry-After và retry budget.
-5. Với nhánh song song, tìm nhánh nằm trên critical path.
-6. Kiểm tra cancellation/fallback và kết quả cuối.
-7. Đối chiếu token/cost và evaluation result.
+1. Identify the root operation and user-visible deadline.
+2. Locate wait intervals before dependencies begin.
+3. Count actual attempts and identify retry layers.
+4. Inspect backoff, `Retry-After`, and retry budgets.
+5. For parallel branches, find the branch on the critical path.
+6. Check cancellations/fallbacks and the final outcome.
+7. Cross-check token/cost usage and evaluation results.
 
-### 15.1. Case A: model call chậm do retry
+### 15.1. Case A: model call slowed by retries
 
 ```text
 app.ai.answer                              2.450 ms
@@ -933,15 +933,15 @@ app.ai.answer                              2.450 ms
     └── HTTP attempt 3                     200 ms  SUCCESS
 ```
 
-Nhận định:
+Findings:
 
-- Dependency time là 1.630 ms.
-- Backoff là 550 ms.
-- Model logical operation mất 2.180 ms.
-- Attempt cuối phục hồi thành công nhưng hai failures đầu vẫn có ý nghĩa vận hành.
-- Cần kiểm tra retry policy, provider health, rate limit và tổng token/cost.
+- Dependency time is 1,630 ms.
+- Backoff time is 550 ms.
+- Logical model operation took 2,180 ms.
+- Attempt 3 recovered, yet the first two failures remain operationally significant.
+- Investigate retry policies, provider health, rate limits, and total tokens/cost.
 
-### 15.2. Case B: RAG chậm vì một nhánh fan-out
+### 15.2. Case B: RAG slowed by one fan-out branch
 
 ```text
 app.rag.hybrid.retrieve                  1.920 ms
@@ -950,11 +950,11 @@ app.rag.hybrid.retrieve                  1.920 ms
 app.rag.results.merge                      50 ms
 ```
 
-Hai nhánh bắt đầu gần nhau và parent đợi cả hai. Keyword search nằm trên critical path. Cộng hai child durations thành 2.260 ms sẽ sai vì chúng chạy song song; wall-clock khoảng 1.920 ms phản ánh thời gian chờ thực tế của parent.
+Both branches start nearly together and the parent awaits both. Keyword search sits on the critical path. Summing both child durations to 2,260 ms is wrong since they ran concurrently; the ~1,920 ms wall-clock time reflects actual parent wait.
 
-Kiểm tra keyword index, query plan, pool wait, filter và timeout. Nếu product semantics cho phép, cân nhắc early-result/quorum strategy; nếu không, tối ưu nhánh chậm.
+Inspect the keyword index, query plan, pool waits, filters, and timeouts. If product semantics allow, consider an early-result/quorum strategy; otherwise, optimize the slow branch.
 
-### 15.3. Case C: evaluation worker trễ vì queue
+### 15.3. Case C: evaluation worker delayed by queue wait
 
 ```text
 answer-api
@@ -969,44 +969,44 @@ evaluation-worker
     └── evaluation.result.persist           90 ms
 ```
 
-Judge chỉ mất khoảng 2 giây, nhưng thời gian từ publish tới hoàn tất job gần 11 giây. Nếu dashboard chỉ nhìn worker processing duration, sẽ bỏ qua queue lag. Theo dõi queue wait và worker throughput riêng.
+The judge took roughly 2 seconds, yet time from publish to job completion was nearly 11 seconds. A dashboard showing only worker processing duration misses queue lag entirely. Track queue wait and worker throughput separately.
 
 ### 15.4. Case D: retry amplification
 
-Một logical tool operation chỉ hiển thị 3 attempts ở application span, nhưng HTTP access logs cho thấy 9 outbound requests. Điều đó có thể xảy ra nếu mỗi application attempt được HTTP client retry thêm 2 lần. Kiểm tra:
+A logical tool operation shows only 3 attempts on the application span, while HTTP access logs show 9 outbound requests. That happens when each application attempt is retried 2 more times by the HTTP client. Check:
 
 - SDK retry configuration.
-- HTTP client retry interceptor.
-- Resilience4j/Spring Retry aspect.
-- Broker redelivery hoặc job runner.
-- Số requests thực ở stub/provider metrics.
+- HTTP client retry interceptors.
+- Resilience4j/Spring Retry aspects.
+- Broker redelivery or job runners.
+- Actual request counts in stub/provider metrics.
 
-Không suy ra outbound request count chỉ từ số attempts của outer span.
+Never infer outbound request counts solely from outer span attempt counts.
 
-## 16. Thuộc tính và metrics cho retry/wait/branches
+## 16. Attributes and metrics for retries, waits, and branches
 
-### 16.1. Span attributes gợi ý
+### 16.1. Suggested span attributes
 
-| Nhóm | Key gợi ý | Mục đích |
+| Group | Suggested key | Purpose |
 |---|---|---|
 | Retry | `app.retry.attempt` | Attempt index |
 | Retry | `app.retry.max_attempts` | Attempt limit |
 | Retry | `app.retry.reason` | Failure category |
-| Retry | `app.retry.delay_ms` | Delay thực/được chọn |
-| Retry | `app.retry.recovered` | Có phục hồi không |
+| Retry | `app.retry.delay_ms` | Actual/selected delay |
+| Retry | `app.retry.recovered` | Whether retries recovered |
 | Wait | `app.wait.kind` | queue/executor/pool/lock |
-| Wait | `app.wait.duration_ms` | Duration chờ |
-| Branch | `app.ai.branch.name` | Tên nhánh |
+| Wait | `app.wait.duration_ms` | Wait duration |
+| Branch | `app.ai.branch.name` | Branch name |
 | Branch | `app.ai.branch.outcome` | success/timeout/cancelled |
-| Branch | `app.ai.branch.required` | Nhánh bắt buộc hay tùy chọn |
-| Operation | `app.operation.deadline_ms` | Budget tổng |
-| Operation | `app.operation.remaining_ms` | Budget còn lại khi bắt đầu attempt |
+| Branch | `app.ai.branch.required` | Required vs. optional branch |
+| Operation | `app.operation.deadline_ms` | Total budget |
+| Operation | `app.operation.remaining_ms` | Remaining budget at attempt start |
 
-Các key custom trên là ví dụ; dùng key semantic convention khi có định nghĩa chuẩn tương ứng. Không lặp lại duration vào attribute nếu span duration đã đủ, trừ khi cần ghi queue wait hoặc phần thời gian cụ thể không có span riêng.
+These custom keys are examples; use semantic convention keys when standard definitions exist. Do not duplicate span duration in an attribute when span duration already covers it, unless recording queue wait or a sub-interval lacking its own span.
 
-### 16.2. Metrics nên có
+### 16.2. Recommended metrics
 
-| Metric | Type | Dimensions có giới hạn |
+| Metric | Type | Bounded dimensions |
 |---|---|---|
 | `app.retry.attempts` | Counter | dependency, outcome, operation |
 | `app.retry.recovered` | Counter | dependency, policy |
@@ -1019,46 +1019,46 @@ Các key custom trên là ví dụ; dùng key semantic convention khi có địn
 | `app.ai.branch.outcome` | Counter | operation, branch, outcome |
 | `app.operation.deadline.exceeded` | Counter | operation |
 
-Không thêm trace ID, message ID, case ID hoặc customer ID vào metric labels. Dùng traces/result store để tra một execution cụ thể.
+Never add trace IDs, message IDs, case IDs, or customer IDs to metric labels. Use traces/result stores to look up individual executions.
 
-### 16.3. Không đếm attempts thành logical requests
+### 16.3. Do not count attempts as logical requests
 
-Nếu 1.000 logical model calls có 1.200 HTTP attempts:
+If 1,000 logical model calls result in 1,200 HTTP attempts:
 
-- Logical call counter = 1.000.
-- Dependency attempt counter = 1.200.
-- Retry count = 200 attempts vượt lần đầu (nếu định nghĩa như vậy).
-- Logical success/failure được đếm theo final outcome.
+- Logical call counter = 1,000.
+- Dependency attempt counter = 1,200.
+- Retry count = 200 attempts beyond the initial try (if defined that way).
+- Logical success/failure is counted by final outcome.
 
-Nếu gộp tất cả thành một counter “model requests”, dashboard có thể hiểu nhầm provider nhận 1.000 calls trong khi thực tế nhận 1.200 outbound requests.
+Collapsing everything into one "model requests" counter misleads dashboards into thinking the provider received 1,000 calls when it actually received 1,200 outbound requests.
 
-## 17. Kiểm thử trace cho retry, wait và execution branches
+## 17. Testing traces for retries, waits, and execution branches
 
-Không cần gọi model thật để kiểm tra phần lớn semantics của retry/tracing. Dùng fake dependency, controllable clock/sleeper, executor test và in-memory exporter/Observation handler.
+You do not need real models to test most retry/tracing semantics. Use fake dependencies, controllable clocks/sleepers, test executors, and in-memory exporters/Observation handlers.
 
-### 17.1. Ma trận kiểm thử
+### 17.1. Test matrix
 
-| ID | Kịch bản | Kỳ vọng |
+| ID | Scenario | Expectation |
 |---|---|---|
-| `TRACE-EXEC-01` | Attempt đầu thành công | Một logical span, một attempt span |
-| `TRACE-EXEC-02` | Timeout rồi retry thành công | Attempt lỗi được giữ, logical operation success |
-| `TRACE-EXEC-03` | Tất cả attempts thất bại | Logical span ERROR, exhausted=true |
-| `TRACE-EXEC-04` | Lỗi không retryable | Chỉ một attempt, không backoff |
-| `TRACE-EXEC-05` | Retry-After dài hơn deadline | Không bắt đầu attempt mới |
-| `TRACE-EXEC-06` | Caller cancel trong backoff | Không tiếp tục dependency call |
-| `TRACE-EXEC-07` | SDK và app retry cùng bật | Test đếm outbound requests thật để phát hiện amplification |
-| `TRACE-EXEC-08` | Queue redelivery | Invocation mới, event ID giữ nguyên |
-| `TRACE-EXEC-09` | Executor queue bị nghẽn | Queue wait đo riêng với task duration |
-| `TRACE-EXEC-10` | Connection pool cạn | Acquire wait khác SQL duration |
-| `TRACE-EXEC-11` | Hai retrievers chạy song song | Sibling spans cùng parent |
-| `TRACE-EXEC-12` | Một branch timeout | Partial/failed result đúng policy |
-| `TRACE-EXEC-13` | Parent đạt quorum và cancel branch còn lại | Child ghi cancellation, không success giả |
-| `TRACE-EXEC-14` | Tool có side effect và retry | Idempotency ngăn duplicate action |
-| `TRACE-EXEC-15` | Metrics với 1.000 logical calls/1.200 attempts | Logical count và attempt count tách biệt |
+| `TRACE-EXEC-01` | First attempt succeeds | One logical span, one attempt span |
+| `TRACE-EXEC-02` | Timeout then retry succeeds | Failed attempt preserved, logical operation succeeds |
+| `TRACE-EXEC-03` | All attempts fail | Logical span ERROR, exhausted=true |
+| `TRACE-EXEC-04` | Non-retryable error | Single attempt only, no backoff |
+| `TRACE-EXEC-05` | `Retry-After` exceeds deadline | No new attempt started |
+| `TRACE-EXEC-06` | Caller cancels during backoff | No subsequent dependency call |
+| `TRACE-EXEC-07` | SDK and app retries both enabled | Test counts real outbound requests to detect amplification |
+| `TRACE-EXEC-08` | Queue redelivery | New invocation, same event ID preserved |
+| `TRACE-EXEC-09` | Executor queue saturated | Queue wait measured separately from task duration |
+| `TRACE-EXEC-10` | Connection pool exhausted | Acquire wait distinct from SQL duration |
+| `TRACE-EXEC-11` | Two retrievers run concurrently | Sibling spans sharing the same parent |
+| `TRACE-EXEC-12` | One branch times out | Partial/failed result matches policy |
+| `TRACE-EXEC-13` | Parent hits quorum and cancels remaining branch | Child records cancellation, not fake success |
+| `TRACE-EXEC-14` | Side-effecting tool with retries | Idempotency prevents duplicate action |
+| `TRACE-EXEC-15` | Metrics with 1,000 logical calls/1,200 attempts | Logical counts and attempt counts stay separate |
 
-### 17.2. Assertion cho retry spans
+### 17.2. Assertions for retry spans
 
-Với test exporter/handler, kiểm tra:
+With a test exporter/handler, check:
 
 ```text
 logical span:
@@ -1076,9 +1076,9 @@ backoff spans:
   count = 2
 ```
 
-Tên và attribute thực tế phải khớp naming convention của ứng dụng. Không hardcode tên spans do provider SDK tạo nếu version instrumentation chưa được khóa.
+Actual names and attributes must match your application naming convention. Do not hardcode span names emitted by provider SDKs unless instrumentation versions are pinned.
 
-### 17.3. Assertion cho fan-out/fan-in
+### 17.3. Assertions for fan-out/fan-in
 
 ```text
 semantic.parentSpanId == hybridRetrieve.spanId
@@ -1087,113 +1087,113 @@ semantic.traceId == keyword.traceId
 hybridRetrieve.duration >= max(semantic.duration, keyword.duration)
 ```
 
-Điều kiện duration có thể có sai số nhỏ do setup/merge và timestamps. Không assert parent duration bằng tổng child durations. Nếu có queue/executor wait trước khi child bắt đầu, đo riêng phần đó.
+Duration checks may allow slight tolerance for setup/merge and timestamp granularity. Never assert parent duration equals the sum of child durations. If queue/executor waits precede child start, measure them separately.
 
-### 17.4. Dùng clock/sleeper giả
+### 17.4. Using fake clocks and sleepers
 
-Backoff và deadline tests không nên ngủ thật nhiều giây. Inject `Clock` và `Sleeper`/scheduler abstraction để tiến thời gian giả lập, kiểm tra:
+Backoff and deadline tests should not sleep for real seconds. Inject `Clock` and `Sleeper`/scheduler abstractions to advance simulated time and verify:
 
-- Backoff tăng theo policy.
-- Jitter nằm trong khoảng cho phép.
-- Retry-After được tôn trọng.
-- Deadline ngăn attempt tiếp theo.
-- Cancellation kết thúc wait.
+- Backoff grows per policy.
+- Jitter stays within allowed bounds.
+- `Retry-After` is respected.
+- Deadlines block subsequent attempts.
+- Cancellation interrupts waits.
 
-Không cần test framework cụ thể trong bài này; mục tiêu là làm cho thời gian và retry deterministic trong unit test.
+No specific test framework is assumed here; the goal is making time and retries deterministic in unit tests.
 
-## 18. Những sai lầm thường gặp
+## 18. Common pitfalls
 
-| Sai lầm | Hậu quả | Cách sửa |
+| Pitfall | Consequence | Fix |
 |---|---|---|
-| Một span duy nhất cho nhiều attempts | Không biết lần nào lỗi | Logical span + attempt spans |
-| Chỉ ghi attempt count cuối | Mất latency/error từng attempt | Giữ child spans/events |
-| Gộp backoff vào dependency duration | Đổ lỗi nhầm cho provider | Đo wait/backoff riêng |
-| Mỗi tầng retry không giới hạn | Retry amplification | Một retry owner, budget/deadline tổng |
-| Retry mọi exception | Lặp lỗi permanent hoặc side effect | Phân loại retryable errors |
-| Không tôn trọng Retry-After | Tăng tải provider | Dùng server hint trong deadline |
-| Không có jitter | Retry storm | Exponential backoff + jitter |
-| Retry sau deadline | Caller đã timeout nhưng dependency vẫn bị gọi | Propagate remaining deadline |
-| Cancel future nhưng không cancel dependency | Request nền vẫn chạy, tốn tài nguyên | Kiểm tra transport/driver cancellation |
-| Cộng duration các nhánh song song | Latency tính lớn hơn thực tế | Dùng wall-clock/critical path |
-| Không đo queue/executor wait | Nhầm scheduling delay thành dependency latency | Tách queue wait và execution |
-| Gọi fallback là retry | Phân tích sai strategy/cost | Ghi fallback riêng |
-| Retry tool side effect không idempotent | Duplicate transaction/action | Idempotency key và dedup |
-| Nhầm broker redelivery với attempt nội bộ | Sai số lần thực thi | Ghi delivery count và attempt riêng |
-| Chỉ đếm logical calls | Đánh giá thấp outbound requests | Metrics logical và dependency attempts |
-| Tạo spans thủ công trùng auto-instrumentation | Trace phình và đếm đôi | Kiểm tra spans có sẵn |
+| One single span for multiple attempts | Cannot tell which attempt failed | Logical span + attempt spans |
+| Recording only final attempt count | Loses per-attempt latency and errors | Keep child spans/events |
+| Folding backoff into dependency duration | Blames provider unfairly | Measure wait/backoff separately |
+| Unbounded retries at every layer | Retry amplification | Single retry owner, overall budget/deadline |
+| Retrying every exception | Repeats permanent errors or side effects | Classify retryable errors |
+| Ignoring `Retry-After` | Hammers overloaded provider | Honor server hints within deadline |
+| Missing jitter | Retry storms | Exponential backoff + jitter |
+| Retrying past deadline | Caller timed out while dependency still gets called | Propagate remaining deadline |
+| Cancelling future without cancelling dependency | Background call keeps running, leaking resources | Verify transport/driver cancellation |
+| Summing parallel branch durations | Reports inflated latency | Use wall-clock/critical path |
+| Skipping queue/executor wait measurement | Confuses scheduling delay with dependency latency | Separate queue wait from execution |
+| Calling fallbacks retries | Skewed strategy/cost analysis | Record fallbacks separately |
+| Retrying non-idempotent tool side effects | Duplicate transactions/actions | Idempotency keys and deduplication |
+| Confusing broker redeliveries with internal attempts | Wrong execution counts | Track delivery count and attempts separately |
+| Counting only logical calls | Underestimates outbound requests | Track logical calls and dependency attempts separately |
+| Adding manual spans duplicating auto-instrumentation | Bloated traces and double counting | Inspect built-in spans first |
 
-## 19. Bài thực hành: điều tra một request Spring AI chậm
+## 19. Hands-on exercise: investigating a slow Spring AI request
 
-**Bối cảnh:** API trả lời chính sách dùng RAG hybrid (semantic + keyword), gọi ChatClient và có thể gọi tool. Model provider có retry; evaluation worker chấm fact checking bất đồng bộ qua queue. Người dùng phản ánh một số câu trả lời mất 8–12 giây.
+**Context:** A policy-answering API uses hybrid RAG (semantic + keyword), calls `ChatClient`, and may invoke tools. The model provider has retries; an evaluation worker grades fact checking asynchronously via a queue. Users report some answers taking 8–12 seconds.
 
-### Phần A — Instrument logical operation
+### Part A — Instrument logical operations
 
-1. Tạo span `app.ai.answer` bao toàn bộ request.
-2. Tạo logical spans cho `app.rag.hybrid.retrieve` và `app.ai.model.generate`.
-3. Xác định HTTP/model spans do auto-instrumentation đã tạo.
-4. Đặt attempt spans cho mỗi outbound request nếu client chưa tự instrument.
-5. Ghi backoff, retry reason, final outcome và deadline còn lại.
+1. Create an `app.ai.answer` span wrapping the request.
+2. Create logical spans for `app.rag.hybrid.retrieve` and `app.ai.model.generate`.
+3. Identify HTTP/model spans already emitted by auto-instrumentation.
+4. Add attempt spans per outbound request if the client does not instrument them automatically.
+5. Record backoff, retry reason, final outcome, and remaining deadline.
 
-### Phần B — Phân tích nhánh song song
+### Part B — Analyze parallel branches
 
-1. Chạy semantic và keyword retrieval trên executor có giới hạn.
-2. Propagate tracing context qua executor.
-3. Kiểm tra hai spans là siblings cùng parent.
-4. Mô phỏng keyword branch chậm hơn semantic branch.
-5. Xác định critical path và quyết định all-required/first-success/best-effort.
-6. Mô phỏng cancellation và xác minh child span kết thúc đúng.
+1. Run semantic and keyword retrieval on a bounded executor.
+2. Propagate tracing context across the executor.
+3. Verify both spans are siblings sharing the same parent.
+4. Simulate the keyword branch being slower than the semantic branch.
+5. Identify the critical path and choose all-required, first-success, or best-effort.
+6. Simulate cancellation and verify child spans terminate cleanly.
 
-### Phần C — Retry và queue
+### Part C — Retries and queues
 
-1. Mô phỏng provider timeout rồi 503 rồi thành công.
-2. Xác minh số outbound requests thật, không chỉ số application attempts.
-3. Mô phỏng HTTP 429 có Retry-After.
-4. Mô phỏng worker redelivery và phân biệt delivery count với judge retry count.
-5. Đo queue wait riêng với worker processing.
-6. Thêm idempotency key cho tool side effect và evaluation result.
+1. Simulate provider timeout, then 503, then success.
+2. Verify actual outbound request counts, not just application attempt counts.
+3. Simulate HTTP 429 with `Retry-After`.
+4. Simulate worker redelivery and distinguish delivery count from judge retry count.
+5. Measure queue wait separately from worker processing.
+6. Add idempotency keys for tool side effects and evaluation results.
 
-### Phần D — Đối chiếu quality/cost
+### Part D — Cross-check quality and cost
 
-1. So source IDs và selected chunks trong RAG result.
-2. Ghi token usage của từng model turn và judge call.
-3. So prompt/model/index/pipeline/rubric versions.
-4. Đối chiếu fact checking/relevance verdict trong result store.
-5. Không coi retry success là quality PASS; không coi judge timeout là answer FAIL.
-6. Tính latency/cost theo logical operation và số dependency attempts.
+1. Compare source IDs and selected chunks in the RAG result.
+2. Record token usage per model turn and judge call.
+3. Compare prompt/model/index/pipeline/rubric versions.
+4. Cross-check fact checking/relevance verdicts in the result store.
+5. Never treat retry recovery as quality PASS, nor judge timeout as answer FAIL.
+6. Compute latency/cost by logical operation and dependency attempts.
 
-### Câu hỏi tự kiểm tra
+### Self-check questions
 
-**1. Một model operation có ba HTTP attempts, hai lỗi và một thành công. Span nào nên ERROR?**  
-Hai attempt spans có thể ERROR. Logical model operation và answer operation có thể thành công nếu retry phục hồi trong deadline. Metrics vẫn đếm hai dependency failures.
+**1. A model operation has three HTTP attempts: two errors and one success. Which spans should be ERROR?**  
+The two failed attempt spans can be ERROR. The logical model operation and answer operation can succeed if retries recovered within the deadline. Metrics still count both dependency failures.
 
-**2. Backoff 500 ms có nên cộng vào HTTP client span duration không?**  
-Không. Backoff là thời gian chờ giữa các requests; đo riêng bằng event hoặc span để phân biệt dependency latency với retry delay.
+**2. Should a 500 ms backoff be included inside an HTTP client span's duration?**  
+No. Backoff is waiting between requests; measure it separately via events or spans to separate dependency latency from retry delay.
 
-**3. Hai retrievers chạy song song mất 400 ms và 900 ms. Parent đợi cả hai thường mất bao lâu?**  
-Khoảng 900 ms cộng setup/merge overhead, không phải 1.300 ms. Nhánh 900 ms nằm trên critical path.
+**3. Two retrievers run in parallel taking 400 ms and 900 ms. How long does a parent waiting for both typically take?**  
+Roughly 900 ms plus setup/merge overhead, not 1,300 ms. The 900 ms branch lies on the critical path.
 
-**4. Worker queue job mất 2 giây xử lý nhưng message chờ 10 giây. Latency end-to-end là bao nhiêu?**  
-Khoảng 12 giây từ publish tới hoàn tất, nếu chỉ có một lần delivery và không có scheduled delay khác. Cần metrics queue wait và processing duration riêng.
+**4. A queue worker job takes 2 seconds to process, yet the message waited 10 seconds. What is end-to-end latency?**  
+Roughly 12 seconds from publish to completion, assuming a single delivery with no other scheduled delays. Track queue wait and processing duration separately.
 
-**5. Vì sao retry cùng một tool call có thể gây duplicate side effect?**  
-Server có thể đã thực hiện action nhưng response bị mất. Retry cần idempotency key/dedup để server trả lại kết quả cũ thay vì thực hiện action lần nữa.
+**5. Why can retrying the same tool call cause duplicate side effects?**  
+The server may have executed the action before the response was lost. Retries need idempotency keys/deduplication so the server returns the prior result instead of repeating the action.
 
-**6. Nếu SDK và application đều retry ba lần, tối đa có bao nhiêu provider requests?**  
-Có thể lên tới chín nếu hai tầng độc lập, mỗi application attempt kích hoạt ba SDK attempts. Cần đo request thực và giới hạn retry budget.
+**6. If both the SDK and application retry three times, what is the maximum number of provider requests?**  
+Up to nine if both layers operate independently, with each application attempt triggering three SDK attempts. Measure real requests and enforce a bounded retry budget.
 
-## 20. Ghi nhớ
+## 20. Key takeaways
 
-- **Logical operation và attempt là hai cấp khác nhau**: operation đo công việc nghiệp vụ; attempt đo một lần thực thi dependency.
-- **Retry trace nên giữ từng attempt và backoff** để phân biệt provider latency, client wait và final outcome.
-- **Retry amplification** xuất hiện khi SDK, HTTP client, service và runner đều retry; cần một retry owner, budget và deadline tổng.
-- **Exponential backoff, jitter và Retry-After** giúp giảm retry storm; không retry lỗi permanent hoặc side effect không idempotent.
-- **Timeout, deadline và cancellation** phải được propagate; không bắt đầu attempt mới khi hết budget.
-- **Queue wait, executor wait, connection pool wait và dependency duration** là các thành phần khác nhau, cần đo riêng.
-- **Fan-out/fan-in** tạo sibling spans; latency parent thường do critical path/nhánh chậm nhất quyết định, không phải tổng child durations.
-- **Partial result, fallback và cancellation** phải được ghi rõ để không giả định mọi evidence/branch đều hoàn tất.
-- **Broker redelivery** là invocation mới; attempt nội bộ là lần thử trong cùng invocation. Cần event ID và idempotency key để deduplicate.
-- **Metrics logical calls và dependency attempts** phải tách riêng; trace dùng để điều tra từng execution.
-- **Tool side effects cần idempotency**; trace ID không phải idempotency key.
-- **Trace success không phải quality PASS**: relevance, groundedness, fact checking và tool accuracy vẫn cần evaluation result riêng.
+- **Logical operations and attempts are distinct levels**: operations measure business work; attempts measure individual dependency executions.
+- **Retry traces must preserve every attempt and backoff** to separate provider latency, client wait, and final outcome.
+- **Retry amplification** occurs when SDKs, HTTP clients, services, and runners all retry; assign one retry owner, budget, and overall deadline.
+- **Exponential backoff, jitter, and `Retry-After`** curb retry storms; never retry permanent errors or non-idempotent side effects.
+- **Timeouts, deadlines, and cancellation** must propagate downstream; never start a new attempt once budget is exhausted.
+- **Queue wait, executor wait, connection pool wait, and dependency duration** are separate components requiring separate measurement.
+- **Fan-out/fan-in** yields sibling spans; parent latency follows the critical path/slowest branch, not summed child durations.
+- **Partial results, fallbacks, and cancellations** must be explicitly recorded so no one assumes every branch or piece of evidence completed.
+- **Broker redelivery** starts a new invocation; internal retries are attempts within one invocation. Keep event IDs and idempotency keys to deduplicate.
+- **Logical call metrics and dependency attempt metrics** must stay separate; traces diagnose individual executions.
+- **Tool side effects require idempotency**; a trace ID is not an idempotency key.
+- **Trace success is not quality PASS**: relevance, groundedness, fact checking, and tool accuracy still require dedicated evaluation results.
 
-Phân tích đúng retry, chờ đợi và các nhánh thực thi biến một trace từ tổng thời gian khó giải thích thành timeline có thể quy trách nhiệm cho từng operation. Khi attempts, backoff, queue wait, pool wait, fan-out branches, cancellation và fallback được biểu diễn đúng, nhóm phát triển Spring AI có thể tìm bottleneck, giảm retry amplification, kiểm soát chi phí và xác định chính xác vì sao latency hoặc chất lượng thay đổi giữa các phiên bản prompt, model và pipeline.
+Properly analyzing retries, waits, and execution branches transforms a trace from an opaque total elapsed time into an accountable timeline per operation. When attempts, backoff, queue waits, pool waits, fan-out branches, cancellations, and fallbacks are represented accurately, Spring AI engineering teams can locate bottlenecks, curb retry amplification, control cost, and explain precisely why latency or quality shifted across prompt, model, and pipeline versions.

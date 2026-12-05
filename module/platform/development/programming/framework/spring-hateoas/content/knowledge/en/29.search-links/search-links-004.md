@@ -1,17 +1,17 @@
-# Keyword parameter
+# Keyword Parameter
 
-Một search link cho phép client khám phá cách tìm kiếm tài nguyên bằng một hoặc nhiều từ khóa. Trong Spring HATEOAS, link này thường dùng relation **search** và URI template có query parameter, ví dụ **/products/search{?keyword}**. Client đọc tên biến keyword từ template, điền cụm từ tìm kiếm và mở URI đã mở rộng.
+A search link lets clients discover how to search for resources using one or more keywords. In Spring HATEOAS, this link typically uses the **search** relation and a URI template with a query parameter, such as **/products/search{?keyword}**. The client reads the keyword variable name from the template, fills in the search phrase, and opens the expanded URI.
 
-Tham số từ khóa là một phần của hợp đồng API. Server quyết định tên parameter, cách chuẩn hóa từ khóa, quy tắc tìm kiếm và các filter được hỗ trợ. Client không nên tự đoán route hoặc tự ghép chuỗi query; nó nên theo search link và mở rộng template mà server công bố.
+The keyword parameter is part of the API contract. The server decides the parameter name, keyword normalization, search rules, and supported filters. Clients should not guess routes or concatenate query strings manually; they should follow the search link and expand the template advertised by the server.
 
-## Search relation và keyword parameter
+## Search relation and keyword parameter
 
-Một link có hai thành phần cơ bản:
+A link has two basic components:
 
-- **Relation** cho biết link dùng để làm gì. Relation search chỉ ra điểm vào tìm kiếm.
-- **Href** cho biết URI hoặc URI template mà client có thể truy cập.
+- **Relation** indicates what the link is for. The `search` relation points to the search entry point.
+- **Href** provides the URI or URI template that the client can access.
 
-Ví dụ HAL:
+HAL example:
 
 ~~~json
 {
@@ -27,13 +27,13 @@ Ví dụ HAL:
 }
 ~~~
 
-Phần **{?keyword}** là biểu thức URI template theo RFC 6570. Nó cho biết client có thể mở rộng URI bằng query parameter keyword. Khi client cung cấp giá trị **wireless keyboard**, URI được mở rộng thành một request có query tương ứng; ký tự đặc biệt và khoảng trắng phải được encode đúng cách.
+The **{?keyword}** part is an RFC 6570 URI template expression. It tells the client it can expand the URI with the `keyword` query parameter. When the client supplies the value **wireless keyboard**, the URI is expanded into a request with the corresponding query; spaces and special characters must be encoded properly.
 
-Search link không phải là kết quả tìm kiếm. Nó là điểm vào mô tả cách client yêu cầu kết quả. Sau khi theo link, server trả collection kết quả và có thể cung cấp các link liên quan như self, next, filter hoặc item resource.
+A search link is not the search result itself. It is an entry point describing how the client requests results. After following the link, the server returns a result collection and may include related links such as `self`, `next`, filters, or item resources.
 
-## Khai báo endpoint nhận keyword
+## Declaring an endpoint that accepts a keyword
 
-Giả sử API quản lý sản phẩm có endpoint tìm kiếm theo từ khóa:
+Suppose a product management API provides a keyword search endpoint:
 
 ~~~java
 import java.util.List;
@@ -81,13 +81,13 @@ class ProductController {
 }
 ~~~
 
-**Product**, **ProductSearchService**, **ProductModelAssembler**, **ProductCollectionAssembler** và **ProductRepresentation** là các kiểu thuộc ứng dụng minh họa. Ví dụ giả định searchService.findAll() và searchService.search(keyword) trả về danh sách Product. Annotation **@RequestParam("keyword")** ánh xạ query parameter keyword vào đối số phương thức. Vì không đặt required=false, Spring MVC yêu cầu client gửi parameter này; nếu thiếu, request không hợp lệ và server thường trả 400 Bad Request.
+**Product**, **ProductSearchService**, **ProductModelAssembler**, **ProductCollectionAssembler**, and **ProductRepresentation** are types belonging to the illustrative application. The example assumes `searchService.findAll()` and `searchService.search(keyword)` return lists of `Product`. The **@RequestParam("keyword")** annotation binds the `keyword` query parameter to the method argument. Because `required = false` is not set, Spring MVC requires the client to send this parameter; if it is missing, the request is invalid and the server normally returns `400 Bad Request`.
 
-Nếu muốn endpoint hỗ trợ cả truy vấn không có keyword, có thể khai báo **@RequestParam(name = "keyword", required = false)** và định nghĩa rõ hành vi khi giá trị null hoặc rỗng. Không đổi required chỉ để template trông linh hoạt hơn; quy tắc của controller, service và hypermedia metadata cần nhất quán.
+If you want the endpoint to support queries without a keyword as well, you can declare **@RequestParam(name = "keyword", required = false)** and explicitly define the behavior when the value is `null` or empty. Do not change `required` merely to make the template look more flexible; the rules of the controller, service, and hypermedia metadata must stay consistent.
 
-## Tạo search link từ controller mapping
+## Creating a search link from a controller mapping
 
-Spring HATEOAS cung cấp **WebMvcLinkBuilder** để tạo link từ mapping của controller. Cách này giúp URI tự cập nhật khi route hoặc context path thay đổi:
+Spring HATEOAS provides **WebMvcLinkBuilder** to build links from controller mappings. This ensures the URI updates automatically when routes or context paths change:
 
 ~~~java
 import static org.springframework.hateoas.server.mvc.WebMvcLinkBuilder.linkTo;
@@ -101,9 +101,9 @@ Link search = linkTo(
 ).withRel(IanaLinkRelations.SEARCH);
 ~~~
 
-Ví dụ trên tạo link cụ thể cho một cụm từ đã biết. Khi đối số method được đánh dấu bằng **@RequestParam**, Spring HATEOAS có thể đưa giá trị vào query string. Cách này phù hợp khi server đã có sẵn từ khóa, chẳng hạn khi tạo link quay lại kết quả tìm kiếm hiện tại.
+The example above creates a concrete link for a known search phrase. When a method argument is annotated with **@RequestParam**, Spring HATEOAS can include the value in the query string. This is useful when the server already has the keyword, such as when building a link back to the current search results.
 
-Một search link dùng cho mọi từ khóa cần URI template thay vì giá trị cụ thể. Có thể lấy URI cơ sở từ mapping controller rồi thêm một request parameter template variable:
+A search link intended for any keyword needs a URI template instead of a fixed value. You can derive the base URI from the controller mapping and then add a request parameter template variable:
 
 ~~~java
 import static org.springframework.hateoas.server.mvc.WebMvcLinkBuilder.linkTo;
@@ -124,13 +124,13 @@ Link search = Link.of(
 );
 ~~~
 
-Lời gọi methodOn ở đây chỉ để Spring HATEOAS xác định mapping của phương thức search. Đối số null làm cho query value chưa được điền; TemplateVariable.requestParameter("keyword") bổ sung biến query để client cung cấp sau. Kết quả là link có relation search và href dạng URI template.
+The `methodOn` call here is solely for Spring HATEOAS to inspect the mapping of the `search` method. The `null` argument leaves the query value unfilled; `TemplateVariable.requestParameter("keyword")` adds the query variable for the client to fill in later. The result is a link with the `search` relation and a URI template `href`.
 
-Nếu endpoint yêu cầu keyword, client phải cung cấp giá trị khi mở rộng template. Cú pháp URI template mô tả biến có thể được thay thế; nó không phải cơ chế validation và không tự công bố rằng query parameter bắt buộc. Khi cần mô tả rõ required cho giao diện, hãy dùng affordance metadata như phần HAL-FORMS bên dưới.
+If the endpoint requires `keyword`, the client must supply a value when expanding the template. URI template syntax describes variables that can be substituted; it is not a validation mechanism and does not by itself advertise that a query parameter is required. When you need to explicitly describe `required` for UIs, use affordance metadata as shown in the HAL-FORMS section below.
 
-## Gắn search link vào collection representation
+## Attaching a search link to a collection representation
 
-Search link thường được công bố trên collection resource để client có thể bắt đầu truy vấn:
+The search link is typically advertised on the collection resource so clients can initiate queries:
 
 ~~~java
 import static org.springframework.hateoas.server.mvc.WebMvcLinkBuilder.linkTo;
@@ -179,13 +179,13 @@ class ProductCollectionAssembler {
 }
 ~~~
 
-Ví dụ giả định controller có phương thức **all()** trả collection sản phẩm và **search(String keyword)** nhận query parameter keyword. ProductCollectionAssembler chuyển từng Product thành EntityModel qua ProductModelAssembler, thêm self link cho collection và search link cho thao tác tìm kiếm.
+The example assumes the controller has an **all()** method returning the product collection and a **search(String keyword)** method accepting the `keyword` query parameter. `ProductCollectionAssembler` converts each `Product` into an `EntityModel` via `ProductModelAssembler`, adds a `self` link for the collection, and adds a `search` link for the search operation.
 
-Search link có thể được thêm bởi assembler, controller hoặc RepresentationModelProcessor. Hãy chọn một nơi chịu trách nhiệm rõ ràng để tránh thêm relation search nhiều lần. Với collection rỗng, search link vẫn hữu ích: client có thể tìm sản phẩm ngay cả khi collection hiện tại không có phần tử.
+The search link can be added by an assembler, controller, or `RepresentationModelProcessor`. Choose one clear place of responsibility to avoid adding the `search` relation multiple times. Even for an empty collection, the search link remains useful: clients can search for products even when the current collection has no items.
 
-## Mở rộng URI template ở client
+## Expanding the URI template on the client
 
-Client đọc link relation search và mở rộng biến keyword bằng giá trị người dùng nhập. Spring HATEOAS cung cấp phương thức **Link.expand(...)**:
+The client reads the `search` link relation and expands the `keyword` variable with user input. Spring HATEOAS provides the **Link.expand(...)** method:
 
 ~~~java
 import java.net.URI;
@@ -201,17 +201,17 @@ URI target = searchLink.expand(
 ).toUri();
 ~~~
 
-Client không cần biết đường dẫn là /products/search hay một route khác. Nó chỉ cần biết relation search và tên biến keyword trong template. Việc mở rộng URI template chịu trách nhiệm encode giá trị theo quy tắc URI; không nối chuỗi query bằng phép cộng để tránh lỗi với dấu cách, dấu &, dấu +, dấu tiếng Việt hoặc ký tự Unicode.
+The client does not need to know whether the path is `/products/search` or another route. It only needs to know the `search` relation and the `keyword` variable name in the template. URI template expansion is responsible for encoding values according to URI rules; do not concatenate query strings with `+` to avoid bugs with spaces, `&`, `+`, accented characters, or Unicode characters.
 
-Sau khi mở rộng, client gửi GET tới URI kết quả với Accept phù hợp, chẳng hạn application/hal+json. Response là collection kết quả và có thể có pagination links để tiếp tục duyệt.
+After expansion, the client sends a GET request to the resulting URI with an appropriate `Accept` header, such as `application/hal+json`. The response is a result collection and may contain pagination links to continue browsing.
 
-Nếu client dùng một HTTP client không tích hợp Spring HATEOAS, có thể dùng thư viện URI Template tương thích RFC 6570. Điều quan trọng là giữ nguyên template semantics và encode giá trị theo chuẩn.
+If the client uses an HTTP client without Spring HATEOAS integration, it can use an RFC 6570-compliant URI Template library. What matters is preserving template semantics and encoding values according to the standard.
 
-## Tìm kiếm với nhiều query parameter
+## Searching with multiple query parameters
 
-API thực tế thường cần keyword cùng các filter khác như category, status hoặc sort. Có thể thêm nhiều template variable:
+Real-world APIs often need `keyword` alongside other filters such as `category`, `status`, or `sort`. You can add multiple template variables:
 
-Ở biến thể này, controller mở rộng phương thức search để nhận thêm category tùy chọn:
+In this variant, the controller extends the `search` method to accept an additional optional `category`:
 
 ~~~java
 import java.util.List;
@@ -229,7 +229,7 @@ CollectionModel<EntityModel<ProductRepresentation>> search(
 }
 ~~~
 
-Khi tạo link, gọi methodOn với đúng chữ ký hai tham số để lấy mapping:
+When creating the link, call `methodOn` with the matching two-argument signature to resolve the mapping:
 
 ~~~java
 import static org.springframework.hateoas.server.mvc.WebMvcLinkBuilder.linkTo;
@@ -249,7 +249,7 @@ UriTemplate template = UriTemplate.of(
 Link search = Link.of(template.toString(), IanaLinkRelations.SEARCH);
 ~~~
 
-Client có thể cung cấp một hoặc nhiều biến:
+The client can supply one or more variables:
 
 ~~~java
 import java.net.URI;
@@ -261,13 +261,13 @@ URI target = search.expand(Map.of(
 )).toUri();
 ~~~
 
-Nếu một biến không được cung cấp, cách mở rộng phụ thuộc loại template variable và URI template expression. Với request parameter template, biến không được cung cấp có thể bị bỏ khỏi query string. Tuy nhiên, endpoint có thể vẫn yêu cầu một tham số cụ thể; hãy bảo đảm metadata và hành vi server thống nhất.
+If a variable is not supplied, how it expands depends on the template variable type and the URI template expression. With request parameter templates, unsupplied variables can be omitted from the query string. However, the endpoint may still require a specific parameter; ensure metadata and server behavior are aligned.
 
-Đối với tham số phân trang và sắp xếp, Spring HATEOAS hoặc PagedResourcesAssembler thường có thể tạo các link page/size/sort dựa trên request hiện tại. Không cần đưa tất cả tham số vào một search template thủ công nếu endpoint đã công bố pagination links riêng.
+For pagination and sorting parameters, Spring HATEOAS or `PagedResourcesAssembler` can usually build `page`/`size`/`sort` links from the current request. There is no need to put every parameter into a manual search template if the endpoint already advertises dedicated pagination links.
 
-## Keyword trong affordance và HAL-FORMS
+## Keyword in affordances and HAL-FORMS
 
-URI template cho biết client có thể thay thế keyword trong href. Nếu cần mô tả thêm phương thức HTTP, input property và tính bắt buộc của tham số, Spring HATEOAS có thể gắn affordance vào search link. API **Affordances** cho phép khai báo query parameter bằng **QueryParameter.required(...)** hoặc **QueryParameter.optional(...)**:
+A URI template tells the client it can substitute `keyword` in `href`. If you also need to describe the HTTP method, input properties, and whether parameters are required, Spring HATEOAS can attach an affordance to the search link. The **Affordances** API lets you declare query parameters using **QueryParameter.required(...)** or **QueryParameter.optional(...)**:
 
 ~~~java
 import static org.springframework.hateoas.server.mvc.WebMvcLinkBuilder.linkTo;
@@ -295,7 +295,7 @@ Link search = Affordances.of(
     .toLink();
 ~~~
 
-Ví dụ này mô tả một affordance GET có keyword bắt buộc và category tùy chọn. Để metadata phù hợp với endpoint, phương thức search cần khai báo keyword bắt buộc và category có thể bỏ qua, ví dụ:
+This example describes a GET affordance with a required `keyword` and an optional `category`. For the metadata to match the endpoint, the `search` method must declare `keyword` as required and `category` as optional, for example:
 
 ~~~java
 import java.util.List;
@@ -313,44 +313,44 @@ CollectionModel<EntityModel<ProductRepresentation>> search(
 }
 ~~~
 
-Khi dùng media type HAL-FORMS, affordance có thể được serialize thành template với method GET và danh sách properties. Property keyword có metadata required; category là optional. Nếu chỉ dùng HAL JSON, client vẫn có thể theo search link và mở rộng URI template, nhưng không nhận đầy đủ form metadata như HAL-FORMS.
+When using the HAL-FORMS media type, the affordance can be serialized as a template with method `GET` and a list of properties. The `keyword` property has `required` metadata; `category` is `optional`. If only HAL JSON is used, clients can still follow the search link and expand the URI template, though they do not receive full form metadata as in HAL-FORMS.
 
-QueryParameter mô tả affordance cho client. Nó không thay thế việc khai báo @RequestParam hoặc kiểm tra input ở controller/service. Endpoint vẫn phải xác thực, chuẩn hóa và kiểm tra từ khóa khi nhận request.
+`QueryParameter` describes the affordance for clients. It does not replace declaring `@RequestParam` or validating input in the controller/service. The endpoint must still validate, normalize, and check the keyword when handling requests.
 
-## Xử lý keyword an toàn và nhất quán
+## Handling keywords safely and consistently
 
-Một keyword parameter cần có quy tắc rõ ràng để client khác nhau nhận kết quả nhất quán:
+A keyword parameter needs clear rules so different clients receive consistent results:
 
-- **Tên parameter:** dùng một tên ổn định, ví dụ keyword hoặc q, và giữ nguyên trong URI template.
-- **Giá trị trống:** quy định keyword rỗng có bị từ chối, bỏ qua hay trả collection rỗng.
-- **Khoảng trắng:** xác định có trim khoảng trắng đầu/cuối trước khi tìm kiếm hay không.
-- **Unicode:** hỗ trợ tiếng Việt và ký tự Unicode; không tự encode thủ công trước khi URI template mở rộng.
-- **Phân biệt hoa thường:** nêu rõ tìm kiếm có phân biệt chữ hoa/thường hay không.
-- **Độ dài tối đa:** giới hạn kích thước query để tránh request quá lớn.
-- **Ngữ nghĩa tìm kiếm:** xác định tìm theo prefix, exact match, full-text hay nhiều trường.
+- **Parameter name:** use a stable name, such as `keyword` or `q`, and keep it unchanged in the URI template.
+- **Empty values:** define whether an empty keyword is rejected, ignored, or returns an empty collection.
+- **Whitespace:** specify whether leading/trailing whitespace is trimmed before searching.
+- **Unicode:** support Vietnamese and Unicode characters; do not encode manually before URI template expansion.
+- **Case sensitivity:** state clearly whether search is case-sensitive or case-insensitive.
+- **Maximum length:** limit query length to prevent oversized requests.
+- **Search semantics:** specify whether matching uses prefix, exact match, full-text, or multiple fields.
 
-Không đưa trực tiếp keyword vào câu SQL bằng cách nối chuỗi. Dùng parameter binding hoặc API truy vấn an toàn của repository để tránh SQL injection. Encoding URI chỉ bảo vệ cú pháp truyền tải; nó không làm cho truy vấn phía server an toàn nếu server xây SQL bằng nối chuỗi.
+Never insert the keyword directly into a SQL statement via string concatenation. Use parameter binding or safe repository query APIs to prevent SQL injection. URI encoding only protects transport syntax; it does not make server-side queries safe if the server builds SQL through string concatenation.
 
-Nếu keyword có thể chứa nhiều từ, dấu &, dấu + hoặc ký tự tiếng Việt, hãy để URI template/client HTTP encode giá trị. Ví dụ, chuỗi "bàn phím cơ" cần được truyền như một giá trị query duy nhất; không tự thay dấu cách bằng dấu cộng hoặc encode hai lần.
+If a keyword can contain multiple words, `&`, `+`, or Vietnamese characters, let the URI template/HTTP client encode the value. For example, the string `"bàn phím cơ"` must be sent as a single query value; do not manually replace spaces with plus signs or double-encode it.
 
-## Search link và link collection có filter
+## Search links vs. filtered collection links
 
-Search relation thường trỏ tới endpoint nhận keyword, trong khi self link của kết quả trỏ tới view đã được thực hiện. Hai link có mục đích khác nhau:
+The `search` relation typically points to the endpoint that accepts a keyword, whereas the `self` link of the result points to the executed view. The two links serve different purposes:
 
-| Relation | Ví dụ href | Ý nghĩa |
+| Relation | Example href | Meaning |
 | --- | --- | --- |
-| self | /products/search?keyword=keyboard | Kết quả tìm kiếm hiện tại |
-| search | /products/search{?keyword} | Điểm vào để thực hiện tìm kiếm khác |
-| next | /products/search?keyword=keyboard&page=1 | Trang kế tiếp của cùng kết quả |
-| item self | /products/P-101 | Một sản phẩm cụ thể |
+| self | /products/search?keyword=keyboard | Current search results |
+| search | /products/search{?keyword} | Entry point to perform another search |
+| next | /products/search?keyword=keyboard&page=1 | Next page of the same results |
+| item self | /products/P-101 | A specific product |
 
-Không dùng relation self của kết quả hiện tại thay cho search link. Client cần search để bắt đầu truy vấn mới; self để tải lại view hiện tại; next để tiếp tục duyệt kết quả.
+Do not use the `self` relation of the current result in place of the `search` link. Clients need `search` to start a new query; `self` to reload the current view; `next` to continue paging through results.
 
-Nếu search trả về PagedModel, các link phân trang cần giữ keyword và filter hiện tại. Client nên theo next href do server tạo thay vì tự ghép keyword với page=1. Điều này giữ nguyên encoding, thứ tự tham số và mọi điều kiện truy vấn.
+If `search` returns a `PagedModel`, pagination links must preserve the current keyword and filters. Clients should follow the server-generated `next` href instead of manually appending `page=1` to the keyword. This preserves encoding, parameter ordering, and all query conditions.
 
-## Kiểm thử search link bằng MockMvc
+## Testing search links with MockMvc
 
-Integration test nên xác nhận collection có relation search, href là template và tên biến đúng. Ví dụ:
+Integration tests should verify that the collection contains the `search` relation, its `href` is a template, and variable names are accurate. Example:
 
 ~~~java
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -382,9 +382,9 @@ class ProductSearchLinkTests {
 }
 ~~~
 
-Test giả định collection endpoint /products trả CollectionModel có search link được tạo như phần trước. Nếu ứng dụng dùng base path hoặc reverse proxy, kiểm tra suffix hoặc cấu hình URI công khai tương ứng thay vì hardcode host.
+The test assumes the `/products` collection endpoint returns a `CollectionModel` containing the search link created as shown earlier. If the application uses a base path or reverse proxy, assert on the suffix or configure the corresponding public URI rather than hardcoding a host.
 
-Kiểm thử endpoint với keyword có ký tự đặc biệt:
+Testing the endpoint with a keyword containing special characters:
 
 ~~~java
 mockMvc.perform(get("/products/search")
@@ -392,29 +392,29 @@ mockMvc.perform(get("/products/search")
     .andExpect(status().isOk());
 ~~~
 
-Đoạn test giả định controller nhận keyword và service có thể xử lý fixture tương ứng. MockMvc queryParam giúp test truyền giá trị dưới dạng query parameter; không tự nối chuỗi URL trong test.
+The test snippet assumes the controller accepts `keyword` and the service can handle the corresponding fixture. MockMvc `queryParam` passes the value as a query parameter; do not manually concatenate URL strings in tests.
 
-Nếu dùng HAL-FORMS affordance, thêm test xác nhận template search có method GET, property keyword được đánh dấu required và category là optional. Đồng thời test request thiếu keyword phải bị từ chối nếu controller khai báo @RequestParam bắt buộc.
+If using HAL-FORMS affordances, add a test asserting that the `search` template has method `GET`, the `keyword` property is marked `required`, and `category` is `optional`. Also test that requests missing `keyword` are rejected if the controller declares a required `@RequestParam`.
 
-## Những lỗi thường gặp
+## Common mistakes
 
-- **Tự ghép query string:** nối keyword vào URL bằng chuỗi làm sai encoding khi có ký tự đặc biệt.
-- **Thiếu templated=true:** href chứa biến nhưng link không được đánh dấu là URI template.
-- **Dùng sai relation:** đặt link tìm kiếm dưới self hoặc relation tùy ý khiến client không khám phá được search.
-- **Không đồng bộ tên biến:** link dùng keyword nhưng controller nhận q hoặc name.
-- **Nhầm template variable với required metadata:** URI template không tự cho client biết parameter bắt buộc; dùng affordance QueryParameter khi cần mô tả rõ.
-- **Dùng giá trị null như một truy vấn thật:** methodOn với null chỉ dùng để xác định mapping, không phải gửi request tìm kiếm.
-- **Mất filter khi phân trang:** client tự tạo next URL và bỏ keyword hoặc category.
-- **Không chuẩn hóa input:** các client gửi khoảng trắng hoặc chuỗi rỗng dẫn tới kết quả khó dự đoán.
-- **Nối keyword vào SQL:** encoding URI không ngăn SQL injection; luôn dùng parameter binding.
-- **Công bố link nhưng endpoint không hỗ trợ:** search link phải trỏ tới mapping thực sự nhận đúng parameter.
+- **Concatenating query strings manually:** appending `keyword` to a URL via string concatenation breaks encoding when special characters are present.
+- **Missing templated=true:** `href` contains variables, yet the link is not marked as a URI template.
+- **Using the wrong relation:** placing the search link under `self` or an arbitrary relation prevents clients from discovering search.
+- **Mismatched variable names:** the link uses `keyword`, while the controller accepts `q` or `name`.
+- **Confusing template variables with required metadata:** URI templates do not automatically tell clients a parameter is required; use `QueryParameter` affordances when explicit descriptions are needed.
+- **Treating null placeholders as real queries:** `methodOn` with `null` is only for resolving the mapping, not for sending a search request.
+- **Losing filters during pagination:** the client constructs the `next` URL manually and drops `keyword` or `category`.
+- **Failing to normalize input:** clients sending whitespace or empty strings lead to unpredictable results.
+- **Concatenating keywords into SQL:** URI encoding does not prevent SQL injection; always use parameter binding.
+- **Advertising a link the endpoint does not support:** the search link must point to a mapping that actually accepts the exact parameters.
 
-Keyword parameter là cách client truyền tiêu chí tìm kiếm qua query string. Trong Spring HATEOAS, hãy tạo relation search từ mapping controller, biểu diễn keyword bằng URI template variable, và dùng QueryParameter.required/optional trong affordance khi cần metadata form chi tiết. Khi tên parameter, encoding, validation và pagination links được giữ nhất quán, client có thể khám phá và thực hiện tìm kiếm mà không phụ thuộc vào cấu trúc URL nội bộ.
+A keyword parameter is how clients pass search criteria via the query string. In Spring HATEOAS, build the `search` relation from the controller mapping, represent `keyword` using a URI template variable, and use `QueryParameter.required`/`optional` in affordances when detailed form metadata is needed. When parameter names, encoding, validation, and pagination links are kept consistent, clients can discover and execute searches without depending on internal URL structures.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring HATEOAS – URI templates](https://docs.spring.io/spring-hateoas/docs/current/reference/html/#fundamentals.uri-templates)
-- [Spring HATEOAS – Building links in Spring MVC và request parameters](https://docs.spring.io/spring-hateoas/docs/current/reference/html/#server.link-builder.mvc)
+- [Spring HATEOAS – Building links in Spring MVC and request parameters](https://docs.spring.io/spring-hateoas/docs/current/reference/html/#server.link-builder.mvc)
 - [Spring HATEOAS – Affordances](https://docs.spring.io/spring-hateoas/docs/current/reference/html/#server.affordances)
 - [Spring HATEOAS API – Affordances](https://docs.spring.io/spring-hateoas/docs/current/api/org/springframework/hateoas/mediatype/Affordances.html)
 - [Spring HATEOAS API – Link](https://docs.spring.io/spring-hateoas/docs/current/api/org/springframework/hateoas/Link.html)

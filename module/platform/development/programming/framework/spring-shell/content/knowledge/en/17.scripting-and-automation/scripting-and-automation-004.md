@@ -1,306 +1,306 @@
-# Thứ tự thực thi các dòng và quy tắc chú thích
+# Line Execution Order and Comment Rules
 
-## 1. Script trong Spring Shell là gì?
+## 1. What Is a Script in Spring Shell?
 
-Script là một tệp văn bản chứa nhiều command Spring Shell. Thay vì nhập từng lệnh trong terminal, người dùng chuẩn bị trước danh sách command rồi yêu cầu shell đọc và thực thi tệp đó. Cách này phù hợp với các công việc lặp lại như khởi tạo dữ liệu, kiểm tra trạng thái, cấu hình môi trường hoặc chạy một quy trình bảo trì.
+A script is a text file containing multiple Spring Shell commands. Instead of typing each command in the terminal, users prepare the list of commands in advance and instruct the shell to read and execute that file. This approach fits repetitive tasks such as initializing data, checking status, configuring environments, or running a maintenance procedure.
 
-Một script Spring Shell 4.x có quy tắc cơ bản:
+A Spring Shell 4.x script follows basic rules:
 
-- Mỗi dòng chứa một command.
-- Các command được thực thi theo thứ tự xuất hiện trong tệp, từ trên xuống dưới.
-- Một dòng bắt đầu bằng `//` là dòng chú thích.
-- Có thể dùng dòng trống để tách các nhóm command trong phiên bản đã sửa lỗi xử lý dòng trống.
+- Each line contains one command.
+- Commands are executed in the order they appear in the file, from top to bottom.
+- A line starting with `//` is a comment line.
+- Blank lines can be used to separate groups of commands in releases where blank-line handling has been fixed.
 
-Ví dụ:
+Example:
 
 ~~~text
-// Chuẩn bị dữ liệu người dùng
+// Prepare user data
 user create --email=linh@example.com --role=ADMIN
 user create --email=nam@example.com --role=USER
 
-// Kiểm tra dữ liệu vừa tạo
+// Verify newly created data
 user list
 user show --id=1001
 ~~~
 
-Shell đọc các dòng theo thứ tự. Vì vậy, command tạo người dùng chạy trước command liệt kê và xem chi tiết. Nếu một command sau phụ thuộc vào kết quả của command trước, thứ tự trong tệp phải thể hiện đúng quan hệ đó.
+The shell reads lines in order. Therefore, the user creation commands run before the listing and detail commands. If a later command depends on the result of an earlier command, the order in the file must accurately reflect that dependency.
 
-## 2. Hai cách chạy tệp script
+## 2. Two Ways to Run a Script File
 
-Spring Shell 4.x hỗ trợ hai cách thường gặp để thực thi các command trong tệp. Hai cách này dùng runner khác nhau và phù hợp với ngữ cảnh khác nhau.
+Spring Shell 4.x supports two common ways to execute commands in a file. These two methods use different runners and suit different contexts.
 
-| Cách chạy | Ngữ cảnh | Cú pháp |
+| Execution method | Context | Syntax |
 |---|---|---|
-| Built-in command `script` | Người dùng đang ở phiên shell tương tác | `script --file <đường-dẫn>` |
-| Script qua `NonInteractiveShellRunner` | Chạy tự động từ terminal, scheduler hoặc CI | `java -jar ... @<đường-dẫn>` với interactive mode tắt |
+| Built-in `script` command | User is inside an interactive shell session | `script --file <path>` |
+| Script via `NonInteractiveShellRunner` | Automated execution from terminal, scheduler, or CI | `java -jar ... @<path>` with interactive mode disabled |
 
-Không nhầm command built-in `script` với tiền tố `@` của non-interactive runner. Cả hai đều nhận tệp chứa command, nhưng cách gọi và vòng đời tiến trình khác nhau.
+Do not confuse the built-in `script` command with the `@` prefix of the non-interactive runner. Both accept a file containing commands, but the invocation style and process lifecycle differ.
 
-## 3. Chạy script từ phiên tương tác
+## 3. Running a Script from an Interactive Session
 
-Khi ứng dụng đã khởi động và hiển thị prompt, dùng command built-in `script` với option `--file`.
+Once the application has started and displays a prompt, use the built-in `script` command with the `--file` option.
 
-Ví dụ tệp nằm tại đường dẫn tuyệt đối:
+Example with a file at an absolute path:
 
 ~~~text
 shell:>script --file /opt/admin/scripts/maintenance.txt
 ~~~
 
-Trên Windows, có thể dùng đường dẫn tuyệt đối của hệ thống tệp:
+On Windows, you can use an absolute filesystem path:
 
 ~~~text
 shell:>script --file C:/admin/scripts/maintenance.txt
 ~~~
 
-Trong Spring Shell 4.0.4, option `--file` cũng nhận Spring resource reference, ví dụ `classpath:` hoặc `file:`:
+In Spring Shell 4.0.4, the `--file` option also accepts Spring resource references, such as `classpath:` or `file:`:
 
 ~~~text
 shell:>script --file classpath:scripts/maintenance.txt
 shell:>script --file file:/opt/admin/scripts/maintenance.txt
 ~~~
 
-Đường dẫn `classpath:` hữu ích khi tệp script được đóng gói cùng ứng dụng trong resources. Đường dẫn `file:` trỏ đến tệp bên ngoài. Với tệp nằm trong thư mục làm việc hoặc thư mục do người vận hành quản lý, hãy chọn đường dẫn rõ ràng để tránh phụ thuộc vào working directory hiện tại.
+`classpath:` paths are useful when the script file is packaged with the application in resources. `file:` paths point to an external file. For files in the working directory or an operator-managed directory, choose an explicit path to avoid depending on the current working directory.
 
-Khi command `script` hoàn tất, người dùng vẫn ở trong phiên shell tương tác và có thể tiếp tục nhập command khác.
+When the `script` command completes, the user remains in the interactive shell session and can continue typing other commands.
 
-## 4. Chạy script ở chế độ non-interactive
+## 4. Running a Script in Non-Interactive Mode
 
-Khi muốn chạy tệp command từ script hệ điều hành hoặc pipeline CI, dùng `NonInteractiveShellRunner`. Spring Shell 4.x mặc định bật interactive mode, vì vậy cần đặt:
+When you want to run a command file from an OS script or CI pipeline, use `NonInteractiveShellRunner`. Spring Shell 4.x enables interactive mode by default, so you must set:
 
 ~~~properties
 spring.shell.interactive.enabled=false
 ~~~
 
-Sau đó truyền tên tệp có tiền tố `@` cho tiến trình:
+Then pass the file name prefixed with `@` to the process:
 
 ~~~bash
 java -jar target/admin-cli.jar @/opt/admin/scripts/maintenance.txt
 ~~~
 
-Nếu tệp ở thư mục làm việc hiện tại:
+If the file is in the current working directory:
 
 ~~~bash
 java -jar target/admin-cli.jar @maintenance.txt
 ~~~
 
-`NonInteractiveShellRunner` đọc các command trong tệp, thực thi rồi kết thúc ứng dụng. Cách này phù hợp khi không cần prompt hoặc nhập thêm lệnh sau khi script hoàn tất.
+`NonInteractiveShellRunner` reads the commands in the file, executes them, and then exits the application. This approach is appropriate when no prompt or further interactive input is needed after the script finishes.
 
-Có thể đặt property trong `application.properties` hoặc truyền qua biến môi trường:
+You can set the property in `application.properties` or pass it via an environment variable:
 
 ~~~bash
 SPRING_SHELL_INTERACTIVE_ENABLED=false java -jar target/admin-cli.jar @maintenance.txt
 ~~~
 
-Nếu chỉ truyền `@maintenance.txt` nhưng ứng dụng vẫn chạy ở interactive mode, hãy kiểm tra cấu hình `spring.shell.interactive.enabled`. Spring Shell 4.x không tự chuyển sang non-interactive chỉ vì tiến trình có command-line arguments.
+If you pass `@maintenance.txt` but the application still starts in interactive mode, check the `spring.shell.interactive.enabled` setting. Spring Shell 4.x does not automatically switch to non-interactive mode just because the process receives command-line arguments.
 
-## 5. Thứ tự thực thi và sự phụ thuộc giữa các command
+## 5. Execution Order and Dependencies Between Commands
 
-Tệp script được đọc từ đầu đến cuối. Dòng lệnh ở vị trí trước được xử lý trước dòng ở vị trí sau. Ví dụ:
+A script file is read from start to finish. An earlier command line is processed before a later one. Example:
 
 ~~~text
-// Bước 1: tạo nhóm người dùng
+// Step 1: create user group
 group create --name=operators
 
-// Bước 2: tạo tài khoản
+// Step 2: create account
 user create --email=ops@example.com --role=OPERATOR
 
-// Bước 3: thêm tài khoản vào nhóm
+// Step 3: add account to group
 group member add --group=operators --user=ops@example.com
 
-// Bước 4: kiểm tra kết quả
+// Step 4: verify result
 group member list --group=operators
 ~~~
 
-Trình tự này thể hiện quan hệ phụ thuộc: nhóm phải tồn tại trước khi thêm thành viên; tài khoản phải tồn tại trước khi liên kết với nhóm. Nếu đảo vị trí các dòng, command có thể thất bại vì tài nguyên chưa được tạo.
+This sequence reflects dependency relationships: the group must exist before adding members; the account must exist before linking it to the group. If you swap the order of lines, a command may fail because the required resource has not been created yet.
 
-Một số nguyên tắc tổ chức:
+Some organizational principles:
 
-- Đặt bước chuẩn bị trước bước sử dụng tài nguyên.
-- Đặt bước kiểm tra sau bước thay đổi để xác nhận kết quả.
-- Gom các command cùng mục đích thành từng đoạn, dùng dòng chú thích để đặt tiêu đề.
-- Không dựa vào việc các command được chạy song song; script được mô tả là thực thi theo thứ tự dòng.
-- Với command có tác dụng phụ, cân nhắc khả năng chạy lại và tránh tạo dữ liệu trùng.
+- Place preparation steps before steps that use the resources.
+- Place verification steps after state-changing steps to confirm the result.
+- Group commands with the same purpose into sections, using comment lines as headings.
+- Do not rely on commands running in parallel; scripts are documented as executing sequentially line by line.
+- For commands with side effects, consider re-runnability and avoid creating duplicate data.
 
-Script chỉ sắp xếp thứ tự gọi command. Nó không tự tạo một transaction chung cho toàn bộ tệp. Nếu command thứ ba thất bại sau khi hai command đầu đã cập nhật database, các thay đổi trước đó không tự động được rollback chỉ vì script có lỗi.
+A script only sequences command invocations. It does not automatically create a single shared transaction for the entire file. If the third command fails after the first two commands updated the database, earlier changes are not automatically rolled back simply because the script errored.
 
-## 6. Quy tắc chú thích bằng `//`
+## 6. Comment Rules with `//`
 
-Trong tệp script của built-in command `script`, một dòng được xem là chú thích khi bắt đầu bằng hai dấu gạch chéo `//`.
+In a script file for the built-in `script` command, a line is treated as a comment when it begins with two forward slashes `//`.
 
-Ví dụ:
+Example:
 
 ~~~text
-// Tạo dữ liệu nền
+// Seed baseline data
 catalog seed --source=default
 
-// Đồng bộ dữ liệu
+// Synchronize data
 catalog sync --target=staging
 ~~~
 
-Các dòng chú thích giúp chia script thành các phần dễ đọc. Chúng không phải command và không được gửi đến command parser để thực thi.
+Comment lines help break a script into readable sections. They are not commands and are not sent to the command parser for execution.
 
-### Đặt chú thích trên dòng riêng
+### Place Comments on Their Own Lines
 
-Tài liệu Spring Shell mô tả chú thích bằng cách bắt đầu một dòng với `//`. Vì vậy, hãy đặt chú thích trên dòng riêng:
+The Spring Shell documentation describes comments by starting a line with `//`. Therefore, place comments on their own lines:
 
 ~~~text
-// Xuất báo cáo sau khi đồng bộ
+// Export report after synchronization
 report export --format=json
 ~~~
 
-Không dựa vào cú pháp chú thích ở cuối command như:
+Do not rely on trailing comment syntax at the end of a command such as:
 
 ~~~text
-report export --format=json // xuất báo cáo
+report export --format=json // export report
 ~~~
 
-Đây không phải dạng chú thích được tài liệu script 4.x xác nhận. Parser có thể coi phần sau command là token đầu vào và khiến command lỗi.
+This is not a comment form confirmed by the 4.x script documentation. The parser may treat the trailing part after the command as input tokens and cause the command to fail.
 
-### Không thay `//` bằng `#`
+### Do Not Replace `//` with `#`
 
-Tài liệu Spring Shell 4.x chỉ mô tả dòng chú thích bắt đầu bằng `//`. Không mặc định rằng cú pháp `#` của Bash, PowerShell hoặc YAML cũng là chú thích hợp lệ trong tệp command Spring Shell.
+The Spring Shell 4.x documentation only describes comment lines starting with `//`. Do not assume that the `#` syntax from Bash, PowerShell, or YAML is also a valid comment in Spring Shell command files.
 
 ~~~text
-// Đây là chú thích theo cú pháp Spring Shell
+// This is a comment in Spring Shell syntax
 user list
 
-# Không dùng cú pháp này làm chú thích Spring Shell nếu chưa tự xử lý riêng
+# Do not use this syntax as a Spring Shell comment without custom handling
 report run
 ~~~
 
-Nếu cần dùng cùng một tệp cho nhiều công cụ, hãy thống nhất cú pháp chú thích mà mọi công cụ đều hỗ trợ hoặc chuyển đổi tệp trước khi đưa cho Spring Shell.
+If you need to share the same file across multiple tools, agree on a comment syntax supported by all tools or transform the file before passing it to Spring Shell.
 
-## 7. Dòng trống và phiên bản Spring Shell
+## 7. Blank Lines and Spring Shell Versions
 
-Dòng trống có thể được dùng để phân tách các nhóm command, giúp script dễ đọc hơn. Tuy nhiên, Spring Shell 4.0.1 có lỗi khiến dòng trống trong script có thể hiển thị danh sách command thay vì được bỏ qua.
+Blank lines can be used to separate command groups, making scripts easier to read. However, Spring Shell 4.0.1 had a bug where blank lines in a script could display the command list instead of being ignored.
 
-Spring Shell 4.0.2 đã sửa lỗi liên quan đến dòng trống và cả lỗi khiến script dừng khi gặp dòng chú thích. Vì vậy, khi dùng comment và blank line trong script, nên sử dụng Spring Shell 4.0.2 trở lên; ví dụ trong bài được kiểm tra theo nhánh 4.0.4.
+Spring Shell 4.0.2 fixed the blank-line issue as well as a bug that caused scripts to stop when encountering a comment line. Therefore, when using comments and blank lines in scripts, use Spring Shell 4.0.2 or later; the examples in this lesson are verified against the 4.0.4 line.
 
-Ví dụ bố cục:
+Example layout:
 
 ~~~text
-// Phần 1: kiểm tra môi trường
+// Part 1: check environment
 system status
 database ping
 
-// Phần 2: cập nhật dữ liệu
+// Part 2: update data
 catalog sync --target=staging
 cache clear
 
-// Phần 3: xác nhận
+// Part 3: verify
 catalog status
 ~~~
 
-Nếu ứng dụng đang chạy 4.0.0 hoặc 4.0.1, hãy nâng cấp lên bản sửa lỗi phù hợp trước khi dựa vào dòng chú thích hoặc dòng trống để tổ chức script. Không nên xóa các dòng chú thích để né lỗi nếu người vận hành cần chúng để hiểu quy trình.
+If your application is running 4.0.0 or 4.0.1, upgrade to an appropriate bugfix release before relying on comment lines or blank lines to structure scripts. Do not delete comment lines as a workaround if operators need them to understand the workflow.
 
-## 8. Mỗi dòng một command và cách trình bày command dài
+## 8. One Command per Line and Formatting Long Commands
 
-Tài liệu Spring Shell 4.x mô tả tệp script có một command trên mỗi dòng. Hãy giữ mỗi command trên một dòng vật lý để người đọc dễ xác định vị trí lỗi và thứ tự thực thi.
+The Spring Shell 4.x documentation describes script files as having one command per line. Keep each command on one physical line so readers can easily pinpoint error locations and execution order.
 
-Ví dụ:
+Example:
 
 ~~~text
 report export --type=monthly --from=2026-01-01 --to=2026-01-31 --format=json
 ~~~
 
-Nếu command dài, có thể sắp xếp option theo thứ tự dễ đọc và dùng tên option có ý nghĩa. Không tự giả định dấu `\` ở cuối dòng có chức năng nối dòng trong script Spring Shell 4.x; cú pháp continuation có trong tài liệu cũ của nhánh 3.x nhưng không được mô tả trong quy tắc script 4.x hiện hành.
+If a command is long, arrange options in a readable order and use meaningful option names. Do not assume a trailing `\` at the end of a line provides line continuation in Spring Shell 4.x scripts; continuation syntax existed in older 3.x documentation but is not described in current 4.x script rules.
 
-Giá trị chứa khoảng trắng cần được đặt trong dấu nháy theo cú pháp parser:
+Values containing spaces must be placed in quotes according to parser syntax:
 
 ~~~text
 user create --display-name="Nguyen Van An" --email=an@example.com
 ~~~
 
-Không xuống dòng giữa tên option và giá trị. Hãy kiểm tra `help <command>` để xác nhận cú pháp của command trước khi đưa vào script dùng chung.
+Do not break lines between an option name and its value. Check `help <command>` to confirm command syntax before putting a command into a shared script.
 
-## 9. Script built-in và `@file` có gì khác nhau?
+## 9. How Do Built-in `script` and `@file` Differ?
 
-Hai cơ chế cùng dùng tệp văn bản nhưng có mục đích khác nhau:
+Both mechanisms use text files, but they serve different purposes:
 
-| Tiêu chí | `script --file` | `@file` |
+| Criterion | `script --file` | `@file` |
 |---|---|---|
-| Cách gọi | Nhập trong prompt interactive | Truyền vào tiến trình khi khởi động |
-| Runner | Phiên interactive đang chạy | `NonInteractiveShellRunner` |
-| Kết thúc | Quay lại prompt sau khi chạy script | Tiến trình kết thúc sau khi chạy script |
-| Đường dẫn | Absolute path hoặc Spring resource như `classpath:` và `file:` | Tên/đường dẫn tệp đứng sau tiền tố `@` |
-| Trường hợp dùng | Người vận hành chạy một nhóm command rồi tiếp tục làm việc | CI, scheduler hoặc tự động hóa không cần prompt |
+| Invocation | Typed at the interactive prompt | Passed to the process at startup |
+| Runner | Running interactive session | `NonInteractiveShellRunner` |
+| Termination | Returns to prompt after running the script | Process exits after running the script |
+| Path | Absolute path or Spring resource such as `classpath:` and `file:` | File name/path following the `@` prefix |
+| Use case | Operator runs a batch of commands and continues working | CI, scheduler, or automation requiring no prompt |
 
-Đối với `script --file`, tài liệu 4.0.4 nêu rõ cú pháp dòng chú thích `//` và mỗi dòng một command. API `NonInteractiveShellRunner` mô tả việc chạy một script bằng tiền tố `@`; nếu cần dựa vào hành vi cụ thể của comment, blank line hoặc lỗi giữa chừng trong `@file`, hãy kiểm thử bằng đúng phiên bản runner đang triển khai thay vì suy rộng các chi tiết chưa được API runner mô tả riêng.
+For `script --file`, the 4.0.4 documentation explicitly specifies `//` comment lines and one command per line. The `NonInteractiveShellRunner` API describes running a script with the `@` prefix; if you need to rely on specific behavior for comments, blank lines, or mid-script errors in `@file`, test with the exact runner version being deployed rather than extrapolating details not separately specified by the runner API.
 
-## 10. Xử lý lỗi trong một chuỗi command
+## 10. Error Handling in a Command Sequence
 
-Thứ tự dòng không đồng nghĩa với tính nguyên tử. Mỗi command có thể đọc hoặc cập nhật trạng thái riêng. Nếu một command lỗi, những thay đổi đã commit từ command trước không tự động được hoàn tác.
+Line order does not imply atomicity. Each command may read or update state independently. If one command fails, changes already committed by earlier commands are not automatically undone.
 
-Tài liệu script cam kết thứ tự thực thi, nhưng không mô tả đầy đủ một chính sách chung rằng mọi runner và mọi loại lỗi đều tiếp tục hay dừng ở dòng lỗi. Vì vậy, với quy trình quan trọng, hãy xác định hành vi lỗi bằng kiểm thử tích hợp trên phiên bản Spring Shell cụ thể.
+The script documentation guarantees execution order, but does not fully specify a universal policy on whether every runner and every error type continues or stops on a failing line. Therefore, for critical workflows, verify error behavior through integration tests on your specific Spring Shell version.
 
-Một số cách giảm rủi ro:
+Ways to reduce risk:
 
-- Chia quy trình dài thành các script nhỏ theo giai đoạn.
-- Thêm command kiểm tra trạng thái trước và sau bước cập nhật.
-- Thiết kế command có thể chạy lại an toàn khi phù hợp (idempotent).
-- Ghi lại ID hoặc kết quả của từng bước để người vận hành biết đã hoàn tất đến đâu.
-- Với pipeline, kiểm tra exit code của tiến trình và dừng pipeline khi bước bắt buộc thất bại.
-- Không giả định toàn bộ file script nằm trong một transaction database.
+- Split long procedures into smaller phase-based scripts.
+- Add status-check commands before and after update steps.
+- Design commands to be safely re-runnable where appropriate (idempotent).
+- Log the ID or outcome of each step so operators know how far execution progressed.
+- In pipelines, check the process exit code and stop the pipeline when a mandatory step fails.
+- Do not assume the entire script file runs inside one database transaction.
 
-Nếu một command có thể thực hiện thao tác không thể đảo ngược, chẳng hạn gửi thông báo hoặc xóa dữ liệu, hãy đặt bước xác nhận và kiểm tra điều kiện trước khi gọi command đó.
+If a command performs an irreversible operation, such as sending notifications or deleting data, place confirmation and precondition checks before invoking that command.
 
-## 11. Ví dụ script hoàn chỉnh
+## 11. Complete Script Example
 
-Tạo tệp `release-check.commands`:
+Create `release-check.commands`:
 
 ~~~text
-// 1. Xác nhận hệ thống sẵn sàng
+// 1. Confirm system readiness
 system status
 database ping
 
-// 2. Kiểm tra phiên bản cần phát hành
+// 2. Validate the release to publish
 release show --id=42
 release validate --id=42
 
-// 3. Xuất thông tin phục vụ lưu trữ
+// 3. Export information for archiving
 release export --id=42 --format=json
 
-// 4. Xác nhận trạng thái cuối
+// 4. Confirm final status
 release status --id=42
 ~~~
 
-Chạy từ phiên tương tác:
+Run from an interactive session:
 
 ~~~text
 shell:>script --file /opt/admin/scripts/release-check.commands
 ~~~
 
-Hoặc cấu hình non-interactive và chạy từ terminal:
+Or configure non-interactive mode and run from the terminal:
 
 ~~~bash
 SPRING_SHELL_INTERACTIVE_ENABLED=false \
 java -jar target/admin-cli.jar @/opt/admin/scripts/release-check.commands
 ~~~
 
-Các command được gọi theo thứ tự từ bước 1 đến bước 4. Nếu command `release validate` phụ thuộc vào kết quả `release show`, việc đặt nó sau command đọc thông tin giúp quy trình dễ theo dõi. Nếu bước validate thất bại, hãy xác nhận chính sách dừng/tiếp tục của runner bằng kiểm thử trước khi dùng script trong môi trường thật.
+The commands are invoked in order from step 1 to step 4. If `release validate` depends on the output or checks of `release show`, placing it after the read command keeps the workflow easy to follow. If the validate step fails, confirm the runner's stop/continue policy via testing before using the script in a live environment.
 
-## 12. Kiểm thử thứ tự và chú thích
+## 12. Testing Execution Order and Comments
 
-Một script nên được kiểm thử như một phần của quy trình tự động hóa. Có thể tạo command test ghi lại thứ tự gọi hoặc dùng mock service để xác nhận các thao tác xảy ra đúng trình tự.
+A script should be tested as part of your automation suite. You can create test commands that record invocation order or use mock services to verify operations happen in the exact sequence.
 
-Các trường hợp nên kiểm tra:
+Cases to test:
 
-1. Hai command liên tiếp được gọi theo thứ tự xuất hiện trong tệp.
-2. Dòng chú thích bắt đầu bằng `//` không gọi command.
-3. Dòng trống không tạo command ngoài ý muốn trên phiên bản đã sửa lỗi.
-4. Command có option chứa khoảng trắng được parse đúng khi đặt trong dấu nháy.
-5. Tệp script được tìm thấy bằng absolute path, `file:` và `classpath:` khi dùng built-in `script`.
-6. Tệp `@file` được chạy khi `spring.shell.interactive.enabled=false`.
-7. Lỗi ở một command tạo output và exit code đúng theo chính sách của ứng dụng.
-8. Chạy lại script không tạo dữ liệu trùng hoặc tác dụng phụ ngoài dự kiến.
+1. Two consecutive commands are invoked in the order they appear in the file.
+2. Comment lines starting with `//` do not invoke any command.
+3. Blank lines do not trigger unintended commands on fixed versions.
+4. Commands with options containing spaces are parsed properly when quoted.
+5. Script files are resolved via absolute paths, `file:`, and `classpath:` when using built-in `script`.
+6. `@file` scripts execute when `spring.shell.interactive.enabled=false`.
+7. Errors in a command produce output and exit codes matching the application's policy.
+8. Re-running the script does not create duplicate data or unexpected side effects.
 
-Spring Shell 4.0.2 đã sửa các lỗi script dừng tại dòng comment và xử lý sai dòng trống. Nếu kiểm thử các trường hợp này thất bại, hãy kiểm tra phiên bản dependency thực tế trong runtime, không chỉ phiên bản khai báo trong file build.
+Spring Shell 4.0.2 fixed bugs where scripts stopped at comment lines and mishandled blank lines. If tests for these cases fail, check the actual runtime dependency version, not only the version declared in the build file.
 
-## Kết luận
+## Conclusion
 
-Script Spring Shell 4.x thực thi các command theo thứ tự dòng trong tệp. Với built-in command `script`, mỗi dòng chứa một command và dòng chú thích bắt đầu bằng `//`; Spring Shell 4.0.2 trở lên đã sửa các lỗi xử lý comment và dòng trống của những bản 4.0 đầu tiên. Người dùng có thể chạy tệp từ prompt bằng `script --file` hoặc chạy tự động bằng `NonInteractiveShellRunner` với tiền tố `@`. Hãy giữ cú pháp rõ ràng, kiểm thử hành vi khi có lỗi và nhớ rằng thứ tự command không tạo transaction chung cho toàn bộ script.
+Spring Shell 4.x scripts execute commands in the line order of the file. For the built-in `script` command, each line holds one command and comment lines start with `//`; Spring Shell 4.0.2 and later fixed comment and blank-line handling bugs from the earliest 4.0 releases. Users can run files from the prompt with `script --file` or run them automatically via `NonInteractiveShellRunner` with the `@` prefix. Keep syntax clear, test error behavior, and remember that command ordering does not create a single shared transaction for the entire script.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Shell 4.0.4 – Script command](https://docs.spring.io/spring-shell/reference/commands/builtin/script.html)
 - [Spring Shell 4.0.4 – NonInteractiveShellRunner API](https://docs.spring.io/spring-shell/reference/api/org/springframework/shell/core/NonInteractiveShellRunner.html)

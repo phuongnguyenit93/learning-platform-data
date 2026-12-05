@@ -1,87 +1,87 @@
-# Tách cấu hình thường xuyên thay đổi khỏi cấu hình cần khởi động lại
+# Separating Frequently Changing Configuration from Restart-Required Configuration
 
-Trong chương **Thiết kế cấu hình** của module **SPRING_CLOUD_KUBERNETES**, việc đưa tất cả thuộc tính vào một ConfigMap chưa tạo ra một thiết kế vận hành rõ ràng. Một lần đổi hạn mức xử lý có thể vô tình đi chung với thay đổi cổng HTTP, profile hoặc thông tin tạo connection pool.
+In the **Configuration Design** chapter of the **SPRING_CLOUD_KUBERNETES** module, putting every property into a single ConfigMap does not produce a clear operational design. A change to a processing limit can inadvertently ride along with changes to the HTTP port, active profiles, or connection pool creation settings.
 
-Mục tiêu của bài là tách hai đường thay đổi: cấu hình ứng dụng có thể áp dụng trong tiến trình đang chạy và cấu hình chỉ có hiệu lực sau khi tạo lại tài nguyên hoặc thay Pod. Tách tài nguyên Kubernetes phải đi cùng tách consumer, validation và quy trình triển khai.
+The goal of this lesson is to separate the two change paths: application configuration that can take effect inside a running process and configuration that takes effect only after recreating resources or replacing Pods. Separating Kubernetes resources must go hand in hand with separating consumers, validation, and deployment workflows.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân loại thuộc tính dựa trên vòng đời của thành phần sử dụng.
-- Thiết kế ConfigMap, đường nạp và quyền thay đổi riêng cho từng nhóm.
-- Áp dụng một bộ cấu hình runtime đã kiểm tra theo cách nhất quán trong mỗi request.
-- Lập quy trình rollout và rollback cho cấu hình khởi động.
-- Xác định vai trò và giới hạn của Spring Cloud Kubernetes Configuration Watcher.
+- Classify properties based on the lifecycle of the consuming component.
+- Design separate ConfigMaps, loading paths, and modification permissions for each group.
+- Apply a validated runtime configuration set consistently on every request.
+- Establish a rollout and rollback workflow for startup configuration.
+- Define the role and limits of Spring Cloud Kubernetes Configuration Watcher.
 
-## 1. Tần suất thay đổi và khả năng reload là hai trục khác nhau
+## 1. Change Frequency and Reloadability Are Two Different Axes
 
-Một thuộc tính thay đổi thường xuyên chưa chắc có thể cập nhật trực tiếp. Ngược lại, một thuộc tính hiếm khi đổi vẫn có thể được đọc động nếu ứng dụng đã thiết kế như vậy.
+A property that changes frequently is not automatically safe to update in place. Conversely, a property that rarely changes can still be read dynamically if the application is designed for it.
 
-| Ví dụ | Tần suất có thể gặp | Quyết định thay đổi phụ thuộc vào |
+| Example | Typical Frequency | What the Change Decision Depends On |
 | --- | --- | --- |
-| Cho phép nhận lô xử lý mới | Nhiều lần trong ngày | Handler có đọc chính sách hiện tại ở mỗi lần nhận lô không |
-| Giới hạn kích thước một lô | Theo tải hệ thống | Hạn mức được đọc theo request hay chép vào worker lúc khởi tạo |
-| Timeout gọi dịch vụ ngoài | Có thể cần chỉnh nhanh | Thư viện hỗ trợ đặt theo request hay phải tạo lại client |
-| Số luồng của executor | Có thể cần chỉnh theo tải | API resize, giới hạn và xử lý task đang chạy |
-| Cổng HTTP | Hiếm hơn | Vòng đời web server, Service và probes |
-| Active profile, lựa chọn bean | Theo đợt triển khai | ApplicationContext và điều kiện tạo bean |
-| URL, credential hoặc tham số connection pool | Theo hệ thống | Hỗ trợ rotation/rebuild của pool và các kết nối hiện hữu |
+| Allow accepting new processing batches | Multiple times per day | Whether the handler reads the current policy on each batch intake |
+| Limit on a single batch size | Varies with system load | Whether the limit is read per request or copied into workers at initialization |
+| External service call timeout | May need quick adjustment | Whether the library supports per-request overrides or requires recreating the client |
+| Executor thread count | May need tuning under load | Resize API, bounds, and handling of in-flight tasks |
+| HTTP port | Less frequent | Web server lifecycle, Service, and probes |
+| Active profile, bean selection | Per deployment wave | ApplicationContext and bean creation conditions |
+| URL, credentials, or connection pool settings | Per system | Pool rotation/rebuild support and existing connections |
 
-Không nên ghi một quy tắc chung rằng “mọi timeout đều reload được” hoặc “mọi credential đều phải restart”. Cần kiểm tra đúng consumer và phiên bản thư viện.
+Do not write a blanket rule such as "all timeouts are reloadable" or "all credentials require a restart." You must check the exact consumer and library version.
 
-Trong thiết kế chưa có cơ chế thay đổi an toàn, coi thuộc tính là cần rollout cho đến khi chứng minh được đường cập nhật trong tiến trình.
+In a design without a safe in-process update mechanism, treat a property as requiring a rollout until an in-process update path is proven.
 
-## 2. Hợp đồng thay đổi của một thuộc tính
+## 2. Change Contract for a Property
 
-Mỗi thuộc tính nên có các thông tin sau:
+Each property should document the following details:
 
-| Thông tin | Ví dụ |
+| Attribute | Example |
 | --- | --- |
-| Consumer | Handler tiếp nhận lô xử lý |
-| Thời điểm đọc | Lấy một snapshot ở đầu request |
-| Ràng buộc | Kích thước lô trong khoảng 1 đến 500 |
-| Cách áp dụng | Thay nguyên bộ chính sách sau validation |
-| Phạm vi hiệu lực | Request bắt đầu sau khi snapshot mới được công bố |
-| Khi dữ liệu mới lỗi | Giữ bộ hợp lệ trước đó và phát tín hiệu lỗi reload |
-| Độ trễ chấp nhận | Tính cả lan truyền Kubernetes và chu kỳ đọc của ứng dụng |
-| Cách quay lại | Công bố một bản hợp lệ trước đó và xác nhận từng replica |
+| Consumer | Handler accepting processing batches |
+| Read timing | Takes one snapshot at the start of a request |
+| Constraints | Batch size between 1 and 500 |
+| Application mechanism | Swap the entire policy set after validation |
+| Effective scope | Requests starting after the new snapshot is published |
+| On invalid new data | Keep the previous valid set and emit a reload failure signal |
+| Acceptable latency | Accounts for Kubernetes propagation and application read interval |
+| Rollback method | Publish a previously valid set and verify each replica |
 
-Cấu hình khởi động có một hợp đồng khác: giá trị được bind lúc tạo thành phần, thay đổi được gắn với một đợt triển khai và kiểm tra trên Pod mới.
+Startup configuration has a different contract: values are bound when components are created, changes are tied to a deployment wave, and verification happens on new Pods.
 
-Việc phân loại phải được phản ánh bằng prefix, lớp cấu hình và luồng thay đổi. Hai key nằm trong hai ConfigMap nhưng cùng bị một thao tác refresh tái tạo toàn bộ client vẫn chưa có ranh giới vận hành rõ.
+This classification must be reflected in prefixes, configuration classes, and change flows. Two keys placed in two ConfigMaps that are still rebuilt together by a single refresh operation reconstructing the entire client do not yet have a clear operational boundary.
 
-## 3. Kiến trúc hai đường cấu hình
+## 3. Two-Path Configuration Architecture
 
-Ví dụ dịch vụ tiếp nhận lô đơn hàng:
+Example service accepting order batches:
 
 ```mermaid
 flowchart TD
-    S["ConfigMap startup theo phiên bản"] --> B["Bind lúc khởi động"]
-    B --> T["Bean và tài nguyên có vòng đời theo Pod"]
-    R["ConfigMap runtime có thể cập nhật"] --> F["Tệp runtime trên volume"]
-    F --> V["Đọc, parse và validate toàn bộ"]
-    V --> P["Công bố snapshot mới"]
-    P --> H["Request lấy một snapshot"]
+    S["Versioned startup ConfigMap"] --> B["Bound at startup"]
+    B --> T["Pod-lifecycle beans and resources"]
+    R["Updatable runtime ConfigMap"] --> F["Runtime file on volume"]
+    F --> V["Read, parse, and validate as a whole"]
+    V --> P["Publish new snapshot"]
+    P --> H["Request reads one snapshot"]
     T --> H
-    S --> D["Đổi tham chiếu trong Deployment"]
-    D --> N["Rollout Pod mới"]
+    S --> D["Update reference in Deployment"]
+    D --> N["Roll out new Pods"]
 ```
 
-Trong bài:
+In this lesson:
 
-- `orders-startup-s1` chứa cổng HTTP và một nhóm thuộc tính khởi động.
-- `orders-runtime` chứa chính sách nhận lô và giới hạn kích thước lô.
-- Cấu hình runtime có schema riêng, không chấp nhận thêm key startup.
-- Credential, nếu có, thuộc Secret với chính sách rotation riêng; không đặt vào hai ConfigMap này.
+- `orders-startup-s1` holds the HTTP port and a set of startup properties.
+- `orders-runtime` holds the batch-acceptance policy and maximum batch size limit.
+- Runtime configuration has its own schema and rejects extra startup keys.
+- Credentials, if any, belong in a Secret with its own rotation policy; do not place them in these two ConfigMaps.
 
-Ví dụ chọn volume và bộ đọc nhỏ trong ứng dụng để làm rõ ranh giới. Không cần thêm Kubernetes API client chỉ để đọc các tệp đã mount. Phần sau giải thích cách áp dụng cùng nguyên tắc nếu dùng Configuration Watcher.
+The example chooses volumes and a small reader inside the application to keep the boundary explicit. There is no need to add a Kubernetes API client solely to read mounted files. A later section explains how to apply the same principle when using Configuration Watcher.
 
-## 4. Thiết kế tài nguyên Kubernetes
+## 4. Designing Kubernetes Resources
 
-Các tệp dưới đây là tệp người học chuẩn bị để thực hành trên cluster lab. Chưa có image dựng sẵn trong ví dụ.
+The files below are prepared by the learner for hands-on practice on a lab cluster. There is no prebuilt image in this example.
 
-### 4.1. Namespace và cấu hình khởi động bất biến
+### 4.1. Namespace and Immutable Startup Configuration
 
-Tệp `namespace.yaml`:
+File `namespace.yaml`:
 
 ```yaml
 apiVersion: v1
@@ -90,7 +90,7 @@ metadata:
   name: config-split-lab
 ```
 
-Tệp `startup-s1.yaml`:
+File `startup-s1.yaml`:
 
 ```yaml
 apiVersion: v1
@@ -111,13 +111,13 @@ data:
         processing-lanes: 4
 ```
 
-Tên theo phiên bản giúp Deployment tham chiếu chính xác bộ cấu hình khởi động. `immutable: true` ngăn sửa dữ liệu tại chỗ; lần thay đổi tiếp theo tạo ConfigMap mới rồi cập nhật tham chiếu. [Immutable ConfigMaps](https://kubernetes.io/docs/concepts/configuration/configmap/#immutable-configmaps).
+Versioned naming lets the Deployment reference the exact startup configuration set. `immutable: true` prevents in-place data edits; the next change creates a new ConfigMap and updates the reference. [Immutable ConfigMaps](https://kubernetes.io/docs/concepts/configuration/configmap/#immutable-configmaps).
 
-`processing-lanes` ở đây là thuộc tính minh họa được bind khi khởi động, đại diện cho tham số tạo tài nguyên xử lý. Mẫu lab chỉ hiển thị giá trị này, không triển khai một executor sản xuất.
+`processing-lanes` here is an illustrative property bound at startup, representing a parameter for creating processing resources. The lab sample only displays this value and does not implement a production executor.
 
-### 4.2. Cấu hình runtime với schema nhỏ
+### 4.2. Runtime Configuration with a Small Schema
 
-Tệp `runtime.yaml`:
+File `runtime.yaml`:
 
 ```yaml
 apiVersion: v1
@@ -134,15 +134,15 @@ data:
     max-batch-size=25
 ```
 
-Ba key tạo thành một bộ chính sách. Mã revision là dữ liệu vận hành công khai, không chứa bí mật.
+These three keys form a single policy set. The revision code is public operational data and contains no secrets.
 
-Các label `app.example.com/change-mode` chỉ mô tả quy ước của ví dụ. Chúng không tự bật reload, rollout, RBAC hoặc Configuration Watcher.
+The `app.example.com/change-mode` labels only document the example's convention. They do not automatically enable reload, rollout, RBAC, or Configuration Watcher.
 
-Hai nhóm có định dạng khác nhau có chủ đích: YAML startup được Spring Boot nạp, còn tệp properties runtime được bộ đọc riêng xử lý. Nhờ đó, việc thêm nhầm `server.port` vào runtime không được hiểu là yêu cầu đổi cổng.
+The two groups use different formats intentionally: startup YAML is loaded by Spring Boot, while the runtime properties file is handled by a dedicated reader. As a result, accidentally adding `server.port` to runtime will not be interpreted as a request to change the port.
 
-### 4.3. Deployment mount hai thư mục riêng
+### 4.3. Deployment Mounting Two Separate Directories
 
-Tệp `deployment.yaml`:
+File `deployment.yaml`:
 
 ```yaml
 apiVersion: apps/v1
@@ -207,17 +207,17 @@ spec:
             name: orders-runtime
 ```
 
-Thay image minh họa bằng image thật chứa ứng dụng ở phần 5, có thể chạy với UID 10001 và được cluster kéo về. Probe lab chỉ xác nhận endpoint quan sát phục vụ được, không kiểm tra dependency nghiệp vụ bên ngoài.
+Replace the illustrative image with a real image containing the application from Section 5 that can run with UID 10001 and be pulled by the cluster. The lab probe only verifies that the observation endpoint responds and does not check external business dependencies.
 
-Mount cả thư mục runtime để nhận cập nhật; tránh `subPath` cho đường này. Kubernetes cập nhật ConfigMap volume sau độ trễ, không bảo đảm mọi Pod nhận đồng thời. Biến môi trường từ ConfigMap không tự đổi trong container đang chạy. [Cơ chế tiêu thụ và cập nhật ConfigMap](https://kubernetes.io/docs/concepts/configuration/configmap/).
+Mount the entire runtime directory to receive updates; avoid `subPath` on this path. Kubernetes updates ConfigMap volumes after a propagation delay and does not guarantee every Pod receives updates simultaneously. Environment variables populated from a ConfigMap do not automatically update in a running container. [ConfigMap consumption and update behavior](https://kubernetes.io/docs/concepts/configuration/configmap/).
 
-Cấu hình trong mẫu không gọi Kubernetes API từ Java, nên không cấp token ServiceAccount cho container. Nếu bổ sung DiscoveryClient, ConfigMap qua API hoặc watcher, hãy thiết kế xác thực và RBAC tương ứng thay vì suy ra quyền từ khả năng đọc volume.
+The configuration in this sample does not call the Kubernetes API from Java, so no ServiceAccount token is mounted into the container. If you add DiscoveryClient, API-based ConfigMap loading, or a watcher, design authentication and RBAC accordingly rather than inferring permissions from volume readability.
 
-## 5. Tách consumer trong ứng dụng Spring
+## 5. Separating Consumers in the Spring Application
 
-Mẫu dùng Java 17 trở lên, Spring Boot 3.x và `spring-boot-starter-web`, với version do parent/BOM Spring Boot quản lý. Các lớp cùng package `com.example.configsplit`.
+The sample uses Java 17 or later, Spring Boot 3.x, and `spring-boot-starter-web`, with versions managed by the Spring Boot parent/BOM. All classes share the `com.example.configsplit` package.
 
-Tệp `src/main/resources/application.yaml`:
+File `src/main/resources/application.yaml`:
 
 ```yaml
 spring:
@@ -228,11 +228,11 @@ app:
   runtime-file: /etc/order-runtime/runtime.properties
 ```
 
-Đường dẫn tệp runtime là thông tin thiết lập bộ đọc; bản thân đường dẫn này thuộc nhóm khởi động trong mẫu.
+The runtime file path is setup information for the reader; this path itself belongs to the startup group in the sample.
 
-### 5.1. Bean khởi động không tham gia reload runtime
+### 5.1. Startup Bean That Does Not Participate in Runtime Reload
 
-Tệp `StartupSettings.java`:
+File `StartupSettings.java`:
 
 ```java
 package com.example.configsplit;
@@ -253,11 +253,11 @@ public record StartupSettings(String revision, int processingLanes) {
 }
 ```
 
-Nếu thiếu cấu hình startup bắt buộc, ứng dụng lỗi khi tạo bean thay vì tiếp tục với một cấu hình không xác định. Record được giữ theo vòng đời của ứng dụng; bộ đọc runtime bên dưới không bind lại nó.
+If required startup configuration is missing, the application fails during bean creation rather than continuing with an undefined configuration. The record is retained for the application's lifecycle; the runtime reader below does not rebind it.
 
-### 5.2. Đối tượng chính sách runtime bất biến
+### 5.2. Immutable Runtime Policy Object
 
-Tệp `RuntimePolicy.java`:
+File `RuntimePolicy.java`:
 
 ```java
 package com.example.configsplit;
@@ -279,11 +279,11 @@ public record RuntimePolicy(
 }
 ```
 
-Record này không phải bean `@ConfigurationProperties` chờ Spring tự refresh. Nó là một snapshot do bộ đọc tạo, kiểm tra và công bố. Các field có quan hệ được chuyển cùng một bộ.
+This record is not a `@ConfigurationProperties` bean waiting for Spring to refresh it automatically. It is a snapshot constructed, validated, and published by the reader. Related fields transition together as a single set.
 
-### 5.3. Đọc ứng viên, kiểm tra rồi công bố
+### 5.3. Read Candidate, Validate, Then Publish
 
-Tệp `RuntimePolicyStore.java`:
+File `RuntimePolicyStore.java`:
 
 ```java
 package com.example.configsplit;
@@ -370,22 +370,22 @@ public class RuntimePolicyStore {
 }
 ```
 
-Bộ đọc có các đặc điểm quan trọng:
+The reader has several key properties:
 
-- Lần đọc đầu tiên là bắt buộc; không có bản hợp lệ thì ứng dụng chưa khởi động thành công.
-- Mỗi lần đọc mở lại đường dẫn, đọc hết một tệp rồi tạo ứng viên trong bộ nhớ.
-- Thiếu key, thừa key, boolean sai hoặc kích thước lô ngoài giới hạn đều bị từ chối.
-- Thay đổi nội dung cần có revision khác với bản đang áp dụng.
-- Chỉ sau validation, tham chiếu hiện tại mới được thay.
-- Khi reload lỗi, không xóa cấu hình đang phục vụ và không ghi toàn bộ dữ liệu vào log.
+- The initial read is mandatory; without a valid set, the application fails to start up.
+- Each read reopens the path, reads the complete file, and constructs a candidate in memory.
+- Missing keys, extra keys, invalid booleans, or out-of-range batch sizes are all rejected.
+- Content changes require a revision different from the currently active one.
+- Only after validation is the current reference replaced.
+- When reload fails, it neither clears the actively served configuration nor logs the full payload.
 
-`AtomicReference` hỗ trợ thay nguyên một tham chiếu đối tượng theo cách nguyên tử trong tiến trình. Nó không tạo giao dịch trên nhiều Pod. [AtomicReference của Java](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/concurrent/atomic/AtomicReference.html).
+`AtomicReference` supports replacing an entire object reference atomically within a process. It does not create transactions across multiple Pods. [Java AtomicReference](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/concurrent/atomic/AtomicReference.html).
 
-Chu kỳ 5 giây trong ví dụ là lựa chọn lab, không phải cam kết cập nhật sau đúng 5 giây kể từ lệnh apply. Nó chạy sau khi scheduling được bật, và còn phải tính độ trễ Kubernetes đưa tệp mới tới volume. [Spring scheduling](https://docs.spring.io/spring-framework/reference/integration/scheduling.html).
+The 5-second interval in the example is a lab choice, not a guarantee of updating exactly 5 seconds after `apply`. It runs once scheduling is enabled and still depends on Kubernetes propagation latency to deliver the new file to the volume. [Spring scheduling](https://docs.spring.io/spring-framework/reference/integration/scheduling.html).
 
-### 5.4. Request đọc đúng một snapshot
+### 5.4. Requests Read Exactly One Snapshot
 
-Tệp `LabController.java`:
+File `LabController.java`:
 
 ```java
 package com.example.configsplit;
@@ -441,13 +441,13 @@ public class LabController {
 }
 ```
 
-Endpoint admission chỉ mô phỏng quyết định nhận lô; không ghi đơn hàng hoặc khởi chạy tác vụ thật. Cờ ngừng nhận áp dụng cho request được đánh giá bằng snapshot tương ứng, không tự hủy tác vụ đã nhận trước đó.
+The admission endpoint only simulates the batch acceptance decision; it does not persist orders or start real jobs. The stop-accepting flag applies to requests evaluated against the corresponding snapshot and does not automatically cancel tasks accepted earlier.
 
-Điểm đáng chú ý là `RuntimePolicy policy = policies.current()` được gọi một lần ở đầu phương thức. Nếu đọc từng field qua nhiều lần gọi `current()`, một request có thể ghép dữ liệu từ hai revision khác nhau.
+Notice that `RuntimePolicy policy = policies.current()` is called once at the start of the method. Reading individual fields across multiple calls to `current()` could allow a single request to combine data from two different revisions.
 
-### 5.5. Đăng ký cấu hình và scheduling
+### 5.5. Registering Configuration and Scheduling
 
-Tệp `ConfigSplitApplication.java`:
+File `ConfigSplitApplication.java`:
 
 ```java
 package com.example.configsplit;
@@ -468,13 +468,13 @@ public class ConfigSplitApplication {
 }
 ```
 
-Spring Boot chỉ nạp YAML startup qua thư mục cấu hình bổ sung. `runtime.properties` được bộ đọc riêng xử lý, không được import lại thành một nguồn ghi đè các thuộc tính startup.
+Spring Boot loads only the startup YAML through the additional config location directory. `runtime.properties` is handled by the dedicated reader and is not re-imported as a source capable of overriding startup properties.
 
-Đây là việc tách consumer thực tế: sửa chính sách runtime không đi qua bộ bind startup hoặc vòng đời web server.
+This achieves genuine consumer separation: editing runtime policy does not pass through startup binding or the web server lifecycle.
 
-## 6. Thực hành hai loại thay đổi
+## 6. Practicing Both Types of Changes
 
-Sau khi cung cấp image thực, người học chạy các lệnh trên cluster lab:
+After supplying a real image, run these commands on the lab cluster:
 
 ```shell
 kubectl apply -f namespace.yaml
@@ -485,30 +485,30 @@ kubectl -n config-split-lab rollout status deployment/config-split-demo --timeou
 kubectl -n config-split-lab get pods -l app=config-split-demo
 ```
 
-Ghi lại tên và UID của Pod để kiểm chứng thay đổi runtime có cần thay Pod hay không:
+Record the Pod name and UID to verify whether runtime changes require replacing the Pod:
 
 ```shell
 kubectl -n config-split-lab get pods -l app=config-split-demo -o custom-columns=NAME:.metadata.name,UID:.metadata.uid,RESTARTS:.status.containerStatuses[0].restartCount
 ```
 
-Mở một terminal riêng:
+Open a separate terminal:
 
 ```shell
 kubectl -n config-split-lab port-forward deployment/config-split-demo 8080:8080
 ```
 
-Từ terminal khác:
+From another terminal:
 
 ```shell
 curl http://localhost:8080/lab/config
 curl -i "http://localhost:8080/lab/admission?size=10"
 ```
 
-Trạng thái ban đầu dự kiến gồm `startup-s1`, `runtime-r1`, `processingLanes = 4` và `maxBatchSize = 25`. Lô kích thước 10 được endpoint lab chấp nhận với HTTP 200.
+The expected initial state includes `startup-s1`, `runtime-r1`, `processingLanes = 4`, and `maxBatchSize = 25`. A batch of size 10 is accepted by the lab endpoint with HTTP 200.
 
-### 6.1. Đổi runtime mà giữ Pod
+### 6.1. Changing Runtime While Keeping the Pod
 
-Trong `runtime.yaml`, thay nội dung tệp bằng:
+In `runtime.yaml`, replace the file contents with:
 
 ```properties
 revision=runtime-r2
@@ -516,21 +516,21 @@ accepting-requests=true
 max-batch-size=5
 ```
 
-Giữ nguyên định danh ConfigMap và áp dụng:
+Keep the same ConfigMap identifier and apply:
 
 ```shell
 kubectl apply -f runtime.yaml
 ```
 
-Đọc lại endpoint quan sát đến khi thấy `runtime-r2`, trong giới hạn timeout vận hành bạn đặt cho cluster. Sau đó gọi admission với size 10: kết quả dự kiến chuyển sang HTTP 400.
+Poll the observation endpoint until `runtime-r2` appears, within the operational timeout you set for the cluster. Then call admission with size 10: the expected response changes to HTTP 400.
 
-Kiểm tra UID và restart count. Nếu không có sự kiện ngoài thí nghiệm làm thay Pod, chúng phải giữ nguyên; `startupRevision` vẫn là `startup-s1`.
+Check the UID and restart count. Unless an external event replaced the Pod, they must remain unchanged; `startupRevision` remains `startup-s1`.
 
-Đây là bằng chứng runtime được consumer sử dụng mà không thay Pod, thay vì chỉ chứng minh ConfigMap đã được cập nhật trên API server.
+This proves the runtime change was consumed without replacing the Pod, rather than merely showing that the ConfigMap was updated on the API server.
 
-### 6.2. Từ chối runtime không hợp lệ
+### 6.2. Rejecting Invalid Runtime Configuration
 
-Thử một ứng viên:
+Try a candidate:
 
 ```properties
 revision=runtime-r3
@@ -538,11 +538,11 @@ accepting-requests=true
 max-batch-size=0
 ```
 
-Sau apply và sau khi tệp đã lan truyền, bộ đọc dự kiến từ chối ứng viên. Endpoint tiếp tục báo `runtime-r2` và giới hạn 5; log xuất hiện cảnh báo reload bị từ chối.
+After applying and waiting for the file to propagate, the reader is expected to reject the candidate. The endpoint continues reporting `runtime-r2` and limit 5; logs show a reload rejection warning.
 
-Không coi trạng thái này là đã triển khai thành công `runtime-r3`. Nguồn mong muốn và cấu hình được ứng dụng chấp nhận đang khác nhau.
+Do not treat this state as a successful deployment of `runtime-r3`. The desired source and the configuration accepted by the application have diverged.
 
-Khôi phục bằng một bản hợp lệ, ví dụ:
+Recover with a valid version, for example:
 
 ```properties
 revision=runtime-r4
@@ -550,17 +550,17 @@ accepting-requests=true
 max-batch-size=15
 ```
 
-Áp dụng lại và kiểm tra revision thực tế. Mẫu lab sẽ chấp nhận lô size 10 trở lại sau khi áp dụng `runtime-r4`.
+Reapply and verify the actual active revision. The lab sample will accept batches of size 10 again once `runtime-r4` is applied.
 
-### 6.3. Đổi startup bằng rollout
+### 6.3. Changing Startup Configuration via Rollout
 
-Để thay `processing-lanes` thành 8:
+To change `processing-lanes` to 8:
 
-1. Tạo `startup-s2.yaml` từ manifest startup, đổi tên ConfigMap thành `orders-startup-s2`.
-2. Đặt `revision: startup-s2` và `processing-lanes: 8`, giữ cổng 8080 trong thí nghiệm.
-3. Tạo ConfigMap mới.
-4. Trong `deployment.yaml`, đổi `volumes[].name: startup` tham chiếu đến `orders-startup-s2`.
-5. Áp dụng Deployment và theo dõi rollout.
+1. Create `startup-s2.yaml` from the startup manifest, renaming the ConfigMap to `orders-startup-s2`.
+2. Set `revision: startup-s2` and `processing-lanes: 8`, keeping port 8080 in the experiment.
+3. Create the new ConfigMap.
+4. In `deployment.yaml`, update `volumes[].name: startup` to reference `orders-startup-s2`.
+5. Apply the Deployment and monitor the rollout.
 
 ```shell
 kubectl apply -f startup-s2.yaml
@@ -568,68 +568,68 @@ kubectl apply -f deployment.yaml
 kubectl -n config-split-lab rollout status deployment/config-split-demo --timeout=180s
 ```
 
-Thay tham chiếu bên trong Pod template kích hoạt một đợt rollout. Sau khi kết nối lại port-forward tới Pod mới, kiểm tra `startupRevision = startup-s2` và `processingLanes = 8`. Runtime được Pod mới đọc từ bản hiện có của `orders-runtime`. [Kubernetes Deployment updates](https://kubernetes.io/docs/concepts/workloads/controllers/deployment/#updating-a-deployment).
+Changing the reference inside the Pod template triggers a rollout. After reconnecting port-forward to the new Pod, verify `startupRevision = startup-s2` and `processingLanes = 8`. Runtime values are read by the new Pod from the existing `orders-runtime`. [Kubernetes Deployment updates](https://kubernetes.io/docs/concepts/workloads/controllers/deployment/#updating-a-deployment).
 
-Nếu đổi cổng HTTP thật, còn phải đồng bộ container port, Service, probe và đường định tuyến liên quan. Sửa riêng key `server.port` không tạo ra một triển khai hoàn chỉnh.
+If changing the actual HTTP port, you must also synchronize the container port, Service, probes, and related routing paths. Editing `server.port` alone does not produce a complete deployment.
 
-## 7. Đặt Configuration Watcher ở đúng vai trò
+## 7. Putting Configuration Watcher in Its Proper Role
 
-Trong một hệ thống dùng Spring Cloud Kubernetes, Configuration Watcher có thể phát hiện ConfigMap/Secret thay đổi và gửi tín hiệu refresh qua HTTP hoặc Spring Cloud Bus. Nó không tự biết key nào có thể thay đổi an toàn trong client nghiệp vụ.
+In a system using Spring Cloud Kubernetes, Configuration Watcher can detect ConfigMap/Secret changes and send refresh signals over HTTP or Spring Cloud Bus. It does not inherently know which keys can be safely changed in business clients.
 
-Với dòng Spring Cloud Kubernetes 3.3.x, ConfigMap có nhãn `spring.cloud.kubernetes.config: "true"` có thể tham gia luồng phát sự kiện của watcher đã cấu hình. Cần xét lựa chọn nguồn, namespace, tuyến tới ứng dụng và RBAC của controller. Với volume, phải tính độ trễ trước khi thông báo để tránh refresh khi tệp còn cũ. [Configuration Watcher](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/spring-cloud-kubernetes-configuration-watcher.html).
+With the Spring Cloud Kubernetes 3.3.x line, ConfigMaps labeled `spring.cloud.kubernetes.config: "true"` can participate in the configured watcher's event flow. You must account for source selection, namespaces, routing to the application, and controller RBAC. With volumes, you must account for propagation delay before notifying so refreshes do not run while files are still stale. [Configuration Watcher](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/spring-cloud-kubernetes-configuration-watcher.html).
 
-Bộ đọc lab đã dùng polling tệp và không đăng ký xử lý sự kiện refresh. Chỉ thêm nhãn watcher không biến lời gọi `/refresh` thành lời gọi `RuntimePolicyStore.reload()`.
+The lab reader uses file polling and does not subscribe to refresh events. Adding the watcher label alone does not turn a `/refresh` call into a `RuntimePolicyStore.reload()` call.
 
-Nếu chọn watcher làm cơ chế thông báo cho thiết kế thực, cần nối đầy đủ chuỗi:
+If you choose the watcher as the notification mechanism in a real design, wire the full chain end-to-end:
 
 ```text
-Sự kiện đổi nguồn
-  -> đọc dữ liệu mới
-  -> kiểm tra schema và ràng buộc
-  -> áp dụng vào đúng consumer
-  -> công bố revision được chấp nhận
+Source change event
+  -> read new data
+  -> validate schema and constraints
+  -> apply to the intended consumer
+  -> publish accepted revision
 ```
 
-Giữ cấu hình startup ngoài tập nguồn được phép áp dụng động. Đừng gắn cùng chính sách refresh cho mọi ConfigMap chỉ vì chúng thuộc cùng ứng dụng.
+Keep startup configuration outside the set of sources eligible for dynamic application. Do not assign the same refresh policy to every ConfigMap merely because they belong to the same application.
 
-`@RefreshScope` và cơ chế rebind có giới hạn theo loại bean. Constructor binding, record cấu hình, client đang giữ cache và pool có vòng đời tài nguyên cần được đánh giá riêng. Không suy ra rằng đặt annotation lên một lớp cấu hình sẽ tự cập nhật mọi bean phụ thuộc hoặc mọi request đang xử lý. [Spring Cloud Context và Refresh Scope](https://docs.spring.io/spring-cloud-commons/reference/spring-cloud-commons/application-context-services.html#refresh-scope).
+`@RefreshScope` and rebinding mechanisms have limitations depending on bean type. Constructor binding, configuration records, clients holding caches, and pools with resource lifecycles must be evaluated individually. Do not assume that putting an annotation on a configuration class automatically updates all dependent beans or all in-flight requests. [Spring Cloud Context and Refresh Scope](https://docs.spring.io/spring-cloud-commons/reference/spring-cloud-commons/application-context-services.html#refresh-scope).
 
-Cơ chế `PropertySource Reload` cũ được tài liệu Spring Cloud Kubernetes đánh dấu deprecated; khi thiết kế mới, đừng chỉ sao chép `spring.cloud.kubernetes.reload.enabled=true` để thay cho việc xác định ranh giới cập nhật. [PropertySource Reload](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/property-source-config/propertysource-reload.html).
+The older `PropertySource Reload` mechanism is marked deprecated in the Spring Cloud Kubernetes documentation; for new designs, do not just copy `spring.cloud.kubernetes.reload.enabled=true` as a substitute for defining update boundaries. [PropertySource Reload](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/property-source-config/propertysource-reload.html).
 
-## 8. Kiểm soát thay đổi và rollback theo từng đường
+## 8. Controlling Changes and Rollbacks Along Each Path
 
-| Nội dung | Đường runtime | Đường startup |
+| Aspect | Runtime Path | Startup Path |
 | --- | --- | --- |
-| Tài nguyên mẫu | ConfigMap nhỏ, có thể cập nhật | ConfigMap bất biến theo phiên bản |
-| Người thay đổi | Có thể là nhóm vận hành được giới hạn phạm vi | Quy trình triển khai ứng dụng |
-| Thực thi | Parse, validate, công bố snapshot | Tạo nguồn mới, đổi template, rollout |
-| Bằng chứng | Revision đã áp dụng trên từng replica | Pod mới, startup revision và readiness |
-| Khi ứng viên lỗi | Giữ bản hợp lệ trước đó theo hợp đồng | Pod mới không đạt yêu cầu, dừng/khôi phục rollout |
-| Rollback | Công bố lại bộ runtime hợp lệ đã chọn | Quay về template tham chiếu nguồn startup cũ |
+| Sample resource | Small, updatable ConfigMap | Versioned immutable ConfigMap |
+| Who changes it | Can be an operations group with scoped permissions | Application deployment pipeline |
+| Execution | Parse, validate, publish snapshot | Create new source, update template, roll out |
+| Evidence | Revision applied on each replica | New Pod, startup revision, and readiness |
+| When candidate is invalid | Retain previous valid set per contract | New Pod fails checks, pause/roll back rollout |
+| Rollback | Republish a chosen valid runtime set | Revert template to reference old startup source |
 
-Tách ConfigMap cho phép thiết kế Role/RoleBinding khác nhau theo tài nguyên. Label chỉ là metadata, không tự giới hạn quyền cập nhật. Nếu pipeline dùng patch, update hoặc apply, quyền được cấp phải phù hợp với thao tác thực tế và namespace liên quan.
+Separating ConfigMaps lets you design distinct Roles/RoleBindings per resource. Labels are just metadata and do not restrict update permissions by themselves. If a pipeline uses patch, update, or apply, granted permissions must match the actual operations and target namespaces.
 
-Trong ví dụ, giữ bản runtime hợp lệ trước đó là chính sách cho hạn mức nhận lô. Đây không phải chính sách chung cho mọi loại dữ liệu. Với quyết định bắt buộc ngừng truy cập hoặc credential bị thu hồi, dùng cấu hình cũ quá lâu có thể không chấp nhận được; cần quy định thời hạn hiệu lực và hành vi khi mất cập nhật.
+In the example, retaining the previous valid runtime set is the policy for batch admission limits. This is not a universal policy for all data types. For mandatory access-revocation decisions or revoked credentials, using stale configuration for too long may be unacceptable; you must define validity windows and behavior when updates fail.
 
-Không ghi đè startup dưới cùng tên rồi kỳ vọng rollback Deployment khôi phục nội dung cũ. Template cũ chỉ giữ tham chiếu; ConfigMap theo phiên bản giúp giữ lại bộ dữ liệu tương ứng. Nguồn startup cũ phải còn tồn tại trong cửa sổ rollback.
+Do not overwrite startup configuration under the same name and expect a Deployment rollback to restore old contents. The old template only holds a reference; versioned ConfigMaps preserve the corresponding dataset. Old startup sources must remain available during the rollback window.
 
-## 9. Tính nhất quán và quan sát trên nhiều Pod
+## 9. Consistency and Observability Across Multiple Pods
 
-`AtomicReference` chỉ bảo đảm việc đọc snapshot trong một JVM. Nó không làm mọi Pod đổi revision cùng lúc. Trong một khoảng thời gian, P1 có thể dùng runtime-r4 còn P2 vẫn dùng runtime-r2.
+`AtomicReference` only guarantees atomic snapshot reads inside a single JVM. It does not make all Pods switch revisions at the exact same instant. For some interval, P1 may serve `runtime-r4` while P2 still serves `runtime-r2`.
 
-Nếu nghiệp vụ chấp nhận khoảng giao nhau đó, ghi rõ phạm vi và độ trễ. Nếu yêu cầu mọi request trên cluster chuyển tại cùng một ranh giới, cần cơ chế phối hợp hoặc nguồn quyết định tập trung phù hợp hơn một ConfigMap volume thông thường.
+If the business domain tolerates that overlap window, document its scope and latency. If all requests across the cluster must switch at the exact same boundary, you need a coordination mechanism or centralized decision source better suited than a standard ConfigMap volume.
 
-Các cấu hình có quan hệ chặt chẽ nên được đổi cùng một bộ. Nếu tăng hạn mức runtime đòi hỏi phiên bản startup mới, hãy thiết kế tương thích hoặc thứ tự triển khai; tách hai file không tự giải quyết phụ thuộc giữa chúng.
+Tightly coupled configurations should be changed as a single unit. If raising a runtime limit requires a new startup version, design compatibility or deployment ordering; splitting into two files does not resolve dependencies between them automatically.
 
-Nên quan sát tối thiểu:
+At minimum, observe:
 
-- Startup revision và runtime revision thực sự được mỗi replica chấp nhận.
-- Thời điểm reload thành công gần nhất và số lần bị từ chối.
-- Sự khác nhau giữa revision mong muốn và revision áp dụng.
-- Lỗi và độ trễ nghiệp vụ sau khi đổi cấu hình.
+- Actual startup revision and runtime revision accepted by each replica.
+- Timestamp of the most recent successful reload and count of rejected attempts.
+- Divergence between desired revision and applied revision.
+- Business errors and latency following configuration changes.
 
-Mẫu lab mới có endpoint revision và log, chưa cung cấp đầy đủ metric hoặc cảnh báo. Khi dùng trong hệ thống thực, bổ sung những tín hiệu này vào hạ tầng giám sát hiện có.
+The lab sample currently includes a revision endpoint and logs, without full metrics or alerts. In production systems, integrate these signals into your existing monitoring infrastructure.
 
-Không dùng liveness để chữa một ứng viên runtime sai bằng cách restart liên tục. Chỉ giữ trạng thái sẵn sàng và tiếp tục phục vụ bằng bản trước nếu điều đó đúng với hợp đồng đã chọn; đồng thời phải báo được việc cập nhật bị từ chối.
+Do not use liveness probes to "fix" an invalid runtime candidate by forcing continuous restarts. Only keep readiness healthy and continue serving the previous version if that matches the chosen contract; at the same time, you must report that the update was rejected.
 
-Một thiết kế hoàn chỉnh chứng minh được hai điều riêng biệt: đổi chính sách runtime chỉ tác động đến consumer được cho phép, còn đổi cấu hình startup đi qua đợt triển khai có thể theo dõi và khôi phục.
+A complete design proves two separate properties: changing runtime policy affects only the permitted consumer, while changing startup configuration goes through a trackable, rollback-capable deployment.

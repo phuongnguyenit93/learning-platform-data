@@ -1,84 +1,84 @@
-# Các trạng thái kết nối, đăng nhập, chọn môi trường hoặc chọn tài nguyên
+# Connection, Login, Environment Selection, and Resource Selection States
 
-Một ứng dụng CLI thường có nhiều command chỉ hợp lệ sau khi người dùng hoàn thành một số bước trước đó. Ví dụ, người dùng phải kết nối đến máy chủ, đăng nhập, chọn môi trường và chọn tài nguyên trước khi chạy lệnh triển khai. Nếu command được gọi quá sớm, ứng dụng nên giải thích trạng thái còn thiếu để người dùng biết cần làm gì tiếp theo.
+A CLI application often has commands that are only valid after the user completes certain prior steps. For example, the user must connect to a server, log in, select an environment, and select a resource before running a deployment command. If a command is invoked too early, the application should explain the missing state so the user knows what to do next.
 
-Spring Shell cung cấp cơ chế **command availability** để biểu diễn điều kiện này. Mỗi command có thể gắn với một bộ cung cấp trạng thái (`AvailabilityProvider`). Bộ cung cấp trả về `Availability.available()` khi command được phép chạy hoặc `Availability.unavailable(reason)` khi chưa đủ điều kiện. Spring Shell có thể từ chối lời gọi command chưa khả dụng và đưa lý do vào thông báo.
+Spring Shell provides the **command availability** mechanism to express these conditions. Each command can be bound to an availability provider (`AvailabilityProvider`). The provider returns `Availability.available()` when the command is allowed to run, or `Availability.unavailable(reason)` when preconditions are not yet met. Spring Shell can reject invocations of unavailable commands and include the reason in its message.
 
-Trong bài này, các trạng thái kết nối, đăng nhập, môi trường và tài nguyên được lưu trong một thành phần trạng thái của ứng dụng. Các command cập nhật trạng thái sau khi thao tác tương ứng thành công; availability provider đọc trạng thái đó để quyết định command nào có thể chạy.
+In this lesson, connection, login, environment, and resource states are stored in an application state component. Commands update state after their corresponding operations succeed; availability providers read that state to determine which commands can run.
 
-## Phân biệt trạng thái ứng dụng và khả dụng của command
+## Distinguishing application state from command availability
 
-Trạng thái ứng dụng mô tả hệ thống đang ở tình huống nào. Availability là kết quả đánh giá xem một command cụ thể có thể chạy trong tình huống đó hay không.
+Application state describes what situation the system is currently in. Availability is the result of evaluating whether a specific command can run in that situation.
 
-Ví dụ, `connected = true` chỉ nói rằng CLI đã kết nối đến máy chủ. Nó không có nghĩa người dùng đã đăng nhập hoặc đã chọn môi trường. Command `deploy` có thể yêu cầu đồng thời cả bốn điều kiện:
+For example, `connected = true` only states that the CLI is connected to the server. It does not mean the user has logged in or selected an environment. The `deploy` command might require all four conditions simultaneously:
 
-1. Đã kết nối đến máy chủ.
-2. Đã đăng nhập thành công.
-3. Đã chọn môi trường đích.
-4. Đã chọn tài nguyên cần triển khai.
+1. Connected to the server.
+2. Logged in successfully.
+3. Target environment selected.
+4. Target resource to deploy selected.
 
-Một command khác có thể chỉ yêu cầu kết nối. Vì vậy, availability phải được tính theo yêu cầu của từng command, dựa trên trạng thái hiện tại.
+Another command might require only a connection. Therefore, availability must be computed according to each command's requirements based on current state.
 
-| Trạng thái | Ý nghĩa | Command có thể phụ thuộc |
+| State | Meaning | Commands that may depend on it |
 |---|---|---|
-| Kết nối (`connected`) | Phiên CLI đã thiết lập kết nối đến dịch vụ từ xa | `login`, `server-status`, `environment-list` |
-| Đăng nhập (`authenticated`) | Thông tin xác thực đã được chấp nhận | `environment-use`, `resource-list`, `deploy` |
-| Môi trường được chọn (`environment`) | Đã xác định môi trường làm việc, ví dụ `staging` hoặc `production` | `resource-use`, `deploy`, `environment-info` |
-| Tài nguyên được chọn (`resource`) | Đã xác định tài nguyên đích trong môi trường hiện tại | `resource-info`, `deploy`, `resource-delete` |
+| Connected (`connected`) | The CLI session has established a connection to the remote service | `login`, `server-status`, `environment-list` |
+| Authenticated (`authenticated`) | Credentials have been accepted | `environment-use`, `resource-list`, `deploy` |
+| Selected environment (`environment`) | Working environment is defined, e.g. `staging` or `production` | `resource-use`, `deploy`, `environment-info` |
+| Selected resource (`resource`) | Target resource in the current environment is defined | `resource-info`, `deploy`, `resource-delete` |
 
-Trạng thái cần được cập nhật theo kết quả thao tác thật. Không đặt `connected = true` trước khi kết nối thành công hoặc đánh dấu đã đăng nhập trước khi dịch vụ xác nhận thông tin xác thực.
+State should be updated based on actual operation outcomes. Do not set `connected = true` before the connection succeeds or mark logged in before the service verifies credentials.
 
-## Luồng trạng thái theo thứ tự thao tác
+## State flow in operational order
 
-Một luồng làm việc có thể được tổ chức như sau:
+A workflow can be organized as follows:
 
 ```mermaid
 flowchart TD
-    A[Khởi động CLI] --> B[Chưa kết nối]
-    B -->|connect thành công| C[Đã kết nối]
-    C -->|login thành công| D[Đã đăng nhập]
-    D -->|environment-use| E[Đã chọn môi trường]
-    E -->|resource-use| F[Đã chọn tài nguyên]
-    F -->|deploy| G[Thực thi triển khai]
+    A[CLI startup] --> B[Disconnected]
+    B -->|connect succeeds| C[Connected]
+    C -->|login succeeds| D[Logged in]
+    D -->|environment-use| E[Environment selected]
+    E -->|resource-use| F[Resource selected]
+    F -->|deploy| G[Execute deployment]
     G --> F
     D -->|logout| C
-    E -->|đổi môi trường| E
-    F -->|đổi môi trường| E
+    E -->|switch environment| E
+    F -->|switch environment| E
     C -->|disconnect| B
 ```
 
-Mỗi bước mở ra những command phù hợp với trạng thái mới. Khi logout hoặc disconnect, các lựa chọn phụ thuộc cần được xóa. Khi đổi môi trường, tài nguyên đã chọn ở môi trường cũ cần được bỏ vì có thể không tồn tại trong môi trường mới.
+Each step unlocks commands appropriate to the new state. On logout or disconnect, dependent selections must be cleared. When switching environments, a resource selected in the previous environment must be cleared because it may not exist in the new environment.
 
-## Availability và lớp dữ liệu Availability
+## Availability and the Availability data class
 
-Trong Spring Shell 4.x, hai kiểu chính nằm trong package `org.springframework.shell.core.command.availability`:
+In Spring Shell 4.x, the two primary types reside in the `org.springframework.shell.core.command.availability` package:
 
-- `Availability`: record mô tả command có khả dụng hay không và chứa lý do khi không khả dụng.
-- `AvailabilityProvider`: functional interface mở rộng `Supplier<Availability>`, dùng để cung cấp trạng thái tại thời điểm shell kiểm tra command.
+- `Availability`: record describing whether a command is available and holding the reason when unavailable.
+- `AvailabilityProvider`: functional interface extending `Supplier<Availability>`, used to supply status when the shell checks a command.
 
-Hai factory method thường dùng:
+Two commonly used factory methods:
 
 ```java
 Availability.available();
 Availability.unavailable("you are not connected");
 ```
 
-`Availability.available()` cho biết command có thể chạy. `Availability.unavailable(reason)` tạo trạng thái không khả dụng kèm lý do. Trong 4.x, có thể kiểm tra bằng `isAvailable()` và đọc lý do bằng `reason()`.
+`Availability.available()` indicates that the command can run. `Availability.unavailable(reason)` creates an unavailable status with a reason. In 4.x, you can check status via `isAvailable()` and read the reason via `reason()`.
 
-Lý do nên là một cụm từ ngắn, viết thường và không có dấu chấm cuối, vì Spring Shell ghép nó vào thông báo dạng “Command ... is not currently available because ...”. Ví dụ:
+The reason should be a short phrase, lowercase, and without a trailing period, because Spring Shell inserts it into a message like “Command ... is not currently available because ...”. For example:
 
 - `you are not connected`
 - `you are not logged in`
 - `you have not selected an environment`
 - `you have not selected a resource`
 
-Không trả `unavailable` mà không có lý do. Người dùng cần biết điều kiện nào đang chặn command.
+Do not return `unavailable` without a reason. Users need to know which condition is blocking the command.
 
-## Quản lý trạng thái trong một service
+## Managing state in a single service
 
-Không nên để mỗi command giữ một bản sao boolean riêng. Hãy tập trung trạng thái dùng chung trong một bean để các command và availability provider cùng đọc, cùng cập nhật một nguồn dữ liệu.
+Do not let each command hold its own copy of boolean flags. Centralize shared state in one bean so commands and availability providers read and update a single source of truth.
 
-Ví dụ sau mô tả trạng thái của một phiên CLI:
+The following example models the state of a CLI session:
 
 ```java
 import org.springframework.shell.core.command.availability.Availability;
@@ -170,17 +170,17 @@ public class CliSessionState {
 }
 ```
 
-Các phương thức `markConnected()` và `markAuthenticated()` chỉ nên được gọi sau khi dịch vụ từ xa xác nhận thao tác thành công. Trong ứng dụng thực tế, có thể thay các boolean bằng đối tượng phiên, principal, connection handle hoặc kiểu trạng thái giàu thông tin hơn.
+The `markConnected()` and `markAuthenticated()` methods should only be called after the remote service confirms the operation succeeded. In a real application, you can replace the booleans with session objects, principals, connection handles, or richer state types.
 
-`selectEnvironment()` xóa lựa chọn tài nguyên cũ vì tài nguyên đó thuộc môi trường trước. `logout()` và `disconnect()` xóa các lựa chọn phụ thuộc. Việc dọn trạng thái giúp tránh tình huống command triển khai dùng một tài nguyên đã chọn từ phiên đăng nhập hoặc môi trường cũ.
+`selectEnvironment()` clears the previous resource selection because that resource belonged to the prior environment. `logout()` and `disconnect()` clear dependent selections. Cleaning up state avoids situations where a deployment command uses a resource selected from an old login session or old environment.
 
-Các phương thức được đồng bộ trong ví dụ để thao tác đọc/ghi trạng thái không xen kẽ tùy tiện. Nếu ứng dụng hỗ trợ nhiều phiên hoặc xử lý song song, cần lưu trạng thái theo đúng phiên người dùng thay vì dùng một singleton chia sẻ cho tất cả người dùng.
+Methods are synchronized in the example so state reads and writes cannot interleave arbitrarily. If the application supports multiple sessions or concurrent processing, store state per user session rather than using one singleton shared across all users.
 
-## Gắn availability provider vào command trong Spring Shell 4.x
+## Attaching availability providers to commands in Spring Shell 4.x
 
-Với annotation model 4.x, thuộc tính `availabilityProvider` của `@Command` nhận tên bean `AvailabilityProvider`. Spring Shell gọi provider để xác định command có thể được thực thi hay không.
+In the 4.x annotation model, the `availabilityProvider` attribute of `@Command` takes the bean name of an `AvailabilityProvider`. Spring Shell invokes the provider to determine whether the command can be executed.
 
-Trước hết, khai báo các provider bean. Mỗi provider tham chiếu đến phương thức đánh giá trạng thái trong `CliSessionState`:
+First, declare the provider beans. Each provider references an evaluation method in `CliSessionState`:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -212,7 +212,7 @@ class CommandAvailabilityConfiguration {
 }
 ```
 
-Sau đó, gắn đúng tên provider vào từng command:
+Next, attach the matching provider name to each command:
 
 ```java
 import org.springframework.shell.core.command.annotation.Argument;
@@ -235,7 +235,7 @@ class EnvironmentCommands {
         this.deploymentService = deploymentService;
     }
 
-    @Command(name = "connect", description = "Kết nối đến máy chủ")
+    @Command(name = "connect", description = "Connect to the server")
     public void connect() {
         remoteSession.connect();
         state.markConnected();
@@ -270,23 +270,24 @@ class EnvironmentCommands {
 }
 ```
 
-`RemoteSessionService` và `DeploymentService` là service nghiệp vụ do ứng dụng định nghĩa. Các lệnh `connect`, `login`, `environment-use` và `resource-use` cập nhật trạng thái sau khi thao tác tương ứng thành công. `deploy` chỉ được gọi khi provider xác nhận đủ điều kiện.
+`RemoteSessionService` and `DeploymentService` are business services defined by the application. The `connect`, `login`, `environment-use`, and `resource-use` commands update state after their corresponding operations succeed. `deploy` is only called when the provider confirms all preconditions are met.
 
-Khi chưa kết nối, người dùng gọi `login` sẽ nhận thông báo tương tự:
+When not connected, a user invoking `login` receives a message similar to:
 
 ```text
 shell:>login
 Command 'login' exists but is not currently available because you are not connected.
 ```
 
-Sau khi kết nối và đăng nhập, nhưng chưa chọn môi trường, `resource-use` sẽ báo lý do chưa khả dụng. Khi chưa chọn tài nguyên, `deploy` sẽ báo cần chọn tài nguyên trước.
+After connecting and logging in, but before selecting an environment, `resource-use` will report why it is unavailable. Before selecting a resource, `deploy` will report that a resource must be selected first.
 
-## Dùng availability với đăng ký command bằng code trong 4.x
+## Using availability with programmatic command registration in 4.x
 
-Nếu command được tạo programmatic thay vì annotation, có thể truyền provider trực tiếp vào `Command.Builder.availabilityProvider(...)`:
+If a command is built programmatically instead of via annotations, you can pass the provider directly to `Command.Builder.availabilityProvider(...)`:
 
 ```java
 import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Configuration;
 import org.springframework.shell.core.command.Command;
 
 @Bean
@@ -296,7 +297,7 @@ Command deployCommand(
 
     return Command.builder()
             .name("deploy")
-            .description("Triển khai tài nguyên đang chọn")
+            .description("Deploy the selected resource")
             .availabilityProvider(state::deployAvailability)
             .execute(context -> {
                 deploymentService.deploy(
@@ -306,21 +307,21 @@ Command deployCommand(
 }
 ```
 
-`state::deployAvailability` là method reference tương thích với `AvailabilityProvider`, vì method trả về một `Availability`. Cách này hữu ích khi command cần được tạo hoàn toàn bằng Java hoặc được cấu hình theo tính năng.
+`state::deployAvailability` is a method reference compatible with `AvailabilityProvider`, since the method returns an `Availability`. This approach is useful when commands must be created purely in Java or configured conditionally by feature.
 
-## Khác biệt giữa Spring Shell 3.x và 4.x
+## Differences between Spring Shell 3.x and 4.x
 
-Ý tưởng availability giống nhau qua các phiên bản, nhưng package và cách gắn provider thay đổi:
+The availability concept is the same across versions, but packages and how providers are attached changed:
 
-| Mô hình | Spring Shell 3.4.x | Spring Shell 4.x |
+| Model | Spring Shell 3.4.x | Spring Shell 4.x |
 |---|---|---|
-| Kiểu trạng thái | `org.springframework.shell.Availability` | `org.springframework.shell.core.command.availability.Availability` |
+| Status type | `org.springframework.shell.Availability` | `org.springframework.shell.core.command.availability.Availability` |
 | Provider | `org.springframework.shell.AvailabilityProvider` | `org.springframework.shell.core.command.availability.AvailabilityProvider` |
-| Annotation model mới | `@Command` kết hợp `@CommandAvailability(provider = "...")` | `@Command(availabilityProvider = "...")` |
-| Đăng ký programmatic | `CommandRegistration.Builder.availability(Supplier<Availability>)` | `Command.Builder.availabilityProvider(AvailabilityProvider)` |
-| Annotation legacy | `@ShellMethodAvailability` và method `...Availability()` | Annotation legacy đã bị loại bỏ |
+| New annotation model | `@Command` with `@CommandAvailability(provider = "...")` | `@Command(availabilityProvider = "...")` |
+| Programmatic registration | `CommandRegistration.Builder.availability(Supplier<Availability>)` | `Command.Builder.availabilityProvider(AvailabilityProvider)` |
+| Legacy annotation | `@ShellMethodAvailability` and `...Availability()` method | Legacy annotations have been removed |
 
-Ví dụ annotation model mới trong Spring Shell 3.4.x:
+Example of the new annotation model in Spring Shell 3.4.x:
 
 ```java
 import org.springframework.shell.Availability;
@@ -337,14 +338,14 @@ class DownloadCommands {
 
     @Command(command = "connect")
     public void connect() {
-        // Đặt true sau khi kết nối từ xa thành công.
+        // Set true after the remote connection succeeds.
         connected = true;
     }
 
     @Command(command = "download")
     @CommandAvailability(provider = "downloadAvailability")
     public void download() {
-        // Thực hiện tải dữ liệu.
+        // Perform data download.
     }
 
     @Bean
@@ -356,96 +357,96 @@ class DownloadCommands {
 }
 ```
 
-Trong mô hình legacy 3.x, Spring Shell có thể tìm method availability theo quy ước tên. Với command tên `download`, method `downloadAvailability()` không nhận tham số và trả về `Availability`. Có thể dùng `@ShellMethodAvailability` để chỉ rõ method hoặc gắn một provider cho nhiều command. Khi nâng lên 4.x, chuyển sang `@Command(availabilityProvider = "...")`; không tiếp tục dùng annotation legacy.
+In the 3.x legacy model, Spring Shell can locate an availability method by naming convention. For a command named `download`, a zero-argument `downloadAvailability()` method returning `Availability` is recognized. You can use `@ShellMethodAvailability` to specify a method explicitly or bind one provider to multiple commands. When upgrading to 4.x, migrate to `@Command(availabilityProvider = "...")`; do not continue using legacy annotations.
 
-## Availability khác với authorization và việc đăng ký command
+## Availability differs from authorization and command registration
 
-Availability trả lời câu hỏi: **command có phù hợp với trạng thái hiện tại để chạy hay không?** Nó không trả lời người dùng có quyền thực hiện nghiệp vụ hay không.
+Availability answers the question: **is the command suitable to run in the current state?** It does not answer whether the user has permission to perform the business action.
 
-| Cơ chế | Câu hỏi | Ví dụ |
+| Mechanism | Question | Example |
 |---|---|---|
-| Availability | Trạng thái hiện tại đã đủ điều kiện để chạy chưa? | Đã kết nối, đăng nhập và chọn tài nguyên chưa? |
-| Authorization | Người dùng có quyền thực hiện hành động này không? | Tài khoản có quyền triển khai lên production không? |
-| Registration | Command có tồn tại trong shell không? | Tính năng triển khai có được cấu hình và đăng ký không? |
+| Availability | Have current state preconditions been met to run? | Connected, logged in, and resource selected? |
+| Authorization | Does the user have permission to perform this action? | Does the account have permission to deploy to production? |
+| Registration | Does the command exist in the shell? | Is the deploy feature configured and registered? |
 
-Một command có thể khả dụng nhưng người dùng vẫn không có quyền triển khai lên môi trường production. Hãy kiểm tra authorization trong service hoặc lớp bảo mật ở mỗi lần thực hiện hành động. Không dùng availability như ranh giới bảo mật, vì trạng thái có thể thay đổi sau lần kiểm tra hoặc command có thể được gọi qua một đường khác.
+A command may be available while the user still lacks permission to deploy to the production environment. Enforce authorization in the service or security layer on every action execution. Do not use availability as a security boundary, because state can change after the check or the command can be invoked through another path.
 
-Availability cũng khác với việc gỡ command khỏi registry. Khi command chưa khả dụng, command vẫn tồn tại và Spring Shell có thể giải thích lý do. Khi command chưa được đăng ký hoặc đã bị gỡ, shell không có command để phân giải.
+Availability also differs from removing a command from the registry. When a command is unavailable, the command still exists and Spring Shell can explain why. When a command is unregistered or removed, the shell has no command to resolve.
 
-## Thiết kế provider đáng tin cậy
+## Designing reliable providers
 
-Một availability provider nên đọc trạng thái đã được quản lý trong ứng dụng và trả về kết quả nhanh, ổn định. Một số nguyên tắc hữu ích:
+An availability provider should read application-managed state and return a fast, consistent result. Several helpful principles:
 
-1. **Không thực hiện thao tác thay đổi trạng thái trong provider.** Provider chỉ đánh giá điều kiện; command thực hiện kết nối, đăng nhập hoặc chọn tài nguyên.
-2. **Tránh gọi mạng chậm mỗi lần kiểm tra.** Lưu trạng thái kết nối/phiên sau khi thao tác thành công và cập nhật khi phiên hết hạn hoặc kết nối bị mất. Khi cần xác minh trạng thái từ xa, hãy có cơ chế làm mới rõ ràng.
-3. **Kiểm tra điều kiện theo thứ tự phụ thuộc.** Chưa kết nối thì báo kết nối trước; sau đó mới xét đăng nhập, môi trường và tài nguyên.
-4. **Xóa trạng thái phụ thuộc khi trạng thái gốc thay đổi.** Disconnect phải xóa đăng nhập, môi trường và tài nguyên; đổi môi trường phải xóa tài nguyên cũ.
-5. **Dùng thông báo có thể hành động.** Lý do nên nói rõ bước tiếp theo, ví dụ `please select an environment first`.
-6. **Kiểm tra lại điều kiện quan trọng khi thực thi.** Đặc biệt với thao tác thay đổi dữ liệu, service cần xác minh môi trường và quyền ngay trước khi gọi hệ thống đích.
+1. **Do not perform state-mutating operations inside the provider.** The provider only evaluates conditions; commands perform connecting, logging in, or selecting resources.
+2. **Avoid slow network calls on every check.** Persist connection/session state after operations succeed and update it when sessions expire or connections drop. When remote status must be verified, use an explicit refresh mechanism.
+3. **Check conditions in dependency order.** If disconnected, report connection first; only then check login, environment, and resource.
+4. **Clear dependent state when root state changes.** Disconnect must clear login, environment, and resource; switching environments must clear the old resource.
+5. **Use actionable messages.** The reason should clearly state the next step, e.g., `please select an environment first`.
+6. **Re-check critical preconditions at execution time.** Especially for operations that mutate data, the service must verify the environment and permissions right before calling the target system.
 
-Nếu trạng thái kết nối có thể thay đổi ngoài CLI, chẳng hạn token hết hạn hoặc máy chủ đóng kết nối, cần có cách cập nhật `CliSessionState` khi phát hiện sự kiện đó. Nếu không, provider có thể trả về kết quả dựa trên trạng thái cũ.
+If connection state can change outside the CLI, such as token expiration or the server closing the connection, there must be a way to update `CliSessionState` when that event is detected. Otherwise, the provider may return results based on stale state.
 
-## Kiểm thử chuỗi trạng thái
+## Testing the state sequence
 
-Nên kiểm thử từng chuyển trạng thái và command phụ thuộc, không chỉ kiểm thử provider trả về một giá trị:
+Test every state transition and dependent command, not just a single return value from a provider:
 
-| Trạng thái phiên | Command | Kết quả mong đợi |
+| Session state | Command | Expected result |
 |---|---|---|
-| Chưa kết nối | `login` | Không khả dụng: chưa kết nối |
-| Đã kết nối, chưa đăng nhập | `environment-use` | Không khả dụng: chưa đăng nhập |
-| Đã đăng nhập, chưa chọn môi trường | `resource-use` | Không khả dụng: chưa chọn môi trường |
-| Đã chọn môi trường, chưa chọn tài nguyên | `deploy` | Không khả dụng: chưa chọn tài nguyên |
-| Đã chọn đủ môi trường và tài nguyên | `deploy` | Khả dụng; service được gọi |
-| Đổi môi trường sau khi đã chọn tài nguyên | `deploy` | Không khả dụng cho đến khi chọn lại tài nguyên |
-| Logout | `deploy` | Không khả dụng; môi trường và tài nguyên đã bị xóa |
-| Disconnect | `login`, `deploy` | Không khả dụng vì chưa kết nối |
+| Disconnected | `login` | Unavailable: not connected |
+| Connected, not logged in | `environment-use` | Unavailable: not logged in |
+| Logged in, no environment selected | `resource-use` | Unavailable: no environment selected |
+| Environment selected, no resource selected | `deploy` | Unavailable: no resource selected |
+| Both environment and resource selected | `deploy` | Available; service is invoked |
+| Switched environment after selecting a resource | `deploy` | Unavailable until a resource is selected again |
+| Logout | `deploy` | Unavailable; environment and resource have been cleared |
+| Disconnect | `login`, `deploy` | Unavailable because not connected |
 
-Các nhóm kiểm thử nên có:
+Test groups to include:
 
-1. Unit test cho `CliSessionState` với từng tổ hợp connected/authenticated/environment/resource.
-2. Unit test cho từng provider, xác nhận lý do trả về đúng điều kiện đầu tiên chưa đạt.
-3. Integration test cho command: command unavailable không gọi target nghiệp vụ.
-4. Integration test cho luồng connect → login → select environment → select resource → deploy.
-5. Kiểm tra logout/disconnect và đổi môi trường xóa trạng thái phụ thuộc.
-6. Kiểm tra authorization độc lập: command khả dụng nhưng người dùng không đủ quyền vẫn bị từ chối bởi service/security layer.
-7. Kiểm tra trường hợp kết nối bị mất hoặc phiên đăng nhập hết hạn trong lúc shell đang chạy.
+1. Unit tests for `CliSessionState` across every combination of connected/authenticated/environment/resource.
+2. Unit tests for each provider, verifying the returned reason matches the first unmet condition.
+3. Integration tests for commands: an unavailable command does not invoke the business target.
+4. Integration tests for the flow connect → login → select environment → select resource → deploy.
+5. Tests that logout/disconnect and switching environments clear dependent state.
+6. Independent authorization tests: an available command invoked by a user without sufficient permissions is still rejected by the service/security layer.
+7. Tests for connection loss or session expiration occurring while the shell is running.
 
-Khi kiểm thử tích hợp, xác nhận cả thông báo người dùng nhìn thấy và số lần service được gọi. Điều này giúp phát hiện lỗi provider chỉ trả trạng thái đúng nhưng shell vẫn gọi nhầm target.
+In integration tests, assert both the message shown to the user and the invocation count on the service. This catches bugs where a provider returns the right status yet the shell mistakenly invokes the target anyway.
 
-## Lỗi thường gặp
+## Common pitfalls
 
-| Biểu hiện | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible cause | Resolution |
 |---|---|---|
-| Command luôn unavailable | Provider đọc một biến trạng thái không được cập nhật | Cập nhật state sau khi thao tác connect/login thành công và kiểm tra đúng bean state |
-| Command vẫn available sau disconnect | Chưa xóa trạng thái đăng nhập, môi trường hoặc tài nguyên | Xóa toàn bộ trạng thái phụ thuộc trong thao tác disconnect |
-| Chọn môi trường mới nhưng deploy dùng tài nguyên cũ | Không reset resource khi đổi environment | Xóa resource trong `selectEnvironment()` và yêu cầu chọn lại |
-| Lý do lỗi không rõ ràng | Provider trả về reason chung chung hoặc rỗng | Trả cụm từ ngắn mô tả điều kiện còn thiếu |
-| Không tìm thấy provider bean | Tên trong `availabilityProvider` không khớp tên bean | Đặt tên bean tường minh bằng `@Bean("...")` và đối chiếu chính xác |
-| Không biên dịch `Availability` sau nâng cấp | Dùng package 3.x trong dự án 4.x | Chuyển sang `org.springframework.shell.core.command.availability` |
-| Dùng `@CommandAvailability` trong 4.x | Giữ annotation riêng của mô hình 3.x | Chuyển provider vào thuộc tính `availabilityProvider` của `@Command` |
-| Người dùng không có quyền nhưng command vẫn khả dụng | Nhầm availability với authorization | Kiểm tra quyền trong service/security layer khi thực thi |
+| Command always unavailable | Provider reads a state variable that is never updated | Update state after connect/login succeeds and verify the right state bean |
+| Command stays available after disconnect | Login, environment, or resource state was not cleared | Clear all dependent state inside the disconnect operation |
+| Selected a new environment but deploy uses old resource | Resource was not reset when switching environments | Clear resource in `selectEnvironment()` and require re-selection |
+| Unclear error reason | Provider returns a generic or empty reason | Return a short phrase describing the missing condition |
+| Provider bean not found | Name in `availabilityProvider` does not match bean name | Use an explicit bean name via `@Bean("...")` and match it exactly |
+| `Availability` fails to compile after upgrade | Using 3.x package in a 4.x project | Switch to `org.springframework.shell.core.command.availability` |
+| Using `@CommandAvailability` in 4.x | Keeping the separate 3.x model annotation | Move the provider into the `availabilityProvider` attribute of `@Command` |
+| User lacks permission yet command is available | Confusing availability with authorization | Check permissions in the service/security layer at execution time |
 
-## Quy trình triển khai
+## Implementation workflow
 
-Khi bổ sung một command phụ thuộc trạng thái, hãy thực hiện theo thứ tự:
+When adding a state-dependent command, follow this order:
 
-1. Liệt kê điều kiện trước khi chạy command, chẳng hạn kết nối, đăng nhập, môi trường và tài nguyên.
-2. Xác định trạng thái nào được lưu và thành phần nào chịu trách nhiệm cập nhật.
-3. Xác định các chuyển trạng thái làm mất hiệu lực lựa chọn cũ, như logout, disconnect hoặc đổi môi trường.
-4. Viết availability provider chỉ đọc trạng thái và trả về `available()` hoặc `unavailable(reason)`.
-5. Gắn provider vào command bằng API đúng phiên bản Spring Shell.
-6. Giữ kiểm tra authorization và kiểm tra nghiệp vụ trong service.
-7. Kiểm thử cả chuỗi chuyển trạng thái và từng command khi chưa đủ điều kiện.
+1. List the preconditions before running the command, such as connection, login, environment, and resource.
+2. Identify which state is stored and which component is responsible for updating it.
+3. Identify state transitions that invalidate previous selections, such as logout, disconnect, or switching environments.
+4. Write an availability provider that only reads state and returns `available()` or `unavailable(reason)`.
+5. Attach the provider to the command using the API for your Spring Shell version.
+6. Keep authorization and business checks in the service.
+7. Test both the full state-transition sequence and individual commands when preconditions are unmet.
 
-Khi trạng thái được quản lý tập trung và availability được tính theo từng command, người dùng sẽ hiểu cần hoàn thành bước nào trước khi tiếp tục. Command cũng ít phải tự lặp lại những kiểm tra tiền điều kiện giống nhau, trong khi lớp nghiệp vụ vẫn giữ quyền kiểm soát các thao tác quan trọng.
+When state is managed centrally and availability is computed per command, users understand which step must be completed before continuing. Commands also avoid repeating the same precondition checks, while the business layer retains control over critical operations.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Shell 4.0.4 — Command Availability](https://docs.spring.io/spring-shell/reference/commands/availability.html): cấu hình availability bằng annotation và programmatic registration trong 4.x.
-- [Spring Shell 4.0.4 API — Availability](https://docs.spring.io/spring-shell/reference/api/org/springframework/shell/core/command/availability/Availability.html): trạng thái khả dụng và lý do.
-- [Spring Shell 4.0.4 API — AvailabilityProvider](https://docs.spring.io/spring-shell/reference/api/org/springframework/shell/core/command/availability/AvailabilityProvider.html): functional interface cung cấp Availability.
-- [Spring Shell 4.0.3 API — Command](https://docs.spring.io/spring-shell/reference/api/org/springframework/shell/core/command/annotation/Command.html): thuộc tính `availabilityProvider` trong annotation 4.x.
-- [Spring Shell 3.4.3 — Command Availability](https://docs.spring.io/spring-shell/reference/3.4/commands/availability.html): annotation model mới, programmatic registration và legacy annotation trong 3.x.
-- [Spring Shell 3.4.3 API — CommandAvailability](https://docs.spring.io/spring-shell/reference/3.4/api/java/org/springframework/shell/command/annotation/CommandAvailability.html): annotation provider trong 3.4.x.
-- [Spring Shell 3.4.3 API — Availability](https://docs.spring.io/spring-shell/reference/3.4/api/java/org/springframework/shell/Availability.html): lớp Availability trong package 3.x.
-- [Spring Shell v4 Migration Guide](https://github.com/spring-projects/spring-shell/wiki/v4-migration-guide): chuyển `@CommandAvailability` sang thuộc tính `availabilityProvider` của `@Command`.
+- [Spring Shell 4.0.4 — Command Availability](https://docs.spring.io/spring-shell/reference/commands/availability.html): configuring availability via annotations and programmatic registration in 4.x.
+- [Spring Shell 4.0.4 API — Availability](https://docs.spring.io/spring-shell/reference/api/org/springframework/shell/core/command/availability/Availability.html): availability status and reason.
+- [Spring Shell 4.0.4 API — AvailabilityProvider](https://docs.spring.io/spring-shell/reference/api/org/springframework/shell/core/command/availability/AvailabilityProvider.html): functional interface supplying `Availability`.
+- [Spring Shell 4.0.3 API — Command](https://docs.spring.io/spring-shell/reference/api/org/springframework/shell/core/command/annotation/Command.html): the `availabilityProvider` attribute in 4.x annotations.
+- [Spring Shell 3.4.3 — Command Availability](https://docs.spring.io/spring-shell/reference/3.4/commands/availability.html): new annotation model, programmatic registration, and legacy annotations in 3.x.
+- [Spring Shell 3.4.3 API — CommandAvailability](https://docs.spring.io/spring-shell/reference/3.4/api/java/org/springframework/shell/command/annotation/CommandAvailability.html): provider annotation in 3.4.x.
+- [Spring Shell 3.4.3 API — Availability](https://docs.spring.io/spring-shell/reference/3.4/api/java/org/springframework/shell/Availability.html): the `Availability` class in the 3.x package.
+- [Spring Shell v4 Migration Guide](https://github.com/spring-projects/spring-shell/wiki/v4-migration-guide): migrating `@CommandAvailability` to the `availabilityProvider` attribute of `@Command`.

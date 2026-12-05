@@ -1,12 +1,12 @@
-# Độ trễ publish
+# Publish Latency
 
-## Độ trễ publish là gì?
+## What Is Publish Latency?
 
-Độ trễ publish (*publish latency*) là khoảng thời gian từ lúc ứng dụng bắt đầu công bố một event đến lúc event đạt được mốc gửi thành công đã định nghĩa. Với event được externalize qua Kafka hoặc RabbitMQ, mốc kết thúc thường là lúc producer nhận được xác nhận từ broker theo cấu hình gửi. Với application event chỉ chạy nội bộ, mốc kết thúc có thể là lúc listener đồng bộ hoàn tất hoặc lúc publication được ghi nhận hoàn tất theo cơ chế của ứng dụng.
+Publish latency is the duration from when an application starts publishing an event until the event reaches a defined successful send milestone. For events externalized via Kafka or RabbitMQ, the end milestone is typically when the producer receives an acknowledgement from the broker according to the send configuration. For internal-only application events, the end milestone may be when synchronous listeners finish or when the publication is recorded as completed according to the application's mechanism.
 
-Cần xác định rõ đang đo loại độ trễ nào. Một lời gọi `ApplicationEventPublisher.publishEvent(...)` hoàn tất không nhất thiết có nghĩa message đã được broker lưu bền vững. Tương tự, broker xác nhận đã nhận message không có nghĩa consumer đã xử lý xong nghiệp vụ.
+It is important to define clearly which type of latency is being measured. An `ApplicationEventPublisher.publishEvent(...)` call returning does not necessarily mean the message has been durably stored by the broker. Similarly, a broker acknowledging receipt of a message does not mean the consumer has finished processing the business logic.
 
-Ví dụ, Orders xác nhận đơn hàng rồi externalize `OrderConfirmed`:
+For example, Orders confirms an order and then externalizes `OrderConfirmed`:
 
 ~~~mermaid
 sequenceDiagram
@@ -27,79 +27,79 @@ sequenceDiagram
     A-->>R: Complete publication
 ~~~
 
-Sơ đồ mô tả các mốc khái niệm. Thứ tự dispatch, thời điểm gửi và cách hoàn tất publication phụ thuộc integration, transaction manager và cấu hình thực tế.
+The diagram illustrates the conceptual milestones. Dispatch order, send timing, and how publications are completed depend on the integration, transaction manager, and actual configuration.
 
-## Phân biệt các mốc thời gian
+## Distinguishing Timing Milestones
 
-Một con số end-to-end duy nhất hữu ích cho SLO, nhưng không đủ để tìm nguyên nhân chậm. Hãy ghi nhận các mốc chính:
+A single end-to-end number is useful for an SLO, but insufficient for pinpointing the cause of slowness. Record the key milestones:
 
-| Mốc | Ý nghĩa |
+| Milestone | Meaning |
 |---|---|
-| Event created | Event object hoặc envelope được tạo |
-| Publish invoked | Ứng dụng gọi API công bố event |
-| Publish returned | Lời gọi API công bố trả về |
-| Business commit | Transaction nghiệp vụ commit thành công |
-| Externalization dispatched | Listener/adapter bắt đầu gửi event ra ngoài |
-| Serialization completed | Payload và metadata đã được chuyển thành message bytes |
-| Send initiated | Producer bắt đầu gửi message |
-| Broker acknowledged | Broker xác nhận theo chế độ acknowledgement đã cấu hình |
-| Publication completed | Registry ghi nhận publication hoàn tất theo semantics của integration |
+| Event created | The event object or envelope is created |
+| Publish invoked | The application invokes the event publishing API |
+| Publish returned | The publishing API call returns |
+| Business commit | The business transaction commits successfully |
+| Externalization dispatched | The listener/adapter starts sending the event externally |
+| Serialization completed | The payload and metadata have been converted into message bytes |
+| Send initiated | The producer starts sending the message |
+| Broker acknowledged | The broker acknowledges according to the configured acknowledgement mode |
+| Publication completed | The registry marks the publication completed according to the integration semantics |
 
-Không phải ứng dụng nào cũng có đủ các mốc trên. Hãy chọn một tập mốc đo được ổn định và ghi rõ ý nghĩa của từng mốc.
+Not every application has all of the milestones above. Choose a set of milestones that can be measured reliably and document the meaning of each milestone clearly.
 
-Một số khoảng đo thường dùng:
+Commonly used measurement intervals:
 
-- **Local publish duration:** publish returned trừ publish invoked.
-- **Commit-to-dispatch delay:** externalization dispatched trừ business commit.
-- **Serialization duration:** serialization completed trừ serialization started.
-- **Producer send duration:** broker acknowledged trừ send initiated.
-- **End-to-end publish latency:** broker acknowledged trừ mốc bắt đầu đã thống nhất, thường là event created hoặc business commit.
+- **Local publish duration:** publish returned minus publish invoked.
+- **Commit-to-dispatch delay:** externalization dispatched minus business commit.
+- **Serialization duration:** serialization completed minus serialization started.
+- **Producer send duration:** broker acknowledged minus send initiated.
+- **End-to-end publish latency:** broker acknowledged minus the agreed start milestone, usually event created or business commit.
 
-Nếu API gửi message bất đồng bộ, thời điểm hàm send trả về có thể chỉ là lúc producer chấp nhận enqueue request trong bộ đệm cục bộ. Muốn đo thời gian broker nhận, phải quan sát callback/future acknowledgement hoặc API xác nhận tương đương của client.
+If the message sending API is asynchronous, the moment the send method returns may only be when the producer accepts and enqueues the request in a local buffer. To measure when the broker receives it, observe the acknowledgement callback/future or the client's equivalent confirmation API.
 
-## Publish latency khác gì với delivery và processing latency?
+## How Publish Latency Differs from Delivery and Processing Latency
 
-Ba giai đoạn cần được tách biệt:
+Three stages should be kept separate:
 
-| Loại độ trễ | Bắt đầu | Kết thúc |
+| Latency Type | Start | End |
 |---|---|---|
-| Publish latency | Ứng dụng bắt đầu công bố event | Broker xác nhận nhận message hoặc mốc publish nội bộ được chọn |
-| Delivery latency | Broker nhận message | Consumer nhận được message |
-| Processing latency | Consumer bắt đầu xử lý | Consumer commit kết quả và acknowledge/commit offset |
+| Publish latency | Application starts publishing the event | Broker acknowledges receipt of the message or the chosen internal publish milestone |
+| Delivery latency | Broker receives the message | Consumer receives the message |
+| Processing latency | Consumer starts processing | Consumer commits the result and acknowledges/commits the offset |
 
-Tổng thời gian từ nghiệp vụ phát sinh đến khi hệ thống nhận hoàn tất có thể bao gồm cả ba giai đoạn. Nếu dashboard chỉ có một metric "event latency", đội vận hành khó biết sự cố nằm ở publisher, broker hay consumer.
+The total time from when a business action occurs until the system finishes handling it can span all three stages. If a dashboard only shows a single "event latency" metric, operations teams will struggle to tell whether an issue lies in the publisher, broker, or consumer.
 
-Với application event nội bộ, không có broker delivery latency. Với externalized event, cần tách thời gian ứng dụng chờ sau commit, thời gian gửi tới broker và thời gian broker giữ message trước khi consumer nhận.
+With internal application events, there is no broker delivery latency. With externalized events, separate the time the application waits after commit, the time spent sending to the broker, and the time the broker holds the message before the consumer receives it.
 
-## Xác định SLO và percentile
+## Defining SLOs and Percentiles
 
-Publish latency thường có phân bố lệch. Phần lớn event có thể được gửi trong vài mili giây, nhưng một số event bị chậm do retry, broker leader thay đổi, network timeout hoặc producer buffer đầy.
+Publish latency typically has a skewed distribution. Most events may be sent in a few milliseconds, while some events are delayed due to retries, broker leader changes, network timeouts, or full producer buffers.
 
-Nên theo dõi:
+Track:
 
-- p50: độ trễ điển hình.
-- p95: độ trễ của nhóm event chậm hơn phần lớn.
-- p99: phần đuôi phân bố, thường giúp phát hiện sự cố hiếm.
-- Max và tuổi event pending lâu nhất: phát hiện publication bị treo.
-- Error rate và retry count: bổ sung ngữ cảnh cho latency.
+- p50: typical latency.
+- p95: latency of the group of events slower than the majority.
+- p99: the tail of the distribution, which often reveals rare issues.
+- Max and oldest pending publication age: detects stalled publications.
+- Error rate and retry count: provides context for latency.
 
-Ví dụ mục tiêu minh họa:
+Illustrative target example:
 
-| Chỉ số | Mục tiêu ví dụ |
+| Metric | Example Target |
 |---|---:|
-| Publish latency p50 | Dưới 20 ms |
-| Publish latency p95 | Dưới 100 ms |
-| Publish latency p99 | Dưới 500 ms |
-| Broker publish success rate | Trên 99.9% |
-| Publication pending lâu nhất | Dưới 30 giây |
+| Publish latency p50 | Under 20 ms |
+| Publish latency p95 | Under 100 ms |
+| Publish latency p99 | Under 500 ms |
+| Broker publish success rate | Above 99.9% |
+| Oldest pending publication | Under 30 seconds |
 
-Các ngưỡng trên không phải mặc định cho Spring Modulith, Kafka hoặc RabbitMQ. Hãy đặt SLO dựa trên broker, tải, durability, network, kích thước payload và yêu cầu nghiệp vụ. Ghi rõ SLO áp dụng cho event type nào, môi trường nào và đo đến acknowledgement ở cấp nào.
+These thresholds are not defaults for Spring Modulith, Kafka, or RabbitMQ. Set SLOs based on the broker, load, durability, network, payload size, and business requirements. Document which event types and environments the SLO applies to, and at which acknowledgement level it is measured.
 
-Một SLO hữu ích cũng cần xác định cách tính event lỗi. Nếu chỉ tính latency của event thành công, các event retry vô hạn có thể biến mất khỏi percentile và làm dashboard trông tốt giả tạo. Theo dõi riêng tỷ lệ thành công, timeout, pending và tuổi publication chưa hoàn tất.
+A useful SLO also needs to specify how failed events are counted. If only successful events are included in latency calculations, events retrying indefinitely can disappear from percentiles and make dashboards look artificially healthy. Track success rate, timeouts, pending count, and incomplete publication age separately.
 
-## Đo thời gian bằng timestamp và tracing
+## Measuring Time with Timestamps and Tracing
 
-Có thể gắn metadata quan sát vào event hoặc message envelope:
+Observability metadata can be attached to the event or message envelope:
 
 ~~~java
 public record OrderConfirmed(
@@ -112,18 +112,18 @@ public record OrderConfirmed(
 ) {}
 ~~~
 
-Các mốc cần phân biệt:
+Milestones to distinguish:
 
-- `occurredAt`: thời điểm nghiệp vụ xảy ra.
-- `publishedAt`: thời điểm publisher bắt đầu hoặc ghi nhận việc công bố theo quy ước đã chọn.
-- `sendStartedAt`: thời điểm producer bắt đầu gửi.
-- `brokerAckAt`: thời điểm nhận xác nhận từ broker, thường được ghi trong metric/log chứ không nhất thiết nằm trong payload.
+- `occurredAt`: when the business occurrence happened.
+- `publishedAt`: when the publisher starts or records publishing according to the chosen convention.
+- `sendStartedAt`: when the producer begins sending.
+- `brokerAckAt`: when acknowledgement is received from the broker, typically recorded in metrics/logs rather than necessarily inside the payload.
 
-Không nhất thiết phải đưa tất cả timestamp vào event contract. Các mốc kỹ thuật như sendStartedAt và brokerAckAt thường phù hợp hơn với trace hoặc metric vì chúng phụ thuộc lần gửi và hạ tầng.
+It is not necessary to put every timestamp into the event contract. Technical milestones such as sendStartedAt and brokerAckAt usually fit better in traces or metrics because they depend on the send attempt and infrastructure.
 
-Nếu producer và broker client chạy ở các máy khác nhau, timestamp từ hai clock có thể lệch. Đo chênh lệch timestamp trực tiếp chỉ đáng tin khi clock được đồng bộ và sai số đã được hiểu. Với thời gian thực thi trong một tiến trình, dùng monotonic clock để đo duration; với tracing phân tán, dùng span timestamps từ hệ thống tracing được cấu hình đồng bộ.
+If the producer and broker client run on different machines, timestamps from two clocks can skew. Directly subtracting timestamps is reliable only when clocks are synchronized and the error bound is understood. For execution durations within a single process, use a monotonic clock to measure duration; for distributed tracing, use span timestamps from a consistently configured tracing system.
 
-Một trace có thể tạo các span riêng:
+A trace can create separate spans:
 
 ~~~text
 orders.confirm
@@ -134,243 +134,243 @@ orders.confirm
        └─ kafka.broker.ack
 ~~~
 
-Trace context cần được truyền qua executor và message header nếu muốn nối các chặng. Không dùng event ID làm metric label vì cardinality lớn; event ID phù hợp với log và trace.
+Trace context must be propagated across executors and message headers to connect the segments. Do not use event ID as a metric label because of high cardinality; event ID belongs in logs and traces.
 
-## Độ trễ trong Spring Modulith
+## Latency in Spring Modulith
 
-Spring Modulith cho phép module phát application event bằng `ApplicationEventPublisher`, theo dõi publication của listener bằng Event Publication Registry và externalize event được chọn thông qua integration tương ứng.
+Spring Modulith allows modules to publish application events via `ApplicationEventPublisher`, track listener publications using the Event Publication Registry, and externalize selected events through the corresponding integration.
 
-Cần hiểu riêng các phần:
+Understand each part separately:
 
-- `publishEvent(...)` công bố event vào ApplicationContext. Với cấu hình mặc định của Spring event multicaster, listener đồng bộ có thể chạy ngay trong luồng gọi; nếu cấu hình async, thời điểm trả về và thời điểm listener chạy sẽ khác.
-- Transaction nghiệp vụ xác định lúc dữ liệu nguồn trở nên bền vững.
-- Event Publication Registry ghi nhận publication cho listener được theo dõi và trạng thái xử lý của publication theo implementation.
-- Externalization adapter chuyển event thành message và gửi tới broker.
-- Broker acknowledgement xác nhận theo semantics của producer client và cấu hình broker.
+- `publishEvent(...)` publishes the event to the ApplicationContext. With the default Spring event multicaster configuration, synchronous listeners may run immediately on the calling thread; when configured asynchronously, the return time and listener execution time differ.
+- The business transaction determines when source data becomes durable.
+- The Event Publication Registry records publications for tracked listeners and their processing status according to the implementation.
+- The externalization adapter converts the event into a message and sends it to the broker.
+- Broker acknowledgement confirms delivery according to the producer client semantics and broker configuration.
 
-Đối với event cần externalize, hãy đo riêng thời gian từ commit đến khi adapter bắt đầu gửi, thời gian serialize, thời gian send/ack và thời gian publication pending. Không suy ra broker publish latency chỉ từ thời gian `publishEvent` trả về.
+For events to be externalized, measure separately the time from commit until the adapter starts sending, serialization time, send/ack time, and pending publication time. Do not infer broker publish latency solely from how quickly `publishEvent` returns.
 
-Với listener transaction-bound hoặc `@ApplicationModuleListener`, thời điểm xử lý phụ thuộc phase và executor mà annotation/cấu hình sử dụng. Listener chạy sau commit có thể khiến command đã commit trước khi externalization bắt đầu. Đây là khoảng chờ cần đo nếu SLO tính từ commit.
+With transaction-bound listeners or `@ApplicationModuleListener`, processing timing depends on the phase and executor used by the annotation/configuration. A listener running after commit means the command has already committed before externalization starts. This waiting interval must be measured if the SLO is calculated from commit.
 
-Event Publication Registry có thể giúp quan sát publication chưa hoàn tất và hỗ trợ phục hồi theo persistence implementation đã cấu hình. Registry không thay thế metric của producer client hoặc broker. Một publication được đánh dấu hoàn tất cũng cần được hiểu theo adapter: thường là bước externalization đã hoàn thành theo callback/semantics mà integration sử dụng, không phải consumer downstream đã xử lý nghiệp vụ.
+The Event Publication Registry can help observe incomplete publications and support recovery according to the configured persistence implementation. The registry does not replace producer client or broker metrics. A publication marked as completed must also be understood in terms of the adapter: usually the externalization step has finished according to the callback/semantics used by the integration, not that the downstream consumer has finished business processing.
 
-## Các nguyên nhân phổ biến làm publish chậm
+## Common Causes of Slow Publishing
 
-### Transaction commit và dispatch bị trì hoãn
+### Delayed Transaction Commit and Dispatch
 
-Nếu externalization chỉ được thực hiện sau commit, thời gian commit-to-dispatch phụ thuộc transaction duration, callback và executor. Transaction dài có thể khiến event phải đợi dù broker đang khỏe.
+If externalization is only performed after commit, commit-to-dispatch time depends on transaction duration, callbacks, and executors. Long transactions can force events to wait even when the broker is healthy.
 
-Giữ transaction nghiệp vụ ngắn: tránh gọi HTTP, thực hiện tính toán nặng hoặc chờ tài nguyên bên ngoài khi transaction đang mở. Chỉ phát event sau khi trạng thái nghiệp vụ đã được xác định và transaction manager có thể ghi nhận publication đúng ranh giới.
+Keep business transactions short: avoid making HTTP calls, performing heavy computations, or waiting on external resources while a transaction is open. Publish events only after business state has been determined and the transaction manager can record the publication at the proper boundary.
 
-### Executor hoặc publication backlog
+### Executor or Publication Backlog
 
-Nếu externalization/listener chạy bất đồng bộ, executor có thể không có đủ worker hoặc queue bị đầy. Khi tốc độ event đến cao hơn tốc độ dispatch, publication chờ lâu trước khi producer gọi broker.
+If externalization/listeners run asynchronously, the executor may lack enough workers or its queue may fill up. When the event arrival rate exceeds the dispatch rate, publications wait a long time before the producer calls the broker.
 
-Theo dõi:
+Monitor:
 
-- Active thread và pool utilization.
-- Queue size, queue wait và task rejection.
-- Số publication incomplete.
-- Tuổi publication pending lâu nhất.
-- Tốc độ publication được tạo và tốc độ hoàn tất.
+- Active threads and pool utilization.
+- Queue size, queue wait time, and task rejections.
+- Number of incomplete publications.
+- Age of the oldest pending publication.
+- Publication creation rate and completion rate.
 
-Đặt giới hạn queue và concurrency. Queue vô hạn có thể che dấu thiếu năng lực xử lý trong thời gian ngắn nhưng cuối cùng làm bộ nhớ tăng. Không tăng thread vô hạn vì producer, database và broker client đều có giới hạn tài nguyên.
+Set bounds on queues and concurrency. Unbounded queues can hide insufficient processing capacity in the short term, only to cause memory growth eventually. Do not increase threads without limit because the producer, database, and broker client all have resource limits.
 
-### Serialization và payload lớn
+### Serialization and Large Payloads
 
-Serialize payload lớn, object graph sâu hoặc dữ liệu có nhiều field có thể tiêu tốn CPU và allocation. Payload lớn cũng làm tăng thời gian truyền và chi phí lưu trữ của broker.
+Serializing large payloads, deep object graphs, or data with many fields can consume CPU and allocations. Large payloads also increase transmission time and broker storage costs.
 
-Có thể giảm chi phí bằng cách:
+Reduce costs by:
 
-- Chỉ đưa dữ liệu consumer thực sự cần vào event.
-- Tránh gửi entity ORM, lazy proxy và object graph lớn.
-- Chọn serializer phù hợp và đo bằng payload thực tế.
-- Tránh nén payload nhỏ nếu chi phí CPU lớn hơn lợi ích băng thông.
-- Đặt giới hạn kích thước event và theo dõi phân bố payload size.
+- Including only the data consumers actually need in the event.
+- Avoiding sending ORM entities, lazy proxies, and large object graphs.
+- Choosing an appropriate serializer and benchmarking with realistic payloads.
+- Avoiding compressing small payloads if CPU cost outweighs bandwidth savings.
+- Setting event size limits and monitoring the payload size distribution.
 
-Không loại bỏ field nghiệp vụ cần thiết chỉ để đạt latency thấp. Hãy thiết kế contract gọn, ổn định và có version.
+Do not remove necessary business fields just to achieve low latency. Design compact, stable, versioned contracts.
 
-### Network và broker không sẵn sàng
+### Network and Broker Unavailability
 
-DNS lookup, TLS handshake, connection establishment, network congestion, broker leader election hoặc broker overload có thể làm tăng thời gian gửi.
+DNS lookups, TLS handshakes, connection establishment, network congestion, broker leader elections, or broker overload can increase send time.
 
-Dùng connection/client được tái sử dụng, pool phù hợp và TLS session reuse theo khả năng thư viện. Theo dõi DNS, connection errors, request latency, broker throttle và network retransmission. Không tạo producer/client mới cho mỗi event nếu integration được thiết kế để tái sử dụng client.
+Use reusable connections/clients, appropriate pools, and TLS session reuse as supported by the library. Monitor DNS, connection errors, request latency, broker throttling, and network retransmissions. Do not create a new producer/client per event when the integration is designed to reuse clients.
 
-### Acknowledgement và durability
+### Acknowledgements and Durability
 
-Producer có thể chờ broker xác nhận theo chế độ durability. Kafka producer với `acks=all` có thể chờ các replica trong ISR xác nhận; cấu hình này tăng độ tin cậy nhưng có thể tăng latency so với mức xác nhận yếu hơn. RabbitMQ publisher confirms cũng có chi phí và semantics riêng.
+The producer may wait for broker confirmation depending on the durability mode. A Kafka producer with `acks=all` may wait for in-sync replicas (ISR) to acknowledge; this configuration increases reliability but can increase latency compared to weaker acknowledgement levels. RabbitMQ publisher confirms also carry their own overhead and semantics.
 
-Không giảm mức acknowledgement chỉ để làm metric nhanh hơn mà không đánh giá rủi ro mất message. Chọn durability theo yêu cầu dữ liệu và replication. Theo dõi latency riêng theo acknowledgement mode để hiểu trade-off.
+Do not lower the acknowledgement level merely to make metrics look faster without evaluating message loss risk. Choose durability based on data and replication requirements. Track latency separately by acknowledgement mode to understand the trade-offs.
 
-### Retry và timeout
+### Retries and Timeouts
 
-Timeout ngắn có thể làm một request bị retry dù broker đã nhận message nhưng acknowledgement bị trễ. Khi đó, producer có thể gửi lại và tạo duplicate delivery. Retry nhiều lần cũng làm tăng tail latency và tải broker.
+Short timeouts can cause a request to be retried even when the broker has received the message and the acknowledgement was delayed. When that happens, the producer may resend and create duplicate deliveries. Frequent retries also increase tail latency and broker load.
 
-Cần cấu hình timeout phù hợp với latency phân vị của broker, retry có backoff và jitter, giới hạn số lần thử hoặc thời gian tổng. Kết hợp event ID và idempotency ở consumer để xử lý duplicate delivery an toàn.
+Configure timeouts to match the broker's latency percentiles, use retries with backoff and jitter, and cap retry attempts or total duration. Combine stable event IDs with consumer idempotency to handle duplicate deliveries safely.
 
-Không retry mọi lỗi như nhau. Lỗi xác thực, quyền publish hoặc payload không hợp lệ thường cần xử lý cấu hình/quarantine thay vì lặp lại vô hạn.
+Do not treat all errors the same way for retries. Authentication failures, publish permission errors, or invalid payloads typically require configuration fixes or quarantine rather than infinite retries.
 
-## Tối ưu producer và adapter
+## Optimizing the Producer and Adapter
 
-### Tái sử dụng producer client
+### Reusing the Producer Client
 
-Producer client thường duy trì connection, metadata, buffer và thread nội bộ. Tái sử dụng client giúp tránh chi phí khởi tạo và bắt tay kết nối trên từng event. Vòng đời client nên gắn với application context và được đóng đúng khi ứng dụng shutdown.
+Producer clients typically maintain connections, metadata, buffers, and internal threads. Reusing the client avoids connection initialization and handshake overhead on every event. The client lifecycle should be tied to the application context and closed cleanly on application shutdown.
 
-### Gửi bất đồng bộ và xác nhận rõ ràng
+### Asynchronous Sending and Explicit Confirmation
 
-API producer bất đồng bộ có thể trả về nhanh khi message được nhận vào buffer. Cần theo dõi callback/future để biết kết quả gửi thực tế. Nếu ứng dụng đánh dấu publication hoàn tất trước khi broker xác nhận theo policy đã chọn, có nguy cơ mất dấu một lần gửi thất bại.
+An asynchronous producer API can return quickly when a message is accepted into its buffer. Monitor callbacks/futures to know the actual send outcome. If the application marks a publication complete before the broker acknowledges according to the chosen policy, there is a risk of losing track of a failed send.
 
-Hãy phân biệt:
-- Enqueued locally: producer client nhận yêu cầu gửi.
-- Send completed: client hoàn thành thao tác gửi.
-- Broker acknowledged: broker xác nhận theo cấu hình.
-- Consumer processed: consumer đã xử lý nghiệp vụ.
+Distinguish between:
+- Enqueued locally: the producer client accepted the send request.
+- Send completed: the client finished the send operation.
+- Broker acknowledged: the broker confirmed according to configuration.
+- Consumer processed: the consumer completed business processing.
 
-Chọn mốc phù hợp cho metric và publication completion.
+Choose the appropriate milestone for metrics and publication completion.
 
-### Batch và linger
+### Batching and Lingering
 
-Kafka producer có thể gom nhiều record thành batch để giảm số request mạng. Cấu hình `batch.size` và `linger.ms` tạo trade-off: batch lớn hơn có thể tăng throughput và giảm overhead trên mỗi record, nhưng record đầu tiên trong batch có thể phải chờ lâu hơn.
+Kafka producers can group multiple records into a batch to reduce network requests. Configuring `batch.size` and `linger.ms` creates a trade-off: larger batches can increase throughput and reduce per-record overhead, but the first record in a batch may have to wait longer.
 
-Nếu ưu tiên latency thấp, giữ linger nhỏ và quan sát batch utilization. Nếu tải cao và chấp nhận thêm một khoảng chờ nhỏ, batching có thể cải thiện throughput tổng thể. Đo p95/p99 cùng throughput, không chỉ nhìn average.
+If low latency is prioritized, keep linger small and watch batch utilization. Under high load where a small wait is acceptable, batching can improve overall throughput. Measure p95/p99 alongside throughput, not just averages.
 
-Với RabbitMQ, batching không có semantics giống Kafka producer batch; có thể publish nhiều message trên channel nhưng cần hiểu publisher confirms và flow control của client/broker.
+With RabbitMQ, batching does not have the same semantics as Kafka producer batching; multiple messages can be published on a channel, but client/broker publisher confirms and flow control must be understood.
 
 ### Compression
 
-Compression giảm bytes truyền và có thể hữu ích với payload lớn hoặc network giới hạn. Tuy nhiên, nén làm tăng CPU và có thể tăng latency cho message nhỏ. Chọn codec và mức nén dựa trên benchmark với payload thực tế, không bật mức nén cao nhất theo mặc định.
+Compression reduces bytes transmitted and can help with large payloads or constrained networks. However, compression increases CPU usage and can raise latency for small messages. Choose the codec and compression level based on benchmarks with realistic payloads rather than enabling the highest compression level by default.
 
-### Partitioning và routing
+### Partitioning and Routing
 
-Kafka key ảnh hưởng đến partition. Dùng aggregate ID làm key có thể giữ các event của cùng aggregate trên một partition, nhưng key nóng có thể tạo partition skew và làm tăng queueing latency ở partition đó.
+Kafka keys affect partition assignment. Using an aggregate ID as the key can keep events for the same aggregate on one partition, but hot keys can cause partition skew and increase queueing latency on that partition.
 
-Với RabbitMQ, exchange, routing key, binding và queue depth ảnh hưởng đến nơi message được chuyển tới. Queue có consumer chậm có thể tích backlog dù publisher gửi nhanh.
+With RabbitMQ, exchanges, routing keys, bindings, and queue depth affect where messages are routed. A queue with a slow consumer can build a backlog even if the publisher sends quickly.
 
-Định tuyến đúng là điều kiện để consumer nhận message, nhưng publish latency tới broker và delivery latency tới consumer vẫn là hai metric khác nhau.
+Proper routing is required for consumers to receive messages, yet publish latency to the broker and delivery latency to the consumer remain two distinct metrics.
 
-## Backpressure và kiểm soát backlog
+## Backpressure and Backlog Control
 
-Gọi \(\lambda\) là tốc độ event đến và \(\mu\) là tốc độ adapter/producer hoàn tất publish. Nếu \(\lambda > \mu\) trong thời gian dài, hàng đợi publication tăng. Khi đó, latency end-to-end tăng dù thời gian gửi một message riêng lẻ không đổi.
+Let \(\lambda\) be the event arrival rate and \(\mu\) be the rate at which the adapter/producer completes publishing. If \(\lambda > \mu\) for a prolonged period, the publication queue grows. When that happens, end-to-end latency increases even if the time to send an individual message stays the same.
 
-Ví dụ minh họa:
+Illustrative example:
 
-| Đại lượng | Giá trị |
+| Quantity | Value |
 |---|---:|
-| Event đến | 2.000 event/giây |
-| Publish hoàn tất | 1.700 event/giây |
-| Backlog tăng | 300 event/giây |
-| Backlog sau 5 phút | Khoảng 90.000 event |
+| Events arriving | 2,000 events/second |
+| Publishes completed | 1,700 events/second |
+| Backlog growth | 300 events/second |
+| Backlog after 5 minutes | About 90,000 events |
 
-Đây là phép tính đơn giản, chưa tính retry và biến động tải. Nó cho thấy cần theo dõi tốc độ tạo publication, tốc độ hoàn tất và số lượng pending cùng lúc.
+This is a simple calculation that does not account for retries or load fluctuations. It shows the need to monitor publication creation rate, completion rate, and pending count simultaneously.
 
-Các biện pháp:
-- Giới hạn concurrency và queue của executor.
-- Điều chỉnh batch, producer buffer và connection pool.
-- Tăng năng lực broker/partition khi có bằng chứng bottleneck nằm ở broker.
-- Giảm kích thước payload và tối ưu serialization.
-- Điều tiết producer nếu hệ thống cho phép.
-- Tách luồng event có mức ưu tiên hoặc SLO khác nhau khi topology hỗ trợ.
+Mitigations:
+- Bound executor concurrency and queue capacity.
+- Tune batching, producer buffers, and connection pools.
+- Increase broker/partition capacity when there is evidence the bottleneck is at the broker.
+- Reduce payload size and optimize serialization.
+- Throttle the producer if the system permits.
+- Separate event streams with different priorities or SLOs when the topology supports it.
 
-Không bỏ event để giảm backlog. Nếu queue đầy, cần giữ publication ở trạng thái có thể phục hồi hoặc áp dụng backpressure có kiểm soát.
+Do not drop events to shrink a backlog. If a queue fills up, keep publications in a recoverable state or apply controlled backpressure.
 
-## Retry, duplicate và tác động đến latency
+## Retries, Duplicates, and Latency Impact
 
-Retry giúp tăng xác suất publish thành công nhưng làm tăng thời gian hoàn tất của event. Một event chỉ thành công sau ba lần gửi có thể có publish latency cao hơn nhiều so với p99 của lần gửi đơn lẻ.
+Retries increase the likelihood of a successful publish, but lengthen event completion time. An event that succeeds only after three send attempts can have a publish latency far higher than the single-attempt p99.
 
-Theo dõi cả:
-- Latency của lần gửi đầu.
-- Tổng thời gian từ lần thử đầu đến khi thành công.
-- Số lần retry trên mỗi event.
-- Tỷ lệ timeout và lỗi broker.
-- Tuổi publication chưa hoàn tất.
-- Số duplicate có thể phát sinh do acknowledgement không rõ ràng.
+Track all of:
+- Latency of the first send attempt.
+- Total time from the first attempt until success.
+- Number of retries per event.
+- Timeout and broker error rates.
+- Age of incomplete publications.
+- Potential duplicates caused by ambiguous acknowledgements.
 
-Khi timeout xảy ra, không luôn biết broker đã nhận message hay chưa. Retry có thể tạo duplicate. Event ID ổn định và consumer idempotent giúp giữ tính đúng đắn khi delivery at-least-once.
+When a timeout occurs, it is not always clear whether the broker received the message. Retries can create duplicates. A stable event ID and an idempotent consumer help preserve correctness under at-least-once delivery.
 
-Không tạo event ID mới cho mỗi lần retry. Nếu event ID thay đổi, consumer không thể nhận diện các lần gửi là cùng một sự kiện.
+Do not generate a new event ID for each retry. If the event ID changes, consumers cannot recognize the deliveries as the same event.
 
-## Đo lường và quan sát publish pipeline
+## Measuring and Observing the Publish Pipeline
 
-Một dashboard publish latency nên kết hợp metric ứng dụng, producer client và broker:
+A publish latency dashboard should combine application, producer client, and broker metrics:
 
-| Metric | Mục đích |
+| Metric | Purpose |
 |---|---|
-| event_publish_duration | Thời gian publish theo mốc đã định nghĩa |
-| event_commit_to_dispatch_delay | Độ trễ từ commit đến lúc adapter bắt đầu |
-| event_serialization_duration | Chi phí serialize |
-| producer_send_duration | Thời gian từ send đến completion/ack |
-| publish_success_total | Số lần publish thành công |
-| publish_failure_total | Số lần publish thất bại |
-| publish_retry_total | Số lần retry |
-| publication_pending | Số publication chưa hoàn tất |
-| publication_oldest_age | Tuổi publication pending lâu nhất |
-| producer_buffer_available | Dung lượng buffer còn lại nếu client cung cấp |
-| broker_request_latency | Latency request broker |
-| payload_size_bytes | Kích thước payload |
+| event_publish_duration | Publish duration according to the defined milestone |
+| event_commit_to_dispatch_delay | Delay from commit to when the adapter starts |
+| event_serialization_duration | Serialization cost |
+| producer_send_duration | Time from send to completion/ack |
+| publish_success_total | Count of successful publishes |
+| publish_failure_total | Count of failed publishes |
+| publish_retry_total | Count of retries |
+| publication_pending | Number of incomplete publications |
+| publication_oldest_age | Age of the oldest pending publication |
+| producer_buffer_available | Remaining buffer capacity if exposed by the client |
+| broker_request_latency | Broker request latency |
+| payload_size_bytes | Payload size |
 
-Metric label nên giới hạn ở event type, destination, producer và kết quả. Không dùng event ID, aggregate ID hoặc correlation ID làm label vì cardinality tăng không giới hạn. Các ID này phù hợp với log và trace.
+Metric labels should be limited to event type, destination, producer, and outcome. Do not use event ID, aggregate ID, or correlation ID as labels because cardinality grows without bound. Those IDs belong in logs and traces.
 
-Log/trace nên nối được:
-- Event ID và event type.
+Logs/traces should be able to correlate:
+- Event ID and event type.
 - Correlation/trace ID.
-- Thời điểm commit, dispatch, send và acknowledgement.
-- Destination, partition hoặc routing metadata.
-- Số lần retry và mã lỗi.
-- Publication identifier nếu registry cung cấp.
+- Timestamps for commit, dispatch, send, and acknowledgement.
+- Destination, partition, or routing metadata.
+- Retry count and error code.
+- Publication identifier if provided by the registry.
 
-Không log payload nhạy cảm chỉ để đo latency.
+Do not log sensitive payloads solely to measure latency.
 
-## Kiểm thử publish latency
+## Testing Publish Latency
 
-Kiểm thử nên bao phủ các mốc thời gian và tải khác nhau:
+Testing should cover different timing milestones and load conditions:
 
-| Loại kiểm thử | Điều cần xác nhận |
+| Test Type | What to Verify |
 |---|---|
-| Unit test publisher | Event được tạo đúng và phát đúng một lần theo command |
-| Transaction test | Publication được gắn với transaction và không externalize thay đổi rollback |
-| Adapter integration test | Mapping, serialization và send result đúng |
-| Broker integration test | Broker acknowledgement và destination hoạt động đúng |
-| Load test | Throughput, p50/p95/p99 và backlog ở tải dự kiến |
-| Burst test | Hệ thống phục hồi backlog sau đợt tải tăng |
-| Failure test | Timeout, broker restart và retry được đo/quan sát đúng |
-| Recovery test | Publication pending được phục hồi sau restart theo persistence config |
+| Publisher unit test | The event is created properly and published once per command |
+| Transaction test | The publication is bound to the transaction and rolled-back changes are not externalized |
+| Adapter integration test | Mapping, serialization, and send result are correct |
+| Broker integration test | Broker acknowledgement and destination work properly |
+| Load test | Throughput, p50/p95/p99, and backlog under expected load |
+| Burst test | The system drains backlog after a load spike |
+| Failure test | Timeouts, broker restarts, and retries are measured/observed accurately |
+| Recovery test | Pending publications recover after restart according to persistence config |
 
-Dùng broker test hoặc container tương đương khi cần xác nhận acknowledgement và latency thực tế. Mock producer chỉ kiểm tra logic gọi API, không đo được network, broker, replication hoặc flow control.
+Use a real test broker or equivalent container when verifying actual acknowledgements and latency. Mock producers only verify API call logic and do not measure network, broker, replication, or flow control behavior.
 
-Đo trong điều kiện gần production: TLS, replication, acknowledgement mode, payload size, partition count và tải đồng thời cần tương đồng. Một benchmark chạy trên broker local một node không đại diện cho latency của cluster production.
+Measure under production-like conditions: TLS, replication, acknowledgement mode, payload size, partition count, and concurrent load should be comparable. A benchmark run against a single-node local broker is not representative of production cluster latency.
 
-## Quy trình điều tra khi publish chậm
+## Investigation Procedure for Slow Publishing
 
-Khi p95/p99 vượt SLO, lần theo pipeline theo thứ tự:
+When p95/p99 exceeds the SLO, trace through the pipeline in order:
 
-1. Xác định event type, destination và thời điểm bắt đầu đo.
-2. So sánh event created, business commit và externalization dispatch.
-3. Kiểm tra publication pending và executor queue.
-4. Đo serialization duration và payload size.
-5. Kiểm tra producer buffer, connection, retry và timeout.
-6. Đối chiếu broker request latency, throttle, replication và leader changes.
-7. Xác định backlog tăng do tốc độ event đến vượt tốc độ publish hoàn tất hay không.
-8. Thử điều chỉnh một yếu tố có kiểm soát và đo lại p95/p99 cùng throughput.
-9. Xác nhận durability/acknowledgement vẫn đáp ứng yêu cầu nghiệp vụ.
+1. Identify the event type, destination, and measurement start point.
+2. Compare event created, business commit, and externalization dispatch timestamps.
+3. Check pending publications and executor queues.
+4. Measure serialization duration and payload size.
+5. Inspect producer buffers, connections, retries, and timeouts.
+6. Cross-check broker request latency, throttling, replication, and leader changes.
+7. Determine whether the backlog is growing because event arrival rate exceeds publish completion rate.
+8. Adjust one factor in a controlled way and re-measure p95/p99 along with throughput.
+9. Confirm that durability/acknowledgement still satisfies business requirements.
 
-Không chỉ tối ưu average latency. Một thay đổi có thể làm p50 tốt hơn nhưng khiến p99 xấu đi do batching, queueing hoặc retry.
+Do not optimize only for average latency. A change can improve p50 while worsening p99 due to batching, queueing, or retries.
 
-## Quy trình thiết kế SLO publish
+## Publish SLO Design Procedure
 
-Khi thêm event externalization, hãy xác định:
+When adding event externalization, determine:
 
-1. SLO bắt đầu từ lúc event được tạo hay transaction nghiệp vụ commit?
-2. SLO kết thúc khi producer enqueue, broker acknowledge hay publication registry hoàn tất?
-3. Event nào cần latency thấp và event nào ưu tiên throughput?
-4. Durability/acknowledgement nào là bắt buộc?
-5. Payload size, serializer, batching và compression có giới hạn ra sao?
-6. Executor, buffer và retry được giới hạn như thế nào?
-7. Backlog và publication pending được quan sát bằng metric nào?
-8. Khi vượt SLO, hệ thống điều tiết hoặc phục hồi ra sao?
+1. Does the SLO start when the event is created or when the business transaction commits?
+2. Does the SLO end when the producer enqueues, the broker acknowledges, or the publication registry completes?
+3. Which events require low latency and which prioritize throughput?
+4. Which durability/acknowledgement level is mandatory?
+5. What are the limits on payload size, serializer, batching, and compression?
+6. How are executors, buffers, and retries bounded?
+7. Which metrics observe backlogs and pending publications?
+8. When the SLO is breached, how does the system throttle or recover?
 
-Độ trễ publish chỉ có ý nghĩa khi mốc đo được định nghĩa rõ. Khi tách thời gian commit, dispatch, serialization, gửi và broker acknowledgement; đồng thời theo dõi percentile, backlog và retry, đội phát triển có thể tìm đúng bottleneck và tối ưu hiệu năng mà vẫn giữ yêu cầu durability của giao sự kiện.
+Publish latency is only meaningful when measurement milestones are clearly defined. By separating commit, dispatch, serialization, send, and broker acknowledgement times while monitoring percentiles, backlogs, and retries, engineering teams can pinpoint bottlenecks and optimize performance while preserving event delivery durability requirements.
 
-## Tài liệu tham khảo
+## References
 
 - Spring Modulith Reference — Working with Application Events: https://docs.spring.io/spring-modulith/reference/events.html
 - Spring Kafka Reference — KafkaTemplate and Producer Configuration: https://docs.spring.io/spring-kafka/reference/kafka/sending-messages.html

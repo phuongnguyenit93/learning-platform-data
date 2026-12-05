@@ -1,40 +1,40 @@
-# Deduplication message trong Spring Batch phân tán
+# Message Deduplication in Distributed Spring Batch
 
-> **Chương:** Idempotency
+> **Chapter:** Idempotency
 >
-> **Module:** SPRING_BATCH_SCALING_OPERATIONS — Mở rộng Spring Batch cho workload dữ liệu lớn qua multi-threaded step, parallel steps, partitioning và các mô hình xử lý phân tán phù hợp. Bài này phân tích **loại bỏ thông điệp lặp (message deduplication)** để xử lý an toàn khi broker giao lại message, worker retry/restart, manager mất phản hồi và nhiều consumer chạy đồng thời.
+> **Module:** SPRING_BATCH_SCALING_OPERATIONS — Scaling Spring Batch for high-volume workloads via multi-threaded steps, parallel steps, partitioning, and distributed processing models. This lesson analyzes **message deduplication** to safely handle broker redeliveries, worker retries/restarts, lost manager replies, and concurrent consumers.
 
-## Mục tiêu học tập
+## Learning objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **message delivery**, **message processing**, **business effect** và giới hạn của bảo đảm `at-least-once`.
-2. Lựa chọn khóa deduplication ổn định giữa retry, broker redelivery, restart và nhiều `JobExecution`; không đánh đồng broker message ID với business event ID.
-3. Triển khai mẫu **transactional inbox** bằng unique constraint để xử lý đồng thời các delivery trùng mà không thực hiện nghiệp vụ hai lần.
-4. Giải thích **crash window** giữa ghi database và ACK, đồng thời chọn inbox/outbox/idempotency key phù hợp với hệ thống đích.
-5. Áp dụng vào remote chunking và remote partitioning của Spring Batch, theo dõi duplicate, độ trễ, retry và reconciliation.
-6. Kiểm thử các tình huống giao lại message, lỗi giữa chừng, worker song song và message đến sai thứ tự.
+1. Distinguish **message delivery**, **message processing**, **business effect**, and the boundaries of `at-least-once` guarantees.
+2. Choose a deduplication key that remains stable across retries, broker redeliveries, restarts, and multiple `JobExecution`s; avoid conflating broker message IDs with business event IDs.
+3. Implement the **transactional inbox** pattern using unique constraints to handle concurrent duplicate deliveries without executing business logic twice.
+4. Explain the **crash window** between database commits and ACKs, and select inbox, outbox, or idempotency keys appropriate for target systems.
+5. Apply deduplication to Spring Batch remote chunking and remote partitioning, monitoring duplicates, latency, retries, and reconciliation.
+6. Test message redelivery, mid-flight failures, parallel workers, and out-of-order delivery scenarios.
 
-## 1. Vì sao message lặp xuất hiện?
+## 1. Why do duplicate messages occur?
 
-Trong một hệ thống Batch xử lý phân tán, manager và worker thường trao đổi qua message broker. Một message có thể được worker xử lý thành công nhưng **ACK hoặc reply bị mất** vì network timeout, broker restart, consumer crash hoặc manager chưa nhận kết quả.
+In a distributed Batch processing system, the manager and workers typically communicate via a message broker. A message may be processed successfully by a worker while its **ACK or reply is lost** due to a network timeout, broker restart, consumer crash, or missed manager receipt.
 
-Nếu broker ưu tiên không mất message, nó thường có thể **giao lại** message chưa được xác nhận. Điều này hữu ích cho độ tin cậy, nhưng có nghĩa worker có thể nhìn thấy **cùng một công việc nhiều lần**.
+If the broker prioritizes never losing messages, it will **redeliver** unacknowledged messages. That helps reliability, but means workers can observe **the same unit of work multiple times**.
 
-### Ví dụ cụ thể
+### Concrete example
 
-Giả sử manager yêu cầu ghi giao dịch `PAY-1001`:
+Suppose the manager requests recording transaction `PAY-1001`:
 
 ~~~text
-T0  Broker giao event PAY-1001 cho Worker A
-T1  Worker A cập nhật bảng giao dịch và COMMIT thành công
-T2  Worker A mất kết nối trước khi ACK broker
-T3  Broker thấy delivery chưa được ACK -> giao lại event cho Worker B
-T4  Worker B nhìn thấy cùng event PAY-1001
-T5  Nếu không có dedupe -> có thể ghi/charge lần thứ hai
+T0  Broker delivers event PAY-1001 to Worker A
+T1  Worker A updates the transaction table and COMMITs successfully
+T2  Worker A loses connection before ACKing the broker
+T3  Broker sees delivery was never ACKed -> redelivers event to Worker B
+T4  Worker B sees the same event PAY-1001
+T5  Without dedup -> may write/charge a second time
 ~~~
 
-**Điểm mấu chốt:** “Worker đã chạy mã thành công” và “broker đã ghi nhận ACK” là **hai sự kiện khác nhau**. Không có một transaction atomic mặc định bao trùm cả database của worker và broker.
+**Key point:** "The worker ran its code successfully" and "the broker recorded the ACK" are **two separate events**. There is no default atomic transaction spanning both the worker's database and the broker.
 
 ~~~mermaid
 sequenceDiagram
@@ -45,129 +45,129 @@ sequenceDiagram
     B->>A: Deliver event E-1001
     A->>D: Apply E-1001
     D-->>A: COMMIT
-    A--xB: ACK thất lạc
+    A--xB: Lost ACK
     B->>W: Redeliver event E-1001
     W->>D: Check idempotency key E-1001
-    D-->>W: Đã xử lý -> không áp dụng lại
-    W->>B: ACK sau khi xác nhận trạng thái
+    D-->>W: Already processed -> do not re-apply
+    W->>B: ACK after confirming state
 ~~~
 
-Sơ đồ giả định database và mã xử lý có cơ chế chống trùng bền vững. Nếu không có cơ chế này, worker B khó biết A đã commit hay chưa.
+This diagram assumes the database and processing code enforce durable deduplication. Without it, Worker B has no reliable way to tell whether A already committed.
 
-### Những nguồn tạo message lặp
+### Sources of duplicate messages
 
-| Nguồn | Điều có thể xảy ra | Dedupe cần chịu được |
+| Source | What can happen | What dedup must tolerate |
 | --- | --- | --- |
-| Broker `at-least-once` | Message chưa ACK bị giao lại | Cùng event, nhiều delivery |
-| Timeout ở producer | Producer publish lại khi không biết publish cũ thành công chưa | Hai message vận chuyển khác nhau cho cùng event nghiệp vụ |
-| Worker crash | Ghi database xong nhưng chưa ACK | Redelivery sau commit |
-| Retry ở client/handler | Cùng công việc được gọi nhiều lần | Lặp requests ngay trong một JobExecution |
-| Spring Batch restart | `StepExecution`/`JobExecution` mới chạy lại phần chưa hoàn tất | Message/work unit cũ xuất hiện trong attempt mới |
-| Remote partition manager mất reply | Manager không biết worker đã hoàn thành hay chưa | Yêu cầu hoặc kết quả có thể cần reconciliation |
-| Operator chủ động replay | Replay từ dead-letter/quarantine | Event cũ được xử lý lại có chủ đích |
+| `at-least-once` broker | Un-ACKed messages get redelivered | Same event, multiple deliveries |
+| Producer timeout | Producer republishes when uncertain if previous publish succeeded | Two distinct transport messages for one business event |
+| Worker crash | Database commit succeeds before ACK | Redelivery after commit |
+| Client/handler retry | Same work unit invoked multiple times | Duplicate requests within a single `JobExecution` |
+| Spring Batch restart | New `StepExecution`/`JobExecution` reruns incomplete work | Old messages/work units reappear in a new attempt |
+| Remote partition manager lost reply | Manager cannot tell if worker finished | Requests or outcomes may require reconciliation |
+| Manual operator replay | Replay from dead-letter/quarantine | Old events intentionally reprocessed |
 
-## 2. Ba tầng cần phân biệt: delivery, xử lý, tác dụng nghiệp vụ
+## 2. Three layers to separate: delivery, processing, business effect
 
-| Tầng | Câu hỏi | Ví dụ |
+| Layer | Question | Example |
 | --- | --- | --- |
-| **Delivery** | Broker đã giao message bao nhiêu lần? | Event E-1001 được giao hai lần |
-| **Processing attempt** | Consumer chạy logic bao nhiêu lần? | Worker A và B đều gọi hàm `handle` |
-| **Business effect** | Hệ thống đích đã thực sự thay đổi bao nhiêu lần? | Giao dịch E-1001 chỉ được ghi một lần |
+| **Delivery** | How many times did the broker deliver the message? | Event E-1001 delivered twice |
+| **Processing attempt** | How many times did the consumer run its handler? | Both Worker A and B called `handle` |
+| **Business effect** | How many times did the target system actually mutate? | Transaction E-1001 recorded only once |
 
-Ta thường không thể ngăn broker giao lại message trong mọi tình huống. Mục tiêu thực tế là **lặp delivery vẫn cho ra cùng kết quả nghiệp vụ**, hoặc ít nhất không sinh thêm side effect không mong muốn.
+We usually cannot prevent a broker from redelivering messages in every failure case. The practical goal is that **repeated deliveries still produce the same business outcome**, or at minimum emit no unwanted extra side effects.
 
-### At-most-once, at-least-once và exactly-once
+### At-most-once, at-least-once, and exactly-once
 
-| Cách giao | Ưu điểm | Rủi ro |
+| Delivery mode | Advantage | Risk |
 | --- | --- | --- |
-| `At-most-once` | Không cố giao lại message sau một số thất bại | Có thể mất message nếu ACK/đánh dấu đã xử lý trước khi business commit |
-| `At-least-once` | Có thể giao lại để tránh mất công việc | Consumer phải xử lý duplicate |
-| “Exactly-once” trong một thành phần | Có thể hạn chế duplicate trong phạm vi broker/transaction cụ thể | **Không** tự bảo đảm mọi external API, email, DB khác đều chỉ có side effect một lần |
+| `At-most-once` | Stops trying to redeliver after certain failures | Can lose messages if ACKed/marked processed before business commit |
+| `At-least-once` | Retries delivery to avoid losing work | Consumer must handle duplicates |
+| "Exactly-once" within one component | Can curb duplicates within a specific broker/transaction scope | Does **not** automatically guarantee external APIs, emails, or other DBs see side effects once |
 
-**Không tuyên bố exactly-once end-to-end chỉ vì broker hỗ trợ một chế độ có tên “exactly-once”.** Phải xác định rõ biên giới transaction và hệ thống đích nào được bảo vệ.
+**Never claim end-to-end exactly-once simply because a broker advertises an "exactly-once" mode.** Clearly define transaction boundaries and which target systems are actually protected.
 
-## 3. Deduplication và idempotency có giống nhau không?
+## 3. Are deduplication and idempotency the same?
 
-**Deduplication** là cơ chế **nhận diện và chặn thao tác lặp** dựa trên identity: “Message/event này đã được xử lý chưa?”.
+**Deduplication** is a mechanism to **identify and block repeated operations** based on identity: "Has this message/event already been processed?".
 
-**Idempotency** là tính chất của thao tác: thực hiện lại cùng yêu cầu hợp lệ không tạo ra thêm thay đổi ngoài kết quả đã định nghĩa.
+**Idempotency** is a property of an operation: re-executing the same valid request produces no further changes beyond the defined outcome.
 
-Ví dụ:
+Examples:
 
-- `SET status='PAID' WHERE order_id=123` có thể đạt tính idempotent về **trạng thái cuối** nhưng vẫn tạo duplicate audit/event nếu side effect bổ sung không được bảo vệ.
-- `balance = balance + 100` **không idempotent**: gọi hai lần cộng hai lần.
-- Chèn ledger với unique key `(tenant_id, operation_id)` có thể ngăn thực hiện cùng operation hai lần dù hai worker cùng chạy.
-- Transactional inbox ghi nhận event đã xử lý, nhưng nếu bên trong transaction gọi API thanh toán không được bảo vệ, message vẫn có thể gây **double charge** khi có crash window.
+- `SET status='PAID' WHERE order_id=123` may be idempotent in terms of **final state**, yet still emit duplicate audits/events if extra side effects are unguarded.
+- `balance = balance + 100` is **not idempotent**: calling it twice credits twice.
+- Inserting a ledger row with unique key `(tenant_id, operation_id)` stops the same operation from executing twice even when two workers run concurrently.
+- A transactional inbox records that an event was processed, yet calling an unprotected payment API inside that transaction can still cause a **double charge** across a crash window.
 
-Do đó, **dedupe ở cửa vào** cần kết hợp **idempotent side effect tại đích**. Không có một câu lệnh “đã xử lý message” nào tự bảo đảm an toàn cho toàn bộ chuỗi hệ thống.
+Therefore, **ingress deduplication** must pair with **idempotent target side effects**. No single "message marked processed" statement automatically secures an entire chain of systems.
 
-## 4. Thiết kế dedupe key: ổn định, duy nhất, đúng phạm vi
+## 4. Designing a dedup key: stable, unique, properly scoped
 
-Lựa chọn khóa đúng là phần quan trọng nhất của message deduplication.
+Choosing the right key is the single most critical part of message deduplication.
 
-### Các loại ID thường gặp
+### Common ID types
 
-| ID | Ai cấp? | Có phù hợp làm khóa dedupe lâu dài không? |
+| ID | Issued by | Suitable as a long-term dedup key? |
 | --- | --- | --- |
-| Broker delivery tag | Broker/consumer channel | **Không**: có thể đổi khi giao lại, phạm vi thường hẹp |
-| Transport message ID | Adapter hoặc producer | **Chỉ khi** producer bảo đảm giữ nguyên qua retry/re-publish |
-| Business event ID | Hệ thống phát sinh event | **Có**, nếu duy nhất và ổn định cho cùng event |
-| Business operation ID | Hệ thống nghiệp vụ | **Có**, đặc biệt cho charge/ledger hoặc thao tác không được thực hiện hai lần |
-| `StepExecutionId` | Spring Batch | **Không đủ** cho nghiệp vụ xuyên restart vì attempt mới có ID mới |
-| `JobExecutionId` | Spring Batch | **Không đủ** khi cùng `JobInstance` được restart |
-| Partition key | `Partitioner` | Hữu ích xác định work unit nhưng **không đủ** để phân biệt item trong partition |
-| Payload hash | Consumer tính toán | Chỉ là phụ trợ; hai sự kiện hợp lệ có payload giống nhau |
+| Broker delivery tag | Broker / consumer channel | **No**: can change on redelivery; narrow scope |
+| Transport message ID | Adapter or producer | **Only if** the producer guarantees keeping it identical across retries/republishes |
+| Business event ID | Event-originating system | **Yes**, if unique and stable for the same event |
+| Business operation ID | Domain system | **Yes**, especially for charges/ledgers or execute-once actions |
+| `StepExecutionId` | Spring Batch | **Insufficient** across restarts because new attempts get new IDs |
+| `JobExecutionId` | Spring Batch | **Insufficient** when restarting the same `JobInstance` |
+| Partition key | `Partitioner` | Useful for identifying work units, **insufficient** to distinguish items within a partition |
+| Payload hash | Computed by consumer | Auxiliary only; two valid events can have identical payloads |
 
-Giả sử hệ thống có nhiều loại event và nhiều consumer độc lập. Khóa inbox có thể là:
+Suppose a system handles multiple event types and independent consumers. An inbox key could be:
 
 ~~~text
 (consumerName, sourceSystem, businessEventId)
 ~~~
 
-Với dịch vụ có nhiều tenant, cần chắc chắn business event ID đã **globally unique** hoặc bao gồm tenant:
+In multi-tenant services, ensure business event IDs are either **globally unique** or include the tenant:
 
 ~~~text
 (consumerName, tenantId, sourceSystem, businessEventId)
 ~~~
 
-**Vì sao có `consumerName`?** Một event có thể được nhiều subscriber sử dụng cho **những nghiệp vụ khác nhau**. `billing-consumer` xử lý event E-1 không có nghĩa `analytics-consumer` phải bỏ qua E-1.
+**Why include `consumerName`?** One event can feed multiple subscribers performing **different business tasks**. `billing-consumer` processing event E-1 does not mean `analytics-consumer` should skip E-1.
 
-### Cùng message ID nhưng payload khác
+### Same message ID, different payload
 
-Hai delivery sử dụng cùng event ID nhưng payload khác nhau là **xung đột identity**, không nên coi đó là duplicate hợp lệ để bỏ qua.
+Two deliveries sharing the same event ID with different payloads represent an **identity conflict**, never a harmless duplicate to ignore.
 
-Ví dụ:
+Example:
 
 ~~~text
-Event E-1001, amount=100.00  -> đã xử lý
-Event E-1001, amount=900.00  -> đến sau
+Event E-1001, amount=100.00  -> already processed
+Event E-1001, amount=900.00  -> arrives later
 ~~~
 
-Nếu consumer chỉ nhìn ID và trả “đã xử lý”, nó có thể che lỗi producer hoặc giả mạo dữ liệu. Một inbox có thể lưu thêm `payload_hash` (tính từ **canonical representation** có quy tắc version hóa) và khi gặp duplicate thì so sánh hash/metadata quan trọng. Nếu khác, **quarantine/alert**, không ghi đè hiệu ứng nghiệp vụ.
+If a consumer inspects only the ID and replies "already processed", it can mask producer bugs or data tampering. An inbox can also store `payload_hash` (computed from a **versioned canonical representation**) and compare hashes/key fields on duplicates. If they differ, **quarantine/alert** rather than overwriting business state.
 
-Hash không phải khóa dedupe thay thế business ID: hai event hợp lệ có nội dung giống hệt vẫn có thể là hai lần thực thi nghiệp vụ khác nhau.
+A hash does not replace a business ID as a dedup key: two distinct legitimate events with identical payloads still represent two valid business executions.
 
-## 5. Mẫu thiết kế: transactional inbox
+## 5. Design pattern: transactional inbox
 
-**Transactional inbox** dùng một bảng có unique constraint để ghi nhận message đã xử lý **trong cùng transaction với thay đổi nghiệp vụ tại cùng database**.
+A **Transactional inbox** uses a unique-constrained table to record processed messages **in the same transaction as business mutations in the same database**.
 
 ~~~mermaid
 flowchart TD
     B["Broker delivers event E"] --> W["Consumer worker"]
     W --> T["Begin DB transaction"]
     T --> I{"INSERT inbox key<br/>unique constraint"}
-    I -- "Lần đầu" --> D["Áp dụng thay đổi nghiệp vụ"]
-    D --> C["COMMIT cả inbox và business data"]
-    I -- "Đã có" --> K["Đối chiếu identity/payload<br/>không áp dụng lại"]
-    K --> A["Return thành công duplicate"]
-    C --> A2["Return thành công first delivery"]
-    A --> ACK["ACK broker sau DB commit"]
+    I -- "First time" --> D["Apply business changes"]
+    D --> C["COMMIT both inbox and business data"]
+    I -- "Already exists" --> K["Verify identity/payload<br/>do not re-apply"]
+    K --> A["Return duplicate success"]
+    C --> A2["Return first-delivery success"]
+    A --> ACK["ACK broker after DB commit"]
     A2 --> ACK
 ~~~
 
-Phần “đã có” chỉ được coi là duplicate an toàn **nếu bản inbox tương ứng biểu diễn một lần xử lý đã commit thành công**. Với mẫu inbox và nghiệp vụ nằm **chung một transaction**, row của một lần xử lý thất bại trước commit sẽ rollback, nên không bị hiểu nhầm là đã xử lý. Nếu dùng bảng `PROCESSING` với commit sớm hoặc distributed workflow, cần state machine/lease/recovery bổ sung, không thể đơn giản bỏ qua mọi row đang tồn tại.
+An "already exists" row counts as a safe duplicate **only if that inbox entry represents a successfully committed execution**. When the inbox and business logic share **one transaction**, any execution failing before commit rolls back its inbox row, avoiding false-positive skipping. If using an early-committed `PROCESSING` table or distributed workflow, add a state machine, leases, and recovery—never blindly skip every existing row.
 
-### 5.1. Schema ví dụ PostgreSQL
+### 5.1. PostgreSQL example schema
 
 ~~~sql
 CREATE TABLE consumed_message (
@@ -189,14 +189,14 @@ CREATE TABLE order_ledger (
 );
 ~~~
 
-Hai unique constraints bảo vệ **hai mục tiêu khác nhau**:
+Two unique constraints protect **two distinct goals**:
 
-1. `consumed_message` ngăn cùng **event** được consumer áp dụng lại.
-2. `order_ledger` ngăn cùng **business operation** được thực hiện nhiều lần, kể cả nếu producer vô tình phát hai event ID khác nhau cho một operation.
+1. `consumed_message` prevents the same **event** from being re-applied by a consumer.
+2. `order_ledger` prevents the same **business operation** from executing multiple times, even if a producer accidentally emits two event IDs for one operation.
 
-Schema không có cột `status` vì ở mẫu này inbox row và business write được commit **cùng một transaction**, row đã commit có nghĩa transaction xử lý tương ứng đã commit. Nếu quy trình có nhiều giai đoạn bất đồng bộ, cần thêm trạng thái hoặc outbox và không được suy luận như trên.
+The schema omits a `status` column because here the inbox row and business write commit **in the same transaction**, meaning a committed row proves the corresponding transaction committed. Multi-stage asynchronous workflows require explicit status tracking or an outbox instead of this shortcut.
 
-### 5.2. Ví dụ consumer Spring JDBC + @Transactional
+### 5.2. Spring JDBC + @Transactional consumer example
 
 ~~~java
 import java.math.BigDecimal;
@@ -228,7 +228,7 @@ public class OrderPostedConsumer {
     public void consume(OrderPosted event) {
         final String consumer = "order-ledger-v1";
 
-        // PostgreSQL: unique constraint quyết định atomic ai được claim.
+        // PostgreSQL: unique constraint atomically decides who claims the message.
         int inserted = jdbc.update(
                 """
                 INSERT INTO consumed_message
@@ -258,12 +258,12 @@ public class OrderPostedConsumer {
 
             if (!Objects.equals(priorHash, event.payloadHash())) {
                 throw new IllegalStateException(
-                        "Trùng event ID nhưng payload không khớp");
+                        "Duplicate event ID with mismatched payload");
             }
-            return; // Duplicate đã commit: không ghi ledger lần nữa.
+            return; // Committed duplicate: do not write to ledger again.
         }
 
-        // Cùng DB transaction: lỗi tại đây rollback cả inbox insert.
+        // Same DB transaction: failure here rolls back the inbox insert too.
         jdbc.update(
                 """
                 INSERT INTO order_ledger
@@ -278,19 +278,19 @@ public class OrderPostedConsumer {
 }
 ~~~
 
-Mẫu trên dùng **Java 17 text blocks** và PostgreSQL `ON CONFLICT`. Khi đưa vào dự án Java, hãy đặt các kiểu `public` như `OrderPosted` và `OrderPostedConsumer` vào **những file Java riêng**. Nó minh họa consumer được gọi qua **Spring proxy** để `@Transactional` có hiệu lực; `businessTransactionManager` phải quản lý **đúng DataSource** của cả hai bảng. Nếu adapter broker gọi method từ bên trong cùng class bằng self-invocation, cần kiểm tra việc proxy transaction có thực sự được áp dụng.
+This snippet uses **Java 17 text blocks** and PostgreSQL `ON CONFLICT`. In a real Java project, place `public` types such as `OrderPosted` and `OrderPostedConsumer` in **separate `.java` files**. It assumes the consumer is invoked through a **Spring proxy** so `@Transactional` takes effect, and `businessTransactionManager` manages the **same DataSource** holding both tables. If a broker adapter invokes the method via self-invocation inside the same class, verify that transaction proxying actually applies.
 
-**Giới hạn chủ đích của ví dụ:**
+**Intentional limitations of this example:**
 
-- `payloadHash` được tạo/kiểm tra ở tầng nhận theo quy tắc canonical hóa của ứng dụng; ví dụ giả định field đã hợp lệ.
-- Không có external API call trong transaction. Nếu cần gọi API ngoài, dùng outbox hoặc idempotency key ở API đích.
-- Nếu event ID đụng độ với hash khác, method ném lỗi; quy trình vận hành cần định nghĩa dead-letter/quarantine để tránh retry vô hạn.
-- Nếu ledger đã có cùng `operationId` do **một event ID khác**, unique constraint làm transaction thất bại (inbox insert cũng rollback). Ứng dụng cần phân loại trường hợp này là duplicate business operation hay xung đột payload và reconcile trước khi ACK.
-- Trong ví dụ này, `JdbcTemplate` phải trỏ tới cùng transactional database. Việc tồn tại `@Transactional` không bảo đảm atomic nếu hai bảng nằm ở hai datasource độc lập.
+- `payloadHash` is computed/validated at ingestion per the application's canonicalization rules; the example assumes valid fields.
+- There are no external API calls inside the transaction. If external APIs are required, use an outbox or target-side idempotency keys.
+- When an event ID collides with a different hash, the method throws; operations should configure dead-letter/quarantine routing to avoid infinite retries.
+- If the ledger already holds the same `operationId` from a **different event ID**, its unique constraint fails the transaction (rolling back the inbox insert too). Classify whether that represents a duplicate business operation or a payload conflict and reconcile before ACKing.
+- In this example, `JdbcTemplate` must target the same transactional database. Annotating `@Transactional` does not guarantee atomicity across two separate datasources.
 
-### Vì sao không làm SELECT trước rồi INSERT?
+### Why not SELECT first, then INSERT?
 
-Mã sau có race:
+The following code has a race condition:
 
 ~~~java
 if (!alreadyProcessed(eventId)) {
@@ -299,47 +299,47 @@ if (!alreadyProcessed(eventId)) {
 }
 ~~~
 
-Hai worker có thể cùng thấy “chưa xử lý” trước khi một worker ghi row. **Unique constraint/atomic insert** mới là hàng rào có thể chịu concurrency xuyên thread và JVM. Nếu cần trạng thái `IN_PROGRESS` dài hạn, phải có claim/lock/lease và cơ chế phục hồi owner chết, thay vì chỉ dựa vào SELECT.
+Two workers can both observe "not yet processed" before either inserts a row. Only a **unique constraint / atomic insert** survives concurrency across threads and JVMs. Long-lived `IN_PROGRESS` states require claims/locks/leases and dead-owner recovery rather than plain `SELECT`s.
 
-### ACK phải xảy ra sau khi transaction hoàn tất
+### ACK must happen after transaction completion
 
-Adapter broker cần xác nhận message **sau khi method giao dịch đã return thành công và commit thực sự hoàn tất**. Nếu adapter ACK trước commit, consumer crash có thể làm mất công việc dù broker nghĩ message đã xong.
+The broker adapter must acknowledge the message **after the transactional method returns cleanly and the commit has actually completed**. If the adapter ACKs before commit, a consumer crash can lose work while the broker considers the message done.
 
-Với các listener container có auto-ack, manual-ack, batch ACK hoặc transaction integration khác nhau, phải xem chính xác semantics của thư viện/adapter thực tế. Không đặt lời gọi `acknowledge()` ngay giữa body `@Transactional` rồi mặc định đã an toàn: transaction có thể **chưa commit** khi code còn ở trong method.
+Because listener containers vary across auto-ack, manual-ack, batch ACK, and transaction synchronization, inspect your exact library/adapter semantics. Never call `acknowledge()` inside the body of a `@Transactional` method assuming it is safe: the transaction has **not committed yet** while code is still running inside the method.
 
-## 6. Crash window: bảng quyết định
+## 6. Crash windows: decision table
 
-| Điểm crash | Inbox/business DB | Broker | Hành vi an toàn khi giao lại |
+| Crash point | Inbox/business DB | Broker | Safe behavior on redelivery |
 | --- | --- | --- | --- |
-| Trước khi bắt đầu transaction | Chưa thay đổi | Chưa ACK | Xử lý lần đầu |
-| Sau INSERT inbox nhưng **trước commit** | Transaction rollback khi connection/worker chết | Chưa ACK | Xử lý lại bình thường |
-| Sau business SQL nhưng **trước commit** | Cả inbox và business rollback nếu chung transaction | Chưa ACK | Xử lý lại bình thường |
-| **Sau COMMIT, trước ACK** | Inbox và business đều đã commit | Broker có thể giao lại | Inbox nhận diện duplicate và bỏ qua side effect |
-| Sau ACK | Inbox và business đã commit | Broker coi đã hoàn tất | Không cần giao lại |
+| Before transaction starts | Unchanged | Un-ACKed | Process for the first time |
+| After inbox INSERT, **before commit** | Transaction rolls back on connection/worker death | Un-ACKed | Reprocess normally |
+| After business SQL, **before commit** | Both inbox and business roll back if sharing transaction | Un-ACKed | Reprocess normally |
+| **After COMMIT, before ACK** | Both inbox and business committed | Broker may redeliver | Inbox detects duplicate and skips side effect |
+| After ACK | Inbox and business committed | Broker marks complete | No redelivery needed |
 
-Bảng giả định **một transaction database atomic**, ACK thực hiện đúng sau commit và broker có chế độ giao lại khi chưa ACK. Những thao tác gửi HTTP, email hoặc message bên ngoài **không nằm trong bảng bảo đảm này**.
+This table assumes **one atomic database transaction**, ACK strictly after commit, and broker redelivery for un-ACKed messages. External HTTP, email, or messaging calls sit **outside this table's guarantees**.
 
-### Nếu đánh dấu inbox trước, rồi commit tách rời business write?
+### What if you mark the inbox first and commit the business write separately?
 
 ~~~text
 Commit inbox E-1001 = processed
      ↓
-Worker crash trước khi ghi ledger
+Worker crashes before writing ledger
      ↓
-Broker redeliver E-1001
+Broker redelivers E-1001
      ↓
-Consumer thấy inbox đã có → bỏ qua
+Consumer sees inbox entry -> skips
      ↓
-Ledger thiếu E-1001 vĩnh viễn
+Ledger permanently misses E-1001
 ~~~
 
-Đây là lỗi **false positive dedupe**. Vì vậy, nếu không thể giữ inbox và business effect trong cùng transaction, phải dùng trạng thái/phối hợp khác: outbox, durable task state, idempotency key ở service nhận hoặc reconciliation.
+This is a **false-positive deduplication** bug. Whenever inbox and business effects cannot share one transaction, use another coordination mechanism: an outbox, durable task state, target-side idempotency keys, or reconciliation.
 
-## 7. Transactional outbox: khi còn phải phát message tiếp
+## 7. Transactional outbox: when you must publish downstream messages
 
-Một worker có thể nhận `OrderPosted`, ghi database và phải phát tiếp `OrderEnriched`. Nếu ghi database thành công rồi publish event thất bại, downstream thiếu event. Nếu publish trước khi commit DB, downstream có thể nhận event cho dữ liệu sau đó rollback.
+A worker may consume `OrderPosted`, update the database, and need to publish `OrderEnriched`. Publishing after DB commit risks losing the event if the worker crashes right before publishing. Publishing before DB commit risks emitting events for data that later rolls back.
 
-**Transactional outbox** ghi **ý định phát sự kiện** thành một row trong **cùng transaction** với thay đổi dữ liệu nghiệp vụ/inbox:
+A **Transactional outbox** records the **intent to publish** as a row in the **same transaction** as business data and inbox updates:
 
 ~~~mermaid
 flowchart LR
@@ -349,68 +349,68 @@ flowchart LR
     C --> O[("Outbox event")]
     O --> P["Dispatcher / CDC"]
     P --> B["Message broker output"]
-    B --> W["Downstream consumer<br/>inbox/dedupe riêng"]
+    B --> W["Downstream consumer<br/>separate inbox/dedup"]
 ~~~
 
-Outbox dispatcher có thể gửi **một event nhiều lần** nếu publish thành công nhưng chưa đánh dấu outbox row là đã gửi. Vì vậy downstream vẫn cần dedupe. **Outbox giải quyết tính bền vững của ý định gửi**, không tự bảo đảm delivery exactly-once tới mọi đích.
+An outbox dispatcher may publish **the same event multiple times** if publishing succeeds right before marking the outbox row sent. Downstream consumers therefore still need deduplication. **The outbox ensures durability of publish intent**, not end-to-end exactly-once delivery to every destination.
 
-### Khóa outbox có vai trò gì?
+### What role does the outbox key play?
 
-`outbox_event_id` nên là ID ổn định cho một **sự kiện nghiệp vụ**; dispatcher dùng lại ID đó khi retry. Consumer downstream sử dụng nó làm input business event ID. Không tự sinh ID mới mỗi khi publisher retry cùng row outbox.
+`outbox_event_id` should be a stable ID for a **business event**; the dispatcher reuses that exact ID across retries. Downstream consumers use it as their input business event ID. Never generate a fresh ID whenever the publisher retries the same outbox row.
 
-Một workflow hoàn chỉnh thường có:
+A complete workflow typically follows:
 
-1. Consumer nhận input, kiểm tra inbox và áp dụng business effect cùng transaction.
-2. Transaction ghi outbox row với stable event ID.
-3. Dispatcher đọc outbox chưa giao, publish, rồi đánh dấu `SENT` hoặc tiến độ dispatch theo cơ chế phù hợp.
-4. Consumer phía sau dedupe theo stable event ID của outbox.
-5. Hệ thống đối soát row outbox tồn lâu hoặc chưa được ACK.
+1. Consumer receives input, checks inbox, and applies business effect in one transaction.
+2. Same transaction writes an outbox row with a stable event ID.
+3. Dispatcher reads unpublished outbox rows, publishes them, and marks `SENT` or updates dispatch progress accordingly.
+4. Downstream consumers deduplicate by the outbox's stable event ID.
+5. Monitoring/reconciliation tracks stale or unacknowledged outbox rows.
 
-## 8. Áp dụng trong Spring Batch remote chunking
+## 8. Applying this to Spring Batch remote chunking
 
-Trong **remote chunking**, manager thường **đọc item và tạo chunk requests**, gửi chunk qua middleware; worker xử lý/ghi rồi gửi **reply** về manager.
+In **remote chunking**, the manager typically **reads items and builds chunk requests**, sending chunks over middleware; workers process/write and send **replies** back to the manager.
 
 ~~~text
 Manager:
-  read items -> tạo chunk request -> publish request
+  read items -> build chunk request -> publish request
 
 Worker:
   consume request -> process/write -> reply
 
 Manager:
-  consume reply -> cập nhật tiến độ/điều phối
+  consume reply -> update progress/orchestration
 ~~~
 
-### Các điểm có thể lặp
+### Potential duplication points
 
-| Đối tượng | Tại sao lặp? | Dedupe/correlation cần gì? |
+| Artifact | Why does it repeat? | What dedup/correlation is needed? |
 | --- | --- | --- |
-| **Chunk request** | Broker redelivery, manager gửi lại sau timeout | Stable chunk/work-unit ID và nhận diện attempt |
-| **Business item trong chunk** | Chunk bị replay, rollback hoặc restart | Business idempotency key theo item/operation |
-| **Chunk reply** | Worker reply lại, broker giao lại hoặc reply đến trễ | Correlation tới request và attempt; manager xử lý reply idempotent |
+| **Chunk request** | Broker redelivery, manager resends after timeout | Stable chunk/work-unit ID and attempt tracking |
+| **Business items inside chunk** | Chunk replayed, rolled back, or restarted | Item/operation-level business idempotency key |
+| **Chunk reply** | Worker replies again, broker redelivers, or late reply | Correlation to request and attempt; manager handles replies idempotently |
 
-Đừng khẳng định một `ChunkRequest` có đúng một unique key với format giống nhau ở mọi phiên bản Spring Batch Integration. Thiết kế dedupe dựa trên **metadata correlation thực tế của framework**, phiên bản đang dùng và business identity ổn định; khi cần hãy bổ sung envelope/event ID do ứng dụng kiểm soát.
+Do not assume every version of Spring Batch Integration formats `ChunkRequest` keys identically. Base deduplication on **the framework's actual correlation metadata**, your exact version, and stable business identities; add an application-controlled envelope/event ID when needed.
 
-### Vì sao chỉ dedupe chunk ID có thể chưa đủ?
+### Why deduplicating chunk IDs alone can fall short
 
-Giả sử chunk #7 chứa 200 item. Lần chạy đầu ghi 120 item thành công ở một hệ thống không transactional, rồi worker crash; chunk được gửi lại. Nếu chỉ dedupe chunk sau khi hoàn tất, những item đã ghi sẽ được gửi lần nữa.
+Suppose chunk #7 contains 200 items. The first attempt writes 120 items to a non-transactional target and crashes; the chunk gets resent. If you only deduplicate a chunk after full completion, those 120 already-written items get sent again.
 
-**Cần idempotency cấp item/business operation tại đích**, đặc biệt với API, file hoặc database ngoài transaction quản lý inbox. Dedupe chunk giúp giảm thực thi thừa, nhưng không thay thế chống trùng nghiệp vụ khi chunk có partial side effects.
+**Item/operation-level idempotency at the target is required**, especially for APIs, files, or databases outside the inbox transaction. Chunk-level dedup reduces redundant work, yet cannot substitute for business-level deduplication when chunks leave partial side effects.
 
-### Phân biệt request/reply và trạng thái commit
+### Separating request/reply from commit state
 
-Manager có thể nhận một **reply thành công** từ worker nhưng chưa cập nhật được `JobRepository`, hoặc worker đã commit nhưng reply chưa tới. Vì thế:
+The manager may receive a **success reply** from a worker yet fail before updating `JobRepository`, or a worker may commit while its reply never arrives. Therefore:
 
-- Không lấy một reply đến hai lần làm tín hiệu “xử lý business hai lần”.
-- Không cập nhật trạng thái manager theo reply cũ của attempt đã hết hiệu lực.
-- Đối chiếu `StepExecution`/chunk state, request identity và business ledger để xử lý các trường hợp không rõ.
-- Kiểm tra thời gian lưu dữ liệu dedupe đủ dài cho khoảng thời gian retry/restart hợp lệ.
+- Never treat receiving a reply twice as "process business logic twice".
+- Never update manager state from a stale reply belonging to an expired attempt.
+- Reconcile `StepExecution`/chunk state, request identity, and business ledgers for ambiguous cases.
+- Ensure dedup retention covers the full valid retry/restart window.
 
-## 9. Áp dụng trong Spring Batch remote partitioning
+## 9. Applying this to Spring Batch remote partitioning
 
-Trong **remote partitioning**, manager giao một **worker step execution** cùng `ExecutionContext` mô tả phạm vi xử lý, thường qua message; worker thực thi step ở JVM khác.
+In **remote partitioning**, the manager dispatches a **worker step execution** along with an `ExecutionContext` describing its processing range, usually via messaging; workers run the step in separate JVMs.
 
-Ví dụ:
+Example:
 
 ~~~text
 JobInstance: import-orders-2026-11-26
@@ -420,102 +420,102 @@ Input range: [300001, 400001)
 Worker StepExecution attempt: ID=712
 ~~~
 
-### Hai mức identity khác nhau
+### Two distinct identity levels
 
-**Work-unit identity** nhận diện công việc logic, chẳng hạn:
+**Work-unit identity** identifies the logical work slice, such as:
 
 ~~~text
 (jobInstanceIdentity, managerStepName, partitionKey, inputSnapshotVersion)
 ~~~
 
-Nó hữu ích để biết “partition range-0003 trong kế hoạch này” là một phần việc. Nhưng **worker `StepExecutionId`** nhận diện **một lần thực thi** của phần việc đó; khi restart có thể có ID khác.
+This identifies "partition range-0003 in this run plan" as a logical piece of work. Meanwhile, **worker `StepExecutionId`** identifies **one execution attempt** of that piece; on restart it may get a different ID.
 
-Không dùng duy nhất work-unit identity để vô điều kiện chặn **mọi lượt thực thi lại**: nếu attempt trước bị lỗi chưa hoàn thành, cần cho worker hợp lệ tiếp tục/restart. Ngược lại, không dùng duy nhất `StepExecutionId` để bảo vệ business effects xuyên restart vì attempt mới có ID mới.
+Never use work-unit identity alone to unconditionally block **all re-executions**: if a prior attempt failed mid-way, a valid worker must be allowed to resume/restart. Conversely, never rely solely on `StepExecutionId` to guard business effects across restarts because a new attempt gets a new ID.
 
-| Mục tiêu | Khóa và trạng thái phù hợp |
+| Goal | Suitable key and state |
 | --- | --- |
-| Không chạy **hai worker đồng thời cho cùng execution** | Claim/lease/lock theo `StepExecutionId` hoặc worker task ID, kiểm tra trạng thái |
-| Không chạy lại partition đã `COMPLETED` | `JobRepository`, `StepExecutionSplitter` và chính sách restart |
-| Cho phép restart partition `FAILED` | Attempt/state mới gắn với **cùng partition logic** |
-| Không ghi hai lần một order trong partition | Unique business operation key tại database/service đích |
-| Không dùng reply cũ để hoàn tất attempt mới | Correlation request/reply gồm execution/attempt identity |
+| Prevent **two workers running the same execution concurrently** | Claim/lease/lock keyed by `StepExecutionId` or worker task ID, with state checks |
+| Avoid re-running a `COMPLETED` partition | `JobRepository`, `StepExecutionSplitter`, and restart policies |
+| Allow restarting a `FAILED` partition | New attempt/state linked to the **same logical partition** |
+| Prevent writing an order twice within a partition | Unique business operation key at target DB/service |
+| Prevent stale replies from completing a new attempt | Request/reply correlation including execution/attempt identity |
 
-### Worker cũ chưa dừng nhưng manager đã gửi lại
+### Old worker still running while manager re-dispatches
 
-Đặc biệt trong remote partitioning, một worker có thể bị coi là timeout trong khi thực tế vẫn đang chạy. Một worker khác nhận cùng partition có thể đọc/ghi trùng.
+Especially in remote partitioning, a worker may appear timed out while still actively running. A second worker assigned the same partition can read/write overlapping data.
 
-Cơ chế phòng vệ có thể gồm:
+Defenses can include:
 
-- Coordinator kiểm tra trạng thái execution và ngăn **hai owners cùng active** khi có thể.
-- Lease/claim có thời hạn và fencing token nếu tài nguyên đích hỗ trợ kiểm tra thế hệ owner.
-- Business idempotency key/unique constraint cho từng bản ghi.
-- Kiểm tra worker thực sự đã dừng trước khi restart; không chỉ dựa vào timeout.
-- Hòa giải trạng thái từ `JobRepository`, broker và business store.
+- Coordinator checks execution state and prevents **two active owners** whenever possible.
+- Timed leases/claims and fencing tokens if target resources validate owner generation.
+- Per-record business idempotency keys / unique constraints.
+- Verifying the prior worker has actually stopped before restarting rather than relying blindly on timeouts.
+- Reconciling state across `JobRepository`, broker, and business store.
 
-**Một lock trong bộ nhớ manager không đủ** khi có nhiều JVM, failover hoặc worker đang giữ kết nối cũ. Dedupe message cũng không tự ngăn worker đã nhận request từ trước tiếp tục ghi dữ liệu sau khi mất lease; khi rủi ro nghiêm trọng cần fencing hoặc kiểm soát ở nơi thực hiện side effect.
+**An in-memory lock on the manager is insufficient** across multiple JVMs, failovers, or workers holding stale connections. Message deduplication also cannot stop a worker that already received a request from continuing writes after losing its lease; when risks are severe, enforce fencing or target-side guards.
 
-## 10. Dedupe trong một JVM và giữa nhiều JVM
+## 10. Single-JVM vs. multi-JVM deduplication
 
-Một cache trong RAM có thể giảm số lần tính toán lặp trong **cùng một tiến trình**, nhưng không phải nguồn chân lý cho dedupe có tính bền vững.
+An in-memory RAM cache can cut redundant computation inside **a single process**, yet is never an authoritative durable deduplication source.
 
-| Cơ chế | Hữu ích | Không đủ khi |
+| Mechanism | Useful for | Insufficient when |
 | --- | --- | --- |
-| `ConcurrentHashMap` trong worker | Tránh xử lý trùng ngắn hạn trong JVM | Pod restart, JVM khác, consumer khác |
-| Redis `SETNX` hoặc key TTL | Giảm duplicate, phối hợp tạm thời giữa node | Key hết hạn, side effect khác hệ thống không cùng transaction |
-| DB unique constraint + transaction | Dedupe bền vững xuyên worker/JVM | Side effect nằm ngoài transaction DB |
-| Broker-side dedupe | Giảm duplicate publish/delivery theo phạm vi broker hỗ trợ | Producer có event ID mới hoặc nghiệp vụ ghi DB/API riêng |
-| Idempotency key được service nhận xác nhận | Bảo vệ thao tác ở downstream | Service không lưu key đủ lâu hoặc trả kết quả không nhất quán |
+| `ConcurrentHashMap` in worker | Short-term intra-JVM duplicate suppression | Pod restarts, other JVMs, other consumers |
+| Redis `SETNX` or TTL keys | Cutting duplicates, ephemeral cross-node coordination | Keys expire, side effects target non-transactional systems |
+| DB unique constraint + transaction | Durable dedup across workers/JVMs | Side effects lie outside the DB transaction |
+| Broker-side deduplication | Cutting duplicate publishes/deliveries within broker limits | Producer mints new event IDs or writes external DBs/APIs |
+| Target-service idempotency key | Protecting downstream mutations | Service drops keys too early or returns inconsistent responses |
 
-### Lưu ý với Redis và trạng thái PROCESSING
+### Caution with Redis and PROCESSING state
 
-Ví dụ worker dùng `SETNX(eventId)` rồi gọi một API. Nếu worker crash sau khi set key nhưng trước khi gọi API, các worker sau có thể thấy key tồn tại và **bỏ qua event chưa xử lý**. Ngược lại, nếu TTL hết sau khi API đã xử lý, event có thể bị thực hiện lại.
+Suppose a worker calls `SETNX(eventId)` and then calls an API. If the worker crashes after setting the key but before calling the API, subsequent workers see the key exists and **skip an unprocessed event**. Conversely, if the TTL expires after the API succeeded, the event can run twice.
 
-Muốn dùng cache/lease có ý nghĩa, phải có:
+To use cache/leases meaningfully, you need:
 
-1. Trạng thái `PROCESSING` / `COMPLETED` được định nghĩa rõ;
-2. Claim atomic và cơ chế phục hồi owner chết;
-3. Retention dài hơn cửa sổ redelivery/replay;
-4. Hàng rào idempotency ở chính hệ thống đích hoặc reconciliation khi không thể giao dịch atomic.
+1. Explicit `PROCESSING` / `COMPLETED` state definitions;
+2. Atomic claims with dead-owner recovery;
+3. Retention exceeding the redelivery/replay window;
+4. Target-side idempotency or reconciliation whenever atomic transactions are impossible.
 
-Redis không tự tạo một transaction atomic với một database/HTTP API khác.
+Redis cannot form an atomic transaction with a separate database or HTTP API.
 
-## 11. Retention, TTL và message đến sai thứ tự
+## 11. Retention, TTL, and out-of-order messages
 
-### Giữ dedupe record trong bao lâu?
+### How long should dedup records be kept?
 
-Phải tính theo **cửa sổ lớn nhất mà một event có thể được giao lại**, không chỉ theo thời gian xử lý một chunk:
+Size retention to the **longest window in which an event can be redelivered**, not just one chunk's runtime:
 
 ~~~text
-Retention dedupe
-  >= thời gian redelivery hợp lệ
-     + thời gian giữ dead-letter/quarantine có thể replay
-     + cửa sổ restart/khôi phục job
-     + biên an toàn theo chính sách vận hành
+Dedup retention
+  >= valid redelivery window
+     + dead-letter/quarantine replay retention
+     + job restart/recovery window
+     + operational safety margin
 ~~~
 
-Đây là **hướng thiết kế**, không phải một công thức thời gian chính xác áp dụng cho mọi broker. Nếu nghiệp vụ yêu cầu “một operation không bao giờ được thực hiện hai lần”, thường cần **business ledger/unique key lâu dài**, thay vì xóa inbox sau vài giờ.
+This is a **design guideline**, not an exact universal formula for every broker. When business rules require "an operation must never execute twice", maintain a **long-lived business ledger / unique key** rather than purging inbox rows after a few hours.
 
-Trước khi xóa dedupe rows, phải có chính sách archival, luật replay, cửa sổ xác nhận và test một event cũ được phát lại sau cleanup.
+Before purging dedup rows, establish archival policies, replay rules, verification windows, and tests replaying old events post-cleanup.
 
-### Duplicate khác out-of-order
+### Duplicates vs. out-of-order events
 
-Hai message:
+Two messages:
 
 ~~~text
 E-1: Order status = PAID, version = 4
 E-2: Order status = CANCELLED, version = 5
 ~~~
 
-Nếu `E-2` đến trước `E-1`, cả hai đều là **event khác nhau** nên inbox dedupe theo event ID **không chặn được việc áp dụng trạng thái cũ sau trạng thái mới**.
+If `E-2` arrives before `E-1`, they are **two distinct events**, so event-ID inbox deduplication **cannot stop an older state from overwriting a newer state**.
 
-Để xử lý out-of-order:
+To handle out-of-order messages:
 
-- Mang `aggregateId` và `aggregateVersion`/sequence do nguồn cấp.
-- Áp dụng optimistic version check hoặc state transition được phép.
-- Định nghĩa rõ event cũ bị bỏ qua, trì hoãn hay đưa vào reconciliation.
-- Đừng đoán sequence từ thời điểm consumer nhận message.
+- Include source-assigned `aggregateId` and `aggregateVersion`/sequence.
+- Enforce optimistic version checks or allowed state-machine transitions.
+- Explicitly define whether stale events are ignored, deferred, or sent to reconciliation.
+- Never infer ordering from consumer arrival timestamps.
 
-Ví dụ DB:
+Database example:
 
 ~~~sql
 UPDATE orders
@@ -525,43 +525,43 @@ WHERE order_id = :orderId
   AND version = :expectedPreviousVersion;
 ~~~
 
-Nếu câu lệnh cập nhật 0 hàng, đó có thể là duplicate, out-of-order hoặc version conflict; consumer phải đọc trạng thái và phân loại đúng. Không tự ACK vô điều kiện chỉ vì update count bằng 0.
+If 0 rows update, it could be a duplicate, out-of-order delivery, or version conflict; the consumer must inspect current state and classify properly. Never unconditionally ACK just because update count is 0.
 
-## 12. Khi dedupe làm sai nghiệp vụ
+## 12. When deduplication breaks business logic
 
-### False positive: hai giao dịch hợp lệ bị coi là một
+### False positive: two valid transactions treated as one
 
-Nếu một hệ thống chỉ dùng `(customerId, amount)` làm dedupe key, hai đơn hàng cùng khách với cùng giá là **hai nghiệp vụ khác nhau** nhưng có thể bị bỏ qua mất một.
+If a system keys dedup solely by `(customerId, amount)`, two legitimate orders from the same customer for the same amount represent **two separate business transactions**, yet one gets dropped.
 
-### False negative: một nghiệp vụ có hai transport IDs
+### False negative: one operation gets two transport IDs
 
-Producer timeout và phát lại cùng yêu cầu thanh toán nhưng tạo `UUID` mới cho mỗi message. Dedupe bằng transport ID xem đó là hai event khác nhau. Cần **business operation ID** bền vững do producer tạo **trước lần thử publish đầu tiên**, giữ nguyên qua mọi retry.
+A producer times out and retries the same payment request while generating a new `UUID` per message. Deduplicating by transport ID treats them as two distinct events. Mint a stable **business operation ID** on the producer **before the first publish attempt** and reuse it across all retries.
 
-### Dedupe sai namespace
+### Wrong dedup namespace
 
-Tenant A và tenant B đều có `orderId=1001`. Nếu bảng inbox chỉ dùng `orderId` và bỏ qua tenant/source, một tenant có thể khiến event hợp lệ của tenant khác bị chặn. Đây còn là vấn đề cách ly dữ liệu, không chỉ sai số thống kê.
+Tenant A and Tenant B both have `orderId=1001`. If the inbox keys only on `orderId` without tenant/source, one tenant can block legitimate events from another. This is also a data-isolation issue, not merely a metrics error.
 
-### Nuốt lỗi logic
+### Swallowing logic errors
 
-Consumer gặp cùng event ID nhưng payload amount khác, lại coi là duplicate bình thường. Đó có thể là lỗi upstream nghiêm trọng; cần incident/quarantine thay vì im lặng.
+A consumer sees the same event ID with a different payload amount and treats it as a normal duplicate. That can hide severe upstream corruption; alert/quarantine instead of staying silent.
 
-## 13. Kiểm thử message deduplication
+## 13. Testing message deduplication
 
-### 13.1. Unit test: identity và policy
+### 13.1. Unit tests: identity and policy
 
-Các test unit nên chứng minh:
+Unit tests should prove:
 
-- Cùng `businessEventId` và cùng payload canonical -> nhận diện duplicate hợp lệ.
-- Cùng event ID nhưng payload khác -> conflict, không áp dụng lại.
-- Cùng nội dung payload nhưng **khác event ID có ý nghĩa nghiệp vụ riêng** -> không tự động bỏ qua.
-- Cùng event ID cho hai consumer khác nhau -> hai consumer xử lý công việc riêng.
-- Cùng order ID nhưng khác tenant -> không collide.
+- Same `businessEventId` and canonical payload -> recognized as valid duplicate.
+- Same event ID with differing payload -> conflict, not re-applied.
+- Identical payload content with **distinct semantically meaningful event IDs** -> not wrongly suppressed.
+- Same event ID for two distinct consumers -> each consumer executes its own work.
+- Same order ID across different tenants -> no collision.
 
-Unit test chỉ kiểm tra logic; **không chứng minh unique constraint chịu được race**.
+Unit tests verify logic only; **they do not prove unique constraints survive concurrency races**.
 
-### 13.2. Integration test: cùng message hai lần
+### 13.2. Integration tests: delivering the same message twice
 
-Với PostgreSQL test database:
+Against a PostgreSQL test database:
 
 ~~~java
 @Test
@@ -576,7 +576,7 @@ void duplicateMessageKhongGhiLedgerHaiLan() {
             new BigDecimal("125.00"));
 
     consumer.consume(event);
-    consumer.consume(event); // Broker redelivery được mô phỏng.
+    consumer.consume(event); // Simulated broker redelivery.
 
     Integer ledgerRows = jdbc.queryForObject(
             "SELECT COUNT(*) FROM order_ledger "
@@ -588,134 +588,134 @@ void duplicateMessageKhongGhiLedgerHaiLan() {
 }
 ~~~
 
-Đây là **đoạn test tích hợp minh họa**; cần Spring context, `OrderPostedConsumer` dùng proxy `@Transactional`, bảng SQL và `JdbcTemplate` đúng datasource. Test còn phải kiểm tra nội dung amount, tenant và inbox row. Dùng riêng `COUNT(*)` chưa chứng minh mọi side effect được bảo vệ nếu consumer gửi API ngoài.
+This is an **illustrative integration snippet**; it requires a Spring context, proxied `@Transactional` `OrderPostedConsumer`, SQL tables, and a `JdbcTemplate` wired to the right datasource. Tests should also assert amount, tenant, and inbox row contents. Checking `COUNT(*)` alone does not prove external side effects are safe if the consumer calls external APIs.
 
-### 13.3. Test cạnh tranh: hai worker nhận cùng event
+### 13.3. Concurrency tests: two workers receiving the same event
 
-Hai `@Transactional` consumer ở hai thread hoặc hai JVM cố xử lý **cùng event** trong một thời điểm. Kỳ vọng chỉ một transaction nhận được claim mới; transaction kia phải chờ/quan sát unique constraint rồi nhận diện duplicate sau commit, hoặc thất bại có thể retry theo cơ chế DB.
+Two `@Transactional` consumers across two threads or JVMs attempt to process **the same event** simultaneously. Only one transaction should win the initial claim; the other should wait/hit the unique constraint and recognize the duplicate after commit, or fail retriably per DB semantics.
 
-**Đừng viết test chỉ chạy tuần tự** rồi kết luận dedupe an toàn đa worker. Cần:
+**Never run purely sequential tests** and declare multi-worker dedup safe. You need:
 
-1. Test database cùng loại với production nếu có thể, ví dụ PostgreSQL Testcontainers.
-2. Hai connection/transaction thật, có latch để ép hai worker khởi động gần đồng thời.
-3. Unique constraint trên inbox và business ledger hoạt động.
-4. Chỉ một business effect được commit; không có hai ledger rows.
-5. Nếu một worker rollback, worker còn lại vẫn có thể xử lý hợp lệ.
+1. A test database matching production engines where feasible, such as PostgreSQL Testcontainers.
+2. Two real connections/transactions synchronized with a latch to start nearly simultaneously.
+3. Active unique constraints on both the inbox and business ledger.
+4. Only one committed business effect; never two ledger rows.
+5. Verification that if one worker rolls back, the remaining worker can still succeed.
 
-Lưu ý PostgreSQL `INSERT ... ON CONFLICT DO NOTHING` có thể phải **đợi transaction khác kết thúc** trước khi quyết định duplicate. Đây là hành vi đúng để tránh race, nhưng cần đo contention/lock waits khi tải tăng.
+Note that PostgreSQL `INSERT ... ON CONFLICT DO NOTHING` may **block waiting on the competing transaction** before resolving the duplicate. This behavior prevents races, yet contention and lock waits must be measured under load.
 
-### 13.4. Test crash windows
+### 13.4. Testing crash windows
 
-| Điểm lỗi cố ý | Kỳ vọng |
+| Intentional failure point | Expected behavior |
 | --- | --- |
-| Crash trước khi nhận message | Broker có thể giao lại; xử lý lần đầu |
-| Crash sau INSERT inbox, trước commit | Transaction rollback; redelivery xử lý được |
-| Crash sau business SQL, trước commit | Inbox/business cùng rollback; không có hiệu ứng nửa vời |
-| Crash sau commit, trước ACK | Redelivery bị nhận diện duplicate; không ghi lại |
-| Cùng event ID, payload khác | Đưa vào conflict/quarantine, không ACK như duplicate hợp lệ |
-| Cùng business operation, event ID khác | Unique operation key chặn double effect; có reconciliation |
-| Restart `JobInstance` | Không dựa vào `JobExecutionId` mới để bỏ qua business dedupe |
-| Broker reply đến chậm hoặc lặp | Manager không cập nhật attempt mới bằng reply cũ |
-| Dedupe TTL hết trước replay | Test phát hiện duplicate side effect; sửa retention/ledger |
-| Hai version đến sai thứ tự | Aggregate state không bị lùi version |
+| Crash before receiving message | Broker redelivers; processed for the first time |
+| Crash after inbox INSERT, before commit | Transaction rolls back; redelivery succeeds |
+| Crash after business SQL, before commit | Inbox and business roll back together; no partial effect |
+| Crash after commit, before ACK | Redelivery detected as duplicate; no second write |
+| Same event ID, different payload | Routed to conflict/quarantine, never ACKed as valid duplicate |
+| Same business operation, different event ID | Unique operation key blocks double effect; reconciled |
+| Restart `JobInstance` | Does not bypass business dedup using new `JobExecutionId` |
+| Delayed or duplicate broker reply | Manager does not update newer attempt using stale reply |
+| Dedup TTL expires before replay | Test catches duplicate side effect; fix retention/ledger |
+| Two versions arrive out of order | Aggregate state never regresses to an older version |
 
-### 13.5. Test Spring Batch remote chunking/partitioning
+### 13.5. Testing Spring Batch remote chunking/partitioning
 
-Với remote chunking:
+For remote chunking:
 
-- Giả lập request redelivery, chunk reply duplicate và reply đến sau khi manager timeout.
-- Kiểm tra không nhân đôi writer side effects theo **business key**.
-- Xác minh chunk progress và `JobRepository` sau restart.
+- Simulate request redelivery, duplicate chunk replies, and replies arriving after manager timeouts.
+- Verify writer side effects never duplicate by **business key**.
+- Verify chunk progress and `JobRepository` state after restart.
 
-Với remote partitioning:
+For remote partitioning:
 
-- Giả lập worker cũ chưa dừng trong khi manager gửi partition cho worker khác.
-- Kiểm tra claim/fencing nếu có, cùng idempotency tại đích.
-- Xác minh partition `COMPLETED` không được chạy lại trái chính sách, partition `FAILED` còn có đường restart hợp lệ.
+- Simulate an old worker still running while the manager dispatches the partition to another worker.
+- Verify claims/fencing (if used) along with target-side idempotency.
+- Verify `COMPLETED` partitions do not rerun improperly and `FAILED` partitions retain a clean restart path.
 
-**Quan trọng:** Kiểm thử phải đối soát đầu ra, không chỉ assert `BatchStatus.COMPLETED` hoặc số lượng ACK. Một worker có thể hoàn tất Batch nhưng tác dụng ngoài transaction bị nhân đôi.
+**Important:** Tests must reconcile outputs, not just assert `BatchStatus.COMPLETED` or ACK counts. A job can finish cleanly in Batch metadata while non-transactional side effects executed twice.
 
-## 14. Quan sát và đo bottleneck
+## 14. Observability and measuring bottlenecks
 
-### Các metric hữu ích
+### Useful metrics
 
-| Metric | Ý nghĩa |
+| Metric | Meaning |
 | --- | --- |
-| `messages_received_total` | Tổng deliveries được consumer nhận |
-| `messages_duplicate_total` | Số deliveries bị nhận diện duplicate |
-| `messages_identity_conflict_total` | Cùng event ID nhưng payload/source metadata không nhất quán |
-| `messages_processed_total` | Số events được áp dụng thành công tại consumer |
-| `consumer_transaction_rollback_total` | Số transaction bị rollback |
-| `inbox_insert_latency` / lock wait | Chi phí unique constraint, contention |
-| `outbox_pending` và tuổi bản ghi cũ nhất | Message chưa phát được |
-| `broker_redelivery_total` / lag / DLQ depth | Chất lượng transport và worker capacity |
-| `business_duplicate_prevented_total` | Business operation đã có từ event ID khác |
-| `reconciliation_mismatch_total` | Sự khác nhau giữa inbox, output và ledger |
+| `messages_received_total` | Total deliveries received by consumers |
+| `messages_duplicate_total` | Deliveries identified as duplicates |
+| `messages_identity_conflict_total` | Same event ID with inconsistent payload/source metadata |
+| `messages_processed_total` | Events successfully applied at consumer |
+| `consumer_transaction_rollback_total` | Rolled-back consumer transactions |
+| `inbox_insert_latency` / lock waits | Unique constraint overhead and contention |
+| `outbox_pending` and oldest record age | Unpublished backlog |
+| `broker_redelivery_total` / lag / DLQ depth | Transport stability and worker capacity |
+| `business_duplicate_prevented_total` | Duplicate business operations caught across distinct event IDs |
+| `reconciliation_mismatch_total` | Discrepancies across inbox, output, and ledger |
 
-Không gắn `businessEventId`, `orderId` hoặc `StepExecutionId` làm **label dài hạn** cho mọi metric, vì cardinality rất lớn. Dùng log/tracing có kiểm soát hoặc truy vấn inbox/ledger để điều tra từng event.
+Never attach `businessEventId`, `orderId`, or `StepExecutionId` as **long-lived metric labels**, due to extreme cardinality. Use access-controlled logs/traces or inbox/ledger queries to investigate individual events.
 
-### Throughput và dedupe overhead
+### Throughput and dedup overhead
 
-Với hàng triệu event, inbox row và unique index có thể trở thành điểm nghẽn. Cách tối ưu phải dựa trên **đo thực tế**:
+At millions of events, inbox rows and unique indexes can become bottlenecks. Optimize based on **real measurements**:
 
-- Chọn khóa/index đúng truy vấn dedupe, tránh thêm quá nhiều index không cần thiết.
-- Sử dụng connection pool tương ứng với worker concurrency và giới hạn database.
-- Kiểm tra lock contention khi cùng key được giao lại liên tục.
-- Có chính sách partition/archival dedupe records **phù hợp retention**, không xóa sớm chỉ để giảm dung lượng.
-- Batch insert có thể tăng throughput, nhưng xử lý một duplicate trong batch không được làm mất những event hợp lệ còn lại.
-- Thống kê tỷ lệ duplicate, transaction latency, throughput, CPU, I/O và khả năng restart trước khi tăng `gridSize` hoặc số consumer.
+- Align keys and indexes with dedup queries; avoid unnecessary extra indexes.
+- Size connection pools to match worker concurrency and database limits.
+- Watch lock contention when identical keys are redelivered repeatedly.
+- Maintain partition/archival policies for dedup records **aligned with retention**, never purging early just to save space.
+- Batch inserts can lift throughput, yet a duplicate inside a batch must never drop the remaining valid events.
+- Measure duplicate rates, transaction latency, throughput, CPU, I/O, and restartability before raising `gridSize` or consumer counts.
 
-Tăng `gridSize` khi database đã nghẽn unique index có thể làm job **chậm hơn**, không nhanh hơn. Dedupe là yêu cầu tính đúng; tối ưu hiệu năng không được bỏ unique constraint hoặc ACK sớm để “giảm latency”.
+Increasing `gridSize` when the database is already bottlenecked on a unique index can make the job **slower**, not faster. Deduplication is a correctness requirement; never optimize by dropping unique constraints or ACKing early to "cut latency".
 
-## 15. Runbook khi xuất hiện duplicate hoặc dữ liệu bị thiếu
+## 15. Runbook for duplicates or missing data
 
-1. **Xác định identity:** Source system, tenant, business event ID, operation ID, JobInstance, partition và attempt.
-2. **Phân biệt transport duplicate với business duplicate:** Có bao nhiêu deliveries/ACK, bao nhiêu inbox rows và bao nhiêu effects thật?
-3. **Đọc trạng thái transaction:** Có crash giữa commit và ACK, hoặc inbox được commit tách rời business write không?
-4. **Kiểm tra producer:** Có tạo lại message/event ID mỗi lần retry publish không? Outbox có stable event ID không?
-5. **Kiểm tra consumer:** Unique constraint có thực sự tồn tại? Method `@Transactional` có chạy qua proxy và đúng datasource không?
-6. **Kiểm tra worker concurrency:** Có hai worker cùng nhận partition, listener dùng shared mutable singleton, hoặc lease hết hạn khi worker cũ còn chạy không?
-7. **Kiểm tra retention:** Inbox/Redis dedupe key đã bị xóa trước khi job restart hoặc DLQ replay chưa?
-8. **Đối soát nghiệp vụ:** So sánh nguồn event, inbox, ledger, outbox và hệ thống bên ngoài theo operation ID.
-9. **Khắc phục an toàn:** Không tự xóa inbox để “chạy lại cho chắc”. Với hiệu ứng chưa rõ, xác minh đích rồi mới quyết định replay/compensate.
-10. **Cập nhật kiểm thử và guardrails:** Bổ sung ca crash window, two-workers-same-key, reply cũ, schema mismatch và circuit breaker nếu downstream quá tải.
+1. **Identify keys:** Source system, tenant, business event ID, operation ID, `JobInstance`, partition, and attempt.
+2. **Separate transport duplicates from business duplicates:** How many deliveries/ACKs occurred vs. inbox rows vs. actual effects?
+3. **Inspect transaction state:** Was there a crash between commit and ACK, or was the inbox committed separately from the business write?
+4. **Check producer:** Did it mint a new message/event ID on publish retries? Does its outbox keep stable event IDs?
+5. **Check consumer:** Does the unique constraint actually exist? Does `@Transactional` execute via proxy against the right datasource?
+6. **Check worker concurrency:** Did two workers claim the same partition, did listeners share mutable singletons, or did a lease expire while the old worker kept running?
+7. **Check retention:** Were inbox/Redis dedup keys purged before job restart or DLQ replay?
+8. **Reconcile domain state:** Compare source events, inbox, ledger, outbox, and external systems by operation ID.
+9. **Remediate safely:** Never delete inbox entries just to "rerun safely". For uncertain external effects, verify target state before deciding to replay or compensate.
+10. **Update tests and guardrails:** Add regression tests for crash windows, two-workers-same-key, stale replies, schema mismatches, and circuit breakers if downstream overloads.
 
-### Khi nào đưa vào quarantine?
+### When to quarantine?
 
-Đưa vào quarantine/manual review khi:
+Route to quarantine/manual review when:
 
-- Cùng event ID nhưng payload khác;
-- Không xác định được business operation key;
-- Message schema/version không hỗ trợ;
-- Ledger và inbox thể hiện kết quả mâu thuẫn;
-- Tác dụng bên ngoài ở trạng thái chưa rõ, không thể xác nhận tự động;
-- Event liên tục thất bại dù đã hết ngân sách retry.
+- Same event ID carries a differing payload;
+- Business operation key is missing or unresolvable;
+- Message schema/version is unsupported;
+- Ledger and inbox show contradictory results;
+- External side-effect state is uncertain and cannot be auto-verified;
+- An event keeps failing after exhausting its retry budget.
 
-**Đừng coi quarantine là skip im lặng**. Quarantine phải có source identity, lý do, thời điểm, owner, trạng thái xử lý và đường replay có kiểm soát.
+**Never treat quarantine as a silent skip.** Quarantine records need source identity, failure reason, timestamp, owner, resolution status, and a controlled replay path.
 
-## 16. Bài tập tình huống
+## 16. Scenario exercise
 
-Một Spring Batch job chia 8 partition xử lý giao dịch và gửi message sang dịch vụ khác. Worker dùng `ConcurrentHashMap<String, Boolean>` để tránh event lặp. Dữ liệu mỗi partition được ghi vào database, nhưng worker ACK broker ngay khi đọc message, trước khi commit. Một ngày, manager timeout và khởi động lại partition trên node mới. Node cũ vẫn còn chạy; một số giao dịch xuất hiện hai lần ở hệ thống đích, trong khi một số event khác bị mất.
+A Spring Batch job splits into 8 partitions to process transactions and publish messages to another service. Workers use a `ConcurrentHashMap<String, Boolean>` to skip duplicate events. Each partition writes to a database, yet workers ACK the broker as soon as they read a message, before commit. One day, the manager times out and restarts a partition on a new node while the old node is still running; several transactions appear twice in the downstream system, while other events vanish completely.
 
-Hãy trả lời:
+Answer the following:
 
-1. Vì sao `ConcurrentHashMap` không đủ làm dedupe giữa node và restart?
-2. Vì sao ACK trước database commit có thể gây mất dữ liệu?
-3. Vì sao event ID, `StepExecutionId` và business operation ID không thể dùng thay thế nhau một cách tùy tiện?
-4. Khi cùng một partition được hai worker xử lý, cần những cơ chế nào ngoài message dedupe?
-5. Nếu worker phải phát message tiếp sau khi ghi DB, cần mô hình nào để tránh DB đã commit nhưng không publish?
-6. Những test và metric nào sẽ giúp phát hiện lỗi trước production?
+1. Why is `ConcurrentHashMap` insufficient for deduplication across nodes and restarts?
+2. Why can ACKing before database commit cause data loss?
+3. Why can event ID, `StepExecutionId`, and business operation ID not be used interchangeably?
+4. When two workers process the same partition, what mechanisms are needed beyond message deduplication?
+5. If a worker must publish a downstream message after writing to the DB, which pattern prevents committing the DB without publishing?
+6. Which tests and metrics would catch these flaws before production?
 
-**Định hướng trả lời:** RAM cache mất khi restart và không chia sẻ giữa JVM; ACK sớm có thể khiến broker không giao lại dù transaction business rollback. Dùng stable event ID để dedupe deliveries, business operation key để bảo vệ side effect xuyên attempt, execution/partition identity để điều phối. Dùng unique DB constraint và transactional inbox, ACK sau commit, outbox cho message đi tiếp, claim/fencing nếu worker cũ có thể chạy chồng. Kiểm thử crash trước/sau commit, redelivery, concurrency, reply trễ, restart và đối soát ledger theo operation ID.
+**Answer guidance:** In-memory caches are lost on restart and unshared across JVMs; early ACKs stop broker redelivery even if the business transaction rolls back. Use stable event IDs to deduplicate deliveries, business operation keys to guard side effects across attempts, and execution/partition identities for orchestration. Enforce unique DB constraints and a transactional inbox, ACK strictly after commit, use an outbox for outgoing messages, and add claims/fencing if stale workers can overlap. Test crashes before/after commit, redeliveries, concurrency, delayed replies, and restarts, and reconcile ledgers by operation ID.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Batch Reference — Scaling and Parallel Processing](https://docs.spring.io/spring-batch/reference/scalability.html): local/remote partitioning và mô hình scale.
-- [Spring Batch Reference — Spring Batch Integration](https://docs.spring.io/spring-batch/reference/spring-batch-integration.html): các mô hình message-driven với Spring Integration.
+- [Spring Batch Reference — Scaling and Parallel Processing](https://docs.spring.io/spring-batch/reference/scalability.html): local/remote partitioning and scaling patterns.
+- [Spring Batch Reference — Spring Batch Integration](https://docs.spring.io/spring-batch/reference/spring-batch-integration.html): message-driven patterns with Spring Integration.
 - [Spring Batch Reference — Remote Chunking](https://docs.spring.io/spring-batch/reference/spring-batch-integration/remote-chunking.html): manager/worker chunk request–reply.
-- [Spring Batch Reference — Remote Partitioning](https://docs.spring.io/spring-batch/reference/spring-batch-integration/remote-partitioning.html): worker `StepExecution` từ xa.
-- [Spring Batch Reference — JobRepository and Metadata Schema](https://docs.spring.io/spring-batch/reference/schema-appendix.html): metadata job/step và restart.
-- [Spring Framework Reference — Transaction Management](https://docs.spring.io/spring-framework/reference/data-access/transaction.html): `@Transactional`, proxy và phạm vi transaction.
-- [PostgreSQL Documentation — INSERT ... ON CONFLICT](https://www.postgresql.org/docs/current/sql-insert.html): upsert và xử lý unique conflicts ở PostgreSQL.
+- [Spring Batch Reference — Remote Partitioning](https://docs.spring.io/spring-batch/reference/spring-batch-integration/remote-partitioning.html): remote worker `StepExecution`s.
+- [Spring Batch Reference — JobRepository and Metadata Schema](https://docs.spring.io/spring-batch/reference/schema-appendix.html): job/step metadata and restart.
+- [Spring Framework Reference — Transaction Management](https://docs.spring.io/spring-framework/reference/data-access/transaction.html): `@Transactional`, proxies, and transaction scope.
+- [PostgreSQL Documentation — INSERT ... ON CONFLICT](https://www.postgresql.org/docs/current/sql-insert.html): upserts and handling unique conflicts in PostgreSQL.
 
-> **Ghi nhớ:** Hệ thống message phân tán có thể giao lại cùng công việc **nhiều lần**. Mục tiêu là **business effect đúng một lần theo identity nghiệp vụ** hoặc đạt trạng thái có thể đối soát, không phải tin rằng delivery chỉ diễn ra một lần. Hãy dùng **stable event/operation ID**, transactional inbox hoặc idempotency key ở đích, ACK sau commit, outbox khi phát sự kiện tiếp, cùng kiểm thử crash/restart và concurrency xuyên JVM.
+> **Takeaway:** Distributed messaging systems can deliver the same unit of work **multiple times**. The objective is **exactly-once business effect per business identity** or a reconcilable state—not assuming delivery happens only once. Rely on **stable event/operation IDs**, transactional inboxes or target idempotency keys, post-commit ACKs, outboxes for downstream events, and cross-JVM crash/restart and concurrency testing.

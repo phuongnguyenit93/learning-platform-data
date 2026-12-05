@@ -1,50 +1,50 @@
-# @CreatedDate, @LastModifiedDate, @CreatedBy và @LastModifiedBy
+# @CreatedDate, @LastModifiedDate, @CreatedBy, and @LastModifiedBy
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích bốn annotation auditing của Spring Data và vai trò của từng trường.
-- Bật auditing cho Spring Data Neo4j (SDN) bằng cấu hình imperative hoặc reactive.
-- Khai báo metadata ngày tạo, ngày cập nhật, người tạo và người cập nhật trên node entity.
-- Cung cấp người thao tác hiện tại bằng `AuditorAware<T>` hoặc `ReactiveAuditorAware<T>`.
-- Tùy chỉnh nguồn thời gian bằng `DateTimeProvider`.
-- Hiểu thời điểm SDN điền metadata và những trường hợp auditing không tự chạy.
-- Kiểm tra auditing khi tạo mới, cập nhật và sử dụng business ID.
+- Explain the four Spring Data auditing annotations and the role of each field.
+- Enable auditing for Spring Data Neo4j (SDN) using imperative or reactive configuration.
+- Declare creation date, modification date, creator, and modifier metadata on node entities.
+- Provide the current actor using `AuditorAware<T>` or `ReactiveAuditorAware<T>`.
+- Customize the time source using `DateTimeProvider`.
+- Understand when SDN populates metadata and the cases where auditing does not run automatically.
+- Verify auditing during creation, updates, and when using business IDs.
 
-## 1. Auditing giải quyết vấn đề gì?
+## 1. What Problem Does Auditing Solve?
 
-Trong một ứng dụng dùng Neo4j, node thường cần lưu lại thông tin về vòng đời dữ liệu. Ví dụ, một bài viết cần biết ai đã tạo, được tạo lúc nào, ai sửa lần gần nhất và lần sửa đó diễn ra khi nào.
+In an application using Neo4j, nodes often need to store data lifecycle information. For example, an article needs to record who created it, when it was created, who last modified it, and when that modification occurred.
 
-Nếu mỗi service tự gán các trường này, logic dễ bị lặp và có thể không nhất quán. Một luồng ghi có thể quên cập nhật `updatedAt`, luồng khác có thể ghi đè `createdAt`, hoặc người thao tác bị lấy từ một nguồn khác nhau.
+If every service assigns these fields manually, the logic easily becomes duplicated and inconsistent. One write flow might forget to update `updatedAt`, another might overwrite `createdAt`, or the actor might be retrieved from a different source.
 
-Spring Data cung cấp auditing để tự động điền metadata trong quá trình persist entity. Spring Data Neo4j tích hợp cơ chế này với mapping và entity callback của SDN. Các annotation dùng chung với những module Spring Data khác:
+Spring Data provides auditing to automatically populate metadata during entity persistence. Spring Data Neo4j integrates this mechanism with SDN's mapping and entity callbacks. The annotations are shared with other Spring Data modules:
 
-- `@CreatedDate`: thời điểm entity được tạo.
-- `@LastModifiedDate`: thời điểm entity được sửa gần nhất.
-- `@CreatedBy`: người hoặc principal tạo entity.
-- `@LastModifiedBy`: người hoặc principal sửa entity gần nhất.
+- `@CreatedDate`: timestamp when the entity was created.
+- `@LastModifiedDate`: timestamp when the entity was last modified.
+- `@CreatedBy`: user or principal who created the entity.
+- `@LastModifiedBy`: user or principal who last modified the entity.
 
-Auditing lưu metadata vào property của node thông qua mapping entity. Đây là dữ liệu nghiệp vụ được lưu cùng node, không phải nhật ký lịch sử đầy đủ của mọi lần thay đổi. Nếu cần biết tất cả phiên bản trước, nội dung cũ và ai thay đổi từng field, cần thiết kế audit log hoặc event history riêng.
+Auditing stores metadata as node properties through entity mapping. This is business data stored alongside the node, not a full historical log of every change. If you need to know all previous versions, old values, and who changed each field, you must design a separate audit log or event history.
 
-## 2. Phân biệt bốn annotation
+## 2. Distinguishing the Four Annotations
 
-| Annotation | Giá trị được ghi | Khi nào được cập nhật |
+| Annotation | Value Recorded | When Updated |
 | --- | --- | --- |
-| `@CreatedDate` | Thời điểm tạo entity | Khi SDN nhận diện entity mới |
-| `@LastModifiedDate` | Thời điểm sửa gần nhất | Khi entity được persist; mặc định cũng được ghi lúc tạo |
-| `@CreatedBy` | Principal tạo entity | Khi SDN nhận diện entity mới |
-| `@LastModifiedBy` | Principal sửa gần nhất | Khi entity được persist; mặc định cũng được ghi lúc tạo |
+| `@CreatedDate` | Entity creation timestamp | When SDN recognizes a new entity |
+| `@LastModifiedDate` | Last modification timestamp | When the entity is persisted; also recorded on creation by default |
+| `@CreatedBy` | Principal who created the entity | When SDN recognizes a new entity |
+| `@LastModifiedBy` | Principal who last modified the entity | When the entity is persisted; also recorded on creation by default |
 
-Có thể chỉ dùng một phần annotation. Ví dụ, hệ thống chỉ cần theo dõi thời gian thì khai báo hai trường ngày và không cần `AuditorAware`.
+You can use only a subset of annotations. For example, if a system only needs to track timestamps, declare the two date fields and no `AuditorAware` is needed.
 
-Các trường ngày hỗ trợ kiểu thời gian Java như `Instant`, `LocalDate`, `LocalDateTime`, các kiểu JDK date/time khác, `long`, `Long`, `java.util.Date` và `Calendar`. Trong ứng dụng mới, `Instant` thường là lựa chọn phù hợp để biểu diễn một thời điểm tuyệt đối theo UTC.
+Date fields support Java time types such as `Instant`, `LocalDate`, `LocalDateTime`, other JDK date/time types, `long`, `Long`, `java.util.Date`, and `Calendar`. In new applications, `Instant` is usually the right choice to represent an absolute point in time in UTC.
 
-Các trường người thao tác có kiểu generic tương ứng với `AuditorAware<T>`. Ví dụ, nếu `@CreatedBy` và `@LastModifiedBy` dùng `String`, auditor provider phải trả về `String`. Nếu dùng một kiểu user domain khác, provider phải trả về đúng kiểu đó và kiểu này phải ánh xạ được theo mô hình SDN.
+Actor fields have a generic type matching `AuditorAware<T>`. For example, if `@CreatedBy` and `@LastModifiedBy` use `String`, the auditor provider must return `String`. If using another user domain type, the provider must return that exact type, and that type must be mappable under the SDN model.
 
-## 3. Khai báo metadata trên node entity
+## 3. Declaring Metadata on a Node Entity
 
-Ví dụ một node `Article` có đủ bốn trường auditing:
+Example of an `Article` node with all four auditing fields:
 
 ```java
 import java.time.Instant;
@@ -115,15 +115,15 @@ public class Article {
 }
 ```
 
-Khi được lưu qua repository hoặc template, các giá trị auditing được SDN điền trước khi entity được bind thành dữ liệu Neo4j. Ở database, node `Article` sẽ có các property tương ứng với `createdAt`, `updatedAt`, `createdBy` và `updatedBy`.
+When saved via a repository or template, auditing values are populated by SDN before the entity is bound into Neo4j data. In the database, the `Article` node will have properties corresponding to `createdAt`, `updatedAt`, `createdBy`, and `updatedBy`.
 
-Không nên tự gán các trường này trong constructor hoặc setter nghiệp vụ. Hãy để auditing infrastructure quản lý chúng, nhờ vậy mọi luồng ghi qua SDN dùng cùng một quy tắc.
+Do not assign these fields manually in constructors or business setters. Let the auditing infrastructure manage them so that all write flows through SDN follow the same rule.
 
-## 4. Bật auditing cho imperative repository
+## 4. Enabling Auditing for Imperative Repositories
 
-Khai báo annotation `@CreatedDate` hoặc `@CreatedBy` trên entity chưa đủ. Ứng dụng cần bật auditing để Spring đăng ký infrastructure và callback tương ứng.
+Declaring `@CreatedDate` or `@CreatedBy` annotations on an entity is not enough. The application must enable auditing so Spring registers the corresponding infrastructure and callbacks.
 
-Với truy cập imperative, dùng `@EnableNeo4jAuditing` trong package `org.springframework.data.neo4j.config`:
+For imperative access, use `@EnableNeo4jAuditing` in the `org.springframework.data.neo4j.config` package:
 
 ```java
 import org.springframework.context.annotation.Configuration;
@@ -135,15 +135,15 @@ public class Neo4jAuditingConfiguration {
 }
 ```
 
-Sau khi bật, SDN đăng ký auditing callback để xử lý metadata trước khi bind entity vào record Neo4j. Nếu entity chỉ có `@CreatedDate` và `@LastModifiedDate`, không cần cung cấp `AuditorAware`.
+Once enabled, SDN registers auditing callbacks to process metadata before binding an entity to a Neo4j record. If the entity only has `@CreatedDate` and `@LastModifiedDate`, there is no need to provide an `AuditorAware`.
 
-Nếu entity có `@CreatedBy` hoặc `@LastModifiedBy`, cần cung cấp bean `AuditorAware<T>` để xác định principal hiện tại.
+If the entity has `@CreatedBy` or `@LastModifiedBy`, you must provide an `AuditorAware<T>` bean to determine the current principal.
 
-## 5. Cung cấp người thao tác bằng AuditorAware
+## 5. Providing the Actor with AuditorAware
 
-`AuditorAware<T>` là SPI của Spring Data. Phương thức `getCurrentAuditor()` trả về `Optional<T>`, cho phép auditing infrastructure lấy người dùng hoặc hệ thống đang thực hiện thao tác.
+`AuditorAware<T>` is a Spring Data SPI. Its `getCurrentAuditor()` method returns an `Optional<T>`, allowing the auditing infrastructure to obtain the user or system performing the operation.
 
-Ví dụ đơn giản dùng tài khoản hệ thống làm principal mặc định:
+Simple example using a system account as the default principal:
 
 ```java
 import java.util.Optional;
@@ -164,9 +164,9 @@ public class Neo4jAuditingConfiguration {
 }
 ```
 
-Ví dụ này phù hợp để minh họa hoặc cho một tiến trình nền chỉ có một danh tính hệ thống. Trong ứng dụng nhiều người dùng, provider nên lấy principal từ security context hoặc cơ chế xác thực đã được xác minh.
+This example is suitable for demonstration or for a background process with only a single system identity. In a multi-user application, the provider should obtain the principal from the security context or an authenticated verification mechanism.
 
-Ví dụ với Spring Security imperative:
+Example with imperative Spring Security:
 
 ```java
 import java.util.Optional;
@@ -194,15 +194,15 @@ public class SecurityAuditorAware implements AuditorAware<String> {
 }
 ```
 
-Sau đó đăng ký implementation này thành bean và tham chiếu qua `auditorAwareRef`. Kiểu generic là `String`, vì entity đang khai báo các trường `createdBy` và `updatedBy` kiểu `String`.
+Then register this implementation as a bean and reference it via `auditorAwareRef`. The generic type is `String`, because the entity declares `createdBy` and `updatedBy` fields of type `String`.
 
-Nếu `getCurrentAuditor()` trả `Optional.empty()`, auditing không có principal để điền vào các trường By trong lần ghi đó. Hãy quyết định rõ ứng dụng muốn bỏ trống hay dùng tài khoản hệ thống cho các luồng không có người dùng đăng nhập.
+If `getCurrentAuditor()` returns `Optional.empty()`, auditing has no principal to populate into the By fields for that write. Decide clearly whether the application should leave them blank or use a system account for flows without a logged-in user.
 
-## 6. Tùy chỉnh thời gian bằng DateTimeProvider
+## 6. Customizing Time with DateTimeProvider
 
-Mặc định, auditing dùng `CurrentDateTimeProvider` để lấy thời điểm hiện tại. Nếu cần kiểm soát nguồn thời gian, có thể cung cấp bean `DateTimeProvider` và chỉ định tên bằng `dateTimeProviderRef`.
+By default, auditing uses `CurrentDateTimeProvider` to get the current timestamp. If you need control over the time source, you can provide a `DateTimeProvider` bean and specify its name via `dateTimeProviderRef`.
 
-Ví dụ dùng `Clock` của Java:
+Example using Java's `Clock`:
 
 ```java
 import java.time.Clock;
@@ -239,28 +239,28 @@ public class Neo4jAuditingConfiguration {
 }
 ```
 
-Dùng `Clock` có một số lợi ích:
+Using `Clock` has several benefits:
 
-- Có thể thống nhất nguồn thời gian UTC giữa các service.
-- Có thể thay bằng clock cố định trong test để kết quả ổn định.
-- Có thể kiểm thử logic tạo mới và cập nhật mà không phụ thuộc thời gian thực.
+- You can standardize a UTC time source across services.
+- You can substitute a fixed clock in tests for deterministic results.
+- You can test creation and update logic without depending on wall-clock time.
 
-Không nên lưu thời gian local của máy chủ nếu hệ thống chạy trên nhiều node hoặc nhiều vùng địa lý. Dùng `Instant` và chuẩn hóa về UTC giúp so sánh, sắp xếp và đồng bộ dữ liệu dễ hơn.
+Do not store server local time if the system runs across multiple nodes or geographic regions. Using `Instant` and normalizing to UTC makes comparison, sorting, and data synchronization easier.
 
-## 7. Điều khiển hành vi lúc tạo mới
+## 7. Controlling Behavior on Creation
 
-`@EnableNeo4jAuditing` có một số thuộc tính cấu hình quan trọng:
+`@EnableNeo4jAuditing` has several important configuration attributes:
 
-| Thuộc tính | Mặc định | Ý nghĩa |
+| Attribute | Default | Meaning |
 | --- | --- | --- |
-| `auditorAwareRef` | Chuỗi rỗng | Tên bean cung cấp principal |
-| `dateTimeProviderRef` | Chuỗi rỗng | Tên bean cung cấp thời gian |
-| `modifyOnCreate` | `true` | Có điền metadata sửa đổi ngay lúc tạo entity hay không |
-| `setDates` | `true` | Có điền các trường ngày hay không |
+| `auditorAwareRef` | Empty string | Name of the bean providing the principal |
+| `dateTimeProviderRef` | Empty string | Name of the bean providing the timestamp |
+| `modifyOnCreate` | `true` | Whether to populate modification metadata upon entity creation |
+| `setDates` | `true` | Whether to populate date fields |
 
-Với `modifyOnCreate = true`, khi tạo node mới, SDN cũng điền `@LastModifiedDate` và `@LastModifiedBy`. Điều này giúp một entity luôn có thông tin về lần persist gần nhất, kể cả khi nó vừa được tạo.
+With `modifyOnCreate = true`, when creating a new node, SDN also populates `@LastModifiedDate` and `@LastModifiedBy`. This ensures an entity always has information about its most recent persistence, even when just created.
 
-Nếu nghiệp vụ muốn các trường sửa đổi chỉ xuất hiện sau lần cập nhật đầu tiên, có thể đặt:
+If business rules require modification fields to appear only after the first update, you can set:
 
 ```java
 @EnableNeo4jAuditing(
@@ -269,13 +269,13 @@ Nếu nghiệp vụ muốn các trường sửa đổi chỉ xuất hiện sau l
 )
 ```
 
-Khi đó, `@CreatedDate` và `@CreatedBy` vẫn ghi lúc tạo; các trường `@LastModifiedDate` và `@LastModifiedBy` được dành cho lần sửa sau đó.
+In that case, `@CreatedDate` and `@CreatedBy` are still recorded on creation; `@LastModifiedDate` and `@LastModifiedBy` are reserved for subsequent modifications.
 
-Nếu `setDates = false`, auditing không điền các trường ngày. Không nên tắt thuộc tính này nếu entity đang phụ thuộc vào `@CreatedDate` hoặc `@LastModifiedDate`.
+If `setDates = false`, auditing does not populate date fields. Do not disable this attribute if entities rely on `@CreatedDate` or `@LastModifiedDate`.
 
-## 8. Luồng hoạt động khi tạo và cập nhật entity
+## 8. Flow When Creating and Updating Entities
 
-Giả sử một service tạo bài viết rồi cập nhật tiêu đề:
+Suppose a service creates an article and then updates its title:
 
 ```java
 import org.springframework.stereotype.Service;
@@ -317,25 +317,25 @@ public interface ArticleRepository
 }
 ```
 
-Với cấu hình auditing mặc định và principal hiện tại là `alice`, luồng khái quát như sau:
+With the default auditing configuration and the current principal `alice`, the high-level flow is as follows:
 
-| Thời điểm | `createdAt` | `updatedAt` | `createdBy` | `updatedBy` |
+| Event | `createdAt` | `updatedAt` | `createdBy` | `updatedBy` |
 | --- | --- | --- | --- | --- |
-| Tạo mới | Thời điểm tạo | Thời điểm tạo | alice | alice |
-| Alice sửa bài | Giữ nguyên | Thời điểm sửa | Giữ nguyên | alice |
-| Bob sửa bài | Giữ nguyên | Thời điểm sửa mới | Giữ nguyên | bob |
+| Created | Creation time | Creation time | alice | alice |
+| Alice edits article | Unchanged | Edit time | Unchanged | alice |
+| Bob edits article | Unchanged | New edit time | Unchanged | bob |
 
-Các giá trị được tạo bởi auditing infrastructure khi SDN chuẩn bị persist entity. Việc gọi getter hoặc chỉ tải entity bằng `findById()` không làm thay đổi metadata.
+Values are generated by the auditing infrastructure when SDN prepares to persist the entity. Calling getters or merely loading the entity with `findById()` does not alter metadata.
 
-## 9. Business ID và nhận diện entity mới
+## 9. Business IDs and New Entity Detection
 
-SDN cần biết entity đang được lưu là mới hay đã tồn tại để phân biệt trường `@Created*` và `@LastModified*`.
+SDN needs to know whether the entity being saved is new or already exists in order to distinguish `@Created*` and `@LastModified*` fields.
 
-Nếu dùng ID do SDN sinh bằng `@GeneratedValue`, SDN có thể dùng trạng thái ID để xác định entity mới trong quy trình thông thường.
+If using an SDN-generated ID via `@GeneratedValue`, SDN can use the ID state to determine newness in the standard workflow.
 
-Nếu ứng dụng tự gán business ID, ví dụ `articleCode = "ART-2026-001"`, cần chú ý cơ chế nhận diện entity mới. Trong SDN hiện đại, `@Version` là bắt buộc khi dùng business ID để SDN xác định entity đã được persist hay chưa.
+If the application assigns a business ID manually, such as `articleCode = "ART-2026-001"`, pay attention to the new-entity detection mechanism. In modern SDN, `@Version` is required when using a business ID so SDN can determine whether the entity has already been persisted.
 
-Ví dụ:
+Example:
 
 ```java
 import java.time.Instant;
@@ -367,13 +367,13 @@ public class ArticleWithBusinessId {
 }
 ```
 
-`@Version` còn cung cấp optimistic locking khi nhiều transaction cập nhật cùng entity. Không tự tăng hoặc gán giá trị version trong service; SDN quản lý trường này.
+`@Version` also provides optimistic locking when multiple transactions update the same entity. Do not manually increment or assign the version value in services; SDN manages this field.
 
-Nếu dùng business ID nhưng bỏ `@Version`, SDN không có đủ thông tin để phân biệt chắc chắn trạng thái mới và đã tồn tại. Khi đó, metadata creation có thể không được xử lý như mong đợi.
+If you use a business ID but omit `@Version`, SDN lacks sufficient information to reliably distinguish between new and existing states. As a result, creation metadata may not be handled as expected.
 
-## 10. Auditing trong ứng dụng reactive
+## 10. Auditing in Reactive Applications
 
-Với reactive repository, dùng annotation `@EnableReactiveNeo4jAuditing` thay cho annotation imperative. Annotation này thuộc package `org.springframework.data.neo4j.config`.
+For reactive repositories, use the `@EnableReactiveNeo4jAuditing` annotation instead of the imperative one. This annotation belongs to the `org.springframework.data.neo4j.config` package.
 
 ```java
 import org.springframework.context.annotation.Configuration;
@@ -387,7 +387,7 @@ public class ReactiveNeo4jAuditingConfiguration {
 }
 ```
 
-Provider reactive cần implement `ReactiveAuditorAware<T>` và trả về `Mono<T>`. Ví dụ dùng reactive Spring Security:
+The reactive provider must implement `ReactiveAuditorAware<T>` and return `Mono<T>`. Example using reactive Spring Security:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -416,21 +416,21 @@ public class ReactiveAuditorConfiguration {
 }
 ```
 
-Reactive auditor lấy principal từ Reactor Security Context thay vì dựa vào `ThreadLocal`. Cách này phù hợp với Spring WebFlux và reactive pipeline vì thông tin xác thực được truyền theo context của subscription.
+The reactive auditor retrieves the principal from the Reactor Security Context instead of relying on `ThreadLocal`. This fits Spring WebFlux and reactive pipelines because authentication info propagates along the subscription context.
 
-Không dùng `AuditorAware` imperative để thay thế `ReactiveAuditorAware` trong reactive infrastructure. Hai kiểu có hợp đồng trả về khác nhau: `Optional<T>` và `Mono<T>`.
+Do not use an imperative `AuditorAware` to replace `ReactiveAuditorAware` in reactive infrastructure. The two types have different return contracts: `Optional<T>` versus `Mono<T>`.
 
-## 11. Phạm vi hoạt động của auditing callback
+## 11. Scope of Auditing Callbacks
 
-SDN dùng `AuditingBeforeBindCallback` để điền các trường auditing trước khi entity được bind thành record lưu trong Neo4j. Callback này thuộc vòng đời mapping entity.
+SDN uses `AuditingBeforeBindCallback` to populate auditing fields before an entity is bound into a record saved in Neo4j. This callback belongs to the entity mapping lifecycle.
 
-Điều đó có nghĩa auditing được áp dụng khi persist entity qua các abstraction như:
+This means auditing is applied when persisting entities through abstractions such as:
 
 - `Neo4jRepository.save()`.
 - `Neo4jTemplate.save()`.
-- Các luồng persist entity tương ứng trong reactive repository hoặc `ReactiveNeo4jTemplate`.
+- Corresponding entity persistence flows in reactive repositories or `ReactiveNeo4jTemplate`.
 
-Nếu ứng dụng thực thi Cypher trực tiếp bằng `Neo4jClient` hoặc Neo4j Java Driver, auditing entity callback không tự chạy. Ví dụ:
+If the application executes Cypher directly using `Neo4jClient` or the Neo4j Java Driver, entity auditing callbacks do not run automatically. Example:
 
 ```java
 neo4jClient.query("""
@@ -442,64 +442,64 @@ neo4jClient.query("""
     .run();
 ```
 
-Truy vấn này thay đổi node trực tiếp. SDN không nhận một entity để đưa qua auditing callback, vì vậy các trường `updatedAt` và `updatedBy` không tự được cập nhật.
+This query mutates the node directly. SDN does not receive an entity to pass through the auditing callback, so `updatedAt` and `updatedBy` fields are not automatically updated.
 
-Nếu custom Cypher cần giữ metadata, hãy chủ động đưa giá trị thời gian và principal vào tham số hoặc xây dựng một callback/logic riêng phù hợp. Không nên giả định mọi thay đổi trong Neo4j đều được auditing của SDN quan sát.
+If custom Cypher must preserve metadata, explicitly include timestamp and principal values as parameters or build an appropriate custom callback/logic. Do not assume that every change in Neo4j is observed by SDN auditing.
 
-## 12. Những lỗi thường gặp
+## 12. Common Mistakes
 
-| Lỗi | Nguyên nhân | Cách xử lý |
+| Mistake | Cause | Resolution |
 | --- | --- | --- |
-| Có annotation nhưng trường auditing luôn null | Chưa bật auditing | Thêm `@EnableNeo4jAuditing` hoặc reactive variant |
-| Dùng `@CreatedBy` nhưng không có principal | Chưa đăng ký `AuditorAware` hoặc provider trả empty | Cung cấp `AuditorAware<T>` |
-| Kiểu auditor không khớp property | Generic type của provider khác kiểu trường | Đồng bộ kiểu dữ liệu |
-| Dùng imperative auditor trong reactive app | Không lấy principal từ Reactor Context | Dùng `ReactiveAuditorAware<T>` |
-| `LastModifiedDate` không có lúc tạo | Đã đặt `modifyOnCreate = false` | Kiểm tra lại cấu hình |
-| Thời gian lệch giữa các máy | Dùng local clock hoặc timezone không thống nhất | Dùng `Instant` và UTC |
-| `CreatedDate` không được điền với business ID | SDN không xác định được trạng thái mới/cũ | Khai báo `@Version` theo yêu cầu SDN |
-| Custom Cypher không cập nhật metadata | Cypher trực tiếp bỏ qua entity callback | Bind và cập nhật audit fields rõ ràng |
-| Service tự gán lại `createdAt` | Trộn trách nhiệm nghiệp vụ và auditing | Để callback quản lý các trường audit |
-| Test thời gian không ổn định | Phụ thuộc đồng hồ thật | Cấu hình `DateTimeProvider` dùng Clock cố định |
+| Annotations present but auditing fields remain null | Auditing is not enabled | Add `@EnableNeo4jAuditing` or its reactive variant |
+| Using `@CreatedBy` but no principal is recorded | `AuditorAware` not registered or provider returns empty | Provide `AuditorAware<T>` |
+| Auditor type does not match property | Provider's generic type differs from field type | Align data types |
+| Using imperative auditor in reactive app | Fails to read principal from Reactor Context | Use `ReactiveAuditorAware<T>` |
+| `LastModifiedDate` missing on creation | `modifyOnCreate = false` was set | Review configuration |
+| Timestamps drift across machines | Using local clock or inconsistent timezones | Use `Instant` and UTC |
+| `CreatedDate` not populated with business ID | SDN cannot determine new vs. existing state | Declare `@Version` as required by SDN |
+| Custom Cypher does not update metadata | Direct Cypher bypasses entity callback | Explicitly bind and update audit fields |
+| Service manually overwrites `createdAt` | Mixing business logic and auditing responsibilities | Let callbacks manage audit fields |
+| Unstable time-based tests | Relying on real system clock | Configure `DateTimeProvider` using a fixed `Clock` |
 
-## 13. Quy trình triển khai auditing
+## 13. Auditing Implementation Workflow
 
-Khi thêm auditing vào một entity, có thể làm theo trình tự:
+When adding auditing to an entity, you can follow this sequence:
 
-1. Xác định metadata cần lưu: ngày tạo, ngày sửa, người tạo và/hoặc người sửa.
-2. Chọn kiểu dữ liệu phù hợp; thường dùng `Instant` cho thời gian và `String` hoặc user ID cho principal.
-3. Đặt annotation trên các field của entity.
-4. Bật đúng auditing infrastructure: imperative hoặc reactive.
-5. Nếu có các field By, đăng ký provider tương ứng.
-6. Nếu cần kiểm soát thời gian, cung cấp `DateTimeProvider`.
-7. Kiểm tra entity dùng generated ID hay business ID; nếu là business ID, khai báo `@Version`.
-8. Lưu entity qua repository hoặc template và đọc lại để xác minh.
-9. Kiểm tra cả lần tạo, lần cập nhật và các luồng ghi dùng custom Cypher.
-10. Bảo đảm mọi luồng ghi tuân theo cùng chính sách metadata.
+1. Determine which metadata needs to be stored: creation date, modification date, creator, and/or modifier.
+2. Choose appropriate data types; typically `Instant` for timestamps and `String` or a user ID for principals.
+3. Place annotations on entity fields.
+4. Enable the proper auditing infrastructure: imperative or reactive.
+5. If By fields are present, register the corresponding provider.
+6. If time control is needed, provide a `DateTimeProvider`.
+7. Check whether the entity uses a generated ID or a business ID; if a business ID, declare `@Version`.
+8. Save the entity via a repository or template and read it back to verify.
+9. Test creation, updates, and write flows using custom Cypher.
+10. Ensure all write flows adhere to the same metadata policy.
 
-## 14. Câu hỏi tự kiểm tra
+## 14. Self-Check Questions
 
-1. `@CreatedDate` khác `@LastModifiedDate` ở thời điểm cập nhật như thế nào?
-2. Khi nào cần `AuditorAware<T>`?
-3. Vì sao `@CreatedBy` và `@LastModifiedBy` cần cùng kiểu generic với provider?
-4. Annotation nào bật auditing cho imperative SDN?
-5. Annotation nào bật auditing cho reactive SDN?
-6. `DateTimeProvider` có vai trò gì và provider mặc định lấy thời gian từ đâu?
-7. `modifyOnCreate` ảnh hưởng đến các trường nào?
-8. Vì sao `@Version` cần thiết khi entity dùng business ID?
-9. Tại sao gọi `Neo4jClient` trực tiếp không kích hoạt auditing callback?
-10. Khi ứng dụng không có người dùng đăng nhập, có thể biểu diễn principal hệ thống như thế nào?
+1. How does `@CreatedDate` differ from `@LastModifiedDate` in terms of when they are updated?
+2. When is `AuditorAware<T>` required?
+3. Why must `@CreatedBy` and `@LastModifiedBy` share the same generic type as the provider?
+4. Which annotation enables auditing for imperative SDN?
+5. Which annotation enables auditing for reactive SDN?
+6. What is the role of `DateTimeProvider`, and where does the default provider obtain the time?
+7. Which fields are affected by `modifyOnCreate`?
+8. Why is `@Version` necessary when an entity uses a business ID?
+9. Why does calling `Neo4jClient` directly not trigger auditing callbacks?
+10. When an application has no logged-in user, how can a system principal be represented?
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Data Neo4j – Auditing](https://docs.spring.io/spring-data/neo4j/reference/auditing.html)
-- [Spring Data Neo4j FAQ – Cấu hình auditing](https://docs.spring.io/spring-data/neo4j/reference/faq.html#how-do-i-audit-entities)
+- [Spring Data Neo4j FAQ – Auditing Configuration](https://docs.spring.io/spring-data/neo4j/reference/faq.html#how-do-i-audit-entities)
 - [EnableNeo4jAuditing API](https://docs.spring.io/spring-data/neo4j/reference/api/java/org/springframework/data/neo4j/config/EnableNeo4jAuditing.html)
 - [EnableReactiveNeo4jAuditing API](https://docs.spring.io/spring-data/neo4j/reference/api/java/org/springframework/data/neo4j/config/EnableReactiveNeo4jAuditing.html)
 - [Spring Data Commons – Auditing](https://docs.spring.io/spring-data/commons/reference/auditing.html)
-- [Spring Data Neo4j – Metadata-based Mapping và @Version](https://docs.spring.io/spring-data/neo4j/reference/object-mapping/metadata-based-mapping.html)
+- [Spring Data Neo4j – Metadata-based Mapping and @Version](https://docs.spring.io/spring-data/neo4j/reference/object-mapping/metadata-based-mapping.html)
 
-## Kết luận
+## Conclusion
 
-Bốn annotation `@CreatedDate`, `@LastModifiedDate`, `@CreatedBy` và `@LastModifiedBy` giúp SDN tự điền thông tin tạo mới và cập nhật cho entity. Muốn sử dụng, ứng dụng phải bật auditing bằng `@EnableNeo4jAuditing` hoặc `@EnableReactiveNeo4jAuditing`. Các trường By cần provider lấy principal; các trường Date dùng `DateTimeProvider`, mặc định là thời gian hiện tại.
+The four annotations `@CreatedDate`, `@LastModifiedDate`, `@CreatedBy`, and `@LastModifiedBy` help SDN automatically populate creation and update information for entities. To use them, the application must enable auditing with `@EnableNeo4jAuditing` or `@EnableReactiveNeo4jAuditing`. The By fields require a principal provider; Date fields use `DateTimeProvider`, which defaults to the current time.
 
-Auditing callback chạy trong vòng đời persist entity của SDN, vì vậy repository và template có thể tự động điền metadata. Custom Cypher qua `Neo4jClient` hoặc Driver không đi qua callback này và cần quản lý audit fields riêng. Khi dùng business ID, hãy khai báo `@Version` để SDN phân biệt entity mới với entity đã tồn tại. Thiết kế rõ nguồn principal, nguồn thời gian và phạm vi các luồng ghi sẽ giúp metadata audit nhất quán trong toàn bộ ứng dụng đồ thị.
+Auditing callbacks run within SDN's entity persistence lifecycle, so repositories and templates can automatically populate metadata. Custom Cypher via `Neo4jClient` or the Driver does not pass through these callbacks and requires managing audit fields separately. When using a business ID, declare `@Version` so SDN can distinguish new entities from existing ones. Clearly designing the principal source, time source, and scope of write flows will keep audit metadata consistent across the entire graph application.

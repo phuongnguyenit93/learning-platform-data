@@ -1,35 +1,35 @@
-# Trả lời có cấu trúc và kiểm tra schema kết quả
+# Structured Answers and Result Schema Validation
 
-Một mô hình ngôn ngữ thường trả lời bằng văn bản tự do. Cách đó phù hợp khi người dùng chỉ cần đọc câu trả lời, nhưng gây khó khăn khi ứng dụng phải lấy một trường cụ thể, hiển thị danh sách nguồn, định tuyến quy trình hoặc lưu kết quả vào hệ thống nghiệp vụ.
+A language model typically responds with free-form text. That works well when a user simply needs to read an answer, but creates difficulties when the application has to extract a specific field, display a source list, route a workflow, or persist results into a business system.
 
-Structured output giải quyết vấn đề bằng cách yêu cầu mô hình trả về dữ liệu theo một cấu trúc đã định nghĩa, thường là JSON, rồi chuyển kết quả thành Java object. Với Spring AI, ChatClient hỗ trợ trực tiếp cách làm này qua phương thức entity(...). Ứng dụng có thể mô tả cấu trúc bằng Java record hoặc class, yêu cầu model tạo đầu ra phù hợp và nhận lại đối tượng có kiểu.
+Structured output solves this by instructing the model to return data conforming to a predefined structure—usually JSON—and then converting the result into a Java object. With Spring AI, `ChatClient` supports this directly via the `entity(...)` method. The application can describe the structure using a Java record or class, ask the model to produce matching output, and receive back a typed object.
 
-Tuy nhiên, parse được JSON thành object không có nghĩa nội dung đã đúng. Một câu trả lời có thể đúng schema nhưng vẫn bịa số liệu, dẫn citation không tồn tại hoặc vi phạm quy tắc nghiệp vụ. Vì vậy, SPRING_AI_RAG cần kiểm tra nhiều lớp: cấu trúc, kiểu dữ liệu, ràng buộc miền, nguồn bằng chứng, quyền truy cập và chính sách nội dung.
+However, successfully parsing JSON into an object does not mean the content is true. An answer can pass schema checks while still fabricating figures, citing nonexistent sources, or violating business rules. Therefore, `SPRING_AI_RAG` needs multi-layer validation: structure, data types, domain constraints, evidence sources, access permissions, and content policy.
 
-Bài học này trình bày cách thiết kế DTO cho câu trả lời RAG, dùng structured output trong Spring AI, kiểm tra schema, xử lý lỗi và xây dựng quy trình chỉ phát hành kết quả sau khi xác minh.
+This lesson presents how to design DTOs for RAG answers, use structured output in Spring AI, validate schemas, handle errors, and build a workflow that releases results only after verification.
 
-## 1. Vì sao cần câu trả lời có cấu trúc?
+## 1. Why Are Structured Answers Needed?
 
-Giả sử ứng dụng RAG trả lời câu hỏi về chính sách hoàn tiền. Nếu model chỉ trả văn bản:
+Suppose a RAG application answers a question about refund policy. If the model only returns plain text:
 
 ~~~text
-Khách hàng có thể gửi yêu cầu hoàn tiền trong vòng 7 ngày kể từ
-ngày nhận hàng. Tham khảo chính sách hoàn tiền, mục 4.
+Customers can submit a refund request within 7 days from
+the delivery date. Refer to the refund policy, section 4.
 ~~~
 
-Giao diện có thể hiển thị nội dung, nhưng ứng dụng khó xác định một cách ổn định:
+The UI can display the text, but the application cannot reliably determine:
 
-- Câu trả lời có đủ bằng chứng hay không.
-- Model đang dẫn những chunk nào.
-- Có phần nào chưa tìm thấy thông tin.
-- Có cần hiển thị cảnh báo hoặc yêu cầu người dùng bổ sung dữ liệu.
-- Có được phép tự động chuyển kết quả sang bước nghiệp vụ tiếp theo.
+- Whether the answer has sufficient evidence.
+- Which chunks the model is citing.
+- Whether any part of the question lacked found information.
+- Whether to display a warning or ask the user for additional input.
+- Whether it is safe to automatically advance the result to the next business step.
 
-Nếu model trả về một object có cấu trúc:
+If the model returns a structured object:
 
 ~~~json
 {
-  "answer": "Khách hàng có thể gửi yêu cầu hoàn tiền trong vòng 7 ngày kể từ ngày nhận hàng.",
+  "answer": "Customers can submit a refund request within 7 days from the delivery date.",
   "evidenceStatus": "SUFFICIENT",
   "citations": [
     {
@@ -40,60 +40,60 @@ Nếu model trả về một object có cấu trúc:
 }
 ~~~
 
-Ứng dụng có thể xử lý từng trường theo kiểu dữ liệu đã định nghĩa. Server dùng chunkId để tra metadata nguồn thực tế và tạo liên kết citation. Kết quả cũng có thể được kiểm tra trước khi hiển thị hoặc lưu.
+The application can process each field according to its defined data type. The server uses `chunkId` to look up actual source metadata and build citation links. Results can also be verified before display or storage.
 
-Structured output hữu ích khi:
+Structured output is useful when:
 
-- Kết quả cần được chuyển thành DTO để xử lý tiếp.
-- Giao diện cần các trường riêng như answer, citations, status hoặc warnings.
-- Quy trình cần phân nhánh dựa trên một enum.
-- Ứng dụng cần lưu dữ liệu có schema rõ ràng.
-- Kết quả cần được kiểm tra tự động trước khi sử dụng.
-- Các thành phần downstream cần hợp đồng dữ liệu ổn định.
+- Results must be mapped into a DTO for further processing.
+- The UI needs dedicated fields such as `answer`, `citations`, `status`, or `warnings`.
+- The workflow branches based on an enum.
+- The application must persist data with an explicit schema.
+- Results must be automatically validated before use.
+- Downstream components require a stable data contract.
 
-Không cần ép mọi câu trả lời thành JSON. Nếu chỉ hiển thị một đoạn văn tự do, content() đơn giản hơn và tránh overhead chuyển đổi không cần thiết.
+You do not need to force every answer into JSON. If you are only displaying a free-form paragraph, `content()` is simpler and avoids unnecessary conversion overhead.
 
-## 2. Phân biệt định dạng, schema và tính đúng đắn
+## 2. Distinguishing Format, Schema, and Correctness
 
-Ba khái niệm thường bị nhầm lẫn:
+Three concepts are frequently confused:
 
-**Định dạng** mô tả cách biểu diễn dữ liệu, ví dụ JSON, XML, YAML hoặc CSV.
+**Format** describes how data is represented, such as JSON, XML, YAML, or CSV.
 
-**Schema** mô tả cấu trúc được phép: tên trường, kiểu dữ liệu, trường bắt buộc, enum và cấu trúc lồng nhau.
+**Schema** describes the permitted structure: field names, data types, required fields, enums, and nested structures.
 
-**Tính đúng đắn** xác định nội dung có đúng với bằng chứng và quy tắc nghiệp vụ hay không.
+**Correctness** determines whether the content is faithful to evidence and business rules.
 
-Ví dụ, JSON sau có thể hợp lệ về cú pháp:
+For example, the following JSON may be syntactically valid:
 
 ~~~json
 {
-  "answer": "Thời hạn hoàn tiền là 90 ngày.",
+  "answer": "The refund deadline is 90 days.",
   "evidenceStatus": "SUFFICIENT",
   "citations": [],
   "unresolvedAspects": []
 }
 ~~~
 
-Nó vẫn có thể sai nếu chính sách chỉ cho phép 7 ngày. Schema kiểm tra được kiểu và cấu trúc; nó không biết thời hạn thực tế trong tài liệu là bao nhiêu.
+It can still be wrong if the policy only allows 7 days. A schema checks types and structure; it does not know what the actual deadline in the documents is.
 
-Vì vậy, cần phân biệt các lớp:
+Therefore, separate these validation layers:
 
-| Lớp kiểm tra | Câu hỏi |
+| Validation Layer | Question |
 |---|---|
-| JSON parsing | Chuỗi có phải JSON hợp lệ không? |
-| Schema validation | Trường, kiểu và cấu trúc có đúng hợp đồng không? |
-| Domain validation | Giá trị có thỏa quy tắc nghiệp vụ không? |
-| Evidence validation | Citation có tồn tại và hỗ trợ nhận định không? |
-| Authorization | Người dùng có quyền xem nội dung và nguồn này không? |
-| Output policy | Kết quả có được phép hiển thị hoặc thực hiện hành động tiếp không? |
+| JSON parsing | Is the string valid JSON? |
+| Schema validation | Do fields, types, and structure match the contract? |
+| Domain validation | Do values satisfy business rules? |
+| Evidence validation | Do citations exist and support the assertions? |
+| Authorization | Does the user have permission to view this content and these sources? |
+| Output policy | Is the result allowed to be displayed or trigger subsequent actions? |
 
-Một kết quả chỉ nên được sử dụng khi đã vượt qua tất cả các lớp cần thiết cho use case.
+A result should only be used once it passes every layer required for the use case.
 
-## 3. Thiết kế DTO cho câu trả lời RAG
+## 3. Designing DTOs for RAG Answers
 
-DTO nên phản ánh đúng nhu cầu của ứng dụng, không nên yêu cầu model tạo những trường mà server có thể xác định chính xác hơn.
+DTOs should reflect the application's actual needs and avoid asking the model to generate fields that the server can determine more accurately.
 
-Ví dụ, ứng dụng có thể dùng các record sau:
+For example, an application can use the following records:
 
 ~~~java
 public enum EvidenceStatus {
@@ -114,81 +114,81 @@ public record StructuredAnswer(
 ) {}
 ~~~
 
-Các trường có ý nghĩa:
+Field meanings:
 
-| Trường | Kiểu | Ý nghĩa |
+| Field | Type | Meaning |
 |---|---|---|
-| answer | String | Nội dung trả lời cho người dùng |
-| evidenceStatus | EvidenceStatus | Mức độ bằng chứng hiện có |
-| citations | List<CitationRef> | Danh sách chunk được dùng làm nguồn |
-| unresolvedAspects | List<String> | Các phần câu hỏi chưa có đủ bằng chứng |
-| chunkId | String | ID của chunk trong context được cung cấp |
+| `answer` | `String` | Answer content for the user |
+| `evidenceStatus` | `EvidenceStatus` | Level of available evidence |
+| `citations` | `List<CitationRef>` | List of chunks used as sources |
+| `unresolvedAspects` | `List<String>` | Parts of the question lacking sufficient evidence |
+| `chunkId` | `String` | ID of the chunk in the provided context |
 
-Các annotation như NotBlank, NotNull và Valid là ràng buộc Bean Validation. Chúng giúp kiểm tra object ở runtime khi ứng dụng gọi Validator. Không nên mặc định mọi annotation Bean Validation đều tự động trở thành điều kiện trong JSON Schema được Spring AI tạo ra.
+Annotations such as `NotBlank`, `NotNull`, and `Valid` are Bean Validation constraints. They validate the object at runtime when the application invokes `Validator`. Do not assume every Bean Validation annotation automatically becomes a constraint inside the JSON Schema generated by Spring AI.
 
-### Chỉ yêu cầu model trả những gì nó có thể biết
+### Ask the Model Only for What It Can Know
 
-Model có thể chọn chunkId trong tập context và viết câu trả lời. Server nên lấy các thông tin nguồn đáng tin cậy từ metadata đã lưu:
+The model can select `chunkId` values from the context set and write the answer. The server should retrieve authoritative source details from stored metadata:
 
-- Tên tài liệu.
-- URL hoặc đường dẫn nội bộ.
-- Trang và section.
-- Phiên bản tài liệu.
-- Thời điểm hiệu lực.
-- Quyền truy cập.
-- Tenant sở hữu tài liệu.
+- Document title.
+- URL or internal path.
+- Page and section.
+- Document version.
+- Effective date.
+- Access permissions.
+- Owning tenant of the document.
 
-Không nên để model tự tạo URL, tenantId, accessGroup hoặc đường dẫn nguồn. Các trường đó phải được resolve từ dữ liệu do server quản lý.
+Do not let the model generate URLs, `tenantId`, `accessGroup`, or source paths on its own. Those fields must be resolved from server-managed data.
 
-### Giữ DTO nhỏ và rõ nghĩa
+### Keep DTOs Small and Clear
 
-Một schema quá lớn có thể làm model khó tuân thủ, tăng token và tạo thêm trường không cần thiết. Hãy bắt đầu với các trường thực sự được downstream sử dụng.
+An overly large schema makes it harder for the model to comply, increases token usage, and introduces unnecessary fields. Start with the fields actually consumed downstream.
 
-Nếu câu trả lời có nhiều loại nội dung, có thể tạo các DTO riêng theo use case thay vì một DTO tổng quát chứa hàng chục trường tùy chọn.
+If answers span distinct content types, create separate per-use-case DTOs instead of one monolithic DTO packed with dozens of optional fields.
 
-## 4. Structured output với ChatClient.entity()
+## 4. Structured Output with ChatClient.entity()
 
-Spring AI hỗ trợ chuyển kết quả chat thành Java type qua entity(Class). Khi gọi phương thức này, Spring AI sử dụng kiểu đích để tạo JSON Schema, hướng dẫn model trả dữ liệu theo schema và chuyển nội dung JSON thành object.
+Spring AI supports converting chat responses into Java types via `entity(Class)`. When calling this method, Spring AI uses the target type to generate a JSON Schema, instructs the model to follow the schema, and converts the JSON output into an object.
 
-Ví dụ:
+Example:
 
 ~~~java
 StructuredAnswer answer = chatClient.prompt()
     .system("""
-        Trả lời chỉ dựa trên bằng chứng trong context.
-        Chọn evidenceStatus phù hợp với mức độ bằng chứng.
-        Chỉ dẫn chunkId đã xuất hiện trong context.
-        Không tự tạo citation hoặc dữ kiện không có nguồn.
+        Answer solely based on evidence in the context.
+        Choose evidenceStatus matching the level of evidence.
+        Cite only chunkIds that appeared in the context.
+        Do not invent citations or unsourced facts.
         """)
     .user(question)
     .call()
     .entity(StructuredAnswer.class);
 ~~~
 
-Thay vì nhận một String từ content(), ứng dụng nhận một StructuredAnswer đã được parse.
+Instead of receiving a `String` from `content()`, the application receives a parsed `StructuredAnswer`.
 
-Điểm quan trọng: entity(...) mặc định hướng dẫn model tuân thủ schema nhưng không tự bảo đảm model luôn trả đúng cấu trúc. Nếu model thêm prose, bỏ trường bắt buộc, trả sai kiểu hoặc JSON không hợp lệ, quá trình chuyển đổi có thể thất bại.
+Key point: by default, `entity(...)` guides the model to follow the schema, but does not guarantee the model always returns valid structure. If the model adds prose, omits required fields, returns wrong types, or produces invalid JSON, conversion can fail.
 
-Đây là structured output ở cấp ChatClient. Nó không yêu cầu ứng dụng tự viết parser JSON trong trường hợp thông thường.
+This provides structured output at the `ChatClient` level. It relieves the application from writing manual JSON parsers for common cases.
 
-### Dùng ParameterizedTypeReference cho kiểu generic
+### Using ParameterizedTypeReference for Generic Types
 
-Với collection hoặc kiểu generic, cần cung cấp đầy đủ kiểu đích:
+For collections or generic types, supply the full target type:
 
 ~~~java
 List<StructuredAnswer> answers = chatClient.prompt()
-    .user("Tạo câu trả lời có cấu trúc cho từng câu hỏi trong danh sách.")
+    .user("Generate a structured answer for each question in the list.")
     .call()
     .entity(new ParameterizedTypeReference<List<StructuredAnswer>>() {});
 ~~~
 
-Không dùng entity(List.class) nếu downstream cần biết kiểu phần tử. Java type erasure khiến List.class không mô tả được phần tử là StructuredAnswer.
+Do not use `entity(List.class)` if downstream code needs the element type. Java type erasure prevents `List.class` from expressing that elements are `StructuredAnswer`.
 
-## 5. Schema được tạo từ Java type
+## 5. Schemas Generated from Java Types
 
-Spring AI có thể tạo JSON Schema từ Java class hoặc record. Schema mô tả các thuộc tính, kiểu dữ liệu, cấu trúc lồng nhau và các trường cần có.
+Spring AI can generate a JSON Schema from a Java class or record. The schema describes properties, data types, nested structures, and required fields.
 
-Ví dụ schema khái quát cho StructuredAnswer:
+Conceptual schema example for `StructuredAnswer`:
 
 ~~~json
 {
@@ -229,33 +229,33 @@ Ví dụ schema khái quát cho StructuredAnswer:
 }
 ~~~
 
-Đây là schema minh họa để giải thích cấu trúc, không phải bản JSON Schema chính xác được sinh ra cho mọi phiên bản hoặc mọi cấu hình mapper.
+This schema illustrates structure and is not the exact JSON Schema generated across every version or mapper configuration.
 
-### Các quyết định khi thiết kế schema
+### Schema Design Decisions
 
-- Dùng enum cho trường có tập giá trị hữu hạn.
-- Dùng array thay vì chuỗi phân cách dấu phẩy cho danh sách.
-- Xác định rõ trường bắt buộc và trường có thể vắng mặt.
-- Quy định kiểu ngày giờ và timezone nếu cần.
-- Giới hạn cấu trúc lồng nhau ở mức dễ kiểm tra.
-- Không dùng trường tự do khi downstream cần giá trị có kiểm soát.
-- Tách trường nội dung model tạo ra khỏi metadata server bổ sung.
+- Use enums for fields with a finite set of values.
+- Use arrays instead of comma-separated strings for lists.
+- Clearly distinguish required fields from nullable/optional fields.
+- Specify date/time formats and timezones when needed.
+- Keep nesting depth easy to validate.
+- Avoid free-text fields when downstream logic expects controlled values.
+- Separate model-generated content fields from server-enriched metadata.
 
-Nếu một trường có thể không có giá trị, cần quyết định rõ dùng null, danh sách rỗng hay trường tùy chọn. Ba biểu diễn này có ý nghĩa khác nhau đối với parser và downstream.
+If a field may have no value, explicitly decide between `null`, an empty list, or an optional field. Those three representations carry different meanings for parsers and downstream consumers.
 
-## 6. Provider-native structured output
+## 6. Provider-Native Structured Output
 
-Có hai cách chính để hướng model tạo cấu trúc.
+There are two main ways to guide a model to produce structured output.
 
-**Prompt-based structured output:** Spring AI thêm chỉ dẫn định dạng và schema vào prompt. Model được yêu cầu tuân thủ rồi ứng dụng parse phản hồi.
+**Prompt-based structured output:** Spring AI appends formatting instructions and the schema to the prompt. The model is instructed to comply and the application parses the response.
 
-**Provider-native structured output:** Spring AI gửi schema ở cấp API của provider để provider áp dụng ràng buộc trong quá trình tạo đầu ra.
+**Provider-native structured output:** Spring AI passes the schema at the provider API level so the provider enforces structural constraints during generation.
 
-Spring AI cung cấp tùy chọn useProviderStructuredOutput() trong cấu hình entity:
+Spring AI provides the `useProviderStructuredOutput()` option in the entity specification:
 
 ~~~java
 StructuredAnswer answer = chatClient.prompt()
-    .system("Trả lời theo bằng chứng và cấu trúc đã định nghĩa.")
+    .system("Answer according to the evidence and defined structure.")
     .user(question)
     .call()
     .entity(
@@ -264,26 +264,26 @@ StructuredAnswer answer = chatClient.prompt()
     );
 ~~~
 
-Cách này có thể giảm khả năng model trả sai định dạng và giảm phần hướng dẫn schema trong prompt. Tuy nhiên, khả năng native structured output phụ thuộc provider, model và tập con JSON Schema được hỗ trợ.
+This reduces formatting failures and trims schema instructions from the prompt. However, native structured output support depends on the provider, model, and supported JSON Schema subset.
 
-Không phải mọi provider đều hỗ trợ cùng một kiểu schema. Trước khi bật trong production, cần kiểm tra:
+Not every provider supports the same schema features. Before enabling in production, verify:
 
-- Model cụ thể có hỗ trợ native structured output không.
-- Provider hỗ trợ những từ khóa JSON Schema nào.
-- Có giới hạn enum, nested object, optional field hoặc array không.
-- Schema có bị giới hạn kích thước hay độ sâu không.
-- Hành vi khi provider từ chối hoặc không thể đáp ứng schema.
-- Cách adapter Spring AI ánh xạ tùy chọn native output.
+- Whether the specific model supports native structured output.
+- Which JSON Schema keywords the provider supports.
+- Whether there are limits on enums, nested objects, optional fields, or arrays.
+- Whether schema size or nesting depth is capped.
+- Behavior when the provider rejects or cannot satisfy a schema.
+- How the Spring AI adapter maps native output options.
 
-Provider-native output tăng khả năng tuân thủ cấu trúc; nó không xác nhận sự thật trong nội dung.
+Provider-native output improves structural compliance; it does not verify factual truth in the content.
 
-## 7. Kiểm tra schema và tự sửa lỗi với validateSchema()
+## 7. Schema Validation and Self-Correction with validateSchema()
 
-Để tăng độ tin cậy, Spring AI hỗ trợ validateSchema() trên entity specification.
+To increase reliability, Spring AI supports `validateSchema()` on the entity specification.
 
 ~~~java
 StructuredAnswer answer = chatClient.prompt()
-    .system("Trả lời dựa trên context và tuân thủ schema.")
+    .system("Answer based on context and adhere to the schema.")
     .user(question)
     .call()
     .entity(
@@ -292,17 +292,17 @@ StructuredAnswer answer = chatClient.prompt()
     );
 ~~~
 
-Khi bật validateSchema(), Spring AI sử dụng StructuredOutputValidationAdvisor để:
+When `validateSchema()` is enabled, Spring AI uses `StructuredOutputValidationAdvisor` to:
 
-1. Nhận phản hồi từ model.
-2. Kiểm tra JSON theo schema của kiểu đích.
-3. Nếu schema không hợp lệ, bổ sung thông báo lỗi vào prompt.
-4. Gọi model lại để yêu cầu sửa cấu trúc.
-5. Dừng khi hợp lệ hoặc đạt giới hạn số lần lặp.
+1. Receive the response from the model.
+2. Validate the JSON against the target type's schema.
+3. If the schema is invalid, append error details to the prompt.
+4. Call the model again asking it to fix the structure.
+5. Stop once valid or when the retry limit is reached.
 
-Mặc định advisor cho phép tối đa ba lần lặp lại; có thể cấu hình số lần khác bằng StructuredOutputValidationAdvisor. Cần nhớ mỗi lần lặp lại là một lần gọi model bổ sung, làm tăng latency và token usage.
+By default, the advisor allows up to three repeat attempts; a different count can be configured on `StructuredOutputValidationAdvisor`. Keep in mind each retry is an additional model call, increasing latency and token usage.
 
-Có thể kết hợp provider-native output với schema validation:
+You can combine provider-native output with schema validation:
 
 ~~~java
 StructuredAnswer answer = chatClient.prompt()
@@ -316,16 +316,16 @@ StructuredAnswer answer = chatClient.prompt()
     );
 ~~~
 
-Hai cơ chế có mục tiêu khác nhau:
+The two mechanisms serve distinct purposes:
 
-- useProviderStructuredOutput() yêu cầu provider ràng buộc định dạng ngay ở API.
-- validateSchema() kiểm tra phản hồi nhận được và thử yêu cầu model sửa khi schema không đạt.
+- `useProviderStructuredOutput()` asks the provider to constrain formatting directly at the API layer.
+- `validateSchema()` checks the received response and asks the model to repair schema failures.
 
-Không nên bật retry vô hạn. Giới hạn số lần lặp và theo dõi token usage tích lũy của cả quá trình.
+Do not enable unbounded retries. Cap the retry count and monitor cumulative token usage across the whole sequence.
 
-### Tùy chỉnh số lần tự sửa
+### Customizing Repeat Attempts
 
-Nếu cần điều chỉnh số lần lặp, có thể cấu hình StructuredOutputValidationAdvisor riêng:
+If you need to adjust the retry count, configure `StructuredOutputValidationAdvisor` explicitly:
 
 ~~~java
 StructuredOutputValidationAdvisor validationAdvisor =
@@ -339,23 +339,23 @@ ChatClient validatedChatClient = ChatClient.builder(chatModel)
     .build();
 ~~~
 
-Khi đăng ký advisor riêng, cần kiểm tra thứ tự và cấu hình advisor mặc định của ChatClient để tránh vô tình tạo nhiều vòng validation. Advisor được đăng ký tường minh thay thế advisor tự động tương ứng được bật bởi validateSchema().
+When registering a custom advisor, check advisor ordering and default `ChatClient` advisors to avoid accidentally running multiple validation loops. An explicitly registered advisor replaces the corresponding automatic advisor enabled by `validateSchema()`.
 
-## 8. Schema validation không thay thế Bean Validation và domain validation
+## 8. Schema Validation Does Not Replace Bean Validation and Domain Validation
 
-JSON Schema có thể kiểm tra cấu trúc, nhưng nhiều quy tắc nghiệp vụ cần kiểm tra ở Java.
+JSON Schema can validate structure, while many business rules must be checked in Java.
 
-Ví dụ:
+Examples:
 
-- answer không được để trống.
-- citations không được null.
-- chunkId phải thuộc danh sách Document đã truy xuất.
-- Nếu status là INSUFFICIENT, câu trả lời phải nêu rõ chưa đủ bằng chứng.
-- Một câu trả lời yêu cầu citation bắt buộc phải có ít nhất một nguồn.
-- Ngày hiệu lực của tài liệu phải phù hợp với thời điểm truy vấn.
-- Nội dung không được vượt giới hạn ký tự của giao diện.
+- `answer` must not be blank.
+- `citations` must not be null.
+- `chunkId` must belong to the retrieved `Document` list.
+- If `status` is `INSUFFICIENT`, the answer must clearly state evidence is insufficient.
+- An answer requiring citations must have at least one source.
+- The document's effective date must match the query timeframe.
+- Content must not exceed UI character limits.
 
-Có thể dùng Jakarta Bean Validation:
+Jakarta Bean Validation can be used:
 
 ~~~java
 Set<ConstraintViolation<StructuredAnswer>> violations =
@@ -368,11 +368,11 @@ if (!violations.isEmpty()) {
 }
 ~~~
 
-Các annotation như NotBlank, NotNull, Size, Pattern, Min và Max có thể giúp kiểm tra giá trị. Với quy tắc liên trường, hãy viết domain validator riêng thay vì cố nhồi mọi điều kiện vào schema.
+Annotations like `NotBlank`, `NotNull`, `Size`, `Pattern`, `Min`, and `Max` help validate values. For cross-field rules, write a dedicated domain validator rather than cramming every condition into the schema.
 
-### Kiểm tra citation bằng dữ liệu server
+### Verifying Citations Against Server Data
 
-Giả sử ứng dụng đã truy xuất các Document được phép và lưu vào map theo chunkId:
+Suppose the application retrieved permitted `Document`s and indexed them in a map by `chunkId`:
 
 ~~~java
 Map<String, Document> retrievedById =
@@ -393,50 +393,50 @@ for (CitationRef citation : answer.citations()) {
 }
 ~~~
 
-Đoạn mã kiểm tra citation có trỏ đến chunk trong context đã cung cấp hay không. Nó chưa chứng minh claim trong câu trả lời được chunk hỗ trợ. Với yêu cầu cao hơn, cần kiểm tra claim–evidence bằng quy tắc, model đánh giá riêng hoặc review của con người.
+This snippet checks whether each citation points to a chunk in the supplied context. It does not prove the answer's claims are supported by that chunk. Higher-assurance use cases require claim–evidence verification via rules, a dedicated evaluator model, or human review.
 
-Sau khi xác minh chunkId, server có thể lấy title, page, source URL và version từ metadata thật để tạo citation hiển thị. Không lấy các trường này từ nội dung model tự tạo.
+After verifying `chunkId`, the server can pull `title`, `page`, `source URL`, and `version` from real metadata to render citations. Never take these fields from model-generated content.
 
-## 9. Quy trình kiểm tra nhiều lớp trước khi phát hành
+## 9. Multi-Layer Validation Workflow Before Release
 
-Một pipeline an toàn có thể thực hiện theo thứ tự:
+A safe pipeline can execute in this order:
 
 ~~~mermaid
 flowchart TD
-    A["Retrieval và context"] --> B["ChatModel structured output"]
-    B --> C["Parse thành DTO"]
-    C --> D{"JSON Schema hợp lệ?"}
-    D -->|Không| E["Tự sửa có giới hạn"]
+    A["Retrieval and Context"] --> B["ChatModel Structured Output"]
+    B --> C["Parse into DTO"]
+    C --> D{"JSON Schema Valid?"}
+    D -->|No| E["Bounded Self-Correction"]
     E --> B
-    D -->|Có| F["Bean Validation"]
-    F --> G{"Domain rules hợp lệ?"}
-    G -->|Không| H["Từ chối / xử lý lỗi"]
-    G -->|Có| I["Kiểm tra citation và quyền"]
-    I --> J{"Bằng chứng hợp lệ?"}
-    J -->|Không| H
-    J -->|Có| K["Resolve nguồn từ server"]
-    K --> L["Trả kết quả đã xác minh"]
+    D -->|Yes| F["Bean Validation"]
+    F --> G{"Domain Rules Valid?"}
+    G -->|No| H["Reject / Error Handling"]
+    G -->|Yes| I["Check Citations and Permissions"]
+    I --> J{"Evidence Valid?"}
+    J -->|No| H
+    J -->|Yes| K["Resolve Sources from Server"]
+    K --> L["Return Verified Result"]
 ~~~
 
-Trình tự này giúp phân biệt lỗi định dạng với lỗi nghiệp vụ và lỗi bằng chứng.
+This sequence separates formatting errors from business-rule and evidence errors.
 
-| Bước | Ví dụ lỗi | Xử lý |
+| Step | Example Error | Handling |
 |---|---|---|
-| Parse | JSON bị cắt hoặc có prose ngoài JSON | Chuyển đổi thất bại; có thể yêu cầu sửa |
-| Schema | Thiếu answer hoặc enum không hợp lệ | validateSchema và retry có giới hạn |
-| Bean Validation | answer rỗng hoặc danh sách quá dài | Từ chối DTO |
-| Domain | Trạng thái mâu thuẫn với nội dung | Kiểm tra quy tắc nghiệp vụ |
-| Citation | chunkId không nằm trong context | Loại kết quả hoặc yêu cầu xử lý lại |
-| Authorization | Người dùng không có quyền với nguồn | Không trả nội dung hoặc citation |
-| Output policy | Nội dung vi phạm chính sách | Chặn phát hành hoặc chuyển review |
+| Parse | Truncated JSON or prose outside JSON | Conversion fails; optionally request repair |
+| Schema | Missing `answer` or invalid enum | `validateSchema` and bounded retry |
+| Bean Validation | Blank `answer` or oversized list | Reject DTO |
+| Domain | Status contradicts content | Evaluate business rules |
+| Citation | `chunkId` absent from context | Drop result or reprocess |
+| Authorization | User lacks permission for source | Withhold content and citation |
+| Output policy | Content violates policy | Block release or route to review |
 
-Không nên đưa kết quả chưa xác minh vào cơ sở dữ liệu nghiệp vụ hoặc thực hiện hành động tự động.
+Never persist unverified results into business databases or trigger automated actions from them.
 
-## 10. Xử lý trường hợp thiếu bằng chứng
+## 10. Handling Insufficient Evidence
 
-Một schema tốt nên biểu diễn được tình huống hệ thống không tìm thấy đủ bằng chứng. Nếu chỉ có trường answer, model có thể bị thúc ép tạo ra một câu trả lời dù context không hỗ trợ.
+A well-designed schema should represent situations where the system lacks sufficient evidence. Having only an `answer` field pressures the model into fabricating an answer even when context offers no support.
 
-Có thể dùng enum:
+An enum can be used:
 
 ~~~java
 public enum EvidenceStatus {
@@ -446,25 +446,25 @@ public enum EvidenceStatus {
 }
 ~~~
 
-Ý nghĩa:
+Meanings:
 
-- SUFFICIENT: context có đủ bằng chứng cho câu hỏi trong phạm vi đã xác định.
-- PARTIAL: có một phần bằng chứng, nhưng còn khía cạnh chưa được giải đáp.
-- INSUFFICIENT: không có đủ bằng chứng để đưa ra kết luận đáng tin cậy.
+- `SUFFICIENT`: context holds enough evidence for the question within the defined scope.
+- `PARTIAL`: partial evidence exists, while some aspects remain unanswered.
+- `INSUFFICIENT`: insufficient evidence to form a reliable conclusion.
 
-Prompt cần yêu cầu model chọn trạng thái phù hợp và liệt kê các phần còn thiếu. Server có thể áp dụng quy tắc:
+The prompt should instruct the model to pick the appropriate status and list missing aspects. The server can enforce rules:
 
-- INSUFFICIENT: không trình bày kết luận như một sự thật đã xác minh.
-- PARTIAL: phân biệt rõ phần đã có nguồn và phần chưa có thông tin.
-- SUFFICIENT: vẫn phải xác minh citation trước khi hiển thị.
+- `INSUFFICIENT`: do not present conclusions as verified facts.
+- `PARTIAL`: clearly distinguish sourced parts from missing information.
+- `SUFFICIENT`: still verify citations before displaying.
 
-Không nên dùng một trường confidence do model tự khai báo làm bằng chứng rằng câu trả lời đúng. Nếu cần confidence, phải xác định cách hiệu chỉnh và đánh giá trên dữ liệu có nhãn.
+Do not use a model-reported `confidence` field as proof an answer is correct. If confidence scores are needed, define calibration and evaluate them on labeled datasets.
 
-## 11. Lấy cả DTO và metadata của ChatResponse
+## 11. Retrieving Both the DTO and ChatResponse Metadata
 
-Trong một ứng dụng production, ngoài DTO có thể cần token usage, model metadata, finish reason hoặc thông tin phục vụ tracing.
+In a production application, beyond the DTO, you may need token usage, model metadata, finish reason, or tracing details.
 
-Spring AI hỗ trợ responseEntity() để nhận cả ChatResponse và entity có cấu trúc:
+Spring AI supports `responseEntity()` to return both the `ChatResponse` and the structured entity:
 
 ~~~java
 var response = chatClient.prompt()
@@ -483,45 +483,45 @@ ChatResponse rawResponse = response.response();
 var usage = rawResponse.getMetadata().getUsage();
 ~~~
 
-Cách này hữu ích để:
+This is useful for:
 
-- Ghi nhận token usage.
-- Theo dõi model và generation metadata.
-- Đo chi phí của các lần retry validation.
-- Liên kết DTO với trace của request.
-- Phân tích trường hợp model trả lời không đạt.
+- Recording token usage.
+- Tracking model and generation metadata.
+- Measuring the cost of validation retries.
+- Linking the DTO to the request trace.
+- Analyzing failed model responses.
 
-Khi validateSchema() thực hiện nhiều lần gọi, usage có thể được tích lũy qua các lần thử. Hãy dùng metadata trả về để theo dõi tổng chi phí thay vì chỉ tính lần gọi cuối.
+When `validateSchema()` performs multiple calls, token usage accumulates across attempts. Use the returned metadata to track total cost rather than counting only the final attempt.
 
-Không log toàn bộ prompt hoặc context nếu chúng chứa dữ liệu nhạy cảm. Có thể lưu request ID, model ID, schema version, số token, trạng thái validation và hash của context.
+Do not log full prompts or contexts if they contain sensitive data. Store request ID, model ID, schema version, token counts, validation status, and context hashes instead.
 
-## 12. Streaming và structured output
+## 12. Streaming and Structured Output
 
-entity(...) yêu cầu phản hồi hoàn chỉnh từ model và thuộc luồng call(). Nó không phải API streaming typed object. Khi dùng stream(), Spring AI trả các phần nội dung theo thời gian, chưa có object hoàn chỉnh để kiểm tra schema.
+`entity(...)` requires a complete response from the model and belongs to the `call()` flow. It is not a typed-object streaming API. When using `stream()`, Spring AI emits content chunks over time before a complete object exists to validate against a schema.
 
-Nếu giao diện cần hiển thị tiến trình, có thể:
+If the UI needs to show progress, you can:
 
-- Hiển thị trạng thái “đang xử lý” trong lúc generation.
-- Chờ kết quả structured output hoàn chỉnh rồi mới hiển thị các trường.
-- Dùng streaming văn bản cho phần giải thích không mang tính giao dịch, sau đó gọi một bước structured output riêng nếu cần dữ liệu có schema.
-- Buffer toàn bộ đầu ra rồi parse/validate trước khi chuyển sang downstream.
+- Display a "processing" indicator during generation.
+- Wait for the complete structured output before rendering fields.
+- Stream plain-text explanations for non-transactional prose, then invoke a separate structured output step when schema-validated data is needed.
+- Buffer the full output and parse/validate before passing downstream.
 
-Không gửi từng mảnh JSON chưa hoàn chỉnh đến service thực hiện hành động. Nếu dữ liệu cần schema validation, chỉ phát hành sau khi đã nhận đủ nội dung và kiểm tra thành công.
+Never send partial, incomplete JSON fragments to services that execute actions. Whenever schema validation is required, release data only after receiving the full payload and passing validation.
 
 ## 13. Custom StructuredOutputConverter
 
-Trong trường hợp đặc biệt, ứng dụng có thể truyền StructuredOutputConverter<T> trực tiếp vào entity(...). Spring AI cung cấp một số converter:
+In special cases, the application can pass a `StructuredOutputConverter<T>` directly to `entity(...)`. Spring AI provides several converters:
 
-| Converter | Mục đích |
+| Converter | Purpose |
 |---|---|
-| BeanOutputConverter | Chuyển JSON thành Java bean hoặc record |
-| MapOutputConverter | Chuyển JSON thành Map |
-| ListOutputConverter | Chuyển danh sách theo định dạng mà converter hỗ trợ |
-| Custom converter | Xử lý định dạng hoặc quy tắc parse riêng |
+| `BeanOutputConverter` | Converts JSON into a Java bean or record |
+| `MapOutputConverter` | Converts JSON into a `Map` |
+| `ListOutputConverter` | Converts lists in a format supported by the converter |
+| Custom converter | Handles custom formatting or parsing rules |
 
-BeanOutputConverter thường đủ cho structured JSON. Custom converter phù hợp khi model trả JSON trong Markdown fence hoặc ứng dụng cần định dạng khác.
+`BeanOutputConverter` is usually sufficient for structured JSON. A custom converter fits cases where a model wraps JSON in Markdown fences or the application needs a different format.
 
-Ví dụ ý tưởng custom converter:
+Conceptual custom converter example:
 
 ~~~java
 public final class AnswerOutputConverter
@@ -547,123 +547,123 @@ public final class AnswerOutputConverter
     }
 
     private String extractJsonPayload(String source) {
-        // Chỉ loại bỏ wrapper định dạng đã được xác định rõ.
-        // Không tìm và parse một đoạn JSON tùy ý trong prose.
+        // Only strip well-defined formatting wrappers.
+        // Do not search for and parse arbitrary JSON snippets inside prose.
         return source.trim();
     }
 }
 ~~~
 
-Đoạn mã là skeleton. Hàm extractJsonPayload cần được triển khai theo định dạng thực tế và có kiểm thử. Không nên viết parser quá dễ dãi đến mức chấp nhận nhiều phần JSON hoặc bỏ qua nội dung không rõ nguồn gốc.
+This snippet is a skeleton. `extractJsonPayload` must be implemented for the actual format and covered by tests. Do not write a parser so permissive that it accepts multiple JSON fragments or ignores unverified surrounding content.
 
-Với custom converter, nếu getJsonSchema() cung cấp schema hợp lệ, các cơ chế schema validation và provider structured output có thể dùng schema đó theo khả năng của phiên bản. Với định dạng không có JSON Schema như CSV hoặc YAML, cần validation riêng; không giả định validateSchema() có thể kiểm tra cấu trúc ngoài JSON Schema.
+With a custom converter, if `getJsonSchema()` returns a valid schema, schema validation and provider structured output mechanisms can use that schema as supported by your version. For non-JSON-Schema formats such as CSV or YAML, write dedicated validation; do not assume `validateSchema()` validates non-JSON structures.
 
-## 14. Versioning schema và tương thích downstream
+## 14. Schema Versioning and Downstream Compatibility
 
-Schema có thể thay đổi theo thời gian. Ví dụ, phiên bản đầu chỉ có answer và citations; phiên bản sau bổ sung evidenceStatus hoặc unresolvedAspects.
+Schemas evolve over time. For example, version one might only contain `answer` and `citations`, while a later version adds `evidenceStatus` or `unresolvedAspects`.
 
-Nên quản lý:
+Track:
 
 - DTO/schema version.
 - Prompt version.
 - Model/provider revision.
-- Parser/converter version nếu có.
-- Quy tắc domain validation.
-- Cách migrate dữ liệu đã lưu.
+- Parser/converter version, if applicable.
+- Domain validation rules.
+- Migration strategy for persisted data.
 
-Khi thay đổi schema:
+When changing a schema:
 
-1. Xác định trường nào được thêm, bỏ hoặc đổi kiểu.
-2. Kiểm tra provider có hỗ trợ schema mới không.
-3. Kiểm tra downstream có phụ thuộc trường cũ không.
-4. Dùng version rõ ràng nếu dữ liệu được lưu lâu dài.
-5. Chạy test với các phản hồi cũ và mới.
-6. Triển khai theo giai đoạn nếu nhiều service cùng đọc DTO.
+1. Identify which fields are added, removed, or change type.
+2. Verify whether the provider supports the updated schema.
+3. Check whether downstream consumers depend on old fields.
+4. Use explicit versions if records are stored long-term.
+5. Run tests against both old and new response payloads.
+6. Roll out in phases if multiple services read the DTO.
 
-Thay đổi additive có thể dễ tương thích hơn, nhưng vẫn cần xem trường mới có bắt buộc hay không và provider xử lý additional properties thế nào.
+Additive changes can be easier to keep compatible, though you still must check whether new fields are required and how the provider handles `additionalProperties`.
 
-Không để model tự chọn schema version. Server nên xác định schema đích cho request và kiểm tra phiên bản trước khi dùng kết quả.
+Never let the model choose the schema version. The server must determine the target schema for the request and verify the version before consuming results.
 
-## 15. Bảo mật khi nhận structured output
+## 15. Security When Receiving Structured Output
 
-Structured output không tự làm nội dung an toàn. Một object đúng schema vẫn có thể chứa chỉ dẫn nguy hiểm, dữ liệu nhạy cảm hoặc URL giả mạo.
+Structured output does not automatically make content safe. A schema-valid object can still contain dangerous instructions, sensitive data, or spoofed URLs.
 
-Các nguyên tắc:
+Principles:
 
-- Coi mọi trường model tạo ra là dữ liệu không đáng tin cậy.
-- Không dùng trực tiếp trường answer làm SQL, shell command hoặc nội dung HTML chưa escape.
-- Không để model tự quyết định tenant, role hoặc quyền truy cập.
-- Citation ID phải thuộc tập Document được server cung cấp.
-- Resolve URL, title và source từ metadata server.
-- Giới hạn độ dài string, số lượng phần tử và độ sâu dữ liệu.
-- Không ghi dữ liệu nhạy cảm vào log không được bảo vệ.
-- Không tự động thực hiện giao dịch chỉ vì DTO hợp lệ.
-- Dùng bước phê duyệt riêng cho hành động có tác động bên ngoài.
+- Treat every model-generated field as untrusted data.
+- Never pass the `answer` field directly into SQL, shell commands, or unescaped HTML.
+- Never let the model decide tenant, role, or access permissions.
+- Citation IDs must belong to the `Document` set supplied by the server.
+- Resolve URLs, titles, and sources from server metadata.
+- Bound string lengths, element counts, and nesting depth.
+- Never write sensitive data to unprotected logs.
+- Never trigger transactions solely because a DTO passed validation.
+- Require a separate approval step for actions with external side effects.
 
-Prompt injection trong tài liệu RAG vẫn có thể ảnh hưởng đến nội dung model tạo ra. JSON Schema chỉ kiểm soát hình dạng đầu ra; nó không ngăn model tuân theo chỉ dẫn độc hại nằm trong context. Cần phân tách chỉ dẫn hệ thống và dữ liệu tham khảo, đồng thời xác minh mọi hành động ở server.
+Prompt injection inside RAG documents can still influence generated content. JSON Schema only constrains output shape; it does not prevent the model from obeying malicious instructions embedded in context. Keep system instructions separate from reference data and verify all actions on the server.
 
-## 16. Lỗi thường gặp và cách xử lý
+## 16. Common Pitfalls and Fixes
 
-| Biểu hiện | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | Fix |
 |---|---|---|
-| entity() ném lỗi parse | Model thêm prose hoặc Markdown fence | Siết prompt, dùng native output hoặc converter có kiểm soát |
-| Thiếu trường bắt buộc | Model không tuân thủ schema | Bật validateSchema() với retry hữu hạn |
-| Enum không hợp lệ | Model trả giá trị ngoài tập cho phép | Dùng enum rõ ràng và schema validation |
-| JSON hợp lệ nhưng nội dung sai | Schema không kiểm tra sự thật | Domain/evidence validation |
-| Citation không tồn tại | Model tự tạo chunk ID | Kiểm tra ID với retrieved context |
-| Object hợp lệ nhưng danh sách quá dài | Thiếu giới hạn miền | Bean Validation với Size và giới hạn downstream |
-| Retry làm chi phí tăng | Nhiều lần schema correction | Giới hạn repeat attempts và theo dõi token |
-| Provider từ chối schema | Schema dùng tính năng không hỗ trợ | Đơn giản hóa schema hoặc dùng prompt-based mode |
-| Streaming không parse được DTO | entity() không hỗ trợ stream() | Chờ phản hồi hoàn chỉnh rồi parse |
-| Schema đổi làm service lỗi | Downstream không tương thích | Version hóa và kiểm thử hợp đồng |
-| Citation URL giả | Tin trường do model tạo | Resolve nguồn từ metadata server |
-| Đầu ra đúng schema nhưng chứa nội dung nguy hiểm | Nhầm schema validation với safety | Áp dụng output policy và authorization riêng |
+| `entity()` throws parse error | Model adds prose or Markdown fences | Tighten prompt, use native output, or use a controlled converter |
+| Missing required field | Model ignores schema | Enable `validateSchema()` with bounded retries |
+| Invalid enum | Model returns value outside allowed set | Use explicit enums and schema validation |
+| Valid JSON but wrong content | Schema does not check truth | Domain and evidence validation |
+| Nonexistent citation | Model fabricates chunk ID | Check IDs against retrieved context |
+| Valid object but oversized list | Missing domain bounds | Bean Validation with `@Size` and downstream limits |
+| Retries drive up cost | Repeated schema correction loops | Cap repeat attempts and monitor tokens |
+| Provider rejects schema | Schema uses unsupported features | Simplify schema or use prompt-based mode |
+| Streaming cannot parse DTO | `entity()` does not support `stream()` | Wait for complete response before parsing |
+| Schema change breaks service | Incompatible downstream consumers | Version contracts and run contract tests |
+| Fake citation URL | Trusting model-generated fields | Resolve sources from server metadata |
+| Schema-valid output holds dangerous content | Confusing schema validation with safety | Apply output policy and authorization separately |
 
-Khi điều tra, cần lưu trạng thái của từng lớp: parse, schema, Bean Validation, domain, evidence và authorization. Một lỗi “invalid output” chung chung không đủ để biết nên sửa prompt, schema, model hay dữ liệu truy xuất.
+When investigating, log the status of each layer: parse, schema, Bean Validation, domain, evidence, and authorization. A generic "invalid output" error is not enough to tell whether to fix the prompt, schema, model, or retrieved data.
 
-## 17. Bài thực hành: tạo câu trả lời RAG có schema
+## 17. Lab Exercise: Building a Schema-Validated RAG Answer
 
-Dùng corpus giả lập về chính sách hoàn tiền, giao hàng và bảo hành.
+Use a mock corpus covering refund, shipping, and warranty policies.
 
-1. Tạo record StructuredAnswer gồm answer, evidenceStatus, citations và unresolvedAspects.
-2. Tạo enum EvidenceStatus với ba giá trị SUFFICIENT, PARTIAL và INSUFFICIENT.
-3. Truy xuất một số Document và giữ chunkId cùng metadata nguồn.
-4. Cấu hình ChatClient yêu cầu model trả StructuredAnswer.
-5. Chạy entity(StructuredAnswer.class) và quan sát JSON parse.
-6. Bật useProviderStructuredOutput() nếu model/provider hỗ trợ.
-7. Bật validateSchema() để kiểm tra và tự sửa lỗi cấu trúc có giới hạn.
-8. Dùng Jakarta Bean Validation kiểm tra trường rỗng, null và kích thước danh sách.
-9. Xác minh mọi citation chunkId thuộc tập Document đã truy xuất.
-10. Resolve title, page và URL từ metadata server thay vì dùng dữ liệu model tự khai.
-11. Thử câu hỏi không có bằng chứng và xác nhận status là INSUFFICIENT hoặc PARTIAL phù hợp.
-12. Thử JSON thiếu trường, enum sai và citation giả để kiểm tra từng lớp validation.
-13. Dùng responseEntity() ghi nhận token usage và số lần validation retry.
-14. Chạy lại benchmark với câu hỏi có nhãn, đo schema pass rate, citation accuracy và answer correctness.
+1. Create a `StructuredAnswer` record containing `answer`, `evidenceStatus`, `citations`, and `unresolvedAspects`.
+2. Create an `EvidenceStatus` enum with three values: `SUFFICIENT`, `PARTIAL`, and `INSUFFICIENT`.
+3. Retrieve several `Document`s while preserving `chunkId` and source metadata.
+4. Configure `ChatClient` to ask the model to return `StructuredAnswer`.
+5. Run `entity(StructuredAnswer.class)` and observe JSON parsing.
+6. Enable `useProviderStructuredOutput()` if supported by your model/provider.
+7. Enable `validateSchema()` for bounded structural validation and self-correction.
+8. Use Jakarta Bean Validation to check blank fields, nulls, and list sizes.
+9. Verify every citation `chunkId` belongs to the retrieved `Document` set.
+10. Resolve `title`, `page`, and `URL` from server metadata instead of trusting model-reported data.
+11. Test a question with no evidence and confirm status is appropriately `INSUFFICIENT` or `PARTIAL`.
+12. Test JSON with missing fields, invalid enums, and fake citations to verify every validation layer.
+13. Use `responseEntity()` to record token usage and validation retry counts.
+14. Re-run the benchmark with labeled questions, measuring schema pass rate, citation accuracy, and answer correctness.
 
-Bài thực hành đạt khi ứng dụng chỉ phát hành object đã parse và vượt qua các validation cần thiết; citation phải trỏ đến nguồn có thật trong context; trường hợp thiếu bằng chứng phải được biểu diễn rõ ràng; lỗi schema không tạo vòng lặp retry vô hạn.
+The exercise succeeds when the application releases only parsed objects that pass all required validations; citations must point to real sources in context; insufficient-evidence cases must be represented clearly; and schema errors must not trigger infinite retry loops.
 
-## 18. Checklist trước khi phát hành structured answer
+## 18. Pre-Release Checklist for Structured Answers
 
-- [ ] DTO phản ánh đúng hợp đồng dữ liệu downstream cần.
-- [ ] Các trường bắt buộc, optional, null và empty list được định nghĩa rõ.
-- [ ] Enum và kiểu dữ liệu được dùng cho trường có tập giá trị hữu hạn.
-- [ ] entity() được dùng khi cần Java object thay cho text tự do.
-- [ ] Generic type dùng ParameterizedTypeReference phù hợp.
-- [ ] Đã xác minh khả năng provider-native structured output.
-- [ ] Đã bật validateSchema() khi cần và giới hạn số lần lặp.
-- [ ] Đã kiểm tra Bean Validation và domain invariants độc lập.
-- [ ] Citation ID được xác minh trong retrieved context.
-- [ ] Source metadata được resolve từ server.
-- [ ] Đã xử lý thiếu bằng chứng và câu hỏi ngoài phạm vi.
-- [ ] Đã kiểm tra token usage và chi phí của retry.
-- [ ] Không dùng entity() như API streaming.
-- [ ] Schema và DTO được version hóa khi cần lưu lâu dài.
-- [ ] Output được kiểm tra quyền và chính sách trước khi dùng.
-- [ ] Không thực hiện hành động nghiệp vụ chỉ dựa trên object model tạo ra.
+- [ ] DTO matches the exact data contract required downstream.
+- [ ] Required fields, optional fields, `null`, and empty lists are clearly defined.
+- [ ] Enums and strict types are used for fields with finite value sets.
+- [ ] `entity()` is used when a Java object is needed instead of free text.
+- [ ] Generic types use `ParameterizedTypeReference` appropriately.
+- [ ] Provider-native structured output capability is verified.
+- [ ] `validateSchema()` is enabled when needed with bounded retry attempts.
+- [ ] Bean Validation and domain invariants are checked independently.
+- [ ] Citation IDs are verified against retrieved context.
+- [ ] Source metadata is resolved from the server.
+- [ ] Missing evidence and out-of-scope questions are handled properly.
+- [ ] Token usage and retry costs are measured.
+- [ ] `entity()` is not used as a streaming API.
+- [ ] Schemas and DTOs are versioned when persisted long-term.
+- [ ] Output passes authorization and policy checks before use.
+- [ ] No business actions are triggered solely on a model-generated object.
 
-Structured output giúp SPRING_AI_RAG chuyển câu trả lời tự do thành dữ liệu có kiểu để xử lý ổn định. Spring AI cung cấp entity(), JSON Schema generation, provider-native structured output và validateSchema() để tăng độ tin cậy về cấu trúc. Nhưng schema chỉ kiểm tra hình dạng; ứng dụng vẫn phải kiểm tra quy tắc nghiệp vụ, citation, quyền truy cập và mức độ được bằng chứng hỗ trợ trước khi phát hành kết quả.
+Structured output helps `SPRING_AI_RAG` turn free-form answers into typed data for reliable processing. Spring AI provides `entity()`, JSON Schema generation, provider-native structured output, and `validateSchema()` to improve structural reliability. Yet a schema only checks shape; the application must still verify business rules, citations, access permissions, and evidence support before releasing results.
 
-## 19. Tài liệu tham khảo
+## 19. References
 
 - Spring AI Reference — Structured Output: https://docs.spring.io/spring-ai/reference/api/structured-output.html
 - Spring AI Reference — Schema Validation and Self-Correction: https://docs.spring.io/spring-ai/reference/api/structured-output/validation.html
@@ -671,4 +671,3 @@ Structured output giúp SPRING_AI_RAG chuyển câu trả lời tự do thành d
 - Spring AI Reference — Output Converters: https://docs.spring.io/spring-ai/reference/api/structured-output/converters.html
 - Spring AI Reference — ChatClient API: https://docs.spring.io/spring-ai/reference/api/chatclient.html
 - Jakarta Bean Validation: https://jakarta.ee/specifications/bean-validation/
-

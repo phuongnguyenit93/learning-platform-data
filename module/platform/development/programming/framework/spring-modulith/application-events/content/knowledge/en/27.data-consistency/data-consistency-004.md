@@ -1,82 +1,82 @@
-# Đọc dữ liệu cũ trong ứng dụng dùng application events
+# Stale reads in applications using application events
 
-Một lệnh nghiệp vụ có thể cập nhật dữ liệu thành công nhưng màn hình đọc ngay sau đó vẫn hiển thị trạng thái trước khi cập nhật. Hiện tượng này thường được gọi là **stale read**: truy vấn trả về dữ liệu hợp lệ tại một thời điểm trước đó, nhưng chưa phản ánh thay đổi mới nhất mà người dùng vừa thực hiện. Trong ứng dụng dùng application events, nguyên nhân phổ biến là read model được cập nhật bất đồng bộ sau khi transaction ghi dữ liệu đã commit.
+A business command may update data successfully, yet a read screen immediately afterward still displays the pre-update state. This phenomenon is commonly called a **stale read**: a query returns data that was valid at an earlier point in time, without yet reflecting the latest change the user just made. In applications using application events, the common cause is that read models are updated asynchronously after the write transaction commits.
 
-Trong module `SPRING_MODULITH_APPLICATION_EVENTS`, publisher và listener giúp tách các module bằng sự kiện nghiệp vụ. Cách tổ chức này có thể tạo ra eventual consistency giữa write model và read model. Muốn tránh người dùng hiểu nhầm hoặc thực hiện thao tác dựa trên dữ liệu cũ, ứng dụng cần xác định mức nhất quán mà từng luồng đọc yêu cầu, truyền thông tin về phiên bản dữ liệu và cung cấp cách đọc phù hợp khi projection chưa bắt kịp.
+In the `SPRING_MODULITH_APPLICATION_EVENTS` module, publishers and listeners decouple modules using business events. This organization can introduce eventual consistency between the write model and the read model. To prevent users from being misled or acting on outdated data, the application must define the consistency level each read flow requires, propagate data version information, and provide an appropriate read strategy when projections have not yet caught up.
 
-## 1. Stale read xuất hiện như thế nào?
+## 1. How do stale reads occur?
 
-Giả sử khách hàng xác nhận một đơn hàng. Module đơn hàng cập nhật trạng thái từ `PENDING` sang `CONFIRMED` trong transaction rồi phát `OrderConfirmed`. Một listener của module báo cáo nhận event và cập nhật bảng `order_summary` để phục vụ trang danh sách.
+Suppose a customer confirms an order. The order module updates the status from `PENDING` to `CONFIRMED` in a transaction and publishes `OrderConfirmed`. A listener in the reporting module receives the event and updates the `order_summary` table serving the list page.
 
-Transaction cập nhật đơn hàng có thể commit lúc 10:00:00.010. Listener cập nhật projection chạy sau đó vài chục mili giây hoặc vài giây. Nếu trình duyệt gọi API đọc `order_summary` lúc 10:00:00.020, kết quả vẫn có thể là `PENDING`. Dữ liệu chưa nhất thiết sai; nó chỉ chưa phản ánh event mới nhất.
+The order-update transaction may commit at 10:00:00.010. The listener updating the projection runs tens of milliseconds or a few seconds later. If the browser calls the API to read `order_summary` at 10:00:00.020, the result can still be `PENDING`. The data is not necessarily wrong; it simply has not reflected the latest event yet.
 
 ```mermaid
 sequenceDiagram
-    participant UI as Giao diện
-    participant O as Module đơn hàng
+    participant UI as UI
+    participant O as Order module
     participant E as Application event
     participant P as Projection listener
     participant R as Read model
-    UI->>O: Xác nhận đơn hàng
-    O->>O: Cập nhật trạng thái và commit
-    O-->>UI: Trả kết quả CONFIRMED
-    O->>E: Phát OrderConfirmed
-    UI->>R: Đọc order summary ngay sau đó
-    R-->>UI: Có thể vẫn trả PENDING
-    E->>P: Giao event bất đồng bộ
-    P->>R: Cập nhật projection
-    UI->>R: Đọc lại
+    UI->>O: Confirm order
+    O->>O: Update status and commit
+    O-->>UI: Return CONFIRMED result
+    O->>E: Publish OrderConfirmed
+    UI->>R: Read order summary immediately after
+    R-->>UI: May still return PENDING
+    E->>P: Deliver event asynchronously
+    P->>R: Update projection
+    UI->>R: Read again
     R-->>UI: CONFIRMED
 ```
 
-Khoảng thời gian giữa lúc thay đổi nguồn được commit và lúc read model phản ánh thay đổi được gọi là projection lag. Độ trễ có thể rất ngắn khi hệ thống khỏe mạnh, nhưng cũng có thể kéo dài khi listener chậm, database bận, broker gián đoạn hoặc event cần retry.
+The interval between when the source change commits and when the read model reflects that change is called projection lag. Lag can be very brief when the system is healthy, or grow longer when listeners are slow, the database is busy, the broker is disrupted, or events require retries.
 
-Điểm cần phân biệt là transaction của lệnh nghiệp vụ đã thành công không có nghĩa mọi read model, cache hoặc hệ thống bên ngoài đã cập nhật xong. API cần thể hiện đúng mức bảo đảm mà nó có thể cung cấp.
+The key distinction is that a committed business command transaction does not mean every read model, cache, or external system has finished updating. The API must accurately express the guarantee it can provide.
 
-## 2. Các nguồn gây dữ liệu cũ
+## 2. Sources of stale data
 
-Stale read không chỉ xuất hiện trong kiến trúc event-driven. Cần xác định đúng nguồn gây trễ để chọn cách xử lý phù hợp.
+Stale reads do not occur only in event-driven architectures. Identify the true source of delay to choose the right remedy.
 
-| Nguồn | Cơ chế | Dấu hiệu thường gặp |
+| Source | Mechanism | Common symptoms |
 | --- | --- | --- |
-| Projection bất đồng bộ | Listener chưa xử lý event hoặc chưa commit read model | Write model mới nhưng bảng projection vẫn cũ |
-| Database read replica | Replication chưa chuyển thay đổi từ primary sang replica | Đọc primary thấy mới, đọc replica thấy cũ |
-| Cache | Cache chưa hết TTL hoặc chưa được invalidation | Database đã mới nhưng API trả kết quả cũ |
-| Cập nhật đồng thời | Một request đọc trước khi transaction khác commit | Kết quả phụ thuộc thời điểm và thứ tự transaction |
-| Event đến trễ hoặc sai thứ tự | Projection nhận event cũ sau event mới hoặc còn thiếu event | Một số trường đúng, một số trường chưa đồng bộ |
-| Client giữ state cũ | Giao diện chưa refetch hoặc dùng dữ liệu đã cache | API đã mới nhưng màn hình vẫn hiển thị cũ |
+| Asynchronous projection | Listener has not processed the event or committed the read model yet | Write model is new, but the projection table is still old |
+| Database read replica | Replication has not propagated changes from primary to replica | Reading primary shows new data, reading replica shows old data |
+| Cache | Cache TTL has not expired or cache was not invalidated | Database is updated, but API returns old results |
+| Concurrent updates | A request reads before another transaction commits | Results depend on transaction timing and ordering |
+| Late or out-of-order events | Projection receives an older event after a newer one or misses an event | Some fields are up to date, others are out of sync |
+| Client holds stale state | UI has not refetched or is using cached data | API returns new data, but the screen still shows old data |
 
-Một luồng có thể gặp nhiều nguyên nhân cùng lúc. Ví dụ listener cập nhật projection thành công nhưng cache chưa được xóa; lúc đó database projection đã mới mà người dùng vẫn thấy dữ liệu cũ. Quan sát riêng từng tầng giúp tránh tăng retry cho listener khi vấn đề thực tế nằm ở cache.
+A single flow can encounter multiple causes at once. For example, a listener updates the projection successfully while a cache was not cleared; in that case the projection database is already updated, yet users still see stale data. Observing each layer separately avoids increasing listener retries when the real issue lies in caching.
 
-## 3. Nhất quán mạnh và nhất quán cuối cùng
+## 3. Strong consistency and eventual consistency
 
-Ứng dụng cần chọn mức nhất quán theo yêu cầu nghiệp vụ thay vì mặc định mọi truy vấn phải thấy dữ liệu mới nhất ngay lập tức.
+An application should choose consistency levels based on business requirements rather than assuming every query must immediately see the latest data.
 
-- **Strong consistency / linearizable read:** sau khi thao tác ghi thành công, truy vấn tiếp theo quan sát được thay đổi đó theo một thứ tự nhất quán với các thao tác khác. Mức này thường đòi hỏi đọc từ nguồn có bảo đảm tương ứng hoặc phối hợp chặt với transaction.
-- **Read-your-writes:** người dùng nhìn thấy thay đổi do chính họ vừa thực hiện, dù các người dùng khác có thể vẫn thấy projection cũ trong một khoảng ngắn.
-- **Monotonic reads:** một người dùng không bị trả về phiên bản cũ hơn phiên bản họ đã thấy trước đó trong cùng luồng đọc.
-- **Causal consistency:** nếu một thao tác xảy ra sau và phụ thuộc vào thao tác trước, hệ thống bảo đảm kết quả trước đã được quan sát trước khi xử lý kết quả sau theo quan hệ nhân quả.
-- **Eventual consistency:** nếu không có cập nhật mới và các event tiếp tục được xử lý thành công, các read model cuối cùng sẽ hội tụ về trạng thái tương ứng với nguồn.
+- **Strong consistency / linearizable read:** after a write operation succeeds, subsequent queries observe that change in a consistent order with other operations. This level typically requires reading from a source with matching guarantees or tight transaction coordination.
+- **Read-your-writes:** users see changes they themselves just performed, even if other users may still see an older projection briefly.
+- **Monotonic reads:** a user is never served an older version than one they have already seen earlier in the same read flow.
+- **Causal consistency:** if one operation occurs after and depends on an earlier operation, the system ensures the earlier outcome is observed before processing the causally dependent outcome.
+- **Eventual consistency:** if no new updates occur and events continue to be processed successfully, read models will eventually converge to a state matching the source.
 
-Event Publication Registry giúp theo dõi việc giao event tới listener, nhưng không tự biến một projection bất đồng bộ thành strong consistency. Eventual consistency chỉ là bảo đảm hội tụ khi hệ thống có thể tiếp tục xử lý event, không có lỗi dữ liệu kéo dài và projection áp dụng đúng các thay đổi.
+The Event Publication Registry helps track event delivery to listeners, but does not by itself turn an asynchronous projection into strong consistency. Eventual consistency is only a convergence guarantee when the system can keep processing events without persistent data errors and the projection applies changes properly.
 
-## 4. Xác định truy vấn nào cần thấy dữ liệu mới ngay
+## 4. Determining which queries must see fresh data immediately
 
-Không phải mọi màn hình đều cần cùng một mức nhất quán. Trang báo cáo tổng hợp có thể chấp nhận trễ vài giây. Màn hình xác nhận thanh toán hoặc kiểm tra hạn mức có thể cần dữ liệu mới ngay để tránh quyết định sai.
+Not every screen requires the same level of consistency. A summary reporting page may tolerate a few seconds of delay. A payment confirmation or credit-limit check screen may need fresh data immediately to prevent wrong decisions.
 
-Trước khi chọn kỹ thuật, hãy trả lời:
+Before selecting a technique, answer:
 
-1. Ai cần nhìn thấy thay đổi: chính người vừa ghi, mọi người dùng hay một hệ thống khác?
-2. Dữ liệu cần mới tới mức nào: ngay sau commit, trong vài giây hay trước lần xử lý tiếp theo?
-3. Truy vấn có thể đọc từ write model hay phải dùng projection riêng?
-4. Nếu projection chưa bắt kịp, giao diện có thể hiển thị trạng thái đang đồng bộ hay phải chờ?
-5. Khi listener thất bại kéo dài, nghiệp vụ cho phép tiếp tục hay phải chặn thao tác phụ thuộc?
+1. Who needs to see the change: the user who just wrote it, all users, or another system?
+2. How fresh does the data need to be: immediately after commit, within a few seconds, or before the next processing step?
+3. Can the query read from the write model, or must it use a separate projection?
+4. If the projection has not caught up, can the UI show a syncing state or must it wait?
+5. When a listener fails for an extended period, does the business allow proceeding or must dependent actions be blocked?
 
-Ví dụ, trang danh sách đơn hàng có thể hiển thị projection với thời điểm cập nhật gần nhất. Trang chi tiết ngay sau khi xác nhận đơn hàng có thể dùng kết quả command hoặc đọc trực tiếp write model. Một thao tác thanh toán tiếp theo cần kiểm tra trạng thái có thể phải xác minh trên nguồn dữ liệu có thẩm quyền thay vì dựa vào projection đang trễ.
+For example, an order list page can show the projection with its last-updated timestamp. A detail page right after order confirmation can use the command result or read the write model directly. A subsequent payment operation that must verify status may need to check the authoritative data source rather than relying on a lagging projection.
 
-## 5. Cách đơn giản nhất: trả kết quả command cho người vừa ghi
+## 5. Simplest approach: return the command result to the writer
 
-Sau khi transaction nghiệp vụ commit thành công, command handler thường đã biết trạng thái mới và có thể trả dữ liệu đó cho client. Với thao tác vừa tạo hoặc cập nhật một aggregate, response nên chứa định danh và trạng thái đã commit.
+After a business transaction commits successfully, the command handler typically already knows the new state and can return that data to the client. For an operation that just created or updated an aggregate, the response should include the identifier and committed state.
 
 ```java
 public record ConfirmOrderResult(
@@ -121,15 +121,15 @@ class OrderApplicationService {
 }
 ```
 
-Response chỉ được gửi thành công sau khi transaction của phương thức commit thành công theo cơ chế transaction của Spring. Client có thể cập nhật ngay trạng thái vừa nhận mà không cần đọc lại projection đã xử lý bất đồng bộ.
+The response is sent as successful only after the method's transaction commits under Spring's transaction mechanism. The client can immediately update its view with the returned state without re-reading the asynchronously processed projection.
 
-Cách này đặc biệt hữu ích cho read-your-writes. Nó không đảm bảo mọi màn hình hoặc mọi client khác lập tức nhìn thấy cùng trạng thái. Nếu client cần dữ liệu tổng hợp từ nhiều module, command response có thể không chứa toàn bộ thông tin và cần một cơ chế tiếp theo.
+This approach is especially useful for read-your-writes. It does not guarantee that every other screen or client immediately sees the same state. If a client needs aggregated data from multiple modules, the command response might not contain everything and a follow-up mechanism is needed.
 
-## 6. Dùng version để yêu cầu read model bắt kịp
+## 6. Using versions to require the read model to catch up
 
-Một cách rõ ràng để phối hợp command và query là gắn phiên bản tăng dần vào thay đổi nguồn. Command trả về version đã commit; projection lưu version mới nhất mà nó đã áp dụng. Khi client đọc, nó gửi version tối thiểu mà nó cần quan sát.
+An explicit way to coordinate commands and queries is to attach a monotonically increasing version to source changes. The command returns the committed version; the projection stores the latest version it has applied. When the client reads, it supplies the minimum version it needs to observe.
 
-Ví dụ event:
+Example event:
 
 ```java
 public record OrderConfirmed(
@@ -139,7 +139,7 @@ public record OrderConfirmed(
 ) {}
 ```
 
-Read model lưu trường `aggregate_version`:
+The read model stores the `aggregate_version` column:
 
 ```sql
 CREATE TABLE order_summary (
@@ -150,7 +150,7 @@ CREATE TABLE order_summary (
 );
 ```
 
-Khi áp dụng event, projector chỉ cập nhật nếu version mới hơn version đang lưu và phải xử lý event theo đúng thứ tự nghiệp vụ:
+When applying the event, the projector updates only if the version is newer than the stored version and must process events in the proper business order:
 
 ```java
 @Transactional
@@ -163,37 +163,37 @@ public void on(OrderConfirmed event) {
 }
 ```
 
-`applyIfNewer` là thao tác repository minh họa; implementation cần dùng câu lệnh cập nhật có điều kiện hoặc khóa phù hợp để chống race. Nếu projection phụ thuộc các event trung gian, chỉ so sánh version lớn hơn là chưa đủ: projector phải bảo đảm không bỏ qua event cần thiết hoặc phải tính lại projection từ trạng thái nguồn thích hợp.
+`applyIfNewer` is an illustrative repository operation; the implementation must use a conditional update statement or appropriate locking to prevent race conditions. If the projection depends on intermediate events, merely checking for a greater version is not enough: the projector must ensure required events are not skipped or must recompute the projection from an appropriate source state.
 
-Client có thể gửi version mong muốn qua query parameter hoặc header:
+The client can send the desired version via a query parameter or header:
 
 ```http
 GET /orders/7d8.../summary?minVersion=12
 ```
 
-API đọc projection và so sánh `aggregate_version` với `minVersion`:
+The API reads the projection and compares `aggregate_version` with `minVersion`:
 
-- Nếu version projection đạt hoặc vượt mức yêu cầu, trả dữ liệu projection.
-- Nếu chưa đạt, trả trạng thái chưa sẵn sàng theo hợp đồng API, hoặc chờ trong giới hạn thời gian đã định.
-- Nếu projection lỗi kéo dài, trả trạng thái lỗi có thể quan sát thay vì giả vờ dữ liệu đã mới.
+- If the projection version meets or exceeds the required version, return the projection data.
+- If it has not reached it yet, return a not-ready status according to the API contract, or wait within a bounded timeout.
+- If the projection has persistent failures, return an observable error status instead of pretending the data is current.
 
-Version là một token nhất quán hữu ích khi nó thuộc cùng aggregate hoặc cùng stream. Không so sánh version của hai aggregate khác nhau như thể chúng nằm trên một trục thứ tự chung.
+A version is a useful consistency token when it belongs to the same aggregate or stream. Do not compare versions of two different aggregates as if they sat on a single shared ordering axis.
 
-## 7. Chờ projection trong giới hạn thời gian
+## 7. Waiting for the projection within a bounded timeout
 
-Một số luồng cần đợi read model bắt kịp trước khi tiếp tục, nhưng không muốn giữ request vô thời hạn. Có thể chờ có giới hạn bằng polling, notification hoặc cơ chế chờ điều kiện.
+Some flows need to wait for the read model to catch up before proceeding, without holding requests indefinitely. Bounded waiting can be implemented with polling, notifications, or condition waiting.
 
-Luồng khái quát:
+General flow:
 
-1. Command commit và trả về `aggregateVersion` yêu cầu.
-2. Client hoặc API query kiểm tra version của projection.
-3. Nếu projection chưa đạt, đợi một khoảng ngắn rồi kiểm tra lại.
-4. Dừng khi version đạt, hoặc khi hết deadline.
-5. Nếu hết deadline, trả trạng thái đang đồng bộ để client quyết định hiển thị hoặc thử lại sau.
+1. The command commits and returns the required `aggregateVersion`.
+2. The client or query API checks the projection's version.
+3. If the projection has not reached it yet, wait briefly and check again.
+4. Stop when the version is reached or when the deadline expires.
+5. If the deadline expires, return a syncing status so the client can display progress or retry later.
 
-Không nên dùng vòng lặp polling dày đặc. Hãy dùng khoảng chờ tăng dần, jitter nếu có nhiều client và một deadline tổng. Nếu có thể, notification từ projector hoặc cơ chế push giúp giảm truy vấn lặp; tuy nhiên notification cũng cần được xử lý như tín hiệu có thể đến trễ hoặc mất, nên trạng thái projection vẫn là nguồn xác nhận cuối cùng.
+Avoid tight polling loops. Use increasing wait intervals, jitter if there are many clients, and an overall deadline. When possible, notifications from the projector or push mechanisms reduce repeated queries; however, notifications should also be treated as signals that can arrive late or be lost, so the projection state remains the final source of confirmation.
 
-Ví dụ hợp đồng HTTP có thể dùng `202 Accepted` khi yêu cầu đã được ghi nhận nhưng projection chưa đạt version cần thiết:
+For example, an HTTP contract can use `202 Accepted` when the request has been recorded but the projection has not reached the required version:
 
 ```json
 {
@@ -205,153 +205,153 @@ Ví dụ hợp đồng HTTP có thể dùng `202 Accepted` khi yêu cầu đã �
 }
 ```
 
-Đây là định dạng response do ứng dụng thiết kế, không phải response mặc định của Spring Modulith. API có thể cung cấp `Retry-After` để client không polling quá nhanh. Khi projection đạt version 12, endpoint trạng thái trả dữ liệu mới hoặc đường dẫn tới read model.
+This is an application-designed response format, not a default Spring Modulith response. The API can provide `Retry-After` so clients do not poll too aggressively. Once the projection reaches version 12, the status endpoint returns the new data or a link to the read model.
 
-Chờ đồng bộ chỉ nên dùng cho luồng có yêu cầu rõ ràng. Nếu mọi request đều chờ projection, độ trễ của listener sẽ chuyển thành độ trễ trực tiếp của API và có thể làm cạn thread hoặc connection pool.
+Synchronous waiting should be used only for flows with a clear requirement. If every request waits on the projection, listener latency turns directly into API latency and can exhaust thread or connection pools.
 
-## 8. Đọc từ write model khi cần dữ liệu có thẩm quyền
+## 8. Reading from the write model when authoritative data is needed
 
-Nếu truy vấn cần trạng thái mới nhất của chính aggregate vừa được cập nhật, đọc từ write model có thể là lựa chọn hợp lý. Write model là nguồn dữ liệu có thẩm quyền cho nghiệp vụ, trong khi read model được tối ưu cho truy vấn và có thể trễ.
+If a query needs the latest state of the exact aggregate that was just updated, reading from the write model can be a sensible option. The write model is the authoritative data source for business operations, whereas the read model is optimized for queries and may lag.
 
-Có thể áp dụng quy tắc:
+You can apply these rules:
 
-- Truy vấn cần quyết định nghiệp vụ hoặc cần trạng thái mới nhất: đọc từ nguồn có thẩm quyền và kiểm tra trong transaction phù hợp.
-- Truy vấn danh sách, báo cáo hoặc dữ liệu tổng hợp lớn: đọc projection và chấp nhận độ trễ đã định.
-- Truy vấn ngay sau command của người dùng: ưu tiên dùng command result hoặc đọc write model cho resource đó.
+- Queries that drive business decisions or require the latest state: read from the authoritative source and validate inside an appropriate transaction.
+- Queries for lists, reports, or large aggregations: read from the projection and accept the defined lag.
+- Queries immediately following a user's command: prefer using the command result or reading the write model for that resource.
 
-Không nên biến mọi truy vấn thành đọc trực tiếp write model chỉ để loại bỏ stale read. Điều đó có thể làm mất lợi ích của read model, tăng tải lên database nghiệp vụ và tạo coupling giữa các module. Hãy chỉ dùng đường đọc authoritative cho những trường hợp cần thiết.
+Do not convert every query into a direct write-model read just to eliminate stale reads. That negates the benefits of read models, increases load on the transactional database, and creates coupling between modules. Reserve authoritative reads for cases that truly require them.
 
-Nếu write model và read model nằm ở các database khác nhau, việc đọc write model vẫn không đảm bảo các hệ thống khác đã cập nhật. Nó chỉ bảo đảm truy vấn đang đọc được nguồn dữ liệu được chọn làm thẩm quyền.
+If the write model and read model live in separate databases, reading the write model still does not guarantee other systems have updated. It only guarantees the query is reading the chosen authoritative source.
 
-## 9. Cẩn trọng với cache và read replica
+## 9. Being careful with caches and read replicas
 
-Version projection đã đạt yêu cầu nhưng API vẫn trả dữ liệu cũ có thể do cache hoặc read replica.
+Even when the projection version meets the requirement, an API can still return stale data because of caches or read replicas.
 
 ### Cache
 
-Cache cần có chiến lược invalidation hoặc versioning tương ứng với event. Có thể:
+Caches need an invalidation or versioning strategy aligned with events. You can:
 
-- Xóa cache key khi projection commit thành công.
-- Gắn version vào cache entry và chỉ thay entry bằng version mới hơn.
-- Dùng cache key có generation/version để client không đọc lại entry cũ.
-- Đặt TTL ngắn như lớp bảo vệ cuối, không xem TTL là bảo đảm nhất quán.
+- Evict the cache key when the projection commits successfully.
+- Attach the version to the cache entry and replace it only with a newer version.
+- Include a generation/version in the cache key so clients never read an old entry again.
+- Set a short TTL as a final safety net, never treating TTL as a consistency guarantee.
 
-Invalidation cũng có thể thất bại hoặc đến trễ. Nếu yêu cầu read-your-writes nghiêm ngặt, API cần bypass cache hoặc kiểm tra version từ nguồn đáng tin cậy trước khi trả dữ liệu.
+Invalidation can also fail or arrive late. If strict read-your-writes is required, the API must bypass the cache or verify the version from a trusted source before returning data.
 
 ### Read replica
 
-Database replica có thể trễ so với primary. Nếu write model đã commit trên primary nhưng query đọc replica ngay lập tức, kết quả vẫn có thể cũ. Với một số database, có thể dùng cơ chế chờ replica đạt replication position hoặc chuyển truy vấn read-after-write sang primary. Cách làm cụ thể phụ thuộc database.
+Database replicas can lag behind the primary. If the write model committed on the primary but a query immediately reads a replica, the result can still be stale. Depending on the database, you can wait for the replica to reach a replication position or route read-after-write queries to the primary. Exact mechanics depend on the database.
 
-Không nhầm projection lag với replication lag: hai độ trễ có thể xảy ra độc lập và cần metric riêng.
+Do not confuse projection lag with replication lag: both delays can happen independently and require separate metrics.
 
-## 10. Event Publication Registry và stale read
+## 10. Event Publication Registry and stale reads
 
-Spring Modulith Event Publication Registry theo dõi publication của event tới các listener. Với persistent repository, ứng dụng có thể giữ publication chưa hoàn tất qua restart và hỗ trợ phát lại theo cơ chế đã cấu hình. Điều này giúp tăng độ tin cậy giao event.
+The Spring Modulith Event Publication Registry tracks event publications to listeners. With a persistent repository, the application can retain incomplete publications across restarts and support replay according to configured mechanisms. This increases event delivery reliability.
 
-Tuy nhiên, registry không đồng nghĩa projection đã cập nhật ngay khi publisher phát event. Một số mốc cần phân biệt:
+However, the registry does not mean projections are updated the moment the publisher emits an event. Several milestones must be distinguished:
 
-1. Transaction nghiệp vụ commit.
-2. Event publication được ghi nhận.
-3. Listener bắt đầu xử lý.
-4. Listener cập nhật read model và commit transaction của nó.
-5. Registry ghi nhận listener hoàn tất.
-6. Cache hoặc replica liên quan phản ánh thay đổi nếu có.
+1. The business transaction commits.
+2. The event publication is recorded.
+3. The listener begins processing.
+4. The listener updates the read model and commits its transaction.
+5. The registry records listener completion.
+6. Any associated caches or replicas reflect the change if applicable.
 
-Chỉ sau khi read model commit ở bước 4, query trực tiếp vào read model mới có thể quan sát phiên bản đó, tùy isolation level và cache. Việc registry đánh dấu publication hoàn tất là tín hiệu listener đã hoàn thành theo ranh giới xử lý được cấu hình; nó không xác nhận mọi cache, replica hoặc consumer bên ngoài đã cập nhật.
+Only after the read model commits in step 4 can direct queries against the read model observe that version, subject to isolation levels and caching. Marking a publication complete in the registry signals that the listener finished within its configured processing boundary; it does not confirm that all caches, replicas, or external consumers have updated.
 
-Nếu listener thất bại, publication còn dang dở có thể được retry. Trong thời gian đó, API cần tiếp tục thể hiện projection đang trễ. Không nên đánh dấu publication hoàn tất trong `catch` chỉ để tránh retry, vì hành động đó che giấu nguyên nhân stale read.
+If a listener fails, the incomplete publication can be retried. During that time, the API must continue indicating that the projection is lagging. Do not mark a publication complete inside a `catch` block just to suppress retries, as doing so hides the cause of stale reads.
 
-## 11. Tránh event cũ ghi đè dữ liệu mới
+## 11. Preventing old events from overwriting newer data
 
-Stale read có thể kéo dài nếu event được xử lý sai thứ tự. Ví dụ projection đã áp dụng `OrderConfirmed` version 8, sau đó nhận lại `OrderPlaced` version 1. Nếu projector ghi đè trạng thái mà không kiểm tra version, read model quay ngược về trạng thái cũ.
+Stale reads can persist if events are processed out of order. For example, a projection applies `OrderConfirmed` version 8 and later receives `OrderPlaced` version 1. If the projector overwrites status without checking versions, the read model regresses to an older state.
 
-Projector nên có quy tắc bảo vệ:
+Projectors should apply defensive rules:
 
-- Dùng sequence/version do aggregate hoặc nguồn event cấp.
-- Bỏ qua event đã được áp dụng khi đã xác minh trạng thái projection nhất quán.
-- Phát hiện gap nếu projection cần đầy đủ chuỗi event.
-- Dùng cập nhật có điều kiện hoặc khóa để tránh hai worker ghi đè lẫn nhau.
-- Thiết kế listener idempotent để event giao lại không tạo side effect trùng.
+- Use a sequence/version issued by the aggregate or event source.
+- Skip already-applied events only after verifying projection state consistency.
+- Detect gaps if the projection requires the complete event sequence.
+- Use conditional updates or locking to prevent two workers from overwriting each other.
+- Design idempotent listeners so redelivered events do not duplicate side effects.
 
-Nếu event chỉ là snapshot đầy đủ trạng thái mới, có thể áp dụng version lớn hơn version hiện tại. Nếu event là delta, chẳng hạn `BalanceDebited(amount)`, bỏ qua các version trung gian có thể làm sai kết quả; cần xử lý đúng thứ tự hoặc tái dựng từ trạng thái chuẩn.
+If an event carries a full snapshot of the new state, you can apply versions greater than the current version. If an event is a delta, such as `BalanceDebited(amount)`, skipping intermediate versions produces wrong results; you must process in order or rebuild from an authoritative state.
 
-## 12. Thiết kế giao diện khi dữ liệu chưa đồng bộ
+## 12. Designing the UI when data is not yet synchronized
 
-Không phải lúc nào cũng cần giữ người dùng chờ. Giao diện có thể thể hiện rõ trạng thái dữ liệu:
+You do not always need to block the user. The UI can communicate data state transparently:
 
-- Sau command thành công, hiển thị ngay kết quả từ response command.
-- Đánh dấu phần dữ liệu tổng hợp là đang cập nhật nếu projection chưa đạt version mong muốn.
-- Tự làm mới khi nhận notification hoặc sau một khoảng chờ có giới hạn.
-- Hiển thị thời điểm dữ liệu được cập nhật gần nhất trên báo cáo có eventual consistency.
-- Nếu quá thời hạn đồng bộ, thông báo có thể thử lại và cung cấp mã tham chiếu để hỗ trợ.
+- After a successful command, display the result from the command response immediately.
+- Mark summary sections as updating if the projection has not reached the desired version.
+- Auto-refresh upon receiving a notification or after a bounded wait.
+- Display the last-updated timestamp on reports that rely on eventual consistency.
+- If the sync deadline expires, inform the user they can retry and provide a reference ID for support.
 
-Tránh hiển thị dữ liệu cũ như thể đó là trạng thái mới nhất. Nếu buộc phải hiển thị dữ liệu cũ để giao diện vẫn dùng được, hãy cho người dùng biết dữ liệu đang trễ và không cho phép thao tác nguy hiểm dựa trên trạng thái chưa xác nhận.
+Avoid presenting stale data as though it were the latest state. If you must show stale data to keep the UI usable, inform the user that the data is lagging and disallow risky actions based on unconfirmed state.
 
-## 13. Kiểm thử stale read và read-your-writes
+## 13. Testing stale reads and read-your-writes
 
-Kiểm thử cần xác nhận cả thời điểm projection chưa bắt kịp và thời điểm đã đồng bộ. Một số tình huống quan trọng:
+Tests should verify both the window when the projection has not caught up and when it has synchronized. Important scenarios include:
 
-| Tình huống | Điều cần xác nhận |
+| Scenario | What to verify |
 | --- | --- |
-| Command commit, listener chưa chạy | Command response chứa trạng thái và version đã commit; API projection có thể báo chưa đạt version |
-| Listener xử lý thành công | Projection cập nhật dữ liệu và version trong cùng transaction |
-| Listener thất bại | Projection không tiến version; publication được theo dõi theo cấu hình registry |
-| Event được retry | Projection không áp dụng side effect hai lần |
-| Event đến sai thứ tự | Version cũ không ghi đè dữ liệu mới; gap được phát hiện nếu cần |
-| Wait timeout | API trả trạng thái đang xử lý hoặc timeout theo hợp đồng, không chờ vô hạn |
-| Cache chưa invalidated | Kiểm thử xác nhận cache không trả dữ liệu cũ khi yêu cầu version cao hơn |
-| Read replica bị trễ | Luồng read-after-write dùng nguồn hoặc cơ chế chờ phù hợp |
-| Hai request cập nhật cùng aggregate | Version và concurrency control ngăn mất cập nhật |
-| Projection phục hồi sau restart | Event còn dang dở được xử lý và projection bắt kịp nguồn |
+| Command committed, listener not yet run | Command response contains committed status and version; projection API reports version not yet reached |
+| Listener succeeds | Projection updates data and version in the same transaction |
+| Listener fails | Projection version does not advance; publication is tracked according to registry configuration |
+| Event retried | Projection does not apply side effects twice |
+| Out-of-order event | Older version does not overwrite newer data; gaps are detected if required |
+| Wait timeout | API returns in-progress or timeout status per contract, without waiting forever |
+| Uninvalidated cache | Tests verify cache does not serve stale data when a higher version is requested |
+| Lagging read replica | Read-after-write flow uses the appropriate source or waiting mechanism |
+| Two requests update the same aggregate | Versioning and concurrency control prevent lost updates |
+| Projection recovers after restart | Incomplete events are processed and projection catches up with source |
 
-Với test Spring Modulith, có thể dùng application module test hoặc integration test để phát event, kiểm soát listener và kiểm tra publication. Để kiểm tra stale read, cần chủ động giữ listener chưa xử lý, đọc projection trước, sau đó cho listener chạy và đọc lại. Test chỉ đợi cuối cùng listener được gọi sẽ không chứng minh API xử lý đúng khoảng thời gian projection còn cũ.
+With Spring Modulith tests, you can use application module tests or integration tests to publish events, control listeners, and inspect publications. To test stale reads, deliberately hold the listener from processing, query the projection first, then allow the listener to run and query again. Tests that merely wait until the listener is eventually called do not prove the API handles the stale window correctly.
 
-## 14. Quan sát projection lag trong vận hành
+## 14. Observing projection lag in operations
 
-Stale read thường là vấn đề về độ trễ, vì vậy cần đo độ trễ thay vì chỉ đếm exception.
+Stale reads are usually a latency problem, so measure latency rather than merely counting exceptions.
 
-Các chỉ số nên theo dõi:
+Metrics to track:
 
-- Thời gian từ lúc transaction nguồn commit tới lúc projection commit.
-- Số publication chưa hoàn tất và tuổi publication lâu nhất.
-- Số event đang chờ, tốc độ xử lý và số lần retry của từng listener.
-- Version mới nhất của aggregate so với version projection đã áp dụng.
-- Checkpoint hoặc offset của projection theo từng stream/partition nếu có.
-- Cache hit, invalidation failure và replication lag nếu các tầng đó tồn tại.
-- Số request phải chờ projection, thời gian chờ p95/p99 và tỷ lệ timeout.
+- Time from source transaction commit to projection commit.
+- Number of incomplete publications and age of the oldest publication.
+- Pending event count, processing throughput, and retry count per listener.
+- Latest aggregate version compared to the version applied by the projection.
+- Projection checkpoint or offset per stream/partition if applicable.
+- Cache hits, invalidation failures, and replication lag where those layers exist.
+- Number of requests waiting on projections, p95/p99 wait time, and timeout rate.
 
-Log nên liên kết bằng `eventId`, aggregate ID, aggregate version, correlation ID và tên projection. Metric không nên dùng UUID từng aggregate làm label có cardinality cao; hãy nhóm theo projection, listener, destination hoặc loại lỗi.
+Logs should correlate via `eventId`, aggregate ID, aggregate version, correlation ID, and projection name. Metrics should not use per-aggregate UUIDs as high-cardinality labels; group by projection, listener, destination, or error type.
 
-Đặt ngưỡng cảnh báo dựa trên SLO nghiệp vụ. Báo cáo doanh thu có thể chấp nhận lag dài hơn trang theo dõi xử lý đơn hàng. Khi lag tăng, cần biết listener nào chậm, event nào đang kẹt và database/broker nào đang giới hạn tốc độ xử lý.
+Set alert thresholds based on business SLOs. A revenue report can tolerate longer lag than an order-tracking page. When lag rises, identify which listener is slow, which event is stuck, and which database or broker is bottlenecking throughput.
 
-## 15. Những lỗi thiết kế thường gặp
+## 15. Common design mistakes
 
-| Lỗi | Hệ quả | Cách xử lý |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Giả định command commit nghĩa mọi projection đã cập nhật | Người dùng thấy dữ liệu cũ ngay sau thao tác | Trả command result hoặc dùng version token |
-| Dùng Event Publication Registry như bằng chứng mọi read model đã mới | Bỏ qua độ trễ projection và cache | Theo dõi trạng thái từng listener/projection và tầng đọc |
-| Polling liên tục không giới hạn | Tăng tải database và API | Deadline, backoff, jitter và notification nếu phù hợp |
-| Dùng timestamp làm version | Không xác định được thứ tự khi timestamp trùng hoặc lệch đồng hồ | Dùng aggregate version hoặc cursor có thứ tự |
-| So sánh version giữa các aggregate | Tạo kết luận nhất quán sai | So sánh trong cùng aggregate/stream |
-| Chỉ kiểm tra version lớn hơn với event dạng delta | Bỏ qua thay đổi trung gian | Bảo đảm thứ tự hoặc rebuild từ trạng thái chuẩn |
-| Dùng cache mà không invalidation | Projection mới nhưng API vẫn cũ | Invalidate hoặc version hóa cache |
-| Đọc replica ngay sau write mà không xét lag | Read-after-write không được bảo đảm | Route sang primary hoặc chờ replica theo khả năng database |
-| Nuốt exception listener | Projection không cập nhật nhưng hệ thống coi như thành công | Để lỗi được quan sát và publication có thể retry |
-| Chờ projection trong mọi request | Tăng latency và làm nghẽn tài nguyên | Chỉ chờ ở luồng cần thiết, còn lại hiển thị trạng thái đồng bộ |
+| Assuming command commit means all projections are updated | Users see stale data right after their action | Return command result or use a version token |
+| Treating Event Publication Registry as proof all read models are fresh | Ignores projection lag and caching | Monitor each listener/projection and read layer independently |
+| Continuous unbounded polling | Increases database and API load | Use deadlines, backoff, jitter, and notifications where suitable |
+| Using timestamps as versions | Ordering breaks on identical timestamps or clock skew | Use aggregate versions or ordered cursors |
+| Comparing versions across different aggregates | Produces invalid consistency conclusions | Compare only within the same aggregate/stream |
+| Checking only greater-than version for delta events | Skips intermediate changes | Enforce ordering or rebuild from authoritative state |
+| Caching without invalidation | Projection is fresh while API remains stale | Invalidate or version cache entries |
+| Reading a replica right after write without accounting for lag | Read-after-write is not guaranteed | Route to primary or wait for replica if database supports it |
+| Swallowing listener exceptions | Projection stays stale while system treats it as success | Let errors be observable so publications can retry |
+| Waiting for projections on every request | Increases latency and exhausts resources | Wait only on flows that require it; otherwise show sync status |
 
-## 16. Quy trình chọn chiến lược đọc
+## 16. Process for choosing a read strategy
 
-Khi một màn hình hoặc API có thể đọc dữ liệu cũ, hãy thực hiện theo trình tự:
+When a screen or API might read stale data, follow this sequence:
 
-1. Xác định nguồn gây stale read: projection, cache, replica hay client state.
-2. Xác định mức nhất quán cần có: read-your-writes, monotonic reads hay eventual consistency.
-3. Nếu người vừa ghi cần thấy kết quả ngay, trả trạng thái/version từ command response.
-4. Nếu cần đọc projection, lưu version đã commit ở nguồn và version đã áp dụng ở projection.
-5. Khi cần, chờ projection đạt version tối thiểu trong deadline có giới hạn.
-6. Với quyết định nghiệp vụ cần trạng thái authoritative, đọc từ write model hoặc nguồn có thẩm quyền.
-7. Kiểm tra cache và read replica có làm dữ liệu cũ thêm hay không.
-8. Bảo vệ projector trước duplicate, gap, event sai thứ tự và xử lý đồng thời.
-9. Kiểm thử khoảng thời gian projection chưa bắt kịp, retry và timeout.
-10. Theo dõi projection lag, publication chưa hoàn tất và tỷ lệ read-after-write thành công.
+1. Identify the source of stale reads: projection, cache, replica, or client state.
+2. Determine the required consistency level: read-your-writes, monotonic reads, or eventual consistency.
+3. If the writer must see the result immediately, return status/version in the command response.
+4. If reading a projection, store the committed version at the source and the applied version in the projection.
+5. When necessary, wait for the projection to reach the minimum version within a bounded deadline.
+6. For business decisions requiring authoritative state, read from the write model or authoritative source.
+7. Check whether caches and read replicas introduce additional staleness.
+8. Protect projectors against duplicates, gaps, out-of-order events, and concurrent processing.
+9. Test the window before the projection catches up, retries, and timeouts.
+10. Monitor projection lag, incomplete publications, and read-after-write success rate.
 
-Đọc dữ liệu cũ là hệ quả có thể dự đoán của việc tách ghi và đọc bằng application events. Khi ứng dụng xác định rõ mức nhất quán cho từng luồng, dùng command result hoặc version token cho read-your-writes, bảo vệ projection bằng transaction và idempotency, đồng thời đo projection lag, người dùng có thể nhận được dữ liệu phù hợp với yêu cầu nghiệp vụ mà hệ thống vẫn giữ được lợi ích của kiến trúc module độc lập.
+Stale reads are a predictable consequence of separating writes and reads with application events. When an application clearly defines consistency requirements per flow, uses command results or version tokens for read-your-writes, protects projections with transactions and idempotency, and measures projection lag, users receive data aligned with business expectations while preserving the benefits of an independent modular architecture.

@@ -1,18 +1,18 @@
-# Phân biệt các quyền get, list và watch
+# Distinguishing get, list, and watch Permissions
 
-Trong chương **Phân quyền RBAC** của module **SPRING_CLOUD_KUBERNETES**, ba verb `get`, `list` và `watch` quyết định cách ứng dụng hoặc controller đọc Kubernetes API. Hiểu chúng giúp cấp đúng quyền cho DiscoveryClient, nguồn cấu hình ConfigMap/Secret và Configuration Watcher, đồng thời giải thích được các lỗi “khởi động được nhưng không nhận thay đổi”.
+In the **RBAC Authorization** chapter of the **SPRING_CLOUD_KUBERNETES** module, the three verbs `get`, `list`, and `watch` determine how an application or controller reads the Kubernetes API. Understanding them helps you grant the right permissions for DiscoveryClient, ConfigMap/Secret config sources, and Configuration Watcher, as well as explain errors like "starts up fine but does not receive changes."
 
-Bài học dùng ConfigMap làm đối tượng minh họa. Các khái niệm phân quyền áp dụng tương tự cho những resource khác, nhưng API group, phạm vi namespace, subresource và request thực tế vẫn phải được xác định riêng.
+This lesson uses ConfigMaps as the illustrative object. Authorization concepts apply similarly to other resources, though API groups, namespace scope, subresources, and actual requests must still be determined individually.
 
-## 1. Ba verb RBAC khác nhau dù cùng dùng HTTP GET
+## 1. Three Different RBAC Verbs Despite All Using HTTP GET
 
-| Verb RBAC | Ý định của request | Kết quả điển hình |
+| RBAC Verb | Request Intent | Typical Result |
 | --- | --- | --- |
-| `get` | Đọc một đối tượng theo tên | Một ConfigMap |
-| `list` | Đọc một tập đối tượng | ConfigMapList với mảng `items` |
-| `watch` | Theo dõi đối tượng hoặc tập đối tượng theo thời gian | Luồng thông báo thay đổi |
+| `get` | Read a single object by name | One ConfigMap |
+| `list` | Read a collection of objects | ConfigMapList with an `items` array |
+| `watch` | Monitor an object or collection over time | Stream of change notifications |
 
-Ví dụ đường dẫn:
+Example paths:
 
 ```http
 GET /api/v1/namespaces/rbac-lab/configmaps/orders-service
@@ -22,11 +22,11 @@ GET /api/v1/namespaces/rbac-lab/configmaps
 GET /api/v1/namespaces/rbac-lab/configmaps?watch=true
 ```
 
-Request thứ nhất cần `get`, request thứ hai cần `list`, request thứ ba cần `watch`. Không thể nhìn riêng phương thức HTTP GET rồi kết luận Role phải có verb `get`. Kubernetes ánh xạ request resource theo cả đường dẫn và kiểu thao tác; xem [Authorization](https://kubernetes.io/docs/reference/access-authn-authz/authorization/).
+The first request requires `get`, the second requires `list`, and the third requires `watch`. You cannot look solely at the HTTP GET method and conclude a Role must have the `get` verb. Kubernetes maps resource requests by both path and operation type; see [Authorization](https://kubernetes.io/docs/reference/access-authn-authz/authorization/).
 
-Các verb được cấp độc lập. Role có `get` không tự có `list/watch`; Role có `list/watch` cũng không tự được phép gọi request `get` một tên.
+Verbs are granted independently. A Role with `get` does not automatically have `list/watch`; a Role with `list/watch` is not automatically permitted to issue a single-name `get` request either.
 
-Tên lệnh CLI dễ gây nhầm:
+CLI command names can be misleading:
 
 ```powershell
 kubectl -n rbac-lab get configmap orders-service
@@ -34,17 +34,17 @@ kubectl -n rbac-lab get configmaps
 kubectl -n rbac-lab get configmaps --watch
 ```
 
-Dù đều có chữ `get`, các lệnh trên thực hiện các kiểu đọc khác nhau. `--watch` còn có bước đọc ban đầu rồi theo dõi. Xem mô tả `--watch`, `--watch-only` và `--raw` tại [kubectl get](https://kubernetes.io/docs/reference/kubectl/generated/kubectl_get/).
+Even though all three use the word `get`, these commands perform different kinds of reads. `--watch` also performs an initial read step followed by watching. See `--watch`, `--watch-only`, and `--raw` in [kubectl get](https://kubernetes.io/docs/reference/kubectl/generated/kubectl_get/).
 
-## 2. get: đọc một đối tượng đã biết tên
+## 2. get: Reading a Single Known Object by Name
 
-Giả sử ứng dụng orders biết chính xác nguồn cấu hình là `rbac-lab/orders-service`:
+Suppose the orders application knows the exact configuration source is `rbac-lab/orders-service`:
 
 ```http
 GET /api/v1/namespaces/rbac-lab/configmaps/orders-service
 ```
 
-Response rút gọn có dạng:
+An abbreviated response looks like:
 
 ```json
 {
@@ -61,9 +61,9 @@ Response rút gọn có dạng:
 }
 ```
 
-Đây là một đối tượng, không có mảng `items`. Đường API đọc theo tên và đường đọc tập ConfigMap được mô tả trong [ConfigMap API](https://kubernetes.io/docs/reference/kubernetes-api/core/config-map-v1/).
+This is a single object with no `items` array. The single-name read API path and the ConfigMap collection read path are described in [ConfigMap API](https://kubernetes.io/docs/reference/kubernetes-api/core/config-map-v1/).
 
-Một phần rule cho phép đọc đúng tên này là:
+A rule snippet allowing reads for this exact name is:
 
 ```yaml
 - apiGroups: [""]
@@ -72,24 +72,24 @@ Một phần rule cho phép đọc đúng tên này là:
   verbs: ["get"]
 ```
 
-Quyền `get` phù hợp khi ứng dụng đã biết tên và client thực sự gọi đường đọc từng tên. Nó không tự:
+The `get` permission fits when the application knows the name and the client actually invokes the single-name read path. It does not automatically allow:
 
-- Liệt kê các ConfigMap khác.
-- Mở luồng nhận thay đổi.
-- Cập nhật ConfigMap vừa đọc.
-- Đọc cùng tên tại namespace khác.
+- Listing other ConfigMaps.
+- Opening a change-notification stream.
+- Updating the ConfigMap just read.
+- Reading the same name in another namespace.
 
-Không nên đồng nhất “đã biết tên trong cấu hình Spring” với “thư viện chắc chắn gọi get”. Một implementation có thể đọc cả tập rồi chọn đối tượng trong bộ nhớ. Phần liên hệ Spring Cloud Kubernetes bên dưới sẽ làm rõ khác biệt này.
+Do not equate "name is known in Spring configuration" with "the library definitely calls get." An implementation might read the whole collection and pick the object in memory. The Spring Cloud Kubernetes mapping section below clarifies this difference.
 
-## 3. list: đọc tập đối tượng, không chỉ đọc tên
+## 3. list: Reading a Collection, Not Just Names
 
-Request list không chứa tên đối tượng ở cuối đường dẫn:
+A list request has no object name at the end of the path:
 
 ```http
 GET /api/v1/namespaces/rbac-lab/configmaps
 ```
 
-Ví dụ response rút gọn:
+Abbreviated example response:
 
 ```json
 {
@@ -123,37 +123,37 @@ Ví dụ response rút gọn:
 }
 ```
 
-Điểm cần quan sát là response chứa cả dữ liệu từng ConfigMap. Việc `kubectl` mặc định in một bảng ít cột là lựa chọn trình bày, không phải giới hạn dữ liệu của quyền list.
+The key observation is that the response contains the full data of each ConfigMap. That `kubectl` defaults to printing a table with fewer columns is a display choice, not a data restriction of the `list` permission.
 
-### Snapshot, phân trang và resourceVersion
+### Snapshots, Pagination, and resourceVersion
 
-Kết quả list biểu diễn một ảnh chụp của tập resource được truy vấn. Khi phân trang, client cần xử lý `metadata.continue` để lấy các phần tiếp theo; lấy trang đầu chưa chứng minh đã có toàn bộ tập.
+A list result represents a snapshot of the queried resource set. When paginating, the client must handle `metadata.continue` to fetch subsequent chunks; retrieving the first page does not prove you have the entire collection.
 
-`metadata.resourceVersion` của danh sách là mốc của tập được trả về. Khi xây dựng cache cho cả tập, cần dùng mốc danh sách để nối sang watch, thay vì tự chọn resourceVersion của một phần tử. Cấu trúc metadata và token tiếp tục được mô tả tại [ListMeta](https://kubernetes.io/docs/reference/kubernetes-api/definitions/list-meta-v1-meta/).
+The list's `metadata.resourceVersion` is the checkpoint for the returned collection. When building a cache for the whole collection, use the list's checkpoint to chain into a watch, rather than picking the `resourceVersion` of an individual item. Metadata structure and continuation tokens are described in [ListMeta](https://kubernetes.io/docs/reference/kubernetes-api/definitions/list-meta-v1-meta/).
 
-Các số resourceVersion trong bài chỉ là giá trị minh họa. Client phải coi chúng là chuỗi opaque và gửi lại theo giao thức, không tự cộng một, chuyển thành timestamp hay dùng làm số phiên bản nghiệp vụ. Xem [ObjectMeta](https://kubernetes.io/docs/reference/kubernetes-api/definitions/object-meta-v1-meta/).
+The `resourceVersion` numbers in this lesson are illustrative values only. Clients must treat them as opaque strings and pass them back per the protocol—never increment them by one, convert them to timestamps, or use them as business version numbers. See [ObjectMeta](https://kubernetes.io/docs/reference/kubernetes-api/definitions/object-meta-v1-meta/).
 
-### List một phần tử vẫn là list
+### Listing a Single Element Is Still list
 
-Request sau có thể trả về một phần tử hoặc không có phần tử nào:
+The following request can return one element or zero elements:
 
 ```http
 GET /api/v1/namespaces/rbac-lab/configmaps?fieldSelector=metadata.name%3Dorders-service
 ```
 
-Nó vẫn là request `list`, vì đang truy vấn một collection bằng bộ lọc. Số phần tử trong response không biến verb thành `get`.
+It is still a `list` request because it queries a collection using a filter. The number of elements in the response does not change the verb into `get`.
 
-Field selector `metadata.name` được Kubernetes hỗ trợ để chọn đối tượng theo tên; xem [Field Selectors](https://kubernetes.io/docs/concepts/overview/working-with-objects/field-selectors/).
+The `metadata.name` field selector is supported by Kubernetes to select objects by name; see [Field Selectors](https://kubernetes.io/docs/concepts/overview/working-with-objects/field-selectors/).
 
-## 4. watch: theo dõi một luồng thay đổi
+## 4. watch: Following a Stream of Changes
 
-Request watch có thể nối từ một mốc đã đọc:
+A watch request can resume from a previously read checkpoint:
 
 ```http
 GET /api/v1/namespaces/rbac-lab/configmaps?watch=true&resourceVersion=42020&timeoutSeconds=45
 ```
 
-Thay vì một ConfigMapList cố định, client đọc một chuỗi sự kiện. Ví dụ rút gọn:
+Instead of a static ConfigMapList, the client reads a sequence of events. Abbreviated example:
 
 ```json
 {
@@ -173,74 +173,74 @@ Thay vì một ConfigMapList cố định, client đọc một chuỗi sự ki�
 }
 ```
 
-Các loại thông báo thường gặp:
+Common notification types:
 
-| Loại | Cách hiểu khi xử lý |
+| Type | How to Interpret When Processing |
 | --- | --- |
-| `ADDED` | Đối tượng xuất hiện trong tập được theo dõi; cũng có thể là sự kiện khởi tạo tùy chế độ |
-| `MODIFIED` | Nhận trạng thái mới của đối tượng đã thay đổi |
-| `DELETED` | Nhận thông tin đối tượng bị loại khỏi tập được theo dõi |
-| `ERROR` | Luồng báo lỗi cần được client xử lý |
-| `BOOKMARK` | Mốc tiến độ resourceVersion, không phải cấu hình nghiệp vụ mới |
+| `ADDED` | Object appeared in the watched set; can also be an initial synthetic event depending on mode |
+| `MODIFIED` | Receives the new state of a changed object |
+| `DELETED` | Receives notice that an object was removed from the watched set |
+| `ERROR` | Stream error event that the client must handle |
+| `BOOKMARK` | `resourceVersion` progress checkpoint, not a new business configuration |
 
-Payload của `ADDED/MODIFIED` chứa trạng thái đối tượng, không chỉ một cặp “tên đối tượng + tên trường đã sửa”. Cấu trúc `type/object` được mô tả tại [WatchEvent](https://kubernetes.io/docs/reference/kubernetes-api/definitions/watch-event-v1-meta/).
+The payload of `ADDED/MODIFIED` contains the object state, not merely a pair of "object name + modified field name." The `type/object` structure is described in [WatchEvent](https://kubernetes.io/docs/reference/kubernetes-api/definitions/watch-event-v1-meta/).
 
-Bookmark là khả năng của giao thức watch; client không nên giả định server gửi nó theo chu kỳ cố định. Các tham số `allowWatchBookmarks` và `timeoutSeconds` được mô tả trong [ConfigMap API](https://kubernetes.io/docs/reference/kubernetes-api/core/config-map-v1/).
+Bookmarks are a watch protocol capability; clients should not assume the server sends them on a fixed interval. Parameters `allowWatchBookmarks` and `timeoutSeconds` are described in [ConfigMap API](https://kubernetes.io/docs/reference/kubernetes-api/core/config-map-v1/).
 
-Một luồng đang im lặng chưa có nghĩa bị lỗi: có thể chưa có thay đổi phù hợp. Ngược lại, việc mở được kết nối chưa chứng minh ứng dụng đã xử lý payload hoặc cập nhật bean.
+A silent stream does not necessarily mean an error: there may simply be no matching changes yet. Conversely, opening a connection does not prove the application has processed payloads or updated beans.
 
-## 5. Vì sao informer thường cần cả list và watch?
+## 5. Why Do Informers Usually Need Both list and watch?
 
-Một cache cần biết trạng thái hiện tại trước khi cập nhật theo những thay đổi tiếp theo. Luồng truyền thống là:
+A cache needs to know the current state before applying subsequent updates. The traditional flow is:
 
 ```mermaid
 sequenceDiagram
     participant C as Client / informer
     participant K as Kubernetes API
-    participant M as Cache cục bộ
-    C->>K: LIST ConfigMap trong phạm vi đã chọn
-    K-->>C: items + resourceVersion của danh sách
-    C->>M: Dựng trạng thái ban đầu
-    C->>K: WATCH từ resourceVersion vừa nhận
+    participant M as Local Cache
+    C->>K: LIST ConfigMaps in selected scope
+    K-->>C: items + list resourceVersion
+    C->>M: Build initial state
+    C->>K: WATCH from received resourceVersion
     K-->>C: ADDED / MODIFIED / DELETED
-    C->>M: Cập nhật trạng thái
-    Note over C,K: Kết nối có thể hết hạn hoặc cần mở lại
+    C->>M: Update state
+    Note over C,K: Connection may expire or need reopening
 ```
 
-Mô hình này thể hiện rõ trong [Reflector của client-go](https://github.com/kubernetes/client-go/blob/v0.34.0/tools/cache/reflector.go). Đây là ví dụ về giao thức cache/informer, không phải khẳng định ứng dụng Spring dùng client Go.
+This pattern is clearly shown in [client-go Reflector](https://github.com/kubernetes/client-go/blob/v0.34.0/tools/cache/reflector.go). That is an example of the cache/informer protocol, not a claim that Spring applications use the Go client.
 
-Nếu chỉ cấp watch cho client vẫn thực hiện list ban đầu, client có thể thất bại trước khi mở được luồng. Nếu chỉ cấp list, cache có thể khởi tạo nhưng không cập nhật liên tục qua watch.
+If you only grant `watch` to a client that still performs an initial `list`, the client can fail before ever opening the stream. If you only grant `list`, the cache can initialize yet will not receive continuous updates via watch.
 
-### Khôi phục sau khi mất kết nối
+### Recovering After Disconnection
 
-Watch không phải một kết nối tồn tại vô hạn. Khi mở lại, client cần giữ hoặc thiết lập lại mốc phù hợp. Nếu server không còn lịch sử mà client yêu cầu, có thể nhận `410 Gone`; client phải đồng bộ lại trạng thái trước khi tiếp tục.
+A watch is not an infinitely persistent connection. When reopening, the client must retain or reset an appropriate checkpoint. If the server no longer holds the history requested by the client, it may return `410 Gone`; the client must re-sync state before continuing.
 
-Tài liệu [Kubernetes API Concepts](https://kubernetes.io/docs/reference/using-api/api-concepts/) mô tả cách xử lý lịch sử watch hết hạn bằng việc làm mới cache, đọc lại trạng thái và bắt đầu watch từ resourceVersion mới.
+[Kubernetes API Concepts](https://kubernetes.io/docs/reference/using-api/api-concepts/) describes handling expired watch history by clearing/refreshing the cache, re-reading state, and starting a watch from the new `resourceVersion`.
 
-Trong thiết kế nghiệp vụ, nên coi sự kiện là tín hiệu để đối chiếu trạng thái mong muốn. Không dùng một lần nhận watch làm bảo đảm rằng một tác vụ có tác dụng phụ sẽ xảy ra đúng một lần.
+In business design, events should be treated as signals to reconcile desired state. Do not rely on receiving a watch event once as a guarantee that a side-effecting action happens exactly once.
 
-### Có phải mọi watch đều luôn cần list?
+### Does Every watch Always Require list?
 
-Không. `watch` là một verb riêng; `list` cần khi đường client thực sự thực hiện list. Các phiên bản Kubernetes/client hỗ trợ streaming initial state có thể dùng watch với `sendInitialEvents` để khởi tạo trạng thái qua các sự kiện tổng hợp.
+No. `watch` is a separate verb; `list` is required when the client path actually performs a list. Kubernetes/client versions supporting streaming initial state can use watch with `sendInitialEvents` to initialize state via synthetic events.
 
-Cơ chế này được giới thiệu trong [Enhancing Kubernetes API Server Efficiency with API Streaming](https://kubernetes.io/blog/2024/12/17/kube-apiserver-api-streaming/). Khả năng sử dụng và fallback phụ thuộc phiên bản client/server. Không bỏ quyền list khỏi manifest của một thư viện chỉ vì cluster có tính năng streaming: cần xác nhận chính thư viện đang dùng đường nào.
+This mechanism was introduced in [Enhancing Kubernetes API Server Efficiency with API Streaming](https://kubernetes.io/blog/2024/12/17/kube-apiserver-api-streaming/). Availability and fallback depend on client/server versions. Do not drop `list` from a library's manifest solely because the cluster supports streaming: confirm which path the library itself actually uses.
 
-## 6. Liên hệ trực tiếp với Spring Cloud Kubernetes
+## 6. Direct Mapping to Spring Cloud Kubernetes
 
-### 6.1. Nạp ConfigMap: tên nguồn chưa quyết định verb
+### 6.1. Loading ConfigMaps: Source Name Alone Does Not Determine the Verb
 
-Lấy **Spring Cloud Kubernetes 5.1.0, Kubernetes Java Client** làm mốc cho ví dụ cấu hình. Dependency của ứng dụng cần được quản lý bằng BOM/release train tương thích.
+Use **Spring Cloud Kubernetes 5.1.0, Kubernetes Java Client** as the baseline for configuration examples. Application dependencies should be managed by a compatible BOM/release train.
 
-Trong đường đọc nguồn theo tên:
+In the named-source reading path:
 
-| Chế độ | Cách truy vấn ở implementation tham chiếu | Nhu cầu cần xét |
+| Mode | Query Behavior in Reference Implementation | Permission Need to Evaluate |
 | --- | --- | --- |
-| `SINGLE` | Đọc lần lượt từng tên | `get` những tên được đọc |
-| `BATCH` | Đọc tập ConfigMap trong namespace rồi xử lý chọn nguồn | `list` trong phạm vi truy vấn |
+| `SINGLE` | Reads each name one by one | `get` for the names being read |
+| `BATCH` | Reads the ConfigMap collection in the namespace and filters sources | `list` within the query scope |
 
-Có thể đối chiếu lời gọi đọc theo tên ở [KubernetesClientSourcesSingleRead](https://github.com/spring-cloud/spring-cloud-kubernetes/blob/v5.1.0/spring-cloud-kubernetes-client-config/src/main/java/org/springframework/cloud/kubernetes/client/config/KubernetesClientSourcesSingleRead.java) và lời gọi đọc collection ở [KubernetesClientSourcesBatchRead](https://github.com/spring-cloud/spring-cloud-kubernetes/blob/v5.1.0/spring-cloud-kubernetes-client-config/src/main/java/org/springframework/cloud/kubernetes/client/config/KubernetesClientSourcesBatchRead.java).
+You can compare the single-name read call in [KubernetesClientSourcesSingleRead](https://github.com/spring-cloud/spring-cloud-kubernetes/blob/v5.1.0/spring-cloud-kubernetes-client-config/src/main/java/org/springframework/cloud/kubernetes/client/config/KubernetesClientSourcesSingleRead.java) and the collection read call in [KubernetesClientSourcesBatchRead](https://github.com/spring-cloud/spring-cloud-kubernetes/blob/v5.1.0/spring-cloud-kubernetes-client-config/src/main/java/org/springframework/cloud/kubernetes/client/config/KubernetesClientSourcesBatchRead.java).
 
-Đoạn cấu hình minh họa lựa chọn nguồn:
+Configuration snippet illustrating source selection:
 
 ```yaml
 spring:
@@ -259,41 +259,41 @@ spring:
         enabled: false
 ```
 
-Đoạn này minh họa đường nạp cấu hình, không mô tả mọi chức năng khác của một ứng dụng hoàn chỉnh. Nếu discovery, health contributor hoặc logic tự viết cũng gọi API, phải tính thêm các request của chúng.
+This snippet illustrates the configuration loading path, not all other features of a complete application. If discovery, health contributors, or custom logic also call the API, their requests must be accounted for as well.
 
-Lựa chọn `SINGLE/BATCH` và việc nạp nguồn theo profile được mô tả trong [Using a ConfigMap PropertySource](https://docs.spring.io/spring-cloud-kubernetes/reference/property-source-config/configmap-propertysource.html). Không áp một property mới vào image cũ mà chưa xác nhận phiên bản hỗ trợ.
+`SINGLE/BATCH` selection and profile-specific source loading are described in [Using a ConfigMap PropertySource](https://docs.spring.io/spring-cloud-kubernetes/reference/property-source-config/configmap-propertysource.html). Do not apply a new property to an older image without verifying version support.
 
-### 6.2. Configuration Watcher và ứng dụng nhận thông báo
+### 6.2. Configuration Watcher and Receiving Application
 
-Watcher cần duy trì khả năng quan sát nguồn cấu hình; ứng dụng nhận thông báo cần khả năng đọc lại nguồn đã chọn. Hai tiến trình có thể dùng hai ServiceAccount và hai tập verb khác nhau:
+The watcher must maintain observation of config sources; the receiving application needs the ability to re-read its selected sources. The two processes can use two different ServiceAccounts and two different sets of verbs:
 
 ```text
 Configuration Watcher
-    -> list/watch ConfigMap theo đường informer
-    -> phát thông báo HTTP hoặc Bus
+    -> list/watch ConfigMaps via informer path
+    -> emit HTTP or Bus notification
 
-Ứng dụng orders
-    -> nhận thông báo
-    -> đọc lại ConfigMap bằng get nếu dùng nguồn SINGLE theo tên
-       hoặc đọc lại file nếu cấu hình được mount
-    -> áp dụng cơ chế refresh phù hợp
+Orders application
+    -> receive notification
+    -> re-read ConfigMap via get if using SINGLE named source
+       or re-read file if configuration is mounted
+    -> apply appropriate refresh mechanism
 ```
 
-Đọc được ConfigMap trong ứng dụng không chứng minh watcher có quyền watch. Watcher nhận được thay đổi cũng không chứng minh ứng dụng có quyền đọc lại nguồn API. Xem vai trò controller trong [Configuration Watcher](https://docs.spring.io/spring-cloud-kubernetes/reference/spring-cloud-kubernetes-configuration-watcher.html).
+Being able to read a ConfigMap in the application does not prove the watcher has `watch` permission. The watcher receiving changes does not prove the application has permission to re-read API sources either. See the controller's role in [Configuration Watcher](https://docs.spring.io/spring-cloud-kubernetes/reference/spring-cloud-kubernetes-configuration-watcher.html).
 
-Quyền theo dõi Kubernetes không tự bảo đảm refresh thành công. Cần xét tiếp việc chuyển thông báo, nguồn dữ liệu và cơ chế cập nhật trạng thái trong Spring.
+Kubernetes watch permissions alone do not guarantee refresh succeeds. You must still verify notification delivery, data sources, and Spring state update mechanisms.
 
-### 6.3. DiscoveryClient và LoadBalancer
+### 6.3. DiscoveryClient and LoadBalancer
 
-Lời gọi Java `DiscoveryClient.getInstances("inventory-service")` không có nghĩa request Kubernetes luôn mang verb `get`. Kết quả có thể đến từ cache được duy trì bằng list/watch hoặc từ đường truy vấn khác theo implementation.
+Calling Java `DiscoveryClient.getInstances("inventory-service")` does not mean the Kubernetes request always carries the `get` verb. Results may come from a cache maintained by `list/watch` or from another query path depending on the implementation.
 
-Phạm vi namespace và kiểu DiscoveryClient được mô tả trong [DiscoveryClient for Kubernetes](https://docs.spring.io/spring-cloud-kubernetes/reference/discovery-client.html). Khi bật EndpointSlice, resource cần quan sát còn thuộc API group `discovery.k8s.io`; thay API group không làm ba verb trở thành một quyền chung.
+Namespace scope and DiscoveryClient types are described in [DiscoveryClient for Kubernetes](https://docs.spring.io/spring-cloud-kubernetes/reference/discovery-client.html). When EndpointSlice is enabled, the watched resource belongs to the `discovery.k8s.io` API group; changing API group does not merge the three verbs into one shared permission.
 
-LoadBalancer chế độ `POD` dựa vào DiscoveryClient; chế độ `SERVICE` vẫn có bước tìm Service. Vì vậy, cần xét request của đường triển khai thay vì suy ra quyền từ tên phương thức Java hoặc chế độ cân bằng tải. Xem [LoadBalancer for Kubernetes](https://docs.spring.io/spring-cloud-kubernetes/reference/load-balancer.html).
+LoadBalancer `POD` mode relies on DiscoveryClient; `SERVICE` mode still performs a Service lookup step. Therefore, analyze the requests of the deployment path rather than inferring permissions from Java method names or load balancing modes. See [LoadBalancer for Kubernetes](https://docs.spring.io/spring-cloud-kubernetes/reference/load-balancer.html).
 
-## 7. Quyền đọc độc lập không đồng nghĩa dữ liệu được che giấu
+## 7. Independent Read Verbs Do Not Mean Data Is Hidden
 
-Xét một ServiceAccount chỉ có:
+Consider a ServiceAccount that only has:
 
 ```yaml
 - apiGroups: [""]
@@ -301,29 +301,29 @@ Xét một ServiceAccount chỉ có:
   verbs: ["list", "watch"]
 ```
 
-Danh tính này có thể bị từ chối khi gọi get trực tiếp một ConfigMap, nhưng vẫn đọc được ConfigMap ấy qua response list hoặc watch nằm trong phạm vi được cấp. Việc thiếu verb get không ngăn hai đường đọc còn lại.
+This identity will be denied when calling `get` directly on a single ConfigMap, yet can still read that ConfigMap via `list` or `watch` responses within its granted scope. Lacking the `get` verb does not block the other two read paths.
 
-Kubernetes lưu ý cả get, list và watch đều có thể trả về chi tiết đầy đủ của resource. Với Secret, list có thể làm lộ phần dữ liệu của các Secret được trả về; xem [Authorization](https://kubernetes.io/docs/reference/access-authn-authz/authorization/).
+Kubernetes notes that `get`, `list`, and `watch` can all return full resource details. For Secrets, `list` can expose the data portion of the returned Secrets; see [Authorization](https://kubernetes.io/docs/reference/access-authn-authz/authorization/).
 
-Base64 trong trường dữ liệu Secret không tạo thành ranh giới bảo mật cho một chủ thể đã đọc được response. Không cấp list/watch Secret chỉ để “xem tên” hoặc “biết rằng có thay đổi”; tham khảo [Secrets](https://kubernetes.io/docs/concepts/configuration/secret/).
+Base64 in Secret data fields does not constitute a security boundary for a subject already able to read the response. Do not grant `list/watch` on Secrets merely to "see names" or "know something changed"; refer to [Secrets](https://kubernetes.io/docs/concepts/configuration/secret/).
 
-Có hai câu hỏi cần kiểm tra riêng:
+Two separate questions must be checked:
 
-1. Request cụ thể có được cấp quyền không?
-2. Danh tính còn đường đọc nào khác để lấy cùng dữ liệu?
+1. Is the specific request authorized?
+2. Does the identity have another read path to retrieve the same data?
 
-Câu trả lời `no` cho một request chưa đủ để kết luận về toàn bộ dữ liệu mà danh tính có thể nhìn thấy.
+A `no` answer for one request is not enough to conclude what total data an identity can view.
 
-## 8. Lab: hai danh tính với hai tập quyền đọc
+## 8. Lab: Two Identities with Two Read Permission Sets
 
-Lab dưới đây chỉ dùng ConfigMap chứa dữ liệu minh họa. Giả định namespace `rbac-lab` đã tồn tại và người triển khai lab có quyền tạo các đối tượng được mô tả.
+The lab below uses only ConfigMaps containing illustrative data. Assume the `rbac-lab` namespace already exists and the lab deployer has permission to create the described objects.
 
-Tạo hai danh tính:
+Create two identities:
 
-- `config-reader`: chỉ get ConfigMap `orders-service`.
-- `config-observer`: list/watch ConfigMap trong namespace, không được cấp get trực tiếp.
+- `config-reader`: only `get` ConfigMap `orders-service`.
+- `config-observer`: `list/watch` ConfigMaps in the namespace, without direct `get`.
 
-### 8.1. Manifest
+### 8.1. Manifests
 
 ```yaml
 apiVersion: v1
@@ -404,19 +404,19 @@ roleRef:
   name: config-list-watch
 ```
 
-Role mô tả rule cho resource trong namespace; RoleBinding gắn tập rule vào ServiceAccount. Cấu trúc hai loại đối tượng được mô tả trong [Role API](https://kubernetes.io/docs/reference/kubernetes-api/rbac/role-v1/) và [RoleBinding API](https://kubernetes.io/docs/reference/kubernetes-api/rbac/role-binding-v1/).
+Roles describe rules for resources in a namespace; RoleBindings attach rule sets to ServiceAccounts. The structure of both object kinds is described in [Role API](https://kubernetes.io/docs/reference/kubernetes-api/rbac/role-v1/) and [RoleBinding API](https://kubernetes.io/docs/reference/kubernetes-api/rbac/role-binding-v1/).
 
-Nếu lưu manifest thành `rbac-verbs-lab.yaml` trong môi trường lab, người triển khai có thể áp dụng bằng:
+If saved as `rbac-verbs-lab.yaml` in the lab environment, the deployer can apply it with:
 
 ```powershell
 kubectl apply -f .\rbac-verbs-lab.yaml
 ```
 
-Các ServiceAccount đọc không cần được cấp quyền tạo Role hay RoleBinding để thực hiện chức năng của mình.
+Read-only ServiceAccounts do not need permissions to create Roles or RoleBindings to perform their function.
 
-### 8.2. Kiểm tra quyền độc lập
+### 8.2. Verify Independent Permissions
 
-Các lệnh dùng impersonation; người chạy phải có quyền dùng `--as` với danh tính tương ứng. Đây là quyền của người kiểm thử, không phải quyền cần thêm cho ứng dụng.
+The commands use impersonation; the runner must have permission to use `--as` with the corresponding identities. That is the tester's permission, not a permission to add to the application.
 
 ```powershell
 $readerIdentity = "system:serviceaccount:rbac-lab:config-reader"
@@ -435,26 +435,26 @@ kubectl auth can-i list secrets --as=$observerIdentity -n rbac-lab
 kubectl auth can-i patch configmaps/orders-service --as=$observerIdentity -n rbac-lab
 ```
 
-Kỳ vọng nếu không có binding bổ sung cấp quyền:
+Expected results if no extra bindings grant permissions:
 
 | Request | config-reader | config-observer |
 | --- | --- | --- |
 | Get ConfigMap `orders-service` | yes | no |
 | Get ConfigMap `inventory-service` | no | no |
-| List ConfigMap trong `rbac-lab` | no | yes |
-| Watch ConfigMap trong `rbac-lab` | no | yes |
-| List Secret | no | no |
+| List ConfigMaps in `rbac-lab` | no | yes |
+| Watch ConfigMaps in `rbac-lab` | no | yes |
+| List Secrets | no | no |
 | Patch ConfigMap | no | no |
 
-Cú pháp kiểm tra resource theo tên và impersonation được mô tả tại [kubectl auth can-i](https://kubernetes.io/docs/reference/kubectl/generated/kubectl_auth/kubectl_auth_can-i/).
+Syntax for checking named resources and impersonation is described in [kubectl auth can-i](https://kubernetes.io/docs/reference/kubectl/generated/kubectl_auth/kubectl_auth_can-i/).
 
-Bảng này thể hiện tính độc lập của các verb. Nó không nói rằng observer không nhìn thấy dữ liệu orders: observer được cấp list và có thể nhận dữ liệu đó.
+This table demonstrates the independence of verbs. It does not claim the observer cannot see orders data: the observer has `list` and can retrieve that data.
 
-## 9. Quan sát request thật và luồng watch
+## 9. Observe Real Requests and the Watch Stream
 
-### 9.1. Đọc một tên và đọc collection
+### 9.1. Single-Name Read and Collection Read
 
-Giữ các biến danh tính từ lab. Dùng `--raw` để yêu cầu đúng URI:
+Keep the identity variables from the lab. Use `--raw` to request exact URIs:
 
 ```powershell
 kubectl --as=$readerIdentity get --raw "/api/v1/namespaces/rbac-lab/configmaps/orders-service"
@@ -466,13 +466,13 @@ kubectl --as=$observerIdentity get --raw "/api/v1/namespaces/rbac-lab/configmaps
 kubectl --as=$observerIdentity get --raw "/api/v1/namespaces/rbac-lab/configmaps"
 ```
 
-Kỳ vọng lần lượt là: nhận ConfigMap orders, bị từ chối list, bị từ chối get trực tiếp, nhận danh sách chứa cả hai ConfigMap.
+Expected outcomes respectively: receives the orders ConfigMap, denied list, denied direct get, receives the list containing both ConfigMaps.
 
-Không dùng credential quản trị viên mặc định rồi kết luận ứng dụng sẽ được phép. Danh tính mà API server kiểm tra phải đúng với danh tính của workload; cách Kubernetes quản lý danh tính ServiceAccount được mô tả trong [Managing Service Accounts](https://kubernetes.io/docs/reference/access-authn-authz/service-accounts-admin/).
+Do not use default admin credentials and conclude the application will be permitted. The identity checked by the API server must match the workload's identity; how Kubernetes manages ServiceAccount identities is described in [Managing Service Accounts](https://kubernetes.io/docs/reference/access-authn-authz/service-accounts-admin/).
 
-### 9.2. List rồi watch từ mốc của danh sách
+### 9.2. List Then Watch from the List Checkpoint
 
-Trong terminal thứ nhất:
+In the first terminal:
 
 ```powershell
 $snapshot = kubectl --as=$observerIdentity get --raw "/api/v1/namespaces/rbac-lab/configmaps" | ConvertFrom-Json
@@ -485,25 +485,25 @@ $watchUri = "/api/v1/namespaces/rbac-lab/configmaps?watch=true&resourceVersion=$
 kubectl --as=$observerIdentity get --raw $watchUri
 ```
 
-Đợi luồng mở, rồi dùng terminal thứ hai với danh tính quản lý lab để sửa `app.config.revision` từ `cfg-1` thành `cfg-2`:
+Wait for the stream to open, then use a second terminal with the lab management identity to change `app.config.revision` from `cfg-1` to `cfg-2`:
 
 ```powershell
 kubectl -n rbac-lab edit configmap orders-service
 ```
 
-Lưu thay đổi trong editor. Terminal watch dự kiến nhận thông báo `MODIFIED` với dữ liệu mới. Nếu 45 giây đã hết, mở lại luồng từ một snapshot mới để tiếp tục quan sát.
+Save the change in the editor. The watch terminal is expected to receive a `MODIFIED` notification with the new data. If 45 seconds elapse, reopen the stream from a fresh snapshot to continue observing.
 
-Lệnh sửa được thực hiện bằng danh tính quản lý lab vì reader và observer đều không có quyền ghi. Không cần cấp patch/update cho hai danh tính đọc chỉ để tạo dữ liệu thử nghiệm.
+The edit command is run using the lab management identity because neither reader nor observer has write permissions. Do not grant `patch/update` to either read-only identity just to create test data.
 
-### 9.3. Đọc kết quả đúng phạm vi
+### 9.3. Interpret Results Within the Right Scope
 
-Thông báo MODIFIED chứng minh client đã quan sát một thay đổi Kubernetes phù hợp. Lab này chưa chứng minh Spring Environment đã nạp lại nguồn hay bean nghiệp vụ đã dùng giá trị mới.
+The `MODIFIED` notification proves the client observed a matching Kubernetes change. This lab does not yet prove Spring Environment reloaded the source or business beans used the new value.
 
-Nếu cần thử chuỗi refresh trong Spring, phải có ứng dụng nhận, cấu hình nguồn, đường thông báo và cơ chế cập nhật bean. Không suy diễn kết quả ở tầng API thành kết quả ở tầng nghiệp vụ.
+If you need to test the refresh chain in Spring, you must have a receiving application, source configuration, notification path, and bean update mechanism. Do not extrapolate API-layer results into business-layer results.
 
-## 10. Giới hạn list/watch bằng resourceNames
+## 10. Restricting list/watch Using resourceNames
 
-Nếu chỉ muốn observer theo dõi ConfigMap `orders-service`, có thể xem xét thay phần rule của Role `config-list-watch` bằng:
+If you only want the observer to watch the `orders-service` ConfigMap, consider replacing the rule section of Role `config-list-watch` with:
 
 ```yaml
 rules:
@@ -513,9 +513,9 @@ rules:
     verbs: ["list", "watch"]
 ```
 
-Rule này không có nghĩa API server tự động cho phép list rộng rồi lặng lẽ lọc response. Khi dùng resourceNames cho list/watch, client phải gửi field selector `metadata.name` phù hợp. Điều kiện này được nêu trong [Using RBAC Authorization](https://kubernetes.io/docs/reference/access-authn-authz/rbac/).
+This rule does not mean the API server automatically allows a broad list and silently filters the response. When using `resourceNames` for `list/watch`, the client must send a matching `metadata.name` field selector. This condition is stated in [Using RBAC Authorization](https://kubernetes.io/docs/reference/access-authn-authz/rbac/).
 
-Sau khi người quản lý lab áp dụng thay đổi rule, đối chiếu hai request:
+After the lab administrator applies the rule change, compare two requests:
 
 ```powershell
 kubectl --as=$observerIdentity get --raw "/api/v1/namespaces/rbac-lab/configmaps"
@@ -523,9 +523,9 @@ kubectl --as=$observerIdentity get --raw "/api/v1/namespaces/rbac-lab/configmaps
 kubectl --as=$observerIdentity get --raw "/api/v1/namespaces/rbac-lab/configmaps?fieldSelector=metadata.name%3Dorders-service"
 ```
 
-Request đầu dự kiến bị từ chối. Request thứ hai có field selector phù hợp và có thể được cấp quyền list theo tên đã giới hạn.
+The first request is expected to be denied. The second request carries a matching field selector and can be granted the name-restricted list.
 
-Để tiếp tục watch, giữ cùng bộ lọc:
+To continue watching, keep the same filter:
 
 ```powershell
 $scopedSnapshot = kubectl --as=$observerIdentity get --raw "/api/v1/namespaces/rbac-lab/configmaps?fieldSelector=metadata.name%3Dorders-service" | ConvertFrom-Json
@@ -536,13 +536,13 @@ $scopedWatchUri = "/api/v1/namespaces/rbac-lab/configmaps?watch=true&fieldSelect
 kubectl --as=$observerIdentity get --raw $scopedWatchUri
 ```
 
-Không giả định một informer của Spring hoặc thư viện khác gửi được field selector theo cách này. Nếu thư viện khởi tạo informer để quan sát collection theo nhãn, rule giới hạn tên có thể không đáp ứng request ban đầu.
+Do not assume an informer in Spring or another library sends a field selector this way. If a library initializes an informer to watch a collection by labels, a name-restricted rule may fail to satisfy its initial request.
 
-Label selector chọn resource để xử lý; nó không thay thế ranh giới quyền của RBAC. Muốn giới hạn dữ liệu theo nhóm vận hành, cần đánh giá cả namespace, danh tính và kiểu request mà implementation hỗ trợ.
+Label selectors pick resources to process; they do not replace RBAC permission boundaries. To restrict data by operations team, evaluate namespaces, identities, and the request patterns supported by the implementation.
 
-## 11. Chẩn đoán theo verb bị từ chối
+## 11. Diagnose by Denied Verb
 
-Hai thông báo sau dẫn đến hai hướng kiểm tra khác nhau:
+The following two messages point to two different investigation paths:
 
 ```text
 cannot list resource "configmaps" in API group ""
@@ -554,29 +554,29 @@ cannot watch resource "configmaps" in API group ""
 in the namespace "rbac-lab"
 ```
 
-Thông báo đầu thường cần đối chiếu bước đọc collection: chế độ batch, đọc theo selector, khởi tạo informer hoặc đồng bộ lại. Thông báo sau cần đối chiếu bước mở luồng theo dõi.
+The first message usually requires checking collection read steps: batch mode, selector reads, informer initialization, or re-sync. The second message requires checking the step that opens the watch stream.
 
-| Biểu hiện | Kiểm tra có ích |
+| Symptom | Useful Check |
 | --- | --- |
-| Get một tên thành công nhưng startup vẫn lỗi list | Có đường batch hoặc bước list nào khác không? |
-| Cache khởi tạo được rồi không đổi | Watch có được mở và xử lý không? |
-| Watch hoạt động trước đó, sau restart lại lỗi | Bước đọc trạng thái ban đầu dùng verb gì? |
-| Rule đã có list nhưng request vẫn Forbidden | Đúng danh tính, group API, resource, namespace và điều kiện tên chưa? |
-| Get bị từ chối nhưng list trả về dữ liệu | Hai verb độc lập; list vẫn là đường đọc nội dung |
-| Nhận `410 Gone` | Kiểm tra mốc watch và quá trình đồng bộ lại, không chữa bằng quyền ghi |
-| Watch không có thông báo | Có thay đổi phù hợp sau mốc theo dõi, selector đúng và luồng còn mở không? |
-| Watch có dữ liệu nhưng ứng dụng dùng cấu hình cũ | Kiểm tra bước refresh và cập nhật trạng thái Spring |
+| Single-name `get` succeeds yet startup still fails with `list` | Is there a batch path or another `list` step? |
+| Cache initializes yet never updates | Was `watch` opened and processed? |
+| Watch worked earlier, fails after restart | Which verb does the initial state read step use? |
+| Role already has `list` yet request is still `Forbidden` | Are identity, API group, resource, namespace, and name condition exact? |
+| `get` is denied yet `list` returns data | Two independent verbs; `list` is still a content-reading path |
+| Receives `410 Gone` | Check watch checkpoint and re-sync logic; do not fix with write permissions |
+| Watch receives no notifications | Were there matching changes after the checkpoint, is the selector right, and is the stream open? |
+| Watch has data yet app uses old config | Check refresh step and Spring state update |
 
-Với cache đang chạy lâu, một lời gọi Java thành công có thể chỉ đọc bộ nhớ. Khi thử phân quyền, cần quan sát cả giai đoạn khởi động, mở lại watch và đồng bộ lại sau gián đoạn.
+With a long-running cache, a succeeding Java call might only be reading memory. When testing authorization, observe startup, watch reconnection, and re-sync after interruptions.
 
-Không thêm cả ba verb một cách máy móc sau mọi lỗi. Xác định request cần thiết trước, sau đó quyết định giữ chức năng, đổi cách truy vấn hoặc cấp thêm đúng quyền.
+Do not mechanically add all three verbs after every error. Identify the needed request first, then decide whether to keep the feature, change the query path, or grant the exact missing permission.
 
-## 12. Chọn tập quyền từ hành vi cần có
+## 12. Choose the Permission Set from Required Behavior
 
-Với ứng dụng đọc một ConfigMap theo tên lúc khởi động, đường `SINGLE` có thể chỉ cần get tên đó. Nếu chuyển sang đọc theo tập hoặc batch, phải xét list. Nếu thêm quan sát bằng informer truyền thống, phải xét cả list và watch; thêm get khi đường thực thi cũng đọc trực tiếp từng tên.
+For an application reading a single ConfigMap by name at startup, the `SINGLE` path may only need `get` on that name. If switching to collection or batch reads, evaluate `list`. If adding observation via a traditional informer, evaluate both `list` and `watch`; add `get` when the execution path also reads individual names directly.
 
-Các verb này phải đi cùng đúng resource, API group, namespace và danh tính. Chúng cũng không bao gồm quyền sửa Deployment, cập nhật ConfigMap hoặc quản lý RBAC.
+These verbs must accompany the right resource, API group, namespace, and identity. They also do not include permission to modify Deployments, update ConfigMaps, or manage RBAC.
 
-Khi workload không cần tự gọi API, chẳng hạn chỉ đọc cấu hình được mount và gọi dịch vụ bằng DNS, không cần cấp quyền API chỉ để “đủ bộ get/list/watch”. Việc thu hẹp quyền và tránh wildcard là định hướng của [RBAC Good Practices](https://kubernetes.io/docs/concepts/security/rbac-good-practices/).
+When a workload does not need to call the API itself—for example, reading mounted config and calling services via DNS—do not grant API permissions just to have "a complete `get/list/watch` set." Narrowing permissions and avoiding wildcards follows [RBAC Good Practices](https://kubernetes.io/docs/concepts/security/rbac-good-practices/).
 
-Một mô tả quyền rõ ràng cần nêu được: request nào dùng get, request nào dùng list, tiến trình nào giữ watch, cùng phạm vi dữ liệu mà mỗi đường đọc có thể trả về. Đây là căn cứ để chọn tính năng Spring Cloud Kubernetes thực sự cần cho triển khai.
+A clear permission specification should state: which requests use `get`, which requests use `list`, which process holds a `watch`, and the scope of data each read path can return. That is the basis for selecting the Spring Cloud Kubernetes features truly needed for deployment.

@@ -1,14 +1,14 @@
-# Giới hạn của Bus: không tạo giao dịch cập nhật đồng thời mọi client
+# Limitations of the Bus: No Simultaneous Update Transaction Across All Clients
 
-Spring Cloud Bus giúp phân phối sự kiện giữa các ứng dụng Spring Cloud thông qua message broker như RabbitMQ hoặc Kafka. Với cấu hình tập trung, sự kiện refresh có thể yêu cầu nhiều Config Client tải lại cấu hình từ Config Server. Tuy nhiên, **Bus không tạo ra một giao dịch phân tán bảo đảm mọi client đổi cấu hình cùng một thời điểm, hoặc tất cả cùng thành công hay cùng rollback**.
+Spring Cloud Bus distributes events between Spring Cloud applications via a message broker such as RabbitMQ or Kafka. With centralized configuration, a refresh event can instruct many Config Clients to reload configuration from Config Server. However, **the Bus does not create a distributed transaction guaranteeing that every client switches configuration at the exact same instant, or that all succeed together or all roll back together**.
 
-Mỗi instance nhận sự kiện và tự xử lý refresh trong tiến trình riêng. Thời gian nhận, kết nối Config Server, tải property source, rebind bean và hoàn tất xử lý có thể khác nhau. Trong một khoảng thời gian, một số instance có thể đã dùng cấu hình mới trong khi instance khác vẫn dùng cấu hình cũ. Đây là đặc tính eventual consistency cần được tính đến khi thiết kế thay đổi cấu hình cho nhiều dịch vụ.
+Each instance receives the event and executes the refresh within its own process. Timing for event receipt, Config Server connection, property source loading, bean rebinding, and completion can differ. For a window of time, some instances may already run the new configuration while others still run the old configuration. This is an eventual consistency characteristic that must be factored in when designing configuration changes across multiple services.
 
-## 1. Bus phân phối sự kiện, không điều phối một transaction
+## 1. The Bus Distributes Events, Not a Transaction Coordinator
 
-Spring Cloud Bus tạo một kênh sự kiện phân tán giữa các ứng dụng tham gia cùng broker. Khi một instance phát sự kiện refresh, Bus chuyển thông điệp qua broker để các instance phù hợp nhận và xử lý. Với endpoint Bus refresh, mục tiêu thường là yêu cầu các client tải lại cấu hình từ nguồn đã cấu hình.
+Spring Cloud Bus provides a distributed event channel between applications connected to the same broker. When an instance emits a refresh event, the Bus forwards the message through the broker so eligible instances receive and handle it. With the Bus refresh endpoint, the goal is usually to ask clients to reload configuration from their configured source.
 
-Luồng tổng quát:
+General flow:
 
 ```mermaid
 sequenceDiagram
@@ -23,7 +23,7 @@ sequenceDiagram
     MQ-->>A: Deliver event
     MQ-->>B: Deliver event
     MQ-->>C: Deliver event
-    par Refresh độc lập
+    par Independent refreshes
         A->>CS: Load Environment
         CS-->>A: Config response
     and
@@ -33,221 +33,221 @@ sequenceDiagram
         C->>CS: Load Environment
         CS-->>C: Config response
     end
-    Note over A,C: Mỗi instance hoàn tất ở thời điểm riêng
+    Note over A,C: Each instance finishes at its own time
 ```
 
-Broker chịu trách nhiệm vận chuyển message theo cấu hình và semantics của nó. Sau khi nhận sự kiện, mỗi client tự thực hiện logic refresh. Không có một transaction coordinator mặc định giữ tất cả instance ở trạng thái cũ, chờ tất cả cùng sẵn sàng, rồi commit thay đổi tại một thời điểm chung.
+The broker is responsible for delivering messages according to its configuration and semantics. After receiving the event, each client executes its own refresh logic. There is no default transaction coordinator holding all instances in the old state, waiting for everyone to be ready, and committing the change at a single shared moment.
 
-Vì vậy, Bus cung cấp cơ chế **phát tín hiệu và lan truyền yêu cầu**, không cung cấp giao dịch ACID xuyên qua broker, Config Server, các JVM, Spring `Environment` và các bean đang chạy.
+Thus, the Bus provides a mechanism for **emitting signals and propagating requests**, not ACID transactions spanning the broker, Config Server, JVMs, Spring `Environment`, and running beans.
 
-## 2. Vì sao không thể cập nhật đồng thời mọi client?
+## 2. Why Can't All Clients Update Simultaneously?
 
-Ngay cả khi các client cùng nhận một event, thời gian hoàn tất vẫn có thể khác nhau do:
+Even when clients receive the same event, completion times still diverge due to:
 
-- **Độ trễ mạng và broker:** mỗi consumer nhận message ở thời điểm khác nhau; consumer có thể bị backlog hoặc tạm thời mất kết nối.
-- **Tải của instance:** một JVM bận xử lý request, GC hoặc khởi tạo bean có thể refresh chậm hơn instance khác.
-- **Khả năng truy cập Config Server:** client có thể gặp timeout, DNS lỗi, TLS/authentication failure hoặc Config Server quá tải.
-- **Khác biệt backend:** Git, Vault hoặc composite repository có thể trả dữ liệu với thời gian khác nhau hoặc một backend đang lỗi.
-- **Khác biệt bean:** một client có bean cần rebind đơn giản, client khác có resource cần đóng/mở hoặc không hỗ trợ refresh.
-- **Instance offline:** một instance đang restart, partition mạng hoặc chưa tham gia broker có thể không xử lý event tại thời điểm phát.
+- **Network and broker latency:** each consumer receives messages at slightly different times; consumers can experience backlog or temporary disconnects.
+- **Instance load:** a JVM busy serving requests, running GC, or initializing beans may refresh more slowly than another instance.
+- **Config Server reachability:** a client may hit timeouts, DNS errors, TLS/authentication failures, or an overloaded Config Server.
+- **Backend differences:** Git, Vault, or composite repositories may return data at varying speeds or one backend may be failing.
+- **Bean differences:** one client may have beans requiring simple rebinding, while another has resources that must be closed/reopened or do not support refresh.
+- **Offline instances:** an instance restarting, network-partitioned, or not yet connected to the broker may miss the event at emit time.
 
-Ví dụ, service `billing-api` có 5 replica. Sau khi phát refresh event, 3 replica có thể đã tải cấu hình mới, 1 replica đang chờ Config Server và 1 replica đang offline. Trong khoảng đó, request được load balancer phân phối có thể gặp hành vi khác nhau tùy replica xử lý.
+For example, `billing-api` runs 5 replicas. After emitting a refresh event, 3 replicas may have already loaded the new configuration, 1 replica is still waiting on Config Server, and 1 replica is offline. During that window, requests routed by the load balancer may behave differently depending on which replica handles them.
 
-## 3. Bus refresh không đồng nghĩa cập nhật tất cả bean thành công
+## 3. Bus Refresh Does Not Guarantee All Beans Update Successfully
 
-Quá trình cập nhật có nhiều bước độc lập:
+The update process involves several independent steps:
 
-1. Producer gửi refresh event.
-2. Broker nhận và phân phối event.
-3. Mỗi client nhận event và bắt đầu xử lý.
-4. Client tải lại cấu hình từ Config Server.
-5. Spring `Environment` được cập nhật và các thay đổi được phát hiện.
-6. Bean được rebind hoặc bean thuộc `@RefreshScope` được làm mới khi cơ chế hỗ trợ.
-7. Ứng dụng tiếp tục hoạt động với trạng thái mới.
+1. Producer emits the refresh event.
+2. Broker receives and distributes the event.
+3. Each client receives the event and begins processing.
+4. Client reloads configuration from Config Server.
+5. Spring `Environment` is updated and changes are detected.
+6. Beans are rebound or `@RefreshScope` beans are refreshed where supported.
+7. Application continues operating with the new state.
 
-Thành công ở một bước không chứng minh các bước sau đã thành công. Ví dụ, HTTP request phát event trả thành công chỉ cho biết thao tác publish/endpoint đã được chấp nhận theo implementation; nó không phải bằng chứng tất cả client đã tải cấu hình, rebind bean và sẵn sàng dùng giá trị mới.
+Success at one step does not prove subsequent steps succeeded. For instance, an HTTP request to publish the event returning success only means the publish/endpoint action was accepted per the implementation; it is not proof that every client fetched configuration, rebound beans, and is ready with the new values.
 
-Một số bean có thể không refresh được, một số giá trị chỉ được đọc lúc startup, và một số resource cần restart để áp dụng thay đổi. Bus không tự biến các bean này thành refreshable.
+Some beans cannot be refreshed, some values are read only at startup, and some resources require a restart to take effect. The Bus does not magically make such beans refreshable.
 
-## 4. Không có all-or-nothing và rollback tự động
+## 4. No All-or-Nothing Semantics or Automatic Rollback
 
-Giao dịch phân tán kiểu all-or-nothing thường có hai đặc tính: mọi participant cùng commit, hoặc nếu một participant thất bại thì toàn bộ giao dịch được rollback. Spring Cloud Bus refresh không cung cấp giao thức đó.
+An all-or-nothing distributed transaction typically has two traits: every participant commits together, or if any participant fails, the entire transaction rolls back. Spring Cloud Bus refresh provides no such protocol.
 
-Giả sử 10 instance nhận event:
+Suppose 10 instances receive an event:
 
-| Instance | Kết quả refresh |
+| Instance | Refresh Result |
 | --- | --- |
-| A–F | Tải cấu hình mới và rebind thành công |
-| G | Tải được `Environment` nhưng bean cần thiết không áp dụng được |
-| H | Timeout khi gọi Config Server |
-| I | Đang restart nên chưa xử lý event |
-| J | Không kết nối được broker trong thời gian phát event |
+| A–F | Fetched new configuration and rebound successfully |
+| G | Loaded `Environment` but required bean failed to apply |
+| H | Timed out calling Config Server |
+| I | Restarting and has not processed the event |
+| J | Disconnected from the broker when the event was published |
 
-Các instance A–F không tự quay lại cấu hình cũ chỉ vì G–J thất bại. Bus không có trạng thái commit chung để hoàn tác các thay đổi đã áp dụng. Nhóm vận hành phải quan sát trạng thái từng instance và quyết định retry, rollout hoặc phát một thay đổi khôi phục.
+Instances A–F do not automatically revert to the old configuration just because G–J failed. The Bus has no shared commit state to undo applied changes. Operations must observe each instance's state and decide to retry, roll out, or issue a compensating change.
 
-Nếu cấu hình mới gây lỗi, cách rollback thường là đưa repository về một revision đã biết hoặc chọn label cũ, sau đó phát một đợt refresh/rollout mới. Đây là **một thay đổi bù trừ**, không phải rollback nguyên tử của event trước.
+If the new configuration causes errors, rollback typically means reverting the repository to a known-good revision or selecting an older label, then issuing a new refresh/rollout. This is **a compensating change**, not an atomic rollback of the earlier event.
 
-## 5. Revision có thể khác nhau giữa các client
+## 5. Revisions Can Differ Across Clients
 
-Một refresh event thường yêu cầu mỗi client đọc cấu hình hiện tại từ Config Server. Nếu client dùng branch có thể thay đổi như `main`, thời điểm mỗi client truy vấn có thể khác nhau:
+A refresh event typically asks each client to read current configuration from Config Server. If clients point to a mutable branch such as `main`, each client may query at a slightly different moment:
 
-1. Client A truy vấn khi branch `main` đang ở commit `abc`.
-2. Một commit mới được merge, branch chuyển sang `def`.
-3. Client B truy vấn sau đó và nhận commit `def`.
+1. Client A queries while `main` points to commit `abc`.
+2. A new commit is merged, advancing the branch to `def`.
+3. Client B queries moments later and receives commit `def`.
 
-Hai client cùng xử lý một event nhưng có thể nhận revision khác nhau. Điều này không nhất thiết là lỗi của broker; đó là hệ quả của việc đọc một tham chiếu Git có thể di chuyển tại những thời điểm khác nhau.
+Two clients processing the exact same event can end up on different revisions. This is not necessarily a broker bug; it is a consequence of reading a moving Git reference at different points in time.
 
-Để giảm revision skew:
+To reduce revision skew:
 
-- Dùng tag phát hành được bảo vệ hoặc commit SHA bất biến cho một đợt rollout cần nhất quán.
-- Ghi nhận `label` và `version`/Git revision trong log hoặc metadata của từng instance.
-- Chỉ phát refresh sau khi Config Server có thể phục vụ revision dự kiến.
-- Tránh cập nhật branch trong khi một đợt refresh quan trọng đang diễn ra.
-- Nếu composite repository dùng nhiều Git repo, ghi nhận revision của từng nguồn khi backend cung cấp metadata.
+- Use protected release tags or immutable commit SHAs for rollouts requiring consistency.
+- Record `label` and `version`/Git revision in each instance's logs or metadata.
+- Emit refreshes only after Config Server can serve the intended revision.
+- Avoid updating the branch while a critical refresh wave is underway.
+- If a composite repository uses multiple Git repos, record revisions per source when the backend exposes that metadata.
 
-Label cố định giúp các client đọc cùng snapshot cấu hình, nhưng vẫn không làm cho thời điểm áp dụng ở mọi client trở nên đồng thời. Nó giải quyết vấn đề **cùng nội dung**, không giải quyết vấn đề **cùng thời điểm commit vào runtime**.
+Pinned labels help clients read the same configuration snapshot, yet still do not make runtime application simultaneous across all clients. That solves **identical content**, not **simultaneous commit to runtime**.
 
-## 6. Đích nhận sự kiện và phạm vi refresh
+## 6. Event Destinations and Refresh Scope
 
-Spring Cloud Bus hỗ trợ phát sự kiện tới các ứng dụng tham gia và có thể giới hạn phạm vi bằng destination theo cơ chế định tuyến của Bus. Ví dụ, endpoint `busrefresh` có thể được dùng để yêu cầu refresh toàn bộ client hoặc một nhóm/destination phù hợp.
+Spring Cloud Bus supports publishing events to participating applications and can limit scope via destinations according to Bus routing rules. For example, the `busrefresh` endpoint can request refreshes for all clients or a matching group/destination.
 
-Ví dụ endpoint thường gặp:
+Common endpoint example:
 
 ```bash
 curl -X POST http://billing-api-1:8081/actuator/busrefresh
 ```
 
-Tên endpoint, exposure và cách định tuyến phụ thuộc phiên bản Spring Cloud Bus, Actuator và cấu hình destination. Cần xác nhận endpoint đang bật, được bảo vệ và route tới đúng nhóm ứng dụng. Không được suy luận rằng gửi event từ một replica chỉ refresh replica đó; mục tiêu của Bus là phân phối sự kiện qua broker theo phạm vi đã cấu hình.
+Endpoint names, exposure, and routing behavior depend on the Spring Cloud Bus version, Actuator, and destination configuration. Verify the endpoint is enabled, secured, and routed to the right application group. Do not assume emitting an event from one replica refreshes only that replica; the Bus is designed to distribute events via the broker according to the configured scope.
 
-Phạm vi càng rộng, ảnh hưởng của event càng lớn. Với thay đổi chỉ liên quan một nhóm dịch vụ, nên dùng destination có giới hạn nếu kiến trúc hỗ trợ, đồng thời kiểm tra các client nào thực sự nhận được event.
+The broader the scope, the wider the blast radius of an event. For changes limited to a single service group, use a scoped destination if your architecture supports it, and verify which clients actually received the event.
 
-## 7. Lỗi, retry và message delivery
+## 7. Failures, Retries, and Message Delivery
 
-Không nên giả định mọi event luôn được giao đúng một lần và xử lý thành công đúng một lần. Đặc tính delivery phụ thuộc broker, exchange/topic, queue/group, acknowledgment, retry, dead-letter và cấu hình consumer. Ngoài ra, event có thể được xử lý nhưng refresh logic phía client thất bại.
+Never assume every event is delivered exactly once and processed successfully exactly once. Delivery semantics depend on the broker, exchange/topic, queue/group, acknowledgements, retries, dead-letter settings, and consumer configuration. Moreover, an event may be delivered while client-side refresh logic fails.
 
-Các trường hợp cần tính đến:
+Cases to account for:
 
-| Tình huống | Rủi ro | Cách xử lý |
+| Scenario | Risk | Remediation |
 | --- | --- | --- |
-| Client offline khi event phát | Instance có thể chưa xử lý event | Theo dõi instance, kiểm tra revision và có quy trình refresh lại khi trở lại |
-| Consumer nhận event nhưng Config Server lỗi | Environment không được cập nhật | Retry có giới hạn, backoff và cảnh báo lỗi refresh |
-| Event được giao lại | Cùng yêu cầu có thể được xử lý nhiều lần | Thiết kế refresh idempotent, không gắn side effect nghiệp vụ không an toàn vào listener |
-| Nhiều event đến gần nhau | Client có thể refresh nhiều lần hoặc xử lý theo thời điểm khác nhau | Gộp/throttle sự kiện ở pipeline nếu phù hợp; dùng revision rõ ràng |
-| Một instance không rebind bean | Environment mới nhưng hành vi runtime cũ | Kiểm tra bean lifecycle, refresh scope hoặc restart yêu cầu |
+| Client offline when event is emitted | Instance may miss the event | Track instances, verify revisions, and have a refresh-on-return workflow |
+| Consumer receives event but Config Server fails | `Environment` is not updated | Use bounded retries, backoff, and alert on refresh failures |
+| Event is redelivered | Same request may be processed multiple times | Design idempotent refreshes; avoid unsafe business side effects in listeners |
+| Multiple events arrive close together | Clients may refresh repeatedly or at varying times | Coalesce/throttle events in the pipeline where appropriate; use explicit revisions |
+| One instance fails to rebind a bean | New `Environment` with stale runtime behavior | Inspect bean lifecycle, refresh scope, or trigger required restart |
 
-Retry chỉ cải thiện khả năng thử lại thao tác thất bại; nó không tạo transaction chung. Cần đặt giới hạn retry, backoff, timeout và cảnh báo để tránh bão request lên Config Server khi nhiều client cùng phục hồi.
+Retries only improve recovery of failed attempts; they do not establish a shared transaction. Configure retry limits, backoff, timeouts, and alerts to prevent a thundering herd against Config Server when many clients recover at once.
 
-## 8. Cách xác minh trạng thái sau một đợt Bus refresh
+## 8. How to Verify State After a Bus Refresh Wave
 
-Để biết thay đổi đã tới đâu, cần theo dõi từng instance thay vì chỉ nhìn response từ instance phát event.
+To know how far a change has propagated, monitor each instance rather than checking only the response from the event-publishing instance.
 
-Với mỗi instance, ghi nhận:
+For each instance, record:
 
-- Application name, instance ID và destination.
-- Event ID hoặc correlation ID nếu hệ thống có ghi nhận.
-- Thời điểm nhận event và thời điểm bắt đầu/kết thúc refresh.
-- Config Server label và Git revision được nạp.
-- Kết quả refresh, số lượng hoặc danh sách khóa thay đổi nếu endpoint cung cấp.
-- Readiness/health và lỗi rebind hoặc khởi tạo lại bean.
+- Application name, instance ID, and destination.
+- Event ID or correlation ID if tracked by the system.
+- Event receipt timestamp and refresh start/finish timestamps.
+- Loaded Config Server label and Git revision.
+- Refresh outcome, count or list of changed keys if provided by endpoints.
+- Readiness/health and any rebind or bean recreation errors.
 
-Có thể kiểm tra Config Server trực tiếp trước khi phát event:
+You can query Config Server directly before emitting an event:
 
 ```bash
 curl -sS "http://config-server:8888/billing-api/prod/release-2026"
 ```
 
-Sau đó kiểm tra từng client bằng log, metric hoặc endpoint Actuator đã được bảo vệ. Không dựa vào một HTTP 200 từ `busrefresh` để kết luận tất cả instance đã cập nhật. Endpoint `env` hoặc `configprops` có thể giúp chẩn đoán nhưng có khả năng tiết lộ thông tin nhạy cảm; chỉ bật trong phạm vi mạng và quyền truy cập phù hợp.
+Then inspect each client via logs, metrics, or secured Actuator endpoints. Never rely on a single HTTP 200 from `busrefresh` to conclude all instances updated. Endpoints like `env` or `configprops` aid diagnostics but can expose sensitive data; enable them only within appropriate network boundaries and access controls.
 
-Một dashboard rollout nên thể hiện ít nhất ba trạng thái: `pending`, `applied` và `failed` theo instance. Có thể thêm `stale` khi revision đang chạy khác revision mục tiêu. Đây là trạng thái do hệ thống giám sát/pipeline xây dựng; Bus không tự cung cấp một transaction status tổng hợp bảo đảm tất cả client đã commit.
+A rollout dashboard should show at least three states per instance: `pending`, `applied`, and `failed`. You can add `stale` when the running revision differs from the target revision. This status tracking is built by your monitoring/pipeline layer; the Bus does not provide an aggregated transaction status guaranteeing every client committed.
 
-## 9. Chiến lược rollout an toàn cho thay đổi cấu hình
+## 9. Safe Rollout Strategy for Configuration Changes
 
-Vì không có cập nhật đồng thời, hãy thiết kế cấu hình sao cho các phiên bản cũ và mới có thể cùng tồn tại trong một khoảng thời gian.
+Because simultaneous updates do not happen, design configuration so old and new versions can coexist for a transition window.
 
-### Bước 1: Thay đổi tương thích ngược
+### Step 1: Backward-Compatible Changes
 
-Khi cần đổi tên thuộc tính hoặc cấu trúc cấu hình, triển khai ứng dụng hiểu được cả cấu hình cũ và mới trước. Không xóa khóa cũ ngay khi vẫn còn instance chỉ hiểu định dạng cũ.
+When renaming properties or altering configuration structure, deploy application versions that understand both old and new formats first. Do not drop old keys while instances that only understand the old format are still running.
 
-### Bước 2: Phát hành snapshot cấu hình
+### Step 2: Publish a Configuration Snapshot
 
-Merge và review thay đổi, sau đó tạo tag hoặc commit label cố định. Xác nhận Config Server trả đúng revision và các property source dự kiến.
+Merge and review changes, then create a tag or pinned commit label. Verify Config Server returns the expected revision and property sources.
 
-### Bước 3: Refresh theo nhóm
+### Step 3: Refresh by Group
 
-Nếu thay đổi có thể áp dụng động, phát event cho một nhóm/canary trước. Kiểm tra metric, log, readiness và revision của nhóm đó rồi mới mở rộng phạm vi.
+If the change can be applied dynamically, emit the event to a canary/subset first. Check metrics, logs, readiness, and revision on that group before widening scope.
 
-### Bước 4: Xác minh đủ instance
+### Step 4: Verify Every Instance
 
-Đối chiếu danh sách instance đang hoạt động với revision mục tiêu. Instance offline cần được xử lý khi quay lại; không được tính là đã cập nhật chỉ vì broker đã nhận event.
+Reconcile the list of active instances against the target revision. Offline instances must be handled when they return; do not count an instance as updated merely because the broker accepted an event.
 
-### Bước 5: Dọn cấu hình cũ ở đợt sau
+### Step 5: Clean Up Legacy Configuration Later
 
-Sau khi tất cả instance đã dùng phiên bản ứng dụng hiểu cấu hình mới, mới loại bỏ khóa cũ hoặc chuyển sang cấu trúc mới hoàn toàn. Cách làm theo nhiều giai đoạn giảm nguy cơ một phần hệ thống không hiểu cấu hình trong thời gian chuyển tiếp.
+Only after all instances run application versions supporting the new configuration should you remove legacy keys or switch fully to the new structure. A phased approach reduces the risk of part of the fleet failing to understand configuration during transition.
 
-## 10. Khi nào cần coordinator hoặc rollout thay vì Bus refresh?
+## 10. When Do You Need a Coordinator or Rollout Instead of Bus Refresh?
 
-Nếu nghiệp vụ yêu cầu tất cả instance phải chuyển trạng thái theo một quy trình có kiểm soát, Bus đơn thuần không đủ. Có thể cần một control plane hoặc deployment orchestrator quản lý các bước:
+If business requirements demand all instances transition state under a strictly controlled protocol, the Bus alone is insufficient. You may need a control plane or deployment orchestrator managing stages:
 
-1. **Prepare:** phát hành revision mới và yêu cầu từng instance tải/validate cấu hình nhưng chưa kích hoạt hành vi mới.
-2. **Report readiness:** mỗi instance báo đã đọc đúng revision, validation thành công và sẵn sàng chuyển đổi.
-3. **Activate:** khi đủ điều kiện, control plane phát lệnh kích hoạt hoặc triển khai instance mới.
-4. **Observe:** xác minh các instance đã chuyển trạng thái và theo dõi metric nghiệp vụ.
-5. **Compensate:** nếu có lỗi, phát hành revision khôi phục hoặc quay lại deployment đã biết.
+1. **Prepare:** publish the new revision and instruct each instance to fetch/validate configuration without activating the new behavior yet.
+2. **Report readiness:** each instance reports it read the right revision, passed validation, and is ready to switch.
+3. **Activate:** once conditions are met, the control plane issues an activation command or rolls out new instances.
+4. **Observe:** verify instances transitioned state and monitor business metrics.
+5. **Compensate:** if errors occur, publish a recovery revision or roll back to a known-good deployment.
 
-Đây là giao thức ứng dụng cần tự thiết kế; Spring Cloud Bus không tự cung cấp các pha prepare/commit này. Ngay cả coordinator cũng không thể làm mọi JVM thay đổi trong cùng một nanosecond khi mạng và scheduler phân tán. Mục tiêu thực tế là tạo một **cổng kích hoạt có kiểm soát**, giới hạn thời gian hỗn hợp và bảo đảm các phiên bản tương thích trong cửa sổ chuyển đổi.
+This protocol must be designed by your application; Spring Cloud Bus does not supply these prepare/commit phases out of the box. Even a coordinator cannot make every JVM flip in the exact same nanosecond over distributed networks and schedulers. The realistic goal is a **controlled activation gate**, limiting mixed-version windows and ensuring compatibility throughout the transition window.
 
-Với thay đổi ảnh hưởng tới schema dữ liệu, thuật toán tính phí hoặc giao thức giữa các dịch vụ, thường an toàn hơn khi dùng triển khai tương thích ngược theo nhiều bước thay vì yêu cầu tất cả client cập nhật cấu hình đồng thời.
+For changes affecting data schemas, billing formulas, or inter-service protocols, a multi-step backward-compatible rollout is usually safer than expecting all clients to switch configuration simultaneously.
 
-## 11. Ví dụ: cập nhật timeout cho nhiều replica
+## 11. Example: Updating a Timeout Across Multiple Replicas
 
-Giả sử `billing-api` có ba replica A, B, C. Cấu hình hiện tại là `connect-timeout: 3s`; thay đổi mới là `5s`.
+Suppose `billing-api` has three replicas A, B, and C. Current configuration is `connect-timeout: 3s`; the new value is `5s`.
 
-| Thời điểm | Replica A | Replica B | Replica C |
+| Point in Time | Replica A | Replica B | Replica C |
 | --- | --- | --- | --- |
-| Trước event | 3s | 3s | 3s |
-| Event đã phát | Đang refresh | Chưa nhận | Đang refresh |
-| Giữa quá trình | 5s | 3s | 5s |
-| Sau xử lý thành công | 5s | 5s | 5s |
+| Before event | 3s | 3s | 3s |
+| Event emitted | Refreshing | Not yet received | Refreshing |
+| Mid-rollout | 5s | 3s | 5s |
+| After successful processing | 5s | 5s | 5s |
 
-Trạng thái giữa quá trình là bình thường trong mô hình phân tán. Nếu B không nhận event vì offline, hệ thống cần phát hiện B đang chạy revision cũ và refresh hoặc restart nó khi trở lại. Nếu C refresh thất bại, A và B không tự rollback về `3s`.
+The mid-rollout mixed state is normal in a distributed model. If B misses the event because it was offline, the system must detect B is running an old revision and refresh or restart it upon return. If C fails to refresh, A and B do not automatically roll back to `3s`.
 
-Với timeout, trạng thái hỗn hợp có thể chấp nhận trong thời gian ngắn nếu dịch vụ và upstream tương thích với cả hai giá trị. Với thay đổi nhạy cảm hơn, cần canary, rollout instance mới hoặc một giao thức kích hoạt riêng.
+For a timeout, a brief mixed state is usually acceptable if the service and upstreams tolerate both values. For more sensitive changes, use canaries, rolling new instances, or a dedicated activation protocol.
 
-## 12. Các lỗi vận hành thường gặp
+## 12. Common Operational Errors
 
-| Triệu chứng | Nguyên nhân có thể | Hành động |
+| Symptom | Possible Cause | Action |
 | --- | --- | --- |
-| Endpoint phát Bus trả thành công nhưng một client không đổi | Client chưa nhận event, refresh lỗi hoặc bean không áp dụng giá trị | Kiểm tra consumer log, revision và bean lifecycle của client đó |
-| Một số instance dùng revision khác nhau | Branch di chuyển trong khi client fetch ở thời điểm khác nhau | Dùng tag/commit cố định và so sánh `version` |
-| Client nhận event nhiều lần | Broker redelivery hoặc nhiều producer phát event | Bảo đảm handler idempotent và kiểm soát nguồn phát |
-| Config Server đã có commit mới nhưng client cũ | Client chưa refresh hoặc fetch bị giới hạn bởi Git refresh policy | Kiểm tra Config Server response rồi refresh client |
-| Instance restart nhưng quay lại cấu hình cũ | Deployment truyền label cũ hoặc biến môi trường override | Kiểm tra startup config, label và property source precedence |
-| Một nhóm client không nhận event | Sai destination, broker topology hoặc client không tham gia Bus | Kiểm tra destination, queue/topic, kết nối và subscription |
+| Bus endpoint returns success yet one client unchanged | Client missed event, refresh errored, or bean ignored value | Inspect consumer logs, revision, and bean lifecycle on that client |
+| Some instances run different revisions | Branch moved while clients fetched at different times | Use pinned tags/commits and compare `version` |
+| Client receives event multiple times | Broker redelivery or multiple producers emitting events | Ensure idempotent handlers and govern publishing sources |
+| Config Server has new commit yet client runs old config | Client did not refresh or fetch throttled by Git refresh policy | Inspect Config Server response, then refresh client |
+| Instance restarts and reverts to old config | Deployment passes an old label or environment variable overrides | Check startup config, label, and property source precedence |
+| A group of clients receives no events | Wrong destination, broker topology, or client not on Bus | Check destination, queue/topic, connections, and subscriptions |
 
-## 13. Bảo mật và giới hạn phạm vi sự kiện
+## 13. Security and Scoping Event Blast Radius
 
-Refresh event có thể khiến nhiều ứng dụng tải lại cấu hình và thay đổi hành vi runtime. Vì vậy:
+Refresh events can cause many applications to reload configuration and alter runtime behavior. Therefore:
 
-- Bảo vệ endpoint `busrefresh` bằng xác thực, phân quyền và giới hạn mạng.
-- Chỉ cho pipeline hoặc operator được phép phát event.
-- Bảo vệ broker bằng credential, TLS và ACL cho exchange/topic/queue.
-- Giới hạn destination theo nhóm dịch vụ khi phù hợp.
-- Không đưa secret hoặc giá trị cấu hình nhạy cảm vào event payload, log hay metric.
-- Audit người phát event, phạm vi đích, revision mục tiêu và kết quả theo instance.
+- Protect the `busrefresh` endpoint with authentication, authorization, and network restrictions.
+- Allow only authorized pipelines or operators to emit events.
+- Protect the broker with credentials, TLS, and ACLs on exchanges/topics/queues.
+- Scope destinations by service group whenever appropriate.
+- Never place secrets or sensitive configuration values in event payloads, logs, or metrics.
+- Audit who emitted the event, target scope, target revision, and per-instance results.
 
-Không dùng Bus làm kênh gửi tùy tiện các lệnh thay đổi trạng thái nghiệp vụ. Event refresh nên có mục đích rõ ràng, có kiểm soát và có thể truy vết.
+Do not use the Bus as an arbitrary channel for business state commands. Refresh events should be purposeful, controlled, and traceable.
 
-## 14. Checklist trước khi phát một đợt refresh
+## 14. Pre-Refresh Checklist
 
-- [ ] Git/config repository đã có revision được review và có thể truy vết.
-- [ ] Config Server trả về đúng application, profile, label và revision mục tiêu.
-- [ ] Đã xác định các instance/destination sẽ nhận sự kiện.
-- [ ] Đã đánh giá trạng thái hỗn hợp cũ/mới có an toàn trong thời gian chuyển tiếp không.
-- [ ] Đã xác định bean nào refresh được và bean nào cần restart.
-- [ ] Broker, endpoint và quyền phát sự kiện được bảo vệ.
-- [ ] Có metric/log để xác nhận từng instance nhận và áp dụng cấu hình.
-- [ ] Có retry/backoff cho lỗi tạm thời và cách xử lý instance offline.
-- [ ] Có kế hoạch canary, rollout, rollback hoặc thay đổi bù trừ.
-- [ ] Chỉ kết thúc đợt triển khai khi mọi instance mục tiêu đã được đối chiếu với revision mong muốn.
+- [ ] Git/config repository contains a reviewed, traceable revision.
+- [ ] Config Server returns the expected application, profile, label, and target revision.
+- [ ] Target instances/destinations that will receive the event are identified.
+- [ ] Assessed whether mixed old/new state is safe during the transition window.
+- [ ] Identified which beans are refreshable and which require a restart.
+- [ ] Broker, endpoints, and event-publishing permissions are secured.
+- [ ] Metrics/logs exist to confirm each instance receives and applies configuration.
+- [ ] Retries/backoff for transient errors and handling for offline instances are in place.
+- [ ] Plans exist for canary, rollout, rollback, or compensating changes.
+- [ ] Rollout is closed only after every target instance is reconciled against the desired revision.
 
-Spring Cloud Bus giúp giảm thao tác gọi refresh từng instance bằng cách phân phối sự kiện qua broker. Nhưng mỗi client vẫn tự tải cấu hình và áp dụng thay đổi theo lifecycle riêng; không có giao dịch mặc định bảo đảm cập nhật đồng thời, all-or-nothing hay rollback tự động. Thiết kế an toàn cần chấp nhận trạng thái nhất quán cuối cùng, dùng revision có thể truy vết, theo dõi kết quả từng instance và tổ chức rollout sao cho phiên bản cũ/mới có thể cùng tồn tại trong thời gian chuyển tiếp.
+Spring Cloud Bus reduces manual per-instance refresh calls by distributing events over a broker. Yet each client still fetches configuration and applies changes according to its own lifecycle; there is no default transaction guaranteeing simultaneous updates, all-or-nothing execution, or automatic rollback. Safe design embraces eventual consistency, uses traceable revisions, tracks per-instance outcomes, and stages rollouts so old and new versions can coexist safely during transitions.

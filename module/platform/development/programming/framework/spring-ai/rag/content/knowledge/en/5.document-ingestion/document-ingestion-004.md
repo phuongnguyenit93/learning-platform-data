@@ -1,22 +1,22 @@
-# Đọc PDF theo trang và xử lý header, footer hoặc thứ tự văn bản
+# Reading PDFs Page by Page and Handling Headers, Footers, and Text Ordering
 
-PDF là nguồn tài liệu phổ biến trong ứng dụng Retrieval-Augmented Generation (RAG), nhưng nội dung bên trong PDF không phải lúc nào cũng được lưu theo thứ tự người đọc nhìn thấy. Một trang có thể chứa nhiều cột, bảng, chú thích, header, footer, số trang hoặc ảnh scan. Nếu trích xuất văn bản không đúng, các bước chia chunk và embedding sẽ lập chỉ mục cho nội dung bị lặp, thiếu hoặc sai thứ tự; kết quả truy xuất và câu trả lời sau đó cũng bị ảnh hưởng.
+PDFs are a common document source in Retrieval-Augmented Generation (RAG) applications, yet the content inside a PDF is not always stored in the reading order a human sees. A page may contain multiple columns, tables, footnotes, headers, footers, page numbers, or scanned images. If text extraction is flawed, downstream chunking and embedding steps will index duplicated, missing, or misordered content; retrieval results and subsequent answers suffer as a result.
 
-Với Spring AI, `PagePdfDocumentReader` có thể đọc PDF và tạo các `Document` theo trang. Đây là điểm bắt đầu phù hợp khi cần giữ ranh giới trang để dẫn nguồn hoặc xử lý từng trang độc lập. Tuy nhiên, đọc theo trang không tự giải quyết mọi vấn đề về bố cục. Nhóm phát triển vẫn cần kiểm tra chất lượng văn bản trích xuất, loại header/footer lặp có kiểm soát, phục hồi thứ tự đọc và chọn OCR hoặc bộ trích xuất hiểu layout khi PDF phức tạp.
+In Spring AI, `PagePdfDocumentReader` can read PDFs and produce `Document` objects per page. This is an appropriate starting point when page boundaries must be preserved for citations or independent page-level processing. However, page-by-page reading does not automatically solve every layout issue. Development teams still need to inspect extracted text quality, strip repeated headers/footers in a controlled way, restore reading order, and choose OCR or a layout-aware extractor for complex PDFs.
 
-## 1. Hiểu cấu trúc PDF trước khi trích xuất
+## 1. Understand PDF Structure Before Extracting
 
-PDF mô tả cách hiển thị nội dung trên trang. Tùy cách tạo file, văn bản có thể được lưu dưới dạng các ký tự và tọa độ, các glyph được vẽ riêng lẻ, hoặc hình ảnh raster. Vì vậy, có thể gặp ba nhóm chính:
+PDF describes how content is rendered on a page. Depending on how the file was generated, text may be stored as characters with coordinates, individually drawn glyphs, or raster images. Consequently, you typically encounter three main categories:
 
-- **PDF có lớp văn bản:** có thể chọn và sao chép chữ. Thư viện trích xuất văn bản thường đọc được nội dung, nhưng thứ tự các đoạn vẫn có thể không giống thứ tự đọc.
-- **PDF scan:** mỗi trang chủ yếu là ảnh. Cần OCR để nhận dạng ký tự; chất lượng phụ thuộc độ phân giải, độ nghiêng, nền, font và ngôn ngữ.
-- **PDF hỗn hợp:** có trang chứa văn bản thật, trang scan, ảnh, bảng hoặc biểu đồ. Pipeline có thể cần kết hợp trích xuất văn bản và OCR.
+- **Text-layer PDF:** text can be selected and copied. Text extraction libraries usually read the content, though paragraph ordering may still differ from reading order.
+- **Scanned PDF:** each page is primarily an image. OCR is required to recognize characters; quality depends on resolution, skew, background, fonts, and language.
+- **Mixed PDF:** contains pages with real text alongside scanned pages, images, tables, or charts. The pipeline may need to combine text extraction and OCR.
 
-Ngoài nội dung chính, tài liệu thường có header và footer lặp lại như tên tổ chức, tên báo cáo, mã tài liệu, nhãn bảo mật, ngày phát hành và số trang. Một số file có mục lục, chú thích cuối trang hoặc phần ghi chú bên lề. Các thành phần này có thể hữu ích trong một số trường hợp, nên không thể xóa mọi dòng ở đầu hoặc cuối trang một cách máy móc.
+Beyond main content, documents often include repeated headers and footers such as organization name, report title, document code, classification label, publication date, and page numbers. Some files contain tables of contents, footnotes, or margin notes. These elements can be useful in certain cases, so you cannot blindly strip every line at the top or bottom of a page.
 
-## 2. Đọc PDF theo từng trang bằng Spring AI
+## 2. Reading PDFs Page by Page with Spring AI
 
-Spring AI có module PDF document reader. Trong dòng Spring AI 1.x, dependency thường dùng là `spring-ai-pdf-document-reader`:
+Spring AI provides a PDF document reader module. In the Spring AI 1.x line, the commonly used dependency is `spring-ai-pdf-document-reader`:
 
 ```xml
 <dependency>
@@ -25,9 +25,9 @@ Spring AI có module PDF document reader. Trong dòng Spring AI 1.x, dependency 
 </dependency>
 ```
 
-Phiên bản được quản lý qua Spring AI BOM. Nếu dự án đang dùng một release train khác, hãy kiểm tra artifact và API tương ứng trong tài liệu của đúng phiên bản.
+Versions are managed via the Spring AI BOM. If your project uses a different release train, check the corresponding artifact and API in the documentation for that exact version.
 
-`PagePdfDocumentReader` đọc nội dung PDF thành các `Document`. Có thể cấu hình số trang gộp vào một `Document`; đặt một trang cho mỗi document giúp giữ ranh giới trang rõ ràng:
+`PagePdfDocumentReader` reads PDF content into `Document` objects. You can configure how many pages are grouped into one `Document`; setting one page per document helps preserve clear page boundaries:
 
 ```java
 import org.springframework.ai.document.Document;
@@ -46,9 +46,9 @@ PagePdfDocumentReader reader = new PagePdfDocumentReader(
 List<Document> pages = reader.get();
 ```
 
-Ví dụ đặt top/bottom margin bằng 0 để bắt đầu với toàn bộ vùng trang. Nếu muốn cắt vùng đầu hoặc cuối trang ngay trong reader, có thể điều chỉnh margin sau khi kiểm tra một số trang mẫu. Giá trị margin và đơn vị của chúng cần đối chiếu API phiên bản đang dùng; không đặt margin lớn chỉ dựa trên một trang vì có thể cắt mất tiêu đề hoặc nội dung hợp lệ.
+The example sets top/bottom margins to 0 to start with the full page area. If you want to crop top or bottom regions directly inside the reader, adjust the margins after inspecting several sample pages. Margin values and units must be checked against the API of the version in use; do not set large margins based on a single page, as doing so may cut off headings or valid content.
 
-Với cấu hình một trang trên mỗi document, ứng dụng có thể bổ sung `sourceId`, số trang và metadata nguồn trước khi đưa tài liệu vào bước làm sạch hoặc chunking. Nên kiểm tra metadata do reader tạo ra ở phiên bản cụ thể, rồi giữ lại các trường có ích thay vì giả định tên khóa hoặc cách đánh số trang giống nhau ở mọi adapter.
+With a one-page-per-document configuration, the application can attach `sourceId`, page number, and source metadata before sending documents into cleaning or chunking. Inspect the metadata generated by the reader in your specific version and retain useful fields rather than assuming key names or page numbering conventions are identical across all adapters.
 
 ```java
 List<Document> pageDocuments = reader.get();
@@ -71,63 +71,63 @@ for (int index = 0; index < pageDocuments.size(); index++) {
 }
 ```
 
-Đoạn mã giả định reader trả một document cho mỗi trang và giữ đúng thứ tự trang. Nếu cấu hình gộp nhiều trang vào một document, không thể gán `pageNumber = index + 1` như trên; cần lấy dải trang từ metadata hoặc tự quản lý ánh xạ trong bước đọc. Cũng cần bảo đảm `sourceId` được lấy từ hệ thống nguồn đáng tin cậy.
+This snippet assumes the reader returns one document per page in exact page order. If configured to merge multiple pages into a single document, you cannot assign `pageNumber = index + 1` as above; extract the page range from metadata or manage the mapping yourself during reading. Also ensure `sourceId` comes from a trusted source system.
 
-### Vì sao nên giữ từng trang ở giai đoạn đầu?
+### Why Preserve Individual Pages Early On?
 
-Giữ từng trang giúp nhóm phát triển:
+Keeping individual pages helps development teams:
 
-- Xác định trang nào có lỗi trích xuất hoặc OCR.
-- Loại header/footer theo tần suất trên nhiều trang.
-- Giữ metadata trang để tạo citations.
-- Tránh chunk vượt qua ranh giới trang khi cần dẫn nguồn chính xác.
-- Tái xử lý riêng trang bị lỗi mà không cần đọc lại toàn bộ tài liệu.
+- Identify which specific pages have extraction or OCR errors.
+- Remove headers/footers based on frequency across multiple pages.
+- Retain page metadata to generate citations.
+- Prevent chunks from crossing page boundaries when exact citations are required.
+- Reprocess individual failed pages without re-reading the entire document.
 
-Sau khi làm sạch, có thể gộp các trang liền kề hoặc chia nhỏ hơn theo tiêu đề và kích thước token. Metadata của chunk cuối cùng nên giữ trang bắt đầu và trang kết thúc, hoặc danh sách trang nguồn nếu chunk trải qua nhiều trang.
+After cleaning, adjacent pages can be merged or split further by headings and token size. Final chunk metadata should keep start and end pages, or a list of source pages if a chunk spans multiple pages.
 
-## 3. Header và footer ảnh hưởng đến RAG như thế nào?
+## 3. How Do Headers and Footers Affect RAG?
 
-Giả sử một báo cáo 80 trang có header “Công ty ABC — Báo cáo vận hành 2026” ở mọi trang và footer “Tài liệu nội bộ — Trang n”. Nếu các dòng này được đưa vào mọi chunk, chúng sẽ xuất hiện trong vector index với tần suất cao. Truy vấn về “báo cáo vận hành” có thể trả về nhiều chunk chỉ vì header giống nhau, dù nội dung chính không liên quan.
+Suppose an 80-page report has the header “ABC Corp — Operations Report 2026” on every page and the footer “Internal Document — Page n”. If these lines are included in every chunk, they will appear in the vector index at high frequency. A query about “operations report” might return many chunks solely because of the shared header, even when their main body content is irrelevant.
 
-Header/footer lặp có thể gây ra:
+Repeated headers/footers can cause:
 
-- **Nhiễu embedding:** vector phản ánh cụm từ lặp nhiều hơn nội dung phân biệt của trang.
-- **Kết quả trùng lặp:** nhiều chunk từ các trang khác nhau có phần văn bản giống nhau.
-- **Sai ngữ cảnh:** mô hình nhận nhiều dòng hành chính nhưng thiếu nội dung giải thích.
-- **Tốn token và chi phí:** prompt chứa phần lặp lại không giúp trả lời câu hỏi.
-- **Mất khả năng truy vết nếu xóa sai:** một dòng giống nhau ở đầu trang có thể là tiêu đề mục thật, không phải header.
+- **Embedding noise:** vectors reflect the repeated phrase more than the distinguishing content of the page.
+- **Duplicate-looking results:** many chunks from different pages share identical boilerplate text.
+- **Context pollution:** the model receives lots of administrative lines instead of explanatory content.
+- **Wasted tokens and cost:** prompts contain repetitive text that does not help answer the question.
+- **Loss of traceability if removed incorrectly:** a repeated-looking line at the top of a page could be a genuine section heading rather than a header.
 
-Trước khi loại bỏ, cần phân biệt header/footer mang tính trang trí với thông tin có ý nghĩa. Tên tài liệu, mã chính sách, nhãn bảo mật hoặc ngày hiệu lực có thể cần được giữ trong metadata, ngay cả khi loại chúng khỏi phần text của chunk.
+Before removing them, distinguish decorative headers/footers from meaningful information. Document titles, policy codes, classification labels, or effective dates may need to be kept in metadata even if stripped from chunk text.
 
-## 4. Phát hiện và loại header/footer lặp
+## 4. Detecting and Removing Repeated Headers/Footers
 
-### 4.1. Dùng vùng lề và tần suất xuất hiện
+### 4.1. Using Margin Regions and Occurrence Frequency
 
-Một cách tiếp cận thực tế là xác định các dòng xuất hiện ở vùng đầu/cuối của nhiều trang. Có thể chuẩn hóa dòng trước khi so sánh: trim khoảng trắng, gom nhiều khoảng trắng thành một, chuẩn hóa chữ hoa/thường và thay số trang biến đổi bằng mẫu. Sau đó đếm tần suất xuất hiện trong một tập trang.
+A practical approach is to identify lines appearing in the top/bottom regions of many pages. Lines can be normalized before comparison: trim whitespace, collapse consecutive spaces into one, normalize case, and replace variable page numbers with a placeholder pattern. Then count occurrence frequency across a set of pages.
 
-Ví dụ footer `Trang 1 / 80`, `Trang 2 / 80` có nội dung thay đổi ở số trang. Có thể nhận diện mẫu `Trang {n} / 80` hoặc dùng biểu thức chính quy thay chuỗi số bằng placeholder trước khi thống kê. Không nên chỉ so sánh chuỗi nguyên văn vì số trang khác nhau khiến footer không được nhận diện là lặp.
+For example, footers `Page 1 / 80` and `Page 2 / 80` vary in the page number. You can match a pattern like `Page {n} / 80` or use a regular expression to replace numeric sequences with a placeholder before counting. Do not compare strings strictly verbatim, because changing page numbers would prevent the footer from being detected as repeated.
 
-Một thuật toán heuristic có thể thực hiện như sau:
+A heuristic algorithm can work as follows:
 
-1. Tách nội dung mỗi trang thành các dòng không rỗng.
-2. Chỉ xem xét một số dòng đầu và cuối trang, chẳng hạn ba dòng mỗi vùng.
-3. Chuẩn hóa từng dòng, bao gồm số trang hoặc ngày nếu mẫu đó đã được xác nhận.
-4. Đếm số trang có chứa dòng/mẫu đó trong vùng lề.
-5. Đánh dấu là header/footer ứng viên nếu xuất hiện trên một tỷ lệ trang đủ cao, ví dụ 60–80%.
-6. Kiểm tra các ứng viên trên trang đầu, trang cuối và các trang có bố cục khác biệt trước khi xóa.
-7. Lưu lại quy tắc và số dòng đã loại để có thể giải thích hoặc tái xử lý.
+1. Split each page's content into non-empty lines.
+2. Inspect only a few lines at the top and bottom of each page, such as three lines per margin region.
+3. Normalize each line, including page numbers or dates if those patterns are confirmed.
+4. Count how many pages contain that line/pattern in the margin region.
+5. Flag as a header/footer candidate if it appears across a sufficiently high proportion of pages, e.g., 60–80%.
+6. Verify candidates on the first page, last page, and pages with different layouts before removing.
+7. Record the rules and removed lines for explainability or reprocessing.
 
-Ngưỡng 60–80% chỉ là điểm bắt đầu để thử nghiệm, không phải quy tắc chung. Với báo cáo có nhiều chương, header có thể đổi theo chương. Có thể thống kê theo nhóm trang hoặc theo mẫu bố cục thay vì toàn bộ tài liệu.
+The 60–80% threshold is only a starting point for experimentation, not a universal rule. For multi-chapter reports, headers may change per chapter. Statistics can be computed per page group or layout template instead of across the whole document.
 
-### 4.2. Ví dụ lọc dòng lặp trong vùng lề
+### 4.2. Example: Filtering Repeated Lines in Margin Regions
 
-Đoạn Java sau minh họa ý tưởng thống kê các dòng ở ba vị trí đầu và cuối trang. Đây là logic hậu xử lý do ứng dụng tự triển khai, không phải API có sẵn của Spring AI:
+The following Java snippet illustrates the idea of counting lines in the top three and bottom three positions on each page. This is application-implemented post-processing logic, not a built-in Spring AI API:
 
 ```java
 static String normalizeMarginLine(String line) {
     return line.trim()
         .replaceAll("\\s+", " ")
-        .replaceAll("(?i)trang\\s+\\d+", "trang #")
+        .replaceAll("(?i)page\\s+\\d+", "page #")
         .toLowerCase(Locale.ROOT);
 }
 
@@ -167,108 +167,108 @@ static Set<String> findRepeatedMarginLines(
 }
 ```
 
-Đoạn mã chỉ minh họa cách tìm ứng viên; nó chưa thực hiện bước xóa và chưa xử lý mọi trường hợp như dòng header/footer bị ngắt thành nhiều dòng, số trang có định dạng khác nhau hoặc tiêu đề mục lặp. Trong production, cần giữ vị trí dòng để chỉ xóa ứng viên khi nó xuất hiện đúng vùng lề, áp dụng danh sách ngoại lệ và kiểm tra trước/sau trên tài liệu mẫu. Không xóa một dòng ở giữa trang chỉ vì nội dung của nó giống header.
+This snippet only illustrates how to find candidates; it does not yet perform deletion and does not handle every edge case such as multi-line headers/footers, varying page-number formats, or repeated section headings. In production, retain line positions so candidates are only removed when appearing in the actual margin region, apply an exception list, and verify before/after outputs on sample documents. Never delete a line in the middle of a page merely because its text matches a header.
 
-### 4.3. Không xóa thông tin có ý nghĩa
+### 4.3. Do Not Delete Meaningful Information
 
-Một số dòng lặp vẫn cần cho RAG. Ví dụ, nhãn “Mật” có thể là thông tin phân loại; mã tài liệu có thể giúp người dùng xác định nguồn; ngày hiệu lực có thể phân biệt các phiên bản. Thay vì đưa chúng vào text mọi chunk, có thể lưu trong metadata cấp tài liệu hoặc chunk.
+Some repeated lines are still needed for RAG. For example, a “Confidential” label may indicate classification; a document code helps users identify the source; an effective date distinguishes versions. Instead of keeping them inside every chunk's text, store them in document-level or chunk-level metadata.
 
-Nên giữ bản trích xuất gốc hoặc bản snapshot bất biến trước khi làm sạch. Khi có tranh chấp về citations hoặc cần cải thiện thuật toán, nhóm có thể tái xử lý từ bản gốc thay vì phải tải lại tài liệu nguồn.
+Retain the raw extracted output or an immutable snapshot before cleaning. Whenever citations are disputed or algorithms need tuning, teams can reprocess from the raw extraction instead of re-fetching source documents.
 
-## 5. Khôi phục thứ tự đọc của văn bản
+## 5. Restoring Text Reading Order
 
-### 5.1. Vì sao thứ tự trích xuất có thể sai?
+### 5.1. Why Can Extraction Order Be Wrong?
 
-Một trang PDF có thể được vẽ theo thứ tự khác thứ tự đọc. Ví dụ, phần mềm xuất PDF có thể ghi toàn bộ dòng ở cột trái rồi mới đến cột phải, hoặc lưu tiêu đề, số trang và nội dung theo thứ tự đối tượng đồ họa. Bộ trích xuất văn bản đơn giản có thể tạo ra kết quả xen kẽ hai cột hoặc đặt chú thích vào giữa đoạn văn.
+A PDF page may be drawn in an order different from reading order. For example, PDF generation software might write all lines in the left column before the right column, or store headings, page numbers, and body text in graphics-object order. A simple text extractor can interleave two columns or insert footnotes into the middle of a paragraph.
 
-Các trường hợp thường gặp:
+Common cases include:
 
-- **Bố cục hai hoặc nhiều cột:** câu cuối cột trái bị nối với câu đầu cột phải sai vị trí.
-- **Bảng:** các ô được đọc theo tọa độ hoặc thứ tự nội bộ, làm dữ liệu hàng/cột bị trộn.
-- **Header và footnote:** tiêu đề trang hoặc chú thích chen vào giữa đoạn văn.
-- **Text box và sidebar:** ghi chú bên lề bị nối vào nội dung chính.
-- **Chữ có thứ tự glyph bất thường:** ký tự bị đảo, mất dấu hoặc tách rời.
-- **PDF scan:** OCR đọc sai thứ tự vùng hoặc nhầm cột.
+- **Two- or multi-column layouts:** the last sentence of the left column gets joined to the first sentence of the right column in the wrong place.
+- **Tables:** cells are read by coordinates or internal object order, scrambling row/column data.
+- **Headers and footnotes:** page titles or footnotes get injected mid-paragraph.
+- **Text boxes and sidebars:** margin notes are concatenated into the main body text.
+- **Unusual glyph ordering:** characters are reversed, lose diacritics, or get split apart.
+- **Scanned PDFs:** OCR reads regions out of order or confuses columns.
 
-Đọc từng trang giúp cô lập lỗi theo trang nhưng không đảm bảo thứ tự đọc đúng. Cần đánh giá kết quả trích xuất bằng cách so sánh với cách bố trí trực quan của trang.
+Reading page by page isolates errors to individual pages but does not guarantee correct reading order. Evaluate extraction results by comparing them against the page's visual layout.
 
-### 5.2. Chiến lược phục hồi thứ tự
+### 5.2. Reading Order Recovery Strategies
 
-Với tài liệu đơn giản, thứ tự văn bản do PDF reader trả về có thể đủ dùng. Với trang nhiều cột hoặc có bảng, cần bộ trích xuất hiểu layout và xác định các khối văn bản theo tọa độ. Quy trình tổng quát:
+For simple documents, the text order returned by a PDF reader may be sufficient. For multi-column pages or pages with tables, you need a layout-aware extractor that identifies text blocks by coordinates. General workflow:
 
-1. Nhận diện vùng nội dung chính, vùng header/footer, bảng, ảnh và sidebar.
-2. Phân nhóm khối theo cột hoặc vùng bố cục.
-3. Sắp xếp khối từ trên xuống dưới trong từng vùng.
-4. Với nhiều cột, đọc hết cột theo quy tắc của tài liệu rồi chuyển sang cột tiếp theo.
-5. Xử lý tiêu đề, chú thích, bảng và footnote theo quan hệ với nội dung liên quan.
-6. Ghép dòng bị ngắt ở cuối trang với trang kế tiếp khi câu hoặc đoạn văn còn tiếp tục.
-7. Lưu locator để có thể mở lại trang và vùng gốc.
+1. Identify main content regions, header/footer zones, tables, images, and sidebars.
+2. Group blocks by column or layout zone.
+3. Sort blocks top-to-bottom within each zone.
+4. For multi-column layouts, finish reading each column per document rules before moving to the next column.
+5. Handle headings, captions, tables, and footnotes according to their relationship with surrounding content.
+6. Rejoin lines broken across page boundaries when a sentence or paragraph continues onto the next page.
+7. Save a locator so the original page and region can be reopened.
 
-Không nên sắp xếp toàn bộ text block chỉ theo tọa độ Y rồi X nếu tài liệu có nhiều cột. Cách đó có thể xen kẽ dòng của cột trái và cột phải. Cần nhận diện cột trước, sau đó mới sắp xếp nội bộ từng cột. Với bảng, nên giữ cấu trúc hàng/cột hoặc chuyển thành dạng văn bản có tên cột rõ ràng.
+Do not sort all text blocks purely by Y then X coordinates on multi-column documents. That can interleave lines from the left and right columns. Detect columns first, then sort internally within each column. For tables, preserve row/column structure or serialize into text with explicit column labels.
 
-### 5.3. Nối từ bị ngắt dòng và ngắt trang
+### 5.3. Rejoining Hyphenated and Cross-Page Broken Words
 
-PDF có thể ngắt một từ bằng dấu gạch nối ở cuối dòng, ví dụ `xác thực` bị hiển thị thành `xác` ở cuối dòng và `thực` ở dòng tiếp theo; hoặc từ tiếng Anh `authenti-` rồi `cation`. Không phải mọi dấu gạch nối cuối dòng đều là dấu ngắt từ: có thể đó là dấu gạch nối hợp lệ trong thuật ngữ hoặc tên riêng.
+PDFs may break a word with a hyphen at the end of a line, for instance `xác thực` appearing as `xác` at the end of one line and `thực` on the next, or an English word like `authenti-` followed by `cation`. Not every trailing hyphen is a line-wrap hyphenation: it may be a legitimate hyphen inside a technical term or proper noun.
 
-Chỉ nối từ khi có đủ căn cứ, chẳng hạn dấu gạch nối nằm ở cuối dòng, từ tiếp theo bắt đầu bằng chữ thường, và quy tắc ngôn ngữ cho phép. Giữ lại bản gốc để kiểm tra. Khi nối đoạn qua trang, không ghép hai nội dung khác mục chỉ vì trang sau bắt đầu bằng chữ thường; có thể cần kiểm tra tiêu đề, footer và cấu trúc đoạn.
+Only join words when there is sufficient evidence, such as a trailing hyphen at line end, the next word starting with a lowercase letter, and language rules permitting it. Keep the original extraction for inspection. When joining paragraphs across pages, do not merge two distinct sections merely because the next page starts with a lowercase letter; inspect headings, footers, and paragraph structure.
 
-## 6. PDF scan và OCR
+## 6. Scanned PDFs and OCR
 
-Nếu trang không có lớp văn bản, `PagePdfDocumentReader` dựa trên trích xuất text thông thường sẽ không tạo ra nội dung hữu ích. Cần thêm bước OCR hoặc một dịch vụ/document parser có khả năng nhận dạng ảnh.
+If a page lacks a text layer, `PagePdfDocumentReader` relying on standard text extraction will not yield useful content. You must add an OCR step or a document parser/service capable of image recognition.
 
-Pipeline OCR nên thực hiện:
+An OCR pipeline should:
 
-- Render trang ở độ phân giải đủ cho font và kích thước chữ thực tế.
-- Phát hiện hướng trang, xoay và hiệu chỉnh độ nghiêng.
-- Chọn ngôn ngữ OCR phù hợp, ví dụ tiếng Việt và tiếng Anh nếu tài liệu có cả hai.
-- Nhận diện vùng văn bản, bảng, ảnh và thứ tự đọc nếu công cụ hỗ trợ layout.
-- Lưu confidence hoặc trạng thái nhận dạng để phát hiện trang chất lượng thấp.
-- Giữ số trang và thông tin vị trí của vùng OCR để dẫn nguồn.
+- Render pages at sufficient resolution for the actual fonts and text sizes.
+- Detect page orientation, rotate, and deskew.
+- Select appropriate OCR languages, e.g., both Vietnamese and English if documents contain both.
+- Detect text regions, tables, images, and reading order if the tool supports layout analysis.
+- Store confidence scores or recognition status to flag low-quality pages.
+- Retain page numbers and OCR bounding-region info for citations.
 
-Không nên coi OCR thành công về mặt kỹ thuật là văn bản đã chính xác. Các ký tự như `0/O`, `1/l`, dấu tiếng Việt, dấu thập phân, mã sản phẩm và mã lỗi dễ bị nhận nhầm. Với tài liệu pháp lý, tài chính, quy trình hoặc thông tin có ảnh hưởng cao, cần kiểm tra thủ công mẫu hoặc đặt ngưỡng chất lượng trước khi lập chỉ mục.
+Do not treat technically successful OCR as guaranteed accurate text. Characters such as `0/O`, `1/l`, Vietnamese diacritics, decimal separators, product codes, and error codes are easily misread. For legal, financial, procedural, or high-impact documents, perform manual sample checks or enforce quality thresholds before indexing.
 
-Một cách triển khai là dùng Spring AI PDF reader cho PDF có text layer và chuyển các trang scan sang pipeline OCR riêng. Sau OCR, kết quả vẫn có thể được biểu diễn thành `Document` với metadata `sourceId`, `pageNumber`, `ocrEngine`, `ocrConfidence` và locator vùng nếu công cụ cung cấp. Như vậy, các bước chunking, embedding và indexing phía sau có thể dùng chung một mô hình dữ liệu.
+One implementation pattern is to use the Spring AI PDF reader for PDFs with a text layer and route scanned pages to a dedicated OCR pipeline. After OCR, results can still be represented as `Document` objects with `sourceId`, `pageNumber`, `ocrEngine`, `ocrConfidence`, and region locators if provided by the tool. That way, downstream chunking, embedding, and indexing share a unified data model.
 
-## 7. Giữ cấu trúc trang và metadata khi làm sạch
+## 7. Preserving Page Structure and Metadata While Cleaning
 
-Không nên chỉ nối toàn bộ text của mọi trang thành một chuỗi rồi bỏ metadata. Sau khi làm sạch, mỗi `Document` nên giữ các trường tối thiểu:
+Do not simply concatenate text from all pages into one string and discard metadata. After cleaning, each `Document` should retain at least these fields:
 
-| Metadata | Ý nghĩa |
+| Metadata | Meaning |
 |---|---|
-| `sourceId` | Định danh tài liệu logic |
-| `sourceVersion` | Phiên bản PDF hoặc checksum nội dung |
-| `pageNumber` hoặc `pageStart`, `pageEnd` | Trang nguồn của nội dung |
-| `extractor` và `extractorVersion` | Công cụ và phiên bản trích xuất |
-| `cleanerVersion` | Phiên bản quy tắc loại header/footer và chuẩn hóa |
-| `layoutType` | Bố cục như `single-column`, `two-column`, `table-heavy`, `scan` |
-| `ocrConfidence` | Độ tin cậy OCR nếu áp dụng |
-| `sectionPath` | Tiêu đề/mục chứa đoạn nếu nhận diện được |
+| `sourceId` | Logical document identifier |
+| `sourceVersion` | PDF version or content checksum |
+| `pageNumber` or `pageStart`, `pageEnd` | Source page(s) of the content |
+| `extractor` and `extractorVersion` | Extraction tool and version |
+| `cleanerVersion` | Version of header/footer removal and normalization rules |
+| `layoutType` | Layout such as `single-column`, `two-column`, `table-heavy`, `scan` |
+| `ocrConfidence` | OCR confidence score if applicable |
+| `sectionPath` | Heading/section containing the passage if identified |
 
-Khi chia chunk từ nội dung một trang, metadata có thể giữ một `pageNumber`. Khi chunk trải qua nhiều trang, nên lưu `pageStart` và `pageEnd` hoặc một danh sách trang. Không gán trang bắt đầu cho toàn bộ chunk nếu nội dung có bằng chứng từ nhiều trang.
+When chunking content from a single page, metadata can store a single `pageNumber`. When a chunk spans multiple pages, store `pageStart` and `pageEnd` or a list of pages. Do not assign only the starting page to the whole chunk if its content draws evidence from multiple pages.
 
-Các bước làm sạch nên có thể lặp lại: cùng một bản PDF và cùng phiên bản quy tắc phải tạo ra kết quả ổn định. Hãy lưu checksum văn bản đầu vào và phiên bản extractor/cleaner để biết khi nào cần tái lập chỉ mục.
+Cleaning steps should be deterministic and repeatable: the same PDF and the same rule version must yield consistent output. Record the input text checksum and extractor/cleaner versions to know when re-indexing is needed.
 
-## 8. Ví dụ pipeline xử lý PDF theo trang
+## 8. Example Page-by-Page PDF Processing Pipeline
 
-Luồng xử lý có thể tổ chức thành các bước sau:
+The processing flow can be organized into the following steps:
 
 ```mermaid
 flowchart TD
-    A[PDF nguồn] --> B[Kiểm tra file và số trang]
-    B --> C{Có text layer?}
-    C -->|Có| D[PagePdfDocumentReader]
-    C -->|Không hoặc kém chất lượng| E[Render và OCR]
-    D --> F[Document theo trang]
+    A[Source PDF] --> B[Validate file and page count]
+    B --> C{Has text layer?}
+    C -->|Yes| D[PagePdfDocumentReader]
+    C -->|No or poor quality| E[Render and OCR]
+    D --> F[Per-page Documents]
     E --> F
-    F --> G[Thống kê header/footer lặp]
-    G --> H[Loại ứng viên đã xác minh]
-    H --> I[Kiểm tra thứ tự đọc và layout]
-    I --> J[Chuẩn hóa và giữ page metadata]
+    F --> G[Count repeated headers/footers]
+    G --> H[Remove verified candidates]
+    H --> I[Check reading order and layout]
+    I --> J[Normalize and preserve page metadata]
     J --> K[Chunking]
-    K --> L[Embedding và VectorStore]
+    K --> L[Embedding and VectorStore]
 ```
 
-Một quy trình hậu xử lý có thể chia thành các service riêng:
+A post-processing workflow can be split into separate services:
 
 ```java
 public interface PdfPageExtractor {
@@ -288,48 +288,48 @@ public interface PdfQualityInspector {
 }
 ```
 
-Các interface trên là ví dụ tổ chức code của ứng dụng, không phải API Spring AI. `PdfQualityInspector` có thể phát hiện trang rỗng, tỷ lệ ký tự bất thường, ký tự thay thế, text quá ngắn, hoặc dòng lặp quá nhiều. Với lỗi bố cục phức tạp, `ReadingOrderResolver` nên nhận dữ liệu block/tọa độ từ một parser hiểu layout; chỉ truyền chuỗi text thuần sẽ không đủ thông tin để khôi phục thứ tự chính xác.
+The interfaces above illustrate application code organization, not Spring AI APIs. `PdfQualityInspector` can detect blank pages, abnormal character ratios, replacement characters, overly short text, or excessive repeated lines. For complex layout issues, `ReadingOrderResolver` should receive block/coordinate data from a layout-aware parser; passing only plain text strings will not provide enough information to restore exact order.
 
-## 9. Kiểm tra chất lượng trước khi lập chỉ mục
+## 9. Quality Checks Before Indexing
 
-Trước khi tạo embedding, cần có bước kiểm tra đầu ra trích xuất. Một số phép kiểm tra hữu ích:
+Before generating embeddings, include a verification step for extracted output. Useful checks include:
 
-- So sánh số trang trong PDF với số page document được tạo.
-- Tìm trang rỗng hoặc có lượng text bất thường so với các trang lân cận.
-- Đo tỷ lệ ký tự không hợp lệ, ký tự thay thế `�`, ký tự điều khiển và chuỗi lặp.
-- Kiểm tra header/footer đã bị loại đúng vùng và không làm mất tiêu đề hoặc nội dung chính.
-- Kiểm tra thứ tự đọc của trang nhiều cột, bảng và footnote bằng cách đối chiếu trực quan một tập mẫu.
-- Kiểm tra tiếng Việt có dấu, số liệu, đơn vị, mã định danh và dấu câu.
-- Kiểm tra metadata trang, nguồn, version và locator được giữ qua các bước chunking.
+- Compare PDF page count against the number of generated page documents.
+- Find blank pages or pages with unusual text volume compared to neighboring pages.
+- Measure the ratio of invalid characters, replacement characters `�`, control characters, and repeated strings.
+- Verify headers/footers were removed only in the proper zones without losing headings or main content.
+- Verify reading order on multi-column pages, tables, and footnotes by visually comparing a sample set.
+- Verify Vietnamese diacritics, numbers, units, identifiers, and punctuation.
+- Verify page, source, version, and locator metadata are preserved across chunking steps.
 
-Nên tạo bộ PDF mẫu đại diện cho các dạng tài liệu thực tế: PDF xuất từ Word, báo cáo nhiều cột, tài liệu scan, biểu mẫu có bảng, tài liệu có header/footer thay đổi theo chương và tài liệu chứa tiếng Việt. Lưu kết quả mong đợi cho một số trang quan trọng để phát hiện regression khi đổi phiên bản parser hoặc OCR engine.
+Build a representative PDF test suite covering real document types: Word-exported PDFs, multi-column reports, scanned documents, table-heavy forms, documents with per-chapter changing headers/footers, and documents containing Vietnamese text. Store expected outputs for key pages to catch regressions when upgrading parsers or OCR engines.
 
-Đánh giá chất lượng RAG sau đó cần đo riêng retrieval và generation. Nếu câu trả lời sai do văn bản bị đọc nhầm, việc thay prompt hoặc model chat không giải quyết được nguyên nhân. Ngược lại, nếu văn bản đúng nhưng không tìm thấy, cần xem lại chunking, embedding và chiến lược truy xuất.
+Downstream RAG evaluation should measure retrieval and generation separately. If an answer is wrong because text was misread, changing the prompt or chat model will not fix the root cause. Conversely, if the text is accurate but not retrieved, review chunking, embedding, and retrieval strategies.
 
-## 10. Lỗi thường gặp và cách xử lý
+## 10. Common Errors and Remediation
 
-| Triệu chứng | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Likely Cause | Remediation |
 |---|---|---|
-| `Document` rỗng dù PDF có chữ nhìn thấy | Trang là ảnh scan hoặc font/text layer không trích xuất được | Kiểm tra text layer và đưa trang qua OCR |
-| Mọi chunk đều chứa tên báo cáo hoặc mã đơn vị | Header/footer lặp chưa được loại | Thống kê dòng ở vùng lề, chuẩn hóa số trang và xác minh ứng viên |
-| Văn bản hai cột bị xen kẽ | Extractor đọc theo thứ tự object hoặc tọa độ không phù hợp | Dùng layout-aware parser, nhận diện cột trước khi sắp xếp |
-| Bảng bị biến thành chuỗi khó hiểu | Thứ tự ô và cấu trúc hàng/cột bị mất | Dùng table extraction hoặc chuyển bảng thành text có nhãn cột |
-| Mất tiêu đề hoặc dòng đầu trang | Margin crop quá lớn hoặc heuristic loại nhầm | Giảm margin, thêm ngoại lệ và so sánh trang mẫu |
-| Chú thích chen vào đoạn chính | Footnote chưa được phân vùng | Giữ chú thích thành block riêng hoặc gắn với đoạn tham chiếu |
-| Dẫn nguồn sai trang | Gộp nhiều trang nhưng chỉ lưu một page number | Lưu dải trang hoặc metadata trang cho từng chunk |
-| OCR nhận sai mã lỗi hoặc số liệu | Ảnh mờ, độ phân giải thấp hoặc model/ngôn ngữ OCR không phù hợp | Tiền xử lý ảnh, đổi cấu hình OCR và kiểm tra mẫu thủ công |
+| Empty `Document` despite visible text in PDF | Page is a scanned image or font/text layer cannot be extracted | Check text layer and route page through OCR |
+| Every chunk contains report title or department code | Repeated headers/footers were not removed | Compute line statistics in margin regions, normalize page numbers, and verify candidates |
+| Two-column text is interleaved | Extractor reads by object order or unsuitable coordinates | Use a layout-aware parser; detect columns before sorting |
+| Tables turned into unreadable strings | Cell ordering and row/column structure lost | Use table extraction or serialize tables into text with column labels |
+| Lost headings or top-of-page lines | Margin crop too large or heuristic misclassified them | Reduce margin, add exceptions, and compare against sample pages |
+| Footnotes injected into main paragraphs | Footnotes not segmented | Keep footnotes as separate blocks or link them to referenced paragraphs |
+| Wrong page citations | Merged multiple pages while keeping only one page number | Store page range or per-chunk page metadata |
+| OCR misreads error codes or numbers | Blurry image, low resolution, or unsuitable OCR model/language | Preprocess images, tune OCR config, and manually check samples |
 
-## 11. Checklist triển khai
+## 11. Implementation Checklist
 
-1. Phân loại PDF thành có text layer, scan hoặc hỗn hợp.
-2. Chọn `PagePdfDocumentReader` và cấu hình một trang trên mỗi document khi cần giữ page boundary.
-3. Kiểm tra metadata reader tạo ra và bổ sung `sourceId`, `sourceVersion`, `pageNumber`.
-4. Lấy mẫu trang đầu, giữa, cuối và trang có bảng/cột để kiểm tra kết quả trích xuất.
-5. Phát hiện header/footer trong vùng lề bằng tần suất và mẫu đã chuẩn hóa.
-6. Giữ các dòng có ý nghĩa như mã tài liệu, ngày hiệu lực và nhãn phân loại trong metadata.
-7. Dùng layout-aware extraction hoặc OCR khi thứ tự đọc hay text layer không đạt yêu cầu.
-8. Kiểm tra nối từ, nối đoạn qua trang, bảng, footnote và dấu tiếng Việt.
-9. Giữ metadata trang qua chunking và tạo citations.
-10. Ghi phiên bản extractor/cleaner, checksum và kết quả kiểm tra để có thể tái xử lý.
+1. Classify PDFs as text-layer, scanned, or mixed.
+2. Choose `PagePdfDocumentReader` and configure one page per document when page boundaries must be preserved.
+3. Inspect reader-generated metadata and attach `sourceId`, `sourceVersion`, and `pageNumber`.
+4. Sample first, middle, last, and table/column-heavy pages to verify extraction output.
+5. Detect headers/footers in margin zones using frequency and normalized patterns.
+6. Keep meaningful lines such as document codes, effective dates, and classification labels in metadata.
+7. Use layout-aware extraction or OCR when reading order or text layers fall short.
+8. Check word rejoining, cross-page paragraph merging, tables, footnotes, and Vietnamese diacritics.
+9. Preserve page metadata through chunking and citation generation.
+10. Record extractor/cleaner versions, checksums, and check results for reproducibility.
 
-Đọc PDF theo trang tạo ra ranh giới rõ ràng để kiểm soát chất lượng và dẫn nguồn. Header/footer nên được phát hiện dựa trên vị trí và tần suất, còn thứ tự đọc phải được kiểm tra theo bố cục thực tế của trang. Khi pipeline giữ lại metadata trang, nguồn và phiên bản xử lý xuyên suốt các bước, ứng dụng Spring AI có thể tạo chunk chính xác hơn và cung cấp câu trả lời RAG với bằng chứng có thể truy ngược về tài liệu gốc.
+Reading PDFs page by page establishes clear boundaries for quality control and source citation. Headers/footers should be detected based on position and frequency, while reading order must be verified against actual page layout. When the pipeline preserves page, source, and processing-version metadata throughout every step, Spring AI applications can build more accurate chunks and deliver RAG answers backed by evidence traceable to the original document.

@@ -1,46 +1,46 @@
-# Quản lý thay đổi hợp đồng để client cũ tiếp tục hoạt động
+# Managing Contract Changes So Existing Clients Keep Working
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Xác định **hợp đồng giao thức MCP** và **hợp đồng nghiệp vụ của tool/resource/prompt** là hai lớp thay đổi khác nhau.
-- Giải thích cách MCP Client và MCP Server trao đổi `protocolVersion`, `capabilities` trong giai đoạn khởi tạo và vì sao thương lượng thành công chưa bảo đảm mọi lời gọi tool tương thích.
-- Phân loại thay đổi **tương thích ngược**, **có điều kiện** và **phá vỡ tương thích**, kể cả khi hình thức JSON vẫn hợp lệ.
-- Thiết kế chiến lược nâng cấp Spring AI MCP Server theo hướng **giữ tool cũ, bổ sung tool mới, chuyển đổi dần và ngừng hỗ trợ có kế hoạch**.
-- Viết ví dụ MCP tools có adapter cho client cũ và lập ma trận kiểm thử giữa các phiên bản client/server.
+- Identify the **MCP protocol contract** and the **business contract of tools/resources/prompts** as two separate layers of change.
+- Explain how MCP Client and MCP Server exchange `protocolVersion` and `capabilities` during initialization, and why successful negotiation does not guarantee every tool call is compatible.
+- Classify **backward-compatible**, **conditional**, and **breaking** changes, even when the JSON shape remains valid.
+- Design a Spring AI MCP Server upgrade strategy focused on **preserving old tools, adding new tools, gradual migration, and planned deprecation**.
+- Write an MCP tools example with an adapter for old clients and build a compatibility test matrix across client/server versions.
 
-Bài học thuộc chương **Hợp đồng giao thức và tương thích phiên bản** của **SPRING_AI_MCP**. Trong module này, Spring AI giúp ứng dụng AI dùng MCP để truy cập tools, resources và prompts, tích hợp với `ChatClient`, lựa chọn transport, kiểm soát quyền truy cập và xử lý lỗi. Nội dung tập trung vào nguyên tắc duy trì khả năng hoạt động của **client đã triển khai** khi server thay đổi; các ví dụ tên lớp Spring AI có thể cần điều chỉnh theo phiên bản thư viện được sử dụng.
+This lesson belongs to the **Protocol Contract and Version Compatibility** chapter of **SPRING_AI_MCP**. In this module, Spring AI helps AI applications use MCP to access tools, resources, and prompts, integrate with `ChatClient`, choose transports, enforce access control, and handle errors. The focus here is on principles for keeping **already-deployed clients** working when the server changes; Spring AI class name examples may need adjustment depending on the library version in use.
 
-## 1. “Hợp đồng” của MCP gồm những lớp nào?
+## 1. Which Layers Make Up the MCP "Contract"?
 
-Một MCP Client có thể kết nối thành công tới MCP Server nhưng vẫn lỗi khi gọi tool vì tool đã đổi tên hoặc đầu ra đổi ý nghĩa. Do đó, không nên gộp mọi thay đổi thành “nâng phiên bản MCP”.
+An MCP Client may connect cleanly to an MCP Server and still fail when calling a tool because the tool was renamed or its output meaning changed. Therefore, do not lump every change together as "upgrading the MCP version".
 
-| Lớp hợp đồng | Ví dụ | Phần cần giữ ổn định |
+| Contract Layer | Examples | What Must Stay Stable |
 | --- | --- | --- |
-| **Giao thức MCP** | Khởi tạo phiên, phiên bản giao thức, phương thức JSON-RPC, capabilities, hành vi thông báo và vòng đời kết nối. | Hai phía cùng hỗ trợ một cách trao đổi hợp lệ; tính năng mới có điều kiện sử dụng rõ ràng. |
-| **Transport** | `stdio`, `Streamable HTTP`, triển khai HTTP + SSE đời cũ. | Client cũ còn có điểm kết nối và transport được hỗ trợ. |
-| **Danh mục khả năng** | Tên tools, resources, prompts; thông tin được trả qua `tools/list`, `resources/list` và `prompts/list`. | Tên/URI và khả năng cần dùng vẫn được công bố với caller phù hợp. |
-| **Đầu vào tool** | JSON Schema của `inputSchema`: tên tham số, kiểu, trường bắt buộc, giới hạn dữ liệu. | Payload mà client cũ gửi vẫn được chấp nhận với cùng ý nghĩa. |
-| **Đầu ra tool** | Nội dung phản hồi, trường dữ liệu, kiểu dữ liệu, trạng thái lỗi và cấu trúc kết quả. | Client cũ vẫn diễn giải đúng dữ liệu và lỗi; không tự suy diễn thành công. |
-| **Resources và prompts** | URI, MIME type, nội dung tài liệu, tên prompt, arguments và thông điệp mẫu. | Các định danh, tham số và kỳ vọng về nội dung không bị thay đổi âm thầm. |
-| **Ngữ nghĩa và chính sách** | “Tổng tiền” là tiền gốc hay đã trừ khuyến mãi; quyền truy cập; hành động có tác dụng phụ hay không. | Ý nghĩa nghiệp vụ và các bảo đảm an toàn của lời gọi cũ. |
+| **MCP protocol** | Session initialization, protocol version, JSON-RPC methods, capabilities, notification behavior, and connection lifecycle. | Both sides support a valid exchange pattern; new features have explicit usage preconditions. |
+| **Transport** | `stdio`, `Streamable HTTP`, legacy HTTP + SSE implementations. | Old clients still have a supported connection endpoint and transport. |
+| **Capability catalog** | Tool, resource, and prompt names; metadata returned via `tools/list`, `resources/list`, and `prompts/list`. | Needed names/URIs and capabilities remain advertised to appropriate callers. |
+| **Tool input** | JSON Schema of `inputSchema`: parameter names, types, required fields, data constraints. | Payloads sent by old clients are still accepted with the same semantics. |
+| **Tool output** | Response content, data fields, data types, error states, and result structure. | Old clients still parse data and errors accurately without falsely assuming success. |
+| **Resources and prompts** | URI, MIME type, document content, prompt names, arguments, and template messages. | Identifiers, parameters, and content expectations do not silently shift. |
+| **Semantics and policy** | Whether "total" is pre-discount or post-discount; access permissions; whether an action has side effects. | Business meaning and safety guarantees of existing calls. |
 
-Điểm quan trọng: **tương thích cú pháp không đồng nghĩa với tương thích ngữ nghĩa**. Nếu trước đây `get_invoice` trả tổng tiền đã bao gồm thuế, sau nâng cấp lại trả tiền chưa thuế nhưng giữ nguyên tên trường `total`, ứng dụng cũ vẫn đọc được JSON và vẫn có thể hiển thị sai số tiền.
+Key point: **syntactic compatibility does not equal semantic compatibility**. If `get_invoice` previously returned a tax-inclusive total and after an upgrade returns a pre-tax total while keeping the `total` field name, old apps still parse the JSON and quietly display the wrong amount.
 
-### Có ít nhất ba “phiên bản” không nên nhầm lẫn
+### At Least Three "Versions" Not to Confuse
 
-1. **Phiên bản giao thức MCP**: định danh phiên bản được thương lượng khi kết nối, chẳng hạn chuỗi theo ngày như `2025-06-18` trong ví dụ lịch sử. Đây không phải phiên bản Maven của Spring AI.
-2. **Phiên bản phần mềm**: phiên bản của ứng dụng host, thư viện Spring AI, MCP SDK, MCP Server hay bản phát hành dịch vụ.
-3. **Phiên bản hợp đồng nghiệp vụ**: tên và hành vi của một tool/resource/prompt, ví dụ `get_invoice` và `get_invoice_v2`.
+1. **MCP protocol version**: the version identifier negotiated at connection time, such as date strings like `2025-06-18` in historical examples. This is not Spring AI's Maven version.
+2. **Software version**: the release version of the host app, Spring AI library, MCP SDK, MCP Server, or service artifact.
+3. **Business contract version**: the name and behavior of a tool/resource/prompt, e.g., `get_invoice` vs. `get_invoice_v2`.
 
-Nâng cấp Spring AI không tự động buộc bạn đổi tên mọi tool; giữ nguyên phiên bản giao thức MCP cũng không bảo đảm tool schema chưa đổi.
+Upgrading Spring AI does not automatically force you to rename every tool; keeping the MCP protocol version unchanged also does not guarantee tool schemas have not changed.
 
-## 2. MCP Client và Server thương lượng được điều gì?
+## 2. What Do MCP Client and Server Negotiate?
 
-MCP trao đổi thông điệp theo JSON-RPC. Khi thiết lập kết nối, client gửi yêu cầu `initialize` với `protocolVersion`, `capabilities` và thông tin về client; server trả phiên bản giao thức và các khả năng được hỗ trợ. Sau đó client hoàn tất khởi tạo theo vòng đời của phiên bản MCP đang sử dụng.
+MCP exchanges messages over JSON-RPC. When establishing a connection, the client sends an `initialize` request with `protocolVersion`, `capabilities`, and client info; the server replies with the chosen protocol version and supported capabilities. Afterward, the client completes initialization according to the lifecycle of the active MCP version.
 
-Ví dụ **minh họa hình dạng thông điệp** ở một phiên bản giao thức đã chọn, không khẳng định đó là phiên bản mới nhất:
+Example **illustrating message shape** at a chosen protocol version, without claiming it is the latest release:
 
 ```json
 {
@@ -75,52 +75,52 @@ Ví dụ **minh họa hình dạng thông điệp** ở một phiên bản giao 
 }
 ```
 
-Trong ví dụ, `1.4.0` và `2.0.0` là **phiên bản ứng dụng**, còn `2025-06-18` là **phiên bản giao thức**. `listChanged` cho biết server có khả năng gửi thông báo thay đổi danh sách tools theo cơ chế tương ứng; nó không nói rằng việc đổi schema của tool hiện có tự động tương thích ngược.
+In this example, `1.4.0` and `2.0.0` are **application versions**, while `2025-06-18` is the **protocol version**. `listChanged` indicates the server can send tool-list change notifications via the corresponding mechanism; it does not mean changing an existing tool's schema is automatically backward compatible.
 
-Nguyên tắc khi thương lượng:
+Negotiation principles:
 
-- Client và server phải thống nhất một phiên bản mà **cả hai thực sự hỗ trợ**. Nếu server trả phiên bản client không hỗ trợ, client phải xử lý bất tương thích theo quy tắc của SDK/giao thức; không tiếp tục gửi lời gọi chỉ vì kết nối mạng còn mở.
-- `capabilities` là cơ chế công bố khả năng. Một tính năng tùy chọn chỉ nên được dùng khi hai phía hỗ trợ và điều kiện phiên bản đáp ứng.
-- Không suy ra “phiên bản mới hơn chắc chắn tương thích với mọi phiên bản cũ” từ chuỗi định danh giao thức. Muốn hỗ trợ client cũ, server/SDK phải duy trì đường xử lý tương ứng và kiểm thử thực tế.
-- Sau khởi tạo, việc gọi `tools/list` hoặc `tools/call` còn phụ thuộc **schema và ngữ nghĩa cụ thể của tool**. Thương lượng giao thức không thương lượng tự động phiên bản của từng tool.
+- Client and server must agree on a version that **both actually support**. If the server returns a version the client does not support, the client must handle the incompatibility per SDK/protocol rules; never keep sending calls merely because the network socket is open.
+- `capabilities` is a capability declaration mechanism. An optional feature should be used only when both sides support it and version preconditions hold.
+- Never infer "a newer version is definitely compatible with all older versions" from the protocol identifier string. To support old clients, the server/SDK must retain the corresponding handling path and be verified with real tests.
+- After initialization, calling `tools/list` or `tools/call` still depends on **each tool's concrete schema and semantics**. Protocol negotiation does not automatically negotiate versions of individual tools.
 
-### Sơ đồ hai tầng tương thích
+### Two-Layer Compatibility Diagram
 
 ```mermaid
 flowchart TD
-    A["MCP Client cũ"] --> B{"Protocol / transport<br/>có điểm chung?"}
-    B -->|Không| X["Không thể thiết lập phiên hợp lệ<br/>Cần adapter, cấu hình hoặc phiên bản hỗ trợ"]
-    B -->|Có| C["Initialize và capabilities"]
-    C --> D{"Tool / resource / prompt<br/>có còn hợp đồng cũ?"}
-    D -->|Không| Y["Kết nối thành công nhưng chức năng cũ lỗi<br/>Cần adapter hoặc hợp đồng v1"]
-    D -->|Có| E["Kiểm thử quyền, dữ liệu, lỗi,<br/>ý nghĩa và tác động thực tế"]
-    E --> F["Client cũ tiếp tục hoạt động"]
+    A["Old MCP Client"] --> B{"Common protocol /<br/>transport?"}
+    B -->|No| X["Cannot establish valid session<br/>Needs adapter, config, or supported version"]
+    B -->|Yes| C["Initialize and capabilities"]
+    C --> D{"Do tool / resource / prompt<br/>still honor old contract?"}
+    D -->|No| Y["Connection succeeds but old feature fails<br/>Needs adapter or v1 contract"]
+    D -->|Yes| E["Test permissions, data, errors,<br/>semantics, and actual side effects"]
+    E --> F["Old client keeps working"]
 ```
 
-## 3. Thay đổi nào thường tương thích với client cũ?
+## 3. Which Changes Are Usually Compatible with Existing Clients?
 
-Một thay đổi chỉ được xem là tương thích ngược **với một tập client xác định**, vì client có thể ánh xạ tên tool cố định, kiểm tra JSON chặt, cache schema hoặc phụ thuộc vào câu mô tả tool trong prompt.
+A change can only be deemed backward compatible **relative to a known set of clients**, because clients may hardcode tool names, validate JSON strictly, cache schemas, or depend on tool description wording in prompts.
 
-| Thay đổi trên MCP Server | Đánh giá ban đầu | Điều kiện hoặc lý do |
+| Change on MCP Server | Initial Assessment | Condition or Reason |
 | --- | --- | --- |
-| **Thêm tool** `get_invoice_v2`, giữ `get_invoice` cũ. | Thường tương thích. | Client cũ vẫn thấy và gọi được tool cũ; host không vô tình cấp tool mới cho đối tượng không phù hợp. |
-| Thêm **tham số tùy chọn** có giá trị mặc định tương đương hành vi cũ. | Thường tương thích. | Request cũ thiếu tham số vẫn hợp lệ; default giữ đúng ngữ nghĩa cũ. |
-| Thêm trường đầu ra không bắt buộc. | Có điều kiện. | Client cũ phải chấp nhận trường không biết; các bộ giải mã strict có thể từ chối. |
-| Thêm capability hoặc phương thức MCP tùy chọn. | Có điều kiện. | Client cũ có thể bỏ qua và không bị buộc phải sử dụng tính năng mới. |
-| Đổi tên tool hoặc resource URI đã công bố. | Phá vỡ. | Client gọi tên/URI cũ sẽ không tìm thấy. |
-| Đổi tên/thay kiểu dữ liệu của tham số hiện có. | Phá vỡ. | Payload cũ có thể sai schema hoặc được xử lý sai. |
-| Đổi tham số từ tùy chọn sang **bắt buộc**. | Phá vỡ. | Client cũ không gửi trường mới. |
-| Xóa hoặc đổi kiểu trường đầu ra mà client đang sử dụng. | Phá vỡ. | Client không giải mã hoặc xử lý đúng phản hồi. |
-| Giữ nguyên JSON nhưng đổi **đơn vị tiền, múi giờ, cách phân trang, ý nghĩa trạng thái**. | Phá vỡ về ngữ nghĩa. | Client có thể im lặng xử lý sai; đây thường là kiểu lỗi nguy hiểm. |
-| Đổi từ đọc sang hành động ghi, thay idempotency hoặc cách retry. | Phá vỡ và có rủi ro cao. | Client cũ có thể thực hiện tác động ngoài ý muốn hoặc lặp hành động. |
-| Thay nội dung `description` của tool để mô hình chọn tool khác. | Có điều kiện, cần kiểm thử hành vi. | AI host dựa vào mô tả để quyết định gọi tool; hành vi thay đổi dù schema không đổi. |
-| Xóa prompt, đổi argument bắt buộc hoặc chuyển resource sang MIME type không còn được hỗ trợ. | Thường phá vỡ. | Client cũ có thể còn gọi theo tên/URI hoặc giả định cách đọc cũ. |
+| **Add tool** `get_invoice_v2`, keeping old `get_invoice`. | Usually compatible. | Old clients still see and call the old tool; host does not accidentally grant the new tool to unauthorized callers. |
+| Add an **optional parameter** with a default matching legacy behavior. | Usually compatible. | Old requests omitting the parameter remain valid; default preserves old semantics. |
+| Add an optional output field. | Conditional. | Old clients must tolerate unknown fields; strict deserializers may reject it. |
+| Add an optional capability or MCP method. | Conditional. | Old clients can ignore it and are not forced to use the new feature. |
+| Rename a published tool or resource URI. | Breaking. | Clients calling the old name/URI will fail to find it. |
+| Rename or change data type of an existing parameter. | Breaking. | Old payloads fail schema validation or get misinterpreted. |
+| Change a parameter from optional to **required**. | Breaking. | Old clients do not send the new field. |
+| Remove or change the type of an output field used by clients. | Breaking. | Clients cannot deserialize or process the response properly. |
+| Keep identical JSON yet alter **currency units, timezones, pagination rules, or status meanings**. | Semantically breaking. | Clients may silently misprocess data; this is often the most dangerous failure mode. |
+| Change a read-only action into a write action, or alter idempotency/retry rules. | Breaking and high risk. | Old clients may trigger unintended side effects or duplicate actions. |
+| Change a tool's `description` so the model picks tools differently. | Conditional; needs behavioral testing. | AI hosts rely on descriptions to choose tools; behavior shifts even if the schema is unchanged. |
+| Remove a prompt, change required arguments, or switch a resource to an unsupported MIME type. | Usually breaking. | Old clients may still call by old name/URI or assume the legacy reading format. |
 
-**Tránh đánh đồng “thêm trường là an toàn” với một cam kết tuyệt đối.** Trường mới có thể làm tăng kích thước phản hồi, lộ dữ liệu hoặc làm parser cũ thất bại. Các thay đổi cần được chứng minh bằng test với client đang được hỗ trợ.
+**Avoid treating "adding a field is safe" as an absolute guarantee.** New fields can inflate response sizes, leak data, or break strict parsers. Changes must be proven with tests against supported clients.
 
-### Ví dụ nhỏ về đầu vào
+### Small Input Example
 
-Hợp đồng v1 của tool `get_invoice`:
+Contract v1 of the `get_invoice` tool:
 
 ```json
 {
@@ -128,7 +128,7 @@ Hợp đồng v1 của tool `get_invoice`:
   "properties": {
     "invoiceId": {
       "type": "string",
-      "description": "Mã hóa đơn"
+      "description": "Invoice ID"
     }
   },
   "required": ["invoiceId"],
@@ -136,38 +136,38 @@ Hợp đồng v1 của tool `get_invoice`:
 }
 ```
 
-Nếu bổ sung `locale` làm **trường bắt buộc**, client cũ tiếp tục gọi `{"invoiceId":"INV-1001"}` sẽ thất bại. Nếu `locale` là tùy chọn và server mặc định xử lý giống trước đây, payload v1 vẫn có thể hợp lệ; tuy nhiên vẫn phải kiểm thử đầu ra (ví dụ định dạng ngày giờ/số tiền) có giữ nguyên hay không.
+If `locale` is added as a **required field**, an old client still calling `{"invoiceId":"INV-1001"}` will fail. If `locale` is optional and the server defaults to prior behavior, the v1 payload may remain valid; however, you must still test whether outputs (e.g., date/number formatting) stay unchanged.
 
-Một nguyên tắc dễ áp dụng: **đừng tái sử dụng tên trường cũ cho ý nghĩa mới**. Khi khác biệt nghiệp vụ lớn, chọn hợp đồng mới có tên rõ ràng.
+A practical rule of thumb: **never reuse an old field name for a new meaning**. When business differences are substantial, pick a new contract with an explicit name.
 
-## 4. Chiến lược giữ v1 hoạt động khi phát hành v2
+## 4. Strategy for Keeping v1 Running When Releasing v2
 
-Tình huống: MCP Server dùng cho hỗ trợ hóa đơn. Client cũ gọi `get_invoice` và hiểu dữ liệu tiền là `totalVnd`. Server mới cần hỗ trợ nhiều loại tiền tệ với `amountMinor` và `currency`. Không thể đổi trường `totalVnd` thành giá trị ở một đơn vị tiền tệ bất kỳ.
+Scenario: An MCP Server supports invoice assistance. Old clients call `get_invoice` and interpret monetary values as `totalVnd`. The updated server needs multi-currency support with `amountMinor` and `currency`. You cannot turn `totalVnd` into an arbitrary currency amount.
 
-Giải pháp thực tế là **duy trì hợp đồng v1 trong thời gian chuyển đổi và xuất bản một tool mới cho v2**.
+The practical solution is to **maintain the v1 contract during transition and publish a new tool for v2**.
 
 ```mermaid
 flowchart LR
-    C1["Host / Client v1"] -->|get_invoice| V1["Tool v1<br/>adapter ổn định"]
-    C2["Host / Client v2"] -->|get_invoice_v2| V2["Tool v2<br/>hợp đồng đa tiền tệ"]
-    V1 --> S["InvoiceService<br/>phân quyền theo caller"]
+    C1["Host / Client v1"] -->|get_invoice| V1["Tool v1<br/>stable adapter"]
+    C2["Host / Client v2"] -->|get_invoice_v2| V2["Tool v2<br/>multi-currency contract"]
+    V1 --> S["InvoiceService<br/>caller-based authorization"]
     V2 --> S
-    S --> DB[("Hệ thống hóa đơn")]
+    S --> DB[("Invoice System")]
 ```
 
-### Mẫu code phía Spring AI MCP Server
+### Spring AI MCP Server Code Pattern
 
-Ví dụ sử dụng `@Tool` và `MethodToolCallbackProvider` của Spring AI. Các kiểu `InvoiceService`, `InvoiceRecord` và chính sách xác thực là thành phần nghiệp vụ giả định. Code tập trung vào cách giữ hai hợp đồng, không thay cho cấu hình xác thực, starter MCP hoặc kiểm tra lỗi ở ứng dụng thực tế.
+Example using Spring AI's `@Tool` and `MethodToolCallbackProvider`. Types `InvoiceService`, `InvoiceRecord`, and auth policies are assumed business components. The code focuses on maintaining two contracts, rather than replacing authentication config, MCP starters, or production error handling.
 
 ```java
-// Hợp đồng đầu ra v1 mà client cũ đã sử dụng.
+// v1 output contract already used by old clients.
 public record InvoiceV1(
         String invoiceId,
         String status,
         long totalVnd
 ) {}
 
-// Hợp đồng đầu ra v2 có thông tin tiền tệ tường minh.
+// v2 output contract with explicit currency information.
 public record InvoiceV2(
         String invoiceId,
         String status,
@@ -185,19 +185,19 @@ public class InvoiceMcpTools {
 
     @Tool(
         name = "get_invoice",
-        description = "Lấy hóa đơn theo hợp đồng cũ; số tiền tính bằng VND"
+        description = "Get invoice using legacy contract; amount in VND"
     )
     public InvoiceV1 getInvoice(
-            @ToolParam(description = "Mã hóa đơn") String invoiceId) {
+            @ToolParam(description = "Invoice ID") String invoiceId) {
 
-        // findVisibleToCaller phải kiểm tra xác thực và quyền sở hữu
-        // ngay trong lớp nghiệp vụ, không tin userId do mô hình cung cấp.
+        // findVisibleToCaller must enforce authentication and ownership
+        // inside the business layer; do not trust model-supplied userId.
         InvoiceRecord invoice = invoices.findVisibleToCaller(invoiceId);
 
         if (!"VND".equals(invoice.currency())) {
-            // Không đổi số tiền loại khác thành totalVnd một cách âm thầm.
+            // Do not silently convert another currency into totalVnd.
             throw new UnsupportedOperationException(
-                    "Hóa đơn này yêu cầu get_invoice_v2");
+                    "This invoice requires get_invoice_v2");
         }
 
         return new InvoiceV1(
@@ -209,10 +209,10 @@ public class InvoiceMcpTools {
 
     @Tool(
         name = "get_invoice_v2",
-        description = "Lấy hóa đơn kèm số tiền và mã tiền tệ"
+        description = "Get invoice with amount and currency code"
     )
     public InvoiceV2 getInvoiceV2(
-            @ToolParam(description = "Mã hóa đơn") String invoiceId) {
+            @ToolParam(description = "Invoice ID") String invoiceId) {
 
         InvoiceRecord invoice = invoices.findVisibleToCaller(invoiceId);
 
@@ -236,176 +236,176 @@ public class McpToolConfiguration {
 }
 ```
 
-Ở đây `amountMinor` là số nguyên theo **đơn vị nhỏ nhất của từng loại tiền**; với VND, giá trị tương ứng số đồng. Với hóa đơn VND, adapter v1 giữ cách tính cũ. Nếu có hóa đơn loại tiền khác, adapter **báo không hỗ trợ** thay vì trả một con số sai đơn vị. Điều này bảo vệ ý nghĩa v1 cho trường hợp được hỗ trợ; nó cũng cho thấy giới hạn: muốn client cũ truy cập **mọi hóa đơn đa tiền tệ**, cần quyết định nghiệp vụ bổ sung (ví dụ hiển thị không hỗ trợ, chuyển sang v2, hoặc xây một chuyển đổi được xác nhận), không thể giải quyết bằng đổi tên JSON.
+Here `amountMinor` is an integer in the **minor unit of each currency**; for VND, the value corresponds to dong. For VND invoices, the v1 adapter preserves the old calculation. If an invoice has another currency, the adapter **reports unsupported** instead of returning a number with the wrong unit. This protects v1 semantics for supported cases; it also highlights a boundary: letting old clients access **all multi-currency invoices** requires an explicit business decision (e.g., show unsupported, upgrade to v2, or build a verified conversion), which cannot be solved by renaming JSON keys.
 
-Trong ứng dụng thật, cần kiểm tra quyền tại `InvoiceService`, chuẩn hóa lỗi công khai và giới hạn dữ liệu trả về. Quyền gọi tool v1/v2 có thể khác nhau; việc giữ tương thích không được mở rộng quyền của client cũ.
+In production applications, enforce permissions in `InvoiceService`, normalize public errors, and limit returned data. Permissions for v1/v2 tools may differ; maintaining compatibility must never widen an old client's privileges.
 
-### Host sử dụng tool nào?
+### Which Tool Should the Host Use?
 
-Ứng dụng host dùng `ChatClient` có thể nhận các tool callbacks do MCP Client cung cấp. Khi chuyển đổi, nên chọn tool theo cấu hình phiên bản host hoặc chính sách của từng nhóm người dùng:
+A host application using `ChatClient` receives tool callbacks provided by the MCP Client. During migration, select tools based on host version configuration or user-group policy:
 
-- **Host v1** tiếp tục sử dụng `get_invoice` và cách đọc `InvoiceV1`.
-- **Host v2** được cấu hình sử dụng `get_invoice_v2` và cách đọc `InvoiceV2`.
-- **MCP Server** duy trì cả hai đường gọi khi nhóm v1 vẫn được hỗ trợ; không dựa vào việc mô hình tự đoán nên chọn phiên bản nào.
-- **Allowlist/kiểm quyền** vẫn được áp dụng tại host lẫn MCP Server. Phát hiện tool mới qua `tools/list` không đồng nghĩa tự động cấp quyền sử dụng.
+- **Host v1** continues using `get_invoice` and reading `InvoiceV1`.
+- **Host v2** is configured to use `get_invoice_v2` and read `InvoiceV2`.
+- **MCP Server** maintains both paths while v1 remains supported; do not rely on the model guessing which version to pick.
+- **Allowlists/authorization** remain enforced on both the host and MCP Server. Discovering a new tool via `tools/list` does not automatically grant permission to invoke it.
 
-Lưu ý: tên tool là định danh công khai trong hợp đồng MCP; tên phương thức Java và cấu hình Spring AI có thể thay đổi độc lập nếu server vẫn công bố cùng hợp đồng. Ngược lại, đổi annotation `name` sẽ làm đổi tên công bố và có thể phá vỡ client.
+Note: the tool name is the public identifier in the MCP contract; Java method names and Spring AI wiring can change independently as long as the server advertises the same contract. Conversely, changing the `@Tool` `name` changes the advertised identifier and can break clients.
 
-## 5. Resources và prompts cũng cần chiến lược phiên bản
+## 5. Resources and Prompts Also Need a Versioning Strategy
 
-Dù ví dụ tập trung vào tools, MCP Server còn có thể công bố resources và prompts. Client cũ có thể gọi chúng trực tiếp hoặc để ứng dụng host tải nội dung đưa vào ngữ cảnh của `ChatClient`.
+Although the example focused on tools, an MCP Server may also expose resources and prompts. Old clients may call them directly or let the host load their content into `ChatClient`'s context.
 
 ### Resources
 
-Giả sử một resource có URI `policy://refund/current`, nội dung ban đầu là văn bản Markdown. Những thay đổi sau có thể phá vỡ client cũ: đổi URI, đổi MIME type sang định dạng chưa hỗ trợ, xóa các mục được máy xử lý, thay đơn vị/ngôn ngữ mặc định hoặc chuyển quyền truy cập sang danh tính mới mà client chưa có.
+Suppose a resource has URI `policy://refund/current`, initially containing Markdown text. The following changes can break old clients: changing the URI, changing the MIME type to an unsupported format, removing machine-parsed sections, switching default units/languages, or restricting access to a new identity the old client lacks.
 
-Cách nâng cấp:
+How to upgrade:
 
-1. Duy trì URI cũ cho nội dung có hợp đồng cũ khi vẫn còn client sử dụng.
-2. Công bố URI mới, ví dụ `policy://refund/v2`, nếu định dạng hoặc ngữ nghĩa thay đổi đáng kể.
-3. Đối với nội dung có thể đổi theo thời gian, nêu rõ đó là tài liệu “current”, có thể biến động; không để client dùng nó như một cấu trúc dữ liệu bất biến.
-4. Kiểm thử `resources/list` và `resources/read` với client cũ, kiểm tra MIME type, encoding, quyền truy cập, dữ liệu lớn và giới hạn nội dung.
+1. Preserve the old URI for legacy-contract content while old clients remain active.
+2. Publish a new URI, e.g., `policy://refund/v2`, when format or semantics change substantially.
+3. For time-varying content, make clear that a "current" document is mutable; do not let clients treat it as an immutable data structure.
+4. Test `resources/list` and `resources/read` with old clients, checking MIME type, encoding, access permissions, large payloads, and content bounds.
 
 ### Prompts
 
-Giả sử prompt `summarize_invoice` có argument `invoiceId`. Thay tên argument thành `id` hay thêm trường `format` bắt buộc sẽ làm caller cũ lỗi. Có thể bổ sung một argument tùy chọn với mặc định giữ hành vi cũ, hoặc tạo `summarize_invoice_v2` nếu cần thay đổi luồng/đầu ra đáng kể.
+Suppose prompt `summarize_invoice` takes argument `invoiceId`. Renaming the argument to `id` or adding a required `format` field will break existing callers. You may add an optional argument with a default preserving legacy behavior, or create `summarize_invoice_v2` if the flow or output needs major changes.
 
-Một prompt không chỉ là tên và arguments. Nếu sửa nội dung để yêu cầu mô hình tự gọi một tool ghi dữ liệu, **ngữ nghĩa bảo mật thay đổi** dù cấu trúc `prompts/get` chưa đổi. Host phải tiếp tục kiểm soát tool và thứ tự ưu tiên của nội dung prompt do bên ngoài cung cấp.
+A prompt is more than a name and arguments. If you edit its text to instruct the model to invoke a write tool on its own, **security semantics change** even though the `prompts/get` structure did not change. The host must continue governing tools and instruction precedence over externally supplied prompt content.
 
-## 6. Xử lý khác biệt giữa các phiên bản giao thức và transport
+## 6. Handling Differences Across Protocol Versions and Transports
 
-Chiến lược tool v1/v2 chỉ có tác dụng **sau khi kết nối MCP có thể khởi tạo hợp lệ**. Khi nâng server từ transport/phiên bản cũ sang mới, cần lập kế hoạch riêng cho lớp kết nối.
+The v1/v2 tool strategy only helps **after the MCP connection can initialize validly**. When upgrading a server from an old transport/protocol version to a new one, plan the connection layer separately.
 
-| Trường hợp | Triệu chứng | Hướng xử lý |
+| Case | Symptom | Resolution |
 | --- | --- | --- |
-| Server mới không hỗ trợ phiên bản giao thức client cũ chấp nhận. | `initialize` không thể hoàn tất theo phiên bản dùng chung. | Giữ server/SDK hỗ trợ phiên bản cũ, cấp endpoint/instance tương thích, hoặc cập nhật client theo kế hoạch. |
-| Chuyển từ HTTP + SSE đời cũ sang Streamable HTTP. | Client cũ không dùng được endpoint transport mới. | Cung cấp đường tương thích trong thời gian chuyển đổi nếu stack cho phép; nâng cấu hình client; kiểm tra transport thực tế từng bên. |
-| Chuyển `stdio` cục bộ sang MCP Server qua HTTP. | Client cũ vẫn cố khởi chạy tiến trình hoặc thiếu địa chỉ/token. | Cập nhật thông số kết nối, xác thực, TLS và thời gian chờ; cân nhắc hỗ trợ cả hai theo nhu cầu. |
-| Server thêm capability mới nhưng client không hỗ trợ. | Client không nhận biết hoặc không sử dụng tính năng mới. | Bật tính năng theo capabilities đã thương lượng; giữ đường chức năng cũ. |
-| Server thay đổi danh mục tools khi đang chạy. | Host dùng danh sách tools đã cache nên không thấy tool mới hoặc gọi tool đã bị xóa. | Khi hỗ trợ, xử lý thông báo `notifications/tools/list_changed` và làm mới danh sách; vẫn giữ công bố tool cũ trong thời gian tương thích. |
-| Đổi thư viện Spring AI/MCP SDK nhưng không đổi giao thức dự kiến. | Serializer, schema sinh ra, default, cách xử lý lỗi hoặc cấu hình tự động khác đi. | Kiểm thử hợp đồng qua cặp client/server thực tế; không kết luận từ việc build thành công. |
+| New server does not support a protocol version accepted by old client. | `initialize` cannot complete on a shared version. | Keep a server/SDK supporting the old version, offer a compatible endpoint/instance, or upgrade clients on schedule. |
+| Migrating from legacy HTTP + SSE to Streamable HTTP. | Old client cannot use the new transport endpoint. | Provide a compatibility path during transition if the stack permits; upgrade client config; test actual transports on both ends. |
+| Moving from local `stdio` to HTTP MCP Server. | Old client still tries launching a process or lacks URL/token. | Update connection settings, auth, TLS, and timeouts; consider supporting both as needed. |
+| Server adds a new capability that the client does not support. | Client ignores or cannot use the new feature. | Gate features by negotiated capabilities; keep old feature paths intact. |
+| Server mutates the tool catalog at runtime. | Host uses cached tool list, missing new tools or calling removed ones. | Where supported, handle `notifications/tools/list_changed` and refresh lists; keep advertising old tools during the compatibility window. |
+| Upgrading Spring AI / MCP SDK without changing intended protocol. | Serializers, generated schemas, defaults, error mapping, or auto-configuration change. | Run contract tests with real client/server pairs; never conclude compatibility just from a passing build. |
 
-Transport, giao thức, thư viện và tool contract có thể thay đổi **độc lập**. Đừng kỳ vọng có cơ chế tự động dịch mọi bản giao thức hoặc chuyển đổi mọi transport. Việc hỗ trợ chuyển tiếp phải tồn tại rõ ràng trong phần mềm và cấu hình đang triển khai.
+Transports, protocols, libraries, and tool contracts can change **independently**. Do not expect automatic translation across every protocol version or transport. Transition support must exist explicitly in your deployed software and configuration.
 
-## 7. Quy trình phát hành thay đổi an toàn
+## 7. Safe Change Release Process
 
-Một lần phát hành mới nên xác định rõ **ai là client cũ cần hỗ trợ**, **hợp đồng nào đang được sử dụng**, và **đến khi nào sẽ duy trì**.
+A new release should explicitly define **which old clients require support**, **which contract is currently in use**, and **how long it will be maintained**.
 
-### Bước 1: Chụp lại hợp đồng đang chạy
+### Step 1: Capture the Running Contract
 
-Lưu phiên bản giao thức/transport dự kiến, danh sách `tools/list`, schema input/output, resource URI/MIME, tên và arguments của prompts, ví dụ kết quả, cách báo lỗi và ý nghĩa nghiệp vụ. Đồng thời ghi nhận nhóm host, quyền và tính năng đang phụ thuộc vào từng tool.
+Record the expected protocol/transport version, `tools/list` output, input/output schemas, resource URIs/MIME types, prompt names and arguments, sample results, error reporting format, and business semantics. Also document which hosts, permissions, and features depend on each tool.
 
-Không dùng riêng `description` làm nguồn hợp đồng: nó hữu ích cho mô hình nhưng không thể thay thế schema, ví dụ dữ liệu và quy tắc nghiệp vụ.
+Never rely solely on `description` as the contract source: it helps the model but cannot replace schemas, sample payloads, and business rules.
 
-### Bước 2: Phân loại và chọn cách nâng cấp
+### Step 2: Classify and Choose the Upgrade Path
 
-- **Thêm mới không ảnh hưởng hành vi cũ:** có thể giữ tên và mở rộng thận trọng, nhưng phải kiểm thử với client thực tế.
-- **Thay đổi schema/ngữ nghĩa:** tạo tên tool/resource/prompt mới hoặc một adapter rõ ràng cho v1.
-- **Thay đổi giao thức/transport:** giữ đường kết nối cũ hoặc lên lịch chuyển client; không che giấu bất tương thích bằng cách đổi metadata.
-- **Thay đổi bảo mật bắt buộc:** thực thi chính sách mới nhất, đồng thời thông báo và thiết kế lỗi/đường nâng cấp phù hợp; không giữ lỗ hổng vì lý do tương thích.
+- **Additive change with no impact on legacy behavior:** may keep the same name and extend carefully, but must be tested with real clients.
+- **Schema/semantic change:** introduce a new tool/resource/prompt name or an explicit v1 adapter.
+- **Protocol/transport change:** maintain the old connection path or schedule client migration; never mask incompatibility by tweaking metadata.
+- **Mandatory security change:** enforce the latest policy while announcing and designing appropriate errors/upgrade paths; never leave a vulnerability open for compatibility.
 
-### Bước 3: Phát hành theo mô hình mở rộng rồi thu gọn
+### Step 3: Release Using Expand-and-Contract
 
 ```mermaid
 flowchart LR
-    A["1. Giữ v1 ổn định"] --> B["2. Bổ sung v2"]
-    B --> C["3. Cho host mới dùng v2"]
-    C --> D["4. Theo dõi client còn gọi v1"]
-    D --> E{"Đủ điều kiện ngừng v1?"}
-    E -->|Chưa| D
-    E -->|Rồi| F["5. Thông báo, khóa phạm vi,<br/>rồi bỏ v1 theo lịch"]
+    A["1. Keep v1 stable"] --> B["2. Add v2"]
+    B --> C["3. Move new hosts to v2"]
+    C --> D["4. Monitor clients still calling v1"]
+    D --> E{"Ready to retire v1?"}
+    E -->|Not yet| D
+    E -->|Yes| F["5. Announce, lock scope,<br/>then remove v1 on schedule"]
 ```
 
-Trong giai đoạn cùng tồn tại, server cung cấp v1 và v2, với kiểm quyền thống nhất cho cùng hành động. Không đổi hành vi v1 để thử nghiệm v2. Nếu cần rollback server, bảo đảm host mới không đột ngột chỉ còn tool v2 mà server cũ chưa có; nên dùng feature flag hoặc kiểm tra khả năng theo tên/schema trước khi kích hoạt luồng mới.
+During coexistence, the server exposes both v1 and v2 with consistent authorization on the underlying action. Never mutate v1 behavior to experiment with v2. If the server might roll back, ensure new hosts do not suddenly rely exclusively on a v2 tool absent from the older server; use feature flags or check tool availability by name/schema before enabling the new flow.
 
-### Bước 4: Quan sát và công bố vòng đời hỗ trợ
+### Step 4: Observe and Publish the Support Lifecycle
 
-Theo dõi các chỉ số tối thiểu: số lần gọi theo **tên tool và phiên bản**, tỷ lệ thành công/lỗi, lỗi parse/schema, lỗi bất tương thích transport/protocol, nhóm client còn gọi v1, thời gian phản hồi và số trường hợp retry. Không ghi raw token, thông tin đăng nhập hoặc dữ liệu nhạy cảm vào log.
+Track minimum metrics: call counts by **tool name and version**, success/error rates, parse/schema errors, transport/protocol incompatibilities, clients still calling v1, latency, and retry counts. Never write raw tokens, credentials, or sensitive data to logs.
 
-Công bố chính sách ngừng v1 gồm phiên bản bị ảnh hưởng, cách thay thế, giới hạn tác động, mốc thông báo, thời điểm dự kiến ngừng hỗ trợ và kế hoạch rollback. Chỉ xóa v1 khi xác nhận các client trong phạm vi hỗ trợ đã chuyển hoặc chấp nhận kết thúc hỗ trợ.
+Publish a v1 deprecation policy covering affected versions, replacement paths, impact bounds, notice milestones, planned end-of-support date, and rollback plan. Remove v1 only after confirming in-scope clients have migrated or accepted end-of-support.
 
-## 8. Ma trận kiểm thử tương thích
+## 8. Compatibility Test Matrix
 
-Giả sử phát hành có **client C1** (chỉ biết tool v1), **client C2** (biết v2 và có thể fallback), **server S1** (chỉ có v1), **server S2** (giữ cả v1/v2). Ma trận này áp dụng khi hai phía đã hỗ trợ chung phiên bản giao thức và transport.
+Suppose a release has **client C1** (knows only tool v1), **client C2** (knows v2 and can fall back), **server S1** (has only v1), and **server S2** (retains both v1/v2). This matrix applies once both sides already share a common protocol version and transport.
 
-| Cặp | Hành vi mong đợi | Cần kiểm tra |
+| Pair | Expected Behavior | What to Verify |
 | --- | --- | --- |
-| **C1 + S1** | Chạy như trước. | Làm đường chuẩn so sánh đầu vào/đầu ra/lỗi. |
-| **C1 + S2** | Vẫn dùng `get_invoice` như trước. | Server giữ tên, schema, đơn vị VND, lỗi và quyền cho dữ liệu v1. |
-| **C2 + S2** | Sử dụng `get_invoice_v2`. | Đọc đúng `currency` và `amountMinor`, cấp đúng quyền. |
-| **C2 + S1** | Fallback sang v1 **nếu client được thiết kế hỗ trợ**; nếu không phải báo thiếu tính năng rõ ràng. | Không giả định tool v2 tồn tại; tránh gọi vô hạn. |
+| **C1 + S1** | Runs as before. | Baseline comparing inputs, outputs, and errors. |
+| **C1 + S2** | Still uses `get_invoice` as before. | Server preserves name, schema, VND unit, errors, and permissions for v1 data. |
+| **C2 + S2** | Uses `get_invoice_v2`. | Correctly reads `currency` and `amountMinor`, enforces proper permissions. |
+| **C2 + S1** | Falls back to v1 **if the client is designed to support fallback**; otherwise clearly reports missing feature. | Does not assume v2 exists; avoids infinite retry loops. |
 
-Mở rộng ma trận theo transport và giao thức riêng. Ví dụ client cũ chỉ hỗ trợ HTTP + SSE không thể vượt qua bài test `initialize` với một server chỉ có Streamable HTTP bằng cách chọn tool v1.
+Expand the matrix by individual transport and protocol. For instance, an old client supporting only HTTP + SSE cannot pass `initialize` against a Streamable HTTP-only server merely by selecting tool v1.
 
-### Các ca bắt buộc nên có
+### Mandatory Test Cases to Include
 
-| Ca kiểm thử | Kích hoạt | Kết quả mong đợi |
+| Test Case | Trigger | Expected Result |
 | --- | --- | --- |
-| Danh mục v1 | C1 gọi `tools/list` trên S2. | Tool `get_invoice` vẫn tồn tại với schema cũ. |
-| Payload cũ | C1 gọi `tools/call` với chỉ `invoiceId`. | Server chấp nhận đúng đầu vào và trả kết quả giữ ý nghĩa cũ. |
-| Kiểu đầu ra | S2 trả dữ liệu cho C1 có parser strict. | Không tạo trường hoặc định dạng khiến parser cũ thất bại ngoài hợp đồng đã cam kết. |
-| Đơn vị tiền | C1 đọc hóa đơn VND. | `totalVnd` là số đồng đúng như v1; không tự đổi sang đơn vị mới. |
-| Loại tiền mới | C1 yêu cầu hóa đơn không thể biểu diễn trong v1. | Lỗi được kiểm soát hoặc đường nâng cấp rõ ràng; không trả dữ liệu sai ý nghĩa. |
-| Danh tính/tenant | C1 gọi hóa đơn của tenant khác. | S2 từ chối; giữ nguyên phân quyền dù dùng adapter v1. |
-| Bảo vệ tool ghi | Server bổ sung `refund_invoice_v2`. | C1 không được gọi ngoài quyền; tool mới không mở rộng quyền không chủ ý. |
-| Thay danh mục động | Server công bố tool mới và phát thông báo khi có hỗ trợ. | Client xử lý theo capabilities; không phụ thuộc vào thông báo nếu chưa hỗ trợ. |
-| Mất kết nối | Timeout giữa `tools/call` và phản hồi. | Trạng thái được báo chính xác; thao tác có tác động không retry mù. |
-| Protocol không giao nhau | Client/server hỗ trợ các phiên bản khác nhau không có điểm chung. | Từ chối rõ ràng hoặc dùng đường tương thích được cấu hình; không xem kết nối là thành công. |
-| Resource/prompt cũ | Client gọi URI/tên prompt v1. | Còn nội dung theo định dạng và args cũ trong thời gian cam kết. |
+| v1 catalog | C1 calls `tools/list` on S2. | Tool `get_invoice` still exists with the old schema. |
+| Legacy payload | C1 calls `tools/call` with only `invoiceId`. | Server accepts the valid input and returns output preserving legacy semantics. |
+| Output types | S2 returns data to C1 with a strict parser. | No unexpected fields or formats cause the old parser to break outside the committed contract. |
+| Currency unit | C1 reads a VND invoice. | `totalVnd` is the exact dong amount as in v1; not converted to another unit. |
+| New currency | C1 requests an invoice unrepresentable in v1. | Controlled error or clear upgrade path; never returns misleading numbers. |
+| Identity/tenant | C1 requests another tenant's invoice. | S2 rejects; authorization holds identically even through the v1 adapter. |
+| Write tool protection | Server adds `refund_invoice_v2`. | C1 cannot call outside its permissions; new tool does not unintentionally widen privileges. |
+| Dynamic catalog change | Server publishes a new tool and emits notification where supported. | Client handles per capabilities; does not depend on notifications if unsupported. |
+| Disconnection | Timeout between `tools/call` and response. | Status reported accurately; side-effecting operations are not blindly retried. |
+| Disjoint protocols | Client/server support non-overlapping protocol versions. | Clear rejection or configured compatibility path; never treat connection as successful. |
+| Old resource/prompt | Client requests v1 URI/prompt name. | Content matches old format and args throughout the committed support window. |
 
-### Ví dụ kiểm thử hợp đồng ở mức ý tưởng
+### Conceptual Contract Test Example
 
 ```text
-Given: client C1 chỉ biết tool "get_invoice"
-And:   server S2 quảng bá "get_invoice" và "get_invoice_v2"
+Given: client C1 only knows tool "get_invoice"
+And:   server S2 advertises "get_invoice" and "get_invoice_v2"
 
-When:  C1 gọi tools/list
-Then:  tìm thấy "get_invoice"
-And:   inputSchema yêu cầu "invoiceId", không phát sinh required mới
+When:  C1 calls tools/list
+Then:  "get_invoice" is found
+And:   inputSchema requires "invoiceId", with no new required fields
 
-When:  C1 gọi get_invoice(invoiceId = "INV-1001")
-Then:  kết quả giữ các trường invoiceId, status, totalVnd
-And:   totalVnd có cùng ý nghĩa và kiểu như phiên bản v1
+When:  C1 calls get_invoice(invoiceId = "INV-1001")
+Then:  result retains fields invoiceId, status, totalVnd
+And:   totalVnd has the same meaning and type as in v1
 
-When:  client C1 gọi mã hóa đơn của người khác
-Then:  bị từ chối theo principal đã xác thực
-And:   không lộ hóa đơn, token hoặc stack trace
+When:  client C1 requests another user's invoice ID
+Then:  rejected based on authenticated principal
+And:   no invoice data, token, or stack trace is leaked
 ```
 
-Đây là kịch bản kiểm thử, không phải cú pháp của một framework test cụ thể. Để có kết luận chắc chắn, nên chạy ít nhất một test tích hợp thật giữa MCP Client/Host phiên bản cũ và MCP Server mới qua transport đã triển khai, ngoài unit test của phương thức Java.
+This is a test scenario, not the syntax of a specific test framework. To be certain, run at least one real integration test between an older MCP Client/Host and the new MCP Server over the deployed transport, in addition to unit tests of Java methods.
 
-## 9. Lỗi và tương thích: không để “thành công giả”
+## 9. Errors and Compatibility: Preventing "False Success"
 
-MCP có thể báo lỗi ở nhiều tầng:
+MCP can report failures at multiple layers:
 
-1. **Kết nối/transport**: timeout, mất phiên, không kết nối được endpoint.
-2. **Giao thức**: phiên bản không được hỗ trợ, yêu cầu JSON-RPC không hợp lệ, phương thức không tồn tại.
-3. **Thực thi tool**: tham số không hợp lệ, từ chối quyền, đối tượng không tồn tại, lỗi hệ thống nghiệp vụ; một số lỗi thực thi có thể xuất hiện trong kết quả tool như `isError` theo hợp đồng được hỗ trợ.
-4. **Đọc kết quả tại host**: parser cũ không hiểu kiểu/định dạng mới, thiếu trường, nội dung vượt giới hạn.
+1. **Connection/transport**: timeouts, lost sessions, unreachable endpoints.
+2. **Protocol**: unsupported version, invalid JSON-RPC request, method not found.
+3. **Tool execution**: invalid parameters, permission denied, missing entity, business system error; some execution errors may appear inside the tool result via `isError` per the supported contract.
+4. **Host response parsing**: old parser fails to understand new types/formats, missing fields, or oversized payloads.
 
-Một client cũ không nên đánh đồng các trạng thái trên. Với tool **chỉ đọc**, có thể thiết kế retry có giới hạn khi phù hợp. Với tool **ghi** như `issue_refund`, timeout **không chứng minh thao tác chưa diễn ra**; cần idempotency key và truy vấn trạng thái trước khi thử lại.
+An old client must not conflate these states. For **read-only** tools, bounded retries can be designed when appropriate. For **write** tools like `issue_refund`, a timeout **does not prove the operation did not run**; an idempotency key and status check are required before retrying.
 
-Khi chuyển từ v1 sang v2, đừng đổi lỗi “không có quyền” thành kết quả rỗng hoặc biến một lỗi nghiệp vụ thành thông báo “đã hoàn tất”. Đây là thay đổi ngữ nghĩa mà client hoặc mô hình có thể xử lý sai.
+When moving from v1 to v2, never turn a "permission denied" error into an empty result or turn a business failure into a "completed" message. Those are semantic shifts that clients or models can mishandle.
 
-## 10. Tình huống thực hành
+## 10. Hands-On Scenario
 
-Một ứng dụng chăm sóc khách hàng dùng `ChatClient` và MCP Client đang gọi hai tools của Spring AI MCP Server:
+A customer care application uses `ChatClient` and an MCP Client calling two tools on a Spring AI MCP Server:
 
-- `find_order` trả `{"orderId":"O-103","status":"SHIPPED","totalVnd":250000}`.
-- `cancel_order` hủy đơn hàng, chỉ cho phép nhân viên đã được phân quyền và ghi log mỗi lần hủy.
+- `find_order` returns `{"orderId":"O-103","status":"SHIPPED","totalVnd":250000}`.
+- `cancel_order` cancels an order, restricted to authorized staff and logged on every cancellation.
 
-Đội phát triển muốn thêm hỗ trợ đa tiền tệ, trạng thái giao hàng chi tiết và quy tắc chống hủy lặp. Họ dự định đổi `totalVnd` thành `totalAmount`, đổi `status` từ chuỗi thành object, bắt buộc tham số `currency` và tự retry `cancel_order` sau timeout.
+The team wants to add multi-currency support, detailed delivery status, and duplicate-cancellation protection. They plan to rename `totalVnd` to `totalAmount`, change `status` from a string to an object, require a `currency` parameter, and auto-retry `cancel_order` after timeouts.
 
-**Yêu cầu thiết kế:** xác định thay đổi nào phá vỡ client cũ; đề xuất hợp đồng `find_order_v2` hoặc adapter v1; mô tả phân quyền và idempotency cho `cancel_order`; lập ít nhất bốn ca kiểm thử C1/S2; cho biết khi nào có thể dừng công bố `find_order`.
+**Design task:** identify which changes break old clients; propose a `find_order_v2` contract or v1 adapter; describe authorization and idempotency for `cancel_order`; write at least four C1/S2 test cases; state when `find_order` can be retired.
 
-Gợi ý đánh giá:
+Review hints:
 
-- Giữ `find_order` và schema/đơn vị cũ cho dữ liệu biểu diễn được theo v1; dùng `find_order_v2` cho cấu trúc mới và mã tiền tệ rõ ràng.
-- Không bắt buộc client v1 gửi `currency` nếu hợp đồng v1 trước đây không có trường này.
-- Không đổi ý nghĩa của `status` trong tool v1; chuyển cấu trúc chi tiết sang v2.
-- Vẫn xác thực và kiểm quyền trực tiếp tại server/service cho cả v1/v2; retry hủy đơn phải an toàn với idempotency.
-- Ngừng v1 chỉ sau khi đã thông báo, đo lường mức sử dụng, kiểm thử chuyển đổi và xác nhận phạm vi hỗ trợ cho phép.
+- Keep `find_order` and its old schema/unit for data representable in v1; use `find_order_v2` for the new structure and explicit currency code.
+- Never require v1 clients to send `currency` if the v1 contract previously omitted that field.
+- Never alter the meaning of `status` in the v1 tool; place the detailed object structure in v2.
+- Continue authenticating and authorizing directly on the server/service for both v1 and v2; cancellation retries must be guarded with idempotency.
+- Retire v1 only after announcing, measuring usage, testing migration, and confirming support-scope sign-off.
 
-## Ghi nhớ
+## Key Takeaways
 
-Để **client cũ tiếp tục hoạt động** trong hệ thống Spring AI MCP, phải duy trì **cả khả năng kết nối MCP lẫn hợp đồng mà client đã sử dụng**. Phiên bản giao thức và `capabilities` giải quyết phần thương lượng kỹ thuật; tên tool, JSON Schema, kết quả, resource URI, prompt arguments và quy tắc nghiệp vụ quyết định phần tương thích thực tế. Cách nâng cấp có kiểm soát là **giữ hợp đồng v1, bổ sung hợp đồng v2, kiểm thử cặp client/server thực, chuyển đổi có quan sát và ngừng v1 theo lịch công bố**.
+For **existing clients to keep working** in a Spring AI MCP system, you must preserve **both MCP connectivity and the contract clients already rely on**. Protocol version and `capabilities` handle technical negotiation; tool names, JSON Schemas, outputs, resource URIs, prompt arguments, and business rules determine practical compatibility. A controlled upgrade path is **preserve the v1 contract, add the v2 contract, test real client/server pairs, migrate with observability, and retire v1 on an announced schedule**.

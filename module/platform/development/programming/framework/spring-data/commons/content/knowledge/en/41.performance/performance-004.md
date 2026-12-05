@@ -1,55 +1,55 @@
-# Projection đóng, projection mở và giới hạn tối ưu
+# Closed Projections, Open Projections, and Optimization Limits
 
-Một API chỉ trả ID và họ tên không nhất thiết chỉ tải ID và họ tên từ kho dữ liệu. Ứng dụng có thể đã đọc toàn bộ entity, sau đó mới chuyển thành một đối tượng nhỏ trước khi trả kết quả. Projection giúp mô tả dữ liệu đọc cần thiết, nhưng mức tối ưu thực tế còn phụ thuộc loại projection, truy vấn, mapping và store.
+An API that only returns an ID and full name does not necessarily load only the ID and full name from the datastore. The application may have read the entire entity and only afterward converted it into a small object before returning the result. Projections help describe the required read data, yet actual optimization depends on the projection type, query, mapping, and store.
 
-Trong chương **Hiệu năng** của module **SPRING_DATA_COMMONS**, bài học này tập trung vào projection đóng, projection mở và những giới hạn của việc suy luận hiệu năng từ kiểu trả về. Repository, derived query, phân trang, sắp xếp và projection là các abstraction phối hợp với nhau; Spring Data Commons không tự cung cấp một kế hoạch thực thi giống nhau cho mọi kho dữ liệu.
+In the **Performance** chapter of the **SPRING_DATA_COMMONS** module, this lesson focuses on closed projections, open projections, and the limits of inferring performance from return types. Repositories, derived queries, pagination, sorting, and projections are abstractions that work together; Spring Data Commons does not provide a uniform execution plan across every datastore.
 
-## 1. Phân biệt dữ liệu cần dùng với dữ liệu thực sự được tải
+## 1. Distinguish Data Needed from Data Actually Loaded
 
-Giả sử danh sách nhân sự cần:
+Suppose a staff directory list needs:
 
 ```text
 id
 fullName
 ```
 
-Trong khi entity `Person` còn có:
+Whereas the `Person` entity also has:
 
 ```text
 firstName, lastName, tenantId, active, createdAt,
-profileNotes, avatar, address và các thuộc tính khác
+profileNotes, avatar, address, and other properties
 ```
 
-Có ít nhất bốn tầng chi phí cần phân biệt:
+There are at least four cost layers to distinguish:
 
-1. Store tìm những bản ghi nào: lọc, index, join và sort.
-2. Store trả những trường nào: độ rộng dữ liệu và số bản ghi truyền đi.
-3. Ứng dụng dựng những đối tượng nào: entity, tuple, DTO hoặc projection proxy.
-4. Ứng dụng truy cập và chuyển đổi kết quả ra sao: getter, SpEL, quan hệ và serialization.
+1. Which records the store finds: filtering, indexes, joins, and sorting.
+2. Which fields the store returns: data width and number of records transferred.
+3. Which objects the application builds: entities, tuples, DTOs, or projection proxies.
+4. How the application accesses and transforms results: getters, SpEL, relationships, and serialization.
 
-Một thay đổi chỉ làm response JSON nhỏ hơn có thể cải thiện tầng cuối nhưng chưa giảm được ba tầng trước. Ngược lại, một projection giới hạn select có thể giảm dữ liệu truyền và mapping nhưng không làm một bộ lọc thiếu index trở nên rẻ.
+A change that only shrinks the JSON response can improve the final layer without reducing the first three. Conversely, a projection that narrows the select list can reduce transferred data and mapping without making an unindexed filter cheap.
 
 ```text
 Repository method
        |
        v
-Store module phân tích query và kiểu kết quả
+Store module analyzes query and result type
        |
        v
-Kế hoạch truy vấn cùng dữ liệu được chọn
+Query plan along with selected data
        |
        v
-Mapping thành entity, DTO hoặc proxy
+Mapping into entity, DTO, or proxy
        |
        v
-Gọi accessor, tính toán, tạo response
+Calling accessors, computing, building response
 ```
 
-Muốn đánh giá tối ưu, cần quan sát cả chuỗi này thay vì chỉ đếm số getter trên interface.
+To evaluate optimization, you must inspect this entire chain instead of merely counting getters on an interface.
 
-## 2. Projection đóng: tập thuộc tính đầu vào có thể xác định
+## 2. Closed Projections: Determinable Set of Input Properties
 
-Projection đóng là interface có các accessor ánh xạ tới thuộc tính của aggregate mục tiêu. Ví dụ:
+A closed projection is an interface whose accessors map to properties of the target aggregate. For example:
 
 ```java
 public interface PersonNameView {
@@ -62,11 +62,11 @@ public interface PersonNameView {
 }
 ```
 
-Giả định entity `Person` thực sự có các thuộc tính `id`, `firstName` và `lastName` tương ứng. Spring Data có thể biết tập dữ liệu cần thiết để dựng view này và store module có thể dùng thông tin đó để tối ưu truy vấn. Đây là cơ hội tối ưu được mô tả trong [projection của Spring Data Commons](https://docs.spring.io/spring-data/commons/reference/repositories/projections.html#projections.closed).
+Assuming the `Person` entity indeed has matching `id`, `firstName`, and `lastName` properties, Spring Data can know the dataset required to build this view and the store module can use that information to optimize the query. This optimization opportunity is described in [Spring Data Commons projections](https://docs.spring.io/spring-data/commons/reference/repositories/projections.html#projections.closed).
 
-### 2.1. Ví dụ repository với derived query
+### 2.1. Repository Example with a Derived Query
 
-Giả định phần minh họa dùng Spring Data JPA, mapping entity và hạ tầng repository đã được cấu hình:
+Assume the illustration uses Spring Data JPA, with entity mapping and repository infrastructure already configured:
 
 ```java
 import org.springframework.data.repository.Repository;
@@ -79,13 +79,13 @@ public interface PersonRepository extends Repository<Person, Long> {
 }
 ```
 
-Ý nghĩa cần giữ rõ:
+Key semantics to keep clear:
 
-- Điều kiện truy vấn là tenant và active.
-- Kiểu phần tử trả về là projection đóng.
-- Module JPA quyết định cách dựng truy vấn và projection tương ứng.
+- The query predicates are `tenantId` and `active`.
+- The returned element type is a closed projection.
+- The JPA module decides how to construct the query and corresponding projection.
 
-Một hình dạng SQL có thể kỳ vọng trong trường hợp đơn giản là:
+An expected SQL shape in a simple case is:
 
 ```sql
 SELECT p.id, p.first_name, p.last_name
@@ -94,17 +94,17 @@ WHERE p.tenant_id = ?
   AND p.active = true;
 ```
 
-Đây là minh họa hình dạng truy vấn, không phải lời hứa rằng mọi provider hoặc mọi store sẽ sinh đúng câu lệnh này. Mapping, query được khai báo, phiên bản và kỹ thuật thực thi có thể làm khác đi.
+This illustrates query shape, not a promise that every provider or every store will generate this exact statement. Mappings, declared queries, versions, and execution techniques can produce differences.
 
-### 2.2. Đóng không có nghĩa truy vấn chỉ được dùng các trường trả về
+### 2.2. Closed Does Not Mean the Query Only Uses Returned Fields
 
-Trường `tenantId` hoặc `active` vẫn có thể tham gia điều kiện lọc dù không có getter trong projection. Cột phục vụ index, sort hoặc join cũng có thể ảnh hưởng kế hoạch thực thi.
+Fields like `tenantId` or `active` can still participate in filter predicates even without getters on the projection. Columns serving indexes, sorts, or joins can also affect the execution plan.
 
-Giới hạn dữ liệu trả về và giới hạn lượng công việc store phải thực hiện là hai việc liên quan nhưng không đồng nhất.
+Limiting returned data and limiting how much work the store must perform are related but distinct tasks.
 
-## 3. Giá trị tính toán đơn giản có thể dùng default method
+## 3. Simple Computed Values Can Use Default Methods
 
-Nếu họ tên chỉ được ghép từ hai thuộc tính đã có trong projection, có thể đặt một default method thuần tính toán:
+If full name is merely concatenated from two properties already present in the projection, you can place a pure-computation `default` method on it:
 
 ```java
 public interface PersonNameView {
@@ -121,21 +121,21 @@ public interface PersonNameView {
 }
 ```
 
-Ví dụ giả định hai phần tên không null. Nếu domain cho phép null hoặc chuỗi trống, phải định nghĩa quy tắc định dạng tương ứng thay vì coi phép nối chuỗi này là quy tắc tên đầy đủ cho mọi ứng dụng.
+The example assumes both name parts are non-null. If the domain allows null or blank strings, define an appropriate formatting rule rather than treating this string concatenation as a universal full-name rule for every application.
 
-Default method trên chỉ dựa vào các accessor đã được công bố, nên không yêu cầu một thuộc tính entity chưa được xác định. Đây là hướng phù hợp khi logic có thể thực hiện hoàn toàn từ tập đầu vào của projection.
+The `default` method above relies only on the declared accessors, so it does not require an unspecified entity property. This is an appropriate approach when the logic can be performed entirely from the projection's input set.
 
-Tuy nhiên:
+However:
 
-- Không có bảo đảm rằng mọi lần gọi getter đều được memoize.
-- Default method chứa công việc tốn CPU vẫn có thể làm bước đọc kết quả chậm.
-- Nếu accessor trả một quan hệ phức tạp, truy cập quan hệ đó cần được đánh giá riêng.
+- There is no guarantee that repeated getter calls are memoized.
+- A `default` method containing CPU-intensive work can still slow down result reading.
+- If an accessor returns a complex relationship, accessing that relationship must be evaluated separately.
 
-Lợi ích đến từ việc giữ tập dữ liệu phụ thuộc rõ ràng và phép tính đơn giản, không đến từ từ khóa `default` một cách tự động.
+The benefit comes from keeping the data dependency set explicit and the computation simple, not automatically from the `default` keyword itself.
 
-## 4. Projection mở: SpEL có thể sử dụng trạng thái khó suy luận
+## 4. Open Projections: SpEL Can Use State Hard to Infer
 
-Projection mở dùng biểu thức `@Value` để tính kết quả, chẳng hạn:
+Open projections use `@Value` expressions to compute results, for instance:
 
 ```java
 import org.springframework.beans.factory.annotation.Value;
@@ -149,23 +149,23 @@ public interface PersonDisplayView {
 }
 ```
 
-`target` đại diện cho đối tượng nguồn được dùng để tính projection. Biểu thức nhìn đơn giản trong ví dụ, nhưng SpEL còn có thể truy cập thuộc tính khác, điều hướng quan hệ hoặc gọi bean.
+`target` represents the backing source object used to evaluate the projection. The expression looks simple in the example, yet SpEL can also access other properties, traverse relationships, or invoke beans.
 
-Spring Data không thể dựa vào tập accessor như với projection đóng để suy ra đầy đủ mọi thuộc tính mà biểu thức tùy ý sẽ cần. Vì vậy, không có cùng cơ hội tự động giới hạn dữ liệu dựa trên phân tích projection theo cách đó. Xem [projection mở và SpEL](https://docs.spring.io/spring-data/commons/reference/repositories/projections.html#projections.open).
+Spring Data cannot rely on the accessor set as it does with closed projections to deduce every property an arbitrary expression might need. Therefore, it does not have the same opportunity to automatically narrow fetched data from projection analysis in that way. See [open projections and SpEL](https://docs.spring.io/spring-data/commons/reference/repositories/projections.html#projections.open).
 
-### 4.1. Điều không nên suy ra quá mức
+### 4.1. What Not to Over-Infer
 
-Không nên biến nhận định trên thành các kết luận tuyệt đối như:
+You should not turn that observation into absolute claims such as:
 
-- Mọi projection mở luôn chạy chậm hơn mọi projection đóng.
-- Mọi projection mở bắt buộc tạo đúng một kiểu `SELECT *` giống nhau.
-- Projection mở làm mất toàn bộ tối ưu index hoặc điều kiện lọc.
+- Every open projection always runs slower than every closed projection.
+- Every open projection forces the exact same `SELECT *` style query.
+- Open projections eliminate all index or filter predicate optimizations.
 
-Truy vấn có thể vẫn lọc tốt, dùng index và có một tập trường được chỉ định rõ bởi cơ chế khác. Điều bị hạn chế ở đây là khả năng suy luận tập thuộc tính cần tải chỉ từ projection chứa biểu thức tùy ý.
+A query can still filter well, use indexes, and have a well-defined set of fields specified by another mechanism. What is constrained here is the ability to infer the required property set solely from a projection containing arbitrary expressions.
 
-Nếu một query hoặc mapping đã chủ động chọn dữ liệu đầu vào, biểu thức vẫn phải tương thích với dữ liệu đó. Nó không thể đọc một thuộc tính không được cung cấp chỉ vì accessor có `@Value`.
+If a query or mapping actively selects the input data, the expression must still be compatible with that data. It cannot read an unprovided property simply because an accessor has `@Value`.
 
-### 4.2. Đưa SpEL sang bean không khôi phục khả năng suy luận tự động
+### 4.2. Delegating SpEL to a Bean Does Not Restore Automatic Inference
 
 ```java
 import org.springframework.beans.factory.annotation.Value;
@@ -179,43 +179,43 @@ public interface PersonLabelView {
 }
 ```
 
-Cách này giúp tổ chức logic tốt hơn một chuỗi SpEL dài, nhưng không làm dependency dữ liệu của `format(target)` trở thành tập thuộc tính tĩnh mà projection tự công bố.
+This organizes logic better than a long inline SpEL string, but it does not turn the data dependencies of `format(target)` into a static property set declared by the projection itself.
 
-Nếu formatter đọc thêm quan hệ hoặc gọi repository, quá trình lấy label có thể tạo thêm I/O cho từng phần tử. Chuyển code vào bean cải thiện nơi đặt logic; chi phí truy cập dữ liệu vẫn phải được đo.
+If the formatter reads additional relationships or calls a repository, evaluating labels can trigger extra I/O per element. Moving code into a bean improves where the logic lives; data access cost must still be measured.
 
-## 5. So sánh các lựa chọn theo dữ liệu và chi phí
+## 5. Comparing Options by Data and Cost
 
-| Lựa chọn | Cách xác định đầu vào | Cơ hội tối ưu dữ liệu đọc | Điều còn phải kiểm tra |
+| Option | How Inputs Are Determined | Read-Data Optimization Opportunity | What Still Needs Verification |
 | --- | --- | --- | --- |
-| Entity đầy đủ | Mapping entity và query | Phụ thuộc mapping, fetch plan và query | Entity nào được materialize, quan hệ và dirty tracking |
-| Interface đóng | Các thuộc tính accessor | Store có thể giới hạn dữ liệu từ tập thuộc tính biết trước | Query thực tế, nested property và hỗ trợ module |
-| Interface đóng có default method thuần | Accessor cùng logic chỉ dùng các accessor đó | Có thể giữ cơ hội tương tự tập thuộc tính gốc | CPU, số lần gọi và null handling |
-| Interface mở dùng SpEL | Biểu thức có thể dùng target hoặc bean | Không suy ra đầy đủ dependency bằng cách đóng thông thường | Dữ liệu nguồn, I/O phát sinh và evaluation |
-| DTO hoặc record projection | Constructor và truy vấn phù hợp | Có thể chọn tập trường cụ thể theo store | Constructor, kiểu cột, query và mapping |
-| Map entity sang DTO sau khi đã đọc | Logic ứng dụng sau bước query | Không thu hồi được chi phí dữ liệu đã tải trước đó | Fetch plan ban đầu và số đối tượng tạo thêm |
+| Full entity | Entity mapping and query | Depends on mapping, fetch plan, and query | Which entities are materialized, relationships, and dirty tracking |
+| Closed interface | Accessor properties | Store can narrow data from known property set | Actual query, nested properties, and module support |
+| Closed interface with pure default method | Accessors plus logic using only those accessors | Can preserve opportunities similar to the base property set | CPU, invocation count, and null handling |
+| Open interface using SpEL | Expressions that can use target or beans | Cannot infer full dependencies via standard closed analysis | Backing data, induced I/O, and evaluation cost |
+| DTO or record projection | Constructor and matching query | Can select a concrete field set per store | Constructor, column types, query, and mapping |
+| Map entity to DTO after reading | Application logic post-query | Cannot recover data cost already loaded beforehand | Initial fetch plan and extra objects created |
 
-Không có lựa chọn nào loại bỏ nhu cầu xác định số bản ghi, điều kiện và giới hạn kích thước kết quả.
+None of these options eliminates the need to define record counts, predicates, and result size bounds.
 
-### 5.1. Một ước lượng chỉ để nhận diện chi phí có thể giảm
+### 5.1. An Estimate Only to Identify Reducible Cost
 
-Giả định minh họa, chưa phải kết quả benchmark:
+Illustrative assumptions, not benchmark results:
 
 ```text
-1.000 bản ghi
+1,000 records
 
-Dữ liệu truyền trung bình nếu tải rộng: khoảng 4 KiB/bản ghi
-Dữ liệu truyền trung bình khi chỉ lấy trường cần: khoảng 128 byte/bản ghi
+Average transferred data if wide load: about 4 KiB/record
+Average transferred data if fetching only needed fields: about 128 bytes/record
 
-Phần dữ liệu bản ghi tương ứng:
-- Khoảng 3,9 MiB
-- Khoảng 0,12 MiB
+Corresponding record data portion:
+- About 3.9 MiB
+- About 0.12 MiB
 ```
 
-Ước lượng này chỉ minh họa tác động của độ rộng dữ liệu. Nó chưa tính protocol, encoding, nén, index scan, bộ nhớ object hay thời gian truy vấn. Không dùng nó để tuyên bố một API sẽ nhanh hơn theo đúng tỷ lệ đó.
+This estimate only illustrates the impact of data width. It excludes protocol overhead, encoding, compression, index scans, object memory, and query execution time. Do not use it to claim an API will speed up by that exact ratio.
 
-## 6. DTO và truy vấn tường minh khi cần kiểm soát tập trường
+## 6. DTOs and Explicit Queries When Field Control Is Needed
 
-DTO dạng record có thể diễn đạt đầu vào rõ ràng:
+A record-style DTO can express inputs explicitly:
 
 ```java
 package com.example.readmodel;
@@ -231,7 +231,7 @@ public record PersonNameDto(
 }
 ```
 
-Với Spring Data JPA, một constructor expression tường minh có thể dùng:
+With Spring Data JPA, an explicit constructor expression can be used:
 
 ```java
 import com.example.readmodel.PersonNameDto;
@@ -254,13 +254,13 @@ public interface PersonReadRepository extends Repository<Person, Long> {
 }
 ```
 
-Ví dụ giả định entity JPA có tên `Person` và các thuộc tính tương ứng. Đây là cách chọn cho ví dụ JPA, không phải cú pháp truy vấn dùng chung cho MongoDB, JDBC, R2DBC hoặc mọi module khác.
+The example assumes a JPA entity named `Person` with the corresponding properties. This is chosen for a JPA example, not a shared query syntax across MongoDB, JDBC, R2DBC, or every other module.
 
-DTO không dùng interface proxy theo cùng cơ chế projection interface và không tự cung cấp recursive projection interface. Constructor phải phù hợp dữ liệu mà query trả về; với DTO nhiều constructor cần chỉ dẫn thích hợp theo API và module.
+DTOs do not use interface proxies through the same mechanism as projection interfaces and do not automatically provide recursive projection interfaces. The constructor must match the data returned by the query; DTOs with multiple constructors need appropriate guidance per API and module.
 
-### 6.1. Interface projection với select và alias rõ ràng
+### 6.1. Interface Projection with Explicit Select and Aliases
 
-Một lựa chọn JPA khác:
+Another JPA option:
 
 ```java
 @Query("""
@@ -274,15 +274,15 @@ Một lựa chọn JPA khác:
 List<PersonNameView> findExplicitNames(@Param("tenantId") Long tenantId);
 ```
 
-Đoạn này nằm trong một repository có các import JPA `Query` và `Param` tương ứng. Alias phải ánh xạ đúng tới accessor của interface.
+This snippet sits inside a repository with the corresponding JPA `Query` and `Param` imports. Aliases must map accurately to the interface accessors.
 
-Không chuyển nguyên xi alias dành cho interface vào một constructor expression rồi mặc định cú pháp và mapping vẫn giống nhau. Chi tiết cách JPA dựng tuple, DTO và query rewriting được mô tả trong [projection với Spring Data JPA](https://docs.spring.io/spring-data/jpa/reference/repositories/projections.html#projections.jpa).
+Do not copy aliases meant for an interface projection verbatim into a constructor expression and assume syntax and mapping remain identical. Details on how JPA builds tuples, DTOs, and query rewriting are described in [projections with Spring Data JPA](https://docs.spring.io/spring-data/jpa/reference/repositories/projections.html#projections.jpa).
 
-Cũng không nên dựa vào khả năng rewriting ở một phiên bản để khẳng định mọi query khai báo bằng chuỗi đều tự được thu hẹp theo DTO trên mọi stack. Khi cần kiểm soát, hãy đọc query thực tế và kiểm tra mapping của release đang dùng.
+Nor should you rely on rewriting capabilities in one version to assert that every string-declared query is automatically narrowed for DTOs on every stack. When control is required, read the actual query and verify mapping behavior in the release in use.
 
-## 7. Nested projection không tự bảo đảm chỉ tải từng trường nhỏ
+## 7. Nested Projections Do Not Automatically Guarantee Loading Only Small Fields
 
-Ví dụ:
+Example:
 
 ```java
 public interface PersonWithCityView {
@@ -299,64 +299,64 @@ public interface PersonWithCityView {
 }
 ```
 
-Nhìn vào Java, view chỉ cần một thuộc tính của address. Nhưng kết quả ở tầng lưu trữ còn phụ thuộc address là embedded value, document lồng nhau hay một quan hệ tới entity khác.
+Looking at Java, the view only needs one property of `address`. Yet the storage-layer outcome depends on whether `address` is an embedded value, a nested document, or a relationship to another entity.
 
-Trong JPA, giới hạn projection đặc biệt gắn với các thuộc tính top-level. Nested property phải giải quyết bằng join có thể làm phần quan hệ được materialize rộng hơn những gì số getter gợi ý. Tài liệu JPA nêu rõ giới hạn này; không coi `getCity()` là bằng chứng chắc chắn rằng chỉ một cột city của quan hệ được tải.
+In JPA, projection narrowing is specifically tied to top-level properties. Nested properties resolved via joins can cause the related entity portion to be materialized more broadly than the getter count suggests. The JPA documentation notes this limitation explicitly; do not treat `getCity()` as firm proof that only a single `city` column of the relationship is loaded.
 
-### 7.1. Quan sát cả số query sau khi gọi getter
+### 7.1. Also Watch Query Counts After Calling Getters
 
-Một phép đo chỉ gọi repository rồi dừng có thể bỏ sót I/O khi:
+A measurement that calls the repository and immediately stops can miss I/O occurring when:
 
-- Gọi nested getter.
-- Đánh giá biểu thức SpEL điều hướng quan hệ.
-- Formatter truy cập thêm dữ liệu.
-- Serializer duyệt các accessor hoặc cấu trúc con.
+- Calling nested getters.
+- Evaluating SpEL expressions that traverse relationships.
+- A formatter accesses additional data.
+- A serializer walks accessors or nested structures.
 
-Với N phần tử, nếu mỗi phần tử phát sinh một truy vấn phụ để lấy quan hệ, ứng dụng có thể gặp hình dạng N+1. Projection không tự chữa mọi vấn đề fetch plan.
+With N items, if each item triggers an auxiliary query to fetch a relationship, the application can hit an N+1 pattern. Projections do not automatically cure every fetch plan issue.
 
-Không phải mọi nested projection đều gây N+1; một query join hoặc cách mapping khác có thể xử lý trong cùng lượt truy cập. Cần kiểm tra đường thực thi thực tế trước khi kết luận.
+Not every nested projection causes N+1; a join query or a different mapping strategy may handle it in the same access. Inspect the actual execution path before concluding.
 
-### 7.2. Khi dữ liệu cần dùng là phẳng, cân nhắc query phẳng
+### 7.2. When Needed Data Is Flat, Consider a Flat Query
 
-Nếu màn hình chỉ cần ID, họ tên và city, một DTO phẳng với query chọn đúng các thành phần có thể dễ đánh giá hơn một chuỗi proxy lồng nhau. Với JPA, lựa chọn left join hay inner join còn quyết định bản ghi không có address có bị loại hay không.
+If a screen only needs ID, full name, and city, a flat DTO with a query selecting those exact components can be easier to evaluate than a chain of nested proxies. In JPA, choosing `left join` versus `inner join` also determines whether records without an address are excluded.
 
-Tối ưu phải giữ đúng ngữ nghĩa. Một câu query nhanh hơn vì vô tình bỏ mất người chưa có địa chỉ không phải cải thiện hợp lệ cho cùng hợp đồng.
+Optimization must preserve semantics. A query that is faster because it accidentally drops people without an address is not a valid improvement for the same contract.
 
-## 8. Những giới hạn projection không giải quyết thay
+## 8. Limits That Projections Do Not Solve on Their Own
 
-### 8.1. Điều kiện lọc và index
+### 8.1. Filter Predicates and Indexes
 
-Nếu truy vấn phải quét nhiều dữ liệu do điều kiện hoặc index chưa phù hợp, giảm số trường trả về có thể chưa tác động đáng kể tới thời gian tổng. Ngược lại, một query đã lọc tốt có thể hưởng lợi rõ khi tránh tải các trường lớn.
+If a query must scan large amounts of data due to unsuitable predicates or indexes, reducing the number of returned fields may have little noticeable effect on total time. Conversely, an already well-filtered query can benefit substantially from avoiding large fields.
 
-Không tự thêm index chỉ dựa trên số getter projection. Index cần được thiết kế theo workload, độ chọn lọc, điều kiện, thứ tự và đặc tính store.
+Do not add indexes based merely on projection getter counts. Indexes must be designed around workload, selectivity, predicates, ordering, and store characteristics.
 
-### 8.2. Sort, join và tổng số phần tử
+### 8.2. Sorting, Joins, and Total Counts
 
-Projection hẹp không loại bỏ chi phí sort hoặc join. Sort theo một thuộc tính không trả ra vẫn có thể ảnh hưởng đáng kể kế hoạch thực thi.
+A narrow projection does not remove sort or join costs. Sorting by a property that is not returned can still heavily influence the execution plan.
 
-Một phương thức trả `Page` có thể cần truy vấn count để biết tổng số phần tử. Nếu count là phần đắt nhất, đổi entity sang projection không tự loại bỏ chi phí đó. `Slice` hoặc một kiểu kết quả không cần tổng có thể phù hợp khi hợp đồng giao diện cho phép, nhưng đó là quyết định API riêng.
+A method returning `Page` may need a count query to obtain the total element count. If the count is the most expensive part, switching from an entity to a projection will not eliminate that cost by itself. `Slice` or a result type without a total may fit when the UI contract allows, though that is a separate API decision.
 
-### 8.3. Số lượng kết quả và bộ nhớ
+### 8.3. Result Count and Memory
 
-Tải hàng triệu projection nhỏ vào một `List` vẫn có thể gây áp lực bộ nhớ. Cần giới hạn số phần tử hoặc dùng cơ chế phân trang, scroll hay streaming được store hỗ trợ.
+Loading millions of small projections into a `List` can still create memory pressure. You must bound element counts or use store-supported pagination, scrolling, or streaming mechanisms.
 
-Publisher reactive cũng không bảo đảm toàn bộ đường dữ liệu luôn có bộ nhớ hữu hạn: thu gom tất cả phần tử thành một collection vẫn có chi phí tương ứng. Projection chỉ là một phần của thiết kế đọc dữ liệu.
+Reactive publishers also do not guarantee bounded memory across the entire data pipeline: collecting all elements into a single collection still carries the corresponding cost. Projections are only one part of read-data design.
 
-### 8.4. Cache và trạng thái persistence
+### 8.4. Caching and Persistence State
 
-Cache có thể làm phép đo entity nhanh bất thường, hoặc làm một so sánh trước và sau không cùng điều kiện. Nếu benchmark projection khi cache lạnh nhưng benchmark entity khi cache nóng, kết luận khó phản ánh tác động riêng của projection.
+Caches can make entity measurements unusually fast, or make a before-and-after comparison run under unequal conditions. If you benchmark a projection on a cold cache and an entity on a warm cache, the conclusion will poorly reflect the projection's isolated impact.
 
-Tách điều kiện cache lạnh và cache ấm theo mục tiêu đo; không dùng một con số thiếu ngữ cảnh để chọn kiểu kết quả cho mọi màn hình.
+Separate cold-cache and warm-cache conditions according to measurement goals; do not use a context-free number to choose result types for every screen.
 
-### 8.5. Trường không trả ra vẫn có thể đã được tải
+### 8.5. Unreturned Fields May Still Have Been Loaded
 
-Một interface chỉ công bố ID và label không chứng minh những trường khác chưa từng có mặt trong bộ nhớ. Nếu yêu cầu cần giới hạn dữ liệu thực sự được đọc, phải kiểm tra select hoặc projection document của store và toàn bộ đường truy cập dữ liệu.
+An interface exposing only ID and label does not prove other fields were never present in memory. If requirements demand restricting data actually read, inspect the store's select or document projection and the entire data access path.
 
-Projection là công cụ mô hình hóa dữ liệu đọc; phân quyền theo dòng hoặc theo trường vẫn cần cơ chế phù hợp của ứng dụng và store.
+Projections are a tool for modeling read data; row-level or field-level authorization still requires appropriate application and store mechanisms.
 
-## 9. Không tối ưu bằng cách chỉ đổi lớp bọc sau truy vấn
+## 9. Do Not Optimize by Only Swapping the Wrapper After the Query
 
-Ví dụ về bước chuyển đổi xảy ra sau khi đã yêu cầu entity:
+Example of a conversion step happening after requesting the entity:
 
 ```java
 List<PersonNameDto> names = people
@@ -367,19 +367,19 @@ List<PersonNameDto> names = people
         .toList();
 ```
 
-Đoạn này giả định repository có dynamic projection method tương ứng. Đối tượng DTO nhỏ có thể hữu ích ở tầng ứng dụng, nhưng bước map không thu hồi được chi phí dữ liệu mà truy vấn entity đã tải trước đó.
+This assumes the repository has a matching dynamic projection method. Small DTO objects can be useful in the application layer, yet the mapping step cannot reclaim the data cost the entity query already loaded beforehand.
 
-Tương tự, tạo proxy projection từ một entity đã materialize chỉ thay cách nhìn đối tượng hiện có; nó không quay ngược thời gian để sửa query đã chạy.
+Similarly, wrapping an already-materialized entity in a projection proxy only changes how the existing object is viewed; it does not turn back time to fix the query that already ran.
 
-### 9.1. Dynamic projection cần đo theo kiểu được chọn
+### 9.1. Dynamic Projections Must Be Measured Per Chosen Type
 
-Một repository có thể khai báo:
+A repository can declare:
 
 ```java
 <T> List<T> findByTenantIdAndActiveTrue(Long tenantId, Class<T> type);
 ```
 
-Các lời gọi khác nhau:
+Different invocations:
 
 ```java
 people.findByTenantIdAndActiveTrue(tenantId, Person.class);
@@ -388,67 +388,67 @@ people.findByTenantIdAndActiveTrue(tenantId, PersonDisplayView.class);
 people.findByTenantIdAndActiveTrue(tenantId, PersonNameDto.class);
 ```
 
-Cùng điều kiện tìm kiếm không có nghĩa các kiểu được chọn tạo cùng cách materialize và cùng chi phí. Cần xác nhận hỗ trợ của module và query cho từng loại kết quả.
+Having the same search criteria does not mean the chosen types produce the same materialization or the same cost. Verify module and query support for each result type.
 
-### 9.2. Không ép base CRUD method trở thành projection chỉ bằng kiểu trả về
+### 9.2. Do Not Force Base CRUD Methods into Projections via Return Type Alone
 
-Các phương thức base của repository không mặc định trở thành projection query khi được khai báo lại với một kiểu mong muốn. Chữ ký Java còn phải tương thích, và đường xử lý base method có thể vẫn được dùng.
+Base repository methods do not automatically become projection queries simply by redeclaring them with a desired type. Java signatures must still remain compatible, and the base method execution path may still be used.
 
-Nên tạo query method riêng có ý nghĩa rõ, hoặc dùng cơ chế truy vấn tường minh mà module hỗ trợ. Không xem việc sửa kiểu trả về của `findById` hoặc một base method là một tối ưu chung được bảo đảm.
+Define a dedicated query method with clear meaning, or use an explicit query mechanism supported by the module. Do not treat changing the return type of `findById` or a base method as a universally guaranteed optimization.
 
-## 10. Đo projection bằng cùng một hợp đồng đầu ra
+## 10. Measuring Projections Against the Same Output Contract
 
-Một phép so sánh có ích cần giữ cùng:
+A useful comparison must keep the following identical:
 
-- Tenant, bộ lọc, dữ liệu và số phần tử.
-- Thứ tự, page size và vị trí trang.
-- Mức cạnh tranh và cấu hình kết nối.
-- Chính sách cache, transaction và fetch.
-- Dữ liệu đầu ra mà bên gọi thực sự cần.
+- Tenant, filters, dataset, and element count.
+- Ordering, page size, and page position.
+- Concurrency level and connection configuration.
+- Caching, transaction, and fetch policies.
+- Output data the caller actually needs.
 
-Ví dụ, nếu interface đóng công bố firstName, lastName và fullName, còn interface mở chỉ công bố fullName, việc serialize trực tiếp hai interface có thể tạo hai response khác nhau. Khi so sánh cho cùng API, có thể chuyển cả hai về một response chuẩn:
+For example, if a closed interface exposes `firstName`, `lastName`, and `fullName`, while an open interface exposes only `fullName`, serializing the two interfaces directly can produce two different responses. When comparing for the same API, both can be mapped into one standard response:
 
 ```java
 public record PersonListRow(Long id, String fullName) {
 }
 ```
 
-Cần tính bước chuyển đổi tương ứng trong đường đo, đồng thời theo dõi dữ liệu đã tải ở phía trước.
+Include the corresponding conversion step in the measurement path, while also tracking what data was loaded upstream.
 
-### 10.1. Những đại lượng nên quan sát
+### 10.1. Quantities Worth Observing
 
-| Đại lượng | Câu hỏi nó giúp trả lời |
+| Quantity | Question It Helps Answer |
 | --- | --- |
-| Câu lệnh hoặc yêu cầu gửi tới store | Có giới hạn tập trường như mong muốn không? |
-| Số lượt truy cập dữ liệu | Có query phụ khi getter hoặc serializer chạy không? |
-| Số bản ghi và độ rộng dữ liệu trả về | Có giảm tải truyền và mapping không? |
-| Kế hoạch thực thi | Chi phí chính nằm ở scan, join hay sort? |
-| Allocation và heap | Có tránh được object hoặc trường lớn không? |
-| CPU phía ứng dụng | SpEL, formatter hoặc serialization có chiếm đáng kể không? |
-| Độ trễ và phân vị dưới tải phù hợp | Tác động có còn thấy ở điều kiện thực tế không? |
+| Statements or requests sent to the store | Was the field set narrowed as intended? |
+| Number of data accesses | Are auxiliary queries triggered when getters or serializers run? |
+| Record count and returned data width | Were transfer and mapping load reduced? |
+| Execution plan | Does the main cost lie in scans, joins, or sorts? |
+| Allocation and heap | Were large objects or fields avoided? |
+| Application-side CPU | Do SpEL, formatters, or serialization take significant time? |
+| Latency and percentiles under realistic load | Is the impact still visible under real conditions? |
 
-Không cần biến mọi test chức năng thành benchmark. Khi có một giả thuyết hiệu năng cụ thể, hãy đo phần đường đi liên quan với dữ liệu đủ đại diện và điều kiện lặp lại được.
+There is no need to turn every functional test into a benchmark. When you have a specific performance hypothesis, measure the relevant path with sufficiently representative data and repeatable conditions.
 
-### 10.2. Một quy trình thử nghiệm có mục tiêu
+### 10.2. A Targeted Experiment Process
 
-1. Chọn một truy vấn đọc thường xuyên và ghi rõ dữ liệu đầu ra cần thiết.
-2. Quan sát query và toàn bộ getter thực sự được tiêu thụ.
-3. So sánh entity, projection đóng hoặc DTO trong cùng điều kiện.
-4. Nếu đang dùng projection mở chỉ để nối chuỗi, thử default method thuần hoặc mapping DTO với cùng ngữ nghĩa.
-5. Đọc kế hoạch và đo lại để xác định bottleneck còn lại.
-6. Kiểm tra tính đúng đắn: số bản ghi, null, tenant, sort và page phải giữ nguyên.
+1. Pick a frequently executed read query and state the required output data explicitly.
+2. Observe the query and all getters actually consumed.
+3. Compare entity, closed projection, or DTO under identical conditions.
+4. If using an open projection solely for string concatenation, test a pure `default` method or DTO mapping with the same semantics.
+5. Inspect the plan and re-measure to identify remaining bottlenecks.
+6. Verify correctness: record counts, nulls, tenant isolation, sorting, and paging must remain unchanged.
 
-Nếu query count hoặc join vẫn chiếm phần lớn độ trễ, bước tối ưu tiếp theo phải hướng vào chi phí đó. Không tiếp tục đổi tên interface chỉ vì nó đã được gọi là projection.
+If a count query or join still dominates latency, the next optimization step must target that cost. Do not keep renaming an interface merely because it is already called a projection.
 
-## 11. Chọn cách triển khai theo nhu cầu dữ liệu
+## 11. Choosing an Implementation Based on Data Needs
 
-| Nhu cầu | Điểm bắt đầu hợp lý | Điều cần xác nhận |
+| Need | Reasonable Starting Point | What to Confirm |
 | --- | --- | --- |
-| Danh sách chỉ cần vài thuộc tính gốc | Projection đóng hoặc DTO | Module có thu hẹp dữ liệu đọc không |
-| Giá trị ghép từ các trường đã chọn | Default method thuần hoặc mapping DTO | Null handling và chi phí tính toán |
-| Logic hiển thị cần dữ liệu hoặc bean ngoài tập trường | Cân nhắc projection mở hoặc tách dịch vụ tạo read model | Dependency, I/O và số lần gọi |
-| Báo cáo phẳng qua nhiều quan hệ | Query và DTO tường minh phù hợp store | Join, cardinality, count và mapping |
-| Cần sửa entity theo nghiệp vụ | Entity và ranh giới transaction thích hợp | Không dùng read projection để thay ngữ nghĩa cập nhật |
-| Cần giảm trường lớn hoặc dữ liệu đọc ngoài nhu cầu | Tập trường truy vấn tường minh hoặc projection được xác minh | Dữ liệu thực sự được store trả về |
+| List needing only a few root attributes | Closed projection or DTO | Whether the module narrows read data |
+| Value composed from already-selected fields | Pure default method or DTO mapping | Null handling and computation cost |
+| Display logic needing data or beans outside the field set | Consider open projection or a dedicated read-model builder service | Dependencies, I/O, and invocation counts |
+| Flat report across multiple relationships | Explicit query and DTO suited to the store | Joins, cardinality, counts, and mapping |
+| Need to mutate entity per business rules | Entity and appropriate transaction boundaries | Do not use read projections to replace update semantics |
+| Need to drop large fields or over-fetched data | Explicit query field list or verified projection | Data actually returned by the store |
 
-Projection đóng tạo cơ hội xác định trước dữ liệu cần cho view. Projection mở tăng tính linh hoạt của tính toán nhưng làm việc suy luận dependency khó hơn. Hiệu năng cuối cùng phải được đánh giá qua truy vấn, mapping và cách kết quả được sử dụng trên từng store; kiểu Java nhỏ chỉ là điểm bắt đầu của việc tối ưu.
+Closed projections create an opportunity to identify the data needed for a view ahead of time. Open projections increase computation flexibility while making dependency inference harder. Ultimate performance must be evaluated through queries, mapping, and how results are consumed on each store; a small Java type is only the starting point for optimization.

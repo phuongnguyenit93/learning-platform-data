@@ -1,10 +1,10 @@
-# Đăng ký bộ chuyển đổi đọc và ghi bằng `CouchbaseCustomConversions`
+# Registering Read and Write Converters with `CouchbaseCustomConversions`
 
-## 1. Vì sao cần converter tùy biến?
+## 1. Why Are Custom Converters Needed?
 
-Trong **SPRING_DATA_COUCHBASE**, Spring Data ánh xạ entity Java sang document JSON của Couchbase. Các kiểu số, boolean và chuỗi có biểu diễn JSON trực tiếp; còn kiểu giá trị nghiệp vụ như `SkuCode`, `Money`, `EmailAddress` hoặc một định dạng thời gian riêng có thể cần quy tắc chuyển đổi tường minh.
+In **SPRING_DATA_COUCHBASE**, Spring Data maps Java entities to Couchbase JSON documents. Numbers, booleans, and strings have direct JSON representations; meanwhile, domain value types such as `SkuCode`, `Money`, `EmailAddress`, or a specialized time format may require explicit conversion rules.
 
-Ví dụ, domain muốn sử dụng `SkuCode` để kiểm tra mã sản phẩm, nhưng hệ thống lưu và truy vấn SKU bằng **string**:
+For example, the domain wants to use `SkuCode` to validate product codes, while the system stores and queries SKUs as **strings**:
 
 ```json
 {
@@ -13,65 +13,65 @@ Ví dụ, domain muốn sử dụng `SkuCode` để kiểm tra mã sản phẩm,
 }
 ```
 
-Nếu framework xem `SkuCode` như một object lồng nhau, JSON lại có thể là `{"sku":{"value":"BOOK-2026-01"}}`. Hai cách biểu diễn dẫn tới tên field SQL++, index và hợp đồng dữ liệu khác nhau. `CouchbaseCustomConversions` cho phép đăng ký những quy tắc chuyển **giá trị Java → JSON-compatible value** và **JSON-compatible value → Java**.
+If the framework treats `SkuCode` as a nested object, the JSON could instead look like `{"sku":{"value":"BOOK-2026-01"}}`. The two representations lead to different SQL++ field names, indexes, and data contracts. `CouchbaseCustomConversions` lets you register rules converting **Java value → JSON-compatible value** and **JSON-compatible value → Java**.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Viết `@WritingConverter` và `@ReadingConverter` đúng chiều.
-2. Đăng ký chúng qua `AbstractCouchbaseConfiguration.additionalConverters` để Spring Data sử dụng.
-3. Hiểu vai trò của `CouchbaseCustomConversions`, `MappingCouchbaseConverter` và `CouchbaseDocument`.
-4. Kiểm chứng bằng round-trip trong Spring context và qua repository/template.
-5. Xử lý các trường hợp ambiguous native types, schema cũ, `null`, query SQL++ và vận hành nhiều service.
+1. Write `@WritingConverter` and `@ReadingConverter` in the proper direction.
+2. Register them via `AbstractCouchbaseConfiguration.additionalConverters` for Spring Data to use.
+3. Understand the roles of `CouchbaseCustomConversions`, `MappingCouchbaseConverter`, and `CouchbaseDocument`.
+4. Verify behavior via round-trip tests in the Spring context and through repositories/templates.
+5. Handle ambiguous native types, legacy schemas, `null`, SQL++ queries, and multi-service operations.
 
-## 2. Vị trí của `CouchbaseCustomConversions` trong pipeline
+## 2. Where `CouchbaseCustomConversions` Fits in the Pipeline
 
-Spring Data Couchbase dùng metadata từ `CouchbaseMappingContext` để biết property, `@Field`, constructor và type hint. `MappingCouchbaseConverter` thực hiện đọc/ghi entity; `CouchbaseCustomConversions` lưu các conversion đã được đăng ký để converter chính có thể dùng khi cần.
+Spring Data Couchbase uses metadata from `CouchbaseMappingContext` to know properties, `@Field`, constructors, and type hints. `MappingCouchbaseConverter` performs entity reading and writing; `CouchbaseCustomConversions` holds registered conversions so the main converter can apply them when needed.
 
 ```mermaid
 flowchart LR
-    A["Entity Java"] --> B["MappingCouchbaseConverter.write"]
+    A["Java Entity"] --> B["MappingCouchbaseConverter.write"]
     B --> C["Property conversion"]
-    X["CouchbaseCustomConversions"] -. "quy tắc ghi" .-> C
+    X["CouchbaseCustomConversions"] -. "write rules" .-> C
     C --> D["CouchbaseDocument"]
-    D --> E["SDK → JSON Couchbase"]
-    E --> F["Đọc JSON → CouchbaseDocument"]
+    D --> E["SDK → Couchbase JSON"]
+    E --> F["Read JSON → CouchbaseDocument"]
     F --> G["MappingCouchbaseConverter.read"]
-    X -. "quy tắc đọc" .-> G
-    G --> H["Entity Java"]
+    X -. "read rules" .-> G
+    G --> H["Java Entity"]
 ```
 
-| Thành phần | Trách nhiệm |
+| Component | Responsibility |
 | --- | --- |
-| `CouchbaseMappingContext` | Metadata entity và property, tên field, cách khởi tạo, type information. |
-| `CouchbaseCustomConversions` | Tập converter được đăng ký và thông tin hướng chuyển đổi. |
-| `MappingCouchbaseConverter` | Ánh xạ qua lại entity và `CouchbaseDocument` theo metadata/conversion. |
-| `Converter<S,T>` | Chuyển một giá trị kiểu `S` thành kiểu `T`. |
-| `@ReadingConverter` | Đánh dấu chuyển đổi từ kiểu lưu trữ sang kiểu Java. |
-| `@WritingConverter` | Đánh dấu chuyển đổi từ kiểu Java sang kiểu lưu trữ. |
-| `CouchbaseDocument` | Biểu diễn trung gian; bản thân nó không thực hiện I/O mạng. |
+| `CouchbaseMappingContext` | Entity and property metadata, field names, instantiation strategy, type information. |
+| `CouchbaseCustomConversions` | Registered set of converters and conversion direction information. |
+| `MappingCouchbaseConverter` | Maps back and forth between entities and `CouchbaseDocument` using metadata/conversions. |
+| `Converter<S,T>` | Converts a value of type `S` into type `T`. |
+| `@ReadingConverter` | Marks a conversion from stored type to Java type. |
+| `@WritingConverter` | Marks a conversion from Java type to stored type. |
+| `CouchbaseDocument` | Intermediate representation; performs no network I/O itself. |
 
-**Ranh giới quan trọng:** `MappingCouchbaseConverter.write` là chuyển đổi dữ liệu, không phải `repository.save`. Việc chọn bucket/scope/collection, thực hiện KV/SQL++, lập index, CAS, TTL, giao dịch và durability là công việc ở tầng khác. Reactive API thay đổi cách điều phối I/O, nhưng không tự thay đổi JSON contract của entity.
+**Important boundary:** `MappingCouchbaseConverter.write` is data conversion, not `repository.save`. Choosing bucket/scope/collection, executing KV/SQL++, creating indexes, CAS, TTL, transactions, and durability belong to other layers. Reactive APIs change how I/O is orchestrated, without automatically altering an entity's JSON contract.
 
-## 3. Hai hướng chuyển đổi và tính nhập nhằng
+## 3. Two Conversion Directions and Ambiguity
 
-Quy tắc xác định hướng:
+Rules for determining direction:
 
-| Hướng | Kiểu của `Converter<S,T>` | Ý nghĩa |
+| Direction | Signature of `Converter<S,T>` | Meaning |
 | --- | --- | --- |
 | Writing | `Converter<SkuCode, String>` | Java value object → JSON string. |
 | Reading | `Converter<String, SkuCode>` | JSON string → Java value object. |
 
-Trong trường hợp một phía là kiểu miền tùy biến và một phía là kiểu lưu trữ đơn giản, Spring Data có thể suy đoán hướng. Nhưng nếu **cả hai phía là kiểu được data store hỗ trợ trực tiếp**, như `Converter<String, Long>`, hướng có thể nhập nhằng. `@WritingConverter` và `@ReadingConverter` giúp hạn chế việc converter bị đăng ký sai chiều.
+When one side is a custom domain type and the other is a simple storage type, Spring Data can infer the direction. However, if **both sides are types directly supported by the data store**, such as `Converter<String, Long>`, direction can be ambiguous. `@WritingConverter` and `@ReadingConverter` prevent converters from being registered in the wrong direction.
 
-Một converter quá rộng giữa `String` và `Long` có thể tác động tới nhiều entity: mã khách hàng `"00042"` vô tình bị hiểu thành số `42`, hoặc một trường string không phải số làm hỏng quá trình đọc. Ưu tiên kiểu domain chuyên biệt để làm nguồn/đích thay vì sửa quy tắc conversion cho toàn bộ kiểu lõi của Java.
+An overly broad converter between `String` and `Long` can affect many entities: a customer code `"00042"` could be misinterpreted as the number `42`, or a non-numeric string field could break reading. Prefer dedicated domain types as source/target instead of altering conversion rules for core Java types globally.
 
-**Converter phải được đăng ký tường minh.** Tài liệu Spring Data Commons nhấn mạnh converter không được nhặt tự động từ classpath/container scan, vì có nguy cơ tác động ngoài ý muốn tới conversion service. Chỉ tạo class, gắn annotation hoặc `@Component` chưa chứng minh nó đã được `CouchbaseCustomConversions` thực sự sử dụng.
+**Converters must be registered explicitly.** Spring Data Commons documentation emphasizes that converters are not picked up automatically via classpath/container scanning, because doing so risks unintended side effects on the conversion service. Merely creating a class, adding annotations, or marking it `@Component` does not prove `CouchbaseCustomConversions` actually uses it.
 
-## 4. Ví dụ xuyên suốt: lưu `SkuCode` thành chuỗi
+## 4. End-to-End Example: Storing `SkuCode` as a String
 
-### 4.1. Định nghĩa value object
+### 4.1. Defining the Value Object
 
-Tệp `SkuCode.java`:
+File `SkuCode.java`:
 
 ```java
 package com.example.catalog;
@@ -79,17 +79,17 @@ package com.example.catalog;
 public record SkuCode(String value) {
     public SkuCode {
         if (value == null || !value.matches("[A-Z0-9-]{3,32}")) {
-            throw new IllegalArgumentException("SKU không hợp lệ");
+            throw new IllegalArgumentException("Invalid SKU");
         }
     }
 }
 ```
 
-Việc tạo `new SkuCode("BOOK-2026-01")` bảo đảm mã có định dạng hợp lệ. Value object giúp API miền tránh nhầm SKU với các string khác.
+Constructing `new SkuCode("BOOK-2026-01")` ensures the code has a valid format. Value objects help domain APIs avoid confusing SKUs with arbitrary strings.
 
-### 4.2. Khai báo entity Spring Data Couchbase
+### 4.2. Declaring the Spring Data Couchbase Entity
 
-Tệp `ProductDocument.java`:
+File `ProductDocument.java`:
 
 ```java
 package com.example.catalog;
@@ -106,7 +106,7 @@ public record ProductDocument(
 ) {}
 ```
 
-Trong ứng dụng:
+In the application:
 
 ```java
 ProductDocument product = new ProductDocument(
@@ -116,7 +116,7 @@ ProductDocument product = new ProductDocument(
 );
 ```
 
-JSON body mong đợi sau khi đăng ký converter:
+Expected JSON body after registering the converters:
 
 ```json
 {
@@ -126,11 +126,11 @@ JSON body mong đợi sau khi đăng ký converter:
 }
 ```
 
-Key `product::42` là document ID nằm ngoài body JSON. `_class` minh họa type information mặc định của Spring Data; nó có thể thay đổi theo cấu hình type mapper hoặc alias. `@Field("sku")` quyết định **tên field** và converter quyết định **biểu diễn giá trị** của field đó.
+Key `product::42` is the document ID stored outside the JSON body. `_class` illustrates Spring Data's default type information; it may vary depending on type mapper or alias settings. `@Field("sku")` determines the **field name**, and the converter determines the **value representation** of that field.
 
-### 4.3. Writing converter: `SkuCode → String`
+### 4.3. Writing Converter: `SkuCode → String`
 
-Tệp `SkuCodeWritingConverter.java`:
+File `SkuCodeWritingConverter.java`:
 
 ```java
 package com.example.catalog;
@@ -149,11 +149,11 @@ public final class SkuCodeWritingConverter
 }
 ```
 
-Converter này trả một string đơn giản. Nó không tự tạo JSON, không quyết định document ID, không có kết nối server và không can thiệp vào CAS/TTL. Các concern đó nằm ở metadata mapping và tầng truy cập.
+This converter returns a simple string. It does not generate JSON itself, decide the document ID, open server connections, or touch CAS/TTL. Those concerns belong to mapping metadata and the access layer.
 
-### 4.4. Reading converter: `String → SkuCode`
+### 4.4. Reading Converter: `String → SkuCode`
 
-Tệp `SkuCodeReadingConverter.java`:
+File `SkuCodeReadingConverter.java`:
 
 ```java
 package com.example.catalog;
@@ -172,18 +172,18 @@ public final class SkuCodeReadingConverter
 }
 ```
 
-Reading converter đi qua constructor và tận dụng validation của value object. Nếu document có `"sku": "bad sku!"`, việc đọc sẽ thất bại với lỗi chuyển đổi/khởi tạo phù hợp, thay vì âm thầm tạo một SKU không hợp lệ.
+The reading converter goes through the constructor and leverages the value object's validation. If a document has `"sku": "bad sku!"`, reading fails with an appropriate conversion/instantiation error rather than silently creating an invalid SKU.
 
-**Nguyên tắc hai chiều:** nếu yêu cầu entity có thể ghi rồi đọc lại, hai converter phải mô tả cùng hợp đồng. Chỉ có `SkuCode → String` sẽ không bảo đảm khôi phục được `SkuCode` khi query hoặc repository đọc document.
+**Bidirectional rule:** if an entity must be written and then read back, both converters must describe the same contract. Having only `SkuCode → String` will not guarantee `SkuCode` reconstruction when queries or repositories read the document.
 
-## 5. Đăng ký qua `AbstractCouchbaseConfiguration`
+## 5. Registering via `AbstractCouchbaseConfiguration`
 
-Đối với ứng dụng cấu hình Spring Data Couchbase qua lớp kế thừa `org.springframework.data.couchbase.config.AbstractCouchbaseConfiguration`, điểm mở rộng được hỗ trợ là:
+For applications configuring Spring Data Couchbase via a subclass of `org.springframework.data.couchbase.config.AbstractCouchbaseConfiguration`, the supported extension point is:
 
 ```java
 import java.util.List;
 
-// Đặt trong lớp cấu hình kế thừa AbstractCouchbaseConfiguration.
+// Place inside a configuration class extending AbstractCouchbaseConfiguration.
 @Override
 protected void additionalConverters(List<Object> converters) {
     converters.add(new SkuCodeWritingConverter());
@@ -191,20 +191,20 @@ protected void additionalConverters(List<Object> converters) {
 }
 ```
 
-Đây là đoạn override **trong lớp cấu hình đang hoạt động**, không phải tệp Java có thể chạy độc lập. Lớp đó còn phải cung cấp các phương thức cấu hình như `getConnectionString()`, `getUserName()`, `getPassword()`, `getBucketName()` theo phiên bản đang dùng.
+This is an override snippet **inside an active configuration class**, not a standalone runnable Java file. That class must also provide required configuration methods such as `getConnectionString()`, `getUserName()`, `getPassword()`, and `getBucketName()` for the version in use.
 
-Spring Data sẽ sử dụng danh sách bổ sung khi tạo custom conversions và kết nối chúng với mapping context/converter do cấu hình quản lý. Lợi ích của cách này:
+Spring Data uses the additional list when creating custom conversions and wires them into the mapping context/converter managed by the configuration. Benefits of this approach:
 
-- Dùng đúng điểm mở rộng đã được framework cung cấp.
-- Giữ lại converter mặc định và các thiết lập mapping khác.
-- Tập trung khai báo các cặp chuyển đổi trong cùng cấu hình.
-- Tránh tự dựng lại `MappingCouchbaseConverter` chỉ để thêm hai conversion.
+- Uses the exact extension point provided by the framework.
+- Retains default converters and other mapping settings.
+- Centralizes conversion pairs in the configuration class.
+- Avoids rebuilding `MappingCouchbaseConverter` manually just to add two conversions.
 
-**Đừng chỉ thêm `@Component` lên các converter rồi kỳ vọng chúng được tự đăng ký.** Kiểm tra `additionalConverters` có chạy trong cấu hình Spring đang sử dụng hay không và bean converter của repository/template có nhận danh sách này hay không.
+**Do not simply put `@Component` on converters and expect automatic registration.** Verify that `additionalConverters` runs in your active Spring configuration and that the converter bean used by repositories/templates receives the list.
 
-### 5.1. `CouchbaseCustomConversions` được tạo thế nào?
+### 5.1. How Is `CouchbaseCustomConversions` Created?
 
-`CouchbaseCustomConversions` là một specialization của Spring Data `CustomConversions` với các kiểu có thể lưu trực tiếp vào JSON và các converter liên quan đến Couchbase. API cho phép tạo từ danh sách converter:
+`CouchbaseCustomConversions` is a specialization of Spring Data's `CustomConversions` preconfigured with types directly storable in JSON and Couchbase-specific converters. Its API allows construction from a list of converters:
 
 ```java
 import java.util.List;
@@ -217,7 +217,7 @@ CouchbaseCustomConversions conversions =
     ));
 ```
 
-Với API hiện đại còn có cách khai báo kiểu functional:
+Modern APIs also offer a functional builder style:
 
 ```java
 CouchbaseCustomConversions conversions =
@@ -227,19 +227,19 @@ CouchbaseCustomConversions conversions =
     });
 ```
 
-Hai đoạn này **chỉ tạo đối tượng conversions**. Nếu ứng dụng tự wiring bean, phải nối đối tượng đó vào chính mapping converter được repository/template sử dụng. Tạo một instance rời hoặc bean không được mapping pipeline tham chiếu sẽ không có tác dụng đối với document.
+Both snippets **only construct a conversions object**. If the application wires beans manually, you must connect that object to the exact mapping converter used by repositories/templates. Creating a detached instance or an unreferenced bean will have no effect on documents.
 
-Khi dùng `AbstractCouchbaseConfiguration`, nên bắt đầu từ `additionalConverters`. Chỉ thay thế hoàn toàn `customConversions` khi thực sự kiểm soát toàn bộ vòng đời các bean và biết cách bảo toàn converter mặc định.
+When using `AbstractCouchbaseConfiguration`, start with `additionalConverters`. Only replace `customConversions` entirely when you control the full bean lifecycle and know how to preserve built-in converters.
 
-### 5.2. Lưu ý về cấu hình trong Spring Boot
+### 5.2. Notes on Spring Boot Configuration
 
-Không có một công thức override duy nhất cho mọi cách bootstrap Spring Boot. Ứng dụng có thể dựa vào auto-configuration hoặc tự cung cấp `AbstractCouchbaseConfiguration`. Hãy xác định **cấu hình Couchbase thực sự có hiệu lực** trước khi thêm phương thức. Nếu có nhiều bean conversion/mapping từ các nguồn khác nhau, kết quả có thể khác dự kiến.
+There is no single override recipe for every Spring Boot bootstrap setup. An application may rely on auto-configuration or supply its own `AbstractCouchbaseConfiguration`. Identify **which Couchbase configuration is actually active** before adding methods. If multiple conversion/mapping beans come from different sources, behavior may differ from expectations.
 
-Dấu hiệu xác minh tốt nhất là giá trị **trong `CouchbaseDocument.export()` và JSON được lưu** sau khi ứng dụng khởi động. Việc source code có method `additionalConverters` không đủ chứng minh converter đã được chọn.
+The best proof is the actual values **in `CouchbaseDocument.export()` and the persisted JSON** after application startup. Simply having an `additionalConverters` method in source code does not prove the converter was selected.
 
-## 6. Kiểm thử round-trip trong Spring context
+## 6. Round-Trip Testing in the Spring Context
 
-Ví dụ dưới đây giả định `converter` là bean `CouchbaseConverter` hoặc `MappingCouchbaseConverter` đã được inject vào một phương thức kiểm thử.
+The example below assumes `converter` is a `CouchbaseConverter` or `MappingCouchbaseConverter` bean injected into a test method.
 
 ```java
 import org.springframework.data.couchbase.core.mapping.CouchbaseDocument;
@@ -254,7 +254,7 @@ CouchbaseDocument stored = new CouchbaseDocument();
 converter.write(original, stored);
 
 System.out.println(stored.export());
-// Kỳ vọng sku là một String, không phải object có field value.
+// Expect sku to be a String, not an object with a value field.
 
 ProductDocument restored =
     converter.read(ProductDocument.class, stored);
@@ -264,7 +264,7 @@ assert original.sku().equals(restored.sku());
 assert original.quantity() == restored.quantity();
 ```
 
-Đoạn này kiểm tra **mapping trong bộ nhớ** và không tự thực hiện thao tác `save` trên cluster. Đối với dữ liệu chạy thật, thử thêm một chu kỳ:
+This verifies **in-memory mapping** and does not perform a `save` against a cluster. For live data, also test a full cycle:
 
 ```java
 ProductDocument saved = repository.save(original);
@@ -274,45 +274,45 @@ ProductDocument loaded = repository.findById(saved.id())
 assert loaded.sku().equals(original.sku());
 ```
 
-Trường hợp repository trên giả định định nghĩa repository cho `ProductDocument` và có kết nối Couchbase phục vụ test. Kiểm tra thêm body JSON raw, vì hai Java object có thể bằng nhau dù một đường serialize đã sử dụng schema khác.
+The repository snippet assumes a repository is defined for `ProductDocument` and a test Couchbase connection is available. Also inspect the raw JSON body, because two Java objects might match even if a serialization path used a different schema.
 
-### 6.1. Ba lớp cần đối chiếu
+### 6.1. Three Layers to Compare
 
-| Lớp | Giá trị SKU cần thấy |
+| Layer | Expected SKU Value |
 | --- | --- |
-| Java trước ghi | `new SkuCode("BOOK-2026-01")` |
-| `CouchbaseDocument.export()` và Couchbase JSON | `"sku": "BOOK-2026-01"` |
-| Java sau đọc | `new SkuCode("BOOK-2026-01")` |
+| Java before write | `new SkuCode("BOOK-2026-01")` |
+| `CouchbaseDocument.export()` and Couchbase JSON | `"sku": "BOOK-2026-01"` |
+| Java after read | `new SkuCode("BOOK-2026-01")` |
 
-Unit test chỉ gọi `SkuCodeWritingConverter.convert()` và `SkuCodeReadingConverter.convert()` có thể pass dù chưa đăng ký. Test dùng converter từ Spring context cho biết cả **cấu hình và logic** hoạt động. Test repository/template kiểm chứng thêm lớp tương tác với server.
+Unit tests calling `SkuCodeWritingConverter.convert()` and `SkuCodeReadingConverter.convert()` directly can pass even without registration. Tests using the converter from the Spring context verify both **configuration and logic**. Repository/template tests additionally verify the server interaction layer.
 
-## 7. Những lỗi phổ biến khi đăng ký
+## 7. Common Registration Pitfalls
 
-### 7.1. Converter bị chọn sai hướng
+### 7.1. Converter Selected in the Wrong Direction
 
-`Converter<String, Long>` có hai đầu đều là kiểu native, nên dễ nhập nhằng. Dùng `@ReadingConverter` / `@WritingConverter` để khẳng định chiều. Tốt hơn, nếu đang làm việc với số điện thoại hay mã khách hàng, hãy sử dụng value object riêng thay vì viết converter toàn cục giữa kiểu lõi.
+`Converter<String, Long>` has native types on both ends, making direction ambiguous. Use `@ReadingConverter` / `@WritingConverter` to clarify direction. Better yet, when modeling phone numbers or customer codes, use dedicated value objects instead of writing global converters between core types.
 
-### 7.2. Converter đăng ký toàn cục, tác động ngoài dự kiến
+### 7.2. Overly Broad Global Converter Registration
 
-Một `Converter<SkuCode, String>` có thể được dùng cho mọi property kiểu `SkuCode`, kể cả object lồng nhau hoặc list, tùy đường mapping. Nếu chỉ một property cần cách biểu diễn đặc biệt, nên xem xét **property-level conversion** trong phiên bản hỗ trợ hoặc một persistence DTO chuyên biệt.
+A `Converter<SkuCode, String>` may apply to every `SkuCode` property, including nested objects or lists, depending on the mapping path. If only a single property needs special formatting, consider **property-level conversion** in supported versions or a dedicated persistence DTO.
 
-Không sử dụng converter quá rộng chỉ để giải một trường hợp riêng. Mọi field của các entity khác cũng có thể thay đổi schema khi triển khai.
+Do not register an overly broad converter just to solve one special case. Fields across unrelated entities could unexpectedly change schema upon deployment.
 
-### 7.3. Converter khác thay thế behavior mặc định
+### 7.3. Custom Converters Overriding Default Behavior
 
-Một số kiểu `java.time` đã có converter của Spring Data Couchbase. Nếu đăng ký thêm `Instant ↔ String`, cần kiểm tra cách ưu tiên converter và representation JSON theo **phiên bản framework đang triển khai**. Việc tự viết converter có thể thay đổi kiểu lưu trữ từ number sang string, kéo theo cập nhật SQL++ và index.
+Some `java.time` types already have built-in Spring Data Couchbase converters. If you also register `Instant ↔ String`, check converter precedence and JSON representation on the **deployed framework version**. Adding a custom converter can shift storage from number to string, requiring SQL++ and index updates.
 
-### 7.4. Code dùng SDK trực tiếp
+### 7.4. Code Using the SDK Directly
 
-Couchbase Java SDK dùng `JsonObject` hoặc serializer riêng sẽ không tự biết các annotation/converter Spring Data đã cấu hình. Nếu repository lưu `"sku": "BOOK-2026-01"` còn SDK trực tiếp lưu `{"sku":{"value":"BOOK-2026-01"}}`, cùng collection sẽ chứa hai schema. Cần thống nhất hợp đồng JSON giữa mọi producer.
+The Couchbase Java SDK using `JsonObject` or its own serializer is unaware of Spring Data annotations and registered converters. If a repository saves `"sku": "BOOK-2026-01"` while direct SDK writes `{"sku":{"value":"BOOK-2026-01"}}`, the same collection ends up with two schemas. Align the JSON contract across all producers.
 
-### 7.5. Projection hoặc query trả thiếu dữ liệu
+### 7.5. Projections or Queries Returning Incomplete Data
 
-Nếu SQL++ trả một scalar, DTO hoặc một phần field, đường tạo entity có thể không có đủ dữ liệu để dựng object. Type hint như `_class` và metadata ID cũng có thể không được mang theo trong kết quả tùy cách query. Converter không thể tự khôi phục những field đã bị loại bỏ.
+If SQL++ returns a scalar, DTO, or subset of fields, entity reconstruction may lack enough data to build the object. Type hints such as `_class` and ID metadata may also be missing from the result depending on the query. The converter cannot reconstruct fields that were omitted.
 
-## 8. Null, missing và lỗi validation
+## 8. Null, Missing, and Validation Errors
 
-Có ba tình huống cần phân biệt khi document được đọc:
+Three situations must be distinguished when reading a document:
 
 ```json
 {"sku": "BOOK-2026-01"}
@@ -326,50 +326,50 @@ Có ba tình huống cần phân biệt khi document được đọc:
 {}
 ```
 
-Trường hợp đầu là JSON string hợp lệ. Trường hợp hai có field `sku` nhưng giá trị `null`; trường hợp ba thiếu hoàn toàn field đó. Trong SQL++, trường hợp cuối là `MISSING`, khác với `NULL`.
+The first is a valid JSON string. The second has the `sku` field with value `null`; the third omits the field completely. In SQL++, the last case is `MISSING`, distinct from `NULL`.
 
-Spring Data Couchbase thường bỏ qua property Java có giá trị null khi **ghi entity** theo mapping mặc định. Tuy nhiên, dữ liệu do SDK/import tạo ra có thể chứa JSON null tường minh. Converter đọc không nhất thiết được gọi với source null; hành vi còn tùy quá trình dựng entity, constructor và metadata.
+Spring Data Couchbase typically omits Java properties with `null` values when **writing entities** under default mapping. However, data created by SDK/imports may explicitly contain JSON `null`. A reading converter is not necessarily invoked with a `null` source; behavior also depends on entity instantiation, constructors, and metadata.
 
-Nếu `SkuCode` là bắt buộc, hãy định nghĩa chính sách rõ:
+If `SkuCode` is required, define a clear policy:
 
-1. Entity cũ thiếu `sku` được migrate hay bị từ chối?
-2. Constructor/record có kiểm tra `sku != null` không?
-3. String không hợp lệ có làm lỗi đọc không, và log có đủ document ID để tìm nguyên nhân không?
-4. Có trường hợp cần trả lỗi nghiệp vụ thay vì ném lỗi parsing không?
+1. Are legacy entities missing `sku` migrated or rejected?
+2. Does the constructor/record validate `sku != null`?
+3. Should invalid strings fail the read, and do logs include enough document ID context to investigate?
+4. Are there cases that should return a business error rather than throwing a parsing exception?
 
-Không lặng lẽ thay mọi SKU lỗi bằng `"UNKNOWN"` nếu điều đó có thể khiến sản phẩm bị liên kết nhầm trong tồn kho.
+Never silently replace every malformed SKU with `"UNKNOWN"` if doing so could associate products incorrectly in inventory.
 
-## 9. Schema evolution: từ object thành string
+## 9. Schema Evolution: From Object to String
 
-Giả sử trước đây lưu `SkuCode` như nested object:
+Suppose `SkuCode` was previously stored as a nested object:
 
 ```json
 { "sku": { "value": "BOOK-2026-01" } }
 ```
 
-Sau khi đăng ký custom conversions, dữ liệu mới là:
+After registering custom conversions, new data becomes:
 
 ```json
 { "sku": "BOOK-2026-01" }
 ```
 
-Đây là thay đổi **schema lưu trữ**. Hai JSON này đều hợp lệ nhưng không thể được đọc như nhau nếu reading converter chỉ nhận `String`. Chỉ deploy converter mới không tự chuyển các document trong Couchbase.
+This is a **storage schema** change. Both JSON shapes are valid, but they cannot be read identically if the reading converter only accepts `String`. Deploying the new converter alone does not automatically convert existing documents in Couchbase.
 
-Quy trình chuyển đổi:
+Transition workflow:
 
-1. Khảo sát dữ liệu đang tồn tại: bao nhiêu document lưu SKU theo object, bao nhiêu theo string, bao nhiêu thiếu field.
-2. Định nghĩa schema đích và quy tắc validate.
-3. Triển khai đường đọc tương thích trong giai đoạn chuyển tiếp hoặc backfill dữ liệu cũ trước khi writer mới được bật.
-4. Chạy migration có thể lặp lại, quan sát lỗi và dùng CAS/transaction phù hợp để tránh ghi đè cập nhật đồng thời.
-5. Đồng bộ các writer khác (SDK trực tiếp, service khác, job import).
-6. Cập nhật truy vấn SQL++, index, ETL và báo cáo theo đường dẫn mới.
-7. Sau khi kiểm chứng tất cả reader, loại bỏ đường tương thích cũ theo kế hoạch.
+1. Audit existing data: how many documents store SKU as an object, how many as a string, and how many lack the field.
+2. Define the target schema and validation rules.
+3. Deploy a backward-compatible read path for the transition window or backfill old data before enabling the new writer.
+4. Run repeatable/idempotent migrations, monitor errors, and use CAS/transactions appropriately to avoid overwriting concurrent updates.
+5. Synchronize other writers (direct SDK, other services, import jobs).
+6. Update SQL++ queries, indexes, ETL, and reports to the new path.
+7. After verifying all readers, retire legacy compatibility on schedule.
 
-Khi có nhiều service cùng dùng collection, thứ tự triển khai rất quan trọng. Một writer mới có thể ghi schema khiến reader cũ lỗi ngay cả khi API của writer hoạt động bình thường.
+When multiple services share a collection, deployment order is critical. A new writer can emit a schema that breaks old readers even when the writer's own API functions normally.
 
-## 10. Truy vấn SQL++ và index theo biểu diễn thực
+## 10. SQL++ Queries and Indexes Matching Actual Representation
 
-Nếu `sku` được lưu dưới dạng string, SQL++ lọc theo field string:
+If `sku` is stored as a string, SQL++ filters on the string field:
 
 ```sql
 SELECT META(p).id AS productId, p.sku, p.quantity
@@ -377,16 +377,16 @@ FROM `shop`.`catalog`.`products` AS p
 WHERE p.sku = "BOOK-2026-01";
 ```
 
-Index ví dụ:
+Example index:
 
 ```sql
 CREATE INDEX ix_products_sku
 ON `shop`.`catalog`.`products`(sku);
 ```
 
-Nếu schema cũ lưu object, predicate là `p.sku.value = "BOOK-2026-01"` và index có thể phải đặt trên `sku.value`. Converter Java không tự sửa chỉ mục; cần đo query plan, filter và workload thực tế trước khi triển khai index.
+If the legacy schema stored an object, the predicate is `p.sku.value = "BOOK-2026-01"` and the index may need to target `sku.value`. Java converters do not update indexes automatically; evaluate query plans, filters, and real workloads before creating indexes.
 
-Phát hiện schema trộn:
+Detecting mixed schemas:
 
 ```sql
 SELECT META(p).id AS productId,
@@ -396,26 +396,26 @@ WHERE TYPE(p.sku) != "string"
    OR p.sku IS MISSING;
 ```
 
-Bucket `shop`, scope `catalog`, collection `products` chỉ là ví dụ; truy vấn cần collection và các index/permissions phù hợp. `TYPE()` kiểm tra kiểu JSON thực, không thể xác định class Java từng được dùng để tạo giá trị đó.
+Bucket `shop`, scope `catalog`, and collection `products` are illustrative; queries require the appropriate collection, indexes, and permissions. `TYPE()` inspects the actual JSON type and cannot determine which Java class produced the value.
 
-## 11. Nên dùng converter hay object lồng nhau?
+## 11. Should You Use a Converter or a Nested Object?
 
-Không phải mọi kiểu miền đều nên được ép thành scalar.
+Not every domain type should be flattened into a scalar.
 
-| Trường hợp | Cách lưu hợp lý | Lý do |
+| Case | Reasonable Storage | Reason |
 | --- | --- | --- |
-| `SkuCode`, mã bưu chính, mã khách hàng | JSON string | Bảo toàn format, số 0 đầu; dễ lọc bằng equality. |
-| `Money(amountMinor, currency)` | JSON object | Giữ đơn vị cùng amount, dễ truy vấn từng phần. |
-| `DateRange(start, end)` | JSON object | Cần rõ timezone, inclusive/exclusive boundaries. |
-| `Instant` theo hợp đồng ISO-8601 | String sau custom conversion hoặc persistence DTO | Cần thống nhất UTC và precision; kiểm tra range query. |
-| `Instant` theo epoch milliseconds | JSON number với đơn vị tường minh | Phù hợp filter range số, chú ý mất micro/nano. |
-| Chỉ một field cần format riêng | Property-level conversion hoặc DTO | Tránh thay đổi toàn bộ giá trị của một kiểu trong nhiều entity. |
+| `SkuCode`, postal codes, customer codes | JSON string | Preserves formatting and leading zeros; easy equality filtering. |
+| `Money(amountMinor, currency)` | JSON object | Keeps currency unit alongside amount; easy to query subfields. |
+| `DateRange(start, end)` | JSON object | Needs explicit time zone and inclusive/exclusive boundaries. |
+| `Instant` with ISO-8601 contract | String via custom conversion or persistence DTO | Requires consistent UTC and precision; check range queries. |
+| `Instant` with epoch milliseconds | JSON number with explicit unit | Suited to numeric range filtering; note loss of micro/nanoseconds. |
+| Single field needing custom formatting | Property-level conversion or DTO | Avoids altering all occurrences of a type across entities. |
 
-Nếu dùng custom converter để lưu `Money` thành `"155000 VND"`, các phép so sánh số hay tổng hợp SQL++ sẽ phức tạp. Hãy chọn representation dựa trên yêu cầu query/index và khả năng vận hành, thay vì chỉ vì code converter viết ngắn.
+Using a custom converter to store `Money` as `"155000 VND"` complicates numeric comparisons or SQL++ aggregations. Base representation choices on query/index requirements and operability rather than brevity of converter code.
 
-## 12. Lưu ý với collection, map và reactive API
+## 12. Notes on Collections, Maps, and Reactive APIs
 
-Một entity có property lồng nhau:
+An entity with nested collection/map properties:
 
 ```java
 @Document
@@ -426,7 +426,7 @@ public record CartDocument(
 ) {}
 ```
 
-JSON mong muốn có thể là:
+Desired JSON might look like:
 
 ```json
 {
@@ -437,82 +437,81 @@ JSON mong muốn có thể là:
 }
 ```
 
-Tuy nhiên, không nên mặc định mọi collection, generic hay map key được convert theo cách giống nhau ở mọi phiên bản. Kiểm thử cấu trúc thực tế bằng `CouchbaseDocument.export()` và đọc ngược.
+However, do not assume every collection, generic type, or map key converts identically across all versions. Verify the actual structure with `CouchbaseDocument.export()` and a round-trip read.
 
-Repository và `CouchbaseTemplate` dùng pipeline mapping Spring Data khi thao tác với entity. Reactive repository/template thay đổi cách gửi và nhận kết quả bất đồng bộ; conversion vẫn cần được cấu hình và kiểm thử đầy đủ. Việc một thao tác chạy trên `Mono` hay `Flux` không tự giải quyết xung đột schema hoặc lỗi đọc dữ liệu cũ.
+Repositories and `CouchbaseTemplate` use the Spring Data mapping pipeline when operating on entities. Reactive repositories/templates change asynchronous dispatch and result delivery; conversions still require complete configuration and testing. Running an operation on `Mono` or `Flux` does not automatically resolve schema conflicts or legacy read failures.
 
-## 13. Bảng xử lý sự cố thường gặp
+## 13. Common Troubleshooting Table
 
-| Triệu chứng | Nguồn gốc cần kiểm tra | Cách xử lý |
+| Symptom | Root Causes to Check | Resolution |
 | --- | --- | --- |
-| Viết class converter nhưng JSON không đổi | Chưa đăng ký vào `CouchbaseCustomConversions` hoặc cấu hình không được dùng | Kiểm tra `additionalConverters` và bean mapping thực tế. |
-| Unit test pass, repository đọc lỗi | Chỉ test `convert()` thủ công, thiếu wiring/chiều đọc | Test `MappingCouchbaseConverter` từ Spring context và `save/findById`. |
-| SKU lưu thành object `{"value":...}` | Writing converter không được chọn | Xem danh sách conversion và cấu hình mapping đang hoạt động. |
-| SKU đọc thành null | JSON thiếu field, có null, hoặc constructor xử lý thiếu dữ liệu | So sánh raw JSON và quy tắc bắt buộc. |
-| Dữ liệu cũ đọc lỗi sau deploy | Đổi schema từ object sang string | Migrate/backfill hoặc reader tương thích. |
-| Các property khác bị convert nhầm | Converter quá rộng giữa native types | Dùng value object và annotation hướng. |
-| SDK trực tiếp lưu khác repository | SDK không qua Spring mapping pipeline | Thống nhất JSON contract và serializer. |
-| SQL++ không lọc đúng SKU | Query dùng `sku.value` nhưng JSON mới là `sku` | Cập nhật predicate, index và projection. |
-| Converter ngày giờ gây lệch timestamp | Sai timezone, định dạng hoặc converter ưu tiên | Xác minh JSON, epoch units, UTC và round-trip. |
-| Reactive và blocking đọc khác nhau | Có thể cấu hình/đường query khác nhau | Kiểm tra bean, projection và JSON nguồn, đừng quy lỗi cho reactive trước. |
+| Wrote converter class but JSON did not change | Not registered in `CouchbaseCustomConversions` or wrong config active | Check `additionalConverters` and actual mapping bean. |
+| Unit tests pass, repository read fails | Only tested `convert()` manually; missing wiring or read direction | Test `MappingCouchbaseConverter` from the Spring context and `save/findById`. |
+| SKU stored as `{"value":...}` object | Writing converter not selected | Inspect conversion list and active mapping configuration. |
+| SKU reads back as `null` | JSON lacks field, holds `null`, or constructor mishandles missing data | Compare raw JSON against required-field rules. |
+| Old data fails to read after deploy | Schema changed from object to string | Migrate/backfill or implement a compatible reader. |
+| Unrelated properties converted accidentally | Overly broad converter between native types | Use value objects and directional annotations. |
+| Direct SDK writes differ from repository | SDK bypasses the Spring mapping pipeline | Align JSON contract and serializers. |
+| SQL++ fails to filter SKU properly | Query uses `sku.value` while new JSON uses `sku` | Update predicates, indexes, and projections. |
+| Date/time converter shifts timestamps | Wrong time zone, format, or converter precedence | Verify JSON, epoch units, UTC, and round-trips. |
+| Reactive and blocking reads differ | Possibly different configuration or query paths | Inspect beans, projections, and source JSON before blaming reactive. |
 
-Cách debug đáng tin cậy: **entity đầu vào → `write` → `CouchbaseDocument.export()` → body JSON trên server → `read` → entity đầu ra**. Lỗi xuất hiện ở bước nào thường cho biết cần sửa converter, wiring, serializer, migration hay truy vấn.
+Reliable debugging flow: **input entity → `write` → `CouchbaseDocument.export()` → JSON body on server → `read` → output entity**. The step where the discrepancy first appears usually tells you whether to fix the converter, wiring, serializer, migration, or query.
 
-## 14. Bài thực hành
+## 14. Practice Exercises
 
-### Bài 1 — Đăng ký hai chiều
+### Exercise 1 — Bidirectional Registration
 
-1. Tạo `SkuCode`, `ProductDocument` và hai converter như mục 4.
-2. Đăng ký bằng `additionalConverters` trong cấu hình Couchbase thực tế.
-3. Ghi một `ProductDocument` vào `CouchbaseDocument` qua bean converter từ Spring.
-4. Xác nhận `sku` là JSON string và không có nested `value`.
-5. Đọc ngược và so sánh value object với bản gốc.
+1. Create `SkuCode`, `ProductDocument`, and the two converters from Section 4.
+2. Register them via `additionalConverters` in an active Couchbase configuration.
+3. Write a `ProductDocument` into a `CouchbaseDocument` using the Spring converter bean.
+4. Confirm `sku` is a JSON string with no nested `value`.
+5. Read it back and compare the value object with the original.
 
-### Bài 2 — Đăng ký thiếu một chiều
+### Exercise 2 — Missing One Direction
 
-1. Chỉ dùng writing converter trong cấu hình test tách biệt.
-2. Ghi entity rồi thử đọc lại.
-3. Ghi nhận hành vi thực tế của phiên bản Spring Data đang dùng.
-4. Bổ sung reading converter và kiểm tra round-trip.
+1. Register only the writing converter in an isolated test configuration.
+2. Write an entity and try reading it back.
+3. Observe the actual behavior in your Spring Data version.
+4. Add the reading converter and verify the round-trip.
 
-### Bài 3 — Dữ liệu cũ và dữ liệu sai
+### Exercise 3 — Legacy Data and Invalid Data
 
-1. Chuẩn bị JSON object `{"sku":{"value":"BOOK-2026-01"}}` theo schema cũ.
-2. Chuẩn bị JSON string không hợp lệ `{"sku":"bad sku!"}`.
-3. Xác minh cách đọc, ghi lại lỗi, đề xuất migration và quy tắc default.
-4. Thử SQL++ `TYPE(sku)` để phân loại dữ liệu trước khi backfill.
+1. Prepare a JSON object `{"sku":{"value":"BOOK-2026-01"}}` matching the legacy schema.
+2. Prepare an invalid JSON string `{"sku":"bad sku!"}`.
+3. Verify read behavior, record errors, and propose migration and default rules.
+4. Try SQL++ `TYPE(sku)` to classify documents prior to backfill.
 
-### Bài 4 — So sánh đường Spring Data và SDK
+### Exercise 4 — Comparing Spring Data and SDK Paths
 
-1. Lưu bằng repository hoặc `CouchbaseTemplate`.
-2. Đọc raw JSON bằng Couchbase SDK, so sánh cấu trúc.
-3. Ghi một document raw bằng SDK, đọc qua repository.
-4. Nếu dùng reactive repository, kiểm chứng rằng conversion hoạt động tương tự.
-5. Kiểm tra câu SQL++ và index đã dựa trên field JSON mới.
+1. Persist an entity via repository or `CouchbaseTemplate`.
+2. Read the raw JSON with the Couchbase SDK and compare structures.
+3. Write a raw document via the SDK and read it through the repository.
+4. If using a reactive repository, confirm conversions behave identically.
+5. Verify SQL++ queries and indexes target the new JSON field.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. `CouchbaseCustomConversions` khác `MappingCouchbaseConverter` về trách nhiệm nào?
-2. Converter `SkuCode → String` thuộc chiều đọc hay ghi?
-3. `@ReadingConverter` / `@WritingConverter` giải quyết nhập nhằng nào?
-4. Vì sao chỉ có `@Component` hoặc annotation hướng chưa đủ bảo đảm converter được sử dụng?
-5. `additionalConverters(List<Object>)` nằm trong class cấu hình nào?
-6. Khi nào mới cần tự tạo `CouchbaseCustomConversions` bằng constructor hoặc `create`?
-7. Vì sao test `convert()` không chứng minh việc cấu hình đã hoạt động?
-8. `@Field("sku")` và writing converter quyết định những phần khác nhau nào của JSON?
-9. Hậu quả của đổi SKU từ nested object sang string với SQL++/index là gì?
-10. Converter có tự xử lý CAS, TTL, transaction hay consistency của SQL++ không?
-11. Vì sao dữ liệu có null, missing hoặc format cũ cần được kiểm thử riêng?
-12. Khi nào nên giữ value object nhiều thành phần dưới dạng JSON object?
+1. How do `CouchbaseCustomConversions` and `MappingCouchbaseConverter` differ in responsibility?
+2. Is `Converter<SkuCode, String>` a reading or writing converter?
+3. What ambiguity do `@ReadingConverter` / `@WritingConverter` resolve?
+4. Why are `@Component` or directional annotations alone insufficient to guarantee a converter is used?
+5. Which configuration class declares `additionalConverters(List<Object>)`?
+6. When would you instantiate `CouchbaseCustomConversions` directly via its constructor or `create`?
+7. Why does testing `convert()` directly not prove that Spring configuration works?
+8. Which distinct parts of the JSON do `@Field("sku")` and a writing converter control?
+9. What is the impact on SQL++ and indexes when changing SKU from a nested object to a string?
+10. Do converters handle CAS, TTL, transactions, or SQL++ consistency automatically?
+11. Why must documents with `null`, missing fields, or legacy formats be tested separately?
+12. When should a multi-part value object remain a JSON object?
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Data Couchbase — Custom Conversions](https://docs.spring.io/spring-data/couchbase/reference/data-commons/custom-conversions.html): đăng ký conversion tường minh, annotation hướng và converter của hệ thống.
+- [Spring Data Couchbase — Custom Conversions](https://docs.spring.io/spring-data/couchbase/reference/data-commons/custom-conversions.html): explicit conversion registration, directional annotations, and system converters.
 - [`AbstractCouchbaseConfiguration` API](https://docs.spring.io/spring-data/couchbase/reference/api/java/org/springframework/data/couchbase/config/AbstractCouchbaseConfiguration.html): `additionalConverters(List<Object>)`.
-- [`CouchbaseCustomConversions` API](https://docs.spring.io/spring-data/couchbase/reference/api/java/org/springframework/data/couchbase/core/convert/CouchbaseCustomConversions.html): constructor danh sách và `create(adapter -> ...)`.
-- [Spring Data Couchbase — Modeling Entities](https://docs.spring.io/spring-data/couchbase/reference/couchbase/entity.html): `@Document`, `@Id`, `@Field`, mapping JSON.
-- [Spring Data Commons — Object Mapping](https://docs.spring.io/spring-data/commons/reference/object-mapping.html): constructor và metadata của persistent entity.
-- [Couchbase Server — SQL++ Type Functions](https://docs.couchbase.com/server/current/n1ql/n1ql-language-reference/typefun.html): kiểm tra kiểu JSON thực tế.
+- [`CouchbaseCustomConversions` API](https://docs.spring.io/spring-data/couchbase/reference/api/java/org/springframework/data/couchbase/core/convert/CouchbaseCustomConversions.html): list constructor and `create(adapter -> ...)`.
+- [Spring Data Couchbase — Modeling Entities](https://docs.spring.io/spring-data/couchbase/reference/couchbase/entity.html): `@Document`, `@Id`, `@Field`, JSON mapping.
+- [Spring Data Commons — Object Mapping](https://docs.spring.io/spring-data/commons/reference/object-mapping.html): persistent entity constructors and metadata.
+- [Couchbase Server — SQL++ Type Functions](https://docs.couchbase.com/server/current/n1ql/n1ql-language-reference/typefun.html): inspecting actual JSON types.
 
-> **Ghi nhớ:** Converter cần **hướng chuyển đổi rõ, được đăng ký với mapping pipeline thật và được xác minh ở cả hai chiều**. Thay đổi cách converter lưu một value object có thể thay đổi schema của mọi document liên quan, đồng thời tác động tới repository, SQL++, index và các service truy cập cùng collection.
-
+> **Remember:** Converters need **explicit direction, registration with the real mapping pipeline, and bidirectional verification**. Changing how a converter stores a value object alters the schema of every affected document and impacts repositories, SQL++, indexes, and all services sharing the collection.

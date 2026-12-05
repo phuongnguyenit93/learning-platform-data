@@ -1,81 +1,81 @@
-# Chi phí, quyền bổ sung và tác động nhìn thấy từ bên ngoài
+# Costs, Additional Permissions, and Externally Visible Side Effects
 
-Giao dịch bù trừ (compensating transaction) giúp đưa một quy trình nhiều bước về trạng thái nghiệp vụ chấp nhận được khi một bước thất bại sau khi các bước trước đã thành công. Nhưng compensation không miễn phí. Nó có thể cần thêm lần đọc và ghi LDAP, lưu snapshot dữ liệu, cấp quyền Delete hoặc Modify rộng hơn, giữ journal lâu hơn, xử lý cạnh tranh với tác nhân khác và sửa những side effect mà hệ thống bên ngoài đã nhìn thấy.
+A compensating transaction helps bring a multi-step workflow back to an acceptable business state when a later step fails after earlier steps already succeeded. However, compensation is not free. It can require extra LDAP reads and writes, storing data snapshots, granting broader Delete or Modify permissions, retaining journals longer, handling concurrency with other actors, and repairing side effects already observed by external systems.
 
-Trong Spring Data LDAP, một quy trình tạo tài khoản có thể gồm Add entry người dùng, thêm DN vào group, bật tài khoản, ghi trạng thái vào database và phát sự kiện cho hệ thống khác. Nếu bước sau thất bại, xóa entry người dùng không nhất thiết đưa toàn bộ hệ thống về trạng thái ban đầu: group membership có thể đã được đọc, email có thể đã gửi, token có thể đã phát hành, audit event vẫn còn và một replica LDAP có thể đã nhìn thấy thay đổi.
+In Spring Data LDAP, an account creation workflow might involve adding a user entry, adding the DN to a group, enabling the account, writing state to a database, and publishing an event to other systems. If a later step fails, deleting the user entry does not necessarily return the whole system to its initial state: the group membership may have already been read, an email may have already been sent, a token may have already been issued, the audit event still exists, and an LDAP replica may have already seen the change.
 
-Bài thuộc chương **Giao dịch bù trừ** của mô-đun `SPRING_DATA_LDAP`. Chúng ta sẽ đánh giá chi phí của compensation, xác định quyền LDAP mà thao tác bù cần ngoài quyền của luồng ghi ban đầu, phân loại side effect theo mức độ nhìn thấy, thiết kế trạng thái pending/active, lưu journal, xử lý compensation thất bại và kiểm thử các tác động vượt ra ngoài LDAP.
+This lesson belongs to the **Compensating Transactions** chapter of the `SPRING_DATA_LDAP` module. We will evaluate the costs of compensation, identify the LDAP permissions required by compensating operations beyond the initial write flow, classify side effects by visibility, design pending/active states, persist journals, handle compensation failures, and test effects that extend beyond LDAP.
 
-> **Nguyên tắc:** compensation là một thao tác mới nhằm sửa hậu quả nghiệp vụ. Nó không xóa lịch sử, không tự thu hồi những gì hệ thống khác đã quan sát và không bảo đảm khôi phục chính xác mọi trạng thái kỹ thuật ban đầu.
+> **Principle:** compensation is a new operation intended to repair business consequences. It does not erase history, does not automatically recall what other systems already observed, and does not guarantee exact restoration of every technical state.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt rollback nguyên tử với compensation trong một saga nhiều bước.
-2. Nhận diện chi phí bổ sung khi lưu snapshot, thực hiện thao tác bù và đối soát.
-3. Tính được quyền LDAP mà thao tác bù cần ngoài quyền của thao tác thuận.
-4. Giải thích vì sao Delete, Rename và đổi password không phải lúc nào cũng có thao tác nghịch đảo hoàn hảo.
-5. Đánh giá side effect mà ứng dụng khác, người dùng hoặc hệ thống tích hợp có thể nhìn thấy.
-6. Thiết kế trạng thái pending để trì hoãn việc công bố một tài khoản chưa hoàn tất.
-7. Dùng operation journal để theo dõi từng bước thuận và từng bước bù.
-8. Chỉ bù các thao tác đã được xác nhận áp dụng; đối soát thao tác còn UNKNOWN.
-9. Thiết kế compensation có điều kiện, idempotent và an toàn khi có concurrent update.
-10. Phân biệt quyền của actor gọi API, Bind identity của ứng dụng và LDAP ACL.
-11. Xử lý group membership, dữ liệu nhạy cảm, audit, event, cache và token sau compensation.
-12. Kiểm thử compensation thành công, thất bại, timeout và side effect đã được phát ra.
+1. Distinguish atomic rollback from compensation in a multi-step saga.
+2. Identify additional costs from storing snapshots, executing compensating actions, and reconciling.
+3. Determine the LDAP permissions required by compensating operations beyond forward operations.
+4. Explain why Delete, Rename, and password changes do not always have clean inverse operations.
+5. Evaluate side effects observable by other applications, users, or integrated systems.
+6. Design a pending state to defer publishing an incomplete account.
+7. Use an operation journal to track every forward step and every compensating step.
+8. Compensate only confirmed applied operations; reconcile operations still in `UNKNOWN`.
+9. Design conditional, idempotent compensation that is safe under concurrent updates.
+10. Distinguish API caller permissions, the application's Bind identity, and LDAP ACLs.
+11. Handle group memberships, sensitive data, audits, events, caches, and tokens after compensation.
+12. Test successful compensation, failed compensation, timeouts, and already-emitted side effects.
 
-## 2. Compensation không phải rollback
+## 2. Compensation Is Not Rollback
 
-Trong transaction cơ sở dữ liệu, rollback có thể đưa các thay đổi thuộc cùng transaction về trạng thái trước commit. Với workflow LDAP phối hợp nhiều request hoặc nhiều hệ thống, ta thường không có một transaction chung bao trùm mọi bước.
+In a database transaction, rollback can revert changes within that transaction to the pre-commit state. In an LDAP workflow spanning multiple requests or multiple systems, we usually lack a single shared transaction covering every step.
 
-Ví dụ provisioning:
+Provisioning example:
 
-1. Add entry người dùng vào LDAP.
-2. Thêm DN người dùng vào group.
-3. Bật tài khoản để đăng nhập.
-4. Cập nhật hồ sơ trong database ứng dụng.
-5. Phát sự kiện cho hệ thống cấp quyền.
-6. Gửi email hướng dẫn cho người dùng.
+1. Add user entry to LDAP.
+2. Add user DN to a group.
+3. Enable the account for sign-in.
+4. Update the profile in the application database.
+5. Publish an event to an authorization system.
+6. Send an onboarding email to the user.
 
-Nếu bước 5 thất bại, các bước 1–4 có thể đã commit và email ở bước 6 có thể đã được gửi bởi một worker khác. Compensation có thể:
-- Xóa membership vừa thêm.
-- Disable tài khoản.
-- Xóa entry nếu entry đó vẫn thuộc operation này và chưa được sử dụng.
-- Đánh dấu hồ sơ ứng dụng là provisioning failed.
-- Phát sự kiện điều chỉnh cho consumer đã nhận sự kiện trước đó.
+If step 5 fails, steps 1–4 may have already committed and the email in step 6 may have already been sent by another worker. Compensation might:
+- Remove the newly added membership.
+- Disable the account.
+- Delete the entry if it still belongs to this operation and has not been used.
+- Mark the application profile as provisioning failed.
+- Publish a corrective event to consumers that received the earlier event.
 
-Những hành động này không làm như thể chưa từng có provisioning. Chúng tạo ra trạng thái mới để khôi phục tính nhất quán nghiệp vụ.
+These actions do not make it as if provisioning never happened. They create a new state to restore business consistency.
 
-| Khái niệm | Ý nghĩa | Phạm vi |
+| Concept | Meaning | Scope |
 | --- | --- | --- |
-| Rollback | Hủy các thay đổi chưa commit trong transaction | Các resource tham gia cùng transaction |
-| Compensation | Thực hiện operation mới để sửa hậu quả của operation đã commit | Các hệ thống và bước đã được saga ghi nhận |
-| Retry | Gửi lại một operation | Chỉ an toàn khi có điều kiện idempotency phù hợp |
-| Reconciliation | Đọc và so sánh trạng thái thực tế với trạng thái mong muốn | Xác định operation đã áp dụng hay chưa |
-| Corrective action | Tạo thay đổi mới để xử lý hậu quả không thể đảo ngược | Side effect đã nhìn thấy hoặc đã phát tán |
+| Rollback | Undoes uncommitted changes inside a transaction | Resources participating in the same transaction |
+| Compensation | Executes a new operation to fix consequences of a committed operation | Systems and steps recorded by the saga |
+| Retry | Resends an operation | Safe only with appropriate idempotency conditions |
+| Reconciliation | Reads and compares actual state against desired state | Determines whether an operation was applied |
+| Corrective action | Creates a new change to handle irreversible consequences | Side effects already observed or propagated |
 
-### 2.1. Compensation không khôi phục chính xác trạng thái kỹ thuật
+### 2.1. Compensation Does Not Exactly Restore Technical State
 
-Giả sử Add một entry thành công rồi Delete entry đó để bù. Nếu sau đó tạo lại cùng DN, entry mới có thể có:
-- Operational attribute khác như entry UUID, CSN hoặc timestamp.
-- Giá trị mặc định khác do server/plugin áp dụng.
-- Quan hệ group hoặc referential integrity khác.
-- Audit history mới.
-- Password không thể khôi phục.
-- ACL hoặc metadata được tạo bởi provisioning hook khác.
+Suppose adding an entry succeeds and then deleting it compensates. If the same DN is later recreated, the new entry may have:
+- Different operational attributes such as entry UUID, CSN, or timestamps.
+- Different default values applied by the server/plugins.
+- Different group relationships or referential integrity state.
+- New audit history.
+- An unrecoverable password.
+- ACLs or metadata generated by another provisioning hook.
 
-Về nghiệp vụ, người dùng có thể lại tồn tại. Về kỹ thuật, đó không phải cùng một entry ban đầu.
+From a business perspective, the user may exist again. From a technical perspective, it is not the exact same original entry.
 
-### 2.2. Compensation cũng có thể thất bại
+### 2.2. Compensation Can Fail Too
 
-Một compensation là LDAP write khác. Nó có thể gặp LDAP server unavailable, ACL từ chối, entry đã bị actor khác thay đổi, DN đích đã được sử dụng, parent entry không còn tồn tại, schema không cho phép trạng thái khôi phục hoặc timeout sau khi server đã áp dụng thao tác bù nhưng response bị mất.
+A compensation is another LDAP write. It can encounter an unavailable LDAP server, ACL denial, edits by another actor, an occupied target DN, a missing parent entry, schema constraints rejecting the restored state, or a timeout after the server applied the compensating operation but the response was lost.
 
-Do đó cần theo dõi cả trạng thái thuận và trạng thái bù. Không đánh dấu saga là rolled back chỉ vì đã gọi method compensation.
+Therefore, track both forward status and compensation status. Never mark a saga as rolled back merely because a compensation method was called.
 
-## 3. Quy trình ví dụ: tạo người dùng và cấp quyền nhóm
+## 3. Example Workflow: Creating a User and Granting Group Permissions
 
-Giả sử directory có cấu trúc:
+Suppose the directory has the structure:
 
 ~~~text
 dc=example,dc=org
@@ -89,7 +89,7 @@ dc=example,dc=org
     └── cn=svc-directory-compensator
 ~~~
 
-Entry người dùng Lan:
+User entry Lan:
 
 ~~~ldif
 dn: uid=lan,ou=people,dc=example,dc=org
@@ -114,15 +114,15 @@ cn: engineering
 member: uid=minh,ou=people,dc=example,dc=org
 ~~~
 
-Quy trình muốn:
-1. Tạo Lan ở trạng thái pending.
-2. Thêm DN của Lan vào member của engineering.
-3. Xác minh membership.
-4. Chuyển lifecycle sang active.
-5. Ghi nhận provisioning hoàn tất.
-6. Phát event và gửi notification.
+Desired workflow:
+1. Create Lan in pending state.
+2. Add Lan's DN to engineering's `member`.
+3. Verify membership.
+4. Transition lifecycle to active.
+5. Record provisioning completed.
+6. Publish event and send notification.
 
-`accountLifecycle` trong ví dụ là thuộc tính minh họa, chỉ dùng nếu schema và các ứng dụng tiêu thụ đã hỗ trợ. Nó không phải thuộc tính chuẩn chung của mọi LDAP server. Với Active Directory, trạng thái account enable/disable có semantics riêng; phải dùng adapter và quy tắc đúng server.
+`accountLifecycle` in this example is an illustrative attribute, to be used only if your schema and consuming applications support it. It is not a universal standard attribute across all LDAP servers. For Active Directory, account enable/disable status has specific semantics; use adapters and rules appropriate for the server.
 
 ~~~mermaid
 sequenceDiagram
@@ -145,26 +145,26 @@ sequenceDiagram
     API->>U: Send invitation
 ~~~
 
-Nếu thêm membership thất bại với một LDAP error response xác định, saga có thể bù bước Add user bằng Delete hoặc giữ lại account pending để retry theo policy. Nếu membership timeout và kết quả UNKNOWN, phải đối soát trước khi quyết định bù user; không thể giả định membership chưa được thêm.
+If adding membership fails with a definite LDAP error response, the saga can compensate the Add user step via Delete or retain the pending account for policy-driven retry. If membership times out with an `UNKNOWN` result, you must reconcile before deciding to compensate the user; you cannot assume the membership was not added.
 
-## 4. Các nhóm chi phí của compensation
+## 4. Cost Categories of Compensation
 
-Chi phí không chỉ là số LDAP request. Cần xem cả dữ liệu cần giữ, quyền cần cấp, thời gian xử lý và ảnh hưởng tới các consumer.
+Costs are not merely the number of LDAP requests. You must also consider retained data, required permissions, processing time, and impact on consumers.
 
-| Nhóm chi phí | Phát sinh từ đâu | Hệ quả |
+| Cost Category | Source | Consequence |
 | --- | --- | --- |
-| Đọc và snapshot | Đọc attribute trước khi Modify/Delete | Thêm round-trip, quyền Read và lưu dữ liệu |
-| Write amplification | Thao tác thuận cộng thao tác bù | Tăng tải LDAP và độ trễ |
-| Journal và retention | Lưu trạng thái từng bước, snapshot, retry | Tốn storage và công sức vận hành |
-| Quyền bổ sung | Delete, restore, Modify membership, Rename ngược | Tăng blast radius nếu credential bị lộ |
-| Concurrency | Kiểm tra version, identity và precondition | Cần control hoặc đối soát, xử lý conflict |
-| Side effect bên ngoài | Event, email, token, cache, downstream job | Cần corrective action hoặc cơ chế thu hồi riêng |
-| Vận hành | Compensation thất bại hoặc UNKNOWN | Cần dashboard, alert và quy trình xử lý thủ công |
-| Kiểm thử | Mô phỏng lỗi ở mọi ranh giới | Tăng số scenario và thời gian duy trì test |
+| Reads and snapshots | Reading attributes before Modify/Delete | Extra round-trips, Read permissions, and data storage |
+| Write amplification | Forward operations plus compensating operations | Increased LDAP load and latency |
+| Journal and retention | Persisting per-step state, snapshots, retries | Storage overhead and operational maintenance |
+| Additional permissions | Delete, restore, Modify membership, reverse Rename | Larger blast radius if credentials leak |
+| Concurrency | Checking versions, identities, and preconditions | Requires controls or reconciliation and conflict handling |
+| External side effects | Events, emails, tokens, caches, downstream jobs | Requires corrective actions or dedicated revocation |
+| Operations | Failed or UNKNOWN compensations | Requires dashboards, alerts, and manual remediation procedures |
+| Testing | Simulating failures at every boundary | More test scenarios and maintenance effort |
 
-### 4.1. Chi phí đọc trước khi ghi
+### 4.1. Cost of Reading Before Writing
 
-Để bù một Modify, ứng dụng thường cần biết giá trị cũ. Ví dụ:
+To compensate a Modify, the application usually needs the old value. For example:
 
 ~~~java
 Attributes before = ldapTemplate.lookup(
@@ -173,152 +173,152 @@ Attributes before = ldapTemplate.lookup(
 );
 ~~~
 
-Nếu chỉ lưu giá trị mới mà không lưu giá trị cũ, ứng dụng không biết phải khôi phục gì khi bước sau thất bại.
+If you only store the new value without storing the old value, the application will not know what to restore if a later step fails.
 
-Snapshot làm phát sinh:
-- Một hoặc nhiều Search/Lookup bổ sung.
-- Quyền đọc các attribute cần phục hồi.
-- Dung lượng lưu snapshot.
-- Quy định mã hóa và retention.
-- Rủi ro snapshot đã cũ do actor khác cập nhật sau lần đọc.
+Snapshots incur:
+- One or more extra Search/Lookup calls.
+- Read permission on the attributes needed for restoration.
+- Storage space for snapshots.
+- Encryption and retention requirements.
+- Risk of stale snapshots if another actor edits the entry after the read.
 
-Snapshot không tự tạo ra tính nhất quán. Nếu có concurrent update, compensation phải kiểm tra rằng entry vẫn ở version/giá trị do saga ghi trước khi restore.
+Snapshots do not create consistency by themselves. Under concurrent updates, compensation must verify that the entry still holds the version/value written by the saga before restoring.
 
-### 4.2. Chi phí write amplification
+### 4.2. Cost of Write Amplification
 
-Một workflow gồm 3 LDAP writes có thể phát sinh 3 writes bù. Một lần timeout còn có thể cần nhiều lần đọc đối soát.
+A workflow with 3 LDAP writes can generate 3 compensating writes. A single timeout can also require multiple reconciliation reads.
 
-Ví dụ:
+For example:
 - Add user.
 - Add member.
-- Modify lifecycle active.
-- Khi thất bại: Remove member.
-- Delete hoặc disable user.
-- Đối soát từng thao tác bù.
+- Modify lifecycle to active.
+- On failure: Remove member.
+- Delete or disable user.
+- Reconcile each compensating operation.
 
-Tải LDAP tăng khi lỗi xảy ra đúng lúc server đang quá tải. Compensation có thể làm tình hình tệ hơn nếu không có backoff, concurrency limit và circuit breaker phù hợp.
+LDAP load spikes precisely when errors occur under server overload. Compensation can worsen an outage without proper backoff, concurrency limits, and circuit breakers.
 
-### 4.3. Chi phí lưu trữ và bảo vệ journal
+### 4.3. Cost of Storing and Protecting the Journal
 
-Journal cần đủ thông tin để quyết định hành động tiếp theo, nhưng không nên sao chép toàn bộ directory entry một cách mặc định.
+The journal needs enough information to decide the next action, without copying the entire directory entry by default.
 
-Cần quyết định:
-- Lưu attribute nào để phục hồi.
-- Có cần lưu DN cũ và DN mới không.
-- Có lưu stable ID và fingerprint không.
-- Snapshot có chứa dữ liệu cá nhân hoặc thông tin nhạy cảm không.
-- Ai được đọc journal.
-- Thời gian giữ và cách xóa snapshot theo retention policy.
-- Audit record nào phải giữ lâu hơn snapshot.
+Decide:
+- Which attributes to store for restoration.
+- Whether old and new DNs must be stored.
+- Whether stable IDs and fingerprints are stored.
+- Whether snapshots contain personal or sensitive data.
+- Who is allowed to read the journal.
+- Retention periods and how snapshots are purged per policy.
+- Which audit records must outlive snapshots.
 
-Không lưu plaintext password, Bind password, private key hoặc token trong journal. Với password operation, compensation thường là một thao tác thay thế credential mới, không phải khôi phục secret cũ.
+Never store plaintext passwords, Bind passwords, private keys, or tokens in the journal. For password operations, compensation is usually issuing a new credential replacement rather than restoring an old secret.
 
-## 5. Quyền bổ sung mà compensation cần
+## 5. Additional Permissions Required by Compensation
 
-Quyền của luồng thuận và luồng bù có thể khác nhau. Một account chỉ được Add entry chưa chắc có quyền Delete entry để bù. Một account chỉ được Modify group membership chưa chắc có quyền đọc snapshot hoặc restore attribute.
+Permissions for the forward flow and compensating flow can differ. An account allowed to Add an entry may lack permission to Delete it for compensation. An account allowed to Modify group memberships may lack permission to read snapshots or restore attributes.
 
-Bảng sau mô tả quyền theo ví dụ OpenLDAP ACL; cú pháp và cách đánh giá ACL phải được kiểm tra trên server đang dùng.
+The table below illustrates permissions using OpenLDAP ACL concepts; exact syntax and ACL evaluation must be verified on your target server.
 
-| Thao tác thuận | Quyền thường cần cho luồng thuận | Compensation dự kiến | Quyền bổ sung có thể cần |
+| Forward Operation | Permissions Usually Needed for Forward Flow | Planned Compensation | Additional Permissions Possibly Needed |
 | --- | --- | --- | --- |
-| Add user | Add vào parent; quyền phù hợp trên entry mới | Delete user | Delete trên entry và quyền liên quan tới children của parent theo ACL server |
-| Add group member | Modify attribute member | Remove đúng member value | Modify member trên group |
-| Remove group member | Modify attribute member | Add lại member value | Modify member, và schema phải cho phép membership được phục hồi |
-| Replace attribute | Modify attribute | Restore giá trị cũ | Read giá trị cũ trước đó và Modify attribute |
-| Delete user | Delete entry | Recreate user | Add vào parent, Add attributes, có thể cần quyền tạo credential và các quan hệ liên quan |
-| Rename/Move | ModifyDN | Rename về DN cũ | Quyền Rename/Move ở nguồn/đích và quyền kiểm tra DN collision |
-| Disable account | Modify trạng thái account | Enable lại | Quyền Modify thuộc tính trạng thái |
-| Enable account | Modify trạng thái account | Disable lại | Quyền Modify thuộc tính trạng thái |
-| Phát event | Quyền publish | Phát event điều chỉnh | Quyền publish event loại corrective/revoked |
-| Gửi email | Quyền gửi notification | Gửi thông báo sửa sai | Không thể thu hồi email đã nhận; cần policy notification khác |
+| Add user | Add on parent; appropriate rights on new entry | Delete user | Delete on entry and parent `children` rights per server ACLs |
+| Add group member | Modify member attribute | Remove exact member value | Modify member on group |
+| Remove group member | Modify member attribute | Re-add member value | Modify member, and schema must allow membership restoration |
+| Replace attribute | Modify attribute | Restore old value | Read prior value beforehand and Modify attribute |
+| Delete user | Delete entry | Recreate user | Add on parent, Add attributes, possibly credential-creation and relationship permissions |
+| Rename/Move | ModifyDN | Rename back to old DN | Rename/Move at source/destination and permission to check DN collisions |
+| Disable account | Modify account status | Re-enable | Modify status attribute |
+| Enable account | Modify account status | Re-disable | Modify status attribute |
+| Publish event | Publish permission | Publish corrective event | Permission to publish corrective/revoked events |
+| Send email | Notification send permission | Send corrective notice | Cannot recall delivered email; needs separate notification policy |
 
-### 5.1. OpenLDAP Delete có thể cần quyền trên cả entry và parent
+### 5.1. OpenLDAP Delete May Require Permissions on Both Entry and Parent
 
-Với OpenLDAP, ACL cho Delete liên quan đến quyền trên pseudo-attribute `entry` của entry đích và `children` của parent entry. Chi tiết phụ thuộc thứ tự ACL và cấu hình thực tế.
+In OpenLDAP, ACLs for Delete involve permissions on the target entry's `entry` pseudo-attribute and the parent entry's `children` pseudo-attribute. Details depend on ACL ordering and actual configuration.
 
-Điều đó có nghĩa một service account được phép Add một entry chưa chắc đã được phép Delete entry ấy. Khi thiết kế compensator, cần kiểm thử bằng đúng Bind DN và ACL, không dùng rootdn để xác nhận.
+This means a service account permitted to Add an entry is not automatically permitted to Delete it. When designing a compensator, test using the exact Bind DN and ACLs—never use `rootdn` to validate.
 
-Active Directory có ACL model khác, gồm quyền Delete trên object và/hoặc Delete Child tại parent tùy loại đối tượng và policy. Không áp cú pháp ACL OpenLDAP cho AD.
+Active Directory has a different ACL model, involving Delete on the object and/or Delete Child on the parent depending on object type and policy. Never apply OpenLDAP ACL syntax to AD.
 
-### 5.2. Snapshot làm tăng quyền Read
+### 5.2. Snapshots Increase Read Permissions
 
-Một compensator cần khôi phục attribute cũ phải biết giá trị cũ. Điều này có thể đòi quyền Search/Read trên các attribute mà luồng thuận không cần đọc.
+A compensator that restores an old attribute must know its old value. This can require Search/Read permissions on attributes that the forward flow never needed to read.
 
-Ví dụ:
-- Luồng thuận chỉ Replace `title`.
-- Luồng bù cần biết `title` trước đó.
-- Nếu attribute bị ACL ẩn, snapshot không đầy đủ và không thể restore chính xác.
+For example:
+- Forward flow only Replaces `title`.
+- Compensating flow needs the previous `title`.
+- If the attribute is hidden by ACLs, the snapshot is incomplete and cannot restore accurately.
 
-Không mở quyền Read rộng trên toàn directory chỉ để bù một vài attribute. Chỉ đọc các field cần thiết trong base DN hẹp.
+Never open broad Read permissions across the entire directory just to compensate a few attributes. Read only the required fields within a narrow base DN.
 
-### 5.3. Quyền phục hồi Delete thường rộng hơn quyền ghi thông thường
+### 5.3. Delete Recovery Permissions Are Usually Broader Than Normal Writes
 
-Để xóa user đã tạo, compensator cần Delete. Để phục hồi một user đã bị xóa, nó cần Add vào parent, tạo lại attributes, xử lý group membership và có thể provision credential mới.
+To delete a newly created user, the compensator needs Delete. To restore a deleted user, it needs Add on the parent, attribute creation, group membership restoration, and possibly provisioning new credentials.
 
-Recreate không khôi phục các operational attributes do server quản lý. Vì vậy, cấp quyền restore không đồng nghĩa ứng dụng có thể khôi phục nguyên trạng entry cũ.
+Recreating does not restore server-managed operational attributes. Thus, granting restore permissions does not mean the application can restore the exact prior entry intact.
 
-### 5.4. Tách identity của writer và compensator
+### 5.4. Separating Writer and Compensator Identities
 
-Có thể dùng hai Bind identity:
-- `directoryWriter` cho operation thuận trong phạm vi OU cụ thể.
-- `directoryCompensator` cho các action bù đã được phê duyệt.
+You can use two Bind identities:
+- `directoryWriter` for forward operations within specific OUs.
+- `directoryCompensator` for approved compensating actions.
 
-Tách identity giúp audit biết ai thực hiện bước thuận và ai thực hiện bước bù. Tuy nhiên, account compensator có quyền mạnh hơn sẽ trở thành mục tiêu có giá trị cao.
+Separating identities helps audits distinguish who ran forward steps versus compensating steps. However, a more privileged compensator account becomes a high-value target.
 
-Các nguyên tắc:
-- Giới hạn subtree, attribute và operation.
-- Secret riêng, xoay vòng riêng.
-- Không cấp quyền quản trị toàn directory nếu chỉ cần bù trong `ou=people` và `ou=groups`.
-- Không tự động chuyển sang rootdn/Domain Admin khi writer bị ACL từ chối.
-- Ghi actor, saga ID, target stable ID và lý do của mọi thao tác bù.
-- Có policy phê duyệt riêng cho compensation phá hủy như Delete hoặc recursive cleanup.
+Guidelines:
+- Scope subtrees, attributes, and operations tightly.
+- Separate secrets and separate rotation schedules.
+- Never grant directory-wide admin rights if compensation only touches `ou=people` and `ou=groups`.
+- Never automatically fall back to `rootdn`/Domain Admin when the writer hits an ACL denial.
+- Record the actor, saga ID, target stable ID, and reason for every compensating operation.
+- Enforce separate approval policies for destructive compensations such as Delete or recursive cleanup.
 
-### 5.5. Ma trận quyền là một phần của thiết kế
+### 5.5. A Permission Matrix Is Part of the Design
 
-Trước khi triển khai saga, tạo ma trận rõ ràng:
+Before deploying a saga, build an explicit matrix:
 
-| Identity | People OU | Groups OU | Journal DB | Event bus |
+| Identity | People OU | Groups OU | Journal DB | Event Bus |
 | --- | --- | --- | --- | --- |
-| API reader | Search/Read cần thiết | Search/Read cần thiết | Read operation status | Không publish |
-| Directory writer | Add/Modify/Read theo workflow | Modify membership | Ghi saga step | Không publish trực tiếp nếu không cần |
-| Compensator | Delete/Modify giới hạn | Modify membership giới hạn | Đọc journal, ghi compensation result | Publish corrective event nếu được giao |
-| Reconciliation worker | Read/Lookup | Read/Lookup | Ghi trạng thái đối soát | Không phát event cho tới khi policy xác nhận |
-| Notification worker | Không cần LDAP write | Không cần LDAP write | Đọc outbox | Gửi email/notification |
+| API reader | Required Search/Read | Required Search/Read | Read operation status | Do not publish |
+| Directory writer | Workflow-scoped Add/Modify/Read | Modify membership | Write saga steps | Do not publish directly unless needed |
+| Compensator | Scoped Delete/Modify | Scoped Modify membership | Read journal, write compensation results | Publish corrective event if assigned |
+| Reconciliation worker | Read/Lookup | Read/Lookup | Write reconciliation state | Do not emit events until policy confirms |
+| Notification worker | No LDAP write needed | No LDAP write needed | Read outbox | Send email/notification |
 
-Đây là ma trận minh họa. Quyền thực tế cần dựa trên ACL, schema và server. Không gom tất cả vào một service account có quyền Read/Write/Delete toàn bộ directory chỉ để code đơn giản hơn.
+This matrix is illustrative. Real permissions must be grounded in your ACLs, schema, and server. Never lump everything into one service account with directory-wide Read/Write/Delete merely to simplify code.
 
-## 6. Không phải operation nào cũng có compensation hoàn hảo
+## 6. Not Every Operation Has a Perfect Compensation
 
-Một compensation đúng cần xét dữ liệu cũ, identity, quan hệ và side effect. “Gửi lệnh ngược lại” chưa đủ.
+Proper compensation must consider old data, identity, relationships, and side effects. "Sending the opposite command" is not enough.
 
-### 6.1. Add entry rồi Delete entry
+### 6.1. Add Entry Followed by Delete Entry
 
-Luồng thuận:
+Forward flow:
 
 ~~~java
 ldapTemplate.bind(personDn, null, personAttributes);
 ~~~
 
-Compensation có thể là:
+Compensation can be:
 
 ~~~java
 ldapTemplate.unbind(personDn);
 ~~~
 
-Chỉ xóa khi:
-- Add ban đầu được xác nhận thành công.
-- Entry vẫn có stable provisioning ID của saga.
-- Entry chưa bị một actor khác sửa đổi hoặc nhận thêm dữ liệu nghiệp vụ.
-- Không có child entry cần giữ lại.
-- Không có quy tắc retention cấm xóa.
+Delete only when:
+- The initial Add was confirmed succeeded.
+- The entry still carries the saga's stable provisioning ID.
+- The entry has not been edited by another actor or received additional business data.
+- There are no child entries that must be kept.
+- No retention policy forbids deletion.
 
-LDAP Delete chuẩn chỉ xóa entry lá. Nếu entry đã có children, Delete có thể bị từ chối. Không dùng recursive delete như một cách bù mặc định.
+Standard LDAP Delete only removes leaf entries. If the entry already has children, Delete can be rejected. Never use recursive delete as a default compensation.
 
-Nếu entry đã được hệ thống khác dùng, disable/tombstone có thể phù hợp hơn hard delete.
+If the entry has already been used by other systems, disable/tombstone may be safer than hard delete.
 
-### 6.2. Add group member rồi Remove member
+### 6.2. Add Group Member Followed by Remove Member
 
-Luồng thuận:
+Forward flow:
 
 ~~~java
 ModificationItem addMember = new ModificationItem(
@@ -342,13 +342,13 @@ ldapTemplate.modifyAttributes(
         new ModificationItem[] { removeMember });
 ~~~
 
-Đây là thao tác bù hợp lý nếu membership được thêm bởi saga và chưa bị actor khác thay đổi.
+This is a sound compensation if the membership was added by the saga and has not been altered by another actor.
 
-Nhưng với schema `groupOfNames`, group thường phải có ít nhất một `member`. Nếu xóa thành viên cuối cùng, server có thể từ chối do schema violation. Khi đó phải có policy riêng: giữ member kỹ thuật hợp lệ, xóa group nếu đúng nghiệp vụ, hoặc dùng loại group/schema cho phép rỗng. Không xóa member cuối cùng rồi giả định compensation luôn hợp lệ.
+However, with the `groupOfNames` schema, a group normally must have at least one `member`. Removing the last member can be rejected as a schema violation. In that case, you need an explicit policy: retain a valid technical placeholder member, delete the group if business-appropriate, or use a group type/schema that permits empty groups. Never remove the last member assuming compensation is always valid.
 
-### 6.3. Modify attribute rồi khôi phục giá trị cũ
+### 6.3. Modify Attribute Followed by Restoring Old Value
 
-Ví dụ luồng thuận:
+Forward flow example:
 
 ~~~java
 ModificationItem updateTitle = new ModificationItem(
@@ -360,110 +360,110 @@ ldapTemplate.modifyAttributes(
         new ModificationItem[] { updateTitle });
 ~~~
 
-Compensation cần snapshot giá trị `title` trước khi sửa, sau đó Replace về giá trị cũ.
+Compensation needs a snapshot of `title` before modification, and then Replaces it back to the old value.
 
-Rủi ro: người quản trị có thể đã thay `title` thành `Engineering Manager` sau operation của saga. Nếu compensator Replace về `Developer`, nó ghi đè thay đổi mới.
+Risk: an administrator may have changed `title` to `Engineering Manager` after the saga's operation. If the compensator Replaces it with `Developer`, it overwrites the newer change.
 
-Vì vậy, cần:
-- Ghi stable ID và version/precondition khi đọc.
-- Kiểm tra giá trị hiện tại vẫn là giá trị saga đã ghi.
-- Chỉ restore nếu precondition còn đúng.
-- Nếu có thay đổi khác, ghi CONFLICT và yêu cầu xử lý.
+Therefore, you must:
+- Record a stable ID and version/precondition during the read.
+- Verify the current value is still the value written by the saga.
+- Restore only if the precondition still holds.
+- If another change occurred, record `CONFLICT` and escalate for handling.
 
-### 6.4. Delete rồi Add lại không phải restore hoàn hảo
+### 6.4. Delete Followed by Re-Add Is Not a Perfect Restore
 
-Sau Delete, một số thông tin có thể không đọc lại được hoặc không được phép lưu trong snapshot:
-- Password hash/secret.
+After Delete, certain data cannot be read back or must not be stored in snapshots:
+- Password hashes/secrets.
 - Operational attributes.
-- UUID/CSN/timestamp.
+- UUID/CSN/timestamps.
 - Server-generated metadata.
-- Quan hệ được plugin/overlay duy trì.
-- Audit event và replication history.
+- Relationships maintained by plugins/overlays.
+- Audit events and replication history.
 
-Nếu phải phục hồi một entry đã xóa, đó là **re-provisioning** theo dữ liệu được phép khôi phục, không phải rollback nguyên trạng. Cần tạo identity mới hoặc xử lý stable identifier theo policy của directory.
+If a deleted entry must be restored, that is **re-provisioning** from recoverable data, not an exact rollback. You must generate a new identity or handle stable identifiers per directory policy.
 
-### 6.5. Rename/Move rồi rename ngược
+### 6.5. Rename/Move Followed by Reverse Rename
 
-Spring LDAP có thể gọi:
+Spring LDAP can call:
 
 ~~~java
 ldapTemplate.rename(oldDn, newDn);
 ~~~
 
-Compensation có thể rename từ DN mới về DN cũ. Nhưng thao tác bù có thể thất bại nếu DN cũ đã được entry khác sử dụng, parent OU cũ đã bị xóa, entry đã được di chuyển tiếp, RDN attribute bị thay đổi hoặc ACL ở nguồn/đích không cho Rename.
+Compensation can rename from the new DN back to the old DN. However, compensation can fail if the old DN is now occupied by another entry, the old parent OU was deleted, the entry was moved further, the RDN attribute changed, or source/destination ACLs forbid Rename.
 
-Đối soát cả hai DN và stable identity trước khi rename ngược. Không dùng DN đơn thuần để xác định đúng object sau khi rename.
+Reconcile both DNs and the stable identity before renaming back. Never rely solely on DN to verify it is still the right object after a rename.
 
-### 6.6. Password không thể rollback bằng snapshot thông thường
+### 6.6. Passwords Cannot Be Rolled Back Using Ordinary Snapshots
 
-Password thường được lưu dưới dạng hash hoặc xử lý qua password operation của server. Ứng dụng không thể đọc plaintext password cũ để khôi phục.
+Passwords are usually stored as hashes or processed via server password operations. The application cannot read the old plaintext password to restore it.
 
-Nếu password mới đã được đặt nhưng workflow thất bại, hành động phù hợp có thể là disable account, yêu cầu reset password mới, thu hồi session/token liên quan, gửi thông báo bảo mật hoặc chuyển sang quy trình helpdesk/identity management.
+If a new password was set but the workflow fails, appropriate actions may include disabling the account, requiring a fresh password reset, revoking related sessions/tokens, sending a security notice, or escalating to helpdesk/identity management.
 
-Không lưu password cũ hoặc password mới trong saga journal để cố tạo compensation giả.
+Never store old or new passwords in the saga journal to fabricate a fake compensation.
 
-## 7. Side effect nào bên ngoài LDAP có thể nhìn thấy?
+## 7. Which Side Effects Outside LDAP Can Be Observed?
 
-Một thay đổi LDAP có thể được quan sát bởi nhiều thành phần khác trước khi saga hoàn tất.
+An LDAP change can be observed by multiple components before a saga finishes.
 
-| Side effect | Ai có thể nhìn thấy? | Có thể đảo ngược không? |
+| Side Effect | Who Can Observe It? | Is It Reversible? |
 | --- | --- | --- |
-| Entry được Add | Ứng dụng Search directory, đồng bộ, admin | Có thể Delete/Disable, nhưng audit và identity không biến mất |
-| Group membership được Modify | Authorization service, ứng dụng phân quyền | Có thể Remove, nhưng quyền có thể đã được sử dụng |
-| Account được Enable | Người dùng, hệ thống đăng nhập | Có thể Disable, nhưng session đã cấp cần thu hồi riêng |
-| Event được publish | Consumer, data lake, audit pipeline | Không xóa được việc consumer đã nhận; có thể phát corrective event |
-| Email được gửi | Người nhận và mail gateway | Không thể thu hồi đáng tin cậy; chỉ gửi thông báo đính chính |
-| Token được cấp | Client, API gateway, resource server | Cần revoke/expire token; token offline có thể còn hiệu lực tới hạn |
-| Cache/search index | Ứng dụng đọc cache, search UI | Có thể invalidate/rebuild, nhưng có cửa sổ dữ liệu cũ |
-| Audit log | Security/SOC, compliance | Không được xóa để giả vờ operation chưa xảy ra |
-| Replication | LDAP replica/DC khác | Không thể “làm như chưa từng replicate”; cần ghi thay đổi tiếp theo |
-| Webhook/downstream job | Hệ thống tích hợp | Cần compensation hoặc event sửa sai theo hợp đồng |
+| Entry Added | Directory search apps, sync jobs, admins | Can Delete/Disable, though audits and identity events remain |
+| Group membership Modified | Authorization services, access-control apps | Can Remove, though access may have already been used |
+| Account Enabled | Users, login systems | Can Disable, though issued sessions must be revoked separately |
+| Event published | Consumers, data lakes, audit pipelines | Cannot erase consumer receipt; can publish corrective event |
+| Email sent | Recipients and mail gateways | Cannot reliably recall; can only send a correction notice |
+| Token issued | Clients, API gateways, resource servers | Must revoke/expire token; offline tokens may stay valid until expiry |
+| Cache/search index | Apps reading caches, search UIs | Can invalidate/rebuild, leaving a stale-data window |
+| Audit log | Security/SOC, compliance | Must never be deleted to pretend the operation never happened |
+| Replication | Other LDAP replicas/DCs | Cannot "un-replicate"; must write subsequent changes |
+| Webhook/downstream job | Integrated systems | Requires compensation or corrective event per contract |
 
-### 7.1. Membership có thể tạo quyền ngay lập tức
+### 7.1. Membership Can Grant Access Immediately
 
-Nếu một hệ thống authorization đọc `member` để cấp quyền truy cập repository, thêm user vào group có thể cấp quyền ngay sau khi directory cập nhật.
+If an authorization system reads `member` to grant repository access, adding a user to a group can confer privileges as soon as the directory updates.
 
-Nếu saga sau đó Remove member:
-- User có thể đã tải dữ liệu.
-- API token có thể đã được cấp.
-- Job nền có thể đã bắt đầu.
-- Cache authorization có thể chưa hết hạn.
-- Một replica khác có thể vẫn nhìn thấy membership cũ.
+If the saga subsequently Removes the member:
+- The user may have already downloaded data.
+- An API token may have already been issued.
+- A background job may have already started.
+- An authorization cache may not have expired yet.
+- Another replica may still show the old membership.
 
-Remove membership là bước bù directory; nó không tự thu hồi dữ liệu đã truy cập hoặc credential đã cấp.
+Removing membership is a directory compensation step; it does not automatically claw back already-accessed data or already-issued credentials.
 
-### 7.2. Enable account có thể phát sinh session
+### 7.2. Enabling an Account Can Spawn Sessions
 
-Khi account được bật, người dùng hoặc hệ thống SSO có thể đăng nhập. Disable account sau đó không nhất thiết thu hồi session hiện có, refresh token, access token đã ký, cookie ở browser, credential cache ở client hoặc session trên ứng dụng downstream.
+Once an account is enabled, the user or SSO system can sign in. Disabling the account later does not necessarily invalidate active sessions, refresh tokens, signed access tokens, browser cookies, client credential caches, or downstream app sessions.
 
-Nếu enable là bước cuối trước khi công bố, cần phối hợp với session/token service để thu hồi khi compensation yêu cầu.
+If enabling is the final step before publishing, coordinate with session/token services to revoke active grants when compensation demands it.
 
-### 7.3. Event và email không thể “undo”
+### 7.3. Events and Emails Cannot Be "Undone"
 
-Một event `PersonProvisioned` đã được consumer nhận có thể tạo account ở ứng dụng khác, cấp license, gửi welcome email, tạo ticket/record HR hoặc kích hoạt workflow onboarding.
+A `PersonProvisioned` event received by a consumer may have already created an account in another app, assigned a license, sent a welcome email, opened an HR ticket/record, or triggered an onboarding workflow.
 
-Phát một event `PersonProvisioningCancelled` không làm event đầu biến mất. Consumer cần hiểu event điều chỉnh và xử lý idempotent theo saga/resource ID.
+Publishing a `PersonProvisioningCancelled` event does not erase the first event. Consumers must understand corrective events and process idempotently by saga/resource ID.
 
-Email đã gửi cũng không thể thu hồi đáng tin cậy. Có thể gửi email đính chính, nhưng người nhận đã nhìn thấy nội dung đầu tiên.
+Sent emails likewise cannot be reliably recalled. You can send a corrective email, but the recipient has already seen the first one.
 
-### 7.4. Audit phải giữ cả hành động thuận và hành động bù
+### 7.4. Audits Must Retain Both Forward and Compensating Actions
 
-Không xóa log hoặc audit record của operation thuận khi compensation chạy. Audit nên thể hiện ai yêu cầu operation, saga ID/operation ID, LDAP target stable ID, operation thuận và kết quả, lý do compensation, actor/identity thực hiện compensation, kết quả compensation và corrective action đã phát.
+Never delete logs or audit records of forward operations when compensation runs. Audits should reflect who requested the operation, saga ID/operation ID, protected LDAP target stable ID, forward operation and outcome, compensation reason, actor/identity performing compensation, compensation outcome, and any corrective actions emitted.
 
-Audit là lịch sử sự kiện, không phải bản sao trạng thái hiện tại. Xóa audit để tạo cảm giác rollback hoàn hảo là sai cả về kỹ thuật lẫn vận hành.
+An audit is an event history, not a snapshot of current state. Deleting audits to fabricate a spotless rollback is wrong both technically and operationally.
 
-## 8. Giảm side effect bằng trạng thái pending và staged activation
+## 8. Reducing Side Effects with Pending States and Staged Activation
 
-Một cách giảm chi phí compensation là trì hoãn thời điểm entry trở nên hữu dụng với hệ thống khác.
+One way to reduce compensation cost is delaying the moment an entry becomes usable to other systems.
 
-Quy trình gợi ý:
+Suggested workflow:
 
-1. Add entry với trạng thái pending/disabled.
-2. Hoàn tất các thuộc tính cần thiết.
-3. Cập nhật group membership.
-4. Xác minh DN, stable ID và membership.
-5. Bật account hoặc chuyển lifecycle sang active.
-6. Chỉ sau khi trạng thái active được xác nhận, phát event công khai và gửi notification.
+1. Add entry in pending/disabled state.
+2. Populate required attributes.
+3. Update group memberships.
+4. Verify DN, stable ID, and memberships.
+5. Enable the account or transition lifecycle to active.
+6. Only after active state is confirmed, publish public events and send notifications.
 
 ~~~mermaid
 flowchart TD
@@ -479,164 +479,164 @@ flowchart TD
     J --> K["Send notification"]
 ~~~
 
-### 8.1. Pending phải được consumer thực sự tôn trọng
+### 8.1. Pending Must Genuinely Be Respected by Consumers
 
-Chỉ thêm attribute `accountLifecycle=pending` không đủ nếu các ứng dụng khác bỏ qua attribute này và vẫn coi entry là active.
+Merely adding `accountLifecycle=pending` is useless if other apps ignore that attribute and treat the entry as active anyway.
 
-Cần xác định:
-- Hệ thống đăng nhập có kiểm tra lifecycle không.
-- Group authorization có loại user pending khỏi quyết định không.
-- Search API có lọc pending không.
-- Đồng bộ downstream có bỏ qua pending không.
-- Admin UI có hiển thị trạng thái pending rõ ràng không.
+Verify:
+- Does the sign-in system check lifecycle?
+- Does group authorization exclude pending users from access decisions?
+- Does the search API filter out pending users?
+- Do downstream sync jobs skip pending users?
+- Does the Admin UI display pending status clearly?
 
-Nếu không thể bảo đảm mọi consumer hiểu thuộc tính, dùng cơ chế activation có semantics thật của directory hoặc giữ entry ở vùng staging/OU chưa được consumer sử dụng.
+If you cannot guarantee every consumer honors the attribute, use an activation mechanism with real directory semantics or keep the entry in a staging area/OU not queried by consumers.
 
-### 8.2. Active/disabled là server-specific
+### 8.2. Active/Disabled Is Server-Specific
 
-LDAP không có một attribute `enabled` phổ quát cho mọi server. Active Directory dùng quy tắc riêng như `userAccountControl`; các directory khác có thể dùng schema/policy khác.
+LDAP has no single universal `enabled` attribute across all servers. Active Directory uses specific rules like `userAccountControl`; other directories use different schemas/policies.
 
-Không dùng một đoạn code generic Replace `accountLifecycle` rồi tuyên bố đã disable đăng nhập nếu hệ thống xác thực không kiểm tra attribute đó.
+Never run a generic Replace on `accountLifecycle` and claim sign-in is disabled if the authentication system does not check that attribute.
 
-### 8.3. Staging không loại bỏ hoàn toàn compensation
+### 8.3. Staging Does Not Eliminate Compensation Completely
 
-Staged activation giảm khả năng side effect xảy ra trước khi provisioning hoàn tất. Nhưng vẫn cần compensation nếu Add pending user đã tạo entry, group membership đã được thêm, một bước activation timeout, một external consumer nhìn thấy pending hoặc directory/database gặp lỗi sau khi đã ghi.
+Staged activation reduces the chance of external side effects before provisioning completes. Still, compensation is needed if adding the pending user already created the entry, group membership was already added, activation timed out, an external consumer observed pending entries, or the directory/database failed after writing.
 
-Nó giảm phạm vi phải sửa sai, không biến workflow thành transaction nguyên tử.
+It shrinks the blast radius to repair; it does not turn the workflow into an atomic transaction.
 
-## 9. Thiết kế saga journal cho cả bước thuận và bước bù
+## 9. Designing a Saga Journal for Both Forward and Compensating Steps
 
-Một journal hữu ích phải trả lời được:
-- Bước thuận nào đã được gửi?
-- Bước nào đã được xác nhận?
-- Bước nào UNKNOWN?
-- Compensation nào đã được lập kế hoạch?
-- Compensation nào đã chạy và kết quả ra sao?
-- External side effect nào đã phát?
-- Còn quyền hoặc hành động thu hồi nào cần thực hiện?
+A useful journal must answer:
+- Which forward steps were sent?
+- Which steps were confirmed?
+- Which steps are `UNKNOWN`?
+- Which compensations were planned?
+- Which compensations ran and with what outcome?
+- Which external side effects were emitted?
+- Which privileges or revocations still need execution?
 
-Ví dụ cấu trúc:
+Example structure:
 
-| Field | Ý nghĩa |
+| Field | Meaning |
 | --- | --- |
-| `sagaId` | ID của toàn bộ workflow |
-| `operationId` | ID duy nhất của từng bước |
+| `sagaId` | ID of the overall workflow |
+| `operationId` | Unique ID of each step |
 | `stepName` | ADD_PERSON, ADD_MEMBER, ACTIVATE, PUBLISH_EVENT |
 | `forwardStatus` | PREPARED, DISPATCHING, APPLIED, REJECTED, UNKNOWN |
 | `compensationStatus` | NOT_REQUIRED, PENDING, DISPATCHING, APPLIED, FAILED, UNKNOWN |
-| `targetDn` | DN được thao tác |
-| `stableId` | Định danh entry không đổi theo policy |
-| `beforeState` | Snapshot tối thiểu cần cho compensation |
-| `expectedAfterState` | Trạng thái mà bước thuận dự kiến tạo |
+| `targetDn` | Target DN operated on |
+| `stableId` | Immutable entry identifier per policy |
+| `beforeState` | Minimal snapshot needed for compensation |
+| `expectedAfterState` | State the forward step expects to produce |
 | `externalEffectStatus` | NOT_SENT, SENT, CONFIRMED, CORRECTION_REQUIRED |
-| `attemptCount` | Số lần dispatch/reconcile/compensate |
-| `lastFailureType` | Loại lỗi kỹ thuật, không chứa secret |
-| `createdAt` / `updatedAt` | Thời điểm cập nhật |
+| `attemptCount` | Number of dispatch/reconcile/compensate attempts |
+| `lastFailureType` | Technical error category, containing no secrets |
+| `createdAt` / `updatedAt` | Update timestamps |
 
-### 9.1. Lưu journal trước khi gửi request
+### 9.1. Persist the Journal Before Sending Requests
 
-Thứ tự an toàn:
+Safe ordering:
 
 ~~~text
-1. Ghi saga và bước ở PREPARED.
-2. Claim bước bằng compare-and-set sang DISPATCHING.
-3. Gửi LDAP request.
-4. Nhận success -> APPLIED.
-5. Nhận LDAP error xác định -> REJECTED.
-6. Mất response -> UNKNOWN.
+1. Write saga and step in PREPARED.
+2. Claim step via compare-and-set to DISPATCHING.
+3. Send LDAP request.
+4. Receive success -> APPLIED.
+5. Receive definite LDAP error -> REJECTED.
+6. Lose response -> UNKNOWN.
 ~~~
 
-Nếu process chết khi journal còn `DISPATCHING`, recovery worker phải xem kết quả là chưa rõ. Không được giả định request chưa rời process.
+If the process dies while the journal is in `DISPATCHING`, the recovery worker must treat the outcome as unknown. Never assume the request never left the process.
 
-### 9.2. Snapshot cần được tối thiểu hóa
+### 9.2. Snapshots Must Be Minimized
 
-Không lưu toàn bộ `Attributes` một cách mặc định. Chỉ lưu field cần phục hồi và có căn cứ nghiệp vụ.
+Never store full `Attributes` by default. Store only the fields needed for recovery with clear business justification.
 
-Ví dụ snapshot: giá trị `title` cũ, danh sách group membership mà saga dự kiến thay đổi, DN cũ trước ModifyDN, stable ID và provisioning marker, giá trị lifecycle trước/sau.
+Examples of snapshot data: old `title` value, list of group memberships the saga intends to change, old DN before ModifyDN, stable ID and provisioning marker, before/after lifecycle values.
 
-Snapshot có thể chứa dữ liệu nhân sự. Mã hóa khi lưu, giới hạn quyền truy cập và đặt retention phù hợp. Không lưu password, Bind credential hoặc token.
+Snapshots can contain HR/personal data. Encrypt at rest, restrict read access, and set proper retention. Never store passwords, Bind credentials, or tokens.
 
-### 9.3. Không xóa journal khi compensation xong
+### 9.3. Do Not Delete the Journal When Compensation Finishes
 
-Giữ record theo retention policy để audit và phân tích. Có thể xóa snapshot nhạy cảm sớm hơn, nhưng giữ event metadata và kết quả để chứng minh operation thuận đã làm gì, compensation đã làm gì, vì sao phải bù và có external side effect nào cần corrective action.
+Retain records per retention policy for audit and analysis. Sensitive snapshots can be purged earlier, while preserving event metadata and outcomes to prove what forward operations did, what compensations did, why compensation ran, and which external side effects required corrective action.
 
-## 10. Chỉ bù bước đã xác nhận áp dụng
+## 10. Compensate Only Confirmed Applied Steps
 
-Một quy tắc quan trọng là không bù theo suy đoán.
+A key rule is never compensating by guesswork.
 
-| Forward status | Hành động |
+| Forward Status | Action |
 | --- | --- |
-| `APPLIED` | Có thể lập kế hoạch compensation nếu policy yêu cầu. |
-| `REJECTED` | Không bù bước này; xử lý lỗi đã xác nhận. |
-| `UNKNOWN` | Đối soát trạng thái directory trước; không bù hoặc retry mù. |
-| `PREPARED` chưa dispatch | Không có side effect LDAP; có thể hủy bước. |
-| `DISPATCHING` sau process crash | Xem như UNKNOWN cho tới khi có bằng chứng. |
-| `CONFLICT` | Dừng tự động, không ghi đè trạng thái khác. |
+| `APPLIED` | Can plan compensation if policy requires. |
+| `REJECTED` | Do not compensate this step; handle the confirmed error. |
+| `UNKNOWN` | Reconcile directory state first; do not blindly compensate or retry. |
+| `PREPARED` not yet dispatched | No LDAP side effect; step can be canceled. |
+| `DISPATCHING` after process crash | Treat as `UNKNOWN` until proven otherwise. |
+| `CONFLICT` | Stop automation; do not overwrite another state. |
 
-### 10.1. Vì sao không bù khi UNKNOWN?
+### 10.1. Why Not Compensate While UNKNOWN?
 
-Giả sử Add group membership timeout. Nếu saga lập tức Remove member:
-- Nếu Add chưa được áp dụng, Remove có thể xóa membership tồn tại từ trước.
-- Nếu Add đã được áp dụng, Remove có thể đúng.
-- Nếu một actor khác vừa thêm membership vì lý do khác, Remove có thể xóa quyền hợp lệ của họ.
+Suppose adding group membership timed out. If the saga immediately removes the member:
+- If Add never applied, Remove might delete a pre-existing membership.
+- If Add applied, Remove might be right.
+- If another actor just added the membership for a different reason, Remove would strip their valid permission.
 
-Trước khi bù, cần xác minh member value có tồn tại và việc thêm có thuộc saga hay không. DN/member value không tự mang provenance. Có thể cần journal, marker nghiệp vụ hoặc quy tắc ownership để biết saga có quyền đảo ngược thay đổi này.
+Before compensating, verify that the member value exists and that the addition belonged to this saga. DNs and member values do not carry provenance on their own. You may need a journal, business marker, or ownership rule to know whether the saga has the right to reverse that change.
 
-### 10.2. Compensation theo thứ tự ngược
+### 10.2. Reverse-Order Compensation
 
-Nếu các bước thuận là A → B → C, thường lập kế hoạch bù theo C → B → A. Nhưng thứ tự ngược chỉ là điểm bắt đầu; phải xét dependency và side effect.
+If forward steps are A -> B -> C, compensation is usually planned as C -> B -> A. However, reverse order is only a starting point; evaluate dependencies and side effects.
 
-Ví dụ:
-- Disable account trước khi remove group membership nếu cần chặn đăng nhập ngay.
-- Revoke token trước khi xóa user nếu token có thể còn dùng được.
-- Remove membership trước khi Delete user nếu group schema/ACL yêu cầu.
-- Giữ audit và phát corrective event sau khi đã xác định trạng thái.
+For example:
+- Disable the account before removing group membership if sign-in must be blocked immediately.
+- Revoke tokens before deleting the user if tokens could remain usable.
+- Remove membership before deleting the user if group schema/ACLs require it.
+- Preserve audits and publish corrective events after verifying state.
 
-Không áp dụng reverse order máy móc nếu nó tạo ra cửa sổ truy cập trái phép.
+Never apply reverse order mechanically if it opens an unauthorized access window.
 
-## 11. Compensation phải có precondition và idempotency
+## 11. Compensation Must Have Preconditions and Idempotency
 
-Một thao tác bù có thể được retry do timeout hoặc worker restart. Cần thiết kế để lần chạy lại không làm hỏng trạng thái mới.
+A compensating operation may be retried after timeouts or worker restarts. Design it so re-executions do not corrupt newer state.
 
-### 11.1. Kiểm tra stable identity trước khi Delete
+### 11.1. Check Stable Identity Before Deleting
 
-Không chỉ kiểm tra DN tồn tại. DN có thể được tái sử dụng.
+Do not check only whether the DN exists. DNs can be reused.
 
-Trước khi xóa entry đã tạo:
-1. Lookup DN.
-2. So stable ID hoặc provisioning marker.
-3. Kiểm tra trạng thái hiện tại vẫn thuộc saga.
-4. Kiểm tra không có thay đổi ngoài phạm vi được phép.
-5. Chỉ Delete khi precondition còn đúng.
+Before deleting a created entry:
+1. Lookup the DN.
+2. Compare the stable ID or provisioning marker.
+3. Verify current state still belongs to the saga.
+4. Check for out-of-scope edits.
+5. Delete only while preconditions still hold.
 
-Nếu DN đã thuộc object khác, ghi CONFLICT và không xóa.
+If the DN now belongs to another object, record `CONFLICT` and do not delete.
 
-### 11.2. Dùng assertion/version khi server hỗ trợ
+### 11.2. Use Assertions/Versions When Supported by the Server
 
-LDAP Assertion Control (RFC 4528) có thể gắn điều kiện vào update. Server chỉ thực hiện operation nếu filter assertion còn đúng tại thời điểm xử lý. Điều này hữu ích để tránh compensation ghi đè thay đổi đồng thời.
+LDAP Assertion Control (RFC 4528) attaches a precondition filter to an update. The server executes the operation only if the assertion filter still holds at processing time. This helps prevent compensation from overwriting concurrent edits.
 
-Ví dụ khái niệm:
-- Forward Modify ghi version `provisioningVersion=7`.
-- Compensation chỉ restore nếu entry vẫn có version 7.
-- Nếu version đã thành 8, có actor khác đã thay đổi; không tự ghi đè.
+Conceptual example:
+- Forward Modify writes `provisioningVersion=7`.
+- Compensation restores only if the entry still has version 7.
+- If version became 8, another actor modified it; do not overwrite automatically.
 
-Phải kiểm tra directory hỗ trợ Assertion Control, cách gửi control qua provider và schema/version attribute. Assertion không thay thế saga journal hoặc reconciliation sau timeout.
+Verify whether your directory supports Assertion Control, how your provider sends controls, and your schema/version attributes. Assertions do not replace a saga journal or post-timeout reconciliation.
 
-### 11.3. Retry compensation cũng có trạng thái UNKNOWN
+### 11.3. Compensation Retries Also Have an UNKNOWN State
 
-Nếu Remove membership timeout:
-- Không đánh dấu compensation FAILED ngay.
-- Đọc lại member attribute trên endpoint phù hợp.
-- Xác minh member value có còn không.
-- Nếu vắng mặt và không có xung đột, có thể đánh dấu compensation APPLIED theo desired state.
-- Nếu còn nhưng version đã thay đổi, ghi CONFLICT.
-- Nếu chưa đủ bằng chứng, giữ UNKNOWN.
+If `removeMember` times out:
+- Do not immediately mark compensation `FAILED`.
+- Re-read the `member` attribute from an authoritative endpoint.
+- Check whether the member value is still present.
+- If absent and no conflict occurred, you can mark compensation `APPLIED` per desired state.
+- If still present and the group version changed, record `CONFLICT`.
+- If evidence is insufficient, keep `UNKNOWN`.
 
-## 12. Ví dụ Java: bù membership và user có kiểm soát
+## 12. Java Example: Controlled Membership and User Compensation
 
-Đoạn code sau minh họa các thao tác LDAP cốt lõi. Các interface journal, ownership check và event adapter là thành phần ứng dụng, không phải API có sẵn của Spring LDAP.
+The snippet below illustrates core LDAP operations. Journal interfaces, ownership checks, and event adapters are application components, not built-in Spring LDAP APIs.
 
-### 12.1. Adapter thao tác group membership
+### 12.1. Group Membership Adapter
 
 ~~~java
 package com.example.directory.adapter;
@@ -678,9 +678,9 @@ public class GroupMembershipAdapter {
 }
 ~~~
 
-Adapter này giả định group schema cho phép thao tác `member` tương ứng. Với `groupOfNames`, cần xét ràng buộc member cuối cùng. Với Active Directory, kiểm tra schema, ACL và semantics group thực tế.
+This adapter assumes the group schema permits the corresponding `member` operations. For `groupOfNames`, consider the last-member constraint. For Active Directory, check real schemas, ACLs, and group semantics.
 
-### 12.2. Ownership check trước khi Delete user
+### 12.2. Ownership Check Before Deleting User
 
 ~~~java
 public void deleteProvisionedPerson(
@@ -704,11 +704,11 @@ public void deleteProvisionedPerson(
 }
 ~~~
 
-`PersonSnapshot`, `personReader` và `CompensationConflictException` là kiểu/adapter do ứng dụng định nghĩa. Kiểm tra ownership phải dựa trên attribute hoặc stable ID có trong schema và được bảo vệ khỏi thay đổi trái phép.
+`PersonSnapshot`, `personReader`, and `CompensationConflictException` are application-defined types/adapters. Ownership checks must rely on schema attributes or stable IDs protected against unauthorized modification.
 
-Delete LDAP thông thường chỉ áp dụng cho entry lá. Nếu entry đã có children, không tự chuyển sang recursive delete để làm compensation.
+Standard LDAP Delete only applies to leaf entries. If the entry has children, never automatically switch to recursive delete for compensation.
 
-### 12.3. Orchestrator với trạng thái rõ ràng
+### 12.3. Orchestrator with Explicit States
 
 ~~~java
 public ProvisioningResult provision(PersonCommand command) {
@@ -745,130 +745,130 @@ public ProvisioningResult provision(PersonCommand command) {
 }
 ~~~
 
-Đây là skeleton minh họa; cần triển khai transaction của journal, compare-and-set claim, exception classification và recovery worker. Không bắt mọi `RuntimeException` rồi coi là `ConfirmedDirectoryFailure`. Lỗi transport hoặc lỗi không xác định có thể mang kết quả UNKNOWN.
+This is an illustrative skeleton; you must implement journal transactions, compare-and-set claims, exception classification, and recovery workers. Never catch every `RuntimeException` and treat it as `ConfirmedDirectoryFailure`. Transport or ambiguous errors can carry `UNKNOWN` outcomes.
 
-### 12.4. Không phát event trước khi directory sẵn sàng
+### 12.4. Do Not Publish Events Before the Directory Is Ready
 
-`outbox.enqueuePersonProvisioned` chỉ được gọi sau khi các bước directory cần thiết đã được xác nhận. Worker phát event cần:
-- Dùng event ID ổn định.
-- Retry publish theo outbox status.
-- Yêu cầu consumer deduplicate.
-- Có event corrective nếu saga đã công bố rồi mới phải bù.
-- Không xóa event gốc khỏi audit khi phát event sửa sai.
+`outbox.enqueuePersonProvisioned` must only be called after required directory steps are confirmed. The event-publishing worker must:
+- Use a stable event ID.
+- Retry publishing based on outbox status.
+- Require consumers to deduplicate.
+- Emit a corrective event if the saga already published before having to compensate.
+- Never delete the original event from audits when emitting a corrective event.
 
-Outbox giúp phát event đáng tin cậy từ database, nhưng không tạo transaction nguyên tử chung giữa database và LDAP. Nếu LDAP đã commit mà journal/outbox database update thất bại, recovery worker vẫn phải đối soát LDAP trước khi quyết định tiếp tục.
+An outbox enables reliable event publishing from a database, but it does not create a shared atomic transaction between the database and LDAP. If LDAP committed while the journal/outbox DB update failed, the recovery worker must still reconcile LDAP before deciding how to proceed.
 
-## 13. Side effect bên ngoài: dùng event điều chỉnh, không giả vờ xóa lịch sử
+## 13. External Side Effects: Use Corrective Events, Do Not Pretend to Erase History
 
-Giả sử event `PersonProvisioned` đã tới consumer. Consumer cấp license và gửi email. Sau đó saga phát hiện group membership không đúng và phải disable account.
+Suppose `PersonProvisioned` already reached a consumer. The consumer assigned a license and sent an email. Later, the saga discovers the group membership was wrong and must disable the account.
 
-Không thể:
-- Thu hồi event đã được consumer xử lý khỏi lịch sử.
-- Bảo đảm email biến mất khỏi inbox.
-- Tự thu hồi license nếu consumer không hỗ trợ.
-- Xóa audit record của consumer.
-- Thu hồi token chỉ bằng cách xóa entry LDAP.
+You cannot:
+- Recall an event already processed by a consumer from history.
+- Guarantee an email vanishes from an inbox.
+- Automatically claw back a license if the consumer lacks support.
+- Delete a consumer's audit records.
+- Revoke active tokens merely by deleting the LDAP entry.
 
-Cần một hợp đồng corrective event, ví dụ:
+You need a corrective event contract, such as:
 - `PersonProvisioningRevoked`.
 - `PersonAccessSuspended`.
 - `GroupMembershipCorrectionRequested`.
 - `CredentialResetRequired`.
 
-Event sửa sai cần chứa:
-- `sagaId` và `eventId`.
-- Resource stable ID.
-- Trạng thái mới có hiệu lực.
-- Version/sequence để consumer bỏ qua event cũ đến muộn.
-- Lý do ở mức được phép công khai.
-- Thời điểm và correlation ID.
+A corrective event should include:
+- `sagaId` and `eventId`.
+- Stable resource ID.
+- New effective state.
+- Version/sequence so consumers ignore stale out-of-order events.
+- Sanitized public-safe reason.
+- Timestamp and correlation ID.
 
-Consumer phải xử lý idempotent và không áp dụng event cũ hơn trạng thái mới nhất. Nếu event bus không bảo đảm ordering, dùng version hoặc sequence do ứng dụng quản lý.
+Consumers must be idempotent and never apply an older event over a newer state. If the event bus does not guarantee ordering, use application-managed versions or sequences.
 
-## 14. Outbox, journal và ranh giới database/LDAP
+## 14. Outbox, Journal, and the Database/LDAP Boundary
 
-Transactional outbox thường được dùng để lưu event trong cùng transaction database với thay đổi business record, sau đó worker publish event. Tuy nhiên, LDAP không tham gia transaction database đó theo mặc định.
+A transactional outbox is commonly used to store events in the same database transaction as business records, with a worker publishing events later. However, LDAP does not participate in that database transaction by default.
 
-Một trình tự có thể là:
+A sequence might look like:
 
-1. Tạo saga journal trong database.
-2. Gửi Add/Modify LDAP.
-3. Xác nhận hoặc reconcile trạng thái LDAP.
-4. Cập nhật journal thành directory ready.
-5. Ghi outbox event trong database.
-6. Worker publish event.
-7. Cập nhật event delivery status.
+1. Create saga journal in the database.
+2. Send LDAP Add/Modify.
+3. Confirm or reconcile LDAP state.
+4. Update journal to directory ready.
+5. Insert outbox event in the database.
+6. Worker publishes event.
+7. Update event delivery status.
 
-Nếu saga journal và outbox cùng nằm trong một database, hãy cập nhật trạng thái directory-ready và insert outbox record trong **cùng một database transaction**. Như vậy hai thay đổi database hoặc cùng commit hoặc cùng rollback. Transaction này vẫn không bao gồm LDAP: directory có thể đã commit trước khi database transaction bắt đầu hoặc trong lúc ứng dụng đang xử lý response.
+If the saga journal and outbox reside in the same database, update the directory-ready status and insert the outbox record in the **same database transaction**. That way both database changes commit or roll back together. This transaction still excludes LDAP: the directory may have committed before the database transaction began or while the application processed the response.
 
-Có thể xảy ra crash sau bước 2 nhưng trước bước 4. Khi đó journal còn trạng thái chưa hoàn tất; recovery worker phải đọc LDAP để xác định thực tế. Không được tạo event `PersonProvisioned` chỉ vì database có record PREPARED.
+A crash can happen after step 2 but before step 4. In that case, the journal stays incomplete; the recovery worker must read LDAP to determine reality. Never emit `PersonProvisioned` merely because the database holds a `PREPARED` record.
 
-Có thể xảy ra crash sau bước 5 nhưng trước bước 6. Outbox worker sẽ publish lại. Consumer cần idempotency để không cấp license hoặc gửi email hai lần.
+A crash can happen after step 5 but before step 6. The outbox worker will republish. Consumers need idempotency so they do not assign licenses or send emails twice.
 
-### 14.1. Không gửi email đồng bộ giữa các LDAP writes
+### 14.1. Do Not Send Emails Synchronously Between LDAP Writes
 
-Nếu gửi email ngay sau Add nhưng trước khi membership/activation hoàn tất, người dùng có thể nhận lời mời vào một account chưa sẵn sàng.
+Sending an email right after Add—before membership and activation finish—can invite the user into an unready account.
 
-Nên:
-- Tạo notification intent trong journal.
-- Chỉ dispatch sau khi directory state đã xác nhận.
-- Dùng notification ID ổn định.
-- Nếu đã gửi và phải bù, gửi email điều chỉnh theo policy.
-- Không gửi lại welcome email chỉ vì worker retry sau crash.
+Instead:
+- Create a notification intent in the journal.
+- Dispatch only after directory state is confirmed.
+- Use a stable notification ID.
+- If already sent and compensation happens, send a corrective notice per policy.
+- Never resend welcome emails just because a worker restarted after a crash.
 
-### 14.2. Outbox không thu hồi token hoặc session
+### 14.2. Outbox Does Not Revoke Tokens or Sessions
 
-Nếu event consumer cấp token/session, compensation phải gọi API thu hồi tương ứng. Token JWT đã ký và không có introspection/revocation list có thể còn hiệu lực đến expiration. Cần thiết kế TTL, revocation và authorization check phù hợp từ đầu.
+If an event consumer issued tokens/sessions, compensation must call the corresponding revocation API. Signed JWTs without introspection/revocation lists can remain valid until expiration. Design appropriate TTLs, revocation, and authorization checks up front.
 
-## 15. Chọn chiến lược: hard delete, disable hay giữ pending?
+## 15. Choosing a Strategy: Hard Delete, Disable, or Keep Pending?
 
-Không phải lỗi nào cũng cần xóa entry.
+Not every failure requires deleting the entry.
 
-| Chiến lược | Ưu điểm | Chi phí/rủi ro |
+| Strategy | Pros | Costs / Risks |
 | --- | --- | --- |
-| Hard delete | Entry biến mất khỏi nhánh directory | Khó khôi phục identity, cần Delete ACL, tham chiếu có thể còn, audit vẫn tồn tại |
-| Disable/suspend | Giữ entry và stable identity, có thể ngăn đăng nhập nếu server/consumer hỗ trợ | Cần quyền Modify, phải thu hồi session/token, consumer phải tôn trọng trạng thái |
-| Giữ pending | Trì hoãn side effect và công bố | Cần lifecycle state và mọi consumer hiểu pending |
-| Tombstone/soft delete | Giữ dấu vết để đối soát/khôi phục | Cần schema, retention, ACL và quy trình purge |
-| Manual remediation | Tránh tự động phá hủy khi trạng thái mơ hồ | Tốn thời gian vận hành và cần người có thẩm quyền |
+| Hard delete | Entry disappears from directory branch | Hard to restore identity, needs Delete ACL, dangling references possible, audits still exist |
+| Disable/suspend | Preserves entry and stable identity, can block sign-in if server/consumers support | Needs Modify permission, must revoke sessions/tokens, consumers must honor state |
+| Keep pending | Defers side effects and publication | Requires lifecycle state understood by all consumers |
+| Tombstone/soft delete | Keeps trace for reconciliation/recovery | Needs schema, retention, ACLs, and purge job |
+| Manual remediation | Prevents automated destruction when state is ambiguous | Operational overhead and requires authorized staff |
 
-### 15.1. Khi nào hard delete phù hợp?
+### 15.1. When Is Hard Delete Appropriate?
 
-Có thể phù hợp khi entry mới tạo chỉ thuộc saga, chưa được sử dụng bởi consumer khác, không có child entry, group reference đã được xử lý, chính sách retention cho phép và có bằng chứng entry vẫn có stable ID của saga.
+It can be suitable when the newly created entry belongs solely to the saga, has not been used by any consumer, has no child entries, group references are handled, retention policies allow it, and evidence proves the entry still holds the saga's stable ID.
 
-### 15.2. Khi nào disable/suspend phù hợp hơn?
+### 15.2. When Is Disable/Suspend Better?
 
-Thường phù hợp khi account đã được công bố hoặc có thể đã đăng nhập, không thể khôi phục đầy đủ sau Delete, cần giữ identity để audit/đối soát, có session/token cần thu hồi riêng và directory có semantics disable đáng tin cậy.
+Usually better when the account was already published or may have signed in, cannot be fully restored after Delete, identity must be kept for audit/reconciliation, sessions/tokens must be revoked separately, and the directory has reliable disable semantics.
 
-### 15.3. Khi nào nên dừng và yêu cầu xử lý thủ công?
+### 15.3. When Should You Stop and Require Manual Review?
 
-- Entry DN đã được tái sử dụng.
-- Snapshot không đầy đủ.
-- Concurrent update không thể phân biệt.
-- Compensation cần quyền ngoài phạm vi policy.
-- Một event không thể đảo ngược đã kích hoạt hệ thống downstream không hỗ trợ correction.
-- Operation hoặc compensation vẫn UNKNOWN sau thời gian đối soát cho phép.
+- Entry DN was reused.
+- Snapshot is incomplete.
+- Concurrent updates cannot be disambiguated.
+- Compensation requires privileges outside policy scope.
+- An irreversible event triggered a downstream system lacking correction support.
+- Operation or compensation remains `UNKNOWN` past the reconciliation window.
 
-Không ép mọi saga phải kết thúc bằng success hoặc rolled back. `MANUAL_REVIEW`/`NEEDS_REMEDIATION` là trạng thái vận hành hợp lệ.
+Never force every saga to end in success or rolled back. `MANUAL_REVIEW`/`NEEDS_REMEDIATION` are valid operational states.
 
-## 16. Bảng tình huống: chi phí và tác động quan sát
+## 16. Scenario Table: Costs and Observed Effects
 
-| Tình huống | Chi phí compensation | Quyền bổ sung | Side effect có thể đã nhìn thấy |
+| Scenario | Compensation Cost | Extra Permissions | Possibly Observed Side Effects |
 | --- | --- | --- | --- |
-| Add user rồi group Modify thất bại | Lookup ownership, Delete/Disable user, journal | Read + Delete/Modify | Entry có thể đã được Search hoặc đồng bộ |
-| Add member rồi activation lỗi | Read group, Remove member, kiểm tra member cuối | Read + Modify member | Quyền truy cập có thể đã được cấp |
-| Modify title rồi bước DB lỗi | Snapshot, compare, restore | Read + Modify title | UI/cache có thể đã hiển thị title mới |
-| Delete user rồi downstream lỗi | Recreate hoặc manual restore | Add + Modify + quyền tạo credential | Audit, replica, tham chiếu đã thay đổi |
-| Rename rồi consumer lỗi | Lookup hai DN, rename ngược | Read + Rename/Move | Consumer có thể đã lưu DN mới |
-| Enable account rồi notification lỗi | Disable, revoke session/token | Modify status + quyền revoke | Người dùng có thể đã đăng nhập |
-| Event đã publish rồi saga thất bại | Publish corrective event, consumer retry | Publish corrective event | Consumer đã xử lý event gốc |
-| Email đã gửi rồi membership rollback | Gửi thông báo điều chỉnh | Notification send | Người nhận đã đọc email |
-| Password đã đổi rồi workflow lỗi | Reset/rotate credential, revoke sessions | Password operation + session revoke | Người dùng có thể thử password mới |
-| Compensation timeout | Reconcile và retry có điều kiện | Read + quyền bù | Trạng thái directory chưa rõ |
+| Add user then group Modify fails | Ownership lookup, Delete/Disable user, journal | Read + Delete/Modify | Entry may have been searched or synced |
+| Add member then activation fails | Read group, Remove member, last-member check | Read + Modify member | Access rights may have been granted |
+| Modify title then DB step fails | Snapshot, compare, restore | Read + Modify title | UI/cache may have displayed new title |
+| Delete user then downstream fails | Recreate or manual restore | Add + Modify + credential creation | Audits, replicas, references already changed |
+| Rename then consumer fails | Lookup both DNs, reverse rename | Read + Rename/Move | Consumer may have saved new DN |
+| Enable account then notification fails | Disable, revoke sessions/tokens | Modify status + revoke permission | User may have signed in |
+| Event published then saga fails | Publish corrective event, consumer retry | Publish corrective event | Consumer already processed original event |
+| Email sent then membership rolls back | Send correction notice | Notification send | Recipient already read email |
+| Password changed then workflow fails | Reset/rotate credential, revoke sessions | Password operation + session revoke | User may have tried new password |
+| Compensation timeout | Reconcile and conditional retry | Read + compensation permissions | Directory state uncertain |
 
-## 17. Xử lý compensation thất bại
+## 17. Handling Compensation Failures
 
-Compensation cần state machine riêng:
+Compensation needs its own state machine:
 
 ~~~mermaid
 stateDiagram-v2
@@ -886,19 +886,19 @@ stateDiagram-v2
     APPLIED --> [*]
 ~~~
 
-### 17.1. Compensation retry không giống forward retry
+### 17.1. Compensation Retries Differ from Forward Retries
 
-Compensator cần biết forward step nào đã được xác nhận, compensation có thể chạy nhiều lần không, precondition nào phải còn đúng, side effect downstream nào đã được phát và có thể retry tự động hay cần phê duyệt.
+The compensator needs to know which forward steps were confirmed, whether compensation is safe to re-run, which preconditions must still hold, which downstream side effects were emitted, and whether auto-retry or approval is required.
 
-Không retry liên tục khi ACL từ chối hoặc schema violation. Những lỗi này cần sửa policy hoặc thay đổi kế hoạch.
+Never retry endlessly on ACL denials or schema violations. Those errors require fixing policies or changing the plan.
 
-### 17.2. Timeout khi bù
+### 17.2. Timeout During Compensation
 
-Nếu `removeMember` timeout, group có thể đã được cập nhật. Đọc lại member attribute trước khi gửi Remove lần nữa. Nếu membership đã vắng, ghi desired state achieved. Nếu còn nhưng group version thay đổi hoặc actor khác thêm lại member, ghi conflict.
+If `removeMember` times out, the group may already have been updated. Re-read the `member` attribute before sending Remove again. If the membership is already gone, mark desired state achieved. If still present and the group version changed or another actor re-added the member, record conflict.
 
-### 17.3. Không dùng compensation để che lỗi
+### 17.3. Do Not Use Compensation to Mask Errors
 
-Không bắt lỗi rồi ghi log “rollback complete” nếu chỉ một phần action đã chạy. Saga cần có kết quả trung thực:
+Never catch errors and log "rollback complete" when only partial actions ran. A saga needs honest outcomes:
 - `COMPENSATED`.
 - `PARTIALLY_COMPENSATED`.
 - `COMPENSATION_UNKNOWN`.
@@ -906,87 +906,87 @@ Không bắt lỗi rồi ghi log “rollback complete” nếu chỉ một phầ
 - `FORWARD_COMPLETED`.
 - `FORWARD_UNKNOWN`.
 
-## 18. Kiểm thử chi phí, quyền và side effect
+## 18. Testing Costs, Permissions, and Side Effects
 
-Unit test chỉ kiểm tra method được gọi không chứng minh ACL, directory semantics hoặc consumer thực sự nhìn thấy gì. Cần test integration với LDAP server và test doubles cho các hệ thống bên ngoài.
+Unit tests checking only that methods were called do not prove ACLs, directory semantics, or what consumers actually saw. You need integration tests against an LDAP server and test doubles for external systems.
 
-### 18.1. Test ACL writer và compensator riêng
+### 18.1. Test Writer and Compensator ACLs Separately
 
-Tạo hai Bind identity:
-- Writer chỉ có quyền cần thiết để Add user và Modify membership.
-- Compensator có quyền bù trong OU test.
+Create two Bind identities:
+- Writer with only the rights needed to Add users and Modify memberships.
+- Compensator with compensation rights inside the test OU.
 
-Kiểm thử:
-1. Writer Add user thành công.
-2. Writer thử Delete user và bị ACL từ chối nếu policy không cấp quyền đó.
-3. Compensator Delete đúng entry fixture thành công.
-4. Compensator thử xóa entry ngoài OU và bị từ chối.
-5. Reader không có quyền Modify/Delete.
-6. Không test bằng rootdn/Domain Admin.
+Test:
+1. Writer Adds user successfully.
+2. Writer tries Deleting user and gets rejected by ACLs if policy withholds that right.
+3. Compensator Deletes the exact fixture entry successfully.
+4. Compensator tries deleting an entry outside the OU and is rejected.
+5. Reader lacks Modify/Delete permissions.
+6. Never test using `rootdn`/Domain Admin.
 
-### 18.2. Test membership và schema
+### 18.2. Test Membership and Schema
 
-Với group `groupOfNames`:
-- Thêm một member mới.
-- Remove member vừa thêm khi group còn member khác.
-- Thử remove member cuối cùng và xác minh schema behavior.
-- Mô phỏng actor khác thêm member giữa forward và compensation.
-- Xác minh compensator không xóa membership ngoài ownership.
+With a `groupOfNames` group:
+- Add a new member.
+- Remove the added member while other members remain.
+- Attempt removing the last member and verify schema behavior.
+- Simulate another actor adding a member between forward and compensation.
+- Verify the compensator does not delete memberships outside its ownership.
 
-### 18.3. Test external visibility
+### 18.3. Test External Visibility
 
-Dùng fake consumer/event recorder:
-- Trước activation, consumer không nhận `PersonProvisioned`.
-- Sau khi directory state được xác nhận, event được enqueue.
-- Khi outbox worker restart, event có thể publish lại nhưng consumer deduplicate.
-- Nếu saga bị bù sau khi event đã publish, corrective event được phát.
-- Email notification không bị gửi lặp.
-- Token/session service nhận yêu cầu revoke khi policy cần.
+Using a fake consumer/event recorder:
+- Before activation, consumers do not receive `PersonProvisioned`.
+- After directory state is confirmed, the event is enqueued.
+- When the outbox worker restarts, events may republish but consumers deduplicate.
+- If the saga compensates after publishing, a corrective event is emitted.
+- Email notifications are not sent twice.
+- Token/session services receive revocation requests when required by policy.
 
-### 18.4. Ma trận test
+### 18.4. Test Matrix
 
-| Kịch bản | Kỳ vọng |
+| Scenario | Expectation |
 | --- | --- |
-| Add user success, Add member rejected | Compensation chỉ xử lý user đã xác nhận Add |
-| Add member timeout | Reconcile group trước khi Remove member hoặc bù user |
-| Activation success, event publish fail | Directory state giữ đúng; outbox retry |
-| Event đã publish, bước sau thất bại | Corrective event, không xóa audit/event gốc |
-| Delete compensation gặp ACL denial | Saga chuyển FAILED/MANUAL_REVIEW |
-| Compensation timeout sau khi server áp dụng | Reconcile desired state trước retry |
-| Entry bị actor khác sửa | Precondition fail, ghi CONFLICT |
-| DN được tái sử dụng | Không xóa object mới |
-| GroupOfNames còn member cuối | Không vi phạm schema khi bù |
-| Password operation đã thành công | Không tìm cách khôi phục secret cũ; reset/revoke theo policy |
-| Notification worker restart | Không gửi email hai lần cho cùng notification ID |
-| Process crash sau LDAP commit | Journal recovery đối soát LDAP |
-| Replica lag | Không kết luận operation thất bại từ replica chưa đồng bộ |
-| Audit write thất bại | Không tuyên bố compensation hoàn tất nếu audit bắt buộc chưa ghi |
-| Consumer nhận event cũ đến muộn | Version/sequence ngăn ghi đè trạng thái mới |
+| Add user succeeds, Add member rejected | Compensation only touches user confirmed Added |
+| Add member timeout | Reconcile group before Removing member or compensating user |
+| Activation succeeds, event publish fails | Directory state kept accurate; outbox retries |
+| Event published, later step fails | Corrective event emitted; original audit/event preserved |
+| Delete compensation hits ACL denial | Saga transitions to FAILED/MANUAL_REVIEW |
+| Compensation times out after server applies | Reconcile desired state before retrying |
+| Entry edited by another actor | Precondition fails; CONFLICT recorded |
+| DN reused | New object is not deleted |
+| GroupOfNames down to last member | No schema violation during compensation |
+| Password operation succeeded | No attempt to restore old secret; reset/revoke per policy |
+| Notification worker restarts | Same email not sent twice for same notification ID |
+| Process crashes after LDAP commit | Journal recovery reconciles LDAP |
+| Replica lag | Do not infer operation failure from an unsynced replica |
+| Audit write fails | Do not report compensation complete if mandatory audit failed |
+| Consumer receives stale out-of-order event | Version/sequence prevents overwriting newer state |
 
-## 19. Quan sát và vận hành
+## 19. Observability and Operations
 
-Để đánh giá chi phí thực, theo dõi các chỉ số:
+To measure real costs, track these metrics:
 
-| Metric | Ý nghĩa |
+| Metric | Meaning |
 | --- | --- |
-| `saga.compensation.started` | Số lần bắt đầu bù |
-| `saga.compensation.applied` | Số compensation đã xác nhận |
-| `saga.compensation.failed` | Số compensation bị từ chối |
-| `saga.compensation.unknown` | Số compensation chưa rõ kết quả |
-| `saga.compensation.duration` | Thời gian hoàn tất bù |
-| `saga.compensation.manual_review` | Số saga cần người xử lý |
-| `ldap.compensation.read.count` | Số lookup/search bổ sung |
-| `ldap.compensation.write.count` | Số LDAP write bổ sung |
-| `saga.external_correction.count` | Số corrective event/notification |
-| `saga.pending.age` | Tuổi saga chưa hoàn tất |
+| `saga.compensation.started` | Number of compensations started |
+| `saga.compensation.applied` | Number of confirmed compensations |
+| `saga.compensation.failed` | Number of rejected compensations |
+| `saga.compensation.unknown` | Number of compensations with unknown outcome |
+| `saga.compensation.duration` | Time to finish compensation |
+| `saga.compensation.manual_review` | Number of sagas requiring human handling |
+| `ldap.compensation.read.count` | Number of extra lookups/searches |
+| `ldap.compensation.write.count` | Number of extra LDAP writes |
+| `saga.external_correction.count` | Number of corrective events/notifications |
+| `saga.pending.age` | Age of incomplete sagas |
 
-Theo dõi thêm tỷ lệ saga cần compensation, số LDAP request trung bình cho một provisioning, tỷ lệ compensation thành công theo operation type, tỷ lệ conflict do concurrent update, số event/email đã phát trước khi phải sửa sai, thời gian từ UNKNOWN tới reconciliation và số saga cần manual review.
+Also track compensation rate across sagas, average LDAP requests per provisioning, compensation success rate by operation type, conflict rate from concurrent updates, count of events/emails emitted before correction, latency from `UNKNOWN` to reconciliation, and count of sagas needing manual review.
 
-Không dùng UID, email hoặc DN cá nhân làm metric label vì có thể tạo cardinality lớn và làm lộ dữ liệu. Log có correlation ID và resource key đã được bảo vệ theo chính sách.
+Never use personal UIDs, emails, or DNs as metric labels, as they explode cardinality and leak data. Logs carry correlation IDs and policy-protected resource keys.
 
-### 19.1. Audit compensation
+### 19.1. Auditing Compensation
 
-Audit record cần giữ cả hai phía:
+Audit records should capture both sides:
 
 ~~~text
 sagaId: 7c1...
@@ -999,120 +999,120 @@ reason: activation prerequisite failed
 externalCorrection: NOT_REQUIRED
 ~~~
 
-Không ghi toàn bộ attributes hoặc password vào audit. DN và stable ID cũng cần được phân loại theo chính sách dữ liệu của tổ chức.
+Never write full attributes or passwords into audits. DNs and stable IDs must also be classified per organizational data policy.
 
-## 20. Các sai lầm thường gặp
+## 20. Common Mistakes
 
-| Sai lầm | Hậu quả | Cách xử lý |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Coi compensation là rollback | Kỳ vọng trạng thái kỹ thuật quay lại hoàn toàn | Mô tả desired state và giới hạn khôi phục |
-| Cấp writer quyền Delete toàn directory | Tăng blast radius | Tách identity và giới hạn subtree |
-| Dùng admin để bù khi ACL từ chối | Che lỗi policy, tạo đường leo thang quyền | Dừng và xử lý theo quyền đã phê duyệt |
-| Không lưu snapshot trước Modify | Không biết giá trị cũ để restore | Snapshot tối thiểu trước write |
-| Restore snapshot mà không kiểm tra version | Ghi đè concurrent update | Assertion/precondition và conflict |
-| Delete rồi Add lại để giả rollback | Mất operational metadata/identity | Re-provision hoặc giữ tombstone |
-| Bù ngay khi forward UNKNOWN | Có thể đảo ngược operation chưa xảy ra hoặc xóa dữ liệu của actor khác | Reconcile trước |
-| Remove member cuối groupOfNames | Schema violation | Xác định policy group rỗng/retention |
-| Xóa entry có child bằng recursive delete mặc định | Có thể xóa cả subtree ngoài ý muốn | Chỉ Delete leaf; workflow subtree riêng |
-| Nghĩ Remove member thu hồi mọi quyền đã cấp | Session/token/cache có thể còn hiệu lực | Revoke ở hệ thống authorization |
-| Nghĩ gửi corrective event xóa event cũ | Consumer đã xử lý event gốc | Event điều chỉnh có version/idempotency |
-| Gửi email trước khi provisioning hoàn tất | Người dùng thấy trạng thái chưa sẵn sàng | Staged activation và notification sau xác nhận |
-| Xóa audit khi bù | Mất lịch sử và không thể điều tra | Audit append-only |
-| Nghĩ outbox tạo transaction LDAP+DB | Có khoảng trống giữa LDAP và database | Saga journal + reconciliation |
-| Không theo dõi compensation timeout | Saga bị kẹt hoặc bù hai lần | Compensation state machine |
-| Không tính chi phí Read snapshot | ACL và dữ liệu lưu trữ không đủ | Quy hoạch quyền, snapshot và retention |
-| Coi Disable account là thu hồi token | Token/session cũ vẫn dùng được | Tích hợp revocation riêng |
-| Bù mọi bước theo thứ tự ngược máy móc | Có thể mở cửa sổ truy cập hoặc vi phạm dependency | Thiết kế dependency và thứ tự theo nghiệp vụ |
+| Treating compensation as rollback | Expecting technical state to revert completely | Define desired states and recovery limits |
+| Granting writer directory-wide Delete rights | Expands blast radius | Separate identities and scope subtrees |
+| Using admin to compensate on ACL denial | Masks policy bugs, creates privilege escalation | Stop and handle within approved permissions |
+| Skipping snapshot before Modify | Missing old value to restore | Minimal snapshot before writing |
+| Restoring snapshot without version check | Overwrites concurrent updates | Assertions/preconditions and conflicts |
+| Deleting then re-Adding to fake rollback | Loses operational metadata/identity | Re-provision or retain tombstones |
+| Compensating immediately when forward is UNKNOWN | May reverse unapplied operations or delete another actor's data | Reconcile first |
+| Removing last member of groupOfNames | Schema violation | Define empty-group/retention policy |
+| Deleting entries with children via default recursive delete | Can wipe an entire subtree unintentionally | Delete leaves only; dedicated subtree workflow |
+| Thinking Remove member revokes all granted access | Sessions/tokens/caches may still be valid | Revoke in authorization systems |
+| Thinking corrective events erase old events | Consumers already processed original event | Versioned/idempotent corrective events |
+| Sending emails before provisioning completes | Users see an unready account | Staged activation and post-confirmation notifications |
+| Deleting audits on compensation | Loses history and investigation trail | Append-only audits |
+| Thinking outbox creates an LDAP+DB transaction | Leaves gap between LDAP and database | Saga journal + reconciliation |
+| Not tracking compensation timeouts | Sagas get stuck or double-compensate | Compensation state machine |
+| Ignoring snapshot Read costs | Insufficient ACLs and storage planning | Plan permissions, snapshots, and retention |
+| Treating Disable account as token revocation | Old tokens/sessions still work | Integrate explicit revocation |
+| Compensating every step in mechanical reverse order | Can open access windows or violate dependencies | Design dependencies and order by business rules |
 
-## 21. Checklist thiết kế compensation
+## 21. Compensation Design Checklist
 
-| Hạng mục | Câu hỏi cần trả lời |
+| Item | Questions to Answer |
 | --- | --- |
-| Business outcome | Trạng thái cuối nào được xem là an toàn/chấp nhận được? |
-| Forward steps | Bước nào có thể commit độc lập? |
-| Compensation | Hành động bù cụ thể cho từng bước là gì? |
-| Non-invertible data | Có password, operational attribute hoặc identity không thể restore không? |
-| Snapshot | Attribute nào phải đọc/lưu trước khi ghi? |
-| Retention | Snapshot/journal giữ bao lâu và ai truy cập? |
-| Privileges | Writer và compensator cần quyền nào trên từng subtree/attribute? |
-| Least privilege | Có thể giới hạn quyền bù theo OU/operation không? |
-| Ownership | Làm sao chứng minh entry/value thuộc saga trước khi bù? |
-| Concurrency | Có version/assertion/precondition không? |
-| UNKNOWN | Đối soát ở đâu và bao lâu trước khi manual review? |
-| External effects | Consumer, email, token, cache, audit đã nhìn thấy gì? |
-| Corrective action | Có event revoke/correction hoặc API thu hồi không? |
-| Activation | Có thể giữ pending/disabled cho tới khi hoàn tất không? |
-| Idempotency | Retry compensation có an toàn không? |
-| Audit | Có giữ cả forward và compensation event không? |
-| Testing | Đã test ACL, concurrency, partial failure, timeout và side effect chưa? |
-| Operations | Ai xử lý saga PARTIAL/UNKNOWN/MANUAL_REVIEW? |
+| Business outcome | What final state is considered safe/acceptable? |
+| Forward steps | Which steps can commit independently? |
+| Compensation | What is the exact compensating action per step? |
+| Non-invertible data | Are there passwords, operational attributes, or identities that cannot be restored? |
+| Snapshot | Which attributes must be read/stored before writing? |
+| Retention | How long are snapshots/journals kept and who can access them? |
+| Privileges | Which permissions do writer and compensator need per subtree/attribute? |
+| Least privilege | Can compensation rights be scoped by OU/operation? |
+| Ownership | How do you prove an entry/value belongs to the saga before compensating? |
+| Concurrency | Are there versions/assertions/preconditions? |
+| UNKNOWN | Where and how long to reconcile before manual review? |
+| External effects | What did consumers, emails, tokens, caches, and audits already see? |
+| Corrective action | Are there revoke/correction events or revocation APIs? |
+| Activation | Can accounts stay pending/disabled until provisioning finishes? |
+| Idempotency | Are compensation retries safe? |
+| Audit | Are both forward and compensating events retained? |
+| Testing | Were ACLs, concurrency, partial failures, timeouts, and side effects tested? |
+| Operations | Who handles `PARTIAL`/`UNKNOWN`/`MANUAL_REVIEW` sagas? |
 
-## 22. Bài tập thực hành
+## 22. Practice Exercises
 
-**Bài 1 — Tính chi phí Add/compensate.** Tạo một user pending, sau đó cố ý làm bước Add group member thất bại. Liệt kê số LDAP read/write, quyền bổ sung và journal record cần có để Delete user an toàn.
+**Exercise 1 — Calculate Add/compensate cost.** Create a pending user, then deliberately fail the Add group member step. List the count of LDAP reads/writes, extra permissions, and journal records needed to Delete the user safely.
 
-**Bài 2 — So sánh writer/compensator.** Tạo hai Bind DN với ACL khác nhau. Chứng minh writer có thể Add trong OU test nhưng không Delete; compensator chỉ Delete trong OU được giao. Xác minh cả hai đều không có quyền trên OU khác.
+**Exercise 2 — Compare writer/compensator.** Create two Bind DNs with different ACLs. Prove the writer can Add in the test OU without Delete; the compensator can only Delete in its assigned OU. Verify neither has permissions on other OUs.
 
-**Bài 3 — Snapshot và restore.** Đọc `title` trước Modify, ghi giá trị mới rồi giả lập bước sau thất bại. Restore giá trị cũ nếu version không đổi; tạo concurrent update để xác minh compensation chuyển CONFLICT thay vì ghi đè.
+**Exercise 3 — Snapshot and restore.** Read `title` before Modify, write a new value, then simulate a later step failing. Restore the old value if version is unchanged; trigger a concurrent update to verify compensation transitions to `CONFLICT` instead of overwriting.
 
-**Bài 4 — Group membership.** Add một DN vào group, sau đó bù bằng Remove đúng member. Thử trường hợp member cuối của `groupOfNames` và xác định policy phù hợp với schema.
+**Exercise 4 — Group membership.** Add a DN to a group, then compensate by Removing that exact member. Test the last-member case of `groupOfNames` and define a schema-compliant policy.
 
-**Bài 5 — Delete không hoàn hảo.** Tạo user có stable ID, xóa rồi thử tạo lại cùng DN. So sánh operational metadata và giải thích vì sao đây là re-provisioning thay vì rollback.
+**Exercise 5 — Imperfect Delete.** Create a user with a stable ID, delete it, then try recreating at the same DN. Compare operational metadata and explain why this is re-provisioning rather than rollback.
 
-**Bài 6 — Rename compensation.** Rename một entry rồi tạo entry khác tại DN cũ. Khi saga yêu cầu rename ngược, compensator phải phát hiện collision và chuyển MANUAL_REVIEW.
+**Exercise 6 — Rename compensation.** Rename an entry and then create a different entry at the old DN. When the saga requests a reverse rename, the compensator must detect the collision and transition to `MANUAL_REVIEW`.
 
-**Bài 7 — Password side effect.** Mô phỏng password change thành công nhưng bước membership thất bại. Thiết kế quy trình disable/reset/revoke session; tuyệt đối không lưu plaintext password trong journal.
+**Exercise 7 — Password side effect.** Simulate a successful password change followed by a membership failure. Design a disable/reset/session-revocation flow; never store plaintext passwords in the journal.
 
-**Bài 8 — External event.** Publish `PersonProvisioned` cho consumer giả, sau đó buộc saga compensation. Phát corrective event và xác minh consumer giữ trạng thái mới nhất, không xóa event/audit cũ.
+**Exercise 8 — External event.** Publish `PersonProvisioned` to a mock consumer, then force saga compensation. Emit a corrective event and verify the consumer keeps the latest state without erasing old events/audits.
 
-**Bài 9 — Outbox crash.** Dừng worker sau khi event đã publish nhưng trước khi đánh dấu delivered. Khởi động lại, xác minh consumer deduplicate theo event ID.
+**Exercise 9 — Outbox crash.** Kill the worker after an event was published but before marking it delivered. Restart and verify the consumer deduplicates by event ID.
 
-**Bài 10 — Compensation UNKNOWN.** Làm proxy drop response sau khi LDAP đã Remove membership. Recovery worker phải đọc lại group, xác nhận member vắng mặt rồi mới đánh dấu compensation APPLIED.
+**Exercise 10 — Compensation UNKNOWN.** Have a proxy drop the response after LDAP already Removed membership. The recovery worker must re-read the group, confirm the member is absent, and only then mark compensation `APPLIED`.
 
-**Bài 11 — Pending activation.** Tạo entry pending, xác minh các consumer không cấp quyền, sau đó kích hoạt và mới phát event. Kiểm tra một consumer cố tình bỏ qua lifecycle attribute để thấy vì sao pending phải được tất cả consumer tôn trọng.
+**Exercise 11 — Pending activation.** Create a pending entry, verify consumers withhold privileges, then activate and only then publish the event. Test a consumer that deliberately ignores the lifecycle attribute to see why pending must be respected by all consumers.
 
-**Bài 12 — Cost review.** Đo số LDAP operations và thời gian của workflow bình thường so với workflow phải bù. Đánh giá liệu staged activation, tombstone hoặc manual remediation có giảm chi phí và side effect không.
+**Exercise 12 — Cost review.** Measure LDAP operation counts and latency of a normal workflow versus a compensated workflow. Evaluate whether staged activation, tombstones, or manual remediation reduce costs and side effects.
 
-## 23. Câu hỏi tự đánh giá
+## 23. Self-Assessment Questions
 
-1. Compensation khác rollback ở điểm nào?
-2. Vì sao Add rồi Delete không khôi phục chính xác entry cũ?
-3. Chi phí nào phát sinh khi phải snapshot attribute trước Modify?
-4. Vì sao snapshot cần retention và bảo vệ dữ liệu?
-5. Writer có quyền Add thì có mặc nhiên có quyền Delete không?
-6. OpenLDAP ACL liên quan entry và children như thế nào khi Delete?
-7. Vì sao compensator có thể cần quyền Read mà writer không cần?
-8. Vì sao không nên dùng rootdn/Domain Admin để bù?
-9. Khi nào Remove member là compensation phù hợp?
-10. Vì sao groupOfNames có thể từ chối xóa member cuối cùng?
-11. Vì sao Delete rồi Add lại không phải restore hoàn hảo?
-12. Những rủi ro nào có thể xảy ra khi Rename ngược?
-13. Vì sao password không thể được khôi phục từ snapshot thông thường?
-14. Group membership đã được consumer dùng có thể tạo side effect gì?
-15. Vì sao Disable account không nhất thiết thu hồi session/token?
-16. Event đã publish có thể được “undo” như thế nào?
-17. Vì sao không được xóa audit event gốc khi compensation?
-18. Pending state cần được consumer tôn trọng ra sao?
-19. Outbox có tạo transaction nguyên tử giữa LDAP và database không?
-20. Vì sao phải đối soát forward step UNKNOWN trước khi bù?
-21. Compensation cần precondition/version check để tránh vấn đề gì?
-22. Khi nào saga nên chuyển MANUAL_REVIEW?
-23. Vì sao compensation cũng cần state machine và idempotency?
-24. Những metric nào cho thấy chi phí compensation đang tăng?
+1. How does compensation differ from rollback?
+2. Why do Add followed by Delete not restore the exact old entry?
+3. What costs arise when attributes must be snapshotted before Modify?
+4. Why do snapshots require retention policies and data protection?
+5. Does a writer with Add permission automatically have Delete permission?
+6. How do OpenLDAP ACLs involve `entry` and `children` during Delete?
+7. Why might a compensator need Read permissions that the writer does not need?
+8. Why should `rootdn`/Domain Admin not be used for compensation?
+9. When is Remove member an appropriate compensation?
+10. Why can `groupOfNames` reject removing the last member?
+11. Why is Delete followed by re-Add not a perfect restore?
+12. What risks can occur during a reverse Rename?
+13. Why can passwords not be restored from ordinary snapshots?
+14. What side effects can arise once group membership has been read by a consumer?
+15. Why does disabling an account not necessarily revoke active sessions/tokens?
+16. How can an already-published event be "undone"?
+17. Why must original audit events not be deleted during compensation?
+18. How must consumers respect a pending state?
+19. Does an outbox create an atomic transaction between LDAP and a database?
+20. Why must an `UNKNOWN` forward step be reconciled before compensating?
+21. What problem do preconditions/version checks prevent in compensation?
+22. When should a saga transition to `MANUAL_REVIEW`?
+23. Why do compensations also need a state machine and idempotency?
+24. Which metrics indicate rising compensation costs?
 
-**Ghi nhớ:** trước khi thiết kế compensation, hãy tính cả thao tác đọc/ghi bổ sung, snapshot, quyền Delete/Modify/restore, chi phí journal và side effect bên ngoài. Chỉ bù operation đã được xác nhận hoặc đã được đối soát; dùng stable identity và precondition để tránh đảo ngược thay đổi của actor khác. Account pending, outbox, corrective event, session revocation và audit append-only giúp giảm tác động nhìn thấy, nhưng không biến nhiều hệ thống thành một transaction nguyên tử.
+**Takeaway:** before designing compensation, account for extra reads/writes, snapshots, Delete/Modify/restore permissions, journal overhead, and external side effects. Compensate only confirmed or reconciled operations; use stable identities and preconditions to avoid reversing another actor's changes. Pending accounts, outboxes, corrective events, session revocation, and append-only audits reduce visible impact, yet never turn multiple systems into a single atomic transaction.
 
-### Tài liệu tham khảo
+### References
 
-- [Spring LDAP — LdapOperations API](https://docs.spring.io/spring-ldap/reference/api/java/org/springframework/ldap/core/LdapOperations.html): các thao tác Bind, Modify, Rename và Unbind được dùng trong luồng thuận/bù.
-- [Spring LDAP — LdapTemplate API](https://docs.spring.io/spring-ldap/reference/api/java/org/springframework/ldap/core/LdapTemplate.html): thao tác LDAP và quản lý context.
-- [Spring LDAP — Basic Usage](https://docs.spring.io/spring-ldap/reference/spring-ldap-basic-usage.html): Bind, Modify Attributes, Rebind, Rename và Unbind.
-- [RFC 4511 — LDAP: The Protocol](https://www.rfc-editor.org/rfc/rfc4511.html): semantics Add, Modify, Delete, ModifyDN và giới hạn của operation LDAP.
-- [RFC 4528 — LDAP Assertion Control](https://www.rfc-editor.org/rfc/rfc4528.html): điều kiện assertion để bảo vệ update khỏi concurrent modification.
-- [RFC 4512 — LDAP Directory Information Models](https://www.rfc-editor.org/rfc/rfc4512.html): entry, DN, attribute, schema và operational attributes.
-- [RFC 4519 — LDAP Schema for User Applications](https://www.rfc-editor.org/rfc/rfc4519.html): schema groupOfNames và thuộc tính member.
-- [OpenLDAP Administrator's Guide — Access Control](https://www.openldap.org/doc/admin26/access-control.html): ACL, quyền entry/children và kiểm soát thao tác directory.
-- [OpenLDAP — Referential Integrity Overlay](https://www.openldap.org/software/man.cgi?query=slapo-refint): cơ chế duy trì một số DN references khi entry bị Delete hoặc Rename.
-- [Spring Framework — Transaction Management](https://docs.spring.io/spring-framework/reference/data-access/transaction.html): transaction abstraction và giới hạn resource participation.
-- [Transactional Outbox pattern](https://microservices.io/patterns/data/transactional-outbox.html): lưu event bền vững và phát lại theo cơ chế outbox.
-- [Microsoft Learn — Active Directory Security](https://learn.microsoft.com/en-us/windows-server/identity/ad-ds/plan/security-best-practices/understanding-security-groups): security groups và quyền truy cập trong Active Directory.
+- [Spring LDAP — LdapOperations API](https://docs.spring.io/spring-ldap/reference/api/java/org/springframework/ldap/core/LdapOperations.html): Bind, Modify, Rename, and Unbind operations used in forward/compensating flows.
+- [Spring LDAP — LdapTemplate API](https://docs.spring.io/spring-ldap/reference/api/java/org/springframework/ldap/core/LdapTemplate.html): LDAP operations and context management.
+- [Spring LDAP — Basic Usage](https://docs.spring.io/spring-ldap/reference/spring-ldap-basic-usage.html): Bind, Modify Attributes, Rebind, Rename, and Unbind.
+- [RFC 4511 — LDAP: The Protocol](https://www.rfc-editor.org/rfc/rfc4511.html): Add, Modify, Delete, ModifyDN semantics and limits of LDAP operations.
+- [RFC 4528 — LDAP Assertion Control](https://www.rfc-editor.org/rfc/rfc4528.html): assertion conditions to protect updates from concurrent modification.
+- [RFC 4512 — LDAP Directory Information Models](https://www.rfc-editor.org/rfc/rfc4512.html): entries, DNs, attributes, schemas, and operational attributes.
+- [RFC 4519 — LDAP Schema for User Applications](https://www.rfc-editor.org/rfc/rfc4519.html): `groupOfNames` schema and `member` attribute.
+- [OpenLDAP Administrator's Guide — Access Control](https://www.openldap.org/doc/admin26/access-control.html): ACLs, entry/children permissions, and directory operation controls.
+- [OpenLDAP — Referential Integrity Overlay](https://www.openldap.org/software/man.cgi?query=slapo-refint): mechanism maintaining certain DN references when entries are Deleted or Renamed.
+- [Spring Framework — Transaction Management](https://docs.spring.io/spring-framework/reference/data-access/transaction.html): transaction abstraction and resource participation limits.
+- [Transactional Outbox pattern](https://microservices.io/patterns/data/transactional-outbox.html): persisting events durably and republishing via an outbox.
+- [Microsoft Learn — Active Directory Security](https://learn.microsoft.com/en-us/windows-server/identity/ad-ds/plan/security-best-practices/understanding-security-groups): security groups and access control in Active Directory.

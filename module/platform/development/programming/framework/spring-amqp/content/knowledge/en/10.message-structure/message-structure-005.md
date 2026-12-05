@@ -1,10 +1,10 @@
-# messageId, correlationId, timestamp, type và appId
+# messageId, correlationId, timestamp, type, and appId
 
-## 1. Vì sao metadata của message quan trọng?
+## 1. Why does message metadata matter?
 
-Khi xây hệ thống xử lý bất đồng bộ bằng **Spring AMQP** và RabbitMQ, nội dung thông điệp (*payload*) cho biết **cần xử lý dữ liệu gì**, còn các thuộc tính của message giúp trả lời **đây là thông điệp nào, liên quan đến luồng nào, được tạo lúc nào, thuộc loại nghiệp vụ gì và do ứng dụng nào phát**.
+When building asynchronous systems with **Spring AMQP** and RabbitMQ, the message content (*payload*) tells you **what data needs to be processed**, whereas message properties answer **which message this is, which flow it belongs to, when it was created, what business kind it represents, and which application emitted it**.
 
-Giả sử hệ thống thương mại điện tử phát sự kiện tạo đơn hàng. Payload tối giản có thể là:
+Suppose an e-commerce system emits an order-created event. A minimal payload might look like:
 
 ~~~json
 {
@@ -14,25 +14,25 @@ Giả sử hệ thống thương mại điện tử phát sự kiện tạo đơ
 }
 ~~~
 
-Nếu consumer chỉ nhìn payload, rất khó điều tra một bản ghi bị xử lý trùng sau retry hoặc tìm tất cả các sự kiện thuộc cùng phiên đặt hàng. Producer có thể bổ sung các **AMQP message properties**:
+If a consumer only sees the payload, it is very hard to investigate a record processed twice after retries or to locate all events belonging to the same checkout session. The producer can attach **AMQP message properties**:
 
 ~~~text
 messageId     = "evt-8edb2a"
 correlationId = "checkout-6e42"
-timestamp     = "2026-11-26T02:00:00Z"    (minh họa khi hiển thị)
+timestamp     = "2026-11-26T02:00:00Z"    (illustrative display format)
 type          = "order.created.v1"
 appId         = "order-service"
 
 body          = {"orderId":"ORD-1001","amount":250000,"currency":"VND"}
 ~~~
 
-Đây là năm thuộc tính tiêu chuẩn của thông điệp trong **AMQP 0-9-1**. Với Spring AMQP, lớp thường dùng để thao tác là `org.springframework.amqp.core.MessageProperties`. RabbitMQ có thể chuyển tiếp những thuộc tính này cùng body qua exchange, binding và queue để `@RabbitListener` đọc được. Tuy nhiên, broker **không tự đảm bảo giá trị của năm trường là duy nhất, đúng thời gian hay đáng tin như chứng thực danh tính**.
+These are five standard message properties in **AMQP 0-9-1**. In Spring AMQP, the class commonly used to work with them is `org.springframework.amqp.core.MessageProperties`. RabbitMQ can forward these properties alongside the body through exchanges, bindings, and queues so `@RabbitListener` can read them. However, the broker **does not automatically guarantee that these five fields are unique, accurate in time, or trustworthy as identity authentication**.
 
-Bài này thuộc chương **Cấu trúc thông điệp**, tập trung vào năm thuộc tính nói trên, cách thiết lập bằng `RabbitTemplate`, cách đọc và ứng dụng chúng cho tracing, xác nhận giao nhận, retry, dead-letter và idempotency.
+This lesson belongs to the **Message Structure** chapter and focuses on these five properties, how to set them with `RabbitTemplate`, and how to read and apply them for tracing, delivery confirmations, retries, dead-lettering, and idempotency.
 
-## 2. Cấu trúc thông điệp trong Spring AMQP
+## 2. Message structure in Spring AMQP
 
-Spring AMQP thể hiện một message theo hai phần chính:
+Spring AMQP represents a message in two main parts:
 
 ~~~java
 org.springframework.amqp.core.Message
@@ -49,78 +49,78 @@ org.springframework.amqp.core.Message
            +-- headers (Map<String, Object>)
 ~~~
 
-`Message#getBody()` trả về bytes của payload; `Message#getMessageProperties()` trả về metadata. Khi gọi `RabbitTemplate.convertAndSend(...)`, một `MessageConverter` chuyển object Java thành body và thiết lập một số thuộc tính liên quan đến mã hóa. `MessagePostProcessor` có thể bổ sung hoặc điều chỉnh các properties trước khi publish.
+`Message#getBody()` returns the payload bytes; `Message#getMessageProperties()` returns the metadata. When calling `RabbitTemplate.convertAndSend(...)`, a `MessageConverter` converts the Java object into the body and sets encoding-related properties. A `MessagePostProcessor` can add or adjust properties prior to publishing.
 
-### 2.1. Bảng đối chiếu năm trường
+### 2.1. Comparison table of the five fields
 
-| AMQP 0-9-1 property | Spring `MessageProperties` | Loại/ý nghĩa | Ví dụ | Dùng để |
+| AMQP 0-9-1 property | Spring `MessageProperties` | Type/meaning | Example | Used for |
 | --- | --- | --- | --- | --- |
-| `message-id` | `setMessageId(String)` / `getMessageId()` | ID do ứng dụng đặt cho message hoặc sự kiện | `evt-8edb2a` | Đối soát, nhận diện trùng lặp |
-| `correlation-id` | `setCorrelationId(String)` / `getCorrelationId()` | ID nối các message trong một request/workflow | `checkout-6e42` | Ghép request/reply, liên kết log |
-| `timestamp` | `setTimestamp(Date)` / `getTimestamp()` | Thời gian do publisher cung cấp | `2026-11-26T02:00:00Z` | Quan sát độ trễ, phân tích sự kiện |
-| `type` | `setType(String)` / `getType()` | Nhãn loại message ở cấp ứng dụng | `order.created.v1` | Nhận diện loại sự kiện và contract |
-| `app-id` | `setAppId(String)` / `getAppId()` | Tên/ID ứng dụng phát message | `order-service` | Đối soát nguồn phát, logging |
+| `message-id` | `setMessageId(String)` / `getMessageId()` | Application-assigned ID for the message or event | `evt-8edb2a` | Reconciliation, duplicate detection |
+| `correlation-id` | `setCorrelationId(String)` / `getCorrelationId()` | ID linking messages in a request/workflow | `checkout-6e42` | Pairing request/reply, correlating logs |
+| `timestamp` | `setTimestamp(Date)` / `getTimestamp()` | Time supplied by the publisher | `2026-11-26T02:00:00Z` | Observing latency, event analysis |
+| `type` | `setType(String)` / `getType()` | Application-level message type label | `order.created.v1` | Identifying event type and contract |
+| `app-id` | `setAppId(String)` / `getAppId()` | Name/ID of the emitting application | `order-service` | Source attribution, logging |
 
-Cả năm trường đều là **metadata tùy chọn**: RabbitMQ không tự điền một UUID vào `messageId` hoặc tự gán `correlationId` theo workflow của doanh nghiệp. Khi cần sử dụng chúng để vận hành đáng tin cậy, hệ thống cần có **quy ước và cơ chế kiểm tra ở producer/consumer**.
+All five fields are **optional metadata**: RabbitMQ does not automatically populate a UUID into `messageId` or assign `correlationId` for your business workflow. When you rely on them for reliable operations, the system needs **conventions and validation checks on both producer and consumer**.
 
-### 2.2. Đừng nhầm properties, headers và delivery metadata
+### 2.2. Do not confuse properties, headers, and delivery metadata
 
-| Thành phần | Ví dụ | Vai trò |
+| Component | Example | Role |
 | --- | --- | --- |
-| **Standard message properties** | `messageId`, `correlationId`, `timestamp`, `type`, `appId` | Các field có định nghĩa sẵn trong AMQP 0-9-1. |
-| **Application headers** | `traceparent`, `tenantId`, `schemaVersion` | Key/value do ứng dụng hoặc thư viện đặt trong bảng headers. |
-| **Routing metadata** | Exchange, routing key, binding | Broker dùng để quyết định message đến queue nào. |
-| **Delivery metadata** | Delivery tag, redelivered flag, received routing key | Thông tin về một lần giao message cho consumer. |
-| **Transport outcome** | Publisher confirm ACK/NACK, consumer ACK/NACK | Tín hiệu xác nhận publish và delivery, không phải năm properties trên. |
+| **Standard message properties** | `messageId`, `correlationId`, `timestamp`, `type`, `appId` | Predefined fields in AMQP 0-9-1. |
+| **Application headers** | `traceparent`, `tenantId`, `schemaVersion` | Key/value entries placed in the headers table by applications or libraries. |
+| **Routing metadata** | Exchange, routing key, binding | Used by the broker to decide which queues receive the message. |
+| **Delivery metadata** | Delivery tag, redelivered flag, received routing key | Information about a specific delivery to a consumer. |
+| **Transport outcome** | Publisher confirm ACK/NACK, consumer ACK/NACK | Confirmation signals for publish and delivery, distinct from the five properties above. |
 
-Ví dụ: `messageId="evt-8edb2a"` vẫn là một chuỗi ID ngay cả khi cùng message được **redeliver** nhiều lần. Nhưng **delivery tag** là giá trị gắn với một lần delivery trên channel, được broker tạo ra để consumer ACK; nó không thể thay thế `messageId` trong cơ chế chống xử lý trùng.
+For example, `messageId="evt-8edb2a"` remains the same ID string even when the same message is **redelivered** multiple times. By contrast, a **delivery tag** is bound to a single delivery on a channel, generated by the broker for the consumer to ACK; it cannot replace `messageId` in deduplication mechanisms.
 
-## 3. messageId: định danh một thông điệp hoặc sự kiện
+## 3. messageId: identifying a message or event
 
-### 3.1. Cách sử dụng
+### 3.1. How to use it
 
-`messageId` thường là một chuỗi được producer tạo khi hình thành message, chẳng hạn UUID, ULID hoặc ID sự kiện đã lưu trong database. Nếu mục tiêu là **idempotency**, một quy ước hữu ích là:
+`messageId` is typically a string generated by the producer when creating the message, such as a UUID, ULID, or an event ID already persisted in the database. When the goal is **idempotency**, a helpful convention is:
 
-> **Cùng một sự kiện nghiệp vụ được publish lại do retry phải giữ cùng event ID ổn định; consumer có thể dùng ID đó để nhận biết sự kiện đã xử lý.**
+> **The same business event republished due to retries must keep the same stable event ID; consumers can use that ID to recognize already-processed events.**
 
-Ví dụ:
+Example:
 
 ~~~text
-Tạo event OrderCreated:
+Create OrderCreated event:
   messageId = evt-1001
   orderId   = ORD-1001
 
-Lần publish thứ nhất:
-  network timeout trước khi producer nhận confirm.
+First publish attempt:
+  network timeout before producer receives confirm.
 
-Producer retry cùng event:
-  messageId = evt-1001 (giữ nguyên).
+Producer retries the same event:
+  messageId = evt-1001 (unchanged).
 
-Consumer nhận hai delivery cùng messageId:
-  lần đầu ghi nghiệp vụ;
-  lần sau phát hiện evt-1001 đã xử lý và bỏ qua side effect trùng.
+Consumer receives two deliveries with the same messageId:
+  first delivery persists business work;
+  second delivery sees evt-1001 was already processed and skips duplicate side effects.
 ~~~
 
-Nếu producer tạo UUID mới **mỗi lần retry cùng sự kiện**, consumer khó phát hiện hai lần giao thực chất là cùng một thao tác nghiệp vụ. Có thể lưu `eventId` trong payload hoặc outbox rồi dùng chính giá trị đó làm `messageId`.
+If a producer generates a brand-new UUID **on every retry of the same event**, consumers cannot easily tell that two deliveries represent the exact same business operation. You can store `eventId` in the payload or outbox and reuse that exact value as `messageId`.
 
-### 3.2. Những gì messageId không bảo đảm
+### 3.2. What messageId does NOT guarantee
 
-- RabbitMQ **không kiểm tra tính duy nhất** của `messageId`. Hai message khác nội dung có thể có cùng ID nếu producer tạo sai.
-- RabbitMQ **không tự lọc trùng** chỉ vì các message có cùng `messageId`.
-- `messageId` **không phải delivery tag** và không dùng để gọi `basicAck(...)`.
-- `messageId` **không phải chứng cứ xác thực** rằng message đến từ hệ thống tin cậy.
+- RabbitMQ **does not enforce uniqueness** of `messageId`. Two messages with different payloads can carry the same ID if the producer generates it incorrectly.
+- RabbitMQ **does not automatically deduplicate** messages merely because they share the same `messageId`.
+- `messageId` is **not a delivery tag** and is not used to call `basicAck(...)`.
+- `messageId` is **not cryptographic proof** that the message came from a trusted system.
 
-Để chống trùng trong nghiệp vụ, một cách phổ biến là bảng `processed_events` có khóa duy nhất như `(consumer_name, message_id)`. Hãy cập nhật dấu đã xử lý **trong cùng transaction database** với thay đổi nghiệp vụ khi khả thi. Nếu transaction thất bại, dấu xử lý cũng cần rollback để cho phép thực hiện lại an toàn.
+To prevent duplicates in business logic, a common pattern is a `processed_events` table with a unique key such as `(consumer_name, message_id)`. Record the processed marker **within the same database transaction** as the business mutation whenever feasible. If the transaction fails, the marker also rolls back so retries can safely re-execute.
 
-### 3.3. Nên tạo ID vào lúc nào?
+### 3.3. When should the ID be generated?
 
-Tạo `messageId` **khi sinh sự kiện**, trước các lần thử publish. Với outbox, ID được lưu cùng bản ghi outbox; publisher đọc lại ID này khi retry. Mỗi sự kiện nghiệp vụ mới nhận ID mới, dù thuộc cùng đơn hàng. Không dùng `orderId` đơn thuần làm message ID nếu một đơn hàng có thể sinh nhiều sự kiện `OrderCreated`, `OrderPaid` hoặc `OrderCancelled` cần phân biệt.
+Generate `messageId` **when the event is created**, prior to any publish attempts. With an outbox, the ID is stored with the outbox row; the publisher reads that same ID on retries. Each distinct business event gets a new ID, even for the same order. Do not use `orderId` alone as the message ID if one order can produce distinct `OrderCreated`, `OrderPaid`, or `OrderCancelled` events.
 
-## 4. correlationId: nối các message thuộc một luồng
+## 4. correlationId: linking messages within a flow
 
-### 4.1. Không đồng nhất correlationId và messageId
+### 4.1. Do not equate correlationId with messageId
 
-Một phiên checkout có thể sinh nhiều sự kiện:
+A checkout session can emit multiple events:
 
 ~~~mermaid
 flowchart LR
@@ -131,36 +131,36 @@ flowchart LR
     R --> O --> P --> N
 ~~~
 
-Ba sự kiện có **`messageId` khác nhau** vì là ba message khác nhau, nhưng cùng **`correlationId`** để liên kết chúng về một workflow. Khi xem log phân tán, có thể tìm theo `checkout-42` để thấy toàn bộ chuỗi xử lý.
+The three events have **different `messageId`s** because they are three distinct messages, yet share the same **`correlationId`** to tie them back to one workflow. When searching distributed logs, you can filter by `checkout-42` to see the entire processing chain.
 
-| Câu hỏi | Dùng trường |
+| Question | Field to use |
 | --- | --- |
-| Đây có phải cùng một sự kiện đã được nhận trước đó? | `messageId` / event ID |
-| Những message nào thuộc cùng yêu cầu checkout? | `correlationId` |
-| Request này đang chờ reply nào? | `correlationId`, phối hợp `replyTo` khi dùng request/reply |
-| Message được broker giao cho consumer lần thứ mấy? | Không suy ra chỉ từ hai trường trên; xem redelivery/retry metadata và hệ thống quan sát |
+| Is this the same event received earlier? | `messageId` / event ID |
+| Which messages belong to the same checkout request? | `correlationId` |
+| Which reply is this request waiting for? | `correlationId`, paired with `replyTo` in request/reply |
+| How many times has the broker delivered this message to a consumer? | Cannot be inferred from these two fields alone; inspect redelivery/retry metadata and observability |
 
-### 4.2. Trong RPC / request-reply
+### 4.2. In RPC / request-reply
 
-Với kiểu request/reply trên RabbitMQ:
+In request/reply over RabbitMQ:
 
-1. Client publish request, kèm `replyTo` (đích gửi trả) và `correlationId` để nhận diện request đang chờ.
-2. Service xử lý request, gửi response tới `replyTo` và mang correlation ID tương ứng theo contract của hai phía.
-3. Client dùng correlation ID để ghép response với request ban đầu.
+1. The client publishes a request with `replyTo` (destination for the response) and `correlationId` to identify the pending request.
+2. The service processes the request, sends the response to `replyTo`, and carries the corresponding correlation ID per the two-party contract.
+3. The client uses the correlation ID to match the response with the original request.
 
-Spring `RabbitTemplate` hỗ trợ request/reply qua `convertSendAndReceive(...)` và có cơ chế nội bộ quản lý correlation. **Không tự ý ghi đè hoặc giả định cơ chế correlation nội bộ của template luôn trùng với correlation ID nghiệp vụ của bạn**; khi xây RPC cần theo tài liệu và cấu hình của phiên bản Spring AMQP đang chạy.
+Spring `RabbitTemplate` supports request/reply via `convertSendAndReceive(...)` and has an internal mechanism for managing correlation. **Do not blindly overwrite or assume the template's internal correlation mechanism always matches your business correlation ID**; when building RPC, follow the documentation and configuration for your Spring AMQP version.
 
-### 4.3. correlationId không phải traceId
+### 4.3. correlationId is not traceId
 
-`correlationId` là một ID tùy chọn do ứng dụng định nghĩa. **Distributed tracing** thường dùng khái niệm trace ID/span ID và các chuẩn propagation như W3C `traceparent`. Có thể log cả `correlationId` và trace ID để đối soát, nhưng hai trường có vòng đời và ý nghĩa khác nhau.
+`correlationId` is an optional application-defined ID. **Distributed tracing** typically uses trace ID/span ID concepts and propagation standards like W3C `traceparent`. You can log both `correlationId` and trace ID for cross-referencing, though the two fields have different lifecycles and semantics.
 
-Nếu không có request gốc, ứng dụng có thể tạo một correlation ID mới cho workflow. Khi sinh sự kiện tiếp theo, nên **truyền tiếp ID hiện có** nếu muốn nối chuỗi liên hệ; không bắt buộc mọi hệ thống đều phải dùng cùng quy ước.
+If there is no upstream request, the application can generate a new correlation ID for the workflow. When emitting subsequent events, **propagate the existing ID** if you want to link the chain; not every system is required to follow the exact same convention.
 
-## 5. timestamp: thời điểm publisher ghi nhận, không phải thời điểm broker ACK
+## 5. timestamp: publisher-recorded time, not broker ACK time
 
-### 5.1. Ai tạo giá trị timestamp?
+### 5.1. Who sets the timestamp value?
 
-Thuộc tính `timestamp` trong AMQP 0-9-1 do **producer cung cấp**. RabbitMQ không mặc nhiên gán thời gian nhận message cho trường này. Trong Spring AMQP, API sử dụng `java.util.Date`:
+In AMQP 0-9-1, the `timestamp` property is **supplied by the producer**. RabbitMQ does not automatically populate it with the broker's receive time. In Spring AMQP, the API uses `java.util.Date`:
 
 ~~~java
 import java.time.Instant;
@@ -171,32 +171,32 @@ MessageProperties props = new MessageProperties();
 props.setTimestamp(Date.from(Instant.now()));
 ~~~
 
-Giá trị thời gian AMQP 0-9-1 trên wire có **độ phân giải theo giây**; không nên dựa vào nó để tính chính xác độ trễ mức millisecond. Khi cần độ chính xác cao cho audit hoặc SLA, dùng thêm timestamp trong payload/log/trace theo một contract đã xác định.
+AMQP 0-9-1 timestamps on the wire have **one-second resolution**; do not rely on them to measure millisecond-level latency accurately. When high precision is needed for audits or SLAs, include a timestamp in the payload/logs/traces according to a well-defined contract.
 
-### 5.2. Phân biệt các mốc thời gian
+### 5.2. Distinguishing time points
 
-| Mốc thời gian | Ai thường ghi? | Ý nghĩa |
+| Time point | Who usually records it? | Meaning |
 | --- | --- | --- |
-| `occurredAt` trong payload | Domain/application | Nghiệp vụ thực sự xảy ra khi nào, chẳng hạn đơn được tạo. |
-| AMQP `timestamp` | Producer | Message được producer đánh dấu thời gian nào. |
-| Broker enqueue/accept | Broker/metrics | Broker đưa message vào queue hoặc ghi nhận publish khi nào; không mặc nhiên là AMQP `timestamp`. |
-| Consumer received time | Consumer | Listener bắt đầu thấy message khi nào. |
-| Consumer completed time | Consumer | Xử lý nghiệp vụ kết thúc khi nào. |
+| `occurredAt` in payload | Domain/application | When the business event actually occurred, e.g., order created. |
+| AMQP `timestamp` | Producer | What timestamp the producer stamped on the message. |
+| Broker enqueue/accept | Broker/metrics | When the broker enqueued or accepted the publish; not implicitly AMQP `timestamp`. |
+| Consumer received time | Consumer | When the listener first saw the message. |
+| Consumer completed time | Consumer | When business processing finished. |
 
-Ví dụ đơn hàng phát sinh lúc 09:00 nhưng publisher outbox bị nghẽn và đến 09:07 mới gửi. Khi đó `occurredAt` có thể là 09:00, `timestamp` là 09:07; nếu lúc 09:12 consumer mới nhận, thời gian chờ queue là một phần của độ trễ cần quan sát. Việc dùng mốc nào cho metric phải được thống nhất trong hệ thống.
+For example, an order occurs at 09:00, but the outbox publisher is backed up and only sends at 09:07. Then `occurredAt` may be 09:00 and `timestamp` 09:07; if the consumer only receives it at 09:12, queue wait time is part of the latency to observe. Agree consistently across the system on which timestamp feeds which metric.
 
-### 5.3. Những giới hạn thường bị bỏ qua
+### 5.3. Commonly overlooked limitations
 
-- Nếu producer không set timestamp, giá trị có thể là `null`. Consumer phải xử lý trường hợp thiếu.
-- Nếu đồng hồ máy producer lệch, việc trừ `now - timestamp` có thể cho giá trị âm hoặc lớn sai.
-- `timestamp` không tự kích hoạt TTL. Message expiration phải dùng cấu hình `expiration`/TTL tương ứng trên message hoặc queue.
-- `timestamp` không thay thế việc kiểm tra expiry, idempotency hoặc xử lý message trễ so với trạng thái nghiệp vụ hiện tại.
+- If the producer omits timestamp, the value can be `null`. Consumers must handle missing values.
+- If the producer machine's clock drifts, computing `now - timestamp` can produce negative or wildly skewed values.
+- `timestamp` does not trigger TTL on its own. Message expiration must use `expiration`/TTL settings on the message or queue.
+- `timestamp` does not replace expiry checks, idempotency, or handling out-of-order/late messages against current business state.
 
-Nên đồng bộ đồng hồ máy chủ, ghi thời gian chuẩn UTC (hoặc ISO-8601 trong log/payload), và không tự suy ra thứ tự tuyệt đối giữa nhiều producer chỉ từ timestamp.
+Synchronize host clocks, record timestamps in UTC (or ISO-8601 in logs/payloads), and do not infer strict global ordering across multiple producers from timestamp alone.
 
-## 6. type: loại message theo contract của ứng dụng
+## 6. type: message kind per application contract
 
-`type` là chuỗi mô tả message ở cấp nghiệp vụ, chẳng hạn:
+`type` is a string describing the message at the business level, such as:
 
 ~~~text
 order.created.v1
@@ -205,13 +205,13 @@ payment.failed.v2
 inventory.reserved.v1
 ~~~
 
-Trong Spring AMQP:
+In Spring AMQP:
 
 ~~~java
 message.getMessageProperties().setType("order.created.v1");
 ~~~
 
-RabbitMQ **không kiểm tra giá trị `type`** và với exchange trực tiếp hoặc topic thông thường broker vẫn định tuyến theo **routing key, exchange type và binding**, không theo `type`. Producer có thể gửi:
+RabbitMQ **does not inspect the `type` value**, and with standard direct or topic exchanges the broker still routes by **routing key, exchange type, and bindings**, not by `type`. A producer might send:
 
 ~~~text
 exchange    = "orders.events"
@@ -219,61 +219,61 @@ routingKey  = "order.created"
 type        = "order.created.v1"
 ~~~
 
-Trong ví dụ này `routingKey` quyết định queue nào nhận message; `type` giúp consumer/logging biết nội dung message thuộc contract nào. Hai giá trị có thể giống nhau theo quy ước nhưng **không phải cùng một field**.
+In this example, `routingKey` determines which queue receives the message; `type` helps the consumer and logging know which contract the message body follows. The two values may look similar by convention, but they are **not the same field**.
 
-### 6.1. type khác contentType và JSON type headers
+### 6.1. type differs from contentType and JSON type headers
 
-| Trường | Ví dụ | Ý nghĩa |
+| Field | Example | Meaning |
 | --- | --- | --- |
-| `type` | `order.created.v1` | Loại sự kiện hoặc message theo contract nghiệp vụ. |
-| `contentType` | `application/json` | Định dạng bytes của payload. |
-| `contentEncoding` | `UTF-8` | Cách diễn giải ký tự hoặc encoding phù hợp với payload. |
-| `__TypeId__` trong headers (tùy converter) | Tên hoặc token của Java DTO | Metadata mà một số JSON converter của Spring AMQP dùng để chọn kiểu Java khi deserialize. |
-| `schemaVersion` trong custom headers/body (nếu dùng) | `1` | Phiên bản schema theo quy ước ứng dụng. |
+| `type` | `order.created.v1` | Event or message type per business contract. |
+| `contentType` | `application/json` | Byte format of the payload. |
+| `contentEncoding` | `UTF-8` | Character interpretation or encoding applicable to the payload. |
+| `__TypeId__` in headers (converter-dependent) | Java DTO name or token | Metadata used by some Spring AMQP JSON converters to pick a Java type on deserialization. |
+| `schemaVersion` in custom headers/body (if used) | `1` | Schema version per application convention. |
 
-**Không dựa vào `type` để Spring tự deserialize JSON vào đúng lớp Java**. `JacksonJsonMessageConverter`/converter cụ thể có quy tắc riêng về type headers, inferred listener type và mapping. Các giá trị Java class name từ nguồn không tin cậy cần được kiểm soát, tránh cấu hình deserialization tùy ý.
+**Do not rely on `type` for Spring to automatically deserialize JSON into a Java class**. `JacksonJsonMessageConverter` and specific converters have their own rules for type headers, inferred listener types, and mappings. Java class names coming from untrusted sources must be restricted, avoiding arbitrary deserialization configurations.
 
-Tốt nhất hãy dùng tên type ổn định, độc lập tên package Java. Khi thay đổi schema không tương thích, chọn cách versioning rõ ràng (`order.created.v2`, schema ID hoặc mapping phù hợp) và duy trì consumer tương thích trong giai đoạn chuyển đổi.
+Best practice is to use stable type names independent of Java package names. When making breaking schema changes, apply explicit versioning (`order.created.v2`, schema ID, or explicit mapping) and keep consumers compatible during transitions.
 
-### 6.2. Nên làm gì khi consumer gặp type lạ?
+### 6.2. What should a consumer do upon seeing an unknown type?
 
-Khi nhận `type` không hỗ trợ, đừng parse mù rồi ACK như đã hoàn tất. Thay vào đó:
+When receiving an unsupported `type`, do not blindly parse and ACK as completed. Instead:
 
-1. Ghi log đủ `messageId`, `type`, `correlationId` và queue.
-2. Phân loại đây là lỗi dữ liệu/contract không thể khắc phục bằng retry ngay.
-3. Theo chính sách của hệ thống, reject/dead-letter hoặc đưa vào quy trình điều tra.
-4. Tránh requeue vô hạn cùng message chỉ vì consumer không hiểu một type mới.
+1. Log sufficient context: `messageId`, `type`, `correlationId`, and queue.
+2. Classify this as a data/contract error that cannot be fixed by immediate retries.
+3. Follow system policy: reject/dead-letter or route to an investigation pipeline.
+4. Avoid infinitely requeuing the same message just because the consumer does not understand a new type.
 
-## 7. appId: nhận diện ứng dụng phát message
+## 7. appId: identifying the emitting application
 
-`appId` (AMQP wire property `app-id`) là tên/ID ứng dụng producer, ví dụ `order-service`, `payment-service` hoặc `batch-importer`:
+`appId` (AMQP wire property `app-id`) is the name/ID of the producer application, such as `order-service`, `payment-service`, or `batch-importer`:
 
 ~~~java
 message.getMessageProperties().setAppId("order-service");
 ~~~
 
-Một số hệ thống bổ sung thông tin phát hành, môi trường và version ở **custom headers**, chẳng hạn `producerVersion=2026.11`, thay vì nhồi quá nhiều dữ liệu vào `appId`.
+Some systems add release, environment, and version details in **custom headers**, such as `producerVersion=2026.11`, instead of overloading `appId`.
 
-### 7.1. appId dùng để làm gì?
+### 7.1. What is appId used for?
 
-- **Observability:** nhóm log và metrics theo dịch vụ phát.
-- **Điều tra:** tìm nguồn message chứa sai schema hoặc thiếu metadata.
-- **Phân tích tương thích:** phát hiện một version producer cũ còn gửi message.
-- **Kiểm soát convention:** xác minh team/service nào có trách nhiệm với type và contract.
+- **Observability:** group logs and metrics by emitting service.
+- **Investigation:** track down which source produced messages with bad schemas or missing metadata.
+- **Compatibility analysis:** detect whether an older producer version is still emitting messages.
+- **Convention governance:** verify which team/service owns a type and contract.
 
-### 7.2. appId không phải chứng thực danh tính
+### 7.2. appId is not identity authentication
 
-`appId` là **chuỗi do publisher tự điền**. Broker không dùng nó như bằng chứng ứng dụng đã được xác thực. Một producer có quyền publish hoàn toàn có thể đặt `appId="trusted-service"` dù đó không phải dịch vụ thật.
+`appId` is a **publisher-supplied string**. The broker does not treat it as proof that an application is authenticated. Any producer with publish permission can set `appId="trusted-service"` even if it is not that real service.
 
-Để phân quyền và xác thực, cần sử dụng **RabbitMQ user/permission/vhost, TLS**, cơ chế quản lý secret và phân quyền hạ tầng. Nếu cần chứng cứ chống sửa đổi message, phải áp dụng cơ chế ký/kiểm tra phù hợp ở cấp ứng dụng.
+For authorization and authentication, use **RabbitMQ users/permissions/vhosts, TLS**, secret management, and infrastructure access control. If tamper-evidence is needed, apply appropriate signing/verification at the application layer.
 
-Không đưa password, access token hay dữ liệu cá nhân nhạy cảm vào `appId` hoặc các message headers nhằm mục đích logging.
+Never place passwords, access tokens, or sensitive personal data into `appId` or message headers for logging purposes.
 
-## 8. Ví dụ đầy đủ: producer gắn năm thuộc tính, listener đọc lại
+## 8. Complete example: producer sets all five properties, listener reads them
 
-Ví dụ dùng **Spring AMQP qua RabbitMQ AMQP 0-9-1** với `spring-boot-starter-amqp` trên Spring Boot 3.x. Có thể áp dụng cùng ý tưởng metadata cho các phiên bản tương thích, nhưng ví dụ Java này nhắm đến `RabbitTemplate` và `@RabbitListener`, không tự động áp dụng nguyên xi cho các client AMQP 1.0.
+This example uses **Spring AMQP over RabbitMQ AMQP 0-9-1** with `spring-boot-starter-amqp` on Spring Boot 3.x. The same metadata concepts apply across compatible versions, though this Java example targets `RabbitTemplate` and `@RabbitListener`, and does not automatically apply verbatim to AMQP 1.0 clients.
 
-### 8.1. Dependency và kết nối
+### 8.1. Dependencies and connection
 
 ~~~groovy
 dependencies {
@@ -282,7 +282,7 @@ dependencies {
 ~~~
 
 ~~~yaml
-# application.yml - RabbitMQ cục bộ
+# application.yml - local RabbitMQ
 spring:
   rabbitmq:
     host: localhost
@@ -294,9 +294,9 @@ spring:
         acknowledge-mode: auto
 ~~~
 
-`guest/guest` chỉ là tài khoản thí nghiệm cục bộ và thường không cho kết nối từ máy khác. Production cần user/vhost/permission riêng, lưu secret an toàn và kết nối TLS theo yêu cầu triển khai.
+`guest/guest` is only a local test account and typically cannot connect from remote hosts. Production requires dedicated users/vhosts/permissions, secure secret storage, and TLS per deployment requirements.
 
-### 8.2. Khai báo exchange, queue và binding
+### 8.2. Declaring exchange, queue, and binding
 
 ~~~java
 import org.springframework.amqp.core.Binding;
@@ -333,9 +333,9 @@ public class OrderMessagingTopology {
 }
 ~~~
 
-`RabbitAdmin` trong cấu hình Spring Boot tương ứng có thể khai báo topology từ bean. Direct exchange chọn queue bằng **binding key `order.created`**, chứ không dựa vào năm trường metadata.
+`RabbitAdmin` in the corresponding Spring Boot setup can declare this topology from the beans. The direct exchange selects the queue via **binding key `order.created`**, not via the five metadata fields.
 
-### 8.3. Producer dùng MessagePostProcessor
+### 8.3. Producer using MessagePostProcessor
 
 ~~~java
 import java.time.Instant;
@@ -375,27 +375,27 @@ public class OrderCreatedPublisher {
 }
 ~~~
 
-Điểm quan trọng của method trên:
+Key points of the method above:
 
-- `orderId` là **body** trong ví dụ tối giản; message converter của Spring chuyển nó thành bytes.
-- `eventId` đại diện một **sự kiện đã được sinh**. Khi phải retry publish cùng sự kiện, caller phải truyền lại **chính eventId cũ**, không tự tạo UUID mới.
-- `workflowId` được truyền xuyên qua nhiều sự kiện để gom log vào một workflow.
-- `timestamp` ở đây ghi lúc gọi publish. Nếu đang dùng outbox và cần lưu thời điểm sự kiện phát sinh, nên lấy mốc đó từ record outbox, không suy diễn giá trị publish time là business occurred time.
-- `type` và `appId` mô tả message và nguồn phát, không thay đổi việc định tuyến của direct exchange.
+- `orderId` is the **body** in this minimal example; Spring's message converter turns it into bytes.
+- `eventId` represents an **already-generated event**. When retrying a publish of the same event, the caller must pass the **exact same eventId**, rather than generating a new UUID.
+- `workflowId` is passed across multiple events to group logs under one workflow.
+- `timestamp` here records when publish was called. If using an outbox and needing the event creation time, pull that timestamp from the outbox record instead of treating publish time as business occurred time.
+- `type` and `appId` describe the message and source, and do not alter direct exchange routing.
 
-Ví dụ gọi (đặt trong method có sẵn bean `OrderCreatedPublisher publisher`):
+Example invocation (inside a method with an `OrderCreatedPublisher publisher` bean):
 
 ~~~java
 String eventId = java.util.UUID.randomUUID().toString();
 String workflowId = "checkout-1001";
 
 publisher.publish("ORD-1001", eventId, workflowId);
-// Nếu cần retry cùng eventId, giữ nguyên eventId và workflowId.
+// If retrying the same eventId, keep eventId and workflowId unchanged.
 ~~~
 
-Một producer thực tế thường có **event DTO** gồm `eventId`, `occurredAt` và version trong payload hoặc outbox, cùng một `MessageConverter` JSON phù hợp. Ví dụ dùng chuỗi `orderId` để làm nổi bật năm AMQP properties và tránh trộn thêm yêu cầu serialization.
+A real-world producer typically uses an **event DTO** containing `eventId`, `occurredAt`, and version inside the payload or outbox, paired with a JSON `MessageConverter`. This example uses a plain `orderId` string to spotlight the five AMQP properties without mixing in serialization setup.
 
-### 8.4. Consumer đọc message và metadata
+### 8.4. Consumer reading message and metadata
 
 ~~~java
 import java.nio.charset.StandardCharsets;
@@ -425,60 +425,60 @@ public class OrderCreatedConsumer {
                 orderId, messageId, correlationId, sentAt, type, appId
         );
 
-        // Production: kiểm tra type/metadata bắt buộc và idempotency
-        // trước khi ghi nghiệp vụ. Chỉ hoàn tất khi đã xử lý an toàn.
+        // Production: validate required type/metadata and idempotency
+        // before writing business state. Only complete after safe handling.
     }
 }
 ~~~
 
-Listener nhận `Message` trực tiếp nên không cần đoán cách ánh xạ metadata từ method argument. Trong trường hợp dùng DTO:
+The listener receives `Message` directly so there is no guesswork about how metadata maps to method parameters. When using a DTO:
 
 ~~~java
-// Ví dụ về ý tưởng, chỉ áp dụng khi đã cấu hình converter phù hợp:
+// Conceptual example, only applicable when a matching converter is configured:
 // @RabbitListener(queues = "orders.created.q")
 // void onCreated(OrderCreatedEvent event, Message rawMessage) { ... }
 ~~~
 
-Cần đọc tài liệu đúng phiên bản nếu muốn binding kết hợp DTO, `@Header` và method parameters. Ví dụ chính sử dụng **một tham số `Message`** để có khả năng kiểm chứng rõ ràng.
+Consult the documentation for your exact version if combining DTO, `@Header`, and method parameter bindings. The main example uses a **single `Message` parameter** for clear verification.
 
-Nếu producer không điền một số metadata, các getter có thể trả về `null`. Listener thật cần **kiểm tra và chọn chính sách**: từ chối message thiếu ID quan trọng, sinh log cảnh báo hoặc hỗ trợ message legacy theo contract đã thống nhất; không nên tùy tiện tạo message ID mới ở consumer rồi cho rằng đã chống trùng thành công.
+If the producer leaves some metadata unset, getters can return `null`. A production listener must **check and enforce a policy**: reject messages missing critical IDs, log warnings, or support legacy messages per the agreed contract; never invent a new message ID on the consumer and assume deduplication succeeded.
 
-## 9. Theo dõi một sự kiện qua RabbitMQ
+## 9. Tracing an event through RabbitMQ
 
 ~~~mermaid
 sequenceDiagram
     autonumber
     participant A as OrderService
     participant T as RabbitTemplate
-    participant B as Exchange/Queue RabbitMQ
+    participant B as RabbitMQ Exchange/Queue
     participant C as @RabbitListener
     participant D as Database
-    A->>A: Tạo eventId ổn định + workflowId
+    A->>A: Generate stable eventId + workflowId
     A->>T: convertAndSend + 5 properties
-    T->>B: Publish body và properties
-    opt Bật publisher confirms
-        B-->>T: Confirm ACK/NACK của lần publish
+    T->>B: Publish body and properties
+    opt Publisher confirms enabled
+        B-->>T: Publish confirm ACK/NACK
     end
-    B->>C: Giao message, giữ metadata
-    C->>C: Kiểm tra messageId/type
-    C->>D: Ghi nghiệp vụ + dấu processed(eventId)
+    B->>C: Deliver message, preserving metadata
+    C->>C: Validate messageId/type
+    C->>D: Persist business data + processed(eventId) marker
     D-->>C: Commit
     C-->>B: Consumer ACK
 ~~~
 
-Trong đường đi này:
+Along this path:
 
-1. **Exchange, routing key và binding** quyết định queue đích.
-2. **Body và properties** được delivery đến consumer.
-3. **Publisher confirm** cho biết broker xử lý publish ra sao, không cho biết consumer đã commit.
-4. **Consumer ACK** chỉ được gửi sau khi listener hoàn tất theo chế độ đã cấu hình. Nếu consumer bị lỗi giữa commit DB và ACK, message có thể được giao lại.
-5. **`messageId` ổn định + dấu đã xử lý trong DB** giúp tránh áp dụng nghiệp vụ trùng.
+1. **Exchange, routing key, and binding** determine the target queue.
+2. **Body and properties** are delivered to the consumer.
+3. **Publisher confirm** tells you how the broker handled the publish, not whether the consumer committed.
+4. **Consumer ACK** is only sent after the listener completes per the configured mode. If the consumer fails between DB commit and ACK, the message may be redelivered.
+5. **Stable `messageId` + processed marker in the DB** prevents duplicate business side effects.
 
-Với `acknowledge-mode: auto` của **Spring listener container**, container ACK khi method xử lý thành công; đây không phải RabbitMQ `autoAck=true`. Nếu listener ném lỗi, việc requeue, reject hoặc dead-letter phụ thuộc vào cấu hình lỗi và retry. Năm thuộc tính metadata **không tự tạo ra exactly-once delivery hoặc exactly-once side effect**.
+With **Spring listener container** `acknowledge-mode: auto`, the container ACKs when the handler method returns normally; this is not RabbitMQ's `autoAck=true`. If the listener throws an exception, whether it requeues, rejects, or dead-letters depends on error and retry configuration. The five metadata properties **do not by themselves create exactly-once delivery or exactly-once side effects**.
 
-## 10. messageId, correlationId và CorrelationData là ba thứ khác nhau
+## 10. messageId, correlationId, and CorrelationData are three different things
 
-Khi bật publisher confirms ở Spring AMQP, producer có thể dùng:
+When publisher confirms are enabled in Spring AMQP, the producer can use:
 
 ~~~java
 import org.springframework.amqp.rabbit.connection.CorrelationData;
@@ -497,103 +497,103 @@ rabbitTemplate.convertAndSend(
 );
 ~~~
 
-Đây là ví dụ code trong method có sẵn `rabbitTemplate`, `eventId`, `workflowId` và `orderId`. Khi bật `publisher-confirm-type=correlated`, ứng dụng có thể quan sát kết quả publish thông qua callback hoặc `confirmData.getFuture()`.
+This snippet belongs inside a method with `rabbitTemplate`, `eventId`, `workflowId`, and `orderId` in scope. When `publisher-confirm-type=correlated` is enabled, the application can observe the publish outcome via callbacks or `confirmData.getFuture()`.
 
-| Trường/đối tượng | Nơi tồn tại | Mục đích |
+| Field/object | Where it lives | Purpose |
 | --- | --- | --- |
-| `MessageProperties.messageId` | Property **trên wire**, đi cùng message | ID sự kiện / thông điệp để nhận diện và đối soát. |
-| `MessageProperties.correlationId` | Property **trên wire**, đi cùng message | Nối request/reply hoặc chuỗi workflow. |
-| `CorrelationData` | Đối tượng **phía Spring publisher** để theo dõi confirm | Ghép publisher ACK/NACK với lệnh gửi tương ứng. |
+| `MessageProperties.messageId` | Property **on the wire**, travels with message | Event/message ID for identification and reconciliation. |
+| `MessageProperties.correlationId` | Property **on the wire**, travels with message | Links request/reply or a workflow chain. |
+| `CorrelationData` | Object **on the Spring publisher side** to track confirms | Matches publisher ACK/NACK with the corresponding send call. |
 
-Ba giá trị có thể được ứng dụng chọn bằng nhau trong một tình huống cụ thể, nhưng **không tự động là cùng một cơ chế**. Đặc biệt, `CorrelationData` không thay thế `correlationId` trong message properties. Consumer thường không có được object `CorrelationData` mà producer dùng để đợi publisher confirm.
+The application may choose to set all three to the same string in a specific scenario, but they are **not automatically the same mechanism**. In particular, `CorrelationData` does not replace `correlationId` in message properties. Consumers typically do not receive the `CorrelationData` object used by the producer to await publisher confirms.
 
-Nếu cần phát hiện message không định tuyến được, ngoài confirms còn phải xử lý **mandatory returns** (`RabbitTemplate.ReturnsCallback` hoặc dữ liệu return gắn với correlation khi được hỗ trợ). Một publish được broker **confirm ACK** vẫn có thể là **unroutable** nếu thiếu binding phù hợp.
+To detect unroutable messages, in addition to confirms you must also handle **mandatory returns** (`RabbitTemplate.ReturnsCallback` or correlated return data where supported). A publish that receives a broker **confirm ACK** can still be **unroutable** if no binding matches.
 
-## 11. Metadata khi retry, redelivery và dead-letter
+## 11. Metadata during retry, redelivery, and dead-lettering
 
-### 11.1. Consumer nhận lại một delivery
+### 11.1. Consumer receives a redelivery
 
-Giả sử listener đã cập nhật DB nhưng mất connection trước khi ACK. RabbitMQ có thể gửi lại cùng message. Thông thường các thuộc tính được phát như `messageId`, `correlationId`, `type` và `appId` vẫn đi cùng message qua lần giao lại; **delivery tag** có thể khác vì là một lần delivery mới. Broker cũng có thể đánh dấu **redelivered** hoặc thêm metadata liên quan đến lịch sử dead-letter.
+Suppose a listener already updated the DB but lost its connection before ACKing. RabbitMQ can redeliver the same message. Typically, published properties like `messageId`, `correlationId`, `type`, and `appId` stay on the message across redeliveries; the **delivery tag** can differ because it is a new delivery. The broker may also set **redelivered** or attach dead-letter history metadata.
 
 ~~~text
-Lần delivery đầu:
+First delivery:
   messageId = evt-1001
   correlationId = checkout-1001
   deliveryTag = 7
-  side effect DB hoàn tất, ACK thất lạc
+  DB side effect completed, ACK lost
 
-Lần delivery lại:
+Redelivery:
   messageId = evt-1001
   correlationId = checkout-1001
-  deliveryTag = 12 (minh họa; không giả định luôn tăng kiểu này)
-  consumer phát hiện evt-1001 đã xử lý
-  -> không thực hiện lại side effect
+  deliveryTag = 12 (illustrative; do not assume it always increments like this)
+  consumer sees evt-1001 already processed
+  -> skips repeating side effect
 ~~~
 
-Việc broker có thể giao lại thông điệp là lý do cần **idempotency**; bản thân `messageId` chỉ là khóa đầu vào cho cơ chế đó.
+The fact that the broker can redeliver messages is precisely why **idempotency** is needed; `messageId` itself is merely the lookup key for that mechanism.
 
-### 11.2. Republish qua retry queue hoặc DLX
+### 11.2. Republishing through retry queues or DLX
 
-Với dead-letter exchange (DLX), RabbitMQ có thể thêm/cập nhật các header liên quan lịch sử dead-letter (ví dụ `x-death` trong các luồng phù hợp). Những header này **khác** năm thuộc tính chuẩn đang học.
+With a dead-letter exchange (DLX), RabbitMQ can add or update headers related to dead-letter history (such as `x-death` in applicable flows). These headers are **distinct** from the five standard properties covered here.
 
-Nếu **ứng dụng chủ động tạo message mới** để retry qua queue khác, cần quyết định rõ:
+If the **application explicitly creates a new message** to retry via another queue, decide clearly:
 
-- **Retry cùng logical event**: giữ **event ID ổn định** để consumer chống trùng; có thể có `attemptId` hoặc `retryCount` riêng để quan sát số lần thử.
-- **Tạo sự kiện nghiệp vụ mới thật sự**: dùng message ID mới, giữ correlation ID nếu vẫn thuộc cùng workflow.
-- **Thời gian**: phân biệt thời điểm sự kiện xảy ra và thời điểm một lần republish diễn ra; nếu cần cả hai, lưu ở những trường rõ ràng.
-- **Loại và nguồn phát**: giữ `type` và quy ước `appId` nhất quán; nếu một retry service thực sự là publisher mới, ghi rõ tác nhân và nguồn gốc event ở contract/log.
+- **Retrying the same logical event**: keep a **stable event ID** so consumers can deduplicate; you may use a separate `attemptId` or `retryCount` to observe attempt counts.
+- **Emitting a genuinely new business event**: assign a new message ID, keeping correlation ID if it still belongs to the same workflow.
+- **Timestamps**: distinguish when the business event occurred from when a republish occurred; if both are needed, store them in distinct fields.
+- **Type and emitter**: keep `type` and `appId` conventions consistent; if a retry service acts as a new publisher, clearly record both the actor and original source in the contract/logs.
 
-Không nên dùng riêng `x-death` hoặc redelivered flag như cơ chế chống trùng tuyệt đối: số lần delivery và cách message đi qua retry/republish còn tùy topology, broker version và chiến lược retry.
+Do not rely solely on `x-death` or the redelivered flag as an absolute deduplication mechanism: delivery counts and paths through retry/republish flows vary by topology, broker version, and retry strategy.
 
 ### 11.3. Transactional outbox
 
-Trong hệ thống vừa ghi database vừa phát message, một lần DB commit thành công nhưng publish chưa kịp thực hiện sẽ khiến sự kiện bị bỏ sót nếu không có cơ chế bổ sung. **Transactional outbox** giải quyết bằng cách ghi dữ liệu nghiệp vụ và bản ghi sự kiện (gồm `eventId`, `type`, `correlationId`, `occurredAt`) trong **cùng transaction DB**. Một publisher khác gửi event từ outbox và theo dõi broker confirm.
+In systems that both write to a database and publish messages, a committed DB transaction where publishing has not yet succeeded will drop events unless another mechanism covers it. **Transactional outbox** solves this by persisting business state and an event record (including `eventId`, `type`, `correlationId`, `occurredAt`) in the **same DB transaction**. A separate publisher dispatches events from the outbox and tracks broker confirms.
 
-Khi publisher outbox retry, nó dùng **eventId cũ** làm `messageId`. Consumer vẫn phải idempotent vì broker có thể đã nhận một lần publish trước đó mà confirm bị thất lạc.
+When the outbox publisher retries, it reuses the **original eventId** as `messageId`. Consumers must still be idempotent because the broker might have accepted an earlier publish whose confirm was lost.
 
-## 12. Thiết kế quy ước metadata cho hệ thống nhiều dịch vụ
+## 12. Designing metadata conventions for multi-service systems
 
-Một bộ quy ước đơn giản:
+A straightforward set of conventions:
 
-| Thuộc tính | Quy ước gợi ý | Xử lý khi thiếu/sai |
+| Property | Suggested convention | Handling when missing/invalid |
 | --- | --- | --- |
-| `messageId` | ID duy nhất cho một logical event, giữ nguyên khi publish retry. | Với queue nghiệp vụ quan trọng, coi message thiếu ID là lỗi contract và đưa vào xử lý lỗi có kiểm soát. |
-| `correlationId` | ID từ request/workflow gốc, truyền cho các sự kiện phát sinh cùng workflow. | Có thể tạo mới ở điểm bắt đầu workflow nếu contract cho phép; ghi log rõ nguồn. |
-| `timestamp` | Do producer đặt, UTC; trong payload lưu thêm business occurredAt nếu khác publish time. | Phân biệt null/clock skew; không dùng làm điều kiện thứ tự tuyệt đối. |
-| `type` | Tên event trung lập với Java class, có version khi schema thay đổi. | Validate type được hỗ trợ; reject/DLQ theo chính sách thay vì requeue vô hạn. |
-| `appId` | Tên logic ổn định của publisher service. | Dùng để quan sát, không dùng làm credential hay căn cứ authorization. |
+| `messageId` | Unique ID for one logical event, preserved across publish retries. | For critical business queues, treat missing IDs as contract errors and route to controlled error handling. |
+| `correlationId` | ID from the originating request/workflow, propagated across workflow events. | Can be initialized at the workflow entry point if allowed by contract; log origin clearly. |
+| `timestamp` | Set by producer in UTC; also store business occurredAt in payload if different from publish time. | Account for null/clock skew; do not use as strict global ordering. |
+| `type` | Java-class-agnostic event name, versioned on schema changes. | Validate supported types; reject/DLQ per policy instead of infinite requeue. |
+| `appId` | Stable logical name of the publisher service. | Use for observability, never as a credential or authorization basis. |
 
-Trong log, nên có cả `messageId` và `correlationId`, cùng queue, routing key, `type`, `appId`, event ID trong DB và kết quả xử lý. Không cần log toàn bộ body nếu có dữ liệu khách hàng nhạy cảm.
+In logs, include both `messageId` and `correlationId`, along with queue, routing key, `type`, `appId`, DB event ID, and processing outcome. Avoid logging the entire body if it contains sensitive customer data.
 
-### 12.1. Đừng dùng timestamp để thay thế kiểm tra tính hợp lệ
+### 12.1. Do not use timestamp as a replacement for validity checks
 
-Một message cũ chưa chắc lỗi; consumer có thể cố ý xử lý lại để đồng bộ dữ liệu. Ngược lại, message mới vẫn có thể không còn hợp lệ vì trạng thái nghiệp vụ đã thay đổi. Khi cần ràng buộc tuổi message, dùng **TTL hoặc quy tắc nghiệp vụ** rõ ràng; không tự loại bỏ chỉ vì `timestamp` trông cũ.
+An old message is not necessarily invalid; a consumer might intentionally replay it to sync data. Conversely, a brand-new message can already be invalid because business state has moved on. When message age must be bounded, use explicit **TTL or business rules**; do not discard messages just because `timestamp` looks old.
 
-### 12.2. Đừng dùng type làm khóa định tuyến khi broker không được cấu hình như vậy
+### 12.2. Do not use type as a routing key when the broker is not configured for it
 
-Với **direct exchange** thường dùng trong ví dụ, key `order.created` quyết định binding nào khớp. Với **topic exchange**, pattern của routing key quyết định khớp wildcard. `type="order.created.v1"` vẫn là property phục vụ ứng dụng; nếu muốn route theo loại sự kiện, producer nên đặt routing key thích hợp hoặc thiết kế header exchange/binding tường minh.
+With the **direct exchange** used in our examples, the `order.created` key determines which binding matches. With a **topic exchange**, the routing key pattern decides wildcard matches. `type="order.created.v1"` remains an application property; if you want to route by event kind, the producer should set an appropriate routing key or design explicit headers exchange/bindings.
 
-### 12.3. Đừng dùng appId thay thế danh tính publisher đã xác thực
+### 12.3. Do not use appId in place of an authenticated publisher identity
 
-Chỉ một tài khoản RabbitMQ có quyền publish mới được broker cho phép gửi tới exchange tương ứng. `appId` có thể giúp điều tra các service hợp lệ nhưng không thay thế quyền broker. Cần đối chiếu vhost, permissions, credentials và audit logs khi có yêu cầu truy vết nguồn phát mang tính bảo mật.
+Only a RabbitMQ account with publish permissions is allowed by the broker to publish to the target exchange. `appId` helps investigate legitimate services, but it does not replace broker permissions. Cross-check vhosts, permissions, credentials, and audit logs when security-grade source attribution is required.
 
-## 13. Bài thực hành
+## 13. Hands-on Lab
 
-Sử dụng RabbitMQ cục bộ có Management UI và Spring Boot với topology, producer, consumer ở mục 8. Không thử những thao tác cố ý tạo lỗi trên queue production.
+Use a local RabbitMQ with Management UI and Spring Boot using the topology, producer, and consumer from section 8. Never run deliberate failure tests on production queues.
 
-| Bước | Thao tác | Kết quả cần quan sát |
+| Step | Action | Expected observation |
 | --- | --- | --- |
-| 1 | Khởi động ứng dụng, tạo queue `orders.created.q`, exchange `orders.events` và binding `order.created`. | Queue và binding xuất hiện đúng trong cùng virtual host. |
-| 2 | Gọi `publish("ORD-1001", "evt-1001", "checkout-1001")`. | Listener đọc body và đủ năm thuộc tính. |
-| 3 | Publish sự kiện mới `evt-1002` với cùng `checkout-1001`. | `messageId` khác, `correlationId` giống; log có thể ghép workflow. |
-| 4 | Bỏ `setTimestamp` và gửi lại vào queue thử nghiệm. | Consumer có thể thấy `timestamp=null`; tránh gọi method trên null. |
-| 5 | Đổi `type` sang `order.created.v2` khi consumer chỉ hiểu v1. | Consumer ghi nhận type không hỗ trợ và thực hiện chính sách lỗi; không requeue vô hạn. |
-| 6 | Gửi cùng logical event ID hai lần và thêm bảng processed-event. | Side effect nghiệp vụ chỉ xảy ra một lần nhờ idempotency, dù message có thể được giao nhiều lần. |
-| 7 | Bật publisher confirms, gắn `CorrelationData` rồi so sánh với `correlationId` của message. | Confirm theo dõi lần publish; message correlation ID vẫn là thông tin workflow. |
-| 8 | Dừng listener khi queue còn tồn tại, publish và chạy lại listener. | Message được giữ và giao khi consumer trở lại theo độ bền/persistence phù hợp. |
-| 9 | Cấu hình DLX/DLQ thử nghiệm và cố ý reject một message lỗi schema. | Kiểm tra metadata gốc, headers do broker thêm và số message tại DLQ. |
+| 1 | Start the app, creating queue `orders.created.q`, exchange `orders.events`, and binding `order.created`. | Queue and binding appear properly in the same virtual host. |
+| 2 | Call `publish("ORD-1001", "evt-1001", "checkout-1001")`. | Listener reads the body and all five properties. |
+| 3 | Publish a new event `evt-1002` with the same `checkout-1001`. | Different `messageId`, same `correlationId`; logs can correlate the workflow. |
+| 4 | Omit `setTimestamp` and send again to a test queue. | Consumer may see `timestamp=null`; avoid calling methods on null. |
+| 5 | Change `type` to `order.created.v2` while the consumer only understands v1. | Consumer records unsupported type and applies error policy; no infinite requeue. |
+| 6 | Send the same logical event ID twice and add a processed-events table. | Business side effect runs only once due to idempotency, even though delivered twice. |
+| 7 | Enable publisher confirms, attach `CorrelationData`, and compare with message `correlationId`. | Confirm tracks the publish attempt; message correlation ID remains workflow info. |
+| 8 | Stop the listener while the queue exists, publish, then restart the listener. | Message is retained and delivered when the consumer returns, per durability/persistence setup. |
+| 9 | Configure a test DLX/DLQ and deliberately reject a schema-error message. | Inspect original metadata, broker-added headers, and message count in the DLQ. |
 
-### Mẫu log cần ghi nhận
+### Sample log fields to record
 
 ~~~text
 eventId/messageId:
@@ -611,45 +611,45 @@ retry/dead-letter info:
 DB transaction / idempotency result:
 ~~~
 
-Để kiểm chứng thời gian, ghi thêm `Instant.now()` phía consumer khi nhận, nhưng nhớ rằng so sánh với AMQP timestamp có thể chịu sai lệch đồng hồ producer/consumer và độ phân giải theo giây của trường này.
+To verify timing, also log `Instant.now()` on the consumer upon receipt, bearing in mind that comparing against AMQP timestamp is subject to producer/consumer clock skew and one-second resolution.
 
-## 14. Câu hỏi tự kiểm tra
+## 14. Self-Check Questions
 
-**Câu 1.** Hai message có `messageId` giống nhau. RabbitMQ có tự loại một message vì trùng không?
+**Question 1.** Two messages share the same `messageId`. Will RabbitMQ automatically drop one as a duplicate?
 
-**Trả lời:** Không. Broker không mặc nhiên bảo đảm uniqueness hoặc deduplication theo `messageId`; ứng dụng phải thiết kế cơ chế chống trùng.
+**Answer:** No. The broker does not enforce uniqueness or deduplication on `messageId`; the application must design its own deduplication mechanism.
 
-**Câu 2.** Một checkout sinh ba event với ba message ID khác nhau. Có nên cho cả ba cùng correlation ID không?
+**Question 2.** One checkout generates three events with three different message IDs. Should all three share the same correlation ID?
 
-**Trả lời:** Có thể, nếu muốn liên kết chúng về cùng workflow. `correlationId` không buộc phải giống `messageId`.
+**Answer:** Yes, if you want to link them to the same workflow. `correlationId` does not have to match `messageId`.
 
-**Câu 3.** Timestamp trên message có phải giờ RabbitMQ đã xử lý message không?
+**Question 3.** Is the timestamp on a message the time RabbitMQ processed the message?
 
-**Trả lời:** Không. Thuộc tính này do publisher gán; broker không tự mặc định điền ngày giờ nhận.
+**Answer:** No. This property is assigned by the publisher; the broker does not automatically fill in the receive timestamp.
 
-**Câu 4.** Producer đặt `type="order.created.v1"` nhưng routing key là `order.cancelled`. Direct exchange có tự sửa đường đi theo type không?
+**Question 4.** The producer sets `type="order.created.v1"` but uses routing key `order.cancelled`. Will a direct exchange override routing based on type?
 
-**Trả lời:** Không. Direct exchange định tuyến theo routing key/binding. `type` là metadata ứng dụng.
+**Answer:** No. A direct exchange routes by routing key/binding. `type` is application metadata.
 
-**Câu 5.** `appId="payment-service"` chứng minh request đến từ payment-service đã được xác thực chưa?
+**Question 5.** Does `appId="payment-service"` prove the request came from an authenticated payment-service?
 
-**Trả lời:** Chưa. `appId` do publisher cung cấp, không thay thế cơ chế xác thực và phân quyền của RabbitMQ.
+**Answer:** No. `appId` is supplied by the publisher and does not replace RabbitMQ authentication and authorization.
 
-**Câu 6.** `CorrelationData("evt-1001")` và `MessageProperties.setCorrelationId("checkout-1001")` có cùng chức năng không?
+**Question 6.** Do `CorrelationData("evt-1001")` and `MessageProperties.setCorrelationId("checkout-1001")` serve the same purpose?
 
-**Trả lời:** Không. `CorrelationData` giúp publisher liên kết broker confirm với lần gửi; property `correlationId` đi cùng message để liên kết workflow hoặc request/reply.
+**Answer:** No. `CorrelationData` helps the publisher match broker confirms to send operations; the `correlationId` property travels with the message to link workflows or request/reply pairs.
 
-**Câu 7.** Listener đã commit DB nhưng mất ACK. Nếu cùng message được giao lại, nên dùng gì để tránh ghi trùng?
+**Question 7.** The listener committed to the DB, then lost its ACK. If the same message is redelivered, what should prevent duplicate writes?
 
-**Trả lời:** Dùng event ID/`messageId` ổn định, bảng dấu đã xử lý có unique constraint và transaction DB thích hợp; consumer ack riêng không tạo exactly-once side effect.
+**Answer:** Use a stable event ID/`messageId`, a processed-events table with a unique constraint, and an appropriate DB transaction; consumer ACK alone does not yield exactly-once side effects.
 
-## 15. Tài liệu tham khảo
+## 15. References
 
-- [RabbitMQ — AMQP 0-9-1 Model Explained](https://www.rabbitmq.com/tutorials/amqp-concepts): message attributes, headers, exchange, queue và routing.
-- [RabbitMQ — Consumers (Message Properties)](https://www.rabbitmq.com/docs/consumers): `message-id`, `correlation-id`, `timestamp`, `type` và `app-id`.
-- [Spring AMQP — Message Converters](https://docs.spring.io/spring-amqp/reference/amqp/message-converters.html): cách chuyển body/object và quản lý `MessageProperties` khi gửi và nhận.
-- [Spring AMQP — Sending Messages](https://docs.spring.io/spring-amqp/reference/amqp/sending-messages.html): `RabbitTemplate`, `MessagePostProcessor` và `CorrelationData`.
-- [Spring AMQP — MessageProperties Javadoc](https://docs.spring.io/spring-amqp/api/org/springframework/amqp/core/MessageProperties.html): API getter/setter của metadata.
-- [RabbitMQ — Consumer Acknowledgements and Publisher Confirms](https://www.rabbitmq.com/docs/confirms): phân biệt tín hiệu xác nhận publish và delivery.
+- [RabbitMQ — AMQP 0-9-1 Model Explained](https://www.rabbitmq.com/tutorials/amqp-concepts): message attributes, headers, exchanges, queues, and routing.
+- [RabbitMQ — Consumers (Message Properties)](https://www.rabbitmq.com/docs/consumers): `message-id`, `correlation-id`, `timestamp`, `type`, and `app-id`.
+- [Spring AMQP — Message Converters](https://docs.spring.io/spring-amqp/reference/amqp/message-converters.html): converting bodies/objects and managing `MessageProperties` on send and receive.
+- [Spring AMQP — Sending Messages](https://docs.spring.io/spring-amqp/reference/amqp/sending-messages.html): `RabbitTemplate`, `MessagePostProcessor`, and `CorrelationData`.
+- [Spring AMQP — MessageProperties Javadoc](https://docs.spring.io/spring-amqp/api/org/springframework/amqp/core/MessageProperties.html): metadata getter/setter APIs.
+- [RabbitMQ — Consumer Acknowledgements and Publisher Confirms](https://www.rabbitmq.com/docs/confirms): distinguishing publish and delivery confirmation signals.
 
-**Ghi nhớ:** `messageId` nhận diện **một sự kiện/message**, `correlationId` nối **nhiều message trong một workflow**, `timestamp` là **thời gian publisher ghi nhận**, `type` mô tả **loại sự kiện**, còn `appId` mô tả **ứng dụng phát**. Cả năm là metadata bổ trợ cho body và routing; chúng không tự định tuyến, xác thực, deduplicate hay xác nhận xử lý. Trong Spring AMQP, cần kết hợp chúng với exchange/queue/binding, publisher confirms, `@RabbitListener`, consumer ACK, retry/dead-letter, outbox và idempotency để xây dựng luồng xử lý bất đồng bộ đáng tin cậy.
+**Key takeaway:** `messageId` identifies **an event/message**, `correlationId` links **multiple messages within a workflow**, `timestamp` is **publisher-recorded time**, `type` describes the **event kind**, and `appId` identifies the **emitting application**. All five are metadata complementing the body and routing; they do not by themselves route, authenticate, deduplicate, or confirm processing. In Spring AMQP, combine them with exchanges/queues/bindings, publisher confirms, `@RabbitListener`, consumer ACKs, retry/dead-lettering, outbox, and idempotency to build reliable asynchronous processing flows.

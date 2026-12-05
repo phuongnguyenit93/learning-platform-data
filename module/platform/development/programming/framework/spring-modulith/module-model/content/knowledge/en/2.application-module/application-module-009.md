@@ -1,28 +1,28 @@
-# Đọc module như một đơn vị trách nhiệm nghiệp vụ
+# Reading a Module as a Unit of Business Responsibility
 
-Trong Spring Modulith, một **application module** là một phần của ứng dụng được tổ chức quanh một trách nhiệm nghiệp vụ có ý nghĩa. Module gom các hành vi, quy tắc và dữ liệu cần thiết để thực hiện trách nhiệm đó; đồng thời xác định hợp đồng mà phần còn lại của ứng dụng được phép sử dụng.
+In Spring Modulith, an **application module** is a part of the application organized around a meaningful business responsibility. A module groups the behaviors, rules, and data needed to fulfill that responsibility, while defining the contract that the rest of the application is allowed to use.
 
-Ví dụ, một hệ thống bán hàng có thể có các module `catalog`, `ordering`, `inventory`, `payment` và `notification`. Mỗi module đảm nhiệm một năng lực riêng: quản lý sản phẩm, xử lý đơn hàng, quản lý tồn kho, xử lý thanh toán và gửi thông báo. Cách chia này giúp ta đọc cấu trúc ứng dụng theo ngôn ngữ nghiệp vụ, hiểu ai sở hữu quyết định nào và dự đoán nơi cần thay đổi khi một yêu cầu mới xuất hiện.
+For example, a retail system might have `catalog`, `ordering`, `inventory`, `payment`, and `notification` modules. Each module handles a distinct capability: product management, order processing, inventory management, payment processing, and sending notifications. This division lets us read the application structure in business language, understand who owns which decisions, and predict where changes are needed when a new requirement arrives.
 
-## 1. Module trả lời câu hỏi “phần này chịu trách nhiệm về điều gì?”
+## 1. A module answers the question "what is this part responsible for?"
 
-Một module không chỉ là một thư mục chứa các lớp liên quan. Nó là ranh giới để gom những phần thường xuyên thay đổi cùng nhau vì cùng phục vụ một mục tiêu nghiệp vụ. Khi đọc một module, ta cần nhận ra:
+A module is not merely a folder containing related classes. It is a boundary that groups parts that frequently change together because they serve the same business goal. When reading a module, we need to identify:
 
-- Năng lực nghiệp vụ mà module cung cấp.
-- Các quy tắc và quyết định nghiệp vụ mà module sở hữu.
-- Dữ liệu mà module chịu trách nhiệm duy trì tính đúng đắn.
-- Hợp đồng mà module công khai cho các phần khác sử dụng.
-- Những module mà nó cần phối hợp để hoàn thành công việc.
+- The business capabilities the module provides.
+- The business rules and decisions the module owns.
+- The data for which the module is responsible for maintaining correctness.
+- The contracts the module exposes for other parts to use.
+- The modules it needs to coordinate with to complete its work.
 
-Ví dụ, `ordering` sở hữu vòng đời đơn hàng: tạo đơn, xác nhận, hủy và theo dõi trạng thái. Nó có thể cần thông tin sản phẩm từ `catalog`, nhưng không nên tự quản lý số lượng tồn kho hoặc chi tiết kết nối cổng thanh toán. Những quyết định đó thuộc về `inventory` và `payment`.
+For example, `ordering` owns the order lifecycle: creating, confirming, canceling, and tracking status. It may need product information from `catalog`, but it should not directly manage inventory quantities or payment gateway connection details. Those decisions belong to `inventory` and `payment`.
 
-Một module có thể chứa nhiều lớp, nhiều package con, nhiều service và nhiều kiểu dữ liệu. Nó cũng có thể xử lý nhiều use case miễn là chúng cùng thuộc một trách nhiệm nghiệp vụ mạch lạc. Vì vậy, “một module, một trách nhiệm” không có nghĩa là “một module, một class”, “một module, một bảng dữ liệu” hay “một module, một API endpoint”.
+A module can contain many classes, sub-packages, services, and data types. It can also handle multiple use cases as long as they belong to one coherent business responsibility. Therefore, "one module, one responsibility" does not mean "one module, one class", "one module, one database table", or "one module, one API endpoint".
 
-## 2. Nhận diện module từ cấu trúc ứng dụng
+## 2. Identifying modules from the application structure
 
-Spring Modulith xây dựng application module model dựa trên package của ứng dụng. Với cách phát hiện mặc định, các package con trực tiếp của package gốc ứng dụng được xem là các application module.
+Spring Modulith builds the application module model based on the application's packages. With default discovery, direct sub-packages of the application's root package are treated as application modules.
 
-Giả sử lớp khởi động nằm trong `com.acme.shop`, cấu trúc có thể được tổ chức như sau:
+Suppose the startup class resides in `com.acme.shop`; the structure can be organized as follows:
 
 ```text
 com.acme.shop
@@ -50,42 +50,42 @@ com.acme.shop
         └── NotificationService.java
 ```
 
-Ở đây, `catalog`, `ordering`, `inventory`, `payment` và `notification` là năm module. Các package con như `ordering.internal` là nơi đặt chi tiết triển khai của module tương ứng.
+Here, `catalog`, `ordering`, `inventory`, `payment`, and `notification` are five modules. Sub-packages such as `ordering.internal` are where the implementation details of the corresponding module are placed.
 
-Theo quy ước mặc định, package gốc của module là phần được công khai. Các package con được xem là nội bộ, trừ khi một package con được mở ra rõ ràng dưới dạng named interface. Do đó, một lớp nằm trong `ordering.internal` không trở thành API chỉ vì nó được khai báo `public` trong Java.
+By default convention, the module's root package is the exposed part. Sub-packages are considered internal unless a sub-package is explicitly opened as a named interface. Consequently, a class located in `ordering.internal` does not become an API just because it is declared `public` in Java.
 
-Điều này giúp người đọc phân biệt hai câu hỏi:
+This helps readers distinguish two questions:
 
-- **Cấu trúc nghiệp vụ:** lớp này thuộc module nào?
-- **Hợp đồng kiến trúc:** module khác được phép sử dụng lớp này hay không?
+- **Business structure:** which module does this class belong to?
+- **Architectural contract:** are other modules allowed to use this class or not?
 
-Package cho biết vị trí và quyền sở hữu; mô hình module của Spring Modulith giúp diễn đạt và kiểm tra ranh giới sử dụng.
+Packages indicate location and ownership; Spring Modulith's module model helps express and verify usage boundaries.
 
-## 3. Đọc trách nhiệm qua quyền sở hữu nghiệp vụ
+## 3. Reading responsibilities through business ownership
 
-Để hiểu một module, hãy tìm những quyết định mà module đó chịu trách nhiệm. Trong hệ thống bán hàng, có thể lập bản đồ trách nhiệm như sau:
+To understand a module, look for the decisions that module is responsible for. In a retail system, a responsibility map can be drawn as follows:
 
-| Module | Trách nhiệm sở hữu | Những việc không nên sở hữu |
+| Module | Owned Responsibilities | Things It Should Not Own |
 |---|---|---|
-| `catalog` | Thông tin sản phẩm, mã hàng, mô tả và trạng thái kinh doanh của sản phẩm | Vòng đời đơn hàng, số lượng hàng đang giữ, trạng thái thanh toán |
-| `ordering` | Tạo đơn, xác nhận đơn, hủy đơn và trạng thái đơn hàng | Tính tồn kho thực tế, gọi trực tiếp cổng thanh toán, gửi email |
-| `inventory` | Số lượng có thể bán, nhập xuất kho và giữ hàng | Quy tắc chuyển trạng thái đơn hàng, nội dung email |
-| `payment` | Yêu cầu thanh toán, kết quả giao dịch và trạng thái thanh toán | Quyết định đơn hàng được giao hay bị hủy |
-| `notification` | Mẫu thông báo, kênh gửi và trạng thái gửi | Quyết định nghiệp vụ về đơn hàng, tồn kho hoặc thanh toán |
+| `catalog` | Product information, SKUs, descriptions, and commercial product status | Order lifecycle, reserved stock quantities, payment status |
+| `ordering` | Creating, confirming, and canceling orders, and order status | Calculating physical stock, calling payment gateways directly, sending emails |
+| `inventory` | Sellable quantities, stock inflows/outflows, and stock reservation | Order state transition rules, email contents |
+| `payment` | Payment requests, transaction results, and payment status | Deciding whether an order is shipped or canceled |
+| `notification` | Notification templates, delivery channels, and sending status | Business decisions regarding orders, inventory, or payments |
 
-Ranh giới này giúp xác định nơi đặt quy tắc. Chẳng hạn, quy tắc “không cho hủy đơn đã giao” thuộc `ordering`, vì nó quyết định vòng đời đơn hàng. Quy tắc “không giữ vượt quá số lượng có thể bán” thuộc `inventory`, vì module này sở hữu dữ liệu và quyết định về tồn kho.
+These boundaries help determine where rules belong. For instance, the rule "do not allow canceling a shipped order" belongs to `ordering`, because it governs the order lifecycle. The rule "do not reserve more than sellable quantity" belongs to `inventory`, because this module owns inventory data and decisions.
 
-Một module khác có thể yêu cầu module sở hữu thực hiện một thao tác hoặc nhận thông tin qua hợp đồng công khai. Nhưng nó không nên tự đọc bảng dữ liệu, gọi repository nội bộ hoặc tự sửa trạng thái thuộc quyền sở hữu của module kia. Nếu nhiều module cùng cập nhật một dữ liệu nghiệp vụ, trách nhiệm trở nên mơ hồ và các quy tắc dễ bị thực thi không nhất quán.
+Another module can ask the owning module to perform an operation or retrieve information via a public contract. However, it should not read database tables directly, call internal repositories, or directly mutate state owned by the other module. If multiple modules update the same business data, ownership becomes ambiguous and rules are easily enforced inconsistently.
 
-### Module không đồng nghĩa với bảng dữ liệu hay aggregate
+### A module is not synonymous with a database table or aggregate
 
-Một module có thể chứa nhiều aggregate hoặc nhiều bảng phục vụ cùng một năng lực. Ngược lại, một quy trình nghiệp vụ có thể đi qua nhiều module. Ví dụ, đặt hàng có thể phối hợp `ordering`, `inventory` và `payment`, nhưng điều đó không có nghĩa các module phải gộp thành một module lớn.
+A module can contain multiple aggregates or multiple tables serving a single capability. Conversely, a business process can span multiple modules. For example, placing an order can coordinate `ordering`, `inventory`, and `payment`, yet that does not mean the modules must be merged into one large module.
 
-Điều cần giữ là quyền sở hữu rõ ràng: `ordering` quyết định trạng thái đơn hàng; `inventory` quyết định trạng thái giữ hàng; `payment` quyết định trạng thái giao dịch. Quy trình tổng thể phối hợp các quyết định đó qua những hợp đồng đã xác định.
+What needs to be preserved is clear ownership: `ordering` decides order state; `inventory` decides reservation state; `payment` decides transaction state. The overall process coordinates those decisions through defined contracts.
 
-## 4. Module có API để phần khác sử dụng
+## 4. Modules have APIs for other parts to use
 
-Một module cần công khai đủ chức năng để module khác phối hợp mà không phải biết chi tiết triển khai. Ví dụ, `ordering` có thể công khai một API:
+A module must expose enough functionality for other modules to coordinate without knowing implementation details. For example, `ordering` can expose an API:
 
 ```java
 package com.acme.shop.ordering;
@@ -98,47 +98,47 @@ public interface OrderManagement {
 }
 ```
 
-`OrderManagement` thể hiện những khả năng mà module `ordering` cung cấp. Phần triển khai có thể nằm trong `ordering.internal`, nơi chứa service, repository và các lớp hỗ trợ.
+`OrderManagement` expresses the capabilities provided by the `ordering` module. The implementation can reside in `ordering.internal`, which contains services, repositories, and supporting classes.
 
 ```text
 ordering
-├── OrderManagement.java       // API công khai
-├── OrderId.java               // Kiểu dữ liệu hợp đồng
-├── PlaceOrderCommand.java     // Yêu cầu công khai
-├── OrderDetails.java          // Kết quả công khai
+├── OrderManagement.java       // Public API
+├── OrderId.java               // Contract data type
+├── PlaceOrderCommand.java     // Public request
+├── OrderDetails.java          // Public result
 └── internal
-    ├── OrderService.java      // Điều phối nghiệp vụ
-    ├── OrderRepository.java   // Truy cập dữ liệu
-    └── OrderEntity.java       // Mô hình lưu trữ
+    ├── OrderService.java      // Business orchestration
+    ├── OrderRepository.java   // Data access
+    └── OrderEntity.java       // Persistence model
 ```
 
-API công khai nên phản ánh ngôn ngữ nghiệp vụ và những thao tác thực sự cần thiết. Không nên phơi bày repository hoặc entity chỉ để module khác tiện truy cập. Khi module sở hữu thay đổi cách lưu dữ liệu, hợp đồng nghiệp vụ ổn định sẽ giúp các module gọi nó ít bị ảnh hưởng.
+The public API should reflect business language and the operations genuinely needed. Do not expose repositories or entities just for the convenience of other modules. When the owning module changes how it stores data, a stable business contract helps minimize the impact on calling modules.
 
-Nếu module cần cung cấp thêm một nhóm giao diện từ package con, Spring Modulith hỗ trợ named interface. Đây là cách công khai có chủ đích một phần của module mà vẫn giữ các package con còn lại ở trạng thái nội bộ.
+If a module needs to provide an additional group of interfaces from a sub-package, Spring Modulith supports named interfaces. This is a way to intentionally expose part of a module while keeping the remaining sub-packages internal.
 
-## 5. Quan hệ phụ thuộc phản ánh cách các trách nhiệm phối hợp
+## 5. Dependencies reflect how responsibilities collaborate
 
-Khi một module sử dụng API của module khác, quan hệ phụ thuộc cần có lý do nghiệp vụ rõ ràng. Ví dụ, `ordering` có thể hỏi `catalog` về thông tin sản phẩm khi tạo đơn. `inventory` có thể nhận thông tin đơn đã được tạo để giữ hàng. `notification` có thể phản ứng khi một nghiệp vụ hoàn tất để gửi thông báo.
+When one module uses the API of another module, the dependency needs a clear business rationale. For example, `ordering` may query `catalog` for product information when creating an order. `inventory` may receive order creation information to reserve stock. `notification` may react when a business action completes to send a notification.
 
-Sơ đồ dưới đây minh họa một cách tổ chức có thể có; nó không áp đặt rằng mọi hệ thống bán hàng đều phải có đúng các module hoặc quan hệ này.
+The diagram below illustrates one possible organization; it does not prescribe that every retail system must have these exact modules or relationships.
 
 ```mermaid
 flowchart LR
     C[catalog] --> O[ordering]
-    O -->|thông báo OrderPlaced| I[inventory]
-    O -->|yêu cầu thanh toán| P[payment]
-    O -->|thông tin trạng thái| N[notification]
-    I -->|kết quả giữ hàng| O
-    P -->|kết quả giao dịch| O
+    O -->|publishes OrderPlaced| I[inventory]
+    O -->|requests payment| P[payment]
+    O -->|status updates| N[notification]
+    I -->|reservation result| O
+    P -->|transaction result| O
 ```
 
-Sơ đồ nghiệp vụ có thể mô tả các luồng phối hợp theo cả hai chiều. Khi chuyển thành phụ thuộc mã nguồn, cần xem xét kiểu dữ liệu và API nào được tham chiếu. Ví dụ, một listener ở `inventory` tham chiếu kiểu event do `ordering` công khai thì vẫn có phụ thuộc mã nguồn vào hợp đồng đó.
+A business diagram may depict coordination flows in both directions. When translating them into source code dependencies, examine which data types and APIs are referenced. For example, a listener in `inventory` referencing an event type exposed by `ordering` still creates a source code dependency on that contract.
 
-Một module tốt có số lượng phụ thuộc vừa đủ để hoàn thành trách nhiệm. Nếu nó phải truy cập nhiều module khác để thực hiện hầu hết mọi thao tác, có thể trách nhiệm đã được chia chưa hợp lý, hoặc một phần nghiệp vụ đang nằm sai nơi.
+A well-designed module has just enough dependencies to fulfill its responsibilities. If it has to access many other modules for almost every operation, responsibilities may have been split improperly, or part of the business logic may be in the wrong place.
 
-### Tránh chia module theo tầng kỹ thuật
+### Avoid splitting modules by technical layer
 
-Một cấu trúc như sau thường không thể hiện rõ quyền sở hữu nghiệp vụ:
+A structure like the following typically fails to express business ownership clearly:
 
 ```text
 com.acme.shop
@@ -148,9 +148,9 @@ com.acme.shop
 └── entity
 ```
 
-Trong cách chia này, chức năng đơn hàng, sản phẩm và thanh toán có thể bị phân tán qua tất cả các package. Khi thay đổi một use case, lập trình viên phải đi qua nhiều tầng dùng chung; các tầng cũng dễ phụ thuộc chéo vào nhau.
+In this split, order, product, and payment features are scattered across all packages. When modifying one use case, a developer has to traverse many shared layers; layers also easily develop cross-dependencies on one another.
 
-Với modular monolith, nên nhóm theo năng lực nghiệp vụ trước, rồi tổ chức các tầng kỹ thuật bên trong từng module:
+In a modular monolith, group by business capability first, then organize technical layers inside each module:
 
 ```text
 com.acme.shop
@@ -172,47 +172,47 @@ com.acme.shop
         └── persistence
 ```
 
-Các tên package con chỉ là ví dụ tổ chức nội bộ. Điểm cốt lõi là toàn bộ hành vi và dữ liệu thuộc một trách nhiệm nghiệp vụ có thể được tìm thấy trong cùng module.
+The sub-package names are only examples of internal organization. The core point is that all behavior and data belonging to one business responsibility can be found within the same module.
 
-## 6. Khi nào nên tách hoặc gộp module?
+## 6. When should modules be split or merged?
 
-Ranh giới module là một quyết định thiết kế có thể điều chỉnh khi hiểu biết về nghiệp vụ tăng lên. Không nên tách module chỉ vì package có nhiều class, cũng không nên gộp chúng chỉ để giảm số package.
+Module boundaries are a design decision that can be adjusted as domain understanding grows. Do not split a module merely because a package has many classes, nor merge them merely to reduce package count.
 
-**Dấu hiệu nên tách:**
+**Signs to split:**
 
-- Một module đang sở hữu hai nhóm quy tắc nghiệp vụ ít liên quan và thường thay đổi độc lập.
-- Một phần của module có dữ liệu, vòng đời và API riêng, đồng thời nhiều chức năng khác cần sử dụng nó.
-- Mỗi thay đổi cho một năng lực thường kéo theo sửa nhiều phần không liên quan trong cùng module.
-- Có thể xác định hợp đồng giữa hai phần mà không làm lộ chi tiết triển khai.
+- A module owns two groups of business rules that are loosely related and frequently change independently.
+- A part of a module has its own data, lifecycle, and API, and many other features need to use it.
+- Every change to one capability tends to require edits across unrelated parts of the same module.
+- A contract can be defined between the two parts without exposing implementation details.
 
-**Dấu hiệu nên gộp:**
+**Signs to merge:**
 
-- Hai module luôn phải thay đổi cùng nhau để thực hiện một quy tắc nghiệp vụ.
-- Ranh giới giữa chúng không có ý nghĩa với người hiểu nghiệp vụ.
-- Chúng liên tục gọi qua lại hoặc cần truy cập dữ liệu nội bộ của nhau để hoàn thành một thao tác.
-- Hợp đồng giữa chúng chỉ là lớp chuyển tiếp nhân tạo, không tạo ra quyền sở hữu rõ ràng.
+- Two modules always have to change together to implement a single business rule.
+- The boundary between them makes no sense to domain experts.
+- They constantly call back and forth or need access to each other's internal data to complete one operation.
+- The contract between them is merely an artificial pass-through layer that creates no clear ownership.
 
-Trước khi tách, hãy xác định trách nhiệm mới, dữ liệu được sở hữu, API cần công khai và hướng phụ thuộc. Trước khi gộp, hãy kiểm tra xem hai phần có thực sự cùng phục vụ một năng lực hay chỉ đang phụ thuộc nhau do thiết kế hiện tại chưa tốt.
+Before splitting, define the new responsibility, owned data, API to expose, and dependency direction. Before merging, check whether the two parts truly serve one capability or are only coupled because the current design is suboptimal.
 
-## 7. Mô tả module bằng một bản ghi trách nhiệm
+## 7. Describing a module with a responsibility card
 
-Khi bắt đầu thiết kế hoặc review một module, có thể ghi lại các thông tin sau. Bản ghi này giúp nhóm thống nhất cách hiểu trước khi tranh luận về package hay class cụ thể.
+When starting to design or review a module, you can record the following information. This record helps the team align on understanding before debating specific packages or classes.
 
-| Nội dung | Câu hỏi cần trả lời | Ví dụ với `ordering` |
+| Item | Question to Answer | Example for `ordering` |
 |---|---|---|
-| Mục đích | Module tồn tại để cung cấp năng lực nào? | Quản lý vòng đời đơn hàng |
-| Quyết định sở hữu | Quy tắc nghiệp vụ nào thuộc module? | Đơn được tạo, xác nhận hoặc hủy khi nào? |
-| Dữ liệu sở hữu | Module chịu trách nhiệm duy trì trạng thái nào? | Đơn hàng, dòng hàng và trạng thái đơn |
-| API công khai | Module cung cấp thao tác hoặc thông tin nào? | Đặt đơn và tra cứu đơn |
-| Hợp đồng phát ra | Module thông báo kết quả nghiệp vụ nào? | Đơn hàng đã được tạo hoặc hủy |
-| Phụ thuộc | Module cần hợp tác với năng lực nào? | Catalog, inventory và payment |
-| Phần nội bộ | Chi tiết nào phải được giữ bên trong? | Repository, entity và service triển khai |
+| Purpose | What capability does the module exist to provide? | Managing the order lifecycle |
+| Owned Decisions | Which business rules belong to the module? | When is an order created, confirmed, or canceled? |
+| Owned Data | Which state is the module responsible for maintaining? | Orders, order lines, and order status |
+| Public API | Which operations or information does the module provide? | Placing orders and looking up orders |
+| Published Contracts | Which business outcomes does the module announce? | An order has been created or canceled |
+| Dependencies | Which capabilities does the module need to collaborate with? | Catalog, inventory, and payment |
+| Internal Parts | Which details must remain internal? | Repositories, entities, and implementation services |
 
-Không cần tạo một tài liệu dài cho mỗi module. Chỉ cần đủ rõ để người đọc biết module chịu trách nhiệm về điều gì, nơi nào là nguồn quyết định và cách phần khác được phép phối hợp.
+There is no need to write a lengthy document for every module. It only needs to be clear enough for readers to know what the module is responsible for, where the source of decisions lies, and how other parts are permitted to collaborate.
 
-## 8. Kiểm tra module model bằng Spring Modulith
+## 8. Verifying the module model with Spring Modulith
 
-Spring Modulith cung cấp `ApplicationModules` để tạo mô hình module từ lớp khởi động của ứng dụng. Ta có thể duyệt qua các module đã được phát hiện và kiểm tra các ranh giới:
+Spring Modulith provides `ApplicationModules` to build the module model from the application's startup class. We can iterate over the detected modules and verify boundaries:
 
 ```java
 import com.acme.shop.ShopApplication;
@@ -229,9 +229,9 @@ class ModuleModelInspection {
 }
 ```
 
-`ApplicationModules.of(...)` xây dựng mô hình từ package gốc của ứng dụng. Việc duyệt mô hình giúp quan sát các module mà Spring Modulith nhận diện; `verify()` kiểm tra các quy tắc cấu trúc và phụ thuộc theo mô hình đó, chẳng hạn truy cập package nội bộ hoặc vòng phụ thuộc giữa module.
+`ApplicationModules.of(...)` builds the model from the application's root package. Iterating over the model lets you observe the modules that Spring Modulith recognizes; `verify()` checks structural and dependency rules against that model, such as internal package access or dependency cycles between modules.
 
-Có thể khai báo giới hạn phụ thuộc trên `package-info.java` của một module. Ví dụ, nếu `ordering` chỉ được phép phụ thuộc trực tiếp vào `catalog`, có thể diễn đạt quy tắc như sau:
+Dependency restrictions can be declared on a module's `package-info.java`. For example, if `ordering` is only allowed to depend directly on `catalog`, the rule can be expressed as follows:
 
 ```java
 @org.springframework.modulith.ApplicationModule(
@@ -240,21 +240,21 @@ Có thể khai báo giới hạn phụ thuộc trên `package-info.java` của m
 package com.acme.shop.ordering;
 ```
 
-Khai báo này làm rõ quan hệ được chấp nhận trong module model. Khi mã nguồn tạo ra một phụ thuộc ngoài danh sách cho phép, kiểm tra kiến trúc có thể phát hiện vấn đề để nhóm xem xét.
+This declaration clarifies accepted relationships in the module model. When source code introduces a dependency outside the allowed list, architectural verification can detect the issue for the team to review.
 
-Kiểm tra module model không thể tự quyết định ranh giới nghiệp vụ đã đúng hay chưa. Một cấu trúc package hoàn toàn có thể vượt qua kiểm tra kỹ thuật nhưng vẫn chia trách nhiệm sai. Vì vậy, cần kết hợp kiểm tra tự động với việc review xem tên module, dữ liệu sở hữu, quy tắc nghiệp vụ và hợp đồng công khai có phản ánh đúng cách doanh nghiệp vận hành hay không.
+Verifying the module model cannot determine on its own whether business boundaries are correct. A package structure can easily pass technical checks while still dividing responsibilities poorly. Therefore, combine automated checks with reviewing whether module names, owned data, business rules, and public contracts accurately reflect how the business operates.
 
-## 9. Checklist đọc một module trong codebase
+## 9. Checklist for reading a module in the codebase
 
-Khi mở một module Spring Modulith mới hoặc review module hiện có, hãy tự trả lời:
+When opening a new Spring Modulith module or reviewing an existing one, ask yourself:
 
-1. Tên module có diễn đạt một năng lực nghiệp vụ dễ hiểu không?
-2. Module chịu trách nhiệm về những quyết định và quy tắc nào?
-3. Dữ liệu nào là nguồn sự thật do module này sở hữu?
-4. API công khai có thể hiện đúng các khả năng mà module cung cấp không?
-5. Những lớp nào là chi tiết nội bộ và có đang bị module khác truy cập không?
-6. Các phụ thuộc có lý do nghiệp vụ rõ ràng và có hướng hợp lý không?
-7. Module có đang trộn các trách nhiệm thường thay đổi độc lập không?
-8. `ApplicationModules.verify()` có kiểm tra được các quy tắc phụ thuộc đã định nghĩa không?
+1. Does the module name express an understandable business capability?
+2. Which decisions and rules is the module responsible for?
+3. Which data is the source of truth owned by this module?
+4. Does the public API accurately express the capabilities the module provides?
+5. Which classes are internal details, and are any other modules accessing them?
+6. Do dependencies have a clear business rationale and sensible direction?
+7. Is the module mixing responsibilities that typically change independently?
+8. Does `ApplicationModules.verify()` validate the defined dependency rules?
 
-Khi đọc ứng dụng theo các câu hỏi này, ta có thể nhìn thấy hệ thống như một tập hợp năng lực nghiệp vụ hợp tác với nhau. Mỗi module sở hữu một phần công việc và dữ liệu rõ ràng; các module khác phối hợp qua hợp đồng công khai. Đó là nền tảng để modular monolith giữ được cấu trúc dễ hiểu và có thể kiểm chứng khi số lượng chức năng tăng lên.
+When reading an application through these questions, we can view the system as a collection of collaborating business capabilities. Each module owns a clear slice of work and data; other modules coordinate through public contracts. That is the foundation for keeping a modular monolith understandable and verifiable as the number of features grows.

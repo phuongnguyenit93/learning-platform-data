@@ -1,31 +1,31 @@
-# Tách môi trường kiểm thử khỏi tài nguyên sản xuất
+# Separating Test Environments from Production Resources
 
-Ứng dụng Spring AI có thể nhận yêu cầu gọi tool từ mô hình rồi thực thi yêu cầu đó bằng mã Java hoặc dịch vụ bên ngoài. Vì vậy, một lần chạy thử có thể đọc dữ liệu khách hàng, gửi thông báo, tạo giao dịch hoặc gọi sang một MCP server nếu ứng dụng đang trỏ đến tài nguyên sản xuất. Chỉ đổi tên profile thành `test` không đủ để bảo vệ hệ thống: các kết nối, thông tin xác thực và quyền thực thi cũng phải được tách riêng.
+A Spring AI application can receive tool call requests from a model and execute them using Java code or external services. Consequently, a single test run could read customer data, send notifications, create transactions, or call an MCP server if the application points to production resources. Simply renaming the profile to `test` is not enough to protect the system: connections, credentials, and execution permissions must also be separated.
 
-Trong module `SPRING_AI_TOOL_CALLING`, mục tiêu là để mô hình có thể đề nghị gọi công cụ thông qua `@Tool`, `ToolCallback` và schema đầu vào, trong khi ứng dụng giữ quyền kiểm soát thực thi, điều phối nhiều lượt gọi, xác thực quyền, xử lý lỗi và kiểm thử. Môi trường kiểm thử phải phản ánh được luồng đó bằng dữ liệu giả lập hoặc dịch vụ sandbox, đồng thời ngăn mọi thao tác thử nghiệm tác động đến dữ liệu và dịch vụ sản xuất.
+In the `SPRING_AI_TOOL_CALLING` module, the goal is to let the model propose tool calls through `@Tool`, `ToolCallback`, and input schemas, while the application retains execution control, orchestrates multi-turn calls, enforces authorization, handles errors, and runs tests. The test environment must reflect that flow using mocked data or sandbox services while preventing any test operation from affecting production data and services.
 
-## 1. Xác định những tài nguyên cần tách
+## 1. Identify resources that must be separated
 
-Hãy lập danh sách các hệ thống mà ứng dụng có thể truy cập. Với một trợ lý nghiệp vụ dùng Spring AI, danh sách thường rộng hơn cơ sở dữ liệu chính:
+Make a list of every system the application can access. For a business assistant powered by Spring AI, the list is usually broader than just the primary database:
 
-| Thành phần | Tài nguyên cần tách giữa test và production | Rủi ro nếu dùng chung |
+| Component | Resources to separate between test and production | Risk if shared |
 | --- | --- | --- |
-| Mô hình và API AI | Project hoặc tài khoản, API key, quota, endpoint và giới hạn chi phí | Lộ dữ liệu thử nghiệm, tiêu thụ quota hoặc chi phí của production |
-| Tool nghiệp vụ | API base URL, service account, OAuth scope và quyền thao tác | Tool thử nghiệm có thể đọc hoặc ghi dữ liệu thật |
-| Cơ sở dữ liệu | Database/schema, tài khoản kết nối, dữ liệu và quyền | Ghi đè, xóa hoặc làm sai lệch dữ liệu sản xuất |
-| RAG và vector store | Collection/index, namespace, credential và tập tài liệu | Tài liệu thử nghiệm lẫn vào tri thức thật hoặc truy xuất nhầm dữ liệu nhạy cảm |
-| ChatMemory | Database/schema, bảng hoặc key prefix, khóa phân vùng và thời hạn lưu | Lịch sử của test lẫn vào hội thoại thật hoặc ngược lại |
-| MCP | Server endpoint, danh sách tool được phép, credential và quyền của client | Client kiểm thử gọi nhầm tool có tác động thật |
-| Hàng đợi và sự kiện | Broker, topic/queue, subscription và credential | Tin nhắn thử nghiệm kích hoạt consumer sản xuất |
-| File và cache | Bucket/container, đường dẫn, cache namespace và credential | Ghi đè file, chia sẻ cache hoặc rò rỉ nội dung giữa môi trường |
+| Model and AI API | Project or account, API key, quota, endpoint, and spending limits | Exposes test data or consumes production quota and budget |
+| Business tools | API base URL, service account, OAuth scopes, and operation permissions | Test tools could read or write real data |
+| Database | Database/schema, connection account, data, and privileges | Overwrites, deletes, or corrupts production data |
+| RAG and vector store | Collection/index, namespace, credentials, and document set | Test documents pollute real knowledge or sensitive data is retrieved |
+| ChatMemory | Database/schema, table or key prefix, partition key, and retention period | Test history mixes into real conversations or vice versa |
+| MCP | Server endpoint, allowed tool list, credentials, and client permissions | Test client accidentally invokes a tool with real side effects |
+| Queues and events | Broker, topic/queue, subscription, and credentials | Test messages trigger production consumers |
+| Files and cache | Bucket/container, paths, cache namespace, and credentials | Overwrites files, shares cache, or leaks content across environments |
 
-Không phải dự án nào cũng có đủ các thành phần trên. Tuy nhiên, mỗi kết nối mà tool có thể sử dụng đều cần được phân loại theo môi trường và quyền truy cập. Một tool tưởng như chỉ đọc cũng có thể để lộ dữ liệu nếu nó dùng tài khoản production hoặc truy vấn sai tenant.
+Not every project uses all of the components above. However, every connection a tool can use must be classified by environment and access permissions. Even an apparently read-only tool can leak data if it uses a production account or queries the wrong tenant.
 
-## 2. Chọn cấu hình theo Spring profile
+## 2. Selecting configuration by Spring profile
 
-Spring Boot hỗ trợ nhiều bộ cấu hình thông qua profile. Có thể dùng `application.yml` làm cấu hình chung, sau đó đặt phần khác nhau vào `application-local.yml`, `application-test.yml` và `application-prod.yml`. Profile được chọn khi khởi động ứng dụng; trên môi trường triển khai, nên để nền tảng chạy ứng dụng cấp giá trị `SPRING_PROFILES_ACTIVE`.
+Spring Boot supports multiple configuration sets via profiles. You can use `application.yml` for shared defaults, then place environment-specific settings in `application-local.yml`, `application-test.yml`, and `application-prod.yml`. The profile is selected at application startup; in deployed environments, the runtime platform should supply `SPRING_PROFILES_ACTIVE`.
 
-Ví dụ cấu trúc:
+Example structure:
 
 ```text
 src/main/resources/
@@ -35,7 +35,7 @@ src/main/resources/
   application-prod.yml
 ```
 
-Đặt môi trường mặc định an toàn cho máy phát triển:
+Set a safe default environment for developer machines:
 
 ```yaml
 # application.yml
@@ -49,7 +49,7 @@ app:
       mode: stub
 ```
 
-Ví dụ cấu hình riêng cho kiểm thử:
+Example dedicated test configuration:
 
 ```yaml
 # application-test.yml
@@ -65,9 +65,9 @@ app:
       namespace: tool-calling-test
 ```
 
-Các thuộc tính dưới `app.integrations` trong ví dụ là cấu hình do ứng dụng tự định nghĩa; tên và cách bind chúng phụ thuộc vào lớp `@ConfigurationProperties` của dự án. Ý nghĩa cần giữ là test dùng adapter giả lập, tắt hoặc trỏ MCP đến server kiểm thử, đồng thời dùng vùng dữ liệu RAG và memory riêng.
+The properties under `app.integrations` in the example are application-defined settings; their names and binding depend on your project's `@ConfigurationProperties` classes. The intent to preserve is that tests use stubbed adapters, disable MCP or point it to a test server, and use isolated RAG and memory data spaces.
 
-Production nhận endpoint và thông tin xác thực từ môi trường triển khai hoặc secret manager:
+Production receives endpoints and credentials from the deployment environment or secret manager:
 
 ```yaml
 # application-prod.yml
@@ -85,15 +85,15 @@ app:
       namespace: ${CHAT_MEMORY_PROD_NAMESPACE}
 ```
 
-Không đặt `SPRING_PROFILES_ACTIVE=prod` trong cấu hình dùng chung của repository. Hãy để pipeline hoặc nền tảng triển khai chọn profile. Các biến chứa endpoint production và secret phải được cấp riêng cho workload production. Nếu thiếu biến bắt buộc, ứng dụng nên dừng khởi động với lỗi cấu hình rõ ràng thay vì tự chuyển sang một endpoint mặc định có thể trỏ nhầm môi trường.
+Do not set `SPRING_PROFILES_ACTIVE=prod` in shared repository configuration. Let the pipeline or deployment platform choose the profile. Variables containing production endpoints and secrets must be supplied exclusively to the production workload. If a required variable is missing, the application should fail startup with a clear configuration error rather than falling back to a default endpoint that might point to the wrong environment.
 
-Một profile chỉ là cơ chế chọn cấu hình và bean. Nó không phải ranh giới bảo mật độc lập. Quyền truy cập thực tế vẫn do credential, network policy và hệ thống đích quyết định. Vì thế, profile test cần đi kèm credential test không có quyền trên production.
+A profile is merely a mechanism for selecting configuration and beans. It is not an independent security boundary. Actual access rights are still governed by credentials, network policies, and target systems. Therefore, the test profile must be paired with test credentials that have zero privileges in production.
 
-## 3. Tách adapter nghiệp vụ và tool thực thi
+## 3. Separating business adapters from tool execution
 
-Một cách dễ kiểm soát là để lớp tool phụ thuộc vào một interface nghiệp vụ. Mỗi môi trường cung cấp một implementation khác nhau: production dùng adapter gọi dịch vụ thật; local và test dùng adapter giả lập. Phương thức `@Tool` vẫn giữ cùng schema và quy tắc đầu vào ở tất cả môi trường.
+A controllable approach is to make the tool class depend on a business interface. Each environment provides a different implementation: production uses an adapter calling the live service; local and test use a stubbed adapter. The `@Tool` method keeps the exact same schema and input rules across all environments.
 
-Ví dụ interface cho chức năng tra cứu đơn hàng:
+Example interface for order status lookup:
 
 ```java
 public interface OrderGateway {
@@ -101,7 +101,7 @@ public interface OrderGateway {
 }
 ```
 
-Adapter production kết nối đến dịch vụ đơn hàng. Endpoint được đọc từ cấu hình bên ngoài:
+Production adapter connecting to the order service. The endpoint is read from external configuration:
 
 ```java
 @Component
@@ -128,7 +128,7 @@ class HttpOrderGateway implements OrderGateway {
 }
 ```
 
-Adapter local/test trả dữ liệu cố định hoặc lấy từ fixture:
+Local/test adapter returning fixed data or reading from fixtures:
 
 ```java
 @Component
@@ -146,7 +146,7 @@ class StubOrderGateway implements OrderGateway {
 }
 ```
 
-Tool sử dụng interface chung:
+Tool using the shared interface:
 
 ```java
 @Component
@@ -158,14 +158,14 @@ class OrderTools {
         this.orderGateway = orderGateway;
     }
 
-    @Tool(description = "Tra cứu trạng thái đơn hàng mà người dùng hiện tại được phép xem")
+    @Tool(description = "Look up the status of an order that the current user is permitted to view")
     OrderStatus getOrderStatus(
-            @ToolParam(description = "Mã đơn hàng cần tra cứu") String orderId,
+            @ToolParam(description = "Order ID to look up") String orderId,
             ToolContext toolContext) {
 
         Object value = toolContext.getContext().get("principalId");
         if (!(value instanceof String principalId) || principalId.isBlank()) {
-            throw new AccessDeniedException("Thiếu danh tính người dùng đã xác thực");
+            throw new AccessDeniedException("Missing authenticated user identity");
         }
 
         return orderGateway.findStatus(orderId, principalId);
@@ -173,7 +173,7 @@ class OrderTools {
 }
 ```
 
-Ứng dụng đăng ký `OrderTools` với `ChatClient` theo cơ chế tool của Spring AI:
+The application registers `OrderTools` with `ChatClient` using Spring AI's tool mechanism:
 
 ```java
 String answer = chatClient.prompt()
@@ -184,91 +184,91 @@ String answer = chatClient.prompt()
         .content();
 ```
 
-Đây là ví dụ minh họa ranh giới giữa tool và dịch vụ nghiệp vụ; các kiểu `OrderStatus`, ngoại lệ, import và cấu hình `WebClient` cần được cung cấp trong dự án. `authenticatedPrincipalId` phải đến từ security context của ứng dụng sau khi xác thực. Không lấy danh tính hoặc quyền hạn từ tham số mà mô hình tự sinh. Dịch vụ đơn hàng vẫn phải xác minh quyền truy cập bản ghi.
+This example illustrates the boundary between tools and business services; `OrderStatus`, exceptions, imports, and `WebClient` configuration must be provided by your project. `authenticatedPrincipalId` must come from the application's authenticated security context. Never take identity or permissions from parameters generated by the model. The order service must still verify access rights on the record.
 
-Trong ví dụ, `X-Principal-Id` chỉ truyền ngữ cảnh người dùng qua một kết nối dịch vụ đã được xác thực; bản thân header này không phải bằng chứng danh tính. Khi triển khai, cần xác thực ứng dụng gọi bằng OAuth2 client credentials, mTLS hoặc cơ chế service-to-service tương đương. Dịch vụ đích chỉ tin thông tin principal từ một caller đã được xác thực và vẫn tự kiểm tra quyền trên đơn hàng.
+In this example, `X-Principal-Id` only forwards user context over an already authenticated service-to-service connection; the header itself is not proof of identity. In production, authenticate the calling application using OAuth2 client credentials, mTLS, or an equivalent service-to-service mechanism. The target service only trusts principal metadata from an authenticated caller and still checks permissions on the order itself.
 
-Với `local` hoặc `test`, Spring tạo `StubOrderGateway`; với `prod`, Spring tạo `HttpOrderGateway`. Không kích hoạt đồng thời nhiều profile môi trường. Nếu hai implementation cùng được đăng ký mà không có qualifier, ứng dụng thường sẽ lỗi do không thể chọn duy nhất một bean `OrderGateway`; đây là lỗi khởi động cần được phát hiện sớm. Có thể bổ sung kiểm tra cấu hình khi khởi động để từ chối tổ hợp profile không hợp lệ.
+With `local` or `test`, Spring creates `StubOrderGateway`; with `prod`, Spring creates `HttpOrderGateway`. Do not activate multiple environment profiles simultaneously. If two implementations are registered without a qualifier, the application will normally fail because it cannot choose a unique `OrderGateway` bean; this is a startup failure that should be caught early. You can add a startup configuration check to reject invalid profile combinations.
 
-Điểm quan trọng là test đang kiểm tra cùng lớp `OrderTools`, cùng schema và cùng bước kiểm tra `ToolContext` như production. Chỉ adapter phía sau interface được thay bằng implementation giả lập. Nhờ vậy, test có thể xác nhận logic điều phối và validation mà không gửi request đến hệ thống thật.
+Crucially, tests exercise the exact same `OrderTools` class, schema, and `ToolContext` validation as production. Only the adapter behind the interface is swapped for a stubbed implementation. As a result, tests validate orchestration and validation logic without sending requests to live systems.
 
-## 4. Cô lập dữ liệu cho RAG và ChatMemory
+## 4. Isolating data for RAG and ChatMemory
 
-RAG và bộ nhớ hội thoại thường bị bỏ sót khi thiết kế môi trường. Dù không trực tiếp tạo giao dịch, chúng có thể đưa dữ liệu từ môi trường này sang môi trường khác trong prompt gửi đến mô hình.
+RAG and conversation memory are frequently overlooked during environment design. Even when they do not execute transactions directly, they can leak data from one environment into another via prompts sent to the model.
 
-**Đối với RAG và vector store:**
+**For RAG and vector stores:**
 
-- Dùng collection/index hoặc instance riêng cho test. Nếu nền tảng chỉ hỗ trợ namespace, cần xác nhận namespace có phân quyền và credential độc lập; chỉ đổi tên collection trong code không ngăn được một tài khoản có quyền đọc toàn bộ dữ liệu.
-- Nạp tài liệu tổng hợp, dữ liệu mẫu hoặc dữ liệu đã được ẩn danh. Không sao chép nguyên tập tài liệu sản xuất vào môi trường test nếu chưa có quy trình phê duyệt và bảo vệ dữ liệu phù hợp.
-- Tách khóa truy cập và chính sách cập nhật index. Job nạp tài liệu test không được có quyền xóa hoặc cập nhật index production.
-- Kiểm thử trường hợp không tìm thấy tài liệu và trường hợp người dùng không có quyền đọc tài liệu. Không để nội dung trả về từ retrieval tự cấp quyền gọi tool.
+- Use a separate collection/index or instance for tests. If the platform only supports namespaces, confirm that namespaces enforce independent authorization and credentials; merely changing a collection name in code does not stop an account with broad privileges from reading all data.
+- Load synthetic documents, sample data, or anonymized data. Do not copy an entire production document set into a test environment without proper approval and data protection controls.
+- Separate access keys and index update policies. Test document ingestion jobs must not have permission to delete or update production indexes.
+- Test both missing-document cases and cases where a user lacks permission to read a document. Never allow retrieved content to grant tool invocation privileges on its own.
 
-**Đối với ChatMemory:**
+**For ChatMemory:**
 
-- Tách database/schema hoặc tối thiểu là bảng và namespace có phân quyền riêng. Conversation ID phải được tạo và kiểm tra ở phía ứng dụng.
-- Dùng tài khoản database test chỉ có quyền trên vùng lưu trữ test. Không cho ứng dụng test dùng connection string production với lý do chỉ ghi vào một prefix khác.
-- Xóa dữ liệu sau test hoặc đặt thời hạn lưu ngắn. Tránh lưu token, secret, thông tin cá nhân không cần thiết và payload tool có chứa dữ liệu nhạy cảm.
-- Kiểm thử hai conversation độc lập để bảo đảm lịch sử không bị trộn. Kiểm thử cả tình huống không tìm thấy memory để ứng dụng không lấy nhầm cuộc trò chuyện khác.
+- Separate the database/schema, or at minimum separate tables and namespaces with distinct permissions. Conversation IDs must be generated and validated on the application side.
+- Use a test database account with privileges restricted to the test storage area. Never give a test application a production connection string on the excuse that it only writes to a different prefix.
+- Clean up data after tests or set short retention periods. Avoid storing tokens, secrets, unnecessary personal data, and tool payloads containing sensitive data.
+- Test two independent conversations to ensure histories do not mix. Also test missing-memory scenarios so the application does not accidentally retrieve another conversation.
 
-Nếu RAG hoặc ChatMemory được cung cấp qua MCP resource hay một dịch vụ từ xa, endpoint và credential của dịch vụ đó cũng phải được tách. Một server MCP test có thể cung cấp dữ liệu giả lập; không cấu hình MCP client test kết nối đến server production chỉ để tiết kiệm công dựng môi trường.
+If RAG or ChatMemory is provided through an MCP resource or a remote service, that service's endpoint and credentials must also be separated. A test MCP server can serve mocked data; never configure a test MCP client to connect to a production server just to save environment setup effort.
 
-## 5. Tách MCP và danh sách tool được phép
+## 5. Separating MCP and allowed tool lists
 
-MCP giúp ứng dụng kết nối đến server công bố tools, resources hoặc prompts. Một MCP client trong môi trường kiểm thử có thể khám phá tool và đưa callback tương ứng vào luồng `ChatClient`. Nếu client dùng nhầm endpoint production, một bài test có thể gọi đúng tool thật với tham số thử nghiệm.
+MCP enables an application to connect to servers exposing tools, resources, or prompts. An MCP client in a test environment can discover tools and supply their callbacks into the `ChatClient` flow. If the client mistakenly uses a production endpoint, a test run could invoke a real tool with test arguments.
 
-Nên áp dụng các nguyên tắc sau:
+Apply the following principles:
 
-1. **Mỗi môi trường có endpoint riêng.** Local/test dùng MCP server chạy cục bộ, server giả lập hoặc sandbox được cấp riêng. Production chỉ nhận endpoint từ cấu hình triển khai production.
-2. **Allowlist tool theo tác vụ.** Chỉ đưa các tool cần thiết vào `ToolCallbackProvider` hoặc danh sách callback của request. Không tự động công bố toàn bộ tool mà server trả về nếu ứng dụng không cần dùng chúng.
-3. **Tách credential và scope.** Token của MCP client test chỉ có quyền trên tài nguyên test. Không tái sử dụng token production trong file cấu hình hoặc pipeline test.
-4. **Giới hạn tác động.** Cấu hình timeout, giới hạn kích thước kết quả và giới hạn số vòng gọi. Các tool có thể ghi dữ liệu nên dùng fixture, sandbox hoặc implementation giả lập trong test.
-5. **Kiểm tra server trước khi dùng.** Xác minh danh tính server, transport, chứng thư hoặc cơ chế xác thực phù hợp. Không xem tên tool và mô tả do server trả về là bằng chứng server đáng tin cậy.
+1. **Every environment has its own endpoint.** Local/test uses a locally running MCP server, a mock server, or a dedicated sandbox. Production receives its endpoint strictly from production deployment configuration.
+2. **Allowlist tools per task.** Only include necessary tools in `ToolCallbackProvider` or the request's callback list. Do not automatically expose every tool returned by the server if the application does not need them.
+3. **Separate credentials and scopes.** Tokens for a test MCP client only have access to test resources. Never reuse production tokens in test configuration files or pipelines.
+4. **Bound impact.** Configure timeouts, result size limits, and iteration limits. Tools capable of writing data should use fixtures, sandboxes, or stubbed implementations in tests.
+5. **Verify servers before use.** Verify server identity, transport, certificates, or an appropriate authentication mechanism. Never treat tool names and descriptions returned by a server as proof that the server is trustworthy.
 
-Ví dụ, môi trường test có thể tắt MCP từ xa và đăng ký tool giả lập trong ứng dụng. Một bài kiểm thử contract riêng có thể khởi chạy MCP server test để xác nhận client khám phá đúng tên tool, schema và kết quả. Việc kiểm thử với MCP server production không cần thiết để xác minh contract.
+For example, the test environment can disable remote MCP and register stubbed tools in the application. A separate contract test can spin up a test MCP server to confirm the client discovers the expected tool names, schemas, and outputs. Testing against a production MCP server is unnecessary for contract verification.
 
-Khi tích hợp MCP tools vào Spring AI, các callback từ MCP client có thể được truyền cho `ChatClient` cùng với callback nội bộ. Cách khởi tạo `McpSyncClient`, `McpAsyncClient`, provider và transport thay đổi theo phiên bản Spring AI và starter được sử dụng; hãy khóa phiên bản và đối chiếu API tương ứng. Dù dùng API nào, endpoint và danh sách tool phải được chọn từ cấu hình môi trường, không để nội dung do mô hình tạo ra thay đổi địa chỉ server hoặc credential.
+When integrating MCP tools into Spring AI, callbacks from the MCP client can be passed to `ChatClient` alongside internal callbacks. How `McpSyncClient`, `McpAsyncClient`, providers, and transports are initialized varies by Spring AI version and starter; pin your version and consult the corresponding API docs. Regardless of the API used, endpoints and tool lists must come from environment configuration—never allow model-generated content to alter server addresses or credentials.
 
-## 6. Quản lý API key và quyền truy cập
+## 6. Managing API keys and access permissions
 
-Môi trường test cần danh tính riêng cho từng hệ thống tích hợp. Một API key AI dùng cho thử nghiệm không nên có cùng project, quota hoặc quyền truy cập dữ liệu với key production. Tương tự, tài khoản của tool nghiệp vụ, vector store, MCP client, database và message broker cần quyền tối thiểu.
+The test environment needs distinct identities for each integrated system. An AI API key used for testing should not share the same project, quota, or data access permissions as a production key. Likewise, accounts for business tools, vector stores, MCP clients, databases, and message brokers need least-privilege access.
 
-Các quy tắc thực hành:
+Practical rules:
 
-- Không commit API key, access token, mật khẩu hoặc private key vào Git, kể cả trong `application-test.yml` hay file `.env` mẫu chứa giá trị thật.
-- Dùng biến môi trường, secret manager hoặc cơ chế cấp secret của nền tảng triển khai. File mẫu chỉ chứa tên biến và giá trị giả.
-- Dùng credential test có thể thu hồi độc lập. Nếu một key bị lộ, việc thu hồi không làm gián đoạn production.
-- Giới hạn scope theo đúng tác vụ. Tool tra cứu chỉ cần quyền đọc; tool tạo yêu cầu chỉ cần quyền tạo loại yêu cầu được phép.
-- Không đưa secret vào prompt, `ToolContext` nếu tool không cần, lịch sử hội thoại hoặc log. `ToolContext` là nơi truyền dữ liệu tin cậy cho lần thực thi, nhưng không phải kho bí mật.
-- Đặt quota và cảnh báo chi phí cho project AI test. Với kiểm thử tự động, ưu tiên mock `ChatModel` hoặc model giả lập để tránh gọi nhà cung cấp ở mỗi lần chạy.
+- Never commit API keys, access tokens, passwords, or private keys to Git, including in `application-test.yml` or sample `.env` files containing real values.
+- Use environment variables, a secret manager, or the deployment platform's secret injection mechanism. Sample files should contain only variable names and dummy values.
+- Use test credentials that can be revoked independently. If a key leaks, revoking it will not disrupt production.
+- Scope permissions strictly to the task. Lookup tools only need read permissions; request-creation tools only need permission to create allowed request types.
+- Do not put secrets into prompts, `ToolContext` when tools do not need them, conversation history, or logs. `ToolContext` is for passing trusted per-execution data, not a secret vault.
+- Configure quotas and billing alerts on the test AI project. For automated tests, prefer mocking `ChatModel` or using a fake model to avoid calling providers on every run.
 
-Một pipeline có thể dùng secret store riêng cho test và production. Quyền đọc secret production chỉ được cấp cho workload production; runner CI không nên có quyền lấy secret production chỉ vì nó có quyền chạy test.
+A pipeline can use separate secret stores for test and production. Read access to production secrets should be granted only to production workloads; a CI runner should not be able to fetch production secrets merely because it runs tests.
 
-## 7. Ngăn kết nối nhầm sang production
+## 7. Preventing accidental connections to production
 
-Phân tách cấu hình cần được củng cố bằng kiểm soát ở tầng hạ tầng. Nếu một biến môi trường bị cấu hình nhầm, mạng và credential vẫn phải ngăn ứng dụng test truy cập hệ thống sản xuất.
+Configuration separation must be reinforced with infrastructure-level controls. Even if an environment variable is misconfigured, networking and credentials must still prevent a test application from reaching production systems.
 
-- **Network policy:** runner và workload test chỉ được kết nối đến database, API, broker, vector store và MCP server test. Chặn egress đến các dải địa chỉ hoặc endpoint production khi có thể.
-- **DNS và endpoint:** dùng hostname khác nhau, dễ nhận diện theo môi trường. Không dùng một hostname chung rồi dựa vào path hoặc tham số do ứng dụng tự chọn để phân biệt test và prod.
-- **Identity:** tài khoản test không được cấp quyền trên project, subscription, database hoặc tenant production. Tách cả quyền đọc vì dữ liệu đọc được vẫn có thể bị đưa vào prompt hoặc log.
-- **Dữ liệu:** ưu tiên dữ liệu tổng hợp. Nếu phải dùng dữ liệu sao chép đã ẩn danh, cần có quy trình kiểm tra khả năng tái nhận diện, giới hạn người truy cập và thời hạn lưu.
-- **Tác động bên ngoài:** email, SMS, webhook, thanh toán và thông báo trong test nên được chuyển đến hộp thư, số điện thoại, endpoint hoặc sandbox giả lập. Không để bài test gửi thông báo thật cho khách hàng.
-- **Quan sát:** log và trace cần ghi môi trường, tên tool, thời gian, mã tương quan và trạng thái thực thi. Che dữ liệu nhạy cảm và không ghi toàn bộ prompt hoặc kết quả tool một cách mặc định.
+- **Network policy:** test runners and workloads may only connect to test databases, APIs, brokers, vector stores, and MCP servers. Block egress to production address ranges or endpoints whenever possible.
+- **DNS and endpoints:** use distinct, environment-identifiable hostnames. Do not share a single hostname and rely on an application-selected path or parameter to distinguish test from prod.
+- **Identity:** test accounts must not have privileges on production projects, subscriptions, databases, or tenants. Separate read permissions as well, because readable data can still enter prompts or logs.
+- **Data:** prefer synthetic data. If anonymized copied data must be used, establish re-identification checks, access restrictions, and retention limits.
+- **External side effects:** emails, SMS, webhooks, payments, and notifications in tests should be routed to test inboxes, phone numbers, endpoints, or sandboxes. Never let a test send real notifications to customers.
+- **Observability:** logs and traces should record environment, tool name, duration, correlation ID, and execution status. Mask sensitive data and do not log full prompts or tool outputs by default.
 
-Đặc biệt với tool có tác động ghi, có thể bổ sung cơ chế xác nhận hoặc phê duyệt ở tầng ứng dụng. Dù mô hình yêu cầu gọi tool thành công, dịch vụ nghiệp vụ vẫn phải kiểm tra quyền, trạng thái và điều kiện trước khi thực hiện thao tác.
+Specifically for write tools, add application-layer confirmation or approval mechanisms. Even when the model successfully requests a tool call, the business service must still verify permissions, state, and preconditions before executing the action.
 
-## 8. Chiến lược kiểm thử theo từng lớp
+## 8. Layer-by-layer testing strategy
 
-Không phải bài kiểm thử nào cũng cần gọi mô hình thật hoặc truy cập mọi dịch vụ. Chia kiểm thử theo mục tiêu giúp nhanh chóng phát hiện lỗi cấu hình và giữ cho môi trường test an toàn.
+Not every test needs to call a live model or hit every service. Splitting tests by goal helps catch configuration mistakes quickly and keeps the test environment safe.
 
-| Lớp kiểm thử | Thành phần sử dụng | Điều cần xác minh |
+| Test layer | Components used | What to verify |
 | --- | --- | --- |
-| Unit test | Tool class, fake gateway, dữ liệu fixture | Schema/validation, xử lý tham số sai, phân quyền và kết quả tool |
-| Application integration test | Spring context với profile `test`, adapter giả lập, model mock | Bean đúng profile, callback được đăng ký, điều phối kết quả và lỗi |
-| Contract test | MCP server test hoặc API sandbox | Endpoint, schema, kiểu dữ liệu, timeout và ánh xạ lỗi |
-| RAG/Memory integration test | Vector store và memory test riêng | Phân vùng dữ liệu, truy xuất, khôi phục hội thoại và xóa dữ liệu |
-| Acceptance test | Toàn bộ ứng dụng trên môi trường staging cô lập | Luồng người dùng hoàn chỉnh, quyền, log, retry và tác động nghiệp vụ |
+| Unit test | Tool class, fake gateway, fixture data | Schema/validation, invalid parameter handling, authorization, and tool output |
+| Application integration test | Spring context with `test` profile, stubbed adapter, mock model | Correct profile beans, registered callbacks, orchestration of results and errors |
+| Contract test | Test MCP server or sandbox API | Endpoint, schema, data types, timeouts, and error mapping |
+| RAG/Memory integration test | Dedicated test vector store and memory | Data partitioning, retrieval, conversation restoration, and data cleanup |
+| Acceptance test | Full application in an isolated staging environment | End-to-end user flow, permissions, logs, retries, and business side effects |
 
-Ví dụ kiểm tra ứng dụng khởi động với profile test:
+Example verifying application startup with the test profile:
 
 ```java
 @SpringBootTest
@@ -288,32 +288,32 @@ class ToolCallingEnvironmentTest {
 }
 ```
 
-Test này minh họa rằng profile `test` dùng dữ liệu cố định từ `StubOrderGateway`. Tên record accessor trong assertion cần khớp với kiểu `OrderStatus` của dự án. Có thể thêm một kiểm tra cấu hình để xác nhận không có bean kết nối HTTP production trong application context test.
+This test illustrates that the `test` profile uses fixed data from `StubOrderGateway`. The record accessor name in the assertion must match your project's `OrderStatus` type. You can add a configuration check to verify that no production HTTP client bean exists in the test application context.
 
-Với luồng tool calling nhiều lượt, nên có một kịch bản tích hợp kiểm tra các bước sau:
+For multi-turn tool calling flows, include an integration scenario verifying these steps:
 
-1. Người dùng hỏi về một đơn hàng test. Mô hình hoặc model giả lập phát ra yêu cầu gọi `getOrderStatus` với mã đơn hàng trong fixture.
-2. Ứng dụng xác thực người dùng, truyền `principalId` tin cậy qua `ToolContext` và gọi tool.
-3. Tool gọi `StubOrderGateway`; test xác nhận không có HTTP request ra ngoài.
-4. Kết quả tool được đưa trở lại chuỗi thông điệp để mô hình tạo câu trả lời.
-5. Nếu người dùng yêu cầu tạo giao dịch, tool ghi phải kiểm tra quyền và điều kiện. Test xác nhận chỉ adapter sandbox nhận lệnh và retry không tạo bản ghi trùng.
+1. A user asks about a test order. The model or fake model emits a request to call `getOrderStatus` with an order ID from the fixture.
+2. The application authenticates the user, passes a trusted `principalId` via `ToolContext`, and invokes the tool.
+3. The tool calls `StubOrderGateway`; the test verifies no outbound HTTP request was made.
+4. The tool result is fed back into the message chain so the model produces an answer.
+5. If the user requests creating a transaction, the write tool must verify permissions and preconditions. The test confirms only the sandbox adapter receives the command and retries do not create duplicate records.
 
-Ngoài luồng thành công, cần kiểm thử thiếu quyền, mã đơn hàng không hợp lệ, tool timeout, MCP server mất kết nối, RAG không có tài liệu, memory không có lịch sử và lỗi khi lưu kết quả. Mỗi trường hợp phải cho kết quả xác định và không được âm thầm chuyển sang endpoint production.
+Beyond happy paths, test missing permissions, invalid order IDs, tool timeouts, disconnected MCP servers, empty RAG results, missing memory history, and errors while saving results. Each case must yield a deterministic outcome and never silently fall back to a production endpoint.
 
-## 9. Checklist trước khi chạy kiểm thử
+## 9. Pre-test checklist
 
-Trước khi chạy integration test hoặc acceptance test, hãy xác nhận các điểm sau:
+Before running integration or acceptance tests, verify the following items:
 
-- [ ] Profile đang hoạt động là `test` hoặc profile sandbox được chỉ định.
-- [ ] Adapter nghiệp vụ được chọn là fake/stub hoặc sandbox, không phải adapter production.
-- [ ] Không có API key, database credential hoặc token production trong môi trường runner.
-- [ ] API AI test dùng project/key riêng, hoặc model được mock cho bài test không cần gọi nhà cung cấp.
-- [ ] RAG collection và ChatMemory namespace/database là vùng test độc lập.
-- [ ] MCP client trỏ đến server test hoặc bị tắt; tool allowlist chỉ chứa chức năng cần kiểm thử.
-- [ ] Database, queue, bucket, webhook và dịch vụ thông báo đều là tài nguyên test.
-- [ ] Network policy chặn runner test truy cập endpoint production.
-- [ ] Dữ liệu test là dữ liệu tổng hợp hoặc đã được xử lý theo chính sách dữ liệu.
-- [ ] Log không chứa secret, prompt nhạy cảm hoặc payload tool không cần thiết.
-- [ ] Test có bước dọn dữ liệu và không để lại tác động ngoài dự kiến.
+- [ ] Active profile is `test` or the designated sandbox profile.
+- [ ] Selected business adapter is fake/stub or sandbox, not the production adapter.
+- [ ] No production API keys, database credentials, or tokens exist in the runner environment.
+- [ ] Test AI API uses a separate project/key, or the model is mocked for tests that do not need a provider call.
+- [ ] RAG collection and ChatMemory namespace/database are isolated test spaces.
+- [ ] MCP client points to a test server or is disabled; the tool allowlist contains only functions needed for testing.
+- [ ] Databases, queues, buckets, webhooks, and notification services are all test resources.
+- [ ] Network policy blocks test runners from reaching production endpoints.
+- [ ] Test data is synthetic or processed according to data governance policy.
+- [ ] Logs contain no secrets, sensitive prompts, or unnecessary tool payloads.
+- [ ] Tests include data cleanup and leave no unintended side effects.
 
-Việc tách môi trường chỉ hoàn chỉnh khi cấu hình ứng dụng, adapter, credential, dữ liệu và mạng cùng chỉ đến tài nguyên đúng môi trường. Khi đó, nhóm phát triển có thể kiểm tra schema, callback, điều phối nhiều lượt, quyền và xử lý lỗi của Spring AI một cách lặp lại được, trong khi hệ thống production vẫn được bảo vệ bởi các ranh giới truy cập độc lập.
+Environment separation is only complete when application configuration, adapters, credentials, data, and networking all point to the same environment's resources. Once in place, the team can test Spring AI schemas, callbacks, multi-turn orchestration, permissions, and error handling repeatably, while production remains protected by independent access boundaries.

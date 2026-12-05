@@ -1,31 +1,31 @@
-# Tạo collection model
+# Creating collection models
 
-Trong Spring HATEOAS, `CollectionModel<T>` biểu diễn một collection resource gồm nhiều representation cùng các liên kết ở cấp tập hợp. Khi mỗi phần tử cũng cần có link riêng, ứng dụng thường kết hợp `CollectionModel<EntityModel<D>>` với `RepresentationModelAssembler<T, EntityModel<D>>`.
+In Spring HATEOAS, `CollectionModel<T>` represents a collection resource containing multiple representations along with collection-level links. When each element also needs its own links, applications typically combine `CollectionModel<EntityModel<D>>` with `RepresentationModelAssembler<T, EntityModel<D>>`.
 
-`RepresentationModelAssembler` tập trung việc chuyển một đối tượng domain thành representation hypermedia. Phương thức `toModel(...)` tạo model cho từng phần tử; phương thức `toCollectionModel(...)` áp dụng assembler cho toàn bộ iterable và gom các kết quả vào một `CollectionModel`. Controller nhận kết quả này rồi bổ sung link ở cấp collection như `self`, `search` hoặc một affordance phù hợp.
+`RepresentationModelAssembler` centralizes converting a domain object into a hypermedia representation. The `toModel(...)` method creates the model for a single element; `toCollectionModel(...)` applies the assembler to an entire iterable and collects the results into a `CollectionModel`. The controller receives this result and adds collection-level links such as `self`, `search`, or an appropriate affordance.
 
-Ví dụ, API quản lý người dùng có thể trả về collection người dùng. Mỗi người dùng có link self đến chi tiết cá nhân; collection có link self đến chính tập hợp. Client có thể đi từ collection đến từng item theo link được công bố mà không phải tự dựng URI từ ID.
+For example, a user management API can return a collection of users. Each user has a self link to their individual details; the collection has a self link to the collection itself. Clients can navigate from the collection to each item via advertised links without constructing URIs from IDs.
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Phân biệt collection model với model của từng phần tử.
-- Cài đặt `RepresentationModelAssembler` để chuyển domain object thành `EntityModel`.
-- Dùng `toCollectionModel(...)` để tạo `CollectionModel` từ một iterable.
-- Bổ sung link ở cấp collection và phân biệt chúng với link của từng item.
-- Định nghĩa relation cho các phần tử nhúng trong HAL.
-- Xử lý collection rỗng, collection đã lọc và các trường hợp không có dữ liệu.
-- Kiểm thử content, embedded relation, item links và collection links bằng MockMvc.
+- Distinguish a collection model from individual item models.
+- Implement `RepresentationModelAssembler` to convert domain objects into `EntityModel`.
+- Use `toCollectionModel(...)` to build a `CollectionModel` from an iterable.
+- Add collection-level links and distinguish them from item links.
+- Define relation names for embedded elements in HAL.
+- Handle empty collections, filtered collections, and cases with no data.
+- Test content, embedded relations, item links, and collection links using MockMvc.
 
-## 1. CollectionModel và representation của từng item
+## 1. CollectionModel and individual item representations
 
-Một collection resource và một item resource có phạm vi khác nhau:
+A collection resource and an item resource have different scopes:
 
-- Collection resource đại diện cho tập hợp, ví dụ `/people`.
-- Item resource đại diện cho một phần tử, ví dụ `/people/42`.
+- A collection resource represents the set, for example `/people`.
+- An item resource represents a single element, for example `/people/42`.
 
-Một phản hồi collection có thể chứa nhiều item representation và các link ở cấp collection. Trong HAL, item thường nằm trong `_embedded`, còn link được nhóm trong `_links`.
+A collection response can contain multiple item representations and collection-level links. In HAL, items typically appear under `_embedded`, while links are grouped under `_links`.
 
-Ví dụ:
+Example:
 
 ~~~json
 {
@@ -59,27 +59,27 @@ Ví dụ:
 }
 ~~~
 
-Có hai cấp link cần phân biệt:
+There are two link levels to distinguish:
 
-| Cấp | Ví dụ relation | Mục đích |
+| Level | Example relations | Purpose |
 |---|---|---|
-| Collection | `self`, `search`, `create` | Điều hướng hoặc thao tác với tập hợp |
-| Item | `self`, `manager`, `profile` | Điều hướng từ một phần tử cụ thể |
+| Collection | `self`, `search`, `create` | Navigate or act on the collection |
+| Item | `self`, `manager`, `profile` | Navigate from a specific element |
 
-Link self của collection trỏ đến `/people`. Link self của từng item trỏ đến URI riêng của người đó. Hai link cùng relation `self` nhưng thuộc hai representation khác nhau.
+The collection's self link points to `/people`. Each item's self link points to that person's own URI. Both links share the `self` relation but belong to different representations.
 
-### 1.1. CollectionModel không tự chuyển đổi domain object
+### 1.1. CollectionModel does not convert domain objects automatically
 
-`CollectionModel<T>` là container cho các representation đã được tạo. Nó không biết cách chuyển một JPA entity hoặc domain object thành DTO, cũng không tự suy ra link self cho từng phần tử.
+`CollectionModel<T>` is a container for already-created representations. It does not know how to convert a JPA entity or domain object into a DTO, nor does it automatically infer the self link for each element.
 
-Có thể tạo thủ công:
+It can be constructed manually:
 
 ~~~java
 CollectionModel<EntityModel<PersonRepresentation>> model =
     CollectionModel.of(List.of(firstPersonModel, secondPersonModel));
 ~~~
 
-Các import cho ví dụ này:
+Imports for this example:
 
 ~~~java
 import java.util.List;
@@ -88,23 +88,23 @@ import org.springframework.hateoas.CollectionModel;
 import org.springframework.hateoas.EntityModel;
 ~~~
 
-Trong ứng dụng thực tế, khi cách chuyển đổi cần được tái sử dụng, `RepresentationModelAssembler` đảm nhiệm việc tạo model cho từng item và gom chúng thành collection.
+In real applications, when conversion logic needs to be reused, `RepresentationModelAssembler` handles creating models for each item and assembling them into a collection.
 
-### 1.2. Chọn kiểu phần tử của CollectionModel
+### 1.2. Choosing the element type of CollectionModel
 
-Kiểu generic của `CollectionModel` quyết định dữ liệu trong collection:
+The generic type of `CollectionModel` determines the data inside the collection:
 
-| Kiểu | Ý nghĩa |
+| Type | Meaning |
 |---|---|
-| `CollectionModel<PersonRepresentation>` | Các item là DTO thuần |
-| `CollectionModel<EntityModel<PersonRepresentation>>` | Mỗi item có nội dung và link riêng |
-| `CollectionModel<PersonModel>` | Mỗi item là lớp riêng kế thừa `RepresentationModel` |
+| `CollectionModel<PersonRepresentation>` | Items are plain DTOs |
+| `CollectionModel<EntityModel<PersonRepresentation>>` | Each item has its own content and links |
+| `CollectionModel<PersonModel>` | Each item is a custom class extending `RepresentationModel` |
 
-Nếu client cần điều hướng từ collection đến chi tiết từng item, lựa chọn `EntityModel` hoặc một lớp `RepresentationModel` thường phù hợp hơn.
+If clients need to navigate from the collection to individual item details, choosing `EntityModel` or a `RepresentationModel` subclass is usually more appropriate.
 
-## 2. Định nghĩa representation cho một phần tử
+## 2. Defining the representation for a single element
 
-Giả sử ứng dụng quản lý danh bạ. Domain object:
+Suppose an application manages a directory. Domain object:
 
 ~~~java
 public class Person {
@@ -127,7 +127,7 @@ public class Person {
 }
 ~~~
 
-API không nhất thiết phải công bố toàn bộ domain object. Tạo DTO riêng để xác định dữ liệu được trả về:
+The API does not have to expose the entire domain object. Create a dedicated DTO to define the returned data:
 
 ~~~java
 @Relation(value = "person", collectionRelation = "people")
@@ -138,14 +138,14 @@ public record PersonRepresentation(
 ) {}
 ~~~
 
-`@Relation` thuộc package `org.springframework.hateoas.server.core`. Trong ví dụ này:
+`@Relation` belongs to the `org.springframework.hateoas.server.core` package. In this example:
 
-- `value = "person"` định nghĩa relation cho một item.
-- `collectionRelation = "people"` định nghĩa tên relation cho tập hợp item nhúng.
+- `value = "person"` defines the relation for a single item.
+- `collectionRelation = "people"` defines the relation name for the embedded collection of items.
 
-Khi serialize theo HAL, collection có thể xuất hiện dưới khóa `_embedded.people`. Việc khai báo relation rõ ràng giúp tránh để client phụ thuộc vào tên class Java hoặc quy tắc suy luận mặc định.
+When serialized as HAL, the collection appears under the `_embedded.people` key. Declaring the relation explicitly avoids coupling clients to Java class names or default inference rules.
 
-Các import:
+Imports:
 
 ~~~java
 import java.util.UUID;
@@ -153,31 +153,31 @@ import java.util.UUID;
 import org.springframework.hateoas.server.core.Relation;
 ~~~
 
-### 2.1. Vì sao tách DTO khỏi domain object?
+### 2.1. Why separate the DTO from the domain object?
 
-DTO giúp kiểm soát hợp đồng API:
+DTOs help control the API contract:
 
-- Chỉ công bố các trường cần thiết.
-- Không vô tình để lộ trường nội bộ hoặc quan hệ persistence.
-- Giữ cấu trúc API ổn định khi domain model thay đổi.
-- Cho phép một domain object có nhiều representation tùy use case.
+- Expose only the required fields.
+- Avoid accidentally leaking internal fields or persistence relationships.
+- Keep the API structure stable when the domain model changes.
+- Allow a domain object to have multiple representations depending on the use case.
 
-Assembler sẽ chuyển `Person` thành `PersonRepresentation` rồi gắn link. Nhờ đó, việc tạo dữ liệu và việc tạo liên kết được tổ chức trong cùng một bước xây representation.
+The assembler converts `Person` into `PersonRepresentation` and attaches links. Thus, building the data and building the links are organized in the same representation-assembly step.
 
-## 3. Cài đặt RepresentationModelAssembler
+## 3. Implementing RepresentationModelAssembler
 
-`RepresentationModelAssembler<T, D>` là interface tổng quát của Spring HATEOAS:
+`RepresentationModelAssembler<T, D>` is the general interface in Spring HATEOAS:
 
-- `T` là kiểu đầu vào, thường là domain object.
-- `D` là kiểu representation đầu ra, phải kế thừa `RepresentationModel`.
+- `T` is the input type, usually a domain object.
+- `D` is the output representation type, which must extend `RepresentationModel`.
 
-Phương thức chính là:
+Its primary method is:
 
 ~~~java
 D toModel(T entity);
 ~~~
 
-Assembler cho Person:
+Assembler for Person:
 
 ~~~java
 @Component
@@ -203,13 +203,13 @@ public class PersonModelAssembler
 }
 ~~~
 
-Assembler thực hiện ba việc:
+The assembler performs three tasks:
 
-1. Lấy các trường cần công bố từ domain object.
-2. Tạo DTO `PersonRepresentation`.
-3. Bọc DTO trong `EntityModel` và thêm link self đến endpoint chi tiết.
+1. Extracts the fields to expose from the domain object.
+2. Creates the `PersonRepresentation` DTO.
+3. Wraps the DTO in an `EntityModel` and adds a self link to the detail endpoint.
 
-Import chính:
+Key imports:
 
 ~~~java
 import java.util.UUID;
@@ -222,22 +222,22 @@ import static org.springframework.hateoas.server.mvc.WebMvcLinkBuilder.linkTo;
 import static org.springframework.hateoas.server.mvc.WebMvcLinkBuilder.methodOn;
 ~~~
 
-`methodOn(...)` mô tả phương thức controller và tham số để Spring HATEOAS dựng URI theo mapping. Nó không thực thi logic nghiệp vụ của controller.
+`methodOn(...)` describes the controller method and arguments so Spring HATEOAS can build the URI from the mapping. It does not execute the controller's business logic.
 
-### 3.1. Mỗi item có link riêng
+### 3.1. Each item has its own link
 
-Với hai đối tượng Person có ID khác nhau, assembler tạo hai model:
+Given two `Person` objects with different IDs, the assembler creates two models:
 
 ~~~java
 EntityModel<PersonRepresentation> first = assembler.toModel(person42);
 EntityModel<PersonRepresentation> second = assembler.toModel(person43);
 ~~~
 
-Mỗi model có nội dung riêng và link self trỏ đến đúng ID. Assembler không cần biết collection có bao nhiêu phần tử; nó chỉ chuyển đổi một đối tượng tại một thời điểm.
+Each model has its own content and a self link pointing to the right ID. The assembler does not need to know how many elements are in the collection; it converts one object at a time.
 
-### 3.2. Thêm link liên quan vào item
+### 3.2. Adding related links to an item
 
-Nếu mỗi người có thể liên kết đến hồ sơ hoặc người quản lý, assembler có thể thêm các relation khác:
+If each person can link to a profile or manager, the assembler can add additional relations:
 
 ~~~java
 return EntityModel.of(
@@ -247,32 +247,32 @@ return EntityModel.of(
 );
 ~~~
 
-Chỉ thêm link khi endpoint và quan hệ nghiệp vụ tồn tại. Nếu link phụ thuộc trạng thái hoặc quyền, hãy tạo có điều kiện và vẫn kiểm tra quyền ở endpoint đích.
+Only add a link when the endpoint and business relationship exist. If a link depends on state or permissions, add it conditionally and still enforce authorization on the target endpoint.
 
-## 4. Tạo collection model bằng toCollectionModel
+## 4. Creating a collection model with toCollectionModel
 
-Interface `RepresentationModelAssembler` cung cấp phương thức mặc định:
+The `RepresentationModelAssembler` interface provides a default method:
 
 ~~~java
 CollectionModel<D> toCollectionModel(Iterable<? extends T> entities);
 ~~~
 
-Phương thức này duyệt các phần tử đầu vào, gọi `toModel(...)` cho từng phần tử, sau đó gom các kết quả thành `CollectionModel`.
+This method iterates over the input elements, calls `toModel(...)` for each element, and collects the results into a `CollectionModel`.
 
-Với `PersonModelAssembler` ở trên:
+With `PersonModelAssembler` above:
 
 ~~~java
 CollectionModel<EntityModel<PersonRepresentation>> people =
     assembler.toCollectionModel(personService.findAll());
 ~~~
 
-Nếu service trả về `List<Person>`, danh sách được chuyển thành collection của các `EntityModel<PersonRepresentation>`. Mỗi item giữ link self do assembler tạo.
+If the service returns `List<Person>`, the list is converted into a collection of `EntityModel<PersonRepresentation>` instances. Each item retains the self link created by the assembler.
 
-Điểm cần nhớ: `toCollectionModel(...)` tạo collection từ các item model. Nó không tự biết endpoint collection cụ thể để tạo link self ở cấp tập hợp. Hãy bổ sung link collection tại controller hoặc override phương thức nếu muốn đóng gói quy tắc đó trong assembler.
+Important point: `toCollectionModel(...)` creates a collection from the item models. It does not automatically know the specific collection endpoint to build a collection-level self link. Add collection links in the controller or override the method if you want to encapsulate that rule in the assembler.
 
-### 4.1. Controller bổ sung link ở cấp collection
+### 4.1. Controller adding collection-level links
 
-Ví dụ controller:
+Controller example:
 
 ~~~java
 @RestController
@@ -304,9 +304,9 @@ public class PersonController {
 }
 ~~~
 
-Link self của collection được tạo từ mapping `all()`. Link self của từng item được tạo trong `PersonModelAssembler.toModel(...)`.
+The collection's self link is created from the `all()` mapping. Each item's self link is created inside `PersonModelAssembler.toModel(...)`.
 
-Các import chính:
+Key imports:
 
 ~~~java
 import java.util.UUID;
@@ -322,9 +322,9 @@ import static org.springframework.hateoas.server.mvc.WebMvcLinkBuilder.linkTo;
 import static org.springframework.hateoas.server.mvc.WebMvcLinkBuilder.methodOn;
 ~~~
 
-### 4.2. Thêm nhiều link ở cấp collection
+### 4.2. Adding multiple collection-level links
 
-Collection có thể cung cấp các liên kết khác ngoài self:
+A collection can expose other links besides self:
 
 ~~~java
 return assembler.toCollectionModel(service.findAll())
@@ -335,9 +335,9 @@ return assembler.toCollectionModel(service.findAll())
     );
 ~~~
 
-Trong ví dụ, giả sử controller có phương thức `search(String city, String name)` với hai query parameter tùy chọn như phần 8.1. `search` là relation tùy chỉnh trỏ đến endpoint tìm kiếm. Không nên thêm link đến một hành động mà endpoint chưa hỗ trợ.
+In this example, assume the controller has a `search(String city, String name)` method with two optional query parameters as in section 8.1. `search` is a custom relation pointing to the search endpoint. Do not add links to actions that the endpoint does not yet support.
 
-Link create cũng có thể được công bố nếu collection cho phép tạo thành viên:
+A create link can also be exposed if the collection allows adding members:
 
 ~~~java
 .add(
@@ -346,11 +346,11 @@ Link create cũng có thể được công bố nếu collection cho phép tạo
 )
 ~~~
 
-Đoạn mã giả định controller có phương thức `create(CreatePersonRequest request)` được ánh xạ bằng `@PostMapping`; `null` chỉ là placeholder cho tham số body khi dựng URI. Link cơ bản cung cấp relation và href. Nếu client cần biết POST method, content type hoặc cấu trúc body, hãy dùng affordance và media type có khả năng mô tả thao tác đó; không suy luận rằng relation tự nó mô tả đầy đủ HTTP request.
+This snippet assumes the controller has a `create(CreatePersonRequest request)` method mapped with `@PostMapping`; `null` is merely a placeholder for the body parameter when building the URI. A basic link provides a relation and an href. If clients need to know the POST method, content type, or body structure, use affordances and a media type capable of describing that operation; do not assume a plain relation describes the full HTTP request.
 
-## 5. Tùy chỉnh toCollectionModel
+## 5. Customizing toCollectionModel
 
-Trong một số ứng dụng, nhiều controller cùng sử dụng assembler và muốn collection luôn có link self. Có thể override `toCollectionModel(...)` để tập trung quy tắc này.
+In some applications, multiple controllers share an assembler and always want the collection to include a self link. You can override `toCollectionModel(...)` to centralize this rule.
 
 ~~~java
 @Component
@@ -382,30 +382,30 @@ public class PersonModelAssembler
 }
 ~~~
 
-Ở đây, `RepresentationModelAssembler.super.toCollectionModel(people)` gọi implementation mặc định của interface để chuyển từng phần tử. Sau đó assembler thêm link self của collection.
+Here, `RepresentationModelAssembler.super.toCollectionModel(people)` calls the interface's default implementation to convert each element. Then the assembler adds the collection's self link.
 
-Cách này phù hợp khi assembler luôn đại diện cho cùng một collection endpoint. Nếu collection có nhiều biến thể như filter, sort hoặc tenant, việc tự thêm link self cố định trong assembler có thể làm mất tham số của request. Khi đó, controller có thể truyền thông tin ngữ cảnh hoặc tự thêm link sau khi gọi `toCollectionModel(...)`.
+This works well when the assembler always represents the same collection endpoint. If the collection has variants such as filter, sort, or tenant, hardcoding a static self link in the assembler can drop request parameters. In that case, the controller can pass context information or add the link after calling `toCollectionModel(...)`.
 
-### 5.1. Khi nào nên thêm link ở controller?
+### 5.1. When should links be added in the controller?
 
-Thêm link trong controller khi:
+Add links in the controller when:
 
-- Link phụ thuộc query parameter hiện tại.
-- Cùng assembler được dùng cho nhiều collection endpoint.
-- Link phản ánh quyền hoặc ngữ cảnh của request.
-- Controller chịu trách nhiệm quyết định những khả năng ở cấp collection.
+- The link depends on current query parameters.
+- The same assembler is used for multiple collection endpoints.
+- The link reflects request permissions or context.
+- The controller is responsible for deciding collection-level capabilities.
 
-Thêm link trong assembler khi:
+Add links in the assembler when:
 
-- Quy tắc link luôn giống nhau cho mọi lần tạo collection model.
-- Assembler được dành riêng cho một collection endpoint.
-- Link không phụ thuộc tham số request mà assembler không nhận được.
+- The link rules are always the same for every collection model created.
+- The assembler is dedicated to a single collection endpoint.
+- The link does not depend on request parameters unavailable to the assembler.
 
-Điều quan trọng là giữ rõ ranh giới giữa link của từng item và link của collection.
+The key is maintaining a clear boundary between item links and collection links.
 
-## 6. Tạo CollectionModel thủ công
+## 6. Creating a CollectionModel manually
 
-Không phải lúc nào cũng cần dùng `RepresentationModelAssembler`. Với một danh sách nhỏ hoặc trường hợp chuyển đổi đơn giản, có thể tạo model thủ công.
+You do not always need `RepresentationModelAssembler`. For a small list or a simple conversion, you can build the model manually.
 
 ~~~java
 List<EntityModel<PersonRepresentation>> items = people.stream()
@@ -431,7 +431,7 @@ CollectionModel<EntityModel<PersonRepresentation>> model =
     );
 ~~~
 
-Các import liên quan:
+Related imports:
 
 ~~~java
 import java.util.List;
@@ -443,18 +443,18 @@ import static org.springframework.hateoas.server.mvc.WebMvcLinkBuilder.linkTo;
 import static org.springframework.hateoas.server.mvc.WebMvcLinkBuilder.methodOn;
 ~~~
 
-Cách này cho phép kiểm soát toàn bộ việc chuyển đổi ngay tại nơi tạo collection. Tuy nhiên, nếu logic chuyển đổi được dùng ở nhiều nơi, assembler sẽ giúp giảm lặp code và dễ kiểm thử hơn.
+This approach gives full control over conversion right where the collection is built. However, if the conversion logic is reused in multiple places, an assembler reduces duplication and makes testing easier.
 
-### 6.1. CollectionModel.of và add
+### 6.1. CollectionModel.of and add
 
-Hai cách tạo collection phổ biến:
+Two common ways to construct a collection:
 
 ~~~java
 CollectionModel<EntityModel<PersonRepresentation>> model =
     CollectionModel.of(items, selfLink);
 ~~~
 
-hoặc:
+or:
 
 ~~~java
 CollectionModel<EntityModel<PersonRepresentation>> model =
@@ -462,28 +462,28 @@ CollectionModel<EntityModel<PersonRepresentation>> model =
         .add(selfLink);
 ~~~
 
-`of(...)` tạo collection từ content và các link ban đầu. `add(...)` bổ sung link sau khi model đã được tạo.
+`of(...)` builds the collection from content and initial links. `add(...)` appends links after the model is created.
 
-Có thể đọc content và link của model:
+You can inspect the model's content and links:
 
 ~~~java
 Iterable<EntityModel<PersonRepresentation>> content = model.getContent();
 boolean hasSelf = model.hasLink(IanaLinkRelations.SELF);
 ~~~
 
-Import relation chuẩn:
+Standard relation import:
 
 ~~~java
 import org.springframework.hateoas.IanaLinkRelations;
 ~~~
 
-Không nên chỉnh sửa hoặc tái sử dụng một collection model như một danh sách dữ liệu nghiệp vụ. Nó là representation phục vụ trao đổi hypermedia.
+Do not mutate or reuse a collection model as a business data list. It is a representation meant for hypermedia exchange.
 
-## 7. Collection rỗng
+## 7. Empty collections
 
-Một collection tồn tại ngay cả khi chưa có phần tử. Ví dụ `GET /people` có thể trả về collection rỗng nhưng vẫn có link self.
+A collection still exists even when it has no elements. For example, `GET /people` can return an empty collection while still having a self link.
 
-Controller không cần nhánh riêng:
+The controller needs no separate branch:
 
 ~~~java
 @GetMapping
@@ -493,23 +493,23 @@ public CollectionModel<EntityModel<PersonRepresentation>> all() {
 }
 ~~~
 
-Nếu `service.findAll()` trả về danh sách rỗng, `toCollectionModel(...)` tạo collection không có item. Link self vẫn được thêm ở cấp collection.
+If `service.findAll()` returns an empty list, `toCollectionModel(...)` creates a collection with no items. The collection-level self link is still added.
 
-Trong HAL, `_embedded.people` có thể không xuất hiện khi không có item, tùy cách serializer biểu diễn collection rỗng. Client nên xử lý trường hợp thiếu embedded relation như một collection không có phần tử, theo hợp đồng API; không nên kết luận endpoint không tồn tại chỉ vì không có `_embedded`.
+In HAL, `_embedded.people` may be omitted when there are no items, depending on how the serializer represents empty collections. Clients should treat a missing embedded relation as a collection with zero elements according to the API contract; they should not conclude the endpoint does not exist simply because `_embedded` is absent.
 
-Phân biệt:
+Distinguish between:
 
-- Collection tồn tại nhưng rỗng: thường trả 200 cùng biểu diễn collection và link self.
-- Item không tồn tại: endpoint item thường trả 404.
-- Endpoint collection không tồn tại: có thể trả 404 theo routing và hợp đồng API.
+- Existing but empty collection: typically returns 200 with the collection representation and self link.
+- Non-existent item: item endpoints typically return 404.
+- Non-existent collection endpoint: may return 404 depending on routing and the API contract.
 
-## 8. Collection đã lọc và sắp xếp
+## 8. Filtered and sorted collections
 
-Nếu collection hỗ trợ filter hoặc sort, link self phải mô tả đúng tập kết quả hiện tại.
+If a collection supports filtering or sorting, the self link must accurately describe the current result set.
 
-Ví dụ endpoint:
+Endpoint example:
 
-Đây là biến thể của phương thức `all()` ở mục 4.1: thay chữ ký không tham số bằng chữ ký nhận filter và sort. Không khai báo đồng thời hai handler cùng ánh xạ GET `/people` nếu không có điều kiện mapping để phân biệt.
+This is a variant of the `all()` method in section 4.1: replace the no-argument signature with one accepting filter and sort parameters. Do not declare two handlers simultaneously mapped to GET `/people` without mapping conditions to distinguish them.
 
 ~~~java
 @GetMapping
@@ -525,13 +525,13 @@ public CollectionModel<EntityModel<PersonRepresentation>> all(
 }
 ~~~
 
-Link self được tạo từ các giá trị filter và sort hiện tại. Nếu client theo link self, nó sẽ quay lại cùng biến thể collection.
+The self link is built from the current filter and sort values. If a client follows the self link, it returns to the same collection variant.
 
-Không nên thêm link self không tham số khi response chứa kết quả đã lọc, vì client có thể quay lại tập hợp khác. Với query parameter do người dùng cung cấp, dùng mapping và builder của Spring để tạo URI thay vì nối chuỗi thủ công.
+Do not add a parameterless self link when the response contains filtered results, as the client could end up at a different dataset. For user-supplied query parameters, use Spring mappings and link builders to build URIs rather than manual string concatenation.
 
-### 8.1. Link search
+### 8.1. Search link
 
-Nếu API cung cấp endpoint tìm kiếm riêng, có thể thêm link relation `search` ở cấp collection:
+If the API provides a separate search endpoint, you can add a `search` link relation at the collection level:
 
 ~~~java
 @GetMapping("/search")
@@ -547,7 +547,7 @@ public CollectionModel<EntityModel<PersonRepresentation>> search(
 }
 ~~~
 
-Các import bổ sung:
+Additional imports:
 
 ~~~java
 import java.util.List;
@@ -555,32 +555,32 @@ import java.util.List;
 import org.springframework.web.bind.annotation.RequestParam;
 ~~~
 
-Ở một collection response khác, có thể công bố link đến endpoint này bằng `linkTo(methodOn(PersonController.class).search(null, null)).withRel("search")`. Trong một API có search template hoặc affordance, có thể công bố thêm cấu trúc tham số để client khám phá cách tìm kiếm. Link đơn thuần không mô tả đầy đủ tên và kiểu của mọi input.
+In another collection response, you can expose a link to this endpoint via `linkTo(methodOn(PersonController.class).search(null, null)).withRel("search")`. In an API with search templates or affordances, you can also advertise parameter structures so clients discover how to search. A plain link alone does not fully describe the names and types of every input.
 
-## 9. CollectionModel và PagedModel
+## 9. CollectionModel and PagedModel
 
-`CollectionModel` phù hợp với collection được trả về như một tập hợp. Khi cần phân trang và metadata như số trang, kích thước trang, tổng số phần tử và link first/prev/next/last, nên dùng `PagedModel`.
+`CollectionModel` fits collections returned as a single set. When pagination and metadata such as page number, page size, total elements, and first/prev/next/last links are needed, use `PagedModel`.
 
-| Kiểu | Nội dung | Metadata phân trang |
+| Type | Content | Pagination metadata |
 |---|---|---|
-| `CollectionModel<T>` | Một tập hợp representation | Không có metadata page chuẩn |
-| `PagedModel<T>` | Nội dung trang hiện tại | Có `PageMetadata` và link điều hướng |
-| `Page<T>` | Kết quả truy vấn của Spring Data | Có thông tin trang ở tầng dữ liệu |
+| `CollectionModel<T>` | A set of representations | No standard page metadata |
+| `PagedModel<T>` | Current page content | Has `PageMetadata` and navigation links |
+| `Page<T>` | Spring Data query result | Has page info at the data layer |
 
-Nếu service trả `Page<Person>`, có thể dùng `PagedResourcesAssembler<Person>` để chuyển thành `PagedModel<EntityModel<PersonRepresentation>>`. Không nên chuyển `Page` thành `List` rồi dùng `CollectionModel` nếu API cần công bố metadata phân trang, vì khi đó thông tin totalElements và totalPages bị mất.
+If a service returns `Page<Person>`, you can use `PagedResourcesAssembler<Person>` to convert it into `PagedModel<EntityModel<PersonRepresentation>>`. Do not convert a `Page` into a `List` and use `CollectionModel` if the API needs to expose pagination metadata, because `totalElements` and `totalPages` information would be lost.
 
-Với collection nhỏ, không cần phân trang, `CollectionModel` và `toCollectionModel(...)` là lựa chọn đơn giản.
+For small collections that do not need pagination, `CollectionModel` and `toCollectionModel(...)` are the simpler choice.
 
-## 10. Kiểm thử collection model bằng MockMvc
+## 10. Testing a collection model with MockMvc
 
-Kiểm thử nên xác nhận cả hai cấp:
+Tests should verify both levels:
 
-- Link self của collection.
-- Link self của từng item.
-- Nội dung và relation trong `_embedded`.
-- Media type HAL.
+- The collection's self link.
+- Each item's self link.
+- Content and relation names inside `_embedded`.
+- The HAL media type.
 
-Ví dụ:
+Example:
 
 ~~~java
 @WebMvcTest(PersonController.class)
@@ -613,9 +613,9 @@ class PersonControllerTest {
 }
 ~~~
 
-Fixture `person(id)` tạo một đối tượng Person với tên Lan. Relation `people` được khai báo bằng `@Relation(collectionRelation = "people")`.
+The `person(id)` fixture creates a `Person` object named Lan. The `people` relation is declared with `@Relation(collectionRelation = "people")`.
 
-Các import thường dùng:
+Common imports:
 
 ~~~java
 import java.util.List;
@@ -637,11 +637,11 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 ~~~
 
-Tùy cấu hình Spring Boot và phiên bản Spring, test slice có thể cần import thêm cấu hình hypermedia hoặc cấu hình service. Hãy giữ test setup phù hợp với ApplicationContext của ứng dụng.
+Depending on your Spring Boot configuration and Spring version, the slice test may need to import additional hypermedia configuration or service configuration. Keep the test setup aligned with the application's `ApplicationContext`.
 
-### 10.1. Kiểm thử collection rỗng
+### 10.1. Testing an empty collection
 
-Khi service trả về danh sách rỗng:
+When the service returns an empty list:
 
 ~~~java
 given(service.findAll()).willReturn(List.of());
@@ -651,48 +651,47 @@ mvc.perform(get("/people").accept(MediaTypes.HAL_JSON))
     .andExpect(jsonPath("$._links.self.href").exists());
 ~~~
 
-Không nên bắt buộc `$._embedded.people` phải tồn tại nếu serializer bỏ qua embedded relation khi content rỗng. Hãy xác nhận response vẫn đại diện cho collection và có link self.
+Do not assert that `$._embedded.people` must exist if the serializer omits embedded relations when content is empty. Verify that the response still represents the collection and includes the self link.
 
-### 10.2. Kiểm thử từng item có link riêng
+### 10.2. Testing that each item has its own link
 
-Nếu collection có nhiều phần tử, xác nhận href của từng item được tạo từ ID tương ứng. Điều này phát hiện lỗi assembler dùng nhầm ID hoặc mọi item trỏ đến cùng một URI.
+When the collection has multiple elements, verify that each item's href is generated from its corresponding ID. This catches bugs where the assembler uses the wrong ID or every item points to the same URI.
 
-### 10.3. Kiểm thử relation của embedded collection
+### 10.3. Testing the embedded collection relation
 
-Nếu đổi `@Relation(collectionRelation = "people")` thành tên khác, cấu trúc HAL cũng thay đổi. Kiểm thử relation giúp bảo vệ hợp đồng mà client sử dụng. Không nên để client phụ thuộc vào tên class hoặc cách Spring tự suy ra relation nếu tên đó chưa được công bố rõ.
+If `@Relation(collectionRelation = "people")` is changed to another name, the HAL structure changes as well. Testing the relation protects the contract clients rely on. Do not let clients depend on Java class names or Spring's inferred relations if those names have not been explicitly declared.
 
-## 11. Lỗi thường gặp khi tạo collection model
+## 11. Common pitfalls when creating collection models
 
-| Lỗi | Hệ quả | Cách xử lý |
+| Pitfall | Consequence | Fix |
 |---|---|---|
-| Chỉ trả danh sách DTO thuần | Không có link điều hướng ở item | Dùng EntityModel hoặc RepresentationModel cho item |
-| Chỉ thêm link self cho từng item | Collection không có link self | Bổ sung link ở cấp CollectionModel |
-| Nghĩ toCollectionModel tự tạo link collection | Response thiếu link self của tập hợp | Thêm link tại controller hoặc override phương thức |
-| Dùng sai generic type | Không thể thêm link cho item hoặc sai cấu trúc serialize | Chọn CollectionModel<EntityModel<DTO>> khi item cần link |
-| Không khai báo relation cho embedded collection | Tên relation có thể phụ thuộc suy luận mặc định | Dùng @Relation và kiểm thử tên |
-| Coi collection rỗng là endpoint không tồn tại | Client xử lý sai trạng thái | Trả collection rỗng với link self |
-| Mất filter trong link self | Client quay lại tập kết quả khác | Truyền filter và sort hiện tại |
-| Dùng CollectionModel cho dữ liệu cần metadata page | Mất thông tin tổng số trang và điều hướng trang | Dùng PagedModel |
-| Lặp logic tạo link ở nhiều nơi | Href và relation không nhất quán | Tập trung trong assembler |
-| Cho rằng link cấp quyền truy cập | Endpoint có thể bị gọi trực tiếp | Kiểm tra quyền và nghiệp vụ ở server |
+| Returning only a list of plain DTOs | Items have no navigation links | Use `EntityModel` or `RepresentationModel` for items |
+| Adding self links only to items | The collection has no self link | Add links at the `CollectionModel` level |
+| Assuming `toCollectionModel` adds collection links automatically | Response lacks the collection's self link | Add links in the controller or override the method |
+| Using the wrong generic type | Cannot add item links or produces wrong serialization structure | Choose `CollectionModel<EntityModel<DTO>>` when items need links |
+| Not declaring a relation for the embedded collection | Relation name may rely on default inference | Use `@Relation` and test the name |
+| Treating an empty collection as a non-existent endpoint | Clients handle the state incorrectly | Return an empty collection with a self link |
+| Dropping filters from the self link | Clients navigate back to a different result set | Pass current filter and sort parameters |
+| Using `CollectionModel` for data needing page metadata | Loses total pages and page navigation info | Use `PagedModel` |
+| Duplicating link creation logic across many places | Inconsistent hrefs and relations | Centralize in an assembler |
+| Assuming links grant access permissions | Endpoints can still be called directly | Enforce permissions and business rules on the server |
 
-## 12. Quy trình tạo collection model
+## 12. Process for creating a collection model
 
-Khi xây dựng endpoint trả về một collection hypermedia, có thể thực hiện theo trình tự:
+When building an endpoint that returns a hypermedia collection, follow this sequence:
 
-1. Xác định domain type và các trường được phép công bố.
-2. Tạo DTO cho item và khai báo relation cho embedded collection.
-3. Cài đặt `RepresentationModelAssembler<T, EntityModel<D>>`.
-4. Trong `toModel(...)`, chuyển domain object thành DTO và tạo link self cho item.
-5. Trong controller, gọi `assembler.toCollectionModel(iterable)`.
-6. Bổ sung link self và các link ở cấp collection.
-7. Giữ filter/sort hiện tại trong link nếu response là collection đã lọc.
-8. Dùng `PagedModel` nếu API cần metadata và điều hướng phân trang.
-9. Kiểm thử collection có dữ liệu, collection rỗng, relation embedded và link ở cả hai cấp.
+1. Identify the domain type and the fields allowed to be exposed.
+2. Create an item DTO and declare the relation for the embedded collection.
+3. Implement `RepresentationModelAssembler<T, EntityModel<D>>`.
+4. In `toModel(...)`, convert the domain object into a DTO and build the item's self link.
+5. In the controller, call `assembler.toCollectionModel(iterable)`.
+6. Add the self link and other collection-level links.
+7. Preserve current filter/sort parameters in links if the response is a filtered collection.
+8. Use `PagedModel` if the API needs pagination metadata and navigation.
+9. Test non-empty collections, empty collections, embedded relations, and links at both levels.
 
-## 13. Kết luận
+## 13. Conclusion
 
-`RepresentationModelAssembler` giúp chuyển từng domain object thành representation hypermedia thông qua `toModel(...)`. Phương thức `toCollectionModel(...)` áp dụng việc chuyển đổi đó cho một iterable và trả về `CollectionModel`. Nhờ vậy, logic tạo DTO và link của từng item được tái sử dụng, còn controller có thể bổ sung các link ở cấp collection.
+`RepresentationModelAssembler` helps convert individual domain objects into hypermedia representations via `toModel(...)`. The `toCollectionModel(...)` method applies that conversion to an iterable and returns a `CollectionModel`. As a result, DTO creation and per-item link logic are reused, while the controller can add collection-level links.
 
-Khi kết hợp `CollectionModel<EntityModel<DTO>>`, link self của từng item và link self của collection được phân biệt rõ. `@Relation` giúp kiểm soát tên embedded relation trong HAL; kiểm thử MockMvc bảo vệ nội dung, relation và href. Với dữ liệu cần phân trang, dùng `PagedModel` để giữ metadata và các link điều hướng thay vì làm mất thông tin khi chuyển thành một collection thông thường.
-
+When combining `CollectionModel<EntityModel<DTO>>`, each item's self link and the collection's self link remain clearly separated. `@Relation` controls the embedded relation name in HAL; MockMvc tests protect the content, relations, and hrefs. For data requiring pagination, use `PagedModel` to preserve metadata and navigation links instead of losing that information by converting to a plain collection.

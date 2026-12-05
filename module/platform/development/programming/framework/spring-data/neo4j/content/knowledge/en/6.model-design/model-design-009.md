@@ -1,24 +1,24 @@
-# Thiết kế mô hình phim, diễn viên, vai diễn và đánh giá
+# Modeling Movies, Actors, Roles, and Ratings
 
-Một ứng dụng phim thường cần trả lời những câu hỏi như: phim nào có sự tham gia của một diễn viên, diễn viên đóng nhân vật nào, thứ tự xuất hiện trong danh sách diễn viên ra sao, ai đã đánh giá phim và điểm trung bình hiện tại là bao nhiêu? Đây là bài toán phù hợp với Neo4j vì dữ liệu có nhiều mối liên hệ và các truy vấn thường đi qua nhiều loại đối tượng.
+A movie application typically needs to answer questions such as: which movies feature a given actor, which character did the actor play, how are they billed in the cast list, who rated a movie, and what is the current average score? This problem fits Neo4j well because the data is highly connected and queries often traverse multiple object types.
 
-Với Spring Data Neo4j (SDN), ta thiết kế đồ thị trước, sau đó ánh xạ node thành entity Java, relationship thành trường quan hệ hoặc lớp relationship properties, rồi dùng repository và Cypher để thao tác. Bài học này xây dựng một mô hình có bốn loại node chính: `Movie`, `Actor`, `Viewer` và `Rating`. Vai diễn của diễn viên trong một phim được biểu diễn bằng relationship `ACTED_IN` có property.
+With Spring Data Neo4j (SDN), we design the graph first, then map nodes to Java entities, map relationships to relationship fields or relationship-properties classes, and use repositories and Cypher to work with the data. This lesson builds a model with four main node types: `Movie`, `Actor`, `Viewer`, and `Rating`. An actor's role in a movie is represented by an `ACTED_IN` relationship with properties.
 
-## 1. Xác định yêu cầu và ranh giới dữ liệu
+## 1. Defining requirements and data boundaries
 
-Giả sử hệ thống cần quản lý các thông tin sau:
+Suppose the system needs to manage the following information:
 
-- Một phim có tiêu đề, năm phát hành và ngôn ngữ gốc.
-- Một diễn viên có thể tham gia nhiều phim; một phim có thể có nhiều diễn viên.
-- Một diễn viên có thể đóng nhiều vai trong cùng một phim. Mỗi lần tham gia có tên nhân vật, loại vai và thứ tự hiển thị trong danh sách diễn viên.
-- Một người xem có thể gửi đánh giá cho nhiều phim. Một phim có thể nhận nhiều đánh giá.
-- Mỗi đánh giá có điểm số, nội dung nhận xét, thời điểm gửi và trạng thái kiểm duyệt.
+- A movie has a title, release year, and original language.
+- An actor can appear in many movies; a movie can feature many actors.
+- An actor can play multiple roles in the same movie. Each credit has a character name, role type, and display order in the cast list.
+- A viewer can submit ratings for many movies. A movie can receive many ratings.
+- Each rating has a score, review text, submission timestamp, and moderation status.
 
-Trước khi tạo entity, cần quyết định thông tin nào là một đối tượng độc lập, thông tin nào chỉ mô tả mối liên hệ. Tiêu đề và năm phát hành mô tả phim nên thuộc node `Movie`. Tên nhân vật và thứ tự credit chỉ có ý nghĩa khi một diễn viên tham gia một phim cụ thể, vì vậy chúng thuộc relationship `ACTED_IN`. Một đánh giá có người gửi, phim được đánh giá, thời điểm và trạng thái riêng; nó có vòng đời riêng nên được mô hình hóa thành node `Rating`.
+Before creating entities, decide which data is an independent object and which data only describes a link. Title and release year describe the movie, so they belong on the `Movie` node. Character name and billing order only make sense when a specific actor appears in a specific movie, so they belong on the `ACTED_IN` relationship. A rating has its own author, target movie, timestamp, and status; it has its own lifecycle, so it is modeled as a `Rating` node.
 
-## 2. Sơ đồ đồ thị đề xuất
+## 2. Proposed graph diagram
 
-*Mỗi mũi tên biểu diễn hướng lưu trữ của relationship trong Neo4j.*
+*Each arrow represents the stored direction of the relationship in Neo4j.*
 
 ```mermaid
 flowchart LR
@@ -27,23 +27,23 @@ flowchart LR
     R -->|FOR_MOVIE| M
 ```
 
-| Thành phần | Loại | Dữ liệu tiêu biểu | Lý do thiết kế |
+| Element | Kind | Typical data | Design rationale |
 |---|---|---|---|
-| `Movie` | Node, label `Movie` | `id`, `title`, `releaseYear`, `originalLanguage` | Phim có định danh và thuộc tính riêng |
-| `Actor` | Node, label `Actor` | `id`, `name` | Diễn viên xuất hiện trong nhiều phim |
-| `ACTED_IN` | Relationship từ `Actor` tới `Movie` | `characterName`, `billingOrder`, `creditType` | Mô tả vai diễn và credit trong một phim cụ thể |
-| `Viewer` | Node, label `Viewer` | `id`, `displayName` | Người gửi đánh giá có thể tham gia nhiều hoạt động khác |
-| `Rating` | Node, label `Rating` | `id`, `score`, `reviewText`, `createdAt`, `status` | Đánh giá có trạng thái và vòng đời riêng |
-| `SUBMITTED` | Relationship từ `Viewer` tới `Rating` | Thường không cần property | Xác định ai gửi đánh giá |
-| `FOR_MOVIE` | Relationship từ `Rating` tới `Movie` | Thường không cần property | Xác định phim được đánh giá |
+| `Movie` | Node, label `Movie` | `id`, `title`, `releaseYear`, `originalLanguage` | A movie has its own identity and attributes |
+| `Actor` | Node, label `Actor` | `id`, `name` | An actor appears across many movies |
+| `ACTED_IN` | Relationship from `Actor` to `Movie` | `characterName`, `billingOrder`, `creditType` | Describes the role and credit in a specific movie |
+| `Viewer` | Node, label `Viewer` | `id`, `displayName` | A reviewer may participate in many other activities |
+| `Rating` | Node, label `Rating` | `id`, `score`, `reviewText`, `createdAt`, `status` | A rating has its own status and lifecycle |
+| `SUBMITTED` | Relationship from `Viewer` to `Rating` | Usually no properties needed | Identifies who submitted the rating |
+| `FOR_MOVIE` | Relationship from `Rating` to `Movie` | Usually no properties needed | Identifies which movie was rated |
 
-Mô hình tách `Rating` thành node giúp lưu lịch sử, kiểm duyệt, phản hồi hoặc các sự kiện liên quan đến đánh giá mà không phải nhồi thêm nhiều thuộc tính vào một relationship. Nếu hệ thống chỉ cần một điểm đánh giá hiện tại cho mỗi người xem và phim, không có vòng đời độc lập, có thể dùng relationship `RATED` với các property như `score` và `createdAt`; lựa chọn này được so sánh ở phần sau.
+Separating `Rating` into a node makes it easy to store history, moderation, replies, or rating-related events without stuffing many attributes onto a single relationship. If the system only needs one current rating score per viewer and movie with no independent lifecycle, a `RATED` relationship with properties like `score` and `createdAt` can be used; this trade-off is compared later.
 
-## 3. Thiết kế node Movie và Actor
+## 3. Designing the Movie and Actor nodes
 
 ### Movie
 
-`Movie` đại diện cho một tác phẩm phim. `id` là mã ổn định do ứng dụng cấp; `title` không nên được dùng làm định danh vì có thể có nhiều phim trùng tên, bản làm lại hoặc phiên bản phát hành ở các thị trường khác nhau.
+`Movie` represents a film work. `id` is a stable application-assigned code; `title` should not be used as the identifier because multiple films can share the same title, remakes, or regional release variants.
 
 ```java
 @Node("Movie")
@@ -60,11 +60,11 @@ public class Movie {
 }
 ```
 
-Với `@Node("Movie")`, SDN ánh xạ entity này tới node có label `Movie`. Các trường thông thường như `title` và `releaseYear` được ánh xạ thành property cùng tên. Vì ví dụ dùng mã nghiệp vụ kiểu `String`, ứng dụng phải gán `id` trước khi lưu và tạo unique constraint tương ứng trong Neo4j.
+With `@Node("Movie")`, SDN maps this entity to nodes with the `Movie` label. Regular fields such as `title` and `releaseYear` map to properties of the same name. Because the example uses a `String` business key, the application must assign `id` before saving and create the corresponding unique constraint in Neo4j.
 
 ### Actor
 
-`Actor` đại diện cho diễn viên. Mối quan hệ tham gia phim được khai báo ở phía diễn viên theo hướng đi ra ngoài:
+`Actor` represents an actor. Movie participation is declared on the actor side in the outgoing direction:
 
 ```java
 @Node("Actor")
@@ -80,15 +80,15 @@ public class Actor {
 }
 ```
 
-`filmography` là danh sách các lần tham gia phim. Dùng `List` giúp giữ được nhiều credit giữa cùng một diễn viên và một phim, chẳng hạn diễn viên đóng hai nhân vật trong cùng tác phẩm. Mỗi phần tử có thể chứa dữ liệu relationship và node phim đích.
+`filmography` is the list of movie appearances. Using `List` preserves multiple credits between the same actor and movie, such as an actor playing two characters in the same film. Each item holds relationship data along with the target movie node.
 
-Không cần khai báo thêm một collection ngược trên `Movie` chỉ để có thể truy vấn danh sách diễn viên. Cypher có thể đi ngược chiều từ `Movie` tới `Actor`. Chỉ thêm mapping hai chiều khi use case cần nó và nhóm phát triển đã xác định rõ cách SDN đọc, cập nhật các liên kết đó.
+There is no need to declare a mirror collection on `Movie` solely to query the cast list. Cypher can traverse in reverse from `Movie` to `Actor`. Only add bidirectional mapping when a use case requires it and the team has clearly defined how SDN reads and updates those links.
 
-## 4. Biểu diễn vai diễn bằng relationship properties
+## 4. Representing roles with relationship properties
 
-Vai diễn trong ví dụ là thông tin về lần một diễn viên tham gia một phim. Tên nhân vật, loại vai và thứ tự credit thay đổi theo từng phim, vì vậy chúng thuộc relationship `ACTED_IN`, không thuộc riêng `Actor` hay `Movie`.
+In this example, a role is information about one instance of an actor appearing in a movie. Character name, credit type, and billing order vary per movie, so they belong to the `ACTED_IN` relationship rather than solely to `Actor` or `Movie`.
 
-SDN dùng `@RelationshipProperties` để ánh xạ relationship có property. Trường `@TargetNode` tham chiếu tới node ở đầu kia của relationship:
+SDN uses `@RelationshipProperties` to map relationships with properties. The `@TargetNode` field references the node at the other end of the relationship:
 
 ```java
 @RelationshipProperties
@@ -108,15 +108,15 @@ public class ActingCredit {
 }
 ```
 
-`@RelationshipId` là định danh kỹ thuật do SDN sử dụng để nhận diện relationship khi ánh xạ. Không nên coi giá trị này là mã vai diễn nghiệp vụ hoặc công khai nó như một ID ổn định cho API. Nếu nghiệp vụ cần mã credit riêng, hãy khai báo một property do ứng dụng quản lý và xác định quy tắc duy nhất cho nó.
+`@RelationshipId` is a technical identifier used by SDN to recognize the relationship during mapping. Do not treat this value as a business credit code or expose it as a stable API ID. If the business requires a dedicated credit code, declare an application-managed property and define a uniqueness rule for it.
 
-`@TargetNode` chỉ rõ node đích của `ACTED_IN`. Khi SDN tải `Actor` cùng relationship này, `ActingCredit` cung cấp cả dữ liệu của relationship lẫn entity `Movie` tương ứng.
+`@TargetNode` designates the target node of `ACTED_IN`. When SDN loads `Actor` with this relationship, `ActingCredit` provides both the relationship properties and the corresponding `Movie` entity.
 
-### Khi nào vai diễn nên là node riêng?
+### When should a role be its own node?
 
-Relationship properties phù hợp khi vai diễn chỉ là thông tin của một lần tham gia phim. Nếu nhân vật hư cấu có danh tính độc lập và được dùng xuyên suốt nhiều phim, có tiểu sử, phe phái, quan hệ với nhân vật khác hoặc cần truy vấn như một đối tượng riêng, hãy tạo node `Character`.
+Relationship properties fit when a role is merely metadata for a single movie appearance. If a fictional character has an independent identity carried across multiple films, has a biography, factions, relationships with other characters, or needs to be queried as a distinct object, create a `Character` node.
 
-Ví dụ mô hình mở rộng:
+Example extended model:
 
 ```mermaid
 flowchart LR
@@ -124,11 +124,11 @@ flowchart LR
     C -->|APPEARS_IN| M["Movie"]
 ```
 
-Trong mô hình này, `Character` mô tả nhân vật trong thế giới tác phẩm. Nếu cần phân biệt lần xuất hiện của nhân vật ở từng phim, relationship `APPEARS_IN` có thể mang property như `billingOrder` hoặc `screenTime`. Hãy chọn mô hình dựa trên câu hỏi nghiệp vụ mà ứng dụng cần trả lời, tránh tạo node chỉ vì có một danh từ trong yêu cầu.
+In this model, `Character` describes the character in the fictional universe. If you need to distinguish a character's appearance in each movie, the `APPEARS_IN` relationship can carry properties such as `billingOrder` or `screenTime`. Choose the model based on the business questions the application must answer, avoiding creating nodes simply because a noun appears in the requirements.
 
-## 5. Thiết kế Rating và người gửi đánh giá
+## 5. Designing Rating and the reviewer
 
-Một đánh giá thường có nhiều dữ liệu hơn một con số: người gửi, phim được đánh giá, nội dung nhận xét, thời điểm tạo và trạng thái kiểm duyệt. Vì vậy, ví dụ chọn `Rating` làm node độc lập.
+A rating usually carries more data than a single number: the author, the rated movie, review text, creation timestamp, and moderation status. Therefore, the example chooses `Rating` as an independent node.
 
 ### Viewer
 
@@ -168,20 +168,20 @@ public class Rating {
 }
 ```
 
-Node `Rating` được nối với người gửi bằng `SUBMITTED` và với phim bằng `FOR_MOVIE`. Trạng thái có thể dùng các giá trị được quy định ở tầng nghiệp vụ, ví dụ `PENDING`, `PUBLISHED` hoặc `REJECTED`. Chỉ những đánh giá đã được công bố mới nên tham gia phép tính điểm trung bình công khai.
+The `Rating` node connects to its author via `SUBMITTED` and to the movie via `FOR_MOVIE`. Status can use values defined at the business layer, such as `PENDING`, `PUBLISHED`, or `REJECTED`. Only published ratings should participate in public average score calculations.
 
-`score` nên được kiểm tra ở tầng nghiệp vụ, ví dụ chỉ chấp nhận số nguyên từ 1 đến 10. Neo4j lưu giá trị property; quy tắc miền như thang điểm, nội dung bắt buộc hay trạng thái chuyển tiếp cần được thực thi trong service và có thể được kiểm tra thêm ở các tầng phù hợp.
+`score` should be validated at the business layer, for example accepting only integers from 1 to 10. Neo4j stores property values; domain rules such as score ranges, required text, or status transitions must be enforced in services and optionally validated at other appropriate layers.
 
-### So sánh Rating node với relationship RATED
+### Comparing a Rating node vs. a RATED relationship
 
-| Tiêu chí | `Rating` là node | `RATED` là relationship có property |
+| Criterion | `Rating` as a node | `RATED` as a relationship with properties |
 |---|---|---|
-| Nhiều lần đánh giá của cùng người xem cho cùng phim | Biểu diễn tự nhiên bằng nhiều node | Có thể có nhiều relationship, nhưng cần quản lý vòng đời và nhận diện từng lần |
-| Kiểm duyệt, phản hồi, lịch sử chỉnh sửa | Dễ nối thêm node hoặc relationship vào `Rating` | Dễ làm relationship phức tạp và khó mở rộng hơn |
-| Truy vấn điểm và thời điểm đơn giản | Cần đi qua node `Rating` | Có thể đọc trực tiếp property trên `RATED` |
-| Đối tượng đánh giá có quy trình riêng | Phù hợp | Ít phù hợp hơn |
+| Multiple ratings by the same viewer for the same movie | Represented naturally by multiple nodes | Multiple relationships are possible, but each instance needs lifecycle and identity management |
+| Moderation, replies, edit history | Easy to attach additional nodes or relationships to `Rating` | Tends to bloat the relationship and is harder to extend |
+| Simple lookup of score and timestamp | Requires traversing through the `Rating` node | Can read properties directly on `RATED` |
+| Rating object has its own workflow | Fits well | Less suitable |
 
-Nếu hệ thống chỉ giữ một đánh giá hiện tại cho mỗi cặp người xem và phim, có thể dùng mô hình gọn hơn:
+If the system only keeps one current rating per viewer-and-movie pair, a more compact model can be used:
 
 ```cypher
 (viewer:Viewer)-[:RATED {
@@ -190,11 +190,11 @@ Nếu hệ thống chỉ giữ một đánh giá hiện tại cho mỗi cặp ng
 }]->(movie:Movie)
 ```
 
-Khi đó, trong SDN có thể ánh xạ `RATED` bằng một lớp `@RelationshipProperties` tương tự `ActingCredit`. Cần xác định rõ quy tắc một đánh giá hiện tại cho mỗi cặp người xem/phim và bảo đảm quy tắc đó trong thao tác ghi. Không nên chọn một mô hình chỉ vì nó có ít node hơn nếu sau này đánh giá cần được kiểm duyệt hoặc lưu lịch sử.
+In SDN, `RATED` can then be mapped with a `@RelationshipProperties` class similar to `ActingCredit`. Clearly define the rule of one current rating per viewer/movie pair and enforce that rule in write operations. Do not pick a model merely because it has fewer nodes if ratings will later need moderation or history tracking.
 
-## 6. Ghép các entity thành mô hình SDN
+## 6. Assembling entities into the SDN model
 
-Các lớp sau thể hiện cấu trúc chính của mô hình. Để tập trung vào quan hệ, ví dụ lược bỏ import, constructor, getter, setter và phần xác thực đầu vào.
+The following classes illustrate the core structure of the model. To stay focused on relationships, imports, constructors, getters, setters, and input validation are omitted.
 
 ```java
 @Node("Movie")
@@ -252,11 +252,11 @@ public class Rating {
 }
 ```
 
-Các trường `id` trong ví dụ là mã nghiệp vụ do ứng dụng cấp. Vì vậy, service phải tạo mã trước khi gọi `save`. Nếu chọn cơ chế sinh ID của SDN, cần cấu hình `@GeneratedValue` và kiểu ID tương ứng với cơ chế đó; không trộn lẫn hai chiến lược trong cùng một entity.
+The `id` fields in the example are application-assigned business keys. Consequently, the service must generate the ID before calling `save`. If choosing an SDN ID generator, configure `@GeneratedValue` and an ID type matching that strategy; do not mix two strategies on the same entity.
 
-## 7. Tạo dữ liệu mẫu bằng Cypher
+## 7. Creating sample data with Cypher
 
-Trước khi tạo dữ liệu, tạo unique constraint cho các mã node. Điều này giúp Neo4j bảo vệ tính duy nhất ngay cả khi có nhiều ứng dụng cùng ghi dữ liệu:
+Before inserting data, create unique constraints for the node IDs. This lets Neo4j enforce uniqueness even when multiple application instances write concurrently:
 
 ```cypher
 CREATE CONSTRAINT movie_id IF NOT EXISTS
@@ -276,7 +276,7 @@ FOR (r:Rating)
 REQUIRE r.id IS UNIQUE;
 ```
 
-Sau đó tạo một phim, một diễn viên, người xem và đánh giá:
+Then create a movie, an actor, a viewer, and a rating:
 
 ```cypher
 CREATE (m:Movie {
@@ -309,11 +309,11 @@ CREATE (v)-[:SUBMITTED]->(r)
 CREATE (r)-[:FOR_MOVIE]->(m);
 ```
 
-Trong ví dụ, `ACTED_IN` lưu thông tin vai diễn. `Rating` là node riêng và có hai relationship để xác định tác giả lẫn phim được đánh giá. Các mã minh họa chỉ nhằm giúp đọc truy vấn; ứng dụng thực tế cần sinh mã duy nhất theo quy tắc của hệ thống.
+In this example, `ACTED_IN` stores role details. `Rating` is a separate node with two relationships identifying both the author and the rated movie. The sample IDs are solely for readability; a real application must generate unique IDs per system rules.
 
-## 8. Truy vấn các câu hỏi nghiệp vụ
+## 8. Querying business questions
 
-### Lấy danh sách phim và vai diễn của một diễn viên
+### Listing movies and roles for an actor
 
 ```cypher
 MATCH (a:Actor {id: $actorId})-[credit:ACTED_IN]->(m:Movie)
@@ -325,9 +325,9 @@ RETURN m.id AS movieId,
 ORDER BY credit.billingOrder, m.releaseYear DESC;
 ```
 
-Tham số `$actorId` giúp tái sử dụng truy vấn và tránh ghép dữ liệu đầu vào trực tiếp vào chuỗi Cypher. Các property `characterName`, `creditType` và `billingOrder` nằm trên relationship nên được đọc từ biến `credit`.
+The `$actorId` parameter makes the query reusable and avoids concatenating user input into Cypher strings. The properties `characterName`, `creditType`, and `billingOrder` live on the relationship, so they are read from the `credit` variable.
 
-### Lấy dàn diễn viên của một phim
+### Fetching the cast of a movie
 
 ```cypher
 MATCH (m:Movie {id: $movieId})<-[credit:ACTED_IN]-(a:Actor)
@@ -338,9 +338,9 @@ RETURN a.id AS actorId,
 ORDER BY credit.billingOrder;
 ```
 
-Relationship được lưu theo hướng `Actor` tới `Movie`, vì vậy truy vấn bắt đầu từ phim dùng mũi tên đi vào `Movie`. Hướng truy vấn có thể khác hướng lưu trữ; điều đó không yêu cầu tạo thêm relationship ngược.
+The relationship is stored from `Actor` to `Movie`, so a query starting from the movie uses an incoming arrow into the movie node. Query traversal direction can differ from storage direction; that does not require creating an extra inverse relationship.
 
-### Tính điểm trung bình và số lượt đánh giá đã công bố
+### Computing average score and published rating count
 
 ```cypher
 MATCH (m:Movie {id: $movieId})
@@ -350,9 +350,9 @@ RETURN m.title AS movieTitle,
        count(r) AS ratingCount;
 ```
 
-`OPTIONAL MATCH` giữ lại phim ngay cả khi phim chưa có đánh giá được công bố. Khi không có đánh giá, `averageScore` là `null` và `ratingCount` là `0`; tầng ứng dụng có thể hiển thị thông điệp phù hợp thay vì tự coi điểm trung bình là 0.
+`OPTIONAL MATCH` preserves the movie even if it has no published ratings yet. When there are no ratings, `averageScore` is `null` and `ratingCount` is `0`; the application layer can display an appropriate message instead of treating the average score as 0.
 
-### Tìm phim có điểm trung bình từ 8 trở lên
+### Finding movies with an average score of 8 or higher
 
 ```cypher
 MATCH (r:Rating {status: 'PUBLISHED'})-[:FOR_MOVIE]->(m:Movie)
@@ -365,11 +365,11 @@ RETURN m.id AS movieId,
 ORDER BY averageScore DESC, ratingCount DESC;
 ```
 
-Truy vấn chỉ tính các đánh giá có trạng thái `PUBLISHED`. Nếu yêu cầu sản phẩm thay đổi, chẳng hạn cần hiển thị điểm trung bình theo từng giai đoạn hoặc theo ngôn ngữ, hãy bổ sung điều kiện và xác định rõ cách nhóm dữ liệu.
+The query counts only ratings with status `PUBLISHED`. If product requirements change—for instance, displaying average scores by time period or by language—add the appropriate predicates and clearly define the grouping keys.
 
-## 9. Repository và projection cho dữ liệu tổng hợp
+## 9. Repositories and projections for aggregated data
 
-Repository phù hợp với các thao tác theo entity. Một phương thức derived query như `findAllByTitleContainingIgnoreCase(String title)` có thể tìm phim theo một phần tiêu đề. Với dữ liệu tổng hợp như điểm trung bình, không nhất thiết phải ánh xạ kết quả thành một `Movie` đầy đủ. Có thể dùng projection để nhận đúng các cột mà màn hình cần:
+Repositories work well for entity-centric operations. A derived query method such as `findAllByTitleContainingIgnoreCase(String title)` can search movies by partial title. For aggregated data like average scores, you do not need to map results into a full `Movie` entity. You can use a projection to receive only the columns the screen needs:
 
 ```java
 public interface MovieRatingSummary {
@@ -395,13 +395,13 @@ public interface MovieRepository extends Neo4jRepository<Movie, String> {
 }
 ```
 
-Tên alias trong `RETURN` cần khớp với tên property mà projection cung cấp. `@Query` cho phép diễn đạt Cypher trực tiếp khi derived query không đủ rõ hoặc khi cần phép tổng hợp. Cần kiểm tra kiểu dữ liệu trả về của các hàm Cypher và kiểu Java trong projection, đặc biệt với giá trị có thể là `null`.
+Aliases in `RETURN` must match the property names exposed by the projection. `@Query` lets you express Cypher directly when derived queries are not expressive enough or when aggregations are needed. Check the return types of Cypher functions against the Java types in the projection, especially for values that may be `null`.
 
-## 10. Transaction và quy tắc nhất quán
+## 10. Transactions and consistency rules
 
-Một thao tác gửi đánh giá có thể gồm nhiều bước: xác định người xem, xác định phim, tạo node `Rating`, nối `SUBMITTED` và `FOR_MOVIE`. Các bước này thuộc cùng một nghiệp vụ. Nếu một bước thất bại, ứng dụng không nên để lại node đánh giá mồ côi hoặc một phần liên kết.
+Submitting a rating can involve multiple steps: locating the viewer, locating the movie, creating the `Rating` node, and linking `SUBMITTED` and `FOR_MOVIE`. These steps belong to a single business action. If one step fails, the application must not leave behind an orphaned rating node or partial links.
 
-Đặt ranh giới transaction ở tầng service để các thao tác repository tham gia cùng một transaction Neo4j:
+Place the transaction boundary at the service layer so repository operations participate in a single Neo4j transaction:
 
 ```java
 @Service
@@ -428,19 +428,19 @@ public class RatingService {
 }
 ```
 
-Đây là phác thảo luồng nghiệp vụ; các repository và constructor đã được lược bỏ. Khi triển khai thực tế, cần kiểm tra cách mapping quan hệ và chiến lược lưu của entity để tránh ghi cùng một thay đổi hai lần. Một cách khác là dùng một câu Cypher có tham số trong repository hoặc `Neo4jClient` để tạo node và các relationship trong một thao tác.
+This is an outline of the business flow; repositories and constructors are omitted. In real implementations, verify relationship mapping and entity save strategies to avoid writing the same change twice. Another option is using a parameterized Cypher statement in a repository or `Neo4jClient` to create the node and relationships in one operation.
 
-Các quy tắc cần xác định rõ ở tầng nghiệp vụ:
+Rules that should be clearly enforced at the business layer:
 
-- Điểm đánh giá nằm trong thang hợp lệ, chẳng hạn từ 1 đến 10.
-- Chỉ đánh giá đã được duyệt mới xuất hiện trong thống kê công khai.
-- Nếu cho phép nhiều lần đánh giá, cần xác định cách hiển thị lịch sử và cách tính điểm: tính mọi lần hay chỉ lần mới nhất.
-- Nếu chỉ cho phép một đánh giá hiện tại cho mỗi cặp người xem/phim, cần có quy tắc upsert và định danh ổn định cho cặp đó. Unique constraint trên `Rating.id` có thể hỗ trợ khi ID được tạo xác định từ cặp người xem/phim; service vẫn phải xử lý cập nhật đồng thời.
-- Khi một phim hoặc người xem bị xóa, cần xác định chính sách với các đánh giá và credit liên quan: xóa theo, lưu ẩn danh, hay từ chối xóa.
+- Rating score falls within the valid range, such as 1 to 10.
+- Only approved ratings appear in public statistics.
+- If multiple ratings are allowed, define how history is displayed and how scores are calculated: all submissions or only the latest one.
+- If only one current rating per viewer/movie pair is permitted, define an upsert rule and a deterministic identifier for that pair. A unique constraint on `Rating.id` can help when the ID is deterministically derived from the viewer/movie pair; the service must still handle concurrent updates.
+- When a movie or viewer is deleted, define the policy for related ratings and credits: cascade delete, anonymize, or reject deletion.
 
-## 11. Index, constraint và tối ưu truy vấn
+## 11. Indexes, constraints, and query optimization
 
-Các truy vấn ví dụ thường bắt đầu từ `id`, do đó unique constraint trên ID vừa bảo vệ dữ liệu vừa hỗ trợ tìm kiếm theo định danh. Nếu hệ thống thường tìm theo tiêu đề phim hoặc tên diễn viên, có thể tạo index phù hợp:
+Example queries often start from `id`, so unique constraints on IDs both protect data and support identifier lookups. If the system frequently searches by movie title or actor name, create appropriate indexes:
 
 ```cypher
 CREATE INDEX movie_title IF NOT EXISTS
@@ -452,40 +452,40 @@ FOR (a:Actor)
 ON (a.name);
 ```
 
-Index thường hữu ích cho điều kiện lọc trên property. Nếu cần tìm kiếm toàn văn, chẳng hạn tìm phim theo nhiều từ trong tiêu đề hoặc mô tả, hãy cân nhắc full-text index thay vì kỳ vọng index thông thường giải quyết mọi kiểu tìm kiếm.
+Regular indexes are useful for property equality and range filters. If full-text search is needed—such as searching movies by multiple words in titles or descriptions—consider a full-text index instead of expecting regular indexes to handle every search pattern.
 
-Khi tối ưu truy vấn:
+When optimizing queries:
 
-- Bắt đầu từ node có điều kiện lọc chọn lọc, thường là node được tìm theo ID.
-- Chỉ `RETURN` các node, relationship và property cần cho use case.
-- Dùng tham số Cypher thay cho nối chuỗi để truy vấn an toàn và có thể tái sử dụng.
-- Giới hạn số kết quả bằng `LIMIT` và phân trang khi danh sách phim hoặc diễn viên lớn.
-- Tránh tải toàn bộ `filmography` hoặc mọi `ratings` khi màn hình chỉ cần thông tin tóm tắt.
-- Dùng `EXPLAIN` để xem kế hoạch mà không chạy truy vấn; dùng `PROFILE` để quan sát số hàng và lượng công việc thực tế khi kiểm thử trên dữ liệu phù hợp.
-- Đo trên dữ liệu có quy mô gần với môi trường thật; một truy vấn nhanh trên vài chục node chưa chứng minh nó sẽ nhanh khi đồ thị tăng lên.
+- Start from nodes with selective filters, typically nodes looked up by ID.
+- `RETURN` only the nodes, relationships, and properties required by the use case.
+- Use Cypher parameters instead of string concatenation so queries remain safe and reusable.
+- Limit result counts with `LIMIT` and paginate when movie or actor lists are large.
+- Avoid loading the entire `filmography` or all `ratings` when a screen only needs summary info.
+- Use `EXPLAIN` to inspect the plan without executing the query; use `PROFILE` to observe actual row counts and work performed when testing on representative data.
+- Measure on data scaled close to production; a query that runs fast on a few dozen nodes does not prove it will stay fast as the graph grows.
 
-Không nên lưu `averageScore` trực tiếp trên node `Movie` ngay từ đầu nếu chưa có nhu cầu. Giá trị này có thể được tính từ `Rating` khi truy vấn. Nếu lưu sẵn để phục vụ tải lớn, cần thiết kế cơ chế cập nhật hoặc tính toán lại khi đánh giá được tạo, sửa, duyệt hoặc xóa để tránh số liệu cũ.
+Avoid storing `averageScore` directly on the `Movie` node from the start if there is no proven need yet. This value can be computed from `Rating` at query time. If you precompute and store it to serve high traffic, design an update or recalculation mechanism whenever a rating is created, edited, approved, or deleted so numbers never go stale.
 
-## 12. Những quyết định thiết kế cần xem xét
+## 12. Design decisions to consider
 
-| Câu hỏi | Lựa chọn phù hợp | Khi nào nên chọn hướng khác? |
+| Question | Suitable choice | When to choose another approach? |
 |---|---|---|
-| Vai diễn là property hay node? | Property trên `ACTED_IN` khi vai diễn chỉ mô tả một credit | Tạo node `Character` khi nhân vật có danh tính và quan hệ riêng |
-| Đánh giá là relationship hay node? | Node `Rating` khi có kiểm duyệt, lịch sử hoặc nhiều thuộc tính | Relationship `RATED` khi chỉ cần một liên kết gọn với vài property |
-| Có cần quan hệ hai chiều trong entity? | Chỉ ánh xạ phía phục vụ use case chính | Thêm phía còn lại khi cần truy cập thường xuyên và đã kiểm soát mapping |
-| Có nên dùng tiêu đề làm ID phim? | Dùng mã ổn định riêng cho phim | Tiêu đề chỉ phù hợp làm thuộc tính tìm kiếm, không bảo đảm duy nhất |
-| Có nên lưu điểm trung bình trên Movie? | Tính từ các Rating khi quy mô cho phép | Lưu giá trị tổng hợp khi có yêu cầu hiệu năng và cơ chế đồng bộ đáng tin cậy |
+| Is a role a property or a node? | Property on `ACTED_IN` when a role only describes a single credit | Create a `Character` node when the character has its own identity and relationships |
+| Is a rating a relationship or a node? | `Rating` node when moderation, history, or multiple attributes exist | `RATED` relationship when only a compact link with a few properties is needed |
+| Are bidirectional relationships needed in entities? | Map only the side serving the primary use case | Add the other side when frequent access from both ends is needed and mapping is controlled |
+| Should movie title be used as the movie ID? | Use a dedicated stable code for the movie | Title is only suitable as a search property, not guaranteed unique |
+| Should average score be stored on `Movie`? | Compute from `Rating` nodes while scale permits | Store aggregated values when performance demands it and sync is reliable |
 
-Không có một sơ đồ duy nhất phù hợp với mọi ứng dụng phim. Mô hình tốt là mô hình phản ánh đúng quy tắc nghiệp vụ hiện tại, hỗ trợ các truy vấn quan trọng và có thể mở rộng khi xuất hiện yêu cầu mới mà không làm mất ý nghĩa của dữ liệu đã lưu.
+No single schema fits every movie application. A good model accurately reflects current business rules, supports critical queries, and can evolve when new requirements emerge without losing the meaning of stored data.
 
-## 13. Tự kiểm tra thiết kế
+## 13. Design self-check
 
-1. Vì sao `characterName` và `billingOrder` phù hợp với relationship `ACTED_IN` hơn là property của node `Actor`?
-2. Trường hợp nào nên chuyển `Character` thành node độc lập?
-3. Vì sao mô hình ví dụ dùng node `Rating` thay vì chỉ lưu `score` trên relationship giữa `Viewer` và `Movie`?
-4. Nếu một diễn viên đóng hai nhân vật trong cùng một phim, cấu trúc `List<ActingCredit>` hỗ trợ tình huống này như thế nào?
-5. Vì sao truy vấn lấy dàn diễn viên bắt đầu từ `Movie` lại dùng relationship theo chiều đi vào node phim?
-6. Khi nào nên tính điểm trung bình bằng Cypher, và điều gì cần được xử lý nếu lưu sẵn điểm trung bình trên node `Movie`?
-7. Những thao tác nào trong quy trình gửi đánh giá nên nằm trong cùng transaction?
+1. Why do `characterName` and `billingOrder` fit the `ACTED_IN` relationship better than properties on the `Actor` node?
+2. When should `Character` be turned into an independent node?
+3. Why does the example model use a `Rating` node instead of just storing `score` on a relationship between `Viewer` and `Movie`?
+4. If an actor plays two characters in the same movie, how does `List<ActingCredit>` support this scenario?
+5. Why does the query fetching a movie's cast start from `Movie` and use an incoming relationship into the movie node?
+6. When should average score be calculated with Cypher, and what must be handled if average score is pre-stored on the `Movie` node?
+7. Which operations in the rating submission flow should belong to the same transaction?
 
-Khi trả lời được các câu hỏi này, người học có thể giải thích lý do chọn node hay relationship cho từng phần dữ liệu, ánh xạ mô hình bằng SDN và viết Cypher để truy vấn dàn diễn viên, vai diễn cùng thống kê đánh giá của phim.
+When you can answer these questions, you can explain why a node or relationship was chosen for each piece of data, map the model with SDN, and write Cypher to query cast lists, roles, and movie rating statistics.

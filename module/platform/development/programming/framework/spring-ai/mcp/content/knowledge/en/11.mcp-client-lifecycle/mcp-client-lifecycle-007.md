@@ -1,116 +1,116 @@
-# Liệt kê công cụ và gọi tools/call với arguments hợp lệ
+# Listing tools and calling tools/call with valid arguments
 
-> **Chương:** Xây dựng MCP Client và quản lý vòng đời  
+> **Chapter:** Building an MCP Client and Managing Its Lifecycle  
 > **Module:** `SPRING_AI_MCP`  
-> **Bối cảnh:** Spring AI tích hợp Model Context Protocol (MCP) để ứng dụng AI khám phá **tools**, **resources** và **prompts** qua hợp đồng chung. Bài học tập trung vào nhiệm vụ cụ thể của **MCP Client**: kết nối đúng server, **liệt kê các tool**, hiểu `inputSchema`, xây `arguments` hợp lệ, thực hiện `tools/call` và xử lý phản hồi/lỗi trước khi đưa kết quả vào `ChatClient`.
+> **Context:** Spring AI integrates the Model Context Protocol (MCP) so AI applications can discover **tools**, **resources**, and **prompts** through a common contract. This lesson focuses on the specific responsibilities of an **MCP Client**: connecting to the right server, **listing tools**, understanding `inputSchema`, constructing valid `arguments`, executing `tools/call`, and handling responses/errors before passing results into `ChatClient`.
 
-## Mục tiêu học tập
+## Learning objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Mô tả vòng đời MCP Client từ kết nối/khám phá capabilities đến `tools/list`, `tools/call` và đóng tài nguyên khi cần.
-2. Đọc danh sách tool gồm `name`, `description`, `inputSchema`, `outputSchema` và metadata có liên quan, kể cả trường hợp phân trang.
-3. Phân biệt **metadata JSON Schema** với **giá trị arguments** thực sự được gửi khi gọi tool.
-4. Tạo object `arguments` đúng kiểu, đúng trường bắt buộc, đúng ràng buộc; không tự bịa ID, không ép mọi dữ liệu về string.
-5. Gọi `McpSyncClient` hoặc `McpAsyncClient` trong MCP Java SDK và hiểu điểm khác với API client modern.
-6. Xử lý `CallToolResult.content`, `structuredContent`, `isError`, lỗi JSON-RPC, lỗi HTTP/transport và timeout.
-7. Đưa MCP tools vào `ChatClient` qua `ToolCallbackProvider`, đồng thời kiểm tra ranh giới blocking, identity và danh mục theo quyền.
-8. Thiết kế kiểm thử tích hợp và kịch bản lỗi để chứng minh tool đã được tìm thấy, được gọi với arguments đúng và có kết quả đáng tin.
+1. Describe the MCP Client lifecycle from connecting/discovering capabilities to `tools/list`, `tools/call`, and closing resources when needed.
+2. Read tool listings including `name`, `description`, `inputSchema`, `outputSchema`, and relevant metadata, including paginated responses.
+3. Distinguish **JSON Schema metadata** from the actual **`arguments` values** sent when invoking a tool.
+4. Construct an `arguments` object with the right types, required fields, and constraints—without fabricating IDs or coercing everything to strings.
+5. Call `McpSyncClient` or `McpAsyncClient` in the MCP Java SDK and understand how it differs from the modern client API.
+6. Handle `CallToolResult.content`, `structuredContent`, `isError`, JSON-RPC errors, HTTP/transport errors, and timeouts.
+7. Expose MCP tools to `ChatClient` via `ToolCallbackProvider`, while verifying blocking boundaries, identity propagation, and permission-scoped catalogs.
+8. Design integration tests and failure scenarios proving a tool was discovered, invoked with valid arguments, and returned trustworthy results.
 
-## 1. Bài toán: từ câu hỏi người dùng tới tool call có kiểm soát
+## 1. The problem: from user question to a controlled tool call
 
-Một trợ lý hỗ trợ khách hàng nhận câu hỏi:
+A customer support assistant receives the question:
 
-> “Đơn DH-42 đang giao đến đâu?”
+> "Where is order DH-42 in delivery right now?"
 
-Mô hình không thể tự biết trạng thái đơn hàng hiện tại. Ứng dụng có một MCP Server công bố tool `get_order_delivery_status`. MCP Client cần:
+The model cannot know the live order status on its own. The application has an MCP Server exposing the `get_order_delivery_status` tool. The MCP Client must:
 
-1. Kết nối tới MCP Server theo **transport/protocol revision** đã cấu hình.
-2. Khám phá server có công bố `tools` không.
-3. Gọi `tools/list` để biết tool name, mô tả, input schema.
-4. Chọn đúng tool (hoặc để mô hình đề nghị chọn), rồi tạo arguments `{"orderId":"DH-42"}`.
-5. Kiểm tra arguments và quyền trước khi thực thi.
-6. Gọi `tools/call`, phân biệt kết quả hợp lệ và lỗi.
-7. Cung cấp dữ liệu đã xác minh cho model/`ChatClient` hoặc trả lời “không thể tra cứu” nếu thất bại.
+1. Connect to the MCP Server using the configured **transport/protocol revision**.
+2. Check whether the server declares `tools`.
+3. Call `tools/list` to learn the tool name, description, and input schema.
+4. Select the right tool (or let the model propose it), then build arguments `{"orderId":"DH-42"}`.
+5. Validate arguments and permissions before execution.
+6. Call `tools/call`, distinguishing valid results from errors.
+7. Supply verified data to the model/`ChatClient` or answer "unable to look up" if it fails.
 
 ```mermaid
 flowchart TD
-    U["Người dùng: DH-42 đang ở đâu?"] --> H["Spring AI Host / ChatClient"]
+    U["User: Where is DH-42?"] --> H["Spring AI Host / ChatClient"]
     H --> C["MCP Client"]
     C --> D["Discovery: tools/list"]
-    D --> V{"Có tool và schema phù hợp?"}
-    V -->|"Không"| N["Không gọi; hỏi làm rõ / báo thiếu khả năng"]
-    V -->|"Có"| A["Tạo arguments từ dữ liệu được phép"]
-    A --> G{"Đúng JSON Schema và policy?"}
-    G -->|"Không"| N
-    G -->|"Có"| T["tools/call"]
-    T --> R{"CallToolResult hay lỗi?"}
-    R -->|"Thành công"| S["Kiểm tra, làm sạch, đưa kết quả tới host"]
-    R -->|"Lỗi"| E["Phân loại lỗi; không bịa trạng thái"]
+    D --> V{"Matching tool and schema?"}
+    V -->|"No"| N["Do not call; ask for clarification / report missing capability"]
+    V -->|"Yes"| A["Build arguments from permitted data"]
+    A --> G{"Valid JSON Schema and policy?"}
+    G -->|"No"| N
+    G -->|"Yes"| T["tools/call"]
+    T --> R{"CallToolResult or error?"}
+    R -->|"Success"| S["Validate, sanitize, pass result to host"]
+    R -->|"Error"| E["Classify error; do not fabricate status"]
     S --> H
     E --> H
 ```
 
-**Nguyên tắc trung tâm:** `tools/list` nói *server công bố công cụ nào và nhận tham số có dạng gì*; `tools/call` nói *hãy thực hiện công cụ cụ thể với những giá trị này*. Thấy tên tool trong danh mục **không đồng nghĩa** user hiện tại có quyền gọi, cũng không bảo đảm arguments mà model phát ra đúng.
+**Core principle:** `tools/list` states *which tools the server exposes and what parameter shape they accept*; `tools/call` says *execute this specific tool with these values*. Seeing a tool name in the catalog **does not mean** the current user has permission to invoke it, nor does it guarantee arguments emitted by the model are valid.
 
-## 2. Các lớp trong đường đi của một lần gọi
+## 2. Layers along the path of a single call
 
 ```text
-Người dùng / API request
+User / API request
     ↓
 ChatClient / ChatModel / tool orchestrator
     ↓
 Spring AI ToolCallbackProvider (adapter)
     ↓
-MCP Client (sync hoặc async; legacy hoặc modern)
+MCP Client (sync or async; legacy or modern)
     ↓
-MCP transport (stdio / Streamable HTTP / transport được hỗ trợ)
+MCP transport (stdio / Streamable HTTP / supported transport)
     ↓
-MCP Server: nhận JSON-RPC tools/list, tools/call
+MCP Server: receives JSON-RPC tools/list, tools/call
     ↓
 Tool handler → Spring service → REST/DB
     ↓
-CallToolResult → ChatClient → model → người dùng
+CallToolResult → ChatClient → model → user
 ```
 
-Cần phân biệt:
+Distinguish clearly:
 
-| Khái niệm | Vai trò |
+| Concept | Role |
 |---|---|
-| **`tools/list`** | Discovery danh sách tool khả dụng và metadata để lựa chọn/thực thi |
-| **`tools/call`** | Yêu cầu thực thi một tool đã xác định bằng `name` và `arguments` |
-| **`ToolCallbackProvider`** | Adapter ở Spring AI host để runtime thấy các tool MCP dưới dạng callbacks |
-| **`ChatClient`** | Điều phối trao đổi với mô hình; không phải MCP Client |
-| **MCP transport** | Cách các JSON-RPC messages đi qua process/HTTP |
-| **JSON Schema** | Ràng buộc hình dạng arguments, **không phải** business authorization |
-| **MCP Server** | Nơi xác thực quyền, validation, thực thi nghiệp vụ và trả kết quả |
+| **`tools/list`** | Discovers available tools and metadata for selection/execution |
+| **`tools/call`** | Requests execution of a specific tool by `name` and `arguments` |
+| **`ToolCallbackProvider`** | Adapter in the Spring AI host exposing MCP tools to the runtime as callbacks |
+| **`ChatClient`** | Orchestrates exchanges with the model; not the MCP Client |
+| **MCP transport** | How JSON-RPC messages travel over processes/HTTP |
+| **JSON Schema** | Constraints on argument shape, **not** business authorization |
+| **MCP Server** | Enforces permissions, validation, business execution, and returns results |
 
-Ứng dụng có thể gọi `tools/call` trực tiếp bằng Java mà **không có mô hình ngôn ngữ**. Ngược lại, khi dùng `ChatClient`, model có thể đề nghị tool call nhưng runtime và server vẫn là nơi quyết định thực thi có được phép hay không.
+An application can call `tools/call` directly from Java **without a language model**. Conversely, when using `ChatClient`, the model can propose a tool call, but the runtime and server remain the authorities deciding whether execution is permitted.
 
-## 3. Vòng đời client: chọn revision trước khi gọi `tools/list`
+## 3. Client lifecycle: pick the revision before calling `tools/list`
 
-MCP Java SDK hỗ trợ hai thế hệ giao thức với **API khác nhau**, không nên trộn lẫn:
+The MCP Java SDK supports two protocol generations with **different APIs** that must not be mixed:
 
-| Khía cạnh | Legacy (2025-11-25 và các revision trước) | Modern (2026-07-28) |
+| Aspect | Legacy (2025-11-25 and earlier revisions) | Modern (2026-07-28) |
 |---|---|---|
-| Khởi động | Client `initialize()`, thương lượng version/capabilities | Stateless, không làm `initialize()` handshake |
-| Khám phá server | `InitializeResult` / capabilities | `server/discover` |
-| Danh sách công cụ | `listTools()`, có thể dùng cursor | `listTools().list()` hoặc `tools().list()` |
-| Gọi công cụ | `callTool(CallToolRequest)` | `tool(name).arguments(...).call()` |
-| Package Java SDK | `io.modelcontextprotocol.client` (legacy) | `io.modelcontextprotocol.modern.client` |
-| Request metadata | Theo lifecycle/transport legacy | Yêu cầu `_meta` theo revision modern |
-| Session | Client duy trì protocol session | Mỗi request độc lập, không protocol session |
-| Phân trang và cache | Cursor, list-change notification theo legacy | Cursor, `ttlMs`/`cacheScope`, listen/invalidation theo modern |
+| Startup | Client `initialize()`, negotiates version/capabilities | Stateless, no `initialize()` handshake |
+| Server discovery | `InitializeResult` / capabilities | `server/discover` |
+| Tool listing | `listTools()`, optionally with cursor | `listTools().list()` or `tools().list()` |
+| Tool invocation | `callTool(CallToolRequest)` | `tool(name).arguments(...).call()` |
+| Java SDK package | `io.modelcontextprotocol.client` (legacy) | `io.modelcontextprotocol.modern.client` |
+| Request metadata | Follows legacy lifecycle/transport | Requires `_meta` per modern revision |
+| Session | Client maintains protocol session | Each request is independent, no protocol session |
+| Pagination and caching | Cursor, list-change notifications per legacy | Cursor, `ttlMs`/`cacheScope`, listen/invalidation per modern |
 
-`server.version` là version sản phẩm server, **không phải** MCP protocol revision. `spring.ai.mcp.client.type=SYNC`/`ASYNC` lại là kiểu API thực thi, cũng không phải revision.
+`server.version` is the server product version, **not** the MCP protocol revision. `spring.ai.mcp.client.type=SYNC`/`ASYNC` is the execution API style, also not the protocol revision.
 
-Ở Spring AI MCP Client starter, các kết nối HTTP có thể chỉ định `protocol: MODERN` khi dùng SDK/starter có hỗ trợ; không đặt thuộc tính này thì thường là **legacy** theo tài liệu starter tương ứng. `stdio` qua starter tiêu chuẩn thường là legacy; muốn modern qua transport khác cần cấu hình cụ thể theo SDK.
+In the Spring AI MCP Client starter, HTTP connections can specify `protocol: MODERN` when using a supporting SDK/starter; omitting this property usually selects **legacy** per the corresponding starter documentation. `stdio` through the standard starter is typically legacy; using modern over another transport requires explicit SDK configuration.
 
-**Quy tắc:** Trước khi copy code `initialize()` hay `client.tool(...).call()`, xác định chính xác package SDK, protocol revision của server và version Spring AI BOM. Các phần tiếp theo giải thích ý nghĩa chung; ví dụ Java ghi rõ thế hệ API.
+**Rule:** Before copying `initialize()` or `client.tool(...).call()` code, verify the exact SDK package, the server's protocol revision, and the Spring AI BOM version. The sections below explain general semantics; Java snippets explicitly note the API generation.
 
-## 4. `tools/list`: yêu cầu khám phá, không chạy nghiệp vụ
+## 4. `tools/list`: a discovery request, not business execution
 
-Trong MCP legacy, client gửi JSON-RPC request:
+In legacy MCP, the client sends a JSON-RPC request:
 
 ```json
 {
@@ -121,7 +121,7 @@ Trong MCP legacy, client gửi JSON-RPC request:
 }
 ```
 
-Ví dụ response:
+Example response:
 
 ```json
 {
@@ -131,15 +131,15 @@ Ví dụ response:
     "tools": [
       {
         "name": "get_order_delivery_status",
-        "title": "Kiểm tra vận chuyển",
-        "description": "Chỉ đọc trạng thái vận chuyển của một đơn hàng có mã orderId. Không hủy hoặc sửa đơn.",
+        "title": "Check Delivery",
+        "description": "Read-only delivery status lookup for an order with orderId. Does not cancel or modify the order.",
         "inputSchema": {
           "type": "object",
           "properties": {
             "orderId": {
               "type": "string",
               "pattern": "^DH-[0-9]{1,8}$",
-              "description": "Mã đơn chính xác, ví dụ DH-42."
+              "description": "Exact order ID, e.g., DH-42."
             }
           },
           "required": ["orderId"],
@@ -148,7 +148,7 @@ Ví dụ response:
       },
       {
         "name": "search_orders",
-        "description": "Tìm các đơn được phép xem theo trạng thái và giới hạn kết quả.",
+        "description": "Search viewable orders by status and result limit.",
         "inputSchema": {
           "type": "object",
           "properties": {
@@ -171,27 +171,27 @@ Ví dụ response:
 }
 ```
 
-Đoạn trên là **ví dụ toàn bộ JSON-RPC response legacy**. Một server có thể công bố ít hơn, nhiều hơn hoặc không có tool nào; `tools` có thể là mảng rỗng. `title` và một số metadata khác là tùy chọn. Với modern, response `tools/list` có thêm trường/cơ chế khác như `resultType` và cache hints; không dùng nguyên payload legacy để tự xây modern request.
+The snippet above is an **example of a complete legacy JSON-RPC response**. A server may advertise fewer, more, or zero tools; `tools` may be an empty array. `title` and several other metadata fields are optional. In modern MCP, `tools/list` responses add other fields/mechanisms such as `resultType` and cache hints; never reuse a legacy payload verbatim to craft a modern request.
 
-### 4.1. Đọc những gì từ metadata?
+### 4.1. What to read from metadata?
 
-- `name`: tên **chính xác** để gọi tool, phân biệt chữ hoa/thường và định tuyến tới server đã công bố.
-- `description`: hướng dẫn lúc nào nên dùng, giới hạn, tác dụng phụ và ý nghĩa kết quả; metadata không đáng tin nếu lấy từ server không đáng tin.
-- `inputSchema`: JSON Schema mô tả object arguments; đây là contract quan trọng nhất trước khi build request.
-- `outputSchema` nếu có: mô tả structured result dự kiến, cho phép client kiểm tra kết quả theo schema.
-- `annotations` nếu có: thông tin gợi ý hành vi như chỉ đọc, không mang tính cưỡng chế bảo mật.
-- `nextCursor` ở result nếu có: cần đọc trang kế tiếp.
-- `icons`, `title` nếu có: phục vụ UI, không phải điều kiện thực thi.
+- `name`: **exact** name used to invoke the tool, case-sensitive and routed to the exposing server.
+- `description`: guidance on when to use the tool, limits, side effects, and result meaning; metadata is untrusted if coming from an untrusted server.
+- `inputSchema`: JSON Schema describing the `arguments` object; the single most important contract before building a request.
+- `outputSchema` if present: describes the expected structured result, letting the client validate structured outputs against the schema.
+- `annotations` if present: behavioral hints such as read-only, never enforceable security guarantees.
+- `nextCursor` on the result if present: indicates the next page must be fetched.
+- `icons`, `title` if present: for UI display, not execution prerequisites.
 
-### 4.2. Tên tool phải được định tuyến đúng server
+### 4.2. Tool names must route to the right server
 
-Trong một MCP Server, tool name cần độc nhất. Nhưng hai server khác nhau đều có thể công bố `search_orders`. Nếu host hợp nhất danh sách, nó phải có cách phân biệt **kết nối nguồn**; ví dụ prefix tool name bằng tên server hoặc dùng metadata mapping. Chỉ đổi tên hiển thị trong UI mà không đổi routing có thể gọi nhầm server.
+Within a single MCP Server, tool names must be unique. However, two different servers may both expose `search_orders`. If the host merges lists, it must distinguish the **source connection**, such as prefixing tool names by server name or keeping a metadata mapping. Changing only a UI display label without updating routing can invoke the wrong server.
 
-Spring AI MCP Client starter hỗ trợ tùy chỉnh prefix/filter của tool callbacks ở các phiên bản mới. Hãy kiểm tra callbacks thực tế mà `ChatClient` nhận, nhất là khi có nhiều kết nối.
+Newer versions of the Spring AI MCP Client starter support customizing prefixes/filters on tool callbacks. Inspect the actual callbacks `ChatClient` receives, especially when multiple connections are active.
 
-## 5. Đọc toàn bộ danh sách: cursor, cache và cập nhật
+## 5. Reading the entire list: cursors, caches, and updates
 
-`tools/list` hỗ trợ phân trang. Nếu response `result.nextCursor` không rỗng, client cần gửi lại:
+`tools/list` supports pagination. If `result.nextCursor` is non-empty, the client must send another request:
 
 ```json
 {
@@ -204,18 +204,18 @@ Spring AI MCP Client starter hỗ trợ tùy chỉnh prefix/filter của tool ca
 }
 ```
 
-`cursor` là **opaque token** do server trả; không đoán, không lấy từ số trang tự nghĩ ra. Khi server có nhiều trang:
+`cursor` is an **opaque token** returned by the server; never guess it or construct page numbers manually. When a server returns multiple pages:
 
-- Gộp danh sách tool theo đúng thứ tự/chính sách ứng dụng.
-- Phát hiện cursor lặp hoặc số trang vượt ngưỡng để tránh vòng lặp vô hạn nếu server lỗi.
-- Không coi trang đầu tiên là catalog đầy đủ nếu còn `nextCursor`.
-- Với catalog theo quyền, không chia sẻ danh sách của user A cho user B.
+- Combine tool lists in the expected order/application policy.
+- Detect repeated cursors or excessive page counts to avoid infinite loops if a server misbehaves.
+- Never treat the first page as the complete catalog if `nextCursor` is still present.
+- For permission-scoped catalogs, never share user A's tool list with user B.
 
-### 5.1. Java SDK legacy: đọc tất cả trang
+### 5.1. Legacy Java SDK: reading all pages
 
 ```java
-// Minh họa API legacy MCP Java SDK hiện đại.
-// Giả định client đã initialize hoặc được starter quản lý lifecycle.
+// Illustrates legacy MCP Java SDK API.
+// Assumes the client has already initialized or its lifecycle is managed by the starter.
 List<McpSchema.Tool> allTools = new ArrayList<>();
 String cursor = null;
 
@@ -225,37 +225,37 @@ do {
     cursor = page.nextCursor();
 } while (cursor != null);
 
-// Sau đó tìm tool phù hợp theo name và kiểm tra schema.
+// Then locate the matching tool by name and inspect its schema.
 ```
 
-Ở một số version legacy, `client.listTools()` lấy trang đầu hoặc có variant overload; ví dụ dùng `listTools(cursor)` theo tài liệu SDK hiện đại. Khi copy vào dự án, xác nhận imports và method signatures bằng BOM đã khóa.
+In some legacy versions, `client.listTools()` fetches the first page or offers overloads; the example uses `listTools(cursor)` per modern legacy-SDK docs. When copying into a project, verify imports and method signatures against your locked BOM.
 
-### 5.2. Java SDK modern: toàn bộ danh sách
+### 5.2. Modern Java SDK: full list
 
 ```java
-// MCP Java SDK modern 2026-07-28.
+// Modern MCP Java SDK 2026-07-28.
 var result = modernClient.listTools().list();
-var tools = result.tools(); // Đã đi qua danh sách các trang theo SDK.
+var tools = result.tools(); // Already traverses pages per SDK.
 ```
 
-Modern client có thể cache danh sách tool theo `ttlMs` và `cacheScope`. Có API `skipCache()` để làm mới khi cần, hoặc listen stream để nhận thay đổi danh mục nếu server/client hỗ trợ. Không dùng cache cũ sau khi quyền hoặc danh sách server thay đổi mà chưa kiểm tra chính sách cache.
+Modern clients can cache tool lists according to `ttlMs` and `cacheScope`. There is a `skipCache()` API to refresh on demand, or stream listeners for catalog updates if supported by both server and client. Never serve stale cached entries after permissions or server lists change without checking cache policy.
 
-### 5.3. Danh mục theo user và thông tin quyền
+### 5.3. Per-user catalogs and authorization info
 
-Đây là chi tiết thiết kế hệ thống nhiều người dùng:
+This is a critical design detail in multi-user systems:
 
-- Legacy Spring AI starter có thể tạo **client singleton theo connection**, với một MCP session và một lần discovery khi khởi tạo. Danh sách tool có thể phản ánh identity lúc kết nối, không nhất thiết là identity từng người gọi sau này.
-- Modern client của MCP Java SDK đại diện cho một caller; Spring AI starter có `client-scope=PER_REQUEST`/`SHARED`/`CUSTOM` ở các version hỗ trợ modern. `PER_REQUEST` phù hợp khi catalog khác nhau theo user.
-- Một callback provider có thể cache tool definitions; kiểm tra cache theo identity và revision.
-- Dù tool được thấy trong `tools/list`, **server vẫn phải kiểm tra quyền ngay khi `tools/call`**, vì quyền có thể thay đổi sau discovery.
+- A legacy Spring AI starter may create a **singleton client per connection**, with a single MCP session and one discovery pass at startup. The tool list may reflect the connection-time identity rather than each subsequent caller's identity.
+- A modern client in the MCP Java SDK represents a single caller; the Spring AI starter supports `client-scope=PER_REQUEST`/`SHARED`/`CUSTOM` in versions supporting modern MCP. `PER_REQUEST` fits cases where tool catalogs differ per user.
+- A callback provider may cache tool definitions; audit caching against identity and revision.
+- Even when a tool appears in `tools/list`, **the server must still enforce authorization at `tools/call` time**, as permissions may change after discovery.
 
-Không đưa bearer token vào một field mutable trong singleton client/provider dùng chung giữa users. Identity đi qua request/transport context có cơ chế rõ và an toàn.
+Never store bearer tokens in a mutable field on a singleton client/provider shared across users. Identity must flow through explicit, safe request/transport context mechanisms.
 
-## 6. `inputSchema`: bản hợp đồng cho `arguments`
+## 6. `inputSchema`: the contract for `arguments`
 
-Điểm quan trọng nhất trước khi gửi `tools/call` là hiểu **`inputSchema`**. Theo MCP Tools, đây là một JSON Schema object. Không phải mô tả tự do để mô hình đoán định dạng.
+The most important step before sending `tools/call` is understanding **`inputSchema`**. Per MCP Tools, this is a JSON Schema object—not free-form prose for the model to guess formats from.
 
-Ví dụ cho tool đọc một đơn:
+Example for a single-order lookup tool:
 
 ```json
 {
@@ -275,7 +275,7 @@ Ví dụ cho tool đọc một đơn:
 }
 ```
 
-Một `arguments` hợp lệ:
+Valid `arguments`:
 
 ```json
 {
@@ -284,7 +284,7 @@ Một `arguments` hợp lệ:
 }
 ```
 
-Một `arguments` hợp lệ khác chỉ có `orderId` vì `includeHistory` không bắt buộc:
+Another valid `arguments` object with only `orderId`, since `includeHistory` is optional:
 
 ```json
 {
@@ -292,33 +292,33 @@ Một `arguments` hợp lệ khác chỉ có `orderId` vì `includeHistory` khô
 }
 ```
 
-**Không hiểu lầm `default`:** JSON Schema cung cấp annotation giá trị mặc định, nhưng không bảo đảm mọi client validator tự chèn field. MCP Server cần tự xử lý default khi field vắng mặt.
+**Do not misunderstand `default`:** JSON Schema provides default value annotations, but does not guarantee every client validator injects missing fields automatically. The MCP Server must handle defaults when optional fields are omitted.
 
-### 6.1. Các keyword có tác dụng thường gặp
+### 6.1. Common enforceable keywords
 
-| Keyword | Ý nghĩa | Lỗi dễ gặp |
+| Keyword | Meaning | Common mistake |
 |---|---|---|
-| `type` | Kiểu dữ liệu JSON | Gửi `"5"` thay vì số nguyên `5` |
-| `properties` | Các trường được phép/được mô tả | Gửi `id` trong khi schema đòi `orderId` |
-| `required` | Các trường bắt buộc ở object cấp hiện tại | Bỏ qua `orderId` và tự bịa thông tin để điền |
-| `enum` | Tập giá trị cho phép | `"delivered"` trong khi chỉ chấp nhận `"DELIVERED"` |
-| `pattern` | Regex chuỗi | `"42"` không khớp `^DH-[0-9]+$` |
-| `minimum`/`maximum` | Miền số | `pageSize=5000` |
-| `minLength`/`maxLength` | Độ dài string | Chuỗi rỗng hoặc quá dài |
-| `additionalProperties` | Có cho phép field ngoài `properties` không | Chèn `userId` dù schema không cho |
-| `items` | Schema của phần tử mảng | Gửi chuỗi thay vì mảng |
-| `format` | Gợi ý/định dạng mở rộng như date | Tưởng mọi validator đều kiểm tra nghiêm |
-| `oneOf`/`anyOf` | Ràng buộc các cấu trúc thay thế | Ghép fields không thỏa bất kỳ nhánh nào |
+| `type` | JSON data type | Sending `"5"` instead of integer `5` |
+| `properties` | Allowed/described fields | Sending `id` when schema expects `orderId` |
+| `required` | Mandatory fields on the current object | Omitting `orderId` and fabricating data to fill it |
+| `enum` | Allowed set of values | `"delivered"` when only `"DELIVERED"` is valid |
+| `pattern` | String regex | `"42"` failing `^DH-[0-9]+$` |
+| `minimum`/`maximum` | Numeric bounds | `pageSize=5000` |
+| `minLength`/`maxLength` | String length | Empty or oversized strings |
+| `additionalProperties` | Whether fields outside `properties` are allowed | Injecting `userId` when disallowed |
+| `items` | Schema for array elements | Sending a string instead of an array |
+| `format` | Extended format hints such as date | Assuming every validator checks strictly |
+| `oneOf`/`anyOf` | Alternative schema constraints | Mixing fields that satisfy no branch |
 
-Theo MCP Tools revision 2025-11-25, nếu `$schema` không được khai báo, JSON Schema mặc định theo draft 2020-12; validator phải thực hiện phù hợp theo phiên bản. Một server có thể dùng draft khác khi khai báo rõ; client không nên giả định mọi provider hỗ trợ toàn bộ JSON Schema keywords như nhau.
+Per MCP Tools revision 2025-11-25, if `$schema` is omitted, JSON Schema defaults to draft 2020-12; validators should behave consistently with the version. A server may declare another draft explicitly; clients should not assume all providers enforce every JSON Schema keyword identically.
 
-### 6.2. `required` không đồng nghĩa chuỗi không rỗng
+### 6.2. `required` does not mean non-empty string
 
-Schema `"required":["orderId"]` chỉ đòi field **tồn tại**. Để cấm `""`, bổ sung `minLength` hoặc `pattern`; để kiểm tra ID có tồn tại và user có quyền xem, vẫn cần business validation/authorization trên server.
+A schema with `"required":["orderId"]` only requires the field to **exist**. To forbid `""`, add `minLength` or `pattern`; to verify the ID exists and the user may view it, server-side business validation and authorization are still mandatory.
 
-### 6.3. Tool không nhận tham số
+### 6.3. Tools taking no parameters
 
-Một tool `get_server_time` có thể khai báo:
+A `get_server_time` tool may declare:
 
 ```json
 {
@@ -327,13 +327,13 @@ Một tool `get_server_time` có thể khai báo:
 }
 ```
 
-Khi gọi, dùng object rỗng `{}` hoặc cú pháp builder không đặt arguments theo đúng SDK. **Đừng gửi `"arguments":"{}"`** (string) hoặc `"arguments":[]` (array) nếu hợp đồng yêu cầu object. Giá trị vắng/`null` cho `arguments` chỉ nên được dùng khi server và revision hỗ trợ, và khi muốn không có đối số.
+When calling it, pass an empty object `{}` or omit arguments via the SDK builder. **Do not send `"arguments":"{}"`** (a string) or `"arguments":[]` (an array) when the contract expects an object. Absent/`null` values for `arguments` should only be used when supported by the server and revision and when no arguments are intended.
 
-## 7. Phân biệt JSON types: không “string hóa” mọi arguments
+## 7. Distinguishing JSON types: never "stringify" all arguments
 
-MCP `tools/call` có trường `arguments` chứa **JSON object**. Mỗi property phải có kiểu phù hợp schema.
+MCP `tools/call` has an `arguments` field holding a **JSON object**. Every property must match its schema type.
 
-Ví dụ tool tìm kiếm:
+Example search tool schema:
 
 ```json
 {
@@ -361,7 +361,7 @@ Ví dụ tool tìm kiếm:
 }
 ```
 
-Arguments hợp lệ:
+Valid `arguments`:
 
 ```json
 {
@@ -372,7 +372,7 @@ Arguments hợp lệ:
 }
 ```
 
-Các lỗi sau **không được tự động sửa bằng suy đoán**:
+The following errors **must not be auto-corrected by guesswork**:
 
 ```json
 {
@@ -383,13 +383,13 @@ Các lỗi sau **không được tự động sửa bằng suy đoán**:
 }
 ```
 
-Ở đây `paid` không thuộc enum, `"10"` là string, `"false"` là string và `tags` không phải array. Một số serializers có thể coercion, nhưng để hợp đồng MCP vững chắc nên tạo JSON đúng schema và từ chối input không hợp lệ thay vì dựa vào coercion của backend.
+Here `paid` is not in the enum, `"10"` is a string, `"false"` is a string, and `tags` is not an array. Some serializers coerce types, but for a rock-solid MCP contract you should produce schema-accurate JSON and reject invalid inputs instead of relying on backend coercion.
 
-Với `null`, chỉ gửi nếu schema chấp nhận `null` (ví dụ `type: ["string","null"]`). **Không** hiểu property optional đồng nghĩa giá trị `null` luôn được chấp nhận.
+For `null`, only send it if the schema explicitly permits `null` (such as `type: ["string","null"]`). Do **not** assume an optional property automatically accepts `null`.
 
-## 8. `tools/call`: gửi đúng tên và đúng object arguments
+## 8. `tools/call`: sending the exact name and valid arguments object
 
-Ví dụ request legacy sau khi đã xác nhận có tool `get_order_delivery_status`:
+Example legacy request after confirming `get_order_delivery_status` exists:
 
 ```json
 {
@@ -405,9 +405,9 @@ Ví dụ request legacy sau khi đã xác nhận có tool `get_order_delivery_st
 }
 ```
 
-Trường `params.name` phải đúng với tên tool được **server đang kết nối** công bố, không phải nhãn do client tự hiển thị. Trường `params.arguments` được kiểm tra theo `inputSchema` của tool ấy.
+`params.name` must match the exact tool name advertised by the **connected server**, not a client-side display label. `params.arguments` is validated against that tool's `inputSchema`.
 
-Phân biệt ba kiểu lỗi:
+Distinguish three error classes:
 
 ```json
 {
@@ -423,7 +423,7 @@ Phân biệt ba kiểu lỗi:
 }
 ```
 
-`"42"` sai `pattern`, nên phía caller cần phát hiện nếu có validation client, hoặc server từ chối trước/ở business handler.
+`"42"` violates `pattern`, so the caller should catch it if client-side validation runs, or the server rejects it before/inside the business handler.
 
 ```json
 {
@@ -440,7 +440,7 @@ Phân biệt ba kiểu lỗi:
 }
 ```
 
-`customerId` không được phép vì `additionalProperties:false`. Dù schema cho phép một trường định danh khách hàng, **phân quyền không được dựa trên ID do model tự gửi**. Server phải dùng danh tính đã được xác thực qua transport/context.
+`customerId` is disallowed because `additionalProperties:false`. Even if a schema allowed a customer identifier field, **authorization must never rely on an ID supplied by the model**. The server must use the authenticated identity from transport/request context.
 
 ```json
 {
@@ -454,32 +454,32 @@ Phân biệt ba kiểu lỗi:
 }
 ```
 
-`arguments` là mảng chứ không phải object; payload sai hợp đồng. Một lỗi cấu trúc như vậy có thể được server báo bằng JSON-RPC error.
+`arguments` is an array instead of an object; the payload violates the contract. Structural errors like this may be reported by the server as a JSON-RPC error.
 
-### 8.1. Ai quyết định gọi tool?
+### 8.1. Who decides to invoke a tool?
 
-MCP coi tools là khả năng mà model có thể yêu cầu, nhưng **không bắt buộc** phải cho model tự quyết định mọi thao tác. Các cách dùng hợp lệ:
+MCP models tools as capabilities the model may request, but **does not require** letting the model decide every action autonomously. Valid patterns include:
 
-- Ứng dụng gọi trực tiếp `McpSyncClient.callTool()` theo một workflow xác định.
-- `ChatClient`/model chọn tool từ danh sách được phép, runtime gọi callback.
-- UI hiển thị tool/arguments để người dùng xác nhận trước khi thực thi.
-- Ứng dụng chỉ cung cấp allowlist tools theo role hoặc use case.
+- The application calls `McpSyncClient.callTool()` directly in a deterministic workflow.
+- `ChatClient`/model chooses a tool from a permitted list, and the runtime invokes the callback.
+- The UI displays the proposed tool and arguments for user confirmation before execution.
+- The application exposes only an allowlist of tools per role or use case.
 
-Đối với thao tác tạo đơn, hủy đơn, gửi email hoặc hoàn tiền, **chấp thuận của người dùng và policy** quan trọng hơn việc arguments hợp JSON Schema. Một request hoàn toàn hợp schema vẫn có thể bị từ chối do thiếu quyền hay thiếu confirmation.
+For operations such as creating orders, cancelling orders, sending emails, or issuing refunds, **user consent and policy** matter more than JSON Schema validity. A completely schema-valid request can still be rejected for lacking permissions or confirmation.
 
-## 9. MCP Java SDK legacy: list và call đồng bộ
+## 9. Legacy MCP Java SDK: synchronous list and call
 
-Ví dụ sử dụng **legacy MCP Java SDK**. Transport được tạo bằng lớp phù hợp stdio/HTTP, có thể do Spring AI starter quản lý. Phần code dưới đây tập trung vào lời gọi client; các imports và builder transport phải khớp version BOM.
+Example using the **legacy MCP Java SDK**. The transport is built via the appropriate stdio/HTTP class, potentially managed by the Spring AI starter. The snippet below focuses on client calls; imports and transport builders must match your BOM version.
 
 ```java
-// Legacy MCP Java SDK — pseudo-code gần chữ ký SDK 2.2.x.
-// "transport" là McpClientTransport tương thích, được tạo trước.
+// Legacy MCP Java SDK — pseudocode close to SDK 2.2.x signatures.
+// "transport" is a compatible McpClientTransport created beforehand.
 McpSyncClient client = McpClient.sync(transport)
         .requestTimeout(Duration.ofSeconds(5))
         .build();
 
 try {
-    // Chỉ legacy mới có initialize handshake.
+    // Only legacy performs the initialize handshake.
     McpSchema.InitializeResult init = client.initialize();
 
     McpSchema.ListToolsResult listed = client.listTools();
@@ -487,7 +487,7 @@ try {
             .anyMatch(tool -> "get_order_delivery_status"
                     .equals(tool.name()));
     if (!exists) {
-        throw new IllegalStateException("Tool chưa được công bố");
+        throw new IllegalStateException("Tool has not been exposed");
     }
 
     McpSchema.CallToolRequest request =
@@ -499,7 +499,7 @@ try {
     McpSchema.CallToolResult result = client.callTool(request);
     if (Boolean.TRUE.equals(result.isError())) {
         throw new IllegalStateException(
-                "Tool thực thi lỗi: " + summarizeSafely(result));
+                "Tool execution failed: " + summarizeSafely(result));
     }
 
     handleToolResult(result);
@@ -508,39 +508,39 @@ try {
 }
 ```
 
-Các helpers `summarizeSafely` và `handleToolResult` là logic ứng dụng, cần implement. Nếu `tools/list` có nhiều trang, đoạn `listed.tools()` chỉ từ một trang có thể chưa đủ; nên thay bằng vòng cursor ở mục 5.
+`summarizeSafely` and `handleToolResult` are application helpers you implement. If `tools/list` is paginated, `listed.tools()` from a single page is insufficient; replace it with the cursor loop from Section 5.
 
-**Vòng đời:** Đoạn code chủ ý tạo client thủ công và đóng sau ví dụ. Trong ứng dụng Spring Boot dùng starter, client thường là bean do Spring quản lý và được **tái sử dụng theo kết nối**. Không khởi tạo và đóng client cho từng tool call khi starter đã làm điều đó. Không gọi `initialize()` tùy tiện trên mỗi request business.
+**Lifecycle:** This snippet intentionally constructs and closes the client manually for demonstration. In a Spring Boot application using the starter, the client is typically a Spring-managed bean **reused across calls on that connection**. Do not create and close clients per tool call when the starter manages them. Never call `initialize()` arbitrarily on every business request.
 
-### 9.1. Tách lớp chọn tool và lớp thực thi
+### 9.1. Separating tool selection from tool execution
 
-Một service thực tế nên có ranh giới:
+A production-grade service should maintain clear boundaries:
 
 ```text
 ToolCatalogService:
-  - lấy danh sách tool
-  - lọc theo allowlist và role
-  - tra metadata/name/schema
+  - fetch tool list
+  - filter by allowlist and role
+  - look up metadata/name/schema
 
 ArgumentPolicy:
-  - tạo arguments từ input đáng tin
-  - validate JSON Schema và business constraints
+  - build arguments from trusted input
+  - validate JSON Schema and business constraints
 
 ToolExecutor:
-  - gọi đúng MCP Client/server
-  - đặt timeout, correlationId, identity
-  - phân loại CallToolResult và exceptions
+  - invoke the right MCP Client/server
+  - apply timeout, correlationId, identity
+  - classify CallToolResult and exceptions
 ```
 
-Không cho một đoạn mã tùy ý chạy `client.callTool(new CallToolRequest(userProvidedToolName, arbitraryMap))` nếu tool name/arguments đến từ input không kiểm soát. Với hệ thống nhiều server, lưu nguồn kết nối của mỗi tool trong catalog để tránh định tuyến sai.
+Never allow arbitrary code to run `client.callTool(new CallToolRequest(userProvidedToolName, arbitraryMap))` when tool names or arguments come from uncontrolled input. In multi-server systems, store the source connection of each tool in the catalog to prevent misrouting.
 
-## 10. MCP Java SDK legacy: lời gọi bất đồng bộ
+## 10. Legacy MCP Java SDK: asynchronous calls
 
-`McpAsyncClient` cung cấp Reactor `Mono`. Khi cần phối hợp I/O từ nhiều nguồn, có thể xử lý không giữ thread chờ cho từng tool.
+`McpAsyncClient` provides Reactor `Mono` types. When coordinating I/O across multiple sources, calls can run without blocking a thread per tool.
 
 ```java
-// Legacy MCP Java SDK async — minh họa Reactor chain.
-// "client" đã được thiết lập và initialized theo lifecycle của SDK.
+// Legacy MCP Java SDK async — illustrates Reactor chain.
+// "client" is already set up and initialized per SDK lifecycle.
 Mono<McpSchema.CallToolResult> result =
         client.listTools()
               .flatMap(list -> {
@@ -549,7 +549,7 @@ Mono<McpSchema.CallToolResult> result =
                           .equals(t.name()));
                   if (!exists) {
                       return Mono.error(
-                          new IllegalStateException("Tool không tồn tại"));
+                          new IllegalStateException("Tool does not exist"));
                   }
 
                   McpSchema.CallToolRequest request =
@@ -562,19 +562,19 @@ Mono<McpSchema.CallToolResult> result =
               .timeout(Duration.ofSeconds(4));
 ```
 
-Giả định `listTools()` trong ví dụ trả một trang đủ dùng, và arguments đã được validation ở lớp trước đó; nếu server trả cursor, client phải phân trang.
+This assumes `listTools()` returns enough in one page and arguments were validated earlier; if the server returns a cursor, the client must paginate.
 
-Không gọi `.block()` trong Netty event loop; nếu một adapter `ToolCallback` cuối cùng cần giá trị ngay, có thể có **blocking boundary** ngay cả khi SDK client async. Đo thread/adapter thay vì suy ra non-blocking từ tên `McpAsyncClient`.
+Never call `.block()` on a Netty event loop; if a `ToolCallback` adapter ultimately requires an immediate value, a **blocking boundary** may still exist even with an async SDK client. Measure thread behavior and adapters instead of assuming non-blocking execution solely from the name `McpAsyncClient`.
 
-Với Reactor, Publisher có thể chỉ thực thi khi được subscribe. Hãy để Spring WebFlux/host quản lý subscription khi có thể; không gọi `subscribe()` tự do rồi trả về “thành công” trước lúc tool hoàn tất.
+With Reactor, Publishers only execute when subscribed. Let Spring WebFlux/the host manage subscriptions whenever possible; do not call `subscribe()` ad-hoc and return "success" before the tool actually finishes.
 
-## 11. MCP Java SDK modern: request specs khác legacy
+## 11. Modern MCP Java SDK: request specs differ from legacy
 
-Với **MCP Java SDK modern 2026-07-28**, không dùng `client.initialize()` và không dùng `CallToolRequest` legacy. Ví dụ HTTP client modern:
+With **modern MCP Java SDK 2026-07-28**, do not use `client.initialize()` or legacy `CallToolRequest`. Example modern HTTP client:
 
 ```java
-// MCP Java SDK modern 2026-07-28.
-// Import classes từ io.modelcontextprotocol.modern.*.
+// Modern MCP Java SDK 2026-07-28.
+// Import classes from io.modelcontextprotocol.modern.*.
 HttpClientMcpTransport transport =
         HttpClientMcpTransport
             .builder("http://localhost:8081/mcp")
@@ -585,13 +585,13 @@ McpSyncClient client = McpClient.sync(transport)
             Implementation.builder("orders-client", "1.0.0").build())
         .build();
 
-// listTools().list() thu toàn bộ các trang theo client SDK.
+// listTools().list() collects all pages per client SDK.
 var listed = client.listTools().list();
 
 boolean available = listed.tools().stream()
         .anyMatch(t -> "get_order_delivery_status".equals(t.name()));
 if (!available) {
-    throw new IllegalStateException("Không có tool được phép");
+    throw new IllegalStateException("No permitted tool available");
 }
 
 var result = client.tool("get_order_delivery_status")
@@ -599,13 +599,13 @@ var result = client.tool("get_order_delivery_status")
         .call();
 
 if (Boolean.TRUE.equals(result.isError())) {
-    // Tool execution failed; xử lý riêng, không tự retry.
+    // Tool execution failed; handle separately, do not auto-retry.
 }
 ```
 
-Ở modern, một client không cần `close` như legacy; **transport có lifecycle riêng** do bên tạo quản lý và có thể được chia sẻ. Modern client rẻ để tạo, đại diện cho một caller; không dùng một client có catalog private cache cho nhiều người dùng trái policy.
+In modern MCP, a client does not need `close` as in legacy; **the transport has its own lifecycle** managed by its creator and can be shared. Modern clients are lightweight to instantiate and represent a single caller; never share one client holding a private cached catalog across multiple users in violation of policy.
 
-Modern async tương ứng:
+Corresponding modern async code:
 
 ```java
 Mono<CallToolResult> result = modernClient
@@ -615,7 +615,7 @@ Mono<CallToolResult> result = modernClient
                 tool -> "get_order_delivery_status".equals(tool.name()));
             if (!exists) {
                 return Mono.error(
-                    new IllegalArgumentException("Tool không tồn tại"));
+                    new IllegalArgumentException("Tool does not exist"));
             }
             return modernClient.tool("get_order_delivery_status")
                     .arguments(Map.of("orderId", "DH-42"))
@@ -623,19 +623,19 @@ Mono<CallToolResult> result = modernClient
         });
 ```
 
-Không kết hợp class `io.modelcontextprotocol.client.McpSyncClient` legacy với method `tool(...).call()` modern; cùng tên client nhưng package khác và semantics khác.
+Never mix the legacy `io.modelcontextprotocol.client.McpSyncClient` class with the modern `tool(...).call()` method; despite sharing the simple class name, packages and semantics differ.
 
-### 11.1. Trường `resultType` trong modern
+### 11.1. The `resultType` field in modern MCP
 
-Ở modern, kết quả thành công thường có `"resultType":"complete"`; một số luồng có thể trả `"resultType":"input_required"` để yêu cầu bổ sung đầu vào, theo cơ chế nhiều lượt. Host phải quyết định cách xin input an toàn và có timeout; không tự coi `input_required` là hoàn tất rồi trả lời người dùng.
+In modern MCP, a completed result typically has `"resultType":"complete"`; some flows can return `"resultType":"input_required"` to request additional input across multiple turns. The host must decide how to solicit input safely with timeouts; never treat `input_required` as completed and fabricate a final answer for the user.
 
-Ví dụ JSON-RPC legacy ở mục 8 **không** bao gồm `_meta` modern bắt buộc; khi dùng Java SDK modern, để client xây metadata/header theo spec thay vì tự tay tạo một JSON-RPC request thiếu trường.
+Legacy JSON-RPC examples in Section 8 do **not** include the required modern `_meta`; when using the modern Java SDK, let the client construct spec-compliant metadata/headers instead of hand-crafting an incomplete JSON-RPC request.
 
-## 12. Spring AI MCP Client Starter: tự quản lý kết nối và discovery
+## 12. Spring AI MCP Client Starter: managing connections and discovery automatically
 
-Với Spring Boot, thường không cần tạo `McpSyncClient` bằng tay. Starter tự tạo clients, quản lý kết nối, initialization nếu được bật, và cung cấp tool callbacks.
+With Spring Boot, you typically do not build `McpSyncClient` manually. The starter creates clients, manages connections, runs initialization if enabled, and supplies tool callbacks.
 
-Đoạn dependency Maven:
+Maven dependency snippet:
 
 ```xml
 <dependencyManagement>
@@ -658,9 +658,9 @@ Với Spring Boot, thường không cần tạo `McpSyncClient` bằng tay. Star
 </dependencies>
 ```
 
-`spring-ai.version` phải được đặt thành một version cụ thể tương thích Spring Boot và MCP Java SDK. Đoạn XML là trích dependency, chưa phải `pom.xml` chạy đầy đủ. Khi cần transport WebFlux, dùng starter WebFlux tương ứng thay cho starter tiêu chuẩn, theo compatibility của release.
+`spring-ai.version` must be set to a concrete version compatible with Spring Boot and the MCP Java SDK. The XML snippet is a dependency extract, not a full runnable `pom.xml`. When WebFlux transport is required, use the matching WebFlux starter instead of the standard starter per release compatibility.
 
-### 12.1. Cấu hình Spring Boot
+### 12.1. Spring Boot configuration
 
 ```yaml
 spring:
@@ -682,16 +682,16 @@ spring:
               endpoint: /mcp
 ```
 
-Giải thích:
+Explanation:
 
-- `type: SYNC` làm starter tạo client sync cho các connections được cấu hình. Một starter instance thường không trộn SYNC/ASYNC tùy ý.
-- `initialized: true` áp dụng tới **legacy** client. Với modern, không có `initialize` handshake tương ứng.
-- `request-timeout` giới hạn thời gian một MCP request; **connect timeout** của transport và timeout toàn workflow có thể là những ngưỡng khác.
-- `toolcallback.enabled` cho phép tích hợp tools thành callbacks Spring AI; vẫn phải **đăng ký provider cho ChatClient**.
-- `url` là base URL, `endpoint` là suffix trong starter; ví dụ này ghép thành `http://localhost:8081/mcp`. Không để `url` đã chứa `/mcp` rồi thêm `endpoint=/mcp` gây path nhân đôi.
-- Không đặt bearer token vào YAML rồi commit lên repository.
+- `type: SYNC` instructs the starter to build sync clients for configured connections. A single starter instance generally does not mix SYNC and ASYNC arbitrarily.
+- `initialized: true` applies to **legacy** clients. In modern MCP, there is no corresponding `initialize` handshake.
+- `request-timeout` bounds a single MCP request; transport **connect timeout** and overall workflow deadlines may be separate thresholds.
+- `toolcallback.enabled` enables adapting tools into Spring AI callbacks; you must still **register the provider with `ChatClient`**.
+- `url` is the base URL and `endpoint` is the suffix in the starter; this example resolves to `http://localhost:8081/mcp`. Never include `/mcp` in `url` while also setting `endpoint=/mcp`, which doubles the path.
+- Never put bearer tokens in YAML and commit them to a repository.
 
-### 12.2. Một connection modern nếu server hỗ trợ
+### 12.2. A modern connection if supported by the server
 
 ```yaml
 spring:
@@ -707,18 +707,18 @@ spring:
               client-scope: PER_REQUEST
 ```
 
-Đây là cấu hình **theo các phiên bản Spring AI hỗ trợ MCP 2026-07-28 modern**. `PER_REQUEST` tạo client theo request khi giải quyết tools, phù hợp trường hợp danh mục tool/identity khác nhau giữa users; phải truyền xác thực per request đúng cách. Không thêm `protocol: MODERN` nếu server chỉ hỗ trợ legacy.
+This configuration targets **Spring AI versions supporting modern MCP 2026-07-28**. `PER_REQUEST` instantiates a client per request when resolving tools, fitting cases where tool catalogs or identity differ per user; per-request authentication must be propagated accurately. Do not add `protocol: MODERN` if the server only supports legacy.
 
-Với nhiều connections, đặt tên riêng `orders`, `billing`, `docs` để dễ theo dõi. Không giả định mọi server đều an toàn để dùng và không đưa toàn bộ tools từ tất cả server vào `ChatClient` khi chức năng không cần.
+With multiple connections, assign clear names like `orders`, `billing`, and `docs` for observability. Do not assume every server is trusted or dump all tools from every server into `ChatClient` when unnecessary.
 
-## 13. Đưa tools đã khám phá vào `ChatClient`
+## 13. Exposing discovered tools to `ChatClient`
 
-Khi `spring.ai.mcp.client.toolcallback.enabled=true`, Spring AI MCP starter có thể cung cấp `SyncMcpToolCallbackProvider` hoặc `AsyncMcpToolCallbackProvider`, tùy client type. Provider biến danh sách MCP tools thành callbacks có tên, description, JSON schema và logic gọi tới MCP Client.
+When `spring.ai.mcp.client.toolcallback.enabled=true`, the Spring AI MCP starter can provide `SyncMcpToolCallbackProvider` or `AsyncMcpToolCallbackProvider`, depending on client type. The provider converts MCP tools into callbacks carrying names, descriptions, JSON schemas, and invocation logic delegating to the MCP Client.
 
-Ví dụ bean wiring:
+Bean wiring example:
 
 ```java
-// Ví dụ Spring AI host. Chọn provider theo starter/type đang dùng.
+// Spring AI host example. Select provider matching your starter/type.
 @Bean
 ChatClient supportAssistant(
         ChatClient.Builder builder,
@@ -730,29 +730,29 @@ ChatClient supportAssistant(
 }
 ```
 
-**Không mặc định** việc starter tạo MCP Client sẽ tự gắn tools vào mọi `ChatClient`. Cần đăng ký provider/callbacks ở đúng builder hoặc request.
+**Do not assume** that creating MCP Clients via the starter automatically attaches tools to every `ChatClient`. Register the provider/callbacks on the right builder or request.
 
-### 13.1. Chọn provider thay vì chụp snapshot callback từ sớm
+### 13.1. Prefer passing the provider rather than snapshotting callbacks early
 
-Nếu danh sách tools có thể thay đổi, hoặc modern client scope phụ thuộc từng user, ưu tiên truyền **`ToolCallbackProvider`** theo API mà `ChatClient` hỗ trợ, thay vì gọi `getToolCallbacks()` một lần lúc startup rồi lưu mảng không đổi. Việc chụp snapshot quá sớm có thể khiến client truy cập server, tạo session/cache dưới sai identity hoặc mất khả năng phản ánh catalog mới.
+If the tool list can change, or if modern client scope depends on the user, prefer passing **`ToolCallbackProvider`** via the API `ChatClient` supports rather than calling `getToolCallbacks()` once at startup and caching a static array. Snapshotting too early can make the client query the server, build sessions/caches under the wrong identity, or miss catalog updates.
 
-Với modern connection kiểu `PER_REQUEST`, danh sách có thể được giải quyết theo caller hiện tại; kiểm tra cách giữ security context cả lúc giải quyết tools và lúc thực thi tool callback (có thể chạy ở scheduler thread khác).
+With a `PER_REQUEST` modern connection, the list can be resolved for the active caller; verify how security context is preserved both during tool resolution and during tool callback execution (which may run on a different scheduler thread).
 
-### 13.2. Model không nhất thiết gọi tool
+### 13.2. The model does not always have to call a tool
 
-`ChatClient` có thể gửi tool definitions tới model, nhưng model được quyền **không chọn tool** khi câu hỏi không cần truy vấn. Bài kiểm thử phải tách:
+`ChatClient` sends tool definitions to the model, yet the model is allowed **not to select a tool** when a question needs no lookup. Tests must isolate each step:
 
-- **Tool đã được discover?** `tools/list` có trả tên đúng không?
-- **Tool đã được đưa cho model?** Callbacks đã đăng ký chưa?
-- **Model có đề nghị gọi tool?** Trong trace có tool request không?
-- **Callback có gọi MCP?** Có `tools/call` thật và response tương ứng không?
-- **Câu trả lời có dựa vào kết quả tool?** Model có bịa khi tool lỗi không?
+- **Was the tool discovered?** Did `tools/list` return the exact name?
+- **Was the tool exposed to the model?** Were callbacks registered?
+- **Did the model propose calling the tool?** Does the trace show a tool request?
+- **Did the callback invoke MCP?** Was an actual `tools/call` sent with a matching response?
+- **Is the answer grounded in the tool result?** Does the model avoid fabricating data when the tool fails?
 
-Khi cần workflow chắc chắn gọi một tool theo quy tắc nghiệp vụ, ứng dụng có thể gọi MCP Client trực tiếp thay vì trông đợi model chọn tool ngẫu nhiên.
+When a workflow must deterministically invoke a tool according to business rules, the application can call the MCP Client directly rather than hoping the model picks it.
 
-## 14. `CallToolResult`: thành công không chỉ là HTTP 200
+## 14. `CallToolResult`: success is more than HTTP 200
 
-Một request `tools/call` hợp lệ có thể trả một kết quả văn bản:
+A valid `tools/call` request can return a text result:
 
 ```json
 {
@@ -775,24 +775,24 @@ Một request `tools/call` hợp lệ có thể trả một kết quả văn b�
 }
 ```
 
-Đây là hình dạng ví dụ **legacy**; server có thể chỉ trả `content` mà không có `structuredContent`. Nếu tool có `outputSchema` và trả structured data, server phải tuân theo output schema, còn client nên kiểm tra khi dùng kết quả có cấu trúc. Không đánh đồng MCP `structuredContent` với “structured output mode” của model.
+This is a **legacy** example shape; a server may return only `content` without `structuredContent`. If the tool defines an `outputSchema` and returns structured data, the server must conform to the output schema, and the client should validate structured outputs before consuming them. Do not equate MCP `structuredContent` with the model's "structured output mode."
 
-### 14.1. Những kiểu content có thể gặp
+### 14.1. Content types you may encounter
 
-| Loại | Nội dung | Cách xử lý |
+| Type | Payload | How to handle |
 |---|---|---|
-| `text` | Chuỗi plain text, Markdown hoặc JSON text | Parse có kiểm soát nếu là JSON; giới hạn độ dài |
-| `image` | Base64 data và MIME type | Chỉ chuyển vào pipeline image hỗ trợ; không nối vào prompt text |
-| `audio` | Base64 và media type | Xử lý bằng pipeline/audio model phù hợp |
-| `resource_link` | URI trỏ tới resource | Kiểm tra quyền trước khi đọc; không tự fetch URI tùy ý |
-| `resource` | Nội dung resource nhúng | Giới hạn kích thước, xác minh nguồn/format |
-| `structuredContent` | JSON object có cấu trúc | Validate output schema nếu server công bố |
+| `text` | Plain text, Markdown, or JSON string | Parse safely if JSON; enforce length limits |
+| `image` | Base64 data and MIME type | Route only to image-capable pipelines; never inline as prompt text |
+| `audio` | Base64 and media type | Handle via compatible audio model/pipeline |
+| `resource_link` | URI pointing to a resource | Check permissions before reading; never blindly fetch arbitrary URIs |
+| `resource` | Embedded resource content | Enforce size limits and verify source/format |
+| `structuredContent` | Structured JSON object | Validate against output schema if declared by server |
 
-`content` có thể là **danh sách nhiều phần tử**, không nên lấy `content.get(0).text()` rồi giả định mọi kết quả là một chuỗi. Cần xét kiểu từng content item và lọc theo mục tiêu của ứng dụng.
+`content` can be a **multi-item list**; never read `content.get(0).text()` and assume every result is a single string. Inspect the type of each content item and filter according to application goals.
 
-### 14.2. `isError=true` là lỗi thực thi tool
+### 14.2. `isError=true` signals a tool execution error
 
-Ví dụ response:
+Example response:
 
 ```json
 {
@@ -802,7 +802,7 @@ Ví dụ response:
     "content": [
       {
         "type": "text",
-        "text": "Mã orderId không hợp lệ, yêu cầu dạng DH-<số>."
+        "text": "Invalid orderId format, expected DH-<number>."
       }
     ],
     "isError": true
@@ -810,13 +810,13 @@ Ví dụ response:
 }
 ```
 
-Đây là một **`CallToolResult` hợp lệ** nhưng nghiệp vụ báo lỗi. Client phải kiểm tra `isError`, không coi HTTP 200/JSON-RPC `result` nghĩa là tool thành công.
+This is a **valid `CallToolResult`** reporting a business/tool failure. The client must inspect `isError`, never treating HTTP 200 or a JSON-RPC `result` as automatic tool success.
 
-Trong nhiều trường hợp, có thể chuyển thông điệp lỗi tool đã được làm sạch trở lại model để model hỏi lại tham số. Nhưng không được đưa stack trace, token, dữ liệu nội bộ hoặc thông điệp từ server không đáng tin với vai trò chỉ thị ưu tiên cao hơn.
+In many cases, sanitized tool error messages can be returned to the model so it can ask the user for corrected parameters. However, never pass stack traces, tokens, internal data, or messages from untrusted servers as elevated instructions.
 
-### 14.3. Lỗi JSON-RPC khác với tool error
+### 14.3. JSON-RPC errors differ from tool errors
 
-Ví dụ gọi tên công cụ không tồn tại có thể trả:
+Calling a non-existent tool name may return:
 
 ```json
 {
@@ -829,19 +829,19 @@ Ví dụ gọi tên công cụ không tồn tại có thể trả:
 }
 ```
 
-Lỗi `error` nằm ngoài `result`, thuộc giao thức. Khi nhận lỗi HTTP `401`/`403`, vấn đề có thể ở authentication/authorization trước khi vào tool handler. Khi timeout/connection refused, không có một `CallToolResult` hợp lệ để xem `isError`.
+The `error` object sits outside `result`, at the protocol layer. Receiving HTTP `401`/`403` points to authentication/authorization before reaching the tool handler. On timeout or connection refused, there is no valid `CallToolResult` in which to inspect `isError`.
 
-**Vì vậy phải phân biệt ít nhất ba lớp:**
+**Therefore, separate at least three layers:**
 
-1. **Transport/security**: DNS, TCP, TLS, HTTP status, bearer token, proxy.
-2. **MCP/JSON-RPC**: method không tồn tại, request sai cấu trúc, revision/session không khớp.
-3. **Tool execution**: validation, business rule, backend lỗi — biểu diễn bằng `CallToolResult.isError` khi server xử lý theo cơ chế này.
+1. **Transport/security**: DNS, TCP, TLS, HTTP status, bearer tokens, proxies.
+2. **MCP/JSON-RPC**: non-existent method, malformed request, revision/session mismatch.
+3. **Tool execution**: validation, business rules, backend failures—represented via `CallToolResult.isError` when handled at the tool level.
 
-## 15. Client-side validation: bảo vệ trước khi gửi
+## 15. Client-side validation: guard before sending
 
-Dù MCP Server là nơi **phải kiểm tra đầu vào và quyền**, MCP Client vẫn nên validation để tránh network round-trip vô ích và phát hiện lỗi ở host/model sớm.
+Even though the MCP Server **must validate inputs and permissions**, the MCP Client should still validate locally to avoid wasted network round-trips and catch host/model errors early.
 
-Thiết kế một lớp ứng dụng:
+Design an application layer:
 
 ```java
 public record PlannedToolCall(
@@ -851,44 +851,44 @@ public record PlannedToolCall(
 ) {}
 ```
 
-Một luồng validation điển hình:
+Typical validation flow:
 
 ```text
 PlannedToolCall
-  → Chọn server connection được allowlist
-  → Tìm tool name trong catalog của connection đó
-  → Lấy inputSchema đang hợp lệ cho caller
-  → Validate arguments là object và đúng schema
-  → Kiểm tra policy: read-only? cần xác nhận? quyền?
-  → Gửi MCP tools/call
-  → Kiểm tra result và output schema
+  → Select allowlisted server connection
+  → Find tool name in that connection's catalog
+  → Retrieve valid inputSchema for caller
+  → Validate arguments as an object matching schema
+  → Check policy: read-only? confirmation needed? permissions?
+  → Send MCP tools/call
+  → Validate result and output schema
 ```
 
-Với JSON Schema, có thể sử dụng một validator chuẩn tương thích draft mà server khai báo, thay vì tự viết chuỗi `if` cho mọi keyword. MCP Java SDK legacy hiện hỗ trợ cấu hình JSON Schema validation/caching ở các API nhất định, nhưng cơ chế và phạm vi validation có thể khác theo version. **Không dựa duy nhất vào validation của model hoặc SDK để thực thi authorization.**
+For JSON Schema, use a standard validator compatible with the draft declared by the server rather than writing ad-hoc `if` chains for every keyword. The legacy MCP Java SDK supports JSON Schema validation/caching options in certain APIs, though exact mechanisms and coverage vary by version. **Never rely solely on model or SDK validation to enforce authorization.**
 
-### 15.1. Không tự bịa tham số thiếu
+### 15.1. Never fabricate missing parameters
 
-Người dùng nói: “Kiểm tra đơn hàng của tôi,” nhưng không có mã đơn. Nếu schema yêu cầu `orderId` thì:
+The user says: "Check my order," without providing an order ID. If the schema requires `orderId`, then:
 
-- Hỏi mã đơn; hoặc
-- Sử dụng một tool `list_customer_orders` theo quyền để xác định đơn; hoặc
-- Từ chối tra cứu cho đến khi có căn cứ.
+- Ask for the order ID; or
+- Call an authorized `list_customer_orders` tool to identify the order; or
+- Decline the lookup until grounded data exists.
 
-Không tự tạo `DH-42` chỉ vì đây là ví dụ trong description của tool. Tương tự, `"default"` trong JSON Schema không cho phép suy đoán một account ID hoặc ngày giao hàng không có nguồn.
+Never invent `DH-42` just because it appears as an example in the tool description. Likewise, `"default"` in JSON Schema never justifies guessing an account ID or delivery date with no source.
 
-### 15.2. Không chấp nhận arguments do model tạo như dữ liệu tin cậy
+### 15.2. Never treat model-generated arguments as trusted data
 
-Model có thể sinh JSON hợp schema nhưng sai ý định người dùng, chèn email của người khác hoặc sử dụng mã đơn đoán được. MCP Server/backend phải:
+The model can generate schema-valid JSON that violates user intent, inserts someone else's email, or guesses order IDs. The MCP Server/backend must:
 
-- Lấy identity đã xác thực theo request/transport.
-- Kiểm tra người dùng có quyền xem **chính orderId**.
-- Áp dụng rate limit, anti-enumeration và validation nghiệp vụ.
-- Với tool ghi, áp dụng idempotency, transaction/confirmation và audit.
-- Không tin vào lời mô tả “readOnly”/`annotations` nếu nguồn server chưa được tin cậy.
+- Obtain authenticated identity from the request/transport context.
+- Verify the user is authorized to view **that specific `orderId`**.
+- Enforce rate limits, anti-enumeration, and business validation.
+- For write tools, enforce idempotency, transactions/confirmation, and auditing.
+- Never trust `"readOnly"` descriptions/`annotations` from an untrusted server.
 
-## 16. Timeout, retry, cancellation và kết quả chưa xác định
+## 16. Timeouts, retries, cancellation, and uncertain outcomes
 
-`tools/call` thường đi qua một hoặc nhiều mạng và backend. Vì vậy phải định nghĩa deadline:
+`tools/call` typically crosses one or more networks and backends. Therefore, define explicit deadlines:
 
 ```text
 HTTP inbound → ChatClient/ChatModel
@@ -896,7 +896,7 @@ HTTP inbound → ChatClient/ChatModel
              → MCP Server → backend
 ```
 
-Ví dụ trong application.yml:
+Example in `application.yml`:
 
 ```yaml
 spring:
@@ -906,46 +906,46 @@ spring:
         request-timeout: 5s
 ```
 
-Đây là **MCP request timeout**, không đồng nghĩa connect timeout và thời gian tổng cho user request. Trong modern SDK có thể phân biệt `roundTimeout` cho một lượt trao đổi và `callTimeout` cho toàn lời gọi, nhất là khi tool yêu cầu bổ sung input. Cần đặt ngân sách đủ cho model, tool và rendering.
+This is the **MCP request timeout**, distinct from transport connect timeout and overall user-request deadlines. In the modern SDK, you can distinguish `roundTimeout` for a single exchange turn from `callTimeout` for the entire call, especially when tools request additional input. Budget enough time for model inference, tools, and rendering.
 
-### 16.1. Timeout không có nghĩa backend đã rollback
+### 16.1. A timeout does not mean the backend rolled back
 
-Nếu tool hủy đơn được gửi đi rồi client timeout trước khi nhận response, thao tác có thể đã thành công ở server. Retry không kiểm soát có thể hủy/gửi email/thanh toán hai lần.
+If a cancel-order tool is dispatched and the client times out before receiving a response, the operation may already have succeeded on the server. Uncontrolled retries can cancel, email, or charge twice.
 
-**Quy tắc retry:**
+**Retry rules:**
 
-- Tool chỉ đọc và lỗi transport tạm thời: có thể retry có giới hạn, backoff và deadline.
-- Tool có side effect: chỉ retry nếu đã có idempotency key/operation ID và cơ chế đối soát.
-- JSON Schema/permission/protocol error: **không retry** với cùng request.
-- Cancellation subscription: không tự đồng nhất với việc server đã dừng thực thi.
+- Read-only tools with transient transport failures: bounded retries with backoff and deadlines may be acceptable.
+- Side-effecting tools: retry only with an idempotency key/operation ID and state reconciliation.
+- JSON Schema, permission, or protocol errors: **do not retry** the same request.
+- Subscription cancellation: do not assume the server immediately halted execution.
 
-### 16.2. Những response chưa biết chắc kết quả
+### 16.2. Responses with uncertain outcomes
 
-Với HTTP timeout hoặc connection reset, có thể không biết server đã nhận yêu cầu hay chưa. Host nên nói “chưa xác nhận được trạng thái” và có quy trình tra cứu lại thay vì báo thành công/thất bại chắc chắn.
+With HTTP timeouts or connection resets, you may not know whether the server received the request. The host should report "status could not be confirmed" and offer a status-recheck flow instead of asserting success or failure.
 
-Trong các revision hiện đại, một số kết quả có thể yêu cầu input bổ sung (`input_required`). Nếu có, host phải xử lý theo đúng lifecycle, giới hạn số vòng và kiểm tra quyền ở từng round; không tự điền dữ liệu nhạy cảm thay người dùng.
+In modern revisions, some results can request follow-up input (`input_required`). When this occurs, the host must follow the multi-turn lifecycle, bound turn counts, and verify permissions on every turn—never auto-filling sensitive data on the user's behalf.
 
-## 17. Thực hành: một MCP Client đọc schema rồi gọi tool
+## 17. Hands-on exercise: an MCP Client reading schemas and invoking tools
 
-**Đề bài:** Một MCP Server công bố `get_order_delivery_status` và `search_orders`. Bạn xây `orders-assistant` dùng Spring AI MCP Client starter để hỏi trạng thái `DH-42`, đồng thời bảo đảm các arguments do model đề nghị không vượt schema.
+**Problem:** An MCP Server exposes `get_order_delivery_status` and `search_orders`. Build `orders-assistant` using the Spring AI MCP Client starter to check the status of `DH-42`, ensuring model-proposed arguments never violate the schema.
 
-### 17.1. Bước 1 — Khởi động client đúng revision/transport
+### 17.1. Step 1 — Start the client with the right revision/transport
 
-Giả sử server WebMVC HTTP chạy ở `http://localhost:8081/mcp` theo **legacy Streamable HTTP**. Dùng cấu hình starter ở mục 12. Chạy ứng dụng Spring Boot, kiểm tra kết nối tới endpoint và log lỗi nếu có.
+Assume a WebMVC HTTP server is running at `http://localhost:8081/mcp` using **legacy Streamable HTTP**. Apply the starter config from Section 12. Start the Spring Boot app, verify connectivity to the endpoint, and inspect any error logs.
 
-Không dùng `curl GET /mcp` như phép thử duy nhất: Streamable HTTP có yêu cầu method, header và lifecycle riêng. Dùng MCP Client SDK hoặc Inspector tương thích để khám phá, tránh parse MCP response như REST endpoint thông thường.
+Do not rely on `curl GET /mcp` as your only check: Streamable HTTP has specific method, header, and lifecycle rules. Use an MCP Client SDK or compatible Inspector for discovery instead of parsing MCP responses like ordinary REST endpoints.
 
-### 17.2. Bước 2 — Đọc danh mục tools
+### 17.2. Step 2 — Read the tool catalog
 
-Gọi `tools/list`. Xác nhận:
+Call `tools/list`. Confirm:
 
-- `get_order_delivery_status` có `inputSchema.properties.orderId`.
-- `orderId` nằm trong `required`.
-- `pattern` yêu cầu đúng mã `DH-*`.
-- `additionalProperties=false` nên không thêm `userId` tùy tiện.
-- Nếu server phân trang, client đọc hết bằng cursor.
+- `get_order_delivery_status` defines `inputSchema.properties.orderId`.
+- `orderId` is listed in `required`.
+- `pattern` enforces the `DH-*` format.
+- `additionalProperties=false` prevents arbitrary fields like `userId`.
+- If the server paginates, the client reads all pages via cursor.
 
-### 17.3. Bước 3 — Lập request hợp lệ
+### 17.3. Step 3 — Construct a valid request
 
 ```json
 {
@@ -956,63 +956,63 @@ Gọi `tools/list`. Xác nhận:
 }
 ```
 
-Đây chỉ là **`params` của `tools/call`**, không phải toàn bộ JSON-RPC request. Khi dùng MCP Java SDK, truyền map arguments thay vì tự dựng JSON-RPC envelope.
+This is only the **`params` of `tools/call`**, not the full JSON-RPC request. With the MCP Java SDK, pass the arguments map rather than assembling the JSON-RPC envelope manually.
 
-### 17.4. Bước 4 — So sánh ba request lỗi
+### 17.4. Step 4 — Compare three invalid requests
 
-| Request | Lỗi | Kỳ vọng |
+| Request | Error | Expected behavior |
 |---|---|---|
-| `{"arguments":{"orderId":"42"}}` | Sai `pattern` | Validation fail, không đọc backend |
-| `{"arguments":{"id":"DH-42"}}` | Thiếu `orderId` bắt buộc | Báo thiếu field, không tự chuyển `id` bừa bãi |
-| `{"arguments":{"orderId":"DH-42","userId":"admin"}}` | `additionalProperties=false` | Từ chối field lạ; không chấp nhận identity giả |
+| `{"arguments":{"orderId":"42"}}` | Fails `pattern` | Validation fails; backend not hit |
+| `{"arguments":{"id":"DH-42"}}` | Missing required `orderId` | Reports missing field; does not silently rename `id` |
+| `{"arguments":{"orderId":"DH-42","userId":"admin"}}` | `additionalProperties=false` | Rejects unknown field; ignores fake identity |
 
-Sau đó thử một request hợp schema nhưng người dùng **không có quyền xem DH-42**. Kỳ vọng backend từ chối mà không trả dữ liệu đơn — chứng minh schema validation và authorization là hai tầng khác nhau.
+Next, test a schema-valid request where the user **lacks permission to view DH-42**. Expect the backend to reject it without returning order data—proving schema validation and authorization are two separate layers.
 
-### 17.5. Bước 5 — Kiểm tra kết quả
+### 17.5. Step 5 — Inspect the result
 
-Khi server trả status `IN_TRANSIT`, host cần xác nhận:
+When the server returns status `IN_TRANSIT`, the host must verify:
 
-- `isError` không phải `true`.
-- `structuredContent` nếu có tuân theo `outputSchema`.
-- `orderId` trong kết quả khớp yêu cầu/được quyền xem.
-- `updatedAt` được xử lý thành thời điểm dữ liệu, không mặc định giờ hiện tại.
-- Không có token, thông tin người khác hoặc nội dung ngoài phạm vi.
+- `isError` is not `true`.
+- `structuredContent`, if present, conforms to `outputSchema`.
+- `orderId` in the result matches the request and user permissions.
+- `updatedAt` is treated as the data timestamp, not defaulted to current time.
+- No tokens, other users' data, or out-of-scope content appear.
 
-Khi tool lỗi, model phải nói “không thể xác minh hiện tại” thay vì bịa `DELIVERED`.
+When the tool fails, the model must say "unable to verify right now" instead of inventing `DELIVERED`.
 
-### 17.6. Bước 6 — Đưa vào `ChatClient`
+### 17.6. Step 6 — Wire into `ChatClient`
 
-Đăng ký MCP `ToolCallbackProvider` với `ChatClient`, thử prompt:
+Register the MCP `ToolCallbackProvider` with `ChatClient` and test the prompt:
 
-> “Dùng công cụ được cấp để kiểm tra trạng thái giao hàng của đơn DH-42 và trả lời ngắn gọn bằng tiếng Việt.”
+> "Use the provided tool to check the delivery status of order DH-42 and reply concisely in English."
 
-Trace phải chứng minh model phát `get_order_delivery_status`, adapter gọi `tools/call` và response thực được đưa lại vào model. Chạy thêm câu hỏi “Giải thích trạng thái IN_TRANSIT nghĩa là gì” — nếu đã đủ ngữ cảnh, không nhất thiết phải thực hiện network tool call.
+Traces must confirm the model emitted `get_order_delivery_status`, the adapter invoked `tools/call`, and the real response fed back into the model. Also ask "Explain what status IN_TRANSIT means"—when context already suffices, no unnecessary network tool call needs to occur.
 
-## 18. Chiến lược kiểm thử tự động
+## 18. Automated testing strategy
 
-Một hệ thống hoàn thiện cần kiểm tra **protocol**, **schema**, **business policy** và **host integration** tách biệt.
+A complete system must test **protocol**, **schema**, **business policy**, and **host integration** separately.
 
-| Nhóm test | Ca thử | Kỳ vọng |
+| Test group | Test case | Expected behavior |
 |---|---|---|
-| Discovery | Server có tool đã đăng ký | `tools/list` thấy đúng `name`/`inputSchema` |
-| Discovery rỗng | Server không có tool hoặc user không có quyền | Host không bịa tool |
-| Pagination | Server trả nhiều trang và `nextCursor` | Client đọc đủ, không lặp vô hạn |
-| Call thành công | `orderId=DH-42` đúng | Gọi chính xác một lần, nhận status |
-| Thiếu field | Không có `orderId` | Validation fail, không gọi backend |
-| Sai kiểu | `pageSize="10"` thay vì number | Không coercion ngầm không có quy tắc |
-| Sai enum/pattern | `status="paid"`, `orderId="42"` | Từ chối theo schema |
-| Field lạ | `userId=admin` khi schema cấm | Từ chối, không dùng để phân quyền |
-| Tool không tồn tại | `name=unknown_tool` | Protocol error, không gọi tool khác |
-| Tool execution error | `CallToolResult.isError=true` | Không báo thành công giả |
-| Transport error | Server tắt/mất mạng | Timeout/connection failure được phân loại |
-| Auth | User A gọi dữ liệu user B | Server từ chối dù schema hợp lệ |
-| Output | `structuredContent` sai `outputSchema` | Không đưa dữ liệu sai vào model |
-| Identity concurrency | Hai users gọi cùng client/provider | Không trộn token/catalog |
-| Retry | Lệnh ghi timeout sau khi server xử lý | Không gửi lại nếu thiếu idempotency |
-| ChatClient | Model cần tool thật sự gọi tool | Có trace MCP `tools/call` và dữ liệu đúng |
-| No-tool | Câu hỏi không cần tra cứu | Không phát tool call không cần thiết |
+| Discovery | Server has registered tools | `tools/list` returns exact `name`/`inputSchema` |
+| Empty discovery | Server has no tools or user lacks permission | Host does not fabricate tools |
+| Pagination | Server returns multiple pages and `nextCursor` | Client reads all pages without infinite loops |
+| Successful call | Valid `orderId=DH-42` | Invoked once accurately; returns status |
+| Missing field | Missing `orderId` | Validation fails; backend not called |
+| Wrong type | `pageSize="10"` instead of number | No unvalidated implicit coercion |
+| Bad enum/pattern | `status="paid"`, `orderId="42"` | Rejected per schema |
+| Extra field | `userId=admin` when disallowed | Rejected; never used for authorization |
+| Unknown tool | `name=unknown_tool` | Protocol error; never calls another tool |
+| Tool execution error | `CallToolResult.isError=true` | Never reported as success |
+| Transport error | Server stopped / network lost | Timeout/connection failure classified properly |
+| Auth | User A queries User B's data | Server denies despite valid schema |
+| Output | `structuredContent` violates `outputSchema` | Malformed data withheld from model |
+| Identity concurrency | Two users share client/provider | No mixed tokens or catalogs |
+| Retry | Write call times out after server processes it | Not resent without idempotency |
+| ChatClient | Model needs tool and calls it | Trace shows MCP `tools/call` and accurate data |
+| No-tool | Question needs no lookup | No unnecessary tool call emitted |
 
-### 18.1. Test mẫu cho validation trước khi gọi
+### 18.1. Sample unit test for pre-call validation
 
 ```java
 @Test
@@ -1027,82 +1027,82 @@ void invalidOrderIdDoesNotReachMcp() {
 }
 ```
 
-`OrderToolGateway` và `ToolExecutor` là interfaces/classes của ứng dụng, cần triển khai. Test này kiểm tra lớp validation, **không chứng minh server MCP tự kiểm tra đúng schema**. Thêm integration test qua SDK với MCP Server giả hoặc fixture.
+`OrderToolGateway` and `ToolExecutor` are application interfaces/classes to implement. This test verifies the validation layer, **not that the MCP server itself validates schemas**. Add integration tests through the SDK against a simulated or fixture MCP Server.
 
-### 18.2. Test phân biệt tool error và protocol error
+### 18.2. Testing tool errors vs. protocol errors
 
-Ở MCP fixture, tạo hai phản hồi:
+In an MCP fixture, create two responses:
 
-- Một `CallToolResult` có `isError=true` và message “Đơn không hợp lệ”.
-- Một JSON-RPC response có trường `error` cho tool name không tồn tại.
+- A `CallToolResult` with `isError=true` and message "Order is invalid".
+- A JSON-RPC response containing an `error` object for a non-existent tool name.
 
-Client phải xử lý theo **hai nhánh khác nhau**, không catch tất cả rồi coi đó là `CallToolResult.isError`. Nếu dùng fake ChatModel, kiểm tra chatbot không tiếp tục tự diễn giải dữ liệu lỗi thành trạng thái đơn hàng thật.
+The client must handle them via **two distinct branches**, rather than catching everything and treating it as `CallToolResult.isError`. If using a fake `ChatModel`, verify the assistant does not reinterpret error payloads as real order statuses.
 
-### 18.3. Kiểm tra ranh giới sync/async
+### 18.3. Testing sync/async boundaries
 
-Với WebFlux:
+With WebFlux:
 
-- Đảm bảo không chạy `McpSyncClient` hoặc lời gọi blocking trong event loop.
-- Với modern tool callback providers, **giải quyết danh sách tool** có thể là blocking operation dù dùng client async; khởi đầu call trên scheduler được phép blocking nếu framework yêu cầu.
-- `subscribeOn(Schedulers.boundedElastic())` có thể giúp chuyển công việc bắt buộc blocking ra khỏi event loop, nhưng vẫn phải kiểm tra giới hạn thread và propagating identity.
-- Đo số tool calls in-flight và timeout dưới tải, không chỉ kiểm thử một request.
+- Ensure neither `McpSyncClient` nor blocking calls run on the event loop.
+- With modern tool callback providers, **resolving the tool list** may be a blocking operation even when using an async client; initiate calls on a blocking-capable scheduler if required by the framework.
+- `subscribeOn(Schedulers.boundedElastic())` can offload mandatory blocking work from the event loop, though you must still verify thread limits and identity propagation.
+- Measure in-flight tool calls and timeouts under load, not just single requests.
 
-## 19. Các lỗi chẩn đoán thường gặp
+## 19. Common diagnostic issues
 
-| Triệu chứng | Nguyên nhân thường gặp | Cách kiểm tra |
+| Symptom | Common cause | How to check |
 |---|---|---|
-| `Connection refused` | Server không chạy, sai port, firewall | Kiểm tra endpoint/transport thực, DNS và route |
-| `404`/`405` ở HTTP | Sai `endpoint`, method hoặc rewrite ở proxy | Xem base URL, suffix `/mcp` và yêu cầu transport |
-| `initialize` không tương thích | Client/server khác thế hệ giao thức | Xác định LEGACY/MODERN, không trộn APIs |
-| `tools/list` trả rỗng | Server không công bố tools, quyền lọc hoặc callback chưa đăng ký | Kiểm tra capabilities và server registrations |
-| Thiếu tool ở trang sau | Bỏ qua `nextCursor` | Đọc hết pagination |
-| Tool có trên server nhưng ChatClient không thấy | Provider chưa đăng ký | Kiểm tra wiring `defaultToolCallbacks(provider)` |
-| Gọi sai tên | Nhầm alias/prefix hoặc trùng tên nhiều server | Đối chiếu `tools/list` và routing |
-| Missing required `orderId` | Mô hình thiếu dữ liệu, schema mơ hồ | Hỏi làm rõ, không tự bịa ID |
-| JSON Schema thất bại | Sai type, enum, pattern, field lạ | Kiểm tra arguments trước call |
-| `isError=true` | Tool thực thi nhưng báo lỗi | Xử lý business error, không coi HTTP 200 là thành công |
-| JSON-RPC `error` | Sai method/name/request metadata | Kiểm tra protocol và request schema |
-| `401`/`403` | Token, audience, scope, quyền | Xác thực và kiểm tra authorization |
-| Timeout | Backend chậm/pool cạn/network | Đo timeout từng chặng, không retry bừa |
-| Model trả lời mà không gọi tool | Model tự suy luận, provider chưa đăng ký hoặc prompt chưa yêu cầu | Kiểm tra trace tool call thực |
-| Lộ dữ liệu chéo user | Client/catalog cache chia sẻ sai identity | Kiểm tra scope client/provider và context |
-| Tool trả ảnh/PDF nhưng host coi như text | Không phân loại content type | Xử lý media đúng pipeline |
+| `Connection refused` | Server down, wrong port, firewall | Verify real endpoint/transport, DNS, and routing |
+| HTTP `404`/`405` | Wrong `endpoint`, method, or proxy rewrite | Inspect base URL, `/mcp` suffix, and transport requirements |
+| Incompatible `initialize` | Client/server protocol generation mismatch | Confirm LEGACY vs. MODERN; do not mix APIs |
+| Empty `tools/list` | Server exposes no tools, auth filters them, or callbacks unregistered | Inspect capabilities and server registrations |
+| Missing tools on later pages | Ignoring `nextCursor` | Read full pagination |
+| Tool exists on server but ChatClient misses it | Provider not registered | Check `defaultToolCallbacks(provider)` wiring |
+| Wrong tool name invoked | Confused alias/prefix or multi-server name collision | Compare `tools/list` and routing |
+| Missing required `orderId` | Model lacks info or vague schema | Ask for clarification; never invent an ID |
+| JSON Schema failure | Wrong type, enum, pattern, or extra field | Validate arguments before calling |
+| `isError=true` | Tool ran but reported an error | Handle business error; never equate HTTP 200 with success |
+| JSON-RPC `error` | Bad method/name/request metadata | Check protocol and request schema |
+| `401`/`403` | Token, audience, scope, permissions | Verify authentication and authorization |
+| Timeout | Slow backend, exhausted pool, network | Measure per-hop timeouts; avoid blind retries |
+| Model answers without calling tool | Model guesses, provider unregistered, or prompt unclear | Check real tool call traces |
+| Cross-user data leak | Client/catalog cache shared across identities | Audit client/provider scope and context |
+| Tool returns image/PDF but host treats it as text | Content type not branched | Route media through the right pipeline |
 
-**Trình tự chẩn đoán hiệu quả:** client/transport → protocol capabilities → `tools/list`/cursor → metadata/schema → arguments → `tools/call` → result/error → tool callbacks → `ChatClient`. Sửa đúng tầng gây lỗi thay vì chỉnh prompt khi bean/provider hoặc HTTP endpoint mới là nguyên nhân.
+**Effective diagnostic order:** client/transport → protocol capabilities → `tools/list`/cursor → metadata/schema → arguments → `tools/call` → result/error → tool callbacks → `ChatClient`. Fix the failing layer instead of tweaking prompts when the root cause is bean/provider wiring or an HTTP endpoint.
 
-## 20. Checklist khi triển khai `tools/list` và `tools/call`
+## 20. Implementation checklist for `tools/list` and `tools/call`
 
-- [ ] Client và server dùng transport, endpoint và MCP protocol revision tương thích.
-- [ ] Đã xác định rõ legacy `initialize()` hoặc modern `server/discover` và API Java đúng package.
-- [ ] `tools/list` trả danh mục đúng; nếu có `nextCursor` đã đọc đủ trang.
-- [ ] Tool được chọn từ allowlist theo use case, identity và server connection.
-- [ ] Tool name khớp danh mục thật, không nhầm alias/multiple-server prefix.
-- [ ] Đã đọc `inputSchema` và tạo `arguments` là JSON object đúng kiểu.
-- [ ] Các field bắt buộc, enum, regex, giới hạn số và `additionalProperties` được kiểm tra.
-- [ ] Không tự bịa ID/role/token khi model thiếu tham số; biết khi nào hỏi làm rõ.
-- [ ] Authorization, rate limit và kiểm tra quyền bản ghi vẫn được MCP Server/backend cưỡng chế.
-- [ ] Tool có side effect cần xác nhận và idempotency, không retry theo suy đoán.
-- [ ] Kiểm tra `CallToolResult.isError` và phân biệt với JSON-RPC/transport error.
-- [ ] Nội dung `content`/`structuredContent` được xử lý theo loại, giới hạn và schema.
-- [ ] Timeout/kết nối/retry/cancellation được cấu hình theo SLA, biết trường hợp outcome không xác định.
-- [ ] `ChatClient` nhận đúng `ToolCallbackProvider`; trace chứng minh tool thật sự chạy.
-- [ ] Với nhiều users, client scope/cache và credential propagation không làm lộ chéo dữ liệu.
-- [ ] Có test success, missing field, sai kiểu, unknown tool, no permission, timeout, schema mismatch và no-tool request.
+- [ ] Client and server use compatible transport, endpoint, and MCP protocol revision.
+- [ ] Legacy `initialize()` vs. modern `server/discover` and exact Java SDK packages are clearly identified.
+- [ ] `tools/list` returns the right catalog; if `nextCursor` is present, all pages are read.
+- [ ] Tools are selected from an allowlist per use case, identity, and server connection.
+- [ ] Tool name matches the live catalog without alias or multi-server prefix mistakes.
+- [ ] `inputSchema` is inspected and `arguments` is constructed as a correctly typed JSON object.
+- [ ] Required fields, enums, regexes, numeric bounds, and `additionalProperties` are checked.
+- [ ] Missing IDs/roles/tokens are never fabricated when the model lacks parameters; clarify instead.
+- [ ] Authorization, rate limits, and record-level access checks remain enforced by the MCP Server/backend.
+- [ ] Side-effecting tools enforce confirmation and idempotency without speculative retries.
+- [ ] `CallToolResult.isError` is checked and separated from JSON-RPC/transport errors.
+- [ ] `content`/`structuredContent` payloads are processed by type, size limits, and output schema.
+- [ ] Timeouts, connections, retries, and cancellations match SLAs, accounting for uncertain outcomes.
+- [ ] `ChatClient` receives the right `ToolCallbackProvider`; traces prove tools genuinely run.
+- [ ] In multi-user apps, client scope, caching, and credential propagation never leak data across users.
+- [ ] Tests cover success, missing fields, wrong types, unknown tools, unauthorized calls, timeouts, schema mismatches, and no-tool queries.
 
-## Kết luận
+## Conclusion
 
-Trong `SPRING_AI_MCP`, quy trình **liệt kê công cụ và gọi `tools/call` với arguments hợp lệ** có hai nhiệm vụ rõ ràng. `tools/list` cung cấp **tool catalog cùng JSON Schema** để host biết tool nào khả dụng; `tools/call` thực thi **đúng tên** với một **JSON object arguments** đáp ứng ràng buộc. MCP Java SDK và Spring AI MCP Client starter cung cấp API sync/async, transport và tool callbacks để ứng dụng dùng trực tiếp hoặc thông qua `ChatClient`.
+In `SPRING_AI_MCP`, the workflow of **listing tools and calling `tools/call` with valid arguments** has two clear responsibilities. `tools/list` provides the **tool catalog and JSON Schema** so the host knows what is available; `tools/call` executes the **exact tool name** with a **constraint-compliant JSON `arguments` object**. The MCP Java SDK and Spring AI MCP Client starter provide sync/async APIs, transports, and tool callbacks for direct use or via `ChatClient`.
 
-Tuy nhiên, schema validation không thay authorization, catalog discovery không bảo đảm user được phép gọi, và HTTP/JSON-RPC thành công không đồng nghĩa tool nghiệp vụ thành công. Một MCP Client đáng tin phải biết **đọc hết danh sách, tạo arguments có căn cứ, kiểm tra kết quả `isError`/output schema, bảo vệ identity và xử lý timeout** mà không tự bịa dữ liệu.
+However, schema validation does not replace authorization, catalog discovery does not guarantee caller permission, and HTTP/JSON-RPC success does not guarantee business tool success. A reliable MCP Client must **read complete catalogs, construct grounded arguments, validate `isError`/output schemas, protect identity, and handle timeouts** without fabricating data.
 
-### Tài liệu tham khảo
+### References
 
-- [MCP Specification 2025-11-25 — Tools](https://modelcontextprotocol.io/specification/2025-11-25/server/tools): `tools/list`, `tools/call`, JSON Schema và `isError`.
-- [MCP Specification 2026-07-28 — Tools](https://modelcontextprotocol.io/specification/2026-07-28/server/tools): modern request metadata, pagination, cache và `resultType`.
-- [MCP Java SDK — Legacy Client](https://java.sdk.modelcontextprotocol.io/latest/client/): `McpSyncClient`, `McpAsyncClient`, `listTools`, `callTool` và lifecycle.
+- [MCP Specification 2025-11-25 — Tools](https://modelcontextprotocol.io/specification/2025-11-25/server/tools): `tools/list`, `tools/call`, JSON Schema, and `isError`.
+- [MCP Specification 2026-07-28 — Tools](https://modelcontextprotocol.io/specification/2026-07-28/server/tools): modern request metadata, pagination, caching, and `resultType`.
+- [MCP Java SDK — Legacy Client](https://java.sdk.modelcontextprotocol.io/latest/client/): `McpSyncClient`, `McpAsyncClient`, `listTools`, `callTool`, and lifecycle.
 - [MCP Java SDK — Modern Client](https://java.sdk.modelcontextprotocol.io/latest/client-modern/): `listTools().list()`, `tool(name).arguments(...).call()`.
-- [Spring AI — MCP Client Boot Starter](https://docs.spring.io/spring-ai/reference/api/mcp/mcp-client-boot-starter-docs.html): client connections, type, callbacks, scope và protocol.
-- [Spring AI — Tool Calling](https://docs.spring.io/spring-ai/reference/api/tools.html): đưa MCP tools vào `ChatClient`.
-- [JSON Schema](https://json-schema.org/): ràng buộc kiểu dữ liệu và validator.
+- [Spring AI — MCP Client Boot Starter](https://docs.spring.io/spring-ai/reference/api/mcp/mcp-client-boot-starter-docs.html): client connections, type, callbacks, scope, and protocol.
+- [Spring AI — Tool Calling](https://docs.spring.io/spring-ai/reference/api/tools.html): wiring MCP tools into `ChatClient`.
+- [JSON Schema](https://json-schema.org/): data type constraints and validators.
 
-**Ghi chú phiên bản:** Các ví dụ JSON-RPC không có `_meta` là minh họa **legacy**; modern yêu cầu metadata riêng và API Java khác package. Spring AI starters, MCP Java SDK và protocol revision thay đổi theo release. Trước khi chạy ví dụ, khóa BOM/SDK, đối chiếu signatures và xác minh bằng MCP Client tương thích với server thật.
+**Version note:** JSON-RPC examples without `_meta` illustrate **legacy** MCP; modern MCP requires dedicated metadata and a different Java package. Spring AI starters, the MCP Java SDK, and protocol revisions change across releases. Before running examples, lock your BOM/SDK versions, verify signatures, and test against a real compatible server via an MCP Client.

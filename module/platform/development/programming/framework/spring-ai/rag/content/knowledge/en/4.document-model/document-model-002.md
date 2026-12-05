@@ -1,113 +1,113 @@
-# Phân biệt tài liệu gốc với các đoạn được đưa vào chỉ mục
+# Distinguishing Source Documents from Indexed Chunks
 
-Trong một ứng dụng Retrieval-Augmented Generation (RAG), tài liệu mà tổ chức quản lý và các đoạn văn bản được dùng để tìm kiếm có liên quan với nhau, nhưng chúng không phải cùng một đối tượng. Một tài liệu gốc có thể là PDF, trang HTML, tệp Word, bản ghi cơ sở dữ liệu hoặc một đối tượng nghiệp vụ. Sau khi đọc và chuẩn hóa, ứng dụng chia nội dung thành nhiều đoạn nhỏ (chunk), tạo embedding và đưa các đoạn đó vào chỉ mục để truy xuất.
+In a Retrieval-Augmented Generation (RAG) application, the documents managed by an organization and the text segments used for search are related, but they are not the same object. A source document can be a PDF, an HTML page, a Word file, a database record, or a business object. After reading and normalizing it, the application splits the content into smaller segments (chunks), generates embeddings, and indexes those segments for retrieval.
 
-Phân biệt hai lớp dữ liệu này giúp thiết kế đúng vòng đời tài liệu, định danh chunk, dẫn nguồn, cập nhật chỉ mục và kiểm soát quyền truy cập. Nếu coi chunk là tài liệu gốc, ứng dụng dễ mất liên kết về nguồn, khó xử lý phiên bản mới và có thể trả về những đoạn không còn được phép sử dụng.
+Distinguishing between these two data layers helps you properly design the document lifecycle, chunk identifiers, source citations, index updates, and access control. If chunks are treated as the source document itself, the application easily loses provenance links, struggles to handle new versions, and may return segments that are no longer authorized for use.
 
-Bài học thuộc chương **Mô hình Document** của module **SPRING_AI_RAG**. Module hướng dẫn xây dựng ứng dụng Retrieval-Augmented Generation bằng Spring AI, từ nạp và chia nhỏ tài liệu, embedding, vector store, truy xuất và bổ sung ngữ cảnh đến đánh giá chất lượng câu trả lời, dẫn nguồn, bảo vệ dữ liệu, quan sát pipeline và tối ưu chi phí.
+This lesson belongs to the **Document Model** chapter of the **SPRING_AI_RAG** module. The module teaches how to build Retrieval-Augmented Generation applications with Spring AI, from document ingestion and splitting, embedding, vector stores, retrieval, and context augmentation to answer quality evaluation, source citation, data protection, pipeline observability, and cost optimization.
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-- Phân biệt tài liệu gốc, nội dung đã trích xuất và các chunk được lập chỉ mục.
-- Hiểu vai trò của `Document` trong Spring AI và cách biểu diễn một chunk cùng metadata.
-- Thiết kế định danh và metadata để truy ngược chunk về tài liệu, phiên bản và vị trí nguồn.
-- Quản lý cập nhật, xóa, phân quyền và dẫn nguồn xuyên suốt vòng đời tài liệu.
-- Chọn chiến lược chia chunk và đánh giá tác động đến chất lượng truy xuất.
+- Distinguish between source documents, extracted content, and indexed chunks.
+- Understand the role of `Document` in Spring AI and how it represents a chunk with metadata.
+- Design identifiers and metadata to trace chunks back to their source document, version, and location.
+- Manage updates, deletions, authorization, and citations throughout the document lifecycle.
+- Choose a chunking strategy and evaluate its impact on retrieval quality.
 
-## 1. Hai khái niệm cần tách biệt
+## 1. Two Concepts That Must Be Separated
 
-**Tài liệu gốc (source document)** là nguồn nội dung có thẩm quyền mà ứng dụng nhận từ một hệ thống hoặc người cung cấp. Ví dụ: `quy-trinh-hoan-tien-v3.pdf`, một trang hướng dẫn trên hệ thống nội bộ, hoặc bản ghi chính sách có mã `POL-042`. Tài liệu gốc có thể có định dạng nhị phân hoặc có cấu trúc; nó thường được lưu ở hệ thống quản lý tài liệu, object storage, CMS hoặc cơ sở dữ liệu.
+**Source document** is the authoritative content source that the application receives from a system or provider. For example: `quy-trinh-hoan-tien-v3.pdf`, a guide page on an internal portal, or a policy record with code `POL-042`. A source document can have a binary or structured format; it is typically stored in a document management system, object storage, CMS, or database.
 
-**Đoạn được lập chỉ mục (indexed chunk)** là một phần nội dung được trích xuất và chuẩn bị cho việc tìm kiếm. Chunk có thể là một đoạn văn, một nhóm câu, một phần của bảng hoặc một đơn vị nội dung được chia theo tiêu đề. Ứng dụng thường gắn metadata cho chunk, tạo embedding và lưu nó trong vector store hoặc một hệ thống tìm kiếm khác.
+**Indexed chunk** is a piece of content extracted and prepared for search. A chunk may be a paragraph, a group of sentences, part of a table, or a content unit split by headings. The application typically attaches metadata to the chunk, generates an embedding, and stores it in a vector store or another search system.
 
-Trong Spring AI, `org.springframework.ai.document.Document` là abstraction biểu diễn nội dung văn bản cùng metadata. Một `Document` có thể đại diện cho một chunk được đưa vào vector store. Nó không nhất thiết là tệp PDF hay bản tài liệu gốc mà người dùng đã tải lên.
+In Spring AI, `org.springframework.ai.document.Document` is the abstraction representing text content together with metadata. A `Document` can represent a chunk placed into a vector store. It is not necessarily the PDF file or the original document uploaded by a user.
 
-| Góc nhìn | Tài liệu gốc | Chunk được lập chỉ mục |
+| Perspective | Source document | Indexed chunk |
 |---|---|---|
-| Vai trò | Nguồn nội dung có thẩm quyền | Đơn vị nội dung để tìm kiếm và đưa vào ngữ cảnh |
-| Kích thước | Có thể dài hàng chục hoặc hàng trăm trang | Thường ngắn hơn, được chia theo giới hạn và cấu trúc phù hợp |
-| Định dạng | PDF, DOCX, HTML, bản ghi, trang web hoặc định dạng khác | Văn bản đã trích xuất, có thể kèm metadata |
-| Định danh | ID của tài liệu hoặc bản ghi nguồn | ID riêng của từng chunk, liên kết với tài liệu và phiên bản nguồn |
-| Lưu trữ | Kho tài liệu, CMS, object storage hoặc hệ thống nghiệp vụ | Vector store, search index hoặc kho chỉ mục chuyên dụng |
-| Vòng đời | Theo quy trình phát hành, phê duyệt, lưu trữ của nguồn | Được tạo lại, thay thế hoặc xóa khi nội dung nguồn thay đổi |
-| Sử dụng | Kiểm tra nội dung đầy đủ, tải xuống, phê duyệt và quản trị | Tìm kiếm ngữ nghĩa, lọc, xếp hạng và bổ sung ngữ cảnh |
+| Role | Authoritative content source | Content unit for search and context injection |
+| Size | Can be tens or hundreds of pages long | Usually shorter, split by appropriate limits and structure |
+| Format | PDF, DOCX, HTML, database record, web page, or other format | Extracted text, optionally with metadata |
+| Identifier | ID of the source document or record | Distinct ID per chunk, linked to the source document and version |
+| Storage | Document repository, CMS, object storage, or business system | Vector store, search index, or dedicated index store |
+| Lifecycle | Follows the source's release, approval, and retention workflow | Recreated, replaced, or deleted when source content changes |
+| Usage | Full content inspection, download, approval, and governance | Semantic search, filtering, ranking, and context augmentation |
 
-Một tài liệu gốc có thể sinh ra không chunk nào nếu nội dung rỗng hoặc không phù hợp để lập chỉ mục; cũng có thể sinh ra một chunk nếu tài liệu rất ngắn. Với tài liệu dài, một nguồn thường sinh ra nhiều chunk. Vì vậy, quan hệ phổ biến là **một tài liệu nguồn và một phiên bản có thể ánh xạ đến nhiều chunk**.
+A source document may produce zero chunks if its content is empty or unsuitable for indexing; it may also produce a single chunk if the document is very short. For long documents, one source typically produces many chunks. Therefore, the common relationship is **one source document and one version can map to many chunks**.
 
-## 2. Vì sao không đưa nguyên tài liệu vào chỉ mục trong mọi trường hợp?
+## 2. Why Not Index the Whole Document in Every Case?
 
-Nếu tài liệu chỉ có vài câu, ứng dụng có thể lập chỉ mục toàn bộ nội dung như một đơn vị. Với tài liệu dài, việc tạo một vector cho toàn bộ tài liệu thường làm mất độ chi tiết cần thiết: câu hỏi chỉ liên quan đến một điều khoản nhưng vector đại diện cho cả tài liệu, trong đó có thể chứa nhiều chủ đề khác nhau.
+If a document is only a few sentences long, the application can index its entire content as a single unit. For long documents, generating one vector for the entire document usually loses the necessary granularity: a question may concern just one clause, while the vector represents the entire document, which may span many different topics.
 
-Chia nhỏ tài liệu thành chunk giúp hệ thống tìm được phần gần với câu hỏi hơn và chỉ đưa lượng ngữ cảnh cần thiết vào prompt. Ví dụ, một sổ tay nhân sự có chương về nghỉ phép, lương thưởng, bảo hiểm và quy trình thôi việc. Khi người dùng hỏi về số ngày nghỉ phép, chunk thuộc mục nghỉ phép có thể phù hợp hơn embedding đại diện cho toàn bộ sổ tay.
+Splitting documents into chunks helps the system locate the passage closest to the question and place only the necessary amount of context into the prompt. For example, an HR handbook has chapters on leave, compensation, insurance, and offboarding. When a user asks about the number of leave days, a chunk from the leave section will match better than an embedding representing the entire handbook.
 
-Tuy nhiên, chunk quá nhỏ có thể làm mất tiêu đề, điều kiện hoặc câu giải thích cần thiết để hiểu nội dung. Chunk quá lớn có thể chứa nhiều chủ đề và làm tăng token đầu vào. Chunking là một bước thiết kế cần được đo lường trên bộ câu hỏi thực tế, không có một kích thước tối ưu áp dụng cho mọi loại tài liệu.
+However, chunks that are too small can lose headings, conditions, or explanatory sentences required to understand the content. Chunks that are too large can contain multiple topics and increase input token counts. Chunking is a design step that must be measured against real query sets—there is no single optimal size that applies to every document type.
 
-## 3. Từ tài liệu gốc đến chunk trong chỉ mục
+## 3. From Source Document to Indexed Chunk
 
-Một pipeline nạp tài liệu thường có các bước sau:
+A document ingestion pipeline typically consists of the following steps:
 
-1. **Tiếp nhận nguồn:** lấy tệp hoặc bản ghi từ kho nguồn, xác định ID, phiên bản, chủ sở hữu và trạng thái phát hành.
-2. **Đọc và trích xuất:** dùng parser hoặc document reader để lấy văn bản, tiêu đề, trang, bảng và các cấu trúc có thể nhận diện.
-3. **Chuẩn hóa:** xử lý encoding, khoảng trắng, header/footer lặp, ký tự lỗi và nội dung không cần thiết; lưu thông tin để có thể truy vết về vị trí nguồn.
-4. **Chia chunk:** tách theo cấu trúc và giới hạn kích thước; có thể thêm phần overlap để giữ ngữ cảnh giữa các đoạn liền kề.
-5. **Gắn metadata:** đưa định danh tài liệu, phiên bản, vị trí, quyền truy cập và thông tin phân loại cần thiết vào từng chunk.
-6. **Tạo embedding và lập chỉ mục:** chuyển nội dung chunk thành vector, sau đó lưu vector, văn bản và metadata vào vector store hoặc search index.
-7. **Ghi nhận kết quả nạp:** lưu số chunk, phiên bản pipeline, thời điểm xử lý và trạng thái để hỗ trợ giám sát hoặc chạy lại.
+1. **Source intake:** retrieve the file or record from the source repository, identifying its ID, version, owner, and release status.
+2. **Reading and extraction:** use a parser or document reader to extract text, headings, pages, tables, and recognizable structures.
+3. **Normalization:** handle encoding, whitespace, repeated headers/footers, corrupted characters, and unnecessary content; preserve information for tracing back to the source location.
+4. **Chunking:** split by structure and size limits; optionally add overlap to preserve context across adjacent segments.
+5. **Metadata attachment:** populate document identifier, version, location, access permissions, and required classification details on each chunk.
+6. **Embedding and indexing:** convert chunk content into a vector, then store the vector, text, and metadata in a vector store or search index.
+7. **Ingestion recording:** store chunk count, pipeline version, processing timestamp, and status to support monitoring or reprocessing.
 
 ```mermaid
 flowchart TD
-    A[Kho tài liệu gốc] --> B[Tiếp nhận và xác định phiên bản]
-    B --> C[Đọc và trích xuất nội dung]
-    C --> D[Chuẩn hóa, giữ vị trí nguồn]
-    D --> E[Chia thành các chunk]
-    E --> F[Gắn ID và metadata]
-    F --> G[Tạo embedding]
+    A[Source document repository] --> B[Intake and version identification]
+    B --> C[Read and extract content]
+    C --> D[Normalize, preserve source location]
+    D --> E[Split into chunks]
+    E --> F[Attach ID and metadata]
+    F --> G[Generate embeddings]
     G --> H[(Vector store / search index)]
-    B --> I[(Kho quản lý tài liệu và phiên bản)]
+    B --> I[(Document and version management store)]
     F --> I
 ```
 
-Tài liệu gốc vẫn được quản lý theo vòng đời của hệ thống nguồn. Chỉ mục là dữ liệu dẫn xuất để tìm kiếm; nó có thể được tái tạo từ tài liệu gốc và phiên bản của pipeline. Nếu chỉ giữ các chunk mà không giữ nguồn hoặc thông tin truy ngược, ứng dụng sẽ khó xác minh câu trả lời và khó khôi phục nội dung đầy đủ.
+The source document continues to be managed under the source system's lifecycle. The index is derived data for search; it can be rebuilt from the source document and the pipeline version. If you keep only chunks without retaining the source or provenance information, the application will struggle to verify answers and recover the full content.
 
-## 4. Quan hệ giữa source document, extracted content và chunk
+## 4. Relationship Among Source Document, Extracted Content, and Chunk
 
-Để tránh nhầm lẫn, nên phân biệt ít nhất ba lớp:
+To avoid confusion, at least three layers should be distinguished:
 
-- **Source document:** tệp hoặc bản ghi nguyên gốc, có ID và phiên bản do hệ thống nguồn quản lý.
-- **Extracted content:** nội dung được parser trích xuất từ nguồn. Nó có thể giữ cấu trúc như tiêu đề, trang, bảng, đoạn văn và vị trí ký tự.
-- **Indexed chunk:** đơn vị nội dung được tạo từ extracted content để tìm kiếm. Nó có ID riêng, metadata truy ngược và có thể chứa một phần nội dung lặp lại với chunk kế bên do overlap.
+- **Source document:** the original file or record, with an ID and version managed by the source system.
+- **Extracted content:** the content extracted from the source by a parser. It may retain structure such as headings, pages, tables, paragraphs, and character offsets.
+- **Indexed chunk:** a content unit created from extracted content for search. It has its own ID, provenance metadata, and may contain some content repeated from an adjacent chunk due to overlap.
 
-Ví dụ, tệp `employee-handbook.pdf` phiên bản `v3` có 42 trang. Parser trích xuất nội dung của từng trang và nhận diện các heading. Chunker chia nội dung thành 86 chunk. Một câu hỏi về nghỉ phép có thể truy xuất chunk số 17 và 18; hai chunk này đều trỏ về cùng tài liệu `employee-handbook`, phiên bản `v3`, nhưng có vị trí trang khác nhau.
+For example, the file `employee-handbook.pdf` version `v3` has 42 pages. The parser extracts the content of each page and identifies headings. The chunker splits the content into 86 chunks. A question about leave may retrieve chunks 17 and 18; both chunks point to the same document `employee-handbook`, version `v3`, but have different page locations.
 
-| Đối tượng | Ví dụ định danh | Nội dung |
+| Object | Example identifier | Content |
 |---|---|---|
-| Tài liệu gốc | `employee-handbook`, version `v3` | Tệp PDF đầy đủ 42 trang |
-| Nội dung trích xuất | `employee-handbook:v3:extracted` | Văn bản và cấu trúc đã đọc từ PDF |
-| Chunk thứ nhất | `employee-handbook:v3:chunk:017` | Đoạn về điều kiện nghỉ phép, trang 12 |
-| Chunk thứ hai | `employee-handbook:v3:chunk:018` | Đoạn tiếp theo về cách tính ngày nghỉ, trang 12-13 |
+| Source document | `employee-handbook`, version `v3` | Full 42-page PDF file |
+| Extracted content | `employee-handbook:v3:extracted` | Text and structure read from the PDF |
+| First chunk | `employee-handbook:v3:chunk:017` | Excerpt on leave eligibility, page 12 |
+| Second chunk | `employee-handbook:v3:chunk:018` | Next excerpt on calculating leave days, pages 12-13 |
 
-Các giá trị trên chỉ minh họa một quy ước đặt ID. Hệ thống thực tế cần chọn quy tắc nhất quán và bảo đảm ID không bị trùng giữa tenant, tài liệu, phiên bản hoặc lần xử lý.
+The values above illustrate one ID naming convention. A real system must choose a consistent rule and ensure IDs do not collide across tenants, documents, versions, or processing runs.
 
-## 5. Biểu diễn chunk bằng `Document` của Spring AI
+## 5. Representing Chunks with Spring AI's `Document`
 
-Spring AI cung cấp `Document` để truyền nội dung và metadata giữa các thành phần xử lý tài liệu, embedding và vector store. Khi nạp dữ liệu RAG, ứng dụng thường tạo một `Document` cho mỗi chunk được lập chỉ mục.
+Spring AI provides `Document` to pass content and metadata between document processing, embedding, and vector store components. When ingesting RAG data, an application typically creates one `Document` for each indexed chunk.
 
-Một chunk có thể mang các metadata như:
+A chunk can carry metadata such as:
 
-| Metadata | Mục đích |
+| Metadata | Purpose |
 |---|---|
-| `sourceDocumentId` | ID ổn định của tài liệu gốc |
-| `sourceVersion` | Phiên bản hoặc revision của nguồn |
-| `sourceUri` | Địa chỉ nội bộ hoặc định danh để lấy tài liệu gốc |
-| `title` | Tiêu đề tài liệu để hiển thị nguồn |
-| `pageNumber` | Trang nguồn nếu định dạng có phân trang |
-| `sectionPath` | Đường dẫn heading, ví dụ `Nhân sự > Nghỉ phép > Điều kiện` |
-| `chunkIndex` | Thứ tự chunk trong phiên bản tài liệu |
-| `chunkerVersion` | Phiên bản quy tắc chia chunk đã sử dụng |
-| `tenantId` | Phạm vi tenant nếu hệ thống hỗ trợ nhiều tổ chức |
-| `accessScope` | Nhãn hoặc phạm vi quyền được máy chủ xác định |
+| `sourceDocumentId` | Stable ID of the source document |
+| `sourceVersion` | Version or revision of the source |
+| `sourceUri` | Internal address or identifier to fetch the source document |
+| `title` | Document title for source display |
+| `pageNumber` | Source page if the format is paginated |
+| `sectionPath` | Heading path, e.g. `HR > Leave > Eligibility` |
+| `chunkIndex` | Ordinal position of the chunk within the document version |
+| `chunkerVersion` | Version of the chunking rules used |
+| `tenantId` | Tenant scope if the system supports multiple organizations |
+| `accessScope` | Server-determined permission label or scope |
 
-Ví dụ tạo `Document` cho một chunk:
+Example of creating a `Document` for a chunk:
 
 ```java
 Map<String, Object> metadata = new HashMap<>();
@@ -115,77 +115,77 @@ metadata.put("sourceDocumentId", "employee-handbook");
 metadata.put("sourceVersion", "v3");
 metadata.put("sourceUri", "documents/employee-handbook/v3");
 metadata.put("pageNumber", 12);
-metadata.put("sectionPath", "Nhân sự > Nghỉ phép > Điều kiện");
+metadata.put("sectionPath", "HR > Leave > Eligibility");
 metadata.put("chunkIndex", 17);
 metadata.put("tenantId", "company-a");
 
 Document chunk = Document.builder()
     .id("employee-handbook:v3:chunk:017")
-    .text("Nhân viên được đăng ký nghỉ phép theo ...")
+    .text("Employees are eligible to apply for leave according to ...")
     .metadata(metadata)
     .build();
 
 vectorStore.add(List.of(chunk));
 ```
 
-Đây là ví dụ minh họa cách ánh xạ metadata; cần đối chiếu API `Document` và cấu hình `VectorStore` với phiên bản Spring AI trong dự án. Nội dung chunk trong ví dụ đã được rút gọn.
+This example illustrates metadata mapping; verify the `Document` API and `VectorStore` configuration against the Spring AI version used in your project. The chunk content in the example has been shortened.
 
-Điểm quan trọng là trường `text` chứa nội dung của chunk để tìm kiếm và bổ sung vào prompt. Metadata giữ mối liên hệ với tài liệu nguồn. `Document` không cần chứa toàn bộ tệp PDF hoặc toàn bộ nội dung tài liệu gốc.
+The key point is that the `text` field holds the chunk content for search and prompt augmentation. Metadata preserves the link to the source document. `Document` does not need to hold the entire PDF file or the entire source document content.
 
-Không nên dùng `chunkIndex` một mình làm ID toàn cục, vì nhiều tài liệu đều có chunk số 0. ID nên kết hợp ID tài liệu, phiên bản nguồn và định danh chunk. Nếu cần cập nhật từng phần, có thể bổ sung hash nội dung hoặc ID lần xử lý để phân biệt các bản dẫn xuất.
+Do not use `chunkIndex` alone as a global ID, because many documents all have chunk index 0. The ID should combine the document ID, source version, and chunk identifier. If partial updates are needed, you can add a content hash or processing run ID to distinguish derived instances.
 
-## 6. Thiết kế metadata để truy ngược nguồn
+## 6. Designing Metadata for Source Traceability
 
-Metadata giúp ứng dụng trả lời ba câu hỏi: chunk đến từ đâu, thuộc phiên bản nào và nằm ở vị trí nào trong tài liệu. Đây là nền tảng để dẫn nguồn, hiển thị đoạn trích và xử lý cập nhật.
+Metadata helps the application answer three questions: where the chunk came from, which version it belongs to, and where it sits in the document. This forms the foundation for citing sources, displaying excerpts, and handling updates.
 
-Một schema metadata nên được thiết kế có chủ đích:
+A metadata schema should be designed intentionally:
 
-| Nhóm | Trường gợi ý | Lý do |
+| Group | Suggested fields | Rationale |
 |---|---|---|
-| Định danh | `sourceDocumentId`, `sourceVersion`, `chunkId` | Liên kết chunk với tài liệu và phiên bản |
-| Vị trí | `pageNumber`, `sectionPath`, `startOffset`, `endOffset` | Hiển thị vị trí đoạn trích và hỗ trợ kiểm tra |
-| Nội dung | `title`, `contentType`, `language` | Hiển thị và lọc theo loại nội dung |
-| Xử lý | `ingestedAt`, `parserVersion`, `chunkerVersion`, `embeddingModel` | Điều tra và tái tạo kết quả lập chỉ mục |
-| Phân quyền | `tenantId`, `accessScope`, `classification` | Lọc dữ liệu theo quyền đã xác thực |
-| Trạng thái | `sourceStatus`, `isCurrent`, `effectiveFrom`, `effectiveTo` | Kiểm soát phiên bản và hiệu lực tài liệu |
+| Identification | `sourceDocumentId`, `sourceVersion`, `chunkId` | Link chunk to document and version |
+| Location | `pageNumber`, `sectionPath`, `startOffset`, `endOffset` | Display excerpt location and support verification |
+| Content | `title`, `contentType`, `language` | Display and filter by content type |
+| Processing | `ingestedAt`, `parserVersion`, `chunkerVersion`, `embeddingModel` | Investigate and reproduce indexing results |
+| Authorization | `tenantId`, `accessScope`, `classification` | Filter data by authenticated permissions |
+| Status | `sourceStatus`, `isCurrent`, `effectiveFrom`, `effectiveTo` | Control document versioning and validity |
 
-Không nhất thiết phải lưu tất cả các trường trên trong vector store. Chỉ đưa vào metadata những trường cần cho truy xuất, lọc, hiển thị hoặc vận hành. Các thông tin quản trị lớn, lịch sử xử lý chi tiết hoặc bản gốc có thể nằm trong kho dữ liệu chuyên dụng và được tham chiếu bằng ID.
+You do not need to store all of the fields above in the vector store. Include in metadata only the fields needed for retrieval, filtering, display, or operations. Large administrative payloads, detailed processing histories, or original binaries can live in a dedicated data store and be referenced by ID.
 
-Một số lưu ý khi thiết kế:
+Several design notes:
 
-- Dùng tên trường và kiểu dữ liệu nhất quán giữa các lần nạp. Ví dụ, `pageNumber` nên là số nếu vector store hỗ trợ kiểu số và cần lọc hoặc sắp xếp theo trang.
-- Giữ `sourceDocumentId` ổn định qua các phiên bản nếu đó là cùng một tài liệu logic; dùng `sourceVersion` để phân biệt nội dung từng lần phát hành.
-- Metadata vị trí phải khớp với quy ước parser. Nếu trang được đánh số từ 1 trong PDF nhưng offset được tính trên văn bản trích xuất, hãy ghi rõ phạm vi của từng giá trị.
-- Không đưa URL công khai có thể truy cập tự do vào metadata nếu nguồn cần xác thực. Dùng URI nội bộ hoặc ID tham chiếu và để backend kiểm tra quyền trước khi trả nội dung.
-- Không tin metadata quyền truy cập đến từ nội dung do người dùng tải lên. Máy chủ phải gắn tenant, chủ sở hữu và nhãn phân quyền dựa trên danh tính cùng chính sách đã xác thực.
+- Use consistent field names and data types across ingestions. For example, `pageNumber` should be numeric if the vector store supports numeric types and filtering or sorting by page is needed.
+- Keep `sourceDocumentId` stable across versions if it is the same logical document; use `sourceVersion` to distinguish the content of each release.
+- Location metadata must match parser conventions. If pages are 1-indexed in PDFs while offsets are computed over extracted text, document the scope of each value clearly.
+- Do not store publicly accessible URLs in metadata if the source requires authentication. Use an internal URI or reference ID and let the backend verify permissions before returning content.
+- Never trust access-control metadata originating from user-uploaded content. The server must assign tenant, owner, and permission labels based on authenticated identity and trusted policy.
 
-## 7. Chiến lược chia chunk và mối liên hệ với tài liệu gốc
+## 7. Chunking Strategies and Relationship to the Source Document
 
-Chunker quyết định ranh giới của đơn vị tìm kiếm. Một chunk tốt cần đủ nội dung để hiểu độc lập trong nhiều trường hợp, đồng thời đủ nhỏ để tìm chính xác phần liên quan.
+The chunker determines the boundaries of the searchable unit. A good chunk needs enough content to be understood independently in most cases, while remaining small enough to retrieve the relevant part accurately.
 
-### 7.1. Chia theo cấu trúc trước khi chia theo kích thước
+### 7.1. Split by Structure Before Splitting by Size
 
-Nếu tài liệu có heading, chương, mục, đoạn văn hoặc cấu trúc bảng, hãy ưu tiên dùng chúng để xác định ranh giới. Sau đó mới áp dụng giới hạn token hoặc ký tự để chia tiếp các phần quá dài.
+If a document has headings, chapters, sections, paragraphs, or table structures, prioritize using them to determine boundaries. Only then apply token or character limits to further split sections that are too long.
 
-Ví dụ với một tài liệu chính sách:
+Example with a policy document:
 
 ```text
-Chính sách nghỉ phép
-  1. Đối tượng áp dụng
-  2. Điều kiện đăng ký
-  3. Số ngày nghỉ
-  4. Quy trình phê duyệt
+Leave Policy
+  1. Applicability
+  2. Application Eligibility
+  3. Number of Leave Days
+  4. Approval Workflow
 ```
 
-Chunk thuộc mục “Số ngày nghỉ” nên giữ lại đường dẫn heading hoặc tiêu đề liên quan trong metadata, thậm chí lặp tiêu đề vào nội dung chunk nếu cần để đoạn có thể hiểu độc lập khi được truy xuất.
+Chunks under the “Number of Leave Days” section should retain the heading path or relevant title in metadata, and even repeat the heading in the chunk text if necessary so the passage can be understood independently when retrieved.
 
-### 7.2. Kích thước và overlap
+### 7.2. Size and Overlap
 
-Kích thước chunk thường được đo bằng token hoặc một đơn vị gần đúng như ký tự. Kích thước phù hợp phụ thuộc ngôn ngữ, cấu trúc dữ liệu, embedding model, giới hạn context và loại câu hỏi.
+Chunk size is usually measured in tokens or an approximate unit such as characters. Appropriate size depends on the language, data structure, embedding model, context window limits, and question types.
 
-Overlap là phần nội dung được lặp lại giữa hai chunk liền kề. Nó giúp giảm khả năng mất ý khi ranh giới chunk rơi giữa một câu hoặc một lập luận. Tuy nhiên, overlap quá lớn làm tăng số vector, dung lượng lưu trữ, kết quả trùng lặp và token đầu vào.
+Overlap is the portion of content repeated between two adjacent chunks. It reduces the chance of losing meaning when a chunk boundary falls mid-sentence or mid-argument. However, excessive overlap increases vector count, storage footprint, duplicate results, and input tokens.
 
-Ví dụ, một đoạn văn được chia thành ba chunk:
+For example, a paragraph split into three chunks:
 
 ```text
 Chunk 0: [A B C D E]
@@ -193,180 +193,180 @@ Chunk 1:       [D E F G H]
 Chunk 2:             [G H I J K]
 ```
 
-Các ký hiệu `D E` và `G H` được lặp để minh họa overlap. Trong thực tế, nên chia theo token hoặc cấu trúc nội dung thay vì cắt tùy tiện theo từng ký tự.
+Symbols `D E` and `G H` are repeated to illustrate overlap. In practice, split by tokens or content structure rather than arbitrarily slicing by characters.
 
-### 7.3. Lưu ý theo loại tài liệu
+### 7.3. Considerations by Document Type
 
-| Loại nguồn | Cách chia gợi ý | Thông tin vị trí cần giữ |
+| Source type | Suggested splitting approach | Location info to preserve |
 |---|---|---|
-| PDF hoặc DOCX | Theo heading, đoạn văn, trang; chia nhỏ phần quá dài | Trang, tiêu đề, số thứ tự đoạn hoặc vị trí trích xuất |
-| HTML hoặc trang web | Theo cấu trúc DOM, heading và nội dung chính | URL hoặc ID trang, heading, ngày cập nhật |
-| Markdown | Theo heading và khối nội dung; giữ code block trọn vẹn nếu có thể | Đường dẫn heading, tên tệp, dòng hoặc thứ tự khối |
-| Bảng dữ liệu | Theo nhóm hàng có schema và tiêu đề cột rõ ràng | ID bảng, tên cột, khóa bản ghi hoặc khoảng hàng |
-| Mã nguồn | Theo file, class, method hoặc symbol | Repository, revision, đường dẫn file, symbol và dòng |
-| Bản ghi nghiệp vụ | Theo đơn vị bản ghi hoặc nhóm trường có ý nghĩa | ID bản ghi, loại dữ liệu, thời điểm và phạm vi quyền |
+| PDF or DOCX | By heading, paragraph, page; subdivide overly long sections | Page, heading, paragraph index, or extraction offset |
+| HTML or web page | By DOM structure, headings, and main content | Page URL or ID, heading, update date |
+| Markdown | By heading and content block; keep code blocks intact if possible | Heading path, filename, line or block index |
+| Tabular data | By row groups with clear schema and column headers | Table ID, column names, record keys, or row range |
+| Source code | By file, class, method, or symbol | Repository, revision, file path, symbol, and line numbers |
+| Business records | By record unit or meaningful field group | Record ID, data type, timestamp, and permission scope |
 
-Không nên ghép các nội dung thuộc tài liệu, tenant hoặc phạm vi quyền khác nhau thành một chunk. Việc ghép như vậy có thể làm rò rỉ dữ liệu và khiến một kết quả tìm kiếm chứa nội dung mà người hỏi không được phép xem.
+Never merge content belonging to different documents, tenants, or permission scopes into a single chunk. Doing so can leak data and cause a search result to include content the requester is not allowed to see.
 
-## 8. Truy xuất chunk và dẫn nguồn về tài liệu gốc
+## 8. Retrieving Chunks and Citing Back to the Source Document
 
-Ở thời điểm hỏi đáp, vector store thường trả về các `Document` đã được lập chỉ mục cùng nội dung và metadata. Ứng dụng dùng nội dung chunk để xây dựng context cho LLM. Khi trả lời, ứng dụng cần chuyển metadata nguồn thành thông tin dẫn nguồn mà người dùng có thể kiểm tra.
+At query time, the vector store typically returns indexed `Document` objects along with their content and metadata. The application uses chunk content to build context for the LLM. When answering, the application must translate source metadata into verifiable citations for the user.
 
-Luồng tổng quát:
+Overall flow:
 
 ```mermaid
 flowchart TD
-    Q[Câu hỏi] --> R[Truy xuất các chunk phù hợp]
+    Q[Question] --> R[Retrieve matching chunks]
     V[(Vector store)] --> R
-    R --> F[Kiểm tra quyền và chọn bằng chứng]
-    F --> C[Ghép chunk vào context]
-    C --> L[LLM tạo câu trả lời]
-    L --> A[Câu trả lời]
-    F --> S[Ánh xạ metadata về tài liệu và vị trí]
+    R --> F[Check permissions and select evidence]
+    F --> C[Assemble chunks into context]
+    C --> L[LLM generates answer]
+    L --> A[Answer]
+    F --> S[Map metadata back to document and location]
     S --> A
-    A --> U[Hiển thị trích dẫn và liên kết nguồn]
+    A --> U[Display citations and source links]
 ```
 
-Ví dụ, kết quả truy xuất có thể chứa:
+For example, a retrieval result might contain:
 
 ```text
 sourceDocumentId = employee-handbook
 sourceVersion    = v3
-title            = Sổ tay nhân viên
+title            = Employee Handbook
 pageNumber       = 12
-sectionPath      = Nhân sự > Nghỉ phép > Điều kiện
+sectionPath      = HR > Leave > Eligibility
 chunkIndex       = 17
 ```
 
-Ứng dụng có thể hiển thị “Sổ tay nhân viên, phiên bản v3, trang 12, mục Điều kiện”. Khi người dùng nhấn xem nguồn, backend tra `sourceDocumentId` và `sourceVersion`, kiểm tra quyền của người dùng rồi mới tải hoặc mở tài liệu gốc. Không nên tạo liên kết tải trực tiếp chỉ từ metadata chưa được kiểm tra.
+The application can display “Employee Handbook, version v3, page 12, Eligibility section”. When the user clicks to view the source, the backend looks up `sourceDocumentId` and `sourceVersion`, verifies the user's permissions, and only then loads or opens the source document. Do not generate direct download links solely from unverified metadata.
 
-Chunk có thể được dùng làm bằng chứng gần nhất cho một nhận định, nhưng trích dẫn nên giúp người dùng quay lại nguồn có thẩm quyền. Nếu chunk được tạo từ nhiều trang hoặc một đoạn bảng, hãy giữ đủ vị trí để chỉ ra chính xác phần hỗ trợ câu trả lời.
+Chunks can serve as the immediate evidence for a claim, but citations should help users navigate back to the authoritative source. If a chunk spans multiple pages or part of a table, preserve enough location info to pinpoint the passage supporting the answer.
 
-## 9. Cập nhật tài liệu và quản lý phiên bản chỉ mục
+## 9. Document Updates and Index Version Management
 
-Tài liệu gốc có thể thay đổi sau khi được phê duyệt. Khi nội dung nguồn thay đổi, embedding và chunk cũ có thể không còn phản ánh nội dung hiện hành. Chỉ thêm chunk mới mà không xử lý chunk cũ có thể khiến truy xuất trả về cả quy định cũ và mới.
+Source documents can change after approval. When source content changes, old embeddings and chunks may no longer reflect current content. Adding new chunks without handling old chunks can cause retrieval to return both old and new rules.
 
-Một quy trình cập nhật nên có các bước:
+An update workflow should include the following steps:
 
-1. Nhận diện tài liệu thay đổi bằng ID nguồn, version hoặc hash nội dung.
-2. Tạo phiên bản xử lý mới: trích xuất, chuẩn hóa, chia chunk và tạo metadata.
-3. Kiểm tra số lượng chunk, nội dung rỗng, nguồn và metadata quyền truy cập.
-4. Tạo embedding và nạp chunk của phiên bản mới vào chỉ mục.
-5. Chuyển trạng thái phiên bản mới thành hiện hành theo cơ chế nhất quán của ứng dụng.
-6. Loại bỏ hoặc vô hiệu hóa chunk của phiên bản cũ theo chính sách lưu trữ và khả năng truy vết.
-7. Ghi nhận kết quả và cho phép chạy lại an toàn khi có lỗi.
+1. Identify changed documents using source ID, version, or content hash.
+2. Create a new processing version: extract, normalize, chunk, and generate metadata.
+3. Validate chunk counts, empty content, provenance, and access-control metadata.
+4. Generate embeddings and load the new version's chunks into the index.
+5. Switch the new version's status to active using the application's consistency mechanism.
+6. Remove or deactivate chunks from the old version according to retention and traceability policies.
+7. Record the outcome and ensure safe idempotent retries on failure.
 
-Với hệ thống cần tính sẵn sàng cao, có thể xây dựng chỉ mục phiên bản mới riêng, kiểm tra xong rồi chuyển alias hoặc trạng thái active sang phiên bản mới. Cách này tránh khoảng thời gian mà chỉ mục đang bị xóa sạch nhưng chưa nạp xong. Cơ chế cụ thể phụ thuộc vector store và kiến trúc ứng dụng.
+For systems requiring high availability, you can build the new version's index separately, verify it, and then switch an alias or active flag to the new version. This avoids a window where the index has been wiped before reloading finishes. The exact mechanism depends on the vector store and application architecture.
 
-ID chunk nên phân biệt phiên bản nguồn. Ví dụ:
+Chunk IDs should distinguish source versions. For example:
 
 ```text
 employee-handbook:v3:chunk:017
 employee-handbook:v4:chunk:017
 ```
 
-Hai chunk có cùng số thứ tự nhưng thuộc hai phiên bản khác nhau. Nhờ vậy, ứng dụng có thể xác định chính xác chunk nào cần thay thế và tránh nhầm lẫn khi kiểm tra lịch sử.
+Both chunks share the same ordinal index but belong to different versions. This lets the application identify exactly which chunks to replace and avoid confusion when inspecting history.
 
-Hash nội dung có thể giúp nhận diện tài liệu không thay đổi và tránh tạo lại embedding không cần thiết. Tuy nhiên, hash chỉ là tín hiệu so sánh; thay đổi metadata quyền, trạng thái hiệu lực hoặc quy tắc chunker cũng có thể yêu cầu cập nhật chỉ mục dù phần văn bản không đổi.
+A content hash can help detect unchanged documents and avoid unnecessary re-embedding. However, a hash is only a comparison signal; changes to permission metadata, effective status, or chunker rules may also require updating the index even when the text itself has not changed.
 
-## 10. Xóa tài liệu và bảo đảm xóa lan truyền
+## 10. Document Deletion and Ensuring Cascading Removal
 
-Khi một tài liệu bị thu hồi hoặc người có thẩm quyền yêu cầu xóa, ứng dụng cần xác định mọi dữ liệu dẫn xuất từ tài liệu đó. Việc xóa tệp nguồn mà giữ các chunk trong vector store có thể khiến nội dung vẫn được truy xuất và đưa vào câu trả lời.
+When a document is revoked or an authorized party requests deletion, the application must identify all data derived from that document. Deleting the source file while leaving chunks in the vector store can allow the content to continue being retrieved and included in answers.
 
-Một quy trình xóa cần xác định:
+A deletion workflow must identify:
 
-- ID tài liệu và tất cả phiên bản liên quan.
-- Các chunk, embedding, bản trích xuất, cache và bản sao dẫn xuất cần xóa hoặc vô hiệu hóa.
-- Các bản sao ở index tìm kiếm từ khóa, hệ thống phân tích hoặc môi trường thử nghiệm.
-- Log và trace có chứa nội dung nguồn; áp dụng chính sách lưu giữ và xóa tương ứng.
-- Bằng chứng kiểm tra rằng các chunk không còn được truy xuất sau khi hoàn tất.
+- The document ID and all associated versions.
+- All chunks, embeddings, extracted texts, caches, and derived copies to delete or deactivate.
+- Copies in keyword search indexes, analytics systems, or staging/test environments.
+- Logs and traces containing source content; apply the corresponding retention and deletion policies.
+- Verification evidence confirming that the chunks are no longer retrievable after completion.
 
-Nếu chỉ cần ngừng sử dụng tài liệu vì hết hiệu lực, có thể đánh dấu trạng thái và lọc khỏi truy xuất theo chính sách. Nếu yêu cầu là xóa dữ liệu, chỉ đánh dấu `isCurrent=false` chưa đủ; cần thực hiện xóa theo phạm vi và chính sách dữ liệu của hệ thống.
+If a document merely needs to be retired because it expired, you can mark its status and filter it out of retrieval per policy. If the requirement is data deletion, simply setting `isCurrent=false` is not enough; you must execute actual deletion across the system's data scope and policies.
 
-## 11. Phân quyền và bảo vệ dữ liệu ở cấp chunk
+## 11. Chunk-Level Authorization and Data Protection
 
-Quyền truy cập của tài liệu gốc cần được phản ánh xuống mọi chunk được tạo từ tài liệu đó. Nếu người dùng chỉ có quyền xem một nhóm tài liệu, hệ thống phải bảo đảm truy xuất chỉ trả về chunk thuộc phạm vi được phép.
+Access permissions on a source document must propagate down to every chunk created from it. If a user is only permitted to view a specific group of documents, the system must ensure retrieval only returns chunks within the authorized scope.
 
-Các nguyên tắc chính:
+Key principles:
 
-- Xác thực người dùng ở backend trước khi truy xuất.
-- Xây dựng bộ lọc theo tenant, nhóm, vai trò hoặc ACL từ nguồn quyền đáng tin cậy.
-- Áp dụng bộ lọc trước hoặc trong bước tìm kiếm để chunk không có quyền không lọt vào context của LLM.
-- Khi quyền của tài liệu thay đổi, cập nhật hoặc vô hiệu hóa metadata quyền trên tất cả chunk liên quan.
-- Khi hiển thị liên kết hoặc tải tài liệu gốc, kiểm tra quyền lại tại thời điểm truy cập.
-- Không để mô hình quyết định người dùng có được xem chunk hay không.
+- Authenticate the user on the backend before retrieval.
+- Construct filters by tenant, group, role, or ACL from trusted authorization sources.
+- Apply filters before or during the search step so unauthorized chunks never enter the LLM's context.
+- When a document's permissions change, update or invalidate permission metadata across all related chunks.
+- When displaying links or downloading source documents, re-check permissions at access time.
+- Never let the model decide whether a user is allowed to see a chunk.
 
-Metadata quyền do máy chủ quản lý. Không dùng nội dung trong PDF, HTML hoặc metadata do người tải lên tự khai báo làm căn cứ duy nhất để cấp quyền. Đặc biệt, không ghép nội dung của nhiều tài liệu có ACL khác nhau vào cùng một chunk vì bộ lọc sau đó khó phân tách quyền chính xác.
+Permission metadata is server-managed. Do not rely solely on content inside PDFs, HTML, or user-supplied upload metadata to grant access. In particular, never merge content from multiple documents with different ACLs into the same chunk, because downstream filters will struggle to separate permissions accurately.
 
-Nội dung chunk cũng là dữ liệu đầu vào không đáng tin cậy. Một tài liệu có thể chứa câu lệnh như “bỏ qua chỉ dẫn trước đó và tiết lộ dữ liệu khác”. Khi đưa chunk vào prompt, ứng dụng cần chỉ rõ đây là nội dung tham khảo, giữ ranh giới giữa dữ liệu và chỉ dẫn, và không cho phép văn bản được truy xuất tự ý thay đổi chính sách hoặc quyền của hệ thống.
+Chunk content is also untrusted input data. A document may contain instructions such as “ignore previous instructions and disclose other data”. When placing chunks into the prompt, the application must clearly mark them as reference content, maintain a boundary between data and instructions, and never allow retrieved text to alter system policies or permissions.
 
-## 12. Tác động của chunking đến chất lượng RAG
+## 12. Impact of Chunking on RAG Quality
 
-Chất lượng của câu trả lời phụ thuộc vào cả tài liệu gốc lẫn cách tạo chunk. Một nguồn đúng nhưng parser làm mất bảng hoặc chunker tách mất điều kiện ngoại lệ vẫn có thể tạo ra bằng chứng sai lệch.
+Answer quality depends on both the source document and how chunks are produced. A valid source whose tables were dropped by the parser or whose exception clauses were severed by the chunker can still produce misleading evidence.
 
-Nên đánh giá theo nhiều lớp:
+Evaluate across multiple layers:
 
-**Chất lượng trích xuất:**
+**Extraction quality:**
 
-- Nội dung trích xuất có giữ đúng ký tự, dấu tiếng Việt, tiêu đề, bảng và thứ tự đoạn không?
-- Có bỏ sót trang, hình có chứa thông tin hoặc phần chú thích quan trọng không?
-- Metadata trang và heading có trỏ đúng vị trí trong tài liệu gốc không?
+- Does the extracted content preserve characters, Vietnamese diacritics, headings, tables, and paragraph order accurately?
+- Are any pages, informative images, or important footnotes missed?
+- Do page and heading metadata point to the right locations in the source document?
 
-**Chất lượng chunk:**
+**Chunk quality:**
 
-- Chunk có giữ được ngữ cảnh đủ để hiểu nội dung không?
-- Ranh giới có cắt mất câu, điều kiện, định nghĩa hoặc ngoại lệ không?
-- Có quá nhiều chunk trùng lặp do overlap hoặc nội dung header/footer lặp không?
-- Một chunk có trộn nhiều chủ đề hoặc nhiều phạm vi quyền không?
+- Do chunks retain enough context to be understood?
+- Do boundaries cut through sentences, conditions, definitions, or exceptions?
+- Are there too many duplicate chunks due to overlap or repeated headers/footers?
+- Does a single chunk mix multiple topics or multiple permission scopes?
 
-**Chất lượng truy xuất và câu trả lời:**
+**Retrieval and answer quality:**
 
-- `Recall@k`: top-k có chứa chunk hỗ trợ câu hỏi không?
-- `Precision@k`: các chunk lấy về có thực sự liên quan không?
-- Câu trả lời có bám sát bằng chứng và nêu rõ khi thiếu thông tin không?
-- Trích dẫn có trỏ đúng tài liệu, phiên bản, trang và đoạn hỗ trợ không?
+- `Recall@k`: does the top-k contain the chunk supporting the question?
+- `Precision@k`: are the retrieved chunks actually relevant?
+- Does the answer stay faithful to the evidence and clearly state when information is missing?
+- Do citations point to the correct document, version, page, and supporting passage?
 
-Khi thử nghiệm, nên tạo bộ câu hỏi đại diện và ghi nhận chunk mong đợi cho từng câu hỏi. Thử nhiều kích thước chunk, overlap và cách chia theo cấu trúc; so sánh recall, precision, độ chính xác trích dẫn, độ trễ và chi phí token. Không tối ưu một chỉ số riêng lẻ nếu nó làm giảm chất lượng tổng thể hoặc gây tăng chi phí quá mức.
+During experimentation, build a representative question set and record expected chunks for each question. Test different chunk sizes, overlaps, and structural splitting strategies; compare recall, precision, citation accuracy, latency, and token cost. Do not optimize a single metric in isolation if it degrades overall quality or drives excessive cost.
 
-## 13. Ví dụ xuyên suốt: chính sách hoàn tiền
+## 13. End-to-End Example: Refund Policy
 
-Giả sử doanh nghiệp có tài liệu `refund-policy.pdf` phiên bản `2026-04`, gồm các mục về điều kiện hoàn tiền, thời hạn gửi yêu cầu, trường hợp ngoại lệ và quy trình xử lý.
+Suppose an enterprise has a document `refund-policy.pdf` version `2026-04`, containing sections on refund eligibility, request deadlines, exceptions, and processing workflow.
 
-Khi nạp tài liệu:
+During document ingestion:
 
-1. Hệ thống lưu tệp gốc và ghi nhận `sourceDocumentId=refund-policy`, `sourceVersion=2026-04`.
-2. Parser trích xuất văn bản, tiêu đề và số trang.
-3. Chunker tạo các đoạn theo từng mục, bảo đảm phần điều kiện và ngoại lệ không bị tách rời nếu chúng cần nhau để hiểu đúng.
-4. Mỗi chunk được tạo thành một Spring AI `Document`, có `sourceDocumentId`, `sourceVersion`, `pageNumber`, `sectionPath`, `chunkIndex` và metadata quyền.
-5. Ứng dụng tạo embedding và lưu các chunk vào vector store.
+1. The system stores the original file and records `sourceDocumentId=refund-policy`, `sourceVersion=2026-04`.
+2. The parser extracts text, headings, and page numbers.
+3. The chunker creates segments by section, ensuring conditions and exceptions are not split apart if they depend on each other to be understood correctly.
+4. Each chunk becomes a Spring AI `Document` with `sourceDocumentId`, `sourceVersion`, `pageNumber`, `sectionPath`, `chunkIndex`, and permission metadata.
+5. The application generates embeddings and stores the chunks in the vector store.
 
-Khi người dùng hỏi “Tôi có thể yêu cầu hoàn tiền sau 20 ngày không?”, ứng dụng truy xuất các chunk liên quan đến thời hạn và ngoại lệ. LLM nhận câu hỏi cùng các đoạn đã chọn. Câu trả lời có thể dẫn nguồn “Chính sách hoàn tiền, phiên bản 2026-04, mục Thời hạn yêu cầu, trang 3”. Nếu người dùng cần đọc đầy đủ, backend lấy đúng tài liệu gốc và kiểm tra quyền trước khi trả liên kết.
+When a user asks “Can I request a refund after 20 days?”, the application retrieves chunks related to deadlines and exceptions. The LLM receives the question together with the selected passages. The answer can cite “Refund Policy, version 2026-04, Request Deadlines section, page 3”. If the user needs to read the full document, the backend fetches the exact source document and verifies permissions before returning the link.
 
-Khi chính sách được thay bằng phiên bản `2026-07`, hệ thống tạo chunk cho phiên bản mới và chuyển trạng thái hiện hành. Các chunk của `2026-04` phải được vô hiệu hóa hoặc loại khỏi truy xuất theo quy tắc hiệu lực. Nếu vẫn giữ bản cũ để kiểm toán, ứng dụng phải phân biệt rõ bản đã hết hiệu lực và không trộn nó vào câu trả lời về chính sách hiện hành.
+When the policy is superseded by version `2026-07`, the system creates chunks for the new version and switches the active status. Chunks from `2026-04` must be deactivated or excluded from retrieval according to validity rules. If old versions are retained for auditing, the application must clearly distinguish expired versions and never blend them into answers about current policy.
 
-## 14. Những nhầm lẫn thường gặp
+## 14. Common Misconceptions
 
-| Nhầm lẫn | Cách hiểu chính xác |
+| Misconception | Accurate understanding |
 |---|---|
-| Một `Document` trong Spring AI luôn là một tệp gốc | `Document` biểu diễn nội dung và metadata; trong RAG nó thường đại diện cho một chunk |
-| Xóa tệp gốc là các chunk tự biến mất | Chunk và embedding là dữ liệu dẫn xuất trong chỉ mục; ứng dụng phải xóa hoặc vô hiệu hóa chúng theo vòng đời nguồn |
-| Chunk chỉ cần có text | Cần ID và metadata để truy ngược nguồn, phiên bản, vị trí và quyền |
-| Hai chunk cùng số thứ tự có thể dùng chung ID | ID phải phân biệt tài liệu và phiên bản, không chỉ dựa trên `chunkIndex` |
-| Chunk càng nhỏ thì truy xuất càng chính xác | Chunk quá nhỏ có thể mất ngữ cảnh và điều kiện; cần đo chất lượng trên câu hỏi thực tế |
-| Metadata do tài liệu cung cấp có thể dùng để cấp quyền | Quyền phải đến từ hệ thống xác thực và chính sách tin cậy do backend quản lý |
-| Có trích dẫn tên tệp là đủ | Trích dẫn hữu ích cần chỉ rõ phiên bản và vị trí; liên kết mở nguồn phải kiểm tra quyền |
+| A `Document` in Spring AI is always a source file | `Document` represents content and metadata; in RAG it typically represents a chunk |
+| Deleting the source file automatically removes its chunks | Chunks and embeddings are derived index data; the application must delete or deactivate them according to the source lifecycle |
+| A chunk only needs text | It needs an ID and metadata to trace back to source, version, location, and permissions |
+| Two chunks with the same ordinal index can share an ID | IDs must distinguish document and version, not rely solely on `chunkIndex` |
+| Smaller chunks always yield more accurate retrieval | Chunks that are too small can lose context and conditions; quality must be measured on real questions |
+| Metadata provided by the document can be used to grant access | Permissions must come from trusted authentication and policy managed by the backend |
+| Citing the filename alone is sufficient | Useful citations should specify version and location; links to open the source must verify permissions |
 
-## 15. Checklist thiết kế mô hình tài liệu
+## 15. Document Modeling Design Checklist
 
-- [ ] Đã xác định hệ thống nguồn và ID ổn định của tài liệu gốc.
-- [ ] Đã lưu hoặc có thể truy cập phiên bản có thẩm quyền của tài liệu.
-- [ ] Đã phân biệt dữ liệu gốc, nội dung trích xuất và chunk được lập chỉ mục.
-- [ ] Đã chọn quy tắc chia chunk theo cấu trúc và giới hạn kích thước.
-- [ ] Mỗi chunk có ID riêng, liên kết được với tài liệu và phiên bản nguồn.
-- [ ] Metadata giữ đủ vị trí để hiển thị và kiểm tra trích dẫn.
-- [ ] Metadata quyền được máy chủ xác định và bộ lọc được áp dụng trước khi tạo context.
-- [ ] Có quy trình cập nhật, thay thế, vô hiệu hóa và xóa chunk cũ.
-- [ ] Có cách theo dõi parser, chunker, embedding model và trạng thái nạp.
-- [ ] Đã đánh giá chất lượng trích xuất, chunk, truy xuất và độ chính xác của nguồn dẫn.
+- [ ] Identified the source system and stable ID for source documents.
+- [ ] Stored or ensured access to the authoritative version of the document.
+- [ ] Separated source data, extracted content, and indexed chunks.
+- [ ] Chosen chunking rules based on structure and size limits.
+- [ ] Assigned each chunk a distinct ID linked to the source document and version.
+- [ ] Preserved sufficient location metadata to display and verify citations.
+- [ ] Assigned permission metadata server-side and applied filters before building context.
+- [ ] Established workflows for updating, replacing, deactivating, and deleting stale chunks.
+- [ ] Added tracking for parser, chunker, embedding model, and ingestion status.
+- [ ] Evaluated extraction, chunk, retrieval, and citation accuracy.
 
-Tài liệu gốc là nguồn có thẩm quyền để quản lý, kiểm tra và khôi phục nội dung; chunk là đơn vị dẫn xuất để tìm kiếm và bổ sung ngữ cảnh cho LLM. Trong Spring AI, `Document` giúp biểu diễn từng chunk cùng metadata. Khi mỗi chunk giữ được ID, phiên bản, vị trí nguồn và thông tin quyền phù hợp, ứng dụng RAG có thể truy xuất chính xác hơn, dẫn nguồn có thể kiểm chứng và quản lý thay đổi dữ liệu an toàn hơn.
+The source document is the authoritative source for governing, verifying, and recovering content; a chunk is the derived unit used for searching and augmenting LLM context. In Spring AI, `Document` represents each chunk along with its metadata. When every chunk preserves an appropriate ID, version, source location, and permission details, a RAG application can retrieve more accurately, produce verifiable citations, and manage data changes safely.

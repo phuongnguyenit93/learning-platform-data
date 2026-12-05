@@ -1,82 +1,82 @@
-# Chọn cấu hình nạp lúc khởi động hay cập nhật động
+# Choosing Startup-Loaded Configuration vs. Dynamic Updates
 
-Trong chương **Lựa chọn kiến trúc** của module **SPRING_CLOUD_KUBERNETES**, bài này giúp chọn thời điểm áp dụng cấu hình cho ứng dụng Spring: nạp thành một bộ giá trị khi khởi động, hoặc chấp nhận thay đổi trong lúc tiến trình đang phục vụ.
+In the **Architecture Decisions** chapter of the **SPRING_CLOUD_KUBERNETES** module, this lesson helps choose when to apply configuration to a Spring application: loading a fixed set of values at startup, or accepting changes while the process is serving.
 
-Hãy quyết định theo từng nhóm thuộc tính. Cấu hình gắn với vòng đời server, tài nguyên hoặc một tác vụ dài thường cần một mốc áp dụng rõ ràng. Cập nhật động phù hợp khi ứng dụng có thể kiểm tra, chuyển đổi và sử dụng giá trị mới an toàn, đồng thời quan sát và khôi phục được khi một phần replica chưa cập nhật.
+Decide per property group. Configuration tied to the lifecycle of the server, a resource, or a long-running task typically needs an explicit application boundary. Dynamic updates fit when the application can safely validate, switch to, and use new values, while observing and recovering when a subset of replicas has not yet updated.
 
-Lựa chọn này liên quan đến ConfigMap, Secret, Spring Cloud Kubernetes PropertySource và Configuration Watcher, nhưng không đồng nghĩa phải bật tất cả tính năng trong module. DiscoveryClient hoặc Spring Cloud LoadBalancer có vòng đời dữ liệu discovery riêng; thay đổi danh sách Pod không phải lý do tự động refresh toàn bộ cấu hình ứng dụng.
+This choice involves ConfigMaps, Secrets, Spring Cloud Kubernetes PropertySource, and Configuration Watcher, yet does not imply enabling every feature in the module. DiscoveryClient and Spring Cloud LoadBalancer have their own discovery data lifecycles; a Pod list change is not a reason to automatically refresh all application configuration.
 
-## 1. Tách nguồn cấu hình khỏi thời điểm áp dụng
+## 1. Separate the Configuration Source from the Application Timing
 
-Có hai câu hỏi độc lập:
+There are two independent questions:
 
-1. Dữ liệu được lấy từ đâu: file, biến môi trường, ConfigMap/Secret qua API hay một hệ thống khác?
-2. Ứng dụng áp dụng dữ liệu mới vào lúc nào và bằng cơ chế nào?
+1. Where is the data retrieved from: files, environment variables, ConfigMap/Secret via API, or another system?
+2. When and by what mechanism does the application apply new data?
 
-| Đường lấy dữ liệu | Chỉ áp dụng khi khởi động | Có thể tham gia cập nhật động khi có cơ chế phù hợp |
+| Data-retrieval path | Applied only at startup | Can participate in dynamic updates with an appropriate mechanism |
 | --- | --- | --- |
-| ConfigMap/Secret được đưa vào biến môi trường | Tiến trình mới nhận bộ giá trị được cấp | Không thể tự thay biến môi trường của tiến trình hiện tại |
-| File được mount | Ứng dụng đọc một lần và giữ bộ giá trị | Phải có cách đọc lại, kiểm tra và áp dụng dữ liệu |
-| PropertySource qua Kubernetes API | Provider nạp lúc khởi động | Cần cơ chế thông báo/tải lại và đối tượng sử dụng hỗ trợ cập nhật |
-| Nguồn do ứng dụng tự quản lý | Nạp một bản hợp lệ khi tạo tiến trình/tác vụ | Ứng dụng chịu trách nhiệm toàn bộ giao thức áp dụng |
+| ConfigMap/Secret injected as environment variables | New processes receive the supplied value set | Cannot mutate environment variables of the current running process |
+| Mounted files | Application reads once and holds the value set | Must have a way to re-read, validate, and apply data |
+| PropertySource via Kubernetes API | Provider loads at startup | Requires a notification/reload mechanism and consumers supporting updates |
+| Application-managed source | Loads a valid version when creating process/task | Application owns the entire application protocol |
 
-Kubernetes không tự sửa biến môi trường của container đang chạy khi ConfigMap nguồn đổi. Pod được tạo sau đó có thể nhận giá trị khác Pod cũ nếu cùng tham chiếu một nguồn đã bị sửa tại chỗ. [Cập nhật ConfigMap dùng làm biến môi trường](https://kubernetes.io/docs/tutorials/configuration/updating-configuration-via-a-configmap/)
+Kubernetes does not automatically modify environment variables of a running container when the source ConfigMap changes. Pods created later may receive different values from older Pods if both reference a source modified in place. [Updating Configuration via a ConfigMap](https://kubernetes.io/docs/tutorials/configuration/updating-configuration-via-a-configmap/)
 
-Ngược lại, file dưới volume có thể được cập nhật mà bean vẫn giữ giá trị đã đọc từ constructor. Việc có dữ liệu mới và việc sử dụng dữ liệu mới là hai mốc khác nhau.
+Conversely, files under a volume can update while a bean retains the value read in its constructor. Having new data available and using new data are two distinct milestones.
 
-Trong bài:
+In this lesson:
 
-- **Nạp lúc khởi động**: nhóm thuộc tính được chốt cho một vòng đời tiến trình hoặc tài nguyên đã xác định; thay đổi được áp dụng khi tạo vòng đời mới.
-- **Cập nhật động**: tiến trình đang chạy chấp nhận một phiên bản cấu hình mới cho các lần sử dụng tiếp theo mà không cần khởi động lại JVM.
+- **Startup-loaded**: a property group locked for a defined process or resource lifecycle; changes take effect when a new lifecycle starts.
+- **Dynamic update**: a running process adopts a new configuration version for subsequent uses without restarting the JVM.
 
-Một controller phát hiện thay đổi rồi restart ứng dụng vẫn áp dụng cấu hình qua lần khởi động mới. Không gọi đó là bằng chứng refresh tại chỗ chỉ vì việc restart được tự động hóa.
+A controller that detects a change and restarts the application still applies configuration through a fresh startup. Do not call that proof of in-place refresh merely because the restart was automated.
 
-## 2. Phân loại nhóm thuộc tính trước khi chọn cơ chế
+## 2. Classify Property Groups Before Selecting a Mechanism
 
-Cùng một ứng dụng có thể dùng cả hai phương án.
+The same application can use both approaches.
 
-| Nhóm thuộc tính | Câu hỏi về vòng đời | Hướng đánh giá |
+| Property group | Lifecycle question | Evaluation direction |
 | --- | --- | --- |
-| Cổng server, cấu hình khởi tạo framework | Thành phần có đọc lại và tái cấu hình được không? | Thường gắn với khởi động hoặc tái tạo thành phần |
-| URL, driver và cấu trúc tài nguyên kết nối | Kết nối đang mở được xử lý ra sao? | Cần quy trình thay tài nguyên hoặc rollout đã kiểm chứng |
-| Giới hạn xử lý giữa các request | Request mới có thể dùng giá trị mới độc lập không? | Có thể là ứng viên cập nhật động |
-| Một nhóm quy tắc liên quan nhiều key | Có thể chấp nhận từng key đổi riêng không? | Cần kiểm tra và áp dụng nguyên nhóm |
-| Tham số của một tác vụ dài | Tác vụ có phải giữ cùng phiên bản đến khi hoàn tất không? | Chụp một bộ giá trị cho tác vụ; áp dụng bản mới ở ranh giới phù hợp |
-| Credential hoặc chứng chỉ | Thư viện và hệ thống đích hỗ trợ thay thế như thế nào? | Thiết kế quy trình xoay vòng riêng |
-| Thuộc tính được nhiều phiên bản mã cùng đọc | Schema mới có tương thích với mã cũ không? | Kiểm tra hợp đồng trong cả rollout và refresh |
+| Server port, framework initialization config | Can the component re-read and reconfigure? | Usually tied to startup or recreating the component |
+| URL, driver, and connection pool structure | How are open connections handled? | Needs a resource replacement process or verified rollout |
+| Per-request processing limits | Can new requests use new values independently? | Potential candidate for dynamic updates |
+| A rule group spanning multiple keys | Can individual keys change separately? | Must validate and apply as a whole group |
+| Parameters of a long-running task | Must the task keep one version until completion? | Capture one value set per task; apply new version at a clean boundary |
+| Credentials or certificates | How do the library and target system support replacement? | Design a dedicated rotation procedure |
+| Properties read by multiple code versions | Is the new schema compatible with old code? | Check contracts during both rollout and refresh |
 
-“Thường” trong bảng không phải giới hạn cố định của mọi thư viện. Một client có API đổi timeout an toàn có thể khác một client chỉ đọc timeout khi tạo instance. Quyết định phải dựa trên implementation và phiên bản thực tế.
+"Usually" in the table is not a rigid boundary of every library. A client with an API to safely change timeouts differs from one that only reads timeout during instance creation. Decisions must be based on the actual implementation and version.
 
-Lập danh mục cho từng nhóm:
+Catalog each group:
 
 ```text
-Nhóm: policy.*
-Đối tượng sử dụng: bộ xử lý request
-Ranh giới áp dụng: trước khi bắt đầu request mới
-Điều kiện hợp lệ: giới hạn nằm trong miền cho phép, đủ các key liên quan
-Mức nhất quán: một request dùng một bộ giá trị
-Chính sách khi bản mới lỗi: giữ bản đã chấp nhận nếu hợp đồng cho phép
+Group: policy.*
+Consumer: request handler
+Application boundary: before starting a new request
+Validity conditions: limit within allowed range, all related keys present
+Consistency level: one request uses one set of values
+Policy when new version is invalid: retain the accepted version if the contract permits
 ```
 
-Danh mục này hữu ích hơn một cờ “dynamic=true” cho toàn ứng dụng, vì nó chỉ rõ điều gì được phép thay đổi và khi nào.
+This catalog is far more useful than a global `dynamic=true` flag for the whole application, because it states exactly what is allowed to change and when.
 
-## 3. Phương án nạp lúc khởi động: một bộ cấu hình cho vòng đời mới
+## 3. The Startup-Loaded Approach: One Configuration Set per New Lifecycle
 
-### 3.1. Khi phương án này phù hợp
+### 3.1. When this approach fits
 
-Ưu tiên đánh giá nạp lúc khởi động khi:
+Prefer evaluating startup-loaded configuration when:
 
-- Thay đổi ít hoặc quy trình rollout hiện tại đáp ứng thời gian áp dụng.
-- Thuộc tính gắn với tài nguyên khó thay thế an toàn trong tiến trình.
-- Cần tái hiện rõ bộ mã và bộ cấu hình của từng replica.
-- Tác vụ cần giữ cùng tham số trong suốt vòng đời.
-- Đội vận hành muốn dùng quy trình phát hành, readiness và rollback hiện có.
+- Changes are infrequent or the current rollout process meets the effective-time budget.
+- Properties bind to resources that are hard to swap safely inside a running process.
+- Exact reproducibility of code and config per replica is needed.
+- Tasks must keep the same parameters throughout their lifecycle.
+- Operations wants to use existing release, readiness, and rollback workflows.
 
-Không cần build lại image chỉ để đổi cấu hình ngoài ứng dụng. Có thể giữ image và thay nguồn hoặc tham chiếu cấu hình, sau đó tạo Pod mới theo quy trình phát hành.
+You do not need to rebuild the image just to change externalized application configuration. You can keep the image and change the config source or reference, then create new Pods through the release workflow.
 
-### 3.2. Gắn cấu hình với phiên bản có thể truy vết
+### 3.2. Tie configuration to a traceable version
 
-Ví dụ một ConfigMap chứa dữ liệu giả:
+Example of a ConfigMap holding dummy data:
 
 ```yaml
 apiVersion: v1
@@ -90,7 +90,7 @@ data:
   POLICY_LIMIT: "40"
 ```
 
-Fragment sau nằm trong Deployment của ứng dụng:
+The following fragment sits in the application's Deployment:
 
 ```yaml
 spec:
@@ -103,111 +103,111 @@ spec:
                 name: orders-runtime-v17
 ```
 
-Ứng dụng ánh xạ các biến này vào những thuộc tính tương ứng, chẳng hạn `policy.version` và `policy.limit`, rồi kiểm tra chúng trước khi phục vụ. Đây là phần cấu hình minh họa, không phải một Deployment hoàn chỉnh.
+The application maps these variables into corresponding properties, such as `policy.version` and `policy.limit`, and validates them before serving. This is an illustrative snippet, not a complete Deployment.
 
-Khi phát hành bản cấu hình tiếp theo:
+When releasing the next configuration version:
 
-1. Tạo `orders-runtime-v18` với nội dung đã kiểm tra.
-2. Đổi tham chiếu trong Pod template sang tên mới.
-3. Rollout với chiến lược sẵn sàng và khả năng phục vụ đã thiết kế.
-4. Xác nhận từng Pod mới nhận đúng phiên bản.
-5. Giữ bản cấu hình cũ trong khoảng thời gian cần rollback.
+1. Create `orders-runtime-v18` with validated contents.
+2. Change the reference in the Pod template to the new name.
+3. Roll out with the designed readiness and availability strategy.
+4. Confirm each new Pod receives the right version.
+5. Keep the old configuration version for the required rollback window.
 
-`immutable: true` ngăn sửa nội dung dữ liệu của đối tượng đó. Nó không tự cấm một người có quyền xóa rồi tạo lại tài nguyên; quy trình quản lý tên và quyền vẫn phải bảo đảm phiên bản được giữ đúng nội dung. [Immutable ConfigMap](https://kubernetes.io/docs/concepts/configuration/configmap/#immutable-configmaps)
+`immutable: true` prevents modifying the data contents of that object. It does not forbid someone with permissions from deleting and recreating the resource; naming and permission processes must still ensure versions retain their contents. [Immutable ConfigMap](https://kubernetes.io/docs/concepts/configuration/configmap/#immutable-configmaps)
 
-Đổi Pod template làm Deployment thực hiện rollout. Chỉ sửa dữ liệu của một ConfigMap được tham chiếu không tự tạo rollout Deployment. [Điều kiện kích hoạt rollout](https://kubernetes.io/docs/concepts/workloads/controllers/deployment/#updating-a-deployment)
+Changing the Pod template causes the Deployment to perform a rollout. Editing the data of a referenced ConfigMap alone does not trigger a Deployment rollout. [Conditions Triggering a Rollout](https://kubernetes.io/docs/concepts/workloads/controllers/deployment/#updating-a-deployment)
 
-### 3.3. Giới hạn cần chấp nhận
+### 3.3. Limitations to accept
 
-Rolling update có thể tạo một khoảng thời gian Pod cũ và Pod mới cùng phục vụ. Vì vậy nạp lúc khởi động cũng không tự cho tính nguyên tử trên toàn bộ replica.
+A rolling update can create a window where old Pods and new Pods serve concurrently. Thus startup loading does not automatically give atomicity across all replicas either.
 
-Cần xác định:
+Define:
 
-- Hai phiên bản cấu hình có được phép cùng tồn tại không?
-- Request đang xử lý có tiếp tục bằng bộ giá trị cũ không?
-- Pod mới phải kiểm tra gì trước khi nhận traffic?
-- Mã và schema cấu hình cũ/mới có tương thích trong giai đoạn chuyển không?
+- Are two configuration versions permitted to coexist?
+- Do in-flight requests continue using the old value set?
+- What must new Pods verify before receiving traffic?
+- Are old and new code and config schemas compatible during the transition?
 
-Nếu không thể chấp nhận hai phiên bản cùng hoạt động, cần thiết kế cách điều phối áp dụng hoặc chuyển traffic riêng. Chỉ chọn startup thay cho refresh chưa giải quyết yêu cầu đó.
+If two active versions cannot coexist, design an application coordination mechanism or separate traffic switch. Simply picking startup over refresh does not solve that requirement.
 
-## 4. Phương án cập nhật động: một luồng chấp nhận cấu hình mới
+## 4. The Dynamic Update Approach: A Stream for Accepting New Configuration
 
-### 4.1. Khi cập nhật động đáng cân nhắc
+### 4.1. When dynamic updates are worth considering
 
-Cập nhật động có giá trị khi thời điểm áp dụng cần độc lập với rollout, phạm vi thuộc tính có thể thay an toàn và lợi ích vận hành đủ để xây dựng cơ chế quan sát cùng khôi phục.
+Dynamic updates bring value when application timing must be decoupled from rollouts, the property scope can change safely, and operational benefits justify building observability and recovery mechanisms.
 
-Ví dụ một nhóm tham số xử lý request cần được điều chỉnh trong thời gian ngắn. Nếu mỗi request có thể dùng một bộ giá trị hoàn chỉnh và việc thay đổi không phá tác vụ đang chạy, nhóm đó có thể phù hợp với cập nhật động.
+For instance, a group of request-processing parameters needs adjustment on short notice. If each request can use a complete value set and changing it does not disrupt in-flight tasks, that group may suit dynamic updates.
 
-Tần suất thay đổi không phải tiêu chí duy nhất. Một thay đổi hiếm nhưng cần phản ứng nhanh vẫn có thể cần cơ chế này; một tham số đổi thường xuyên nhưng gắn với tài nguyên chưa hỗ trợ thay thế vẫn cần một quy trình khác.
+Change frequency is not the sole criterion. A rare change needing rapid response may still call for this mechanism; a parameter changing often yet tied to resources not supporting replacement still requires a different workflow.
 
-### 4.2. Phân biệt thông báo, tải nguồn và áp dụng
+### 4.2. Distinguish notification, source loading, and application
 
 ```mermaid
 flowchart LR
-    P["Công bố cấu hình mới"] --> D["Phát hiện hoặc nhận thông báo"]
-    D --> R["Đọc dữ liệu mới"]
-    R --> C["Tạo bản ứng viên"]
-    C --> V{"Đủ key, đúng kiểu, đúng schema và quy tắc?"}
-    V -->|"Hợp lệ"| A["Chấp nhận tại ranh giới đã thiết kế"]
-    V -->|"Không hợp lệ"| X["Từ chối và ghi nhận lỗi"]
-    A --> O["Quan sát hành vi và phiên bản trên từng replica"]
+    P["Publish new configuration"] --> D["Detect or receive notification"]
+    D --> R["Read new data"]
+    R --> C["Build candidate snapshot"]
+    C --> V{"All keys present, right types, right schema and rules?"}
+    V -->|"Valid"| A["Accept at designed boundary"]
+    V -->|"Invalid"| X["Reject and record error"]
+    A --> O["Observe behavior and version per replica"]
 ```
 
-Sơ đồ mô tả một hợp đồng áp dụng mà hệ thống cần bảo đảm. Không suy ra mọi bước, đặc biệt validation và giữ bản tốt trước đó, đều đã được một annotation thực hiện sẵn.
+The diagram describes an application contract the system must guarantee. Do not assume every step—especially validation and preserving the previous good snapshot—is already implemented by an annotation.
 
-Spring Cloud Kubernetes Configuration Watcher có thể gửi thông báo qua HTTP refresh hoặc Spring Cloud Bus. Ứng dụng cần đường lấy dữ liệu mới và cơ chế cập nhật đối tượng sử dụng phù hợp; file mount đổi cũng không tự khiến Spring Boot áp dụng lại toàn bộ cấu hình. [Configuration Watcher](https://docs.spring.io/spring-cloud-kubernetes/reference/spring-cloud-kubernetes-configuration-watcher.html)
+Spring Cloud Kubernetes Configuration Watcher can send notifications via HTTP refresh or Spring Cloud Bus. The application needs a path to retrieve new data and a mechanism to update consumers appropriately; a mounted file changing does not make Spring Boot reapply all configuration automatically. [Configuration Watcher](https://docs.spring.io/spring-cloud-kubernetes/reference/spring-cloud-kubernetes-configuration-watcher.html)
 
-Nếu nguồn là volume, thông báo có thể đến trước lúc dữ liệu chiếu vào file đã đổi. Nếu nguồn là API, vẫn cần xem xét lỗi tải, quyền và nguồn thuộc tính có hiệu lực.
+If the source is a volume, notifications can arrive before data projected into files has updated. If the source is the API, you still must account for loading errors, permissions, and effective property sources.
 
-### 4.3. Refresh có phạm vi và giới hạn
+### 4.3. Refresh has a specific scope and limitations
 
-`@RefreshScope` dùng proxy và làm mất hiệu lực đối tượng được cache để đối tượng đích được khởi tạo lại khi sử dụng. Một singleton đã giữ bản sao giá trị không tự có cùng hành vi. Spring Cloud cũng ghi nhận `HikariDataSource` thuộc nhóm không refresh được theo cơ chế này. [Phạm vi Refresh Scope](https://docs.spring.io/spring-cloud-commons/reference/spring-cloud-commons/application-context-services.html#_refresh_scope)
+`@RefreshScope` uses proxies and invalidates cached targets so target objects are recreated on next access. A singleton that already copied a value does not automatically behave the same way. Spring Cloud also notes that `HikariDataSource` belongs to the group not refreshable through this mechanism. [Refresh Scope Boundaries](https://docs.spring.io/spring-cloud-commons/reference/spring-cloud-commons/application-context-services.html#_refresh_scope)
 
-Vì vậy, phải kiểm tra **bean và tài nguyên cụ thể** thay vì chỉ kiểm tra endpoint refresh trả 200.
+Therefore, test **specific beans and resources** rather than only checking that the refresh endpoint returns 200.
 
-Với yêu cầu AOT/native image, kiểm tra hỗ trợ ngay từ đầu. Tài liệu Spring Cloud Kubernetes 5.1 nêu chưa hỗ trợ target AOT/native; không dùng kết quả chạy JVM để kết luận target khác có cùng khả năng. [Giới hạn target trong tài liệu 5.1](https://docs.spring.io/spring-cloud-kubernetes/reference/index.html#_aot_and_native_image_support)
+With AOT/native image requirements, check support upfront. Spring Cloud Kubernetes 5.1 documentation notes AOT/native targets are not yet supported; do not use JVM test results to conclude another target shares the same capability. [Target Limitations in 5.1 Documentation](https://docs.spring.io/spring-cloud-kubernetes/reference/index.html#_aot_and_native_image_support)
 
-## 5. Chọn mức nhất quán cần có
+## 5. Choose the Required Consistency Level
 
-### 5.1. Nhất quán giữa các key trong một lần xử lý
+### 5.1. Consistency across keys within one processing unit
 
-Giả sử `policy.min`, `policy.max` và `policy.version` thuộc cùng một quy tắc. Nếu cập nhật hoặc đọc từng giá trị ở những thời điểm khác nhau, một request có thể thấy một tổ hợp chưa từng được chấp thuận.
+Suppose `policy.min`, `policy.max`, and `policy.version` belong to the same rule. If individual values are updated or read at different moments, a request could observe a combination that was never approved.
 
-Cách thiết kế có thể là tạo một bộ giá trị bất biến sau validation rồi thay tham chiếu đang dùng. Request lấy bộ giá trị một lần và sử dụng nó đến khi hoàn tất.
+A sound design can build an immutable value object after validation and then swap the active reference. A request reads the value set once and uses it until completion.
 
-Thay dữ liệu trong cùng một ConfigMap chỉ giải quyết một phần ở nguồn. Nó không tự chứng minh mọi trường của các bean và tài nguyên đích đã chuyển cùng nhau.
+Updating data inside the same ConfigMap only solves part of the problem at the source. It does not prove all fields on target beans and resources switched together.
 
-### 5.2. Nhất quán của tác vụ đang chạy
+### 5.2. Consistency of an in-flight task
 
-Với một tác vụ kéo dài, cần xác định rõ phiên bản cấu hình được chốt:
+For a long-running task, clearly define when the configuration version is locked:
 
-- Khi tác vụ bắt đầu.
-- Khi bắt đầu từng đơn vị công việc nhỏ.
-- Hoặc tại một ranh giới chuyển đổi được thiết kế riêng.
+- When the task starts.
+- When each small unit of work starts.
+- Or at a custom-designed transition boundary.
 
-Ví dụ một batch có thể lưu `policyVersion` trong thông tin thực thi và tiếp tục bằng bản đó, trong khi batch mới dùng bản vừa chấp nhận. Đây là chính sách của ứng dụng; không mặc định refresh sẽ biết ranh giới nghiệp vụ này.
+For example, a batch can store `policyVersion` in its execution metadata and continue with that version, while new batches use the newly accepted version. This is application policy; do not assume refresh knows this business boundary.
 
-### 5.3. Nhất quán giữa các replica
+### 5.3. Consistency across replicas
 
-Watcher gửi thông báo đến nhiều instance không tạo giao dịch phân tán để tất cả chuyển đổi cùng một thời điểm. Một replica có thể chậm, mất kết nối hoặc từ chối bản ứng viên.
+Watcher sending notifications to multiple instances does not create a distributed transaction switching all of them simultaneously. One replica may be slow, lose connectivity, or reject the candidate.
 
-Đặt một thời hạn hội tụ, ví dụ mục tiêu thử nghiệm “tất cả replica thuộc phạm vi quan sát áp dụng generation mới trong 45 giây”. Đây là yêu cầu thiết kế để đo, không phải bảo đảm của Watcher.
+Set a convergence deadline, such as a test goal: "all replicas in the observation scope apply the new generation within 45 seconds". This is a design requirement to measure, not a Watcher guarantee.
 
-Ngân sách thời gian cần tính đến phát hiện thay đổi, khả năng nhìn thấy nguồn mới, truyền thông báo, áp dụng và quan sát. Replica không báo nhận phải được coi là chưa hội tụ; không bỏ nó khỏi mẫu đo để làm kết quả đạt.
+The time budget must account for change detection, visibility of new source data, notification delivery, application, and observation. Replicas failing to report acceptance must be counted as unconverged; do not exclude them from the sample to make results pass.
 
-Nếu hệ thống không chấp nhận cửa sổ hai phiên bản cùng tồn tại, cần cách điều phối theo phiên bản, ranh giới tác vụ hoặc giao thức khác phù hợp. Cả rolling update thông thường lẫn refresh fan-out đều cần được đánh giá lại.
+If the system cannot tolerate a two-version coexistence window, you need version-based coordination, task boundaries, or another suitable protocol. Both standard rolling updates and refresh fan-out must be re-evaluated.
 
-## 6. Ví dụ chấp nhận một snapshot động trong JVM
+## 6. Example of Accepting a Dynamic Snapshot in the JVM
 
-Ví dụ Java 17 sau minh họa phần **chấp nhận dữ liệu nghiệp vụ**. Nó không phải một provider Spring Cloud Kubernetes và không tự đăng ký listener refresh.
+The following Java 17 example illustrates the **business data acceptance** part. It is not a Spring Cloud Kubernetes provider and does not automatically register a refresh listener.
 
-Hợp đồng giả định:
+Assumed contract:
 
-- `maxItems` nằm trong khoảng 1 đến 1000.
-- `generation` do quy trình công bố của ứng dụng cấp theo thứ tự tăng.
-- Cùng một generation phải có cùng nội dung.
-- Gửi lại đúng bản đã chấp nhận là thao tác không đổi trạng thái.
-- Một request đọc snapshot một lần.
+- `maxItems` is between 1 and 1000.
+- `generation` is assigned in strictly increasing order by the application's publishing workflow.
+- The same generation must have identical contents.
+- Re-delivering the exact already-accepted version is a no-op.
+- Each request reads the snapshot once.
 
 ```java
 import java.util.Objects;
@@ -223,17 +223,17 @@ public final class PolicyStore {
         public PolicySnapshot {
             if (generation < 1) {
                 throw new IllegalArgumentException(
-                    "generation phải lớn hơn hoặc bằng 1"
+                    "generation must be greater than or equal to 1"
                 );
             }
             if (policyVersion == null || policyVersion.isBlank()) {
                 throw new IllegalArgumentException(
-                    "Thiếu policyVersion"
+                    "Missing policyVersion"
                 );
             }
             if (maxItems < 1 || maxItems > 1000) {
                 throw new IllegalArgumentException(
-                    "maxItems nằm ngoài miền cho phép"
+                    "maxItems is outside the allowed range"
                 );
             }
         }
@@ -260,7 +260,7 @@ public final class PolicyStore {
             }
             if (candidate.generation() <= previous.generation()) {
                 throw new IllegalArgumentException(
-                    "Bản ứng viên cũ hoặc xung đột generation"
+                    "Stale candidate or conflicting generation"
                 );
             }
             return candidate;
@@ -269,223 +269,223 @@ public final class PolicyStore {
 }
 ```
 
-Adapter lấy cấu hình cần đọc đủ dữ liệu, tạo `PolicySnapshot` rồi mới gọi `install`. Nếu tạo bản ứng viên không hợp lệ hoặc bị từ chối, tham chiếu chính sách trong ví dụ vẫn giữ bản đã chấp nhận.
+The configuration-loading adapter must read complete data, construct `PolicySnapshot`, and only then call `install`. If building the candidate is invalid or rejected, the policy reference in the example retains the previously accepted version.
 
-Hàm cập nhật của `AtomicReference` có thể được gọi lại khi cạnh tranh giữa các luồng, nên không đặt side effect như mở kết nối, gửi sự kiện hoặc ghi audit bắt buộc bên trong lambda. [AtomicReference.updateAndGet](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/concurrent/atomic/AtomicReference.html#updateAndGet(java.util.function.UnaryOperator))
+The updater function of `AtomicReference` may be retried under thread contention, so do not place side effects such as opening connections, emitting events, or writing mandatory audit records inside the lambda. [AtomicReference.updateAndGet](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/concurrent/atomic/AtomicReference.html#updateAndGet(java.util.function.UnaryOperator))
 
-Phần xử lý request cần giữ một biến snapshot:
+Request handling should hold one snapshot variable:
 
 ```java
 PolicyStore.PolicySnapshot policy = policyStore.snapshot();
-// Dùng policy.maxItems() và policy.policyVersion()
-// cho toàn bộ đơn vị xử lý đã chọn.
+// Use policy.maxItems() and policy.policyVersion()
+// for the entire selected processing unit.
 ```
 
-Record trong ví dụ là dữ liệu bất biến do ứng dụng quản lý, không phải một record `@ConfigurationProperties` được giả định có thể refresh.
+The record in the example is immutable application-managed data, not a `@ConfigurationProperties` record assumed to be refreshable.
 
-Giới hạn của mẫu phải được giữ rõ:
+The limits of this pattern must remain explicit:
 
-- Thao tác thay tham chiếu chỉ nguyên tử trong một tiến trình.
-- Không làm các replica khác đồng thời chuyển đổi.
-- Không thay thế việc chuẩn bị/drain tài nguyên có trạng thái.
-- Không rollback toàn bộ Spring Environment hoặc những bean khác đã đổi trước đó.
-- Không tự giải quyết schema mới không tương thích với mã cũ.
+- Swapping the reference is atomic only within a single process.
+- It does not cause other replicas to switch simultaneously.
+- It does not replace preparing/draining stateful resources.
+- It does not roll back the entire Spring Environment or other beans that changed earlier.
+- It does not solve a new schema incompatible with old code.
 
-Nếu Spring đã tải một giá trị sai vào Environment nhưng adapter giữ snapshot nghiệp vụ cũ, cần quan sát cả hai trạng thái đó. Không gọi việc giữ snapshot là “rollback cấu hình toàn ứng dụng”.
+If Spring already loaded a bad value into the Environment while the adapter kept the old business snapshot, observe both states. Do not call retaining the snapshot "application-wide configuration rollback".
 
-### Generation và phiên bản nội dung phục vụ các mục đích khác nhau
+### Generation and content version serve different purposes
 
-Ví dụ generation 17 dùng nội dung `policy-v17`, generation 18 dùng `policy-v18`. Nếu cần phục hồi nội dung v17, có thể công bố generation 19 với nội dung phục hồi từ v17.
+For example, generation 17 uses content `policy-v17`, and generation 18 uses `policy-v18`. To restore v17 content, you can publish generation 19 with content restored from v17.
 
-Như vậy vẫn có thứ tự công bố mới mà không cho một thông báo cũ ghi đè bản mới. Đây là quy ước riêng của thiết kế mẫu; hệ thống công bố phải cấp generation đúng.
+That preserves a monotonic publishing order without allowing an old notification to overwrite a newer version. This is a convention specific to the sample design; the publishing system must assign generations accurately.
 
-Không dùng `resourceVersion` hoặc tự suy từ metadata Kubernetes thành thứ tự chính sách nghiệp vụ. Resource version thuộc giao thức đọc/cập nhật/theo dõi tài nguyên; vòng đời phiên bản nghiệp vụ cần được định nghĩa riêng. [Kubernetes API concepts](https://kubernetes.io/docs/reference/using-api/api-concepts/)
+Do not use `resourceVersion` or infer business policy ordering from Kubernetes metadata. Resource version belongs to the resource read/update/watch protocol; the business version lifecycle must be defined separately. [Kubernetes API Concepts](https://kubernetes.io/docs/reference/using-api/api-concepts/)
 
-## 7. Rollback và xử lý Secret cần được thiết kế từ đầu
+## 7. Rollback and Secret Handling Must Be Designed Upfront
 
-| Nội dung | Nạp lúc khởi động | Cập nhật động |
+| Aspect | Startup-loaded | Dynamic update |
 | --- | --- | --- |
-| Đơn vị khôi phục | Artifact, tham chiếu nguồn và phiên bản cấu hình tương thích | Một lần công bố/áp dụng mới với nội dung phục hồi |
-| Đối tượng đang phục vụ | Pod cũ có thể tiếp tục trong chiến lược rollout | Tiến trình hiện tại cần giữ hoặc chuyển về bản hợp lệ |
-| Bằng chứng | Pod mới/được khôi phục dùng đúng bộ mã và cấu hình | Từng replica báo generation và hành vi đã phục hồi |
-| Điểm dễ nhầm | Rollback Deployment không khôi phục nguồn đã bị sửa tại chỗ | Trả dữ liệu nguồn về cũ chưa chứng minh bean đã nhận lại |
+| Recovery unit | Artifact, source references, and compatible config version | A new publish/apply containing restored contents |
+| Running targets | Old Pods can stay available under rollout strategy | Current processes must keep or switch back to a valid version |
+| Evidence | New/restored Pods run the right code and config set | Each replica reports restored generation and behavior |
+| Common pitfall | Deployment rollback does not restore sources modified in place | Reverting source data does not prove beans re-accepted it |
 
-Lịch sử Deployment chỉ lưu phần Pod template của revision. Nếu nguồn cùng tên bị sửa tại chỗ, quay lại template cũ không tự trả nguồn về nội dung cũ. Giữ tài nguyên theo phiên bản hoặc lưu khả năng khôi phục tương ứng. [Rollback Deployment](https://kubernetes.io/docs/concepts/workloads/controllers/deployment/#rolling-back-a-deployment)
+Deployment history only stores the Pod template portion of revisions. If a same-named source was edited in place, reverting to an old template does not automatically revert source contents. Keep versioned resources or store corresponding restoration capability. [Rolling Back a Deployment](https://kubernetes.io/docs/concepts/workloads/controllers/deployment/#rolling-back-a-deployment)
 
-Với cập nhật động, việc xóa một key cũng cần được thử riêng. Đừng mặc định “không còn key” tương đương một giá trị vô hiệu hóa rõ ràng hoặc refresh sẽ xóa hết mọi giá trị cũ ở đối tượng đích.
+With dynamic updates, deleting a key must also be tested separately. Do not assume "key absent" equals an explicit disable value or that refresh clears every old value on target objects.
 
-### Secret không chỉ là một chuỗi cần bind lại
+### A Secret is not just a string to rebind
 
-Đổi mật khẩu cơ sở dữ liệu hoặc chứng chỉ có thể tác động tới kết nối đang mở và hệ thống bên ngoài. Quy trình cần xác định:
+Changing a database password or certificate can impact open connections and external systems. The workflow must define:
 
-1. Khi nào credential mới được phía đích chấp nhận.
-2. Khoảng thời gian credential cũ/mới cùng có hiệu lực, nếu có.
-3. Cách tạo hoặc cập nhật client/pool theo khả năng được hỗ trợ.
-4. Khi nào dừng sử dụng và đóng tài nguyên cũ.
-5. Cách kiểm tra thao tác xác thực mới trước khi thu hồi credential cũ.
+1. When new credentials are accepted by the target system.
+2. The overlap period when old/new credentials are both valid, if any.
+3. How clients/pools are recreated or updated within supported capabilities.
+4. When to stop using and close old resources.
+5. How to verify authentication with the new credentials before revoking old ones.
 
-Trả Secret Kubernetes về giá trị cũ không bảo đảm hệ thống đích vẫn chấp nhận credential đó. Không công bố nội dung Secret trong log, metric hoặc endpoint dùng để quan sát phiên bản. [Quản lý Secret an toàn](https://kubernetes.io/docs/concepts/security/secrets-good-practices/)
+Reverting a Kubernetes Secret to an old value does not guarantee the target system still accepts those credentials. Never expose Secret contents in logs, metrics, or version-observation endpoints. [Secrets Good Practices](https://kubernetes.io/docs/concepts/security/secrets-good-practices/)
 
-Volume Secret được cập nhật theo cơ chế nhất quán cuối cùng; mount `subPath` không nhận cập nhật tự động theo cùng cách. Dù file đã đổi, thư viện tiêu thụ vẫn phải hỗ trợ đọc và áp dụng lại. [Secret qua volume](https://kubernetes.io/docs/concepts/configuration/secret/#using-secrets-as-files-from-a-pod)
+Secret volumes update eventually; `subPath` mounts do not receive automatic updates in the same way. Even after a file changes, the consuming library must still support re-reading and reapplying it. [Secrets via Volumes](https://kubernetes.io/docs/concepts/configuration/secret/#using-secrets-as-files-from-a-pod)
 
-## 8. Ma trận chọn phương án theo ràng buộc
+## 8. Option Selection Matrix by Constraint
 
-| Ràng buộc đã xác định | Hướng nghiêng về nạp lúc khởi động | Điều kiện để chọn cập nhật động |
+| Identified constraint | Points toward startup-loaded | Conditions to choose dynamic updates |
 | --- | --- | --- |
-| Thời gian áp dụng | Rollout đạt thời gian cho phép | Cần tách thời điểm áp dụng khỏi rollout và đã đo đạt mục tiêu |
-| Vòng đời tài nguyên | Đối tượng chỉ hỗ trợ tạo mới an toàn | Có cơ chế thay/bind lại được hỗ trợ và xử lý đối tượng đang dùng |
-| Tính nhất quán | Chốt một bộ theo tiến trình hoặc tác vụ là phù hợp | Có ranh giới chấp nhận và nhất quán giữa các key rõ ràng |
-| Nhiều replica | Chấp nhận chiến lược rollout đã có | Chấp nhận hội tụ hoặc có giao thức phối hợp phù hợp |
-| Validation | Kiểm tra trước khi Pod Ready | Có kiểm tra bản ứng viên và chính sách từ chối trong runtime |
-| Khôi phục | Bộ artifact/cấu hình có thể tái triển khai | Công bố bản phục hồi và xác nhận đủ replica được |
-| Vận hành | Muốn dùng quy trình phát hành hiện tại | Có người vận hành controller, endpoint và theo dõi cấu hình |
-| Hỗ trợ phiên bản/target | Startup đáp ứng các giới hạn hiện có | Bộ thư viện, target và bean thực sự hỗ trợ cơ chế động |
+| Effective timing | Rollout meets the allowed time window | Must decouple application timing from rollout and measured targets are met |
+| Resource lifecycle | Objects only support safe creation at startup | Supported rebind/swap mechanism exists and handles active objects |
+| Consistency | Locking one set per process or task fits | Clear acceptance boundaries and cross-key consistency exist |
+| Multiple replicas | Existing rollout strategy is acceptable | Convergence window is acceptable or a coordination protocol exists |
+| Validation | Checked before Pod is Ready | Runtime candidate validation and rejection policy exist |
+| Recovery | Artifact/config set can be redeployed | Publish restored version and verify enough replicas accept it |
+| Operations | Prefer using existing release workflow | Ownership exists for controller, endpoints, and config tracking |
+| Version/target support | Startup fits current constraints | Library set, target, and beans genuinely support dynamic mechanism |
 
-Không chuyển bảng thành một tổng điểm tùy ý. Một ràng buộc cứng như tài nguyên không hỗ trợ thay thế hoặc yêu cầu nhất quán chưa có giải pháp có thể quyết định phương án dù các mục khác đều hấp dẫn.
+Do not turn this table into an arbitrary total score. A hard constraint—such as a resource not supporting replacement or an unsolved consistency requirement—can decide the option even when all other rows look attractive.
 
-Một ứng dụng cũng có thể chọn theo từng nhóm:
+An application can also choose per group:
 
 ```text
-runtime.*       -> nạp theo vòng đời tiến trình
-policy.*        -> chấp nhận snapshot mới trước request tiếp theo
-batch.*         -> chụp theo lần bắt đầu tác vụ
-credential.*    -> quy trình thay tài nguyên và xác thực riêng
+runtime.*       -> load per process lifecycle
+policy.*        -> accept new snapshot before next request
+batch.*         -> capture at task start
+credential.*    -> separate resource and authentication rotation process
 ```
 
-Tách nhóm hoặc tách file chưa tự bảo đảm phạm vi refresh. Cần kiểm tra nguồn nào tham gia Environment, bean nào bị bind lại và có đường nào thay đổi nhóm vốn được coi là tĩnh hay không.
+Splitting groups or splitting files does not by itself guarantee refresh boundaries. Verify which sources enter the Environment, which beans rebind, and whether any path modifies a group intended to stay static.
 
-## 9. Quyền truy cập, sức khỏe và quan sát
+## 9. Access Permissions, Health, and Observability
 
-### 9.1. RBAC phụ thuộc đường lấy dữ liệu
+### 9.1. RBAC depends on the data-retrieval path
 
-Ứng dụng đọc ConfigMap qua API cần quyền của client/chế độ đã chọn, dù chỉ đọc lúc khởi động. Ứng dụng đọc volume không cần quyền API tương ứng chỉ để đọc file.
+An application reading ConfigMaps via the API needs permissions for the chosen client/mode, even if reading only at startup. An application reading volumes needs no corresponding API permissions just to read files.
 
-Nếu dùng Watcher, phân biệt danh tính của controller với danh tính ứng dụng. Controller có thể cần quyền theo dõi và discovery; ứng dụng còn cần quyền riêng nếu chính nó tải nguồn API. [Quyền theo thành phần](https://docs.spring.io/spring-cloud-kubernetes/reference/security-service-accounts.html)
+If using Watcher, distinguish the controller's identity from the application's identity. The controller may need watch and discovery permissions; the application still needs its own permissions if it loads API sources itself. [Permissions by Component](https://docs.spring.io/spring-cloud-kubernetes/reference/security-service-accounts.html)
 
-Quyền Kubernetes không thay thế phân quyền HTTP trên endpoint refresh. Với đường HTTP phải kiểm tra expose, danh tính người gọi, vai trò, CSRF khi áp dụng và đường mạng thực tế. Chỉ cấu hình `include: refresh` chưa hoàn thành chính sách quản trị. [Endpoint Actuator](https://docs.spring.io/spring-boot/reference/actuator/endpoints.html)
+Kubernetes permissions do not replace HTTP authorization on the refresh endpoint. For the HTTP path, inspect exposure, caller identity, roles, CSRF where applicable, and real network paths. Simply configuring `include: refresh` does not complete administrative security policy. [Actuator Endpoints](https://docs.spring.io/spring-boot/reference/actuator/endpoints.html)
 
-### 9.2. Chọn chính sách khi nguồn không khả dụng
+### 9.2. Choose a policy when sources are unavailable
 
-Tách hai trường hợp:
+Separate two cases:
 
-- **Khởi động mới**: cấu hình bắt buộc không tải được hoặc không hợp lệ thì có được phục vụ không?
-- **Tiến trình đã chạy**: có được tiếp tục bằng bản đã chấp nhận không, trong bao lâu và với loại tác vụ nào?
+- **Fresh startup**: if required configuration cannot be loaded or is invalid, may the instance serve?
+- **Already-running process**: may it continue using the accepted version, for how long, and for which operation types?
 
-Giữ bản tốt trước đó chỉ phù hợp khi hợp đồng cho phép. Nếu cấu hình đã quá hạn sử dụng hoặc tác vụ bắt buộc có dữ liệu mới, cần một hành vi rõ như từ chối đúng nhóm thao tác hoặc thay đổi readiness theo thiết kế.
+Retaining the previous good version is only appropriate when the contract allows it. If configuration has expired or a task strictly requires fresh data, enforce an explicit behavior such as rejecting that operation group or altering readiness by design.
 
-Không dùng thời điểm lần cuối nội dung đổi để kết luận nguồn bị lỗi. Cấu hình có thể hợp lệ và không đổi rất lâu; thời điểm kiểm tra nguồn thành công, thời điểm chấp nhận bản mới và phiên bản đang dùng là các dữ liệu khác nhau.
+Do not use the timestamp of the last content change to conclude the source is failing. Valid configuration may remain unchanged for a long time; last successful source check, last accepted version time, and active version are distinct pieces of data.
 
-### 9.3. Đo cấu hình được áp dụng, không chỉ dữ liệu được công bố
+### 9.3. Measure applied configuration, not just published data
 
-Thông tin quan sát có thể gồm:
+Observability data can include:
 
-| Thông tin | Mục đích |
+| Information | Purpose |
 | --- | --- |
-| Phiên bản/generation mong muốn | Biết nguồn đã công bố mốc nào |
-| Phiên bản/generation được chấp nhận ở từng Pod | Phát hiện replica chưa hội tụ |
-| Lần đọc nguồn thành công gần nhất | Phân biệt dữ liệu không đổi với không kiểm tra được nguồn |
-| Lần áp dụng và nguyên nhân từ chối | Chẩn đoán validation, schema hoặc dữ liệu cũ |
-| UID Pod, định danh tiến trình, restartCount | Phân biệt refresh tại chỗ với thay tiến trình |
-| Hành vi nghiệp vụ đại diện | Xác nhận đối tượng tiêu thụ thực sự dùng cấu hình |
+| Desired version/generation | Know which milestone the source published |
+| Accepted version/generation per Pod | Detect unconverged replicas |
+| Last successful source read | Distinguish unchanged data from inability to check the source |
+| Last application attempt and rejection reason | Diagnose validation, schema, or stale data |
+| Pod UID, process identity, restartCount | Distinguish in-place refresh from process replacement |
+| Representative business behavior | Confirm consumers actually use the configuration |
 
-Chỉ xuất metadata không nhạy cảm; nếu đưa version vào label metric, quản lý số lượng giá trị sinh ra.
+Only export non-sensitive metadata; if putting versions into metric labels, control label cardinality.
 
-Readiness cần phản ánh hợp đồng phục vụ đã thiết kế. Liveness không nên mặc định hỏng chỉ vì controller hoặc API server tạm thời không truy cập được trong khi ứng dụng vẫn đủ điều kiện xử lý. Đồng thời, Pod Ready không tự chứng minh mọi bean đã nhận cấu hình mới; cần bằng chứng cấu hình riêng.
+Readiness should reflect the designed serving contract. Liveness should not fail by default simply because the controller or API server is temporarily unreachable while the application remains able to process requests. At the same time, a Ready Pod does not by itself prove every bean received the new configuration; separate configuration evidence is needed.
 
-## 10. Ví dụ quyết định kết hợp cho orders-api
+## 10. Combined Decision Example for orders-api
 
-Giả sử một ứng dụng có sáu replica và ba nhóm cấu hình:
+Suppose an application has six replicas and three configuration groups:
 
-- `runtime.*`: thông số tạo tài nguyên kết nối.
-- `policy.*`: giới hạn số phần tử xử lý cho request mới.
-- Credential: cấp theo quy trình quản lý Secret của tổ chức.
+- `runtime.*`: parameters for creating connection resources.
+- `policy.*`: item processing limit for new requests.
+- Credentials: provisioned via the organization's Secret management process.
 
-Đội vận hành đã có rollout đáp ứng yêu cầu cho `runtime.*`. Riêng `policy.*` có mục tiêu thử nghiệm hội tụ trong 45 giây mà không thay JVM, chấp nhận khoảng chuyển tiếp hai phiên bản.
+Operations already has rollouts meeting requirements for `runtime.*`. Meanwhile `policy.*` has a test target of converging within 45 seconds without replacing JVMs, accepting a two-version transition window.
 
-Một phương án dự kiến là:
+A proposed approach is:
 
-1. Giữ `runtime.*` theo nguồn có phiên bản, áp dụng bằng rollout.
-2. Dùng ConfigMap PropertySource và Watcher cho đường thông báo/tải lại `policy.*` nếu PoC chứng minh phù hợp.
-3. Chỉ chấp nhận nhóm policy sau validation và tại ranh giới request mới.
-4. Giữ credential trong quy trình thay thế riêng.
-5. Tiếp tục sử dụng DiscoveryClient/LoadBalancer theo quyết định routing hiện tại; không thay đổi chúng chỉ để refresh policy.
+1. Keep `runtime.*` in versioned sources, applied via rollout.
+2. Use ConfigMap PropertySource and Watcher for the `policy.*` notification/reload path if a PoC proves suitable.
+3. Accept the policy group only after validation and at new-request boundaries.
+4. Keep credentials in a separate rotation workflow.
+5. Continue using DiscoveryClient/LoadBalancer per the current routing decision; do not change them merely to refresh policy.
 
-Khi nguồn Kubernetes được import bằng Config Data, phải kiểm tra nguồn có hiệu lực. Biến môi trường hoặc đối số có cùng key có thể ghi đè dữ liệu import, khiến thay đổi ConfigMap không thay đổi hành vi. [Ưu tiên Kubernetes PropertySource](https://docs.spring.io/spring-cloud-kubernetes/reference/property-source-config.html#_property_source_precedence)
+When Kubernetes sources are imported via Config Data, check effective source precedence. Environment variables or command-line arguments with the same key can override imported data, causing ConfigMap changes to produce no behavioral change. [Kubernetes PropertySource Precedence](https://docs.spring.io/spring-cloud-kubernetes/reference/property-source-config.html#_property_source_precedence)
 
-Một bản ghi quyết định có thể là:
+A decision record might read:
 
 ```text
-ADR: Thời điểm áp dụng cấu hình orders-api
+ADR: Configuration application timing for orders-api
 
-Trạng thái: Dự kiến, chờ kiểm chứng
+Status: Proposed, pending verification
 
-Quyết định
-- runtime.*: theo vòng đời tiến trình, dùng nguồn cấu hình có phiên bản.
-- policy.*: cập nhật động theo snapshot hợp lệ.
-- Credential: quy trình thay tài nguyên riêng.
+Decision
+- runtime.*: per process lifecycle, using versioned configuration sources.
+- policy.*: dynamic updates via validated snapshots.
+- Credentials: separate resource rotation process.
 
-Hợp đồng
-- Một request dùng một snapshot policy.
-- Chấp nhận các replica dùng hai phiên bản trong thời gian hội tụ.
-- Mục tiêu thử nghiệm: đủ sáu replica áp dụng trong 45 giây.
-- Bản ứng viên lỗi không được thay snapshot nghiệp vụ đã chấp nhận.
+Contract
+- One request uses one policy snapshot.
+- Accepts replicas running two versions during convergence.
+- Test target: all six replicas apply within 45 seconds.
+- Invalid candidates must not replace the accepted business snapshot.
 
-Điều kiện chấp thuận
-- Kiểm chứng validation, sự kiện lặp, bản cũ và mất thông báo.
-- Theo dõi phiên bản đang dùng trên từng Pod.
-- Có cách công bố nội dung phục hồi.
-- Chứng minh phạm vi cập nhật không làm thay nhóm runtime ngoài dự kiến.
+Acceptance criteria
+- Verify validation, duplicate events, stale versions, and missed notifications.
+- Track active version on each Pod.
+- Establish a way to publish restored contents.
+- Prove update scope does not unexpectedly alter the runtime group.
 
-Xem xét lại khi
-- Thay đổi không còn an toàn tại ranh giới request.
-- Tài nguyên hoặc target mới không hỗ trợ cơ chế đang dùng.
-- Yêu cầu chuyển thành áp dụng đồng thời trên toàn hệ thống.
+Revisit when
+- Changes are no longer safe at request boundaries.
+- New resources or targets do not support the current mechanism.
+- Requirements shift to simultaneous cutover across the entire system.
 ```
 
-Mục tiêu 45 giây và miền giá trị trong ví dụ là yêu cầu giả định. Chỉ đổi ADR sang đã chấp thuận khi có kết quả đo và bằng chứng khôi phục.
+The 45-second target and value ranges in the example are hypothetical requirements. Only move the ADR to accepted once measurements and recovery evidence exist.
 
-## 11. Kiểm chứng hai phương án bằng tình huống thực tế
+## 11. Verifying Both Approaches with Realistic Scenarios
 
-Các ca dưới đây là kế hoạch thực hành, không phải kết quả đã chạy sẵn:
+The cases below are a practice plan, not pre-run output:
 
-| Ca | Điều cần chứng minh |
+| Case | What to prove |
 | --- | --- |
-| Pod mới với cấu hình hợp lệ | Đúng nguồn, đúng kiểu và đủ key trước khi phục vụ |
-| Pod mới với cấu hình lỗi | Không Ready hoặc thất bại đúng chính sách |
-| Chỉ đổi ConfigMap, giữ Deployment | Không nhầm cập nhật nguồn với tự động rollout |
-| Công bố dynamic hợp lệ | Hành vi trên từng replica chuyển sang bản mới đúng thời hạn |
-| Bản ứng viên ngoài miền hoặc thiếu key | Bị từ chối theo chính sách, quan sát được nguyên nhân |
-| Thông báo lặp hoặc bản cũ | Không gây side effect lặp hoặc ghi đè ngược |
-| Một replica mất kết nối | Phát hiện chưa hội tụ và kiểm chứng đường phục hồi |
-| Tác vụ dài đang chạy | Tác vụ giữ hoặc chuyển phiên bản đúng ranh giới đã định |
-| Khôi phục nội dung trước | Mã và cấu hình tương thích, hành vi được xác nhận lại |
-| Thay Secret | Kết nối mới dùng credential đúng, tài nguyên cũ được xử lý theo kế hoạch |
+| New Pod with valid configuration | Correct source, types, and required keys before serving |
+| New Pod with invalid configuration | Not Ready or fails per policy |
+| Change only ConfigMap, keep Deployment | Do not confuse updating a source with triggering rollout |
+| Publish valid dynamic update | Behavior per replica switches to new version within deadline |
+| Out-of-range or missing-key candidate | Rejected per policy with observable reason |
+| Duplicate notification or stale version | No duplicate side effects or backward overwrite |
+| One replica loses connectivity | Detected as unconverged and recovery path verified |
+| Long-running task in flight | Task keeps or switches version at the defined boundary |
+| Restore previous contents | Code and config remain compatible; behavior re-verified |
+| Rotate Secret | New connections use new credentials; old resources handled as planned |
 
-Với phương án startup, lưu mối liên hệ giữa image digest, tham chiếu ConfigMap/Secret và phiên bản mã. Với phương án dynamic, chụp phạm vi replica, phiên bản ứng dụng, generation trước/sau cùng định danh tiến trình.
+For the startup approach, record the link between image digest, ConfigMap/Secret references, and code version. For the dynamic approach, capture replica scope, application version, before/after generation, and process identity.
 
-Không chỉ gọi nhiều lần qua một Service rồi kết luận mọi replica cập nhật. Đọc trực tiếp hoặc có bằng chứng tương đương cho từng Pod trong phạm vi đã xác định; nếu Pod được thay hoặc autoscale, ghi rõ cách tập quan sát được cập nhật.
+Do not simply send multiple calls through a Service and conclude all replicas updated. Read directly or obtain equivalent evidence for each Pod in the defined scope; if Pods are replaced or autoscaled, document how the observation set is updated.
 
-Với file mount, thử cả thời điểm nguồn vừa đổi, sau khi file đã cập nhật và sau bước ứng dụng áp dụng. Cấu hình mount dưới `subPath` không có cùng hành vi cập nhật tự động; kiểm tra đường cấp file thực tế. [Dùng ConfigMap trong Pod](https://kubernetes.io/docs/tasks/configure-pod-container/configure-pod-configmap/)
+With mounted files, test right after the source changes, after the file updates, and after the application applies it. `subPath` mounts do not have the same automatic update behavior; test the actual file delivery path. [Use ConfigMap in a Pod](https://kubernetes.io/docs/tasks/configure-pod-container/configure-pod-configmap/)
 
-## 12. Bài tập và điều kiện chốt quyết định
+## 12. Exercises and Criteria to Finalize the Decision
 
-Phân loại các yêu cầu sau, rồi viết phương án cùng bằng chứng cần có:
+Classify the following requirements, then write an approach and required evidence for each:
 
-1. Một batch kéo dài nhiều giờ phải giữ cùng bộ tham số từ đầu đến cuối.
-2. Một giới hạn xử lý cần đổi cho request mới trong thời gian ngắn.
-3. Một URL cơ sở dữ liệu được đọc khi tạo pool chưa có quy trình thay thế tại chỗ.
-4. Một nhóm quy tắc phải chuyển đồng thời trên mọi replica.
-5. Một credential sắp được thu hồi ở hệ thống đích.
-6. Một ứng dụng có rollout nhanh, thay cấu hình ít và chưa có người vận hành Watcher.
+1. A multi-hour batch must retain the same parameter set from start to finish.
+2. A processing limit must change for new requests on short notice.
+3. A database URL read when creating the pool has no in-place replacement procedure yet.
+4. A rule group must switch simultaneously across all replicas.
+5. A credential is about to be revoked at the target system.
+6. An application has fast rollouts, rare config changes, and no one operating Watcher yet.
 
-Mỗi câu trả lời cần nêu nguồn dữ liệu, đối tượng sử dụng, ranh giới áp dụng, mức nhất quán, hành vi lỗi và cách phục hồi. Không chỉ dựa vào số lần cấu hình thay đổi trong ngày.
+Each answer should state the data source, consumer, application boundary, consistency level, failure behavior, and recovery method. Do not rely solely on how many times configuration changes per day.
 
-Chỉ chốt phương án khi đã xác định được:
+Only finalize the approach once you have identified:
 
-- Những thuộc tính nào nạp theo vòng đời mới và những thuộc tính nào được phép đổi tại chỗ.
-- Implementation/phiên bản/target hỗ trợ cơ chế áp dụng đã chọn.
-- Validation, schema và cách xử lý một bản ứng viên không hợp lệ.
-- Chính sách cho request/tác vụ đang chạy và thời gian hội tụ giữa replica.
-- Quyền API, quyền endpoint quản trị và trách nhiệm vận hành.
-- Phiên bản đang được áp dụng có thể quan sát trên các replica liên quan.
-- Rollback hoặc công bố bản phục hồi đã được kiểm chứng với cả mã và tài nguyên bên ngoài.
+- Which properties load per new lifecycle and which are permitted to change in place.
+- Implementations/versions/targets supporting the chosen application mechanism.
+- Validation, schema, and handling of an invalid candidate.
+- Policies for in-flight requests/tasks and convergence time across replicas.
+- API permissions, management endpoint permissions, and operational ownership.
+- Active applied versions observable across relevant replicas.
+- Rollback or publishing restored versions verified with both code and external resources.

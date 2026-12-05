@@ -1,40 +1,40 @@
-# RepositoryComposition và tập RepositoryFragment
+# RepositoryComposition and RepositoryFragment Sets
 
-Một repository Spring Data có thể công bố method CRUD, query method và các method do ứng dụng tự triển khai trên cùng một interface. Những method này không nhất thiết có thân thực thi trong cùng một lớp.
+A Spring Data repository can expose CRUD methods, query methods, and application-implemented methods on the same interface. These methods do not necessarily have executable bodies inside the same class.
 
-`RepositoryFragment` mô tả một phần đóng góp vào repository. `RepositoryComposition.RepositoryFragments` giữ các fragment theo thứ tự. `RepositoryComposition` kết hợp chúng với cơ chế tìm method và định tuyến lời gọi đến phần hiện thực phù hợp.
+`RepositoryFragment` describes a single contribution to the repository. `RepositoryComposition.RepositoryFragments` holds fragments in order. `RepositoryComposition` combines them with a method lookup mechanism and routes calls to the appropriate implementation.
 
-Trong chương **Proxy và thành phần** của module `SPRING_DATA_COMMONS`, hiểu ba khái niệm này giúp bạn giải thích cách repository mở rộng hành vi, xử lý method trùng nhau và phân biệt composition với các nhánh xử lý khác của repository proxy.
+In the **Proxies and Components** chapter of the `SPRING_DATA_COMMONS` module, understanding these three concepts helps you explain how repositories extend behavior, resolve overlapping methods, and distinguish composition from other handling branches of the repository proxy.
 
-## 1. Ba khái niệm ở ba mức khác nhau
+## 1. Three Concepts at Three Distinct Levels
 
-| Thành phần | Vai trò |
+| Component | Role |
 | --- | --- |
-| `RepositoryFragment<T>` | Một phần đóng góp chữ ký method và có thể có đối tượng implementation |
-| `RepositoryComposition.RepositoryFragments` | Một danh sách fragment có thứ tự |
-| `RepositoryComposition` | Kết hợp fragment với method lookup, chuyển đổi đối số phù hợp và cơ chế gọi implementation |
+| `RepositoryFragment<T>` | A contribution of method signatures, optionally backed by an implementation object |
+| `RepositoryComposition.RepositoryFragments` | An ordered list of fragments |
+| `RepositoryComposition` | Combines fragments with method lookup, argument conversion where appropriate, and invocation of the implementation |
 
-Dù thường gọi ngắn là “tập fragment”, `RepositoryFragments` không phải một `Set` không có thứ tự. Thứ tự là một phần thông tin quan trọng của mô hình này.
+Although often referred to briefly as a "fragment set", `RepositoryFragments` is not an unordered `Set`. Order is an essential part of this model.
 
-Có thể hình dung:
+You can picture it as:
 
 ```text
 RepositoryComposition
 ├── RepositoryFragments
 │   ├── fragment A
 │   ├── fragment B
-│   └── fragment triển khai cơ sở
+│   └── base implementation fragment
 ├── MethodLookup
-└── cơ chế chuyển đổi đối số khi cần
+└── argument conversion mechanism when needed
 ```
 
-Composition là đối tượng hỗ trợ triển khai method. Repository proxy là đối tượng mà ứng dụng thường nhận qua Spring và còn có thể chứa các interceptor khác.
+Composition is the object supporting method implementations. The repository proxy is the object the application typically receives from Spring and can also contain additional interceptors.
 
-## 2. RepositoryFragment: chữ ký và phần hiện thực
+## 2. RepositoryFragment: Signatures and Implementation
 
-Một fragment có thể đóng góp thông tin về những method mà nó cung cấp. Khi fragment có implementation, thông tin đó được gắn với một đối tượng thực thi cụ thể.
+A fragment can contribute metadata about the methods it provides. When a fragment has an implementation, that metadata is bound to a concrete executable object.
 
-Ví dụ ở mức ứng dụng:
+Application-level example:
 
 ```java
 public interface ActiveCustomerLookup {
@@ -49,25 +49,25 @@ public class ActiveCustomerLookupImpl
 
     @Override
     public java.util.List<Customer> loadActiveCustomers() {
-        // Thân truy cập dữ liệu cụ thể sẽ có ở phần thực hành.
+        // Concrete data-access body will be shown in the hands-on section.
         throw new UnsupportedOperationException(
-                "Chỉ minh họa hình dạng interface và implementation");
+                "Illustrating interface and implementation shape only");
     }
 }
 ```
 
-Đoạn implementation trên chỉ minh họa hình dạng, không dùng làm triển khai thực hành. Phần 7 cung cấp thân method truy cập dữ liệu.
+The implementation above illustrates shape only and is not meant as the working implementation. Section 7 provides the data-access method body.
 
-Ở mức hạ tầng, một implemented fragment liên hệ hai vai trò:
+At the infrastructure level, an implemented fragment connects two roles:
 
-- **Signature contributor:** nơi cung cấp các chữ ký method.
-- **Implementation object:** đối tượng sẽ nhận lời gọi đã được định tuyến.
+- **Signature contributor:** the type contributing method signatures.
+- **Implementation object:** the object that will receive routed calls.
 
-Signature contributor có thể là một interface tường minh hoặc được xác định từ đối tượng implementation. Vì vậy, fragment không chỉ là một interface Java đứng riêng. [RepositoryFragment API](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/repository/core/support/RepositoryFragment.html)
+The signature contributor can be an explicit interface or be derived from the implementation object. Thus, a fragment is not merely a standalone Java interface. [RepositoryFragment API](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/repository/core/support/RepositoryFragment.html)
 
-### 2.1. Implemented fragment
+### 2.1. Implemented Fragment
 
-Có thể tạo một fragment với interface và đối tượng thực thi:
+You can create a fragment with an interface and an executable object:
 
 ```java
 RepositoryFragment<LabelProvider> fragment =
@@ -76,22 +76,22 @@ RepositoryFragment<LabelProvider> fragment =
                 new PrimaryLabelProvider());
 ```
 
-`LabelProvider` và implementation tương ứng được định nghĩa đầy đủ trong ví dụ độc lập ở phần 6.
+`LabelProvider` and its corresponding implementation are defined in full in the standalone example in Section 6.
 
-Việc truyền interface tường minh giúp nhìn rõ bề mặt chữ ký mà fragment đóng góp.
+Passing the interface explicitly makes the signature surface contributed by the fragment clear.
 
-Một dạng API khác nhận riêng đối tượng:
+Another API form accepts the implementation object alone:
 
 ```java
 RepositoryFragment<?> fragment =
         RepositoryFragment.implemented(implementation);
 ```
 
-Đây là mảnh API với biến `implementation` đã có sẵn. Không cần dùng cả hai dạng cho cùng một đóng góp chỉ để “chắc chắn framework nhận ra”.
+This is an API snippet with an existing `implementation` variable. You do not need to call both forms for the same contribution just to "make sure the framework notices it".
 
-### 2.2. Structural fragment
+### 2.2. Structural Fragment
 
-Structural fragment mô tả cấu trúc mà chưa có đối tượng implementation:
+A structural fragment describes structure without an implementation object yet:
 
 ```java
 RepositoryFragment<LabelProvider> structural =
@@ -101,113 +101,113 @@ boolean hasImplementation =
         structural.getImplementation().isPresent();
 ```
 
-Trong ví dụ này, `hasImplementation` là `false`. Structural fragment có ích cho việc khám phá cấu trúc và validation; nó không tự có thân method nghiệp vụ.
+In this example, `hasImplementation` is `false`. Structural fragments are useful for structural discovery and validation; they do not automatically carry business method bodies.
 
-Có thể tạo một fragment mới được gắn implementation:
+You can derive a new fragment with an attached implementation:
 
 ```java
 RepositoryFragment<LabelProvider> implemented =
         structural.withImplementation(new PrimaryLabelProvider());
 ```
 
-Không diễn giải `structural(...)` thành một cơ chế tự sinh thuật toán cho mọi method trong interface.
+Do not interpret `structural(...)` as a mechanism that auto-generates algorithms for every method in the interface.
 
-### 2.3. Fragment là value object, delegate vẫn có vòng đời riêng
+### 2.3. A Fragment Is a Value Object; Delegates Have Their Own Lifecycle
 
-Fragment không phải entity mà repository đang lưu. Đối tượng implementation bên trong có thể là một Spring bean hoặc một đối tượng do hạ tầng cung cấp.
+A fragment is not an entity persisted by the repository. The underlying implementation object may be a Spring bean or an object supplied by infrastructure.
 
-Tính bất biến của mô tả fragment không làm một delegate chứa mutable state trở thành thread-safe. Nếu implementation là singleton dùng chung, vẫn phải thiết kế trạng thái và dependency của nó phù hợp.
+The immutability of a fragment descriptor does not make a delegate holding mutable state thread-safe. If an implementation is a shared singleton, its state and dependencies must still be designed appropriately.
 
-## 3. RepositoryFragments: danh sách có thứ tự và phép tạo mới
+## 3. RepositoryFragments: Ordered List and Functional Updates
 
-Lớp này là nested type:
+This class is a nested type:
 
 ```java
 import org.springframework.data.repository.core.support
         .RepositoryComposition.RepositoryFragments;
 ```
 
-Các thao tác thường gặp:
+Common operations:
 
-| API | Ý nghĩa |
+| API | Meaning |
 | --- | --- |
-| `RepositoryFragments.empty()` | Tạo danh sách fragment rỗng |
-| `RepositoryFragments.of(fragmentA, fragmentB)` | Tạo từ các fragment theo thứ tự truyền vào |
-| `RepositoryFragments.from(collection)` | Tạo từ collection fragment |
-| `RepositoryFragments.just(implementationA, implementationB)` | Tạo từ các implementation object |
-| `fragments.append(fragment)` | Tạo danh sách mới với fragment được nối thêm |
-| `fragments.size()` | Số fragment trong danh sách |
+| `RepositoryFragments.empty()` | Creates an empty fragment list |
+| `RepositoryFragments.of(fragmentA, fragmentB)` | Creates from fragments in the order passed |
+| `RepositoryFragments.from(collection)` | Creates from a collection of fragments |
+| `RepositoryFragments.just(implementationA, implementationB)` | Creates from implementation objects |
+| `fragments.append(fragment)` | Creates a new list with the fragment appended |
+| `fragments.size()` | Number of fragments in the list |
 
-`append` trả một đối tượng mới. Danh sách hiện có không tự bị thêm phần tử tại chỗ. [RepositoryComposition.RepositoryFragments API](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/repository/core/support/RepositoryComposition.RepositoryFragments.html)
+`append` returns a new object. The existing list is not mutated in place. [RepositoryComposition.RepositoryFragments API](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/repository/core/support/RepositoryComposition.RepositoryFragments.html)
 
-Ví dụ:
+Example:
 
 ```java
 RepositoryFragments original = RepositoryFragments.of(primary);
 
 RepositoryFragments extended = original.append(secondary);
 
-// Trong ví dụ có một fragment ban đầu:
+// In the example with one initial fragment:
 // original.size() == 1
 // extended.size() == 2
 ```
 
-Nếu chỉ viết:
+If you only write:
 
 ```java
 original.append(secondary);
 ```
 
-rồi tiếp tục dùng `original`, bạn chưa sử dụng danh sách mở rộng được trả về.
+and continue using `original`, you have not used the returned extended list.
 
-### 3.1. Thứ tự collection đầu vào cần có ý nghĩa
+### 3.1. Input Collection Order Must Be Meaningful
 
-Nếu tạo từ một collection không có thứ tự phù hợp với ý định, không nên mong composition tự suy ra mức ưu tiên nghiệp vụ.
+If created from a collection without an order matching your intent, do not expect composition to infer business priority on its own.
 
-Khi có method trùng nhau và thứ tự đóng góp quan trọng, hãy giữ một danh sách có thứ tự rõ ràng và kiểm tra trường hợp xung đột.
+When overlapping methods exist and contribution order matters, keep an explicitly ordered list and test conflict cases.
 
-### 3.2. Số interface cha không nhất thiết bằng số delegate
+### 3.2. Number of Parent Interfaces Need Not Equal Number of Delegates
 
-Một repository có thể mở rộng nhiều interface. Không suy ra máy móc rằng mỗi interface cha sẽ tương ứng đúng một implementation object độc lập hoặc một bean riêng.
+A repository may extend multiple interfaces. Do not mechanically assume each parent interface corresponds to exactly one independent implementation object or separate bean.
 
-Hạ tầng module có thể dùng một triển khai cơ sở cho nhiều hợp đồng và đóng góp các fragment chức năng khác theo khả năng được hỗ trợ.
+Module infrastructure may use a single base implementation for multiple contracts and contribute additional functional fragments according to supported capabilities.
 
-## 4. RepositoryComposition: tìm method và gọi phần hiện thực
+## 4. RepositoryComposition: Finding Methods and Invoking Implementations
 
-Composition giữ các fragment cùng chiến lược tìm method. Khi nhận một method được gọi, nó tìm method phù hợp theo `MethodLookup` và định tuyến đến fragment tương ứng.
+Composition holds fragments together with a method lookup strategy. When receiving an invoked method, it finds a matching method via `MethodLookup` and routes to the corresponding fragment.
 
-API cũng hỗ trợ chuyển đổi đối số giữa chữ ký repository và chữ ký implementation khi cấu hình yêu cầu. [RepositoryComposition API](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/repository/core/support/RepositoryComposition.html)
+The API also supports argument conversion between the repository signature and implementation signature when configured. [RepositoryComposition API](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/repository/core/support/RepositoryComposition.html)
 
-Luồng khái quát:
+Conceptual flow:
 
 ```mermaid
 flowchart LR
-    A["Method được gọi và đối số"] --> B["RepositoryComposition"]
-    B --> C["MethodLookup xét các chữ ký phù hợp"]
-    C --> D["Fragment được chọn"]
+    A["Invoked method and arguments"] --> B["RepositoryComposition"]
+    B --> C["MethodLookup inspects matching signatures"]
+    C --> D["Selected fragment"]
     D --> E["Implementation object"]
-    E --> F["Kết quả hoặc ngoại lệ"]
+    E --> F["Result or exception"]
 ```
 
-### 4.1. Không chỉ xét tên method
+### 4.1. More Than Just Method Names
 
-Hai method cùng tên có thể khác tham số hoặc tham gia các hợp đồng generic khác nhau. Metadata của repository và chiến lược lookup giúp hạ tầng đối chiếu đúng chữ ký.
+Two methods with the same name can differ in parameters or participate in different generic contracts. Repository metadata and the lookup strategy allow the infrastructure to match signatures accurately.
 
-Ví dụ, method `save` của repository generic không nên được hiểu bằng một quy tắc tự viết chỉ so sánh chuỗi `"save"`.
+For example, a generic repository's `save` method should not be modeled by a handwritten rule comparing only the string `"save"`.
 
-Các factory có thể cấu hình lookup theo repository type. Ví dụ độc lập ở phần 6 dùng chữ ký đơn giản để tập trung vào thứ tự, không mô phỏng toàn bộ matching của repository generic hay reactive.
+Factories can configure lookup according to repository type. The standalone example in Section 6 uses simple signatures to focus on ordering, rather than simulating all generic or reactive repository matching.
 
-### 4.2. Chọn phần thực thi không phải chạy tất cả fragment
+### 4.2. Selecting an Implementation Does Not Run Every Fragment
 
-Khi nhiều fragment có thể cung cấp cùng một chữ ký phù hợp, thứ tự và chiến lược lookup quyết định phần được chọn.
+When multiple fragments can supply a matching signature, ordering and the lookup strategy determine which one is selected.
 
-Composition không mặc định gọi fragment A, rồi B, rồi triển khai cơ sở cho cùng một lời gọi. Nó không tự biến mỗi fragment thành một bước “before/after”.
+Composition does not by default invoke fragment A, then B, then the base implementation for the same call. It does not automatically turn each fragment into a "before/after" step.
 
-Nếu một custom fragment xử lý `save`, không có bảo đảm rằng triển khai `save` cơ sở sẽ được gọi tiếp sau khi custom method trả về. Delegation bổ sung phải được thiết kế rõ.
+If a custom fragment handles `save`, there is no guarantee that the base `save` implementation will be invoked next after the custom method returns. Any additional delegation must be explicitly designed.
 
-### 4.3. Tạo mới khi cấu hình hoặc nối thêm
+### 4.3. Creating New Instances When Configuring or Appending
 
-Các thao tác như `append` hoặc `withArgumentConverter` tạo composition mới với cấu hình tương ứng.
+Operations such as `append` or `withArgumentConverter` create a new composition with the corresponding configuration.
 
 ```java
 RepositoryComposition original =
@@ -217,21 +217,21 @@ RepositoryComposition extended =
         original.append(secondary);
 ```
 
-Sử dụng giá trị trả về của các thao tác cấu hình. Không mặc định lời gọi đã thay đổi một composition đang được dùng ở nơi khác.
+Use the return value of configuration operations. Do not assume the call modified a composition currently used elsewhere.
 
-### 4.4. Chuyển đổi đối số có phạm vi riêng
+### 4.4. Argument Conversion Has Its Own Scope
 
-Argument conversion ở composition giúp thích ứng lời gọi method khi hạ tầng hỗ trợ. Nó không thay thế converter ánh xạ entity/document, không tự dịch Java object thành SQL và không tự bảo đảm mọi kiểu ID có thể đổi qua lại.
+Argument conversion in composition adapts method invocations when supported by the infrastructure. It does not replace entity/document mapping converters, does not automatically translate Java objects to SQL, and does not automatically guarantee any ID types can be converted interchangeably.
 
-Composition cũng không tự lựa chọn datasource hay collection. Phần thực thi cụ thể vẫn thuộc module hoặc custom implementation.
+Composition also does not select datasources or collections on its own. Concrete execution still belongs to the module or custom implementation.
 
-## 5. Thứ tự và xung đột chữ ký
+## 5. Ordering and Signature Conflicts
 
-Ở mô hình custom repository chuẩn, các custom implementation được ghép theo thứ tự khai báo liên quan và có độ ưu tiên cao hơn triển khai cơ sở cùng repository aspects.
+In the standard custom repository model, custom implementations are composed in relevant declaration order and take precedence over the base implementation and repository aspects.
 
-Điều đó cho phép một custom fragment cung cấp chữ ký trùng với method đã có. Nó cũng khiến thứ tự trở thành thông tin có ảnh hưởng đến hành vi. [Spring Data Commons — Custom Repository Implementations](https://docs.spring.io/spring-data/commons/reference/repositories/custom-implementations.html)
+This allows a custom fragment to provide a signature matching an existing method. It also makes ordering a behavior-affecting detail. [Spring Data Commons — Custom Repository Implementations](https://docs.spring.io/spring-data/commons/reference/repositories/custom-implementations.html)
 
-Ví dụ về hai hợp đồng trùng chữ ký:
+Example of two contracts with overlapping signatures:
 
 ```java
 public interface PrimaryLabel {
@@ -247,25 +247,25 @@ public interface FallbackLabel {
 }
 ```
 
-Một repository có thể công bố cả hai nếu các chữ ký Java tương thích. Nhưng một lời gọi `label()` cần có cách chọn implementation cụ thể.
+A repository can expose both if the Java signatures are compatible. However, a call to `label()` requires choosing a specific implementation.
 
-### Những điểm cần xét
+### Points to Consider
 
-| Tình huống | Cách đọc |
+| Situation | How to interpret |
 | --- | --- |
-| Hai fragment cung cấp cùng chữ ký phù hợp | Thứ tự và lookup quyết định phần được chọn |
-| Custom fragment trùng method cơ sở | Có thể ghi đè hành vi cơ sở theo composition |
-| Các method cùng tên nhưng khác tham số | Phải đối chiếu chữ ký, không chỉ tên |
-| Có cả generic và chữ ký cụ thể | Metadata và lookup của factory có vai trò |
-| Delegate được gắn `@Primary` | Đây là cơ chế lựa chọn bean, không tự thay quy tắc định tuyến method của composition |
+| Two fragments provide the same matching signature | Ordering and lookup decide which one is selected |
+| Custom fragment matches a base method | Can override base behavior via composition |
+| Methods with same name but different parameters | Must match signatures, not just names |
+| Both generic and concrete signatures exist | Factory metadata and lookup play a role |
+| Delegate annotated with `@Primary` | That is a bean selection mechanism, not something that changes composition's method routing rules |
 
-Không dùng riêng annotation `@Order` hoặc thứ tự nhìn thấy trong component scan để suy ra mọi mức ưu tiên. Hãy đối chiếu cách factory xây composition trong cấu hình đang dùng.
+Do not rely solely on `@Order` annotations or component-scan order to infer all priority levels. Check how the factory builds composition in the configuration in use.
 
-Với những hành vi không chủ định override, đặt tên method theo trách nhiệm rõ ràng giúp giảm xung đột. Khi override là yêu cầu, cần kiểm tra cả phần được chọn và các hành vi của đường thực thi cơ sở có thể bị thay thế.
+For behaviors not intended to override, naming methods by clear responsibility reduces conflicts. When an override is required, inspect both the selected implementation and any behaviors on the base execution path that might be replaced.
 
-## 6. Ví dụ độc lập: quan sát fragment được chọn
+## 6. Standalone Example: Observing the Selected Fragment
 
-Ví dụ dưới chỉ dùng cơ chế composition, chưa tạo Spring repository bean và chưa truy cập database. Các implementation là POJO được tạo trực tiếp; chúng không cần dependency injection.
+The example below uses only the composition mechanism, without creating a Spring repository bean or accessing a database. Implementations are directly instantiated POJOs; they require no dependency injection.
 
 ```java
 import java.lang.reflect.Method;
@@ -336,7 +336,7 @@ public class CompositionDemo {
 }
 ```
 
-Đầu ra kỳ vọng cho ví dụ chữ ký trùng nhau này:
+Expected output for this overlapping-signature example:
 
 ```text
 original size: 1
@@ -345,32 +345,32 @@ selected: primary
 reversed: secondary
 ```
 
-Đây là kết quả kỳ vọng của mã minh họa, không phải log đã đo từ một lần chạy trong bài.
+This is the expected output of the illustrative code, not a measured log from a run executed in this article.
 
-### 6.1. Điều ví dụ chứng minh về mô hình
+### 6.1. What the Example Demonstrates About the Model
 
-- `append` giữ nguyên collection cũ và tạo collection mới.
-- Cả hai fragment đóng góp cùng chữ ký đơn giản `label()`.
-- Thay đổi thứ tự các fragment phù hợp làm thay đổi implementation được gọi trong ví dụ.
-- Không có bước tự động gọi cả hai implementation rồi ghép hai chuỗi kết quả.
+- `append` leaves the old collection unchanged and produces a new collection.
+- Both fragments contribute the same simple `label()` signature.
+- Changing the order of matching fragments changes which implementation is invoked in the example.
+- There is no automatic step invoking both implementations and merging two result strings.
 
-### 6.2. Điều ví dụ chưa tạo ra
+### 6.2. What the Example Does Not Create
 
-`RepositoryComposition.of(...)` không tự đăng ký một bean vào Spring, không scan tên hậu tố `Impl` và không tự áp dụng transaction advice.
+`RepositoryComposition.of(...)` does not register a bean into Spring, does not scan `Impl`-suffixed names, and does not automatically apply transaction advice.
 
-Nếu tự `new` một implementation có field cần Spring inject, field đó chưa được cấp dependency chỉ vì đối tượng được đặt vào composition. Vì vậy, các delegate ở ví dụ độc lập cố ý không dùng `EntityManager` hay template.
+If you manually `new` an implementation with fields expecting Spring injection, those fields will not receive dependencies merely because the object was placed in a composition. Therefore, the delegates in the standalone example intentionally do not use `EntityManager` or templates.
 
-### 6.3. Validation có phạm vi hữu hạn
+### 6.3. Validation Has Finite Scope
 
-`validateImplementation()` kiểm tra phần implementation của composition theo cơ chế hạ tầng. Nó không kiểm tra kết nối database, tính đúng nghiệp vụ, transaction hoặc hiệu quả truy vấn.
+`validateImplementation()` checks the implementation part of the composition per the infrastructure mechanism. It does not check database connectivity, business correctness, transactions, or query efficiency.
 
-Structural fragment chưa được gắn đối tượng thực thi cần được hoàn thiện trong mô hình phù hợp trước khi trông đợi method nghiệp vụ chạy được.
+A structural fragment without an attached executable object must be completed within the appropriate model before expecting business methods to run.
 
-## 7. Ví dụ repository ghép hai custom fragment
+## 7. Repository Example Composing Two Custom Fragments
 
-Phần này chuyển từ cơ chế độc lập sang repository do Spring Data tạo. Ví dụ dùng JPA để có truy cập dữ liệu cụ thể; annotation JPA không phải yêu cầu chung cho mọi store.
+This section moves from the standalone mechanism to a repository created by Spring Data. The example uses JPA for concrete data access; JPA annotations are not a universal requirement for every store.
 
-Giả định có datasource, `EntityManagerFactory`, transaction manager và repository scanning phù hợp. Các kiểu nằm cùng một package repository/domain hoặc trong phạm vi mà cấu hình có thể phát hiện.
+It assumes a datasource, `EntityManagerFactory`, transaction manager, and appropriate repository scanning. Types live in the same repository/domain package or within a scope discoverable by configuration.
 
 ### 7.1. Domain
 
@@ -413,7 +413,7 @@ public class Customer {
 }
 ```
 
-### 7.2. Hai hợp đồng fragment
+### 7.2. Two Fragment Contracts
 
 ```java
 import java.util.List;
@@ -431,9 +431,9 @@ public interface CustomerStatistics {
 }
 ```
 
-Đây là các interface chức năng thông thường. Chúng không cần mở rộng `Repository` để đóng vai trò fragment được ghép vào repository cụ thể.
+These are ordinary functional interfaces. They do not need to extend `Repository` to serve as fragments composed into a concrete repository.
 
-### 7.3. Các implementation theo JPA
+### 7.3. JPA Implementations
 
 ```java
 import java.util.List;
@@ -479,11 +479,11 @@ public class CustomerStatisticsImpl
 }
 ```
 
-Tên implementation đi theo fragment: `ActiveCustomerLookupImpl` và `CustomerStatisticsImpl` với hậu tố mặc định `Impl`. Đặt chúng trong phạm vi phát hiện phù hợp với cấu hình repository.
+Implementation names follow the fragments: `ActiveCustomerLookupImpl` and `CustomerStatisticsImpl` with the default `Impl` suffix. Place them in a discovery scope matching the repository configuration.
 
-Các triển khai này cần được hạ tầng Spring tạo/quản lý để xử lý dependency như `@PersistenceContext`. Không tạo chúng bằng `new` trong service rồi kỳ vọng có một `EntityManager` được inject.
+These implementations must be created/managed by Spring infrastructure to resolve dependencies such as `@PersistenceContext`. Do not instantiate them with `new` in a service and expect an `EntityManager` to be injected.
 
-### 7.4. Repository tổng hợp hợp đồng
+### 7.4. Repository Aggregating the Contracts
 
 ```java
 import java.util.List;
@@ -503,20 +503,20 @@ public interface CustomerRepository
 }
 ```
 
-Repository công bố nhiều loại method:
+The repository exposes multiple kinds of methods:
 
-| Method | Đường thực thi dự kiến |
+| Method | Expected execution path |
 | --- | --- |
-| `save(customer)` | Triển khai cơ sở của module nếu không bị custom fragment thay thế |
-| `findById(id)` | Thao tác cơ sở theo định danh |
+| `save(customer)` | Module base implementation unless overridden by a custom fragment |
+| `findById(id)` | Base identifier operation |
 | `loadActiveCustomers()` | `ActiveCustomerLookupImpl` |
 | `countActiveCustomers()` | `CustomerStatisticsImpl` |
-| `findByEmail(email)` | Cơ chế query method của module |
-| `hasActiveCustomers()` | Default method, sau đó gọi method thống kê trên repository |
+| `findByEmail(email)` | Module query method mechanism |
+| `hasActiveCustomers()` | Default method, which then invokes the statistics method on the repository |
 
-Phần custom ở ví dụ không cần viết lại CRUD. Phần CRUD cũng không cần biết chi tiết JPQL của hai fragment.
+The custom portion in the example does not need to rewrite CRUD. The CRUD portion also does not need to know the JPQL details of the two fragments.
 
-### 7.5. Sử dụng từ một service
+### 7.5. Using from a Service
 
 ```java
 import java.util.List;
@@ -544,58 +544,58 @@ public class CustomerReportService {
 }
 ```
 
-Ví dụ đặt ranh giới giao dịch đọc tại service JPA và giả định lời gọi đi qua bean proxy phù hợp. Composition tự nó không tạo ranh giới này.
+The example places the read transaction boundary on the JPA service and assumes calls pass through the appropriate bean proxy. Composition itself does not create this boundary.
 
-Các implementation MongoDB, JDBC hoặc store khác có thể dùng template/API tương ứng cho cùng ý tưởng đóng góp hành vi. Khả năng mapping, giao dịch và câu truy vấn phải được xác nhận theo module.
+MongoDB, JDBC, or other store implementations can use their corresponding template/API for the same behavior-contribution idea. Mapping, transactions, and query capabilities must be verified per module.
 
-## 8. Composition nằm ở đâu trong repository proxy?
+## 8. Where Does Composition Sit in the Repository Proxy?
 
-Không phải mọi method của repository đều được xử lý bằng cách tìm một custom fragment.
+Not every repository method is handled by looking up a custom fragment.
 
-Ở một đường tạo proxy của Commons tại mốc 3.5.0, factory ghép target implementation vào composition, tạo proxy và bổ sung các interceptor cho default method, query method và implementation method. [RepositoryFactorySupport 3.5.0](https://github.com/spring-projects/spring-data-commons/blob/3.5.0/src/main/java/org/springframework/data/repository/core/support/RepositoryFactorySupport.java)
+In a Commons proxy-creation path at milestone 3.5.0, the factory composes the target implementation into the composition, creates the proxy, and attaches interceptors for default methods, query methods, and implementation methods. [RepositoryFactorySupport 3.5.0](https://github.com/spring-projects/spring-data-commons/blob/3.5.0/src/main/java/org/springframework/data/repository/core/support/RepositoryFactorySupport.java)
 
-Có thể hình dung theo trách nhiệm:
+You can picture it by responsibility:
 
 ```mermaid
 flowchart TD
     A["Caller"] --> B["Repository proxy"]
-    B --> C["Default method khi phù hợp"]
+    B --> C["Default method when applicable"]
     B --> D["Query method execution"]
     B --> E["Implementation method execution"]
     E --> F["RepositoryComposition"]
     F --> G["Custom fragment"]
-    F --> H["Fragment chức năng theo module"]
-    F --> I["Triển khai cơ sở"]
-    G --> J["API hoặc dependency của implementation"]
+    F --> H["Module functional fragment"]
+    F --> I["Base implementation"]
+    G --> J["Implementation API or dependencies"]
     H --> J
     I --> J
 ```
 
-Sơ đồ không biểu diễn chính xác thứ tự tất cả advisor/interceptor của mọi phiên bản.
+The diagram does not represent the exact order of every advisor/interceptor across all versions.
 
-### 8.1. Derived query không cần một lớp `Impl` cho từng method
+### 8.1. Derived Queries Do Not Need an `Impl` Class per Method
 
-`findByEmail` trong ví dụ có thể được nhận diện và thực thi như query method. Nó không đòi hỏi một class `FindByEmailImpl`.
+`findByEmail` in the example can be recognized and executed as a query method. It does not require a `FindByEmailImpl` class.
 
-`QueryExecutorMethodInterceptor` có cơ chế xử lý các method đã được phân loại là query. Khi không thuộc nhánh query tương ứng, lời gọi có thể tiếp tục đến các thành phần thực thi khác. [QueryExecutorMethodInterceptor 3.5.0](https://github.com/spring-projects/spring-data-commons/blob/3.5.0/src/main/java/org/springframework/data/repository/core/support/QueryExecutorMethodInterceptor.java)
+`QueryExecutorMethodInterceptor` has a mechanism for handling methods classified as queries. When a call does not belong to that query branch, it can proceed to other execution components. [QueryExecutorMethodInterceptor 3.5.0](https://github.com/spring-projects/spring-data-commons/blob/3.5.0/src/main/java/org/springframework/data/repository/core/support/QueryExecutorMethodInterceptor.java)
 
-Không coi `RepositoryComposition` là bộ phân tích tên method để tự dựng mọi JPQL, SQL hoặc query document.
+Do not treat `RepositoryComposition` as a method-name parser that automatically generates all JPQL, SQL, or document queries.
 
-### 8.2. Thiếu fragment có thể làm lỗi xuất hiện ở nhánh khác
+### 8.2. Missing a Fragment Can Surface Errors in Another Branch
 
-Nếu một custom implementation không được phát hiện, method có thể không còn được phân loại theo ý định ban đầu. Hạ tầng có thể thử xử lý nó như query method và báo lỗi thuộc tính hoặc tạo query.
+If a custom implementation is not discovered, the method may no longer be classified as originally intended. The infrastructure may try to handle it as a query method and report a property or query-creation error.
 
-Vì thế, gặp lỗi parser ở một method dự định là custom không có nghĩa chỉ cần đổi tên method. Cần kiểm tra fragment đã được ghép thật chưa.
+Therefore, hitting a parser error on a method intended to be custom does not mean you only need to rename the method. Check whether the fragment was actually composed.
 
-### 8.3. Default method có đường xử lý riêng
+### 8.3. Default Methods Have Their Own Handling Path
 
-`hasActiveCustomers` có thân Java trên interface. Khi thân đó gọi `countActiveCustomers` qua repository, method thống kê được xử lý theo hợp đồng repository tương ứng.
+`hasActiveCustomers` has a Java body on the interface. When that body invokes `countActiveCustomers` through the repository, the statistics method is handled per the corresponding repository contract.
 
-Không suy ra mọi default method là một fragment implementation độc lập. Cũng không đồng nhất cơ chế gọi default method của repository với một lần gọi nội bộ trên service target trong mọi mô hình AOP.
+Do not infer that every default method is a standalone fragment implementation. Nor should you equate a repository default method call with an internal self-invocation on a service target in every AOP model.
 
-## 9. Override method cơ sở và nguy cơ gọi vòng lại proxy
+## 9. Overriding Base Methods and Proxy Self-Invocation Risks
 
-Custom fragment có thể cung cấp chữ ký trùng method cơ sở, chẳng hạn:
+A custom fragment can provide a signature matching a base method, for example:
 
 ```java
 public interface ValidatedSave<T> {
@@ -604,41 +604,41 @@ public interface ValidatedSave<T> {
 }
 ```
 
-Nếu repository kết hợp fragment đó với CRUD và có implementation phù hợp, custom method có thể thay đường lưu cơ sở theo độ ưu tiên composition.
+If a repository combines that fragment with CRUD and has a matching implementation, the custom method can replace the base save path according to composition precedence.
 
-Cần xác định rõ:
+You must clearly determine:
 
-- Custom method chỉ kiểm tra hay còn chịu trách nhiệm lưu?
-- Đối tượng nào thực hiện thao tác lưu cuối cùng?
-- Cách nhận diện entity mới có được giữ đúng không?
-- Auditing, callback và optimistic locking còn chạy qua đường nào?
-- Giao dịch bao trùm phần nào?
+- Does the custom method only validate or is it also responsible for saving?
+- Which object performs the final save operation?
+- Is new-entity detection preserved properly?
+- Which path do auditing, callbacks, and optimistic locking still run through?
+- What scope does the transaction cover?
 
-Không inject lại cùng repository rồi gọi chính `save` từ implementation đang override `save` và kỳ vọng “rơi xuống base”. Lời gọi có thể quay lại chính đường custom, gây vòng lặp hoặc tạo vấn đề dependency.
+Do not inject the same repository back into the overriding implementation and invoke `save` expecting it to "fall through to base". The call may re-enter the custom path, causing a loop or dependency issues.
 
-Muốn delegation, dùng một tầng truy cập hoặc cơ chế tùy biến phù hợp đã được thiết kế rõ. Khi mục tiêu là đổi hành vi cơ sở cho nhiều repository, việc tùy biến base repository là một lựa chọn khác cần cân nhắc theo module.
+To delegate, use a dedicated access layer or a properly designed customization mechanism. When the goal is to change base behavior across multiple repositories, customizing the base repository is another option to evaluate per module.
 
-## 10. Bất biến của composition và an toàn khi dùng chung
+## 10. Composition Immutability and Safety When Shared
 
-API mô tả composition là bất biến và thread-safe. Điều đó liên quan đến đối tượng tổ chức lookup và các fragment của nó, không phải một lời bảo đảm tự động cho mọi implementation nghiệp vụ.
+The API describes composition as immutable and thread-safe. That applies to the object organizing lookups and its fragments, not an automatic guarantee for every business implementation.
 
-Ví dụ một singleton fragment không nên giữ trạng thái kiểu:
+For example, a singleton fragment should not hold state like:
 
 ```java
-// Không dùng mutable field này để ghi nhớ ngữ cảnh mỗi request
-// trong một implementation singleton dùng chung:
+// Do not use this mutable field to remember per-request context
+// in a shared singleton implementation:
 // private Long currentCustomerId;
 ```
 
-Hai lời gọi đồng thời có thể cần xử lý customer khác nhau. Trạng thái của từng lời gọi nên được truyền qua tham số hoặc một cơ chế ngữ cảnh được thiết kế phù hợp.
+Two concurrent calls may need to process different customers. Per-call state should be passed via parameters or a properly designed context mechanism.
 
-Nếu cùng một fragment được tái sử dụng bởi nhiều repository, không mặc định đối tượng implementation tự biết repository nào vừa gọi nó. Metadata theo lời gọi, nếu cần, phải được hỗ trợ và cấu hình đúng; không tự tạo một field dùng chung để nhớ “repository hiện tại”.
+If the same fragment is reused across multiple repositories, do not assume the implementation object automatically knows which repository just invoked it. Per-call metadata, if needed, must be supported and configured properly; do not create a shared field to remember the "current repository".
 
-Tương tự, composition thread-safe không làm một dependency lưu trữ tùy ý trở nên an toàn khi chia sẻ. Sử dụng tài nguyên theo cách mà module và framework hỗ trợ.
+Likewise, a thread-safe composition does not make an arbitrary storage dependency safe to share. Use resources in the way supported by the module and framework.
 
-## 11. Quan sát tập fragment khi chẩn đoán
+## 11. Observing the Fragment Set During Diagnosis
 
-Khi đang giữ composition trong ví dụ độc lập hoặc trong một điểm mở rộng phù hợp, có thể quan sát các fragment:
+When holding a composition in a standalone example or inside an appropriate extension point, you can inspect the fragments:
 
 ```java
 for (RepositoryFragment<?> fragment : composition.getFragments()) {
@@ -654,103 +654,103 @@ for (RepositoryFragment<?> fragment : composition.getFragments()) {
 }
 ```
 
-Đoạn mã giúp trả lời fragment nào có chữ ký và implementation nào được gắn. Nó chưa tự xác nhận phần nào thắng cho một method cụ thể; cần xét lookup và lời gọi đó.
+This snippet helps answer which fragments contribute signatures and which implementations are attached. It does not by itself confirm which one wins for a specific method; you must examine lookup and that invocation.
 
-Không mặc định mọi composition nội bộ đều được đăng ký thành Spring bean để có thể gọi `context.getBean(RepositoryComposition.class)`. Khi cần xem composition thực tế của factory, dùng debugger, log hoặc điểm mở rộng phù hợp với phiên bản/module.
+Do not assume every internal composition is registered as a Spring bean so you can call `context.getBean(RepositoryComposition.class)`. When you need to inspect a factory's actual composition, use a debugger, logs, or an extension point appropriate for the version/module.
 
-### Các câu hỏi nên đi theo thứ tự
+### Questions to Follow in Order
 
-1. Method được gọi có thật trong interface repository không?
-2. Nó được phân loại là default, query, base hay custom method?
-3. Fragment mong muốn có được phát hiện và ghép vào không?
-4. Fragment có implementation object được cấp dependency không?
-5. Chữ ký có khớp theo chiến lược lookup không?
-6. Có fragment khác hoặc method cơ sở trùng chữ ký không?
-7. Đường thực thi đã chọn có tài nguyên và giao dịch cần thiết không?
+1. Does the invoked method actually exist on the repository interface?
+2. Is it classified as a default, query, base, or custom method?
+3. Was the desired fragment discovered and composed in?
+4. Does the fragment have an implementation object supplied with its dependencies?
+5. Does the signature match under the lookup strategy?
+6. Does another fragment or base method share an overlapping signature?
+7. Does the chosen execution path have the required resources and transactions?
 
-Không kết luận từ tên lớp proxy hoặc chỉ từ việc bean repository tồn tại.
+Do not draw conclusions from the proxy class name or merely from the repository bean existing.
 
-## 12. Các lỗi dễ gặp
+## 12. Common Pitfalls
 
-| Biểu hiện | Điểm cần kiểm tra |
+| Symptom | What to inspect |
 | --- | --- |
-| Custom method bị báo như query sai thuộc tính | Fragment interface, implementation và quy tắc phát hiện |
-| Implementation có field `EntityManager` là `null` | Đối tượng có được Spring quản lý và inject đúng không |
-| Method đi vào fragment khác dự kiến | Thứ tự, chữ ký trùng và chiến lược lookup |
-| Gọi append nhưng số fragment sử dụng không đổi | Có giữ đối tượng mới trả về không |
-| Structural fragment không thực thi được | Chưa có implementation phù hợp cho cấu trúc đó |
-| Override save nhưng không có dữ liệu được lưu | Custom method đã thay hành vi và chưa có delegation lưu đúng |
-| Override save bị gọi lặp | Có quay lại cùng method trên cùng repository proxy không |
-| Composition độc lập chạy được nhưng repository thật lỗi | Cần kiểm tra thêm discovery, metadata, proxy, DI và store |
-| Query method bị hiểu là phải có fragment riêng | Phân biệt query execution với implementation composition |
-| Fragment dùng chung gặp dữ liệu ngữ cảnh lẫn nhau | Kiểm tra mutable state và vòng đời implementation |
+| Custom method reported as a query with invalid property | Fragment interface, implementation, and discovery rules |
+| Implementation has a `null` `EntityManager` field | Is the object managed and properly injected by Spring? |
+| Method routes to a different fragment than expected | Ordering, overlapping signatures, and lookup strategy |
+| Called append, yet active fragment count did not change | Did you retain the newly returned object? |
+| Structural fragment cannot execute | No matching implementation has been supplied for that structure |
+| Overrode save, yet no data is persisted | Custom method replaced the behavior without proper save delegation |
+| Overridden save recurses infinitely | Is it calling back into the same method on the same repository proxy? |
+| Standalone composition works, yet real repository fails | Also check discovery, metadata, proxy, DI, and store |
+| Query method assumed to require its own fragment | Distinguish query execution from implementation composition |
+| Shared fragment mixes context data across calls | Check mutable state and implementation lifecycle |
 
-Đối với quy ước tên, mô hình theo fragment dùng tên implementation dựa trên interface fragment. Cách gắn mọi custom method vào một lớp mang tên repository cộng `Impl` là mô hình lịch sử; khi gặp mã kiểu đó, cần đối chiếu cơ chế được dự án và phiên bản hỗ trợ trước khi thay đổi.
+Regarding naming conventions, the fragment model bases implementation names on the fragment interface. Putting all custom methods into a class named after the repository plus `Impl` is the historical model; when encountering such code, verify which mechanism the project and version support before modifying it.
 
-## 13. Cách kiểm chứng khi áp dụng vào dự án
+## 13. How to Verify When Applying to a Project
 
-### 13.1. Kiểm tra cơ chế thuần Java
+### 13.1. Verify the Pure Java Mechanism
 
-Dùng ví dụ `LabelProvider` để xác nhận:
+Use the `LabelProvider` example to confirm:
 
-- Danh sách cũ không đổi sau `append`.
-- Danh sách mới chứa các fragment theo thứ tự mong muốn.
-- Với cùng chữ ký phù hợp, phần thực thi được chọn đúng.
-- Không có implementation nào tự được gọi như một bước tiếp theo nếu thiết kế không có delegation.
+- The old list remains unchanged after `append`.
+- The new list contains fragments in the desired order.
+- With matching overlapping signatures, the expected implementation is selected.
+- No implementation is automatically called as a follow-up step unless delegation is designed.
 
-Đây là kiểm tra cơ chế composition, không phải kiểm tra Spring container hoặc database.
+This tests the composition mechanism, not the Spring container or database.
 
-### 13.2. Kiểm tra repository proxy thật
+### 13.2. Verify a Real Repository Proxy
 
-Trong một context đã cấu hình:
+In a configured context:
 
-- Lấy `CustomerRepository` từ Spring.
-- Chuẩn bị fixture có customer active và inactive trong store kiểm tra.
-- Gọi `loadActiveCustomers` và xác nhận dữ liệu theo điều kiện của fragment.
-- Gọi `countActiveCustomers` và xác nhận kết quả trong fixture có kiểm soát.
-- Gọi một method CRUD và một derived query để phân biệt các nhánh.
-- Nếu có override, tạo tình huống phân biệt được custom implementation với base implementation.
+- Obtain `CustomerRepository` from Spring.
+- Prepare fixtures containing active and inactive customers in the test store.
+- Call `loadActiveCustomers` and verify data matches the fragment's criteria.
+- Call `countActiveCustomers` and verify the result against the controlled fixture.
+- Call a CRUD method and a derived query to distinguish branches.
+- If an override exists, create a scenario that distinguishes the custom implementation from the base implementation.
 
-Không chỉ kiểm tra custom implementation bằng cách gọi trực tiếp rồi coi như đã chứng minh repository proxy ghép nó đúng.
+Do not test only the custom implementation by calling it directly and treat that as proof the repository proxy composed it properly.
 
-### 13.3. Kiểm tra các hành vi đi kèm riêng
+### 13.3. Verify Accompanying Behaviors Separately
 
-Nếu fragment thực hiện thao tác ghi, thêm kiểm tra giao dịch, callback, auditing và version theo module.
+If a fragment performs writes, add tests for transactions, callbacks, auditing, and versioning per module.
 
-Nếu dựa vào generic hoặc argument conversion, dùng dữ liệu và chữ ký làm lộ sự khác biệt kiểu thay vì chỉ kiểm tra một method không tham số.
+If relying on generics or argument conversion, use data and signatures that expose type differences rather than testing only a zero-argument method.
 
-Các mục này là hướng thực hành. Bài không tuyên bố các ví dụ đã được chạy trong một application context cụ thể.
+These items are practical guidelines. This article does not claim the examples were executed in a specific application context.
 
-## 14. Bài tập củng cố
+## 14. Reinforcement Exercises
 
-### Tình huống A: append nhưng composition không có fragment mới
+### Scenario A: append called, yet composition lacks the new fragment
 
-Mã gọi `composition.append(fragment)` rồi tiếp tục dùng biến cũ.
+The code calls `composition.append(fragment)` and keeps using the old variable.
 
-**Giải thích:** phép append trả composition mới. Cần dùng giá trị trả về.
+**Explanation:** `append` returns a new composition. You must use the return value.
 
-### Tình huống B: hai implementation cùng xử lý một chữ ký
+### Scenario B: two implementations handle the same signature
 
-Nhóm phát triển mong cả hai chạy theo thứ tự để kiểm tra rồi lưu.
+The team expects both to run in sequence to validate and then save.
 
-**Giải thích:** composition chọn phần phù hợp để thực thi; nó không tự biến các fragment thành chuỗi before/after. Cần thiết kế delegation hoặc dùng cơ chế advice phù hợp cho mục tiêu đó.
+**Explanation:** composition selects the matching implementation to execute; it does not automatically turn fragments into a before/after chain. Design explicit delegation or use an appropriate advice mechanism for that goal.
 
-### Tình huống C: tự tạo fragment JPA bằng `new`
+### Scenario C: instantiating a JPA fragment with `new`
 
-Implementation được đưa vào composition nhưng `EntityManager` chưa được inject.
+The implementation is added to composition, yet `EntityManager` is never injected.
 
-**Giải thích:** tạo composition không tự chạy vòng đời dependency injection. Cần một implementation đã được cấp dependency theo mô hình quản lý phù hợp.
+**Explanation:** building a composition does not automatically run dependency injection lifecycles. You need an implementation supplied with its dependencies under the proper management model.
 
-### Tình huống D: có chữ ký structural nên cho rằng method đã có thân
+### Scenario D: assuming a structural fragment already has method bodies
 
-Một structural fragment được dùng như bằng chứng hành vi nghiệp vụ đã sẵn sàng.
+A structural fragment is treated as evidence that business behavior is ready.
 
-**Giải thích:** cấu trúc và implementation là hai phần khác nhau. Cần hoàn thiện phần thực thi và kiểm tra đường gọi.
+**Explanation:** structure and implementation are separate. You must complete the executable part and verify the call path.
 
-### Tình huống E: custom method bị báo lỗi suy diễn tên
+### Scenario E: custom method fails with a name-derivation error
 
-Method dự kiến gọi fragment nhưng framework báo không có một thuộc tính tương ứng.
+The method is intended to invoke a fragment, yet the framework reports no matching property exists.
 
-**Hướng xử lý:** kiểm tra discovery và composition trước khi sửa tên query. Implementation có thể chưa được ghép vào repository như mong muốn.
+**Resolution:** check discovery and composition before renaming the query. The implementation may not have been composed into the repository as intended.
 
-`RepositoryFragment` đóng góp từng phần hợp đồng và implementation; `RepositoryFragments` giữ chúng có thứ tự; `RepositoryComposition` lựa chọn và gọi phần thực thi phù hợp. Giữ rõ ba vai trò này giúp bạn mở rộng repository mà vẫn kiểm soát được thứ tự, phạm vi delegation và hành vi theo từng store.
+`RepositoryFragment` contributes individual slices of contracts and implementations; `RepositoryFragments` keeps them ordered; `RepositoryComposition` selects and invokes the matching execution target. Keeping these three roles clear lets you extend repositories while maintaining control over ordering, delegation scope, and store-specific behavior.

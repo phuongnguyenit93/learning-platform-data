@@ -1,19 +1,19 @@
-# Ánh xạ instance_id sang tài nguyên của nhà cung cấp
+# Mapping instance_id to Provider Resources
 
-Khi platform yêu cầu cấp phát một service instance qua Open Service Broker API (OSB API), platform gửi một định danh instance_id trong URL. Định danh này thuộc về vòng đời dịch vụ mà platform quản lý. Nhà cung cấp hạ tầng có thể tạo một tài nguyên với ID riêng, chẳng hạn database ID, cloud resource ID hoặc Kubernetes object name. Service broker cần lưu mối quan hệ giữa hai định danh đó để có thể tiếp tục quản lý đúng tài nguyên trong các yêu cầu update, binding, deprovision và retry.
+When a platform requests provisioning of a service instance via the Open Service Broker API (OSB API), the platform sends an instance_id identifier in the URL. This identifier belongs to the service lifecycle managed by the platform. The infrastructure provider may create a resource with its own ID, such as a database ID, cloud resource ID, or Kubernetes object name. The service broker must persist the relationship between those two identifiers so it can continue managing the exact resource across update, binding, deprovision, and retry requests.
 
-Vì vậy, instance_id không nên được xem là ID của database hay tài nguyên cloud. Nó là khóa tham chiếu do platform cấp và được broker dùng để tìm bản ghi quản lý service instance. Broker phải ánh xạ khóa này tới thông tin service, plan, tenant, trạng thái vòng đời và định danh tài nguyên thực tế của nhà cung cấp.
+Therefore, instance_id should not be treated as the database or cloud resource ID itself. It is a platform-issued reference key used by the broker to look up the service instance management record. The broker must map this key to the service, plan, tenant, lifecycle state, and the actual provider resource identifier.
 
-Bài học này trình bày mô hình ánh xạ, cách lưu trạng thái bền vững, cách xử lý provision lặp, lỗi giữa chừng và thao tác bất đồng bộ, cùng cách dùng ánh xạ trong các thao tác vòng đời. Ví dụ tập trung vào Spring Cloud service broker quản lý PostgreSQL, nhưng cùng nguyên tắc có thể áp dụng cho Redis, RabbitMQ, object storage hoặc tài nguyên Kubernetes.
+This lesson covers the mapping model, durable state persistence, handling duplicate provisions, mid-flight failures, and asynchronous operations, as well as how mapping is used across lifecycle operations. Examples focus on a Spring Cloud service broker managing PostgreSQL, though the same principles apply to Redis, RabbitMQ, object storage, or Kubernetes resources.
 
-## 1. Hai định danh có vai trò khác nhau
+## 1. Two Identifiers with Different Roles
 
-Một yêu cầu provision thường có ít nhất hai định danh quan trọng:
+A provision request typically involves at least two key identifiers:
 
-- instance_id: định danh service instance do platform gửi cho broker.
-- provider_resource_id: định danh tài nguyên do API nhà cung cấp trả về sau khi tạo tài nguyên.
+- instance_id: the service instance identifier sent by the platform to the broker.
+- provider_resource_id: the resource identifier returned by the provider's API after creating the resource.
 
-Ví dụ, platform gửi yêu cầu tạo instance với ID osb-instance-7f2a. Broker gọi API của nhà cung cấp để tạo database. Nhà cung cấp trả về resource ID db-98135. Broker lưu quan hệ giữa hai giá trị này.
+For example, the platform sends a request to create an instance with ID osb-instance-7f2a. The broker calls the provider's API to create a database. The provider returns resource ID db-98135. The broker persists the relationship between these two values.
 
 ~~~text
 Platform
@@ -29,31 +29,31 @@ Provider
   database ID = db-98135
 ~~~
 
-Khi platform gửi yêu cầu deprovision cho osb-instance-7f2a, broker tra cứu bản ghi tương ứng, lấy db-98135 rồi gọi API xóa tài nguyên. Broker không cần platform biết ID nội bộ của nhà cung cấp.
+When the platform sends a deprovision request for osb-instance-7f2a, the broker looks up the corresponding record, retrieves db-98135, and calls the API to delete the resource. The broker does not require the platform to know the provider's internal ID.
 
-Việc tách định danh mang lại một số lợi ích:
+Separating these identifiers brings several benefits:
 
-- Platform và broker duy trì hợp đồng OSB ổn định dù nhà cung cấp thay đổi cách đặt ID.
-- Broker có thể đổi nhà cung cấp hoặc chuyển tài nguyên sang hệ thống khác mà vẫn giữ định danh instance phía platform theo chính sách tương thích.
-- Thông tin chi tiết của provider được giữ trong lớp tích hợp của broker.
-- Broker có thể quản lý trạng thái và phục hồi sau khi tiến trình ứng dụng khởi động lại.
-- Các thao tác vòng đời có thể tìm đúng tài nguyên mà không phải tìm kiếm bằng tên hiển thị hoặc tham số người dùng.
+- The platform and broker maintain a stable OSB contract even if the provider changes its ID naming scheme.
+- The broker can change providers or migrate resources to another system while preserving the platform-side instance identifier per compatibility policies.
+- Provider-specific details remain encapsulated within the broker's integration layer.
+- The broker can manage state and recover after application process restarts.
+- Lifecycle operations can locate the exact resource without searching by display name or user parameters.
 
-Không nên mặc định provider_resource_id bằng instance_id. Một số API cho phép client cung cấp tên tài nguyên, nhưng nhà cung cấp vẫn có thể trả về một ID riêng. Ngay cả khi hai giá trị tình cờ giống nhau trong một triển khai, mô hình dữ liệu vẫn nên thể hiện rõ hai vai trò.
+You should not assume provider_resource_id equals instance_id. Some APIs allow clients to supply a resource name, yet the provider may still return a separate ID. Even when the two values happen to match in one deployment, the data model should still clearly express both roles.
 
-## 2. Luồng ánh xạ khi provision
+## 2. Mapping Flow During Provisioning
 
-Một luồng provision điển hình gồm các bước:
+A typical provisioning flow consists of these steps:
 
-1. Platform gửi request tới endpoint service_instances với instance_id.
-2. Broker xác thực platform, kiểm tra service_id, plan_id và các tham số.
-3. Broker xác định tenant hoặc scope từ context đáng tin cậy.
-4. Broker tạo bản ghi service instance ở trạng thái đang cấp phát.
-5. Broker gọi API provider để tạo tài nguyên.
-6. Provider trả về resource ID và có thể trả thêm operation ID nếu xử lý bất đồng bộ.
-7. Broker lưu resource ID, trạng thái provider và các thông tin quản lý cần thiết.
-8. Khi tài nguyên sẵn sàng, broker chuyển instance sang trạng thái hoạt động.
-9. Broker trả phản hồi OSB phù hợp với kết quả đồng bộ hoặc bất đồng bộ.
+1. The platform sends a request to the service_instances endpoint with instance_id.
+2. The broker authenticates the platform and validates service_id, plan_id, and parameters.
+3. The broker determines the tenant or scope from trusted context.
+4. The broker creates a service instance record in the provisioning state.
+5. The broker calls the provider API to create the resource.
+6. The provider returns a resource ID and may also return an operation ID if handled asynchronously.
+7. The broker persists the resource ID, provider state, and required management metadata.
+8. Once the resource is ready, the broker transitions the instance to the active state.
+9. The broker returns an OSB response matching the synchronous or asynchronous outcome.
 
 ~~~mermaid
 sequenceDiagram
@@ -62,40 +62,40 @@ sequenceDiagram
     participant DB as Broker Database
     participant V as Provider API
     P->>B: Provision(instance_id, service_id, plan_id)
-    B->>DB: Tạo bản ghi PROVISIONING
+    B->>DB: Create PROVISIONING record
     B->>V: Create resource
     V-->>B: provider_resource_id
-    B->>DB: Lưu provider_resource_id
-    B->>V: Kiểm tra trạng thái tài nguyên
+    B->>DB: Save provider_resource_id
+    B->>V: Check resource status
     V-->>B: Ready
-    B->>DB: Chuyển instance sang ACTIVE
-    B-->>P: Provision thành công
+    B->>DB: Transition instance to ACTIVE
+    B-->>P: Provision succeeded
 ~~~
 
-Trong thực tế, provider có thể xử lý việc tạo tài nguyên trong thời gian dài. Khi đó broker lưu provider operation ID và trạng thái đang chạy, rồi cập nhật qua worker hoặc endpoint last_operation. Dù xử lý đồng bộ hay bất đồng bộ, quan hệ giữa instance_id và tài nguyên provider phải được lưu bền vững.
+In practice, the provider may take a long time to create the resource. In that case, the broker persists the provider operation ID and running state, then updates via a worker or the last_operation endpoint. Whether handled synchronously or asynchronously, the relationship between instance_id and the provider resource must be persisted durably.
 
-## 3. Mô hình dữ liệu ánh xạ
+## 3. Mapping Data Model
 
-Một bảng service_instance có thể lưu thông tin cốt lõi của mỗi instance. Thiết kế cụ thể phụ thuộc database và provider, nhưng nên có các nhóm trường sau:
+A service_instance table can store the core information for each instance. The exact design depends on the database and provider, but it should include the following groups of fields:
 
-| Trường | Mục đích |
+| Field | Purpose |
 |---|---|
-| service_instance_id | ID do platform gửi, dùng làm khóa tra cứu chính |
-| service_id | Service definition được chọn từ catalog |
-| plan_id | Plan được chọn khi provision |
-| tenant_id | Tenant hoặc scope sở hữu instance |
-| platform_context | Thông tin context cần thiết để phục vụ vòng đời |
-| provider_name | Nhà cung cấp hoặc adapter được dùng |
-| provider_account | Tài khoản, project hoặc subscription phía provider |
-| provider_region | Region hoặc zone chứa tài nguyên |
-| provider_resource_id | ID tài nguyên thực tế do provider trả về |
-| provider_operation_id | ID thao tác bất đồng bộ phía provider, nếu có |
-| state | Trạng thái vòng đời nội bộ |
-| request_fingerprint | Dấu vân tay của yêu cầu provision ban đầu |
-| created_at / updated_at | Thời điểm tạo và cập nhật |
-| version | Số phiên bản để kiểm soát cập nhật đồng thời |
+| service_instance_id | Platform-sent ID used as the primary lookup key |
+| service_id | Service definition selected from the catalog |
+| plan_id | Plan selected during provisioning |
+| tenant_id | Tenant or scope owning the instance |
+| platform_context | Context information needed to support the lifecycle |
+| provider_name | Provider or adapter used |
+| provider_account | Account, project, or subscription on the provider side |
+| provider_region | Region or zone hosting the resource |
+| provider_resource_id | Actual resource ID returned by the provider |
+| provider_operation_id | Provider-side asynchronous operation ID, if any |
+| state | Internal lifecycle state |
+| request_fingerprint | Fingerprint of the initial provision request |
+| created_at / updated_at | Creation and update timestamps |
+| version | Version number for concurrent update control |
 
-Ví dụ lược đồ SQL:
+Example SQL schema:
 
 ~~~sql
 CREATE TABLE service_instance (
@@ -116,17 +116,17 @@ CREATE TABLE service_instance (
 );
 ~~~
 
-Khóa chính service_instance_id giúp broker tra cứu instance theo ID mà platform gửi. Nếu một broker phục vụ nhiều platform độc lập có thể tạo ID trùng nhau, cần xác định namespace hoặc phạm vi định danh phù hợp. Ví dụ, có thể dùng khóa ghép platform_id + service_instance_id nếu hợp đồng triển khai cho phép nhiều không gian định danh.
+The service_instance_id primary key lets the broker look up instances by the ID the platform sends. If one broker serves multiple independent platforms that could generate colliding IDs, an appropriate namespace or identifier scope must be defined. For example, a composite key of platform_id + service_instance_id can be used if the deployment contract permits multiple identifier spaces.
 
-Thông tin provider cần đủ để tìm đúng tài nguyên. Chỉ lưu provider_resource_id có thể chưa đủ nếu cùng một provider có nhiều tài khoản hoặc region. Khi gọi API provider, broker có thể cần cả account, project, subscription, region hoặc cluster tương ứng.
+Provider details must be sufficient to locate the exact resource. Storing only provider_resource_id may not be enough if the same provider has multiple accounts or regions. When calling the provider API, the broker may also need the corresponding account, project, subscription, region, or cluster.
 
-Không nên dùng tên database, tên namespace hoặc tên hiển thị làm khóa duy nhất nếu provider cho phép đổi tên. Các tên đó có thể được lưu để hỗ trợ quan sát, nhưng thao tác quản lý nên dựa trên định danh ổn định do provider cấp hoặc khóa tra cứu đã được thiết kế rõ.
+Do not use database names, namespace names, or display names as unique keys if the provider allows renaming. Those names may be stored for observability, but management operations should rely on stable provider-assigned identifiers or a well-designed lookup key.
 
-## 4. Lưu thông tin binding riêng với service instance
+## 4. Storing Binding Information Separately from Service Instances
 
-Service instance và service binding có vòng đời khác nhau. Một instance có thể có nhiều binding, mỗi binding thường đại diện cho quyền truy cập của một consumer.
+Service instances and service bindings have different lifecycles. One instance can have many bindings, each typically representing access privileges for a single consumer.
 
-Có thể lưu bảng service_binding riêng:
+A separate service_binding table can be stored:
 
 ~~~sql
 CREATE TABLE service_binding (
@@ -143,13 +143,13 @@ CREATE TABLE service_binding (
 );
 ~~~
 
-Khi platform yêu cầu bind, broker tra cứu service instance theo instance_id rồi tạo thông tin binding tương ứng. Nếu provider có đối tượng riêng cho binding, broker lưu thêm provider_binding_id. Nếu binding chỉ tạo database user hoặc credential, broker có thể lưu tham chiếu tới secret trong secret store thay vì lưu credential dạng rõ trong bảng.
+When the platform requests a bind, the broker looks up the service instance by instance_id and creates the corresponding binding data. If the provider has a dedicated object for the binding, the broker also saves provider_binding_id. If binding only creates a database user or credential, the broker can store a reference to the secret in a secret store instead of storing plaintext credentials in the table.
 
-Khi unbind, broker dùng binding_id để tìm đúng binding và thu hồi quyền truy cập. Việc unbind thường không xóa service instance hay tài nguyên gốc. Deprovision mới là thao tác thu hồi instance, vì vậy không nên xóa bản ghi service instance khi một binding bị thu hồi.
+When unbinding, the broker uses binding_id to find the exact binding and revoke access. Unbinding normally does not delete the service instance or underlying resource. Deprovision is the operation that tears down the instance, so never delete the service instance record when a single binding is revoked.
 
-## 5. Thiết kế entity trong Spring Boot
+## 5. Entity Design in Spring Boot
 
-Với Spring Boot và Spring Data JPA, có thể biểu diễn service instance bằng một entity. Ví dụ dưới đây minh họa các trường định danh, trạng thái và optimistic locking:
+With Spring Boot and Spring Data JPA, a service instance can be represented as an entity. The example below illustrates identifier, state, and optimistic locking fields:
 
 ~~~java
 package com.example.broker.persistence;
@@ -245,7 +245,7 @@ public class ServiceInstanceEntity {
 }
 ~~~
 
-Trạng thái nội bộ có thể được biểu diễn bằng enum:
+Internal states can be represented by an enum:
 
 ~~~java
 public enum InstanceState {
@@ -258,9 +258,9 @@ public enum InstanceState {
 }
 ~~~
 
-Các trạng thái trên là mô hình nội bộ minh họa. Broker có thể bổ sung trạng thái như PROVISIONING_UNKNOWN hoặc DELETE_PENDING nếu cần phân biệt rõ hơn các tình huống phục hồi.
+These states are an illustrative internal model. The broker can add states such as PROVISIONING_UNKNOWN or DELETE_PENDING if finer-grained recovery distinction is needed.
 
-Repository cung cấp thao tác tìm theo ID:
+The repository provides lookup by ID:
 
 ~~~java
 public interface ServiceInstanceRepository
@@ -274,13 +274,13 @@ public interface ServiceInstanceRepository
 }
 ~~~
 
-Khi triển khai thực tế, cần bổ sung constructor, factory method hoặc mapper để tạo entity nhất quán. Không nên cho nhiều lớp nghiệp vụ tự sửa trực tiếp các trường định danh và trạng thái mà không đi qua quy tắc chuyển trạng thái của broker.
+In a real implementation, add constructors, factory methods, or mappers to construct entities consistently. Do not let multiple business classes directly mutate identifier and state fields without going through the broker's state transition rules.
 
-## 6. Lấy instance_id từ request OSB và tra cứu bản ghi
+## 6. Extracting instance_id from the OSB Request and Looking Up the Record
 
-Trong các thao tác vòng đời, platform đưa instance_id vào URL. Spring Cloud Open Service Broker nhận request và chuyển thông tin tới service handler theo abstraction của framework. Handler cần dùng ID đó để tìm bản ghi nội bộ.
+Across lifecycle operations, the platform places instance_id in the URL. Spring Cloud Open Service Broker receives the request and passes the information to the service handler per the framework's abstraction. The handler must use that ID to locate the internal record.
 
-Một service quản lý có thể cung cấp method tra cứu:
+A management service can expose a lookup method:
 
 ~~~java
 @Service
@@ -299,29 +299,29 @@ public class ServiceInstanceRegistry {
 }
 ~~~
 
-InstanceNotFoundException là exception nghiệp vụ của ứng dụng. Lớp chuyển đổi lỗi OSB cần ánh xạ nó sang response phù hợp với hợp đồng của endpoint và phiên bản framework.
+InstanceNotFoundException is an application business exception. The OSB error translation layer must map it to a response compliant with the endpoint contract and framework version.
 
-Khi tra cứu, broker phải kiểm tra tenant hoặc context của request có khớp với tenant sở hữu bản ghi hay không. Chỉ biết instance_id không đủ để cho phép người gọi thao tác trên instance. Nếu một request đã được xác thực nhưng thuộc tenant khác, broker cần từ chối theo chính sách phân quyền.
+During lookup, the broker must verify whether the request's tenant or context matches the tenant that owns the record. Merely knowing instance_id is not enough to permit a caller to operate on an instance. If an authenticated request belongs to a different tenant, the broker must reject it per authorization policy.
 
-Không nên tìm instance bằng cách nhận tenant_id từ một parameter tùy ý rồi bỏ qua danh tính đã xác thực. Context của platform cần được kiểm tra theo cấu hình tích hợp và danh tính của platform client.
+Do not look up an instance by taking tenant_id from an arbitrary parameter and ignoring the authenticated identity. Platform context must be checked against integration configuration and the platform client's identity.
 
-## 7. Tạo bản ghi ánh xạ trước khi gọi provider
+## 7. Creating the Mapping Record Before Calling the Provider
 
-Một thiết kế hữu ích là tạo bản ghi nội bộ ở trạng thái PROVISIONING trước khi gọi API provider. Điều này giúp broker có dấu vết bền vững về request ngay cả khi tiến trình bị dừng giữa chừng.
+A helpful design pattern is creating the internal record in the PROVISIONING state before calling the provider API. This gives the broker a durable trail of the request even if the process terminates mid-flight.
 
-Luồng xử lý:
+Processing flow:
 
-1. Kiểm tra instance_id đã tồn tại hay chưa.
-2. Nếu chưa có, tạo bản ghi PROVISIONING với service ID, plan ID, tenant và request fingerprint.
-3. Commit bản ghi trước khi gọi provider.
-4. Gọi provider để tạo tài nguyên.
-5. Lưu provider_resource_id và operation ID nếu có.
-6. Theo dõi cho tới khi tài nguyên sẵn sàng.
-7. Chuyển trạng thái sang ACTIVE.
+1. Check whether instance_id already exists.
+2. If not, create a PROVISIONING record with service ID, plan ID, tenant, and request fingerprint.
+3. Commit the record before calling the provider.
+4. Call the provider to create the resource.
+5. Save provider_resource_id and the operation ID if any.
+6. Monitor until the resource is ready.
+7. Transition the state to ACTIVE.
 
-Không nên giữ một transaction database mở trong suốt thời gian gọi API cloud có thể mất vài phút. Transaction dài dễ giữ khóa, làm cạn connection pool và gây tranh chấp. Thay vào đó, dùng các transaction ngắn để ghi trạng thái trước và sau từng bước bên ngoài.
+Do not hold a database transaction open for the entire duration of a cloud API call that may take several minutes. Long transactions easily hold locks, exhaust connection pools, and cause contention. Instead, use short transactions to write state before and after each external step.
 
-Có thể minh họa bằng service orchestration:
+This can be illustrated with an orchestration service:
 
 ~~~java
 public ProvisionResult provision(ProvisionCommand command) {
@@ -347,58 +347,58 @@ public ProvisionResult provision(ProvisionCommand command) {
 }
 ~~~
 
-Các method instanceWriter nên thực hiện transaction ngắn và kiểm tra trạng thái hiện tại. Ví dụ chỉ cho phép attach provider resource khi instance còn ở trạng thái PROVISIONING hoặc một trạng thái phục hồi được xác định trước.
+The instanceWriter methods should execute short transactions and check the current state. For example, allow attaching a provider resource only while the instance is still in PROVISIONING or a predefined recovery state.
 
-Đoạn code là cấu trúc minh họa cho orchestration, không phải một implementation hoàn chỉnh của ProvisionService trong mọi phiên bản Spring Cloud Open Service Broker. Cần ánh xạ kết quả sang kiểu response mà phiên bản framework đang dùng yêu cầu.
+This snippet illustrates orchestration structure, not a complete ProvisionService implementation for all Spring Cloud Open Service Broker versions. Map the result to the response type required by the framework version in use.
 
-## 8. Idempotency khi platform gửi lại provision
+## 8. Idempotency When the Platform Resends Provision
 
-Platform có thể retry khi timeout hoặc mất kết nối. Ví dụ broker đã nhận request, provider đã tạo database nhưng response bị mất trên đường truyền. Platform không biết tài nguyên đã được tạo hay chưa và gửi lại request với cùng instance_id.
+The platform may retry on timeouts or dropped connections. For example, the broker received the request, the provider created the database, but the response was lost in transit. The platform does not know whether the resource was created and resends the request with the same instance_id.
 
-Broker phải nhận diện request lặp để không tạo thêm tài nguyên. Có thể dùng instance_id làm khóa tra cứu chính và kết hợp với request fingerprint:
+The broker must detect the duplicate request so it does not create another resource. You can use instance_id as the primary lookup key combined with the request fingerprint:
 
-- Nếu chưa có bản ghi, bắt đầu provision.
-- Nếu đã có bản ghi với cùng service ID, plan ID và nội dung yêu cầu tương đương, tiếp tục hoặc trả kết quả dựa trên trạng thái hiện tại.
-- Nếu đã có bản ghi nhưng request mới có service hoặc plan khác, từ chối xung đột theo hợp đồng OSB.
-- Nếu instance đang provision, không khởi tạo một thao tác provider thứ hai.
-- Nếu instance đã ACTIVE, trả kết quả phù hợp với ngữ nghĩa idempotency và trạng thái hiện tại.
+- If no record exists, start provisioning.
+- If a record exists with the same service ID, plan ID, and equivalent request content, continue or return a result based on current state.
+- If a record exists but the new request has a different service or plan, reject with a conflict per the OSB contract.
+- If the instance is currently provisioning, do not start a second provider operation.
+- If the instance is already ACTIVE, return a result matching idempotency semantics and current state.
 
-Request fingerprint có thể được tạo từ các trường có ý nghĩa của request như service ID, plan ID, tenant context đã chuẩn hóa và parameters đã canonicalize. Không đưa secret thô vào fingerprint. Nếu request chứa credential hoặc dữ liệu nhạy cảm, cần xử lý riêng bằng cách loại bỏ hoặc dùng cơ chế hash có khóa phù hợp.
+The request fingerprint can be computed from meaningful request fields such as service ID, plan ID, normalized tenant context, and canonicalized parameters. Do not include raw secrets in the fingerprint. If the request contains credentials or sensitive data, handle them separately by stripping them or using an appropriate keyed hash.
 
-Provider cũng nên nhận idempotency key ổn định nếu API của họ hỗ trợ. Có thể dùng instance_id kết hợp với operation type và số lần thay đổi logic. Với lần provision đầu, một khóa ổn định giúp provider trả lại cùng kết quả khi broker retry lệnh tạo tài nguyên.
+The provider should also receive a stable idempotency key if its API supports one. You can use instance_id combined with the operation type and a logical change sequence number. For the initial provision, a stable key helps the provider return the same result when the broker retries the resource creation call.
 
-Nếu provider không hỗ trợ idempotency key, broker có thể dùng deterministic resource name hoặc tag chứa correlation ID để tìm tài nguyên đã được tạo trước khi gửi lệnh tạo mới. Cách này phụ thuộc khả năng truy vấn và tính duy nhất của provider.
+If the provider does not support idempotency keys, the broker can use deterministic resource names or tags carrying a correlation ID to search for an already-created resource before issuing a new create command. This approach depends on the provider's query capabilities and uniqueness guarantees.
 
-## 9. Xử lý cửa sổ lỗi giữa provider và database broker
+## 9. Handling the Failure Window Between Provider and Broker Database
 
-Một tình huống khó xảy ra khi provider đã tạo tài nguyên thành công nhưng broker chưa kịp lưu provider_resource_id.
+A tricky scenario occurs when the provider has successfully created the resource, but the broker has not yet saved provider_resource_id.
 
-Ví dụ:
+For example:
 
-1. Broker tạo bản ghi PROVISIONING.
-2. Broker gửi lệnh tạo database.
-3. Provider tạo database db-98135.
-4. Provider trả response.
-5. Tiến trình broker bị dừng trước khi cập nhật database nội bộ.
+1. The broker creates the PROVISIONING record.
+2. The broker sends the create database command.
+3. The provider creates database db-98135.
+4. The provider returns a response.
+5. The broker process crashes before updating its internal database.
 
-Sau khi khởi động lại, bản ghi vẫn ở trạng thái PROVISIONING và chưa có provider_resource_id. Nếu broker tạo lại tài nguyên mà không kiểm tra, có thể phát sinh database thứ hai.
+After restart, the record is still in PROVISIONING and lacks provider_resource_id. If the broker creates the resource again without checking, a second database may be created.
 
-Để giảm rủi ro, có thể kết hợp các cơ chế:
+To reduce this risk, combine these mechanisms:
 
-- Provider idempotency key: gửi cùng một key cho các lần retry của cùng thao tác.
-- Deterministic name: đặt tên tài nguyên dựa trên một định danh ổn định đã được kiểm tra giới hạn và quy tắc của provider.
-- Provider tags/labels: gắn service_instance_id hoặc correlation ID vào metadata tài nguyên.
-- Lookup before create: trước khi tạo lại, tìm tài nguyên có tag hoặc tên tương ứng.
-- Reconciliation: quét bản ghi đang provision và đối chiếu với tài nguyên thực tế.
-- Operation journal: lưu từng bước và mã thao tác provider để có thể tiếp tục.
+- Provider idempotency key: send the same key on retries of the same operation.
+- Deterministic name: name the resource based on a stable identifier checked against provider rules and limits.
+- Provider tags/labels: attach service_instance_id or a correlation ID to resource metadata.
+- Lookup before create: before recreating, search for a resource with the matching tag or name.
+- Reconciliation: scan provisioning records and compare them against actual resources.
+- Operation journal: record each step and provider operation code so execution can resume.
 
-Không nên dùng instance_id trực tiếp làm tên tài nguyên nếu nó có thể chứa ký tự không hợp lệ, vượt độ dài hoặc làm lộ định danh nội bộ. Có thể tạo tên rút gọn hoặc mã hóa phù hợp, nhưng phải lưu quan hệ giữa tên đó và instance_id.
+Do not use instance_id directly as the resource name if it may contain invalid characters, exceed length limits, or expose internal identifiers. You can derive a shortened or encoded name, provided you store the relationship between that name and instance_id.
 
-## 10. Lưu trạng thái thao tác bất đồng bộ
+## 10. Storing Asynchronous Operation State
 
-Một số provider trả operation ID thay vì tạo xong tài nguyên ngay. Ví dụ API tạo database trả task-456 với trạng thái ACCEPTED. Broker cần lưu provider_operation_id cùng service_instance_id.
+Some providers return an operation ID instead of finishing resource creation immediately. For example, a database creation API returns task-456 with status ACCEPTED. The broker needs to store provider_operation_id alongside service_instance_id.
 
-Bản ghi thao tác riêng có thể có cấu trúc:
+A separate operation record can have the following structure:
 
 ~~~sql
 CREATE TABLE provider_operation (
@@ -415,165 +415,164 @@ CREATE TABLE provider_operation (
 );
 ~~~
 
-Khi platform gọi last_operation, broker tra cứu trạng thái thao tác nội bộ dựa trên service_instance_id và operation identifier mà broker đã trả về theo hợp đồng OSB. Nếu provider còn xử lý, broker báo đang thực hiện; khi provider hoàn tất, broker cập nhật bản ghi instance và operation.
+When the platform calls last_operation, the broker looks up the internal operation state using service_instance_id and the operation identifier returned by the broker per the OSB contract. If the provider is still processing, the broker reports in progress; when the provider finishes, the broker updates both the instance and operation records.
 
-Không nên phụ thuộc vào một request HTTP đang mở để giữ trạng thái. Broker có thể chạy nhiều replica, restart hoặc nhận request last_operation từ một replica khác. Trạng thái phải được lưu trong kho dùng chung và có khả năng đọc nhất quán phù hợp.
+Do not rely on an open HTTP request to hold state. The broker may run multiple replicas, restart, or receive a last_operation request on a different replica. State must be stored in shared storage with appropriate read consistency.
 
-Cũng cần phân biệt operation ID của broker với operation ID của provider. Platform theo dõi thao tác theo contract OSB; broker dùng provider operation ID để gọi API nhà cung cấp. Hai ID có thể khác nhau và cần được ánh xạ nếu framework hoặc logic nghiệp vụ yêu cầu.
+Also distinguish the broker's operation ID from the provider's operation ID. The platform tracks operations per the OSB contract; the broker uses the provider operation ID to call the provider's API. The two IDs may differ and must be mapped if the framework or business logic requires it.
 
-## 11. Dùng ánh xạ trong update
+## 11. Using Mapping During Updates
 
-Khi platform yêu cầu update service instance, broker tra cứu instance_id để lấy:
+When the platform requests a service instance update, the broker looks up instance_id to retrieve:
 
-- provider_resource_id hiện tại.
-- service ID và plan ID hiện tại.
-- tenant sở hữu instance.
-- provider account và region.
-- trạng thái instance và operation đang chạy.
+- The current provider_resource_id.
+- The current service ID and plan ID.
+- The tenant owning the instance.
+- The provider account and region.
+- The instance state and any in-progress operation.
 
-Sau đó broker xác minh service ID và plan đích trong request, kiểm tra khả năng update và gọi provider bằng provider_resource_id.
+The broker then verifies the target service ID and plan in the request, checks updateability, and calls the provider using provider_resource_id.
 
-Ví dụ, platform yêu cầu nâng cấp PostgreSQL từ plan small sang production. Broker không tạo database mới theo instance_id khác. Nó tìm database đang gắn với instance_id đó và yêu cầu provider thay đổi compute hoặc storage theo chính sách. Nếu provider yêu cầu tạo tài nguyên mới để migration, broker phải lưu thêm mapping hoặc quan hệ thay thế và chỉ chuyển mapping chính sau khi migration thành công.
+For example, the platform requests upgrading PostgreSQL from the small plan to production. The broker does not create a new database under a different instance_id. It finds the database attached to that instance_id and asks the provider to adjust compute or storage per policy. If the provider requires creating a new resource for migration, the broker must store an additional mapping or replacement relationship and switch the primary mapping only after migration succeeds.
 
-Không nên cập nhật plan_id trong bản ghi nội bộ trước khi provider hoàn thành thay đổi nếu thao tác có thể thất bại. Có thể lưu target_plan_id riêng trong operation để thể hiện mục tiêu đang thực hiện. Khi hoàn tất, broker commit plan mới cùng trạng thái provider thực tế.
+Do not update plan_id in the internal record before the provider finishes applying the change if the operation can fail. You can store target_plan_id separately in the operation to represent the in-flight target. Once complete, the broker commits the new plan alongside the actual provider state.
 
-## 12. Dùng ánh xạ trong binding và deprovision
+## 12. Using Mapping During Binding and Deprovisioning
 
 ### 12.1. Binding
 
-Khi platform gửi yêu cầu bind với instance_id và binding_id, broker tra cứu service instance, xác minh tenant, trạng thái ACTIVE và khả năng binding. Sau đó broker dùng provider_resource_id để tạo quyền truy cập hoặc đối tượng binding ở provider.
+When the platform sends a bind request with instance_id and binding_id, the broker looks up the service instance, verifies the tenant, ACTIVE state, and bindability. The broker then uses provider_resource_id to create access credentials or a binding object at the provider.
 
-Ví dụ với PostgreSQL:
+Example with PostgreSQL:
 
-- instance_id ánh xạ tới database ID db-98135.
-- binding_id xác định một consumer cụ thể.
-- Broker tạo database user riêng cho binding đó.
-- Broker lưu provider binding ID hoặc tham chiếu secret.
-- Broker trả credentials qua response binding theo hợp đồng OSB.
+- instance_id maps to database ID db-98135.
+- binding_id identifies a specific consumer.
+- The broker creates a dedicated database user for that binding.
+- The broker saves the provider binding ID or secret reference.
+- The broker returns credentials in the binding response per the OSB contract.
 
-Không nên tạo một credential dùng chung cho tất cả binding nếu cần thu hồi quyền riêng cho từng ứng dụng. Secret cần được bảo vệ và không được ghi vào log.
+Do not create a single shared credential across all bindings if individual applications need independent access revocation. Secrets must be protected and never logged.
 
-### 12.2. Deprovision
+### 12.2. Deprovisioning
 
-Khi platform yêu cầu deprovision, broker tra cứu instance_id và lấy provider_resource_id. Broker xác minh service/plan/context cần thiết rồi gọi provider để xóa tài nguyên.
+When the platform requests deprovisioning, the broker looks up instance_id and retrieves provider_resource_id. The broker verifies the required service/plan/context and calls the provider to delete the resource.
 
-Nếu provider trả trạng thái đang xóa, broker giữ bản ghi ở DEPROVISIONING và theo dõi operation. Chỉ khi xác nhận tài nguyên đã được thu hồi, broker mới đánh dấu instance đã deprovision hoặc chuyển bản ghi sang trạng thái lưu trữ theo chính sách.
+If the provider returns a deleting status, the broker keeps the record in DEPROVISIONING and tracks the operation. Only after confirming the resource has been reclaimed does the broker mark the instance deprovisioned or move the record to an archived state per policy.
 
-Việc giữ lại tombstone hoặc bản ghi lịch sử có thể hữu ích để xử lý retry và điều tra. Nếu xóa hẳn bản ghi ngay sau khi provider xóa, broker có thể mất dấu vết để nhận diện request DELETE lặp hoặc phát hiện tài nguyên mồ côi. Chính sách lưu trữ cần cân bằng giữa khả năng idempotency, audit và yêu cầu bảo vệ dữ liệu.
+Keeping a tombstone or history record can be useful for handling retries and investigations. Deleting the record immediately after the provider deletes the resource can cause the broker to lose the trail needed to recognize repeated DELETE requests or detect orphaned resources. Retention policies should balance idempotency, auditing, and data protection requirements.
 
-## 13. Tenant context và phân tách quyền sở hữu
+## 13. Tenant Context and Ownership Isolation
 
-Một broker có thể phục vụ nhiều organization, space, project hoặc tenant. Khi đó, mapping không chỉ là instance_id sang provider_resource_id; nó còn phải ghi nhận ai sở hữu instance.
+A broker may serve multiple organizations, spaces, projects, or tenants. In that case, mapping is not only instance_id to provider_resource_id; it must also record who owns the instance.
 
-Thông tin tenant có thể đến từ context mà platform gửi cùng request, nhưng broker phải kiểm tra nó trong phạm vi danh tính platform đã xác thực. Không được coi mọi trường trong request body là bằng chứng quyền sở hữu.
+Tenant info may come from the context sent by the platform with the request, but the broker must validate it within the scope of the authenticated platform identity. Never treat arbitrary fields in the request body as proof of ownership.
 
-Khi truy xuất một instance, cần kiểm tra đồng thời:
+When accessing an instance, check all of the following together:
 
-- instance_id tồn tại.
-- tenant hoặc context của caller được phép truy cập instance.
-- service ID và plan ID khớp với thao tác.
-- trạng thái hiện tại cho phép thực hiện thao tác.
-- provider account/region được lấy từ bản ghi đáng tin cậy, không lấy từ input tùy ý.
+- instance_id exists.
+- The caller's tenant or context is permitted to access the instance.
+- Service ID and plan ID match the operation.
+- Current state permits the operation.
+- Provider account/region come from the trusted stored record, not arbitrary input.
 
-Nếu broker dùng một tài khoản cloud chung để tạo tài nguyên cho nhiều tenant, provider_resource_id cần được lưu cùng provider account và tenant mapping. Nếu mỗi tenant có tài khoản provider riêng, cần lưu thông tin tham chiếu tới credential hoặc secret manager phù hợp. Không lưu access key dạng rõ trong bản ghi service instance.
+If the broker uses a shared cloud account to create resources for multiple tenants, provider_resource_id must be stored alongside the provider account and tenant mapping. If each tenant has its own provider account, store a reference to the appropriate credential or secret manager entry. Never store plaintext access keys in the service instance record.
 
-## 14. Phục hồi và đối soát mapping
+## 14. Recovery and Mapping Reconciliation
 
-Theo thời gian, trạng thái broker và provider có thể lệch nhau. Ví dụ, người vận hành xóa thủ công database trên cloud, hoặc broker mất kết nối sau khi provider hoàn tất thao tác.
+Over time, broker state and provider state can drift. For instance, an operator manually deletes a database in the cloud, or the broker loses connectivity right after the provider finishes an operation.
 
-Reconciliation là quy trình đối chiếu bản ghi nội bộ với tài nguyên thực tế để phát hiện và xử lý sai lệch.
+Reconciliation is the process of comparing internal records against actual resources to detect and resolve discrepancies.
 
-Một số trường hợp cần phát hiện:
+Cases to detect:
 
-| Trạng thái broker | Trạng thái provider | Cách xử lý gợi ý |
+| Broker state | Provider state | Suggested handling |
 |---|---|---|
-| PROVISIONING, chưa có resource ID | Có tài nguyên mang tag tương ứng | Gắn lại resource ID và tiếp tục kiểm tra |
-| ACTIVE, có resource ID | Provider không tìm thấy tài nguyên | Đánh dấu UNKNOWN hoặc cần xử lý, kiểm tra xóa ngoài hệ thống |
-| ACTIVE | Tài nguyên tồn tại nhưng cấu hình khác plan | Cảnh báo drift và quyết định reconcile hoặc yêu cầu operator |
-| DEPROVISIONING | Provider đã xóa tài nguyên | Hoàn tất deprovision và giải phóng trạng thái |
-| Không có bản ghi broker | Provider có tài nguyên gắn tag broker | Xác định orphan resource và xử lý theo chính sách |
-| PROVISIONING quá thời hạn | Provider operation vẫn chạy | Tiếp tục polling hoặc đưa vào hàng đợi phục hồi |
+| PROVISIONING, no resource ID yet | Resource exists with matching tag | Reattach resource ID and continue checking |
+| ACTIVE, has resource ID | Provider cannot find resource | Mark UNKNOWN or needs attention; investigate out-of-band deletion |
+| ACTIVE | Resource exists, but config differs from plan | Alert on drift and decide whether to reconcile or require operator action |
+| DEPROVISIONING | Provider already deleted resource | Complete deprovisioning and release state |
+| No broker record | Provider has resource with broker tag | Identify orphan resource and handle per policy |
+| PROVISIONING past timeout | Provider operation still running | Continue polling or move to recovery queue |
 
-Không nên tự động xóa mọi tài nguyên không có bản ghi broker ngay khi phát hiện. Tài nguyên có thể thuộc hệ thống khác hoặc đang trong một quy trình di chuyển. Cần dựa vào tag, provider account, thời gian, audit và quy tắc ownership để xác định tài nguyên mồ côi.
+Do not automatically delete every resource lacking a broker record the moment it is found. The resource may belong to another system or be part of a migration workflow. Rely on tags, provider account, timestamps, audit logs, and ownership rules to identify orphan resources.
 
-Reconciliation nên có khả năng chạy lặp an toàn, ghi lại hành động và tạo cảnh báo khi không thể tự động sửa. Với số lượng instance lớn, có thể phân trang theo provider, region hoặc tenant và đặt giới hạn tốc độ để không gây tải quá mức lên API nhà cung cấp.
+Reconciliation should be idempotent and safe to run repeatedly, log its actions, and alert when automatic remediation is not possible. With large instance counts, paginate by provider, region, or tenant and apply rate limits to avoid overloading provider APIs.
 
-## 15. Bảo mật thông tin ánh xạ
+## 15. Securing Mapping Data
 
-Mapping chứa các định danh nội bộ và thông tin có thể giúp truy cập tài nguyên. Cần bảo vệ dữ liệu này:
+Mapping contains internal identifiers and information that can facilitate resource access. Protect this data:
 
-- Giới hạn quyền đọc/ghi bảng service_instance và service_binding.
-- Không trả provider_resource_id nếu platform không cần biết.
-- Không lưu credential dạng rõ trong bảng mapping.
-- Lưu tham chiếu secret hoặc mã định danh secret trong secret manager.
-- Mã hóa dữ liệu nhạy cảm khi lưu và khi truyền.
-- Ghi audit cho các thao tác tạo, đổi mapping, xóa và reconciliation.
-- Không ghi request chứa secret hoặc provider response nhạy cảm vào log.
-- Kiểm tra tenant ownership trước mọi thao tác dựa trên instance_id.
+- Restrict read/write permissions on service_instance and service_binding tables.
+- Do not return provider_resource_id if the platform does not need to know it.
+- Do not store plaintext credentials in mapping tables.
+- Store secret references or secret identifiers in a secret manager.
+- Encrypt sensitive data at rest and in transit.
+- Audit create, mapping update, delete, and reconciliation operations.
+- Do not log requests containing secrets or sensitive provider responses.
+- Check tenant ownership before any operation based on instance_id.
 
-ID khó đoán không phải cơ chế phân quyền. Kể cả khi instance_id là UUID ngẫu nhiên, broker vẫn phải xác thực caller và kiểm tra tenant trước khi cho phép thao tác.
+An unguessable ID is not an authorization mechanism. Even when instance_id is a random UUID, the broker must still authenticate the caller and check the tenant before allowing an operation.
 
-## 16. Lỗi thường gặp khi ánh xạ instance
+## 16. Common Pitfalls When Mapping Instances
 
-| Hiện tượng | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible cause | Remediation |
 |---|---|---|
-| Deprovision không tìm thấy tài nguyên | Chỉ lưu instance_id, không lưu provider_resource_id hoặc provider account | Lưu đầy đủ thông tin định tuyến tới provider |
-| Retry provision tạo hai database | Không có idempotency key hoặc lookup trước khi create | Dùng provider token, deterministic tag và reconciliation |
-| Update tác động nhầm tài nguyên | Tra cứu bằng tên hiển thị hoặc tham số không đáng tin cậy | Tra cứu bằng instance_id và mapping đã lưu |
-| Request của tenant khác truy cập instance | Không kiểm tra tenant ownership | Kiểm tra context với danh tính đã xác thực |
-| Broker restart làm mất trạng thái | Chỉ lưu mapping trong memory | Dùng database bền vững |
-| Nhiều replica ghi đè trạng thái | Không kiểm soát concurrency | Dùng optimistic locking hoặc transaction |
-| Provider đã tạo resource nhưng DB broker chưa lưu ID | Crash giữa hai hệ thống | Dùng idempotency, tag và reconciliation |
-| Unbind xóa nhầm service instance | Gộp dữ liệu binding và instance | Quản lý hai vòng đời bằng hai bản ghi riêng |
-| Xóa record ngay sau deprovision khiến retry khó xử lý | Không giữ tombstone hoặc lịch sử | Lưu trạng thái deprovisioned theo thời hạn chính sách |
-| Provider ID không đủ để định tuyến request | Thiếu account, project hoặc region | Lưu provider scope cùng resource ID |
+| Deprovision cannot find resource | Only stored instance_id, not provider_resource_id or provider account | Store complete routing info to the provider |
+| Provision retry creates two databases | No idempotency key or lookup before create | Use provider tokens, deterministic tags, and reconciliation |
+| Update modifies wrong resource | Looked up by display name or untrusted parameter | Look up by instance_id and stored mapping |
+| Another tenant's request accesses instance | No tenant ownership check | Cross-check context against authenticated identity |
+| Broker restart loses state | Stored mapping in memory only | Use a durable database |
+| Multiple replicas overwrite state | No concurrency control | Use optimistic locking or transactions |
+| Provider created resource, but broker DB lacks ID | Crash between two systems | Use idempotency, tags, and reconciliation |
+| Unbind accidentally deletes service instance | Combined binding and instance data | Manage the two lifecycles in two separate records |
+| Deleting record right after deprovision breaks retries | No tombstone or history retained | Retain deprovisioned state per policy retention period |
+| Provider ID alone cannot route request | Missing account, project, or region | Store provider scope alongside resource ID |
 
-## 17. Quy trình triển khai mapping trong Spring Cloud broker
+## 17. Steps to Implement Mapping in a Spring Cloud Broker
 
-Khi xây dựng chức năng ánh xạ instance_id, có thể thực hiện theo trình tự:
+When building instance_id mapping functionality, you can follow this sequence:
 
-1. Xác định platform nào gọi broker và phạm vi duy nhất của instance_id.
-2. Thiết kế entity service instance, binding và provider operation.
-3. Chọn database bền vững và tạo khóa, index, ràng buộc cần thiết.
-4. Lưu service ID, plan ID, tenant context và provider scope.
-5. Xây dựng repository tra cứu theo instance_id.
-6. Xây dựng provider adapter trả resource ID và operation ID.
-7. Tạo bản ghi PROVISIONING trước khi gọi provider.
-8. Thực hiện idempotency và xử lý request lặp.
-9. Cập nhật mapping sau khi provider trả kết quả.
-10. Dùng mapping trong update, binding, unbind và deprovision.
-11. Bổ sung reconciliation để phục hồi cửa sổ lỗi giữa broker và provider.
-12. Kiểm thử nhiều replica, timeout, retry, tenant mismatch và thao tác provider thất bại.
+1. Identify which platforms call the broker and the uniqueness scope of instance_id.
+2. Design the service instance, binding, and provider operation entities.
+3. Choose a durable database and create required keys, indexes, and constraints.
+4. Store service ID, plan ID, tenant context, and provider scope.
+5. Build a repository to look up by instance_id.
+6. Build a provider adapter that returns resource ID and operation ID.
+7. Create the PROVISIONING record before calling the provider.
+8. Implement idempotency and duplicate request handling.
+9. Update the mapping after the provider returns a result.
+10. Use the mapping in update, binding, unbind, and deprovision.
+11. Add reconciliation to recover from the failure window between broker and provider.
+12. Test multiple replicas, timeouts, retries, tenant mismatches, and failed provider calls.
 
-Nên tách các lớp theo trách nhiệm:
+Separate layers by responsibility:
 
-- OSB handler nhận request và chuyển dữ liệu giao thức sang command nghiệp vụ.
-- Instance service quản lý trạng thái và mapping.
-- Repository lưu dữ liệu bền vững.
-- Provider adapter gọi API nhà cung cấp.
-- Operation coordinator theo dõi thao tác dài.
-- Reconciliation worker đối chiếu trạng thái broker và provider.
+- OSB handler receives requests and converts protocol data into business commands.
+- Instance service manages state and mapping.
+- Repository persists data durably.
+- Provider adapter calls provider APIs.
+- Operation coordinator tracks long-running operations.
+- Reconciliation worker compares broker and provider states.
 
-Cách phân tách này giúp thay đổi provider mà không làm thay đổi logic định danh instance của platform.
+This separation allows changing providers without changing the platform's instance identification logic.
 
-## 18. Checklist kiểm tra mapping
+## 18. Mapping Verification Checklist
 
-- [ ] instance_id do platform gửi được lưu bền vững.
-- [ ] provider_resource_id được lưu riêng và không bị nhầm với instance_id.
-- [ ] Mapping bao gồm provider account, project hoặc region khi cần.
-- [ ] Service ID và plan ID được lưu để xử lý vòng đời.
-- [ ] Tenant ownership được xác định và kiểm tra ở mọi thao tác.
-- [ ] Bản ghi PROVISIONING được lưu trước khi gọi provider.
-- [ ] Request lặp không tạo tài nguyên trùng lặp.
-- [ ] Có cách phục hồi khi provider tạo tài nguyên nhưng broker chưa lưu ID.
-- [ ] Provider operation ID được lưu cho thao tác bất đồng bộ.
-- [ ] Update, binding và deprovision đều tra cứu mapping đúng.
-- [ ] Binding được lưu tách khỏi service instance.
-- [ ] Deprovision retry không xóa hoặc giải phóng trạng thái nhiều lần.
-- [ ] Trạng thái được bảo vệ khi nhiều replica cùng cập nhật.
-- [ ] Có reconciliation và phát hiện orphan resource.
-- [ ] Secret không được lưu dạng rõ trong bảng mapping hoặc log.
-- [ ] Có audit cho các thay đổi định danh và trạng thái.
+- [ ] Platform-sent instance_id is stored durably.
+- [ ] provider_resource_id is stored separately and not confused with instance_id.
+- [ ] Mapping includes provider account, project, or region when needed.
+- [ ] Service ID and plan ID are stored for lifecycle processing.
+- [ ] Tenant ownership is determined and verified on every operation.
+- [ ] PROVISIONING record is saved before calling the provider.
+- [ ] Duplicate requests do not create duplicate resources.
+- [ ] A recovery path exists when the provider created the resource before the broker saved its ID.
+- [ ] Provider operation ID is stored for asynchronous operations.
+- [ ] Update, binding, and deprovision all look up the mapping correctly.
+- [ ] Bindings are stored separately from service instances.
+- [ ] Deprovision retries do not delete or release state multiple times.
+- [ ] State is protected when multiple replicas update concurrently.
+- [ ] Reconciliation and orphan resource detection are in place.
+- [ ] Secrets are not stored in plaintext in mapping tables or logs.
+- [ ] Changes to identifiers and states are audited.
 
-Ánh xạ instance_id sang tài nguyên của nhà cung cấp là nền tảng để broker quản lý vòng đời service instance một cách đáng tin cậy. Platform giữ định danh của mình; broker lưu quan hệ tới provider resource ID, scope và trạng thái; provider adapter thực hiện thao tác trên tài nguyên thật. Khi mapping được lưu bền vững, có kiểm tra tenant, idempotency và reconciliation, broker có thể xử lý retry, restart và thay đổi nhà cung cấp mà vẫn quản lý đúng instance đã được platform tạo.
-
+Mapping instance_id to provider resources is the foundation for a broker to reliably manage the service instance lifecycle. The platform keeps its identifier; the broker stores the relationship to provider resource ID, scope, and state; the provider adapter executes operations on actual resources. When mapping is durably stored with tenant checks, idempotency, and reconciliation, the broker can handle retries, restarts, and provider changes while continuing to manage the exact instance created by the platform.

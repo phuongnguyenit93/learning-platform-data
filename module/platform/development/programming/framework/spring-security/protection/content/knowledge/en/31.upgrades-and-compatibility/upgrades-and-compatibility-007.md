@@ -1,60 +1,60 @@
-# Đối chiếu API xử lý proxy của Spring Boot và Spring Framework
+# Comparing Proxy-Handling APIs of Spring Boot and Spring Framework
 
-## 1. Vì sao xử lý forwarded headers là một thay đổi bảo mật khi nâng cấp?
+## 1. Why Is Forwarded-Header Handling a Security Change During Upgrades?
 
-Trong module **SPRING_SECURITY_HTTP_PROTECTION**, người học áp dụng các lớp phòng vệ HTTP và trình duyệt bằng Spring Security: **CSRF, CORS, security headers, CSP, HSTS, HTTP firewall và bảo vệ session**, trên cả **Servlet/Spring MVC** và **Reactive/WebFlux**. Bài **“Đối chiếu API xử lý proxy của Spring Boot và Spring Framework”** thuộc chương **Nâng cấp và tương thích**, tập trung vào cách phục hồi thông tin **scheme, host, port, prefix và client address** sau khi request đi qua reverse proxy, ingress hoặc load balancer.
+In the **SPRING_SECURITY_HTTP_PROTECTION** module, learners apply HTTP and browser defenses with Spring Security: **CSRF, CORS, security headers, CSP, HSTS, HTTP firewall, and session protection**, across both **Servlet/Spring MVC** and **Reactive/WebFlux**. The lesson **“Comparing Proxy-Handling APIs of Spring Boot and Spring Framework”** in the **Upgrades and Compatibility** chapter focuses on recovering **scheme, host, port, prefix, and client address** after requests pass through a reverse proxy, ingress, or load balancer.
 
-Ví dụ hệ thống học tập được công bố ở:
+For example, a learning platform is published at:
 
 ```text
 Browser: https://learn.example.com/academy/account/profile
              │ HTTPS :443
              ▼
 Ingress/TLS terminator
-             │ HTTP :8080, nội bộ
+             │ HTTP :8080, internal
              ▼
 Spring Boot app: http://10.0.0.12:8080/account/profile
 ```
 
-Ứng dụng cần phân biệt:
+The application must distinguish:
 
-- **Kênh client → proxy:** thực sự sử dụng HTTPS, public hostname `learn.example.com` và public prefix `/academy`.
-- **Kênh proxy → backend:** có thể là HTTP nội bộ, hostname private và path đã bỏ prefix.
-- **Metadata forwarded:** do proxy được tin cậy bổ sung để backend sinh URL, redirect và đánh giá scheme/host theo thông tin public.
-- **Trust boundary:** client internet có thể gửi giả `Forwarded` hoặc `X-Forwarded-*`, nên proxy phải **xóa hoặc thay thế những header không tin cậy** trước khi tạo header hợp lệ.
+- **Client → proxy channel:** actually uses HTTPS, public hostname `learn.example.com`, and public prefix `/academy`.
+- **Proxy → backend channel:** may use internal HTTP, a private hostname, and a stripped path.
+- **Forwarded metadata:** added by a trusted proxy so the backend generates URLs, redirects, and evaluates scheme/host using public metadata.
+- **Trust boundary:** internet clients can spoof `Forwarded` or `X-Forwarded-*`, so the proxy must **strip or overwrite untrusted headers** before emitting trusted ones.
 
-Nếu migration chọn sai API/strategy:
-- `Location` redirect có thể thành `http://10.0.0.12:8080/login` hoặc `https://attacker.example/login`.
-- OAuth2 Login callback có thể thành `http://internal:8080/login/oauth2/code/...`, không khớp redirect URI đã đăng ký.
-- HSTS hoặc `requiresChannel`/HTTPS redirects có thể thiếu hiệu lực hoặc tạo vòng lặp redirect.
-- Cookie `Secure`/`SameSite`, absolute URL, CORS origin validation hoặc CSRF bootstrap có thể lệch mô hình public.
-- Prefix `/academy` bị **thiếu hoặc nhân đôi** trong redirect, static asset và callback.
-- `securityMatcher`/`pathMatchers` có thể bị đặt theo public URL sai với path router thực sự nhận.
+If a migration chooses the wrong API/strategy:
+- `Location` redirects may become `http://10.0.0.12:8080/login` or `https://attacker.example/login`.
+- OAuth2 Login callbacks may become `http://internal:8080/login/oauth2/code/...`, failing to match registered redirect URIs.
+- HSTS or `requiresChannel`/HTTPS redirects may fail to apply or enter redirect loops.
+- `Secure`/`SameSite` cookies, absolute URLs, CORS origin validation, or CSRF bootstrapping may diverge from the public model.
+- The `/academy` prefix may be **dropped or duplicated** in redirects, static assets, and callbacks.
+- `securityMatcher`/`pathMatchers` may be written against the public URL rather than the path the router actually receives.
 
-**Điểm mấu chốt:** forwarded headers mô tả request từ góc nhìn bên ngoài. Chúng **không phải dữ liệu đủ tin cậy chỉ vì có tên bắt đầu bằng `X-Forwarded-`**, không tự xác thực user, không thay CSRF/CORS và không thay quyền theo object/tenant.
+**Key takeaway:** forwarded headers describe a request from the outside perspective. They are **not trustworthy simply because their names start with `X-Forwarded-`**, do not authenticate users, do not replace CSRF/CORS, and do not replace object/tenant authorization.
 
-### Kết quả học tập
+### Learning Outcomes
 
-Sau bài này, bạn có thể:
-1. Đọc và phân biệt RFC 7239 `Forwarded` và các header `X-Forwarded-*`.
-2. Chọn đúng cấu hình Spring Boot **3.x/4.0–4.1** so với **4.2+**, bao gồm thay tên property và lựa chọn header naming.
-3. Phân biệt **container-native** (Tomcat/Jetty/Reactor Netty) và **Spring Framework-level** xử lý forwarded headers.
-4. Cấu hình `ForwardedHeaderFilter` cho Servlet và `ForwardedHeaderTransformer` cho WebFlux đúng phiên bản.
-5. Giải thích thay đổi Spring Framework **7.1**, constructor boolean chọn header family và `X-Forwarded-Prefix` phải bật rõ ràng.
-6. Xây trust boundary và test chống **Host/proto/prefix spoofing**, redirect poisoning và thông tin client IP giả.
-7. Kiểm tra tác động tới Spring Security **HSTS, HTTPS redirect, OAuth2 callback, session/cookies, CSRF, CORS, CSP, HTTP firewall** và nhiều security chains.
-8. Viết ma trận hồi quy trước–sau nâng cấp với MockMvc, WebTestClient và HTTP qua ingress thật.
+After this lesson, you will be able to:
+1. Read and distinguish RFC 7239 `Forwarded` and `X-Forwarded-*` headers.
+2. Choose the right Spring Boot configuration for **3.x/4.0–4.1** versus **4.2+**, including renamed properties and header naming options.
+3. Distinguish **container-native** (Tomcat/Jetty/Reactor Netty) from **Spring Framework-level** forwarded-header processing.
+4. Configure `ForwardedHeaderFilter` for Servlet and `ForwardedHeaderTransformer` for WebFlux per version.
+5. Explain Spring Framework **7.1** changes, boolean constructors selecting a header family, and explicit opt-in for `X-Forwarded-Prefix`.
+6. Establish trust boundaries and write tests preventing **Host/proto/prefix spoofing**, redirect poisoning, and spoofed client IPs.
+7. Verify impacts on Spring Security **HSTS, HTTPS redirects, OAuth2 callbacks, sessions/cookies, CSRF, CORS, CSP, HTTP firewall**, and multiple security chains.
+8. Build a pre- and post-upgrade regression matrix using MockMvc, WebTestClient, and HTTP through real ingress.
 
-## 2. Forwarded header mô tả gì?
+## 2. What Do Forwarded Headers Describe?
 
-Một request HTTPS thực từ browser:
+A real HTTPS request from the browser:
 
 ```http
 GET /academy/account/profile HTTP/1.1
 Host: learn.example.com
 ```
 
-sau proxy có thể được chuyển cho backend:
+may be forwarded by the proxy to the backend as:
 
 ```http
 GET /account/profile HTTP/1.1
@@ -66,30 +66,30 @@ X-Forwarded-Prefix: /academy
 X-Forwarded-For: 203.0.113.10
 ```
 
-Địa chỉ và hostname trong ví dụ là **minh họa**. `203.0.113.10` thuộc dải địa chỉ dành cho tài liệu, không xác định một người dùng thật.
+Addresses and hostnames in this example are **illustrative**. `203.0.113.10` belongs to the documentation IP range and does not identify a real user.
 
-Các trường thường gặp:
+Common fields:
 
-| Trường | Ý nghĩa mong muốn | Điểm cần tránh |
+| Field | Intended meaning | Pitfalls to avoid |
 | --- | --- | --- |
-| `Host` | Host hiện tại của HTTP request, có thể là upstream host. | Không tự suy là public host. |
-| `Forwarded` | Header chuẩn RFC 7239, kết hợp `for`, `proto`, `host` và có thể nhiều hop. | Có thể do client giả nếu proxy không sanitize. |
-| `X-Forwarded-For` | Thông tin client/hops được proxy cung cấp. | Không tin phần tử đầu tiên hoặc cuối cùng vô điều kiện. |
-| `X-Forwarded-Proto` | Scheme client đến proxy, thường `https`/`http`. | Fake `https` có thể làm app tưởng request secure. |
-| `X-Forwarded-Host` | Host public ban đầu. | Fake host có thể tạo absolute redirect poisoning. |
-| `X-Forwarded-Port` | Port public, ví dụ 443. | Port không khớp host/scheme làm sai redirect. |
-| `X-Forwarded-Prefix` | Prefix public bị rewrite trước khi backend nhận. | Có thể bị nhân đôi, sai context path hoặc spoof. |
-| `X-Forwarded-Ssl` | Một convention legacy, có thể báo `on`. | Không phải mọi server/strategy đều hiểu giống nhau. |
+| `Host` | Current HTTP request host, possibly the upstream host. | Do not assume it is the public host. |
+| `Forwarded` | RFC 7239 standard header combining `for`, `proto`, `host`, and potentially multiple hops. | Can be spoofed by clients if the proxy fails to sanitize. |
+| `X-Forwarded-For` | Client/hop info supplied by proxies. | Never unconditionally trust the first or last element. |
+| `X-Forwarded-Proto` | Client-to-proxy scheme, usually `https`/`http`. | A spoofed `https` can trick the app into treating requests as secure. |
+| `X-Forwarded-Host` | Original public host. | A spoofed host can cause absolute redirect poisoning. |
+| `X-Forwarded-Port` | Public port, e.g., 443. | Port mismatching host/scheme corrupts redirects. |
+| `X-Forwarded-Prefix` | Public prefix stripped before reaching the backend. | Can be duplicated, break context paths, or be spoofed. |
+| `X-Forwarded-Ssl` | Legacy convention, e.g., `on`. | Not interpreted identically by all servers/strategies. |
 
-### RFC 7239 so với X-Forwarded-*
+### RFC 7239 vs. `X-Forwarded-*`
 
-Dạng chuẩn RFC 7239:
+RFC 7239 standard format:
 
 ```http
 Forwarded: for=203.0.113.10;proto=https;host=learn.example.com
 ```
 
-Dạng de-facto phổ biến:
+Common de-facto format:
 
 ```http
 X-Forwarded-For: 203.0.113.10
@@ -98,13 +98,13 @@ X-Forwarded-Host: learn.example.com
 X-Forwarded-Port: 443
 ```
 
-Các deployment có thể gửi một trong hai dạng, hoặc vô tình gửi **cả hai**. Với các phiên bản mới hơn, việc chọn loại nào được tiêu thụ là **một quyết định cấu hình**, không nên để framework đoán khi hai nguồn mâu thuẫn.
+Deployments may emit one format or inadvertently emit **both**. In newer versions, selecting which family is consumed is an **explicit configuration choice** rather than letting the framework guess when two sources conflict.
 
-**RFC 7239 không có tham số chuẩn dành riêng cho `X-Forwarded-Prefix`**. Prefix là phần mở rộng qua header riêng, thường phải bật rõ nếu thật sự cần.
+**RFC 7239 defines no dedicated standard parameter for `X-Forwarded-Prefix`.** Prefix handling is an extension via a separate header and normally requires explicit opt-in if truly needed.
 
-## 3. Trust boundary: điều kiện trước khi bật bất kỳ forwarded-header strategy nào
+## 3. Trust Boundary: Prerequisite Before Enabling Any Forwarded-Header Strategy
 
-Một kẻ gửi HTTP request trực tiếp có thể tự đặt:
+A direct HTTP sender can supply:
 
 ```http
 GET /login HTTP/1.1
@@ -115,77 +115,77 @@ X-Forwarded-Host: attacker.example
 X-Forwarded-Prefix: /malicious
 ```
 
-Nếu backend trực tiếp tin các header này, nó có thể:
-- Sinh `Location: https://attacker.example/...` khi redirect.
-- Tạo password-reset/login links hoặc OAuth redirect_uri dựa vào host sai.
-- Ghi nhận `isSecure()`/scheme sai trong security decisions.
-- Làm prefix phía client bị thay đổi ngoài ý muốn.
-- Ghi sai client IP, từ đó hỏng rate limiting hoặc audit.
+If the backend blindly trusts these headers, it may:
+- Emit `Location: https://attacker.example/...` on redirects.
+- Build password-reset/login links or OAuth `redirect_uri` values using the attacker's host.
+- Misread `isSecure()`/scheme in security decisions.
+- Corrupt client-facing prefixes unintentionally.
+- Record fake client IPs, breaking rate limiting or auditing.
 
-### Nguyên tắc bắt buộc
+### Mandatory Rule
 
-**Proxy tại ranh giới tin cậy phải xóa hoặc ghi đè cả `Forwarded` lẫn `X-Forwarded-*` đến từ client trước khi thêm metadata đáng tin cậy.** Chỉ xóa một nhóm rồi để nguyên nhóm còn lại vẫn có thể bị spoof.
+**The proxy at the trust boundary must strip or overwrite both `Forwarded` and `X-Forwarded-*` coming from clients before adding trusted metadata.** Clearing only one family while leaving the other intact still permits spoofing.
 
 ```mermaid
 flowchart TD
-    A["Internet client, header không tin cậy"] --> B["Trusted edge proxy"]
-    B --> C["Xóa/ghi đè Forwarded và X-Forwarded-* từ client"]
-    C --> D["Tạo một contract metadata public được duyệt"]
-    D --> E["Backend chỉ nhận request từ mạng/proxy được tin"]
-    E --> F{"Chọn một forwarding strategy"}
+    A["Internet client, untrusted headers"] --> B["Trusted edge proxy"]
+    B --> C["Strip/overwrite client Forwarded and X-Forwarded-*"]
+    C --> D["Emit one approved public metadata contract"]
+    D --> E["Backend accepts traffic only from trusted network/proxy"]
+    E --> F{"Choose one forwarding strategy"}
     F -- "Web server" --> G["Native container processing"]
     F -- "Framework" --> H["ForwardedHeaderFilter/Transformer"]
-    F -- "None" --> I["Không sử dụng forwarded metadata"]
+    F -- "None" --> I["Do not consume forwarded metadata"]
     G --> J["Spring Security + application"]
     H --> J
     I --> J
 ```
 
-**Framework không thể tự biết chắc header do proxy đáng tin hay client xấu tạo.** Bật `framework` hoặc `native` chỉ giải quyết **cách dùng header**, không chứng minh nguồn header đáng tin.
+**The framework cannot tell on its own whether a header came from a trusted proxy or a malicious client.** Enabling `framework` or `native` only controls **how headers are consumed**—it never proves the source is trustworthy.
 
-### Checklist ingress/network
+### Ingress/Network Checklist
 
-- Backend không trực tiếp mở internet nếu chưa có ranh giới bảo vệ tương đương.
-- Edge reset cả hai header families; không chỉ append vào giá trị attacker cung cấp.
-- Chốt danh sách proxy/hop được tin cho container native và hệ thống ingress.
-- Có chính sách `Host` allowlist, `Forwarded`/`X-Forwarded-Host` normalization và redirect URI đã đăng ký.
-- Nếu có nhiều proxy, xác định **hop nào ghi giá trị nguyên bản, thứ tự chain và ưu tiên**.
-- Không log token/session/cookie/OAuth code trong URL hoặc headers để debug.
-- Kiểm thử các request có header giả qua **public ingress** và **direct backend path** được kiểm soát.
+- Backend is not exposed directly to the public internet without an equivalent protection boundary.
+- Edge resets both header families rather than appending to attacker-supplied values.
+- Trusted proxy/hop lists are locked down for native containers and ingress systems.
+- `Host` allowlists, `Forwarded`/`X-Forwarded-Host` normalization, and registered redirect URIs are enforced.
+- With multiple proxies, document **which hop writes the source of truth, chain order, and precedence**.
+- Never log tokens, sessions, cookies, or OAuth codes from URLs/headers during debugging.
+- Test spoofed headers through **public ingress** and any controlled **direct backend path**.
 
-## 4. Spring Boot và Spring Framework xử lý ở hai tầng khác nhau
+## 4. Spring Boot and Spring Framework Operate at Two Different Layers
 
-Spring Boot cung cấp cấu hình **lựa chọn strategy** dựa trên container, auto-configuration và environment; Spring Framework cung cấp các **component xử lý HTTP request cụ thể**.
+Spring Boot provides configuration to **select a strategy** based on container, auto-configuration, and environment; Spring Framework provides the **concrete HTTP request-processing components**.
 
-| Câu hỏi | Spring Boot | Spring Framework |
+| Question | Spring Boot | Spring Framework |
 | --- | --- | --- |
-| Bật cách xử lý forwarded headers ở app Boot | Property `server.forward-headers-strategy` trên dòng cũ hoặc `server.request.header.forwarded.strategy` ở 4.2. | Bản thân Framework không áp property Boot. |
-| Chọn container-native | `native` (cũ), `web-server` (4.2+). | Do Tomcat/Jetty/Reactor Netty xử lý, không phải `ForwardedHeaderFilter`. |
-| Chọn Framework-level | `framework`. | `ForwardedHeaderFilter` (Servlet) / `ForwardedHeaderTransformer` (Reactive). |
-| Không tin forwarded data | `none` hoặc remove-only policy được thiết kế rõ. | `setRemoveOnly(true)` để xóa mà không sử dụng header. |
-| Chọn header family mới | 4.2 `server.request.header.forwarded.naming`. | Framework 7.1 `ForwardedHeaderFilter(boolean)`, `ForwardedHeaderTransformer(boolean)`. |
-| Chọn `X-Forwarded-Prefix` mới | 4.2 `server.request.header.forwarded.use-prefix`. | Framework 7.1 `setUseForwardedPrefix(boolean)`. |
-| Quyết định trust boundary | Không thể thay thế ingress sanitization. | Không thể thay thế ingress sanitization. |
+| Enable forwarded-header handling in a Boot app | `server.forward-headers-strategy` on older lines or `server.request.header.forwarded.strategy` in 4.2. | Framework itself does not apply Boot properties. |
+| Select container-native | `native` (older), `web-server` (4.2+). | Handled by Tomcat/Jetty/Reactor Netty, not `ForwardedHeaderFilter`. |
+| Select Framework-level | `framework`. | `ForwardedHeaderFilter` (Servlet) / `ForwardedHeaderTransformer` (Reactive). |
+| Ignore forwarded metadata | `none` or an explicitly designed remove-only policy. | `setRemoveOnly(true)` strips headers without applying them. |
+| Select new header family | 4.2 `server.request.header.forwarded.naming`. | Framework 7.1 `ForwardedHeaderFilter(boolean)`, `ForwardedHeaderTransformer(boolean)`. |
+| Select new `X-Forwarded-Prefix` | 4.2 `server.request.header.forwarded.use-prefix`. | Framework 7.1 `setUseForwardedPrefix(boolean)`. |
+| Enforce trust boundary | Cannot replace ingress sanitization. | Cannot replace ingress sanitization. |
 
-**Không tạo hai tầng parsing forwarded headers vô tình.** Ví dụ bật native container *và* đăng ký thêm một ForwardedHeaderFilter xử lý lại những header cùng mục đích có thể làm logic host/proto/prefix hoặc redirect khó kiểm soát. Chọn **một owner** rồi kiểm thử HTTP thực.
+**Never accidentally run two forwarded-header parsing layers.** For instance, enabling native container handling *and* manually registering `ForwardedHeaderFilter` for the same headers makes host/proto/prefix and redirects unpredictable. Pick **one owner** and test over real HTTP.
 
-## 5. Spring Boot 3.x và 4.0–4.1: property kế thừa
+## 5. Spring Boot 3.x and 4.0–4.1: Legacy Properties
 
-Các dòng này sử dụng property:
+These lines use the property:
 
 ```properties
 server.forward-headers-strategy=native
 ```
 
-Các giá trị quan trọng:
+Key values:
 
-| Giá trị | Ý nghĩa |
+| Value | Meaning |
 | --- | --- |
-| `none` | Không tự tin và dùng forwarded headers theo strategy này. |
-| `native` | Giao cho container/web server xử lý. |
-| `framework` | Sử dụng Spring Framework filter/transformer. |
+| `none` | Do not trust or consume forwarded headers via this strategy. |
+| `native` | Delegate handling to the container/web server. |
+| `framework` | Use the Spring Framework filter/transformer. |
 
-Ví dụ Boot 3.5 với Servlet hoặc WebFlux:
+Boot 3.5 example for Servlet or WebFlux:
 
 ```yaml
 # Spring Boot 3.x/4.0–4.1
@@ -193,7 +193,7 @@ server:
   forward-headers-strategy: framework
 ```
 
-Khi cần container-native và proxy đã cung cấp đúng header:
+When container-native handling is needed and the proxy supplies the right headers:
 
 ```yaml
 # Spring Boot 3.x/4.0–4.1
@@ -201,54 +201,54 @@ server:
   forward-headers-strategy: native
 ```
 
-**Không coi default đồng nhất trên mọi deployment**: tài liệu Spring Boot cho biết trên một số cloud platform được hỗ trợ, strategy có thể mặc định `native`; môi trường khác mặc định `none`. Vì vậy phải chụp **effective configuration** khi migration, không chỉ xem file YAML.
+**Do not assume the default is identical across all deployments:** Spring Boot documentation notes that on certain supported cloud platforms, the strategy may default to `native`, while other environments default to `none`. Always capture the **effective configuration** during migration, not just YAML files.
 
-### Một số khác biệt theo container
+### Container-Specific Notes
 
-- **Tomcat:** native qua `RemoteIpValve` với việc tin proxy/IP và tên forwarded headers theo cấu hình.
-- **Jetty:** native qua `ForwardedRequestCustomizer` và cấu hình Jetty tương ứng.
-- **Reactor Netty:** hỗ trợ forwarded metadata theo capabilities của server và Boot integration.
-- **Không phải container nào cũng xử lý `X-Forwarded-Prefix` như nhau**, nhất là ở các bản cũ.
+- **Tomcat:** native via `RemoteIpValve`, trusting configured proxies/IPs and header names.
+- **Jetty:** native via `ForwardedRequestCustomizer` and matching Jetty config.
+- **Reactor Netty:** supports forwarded metadata per server capabilities and Boot integration.
+- **Not every container handles `X-Forwarded-Prefix` alike**, especially on older versions.
 
-### Tomcat TLS termination và redirect context root trên Boot cũ
+### Tomcat TLS Termination and Context-Root Redirects in Older Boot
 
-Với Tomcat nhận HTTP nội bộ từ một TLS proxy, tài liệu Spring Boot 3.x khuyến nghị cân nhắc:
+With Tomcat receiving internal HTTP from a TLS proxy, Spring Boot 3.x docs recommend considering:
 
 ```properties
 # Spring Boot 3.x / 4.0–4.1:
 server.tomcat.redirect-context-root=false
 ```
 
-Điều này giúp thông tin `X-Forwarded-Proto` được xét trước redirect liên quan context root, tránh HTTP redirect sai. Trên Boot **4.2**, property Servlet-specific này đã đổi namespace; xem phần sau.
+This lets `X-Forwarded-Proto` take effect before context-root redirects fire, avoiding wrong HTTP redirects. In Boot **4.2**, this Servlet-specific property moved namespaces; see the next section.
 
-### Giới hạn
+### Scope Limit
 
-`server.forward-headers-strategy` là **Boot property**, không phải API Spring Security `HttpSecurity` hoặc `ServerHttpSecurity`. Nó không trực tiếp cho phép CORS origins, không cấp quyền API và không bật/tắt CSRF.
+`server.forward-headers-strategy` is a **Boot property**, not a Spring Security `HttpSecurity` or `ServerHttpSecurity` API. It does not allow CORS origins, authorize APIs, or toggle CSRF.
 
-## 6. Spring Boot 4.2: property mới và mốc migration thực sự
+## 6. Spring Boot 4.2: New Properties and a Real Migration Milestone
 
-Theo **Spring Boot 4.2 Release Notes (20/11/2026)**, nhóm forwarded configuration đã được thống nhất dưới:
+According to the **Spring Boot 4.2 Release Notes (2026-11-20)**, forwarded-header properties were consolidated under:
 
 ```text
 server.request.header.forwarded.*
 ```
 
-Thay đổi chính:
+Key changes:
 
-| Trước Boot 4.2 | Boot 4.2+ | Ghi chú |
+| Before Boot 4.2 | Boot 4.2+ | Notes |
 | --- | --- | --- |
-| `server.forward-headers-strategy` | `server.request.header.forwarded.strategy` | Property cũ **deprecated từ 4.2**; không khai báo đồng thời hai property. |
-| `native` | `web-server` | Đổi tên giá trị container-native. |
-| `framework` | `framework` | Giữ ý định dùng Spring Framework components. |
-| `none` | `none` | Không áp metadata forwarded qua strategy. |
-| Không có cùng nhóm cấu hình `naming` | `server.request.header.forwarded.naming` | Chọn `x-forwarded` (default) hoặc `rfc-7239`. |
-| Prefix behavior cũ tùy stack | `server.request.header.forwarded.use-prefix` | Mặc định `false`: **bỏ qua X-Forwarded-Prefix** trừ khi bật rõ. |
-| `server.tomcat.redirect-context-root` | `server.tomcat.servlet.redirect-context-root` | Property cũ deprecated; Boot 4.2 đổi nhóm Servlet-specific. |
-| `server.tomcat.use-relative-redirects` | `server.tomcat.servlet.use-relative-redirects` | Cùng đợt di trú Tomcat properties. |
+| `server.forward-headers-strategy` | `server.request.header.forwarded.strategy` | Old property **deprecated since 4.2**; do not declare both simultaneously. |
+| `native` | `web-server` | Renamed container-native value. |
+| `framework` | `framework` | Retains using Spring Framework components. |
+| `none` | `none` | Does not apply forwarded metadata via strategy. |
+| No unified `naming` setting | `server.request.header.forwarded.naming` | Selects `x-forwarded` (default) or `rfc-7239`. |
+| Legacy stack-dependent prefix behavior | `server.request.header.forwarded.use-prefix` | Defaults to `false`: **ignores `X-Forwarded-Prefix`** unless explicitly enabled. |
+| `server.tomcat.redirect-context-root` | `server.tomcat.servlet.redirect-context-root` | Old property deprecated; Boot 4.2 moved Servlet-specific keys. |
+| `server.tomcat.use-relative-redirects` | `server.tomcat.servlet.use-relative-redirects` | Moved in the same Tomcat property migration. |
 
-**Cảnh báo quan trọng:** Spring Boot 4.2 tài liệu nêu **nếu cùng cấu hình property cũ và mới, app có thể fail startup**. Đừng để biến môi trường legacy vẫn còn trong deployment trong khi YAML đã chuyển sang key mới.
+**Important warning:** Spring Boot 4.2 docs note that **if both old and new properties are configured together, startup may fail**. Never leave legacy environment variables active in deployment manifests after updating YAML to the new keys.
 
-### 6.1. Cấu hình container native trên Boot 4.2
+### 6.1. Container-Native Configuration in Boot 4.2
 
 ```yaml
 server:
@@ -260,9 +260,9 @@ server:
         use-prefix: false
 ```
 
-Ý nghĩa: web server xử lý `X-Forwarded-*`, chưa dùng `X-Forwarded-Prefix`. Phải đảm bảo native server thực sự hỗ trợ lựa chọn này và đã cấu hình trust boundary.
+Meaning: the web server handles `X-Forwarded-*` and ignores `X-Forwarded-Prefix`. Ensure the native server supports this choice and the trust boundary is enforced.
 
-### 6.2. Cấu hình Framework-level trên Boot 4.2
+### 6.2. Framework-Level Configuration in Boot 4.2
 
 ```yaml
 server:
@@ -274,9 +274,9 @@ server:
         use-prefix: true
 ```
 
-Đây là một **phương án minh họa** khi proxy được tin gửi `X-Forwarded-*` và public prefix thật sự bị strip. Nếu proxy không strip prefix, `use-prefix: true` có thể làm URL bị nhân đôi; nếu không có nhu cầu prefix thì giữ `false`.
+This **illustrative setup** applies when a trusted proxy sends `X-Forwarded-*` and strips a public prefix. If the proxy does not strip the prefix, `use-prefix: true` can double the prefix in URLs; if no prefix exists, keep it `false`.
 
-### 6.3. Chọn header chuẩn RFC 7239
+### 6.3. Selecting RFC 7239 Standard Headers
 
 ```yaml
 server:
@@ -288,90 +288,90 @@ server:
         use-prefix: false
 ```
 
-Với `naming: rfc-7239`, framework ưu tiên một **header family đã chọn**, thay vì dựa vào cả hai cùng lúc. Không coi RFC 7239 được hỗ trợ native trên mọi web server: tài liệu Boot 4.2 ghi **Tomcat không hỗ trợ rfc-7239 trong web-server strategy**, cần dùng `framework`. Nếu một proxy vẫn dùng `X-Forwarded-Prefix` ngoài header `Forwarded`, xem giới hạn host/prefix; chỉ bật `use-prefix` trên strategy/framework hỗ trợ.
+With `naming: rfc-7239`, the framework prioritizes the **chosen header family** instead of consulting both simultaneously. Do not assume native RFC 7239 support on every web server: Boot 4.2 docs state **Tomcat does not support `rfc-7239` in the `web-server` strategy**, requiring `framework`. If a proxy still sends `X-Forwarded-Prefix` alongside `Forwarded`, review host/prefix limits and enable `use-prefix` only on supporting strategies/frameworks.
 
-### 6.4. Giới hạn khi chọn web-server strategy
+### 6.4. Constraints When Selecting `web-server` Strategy
 
-Release Notes Boot 4.2 mô tả constraints:
-- Tomcat native **không hỗ trợ** `rfc-7239` hoặc `use-prefix` trong cấu hình này.
-- Jetty native **không hỗ trợ** `use-prefix`.
-- Nếu web server không đáp ứng yêu cầu, có thể **fail startup**; chọn `framework` khi cần các tính năng đó.
-- `web-server` thường được khuyến nghị nếu đủ tính năng, vì có lợi thế hiệu năng hơn generic Framework-level filter.
+Boot 4.2 Release Notes document these constraints:
+- Native Tomcat **does not support** `rfc-7239` or `use-prefix` under this configuration.
+- Native Jetty **does not support** `use-prefix`.
+- If the web server cannot satisfy a setting, **startup may fail**; choose `framework` when those features are needed.
+- `web-server` is generally recommended when feature-complete because it outperforms a generic Framework-level filter.
 
-**Không tự đổi `web-server` thành `framework` chỉ vì nghe “Framework bảo mật hơn”**. Cả hai cần trusted proxy và test. Chọn theo feature support và operational contract.
+**Do not switch `web-server` to `framework` merely because you heard “Framework is more secure”.** Both require trusted proxies and testing. Pick based on feature support and operational contracts.
 
-## 7. Spring Framework 7.1: buộc chọn rõ header family
+## 7. Spring Framework 7.1: Enforcing an Explicit Header Family
 
-Một thay đổi đáng chú ý ở Spring Framework **7.1**: `ForwardedHeaderFilter` (Servlet) và `ForwardedHeaderTransformer` (Reactive) khuyến nghị **constructor boolean** để chỉ chọn **một** loại header family:
+A notable change in Spring Framework **7.1**: `ForwardedHeaderFilter` (Servlet) and `ForwardedHeaderTransformer` (Reactive) recommend a **boolean constructor** to select **one** header family:
 
 ```text
-useStandardHeader = true  → dùng RFC 7239 Forwarded
-useStandardHeader = false → dùng X-Forwarded-*
+useStandardHeader = true  → use RFC 7239 Forwarded
+useStandardHeader = false → use X-Forwarded-*
 ```
 
-Javadoc ghi:
-- `new ForwardedHeaderFilter()` và `new ForwardedHeaderTransformer()` **deprecated từ 7.1**; dùng constructor `(boolean)`.
-- Các constructor `(boolean)` được giới thiệu theo Javadoc với mốc **Since 6.1.29** của Spring Framework, nhưng **không** thể suy API này có trong mọi bản 6.1.x trước patch đó.
-- Constructor legacy `()` giữ hành vi cũ: kiểm tra cả `Forwarded` và `X-Forwarded-*` (ưu tiên `Forwarded`), với prefix từng được bật mặc định.
-- Constructor mới `(boolean)` **không bật `X-Forwarded-Prefix` theo mặc định**; phải chọn `setUseForwardedPrefix(true)` nếu cần.
-- `setRemoveOnly(true)` cho phép **loại bỏ headers mà không sử dụng**.
+Javadoc notes:
+- `new ForwardedHeaderFilter()` and `new ForwardedHeaderTransformer()` are **deprecated as of 7.1**; use the `(boolean)` constructor.
+- The `(boolean)` constructors carry Javadoc **Since 6.1.29** in Spring Framework, though you **cannot** assume this API exists in 6.1.x patches before that point.
+- The legacy `()` constructor retains old behavior: checking both `Forwarded` and `X-Forwarded-*` (preferring `Forwarded`), with prefix previously enabled by default.
+- The new `(boolean)` constructor **disables `X-Forwarded-Prefix` by default**; call `setUseForwardedPrefix(true)` explicitly if needed.
+- `setRemoveOnly(true)` **strips headers without applying them**.
 
-### 7.1. Vì sao cách cũ nguy hiểm hơn?
+### 7.1. Why Was the Old Behavior Riskier?
 
-Giả sử gateway chỉ sanitize `X-Forwarded-*` nhưng để client tự gửi `Forwarded: host=attacker.example`. Một handler legacy đọc cả hai và ưu tiên `Forwarded` có thể dùng host giả. Việc yêu cầu chọn một family mới làm **hợp đồng proxy rõ hơn**, nhưng **không thay edge sanitization**: phải xóa cả hai nhóm trước khi cho request vào hệ thống, kể cả khi ứng dụng chỉ dùng một nhóm.
+Suppose a gateway sanitizes only `X-Forwarded-*` yet lets a client send `Forwarded: host=attacker.example`. A legacy handler reading both and preferring `Forwarded` could adopt the spoofed host. Requiring a single family makes **proxy contracts clearer**, yet **does not replace edge sanitization**: strip both families before requests enter the system even if the app consumes only one.
 
-### 7.2. Tương thích migration
+### 7.2. Migration Compatibility
 
-| Spring Framework | Cách cấu hình |
+| Spring Framework | How to configure |
 | --- | --- |
-| 6.0 và các bản trước khi có constructor boolean | Dùng API đúng patch, ví dụ `ForwardedHeaderFilter()`/`ForwardedHeaderTransformer()` nếu có; **proxy phải sanitize cả hai header families**. |
-| 6.1.29 trở lên, 7.0 tùy patch | Constructor `(boolean)`/`setUseForwardedPrefix` có thể có; xác minh Javadoc/classpath. |
-| **7.1** | Ưu tiên `(true)` hoặc `(false)`; `()` deprecated, prefix cần bật tường minh khi dùng constructor mới. |
+| 6.0 and releases prior to the boolean constructor | Use the patch-accurate API, e.g., `ForwardedHeaderFilter()`/`ForwardedHeaderTransformer()` if present; **proxies must sanitize both header families**. |
+| 6.1.29+ and 7.0 depending on patch | `(boolean)` constructor / `setUseForwardedPrefix` may exist; verify Javadoc/classpath. |
+| **7.1** | Prefer `(true)` or `(false)`; `()` is deprecated, and prefix must be enabled explicitly with the new constructor. |
 
-Không suy Framework 7.1 đồng nghĩa Boot 4.2 trong mọi deployment nếu dependency management bị override. **Chốt cả hai version** rồi mới chọn code.
+Do not assume Framework 7.1 implies Boot 4.2 in every deployment if dependency management is overridden. **Lock both versions** before choosing code.
 
-## 8. Chọn chiến lược qua sơ đồ quyết định
+## 8. Choosing a Strategy via Decision Flow
 
 ```mermaid
 flowchart TD
-  A["Khóa exact Boot/Framework/HTTP server versions"] --> B{"Có trusted proxy reset cả 2 header families?"}
-  B -- "Không" --> C["Không bật trust; sửa ingress trước"]
-  B -- "Có" --> D{"Ứng dụng dùng Boot?"}
-  D -- "Không" --> E["Manual Framework filter/transformer hoặc server-native config"]
-  D -- "Có" --> F{"Boot 4.2+?"}
-  F -- "Không" --> G["server.forward-headers-strategy"]
-  F -- "Có" --> H["server.request.header.forwarded.strategy"]
-  G --> I{"Native server có đủ chức năng?"}
+  A["Lock exact Boot/Framework/HTTP server versions"] --> B{"Trusted proxy resets both header families?"}
+  B -- "No" --> C["Do not enable trust; fix ingress first"]
+  B -- "Yes" --> D{"Does the app use Boot?"}
+  D -- "No" --> E["Manual Framework filter/transformer or server-native config"]
+  D -- "Yes" --> F{"Boot 4.2+?"}
+  F -- "No" --> G["server.forward-headers-strategy"]
+  F -- "Yes" --> H["server.request.header.forwarded.strategy"]
+  G --> I{"Does native server have needed features?"}
   H --> I
-  I -- "Có" --> J["native / web-server"]
-  I -- "Không" --> K["framework"]
-  J --> L["Chọn naming và prefix theo version"]
+  I -- "Yes" --> J["native / web-server"]
+  I -- "No" --> K["framework"]
+  J --> L["Pick naming and prefix per version"]
   K --> L
   E --> L
   L --> M["Test scheme/host/port/prefix + spoofing + Security"]
 ```
 
-Bốn quyết định cần tách:
+Four separate decisions:
 
-1. **Header đáng tin từ đâu?** Edge/ingress kiểm soát.
-2. **Ai parse?** Web server native hay Spring Framework.
-3. **Header format nào?** RFC 7239 hoặc `X-Forwarded-*`.
-4. **Có cần public prefix không?** Public path được strip/replace tại ingress hay backend giữ nguyên.
+1. **Where do trusted headers come from?** Edge/ingress enforcement.
+2. **Who parses them?** Native web server or Spring Framework.
+3. **Which header format?** RFC 7239 or `X-Forwarded-*`.
+4. **Is a public prefix needed?** Whether public paths are stripped/rewritten at ingress or kept intact by the backend.
 
-Đừng “bật tất cả cho chắc”. Cấu hình thừa làm tăng khả năng khác biệt giữa môi trường, nhất là khi Boot 4.2 thay defaults.
+Never “turn everything on just in case”. Extra settings increase cross-environment drift, especially as Boot 4.2 shifts defaults.
 
-## 9. Container-native: Tomcat RemoteIpValve
+## 9. Container-Native: Tomcat `RemoteIpValve`
 
-Tomcat có cơ chế `RemoteIpValve` để dùng thông tin của proxy theo các điều kiện về nguồn trusted/internal proxy và forwarded headers. Trên Boot 3.x, các property thông dụng:
+Tomcat provides `RemoteIpValve` to consume proxy metadata under conditions for trusted/internal proxies and forwarded headers. In Boot 3.x, common properties are:
 
 ```properties
 server.forward-headers-strategy=native
 server.tomcat.remoteip.remote-ip-header=x-forwarded-for
 server.tomcat.remoteip.protocol-header=x-forwarded-proto
-# Cẩn thận: internal-proxies ảnh hưởng trust boundary.
+# Caution: internal-proxies affects the trust boundary.
 ```
 
-**Không đặt `server.tomcat.remoteip.internal-proxies` rỗng trên production chỉ để tin mọi proxy**. Tài liệu Boot cảnh báo cấu hình này có thể khiến ứng dụng tin headers từ các nguồn không đáng tin.
+**Never set `server.tomcat.remoteip.internal-proxies` to empty in production just to trust every proxy.** Boot docs warn this can cause the app to trust headers from untrusted sources.
 
 ### 9.1. Boot 4.2 Tomcat
 
@@ -381,30 +381,30 @@ server.request.header.forwarded.naming=x-forwarded
 server.tomcat.servlet.redirect-context-root=false
 ```
 
-Tomcat 4.2 Boot integration **không hỗ trợ** tùy chọn `naming=rfc-7239` hoặc `use-prefix=true` trong native mode theo release notes; khi cần hai thứ đó, dùng `framework`.
+Boot 4.2's native Tomcat integration **does not support** `naming=rfc-7239` or `use-prefix=true` per release notes; when either is required, use `framework`.
 
-### 9.2. Tại sao redirect-context-root quan trọng?
+### 9.2. Why `redirect-context-root` Matters
 
-Nếu browser gọi `https://learn.example.com/academy` còn backend nhận `http://10.0.0.12:8080/academy`, container có thể redirect slash/context-root trước khi scheme `https` từ forwarded header được áp dụng. Kết quả có thể chứa `http` và internal host/port. `redirect-context-root=false` giúp hệ thống có cơ hội xử lý forwarded scheme trước khi redirect theo tài liệu Boot.
+If a browser requests `https://learn.example.com/academy` while the backend receives `http://10.0.0.12:8080/academy`, the container may issue a trailing-slash/context-root redirect before the `https` scheme from forwarded headers is applied, producing `http` and an internal host/port. Setting `redirect-context-root=false` allows forwarded scheme processing to run before redirecting per Boot docs.
 
-**Không mặc định setting này giải quyết mọi redirect.** Quan sát `Location` cuối qua proxy, login/callback, query/path và browser.
+**Do not assume this single setting fixes every redirect.** Inspect final `Location` headers through the proxy, login/callbacks, queries/paths, and browsers.
 
-## 10. Container-native: Jetty và Reactor Netty
+## 10. Container-Native: Jetty and Reactor Netty
 
 ### Jetty
 
-Jetty có `ForwardedRequestCustomizer`; khả năng xử lý host/proto/client info phụ thuộc version và Boot integration. Với Boot 4.2, dùng:
+Jetty provides `ForwardedRequestCustomizer`; support for host/proto/client info depends on version and Boot integration. On Boot 4.2, use:
 
 ```properties
 server.request.header.forwarded.strategy=web-server
 server.request.header.forwarded.naming=x-forwarded
 ```
 
-Nếu cần `X-Forwarded-Prefix` mà Jetty native không hỗ trợ, Boot 4.2 khuyến nghị chọn `framework` thay vì đặt `use-prefix=true` và hy vọng bị bỏ qua.
+If `X-Forwarded-Prefix` is needed and native Jetty does not support it, Boot 4.2 recommends selecting `framework` instead of setting `use-prefix=true` and hoping it gets ignored.
 
 ### Reactor Netty
 
-WebFlux thường chạy Reactor Netty. Boot có thể bật xử lý forwarded information tại native HTTP server; tuy nhiên hành vi path prefix, RFC 7239 và trust boundary cần đối chiếu đúng Reactor Netty/Boot version.
+WebFlux typically runs on Reactor Netty. Boot can enable native HTTP server forwarded-header support; however, path prefixes, RFC 7239, and trust boundaries must be verified for your exact Reactor Netty/Boot version.
 
 ```properties
 # Boot 3.5:
@@ -414,19 +414,19 @@ server.forward-headers-strategy=native
 # server.request.header.forwarded.strategy=web-server
 ```
 
-Đừng cấu hình bean `ForwardedHeaderTransformer` cùng native processing rồi mong cả hai áp vào request mà không có xung đột. Kiểm tra thực tế với `ServerHttpRequest.getURI()`, `getPath()` và response `Location`.
+Never configure a `ForwardedHeaderTransformer` bean alongside native processing expecting both to run harmlessly. Test actual values with `ServerHttpRequest.getURI()`, `getPath()`, and response `Location`.
 
-### Tránh nhầm native và TLS termination
+### Do Not Confuse Native Handling with TLS Termination
 
-Backend chạy HTTP nội bộ không nhất thiết là vấn đề nếu TLS termination và network trust được thiết kế đúng. Điều nguy hiểm là backend **tin header giả**, tạo redirect/cookie/authorization dựa trên scheme sai hoặc chấp nhận traffic không đi qua trusted edge.
+Running internal HTTP on the backend is fine when TLS termination and network trust are designed properly. The danger lies in **trusting spoofed headers**, making redirect/cookie/authorization decisions from a false scheme, or accepting traffic that bypassed the trusted edge.
 
-## 11. Servlet Framework-level: ForwardedHeaderFilter
+## 11. Servlet Framework-Level: `ForwardedHeaderFilter`
 
-Với Spring MVC/Servlet, `ForwardedHeaderFilter` là `jakarta.servlet.Filter` wrapper; nó dùng forwarded metadata để khiến request/response downstream phản ánh scheme/host/port/prefix từ phía client và loại các header đã xử lý.
+In Spring MVC/Servlet, `ForwardedHeaderFilter` is a `jakarta.servlet.Filter` wrapper; it uses forwarded metadata so downstream requests/responses reflect the client-facing scheme/host/port/prefix and strips the processed headers.
 
-**Phương án ưu tiên khi dùng Spring Boot:** chỉ cấu hình `server.forward-headers-strategy=framework` trên dòng cũ hoặc `server.request.header.forwarded.strategy=framework` trên Boot 4.2, **không tự đăng ký filter thứ hai** nếu Boot đã auto-configure.
+**Preferred approach in Spring Boot:** set only `server.forward-headers-strategy=framework` on older lines or `server.request.header.forwarded.strategy=framework` in Boot 4.2—**do not register a second manual filter** when Boot already auto-configures one.
 
-### 11.1. Manual bean trên Spring Framework 7.1, không dùng Boot auto-registration chồng
+### 11.1. Manual Bean in Spring Framework 7.1 Without Overlapping Boot Auto-Registration
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -438,28 +438,28 @@ public class ForwardedFilterConfig {
 
     @Bean
     ForwardedHeaderFilter forwardedHeaderFilter() {
-        // false: chọn X-Forwarded-* do trusted proxy phát.
+        // false: consume X-Forwarded-* emitted by trusted proxy.
         ForwardedHeaderFilter filter =
             new ForwardedHeaderFilter(false);
-        filter.setUseForwardedPrefix(true); // Chỉ khi proxy strip prefix.
+        filter.setUseForwardedPrefix(true); // Only when proxy strips prefix.
         return filter;
     }
 }
 ```
 
-Đây là **một phương án manual** khi application tự quản lý filter registration và framework version hỗ trợ constructor. Không sử dụng nó **đồng thời** với Boot strategy `framework` nếu auto-config đã tạo filter tương đương. Việc đăng ký trùng hoặc order sai có thể gây hành vi không nhất quán.
+This is a **manual setup** when the application manages filter registration itself and the framework version supports this constructor. Do not use it **alongside** Boot's `framework` strategy if auto-config already creates an equivalent filter. Duplicate registration or wrong ordering causes inconsistent behavior.
 
-### 11.2. Nếu proxy dùng RFC 7239
+### 11.2. If the Proxy Uses RFC 7239
 
 ```java
 ForwardedHeaderFilter filter =
     new ForwardedHeaderFilter(true);  // true: RFC 7239 Forwarded
-filter.setUseForwardedPrefix(false);  // Không cần prefix
+filter.setUseForwardedPrefix(false);  // No prefix needed
 ```
 
-Đây là **snippet**; không dùng đồng thời với `new ForwardedHeaderFilter(false)` trên cùng request path. Nếu `Forwarded` được dùng nhưng prefix vẫn được truyền bằng `X-Forwarded-Prefix`, chỉ bật `setUseForwardedPrefix(true)` sau khi xác minh trust boundary và yêu cầu URL.
+This is a **snippet**; never use it together with `new ForwardedHeaderFilter(false)` on the same request path. If `Forwarded` is used while prefixes still arrive in `X-Forwarded-Prefix`, enable `setUseForwardedPrefix(true)` only after verifying the trust boundary and URL contract.
 
-### 11.3. removeOnly
+### 11.3. `removeOnly`
 
 ```java
 ForwardedHeaderFilter filter =
@@ -467,19 +467,19 @@ ForwardedHeaderFilter filter =
 filter.setRemoveOnly(true);
 ```
 
-`removeOnly` làm header bị **loại khỏi request downstream nhưng không áp** thông tin scheme/host/port trong chúng. Hữu ích khi app **không nằm sau trusted proxy** và muốn tránh các filter/controllers vô tình đọc dữ liệu giả. Tuy nhiên **nếu container-native đã áp header trước filter**, `removeOnly` ở tầng Framework có thể không hoàn tác scheme/host đã thay đổi. Muốn bỏ trust, cấu hình cả container/edge đúng.
+`removeOnly` **strips headers from downstream requests without applying** their scheme/host/port metadata. Useful when the app is **not behind a trusted proxy** and must prevent filters/controllers from reading spoofed headers. However, **if container-native processing already ran before the filter**, Framework-level `removeOnly` cannot undo an already-altered scheme/host. To remove trust completely, configure the container and edge properly too.
 
-### 11.4. Order và dispatch types
+### 11.4. Ordering and Dispatch Types
 
-`ForwardedHeaderFilter` cần chạy đủ sớm để request/redirect được nhìn theo cùng metadata. Spring Framework khuyến nghị nó đứng trước những filters như `RequestContextFilter`; với manual registration, kiểm tra `REQUEST`/`ASYNC`/`ERROR` dispatch types, đặc biệt nếu có async/error pages. Kiểm tra thứ tự với Spring Security filter chain để `isSecure()`/host/redirect decision phản ánh intended forwarded context.
+`ForwardedHeaderFilter` must run early enough so requests and redirects share the same metadata. Spring Framework recommends placing it before filters like `RequestContextFilter`; with manual registration, verify `REQUEST`/`ASYNC`/`ERROR` dispatch types, especially with async or error pages. Verify ordering relative to Spring Security's filter chain so `isSecure()`, hosts, and redirects reflect the intended forwarded context.
 
-**Không viết một custom filter order theo số đoán rồi kết luận an toàn.** Với Boot, ưu tiên auto-configuration version-aware thay manual order nếu có thể.
+**Never guess a numeric filter order and assume it is safe.** With Boot, prefer version-aware auto-configuration over manual ordering whenever possible.
 
-## 12. WebFlux Framework-level: ForwardedHeaderTransformer
+## 12. WebFlux Framework-Level: `ForwardedHeaderTransformer`
 
-WebFlux không có Servlet `ForwardedHeaderFilter`. Nó dùng `ForwardedHeaderTransformer` (Spring Framework) để biến đổi `ServerHttpRequest` trước các WebFlux handlers.
+WebFlux has no Servlet `ForwardedHeaderFilter`. It uses `ForwardedHeaderTransformer` (Spring Framework) to transform `ServerHttpRequest` before WebFlux handlers run.
 
-### 12.1. Manual bean trên Framework 7.1
+### 12.1. Manual Bean in Framework 7.1
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -493,90 +493,91 @@ public class ForwardedTransformerConfig {
     ForwardedHeaderTransformer forwardedHeaderTransformer() {
         ForwardedHeaderTransformer transformer =
             new ForwardedHeaderTransformer(false);
-        transformer.setUseForwardedPrefix(true); // Chỉ khi cần.
+        transformer.setUseForwardedPrefix(true); // Only when needed.
         return transformer;
     }
 }
 ```
 
-Bean name `forwardedHeaderTransformer` được `WebHttpHandlerBuilder` nhận diện theo contract của Spring Framework. Đây là **phương án manual**, không thêm vào Boot application đã tạo transformer tương đương từ strategy `framework`.
+The bean name `forwardedHeaderTransformer` is recognized by `WebHttpHandlerBuilder` per Spring Framework's contract. This is a **manual approach**—do not add it to a Boot app that already creates one via `strategy=framework`.
 
-### 12.2. Chọn RFC 7239 hoặc bỏ trust
+### 12.2. Choosing RFC 7239 or Stripping Trust
 
 ```java
 // RFC 7239:
 ForwardedHeaderTransformer rfc =
     new ForwardedHeaderTransformer(true);
 
-// Chỉ xóa forwarded headers, không áp giá trị:
+// Strip forwarded headers only, without applying values:
 ForwardedHeaderTransformer strip =
     new ForwardedHeaderTransformer(false);
 strip.setRemoveOnly(true);
 ```
 
-Các dòng là **snippets**, minh họa lựa chọn thay thế, không phải tạo hai transformer beans để chạy nối tiếp.
+These are **snippets** showing alternative options—never register two transformer beans to run back-to-back.
 
-### 12.3. Khác biệt đáng kể so với Servlet
+### 12.3. Significant Differences from Servlet
 
 | Servlet | Reactive |
 | --- | --- |
 | `ForwardedHeaderFilter` implements Servlet `Filter`. | `ForwardedHeaderTransformer` transforms `ServerHttpRequest`. |
-| Có `HttpServletRequest.getScheme()`/`isSecure()`. | `ServerHttpRequest.getURI()` và `getPath()`. |
-| `HttpServletResponse.sendRedirect` wrapping. | Redirect/absolute URL dựa trên ServerWebExchange/request URI đã transformed. |
-| Servlet filter registration và dispatcher types quan trọng. | `WebHttpHandlerBuilder` và reactive lifecycle/handler order quan trọng. |
-| Test với `MockMvc`, Servlet integration và HTTP thực. | Test với `WebTestClient`, WebFlux integration và HTTP thực. |
+| Uses `HttpServletRequest.getScheme()`/`isSecure()`. | Uses `ServerHttpRequest.getURI()` and `getPath()`. |
+| Wraps `HttpServletResponse.sendRedirect`. | Redirects/absolute URLs derive from transformed `ServerWebExchange`/request URI. |
+| Servlet filter registration and dispatcher types matter. | `WebHttpHandlerBuilder` and reactive lifecycle/handler order matter. |
+| Test with `MockMvc`, Servlet integration, and real HTTP. | Test with `WebTestClient`, WebFlux integration, and real HTTP. |
 
-**Không dùng `ForwardedHeaderFilter` trong một application chỉ có WebFlux rồi khẳng định nó bảo vệ WebFlux request**. Có thể dependency chứa cả class Servlet nhưng request pipeline hoàn toàn khác.
+**Never put `ForwardedHeaderFilter` in a WebFlux-only application and assume it protects WebFlux requests.** Dependencies may include Servlet classes on the classpath, yet the request pipeline is completely different.
 
-## 13. X-Forwarded-Prefix: đúng URL public nhưng không đổi bừa security matcher
+## 13. `X-Forwarded-Prefix`: Right Public URLs Without Blindly Changing Security Matchers
 
-Ví dụ ingress:
- 
+Ingress example:
+
 ```text
 Public:  /academy/account/profile
 Backend: /account/profile
 Header:  X-Forwarded-Prefix: /academy
 ```
 
-Mục tiêu: khi Spring tạo link cho browser, nó biết public prefix `/academy`. Trên Boot 4.2 và Framework 7.1 config mới, prefix **bị bỏ qua mặc định** trừ khi bật `use-prefix`/`setUseForwardedPrefix(true)`.
+Goal: when Spring generates browser links, it knows the public prefix `/academy`. In Boot 4.2 and Framework 7.1's new config, prefixes are **ignored by default** unless `use-prefix`/`setUseForwardedPrefix(true)` is enabled.
 
-### Ba dạng prefix phải phân biệt
+### Three Prefix Cases to Distinguish
 
-| Trường hợp | Public URL | Backend URL | Cách xử lý |
+| Case | Public URL | Backend URL | Handling |
 | --- | --- | --- | --- |
-| Ingress strip prefix | `/academy/account` | `/account` | Có thể cần dùng forwarded prefix để sinh absolute links/redirects. |
-| Ingress giữ nguyên prefix | `/academy/account` | `/academy/account` | **Không** tự áp prefix lần hai. |
-| Backend mount context path | `/academy/account` | App context `/academy` | Cần tránh áp `X-Forwarded-Prefix` khi đã khớp public path. |
-| App dùng WebFlux base path | `/academy/account` | `spring.webflux.base-path=/academy` | Kiểm tra handler mappings và transformer riêng. |
+| Ingress strips prefix | `/academy/account` | `/account` | May need forwarded prefix to build absolute links/redirects. |
+| Ingress preserves prefix | `/academy/account` | `/academy/account` | **Never** apply prefix a second time. |
+| Backend mounts context path | `/academy/account` | App context `/academy` | Avoid applying `X-Forwarded-Prefix` when already matched to public path. |
+| App uses WebFlux base path | `/academy/account` | `spring.webflux.base-path=/academy` | Verify handler mappings and transformer independently. |
 
-**Forwarded prefix không tự thay định nghĩa security matcher hoặc route authorization**. Dù request URI được transformed để phản ánh client, path mà `securityMatcher`/`requestMatchers`/`pathMatchers` so phải được **kiểm tra trong version và stack thực tế**. Đừng suy từ URL trên thanh địa chỉ browser.
+**Forwarded prefix does not automatically rewrite security matcher definitions or route authorization.** Even when the request URI is transformed for client-facing links, the path evaluated by `securityMatcher`/`requestMatchers`/`pathMatchers` must be **tested on your real version and stack**. Never guess from the browser address bar.
 
-### Tình huống nhân đôi prefix
+### Prefix Duplication Scenario
 
 ```text
-Sai:
+Wrong:
 Location: https://learn.example.com/academy/academy/login
 
-Đúng cho kịch bản strip prefix:
+Right for a prefix-stripping setup:
 Location: https://learn.example.com/academy/login
 ```
 
-Chữa bằng cách chọn **một nơi làm chủ public prefix** (ingress rewrite, app context/base path, forwarded metadata), không thêm rewrite filter tùy ý rồi cho qua.
+Fix it by picking **one owner for the public prefix** (ingress rewrite, app context/base path, or forwarded metadata)—never slap on ad-hoc rewrite filters.
 
-### Dấu slash và path normalization
+### Slashes and Path Normalization
 
-`/academy`, `/academy/`, `/academy//account`, percent-encoded slash và semicolon có thể được proxy/framework/parser xử lý khác. Không tắt `StrictHttpFirewall`/Reactive firewall để “sửa” prefix mismatch; hãy chuẩn hóa route và test cả URL âm tính.
-## 14. HTTPS termination, request scheme và HSTS trong Spring Security
+`/academy`, `/academy/`, `/academy//account`, percent-encoded slashes, and semicolons may be handled differently by proxies, frameworks, and parsers. Never disable `StrictHttpFirewall`/Reactive firewall to “fix” a prefix mismatch; canonicalize routes and include negative URL tests.
 
-Một deployment phổ biến:
+## 14. HTTPS Termination, Request Scheme, and HSTS in Spring Security
+
+A common deployment:
 
 ```text
 Client  -- HTTPS -->  Ingress  -- HTTP -->  Spring app
 ```
 
-Backend thực sự nhận HTTP nội bộ; tuy nhiên browser đã dùng HTTPS. Spring cần một **request scheme đúng** khi sinh URL, redirect và khi một số security components đánh giá request là secure.
+The backend receives internal HTTP even though the browser used HTTPS. Spring needs an **accurate request scheme** when building URLs, redirects, and when security components check whether a request is secure.
 
-Ví dụ nếu proxy đáng tin gửi:
+For example, if a trusted proxy sends:
 
 ```http
 X-Forwarded-Proto: https
@@ -584,30 +585,30 @@ X-Forwarded-Host: learn.example.com
 X-Forwarded-Port: 443
 ```
 
-và strategy được cấu hình đúng, request wrapper/transformer có thể báo `https`, host public và port public.
+and the strategy is configured properly, the request wrapper/transformer reports `https`, the public host, and the public port.
 
-**Nguy cơ khi strategy không bật:**
-- URL generated từ backend có thể là `http://10.0.0.12:8080/...`.
-- HTTPS redirect có thể quay vòng qua ingress.
-- HSTS writer có thể bỏ qua request được xem là không secure tùy cấu hình.
-- OAuth2 redirect URI sai scheme/host.
-- Absolute link trong email API/callback sai.
+**Risks when the strategy is off:**
+- Backend-generated URLs may read `http://10.0.0.12:8080/...`.
+- HTTPS redirects may loop through ingress.
+- HSTS writers may skip requests seen as insecure depending on config.
+- OAuth2 redirect URIs get the wrong scheme/host.
+- Absolute links in API emails or callbacks break.
 
-### 14.1. HSTS là header do browser thực thi
+### 14.1. HSTS Is Enforced by the Browser
 
 ```http
 Strict-Transport-Security: max-age=31536000; includeSubDomains
 ```
 
-Browser chỉ chấp nhận HSTS qua kết nối HTTPS hợp lệ. Spring Security có HSTS support trong cả Servlet/Reactive và thường phát trên request được xác định là secure. Tuy nhiên:
-- HSTS gửi từ backend qua HTTP nội bộ **không tự bảo đảm** browser nhận HTTPS hợp lệ ở public edge.
-- Có thể để edge CDN/ingress sở hữu HSTS thay cho Spring, nhưng phải có **một chủ sở hữu rõ**.
-- `includeSubDomains`/preload cần đánh giá toàn bộ subdomains, không copy vô điều kiện.
-- Không dùng `X-Forwarded-Proto: https` từ client giả để “khiến HSTS xuất hiện”.
+Browsers accept HSTS only over valid HTTPS connections. Spring Security supports HSTS in both Servlet and Reactive and typically emits it on requests recognized as secure. However:
+- HSTS emitted by the backend over internal HTTP **does not guarantee** the browser received valid HTTPS at the public edge.
+- You may let the edge CDN/ingress own HSTS instead of Spring, provided there is **one clear owner**.
+- `includeSubDomains`/preload requires auditing all subdomains—never copy unconditionally.
+- Never use spoofed `X-Forwarded-Proto: https` from a client to “make HSTS appear”.
 
-### 14.2. Tại sao forwarded scheme có thể gây vòng lặp redirect?
+### 14.2. Why Can a Forwarded Scheme Cause a Redirect Loop?
 
-Nếu app yêu cầu HTTPS mà chỉ thấy HTTP upstream, nó có thể trả redirect tới HTTPS; ingress lại nhận HTTPS từ browser rồi chuyển HTTP về backend; app tiếp tục redirect.
+If the app requires HTTPS yet sees only upstream HTTP, it redirects to HTTPS; ingress receives HTTPS from the browser and forwards HTTP again; the app redirects again.
 
 ```mermaid
 sequenceDiagram
@@ -620,51 +621,51 @@ sequenceDiagram
     P-->>B: 302
     B->>P: HTTPS GET /account
     P->>S: HTTP GET /account
-    Note over S: Loop nếu app không nhận trusted forwarded scheme
+    Note over S: Loop if app does not consume trusted forwarded scheme
 ```
 
-Khi proxy sanitizes header và strategy xử lý đúng, ứng dụng thấy **client-originated scheme**; không tự redirect một request vốn đã dùng HTTPS.
+When the proxy sanitizes headers and the strategy processes them correctly, the app observes the **client-originated scheme** and does not redirect requests that are already HTTPS.
 
-**Chỉ sửa scheme khi có trust boundary đúng**, không thêm redirect hack bỏ qua tất cả security filters.
+**Only fix the scheme alongside a verified trust boundary**—never add redirect hacks bypassing security filters.
 
-## 15. Spring Security HTTPS redirects trong Servlet và Reactive
+## 15. Spring Security HTTPS Redirects in Servlet and Reactive
 
-Spring Security có API yêu cầu HTTPS theo version và stack. Tùy bản, mẫu Servlet hiện đại có thể là:
+Spring Security provides HTTPS enforcement APIs by version and stack. Depending on release, a modern Servlet pattern may look like:
 
 ```java
-// Một phần của HttpSecurity builder; dùng khi target hỗ trợ:
+// Part of HttpSecurity builder; use when supported by target:
 http.redirectToHttps(https -> https
     .requestMatchers(request -> true));
 ```
 
-Trên các bản khác, cấu hình HTTPS redirect có DSL `requiresChannel`/Lambda tương ứng. **Không copy nguyên method nếu Javadoc target không có nó**. Với WebFlux, dùng API `ServerHttpSecurity` đúng version; không dùng Servlet `HttpServletRequest` trong Reactive.
+On other versions, HTTPS redirects use the corresponding `requiresChannel`/Lambda DSL. **Never copy a method verbatim if your target's Javadoc lacks it.** For WebFlux, use the version-appropriate `ServerHttpSecurity` API—never Servlet `HttpServletRequest` in Reactive.
 
-### Vì sao proxy config phải được xác nhận trước redirect policy?
+### Why Must Proxy Config Be Verified Before Redirect Policies?
 
-- Redirect policy cần biết scheme/host/port mà **browser thực sự truy cập**.
-- Nếu app được phép tin header giả, attacker có thể làm request HTTP trông như HTTPS.
-- Nếu backend không tin header hợp lệ từ ingress, có thể tạo redirect loop hoặc internal Location.
-- Nếu reverse proxy đã enforce HTTPS ở public edge, tránh cấu hình hai tầng redirect đối nghịch.
-- Nếu HSTS được gửi, cần chắc chắn host và TLS policy đúng, không trả trên origin không mong muốn.
+- Redirect policies need the scheme/host/port the **browser actually accessed**.
+- If the app trusts spoofed headers, attackers can make HTTP requests appear to be HTTPS.
+- If the backend ignores valid ingress headers, redirect loops or internal `Location` headers occur.
+- If the reverse proxy already enforces HTTPS at the edge, avoid conflicting double-redirect layers.
+- If HSTS is emitted, ensure host and TLS policies align and are never emitted on unintended origins.
 
-### Kiểm thử cần có
+### Required Tests
 
-| Scenario | Kỳ vọng |
+| Scenario | Expectation |
 | --- | --- |
-| Public HTTPS → backend HTTP với metadata tin cậy | Không redirect lặp, URL cuối đúng HTTPS public host. |
-| Public HTTP (nếu còn mở) → HTTPS | Redirect một cách có kiểm soát và không mất query/path. |
-| Request giả `X-Forwarded-Proto: https` từ client trực tiếp | Không bypass HTTPS policy nhờ header giả. |
-| Backend không thuộc network trusted proxy | Không được để client điều khiển scheme. |
-| OAuth callback qua HTTPS | `redirect_uri` khớp exact provider registration. |
-| HSTS qua public HTTPS | Header có policy đã duyệt, không lặp/xung đột. |
+| Public HTTPS → backend HTTP with trusted metadata | No redirect loop; final URL uses public HTTPS host. |
+| Public HTTP (if still open) → HTTPS | Controlled redirect preserving query/path. |
+| Direct client spoofing `X-Forwarded-Proto: https` | Cannot bypass HTTPS enforcement via spoofed header. |
+| Backend outside trusted proxy network | Clients must never control the scheme. |
+| OAuth callback over HTTPS | `redirect_uri` matches exact provider registration. |
+| HSTS over public HTTPS | Header matches approved policy with no duplicates/conflicts. |
 
-**HTTP redirect khác CSP `upgrade-insecure-requests`**: browser policy không thay kiểm tra nguồn scheme của backend.
+**HTTP redirects differ from CSP `upgrade-insecure-requests`**: browser directives do not replace backend scheme validation.
 
-## 16. OAuth2 Login, OIDC redirect URI và popup
+## 16. OAuth2 Login, OIDC Redirect URIs, and Popups
 
-Trong một SPA/BFF dùng OAuth2 Login, Spring Security có thể sinh redirect URI dựa vào **base URL** của request đang xử lý. Nếu forwarded host/proto/prefix sai, identity provider có thể từ chối `redirect_uri` hoặc redirect tới host sai.
+In an SPA/BFF using OAuth2 Login, Spring Security builds the redirect URI from the request's **base URL**. If the forwarded host/proto/prefix is wrong, the identity provider may reject `redirect_uri` or redirect to the wrong host.
 
-Ví dụ cấu hình mẫu với callback template phổ biến:
+Sample configuration with a common callback template:
 
 ```yaml
 spring:
@@ -678,46 +679,46 @@ spring:
             redirect-uri: "{baseUrl}/login/oauth2/code/{registrationId}"
 ```
 
-Đây là **chỉ dẫn minh họa**, không hard-code production secrets. Khi public app ở `https://learn.example.com/academy`, callback dự kiến thường là:
+This is an **illustrative placeholder**—never hard-code production secrets. When the app is published at `https://learn.example.com/academy`, the expected callback is typically:
 
 ```text
 https://learn.example.com/academy/login/oauth2/code/sso
 ```
 
-Tuy nhiên callback thực phụ thuộc config `baseUrl`/path/servlet mapping/ingress rewrite và provider registration. Phải lấy **exact redirect_uri thực đã gửi** ở staging, không đoán.
+However, actual callbacks depend on `baseUrl`/path/servlet mapping/ingress rewrites and provider registration. Capture the **exact `redirect_uri` sent** on staging instead of guessing.
 
-### Những lỗi thường gặp
+### Common Pitfalls
 
-| Triệu chứng | Nguyên nhân nghi vấn | Cách xác minh |
+| Symptom | Suspected cause | How to verify |
 | --- | --- | --- |
-| Identity provider báo redirect_uri mismatch | App gửi `http` hoặc internal host/port. | Network trace/IdP logs được redaction, forwarded strategy. |
-| Callback thiếu `/academy` | Prefix bị bỏ qua sau Boot 4.2/Framework 7.1. | `use-prefix` và ingress rewrite contract. |
-| Callback bị `/academy/academy` | Prefix được áp hai lần. | App context/base path và header. |
-| Callback bị attacker-host trong URL | Host spoofing qua untrusted header. | Edge sanitization, host allowlist, direct backend test. |
-| Login thành công nhưng session mất | Cookies `Secure`/`SameSite`/`Path`, session persistence. | Browser cookie jar, Session/Context repository. |
-| Popup OAuth mất `window.opener` | COOP policy không tương thích popup. | Response COOP của opener/popup, browser E2E. |
-| `state` mismatch | Session/cookie/state lưu không đúng hoặc flow bị thay. | OAuth state validation riêng, không tắt nó. |
+| Identity provider reports `redirect_uri` mismatch | App sent `http` or internal host/port. | Redacted network traces/IdP logs, forwarded strategy. |
+| Callback missing `/academy` | Prefix ignored after Boot 4.2/Framework 7.1. | `use-prefix` and ingress rewrite contract. |
+| Callback has `/academy/academy` | Prefix applied twice. | App context/base path and headers. |
+| Callback contains attacker host | Host spoofing via untrusted headers. | Edge sanitization, host allowlist, direct backend test. |
+| Login succeeds yet session drops | Cookie `Secure`/`SameSite`/`Path`, session persistence. | Browser cookie jar, Session/Context repository. |
+| OAuth popup loses `window.opener` | Incompatible COOP policy on opener/popup. | Opener/popup COOP responses, browser E2E. |
+| `state` mismatch | Session/cookie/state stored improperly or flow changed. | Debug OAuth state validation directly; never disable it. |
 
-**Forwarded headers không thay OAuth `state`, PKCE, OIDC nonce, token validation hoặc authorization**. Chúng chỉ giúp ứng dụng biết URL client-originated để sinh links/callback đúng khi dữ liệu đến từ proxy đáng tin.
+**Forwarded headers do not replace OAuth `state`, PKCE, OIDC `nonce`, token validation, or authorization.** They only inform the app of the client-originated URL for links/callbacks when coming from a trusted proxy.
 
-### Không mở wildcard redirect URI để sửa lỗi proxy
+### Never Register Wildcard Redirect URIs to Mask Proxy Bugs
 
-Nếu provider báo callback sai, hãy sửa `server.request.header.forwarded.*`, ingress hoặc registration chính xác. Không đăng ký redirect URIs wildcard rộng hoặc bỏ kiểm tra state để “cho login chạy”.
+If the provider rejects a callback, fix `server.request.header.forwarded.*`, ingress, or the exact registration. Never register broad wildcard redirect URIs or disable `state` checks just to “make login work”.
 
-## 17. Session cookie, Secure, SameSite, Domain và Path
+## 17. Session Cookies, `Secure`, `SameSite`, `Domain`, and `Path`
 
-Khi request thực từ browser là HTTPS nhưng backend thấy HTTP, `Secure` cookie flag có thể sai **nếu ứng dụng dựa vào trạng thái secure của request để quyết định flag**. Spring Boot/container có các cấu hình cookie độc lập; cần đánh giá nguồn điều khiển thực tế.
+When the real browser connection is HTTPS while the backend sees HTTP, the `Secure` cookie flag can be wrong **if the app derives the flag from request security status**. Spring Boot/containers also offer independent cookie settings; identify which layer actually controls the flags.
 
-| Cookie thuộc tính | Ảnh hưởng và điểm cần kiểm tra |
+| Cookie attribute | Impact and checks |
 | --- | --- |
-| `Secure` | Chỉ được gửi qua HTTPS; kiểm tra browser-facing TLS, proxy và config container. |
-| `HttpOnly` | Session cookie nên được ngăn JavaScript đọc; không phải forwarded header concern trực tiếp. |
-| `SameSite` | Quy định cookie cross-site; tác động OAuth callback/cross-origin SPA. |
-| `Domain` | Host-only vs shared subdomain, tránh share rộng. |
-| `Path` | Có thể bị ảnh hưởng bởi public prefix/context path, cần kiểm tra trên browser. |
-| Expires/Max-Age | Hành vi logout/expiry; không dựa vào forwarded scheme một mình. |
+| `Secure` | Sent only over HTTPS; verify browser-facing TLS, proxies, and container config. |
+| `HttpOnly` | Session cookies should block JavaScript reads; not directly a forwarded-header concern. |
+| `SameSite` | Governs cross-site delivery; impacts OAuth callbacks and cross-origin SPAs. |
+| `Domain` | Host-only vs. shared subdomain; avoid overly broad sharing. |
+| `Path` | Can be affected by public prefixes/context paths; verify in browser. |
+| `Expires`/`Max-Age` | Logout/expiry behavior; does not depend solely on forwarded scheme. |
 
-### Ví dụ Boot 3.x/4.x session cookie properties (đối chiếu version)
+### Sample Boot 3.x/4.x Session Cookie Properties (Verify by Version)
 
 ```properties
 server.servlet.session.cookie.http-only=true
@@ -725,34 +726,34 @@ server.servlet.session.cookie.secure=true
 server.servlet.session.cookie.same-site=lax
 ```
 
-Đây là cấu hình ví dụ **Servlet**, chỉ phù hợp khi policy sản phẩm dùng HTTPS và Lax đáp ứng login/cross-site nhu cầu. WebFlux có WebSession cookie configuration khác; không copy toàn bộ `server.servlet.session.*` vào app WebFlux.
+This is a **Servlet** example, appropriate only when HTTPS is used and `Lax` fits login/cross-site flows. WebFlux has separate `WebSession` cookie properties—never copy `server.servlet.session.*` wholesale into a WebFlux app.
 
-### Vì sao prefix khiến cookie “biến mất”?
+### Why Can Prefixes Make Cookies “Disappear”?
 
-Giả sử backend phục vụ `/account` nhưng browser thấy `/academy/account`. Nếu cookie `Path` được set `/account`, browser sẽ **không gửi nó** khi request `/academy/account`. Có thể mất session sau login mặc dù URL/callback đúng. Ngược lại đặt `Path=/` không nên là giải pháp mặc định nếu có nhiều ứng dụng nhạy cảm chia sẻ host.
+Suppose the backend serves `/account` while the browser sees `/academy/account`. If the cookie `Path` is set to `/account`, the browser **omits the cookie** on `/academy/account`, losing the session after login even when URLs and callbacks look right. Conversely, setting `Path=/` should not be the default when multiple sensitive apps share one host.
 
-Khi thay Boot 4.2 `use-prefix`, phải kiểm tra:
-- `Set-Cookie` thực trên response public qua proxy.
-- Cookie `Path`/`Domain` trong DevTools.
-- `GET /account` sau login với cùng cookie jar.
-- Logout có clear đúng cookie name/path/domain.
-- Session fixation protection và HTTP firewall không bị vô hiệu hóa.
+When changing Boot 4.2 `use-prefix`, verify:
+- Real `Set-Cookie` headers on public responses through the proxy.
+- Cookie `Path`/`Domain` in DevTools.
+- `GET /account` after login using the same cookie jar.
+- Logout clears the exact cookie name/path/domain.
+- Session fixation protection and the HTTP firewall remain active.
 
-## 18. CSRF cookie/SPA và CORS không phụ thuộc mỗi forwarded host
+## 18. CSRF Cookies/SPAs and CORS Do Not Depend Solely on Forwarded Host
 
-Spring Security CSRF bảo vệ mutation dùng ambient credentials như session cookies. Một SPA có thể bootstrap token bằng `GET /csrf` hoặc đọc raw `XSRF-TOKEN` cookie; browser gửi `X-XSRF-TOKEN` theo application protocol.
+Spring Security CSRF protects mutations using ambient credentials such as session cookies. An SPA may bootstrap tokens via `GET /csrf` or read the raw `XSRF-TOKEN` cookie and send `X-XSRF-TOKEN` per application protocol.
 
-Nếu backend dùng forwarded host/proto sai:
-- Cookie `Domain`/`Path` hoặc redirect khởi tạo token có thể không phù hợp public URL.
-- SPA nhận login redirect tới internal HTTP, token hoặc cookie lifecycle sai.
-- Request CORS đến API khác origin có thể bị mất credentials do URL khác.
-- Authorization exception có thể bị nhầm với CSRF 403.
+If the backend receives a wrong forwarded host/proto:
+- Cookie `Domain`/`Path` or token-initialization redirects may mismatch the public URL.
+- The SPA receives login redirects to internal HTTP, breaking token or cookie lifecycles.
+- Cross-origin CORS API calls may drop credentials due to URL mismatches.
+- Authorization errors can be misread as CSRF `403`s.
 
-**Không tắt `csrf.disable()` chỉ để “sửa” một lỗi callback/prefix**. Cần xác định đúng request đi tới chain nào, cookie có mặt không và token raw/masked có được xử lý theo contract hay không.
+**Never call `csrf.disable()` just to “fix” a callback/prefix error.** Trace which chain handles the request, whether cookies are sent, and whether raw/masked tokens follow the contract.
 
-### CORS xét Origin, không dùng X-Forwarded-Host như một ACL
+### CORS Inspects `Origin`, Never Using `X-Forwarded-Host` as an ACL
 
-Request preflight:
+Preflight request:
 
 ```http
 OPTIONS /account/email HTTP/1.1
@@ -761,32 +762,33 @@ Access-Control-Request-Method: PATCH
 Access-Control-Request-Headers: content-type,x-xsrf-token
 ```
 
-CORS `Origin` là metadata do browser cung cấp để bảo vệ khả năng JS đọc response. Forwarded host/proto mô tả public URL của backend. Chúng **khác trách nhiệm**:
-- Không thay `Origin` bằng `X-Forwarded-Host` để quyết định allowlist.
-- Không trả wildcard `Access-Control-Allow-Origin: *` với `Access-Control-Allow-Credentials: true`.
-- Không dùng CORS làm authentication hoặc authorization server.
-- CORS không ngăn tất cả CSRF side effects khi cookie tự được gửi.
+CORS `Origin` is browser-supplied metadata governing whether JS may read responses. Forwarded host/proto describes the backend's public URL. Their **responsibilities differ**:
+- Never substitute `X-Forwarded-Host` for `Origin` in allowlist decisions.
+- Never return wildcard `Access-Control-Allow-Origin: *` with `Access-Control-Allow-Credentials: true`.
+- Never use CORS as server authentication or authorization.
+- CORS does not stop all CSRF side effects when cookies are auto-sent.
 
-### Khi SPA ở origin khác
+### When the SPA Lives on Another Origin
 
-`https://app.example.com` gọi `https://api.example.com` là cross-origin, dù có thể same-site. Cookie `SameSite` và `fetch` credentials đều phải đúng. `Forwarded` headers chỉ trợ giúp backend biết public host/scheme, **không cho browser quyền đọc cookie host-only của origin khác**.
-## 19. HTTP firewall, path matching và proxy rewrite
+`https://app.example.com` calling `https://api.example.com` is cross-origin, even if same-site. Cookie `SameSite` and `fetch` credentials must both align. `Forwarded` headers only tell the backend its public host/scheme—they **never let browsers read host-only cookies from another origin**.
 
-Proxy thường thay path trước Spring:
+## 19. HTTP Firewall, Path Matching, and Proxy Rewrites
+
+Proxies often transform paths before Spring:
 
 ```text
 Public URL:   /academy/admin/users
 Upstream URL: /admin/users
 ```
 
-Nếu developer viết `requestMatchers("/academy/admin/**")` nhưng matcher thực nhận `/admin/users`, rule ADMIN có thể không khớp. Một app có fallback `authenticated()` có thể cho user thường truy cập mà thiếu `ROLE_ADMIN` nếu object authorization không đủ.
+If a developer writes `requestMatchers("/academy/admin/**")` while the matcher receives `/admin/users`, the ADMIN rule can miss. An app with an `authenticated()` fallback might let regular users access it unless object authorization blocks them.
 
-### Hai matcher cần phân biệt
+### Two Matchers to Distinguish
 
-1. `securityMatcher` chọn **security chain** (Servlet `SecurityFilterChain` hoặc Reactive `SecurityWebFilterChain`).
-2. `requestMatchers` / `pathMatchers` chọn rule **trong chain**.
+1. `securityMatcher` selects the **security chain** (Servlet `SecurityFilterChain` or Reactive `SecurityWebFilterChain`).
+2. `requestMatchers` / `pathMatchers` selects rules **inside the chain**.
 
-Forwarded-prefix processing ảnh hưởng request attributes và URL generation, nhưng **không nên giả định** nó thay nghĩa matcher theo một cách cố định trên mọi framework version/servlet mapping. Test path mà security và MVC/WebFlux handler **thật sự** nhìn thấy.
+Forwarded-prefix processing affects request attributes and URL generation, yet **never assume** it alters matcher semantics uniformly across all framework versions and servlet mappings. Test the path that security and MVC/WebFlux handlers **actually** see.
 
 ```text
 /academy/admin
@@ -798,44 +800,44 @@ Forwarded-prefix processing ảnh hưởng request attributes và URL generation
 /academy/../admin/users
 ```
 
-Không nhất thiết mọi URL phải trả status giống nhau; mục tiêu là **user thiếu quyền không nhận dữ liệu admin và mutation không xảy ra**.
+Not every URL must return the same status code; the goal is **unauthorized users receive no admin data and trigger no mutations**.
 
-**Không tắt HTTP firewall vì redirect sai**. `StrictHttpFirewall` (Servlet) và `StrictServerWebExchangeFirewall` (Reactive, theo version) có nhiệm vụ từ chối URL không normalized. Sai prefix không phải lý do mở encoded slash, semicolon, backslash hay `INSECURE_NOOP`. Sửa gateway và route contract trước.
+**Never disable the HTTP firewall because of wrong redirects.** `StrictHttpFirewall` (Servlet) and `StrictServerWebExchangeFirewall` (Reactive, version-dependent) exist to reject non-normalized URLs. A wrong prefix is no reason to allow encoded slashes, semicolons, backslashes, or `INSECURE_NOOP`. Fix the gateway and route contract first.
 
-## 20. Host validation và client IP: tránh spoofing qua Forwarded/X-Forwarded-For
+## 20. Host Validation and Client IP: Preventing Spoofing via `Forwarded`/`X-Forwarded-For`
 
-Một header `X-Forwarded-For` có thể là danh sách hops:
+An `X-Forwarded-For` header can list multiple hops:
 
 ```http
 X-Forwarded-For: 203.0.113.10, 198.51.100.24
 ```
 
-**Không thể chọn “phần tử đầu tiên luôn là client IP thật” nếu edge không sanitize**. Attacker có thể gửi `X-Forwarded-For: 127.0.0.1` rồi proxy append thêm IP; app tin phần tử không xác minh sẽ làm hỏng rate limiter hoặc IP allowlist.
+**You cannot treat “the first element is always the real client IP” if the edge fails to sanitize.** An attacker can send `X-Forwarded-For: 127.0.0.1` and have the proxy append an IP; trusting unverified elements breaks rate limiters and IP allowlists.
 
-### Host spoofing nguy hiểm hơn lỗi redirect thẩm mỹ
+### Host Spoofing Is Worse Than Cosmetic Redirect Bugs
 
-Nếu app dùng host từ forwarded metadata để xây email reset-password links, absolute `Location` redirects, OAuth `redirect_uri`, HATEOAS links, cookie domain hoặc logic CORS, host giả có thể gây **open redirect, callback mismatch hoặc poisoning của link bảo mật**.
+If an app uses forwarded metadata to generate password-reset email links, absolute `Location` redirects, OAuth `redirect_uri`, HATEOAS links, cookie domains, or CORS logic, a spoofed host enables **open redirects, callback mismatches, or security-link poisoning**.
 
 Defense in depth:
 
-1. Edge proxy strip/reset cả hai forwarded families, giới hạn backend ingress chỉ từ trusted networks.
-2. Có host/domain allowlist ở gateway/application khi phù hợp.
-3. Không lấy `X-Forwarded-For` trực tiếp từ user input làm chứng cứ identity/IP trust.
-4. Chọn native trust proxy config chính xác; Tomcat `RemoteIpValve` có `internalProxies`/`trustedProxies`.
-5. Rate limiting dùng client identity được chuẩn hóa từ trust chain đã kiểm chứng.
-6. Test `Forwarded`/`X-Forwarded-Host` giả qua ingress; response không phản chiếu attacker origin.
+1. Edge proxy strips/resets both forwarded families; restrict backend ingress to trusted networks only.
+2. Enforce host/domain allowlists at the gateway/app where appropriate.
+3. Never treat raw user-supplied `X-Forwarded-For` as identity or IP trust proof.
+4. Configure native trusted proxies accurately; Tomcat `RemoteIpValve` has `internalProxies`/`trustedProxies`.
+5. Rate limiting must use client identity derived from a verified trust chain.
+6. Test spoofed `Forwarded`/`X-Forwarded-Host` through ingress; responses must never echo attacker origins.
 
-## 21. Bản đồ trách nhiệm qua các tầng
+## 21. Responsibility Map Across Layers
 
-| Tầng | Điều nó biết/chịu trách nhiệm | Không nên làm |
+| Layer | What it knows / owns | What it must never do |
 | --- | --- | --- |
-| Browser | Public URL, cookie, CSP/CORS/SOP, HSTS. | Tin header server-only như proof user permissions. |
-| Edge ingress | TLS termination, sanitize headers, host allowlist, public path rewrite. | Để client điều khiển forwarded metadata không kiểm soát. |
-| HTTP server native | Khôi phục scheme/host/port theo proxy contract. | Tin tất cả proxies hoặc dùng nhiều chiến lược cùng lúc. |
-| Spring Framework filter/transformer | Expose client-originated metadata tới MVC/WebFlux. | Được xem là cơ chế xác thực proxy source. |
-| Spring Security | Authn/authz, CSRF, CORS integration, headers, firewall, session. | Dùng `Forwarded` như token phân quyền. |
-| Service layer | Owner/tenant/object permission và validation. | Dựa vào URL matcher làm ACL dữ liệu duy nhất. |
-| CDN/response proxy | Cache/security headers cho response nó phát. | Cache `Set-Cookie`/private data công khai. |
+| Browser | Public URL, cookies, CSP/CORS/SOP, HSTS. | Trust server-only headers as proof of user permission. |
+| Edge ingress | TLS termination, header sanitization, host allowlists, public path rewrites. | Let clients inject unchecked forwarded metadata. |
+| Native HTTP server | Recover scheme/host/port per proxy contract. | Trust all proxies or run two strategies simultaneously. |
+| Spring Framework filter/transformer | Expose client-originated metadata to MVC/WebFlux. | Be treated as a proxy-source authenticator. |
+| Spring Security | Authn/authz, CSRF, CORS integration, headers, firewall, sessions. | Treat `Forwarded` as an authorization token. |
+| Service layer | Owner/tenant/object permissions and validation. | Rely solely on URL matchers as data ACLs. |
+| CDN/response proxy | Caching/security headers for responses it serves. | Cache `Set-Cookie` or private data publicly. |
 
 ```mermaid
 flowchart TD
@@ -844,7 +846,7 @@ flowchart TD
     C --> D{"Boot strategy"}
     D -- "web-server/native" --> E["Native HTTP container"]
     D -- "framework" --> F["Filter / Transformer"]
-    D -- "none" --> G["Không dùng forwarded metadata"]
+    D -- "none" --> G["Do not consume forwarded metadata"]
     E --> H["Spring Security chain / CSRF / authorization"]
     F --> H
     G --> H
@@ -853,19 +855,19 @@ flowchart TD
     J --> K["Browser enforces HSTS/CORS/CSP/COOP"]
 ```
 
-## 22. Mẫu edge proxy: minh họa trust boundary, không phải production copy/paste
+## 22. Edge Proxy Example: Illustrating Trust Boundaries, Not Production Copy-Paste
 
-Nginx hoặc ingress khác có thể **ghi đè toàn bộ** forwarded headers nhận từ internet trước khi chuyển backend. Hình thái logic:
+Nginx or another ingress can **completely overwrite** forwarded headers received from the internet before forwarding upstream. Logical pattern:
 
 ```nginx
-# PSEUDOCONFIG — cần rà lại theo ingress và từng hop thực tế.
+# PSEUDOCONFIG — adapt to your actual ingress and hops.
 location /academy/ {
     proxy_pass http://spring_upstream/;
 
-    # Không chuyển nguyên header RFC Forwarded do client gửi.
+    # Never pass through raw client RFC Forwarded headers.
     proxy_set_header Forwarded "";
 
-    # Header family X-Forwarded-* do trusted proxy tạo.
+    # X-Forwarded-* family emitted by trusted proxy.
     proxy_set_header X-Forwarded-Proto $scheme;
     proxy_set_header X-Forwarded-Host $host;
     proxy_set_header X-Forwarded-Port $server_port;
@@ -874,13 +876,13 @@ location /academy/ {
 }
 ```
 
-**Đây là pseudoconfig, không phải cấu hình production hoàn chỉnh.** Nó chưa bao gồm `server_name`/host allowlist, TLS, upstream restrictions, multi-hop, timeout, rate limiting, IPv6 hay cookies. `$scheme`/`$server_port` chỉ đúng nếu Nginx thấy **public TLS edge**; nếu nó đứng sau một TLS terminator khác, các giá trị này có thể là HTTP/internal port và cần một thiết kế trusted-hop riêng. `proxy_pass` cũng phải thực sự strip prefix như giả định, nếu không `X-Forwarded-Prefix` có thể gây URL nhân đôi.
+**This is pseudoconfig, not a complete production setup.** It omits `server_name`/host allowlists, TLS, upstream restrictions, multi-hop chains, timeouts, rate limiting, IPv6, and cookies. `$scheme`/`$server_port` are only accurate if Nginx sits at the **public TLS edge**; behind another TLS terminator, they may reflect HTTP/internal ports and require a multi-hop trust design. `proxy_pass` must also genuinely strip the prefix as assumed, or `X-Forwarded-Prefix` will duplicate paths.
 
-Nếu dùng nhiều proxy, xác định rõ **hop nào ghi source of truth**, không copy `$remote_addr` rồi mất thông tin client hợp lệ; đồng thời không giữ `X-Forwarded-For` do attacker chèn.
+With multiple proxies, define **which hop writes the source of truth**—do not overwrite with `$remote_addr` in a way that loses valid client info, yet never preserve attacker-injected `X-Forwarded-For`.
 
-## 23. Khi có cả Forwarded và X-Forwarded-*: test xung đột
+## 23. When Both `Forwarded` and `X-Forwarded-*` Exist: Conflict Testing
 
-Một request cố ý mâu thuẫn:
+An intentionally conflicting request:
 
 ```http
 GET /account HTTP/1.1
@@ -890,45 +892,46 @@ X-Forwarded-Proto: https
 X-Forwarded-Host: learn.example.com
 ```
 
-Trong legacy Framework filter, cả hai families có thể được đọc với ưu tiên một loại. Với Framework 7.1 constructor mới hoặc Boot 4.2 `naming`, ứng dụng chọn **một family**. Nhưng nếu edge chỉ sanitize `X-Forwarded-*` mà bỏ nguyên `Forwarded`, vẫn có nguy cơ khi thành phần khác hoặc code tương lai đọc nguồn bỏ sót.
+In legacy Framework filters, both families could be inspected with precedence for one. With Framework 7.1's new constructor or Boot 4.2 `naming`, the app selects **one family**. Yet if the edge sanitizes only `X-Forwarded-*` and passes `Forwarded` untouched, risk remains if another component or future code reads the ignored source.
 
-| Test | Contract mong muốn |
+| Test | Desired contract |
 | --- | --- |
-| Client gửi `Forwarded: host=attacker.example` | Backend không sinh `Location` attacker-host. |
-| Client gửi `X-Forwarded-Host: attacker.example` | Không dùng host giả cho link/reset/OAuth. |
-| Client gửi cả hai mâu thuẫn | Proxy reset cả hai, backend chỉ thấy hợp đồng được tin. |
-| Direct backend với fake header | Bị chặn hoặc chạy `none`/removeOnly theo trust policy. |
-| Hai hop proxy | Client/public scheme đúng theo chuỗi proxy đã kiểm chứng. |
-| `X-Forwarded-Prefix: /evil` | Không thay link/callback theo prefix giả. |
-| Header malformed hoặc multi-value | Reject/normalize đúng parser, không đoán tùy tiện. |
+| Client sends `Forwarded: host=attacker.example` | Backend never generates attacker-host `Location`. |
+| Client sends `X-Forwarded-Host: attacker.example` | Spoofed host never enters links/resets/OAuth. |
+| Client sends both conflicting | Proxy resets both; backend sees only the trusted contract. |
+| Direct backend request with spoofed headers | Blocked, or runs `none`/`removeOnly` per trust policy. |
+| Two proxy hops | Client IP and public scheme follow the verified proxy chain. |
+| `X-Forwarded-Prefix: /evil` | Spoofed prefix never alters links/callbacks. |
+| Malformed or multi-value headers | Rejected/normalized consistently by parser; never guessed. |
 
-**Không kết luận chống spoof chỉ vì `new ForwardedHeaderFilter(false)` bỏ qua `Forwarded`**. Edge phải xử lý cả hai families để bảo vệ những thành phần hiện tại và sau này.
-## 24. Case study: nâng Spring Boot 3.5 lên 4.2 sau reverse proxy
+**Do not claim spoof resistance just because `new ForwardedHeaderFilter(false)` ignores `Forwarded`.** The edge must reset both families to protect current and future components.
 
-Giả sử ứng dụng Spring Boot 3.5 Servlet được public tại:
+## 24. Case Study: Upgrading Spring Boot 3.5 to 4.2 Behind a Reverse Proxy
+
+Suppose a Spring Boot 3.5 Servlet app is published at:
 
 ```text
 https://learn.example.com/academy
 ```
 
-Ingress strip `/academy`, chuyển HTTP tới Tomcat; proxy gửi:
+Ingress strips `/academy` and forwards HTTP to Tomcat; the proxy sends:
 - `X-Forwarded-Proto: https`.
 - `X-Forwarded-Host: learn.example.com`.
 - `X-Forwarded-Port: 443`.
 - `X-Forwarded-Prefix: /academy`.
 
-Cấu hình cũ:
+Old config:
 
 ```yaml
-# Boot 3.5, ví dụ:
+# Boot 3.5 example:
 server:
   forward-headers-strategy: framework
 ```
 
-Khi nâng tới Boot 4.2, **không chỉ đổi tên property**; phải quyết định prefix và header naming:
+When upgrading to Boot 4.2, **do not merely rename the property**; explicitly decide prefix and header naming:
 
 ```yaml
-# Boot 4.2, khi proxy dùng X-Forwarded-* và strip prefix:
+# Boot 4.2, when proxy sends X-Forwarded-* and strips prefix:
 server:
   request:
     header:
@@ -938,82 +941,82 @@ server:
         use-prefix: true
 ```
 
-### 24.1. Ma trận thay đổi mong đợi
+### 24.1. Expected Change Matrix
 
-| Thông tin | Trước upgrade | Sau upgrade phải chứng minh |
+| Item | Before upgrade | Must prove after upgrade |
 | --- | --- | --- |
-| Scheme public | `https` | `https` trong URL/redirect cuối. |
-| Host public | `learn.example.com` | Không lộ internal host, không dùng attacker-host. |
-| Port | 443 | Không có `:8080` trong Location. |
-| Prefix | `/academy` | Không mất và không bị thêm hai lần. |
-| Login callback | `https://learn.example.com/academy/login/oauth2/code/sso` | Khớp provider registration. |
-| Session cookie | Cookie đúng domain/path và HTTPS | Browser tiếp tục gửi sau login. |
-| CSRF POST | Unsafe method bị chặn khi thiếu token | Không có side effect trái phép. |
-| CORS | Origin hợp lệ được xét riêng | Không dùng forwarded Host thay CORS Origin. |
-| HSTS | Header qua HTTPS public | Giữ policy, không sinh trên host ngoài ý định. |
-| Redirect HTTP→HTTPS | Một bước hoặc theo policy | Không vòng lặp vô hạn. |
+| Public scheme | `https` | `https` in final URLs/redirects. |
+| Public host | `learn.example.com` | No internal host leaked; no attacker host used. |
+| Port | 443 | No `:8080` in `Location`. |
+| Prefix | `/academy` | Neither dropped nor duplicated. |
+| Login callback | `https://learn.example.com/academy/login/oauth2/code/sso` | Matches provider registration. |
+| Session cookie | Right domain/path and HTTPS | Browser continues sending it after login. |
+| CSRF POST | Unsafe methods blocked without token | No unauthorized side effects. |
+| CORS | Valid origins evaluated separately | Forwarded host never replaces CORS `Origin`. |
+| HSTS | Header over public HTTPS | Policy preserved; never emitted on unintended hosts. |
+| HTTP→HTTPS redirect | Single hop or per policy | No infinite loop. |
 
-### 24.2. Bẫy startup
+### 24.2. Startup Pitfall
 
-Nếu configuration file đã dùng key mới nhưng Docker/Kubernetes còn biến:
+If the config file uses the new keys while Docker/Kubernetes still injects:
 
 ```text
 SERVER_FORWARD_HEADERS_STRATEGY=FRAMEWORK
 ```
 
-thì app có thể có cả key cũ và mới trong effective environment. Boot 4.2 release notes nêu **startup failure khi hai key được đặt đồng thời**. Kiểm tra config source và deployment manifests thuộc dự án ở quy trình thực tế; không chỉ xóa property trong một YAML rồi kết luận.
+then both old and new keys exist in the effective environment. Boot 4.2 release notes warn of **startup failure when both keys are set simultaneously**. Audit all config sources and deployment manifests rather than editing just one YAML file.
 
-### 24.3. Trường hợp dùng Tomcat native trước đây
+### 24.3. If Using Native Tomcat Previously
 
-Nếu Boot 3.5 đang dùng `native` nhưng cần `X-Forwarded-Prefix`, việc đổi sang `web-server` và bật `use-prefix` trên Boot 4.2 **không tương thích native Tomcat** theo release notes. Phải chọn một thiết kế:
-- Chuyển sang `framework` có support prefix khi trust boundary hợp lệ.
-- Giữ prefix trong route/context nếu kiến trúc cho phép, không dùng header.
-- Thay ingress rewrite strategy sau khi đánh giá ảnh hưởng tới security matchers.
+If Boot 3.5 used `native` while needing `X-Forwarded-Prefix`, switching to `web-server` with `use-prefix: true` in Boot 4.2 **is unsupported by native Tomcat** per release notes. Choose one path:
+- Switch to `framework`, which supports prefixes once the trust boundary is verified.
+- Keep the prefix in routes/context if architecture permits, avoiding the header.
+- Change the ingress rewrite strategy after evaluating security matcher impact.
 
-**Không tạo custom filter chắp vá mà không xét path parser và authorization.**
+**Never cobble together a custom filter without verifying path parsers and authorization.**
 
-## 25. Case study: nâng Framework 7.0 lên 7.1 với header family rõ ràng
+## 25. Case Study: Upgrading Framework 7.0 to 7.1 with an Explicit Header Family
 
-Nếu ứng dụng tự đăng ký Framework-level filter/transformer:
+If the application registers a Framework-level filter/transformer manually:
 
 ```java
-// Legacy constructor trên các bản cũ; deprecated ở Framework 7.1:
+// Legacy constructor on older releases; deprecated in Framework 7.1:
 new ForwardedHeaderFilter();
 new ForwardedHeaderTransformer();
 ```
 
-Trong 7.1, nên chọn một header family:
+In 7.1, explicitly select one header family:
 
 ```java
-// Servlet: chỉ dùng X-Forwarded-*.
+// Servlet: consume X-Forwarded-* only.
 ForwardedHeaderFilter servletFilter =
     new ForwardedHeaderFilter(false);
 servletFilter.setUseForwardedPrefix(true);
 
-// Reactive: chỉ dùng RFC 7239 Forwarded.
+// Reactive: consume RFC 7239 Forwarded only.
 ForwardedHeaderTransformer reactiveTransformer =
     new ForwardedHeaderTransformer(true);
 reactiveTransformer.setUseForwardedPrefix(false);
 ```
 
-Đây là **các snippet độc lập** để minh họa API; không đăng ký cả hai trong cùng một ứng dụng chỉ vì sử dụng Spring Security.
+These are **independent snippets** illustrating the API; never register both in the same app just because Spring Security is used.
 
-### So sánh ngữ nghĩa
+### Semantic Comparison
 
-| Cách tạo | Header chính | Prefix |
+| Construction | Primary header | Prefix |
 | --- | --- | --- |
-| Legacy `new ForwardedHeaderFilter()` | Lịch sử: có thể xét cả `Forwarded` và `X-Forwarded-*`. | Hành vi legacy, cần đối chiếu version. |
-| `new ForwardedHeaderFilter(false)` | `X-Forwarded-*`. | Mặc định bỏ qua, bật tường minh nếu cần. |
-| `new ForwardedHeaderFilter(true)` | RFC 7239 `Forwarded`. | Prefix header riêng có thể bật tùy contract. |
-| Legacy `new ForwardedHeaderTransformer()` | Lịch sử: xét cả hai families. | Hành vi legacy, cần đo trước migration. |
-| `new ForwardedHeaderTransformer(false)` | `X-Forwarded-*`. | Mặc định bỏ qua, bật tường minh nếu cần. |
-| `new ForwardedHeaderTransformer(true)` | RFC 7239. | Mặc định bỏ qua. |
+| Legacy `new ForwardedHeaderFilter()` | Historically may inspect both `Forwarded` and `X-Forwarded-*`. | Legacy behavior; check version. |
+| `new ForwardedHeaderFilter(false)` | `X-Forwarded-*`. | Ignored by default; opt in explicitly if needed. |
+| `new ForwardedHeaderFilter(true)` | RFC 7239 `Forwarded`. | Separate prefix header can be enabled per contract. |
+| Legacy `new ForwardedHeaderTransformer()` | Historically inspects both families. | Legacy behavior; measure before migration. |
+| `new ForwardedHeaderTransformer(false)` | `X-Forwarded-*`. | Ignored by default; opt in explicitly if needed. |
+| `new ForwardedHeaderTransformer(true)` | RFC 7239. | Ignored by default. |
 
-Một cách chọn header rõ **không cứu được một edge proxy thiếu sanitation**. Cần xác nhận cả family bị bỏ qua không vô tình được tiêu thụ bởi code/module khác.
+Explicit header selection **cannot rescue an edge proxy lacking sanitization**. Confirm the ignored family is never accidentally consumed by another component or module.
 
-## 26. Test-only Servlet diagnostics: quan sát request mà Spring thực sự thấy
+## 26. Test-Only Servlet Diagnostics: Observing the Request Spring Actually Sees
 
-Để tránh đoán scheme/host/prefix, có thể dựng **một endpoint chỉ dùng trong test profile và không triển khai ra production**, trả những thuộc tính đã được framework xử lý.
+To avoid guessing scheme/host/prefix, you can build a **test-profile-only endpoint never deployed to production** that returns framework-processed attributes.
 
 ```java
 import java.util.Map;
@@ -1040,25 +1043,25 @@ public class ServletRequestProbe {
 }
 ```
 
-**Rủi ro:** không bật `proxy-test` trên production; một endpoint request diagnostics có thể làm lộ kiến trúc mạng, paths hoặc thông tin host. Nếu cần endpoint vận hành thật, giới hạn quyền, dữ liệu, network và retention; không copy nguyên mẫu test này.
+**Risk:** never enable `proxy-test` in production; a diagnostic endpoint exposes network topology, paths, and host info. If a real operational endpoint is needed, strictly lock down permissions, data, network, and retention—never deploy this test probe as-is.
 
-### Những gì endpoint có thể và không thể nói
+### What This Endpoint Can and Cannot Prove
 
-- Có thể cho biết request thuộc tính `getScheme()`, `isSecure()`, `getServerName()`, `getServerPort()`, `getContextPath()` sau những wrappers mà controller nhận.
-- Không chứng minh proxy đã sanitize headers: một test gửi fake `X-Forwarded-Host` thẳng tới backend có thể “thành công” nếu app đang tin nó.
-- Không chứng minh OAuth callback, cookie hoặc HSTS cuối đã đúng; phải test response/browser.
-- Không cho biết raw URI ở mọi network hop, vì proxy/container có thể đã normalize.
+- Shows `getScheme()`, `isSecure()`, `getServerName()`, `getServerPort()`, and `getContextPath()` after wrappers seen by the controller.
+- Does not prove the proxy sanitized headers: sending spoofed `X-Forwarded-Host` directly to the backend can “succeed” if the app trusts it.
+- Does not prove final OAuth callbacks, cookies, or HSTS are right; inspect real responses and browsers.
+- Does not reveal raw URIs at every hop, as proxies/containers may have normalized them.
 
-### Test phụ về redirect
+### Companion Redirect Test
 
-Trong môi trường test có thể xây controller `GET /_test/redirect` trả redirect hoặc dùng `HttpServletResponse.sendRedirect`, sau đó assert `Location` theo config. Không tạo open redirect endpoint nhận arbitrary `url` parameter từ client; dùng một path cố định.
+In test environments, build a `GET /_test/redirect` controller using a fixed path or `HttpServletResponse.sendRedirect`, then assert `Location`. Never create an open-redirect endpoint accepting an arbitrary `url` query parameter from clients; use a fixed path.
 
-## 27. MockMvc: kiểm tra Framework-level forwarding trong Servlet
+## 27. MockMvc: Testing Framework-Level Forwarding in Servlet
 
-Với Spring MVC và Spring Security test, một test có thể yêu cầu:
-- App có `ForwardedHeaderFilter` thực sự nằm trong MockMvc filter chain.
-- Controller test profile `/_test/request-context` được enable.
-- Thực hiện request với X headers mà **test cố ý xem là do trusted proxy cung cấp**.
+With Spring MVC and Spring Security test, a test requires:
+- `ForwardedHeaderFilter` actually wired into the MockMvc filter chain.
+- The test-profile `/_test/request-context` controller enabled.
+- Requests carrying X headers **intentionally treated by the test as trusted-proxy metadata**.
 
 ```java
 mockMvc.perform(get("/_test/request-context")
@@ -1073,13 +1076,13 @@ mockMvc.perform(get("/_test/request-context")
     .andExpect(jsonPath("$.port").value(443));
 ```
 
-**Đây là thân test minh họa, không phải Java test class độc lập.** Cần `MockMvc`, `spring-security-test`, `jsonPath`/`get`/`user` imports và test configuration đủ. Nếu dùng `native`/`web-server`, MockMvc không chạy Tomcat `RemoteIpValve` như HTTP server thật; test trên **embedded server real port** hoặc qua staging ingress.
+**This is an illustrative test body, not a standalone Java test class.** It needs `MockMvc`, `spring-security-test`, `jsonPath`/`get`/`user` imports, and complete test config. When using `native`/`web-server`, MockMvc does not execute Tomcat's `RemoteIpValve` like a real HTTP server; test against an **embedded server on a real port** or staging ingress.
 
-### Kiểm tra removeOnly
+### Testing `removeOnly`
 
-Nếu bạn dùng `ForwardedHeaderFilter.setRemoveOnly(true)` thay vì applying forwarded metadata, mock request gửi `X-Forwarded-Host: attacker.example` **không được khiến controller đọc attacker host**. Tuy nhiên nếu test không chạy filter hoặc container-native đã xử lý trước, kết quả không chứng minh trust boundary; test configuration phải rõ.
+When using `ForwardedHeaderFilter.setRemoveOnly(true)` instead of applying forwarded metadata, a mock request with `X-Forwarded-Host: attacker.example` **must not make the controller read the attacker host**. However, if the test skips the filter or native container handling ran earlier, the result does not prove the trust boundary; ensure test config is accurate.
 
-### Test negative authorization
+### Negative Authorization Test
 
 ```java
 mockMvc.perform(get("/admin/users")
@@ -1088,13 +1091,13 @@ mockMvc.perform(get("/admin/users")
     .andExpect(status().isForbidden());
 ```
 
-Test này chỉ có giá trị nếu `/admin/users` và authorization rule được dựng đúng; một `404` vì handler không tồn tại không chứng minh ADMIN policy. Cần cả positive ADMIN case và negative ordinary-user case.
+This test is meaningful only when `/admin/users` and the authorization rule are configured; a `404` for a missing handler does not prove ADMIN policy. Include both positive ADMIN cases and negative regular-user cases.
 
-## 28. WebFlux diagnostics và WebTestClient
+## 28. WebFlux Diagnostics and `WebTestClient`
 
-WebFlux nhận `ServerHttpRequest`; `ForwardedHeaderTransformer` điều chỉnh request theo contract trước khi controller xử lý.
+WebFlux receives `ServerHttpRequest`; `ForwardedHeaderTransformer` adjusts the request per contract before controllers run.
 
-### Reactive test-only controller
+### Reactive Test-Only Controller
 
 ```java
 import java.util.Map;
@@ -1120,9 +1123,9 @@ public class ReactiveRequestProbe {
 }
 ```
 
-**Lưu ý:** `getPort()` có thể trả `-1` khi URI không có port explicit. Khi test public HTTPS mặc định, không ép `443` nếu URI dùng implicit port; assert cùng contract thực. `Map.of` không nhận null, vì vậy test fixture phải dùng URI có scheme/host. Trong production, tuyệt đối không expose endpoint này công khai.
+**Note:** `getPort()` may return `-1` when the URI has no explicit port. When testing default public HTTPS, do not force `443` if the URI uses an implicit port; assert the real contract. `Map.of` rejects `null`, so test fixtures must supply URIs with scheme and host. Never expose this endpoint publicly in production.
 
-### WebTestClient kiểm tra transformed request
+### `WebTestClient` Verifying Transformed Requests
 
 ```java
 webTestClient.mutateWith(mockUser("learner"))
@@ -1136,169 +1139,170 @@ webTestClient.mutateWith(mockUser("learner"))
     .jsonPath("$.host").isEqualTo("learn.example.test");
 ```
 
-Đây là body test; cần Reactor/WebFlux test dependencies, handler và transformer thực sự được dùng trong `WebHttpHandlerBuilder`. `WebTestClient.bindToApplicationContext` thường không mô phỏng native Reactor Netty forwarding chính xác như server thực; để test `web-server` cần HTTP integration qua real port.
+This is a test body; it requires Reactor/WebFlux test dependencies, handlers, and the transformer wired into `WebHttpHandlerBuilder`. `WebTestClient.bindToApplicationContext` does not simulate native Reactor Netty forwarding like a real server; to test `web-server`, run HTTP integration tests against a real port.
 
-### Negative case
+### Negative Case
 
-Cho request `X-Forwarded-Host: attacker.example` qua **public gateway**, response diagnostic (nếu chỉ bật trong staging với kiểm soát) phải cho host được trusted ingress xác định, không phản chiếu attacker. Thử token/host thật trong test environment riêng; không lưu secrets hoặc internal host trong logs rộng.
+Send `X-Forwarded-Host: attacker.example` through the **public gateway**; the diagnostic response (if enabled strictly in controlled staging) must report the trusted ingress host, never echoing the attacker. Test real tokens/hosts in a dedicated test environment without writing secrets or internal hosts to shared logs.
 
-## 29. HTTP end-to-end: đo phản hồi cuối qua proxy
+## 29. HTTP End-to-End: Measuring Final Responses Through the Proxy
 
-Một số thành phần không thể mô phỏng đầy đủ bằng MockMvc/WebTestClient:
-- Nginx/Ingress path rewrite.
-- TLS termination và browser-facing HTTPS.
+Several aspects cannot be fully simulated in MockMvc/`WebTestClient`:
+- Nginx/Ingress path rewrites.
+- TLS termination and browser-facing HTTPS.
 - Tomcat/Jetty/Netty native forwarding.
-- Cookie Secure/Path/Domain ở trình duyệt.
-- OAuth2 Login redirect URI và session.
-- HSTS/CSP/COEP/CORP ở CDN/proxy.
+- Browser cookie `Secure`/`Path`/`Domain` handling.
+- OAuth2 Login redirect URIs and sessions.
+- HSTS/CSP/COEP/CORP at the CDN/proxy.
 
-### Ví dụ curl trên staging có quyền kiểm thử
+### Example `curl` Checks on Authorized Staging
 
 ```bash
-# Kiểm tra Location, HSTS và HTTPS public.
+# Check Location, HSTS, and public HTTPS.
 curl -I 'https://staging.example.test/academy/login'
 
-# Kiểm tra redirect chains với giới hạn, tránh loop.
+# Check redirect chains with a cap to avoid loops.
 curl -IL --max-redirs 8 \
   'https://staging.example.test/academy/account'
 
-# Thử spoof X-Forwarded-Host tại public edge.
+# Attempt X-Forwarded-Host spoofing at the public edge.
 curl -i \
   -H 'X-Forwarded-Host: attacker.example' \
   'https://staging.example.test/academy/login'
 
-# Thử spoof RFC 7239 (không được thắng trusted edge).
+# Attempt RFC 7239 spoofing (must not override trusted edge).
 curl -i \
   -H 'Forwarded: proto=http;host=attacker.example' \
   'https://staging.example.test/academy/login'
 
-# Thử prefix giả.
+# Attempt spoofed prefix.
 curl -i \
   -H 'X-Forwarded-Prefix: /evil' \
   'https://staging.example.test/academy/login'
 ```
 
-Chỉ kiểm thử hệ thống do mình sở hữu hoặc được phép. Một HTTP `200` trả trang login không đủ chứng minh an toàn; cần xem `Location`, absolute links, token/cookies, redirect history và dữ liệu không bị lộ.
+Test only systems you own or have permission to test. An HTTP `200` on the login page does not prove safety; inspect `Location`, absolute links, tokens/cookies, redirect history, and ensure no data leaks.
 
-### Thử giả Host phải có host allowlist
+### Host Spoofing Checks Require a Host Allowlist
 
-Nếu gửi `Host: attacker.example` trực tiếp, virtual hosting/SNI của edge có thể xử lý request khác trước Spring. Không suy host filtering Spring đã đúng chỉ vì Nginx trả 404. Ghi rõ **tầng nào tạo kết quả**.
+Sending `Host: attacker.example` directly may be routed differently by edge virtual hosting/SNI before reaching Spring. Never conclude Spring host filtering works just because Nginx returned `404`. Record **which layer produced the result**.
 
-### Test HSTS/cookie và kiểm tra không rò token
+### Testing HSTS/Cookies and Ensuring No Token Leaks
 
-- Kiểm tra `Strict-Transport-Security` từ HTTPS response cuối và policy đã duyệt.
-- Kiểm tra `Set-Cookie` có `Secure`/`HttpOnly`/`SameSite`/`Path` đúng cho từng cookie.
-- Không đưa giá trị cookie session/CSRF raw vào CI logs.
-- Kiểm tra OAuth callback dựa vào `Location` trước provider redirect, nhưng **xóa state, code, nonce** khỏi traces.
-- Xác minh các resource static do CDN phục vụ vẫn có `nosniff` và CSP/CORP đúng response owner.
-## 30. Ma trận hồi quy khi đổi strategy hoặc phiên bản
+- Check `Strict-Transport-Security` on final HTTPS responses per approved policy.
+- Check `Set-Cookie` for proper `Secure`/`HttpOnly`/`SameSite`/`Path` on every cookie.
+- Never print raw session/CSRF cookies into CI logs.
+- Check OAuth callbacks via `Location` before provider redirects, **stripping `state`, `code`, and `nonce`** from traces.
+- Verify static resources served by a CDN still carry `nosniff` and appropriate CSP/CORP from the right response owner.
 
-Đừng coi một `302` đúng host là đủ bằng chứng: phải kiểm tra **redirect, dữ liệu, cookie, authorization và browser response cuối**. Mỗi ca nên ghi raw public request, upstream path/header sau ingress, effective scheme/host/port/prefix, security chain, outcome và side effect.
+## 30. Regression Matrix When Changing Strategy or Version
 
-| ID | Tình huống | Kết quả cần chứng minh |
+Do not treat a single `302` with the right host as sufficient proof: verify **redirects, data, cookies, authorization, and final browser responses**. Each case should record raw public request, upstream path/headers after ingress, effective scheme/host/port/prefix, security chain, outcome, and side effects.
+
+| ID | Scenario | Outcome to prove |
 | --- | --- | --- |
-| P-01 | HTTPS `/academy/login`, proxy strip prefix | `Location` đúng public HTTPS và prefix một lần. |
-| P-02 | Public HTTP → HTTPS | Không redirect loop; đường dẫn/query giữ đúng. |
-| P-03 | HTTPS public → HTTP backend trusted | App thấy client-originated scheme khi strategy áp đúng. |
-| P-04 | Host public khác default port | URL generator không lộ internal `:8080`. |
-| P-05 | Trusted RFC 7239 `Forwarded` | Chỉ dùng khi naming `rfc-7239`/constructor `true`. |
-| P-06 | Trusted `X-Forwarded-*` | Chỉ dùng khi naming `x-forwarded`/constructor `false`. |
-| P-07 | `X-Forwarded-Prefix` + ingress strip path | Public prefix chính xác một lần. |
-| P-08 | Ingress giữ nguyên path | Không nhân đôi `/academy`. |
-| P-09 | OAuth2 Login start/callback | `redirect_uri` khớp provider; state/PKCE vẫn hoạt động. |
-| P-10 | Session login → GET private → logout | Cookie Path/Domain/Secure và SecurityContext đúng. |
-| P-11 | `POST /account/email` thiếu CSRF | Không có side effect, bị từ chối. |
-| P-12 | `POST /account/email` đúng CSRF nhưng sai owner | Vẫn bị từ chối theo object ACL. |
-| P-13 | CORS origin hợp lệ + credentials | Preflight và response policy đúng, không wildcard. |
-| P-14 | CORS origin không hợp lệ | Không cấp quyền browser đọc response; backend vẫn cần authz. |
-| P-15 | Admin URL qua public prefix | User thường 403; ADMIN được phép nếu có handler. |
-| P-16 | Encoded slash/dot/semicolon | Không tạo bypass qua proxy/router/security matcher. |
-| P-17 | Client giả `X-Forwarded-Host: attacker.example` | Không có redirect/link attacker-host. |
-| P-18 | Client giả `Forwarded: host=attacker.example` | Không lấn át metadata trusted. |
-| P-19 | Hai header families mâu thuẫn | Edge reset cả hai; chỉ dùng contract đã phê duyệt. |
-| P-20 | Fake `X-Forwarded-Proto: https` trên public HTTP | Không vượt HTTPS policy. |
-| P-21 | Fake `X-Forwarded-Prefix: /evil` | Không đưa prefix giả vào callback/link. |
-| P-22 | Host khác allowlist hoặc SNI sai | Edge/app xử lý fail-closed, không poisoning. |
-| P-23 | GET static JS/CSS/CDN | MIME, `nosniff`, CSP/cache đúng response. |
-| P-24 | SPA `fetch` sau migration | CORS, CSP `connect-src`, CSRF khác nguyên nhân. |
-| P-25 | HSTS trên public HTTPS | Header đạt policy, không mất do scheme sai. |
-| P-26 | Boot 4.2 có cả key cũ và mới | Startup fail như release notes mô tả, dọn cấu hình. |
-| P-27 | Boot 4.2 native Tomcat + RFC/prefix không hỗ trợ | Chuyển `framework`/thiết kế khác. |
-| P-28 | Manual filter trùng native/framework auto | Một owner, không xử lý metadata hai lần. |
-| P-29 | Servlet error/async dispatch | Scheme/host của error/redirect đúng. |
-| P-30 | Rate limiting dùng client IP | Không tin `X-Forwarded-For` do attacker tự gửi. |
-| P-31 | User tenant A đọc `/tenants/B/reports/42` | Bị từ chối dù URL/scheme hợp lệ. |
-| P-32 | OAuth popup / isolated page | COOP/COEP/CORP không bị thay ngoài ý định. |
+| P-01 | HTTPS `/academy/login`, proxy strips prefix | `Location` uses public HTTPS and prefix exactly once. |
+| P-02 | Public HTTP → HTTPS | No redirect loop; path and query preserved. |
+| P-03 | Public HTTPS → trusted HTTP backend | App observes client-originated scheme when strategy applies. |
+| P-04 | Public host differs from internal port | URL generators never expose internal `:8080`. |
+| P-05 | Trusted RFC 7239 `Forwarded` | Consumed only with `naming: rfc-7239` / constructor `true`. |
+| P-06 | Trusted `X-Forwarded-*` | Consumed only with `naming: x-forwarded` / constructor `false`. |
+| P-07 | `X-Forwarded-Prefix` + ingress strips path | Public prefix appears exactly once. |
+| P-08 | Ingress preserves path | `/academy` is never duplicated. |
+| P-09 | OAuth2 Login start/callback | `redirect_uri` matches provider; state/PKCE still work. |
+| P-10 | Session login → private GET → logout | Cookie `Path`/`Domain`/`Secure` and `SecurityContext` accurate. |
+| P-11 | `POST /account/email` without CSRF | No side effects; rejected. |
+| P-12 | `POST /account/email` with CSRF, wrong owner | Still rejected by object ACL. |
+| P-13 | Valid CORS origin + credentials | Preflight and response policy accurate; no wildcard. |
+| P-14 | Invalid CORS origin | Browser denied reading response; backend still enforces authz. |
+| P-15 | Admin URL via public prefix | Regular user `403`; ADMIN allowed if handler exists. |
+| P-16 | Encoded slash/dot/semicolon | No bypass across proxy/router/security matchers. |
+| P-17 | Client spoofs `X-Forwarded-Host: attacker.example` | No attacker-host redirects or links. |
+| P-18 | Client spoofs `Forwarded: host=attacker.example` | Never overrides trusted metadata. |
+| P-19 | Two conflicting header families | Edge resets both; only approved contract applies. |
+| P-20 | Spoofed `X-Forwarded-Proto: https` on public HTTP | Does not bypass HTTPS enforcement. |
+| P-21 | Spoofed `X-Forwarded-Prefix: /evil` | Spoofed prefix never enters callbacks/links. |
+| P-22 | Non-allowlisted Host or wrong SNI | Edge/app fails closed with no poisoning. |
+| P-23 | GET static JS/CSS/CDN | MIME, `nosniff`, CSP/cache accurate on response. |
+| P-24 | SPA `fetch` after migration | Separate CORS, CSP `connect-src`, and CSRF causes. |
+| P-25 | HSTS over public HTTPS | Header satisfies policy; never dropped by wrong scheme. |
+| P-26 | Boot 4.2 with both old and new keys | Fails startup per release notes; clean up config. |
+| P-27 | Boot 4.2 native Tomcat + unsupported RFC/prefix | Switch to `framework` or redesign. |
+| P-28 | Manual filter overlapping native/framework auto | Single owner; metadata never double-parsed. |
+| P-29 | Servlet error/async dispatches | Scheme/host on errors/redirects remain accurate. |
+| P-30 | Rate limiting using client IP | Never trusts client-spoofed `X-Forwarded-For`. |
+| P-31 | Tenant A user reads `/tenants/B/reports/42` | Denied despite valid URL/scheme. |
+| P-32 | OAuth popup / isolated page | COOP/COEP/CORP remain unchanged unintentionally. |
 
-**Không ép mọi ca lỗi trả cùng HTTP status**. `400` có thể từ HTTP firewall, `401` do authentication, `403` do CSRF/permission, `302` do HTTPS/login, `404` do route hoặc gateway. Contract bảo mật là **không rò dữ liệu, không side effect trái phép, không tin forwarded input giả và không để browser đi sai origin**.
+**Do not force every failure case to return the same HTTP status.** `400` may come from the HTTP firewall, `401` from authentication, `403` from CSRF/permissions, `302` from HTTPS/login, and `404` from routes or gateways. The security contract is **no data leaks, no unauthorized side effects, no trusting spoofed forwarded inputs, and no misdirected browser origins**.
 
-## 31. Bảng chẩn đoán lỗi migration
+## 31. Migration Error Diagnostic Table
 
-| Triệu chứng | Nguyên nhân khả dĩ | Hành động |
+| Symptom | Likely cause | Action |
 | --- | --- | --- |
-| Boot 4.2 fail startup | Đặt cả `server.forward-headers-strategy` và key mới. | Rà effective env/manifests, giữ một key. |
-| Boot 4.2 native Tomcat fail `use-prefix` | Native web-server không hỗ trợ. | Dùng `framework` hoặc sửa route contract. |
-| Boot 4.2 native Tomcat fail `rfc-7239` | Header naming không được hỗ trợ. | Chọn `framework`. |
-| Prefix mất | `use-prefix` mặc định false. | Bật chỉ khi proxy thật sự strip path. |
-| Prefix nhân đôi | App context/base path đã chứa prefix. | Chọn một owner. |
-| `Location: http://internal:8080/...` | Chưa áp forwarded scheme/host hoặc redirect quá sớm. | Strategy, Tomcat redirect timing, trusted headers. |
-| `Location` có attacker hostname | Host spoofing hoặc thiếu edge sanitization. | Reset cả hai families, giới hạn backend/direct traffic. |
-| HTTPS redirect loop | App thấy HTTP upstream, channel redirect lặp. | Kiểm tra effective scheme, `X-Forwarded-Proto` trusted. |
-| HSTS thiếu | App không thấy secure hoặc edge không phát header. | Kiểm tra final HTTPS response và HSTS owner. |
-| OAuth2 `redirect_uri` mismatch | Scheme/host/port/prefix sai. | So exact URI với IdP registration. |
-| Cookie không đi theo redirect/login | `Secure`/`SameSite`/`Domain`/`Path` sai. | Browser cookie jar, prefix/host. |
-| SPA POST 403 | CSRF stale/raw-masked mismatch hoặc quyền nghiệp vụ. | Token repository, request handler và authz. |
-| CORS OPTIONS bị 302/401 | CORS processor/chain không đúng. | CORS origin/method/header trước authentication. |
-| JSON links có internal host | URL builder chưa nhận metadata đúng. | Native/framework strategy. |
-| Transformer WebFlux không hiệu lực | Bean name/context/auto-processing khác. | `forwardedHeaderTransformer` và WebHttpHandlerBuilder. |
-| Servlet filter chạy hai lần | Manual + auto registration. | Chỉ một owner, kiểm tra filter order. |
-| MockMvc PASS, deployed Tomcat FAIL | Mock không chạy RemoteIpValve. | Test embedded HTTP server/ingress. |
-| WebTestClient PASS, Netty FAIL | Mock không mô phỏng native support. | HTTP real port + gateway. |
-| Client IP rate limit sai | Tin X-Forwarded-For từ client/hop sai. | Trusted proxy chain. |
-| User thường đọc admin vì public prefix | Security path matcher sai sau rewrite. | Selected chain, positive/negative tests. |
-| Iframe/OAuth popup/CSP script lỗi | Browser policy khác proxy forwarding. | DevTools Console/Network, COOP/CSP. |
+| Boot 4.2 fails startup | Both `server.forward-headers-strategy` and new key set. | Inspect effective env/manifests; keep one key. |
+| Boot 4.2 native Tomcat fails `use-prefix` | Native `web-server` lacks support. | Use `framework` or adjust route contract. |
+| Boot 4.2 native Tomcat fails `rfc-7239` | Header naming unsupported. | Select `framework`. |
+| Prefix missing | `use-prefix` defaults to `false`. | Enable only when proxy genuinely strips paths. |
+| Prefix duplicated | App context/base path already includes prefix. | Pick one owner. |
+| `Location: http://internal:8080/...` | Forwarded scheme/host unapplied or redirect fired too early. | Check strategy, Tomcat redirect timing, trusted headers. |
+| `Location` contains attacker hostname | Host spoofing or missing edge sanitization. | Reset both families; restrict direct backend traffic. |
+| HTTPS redirect loop | App sees upstream HTTP; channel redirects loop. | Check effective scheme and trusted `X-Forwarded-Proto`. |
+| HSTS missing | App sees insecure request or edge omits header. | Inspect final HTTPS response and HSTS owner. |
+| OAuth2 `redirect_uri` mismatch | Wrong scheme/host/port/prefix. | Compare exact URI with IdP registration. |
+| Cookies dropped on redirect/login | Wrong `Secure`/`SameSite`/`Domain`/`Path`. | Inspect browser cookie jar, prefix, and host. |
+| SPA POST returns 403 | Stale/raw-masked CSRF mismatch or business permission. | Check token repository, request handler, and authz. |
+| CORS OPTIONS returns 302/401 | Wrong CORS processor/chain ordering. | Run CORS origin/method/headers before authentication. |
+| JSON links show internal host | URL builder misses forwarded metadata. | Check native/framework strategy. |
+| WebFlux transformer inactive | Wrong bean name, context, or auto-config conflict. | Verify `forwardedHeaderTransformer` and `WebHttpHandlerBuilder`. |
+| Servlet filter runs twice | Manual + auto registration. | Keep one owner; check filter order. |
+| MockMvc passes, deployed Tomcat fails | Mock skips `RemoteIpValve`. | Test embedded HTTP server/ingress. |
+| `WebTestClient` passes, Netty fails | Mock skips native support. | Test real HTTP port + gateway. |
+| Client IP rate limit wrong | Trusting `X-Forwarded-For` from wrong client/hop. | Lock down trusted proxy chain. |
+| Regular user reads admin via public prefix | Security path matcher misaligned after rewrite. | Check selected chain and positive/negative tests. |
+| Iframe/OAuth popup/CSP script errors | Browser policies differ from proxy forwarding. | Check DevTools Console/Network, COOP/CSP. |
 
-### Quy trình phân loại nguyên nhân
+### Root-Cause Triage Flow
 
 ```mermaid
 flowchart TD
-    A["Lỗi sau proxy migration"] --> B{"Request đến backend?"}
-    B -- "Không" --> C["Ingress/CDN/Host/TLS/rewrite"]
-    B -- "Có" --> D{"Fail startup?"}
-    D -- "Có" --> E["Property conflict hoặc unsupported features"]
-    D -- "Không" --> F{"Sai Location/scheme/host/prefix?"}
-    F -- "Có" --> G["Boot strategy / Framework constructor / trusted headers"]
-    F -- "Không" --> H{"401/403/CORS/browser failure?"}
-    H -- "Có" --> I["Authn/authz, CSRF, cookie, CSP/COEP"]
-    H -- "Không" --> J["Controller, service, cache"]
-    E --> K["Sửa tối thiểu; test dương/âm; canary"]
+    A["Failure after proxy migration"] --> B{"Request reaches backend?"}
+    B -- "No" --> C["Ingress/CDN/Host/TLS/rewrite"]
+    B -- "Yes" --> D{"Startup failure?"}
+    D -- "Yes" --> E["Property conflict or unsupported feature"]
+    D -- "No" --> F{"Wrong Location/scheme/host/prefix?"}
+    F -- "Yes" --> G["Boot strategy / Framework constructor / trusted headers"]
+    F -- "No" --> H{"401/403/CORS/browser failure?"}
+    H -- "Yes" --> I["Authn/authz, CSRF, cookies, CSP/COEP"]
+    H -- "No" --> J["Controller, service, cache"]
+    E --> K["Minimal fix; positive/negative tests; canary"]
     G --> K
     I --> K
     J --> K
 ```
 
-## 32. Playbook migration theo từng bước
+## 32. Step-by-Step Migration Playbook
 
-1. **Ghi public contract:** scheme, hostname, port, prefix, OAuth callback, SPA API origins.
-2. **Liệt kê proxy hops:** TLS terminator, WAF/CDN, ingress, mesh, upstream server; ai strip/rewrite path?
-3. **Xác định trust boundary:** edge reset cả `Forwarded` và `X-Forwarded-*`, backend không mở internet ngoài ý định.
-4. **Khóa exact versions:** Spring Boot/Framework/Security, Tomcat/Jetty/Reactor Netty và Java.
-5. **Kiểm kê config cũ:** Boot property, native container options, manual filters/transformers, defaults của cloud.
-6. **Chọn một processing owner:** `native/web-server`, `framework` hoặc `none`.
-7. **Migrating Boot 4.2:** `server.request.header.forwarded.strategy`, `naming`, `use-prefix`; bỏ key cũ trong mọi config sources.
-8. **Migrating Framework 7.1:** chọn `(true)/(false)` cho manual filter/transformer, explicit prefix khi cần.
-9. **Check constraints:** Boot 4.2 Tomcat native không `rfc-7239`/`use-prefix`; Jetty native không `use-prefix`.
-10. **Review path contract:** ingress rewrite, servlet context path, WebFlux base path, chain matcher và ACL.
-11. **Chụp baseline:** `Location`, HSTS, `Set-Cookie`, OAuth redirect URI, CORS, CSRF, security headers.
-12. **Test Framework-level:** MockMvc/WebTestClient có filter/transformer đúng.
-13. **Test native/edge:** HTTP server thực, TLS, URI, Host/Forwarded spoof, direct backend.
-14. **Test security:** CSRF negative/positive, role ADMIN, tenant/owner, session login/logout, CORS origins.
-15. **Browser E2E:** SPA `fetch`, cookies, iframe, OAuth popup, CSP/COOP/COEP/CORP.
-16. **Canary:** quan sát loop, callback mismatch, 401/403, cookie errors, HSTS/CSP regression.
-17. **Rollback hẹp:** khôi phục config/ingress version đã được chứng minh, không disable CSRF/firewall/authz.
-18. **Dọn code:** remove duplicate filters, deprecated config và test-only probes.
+1. **Record the public contract:** scheme, hostname, port, prefix, OAuth callbacks, SPA API origins.
+2. **Inventory proxy hops:** TLS terminator, WAF/CDN, ingress, mesh, upstream servers; who strips/rewrites paths?
+3. **Establish trust boundaries:** edge resets both `Forwarded` and `X-Forwarded-*`; backend blocks unintended internet access.
+4. **Lock exact versions:** Spring Boot/Framework/Security, Tomcat/Jetty/Reactor Netty, and Java.
+5. **Inventory old configs:** Boot properties, native container options, manual filters/transformers, cloud defaults.
+6. **Pick one processing owner:** `native/web-server`, `framework`, or `none`.
+7. **Migrating Boot 4.2:** set `server.request.header.forwarded.strategy`, `naming`, `use-prefix`; remove old keys across all config sources.
+8. **Migrating Framework 7.1:** choose `(true)`/`(false)` on manual filter/transformer, explicit prefix if needed.
+9. **Check constraints:** Boot 4.2 native Tomcat lacks `rfc-7239`/`use-prefix`; native Jetty lacks `use-prefix`.
+10. **Review path contracts:** ingress rewrites, servlet context paths, WebFlux base paths, chain matchers, and ACLs.
+11. **Capture baseline:** `Location`, HSTS, `Set-Cookie`, OAuth redirect URIs, CORS, CSRF, security headers.
+12. **Test Framework-level:** MockMvc/`WebTestClient` with matching filter/transformer.
+13. **Test native/edge:** real HTTP server, TLS, URIs, Host/`Forwarded` spoofing, direct backend checks.
+14. **Test security:** negative/positive CSRF, ADMIN role, tenant/owner checks, session login/logout, CORS origins.
+15. **Browser E2E:** SPA `fetch`, cookies, iframes, OAuth popups, CSP/COOP/COEP/CORP.
+16. **Canary:** monitor loops, callback mismatches, 401/403s, cookie drops, HSTS/CSP regressions.
+17. **Narrow rollback:** restore proven config/ingress version without disabling CSRF, firewall, or authz.
+18. **Clean up:** remove duplicate filters, deprecated configs, and test-only probes.
 
-### Mẫu change record
+### Sample Change Record
 
 ```text
 Old Spring Boot version: <resolved>
@@ -1319,118 +1323,113 @@ Tests and evidence: <IDs>
 Canary/rollback: <owners>
 ```
 
-Không lưu session cookies, CSRF tokens, OAuth authorization codes, bearer tokens hoặc thông tin cá nhân trong hồ sơ.
+Never store session cookies, CSRF tokens, OAuth authorization codes, bearer tokens, or personal data in the record.
 
-## 33. Bài tập tình huống
+## 33. Case-Study Exercises
 
-**A — Boot 3.5 sang 4.2.** Property `server.forward-headers-strategy=native` chuyển thành key/value gì? Vì sao không để cả key cũ và mới trong cùng deployment?
+**A — Boot 3.5 to 4.2.** What key/value replaces `server.forward-headers-strategy=native`? Why must old and new keys never coexist in the same deployment?
 
-**B — Header family.** Ingress chỉ tạo `X-Forwarded-*`, client lại gửi `Forwarded: host=attacker.example`. Chọn Framework 7.1 constructor nào và phải sửa edge ra sao?
+**B — Header family.** Ingress emits only `X-Forwarded-*`, while a client sends `Forwarded: host=attacker.example`. Which Framework 7.1 constructor do you pick, and how must the edge be fixed?
 
-**C — Prefix.** Public `/academy/account`, backend `/account`. Redirect thiếu `/academy` sau upgrade. Property nào cần xét, và những ca test nào?
+**C — Prefix.** Public `/academy/account`, backend `/account`. Redirects miss `/academy` after upgrading. Which property must be reviewed, and what tests are needed?
 
-**D — Tomcat native.** Boot 4.2 `web-server` với `naming=rfc-7239` và `use-prefix=true` không start. Phân tích constraints và cách dùng `framework`.
+**D — Native Tomcat.** Boot 4.2 `web-server` with `naming=rfc-7239` and `use-prefix=true` fails to start. Analyze the constraints and how to use `framework`.
 
-**E — Redirect loop.** Browser HTTPS luôn redirect về cùng URL. Hãy so scheme mà browser/proxy/app thấy để phân tích.
+**E — Redirect loop.** HTTPS browsers keep redirecting to the same URL. Compare the schemes seen by browser, proxy, and app to diagnose.
 
-**F — HSTS.** MockMvc `secure(true)` PASS nhưng staging HTTPS không có HSTS. Bạn kiểm tra tầng và response nào?
+**F — HSTS.** MockMvc `secure(true)` passes while staging HTTPS lacks HSTS. Which layers and responses do you inspect?
 
-**G — OAuth2 redirect.** Provider báo callback mismatch khi public prefix thay đổi. Nêu scheme, host, port, path, cookies và state/PKCE tests.
+**G — OAuth2 redirect.** The provider rejects callbacks after a public prefix change. List scheme, host, port, path, cookie, and state/PKCE checks.
 
-**H — Session cookie.** `Path=/account` trong khi browser chỉ gọi `/academy/account`. Vì sao cookie mất, sửa sao không mở Domain/Path quá rộng?
+**H — Session cookies.** `Path=/account` while the browser calls only `/academy/account`. Why does the cookie vanish, and how do you fix it without widening `Domain`/`Path` excessively?
 
-**I — X-Forwarded-For.** Rate limiter tin phần tử đầu của danh sách chưa sanitize. Trình bày mối nguy giả IP.
+**I — `X-Forwarded-For`.** A rate limiter trusts the first element of an unsanitized list. Explain the IP-spoofing risk.
 
-**J — BFF/SPA.** Vì sao `X-Forwarded-Host` không phải CORS `Origin` và cùng site không đồng nghĩa cùng origin?
+**J — BFF/SPA.** Why is `X-Forwarded-Host` not a CORS `Origin`, and why does same-site not imply same-origin?
 
-**K — Mock vs native.** Vì sao MockMvc PASS `X-Forwarded-Proto` không chứng minh Tomcat `RemoteIpValve` chạy trên deployment?
+**K — Mock vs. native.** Why does MockMvc passing `X-Forwarded-Proto` fail to prove Tomcat `RemoteIpValve` works in deployment?
 
-**L — WebFlux.** Nếu `ForwardedHeaderTransformer` không hiệu lực, kiểm tra bean name, context và strategy ownership thế nào?
+**L — WebFlux.** If `ForwardedHeaderTransformer` has no effect, how do you inspect bean names, context, and strategy ownership?
 
-**M — Spoofing.** Viết bộ request giả `Forwarded`, `X-Forwarded-Host` và `X-Forwarded-Prefix`, nêu expected safe outcome.
+**M — Spoofing.** Write spoofed `Forwarded`, `X-Forwarded-Host`, and `X-Forwarded-Prefix` requests and state the expected safe outcome.
 
-**N — Matcher.** Proxy strip `/academy`. User thường truy cập `/academy/admin/users`; cách kiểm tra chain và authorization route nội bộ?
+**N — Matchers.** The proxy strips `/academy`. A regular user hits `/academy/admin/users`; how do you test chains and internal authorization routes?
 
-**O — Host poisoning.** Reset-password link chứa attacker-host. Hãy sửa trust boundary và URL generation, tránh lấy header tùy ý từ client.
+**O — Host poisoning.** Password-reset links contain an attacker host. Fix the trust boundary and URL generation without reading arbitrary client headers.
 
-**P — OAuth popup.** Popup không còn `window.opener` sau release, mặc dù redirect URI đúng. Làm sao phân biệt COOP/CSP với forwarding?
+**P — OAuth popup.** Popups lose `window.opener` after release even though the redirect URI is right. How do you distinguish COOP/CSP from forwarding?
 
-### Gợi ý lời giải
+### Solution Hints
 
-- **A:** key mới `server.request.header.forwarded.strategy=web-server`; không đặt cùng key cũ.
-- **B:** `new ForwardedHeaderFilter(false)` hoặc Transformer `false` và sanitize **cả hai** header families tại edge.
-- **C:** `server.request.header.forwarded.use-prefix=true` khi đúng strip path; test redirect/link/login/cookie.
-- **D:** native Tomcat thiếu features theo Boot 4.2 notes; dùng `framework` khi cần.
-- **E:** trusted `X-Forwarded-Proto`/`isSecure()`, owner HTTPS redirects, kiểm tra upstream.
-- **F:** response public HTTPS và scheme cuối, không chỉ mock.
-- **G:** compare exact `redirect_uri`, IdP registration, session/state, cookie flags.
-- **H:** cookie Path không match public URL, sửa theo application boundary.
-- **I:** attacker tự chèn IP; chỉ dùng nguồn từ trusted hops.
-- **J:** CORS Origin khác forwarded host, SOP và CSRF độc lập.
-- **K:** MockMvc không chạy Tomcat native valve; cần real server/ingress tests.
-- **L:** `forwardedHeaderTransformer`, `WebHttpHandlerBuilder`, manual/Boot native conflict.
-- **M:** edge xóa/ghi đè cả hai families, response không chứa attacker host/prefix.
-- **N:** kiểm tra matcher với path thực app thấy, test positive/negative ACL.
-- **O:** Host allowlist, trusted proxy sanitization, không build link từ untrusted host.
-- **P:** kiểm tra COOP trên opener/popup và browser Console/Network.
+- **A:** new key `server.request.header.forwarded.strategy=web-server`; never set alongside the old key.
+- **B:** `new ForwardedHeaderFilter(false)` or Transformer `(false)` and sanitize **both** header families at the edge.
+- **C:** `server.request.header.forwarded.use-prefix=true` when paths are stripped; test redirects/links/login/cookies.
+- **D:** native Tomcat lacks those features per Boot 4.2 notes; use `framework` when needed.
+- **E:** trusted `X-Forwarded-Proto`/`isSecure()`, HTTPS redirect owner, and upstream inspection.
+- **F:** public HTTPS response and final scheme, not just mocks.
+- **G:** compare exact `redirect_uri`, IdP registration, session/state, and cookie flags.
+- **H:** cookie `Path` mismatches public URL; align with application boundary.
+- **I:** attackers prepend IPs; use only trusted hops.
+- **J:** CORS `Origin` differs from forwarded host; SOP and CSRF are independent.
+- **K:** MockMvc does not run Tomcat's native valve; run real server/ingress tests.
+- **L:** `forwardedHeaderTransformer`, `WebHttpHandlerBuilder`, and manual vs. Boot native conflicts.
+- **M:** edge strips/overwrites both families; responses never contain attacker hosts/prefixes.
+- **N:** test matchers against the real path seen by the app with positive/negative ACL tests.
+- **O:** Host allowlist, trusted proxy sanitization, never build links from untrusted hosts.
+- **P:** inspect COOP on opener/popup and browser Console/Network.
 
-## 34. Checklist nghiệm thu
+## 34. Acceptance Checklist
 
-| Nhóm | Tiêu chí PASS |
+| Area | Pass Criteria |
 | --- | --- |
-| **Version** | Exact Boot/Framework/Security/container versions đã xác nhận. |
-| **Boot 4.2** | Key mới, `web-server/framework/none`; không đồng thời key cũ. |
-| **Header naming** | RFC 7239 hay X-Forwarded-* theo trusted proxy contract. |
-| **Framework 7.1** | Constructor boolean, prefix opt-in; legacy deprecated được review. |
-| **Native support** | Tomcat/Jetty constraints và startup behavior đã kiểm tra. |
-| **Trusted edge** | Reset cả hai header families, backend không mở ngoài network policy. |
-| **Host/IP** | Host allowlist và client IP từ trusted hop, không spoofable. |
-| **Single owner** | Không double-parse native/framework. |
-| **Scheme/port** | HTTPS public, Location đúng host/port, không lộ internal URL. |
-| **Prefix** | Không thiếu/nhân đôi, matcher đúng route nội bộ. |
-| **OAuth2** | Redirect URI/state/PKCE, callback, popup và cookies đúng. |
-| **CSRF** | Unsafe request thiếu token bị từ chối, không side effect. |
-| **CORS** | Origin/preflight/credentials đúng, không wildcard nguy hiểm. |
-| **Session** | Secure/HttpOnly/SameSite/Path/Domain, login/logout ổn định. |
-| **Headers** | HSTS, `nosniff`, XFO/CSP và COOP/COEP/CORP đúng response. |
-| **Firewall** | Encoded/normalized path không bypass rules. |
-| **Authorization** | Admin/owner/tenant negative tests đầy đủ. |
-| **Integration** | MockMvc/WebTestClient và real HTTP ingress/browser đều test. |
-| **Operations** | Redacted logs, canary, owner, rollback khả dụng. |
+| **Version** | Exact Boot/Framework/Security/container versions confirmed. |
+| **Boot 4.2** | New keys, `web-server/framework/none`; no coexisting legacy keys. |
+| **Header naming** | RFC 7239 or `X-Forwarded-*` matches trusted proxy contract. |
+| **Framework 7.1** | Boolean constructor, explicit prefix opt-in; deprecated legacy constructors reviewed. |
+| **Native support** | Tomcat/Jetty constraints and startup behavior verified. |
+| **Trusted edge** | Resets both header families; backend isolated by network policy. |
+| **Host/IP** | Host allowlists and client IPs come from trusted hops, unspoofable. |
+| **Single owner** | No double-parsing between native and framework. |
+| **Scheme/port** | Public HTTPS, accurate `Location` host/port, no internal URL leaks. |
+| **Prefix** | Neither dropped nor duplicated; matchers align with internal routes. |
+| **OAuth2** | Redirect URI/state/PKCE, callbacks, popups, and cookies verified. |
+| **CSRF** | Tokenless unsafe requests rejected with no side effects. |
+| **CORS** | Origin/preflight/credentials accurate; no dangerous wildcards. |
+| **Sessions** | `Secure`/`HttpOnly`/`SameSite`/`Path`/`Domain`, stable login/logout. |
+| **Headers** | HSTS, `nosniff`, XFO/CSP, and COOP/COEP/CORP on the right responses. |
+| **Firewall** | Encoded/normalized paths cannot bypass rules. |
+| **Authorization** | Full admin/owner/tenant negative tests. |
+| **Integration** | MockMvc/`WebTestClient` and real HTTP ingress/browsers all tested. |
+| **Operations** | Redacted logs, canary, owner, and rollback ready. |
 
-## 35. Kết luận
+## 35. Conclusion
 
-**Đối chiếu API proxy giữa Spring Boot và Spring Framework là migration về security contract, không chỉ là đổi tên property.** Spring Boot chọn `none`, `native/web-server` hoặc `framework`; Spring Framework cung cấp `ForwardedHeaderFilter` cho Servlet và `ForwardedHeaderTransformer` cho Reactive.
+**Comparing proxy APIs across Spring Boot and Spring Framework is a security-contract migration, not just a property rename.** Spring Boot chooses `none`, `native/web-server`, or `framework`; Spring Framework supplies `ForwardedHeaderFilter` for Servlet and `ForwardedHeaderTransformer` for Reactive.
 
-Hai mốc đáng nhớ:
+Two key milestones:
 
-- **Spring Boot 4.2:** dùng `server.request.header.forwarded.strategy`, `naming` và `use-prefix`. `native` đổi thành `web-server`, key cũ deprecated và không nên cấu hình đồng thời với key mới.
-- **Spring Framework 7.1:** `ForwardedHeaderFilter(boolean)`/`ForwardedHeaderTransformer(boolean)` chọn RFC 7239 `Forwarded` hoặc `X-Forwarded-*`; constructor không tham số deprecated, `X-Forwarded-Prefix` không tự bật theo constructor mới.
+- **Spring Boot 4.2:** uses `server.request.header.forwarded.strategy`, `naming`, and `use-prefix`. `native` became `web-server`, legacy keys are deprecated, and old and new keys must not be configured together.
+- **Spring Framework 7.1:** `ForwardedHeaderFilter(boolean)`/`ForwardedHeaderTransformer(boolean)` select either RFC 7239 `Forwarded` or `X-Forwarded-*`; the no-arg constructors are deprecated, and `X-Forwarded-Prefix` is off by default with the new constructors.
 
-Mọi cấu hình chỉ an toàn khi **trusted proxy xóa/thay cả hai header families do client cung cấp**, backend có giới hạn network phù hợp và được kiểm thử chống Host/proto/prefix spoofing. Trong **SPRING_SECURITY_HTTP_PROTECTION**, scheme/host/prefix ảnh hưởng **HTTPS redirect, HSTS, OAuth2 callback, session cookies, CSRF/CORS, security matchers và headers trình duyệt**.
+Every configuration is safe only when a **trusted proxy strips/replaces both client-supplied header families**, the backend enforces proper network boundaries, and tests rule out Host/proto/prefix spoofing. In **SPRING_SECURITY_HTTP_PROTECTION**, scheme/host/prefix directly affect **HTTPS redirects, HSTS, OAuth2 callbacks, session cookies, CSRF/CORS, security matchers, and browser headers**.
 
-Quy trình vững chắc: **chụp public URL contract → khóa exact versions → chọn header family và single owner → cấu hình trusted edge → kiểm thử scheme/redirect/cookie/security → triển khai canary có rollback hẹp**. Không tắt CSRF, firewall, authorization hoặc headers để che lỗi forwarded-header configuration.
+A durable workflow: **document the public URL contract → lock exact versions → pick one header family and single owner → harden the trusted edge → test scheme/redirects/cookies/security → canary roll out with narrow rollback**. Never disable CSRF, the firewall, authorization, or headers to hide forwarded-header misconfigurations.
 
-### Tài liệu tham khảo theo phiên bản
+### Version-Specific Reference Documentation
 
-- [Spring Boot 4.2 — Embedded Web Servers](https://docs.spring.io/spring-boot/how-to/webserver.html): forwarded strategy mới, naming/prefix, container-native vs Framework.
-- [Spring Boot 4.2 Release Notes](https://github.com/spring-projects/spring-boot/wiki/Spring-Boot-4.2-Release-Notes): property deprecation, `native`→`web-server`, Tomcat/Jetty constraints.
-- [Spring Boot 3.5 — Embedded Web Servers](https://docs.spring.io/spring-boot/3.5/how-to/webserver.html): `server.forward-headers-strategy` và Tomcat RemoteIpValve.
-- [Spring Framework 7.1 — Servlet Forwarded Headers](https://docs.spring.io/spring-framework/reference/web/webmvc/filters.html): filter, trust boundary, dispatch types.
-- [Spring Framework 7.1 — ForwardedHeaderFilter Javadoc](https://docs.spring.io/spring-framework/docs/current/javadoc-api/org/springframework/web/filter/ForwardedHeaderFilter.html): constructor, removeOnly, prefix.
-- [Spring Framework 7.1 — ForwardedHeaderTransformer Javadoc](https://docs.spring.io/spring-framework/docs/current/javadoc-api/org/springframework/web/server/adapter/ForwardedHeaderTransformer.html): WebFlux API và bean name.
-- [Spring Framework — Reactive Forwarded Headers](https://docs.spring.io/spring-framework/reference/web/webflux/reactive-spring.html): WebHttpHandlerBuilder/transformer.
-- [Spring Security — HTTP proxy configuration](https://docs.spring.io/spring-security/reference/features/exploits/http.html): forwarded header trust, HTTPS và security.
+- [Spring Boot 4.2 — Embedded Web Servers](https://docs.spring.io/spring-boot/how-to/webserver.html): new forwarded strategy, naming/prefix, container-native vs. Framework.
+- [Spring Boot 4.2 Release Notes](https://github.com/spring-projects/spring-boot/wiki/Spring-Boot-4.2-Release-Notes): property deprecations, `native`→`web-server`, Tomcat/Jetty constraints.
+- [Spring Boot 3.5 — Embedded Web Servers](https://docs.spring.io/spring-boot/3.5/how-to/webserver.html): `server.forward-headers-strategy` and Tomcat `RemoteIpValve`.
+- [Spring Framework 7.1 — Servlet Forwarded Headers](https://docs.spring.io/spring-framework/reference/web/webmvc/filters.html): filter, trust boundaries, dispatch types.
+- [Spring Framework 7.1 — ForwardedHeaderFilter Javadoc](https://docs.spring.io/spring-framework/docs/current/javadoc-api/org/springframework/web/filter/ForwardedHeaderFilter.html): constructors, `removeOnly`, prefix.
+- [Spring Framework 7.1 — ForwardedHeaderTransformer Javadoc](https://docs.spring.io/spring-framework/docs/current/javadoc-api/org/springframework/web/server/adapter/ForwardedHeaderTransformer.html): WebFlux API and bean name.
+- [Spring Framework — Reactive Forwarded Headers](https://docs.spring.io/spring-framework/reference/web/webflux/reactive-spring.html): `WebHttpHandlerBuilder`/transformer.
+- [Spring Security — HTTP proxy configuration](https://docs.spring.io/spring-security/reference/features/exploits/http.html): forwarded header trust, HTTPS, and security.
 - [Spring Security — Servlet HTTP Headers](https://docs.spring.io/spring-security/reference/servlet/exploits/headers.html): HSTS, CSP, XFO.
 - [Spring Security — Reactive HTTP Headers](https://docs.spring.io/spring-security/reference/reactive/exploits/headers.html): WebFlux response headers.
-- [Spring Security — Servlet Java Configuration](https://docs.spring.io/spring-security/reference/servlet/configuration/java.html): SecurityFilterChain.
-- [Spring Security — Reactive WebFlux Configuration](https://docs.spring.io/spring-security/reference/reactive/configuration/webflux.html): SecurityWebFilterChain.
-- [RFC 7239 — Forwarded HTTP Extension](https://www.rfc-editor.org/rfc/rfc7239): chuẩn RFC.
+- [Spring Security — Servlet Java Configuration](https://docs.spring.io/spring-security/reference/servlet/configuration/java.html): `SecurityFilterChain`.
+- [Spring Security — Reactive WebFlux Configuration](https://docs.spring.io/spring-security/reference/reactive/configuration/webflux.html): `SecurityWebFilterChain`.
+- [RFC 7239 — Forwarded HTTP Extension](https://www.rfc-editor.org/rfc/rfc7239): RFC specification.
 - [MDN — Strict-Transport-Security](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Strict-Transport-Security): browser HSTS.
 - [OWASP — Unvalidated Redirects Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Unvalidated_Redirects_and_Forwards_Cheat_Sheet.html): open redirects.
-- [OWASP — CSRF Prevention Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Cross-Site_Request_Forgery_Prevention_Cheat_Sheet.html): CSRF độc lập proxy/CORS.
-
-
-
-
-
+- [OWASP — CSRF Prevention Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Cross-Site_Request_Forgery_Prevention_Cheat_Sheet.html): CSRF independent of proxy/CORS.

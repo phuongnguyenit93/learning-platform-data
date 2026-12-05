@@ -1,37 +1,37 @@
-# Xử lý phím, focus và sự kiện chuột khi được hỗ trợ
+# Handling Keys, Focus, and Mouse Events When Supported
 
-## 1. Terminal UI nhận tương tác từ nhiều nguồn
+## 1. Terminal UI Receives Interaction from Multiple Sources
 
-Một giao diện terminal có thể nhận thao tác từ bàn phím, chuột và tín hiệu hệ thống. Spring Shell 3.x cung cấp `TerminalUI` để kết nối terminal, các view và `EventLoop` thành một ứng dụng giao diện tương tác.
+A terminal interface can receive input from the keyboard, mouse, and system signals. Spring Shell 3.x provides `TerminalUI` to connect the terminal, views, and `EventLoop` into an interactive UI application.
 
-Trong một màn hình quản trị, người dùng có thể:
+In an administrative screen, the user can:
 
-- Dùng phím mũi tên để di chuyển giữa các mục.
-- Nhấn Enter để mở hoặc xác nhận lựa chọn.
-- Dùng phím tắt như `q` để đóng màn hình hoặc `?` để mở trợ giúp.
-- Chuyển focus giữa thanh menu, vùng nội dung và thanh trạng thái.
-- Nhấp chuột vào một hàng hoặc một nút khi terminal hỗ trợ mouse reporting.
-- Dùng con lăn chuột để cuộn danh sách nếu view và terminal hỗ trợ thao tác đó.
+- Use arrow keys to move between items.
+- Press Enter to open or confirm a selection.
+- Use shortcuts such as `q` to close the screen or `?` to open help.
+- Switch focus between the menu bar, content area, and status bar.
+- Click a row or button when the terminal supports mouse reporting.
+- Use the mouse wheel to scroll a list if both the view and terminal support it.
 
-Terminal UI của Spring Shell 3.4 vẫn được đánh dấu là tính năng thử nghiệm và API có thể thay đổi. Khi dùng trong sản phẩm, hãy khóa phiên bản Spring Shell, kiểm thử trên terminal mục tiêu và đọc đúng tài liệu của phiên bản đang chạy.
+Spring Shell 3.4's Terminal UI is still marked as an experimental feature whose API may change. When using it in production, pin your Spring Shell version, test on target terminals, and consult the documentation for the exact version running.
 
-## 2. TerminalUI và EventLoop phối hợp như thế nào?
+## 2. How Do TerminalUI and EventLoop Work Together?
 
-`TerminalUI` là thành phần điều phối chính. Nó quản lý terminal, cây view, focus, modal view và event loop. `EventLoop` nhận các sự kiện rồi điều phối chúng trong vòng đời của giao diện.
+`TerminalUI` is the primary coordinator. It manages the terminal, view tree, focus, modal views, and event loop. `EventLoop` receives events and dispatches them across the UI lifecycle.
 
-Các loại sự kiện trong `EventLoop.Type` gồm:
+Event types in `EventLoop.Type` include:
 
-| Loại | Nội dung |
+| Type | Contents |
 |---|---|
-| `KEY` | Binding và sự kiện bàn phím từ terminal. |
-| `MOUSE` | Sự kiện chuột từ terminal. |
-| `SIGNAL` | Tín hiệu terminal như resize hoặc signal hệ thống được chuyển vào loop. |
-| `SYSTEM` | Sự kiện hệ thống, ví dụ yêu cầu redraw. |
-| `VIEW` | Sự kiện do view phát ra, như lựa chọn thay đổi hoặc nút được kích hoạt. |
-| `USER` | Sự kiện tùy chỉnh do ứng dụng gửi vào loop. |
-| `TASK` | Sự kiện liên quan đến tác vụ trong event loop. |
+| `KEY` | Keyboard bindings and key events from the terminal. |
+| `MOUSE` | Mouse events from the terminal. |
+| `SIGNAL` | Terminal signals such as resize or system signals forwarded into the loop. |
+| `SYSTEM` | System events, such as redraw requests. |
+| `VIEW` | Events emitted by views, such as selection changes or button activations. |
+| `USER` | Custom events dispatched into the loop by the application. |
+| `TASK` | Task-related events in the event loop. |
 
-Mọi sự kiện trong loop được biểu diễn dưới dạng Spring `Message`. Khi cần xử lý một loại cụ thể, dùng các luồng đã lọc như `keyEvents()`, `mouseEvents()`, `signalEvents()` hoặc `viewEvents(...)` thay vì tự phân tích mọi message.
+All events in the loop are represented as Spring `Message` instances. When handling a specific category, use filtered streams such as `keyEvents()`, `mouseEvents()`, `signalEvents()`, or `viewEvents(...)` instead of manually parsing every message.
 
 ~~~mermaid
 flowchart TD
@@ -41,21 +41,21 @@ flowchart TD
     C --> E[MOUSE events]
     C --> F[SIGNAL / SYSTEM events]
     C --> G[VIEW / USER / TASK events]
-    D --> H[Key handler của view đang focus]
-    E --> I[Mouse handler của view]
-    F --> J[Cập nhật trạng thái / redraw]
-    G --> K[Cập nhật state và điều hướng]
-    H --> L[View tree render lại]
+    D --> H[Key handler of focused view]
+    E --> I[Mouse handler of view]
+    F --> J[Update status / redraw]
+    G --> K[Update state and navigate]
+    H --> L[View tree re-renders]
     I --> L
     J --> L
     K --> L
 ~~~
 
-`TerminalUI.run()` bắt đầu vòng lặp thực thi và chặn cho đến khi vòng lặp kết thúc. Vì vậy, code khởi chạy UI thường gọi `run()` sau khi đã tạo view, cấu hình root và đăng ký những listener cần thiết.
+`TerminalUI.run()` starts the execution loop and blocks until the loop ends. Therefore, UI startup code typically calls `run()` after creating views, configuring the root, and registering required listeners.
 
-## 3. Khởi tạo TerminalUI và view gốc
+## 3. Initializing TerminalUI and the Root View
 
-Spring Shell 3.x cung cấp `TerminalUIBuilder` để tạo `TerminalUI`. Một view đơn giản có thể dùng `BoxView` làm root:
+Spring Shell 3.x provides `TerminalUIBuilder` to create `TerminalUI`. A simple view can use `BoxView` as the root:
 
 ~~~java
 import org.springframework.shell.component.view.TerminalUI;
@@ -81,20 +81,20 @@ public class DashboardScreen {
 }
 ~~~
 
-`configure(root)` gắn các dịch vụ cần thiết như event loop, theme resolver và `ViewService` vào view. `setRoot(root, true)` đặt root view và yêu cầu hiển thị toàn màn hình. `run()` bắt đầu nhận sự kiện và render giao diện.
+`configure(root)` attaches necessary services such as the event loop, theme resolver, and `ViewService` to the view. `setRoot(root, true)` sets the root view and requests full-screen rendering. `run()` starts receiving events and rendering the interface.
 
-Trong ứng dụng thực tế, root thường là `AppView` chứa vùng nội dung, menu và status bar; hoặc một `BoxView` có các view con được bố trí theo nhu cầu. Không cần tự đọc phím từ `Terminal.reader()` khi đã dùng `TerminalUI`, vì event loop và view handlers đảm nhận luồng tương tác.
+In real applications, the root is typically an `AppView` holding the content area, menu, and status bar, or a `BoxView` containing child views arranged as needed. Do not read keys manually from `Terminal.reader()` when using `TerminalUI`, because the event loop and view handlers own the input stream.
 
-## 4. Đăng ký sự kiện bàn phím toàn cục
+## 4. Subscribing to Global Keyboard Events
 
-`EventLoop.keyEvents()` trả về `Flux<KeyEvent>`. `KeyEvent` là record chứa mã phím và dữ liệu đầu vào. Một số phương thức hữu ích:
+`EventLoop.keyEvents()` returns a `Flux<KeyEvent>`. `KeyEvent` is a record containing the key code and input data. Useful methods:
 
-- `isKey(int)` kiểm tra sự kiện có khớp mã phím hay không.
-- `hasCtrl()` kiểm tra phím Ctrl có được nhấn cùng hay không.
-- `getPlainKey()` lấy mã phím không tính modifier.
-- `key()` và `data()` trả về dữ liệu thô của sự kiện.
+- `isKey(int)` checks whether the event matches a key code.
+- `hasCtrl()` checks whether the Ctrl modifier was pressed alongside the key.
+- `getPlainKey()` retrieves the key code without modifiers.
+- `key()` and `data()` return the raw event data.
 
-Ví dụ đăng ký listener để quan sát phím Enter và Ctrl+C:
+Example registering a listener to observe Enter and Ctrl+C:
 
 ~~~java
 import reactor.core.Disposable;
@@ -109,32 +109,32 @@ private void observeKeys(TerminalUI ui) {
     Disposable keySubscription = eventLoop.keyEvents()
             .subscribe(event -> {
                 if (event.isKey(KeyEvent.Key.Enter)) {
-                    logger.debug("Người dùng nhấn Enter");
+                    logger.debug("User pressed Enter");
                 }
                 else if (event.hasCtrl()
                         && event.getPlainKey() == KeyEvent.Key.c) {
-                    logger.debug("Người dùng nhấn Ctrl+C");
+                    logger.debug("User pressed Ctrl+C");
                 }
             });
 
-    // EventLoop tự dispose subscription khi loop kết thúc.
+    // EventLoop automatically disposes the subscription when the loop ends.
     eventLoop.onDestroy(keySubscription);
 }
 ~~~
 
-`logger` là logger của ứng dụng. Listener toàn cục phù hợp cho phím tắt ở cấp ứng dụng, telemetry hoặc xử lý sự kiện không thuộc riêng một view. Không nên xử lý cùng một thao tác ở cả listener toàn cục và key binding của view vì có thể khiến một lần nhấn phím kích hoạt hành động hai lần.
+`logger` is the application logger. Global listeners fit application-level shortcuts, telemetry, or handling events not belonging to a single view. Avoid handling the same action in both a global listener and a view's key binding, as one key press could trigger the action twice.
 
-Nếu chỉ cần phản hồi phím trong một view cụ thể, nên đăng ký binding tại view. Cách đó giữ logic bàn phím gần với trạng thái mà view quản lý và để view đang focus quyết định nhận sự kiện.
+If only a specific view needs to respond to a key, register the binding on that view instead. This keeps keyboard logic close to the state the view manages and lets the focused view decide how to handle events.
 
-## 5. Key binding, hotkey và thứ tự xử lý
+## 5. Key Bindings, Hotkeys, and Precedence
 
-`AbstractView` cung cấp các phương thức đăng ký binding:
+`AbstractView` provides methods to register bindings:
 
-- `registerKeyBinding(...)`: gắn phím với `Runnable`, command hoặc `KeyBindingConsumer`.
-- `registerHotKeyBinding(...)`: gắn phím tắt ưu tiên xử lý trước key binding thông thường.
-- `registerViewCommand(...)`: đăng ký một command nội bộ của view.
+- `registerKeyBinding(...)`: binds a key to a `Runnable`, command, or `KeyBindingConsumer`.
+- `registerHotKeyBinding(...)`: binds a shortcut evaluated before regular key bindings.
+- `registerViewCommand(...)`: registers an internal view command.
 
-Các view dựng sẵn đã có binding mặc định phù hợp với chức năng của chúng. Khi tạo view riêng hoặc muốn thay đổi hành vi mặc định, các binding thường được đăng ký trong `initInternal()`. Ví dụ view danh sách hỗ trợ mũi tên lên/xuống và phím `q`:
+Built-in views already come with default bindings suited to their roles. When creating a custom view or overriding default behavior, bindings are typically registered inside `initInternal()`. For example, a list view supporting Up/Down arrows and `q`:
 
 ~~~java
 import org.springframework.shell.component.view.control.BoxView;
@@ -162,28 +162,28 @@ public class ResultsView extends BoxView {
     }
 
     private void requestClose() {
-        // Gửi yêu cầu đóng view hoặc điều hướng về màn hình trước.
+        // Send close-view request or navigate back to the previous screen.
     }
 }
 ~~~
 
-Đoạn mã minh họa binding. Ứng dụng cần bổ sung giới hạn trên của `selectedIndex`, logic chọn item và cách điều hướng khi đóng view. `KeyEvent.Key` cung cấp hằng số cho phím đặc biệt như `CursorUp`, `CursorDown`, `Enter`, `Tab`, cùng các ký tự thông thường.
+This snippet illustrates binding registration. The application should add an upper bound check for `selectedIndex`, item selection logic, and navigation behavior when closing the view. `KeyEvent.Key` provides constants for special keys like `CursorUp`, `CursorDown`, `Enter`, and `Tab`, alongside regular characters.
 
-Hotkey được xử lý trước key binding thông thường của view. Điều này hữu ích cho phím toàn cục như mở trợ giúp hoặc yêu cầu thoát, nhưng không nên chiếm những phím mà input view cần dùng để nhập văn bản.
+Hotkeys are evaluated before a view's regular key bindings. This is helpful for global keys like opening help or requesting exit, but avoid hijacking keys that an input view needs for text entry.
 
-## 6. Focus quyết định view nào nhận phím
+## 6. Focus Determines Which View Receives Keys
 
-Focus xác định view đang là đích nhận tương tác bàn phím. `TerminalUI` triển khai `ViewService`, cung cấp:
+Focus determines which view is the target for keyboard interaction. `TerminalUI` implements `ViewService`, providing:
 
-- `setFocus(view)` để chuyển focus đến view.
-- `setFocus(null)` để xóa focus hiện tại.
-- `getModal()` và `setModal(view)` để quản lý modal view.
+- `setFocus(view)` to move focus to a view.
+- `setFocus(null)` to clear current focus.
+- `getModal()` and `setModal(view)` to manage modal views.
 
-Mỗi `View` có `hasFocus()` để kiểm tra trạng thái focus và callback `focus(view, boolean)` khi view nhận hoặc mất focus.
+Every `View` exposes `hasFocus()` to check focus state and a `focus(view, boolean)` callback invoked when the view gains or loses focus.
 
-Ví dụ chuyển focus đến ô tìm kiếm sau khi giao diện được cấu hình:
+Example moving focus to a search field after the UI is configured:
 
-`terminalUIBuilder` là bean được inject như phần 3; các view `mainView`, `menuBarView`, `statusBarView` và `searchView` được tạo trước đó.
+`terminalUIBuilder` is an injected bean as shown in section 3; `mainView`, `menuBarView`, `statusBarView`, and `searchView` were created beforehand.
 
 ~~~java
 import org.springframework.shell.component.view.TerminalUI;
@@ -200,51 +200,51 @@ ui.setFocus(searchView);
 ui.run();
 ~~~
 
-`mainView`, `menuBarView`, `statusBarView` và `searchView` là các view đã được tạo và gắn vào cây giao diện phù hợp. `setFocus(searchView)` yêu cầu view tìm kiếm nhận focus ban đầu.
+`mainView`, `menuBarView`, `statusBarView`, and `searchView` are views already constructed and attached to the appropriate UI tree. `setFocus(searchView)` instructs the search view to receive initial focus.
 
-Khi focus thay đổi, view có thể cập nhật trạng thái hiển thị:
+When focus changes, a view can update its visual state:
 
 ~~~java
 @Override
 public void focus(View view, boolean focus) {
     super.focus(view, focus);
     if (focus) {
-        // Đánh dấu view đang nhận bàn phím.
+        // Mark view as actively receiving keyboard input.
     }
     else {
-        // Dừng trạng thái nhập hoặc bỏ highlight focus nếu cần.
+        // Stop input state or remove focus highlight if needed.
     }
 }
 ~~~
 
-Không nên giả định focus tự chuyển theo thứ tự component nếu ứng dụng có nhiều vùng tương tác. Hãy xác định rõ phím nào chuyển focus, view nào nhận phím và cách người dùng quay lại vùng trước đó.
+Do not assume focus automatically cycles across components in order when an application has multiple interactive regions. Explicitly define which key moves focus, which view receives keys, and how the user returns to the previous region.
 
-## 7. AppView điều phối menu, nội dung và status bar
+## 7. AppView Coordinates Menu, Content, and Status Bar
 
-`AppView` là view bố cục cấp ứng dụng, thường chứa:
+`AppView` is an application-level layout view, typically containing:
 
-- `MenuBarView` ở phía trên.
-- View nội dung chính ở giữa.
-- `StatusBarView` ở phía dưới.
+- `MenuBarView` at the top.
+- Main content view in the center.
+- `StatusBarView` at the bottom.
 
-Theo quy tắc của `AppView`, khi menu đang focus, nó được hỏi xử lý phím trước; sau đó đến view nội dung chính. Cuối cùng, phím mũi tên trái/phải có thể phát `AppViewEvent` để yêu cầu chuyển lựa chọn. Hotkey được xử lý theo thứ tự main, menu và status.
+Under `AppView`'s rules, when the menu has focus, it is asked to handle keys first; then the main content view is asked. Finally, Left/Right arrow keys can emit an `AppViewEvent` requesting a selection change. Hotkeys are processed in the order of main, menu, and status.
 
-Điều này giúp tách điều hướng cấp ứng dụng khỏi điều hướng nội bộ của từng view. Ví dụ, phím lên/xuống có thể di chuyển lựa chọn trong menu đang focus, còn trái/phải có thể chuyển mục menu hoặc vùng lựa chọn ở cấp `AppView`.
+This separates application-level navigation from each view's internal navigation. For example, Up/Down keys can move selection inside the focused menu, while Left/Right can switch menu groups or selection areas at the `AppView` level.
 
-Nếu một view cần mở hộp thoại, có thể dùng `setModal(dialogView)`. Khi đóng hộp thoại, gọi `setModal(null)`. Modal view có thể nhận tương tác ưu tiên trong khi đang hiển thị; hãy trả focus về view phù hợp sau khi đóng modal.
+If a view needs to open a dialog, it can call `setModal(dialogView)`. When closing the dialog, call `setModal(null)`. A modal view receives priority interaction while displayed; restore focus to an appropriate view after closing the modal.
 
-## 8. Nhận sự kiện chuột qua EventLoop
+## 8. Receiving Mouse Events via EventLoop
 
-`EventLoop.mouseEvents()` trả về `Flux<MouseEvent>`. `MouseEvent` chứa:
+`EventLoop.mouseEvents()` returns a `Flux<MouseEvent>`. `MouseEvent` contains:
 
-- `x()` và `y()`: tọa độ sự kiện.
-- `mouse()`: dữ liệu chuột gốc từ `org.jline.terminal.MouseEvent`.
-- `hasType()`, `hasButton()` và `hasModifier()` để kiểm tra nhóm thông tin.
-- `has(mask)` để kiểm tra một bit mask cụ thể.
+- `x()` and `y()`: event coordinates.
+- `mouse()`: raw mouse data from `org.jline.terminal.MouseEvent`.
+- `hasType()`, `hasButton()`, and `hasModifier()` to inspect event flags.
+- `has(mask)` to test a specific bit mask.
 
-Các loại sự kiện gồm `Pressed`, `Released`, `Moved`, `Dragged` và `Wheel`. Các nút thường gặp gồm `Button1`, `Button2`, `Button3`, `WheelUp` và `WheelDown`.
+Event types include `Pressed`, `Released`, `Moved`, `Dragged`, and `Wheel`. Common buttons include `Button1`, `Button2`, `Button3`, `WheelUp`, and `WheelDown`.
 
-Ví dụ quan sát click chuột trái:
+Example observing left mouse clicks:
 
 ~~~java
 import reactor.core.Disposable;
@@ -260,7 +260,7 @@ private void observeMouse(TerminalUI ui) {
             .subscribe(event -> {
                 if (event.has(MouseEvent.Type.Pressed)
                         && event.has(MouseEvent.Button.Button1)) {
-                    logger.debug("Click tại x={}, y={}", event.x(), event.y());
+                    logger.debug("Click at x={}, y={}", event.x(), event.y());
                 }
             });
 
@@ -268,11 +268,11 @@ private void observeMouse(TerminalUI ui) {
 }
 ~~~
 
-Ví dụ chỉ ghi nhận click. Để chọn item, ứng dụng cần xác định tọa độ thuộc vùng view nào, chuyển tọa độ terminal sang tọa độ cục bộ của view và cập nhật trạng thái lựa chọn. Không nên giả định mọi terminal trả tọa độ hoặc sự kiện chuột theo cùng cách nếu chưa kiểm thử trên môi trường triển khai.
+This example only logs the click. To select an item, the application must determine which view's bounds contain the coordinates, translate terminal coordinates to local view coordinates, and update selection state. Do not assume every terminal reports coordinates or mouse events identically without testing in the deployment environment.
 
-## 9. Đăng ký mouse binding ngay trong view
+## 9. Registering Mouse Bindings Directly Inside a View
 
-Nếu click chỉ có ý nghĩa trong một view, có thể dùng `registerMouseBinding(...)` trong `AbstractView`. Tham số đầu tiên là mask kết hợp loại sự kiện và nút chuột; tham số thứ hai nhận `MouseEvent`.
+When a click only applies within a single view, you can use `registerMouseBinding(...)` in `AbstractView`. The first parameter is a mask combining event type and mouse button; the second receives the `MouseEvent`.
 
 ~~~java
 import org.springframework.shell.component.view.control.BoxView;
@@ -294,114 +294,114 @@ public class SelectableListView extends BoxView {
     }
 
     private void selectItemAt(int x, int y) {
-        // Ánh xạ tọa độ vào hàng của danh sách rồi cập nhật selection.
+        // Map coordinates to a list row and update selection.
     }
 }
 ~~~
 
-Binding này gắn click trái với hành động chọn item. Khi xử lý wheel, có thể đăng ký mask tương ứng với `MouseEvent.Type.Wheel` và `MouseEvent.Button.WheelUp` hoặc `WheelDown`. Hãy chỉ xử lý những thao tác mà view thực sự hỗ trợ.
+This binding maps left-click to item selection. For wheel handling, register masks combining `MouseEvent.Type.Wheel` with `MouseEvent.Button.WheelUp` or `WheelDown`. Only handle actions that the view genuinely supports.
 
-## 10. MouseHandler: consumed, focus và capture
+## 10. MouseHandler: Consumed, Focus, and Capture
 
-Với xử lý chuột nâng cao, `View.getMouseHandler()` trả về một `MouseHandler`. Handler nhận `MouseHandlerArgs` và trả `MouseHandlerResult`, trong đó có ba quyết định quan trọng:
+For advanced mouse handling, `View.getMouseHandler()` returns a `MouseHandler`. The handler receives `MouseHandlerArgs` and returns a `MouseHandlerResult` containing three key decisions:
 
-- `consumed`: sự kiện đã được view xử lý hay chưa.
-- `focus`: view muốn nhận focus sau sự kiện.
-- `capture`: view muốn tiếp tục nhận các sự kiện liên quan, ví dụ trong lúc kéo thả.
+- `consumed`: whether the event was handled by the view.
+- `focus`: the view requesting focus after the event.
+- `capture`: the view requesting to continue receiving related events, such as during a drag operation.
 
-`MouseHandler.resultOf(event, consumed, focus, capture)` tạo kết quả tương ứng. Có thể ghép nhiều handler bằng `thenIfConsumed(...)`, `thenIfNotConsumed(...)` hoặc `thenConditionally(...)`.
+`MouseHandler.resultOf(event, consumed, focus, capture)` constructs the result. Multiple handlers can be composed via `thenIfConsumed(...)`, `thenIfNotConsumed(...)`, or `thenConditionally(...)`.
 
-Ví dụ về luồng xử lý:
+Example processing flow:
 
-1. Người dùng nhấn chuột lên một view.
-2. View kiểm tra tọa độ và xác định sự kiện có nằm trong vùng tương tác hay không.
-3. Nếu xử lý, handler trả `consumed=true`.
-4. Nếu click cần chuyển focus, trả view đó trong trường `focus`.
-5. Nếu thao tác kéo cần tiếp tục nhận sự kiện khi con trỏ đi ra ngoài vùng ban đầu, dùng `capture` phù hợp.
+1. The user presses the mouse button over a view.
+2. The view checks coordinates to see if the event falls inside its interactive bounds.
+3. If handled, the handler returns `consumed=true`.
+4. If the click should transfer focus, return that view in the `focus` field.
+5. If a drag operation needs to keep receiving events when the cursor moves outside the initial bounds, set `capture` accordingly.
 
-Không đánh dấu mọi sự kiện là consumed. Nếu view không xử lý click, hãy để sự kiện tiếp tục đến handler khác hoặc view cha.
+Do not mark every event as consumed. If a view does not handle the click, let the event continue to other handlers or parent views.
 
-## 11. Chuột phụ thuộc vào terminal và môi trường chạy
+## 11. Mouse Support Depends on the Terminal and Runtime Environment
 
-Spring Shell có API để nhận và xử lý `MouseEvent`, nhưng việc có sự kiện thực tế hay không phụ thuộc terminal emulator, giao thức kết nối và mouse reporting. Một số môi trường chỉ truyền phím; một số môi trường hỗ trợ click nhưng không hỗ trợ đầy đủ drag hoặc wheel.
+Spring Shell provides the API to receive and handle `MouseEvent`, yet whether events actually arrive depends on the terminal emulator, connection protocol, and mouse reporting support. Some environments only forward keystrokes; others support clicks but not full drag or wheel events.
 
-Các tình huống cần kiểm tra:
+Scenarios to test:
 
-- Terminal emulator có gửi mouse reporting hay không.
-- Ứng dụng có đang chạy trong SSH, tmux, screen hoặc terminal tích hợp IDE hay không.
-- Chuột trái, chuột phải, wheel và drag có được chuyển thành sự kiện như mong đợi không.
-- Tọa độ click có khớp với layout sau khi terminal resize không.
-- Khi mouse event không đến, người dùng có thể hoàn tất thao tác bằng bàn phím không.
+- Whether the terminal emulator sends mouse reporting sequences.
+- Whether the application runs inside SSH, tmux, screen, or an IDE's integrated terminal.
+- Whether left-click, right-click, wheel, and drag map to expected events.
+- Whether click coordinates align with the layout after terminal resizing.
+- Whether the user can still complete operations using the keyboard when mouse events do not arrive.
 
-Thiết kế giao diện theo hướng keyboard-first: mọi hành động quan trọng đều phải có đường thao tác bằng bàn phím. Chuột là phương thức bổ sung khi môi trường hỗ trợ; không dùng click làm cách duy nhất để chọn, xác nhận hoặc đóng một màn hình.
+Design interfaces keyboard-first: every critical action must have a keyboard path. The mouse is an enhancement when supported by the environment; never rely on clicking as the sole way to select, confirm, or close a screen.
 
-## 12. Redraw và cập nhật state trong event loop
+## 12. Redrawing and Updating State in the Event Loop
 
-`TerminalUI.redraw()` gửi yêu cầu vẽ lại toàn màn hình vào event loop. Đây là cách yêu cầu UI cập nhật sau khi state thay đổi. Thông thường, view bindings được dispatch vào event loop để giữ thứ tự cập nhật và render.
+`TerminalUI.redraw()` queues a full-screen repaint request onto the event loop. This is how you ask the UI to update after state changes. Typically, view bindings are dispatched through the event loop to preserve update and rendering order.
 
-Ví dụ sau khi nhận dữ liệu từ một tác vụ nền:
+Example after receiving data from a background task:
 
 ~~~java
-viewModel.setStatus("Đã đồng bộ xong");
+viewModel.setStatus("Sync completed");
 terminalUI.redraw();
 ~~~
 
-Ví dụ trên giả định state được cập nhật trong luồng điều khiển an toàn của UI. Nếu dữ liệu đến từ worker thread, hãy gửi một Spring `Message<?>` có kiểu vào `EventLoop.dispatch(...)` và để processor xử lý message đó trong event loop trước khi cập nhật view model. API `dispatch(...)` nhận message hoặc `Publisher<Message<?>>`, không nhận trực tiếp `Runnable`. Không cập nhật trực tiếp state của view từ nhiều thread nếu view không được thiết kế thread-safe.
+This snippet assumes state is updated on a UI-safe control thread. If data arrives from a worker thread, dispatch a typed Spring `Message<?>` via `EventLoop.dispatch(...)` and let a processor or subscriber handle that message on the event loop before mutating the view model. The `dispatch(...)` API accepts a message or `Publisher<Message<?>>`, not a raw `Runnable`. Never mutate view state directly from multiple threads unless the view is explicitly designed to be thread-safe.
 
-Nếu cần gửi sự kiện tùy chỉnh, `EventLoop.dispatch(Message<?>)` có thể đưa message vào loop. Với luồng Reactor, có thể dispatch một `Publisher` như `Mono` hoặc `Flux`. Đăng ký listener theo vòng đời view và dispose subscription khi view hoặc event loop kết thúc.
+When sending custom events, `EventLoop.dispatch(Message<?>)` pushes a message onto the loop. With Reactor streams, you can dispatch a `Publisher` such as `Mono` or `Flux`. Tie listeners to the view lifecycle and dispose subscriptions when the view or event loop exits.
 
-## 13. Những lỗi thường gặp
+## 13. Common Issues
 
-**Phím không đến đúng view:** kiểm tra view nào đang focus bằng `hasFocus()` và nơi ứng dụng gọi `setFocus(...)`. Nếu dùng `AppView`, kiểm tra menu có đang giữ focus hay không.
+**Keys do not reach the right view:** verify which view has focus using `hasFocus()` and check where the application calls `setFocus(...)`. If using `AppView`, check whether the menu currently holds focus.
 
-**Hotkey không chạy:** kiểm tra binding có được đăng ký trong `initInternal()` và có bị một handler ưu tiên khác xử lý trước hay không. Tránh dùng cùng một phím cho hotkey toàn cục và hành động nhập liệu thông thường.
+**Hotkey does not trigger:** check that the binding was registered inside `initInternal()` and is not intercepted earlier by a higher-priority handler. Avoid assigning the same key to a global hotkey and regular text-entry actions.
 
-**Một lần nhấn phím kích hoạt hai lần:** kiểm tra ứng dụng có xử lý cùng sự kiện trong cả `keyEvents()` và `registerKeyBinding(...)` hay không.
+**One key press triggers twice:** check whether the application handles the same event in both `keyEvents()` and `registerKeyBinding(...)`.
 
-**Click không có tác dụng:** xác nhận terminal gửi mouse event, view có đăng ký mouse handler và tọa độ click nằm trong vùng view. Nếu môi trường không hỗ trợ chuột, cung cấp phím điều hướng thay thế.
+**Clicks have no effect:** confirm the terminal emits mouse events, the view has a mouse handler registered, and click coordinates fall within the view bounds. If the environment lacks mouse support, provide keyboard navigation alternatives.
 
-**Click chọn sai hàng sau resize:** tính lại layout và vùng hit-test từ rectangle hiện tại của view; không giữ tọa độ cũ sau khi terminal thay đổi kích thước.
+**Click selects the wrong row after resize:** recompute layout and hit-test regions from the view's current rectangle; do not retain stale coordinates after the terminal changes size.
 
-**Subscription tiếp tục chạy sau khi UI đóng:** lưu `Disposable` trả về từ `subscribe()` và đăng ký với `eventLoop.onDestroy(...)` hoặc lifecycle của view.
+**Subscription keeps running after UI closes:** retain the `Disposable` returned by `subscribe()` and register it with `eventLoop.onDestroy(...)` or the view lifecycle.
 
-**UI không redraw sau khi cập nhật dữ liệu:** thay đổi state qua event loop hoặc gọi `TerminalUI.redraw()` sau khi state đã được cập nhật đúng thread.
+**UI does not redraw after data updates:** mutate state via the event loop or call `TerminalUI.redraw()` after state has been updated on the proper thread.
 
-## 14. Kiểm thử phím, focus và chuột
+## 14. Testing Keys, Focus, and Mouse Input
 
-Nên kiểm thử ở cả mức logic view và mức terminal thật:
+Test at both view-logic level and real-terminal level:
 
-1. Phím mũi tên thay đổi selection đúng một bước.
-2. Enter kích hoạt item đang được chọn.
-3. Hotkey được xử lý trước key binding thông thường theo thiết kế.
-4. Chuyển focus đến input view khiến phím nhập được chuyển đến đúng view.
-5. `AppView` xử lý phím theo thứ tự menu, main và điều hướng cấp ứng dụng.
-6. Click trái tại tọa độ một hàng chọn đúng item.
-7. Wheel cuộn đúng hướng khi terminal gửi wheel event.
-8. Drag tiếp tục được nhận nếu view yêu cầu mouse capture.
-9. Terminal resize làm layout và hit-test được tính lại.
-10. Event subscriptions được dispose khi event loop kết thúc.
-11. Các hành động quan trọng vẫn thao tác được chỉ bằng bàn phím.
+1. Arrow keys move selection by exactly one step.
+2. Enter activates the currently selected item.
+3. Hotkeys are evaluated before regular key bindings as designed.
+4. Moving focus to an input view routes keystrokes to that view.
+5. `AppView` processes keys in menu, main, and app-level navigation order.
+6. Left-clicking at a row's coordinates selects the right item.
+7. Mouse wheel scrolls in the expected direction when the terminal sends wheel events.
+8. Dragging continues receiving events when the view requests mouse capture.
+9. Terminal resizing recalculates layouts and hit-test areas.
+10. Event subscriptions are disposed when the event loop ends.
+11. All critical operations remain usable via keyboard alone.
 
-Kiểm thử tích hợp nên chạy trong pseudo-terminal hoặc terminal emulator thật để xác nhận JLine có nhận được mouse reporting và phím đặc biệt. Unit test `KeyEvent` hoặc `MouseEvent` chỉ xác nhận logic xử lý dữ liệu sự kiện; chúng không chứng minh terminal emulator sẽ gửi sự kiện đó trong môi trường triển khai.
+Integration tests should run inside a pseudo-terminal or real terminal emulator to verify that JLine actually receives mouse reporting and special keys. Unit tests on `KeyEvent` or `MouseEvent` only verify event-handling logic; they do not prove the terminal emulator will emit those events in deployment.
 
-## 15. Quy trình triển khai tương tác
+## 15. Interaction Implementation Workflow
 
-1. Tạo `TerminalUI` và cấu hình root view.
-2. Chọn view nhận focus ban đầu bằng `setFocus(...)`.
-3. Dùng default bindings của built-in view nếu đã đáp ứng nhu cầu.
-4. Đăng ký key binding và hotkey trong `AbstractView.initInternal()` khi cần hành vi riêng.
-5. Dùng `EventLoop.keyEvents()` cho xử lý phím toàn cục hoặc quan sát sự kiện.
-6. Dùng `EventLoop.mouseEvents()` hoặc `registerMouseBinding(...)` khi terminal hỗ trợ chuột.
-7. Chỉ định rõ view nào nhận focus và view nào capture thao tác chuột.
-8. Dispose subscription theo lifecycle của event loop hoặc view.
-9. Kiểm thử trên terminal mục tiêu, cả khi có và không có mouse support.
-10. Bảo đảm mọi thao tác quan trọng vẫn dùng được bằng bàn phím.
+1. Create `TerminalUI` and configure the root view.
+2. Set the initial focused view with `setFocus(...)`.
+3. Rely on built-in views' default bindings when they already meet requirements.
+4. Register custom key bindings and hotkeys inside `AbstractView.initInternal()` when custom behavior is needed.
+5. Use `EventLoop.keyEvents()` for global key handling or event observation.
+6. Use `EventLoop.mouseEvents()` or `registerMouseBinding(...)` when the terminal supports mouse input.
+7. Explicitly define which view receives focus and which view captures mouse actions.
+8. Dispose subscriptions according to the event loop or view lifecycle.
+9. Test on target terminals both with and without mouse support.
+10. Ensure every critical operation remains operable via keyboard.
 
-## Kết luận
+## Summary
 
-Trong Spring Shell 3.x, `TerminalUI` phối hợp cây view và `EventLoop` để nhận sự kiện bàn phím, chuột và hệ thống. `keyEvents()` và `mouseEvents()` cung cấp các luồng sự kiện có kiểu; `AbstractView` hỗ trợ đăng ký key binding, hotkey và mouse binding; `setFocus(...)` quyết định view nhận bàn phím. `MouseHandler` còn có thể đánh dấu sự kiện đã xử lý, yêu cầu focus hoặc capture cho thao tác kéo. Chuột chỉ hoạt động khi terminal và đường truyền hỗ trợ mouse reporting, vì vậy hãy thiết kế keyboard-first và kiểm thử trên môi trường chạy thực tế.
+In Spring Shell 3.x, `TerminalUI` coordinates the view tree and `EventLoop` to process keyboard, mouse, and system events. `keyEvents()` and `mouseEvents()` provide typed event streams; `AbstractView` supports registering key bindings, hotkeys, and mouse bindings; `setFocus(...)` determines which view receives keyboard input. `MouseHandler` can also mark events as consumed, request focus, or capture drag operations. Mouse input works only when the terminal and transport support mouse reporting, so design keyboard-first and test on real runtime environments.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Shell 3.4 – Terminal UI Introduction](https://docs.spring.io/spring-shell/reference/3.4/tui/intro/index.html)
 - [Spring Shell 3.4 – EventLoop](https://docs.spring.io/spring-shell/reference/3.4/tui/events/eventloop.html)

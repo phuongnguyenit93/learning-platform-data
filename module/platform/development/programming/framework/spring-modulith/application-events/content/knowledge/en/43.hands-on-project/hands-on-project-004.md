@@ -1,30 +1,30 @@
-# Tạo producer
+# Building the Producer
 
-Trong Spring Modulith, producer là thành phần phát application event khi một sự kiện nghiệp vụ đã được xác lập. Producer cần công bố một contract rõ ràng, phát event đúng thời điểm trong transaction và chỉ chứa dữ liệu mà các module nhận cần để phản ứng. Khi producer được thiết kế đúng, module sở hữu nghiệp vụ không phải gọi trực tiếp từng listener và có thể bổ sung subscriber mà không thay đổi luồng phát event.
+In Spring Modulith, a producer is the component that publishes an application event once a business fact has been established. The producer must expose a clear contract, publish the event at the right point in the transaction, and include only the data that receiving modules need in order to react. When the producer is properly designed, the owning module does not need to call individual listeners directly, and subscribers can be added without changing the publishing flow.
 
-Bài thực hành này xây dựng producer cho module **SPRING_MODULITH_APPLICATION_EVENTS**. Ví dụ dùng module Orders: khi đơn hàng được xác nhận, use case lưu trạng thái đơn và phát event `OrderConfirmed`. Các module khác có thể đăng ký listener để cập nhật projection hoặc khởi tạo công việc tiếp theo.
+This hands-on exercise builds a producer for **SPRING_MODULITH_APPLICATION_EVENTS**. The example uses an Orders module: when an order is confirmed, the use case persists the order status and publishes an `OrderConfirmed` event. Other modules can register listeners to update projections or initiate subsequent work.
 
-## 1. Xác định contract trước khi viết producer
+## 1. Defining the Contract Before Writing the Producer
 
-Trước khi tạo class, xác định sự thật nghiệp vụ cần công bố. Trong ví dụ này, `OrderConfirmed` có nghĩa đơn hàng đã chuyển sang trạng thái CONFIRMED và thay đổi đó được lưu trong transaction nghiệp vụ.
+Before creating classes, define the business fact to be announced. In this example, `OrderConfirmed` means the order has transitioned to the CONFIRMED state and that change was persisted within the business transaction.
 
-Event cần trả lời được:
+The event needs to answer:
 
-- Sự kiện nào đã xảy ra?
-- Đối tượng nghiệp vụ nào bị ảnh hưởng?
-- Sự kiện xảy ra vào thời điểm nào?
-- Subscriber cần những dữ liệu nào để xử lý?
-- Có cần event ID để deduplicate và aggregate version để phát hiện event cũ không?
+- What happened?
+- Which business entity was affected?
+- When did the event occur?
+- What data do subscribers need to process it?
+- Is an event ID needed for deduplication and an aggregate version needed to detect stale events?
 
-Tên event nên mô tả sự thật đã xảy ra, thường dùng thì quá khứ như `OrderConfirmed`, `PaymentCaptured` hoặc `StockReserved`. Tên như `ConfirmOrder` hoặc `SendNotification` mô tả yêu cầu hành động và phù hợp với command hơn.
+Event names should describe a fact that has happened, typically in the past tense such as `OrderConfirmed`, `PaymentCaptured`, or `StockReserved`. Names like `ConfirmOrder` or `SendNotification` express an action request and fit commands better.
 
-Một event không phải bản sao toàn bộ aggregate. Chỉ đưa vào payload những trường thuộc contract và cần thiết cho subscriber. Không đưa JPA entity, repository, service, lazy proxy hoặc object phụ thuộc persistence context vào event.
+An event is not a copy of the entire aggregate. Include only fields belonging to the contract and required by subscribers. Do not put JPA entities, repositories, services, lazy proxies, or objects tied to a persistence context into an event.
 
-## 2. Xác định vị trí producer trong module
+## 2. Placing the Producer Inside the Module
 
-Producer thuộc module sở hữu sự thật nghiệp vụ. Nếu Orders quyết định đơn hàng đã được xác nhận, Orders chịu trách nhiệm định nghĩa và phát `OrderConfirmed`.
+The producer belongs to the module that owns the business fact. If Orders decides an order is confirmed, Orders is responsible for defining and publishing `OrderConfirmed`.
 
-Một cấu trúc package minh họa:
+An illustrative package structure:
 
 ~~~text
 com.example.orders
@@ -41,13 +41,13 @@ com.example.orders
         └── JpaOrderRepository.java
 ~~~
 
-Event contract được đặt trong package API được module công bố. Use case nằm trong application layer và phụ thuộc vào domain repository cùng Spring event publisher. Listener của module nhận nằm trong module của chính nó; producer không import implementation listener.
+The event contract is placed in the API package exposed by the module. The use case lives in the application layer and depends on the domain repository and the Spring event publisher. Receiving module listeners live in their own modules; the producer does not import listener implementations.
 
-Nếu dự án dùng named interface của Spring Modulith, package chứa event có thể được công bố như một interface có tên. Quy tắc cụ thể cần nhất quán với cấu trúc module hiện có. Không đưa event vào package `common` chỉ để mọi module tiện import nếu không có module sở hữu contract rõ ràng.
+If the project uses Spring Modulith named interfaces, the package containing events can be exposed as a named interface. The exact convention must stay consistent with the existing module layout. Do not place events into a `common` package just for convenient importing across modules if there is no clear contract owner.
 
-## 3. Tạo immutable event record
+## 3. Creating an Immutable Event Record
 
-Dùng Java record để biểu diễn event bất biến:
+Use a Java record to represent an immutable event:
 
 ~~~java
 package com.example.orders.api.events;
@@ -65,25 +65,25 @@ public record OrderConfirmed(
 ) {}
 ~~~
 
-Các trường trong ví dụ có ý nghĩa:
+The fields in the example serve these purposes:
 
-| Trường | Mục đích |
+| Field | Purpose |
 |---|---|
-| `eventId` | Định danh duy nhất của lần phát event, hỗ trợ deduplication và điều tra |
-| `orderId` | Định danh đơn hàng đã được xác nhận |
-| `occurredAt` | Thời điểm nghiệp vụ xác nhận đơn |
-| `totalAmount` | Số tiền tại thời điểm xác nhận |
-| `currency` | Mã tiền tệ theo contract, ví dụ ISO 4217 |
+| `eventId` | Unique identifier of the event emission, supporting deduplication and investigation |
+| `orderId` | Identifier of the confirmed order |
+| `occurredAt` | Business timestamp when the order was confirmed |
+| `totalAmount` | Order total at the time of confirmation |
+| `currency` | Currency code per contract, e.g., ISO 4217 |
 
-`BigDecimal` phù hợp với dữ liệu tiền tệ hơn floating-point. Currency được biểu diễn bằng mã có ý nghĩa rõ ràng; consumer không nên tự đoán đơn vị hoặc số chữ số thập phân.
+`BigDecimal` suits monetary values better than floating-point types. Currency is represented with an unambiguous code; consumers should not have to guess units or decimal scale.
 
-Nếu subscriber cần phát hiện event đến sai thứ tự, có thể bổ sung `aggregateVersion` hoặc sequence do aggregate sở hữu. Chỉ thêm trường này khi nguồn có quy tắc tăng version đáng tin cậy. Timestamp không thay thế sequence vì đồng hồ có thể lệch và nhiều event có thể cùng thời điểm.
+If subscribers need to detect out-of-order events, you can add an `aggregateVersion` or sequence owned by the aggregate. Add this field only when the source has a reliable version-increment rule. Timestamps cannot replace sequences because clocks can drift and multiple events can share the same timestamp.
 
-Event ID phải được tạo một lần cho event và giữ nguyên khi publication được retry hoặc resubmit. Không tạo ID mới mỗi lần listener xử lý lại cùng publication.
+The event ID must be generated once for the event and remain unchanged when a publication is retried or resubmitted. Do not generate a new ID each time a listener reprocesses the same publication.
 
-## 4. Tạo use case phát event
+## 4. Creating the Event-Publishing Use Case
 
-Producer thường nằm trong application service hoặc use case điều phối thay đổi nghiệp vụ. Use case tải aggregate, gọi hành vi domain, lưu thay đổi và phát event.
+The producer typically resides in an application service or use case coordinating a business change. The use case loads the aggregate, invokes domain behavior, saves changes, and publishes the event.
 
 ~~~java
 package com.example.orders.application;
@@ -136,13 +136,13 @@ public class ConfirmOrderUseCase {
 }
 ~~~
 
-Đây là ví dụ minh họa; tên repository, exception và domain method cần khớp với mô hình của ứng dụng. `Order.confirm()` chịu trách nhiệm kiểm tra chuyển trạng thái hợp lệ. Use case điều phối transaction và công bố event sau khi đã thực hiện thay đổi domain.
+This is an illustrative example; repository, exception, and domain method names must match the application's model. `Order.confirm()` is responsible for enforcing valid state transitions. The use case coordinates the transaction and publishes the event after performing the domain change.
 
-Việc gọi `publishEvent()` nằm trong transaction. Điều đó giúp event publication tham gia đúng luồng nghiệp vụ, nhưng cách listener phản ứng phụ thuộc loại listener. Một listener `@EventListener` thông thường có thể chạy ngay trong luồng publish. Với phản ứng cần xảy ra sau commit, hãy dùng semantics after-commit phù hợp, chẳng hạn `@ApplicationModuleListener` của Spring Modulith.
+Calling `publishEvent()` happens inside the transaction. This allows the event publication to participate properly in the business flow, while how listeners react depends on listener type. A standard `@EventListener` may run immediately in the publishing thread. For reactions that must happen after commit, use appropriate after-commit semantics such as Spring Modulith's `@ApplicationModuleListener`.
 
-## 5. Cấu hình Clock để kiểm soát thời gian
+## 5. Configuring Clock to Control Time
 
-Không gọi trực tiếp `Instant.now()` ở nhiều nơi nếu cần test thời gian xác định. Đưa `Clock` vào constructor để production dùng UTC và test có thể cung cấp clock cố định.
+Avoid calling `Instant.now()` directly in many places when deterministic time testing is needed. Inject `Clock` via constructor so production uses UTC and tests can supply a fixed clock.
 
 ~~~java
 package com.example.orders.infrastructure;
@@ -161,15 +161,15 @@ class TimeConfiguration {
 }
 ~~~
 
-Trong test, có thể dùng `Clock.fixed(...)` để xác minh `occurredAt` đúng thời điểm mong đợi. Điều này làm test ổn định và tránh phụ thuộc vào thời gian chạy thực tế.
+In tests, you can use `Clock.fixed(...)` to verify `occurredAt` matches the expected instant. This keeps tests deterministic and avoids depending on wall-clock execution time.
 
-Nếu ứng dụng đã có bean Clock dùng chung, hãy tái sử dụng bean đó thay vì khai báo thêm một bean trùng lặp.
+If the application already provides a shared `Clock` bean, reuse it instead of declaring a duplicate bean.
 
-## 6. Đặt thời điểm publish đúng với transaction
+## 6. Aligning Publish Timing with the Transaction
 
-Một nguyên tắc quan trọng là event mô tả sự thật đã commit. Với use case ở trên, thay đổi đơn hàng và publication được tạo trong cùng transaction. Listener được cấu hình after-commit chỉ thực hiện phản ứng sau khi transaction commit thành công.
+A key principle is that events describe committed facts. In the use case above, the order update and the publication are created within the same transaction. Listeners configured for after-commit only execute their reactions after the transaction commits successfully.
 
-Luồng xử lý:
+Processing flow:
 
 ~~~text
 ConfirmOrderUseCase
@@ -196,13 +196,13 @@ Commit transaction
 After-commit listener runs
 ~~~
 
-Nếu transaction rollback, listener after-commit không được thực hiện như thể đơn hàng đã xác nhận. Cần phân biệt việc event được phát vào Spring application context với việc một listener thực sự được gọi sau commit.
+If the transaction rolls back, after-commit listeners must not execute as if the order were confirmed. Distinguish between publishing an event into the Spring application context and actually invoking a listener after commit.
 
-Không tự chuyển mọi listener sang async chỉ để producer trả về nhanh. Việc đó thay đổi thời điểm quan sát dữ liệu, cách lỗi được truyền và yêu cầu phục hồi. Chọn đồng bộ hay bất đồng bộ theo contract nghiệp vụ.
+Do not blindly make every listener async just so the producer returns quickly. Doing so changes data visibility timing, error propagation, and recovery requirements. Choose synchronous or asynchronous execution based on the business contract.
 
-## 7. Tạo listener thử nghiệm ở module nhận
+## 7. Creating a Sample Listener in a Receiving Module
 
-Để thấy producer hoạt động, có thể tạo một listener trong module khác. Listener chỉ phụ thuộc vào event contract công khai:
+To see the producer in action, create a listener in another module. The listener depends only on the public event contract:
 
 ~~~java
 package com.example.notifications;
@@ -232,47 +232,47 @@ class OrderConfirmedNotificationListener {
 }
 ~~~
 
-Listener này chỉ minh họa cách subscriber sử dụng event. Producer không cần biết class listener hoặc module Notifications tồn tại. Trong ứng dụng thực tế, job gửi email nên được lưu bền vững rồi worker gửi riêng; không giữ transaction listener mở trong khi gọi dịch vụ email qua mạng.
+This listener merely illustrates how a subscriber uses the event. The producer does not need to know the listener class or that the Notifications module exists. In a real application, the email job should be persisted durably and sent by a separate worker; do not hold a listener transaction open while making network calls to an email service.
 
-Nếu chưa có module nhận, vẫn có thể xây dựng và kiểm thử producer độc lập bằng cách xác minh event được publish. Contract nên được thiết kế theo nhu cầu subscriber đã xác định, nhưng không cần tạo một listener giả chỉ để producer compile.
+If no receiving module exists yet, you can still build and test the producer independently by verifying that the event is published. Contracts should be designed around identified subscriber needs, without creating fake listeners just to make the producer compile.
 
-## 8. Event Publication Registry làm gì?
+## 8. What Does the Event Publication Registry Do?
 
-Spring Modulith Event Publication Registry theo dõi publication của application event tới các listener được quản lý. Với listener transactional phù hợp, registry lưu trạng thái publication để biết listener đã hoàn tất hay còn incomplete.
+Spring Modulith's Event Publication Registry tracks publications of application events to managed listeners. With suitable transactional listeners, the registry persists publication status to know whether a listener has completed or remains incomplete.
 
-Registry giúp xử lý các tình huống như listener thất bại hoặc ứng dụng dừng trước khi publication hoàn tất. Tuy nhiên, registry không tự bảo đảm mọi side effect bên ngoài được thực hiện đúng một lần và không thay thế idempotency của listener.
+The registry helps handle scenarios such as listener failures or application shutdown before publication completion. However, the registry does not guarantee every external side effect executes exactly once and does not replace listener idempotency.
 
-Khi dùng registry:
+When using the registry:
 
-- Giữ cấu hình persistence phù hợp nếu cần phục hồi qua restart.
-- Để exception thoát khỏi listener khi publication cần được đánh dấu thất bại.
-- Không bắt exception rồi chỉ ghi log và kết thúc bình thường.
-- Thiết kế listener idempotent vì publication có thể được resubmit.
-- Theo dõi publication incomplete và tuổi của publication.
-- Kiểm tra API phục hồi theo đúng phiên bản Spring Modulith đang dùng.
+- Keep appropriate persistence configuration if recovery across restarts is needed.
+- Let exceptions propagate out of listeners when a publication must be marked as failed.
+- Do not catch exceptions only to log them and return normally.
+- Design idempotent listeners because publications may be resubmitted.
+- Monitor incomplete publications and publication age.
+- Check the recovery APIs for the exact Spring Modulith version in use.
 
-Producer chỉ cần phát event qua application event publisher. Việc theo dõi publication phụ thuộc vào listener và cấu hình Spring Modulith; không tự ghi một trạng thái “đã giao” chỉ vì `publishEvent()` đã trả về.
+The producer only needs to publish the event via the application event publisher. Publication tracking depends on the listener and Spring Modulith configuration; do not manually record a "delivered" status just because `publishEvent()` returned.
 
-## 9. Phân biệt event nội bộ và event externalized
+## 9. Distinguishing Internal Events and Externalized Events
 
-Bài thực hành này tạo application event dùng trong phạm vi ứng dụng Modulith. Nếu sau này cần gửi sự kiện ra Kafka hoặc hệ thống khác, hãy xem đó là một hợp đồng tích hợp có chủ đích.
+This exercise creates an application event used within the Modulith application. If you later need to send events to Kafka or another system, treat that as an intentional integration contract.
 
-Có thể dùng cơ chế externalization của Spring Modulith, ví dụ metadata `@Externalized`, khi integration tương ứng đã được cấu hình. Logical target cần được ánh xạ tới destination thực tế; annotation không tự tạo topic, serializer, ACL hoặc broker.
+You can use Spring Modulith's externalization mechanism, such as `@Externalized` metadata, once the corresponding integration is configured. Logical targets must be mapped to actual destinations; the annotation does not automatically create topics, serializers, ACLs, or brokers.
 
-Trước khi externalize, xác định:
+Before externalizing, determine:
 
-- Consumer ngoài và owner của từng consumer.
-- Schema, version và compatibility policy.
-- Event ID, correlation metadata và key.
-- Serialization, headers và data classification.
-- Retry, dead-letter và replay.
-- Ai chịu trách nhiệm khi broker không sẵn sàng.
+- External consumers and the owner of each consumer.
+- Schema, version, and compatibility policy.
+- Event ID, correlation metadata, and routing key.
+- Serialization, headers, and data classification.
+- Retries, dead-lettering, and replay.
+- Who is responsible when the broker is unavailable.
 
-Không externalize mọi event nội bộ. Giữ contract bên ngoài tách khỏi entity và implementation nội bộ để module có thể thay đổi mà không vô tình phá vỡ consumer độc lập.
+Do not externalize every internal event. Keep external contracts decoupled from internal entities and implementations so a module can change without inadvertently breaking independent consumers.
 
-## 10. Kiểm thử producer phát đúng event
+## 10. Testing That the Producer Publishes the Right Event
 
-Có thể dùng Spring Test `@RecordApplicationEvents` để ghi nhận application event được publish trong test:
+You can use Spring Test's `@RecordApplicationEvents` to capture published application events during tests:
 
 ~~~java
 @SpringBootTest
@@ -301,50 +301,49 @@ class ConfirmOrderUseCaseTests {
 }
 ~~~
 
-Ví dụ dùng Spring Test và AssertJ; `createDraftOrder()` là fixture do test cung cấp. Test method không nên tự mở transaction nếu muốn use case commit độc lập theo transaction của nó. Nếu test được bọc trong transaction của test framework, cần kiểm soát rõ thời điểm commit.
+This example uses Spring Test and AssertJ; `createDraftOrder()` is a fixture provided by the test. The test method should not wrap itself in a transaction if you want the use case to commit independently in its own transaction. If the test is wrapped in a test-framework transaction, explicitly control commit timing.
 
-Test này chứng minh use case đã publish event với dữ liệu mong đợi. Nó không tự chứng minh listener after-commit đã hoàn tất hoặc Event Publication Registry đã đánh dấu publication hoàn tất. Hai hành vi đó cần integration test riêng với listener và persistence registry thực tế.
+This test proves that the use case published the event with the expected data. It does not by itself prove that an after-commit listener completed or that the Event Publication Registry marked the publication complete. Those two behaviors require separate integration tests with the actual listener and persistent registry.
 
-Các trường hợp bổ sung nên kiểm tra:
+Additional cases to verify:
 
-1. Đơn hàng hợp lệ phát đúng một event.
-2. Đơn hàng không tồn tại không phát event.
-3. Chuyển trạng thái không hợp lệ không phát event.
-4. Payload chứa đúng order ID, amount, currency và occurredAt.
-5. Event ID khác nhau giữa hai sự kiện nghiệp vụ độc lập.
-6. Transaction rollback không kích hoạt listener after-commit.
-7. Listener nhận event không truy cập package nội bộ của producer.
+1. A valid order publishes exactly one event.
+2. A non-existent order publishes no event.
+3. An invalid state transition publishes no event.
+4. The payload contains accurate order ID, amount, currency, and occurredAt.
+5. Event IDs differ between two independent business occurrences.
+6. Transaction rollback does not trigger after-commit listeners.
+7. Event-consuming listeners do not access internal packages of the producer.
 
-## 11. Tránh các lỗi thường gặp khi tạo producer
+## 11. Avoiding Common Pitfalls When Building a Producer
 
-| Lỗi | Hậu quả | Cách xử lý |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Phát event trước khi kiểm tra nghiệp vụ | Subscriber phản ứng với sự kiện không hợp lệ | Xác thực và thay đổi aggregate trước khi publish |
-| Publish ngoài transaction cần thiết | Event có thể tách khỏi trạng thái dữ liệu | Đặt publication trong transaction nghiệp vụ |
-| Dùng listener đồng bộ nhưng nghĩ là after-commit | Listener có thể chạy trước commit | Dùng listener transactional/after-commit phù hợp |
-| Đưa entity vào payload | Rò rỉ persistence model và lỗi lazy loading | Dùng immutable event DTO |
-| Producer gọi trực tiếp từng listener | Phụ thuộc chặt vào subscriber | Publish contract và để module nhận đăng ký |
-| Tạo event ID mới khi retry | Deduplication không nhận ra cùng event | Giữ event ID của publication gốc |
-| Nuốt exception ở listener | Registry có thể coi publication hoàn tất | Truyền lỗi hoặc ghi nhận quarantine có chủ đích |
-| Externalize không có contract | Consumer ngoài phụ thuộc vào model nội bộ | Tạo integration contract và version policy |
+| Publishing before business validation | Subscribers react to an invalid event | Validate and mutate the aggregate before publishing |
+| Publishing outside the required transaction | Events can diverge from persisted state | Place publication inside the business transaction |
+| Using a sync listener thinking it is after-commit | Listener may run before commit | Use an appropriate transactional/after-commit listener |
+| Putting entities in the payload | Persistence model leaks and lazy-loading errors | Use immutable event DTOs |
+| Producer calling each listener directly | Tight coupling to subscribers | Publish a contract and let receiving modules subscribe |
+| Generating a new event ID on retry | Deduplication fails to recognize the same event | Preserve the original publication's event ID |
+| Swallowing exceptions in a listener | Registry may treat publication as complete | Propagate errors or explicitly route to quarantine |
+| Externalizing without a contract | External consumers couple to internal models | Create an integration contract and versioning policy |
 
-## 12. Checklist hoàn thành producer
+## 12. Producer Completion Checklist
 
-Trước khi xem producer đã sẵn sàng, xác nhận:
+Before considering the producer ready, verify:
 
-- Event diễn tả một sự thật nghiệp vụ đã xảy ra.
-- Module phát sở hữu contract và công bố package phù hợp.
-- Payload bất biến, không chứa entity hoặc service.
-- Event ID ổn định qua retry và replay.
-- Timestamp được tạo từ Clock có thể kiểm soát trong test.
-- Use case thực hiện validation và thay đổi domain trong transaction.
-- Event được publish trong đúng transaction nghiệp vụ.
-- Listener cần after-commit được cấu hình theo semantics phù hợp.
-- Producer không phụ thuộc implementation listener.
-- Event Publication Registry được cấu hình và persistence phù hợp nếu cần phục hồi.
-- Listener có idempotency và xử lý exception đúng policy.
-- Unit/integration test xác minh event payload và nhánh lỗi.
-- Externalization chỉ được bật khi có contract và consumer rõ ràng.
+- The event expresses a business fact that has occurred.
+- The publishing module owns the contract and exposes the appropriate package.
+- The payload is immutable and contains no entities or services.
+- Event IDs remain stable across retries and replays.
+- Timestamps come from a `Clock` that can be controlled in tests.
+- The use case performs validation and domain changes inside a transaction.
+- The event is published within the proper business transaction.
+- Listeners requiring after-commit execution are configured with the right semantics.
+- The producer does not depend on listener implementations.
+- The Event Publication Registry is configured with suitable persistence if recovery is needed.
+- Listeners implement idempotency and handle exceptions per policy.
+- Unit/integration tests verify event payloads and failure branches.
+- Externalization is enabled only when clear contracts and consumers exist.
 
-Tạo producer trong Spring Modulith là việc xác định đúng sự thật nghiệp vụ, công bố contract có owner và phát event trong transaction phù hợp. Khi producer giữ payload ổn định, không phụ thuộc listener và được kiểm thử ở ranh giới transaction, các module khác có thể phản ứng độc lập mà vẫn bảo vệ được tính nhất quán của nghiệp vụ.
-
+Building a producer in Spring Modulith is about capturing the right business fact, exposing an owned contract, and publishing events in the proper transaction. When a producer keeps payloads stable, stays decoupled from listeners, and is tested at transaction boundaries, other modules can react independently while preserving business consistency.

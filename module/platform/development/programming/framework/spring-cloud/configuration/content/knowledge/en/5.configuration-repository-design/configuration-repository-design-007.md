@@ -1,77 +1,77 @@
-# Giữ bí mật, tệp nhị phân và dữ liệu lớn ngoài kho cấu hình
+# Keeping Secrets, Binary Files, and Large Data Out of the Configuration Repository
 
-Kho cấu hình của Spring Cloud Config nên chứa những giá trị văn bản nhỏ, có cấu trúc và cần được quản lý theo ứng dụng, profile hoặc phiên bản. Mật khẩu, token, private key, chứng thư nhạy cảm, tệp nhị phân và dữ liệu lớn có vòng đời, quyền truy cập và cách phân phối khác với các thuộc tính thông thường. Đưa tất cả vào Git khiến việc bảo vệ, luân chuyển, tải xuống và kiểm soát kích thước repository trở nên khó khăn.
+A Spring Cloud Config repository should hold small, structured text values that need to be managed by application, profile, or version. Passwords, tokens, private keys, sensitive certificates, binary files, and large datasets have different lifecycles, access permissions, and distribution mechanisms than ordinary properties. Putting all of them into Git makes protection, rotation, downloading, and repository size control difficult.
 
-Thiết kế tốt tách **cấu hình mô tả cách ứng dụng hoạt động** khỏi **dữ liệu hoặc bí mật mà ứng dụng cần sử dụng**. Spring Cloud Config có thể lưu tham chiếu, tên secret hoặc phiên bản artifact; ứng dụng lấy nội dung thật từ secret manager, object storage, volume hoặc hệ thống phân phối artifact bằng danh tính và quyền truy cập phù hợp.
+Good design separates **configuration describing how an application behaves** from **data or secrets that the application needs to consume**. Spring Cloud Config can store references, secret names, or artifact versions; applications fetch the actual content from a secret manager, object storage, volume, or artifact distribution system using appropriate identities and access permissions.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt cấu hình thông thường, bí mật, tệp nhị phân và dữ liệu lớn.
-- Giải thích vì sao không đưa bí mật hoặc payload lớn vào kho Git cấu hình.
-- Chọn nơi lưu trữ phù hợp cho secret, chứng thư, keystore, tệp và dataset.
-- Thiết kế cách tham chiếu tài nguyên bên ngoài từ cấu hình Spring Boot.
-- Kiểm soát quyền truy cập, luân chuyển, phiên bản, tính toàn vẹn và khả năng sẵn sàng của dữ liệu ngoài.
-- Xử lý đúng khi bí mật đã từng bị commit vào Git.
+- Distinguish ordinary configuration, secrets, binary files, and large data.
+- Explain why secrets or large payloads should not be placed into a configuration Git repository.
+- Choose appropriate storage for secrets, certificates, keystores, files, and datasets.
+- Design how external resources are referenced from Spring Boot configuration.
+- Control access permissions, rotation, versioning, integrity, and availability of external data.
+- Respond properly when a secret has already been committed to Git.
 
-## Phân loại trước khi quyết định nơi lưu
+## Classify Before Deciding Where to Store
 
-Không phải mọi giá trị cấu hình đều có cùng mức độ nhạy cảm hoặc cách sử dụng. Hãy phân loại theo nội dung, kích thước, tần suất thay đổi và yêu cầu bảo mật:
+Not all configuration values carry the same sensitivity or usage pattern. Classify data by content, size, change frequency, and security requirements:
 
-| Loại dữ liệu | Ví dụ | Nơi lưu phù hợp |
+| Data Type | Examples | Suitable Storage |
 |---|---|---|
-| Cấu hình văn bản thông thường | URL dịch vụ, timeout, số worker, feature flag | Git repository được Config Server đọc |
-| Bí mật và thông tin xác thực | Mật khẩu DB, API token, OAuth client secret, private key | Secret manager hoặc hệ thống quản lý danh tính và bí mật |
-| Tệp nhị phân nhạy cảm | Keystore PKCS12, private key, chứng thư có khóa riêng | Secret manager, kho chứng thư hoặc volume được bảo vệ |
-| Tệp nhị phân không nhạy cảm | Mô hình ML, bản đồ, template lớn, tệp media | Object storage hoặc artifact repository |
-| Dữ liệu lớn, thay đổi thường xuyên | Dataset, danh mục đồng bộ, dữ liệu tham chiếu | Database, data lake, object storage hoặc hệ thống dữ liệu chuyên dụng |
+| Ordinary text configuration | Service URLs, timeouts, worker counts, feature flags | Git repository read by Config Server |
+| Secrets and credentials | DB passwords, API tokens, OAuth client secrets, private keys | Secret manager or identity and secret management system |
+| Sensitive binary files | PKCS12 keystores, private keys, certificates with private keys | Secret manager, certificate store, or protected volume |
+| Non-sensitive binary files | ML models, maps, large templates, media files | Object storage or artifact repository |
+| Large, frequently changing data | Datasets, synced catalogs, reference data | Database, data lake, object storage, or dedicated data system |
 
-Một tệp nhỏ vẫn có thể là bí mật; một tệp văn bản lớn vẫn có thể là dữ liệu. Không quyết định nơi lưu chỉ dựa trên phần mở rộng hoặc số byte.
+A small file can still be a secret; a large text file can still be data. Do not decide where to store something based solely on file extension or byte count.
 
-## Vì sao không đưa bí mật vào Git?
+## Why Not Put Secrets in Git?
 
-Git được thiết kế để lưu lịch sử thay đổi. Khi một token hoặc mật khẩu được commit, xóa dòng đó trong commit mới không xóa các bản cũ. Bí mật có thể còn trong lịch sử nhánh, tag, bản clone, fork, cache CI hoặc bản sao lưu. Người có quyền đọc repository cũng có thể đọc nội dung bí mật đã commit.
+Git is designed to preserve change history. Once a token or password is committed, deleting that line in a newer commit does not remove older revisions. The secret can remain in branch history, tags, clones, forks, CI caches, or backups. Anyone with read access to the repository can also read the committed secret content.
 
-Mã hóa ổ đĩa hoặc HTTPS bảo vệ dữ liệu ở một số chặng, nhưng không giải quyết vấn đề quyền đọc lịch sử Git. Mã hóa một secret rồi lưu ciphertext trong Git có thể giảm nguy cơ lộ nội dung trực tiếp, nhưng vẫn cần quản lý khóa giải mã, quyền truy cập và vòng đời secret ở nơi khác.
+Disk encryption or HTTPS protects data at certain stages, but neither solves the problem of read access to Git history. Encrypting a secret and storing ciphertext in Git can reduce direct exposure risk, yet it still requires managing decryption keys, access permissions, and the secret lifecycle elsewhere.
 
-Các rủi ro chính gồm:
+Key risks include:
 
-- **Phạm vi lộ rộng:** quyền đọc repository thường được cấp cho nhiều người và hệ thống hơn quyền sử dụng một secret cụ thể.
-- **Khó thu hồi:** commit cũ và bản clone vẫn có thể giữ giá trị đã lộ.
-- **Luân chuyển phức tạp:** đổi mật khẩu hoặc token phải đồng bộ với nhiều bản cấu hình và instance.
-- **Thiếu phân quyền chi tiết:** một ứng dụng có thể vô tình đọc được bí mật của ứng dụng hoặc môi trường khác.
-- **Rò rỉ qua log và giao diện quản trị:** giá trị bí mật có thể xuất hiện trong exception, log, endpoint quản lý hoặc bản dump nếu không kiểm soát.
+- **Broad exposure scope:** repository read access is usually granted to more people and systems than permission to use a specific secret.
+- **Hard to revoke:** old commits and clones can still retain exposed values.
+- **Complex rotation:** changing a password or token must be synchronized across multiple config revisions and instances.
+- **Lack of fine-grained authorization:** one application might inadvertently read secrets belonging to another application or environment.
+- **Leakage through logs and admin interfaces:** secret values may surface in exceptions, logs, management endpoints, or dumps if not controlled.
 
-Vì vậy, repository cấu hình nên chứa tên tham chiếu và các tham số không nhạy cảm. Secret manager giữ giá trị thật và quyết định ai được phép đọc nó.
+Therefore, the configuration repository should hold reference names and non-sensitive parameters. A secret manager holds the real values and governs who is allowed to read them.
 
-## Lưu bí mật trong Secret Manager
+## Storing Secrets in a Secret Manager
 
-Secret manager chuyên trách lưu trữ và phân phối dữ liệu nhạy cảm. Một số lựa chọn thường gặp là HashiCorp Vault, AWS Secrets Manager, Azure Key Vault, Google Secret Manager hoặc dịch vụ quản lý secret của nền tảng triển khai. Với Kubernetes, Secret có thể được mount hoặc đưa vào môi trường chạy; cần bật mã hóa dữ liệu at rest trong etcd, giới hạn RBAC và kiểm soát quyền truy cập node.
+A secret manager specializes in storing and distributing sensitive data. Common choices include HashiCorp Vault, AWS Secrets Manager, Azure Key Vault, Google Secret Manager, or your deployment platform's secret management service. With Kubernetes, Secrets can be mounted or injected into the runtime environment; enable encryption at rest in etcd, restrict RBAC, and control node access.
 
-Một secret manager phù hợp thường hỗ trợ:
+A suitable secret manager typically supports:
 
-- Xác thực ứng dụng bằng danh tính workload, service account, certificate hoặc cơ chế tương đương.
-- Phân quyền theo secret path, ứng dụng, môi trường và thao tác đọc/ghi.
-- Audit việc truy cập, tạo phiên bản và thay đổi quyền.
-- Luân chuyển hoặc tạo phiên bản secret mới, có thể kết hợp thời hạn và thu hồi.
-- Mã hóa khi lưu trữ và truyền tải, quản lý khóa tách biệt với repository cấu hình.
+- Application authentication via workload identity, service account, certificate, or an equivalent mechanism.
+- Authorization by secret path, application, environment, and read/write operations.
+- Auditing access, version creation, and permission changes.
+- Rotation or creating new secret versions, optionally combined with expiration and revocation.
+- Encryption at rest and in transit, with key management separated from the configuration repository.
 
-Không nên cấp một token quản trị chung cho tất cả Config Client. Mỗi ứng dụng hoặc nhóm workload nên có danh tính riêng và chỉ đọc đúng secret cần thiết. Ví dụ `order-service` ở môi trường `prod` không nên dùng credential cho phép đọc toàn bộ secret của mọi dịch vụ trong tổ chức.
+Do not issue a single shared administrative token to all Config Clients. Each application or workload group should have its own identity and read only the exact secrets it needs. For example, `order-service` in the `prod` environment should not use credentials that allow reading every secret for every service in the organization.
 
-### Cách Config Client nhận secret
+### How Config Clients Receive Secrets
 
-Có nhiều cách đưa secret vào ứng dụng; chọn cách phù hợp với nền tảng và mô hình vận hành:
+There are several ways to deliver secrets to an application; choose one suited to your platform and operational model:
 
-1. **Inject qua biến môi trường:** nền tảng hoặc agent lấy secret rồi đưa vào process environment. Spring Boot đọc giá trị như một property thông thường.
-2. **Mount thành tệp:** secret manager hoặc orchestrator mount tệp có quyền truy cập hạn chế vào container/host. Ứng dụng đọc đường dẫn được cấu hình.
-3. **Đọc bằng SDK hoặc client chuyên dụng:** ứng dụng xác thực bằng workload identity và truy vấn secret manager khi cần.
-4. **Dùng Config Server với backend secret:** Config Server tích hợp một backend như Vault để phân phối các giá trị được phép theo context ứng dụng/profile.
+1. **Inject via environment variables:** the platform or agent fetches the secret and places it into the process environment. Spring Boot reads the value like an ordinary property.
+2. **Mount as files:** the secret manager or orchestrator mounts a restricted-permission file into the container/host. The application reads the configured path.
+3. **Read via SDK or dedicated client:** the application authenticates with its workload identity and queries the secret manager when needed.
+4. **Use Config Server with a secret backend:** Config Server integrates a backend such as Vault to distribute permitted values by application/profile context.
 
-Ví dụ Config Server lưu URL và tham chiếu biến môi trường, còn secret thật được nền tảng triển khai inject vào `order-service`:
+Example where Config Server stores the URL and environment variable reference, while the real secret is injected into `order-service` by the deployment platform:
 
 ```yaml
-# order-service-prod.yml trong config repository
+# order-service-prod.yml in the config repository
 payment:
   gateway:
     base-url: https://payments.example.com
@@ -79,9 +79,9 @@ payment:
     connect-timeout: 3s
 ```
 
-Ứng dụng Spring Boot có thể bind thuộc tính `payment.gateway.api-key` từ property source sau khi placeholder được phân giải theo cấu hình môi trường. Hệ thống triển khai chịu trách nhiệm cấp `PAYMENT_GATEWAY_API_KEY` từ secret manager cho đúng workload. Không đặt giá trị thật của biến này trong file Git, Docker image hoặc file `.env` được commit.
+The Spring Boot application can bind the `payment.gateway.api-key` property from the property source after placeholders are resolved against the runtime environment. The deployment system is responsible for provisioning `PAYMENT_GATEWAY_API_KEY` from the secret manager to the right workload. Never place the real value of this variable in Git files, Docker images, or committed `.env` files.
 
-Một phương án khác là lưu tên secret thay vì placeholder:
+Another approach is storing the secret name instead of a placeholder:
 
 ```yaml
 payment:
@@ -90,19 +90,19 @@ payment:
     credential-secret-name: prod/order-service/payment-gateway
 ```
 
-Ứng dụng dùng SDK hoặc integration phù hợp để đọc secret có tên đó. `credential-secret-name` chỉ là tham chiếu minh họa; cú pháp đường dẫn và cách đọc thực tế phụ thuộc secret manager được chọn.
+The application uses an SDK or appropriate integration to read the secret under that name. `credential-secret-name` is only an illustrative reference; actual path syntax and reading mechanics depend on the chosen secret manager.
 
-### Tích hợp Vault hoặc backend bí mật
+### Integrating Vault or a Secret Backend
 
-Spring Cloud Config Server có thể dùng backend Vault trong những kiến trúc phù hợp. Khi đó, server cần thông tin xác thực đến Vault, chính sách truy cập giới hạn và cách ánh xạ context theo ứng dụng/profile. Bí mật xác thực của chính Config Server cũng phải được cấp từ một nguồn an toàn, không lưu trong cùng repository mà server phục vụ.
+Spring Cloud Config Server can use a Vault backend in architectures where it fits. In that setup, the server needs credentials for Vault, restricted access policies, and a context mapping by application/profile. Config Server's own authentication secret must also come from a secure source rather than being stored in the same repository the server serves.
 
-Trước khi chọn để Config Server đọc secret thay cho từng client, cần quyết định ranh giới tin cậy: server sẽ đọc secret thay mặt client hay client tự xác thực với secret manager. Nếu server có quyền đọc mọi bí mật, server trở thành thành phần có đặc quyền cao và cần bảo vệ, giám sát, phân quyền cùng quy trình xoay credential tương ứng.
+Before choosing to have Config Server fetch secrets on behalf of clients, define the trust boundary: will the server read secrets on clients' behalf, or will clients authenticate directly with the secret manager? If the server has permission to read all secrets, it becomes a high-privilege component requiring commensurate protection, monitoring, authorization, and credential rotation workflows.
 
-### Mã hóa giá trị trong Spring Cloud Config
+### Encrypting Values in Spring Cloud Config
 
-Spring Cloud Config hỗ trợ cơ chế mã hóa/giải mã giá trị cấu hình, ví dụ giá trị được đánh dấu bằng tiền tố `{cipher}`. Cách này có thể hữu ích khi cần lưu ciphertext trong repository và để Config Server giải mã khi phục vụ client. Khóa mã hóa phải được lưu và bảo vệ ngoài Git, có quy trình thay thế và giới hạn người có quyền sử dụng.
+Spring Cloud Config supports encrypting and decrypting configuration values—for example, values marked with the `{cipher}` prefix. This can be useful when ciphertext must live in the repository and Config Server decrypts it when serving clients. The encryption key must be stored and protected outside Git, with a rotation procedure and tight limits on who can use it.
 
-Ví dụ minh họa một thuộc tính đã mã hóa trong kho cấu hình:
+Illustrative example of an encrypted property in the configuration repository:
 
 ```yaml
 payment:
@@ -110,24 +110,24 @@ payment:
     api-key: "{cipher}AQB...encrypted-value..."
 ```
 
-Chuỗi trên chỉ là ciphertext minh họa, không phải secret có thể sử dụng. Nếu bật endpoint mã hóa/giải mã của Config Server, cần giới hạn truy cập bằng xác thực, phân quyền và mạng tin cậy; endpoint giải mã đặc biệt nhạy cảm. Có thể tắt các endpoint này nếu quy trình không cần dùng.
+The string above is only illustrative ciphertext, not a usable secret. If you enable Config Server's encrypt/decrypt endpoints, restrict access with authentication, authorization, and trusted networks; the decrypt endpoint is especially sensitive. You can disable these endpoints if your workflow does not need them.
 
-Mã hóa trong Config Server không thay thế hoàn toàn secret manager. Nó không tự giải quyết việc cấp quyền theo từng secret, luân chuyển token ở hệ thống đích, thu hồi phiên bản bị lộ hoặc quản lý vòng đời chứng thư. Với bí mật quan trọng, secret manager thường là nơi lưu giữ chính; cơ chế `{cipher}` là một lựa chọn bổ sung tùy yêu cầu.
+Encryption inside Config Server does not completely replace a secret manager. It does not by itself solve per-secret access control, token rotation on target systems, revocation of exposed versions, or certificate lifecycle management. For critical secrets, a secret manager is usually the primary store; `{cipher}` is an optional supplement depending on requirements.
 
-## Đưa tệp nhị phân ra khỏi kho cấu hình
+## Keeping Binary Files Out of the Configuration Repository
 
-Tệp nhị phân không được xử lý như các thuộc tính YAML hoặc properties thông thường. Ví dụ gồm keystore, truststore, chứng thư, ảnh, mô hình máy học, file nén, tệp template lớn và gói dữ liệu. Đưa chúng vào repository cấu hình làm tăng kích thước clone, gây nhiễu lịch sử và khó kiểm soát quyền tải xuống.
+Binary files are not processed like regular YAML or properties settings. Examples include keystores, truststores, certificates, images, machine learning models, archives, large template files, and data bundles. Putting them in the configuration repository bloats clone sizes, clutters history, and makes download access hard to control.
 
-Chọn nơi lưu theo mục đích:
+Choose storage based on purpose:
 
-| Tài nguyên | Nơi lưu phù hợp | Cách ứng dụng sử dụng |
+| Resource | Suitable Storage | How the Application Uses It |
 |---|---|---|
-| Keystore chứa private key | Secret manager hoặc secret volume | Mount tệp vào runtime, lấy mật khẩu riêng từ secret manager |
-| Truststore/chứng thư công khai | Certificate manager hoặc artifact repository có kiểm soát | Phân phối theo phiên bản và cập nhật truststore |
-| Mô hình hoặc gói tài nguyên lớn | Object storage hoặc artifact repository | Tải đúng phiên bản khi deploy hoặc khi khởi động |
-| Tệp dữ liệu nghiệp vụ | Database, data lake hoặc object storage | Đọc qua API/SDK, không bind toàn bộ nội dung vào `Environment` |
+| Keystore containing private key | Secret manager or secret volume | Mount the file into runtime; obtain password separately from secret manager |
+| Truststore / public certificates | Certificate manager or controlled artifact repository | Distribute by version and update truststore |
+| Models or large resource bundles | Object storage or artifact repository | Download the right version at deploy or startup time |
+| Business data files | Database, data lake, or object storage | Read via API/SDK; do not bind full contents into `Environment` |
 
-Ví dụ cấu hình chỉ lưu vị trí và phiên bản artifact:
+Example configuration storing only artifact location and version:
 
 ```yaml
 recommendation:
@@ -137,9 +137,9 @@ recommendation:
     sha256: 9f2c...example-digest...a81d
 ```
 
-Ứng dụng dùng SDK object storage hoặc một dịch vụ nội bộ để tải artifact theo `object-key` và `version`, sau đó kiểm tra checksum trước khi sử dụng. Ví dụ digest là chuỗi minh họa; trong triển khai thực tế phải lưu giá trị SHA-256 đầy đủ do pipeline phát hành tạo ra. Không đặt access key của object storage trong YAML; ứng dụng nên dùng workload identity hoặc credential ngắn hạn.
+The application uses an object storage SDK or an internal service to download the artifact by `object-key` and `version`, then verifies its checksum before use. The example digest is an illustrative string; in real deployments, store the full SHA-256 value generated by the release pipeline. Do not put object storage access keys in YAML; applications should use workload identity or short-lived credentials.
 
-Với keystore, cấu hình có thể chứa đường dẫn mount và tên biến môi trường chứa mật khẩu:
+For a keystore, configuration can hold the mount path and the environment variable name for the password:
 
 ```yaml
 server:
@@ -149,28 +149,28 @@ server:
     key-store-type: PKCS12
 ```
 
-Tệp `server-keystore.p12` được mount từ nguồn được bảo vệ, còn mật khẩu được inject riêng. Nếu keystore chứa private key, coi toàn bộ tệp là bí mật và giới hạn quyền đọc, bản sao, backup và quyền truy cập node.
+The `server-keystore.p12` file is mounted from a protected source, while the password is injected separately. If the keystore contains a private key, treat the entire file as a secret and restrict read access, copies, backups, and node access.
 
-## Đưa dữ liệu lớn ra khỏi kho cấu hình
+## Keeping Large Data Out of the Configuration Repository
 
-Spring Cloud Config phục vụ property source, không phải nền tảng truyền tải dataset. Các dữ liệu lớn hoặc thay đổi thường xuyên nên được đặt trong hệ thống chuyên dụng để có thể phân trang, streaming, cache, kiểm soát vòng đời và tối ưu chi phí.
+Spring Cloud Config serves property sources, not datasets. Large or frequently changing data belongs in a dedicated system that supports pagination, streaming, caching, lifecycle management, and cost optimization.
 
-Ví dụ, danh sách sản phẩm hàng triệu dòng nên nằm trong database hoặc object storage; Config chỉ lưu URL dịch vụ, tên bucket, prefix hoặc mã phiên bản dataset. Ứng dụng truy cập dữ liệu bằng API/SDK và chỉ tải phần cần dùng.
+For example, a product catalog with millions of rows belongs in a database or object storage; Config only stores the service URL, bucket name, prefix, or dataset version ID. The application accesses the data through an API/SDK and loads only the slices it needs.
 
-Đối với dữ liệu ngoài, hãy quản lý ít nhất các thông tin sau:
+For external data, manage at least the following details:
 
-- **Định danh ổn định:** bucket/key, artifact name, dataset ID hoặc API endpoint.
-- **Phiên bản bất biến:** version ID, tag phát hành hoặc snapshot ID; tránh tham chiếu một alias luôn trỏ đến nội dung thay đổi không kiểm soát.
-- **Tính toàn vẹn:** checksum hoặc chữ ký để phát hiện nội dung sai lệch hay bị thay thế.
-- **Quyền truy cập:** workload identity và quyền tối thiểu cho đúng tài nguyên.
-- **Khả năng sẵn sàng:** timeout, retry có giới hạn, cache và xử lý khi kho dữ liệu không truy cập được.
-- **Vòng đời:** retention, backup, xóa, lưu trữ và quy trình rollback.
+- **Stable identifiers:** bucket/key, artifact name, dataset ID, or API endpoint.
+- **Immutable versions:** version ID, release tag, or snapshot ID; avoid referencing a mutable alias whose contents change uncontrollably.
+- **Integrity:** checksum or signature to detect corrupted or tampered contents.
+- **Access permissions:** workload identity and least-privilege access to the right resource.
+- **Availability:** timeouts, bounded retries, caching, and handling when the data store is unreachable.
+- **Lifecycle:** retention, backup, deletion, archival, and rollback procedures.
 
-Nếu dùng Git LFS cho một số tệp nhị phân, cần hiểu rằng LFS chỉ thay đổi cách lưu và tải nội dung lớn trong quy trình Git. Nó không tự cung cấp secret manager, phân quyền theo ứng dụng, phân phối runtime, chính sách retention dữ liệu hay khả năng đọc theo API. Chỉ dùng khi tài nguyên thực sự thuộc vòng đời mã nguồn và nhóm chấp nhận mô hình vận hành đó; không biến kho cấu hình thành nơi lưu mọi file lớn.
+If using Git LFS for certain binary files, understand that LFS only changes how large content is stored and downloaded within Git workflows. It does not automatically provide a secret manager, per-application authorization, runtime distribution, data retention policies, or API-based partial reads. Use it only when the resource genuinely belongs to the source code lifecycle and the team accepts that operational model; do not turn the configuration repository into a dumping ground for every large file.
 
-## Thiết kế repository cấu hình gọn và rõ
+## Designing a Clean and Clear Configuration Repository
 
-Một repository cấu hình có thể giữ các giá trị mô tả, tham chiếu và quy tắc theo môi trường:
+A configuration repository can hold descriptive values, references, and environment-specific rules:
 
 ```text
 config-repo/
@@ -181,7 +181,7 @@ config-repo/
 └── inventory-service-prod.yml
 ```
 
-Ví dụ `order-service-prod.yml` có thể chứa URL dịch vụ, timeout, tên secret và phiên bản model:
+For example, `order-service-prod.yml` might hold service URLs, timeouts, secret names, and model versions:
 
 ```yaml
 payment:
@@ -195,53 +195,53 @@ recommendation:
     version: 7
 ```
 
-Git giữ lịch sử các thay đổi văn bản. Secret manager giữ giá trị bí mật. Object storage giữ tệp và dữ liệu lớn. Mỗi nơi có quyền truy cập, audit, backup và quy trình phát hành riêng. Repository cấu hình liên kết các thành phần bằng tham chiếu có phiên bản.
+Git holds text change history. The secret manager holds secret values. Object storage holds large files and datasets. Each store has its own access controls, auditing, backups, and release process. The configuration repository links these components using versioned references.
 
-Không nên đưa URL tải xuống có chữ ký còn hiệu lực dài hạn hoặc credential nhúng trong URL vào Git. Nếu cần URL có chữ ký, tạo nó ngắn hạn tại runtime sau khi ứng dụng xác thực. Thông tin tham chiếu trong cấu hình không được vô tình trở thành thông tin xác thực.
+Do not place long-lived signed download URLs or credentials embedded inside URLs into Git. If a signed URL is needed, generate it short-lived at runtime after the application authenticates. Reference metadata in configuration must never inadvertently become credentials.
 
-## Quản lý quyền, luân chuyển và audit
+## Managing Permissions, Rotation, and Auditing
 
-Tách secret theo ứng dụng và môi trường. Cấp quyền đọc theo danh tính workload; tránh credential dùng chung giữa `dev`, `test` và `prod`. Người phát triển có thể được quyền đọc secret thử nghiệm, trong khi quyền production chỉ cấp cho workload và nhóm vận hành có trách nhiệm.
+Separate secrets by application and environment. Grant read permissions by workload identity; avoid sharing credentials across `dev`, `test`, and `prod`. Developers may read test secrets, while production permissions are restricted to responsible workloads and operations teams.
 
-Luân chuyển secret nên có kế hoạch để tránh gián đoạn:
+Secret rotation should be planned to avoid downtime:
 
-1. Tạo phiên bản credential mới trong secret manager hoặc hệ thống đích.
-2. Cấp quyền cho ứng dụng sử dụng phiên bản mới; nếu hệ thống đích hỗ trợ, duy trì giai đoạn chấp nhận cả hai credential.
-3. Cập nhật tham chiếu hoặc để ứng dụng lấy phiên bản mới theo chính sách.
-4. Refresh/restart theo cách phù hợp và xác nhận các instance đã sử dụng credential mới.
-5. Thu hồi credential cũ sau khi xác nhận không còn workload sử dụng.
+1. Create a new credential version in the secret manager or target system.
+2. Grant the application permission to use the new version; if the target system supports it, maintain a transition window accepting both credentials.
+3. Update the reference or allow the application to pick up the new version according to policy.
+4. Refresh or restart appropriately and confirm instances are using the new credential.
+5. Revoke the old credential once you confirm no workloads still rely on it.
 
-Ghi audit việc đọc và thay đổi secret, nhưng không ghi nội dung secret vào audit log. Log nên chứa danh tính workload, tên secret, thời điểm, hành động và kết quả. Giới hạn việc hiển thị thuộc tính nhạy cảm qua Actuator, exception, tracing và diagnostic dump.
+Audit secret reads and modifications, but never write secret values into audit logs. Logs should capture workload identity, secret name, timestamp, action, and outcome. Restrict exposing sensitive properties via Actuator, exceptions, tracing, and diagnostic dumps.
 
-Đối với binary hoặc dataset, áp dụng nguyên tắc tương tự: chỉ workload cần thiết được tải tài nguyên, ghi nhận version/checksum được sử dụng và giữ lại phiên bản trước trong thời gian rollback cho phép.
+Apply the same principle to binaries and datasets: allow only required workloads to download resources, record the version/checksum in use, and retain the previous version for the rollback window.
 
-## Nếu bí mật đã bị commit vào Git
+## If a Secret Was Already Committed to Git
 
-Xóa dòng bí mật khỏi file ở commit mới là chưa đủ. Hãy xem bí mật đó đã bị lộ và xử lý theo thứ tự:
+Deleting the secret line from a file in a new commit is not enough. Treat the secret as compromised and respond in order:
 
-1. **Thu hồi hoặc rotate ngay:** đổi password, token, certificate hoặc key ở hệ thống đích. Không chờ viết lại lịch sử Git mới thu hồi.
-2. **Xác định phạm vi:** kiểm tra repository, nhánh, tag, pull request, fork, log CI, artifact và bản clone có thể đã nhận giá trị.
-3. **Làm sạch nơi lưu nếu cần:** phối hợp với quản trị repository để viết lại lịch sử và hướng dẫn đồng bộ lại clone; hiểu rằng việc này không đảm bảo xóa mọi bản sao.
-4. **Đưa secret vào đúng nơi:** chuyển sang secret manager hoặc nguồn cấp runtime, cập nhật quyền và cấu hình tham chiếu.
-5. **Kiểm tra nguyên nhân:** rà soát quyền truy cập, pipeline, pre-commit hook và secret scanning để ngăn lặp lại.
+1. **Revoke or rotate immediately:** change the password, token, certificate, or key on the target system. Do not wait to rewrite Git history before revoking.
+2. **Determine scope:** check repositories, branches, tags, pull requests, forks, CI logs, artifacts, and clones that may have received the value.
+3. **Clean storage if needed:** coordinate with repository administrators to rewrite history and instruct users to re-sync clones; understand that this does not guarantee every copy is erased.
+4. **Move the secret to its proper store:** transition to a secret manager or runtime provisioning source, update permissions, and configure references.
+5. **Investigate root cause:** review access permissions, pipelines, pre-commit hooks, and secret scanning to prevent recurrence.
 
-Không dựa vào việc xóa file hoặc force-push như bằng chứng rằng secret đã an toàn. Nếu credential còn hiệu lực, người đã có bản clone hoặc bản sao lưu vẫn có thể sử dụng nó.
+Never rely on deleting a file or force-pushing as proof that a secret is safe. As long as the credential remains valid, anyone holding an existing clone or backup can still use it.
 
-## Kiểm tra tự động trong quy trình thay đổi
+## Automated Checks in the Change Workflow
 
-Pipeline cho repository cấu hình nên có các bước phù hợp với rủi ro:
+Pipelines for a configuration repository should include checks proportional to risk:
 
-- Secret scanning trên thay đổi mới và, khi có thể, trên lịch sử repository.
-- Kiểm tra cú pháp YAML/properties và schema hoặc hợp đồng cấu hình.
-- Kiểm tra tham chiếu secret, tên tài nguyên và phiên bản artifact có tồn tại trong môi trường mục tiêu.
-- Xác minh checksum/chữ ký của artifact khi tải hoặc trước khi triển khai.
-- Review bắt buộc cho thay đổi production, quyền secret và tham chiếu tài nguyên nhạy cảm.
-- Kiểm tra rollback: phiên bản dữ liệu hoặc secret cũ có còn khả dụng trong thời gian chuyển đổi hay không.
+- Secret scanning on new changes and, where possible, across repository history.
+- Syntax checks for YAML/properties and schema or configuration contracts.
+- Verification that referenced secrets, resource names, and artifact versions exist in the target environment.
+- Verification of artifact checksums/signatures upon download or before deployment.
+- Mandatory review for production changes, secret permissions, and sensitive resource references.
+- Rollback verification: confirming prior data versions or secrets remain available during the transition window.
 
-Secret scanning giúp phát hiện dấu hiệu rò rỉ nhưng không chứng minh repository hoàn toàn không có bí mật. Khi scanner phát hiện credential thật, phải coi đó là sự cố cần thu hồi/rotate, không chỉ đánh dấu false positive hoặc xóa dòng khỏi commit mới.
+Secret scanning helps spot signs of leakage, yet it does not prove a repository is completely free of secrets. When a scanner flags a real credential, treat it as an incident requiring revocation/rotation—never simply mark it as a false positive or delete the line in a follow-up commit.
 
-## Kết luận
+## Conclusion
 
-Kho cấu hình Spring Cloud Config nên giữ các thuộc tính văn bản nhỏ và những tham chiếu cần thiết để ứng dụng biết cách kết nối tới tài nguyên. Bí mật thuộc về secret manager hoặc nguồn cấp runtime được bảo vệ; tệp nhị phân thuộc về secret/certificate store hoặc artifact repository; dữ liệu lớn thuộc về database, data lake hoặc object storage.
+A Spring Cloud Config repository should store small text properties and the references needed for applications to know how to connect to resources. Secrets belong in a secret manager or protected runtime source; binary files belong in a secret/certificate store or artifact repository; large data belongs in a database, data lake, or object storage.
 
-Khi tham chiếu tài nguyên bằng tên và phiên bản ổn định, cấp quyền theo workload, kiểm tra tính toàn vẹn và có quy trình luân chuyển/rollback, Git vẫn giữ được vai trò quản lý lịch sử cấu hình mà không trở thành nơi chứa mọi dữ liệu mà ứng dụng cần.
+When resources are referenced by stable names and versions, permissions are scoped by workload, integrity is verified, and rotation/rollback workflows are in place, Git retains its role managing configuration history without becoming a repository for every piece of data an application needs.

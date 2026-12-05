@@ -1,12 +1,12 @@
-# Proxy projection và quá trình ánh xạ giá trị
+# Projection proxies and the value mapping process
 
-Trong chương **Projection interface** của module **SPRING_DATA_COMMONS**, một phương thức repository có thể trả về interface chỉ gồm các getter, dù ứng dụng không tự viết class triển khai interface đó. Spring Data cung cấp cơ chế tạo đối tượng proxy để nối hợp đồng interface với dữ liệu nguồn.
+In the **Projection interface** chapter of the **SPRING_DATA_COMMONS** module, a repository method can return an interface consisting only of getters, even though the application does not write an implementing class for that interface. Spring Data provides a proxy creation mechanism to connect the interface contract to the source data.
 
-Bài này giải thích đường đi của một giá trị từ kết quả truy vấn đến getter: dữ liệu nguồn được chuẩn bị ở đâu, proxy tìm property như thế nào, khi nào cần chuyển đổi kiểu và vì sao getter có thể trả null hoặc phát sinh lỗi ánh xạ. Các chi tiết về truy vấn vẫn thuộc module store; không nên suy ra rằng mọi kho dữ liệu đều trả cùng một dạng kết quả trung gian.
+This lesson explains the path of a value from a query result to a getter: where the source data is prepared, how the proxy looks up properties, when type conversion is needed, and why a getter can return null or throw a mapping error. Query details still belong to the store module; do not assume every datastore returns the same intermediate result structure.
 
-## 1. Hai loại proxy cần phân biệt
+## 1. Two kinds of proxies to distinguish
 
-Xét một domain type `Person` đã được ánh xạ trong ứng dụng, có các property `id`, `firstName`, `lastName` và `email`. Khai báo góc nhìn liên hệ:
+Consider a `Person` domain type mapped in the application, with properties `id`, `firstName`, `lastName`, and `email`. Declare a contact view:
 
 ```java
 import java.util.Optional;
@@ -27,7 +27,7 @@ public interface ContactView {
 }
 ```
 
-Repository có thể dùng kiểu đó trong query method, nếu store hỗ trợ:
+A repository can use that type in a query method, if the store supports it:
 
 ```java
 import java.util.List;
@@ -40,55 +40,55 @@ public interface PersonRepository extends Repository<Person, Long> {
 }
 ```
 
-Trong ví dụ có hai vai trò khác nhau:
+In this example there are two distinct roles:
 
-| Đối tượng | Nhận lời gọi nào? | Trách nhiệm |
+| Object | Which call does it receive? | Responsibility |
 | --- | --- | --- |
-| Repository proxy | `findByLastName("Nguyen")` | Điều phối việc thực thi query method |
-| Projection proxy | `contact.getFirstName()` | Cung cấp giá trị theo hợp đồng `ContactView` |
+| Repository proxy | `findByLastName("Nguyen")` | Coordinates execution of the query method |
+| Projection proxy | `contact.getFirstName()` | Provides values according to the `ContactView` contract |
 
-Spring Data tạo projection interface tại runtime và chuyển tiếp lời gọi đến dữ liệu đích. Mô hình này được mô tả trong [Interface-based Projections](https://docs.spring.io/spring-data/commons/reference/repositories/projections.html#projections.interfaces).
+Spring Data creates the projection interface proxy at runtime and forwards calls to the target data. This model is described in [Interface-based Projections](https://docs.spring.io/spring-data/commons/reference/repositories/projections.html#projections.interfaces).
 
-Ứng dụng làm việc với `ContactView`; không cần một class `ContactViewImpl` do lập trình viên viết. Cũng không nên ép kiểu kết quả về `Person` để gọi hành vi của entity: kiểu trả về đang biểu đạt một góc nhìn đọc, không phải hợp đồng trả entity.
+The application works with `ContactView`; there is no need for a developer-written `ContactViewImpl` class. Nor should you cast the result to `Person` to invoke entity behavior: the return type expresses a read view, not an entity-return contract.
 
-## 2. Đường đi từ query đến giá trị getter
+## 2. The path from query to getter value
 
-Có thể hình dung quá trình theo sơ đồ sau:
+You can visualize the process using the following diagram:
 
 ```mermaid
 flowchart LR
-    A["Query method"] --> B["Kết quả từ store"]
-    B --> C["Nguồn dữ liệu cho projection"]
-    C --> D["Proxy ContactView"]
-    D -->|"getFirstName()"| E["Đọc property hoặc key"]
-    E --> F["Thích nghi kiểu trả về"]
-    F --> G["Giá trị cho bên gọi"]
+    A["Query method"] --> B["Result from store"]
+    B --> C["Data source for projection"]
+    C --> D["ContactView proxy"]
+    D -->|"getFirstName()"| E["Read property or key"]
+    E --> F["Adapt return type"]
+    F --> G["Value for caller"]
 ```
 
-Sơ đồ tách hai giai đoạn:
+The diagram separates two stages:
 
-1. **Chuẩn bị kết quả:** repository và module store xử lý query, rồi chuẩn bị dữ liệu có thể dùng làm nguồn projection.
-2. **Đọc qua interface:** khi bên gọi gọi getter, proxy xử lý lời gọi trên nguồn đó và trả giá trị phù hợp với khai báo.
+1. **Preparing the result:** the repository and store module execute the query, then prepare data that can serve as the projection source.
+2. **Reading through the interface:** when the caller invokes a getter, the proxy handles the call against that source and returns a value matching the declaration.
 
-Không phải mọi giá trị đều cần được sao chép vào các field của một class DTO ngay khi tạo proxy. Trong cơ chế proxy mặc định của Commons, lời gọi được xử lý bởi các interceptor và nguồn được gắn vào proxy. Có thể tham khảo [ProxyProjectionFactory](https://github.com/spring-projects/spring-data-commons/blob/main/src/main/java/org/springframework/data/projection/ProxyProjectionFactory.java).
+Not every value has to be copied into fields of a DTO class the moment the proxy is created. In Commons' default proxy mechanism, calls are handled by interceptors with the source attached to the proxy. See [ProxyProjectionFactory](https://github.com/spring-projects/spring-data-commons/blob/main/src/main/java/org/springframework/data/projection/ProxyProjectionFactory.java).
 
-Một getter đơn giản trên map có thể chỉ là đọc một key trong bộ nhớ. Nếu nguồn là một đối tượng có property lazy, việc đọc property lại có thể phụ thuộc ngữ cảnh persistence của store. Vì vậy, “getter chạy sau” không đồng nghĩa “mỗi getter đều chạy một query”, cũng không bảo đảm “getter luôn không có I/O”.
+A simple getter backed by a map may just be an in-memory key lookup. If the source is an object with lazy properties, reading a property may still depend on the store's persistence context. Therefore, "getter runs later" does not mean "every getter runs a query," nor does it guarantee "getters never perform I/O."
 
-### Nguồn projection có thể có hình dạng khác nhau
+### Projection sources can take different shapes
 
-| Nguồn | Cách hiểu |
+| Source | How to interpret it |
 | --- | --- |
-| Một đối tượng domain hoặc bean | Getter projection đọc property tương ứng của đối tượng |
-| Một `Map<String, Object>` | Tên property xác định key cần đọc |
-| Kết quả trung gian được module store thích nghi | Store chuẩn bị cấu trúc phù hợp trước khi tạo projection |
+| A domain object or bean | The projection getter reads the corresponding property on the object |
+| A `Map<String, Object>` | The property name identifies the key to read |
+| An intermediate result adapted by the store module | The store prepares an appropriate structure before creating the projection |
 
-Ví dụ, Spring Data JPA thường dùng truy vấn `Tuple` để xây dựng proxy interface. Đây là cơ chế của module JPA, không phải yêu cầu rằng mọi Spring Data store phải cung cấp `Tuple`. Xem [Using Projections with JPA](https://docs.spring.io/spring-data/jpa/reference/repositories/projections.html#projections.jpa).
+For example, Spring Data JPA typically uses `Tuple` queries to back interface proxies. That is a mechanism of the JPA module, not a requirement that every Spring Data store must provide a `Tuple`. See [Using Projections with JPA](https://docs.spring.io/spring-data/jpa/reference/repositories/projections.html#projections.jpa).
 
-## 3. Quan sát cơ chế bằng ProjectionFactory
+## 3. Observing the mechanism with `ProjectionFactory`
 
-Để tách phần proxy khỏi phần truy vấn, có thể tạo projection từ một map có sẵn. API public `SpelAwareProxyProjectionFactory` hỗ trợ tạo projection từ kiểu interface và đối tượng nguồn. Xem [API SpelAwareProxyProjectionFactory](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/projection/SpelAwareProxyProjectionFactory.html).
+To separate the proxy mechanism from querying, you can create a projection from an existing map. The public `SpelAwareProxyProjectionFactory` API supports creating a projection from an interface type and a source object. See [SpelAwareProxyProjectionFactory API](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/projection/SpelAwareProxyProjectionFactory.html).
 
-Đoạn minh họa sau dùng `ContactView` đã khai báo, đặt các kiểu trong cùng package và có Spring Data Commons trong dependencies:
+The snippet below uses `ContactView` declared earlier, assuming the types reside in the same package and Spring Data Commons is on the dependency classpath:
 
 ```java
 import java.util.HashMap;
@@ -120,41 +120,41 @@ public final class ProjectionMappingDemo {
 }
 ```
 
-Các chú thích mô tả giá trị dự kiến từ dữ liệu mẫu. Đoạn này không mở kết nối cơ sở dữ liệu và không chứng minh một query repository đã chọn đúng các field.
+The comments describe expected values from the sample data. This snippet does not open a database connection and does not prove that a repository query selects the right fields.
 
-Phân tích lời gọi `view.getFirstName()`:
+Tracing the `view.getFirstName()` call:
 
-| Bước | Thông tin được sử dụng | Kết quả trong ví dụ |
+| Step | Information used | Result in example |
 | --- | --- | --- |
-| Nhận diện accessor | Tên getter `getFirstName` | Property `firstName` |
-| Đọc nguồn map | Key `firstName` | Chuỗi `"Linh"` |
-| Xem kiểu trả về | Getter khai báo `String` | Giá trị đã phù hợp |
-| Trả cho bên gọi | Giá trị đã thích nghi | `"Linh"` |
+| Identify accessor | Getter name `getFirstName` | Property `firstName` |
+| Read map source | Key `firstName` | String `"Linh"` |
+| Check return type | Getter declares `String` | Type already matches |
+| Return to caller | Adapted value | `"Linh"` |
 
-Cơ chế đọc map sử dụng tên property để lấy giá trị trong map; xem [MapAccessingMethodInterceptor](https://github.com/spring-projects/spring-data-commons/blob/main/src/main/java/org/springframework/data/projection/MapAccessingMethodInterceptor.java).
+The map-reading mechanism uses the property name to look up the value in the map; see [MapAccessingMethodInterceptor](https://github.com/spring-projects/spring-data-commons/blob/main/src/main/java/org/springframework/data/projection/MapAccessingMethodInterceptor.java).
 
-### Đối chiếu với nguồn là bean
+### Comparing with a bean source
 
-Nếu nguồn là một bean, lời gọi accessor được chuyển đến cơ chế đọc property của bean; triển khai mặc định có hỗ trợ fallback truy cập field. Xem [PropertyAccessingMethodInterceptor](https://github.com/spring-projects/spring-data-commons/blob/main/src/main/java/org/springframework/data/projection/PropertyAccessingMethodInterceptor.java).
+If the source is a bean, the accessor call is routed to bean property reading; the default implementation supports field access fallback. See [PropertyAccessingMethodInterceptor](https://github.com/spring-projects/spring-data-commons/blob/main/src/main/java/org/springframework/data/projection/PropertyAccessingMethodInterceptor.java).
 
-Trong cả hai trường hợp, điều cần thiết vẫn là quan hệ rõ ràng giữa getter và dữ liệu nguồn. Proxy không tự đoán rằng `getFirstName()` phải đọc một property có tên hoàn toàn khác như `givenName`.
+In both cases, what remains essential is a clear relationship between the getter and the source data. The proxy does not guess that `getFirstName()` should read a completely different property name such as `givenName`.
 
-## 4. Tên property, alias và dữ liệu thiếu
+## 4. Property names, aliases, and missing data
 
-Với nguồn map thuần trong ví dụ:
+With the plain map source in the example:
 
-| Getter | Property cần tìm | Key tương ứng |
+| Getter | Property to look up | Corresponding key |
 | --- | --- | --- |
 | `getId()` | `id` | `"id"` |
 | `getFirstName()` | `firstName` | `"firstName"` |
 | `getLastName()` | `lastName` | `"lastName"` |
 | `getEmail()` | `email` | `"email"` |
 
-Nếu map chỉ có key `first_name`, không có key `firstName`, không nên kỳ vọng cơ chế map thuần tự đổi tên snake_case sang camelCase. Module store có thể có bước thích nghi riêng, nhưng đó là một hợp đồng khác cần kiểm tra theo store và loại query.
+If the map only has a `first_name` key and no `firstName` key, do not expect the plain map mechanism to convert snake_case to camelCase automatically. A store module may have its own adaptation step, but that is a separate contract to verify per store and query type.
 
-### Ví dụ alias trong truy vấn JPA
+### Alias example in a JPA query
 
-Với một JPA entity mang tên `Person` và các property đã nêu, có thể chọn các giá trị cùng alias rõ ràng:
+With a JPA entity named `Person` and the properties listed above, you can select values with explicit aliases:
 
 ```java
 import java.util.List;
@@ -178,76 +178,76 @@ public interface JpaContactRepository extends Repository<Person, Long> {
 }
 ```
 
-Ví dụ này dùng text block, phù hợp với Java 17 trở lên. Các biểu thức là property JPQL của entity; chúng không phải tên cột vật lý. Alias mô tả tên giá trị được dùng để ghép với các getter.
+This example uses a text block, suitable for Java 17 or later. The expressions are JPQL entity properties; they are not physical column names. The aliases describe the output names used to match the getters.
 
-Đây là ví dụ riêng cho Spring Data JPA. Với native query, document query hoặc module khác, cần đối chiếu quy tắc mapping và alias tương ứng.
+This is a Spring Data JPA-specific example. For native queries, document queries, or other modules, check their corresponding mapping and alias rules.
 
-### Không nhầm giá trị null với alias bị thiếu
+### Do not confuse a null value with a missing alias
 
-Một map có key `email` mang giá trị null và một map không có key `email` đều có thể cho kết quả `map.get("email") == null`. Bởi vậy, nhận `Optional.empty()` từ getter không đủ để kết luận dữ liệu nguồn thực sự không có email.
+A map with key `email` mapped to null and a map lacking key `email` altogether both yield `map.get("email") == null`. Therefore, getting `Optional.empty()` from the getter is not enough to conclude the source data truly has no email.
 
-Khi chẩn đoán, cần phân biệt:
+When diagnosing, distinguish between:
 
-- Truy vấn đã chọn đúng giá trị nhưng dữ liệu là null.
-- Truy vấn chọn sai alias hoặc không cung cấp giá trị.
-- Bước thích nghi giữa kết quả store và nguồn projection bị lệch.
+- The query selected the right value, and the stored value is null.
+- The query selected the wrong alias or did not supply the value.
+- The adaptation step between store results and the projection source is misaligned.
 
-Một wrapper chống null không thay thế việc kiểm tra hợp đồng ánh xạ.
+A null-safe wrapper does not replace checking the mapping contract.
 
-## 5. Thích nghi kiểu trả về và nullable wrapper
+## 5. Adapting return types and nullable wrappers
 
-Sau khi đọc được giá trị nguồn, cơ chế projection còn cần đối chiếu với kiểu trả về của phương thức. Nếu kiểu đã phù hợp thì có thể dùng trực tiếp; trường hợp khác có thể cần converter, projection lồng hoặc xử lý collection. Không có bảo đảm rằng mọi cặp kiểu đều chuyển đổi được. Xem [ProjectingMethodInterceptor](https://github.com/spring-projects/spring-data-commons/blob/main/src/main/java/org/springframework/data/projection/ProjectingMethodInterceptor.java).
+After reading the source value, the projection mechanism must reconcile it with the method's return type. If the type already matches, it can be used directly; other cases may require a converter, nested projection, or collection handling. There is no guarantee that every pair of types can be converted. See [ProjectingMethodInterceptor](https://github.com/spring-projects/spring-data-commons/blob/main/src/main/java/org/springframework/data/projection/ProjectingMethodInterceptor.java).
 
-Một hợp đồng dễ kiểm soát nên giữ các kiểu tương thích ngay từ nguồn:
+An easy-to-control contract keeps types compatible right from the source:
 
-| Giá trị nguồn dự kiến | Getter thích hợp trong ví dụ | Ý nghĩa |
+| Expected source value | Appropriate getter in example | Meaning |
 | --- | --- | --- |
-| `Long` | `Long getId()` | Định danh |
-| `String` | `String getFirstName()` | Tên |
-| `String` hoặc null | `Optional<String> getEmail()` | Liên hệ có thể thiếu |
-| Một đối tượng địa chỉ | `AddressView getAddress()` | Góc nhìn lồng |
+| `Long` | `Long getId()` | Identifier |
+| `String` | `String getFirstName()` | Name |
+| `String` or null | `Optional<String> getEmail()` | Optional contact info |
+| An address object | `AddressView getAddress()` | Nested view |
 
-Không nên dùng khả năng conversion để che một hợp đồng chưa xác định. Ví dụ, một query tổng hợp có thể trả kiểu số khác kiểu số mà getter khai báo. Cần xác định kiểu thực tế theo store/provider thay vì giả định mọi số đều tự chuyển sang `Long` an toàn.
+Do not rely on type conversion to mask an undefined contract. For example, an aggregate query may return a numeric type different from the numeric type declared on the getter. Determine the actual type per store/provider rather than assuming every number converts safely to `Long`.
 
-### Optional ở getter khác Optional ở repository
+### `Optional` on a getter vs. `Optional` on a repository method
 
-Hai khai báo sau xử lý hai mức thiếu dữ liệu khác nhau:
+The following two declarations handle two different levels of missing data:
 
 ```java
-// Một người được tìm thấy có thể không có email.
+// A found person might not have an email.
 Optional<String> getEmail();
 
-// Truy vấn có thể không tìm thấy người nào.
+// The query might not find anyone.
 Optional<ContactView> findContactById(Long id);
 ```
 
-Với getter, giá trị nguồn khác null được biểu diễn bằng wrapper có giá trị; giá trị null được biểu diễn bằng wrapper rỗng trong các nullable wrapper được hỗ trợ. Xem [Nullable Wrappers](https://docs.spring.io/spring-data/commons/reference/repositories/projections.html#projections.interfaces.nullable-wrappers).
+For getters, a non-null source value is represented by a present wrapper; a null source value is represented by an empty wrapper among supported nullable wrappers. See [Nullable Wrappers](https://docs.spring.io/spring-data/commons/reference/repositories/projections.html#projections.interfaces.nullable-wrappers).
 
-Nếu repository trả `Optional<ContactView>`, một kết quả có người nhưng không có email vẫn có thể là:
+If the repository returns `Optional<ContactView>`, a result where the person exists without an email looks like:
 
 ```text
-Optional chứa ContactView
+Optional containing ContactView
     -> getEmail()
     -> Optional.empty()
 ```
 
-Đó không phải trạng thái “không tìm thấy người”.
+That is not the "person not found" state.
 
-### Getter primitive cần nguồn không null
+### Primitive getters require non-null sources
 
-Nếu một thuộc tính có thể thiếu, getter kiểu primitive như `long` hoặc `boolean` không biểu diễn được null. Lỗi có thể xuất hiện khi gọi getter nếu nguồn không đáp ứng hợp đồng.
+If a property can be missing, a primitive getter such as `long` or `boolean` cannot represent null. Errors can occur when calling the getter if the source violates the contract.
 
-Cần lựa chọn giữa:
+Choose among:
 
-- Một giá trị bắt buộc và nguồn bảo đảm cung cấp nó.
-- Một kiểu reference có hợp đồng null rõ ràng.
-- Nullable wrapper được Spring Data hỗ trợ.
+- A mandatory value guaranteed by the source.
+- A reference type with a clear null contract.
+- A nullable wrapper supported by Spring Data.
 
-Không thêm giá trị mặc định như 0 chỉ để tránh nhìn thấy lỗi ánh xạ. Mã định danh bị thiếu và mã định danh bằng 0 là hai trạng thái khác nhau.
+Do not substitute a default like 0 just to hide a mapping error. A missing identifier and an identifier equal to 0 are two different states.
 
-## 6. Projection lồng: ánh xạ đối tượng con
+## 6. Nested projections: mapping child objects
 
-Mở rộng ví dụ bằng góc nhìn địa chỉ:
+Extend the example with an address view:
 
 ```java
 public interface AddressView {
@@ -263,7 +263,7 @@ public interface ContactWithAddressView extends ContactView {
 }
 ```
 
-Đặt nguồn địa chỉ vào map, rồi tạo projection mở rộng. Đoạn này tiếp tục sử dụng biến `values` và `factory` trong ví dụ ở mục 3:
+Put an address source in the map, then create the extended projection. This snippet continues using the `values` and `factory` variables from the example in section 3:
 
 ```java
 values.put("address", Map.of("city", "Da Nang"));
@@ -274,53 +274,53 @@ ContactWithAddressView contact =
                 values);
 
 String city = contact.getAddress().getCity();
-// Giá trị dự kiến: "Da Nang"
+// Expected value: "Da Nang"
 ```
 
-Đường truy cập có hai cấp:
+The access path has two levels:
 
 ```text
 ContactWithAddressView.getAddress()
     -> property "address"
-    -> nguồn địa chỉ
+    -> address source
     -> AddressView
 
 AddressView.getCity()
-    -> property "city" của nguồn địa chỉ
+    -> property "city" of the address source
     -> "Da Nang"
 ```
 
-Nếu đối tượng con chưa đáp ứng kiểu interface cần trả, cơ chế projection có thể tạo proxy cho đối tượng con. Nếu giá trị đã phù hợp kiểu yêu cầu, không cần xem việc tạo thêm proxy là một điều bắt buộc.
+If the child object does not yet satisfy the required interface type, the projection mechanism can create a proxy for the child object. If the value already matches the required type, creating an extra proxy should not be assumed mandatory.
 
-Các getter trả collection cũng cần khai báo kiểu phần tử rõ ràng, chẳng hạn `List<AddressView>` khi nguồn và store hỗ trợ. Kiểu generic giúp mô tả cách nhìn từng phần tử; `List` thô làm mất thông tin này.
+Getters returning collections should also declare an explicit element type, such as `List<AddressView>` when supported by the source and store. The generic type describes how to project each element; a raw `List` loses this information.
 
-### Null ở cấp cha vẫn cần được xử lý
+### Parent nulls still need to be handled
 
-Nếu `address` là null, không nên gọi thẳng:
+If `address` is null, do not chain directly:
 
 ```java
 contact.getAddress().getCity();
 ```
 
-Với hợp đồng cho phép địa chỉ null, đọc giá trị một lần rồi xử lý rõ:
+With a contract allowing a null address, read the value once and handle it explicitly:
 
 ```java
 AddressView address = contact.getAddress();
 
 String city = address == null
-        ? "Chua co dia chi"
+        ? "No address"
         : address.getCity();
 ```
 
-Chuỗi thay thế là quyết định hiển thị trong ví dụ, không phải giá trị mà proxy tự tạo. Nếu thành phố cũng có thể null, bên sử dụng cần định nghĩa cách xử lý riêng.
+The fallback string is a display choice in the example, not a value generated by the proxy. If `city` can also be null, the consumer must define handling for it separately.
 
-Projection lồng chỉ mô tả cách nhìn đối tượng con. Nó không tự cam kết rằng store chỉ đọc duy nhất field `city`, hoặc rằng một quan hệ lazy đã sẵn sàng ngoài ngữ cảnh persistence.
+A nested projection only describes how to view a child object. It does not guarantee the store reads only the `city` field, nor that a lazy association remains accessible outside the persistence context.
 
-## 7. Default method và SpEL đi qua các nhánh khác nhau
+## 7. Default methods and SpEL follow different branches
 
-### Default method tính từ các getter hiện có
+### Default methods compute from existing getters
 
-Trong `ContactView`, `getDisplayName()` có phần thân Java:
+In `ContactView`, `getDisplayName()` has a Java method body:
 
 ```java
 default String getDisplayName() {
@@ -328,13 +328,13 @@ default String getDisplayName() {
 }
 ```
 
-Khi gọi phương thức này, proxy thực thi default method; các lời gọi getter bên trong tiếp tục được giải quyết qua projection. Không cần một key `displayName` trong map của ví dụ.
+When this method is invoked, the proxy executes the default method; inner getter calls continue to be resolved through the projection. No `displayName` key is needed in the example's map.
 
-Do đó, khi tên hiển thị sai, cần kiểm tra cả hai đầu vào `firstName` và `lastName`. Không kết luận ngay rằng projection thiếu property `displayName`.
+Therefore, when the display name is wrong, check both inputs `firstName` and `lastName`. Do not immediately conclude the projection lacks a `displayName` property.
 
-### Phương thức có @Value đánh giá biểu thức
+### Methods with `@Value` evaluate expressions
 
-Một interface khác có thể khai báo giá trị tính toán bằng SpEL:
+Another interface can declare a computed value with SpEL:
 
 ```java
 import org.springframework.beans.factory.annotation.Value;
@@ -346,23 +346,23 @@ public interface ExpressionNameView {
 }
 ```
 
-Với factory hỗ trợ SpEL, phương thức được gắn biểu thức sẽ được xử lý qua nhánh đánh giá biểu thức. `target` là đối tượng nguồn; các phương thức không có biểu thức được chuyển về nhánh accessor thông thường. Xem [SpelEvaluatingMethodInterceptor](https://github.com/spring-projects/spring-data-commons/blob/main/src/main/java/org/springframework/data/projection/SpelEvaluatingMethodInterceptor.java).
+With a SpEL-capable factory, methods annotated with an expression are routed through the expression evaluation branch. `target` is the source object; methods without expressions fall through to standard accessor handling. See [SpelEvaluatingMethodInterceptor](https://github.com/spring-projects/spring-data-commons/blob/main/src/main/java/org/springframework/data/projection/SpelEvaluatingMethodInterceptor.java).
 
-Nếu biểu thức tham chiếu một Spring bean, factory còn cần ngữ cảnh có thể phân giải bean đó. Việc tạo factory thủ công trong ví dụ không đồng nghĩa mọi bean của ứng dụng đã được tự động cung cấp cho nó.
+If the expression references a Spring bean, the factory also needs a context capable of resolving that bean. Manually instantiating a factory in an example does not mean all application beans are automatically available to it.
 
-Nên giữ các phép tính trong projection nhỏ và dễ hiểu. Không coi một phương thức chỉ có khai báo nhưng không có nguồn property, không có default body và không có cơ chế xử lý phù hợp là nơi có thể tự chạy logic tùy ý.
+Keep projection computations small and easy to understand. Do not treat a method that has only a declaration—without a source property, a default body, or a supported evaluation mechanism—as something that can run arbitrary logic automatically.
 
-### Closed/open liên quan đến khả năng phân tích đầu vào
+### Closed/open relates to input analysis capability
 
-Một projection chỉ cần các property xác định có thể được phân tích để biết những giá trị đầu vào cần cung cấp. Projection dùng SpEL truy cập tùy ý vào nguồn không có cùng đặc tính này.
+A projection requiring only known properties can be analyzed to determine which input values must be supplied. A projection using SpEL to access the source arbitrarily does not share this characteristic.
 
-Điểm cần nhớ là hai việc khác nhau: factory có thể tạo một proxy có phương thức tính toán, còn module store có tối ưu được query cho projection đó hay không là một câu hỏi riêng.
+Remember that these are two distinct matters: the factory can create a proxy with computed methods, while whether a store module can optimize a query for that projection is a separate question.
 
-## 8. Metadata, cache và thời điểm lỗi xuất hiện
+## 8. Metadata, caching, and when errors surface
 
-`ProjectionInformation` cung cấp kiểu projection, các input property và thông tin closed projection. Xem [API ProjectionInformation](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/projection/ProjectionInformation.html).
+`ProjectionInformation` provides the projection type, input properties, and closed-projection status. See [ProjectionInformation API](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/projection/ProjectionInformation.html).
 
-Có thể quan sát tên các property đầu vào bằng API public:
+You can inspect input property names using the public API:
 
 ```java
 import java.beans.PropertyDescriptor;
@@ -376,13 +376,13 @@ List<String> inputs = factory
         .toList();
 ```
 
-Đoạn trên cần import `java.util.List` và dùng Java 17 trở lên cho `Stream.toList()`. Nó đọc metadata của interface, không đọc thêm dữ liệu khách hàng và không xác nhận alias thực tế của một query.
+The snippet above requires importing `java.util.List` and uses Java 17 or later for `Stream.toList()`. It reads metadata from the interface, does not read customer data, and does not verify a query's actual aliases.
 
-Factory có thể cache metadata về kiểu và cách xử lý phương thức. Không nên suy ra từ đó rằng giá trị của từng hàng hoặc kết quả của mọi getter đều được cache thành snapshot.
+The factory may cache type metadata and method handling information. Do not infer from this that row values or every getter's results are cached as a snapshot.
 
-### Nguồn thay đổi có thể làm giá trị đọc thay đổi
+### Mutable sources can change read values
 
-Với nguồn map mutable trong ví dụ:
+With the mutable map source in the example:
 
 ```java
 String before = view.getFirstName(); // Linh
@@ -392,9 +392,9 @@ values.put("firstName", "Mai");
 String after = view.getFirstName();  // Mai
 ```
 
-Getter đọc lại nguồn map ở lần gọi tiếp theo, nên việc proxy không khai báo setter không làm map nguồn trở nên bất biến. Đây là hệ quả trực tiếp của cách đọc key trong ví dụ; không mở rộng nó thành lời hứa rằng mọi nguồn store có cùng hành vi cập nhật.
+The getter reads the map source again on the next call, so the lack of setters on the proxy does not make the backing map immutable. This is a direct consequence of how keys are read in the example; do not generalize it into a promise that every store source has the same update behavior.
 
-Nếu cần cố định dữ liệu để trả ra ngoài, có thể tạo một DTO/record từ các getter tại thời điểm mong muốn:
+If you need to freeze data before returning it outward, construct a DTO/record from the getters at the desired moment:
 
 ```java
 public record ContactSnapshot(
@@ -413,59 +413,59 @@ public record ContactSnapshot(
 }
 ```
 
-Các giá trị trong record này đều là `Long` hoặc `String`, phù hợp cho ví dụ snapshot. Chuyển thành DTO không thực hiện truy vấn mới, nhưng vẫn gọi các getter hiện tại; nếu một getter có lỗi, bước ánh xạ DTO cũng sẽ thấy lỗi đó.
+All values in this record are `Long` or `String`, suitable for a snapshot example. Converting to a DTO executes no new query, though it still invokes the active getters; if a getter fails, the DTO mapping step will surface that failure.
 
-### Tạo được proxy chưa chứng minh mọi getter đều đúng
+### Creating a proxy does not prove every getter is valid
 
-Một lỗi có thể xuất hiện ở các thời điểm khác nhau:
+An error can surface at different points in time:
 
-| Thời điểm | Ví dụ vấn đề |
+| Moment | Example issue |
 | --- | --- |
-| Phân tích hoặc thực thi query | Sai property truy vấn, query không hợp lệ |
-| Thích nghi kết quả store | Dạng kết quả không phù hợp hợp đồng |
-| Tạo proxy hoặc phân tích metadata | Kiểu yêu cầu không phải interface với factory đang dùng, biểu thức không hợp lệ |
-| Gọi getter | Property không đọc được, giá trị không chuyển được sang kiểu khai báo |
-| Gọi getter lồng hoặc ánh xạ response | Địa chỉ null, nguồn lazy không còn truy cập được |
+| Query parsing or execution | Invalid query property, malformed query |
+| Adapting store results | Result shape violates contract |
+| Proxy creation or metadata analysis | Target type is not an interface for the factory in use, invalid expression |
+| Getter invocation | Property unreadable, value cannot be converted to declared type |
+| Nested getter invocation or response mapping | Null address, lazy source no longer accessible |
 
-Vì vậy, chỉ kiểm tra danh sách không rỗng hoặc đối tượng khác null là chưa đủ để xác nhận hợp đồng projection.
+Therefore, merely checking that a list is non-empty or an object is non-null is not enough to validate a projection contract.
 
-## 9. Chẩn đoán theo từng tầng ánh xạ
+## 9. Diagnosing layer by layer
 
-Giả sử giao diện hiển thị tên nhưng email luôn trống. Trước khi sửa interface, lần lượt xem các tầng sau:
+Suppose the UI displays names while emails are always blank. Before editing the interface, inspect the following layers in order:
 
-1. **Hợp đồng query:** query đang trả kiểu nào và có chọn email không?
-2. **Dữ liệu nguồn:** email thực sự null hay đang có giá trị?
-3. **Tên ánh xạ:** property hoặc alias có tương ứng với `email` không?
-4. **Kiểu giá trị:** giá trị nguồn có phù hợp `String` bên trong `Optional` không?
-5. **Cách sử dụng:** bên gọi có đọc đúng getter và xử lý wrapper đúng không?
+1. **Query contract:** what type is the query returning and does it select `email`?
+2. **Source data:** is `email` actually null or does it contain a value?
+3. **Mapping names:** does the property or alias correspond to `email`?
+4. **Value type:** is the source value compatible with `String` inside `Optional`?
+5. **Consumption:** is the caller reading the right getter and handling the wrapper properly?
 
-Bảng định hướng một số tình huống:
+Diagnostic guide for common symptoms:
 
-| Biểu hiện | Điều cần kiểm tra trước |
+| Symptom | What to check first |
 | --- | --- |
-| Getter chuỗi trả null bất ngờ | Key/property/alias và dữ liệu thực |
-| `Optional.empty()` dù nguồn có dữ liệu | Nguồn đã thích nghi có đúng tên và giá trị không |
-| Lỗi kiểu khi gọi getter số | Kiểu số thực tế từ query/provider |
-| Default method tạo kết quả sai | Các getter đầu vào và chính logic Java |
-| Lỗi SpEL | Tên property trong biểu thức và ngữ cảnh phân giải |
-| Getter lồng lỗi | Giá trị cha có null không; kiểu đối tượng con là gì |
-| Lỗi chỉ xuất hiện lúc tạo response | Getter nào được mapper hoặc serializer gọi ở thời điểm đó |
+| String getter unexpectedly returns null | Key/property/alias and actual data |
+| `Optional.empty()` despite source having data | Whether the adapted source has the right name and value |
+| Type error when calling a numeric getter | Actual numeric type from the query/provider |
+| Default method produces wrong result | Input getters and the Java logic itself |
+| SpEL error | Property names in the expression and resolution context |
+| Nested getter error | Whether the parent value is null; what the child object's type is |
+| Error appears only when building response | Which getter the mapper or serializer invoked at that point |
 
-Không giải quyết lỗi bằng cách ép kiểu proxy sang entity hoặc thêm getter cho mọi property của entity. Cách sửa nên xuất phát từ tầng gây lệch hợp đồng.
+Do not fix errors by casting the proxy to an entity or adding getters for every entity property. Fixes should address the layer causing the contract mismatch.
 
-Cũng không dùng tên class proxy sinh ra, số thứ tự trong tên class hoặc kết quả `toString()` làm hợp đồng dữ liệu. Để hiển thị, ánh xạ hoặc so sánh theo nghiệp vụ, hãy dùng các getter và định danh đã khai báo.
+Also never use generated proxy class names, numeric suffixes in class names, or `toString()` output as a data contract. For display, mapping, or business comparisons, use the declared getters and identifiers.
 
-## 10. Thực hành đọc đường đi của giá trị
+## 10. Practice tracing the value path
 
-Dùng ví dụ map trong bài để giải thích và quan sát các trường hợp sau trong một dự án có dependencies phù hợp:
+Use the map example in this lesson to explain and observe the following cases in a project with the appropriate dependencies:
 
-1. Tạo `ContactView` rồi đọc `id`, tên và email; chỉ ra nguồn của từng giá trị.
-2. Đổi key `firstName` thành `first_name` trong map thuần và xác định tầng nào không còn khớp.
-3. So sánh email có giá trị, email null và không có key email; giải thích giới hạn của việc chỉ nhìn `Optional.empty()`.
-4. Thêm địa chỉ lồng bằng map, đọc thành phố rồi xử lý trường hợp không có địa chỉ.
-5. Thay đổi tên trong map sau khi tạo proxy; so sánh đọc lại proxy với một `ContactSnapshot` đã tạo trước đó.
-6. Đọc metadata của projection và phân biệt nó với dữ liệu của một hàng kết quả.
-7. Khi áp dụng với repository thực tế, xác định module store cung cấp dạng nguồn nào và query có hợp đồng alias/kiểu dữ liệu nào.
-8. Phân biệt lỗi khi chạy query với lỗi chỉ xuất hiện khi getter được gọi.
+1. Create `ContactView` and read `id`, names, and email; trace the source of each value.
+2. Rename key `firstName` to `first_name` in the plain map and identify which layer no longer matches.
+3. Compare a present email, a null email, and a missing `email` key; explain the limitation of looking solely at `Optional.empty()`.
+4. Add a nested address via a map, read the city, then handle the case where there is no address.
+5. Modify the name in the map after creating the proxy; compare re-reading the proxy against a previously created `ContactSnapshot`.
+6. Inspect the projection's metadata and distinguish it from the data of a result row.
+7. When applying to a real repository, identify what source structure the store module supplies and what alias/type contract the query has.
+8. Distinguish errors during query execution from errors that appear only when a getter is invoked.
 
-Các ví dụ và giá trị chú thích trong bài là minh họa cơ chế, không phải báo cáo chạy kiểm thử. Kết quả cần đạt là theo dõi được chuỗi **query → nguồn → proxy → accessor → giá trị**, đồng thời xác định đúng trách nhiệm của Commons và phần thích nghi do từng store thực hiện.
+The examples and commented values in this lesson illustrate the mechanism, not test execution reports. The goal is to trace the chain **query → source → proxy → accessor → value**, while accurately distinguishing Commons' responsibilities from the adaptations performed by each store.

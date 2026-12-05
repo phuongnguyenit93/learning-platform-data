@@ -1,190 +1,190 @@
-# QueryExpander và mục đích tìm thêm cách diễn đạt
+# QueryExpander and the Purpose of Finding Additional Phrasings
 
-Một câu hỏi của người dùng có thể đúng về ý nghĩa nhưng chưa dùng đúng từ ngữ xuất hiện trong tài liệu. Người dùng hỏi “Bao lâu thì tôi nhận được hàng?”, trong khi tài liệu viết “thời gian giao hàng tiêu chuẩn là 3 đến 5 ngày làm việc kể từ khi bàn giao cho đơn vị vận chuyển”. Nếu chỉ truy vấn bằng một cách diễn đạt, hệ thống có thể bỏ lỡ đoạn tài liệu phù hợp vì khác biệt từ vựng, cách đặt câu hoặc góc nhìn.
+A user's question may be semantically accurate yet not use the exact wording that appears in the documents. A user asks “How long will it take to receive my order?”, while the document states “standard delivery time is 3 to 5 business days from handover to the shipping carrier”. If the system queries with only one phrasing, it may miss the relevant document chunk due to differences in vocabulary, sentence structure, or perspective.
 
-QueryExpander giải quyết vấn đề này bằng cách biến một câu hỏi thành danh sách các truy vấn có cách diễn đạt hoặc góc tiếp cận khác nhau. Hệ thống chạy retrieval cho từng truy vấn rồi hợp nhất các Document tìm được. Mục tiêu là tăng khả năng tìm thấy bằng chứng liên quan, đặc biệt khi câu hỏi ngắn, dùng từ đồng nghĩa, chứa thuật ngữ không nhất quán hoặc có nhiều khía cạnh.
+QueryExpander solves this problem by transforming a single question into a list of queries with different phrasings or approaches. The system runs retrieval for each query and then merges the retrieved Documents. The goal is to increase the likelihood of finding relevant evidence, especially when the question is short, uses synonyms, contains inconsistent terminology, or covers multiple aspects.
 
-Trong Spring AI, QueryExpander là abstraction thuộc giai đoạn pre-retrieval. MultiQueryExpander là implementation dùng ChatModel để tạo các biến thể ngữ nghĩa. Bài học này trình bày cách dùng query expansion, phân biệt nó với query rewriting và query decomposition, tích hợp vào RetrievalAugmentationAdvisor, kiểm soát độ lệch ý nghĩa và đánh giá hiệu quả trong SPRING_AI_RAG.
+In Spring AI, QueryExpander is an abstraction in the pre-retrieval stage. MultiQueryExpander is an implementation that uses ChatModel to generate semantic variants. This lesson covers how to use query expansion, how to distinguish it from query rewriting and query decomposition, how to integrate it into RetrievalAugmentationAdvisor, how to control semantic drift, and how to evaluate its effectiveness in SPRING_AI_RAG.
 
-## 1. Vì sao cần mở rộng truy vấn?
+## 1. Why Is Query Expansion Needed?
 
-Vector search dựa trên embedding để tìm các đoạn có biểu diễn gần với câu hỏi. Embedding model có thể xử lý nhiều cách diễn đạt tương tự, nhưng không bảo đảm mọi thuật ngữ, tên gọi nội bộ, từ viết tắt hoặc cách hỏi đều được ánh xạ tốt.
+Vector search relies on embeddings to find chunks whose representations are close to the question. An embedding model can handle many similar phrasings, but it does not guarantee that every term, internal name, abbreviation, or way of asking is mapped well.
 
-Ví dụ, một người dùng hỏi:
-
-~~~text
-Bao lâu thì tôi nhận được hàng?
-~~~
-
-Trong tài liệu, nội dung có thể được viết:
+For example, a user asks:
 
 ~~~text
-Thời gian giao hàng tiêu chuẩn là 3 đến 5 ngày làm việc kể từ khi
-đơn hàng được bàn giao cho đơn vị vận chuyển.
+How long will it take to receive my order?
 ~~~
 
-Các cách diễn đạt có thể thử:
+In the documentation, the content might be written as:
 
-| Loại diễn đạt | Truy vấn thay thế |
+~~~text
+Standard delivery time is 3 to 5 business days from the moment
+the order is handed over to the shipping carrier.
+~~~
+
+Possible phrasings to try:
+
+| Phrasing Type | Alternative Query |
 |---|---|
-| Giữ ý hỏi ban đầu | Bao lâu thì tôi nhận được hàng? |
-| Dùng thuật ngữ trong chính sách | Thời gian giao hàng tiêu chuẩn là bao lâu? |
-| Nêu mốc tính thời gian | Có bao nhiêu ngày làm việc kể từ lúc bàn giao cho đơn vị vận chuyển? |
-| Dùng cách hỏi khác | Đơn hàng thường mất mấy ngày để được giao đến khách hàng? |
+| Keep the original intent | How long will it take to receive my order? |
+| Use policy terminology | What is the standard delivery time? |
+| State the timing milestone | How many business days does it take from handover to the shipping carrier? |
+| Use another way of asking | How many days does an order usually take to be delivered to the customer? |
 
-Mỗi truy vấn có thể tìm thấy một đoạn bằng chứng khác nhau. Truy vấn thứ nhất giữ ngôn ngữ tự nhiên của người dùng; truy vấn thứ hai gần với thuật ngữ tài liệu; truy vấn thứ ba nhấn mạnh mốc bắt đầu tính thời gian.
+Each query may find a different piece of evidence. The first query preserves the user's natural language; the second is closer to the document terminology; the third emphasizes the starting milestone for calculating time.
 
-Query expansion đặc biệt hữu ích khi:
+Query expansion is especially useful when:
 
-- Người dùng dùng từ đồng nghĩa hoặc cách diễn đạt khác tài liệu.
-- Tài liệu và câu hỏi dùng thuật ngữ chuyên ngành khác nhau.
-- Câu hỏi chứa từ viết tắt, tên gọi nội bộ hoặc nhiều tên gọi cho cùng một khái niệm.
-- Câu hỏi rộng có thể tiếp cận từ nhiều góc độ.
-- Một câu hỏi có nhiều khía cạnh cần tìm bằng chứng riêng.
-- Retrieval baseline bỏ sót tài liệu có liên quan dù corpus đã chứa đáp án.
+- Users use synonyms or phrasings different from the documents.
+- Documents and questions use different domain terminology.
+- The question contains abbreviations, internal names, or multiple names for the same concept.
+- A broad question can be approached from multiple angles.
+- A single question has multiple aspects requiring separate evidence.
+- Baseline retrieval misses relevant documents even though the corpus contains the answer.
 
-Mở rộng truy vấn không làm dữ liệu trong vector store đầy đủ hơn. Nó chỉ tạo thêm cách tìm trong dữ liệu hiện có. Nếu tài liệu không chứa câu trả lời, nhiều truy vấn hơn cũng không tạo ra bằng chứng còn thiếu.
+Query expansion does not make the data in the vector store more complete. It only creates more ways to search within existing data. If the documents do not contain the answer, more queries will not create missing evidence.
 
-## 2. QueryExpander làm gì?
+## 2. What Does QueryExpander Do?
 
-QueryExpander nhận một đối tượng Query và trả về danh sách Query. Mỗi phần tử là một truy vấn được dùng để tìm tài liệu. Hợp đồng này cho phép thay thế cách tạo biến thể mà không phải viết lại toàn bộ phần retrieval.
+QueryExpander takes a Query object and returns a list of Query objects. Each element is a query used to search for documents. This contract allows replacing how variants are generated without rewriting the entire retrieval pipeline.
 
-Luồng tổng quát:
+General flow:
 
 ~~~mermaid
 flowchart TD
-    A["Câu hỏi gốc"] --> B["QueryExpander"]
-    B --> C1["Truy vấn gốc"]
-    B --> C2["Biến thể 1"]
-    B --> C3["Biến thể 2"]
-    B --> C4["Biến thể 3"]
+    A["Original question"] --> B["QueryExpander"]
+    B --> C1["Original query"]
+    B --> C2["Variant 1"]
+    B --> C3["Variant 2"]
+    B --> C4["Variant 3"]
     C1 --> D["Retrieval"]
     C2 --> D
     C3 --> D
     C4 --> D
-    D --> E["Các danh sách Document"]
+    D --> E["Document lists"]
     E --> F["DocumentJoiner"]
-    F --> G["Tập Document hợp nhất"]
-    G --> H["Rerank / tạo context"]
+    F --> G["Merged Document set"]
+    G --> H["Rerank / build context"]
 ~~~
 
-QueryExpander hoạt động trước retrieval. Nó không trực tiếp tìm tài liệu, không tạo embedding cho tài liệu và không sinh câu trả lời cuối cùng. Nhiệm vụ của nó là cung cấp nhiều truy vấn cho các thành phần truy xuất phía sau.
+QueryExpander operates before retrieval. It does not directly search for documents, does not generate embeddings for documents, and does not generate the final answer. Its responsibility is to provide multiple queries for downstream retrieval components.
 
-Trong Spring AI, interface QueryExpander có phương thức expand(Query) trả về List<Query>. Một implementation có thể dùng quy tắc xác định, từ điển thuật ngữ, taxonomy của doanh nghiệp hoặc ChatModel để tạo biến thể.
+In Spring AI, the QueryExpander interface has an expand(Query) method that returns List<Query>. An implementation can use deterministic rules, a terminology dictionary, an enterprise taxonomy, or a ChatModel to generate variants.
 
-Một query expansion tốt cần giữ nguyên ý định của câu hỏi. Các biến thể được phép thay cách diễn đạt, làm rõ thuật ngữ hoặc tách các khía cạnh đã có trong yêu cầu. Chúng không được tự thêm điều kiện, giả định hay dữ kiện mà người dùng chưa nêu.
+A good query expansion must preserve the intent of the question. Variants are allowed to rephrase wording, clarify terminology, or separate aspects already present in the request. They must not add conditions, assumptions, or facts that the user did not state.
 
-## 3. Phân biệt expansion, rewrite và decomposition
+## 3. Distinguishing Expansion, Rewrite, and Decomposition
 
-Ba kỹ thuật này có mục tiêu gần nhau nhưng đầu ra và cách dùng khác nhau.
+These three techniques have closely related goals, but their outputs and usage differ.
 
-| Kỹ thuật | Đầu ra | Mục đích |
+| Technique | Output | Purpose |
 |---|---|---|
-| Query rewriting | Một truy vấn đã viết lại | Làm câu hỏi rõ và phù hợp hơn cho retrieval |
-| Query expansion | Nhiều truy vấn thay thế hoặc bổ sung | Tìm thêm cách diễn đạt và góc nhìn |
-| Query decomposition | Nhiều truy vấn con cho từng phần của câu hỏi | Chia câu hỏi phức tạp thành các phần có thể truy xuất riêng |
+| Query rewriting | A single rewritten query | Make the question clearer and better suited for retrieval |
+| Query expansion | Multiple alternative or supplementary queries | Find additional phrasings and perspectives |
+| Query decomposition | Multiple sub-queries for parts of the question | Break a complex question into parts that can be retrieved separately |
 
 ### Query rewriting
 
-Rewrite thường tạo một câu hỏi chuẩn hóa duy nhất. Ví dụ:
+Rewriting usually produces a single standardized question. For example:
 
 ~~~text
-Câu hỏi gốc:
-Cái này mất bao lâu?
+Original question:
+How long does this take?
 
-Câu hỏi đã viết lại:
-Thời gian giao hàng tiêu chuẩn của đơn hàng là bao lâu?
+Rewritten question:
+What is the standard delivery time of an order?
 ~~~
 
-Rewrite phù hợp khi câu hỏi thiếu chủ thể hoặc chứa tham chiếu đến lượt hội thoại trước. Trong Spring AI, RewriteQueryTransformer và CompressionQueryTransformer giải quyết các bài toán query transformation tương ứng.
+Rewriting is suitable when the question lacks a subject or contains references to a previous conversation turn. In Spring AI, RewriteQueryTransformer and CompressionQueryTransformer solve these corresponding query transformation problems.
 
 ### Query expansion
 
-Expansion giữ lại câu hỏi gốc và tạo thêm các cách diễn đạt có cùng mục tiêu tìm kiếm:
+Expansion keeps the original question and generates additional phrasings with the same search goal:
 
 ~~~text
-1. Cái này mất bao lâu?
-2. Thời gian giao hàng tiêu chuẩn là bao lâu?
-3. Đơn hàng mất mấy ngày làm việc kể từ lúc bàn giao cho đơn vị vận chuyển?
+1. How long does this take?
+2. What is the standard delivery time?
+3. How many business days does an order take from handover to the shipping carrier?
 ~~~
 
-Các truy vấn được tìm kiếm để mở rộng cơ hội tìm thấy bằng chứng. Một biến thể không nhất thiết phải là câu hỏi chuẩn hơn; nó có thể tiếp cận cùng chủ đề bằng từ vựng khác.
+These queries are searched to broaden the chance of finding evidence. A variant does not necessarily have to be a more standardized question; it can approach the same topic using different vocabulary.
 
 ### Query decomposition
 
-Decomposition tách một câu hỏi nhiều phần thành các truy vấn con có đáp án riêng:
+Decomposition splits a multi-part question into sub-queries with separate answers:
 
 ~~~text
-Câu hỏi:
-So sánh thời gian giao hàng và thời hạn bảo hành của thiết bị.
+Question:
+Compare the delivery time and warranty period of the device.
 
-Truy vấn con:
-1. Thời gian giao hàng tiêu chuẩn là bao lâu?
-2. Thiết bị được bảo hành trong bao lâu?
+Sub-queries:
+1. What is the standard delivery time?
+2. How long is the warranty period for the device?
 ~~~
 
-Đây là hai phần thông tin khác nhau, không phải hai cách nói tương đương. Sau khi truy xuất, ứng dụng cần giữ quan hệ giữa từng truy vấn con và phần câu trả lời tương ứng.
+These are two different pieces of information, not two equivalent ways of saying the same thing. After retrieval, the application needs to preserve the relationship between each sub-query and its corresponding part of the answer.
 
-### Chọn đúng kỹ thuật
+### Choosing the right technique
 
-- Câu hỏi mơ hồ vì thiếu ngữ cảnh hội thoại: ưu tiên rewrite hoặc compression.
-- Câu hỏi rõ ý nhưng thuật ngữ có nhiều cách diễn đạt: dùng expansion.
-- Câu hỏi có nhiều yêu cầu độc lập: dùng decomposition.
-- Câu hỏi chứa mã định danh hoặc chuỗi chính xác: kết hợp keyword search; không trông chờ expansion thay thế tìm kiếm chính xác.
+- Question is ambiguous due to missing conversation context: prefer rewrite or compression.
+- Question has clear intent but terms have multiple phrasings: use expansion.
+- Question has multiple independent requirements: use decomposition.
+- Question contains an identifier or exact string: combine with keyword search; do not expect expansion to replace exact search.
 
-Có thể kết hợp các kỹ thuật, nhưng cần theo dõi thứ tự và tránh tạo quá nhiều truy vấn trùng ý.
+Techniques can be combined, but you must track their order and avoid generating too many redundant queries.
 
-## 4. Các chiến lược mở rộng truy vấn
+## 4. Query Expansion Strategies
 
-Query expansion có thể được thực hiện bằng quy tắc xác định hoặc bằng mô hình ngôn ngữ.
+Query expansion can be performed using deterministic rules or a language model.
 
-### Mở rộng bằng từ điển và synonym
+### Dictionary and synonym expansion
 
-Ứng dụng duy trì danh sách thuật ngữ tương đương trong miền nghiệp vụ.
+The application maintains a list of equivalent terms within the business domain.
 
-Ví dụ:
+For example:
 
-| Thuật ngữ gốc | Biến thể |
+| Original Term | Variants |
 |---|---|
-| hoàn tiền | trả lại tiền, refund |
-| giao hàng nhanh | giao nhanh, express delivery |
-| bảo hành | warranty, thời hạn bảo hành |
-| đặt lại mật khẩu | khôi phục mật khẩu, reset password |
-| vector store | kho vector, vector database |
+| refund | money back, reimbursement |
+| fast shipping | quick delivery, express delivery |
+| warranty | guarantee, warranty period |
+| password reset | recover password, reset password |
+| vector store | vector index, vector database |
 
-Ưu điểm là kết quả dễ kiểm soát, nhanh và không cần gọi LLM. Nhược điểm là cần duy trì từ điển, có thể bỏ sót cách nói mới và khó xử lý câu hỏi tự nhiên phức tạp.
+The advantage is that results are easy to control, fast, and do not require calling an LLM. The disadvantage is that the dictionary must be maintained, may miss new expressions, and struggles with complex natural-language questions.
 
-Không nên thay thế từ trong câu hỏi một cách máy móc. Một từ có thể có nhiều nghĩa theo ngữ cảnh. Từ điển nên dựa trên miền nghiệp vụ và được kiểm thử với câu hỏi thật.
+You should not replace words in a question mechanically. A word can have multiple meanings depending on context. Dictionaries should be domain-specific and tested against real questions.
 
-### Mở rộng bằng thuật ngữ và taxonomy
+### Terminology and taxonomy expansion
 
-Một thuật ngữ có thể có tên chính thức, tên viết tắt, tên cũ hoặc tên sản phẩm. Ví dụ, câu hỏi về “MFA” có thể cần thêm biến thể “xác thực đa yếu tố” hoặc “multi-factor authentication”.
+A term may have an official name, abbreviation, legacy name, or product name. For example, a question about “MFA” might need variants such as “multi-factor authentication” or “two-step verification”.
 
-Taxonomy có thể mô tả quan hệ giữa khái niệm cha/con, sản phẩm, loại lỗi hoặc nhóm chính sách. Khi mở rộng, chỉ dùng các quan hệ hợp lệ trong taxonomy đã được quản lý. Không tự coi hai khái niệm gần nhau là đồng nghĩa.
+A taxonomy can describe relationships between parent/child concepts, products, error types, or policy groups. When expanding, only use valid relationships in a managed taxonomy. Do not automatically treat two closely related concepts as synonyms.
 
-### Mở rộng bằng LLM
+### LLM-based expansion
 
-LLM có thể tạo nhiều truy vấn đa dạng về ngữ nghĩa từ một câu hỏi. Cách này hữu ích khi không thể liệt kê trước mọi cách diễn đạt.
+An LLM can generate multiple semantically diverse queries from a single question. This approach is useful when it is impossible to list every phrasing in advance.
 
-Spring AI cung cấp MultiQueryExpander cho mục đích đó. Component dùng ChatClient để tạo các biến thể và có thể tùy chỉnh prompt cùng số lượng truy vấn.
+Spring AI provides MultiQueryExpander for this purpose. The component uses ChatClient to generate variants and allows customizing both the prompt and the number of queries.
 
-### Mở rộng theo nhiều góc nhìn
+### Multi-perspective expansion
 
-Một câu hỏi có thể được diễn đạt theo:
+A question can be phrased according to:
 
-- Thuật ngữ trong tài liệu.
-- Từ ngữ người dùng thường dùng.
-- Tên gọi chính thức và tên viết tắt.
-- Điều kiện hoặc mốc thời gian được hỏi.
-- Khía cạnh liên quan của cùng chủ đề.
+- Terminology used in the documentation.
+- Words commonly used by users.
+- Official names and abbreviations.
+- Conditions or timelines being asked about.
+- Related aspects of the same topic.
 
-Các góc nhìn phải vẫn phục vụ cùng nhu cầu thông tin. Nếu câu hỏi hỏi thời hạn hoàn tiền, không mở rộng sang quy trình khiếu nại hoặc điều kiện bảo hành trừ khi người dùng đã yêu cầu những nội dung đó.
+Perspectives must still serve the same information need. If a question asks about the refund deadline, do not expand into the complaint process or warranty conditions unless the user specifically asked for them.
 
-## 5. MultiQueryExpander trong Spring AI
+## 5. MultiQueryExpander in Spring AI
 
-MultiQueryExpander là implementation dùng ChatModel để tạo các biến thể truy vấn có ý nghĩa khác nhau. Nó giúp retrieval tiếp cận nội dung từ nhiều cách diễn đạt và tăng khả năng tìm thấy tài liệu phù hợp.
+MultiQueryExpander is an implementation that uses ChatModel to generate query variants with different phrasings. It helps retrieval approach content from multiple angles and increases the chance of finding relevant documents.
 
-Ví dụ cấu hình:
+Configuration example:
 
 ~~~java
 MultiQueryExpander queryExpander = MultiQueryExpander.builder()
@@ -193,17 +193,17 @@ MultiQueryExpander queryExpander = MultiQueryExpander.builder()
     .build();
 
 List<Query> queries = queryExpander.expand(
-    new Query("Bao lâu thì tôi nhận được hàng?")
+    new Query("How long will it take to receive my order?")
 );
 ~~~
 
-Trong đó:
+Where:
 
-- chatClientBuilder cung cấp ChatClient.Builder dùng để gọi model.
-- numberOfQueries đặt số lượng truy vấn biến thể mà expander yêu cầu tạo.
-- expand nhận Query gốc và trả về danh sách Query.
+- chatClientBuilder provides the ChatClient.Builder used to call the model.
+- numberOfQueries sets the number of variant queries the expander is asked to generate.
+- expand accepts the original Query and returns a list of Query objects.
 
-Theo cấu hình mặc định, MultiQueryExpander đưa cả truy vấn gốc vào danh sách. Có thể tắt hành vi này nếu ứng dụng có lý do cụ thể:
+By default, MultiQueryExpander includes the original query in the list. This behavior can be disabled if the application has a specific reason to do so:
 
 ~~~java
 MultiQueryExpander queryExpander = MultiQueryExpander.builder()
@@ -213,21 +213,21 @@ MultiQueryExpander queryExpander = MultiQueryExpander.builder()
     .build();
 ~~~
 
-Nếu giữ mặc định, số truy vấn thực tế có thể nhiều hơn số biến thể được yêu cầu vì danh sách còn chứa câu hỏi gốc. Trong phần đo lường, hãy ghi số truy vấn thực tế sau expansion thay vì chỉ ghi tham số builder.
+If the default is kept, the actual number of queries may be greater than the requested number of variants because the list also includes the original question. When measuring, record the actual number of queries after expansion rather than only recording the builder parameter.
 
-Prompt của MultiQueryExpander có thể được tùy chỉnh bằng promptTemplate. Điều này hữu ích khi cần quy định ngôn ngữ, phong cách biến thể, thuật ngữ nghiệp vụ hoặc định dạng đầu ra.
+The MultiQueryExpander prompt can be customized using promptTemplate. This is useful when you need to specify the language, variant style, domain terminology, or output format.
 
-### Cấu hình ChatClient cho expansion
+### Configuring ChatClient for expansion
 
-Query expansion là tác vụ tạo truy vấn phục vụ tìm kiếm. Câu trả lời cần ổn định, ít sáng tạo và giữ đúng các ràng buộc của câu hỏi. Nên cấu hình model với temperature thấp, chẳng hạn 0.0 nếu provider hỗ trợ, và kiểm thử trên tập câu hỏi đại diện.
+Query expansion is a task for generating search queries. Output needs to be stable, low in creativity, and faithful to the constraints of the question. You should configure the model with a low temperature, such as 0.0 if supported by the provider, and test on a representative set of questions.
 
-Không nên yêu cầu LLM “tạo càng nhiều câu hỏi càng tốt”. Hãy đặt số lượng hữu hạn, yêu cầu các biến thể khác nhau về từ vựng nhưng giữ nguyên mục tiêu thông tin, và cấm thêm thông tin không có trong câu hỏi gốc.
+Do not ask the LLM to “generate as many questions as possible”. Set a finite number, require variants that differ in vocabulary while keeping the same information goal, and forbid adding information not present in the original question.
 
-## 6. Tích hợp MultiQueryExpander với RetrievalAugmentationAdvisor
+## 6. Integrating MultiQueryExpander with RetrievalAugmentationAdvisor
 
-RetrievalAugmentationAdvisor có thể điều phối query expansion cùng bước document retrieval và document joining. Khi có QueryExpander, advisor mở rộng câu hỏi rồi thực hiện retrieval cho từng truy vấn. Các thao tác truy xuất có thể chạy song song bằng TaskExecutor được cấu hình cho advisor.
+RetrievalAugmentationAdvisor can orchestrate query expansion alongside document retrieval and document joining. When a QueryExpander is present, the advisor expands the question and then performs retrieval for each query. Retrieval operations can run in parallel using a TaskExecutor configured on the advisor.
 
-Ví dụ cấu hình:
+Configuration example:
 
 ~~~java
 MultiQueryExpander queryExpander = MultiQueryExpander.builder()
@@ -254,289 +254,288 @@ ChatClient chatClient = ChatClient.builder(chatModel)
     .build();
 
 String answer = chatClient.prompt()
-    .user("Bao lâu thì tôi nhận được hàng?")
+    .user("How long will it take to receive my order?")
     .call()
     .content();
 ~~~
 
-Ví dụ thể hiện các bước chính:
+The example illustrates the main steps:
 
-1. MultiQueryExpander tạo danh sách truy vấn.
-2. DocumentRetriever tìm Document cho từng Query.
-3. DocumentJoiner hợp nhất các danh sách kết quả.
-4. RetrievalAugmentationAdvisor đưa tập Document đã hợp nhất vào bước bổ sung context.
-5. ChatModel tạo câu trả lời dựa trên context.
+1. MultiQueryExpander generates a list of queries.
+2. DocumentRetriever searches for Documents for each Query.
+3. DocumentJoiner merges the result lists.
+4. RetrievalAugmentationAdvisor passes the merged Document set into the context augmentation step.
+5. ChatModel generates an answer based on the context.
 
-Các class và builder thuộc module RAG của Spring AI. Cần thêm dependency spring-ai-rag và dùng import/version tương ứng với BOM của dự án. Ví dụ trên minh họa API của Spring AI Reference 2.1.0; nếu dự án dùng phiên bản khác, hãy kiểm tra API của phiên bản đó trước khi sao chép mã.
+These classes and builders belong to Spring AI's RAG module. You need to add the spring-ai-rag dependency and use imports/versions matching your project's BOM. The example above illustrates the Spring AI Reference 2.1.0 API; if your project uses a different version, check that version's API before copying the code.
 
-### Vai trò của DocumentJoiner
+### Role of DocumentJoiner
 
-Khi nhiều truy vấn tìm kiếm cùng một kho dữ liệu, một Document có thể xuất hiện trong nhiều danh sách. Nếu giữ tất cả bản sao, context có thể bị lặp và một nguồn chiếm nhiều vị trí.
+When multiple queries search the same data store, a Document may appear in multiple lists. Keeping all duplicates can cause repetition in the context and let one source occupy multiple slots.
 
-ConcatenationDocumentJoiner nối các danh sách kết quả, giữ lần xuất hiện đầu tiên khi gặp Document trùng và giữ score của Document. Đây là cách hợp nhất đơn giản cho nhiều truy vấn.
+ConcatenationDocumentJoiner concatenates the result lists, keeps the first occurrence when encountering duplicate Documents, and preserves the Document's score. This is a simple way to merge results across multiple queries.
 
-Khi cần kết hợp thứ hạng từ các danh sách truy vấn khác nhau, có thể cân nhắc chiến lược rank fusion phù hợp với phiên bản Spring AI. Không nên so sánh trực tiếp raw score nếu chúng được tính từ các query khác nhau hoặc từ metric không tương thích. Hãy ghi thứ hạng và nguồn truy vấn để có thể giải thích kết quả sau hợp nhất.
+When you need to combine rankings from different query lists, consider a rank fusion strategy suitable for your Spring AI version. Do not compare raw scores directly if they were computed from different queries or incompatible metrics. Record the rank and source query so post-merge results remain explainable.
 
-## 7. Thiết kế prompt expansion có kiểm soát
+## 7. Designing Controlled Expansion Prompts
 
-Chất lượng biến thể phụ thuộc nhiều vào chỉ dẫn dành cho model. Một prompt quá mở có thể tạo ra những câu hỏi mới nhưng không còn cùng ý định.
+Variant quality depends heavily on instructions given to the model. An overly open prompt can produce new questions that no longer share the same intent.
 
-Một prompt tốt cần quy định:
+A good prompt should specify:
 
-- Giữ nguyên ý định và phạm vi câu hỏi gốc.
-- Tạo các cách diễn đạt khác nhau, tránh lặp lại cùng một câu.
-- Dùng thuật ngữ chuyên ngành và từ đồng nghĩa phù hợp với miền dữ liệu.
-- Giữ nguyên tên riêng, mã định danh, số liệu và điều kiện được nêu.
-- Không tự thêm ngày, địa điểm, loại sản phẩm hoặc giả định.
-- Không biến một câu hỏi thành nhiều câu hỏi khác chủ đề.
-- Trả kết quả theo định dạng mà component có thể phân tích.
+- Preserve the intent and scope of the original question.
+- Generate diverse phrasings and avoid repeating the same sentence.
+- Use domain terminology and synonyms appropriate for the data domain.
+- Preserve proper nouns, identifiers, numbers, and stated conditions.
+- Do not invent dates, locations, product types, or assumptions.
+- Do not turn one question into multiple unrelated questions.
+- Return results in a format that the component can parse.
 
-Ví dụ chỉ dẫn bằng ngôn ngữ tự nhiên:
-
-~~~text
-Tạo tối đa ba truy vấn thay thế cho câu hỏi đầu vào để tìm tài liệu
-trong kho chính sách dịch vụ.
-
-Mỗi truy vấn phải:
-- Giữ nguyên mục tiêu thông tin của câu hỏi gốc.
-- Dùng cách diễn đạt hoặc thuật ngữ khác nhau.
-- Ưu tiên thuật ngữ có thể xuất hiện trong tài liệu.
-- Giữ nguyên tên riêng, mã, số liệu và điều kiện đã nêu.
-- Không thêm giả định hoặc yêu cầu mới.
-- Không lặp lại các biến thể có cùng ý nghĩa và cùng cấu trúc.
-
-Chỉ trả về danh sách truy vấn theo định dạng yêu cầu.
-~~~
-
-Đây là nội dung gợi ý để tùy chỉnh promptTemplate; không phải prompt mặc định của MultiQueryExpander.
-
-### Giữ lại câu hỏi gốc
-
-Truy vấn gốc phản ánh chính xác ý định của người dùng. Nếu chỉ tìm bằng các biến thể do model tạo, hệ thống có thể mất một thuật ngữ quan trọng hoặc chuyển trọng tâm.
-
-Mặc định includeOriginal giúp giữ lại câu hỏi gốc. Chỉ tắt khi ứng dụng đã có một bước khác bảo đảm truy vấn gốc được thực hiện, hoặc khi có lý do đánh giá cụ thể.
-
-## 8. Kiểm soát semantic drift
-
-Semantic drift xảy ra khi biến thể dần thay đổi ý nghĩa câu hỏi. Ví dụ:
+Example natural-language instruction:
 
 ~~~text
-Câu hỏi gốc:
-Tôi có bao lâu để yêu cầu hoàn tiền?
+Generate up to three alternative queries for the input question to search
+documents in the service policy repository.
 
-Biến thể phù hợp:
-Thời hạn gửi yêu cầu hoàn tiền là bao nhiêu ngày?
+Each query must:
+- Preserve the information goal of the original question.
+- Use different phrasings or terminology.
+- Prefer terminology likely to appear in the documentation.
+- Preserve stated proper nouns, codes, numbers, and conditions.
+- Not add new assumptions or requirements.
+- Not repeat variants with the same meaning and structure.
 
-Biến thể lệch ý:
-Điều kiện nào để được hoàn tiền?
-
-Biến thể lệch phạm vi:
-Tôi cần làm gì để khiếu nại quyết định từ chối hoàn tiền?
+Return only the list of queries in the required format.
 ~~~
 
-Các câu sau có liên quan đến hoàn tiền nhưng hỏi những thông tin khác nhau. Nếu đưa chúng vào cùng một nhóm expansion, hệ thống có thể tìm tài liệu ngoài nhu cầu ban đầu và tạo context nhiễu.
+This is suggested content for customizing promptTemplate; it is not the default prompt of MultiQueryExpander.
 
-Có thể giảm semantic drift bằng cách:
+### Keeping the original query
 
-1. Giữ câu hỏi gốc trong tập truy vấn.
-2. Giới hạn số biến thể.
-3. Dùng prompt có ràng buộc về mục tiêu và phạm vi.
-4. Kiểm tra các thực thể, con số, thời hạn và điều kiện quan trọng.
-5. Loại biến thể trùng hoặc khác ý định bằng rule hoặc bộ đánh giá.
-6. Theo dõi truy vấn nào thực sự tìm ra bằng chứng liên quan.
-7. Kiểm thử riêng các câu hỏi có phủ định, ngoại lệ hoặc nhiều điều kiện.
+The original query accurately reflects the user's intent. If you search only with model-generated variants, the system may lose an important term or shift focus.
 
-Không nên chỉ đánh giá biến thể bằng cách xem câu có trôi chảy hay không. Một câu rất tự nhiên vẫn có thể hỏi sai nội dung.
+The default includeOriginal setting keeps the original query. Only disable it when the application already has another step ensuring the original query is executed, or when there is a specific evaluation reason.
 
-## 9. Xử lý ngôn ngữ, từ viết tắt và thuật ngữ miền
+## 8. Controlling Semantic Drift
 
-Với ứng dụng tiếng Việt, câu hỏi và tài liệu có thể sử dụng nhiều cách gọi:
+Semantic drift occurs when variants gradually change the meaning of the question. For example:
 
-- “đăng nhập một lần” và “SSO”.
-- “xác thực đa yếu tố” và “MFA”.
-- “đặt lại mật khẩu” và “reset password”.
-- “kho vector” và “vector database”.
+~~~text
+Original question:
+How long do I have to request a refund?
 
-Query expansion có thể tạo biến thể giữ cả thuật ngữ tiếng Việt và tiếng Anh nếu corpus có cả hai. Tuy nhiên, cần phân biệt expansion với translation.
+Appropriate variant:
+How many days is the deadline for submitting a refund request?
 
-- Expansion tạo nhiều cách diễn đạt hoặc góc nhìn.
-- TranslationQueryTransformer chuyển câu hỏi sang ngôn ngữ phù hợp với embedding model.
-- RewriteQueryTransformer tạo một truy vấn rõ ràng hơn.
-- CompressionQueryTransformer dùng lịch sử hội thoại để tạo truy vấn độc lập.
+Intent-drifting variant:
+What are the conditions to qualify for a refund?
 
-Nếu embedding model hỗ trợ tiếng Việt tốt, không cần dịch mọi truy vấn sang tiếng Anh. Nếu model yếu với một ngôn ngữ, hãy đánh giá riêng chiến lược dịch bằng cùng tập câu hỏi và giữ lại truy vấn gốc để đối chiếu.
+Scope-drifting variant:
+What do I need to do to appeal a rejected refund decision?
+~~~
 
-Với thuật ngữ nội bộ, có thể kết hợp từ điển được quản lý với MultiQueryExpander. Từ điển giúp bảo toàn tên chính thức và mã; LLM tạo thêm cách diễn đạt tự nhiên. Các thuật ngữ nhạy cảm hoặc tên định danh nên được kiểm soát bằng quy tắc xác định thay vì để model tự biến đổi.
+The latter sentences relate to refunds but ask for different information. If included in the same expansion group, the system may retrieve documents outside the original need and create noisy context.
 
-## 10. Hợp nhất kết quả và xử lý trùng lặp
+Semantic drift can be reduced by:
 
-Sau khi chạy retrieval cho nhiều truy vấn, hệ thống có thể nhận nhiều lần cùng một Document. Cần xác định bản ghi trùng bằng ID ổn định hoặc metadata nguồn, không chỉ bằng nội dung hiển thị.
+1. Keeping the original question in the query set.
+2. Limiting the number of variants.
+3. Using a prompt with constraints on goal and scope.
+4. Checking important entities, numbers, deadlines, and conditions.
+5. Filtering out duplicate or off-intent variants using rules or an evaluator.
+6. Tracking which queries actually retrieve relevant evidence.
+7. Testing questions with negations, exceptions, or multiple conditions separately.
 
-Các trường nên giữ trong kết quả hợp nhất:
+Do not judge variants solely by how fluent they sound. A very natural sentence can still ask the wrong thing.
 
-| Trường | Mục đích |
+## 9. Handling Languages, Abbreviations, and Domain Terminology
+
+For Vietnamese applications, questions and documents may use multiple ways of referring to concepts:
+
+- “đăng nhập một lần” (single sign-on) and “SSO”.
+- “xác thực đa yếu tố” (multi-factor authentication) and “MFA”.
+- “đặt lại mật khẩu” and “reset password”.
+- “kho vector” (vector store) and “vector database”.
+
+Query expansion can generate variants keeping both Vietnamese and English terms if the corpus contains both. However, expansion must be distinguished from translation.
+
+- Expansion creates multiple phrasings or perspectives.
+- TranslationQueryTransformer translates the question into a language suitable for the embedding model.
+- RewriteQueryTransformer produces a clearer query.
+- CompressionQueryTransformer uses conversation history to produce a standalone query.
+
+If the embedding model supports Vietnamese well, there is no need to translate every query into English. If a model is weak for a particular language, evaluate the translation strategy separately using the same question set and keep the original query for comparison.
+
+For internal terminology, you can combine a managed dictionary with MultiQueryExpander. The dictionary preserves official names and codes; the LLM generates additional natural phrasings. Sensitive terms or identifiers should be controlled by deterministic rules rather than letting the model alter them.
+
+## 10. Merging Results and Handling Duplicates
+
+After running retrieval for multiple queries, the system may receive the same Document multiple times. Duplicates must be identified by a stable ID or source metadata, not just by displayed content.
+
+Fields to retain in merged results:
+
+| Field | Purpose |
 |---|---|
-| documentId/chunkId | Định danh đoạn tài liệu |
-| docId | Tài liệu nguồn |
-| source | Đường dẫn hoặc định danh nguồn |
-| version | Phiên bản nội dung |
-| queryId | Truy vấn expansion đã tìm thấy đoạn |
-| rank | Vị trí trong kết quả của truy vấn đó |
-| rawScore | Điểm do backend trả về |
-| metric | Metric được dùng để tính điểm |
+| documentId/chunkId | Document chunk identifier |
+| docId | Source document |
+| source | Path or source identifier |
+| version | Content version |
+| queryId | Expansion query that found the chunk |
+| rank | Position in that query's results |
+| rawScore | Score returned by the backend |
+| metric | Metric used to compute the score |
 
-Một Document được tìm thấy bởi nhiều truy vấn có thể là bằng chứng hữu ích: nhiều cách diễn đạt cùng tìm thấy một đoạn cho thấy nó có độ bao phủ tốt. Tuy nhiên, không nên nhân bản Document trong context. Có thể lưu số lần được tìm thấy và danh sách queryId trong metadata hoặc trace, rồi chỉ đưa một bản nội dung vào context.
+A Document found by multiple queries can be useful evidence: multiple phrasings finding the same chunk indicates good coverage. However, do not duplicate the Document in the context. You can store the hit count and list of queryIds in metadata or trace logs, then pass only one copy of the content into the context.
 
-Nếu các truy vấn sử dụng cùng backend và metric, score có thể hữu ích để chẩn đoán. Nhưng score của các truy vấn khác nhau không nhất thiết có cùng phân bố. Khi hợp nhất, nên giữ thứ hạng gốc và cân nhắc rank fusion thay vì cộng raw score một cách tùy tiện.
+If queries use the same backend and metric, scores can be useful for diagnostics. However, scores from different queries do not necessarily share the same distribution. When merging, preserve original ranks and consider rank fusion instead of arbitrarily summing raw scores.
 
-## 11. Chi phí, latency và concurrency
+## 11. Cost, Latency, and Concurrency
 
-Mở rộng truy vấn có thể cải thiện recall nhưng làm tăng số thao tác. Một lần gọi người dùng có thể phát sinh:
+Query expansion can improve recall but increases the number of operations. A single user call may trigger:
 
-- Một lần gọi ChatModel để tạo biến thể nếu dùng MultiQueryExpander.
-- Nhiều lần retrieval tương ứng với các Query.
-- Nhiều thao tác embedding cho truy vấn tùy cơ chế batching của embedding provider.
-- Một bước hợp nhất, khử trùng và có thể thêm reranking.
+- One ChatModel call to generate variants if using MultiQueryExpander.
+- Multiple retrieval calls corresponding to the Queries.
+- Multiple query embedding operations depending on the embedding provider's batching mechanism.
+- A merge, deduplication, and potentially reranking step.
 
-Nếu có Q truy vấn thực tế và topK là K, số candidate trước khi khử trùng có thể lên đến khoảng Q × K. Đây là cận trên đơn giản; số thực tế phụ thuộc threshold, filter, backend và số kết quả có sẵn.
+If there are Q actual queries and topK is K, the number of candidates before deduplication can reach roughly Q × K. This is a simple upper bound; the actual count depends on thresholds, filters, the backend, and available results.
 
-Các cách kiểm soát chi phí:
+Ways to control cost:
 
-- Chỉ expansion với nhóm câu hỏi có dấu hiệu cần nhiều cách diễn đạt.
-- Giới hạn numberOfQueries.
-- Giữ truy vấn gốc và tạo ít biến thể nhưng có tính bổ sung.
-- Dùng cache theo câu hỏi đã chuẩn hóa, corpus/index version và cấu hình expander.
-- Giới hạn concurrency của retrieval executor.
-- Dedupe trước khi gọi reranker.
-- Theo dõi số token cho prompt expansion và số lần embedding.
-- Dùng timeout và giới hạn retry cho từng bước.
+- Apply expansion only to question groups that show signs of needing multiple phrasings.
+- Limit numberOfQueries.
+- Keep the original query and generate few but complementary variants.
+- Cache by normalized question, corpus/index version, and expander configuration.
+- Limit concurrency of the retrieval executor.
+- Deduplicate before calling the reranker.
+- Track token counts for expansion prompts and embedding counts.
+- Use timeouts and retry limits for each step.
 
-Chạy retrieval song song có thể giảm latency tổng thể nhưng tăng tải đồng thời lên vector store và embedding provider. Cần đặt giới hạn phù hợp với quota, connection pool và năng lực backend. Không tăng số truy vấn chỉ để hy vọng kết quả tốt hơn.
+Running retrieval in parallel can reduce overall latency but increases concurrent load on the vector store and embedding provider. Set limits appropriate for quotas, connection pools, and backend capacity. Do not increase the number of queries merely hoping for better results.
 
-## 12. Đánh giá hiệu quả của query expansion
+## 12. Evaluating Query Expansion Effectiveness
 
-Cần so sánh baseline một truy vấn với pipeline có expansion trên cùng corpus và cùng tập câu hỏi. Giữ cố định embedding model, chunking, metric, filter, topK và cấu hình generation để xác định tác động của expansion.
+You need to compare a single-query baseline against an expansion pipeline on the same corpus and question set. Keep the embedding model, chunking, metric, filters, topK, and generation settings fixed to isolate the impact of expansion.
 
-### Chỉ số retrieval
+### Retrieval metrics
 
-- Recall@k: bằng chứng liên quan có xuất hiện trong top-k không?
-- Precision@k: trong các kết quả đầu, bao nhiêu đoạn thực sự liên quan?
-- MRR: kết quả liên quan đầu tiên đứng ở vị trí nào?
-- nDCG: thứ hạng có ưu tiên các bằng chứng quan trọng không?
-- Unique document ratio: kết quả sau dedupe có đến từ nhiều đoạn/tài liệu hữu ích không?
+- Recall@k: does relevant evidence appear in top-k?
+- Precision@k: among top results, how many chunks are actually relevant?
+- MRR: at what position does the first relevant result appear?
+- nDCG: does the ranking prioritize important evidence?
+- Unique document ratio: do deduplicated results come from diverse useful chunks/documents?
 
-### Chỉ số chất lượng expansion
+### Expansion quality metrics
 
-- Query count: số truy vấn thực tế sau khi mở rộng.
-- Duplicate query rate: tỷ lệ biến thể trùng hoặc gần trùng.
-- Semantic preservation: biến thể có giữ nguyên mục tiêu và điều kiện không?
-- Query coverage: biến thể có bổ sung thuật ngữ hoặc góc nhìn mới không?
-- Unsupported detail rate: tỷ lệ biến thể tự thêm thông tin không có trong câu hỏi.
+- Query count: actual number of queries after expansion.
+- Duplicate query rate: rate of duplicate or near-duplicate variants.
+- Semantic preservation: do variants preserve the original goal and conditions?
+- Query coverage: do variants add new terms or perspectives?
+- Unsupported detail rate: rate of variants adding information not in the question.
 
-### Chỉ số toàn pipeline
+### End-to-end pipeline metrics
 
-- Answer correctness và completeness.
-- Citation validity và citation support.
-- Abstention quality với câu hỏi ngoài phạm vi.
+- Answer correctness and completeness.
+- Citation validity and citation support.
+- Abstention quality for out-of-scope questions.
 - Latency p50/p95.
-- Token usage và cost per query.
-- Tỷ lệ lỗi/timeout của expansion và retrieval.
+- Token usage and cost per query.
+- Error/timeout rate of expansion and retrieval.
 
-Không kết luận expansion tốt chỉ vì số Document tăng. Nếu recall tăng nhưng precision giảm mạnh, context có thể nhiều nhiễu hơn. Nếu câu trả lời không cải thiện nhưng latency và chi phí tăng, nên giảm số biến thể hoặc chỉ bật expansion cho những nhóm câu hỏi thực sự cần.
+Do not conclude expansion is good just because the Document count increased. If recall increases while precision drops sharply, the context may become noisier. If answers do not improve while latency and cost rise, reduce the number of variants or enable expansion only for question groups that truly need it.
 
-## 13. Khi nào không nên dùng QueryExpander?
+## 13. When Should QueryExpander Not Be Used?
 
-Query expansion không phải bước bắt buộc cho mọi yêu cầu. Các trường hợp sau thường không cần hoặc cần chiến lược khác:
+Query expansion is not mandatory for every request. The following cases usually do not need it or require a different strategy:
 
-| Tình huống | Lý do | Hướng xử lý |
+| Situation | Reason | Recommended Approach |
 |---|---|---|
-| Câu hỏi ngắn nhưng đã truy xuất tốt | Không có bằng chứng expansion cải thiện | Dùng truy vấn gốc |
-| Câu hỏi chứa mã chính xác | Biến thể có thể làm thay đổi mã | Kết hợp keyword/exact search |
-| Câu hỏi phụ thuộc lịch sử | Cần khôi phục chủ thể và ngữ cảnh | Dùng query compression/rewrite |
-| Câu hỏi gồm nhiều yêu cầu độc lập | Các phần cần câu trả lời riêng | Decompose thành sub-query |
-| Corpus nhỏ, truy vấn đơn giản | Chi phí thêm không tạo giá trị rõ | Giữ pipeline cơ bản |
-| Yêu cầu latency rất thấp | LLM expansion làm tăng thời gian | Dùng synonym rule hoặc không expansion |
-| Câu hỏi có ràng buộc pháp lý/số liệu chính xác | LLM có thể làm lệch điều kiện | Dùng rule, từ điển và kiểm tra biến thể |
+| Short question that already retrieves well | No evidence expansion improves results | Use original query |
+| Question contains exact codes | Variants may alter the code | Combine with keyword/exact search |
+| Question depends on history | Need to restore subject and context | Use query compression/rewrite |
+| Question contains multiple independent requirements | Parts need separate answers | Decompose into sub-queries |
+| Small corpus, simple queries | Extra cost brings no clear value | Keep basic pipeline |
+| Very low latency requirement | LLM expansion increases latency | Use synonym rules or no expansion |
+| Question has legal/exact numeric constraints | LLM may distort conditions | Use rules, dictionaries, and validate variants |
 
-Nếu dữ liệu không có bằng chứng, query expansion không thể bù đắp bằng cách tạo thêm câu hỏi. Cần báo thiếu dữ liệu thay vì mở rộng vô hạn.
+If the data lacks evidence, query expansion cannot compensate by generating more questions. Report missing data rather than expanding indefinitely.
 
-## 14. Quan sát và xử lý lỗi
+## 14. Observability and Error Handling
 
-Một pipeline có expansion cần ghi lại mối quan hệ giữa câu hỏi gốc, các biến thể và kết quả retrieval. Nếu chỉ lưu câu hỏi gốc và câu trả lời cuối, rất khó xác định biến thể nào tạo ra kết quả hữu ích hoặc gây nhiễu.
+An expansion pipeline must record the relationship between the original question, variants, and retrieval results. If only the original question and final answer are logged, it is very hard to determine which variant produced useful results or caused noise.
 
-Một trace nên ghi:
+A trace should record:
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 |---|---|
-| requestId | Định danh yêu cầu người dùng |
-| originalQuery | Câu hỏi gốc |
-| expandedQueryCount | Số truy vấn thực tế |
-| expandedQueries | Danh sách truy vấn đã che dữ liệu nếu cần |
-| expanderModel | Model và revision tạo biến thể |
-| retrievalResultsByQuery | Kết quả theo từng truy vấn |
-| joinStrategy | Cách hợp nhất Document |
-| deduplicatedCount | Số Document sau dedupe |
-| rerankedCount | Số Document sau reranking |
-| latencyByStage | Thời gian expansion/retrieval/join |
-| tokenUsage/cost | Chi phí theo bước |
-| errorStatus | Trạng thái và nguyên nhân lỗi |
+| requestId | User request identifier |
+| originalQuery | Original question |
+| expandedQueryCount | Actual number of queries |
+| expandedQueries | List of queries (redacted if needed) |
+| expanderModel | Model and revision generating variants |
+| retrievalResultsByQuery | Results per query |
+| joinStrategy | How Documents are merged |
+| deduplicatedCount | Document count after deduplication |
+| rerankedCount | Document count after reranking |
+| latencyByStage | Latency of expansion/retrieval/join |
+| tokenUsage/cost | Cost per stage |
+| errorStatus | Status and cause of error |
 
-Không ghi dữ liệu nhạy cảm hoặc lịch sử hội thoại đầy đủ vào log nếu không cần thiết. Cần phân quyền truy cập trace và áp dụng retention policy.
+Do not log sensitive data or full conversation history unnecessarily. Enforce trace access permissions and apply a retention policy.
 
-| Biểu hiện | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | Resolution |
 |---|---|---|
-| Biến thể lặp lại | Prompt chưa yêu cầu đa dạng hoặc số lượng quá lớn | Giới hạn số lượng, dedupe truy vấn |
-| Biến thể đổi ý định | Model tự thêm điều kiện | Siết prompt, giữ truy vấn gốc, kiểm tra semantic drift |
-| Nhiều kết quả nhưng recall không tăng | Các biến thể quá giống nhau | Đánh giá query coverage và thay chiến lược |
-| Context chứa nhiều bản sao | Chưa join/dedupe theo Document ID | Dùng DocumentJoiner và ID ổn định |
-| Latency tăng đột biến | Retrieval chạy đồng thời không giới hạn | Giới hạn TaskExecutor/concurrency |
-| Chi phí embedding tăng | Mỗi biến thể tạo thêm query embedding | Giảm số truy vấn, tận dụng batching/cache |
-| Truy vấn ngoài quyền xuất hiện | Filter không được áp dụng cho mọi retrieval | Đặt retrieval scope ở phía server cho từng query |
-| Model expansion lỗi | Timeout, rate limit hoặc đầu ra không hợp lệ | Có fallback về truy vấn gốc và ghi nhận lỗi |
+| Repeated variants | Prompt does not enforce diversity or count is too high | Limit count, deduplicate queries |
+| Variants change intent | Model adds conditions on its own | Tighten prompt, keep original query, check semantic drift |
+| More results but recall does not increase | Variants are too similar | Evaluate query coverage and change strategy |
+| Context contains many duplicates | Not joined/deduplicated by Document ID | Use DocumentJoiner and stable IDs |
+| Latency spikes | Unlimited concurrent retrieval | Limit TaskExecutor/concurrency |
+| Embedding cost increases | Each variant triggers extra query embeddings | Reduce query count, leverage batching/caching |
+| Out-of-permission queries appear | Filters not applied to every retrieval | Enforce server-side retrieval scope per query |
+| Expansion model fails | Timeout, rate limit, or invalid output | Fall back to original query and log error |
 
-Fallback về truy vấn gốc giúp ứng dụng tiếp tục phục vụ khi expansion thất bại. Cần ghi rõ lần chạy đã dùng fallback để không tính nhầm kết quả đó là một lần expansion thành công.
+Falling back to the original query lets the application keep serving when expansion fails. Clearly mark runs that used fallback so they are not miscounted as successful expansions.
 
-## 15. Bài thực hành: mở rộng câu hỏi về chính sách giao hàng
+## 15. Hands-on Exercise: Expanding Shipping Policy Questions
 
-Dùng corpus giả lập có các tài liệu về giao hàng tiêu chuẩn, giao hàng nhanh và theo dõi đơn hàng.
+Use a mock corpus containing documents on standard shipping, express shipping, and order tracking.
 
-1. Tạo baseline với câu hỏi “Bao lâu thì tôi nhận được hàng?” và chỉ dùng truy vấn gốc.
-2. Ghi lại top-k, docId, chunkId, score và nội dung bằng chứng.
-3. Cấu hình MultiQueryExpander với ba biến thể và giữ truy vấn gốc.
-4. Ghi danh sách Query thực tế mà expander trả về.
-5. Chạy retrieval cho từng Query và lưu kết quả riêng.
-6. Hợp nhất bằng DocumentJoiner, kiểm tra các Document trùng.
-7. So sánh tập kết quả trước và sau expansion; xác định tài liệu mới được tìm thấy.
-8. Kiểm tra các biến thể có giữ nguyên câu hỏi về thời gian giao hàng không.
-9. Tạo context từ tập Document đã hợp nhất và yêu cầu ChatModel trả lời có bằng chứng.
-10. Chạy thêm câu hỏi có mã đơn hàng để xác định khi nào cần keyword search.
-11. Chạy câu hỏi phụ thuộc lịch sử để phân biệt nhu cầu rewrite với expansion.
-12. So sánh Recall@k, Precision@k, citation accuracy, latency và cost/query.
+1. Create a baseline with the question “How long will it take to receive my order?” using only the original query.
+2. Record top-k, docId, chunkId, score, and evidence content.
+3. Configure MultiQueryExpander with three variants and keep the original query.
+4. Record the actual list of Queries returned by the expander.
+5. Run retrieval for each Query and save results separately.
+6. Merge using DocumentJoiner and inspect duplicate Documents.
+7. Compare result sets before and after expansion; identify newly discovered documents.
+8. Verify whether variants preserve the question about shipping time.
+9. Build context from the merged Document set and ask ChatModel to answer with supporting evidence.
+10. Run an additional question with an order ID to determine when keyword search is needed.
+11. Run a history-dependent question to distinguish rewrite needs from expansion needs.
+12. Compare Recall@k, Precision@k, citation accuracy, latency, and cost/query.
 
-Bài thực hành đạt khi người học giải thích được biến thể nào giúp tìm thêm bằng chứng, biến thể nào trùng hoặc lệch ý, vì sao cần giữ truy vấn gốc và khi nào expansion không mang lại lợi ích.
+The exercise is complete when you can explain which variants found additional evidence, which variants were duplicates or drifted in intent, why the original query should be kept, and when expansion provides no benefit.
 
-## 16. Checklist trước khi đưa QueryExpander vào ứng dụng
+## 16. Pre-production Checklist for QueryExpander
 
-- [ ] Đã có baseline retrieval bằng truy vấn gốc.
-- [ ] Có bằng chứng cho thấy khác biệt từ vựng hoặc góc nhìn đang làm bỏ sót tài liệu.
-- [ ] Đã phân biệt nhu cầu expansion với rewrite và decomposition.
-- [ ] QueryExpander trả về danh sách Query có mục tiêu rõ.
-- [ ] MultiQueryExpander được cấu hình số lượng biến thể phù hợp.
-- [ ] Truy vấn gốc được giữ lại trừ khi có lý do rõ để bỏ.
-- [ ] Prompt yêu cầu giữ ý định, thuật ngữ, mã và điều kiện.
-- [ ] Biến thể được kiểm tra semantic drift và trùng lặp.
-- [ ] Mọi truy vấn áp dụng cùng retrieval scope và quyền truy cập phía máy chủ.
-- [ ] DocumentJoiner xử lý trùng lặp và giữ provenance.
-- [ ] Raw score và thứ hạng theo từng truy vấn được ghi riêng.
-- [ ] Có giới hạn concurrency, timeout và fallback về truy vấn gốc.
-- [ ] Đã đo Recall@k, Precision@k, citation, latency và chi phí.
-- [ ] Chỉ bật expansion cho nhóm truy vấn có lợi ích đo được.
+- [ ] A baseline retrieval using the original query exists.
+- [ ] There is evidence that vocabulary or perspective differences cause missed documents.
+- [ ] Expansion needs have been distinguished from rewrite and decomposition.
+- [ ] QueryExpander returns a list of Queries with clear goals.
+- [ ] MultiQueryExpander is configured with an appropriate variant count.
+- [ ] The original query is kept unless there is a clear reason to drop it.
+- [ ] The prompt requires preserving intent, terminology, codes, and conditions.
+- [ ] Variants are checked for semantic drift and duplication.
+- [ ] Every query applies the same server-side retrieval scope and access permissions.
+- [ ] DocumentJoiner handles duplicates and preserves provenance.
+- [ ] Raw scores and ranks per query are recorded separately.
+- [ ] Concurrency limits, timeouts, and fallback to the original query are in place.
+- [ ] Recall@k, Precision@k, citations, latency, and cost have been measured.
+- [ ] Expansion is enabled only for query groups with measurable benefit.
 
-QueryExpander mở rộng cơ hội tìm thấy bằng chứng bằng cách tạo thêm cách diễn đạt cho câu hỏi. Trong Spring AI, MultiQueryExpander kết hợp với RetrievalAugmentationAdvisor giúp tổ chức việc mở rộng, truy xuất nhiều lần và hợp nhất Document thành một pipeline rõ ràng. Khi giữ được ý định gốc, kiểm soát số lượng biến thể, áp dụng quyền cho mọi truy vấn và đánh giá bằng bộ câu hỏi có nhãn, SPRING_AI_RAG có thể cải thiện độ bao phủ retrieval mà vẫn kiểm soát được độ nhiễu, latency và chi phí.
+QueryExpander broadens the chance of finding evidence by generating additional phrasings for a question. In Spring AI, MultiQueryExpander combined with RetrievalAugmentationAdvisor organizes expansion, multi-query retrieval, and Document merging into a clear pipeline. When original intent is preserved, variant count is controlled, permissions are applied to every query, and evaluation uses a labeled question set, SPRING_AI_RAG can improve retrieval coverage while keeping noise, latency, and cost under control.
 
-## 17. Tài liệu tham khảo
+## 17. References
 
 - Spring AI Reference — Retrieval Augmented Generation: https://docs.spring.io/spring-ai/reference/api/retrieval-augmented-generation.html
 - Spring AI API — QueryExpander: https://docs.spring.io/spring-ai/docs/current/api/org/springframework/ai/rag/preretrieval/query/expansion/QueryExpander.html
 - Spring AI API — MultiQueryExpander: https://docs.spring.io/spring-ai/docs/current/api/org/springframework/ai/rag/preretrieval/query/expansion/MultiQueryExpander.html
-

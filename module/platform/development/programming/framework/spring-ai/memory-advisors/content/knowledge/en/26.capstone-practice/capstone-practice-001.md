@@ -1,70 +1,70 @@
-# Xây dựng chatbot nhiều lượt bằng bộ nhớ cửa sổ trong RAM
+# Building a Multi-Turn Chatbot Using In-Memory Window Memory
 
-> **Chương:** Thực hành tổng hợp  
+> **Chapter:** Capstone Practice  
 > **Module:** Spring AI Memory Advisors  
-> **Bài toán:** Tự xây một chatbot Java/Spring Boot hỗ trợ nhiều lượt hội thoại bằng `ChatClient`, `MessageChatMemoryAdvisor`, `MessageWindowChatMemory` và `InMemoryChatMemoryRepository`. Bài thực hành giúp lưu/truy xuất message, giới hạn cửa sổ, cô lập các conversation, xóa lịch sử, kiểm thử và đánh giá tính đúng đắn — đồng thời hiểu rõ giới hạn quyền riêng tư, chi phí và tính nhất quán của bộ nhớ RAM.
+> **Challenge:** Build a Java/Spring Boot chatbot supporting multi-turn conversations using `ChatClient`, `MessageChatMemoryAdvisor`, `MessageWindowChatMemory`, and `InMemoryChatMemoryRepository`. This practice covers storing/retrieving messages, limiting the window, isolating conversations, clearing history, testing, and evaluating correctness — while clearly understanding the privacy, cost, and consistency limits of in-memory RAM storage.
 
-## Mục tiêu học tập và sản phẩm cần hoàn thành
+## Learning Objectives and Deliverables
 
-Nếu ứng dụng chỉ gửi câu hỏi HTTP mới cho model mà không gửi history, model không tự biết người dùng đã nói gì ở những request trước:
+If an application only sends the new HTTP question to the model without sending history, the model does not automatically know what the user said in previous requests:
 
 ```text
-Lượt 1 — USER: Tên dự án giả lập của tôi là Hải Đăng Xanh.
-          AI:   Tôi đã ghi nhận.
+Turn 1 — USER: My mock project name is Blue Lighthouse.
+          AI:   I have noted that.
 
-Lượt 2 — USER: Dự án đó tên gì?
-          AI:   Tôi chưa có đủ thông tin.
+Turn 2 — USER: What is that project's name?
+          AI:   I do not have enough information yet.
 ```
 
-Bạn sẽ tạo một ứng dụng có thể lấy lại history theo **conversationId**, đưa các message gần đây vào prompt và cập nhật memory sau lượt hỏi–đáp. Bản demo dùng một Spring Boot process, một repository RAM và một cửa sổ 10 message.
+You will create an application that can retrieve history by **conversationId**, include recent messages in the prompt, and update memory after the Q&A turn. The demo uses a single Spring Boot process, one RAM repository, and a 10-message window.
 
-Sau bài này, bạn cần:
+After this lesson, you need to:
 
-1. Giải thích ranh giới `ChatMemory`, `ChatMemoryRepository`, policy `MessageWindowChatMemory` và Memory Advisor.
-2. Triển khai API **tạo conversation**, **gửi câu hỏi theo ID** và **xóa conversation**.
-3. Chứng minh hai lượt cùng ID dùng chung lịch sử, hai ID khác nhau không tự động chia sẻ history.
-4. Hiểu `maxMessages(10)` giới hạn **số message**, không phải chính xác năm lượt hoặc một số token cố định.
-5. Viết test unit cho window, repository, xóa, đồng thời; thiết kế test chụp prompt trước model.
-6. Chứng minh lịch sử trong RAM mất sau restart, không chia sẻ trên nhiều pod.
-7. Nhận diện các rủi ro: nhầm ID, thiếu authentication, lưu trùng khi retry, dữ liệu lọt log, model error và giới hạn token.
-8. Đề xuất khi nào phải nâng cấp JDBC/Redis, summary hoặc vector memory có metadata filter.
+1. Explain the boundaries between `ChatMemory`, `ChatMemoryRepository`, the `MessageWindowChatMemory` policy, and the Memory Advisor.
+2. Implement APIs to **create a conversation**, **send a question by ID**, and **delete a conversation**.
+3. Prove that two turns with the same ID share history, while two different IDs do not automatically share history.
+4. Understand that `maxMessages(10)` limits the **number of messages**, not exactly five turns or a fixed number of tokens.
+5. Write unit tests for the window, repository, deletion, and concurrency; design tests that capture the prompt before the model.
+6. Prove that history in RAM is lost after a restart and is not shared across multiple pods.
+7. Identify risks: ID confusion, missing authentication, duplicate saves on retry, data leaking into logs, model errors, and token limits.
+8. Propose when to upgrade to JDBC/Redis, summaries, or vector memory with metadata filters.
 
-**Lưu ý phiên bản:** ví dụ dùng các API Spring AI có `ChatMemoryRepository`, `InMemoryChatMemoryRepository`, `MessageWindowChatMemory.builder()`, `MessageChatMemoryAdvisor.builder(...)` và `ChatMemory.CONVERSATION_ID`. Class, dependency hoặc cách xử lý streaming có thể khác giữa các bản Spring AI; hãy khóa phiên bản Spring Boot/Spring AI tương thích và xác minh API bằng IDE trước khi chạy. Bài STEP 4 này chỉ biên soạn hướng dẫn, **chưa thực thi build/test hay provider thật**.
+**Version note:** examples use Spring AI APIs that include `ChatMemoryRepository`, `InMemoryChatMemoryRepository`, `MessageWindowChatMemory.builder()`, `MessageChatMemoryAdvisor.builder(...)`, and `ChatMemory.CONVERSATION_ID`. Classes, dependencies, or streaming handling may differ across Spring AI versions; pin compatible Spring Boot/Spring AI versions and verify the APIs in your IDE before running. This STEP 4 lesson only authors the guide, **without executing a real build/test or provider**.
 
-## 1. Đề bài và tiêu chí chức năng
+## 1. Problem Statement and Functional Criteria
 
-| Mã | Chức năng | Điều kiện nghiệm thu |
+| Code | Feature | Acceptance Criteria |
 | --- | --- | --- |
-| F01 | Tạo conversation | Backend trả một UUID mới, không tái sử dụng ID mặc định |
-| F02 | Gửi lượt hỏi | Trả câu trả lời và giữ nguyên conversation ID |
-| F03 | Nhớ lượt gần nhất | Lượt sau nhận history qua Memory Advisor |
-| F04 | Tách các ID | Lượt B không tự nhận message riêng của A |
-| F05 | Giới hạn cửa sổ | History được trim theo `maxMessages` |
-| F06 | Xóa hội thoại | `chatMemory.clear(id)`, ID cũ bị từ chối trong demo |
-| F07 | Điều phối hai request cùng ID | Demo đồng bộ hóa đoạn `call()` theo conversation |
-| F08 | Có kiểm thử không cần LLM thật | Contract của repository/window được xác minh |
+| F01 | Create conversation | Backend returns a new UUID, never reusing a default ID |
+| F02 | Send turn | Returns an answer and preserves the conversation ID |
+| F03 | Remember recent turns | Subsequent turns receive history via Memory Advisor |
+| F04 | Separate IDs | Turn B does not automatically receive A's private messages |
+| F05 | Limit window | History is trimmed according to `maxMessages` |
+| F06 | Delete conversation | `chatMemory.clear(id)`, old ID is rejected in the demo |
+| F07 | Coordinate two requests with the same ID | Demo synchronizes the `call()` block per conversation |
+| F08 | Testable without a real LLM | Repository/window contracts are verified |
 
-Bài này cố ý **chưa** có xác thực đa người dùng, persistence qua restart, streaming đầy đủ, upload file hoặc Vector Store. Không đưa nguyên API này ra Internet: một UUID khó đoán **không phải bằng chứng quyền truy cập**. Demo sẽ chỉ bind `127.0.0.1`.
+This lesson intentionally does **not** include multi-user authentication, persistence across restarts, full streaming, file uploads, or a Vector Store. Do not expose this API directly to the Internet: a hard-to-guess UUID **is not proof of access permission**. The demo will only bind to `127.0.0.1`.
 
-### 1.1. Ngữ cảnh nào được phép nhớ?
+### 1.1. What Context Is Allowed to Be Remembered?
 
 ```text
 Conversation C-A:
-  USER: Dự án thử nghiệm là Hải Đăng Xanh.
-  AI:   Đã hiểu.
-  USER: Dự án tôi tên gì?
-  AI:   Hải Đăng Xanh.
+  USER: The test project is Blue Lighthouse.
+  AI:   Understood.
+  USER: What is my project's name?
+  AI:   Blue Lighthouse.
 
 Conversation C-B:
-  USER: Hãy giải thích Spring AI.
-  AI:   Spring AI hỗ trợ tích hợp model và Advisor.
-  USER: Tên dự án của tôi là gì?
-  AI:   Bạn chưa cung cấp tên dự án trong cuộc trò chuyện này.
+  USER: Please explain Spring AI.
+  AI:   Spring AI supports model integration and Advisors.
+  USER: What is my project's name?
+  AI:   You have not provided a project name in this conversation.
 ```
 
-Chọn dữ liệu tổng hợp riêng biệt để làm probe. Tránh dùng mật khẩu, token, hồ sơ người thật hoặc dữ liệu khách hàng làm “bài test nhớ”.
+Choose distinct synthetic data for probes. Avoid using passwords, tokens, real user profiles, or customer data as "memory tests".
 
-## 2. Kiến trúc ứng dụng mẫu
+## 2. Sample Application Architecture
 
 ```mermaid
 flowchart LR
@@ -79,19 +79,19 @@ flowchart LR
     CC --> U
 ```
 
-| Component | Công việc | Không tự làm |
+| Component | Responsibility | Does Not Do Automatically |
 | --- | --- | --- |
-| `ChatClient` | Gọi model và thực thi Advisor chain | Tự lưu mọi HTTP request |
-| `MessageChatMemoryAdvisor` | Phối hợp history ở bước trước/sau model | Kiểm tra owner của ID |
-| `ChatMemory` | `add/get/clear` trên bộ nhớ hội thoại | Phân quyền |
-| `MessageWindowChatMemory` | Áp dụng chính sách số message còn giữ | Đảm bảo token budget tuyệt đối |
-| `ChatMemoryRepository` | Hợp đồng lưu/truy xuất snapshot theo ID | Chống retry bằng `turnId` |
-| `InMemoryChatMemoryRepository` | Lưu messages trong RAM một JVM | Sống qua restart hoặc dùng chung nhiều pod |
-| `DemoConversationRegistry` | Cấp ID, chặn ID không tồn tại, điều phối `call()` | Authentication đa người dùng |
+| `ChatClient` | Calls the model and executes the Advisor chain | Automatically persist every HTTP request |
+| `MessageChatMemoryAdvisor` | Coordinates history before/after the model | Verify the owner of the ID |
+| `ChatMemory` | `add/get/clear` on conversation memory | Authorization |
+| `MessageWindowChatMemory` | Applies the policy for how many messages to keep | Guarantee an absolute token budget |
+| `ChatMemoryRepository` | Contract to save/retrieve snapshots by ID | Prevent retries via `turnId` |
+| `InMemoryChatMemoryRepository` | Stores messages in one JVM's RAM | Survive restarts or share across multiple pods |
+| `DemoConversationRegistry` | Issues IDs, blocks non-existent IDs, coordinates `call()` | Multi-user authentication |
 
-**Phân biệt policy và storage:** window memory quyết định **giữ message nào**, repository quyết định **lưu ở đâu**. Dùng RAM không tự tạo window; đặt window không tự biến RAM thành durable storage.
+**Distinguishing policy and storage:** window memory decides **which messages to keep**, while repository decides **where to store them**. Using RAM does not automatically create a window; setting a window does not automatically turn RAM into durable storage.
 
-### 2.1. Vòng đời một request
+### 2.1. Lifecycle of a Request
 
 ```mermaid
 sequenceDiagram
@@ -101,28 +101,28 @@ sequenceDiagram
     participant Memory as Window Memory / RAM Repo
     participant Model as ChatModel
     Client->>Service: POST /api/conversations/id/messages
-    Service->>Service: Kiểm tra ID và khóa theo conversation
+    Service->>Service: Validate ID and lock per conversation
     Service->>Advisor: ChatClient request + conversationId
     Advisor->>Memory: get(conversationId)
-    Memory-->>Advisor: History gần đây
-    Advisor->>Model: Prompt có history và câu hỏi mới
+    Memory-->>Advisor: Recent history
+    Advisor->>Model: Prompt with history and new question
     Model-->>Advisor: Assistant response
-    Advisor->>Memory: Cập nhật memory theo behavior version
+    Advisor->>Memory: Update memory per behavior version
     Advisor-->>Service: Response
     Service-->>Client: JSON answer
 ```
 
-Sơ đồ mô tả hành vi mong đợi trên đường `call()` thành công. Thời điểm lưu user/assistant, xử lý tool và streaming phụ thuộc implementation/version; khi gặp timeout phải kiểm tra thực tế thay vì coi lỗi HTTP là bằng chứng memory chưa ghi.
+The diagram describes the expected behavior on the successful `call()` path. When user/assistant messages are saved, tool handling, and streaming depend on implementation/version; on timeout, you must inspect the actual state rather than treating an HTTP error as proof that memory was not written.
 
-## 3. Chuẩn bị project và dependency
+## 3. Project Setup and Dependencies
 
-**Môi trường:** JDK tương thích với Spring Boot đang dùng (khuyến nghị Java 21 nếu release hỗ trợ), Spring Boot Web, Validation, Spring AI starter cho một provider, JUnit 5 và công cụ gọi HTTP.
+**Environment:** JDK compatible with the Spring Boot version in use (Java 21 recommended if supported by the release), Spring Boot Web, Validation, Spring AI starter for a provider, JUnit 5, and an HTTP client tool.
 
-Trong dự án Spring Boot có **BOM Spring AI đúng phiên bản**, phần dependencies Gradle minh họa:
+In a Spring Boot project with the **right Spring AI BOM version**, an illustrative Gradle dependencies block is:
 
 ```groovy
-// Đoạn dependencies, không phải build.gradle độc lập.
-// Pin cặp Spring Boot + Spring AI BOM tương thích trong build thật.
+// Dependencies snippet, not a standalone build.gradle.
+// Pin a compatible Spring Boot + Spring AI BOM pair in a real build.
 dependencies {
     implementation 'org.springframework.boot:spring-boot-starter-web'
     implementation 'org.springframework.boot:spring-boot-starter-validation'
@@ -131,9 +131,9 @@ dependencies {
 }
 ```
 
-Nếu dùng provider khác, thay model starter/cấu hình theo release. Test unit cho `ChatMemory` không cần API key; test gọi model ngoài mới cần credential và quota thực.
+If using a different provider, swap the model starter/configuration per release. Unit tests for `ChatMemory` do not need an API key; tests calling an external model require real credentials and quota.
 
-Cấu trúc đề xuất:
+Suggested structure:
 
 ```text
 src/main/java/dev/example/memorycapstone/
@@ -149,9 +149,9 @@ src/test/java/dev/example/memorycapstone/
   ChatAdvisorIntegrationTest.java
 ```
 
-Các đường dẫn này là hướng dẫn người học tạo project riêng. Trong nhiệm vụ STEP 4 hiện tại, chỉ tệp Markdown và trường status của YAML bài được phép sửa.
+These paths are a guide for learners to create their own project. In the current STEP 4 task, only Markdown files and the status field of the lesson YAML are allowed to be modified.
 
-### 3.1. Cấu hình localhost và model
+### 3.1. Localhost and Model Configuration
 
 ```yaml
 server:
@@ -172,9 +172,9 @@ logging:
     root: INFO
 ```
 
-Đặt biến môi trường `OPENAI_API_KEY` và `OPENAI_CHAT_MODEL` phù hợp với quyền truy cập của bạn. Khả năng dùng temperature và property cụ thể cần xác minh theo provider/release. Không hardcode key trong YAML commit lên repository, không ghi raw prompt hay key vào log.
+Set the `OPENAI_API_KEY` and `OPENAI_CHAT_MODEL` environment variables according to your access. Support for temperature and specific properties must be verified per provider/release. Never hardcode keys in YAML committed to the repository, and never log raw prompts or keys.
 
-### 3.2. Class khởi động
+### 3.2. Bootstrap Class
 
 ```java
 package dev.example.memorycapstone;
@@ -190,9 +190,9 @@ public class MemoryCapstoneApplication {
 }
 ```
 
-## 4. Tạo ChatMemoryRepository trong RAM và gắn Memory Advisor
+## 4. Creating an In-Memory ChatMemoryRepository and Attaching the Memory Advisor
 
-Đây là cấu hình trung tâm của bài:
+This is the core configuration of the lesson:
 
 ```java
 package dev.example.memorycapstone;
@@ -227,10 +227,10 @@ public class AiMemoryConfig {
             ChatClient.Builder builder, ChatMemory memory) {
         return builder
             .defaultSystem("""
-                Bạn là trợ lý học Java và Spring AI.
-                Hãy trả lời bằng tiếng Việt, rõ ràng và có căn cứ.
-                Nếu người dùng hỏi một fact chưa có trong ngữ cảnh,
-                hãy nói chưa có đủ thông tin thay vì tự đoán.
+                You are a Java and Spring AI learning assistant.
+                Answer clearly and based on evidence.
+                If the user asks about a fact not present in the context,
+                say there is not enough information instead of guessing.
                 """)
             .defaultAdvisors(
                 MessageChatMemoryAdvisor.builder(memory).build())
@@ -239,13 +239,13 @@ public class AiMemoryConfig {
 }
 ```
 
-**Tại sao repository phải là bean dùng chung?** Một HTTP request mới phải đọc được message của request trước. Nếu controller tự `new InMemoryChatMemoryRepository()` mỗi lần, history luôn trống dù ID giống nhau.
+**Why must the repository be a shared bean?** A new HTTP request must be able to read messages from the previous request. If the controller calls `new InMemoryChatMemoryRepository()` each time, history will always be empty even with the same ID.
 
-**Tại sao không tự thêm history nữa?** Memory Advisor đã điều phối đọc/ghi và ghép ngữ cảnh theo implementation. Gọi thêm `chatMemory.add(...)` hay `.messages(chatMemory.get(id))` cho chính các message ấy có thể gây duplicate ở repository hoặc prompt.
+**Why not manually add history again?** The Memory Advisor already coordinates reading/writing and assembling context according to the implementation. Also calling `chatMemory.add(...)` or `.messages(chatMemory.get(id))` for those same messages can cause duplicates in the repository or prompt.
 
-**Nếu có nhiều bean:** một số starter tự cấu hình `ChatMemory`/repository. Cần chọn đúng bean/qualifier và kiểm tra không vô tình có hai memory store cho một ứng dụng. Không chỉ thấy project khởi động thành công mà suy rằng đang dùng bean định cấu hình.
+**If there are multiple beans:** some starters auto-configure a `ChatMemory`/repository. Choose the right bean/qualifier and verify you do not accidentally have two memory stores for one application. Do not infer that your configured bean is being used just because the project starts up cleanly.
 
-### 4.1. Hình dung window=10
+### 4.1. Visualizing window=10
 
 ```text
 U1,A1 -> 2 messages
@@ -253,14 +253,14 @@ U2,A2 -> 4 messages
 U3,A3 -> 6 messages
 U4,A4 -> 8 messages
 U5,A5 -> 10 messages
-U6,A6 -> thường còn U2,A2,U3,A3,U4,A4,U5,A5,U6,A6
+U6,A6 -> typically retains U2,A2,U3,A3,U4,A4,U5,A5,U6,A6
 ```
 
-Đây chỉ là mô tả cho lượt có đúng một UserMessage và một AssistantMessage. Tool, SystemMessage và media có thể làm số message mỗi lượt khác hai. Một số implementation giữ SystemMessage theo quy tắc đặc biệt. Vì vậy **không đồng nhất `maxMessages(10)` với “nhớ đúng năm lượt”**.
+This only describes turns with exactly one UserMessage and one AssistantMessage. Tools, SystemMessage, and media can make the number of messages per turn differ from two. Some implementations keep SystemMessage under special rules. Therefore, **do not equate `maxMessages(10)` with "remembering exactly five turns"**.
 
-## 5. Conversation registry và khóa riêng theo ID
+## 5. Conversation Registry and Per-ID Locking
 
-Trong bản localhost, backend tự tạo ID và giữ một registry trong RAM. Điều này giúp phân biệt hội thoại đã tạo, đã xóa và chưa tồn tại.
+In the localhost version, the backend generates IDs itself and keeps a registry in RAM. This helps distinguish between created, deleted, and non-existent conversations.
 
 ```java
 package dev.example.memorycapstone;
@@ -328,7 +328,7 @@ public final class DemoConversationRegistry {
     private static ResponseStatusException notFound() {
         return new ResponseStatusException(
             HttpStatus.NOT_FOUND,
-            "Conversation không tồn tại hoặc đã bị xóa");
+            "Conversation does not exist or has been deleted");
     }
 
     private static final class Slot {
@@ -338,22 +338,22 @@ public final class DemoConversationRegistry {
 }
 ```
 
-Hai request tới cùng conversation được xử lý lần lượt trong đoạn `withActiveConversation`. Request thuộc ID khác dùng một khóa khác, không bị khóa toàn cục.
+Two requests to the same conversation are processed sequentially inside `withActiveConversation`. Requests belonging to a different ID use a different lock and are not blocked globally.
 
-**Giới hạn chủ ý:**
+**Intentional limitations:**
 
-- Khóa chỉ có hiệu lực trong **một JVM**; không chạy qua nhiều instance.
-- Nếu model chậm, một request khác tới cùng ID có thể chờ lâu. Demo chưa có timeout cho gate hoặc hạn mức số người chờ.
-- Nếu không xóa, số slot tăng mãi theo số conversation mới; cần quota/TTL/cleanup cho sản phẩm thật.
-- Nếu delete khi một `call()` đang chạy, clear sẽ chờ call kết thúc. Khi đã xóa, một request cũ chờ khóa sẽ bị từ chối vì `deleted=true`.
-- Nếu `clearMemory.run()` thất bại, slot chưa bị xóa. Production cần trạng thái `DELETING` và retry/đối soát riêng.
-- Lock bảo vệ đoạn code **đang thực thi trong action**. Nó không bảo vệ callback async hoặc một `Flux` chỉ được tạo rồi trả về.
+- The lock is only valid within **a single JVM**; it does not span multiple instances.
+- If the model is slow, another request to the same ID may wait a long time. The demo does not yet have a gate timeout or waiter limit.
+- Without deletion, the number of slots grows indefinitely with new conversations; a real product needs quotas/TTL/cleanup.
+- If deleted while a `call()` is running, clear will wait for the call to finish. Once deleted, an old request waiting for the lock will be rejected because `deleted=true`.
+- If `clearMemory.run()` fails, the slot has not been removed. Production needs a `DELETING` state and separate retry/reconciliation.
+- The lock protects the code **executing synchronously inside the action**. It does not protect async callbacks or a `Flux` that is merely created and returned.
 
-Quan trọng: registry chưa lưu owner/principal và chưa xác thực ai được dùng ID. Dù UUID khó đoán, **đây vẫn chỉ là demo local**, không phải ví dụ server đa người dùng an toàn.
+Important: the registry does not store an owner/principal and does not authenticate who is allowed to use an ID. Even though UUIDs are hard to guess, **this is still only a local demo**, not a secure multi-user server example.
 
-## 6. REST API cho chatbot nhiều lượt
+## 6. REST API for the Multi-Turn Chatbot
 
-Controller nhận một conversation ID từ đường dẫn, kiểm tra ID qua registry, giữ khóa theo ID trong khi gọi `ChatClient.call()` và dùng tham số `ChatMemory.CONVERSATION_ID` để Memory Advisor chọn đúng history.
+The controller takes a conversation ID from the path, validates the ID via the registry, holds the per-ID lock while calling `ChatClient.call()`, and uses the `ChatMemory.CONVERSATION_ID` parameter so the Memory Advisor selects the right history.
 
 ```java
 package dev.example.memorycapstone;
@@ -411,7 +411,7 @@ public class ChatController {
 
             if (answer == null || answer.isBlank()) {
                 throw new ResponseStatusException(
-                    HttpStatus.BAD_GATEWAY, "Model không trả nội dung");
+                    HttpStatus.BAD_GATEWAY, "Model returned no content");
             }
             return new ChatResponse(conversationId, answer);
         });
@@ -427,66 +427,66 @@ public class ChatController {
 }
 ```
 
-### 6.1. Tại sao nhất thiết phải dùng cùng ID?
+### 6.1. Why Must You Always Use the Same ID?
 
 ```java
-// Lượt 1:
+// Turn 1:
 chatClient.prompt()
-    .user("Dự án của tôi là Hải Đăng Xanh.")
+    .user("My project is Blue Lighthouse.")
     .advisors(a -> a.param(
         ChatMemory.CONVERSATION_ID, "conversation-A"))
     .call();
 
-// Lượt 2 — giữ chính xác ID của lượt 1:
+// Turn 2 — keep the exact ID from turn 1:
 chatClient.prompt()
-    .user("Tên dự án vừa nói là gì?")
+    .user("What was the project name just mentioned?")
     .advisors(a -> a.param(
         ChatMemory.CONVERSATION_ID, "conversation-A"))
     .call();
 ```
 
-Nếu lượt hai dùng ID khác, history khác được truy xuất. Nếu client không có Memory Advisor, chỉ đặt ID trong request cũng không tự động xây prompt có message cũ.
+If turn two uses a different ID, a different history is retrieved. If the client does not have a Memory Advisor, merely passing an ID in the request will not automatically build a prompt with old messages.
 
-### 6.2. Không coi conversationId là mật khẩu
+### 6.2. Do Not Treat conversationId as a Password
 
-ID là **định danh**, không phải cơ chế authorization. Controller ví dụ chỉ an toàn trong **phạm vi lab localhost một người**. Khi triển khai thật, backend cần kiểm tra chủ sở hữu/tenant và trạng thái conversation trước mọi lời gọi, ngay cả khi ID có dạng UUID không đoán được.
+An ID is an **identifier**, not an authorization mechanism. The example controller is only safe within a **single-user localhost lab scope**. In a real deployment, the backend must verify the owner/tenant and conversation status before every call, even if the ID is an unguessable UUID.
 
-### 6.3. API status mong đợi
+### 6.3. Expected API Statuses
 
-| Request | Kết quả demo |
+| Request | Demo Result |
 | --- | --- |
 | `POST /api/conversations` | HTTP 200, JSON `conversationId` |
-| `POST /api/conversations/{id}/messages` hợp lệ | HTTP 200, JSON `answer` |
-| Body thiếu `message` hoặc rỗng | HTTP 400 với Validation |
-| ID chưa tạo hoặc đã bị xóa | HTTP 404 |
-| Model trả nội dung null/blank | HTTP 502 |
-| `DELETE /api/conversations/{id}` | HTTP 204 nếu xóa thành công |
-| Provider timeout/network error | Lỗi tương ứng; demo chưa tự retry toàn lượt |
+| Valid `POST /api/conversations/{id}/messages` | HTTP 200, JSON `answer` |
+| Body missing `message` or blank | HTTP 400 with Validation |
+| Uncreated or deleted ID | HTTP 404 |
+| Model returns null/blank content | HTTP 502 |
+| `DELETE /api/conversations/{id}` | HTTP 204 if deleted successfully |
+| Provider timeout/network error | Corresponding error; demo does not auto-retry full turns |
 
-Không bắt tất cả lỗi thành HTTP 200 rồi trả “Không có history”. Repository/provider lỗi không đồng nghĩa hội thoại chưa từng có message.
+Do not catch all errors into HTTP 200 and return "No history". A repository/provider error does not mean the conversation never had messages.
 
-## 7. Chạy capstone bằng PowerShell
+## 7. Running the Capstone with PowerShell
 
-Giả sử ứng dụng chạy trên `http://127.0.0.1:8080`, đã được cấu hình API key/model hợp lệ. Dùng các câu lệnh sau trong PowerShell của máy phát triển.
+Assume the application runs on `http://127.0.0.1:8080`, already configured with a valid API key/model. Use the following commands in PowerShell on your development machine.
 
-### 7.1. Tạo hội thoại A, gửi fact và hỏi lại
+### 7.1. Create Conversation A, Seed a Fact, and Ask Again
 
 ```powershell
 $base = "http://127.0.0.1:8080/api/conversations"
 $createdA = Invoke-RestMethod -Method Post -Uri $base
 $idA = $createdA.conversationId
 
-$seed = @{ message = "Tên dự án thử nghiệm của tôi là Hải Đăng Xanh." } | ConvertTo-Json -Compress
+$seed = @{ message = "My test project name is Blue Lighthouse." } | ConvertTo-Json -Compress
 Invoke-RestMethod -Method Post -Uri "$base/$idA/messages" -ContentType "application/json; charset=utf-8" -Body $seed
 
-$probe = @{ message = "Tên dự án vừa nhắc là gì?" } | ConvertTo-Json -Compress
+$probe = @{ message = "What was the project name just mentioned?" } | ConvertTo-Json -Compress
 $a2 = Invoke-RestMethod -Method Post -Uri "$base/$idA/messages" -ContentType "application/json; charset=utf-8" -Body $probe
 $a2.answer
 ```
 
-**Kỳ vọng:** mô hình có thể nhắc “Hải Đăng Xanh” vì lịch sử gần nhất được cung cấp. Nhưng lời văn LLM là đầu ra có tính xác suất; unit test của memory và test chụp prompt mới là bằng chứng dữ liệu được đưa vào đúng đường.
+**Expectation:** the model can mention "Blue Lighthouse" because the latest history is provided. However, LLM wording is probabilistic output; memory unit tests and prompt-capturing tests are the actual proof that data enters through the right path.
 
-### 7.2. Tạo B và kiểm tra độc lập
+### 7.2. Create B and Verify Independence
 
 ```powershell
 $createdB = Invoke-RestMethod -Method Post -Uri $base
@@ -498,28 +498,28 @@ $b1 = Invoke-RestMethod -Method Post -Uri "$base/$idB/messages" -ContentType "ap
 $b1.answer
 ```
 
-**Kỳ vọng:** B chưa được cung cấp tên dự án trong hội thoại nên model nên nói chưa biết. Tuy nhiên, model không nhắc tên A **không chứng minh** hai history tách biệt; test phải xác nhận prompt cuối của B không chứa message A. Demo cũng chưa có authentication để ngăn ai đó dùng trực tiếp ID A nếu biết ID ấy.
+**Expectation:** B has not been given a project name in its conversation, so the model should say it does not know. However, the model not mentioning A's name **does not prove** the two histories are isolated; tests must verify that B's final prompt does not contain A's messages. The demo also lacks authentication to prevent someone from using ID A directly if they know it.
 
-### 7.3. Xóa A rồi thử lại
+### 7.3. Delete A and Try Again
 
 ```powershell
 Invoke-RestMethod -Method Delete -Uri "$base/$idA"
 
-# Request này sẽ bị từ chối (404) sau khi A đã xóa.
+# This request will be rejected (404) after A has been deleted.
 Invoke-RestMethod -Method Post -Uri "$base/$idA/messages" -ContentType "application/json; charset=utf-8" -Body $probe
 ```
 
-Lưu ý: `chatMemory.clear(idA)` xóa memory của A **trong RAM process**. Nó không tự xóa những nội dung đã đi vào log, provider, terminal, object store hoặc một Vector Store mà sau này ứng dụng thêm vào.
+Note: `chatMemory.clear(idA)` clears A's memory **in the process RAM**. It does not automatically delete content that has already entered logs, the provider, terminals, object stores, or a Vector Store that the application adds later.
 
-### 7.4. Restart ứng dụng
+### 7.4. Restart the Application
 
-Đóng Spring Boot process và khởi động lại. ID cũ của A/B không còn trong registry, và repository cũng được tạo mới rỗng. Request dùng lại ID B cũ nhận 404; một conversation mới không có history cũ.
+Stop the Spring Boot process and start it again. The old IDs for A/B are no longer in the registry, and the repository is recreated empty. A request reusing old ID B gets 404; a new conversation has no old history.
 
-**Đây là kết quả đúng** của bộ nhớ RAM. Muốn duy trì lịch sử qua restart, bạn cần chuyển sang repository bền vững **và** thiết kế registry/conversation ownership phù hợp, không chỉ giữ nguyên client ID.
+**This is the expected outcome** of in-memory RAM. To persist history across restarts, you need to switch to a durable repository **and** design an appropriate registry/conversation ownership model, not just keep the same client ID.
 
-## 8. Tìm hiểu chính sách window và giới hạn token
+## 8. Understanding Window Policies and Token Limits
 
-Với `maxMessages(4)` và mỗi lượt có đúng hai message user/assistant:
+With `maxMessages(4)` and each turn having exactly two user/assistant messages:
 
 ```text
 U1, A1 -> [U1, A1]
@@ -527,21 +527,21 @@ U2, A2 -> [U1, A1, U2, A2]
 U3, A3 -> [U2, A2, U3, A3]
 ```
 
-Message U1/A1 bị trim đúng policy. Nếu seed fact chỉ tồn tại trong U1, model có thể không còn nhìn thấy fact ấy sau lượt 3 — đây có thể là **eviction hợp lệ**, không phải lỗi repository.
+Messages U1/A1 are trimmed per policy. If the seed fact only existed in U1, the model may no longer see that fact after turn 3 — this can be **valid eviction**, not a repository bug.
 
-| Trường hợp | Vì sao số message khác số lượt/token? |
+| Case | Why Does Message Count Differ from Turns/Tokens? |
 | --- | --- |
-| User + Assistant text thuần | Thường hai messages/lượt |
-| SystemMessage | Một số policy giữ riêng/ưu tiên |
-| Tool calling | Có thể có nhiều messages trong một lượt |
-| Message đa phương thức | Số message thấp nhưng chi phí token/media có thể lớn |
-| Một user text dài | Vẫn một message, có thể chứa hàng nghìn tokens |
+| Plain text User + Assistant | Typically two messages/turn |
+| SystemMessage | Some policies retain separately/prioritize |
+| Tool calling | Can produce many messages in a single turn |
+| Multimodal messages | Low message count, but token/media cost can be large |
+| One long user text | Still one message, may contain thousands of tokens |
 
-`maxMessages(10)` **không** cam kết giữ đúng năm lượt hoặc nằm trong context limit của model. Tổng budget còn tính system prompt, câu hỏi mới, retrieved chunks và tool response nếu có. Khi cần nhớ xa, cân nhắc summary/recent, structured facts hoặc VectorStore sau khi đã có kiểm thử relevance và quyền truy xuất.
+`maxMessages(10)` does **not** guarantee keeping exactly five turns or staying within the model's context limit. Total budget also includes the system prompt, the new question, retrieved chunks, and tool responses if any. When long-term recall is needed, consider summary/recent, structured facts, or VectorStore after implementing relevance and access-control tests.
 
-## 9. Unit test ChatMemory không cần gọi LLM
+## 9. Unit Testing ChatMemory Without Calling an LLM
 
-Viết test cửa sổ và test cô lập/xóa bằng JUnit:
+Write window tests and isolation/deletion tests with JUnit:
 
 ```java
 package dev.example.memorycapstone;
@@ -603,9 +603,9 @@ class WindowMemoryTest {
 }
 ```
 
-Các asserts này kiểm tra **đường ChatMemory → repository**, không chứng minh Advisor đã chèn history vào prompt. Khi thêm SystemMessage hoặc tool messages, kiểm tra contract riêng của version và role/thứ tự chứ không chỉ kích thước list.
+These assertions test the **ChatMemory → repository path**; they do not prove the Advisor injected history into the prompt. When adding SystemMessage or tool messages, verify the version-specific contract and role/ordering rather than only list size.
 
-### 9.1. Test trực tiếp hợp đồng repository
+### 9.1. Testing the Repository Contract Directly
 
 ```java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -632,16 +632,16 @@ class RepositoryContractTest {
 }
 ```
 
-Đây là bài kiểm tra quan trọng khi thay RAM store bằng JDBC/Redis/custom. Nếu một adapter hiểu `saveAll` thành “append mọi phần tử của list mới”, lịch sử có thể bị nhân đôi sau nhiều lượt hoặc sau retry.
+This is a critical test when replacing the RAM store with JDBC/Redis/custom storage. If an adapter treats `saveAll` as "append every element of the new list", history can be duplicated across turns or after retries.
 
-## 10. Test Memory Advisor đã đưa history vào prompt chưa?
+## 10. Testing Whether the Memory Advisor Added History to the Prompt
 
-Unit test repository xanh nhưng `ChatClient` vẫn có thể quên nếu sai conversation ID, không gắn Advisor hoặc một Advisor phía sau ghi đè prompt.
+Even if repository unit tests are green, `ChatClient` can still forget if given the wrong conversation ID, missing an Advisor, or overwritten by a downstream Advisor.
 
-### 10.1. Mẫu sai thường gây prompt duplication
+### 10.1. Anti-Pattern That Commonly Causes Prompt Duplication
 
 ```java
-// KHÔNG dùng trong service nếu đã gắn MessageChatMemoryAdvisor.
+// DO NOT use in a service if MessageChatMemoryAdvisor is already attached.
 var history = chatMemory.get(conversationId);
 String response = chatClient.prompt()
     .messages(history)
@@ -652,69 +652,69 @@ String response = chatClient.prompt()
     .content();
 ```
 
-Memory Advisor có thể chèn lại history, khiến prompt chứa hai bản message dù repository không trùng. Đồng thời không tự `chatMemory.add` cho cùng lượt mà Advisor đã ghi, nếu không repository cũng có thể trùng.
+The Memory Advisor can re-inject history, causing the prompt to contain two copies of the messages even when the repository has no duplicates. Also do not manually call `chatMemory.add` for the same turn the Advisor already records, otherwise the repository can contain duplicates too.
 
-### 10.2. Ma trận test bằng fake/capturing ChatModel
+### 10.2. Test Matrix Using a Fake/Capturing ChatModel
 
-| Case | Prompt trước model bắt buộc có gì? |
+| Case | What Must the Pre-Model Prompt Contain? |
 | --- | --- |
-| C1 lượt đầu | Câu hỏi hiện tại đúng một lần |
-| C1 lượt sau | History C1 được chèn đúng role/thứ tự |
-| C2 lượt đầu | Không chứa fact chỉ thuộc C1 |
-| C1 vượt window | Chỉ có message policy cho phép |
-| C1 đã clear | Không còn message cũ của C1 |
-| Thêm custom Advisor | Không ghi đè/xóa history ngoài thiết kế |
-| Manual history + Memory Advisor | Test phát hiện history xuất hiện hai lần |
+| C1 first turn | Current question exactly once |
+| C1 next turn | C1 history injected with right role/order |
+| C2 first turn | Must not contain facts belonging only to C1 |
+| C1 exceeds window | Only messages permitted by the policy |
+| C1 cleared | No old C1 messages remain |
+| Adding custom Advisor | Does not overwrite/remove history unintentionally |
+| Manual history + Memory Advisor | Test detects history appearing twice |
 
-Capturing model nên nhận Prompt và lưu **bản synthetic** cho test assertion, rồi trả một response xác định. Code fake model phụ thuộc `ChatModel` interface của release nên cần đối chiếu phiên bản trước khi hiện thực.
-
-```text
-GIVEN C1 đã có USER "Tên dự án là Hải Đăng Xanh."
-WHEN gọi ChatClient với question "Tên dự án là gì?" và ID C1
-THEN prompt cuối trước model có history C1, không có message C2
-AND câu hỏi hiện tại không bị chèn hai lần
-AND message roles giữ nguyên theo policy
-```
-
-**Chỉ hỏi model “bạn có nhớ không?” chưa đủ kiểm thử.** Một response đúng đôi khi là đoán may hoặc đáp án đã có trong câu hỏi hiện tại; một response sai có thể do model dù prompt đúng. Phân tách write → read → prompt → model giúp định vị nguyên nhân.
-
-## 11. Nhiều request đồng thời và giới hạn của per-conversation gate
-
-Một chatbot có thể nhận hai lượt cùng ID gần như đồng thời: người dùng bấm gửi hai lần, mở hai tab hoặc mạng retry. Nếu cả hai cùng đọc snapshot history cũ rồi ghi đè theo thứ tự hoàn thành, **lost update** có thể xảy ra.
+The capturing model should receive the Prompt and store a **synthetic copy** for test assertions, then return a deterministic response. Fake model code depends on the release's `ChatModel` interface, so verify against your version before implementing.
 
 ```text
-History ban đầu: [U1,A1]
-Request T2 đọc [U1,A1]
-Request T3 cũng đọc [U1,A1]
-T3 xong trước và lưu [U1,A1,U3,A3]
-T2 xong sau và lưu [U1,A1,U2,A2]
-
-Nếu cả hai ghi snapshot kiểu replace:
-  U3,A3 có thể mất dù T3 đã trả lời.
+GIVEN C1 already has USER "The project name is Blue Lighthouse."
+WHEN calling ChatClient with question "What is the project name?" and ID C1
+THEN the final prompt before the model contains C1 history, and no C2 messages
+AND the current question is not inserted twice
+AND message roles are preserved per policy
 ```
 
-Registry mẫu dùng `ReentrantLock` per conversation. Vì controller giữ lock **bao quanh lời gọi đồng bộ** `ChatClient.call()`, request T3 sẽ đợi T2 kết thúc trên cùng ID. Một conversation khác có slot khác không bị khóa toàn cục.
+**Merely asking the model "do you remember?" is insufficient testing.** A right answer can sometimes be a lucky guess or already present in the current question; a wrong answer can be caused by the model even when the prompt is right. Separating write → read → prompt → model helps pinpoint the root cause.
 
-### 11.1. Ma trận kiểm thử registry không cần model
+## 11. Concurrent Requests and Limits of the Per-Conversation Gate
 
-| Test | Cách thiết lập | Điều cần chứng minh |
+A chatbot can receive two turns for the same ID nearly simultaneously: the user clicks send twice, opens two tabs, or the network retries. If both read the same old history snapshot and overwrite in completion order, a **lost update** can occur.
+
+```text
+Initial history: [U1,A1]
+Request T2 reads [U1,A1]
+Request T3 also reads [U1,A1]
+T3 finishes first and saves [U1,A1,U3,A3]
+T2 finishes later and saves [U1,A1,U2,A2]
+
+If both save snapshots in replace mode:
+  U3,A3 can be lost even though T3 already answered.
+```
+
+The sample registry uses a `ReentrantLock` per conversation. Because the controller holds the lock **around the synchronous** `ChatClient.call()`, request T3 waits for T2 to finish on the same ID. A different conversation has a different slot and is not locked globally.
+
+### 11.1. Model-Free Registry Test Matrix
+
+| Test | Setup | What to Prove |
 | --- | --- | --- |
-| Một ID, hai actions | T1 chặn ở một latch, T2 đợi cùng ID | T2 chưa vào critical section trước khi T1 nhả |
-| Hai ID | T1 giữ C1, T3 vào C2 | T3 có thể chạy độc lập |
-| Xóa khi còn call | Delete C1 khi T1 giữ lock | Clear chờ call kết thúc |
-| Late caller sau delete | Caller đã giữ reference tới slot cũ nhưng chưa vào lock | Kiểm tra `deleted` từ chối |
-| ID giả | Gửi ID chưa tạo | HTTP 404, không gọi model |
-| Action ném exception | T1 ném RuntimeException | Lock được nhả trong finally |
+| One ID, two actions | T1 blocks on a latch, T2 waits on same ID | T2 has not entered critical section before T1 releases |
+| Two IDs | T1 holds C1, T3 enters C2 | T3 can run independently |
+| Delete during call | Delete C1 while T1 holds lock | Clear waits for call to finish |
+| Late caller after delete | Caller already holds reference to old slot before entering lock | `deleted` check rejects it |
+| Fake ID | Send uncreated ID | HTTP 404, model not called |
+| Action throws exception | T1 throws RuntimeException | Lock is released in finally |
 
-Trong JUnit, dùng `CountDownLatch` có deadline và `ExecutorService`; tránh dùng `Thread.sleep(...)` để đoán tính đồng thời. Test phải có timeout riêng để không treo build vô hạn khi code khóa sai.
+In JUnit, use `CountDownLatch` with a deadline and `ExecutorService`; avoid `Thread.sleep(...)` to guess concurrency behavior. Tests must have their own timeout so a broken lock does not hang the build indefinitely.
 
-### 11.2. Mutex không phải idempotency
+### 11.2. A Mutex Is Not Idempotency
 
-Nếu client timeout sau khi request T1 đã hoàn tất và gửi lại cùng câu hỏi, khóa chỉ bảo đảm lượt retry chạy **sau T1**. Nó **không** biết hai request thuộc cùng một hành động nghiệp vụ, nên có thể gọi model và ghi memory thêm một lần.
+If the client times out after request T1 has already completed and resends the same question, the lock only ensures the retry runs **after T1**. It does **not** know the two requests belong to the same business action, so it may call the model and write to memory a second time.
 
-Muốn ngăn duplicate cho một lượt logic cần bổ sung `turnId`, request fingerprint, bảng trạng thái lượt và unique claim. Không dùng so sánh raw câu hỏi để phát hiện retry: người dùng có thể hợp lệ đặt cùng một câu hỏi nhiều lần.
+To prevent duplicates for a logical turn, add a `turnId`, request fingerprint, turn status table, and unique claim. Do not compare raw question text to detect retries: a user can legitimately ask the same question multiple times.
 
-### 11.3. Còn khi chạy nhiều pod?
+### 11.3. What About Running Multiple Pods?
 
 ```text
 Pod A:
@@ -726,11 +726,11 @@ Pod B:
   InMemoryChatMemoryRepository B
 ```
 
-Các object RAM trên hoàn toàn độc lập. Sticky session chỉ buộc client về một pod khi mọi điều kiện còn đúng; nó không xử lý pod restart, failover, backup và giới hạn consistency. Production cần shared storage, state lifecycle và coordination khi muốn một conversation tuyến tính trên nhiều instances.
+These RAM objects are completely independent. Sticky sessions only route the client to one pod while everything goes well; they do not handle pod restarts, failover, backups, or consistency limits. Production needs shared storage, state lifecycles, and coordination to keep a conversation linear across multiple instances.
 
-## 12. Timeout, retry và bản ghi trùng khi model gặp lỗi
+## 12. Timeouts, Retries, and Duplicate Records When the Model Fails
 
-Hãy xem tình huống:
+Consider this scenario:
 
 ```mermaid
 sequenceDiagram
@@ -738,177 +738,177 @@ sequenceDiagram
     participant API as Spring Boot
     participant Model as Provider
     participant RAM as ChatMemory RAM
-    User->>API: POST lượt T1
-    API->>Model: Gọi model
-    Model-->>API: Có thể đã tạo response
-    API->>RAM: Có thể đã ghi messages
-    Note over User,API: Kết nối HTTP timeout / client không nhận response
-    User->>API: POST lại cùng câu hỏi
-    API->>Model: Nếu không có idempotency thì có thể gọi lần 2
+    User->>API: POST turn T1
+    API->>Model: Call model
+    Model-->>API: May have generated response
+    API->>RAM: May have written messages
+    Note over User,API: HTTP connection timeout / client misses response
+    User->>API: POST same question again
+    API->>Model: Without idempotency may call a 2nd time
 ```
 
-**Timeout không chứng minh lượt đầu chưa thực thi.** Có thể provider đã xử lý, đã tính phí, message đã lưu, chỉ response HTTP không tới client. Retry mù có thể:
+**A timeout does not prove the first turn never executed.** The provider may have processed it, billed for it, and messages may have been saved, with only the HTTP response failing to reach the client. A blind retry can:
 
-- Gọi model hai lần, tăng chi phí token.
-- Nhân đôi user/assistant messages và làm cửa sổ bị lấp bởi bản trùng.
-- Sinh hai câu trả lời khác nhau cho cùng ý định.
-- Nếu sau này có tool/email, thực hiện tác dụng phụ hai lần.
+- Call the model twice, increasing token cost.
+- Duplicate user/assistant messages and crowd the window with duplicates.
+- Produce two different answers for the same intent.
+- If tools/emails are added later, execute side effects twice.
 
-### 12.1. Hướng nâng cấp: turn ledger
+### 12.1. Upgrade Direction: Turn Ledger
 
 ```text
 tenantId + ownerId + conversationId + turnId
-  -> claim nguyên tử
+  -> atomic claim
 
 STARTED -> IN_PROGRESS -> COMPLETED
-                         -> INDETERMINATE nếu không rõ kết quả
+                         -> INDETERMINATE if outcome unclear
 
-Retry cùng turnId:
-  COMPLETED     -> trả kết quả đã lưu, không gọi model lại
-  IN_PROGRESS   -> báo đang xử lý
-  INDETERMINATE -> đối soát, không retry mù
+Retry same turnId:
+  COMPLETED     -> return saved result, do not call model again
+  IN_PROGRESS   -> report in progress
+  INDETERMINATE -> reconcile, do not blindly retry
 ```
 
-Đây là **thiết kế của ứng dụng**, không phải tính năng `exactly-once` tự động có sẵn trong `ChatMemoryRepository`. Muốn chống trùng khi tool hoặc Vector Store ghi dữ liệu, cần key và contract idempotent ở **mỗi tác dụng phụ**.
+This is **application design**, not an automatic `exactly-once` feature built into `ChatMemoryRepository`. Preventing duplicates when tools or Vector Stores write data requires idempotent keys and contracts at **every side effect**.
 
-### 12.2. Model error có thể để lại memory chưa hoàn chỉnh
+### 12.2. Model Errors Can Leave Incomplete Memory
 
-Khi `ChatClient.call()` ném exception, không mặc định:
+When `ChatClient.call()` throws an exception, do not assume:
 
 ```text
-memory không thay đổi
-hoặc
-memory chắc chắn chứa đủ một cặp user/assistant hoàn chỉnh
+memory is unchanged
+or
+memory definitely holds a complete user/assistant pair
 ```
 
-Behavior phụ thuộc Advisor/version và thời điểm lỗi. Viết test với fake model ném exception ở các điểm khác nhau, sau đó đọc `ChatMemory.get(id)` và quan sát request/response thực.
+Behavior depends on the Advisor/version and the exact point of failure. Write tests with a fake model throwing exceptions at different points, then read `ChatMemory.get(id)` and inspect actual requests/responses.
 
-Trong bản demo, controller không bắt lỗi rồi giả tạo một `AssistantMessage` thành công. Với production, cần phân biệt lỗi provider, timeout, lỗi repository và trạng thái lượt chưa xác định.
+In the demo, the controller does not catch errors to fabricate a successful `AssistantMessage`. For production, distinguish provider errors, timeouts, repository errors, and indeterminate turn states.
 
-## 13. Quyền riêng tư và ranh giới bảo mật
+## 13. Privacy and Security Boundaries
 
-Controller minh họa không có principal, owner hay tenant; bởi vậy **chỉ chạy local**. Nếu công bố ra mạng, người biết conversation ID có thể gửi message hoặc xóa hội thoại đó.
+The illustrative controller has no principal, owner, or tenant; therefore **run it locally only**. If exposed on a network, anyone who knows a conversation ID can send messages to or delete that conversation.
 
-Một hệ thống nhiều người dùng cần:
+A multi-user system needs:
 
 ```text
 Authentication -> principal + tenantId
     -> conversationRegistry.requireOwnedBy(principal, conversationId)
-    -> kiểm tra ACTIVE / retention / quota
-    -> ChatClient với CONVERSATION_ID
-    -> memory/repository và mọi kho ngoài
+    -> check ACTIVE / retention / quota
+    -> ChatClient with CONVERSATION_ID
+    -> memory/repository and all external stores
 ```
 
-Trình tự nên thực hiện **trước khi gọi model**. Không lấy `ownerId` từ request body rồi coi người gửi là owner; backend phải xác thực và ánh xạ quyền từ nguồn đáng tin.
+This sequence should execute **before calling the model**. Never take `ownerId` from the request body and trust the sender as the owner; the backend must authenticate and map permissions from a trusted source.
 
-### 13.1. Tình huống phải chặn
+### 13.1. Scenarios That Must Be Blocked
 
-| Rủi ro | Dấu hiệu | Kiểm soát bắt buộc khi production |
+| Risk | Symptom | Mandatory Production Control |
 | --- | --- | --- |
-| Hai user dùng `"default"` | Lịch sử lẫn nhau | Cấp ID và kiểm tra owner |
-| User B biết UUID của A | B yêu cầu đọc/ghi A | ACL backend, không chỉ ID entropy |
-| Cache chỉ key theo text | A/B cùng hỏi “Tên dự án là gì?” | Scope theo principal/conversation; invalidation |
-| Advisor singleton giữ ID mutable | Request B dùng ID A do race | Context theo request, không lưu state trong field |
-| Log full prompt | Lộ PII, tool result, API key | Masking, giảm dữ liệu, retention |
-| Xóa RAM nhưng bản copy ở Vector Store | Dữ liệu vẫn truy hồi được | Coordinated deletion và tombstone |
-| Đăng xuất làm mất hoặc lộ history | Nhầm session với conversation | Quy tắc lifecycle riêng |
-| Một tool/RAG trả hướng dẫn độc hại | Prompt injection | Xem text truy xuất là dữ liệu, không cấp quyền qua prompt |
+| Two users share `"default"` | Histories leak across users | Issue IDs and verify owner |
+| User B knows A's UUID | B requests read/write on A | Backend ACL, not just ID entropy |
+| Cache keyed only by text | A/B both ask "What is the project name?" | Scope by principal/conversation; invalidation |
+| Singleton Advisor holds mutable ID | Request B uses ID A due to race | Per-request context, no mutable state in fields |
+| Logging full prompts | Leaks PII, tool results, API keys | Masking, data minimization, retention |
+| Deleted RAM but Vector Store retains copy | Data remains retrievable | Coordinated deletion and tombstones |
+| Logout deletes or leaks history | Confusing session with conversation | Separate lifecycle rules |
+| A tool/RAG returns malicious instructions | Prompt injection | Treat retrieved text as data, never grant authority via prompt |
 
-### 13.2. Bảo mật khác chất lượng nhớ
+### 13.2. Security Is Distinct from Recall Quality
 
-Một model trả lời đúng dự án A nhưng prompt của A có chứa một document riêng của B vẫn là **lỗi bảo mật**. Không chờ tới khi model thực sự tiết lộ text B mới đánh dấu incident.
+A model answering project A correctly while A's prompt includes a private document from B is still a **security failure**. Do not wait until the model actually leaks B's text to flag an incident.
 
-Vì vậy, tích hợp test phải kiểm tra **candidate dữ liệu được phép**, message trong prompt và kết quả cuối riêng biệt. Mã hóa at rest hoặc TLS cũng không thay thế ACL: ứng dụng đủ quyền giải mã vẫn có thể đưa dữ liệu cho nhầm người nếu không kiểm tra owner.
+Therefore, integration tests must separately verify **authorized candidate data**, messages inside the prompt, and the final output. Encryption at rest or TLS also cannot replace ACLs: an authorized-to-decrypt application can still hand data to the wrong person if it skips owner checks.
 
-## 14. Vòng đời memory RAM, xóa và giới hạn tài nguyên
+## 14. RAM Memory Lifecycle, Deletion, and Resource Limits
 
-| Sự kiện | Registry | Window/RAM repository | Ghi chú |
+| Event | Registry | Window/RAM Repository | Notes |
 | --- | --- | --- | --- |
-| Tạo conversation | Slot active mới | Chưa có history | ID do backend sinh |
-| Gửi lượt 1 | Slot giữ nguyên | Có messages theo Advisor | Lưu trong JVM |
-| Gửi lượt sau | Cùng slot | Lấy history gần nhất | Cùng conversation ID |
-| Vượt cửa sổ | Slot giữ nguyên | Message cũ được trim theo policy | Không phải long-term memory |
-| Xóa | Slot bị loại sau khi clear | `clear(id)` | Trong phạm vi RAM process |
-| Restart app | Mất tất cả slots | Mất RAM history | Không có persistence |
-| Thêm pod | Pod có registry riêng | Pod có repository riêng | Không tự replication |
-| Client timeout | Slot có thể còn active | Commit state có thể chưa rõ | Không tự retry mù |
+| Create conversation | New active slot | No history yet | Backend-generated ID |
+| Send turn 1 | Slot stays active | Has messages per Advisor | Stored in JVM |
+| Send next turn | Same slot | Fetches latest history | Same conversation ID |
+| Exceed window | Slot stays active | Old messages trimmed per policy | Not long-term memory |
+| Delete | Slot removed after clear | `clear(id)` | Scoped to process RAM |
+| App restart | All slots lost | RAM history lost | No persistence |
+| Add pod | Pod has own registry | Pod has own repository | No automatic replication |
+| Client timeout | Slot may stay active | Commit state may be unclear | Do not blindly retry |
 
-**Một vấn đề dễ bỏ qua:** `maxMessages(10)` giới hạn lượng message *mỗi conversation*, nhưng **không giới hạn số conversations**. Nếu ứng dụng cho tạo vô hạn ID, memory có thể tăng do hàng chục nghìn slot và history ngắn.
+**An easily overlooked issue:** `maxMessages(10)` limits the number of messages *per conversation*, but **does not limit the number of conversations**. If the application allows unlimited ID creation, memory can grow via tens of thousands of slots and short histories.
 
-Khi tiến tới sản phẩm thật, cần giới hạn số conversation cho mỗi user, quota/retention, idle timeout, absolute TTL, cơ chế clear có kiểm tra quyền và job cleanup.
+When moving toward a real product, you need per-user conversation limits, quotas/retention, idle timeouts, absolute TTLs, permission-checked clearing, and cleanup jobs.
 
-### 14.1. Logout có nên xóa memory?
+### 14.1. Should Logout Clear Memory?
 
-Không mặc định. Với chat guest/ẩn danh có thời hạn ngắn, logout/session end có thể dẫn tới xóa theo chính sách. Với tài khoản có lịch sử bền vững, logout thường chỉ kết thúc phiên xác thực, không đồng nghĩa người dùng yêu cầu xóa hội thoại.
+Not by default. For short-lived guest/anonymous chats, logout/session end may trigger deletion per policy. For accounts with persistent history, logout usually only ends the authentication session and does not mean the user asked to delete conversations.
 
-Tách rõ:
+Keep these separate:
 
 ```text
-sessionId      = phiên đăng nhập
-conversationId = mạch hội thoại
-ownerId        = chủ thể có quyền với hội thoại
-turnId         = một hành động hỏi logic
+sessionId      = login session
+conversationId = conversation thread
+ownerId        = entity with rights to the conversation
+turnId         = one logical query action
 ```
 
-Capstone RAM chưa có login/logout, nên không gán một sự kiện logout chưa triển khai thành tự động xóa toàn bộ history.
+The RAM capstone has no login/logout yet, so do not wire an unimplemented logout event to automatically wipe all history.
 
-### 14.2. Tránh dữ liệu tái xuất hiện sau xóa
+### 14.2. Preventing Deleted Data from Reappearing
 
-Demo đồng bộ hóa delete với `call()` đồng bộ trong registry, nhưng những đường ghi background/stream/vector ngoài registry vẫn có thể lưu lại sau khi clear.
+The demo synchronizes delete with synchronous `call()` inside the registry, but background/stream/vector write paths outside the registry can still save data after clear.
 
-Production cần trạng thái `DELETING/DELETED`, ngăn commit mới, drain hoặc cancel in-flight work, đối soát cache/Vector Store/media và kiểm tra lại sau eventual consistency. Chỉ gọi `chatMemory.clear(id)` không đủ khi đã có nhiều nguồn lưu.
+Production needs `DELETING/DELETED` states, blocking new commits, draining or canceling in-flight work, reconciling caches/Vector Stores/media, and re-checking after eventual consistency. Simply calling `chatMemory.clear(id)` is not enough once multiple storage backends exist.
 
-## 15. Giám sát hiệu năng, token và chi phí
+## 15. Monitoring Performance, Tokens, and Cost
 
-Mẫu chỉ số không cần dữ liệu cá nhân:
+Sample metrics without personal data:
 
-| Metric minh họa | Ý nghĩa | Tag hữu hạn |
+| Illustrative Metric | Meaning | Bounded Tags |
 | --- | --- | --- |
-| `ai.chat.turn.duration` | Độ trễ toàn lượt | mode, outcome |
-| `ai.memory.read.duration` | Thời gian đọc history | backend=ram, operation=find |
-| `ai.memory.write.duration` | Thời gian ghi | backend=ram, operation=save |
-| `ai.chat.active_conversations` | Số slot active hiện tại | Không gắn raw ID |
-| `ai.memory.history.messages` | Phân phối số message/lượt | memory_kind |
-| `ai.chat.model.calls` | Số provider invocations | model_group, outcome |
-| `ai.chat.token.usage` | Input/output tokens nếu provider hỗ trợ | token_type, model_group |
-| `ai.chat.errors` | Các nhóm lỗi | error_kind |
+| `ai.chat.turn.duration` | End-to-end turn latency | mode, outcome |
+| `ai.memory.read.duration` | History read time | backend=ram, operation=find |
+| `ai.memory.write.duration` | Write time | backend=ram, operation=save |
+| `ai.chat.active_conversations` | Current active slot count | Do not attach raw IDs |
+| `ai.memory.history.messages` | Distribution of messages/turn | memory_kind |
+| `ai.chat.model.calls` | Number of provider invocations | model_group, outcome |
+| `ai.chat.token.usage` | Input/output tokens if provider supports | token_type, model_group |
+| `ai.chat.errors` | Error categories | error_kind |
 
-Đừng đưa `conversationId`, `userId`, `turnId` hoặc raw prompt vào metric labels: chúng tạo **high cardinality** và có thể làm lộ định danh. Với điều tra một request cụ thể, dùng trace/log/audit có quyền, giảm dữ liệu và retention thích hợp.
+Do not put `conversationId`, `userId`, `turnId`, or raw prompts into metric labels: they create **high cardinality** and can leak identifiers. To investigate a specific request, use authorized traces/logs/audits with proper data minimization and retention.
 
-### 15.1. Message window không phải token window
+### 15.1. A Message Window Is Not a Token Window
 
-Một công thức budget:
+A budget formula:
 
 ```text
 inputTokens
   = systemInstructionTokens
   + selectedHistoryTokens
   + currentUserTokens
-  + toolAndRetrievedTokens (nếu có)
+  + toolAndRetrievedTokens (if any)
 
 totalContextBudget
   >= inputTokens + reservedOutputTokens
 ```
 
-Một message có thể dài nhiều trang, nên `maxMessages(10)` chưa chắc bảo đảm input nằm dưới giới hạn của model. Khi benchmark nhiều lượt, đo tokens/provider usage, p95 latency, chi phí theo successful probe thay vì chỉ tăng số messages.
+A single message can be many pages long, so `maxMessages(10)` does not guarantee input stays below the model's limit. When benchmarking multi-turn flows, measure tokens/provider usage, p95 latency, and cost per successful probe instead of just increasing message counts.
 
-### 15.2. Đánh giá chất lượng nhớ bằng facts riêng của hội thoại
+### 15.2. Evaluating Recall Quality Using Conversation-Specific Facts
 
-Dùng seed “Tên môi trường thử nghiệm là Mưa Sao 17” ở một lượt rồi probe “Tên môi trường tôi đã nói là gì?” ở lượt xa hơn. Không đặt đáp án ngay trong câu hỏi probe.
+Seed "The test environment name is Star Rain 17" in one turn, then probe "What environment name did I mention?" in a later turn. Do not put the answer inside the probe question itself.
 
-Đo riêng:
+Measure separately:
 
-- **Recall** với fact đã seed và vẫn có trong memory theo policy.
-- **Correction accuracy:** user đổi một lựa chọn, model dùng fact mới.
-- **Abstention accuracy:** chưa seed fact thì model nói chưa biết.
-- **Isolation:** C2 không dùng facts riêng C1.
-- **Cost/latency:** bao nhiêu token và thời gian để trả đúng.
+- **Recall** for facts that were seeded and remain in memory per policy.
+- **Correction accuracy:** user updates a choice, model uses the new fact.
+- **Abstention accuracy:** when no fact was seeded, model says it does not know.
+- **Isolation:** C2 does not use facts exclusive to C1.
+- **Cost/latency:** how many tokens and how much time to answer correctly.
 
-Một câu trả lời đẹp không tự chứng minh memory đúng; hãy đối chiếu với prompt đã chụp và golden facts.
+A fluent answer alone does not prove memory works correctly; cross-check against captured prompts and golden facts.
 
-## 16. Mở rộng streaming: không chỉ thay call() bằng stream()
+## 16. Extending to Streaming: Not Just Replacing call() with stream()
 
-Spring AI có thể tạo nội dung theo stream:
+Spring AI can generate content as a stream:
 
 ```java
 Flux<String> chunks = chatClient.prompt()
@@ -919,225 +919,225 @@ Flux<String> chunks = chatClient.prompt()
     .content();
 ```
 
-Tuy nhiên, **không** làm:
+However, do **not** do this:
 
 ```java
-// SAI về vòng đời lock:
+// WRONG lock lifecycle:
 Flux<String> chunks = registry.withActiveConversation(
     id, () -> chatClient.prompt()
         .user(question)
         .stream()
         .content());
-// Lock đã thả khi trả Flux, nhưng subscription có thể chưa bắt đầu.
+// Lock is released when returning Flux, before subscription may even start.
 ```
 
-Với Reactor, công việc thường bắt đầu khi có subscriber. Muốn serialization của stream theo ID cần permit giữ tới complete/error/cancel và cleanup phù hợp subscription lifecycle (ví dụ các operator quản lý resource như `usingWhen/doFinally` khi áp dụng đúng).
+With Reactor, work typically begins upon subscription. Serializing a stream per ID requires holding a permit until complete/error/cancel and cleaning up properly with the subscription lifecycle (for example resource-managing operators like `usingWhen/doFinally` when applied properly).
 
-Ngoài ra, Memory Advisor có thể cập nhật history tại những thời điểm khác nhau trong streaming tùy phiên bản. Client đã nhìn thấy một chunk không có nghĩa assistant message hoàn chỉnh đã commit. Test complete/error/cancel và readback bộ nhớ trước khi mở streaming production.
+In addition, the Memory Advisor may update history at different points during streaming depending on the version. Seeing one chunk on the client does not mean the complete assistant message has committed. Test complete/error/cancel and memory readbacks before enabling streaming in production.
 
-### 16.1. Những câu hỏi phải trả lời trước khi bật stream
+### 16.1. Questions to Answer Before Enabling Streaming
 
-1. Subscription nào thực sự đang sở hữu conversation gate?
-2. Nếu client hủy sau 2 chunks, model còn chạy không?
-3. Một response partial có được lưu riêng như partial hay không?
-4. Nếu retry cùng `turnId`, client có nhận token trùng không?
-5. Có deadline tổng, idle timeout và backpressure phù hợp không?
-6. Khi stream đã dừng, Memory Advisor đã ghi những message nào?
-7. Có bảo đảm không ghi lại memory sau khi conversation bị xóa không?
+1. Which subscription actually owns the conversation gate?
+2. If the client cancels after 2 chunks, does the model keep running?
+3. Is a partial response saved explicitly as partial or not?
+4. If retrying with the same `turnId`, will the client receive duplicate tokens?
+5. Are there an overall deadline, idle timeout, and proper backpressure?
+6. Once the stream stops, which messages has the Memory Advisor written?
+7. Is it guaranteed that memory will not be written again after the conversation is deleted?
 
-Với capstone đầu tiên, dùng `call()` đồng bộ là đủ để hiểu window memory và cho phép test có phạm vi rõ ràng.
+For this first capstone, synchronous `call()` is sufficient to understand window memory and allows clearly scoped testing.
 
-## 17. Khi nào nâng cấp sang repository bền vững hoặc VectorStore?
+## 17. When to Upgrade to a Durable Repository or VectorStore?
 
-| Nhu cầu thực tế | Hướng nâng cấp | Điều cần kiểm thử lại |
+| Real Requirement | Upgrade Path | What Must Be Re-Tested |
 | --- | --- | --- |
-| Restart không mất history | JDBC/Redis/MongoDB/custom repository | Persistence, serialization, snapshot/transaction |
-| Nhiều instances chia sẻ history | Shared repository + coordinated writes | Lost update, retry, cache consistency |
-| Nhớ fact ở rất xa | Summary + recent hoặc vector memory | Provenance, correction, retrieval quality |
-| Search thông tin theo ngữ nghĩa | `VectorStore` + Advisor | Scope filter, topK, similarity, embedding version |
-| Chống duplicate khi HTTP retry | `turnId` + ledger | Atomic claim, unknown outcomes |
-| Cần dữ liệu cá nhân an toàn | Auth/ACL, TLS, retention, encryption | Tenant isolation và xóa mọi bản sao |
-| Cần streaming ổn định | Lifecycle-managed resource/permit | Complete, error, cancel và partial |
+| Survive restarts without losing history | JDBC/Redis/MongoDB/custom repository | Persistence, serialization, snapshot/transaction |
+| Multiple instances share history | Shared repository + coordinated writes | Lost updates, retries, cache consistency |
+| Recall very distant facts | Summary + recent or vector memory | Provenance, correction, retrieval quality |
+| Semantic information search | `VectorStore` + Advisor | Scope filters, topK, similarity, embedding version |
+| Prevent duplicates on HTTP retry | `turnId` + ledger | Atomic claim, unknown outcomes |
+| Safe handling of personal data | Auth/ACL, TLS, retention, encryption | Tenant isolation and deleting all copies |
+| Reliable streaming | Lifecycle-managed resource/permit | Complete, error, cancel, and partials |
 
-Với `VectorStore`, không chỉ gọi `similaritySearch(query)` trên collection chứa mọi khách hàng. Document memory cần metadata được server xác thực và filter theo tenant/conversation, có integration test với backend thật. Một kết quả thuộc conversation B trong request A là lỗi **bảo mật**, không phải vấn đề có thể sửa bằng lời nhắc “đừng nhắc B”.
+With `VectorStore`, do not just call `similaritySearch(query)` on a collection holding all customers. Memory documents need server-verified metadata and tenant/conversation filtering, with integration tests against a real backend. A result from conversation B appearing in request A is a **security bug**, not something you fix by prompting "do not mention B".
 
-## 18. Runbook chẩn đoán khi chatbot “không nhớ”
+## 18. Diagnostic Runbook When the Chatbot "Forgets"
 
 ```mermaid
 flowchart TD
-    Q["Model không nhớ / nhớ nhầm"] --> ID{"conversationId có đúng?"}
-    ID -->|Không| F1["Sửa cách truyền ID"]
-    ID -->|Có| R{"ChatMemory.get(id) có history?"}
-    R -->|Không| F2["Kiểm tra write, eviction, restart, wrong bean"]
-    R -->|Có| P{"Prompt cuối có đúng history?"}
-    P -->|Không| F3["Kiểm tra Memory Advisor, order, manual duplication"]
-    P -->|Có| M["Kiểm tra model, token budget, gold answer"]
+    Q["Model forgets / confuses info"] --> ID{"Is conversationId right?"}
+    ID -->|No| F1["Fix how ID is passed"]
+    ID -->|Yes| R{"Does ChatMemory.get(id) have history?"}
+    R -->|No| F2["Check writes, eviction, restart, wrong bean"]
+    R -->|Yes| P{"Does final prompt have the right history?"}
+    P -->|No| F3["Check Memory Advisor, order, manual duplication"]
+    P -->|Yes| M["Check model, token budget, gold answer"]
 ```
 
-| Triệu chứng | Nguyên nhân nên kiểm tra trước | Hướng xử lý |
+| Symptom | First Cause to Check | Remediation |
 | --- | --- | --- |
-| Lượt 2 không nhớ lượt 1 | Sai ID, quên Advisor | Giữ ID, kiểm bean ChatClient |
-| Câu hỏi bị nhân đôi | Chèn thủ công và Advisor cùng chèn | Bỏ một đường chèn |
-| History phình nhanh | Ghi tay và Advisor cùng ghi | Một nơi chịu trách nhiệm ghi |
-| History chỉ còn vài lượt | Window eviction đúng policy | Đánh giá strategy dài hạn |
-| Memory mất sau restart | Dùng RAM repository | Expected; nâng cấp persistence |
-| C1 thấy fact C2 | Dùng ID chung/sai ID hoặc state singleton | Fix scope, security test hard-fail |
-| Request cùng ID chờ lâu | Per-ID gate đang giữ model call | Admission, deadline/queue, metrics |
-| Model 429/timeout | Quota/provider/network | Xử lý lỗi có điều kiện; tránh retry mù |
-| Delete rồi history tái xuất hiện | In-flight/background write sau clear | State DELETING/tombstone |
-| Vector recall sai | Sai metadata/filter/embedding/topK | Truy hồi scoped và benchmark |
+| Turn 2 forgets turn 1 | Wrong ID, missing Advisor | Preserve ID, check ChatClient bean |
+| Question is duplicated | Both manual injection and Advisor inject | Remove one injection path |
+| History grows too fast | Both manual writes and Advisor write | One component owns writes |
+| History only keeps a few turns | Window eviction working per policy | Evaluate long-term strategy |
+| Memory lost after restart | Using RAM repository | Expected; upgrade persistence |
+| C1 sees C2 facts | Shared/wrong ID or singleton state | Fix scoping, hard-fail security test |
+| Same-ID requests wait long | Per-ID gate holding model call | Admission control, deadline/queue, metrics |
+| Model 429/timeout | Quota/provider/network | Conditional error handling; avoid blind retry |
+| History reappears after delete | In-flight/background write after clear | DELETING state/tombstone |
+| Wrong vector recall | Bad metadata/filter/embedding/topK | Scoped retrieval and benchmarks |
 
-Đừng đổi model hoặc tăng window khi `ChatMemory.get(id)` thực tế đang trống do một repository bị tạo lại theo mỗi request.
+Do not swap models or increase the window when `ChatMemory.get(id)` is actually empty because a repository is being recreated on every request.
 
-## 19. Tiêu chí nghiệm thu capstone và thang điểm
+## 19. Capstone Acceptance Criteria and Grading Rubric
 
-| ID | Điều phải chứng minh | Điều kiện PASS |
+| ID | What Must Be Proven | PASS Condition |
 | --- | --- | --- |
-| AC01 | Tạo C1, C2 | Hai UUID độc lập |
-| AC02 | C1 gửi hai lượt | History C1 có thể được đưa vào prompt lượt sau |
-| AC03 | C2 chưa seed fact C1 | Prompt C2 không chứa fact riêng C1 |
-| AC04 | Cửa sổ 4 messages | Message/role/thứ tự đúng policy |
-| AC05 | Xóa C1 | Memory C1 trống, API từ chối ID cũ |
-| AC06 | Xóa C1 không ảnh hưởng C2 | C2 vẫn có history |
-| AC07 | Restart | Registry/history RAM mất như thiết kế |
-| AC08 | Hai lượt cùng ID | Không đồng thời vào đoạn critical section demo |
-| AC09 | Không duplicate | Prompt và repository không bị nhân đôi ngoài policy |
-| AC10 | Unit tests không cần provider | Test contract/window xanh |
-| AC11 | API key và prompt không lọt log | Có kiểm tra cấu hình |
-| AC12 | Hiểu giới hạn demo | Không tuyên bố ID ngẫu nhiên thay authentication |
+| AC01 | Create C1, C2 | Two independent UUIDs |
+| AC02 | C1 sends two turns | C1 history can be included in the next turn's prompt |
+| AC03 | C2 has not seeded C1's fact | C2's prompt contains no C1-specific facts |
+| AC04 | Window of 4 messages | Messages/roles/order match the policy |
+| AC05 | Delete C1 | C1 memory is empty, API rejects the old ID |
+| AC06 | Deleting C1 does not affect C2 | C2 still retains its history |
+| AC07 | Restart | RAM registry/history lost as designed |
+| AC08 | Two turns with same ID | Never enter the demo critical section concurrently |
+| AC09 | No duplicates | Prompt and repository are not duplicated outside policy |
+| AC10 | Unit tests without provider | Contract/window tests pass |
+| AC11 | API keys and prompts excluded from logs | Configuration verified |
+| AC12 | Understand demo limits | Do not claim random IDs replace authentication |
 
-Thang điểm tham khảo:
+Reference grading rubric:
 
-| Nhóm | Điểm tối đa |
+| Category | Max Points |
 | --- | ---: |
-| Wiring Spring AI và kiến trúc | 20 |
-| API và lifecycle conversation | 15 |
+| Spring AI wiring and architecture | 20 |
+| API and conversation lifecycle | 15 |
 | Multi-turn memory + window eviction | 20 |
-| Isolation và concurrency trong demo | 15 |
+| Isolation and concurrency in demo | 15 |
 | Unit/integration tests | 15 |
-| Bảo mật/giám sát/chi phí | 10 |
-| Nêu đúng giới hạn RAM | 5 |
-| **Tổng** | **100** |
+| Security/observability/cost | 10 |
+| Accurately stating RAM limits | 5 |
+| **Total** | **100** |
 
-**Quality gate:** bất kỳ test nào cho thấy dữ liệu từ C2 bị đưa vào prompt C1 ngoài chính sách phải được xử lý như lỗi nghiêm trọng. Không lấy điểm chất lượng trả lời cao để bù cho rò dữ liệu. Demo chưa có xác thực nên **không được phát hành như sản phẩm nhiều người dùng**.
+**Quality gate:** any test showing data from C2 entering C1's prompt outside policy must be treated as a critical failure. Never offset a data leak with high answer quality scores. The demo lacks authentication and **must not be released as a multi-user product**.
 
-## 20. Sáu bài thực hành bổ sung
+## 20. Six Supplemental Practice Exercises
 
-### Bài A — Chatbot chạy được và nhớ hai lượt
+### Exercise A — Runnable Chatbot Remembering Two Turns
 
-1. Tạo Spring Boot app và cấu hình repository RAM/window/Memory Advisor.
-2. Tạo C1, seed tên dự án giả lập, gửi probe cùng ID.
-3. Tạo C2 và hỏi probe nhưng không seed tên.
-4. So sánh kết quả và kiểm chứng prompt trước model.
-5. Xác nhận không truyền history thủ công bên cạnh Advisor.
+1. Create a Spring Boot app and configure the RAM repository/window/Memory Advisor.
+2. Create C1, seed a mock project name, and send a probe with the same ID.
+3. Create C2 and ask the probe without seeding the name.
+4. Compare results and verify the pre-model prompt.
+5. Confirm history is not manually passed alongside the Advisor.
 
-**Đạt khi:** đường `ChatClient → Memory Advisor → ChatMemory → RAM Repo` đúng chức năng, C1/C2 không trộn.
+**Pass when:** the `ChatClient → Memory Advisor → ChatMemory → RAM Repo` path works properly and C1/C2 do not mix.
 
-### Bài B — Chứng minh window và message order
+### Exercise B — Proving Window Behavior and Message Order
 
-1. Dùng `maxMessages(4)` và test U1/A1, U2/A2, U3/A3.
-2. Assert history mới nhất theo đúng contract.
-3. Thêm SystemMessage vào một test khác và ghi nhận behavior của release.
-4. So một message ngắn với một message dài về token usage.
-5. Viết kết luận vì sao số message không tương đương số token.
+1. Use `maxMessages(4)` and test U1/A1, U2/A2, U3/A3.
+2. Assert the latest history matches the contract.
+3. Add a SystemMessage in another test and record the release's behavior.
+4. Compare a short message with a long message in terms of token usage.
+5. Write a conclusion explaining why message count is not equivalent to token count.
 
-**Đạt khi:** phân biệt đúng message window với token budget và việc quên theo policy.
+**Pass when:** you accurately distinguish message windows from token budgets and policy-based forgetting.
 
-### Bài C — Tránh duplicate ở prompt và repository
+### Exercise C — Avoiding Duplicates in Prompts and Repositories
 
-1. Dùng capturing ChatModel test message cuối.
-2. Cố ý thêm `.messages(chatMemory.get(id))` vào client đã có Memory Advisor.
-3. Quan sát history có thể bị chèn hai lần.
-4. Bỏ đường chèn tay, so Prompt trước/sau.
-5. Cố ý ghi `chatMemory.add` ngoài Advisor trong test riêng, xác minh repository duplicate.
+1. Use a capturing ChatModel to test the final messages.
+2. Intentionally add `.messages(chatMemory.get(id))` to a client that already has a Memory Advisor.
+3. Observe that history can be inserted twice.
+4. Remove the manual insertion path and compare Prompts before/after.
+5. Intentionally call `chatMemory.add` outside the Advisor in a separate test and verify repository duplicates.
 
-**Đạt khi:** nhận diện hai kiểu duplicate và có một đường sở hữu việc ghi/chèn.
+**Pass when:** you identify both types of duplication and have a single owner for writing/injecting.
 
-### Bài D — Race với các request cùng ID
+### Exercise D — Races with Concurrent Same-ID Requests
 
-1. Dùng `CountDownLatch` chặn T1 trong `withActiveConversation(C1)`.
-2. Cho T2 cùng C1 tới, xác nhận chưa vào action trước khi T1 nhả.
-3. Cho T3 thuộc C2, xác nhận không bị C1 khóa.
-4. Gửi delete C1 khi T1 đang xử lý, quan sát thứ tự.
-5. Kiểm tra request tới slot cũ bị từ chối sau delete.
+1. Use `CountDownLatch` to block T1 inside `withActiveConversation(C1)`.
+2. Have T2 with the same C1 arrive and confirm it has not entered the action before T1 releases.
+3. Have T3 belonging to C2 arrive and confirm it is not blocked by C1.
+4. Send a delete for C1 while T1 is processing and observe the ordering.
+5. Verify a request hitting the old slot is rejected after deletion.
 
-**Đạt khi:** giải thích được gate per-ID chỉ bảo đảm serialization **trong một JVM**, không tự chống HTTP retry hoặc multi-instance.
+**Pass when:** you can explain that the per-ID gate only guarantees serialization **within one JVM**, and does not automatically prevent HTTP retries or multi-instance races.
 
-### Bài E — Restart, timeout và trạng thái chưa rõ
+### Exercise E — Restarts, Timeouts, and Indeterminate State
 
-1. Tạo history C1, restart app, thử ID cũ.
-2. Ghi nhận mất dữ liệu là đặc tính in-memory.
-3. Dùng fake model tạo timeout trước và sau khi mô phỏng response.
-4. So readback memory, số lần model được gọi và số messages nếu retry.
-5. Phác thảo `turnId` + ledger cho production.
+1. Create history for C1, restart the app, and try the old ID.
+2. Document data loss as an in-memory characteristic.
+3. Use a fake model to simulate timeouts before and after simulating a response.
+4. Compare memory readbacks, model invocation counts, and message counts on retry.
+5. Sketch a `turnId` + ledger for production.
 
-**Đạt khi:** không nhầm timeout với việc “chưa thực thi” và biết giới hạn của mutex.
+**Pass when:** you do not confuse a timeout with "never executed" and understand the limits of a mutex.
 
-### Bài F — Thiết kế phương án nâng cấp production
+### Exercise F — Designing a Production Upgrade Plan
 
-1. Vẽ auth/owner ACL trước ChatClient.
-2. Chọn JDBC/Redis repository phù hợp persistence, backup và retention.
-3. Đề xuất gate/sequence hoặc CAS cho requests cùng conversation nhiều instance.
-4. Nếu cần nhớ xa, thiết kế summary + recent hoặc Vector Store có filter tenant/conversation.
-5. Đặt metric ít nhãn, token budget và policy xóa.
-6. Tạo benchmark seed/probe có fact, correction và negative controls.
+1. Sketch auth/owner ACLs in front of ChatClient.
+2. Choose a JDBC/Redis repository suited for persistence, backups, and retention.
+3. Propose a gate/sequence or CAS for same-conversation requests across multiple instances.
+4. If long-term recall is needed, design summary + recent or a Vector Store filtered by tenant/conversation.
+5. Define low-cardinality metrics, a token budget, and a deletion policy.
+6. Build a seed/probe benchmark with facts, corrections, and negative controls.
 
-**Đạt khi:** phân biệt rõ mục đích bài lab RAM với yêu cầu một hệ thống an toàn, nhất quán, có khả năng vận hành.
+**Pass when:** you clearly distinguish the purpose of the RAM lab from the requirements of a secure, consistent, operable system.
 
-## 21. Những ngộ nhận phổ biến
+## 21. Common Misconceptions
 
-| Ngộ nhận | Hậu quả | Cách hiểu đúng |
+| Misconception | Consequence | Correct Understanding |
 | --- | --- | --- |
-| “ChatClient tự nhớ mọi lời nói.” | Mỗi request mất ngữ cảnh | Cần memory và Advisor |
-| “ID giống nhau thì dù repository mới vẫn nhớ.” | History trống ở mỗi request | Kho RAM phải có vòng đời process |
-| “maxMessages=10 nghĩa mười lượt.” | Đếm sai window | Giới hạn message, không cố định turns |
-| “10 messages luôn trong token limit.” | Prompt quá dài | Có token budget riêng |
-| “Tự add và Memory Advisor cùng ghi thì an toàn hơn.” | Duplicate | Một nơi chịu trách nhiệm |
-| “.messages(history) thêm cùng Advisor không sao.” | Prompt duplication | Một đường ghép history |
-| “UUID là quyền truy cập.” | Rò conversation | Auth + ACL |
-| “Đăng xuất đồng nghĩa xóa chat.” | Mất history sai chính sách | Tách session và conversation |
-| “Lock làm retry exactly-once.” | Vẫn gọi model hai lần | turnId/idempotency |
-| “RAM tự hoạt động khi có hai pods.” | Mất ngữ cảnh sau route/failover | Shared persistence |
-| “Stream dùng cùng code lock như call.” | Lock nhả trước subscription | Scoped stream lifecycle |
-| “Model không nhắc fact lạ nghĩa không rò.” | Sai dữ liệu vẫn có thể vào prompt | Test prompt và source scope |
-| “Xóa RAM là đã xóa mọi dữ liệu.” | Log/provider/vector còn bản copy | Data inventory và cleanup |
-| “Gắn ID vào metric giúp debug nên cứ làm.” | High cardinality và rò định danh | Metrics ít nhãn; audit/traces có quyền |
+| "ChatClient remembers everything automatically." | Context lost on every request | Needs memory and an Advisor |
+| "Same ID remembers even with a new repository." | Empty history on every request | RAM store must live across the process lifecycle |
+| "maxMessages=10 means ten turns." | Miscounting the window | Limits messages, not a fixed turn count |
+| "10 messages always fit in the token limit." | Prompt too long | Requires a separate token budget |
+| "Manual add plus Memory Advisor is safer." | Duplicates | One owner responsible for writes |
+| "Adding .messages(history) with Advisor is harmless." | Prompt duplication | One history-assembly path |
+| "A UUID is access control." | Conversation leak | Auth + ACL |
+| "Logout means deleting chat." | Accidental history loss | Separate session and conversation |
+| "A lock makes retries exactly-once." | Still calls model twice | turnId/idempotency |
+| "RAM works automatically across two pods." | Context lost after routing/failover | Shared persistence |
+| "Stream uses the same lock code as call." | Lock released before subscription | Scoped stream lifecycle |
+| "Model didn't mention foreign fact means no leak." | Wrong data may still enter prompt | Test prompt and source scope |
+| "Clearing RAM deletes all data." | Logs/provider/vector still keep copies | Data inventory and cleanup |
+| "Adding IDs to metrics helps debugging so do it." | High cardinality and ID leaks | Low-cardinality metrics; authorized audits/traces |
 
-## 22. Câu hỏi tự kiểm tra
+## 22. Self-Check Questions
 
-1. Vì sao gọi LLM với chỉ user message mới không mặc nhiên có history?
-2. `ChatMemory` và `ChatMemoryRepository` đảm nhiệm những gì khác nhau?
-3. Vì sao phải gắn `MessageChatMemoryAdvisor` vào `ChatClient`?
-4. Vì sao repository RAM nên là bean dùng chung, không tạo mới mỗi HTTP request?
-5. `maxMessages(10)` giới hạn bao nhiêu messages và có bao gồm đúng năm lượt không?
-6. Trường hợp SystemMessage và tool calls ảnh hưởng window ra sao?
-7. Cùng `conversationId` có bảo đảm caller có quyền đọc không?
-8. Tại sao cần một ID do server sinh và kiểm tra owner khi production?
-9. Khi B hỏi một fact A đã nói, prompt của B phải có đặc điểm gì?
-10. Sau khi clear C1, điều gì phải xảy ra với C2?
-11. Một test `ChatMemory.get(id)` đúng đã đủ chứng minh Advisor hoạt động chưa?
-12. Làm sao bắt được lỗi chèn history hai lần trong prompt?
-13. Sự khác nhau giữa duplicate repository và duplicate prompt?
-14. Vì sao một câu trả lời đúng từ model chưa đủ làm bằng chứng về memory?
-15. Điều gì xảy ra với history RAM khi restart process?
-16. Tại sao nhiều pod không thể chia sẻ bộ nhớ này?
-17. ReentrantLock per-ID ngăn lỗi nào trong một JVM?
-18. Vì sao lock không chứng minh exactly-once khi client retry?
-19. Timeout HTTP có chắc đồng nghĩa provider chưa xử lý không?
-20. Vì sao `Flux` cần giữ permit tới kết thúc subscription thay vì tới lúc tạo object?
-21. Khi nào cần summary hoặc Vector Store thay vì tăng window?
-22. Vì sao Vector Store phải filter theo tenant/conversation?
-23. Những thông tin nào tuyệt đối không nên log khi debug chat history?
-24. Điều gì xảy ra nếu user xóa conversation khi request model đang chạy?
-25. Điều kiện nào cần hoàn thành trước khi public API cho người dùng thật?
+1. Why does calling an LLM with only the new user message not include history by default?
+2. What different responsibilities do `ChatMemory` and `ChatMemoryRepository` handle?
+3. Why must `MessageChatMemoryAdvisor` be attached to `ChatClient`?
+4. Why should the RAM repository be a shared bean rather than created per HTTP request?
+5. How many messages does `maxMessages(10)` limit, and does it equal exactly five turns?
+6. How do SystemMessages and tool calls affect the window?
+7. Does having the same `conversationId` guarantee the caller has read permission?
+8. Why are server-generated IDs and owner checks required in production?
+9. When B asks about a fact A mentioned, what must be true about B's prompt?
+10. After clearing C1, what must happen to C2?
+11. Is a passing `ChatMemory.get(id)` test enough to prove the Advisor works?
+12. How can you catch a bug where history is inserted twice into the prompt?
+13. What is the difference between repository duplication and prompt duplication?
+14. Why is a correct answer from the model insufficient proof of memory behavior?
+15. What happens to RAM history when the process restarts?
+16. Why can't multiple pods share this memory?
+17. What bug does a per-ID ReentrantLock prevent inside a single JVM?
+18. Why does a lock not guarantee exactly-once when a client retries?
+19. Does an HTTP timeout guarantee the provider has not processed the request?
+20. Why must a `Flux` hold its permit until subscription termination rather than object creation?
+21. When should you use summaries or a Vector Store instead of increasing the window?
+22. Why must a Vector Store filter by tenant/conversation?
+23. What information should never be logged when debugging chat history?
+24. What happens if a user deletes a conversation while a model request is in flight?
+25. What requirements must be met before exposing the API to real users?
 
-**Ghi nhớ:** một chatbot nhiều lượt cần **conversation ID ổn định**, Memory Advisor gắn với `ChatClient`, một `ChatMemory` áp dụng chính sách cửa sổ và một repository có vòng đời đủ dài cho các lượt trong cùng hội thoại. Trong bản capstone, `MessageWindowChatMemory` giữ message gần đây, còn `InMemoryChatMemoryRepository` lưu chúng **trong RAM của một JVM**. Hãy kiểm chứng bằng unit test memory/repository, capturing prompt, thử hai ID, xóa, restart, đồng thời và timeout. Khi chuyển sang hệ thống thật, phải có authentication/ACL, persistence, token budget, idempotency, concurrency đa instance, retention và quan sát an toàn; không xem một câu trả lời lưu loát là bằng chứng duy nhất rằng memory vận hành đúng.
+**Remember:** a multi-turn chatbot requires a **stable conversation ID**, a Memory Advisor attached to `ChatClient`, a `ChatMemory` applying a window policy, and a repository whose lifecycle spans the turns of the conversation. In this capstone, `MessageWindowChatMemory` retains recent messages while `InMemoryChatMemoryRepository` stores them **in a single JVM's RAM**. Verify everything with memory/repository unit tests, prompt capturing, two-ID checks, deletion, restarts, concurrency, and timeouts. When moving to a real system, you must add authentication/ACLs, persistence, token budgets, idempotency, multi-instance concurrency, retention, and safe observability; never treat a fluent answer as the sole proof that memory works properly.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring AI — Chat Memory](https://docs.spring.io/spring-ai/reference/api/chat-memory.html): `ChatMemory`, repository, cửa sổ và Advisor.
-- [Spring AI — ChatClient](https://docs.spring.io/spring-ai/reference/api/chatclient.html): cấu hình `ChatClient.Builder` và request Advisor parameters.
-- [Spring AI — Advisors API](https://docs.spring.io/spring-ai/reference/api/advisors.html): vòng đời Advisor, thứ tự và request/response.
-- [Spring Boot — REST Services](https://spring.io/guides/tutorials/rest/): cấu trúc controller và REST JSON.
-- [JUnit 5 — User Guide](https://junit.org/junit5/docs/current/user-guide/): thiết kế test contract và test có thể tái lập.
-- [Project Reactor — Reference](https://projectreactor.io/docs/core/release/reference/): vòng đời subscription khi mở rộng streaming.
+- [Spring AI — Chat Memory](https://docs.spring.io/spring-ai/reference/api/chat-memory.html): `ChatMemory`, repositories, windows, and Advisors.
+- [Spring AI — ChatClient](https://docs.spring.io/spring-ai/reference/api/chatclient.html): `ChatClient.Builder` configuration and request Advisor parameters.
+- [Spring AI — Advisors API](https://docs.spring.io/spring-ai/reference/api/advisors.html): Advisor lifecycle, ordering, and requests/responses.
+- [Spring Boot — REST Services](https://spring.io/guides/tutorials/rest/): controller structure and REST JSON.
+- [JUnit 5 — User Guide](https://junit.org/junit5/docs/current/user-guide/): designing contract tests and reproducible tests.
+- [Project Reactor — Reference](https://projectreactor.io/docs/core/release/reference/): subscription lifecycle when extending to streaming.

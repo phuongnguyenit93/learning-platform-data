@@ -1,22 +1,22 @@
-# Phân tách chính sách bảo mật endpoint OSB, dashboard và Actuator
+# Separating Security Policies for OSB Endpoints, Dashboard, and Actuator
 
-## 1. Vì sao phải tách các bề mặt truy cập?
+## 1. Why Separate Access Surfaces?
 
-Một Spring Cloud Service Broker thường phục vụ ít nhất ba nhóm người gọi có mục đích và mức quyền khác nhau:
+A Spring Cloud Service Broker typically serves at least three caller groups with different purposes and privilege levels:
 
-- **Nền tảng triển khai** gọi Open Service Broker API (OSB API) để đọc catalog, provision, update, bind, unbind và deprovision tài nguyên.
-- **Người dùng hoặc quản trị viên dịch vụ** truy cập dashboard để xem thông tin, quản lý cấu hình hoặc theo dõi service instance.
-- **Đội vận hành và hệ thống giám sát** truy cập Spring Boot Actuator để kiểm tra health, metrics và trạng thái ứng dụng.
+- **Deployment platforms** call the Open Service Broker API (OSB API) to read the catalog, provision, update, bind, unbind, and deprovision resources.
+- **Users or service administrators** access the dashboard to view details, manage configuration, or monitor service instances.
+- **Operations teams and monitoring systems** access Spring Boot Actuator to check health, metrics, and application state.
 
-Nếu cả ba nhóm dùng chung một chính sách xác thực hoặc cùng một tập quyền, một credential bị lộ có thể mở rộng phạm vi truy cập vượt quá nhu cầu. Ví dụ, credential mà Cloud Foundry dùng để gọi OSB API không nên tự động cho phép đăng nhập dashboard; tài khoản dashboard không nên có quyền xem heap dump; Prometheus không cần quyền xóa service instance.
+If all three groups share a single authentication policy or the same set of permissions, a single leaked credential can expand access beyond what is needed. For example, credentials used by Cloud Foundry to call the OSB API should not automatically grant dashboard login; a dashboard account should not have permission to view heap dumps; Prometheus does not need permission to delete service instances.
 
-Với module `SPRING_CLOUD_SERVICE_BROKER`, cần thiết kế ba security surface như ba ranh giới tin cậy riêng. Mỗi surface có đường dẫn, phương thức xác thực, principal, quyền, chính sách session/CSRF, network exposure và audit riêng.
+With the `SPRING_CLOUD_SERVICE_BROKER` module, design these three security surfaces as three separate trust boundaries. Each surface has its own paths, authentication method, principal, permissions, session/CSRF policy, network exposure, and auditing.
 
 ```mermaid
 flowchart TB
-    Platform[Nền tảng: Cloud Foundry / Kubernetes]
-    User[Người dùng / quản trị viên]
-    Ops[Đội vận hành / hệ thống giám sát]
+    Platform[Platform: Cloud Foundry / Kubernetes]
+    User[Users / administrators]
+    Ops[Operations team / monitoring systems]
     Broker[Spring Cloud Service Broker]
     OSB[OSB API: /v2/**]
     Dashboard[Dashboard: /dashboard/**]
@@ -29,25 +29,25 @@ flowchart TB
     Actuator --> Broker
 ```
 
-Phân tách endpoint là bước đầu. Broker vẫn phải kiểm tra quyền ở tầng nghiệp vụ, ví dụ một platform chỉ được thao tác trên instance thuộc platform đó và một dashboard user chỉ được xem tenant mà họ có quyền quản lý.
+Separating endpoints is only the first step. The broker must still enforce permissions in the business layer—for example, a platform may operate only on instances belonging to that platform, and a dashboard user may view only tenants they are authorized to manage.
 
-## 2. Ba security surface và yêu cầu tương ứng
+## 2. The Three Security Surfaces and Their Requirements
 
-| Bề mặt | Người gọi | Mục tiêu | Chính sách thường dùng |
+| Surface | Caller | Goal | Typical Policy |
 |---|---|---|---|
-| OSB API | Cloud Foundry, Kubernetes service catalog hoặc platform broker client | Gọi API máy-máy theo hợp đồng OSB | HTTPS, HTTP Basic hoặc cơ chế broker authentication đã cấu hình, có thể bổ sung mTLS, stateless, quyền platform-scoped. |
-| Dashboard | Người dùng, support hoặc service administrator | Giao diện tương tác và quản trị | OIDC/OAuth2 login, session, CSRF protection, role và tenant/instance authorization. |
-| Actuator | Operator, monitoring và orchestration | Health, metrics và chẩn đoán | Management port/network riêng, chỉ expose endpoint cần thiết, quyền OPS hoặc quyền monitoring giới hạn. |
+| OSB API | Cloud Foundry, Kubernetes service catalog, or platform broker client | Machine-to-machine API calls per the OSB contract | HTTPS, HTTP Basic or configured broker authentication, optional mTLS, stateless, platform-scoped permissions. |
+| Dashboard | Users, support, or service administrators | Interactive and administrative UI | OIDC/OAuth2 login, sessions, CSRF protection, roles, and tenant/instance authorization. |
+| Actuator | Operators, monitoring, and orchestration | Health, metrics, and diagnostics | Dedicated management port/network, expose only required endpoints, OPS role or limited monitoring permissions. |
 
-Không nên dùng một tài khoản `admin` chung cho cả ba. Nên tách identity store hoặc ít nhất tách authentication provider, role và credential theo caller. Khi một platform credential bị rotate hoặc thu hồi, dashboard user và monitoring identity không bị ảnh hưởng.
+Do not share a single `admin` account across all three. Separate identity stores, or at minimum separate authentication providers, roles, and credentials by caller. When a platform credential is rotated or revoked, dashboard users and monitoring identities are unaffected.
 
-## 3. Bảo vệ OSB API cho giao tiếp máy-máy
+## 3. Protecting the OSB API for Machine-to-Machine Communication
 
-OSB API là giao diện giữa nền tảng và broker. Các request như `GET /v2/catalog`, `PUT /v2/service_instances/{id}` và `DELETE /v2/service_instances/{id}` có thể tạo hoặc phá hủy tài nguyên thật, vì vậy endpoint phải được bảo vệ bằng xác thực và phân quyền.
+The OSB API is the interface between the platform and the broker. Requests such as `GET /v2/catalog`, `PUT /v2/service_instances/{id}`, and `DELETE /v2/service_instances/{id}` can create or destroy real resources, so endpoints must be protected by authentication and authorization.
 
-### 3.1. Xác thực platform client
+### 3.1. Authenticating Platform Clients
 
-Một cấu hình thường gặp là HTTP Basic Authentication qua TLS. Nền tảng gửi credential đã được cấp riêng cho broker:
+A common setup is HTTP Basic Authentication over TLS. The platform sends credentials issued specifically for the broker:
 
 ```http
 GET /v2/catalog HTTP/1.1
@@ -57,47 +57,47 @@ X-Broker-API-Version: 2.17
 Accept: application/json
 ```
 
-Base64 chỉ là mã hóa biểu diễn, không phải mã hóa bảo mật. Vì vậy, Basic Authentication phải đi qua HTTPS và credential phải được lưu trong secret store của nền tảng và broker. Không ghi header `Authorization` vào access log hoặc trace.
+Base64 is merely a display encoding, not cryptographic encryption. Therefore, Basic Authentication must travel over HTTPS and credentials must be stored in the platform and broker secret stores. Never write the `Authorization` header to access logs or traces.
 
-Các lựa chọn tăng cường:
+Hardening options:
 
-- Cấp credential riêng cho từng platform hoặc từng broker registration để có thể rotate/revoke độc lập.
-- Dùng mTLS ở gateway hoặc ingress nếu môi trường hỗ trợ xác thực client certificate.
-- Giới hạn source network bằng firewall, security group hoặc Kubernetes NetworkPolicy.
-- Giới hạn tốc độ và phát hiện brute force hoặc request bất thường.
-- Xoay credential theo chu kỳ và có quy trình thay thế không làm gián đoạn platform.
+- Issue dedicated credentials per platform or per broker registration so they can be rotated/revoked independently.
+- Use mTLS at the gateway or ingress if the environment supports client certificate authentication.
+- Restrict source networks with firewalls, security groups, or Kubernetes NetworkPolicies.
+- Rate limit and detect brute force attempts or anomalous requests.
+- Rotate credentials periodically with a replacement procedure that avoids disrupting the platform.
 
-Không nên giả định mọi nền tảng OSB hỗ trợ cùng một cơ chế xác thực mở rộng. Cần cấu hình thống nhất giữa platform, ingress và broker; HTTP Basic qua TLS là lựa chọn tương thích phổ biến, còn mTLS hoặc token authentication phụ thuộc khả năng tích hợp cụ thể.
+Do not assume every OSB platform supports the same extended authentication mechanisms. Align configuration consistently across the platform, ingress, and broker; HTTP Basic over TLS is the widely compatible baseline, while mTLS or token authentication depends on specific integration capabilities.
 
-### 3.2. Phân quyền theo platform
+### 3.2. Platform-Based Authorization
 
-Xác thực thành công chỉ chứng minh request đến từ một broker client hợp lệ. Broker vẫn cần xác định platform đó có quyền thao tác trên instance đang yêu cầu hay không.
+Successful authentication proves only that the request comes from a valid broker client. The broker must still determine whether that platform is allowed to act on the requested instance.
 
-Ví dụ, nếu broker phục vụ nhiều platform, không nên tra cứu instance chỉ bằng `instance_id`. Khóa tra cứu cần bao gồm platform identity:
+For example, if the broker serves multiple platforms, do not look up instances by `instance_id` alone. Lookup keys should include platform identity:
 
 ```text
 platform_instance_id + service_instance_id
 ```
 
-Tương tự, binding có thể được định danh bằng platform, instance và binding ID. Mọi thao tác retrieve, update, bind, unbind và deprovision phải kiểm tra quan hệ sở hữu này. Không dùng `organization_name`, `space_name` hoặc context do client gửi làm bằng chứng duy nhất về quyền.
+Similarly, a binding can be identified by platform, instance, and binding ID. Every retrieve, update, bind, unbind, and deprovision operation must verify this ownership relationship. Never treat `organization_name`, `space_name`, or client-supplied context as sole proof of permission.
 
-### 3.3. Chính sách cho OSB API
+### 3.3. OSB API Policies
 
-- Chỉ cho phép các route OSB cần thiết, thường nằm dưới `/v2/**` hoặc base path đã cấu hình.
-- Yêu cầu xác thực cho mọi route; không mở catalog công khai nếu chính sách broker không cho phép.
-- Dùng stateless session cho giao tiếp máy-máy.
-- Chỉ tắt CSRF trong security chain OSB nếu API không dùng cookie/session trình duyệt để xác thực.
-- Không áp dụng CORS rộng cho OSB API. Đây là giao tiếp backend-to-backend; nếu có dashboard web gọi trực tiếp, cần xem lại kiến trúc và origin allowlist.
-- Giới hạn request body, validate JSON Schema và kiểm tra tham số ở server.
-- Audit thao tác có tác động tài nguyên, nhưng không ghi secret hoặc payload nhạy cảm.
+- Allow only necessary OSB routes, typically under `/v2/**` or the configured base path.
+- Require authentication for every route; do not leave the catalog public unless broker policy explicitly allows it.
+- Use stateless sessions for machine-to-machine communication.
+- Disable CSRF in the OSB security chain only when the API does not use browser cookies/sessions for authentication.
+- Do not enable broad CORS on the OSB API. This is backend-to-backend communication; if a web dashboard calls it directly, reconsider the architecture and origin allowlist.
+- Limit request body sizes, validate JSON Schemas, and validate parameters server-side.
+- Audit resource-mutating operations without logging secrets or sensitive payloads.
 
-## 4. Bảo vệ dashboard cho người dùng
+## 4. Protecting the Dashboard for Users
 
-Dashboard có mô hình truy cập khác OSB API. Người dùng đăng nhập bằng identity cá nhân hoặc identity thuộc tổ chức, thường qua OpenID Connect (OIDC) với nhà cung cấp danh tính của doanh nghiệp.
+The dashboard has a different access model from the OSB API. Users log in with personal or organizational identities, typically via OpenID Connect (OIDC) with an enterprise identity provider.
 
-### 4.1. Xác thực người dùng
+### 4.1. User Authentication
 
-Dashboard có thể dùng Spring Security OAuth2 Login:
+The dashboard can use Spring Security OAuth2 Login:
 
 ```java
 http
@@ -108,36 +108,36 @@ http
     .oauth2Login(Customizer.withDefaults());
 ```
 
-Đây là phần cấu hình minh họa trong một `SecurityFilterChain` riêng. Cấu hình OIDC client, redirect URI, issuer, client ID và secret phải được cung cấp qua cấu hình bảo mật hoặc secret manager. Không hardcode client secret vào source code.
+This is an illustrative snippet inside a separate `SecurityFilterChain`. OIDC client configuration, redirect URIs, issuer, client ID, and secret must be provided via secure configuration or a secret manager. Never hardcode client secrets in source code.
 
-Nếu dashboard dùng session cookie, cần giữ CSRF protection cho các request thay đổi dữ liệu như tạo, sửa, rotate credential hoặc thay đổi cấu hình. Không tắt CSRF toàn ứng dụng chỉ vì OSB API là giao tiếp máy-máy.
+If the dashboard uses session cookies, keep CSRF protection enabled for state-changing requests such as create, edit, credential rotation, or configuration updates. Never disable CSRF application-wide simply because the OSB API is machine-to-machine.
 
-### 4.2. Phân quyền theo tenant và tài nguyên
+### 4.2. Tenant and Resource Authorization
 
-Role ở cấp giao diện chưa đủ để bảo vệ dữ liệu. Một người dùng có role `SERVICE_ADMIN` vẫn chỉ được xem instance thuộc tenant hoặc organization mà họ được cấp quyền.
+UI-level roles alone are not enough to protect data. A user with the `SERVICE_ADMIN` role must still only view instances belonging to tenants or organizations they are authorized to manage.
 
-Ví dụ:
+Example:
 
-| Role | Quyền có thể cấp |
+| Role | Grantable Permissions |
 |---|---|
-| `VIEWER` | Xem service instance và trạng thái, không xem secret. |
-| `SERVICE_OPERATOR` | Xem, thực hiện thao tác vận hành được cho phép và theo dõi operation. |
-| `SERVICE_ADMIN` | Quản lý plan hoặc cấu hình trong tenant được ủy quyền. |
-| `PLATFORM_ADMIN` | Quản trị platform scope theo chính sách riêng. |
+| `VIEWER` | View service instances and status, without viewing secrets. |
+| `SERVICE_OPERATOR` | View, perform permitted operational actions, and monitor operations. |
+| `SERVICE_ADMIN` | Manage plans or configuration within authorized tenants. |
+| `PLATFORM_ADMIN` | Administer platform scope per dedicated policy. |
 
-Khi dashboard nhận `instance_id` từ URL, backend phải kiểm tra quyền truy cập instance đó. Không truy vấn theo ID rồi trả dữ liệu ngay; cách làm này có thể tạo lỗ hổng IDOR (Insecure Direct Object Reference), cho phép người dùng đổi ID trên URL để xem tài nguyên của tenant khác.
+When the dashboard receives an `instance_id` from a URL, the backend must verify permission to access that instance. Do not query by ID and return data immediately; doing so introduces an IDOR (Insecure Direct Object Reference) vulnerability, allowing users to change the ID in the URL to view another tenant's resources.
 
-### 4.3. Không dùng dashboard session cho OSB API
+### 4.3. Do Not Use Dashboard Sessions for the OSB API
 
-OSB API không nên phụ thuộc vào cookie phiên đăng nhập của người dùng. Platform client phải xác thực bằng credential máy-máy. Dashboard user cũng không nên được dùng trực tiếp làm principal để gọi các thao tác quản trị nội bộ mà không có kiểm tra quyền platform/tenant tương ứng.
+The OSB API must not depend on user login session cookies. Platform clients must authenticate using machine-to-machine credentials. Likewise, a dashboard user should not be used directly as a principal to invoke internal management actions without the corresponding platform/tenant permission checks.
 
-## 5. Bảo vệ Actuator và management endpoint
+## 5. Protecting Actuator and Management Endpoints
 
-Spring Boot Actuator cung cấp endpoint vận hành như `health`, `info`, `metrics`, `prometheus`, `env`, `configprops`, `beans`, `loggers`, `heapdump` và các endpoint khác tùy dependency. Một số endpoint có thể tiết lộ thông tin cấu hình, biến môi trường, bean graph, thread hoặc dữ liệu nhạy cảm.
+Spring Boot Actuator provides operational endpoints such as `health`, `info`, `metrics`, `prometheus`, `env`, `configprops`, `beans`, `loggers`, `heapdump`, and others depending on dependencies. Some endpoints can expose configuration, environment variables, bean graphs, threads, or sensitive data.
 
-### 5.1. Chỉ expose endpoint cần thiết
+### 5.1. Expose Only Required Endpoints
 
-Ví dụ cấu hình tối thiểu:
+Minimal configuration example:
 
 ```yaml
 management:
@@ -154,40 +154,40 @@ management:
         enabled: true
 ```
 
-Ví dụ chỉ expose `health`, `info` và `prometheus`. Endpoint Prometheus chỉ hoạt động nếu ứng dụng có registry tương ứng, ví dụ Micrometer Prometheus registry. Không thêm `*` vào exposure trong production nếu không có lý do và biện pháp bảo vệ rõ ràng.
+This example exposes only `health`, `info`, and `prometheus`. The Prometheus endpoint only works if the application has the corresponding registry, such as the Micrometer Prometheus registry. Never add `*` to exposure in production without a clear reason and strict protections.
 
-Nếu management server dùng port riêng, hãy giới hạn nó trong mạng nội bộ. Trong Kubernetes, có thể dùng NetworkPolicy để chỉ cho phép Prometheus hoặc kubelet/probe cần thiết truy cập. Nếu bind vào loopback, chỉ tiến trình trong cùng host/pod hoặc proxy cục bộ mới truy cập được; nếu bind vào interface nội bộ, phải giới hạn network tương ứng.
+If the management server uses a dedicated port, restrict it to internal networks. In Kubernetes, use a NetworkPolicy to allow access only from Prometheus or the required kubelet/probes. If bound to loopback, only processes on the same host/pod or a local proxy can reach it; if bound to an internal interface, restrict that network accordingly.
 
-### 5.2. Endpoint health và chi tiết health
+### 5.2. The Health Endpoint and Health Details
 
-Health endpoint thường cần được probe mà không yêu cầu đăng nhập, nhưng chi tiết health có thể tiết lộ tên database, địa chỉ provider hoặc trạng thái dependency. Dùng `show-details: when_authorized` để chỉ trả chi tiết cho caller được cấp quyền.
+The health endpoint typically needs to be probed without login, but health details can expose database names, provider addresses, or dependency statuses. Use `show-details: when_authorized` to return details only to authorized callers.
 
-Phân biệt liveness và readiness:
+Distinguish liveness from readiness:
 
-- **Liveness:** tiến trình có còn sống và có thể tiếp tục chạy không.
-- **Readiness:** ứng dụng có sẵn sàng nhận request OSB hay chưa.
+- **Liveness:** Whether the process is alive and can keep running.
+- **Readiness:** Whether the application is ready to accept OSB requests.
 
-Không nên để liveness phụ thuộc vào mọi provider bên ngoài; một database provider tạm thời mất kết nối không nhất thiết có nghĩa process broker cần bị restart liên tục. Readiness có thể phản ánh những dependency thiết yếu cho việc nhận request, tùy kiến trúc.
+Do not tie liveness to every external provider; a database provider temporarily losing connectivity does not necessarily mean the broker process must be restarted continuously. Readiness can reflect dependencies essential for accepting requests, depending on the architecture.
 
-### 5.3. Các endpoint không nên mở công khai
+### 5.3. Endpoints That Should Not Be Publicly Exposed
 
-| Endpoint | Rủi ro nếu mở rộng quyền truy cập |
+| Endpoint | Risk If Access Is Broadly Exposed |
 |---|---|
-| `/actuator/env` | Có thể tiết lộ cấu hình và thông tin nhạy cảm nếu masking sai. |
-| `/actuator/configprops` | Tiết lộ cấu hình đã bind vào ứng dụng. |
-| `/actuator/beans` | Tiết lộ cấu trúc bean và thành phần nội bộ. |
-| `/actuator/heapdump` | Có thể chứa token, password hoặc dữ liệu nhạy cảm trong memory. |
-| `/actuator/threaddump` | Tiết lộ thông tin nội bộ và trạng thái thread. |
-| `/actuator/loggers` | Cho phép thay đổi mức log nếu endpoint write được bật. |
-| `/actuator/shutdown` | Có thể dừng ứng dụng nếu được bật và không bảo vệ đúng. |
+| `/actuator/env` | Can expose configuration and sensitive data if masking is misconfigured. |
+| `/actuator/configprops` | Exposes configuration bound into the application. |
+| `/actuator/beans` | Exposes bean structure and internal components. |
+| `/actuator/heapdump` | May contain tokens, passwords, or sensitive data in memory. |
+| `/actuator/threaddump` | Exposes internal details and thread states. |
+| `/actuator/loggers` | Allows changing log levels if the write endpoint is enabled. |
+| `/actuator/shutdown` | Can stop the application if enabled and improperly protected. |
 
-Không expose những endpoint này ra internet hoặc mạng người dùng. Nếu cần chẩn đoán, chỉ cấp quyền operator có thời hạn, ghi audit và giới hạn đường truy cập.
+Never expose these endpoints to the Internet or user networks. If diagnostics are needed, grant time-bound operator access, audit usage, and restrict access paths.
 
-## 6. Tổ chức Spring Security bằng nhiều SecurityFilterChain
+## 6. Organizing Spring Security with Multiple SecurityFilterChains
 
-Với ứng dụng Spring MVC/Servlet, có thể định nghĩa nhiều `SecurityFilterChain`, mỗi chain khớp một nhóm route và có thứ tự ưu tiên rõ ràng. Cách này giúp mỗi surface dùng chính sách riêng.
+In a Spring MVC/Servlet application, you can define multiple `SecurityFilterChain` beans, each matching a route group with an explicit priority order. This lets each surface use its own policy.
 
-Ví dụ dưới đây minh họa ba chain cho OSB API, dashboard và Actuator:
+The example below illustrates three chains for the OSB API, dashboard, and Actuator:
 
 ```java
 import org.springframework.boot.actuate.autoconfigure.security.servlet.EndpointRequest;
@@ -244,11 +244,11 @@ SecurityFilterChain actuatorSecurity(HttpSecurity http) throws Exception {
 }
 ```
 
-`osbAuthenticationProvider` phải xác thực credential của platform client. Tài khoản có role `PLATFORM` không đồng nghĩa được truy cập dashboard hoặc Actuator. Dashboard dùng OIDC identity; Actuator dùng operator identity hoặc cơ chế monitoring riêng.
+`osbAuthenticationProvider` must authenticate the platform client's credentials. An account with the `PLATFORM` role does not imply access to the dashboard or Actuator. The dashboard uses OIDC identities; Actuator uses operator identities or a separate monitoring mechanism.
 
-### 6.1. Chain dự phòng cho route chưa khai báo
+### 6.1. Fallback Chain for Undeclared Routes
 
-Khi tự định nghĩa các `SecurityFilterChain`, không nên để route chưa khớp rơi vào một chính sách mặc định không rõ ràng. Có thể thêm chain cuối cùng để từ chối mọi route chưa được khai báo:
+When defining custom `SecurityFilterChain` beans, do not allow unmatched routes to fall into an unclear default policy. Add a final chain to deny all undeclared routes:
 
 ```java
 @Bean
@@ -260,13 +260,13 @@ SecurityFilterChain denyUnmatchedRequests(HttpSecurity http) throws Exception {
 }
 ```
 
-Nếu ứng dụng có route công khai khác, ví dụ trang landing hoặc static resource, hãy khai báo rõ chúng trong chain phù hợp trước chain dự phòng. Không thêm `permitAll()` cho mọi route chỉ để ứng dụng khởi động được.
+If the application has other public routes, such as a landing page or static resources, declare them explicitly in an appropriate chain before the fallback chain. Never add `permitAll()` for all routes just to get the application to start.
 
-### 6.2. Nếu ứng dụng dùng WebFlux
+### 6.2. If the Application Uses WebFlux
 
-Ví dụ `HttpSecurity` ở trên dành cho Servlet stack. Nếu ứng dụng chạy WebFlux, dùng `SecurityWebFilterChain` và `ServerHttpSecurity`; không trộn hai loại chain trong cùng một security configuration.
+The `HttpSecurity` example above is for the Servlet stack. If the application runs on WebFlux, use `SecurityWebFilterChain` and `ServerHttpSecurity`; never mix both chain types in the same security configuration.
 
-Ví dụ khung cho OSB API WebFlux:
+Skeleton example for a WebFlux OSB API:
 
 ```java
 @Bean
@@ -282,133 +282,133 @@ SecurityWebFilterChain osbApiSecurity(ServerHttpSecurity http) {
 }
 ```
 
-Đây là khung minh họa; cần bổ sung `ReactiveAuthenticationManager` hoặc cơ chế xác thực phù hợp và các chain riêng cho dashboard/Actuator. Tên matcher và cách bảo vệ management endpoint cần điều chỉnh theo phiên bản Spring Security, Spring Boot và loại web stack của ứng dụng.
+This is an illustrative skeleton; add a `ReactiveAuthenticationManager` or appropriate authentication mechanism along with separate chains for the dashboard/Actuator. Adjust matcher names and management endpoint protection according to the Spring Security version, Spring Boot version, and application web stack.
 
-## 7. Cấu hình route và network độc lập
+## 7. Independent Route and Network Configuration
 
-Tách filter chain trong ứng dụng chưa đủ nếu ingress hoặc reverse proxy vẫn công khai tất cả route. Cần phối hợp ba lớp:
+Separating filter chains inside the application is not enough if the ingress or reverse proxy still exposes every route publicly. Coordinate three layers:
 
-1. **Application security:** Spring Security áp dụng authentication, authorization, session, CSRF và error handling.
-2. **Network security:** firewall, private subnet, Kubernetes NetworkPolicy hoặc security group giới hạn nguồn truy cập.
-3. **Edge security:** ingress/API gateway định tuyến, TLS termination, rate limit, request size limit và chặn route không cần công khai.
+1. **Application security:** Spring Security enforces authentication, authorization, sessions, CSRF, and error handling.
+2. **Network security:** Firewalls, private subnets, Kubernetes NetworkPolicies, or security groups restrict traffic sources.
+3. **Edge security:** Ingress/API gateway routing, TLS termination, rate limits, request size limits, and blocking routes that should not be public.
 
-Một deployment có thể đặt OSB API ở public/private ingress dành cho platform, dashboard ở ingress người dùng và Actuator trên management port chỉ có thể truy cập nội bộ. Không nhất thiết phải chạy ba process riêng, nhưng phải giữ ranh giới identity và network.
+A deployment can place the OSB API on a public/private ingress dedicated to the platform, the dashboard on a user ingress, and Actuator on a management port reachable only internally. You do not necessarily need to run three separate processes, but you must preserve identity and network boundaries.
 
-Nếu dùng reverse proxy, chỉ tin `X-Forwarded-*` hoặc header identity từ proxy đã được cấu hình tin cậy. Không cho client ngoài tự gửi header rồi khiến broker hiểu nhầm scheme, host hoặc người dùng.
+When using a reverse proxy, trust `X-Forwarded-*` or identity headers only from explicitly configured trusted proxies. Never allow external clients to send headers that trick the broker into misinterpreting the scheme, host, or user.
 
-## 8. CORS, CSRF và cookie
+## 8. CORS, CSRF, and Cookies
 
-Ba bề mặt có hành vi trình duyệt khác nhau:
+The three surfaces have different browser behaviors:
 
-| Chính sách | OSB API | Dashboard | Actuator |
+| Policy | OSB API | Dashboard | Actuator |
 |---|---|---|---|
-| CORS | Thường không cần vì backend-to-backend. | Chỉ bật origin cụ thể nếu frontend khác origin. | Thường không cần; giới hạn nếu có nhu cầu giám sát từ browser. |
-| CSRF | Có thể disable trong chain stateless không dùng cookie. | Giữ enabled cho session-based browser interaction. | Với machine-to-machine stateless auth có thể disable riêng chain; không dùng cookie session. |
-| Session | Stateless. | Session bảo vệ bằng cookie Secure, HttpOnly, SameSite phù hợp. | Stateless hoặc auth riêng cho management. |
-| Cookie | Không dùng cookie dashboard để xác thực platform. | Bảo vệ cookie và logout/session expiry. | Không dùng cookie dashboard làm quyền operator. |
+| CORS | Usually unnecessary because it is backend-to-backend. | Enable only specific origins if the frontend is on a different origin. | Usually unnecessary; restrict if browser-based monitoring is needed. |
+| CSRF | Can be disabled in stateless chains not using cookies. | Keep enabled for session-based browser interactions. | For stateless machine-to-machine auth, can be disabled per chain; do not use cookie sessions. |
+| Session | Stateless. | Sessions protected with appropriate Secure, HttpOnly, SameSite cookies. | Stateless or separate management auth. |
+| Cookie | Do not use dashboard cookies to authenticate the platform. | Protect cookies and logout/session expiration. | Do not use dashboard cookies as operator authorization. |
 
-Không tắt CSRF toàn ứng dụng chỉ vì một endpoint OSB cần xử lý PUT/DELETE. Chính sách phải được giới hạn trong đúng filter chain. Với dashboard, CSRF token phải được đưa vào request thay đổi dữ liệu; CORS không thay thế CSRF protection.
+Do not disable CSRF application-wide simply because an OSB endpoint handles PUT/DELETE. Policies must be scoped to the right filter chain. For the dashboard, CSRF tokens must be included on state-changing requests; CORS does not replace CSRF protection.
 
-## 9. Quản lý credential, secret và rotation
+## 9. Managing Credentials, Secrets, and Rotation
 
-Mỗi bề mặt có một loại credential riêng:
+Each surface uses a distinct credential type:
 
-- OSB API: platform broker username/password, token hoặc client certificate.
-- Dashboard: OIDC client secret và danh tính người dùng từ identity provider.
-- Actuator: operator identity, service account hoặc credential của hệ thống monitoring.
+- OSB API: platform broker username/password, token, or client certificate.
+- Dashboard: OIDC client secret and user identities from an identity provider.
+- Actuator: operator identity, service account, or monitoring system credentials.
 
-Các credential cần được lưu trong secret manager hoặc hệ thống quản lý bí mật của môi trường triển khai. Không commit secret vào Git, Docker image, Helm values công khai hoặc application log.
+Credentials must be stored in a secret manager or the deployment environment's secret management system. Never commit secrets to Git, Docker images, public Helm values, or application logs.
 
-Quy trình rotation nên gồm:
+A rotation workflow should include:
 
-1. Cấp credential mới trong broker và nơi gọi tương ứng.
-2. Cho phép khoảng thời gian chuyển tiếp nếu platform hỗ trợ hai credential đồng thời.
-3. Cập nhật secret ở platform/gateway/monitoring.
-4. Xác minh request dùng credential mới thành công.
-5. Thu hồi credential cũ và ghi audit.
+1. Issuing a new credential in the broker and the corresponding caller.
+2. Allowing an overlap window if the platform supports two simultaneous credentials.
+3. Updating the secret in the platform/gateway/monitoring system.
+4. Verifying requests using the new credential succeed.
+5. Revoking the old credential and recording an audit event.
 
-Không dùng cùng password cho OSB và Actuator. Khi một credential bị lộ, phạm vi thu hồi phải nhỏ nhất có thể.
+Never reuse the same password for OSB and Actuator. When a credential is leaked, the blast radius of revocation must be as small as possible.
 
-## 10. Audit và logging theo từng surface
+## 10. Per-Surface Auditing and Logging
 
-Log nên giúp xác định ai đã gọi endpoint nào và kết quả ra sao, nhưng không làm lộ bí mật.
+Logs should help determine who called which endpoint and with what result, without exposing secrets.
 
-| Surface | Trường nên ghi | Trường cần tránh |
+| Surface | Fields to Log | Fields to Avoid |
 |---|---|---|
-| OSB API | Platform ID, route, method, instance/binding ID, operation ID, status, duration, correlation ID. | Authorization header, password, token, raw credentials map, secret parameters. |
-| Dashboard | User subject đã chuẩn hóa, tenant ID, action, resource ID, result, trace ID. | Session cookie, access token, OIDC client secret, password. |
-| Actuator | Operator/service identity, endpoint, thời điểm, kết quả truy cập nếu cần audit. | Heap dump, environment values, full configuration hoặc token. |
+| OSB API | Platform ID, route, method, instance/binding ID, operation ID, status, duration, correlation ID. | Authorization header, passwords, tokens, raw credentials maps, secret parameters. |
+| Dashboard | Normalized user subject, tenant ID, action, resource ID, result, trace ID. | Session cookies, access tokens, OIDC client secrets, passwords. |
+| Actuator | Operator/service identity, endpoint, timestamp, access result when auditing is needed. | Heap dumps, environment values, full configurations, or tokens. |
 
-Nên dùng structured logging và masking tập trung. Với request body OSB, chỉ ghi các trường cần thiết; `parameters` có thể chứa thông tin nhạy cảm tùy service. Không ghi toàn bộ response binding vì response có thể chứa credential được cấp cho ứng dụng.
+Use structured logging and centralized masking. For OSB request bodies, log only required fields; `parameters` may contain sensitive data depending on the service. Never log full binding responses because responses may contain credentials issued to applications.
 
-## 11. Kiểm thử phân tách chính sách
+## 11. Testing Policy Separation
 
-Kiểm thử không chỉ xác minh người có quyền truy cập được phép đi qua; cần xác minh một principal của surface này không thể truy cập surface khác.
+Tests should not only verify that authorized callers succeed; they must verify that a principal from one surface cannot access another surface.
 
-| Request | Identity | Kết quả mong đợi |
+| Request | Identity | Expected Result |
 |---|---|---|
-| `GET /v2/catalog` | Platform credential hợp lệ | Cho phép. |
-| `PUT /v2/service_instances/{id}` | Platform credential hợp lệ | Cho phép nếu request và quyền instance hợp lệ. |
-| `GET /v2/catalog` | Không có credential hoặc credential sai | `401 Unauthorized`. |
-| `GET /dashboard/**` | Platform credential | Không tự động được đăng nhập dashboard. |
-| `GET /dashboard/**` | OIDC user hợp lệ | Cho phép sau khi xác thực và kiểm tra quyền tenant. |
-| `GET /dashboard/instances/{otherTenantId}` | User không thuộc tenant | `403 Forbidden` hoặc `404` theo chính sách chống dò tài nguyên. |
-| `GET /actuator/health` | Probe được phép | Cho phép theo network policy. |
-| `GET /actuator/env` | Platform credential | Từ chối. |
-| `GET /actuator/heapdump` | Dashboard user | Từ chối. |
-| `GET /actuator/prometheus` | Monitoring identity/network hợp lệ | Cho phép theo chính sách scrape. |
-| Route không được khai báo | Bất kỳ principal | Từ chối. |
+| `GET /v2/catalog` | Valid platform credential | Allowed. |
+| `PUT /v2/service_instances/{id}` | Valid platform credential | Allowed if request and instance permissions are valid. |
+| `GET /v2/catalog` | Missing or invalid credential | `401 Unauthorized`. |
+| `GET /dashboard/**` | Platform credential | Must not automatically log into the dashboard. |
+| `GET /dashboard/**` | Valid OIDC user | Allowed after authentication and tenant authorization checks. |
+| `GET /dashboard/instances/{otherTenantId}` | User outside the tenant | `403 Forbidden` or `404` per resource-enumeration defense policy. |
+| `GET /actuator/health` | Permitted probe | Allowed per network policy. |
+| `GET /actuator/env` | Platform credential | Denied. |
+| `GET /actuator/heapdump` | Dashboard user | Denied. |
+| `GET /actuator/prometheus` | Valid monitoring identity/network | Allowed per scrape policy. |
+| Undeclared route | Any principal | Denied. |
 
-Với Servlet stack có thể dùng MockMvc và Spring Security Test; với WebFlux dùng WebTestClient và Spring Security Test reactive. Integration test cần chạy qua filter chain thật để xác minh thứ tự `@Order`, matcher và fallback chain.
+With the Servlet stack, use MockMvc and Spring Security Test; with WebFlux, use WebTestClient and reactive Spring Security Test. Integration tests should run through the real filter chains to verify `@Order` precedence, matchers, and the fallback chain.
 
-Các kiểm thử bảo mật quan trọng:
+Key security checks:
 
-- Kiểm tra CSRF vẫn hoạt động trên dashboard POST/PUT/DELETE.
-- Kiểm tra CSRF chỉ bị disable trong chain OSB/Actuator đã chọn.
-- Kiểm tra platform principal không có role `OPS` hoặc dashboard role.
-- Kiểm tra dashboard user không thể truy cập Actuator.
-- Kiểm tra Actuator details không bị trả cho caller không đủ quyền.
-- Kiểm tra management port không thể truy cập từ public ingress.
-- Kiểm tra log không chứa Basic credential, cookie hoặc binding secret.
+- Verify CSRF remains active on dashboard POST/PUT/DELETE.
+- Verify CSRF is disabled only in the selected OSB/Actuator chains.
+- Verify the platform principal does not hold the `OPS` role or dashboard roles.
+- Verify dashboard users cannot access Actuator.
+- Verify Actuator details are not returned to insufficiently privileged callers.
+- Verify the management port is unreachable from the public ingress.
+- Verify logs do not contain Basic credentials, cookies, or binding secrets.
 
-## 12. Lỗi cấu hình thường gặp
+## 12. Common Configuration Mistakes
 
-- **Một chain cho mọi endpoint:** mọi caller có cùng authentication và role, làm mất ranh giới giữa platform, người dùng và operator.
-- **Matcher quá rộng:** chain `/api/**` vô tình bao phủ cả OSB API và dashboard API. Dùng matcher chính xác và thứ tự rõ ràng.
-- **Tắt CSRF toàn ứng dụng:** làm dashboard dễ bị CSRF chỉ vì OSB API cần PUT/DELETE. Chỉ áp dụng ngoại lệ trong chain stateless tương ứng.
-- **Actuator public:** mở `env`, `configprops`, `heapdump` hoặc `loggers` ra internet. Chỉ expose tối thiểu và giới hạn mạng/quyền.
-- **Tin vào xác thực mà bỏ qua authorization:** người dùng đăng nhập được nhưng có thể truy cập instance tenant khác qua ID trên URL.
-- **Dùng chung credential:** platform, dashboard và monitoring cùng dùng một tài khoản admin. Tách principal và rotation.
-- **Chỉ bảo vệ ở ingress:** route nội bộ bị lộ qua port khác hoặc bypass gateway. Bảo vệ cả trong ứng dụng.
-- **Không có fallback chain:** route mới được thêm vào nhưng vô tình không có chính sách rõ ràng.
-- **Log toàn bộ request/response:** có thể ghi lại credential, token và parameters nhạy cảm.
+- **One chain for all endpoints:** Every caller shares the same authentication and roles, erasing boundaries between platforms, users, and operators.
+- **Overly broad matchers:** An `/api/**` chain accidentally covers both the OSB API and the dashboard API. Use exact matchers and explicit ordering.
+- **Disabling CSRF application-wide:** Leaves the dashboard vulnerable to CSRF simply because the OSB API needs PUT/DELETE. Scope the exception to the corresponding stateless chains only.
+- **Public Actuator:** Exposing `env`, `configprops`, `heapdump`, or `loggers` to the Internet. Expose the minimum and restrict network/permissions.
+- **Trusting authentication while skipping authorization:** Users log in successfully but can access another tenant's instance by changing an ID in the URL.
+- **Sharing credentials:** Platform, dashboard, and monitoring share one admin account. Separate principals and rotation.
+- **Protecting only at the ingress:** Internal routes remain exposed on another port or by bypassing the gateway. Enforce protection inside the application as well.
+- **Missing a fallback chain:** Newly added routes accidentally lack an explicit policy.
+- **Logging full requests/responses:** Can capture credentials, tokens, and sensitive parameters.
 
-## 13. Checklist trước khi đưa vào production
+## 13. Pre-Production Checklist
 
-1. Liệt kê chính xác route OSB API, dashboard và Actuator.
-2. Xác định principal, authentication provider và role riêng cho từng surface.
-3. Bảo vệ OSB API bằng HTTPS và broker authentication; cân nhắc mTLS theo khả năng platform.
-4. Kiểm tra platform/tenant ownership ở tầng nghiệp vụ cho mọi instance và binding.
-5. Dùng OIDC hoặc cơ chế đăng nhập người dùng tương đương cho dashboard.
-6. Giữ CSRF cho dashboard session và giới hạn CORS theo origin cần thiết.
-7. Expose tối thiểu Actuator endpoint; bảo vệ health details, metrics và endpoint nhạy cảm.
-8. Đặt management port trên network riêng và áp dụng firewall/NetworkPolicy.
-9. Dùng nhiều `SecurityFilterChain` hoặc `SecurityWebFilterChain` theo đúng web stack.
-10. Có fallback policy cho route chưa được khai báo.
-11. Lưu và rotate credential qua secret manager; không dùng chung credential.
-12. Mask log, trace, audit và không ghi secret.
-13. Kiểm thử cả truy cập được phép và truy cập chéo surface bị từ chối.
-14. Theo dõi 401/403, rate limit, lỗi authentication và truy cập Actuator bất thường.
+1. Enumerate exact routes for the OSB API, dashboard, and Actuator.
+2. Define separate principals, authentication providers, and roles for each surface.
+3. Protect the OSB API with HTTPS and broker authentication; consider mTLS depending on platform capabilities.
+4. Enforce platform/tenant ownership in the business layer for every instance and binding.
+5. Use OIDC or an equivalent user login mechanism for the dashboard.
+6. Keep CSRF enabled for dashboard sessions and restrict CORS to required origins.
+7. Expose minimal Actuator endpoints; protect health details, metrics, and sensitive endpoints.
+8. Place the management port on a separate network and enforce firewalls/NetworkPolicies.
+9. Use multiple `SecurityFilterChain` or `SecurityWebFilterChain` beans matching the web stack.
+10. Include a fallback policy for undeclared routes.
+11. Store and rotate credentials via a secret manager; never share credentials.
+12. Mask logs, traces, and audits, and never log secrets.
+13. Test both permitted access and denied cross-surface access.
+14. Monitor 401/403 responses, rate limits, authentication failures, and anomalous Actuator access.
 
-## 14. Nguyên tắc cần ghi nhớ
+## 14. Key Principles to Remember
 
-- OSB API, dashboard và Actuator là ba security surface với caller và quyền khác nhau.
-- Platform credential chỉ dùng cho giao tiếp broker-to-platform; không cấp quyền dashboard hoặc OPS.
-- Dashboard cần authentication người dùng và authorization theo tenant/instance, cùng CSRF protection nếu dùng session.
-- Actuator cần expose tối thiểu, management network riêng và quyền operator/monitoring giới hạn.
-- Spring Security có thể dùng nhiều filter chain theo path/endpoint matcher; thứ tự và matcher phải được kiểm thử.
-- Nếu ứng dụng dùng WebFlux, dùng `SecurityWebFilterChain`; không trộn với `SecurityFilterChain` của Servlet.
-- Phân tách tại ứng dụng, ingress và network; một lớp không thay thế lớp còn lại.
-- Credential, cookie, token và binding secret không được xuất hiện trong log.
+- The OSB API, dashboard, and Actuator are three security surfaces with distinct callers and permissions.
+- Platform credentials are only for broker-to-platform communication; never grant them dashboard or OPS rights.
+- The dashboard requires user authentication and tenant/instance authorization, plus CSRF protection when using sessions.
+- Actuator requires minimal exposure, a dedicated management network, and restricted operator/monitoring permissions.
+- Spring Security supports multiple filter chains by path/endpoint matcher; ordering and matchers must be tested.
+- If the application uses WebFlux, use `SecurityWebFilterChain`; never mix with Servlet `SecurityFilterChain`.
+- Enforce separation at the application, ingress, and network layers; no single layer replaces the others.
+- Credentials, cookies, tokens, and binding secrets must never appear in logs.
 
-Khi mỗi nhóm caller chỉ truy cập được đúng surface và tài nguyên mà họ chịu trách nhiệm, service broker giảm được phạm vi ảnh hưởng khi credential bị lộ, ngăn truy cập chéo tenant và giữ cho endpoint vận hành không trở thành đường vòng vào API quản trị.
+When each caller group can reach only the surface and resources it is responsible for, the service broker minimizes the blast radius of a leaked credential, prevents cross-tenant access, and keeps operational endpoints from becoming a backdoor into administrative APIs.

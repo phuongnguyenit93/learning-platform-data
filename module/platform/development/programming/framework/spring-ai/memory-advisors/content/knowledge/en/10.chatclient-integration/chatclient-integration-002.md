@@ -1,86 +1,86 @@
-# Đăng ký Advisor riêng cho từng yêu cầu bằng advisors
+# Registering Per-Request Advisors with advisors
 
-Trong chương **Tích hợp ChatClient** của module **SPRING_AI_MEMORY_ADVISORS**, một ứng dụng thường có nhiều loại yêu cầu dùng chung mô hình: hỏi–đáp thông thường, tiếp tục cuộc hội thoại trước, tìm thông tin trong tài liệu với RAG, hoặc thực hiện tác vụ cần quan sát bổ sung. Các yêu cầu này có thể cần những `Advisor` khác nhau. Spring AI hỗ trợ đăng ký Advisor **ngay tại lời gọi** bằng `ChatClient.prompt().advisors(...)`, bên cạnh cách cấu hình chung bằng `ChatClient.Builder.defaultAdvisors(...)`.
+In the **ChatClient Integration** chapter of the **SPRING_AI_MEMORY_ADVISORS** module, an application often handles multiple kinds of requests sharing the same model: standalone Q&A, continuing a previous conversation, looking up information in documents with RAG, or performing tasks that need extra observability. These requests may require different `Advisor` instances. Spring AI supports registering Advisors **right at the call site** with `ChatClient.prompt().advisors(...)`, alongside global configuration via `ChatClient.Builder.defaultAdvisors(...)`.
 
-Bài học tập trung vào **cách gắn Advisor và tham số cho từng request**, sử dụng `MessageChatMemoryAdvisor` với `ChatMemory`/`ChatMemoryRepository`, thêm truy xuất `VectorStore` khi phù hợp, kiểm soát thứ tự xử lý, tính riêng tư, chi phí và tính nhất quán. Các ví dụ Java theo API ChatClient/Advisor của Spring AI 1.x–2.1; phần cuối trình bày phương án **Session Memory** khi dùng Spring AI 2.1 trở lên.
+This lesson focuses on **how to attach Advisors and parameters per request**, using `MessageChatMemoryAdvisor` with `ChatMemory`/`ChatMemoryRepository`, adding `VectorStore` retrieval when appropriate, and controlling execution order, privacy, cost, and consistency. The Java examples follow the ChatClient/Advisor API of Spring AI 1.x–2.1; the final section presents the **Session Memory** approach for Spring AI 2.1 and later.
 
-## 1. Một request có thể cần chuỗi Advisor khác request khác
+## 1. One Request May Need a Different Advisor Chain from Another
 
-`ChatClient` cung cấp giao diện fluent để tạo prompt và gọi mô hình. `Advisor` là thành phần xử lý trước/sau lời gọi, thường dùng để bổ sung ngữ cảnh, truy xuất tài liệu, quản lý bộ nhớ, quan sát hoặc kiểm tra đầu ra.
+`ChatClient` provides a fluent interface for constructing prompts and invoking models. An `Advisor` is a pre-/post-call processing component, typically used to add context, retrieve documents, manage memory, observe calls, or validate output.
 
-Ví dụ trong trợ lý học Spring AI:
+Examples in a Spring AI learning assistant:
 
-- **Câu hỏi kiến thức độc lập:** “`ChatClient` là gì?” có thể chỉ cần model và cấu hình chung.
-- **Câu hỏi nối tiếp:** “Giải thích tiếp ví dụ ở trên” cần Advisor truy xuất **đúng lịch sử hội thoại** theo `conversationId`.
-- **Câu hỏi theo tài liệu nội bộ:** “Quy định timeout của dự án?” có thể cần Advisor RAG để tìm đoạn liên quan trong `VectorStore`.
-- **Yêu cầu gỡ lỗi:** một request tại môi trường local có thể cần thông tin chẩn đoán đã **loại bỏ dữ liệu nhạy cảm**; request production bình thường không nên tự động log toàn bộ prompt.
+- **Standalone knowledge question:** “What is `ChatClient`?” may only need the model and shared configuration.
+- **Follow-up question:** “Continue explaining the example above” needs an Advisor that retrieves **the right conversation history** by `conversationId`.
+- **Internal documentation question:** “What is the project's timeout policy?” may need a RAG Advisor to find relevant passages in a `VectorStore`.
+- **Debugging request:** a request in a local environment may need diagnostic details with **sensitive data scrubbed**; normal production requests should not automatically log entire prompts.
 
-Các lựa chọn phụ thuộc **loại request và quyền truy cập đã xác minh từ server**, không phải vì user gửi một flag bất kỳ thì được bật tính năng nội bộ.
+These choices depend on **request type and server-verified permissions**, not on a client sending an arbitrary flag to turn on internal features.
 
 ```mermaid
 flowchart LR
-    U["Request từ người dùng"] --> A["Xác thực + kiểm tra quyền"]
-    A --> C{"Yêu cầu cần gì?"}
+    U["Request from user"] --> A["Authenticate + authorize"]
+    A --> C{"What does the request need?"}
     C --> M["Memory Advisor + conversationId"]
-    C --> R["RAG Advisor + filter tài liệu"]
-    C --> O["Advisor quan sát an toàn"]
+    C --> R["RAG Advisor + document filter"]
+    C --> O["Safe observability Advisor"]
     M --> P["ChatClient.prompt().advisors(...)"]
     R --> P
     O --> P
     P --> L["LLM"]
-    L --> Z["Trả kết quả"]
+    L --> Z["Return result"]
 ```
 
-Cơ chế này giúp dùng chung `ChatClient`, nhưng vẫn chỉ áp dụng đúng các hành vi bổ sung mà lời gọi hiện tại cần.
+This mechanism lets you share a single `ChatClient` while still applying only the additional behaviors needed by the current call.
 
-## 2. API đăng ký Advisor theo từng lời gọi
+## 2. Per-Call Advisor Registration API
 
-Spring AI cung cấp một nhóm overload cho `.advisors(...)` ngay trên request spec:
+Spring AI provides a set of `.advisors(...)` overloads directly on the request spec:
 
 ```java
-// Chữ ký API mang tính khái niệm của ChatClientRequestSpec.
+// Conceptual API signatures of ChatClientRequestSpec.
 ChatClientRequestSpec advisors(Advisor... advisors);
 ChatClientRequestSpec advisors(List<Advisor> advisors);
 ChatClientRequestSpec advisors(Consumer<AdvisorSpec> customizer);
 ```
 
-Trong lambda, `AdvisorSpec` có các thao tác:
+Inside the lambda, `AdvisorSpec` offers these operations:
 
-| Phương thức | Ý nghĩa | Khi nào dùng |
+| Method | Meaning | When to Use |
 | --- | --- | --- |
-| `advisors(Advisor... advisors)` | Đăng ký một hoặc nhiều Advisor của request hiện tại. | Có sẵn instance Advisor. |
-| `advisors(List<Advisor> advisors)` | Đăng ký Advisor từ danh sách. | Chọn bộ Advisor theo logic server. |
-| `param(String key, Object value)` | Đặt một tham số vào *advisor context* của request. | `conversationId`, bộ lọc RAG, tùy chọn runtime. |
-| `params(Map<String, Object> params)` | Đặt nhiều tham số cùng lúc. | Cần truyền một nhóm giá trị cho Advisor. |
+| `advisors(Advisor... advisors)` | Registers one or more Advisors for the current request. | Advisor instances are already available. |
+| `advisors(List<Advisor> advisors)` | Registers Advisors from a list. | Selecting an Advisor set via server logic. |
+| `param(String key, Object value)` | Sets a parameter in the request's *advisor context*. | `conversationId`, RAG filters, runtime options. |
+| `params(Map<String, Object> params)` | Sets multiple parameters at once. | Passing a group of values for Advisors. |
 
-Cách ngắn gọn để đăng ký **một Advisor**:
+Concise way to register **a single Advisor**:
 
 ```java
-// Giả định chatClient và một advisor đã được cấu hình đúng.
+// Assumes chatClient and an advisor are properly configured.
 String answer = chatClient.prompt()
-        .user("Giải thích cơ chế Advisor trong Spring AI.")
+        .user("Explain the Advisor mechanism in Spring AI.")
         .advisors(advisor)
         .call()
         .content();
 ```
 
-Đăng ký **nhiều Advisor**:
+Registering **multiple Advisors**:
 
 ```java
 String answer = chatClient.prompt()
-        .user("Hãy trả lời dựa trên tài liệu đang được phép xem.")
+        .user("Answer based on the documents allowed to be viewed.")
         .advisors(memoryAdvisor, ragAdvisor)
         .call()
         .content();
 ```
 
-Đoạn trên chỉ minh họa đăng ký. Nếu `memoryAdvisor` là Advisor quản lý hội thoại thì **phải** truyền `conversationId` theo ví dụ ở phần sau, nếu không yêu cầu sẽ lỗi ở runtime trên các phiên bản Spring AI hiện hành.
+The snippet above only illustrates registration. If `memoryAdvisor` is a conversation-management Advisor, you **must** pass `conversationId` as shown in the next example; otherwise the request will fail at runtime in current Spring AI versions.
 
-Đăng ký Advisor **và tham số runtime** bằng lambda là dạng hữu ích nhất khi quản lý bộ nhớ:
+Registering an Advisor **along with runtime parameters** using a lambda is the most useful form when managing memory:
 
 ```java
 String answer = chatClient.prompt()
-        .user("Tiếp tục ví dụ Java ở lượt trước.")
+        .user("Continue the Java example from the previous turn.")
         .advisors(spec -> spec
                 .advisors(memoryAdvisor)
                 .param(MemoryAdvisor.CONVERSATION_ID, conversationId))
@@ -88,21 +88,21 @@ String answer = chatClient.prompt()
         .content();
 ```
 
-Trong Spring AI 2.1, `MemoryAdvisor.CONVERSATION_ID` là hằng được khuyến nghị. Với code dựa trên API Chat Memory 1.x/2.0, `ChatMemory.CONVERSATION_ID` là hằng quen thuộc; ở 2.1 hai hằng giữ cùng giá trị khóa context. Chúng **không phải nội dung được thêm vào prompt**; đó là dữ liệu điều khiển để Advisor tìm đúng cuộc hội thoại.
+In Spring AI 2.1, `MemoryAdvisor.CONVERSATION_ID` is the recommended constant. For code based on the 1.x/2.0 Chat Memory API, `ChatMemory.CONVERSATION_ID` is the familiar constant; in 2.1 both constants hold the same context key value. They are **not text added to the prompt**; they are control metadata used by the Advisor to locate the right conversation.
 
-### Phân biệt ba overload
+### Distinguishing the Three Overloads
 
-Đừng nhầm `.advisors(memoryAdvisor)` với `.advisors(spec -> spec.param(...))`:
+Do not confuse `.advisors(memoryAdvisor)` with `.advisors(spec -> spec.param(...))`:
 
-- Truyền **Advisor instance** sẽ đưa một hành vi mới vào chain của request.
-- Truyền **lambda chỉ gọi `param`** sẽ cung cấp ngữ cảnh cho Advisor đã được đăng ký ở nơi khác, thường từ `defaultAdvisors`.
-- Lambda có thể **vừa đăng ký Advisor vừa gán tham số**, đặc biệt phù hợp khi mỗi request cần một pipeline khác nhau.
+- Passing **an Advisor instance** adds a new behavior to the request's chain.
+- Passing **a lambda that only calls `param`** supplies context for an Advisor registered elsewhere, typically via `defaultAdvisors`.
+- A lambda can **both register Advisors and set parameters**, which is especially suitable when each request needs a different pipeline.
 
-Nếu gọi `.advisors(spec -> spec.param(...))` trên một ChatClient không có Advisor nào đọc tham số đó, việc gán context có thể không tạo thay đổi hữu ích. Ngược lại, có memory Advisor mà không đặt conversation ID sẽ gây lỗi.
+If you call `.advisors(spec -> spec.param(...))` on a `ChatClient` that has no Advisor reading that parameter, setting the context may produce no useful effect. Conversely, having a memory Advisor without setting a conversation ID will throw an error.
 
-## 3. So sánh defaultAdvisors với advisors tại request
+## 3. Comparing defaultAdvisors with Per-Request advisors
 
-Một `ChatClient` có thể tạo bằng:
+A `ChatClient` can be created with:
 
 ```java
 ChatClient chatClient = ChatClient.builder(chatModel)
@@ -110,17 +110,17 @@ ChatClient chatClient = ChatClient.builder(chatModel)
         .build();
 ```
 
-Khi đó `commonAdvisor` được cấu hình làm Advisor mặc định của client. Với `.advisors(...)` ở một request, ứng dụng điều chỉnh danh sách Advisor/param cho request tương ứng.
+Here `commonAdvisor` is configured as the client's default Advisor. With `.advisors(...)` on a request, the application adjusts the Advisor list/params for that specific request.
 
-| Góc nhìn | `defaultAdvisors(...)` trên builder | `advisors(...)` trên prompt |
+| Perspective | `defaultAdvisors(...)` on builder | `advisors(...)` on prompt |
 | --- | --- | --- |
-| Phạm vi | Cấu hình khi tạo `ChatClient`, sử dụng làm mặc định. | Cấu hình khi tạo **mỗi yêu cầu**. |
-| Trường hợp phù hợp | Observability chung, xử lý mặc định, quy tắc áp dụng mọi request. | Bật memory/RAG/logging có điều kiện; gắn context riêng. |
-| `conversationId` | Không nên cố định ID chung ở builder. | Truyền ID đã xác minh cho từng request. |
-| Chi phí | Một Advisor truy xuất dữ liệu trên mọi request có thể tốn tài nguyên. | Chỉ truy xuất khi lời gọi thực sự cần. |
-| Quản trị | Dễ thống nhất hành vi dùng chung. | Dễ tùy biến theo nghiệp vụ và quyền request. |
+| Scope | Configured when creating `ChatClient`, used as default. | Configured when creating **each request**. |
+| Suitable use cases | Common observability, default processing, rules applied to every request. | Conditionally enabling memory/RAG/logging; attaching per-call context. |
+| `conversationId` | Should not hardcode a shared ID on the builder. | Pass the verified ID for each request. |
+| Cost | An Advisor that retrieves data on every request can waste resources. | Retrieves only when the call actually needs it. |
+| Governance | Easy to standardize shared behavior. | Easy to customize per workflow and request permissions. |
 
-Ví dụ **Advisor mặc định**, nhưng `conversationId` thay đổi theo từng yêu cầu:
+Example with a **default Advisor**, while `conversationId` varies per request:
 
 ```java
 ChatClient client = ChatClient.builder(chatModel)
@@ -128,25 +128,25 @@ ChatClient client = ChatClient.builder(chatModel)
                 MessageChatMemoryAdvisor.builder(chatMemory).build())
         .build();
 
-String conversationId = "user-42:conversation-7"; // ví dụ ID do server kiểm soát
+String conversationId = "user-42:conversation-7"; // example server-controlled ID
 
 String reply = client.prompt()
-        .user("Tôi đang tìm hiểu ChatMemoryRepository.")
+        .user("I am learning about ChatMemoryRepository.")
         .advisors(spec -> spec.param(
                 MemoryAdvisor.CONVERSATION_ID, conversationId))
         .call()
         .content();
 ```
 
-Đây là mẫu phù hợp khi **mọi** cuộc gọi của client đều cần bộ nhớ. Khi chỉ một vài luồng nghiệp vụ cần memory, có thể xây client không đăng ký memory mặc định và gắn memory Advisor vào đúng những request đó.
+This pattern fits when **every** call on the client needs memory. When only some business flows need memory, you can build the client without registering default memory and attach the memory Advisor only to those requests.
 
-**Lưu ý về hợp nhất cấu hình:** không dựa vào giả định rằng `.advisors(...)` luôn có nghĩa “xóa toàn bộ default advisor”. Các overload và cơ chế hợp nhất cấu hình có thể khác với ý tưởng thay thế một giá trị đơn của builder. Nếu muốn một luồng hoàn toàn không có memory, thiết kế rõ client không mang memory mặc định hoặc cấu hình client chuyên biệt, rồi kiểm tra chain thực tế. Không dùng việc thiếu `conversationId` để cố tình “tắt memory”.
+**Note on configuration merging:** do not assume that `.advisors(...)` always means “clear all default advisors”. The overloads and merging semantics can differ from replacing a single builder value. If you want a flow with completely no memory, explicitly design a client without default memory or configure a dedicated client, and verify the actual chain. Never omit `conversationId` intentionally as a hack to “disable memory”.
 
-## 4. Gắn MessageChatMemoryAdvisor riêng cho request
+## 4. Attaching MessageChatMemoryAdvisor Per Request
 
-### 4.1. Chuẩn bị ChatMemory và Advisor một lần
+### 4.1. Preparing ChatMemory and the Advisor Once
 
-`MessageWindowChatMemory` giới hạn số message hội thoại đang hoạt động. `ChatMemoryRepository` quyết định dữ liệu lưu ở RAM, JDBC hoặc backend đã cấu hình.
+`MessageWindowChatMemory` limits the number of active conversation messages. `ChatMemoryRepository` determines whether data is stored in RAM, JDBC, or another configured backend.
 
 ```java
 import org.springframework.ai.chat.client.ChatClient;
@@ -156,7 +156,7 @@ import org.springframework.ai.chat.memory.ChatMemory;
 import org.springframework.ai.chat.memory.MessageWindowChatMemory;
 import org.springframework.ai.chat.memory.repository.InMemoryChatMemoryRepository;
 
-// chatModel là bean ChatModel được cấu hình bởi ứng dụng.
+// chatModel is a ChatModel bean configured by the application.
 ChatMemory memory = MessageWindowChatMemory.builder()
         .chatMemoryRepository(new InMemoryChatMemoryRepository())
         .maxMessages(12)
@@ -166,17 +166,17 @@ Advisor memoryAdvisor = MessageChatMemoryAdvisor.builder(memory).build();
 ChatClient client = ChatClient.builder(chatModel).build();
 ```
 
-Ví dụ dùng in-memory repository để tập trung vào per-request Advisor. Khi đưa vào production, thay repository theo nhu cầu lưu bền và kiểm soát đồng thời. `maxMessages(12)` là **12 đối tượng message**, không phải 12 lượt hoặc giới hạn 12 token. Việc lưu vào database **không** đồng nghĩa lưu đầy đủ toàn bộ lịch sử, bởi `MessageWindowChatMemory` vẫn có thể loại bớt message cũ.
+This example uses an in-memory repository to focus on the per-request Advisor. When moving to production, swap the repository according to persistence and concurrency requirements. `maxMessages(12)` means **12 message objects**, not 12 turns or a 12-token limit. Storing in a database **does not** automatically mean storing the entire full history, because `MessageWindowChatMemory` may still evict old messages.
 
-Vì `memoryAdvisor` là cấu hình dùng lại được, có thể khởi tạo một lần, rồi đăng ký nó trên những request cần memory. **Không tạo một memory khác cho từng HTTP request** nếu mục tiêu là tiếp tục cùng cuộc hội thoại.
+Because `memoryAdvisor` is reusable configuration, it can be initialized once and registered on requests that need memory. **Do not create a new memory instance for each HTTP request** if your goal is to continue the same conversation.
 
-### 4.2. Lượt đầu và lượt tiếp theo cùng ID
+### 4.2. First Turn and Follow-Up Turn with the Same ID
 
 ```java
 String conversationId = "user-42:conversation-7";
 
 String first = client.prompt()
-        .user("Tôi muốn học ChatClient của Spring AI.")
+        .user("I want to learn Spring AI's ChatClient.")
         .advisors(spec -> spec
                 .advisors(memoryAdvisor)
                 .param(MemoryAdvisor.CONVERSATION_ID, conversationId))
@@ -184,7 +184,7 @@ String first = client.prompt()
         .content();
 
 String next = client.prompt()
-        .user("Cho ví dụ dùng Advisor với chủ đề vừa nói.")
+        .user("Give an example using an Advisor for the topic just mentioned.")
         .advisors(spec -> spec
                 .advisors(memoryAdvisor)
                 .param(MemoryAdvisor.CONVERSATION_ID, conversationId))
@@ -192,14 +192,14 @@ String next = client.prompt()
         .content();
 ```
 
-Hai lời gọi dùng cùng `conversationId` và cùng memory repository, nên lượt sau có thể truy xuất nội dung lượt trước. Nếu dùng ID khác, đó là cuộc hội thoại khác. Nếu **không có memory Advisor** trong request, mô hình thường không nhận các lời thoại cũ chỉ nhờ ID; ID chỉ có ích khi một thành phần đã đăng ký đọc nó.
+Both calls use the same `conversationId` and the same memory repository, so the follow-up turn can retrieve the content of the earlier turn. Using a different ID starts a different conversation. If there is **no memory Advisor** on the request, the model will normally not receive prior turns solely from the ID; an ID only helps when a registered component reads it.
 
-### 4.3. Conversation ID phải được xác thực ở server
+### 4.3. Conversation ID Must Be Verified on the Server
 
-Một lỗi nghiêm trọng là nhận `conversationId` tùy ý từ HTTP query/body rồi truyền thẳng vào memory Advisor. Nếu hai người dùng dùng cùng ID, dữ liệu có thể bị trộn hoặc đọc chéo. Server phải xác thực danh tính, đối chiếu quyền sở hữu cuộc hội thoại, rồi trả về ID nội bộ:
+A serious mistake is accepting an arbitrary `conversationId` from an HTTP query/body and passing it straight into the memory Advisor. If two users use the same ID, data can be mixed or read across users. The server must authenticate identity, verify conversation ownership, and then provide an internal ID:
 
 ```java
-// Dịch vụ minh họa do ứng dụng tự triển khai; không phải API có sẵn của Spring AI.
+// Illustrative service implemented by the application; not a built-in Spring AI API.
 String ownedConversationId = conversationAccessService
         .requireOwnedConversationId(authenticatedUserId, requestedConversationId);
 
@@ -212,13 +212,13 @@ String answer = client.prompt()
         .content();
 ```
 
-`conversationAccessService` biểu thị quy tắc phân quyền nghiệp vụ. Không suy luận quyền sở hữu từ một ID có vẻ khó đoán; không đưa quyền quyết định nguồn tài liệu/memory vào chỉ dẫn gửi cho LLM.
+`conversationAccessService` represents business authorization rules. Do not infer ownership from an ID that looks hard to guess; do not delegate data/memory access decisions to instructions sent to the LLM.
 
-**Lưu ý:** trong các bản Spring AI mới, memory advisors yêu cầu `MemoryAdvisor.CONVERSATION_ID`/`ChatMemory.CONVERSATION_ID` phải có và khác `null`. `ChatMemory.DEFAULT_CONVERSATION_ID` và setter `.conversationId(...)` trên memory advisor builder cũ đã bị loại; hãy cấp ID tại request.
+**Note:** in recent Spring AI releases, memory advisors require `MemoryAdvisor.CONVERSATION_ID`/`ChatMemory.CONVERSATION_ID` to be present and non-`null`. `ChatMemory.DEFAULT_CONVERSATION_ID` and the legacy `.conversationId(...)` setter on the memory advisor builder have been removed; supply the ID on each request.
 
-## 5. Bật Advisor theo điều kiện nghiệp vụ
+## 5. Enabling Advisors Conditionally by Business Logic
 
-Ví dụ một trợ lý có hai luồng: yêu cầu độc lập **không cần nhớ** và cuộc hội thoại cần nhớ. Có thể dùng một `ChatClient` không mang memory mặc định:
+Suppose an assistant has two flows: standalone requests that **do not need memory** and conversations that need memory. You can use a `ChatClient` with no default memory attached:
 
 ```java
 import org.springframework.ai.chat.client.ChatClient;
@@ -227,14 +227,14 @@ import org.springframework.ai.chat.client.advisor.api.Advisor;
 import org.springframework.ai.chat.client.advisor.api.MemoryAdvisor;
 import org.springframework.ai.chat.memory.ChatMemory;
 
-// Các đối tượng ChatModel, ChatMemory được inject từ cấu hình ứng dụng.
+// ChatModel and ChatMemory are injected from application configuration.
 public final class LearningAssistant {
 
     private final ChatClient client;
     private final Advisor memoryAdvisor;
 
     public LearningAssistant(ChatClient.Builder builder, ChatMemory chatMemory) {
-        this.client = builder.build(); // không gắn memory mặc định tại đây
+        this.client = builder.build(); // do not attach default memory here
         this.memoryAdvisor = MessageChatMemoryAdvisor.builder(chatMemory).build();
     }
 
@@ -248,7 +248,7 @@ public final class LearningAssistant {
     public String askInConversation(
             String question, String authorizedConversationId) {
 
-        // Caller phải kiểm tra ID thuộc user hiện tại trước khi vào method này.
+        // Caller must verify the ID belongs to the current user before calling this method.
         return client.prompt()
                 .user(question)
                 .advisors(spec -> spec
@@ -261,45 +261,45 @@ public final class LearningAssistant {
 }
 ```
 
-Mỗi lời gọi tạo **một request spec riêng**; không lưu request spec đã gắn dữ liệu của user A vào field dùng chung rồi tái sử dụng cho user B. `ChatClient` có thể được chia sẻ giữa requests; tham số như conversation ID, bộ lọc tài liệu và các flag nghiệp vụ được gắn vào **lời gọi hiện tại**.
+Each call creates **its own request spec**; never store a request spec populated with user A's data in a shared field and reuse it for user B. `ChatClient` can be shared across requests; parameters such as conversation ID, document filters, and business flags are attached to **the current call**.
 
-Nếu `ChatClient.Builder` trong dự án đã có customizer gắn một Advisor mặc định toàn cục, cần kiểm tra những gì được cài vào builder trước khi khẳng định `askStandalone` hoàn toàn không có Advisor đó. Trong ứng dụng phức tạp, xây hai `ChatClient` với chính sách rõ ràng thường dễ kiểm soát hơn.
+If the project's `ChatClient.Builder` already has a customizer attaching a global default Advisor, inspect what is installed on the builder before assuming `askStandalone` is completely free of that Advisor. In complex applications, building two `ChatClient` instances with explicit policies is often easier to reason about.
 
-## 6. Gắn RAG Advisor theo request từ VectorStore
+## 6. Attaching a RAG Advisor Per Request from VectorStore
 
-`QuestionAnswerAdvisor` triển khai một luồng RAG cơ bản: lấy câu hỏi hiện tại, tìm những đoạn có liên quan trong `VectorStore`, rồi bổ sung các đoạn được chọn vào prompt. Khi câu hỏi không cần tài liệu, gắn RAG trên mọi request có thể làm tăng độ trễ truy xuất và chi phí token.
+`QuestionAnswerAdvisor` implements a basic RAG flow: taking the current question, searching for relevant chunks in `VectorStore`, and appending the selected chunks to the prompt. When a question does not need documentation, attaching RAG on every request can increase retrieval latency and token cost.
 
-### 6.1. Chỉ gắn RAG cho câu hỏi cần tài liệu
+### 6.1. Attaching RAG Only for Documentation Questions
 
 ```java
-// Giả định vectorStore chứa tài liệu đã được nạp và kiểm soát quyền.
+// Assumes vectorStore contains ingested documents with access control applied.
 Advisor ragAdvisor = QuestionAnswerAdvisor.builder(vectorStore)
         .searchRequest(SearchRequest.builder().topK(4).build())
         .build();
 
-// Yêu cầu thông thường: không đăng ký RAG.
+// General request: do not register RAG.
 String general = client.prompt()
-        .user("Trong Java, interface dùng để làm gì?")
+        .user("In Java, what is an interface used for?")
         .call()
         .content();
 
-// Yêu cầu tra cứu: đăng ký Advisor RAG cho đúng lời gọi.
+// Lookup request: register the RAG Advisor for this specific call.
 String fromDocs = client.prompt()
-        .user("Tài liệu hướng dẫn Spring AI nói gì về advisor chain?")
+        .user("What does the Spring AI documentation say about the advisor chain?")
         .advisors(ragAdvisor)
         .call()
         .content();
 ```
 
-Ở đây `Advisor` và `SearchRequest` là các type thuộc API Spring AI phù hợp với dependency RAG. Với Spring AI 2.1, sử dụng `spring-ai-vector-store-advisor` để có `QuestionAnswerAdvisor`; `VectorStore` và provider embedding thường còn cần starter của backend vector. Việc tạo Advisor **không** tự nạp dữ liệu vào vector store.
+Here `Advisor` and `SearchRequest` are Spring AI API types corresponding to the RAG dependency. In Spring AI 2.1, use `spring-ai-vector-store-advisor` for `QuestionAnswerAdvisor`; `VectorStore` and the embedding provider typically also require the vector backend starter. Creating the Advisor **does not** automatically ingest data into the vector store.
 
-### 6.2. Truyền filter RAG theo từng request
+### 6.2. Passing a Per-Request RAG Filter
 
-Khi dùng một `QuestionAnswerAdvisor` cho nhiều loại tài liệu, có thể truyền tham số `QuestionAnswerAdvisor.FILTER_EXPRESSION` trong `advisor context` của **request**. Ví dụ sau giả định index chỉ chứa tài liệu công khai và có metadata `visibility`:
+When using a single `QuestionAnswerAdvisor` across multiple document types, you can pass `QuestionAnswerAdvisor.FILTER_EXPRESSION` in the **request's** `advisor context`. The following example assumes the index contains only public documents with a `visibility` metadata field:
 
 ```java
 String answer = client.prompt()
-        .user("Tìm mô tả công khai về ChatMemoryRepository.")
+        .user("Find the public description of ChatMemoryRepository.")
         .advisors(spec -> spec
                 .advisors(ragAdvisor)
                 .param(QuestionAnswerAdvisor.FILTER_EXPRESSION,
@@ -308,15 +308,15 @@ String answer = client.prompt()
         .content();
 ```
 
-`FILTER_EXPRESSION` là expression dành cho cơ chế filter metadata của vector store, không phải một câu chỉ dẫn cho LLM. Với tài liệu riêng của tenant, server phải tạo bộ lọc theo **tenant/user đã xác thực**, kiểm tra khả năng filter của backend và bảo đảm không thể bỏ điều kiện bắt buộc bằng một tham số request do client tự chọn.
+`FILTER_EXPRESSION` is an expression for the vector store's metadata filtering mechanism, not an instruction to the LLM. For tenant-private documents, the server must construct the filter from **the authenticated tenant/user**, verify the backend's filtering capabilities, and ensure mandatory conditions cannot be removed by a client-supplied request parameter.
 
-**Cảnh báo quan trọng:** nếu filter truyền vào tại runtime có khả năng **thay thế filter mặc định** của Advisor, đừng dựa vào filter mặc định để giữ quyền truy cập mà lại cho phép request bất kỳ ghi đè. Thiết kế filter quyền truy cập tại lớp truy xuất/tenant-aware repository hoặc tạo tập truy xuất chỉ chứa những tài liệu mà request được quyền đọc.
+**Important warning:** if a runtime filter parameter can **replace the Advisor's default filter**, do not rely on a default filter to enforce access control while allowing arbitrary requests to override it. Enforce access-control filters at the retrieval layer / tenant-aware repository, or query an index/partition containing only documents the request is authorized to read.
 
-### 6.3. Ghép bộ nhớ hội thoại và RAG trên cùng một request
+### 6.3. Combining Conversation Memory and RAG on the Same Request
 
 ```java
 String answer = client.prompt()
-        .user("Theo tài liệu, ví dụ vừa nói nên thiết kế như thế nào?")
+        .user("According to the docs, how should the example just discussed be designed?")
         .advisors(spec -> spec
                 .advisors(memoryAdvisor, ragAdvisor)
                 .param(MemoryAdvisor.CONVERSATION_ID, ownedConversationId)
@@ -326,51 +326,51 @@ String answer = client.prompt()
         .content();
 ```
 
-Ở ví dụ này, memory cung cấp lịch sử để hiểu “ví dụ vừa nói”, còn RAG cung cấp bằng chứng tài liệu. **Hai nguồn ngữ cảnh không thay thế nhau**: lịch sử hội thoại là dữ liệu trao đổi với người dùng; tài liệu RAG là tri thức tham khảo có nguồn và quyền riêng.
+In this example, memory provides history to understand “the example just discussed”, while RAG provides documentary evidence. **These two context sources do not replace each other**: conversation history is dialogue data with the user; RAG documents are reference knowledge with their own provenance and permissions.
 
-Cần kiểm tra thứ tự thực thi Advisor trong dependency đang dùng. Không giả định rằng viết `memoryAdvisor` trước trong danh sách **luôn bảo đảm** nó xử lý trước RAG; thứ tự thực tế còn được quyết định bởi `getOrder()`.
+You should verify the Advisor execution order in your active dependency version. Do not assume that writing `memoryAdvisor` first in the list **always guarantees** it runs before RAG; actual execution order is also determined by `getOrder()`.
 
-## 7. Thứ tự thực thi trong Advisor chain
+## 7. Execution Order in the Advisor Chain
 
-Advisor chain là chuỗi xử lý cả đầu vào và đầu ra. Mỗi Advisor có `getOrder()`; giá trị **nhỏ hơn chạy sớm hơn** ở chiều request và **muộn hơn** ở chiều response. Advisor ở cuối chuỗi được framework dùng để gửi yêu cầu đến mô hình.
+The Advisor chain processes both input and output. Each Advisor has `getOrder()`; a **lower value runs earlier** on the request path and **later** on the response path. The Advisor at the end of the chain is used by the framework to send the request to the model.
 
 ```mermaid
 flowchart LR
-    Q["Prompt / Request"] --> A["Advisor A: order thấp"]
-    A --> B["Advisor B: order cao"]
+    Q["Prompt / Request"] --> A["Advisor A: low order"]
+    A --> B["Advisor B: higher order"]
     B --> L["ChatModel"]
     L --> C["Advisor B: response"]
     C --> D["Advisor A: response"]
-    D --> R["Kết quả"]
+    D --> R["Result"]
 ```
 
-Ví dụ:
+Example:
 
-| Order | Chiều request | Chiều response |
+| Order | Request Direction | Response Direction |
 | --- | --- | --- |
-| `A.getOrder() = 100` | A chạy trước B. | A chạy sau B. |
-| `B.getOrder() = 200` | B chạy sau A. | B chạy trước A. |
+| `A.getOrder() = 100` | A runs before B. | A runs after B. |
+| `B.getOrder() = 200` | B runs after A. | B runs before A. |
 
-Nếu nhiều Advisor có cùng order, không nên dựa vào thứ tự chúng được khai báo để suy ra thứ tự chạy ổn định. Khi thiết kế custom Advisor, đặt order rõ ràng và kiểm tra trên chính phiên bản Spring AI dự án sử dụng.
+If multiple Advisors share the same order, do not rely on their declaration order to infer a stable execution order. When designing custom Advisors, assign explicit orders and test against the exact Spring AI version your project uses.
 
-Đối với tích hợp memory/RAG, câu hỏi thiết kế là:
+For memory/RAG integration, key design questions are:
 
-- Memory cần nạp lịch sử trước RAG để truy xuất theo câu hỏi đã có ngữ cảnh hay không?
-- RAG cần nhìn thấy câu hỏi nguyên gốc hay câu hỏi được làm giàu?
-- Tool calling nằm trong hay ngoài memory Advisor; có cần lưu các thông điệp công cụ trung gian không?
-- Một Advisor kiểm tra đầu vào có thể **chặn** request và không gọi LLM, hoặc response của Advisor nào phải được quan sát trước?
+- Does memory need to load history before RAG so retrieval runs on a contextualized question?
+- Should RAG see the original question or an enriched question?
+- Does tool calling sit inside or outside the memory Advisor; should intermediate tool messages be stored?
+- Can an input-checking Advisor **short-circuit** the request without calling the LLM, or which Advisor's response must be observed first?
 
-**Thứ tự không chỉ là tối ưu hiệu năng.** Nếu công cụ hoặc tài liệu truy xuất có nội dung không đáng tin, phải bảo đảm chúng không được nâng thành system instruction có quyền cao hơn; quyền truy cập dữ liệu phải được kiểm tra trước khi tài liệu đi vào prompt.
+**Ordering is not just a performance optimization.** If tools or retrieved documents contain untrusted content, ensure they are not elevated into higher-privilege system instructions; data access permissions must be verified before documents enter the prompt.
 
-### Liên hệ ToolCallingAdvisor trong Spring AI 2.0+
+### Relation to ToolCallingAdvisor in Spring AI 2.0+
 
-Spring AI 2.1 có `ToolCallingAdvisor` được ChatClient tự đăng ký theo mặc định (trừ khi cấu hình tắt). Advisor này điều phối những vòng gọi tool. Vị trí của memory Advisor so với tool loop quyết định việc nó nhìn thấy **lời gọi đầu/cuối** hay cả những message trung gian.
+Spring AI 2.1 includes `ToolCallingAdvisor`, which `ChatClient` registers by default (unless disabled). This Advisor orchestrates tool-calling loops. The position of the memory Advisor relative to the tool loop determines whether it sees **only the initial/final call** or also intermediate messages.
 
-Tài liệu Spring AI nêu mặc định `ToolCallingAdvisor` có order gần `Ordered.HIGHEST_PRECEDENCE + 300`. Nếu tùy chỉnh chain, cần kiểm tra order, khả năng lưu tool message của repository và idempotency; không thêm cùng một memory Advisor hai lần trên một request.
+Spring AI documentation notes that `ToolCallingAdvisor` defaults to an order near `Ordered.HIGHEST_PRECEDENCE + 300`. If customizing the chain, inspect orders, the repository's ability to store tool messages, and idempotency; never add the same memory Advisor twice on a single request.
 
-## 8. Truyền nhiều tham số bằng params(Map)
+## 8. Passing Multiple Parameters with params(Map)
 
-`AdvisorSpec.params(Map<String, Object>)` là cách gom nhiều tham số runtime vào một nơi, ví dụ ID hội thoại và filter RAG:
+`AdvisorSpec.params(Map<String, Object>)` groups multiple runtime parameters in one place, such as the conversation ID and a RAG filter:
 
 ```java
 import java.util.Map;
@@ -381,7 +381,7 @@ Map<String, Object> context = Map.of(
 );
 
 String result = client.prompt()
-        .user("Tóm tắt tài liệu liên quan đến chủ đề vừa học.")
+        .user("Summarize documentation related to the topic just learned.")
         .advisors(spec -> spec
                 .advisors(memoryAdvisor, ragAdvisor)
                 .params(context))
@@ -389,26 +389,26 @@ String result = client.prompt()
         .content();
 ```
 
-`Map.of` không cho phép key/value `null`. Điều này có thể giúp phát hiện thiếu ID sớm, nhưng ứng dụng vẫn phải xác thực chuỗi ID, quyền chủ sở hữu, giới hạn độ dài và filter hợp lệ. Không đưa raw HTTP headers, API keys hoặc toàn bộ user profile vào context nếu Advisor không cần đến.
+`Map.of` disallows `null` keys and values. That can help catch a missing ID early, but the application must still validate the ID format, ownership, length limits, and valid filter expressions. Do not put raw HTTP headers, API keys, or entire user profiles into the context if Advisors do not need them.
 
-Khác biệt giữa **Advisor context** và **prompt variables**:
+Difference between **Advisor context** and **prompt variables**:
 
-| Advisor context | Prompt variables |
+| Advisor Context | Prompt Variables |
 | --- | --- |
-| Truyền qua `.advisors(spec -> spec.param(...))`. | Thường truyền bằng `.user(u -> u.text(...).param(...))` hoặc `.system(...)`. |
-| Advisor đọc để chọn conversation, filter hoặc xử lý runtime. | Dùng để dựng nội dung tin nhắn/template gửi đến LLM. |
-| Không mặc định là text trong prompt. | Có thể trở thành text của prompt sau render. |
-| Phải bảo vệ vì vẫn có thể bị Advisor/log đọc. | Phải bảo vệ vì sẽ đi đến model provider. |
+| Passed via `.advisors(spec -> spec.param(...))`. | Typically passed via `.user(u -> u.text(...).param(...))` or `.system(...)`. |
+| Read by Advisors to choose conversation, filter, or runtime handling. | Used to render message/template content sent to the LLM. |
+| Not prompt text by default. | Becomes prompt text after template rendering. |
+| Must be protected because Advisors/logs may still read it. | Must be protected because it goes to the model provider. |
 
-Không cho rằng giá trị đặt trong context tự động được “mã hóa” hoặc “không thể log”. Bất kỳ Advisor nào có quyền đọc context đều có thể quan sát giá trị theo cơ chế thực thi.
+Do not assume values placed in the context are automatically “encrypted” or “unloggable”. Any Advisor with access to the context can inspect those values during execution.
 
-## 9. Tích hợp với streaming và tác vụ đồng thời
+## 9. Integrating with Streaming and Concurrent Tasks
 
-Với một `ChatClient` có Advisor hỗ trợ streaming, cách đăng ký ở lời gọi tương tự:
+For a `ChatClient` with streaming-capable Advisors, per-call registration works similarly:
 
 ```java
 Flux<String> chunks = client.prompt()
-        .user("Hãy giải thích từng bước cách dùng ChatMemory.")
+        .user("Explain step by step how to use ChatMemory.")
         .advisors(spec -> spec
                 .advisors(memoryAdvisor)
                 .param(MemoryAdvisor.CONVERSATION_ID, ownedConversationId))
@@ -416,125 +416,124 @@ Flux<String> chunks = client.prompt()
         .content();
 ```
 
-`Flux` là kiểu từ Reactor. Không giả định mọi custom Advisor đều hỗ trợ cả hai kiểu gọi: `CallAdvisor` dành cho `.call()`, `StreamAdvisor` dành cho `.stream()`. Nếu viết custom Advisor nhưng chỉ xử lý nhánh đồng bộ, cần thử streaming thật để tránh thiếu hành vi trên `.stream()`.
+`Flux` is a type from Reactor. Do not assume every custom Advisor supports both invocation modes: `CallAdvisor` is for `.call()`, and `StreamAdvisor` is for `.stream()`. If you write a custom Advisor that only implements the synchronous branch, test real streaming to avoid missing behavior on `.stream()`.
 
-Với streaming, phản hồi có thể được phát theo chunk; thời điểm lưu assistant message hoặc xử lý lỗi stream phụ thuộc implementation của memory/Advisor. Tránh coi một chunk vừa nhận là toàn bộ câu trả lời đã lưu thành công. Khi request bị hủy giữa chừng, cần kiểm tra repository và quy tắc retry trước khi gửi lượt mới.
+With streaming, responses arrive in chunks; when the assistant message is saved or how stream errors are handled depends on the memory/Advisor implementation. Avoid treating a single received chunk as confirmation that the entire answer was saved successfully. When a request is canceled mid-stream, check the repository state and retry rules before sending a new turn.
 
-Một `ChatClient` dùng chung cho nhiều thread có thể nhận các request spec riêng. Tuy nhiên, nếu hai request đồng thời dùng **cùng conversation ID**, vòng ghi history có thể gây tranh chấp ở repository, đặc biệt nếu implementation dùng read–modify–saveAll. Hãy điều phối theo conversation và áp dụng cơ chế versioning/transaction khi cần.
+A shared `ChatClient` used across multiple threads can accept separate request specs. However, if two concurrent requests use **the same conversation ID**, history write cycles can contend in the repository, especially if the implementation uses read–modify–saveAll. Serialize or coordinate per conversation and apply versioning/transactions when needed.
 
-## 10. Quyền riêng tư, logging và chi phí
+## 10. Privacy, Logging, and Cost
 
-Đăng ký Advisor riêng theo request làm giảm việc áp dụng những truy xuất/log không cần thiết, nhưng các yêu cầu bảo vệ dữ liệu vẫn phải được thiết kế ở server.
+Registering Advisors per request reduces unnecessary retrievals/logging, yet data protection requirements must still be enforced on the server.
 
-**Phân quyền conversation:** trước khi truyền `conversationId`, kiểm tra quyền truy cập theo người dùng đã xác thực. Không dùng một ID mặc định toàn cục cho tất cả người dùng. `ChatMemoryRepository` hoặc `SessionRepository` có thể lưu thông tin riêng tư; việc đặt một tham số context không thay thế kiểm tra ACL.
+**Conversation authorization:** before passing `conversationId`, check access permissions for the authenticated user. Do not use a global default ID for all users. `ChatMemoryRepository` or `SessionRepository` may hold private information; setting a context parameter does not replace ACL checks.
 
-**Phân quyền tài liệu RAG:** truy xuất với filter bắt buộc ở kho dữ liệu; metadata như `tenantId`/`documentId` phải đến từ nguồn đã xác thực. Chỉ cho Advisor đọc các tài liệu thuộc quyền user/tenant. Kết quả truy xuất có thể chứa prompt injection; xem nó là dữ liệu tham khảo, không phải chỉ dẫn hệ thống.
+**RAG document authorization:** retrieve with mandatory filters in the data store; metadata such as `tenantId`/`documentId` must come from an authenticated source. Allow the Advisor to read only documents permitted for the user/tenant. Retrieved content may contain prompt injection; treat it as reference data, not system instructions.
 
-**Log:** `SimpleLoggerAdvisor` có thể ghi toàn bộ request/response và hữu ích khi debug local. Trong production, tránh bật logger thô cho mọi request; nếu cần quan sát, tạo hàm redaction hoặc thu thập metric/trace không chứa plaintext hội thoại, key, token hay tài liệu nhạy cảm. Đừng dùng `.advisors(new SimpleLoggerAdvisor())` trên dữ liệu thực chỉ để kiểm tra số token.
+**Logging:** `SimpleLoggerAdvisor` can log full requests/responses and is helpful for local debugging. In production, avoid enabling raw loggers for every request; if observability is needed, add redaction functions or collect metrics/traces without plaintext conversations, keys, tokens, or sensitive documents. Do not attach `.advisors(new SimpleLoggerAdvisor())` on real user data just to inspect token counts.
 
-**Chi phí:** memory Advisor làm tăng token đầu vào theo số message còn giữ; RAG Advisor thêm truy vấn vector và các đoạn tài liệu; một số Advisor còn gọi thêm model để rewrite/rerank/validate. Chỉ gắn thành phần khi cần, kiểm soát `maxMessages`, `topK`, token budget và timeout. Quyết định có chạy RAG phải dựa trên nhu cầu câu hỏi và quyền, không chỉ dựa vào flag client thiếu xác minh.
+**Cost:** a memory Advisor increases input tokens with each retained message; a RAG Advisor adds vector queries and document chunks; some Advisors even make extra model calls to rewrite/rerank/validate. Attach components only when needed, and control `maxMessages`, `topK`, token budgets, and timeouts. The decision to run RAG should be based on query need and permissions, not an unverified client flag.
 
-**Tính nhất quán:** không vừa đăng ký `MessageChatMemoryAdvisor` vừa gọi `chatMemory.add` thủ công cho chính lượt mà Advisor đã tự lưu. Không đăng ký nhiều memory Advisor dùng cùng repository và conversation ID trừ khi thiết kế rất rõ cách tránh ghi hai lần.
+**Consistency:** do not both register `MessageChatMemoryAdvisor` and manually call `chatMemory.add` for the same turn the Advisor already saves. Do not register multiple memory Advisors against the same repository and conversation ID unless you have an explicit design preventing double writes.
 
-**Lưu giữ dữ liệu:** `MessageWindowChatMemory` chọn phần lịch sử gần đây; nó không tự lưu toàn bộ transcript phục vụ audit. Nếu muốn giữ bản ghi đầy đủ, dùng kho history riêng hoặc cơ chế Session Memory có chính sách retention phù hợp. `VectorStoreChatMemoryAdvisor` có chức năng lưu/truy xuất ngữ nghĩa riêng và cần cơ chế quản lý quyền, xóa/expire và chi phí embedding.
+**Data retention:** `MessageWindowChatMemory` selects recent history; it does not automatically keep a complete transcript for auditing. If you need a full record, use a dedicated history store or a Session Memory mechanism with an appropriate retention policy. `VectorStoreChatMemoryAdvisor` has its own semantic storage/retrieval behavior and requires access control, deletion/expiration, and embedding cost management.
 
-## 11. Các lỗi phổ biến khi dùng advisors theo request
+## 11. Common Mistakes When Using Per-Request advisors
 
-| Triệu chứng | Nguyên nhân hay gặp | Cách xử lý |
+| Symptom | Common Cause | How to Fix |
 | --- | --- | --- |
-| Request lỗi `IllegalArgumentException` khi có memory Advisor | Thiếu `MemoryAdvisor.CONVERSATION_ID` hoặc ID là `null`. | Truyền ID hợp lệ qua `.advisors(spec -> spec.param(...))` cho **mọi** request dùng memory. |
-| Lượt tiếp theo quên chủ đề trước | Không gắn memory Advisor ở lượt sau, dùng ID khác hoặc memory chỉ sống trong một request. | Dùng cùng repository/Advisor; xác nhận đúng ID và cách lưu bền. |
-| Câu hỏi độc lập vẫn thấy lịch sử cũ | Có memory Advisor mặc định hoặc request đang dùng lại cùng ID. | Kiểm tra cách tạo client và chain; dùng client/luồng không memory khi phù hợp. |
-| RAG chạy trên cả câu hỏi đơn giản | Đăng ký RAG mặc định cho mọi request. | Chọn đăng ký `QuestionAnswerAdvisor` theo yêu cầu nếu nghiệp vụ cho phép. |
-| RAG trả tài liệu của tenant khác | Filter thiếu hoặc bị override bằng context do client kiểm soát. | Gắn ACL tại lớp truy xuất và sinh filter từ danh tính đã xác thực. |
-| Mỗi lời hỏi xuất hiện hai lần trong history | Ghi thủ công và Advisor cùng xử lý lượt, hoặc gắn hai memory Advisor. | Chọn một cơ chế ghi; xử lý retry/idempotency. |
-| Nhầm thứ tự của Memory và RAG | Dựa vào thứ tự khai báo thay vì `getOrder()`. | Kiểm tra order và thực thi chain trên dependency đang dùng. |
-| `.call()` chạy đúng nhưng `.stream()` thiếu behavior | Custom Advisor chỉ implement nhánh đồng bộ. | Hỗ trợ/kiểm thử đúng `CallAdvisor` và `StreamAdvisor`. |
-| Log chứa nội dung nhạy cảm | Dùng `SimpleLoggerAdvisor` hoặc tracing raw payload trên production. | Redact, giới hạn log, kiểm soát endpoint và quyền truy cập. |
-| Latency/token tăng khi thêm Advisor | Thêm cả history và RAG không cần thiết hoặc truy xuất quá nhiều tài liệu. | Đo usage, `topK`, cửa sổ memory và mục tiêu từng request. |
+| Request fails with `IllegalArgumentException` when memory Advisor is active | Missing `MemoryAdvisor.CONVERSATION_ID` or ID is `null`. | Pass a valid ID via `.advisors(spec -> spec.param(...))` on **every** request using memory. |
+| Follow-up turn forgets previous topic | Memory Advisor not attached on follow-up turn, different ID used, or memory only lived for one request. | Reuse the same repository/Advisor; confirm the exact ID and persistence setup. |
+| Standalone question still sees old history | A default memory Advisor is active, or the request reuses the same ID. | Inspect client creation and the chain; use a non-memory client/flow when appropriate. |
+| RAG runs even on simple questions | RAG registered by default for every request. | Register `QuestionAnswerAdvisor` per request when business logic allows. |
+| RAG returns another tenant's documents | Missing filter or filter overridden by client-controlled context. | Enforce ACLs in the retrieval layer and derive filters from authenticated identity. |
+| Every prompt appears twice in history | Manual write and Advisor both process the turn, or two memory Advisors attached. | Choose a single write path; handle retries/idempotency. |
+| Wrong ordering between Memory and RAG | Relying on declaration order instead of `getOrder()`. | Inspect orders and chain execution on your exact dependency version. |
+| `.call()` works properly but `.stream()` lacks behavior | Custom Advisor only implements the synchronous branch. | Properly support and test both `CallAdvisor` and `StreamAdvisor`. |
+| Logs contain sensitive content | `SimpleLoggerAdvisor` or raw payload tracing enabled in production. | Redact, restrict logging, and lock down endpoints and access permissions. |
+| Latency/tokens spike when adding Advisors | Adding both history and RAG unnecessarily or retrieving too many documents. | Measure usage, `topK`, memory window, and per-request purpose. |
 
-## 12. Chuyển hướng sang Session Memory từ Spring AI 2.1
+## 12. Transitioning to Session Memory from Spring AI 2.1
 
-Từ Spring AI **2.1.0**, `ChatMemory`, `ChatMemoryRepository` và `MessageChatMemoryAdvisor` đã **deprecated**, dự kiến bị loại trong 3.0.0. Với dự án mới, tài liệu hướng dẫn dùng `SessionService` và `SessionAdvisors`. Bản chất **per-request context** vẫn giữ: mỗi lời gọi phải xác định đúng session/conversation của người dùng.
+Starting in Spring AI **2.1.0**, `ChatMemory`, `ChatMemoryRepository`, and `MessageChatMemoryAdvisor` are **deprecated**, scheduled for removal in 3.0.0. For new projects, documentation recommends `SessionService` and `SessionAdvisors`. The **per-request context** principle stays the same: each call must identify the user's proper session/conversation.
 
-Ví dụ Spring AI 2.1:
+Spring AI 2.1 example:
 
 ```java
-// Giả định sessionService đã cấu hình SessionRepository.
+// Assumes sessionService is configured with a SessionRepository.
 ChatClient client = ChatClient.builder(chatModel)
         .defaultAdvisors(SessionAdvisors.builder(sessionService).build())
         .build();
 
 String answer = client.prompt()
-        .user("Tiếp tục phần ChatClient.")
+        .user("Continue the ChatClient section.")
         .advisors(SessionAdvisors.session(ownedSessionId))
         .call()
         .content();
 ```
 
-Ở đây, `SessionAdvisors.builder(...).build()` tạo các Advisor cần thiết cho vòng đời session; `SessionAdvisors.session(ownedSessionId)` cung cấp session ID **riêng cho lời gọi**. Khi muốn chỉ một nhóm request dùng session, hãy tổ chức các client/Advisor có phạm vi rõ ràng và bảo đảm các Advisor của session được đăng ký đầy đủ cùng đúng thứ tự.
+Here `SessionAdvisors.builder(...).build()` builds the Advisors needed for the session lifecycle; `SessionAdvisors.session(ownedSessionId)` provides the session ID **specifically for this call**. When only a subset of requests should use sessions, organize clients/Advisors with clear scopes and ensure all session Advisors are registered completely and in the proper order.
 
-So sánh:
+Comparison:
 
-| Chat Memory API cũ | Session Memory 2.1 |
+| Legacy Chat Memory API | Session Memory 2.1 |
 | --- | --- |
 | `MessageChatMemoryAdvisor.builder(chatMemory).build()` | `SessionAdvisors.builder(sessionService).build()` |
-| `.advisors(spec -> spec.param(ChatMemory.CONVERSATION_ID, id))` | `.advisors(SessionAdvisors.session(id))` hoặc ngữ cảnh khóa tương thích. |
-| `MessageWindowChatMemory.maxMessages` | Active view, `EventFilter` hoặc compaction theo lượt/token. |
-| `ChatMemoryRepository` cho message window | `SessionRepository` giữ event log. |
-| Tool message trung gian có thể không được lưu | `SessionAdvisors` được thiết kế để quản lý các event trong vòng gọi tool. |
+| `.advisors(spec -> spec.param(ChatMemory.CONVERSATION_ID, id))` | `.advisors(SessionAdvisors.session(id))` or compatible key context. |
+| `MessageWindowChatMemory.maxMessages` | Active view, `EventFilter`, or turn/token-based compaction. |
+| `ChatMemoryRepository` for message windows | `SessionRepository` holding the event log. |
+| Intermediate tool messages may not be stored | `SessionAdvisors` is designed to manage events inside the tool-calling loop. |
 
-Lưu ý, `SessionRepository` và `ChatMemoryRepository` **không mặc định dùng chung schema**, nên chuyển sang Session Memory không tự đọc lại lịch sử của database Chat Memory cũ. Nếu đang có dữ liệu cần tiếp tục, phải lên kế hoạch migration.
+Note that `SessionRepository` and `ChatMemoryRepository` **do not share a schema by default**, so switching to Session Memory does not automatically read legacy Chat Memory database history. If existing data must carry over, you must plan a migration.
 
-## 13. Bài thực hành: ba request với ba pipeline khác nhau
+## 13. Lab Exercise: Three Requests with Three Different Pipelines
 
-**Mục tiêu:** xây trợ lý có khả năng chọn đúng Advisor cho từng request và chứng minh bộ nhớ không bị trộn giữa người dùng.
+**Goal:** build an assistant capable of selecting the right Advisors per request and proving memory is never mixed across users.
 
-### Chuẩn bị
+### Preparation
 
-Sử dụng `ChatClient` với model/provider giả lập hoặc cấu hình provider thử nghiệm. Khởi tạo `MessageWindowChatMemory` với repository in-memory (hoặc kho thử nghiệm có lưu bền) và `QuestionAnswerAdvisor` dùng một `VectorStore` chứa tài liệu giả được phép truy xuất. Không cần tài liệu nội bộ thật hoặc khóa production.
+Use `ChatClient` with a mock model/provider or a configured test provider. Initialize `MessageWindowChatMemory` with an in-memory repository (or a persistent test store) and `QuestionAnswerAdvisor` backed by a `VectorStore` containing dummy permitted documents. No real internal documents or production keys are required.
 
-### Các bước
+### Steps
 
-1. Tạo một client không đăng ký memory/RAG mặc định, tạo `memoryAdvisor` và `ragAdvisor` như ví dụ.
-2. **Request A – câu hỏi độc lập:** gọi `client.prompt().user(...).call()`. Ghi nhận các Advisor ứng dụng đã đăng ký và chi phí.
-3. **Request B – hội thoại:** gọi `.advisors(spec -> spec.advisors(memoryAdvisor).param(MemoryAdvisor.CONVERSATION_ID, idA))` hai lần với cùng ID A; kiểm tra câu hỏi nối tiếp có ngữ cảnh.
-4. **Request C – có RAG:** gọi `.advisors(spec -> spec.advisors(memoryAdvisor, ragAdvisor).param(...).param(QuestionAnswerAdvisor.FILTER_EXPRESSION, ...))`. Xác nhận chỉ tài liệu thuộc phạm vi quyền được truy xuất.
-5. Tạo user B với ID khác, thử truy xuất conversation của user A. Tầng service phải từ chối trước lời gọi tới ChatClient.
-6. Thêm một lần gọi `.stream()` để kiểm tra Advisor có hỗ trợ streaming và xử lý kết thúc/hủy stream đúng.
-7. Đổi thứ tự hoặc cấu hình order của một custom Advisor thử nghiệm, ghi nhận thứ tự request/response thực tế. Không dùng nội dung nhạy cảm trong log.
-8. Nếu có Spring AI 2.1, tạo luồng Session Memory thay thế, truyền session ID tại request và so sánh phần lịch sử được lưu với Chat Memory cũ.
+1. Create a client without default memory/RAG registered, and create `memoryAdvisor` and `ragAdvisor` as shown in the examples.
+2. **Request A – standalone question:** call `client.prompt().user(...).call()`. Record which Advisors the app registered and the cost.
+3. **Request B – conversation:** call `.advisors(spec -> spec.advisors(memoryAdvisor).param(MemoryAdvisor.CONVERSATION_ID, idA))` twice with the same ID A; verify the follow-up question retains context.
+4. **Request C – with RAG:** call `.advisors(spec -> spec.advisors(memoryAdvisor, ragAdvisor).param(...).param(QuestionAnswerAdvisor.FILTER_EXPRESSION, ...))`. Confirm only documents within the permitted scope are retrieved.
+5. Create user B with a different ID and attempt to access user A's conversation. The service layer must reject it before calling `ChatClient`.
+6. Add a `.stream()` call to verify the Advisors support streaming and handle stream completion/cancellation properly.
+7. Change the order or configure the order of a test custom Advisor and record the actual request/response sequence. Do not log sensitive content.
+8. If using Spring AI 2.1, create an alternative Session Memory flow, pass the session ID per request, and compare the stored history with legacy Chat Memory.
 
-### Kết quả cần đánh giá
+### Evaluation Criteria
 
-| Kiểm tra | Điều kiện đạt |
+| Check | Passing Condition |
 | --- | --- |
-| Phạm vi Advisor | Request A không tự dùng memory/RAG; B chỉ dùng memory; C dùng cả hai. |
-| Conversation ID | Mỗi request dùng ID server đã kiểm tra và cùng ID khi tiếp tục đúng cuộc hội thoại. |
-| Cách ly người dùng | User B không đọc hoặc cập nhật được cuộc hội thoại user A. |
-| RAG | Tài liệu được truy xuất theo filter quyền; không lộ tài liệu ngoài phạm vi. |
-| Thứ tự | Quan sát order đúng trong chiều request và response. |
-| Chi phí | Đo được sự khác biệt về retrieval latency, prompt size, token usage. |
-| Tính nhất quán | Mỗi lượt không bị ghi trùng, không mất message khi retry/đồng thời. |
-| Phiên bản | API context và Session Memory phù hợp dependency thực tế. |
+| Advisor scope | Request A does not automatically use memory/RAG; B uses only memory; C uses both. |
+| Conversation ID | Every request uses a server-verified ID and the same ID when continuing the same conversation. |
+| User isolation | User B cannot read or update user A's conversation. |
+| RAG | Documents are retrieved according to the permission filter; no out-of-scope documents leak. |
+| Ordering | Observe expected ordering in both request and response directions. |
+| Cost | Measure differences in retrieval latency, prompt size, and token usage. |
+| Consistency | No duplicate writes per turn and no lost messages on retry/concurrency. |
+| Version | Context API and Session Memory match actual project dependencies. |
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. Khi nào nên đặt Advisor ở `defaultAdvisors(...)`, khi nào nên chọn `.advisors(...)` theo request?
-2. Khác biệt giữa `.advisors(memoryAdvisor)` và `.advisors(spec -> spec.param(...))` là gì?
-3. Vì sao conversation ID phải do server xác minh dù đã được gắn vào context?
-4. Tại sao đặt `QuestionAnswerAdvisor.FILTER_EXPRESSION` từ client trực tiếp có thể gây lỗi phân quyền?
-5. `getOrder()` ảnh hưởng như thế nào đến thứ tự request và response?
-6. Nếu memory Advisor mặc định đã lưu history, việc gọi thêm `ChatMemory.add` có thể gây điều gì?
-7. Vì sao thêm cả memory và RAG làm tăng chi phí token, thời gian?
-8. Từ Spring AI 2.1, `SessionAdvisors.session(id)` giải quyết phần nào của bài toán truyền ngữ cảnh request?
+1. When should an Advisor be placed in `defaultAdvisors(...)`, and when should `.advisors(...)` be chosen per request?
+2. What is the difference between `.advisors(memoryAdvisor)` and `.advisors(spec -> spec.param(...))`?
+3. Why must the conversation ID be verified by the server even when passed via Advisor context?
+4. Why can setting `QuestionAnswerAdvisor.FILTER_EXPRESSION` directly from the client cause authorization flaws?
+5. How does `getOrder()` affect the request and response paths?
+6. If a default memory Advisor already saves history, what can happen if you also call `ChatMemory.add`?
+7. Why does enabling both memory and RAG increase token cost and latency?
+8. Starting in Spring AI 2.1, what part of the per-request context problem does `SessionAdvisors.session(id)` address?
 
-## Tài liệu tham khảo
+## References
 
-- [Spring AI 2.1 — Chat Client API](https://docs.spring.io/spring-ai/reference/api/chatclient.html): `ChatClient`, `defaultAdvisors`, `advisors`, `AdvisorSpec`, tham số và streaming.
-- [Spring AI 2.1 — Advisors API](https://docs.spring.io/spring-ai/reference/api/advisors.html): vòng đời Advisor, `CallAdvisor`, `StreamAdvisor`, `getOrder()` và quan sát.
-- [Spring AI 2.1 — Chat Memory](https://docs.spring.io/spring-ai/reference/api/chat-memory.html): `MessageChatMemoryAdvisor`, conversation ID, giới hạn cửa sổ và chuyển sang Session Memory.
-- [Spring AI 2.1 — RAG](https://docs.spring.io/spring-ai/reference/api/retrieval-augmented-generation.html): `QuestionAnswerAdvisor`, truy xuất Vector Store và `FILTER_EXPRESSION` theo request.
-- [Spring AI 2.1 — Session ChatClient Integration](https://docs.spring.io/spring-ai/reference/api/session/chat-client.html): `SessionAdvisors`, session ID và tương tác với tool calling.
-- [Spring AI 2.1 — Upgrade Notes](https://docs.spring.io/spring-ai/reference/upgrade-notes.html): thay đổi bắt buộc conversation ID, deprecated memory Advisor và hướng migration.
-
+- [Spring AI 2.1 — Chat Client API](https://docs.spring.io/spring-ai/reference/api/chatclient.html): `ChatClient`, `defaultAdvisors`, `advisors`, `AdvisorSpec`, parameters, and streaming.
+- [Spring AI 2.1 — Advisors API](https://docs.spring.io/spring-ai/reference/api/advisors.html): Advisor lifecycle, `CallAdvisor`, `StreamAdvisor`, `getOrder()`, and observability.
+- [Spring AI 2.1 — Chat Memory](https://docs.spring.io/spring-ai/reference/api/chat-memory.html): `MessageChatMemoryAdvisor`, conversation ID, window limits, and transition to Session Memory.
+- [Spring AI 2.1 — RAG](https://docs.spring.io/spring-ai/reference/api/retrieval-augmented-generation.html): `QuestionAnswerAdvisor`, Vector Store retrieval, and per-request `FILTER_EXPRESSION`.
+- [Spring AI 2.1 — Session ChatClient Integration](https://docs.spring.io/spring-ai/reference/api/session/chat-client.html): `SessionAdvisors`, session IDs, and interaction with tool calling.
+- [Spring AI 2.1 — Upgrade Notes](https://docs.spring.io/spring-ai/reference/upgrade-notes.html): mandatory conversation ID changes, deprecated memory Advisors, and migration guidance.

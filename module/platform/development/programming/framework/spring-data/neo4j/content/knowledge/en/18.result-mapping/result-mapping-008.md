@@ -1,26 +1,26 @@
-# Alias cột, kết quả tổng hợp và giá trị scalar
+# Column Aliases, Aggregated Results, and Scalar Values
 
-Một truy vấn Cypher có thể trả về cả node, relationship, property riêng lẻ hoặc giá trị được tính bằng hàm tổng hợp. Khi dùng Spring Data Neo4j, kết quả cần được ánh xạ đúng với kiểu Java mà repository khai báo. Nếu tên cột không khớp projection, kiểu số không phù hợp hoặc truy vấn trả về số dòng khác với dự kiến, ứng dụng có thể nhận `null`, lỗi chuyển đổi hoặc kết quả không đúng nghiệp vụ.
+A Cypher query can return whole nodes, relationships, individual properties, or values computed using aggregate functions. When using Spring Data Neo4j, the result must be mapped accurately to the Java type declared by the repository. If column names do not match the projection, numeric types are incompatible, or the query returns an unexpected row count, the application may receive `null`, conversion errors, or business-incorrect results.
 
-Bài học này giải thích cách đặt alias bằng `AS`, ánh xạ kết quả nhiều cột vào projection, trả về giá trị scalar như `Long` và `Double`, đồng thời xử lý các hàm tổng hợp như `count`, `sum`, `avg` và `collect`.
+This lesson explains how to define aliases with `AS`, map multi-column results into projections, return scalar values such as `Long` and `Double`, and handle aggregate functions like `count`, `sum`, `avg`, and `collect`.
 
-## 1. RETURN có thể trả về nhiều hình dạng dữ liệu
+## 1. RETURN Can Output Multiple Data Shapes
 
-Trong Cypher, `RETURN` xác định các cột của kết quả. Ví dụ:
+In Cypher, `RETURN` defines the columns of the result. For example:
 
 ```cypher
 MATCH (p:Person)
 RETURN p
 ```
 
-Truy vấn trả về node `Person`. Nếu chỉ cần một vài property:
+The query returns `Person` nodes. If you only need a few properties:
 
 ```cypher
 MATCH (p:Person)
 RETURN p.personId, p.name
 ```
 
-Kết quả lúc này có hai cột, mỗi cột mang tên biểu thức tương ứng. Để chủ động tên cột, dùng alias:
+The result now has two columns, each named after its corresponding expression. To take explicit control of column names, use aliases:
 
 ```cypher
 MATCH (p:Person)
@@ -28,11 +28,11 @@ RETURN p.personId AS personId,
        p.name AS displayName
 ```
 
-Alias là tên mà phần ánh xạ kết quả có thể sử dụng. Khi trả về projection hoặc DTO, hãy đặt alias ổn định và có ý nghĩa thay vì phụ thuộc vào tên biểu thức mặc định do Neo4j tạo ra.
+The alias is the name the result-mapping layer can rely on. When returning a projection or DTO, give explicit, meaningful aliases instead of relying on Neo4j's default generated expression names.
 
-## 2. Alias cột với AS
+## 2. Aliasing Columns with AS
 
-`AS` đặt tên cho một biểu thức trong `RETURN` hoặc `WITH`:
+`AS` assigns a name to an expression in `RETURN` or `WITH`:
 
 ```cypher
 MATCH (p:Person)
@@ -40,35 +40,35 @@ RETURN p.name AS personName,
        p.age AS personAge
 ```
 
-Ở đây, kết quả có hai cột `personName` và `personAge`. Nếu interface projection khai báo `getPersonName()` và `getPersonAge()`, tên alias tương ứng với property mà Spring Data dùng để ánh xạ.
+Here, the result has two columns: `personName` and `personAge`. If an interface projection declares `getPersonName()` and `getPersonAge()`, the alias names correspond to the properties Spring Data uses for mapping.
 
-Một số quy tắc nên tuân thủ:
+A few rules to follow:
 
-- Dùng alias theo camelCase tương ứng với tên getter/property Java.
-- Mỗi cột nên có alias rõ ràng, duy nhất.
-- Không dùng cùng một alias cho hai biểu thức khác nhau trong cùng kết quả.
-- Khi đổi alias trong Cypher, cập nhật projection, DTO hoặc phần đọc `Record` tương ứng.
-- Với truy vấn tổng hợp, alias cả biểu thức tổng hợp để code đọc kết quả dễ hiểu.
+- Use camelCase aliases matching Java getter/property names.
+- Give each column a clear, unique alias.
+- Never reuse the same alias for two different expressions in the same result.
+- When renaming an alias in Cypher, update the corresponding projection, DTO, or `Record`-reading code.
+- For aggregate queries, alias the aggregate expression as well so result-reading code stays readable.
 
-Ví dụ, thay vì trả về một biểu thức khó nhận diện:
+For example, instead of returning an obscure expression:
 
 ```cypher
 MATCH (p:Person)
 RETURN count(p)
 ```
 
-nên đặt tên:
+give it a name:
 
 ```cypher
 MATCH (p:Person)
 RETURN count(p) AS peopleCount
 ```
 
-## 3. Ánh xạ nhiều cột vào interface projection
+## 3. Mapping Multiple Columns to an Interface Projection
 
-Khi truy vấn trả về nhiều giá trị scalar, interface projection là cách gọn để định nghĩa hình dạng kết quả.
+When a query returns multiple scalar values, an interface projection is a concise way to define the result shape.
 
-Giả sử cần hiển thị thống kê một khoa:
+Suppose you need to display statistics for a department:
 
 ```java
 public interface DepartmentSummary {
@@ -97,23 +97,23 @@ public interface DepartmentRepository
 }
 ```
 
-Các alias trong `RETURN` khớp với getter của projection:
+The aliases in `RETURN` match the getters on the projection:
 
-| Alias Cypher | Getter Java | Kiểu kết quả |
+| Cypher Alias | Java Getter | Result Type |
 |---|---|---|
 | `departmentCode` | `getDepartmentCode()` | `String` |
 | `peopleCount` | `getPeopleCount()` | `Long` |
-| `averageAge` | `getAverageAge()` | `Double` có thể null |
+| `averageAge` | `getAverageAge()` | Nullable `Double` |
 
-`OPTIONAL MATCH` giữ node `Department` ngay cả khi chưa có người thuộc khoa đó. Khi khoa tồn tại nhưng không có người, `count(p)` trả về `0`, còn `avg(p.age)` có thể là `null` vì không có giá trị tuổi để tính trung bình. Do đó, dùng wrapper `Double` phù hợp hơn primitive `double` cho getter có thể nhận null.
+`OPTIONAL MATCH` keeps the `Department` node even when no one belongs to that department yet. When the department exists with no people, `count(p)` returns `0`, while `avg(p.age)` can be `null` because there are no age values to average. Therefore, using the wrapper `Double` is better suited than the primitive `double` for a getter that may receive null.
 
-Nếu không tồn tại khoa có mã được truyền vào, truy vấn không tạo dòng kết quả và `Optional<DepartmentSummary>` là empty. Đây là tình huống khác với một dòng có `peopleCount = 0` và `averageAge = null`.
+If no department exists with the passed code, the query produces no result rows and `Optional<DepartmentSummary>` is empty. This differs from a row with `peopleCount = 0` and `averageAge = null`.
 
-## 4. Trả về một giá trị scalar
+## 4. Returning a Single Scalar Value
 
-Scalar là một giá trị đơn như số lượng, tổng, trung bình, tên hoặc trạng thái. Nếu Cypher chỉ trả về một cột, repository có thể khai báo kiểu Java tương ứng.
+A scalar is a single value such as a count, sum, average, name, or status. If Cypher returns only one column, the repository can declare the corresponding Java type.
 
-Ví dụ đếm số người theo trạng thái:
+Example counting people by status:
 
 ```java
 public interface PersonRepository extends Neo4jRepository<Person, String> {
@@ -127,9 +127,9 @@ public interface PersonRepository extends Neo4jRepository<Person, String> {
 }
 ```
 
-`count(p)` trả về số nguyên 64-bit, vì vậy `Long` là kiểu Java phù hợp. Kể cả khi không có node nào khớp, truy vấn tổng hợp không có grouping key vẫn trả về một dòng với giá trị `0`.
+`count(p)` returns a 64-bit integer, so `Long` is the appropriate Java type. Even when no nodes match, an aggregate query without a grouping key still returns one row with the value `0`.
 
-Ví dụ lấy danh sách scalar thay vì entity:
+Example fetching a list of scalars instead of entities:
 
 ```java
 @Query("""
@@ -141,9 +141,9 @@ Ví dụ lấy danh sách scalar thay vì entity:
 List<String> findActiveNames();
 ```
 
-Mỗi dòng trả về một chuỗi nên kết quả được ánh xạ thành `List<String>`. Nếu truy vấn không có dòng nào, danh sách rỗng được trả về.
+Each row returns a string, so the result maps to `List<String>`. If the query produces no rows, an empty list is returned.
 
-Với giá trị có thể không tồn tại, có thể khai báo `Optional<T>` nếu truy vấn trả về tối đa một dòng:
+For a value that may not exist, you can declare `Optional<T>` if the query returns at most one row:
 
 ```java
 @Query("""
@@ -153,22 +153,22 @@ Với giá trị có thể không tồn tại, có thể khai báo `Optional<T>`
 Optional<String> findName(@Param("personId") String personId);
 ```
 
-Không khai báo một kiểu scalar đơn cho truy vấn có thể trả về nhiều dòng. Nếu mỗi node tạo ra một giá trị, hãy dùng `List<T>` hoặc giới hạn truy vấn để bảo đảm chỉ có một dòng theo đúng nghiệp vụ.
+Do not declare a single scalar return type for a query that can return multiple rows. If each node produces one value, use `List<T>` or constrain the query to guarantee at most one row according to business rules.
 
-## 5. Các hàm tổng hợp thường dùng
+## 5. Common Aggregate Functions
 
-Cypher cung cấp các hàm tổng hợp để tính toán trên nhiều dòng kết quả.
+Cypher provides aggregate functions for computing across multiple result rows.
 
-| Hàm | Ý nghĩa | Ví dụ kiểu Java thường dùng |
+| Function | Meaning | Typical Java Type Example |
 |---|---|---|
-| `count(expr)` | Đếm giá trị khác null | `Long` |
-| `sum(expr)` | Tính tổng giá trị số | `Long` hoặc `Double`, tùy kiểu đầu vào |
-| `avg(expr)` | Tính trung bình số học | `Double` |
-| `min(expr)` | Giá trị nhỏ nhất | Kiểu tương ứng với biểu thức |
-| `max(expr)` | Giá trị lớn nhất | Kiểu tương ứng với biểu thức |
-| `collect(expr)` | Gom các giá trị thành danh sách | `List<T>` |
+| `count(expr)` | Counts non-null values | `Long` |
+| `sum(expr)` | Sums numeric values | `Long` or `Double`, depending on input type |
+| `avg(expr)` | Computes arithmetic mean | `Double` |
+| `min(expr)` | Minimum value | Type corresponding to the expression |
+| `max(expr)` | Maximum value | Type corresponding to the expression |
+| `collect(expr)` | Gathers values into a list | `List<T>` |
 
-Ví dụ tính tổng và trung bình tuổi:
+Example computing sum and average age:
 
 ```cypher
 MATCH (p:Person)
@@ -180,13 +180,13 @@ RETURN count(p) AS peopleCount,
        max(p.age) AS oldestAge
 ```
 
-Kết quả là một dòng gồm năm giá trị tổng hợp. Với property tuổi được lưu dưới dạng số nguyên, `count` và `sum` thường được ánh xạ thành `Long`, còn `avg` thành `Double`. Cần khai báo kiểu projection phù hợp và kiểm tra kiểu dữ liệu thật trong database.
+The result is one row containing five aggregated values. When age properties are stored as integers, `count` and `sum` typically map to `Long`, while `avg` maps to `Double`. Declare appropriate projection types and check the actual stored types in the database.
 
-### count(*) và count(expression)
+### count(*) and count(expression)
 
-`count(*)` đếm số dòng đầu vào. `count(expression)` chỉ đếm các dòng mà biểu thức không phải `null`.
+`count(*)` counts input rows. `count(expression)` counts only rows where the expression is not `null`.
 
-Sự khác biệt rất quan trọng khi dùng `OPTIONAL MATCH`:
+This distinction is critical when using `OPTIONAL MATCH`:
 
 ```cypher
 MATCH (d:Department {departmentCode: $code})
@@ -195,11 +195,11 @@ RETURN count(*) AS rowCount,
        count(p) AS peopleCount
 ```
 
-Nếu khoa tồn tại nhưng không có người, `OPTIONAL MATCH` vẫn giữ một dòng với `p = null`. Khi đó `count(*)` là `1`, còn `count(p)` là `0`. Nếu muốn đếm số node người thực sự tìm được, hãy dùng `count(p)`.
+If the department exists without people, `OPTIONAL MATCH` still keeps one row with `p = null`. In that case `count(*)` is `1`, whereas `count(p)` is `0`. If you want to count the actual person nodes found, use `count(p)`.
 
-### collect() và loại bỏ giá trị trùng
+### collect() and Removing Duplicates
 
-`collect(expr)` gom các giá trị khác null thành danh sách:
+`collect(expr)` gathers non-null values into a list:
 
 ```cypher
 MATCH (d:Department {departmentCode: $code})
@@ -207,7 +207,7 @@ OPTIONAL MATCH (p:Person)-[:BELONGS_TO]->(d)
 RETURN collect(p.name) AS peopleNames
 ```
 
-Nếu không có người, danh sách thu được là danh sách rỗng vì `collect` bỏ qua `null`. Nếu cần loại trùng:
+If there are no people, the resulting list is empty because `collect` skips `null`. If deduplication is needed:
 
 ```cypher
 MATCH (p:Person)-[:BELONGS_TO]->(d:Department)
@@ -215,13 +215,13 @@ RETURN d.departmentCode AS departmentCode,
        collect(DISTINCT p.name) AS uniqueNames
 ```
 
-Chỉ dùng `DISTINCT` khi nghiệp vụ cần các giá trị duy nhất. Nó có thể làm tăng chi phí xử lý và thay đổi ý nghĩa nếu những phần tử trùng nhau thực sự đại diện cho các sự kiện riêng.
+Only use `DISTINCT` when business requirements call for unique values. It can increase processing cost and alter semantics if duplicate entries actually represent distinct events.
 
-## 6. GROUP BY trong Cypher thông qua biểu thức không tổng hợp
+## 6. GROUP BY in Cypher via Non-Aggregating Expressions
 
-Cypher không dùng cú pháp `GROUP BY` riêng như SQL. Các biểu thức trong `RETURN` hoặc `WITH` không nằm trong hàm tổng hợp trở thành khóa nhóm.
+Cypher does not have a separate `GROUP BY` clause like SQL. Any expressions in `RETURN` or `WITH` that are outside aggregate functions automatically act as grouping keys.
 
-Ví dụ đếm số người theo trạng thái:
+Example counting people by status:
 
 ```cypher
 MATCH (p:Person)
@@ -230,9 +230,9 @@ RETURN p.status AS status,
 ORDER BY peopleCount DESC
 ```
 
-`p.status` là biểu thức không tổng hợp nên mỗi giá trị trạng thái tạo một nhóm. `count(p)` tính số người trong nhóm đó.
+`p.status` is a non-aggregating expression, so each distinct status value forms a group. `count(p)` counts the people in that group.
 
-Có thể nhóm theo nhiều chiều:
+You can group across multiple dimensions:
 
 ```cypher
 MATCH (p:Person)-[:BELONGS_TO]->(d:Department)
@@ -242,13 +242,13 @@ RETURN d.departmentCode AS departmentCode,
 ORDER BY departmentCode, status
 ```
 
-Mỗi cặp `departmentCode` và `status` tạo thành một nhóm riêng. Nếu một người có nhiều relationship phù hợp, cần xác định liệu đang đếm số đường đi hay số người khác nhau. Dùng `count(DISTINCT p)` khi muốn đếm mỗi node người một lần trong nhóm.
+Each `(departmentCode, status)` pair forms a separate group. If one person can have multiple matching relationships, clarify whether you are counting paths or distinct people. Use `count(DISTINCT p)` when you want to count each person node once per group.
 
-## 7. Dùng WITH để chia giai đoạn tổng hợp
+## 7. Using WITH to Stage Aggregations
 
-`WITH` chuyển kết quả trung gian sang phần tiếp theo của truy vấn. Nó có thể lọc sau khi tổng hợp, đổi tên biểu thức và giới hạn biến còn trong phạm vi.
+`WITH` passes intermediate results to the next stage of the query. It can filter after aggregation, rename expressions, and restrict which variables remain in scope.
 
-Ví dụ, chỉ lấy các khoa có ít nhất 10 người:
+For example, finding only departments with at least 10 people:
 
 ```cypher
 MATCH (p:Person)-[:BELONGS_TO]->(d:Department)
@@ -260,18 +260,18 @@ RETURN d.departmentCode AS departmentCode,
 ORDER BY peopleCount DESC
 ```
 
-Ở đây:
+Here:
 
-1. `MATCH` tìm người và khoa.
-2. `WITH` nhóm theo `d` và tính `peopleCount`.
-3. `WHERE` lọc kết quả tổng hợp sau khi đã tính số người.
-4. `RETURN` trả về các trường cần hiển thị.
+1. `MATCH` finds people and departments.
+2. `WITH` groups by `d` and computes `peopleCount`.
+3. `WHERE` filters the aggregated results after counting people.
+4. `RETURN` outputs the fields to display.
 
-Sau `WITH`, chỉ những biến được đưa vào `WITH` mới còn trong phạm vi. Vì vậy, nếu phần sau cần dùng `d`, hãy giữ `d` trong danh sách `WITH`; nếu chỉ trả `peopleCount`, biến `d` sẽ không còn khả dụng.
+After `WITH`, only variables carried forward in `WITH` remain in scope. Therefore, if later clauses need `d`, keep `d` in the `WITH` list; if you only pass `peopleCount`, `d` will no longer be accessible.
 
-## 8. Ánh xạ kết quả tổng hợp vào projection
+## 8. Mapping Aggregated Results into a Projection
 
-Projection giúp đóng gói một dòng kết quả tổng hợp thành kiểu Java có tên rõ ràng:
+A projection packages an aggregated result row into a clearly named Java type:
 
 ```java
 public interface DepartmentStatusCount {
@@ -292,13 +292,13 @@ public interface DepartmentStatusCount {
 List<DepartmentStatusCount> countPeopleByDepartmentAndStatus();
 ```
 
-Mỗi dòng trong kết quả tương ứng với một tổ hợp khoa và trạng thái. Alias `departmentCode`, `status` và `peopleCount` cần khớp với getter trong interface. `Long` được dùng cho số đếm để tránh giới hạn của `Integer` khi dữ liệu tăng.
+Each row in the result corresponds to a department and status combination. The aliases `departmentCode`, `status`, and `peopleCount` must match the getters on the interface. `Long` is used for counts to avoid `Integer` overflow as data grows.
 
-Nếu cần một DTO class thay cho interface projection, có thể dùng constructor mapping được Spring Data Neo4j hỗ trợ theo kiểu kết quả và phiên bản thư viện. Hãy kiểm tra thứ tự tham số constructor, tên cột và kiểu dữ liệu thực tế. Khi mapping tùy chỉnh phức tạp, `Neo4jClient` cho phép đọc từng `Record` và chuyển đổi tường minh.
+If you need a DTO class instead of an interface projection, you can use constructor mapping supported by Spring Data Neo4j depending on the result shape and library version. Verify constructor parameter order, column names, and actual data types. When custom mapping is complex, `Neo4jClient` lets you read each `Record` and convert explicitly.
 
-## 9. Ánh xạ thủ công bằng Neo4jClient
+## 9. Manual Mapping with Neo4jClient
 
-`Neo4jClient` phù hợp khi muốn kiểm soát việc chuyển từng cột Cypher sang DTO. Ví dụ:
+`Neo4jClient` is well suited when you want control over converting each Cypher column into a DTO. Example:
 
 ```java
 public record DepartmentStatsRow(
@@ -328,19 +328,19 @@ Optional<DepartmentStatsRow> result = neo4jClient.query("""
     .one();
 ```
 
-Mapper đọc giá trị theo alias đã đặt. Với `averageAge`, kiểm tra `isNull()` trước khi gọi `asDouble()` vì hàm `avg()` có thể không có giá trị khi không có tuổi hợp lệ. Phương thức `.one()` biểu thị mong đợi tối đa một dòng và trả về `Optional`; nếu truy vấn trả nhiều dòng, API sẽ báo lỗi thay vì âm thầm chọn một dòng.
+The mapper reads values by their defined aliases. For `averageAge`, it checks `isNull()` before calling `asDouble()` because `avg()` can yield no value when no valid ages exist. Calling `.one()` expresses an expectation of at most one row and returns an `Optional`; if the query returns multiple rows, the API throws an error rather than silently picking one.
 
-Nếu cần nhiều dòng, dùng `.all()` và ánh xạ thành collection. Nếu chỉ cần map đơn giản, `fetch().all()` có thể trả về danh sách map theo tên cột; cách mapping tường minh bằng `mappedBy` thường giúp kiểm soát kiểu và xử lý null tốt hơn.
+If you need multiple rows, use `.all()` and map into a collection. If you only need simple maps, `fetch().all()` can return a list of maps keyed by column name; explicit mapping with `mappedBy` usually gives better type safety and null handling.
 
-## 10. Phân biệt không có dòng kết quả và giá trị null
+## 10. Distinguishing No Rows from Null Values
 
-Hai tình huống sau không giống nhau:
+The following two situations are not the same:
 
-**Không có dòng kết quả:** `MATCH` không tìm được node hoặc pattern. Repository trả collection rỗng hoặc `Optional.empty()` tùy kiểu trả về.
+**No result rows:** `MATCH` fails to find a node or pattern. The repository returns an empty collection or `Optional.empty()` depending on the return type.
 
-**Có dòng nhưng một cột là null:** node gốc tồn tại nhưng property không có, hoặc hàm tổng hợp không có giá trị để tính. Projection vẫn có thể được tạo, nhưng trường tương ứng là null.
+**Row exists, but a column is null:** the root node exists, yet a property is absent, or an aggregate function had no values to compute. A projection can still be created, with the corresponding field set to null.
 
-Ví dụ:
+Example:
 
 ```cypher
 MATCH (d:Department {departmentCode: $code})
@@ -350,38 +350,38 @@ RETURN d.name AS departmentName,
        avg(p.age) AS averageAge
 ```
 
-- Nếu khoa không tồn tại, không có dòng.
-- Nếu khoa tồn tại nhưng không có người, `peopleCount = 0` và `averageAge = null`.
-- Nếu có người nhưng tất cả `age` đều null, `peopleCount` lớn hơn 0 nhưng `averageAge = null`.
-- Nếu có người với tuổi hợp lệ, `averageAge` là số thực.
+- If the department does not exist, there are no rows.
+- If the department exists with no people, `peopleCount = 0` and `averageAge = null`.
+- If there are people, all with null `age`, `peopleCount` is greater than 0, yet `averageAge = null`.
+- If there are people with valid ages, `averageAge` is a floating-point number.
 
-Hãy chọn `Optional`, collection, wrapper type và quy tắc mặc định theo đúng các trường hợp này. Không thay null bằng `0` nếu nghiệp vụ cần phân biệt “không có dữ liệu” với “giá trị bằng 0”.
+Choose `Optional`, collections, wrapper types, and defaulting rules to match these cases accurately. Do not replace null with `0` if business logic must distinguish "no data" from "a value of 0".
 
-## 11. Các lỗi ánh xạ thường gặp
+## 11. Common Mapping Mistakes
 
-| Hiện tượng | Nguyên nhân có thể | Cách khắc phục |
+| Symptom | Possible Cause | How to Fix |
 |---|---|---|
-| Projection trả về null ở một trường | Alias không khớp tên getter/property | Đặt alias trùng tên property mà projection mong đợi. |
-| Lỗi chuyển kiểu số | Khai báo `Integer` trong khi giá trị tổng hợp là số nguyên 64-bit hoặc `Double` | Dùng `Long` cho count và kiểu số phù hợp với biểu thức. |
-| Scalar repository không nhận kết quả | Truy vấn trả nhiều cột hoặc nhiều dòng trong khi kiểu Java chỉ chứa một giá trị | Chỉ trả một cột và bảo đảm cardinality, hoặc dùng `List`/projection. |
-| `Optional` rỗng dù hàm count bằng 0 mong đợi | Truy vấn có grouping key nhưng không tạo nhóm nào | Dùng truy vấn tổng hợp không nhóm hoặc `OPTIONAL MATCH` từ node gốc phù hợp. |
-| `count(*)` lớn hơn số node thực tế | `OPTIONAL MATCH` tạo dòng có biến null hoặc nhiều relationship nhân số dòng | Dùng `count(node)` hoặc `count(DISTINCT node)` theo mục tiêu. |
-| `avg()` gây lỗi khi không có dữ liệu | Ánh xạ null vào primitive | Dùng `Double` hoặc xử lý null tường minh. |
-| Danh sách collect có phần tử lặp | Nhiều đường đi tạo cùng giá trị | Dùng `collect(DISTINCT expression)` nếu cần loại trùng. |
+| Projection returns null for a field | Alias does not match getter/property name | Set the alias to match the property name expected by the projection. |
+| Numeric conversion error | Declaring `Integer` while aggregated value is a 64-bit integer or `Double` | Use `Long` for counts and a numeric type matching the expression. |
+| Scalar repository receives no valid mapping | Query returns multiple columns or rows while Java type holds a single value | Return only one column and guarantee cardinality, or use `List`/projection. |
+| Empty `Optional` even though count 0 was expected | Query has a grouping key and forms no groups | Use an ungrouped aggregate query or `OPTIONAL MATCH` from an appropriate root node. |
+| `count(*)` exceeds actual node count | `OPTIONAL MATCH` keeps a row with null variables, or multiple relationships multiply rows | Use `count(node)` or `count(DISTINCT node)` as appropriate. |
+| `avg()` fails when there is no data | Mapping null into a primitive | Use `Double` or handle null explicitly. |
+| `collect` list has duplicate items | Multiple paths produce the same value | Use `collect(DISTINCT expression)` when deduplication is needed. |
 
-## 12. Quy trình thiết kế result mapping
+## 12. Result Mapping Design Process
 
-1. Xác định kết quả cần trả về là entity, một scalar, danh sách scalar hay nhiều cột.
-2. Viết `RETURN` chỉ với những biểu thức cần thiết.
-3. Đặt alias ổn định theo camelCase và khớp với projection/DTO.
-4. Chọn kiểu Java dựa trên kiểu Cypher thực tế: `Long` cho count, `Double` cho avg và wrapper cho giá trị có thể null.
-5. Kiểm tra cardinality: không dòng, một dòng hay nhiều dòng.
-6. Với aggregation, xác định khóa nhóm và sự khác nhau giữa `count(*)`, `count(node)` và `count(DISTINCT node)`.
-7. Kiểm thử dữ liệu rỗng, property null, nhóm không tồn tại và nhiều relationship trùng đường đi.
-8. Dùng `Neo4jClient` khi cần mapping tùy chỉnh hoặc xử lý null/kiểu dữ liệu ở mức từng record.
+1. Decide whether the output should be an entity, a single scalar, a list of scalars, or multiple columns.
+2. Write `RETURN` with only the required expressions.
+3. Choose stable camelCase aliases matching your projection/DTO.
+4. Pick Java types based on actual Cypher types: `Long` for count, `Double` for avg, and wrapper types for nullable values.
+5. Check cardinality: zero rows, one row, or multiple rows.
+6. For aggregations, identify grouping keys and the difference between `count(*)`, `count(node)`, and `count(DISTINCT node)`.
+7. Test with empty datasets, null properties, missing groups, and multiple duplicate-path relationships.
+8. Use `Neo4jClient` when you need custom mapping or row-level null/type handling.
 
-## 13. Ghi nhớ
+## 13. Key Takeaways
 
-Alias bằng `AS` là hợp đồng giữa Cypher và lớp Java nhận kết quả. Với interface projection, tên alias phải khớp property/getter; với scalar, truy vấn cần trả đúng một cột và kiểu Java phải tương thích; với danh sách scalar, mỗi dòng tạo một phần tử trong collection.
+Aliasing with `AS` is the contract between Cypher and the Java class receiving the result. For interface projections, aliases must match properties/getters; for scalars, the query must return a single column of a compatible Java type; for scalar lists, each row produces one element in the collection.
 
-Các hàm tổng hợp cần được hiểu theo cardinality và null: `count(expr)` bỏ qua null, `count(*)` đếm dòng, `collect()` bỏ qua null, còn `avg()` có thể trả null khi không có giá trị số. Các biểu thức không tổng hợp tạo khóa nhóm, và `WITH` giúp chia truy vấn thành các giai đoạn. Khi hiểu rõ hình dạng dòng kết quả, alias, kiểu và số dòng, việc ánh xạ kết quả trong Spring Data Neo4j sẽ dễ dự đoán và ít lỗi hơn.
+Aggregate functions must be understood in terms of cardinality and nulls: `count(expr)` ignores nulls, `count(*)` counts rows, `collect()` skips nulls, and `avg()` can return null when no numeric values exist. Non-aggregating expressions form grouping keys, and `WITH` breaks a query into stages. Once you understand result row shapes, aliases, types, and row counts, result mapping in Spring Data Neo4j becomes predictable and far less error-prone.

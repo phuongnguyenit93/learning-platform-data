@@ -1,28 +1,28 @@
-# Đăng xuất phiên hiện tại và thu hồi mọi phiên của một người dùng
+# Logging out the current session and revoking all sessions for a user
 
-Spring Session quản lý vòng đời session và lưu session ở một kho dùng chung như Redis hoặc JDBC. Spring Security sử dụng session đó để lưu SecurityContext trong các ứng dụng xác thực dựa trên session. Vì vậy, đăng xuất cần xử lý cả trạng thái xác thực và dữ liệu session phía server.
+Spring Session manages the session lifecycle and stores sessions in a shared store such as Redis or JDBC. Spring Security uses that session to store `SecurityContext` in session-based authenticated applications. Therefore, logout must handle both authentication state and server-side session data.
 
-Đăng xuất phiên hiện tại và thu hồi tất cả phiên của một người dùng là hai nghiệp vụ khác nhau. Đăng xuất hiện tại thường invalidate một HttpSession và xóa SecurityContext của request đó. Thu hồi tất cả phiên cần tìm các session theo principal rồi xóa chúng khỏi repository dùng chung để các instance khác cũng không thể khôi phục phiên cũ. Nếu ứng dụng bật remember-me, cần xem xét token ghi nhớ đăng nhập riêng vì token đó có thể tạo phiên mới sau khi session đã bị xóa.
+Logging out the current session and revoking all sessions for a user are two distinct operations. Logging out the current session typically invalidates a single `HttpSession` and clears the `SecurityContext` of that request. Revoking all sessions requires finding sessions by principal and deleting them from the shared repository so other instances cannot restore old sessions either. If the application enables remember-me, remembered login tokens must be addressed separately because they can create new sessions after existing sessions are deleted.
 
-Bài học này trình bày luồng logout chuẩn của Spring Security, cách tích hợp với Spring Session, cách tìm và xóa session theo principal, xử lý phiên hiện tại khi logout-all, thu hồi remember-me token, các race condition và kiểm thử trên nhiều instance.
+This lesson covers Spring Security's standard logout flow, integration with Spring Session, finding and deleting sessions by principal, handling the current session during logout-all, revoking remember-me tokens, race conditions, and testing across multiple instances.
 
-## 1. Phân biệt đăng xuất hiện tại và đăng xuất mọi thiết bị
+## 1. Distinguishing current logout from all-device logout
 
-Giả sử Alice đăng nhập trên laptop, điện thoại và máy tính bảng. Mỗi lần đăng nhập có thể tạo một session riêng, dù tất cả cùng thuộc principal alice.
+Suppose Alice logs in on her laptop, phone, and tablet. Each login can create a separate session, even though all belong to the principal `alice`.
 
-| Thao tác | Phạm vi | Kết quả |
+| Operation | Scope | Result |
 | --- | --- | --- |
-| Logout phiên hiện tại | Một session của request hiện tại | Phiên đang dùng bị invalidate; các phiên khác của Alice vẫn hoạt động |
-| Logout một thiết bị | Session ID được xác định an toàn ở server | Chỉ phiên tương ứng bị xóa |
-| Logout mọi thiết bị | Tất cả session có principal của Alice | Các phiên hiện có bị xóa khỏi kho dùng chung |
-| Khóa tài khoản | Trạng thái tài khoản trong nguồn dữ liệu chính | Chặn xác thực mới; cần thêm chính sách thu hồi phiên đang tồn tại |
-| Thu hồi remember-me | Token ghi nhớ đăng nhập | Ngăn token đó tạo phiên đăng nhập mới theo cơ chế token được cấu hình |
+| Log out current session | Single session of the current request | Active session is invalidated; Alice's other sessions remain active |
+| Log out one device | Session ID securely identified on the server | Only the corresponding session is deleted |
+| Log out all devices | All sessions belonging to Alice's principal | Existing sessions are deleted from the shared store |
+| Lock account | Account status in the primary data store | Blocks new authentications; requires additional policy to revoke existing sessions |
+| Revoke remember-me | Remembered login token | Prevents that token from creating a new login session per the configured token mechanism |
 
-Không nên xem việc xóa cookie trong browser là tương đương xóa session phía server. Cookie chỉ mang session ID; nếu session vẫn còn trong repository và cookie bị sao chép, request khác vẫn có thể sử dụng ID đó. Ngược lại, khi session đã bị xóa ở repository, cookie cũ có thể còn nằm trong browser nhưng không còn trỏ tới một session hợp lệ.
+Do not treat deleting a cookie in the browser as equivalent to deleting the server-side session. The cookie only carries the session ID; if the session still exists in the repository and the cookie was copied, another request can still use that ID. Conversely, once the session is deleted in the repository, the old cookie may remain in the browser but no longer points to a valid session.
 
-## 2. Luồng logout trong Spring Security và Spring Session
+## 2. Logout flow in Spring Security and Spring Session
 
-Trong ứng dụng Servlet, Spring Security thường xử lý logout qua LogoutFilter. Filter nhận request đến logout URL, gọi chuỗi LogoutHandler, sau đó gọi LogoutSuccessHandler.
+In a Servlet application, Spring Security typically handles logout via `LogoutFilter`. The filter intercepts requests to the logout URL, invokes the `LogoutHandler` chain, and then invokes `LogoutSuccessHandler`.
 
 ```mermaid
 flowchart TD
@@ -31,28 +31,28 @@ flowchart TD
     C --> D[SecurityContextLogoutHandler]
     D --> E[Invalidate HttpSession]
     E --> F[SessionRepositoryFilter]
-    F --> G[Delete session khỏi Redis/JDBC]
-    C --> H[RememberMeServices logout nếu được cấu hình]
-    H --> I[Clear remember-me cookie/token theo implementation]
-    C --> J[Clear CSRF/authentication state theo cấu hình]
+    F --> G[Delete session from Redis/JDBC]
+    C --> H[RememberMeServices logout if configured]
+    H --> I[Clear remember-me cookie/token per implementation]
+    C --> J[Clear CSRF/authentication state per configuration]
     B --> K[LogoutSuccessHandler]
-    K --> L[Redirect hoặc response thành công]
+    K --> L[Redirect or success response]
 ```
 
-SecurityContextLogoutHandler thường thực hiện các việc chính:
+`SecurityContextLogoutHandler` typically performs the main steps:
 
-- Invalidate HttpSession nếu được cấu hình.
-- Xóa Authentication khỏi SecurityContext.
-- Xóa SecurityContext khỏi SecurityContextHolder.
-- Lưu context rỗng theo cơ chế SecurityContextRepository khi cần.
+- Invalidates `HttpSession` if configured.
+- Clears `Authentication` from `SecurityContext`.
+- Clears `SecurityContext` from `SecurityContextHolder`.
+- Saves an empty context via `SecurityContextRepository` when needed.
 
-Khi Spring Session bọc request bằng SessionRepositoryFilter, thao tác invalidate HttpSession được chuyển thành thao tác xóa session qua repository. Nhờ đó, dữ liệu phiên được xóa khỏi kho dùng chung thay vì chỉ xóa object trong bộ nhớ của một JVM.
+When Spring Session wraps the request with `SessionRepositoryFilter`, invalidating `HttpSession` translates into deleting the session through the repository. As a result, session data is removed from the shared store rather than only removed from an in-memory object inside one JVM.
 
-Spring Session không tự quyết định endpoint logout hoặc quyền ai được phép logout người khác. Spring Security cung cấp chuỗi logout; ứng dụng cần cấu hình đúng filter, repository và quyền truy cập endpoint.
+Spring Session does not decide the logout endpoint or who is authorized to log out others. Spring Security provides the logout chain; the application must configure the filter, repository, and endpoint access rules properly.
 
-## 3. Cấu hình logout phiên hiện tại
+## 3. Configuring current-session logout
 
-Với Spring Security hiện đại, có thể cấu hình logout trong SecurityFilterChain:
+With modern Spring Security, logout can be configured in `SecurityFilterChain`:
 
 ```java
 @Bean
@@ -73,23 +73,23 @@ SecurityFilterChain securityFilterChain(HttpSecurity http) throws Exception {
 }
 ```
 
-Đây là cấu hình minh họa cho ứng dụng Servlet. Với CSRF được bật theo mặc định, logout nên được thực hiện bằng POST và request cần CSRF token hợp lệ. Không mở một GET endpoint có tác dụng logout hoặc xóa session nếu không có lý do rõ ràng, vì GET có thể bị kích hoạt ngoài ý muốn bởi link, crawler hoặc nội dung nhúng.
+This is an illustrative configuration for a Servlet application. With CSRF enabled by default, logout should be performed via `POST` and the request requires a valid CSRF token. Do not expose a `GET` endpoint that logs out or deletes sessions without a compelling reason, because `GET` can be triggered unintentionally by links, crawlers, or embedded content.
 
-Trong ứng dụng Spring Session, SessionRepositoryFilter phải được đăng ký đúng thứ tự để Spring Security thao tác trên session wrapper của Spring Session. Spring Boot thường cấu hình filter này qua auto-configuration khi dependency và repository phù hợp. Tránh đăng ký thủ công thêm một filter thứ hai.
+In a Spring Session application, `SessionRepositoryFilter` must be registered in the proper order so Spring Security operates on Spring Session's session wrapper. Spring Boot typically configures this filter via auto-configuration when dependencies and the repository are present. Avoid manually registering a second duplicate filter.
 
-### 3.1. Session cookie sau logout
+### 3.1. Session cookie after logout
 
-Khi session bị invalidate qua Spring Session, HttpSessionIdResolver được dùng để hết hạn định danh session ở client. Với cookie-based resolver, response có thể gửi cookie hết hạn theo cấu hình cookie serializer. Nếu ứng dụng tự cấu hình tên cookie, domain, path hoặc resolver, hãy xác nhận cookie hết hạn khớp chính xác với cookie đã phát hành.
+When a session is invalidated through Spring Session, `HttpSessionIdResolver` is used to expire the session identifier on the client. With a cookie-based resolver, the response can emit an expired cookie per the cookie serializer configuration. If the application customizes the cookie name, domain, path, or resolver, verify that the expired cookie matches the issued cookie exactly.
 
-Không mặc định cookie luôn có tên JSESSIONID. Spring Session có thể dùng tên cookie riêng, ví dụ SESSION, tùy cấu hình và phiên bản. deleteCookies("JSESSIONID") chỉ có tác dụng với đúng cookie name và path/domain phù hợp; nếu tự thêm deleteCookies, hãy dùng tên cookie thực tế.
+Do not assume the cookie is always named `JSESSIONID`. Spring Session may use its own cookie name, such as `SESSION`, depending on configuration and version. `deleteCookies("JSESSIONID")` only works for the matching cookie name and path/domain; if adding `deleteCookies` manually, use the actual cookie name.
 
-Logout hiện tại thường chỉ invalidate session đang dùng. Các session khác của cùng principal vẫn tồn tại cho đến khi có thao tác revoke-all.
+Current logout typically invalidates only the active session. Other sessions of the same principal remain active until a revoke-all operation runs.
 
-## 4. LogoutHandler và LogoutSuccessHandler
+## 4. LogoutHandler and LogoutSuccessHandler
 
-LogoutHandler thực hiện dọn trạng thái khi logout; LogoutSuccessHandler quyết định response sau khi các handler hoàn tất.
+`LogoutHandler` cleans up state on logout; `LogoutSuccessHandler` decides the response after the handlers complete.
 
-Ví dụ thêm một handler audit:
+Example adding an audit handler:
 
 ```java
 public class LogoutAuditHandler implements LogoutHandler {
@@ -101,14 +101,14 @@ public class LogoutAuditHandler implements LogoutHandler {
             Authentication authentication) {
 
         if (authentication != null) {
-            // Ghi principal, thời điểm và correlation ID.
-            // Không ghi session ID, cookie hoặc token.
+            // Log principal, timestamp, and correlation ID.
+            // Do not log session ID, cookie, or token.
         }
     }
 }
 ```
 
-Đăng ký handler:
+Registering the handler:
 
 ```java
 http.logout(logout -> logout
@@ -118,41 +118,41 @@ http.logout(logout -> logout
 );
 ```
 
-Không đặt logic xóa mọi session vào handler dùng chung nếu endpoint logout thông thường chỉ có ý nghĩa logout thiết bị hiện tại. Hãy phân biệt URL và quyền của thao tác logout-all, hoặc tạo một handler có điều kiện rõ ràng cho chính sách đó.
+Do not place logic that deletes all sessions inside a shared handler if the regular logout endpoint only means logging out the current device. Separate the URL and permissions for logout-all, or create a handler explicitly conditioned on that policy.
 
-Logout handler nên idempotent: gọi lại không làm hỏng trạng thái và không tạo tác động nghiệp vụ lặp ngoài ý muốn. Nếu audit phải được lưu bền vững, không phụ thuộc duy nhất vào một log message có thể mất khi tiến trình dừng.
+A logout handler should be idempotent: calling it again must not corrupt state or trigger unintended repeated business effects. If audit records must be persisted durably, do not rely solely on a log message that could be lost if the process stops.
 
-## 5. Tìm session của một principal
+## 5. Finding sessions for a principal
 
-Để thu hồi tất cả session, repository cần hỗ trợ tra cứu theo principal. Spring Session cung cấp FindByIndexNameSessionRepository với phương thức findByPrincipalName.
+To revoke all sessions, the repository must support principal lookup. Spring Session provides `FindByIndexNameSessionRepository` with the `findByPrincipalName` method.
 
 ```java
 Map<String, ? extends Session> sessions =
         sessionRepository.findByPrincipalName(principalName);
 ```
 
-Tên index tiêu chuẩn là:
+The standard index name is:
 
 ```java
 FindByIndexNameSessionRepository.PRINCIPAL_NAME_INDEX_NAME
 ```
 
-Repository có principal index có thể lập chỉ mục session dựa trên SecurityContext hoặc thuộc tính principal được resolver hỗ trợ. Ví dụ, các repository indexed cho Redis hoặc JDBC có thể hỗ trợ truy vấn này tùy phiên bản và cấu hình.
+An indexed repository can index sessions based on `SecurityContext` or a principal attribute supported by the resolver. For example, indexed repositories for Redis or JDBC can support this query depending on version and configuration.
 
-Điều kiện để tìm đúng session:
+Conditions for finding the right sessions:
 
-- Repository runtime phải triển khai FindByIndexNameSessionRepository.
-- Session phải lưu principal theo cách principal index resolver nhận diện được.
-- Giá trị principalName truy vấn phải khớp với giá trị đã index.
-- Principal name phải ổn định; nếu hệ thống nhiều tenant, cần tránh trùng tên principal giữa tenant hoặc đưa tenant vào định danh index theo thiết kế.
+- The runtime repository must implement `FindByIndexNameSessionRepository`.
+- The session must store the principal in a way recognized by the principal index resolver.
+- The queried `principalName` must match the indexed value.
+- The principal name must be stable; in multi-tenant systems, avoid principal name collisions across tenants or include the tenant in the indexed identifier by design.
 
-Không phải mọi SessionRepository đều hỗ trợ principal lookup. Không quét toàn bộ Redis keyspace hoặc toàn bộ bảng session để thay cho index trên production. Nếu repository không hỗ trợ index, cần thiết kế registry/index riêng có vòng đời và tính nhất quán được kiểm soát.
+Not every `SessionRepository` supports principal lookup. Do not scan the entire Redis keyspace or full session table in production as a substitute for an index. If a repository does not support indexing, design a dedicated registry/index with controlled lifecycle and consistency.
 
-Trong code bảo mật, lấy principal từ Authentication#getName() của request đã xác thực hoặc từ nguồn danh tính tin cậy ở server. Không nhận một username bất kỳ từ query parameter rồi dùng nó để xóa phiên.
+In security code, obtain the principal from `Authentication#getName()` on the authenticated request or from a trusted server-side identity source. Never accept an arbitrary username from a query parameter and use it to delete sessions.
 
-## 6. Service thu hồi session theo principal
+## 6. Service for revoking sessions by principal
 
-Một service đơn giản có thể lấy danh sách session rồi xóa theo ID:
+A simple service can retrieve the session list and delete by ID:
 
 ```java
 import java.util.Map;
@@ -184,24 +184,24 @@ public class SessionRevocationService {
 }
 ```
 
-Service minh họa này phù hợp cho thao tác quản trị hoặc khi caller đã xác định principal hợp lệ. Endpoint gọi service cần kiểm tra quyền rõ ràng. Số lượng session bị thu hồi có thể trả về dưới dạng số đếm, nhưng không trả session ID hoặc nội dung session cho client.
+This illustrative service suits administrative operations or cases where the caller has already verified a valid principal. Endpoints calling the service must enforce explicit authorization checks. The count of revoked sessions can be returned as a number, but never return session IDs or session contents to the client.
 
-Việc tìm danh sách rồi xóa từng session không phải một transaction nguyên tử bao trùm mọi session. Một phiên mới có thể được tạo sau thời điểm truy vấn; một request đang chạy có thể giữ bản session trong bộ nhớ và lưu lại ở cuối request. Các trường hợp này cần được xử lý trong chính sách logout-all.
+Finding the list and deleting sessions one by one is not an atomic transaction spanning all sessions. A new session could be created after the query; an in-flight request could hold a session copy in memory and save it back at the end of the request. These cases must be handled in the logout-all policy.
 
-## 7. Logout mọi thiết bị của chính người dùng
+## 7. Logging out all of the current user's devices
 
-Một luồng phổ biến là người dùng chọn “đăng xuất khỏi tất cả thiết bị”. Có thể triển khai theo trình tự:
+A common flow is the user choosing "log out from all devices." It can be implemented in the following sequence:
 
-1. Lấy principal từ Authentication của request hiện tại.
-2. Lấy session ID hiện tại từ request ở server.
-3. Tìm các session theo principal.
-4. Xóa các session khác, bỏ qua session hiện tại trong vòng lặp.
-5. Dùng logout handler chuẩn để invalidate session hiện tại và xóa SecurityContext.
-6. Trả response thành công sau khi các thao tác cần thiết hoàn tất.
+1. Obtain the principal from the current request's `Authentication`.
+2. Obtain the current session ID from the server-side request.
+3. Look up sessions by principal.
+4. Delete other sessions, skipping the current session in the loop.
+5. Use the standard logout handler to invalidate the current session and clear `SecurityContext`.
+6. Return a success response after the required operations complete.
 
-Việc loại trừ session hiện tại khỏi bước xóa theo repository là có chủ đích. SessionRepositoryFilter đang giữ một wrapper/session object cho request hiện tại; nếu xóa session đó trực tiếp bằng repository trong khi wrapper vẫn còn hoạt động, bước save cuối request có thể ghi lại trạng thái session. Invalidate session hiện tại qua HttpSession/logout handler báo cho filter rằng phiên đã bị hủy và cho phép resolver hết hạn cookie.
+Excluding the current session from the direct repository deletion loop is intentional. `SessionRepositoryFilter` holds a wrapper/session object for the current request; if you delete that session directly via the repository while the wrapper is still active, the save step at the end of the request may write the session state back. Invalidating the current session via `HttpSession`/logout handler informs the filter that the session is destroyed and allows the resolver to expire the cookie.
 
-Ví dụ phần service xóa các phiên khác:
+Example service method deleting other sessions:
 
 ```java
 public int revokeOtherSessions(
@@ -222,7 +222,7 @@ public int revokeOtherSessions(
 }
 ```
 
-Controller hoặc handler có thể lấy session hiện tại, gọi service rồi invoke logout handler chuẩn:
+A controller or handler can read the current session, call the service, and then invoke the standard logout handler:
 
 ```java
 @PostMapping("/account/sessions/logout-others")
@@ -245,13 +245,13 @@ public ResponseEntity<Void> logoutOtherDevices(
 }
 ```
 
-Ví dụ giả định securityContextLogoutHandler là bean được cấu hình theo ứng dụng và endpoint đã được bảo vệ CSRF/authorization phù hợp. Cần xác nhận controller chạy trong cùng request context được SessionRepositoryFilter bọc. Nếu mục tiêu là giữ phiên hiện tại và chỉ logout các thiết bị khác, không gọi handler invalidate current; nếu mục tiêu là logout-all bao gồm thiết bị hiện tại, gọi handler như ví dụ.
+This example assumes `securityContextLogoutHandler` is an application-configured bean and the endpoint is protected by appropriate CSRF/authorization rules. Confirm the controller runs within the same request context wrapped by `SessionRepositoryFilter`. If the goal is to keep the current session and only log out other devices, do not invoke the handler that invalidates the current session; if the goal is logout-all including the current device, invoke the handler as shown.
 
-Một lựa chọn khác là triển khai logout-all qua một LogoutHandler chuyên biệt. Dù chọn cách nào, cần xác định rõ session hiện tại có được giữ lại hay không và không xóa nó trực tiếp khi filter vẫn có thể lưu wrapper cuối request.
+Another option is implementing logout-all via a dedicated `LogoutHandler`. Whichever option you choose, explicitly decide whether the current session stays alive and avoid deleting it directly while the filter may still save the wrapper at request completion.
 
-## 8. Thu hồi phiên của một người dùng bởi quản trị viên
+## 8. Administrator revoking a user's sessions
 
-Quản trị viên có thể cần khóa tài khoản hoặc thu hồi mọi session của một principal khác. Endpoint phải kiểm tra quyền quản trị và phạm vi tenant trước khi gọi service:
+An administrator may need to lock an account or revoke all sessions for another principal. The endpoint must check administrative authority and tenant scope before invoking the service:
 
 ```java
 @PostMapping("/admin/users/{userId}/sessions/revoke")
@@ -263,53 +263,53 @@ public ResponseEntity<Void> revokeUserSessions(@PathVariable String userId) {
 }
 ```
 
-Ví dụ cần bật method security và accountService phải kiểm tra tenant/định danh. Không dùng trực tiếp user ID hoặc principal string từ client làm index key nếu chưa xác minh người gọi được phép tác động đến tài khoản đó.
+This example requires method security enabled and `accountService` verifying tenant/identity constraints. Never use a raw user ID or principal string from the client as an index key without verifying the caller is permitted to act on that account.
 
-Nếu quản trị viên đang thu hồi session của chính tài khoản quản trị, request hiện tại cũng có thể bị xóa. Hãy xác định hành vi response và cookie trong trường hợp đó. Với thao tác thu hồi tài khoản khác, request hiện tại thuộc principal quản trị nên không có vấn đề wrapper của người dùng mục tiêu; tuy nhiên request của người dùng mục tiêu đang chạy ở node khác vẫn có thể tiếp tục.
+If an administrator revokes sessions for their own admin account, the current request's session may also be deleted. Define response and cookie behavior for that case. When revoking another account, the current request belongs to the admin principal so there is no target-user wrapper issue; however, an in-flight request for the target user running on another node may still finish.
 
-## 9. Xử lý request đang chạy và đăng nhập đồng thời
+## 9. Handling in-flight requests and concurrent logins
 
-Xóa session khỏi Redis/JDBC ngăn request mới khôi phục session đó sau khi xóa được nhìn thấy. Nó không tự dừng một request đã tải SecurityContext trước đó. Request đang chạy có thể đã vượt qua authorization filter và đang thực hiện service nghiệp vụ.
+Deleting a session from Redis/JDBC prevents new requests from restoring that session once the deletion is visible. It does not automatically abort a request that already loaded `SecurityContext` earlier. An in-flight request may have already passed the authorization filter and be executing business services.
 
-Ngoài ra, thao tác revoke-all có thể chạy đồng thời với một request đăng nhập:
+In addition, a revoke-all operation can race with a login request:
 
-1. Revoke-all đọc danh sách session hiện có.
-2. Request login khác đã bắt đầu xác thực trước khi tài khoản bị khóa.
-3. Login hoàn tất và tạo session mới sau lần truy vấn danh sách.
-4. Session mới không có trong tập ID đã xóa.
+1. Revoke-all reads the list of existing sessions.
+2. Another login request had already begun authenticating before the account was locked.
+3. The login completes and creates a new session after the list query ran.
+4. The new session is not in the set of deleted IDs.
 
-Để xử lý:
+To handle this:
 
-- Khi khóa tài khoản, cập nhật trạng thái locked/disabled trong nguồn dữ liệu chính trước khi thu hồi session.
-- AuthenticationProvider phải kiểm tra trạng thái tài khoản từ nguồn dữ liệu tin cậy.
-- Với yêu cầu nghiêm ngặt, tăng securityVersion hoặc credentialVersion mỗi khi khóa tài khoản, đổi mật khẩu hoặc thay đổi quyền nhạy cảm.
-- Lưu version tại thời điểm xác thực trong session; ở các request nhạy cảm, so sánh với version hiện tại.
-- Khi version không khớp, từ chối thao tác, xóa context/session và yêu cầu xác thực lại.
-- Dùng outbox/message bền vững hoặc retry có giới hạn để xử lý công việc thu hồi nếu kho session tạm thời lỗi.
+- When locking an account, update the locked/disabled status in the primary data store before revoking sessions.
+- `AuthenticationProvider` must verify account status from the trusted data source.
+- For strict requirements, increment a `securityVersion` or `credentialVersion` whenever an account is locked, password is changed, or sensitive permissions change.
+- Store the version at authentication time in the session; on sensitive requests, compare it against the current version.
+- When versions mismatch, reject the operation, clear context/session, and require re-authentication.
+- Use a durable outbox/message or bounded retry to handle revocation work if the session store is temporarily unavailable.
 
-Không chỉ dựa vào một lần quét principal index để bảo đảm không có session mới được tạo sau revoke. Nếu cần chặn tức thời, mọi đường xác thực và mọi request nhạy cảm phải kiểm tra trạng thái/version hiện tại theo một chính sách nhất quán.
+Do not rely solely on a single scan of the principal index to guarantee no new session is created after revocation. If immediate blocking is required, every authentication path and every sensitive request must check current account status/version under a consistent policy.
 
-## 10. Thu hồi remember-me token cùng với session
+## 10. Revoking remember-me tokens alongside sessions
 
-Remember-me và HttpSession là hai cơ chế khác nhau. Remember-me cookie có thể giúp người dùng được xác thực lại hoặc tạo session mới sau khi session hiện tại đã bị xóa. Vì vậy, “xóa mọi session” chưa chắc đồng nghĩa “người dùng không thể đăng nhập lại bằng remember-me”.
+Remember-me and `HttpSession` are two different mechanisms. A remember-me cookie can re-authenticate the user or create a new session after the current session is deleted. Therefore, "delete all sessions" does not automatically mean "the user cannot log back in via remember-me."
 
-Với remember-me dựa trên persistent token, ứng dụng thường dùng PersistentTokenBasedRememberMeServices cùng một PersistentTokenRepository. Repository này có thao tác xóa token theo username:
+With persistent-token remember-me, applications typically use `PersistentTokenBasedRememberMeServices` with a `PersistentTokenRepository`. This repository provides token deletion by username:
 
 ```java
 persistentTokenRepository.removeUserTokens(principalName);
 ```
 
-Khi chính sách là logout-all hoặc account lock, có thể thu hồi các persistent remember-me token của principal sau khi đã xác minh danh tính và quyền thực hiện. Việc này ngăn các token series đã lưu trong repository được sử dụng tiếp theo cơ chế persistent remember-me.
+When the policy is logout-all or account lock, revoke the principal's persistent remember-me tokens after verifying identity and authorization. This prevents token series stored in the repository from continuing to work through the persistent remember-me mechanism.
 
-Logout thông thường cũng có thể gọi RememberMeServices.logout thông qua chuỗi logout handler nếu remember-me được cấu hình. Hành vi xóa token phụ thuộc implementation. Kiểm tra rõ cấu hình hiện tại: xóa cookie ở browser có thể chỉ làm mất token trên thiết bị hiện tại, còn các token đã phát hành cho thiết bị khác vẫn có thể tồn tại.
+Normal logout can also invoke `RememberMeServices.logout` via the logout handler chain if remember-me is configured. Token deletion behavior depends on the implementation. Check your current configuration carefully: deleting the browser cookie may only clear the token on the current device, while tokens issued to other devices may still remain valid.
 
-Với hash-based remember-me token không lưu persistent token repository, khả năng thu hồi từng token phụ thuộc thiết kế key, user state, password và thời hạn token. Một số hệ thống dùng đổi mật khẩu hoặc security version để vô hiệu hóa token cũ. Không giả định removeUserTokens tồn tại hoặc có tác dụng nếu ứng dụng không dùng PersistentTokenRepository.
+With hash-based remember-me tokens that do not use a persistent token repository, per-token revocation depends on key design, user state, password, and token validity. Some systems use password change or a security version to invalidate old tokens. Do not assume `removeUserTokens` exists or has any effect if the application does not use a `PersistentTokenRepository`.
 
-Nếu ứng dụng phát hành JWT, refresh token hoặc API key bên cạnh remember-me, phải thu hồi chúng theo cơ chế riêng. Xóa Spring Session không tự vô hiệu hóa một bearer token stateless đã phát hành.
+If the application issues JWTs, refresh tokens, or API keys alongside remember-me, revoke them via their own mechanisms. Deleting a Spring Session does not automatically invalidate an issued stateless bearer token.
 
-## 11. Logout handler và cookie remember-me
+## 11. Logout handlers and remember-me cookies
 
-Khi remember-me được bật trong Spring Security, cấu hình có thể dùng:
+When remember-me is enabled in Spring Security, configuration may look like:
 
 ```java
 http.rememberMe(remember -> remember
@@ -318,24 +318,24 @@ http.rememberMe(remember -> remember
 );
 ```
 
-rememberMeKey phải được quản lý như secret, không hard-code trong source code. PersistentTokenRepository cần được cấu hình với schema và database phù hợp.
+`rememberMeKey` must be managed as a secret, never hard-coded in source code. `PersistentTokenRepository` must be configured with the appropriate schema and database.
 
-Trong logout flow, Spring Security có thể gọi remember-me service để xóa cookie remember-me và token theo implementation. Nếu ứng dụng tự thêm CookieClearingLogoutHandler, phải dùng chính xác cookie name, path và domain đã phát hành. Xóa sai cookie path/domain có thể khiến browser vẫn gửi cookie cũ.
+In the logout flow, Spring Security can invoke the remember-me service to delete the remember-me cookie and token per implementation. If the application adds a `CookieClearingLogoutHandler` manually, use the exact cookie name, path, and domain that were issued. Clearing with the wrong cookie path/domain can cause the browser to keep sending the old cookie.
 
-Session cookie và remember-me cookie phải được xử lý riêng:
+Session cookies and remember-me cookies must be handled separately:
 
-| Cookie/token | Vai trò | Hành động khi logout |
+| Cookie/token | Role | Action on logout |
 | --- | --- | --- |
-| Session cookie | Chứa session ID để tìm HttpSession | Invalidate session và hết hạn cookie qua HttpSessionIdResolver |
-| Remember-me cookie | Chứa token ghi nhớ đăng nhập | Gọi RememberMeServices logout và hết hạn cookie |
-| Persistent remember-me token | Bản ghi server-side cho thiết bị/series | Thu hồi trong PersistentTokenRepository theo chính sách |
-| JWT/refresh token | Token độc lập với HttpSession | Thu hồi qua token store/introspection/denylist hoặc security version |
+| Session cookie | Carries session ID to locate `HttpSession` | Invalidate session and expire cookie via `HttpSessionIdResolver` |
+| Remember-me cookie | Carries remembered login token | Call `RememberMeServices` logout and expire cookie |
+| Persistent remember-me token | Server-side record for device/series | Revoke in `PersistentTokenRepository` per policy |
+| JWT/refresh token | Token independent of `HttpSession` | Revoke via token store/introspection/denylist or security version |
 
-Không log giá trị của bất kỳ cookie hoặc token nào.
+Never log the value of any cookie or token.
 
-## 12. SessionRegistry và SpringSessionBackedSessionRegistry
+## 12. SessionRegistry and SpringSessionBackedSessionRegistry
 
-Spring Security có SessionRegistry để theo dõi phiên đăng nhập, đặc biệt khi giới hạn số phiên đồng thời. Với Spring Session, SpringSessionBackedSessionRegistry kết nối registry với repository hỗ trợ principal index:
+Spring Security has `SessionRegistry` to track login sessions, especially when limiting concurrent sessions. With Spring Session, `SpringSessionBackedSessionRegistry` connects the registry to a repository supporting a principal index:
 
 ```java
 @Bean
@@ -345,116 +345,116 @@ SessionRegistry sessionRegistry(
 }
 ```
 
-Registry này hữu ích cho session concurrency control trên nhiều instance. Tuy nhiên, cần phân biệt:
+This registry is useful for session concurrency control across multiple instances. However, distinguish clearly:
 
-- SessionRegistry phục vụ tra cứu và chính sách session trong Spring Security.
-- SessionInformation.expireNow() đánh dấu session cần bị coi là hết hạn; filter tương ứng có thể xử lý khi request tiếp theo đến.
-- SessionRepository.deleteById(sessionId) xóa session trực tiếp khỏi kho dùng chung.
-- HttpSession.invalidate() invalidate session hiện tại thông qua web/session filter lifecycle.
+- `SessionRegistry` serves session lookup and policy enforcement within Spring Security.
+- `SessionInformation.expireNow()` marks a session as expired; the corresponding filter handles it when the next request arrives.
+- `SessionRepository.deleteById(sessionId)` deletes the session directly from the shared store.
+- `HttpSession.invalidate()` invalidates the current session through the web/session filter lifecycle.
 
-Nếu mục tiêu là xóa mọi session khỏi kho dùng chung, repository principal index là một lựa chọn trực tiếp. Nếu mục tiêu là giới hạn số phiên đồng thời hoặc đánh dấu phiên cũ hết hạn theo Spring Security, dùng registry và cấu hình filter tương ứng. Không coi hai cơ chế là thay thế hoàn toàn cho nhau.
+If the goal is deleting all sessions from the shared store, the repository's principal index is a direct option. If the goal is limiting concurrent sessions or marking older sessions expired under Spring Security, use the registry and the corresponding filter configuration. Do not treat the two mechanisms as complete substitutes for each other.
 
-## 13. Xử lý lỗi và tính lặp an toàn
+## 13. Error handling and idempotency
 
-Logout hiện tại thường là thao tác idempotent: session đã hết hạn hoặc đã bị xóa thì gọi logout lần nữa vẫn nên kết thúc trong trạng thái chưa xác thực. Với logout-all, service nên chấp nhận trường hợp một session trong index đã biến mất trước khi deleteById được gọi.
+Current logout is typically an idempotent operation: if the session has already expired or been deleted, calling logout again should still end in an unauthenticated state. For logout-all, the service should tolerate a session from the index disappearing before `deleteById` is called.
 
-Các lỗi cần xử lý:
+Errors to handle:
 
-| Lỗi | Cách xử lý |
+| Error | How to handle |
 | --- | --- |
-| Principal index không khả dụng | Báo lỗi vận hành, không tuyên bố revoke-all đã hoàn tất |
-| Redis/JDBC timeout khi delete | Retry có giới hạn hoặc ghi công việc thu hồi để đối soát |
-| Một session đã bị xóa trước đó | Xem như thao tác lặp an toàn nếu repository trả kết quả phù hợp |
-| Persistent token repository lỗi | Ghi nhận remember-me revocation chưa hoàn tất và retry |
-| Một request cũ đang chạy | Kiểm tra account status/security version tại điểm nghiệp vụ nhạy cảm |
-| Browser giữ cookie cũ | Cookie hết hạn khi logout chuẩn; server vẫn phải từ chối session ID đã bị xóa |
+| Principal index unavailable | Report operational failure; do not claim revoke-all completed |
+| Redis/JDBC timeout during delete | Bounded retry or record revocation task for reconciliation |
+| A session already deleted earlier | Treat as safe idempotent operation if repository returns expected result |
+| Persistent token repository failure | Record incomplete remember-me revocation and retry |
+| An older in-flight request | Check account status/security version at sensitive business points |
+| Browser retains old cookie | Cookie expires on standard logout; server must still reject deleted session IDs |
 
-Không nuốt lỗi repository rồi trả thông báo “đã đăng xuất mọi thiết bị” nếu chưa xác nhận tất cả thao tác bắt buộc hoàn tất. Có thể trả trạng thái chấp nhận xử lý bất đồng bộ nếu có outbox/job bền vững, nhưng API và giao diện phải nói đúng trạng thái đó.
+Never swallow repository errors and return "logged out of all devices" unless all required operations are confirmed complete. You may return an accepted asynchronous status if backed by a durable outbox/job, provided the API and UI communicate that status accurately.
 
-Audit event nên ghi principal, actor, lý do, thời điểm, số lượng session bị thu hồi và correlation ID. Không ghi session ID, cookie, remember-me token, refresh token hoặc toàn bộ SecurityContext.
+Audit events should record principal, actor, reason, timestamp, count of revoked sessions, and correlation ID. Never log session IDs, cookies, remember-me tokens, refresh tokens, or full `SecurityContext` objects.
 
-## 14. Bảo vệ endpoint logout-all
+## 14. Protecting the logout-all endpoint
 
-Endpoint logout-all có thể xóa toàn bộ phiên của người dùng nên cần bảo vệ:
+The logout-all endpoint can wipe all of a user's sessions, so it must be protected:
 
-- Chỉ cho người dùng đã xác thực thu hồi phiên của chính họ, hoặc cho administrator có authority riêng thu hồi tài khoản khác.
-- Lấy principal từ Authentication hiện tại đối với self-service.
-- Kiểm tra tenant và quan hệ quản trị trước khi thu hồi principal khác.
-- Giữ CSRF protection cho endpoint dùng cookie/session; dùng POST.
-- Yêu cầu re-authentication hoặc MFA nếu thao tác có rủi ro cao.
-- Giới hạn tốc độ và audit các thao tác hàng loạt.
-- Không trả session ID hoặc token trong response.
-- Xử lý idempotency khi client gửi lại request do timeout.
+- Allow authenticated users to revoke only their own sessions, or allow administrators with a specific authority to revoke another account.
+- Read the principal from the current `Authentication` for self-service.
+- Verify tenant and administrative relationship before revoking another principal.
+- Maintain CSRF protection for cookie/session-based endpoints; use `POST`.
+- Require re-authentication or MFA if the operation is high risk.
+- Rate-limit and audit bulk operations.
+- Never return session IDs or tokens in the response.
+- Handle idempotency when clients retry requests due to timeouts.
 
-Không cung cấp endpoint GET kiểu /logout-all?username=... . GET không phù hợp cho hành động thay đổi trạng thái và tham số username có thể bị lạm dụng để tác động đến tài khoản khác.
+Never expose a `GET` endpoint like `/logout-all?username=...`. `GET` is inappropriate for state-changing actions and a `username` parameter can be abused to affect other accounts.
 
-## 15. Kiểm thử logout và thu hồi nhiều phiên
+## 15. Testing logout and multi-session revocation
 
-Kiểm thử nên dùng Redis/JDBC repository thật và nhiều instance nếu ứng dụng chạy phân tán.
+Tests should use real Redis/JDBC repositories and multiple instances if the application runs distributed.
 
-Các kịch bản quan trọng:
+Key scenarios:
 
-1. **Logout hiện tại:** đăng nhập, lưu cookie, POST /logout, xác nhận session bị invalidate và request tiếp theo với cookie cũ không còn xác thực.
-2. **Session khác vẫn hoạt động:** đăng nhập cùng principal trên hai browser, logout browser A, xác nhận browser B vẫn dùng được session.
-3. **Logout-all:** tạo nhiều session cho cùng principal, gọi revoke-all, xác nhận các session đều không còn được repository tìm thấy.
-4. **Logout other devices:** tạo nhiều session, giữ session hiện tại, xóa các phiên khác, rồi xác nhận current session bị invalidate hoặc còn hoạt động đúng theo yêu cầu đã chọn.
-5. **Hai instance:** đăng nhập ở instance A, revoke-all ở B, gửi cookie cũ tới A và xác nhận không thể khôi phục session.
-6. **Request đang chạy:** bắt đầu một request trước revoke, thu hồi session giữa chừng và xác nhận các thao tác nhạy cảm kiểm tra account/security version.
-7. **Concurrent login:** đăng nhập đồng thời với revoke-all/account lock và xác nhận session mới không vượt qua chính sách.
-8. **Remember-me:** đăng nhập với remember-me, logout và xác nhận cookie/token được xử lý; với persistent token, kiểm tra token series của principal đã bị thu hồi theo chính sách.
-9. **JWT/refresh token:** xác nhận token độc lập bị thu hồi qua token store hoặc version, không chỉ dựa vào delete session.
-10. **Lỗi repository:** mô phỏng Redis/JDBC unavailable, xác nhận API không báo thành công giả và công việc retry/đối soát được ghi nhận.
-11. **Cookie:** xác nhận session cookie và remember-me cookie được hết hạn với đúng name/path/domain.
-12. **CSRF/authorization:** request GET hoặc request thiếu CSRF token không thể kích hoạt logout-all; user thường không thể thu hồi session của principal khác.
+1. **Current logout:** log in, store cookie, `POST /logout`, verify the session is invalidated and subsequent requests with the old cookie are no longer authenticated.
+2. **Other sessions remain active:** log in with the same principal on two browsers, log out browser A, verify browser B can still use its session.
+3. **Logout-all:** create multiple sessions for the same principal, call revoke-all, verify none of the sessions can be found in the repository.
+4. **Logout other devices:** create multiple sessions, keep current session, delete others, then verify the current session is invalidated or stays active according to your requirement.
+5. **Two instances:** log in on instance A, run revoke-all on B, send old cookie to A, and verify the session cannot be restored.
+6. **In-flight request:** start a request before revocation, revoke the session mid-flight, and verify sensitive operations check account/security version.
+7. **Concurrent login:** log in concurrently with revoke-all/account lock and verify the new session does not bypass policy.
+8. **Remember-me:** log in with remember-me, log out, and verify cookie/token handling; with persistent tokens, verify the principal's token series are revoked per policy.
+9. **JWT/refresh token:** verify independent tokens are revoked via token store or version rather than relying solely on session deletion.
+10. **Repository outage:** simulate Redis/JDBC unavailable, verify the API does not report false success and retry/reconciliation work is recorded.
+11. **Cookies:** verify session and remember-me cookies are expired with the exact name/path/domain.
+12. **CSRF/authorization:** `GET` requests or requests missing a CSRF token cannot trigger logout-all; regular users cannot revoke another principal's sessions.
 
-Test principal index bằng repository thật. Mock FindByIndexNameSessionRepository chỉ kiểm tra code gọi đúng phương thức; nó không chứng minh index được tạo, cập nhật và xóa đúng trong Redis/JDBC.
+Test the principal index with a real repository. Mocking `FindByIndexNameSessionRepository` only checks that your code calls the method; it does not prove that the index is created, updated, and deleted properly in Redis/JDBC.
 
-## 16. Những lỗi thường gặp
+## 16. Common mistakes
 
-- **Chỉ xóa cookie:** dữ liệu session phía server vẫn còn và cookie bị sao chép có thể tiếp tục dùng.
-- **Chỉ invalidate session hiện tại nhưng gọi đó là logout-all:** các phiên khác vẫn hoạt động.
-- **Xóa current session trực tiếp khi filter còn giữ wrapper:** request cuối có thể lưu lại trạng thái session nếu không invalidate qua lifecycle.
-- **Dùng SessionRegistry local trên nhiều instance:** node khác không nhìn thấy toàn bộ phiên.
-- **Không có principal index:** revoke-all không tìm được session theo người dùng một cách hiệu quả.
-- **Tin principal do client gửi:** người dùng có thể yêu cầu xóa phiên của tài khoản khác.
-- **Bỏ qua remember-me token:** người dùng có thể được xác thực lại sau khi session đã bị xóa.
-- **Cho rằng xóa session thu hồi JWT:** bearer token độc lập vẫn có thể còn hiệu lực.
-- **Bỏ qua request đang chạy:** request đã khôi phục Authentication có thể tiếp tục xử lý.
-- **Bỏ qua race với đăng nhập mới:** session mới có thể xuất hiện sau lần truy vấn index.
-- **Nuốt lỗi xóa:** giao diện báo logout-all thành công dù repository vẫn còn phiên.
-- **Ghi token vào log:** làm lộ credential trong hệ thống quan sát.
+- **Deleting only the cookie:** server-side session data remains and a copied cookie can still be used.
+- **Invalidating only the current session and calling it logout-all:** other sessions stay active.
+- **Deleting the current session directly while the filter holds a wrapper:** the end of the request may re-save session state if not invalidated through the lifecycle.
+- **Using a local `SessionRegistry` across multiple instances:** other nodes cannot see all sessions.
+- **Missing principal index:** revoke-all cannot efficiently locate sessions by user.
+- **Trusting a client-supplied principal:** users could request deletion of another account's sessions.
+- **Ignoring remember-me tokens:** users can be re-authenticated after sessions are deleted.
+- **Assuming session deletion revokes JWTs:** independent bearer tokens may remain valid.
+- **Ignoring in-flight requests:** requests that already restored `Authentication` can keep processing.
+- **Ignoring races with new logins:** new sessions may appear right after the index query.
+- **Swallowing deletion errors:** UI reports logout-all succeeded even though sessions remain in the repository.
+- **Logging tokens:** exposes credentials in observability systems.
 
-## 17. Checklist triển khai
+## 17. Implementation checklist
 
-Trước khi phát hành, xác nhận:
+Before release, verify:
 
-- [ ] Logout hiện tại dùng Spring Security LogoutFilter/LogoutHandler và invalidate session.
-- [ ] SessionRepositoryFilter được đăng ký đúng và dùng repository dùng chung.
-- [ ] Session cookie được hết hạn qua resolver với đúng name/path/domain.
-- [ ] Logout-all dùng principal index từ repository hỗ trợ FindByIndexNameSessionRepository.
-- [ ] Principal self-service lấy từ Authentication, không lấy từ tham số tùy ý của client.
-- [ ] Phiên hiện tại được invalidate qua lifecycle thay vì chỉ xóa trực tiếp khi wrapper còn hoạt động.
-- [ ] SessionRegistry dùng SpringSessionBackedSessionRegistry nếu cần concurrency control đa instance.
-- [ ] Remember-me cookie và persistent token được xử lý theo implementation đang dùng.
-- [ ] JWT, refresh token và API key được thu hồi bằng cơ chế riêng.
-- [ ] Account lock/security version xử lý request đang chạy và race với login mới.
-- [ ] Endpoint dùng POST, CSRF và authorization phù hợp.
-- [ ] Có retry/đối soát cho lỗi repository; không báo thành công giả.
-- [ ] Integration test bao gồm nhiều session, nhiều instance, remember-me và repository outage.
-- [ ] Audit/log không chứa session ID, cookie hoặc token.
+- [ ] Current logout uses Spring Security `LogoutFilter`/`LogoutHandler` and invalidates the session.
+- [ ] `SessionRepositoryFilter` is registered properly and uses the shared repository.
+- [ ] Session cookie is expired via the resolver with the matching name/path/domain.
+- [ ] Logout-all uses the principal index from a repository supporting `FindByIndexNameSessionRepository`.
+- [ ] Self-service principal is taken from `Authentication`, never from an arbitrary client parameter.
+- [ ] Current session is invalidated via the lifecycle instead of direct deletion while a wrapper is active.
+- [ ] `SessionRegistry` uses `SpringSessionBackedSessionRegistry` if multi-instance concurrency control is needed.
+- [ ] Remember-me cookies and persistent tokens are handled according to the active implementation.
+- [ ] JWTs, refresh tokens, and API keys are revoked via their own mechanisms.
+- [ ] Account lock/security version handles in-flight requests and races with new logins.
+- [ ] Endpoints use `POST`, CSRF protection, and proper authorization.
+- [ ] Retry/reconciliation exists for repository failures; no false success is reported.
+- [ ] Integration tests cover multiple sessions, multiple instances, remember-me, and repository outages.
+- [ ] Audit logs and application logs contain no session IDs, cookies, or tokens.
 
-## 18. Tự kiểm tra kiến thức
+## 18. Self-check questions
 
-Bạn đã nắm được bài học nếu có thể trả lời:
+You have mastered this lesson if you can answer:
 
-- Logout phiên hiện tại khác logout mọi thiết bị như thế nào?
-- LogoutFilter, LogoutHandler và LogoutSuccessHandler đảm nhiệm vai trò gì?
-- Vì sao invalidate HttpSession qua Spring Session xóa được session ở kho dùng chung?
-- FindByIndexNameSessionRepository hỗ trợ tìm các phiên của một principal ra sao?
-- Vì sao khi logout-all cho chính mình cần xử lý session hiện tại qua lifecycle của filter?
-- SpringSessionBackedSessionRegistry khác thao tác deleteById thế nào?
-- Vì sao remember-me token cần được thu hồi riêng khi logout mọi thiết bị?
-- Vì sao xóa session không dừng request đã chạy hoặc tự thu hồi JWT?
-- Cần kiểm thử gì để xác nhận logout-all có hiệu lực trên nhiều instance?
+- How does logging out the current session differ from logging out all devices?
+- What roles do `LogoutFilter`, `LogoutHandler`, and `LogoutSuccessHandler` perform?
+- Why does invalidating `HttpSession` through Spring Session delete the session in the shared store?
+- How does `FindByIndexNameSessionRepository` help locate sessions for a principal?
+- Why should self logout-all handle the current session through the filter lifecycle?
+- How does `SpringSessionBackedSessionRegistry` differ from calling `deleteById`?
+- Why must remember-me tokens be revoked separately during all-device logout?
+- Why does deleting a session not stop an already-running request or automatically revoke a JWT?
+- What should you test to confirm logout-all takes effect across multiple instances?
 
-Logout phiên hiện tại cần invalidate session và xóa SecurityContext qua chuỗi logout chuẩn của Spring Security. Logout-all cần tìm session theo principal trong repository dùng chung, xử lý session hiện tại đúng response lifecycle, và thu hồi remember-me token hoặc token độc lập theo cơ chế riêng. Khi triển khai nhiều instance, hãy kiểm thử cả phiên đang tồn tại, request đang chạy và đăng nhập đồng thời để xác nhận thao tác thu hồi thực sự có hiệu lực trên toàn hệ thống.
+Logging out the current session must invalidate the session and clear `SecurityContext` through Spring Security's standard logout chain. Logout-all must find sessions by principal in the shared repository, handle the current session cleanly within the response lifecycle, and revoke remember-me tokens or independent tokens via their respective mechanisms. When deploying across multiple instances, test existing sessions, in-flight requests, and concurrent logins to ensure revocation truly takes effect system-wide.

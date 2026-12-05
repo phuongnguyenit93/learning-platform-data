@@ -1,31 +1,31 @@
-# Lựa chọn triển khai trực tiếp hoặc kế thừa AbstractKeyValueAdapter
+# Choosing Direct Implementation or Extending AbstractKeyValueAdapter
 
-Khi kết nối Spring Data KeyValue với một kho lưu trữ mới, ứng dụng cần một lớp **KeyValueAdapter** để che giấu API riêng của kho đó. Có hai cách triển khai chính: **implements KeyValueAdapter** trực tiếp hoặc **extends AbstractKeyValueAdapter**.
+When connecting Spring Data KeyValue to a new storage engine, the application needs a **KeyValueAdapter** class to hide that store's proprietary API. There are two primary ways to implement it: **implements KeyValueAdapter** directly or **extends AbstractKeyValueAdapter**.
 
-Triển khai trực tiếp cho phép kiểm soát toàn bộ hợp đồng truy cập dữ liệu, bao gồm cách thực thi truy vấn. Kế thừa AbstractKeyValueAdapter giúp dùng lại phần xử lý query thông qua QueryEngine và một số thao tác tiện ích, trong khi lớp con tập trung vào các thao tác lưu trữ cơ bản. Nếu kho dữ liệu có thể biểu diễn bằng Map theo keyspace, hãy cân nhắc tận dụng MapKeyValueAdapter cùng KeySpaceStore trước khi viết adapter hoàn toàn mới.
+Direct implementation gives full control over the entire data access contract, including how queries are executed. Extending AbstractKeyValueAdapter lets you reuse query handling via QueryEngine along with several utility operations, while the subclass focuses on basic storage operations. If the data store can be represented as a per-keyspace Map, consider leveraging MapKeyValueAdapter together with KeySpaceStore before writing a completely new adapter.
 
-## Mục tiêu
+## Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích vai trò của KeyValueAdapter trong kiến trúc Spring Data KeyValue.
-- Liệt kê các nhóm thao tác mà một adapter cần cung cấp.
-- Phân biệt triển khai trực tiếp KeyValueAdapter với kế thừa AbstractKeyValueAdapter.
-- Hiểu phần việc AbstractKeyValueAdapter thực hiện qua QueryEngine.
-- Xây dựng một adapter minh họa bằng cách kế thừa AbstractKeyValueAdapter.
-- Đăng ký adapter thành Spring bean và kết nối với KeyValueTemplate.
-- Xác định các yêu cầu về keyspace, concurrency, iterator, exception và lifecycle khi tích hợp storage thật.
+- Explain the role of KeyValueAdapter in the Spring Data KeyValue architecture.
+- List the groups of operations an adapter needs to provide.
+- Distinguish between directly implementing KeyValueAdapter and extending AbstractKeyValueAdapter.
+- Understand the work AbstractKeyValueAdapter performs through QueryEngine.
+- Build an illustrative adapter by extending AbstractKeyValueAdapter.
+- Register the adapter as a Spring bean and wire it to KeyValueTemplate.
+- Identify keyspace, concurrency, iterator, exception, and lifecycle requirements when integrating real storage.
 
-## 1. KeyValueAdapter nằm ở đâu?
+## 1. Where Does KeyValueAdapter Fit?
 
-Spring Data KeyValue tách API nghiệp vụ khỏi cấu trúc lưu trữ cụ thể:
+Spring Data KeyValue separates the business API from the specific storage structure:
 
-- **KeyValueOperations** là hợp đồng thao tác cấp cao.
-- **KeyValueTemplate** triển khai KeyValueOperations và xử lý metadata entity.
-- **KeyValueAdapter** che giấu API của kho lưu trữ, thực hiện các thao tác theo keyspace và key.
-- **Storage backend** là hệ thống thực tế, ví dụ Map, Redis hoặc một kho nội bộ.
+- **KeyValueOperations** is the high-level operations contract.
+- **KeyValueTemplate** implements KeyValueOperations and handles entity metadata.
+- **KeyValueAdapter** hides the storage API and performs operations by keyspace and key.
+- **Storage backend** is the actual system, such as a Map, Redis, or an internal store.
 
-Khi service gọi template để lưu hoặc đọc entity, template xác định keyspace và ID từ metadata rồi gọi adapter. Adapter chuyển thao tác đó thành lệnh phù hợp với storage backend.
+When a service calls the template to save or read an entity, the template determines the keyspace and ID from metadata and invokes the adapter. The adapter translates that operation into commands appropriate for the storage backend.
 
 ~~~mermaid
 flowchart TD
@@ -33,118 +33,118 @@ flowchart TD
     B --> C["KeyValueTemplate"]
     C --> D["KeyValueAdapter"]
     D --> E["Storage backend"]
-    E --> F["Map / Redis / kho tùy chỉnh"]
+    E --> F["Map / Redis / custom store"]
 ~~~
 
-Adapter không quyết định entity thuộc keyspace nào theo nghiệp vụ. Metadata và keyspace resolver của Spring Data cung cấp thông tin định vị; adapter chịu trách nhiệm lưu trữ và truy xuất theo keyspace cùng ID đã nhận.
+The adapter does not decide which keyspace an entity belongs to from a business perspective. Spring Data's metadata and keyspace resolver provide the locating information; the adapter is responsible for storing and retrieving by the keyspace and ID it receives.
 
-## 2. Hợp đồng mà KeyValueAdapter cung cấp
+## 2. The Contract Provided by KeyValueAdapter
 
-KeyValueAdapter là interface trong package `org.springframework.data.keyvalue.core`. Interface này mở rộng `DisposableBean`, vì vậy vòng đời giải phóng tài nguyên cũng là một phần của hợp đồng.
+KeyValueAdapter is an interface in the `org.springframework.data.keyvalue.core` package. This interface extends `DisposableBean`, so the resource-release lifecycle is also part of the contract.
 
-Các nhóm thao tác chính:
+Main operation groups:
 
-| Nhóm | Phương thức tiêu biểu | Trách nhiệm |
+| Group | Representative methods | Responsibility |
 |---|---|---|
-| Ghi | `put(id, item, keyspace)` | Lưu value tại key trong keyspace; trả về value trước đó nếu có |
-| Đọc một bản ghi | `get(id, keyspace)` và `get(id, keyspace, type)` | Đọc value theo ID; overload có kiểu nhận thêm Class của entity |
-| Xóa một bản ghi | `delete(id, keyspace)` và `delete(id, keyspace, type)` | Xóa và trả value cũ; overload có kiểu nhận thêm Class của entity |
-| Kiểm tra | `contains(id, keyspace)` | Kiểm tra key có tồn tại |
-| Đếm | `count(keyspace)` | Đếm số bản ghi trong keyspace |
-| Đọc tập | `getAllOf(keyspace)`, `entries(keyspace)` | Đọc value hoặc cặp key/value trong keyspace |
-| Xóa tập | `deleteAllOf(keyspace)`, `clear()` | Xóa một keyspace hoặc toàn bộ dữ liệu |
-| Truy vấn | `find(query, keyspace, type)`, `count(query, keyspace)` | Tìm và đếm theo KeyValueQuery |
-| Vòng đời | `destroy()` | Giải phóng tài nguyên adapter sở hữu |
+| Write | `put(id, item, keyspace)` | Store the value at key in keyspace; return the previous value if present |
+| Read single record | `get(id, keyspace)` and `get(id, keyspace, type)` | Read value by ID; the typed overload also accepts the entity Class |
+| Delete single record | `delete(id, keyspace)` and `delete(id, keyspace, type)` | Delete and return the old value; the typed overload also accepts the entity Class |
+| Check | `contains(id, keyspace)` | Check whether the key exists |
+| Count | `count(keyspace)` | Count the number of records in the keyspace |
+| Read collection | `getAllOf(keyspace)`, `entries(keyspace)` | Read values or key/value pairs in the keyspace |
+| Delete collection | `deleteAllOf(keyspace)`, `clear()` | Delete a single keyspace or all data |
+| Query | `find(query, keyspace, type)`, `count(query, keyspace)` | Find and count by KeyValueQuery |
+| Lifecycle | `destroy()` | Release resources owned by the adapter |
 
-Một số overload tiện ích như `exists(query, keyspace)`, `find(query, keyspace)`, `entries(keyspace, type)` và `getAllOf(keyspace, type)` là default method trong API hiện hành. Các phương thức còn lại phải được triển khai theo hợp đồng của phiên bản Spring Data mà dự án sử dụng.
+Several convenience overloads such as `exists(query, keyspace)`, `find(query, keyspace)`, `entries(keyspace, type)`, and `getAllOf(keyspace, type)` are default methods in the current API. The remaining methods must be implemented according to the contract of the Spring Data version used by the project.
 
-### Ý nghĩa của các thao tác cơ bản
+### Meaning of the Basic Operations
 
-**put** nhận ba giá trị: ID, object và keyspace. Kết quả là object trước đó gắn với cùng ID, hoặc null nếu chưa có. Cần xác định rõ thao tác ghi có ghi đè hay từ chối trùng khóa theo semantics mà template mong đợi.
+**put** takes three values: ID, object, and keyspace. The result is the previous object associated with the same ID, or null if none existed. You must clearly determine whether writes overwrite or reject duplicate keys according to the semantics expected by the template.
 
-**get** và **delete** trả null khi không có bản ghi. Template và tầng repository có thể chuyển kết quả này thành Optional hoặc hành vi phù hợp với API cấp cao.
+**get** and **delete** return null when no record exists. The template and repository layer can convert this result into an Optional or behavior suited to the high-level API.
 
-**entries** trả về `CloseableIterator<Map.Entry<Object, Object>>`. Với kho từ xa, iterator có thể giữ cursor, connection hoặc tài nguyên khác; lời gọi `close()` phải giải phóng chúng.
+**entries** returns a `CloseableIterator<Map.Entry<Object, Object>>`. For remote stores, the iterator may hold a cursor, connection, or other resources; calling `close()` must release them.
 
-**destroy** thuộc vòng đời bean. Với adapter dùng client hoặc connection pool, đây là nơi đóng tài nguyên do adapter sở hữu. Không nên xóa dữ liệu bền vững chỉ để giải phóng bean.
+**destroy** belongs to the bean lifecycle. For adapters using a client or connection pool, this is where resources owned by the adapter are closed. Persistent data should not be deleted just to release the bean.
 
-## 3. Cách 1: implements KeyValueAdapter trực tiếp
+## 3. Option 1: Implementing KeyValueAdapter Directly
 
-Khai báo lớp triển khai trực tiếp có dạng sau. Đây là phác thảo chữ ký; các thân phương thức được lược bỏ:
+A direct implementation class declaration looks like the following. This is a signature outline; method bodies are omitted:
 
 ~~~java
 public class NativeKeyValueAdapter implements KeyValueAdapter {
-    // Tự triển khai toàn bộ các phương thức trừu tượng
-    // của KeyValueAdapter và DisposableBean.
+    // Implement all abstract methods of KeyValueAdapter
+    // and DisposableBean yourself.
 }
 ~~~
 
-Lớp phải tự chịu trách nhiệm cho cả hai phần:
+The class must take responsibility for both parts:
 
-1. **Storage operations:** put, get, delete, contains, count, duyệt keyspace, xóa dữ liệu và giải phóng tài nguyên.
-2. **Query operations:** thực thi `KeyValueQuery` và trả kết quả đúng kiểu; đếm kết quả phù hợp với query.
+1. **Storage operations:** put, get, delete, contains, count, iterating a keyspace, deleting data, and releasing resources.
+2. **Query operations:** executing `KeyValueQuery` and returning properly typed results; counting results matching the query.
 
-Với API hiện hành, những phương thức query như `find(query, keyspace, type)` và `count(query, keyspace)` cũng nằm trong hợp đồng cần đáp ứng khi implements trực tiếp. Một số overload khác được cung cấp sẵn dưới dạng default method.
+With the current API, query methods such as `find(query, keyspace, type)` and `count(query, keyspace)` are also part of the contract that must be fulfilled when implementing directly. Some other overloads are provided as default methods.
 
-Ngoài các thao tác storage không có kiểu, lớp triển khai trực tiếp còn phải xử lý các overload typed `get(id, keyspace, type)` và `delete(id, keyspace, type)`, cùng hai thao tác query `find(query, keyspace, type)` và `count(query, keyspace)`. Hãy kiểm tra danh sách abstract/default method trong Javadoc đúng phiên bản dependency; không dựa vào một danh sách chép từ phiên bản khác.
+In addition to untyped storage operations, a direct implementation must also handle the typed overloads `get(id, keyspace, type)` and `delete(id, keyspace, type)`, along with the two query operations `find(query, keyspace, type)` and `count(query, keyspace)`. Check the list of abstract/default methods in the Javadoc for your exact dependency version; do not rely on a list copied from another version.
 
-### Khi nào nên implements trực tiếp?
+### When Should You Implement Directly?
 
-Cách này hợp lý khi:
+This approach makes sense when:
 
-- Storage engine đã có API truy vấn riêng và adapter muốn chuyển query xuống engine theo cách native.
-- Query semantics không phù hợp với QueryEngine chung.
-- Adapter cần toàn quyền quyết định cách đọc, ghi, sort, paging và count.
-- Implementation cần tích hợp sâu với lifecycle hoặc transaction của client.
-- Nhóm phát triển chấp nhận quản lý toàn bộ hợp đồng KeyValueAdapter và kiểm thử từng thao tác.
+- The storage engine already has its own query API and the adapter wants to push queries down to the engine natively.
+- Query semantics do not fit the generic QueryEngine.
+- The adapter needs full control over how reads, writes, sorting, paging, and counting work.
+- The implementation needs deep integration with the client's lifecycle or transactions.
+- The development team accepts managing the entire KeyValueAdapter contract and testing every operation.
 
-### Chi phí của cách triển khai trực tiếp
+### Cost of Direct Implementation
 
-Bạn phải tự bảo đảm các thao tác đơn và thao tác query nhất quán với nhau. Ví dụ, `get(id, keyspace)` và `find(query, keyspace, type)` phải nhìn thấy cùng một tập dữ liệu; `count(query, keyspace)` phải khớp với số phần tử mà find trả về; `deleteAllOf` phải tác động đúng keyspace.
+You must guarantee that single-item operations and query operations are consistent with one another. For example, `get(id, keyspace)` and `find(query, keyspace, type)` must see the same dataset; `count(query, keyspace)` must match the number of elements returned by find; `deleteAllOf` must affect the exact keyspace.
 
-Nếu tự triển khai query, cần định nghĩa rõ cách xử lý:
+If implementing queries yourself, you must clearly define how to handle:
 
-- Điều kiện so sánh và logic AND/OR.
-- Sort và thứ tự khi có nhiều phần tử bằng nhau.
-- Offset, giới hạn số dòng và phân trang.
-- Giá trị null, kiểu dữ liệu và conversion.
-- Không tìm thấy dữ liệu, lỗi kết nối và lỗi ghi.
-- Tài nguyên iterator/cursor và cleanup.
+- Comparison conditions and AND/OR logic.
+- Sorting and tie-breaking order when multiple elements are equal.
+- Offsets, row limits, and pagination.
+- Null values, data types, and conversion.
+- Missing data, connection errors, and write errors.
+- Iterator/cursor resources and cleanup.
 
-Triển khai trực tiếp đem lại quyền kiểm soát, nhưng cũng khiến adapter sở hữu nhiều logic hơn và cần nhiều kiểm thử hợp đồng hơn.
+Direct implementation grants control, but it also makes the adapter own more logic and require more contract testing.
 
-## 4. Cách 2: extends AbstractKeyValueAdapter
+## 4. Option 2: Extending AbstractKeyValueAdapter
 
-`AbstractKeyValueAdapter` là lớp cơ sở triển khai một phần KeyValueAdapter. Lớp này giữ một **QueryEngine** để ủy quyền các thao tác tìm kiếm và đếm theo `KeyValueQuery`.
+`AbstractKeyValueAdapter` is a base class that partially implements KeyValueAdapter. It holds a **QueryEngine** to delegate search and count operations based on `KeyValueQuery`.
 
-Lớp cơ sở cung cấp các hành vi chính:
+The base class provides key behaviors:
 
-- Thực thi `find(query, keyspace)` và `find(query, keyspace, type)` thông qua QueryEngine.
-- Thực thi `count(query, keyspace)` thông qua QueryEngine.
-- Cung cấp các overload có kiểu cho `get(id, keyspace, type)` và `delete(id, keyspace, type)`.
-- Cho phép lớp con truy cập QueryEngine qua `getQueryEngine()`.
+- Executes `find(query, keyspace)` and `find(query, keyspace, type)` via QueryEngine.
+- Executes `count(query, keyspace)` via QueryEngine.
+- Provides typed overloads for `get(id, keyspace, type)` and `delete(id, keyspace, type)`.
+- Allows subclasses to access the QueryEngine via `getQueryEngine()`.
 
-Lớp con vẫn phải triển khai các thao tác lưu trữ cụ thể như put, get, delete, contains, count theo keyspace, getAllOf, entries, deleteAllOf, clear và lifecycle destroy theo hợp đồng phiên bản đang dùng.
+The subclass must still implement specific storage operations such as put, get, delete, contains, count by keyspace, getAllOf, entries, deleteAllOf, clear, and lifecycle destroy according to the contract of the version in use.
 
-### QueryEngine mặc định
+### Default QueryEngine
 
-Constructor không tham số của AbstractKeyValueAdapter sử dụng QueryEngine mặc định. Trong cấu hình cơ bản của Spring Data KeyValue, engine mặc định là `SpELQueryEngine`. Có thể truyền QueryEngine riêng vào constructor khi storage cần tận dụng khả năng query native hoặc cần semantics khác.
+The no-arg constructor of AbstractKeyValueAdapter uses the default QueryEngine. In the basic configuration of Spring Data KeyValue, the default engine is `SpELQueryEngine`. You can pass a custom QueryEngine into the constructor when the storage needs to leverage native query capabilities or requires different semantics.
 
-QueryEngine nhận KeyValueQuery, trích xuất criteria, sort, offset và giới hạn kết quả rồi thực hiện trên dữ liệu do adapter cung cấp. Vì vậy, QueryEngine được chọn phải hiểu dạng query mà ứng dụng tạo ra.
+QueryEngine receives a KeyValueQuery, extracts criteria, sort, offset, and result limits, and executes them over the data supplied by the adapter. Therefore, the chosen QueryEngine must understand the query forms generated by the application.
 
-### Khi nào nên kế thừa AbstractKeyValueAdapter?
+### When Should You Extend AbstractKeyValueAdapter?
 
-Đây thường là lựa chọn phù hợp khi:
+This is usually the right choice when:
 
-- Storage backend chủ yếu cung cấp thao tác key/value cơ bản.
-- Có thể dùng QueryEngine hiện có để thực thi query.
-- Muốn giảm phần code lặp lại cho find, count và các overload có kiểu.
-- Muốn tập trung lớp con vào mapping keyspace, lưu trữ và lifecycle.
-- Không cần thay toàn bộ cơ chế query của Spring Data KeyValue.
+- The storage backend primarily provides basic key/value operations.
+- The existing QueryEngine can be used to execute queries.
+- You want to reduce boilerplate code for find, count, and typed overloads.
+- You want the subclass to focus on keyspace mapping, storage, and lifecycle.
+- You do not need to replace Spring Data KeyValue's entire query mechanism.
 
-## 5. Ví dụ adapter kế thừa AbstractKeyValueAdapter
+## 5. Example Adapter Extending AbstractKeyValueAdapter
 
-Ví dụ sau xây dựng một adapter trong bộ nhớ, lưu mỗi keyspace bằng một ConcurrentHashMap. Đây là ví dụ minh họa các thao tác lưu trữ; adapter production cần chọn backend, chính sách persistence và cách quản lý tài nguyên phù hợp.
+The following example builds an in-memory adapter storing each keyspace in a ConcurrentHashMap. This is an illustrative example of storage operations; a production adapter must choose an appropriate backend, persistence policy, and resource management strategy.
 
 ~~~java
 import java.util.AbstractMap;
@@ -255,7 +255,7 @@ public final class MemoryKeyValueAdapter extends AbstractKeyValueAdapter {
 
             @Override
             public void close() {
-                // Snapshot trong bộ nhớ không giữ tài nguyên bên ngoài.
+                // In-memory snapshot does not hold external resources.
             }
         };
     }
@@ -278,26 +278,26 @@ public final class MemoryKeyValueAdapter extends AbstractKeyValueAdapter {
 }
 ~~~
 
-### Đọc ví dụ theo trách nhiệm
+### Reading the Example by Responsibility
 
-- `keyspaces` giữ Map riêng cho từng keyspace.
-- `put` tạo Map cho keyspace khi cần và ghi value theo ID.
-- `get` trả null nếu keyspace hoặc ID chưa tồn tại.
-- `delete` xóa entry và trả value cũ.
-- `contains` kiểm tra sự tồn tại của key.
-- `count` đếm số entry trong một keyspace.
-- `getAllOf` trả snapshot các value trong keyspace.
-- `entries` trả CloseableIterator trên snapshot của các cặp key/value.
-- `deleteAllOf` xóa một keyspace, còn `clear` xóa toàn bộ.
-- `destroy` giải phóng trạng thái của adapter minh họa trong bộ nhớ.
+- `keyspaces` keeps a separate Map for each keyspace.
+- `put` creates the keyspace Map when needed and writes the value by ID.
+- `get` returns null if the keyspace or ID does not exist yet.
+- `delete` removes the entry and returns the old value.
+- `contains` checks whether the key exists.
+- `count` counts the entries in a keyspace.
+- `getAllOf` returns a snapshot of the values in the keyspace.
+- `entries` returns a CloseableIterator over a snapshot of the key/value pairs.
+- `deleteAllOf` removes one keyspace, while `clear` removes everything.
+- `destroy` frees the in-memory state of the illustrative adapter.
 
-Vì lớp kế thừa AbstractKeyValueAdapter, các thao tác find và count nhận KeyValueQuery được ủy quyền cho QueryEngine của lớp cơ sở. Ví dụ dùng constructor mặc định nên sử dụng engine mặc định của Spring Data KeyValue.
+Because the class extends AbstractKeyValueAdapter, find and count operations accepting KeyValueQuery are delegated to the base class's QueryEngine. The example uses the default constructor, so it uses Spring Data KeyValue's default engine.
 
-Ví dụ này dùng ConcurrentHashMap nên không chấp nhận key hoặc value null. Nếu backend thật có quy tắc khác, adapter cần xác định rõ cách biểu diễn và kiểm tra giá trị null.
+This example uses ConcurrentHashMap, so it does not accept null keys or values. If a real backend has different rules, the adapter must explicitly define how null values are represented and validated.
 
-## 6. Đăng ký adapter và tạo KeyValueTemplate
+## 6. Registering the Adapter and Creating KeyValueTemplate
 
-Sau khi có adapter, đăng ký nó thành Spring bean rồi tạo KeyValueTemplate từ bean đó:
+Once you have an adapter, register it as a Spring bean and then create a KeyValueTemplate from that bean:
 
 ~~~java
 import org.springframework.context.annotation.Bean;
@@ -322,7 +322,7 @@ public class CustomKeyValueConfiguration {
 }
 ~~~
 
-Service có thể phụ thuộc vào KeyValueOperations:
+A service can depend on KeyValueOperations:
 
 ~~~java
 import org.springframework.data.keyvalue.core.KeyValueOperations;
@@ -347,7 +347,7 @@ public class ProductCatalog {
 }
 ~~~
 
-Nếu cần repository abstraction, cấu hình repository infrastructure tương ứng và trỏ `keyValueTemplateRef` tới bean KeyValueOperations đã tạo. Với cấu hình generic, có thể dùng `@EnableKeyValueRepositories`; `@EnableMapRepositories` dành cho Map repository configuration.
+If the repository abstraction is needed, configure the corresponding repository infrastructure and point `keyValueTemplateRef` to the created KeyValueOperations bean. For generic configuration, `@EnableKeyValueRepositories` can be used; `@EnableMapRepositories` is for Map repository configuration.
 
 ~~~java
 import org.springframework.context.annotation.Configuration;
@@ -362,173 +362,173 @@ public class CustomRepositoryConfiguration {
 }
 ~~~
 
-Không đăng ký đồng thời nhiều template mà không cấu hình rõ repository nào dùng template nào. Khi ứng dụng có nhiều store, cần phân tách package scan hoặc cấu hình bean reference để tránh repository bị gắn nhầm adapter.
+Do not register multiple templates simultaneously without explicitly configuring which repository uses which template. When an application has multiple stores, separate package scans or configure bean references to prevent repositories from being wired to the wrong adapter.
 
-## 7. Chọn QueryEngine phù hợp
+## 7. Choosing the Right QueryEngine
 
-Khi kế thừa AbstractKeyValueAdapter, có thể dùng QueryEngine mặc định hoặc truyền engine riêng vào constructor.
+When extending AbstractKeyValueAdapter, you can use the default QueryEngine or pass a custom engine into the constructor.
 
-Chọn engine mặc định khi:
+Choose the default engine when:
 
-- Criteria và Sort đã được hỗ trợ.
-- Storage có thể cung cấp dữ liệu cho engine đánh giá.
-- Chi phí lọc và sắp xếp đáp ứng yêu cầu ứng dụng.
+- Criteria and Sort are already supported.
+- The storage can supply data for the engine to evaluate.
+- The cost of filtering and sorting meets application requirements.
 
-Chọn QueryEngine riêng khi:
+Choose a custom QueryEngine when:
 
-- Backend có ngôn ngữ truy vấn native.
-- Cần đẩy filter, sort hoặc paging xuống server.
-- Cần tối ưu số lượt đọc hoặc tận dụng index.
-- Query semantics của engine mặc định không phù hợp.
+- The backend has a native query language.
+- Filtering, sorting, or paging needs to be pushed down to the server.
+- You need to optimize read round-trips or leverage indexes.
+- The default engine's query semantics do not fit.
 
-QueryCreator và QueryEngine phải tương thích với nhau. QueryCreator tạo cấu trúc query; QueryEngine phải biết cách diễn giải cấu trúc đó. Nếu engine riêng nhận một biểu thức khác với loại QueryCreator đang tạo, truy vấn có thể lỗi hoặc trả kết quả sai.
+QueryCreator and QueryEngine must be compatible with each other. QueryCreator builds the query structure; QueryEngine must know how to interpret that structure. If a custom engine receives an expression different from what QueryCreator produces, queries may fail or return incorrect results.
 
-Với SpELQueryEngine mặc định, tài liệu Spring Data lưu ý property cần có getter và setter để truy vấn và sắp xếp bằng SpEL. Khi thay engine hoặc dùng mapping riêng, hãy xác minh yêu cầu truy cập thuộc tính của engine đó.
+For the default SpELQueryEngine, Spring Data documentation notes that properties need getters and setters to be queried and sorted using SpEL. When replacing the engine or using custom mapping, verify that engine's property access requirements.
 
-## 8. Quy tắc thiết kế adapter cho storage thật
+## 8. Adapter Design Rules for Real Storage
 
-### Biểu diễn keyspace và ID
+### Representing Keyspace and ID
 
-Adapter cần ánh xạ cặp `(keyspace, id)` thành địa chỉ mà backend hiểu. Nếu backend chỉ có một namespace phẳng, cần tạo quy tắc ghép keyspace và ID không gây va chạm.
+The adapter needs to map the `(keyspace, id)` pair into an address the backend understands. If the backend only has a flat namespace, you must create a collision-free rule for combining keyspace and ID.
 
-Ví dụ, không nên ghép chuỗi bằng dấu phân cách tùy tiện nếu ID có thể chứa chính dấu phân cách đó. Có thể dùng encoding, length-prefix hoặc cấu trúc key native của backend.
+For example, do not concatenate strings with an arbitrary delimiter if the ID might contain that delimiter itself. Encoding, length-prefixing, or the backend's native key structure can be used instead.
 
-### Quy tắc ghi và trùng khóa
+### Write and Duplicate Key Rules
 
-`put` trả về value trước đó nếu có. Hãy xác định backend ghi đè hay cần kiểm tra trùng trước khi ghi. Nếu nghiệp vụ yêu cầu insert-if-absent nguyên tử, không nên mô phỏng bằng hai lệnh contains rồi put khi backend có thể nhận thao tác đồng thời. Hãy dùng primitive có điều kiện nguyên tử của store.
+`put` returns the previous value if one existed. Determine whether the backend overwrites or needs a duplicate check before writing. If business logic requires atomic insert-if-absent, do not simulate it with two commands (contains then put) when the backend can receive concurrent operations. Use the store's atomic conditional primitive.
 
-### Mapping và serialization
+### Mapping and Serialization
 
-Adapter có thể lưu object trực tiếp hoặc chuyển object thành byte/document trước khi ghi. Nếu serialize, cần có quy tắc tương thích schema, versioning, encoding, kiểu dữ liệu và xử lý dữ liệu cũ. Không để việc thay đổi class Java vô tình làm dữ liệu hiện có không thể đọc.
+The adapter can store objects directly or convert them into bytes/documents before writing. If serializing, you need rules for schema compatibility, versioning, encoding, data types, and handling legacy data. Do not allow Java class changes to inadvertently render existing data unreadable.
 
-### Exception translation
+### Exception Translation
 
-Lỗi kết nối, timeout, serialization, vi phạm duy nhất hoặc dữ liệu hỏng nên được chuyển thành ngoại lệ phù hợp trong Spring DAO hierarchy khi có thể. KeyValueTemplate có thể dùng PersistenceExceptionTranslator được cấu hình để chuyển lỗi runtime của adapter. Không trả lỗi backend thô cho tầng nghiệp vụ nếu có thể cung cấp loại lỗi rõ ràng hơn.
+Connection errors, timeouts, serialization failures, uniqueness violations, or corrupted data should be translated into appropriate exceptions in the Spring DAO hierarchy whenever possible. KeyValueTemplate can use a configured PersistenceExceptionTranslator to translate runtime errors from the adapter. Do not surface raw backend errors to the business layer if a clearer error type can be provided.
 
-### Concurrency và atomicity
+### Concurrency and Atomicity
 
-Thread-safe của client hoặc cấu trúc Map không tự bảo đảm toàn bộ quy trình nghiệp vụ là nguyên tử. Cần xác định:
+Thread-safety of a client or Map structure does not automatically guarantee that an entire business workflow is atomic. You must determine:
 
-- Mỗi thao tác put/get/delete có atomic không?
-- contains rồi put có thể bị race không?
-- find/count có đọc snapshot nhất quán không?
-- Nhiều instance ứng dụng có chia sẻ cùng store không?
-- Update một entity có thể ghi đè thay đổi của request khác không?
+- Is each put/get/delete operation atomic?
+- Can contains followed by put suffer from a race condition?
+- Do find/count read a consistent snapshot?
+- Do multiple application instances share the same store?
+- Can updating an entity overwrite changes from another request?
 
-Các bảo đảm này phải đến từ backend và cách adapter sử dụng backend, không phải chỉ từ việc implement interface.
+These guarantees must come from the backend and how the adapter uses it, not merely from implementing the interface.
 
-### Iterator và resource cleanup
+### Iterators and Resource Cleanup
 
-Nếu `entries` mở cursor hoặc stream từ backend, `CloseableIterator.close()` phải đóng cursor và giải phóng connection/resource liên quan. Nếu trả snapshot trong bộ nhớ như ví dụ, close có thể không cần thao tác gì.
+If `entries` opens a cursor or stream from the backend, `CloseableIterator.close()` must close the cursor and release related connections/resources. If returning an in-memory snapshot like the example, close may be a no-op.
 
-`destroy()` nên đóng client, connection hoặc executor do adapter sở hữu. Với storage bền vững, không xóa dữ liệu trong destroy chỉ vì Spring đang đóng application context.
+`destroy()` should close clients, connections, or executors owned by the adapter. For persistent storage, do not delete data in destroy merely because Spring is closing the application context.
 
-## 9. So sánh hai cách triển khai
+## 9. Comparing the Two Implementation Approaches
 
-| Tiêu chí | Implements KeyValueAdapter | Extends AbstractKeyValueAdapter |
+| Criterion | Implements KeyValueAdapter | Extends AbstractKeyValueAdapter |
 |---|---|---|
-| Quyền kiểm soát | Toàn bộ thao tác và query | Storage primitives; query dùng QueryEngine |
-| Lượng code | Nhiều hơn | Ít hơn |
-| Find/count theo query | Tự triển khai | Lớp cơ sở ủy quyền cho QueryEngine |
-| Typed get/delete | Tự xử lý theo contract | Có implementation dùng lại |
-| Query native | Chủ động toàn bộ | Có thể truyền QueryEngine riêng |
-| Phù hợp | Store có query engine riêng hoặc semantics đặc biệt | Store có thao tác key/value cơ bản và dùng được QueryEngine |
-| Công việc kiểm thử | Phải kiểm tra toàn bộ contract | Tập trung primitives, engine và tích hợp |
+| Control | Full control over operations and queries | Storage primitives; queries use QueryEngine |
+| Code volume | More | Less |
+| Find/count by query | Implemented yourself | Base class delegates to QueryEngine |
+| Typed get/delete | Handled yourself per contract | Reusable implementation provided |
+| Native queries | Full control | Can pass a custom QueryEngine |
+| Best fit | Stores with a native query engine or special semantics | Stores with basic key/value operations that can use QueryEngine |
+| Testing effort | Must test the entire contract | Focus on primitives, engine, and integration |
 
-### Quy tắc lựa chọn
+### Selection Guidelines
 
-- Chọn **implements KeyValueAdapter** nếu adapter cần tự điều khiển toàn bộ việc thực thi query hoặc contract có semantics đặc biệt.
-- Chọn **extends AbstractKeyValueAdapter** nếu chỉ cần ánh xạ các thao tác cơ bản xuống backend và có thể dùng QueryEngine.
-- Nếu backend có thể được biểu diễn như Map theo keyspace, kiểm tra xem `KeySpaceStore` cùng `MapKeyValueAdapter` đã đáp ứng chưa. Đây có thể là đường triển khai ngắn hơn một adapter mới.
-- Nếu chỉ cần thay đổi cách query, hãy xem xét custom QueryEngine trước khi viết lại toàn bộ KeyValueAdapter.
+- Choose **implements KeyValueAdapter** if the adapter needs full control over query execution or the contract has special semantics.
+- Choose **extends AbstractKeyValueAdapter** if you only need to map basic operations to the backend and can use QueryEngine.
+- If the backend can be represented as a per-keyspace Map, check whether `KeySpaceStore` together with `MapKeyValueAdapter` already meets the need. This can be a shorter path than a new adapter.
+- If you only need to change how queries work, consider a custom QueryEngine before rewriting the entire KeyValueAdapter.
 
-## 10. Kiểm thử adapter theo hợp đồng
+## 10. Contract-Testing the Adapter
 
-Một adapter cần được kiểm thử độc lập với repository và qua KeyValueTemplate. Các nhóm test quan trọng:
+An adapter must be tested independently of repositories as well as through KeyValueTemplate. Important test groups:
 
-| Nhóm | Trường hợp cần kiểm tra |
+| Group | Cases to verify |
 |---|---|
-| Put/Get | Ghi rồi đọc lại cùng ID và keyspace |
-| Put trả giá trị cũ | Ghi hai lần cùng key và xác nhận value trước đó |
-| Delete | Xóa key tồn tại và key không tồn tại |
-| Contains | Có key, không có key, keyspace rỗng |
-| Keyspace | Cùng ID ở hai keyspace không xung đột |
-| Count | Keyspace rỗng, có dữ liệu và sau khi xóa |
-| Entries | Duyệt hết, đóng iterator và xử lý lỗi khi đọc |
-| DeleteAllOf/Clear | Xóa đúng phạm vi và không giữ entry cũ |
-| Query | Criteria, Sort, offset, limit và count nhất quán |
-| Lifecycle | destroy đóng tài nguyên, không xóa dữ liệu bền vững ngoài ý muốn |
-| Concurrency | Ghi đồng thời, ghi cùng ID và đọc khi đang cập nhật |
+| Put/Get | Write then read back the same ID and keyspace |
+| Put returns old value | Write twice to the same key and verify the previous value |
+| Delete | Delete an existing key and a non-existent key |
+| Contains | Key present, key absent, empty keyspace |
+| Keyspace | Same ID across two keyspaces does not collide |
+| Count | Empty keyspace, populated keyspace, and after deletion |
+| Entries | Iterate all entries, close iterator, and handle read errors |
+| DeleteAllOf/Clear | Delete the exact scope and retain no stale entries |
+| Query | Criteria, Sort, offset, limit, and count consistency |
+| Lifecycle | destroy closes resources without unintentionally deleting persistent data |
+| Concurrency | Concurrent writes, writes to the same ID, and reads during updates |
 
-### Kiểm thử qua KeyValueTemplate
+### Testing via KeyValueTemplate
 
-Sau khi test các primitive trực tiếp, hãy tạo KeyValueTemplate dùng adapter và kiểm tra luồng metadata:
+After testing the primitives directly, create a KeyValueTemplate using the adapter and verify the metadata flow:
 
 ~~~java
 KeyValueOperations operations =
     new KeyValueTemplate(new MemoryKeyValueAdapter());
 
-Product product = new Product("P-100", "Bàn phím");
+Product product = new Product("P-100", "Keyboard");
 
 operations.insert(product);
 
 Product loaded = operations.findById("P-100", Product.class)
     .orElseThrow();
 
-assertEquals("Bàn phím", loaded.getName());
+assertEquals("Keyboard", loaded.getName());
 ~~~
 
-Đoạn mã minh họa việc template dùng metadata entity để định vị keyspace và ID. Trong test thật, hãy dùng một adapter instance riêng hoặc dọn dữ liệu giữa các test để tránh phụ thuộc thứ tự chạy.
+This snippet illustrates how the template uses entity metadata to locate the keyspace and ID. In real tests, use a fresh adapter instance or clean up data between tests to avoid execution-order dependencies.
 
-### Kiểm thử QueryEngine
+### Testing QueryEngine
 
-Nếu adapter kế thừa AbstractKeyValueAdapter, cần kiểm tra ít nhất:
+If the adapter extends AbstractKeyValueAdapter, test at least the following:
 
-- Query không có kết quả trả iterable rỗng.
-- Criteria trả đúng tập entity.
-- Sort đúng hướng và đúng thuộc tính.
-- Offset và rows chọn đúng đoạn kết quả.
-- Count query bằng số phần tử find trả về.
-- Các giá trị null và kiểu dữ liệu được xử lý theo semantics đã chọn.
+- A query with no matches returns an empty iterable.
+- Criteria return the right set of entities.
+- Sort uses the right direction and property.
+- Offset and rows select the right slice of results.
+- Count query equals the number of items returned by find.
+- Null values and data types are handled according to the chosen semantics.
 
-Nếu dùng QueryEngine native, thêm test cho chuyển đổi query từ KeyValueQuery sang câu lệnh native và kiểm tra các điều kiện biên.
+If using a native QueryEngine, add tests for translating queries from KeyValueQuery into native statements and verify edge conditions.
 
-## 11. Những lỗi thường gặp
+## 11. Common Mistakes
 
-**Tự triển khai trực tiếp nhưng bỏ sót một phương thức của interface.** KeyValueAdapter có nhiều overload và kế thừa DisposableBean. Hãy đọc API theo phiên bản đang dùng và để compiler kiểm tra toàn bộ contract.
+**Implementing directly but missing an interface method.** KeyValueAdapter has multiple overloads and extends DisposableBean. Read the API for the version in use and let the compiler verify the entire contract.
 
-**Kế thừa AbstractKeyValueAdapter nhưng nghĩ rằng lớp cơ sở lưu dữ liệu.** Lớp cơ sở hỗ trợ query và một số thao tác typed; lớp con vẫn phải triển khai storage primitives.
+**Extending AbstractKeyValueAdapter while thinking the base class stores data.** The base class assists with queries and some typed operations; the subclass must still implement the storage primitives.
 
-**QueryEngine không tương thích với query được tạo.** Engine phải hiểu đúng criteria, sort và các thông tin trong KeyValueQuery.
+**QueryEngine incompatible with generated queries.** The engine must properly understand criteria, sort, and other information inside KeyValueQuery.
 
-**Không tách keyspace khi tạo key vật lý.** Hai loại entity có cùng ID có thể ghi đè nhau nếu adapter bỏ qua keyspace.
+**Failing to isolate keyspaces when building physical keys.** Two entity types with the same ID can overwrite each other if the adapter ignores the keyspace.
 
-**Trả iterator nhưng không đóng cursor.** Tài nguyên backend có thể bị giữ lại sau khi caller duyệt xong.
+**Returning an iterator without closing the cursor.** Backend resources may remain held after the caller finishes iterating.
 
-**destroy xóa dữ liệu bền vững.** Cleanup vòng đời bean nên giải phóng client và resource, không đồng nghĩa xóa store.
+**destroy deleting persistent data.** Bean lifecycle cleanup should release clients and resources, not wipe the store.
 
-**Giả định put luôn atomic theo nghiệp vụ.** Một thao tác put nguyên tử không tự làm cho chuỗi contains rồi put trở thành nguyên tử.
+**Assuming put is always business-atomic.** An atomic put operation does not automatically make a contains-then-put sequence atomic.
 
-**Chuyển lỗi backend trực tiếp lên service.** Hãy dùng exception translation để tầng ứng dụng xử lý lỗi theo hợp đồng ổn định.
+**Passing raw backend errors directly to services.** Use exception translation so the application layer handles errors through a stable contract.
 
-**Tự viết adapter khi KeySpaceStore đã đủ.** Nếu backend chỉ cần cung cấp Map theo keyspace, có thể tận dụng MapKeyValueAdapter thay vì triển khai lại toàn bộ contract.
+**Writing a custom adapter when KeySpaceStore suffices.** If the backend only needs to provide a Map per keyspace, you can leverage MapKeyValueAdapter instead of reimplementing the entire contract.
 
-## 12. Tự kiểm tra
+## 12. Self-Check
 
-1. KeyValueAdapter đóng vai trò gì giữa KeyValueTemplate và storage backend?
-2. Vì sao implements trực tiếp KeyValueAdapter đòi hỏi nhiều code hơn?
-3. AbstractKeyValueAdapter dùng QueryEngine để xử lý những thao tác nào?
-4. Khi kế thừa AbstractKeyValueAdapter, lớp con vẫn cần triển khai những nhóm thao tác lưu trữ nào?
-5. Vì sao QueryEngine phải tương thích với KeyValueQuery được tạo ra?
-6. Khi nào nên dùng QueryEngine native thay cho engine mặc định?
-7. Vì sao entries phải trả CloseableIterator?
-8. destroy nên giải phóng những tài nguyên nào?
-9. Khi nào có thể dùng KeySpaceStore cùng MapKeyValueAdapter thay cho adapter mới?
-10. Vì sao contains rồi put không bảo đảm insert-if-absent dưới truy cập đồng thời?
+1. What role does KeyValueAdapter play between KeyValueTemplate and the storage backend?
+2. Why does implementing KeyValueAdapter directly require more code?
+3. Which operations does AbstractKeyValueAdapter handle via QueryEngine?
+4. When extending AbstractKeyValueAdapter, which groups of storage operations must the subclass still implement?
+5. Why must QueryEngine be compatible with the generated KeyValueQuery?
+6. When should a native QueryEngine be used instead of the default engine?
+7. Why must entries return a CloseableIterator?
+8. Which resources should destroy release?
+9. When can KeySpaceStore be used with MapKeyValueAdapter instead of a new adapter?
+10. Why does contains followed by put not guarantee insert-if-absent under concurrent access?
 
-**Gợi ý trả lời:** adapter che giấu API storage; triển khai trực tiếp phải tự làm cả query contract và lifecycle; AbstractKeyValueAdapter ủy quyền find/count qua QueryEngine và cung cấp typed get/delete; lớp con vẫn làm put/get/delete, contains, count, entries, getAllOf, clear/deleteAllOf và destroy; engine phải hiểu criteria/sort/limit; dùng engine native khi backend có query riêng; CloseableIterator cho phép đóng cursor; destroy đóng client/pool/executor; KeySpaceStore phù hợp khi backend có thể biểu diễn bằng Map theo keyspace; contains rồi put là hai thao tác có thể bị xen giữa bởi request khác.
+**Suggested answers:** the adapter hides the storage API; direct implementation must handle the query contract and lifecycle itself; AbstractKeyValueAdapter delegates find/count via QueryEngine and provides typed get/delete; the subclass still implements put/get/delete, contains, count, entries, getAllOf, clear/deleteAllOf, and destroy; the engine must understand criteria/sort/limit; use a native engine when the backend has its own query capability; CloseableIterator allows closing cursors; destroy closes clients/pools/executors; KeySpaceStore fits when the backend can be represented as a Map per keyspace; contains followed by put are two operations that can be interleaved by another request.
 
-## Tài liệu tham khảo
+## References
 
 - [KeyValueAdapter API](https://docs.spring.io/spring-data/keyvalue/reference/api/java/org/springframework/data/keyvalue/core/KeyValueAdapter.html)
 - [AbstractKeyValueAdapter API](https://docs.spring.io/spring-data/keyvalue/reference/api/java/org/springframework/data/keyvalue/core/AbstractKeyValueAdapter.html)
@@ -537,7 +537,6 @@ Nếu dùng QueryEngine native, thêm test cho chuyển đổi query từ KeyVal
 - [KeyValueTemplate API](https://docs.spring.io/spring-data/keyvalue/reference/api/java/org/springframework/data/keyvalue/core/KeyValueTemplate.html)
 - [Template API – Spring Data KeyValue](https://docs.spring.io/spring-data/keyvalue/reference/keyvalue/template.html)
 
-## Kết luận
+## Conclusion
 
-Implements KeyValueAdapter trực tiếp đem lại quyền kiểm soát toàn bộ contract, bao gồm query và lifecycle, nhưng đòi hỏi tự triển khai và kiểm thử nhiều thao tác hơn. Extends AbstractKeyValueAdapter giúp tái sử dụng QueryEngine cho find/count và các overload typed, để lớp con tập trung vào storage primitives. Hãy chọn theo khả năng truy vấn của backend, bảo đảm keyspace cùng ID được ánh xạ nhất quán, quản lý iterator và tài nguyên đúng vòng đời, rồi kiểm thử adapter qua cả contract thấp tầng lẫn KeyValueTemplate.
-
+Implementing KeyValueAdapter directly gives full control over the entire contract, including queries and lifecycle, but requires implementing and testing more operations yourself. Extending AbstractKeyValueAdapter lets you reuse QueryEngine for find/count and typed overloads so the subclass can focus on storage primitives. Choose based on the backend's query capabilities, ensure keyspace and ID are mapped consistently, manage iterators and resources according to their lifecycle, and test the adapter through both the low-level contract and KeyValueTemplate.

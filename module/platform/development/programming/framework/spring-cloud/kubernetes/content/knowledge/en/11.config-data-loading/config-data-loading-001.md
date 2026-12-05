@@ -1,68 +1,68 @@
-# Tích hợp cấu hình Kubernetes với Spring Boot Environment
+# Integrating Kubernetes Configuration with Spring Boot Environment
 
-Trong module **SPRING_CLOUD_KUBERNETES**, ứng dụng Spring được tích hợp với Kubernetes qua DiscoveryClient, ConfigMap, Secret, Spring Cloud LoadBalancer và Configuration Watcher. Bài thuộc chương **Nạp Config Data**, tập trung vào đường đi của cấu hình từ Kubernetes đến đối tượng Java: chọn nguồn dữ liệu, nạp đúng thời điểm, xác định giá trị có hiệu lực và phát hiện cấu hình không hợp lệ trước khi phục vụ request.
+In the **SPRING_CLOUD_KUBERNETES** module, Spring applications are integrated with Kubernetes via DiscoveryClient, ConfigMap, Secret, Spring Cloud LoadBalancer, and Configuration Watcher. This lesson belongs to the **Config Data Loading** chapter, focusing on the path of configuration from Kubernetes to Java objects: choosing the data source, loading at the right time, determining the effective value, and detecting invalid configuration before serving requests.
 
-Tình huống xuyên suốt là `order-service`: cùng một image chạy ở nhiều namespace, nhưng mỗi môi trường có lời chào, giới hạn số sản phẩm và mã đối tác riêng. Các giá trị này nằm ngoài image. Code nghiệp vụ nhận một đối tượng cấu hình đã kiểm tra hợp lệ thay vì tự gọi Kubernetes API.
+The recurring scenario is `order-service`: the same image runs across multiple namespaces, but each environment has its own greeting, item count limit, and partner code. These values reside outside the image. Business code receives a validated configuration object instead of calling the Kubernetes API directly.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích quan hệ giữa Config Data, `PropertySource`, `Environment` và `@ConfigurationProperties`.
-- Nạp ConfigMap qua Spring Cloud Kubernetes với ServiceAccount và RBAC phù hợp.
-- Phân biệt nạp qua API, biến môi trường, file YAML và `configtree:`.
-- Xác định nguồn đang ghi đè một property và tách lỗi nạp dữ liệu khỏi lỗi binding, validation.
-- Phân biệt cấu hình lúc khởi động, sức khỏe Pod và cơ chế cập nhật cấu hình khi đang chạy.
+- Explain the relationship between Config Data, `PropertySource`, `Environment`, and `@ConfigurationProperties`.
+- Load a ConfigMap via Spring Cloud Kubernetes with an appropriate ServiceAccount and RBAC.
+- Distinguish between loading via API, environment variables, YAML files, and `configtree:`.
+- Identify the source overriding a property and separate data loading errors from binding and validation errors.
+- Distinguish startup configuration, Pod health, and runtime configuration update mechanisms.
 
-## 1. Environment là nơi ứng dụng tra cứu cấu hình
+## 1. Environment Is Where the Application Looks Up Configuration
 
-`Environment` là lớp trừu tượng Spring dùng để tra cứu property và xác định các profile đang hoạt động. Nó tổng hợp nhiều `PropertySource`; mỗi nguồn cung cấp các cặp khóa–giá trị. Một khóa có thể xuất hiện ở nhiều nguồn, nhưng Spring trả về giá trị theo thứ tự ưu tiên của các nguồn đó.
+`Environment` is the Spring abstraction used to look up properties and determine active profiles. It aggregates multiple `PropertySource` instances; each source provides key–value pairs. A key may appear in multiple sources, but Spring returns the value according to the precedence order of those sources.
 
-Kubernetes ConfigMap là nơi lưu dữ liệu. Để dữ liệu trở thành cấu hình Spring, cần một cầu nối đưa nó vào `Environment`:
+A Kubernetes ConfigMap is where data is stored. For data to become Spring configuration, a bridge is needed to bring it into `Environment`:
 
 ```mermaid
 flowchart TD
-    A[ConfigMap trong Kubernetes] --> B[Kubernetes API và Kubernetes client]
+    A[ConfigMap in Kubernetes] --> B[Kubernetes API and Kubernetes client]
     B --> C[Spring Cloud Kubernetes Config Data loader]
     C --> D[PropertySource]
-    E[application.yml trong image] --> F[Spring Environment]
+    E[application.yml in image] --> F[Spring Environment]
     D --> F
-    G[Biến môi trường và tham số JVM] --> F
-    F --> H[Binder chuyển kiểu dữ liệu]
-    H --> I[ConfigurationProperties và validation]
-    I --> J[Bean nghiệp vụ]
+    G[Environment variables and JVM args] --> F
+    F --> H[Binder performs type conversion]
+    H --> I[ConfigurationProperties and validation]
+    I --> J[Business bean]
 ```
 
-Trong ví dụ, chuỗi `order.max-items: "40"` được binder chuyển thành số nguyên `40`. Nếu dữ liệu là `"forty"`, bước chuyển kiểu thất bại. Nếu dữ liệu là `"0"`, chuyển kiểu có thể thành công nhưng validation nghiệp vụ sẽ từ chối.
+In the example, the string `order.max-items: "40"` is converted by the binder into the integer `40`. If the data is `"forty"`, type conversion fails. If the data is `"0"`, type conversion may succeed, but business validation will reject it.
 
-| Thành phần | Trách nhiệm |
+| Component | Responsibility |
 | --- | --- |
-| ConfigMap hoặc Secret | Lưu cấu hình trong Kubernetes |
-| Config Data | Cơ chế Spring Boot tìm và nạp dữ liệu cấu hình ở giai đoạn chuẩn bị ứng dụng |
-| `PropertySource` | Đại diện một nguồn property trong Spring |
-| `Environment` | Tra cứu giá trị hiệu lực từ tập hợp nguồn có thứ tự |
-| Binder | Ánh xạ khóa cấu hình sang thuộc tính Java và chuyển kiểu |
-| Validation | Kiểm tra điều kiện mà cấu hình phải thỏa mãn |
+| ConfigMap or Secret | Stores configuration in Kubernetes |
+| Config Data | Spring Boot mechanism for locating and loading configuration data during application preparation |
+| `PropertySource` | Represents a property source in Spring |
+| `Environment` | Looks up the effective value from an ordered set of sources |
+| Binder | Maps configuration keys to Java properties and converts types |
+| Validation | Checks conditions that configuration must satisfy |
 
-Đặt một file vào container chưa đủ để Spring đọc file đó. Tương tự, tạo ConfigMap chưa có nghĩa dữ liệu của nó tự xuất hiện trong `Environment`.
+Placing a file into a container is not enough for Spring to read that file. Similarly, creating a ConfigMap does not mean its data automatically appears in `Environment`.
 
-## 2. Chọn đường nạp dữ liệu trước khi chọn dependency
+## 2. Choose the Data Loading Path Before Choosing Dependencies
 
-| Cách đưa cấu hình vào Pod | Spring đọc bằng gì? | Java cần quyền đọc Kubernetes API cho việc này? |
+| How configuration is delivered to the Pod | What does Spring read it with? | Does Java need Kubernetes API read permissions for this? |
 | --- | --- | --- |
-| ConfigMap hoặc Secret thành biến môi trường qua `env`/`envFrom` | Nguồn biến môi trường của Spring Boot | Không |
-| ConfigMap hoặc Secret được mount thành file | Import `file:` hoặc `configtree:` của Spring Boot | Không |
-| Ứng dụng tự đọc ConfigMap hoặc Secret | Config Data loader của Spring Cloud Kubernetes với `kubernetes:` | Có |
+| ConfigMap or Secret as environment variables via `env`/`envFrom` | Spring Boot's environment variable source | No |
+| ConfigMap or Secret mounted as files | Spring Boot's `file:` or `configtree:` import | No |
+| Application reads ConfigMap or Secret directly | Spring Cloud Kubernetes Config Data loader with `kubernetes:` | Yes |
 
-Ở hai dòng đầu, Kubernetes cấp dữ liệu cho container; tiến trình Java không cần tự truy vấn API để đọc nguồn đó. Ở dòng cuối, Java sử dụng danh tính ServiceAccount để kết nối Kubernetes API.
+In the first two rows, Kubernetes supplies data to the container; the Java process does not need to query the API itself to read that source. In the last row, Java uses the ServiceAccount identity to connect to the Kubernetes API.
 
-Nếu yêu cầu chỉ là truyền vài giá trị lúc khởi động và triển khai lại khi thay đổi, biến môi trường hoặc file mount có thể đáp ứng. Dùng Spring Cloud Kubernetes khi cần cách tích hợp qua API và khả năng của thư viện phù hợp với thiết kế triển khai. Nạp cấu hình không bắt buộc kéo theo DiscoveryClient, Spring Cloud LoadBalancer hay Configuration Watcher.
+If the requirement is simply passing a few values at startup and redeploying on change, environment variables or mounted files can suffice. Use Spring Cloud Kubernetes when you need API-based integration and library capabilities that fit your deployment design. Configuration loading does not inherently require pulling in DiscoveryClient, Spring Cloud LoadBalancer, or Configuration Watcher.
 
-Các cách tiêu thụ ConfigMap qua biến môi trường, file và API được mô tả trong [tài liệu ConfigMap của Kubernetes](https://kubernetes.io/docs/concepts/configuration/configmap/).
+Ways to consume ConfigMaps via environment variables, files, and the API are described in the [Kubernetes ConfigMap documentation](https://kubernetes.io/docs/concepts/configuration/configmap/).
 
-## 3. Phạm vi phiên bản và starter
+## 3. Version Scope and Starters
 
-Ví dụ Java dùng Java 17 trở lên, annotation `jakarta.validation` và cơ chế Config Data. Tên property Spring Cloud Kubernetes trong bài được đối chiếu với nhánh **3.3**; một cặp nền tảng phù hợp cho ví dụ là Spring Boot **3.5.x**, Spring Cloud **2025.0.x** và Spring Cloud Kubernetes **3.3.x**. Chọn phiên bản cụ thể và BOM `spring-cloud-dependencies` tương thích với Spring Boot theo [bảng release train của Spring Cloud](https://spring.io/projects/spring-cloud/).
+The Java examples use Java 17 or later, `jakarta.validation` annotations, and the Config Data mechanism. Spring Cloud Kubernetes property names in this lesson align with the **3.3** branch; a suitable platform pairing for the examples is Spring Boot **3.5.x**, Spring Cloud **2025.0.x**, and Spring Cloud Kubernetes **3.3.x**. Choose specific versions and a `spring-cloud-dependencies` BOM compatible with Spring Boot according to the [Spring Cloud release train table](https://spring.io/projects/spring-cloud/).
 
-Giả sử project đã có Spring Boot parent hoặc BOM và Spring Cloud BOM phù hợp, các dependency cần cho ví dụ là:
+Assuming the project already has a matching Spring Boot parent or BOM and Spring Cloud BOM, the dependencies needed for the examples are:
 
 ```xml
 <dependencies>
@@ -85,15 +85,15 @@ Giả sử project đã có Spring Boot parent hoặc BOM và Spring Cloud BOM p
 </dependencies>
 ```
 
-Ví dụ chọn Kubernetes Java Client. Nếu project dùng Fabric8, thay starter cấu hình bằng `spring-cloud-starter-kubernetes-fabric8-config` và giữ nhất quán họ client. Không ghép hai họ starter. Starter `-config` đủ cho phần nạp cấu hình; không cần starter `-all`. Xem [danh sách starter chính thức](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/getting-started.html).
+The example uses the Kubernetes Java Client. If the project uses Fabric8, replace the configuration starter with `spring-cloud-starter-kubernetes-fabric8-config` and keep the client family consistent. Do not mix the two starter families. The `-config` starter is sufficient for configuration loading; the `-all` starter is not needed. See the [official starter list](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/getting-started.html).
 
-Bài sử dụng `spring.config.import`. Không đồng thời bật bootstrap cũ bằng `spring-cloud-starter-bootstrap` hoặc `spring.cloud.bootstrap.enabled=true`. Hai đường nạp này phải được lựa chọn riêng, theo [hướng dẫn Kubernetes PropertySource](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/property-source-config.html).
+This lesson uses `spring.config.import`. Do not simultaneously enable legacy bootstrap with `spring-cloud-starter-bootstrap` or `spring.cloud.bootstrap.enabled=true`. These two loading paths must be chosen separately, per the [Kubernetes PropertySource guide](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/property-source-config.html).
 
-## 4. Chuẩn bị ứng dụng nhận cấu hình có kiểu
+## 4. Prepare the Application to Receive Typed Configuration
 
-### 4.1. Đăng ký lớp cấu hình
+### 4.1. Register the Configuration Class
 
-Trong `OrderApplication.java`:
+In `OrderApplication.java`:
 
 ```java
 package com.example.orders;
@@ -112,7 +112,7 @@ public class OrderApplication {
 }
 ```
 
-Trong `OrderProperties.java`:
+In `OrderProperties.java`:
 
 ```java
 package com.example.orders;
@@ -133,11 +133,11 @@ public record OrderProperties(
 }
 ```
 
-Đối tượng này biểu diễn một hợp đồng cấu hình: lời chào và mã đối tác phải có nội dung; giới hạn sản phẩm nằm trong khoảng 1 đến 500. `@EnableConfigurationProperties` đăng ký bean để Spring thực hiện binding và validation. Chỉ khai báo record mà không đăng ký nó thì chưa tạo được hợp đồng có hiệu lực trong ứng dụng.
+This object represents a configuration contract: the greeting and partner code must have content; the item limit is between 1 and 500. `@EnableConfigurationProperties` registers the bean so Spring performs binding and validation. Declaring the record without registering it does not create an active contract in the application.
 
-### 4.2. Quan sát kết quả qua một endpoint thực hành
+### 4.2. Observe Results Through a Practice Endpoint
 
-Trong `ConfigDemoController.java`:
+In `ConfigDemoController.java`:
 
 ```java
 package com.example.orders;
@@ -174,13 +174,13 @@ public class ConfigDemoController {
 }
 ```
 
-`message` lấy từ bean đã bind; `environmentMessage` là lần tra cứu `Environment` khi xử lý request. Khi ứng dụng vừa khởi động với cấu hình ổn định, hai giá trị trùng nhau. Điều đó không cam kết bean sẽ tự được bind lại nếu một nguồn dữ liệu thay đổi sau đó.
+`message` comes from the bound bean; `environmentMessage` is an `Environment` lookup at request handling time. When the application has just started with stable configuration, both values match. That does not guarantee the bean will automatically re-bind if a data source changes later.
 
-Endpoint chỉ phục vụ các giá trị không nhạy cảm của bài thực hành. Không bổ sung token hoặc mật khẩu vào kiểu trả về này.
+The endpoint serves only non-sensitive values for the lab exercise. Do not add tokens or passwords to this return type.
 
-## 5. Cung cấp thông tin cần biết trước khi đọc ConfigMap
+## 5. Provide Information Needed Before Reading the ConfigMap
 
-Trong `src/main/resources/application.yml`:
+In `src/main/resources/application.yml`:
 
 ```yaml
 spring:
@@ -188,7 +188,7 @@ spring:
     name: order-service
 
 order:
-  message: "Lời chào mặc định trong image"
+  message: "Default greeting in image"
   max-items: 10
 
 management:
@@ -202,9 +202,9 @@ management:
         enabled: true
 ```
 
-Cố ý không đặt mặc định cho `order.partner`: mỗi môi trường phải cung cấp mã đối tác. Nếu không có nguồn nào cấp giá trị này, `@NotBlank` làm khởi động thất bại.
+Intentionally omit a default for `order.partner`: each environment must supply a partner code. If no source supplies this value, `@NotBlank` causes startup to fail.
 
-Tách cấu hình dành cho Kubernetes sang `src/main/resources/application-kubernetes.yml`:
+Separate Kubernetes-specific configuration into `src/main/resources/application-kubernetes.yml`:
 
 ```yaml
 spring:
@@ -222,22 +222,22 @@ spring:
         enabled: false
 ```
 
-Ý nghĩa các lựa chọn:
+Meaning of the options:
 
-- Profile `kubernetes` kích hoạt file chứa import khi ứng dụng chạy trong Pod.
-- `"kubernetes:"` chọn loader; dấu nháy giữ đây là chuỗi YAML hợp lệ.
-- `name` và `namespace` chỉ rõ ConfigMap cần đọc.
-- `include-profile-specific-sources: false` giúp ví dụ chỉ dùng nguồn đã chọn, không tìm thêm ConfigMap theo tên profile.
-- `fail-fast: true` yêu cầu làm khởi động thất bại khi loader gặp lỗi đọc cấu hình theo cơ chế của thư viện.
-- `secrets.enabled: false` giới hạn đường API của ví dụ vào ConfigMap. Phần Secret phía sau dùng file mount.
+- The `kubernetes` profile activates the file containing the import when the application runs in a Pod.
+- `"kubernetes:"` selects the loader; quotes keep it a valid YAML string.
+- `name` and `namespace` specify the exact ConfigMap to read.
+- `include-profile-specific-sources: false` ensures the example uses only the selected source without looking up additional profile-named ConfigMaps.
+- `fail-fast: true` requests failing startup when the loader encounters a configuration reading error according to the library's mechanism.
+- `secrets.enabled: false` limits the API path in the example to ConfigMap. The Secret section later uses a file mount.
 
-Thông tin dùng để tìm nguồn phải có sẵn trước lần đọc nguồn đó. Không đặt duy nhất `spring.config.import`, namespace cần tra cứu hoặc profile cần kích hoạt trong chính ConfigMap mà ứng dụng chưa biết cách tìm. Danh tính ServiceAccount và khả năng kết nối API cũng phải sẵn sàng khi nạp Config Data.
+Information needed to locate a source must be available before reading that source. Do not place `spring.config.import`, the lookup namespace, or the profile to activate exclusively inside the very ConfigMap the application does not yet know how to find. ServiceAccount identity and API connectivity must also be ready when Config Data loads.
 
-Đây là khác biệt giữa **cấu hình đường đi đến nguồn** và **cấu hình nghiệp vụ nằm trong nguồn**. Trong ví dụ, Deployment cấp profile và namespace; ConfigMap cấp `order.*`.
+This is the distinction between **configuration for the path to the source** and **business configuration inside the source**. In the example, the Deployment provides the profile and namespace; the ConfigMap provides `order.*`.
 
-## 6. Tạo ConfigMap và cấp quyền đọc trong namespace
+## 6. Create the ConfigMap and Grant Read Permissions in the Namespace
 
-Manifest sau dùng namespace `config-lab`. Thay trường `image` bằng image ứng dụng đã build và đẩy lên registry mà cluster truy cập được.
+The following manifest uses the `config-lab` namespace. Replace the `image` field with an application image built and pushed to a registry accessible by the cluster.
 
 ```yaml
 apiVersion: v1
@@ -251,7 +251,7 @@ metadata:
   name: order-service
   namespace: config-lab
 data:
-  order.message: "Xin chào từ ConfigMap"
+  order.message: "Hello from ConfigMap"
   order.max-items: "40"
   order.partner: "shipping-sandbox"
 ---
@@ -332,15 +332,15 @@ spec:
             periodSeconds: 10
 ```
 
-`data` của ConfigMap chứa chuỗi, nên `"40"` được ghi có nháy. `metadata.name` xác định tài nguyên Kubernetes; các khóa `order.*` là tên cấu hình ứng dụng sử dụng.
+ConfigMap `data` holds strings, so `"40"` is written with quotes. `metadata.name` identifies the Kubernetes resource; the `order.*` keys are the configuration names used by the application.
 
-RBAC này cho phép `get` và `list` ConfigMap trong `config-lab`. Một client có thể liệt kê tài nguyên rồi lọc tên, nên chọn một ConfigMap không có nghĩa mọi client luôn chỉ cần quyền `get`. Role có phạm vi toàn bộ ConfigMap của namespace, không phải chính sách chỉ đọc đúng một tên. Nó không cấp quyền sửa tài nguyên, đọc Secret hoặc đọc namespace khác.
+This RBAC allows `get` and `list` on ConfigMaps in `config-lab`. A client may list resources and then filter by name, so selecting a single ConfigMap does not mean every client only ever needs `get`. The Role spans all ConfigMaps in the namespace, not a policy restricted to a single resource name. It does not grant permission to modify resources, read Secrets, or read other namespaces.
 
-Không cần thêm `watch` chỉ để nạp dữ liệu lúc khởi động. Nếu triển khai cơ chế theo dõi sau này, xác định riêng quyền mà thành phần đó dùng. `RoleBinding` gắn Role với đúng ServiceAccount; `serviceAccountName` chọn danh tính cho Pod. Xem [tài liệu RBAC của Kubernetes](https://kubernetes.io/docs/reference/access-authn-authz/rbac/).
+There is no need to add `watch` solely for loading data at startup. If implementing a watching mechanism later, define the specific permissions that component uses separately. `RoleBinding` binds the Role to the right ServiceAccount; `serviceAccountName` selects the identity for the Pod. See the [Kubernetes RBAC documentation](https://kubernetes.io/docs/reference/access-authn-authz/rbac/).
 
-## 7. Kiểm tra toàn bộ đường nạp
+## 7. Verify the Complete Loading Path
 
-Lưu manifest thành file thực hành của bạn, ví dụ `config-lab.yaml`, thay image rồi triển khai:
+Save the manifest as your lab file, for example `config-lab.yaml`, replace the image, and deploy:
 
 ```shell
 kubectl apply -f config-lab.yaml
@@ -349,83 +349,83 @@ kubectl -n config-lab get pods -l app=order-service
 kubectl -n config-lab port-forward deployment/order-service 8080:8080
 ```
 
-Giữ terminal port-forward hoạt động. Từ terminal khác:
+Keep the port-forward terminal running. From another terminal:
 
 ```shell
 curl http://localhost:8080/demo/config
 ```
 
-Kết quả mong đợi trên một Pod vừa khởi động:
+Expected output on a newly started Pod:
 
 ```json
 {
-  "message": "Xin chào từ ConfigMap",
+  "message": "Hello from ConfigMap",
   "maxItems": 40,
   "partner": "shipping-sandbox",
-  "environmentMessage": "Xin chào từ ConfigMap"
+  "environmentMessage": "Hello from ConfigMap"
 }
 ```
 
-| Dấu hiệu | Ý nghĩa |
+| Indicator | Meaning |
 | --- | --- |
-| `message` khác mặc định trong image | Giá trị bên ngoài đã có hiệu lực |
-| `maxItems` là số `40` | Binding và chuyển kiểu thành công |
-| `partner` có giá trị từ môi trường | Thuộc tính bắt buộc đã được cung cấp |
-| Pod đạt readiness | Ứng dụng sẵn sàng theo health group đang dùng |
+| `message` differs from the default in the image | External value has taken effect |
+| `maxItems` is the number `40` | Binding and type conversion succeeded |
+| `partner` has a value from the environment | Required property has been supplied |
+| Pod reaches readiness | Application is ready according to the configured health group |
 
-Port-forward tới Deployment chọn một Pod; nó không kiểm chứng mọi replica. Khi so sánh nhiều Pod, chọn từng tên Pod và port-forward riêng để biết instance nào đang trả lời.
+Port-forwarding to a Deployment picks one Pod; it does not verify every replica. When comparing multiple Pods, target individual Pod names and port-forward separately to know which instance is responding.
 
-Để chạy local mà không kích hoạt import Kubernetes, cung cấp thuộc tính bắt buộc qua tham số:
+To run locally without activating the Kubernetes import, provide the required property via an argument:
 
 ```shell
 java -jar order-service.jar --order.partner=local-partner
 ```
 
-Trong lần chạy này, không bật profile `kubernetes`; `maxItems` nhận mặc định `10`. Quên `order.partner` sẽ gây lỗi validation như hợp đồng cấu hình yêu cầu.
+In this run, the `kubernetes` profile is not active; `maxItems` receives the default `10`. Omitting `order.partner` triggers a validation error as required by the configuration contract.
 
-## 8. Thứ tự ưu tiên quyết định giá trị hiệu lực
+## 8. Precedence Order Determines the Effective Value
 
-Một ConfigMap đọc thành công có thể không phải nguồn quyết định giá trị cuối cùng. Với Config Data, dữ liệu import có ưu tiên hơn tài liệu khai báo import; biến môi trường, system property và đối số dòng lệnh có thể tiếp tục ghi đè. Xem [quy tắc cấu hình bên ngoài của Spring Boot](https://docs.spring.io/spring-boot/3.5/reference/features/external-config.html).
+A ConfigMap that is read successfully might not be the source that determines the final value. With Config Data, imported data takes precedence over the document that declares the import; environment variables, system properties, and command-line arguments can further override it. See [Spring Boot's externalized configuration rules](https://docs.spring.io/spring-boot/3.5/reference/features/external-config.html).
 
-Xét riêng các nguồn sau, dùng thứ tự mặc định và không có nguồn ưu tiên khác:
+Consider only the following sources, using the default order and with no other higher-precedence sources:
 
-| Mức từ thấp đến cao | Nguồn minh họa | `order.max-items` |
+| Level from lowest to highest | Illustrated source | `order.max-items` |
 | --- | --- | --- |
-| 1 | `application.yml` trong image | `10` |
-| 2 | ConfigMap được import trong ví dụ | `40` |
-| 3 | Biến môi trường `ORDER_MAXITEMS` | `25` |
+| 1 | `application.yml` in the image | `10` |
+| 2 | Imported ConfigMap in the example | `40` |
+| 3 | Environment variable `ORDER_MAXITEMS` | `25` |
 | 4 | Java system property `-Dorder.max-items=30` | `30` |
-| 5 | Đối số `--order.max-items=35` | `35` |
+| 5 | Argument `--order.max-items=35` | `35` |
 
-Nếu có đủ năm nguồn, giá trị hiệu lực trong tình huống này là `35`. Đây là bảng minh họa cho các nguồn đang xét, không thay thế toàn bộ quy tắc của Spring Boot, profile hay tài liệu cấu hình bổ sung.
+If all five sources are present, the effective value in this scenario is `35`. This table illustrates the sources under consideration and does not replace all Spring Boot rules, profiles, or additional configuration documents.
 
-Tên chuẩn trong YAML là `order.max-items`; thuộc tính Java tương ứng là `maxItems`. Theo quy tắc biến môi trường của Spring Boot, dấu chấm thành gạch dưới, dấu gạch nối bị bỏ và chữ viết hoa: `ORDER_MAXITEMS`.
+The canonical name in YAML is `order.max-items`; the corresponding Java property is `maxItems`. Under Spring Boot's environment variable rules, dots become underscores, dashes are removed, and letters are uppercased: `ORDER_MAXITEMS`.
 
-Quan sát một trường hợp ghi đè:
+Observe an override case:
 
 ```shell
 kubectl -n config-lab set env deployment/order-service ORDER_MAXITEMS=25
 kubectl -n config-lab rollout status deployment/order-service
 ```
 
-Sau rollout, mở lại port-forward nếu Pod cũ bị thay thế. Endpoint trả `maxItems: 25` dù ConfigMap vẫn ghi `"40"`. Sửa ConfigMap tiếp sẽ không thắng biến môi trường này. Gỡ giá trị ghi đè khi kết thúc phép thử:
+After the rollout, reopen port-forward if the old Pod was replaced. The endpoint returns `maxItems: 25` even though the ConfigMap still specifies `"40"`. Editing the ConfigMap further will not beat this environment variable. Remove the override when finished testing:
 
 ```shell
 kubectl -n config-lab set env deployment/order-service ORDER_MAXITEMS-
 kubectl -n config-lab rollout status deployment/order-service
 ```
 
-Các lệnh `set env` thay đổi Pod template và kích hoạt rollout. Giá trị thay đổi sau đó không phải bằng chứng về hot reload.
+The `set env` commands modify the Pod template and trigger a rollout. A value changing afterward is not evidence of hot reload.
 
-## 9. Tên tài nguyên, namespace và profile là ba trục riêng
+## 9. Resource Name, Namespace, and Profile Are Three Separate Axes
 
-### 9.1. Tên ConfigMap không phải tên property
+### 9.1. ConfigMap Name Is Not Property Name
 
-Tên nguồn mặc định được xác định từ `spring.cloud.kubernetes.config.name`, sau đó từ `spring.application.name`, rồi tên dự phòng `application`. Bài đặt `config.name` tường minh là `order-service` để dễ theo dõi.
+The default source name is determined from `spring.cloud.kubernetes.config.name`, then `spring.application.name`, and then the fallback name `application`. The lesson explicitly sets `config.name` to `order-service` for clarity.
 
-Nếu đổi tên ứng dụng nhưng muốn đọc ConfigMap cũ, xem lại `config.name`. Đổi `metadata.name` của ConfigMap không tự đổi các khóa bên trong.
+If you rename the application but want to read the old ConfigMap, revisit `config.name`. Changing the ConfigMap's `metadata.name` does not automatically rename the keys inside it.
 
-Ngoài khóa phẳng, có thể đặt tài liệu YAML trong một khóa dữ liệu phù hợp. Ví dụ ConfigMap chỉ có một khóa YAML:
+Besides flat keys, you can place a YAML document in an appropriate data key. Example of a ConfigMap with a single YAML key:
 
 ```yaml
 apiVersion: v1
@@ -436,34 +436,34 @@ metadata:
 data:
   application.yaml: |-
     order:
-      message: "Cấu hình từ YAML nhúng"
+      message: "Configuration from embedded YAML"
       max-items: 40
       partner: "shipping-sandbox"
 ```
 
-Đây là cách biểu diễn thay thế cho ConfigMap trước đó, không phải tạo thêm một tài nguyên trùng tên. Với nhiều khóa hoặc tài liệu theo profile, tuân thủ [quy tắc ConfigMap PropertySource](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/property-source-config/configmap-propertysource.html); không giả định mọi khóa chứa YAML bất kỳ đều được parse như tài liệu cấu hình.
+This is an alternative representation of the previous ConfigMap, not creating another resource with the same name. For multiple keys or profile-specific documents, follow the [ConfigMap PropertySource rules](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/property-source-config/configmap-propertysource.html); do not assume any arbitrary key containing YAML will be parsed as a configuration document.
 
-### 9.2. Namespace quyết định nơi tìm tài nguyên
+### 9.2. Namespace Determines Where Resources Are Looked Up
 
-Cùng tên `order-service` trong `config-lab` và `production` là hai tài nguyên độc lập. Tên đúng nhưng namespace sai vẫn không tìm được nguồn mong muốn.
+The same name `order-service` in `config-lab` and `production` represents two independent resources. A right name with the wrong namespace still fails to find the intended source.
 
-Bài lấy namespace bằng Downward API rồi truyền vào `spring.cloud.kubernetes.config.namespace`. Nếu không khai báo tường minh, thư viện tìm namespace từ cấu hình client, đường dẫn namespace của ServiceAccount và khả năng của client theo thứ tự quy định. Xem [namespace resolution](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/property-source-config/namespace-resolution.html).
+This lesson obtains the namespace via the Downward API and passes it to `spring.cloud.kubernetes.config.namespace`. If not explicitly declared, the library resolves the namespace from the client configuration, the ServiceAccount namespace path, and client capabilities in a defined order. See [namespace resolution](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/property-source-config/namespace-resolution.html).
 
-Đọc sang namespace khác còn cần quyền trong namespace đích. Đổi namespace trong cấu hình không tự mở rộng RBAC.
+Reading from another namespace also requires permissions in the target namespace. Changing the namespace in configuration does not automatically expand RBAC.
 
-### 9.3. Profile chọn một nhánh cấu hình Spring
+### 9.3. Profile Selects a Spring Configuration Branch
 
-Profile `kubernetes` kích hoạt `application-kubernetes.yml`; nó không tự chuyển namespace và không cấp quyền API.
+The `kubernetes` profile activates `application-kubernetes.yml`; it does not switch namespaces automatically and does not grant API permissions.
 
-Spring Cloud Kubernetes còn hỗ trợ nguồn theo profile. Bài tắt việc tìm thêm nguồn đó bằng `include-profile-specific-sources: false` để giữ luồng một nguồn rõ ràng. Nếu bật lại, cần tính cả các tên ConfigMap phát sinh theo profile và quyền truy cập tương ứng.
+Spring Cloud Kubernetes also supports profile-specific sources. The lesson disables looking up those additional sources with `include-profile-specific-sources: false` to keep a clear single-source flow. If re-enabled, you must account for profile-derived ConfigMap names and their corresponding access permissions.
 
-## 10. Nạp file mount bằng Spring Boot
+## 10. Load Mounted Files with Spring Boot
 
-Khi Kubernetes đã mount cấu hình thành file, Spring Boot có thể đọc file mà không truy vấn lại cùng nguồn qua API.
+When Kubernetes has already mounted configuration as files, Spring Boot can read the files without querying the same source again via the API.
 
-### 10.1. Một file chứa tài liệu YAML hoàn chỉnh
+### 10.1. One File Containing a Complete YAML Document
 
-Giả sử ConfigMap có khóa `application.yaml`, được mount tại `/etc/order-config`. File trong container là `/etc/order-config/application.yaml`. Import bằng:
+Suppose a ConfigMap has the key `application.yaml`, mounted at `/etc/order-config`. The file inside the container is `/etc/order-config/application.yaml`. Import it using:
 
 ```yaml
 spring:
@@ -471,11 +471,11 @@ spring:
     import: "file:/etc/order-config/application.yaml"
 ```
 
-Nếu chọn hoàn toàn đường mount này, thay import `kubernetes:` bằng import file cho nguồn đó. Chỉ giữ starter Spring Cloud Kubernetes khi ứng dụng còn cần tính năng của nó.
+If choosing this mount-based path exclusively, replace the `kubernetes:` import with a file import for that source. Keep the Spring Cloud Kubernetes starter only if the application still needs its features.
 
-### 10.2. Một file ứng với một property
+### 10.2. One File per Property
 
-Giả sử volume chứa:
+Suppose the volume contains:
 
 ```text
 /etc/order-config/
@@ -484,7 +484,7 @@ Giả sử volume chứa:
   order.partner
 ```
 
-Mỗi file chứa trực tiếp giá trị property tương ứng. Dùng:
+Each file directly holds the value of the corresponding property. Use:
 
 ```yaml
 spring:
@@ -492,15 +492,15 @@ spring:
     import: "configtree:/etc/order-config/"
 ```
 
-`configtree:` dùng tên file và thư mục để tạo tên property. Nó không parse nội dung file YAML thành toàn bộ property nghiệp vụ như `file:`. Mount một file `application.yaml` rồi import cả thư mục bằng `configtree:` không tương đương import chính file đó như YAML.
+`configtree:` uses file and directory names to construct property names. It does not parse a YAML file's contents into business properties the way `file:` does. Mounting an `application.yaml` file and importing the directory with `configtree:` is not equivalent to importing that file as YAML.
 
-Nếu vị trí thực sự được phép vắng mặt, có thể dùng `optional:file:...` hoặc `optional:configtree:...`. Thuộc tính bắt buộc vẫn cần validation dù vị trí import là optional. Xem [hướng dẫn import file và cây cấu hình](https://docs.spring.io/spring-boot/reference/features/external-config.html).
+If the location is genuinely allowed to be absent, you can use `optional:file:...` or `optional:configtree:...`. Required properties still need validation even when the import location is optional. See the [guide on importing files and config trees](https://docs.spring.io/spring-boot/reference/features/external-config.html).
 
-## 11. Kết hợp ConfigMap qua API với Secret được mount
+## 11. Combine ConfigMap via API with Mounted Secret
 
-Một thiết kế có thể đọc ConfigMap bằng `kubernetes:` nhưng nhận Secret từ volume. Khi đó vẫn giữ `spring.cloud.kubernetes.secrets.enabled: false`: loader Secret qua API và loader `configtree:` là hai cơ chế riêng.
+A design can read ConfigMaps via `kubernetes:` while receiving Secrets from a volume. In that case, keep `spring.cloud.kubernetes.secrets.enabled: false`: the Secret API loader and the `configtree:` loader are two separate mechanisms.
 
-Secret thực hành dùng dữ liệu giả:
+Practice Secret using dummy data:
 
 ```yaml
 apiVersion: v1
@@ -513,25 +513,25 @@ stringData:
   partner.api-token: "demo-token-for-training"
 ```
 
-`stringData` nhận chuỗi trực tiếp; trường `data` biểu diễn dữ liệu bằng base64. Base64 không phải mã hóa bảo mật. Xem [khái niệm Secret của Kubernetes](https://kubernetes.io/docs/concepts/configuration/secret/).
+`stringData` accepts plain strings; the `data` field represents values in base64. Base64 is not security encryption. See [Kubernetes Secret concepts](https://kubernetes.io/docs/concepts/configuration/secret/).
 
-Bổ sung các phần sau vào đúng Pod template của Deployment hiện có:
+Add the following sections to the appropriate Pod template in the existing Deployment:
 
 ```yaml
-# Trong spec.template.spec.containers[0]:
+# In spec.template.spec.containers[0]:
 volumeMounts:
   - name: partner-credentials
     mountPath: /etc/order-secrets
     readOnly: true
 
-# Trong spec.template.spec, cùng cấp với containers:
+# In spec.template.spec, at the same level as containers:
 volumes:
   - name: partner-credentials
     secret:
       secretName: order-partner-credentials
 ```
 
-Thay giá trị import của `application-kubernetes.yml` bằng danh sách:
+Replace the import value in `application-kubernetes.yml` with a list:
 
 ```yaml
 spring:
@@ -541,9 +541,9 @@ spring:
       - "configtree:/etc/order-secrets/"
 ```
 
-Giữ các cấu hình `spring.cloud.kubernetes` đã có trong cùng file; không tạo hai khóa `spring` trùng nhau khi ghép ví dụ. `partner.api-token` đến từ cây cấu hình; `order.*` vẫn đến từ ConfigMap. Các nhóm khóa riêng giúp tránh ghi đè ngoài ý muốn.
+Keep the existing `spring.cloud.kubernetes` settings in the same file; do not create duplicate `spring` keys when merging the snippet. `partner.api-token` comes from the config tree; `order.*` still comes from the ConfigMap. Separate key groups help prevent unintended overrides.
 
-Nếu token là bắt buộc, thêm lớp cấu hình:
+If the token is required, add a configuration class:
 
 ```java
 package com.example.orders;
@@ -558,45 +558,45 @@ public record PartnerCredentials(@NotBlank String apiToken) {
 }
 ```
 
-Đổi annotation đăng ký trên ứng dụng thành:
+Update the registration annotation on the application to:
 
 ```java
 @EnableConfigurationProperties({OrderProperties.class, PartnerCredentials.class})
 ```
 
-Inject `PartnerCredentials` vào client gọi đối tác; không trả object này qua endpoint và không log toàn bộ record. Không cần bổ sung quyền đọc Secret cho ServiceAccount của Java chỉ vì Pod dùng Secret volume: Kubernetes thực hiện việc mount.
+Inject `PartnerCredentials` into the partner client; do not return this object from an endpoint and do not log the entire record. There is no need to grant Secret read permissions to Java's ServiceAccount just because the Pod uses a Secret volume: Kubernetes performs the mount.
 
-Nếu chọn đọc Secret trực tiếp qua API thay cho volume, phải bật tính năng API tương ứng, chọn nguồn và cấp RBAC riêng. Spring Cloud Kubernetes không bật đọc Secret qua API theo mặc định. Xem [Secrets PropertySource](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/property-source-config/secrets-propertysource.html).
+If choosing to read Secrets directly via the API instead of a volume, you must enable the corresponding API feature, select the sources, and grant separate RBAC. Spring Cloud Kubernetes does not enable reading Secrets via the API by default. See [Secrets PropertySource](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/property-source-config/secrets-propertysource.html).
 
-## 12. Xác định chính sách khi thiếu hoặc sai cấu hình
+## 12. Define Policies for Missing or Invalid Configuration
 
-Có ít nhất ba tầng lỗi; xử lý một tầng không thay thế các tầng còn lại:
+There are at least three error layers; addressing one layer does not replace the others:
 
-| Tầng | Ví dụ | Biện pháp |
+| Layer | Examples | Mitigation |
 | --- | --- | --- |
-| Truy cập nguồn | API không kết nối được, token không hợp lệ, thiếu quyền | Kết nối, danh tính, RBAC và chính sách fail-fast |
-| Tìm và đọc dữ liệu | Sai namespace, sai tên, file mount không có | Định vị nguồn và quy định nguồn bắt buộc/tùy chọn |
-| Cấu hình nghiệp vụ | Thiếu `order.partner`, giới hạn vượt phạm vi | Binding có kiểu và validation |
+| Source access | API unreachable, invalid token, missing permissions | Connectivity, identity, RBAC, and fail-fast policy |
+| Locating and reading data | Wrong namespace, wrong name, missing mount file | Source location and required/optional source rules |
+| Business configuration | Missing `order.partner`, limit out of range | Typed binding and validation |
 
-`fail-fast` thuộc đường nạp Spring Cloud Kubernetes. `optional:` thuộc khai báo vị trí Config Data. `@NotBlank`, `@Min` và `@Max` thuộc hợp đồng cấu hình nghiệp vụ. Chúng không phải những tên khác nhau của một cơ chế.
+`fail-fast` belongs to the Spring Cloud Kubernetes loading path. `optional:` belongs to the Config Data location declaration. `@NotBlank`, `@Min`, and `@Max` belong to the business configuration contract. They are not different names for a single mechanism.
 
-Không suy luận rằng `fail-fast: true` kiểm tra mọi khóa nghiệp vụ, hoặc một tài nguyên không tìm thấy luôn được mọi phiên bản/client xử lý giống lỗi truy cập. Kiểm tra các giá trị bắt buộc bằng hợp đồng cấu hình của chính ứng dụng.
+Do not assume that `fail-fast: true` validates every business key, or that a not-found resource is always handled identically to an access error across every version or client. Check required values with the application's own configuration contract.
 
-Trong ví dụ, kể cả khi loader không tạo được nguồn mong muốn nhưng vẫn cho đi tiếp, `order.partner` vắng mặt sẽ bị validation từ chối. Ngược lại, nếu một nguồn khác cung cấp giá trị hợp lệ, validation có thể thành công: nó kiểm tra dữ liệu hiệu lực, không chứng minh dữ liệu đến từ ConfigMap cụ thể.
+In the example, even if the loader fails to create the intended source yet allows startup to continue, the absence of `order.partner` will be rejected by validation. Conversely, if another source provides a valid value, validation can succeed: it checks the effective data, not proving the data came from a specific ConfigMap.
 
-Nếu cần retry khi API tạm thời lỗi, dùng khả năng của đúng phiên bản Spring Cloud Kubernetes và dependency hỗ trợ retry. Giới hạn tổng thời gian khởi động cần phù hợp với startup probe và chính sách rollout. Retry không sửa được lỗi RBAC.
+If retries are needed when the API experiences transient errors, use the capabilities of the exact Spring Cloud Kubernetes version and retry-supporting dependencies. The total startup timeout must align with the startup probe and rollout policy. Retries cannot fix RBAC errors.
 
-## 13. Nạp lúc khởi động và cập nhật lúc chạy
+## 13. Startup Loading vs. Runtime Updates
 
-Import thành công chứng minh đường nạp hoạt động trong lần khởi động đó. Nó không tự tạo cơ chế phát hiện thay đổi hay cam kết tái tạo object đang dùng cấu hình.
+A successful import proves the loading path worked during that startup. It does not automatically create change detection or promise to recreate objects already holding configuration.
 
-| Đường nạp ban đầu | Khi nguồn Kubernetes được sửa |
+| Initial loading path | When the Kubernetes source is edited |
 | --- | --- |
-| Biến môi trường | Biến của tiến trình đang chạy không tự thay đổi |
-| File mount | Kubernetes có thể cập nhật volume sau một khoảng trễ; ứng dụng còn phải đọc lại |
-| API qua Config Data | Cần refresh/reload phù hợp hoặc khởi động lại để dùng dữ liệu mới |
+| Environment variables | Variables of a running process do not change automatically |
+| Mounted files | Kubernetes may update the volume after a delay; the application still has to re-read it |
+| API via Config Data | Requires appropriate refresh/reload or restart to use the new data |
 
-Trong bài này, kiểm chứng cập nhật bằng cách sửa ConfigMap rồi chủ động rollout:
+In this lesson, verify updates by editing the ConfigMap and then actively rolling out:
 
 ```shell
 kubectl -n config-lab edit configmap order-service
@@ -604,42 +604,42 @@ kubectl -n config-lab rollout restart deployment/order-service
 kubectl -n config-lab rollout status deployment/order-service
 ```
 
-Tạo lại port-forward sau khi Pod được thay thế. Sửa ConfigMap đơn thuần không làm Deployment tự rollout. Gỡ biến môi trường ghi đè ở phần trước nếu muốn quan sát giá trị mới từ ConfigMap.
+Recreate the port-forward after the Pods are replaced. Editing a ConfigMap alone does not cause a Deployment to roll out automatically. Remove the environment variable override from the earlier section if you want to observe the new value from the ConfigMap.
 
-Nếu cần cập nhật lúc chạy, thiết kế Configuration Watcher riêng với phạm vi theo dõi, quyền, đường gửi thông báo và cơ chế refresh của ứng dụng. Không phải mọi bean, đặc biệt object bất biến hoặc tài nguyên được khởi tạo từ cấu hình, đều tự thay đổi khi nguồn bên ngoài cập nhật. Xem [Configuration Watcher](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/spring-cloud-kubernetes-configuration-watcher.html).
+If runtime updates are needed, design a separate Configuration Watcher with its watch scope, permissions, notification path, and application refresh mechanism. Not every bean—especially immutable objects or resources initialized from configuration—automatically updates when external sources change. See [Configuration Watcher](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/spring-cloud-kubernetes-configuration-watcher.html).
 
-## 14. Sức khỏe Pod không chứng minh nguồn cấu hình mới nhất
+## 14. Pod Health Does Not Prove the Latest Configuration Source
 
-Ví dụ bật các health group cho startup, liveness và readiness. Chúng giúp Kubernetes đánh giá khởi động và khả năng phục vụ theo trạng thái ứng dụng. Xem [tài liệu Actuator](https://docs.spring.io/spring-boot/3.5/reference/actuator/endpoints.html).
+The example enables health groups for startup, liveness, and readiness. They help Kubernetes assess startup and readiness to serve traffic based on application state. See the [Actuator documentation](https://docs.spring.io/spring-boot/3.5/reference/actuator/endpoints.html).
 
-Một Pod có thể `Ready` với bản cấu hình đã nạp từ trước dù ConfigMap vừa thay đổi. Với luồng chỉ nạp lúc khởi động, API Kubernetes tạm thời mất kết nối sau đó cũng không đồng nghĩa ứng dụng mất khả năng xử lý nghiệp vụ.
+A Pod can be `Ready` with previously loaded configuration even if the ConfigMap just changed. With a startup-only loading flow, a subsequent temporary loss of Kubernetes API connectivity also does not mean the application can no longer handle business traffic.
 
-Cần kiểm tra đúng điều muốn biết:
+Check the exact thing you want to know:
 
-- Muốn biết Pod có sẵn sàng phục vụ: xem readiness.
-- Muốn biết giá trị đang được sử dụng: xem chỉ dấu không nhạy cảm hoặc hành vi nghiệp vụ tương ứng.
-- Muốn biết bản cấu hình nào được triển khai: ghi nhận phiên bản cấu hình trong quy trình phát hành và đối chiếu từng replica.
+- To know whether the Pod is ready to serve: check readiness.
+- To know which value is currently in use: check a non-sensitive indicator or the corresponding business behavior.
+- To know which configuration version is deployed: record the configuration version in the release process and compare per replica.
 
-Không nên để API cấu hình tạm thời mất kết nối làm liveness khởi động lại liên tục khi nghiệp vụ vẫn hoạt động bằng cấu hình đã nạp.
+Do not let temporary configuration API disconnection cause liveness probes to restart Pods repeatedly while business logic can still run with already-loaded configuration.
 
-## 15. Chẩn đoán theo từng chặng của đường dữ liệu
+## 15. Diagnose Along Each Stage of the Data Path
 
-Khi giá trị không như dự kiến, đi theo thứ tự: profile và import → vị trí nguồn → danh tính/quyền → dữ liệu → thứ tự ưu tiên → binding và vòng đời bean.
+When a value is not as expected, follow this order: profile and import → source location → identity/permissions → data → precedence order → binding and bean lifecycle.
 
-| Hiện tượng | Kiểm tra đầu tiên |
+| Symptom | First check |
 | --- | --- |
-| Ứng dụng không nhận `kubernetes:` | Starter loader có trên classpath và phiên bản tương thích BOM không? |
-| Import không được kích hoạt | Profile `kubernetes` đã hoạt động và file profile có trong image chưa? |
-| Lỗi unresolved placeholder cho `POD_NAMESPACE` | Deployment đã cấp biến bằng Downward API chưa? |
-| `401 Unauthorized` | Token, cấu hình client và cách nhận danh tính có hợp lệ không? |
-| `403 Forbidden` | ServiceAccount thực tế và RoleBinding trong namespace đích có đúng không? |
-| Không có giá trị từ ConfigMap | Tên nguồn, namespace, dữ liệu và log loader có khớp không? |
-| ConfigMap ghi `40`, ứng dụng dùng `25` | Có biến môi trường, system property hoặc đối số ghi đè không? |
-| Không chuyển được sang số nguyên | Chuỗi có đúng định dạng và có ký tự thừa không? |
-| Chuyển kiểu thành công nhưng ứng dụng không khởi động | Giá trị vi phạm ràng buộc validation nào? |
-| Sửa ConfigMap nhưng response không đổi | Đã refresh/rollout chưa và đang đọc đúng Pod không? |
+| Application does not recognize `kubernetes:` | Is the loader starter on the classpath and is its version BOM-compatible? |
+| Import is not activated | Is the `kubernetes` profile active and is the profile file in the image? |
+| Unresolved placeholder error for `POD_NAMESPACE` | Does the Deployment provide the variable via the Downward API? |
+| `401 Unauthorized` | Are the token, client configuration, and identity resolution valid? |
+| `403 Forbidden` | Are the actual ServiceAccount and RoleBinding in the target namespace correct? |
+| No values from ConfigMap | Do the source name, namespace, data, and loader logs match? |
+| ConfigMap says `40`, application uses `25` | Is an environment variable, system property, or argument overriding it? |
+| Cannot convert to integer | Is the string formatted properly without extraneous characters? |
+| Conversion succeeds, but application fails to start | Which validation constraint does the value violate? |
+| Edited ConfigMap, but response did not change | Did you refresh/rollout and are you querying the right Pod? |
 
-Một số lệnh kiểm tra cho môi trường thực hành:
+Some inspection commands for the lab environment:
 
 ```shell
 kubectl -n config-lab get configmap order-service -o yaml
@@ -650,6 +650,6 @@ kubectl auth can-i get configmaps -n config-lab --as=system:serviceaccount:confi
 kubectl auth can-i list configmaps -n config-lab --as=system:serviceaccount:config-lab:order-config-reader
 ```
 
-Các lệnh `--as` cần người chạy có quyền impersonation; lỗi thiếu quyền đó không tự chứng minh ServiceAccount ứng dụng thiếu quyền đọc ConfigMap. Với nhiều replica, xem log theo từng tên Pod khi cần đối chiếu chính xác.
+The `--as` commands require the caller to have impersonation permissions; lacking that permission does not by itself prove the application ServiceAccount lacks permission to read ConfigMaps. With multiple replicas, inspect logs by individual Pod name when exact correlation is needed.
 
-Khi cần xem sâu hơn thứ tự nguồn, endpoint `env` và `configprops` của Actuator hỗ trợ chẩn đoán. Chỉ mở trong phạm vi truy cập đã kiểm soát và giữ cơ chế che dữ liệu nhạy cảm. Không dump toàn bộ `Environment` vào log để tìm một khóa; bắt đầu từ property không nhạy cảm đang gặp vấn đề và nguồn dự kiến cấp nó.
+When deeper inspection of source order is needed, Actuator's `env` and `configprops` endpoints help with diagnostics. Only expose them under controlled access and keep sensitive data masking enabled. Do not dump the entire `Environment` to logs to find a single key; start from the non-sensitive property having issues and the source expected to supply it.

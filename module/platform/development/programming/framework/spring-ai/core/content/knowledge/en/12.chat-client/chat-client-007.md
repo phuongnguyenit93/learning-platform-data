@@ -1,32 +1,32 @@
-# Sử dụng call để nhận kết quả đồng bộ
+# Using call to Receive Synchronous Results
 
-`ChatClient` là API fluent của Spring AI để xây dựng và thực hiện một lần gọi chat. Khi dùng `.call()`, ứng dụng thực hiện lời gọi đồng bộ: luồng xử lý chờ provider trả kết quả rồi mới tiếp tục đọc nội dung hoặc chuyển đổi response. Cách này phù hợp với tác vụ cần kết quả hoàn chỉnh trước khi trả HTTP response, lưu dữ liệu hoặc chạy bước nghiệp vụ tiếp theo.
+`ChatClient` is Spring AI's fluent API for building and executing a chat invocation. When using `.call()`, the application performs a synchronous call: the execution flow waits for the provider to return a result before continuing to read the content or convert the response. This fits tasks that require a complete result before returning an HTTP response, persisting data, or running the next business step.
 
-Trong một ứng dụng Spring Boot, service thường inject `ChatClient` đã được cấu hình từ `ChatClient.Builder`. Service xây dựng system/user message, có thể thêm options hoặc advisor, gọi `.call()` rồi chọn cách lấy kết quả phù hợp. Ứng dụng vẫn chịu trách nhiệm kiểm tra đầu vào, xác thực response, xử lý lỗi và kiểm soát thời gian chờ.
+In a Spring Boot application, a service typically injects a `ChatClient` built from `ChatClient.Builder`. The service constructs system/user messages, optionally adds options or advisors, calls `.call()`, and then chooses how to retrieve the result. The application remains responsible for validating input, verifying the response, handling errors, and enforcing timeouts.
 
-## 1. Vòng đời của một lời gọi đồng bộ
+## 1. Lifecycle of a Synchronous Call
 
-Một lời gọi đồng bộ đi qua các bước chính:
+A synchronous call goes through the following main steps:
 
 ```mermaid
 flowchart TD
-    A[Service nhận yêu cầu nghiệp vụ] --> B[Kiểm tra quyền và dữ liệu]
-    B --> C[ChatClient.prompt: tạo message/options]
-    C --> D[Advisor xử lý request nếu có]
-    D --> E[ChatModel và provider integration]
-    E --> F[Provider/model xử lý]
+    A[Service receives business request] --> B[Validate permissions and data]
+    B --> C[ChatClient.prompt: build messages/options]
+    C --> D[Advisors process request if present]
+    D --> E[ChatModel and provider integration]
+    E --> F[Provider/model processes]
     F --> G[ChatResponse]
-    G --> H[Advisor xử lý response nếu có]
-    H --> I[call() trả quyền điều khiển cho ứng dụng]
-    I --> J[Đọc content / DTO / response]
-    J --> K[Kiểm tra và áp dụng nghiệp vụ]
+    G --> H[Advisors process response if present]
+    H --> I["call() returns control to the application"]
+    I --> J[Read content / DTO / response]
+    J --> K[Validate and apply business logic]
 ```
 
-Khi luồng gọi `.call()`, nó chờ quá trình gọi mô hình hoàn tất. Sau khi response sẵn sàng, ứng dụng mới tiếp tục với `.content()`, `.entity(...)` hoặc `.chatResponse()`. Nếu provider gặp lỗi trong lúc gọi, exception có thể được ném ra và cần được xử lý ở ranh giới service hoặc tầng API.
+When the flow invokes `.call()`, it waits for the model call to finish. Only after the response is ready does the application continue with `.content()`, `.entity(...)`, or `.chatResponse()`. If the provider encounters an error during the call, an exception may be thrown and must be handled at the service boundary or API layer.
 
-## 2. Tạo ChatClient từ builder
+## 2. Creating ChatClient from Builder
 
-Khi starter của provider và cấu hình Spring AI đã được thiết lập, ứng dụng thường nhận được `ChatClient.Builder` đã được auto-configure dựa trên `ChatModel` trong Spring context. Có thể tạo bean dùng chung:
+Once the provider starter and Spring AI configuration are set up, the application typically receives an auto-configured `ChatClient.Builder` backed by the `ChatModel` in the Spring context. You can declare a shared bean:
 
 ```java
 import org.springframework.ai.chat.client.ChatClient;
@@ -39,17 +39,17 @@ class AiClientConfiguration {
     @Bean
     ChatClient supportChatClient(ChatClient.Builder builder) {
         return builder
-                .defaultSystem("Bạn là trợ lý hỗ trợ khách hàng. Trả lời rõ ràng và không tự suy đoán dữ kiện.")
+                .defaultSystem("You are a customer support assistant. Reply clearly and do not guess facts.")
                 .build();
     }
 }
 ```
 
-`defaultSystem(...)` đặt chỉ dẫn mặc định cho client. Có thể cấu hình thêm advisor hoặc options mặc định nếu ứng dụng cần. Nếu có nhiều provider hoặc nhiều model bean, hãy tạo client tương ứng và inject đúng bean bằng qualifier; không giả định ứng dụng luôn chỉ có một `ChatClient.Builder`.
+`defaultSystem(...)` sets the default instruction for the client. You can configure additional default advisors or options if the application needs them. If multiple providers or multiple model beans exist, create corresponding clients and inject the right bean using a qualifier; do not assume the application always has only one `ChatClient.Builder`.
 
-## 3. Gọi đồng bộ bằng call() và lấy nội dung văn bản
+## 3. Calling Synchronously with call() and Reading Text Content
 
-Trường hợp phổ biến nhất là cần chuỗi văn bản do model tạo ra:
+The most common case is needing the text string generated by the model:
 
 ```java
 import org.springframework.ai.chat.client.ChatClient;
@@ -66,9 +66,9 @@ class ProductHelpService {
 
     String answer(String question, String productFacts) {
         return chatClient.prompt()
-                .system("Chỉ trả lời dựa trên dữ kiện sản phẩm được cung cấp. Nếu thiếu thông tin, hãy nói rõ.")
+                .system("Answer only based on the provided product facts. If information is missing, state so clearly.")
                 .user(user -> user
-                        .text("Câu hỏi: {question}\nThông tin sản phẩm: {facts}")
+                        .text("Question: {question}\nProduct facts: {facts}")
                         .param("question", question)
                         .param("facts", productFacts))
                 .call()
@@ -77,24 +77,24 @@ class ProductHelpService {
 }
 ```
 
-Các bước đáng chú ý:
+Key steps to note:
 
-1. `prompt()` bắt đầu tạo một request mới.
-2. `system(...)` và `user(...)` xác định nội dung hội thoại.
-3. `call()` thực hiện lời gọi đồng bộ và chờ kết quả.
-4. `content()` lấy nội dung văn bản thuận tiện cho use case đơn giản.
+1. `prompt()` starts building a new request.
+2. `system(...)` and `user(...)` define the conversation content.
+3. `call()` performs the synchronous call and waits for the result.
+4. `content()` extracts the text content conveniently for simple use cases.
 
-`content()` không xác nhận câu trả lời đúng. Trước khi dùng nội dung để cập nhật dữ liệu hoặc hiển thị ở ngữ cảnh nhạy cảm, ứng dụng cần kiểm tra kết quả theo quy tắc của use case. Cũng cần xử lý đầu vào rỗng và trường hợp response không có nội dung như mong đợi.
+`content()` does not verify that the answer is correct. Before using the content to update data or display it in sensitive contexts, the application must validate the result against use-case rules. Also handle empty input and cases where the response lacks expected content.
 
-## 4. Lấy ChatResponse khi cần metadata
+## 4. Retrieving ChatResponse When Metadata Is Needed
 
-Nếu chỉ cần văn bản, `content()` thường là đủ. Khi cần thông tin chi tiết hơn, có thể lấy `ChatResponse`:
+If you only need text, `content()` is usually enough. When you need more detailed information, retrieve `ChatResponse`:
 
 ```java
 import org.springframework.ai.chat.model.ChatResponse;
 
 ChatResponse response = chatClient.prompt()
-        .system("Tóm tắt nội dung thành các ý chính.")
+        .system("Summarize the content into key points.")
         .user(documentText)
         .call()
         .chatResponse();
@@ -102,36 +102,36 @@ ChatResponse response = chatClient.prompt()
 String summary = response.getResult().getOutput().getText();
 ```
 
-`ChatResponse` chứa generation cùng metadata do provider cung cấp. Tùy integration, metadata có thể bao gồm model, thông tin usage hoặc lý do kết thúc. Không phải provider nào cũng trả về cùng tập trường; hãy kiểm tra null và khả năng có nhiều generation trước khi đọc sâu.
+`ChatResponse` contains the generation along with metadata provided by the provider. Depending on the integration, metadata may include the model, token usage, or finish reason. Not every provider returns the same set of fields; check for `null` and the possibility of multiple generations before reading deeply.
 
-Khi điều tra chi phí hoặc chất lượng, metadata có thể giúp liên kết request với model và token usage. Tránh ghi toàn bộ prompt/response chứa dữ liệu nhạy cảm vào log chỉ để có thông tin chẩn đoán.
+When investigating cost or quality, metadata can correlate a request with its model and token usage. Avoid logging full prompts/responses containing sensitive data solely for diagnostic details.
 
-## 5. Chuyển kết quả sang kiểu Java
+## 5. Mapping Results to a Java Type
 
-Nếu use case cần cấu trúc thay vì chuỗi, `call()` có thể kết hợp với `entity(...)` để chuyển kết quả thành DTO:
+If the use case requires structured data instead of a string, `call()` can be combined with `entity(...)` to map the result to a DTO:
 
 ```java
 record TicketCategory(String category, String priority, String reason) {}
 
 TicketCategory result = chatClient.prompt()
-        .system("Phân loại ticket. category thuộc BILLING, TECHNICAL hoặc OTHER. priority thuộc LOW, NORMAL hoặc HIGH.")
+        .system("Classify the ticket. category must be BILLING, TECHNICAL, or OTHER. priority must be LOW, NORMAL, or HIGH.")
         .user(ticketDescription)
         .call()
         .entity(TicketCategory.class);
 ```
 
-DTO giúp tầng ứng dụng làm việc với kiểu dữ liệu rõ ràng. Tuy nhiên, việc chuyển đổi thành công không chứng minh giá trị đúng. Cần kiểm tra:
+A DTO helps the application layer work with explicit data types. However, successful conversion does not prove the values are valid. You still need to check:
 
-- `category` và `priority` có thuộc tập giá trị được phép không.
-- Các trường bắt buộc có bị null hoặc rỗng không.
-- `reason` có nằm trong giới hạn độ dài và không chứa dữ liệu ngoài phạm vi không.
-- Kết quả có nhất quán với dữ kiện ticket và quy tắc nghiệp vụ không.
+- Whether `category` and `priority` belong to the allowed value sets.
+- Whether required fields are `null` or empty.
+- Whether `reason` is within length limits and contains no out-of-scope data.
+- Whether the result is consistent with ticket facts and business rules.
 
-Nếu dữ liệu không hợp lệ, trả lỗi nghiệp vụ hoặc yêu cầu làm rõ; không tự động thực hiện hành động dựa trên DTO chưa được xác thực.
+If the data is invalid, return a business error or request clarification; do not automatically execute actions based on an unvalidated DTO.
 
-## 6. Gắn options hoặc advisor cho lần gọi
+## 6. Attaching Options or Advisors to a Call
 
-`ChatClient` cho phép cấu hình options ngay trong chuỗi xây dựng request. Ví dụ:
+`ChatClient` allows configuring options directly within the request-building chain. For example:
 
 ```java
 import org.springframework.ai.openai.OpenAiChatOptions;
@@ -141,72 +141,72 @@ String label = chatClient.prompt()
                 .temperature(0.1)
                 .maxTokens(80)
                 .build())
-        .system("Chọn một nhãn hợp lệ: BUG, QUESTION hoặc REQUEST. Chỉ trả về nhãn.")
+        .system("Select one valid label: BUG, QUESTION, or REQUEST. Return only the label.")
         .user(ticketText)
         .call()
         .content();
 ```
 
-Đoạn minh họa cho thấy có thể gắn options theo request; API và các trường cụ thể cần đối chiếu phiên bản Spring AI cùng provider đang sử dụng. Nếu cần dùng options class chuyên biệt của provider, có thể truyền đối tượng đó qua `.options(...)`.
+This snippet shows attaching options per request; verify exact APIs and fields against the Spring AI version and provider in use. If you need a provider-specific options class, pass that object via `.options(...)`.
 
-Advisor đã đăng ký cho `ChatClient` cũng có thể tham gia trước và sau lời gọi, ví dụ bổ sung memory hoặc dữ liệu retrieval. Với lời gọi đồng bộ, advisor xử lý theo call flow của client. Khi có nhiều advisor, thứ tự có thể ảnh hưởng prompt cuối cùng và response; cần định nghĩa rõ thứ tự và tránh thêm cùng một ngữ cảnh hai lần.
+Advisors registered on `ChatClient` can also participate before and after the call, such as adding memory or retrieved data. For synchronous calls, advisors run along the client's call flow. When multiple advisors exist, ordering can affect the final prompt and response; define the order explicitly and avoid adding the same context twice.
 
-## 7. Call đồng bộ và stream khác nhau thế nào?
+## 7. How Synchronous call Differs from stream
 
-| Đặc điểm | `call()` | `stream()` |
+| Aspect | `call()` | `stream()` |
 | --- | --- | --- |
-| Kết quả | Chờ response hoàn chỉnh | Nhận các phần response theo thời gian |
-| Cách tiêu thụ | `content()`, `entity(...)`, `chatResponse()` | Flux hoặc luồng nội dung/response tùy API |
-| Trải nghiệm | Phù hợp khi cần kết quả cuối trước khi đi tiếp | Phù hợp khi muốn hiển thị dần |
-| Xử lý lỗi | Lỗi thường xuất hiện trong quá trình gọi trước khi trả kết quả | Lỗi có thể xảy ra sau khi một số chunk đã được phát |
-| Tài nguyên | Giữ luồng gọi chờ cho đến khi hoàn tất hoặc timeout | Cần quản lý subscription, hủy luồng và backpressure |
+| Result | Waits for complete response | Receives response parts over time |
+| Consumption | `content()`, `entity(...)`, `chatResponse()` | `Flux` or stream of content/responses depending on API |
+| Experience | Fits when the final result is needed before proceeding | Fits when progressive display is desired |
+| Error handling | Errors usually occur during the call before returning a result | Errors may occur after several chunks have already been emitted |
+| Resources | Holds the calling thread waiting until completion or timeout | Requires managing subscription, cancellation, and backpressure |
 
-Không nên dùng `call()` nếu endpoint cần phát nội dung dần cho giao diện. Ngược lại, nếu nghiệp vụ cần xác thực toàn bộ DTO hoặc quyết định trước khi trả response, lời gọi đồng bộ có thể đơn giản hơn.
+Do not use `call()` if an endpoint needs to stream content progressively to a UI. Conversely, if business logic must validate a complete DTO or make a decision before returning a response, a synchronous call can be simpler.
 
-## 8. Blocking và thread trong ứng dụng Spring Boot
+## 8. Blocking and Threads in Spring Boot Applications
 
-`call()` là thao tác blocking: thread gọi nó sẽ chờ I/O mạng và xử lý từ provider. Trong ứng dụng Spring MVC truyền thống, mô hình request-per-thread thường phù hợp nếu timeout và số thread được quản lý đúng.
+`call()` is a blocking operation: the calling thread waits for network I/O and provider processing. In a traditional Spring MVC application, the thread-per-request model is usually suitable if timeouts and thread pools are managed properly.
 
-Trong ứng dụng reactive, không gọi `.call()` trực tiếp trên event-loop thread vì thời gian chờ mạng có thể chặn xử lý các request khác. Hãy dùng API streaming/reactive phù hợp hoặc chuyển tác vụ blocking sang scheduler dành cho công việc blocking theo kiến trúc của ứng dụng.
+In a reactive application, do not call `.call()` directly on an event-loop thread because network wait times can block processing of other requests. Use the appropriate streaming/reactive API or offload blocking work to a scheduler dedicated to blocking tasks according to the application's architecture.
 
-Lời gọi đồng bộ cũng tiêu thụ tài nguyên trong lúc chờ. Cần giới hạn đồng thời, timeout và kích thước request; không để số request chờ provider tăng không giới hạn khi hệ thống quá tải.
+Synchronous calls also consume resources while waiting. Bound concurrency, timeouts, and request sizes; do not allow requests waiting on the provider to pile up unbounded when the system is overloaded.
 
-## 9. Timeout, retry và xử lý lỗi
+## 9. Timeouts, Retries, and Error Handling
 
-Lỗi có thể xuất hiện khi xác thực, kết nối, provider xử lý hoặc chuyển đổi kết quả. Nên phân loại lỗi thay vì bắt mọi exception rồi trả cùng một thông báo:
+Errors can arise during authentication, connection, provider processing, or result conversion. Classify errors rather than catching every exception and returning the same message:
 
-| Tình huống | Cách xử lý |
+| Situation | How to Handle |
 | --- | --- |
-| API key hoặc quyền không hợp lệ | Kiểm tra secret và quyền; không retry liên tục |
-| Model ID không hợp lệ | Kiểm tra cấu hình model và quyền truy cập |
-| Timeout hoặc lỗi mạng tạm thời | Dùng timeout hợp lý; chỉ retry có giới hạn với backoff khi thao tác có thể lặp an toàn |
-| Rate limit hoặc quota | Giảm tốc độ, xếp hàng hoặc trả lỗi có thể thử lại; theo dõi quota và ngân sách |
-| Provider 5xx | Có thể dùng retry có giới hạn hoặc circuit breaker theo chính sách vận hành |
-| Đầu ra rỗng hoặc không đúng schema | Xử lý như lỗi đầu ra; kiểm tra hoặc yêu cầu bổ sung thông tin |
+| Invalid API key or permissions | Check secrets and permissions; do not retry continuously |
+| Invalid model ID | Check model configuration and access permissions |
+| Timeout or transient network error | Use sensible timeouts; retry boundedly with backoff only when safe to repeat |
+| Rate limit or quota | Throttle, queue, or return a retryable error; monitor quota and budget |
+| Provider 5xx | May use bounded retries or a circuit breaker per operational policy |
+| Empty output or schema mismatch | Treat as an output error; validate or ask for more information |
 
-Đặt timeout ở tầng HTTP/provider theo khả năng cấu hình của starter đang dùng. Không giả định `call()` tự có timeout nghiệp vụ phù hợp. Retry có thể tạo thêm chi phí và kết quả khác vì model có tính không tất định. Với tool có tác động như tạo đơn hoặc gửi thông báo, cần idempotency và kiểm tra trạng thái trước khi lặp.
+Configure timeouts at the HTTP/provider layer according to what the active starter supports. Do not assume `call()` automatically enforces an appropriate business timeout. Retries can incur extra cost and yield different results because models are non-deterministic. For tools with side effects such as creating orders or sending notifications, enforce idempotency and check state before retrying.
 
-Ở tầng API, chuyển lỗi provider thành phản hồi phù hợp, không để lộ API key, header xác thực, stack trace hoặc dữ liệu nội bộ. Gắn correlation ID để truy vết giữa request nghiệp vụ và lần gọi model.
+At the API layer, translate provider errors into appropriate responses without exposing API keys, auth headers, stack traces, or internal data. Attach a correlation ID to trace between business requests and model calls.
 
-## 10. Kiểm thử lời gọi đồng bộ
+## 10. Testing Synchronous Calls
 
-Unit test nên tập trung vào logic ứng dụng và dùng mock/fake cho `ChatClient` hoặc `ChatModel` ở ranh giới thích hợp. Có thể kiểm tra:
+Unit tests should focus on application logic and use a mock/fake for `ChatClient` or `ChatModel` at the appropriate boundary. You can verify:
 
-1. Service tạo đúng system/user message và options.
-2. Service đọc đúng nội dung hoặc DTO từ response.
-3. Response rỗng, thiếu trường hoặc sai giá trị được xử lý rõ ràng.
-4. Exception từ provider được ánh xạ thành lỗi nghiệp vụ/API phù hợp.
-5. Quy tắc validation được áp dụng trước khi lưu hoặc thực thi hành động.
+1. The service constructs the expected system/user messages and options.
+2. The service reads content or DTOs properly from the response.
+3. Empty responses, missing fields, or invalid values are handled cleanly.
+4. Provider exceptions map to appropriate business/API errors.
+5. Validation rules are applied before persisting or executing actions.
 
-Integration test với provider thật nên chạy có kiểm soát credential, quota và ngân sách. Vì nội dung model có thể thay đổi giữa các lần chạy, hãy xác minh schema, nhãn, ràng buộc và chất lượng theo rubric thay vì so sánh toàn bộ câu chữ với một chuỗi cố định.
+Integration tests against a real provider should run with controlled credentials, quotas, and budgets. Because model wording can vary across runs, verify schemas, labels, constraints, and rubric-based quality rather than comparing full prose against a fixed string.
 
-## 11. Tự kiểm tra
+## 11. Self-Check
 
-1. `.call()` khác `.stream()` ở cách trả kết quả và sử dụng thread như thế nào?
-2. Vì sao `.call().content()` phù hợp với một số use case nhưng không đủ cho mọi trường hợp?
-3. Khi nào nên lấy `ChatResponse` thay vì chỉ lấy nội dung văn bản?
-4. Vì sao chuyển kết quả thành DTO không thay thế validation nghiệp vụ?
-5. Tại sao không nên gọi `.call()` trực tiếp trên event-loop thread của ứng dụng reactive?
-6. Những lỗi nào có thể retry và vì sao retry cần giới hạn?
+1. How does `.call()` differ from `.stream()` in how results are returned and threads are used?
+2. Why is `.call().content()` suitable for some use cases but insufficient for all scenarios?
+3. When should you retrieve `ChatResponse` instead of only text content?
+4. Why does mapping a result to a DTO not replace business validation?
+5. Why shouldn't `.call()` be called directly on a reactive application's event-loop thread?
+6. Which errors are safe to retry and why must retries be bounded?
 
-Sử dụng `call()` giúp service nhận kết quả hoàn chỉnh theo cách tuần tự, dễ tích hợp với các bước nghiệp vụ đồng bộ. Hãy chọn cách đọc response phù hợp, quản lý blocking và timeout, phân loại lỗi, rồi xác thực nội dung trước khi trả về hoặc dùng trong hệ thống.
+Using `call()` enables services to receive complete results sequentially, making it easy to integrate with synchronous business steps. Choose the right way to read responses, manage blocking and timeouts, classify errors, and validate content before returning or using it in the system.

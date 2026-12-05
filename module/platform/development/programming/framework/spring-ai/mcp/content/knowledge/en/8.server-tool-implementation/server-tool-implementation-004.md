@@ -1,62 +1,62 @@
-# Đăng ký tool bằng API lập trình của MCP Java SDK
+# Registering Tools via the MCP Java SDK Programmatic API
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Trong chương **Hiện thực và đăng ký công cụ phía server** của **SPRING_AI_MCP**, chúng ta tìm hiểu cách công bố công cụ bằng **API lập trình của MCP Java SDK**, tức tạo metadata, JSON Schema và handler bằng mã Java rồi đăng ký trực tiếp với MCP Server. Cách này phù hợp khi cần chủ động quản lý danh mục tool, đóng gói handler tùy biến hoặc kết nối một dịch vụ có sẵn với Model Context Protocol (MCP).
+In the **Server-Side Tool Implementation and Registration** chapter of **SPRING_AI_MCP**, we examine how to expose tools using the **MCP Java SDK programmatic API**—creating metadata, JSON Schema, and handlers in Java code and registering them directly with the MCP Server. This approach fits cases where you need explicit control over the tool catalog, custom handler packaging, or connecting an existing service to the Model Context Protocol (MCP).
 
-Sau bài, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt việc **đăng ký tool trực tiếp với MCP Java SDK** và cách khai báo `@Tool`/`ToolCallbackProvider` của Spring AI.
-- Giải thích vai trò của **`McpSchema.Tool`**, **`inputSchema`**, **tool specification**, **call handler**, **`McpServer`** và **transport provider**.
-- Phác thảo một **MCP Server đồng bộ** có tool đọc tồn kho, với đầu vào được mô tả bằng JSON Schema và kết quả theo hợp đồng MCP.
-- Nhận biết khi nào chọn **sync/async handler**, cách sử dụng kết quả công cụ và cơ chế báo lỗi.
-- Thiết kế chiến lược đăng ký khi khởi tạo hoặc quản lý danh mục công cụ trong quá trình chạy, có xét capabilities và tương thích client cũ.
-- Kiểm thử toàn bộ đường đi **`initialize` → `tools/list` → `tools/call`** qua MCP Client, bên cạnh việc thử trực tiếp logic Java.
+- Distinguish **direct tool registration with the MCP Java SDK** from Spring AI's `@Tool`/`ToolCallbackProvider` declaration approach.
+- Explain the roles of **`McpSchema.Tool`**, **`inputSchema`**, **tool specifications**, **call handlers**, **`McpServer`**, and **transport providers**.
+- Outline a **synchronous MCP Server** with an inventory lookup tool, featuring a JSON Schema-described input and an MCP-contract-compliant output.
+- Recognize when to choose **sync vs async handlers**, how to handle tool results, and how error reporting works.
+- Design a startup registration strategy or runtime catalog management, accounting for capabilities and backward client compatibility.
+- Test the full **`initialize` → `tools/list` → `tools/call`** path through an MCP Client, alongside direct Java logic tests.
 
-Bài học tập trung vào **lớp đăng ký tool phía server**, nhưng vẫn đặt trong hệ thống Spring AI sử dụng **MCP Client, `ChatClient`, resources, prompts, transport STDIO/HTTP và kiểm soát quyền truy cập**. MCP Java SDK có nhiều dòng phát hành; **tên lớp, constructor, builder, hình dạng request handler và API cập nhật tool có thể thay đổi**. Vì vậy, các đoạn code gọi trực tiếp SDK dưới đây được trình bày theo **mẫu API minh họa** và phải đối chiếu với phiên bản dependency trong dự án trước khi build. Những quy tắc về hợp đồng tool và trách nhiệm kiểm tra vẫn áp dụng độc lập với phiên bản.
+This lesson focuses on the **server-side tool registration layer**, while still framing it inside a Spring AI system using **MCP Client, `ChatClient`, resources, prompts, STDIO/HTTP transports, and access control**. The MCP Java SDK has multiple release lines; **class names, constructors, builders, request handler shapes, and tool update APIs may change**. Therefore, the direct SDK code snippets below are presented as **illustrative API patterns** and must be checked against your project's pinned dependency versions before building. The tool contract principles and verification responsibilities apply regardless of version.
 
-## 1. Vì sao cần API lập trình khi Spring AI đã có `@Tool`?
+## 1. Why Need a Programmatic API When Spring AI Already Has `@Tool`?
 
-Cách thường gặp trong Spring AI là viết một phương thức Java:
+The common approach in Spring AI is writing a Java method:
 
 ```java
-@Tool(name = "lookup_stock", description = "Tra cứu tồn kho theo SKU")
+@Tool(name = "lookup_stock", description = "Look up inventory stock by SKU")
 public StockView lookupStock(String sku) {
     return inventory.lookupVisibleSku(sku);
 }
 ```
 
-Sau đó tạo `MethodToolCallbackProvider` và để Spring AI MCP Server starter công bố callback. Đây là lựa chọn tiện lợi khi tool gắn trực tiếp với method nghiệp vụ.
+Then creating a `MethodToolCallbackProvider` and letting the Spring AI MCP Server starter publish the callbacks. This is convenient when tools map directly to business methods.
 
-**API lập trình của MCP Java SDK** giải quyết một bài toán khác: bạn muốn **tự tạo định nghĩa công cụ và handler rồi đưa chúng vào server** mà không yêu cầu mỗi tool xuất phát từ một Java method có annotation. Những nhu cầu thực tế gồm:
+The **MCP Java SDK programmatic API** solves a different problem: you want to **construct tool definitions and handlers yourself and feed them into the server** without requiring every tool to originate from an annotated Java method. Practical needs include:
 
-- Tạo danh mục tools từ cấu hình nghiệp vụ hoặc plugin được cho phép.
-- Kiểm soát chính xác tên tool, mô tả, input schema và cách đóng gói kết quả.
-- Tích hợp nhiều nguồn dữ liệu dưới một giao diện MCP ổn định.
-- Dùng MCP SDK trực tiếp, không phụ thuộc vào cơ chế quét annotation của Spring AI.
-- Xây server có logic đăng ký hoặc thay đổi danh mục công cụ theo chính sách vận hành.
+- Generating a tool catalog from business configuration or approved plugins.
+- Controlling exact tool names, descriptions, input schemas, and result packaging.
+- Integrating multiple data sources behind one stable MCP interface.
+- Using the MCP SDK directly without relying on Spring AI's annotation scanning.
+- Building servers whose tool catalog registration or updates follow operational policies.
 
-| Tiêu chí | Spring AI `@Tool` / callback provider | MCP Java SDK programmatic |
+| Criterion | Spring AI `@Tool` / callback provider | MCP Java SDK programmatic |
 | --- | --- | --- |
-| Nguồn hợp đồng | Annotation và kiểu Java; SDK sinh schema theo khả năng hỗ trợ. | Metadata và JSON Schema được mô tả tường minh bằng Java API. |
-| Nơi chứa handler | Phương thức Java được đánh dấu `@Tool`. | Hàm callback/handler nằm trong tool specification. |
-| Đăng ký | `ToolCallbackProvider` và tích hợp MCP Server starter. | Truyền tool specifications cho MCP Server builder hoặc API đăng ký của server. |
-| Độ kiểm soát schema | Thuận tiện nhưng phụ thuộc schema generator/annotation. | Có thể kiểm soát schema chi tiết hơn nếu API phiên bản hỗ trợ. |
-| Chi phí triển khai | Ít code. | Nhiều code và trách nhiệm vòng đời/validation hơn. |
-| Phù hợp | Tool nghiệp vụ cố định trong ứng dụng Spring. | Tool tạo động, adapter, catalog, yêu cầu giao thức tùy biến. |
+| Contract source | Annotations and Java types; SDK generates schema per supported features. | Metadata and JSON Schema described explicitly via Java API. |
+| Handler location | Java method annotated with `@Tool`. | Callback/handler function inside the tool specification. |
+| Registration | `ToolCallbackProvider` and MCP Server starter integration. | Pass tool specifications to MCP Server builder or server registration API. |
+| Schema control | Convenient, though dependent on schema generator/annotations. | Finer-grained schema control if supported by version API. |
+| Implementation effort | Less boilerplate code. | More code and lifecycle/validation responsibility. |
+| Best suited for | Fixed business tools in a Spring application. | Dynamically generated tools, adapters, catalogs, custom protocol needs. |
 
-Hai cách có thể hướng tới cùng một hợp đồng MCP. **MCP Client không cần biết tool được xây từ annotation hay từ Java SDK**; client chỉ quan tâm server công bố metadata gì trong `tools/list` và xử lý `tools/call` như thế nào.
+Both approaches can target the exact same MCP contract. **An MCP Client does not care whether a tool was built from annotations or the Java SDK**; the client only cares what metadata the server publishes in `tools/list` and how it handles `tools/call`.
 
-Cần tránh **đăng ký trùng tên tool** khi kết hợp callback Spring AI với tool do MCP SDK đăng ký trực tiếp. Nếu startup code đã tạo một MCP Server riêng, không mặc định bật thêm starter tự tạo server thứ hai trên cùng transport/endpoint.
+Avoid **registering duplicate tool names** when combining Spring AI callbacks with tools registered directly via the MCP SDK. If startup code already constructs a dedicated MCP Server, do not leave starter auto-configuration enabled to spin up a second server on the same transport/endpoint.
 
-## 2. Các thành phần trong đăng ký tool của MCP Java SDK
+## 2. Components in MCP Java SDK Tool Registration
 
-Luồng kiến trúc:
+Architecture flow:
 
 ```mermaid
 flowchart LR
-    A["Thông tin nghiệp vụ<br/>tên tool, mô tả"] --> T["McpSchema.Tool<br/>inputSchema"]
-    V["Validation + nghiệp vụ"] --> H["Call handler"]
+    A["Business info<br/>tool name, description"] --> T["McpSchema.Tool<br/>inputSchema"]
+    V["Validation + business logic"] --> H["Call handler"]
     T --> S["Tool specification"]
     H --> S
     S --> B["McpServer builder<br/>serverInfo, capabilities"]
@@ -65,34 +65,34 @@ flowchart LR
     C["MCP Client / ChatClient"] <-->|"MCP JSON-RPC"| RUN
 ```
 
-Các khái niệm chính:
+Key components:
 
-| Thành phần | Nhiệm vụ | Điểm cần kiểm tra |
+| Component | Responsibility | What to Verify |
 | --- | --- | --- |
-| **`McpSchema.Tool`** | Mô tả công cụ được xuất bản: tên, mô tả, schema đầu vào và metadata được phiên bản hỗ trợ. | Tên ổn định, mô tả đủ rõ, schema khớp handler. |
-| **`inputSchema`** | JSON Schema mô tả object đối số trong `tools/call`. | `type`, `properties`, `required`, enum, array, giới hạn kiểu/dữ liệu. |
-| **`SyncToolSpecification` / `AsyncToolSpecification`** | Gắn metadata của tool với handler thực thi. | Loại handler phù hợp kiểu server, lỗi trả về an toàn. |
-| **Call handler** | Nhận đối số và ngữ cảnh trao đổi từ MCP SDK rồi gọi service nghiệp vụ. | Validate, xác thực, phân quyền, giới hạn tác động, thời gian. |
-| **`McpServer.sync(...)` / `McpServer.async(...)`** | Xây một MCP Server đồng bộ hoặc bất đồng bộ trên transport được cấp. | Capabilities đúng, vòng đời khởi tạo/đóng rõ ràng. |
-| **Transport provider** | Giao tiếp MCP qua STDIO hoặc HTTP. | Framing JSON-RPC, headers/session với HTTP, stdout sạch với STDIO. |
-| **`CallToolResult`** | Trả nội dung tool hoặc dấu hiệu lỗi thực thi theo hợp đồng MCP. | Không lộ dữ liệu nhạy cảm, phân biệt lỗi nghiệp vụ với lỗi giao thức. |
+| **`McpSchema.Tool`** | Describes the published tool: name, description, input schema, and version-supported metadata. | Stable name, clear description, schema matches handler. |
+| **`inputSchema`** | JSON Schema describing the arguments object in `tools/call`. | `type`, `properties`, `required`, enums, arrays, type/data bounds. |
+| **`SyncToolSpecification` / `AsyncToolSpecification`** | Binds tool metadata to the execution handler. | Handler type matches server mode, safe error returns. |
+| **Call handler** | Receives arguments and exchange context from MCP SDK and invokes the business service. | Validation, authentication, authorization, side-effect limits, timeouts. |
+| **`McpServer.sync(...)` / `McpServer.async(...)`** | Builds a sync or async MCP Server on the provided transport. | Accurate capabilities, clear init/shutdown lifecycle. |
+| **Transport provider** | Communicates MCP over STDIO or HTTP. | JSON-RPC framing, HTTP headers/sessions, clean stdout for STDIO. |
+| **`CallToolResult`** | Returns tool content or execution error indicator per MCP contract. | No sensitive data leaked, business errors separated from protocol errors. |
 
-Một **tool specification** là sự kết hợp của hai thứ cần đi cùng nhau:
+A **tool specification** pairs two things that must stay aligned:
 
-1. **Hợp đồng công bố:** “Tên tool là gì, dùng để làm gì, đối số hợp lệ trông ra sao?”
-2. **Cơ chế thực thi:** “Khi client gọi đúng tool này, server làm gì với đối số và trả lại gì?”
+1. **Published contract:** "What is the tool's name, what does it do, and what do valid arguments look like?"
+2. **Execution mechanism:** "When a client calls this tool, what does the server do with the arguments and what does it return?"
 
-Nếu công bố schema yêu cầu `sku` là chuỗi nhưng handler lại đọc `productId`, việc đăng ký có thể vẫn thành công; lỗi chỉ xuất hiện khi gọi thực tế. Vì vậy, cần kiểm thử cả **schema công bố** lẫn **handler chạy**.
+If the published schema requires `sku` as a string while the handler reads `productId`, registration may still succeed; the failure only surfaces at runtime. Therefore, test both **the published schema** and **the running handler**.
 
-## 3. Thiết kế hợp đồng tool trước khi viết Java
+## 3. Designing the Tool Contract Before Writing Java
 
-Ví dụ xuyên suốt là công cụ **`lookup_stock`**, tra cứu số lượng tồn kho có thể xem của một sản phẩm. Một yêu cầu có thể chứa:
+The running example is the **`lookup_stock`** tool, which looks up the viewable inventory quantity of a product. A request may contain:
 
-- `sku`: mã sản phẩm, bắt buộc, dạng `"BOOK-01"`.
-- `warehouse`: mã kho, tùy chọn, chỉ chấp nhận `"HCM"` hoặc `"HAN"`.
-- `includeReserved`: tùy chọn, giá trị boolean; mặc định nghiệp vụ là `false`.
+- `sku`: product code, required, e.g. `"BOOK-01"`.
+- `warehouse`: warehouse code, optional, accepts only `"HCM"` or `"HAN"`.
+- `includeReserved`: optional boolean; business default is `false`.
 
-### Đầu vào JSON Schema
+### Input JSON Schema
 
 ```json
 {
@@ -101,16 +101,16 @@ Ví dụ xuyên suốt là công cụ **`lookup_stock`**, tra cứu số lượn
     "sku": {
       "type": "string",
       "pattern": "^[A-Z0-9-]{3,32}$",
-      "description": "Mã sản phẩm, ví dụ BOOK-01"
+      "description": "Product SKU, e.g., BOOK-01"
     },
     "warehouse": {
       "type": "string",
       "enum": ["HCM", "HAN"],
-      "description": "Kho muốn tra cứu; bỏ trống để tổng hợp kho được phép xem"
+      "description": "Warehouse to query; omit to aggregate across permitted warehouses"
     },
     "includeReserved": {
       "type": "boolean",
-      "description": "Có tính hàng đang giữ chỗ hay không; mặc định false"
+      "description": "Whether to include reserved stock; defaults to false"
     }
   },
   "required": ["sku"],
@@ -118,7 +118,7 @@ Ví dụ xuyên suốt là công cụ **`lookup_stock`**, tra cứu số lượn
 }
 ```
 
-Các payload hợp lệ theo schema:
+Payloads valid under the schema:
 
 ```json
 {"sku":"BOOK-01"}
@@ -128,7 +128,7 @@ Các payload hợp lệ theo schema:
 {"sku":"BOOK-01","warehouse":"HCM","includeReserved":true}
 ```
 
-Các payload không hợp lệ:
+Invalid payloads:
 
 ```json
 {"warehouse":"HCM"}
@@ -142,20 +142,20 @@ Các payload không hợp lệ:
 {"sku":"BOOK-01","includeReserved":"true"}
 ```
 
-Bảng ý nghĩa:
+Semantics table:
 
-| Đối số | Quy tắc | Lỗi cần tránh |
+| Argument | Rule | Pitfall to Avoid |
 | --- | --- | --- |
-| `sku` | Chuỗi bắt buộc, kiểm tra định dạng và độ dài. | Để chuỗi rỗng, dấu cách hoặc SKU quá dài qua service. |
-| `warehouse` | Chuỗi enum tùy chọn. | Tự biến một giá trị kho không biết thành quyền xem tất cả kho. |
-| `includeReserved` | Boolean tùy chọn. | Coi chuỗi `"true"` là boolean hoặc suy ra quyền riêng từ tham số. |
-| Trường ngoài schema | `additionalProperties: false`. | Nhận một `userId` giả mạo rồi dùng làm danh tính truy cập. |
+| `sku` | Required string, check format and length. | Passing empty string, whitespace, or overly long SKUs to service. |
+| `warehouse` | Optional enum string. | Treating an unknown warehouse value as permission to view all warehouses. |
+| `includeReserved` | Optional boolean. | Treating string `"true"` as boolean or inferring extra privileges from parameter. |
+| Extra fields | `additionalProperties: false`. | Accepting a spoofed `userId` and using it as caller identity. |
 
-**Lưu ý:** từ `required` chỉ xác định trường có được phép vắng mặt hay không. Nó **không** có nghĩa giá trị `null` được chấp nhận. Ví dụ `warehouse` có `type: "string"`; khi đã gửi `"warehouse": null` thì request không phù hợp schema này, dù trường tùy chọn. Giá trị mặc định cũng cần do handler/service thực hiện, không được trông chờ mọi bộ validator tự điền.
+**Note:** `required` only governs whether a field may be omitted. It does **not** mean `null` is accepted. For instance, `warehouse` has `type: "string"`; sending `"warehouse": null` violates this schema even though the field is optional. Default values must also be applied by the handler/service rather than relying on validators to fill them in.
 
-### Hợp đồng kết quả
+### Result Contract
 
-Giả sử server trả dữ liệu đã được phép công bố:
+Suppose the server returns permitted data:
 
 ```json
 {
@@ -166,15 +166,15 @@ Giả sử server trả dữ liệu đã được phép công bố:
 }
 ```
 
-Trong MCP, tool result có thể được biểu diễn bằng **`content`** (chẳng hạn văn bản) và, ở các phiên bản hỗ trợ, dữ liệu **`structuredContent`**. Phải kiểm tra kiểu kết quả thực tế mà SDK/server công bố. Nếu host cần parse dữ liệu bằng máy, nên có hợp đồng đầu ra ổn định và test riêng; đừng dựa vào việc LLM đọc một câu văn tùy ý rồi đoán các trường.
+In MCP, tool results can be represented via **`content`** (such as text) and, in supporting versions, **`structuredContent`**. Verify the exact result shape exposed by your SDK/server. If the host needs machine-parseable output, establish a stable output contract and test it explicitly rather than relying on an LLM to parse arbitrary prose.
 
-## 4. Lắp ghép Java SDK: metadata, handler và server
+## 4. Assembling the Java SDK: Metadata, Handler, and Server
 
-Các API dưới đây giới thiệu **trình tự xây dựng** mà lập trình viên cần thực hiện. MCP Java SDK phát hành qua nhiều dòng và có thay đổi giữa constructor, builder, cách nhận đối số handler và phần JSON Schema. Vì vậy, mã ghi rõ **mẫu minh họa cấp API**; khi đưa vào codebase, tra phương thức/constructor đúng của **bản `io.modelcontextprotocol` được pin trong dự án**. Mục tiêu là hiểu trách nhiệm của các đối tượng, không khẳng định một đoạn mã duy nhất biên dịch ở mọi phiên bản.
+The APIs below introduce the **construction sequence** a developer follows. The MCP Java SDK evolves across release lines with changes to constructors, builders, handler argument shapes, and JSON Schema handling. Thus, snippets are marked as **API-level patterns**; when integrating into a codebase, verify exact methods/constructors in your **pinned `io.modelcontextprotocol` version**. The goal is understanding each object's responsibility rather than claiming a single snippet compiles unchanged across all versions.
 
-### 4.1. Mô tả tool bằng `McpSchema.Tool`
+### 4.1. Describing the Tool with `McpSchema.Tool`
 
-Các namespace API MCP Java SDK thường gặp:
+Common MCP Java SDK API namespaces:
 
 ```java
 import io.modelcontextprotocol.server.McpServer;
@@ -183,35 +183,35 @@ import io.modelcontextprotocol.server.McpSyncServer;
 import io.modelcontextprotocol.spec.McpSchema;
 ```
 
-Với API builder trong các dòng SDK có hỗ trợ, ý tưởng xây metadata là:
+With builder APIs in supporting SDK lines, metadata construction looks like:
 
 ```java
-// MẪU API: tên phương thức có thể thay đổi theo MCP Java SDK version.
+// API PATTERN: method names may vary by MCP Java SDK version.
 McpSchema.Tool tool = McpSchema.Tool.builder()
         .name("lookup_stock")
-        .description("Tra cứu tồn kho mà người gọi được quyền xem")
+        .description("Look up inventory stock the caller is permitted to view")
         .inputSchema(
-            // JsonSchema được khởi tạo từ properties + required
-            // theo API của phiên bản SDK đang dùng.
+            // JsonSchema is constructed from properties + required
+            // according to the SDK version's API.
             stockInputSchema
         )
         .build();
 ```
 
-Ở đây `stockInputSchema` biểu thị đối tượng schema Java được xây từ JSON Schema ở mục trước. Một số phiên bản SDK sử dụng `McpSchema.JsonSchema` với builder/constructor, phiên bản khác có phương thức chuyển từ map hoặc cấu trúc schema khác. **Không nhầm một `Map<String,Object>` JSON thô với kiểu đối tượng `JsonSchema` mà API builder cụ thể yêu cầu.**
+Here `stockInputSchema` represents the Java schema object built from the JSON Schema in the previous section. Some SDK versions use `McpSchema.JsonSchema` with a builder/constructor, while others provide conversion from maps or other schema structures. **Do not confuse a raw JSON `Map<String,Object>` with the typed `JsonSchema` object required by a specific builder API.**
 
-Trong triển khai thực tế, cần xác định:
+In actual implementation, verify:
 
-- API tương ứng để tạo `McpSchema.Tool`.
-- Kiểu input schema mà builder/constructor nhận.
-- Keyword JSON Schema nào được serialize đúng; đặc biệt `pattern`, `enum` và `additionalProperties`.
-- Cách metadata của `annotations` hoặc `outputSchema` (nếu có) được phiên bản MCP xử lý.
+- The corresponding API to construct `McpSchema.Tool`.
+- The input schema type expected by the builder/constructor.
+- Which JSON Schema keywords serialize accurately, especially `pattern`, `enum`, and `additionalProperties`.
+- How `annotations` or `outputSchema` metadata (if any) are handled by your MCP version.
 
-Sau khi tạo server, `tools/list` mới là nguồn kiểm chứng chính xác schema mà client nhìn thấy.
+Once the server is built, `tools/list` is the authoritative verification of the schema clients see.
 
-### 4.2. Viết logic nghiệp vụ tách khỏi MCP
+### 4.2. Writing Business Logic Decoupled from MCP
 
-Để handler dễ kiểm thử và không phụ thuộc cách SDK giao đối số, tách logic vào lớp Java độc lập. Ví dụ:
+To keep the handler testable and independent of how the SDK passes arguments, extract logic into a standalone Java class. Example:
 
 ```java
 import java.util.Map;
@@ -231,7 +231,7 @@ public final class StockQuery {
         Object rawSku = args.get("sku");
         if (!(rawSku instanceof String sku)
                 || !sku.matches("[A-Z0-9-]{3,32}")) {
-            throw new IllegalArgumentException("sku không hợp lệ");
+            throw new IllegalArgumentException("Invalid sku");
         }
 
         Object rawWarehouse = args.get("warehouse");
@@ -239,7 +239,7 @@ public final class StockQuery {
         if (rawWarehouse != null) {
             if (!(rawWarehouse instanceof String wh)
                     || !WAREHOUSES.contains(wh)) {
-                throw new IllegalArgumentException("warehouse không hợp lệ");
+                throw new IllegalArgumentException("Invalid warehouse");
             }
             warehouse = (String) rawWarehouse;
         }
@@ -249,61 +249,61 @@ public final class StockQuery {
         if (rawReserved != null) {
             if (!(rawReserved instanceof Boolean flag)) {
                 throw new IllegalArgumentException(
-                    "includeReserved phải là boolean");
+                    "includeReserved must be a boolean");
             }
             includeReserved = (Boolean) rawReserved;
         }
 
         if (!args.keySet().stream().allMatch(
                 Set.of("sku", "warehouse", "includeReserved")::contains)) {
-            throw new IllegalArgumentException("Có trường ngoài hợp đồng");
+            throw new IllegalArgumentException("Unexpected field outside contract");
         }
 
-        // Quan trọng: principal phải do hạ tầng xác thực cung cấp.
+        // Important: principal must be supplied by the authentication infrastructure.
         return inventory.findVisibleTo(
                 caller, sku, warehouse, includeReserved);
     }
 }
 ```
 
-Các kiểu `InventoryService`, `StockResult` và `Caller` là **kiểu nghiệp vụ do ứng dụng tự định nghĩa**. `Caller` không được khởi tạo từ `args.get("userId")`, nội dung prompt hoặc dữ liệu do mô hình gửi. Nó phải đến từ danh tính được xác thực, hoặc từ một tài khoản dịch vụ đã bị giới hạn quyền phù hợp với kiến trúc.
+`InventoryService`, `StockResult`, and `Caller` are **application-defined domain types**. `Caller` must never be constructed from `args.get("userId")`, prompt contents, or model-sent fields. It must come from an authenticated identity, or from a tightly scoped service account appropriate to the architecture.
 
-Mẫu trên cho thấy kiểm tra đối số vẫn thực hiện ở server, kể cả khi metadata tool có schema. Nếu muốn **phân biệt trường vắng mặt và trường có `null`**, phải dùng `containsKey(...)`: với `Map#get`, cả hai trường hợp đều có thể trả `null`. Ví dụ đang dùng `null` như không gửi đối số cho mục đích giải thích, nhưng schema mục 3 **không cho phép null**; thực tế nên từ chối `null` tường minh nếu cần tuân thủ nghiêm hợp đồng.
+The pattern above shows that argument validation still runs on the server, even when tool metadata carries a schema. If you need to **distinguish an omitted field from a `null` field**, use `containsKey(...)`: with `Map#get`, both cases can return `null`. The example treats `null` as omitted for illustration, yet the Section 3 schema **forbids null**; in production, explicitly reject `null` when strict contract compliance is needed.
 
-### 4.3. Tạo tool specification và call handler
+### 4.3. Creating the Tool Specification and Call Handler
 
-Đây là chỗ MCP Java SDK nối `McpSchema.Tool` với hàm xử lý. Mẫu API đồng bộ:
+This is where the MCP Java SDK binds `McpSchema.Tool` to the handler function. Synchronous API pattern:
 
 ```java
-// MẪU API: biểu diễn vai trò, điều chỉnh signature theo SDK version.
+// API PATTERN: illustrates role, adjust signature per SDK version.
 McpServerFeatures.SyncToolSpecification lookupSpec =
     McpServerFeatures.SyncToolSpecification.builder()
         .tool(tool)
         .callHandler((exchange, request) -> {
 
-            // Phiên bản SDK quyết định handler nhận CallToolRequest
-            // hay map arguments trực tiếp.
+            // SDK version determines whether handler receives CallToolRequest
+            // or the arguments map directly.
             Map<String, Object> args = readArguments(request);
 
             Caller caller = resolveTrustedCaller(exchange);
             StockResult result = stockQuery.lookup(args, caller);
 
-            // Phải dùng factory/builder CallToolResult đúng SDK version.
+            // Must use CallToolResult factory/builder matching the SDK version.
             return textToolResult(result.toPublicJson());
         })
         .build();
 ```
 
-Các hàm `readArguments(...)`, `resolveTrustedCaller(...)` và `textToolResult(...)` trong mẫu trên là **adapter giả định**, không phải hàm tiêu chuẩn của SDK. Bạn cần hiện thực chúng bằng API của phiên bản đang dùng và chính sách bảo mật của ứng dụng. Ví dụ `textToolResult` nên tạo `McpSchema.CallToolResult` chứa `McpSchema.TextContent` hoặc dạng structured result được hỗ trợ. Không đưa trực tiếp `StockResult` tùy ý vào handler nếu chữ ký yêu cầu `CallToolResult`.
+`readArguments(...)`, `resolveTrustedCaller(...)`, and `textToolResult(...)` above are **hypothetical adapter helpers**, not standard SDK methods. Implement them using your pinned SDK version's API and your application's security policy. For instance, `textToolResult` should construct a `McpSchema.CallToolResult` containing `McpSchema.TextContent` or a supported structured result. Do not return an arbitrary `StockResult` directly from the handler if the signature expects `CallToolResult`.
 
-Trong một số SDK đời trước, callback nhận đối số dưới dạng `Map<String,Object>` trực tiếp; các SDK khác có tham số request chứa `arguments()`. Hãy dùng đúng chữ ký của `SyncToolSpecification` tại nơi build. **Khác biệt chữ ký API không thay đổi hợp đồng JSON-RPC `tools/call` mà client gửi.**
+In some earlier SDK lines, callbacks took `Map<String,Object>` arguments directly; others pass a request object exposing `arguments()`. Use the exact signature of `SyncToolSpecification` at build time. **API signature differences do not alter the `tools/call` JSON-RPC contract sent by clients.**
 
-### 4.4. Xây server và công bố tool
+### 4.4. Building the Server and Publishing the Tool
 
-Mẫu lắp ghép:
+Assembly pattern:
 
 ```java
-// MẪU API: transportProvider và lookupSpec được tạo ở bước trước.
+// API PATTERN: transportProvider and lookupSpec created in previous steps.
 McpSyncServer server = McpServer.sync(transportProvider)
         .serverInfo("stock-mcp-server", "1.0.0")
         .capabilities(
@@ -315,29 +315,29 @@ McpSyncServer server = McpServer.sync(transportProvider)
         .build();
 ```
 
-Một số SDK cung cấp `tool(lookupSpec)` hoặc `tools(List<...>)` với cách đặt tên/constructor khác. **Khai báo tools capability là phần công bố khả năng**, còn việc truyền specification là **đăng ký một tool cụ thể**. Chỉ đặt `tools(true)` mà không có `lookupSpec` không làm xuất hiện tool `lookup_stock`.
+Some SDKs offer `tool(lookupSpec)` or `tools(List<...>)` with different naming or constructors. **Declaring the tools capability advertises the feature**, while passing specifications **registers concrete tools**. Setting `tools(true)` without `lookupSpec` will not make `lookup_stock` appear.
 
-Mã trên giả định đã có `transportProvider` tương thích, ví dụ provider STDIO của MCP Java SDK. Nếu dùng HTTP, provider và cách cấu hình endpoint khác đi, còn logic `tool → handler → server` vẫn là cốt lõi.
+The code above assumes a compatible `transportProvider`, such as the MCP Java SDK STDIO provider. With HTTP, the provider and endpoint setup differ, while the `tool → handler → server` core stays the same.
 
-**Quản lý vòng đời:** server cần được khởi tạo một lần cho một transport/kết nối theo thiết kế, được đóng theo API SDK khi tiến trình/ứng dụng dừng và tránh đăng ký cùng tên tool nhiều lần. Khi dùng trong Spring Boot, có thể đặt lifecycle này vào bean được quản lý bởi Spring, nhưng phải quyết định rõ server do **starter** hay do **builder viết tay** tạo, để không trùng endpoint hoặc transport.
+**Lifecycle management:** the server should be initialized once per transport/connection by design, closed via the SDK API on process/application shutdown, and protected against registering the same tool name twice. Inside Spring Boot, this lifecycle can live in a Spring-managed bean, provided you clearly decide whether the server is built by **the starter** or **your manual builder** to avoid duplicate endpoints or transports.
 
-### 4.5. Phân biệt metadata và handler bằng một phép thử
+### 4.5. Distinguishing Metadata vs Handler with a Quick Thought Experiment
 
-Nếu bạn thay đổi:
+If you change:
 
 ```java
 .name("lookup_stock")
 ```
 
-thành `lookup_inventory`, nhưng MCP Client vẫn gọi `lookup_stock`, request có thể bị từ chối do tool không tồn tại. Đây là lỗi hợp đồng công bố.
+to `lookup_inventory`, while an MCP Client still calls `lookup_stock`, requests will be rejected because the tool does not exist. That is a **published contract** break.
 
-Nếu giữ tên `lookup_stock` và đổi cách handler tính số tồn kho từ “có thể bán” sang “tất cả, gồm đã giữ”, client vẫn tìm được tool nhưng nhận dữ liệu sai ý nghĩa. Đây là lỗi **hợp đồng ngữ nghĩa**. Cả hai đều cần xét tương thích ngược.
+If you keep `lookup_stock` yet change the handler from "sellable stock" to "total stock including reserved", clients still find the tool but receive data with altered meaning. That is a **semantic contract** break. Both require backward-compatibility consideration.
 
-## 5. Một lời gọi MCP từ client đi vào handler thế nào?
+## 5. How an MCP Call from a Client Reaches the Handler
 
-Sau khi transport và server sẵn sàng, MCP Client thực hiện khởi tạo và truy xuất danh sách tools. Các thông điệp JSON-RPC điển hình:
+Once transport and server are ready, the MCP Client completes initialization and fetches the tool list. Typical JSON-RPC messages:
 
-### Khám phá công cụ
+### Tool Discovery
 
 ```json
 {
@@ -348,7 +348,7 @@ Sau khi transport và server sẵn sàng, MCP Client thực hiện khởi tạo 
 }
 ```
 
-Một phần response minh họa:
+Illustrative partial response:
 
 ```json
 {
@@ -358,7 +358,7 @@ Một phần response minh họa:
     "tools": [
       {
         "name": "lookup_stock",
-        "description": "Tra cứu tồn kho mà người gọi được quyền xem",
+        "description": "Look up inventory stock the caller is permitted to view",
         "inputSchema": {
           "type": "object",
           "properties": {
@@ -377,9 +377,9 @@ Một phần response minh họa:
 }
 ```
 
-Đây là response **rút gọn để nhìn luồng**, chưa chứa mọi ràng buộc của schema ở mục 3. Khi kiểm thử, cần so sánh output thực tế của `tools/list` với **schema đầy đủ**, không dựa vào ví dụ rút gọn.
+This is a **condensed response to show flow**, omitting full constraints from the Section 3 schema. When testing, compare actual `tools/list` output against the **complete schema**, not condensed examples.
 
-### Gọi tool đã đăng ký
+### Calling the Registered Tool
 
 ```json
 {
@@ -396,7 +396,7 @@ Một phần response minh họa:
 }
 ```
 
-Một dạng result hợp lệ có thể là:
+A valid result shape might be:
 
 ```json
 {
@@ -414,9 +414,9 @@ Một dạng result hợp lệ có thể là:
 }
 ```
 
-Server có thể trả dữ liệu có cấu trúc ở kênh được phiên bản hỗ trợ. Ví dụ trên dùng text content để dễ theo dõi. Không mặc định mọi MCP Client sẽ hiểu một chuỗi JSON nằm trong `text` như một object có kiểu; nếu host cần dữ liệu có cấu trúc, hãy khai báo/kiểm thử output contract phù hợp.
+The server can return structured data through channels supported by the version. The example above uses text content for readability. Never assume every MCP Client treats a JSON string inside `text` as a typed object; if the host requires structured data, declare and test an appropriate output contract.
 
-### Sơ đồ thứ tự
+### Sequence Diagram
 
 ```mermaid
 sequenceDiagram
@@ -424,36 +424,36 @@ sequenceDiagram
     participant S as MCP Server
     participant H as Tool handler
     participant D as InventoryService
-    C->>S: initialize và hoàn tất phiên
+    C->>S: initialize and complete session
     C->>S: tools/list
     S-->>C: lookup_stock + inputSchema
     C->>S: tools/call(lookup_stock, arguments)
-    S->>H: Dispatch handler của lookupSpec
-    H->>H: Đọc đối số, kiểm tra hợp đồng
-    H->>D: Tra cứu theo caller đã xác thực
-    D-->>H: Dữ liệu được phép xem
+    S->>H: Dispatch lookupSpec handler
+    H->>H: Read arguments, validate contract
+    H->>D: Query by authenticated caller
+    D-->>H: Permitted data
     H-->>S: CallToolResult
     S-->>C: JSON-RPC tool result
 ```
 
-Công cụ được công bố và thực thi tại MCP Server, **không nhất thiết có mô hình AI trong cùng tiến trình**. Nếu MCP Client được nối với Spring AI `ChatClient`, mô hình đề xuất tên tool và đối số; host quyết định lời gọi có được phép đi tiếp hay không.
+Tools are published and executed on the MCP Server, **which does not need an AI model in the same process**. When an MCP Client connects to Spring AI `ChatClient`, the model proposes the tool name and arguments; the host decides whether the call proceeds.
 
-## 6. Đồng bộ và bất đồng bộ trong Java SDK
+## 6. Synchronous and Asynchronous in the Java SDK
 
-MCP Java SDK thường có đường xây **sync server** và **async server**, với các tool specification tương ứng. Chọn đúng kiểu giúp hệ thống kiểm soát tác vụ chặn luồng, đồng thời và phản hồi chậm.
+The MCP Java SDK typically offers **sync server** and **async server** builders with matching tool specifications. Choosing the right model helps control blocking, concurrency, and slow responses.
 
-| Khía cạnh | Đồng bộ | Bất đồng bộ |
+| Aspect | Synchronous | Asynchronous |
 | --- | --- | --- |
-| API khởi tạo thường gặp | `McpServer.sync(...)`, `McpSyncServer`. | `McpServer.async(...)`, `McpAsyncServer`. |
+| Common startup API | `McpServer.sync(...)`, `McpSyncServer`. | `McpServer.async(...)`, `McpAsyncServer`. |
 | Tool specification | `SyncToolSpecification`. | `AsyncToolSpecification`. |
-| Giá trị handler | Thường trả kết quả trực tiếp. | Thường trả kiểu bất đồng bộ, ví dụ `Mono<CallToolResult>` trong dòng SDK dùng Reactor. |
-| Phù hợp | Công cụ nhanh, nghiệp vụ đơn giản, đường code đồng bộ. | Nhiều request đồng thời, I/O nonblocking, streaming/điều phối bất đồng bộ theo hỗ trợ SDK. |
-| Rủi ro | Handler chặn lâu làm giữ luồng và tăng độ trễ. | Chặn thread sự kiện bằng JDBC/HTTP blocking trong callback async khiến throughput kém. |
+| Handler return | Usually returns result directly. | Usually returns an async type, e.g. `Mono<CallToolResult>` in Reactor-based SDK lines. |
+| Best suited for | Fast tools, simple business logic, synchronous code paths. | High concurrency, non-blocking I/O, streaming/async orchestration supported by SDK. |
+| Risks | Long-blocking handlers hold threads and raise latency. | Blocking event-loop threads with JDBC/blocking HTTP inside async callbacks degrades throughput. |
 
-Mẫu API bất đồng bộ ở mức kiến trúc:
+Architectural pattern for async API:
 
 ```java
-// MẪU API, không cam kết signature cho mọi phiên bản SDK.
+// API PATTERN, signature not guaranteed across all SDK versions.
 McpServerFeatures.AsyncToolSpecification lookupAsync =
     McpServerFeatures.AsyncToolSpecification.builder()
         .tool(tool)
@@ -472,62 +472,62 @@ McpAsyncServer asyncServer = McpServer.async(transportProvider)
         .build();
 ```
 
-`lookupAsync(...)` trong ví dụ là **dịch vụ bất đồng bộ giả định**. Hãy áp timeout, cancellation và giới hạn đồng thời theo API thật. **Không biến code đồng bộ thành nonblocking chỉ bằng cách bọc một lời gọi blocking trong `Mono.just(...)`**; nếu backend là blocking, cần chính sách thực thi phù hợp, tránh chặn luồng sự kiện.
+`lookupAsync(...)` above is a **hypothetical async service**. Apply timeouts, cancellation, and concurrency limits using real APIs. **Do not pretend synchronous code is non-blocking by wrapping a blocking call in `Mono.just(...)`**; if the backend is blocking, use an appropriate execution policy to avoid starving event-loop threads.
 
-Trong cả hai kiểu server, client vẫn thấy cùng các tên MCP như `tools/list` và `tools/call`. Sự khác biệt nằm ở mô hình thực thi server và chữ ký callback, không phải một loại giao thức MCP mới.
+In both server styles, clients still see the same MCP method names like `tools/list` and `tools/call`. The difference lies in the server execution model and callback signatures, not a different MCP protocol.
 
-## 7. Đăng ký lúc khởi tạo hay thay đổi tool trong thời gian chạy?
+## 7. Startup Registration vs Runtime Tool Changes
 
-Đăng ký cố định tại startup là lựa chọn dễ quản lý nhất: server biết trước danh mục, client khám phá một lần sau initialize, và hệ thống giữ schema ổn định.
+Static registration at startup is easiest to manage: the server knows the catalog upfront, clients discover it once after initialize, and schemas stay stable.
 
-Tuy nhiên, có những ứng dụng có danh mục tool thay đổi theo plugin hoặc chính sách. Một số bản MCP Java SDK cho phép thêm/xóa/cập nhật tool trên server sau khi khởi tạo. Khi dùng, phải kiểm tra:
+However, some applications change tool catalogs dynamically by plugin or policy. Certain MCP Java SDK versions allow adding/removing/updating tools after server initialization. When using dynamic updates, check:
 
-1. **API thực tế:** phiên bản SDK có hỗ trợ thêm/xóa tool sau khi server chạy không, và đồng bộ/đồng thời ra sao?
-2. **Capabilities:** server có công bố khả năng thông báo danh mục tools thay đổi (`listChanged`) hay không?
-3. **Thông báo:** nếu server gửi `notifications/tools/list_changed`, client có xử lý và làm mới danh mục khi cần không?
-4. **Tính tương thích:** tool cũ đang được host gọi có bị xóa hoặc đổi schema giữa một lời gọi không?
-5. **Phân quyền:** danh mục chung công bố cho client không có nghĩa mọi người dùng được phép chạy mọi tool.
+1. **Actual API:** does your SDK version support adding/removing tools at runtime, and how is synchronization/concurrency handled?
+2. **Capabilities:** does the server advertise catalog change notifications (`listChanged`)?
+3. **Notifications:** if the server emits `notifications/tools/list_changed`, does the client handle it and refresh its catalog when needed?
+4. **Compatibility:** could an in-flight tool call have its tool removed or schema changed mid-call?
+5. **Authorization:** publishing a shared catalog to clients does not mean every user may execute every tool.
 
-Mẫu diễn đạt **ý tưởng**:
+Pattern illustrating **the concept**:
 
 ```text
-Khởi động:
-  tạo tool specifications cố định
-  xây MCP Server với danh mục ban đầu
-  công bố khả năng thông báo thay đổi nếu SDK/transport hỗ trợ
+Startup:
+  build fixed tool specifications
+  build MCP Server with initial catalog
+  advertise change notification capability if SDK/transport supports it
 
-Khi cấu hình tool thay đổi:
-  xác thực thay đổi và kiểm tra xung đột tên/schema
-  cập nhật danh mục bằng API của SDK đang dùng
-  gửi thông báo danh mục thay đổi nếu có hỗ trợ
-  client nhận thông báo → gọi tools/list lại
-  giữ đường tương thích cho lời gọi tool cũ còn hiệu lực
+When tool configuration changes:
+  validate changes and check for name/schema conflicts
+  update catalog using current SDK API
+  emit catalog changed notification if supported
+  client receives notification → calls tools/list again
+  keep compatibility path for still-valid legacy tool calls
 ```
 
-Không nên tự gửi một notification `tools/list_changed` với tên/hình dạng tùy ý. Phải dùng **tên phương thức chính thức và API notification** mà phiên bản MCP SDK hỗ trợ.
+Never fabricate a `tools/list_changed` notification with arbitrary names or payloads. Use the **official method names and notification APIs** supported by your MCP SDK version.
 
-**Cảnh báo nghiệp vụ:** một tool mới được đăng ký không có nghĩa phải tự đưa nó vào `ChatClient` của mọi người dùng. Host nên có danh sách được phê duyệt theo phiên và server vẫn phải kiểm tra quyền tại lúc thực thi.
+**Business warning:** a newly registered tool should not automatically be exposed to every user's `ChatClient`. The host should enforce an allowlist per session, and the server must still check permissions at execution time.
 
-## 8. Validation và xử lý lỗi trong call handler
+## 8. Validation and Error Handling in Call Handlers
 
-MCP SDK có thể hỗ trợ công bố hoặc kiểm tra schema, nhưng **đừng dựa vào metadata làm lớp bảo vệ duy nhất**. Một caller có thể dùng SDK khác, cố tình gửi JSON thủ công hoặc gửi đối số đúng kiểu nhưng không được phép thực hiện hành động.
+The MCP SDK may help advertise or validate schemas, but **do not rely on metadata as your sole line of defense**. A caller could use a different SDK, hand-craft JSON requests, or pass well-typed arguments they lack permission to use.
 
-### Tầng lỗi cần tách biệt
+### Error Layers to Separate
 
-| Tầng | Ví dụ | Cách xử lý |
+| Layer | Example | How to Handle |
 | --- | --- | --- |
-| Giao thức JSON-RPC | Method không tồn tại, request không hợp lệ. | Trả lỗi MCP/JSON-RPC qua cơ chế SDK, không tự ghép JSON không đúng chuẩn. |
-| Danh mục tool | Client gọi `lookup_unknown`. | Server không dispatch handler khác; trả lỗi tương ứng. |
-| Schema/đối số | `sku` vắng mặt, `includeReserved` sai kiểu. | Từ chối có kiểm soát và không gọi service. |
-| Phân quyền | Caller không được xem kho `HAN`. | Kiểm quyền ở server/service; tránh lộ số lượng kho. |
-| Nghiệp vụ | SKU không tồn tại hoặc backend tạm không khả dụng. | Phân biệt không tìm thấy, từ chối và lỗi hệ thống. |
-| Transport | STDIO bị mất tiến trình, HTTP session hết hạn, timeout. | Báo lỗi kết nối/phiên; không coi tool đã thành công. |
+| JSON-RPC protocol | Unknown method, malformed request. | Return MCP/JSON-RPC error via SDK mechanisms, never hand-rolled invalid JSON. |
+| Tool catalog | Client invokes `lookup_unknown`. | Server does not dispatch another handler; returns appropriate error. |
+| Schema/arguments | Missing `sku`, wrong type for `includeReserved`. | Reject cleanly without calling service. |
+| Authorization | Caller cannot view warehouse `HAN`. | Enforce permissions on server/service; avoid leaking warehouse counts. |
+| Business logic | Unknown SKU or backend temporarily down. | Distinguish not-found, denied, and system error. |
+| Transport | STDIO process died, HTTP session expired, timeout. | Report connection/session error; never treat tool as succeeded. |
 
-Đối với tool handler, SDK có thể hỗ trợ **kết quả lỗi** qua `CallToolResult.isError` hoặc một cơ chế chuyển exception thành kết quả lỗi. Hãy chọn cách theo thư viện thực tế; không trả stack trace, URL nội bộ hoặc token vào `content`.
+For tool handlers, the SDK may support **error results** via `CallToolResult.isError` or exception-to-error mapping. Choose the approach matching your library; never return stack traces, internal URLs, or tokens inside `content`.
 
-### Cẩn thận với quyền truy cập
+### Be Careful with Access Control
 
-Lời gọi sau có **cú pháp hợp lệ** nhưng không chứng minh có quyền:
+The following call is **syntactically valid** but proves no authorization:
 
 ```json
 {
@@ -540,174 +540,174 @@ Lời gọi sau có **cú pháp hợp lệ** nhưng không chứng minh có quy�
 }
 ```
 
-Ngay cả với tool chỉ đọc, `includeReserved=true` có thể khiến người dùng nhìn thông tin đặt giữ chỗ mà họ không được xem. Handler/service phải kiểm tra cả **quyền truy cập kho** và **quyền xem hàng đang giữ**. Nếu dùng một tài khoản dịch vụ, phạm vi quyền cần hạn chế rõ ràng.
+Even for a read-only tool, `includeReserved=true` could expose reserved inventory figures the user is not permitted to see. The handler/service must check both **warehouse access** and **permission to view reserved stock**. If a service account is used, restrict its privilege scope explicitly.
 
-Trong mô hình multi-tenant, **đối số do mô hình sinh không phải principal**. Ngữ cảnh `exchange` trong SDK có thể cung cấp thông tin phiên/metadata, nhưng không mặc định tương đương một danh tính người dùng đã được xác thực. Cần thiết kế xác thực, ủy quyền và cách truyền danh tính đáng tin cậy theo transport và stack đang sử dụng.
+In multi-tenant systems, **model-generated arguments are not a principal**. The SDK `exchange` context may provide session info or metadata, which is not automatically equivalent to an authenticated end-user identity. Design authentication, authorization, and trusted identity propagation tailored to your transport and stack.
 
-### Thao tác ghi phải có bảo vệ bổ sung
+### Write Operations Require Extra Protections
 
-Khi chuyển tool từ `lookup_stock` sang `reserve_stock` hoặc `refund_payment`, cần thêm:
+When moving from `lookup_stock` to `reserve_stock` or `refund_payment`, add:
 
-- Kiểm quyền thực hiện và kiểm tra tài nguyên thuộc tenant.
-- Validation nghiệp vụ, hạn mức, số lượng và trạng thái hiện tại.
-- Idempotency key hoặc cơ chế chống thực thi lặp khi client retry.
-- Xác nhận thao tác ở host nếu nghiệp vụ có tác động đáng kể.
-- Trạng thái kết quả rõ ràng: đã thực thi, từ chối, đang xử lý, thất bại hoặc chưa biết do timeout.
+- Execution permission checks and tenant ownership checks on the resource.
+- Business validation of limits, quantities, and current state.
+- Idempotency keys or deduplication guards against client retries.
+- Host-side confirmation when actions carry significant impact.
+- Explicit outcome states: executed, rejected, in-progress, failed, or unknown due to timeout.
 
-Một timeout xảy ra **sau khi backend đã ghi dữ liệu** không đồng nghĩa yêu cầu chưa được thực hiện. Không cho mô hình tự kết luận “thất bại nên gọi lại” mà không xác minh trạng thái.
+A timeout occurring **after the backend wrote data** does not mean the operation never ran. Never let the model conclude "it failed so retry" without verifying state.
 
-## 9. Chọn transport cho MCP Server đăng ký bằng SDK
+## 9. Choosing a Transport for SDK-Registered MCP Servers
 
-API đăng ký tool **độc lập về ý tưởng** với transport; khác biệt quan trọng xuất hiện ở cấu hình khởi tạo và vòng đời.
+The tool registration API is **conceptually independent** of transport; major differences appear in startup configuration and lifecycle.
 
 ### STDIO
 
-MCP Client thường khởi chạy chương trình Java làm process con. Transport đọc request trên `stdin` và ghi response MCP trên `stdout`. Dòng log, banner Spring Boot hoặc `System.out.println(...)` làm nhiễu stdout, phá framing JSON-RPC. Hướng cấu hình:
+The MCP Client typically launches the Java program as a child process. The transport reads requests on `stdin` and writes MCP responses on `stdout`. Log lines, Spring Boot banners, or `System.out.println(...)` pollute stdout and break JSON-RPC framing. Configuration guidance:
 
-- Tắt banner nếu chạy qua Spring Boot.
-- Đưa log vào `stderr`; không dùng stdout cho thông báo chẩn đoán.
-- Cấp cho process quyền filesystem/env tối thiểu.
-- Đóng server/transport khi ứng dụng dừng.
-- Không kỳ vọng một process do client khác tạo sẵn sẽ tự liên kết vào pipe hiện tại.
+- Disable banners when running under Spring Boot.
+- Route logs to `stderr`; never use stdout for diagnostics.
+- Grant the process minimal filesystem/environment privileges.
+- Close the server/transport cleanly on application shutdown.
+- Do not expect an independently spawned process to attach to the current pipe automatically.
 
 ### Streamable HTTP
 
-MCP Client gửi JSON-RPC qua HTTP endpoint do server/transport đăng ký, ví dụ `/mcp`. Khi đó cần xử lý thêm:
+The MCP Client sends JSON-RPC over an HTTP endpoint registered by the server/transport, such as `/mcp`. Additional concerns include:
 
-- HTTP method, `Content-Type: application/json`, `Accept: application/json, text/event-stream` cho POST theo hợp đồng Streamable HTTP.
-- Session, phiên bản giao thức, transport lifecycle và khả năng stream SSE.
-- TLS, xác thực, authorization, kiểm tra Origin phù hợp, proxy routing và timeout.
-- Kiểm soát kết nối đồng thời và giới hạn kích thước payload.
+- HTTP methods, `Content-Type: application/json`, and `Accept: application/json, text/event-stream` for POST per the Streamable HTTP contract.
+- Sessions, protocol version negotiation, transport lifecycle, and SSE streaming capability.
+- TLS, authentication, authorization, appropriate Origin checks, proxy routing, and timeouts.
+- Concurrent connection limits and payload size limits.
 
-Dù dùng STDIO hay HTTP, **metadata `McpSchema.Tool` và JSON Schema của tool phải giữ hợp đồng nhất quán** để MCP Client có thể khám phá/call đúng cách.
+Whether using STDIO or HTTP, **tool `McpSchema.Tool` metadata and JSON Schema must maintain a consistent contract** so MCP Clients can discover and invoke tools reliably.
 
-## 10. Kết hợp MCP Java SDK trực tiếp với Spring Boot và Spring AI
+## 10. Combining Direct MCP Java SDK with Spring Boot and Spring AI
 
-Có hai mô hình triển khai chính; chọn một mô hình chủ đạo để tránh trùng trách nhiệm.
+There are two primary deployment models; choose one lead model to avoid overlapping responsibilities.
 
-### Mô hình A: Spring Boot quản lý service, MCP SDK quản lý server
+### Model A: Spring Boot Manages Services, MCP SDK Manages Server
 
 ```mermaid
 flowchart TD
     BOOT["Spring Boot ApplicationContext"] --> SERVICE["InventoryService / Security"]
-    BOOT --> CONF["Cấu hình MCP SDK"]
+    BOOT --> CONF["MCP SDK configuration"]
     CONF --> SPEC["McpSchema.Tool + Tool Specification"]
     SERVICE --> SPEC
     SPEC --> SERVER["McpServer.sync/async(transport)"]
-    SERVER --> CLIENT["MCP Client bên ngoài"]
+    SERVER --> CLIENT["External MCP Client"]
 ```
 
-Ở đây Spring Boot chủ yếu cung cấp dependency injection, cấu hình, logging và lifecycle. Code tạo `McpServer` qua SDK trực tiếp. Nếu đã tự tạo MCP Server bằng `McpServer.sync(...)`, phải kiểm soát starter tự cấu hình để không dựng một server thứ hai hoặc chồng lên cùng HTTP endpoint.
+Here Spring Boot primarily handles dependency injection, configuration, logging, and lifecycle. Your code creates `McpServer` directly via the SDK. If you instantiate an MCP Server with `McpServer.sync(...)`, manage starter auto-configuration so you do not launch a second server or collide on the same HTTP endpoint.
 
-Mô hình này có lợi khi cần kiểm soát sát chương trình khởi tạo, metadata tool hoặc danh mục động. Đổi lại, đội phát triển phải quản lý lifecycle, cấu hình transport và tích hợp security cẩn thận hơn.
+This model shines when you need tight control over startup, tool metadata, or dynamic catalogs. In return, the team manages lifecycle, transport configuration, and security integration more explicitly.
 
-### Mô hình B: Spring AI MCP Server starter quản lý server
+### Model B: Spring AI MCP Server Starter Manages Server
 
-Ở mô hình này, Spring AI cung cấp các bean để công bố tool callbacks, thường qua `MethodToolCallbackProvider` và annotation `@Tool`. Đây là con đường thuận tiện cho nhiều ứng dụng Spring Boot.
+In this model, Spring AI provides beans to publish tool callbacks, typically via `MethodToolCallbackProvider` and `@Tool` annotations. This is convenient for many Spring Boot apps.
 
-Nếu cần schema tùy chỉnh, hãy kiểm tra API callback và cơ chế đăng ký được **starter đang dùng** hỗ trợ. Không nên lấy ví dụ `McpServer.sync(...)` rồi dán vào một ứng dụng đã bật auto-configuration server mà không xem xét xung đột.
+If custom schemas are needed, inspect the callback APIs and registration mechanisms supported by **the starter in use**. Never copy a `McpServer.sync(...)` snippet into an app with server auto-configuration enabled without checking for conflicts.
 
-### Từ server tới ChatClient
+### From Server to ChatClient
 
-Spring AI MCP Client có thể kết nối server qua STDIO hoặc HTTP, nhận danh sách công cụ và chuyển thành callbacks cho `ChatClient`. Mô hình AI sẽ dùng metadata công bố để cân nhắc lời gọi.
+A Spring AI MCP Client can connect to the server over STDIO or HTTP, retrieve the tool list, and expose callbacks to `ChatClient`. The AI model uses the published metadata to decide tool calls.
 
-Cần nhớ ba quyết định độc lập:
+Remember three independent decisions:
 
-1. **Server công bố:** `lookup_stock` tồn tại và có schema.
-2. **Host cho phép:** phiên chat có được dùng `lookup_stock` không?
-3. **Server thực thi:** caller có được truy cập SKU/kho hay không?
+1. **Server publishes:** `lookup_stock` exists with a schema.
+2. **Host permits:** is the chat session allowed to use `lookup_stock`?
+3. **Server executes:** is the caller allowed to access that SKU/warehouse?
 
-Không có bước nào tự động thay thế bước còn lại. Đăng ký tool bằng Java SDK không bỏ qua lớp kiểm quyền nghiệp vụ.
+No step substitutes for another. Registering tools via the Java SDK does not bypass business authorization.
 
-## 11. Kiểm thử hợp đồng đăng ký tool qua MCP Client
+## 11. Testing the Tool Registration Contract via MCP Client
 
-Việc một Java builder tạo server thành công chưa chứng minh tool dùng được. Cần ít nhất một vòng tích hợp kiểm tra từ kết nối đến handler.
+A Java builder succeeding at server creation does not prove the tool works. At least one integration pass from connection to handler is required.
 
-| Ca kiểm thử | Đầu vào/thao tác | Kết quả mong đợi |
+| Test Case | Input / Action | Expected Result |
 | --- | --- | --- |
-| Khởi tạo | MCP Client hoàn tất `initialize` với server. | Thương lượng phiên bản và capabilities hợp lệ. |
-| Danh mục | Gọi `tools/list`. | Có đúng `lookup_stock`, mô tả đúng và schema được xuất bản. |
-| Schema bắt buộc | Đọc `required`. | Có `sku`; `warehouse` và `includeReserved` không bắt buộc. |
-| Enum | Đọc schema `warehouse`. | Chỉ hai giá trị `HCM`, `HAN` theo hợp đồng mục tiêu. |
-| Gọi hợp lệ tối thiểu | `{"sku":"BOOK-01"}`. | Handler chạy, mặc định được áp đúng và trả kết quả. |
-| Gọi hợp lệ đủ trường | Có `warehouse="HCM"`, `includeReserved=true`. | Kết quả phù hợp quyền caller và nghiệp vụ. |
-| Thiếu trường | `{}`. | Không tra cứu tồn kho; lỗi đầu vào an toàn. |
-| Sai kiểu | `{"sku":123}`. | Không ép kiểu âm thầm; lỗi validation. |
-| Enum không biết | `{"sku":"BOOK-01","warehouse":"XYZ"}`. | Từ chối trước khi gọi backend, không tự chuyển kho. |
-| Giá trị null | `{"sku":"BOOK-01","warehouse":null}`. | Tuân schema đã công bố; nếu không nullable thì từ chối. |
-| Trường lạ | `{"sku":"BOOK-01","userId":"admin"}`. | Không dùng dữ liệu giả mạo; từ chối nếu schema chặn additional properties. |
-| Không có quyền | Caller không được xem kho `HAN`. | Từ chối tại service dù request đúng schema. |
-| Tool không tồn tại | `tools/call` với `lookup_admin`. | Không dispatch tool khác; trả lỗi theo hợp đồng. |
-| Lỗi backend | InventoryService unavailable. | Lỗi thực thi an toàn, không lộ stack trace/credential. |
-| Cập nhật catalog | Server bổ sung hoặc bỏ tool theo API được hỗ trợ. | Client được thông báo/làm mới khi thích hợp; tool cũ được giữ theo cam kết. |
-| Mất kết nối | Chết process STDIO hoặc ngắt HTTP. | Host báo lỗi kết nối, không hiểu nhầm kết quả tool. |
+| Initialize | MCP Client completes `initialize` with server. | Valid version negotiation and capabilities. |
+| Catalog | Call `tools/list`. | Contains `lookup_stock`, accurate description, and published schema. |
+| Required schema | Inspect `required`. | Includes `sku`; `warehouse` and `includeReserved` optional. |
+| Enum | Inspect `warehouse` schema. | Only `HCM` and `HAN` per target contract. |
+| Minimal valid call | `{"sku":"BOOK-01"}`. | Handler runs, defaults apply properly, returns result. |
+| Full valid call | With `warehouse="HCM"`, `includeReserved=true`. | Result reflects caller permissions and business logic. |
+| Missing field | `{}`. | Inventory not queried; safe input error. |
+| Type mismatch | `{"sku":123}`. | No silent coercion; validation error. |
+| Unknown enum | `{"sku":"BOOK-01","warehouse":"XYZ"}`. | Rejected before calling backend; no fallback warehouse. |
+| Null value | `{"sku":"BOOK-01","warehouse":null}`. | Follows published schema; rejected if non-nullable. |
+| Unexpected field | `{"sku":"BOOK-01","userId":"admin"}`. | Spoofed field ignored; rejected if schema forbids additional properties. |
+| Unauthorized | Caller lacks access to warehouse `HAN`. | Denied at service even though request matches schema. |
+| Missing tool | `tools/call` with `lookup_admin`. | Does not dispatch another tool; returns error per contract. |
+| Backend error | InventoryService unavailable. | Safe execution error, no stack trace/credential leaked. |
+| Catalog update | Server adds or removes tool via supported API. | Client notified/refreshed as supported; legacy tools handled per commitment. |
+| Disconnect | STDIO process killed or HTTP dropped. | Host reports connection error, never mistakes it for tool output. |
 
-### Kịch bản kiểm thử có thể chuyển thành integration test
+### Test Scenario Ready for an Integration Test
 
 ```text
-Given  MCP Server có lookupSpec được đăng ký bằng Java SDK
-And    MCP Client kết nối qua transport được hỗ trợ
+Given  MCP Server has lookupSpec registered via Java SDK
+And    MCP Client connects over a supported transport
 
-When   client hoàn tất initialize
-And    gọi tools/list
-Then   response có tool name = lookup_stock
-And    inputSchema yêu cầu sku kiểu string
-And    schema warehouse chỉ có HCM và HAN
+When   client completes initialize
+And    calls tools/list
+Then   response contains tool name = lookup_stock
+And    inputSchema requires sku of type string
+And    warehouse schema allows only HCM and HAN
 
-When   client gọi tools/call lookup_stock với {"sku":"BOOK-01"}
-Then   handler tra cứu đúng theo caller đã xác thực
-And    kết quả nhận được có dạng CallToolResult hợp lệ
+When   client calls tools/call lookup_stock with {"sku":"BOOK-01"}
+Then   handler queries accurately for the authenticated caller
+And    returned result has valid CallToolResult shape
 
-When   client gọi với {"sku":"BOOK-01","warehouse":"XYZ"}
-Then   handler từ chối có kiểm soát
+When   client calls with {"sku":"BOOK-01","warehouse":"XYZ"}
+Then   handler rejects cleanly
 
-When   client gọi với kho ngoài quyền
-Then   dữ liệu tồn kho không bị rò rỉ
+When   client calls for an unauthorized warehouse
+Then   inventory figures are not leaked
 ```
 
-Nên kiểm tra thêm một **test contract snapshot** cho `tools/list` với những thành phần public quan trọng như `name`, `inputSchema` và kiểu dữ liệu. Snapshot không được coi thay thế cho test hành vi: một schema không đổi vẫn có thể đi kèm handler thay ý nghĩa số lượng.
+Also consider a **contract snapshot test** on `tools/list` covering critical public fields such as `name`, `inputSchema`, and data types. Snapshots do not replace behavioral tests: an unchanged schema can still hide a handler that changed the meaning of returned quantities.
 
-## 12. Bảo trì và tương thích khi nâng cấp SDK/tool
+## 12. Maintenance and Compatibility Across SDK/Tool Upgrades
 
-Vì MCP Java SDK và Spring AI có các dòng phiên bản riêng, cần kiểm tra hai nhóm tương thích:
+Because the MCP Java SDK and Spring AI evolve on separate release tracks, verify two compatibility groups:
 
-**Nhóm 1 — API lập trình Java:** builder/constructor có đổi không, `SyncToolSpecification` nhận chữ ký handler nào, có khác biệt giữa `CallToolResult` cũ/mới, JSON Schema được tạo/serialize ra sao, transport provider có đổi cách khởi tạo không. Đây là tương thích khi **build và chạy ứng dụng server**.
+**Group 1 — Java programmatic API:** did builders/constructors change, which handler signature does `SyncToolSpecification` expect, did old/new `CallToolResult` shapes shift, how is JSON Schema built/serialized, did transport providers change initialization? This governs **building and running the server app**.
 
-**Nhóm 2 — hợp đồng MCP public:** tên `lookup_stock` còn không, `required`/`properties` có đổi không, có trường nào bị đổi kiểu hay đơn vị, cách báo lỗi khác đi không, client cũ có thể gửi payload cũ không. Đây là tương thích của **ứng dụng đã kết nối**.
+**Group 2 — public MCP contract:** is `lookup_stock` still named the same, did `required`/`properties` change, did any field change type or unit, did error reporting change, can older clients still send older payloads? This governs **connected applications**.
 
-| Thay đổi | Tác động điển hình | Cách xử lý |
+| Change | Typical Impact | How to Handle |
 | --- | --- | --- |
-| Đổi builder Java nhưng schema tool public giữ nguyên | Phải sửa code server. | Kiểm thử build và integration, giữ contract snapshot. |
-| Thêm `warehouse` tùy chọn | Thường tương thích nếu default giữ nghĩa cũ. | Kiểm thử client cũ chỉ gửi `sku`. |
-| Đổi `sku` thành `productId` | Phá vỡ request cũ. | Tạo tool mới hoặc adapter giữ `sku`. |
-| Đổi `warehouse` thành enum mới mà bỏ `HAN` | Client cũ có thể gọi giá trị không còn được chấp nhận. | Giữ đường hỗ trợ hoặc công bố version tool mới. |
-| Đổi `available` từ số lượng có thể bán sang tổng hàng gồm giữ chỗ | Phá vỡ ngữ nghĩa dù JSON hợp lệ. | Đặt tên trường/contract mới và có lộ trình chuyển. |
-| Xóa tool khi client đã cache danh sách | Client gọi tên cũ bị lỗi. | Thông báo thay đổi theo khả năng hỗ trợ; quản lý deprecation. |
-| Đổi STDIO sang HTTP mà không hỗ trợ đường cũ | Client không thiết lập kết nối. | Lên kế hoạch chuyển transport và kiểm thử cặp client/server. |
+| Java builder changed, public tool schema unchanged | Server code requires updates. | Run build and integration tests, keep contract snapshots. |
+| Added optional `warehouse` | Usually backward-compatible if default keeps old semantics. | Test legacy clients sending only `sku`. |
+| Renamed `sku` to `productId` | Breaks legacy requests. | Introduce a new tool or adapter keeping `sku`. |
+| Changed `warehouse` enum removing `HAN` | Legacy clients may send rejected values. | Keep compatibility path or publish a new tool version. |
+| Changed `available` from sellable to total including reserved | Breaks semantics despite valid JSON. | Introduce a new field/contract and migration path. |
+| Removed a tool while clients cached catalog | Legacy clients fail calling old name. | Notify changes if supported; manage deprecation. |
+| Switched STDIO to HTTP without supporting old path | Clients fail to connect. | Plan transport migration and test client/server pairs. |
 
-Tài liệu hóa những ràng buộc không thể chỉ thấy từ type schema, chẳng hạn ý nghĩa `available`, tiêu chí phân quyền kho, giới hạn mỗi lần gọi và cách phân biệt lỗi “không thấy hàng” với “không được xem”. Khi cần thay đổi lớn, dùng tên tool v2 rõ ràng và lộ trình bỏ v1 có đo lường thay vì thay đổi âm thầm handler.
+Document constraints that cannot be seen from schema types alone, such as the meaning of `available`, warehouse permission criteria, per-call limits, and how "SKU not found" vs "not permitted to view" errors are distinguished. For breaking changes, introduce a clear v2 tool name and measured v1 deprecation plan rather than silently altering handler semantics.
 
-## 13. Bài tập thực hành
+## 13. Hands-On Exercise
 
-Bạn có một Spring Boot MCP Server dùng MCP Java SDK để công bố tool **`search_catalog`**. Tool nhận:
+You have a Spring Boot MCP Server using the MCP Java SDK to publish the **`search_catalog`** tool. The tool accepts:
 
-- `query`: chuỗi bắt buộc từ 2 đến 100 ký tự.
-- `categories`: danh sách tùy chọn, mỗi phần tử là một enum `BOOK`, `TOY` hoặc `DEVICE`.
-- `limit`: số nguyên tùy chọn từ 1 đến 20; mặc định 10.
-- `includeInactive`: boolean tùy chọn, chỉ tài khoản quản trị được dùng `true`.
+- `query`: required string of 2 to 100 characters.
+- `categories`: optional list, each element an enum of `BOOK`, `TOY`, or `DEVICE`.
+- `limit`: optional integer from 1 to 20; default 10.
+- `includeInactive`: optional boolean, only admin accounts may pass `true`.
 
-Hãy thực hiện trên thiết kế:
+Implement the following design:
 
-1. Viết `McpSchema.Tool` theo API đang dùng, xây `inputSchema` mô tả đầy đủ `type`, `required`, `enum`, `items`, `minimum` và `maximum`.
-2. Tạo một tool specification gắn schema với handler; viết dịch vụ nghiệp vụ tách khỏi callback MCP.
-3. Đăng ký tool vào một server được tạo bằng `McpServer.sync(...)` và transport STDIO hoặc Streamable HTTP.
-4. Dùng MCP Client gọi `tools/list`, kiểm tra tên và schema; sau đó gọi `tools/call` với dữ liệu hợp lệ/sai kiểu/sai enum.
-5. Bảo đảm `includeInactive=true` bị từ chối nếu caller không có quyền, dù schema cho phép boolean.
-6. Mô tả cách thêm `search_catalog_v2` nếu trong tương lai cần đổi `categories` thành đối tượng lọc nhiều cấp; xác định ảnh hưởng tới client cũ.
-7. Nếu chọn async server, nêu rõ backend có hỗ trợ nonblocking không và cách giới hạn đồng thời/timeout.
+1. Construct `McpSchema.Tool` using your API, building an `inputSchema` that fully specifies `type`, `required`, `enum`, `items`, `minimum`, and `maximum`.
+2. Create a tool specification binding the schema to a handler; write business logic separated from the MCP callback.
+3. Register the tool on a server created with `McpServer.sync(...)` and STDIO or Streamable HTTP transport.
+4. Use an MCP Client to call `tools/list`, checking name and schema; then call `tools/call` with valid inputs, wrong types, and invalid enums.
+5. Ensure `includeInactive=true` is rejected if the caller lacks permissions, even though the schema permits booleans.
+6. Describe how to add `search_catalog_v2` if in the future `categories` needs to become a multi-level filter object; identify impacts on existing clients.
+7. If choosing an async server, specify whether the backend supports non-blocking execution and how concurrency/timeouts are bounded.
 
-**Tiêu chí đạt:** schema được công bố đúng như định nghĩa, handler chạy với tên tool khớp, lỗi đầu vào/ủy quyền được xử lý an toàn, test thực hiện qua MCP Client thay vì chỉ gọi trực tiếp Java method.
+**Completion Criteria:** the published schema matches the specification, the handler executes under the matching tool name, input/authorization errors are handled safely, and testing runs through an MCP Client rather than calling Java methods directly.
 
-## Ghi nhớ
+## Takeaways
 
-**Đăng ký tool bằng API lập trình của MCP Java SDK** gồm việc tạo **`McpSchema.Tool` với `inputSchema`**, gắn metadata với **handler** trong một **tool specification**, rồi đăng ký specification trên **McpServer** sử dụng transport phù hợp. Lợi thế chính là kiểm soát tường minh hợp đồng và cách thực thi; đổi lại, bạn phải tự quản lý validation, lỗi, quyền, vòng đời và tính tương thích của API SDK. Spring AI có thể dùng MCP Server này qua MCP Client và `ChatClient` mà không cần biết handler được tạo từ annotation hay từ Java SDK. Hãy luôn kiểm tra **`initialize` → `tools/list` → `tools/call`** trên phiên bản client/server thật để xác nhận toàn bộ đường đi hoạt động.
+**Registering tools via the MCP Java SDK programmatic API** consists of creating **`McpSchema.Tool` with an `inputSchema`**, binding metadata to a **handler** inside a **tool specification**, and registering the specification on **McpServer** using the appropriate transport. Its main advantage is explicit control over contracts and execution; in exchange, you take direct responsibility for validation, errors, permissions, lifecycle, and SDK API compatibility. Spring AI can consume this MCP Server through MCP Client and `ChatClient` without caring whether handlers came from annotations or the Java SDK. Always verify **`initialize` → `tools/list` → `tools/call`** against real client/server versions to confirm the entire path works.

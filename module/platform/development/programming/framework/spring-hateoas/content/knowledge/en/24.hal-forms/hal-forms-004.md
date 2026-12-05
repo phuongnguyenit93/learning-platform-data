@@ -1,14 +1,14 @@
 # Template method
 
-## Mục tiêu
+## Objectives
 
-Sau bài này, bạn có thể giải thích thuộc tính `method` trong template HAL-FORMS, xác định cách Spring HATEOAS suy ra HTTP method từ mapping của controller, gắn nhiều affordance vào một link, khai báo method tường minh khi cần và kiểm thử method được tuần tự hóa đúng trong `_templates`.
+After this lesson, you can explain the `method` attribute in a HAL-FORMS template, identify how Spring HATEOAS infers the HTTP method from a controller mapping, attach multiple affordances to a link, declare a method explicitly when needed, and verify that the method is serialized accurately inside `_templates`.
 
-## 1. Template method có ý nghĩa gì?
+## 1. What Does Template method Mean?
 
-HAL-FORMS mở rộng HAL bằng cách mô tả những biểu mẫu hoặc tương tác mà client có thể thực hiện trên tài nguyên. Một template nằm trong thuộc tính `_templates` và có thể chứa tên, method, content type, target cùng danh sách thuộc tính đầu vào.
+HAL-FORMS extends HAL by describing the forms or interactions a client can perform on a resource. A template lives inside the `_templates` attribute and can contain a name, method, content type, target, and a list of input properties.
 
-Ví dụ response:
+Example response:
 
 ```json
 {
@@ -38,23 +38,23 @@ Ví dụ response:
 }
 ```
 
-Thuộc tính `method` chỉ HTTP method mà client phải dùng khi gửi dữ liệu theo template. Trong ví dụ, client gửi request `PUT` đến target của template `update`.
+The `method` attribute specifies the HTTP method the client must use when submitting data for the template. In this example, the client sends a `PUT` request to the `update` template's target.
 
-Cần phân biệt ba thông tin:
+Distinguish these three pieces of information:
 
-- `href` trong `_links.self` là URI của tài nguyên hiện tại.
-- `method` trong template mô tả HTTP method dùng khi submit tương tác.
-- `properties` mô tả các trường dữ liệu client có thể hoặc cần gửi.
+- `href` in `_links.self` is the URI of the current resource.
+- `method` in the template describes the HTTP method used when submitting the interaction.
+- `properties` describes the data fields the client can or must send.
 
-Ví dụ, client có thể tải tài nguyên bằng `GET /orders/42`, sau đó dùng template `update` để gửi `PUT /orders/42`. Method của request đọc representation và method của template là hai việc khác nhau.
+For example, a client can fetch the resource with `GET /orders/42`, and then use the `update` template to send `PUT /orders/42`. The method used to fetch the representation and the template's method are two separate things.
 
-## 2. Spring HATEOAS lấy method từ đâu?
+## 2. Where Does Spring HATEOAS Get the method From?
 
-Spring HATEOAS có thể suy ra affordance từ phương thức controller được tham chiếu. Khi dùng `afford(methodOn(...))`, framework phân tích mapping của phương thức đó, bao gồm HTTP method và metadata của request/response.
+Spring HATEOAS can infer an affordance from a referenced controller method. When using `afford(methodOn(...))`, the framework inspects that method's mapping, including its HTTP method and request/response metadata.
 
-Các annotation mapping thường xác định method như sau:
+Mapping annotations typically determine the method as follows:
 
-| Annotation | HTTP method được mô tả |
+| Annotation | Described HTTP method |
 |---|---|
 | `@GetMapping` | `GET` |
 | `@PostMapping` | `POST` |
@@ -62,7 +62,7 @@ Các annotation mapping thường xác định method như sau:
 | `@PatchMapping` | `PATCH` |
 | `@DeleteMapping` | `DELETE` |
 
-Ví dụ controller:
+Example controller:
 
 ```java
 @RestController
@@ -96,13 +96,13 @@ public class OrderController {
 }
 ```
 
-Khi affordance trỏ đến `updateOrder(...)`, Spring HATEOAS đọc `@PutMapping` và tạo metadata method là `put`. Khi affordance trỏ đến `partiallyUpdateOrder(...)`, method được suy ra là `patch`.
+When an affordance points to `updateOrder(...)`, Spring HATEOAS reads `@PutMapping` and generates method metadata `put`. When an affordance points to `partiallyUpdateOrder(...)`, the inferred method is `patch`.
 
-Giá trị trong JSON HAL-FORMS được tuần tự hóa bằng chữ thường, ví dụ `"put"` và `"patch"`. Đây là cách biểu diễn của template; HTTP method mà client gửi vẫn là method tương ứng theo HTTP.
+Values in HAL-FORMS JSON are serialized in lowercase, such as `"put"` and `"patch"`. That is the template representation; the actual HTTP method the client sends remains the corresponding HTTP method.
 
-## 3. Gắn method vào self link bằng affordance
+## 3. Attaching methods to the self Link via Affordances
 
-Một tài nguyên thường có self link được tạo từ endpoint GET. Ta có thể gắn các affordance trỏ đến phương thức cập nhật vào chính link đó:
+A resource usually has a self link built from a GET endpoint. You can attach affordances pointing to update methods directly onto that link:
 
 ```java
 import org.springframework.hateoas.EntityModel;
@@ -127,16 +127,16 @@ public EntityModel<OrderView> toModel(Order order) {
 }
 ```
 
-Trong ví dụ:
+In this example:
 
-1. `self` trỏ đến `GET /orders/{id}`.
-2. Affordance thứ nhất tham chiếu phương thức có `@PutMapping`.
-3. Affordance thứ hai tham chiếu phương thức có `@PatchMapping`.
-4. Cả hai thao tác được gắn với cùng một link tài nguyên.
+1. `self` points to `GET /orders/{id}`.
+2. The first affordance references the method annotated with `@PutMapping`.
+3. The second affordance references the method annotated with `@PatchMapping`.
+4. Both actions are attached to the same resource link.
 
-Đối số `null` là giá trị giữ chỗ cho request body trong lời gọi proxy `methodOn(...)`. Nó giúp Spring HATEOAS đọc chữ ký phương thức; không gửi request và không gọi service cập nhật.
+The `null` argument is a placeholder for the request body in the `methodOn(...)` proxy call. It lets Spring HATEOAS inspect the method signature; no request is sent and the update service is not invoked.
 
-Khi client yêu cầu HAL-FORMS, response có thể chứa hai template:
+When the client requests HAL-FORMS, the response may contain two templates:
 
 ```json
 {
@@ -156,11 +156,11 @@ Khi client yêu cầu HAL-FORMS, response có thể chứa hai template:
 }
 ```
 
-Nếu chỉ có một template, HAL-FORMS dùng tên `default`. Khi có nhiều affordance, tên template có thể được suy ra từ phương thức được tham chiếu hoặc được cấu hình tường minh bằng API xây dựng affordance. Không nên để client phụ thuộc vào tên tự suy ra nếu hợp đồng yêu cầu tên ổn định; hãy đặt tên có chủ đích và kiểm thử nó.
+If there is only one template, HAL-FORMS uses the name `default`. When there are multiple affordances, template names may be inferred from the referenced methods or explicitly configured via the affordance builder API. Clients should not depend on inferred names if the contract requires stable names; assign names intentionally and test them.
 
-## 4. Đặt tên template và khai báo method tường minh
+## 4. Naming Templates and Declaring methods Explicitly
 
-Khi cần kiểm soát tên template và method độc lập với tên phương thức Java, Spring HATEOAS cung cấp API `Affordances` để tạo affordance thủ công.
+When you need to control the template name and method independently of the Java method name, Spring HATEOAS provides the `Affordances` API for building affordances manually.
 
 ```java
 import org.springframework.http.HttpMethod;
@@ -183,15 +183,15 @@ Link actions = Affordances.of(self)
         .toLink();
 ```
 
-Ở cách này, method được chỉ định trực tiếp bằng `HttpMethod.PUT` và `HttpMethod.PATCH`. `withName(...)` đặt tên template công khai; `withInput(...)` khai báo kiểu payload đầu vào; `withOutput(...)` khai báo kiểu representation đầu ra.
+With this approach, the method is specified directly using `HttpMethod.PUT` and `HttpMethod.PATCH`. `withName(...)` sets the published template name; `withInput(...)` declares the input payload type; `withOutput(...)` declares the output representation type.
 
-Dùng cách xây dựng thủ công khi affordance không thể suy ra trực tiếp từ controller method, hoặc khi cần kiểm soát metadata. Khi dùng controller mapping, ưu tiên tham chiếu phương thức thật để method và target phản ánh đúng endpoint đang được triển khai.
+Use manual construction when an affordance cannot be inferred directly from a controller method, or when you need fine-grained control over metadata. When using controller mappings, prefer referencing real methods so that method and target accurately reflect the implemented endpoint.
 
-Nếu khai báo method thủ công, phải bảo đảm endpoint thực tế chấp nhận method đó. Metadata sai có thể khiến client gửi request không được server hỗ trợ.
+If you declare a method manually, make sure the actual endpoint accepts that method. Incorrect metadata can cause clients to send requests the server does not support.
 
-## 5. Method và target là hai thuộc tính khác nhau
+## 5. Method and target Are Two Separate Attributes
 
-Template HAL-FORMS có thể chứa cả `method` và `target`:
+A HAL-FORMS template can contain both `method` and `target`:
 
 ```json
 {
@@ -222,20 +222,20 @@ Template HAL-FORMS có thể chứa cả `method` và `target`:
 }
 ```
 
-- `method` cho biết cách gửi request.
-- `target` cho biết URI đích của template.
-- Nếu target của affordance giống URI của link mà nó được gắn vào, HAL-FORMS không cần lặp lại `target`.
-- Nếu target khác link gốc, Spring HATEOAS có thể đưa `target` vào template.
+- `method` specifies how to send the request.
+- `target` specifies the template's destination URI.
+- If the affordance's target matches the URI of the link it is attached to, HAL-FORMS does not need to repeat `target`.
+- If the target differs from the base link, Spring HATEOAS can include `target` in the template.
 
-Trong ví dụ, template `update` thao tác trên chính `/orders/42`, nên target có thể được suy ra từ self link. Template `cancel` gửi request đến tài nguyên con `/orders/42/cancellations`, nên cần target riêng.
+In this example, the `update` template operates on `/orders/42` itself, so the target can be inferred from the self link. The `cancel` template sends requests to the sub-resource `/orders/42/cancellations`, so it needs its own target.
 
-Đừng nhầm việc thay đổi method với thay đổi target. Hai template có thể cùng target nhưng dùng method khác nhau, chẳng hạn `PUT` và `PATCH`; cũng có thể dùng cùng method nhưng target khác nhau.
+Do not confuse changing the method with changing the target. Two templates can share the same target with different methods, such as `PUT` and `PATCH`; they can also share the same method with different targets.
 
-## 6. Method kết hợp với contentType và input properties
+## 6. Combining method with contentType and Input Properties
 
-Thuộc tính `method` không mô tả định dạng body. HAL-FORMS dùng `contentType` để mô tả media type mà server mong đợi khi nhận request. Spring HATEOAS chỉ đưa thuộc tính này vào template khi mapping controller khai báo `consumes` hoặc media type được cấu hình tường minh cho affordance.
+The `method` attribute does not describe the body format. HAL-FORMS uses `contentType` to describe the media type the server expects when receiving the request. Spring HATEOAS only includes this attribute in the template when the controller mapping declares `consumes` or when a media type is explicitly configured on the affordance.
 
-Ví dụ:
+Example:
 
 ```java
 @PutMapping(
@@ -249,7 +249,7 @@ public EntityModel<OrderView> updateOrder(
 }
 ```
 
-Template tương ứng có thể chứa:
+The corresponding template may contain:
 
 ```json
 {
@@ -268,20 +268,20 @@ Template tương ứng có thể chứa:
 }
 ```
 
-Các property được suy ra từ kiểu input được khai báo cho affordance. Metadata validation cũng có thể đóng góp thông tin:
+Properties are inferred from the input type declared for the affordance. Validation metadata can also contribute information:
 
-- `@NotNull` có thể làm property được đánh dấu `required: true`.
-- `@Pattern` có thể cung cấp `regex`.
-- Các constraint như `@Min`, `@Max`, `@Size` có thể cung cấp giới hạn tương ứng.
-- Với template dùng `PATCH`, Spring HATEOAS tự xem các property là không bắt buộc theo semantics cập nhật một phần.
+- `@NotNull` can mark a property as `required: true`.
+- `@Pattern` can supply `regex`.
+- Constraints like `@Min`, `@Max`, and `@Size` can provide corresponding bounds.
+- For templates using `PATCH`, Spring HATEOAS automatically treats properties as optional to match partial-update semantics.
 
-Các metadata này hỗ trợ client tạo form phù hợp, nhưng không thay thế validation phía server. Endpoint vẫn phải kiểm tra payload thực tế bằng Bean Validation và quy tắc nghiệp vụ.
+This metadata helps clients build suitable forms, but it does not replace server-side validation. Endpoints must still validate actual payloads with Bean Validation and business rules.
 
-## 7. Method của GET template và các thao tác ghi
+## 7. Methods of GET Templates and Write Actions
 
-HAL-FORMS không chỉ mô tả thao tác ghi. Template có thể dùng `GET` cho truy vấn hoặc tìm kiếm với các tham số, còn `POST`, `PUT`, `PATCH` và `DELETE` thường mô tả các thao tác thay đổi trạng thái.
+HAL-FORMS does not only describe write actions. A template can use `GET` for queries or searches with parameters, while `POST`, `PUT`, `PATCH`, and `DELETE` typically describe state-changing actions.
 
-Ví dụ một link collection có thể mang affordance tìm kiếm:
+For example, a collection link can carry a search affordance:
 
 ```java
 Link collection = linkTo(methodOn(OrderController.class)
@@ -291,26 +291,26 @@ Link collection = linkTo(methodOn(OrderController.class)
                 .searchOrders(null, null)));
 ```
 
-Nếu phương thức `searchOrders` được ánh xạ bằng `@GetMapping`, template tìm kiếm sẽ mô tả method `get`. Các tham số truy vấn có thể được biểu diễn thành template properties hoặc query parameters tùy chữ ký và metadata được cung cấp.
+If `searchOrders` is mapped with `@GetMapping`, the search template will describe method `get`. Query parameters may be represented as template properties or query parameters depending on the signature and supplied metadata.
 
-Điều quan trọng là client không nên tự suy ra method chỉ từ relation. Relation `search` nói về mục đích của liên kết; thuộc tính `method` mới mô tả HTTP method cần dùng cho template.
+Importantly, clients should not infer the method solely from the link relation. The `search` relation indicates the link's purpose; the `method` attribute is what defines the HTTP method to use for the template.
 
-## 8. Bật HAL-FORMS và thương lượng nội dung
+## 8. Enabling HAL-FORMS and Content Negotiation
 
-HAL-FORMS dùng media type:
+HAL-FORMS uses the media type:
 
 ```text
 application/prs.hal-forms+json
 ```
 
-Client yêu cầu định dạng này bằng header:
+The client requests this format with the header:
 
 ```http
 GET /orders/42 HTTP/1.1
 Accept: application/prs.hal-forms+json
 ```
 
-Với ứng dụng Spring Boot dùng HATEOAS starter, auto-configuration thường đăng ký hạ tầng hypermedia cần thiết. Khi cấu hình Spring thủ công, có thể bật HAL-FORMS bằng:
+In a Spring Boot application using the HATEOAS starter, auto-configuration usually registers the necessary hypermedia infrastructure. When configuring Spring manually, you can enable HAL-FORMS with:
 
 ```java
 @Configuration
@@ -319,11 +319,11 @@ public class HypermediaConfiguration {
 }
 ```
 
-Controller hoặc endpoint cần hỗ trợ media type tương ứng trong content negotiation. Nếu client yêu cầu HAL thông thường bằng `application/hal+json`, đừng kỳ vọng response có các template HAL-FORMS giống như khi yêu cầu đúng media type.
+The controller or endpoint must support the corresponding media type during content negotiation. If a client requests standard HAL via `application/hal+json`, do not expect the response to include HAL-FORMS templates as it would when requesting the proper media type.
 
-## 9. Kiểm thử method trong template
+## 9. Testing method in Templates
 
-Kiểm thử MockMvc nên xác nhận response có đúng media type, tên template và HTTP method. Ví dụ với affordance được đặt tên rõ ràng là `update` và `partialUpdate`:
+MockMvc tests should verify that the response has the right media type, template names, and HTTP methods. For example, with affordances explicitly named `update` and `partialUpdate`:
 
 ```java
 mockMvc.perform(get("/orders/{id}", orderId)
@@ -336,59 +336,58 @@ mockMvc.perform(get("/orders/{id}", orderId)
     .andExpect(jsonPath("$._templates.partialUpdate.method").value("patch"));
 ```
 
-Nếu mapping cập nhật khai báo `consumes = "application/json"`, kiểm tra thêm:
+If the update mapping declares `consumes = "application/json"`, also assert:
 
 ```java
 .andExpect(jsonPath("$._templates.update.contentType")
         .value("application/json"));
 ```
 
-Cũng nên kiểm thử các trường hợp:
+You should also test these cases:
 
-1. Template cập nhật toàn phần công bố `put`.
-2. Template cập nhật một phần công bố `patch`.
-3. Template tìm kiếm công bố `get` nếu endpoint được ánh xạ bằng GET.
-4. Template hủy công bố đúng method và target của endpoint hủy.
-5. Một thay đổi mapping controller làm method trong template được cập nhật đúng.
-6. HAL-FORMS chỉ được trả khi client yêu cầu media type phù hợp.
-7. Endpoint thực tế chấp nhận method đã công bố và xử lý payload tương ứng.
+1. Full-update template publishes `put`.
+2. Partial-update template publishes `patch`.
+3. Search template publishes `get` if the endpoint is mapped with GET.
+4. Cancel template publishes the right method and target for the cancellation endpoint.
+5. Changing a controller mapping updates the template's method accordingly.
+6. HAL-FORMS is only returned when the client requests the appropriate media type.
+7. The actual endpoint accepts the published method and processes the corresponding payload.
 
-Kiểm thử response xác nhận metadata; kiểm thử endpoint xác nhận hành động có thể thực thi. Cần cả hai để bảo vệ hợp đồng.
+Response tests verify metadata; endpoint tests verify that the action can be executed. Both are needed to protect the contract.
 
-## 10. Lỗi thường gặp
+## 10. Common Pitfalls
 
-**Nhầm method của template với method tải tài nguyên.** Client có thể dùng GET để tải representation, rồi dùng PUT để submit template cập nhật. Đây là hai request khác nhau.
+**Confusing the template method with the resource-fetching method.** A client may use GET to fetch the representation, and then use PUT to submit the update template. These are two distinct requests.
 
-**Gắn affordance đến nhầm controller method.** Template sẽ công bố sai method hoặc target. Hãy tham chiếu đúng phương thức có mapping tương ứng.
+**Attaching an affordance to the wrong controller method.** The template will publish the wrong method or target. Reference the exact method with the matching mapping.
 
-**Đặt method thủ công nhưng endpoint không hỗ trợ.** Client sẽ gửi request bị từ chối. Nếu dùng `Affordances.of(...).afford(HttpMethod...)`, phải kiểm thử method thực tế.
+**Setting a method manually that the endpoint does not support.** Clients will send requests that get rejected. When using `Affordances.of(...).afford(HttpMethod...)`, test the actual method.
 
-**Cho rằng method quyết định content type.** `method` và `contentType` là metadata riêng. Khai báo `consumes` hoặc cấu hình media type đầu vào khi cần.
+**Assuming method determines content type.** `method` and `contentType` are separate metadata attributes. Declare `consumes` or configure the input media type when needed.
 
-**Không phân biệt target với href của link.** Template có thể gửi request đến cùng URI hoặc URI khác. Chỉ có `method` không đủ để xác định target khi target khác link gốc.
+**Failing to distinguish target from link href.** A template may submit to the same URI or a different URI. Having `method` alone is not enough to determine the destination when target differs from the original link.
 
-**Dùng tên template không ổn định.** Tên tự suy ra có thể phụ thuộc phương thức Java. Nếu client dùng tên template để tìm hành động, hãy đặt tên rõ ràng và kiểm thử.
+**Using unstable template names.** Inferred names can depend on Java method names. If clients rely on template names to find actions, name them explicitly and test them.
 
-**Chỉ kiểm tra JSON mà không gọi endpoint.** Method trong template có thể đúng về hình thức nhưng mapping thực tế không hỗ trợ. Kiểm thử cả request thực.
+**Checking only JSON without calling the endpoint.** A template's method may look right in JSON while the real mapping does not support it. Test actual requests as well.
 
-## 11. Nguyên tắc thiết kế
+## 11. Design Principles
 
-- Dùng controller mapping thật để Spring HATEOAS suy ra HTTP method khi có thể.
-- Gắn affordance vào link đại diện cho tài nguyên hoặc collection liên quan.
-- Đặt tên template tường minh nếu client cần một định danh ổn định.
-- Phân biệt `method`, `target` và `contentType`.
-- Khai báo DTO input riêng, chỉ chứa các trường client được phép gửi.
-- Dùng validation để cung cấp metadata property và bảo vệ endpoint.
-- Công bố template theo trạng thái và quyền hiện tại của tài nguyên.
-- Kiểm thử method, target, content type và endpoint thực thi.
+- Use real controller mappings so Spring HATEOAS can infer the HTTP method whenever possible.
+- Attach affordances to the link representing the relevant resource or collection.
+- Name templates explicitly if clients need stable identifiers.
+- Distinguish `method`, `target`, and `contentType`.
+- Declare dedicated input DTOs containing only the fields clients are allowed to send.
+- Use validation to supply property metadata and protect endpoints.
+- Publish templates according to the resource's current state and permissions.
+- Test method, target, content type, and actual execution endpoints.
 
-## Kết luận
+## Conclusion
 
-Trong HAL-FORMS, `method` cho biết HTTP method client phải dùng khi submit một template. Spring HATEOAS có thể suy ra giá trị này từ mapping controller được tham chiếu bằng `afford(methodOn(...))`, hoặc cho phép khai báo tường minh qua `Affordances`. Hãy phân biệt method với href, target và content type; giữ tên template ổn định; kiểm thử metadata được tuần tự hóa và xác nhận endpoint thực sự hỗ trợ method đã công bố.
+In HAL-FORMS, `method` specifies the HTTP method a client must use when submitting a template. Spring HATEOAS can infer this value from a controller mapping referenced via `afford(methodOn(...))`, or allow explicit declaration via `Affordances`. Distinguish method from href, target, and content type; keep template names stable; test serialized metadata; and confirm the endpoint actually supports the published method.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring HATEOAS Reference – Affordances](https://docs.spring.io/spring-hateoas/docs/current/reference/html/#server-side.affordances)
 - [Spring HATEOAS Reference – HAL-FORMS](https://docs.spring.io/spring-hateoas/docs/current/reference/html/#mediatypes.hal-forms)
 - [Spring HATEOAS Affordances API](https://docs.spring.io/spring-hateoas/docs/current/api/org/springframework/hateoas/mediatype/Affordances.html)
-

@@ -1,30 +1,30 @@
-# Tìm chuỗi với `Containing`, `StartingWith`, `EndingWith` và `IgnoreCase`
+# String Matching with `Containing`, `StartingWith`, `EndingWith`, and `IgnoreCase`
 
-Spring Data Neo4j (SDN) cho phép tạo truy vấn tìm kiếm chuỗi từ tên phương thức repository. Với các từ khóa `Containing`, `StartingWith` và `EndingWith`, bạn có thể tìm một đoạn văn bản xuất hiện ở bất kỳ vị trí nào, ở đầu hoặc ở cuối giá trị. Thêm `IgnoreCase` để so sánh không phân biệt chữ hoa và chữ thường.
+Spring Data Neo4j (SDN) lets you create string search queries from repository method names. With the `Containing`, `StartingWith`, and `EndingWith` keywords, you can search for text appearing anywhere, at the beginning, or at the end of a value. Adding `IgnoreCase` performs case-insensitive matching.
 
-Các từ khóa này giúp diễn đạt ý định tìm kiếm ngay trong hợp đồng repository, không cần tự viết Cypher cho những điều kiện chuỗi thông dụng. Để sử dụng đúng, cần hiểu mỗi từ khóa biểu diễn kiểu so khớp nào, cách kết hợp với `IgnoreCase`, và giới hạn về chuẩn hóa văn bản cũng như hiệu năng.
+These keywords express search intent directly in the repository contract without writing Cypher for common string conditions. To use them properly, you need to understand what kind of matching each keyword represents, how they combine with `IgnoreCase`, and their limitations regarding text normalization and performance.
 
-## 1. Ba kiểu so khớp chuỗi cơ bản
+## 1. Three basic string matching kinds
 
-Giả sử ứng dụng có các node `Person` với property `name`:
+Suppose an application has `Person` nodes with a `name` property:
 
-| Từ khóa | Ý nghĩa | Điều kiện Cypher tương ứng về mặt ngữ nghĩa |
+| Keyword | Meaning | Semantically equivalent Cypher condition |
 |---|---|---|
-| `Containing` | Giá trị chứa đoạn văn bản ở bất kỳ vị trí nào | `name CONTAINS $value` |
-| `StartingWith` | Giá trị bắt đầu bằng đoạn văn bản | `name STARTS WITH $value` |
-| `EndingWith` | Giá trị kết thúc bằng đoạn văn bản | `name ENDS WITH $value` |
+| `Containing` | Value contains the substring anywhere | `name CONTAINS $value` |
+| `StartingWith` | Value starts with the substring | `name STARTS WITH $value` |
+| `EndingWith` | Value ends with the substring | `name ENDS WITH $value` |
 
-Ví dụ với các tên `Nguyen An`, `Tran Anh`, `An Nguyen`:
+Examples with the names `Nguyen An`, `Tran Anh`, and `An Nguyen`:
 
-- `Containing("An")` tìm những tên có chuỗi `An` xuất hiện ở bất kỳ vị trí nào.
-- `StartingWith("Ng")` tìm những tên bắt đầu bằng `Ng`.
-- `EndingWith("Anh")` tìm những tên kết thúc bằng `Anh`.
+- `Containing("An")` matches names where `An` appears anywhere.
+- `StartingWith("Ng")` matches names starting with `Ng`.
+- `EndingWith("Anh")` matches names ending with `Anh`.
 
-Các phép so khớp trên là tìm chuỗi con, tiền tố hoặc hậu tố. Chúng không phải tìm kiếm gần đúng, không tự sửa lỗi chính tả và không tương đương với biểu thức chính quy.
+These match operations check for substrings, prefixes, or suffixes. They are not fuzzy search, do not correct typos, and are not equivalent to regular expressions.
 
-## 2. Khai báo entity và repository
+## 2. Declaring the entity and repository
 
-Entity đơn giản để minh họa:
+Simple entity for illustration:
 
 ```java
 import org.springframework.data.neo4j.core.schema.GeneratedValue;
@@ -59,7 +59,7 @@ public class Person {
 }
 ```
 
-Repository khai báo các phương thức tìm kiếm:
+The repository declares the search methods:
 
 ```java
 import java.util.List;
@@ -76,23 +76,23 @@ public interface PersonRepository extends Neo4jRepository<Person, Long> {
 }
 ```
 
-SDN phân tích tên phương thức để xác định property `name` và kiểu điều kiện cần tạo. Bạn không cần viết `@Query` chỉ để thực hiện ba kiểu so khớp cơ bản này.
+SDN parses the method name to identify the `name` property and the condition type to generate. You do not need to write `@Query` just for these three basic matching modes.
 
-## 3. `Containing`: tìm chuỗi con ở bất kỳ vị trí nào
+## 3. `Containing`: matching a substring anywhere
 
-`Containing` phù hợp khi đoạn văn bản cần tìm có thể xuất hiện ở đầu, giữa hoặc cuối giá trị.
+`Containing` is appropriate when the search text can appear at the start, middle, or end of the value.
 
 ```java
 List<Person> findByNameContaining(String fragment);
 ```
 
-Ví dụ gọi repository:
+Repository invocation example:
 
 ```java
 List<Person> matches = personRepository.findByNameContaining("uyen");
 ```
 
-Phương thức tìm các node `Person` có `name` chứa `uyen`, chẳng hạn `Nguyen An`. Về mặt ngữ nghĩa, điều kiện tương ứng là:
+This method finds `Person` nodes whose `name` contains `uyen`, such as `Nguyen An`. Semantically, the corresponding condition is:
 
 ```cypher
 MATCH (p:Person)
@@ -100,23 +100,23 @@ WHERE p.name CONTAINS $fragment
 RETURN p
 ```
 
-`Containing` không yêu cầu đoạn tìm kiếm nằm ở một vị trí cố định. Đây là lựa chọn phù hợp cho ô tìm kiếm tên hoặc mã có thể nhập một phần.
+`Containing` does not require the search fragment to be at a fixed position. It is well suited for search inputs where users may enter partial names or codes.
 
-## 4. `StartingWith`: tìm theo tiền tố
+## 4. `StartingWith`: matching by prefix
 
-`StartingWith` chỉ khớp khi giá trị bắt đầu bằng đoạn văn bản được truyền vào:
+`StartingWith` only matches when the value starts with the supplied text:
 
 ```java
 List<Person> findByNameStartingWith(String prefix);
 ```
 
-Ví dụ:
+Example:
 
 ```java
 List<Person> matches = personRepository.findByNameStartingWith("Ngu");
 ```
 
-Điều kiện tương ứng về mặt ngữ nghĩa:
+Semantically equivalent condition:
 
 ```cypher
 MATCH (p:Person)
@@ -124,23 +124,23 @@ WHERE p.name STARTS WITH $prefix
 RETURN p
 ```
 
-Kiểu truy vấn này phù hợp với gợi ý khi người dùng nhập phần đầu của tên, mã hoặc tiêu đề. Nó không tìm chuỗi ở giữa giá trị; với nhu cầu đó, dùng `Containing`.
+This query pattern suits autocomplete suggestions as users type the beginning of a name, code, or title. It does not match text in the middle of a value; for that, use `Containing`.
 
-## 5. `EndingWith`: tìm theo hậu tố
+## 5. `EndingWith`: matching by suffix
 
-`EndingWith` khớp khi giá trị kết thúc bằng đoạn văn bản:
+`EndingWith` matches when the value ends with the supplied text:
 
 ```java
 List<Person> findByNameEndingWith(String suffix);
 ```
 
-Ví dụ:
+Example:
 
 ```java
 List<Person> matches = personRepository.findByNameEndingWith("An");
 ```
 
-Điều kiện Cypher tương ứng:
+Equivalent Cypher condition:
 
 ```cypher
 MATCH (p:Person)
@@ -148,11 +148,11 @@ WHERE p.name ENDS WITH $suffix
 RETURN p
 ```
 
-Hậu tố có thể hữu ích khi tìm mã có phần kết thúc cố định hoặc tên theo một quy ước nhất định. Với tìm kiếm tên người, hãy xác định rõ người dùng đang muốn tìm theo phần cuối của toàn bộ chuỗi hay theo một thành phần tên riêng; derived query chỉ so khớp trên giá trị của property đã chọn.
+Suffix matching is useful when searching for codes with a fixed ending or names following a specific convention. When searching person names, clarify whether users want to match the end of the entire string or a specific name component; derived queries only match against the value of the chosen property.
 
-## 6. `IgnoreCase`: không phân biệt chữ hoa và chữ thường
+## 6. `IgnoreCase`: case-insensitive matching
 
-Mặc định, các phép so khớp chuỗi trong Cypher phân biệt chữ hoa và chữ thường. Thêm `IgnoreCase` vào tên phương thức để yêu cầu SDN thực hiện so khớp không phân biệt hoa thường:
+By default, string matching in Cypher is case-sensitive. Add `IgnoreCase` to the method name to instruct SDN to perform case-insensitive matching:
 
 ```java
 List<Person> findByNameContainingIgnoreCase(String fragment);
@@ -162,9 +162,9 @@ List<Person> findByNameStartingWithIgnoreCase(String prefix);
 List<Person> findByNameEndingWithIgnoreCase(String suffix);
 ```
 
-Ví dụ, `findByNameContainingIgnoreCase("AN")` có thể khớp với `An Nguyen`, `nguyen an` hoặc `TRAN ANH` theo quy tắc so sánh không phân biệt hoa thường.
+For example, `findByNameContainingIgnoreCase("AN")` can match `An Nguyen`, `nguyen an`, or `TRAN ANH` under case-insensitive comparison rules.
 
-Về mặt ngữ nghĩa, điều kiện có thể được hiểu tương tự như việc chuyển cả property và tham số về cùng dạng chữ thường trước khi so khớp:
+Semantically, the condition can be understood as converting both the property and parameter to lowercase before matching:
 
 ```cypher
 MATCH (p:Person)
@@ -172,13 +172,13 @@ WHERE toLower(p.name) CONTAINS toLower($fragment)
 RETURN p
 ```
 
-Đây là hình dạng diễn giải để hiểu hành vi; truy vấn Cypher thực tế do SDN sinh ra có thể khác về alias, cách bind tham số hoặc biểu thức chuyển đổi tùy phiên bản.
+This is a conceptual representation to understand behavior; the actual Cypher generated by SDN may vary in aliases, parameter binding, or conversion expressions depending on the version.
 
-`IgnoreCase` chỉ xử lý khác biệt chữ hoa và chữ thường. Nó không tự loại bỏ dấu tiếng Việt, không chuẩn hóa dấu Unicode và không biến `a`, `á`, `ă`, `â` thành cùng một ký tự. Nếu nghiệp vụ cần tìm không phân biệt dấu, cần thiết kế bước chuẩn hóa dữ liệu và truy vấn riêng.
+`IgnoreCase` only handles uppercase and lowercase differences. It does not automatically strip Vietnamese accents, normalize Unicode diacritics, or treat `a`, `á`, `ă`, and `â` as the same character. If business requirements call for accent-insensitive search, design a separate data normalization and query step.
 
-## 7. Kết hợp các từ khóa trong repository
+## 7. Combining keywords in a repository
 
-Một repository có thể cung cấp nhiều biến thể để caller chọn theo ý định tìm kiếm:
+A repository can offer multiple variants so callers can choose based on search intent:
 
 ```java
 import java.util.List;
@@ -197,27 +197,27 @@ public interface PersonRepository extends Neo4jRepository<Person, Long> {
 }
 ```
 
-Tên phương thức gồm ba phần:
+The method name consists of three parts:
 
-1. `findBy` cho biết đây là truy vấn tìm kiếm.
-2. `Name` xác định property Java cần truy vấn.
-3. `Containing`, `StartingWith` hoặc `EndingWith` chọn kiểu so khớp; `IgnoreCase` bổ sung quy tắc không phân biệt hoa thường.
+1. `findBy` indicates this is a search query.
+2. `Name` identifies the Java property to query.
+3. `Containing`, `StartingWith`, or `EndingWith` selects the match mode; `IgnoreCase` adds the case-insensitive rule.
 
-Nếu property Java được ánh xạ sang key Neo4j khác bằng `@Property`, tên trong derived query vẫn dựa trên property Java. Ví dụ field `fullName` có `@Property("full_name")` thì phương thức là `findByFullNameContaining(...)`; khi tự viết Cypher, bạn dùng key lưu trữ `full_name`.
+If a Java property is mapped to a different Neo4j key via `@Property`, the derived query name still uses the Java property. For example, if a `fullName` field has `@Property("full_name")`, the method name is `findByFullNameContaining(...)`; when writing Cypher directly, you use the stored key `full_name`.
 
-## 8. Kiểm soát đầu vào tìm kiếm
+## 8. Validating search inputs
 
-Derived query bind giá trị tham số thay vì nối trực tiếp chuỗi đầu vào vào Cypher. Tuy vậy, ứng dụng vẫn nên kiểm soát đầu vào để có kết quả hữu ích và tránh truy vấn quá rộng.
+Derived queries bind parameter values rather than concatenating input strings directly into Cypher. Even so, applications should validate inputs to return useful results and avoid overly broad queries.
 
-Một số quy tắc thực tế:
+Practical rules:
 
-- Loại bỏ khoảng trắng thừa ở hai đầu nếu giao diện không xem chúng là một phần của nội dung tìm kiếm.
-- Quy định độ dài tối thiểu cho tìm kiếm `Containing`, đặc biệt trên tập dữ liệu lớn.
-- Xử lý chuỗi rỗng trước khi gọi repository; một chuỗi tìm kiếm rỗng có thể khớp với rất nhiều giá trị và tạo kết quả không mong muốn.
-- Xác định rõ cách xử lý `null`. Property không tồn tại hoặc có giá trị null không giống một chuỗi rỗng; phép so sánh Cypher với null không cho kết quả true.
-- Giới hạn số kết quả hoặc dùng phân trang khi API và truy vấn hỗ trợ, tránh trả về toàn bộ graph chỉ vì đoạn tìm kiếm quá ngắn.
+- Trim leading and trailing whitespace if the UI does not treat it as part of the search content.
+- Enforce a minimum length for `Containing` searches, especially on large datasets.
+- Handle empty strings before calling the repository; an empty search string can match a vast number of values and yield unintended results.
+- Define how `null` is handled. Missing properties or null values are not empty strings; Cypher comparisons against null never evaluate to true.
+- Limit result counts or use pagination when supported by the API and query, avoiding returning the entire graph just because a search term is too short.
 
-Ví dụ service kiểm tra đầu vào:
+Example service validating input:
 
 ```java
 import java.util.List;
@@ -248,34 +248,34 @@ public class PersonSearchService {
 }
 ```
 
-Ví dụ này chọn quy tắc tối thiểu hai ký tự cho use case tìm người. Đây là quyết định của ứng dụng, không phải giới hạn bắt buộc của SDN.
+This example chooses a two-character minimum rule for the person search use case. That is an application decision, not a mandatory SDN limit.
 
-## 9. Khác biệt giữa tìm chuỗi con và full-text search
+## 9. Substring matching vs. full-text search
 
-`Containing`, `StartingWith` và `EndingWith` là các điều kiện chuỗi đơn giản. Chúng phù hợp với trường hợp tìm chính xác một đoạn ký tự trong một property. Chúng không cung cấp xếp hạng mức độ liên quan, tìm gần đúng, xử lý từ đồng nghĩa hoặc phân tích ngôn ngữ.
+`Containing`, `StartingWith`, and `EndingWith` are simple string predicates. They fit cases where you want to match an exact character sequence in a single property. They do not provide relevance ranking, fuzzy matching, synonym handling, or language analysis.
 
-Nếu ứng dụng cần tìm kiếm trên nhiều field, hỗ trợ tokenization, stemming, fuzzy matching hoặc ranking, hãy xem xét full-text index của Neo4j và truy vấn qua thủ tục tìm kiếm tương ứng. Khi đó, `Neo4jClient` hoặc `@Query` có thể phù hợp hơn derived query thông thường.
+If your application needs multi-field search, tokenization, stemming, fuzzy matching, or ranking, consider Neo4j's full-text indexes and querying via the corresponding search procedures. In that case, `Neo4jClient` or `@Query` may be more suitable than standard derived queries.
 
-Về hiệu năng:
+On performance:
 
-- Điều kiện tiền tố `STARTS WITH` có thể tận dụng range index trong các trường hợp Neo4j hỗ trợ; cần kiểm tra kế hoạch thực thi.
-- Điều kiện chứa chuỗi con `CONTAINS` và hậu tố `ENDS WITH` thường không có cùng đặc tính tối ưu như tìm kiếm theo tiền tố trên range index.
-- Với nhu cầu tìm kiếm văn bản rộng, full-text index thường là lựa chọn cần đánh giá.
-- Dùng `EXPLAIN` hoặc `PROFILE` để xem truy vấn thực tế có sử dụng index hay phải quét nhiều node.
+- Prefix conditions (`STARTS WITH`) can leverage range indexes in cases supported by Neo4j; inspect the execution plan.
+- Substring (`CONTAINS`) and suffix (`ENDS WITH`) conditions generally do not have the same optimization characteristics as prefix searches on range indexes.
+- For broad text search requirements, a full-text index is usually worth evaluating.
+- Use `EXPLAIN` or `PROFILE` to check whether the actual query uses an index or scans many nodes.
 
-Không nên suy luận hiệu năng chỉ từ tên method. Hãy đo trên dữ liệu có kích thước và phân bố gần với môi trường chạy thật.
+Do not infer performance solely from the method name. Measure on data whose size and distribution resemble production.
 
-## 10. Khi nào cần dùng `@Query` thay cho derived query?
+## 10. When should you use `@Query` instead of a derived query?
 
-Derived query phù hợp khi điều kiện có thể diễn đạt bằng tên property và từ khóa có sẵn. Chuyển sang `@Query` hoặc `Neo4jClient` khi cần:
+Derived queries work well when conditions can be expressed with property names and built-in keywords. Switch to `@Query` or `Neo4jClient` when you need to:
 
-- Kết hợp nhiều nhánh điều kiện phức tạp hoặc biểu thức Cypher riêng.
-- Chuẩn hóa dấu hoặc xử lý văn bản theo quy tắc nghiệp vụ riêng.
-- Tìm kiếm trên nhiều node hoặc relationship trong cùng một truy vấn.
-- Dùng full-text index, xếp hạng kết quả hoặc thủ tục tìm kiếm của Neo4j.
-- Trả về DTO tổng hợp thay vì entity `Person`.
+- Combine multiple complex condition branches or custom Cypher expressions.
+- Normalize diacritics or process text according to custom business rules.
+- Search across multiple nodes or relationships in a single query.
+- Use full-text indexes, result ranking, or Neo4j search procedures.
+- Return an aggregated DTO instead of the `Person` entity.
 
-Ví dụ truy vấn thủ công tìm theo tiền tố không phân biệt hoa thường:
+Example manual query for case-insensitive prefix matching:
 
 ```java
 import java.util.List;
@@ -292,27 +292,27 @@ import org.springframework.data.repository.query.Param;
 List<Person> searchByNormalizedPrefix(@Param("prefix") String prefix);
 ```
 
-Trong ví dụ, Cypher được viết tường minh vì use case cần thể hiện rõ phép chuẩn hóa và sắp xếp. Tham số vẫn được bind bằng `$prefix`.
+In this example, Cypher is written explicitly because the use case needs clear normalization and sorting. The parameter is still bound via `$prefix`.
 
-## 11. Những lỗi thường gặp
+## 11. Common mistakes
 
-| Lỗi | Nguyên nhân | Cách xử lý |
+| Mistake | Cause | How to handle |
 |---|---|---|
-| Dùng `Containing` nhưng kỳ vọng chỉ tìm ở đầu chuỗi | Nhầm tìm chuỗi con với tìm tiền tố | Dùng `StartingWith` |
-| Dùng `EndingWith` nhưng kết quả rỗng | Đoạn tìm kiếm không nằm ở cuối property | Kiểm tra dữ liệu và dùng đúng hậu tố |
-| Kết quả khác nhau giữa `An` và `an` | Điều kiện mặc định phân biệt hoa thường | Thêm `IgnoreCase` khi phù hợp |
-| Kỳ vọng `IgnoreCase` bỏ dấu tiếng Việt | IgnoreCase không phải accent-insensitive search | Chuẩn hóa dấu riêng hoặc dùng giải pháp tìm kiếm chuyên biệt |
-| Chuỗi rỗng trả về quá nhiều kết quả | `Containing` với đầu vào rỗng có thể quá rộng | Kiểm tra input trước khi gọi repository |
-| Tìm kiếm chậm trên graph lớn | Điều kiện chứa/hậu tố có thể không tận dụng range index như tiền tố | Dùng `PROFILE`, đánh giá full-text index hoặc điều chỉnh truy vấn |
-| Tên method dùng property key thay cho tên Java | Nhầm metadata mapping với tên field trong mô hình | Dùng tên property Java trong derived query |
+| Using `Containing` while expecting prefix-only matches | Confusing substring match with prefix match | Use `StartingWith` |
+| Using `EndingWith` and getting empty results | Search text is not at the end of the property | Check data and use the right suffix |
+| Different results between `An` and `an` | Default matching is case-sensitive | Add `IgnoreCase` where appropriate |
+| Expecting `IgnoreCase` to ignore Vietnamese accents | `IgnoreCase` is not accent-insensitive search | Normalize accents separately or use a dedicated search solution |
+| Empty string returns too many results | `Containing` with empty input can be overly broad | Validate input before calling the repository |
+| Slow search on a large graph | Contains/suffix conditions may not leverage range indexes like prefixes | Use `PROFILE`, evaluate full-text indexes, or adjust the query |
+| Method name uses the Neo4j property key instead of Java name | Confusing mapping metadata with model field names | Use Java property names in derived queries |
 
-## 12. Tự kiểm tra
+## 12. Self-check
 
-1. `Containing` khác `StartingWith` và `EndingWith` ở vị trí đoạn tìm kiếm như thế nào?
-2. Với method `findByNameContainingIgnoreCase("AN")`, điều kiện tìm kiếm thay đổi ra sao so với `findByNameContaining("AN")`?
-3. `IgnoreCase` có làm cho `a` và `á` được xem là giống nhau không?
-4. Nếu property Java `fullName` được ánh xạ bằng `@Property("full_name")`, tên derived query phải dùng phần nào?
-5. Vì sao cần giới hạn độ dài đầu vào cho tìm kiếm `Containing`?
-6. Khi nào nên cân nhắc full-text index thay cho derived query?
+1. How does `Containing` differ from `StartingWith` and `EndingWith` in where the search text can appear?
+2. With `findByNameContainingIgnoreCase("AN")`, how does the search condition change compared to `findByNameContaining("AN")`?
+3. Does `IgnoreCase` make `a` and `á` match as identical?
+4. If the Java property `fullName` is mapped via `@Property("full_name")`, which name must the derived query use?
+5. Why should you enforce a minimum input length for `Containing` searches?
+6. When should you consider a full-text index instead of a derived query?
 
-Chọn đúng `Containing`, `StartingWith`, `EndingWith` và `IgnoreCase` giúp repository thể hiện chính xác ý định tìm kiếm chuỗi. Khi yêu cầu vượt khỏi so khớp chuỗi cơ bản, hãy chuyển sang Cypher hoặc full-text search để kiểm soát rõ quy tắc tìm kiếm và hiệu năng.
+Choosing `Containing`, `StartingWith`, `EndingWith`, and `IgnoreCase` appropriately helps repositories express string search intent accurately. When requirements go beyond basic string matching, switch to explicit Cypher or full-text search to keep search rules and performance under clear control.

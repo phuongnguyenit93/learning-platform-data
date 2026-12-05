@@ -1,55 +1,55 @@
-# EntityModel với entity
+# EntityModel with Entities
 
-Spring HATEOAS cung cấp EntityModel<T> để biểu diễn một tài nguyên đơn bằng cách bọc nội dung và các liên kết hypermedia trong cùng một model. Khi làm việc với entity trong ứng dụng, ta có thể dùng EntityModel để thêm link self, link đến tập hợp hoặc link đến hành động mà tài nguyên đang cho phép.
+Spring HATEOAS provides EntityModel<T> to represent a single resource by wrapping content and hypermedia links in the same model. When working with entities in an application, we can use EntityModel to add a self link, a link to the collection, or links to actions that the resource currently permits.
 
-Cần phân biệt hai khái niệm dễ gây nhầm lẫn: EntityModel là lớp biểu diễn của Spring HATEOAS; entity là đối tượng miền hoặc đối tượng persistence của ứng dụng. EntityModel không phải JPA entity, không quản lý vòng đời dữ liệu và không tự chuyển đổi entity thành DTO. Tham số generic T chính là kiểu nội dung được bọc.
+Two easily confused concepts must be distinguished: EntityModel is a representation class from Spring HATEOAS; an entity is an application domain object or persistence object. EntityModel is not a JPA entity, does not manage data lifecycle, and does not automatically convert an entity into a DTO. The generic parameter T is the type of the wrapped content.
 
-Bài học này trình bày cách tạo EntityModel từ entity, gắn liên kết bằng WebMvcLinkBuilder, tích hợp với controller và assembler, xử lý quan hệ giữa các tài nguyên, xuất HAL JSON và kiểm thử hợp đồng hypermedia. Ví dụ xuyên suốt dùng đơn hàng.
+This lesson covers how to create EntityModel from an entity, attach links using WebMvcLinkBuilder, integrate with controllers and assemblers, handle relationships between resources, output HAL JSON, and test the hypermedia contract. The running example uses orders.
 
-## 1. EntityModel là gì?
+## 1. What is EntityModel?
 
-EntityModel<T> là một implementation cụ thể của RepresentationModel, được thiết kế để bọc một đối tượng nội dung cùng các Link. Chữ Entity trong tên lớp nói đến một tài nguyên có nội dung, không có nghĩa đây là lớp entity của JPA.
+EntityModel<T> is a concrete implementation of RepresentationModel, designed to wrap a content object alongside Link instances. The word Entity in the class name refers to a resource with content, not a JPA entity class.
 
-Khai báo generic có thể hiểu theo cấu trúc:
+Its generic declaration can be understood via this structure:
 
 ~~~java
 public class EntityModel<T>
         extends RepresentationModel<EntityModel<T>> {
-    // Nội dung T và các link
+    // Content T and links
 }
 ~~~
 
-Tham số T là kiểu của nội dung được bọc. Ví dụ:
+The parameter T is the type of the wrapped content. For example:
 
-- EntityModel<Order> bọc một đối tượng Order.
-- EntityModel<OrderDto> bọc một DTO có tên OrderDto.
-- EntityModel<CustomerSummary> bọc phần dữ liệu tóm tắt khách hàng.
+- EntityModel<Order> wraps an Order object.
+- EntityModel<OrderDto> wraps a DTO named OrderDto.
+- EntityModel<CustomerSummary> wraps customer summary data.
 
-EntityModel cung cấp hai phần chính:
+EntityModel provides two main parts:
 
-1. Nội dung tài nguyên, có thể đọc bằng getContent().
-2. Tập hợp link, được quản lý thông qua các phương thức kế thừa từ RepresentationModel.
+1. The resource content, readable via getContent().
+2. The link collection, managed through methods inherited from RepresentationModel.
 
-Nhờ đó, controller có thể trả về một kiểu thống nhất chứa cả dữ liệu và các đường dẫn hypermedia.
+As a result, a controller can return a unified type containing both data and hypermedia links.
 
-### 1.1. EntityModel không phải JPA Entity
+### 1.1. EntityModel is not a JPA Entity
 
-Tên hai kiểu có thể khiến người mới học nhầm lẫn:
+The two names can confuse newcomers:
 
-| Khái niệm | Vai trò | Ví dụ |
+| Concept | Role | Example |
 |---|---|---|
-| JPA entity | Mô hình persistence được ORM ánh xạ tới bảng dữ liệu | Order được đánh dấu @Entity |
-| Domain entity | Đối tượng có danh tính và quy tắc nghiệp vụ | Order có trạng thái và hành vi cancel |
-| DTO | Kiểu dữ liệu định nghĩa trường API công bố | OrderDto |
-| EntityModel<T> | Wrapper Spring HATEOAS chứa nội dung và link | EntityModel<OrderDto> |
+| JPA entity | Persistence model mapped by ORM to a database table | Order annotated with @Entity |
+| Domain entity | Object with identity and business rules | Order with status and cancel behavior |
+| DTO | Data type defining fields exposed by the API | OrderDto |
+| EntityModel<T> | Spring HATEOAS wrapper containing content and links | EntityModel<OrderDto> |
 
-EntityModel không lưu dữ liệu xuống database. Nó không thay thế @Entity, repository hay domain model. Nó chỉ đóng gói nội dung cho response hypermedia.
+EntityModel does not persist data to the database. It does not replace @Entity, repositories, or domain models. It only wraps content for a hypermedia response.
 
-Một entity có thể được dùng làm nội dung của EntityModel, nhưng việc đó không tự động biến entity thành một biểu diễn API an toàn. Ứng dụng vẫn phải quyết định trường nào được phép công khai và cách xử lý quan hệ nội bộ.
+An entity can be used as the content of EntityModel, but doing so does not automatically turn the entity into a safe API representation. The application must still decide which fields are allowed to be exposed and how internal relationships are handled.
 
-## 2. Tạo EntityModel từ một entity
+## 2. Creating EntityModel from an entity
 
-Cách đơn giản nhất là dùng phương thức tĩnh EntityModel.of(...). Ví dụ, giả sử service đã tìm được một đơn hàng:
+The simplest way is using the static method EntityModel.of(...). For example, suppose a service has retrieved an order:
 
 ~~~java
 Order order = orderRepository.findById(orderId)
@@ -58,13 +58,13 @@ Order order = orderRepository.findById(orderId)
 EntityModel<Order> model = EntityModel.of(order);
 ~~~
 
-Biến model chứa nội dung order. Có thể lấy lại nội dung bằng getContent():
+The model variable holds the order content. You can retrieve the content with getContent():
 
 ~~~java
 Order content = model.getContent();
 ~~~
 
-Nếu muốn tạo model cùng các liên kết ngay từ đầu, truyền các Link làm tham số bổ sung:
+To create the model with links upfront, pass Link instances as additional arguments:
 
 ~~~java
 EntityModel<Order> model = EntityModel.of(
@@ -74,7 +74,7 @@ EntityModel<Order> model = EntityModel.of(
 );
 ~~~
 
-EntityModel.of(content, links...) tạo wrapper và thêm các link đã cung cấp. Nếu model đã được tạo, có thể thêm link bằng add():
+EntityModel.of(content, links...) creates the wrapper and adds the supplied links. If the model has already been created, you can add links using add():
 
 ~~~java
 EntityModel<Order> model = EntityModel.of(order);
@@ -83,19 +83,19 @@ model.add(selfLink);
 model.add(ordersLink);
 ~~~
 
-Có thể thêm nhiều link trong cùng một lời gọi add:
+Multiple links can be added in a single add call:
 
 ~~~java
 model.add(selfLink, ordersLink, customerLink);
 ~~~
 
-Các phương thức quản lý link được kế thừa từ RepresentationModel. Chúng cho phép kiểm tra link theo relation, đọc link hoặc xóa link. Nội dung của entity vẫn được giữ trong model.
+Link-management methods are inherited from RepresentationModel. They allow inspecting links by relation, reading links, or removing links. The entity content remains stored inside the model.
 
-### 2.1. Tạo link self
+### 2.1. Creating the self link
 
-Mỗi biểu diễn tài nguyên đơn thường nên có link self để client biết URI của chính tài nguyên đó.
+Each single-resource representation should generally have a self link so clients know the URI of that resource itself.
 
-Với Spring MVC, WebMvcLinkBuilder hỗ trợ tạo URI từ ánh xạ controller:
+With Spring MVC, WebMvcLinkBuilder helps generate URIs from controller mappings:
 
 ~~~java
 import static org.springframework.hateoas.server.mvc.WebMvcLinkBuilder.linkTo;
@@ -108,13 +108,13 @@ var selfLink = linkTo(
 EntityModel<Order> model = EntityModel.of(order, selfLink);
 ~~~
 
-methodOn(...) tạo lời gọi controller giả lập để Spring HATEOAS đọc metadata của mapping và tham số đường dẫn. Lời gọi này không thực thi logic nghiệp vụ của handler. linkTo(...) chuyển thông tin mapping thành link builder; withSelfRel() gắn relation chuẩn self.
+methodOn(...) creates a proxy controller call so Spring HATEOAS can read mapping metadata and path arguments. This call does not execute the handler's business logic. linkTo(...) converts the mapping information into a link builder; withSelfRel() attaches the standard self relation.
 
-Khi mapping controller thay đổi, link được tạo từ mapping có thể đi theo URI mới mà không phải tìm và sửa các chuỗi URL được viết thủ công ở nhiều nơi.
+When controller mappings change, links generated from mappings follow the new URI without having to search and replace hardcoded URL strings across many places.
 
-### 2.2. Tạo link đến tập hợp
+### 2.2. Creating a link to the collection
 
-Ngoài self, một tài nguyên đơn có thể cung cấp đường dẫn quay lại tập hợp:
+Besides self, a single resource can provide a path back to the collection:
 
 ~~~java
 var ordersLink = linkTo(
@@ -128,11 +128,11 @@ EntityModel<Order> model = EntityModel.of(
 );
 ~~~
 
-Relation orders có ý nghĩa nghiệp vụ và là một phần hợp đồng API. Hãy chọn tên relation dễ hiểu, ổn định và không phụ thuộc tên method Java.
+The orders relation carries business meaning and is part of the API contract. Choose relation names that are clear, stable, and independent of Java method names.
 
-### 2.3. Tạo link đến tài nguyên liên quan
+### 2.3. Creating a link to a related resource
 
-Một đơn hàng thường có quan hệ với khách hàng. Có thể cung cấp link đến tài nguyên khách hàng:
+An order typically has a relationship with a customer. You can provide a link to the customer resource:
 
 ~~~java
 var customerLink = linkTo(
@@ -142,13 +142,13 @@ var customerLink = linkTo(
 model.add(customerLink);
 ~~~
 
-Client có thể theo relation customer để truy cập thông tin khách hàng. Cách này giữ biểu diễn đơn hàng gọn và tránh nhúng toàn bộ dữ liệu khách hàng vào mọi response.
+Clients can follow the customer relation to access customer details. This keeps the order representation compact and avoids embedding full customer data in every response.
 
-Nếu client thực sự cần một phần dữ liệu khách hàng trong cùng response, ứng dụng có thể thiết kế DTO có trường lồng nhau hoặc dùng cơ chế embedding phù hợp. Link và dữ liệu nhúng phục vụ hai nhu cầu khác nhau: link cho phép điều hướng đến tài nguyên; nội dung nhúng cung cấp dữ liệu liên quan ngay trong biểu diễn hiện tại.
+If clients truly need a portion of customer data in the same response, the application can design a DTO with nested fields or use an appropriate embedding mechanism. Links and embedded data serve two different needs: links allow navigating to a resource; embedded content provides related data directly inside the current representation.
 
-## 3. Ví dụ entity đơn hàng và EntityModel
+## 3. Order entity and EntityModel example
 
-Giả sử ứng dụng có entity đơn hàng:
+Suppose the application has an order entity:
 
 ~~~java
 import jakarta.persistence.Entity;
@@ -186,9 +186,9 @@ public class Order {
 }
 ~~~
 
-Đây là entity minh họa; constructor, setter, mapping quan hệ và quy tắc thay đổi trạng thái được lược bỏ để tập trung vào biểu diễn.
+This is an illustrative entity; constructors, setters, relationship mappings, and state-transition rules are omitted to focus on representation.
 
-Một controller có thể bọc entity bằng EntityModel:
+A controller can wrap the entity with EntityModel:
 
 ~~~java
 import org.springframework.hateoas.EntityModel;
@@ -223,21 +223,21 @@ public class OrderController {
 
     @GetMapping
     public CollectionModel<EntityModel<Order>> all() {
-        // Phần tạo collection được trình bày ở mục sau.
+        // Collection creation is presented in the next section.
         return CollectionModel.empty();
     }
 }
 ~~~
 
-Khi trả EntityModel<Order>, response có nội dung từ các thuộc tính được serializer công bố của Order và phần _links do model quản lý. Đây là cách minh họa trực tiếp EntityModel với entity.
+When returning EntityModel<Order>, the response contains content from the serialized public properties of Order and the _links section managed by the model. This directly illustrates EntityModel with an entity.
 
-Tuy nhiên, nếu Order là JPA entity trong ứng dụng thực tế, việc tuần tự hóa trực tiếp có thể làm lộ trường nội bộ, kích hoạt truy vấn lazy, tạo vòng tham chiếu hoặc phụ thuộc vào cấu trúc persistence. Phần tiếp theo trình bày cách giữ entity ở phía trong ứng dụng và dùng DTO làm nội dung của EntityModel.
+However, if Order is a JPA entity in a production application, direct serialization can expose internal fields, trigger lazy queries, create circular references, or couple the API to persistence layout. The next section shows how to keep the entity internal to the application and use a DTO as the content of EntityModel.
 
-## 4. Bọc DTO thay vì công khai trực tiếp JPA entity
+## 4. Wrapping a DTO instead of directly exposing a JPA entity
 
-API nên kiểm soát rõ dữ liệu công khai. Entity lưu trữ có thể chứa thông tin không dành cho client, chẳng hạn ghi chú nội bộ, dữ liệu kiểm toán, trạng thái thanh toán chi tiết hoặc quan hệ với các entity khác.
+An API should explicitly control exposed data. A storage entity may hold information not meant for clients, such as internal notes, audit fields, detailed payment state, or relationships to other entities.
 
-Tạo một DTO chỉ gồm các trường mà endpoint cần công bố:
+Create a DTO containing only the fields the endpoint needs to expose:
 
 ~~~java
 import java.math.BigDecimal;
@@ -250,7 +250,7 @@ public record OrderRepresentation(
 ) {}
 ~~~
 
-Sau đó chuyển entity sang DTO và bọc DTO trong EntityModel:
+Then convert the entity to the DTO and wrap the DTO inside EntityModel:
 
 ~~~java
 OrderRepresentation body = new OrderRepresentation(
@@ -263,28 +263,28 @@ EntityModel<OrderRepresentation> model =
     EntityModel.of(body, selfLink, ordersLink);
 ~~~
 
-Ở đây, EntityModel vẫn thực hiện đúng nhiệm vụ: bọc nội dung cùng các link. Thay đổi nằm ở kiểu nội dung T từ Order sang OrderRepresentation.
+Here, EntityModel still performs the exact same job: wrapping content along with links. The change is in the content type T, from Order to OrderRepresentation.
 
-Lợi ích của cách tổ chức này:
+Benefits of this organization:
 
-- API chỉ công bố các trường được lựa chọn.
-- Thay đổi cấu trúc bảng hoặc quan hệ ORM ít ảnh hưởng đến client.
-- Không vô tình tuần tự hóa proxy hoặc quan hệ lazy.
-- Có thể tạo các biểu diễn khác nhau cho các use case khác nhau.
-- Hợp đồng API được kiểm soát bằng kiểu DTO thay vì phụ thuộc entity persistence.
+- The API exposes only selected fields.
+- Changes to table layout or ORM relationships have minimal impact on clients.
+- Proxies or lazy associations are not accidentally serialized.
+- Different representations can be built for different use cases.
+- The API contract is governed by DTO types instead of depending on persistence entities.
 
-Nếu entity trong ứng dụng cũng là domain model thuần, không chứa chi tiết ORM hay dữ liệu nhạy cảm, có thể dùng trực tiếp làm nội dung trong một số trường hợp đơn giản. Quyết định cần dựa trên ranh giới hợp đồng API và đặc điểm entity thực tế.
+If an application entity is also a pure domain model containing no ORM details or sensitive data, it can be used directly as content in some simple cases. That decision should be based on API contract boundaries and actual entity characteristics.
 
-## 5. Dùng RepresentationModelAssembler để tạo EntityModel
+## 5. Using RepresentationModelAssembler to create EntityModel
 
-Nếu nhiều endpoint cần tạo cùng một loại biểu diễn, không nên lặp lại logic chuyển đổi và tạo link trong từng controller. Spring HATEOAS cung cấp RepresentationModelAssembler<S, D> để chuẩn hóa việc chuyển đối tượng nguồn thành representation.
+If multiple endpoints need to produce the same type of representation, avoid repeating conversion and link-building logic in every controller. Spring HATEOAS provides RepresentationModelAssembler<S, D> to standardize converting a source object into a representation.
 
-Hai tham số generic có ý nghĩa:
+The two generic parameters mean:
 
-- S là kiểu đối tượng nguồn, ví dụ Order.
-- D là kiểu model đầu ra, ví dụ EntityModel<OrderRepresentation>.
+- S is the source object type, such as Order.
+- D is the output model type, such as EntityModel<OrderRepresentation>.
 
-Ví dụ assembler:
+Assembler example:
 
 ~~~java
 import org.springframework.hateoas.EntityModel;
@@ -326,18 +326,18 @@ public class OrderModelAssembler implements
 }
 ~~~
 
-Assembler chịu trách nhiệm:
+The assembler is responsible for:
 
-1. Chuyển entity Order thành OrderRepresentation.
-2. Tạo link self đến chính đơn hàng.
-3. Tạo link orders đến tập hợp.
-4. Chỉ thêm link cancel khi trạng thái đơn hàng cho phép.
+1. Converting the Order entity into OrderRepresentation.
+2. Creating the self link pointing to the order itself.
+3. Creating the orders link pointing to the collection.
+4. Adding the cancel link only when the order status permits it.
 
-Việc tập trung logic này giúp các endpoint sử dụng cùng một biểu diễn và tránh tình trạng một controller tạo thiếu link hoặc dùng tên relation không nhất quán.
+Centralizing this logic ensures endpoints produce consistent representations and prevents one controller from omitting links or using inconsistent relation names.
 
-### 5.1. Dùng assembler trong controller
+### 5.1. Using the assembler in a controller
 
-Controller chỉ cần truy xuất entity rồi giao cho assembler:
+The controller only needs to retrieve the entity and delegate to the assembler:
 
 ~~~java
 @RestController
@@ -362,13 +362,13 @@ public class OrderController {
 }
 ~~~
 
-Controller tập trung vào HTTP và điều phối service. Assembler định nghĩa cách tài nguyên được biểu diễn. Service xử lý truy xuất và quy tắc nghiệp vụ.
+The controller focuses on HTTP and coordinating services. The assembler defines how the resource is represented. The service handles retrieval and business rules.
 
-Trong ứng dụng thật, service có thể trả Optional<Order>, hoặc ném ngoại lệ nếu không tìm thấy. Ví dụ rút gọn dùng Order trực tiếp để làm rõ cách phối hợp giữa controller và assembler.
+In a real application, the service might return Optional<Order> or throw an exception when not found. The condensed example uses Order directly to highlight coordination between the controller and assembler.
 
-### 5.2. Dùng toCollectionModel
+### 5.2. Using toCollectionModel
 
-RepresentationModelAssembler cũng cung cấp toCollectionModel(...) để chuyển một tập hợp entity thành CollectionModel của các representation tương ứng.
+RepresentationModelAssembler also provides toCollectionModel(...) to convert a collection of entities into a CollectionModel of corresponding representations.
 
 ~~~java
 @GetMapping
@@ -380,26 +380,26 @@ public CollectionModel<EntityModel<OrderRepresentation>> all() {
 }
 ~~~
 
-Mỗi Order được chuyển qua toModel(...), vì vậy từng phần tử có link riêng. CollectionModel còn có thể chứa link ở cấp tập hợp như self, create hoặc search tùy hợp đồng API.
+Each Order passes through toModel(...), so every element has its own links. CollectionModel can also carry collection-level links such as self, create, or search depending on the API contract.
 
-Không nên trả về CollectionModel<Order> nếu muốn mỗi phần tử có link riêng mà chưa có cơ chế tạo link cho từng phần tử. Hãy chọn kiểu phần tử phù hợp với biểu diễn mong muốn.
+Do not return CollectionModel<Order> if you want each element to have its own links without a mechanism to attach per-element links. Choose the element type that matches the desired representation.
 
-Với tập dữ liệu lớn, nên dùng phân trang. PagedModel hoặc các cơ chế hỗ trợ phân trang của Spring HATEOAS có thể cung cấp metadata và link điều hướng trang. Không tải toàn bộ bảng dữ liệu chỉ để tạo một response collection.
+For large datasets, use pagination. PagedModel or Spring HATEOAS pagination mechanisms can provide metadata and page navigation links. Do not load an entire database table just to build a collection response.
 
-## 6. EntityModel và các quan hệ giữa tài nguyên
+## 6. EntityModel and relationships between resources
 
-Một entity thường có nhiều quan hệ nghiệp vụ. Ví dụ:
+An entity often has multiple business relationships. For example:
 
-- Đơn hàng thuộc về một khách hàng.
-- Đơn hàng chứa nhiều dòng hàng.
-- Đơn hàng có thể liên kết đến thanh toán.
-- Đơn hàng có thể cho phép hành động hủy hoặc xác nhận.
+- An order belongs to a customer.
+- An order contains multiple line items.
+- An order may link to a payment.
+- An order may allow cancel or confirm actions.
 
-Có hai cách biểu diễn thông tin liên quan.
+There are two ways to represent related information.
 
-### 6.1. Dùng link đến tài nguyên riêng
+### 6.1. Using links to separate resources
 
-Một response đơn hàng có thể chứa:
+An order response might contain:
 
 ~~~json
 {
@@ -420,11 +420,11 @@ Một response đơn hàng có thể chứa:
 }
 ~~~
 
-Client theo relation customer hoặc items để truy cập tài nguyên liên quan. Cách này phù hợp khi tài nguyên có vòng đời, quyền truy cập hoặc nhu cầu truy vấn riêng.
+Clients follow the customer or items relation to access related resources. This works well when resources have independent lifecycles, access permissions, or query needs.
 
-### 6.2. Dùng nội dung nhúng
+### 6.2. Using embedded content
 
-Nếu client cần thông tin khách hàng ngắn gọn trong response đơn hàng, DTO có thể có trường lồng nhau:
+If clients need concise customer information directly in the order response, the DTO can include nested fields:
 
 ~~~java
 public record CustomerSummary(
@@ -440,25 +440,25 @@ public record OrderRepresentation(
 ) {}
 ~~~
 
-Đây là dữ liệu lồng nhau trong payload. Nó không tự động là một EntityModel độc lập và không mặc nhiên có tập link riêng. Nếu cần điều hướng đến khách hàng, vẫn có thể bổ sung relation customer ở EntityModel của đơn hàng.
+This is nested data inside the payload. It is not automatically an independent EntityModel and does not inherently carry its own link set. If navigation to the customer is needed, the customer relation can still be added to the order's EntityModel.
 
-Quyết định dùng link hay nhúng dữ liệu phụ thuộc use case:
+Deciding whether to link or embed data depends on the use case:
 
-| Nhu cầu | Cách biểu diễn phù hợp |
+| Need | Suitable representation |
 |---|---|
-| Client cần mở tài nguyên liên quan | Thêm Link với relation rõ ràng |
-| Client chỉ cần một phần dữ liệu để hiển thị ngay | DTO lồng nhau |
-| Tài nguyên liên quan có quyền truy cập riêng | Link đến endpoint riêng |
-| Dữ liệu liên quan lớn hoặc thay đổi độc lập | Link, tránh nhúng toàn bộ |
-| Dữ liệu nhỏ và luôn cần cùng tài nguyên chính | Có thể nhúng vào DTO |
+| Client needs to open the related resource | Add a Link with a clear relation |
+| Client only needs a small snippet for immediate display | Nested DTO |
+| Related resource has its own access permissions | Link to a separate endpoint |
+| Related data is large or changes independently | Link; avoid embedding everything |
+| Data is small and always needed with the primary resource | Can embed in the DTO |
 
-EntityModel không tự phát hiện quan hệ ORM và không tự quyết định nhúng hay liên kết. Chính thiết kế representation và các Link được thêm vào sẽ xác định response hypermedia.
+EntityModel does not automatically discover ORM relationships or decide whether to embed or link. Your representation design and added Link instances determine the hypermedia response.
 
-## 7. Liên kết hành động khả dụng
+## 7. Advertising available action links
 
-Một tài nguyên có thể công bố các hành động khác nhau tùy theo trạng thái nghiệp vụ. Ví dụ đơn hàng mới tạo có thể hủy; đơn hàng đã giao thì không.
+A resource can expose different actions depending on its business state. For example, a newly created order can be cancelled; a delivered order cannot.
 
-Assembler có thể quyết định có thêm link cancel hay không:
+The assembler can decide whether to add the cancel link:
 
 ~~~java
 if (order.canCancel()) {
@@ -469,11 +469,11 @@ if (order.canCancel()) {
 }
 ~~~
 
-Khi link có mặt, client biết server đang công bố đường dẫn của hành động đó. Khi link không xuất hiện, client có thể hiểu rằng thao tác không được công bố trong biểu diễn hiện tại.
+When the link is present, the client knows the server is advertising the endpoint for that action. When the link is absent, the client can understand that the operation is not advertised in the current representation.
 
-Tuy nhiên, link không phải cơ chế cấp quyền. Endpoint cancel vẫn phải kiểm tra trạng thái đơn hàng, quyền người dùng và các điều kiện nghiệp vụ khi nhận request. Response có thể đã cũ tại thời điểm client gửi thao tác.
+However, links are not an authorization mechanism. The cancel endpoint must still validate order status, user permissions, and business rules upon receiving a request. A response may already be stale by the time the client sends the action.
 
-Một ví dụ controller:
+A controller example:
 
 ~~~java
 @PostMapping("/{id}/cancellation")
@@ -483,13 +483,13 @@ public ResponseEntity<Void> cancel(@PathVariable UUID id) {
 }
 ~~~
 
-Tên relation cancel nên ổn định và có ý nghĩa nghiệp vụ. Client nên dựa vào relation được trả về thay vì tự nối URL hoặc giả định mọi đơn hàng đều có thể hủy.
+The cancel relation name should remain stable and carry domain meaning. Clients should rely on the returned relation rather than concatenating URLs or assuming every order can be cancelled.
 
-## 8. HAL JSON được tạo từ EntityModel
+## 8. HAL JSON generated from EntityModel
 
-Khi controller trả EntityModel và ứng dụng được cấu hình hỗ trợ HAL, Spring HATEOAS có thể chuyển model thành HAL JSON. Link được biểu diễn trong _links; nội dung được bọc trở thành các thuộc tính của tài nguyên.
+When a controller returns EntityModel and the application is configured to support HAL, Spring HATEOAS can serialize the model into HAL JSON. Links are represented inside _links; the wrapped content becomes the resource's properties.
 
-Ví dụ:
+Example:
 
 ~~~json
 {
@@ -510,9 +510,9 @@ Ví dụ:
 }
 ~~~
 
-EntityModel không tạo cấu trúc JSON riêng bao quanh nội dung bằng một thuộc tính tên content. Với HAL, nội dung được trình bày cùng các thành phần hypermedia theo định dạng.
+EntityModel does not create a separate JSON wrapper around the content under a property named content. With HAL, the content is presented alongside the hypermedia sections defined by the format.
 
-Controller có thể khai báo media type:
+The controller can declare the media type:
 
 ~~~java
 @GetMapping(value = "/{id}", produces = MediaTypes.HAL_JSON_VALUE)
@@ -521,15 +521,15 @@ public EntityModel<OrderRepresentation> one(@PathVariable UUID id) {
 }
 ~~~
 
-Client gửi Accept: application/hal+json để yêu cầu HAL. Việc chuyển đổi phụ thuộc cấu hình hypermedia và message converter của ứng dụng.
+Clients send Accept: application/hal+json to request HAL. Conversion depends on the application's hypermedia and message converter configuration.
 
-Nếu dùng media type JSON thông thường hoặc cấu hình serializer khác, cấu trúc response có thể khác. Hãy kiểm tra response thực tế bằng test thay vì chỉ suy luận từ kiểu Java.
+If using standard JSON media types or different serializer settings, the response structure may differ. Verify the actual response with tests rather than inferring it solely from Java types.
 
-## 9. Xử lý lỗi và nội dung rỗng
+## 9. Error handling and empty content
 
-EntityModel được thiết kế để biểu diễn một tài nguyên đơn có nội dung. Nếu tài nguyên không tồn tại, controller nên trả HTTP 404 thay vì tạo một model rỗng không có ý nghĩa.
+EntityModel is designed to represent a single resource with content. If the resource does not exist, the controller should return HTTP 404 instead of creating a meaningless empty model.
 
-Ví dụ:
+Example:
 
 ~~~java
 @GetMapping("/{id}")
@@ -541,7 +541,7 @@ public EntityModel<OrderRepresentation> one(@PathVariable UUID id) {
 }
 ~~~
 
-Ngoại lệ có thể được ánh xạ bằng @ControllerAdvice:
+Exceptions can be mapped via @ControllerAdvice:
 
 ~~~java
 @RestControllerAdvice
@@ -554,13 +554,13 @@ public class ApiExceptionHandler {
 }
 ~~~
 
-Nếu service trả Optional, controller có thể chuyển Optional thành exception hoặc ResponseEntity phù hợp. Hãy giữ semantics HTTP rõ ràng: 404 khi không tìm thấy, 403 khi không đủ quyền, 409 khi thao tác xung đột trạng thái, tùy quy tắc API.
+If the service returns Optional, the controller can translate the Optional into an exception or an appropriate ResponseEntity. Keep HTTP semantics clear: 404 when not found, 403 when lacking permission, 409 when an operation conflicts with state, depending on API rules.
 
-Không nên trả HTTP 200 với EntityModel có content null chỉ để tránh xử lý lỗi. Client cần biết tài nguyên có tồn tại và có thể truy cập hay không.
+Do not return HTTP 200 with an EntityModel whose content is null just to avoid error handling. Clients need to know whether a resource exists and is accessible.
 
-## 10. Kiểm thử EntityModel và link
+## 10. Testing EntityModel and links
 
-Kiểm thử cần xác nhận cả dữ liệu nội dung và liên kết. Với Spring MVC, có thể dùng MockMvc:
+Tests must verify both content data and links. With Spring MVC, you can use MockMvc:
 
 ~~~java
 mockMvc.perform(get("/orders/{id}", orderId)
@@ -574,7 +574,7 @@ mockMvc.perform(get("/orders/{id}", orderId)
     .andExpect(jsonPath("$._links.cancel.href").exists());
 ~~~
 
-Kiểm tra đơn hàng không thể hủy:
+Testing a non-cancellable order:
 
 ~~~java
 mockMvc.perform(get("/orders/{id}", deliveredOrderId)
@@ -584,7 +584,7 @@ mockMvc.perform(get("/orders/{id}", deliveredOrderId)
     .andExpect(jsonPath("$._links.cancel").doesNotExist());
 ~~~
 
-Có thể kiểm tra assembler riêng:
+You can test the assembler independently:
 
 ~~~java
 Order order = sampleOrder();
@@ -595,44 +595,43 @@ assertThat(model.hasLink("self")).isTrue();
 assertThat(model.hasLink("orders")).isTrue();
 ~~~
 
-Với đơn hàng đã giao, kiểm tra hasLink("cancel") trả về false. Cách này xác nhận điều kiện nghiệp vụ ảnh hưởng đúng đến tập link.
+For a delivered order, verify that hasLink("cancel") returns false. This confirms business conditions properly affect the link set.
 
-Nên kiểm tra relation và trường dữ liệu có ý nghĩa thay vì cố định toàn bộ host tuyệt đối trong mọi test. Host, context path hoặc reverse proxy có thể làm thay đổi URI đầy đủ. Khi cần xác minh URI, có thể kiểm tra phần path theo cấu hình test.
+Test meaningful relations and data fields instead of hardcoding the full absolute host in every test. Host, context path, or reverse proxies can alter the full URI. When verifying URIs, check the path portion according to the test configuration.
 
-## 11. Những lỗi thường gặp khi dùng EntityModel với entity
+## 11. Common mistakes when using EntityModel with entities
 
-| Lỗi | Hệ quả | Cách xử lý |
+| Mistake | Consequence | How to handle |
 |---|---|---|
-| Nhầm EntityModel với JPA @Entity | Dùng wrapper như một lớp persistence | Xem EntityModel là lớp biểu diễn response |
-| Bọc trực tiếp entity có quan hệ lazy | Có thể kích hoạt truy vấn ngoài dự kiến hoặc lỗi khi serialize | Chuyển sang DTO và truy vấn dữ liệu cần thiết |
-| Công khai toàn bộ entity | Lộ trường nội bộ và khóa cấu trúc API vào schema lưu trữ | Chọn DTO/representation có chủ đích |
-| Quên link self | Client khó nhận biết URI của tài nguyên hiện tại | Tạo link self từ controller mapping |
-| Dùng URL nối chuỗi thủ công | Client/server phụ thuộc cấu trúc route và dễ sai khi mapping đổi | Dùng WebMvcLinkBuilder hoặc link builder phù hợp |
-| Đưa mọi quan hệ ORM vào response | Response lớn, vòng tham chiếu và coupling mạnh | Chọn link hoặc dữ liệu nhúng theo use case |
-| Công bố link hành động nhưng không kiểm tra ở endpoint | Request cũ hoặc giả mạo vẫn có thể thực thi thao tác | Kiểm tra lại quyền và trạng thái ở server |
-| Dùng relation không ổn định | Client phụ thuộc tên nội bộ hoặc tên method | Dùng relation theo ngôn ngữ nghiệp vụ và giữ ổn định |
-| Trả model rỗng khi không tìm thấy | Client nhận HTTP 200 không phản ánh đúng trạng thái tài nguyên | Trả 404 hoặc status phù hợp |
+| Confusing EntityModel with JPA @Entity | Treating the wrapper as a persistence class | View EntityModel as a response representation layer |
+| Directly wrapping entities with lazy associations | May trigger unexpected queries or serialization errors | Convert to a DTO and query required data |
+| Exposing the entire entity | Leaks internal fields and locks API structure to storage schema | Select a DTO/representation intentionally |
+| Forgetting the self link | Clients struggle to identify the current resource's URI | Build the self link from controller mappings |
+| Using manually concatenated URL strings | Client/server couple to route structure and break when mappings change | Use WebMvcLinkBuilder or an appropriate link builder |
+| Putting every ORM relationship into the response | Large responses, circular references, and tight coupling | Choose links or embedded data per use case |
+| Advertising action links without endpoint validation | Stale or forged requests can still execute the action | Re-check permissions and state on the server |
+| Using unstable relations | Clients depend on internal names or method names | Use domain-language relations and keep them stable |
+| Returning an empty model when not found | Clients receive HTTP 200 that misrepresents resource state | Return 404 or an appropriate status |
 
-## 12. Quy trình áp dụng EntityModel
+## 12. Workflow for applying EntityModel
 
-Khi xây endpoint trả về một tài nguyên đơn, có thể thực hiện theo trình tự:
+When building an endpoint that returns a single resource, you can follow this sequence:
 
-1. Xác định entity/domain object nguồn và các trường được phép công khai.
-2. Tạo DTO/representation nếu entity chứa chi tiết persistence hoặc trường nội bộ.
-3. Dùng EntityModel.of(content) để bọc nội dung.
-4. Tạo link self từ mapping controller và thêm các relation cần thiết.
-5. Chỉ thêm link hành động khi trạng thái và quyền hiện tại cho phép.
-6. Dùng assembler nếu nhiều endpoint cần cùng cách chuyển đổi entity sang representation.
-7. Trả EntityModel từ controller và công bố media type phù hợp.
-8. Kiểm thử content, relation, trường hợp link tùy chọn và lỗi tài nguyên không tồn tại.
+1. Identify the source entity/domain object and the fields permitted for publication.
+2. Create a DTO/representation if the entity contains persistence details or internal fields.
+3. Use EntityModel.of(content) to wrap the content.
+4. Create the self link from the controller mapping and add required relations.
+5. Add action links only when current state and permissions allow.
+6. Use an assembler if multiple endpoints need the same entity-to-representation conversion.
+7. Return EntityModel from the controller and advertise the appropriate media type.
+8. Test content, relations, optional link cases, and missing-resource errors.
 
-EntityModel giúp kết hợp nội dung tài nguyên với khả năng điều hướng hypermedia trong một kiểu trả về rõ ràng. Khi dùng cùng DTO và assembler, ứng dụng có thể giữ entity ở bên trong miền nghiệp vụ, kiểm soát dữ liệu API công bố và cung cấp các liên kết ổn định để client khám phá tài nguyên cũng như hành động khả dụng.
+EntityModel combines resource content with hypermedia navigation in a clear return type. When used together with DTOs and assemblers, an application can keep entities inside the business domain, control exposed API data, and provide stable links so clients can discover resources and available actions.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring HATEOAS Reference Documentation](https://docs.spring.io/spring-hateoas/docs/current/reference/html/)
 - [EntityModel API](https://docs.spring.io/spring-hateoas/docs/current/api/org/springframework/hateoas/EntityModel.html)
 - [RepresentationModel API](https://docs.spring.io/spring-hateoas/docs/current/api/org/springframework/hateoas/RepresentationModel.html)
 - [RepresentationModelAssembler API](https://docs.spring.io/spring-hateoas/docs/current/api/org/springframework/hateoas/server/RepresentationModelAssembler.html)
 - [Spring MVC Link Builder API](https://docs.spring.io/spring-hateoas/docs/current/api/org/springframework/hateoas/server/mvc/WebMvcLinkBuilder.html)
-

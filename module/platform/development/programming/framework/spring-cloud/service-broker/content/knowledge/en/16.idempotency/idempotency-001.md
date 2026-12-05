@@ -1,39 +1,39 @@
-# Tính lặp an toàn (idempotency) khi nền tảng gửi lại yêu cầu
+# Idempotency When the Platform Retries Requests
 
-Platform gọi service broker qua HTTP để provision, update, bind, unbind và deprovision tài nguyên. Trong mạng phân tán, platform có thể timeout hoặc mất kết nối sau khi broker đã nhận request. Platform không biết thao tác đã được thực hiện hay chưa nên có thể gửi lại cùng request. Nếu broker thực hiện side effect mới mỗi lần nhận request, một instance có thể tạo ra nhiều database, một binding có thể phát hành nhiều credential hoặc một thao tác xóa có thể tác động nhầm tài nguyên.
+The platform calls the service broker over HTTP to provision, update, bind, unbind, and deprovision resources. In a distributed network, the platform can time out or lose connection after the broker has already received the request. The platform does not know whether the operation was performed, so it may resend the same request. If the broker executes a new side effect every time it receives a request, a single instance could end up creating multiple databases, a binding could issue multiple credentials, or a delete operation could affect the wrong resource.
 
-**Idempotency** là khả năng xử lý một yêu cầu lặp lại mà không làm thay đổi kết quả nghiệp vụ ngoài dự kiến. Với `SPRING_CLOUD_SERVICE_BROKER`, broker phải kết hợp định danh do OSB API cung cấp, trạng thái lưu bền vững, ràng buộc duy nhất trong database, idempotency key khi gọi provider và cơ chế đối soát sau timeout. Mục tiêu là để một thao tác logic chỉ tạo ra một kết quả nghiệp vụ, kể cả khi request hoặc message được giao nhiều lần.
+**Idempotency** is the ability to process a repeated request without causing unintended changes to the business outcome. With `SPRING_CLOUD_SERVICE_BROKER`, the broker must combine the identifiers provided by the OSB API, persistent state storage, unique constraints in the database, idempotency keys when calling the provider, and post-timeout reconciliation mechanisms. The goal is for one logical operation to produce only one business outcome, even when requests or messages are delivered multiple times.
 
-## 1. Vì sao platform gửi lại request?
+## 1. Why Does the Platform Resend Requests?
 
-Giả sử platform gửi yêu cầu provision PostgreSQL. Broker nhận request, provider tạo database thành công, nhưng response HTTP bị mất trên đường về. Platform chỉ nhìn thấy timeout nên không thể biết database đã được tạo. Platform gửi lại PUT với cùng `instance_id`.
+Suppose the platform sends a request to provision PostgreSQL. The broker receives the request and the provider creates the database successfully, but the HTTP response is lost on the way back. The platform only sees a timeout and cannot tell whether the database was created. The platform resends the PUT with the same `instance_id`.
 
-Nếu broker không có idempotency, lần thứ hai có thể tạo thêm database thứ hai. Database đầu tiên trở thành tài nguyên mồ côi và có thể tiếp tục phát sinh chi phí.
+If the broker lacks idempotency, the second call could create a second database. The first database becomes an orphaned resource and may continue incurring costs.
 
-Các nguyên nhân retry thường gặp:
+Common reasons for retries include:
 
-- Client timeout trong khi broker hoặc provider vẫn đang xử lý.
-- Kết nối bị đóng sau khi server đã thực hiện side effect nhưng trước khi response tới client.
-- Load balancer, gateway hoặc platform retry request theo chính sách mạng.
-- Worker nhận lại message sau khi consumer restart hoặc không kịp ack.
-- Operator chạy lại một thao tác vì không thấy kết quả lần trước.
-- Platform khôi phục trạng thái sau sự cố và gửi lại request để đồng bộ với broker.
+- Client timeout while the broker or provider is still processing.
+- Connection closed after the server has executed the side effect but before the response reaches the client.
+- A load balancer, gateway, or platform retrying the request according to network policy.
+- A worker receiving the same message again after a consumer restart or failing to ack in time.
+- An operator re-running an operation because they did not see the previous result.
+- The platform recovering state after an outage and resending requests to synchronize with the broker.
 
-Một timeout không chứng minh thao tác thất bại. Broker cần phân biệt **request chưa được xử lý**, **đang xử lý**, **đã thành công**, **đã thất bại chắc chắn** và **chưa xác định được kết quả bên ngoài**.
+A timeout does not prove that an operation failed. The broker needs to distinguish between **request not yet processed**, **in progress**, **succeeded**, **definitely failed**, and **external outcome unknown**.
 
-## 2. Idempotency trong các thao tác OSB API
+## 2. Idempotency in OSB API Operations
 
-OSB API dùng định danh ổn định trong path để platform tham chiếu vòng đời tài nguyên. Những định danh này là nền tảng để broker nhận diện request lặp:
+The OSB API uses stable identifiers in the path for the platform to reference a resource's lifecycle. These identifiers are the foundation for the broker to recognize repeated requests:
 
-| Thao tác | Endpoint | Định danh nghiệp vụ quan trọng |
+| Operation | Endpoint | Key Business Identifier |
 |---|---|---|
 | Provision | `PUT /v2/service_instances/{instance_id}` | `instance_id` |
-| Update | `PATCH /v2/service_instances/{instance_id}` | `instance_id` kết hợp operation và nội dung thay đổi |
-| Bind | `PUT /v2/service_instances/{instance_id}/service_bindings/{binding_id}` | `binding_id` và `instance_id` |
+| Update | `PATCH /v2/service_instances/{instance_id}` | `instance_id` combined with operation and change payload |
+| Bind | `PUT /v2/service_instances/{instance_id}/service_bindings/{binding_id}` | `binding_id` and `instance_id` |
 | Unbind | `DELETE /v2/service_instances/{instance_id}/service_bindings/{binding_id}` | `binding_id` |
 | Deprovision | `DELETE /v2/service_instances/{instance_id}` | `instance_id` |
 
-Ví dụ request provision:
+Example provision request:
 
 ```http
 PUT /v2/service_instances/instance-123?accepts_incomplete=true HTTP/1.1
@@ -52,55 +52,55 @@ Content-Type: application/json
 }
 ```
 
-Nếu platform gửi lại cùng request với `instance_id=instance-123`, broker cần tra cứu bản ghi hiện có và xác định request có cùng ý nghĩa với lần đầu hay không. Không tạo một instance mới chỉ vì HTTP request mới có request ID hoặc connection ID khác.
+If the platform resends the same request with `instance_id=instance-123`, the broker needs to look up the existing record and determine whether the request has the same meaning as the first one. Do not create a new instance simply because the new HTTP request has a different request ID or connection ID.
 
-Các thao tác PUT/DELETE trong OSB API có semantics phù hợp cho việc retry theo định danh tài nguyên, nhưng broker vẫn phải triển khai persistence và xử lý cạnh tranh đúng cách. Không nên hiểu HTTP method idempotent là provider API phía sau cũng tự động idempotent.
+PUT/DELETE operations in the OSB API have semantics suited to retrying by resource identifier, but the broker must still implement persistence and concurrency handling properly. Do not assume that an idempotent HTTP method means the underlying provider API is automatically idempotent.
 
-## 3. Phân biệt các loại định danh
+## 3. Distinguishing Types of Identifiers
 
-Một hệ thống broker có thể sử dụng nhiều loại ID. Chúng phục vụ các mục đích khác nhau:
+A broker system may use multiple types of IDs. They serve different purposes:
 
-| Định danh | Ai tạo | Mục đích |
+| Identifier | Created By | Purpose |
 |---|---|---|
-| `instance_id` | Platform | Nhận diện service instance trong toàn bộ vòng đời OSB. |
-| `binding_id` | Platform | Nhận diện một binding cụ thể. |
-| `operation_id` | Broker | Theo dõi một lần thực hiện provision/update/deprovision hoặc tác vụ async. |
-| `request_id` / correlation ID | Gateway hoặc broker | Truy vết một lần trao đổi HTTP; có thể khác nhau giữa các lần retry. |
-| Provider idempotency key | Broker | Yêu cầu provider nhận diện cùng một side effect logic. |
-| External resource ID | Provider | Nhận diện database, queue, credential hoặc tài nguyên thực tế. |
+| `instance_id` | Platform | Identifies a service instance throughout the entire OSB lifecycle. |
+| `binding_id` | Platform | Identifies a specific binding. |
+| `operation_id` | Broker | Tracks a single execution of provision/update/deprovision or an async task. |
+| `request_id` / correlation ID | Gateway or broker | Traces a single HTTP exchange; may differ across retries. |
+| Provider idempotency key | Broker | Instructs the provider to recognize the same logical side effect. |
+| External resource ID | Provider | Identifies the actual database, queue, credential, or resource. |
 
-Không dùng correlation ID làm khóa idempotency nếu mỗi lần retry tạo correlation ID mới. `instance_id` và `binding_id` thường ổn định qua retry, trong khi request ID chỉ đại diện cho một lần truyền request.
+Do not use a correlation ID as an idempotency key if each retry generates a new correlation ID. `instance_id` and `binding_id` are generally stable across retries, whereas a request ID only represents a single request transmission.
 
-Broker nên lưu quan hệ giữa các định danh. Ví dụ, một operation provision có `operation_id` riêng, gắn với `instance_id`, và dùng một provider idempotency key ổn định. Khi provider trả external resource ID, broker lưu ID đó vào instance record để các thao tác update và deprovision sử dụng.
+The broker should store the relationships between identifiers. For example, a provision operation has its own `operation_id`, is tied to an `instance_id`, and uses a stable provider idempotency key. When the provider returns an external resource ID, the broker stores that ID in the instance record for update and deprovision operations to use.
 
-## 4. Phân biệt retry cùng request với request xung đột
+## 4. Distinguishing Same-Request Retries from Conflicting Requests
 
-Không phải mọi request dùng cùng `instance_id` đều là bản lặp hợp lệ. Broker cần so sánh những thuộc tính có ý nghĩa nghiệp vụ.
+Not every request using the same `instance_id` is a valid duplicate. The broker needs to compare business-meaningful attributes.
 
-| Request nhận được | Cách xử lý |
+| Request Received | Handling |
 |---|---|
-| Cùng instance ID, service/plan và parameters tương đương, operation đã thành công | Trả kết quả đã ghi nhận theo response contract; không tạo tài nguyên mới. |
-| Cùng instance ID, operation vẫn đang chạy | Trả trạng thái/operation hiện có theo semantics OSB API; không khởi chạy worker thứ hai. |
-| Cùng instance ID nhưng service hoặc plan khác | Xử lý như xung đột hoặc request không hợp lệ; không ghi đè instance cũ. |
-| Cùng instance ID nhưng parameters khác | So sánh theo quy tắc nghiệp vụ; yêu cầu khác nội dung không được âm thầm xem là retry. |
-| Instance đã deprovision | Áp dụng semantics của OSB API và tombstone; không tạo lại resource do request lặp. |
+| Same instance ID, equivalent service/plan and parameters, operation already succeeded | Return the recorded result according to the response contract; do not create a new resource. |
+| Same instance ID, operation still running | Return the existing status/operation per OSB API semantics; do not start a second worker. |
+| Same instance ID but different service or plan | Treat as a conflict or invalid request; do not overwrite the existing instance. |
+| Same instance ID but different parameters | Compare according to business rules; a request with different content must not silently be treated as a retry. |
+| Instance already deprovisioned | Apply OSB API semantics and tombstones; do not recreate the resource due to a repeated request. |
 
-Broker cần định nghĩa rõ phần nào của request được xem là có ý nghĩa đối với thao tác. Ví dụ, thứ tự key trong JSON object không làm thay đổi ý nghĩa; nhưng `plan_id`, vùng, dung lượng hoặc loại consumer có thể làm thay đổi tài nguyên.
+The broker must clearly define which parts of a request are considered meaningful for the operation. For instance, key ordering in a JSON object does not change the meaning; however, `plan_id`, region, capacity, or consumer type can alter the resource.
 
-## 5. Request fingerprint
+## 5. Request Fingerprint
 
-Broker có thể tạo fingerprint từ các trường nghiệp vụ đã chuẩn hóa để so sánh request lặp. Fingerprint không nên được tính trực tiếp từ JSON thô vì cùng một request có thể được serialize khác thứ tự key hoặc khác định dạng không làm thay đổi semantics.
+The broker can generate a fingerprint from normalized business fields to compare repeated requests. A fingerprint should not be computed directly from raw JSON because the same request can be serialized with different key ordering or formatting differences that do not alter semantics.
 
-Quy trình thường gồm:
+The workflow typically includes:
 
-1. Validate request theo schema của service và plan.
-2. Chuẩn hóa các trường có ý nghĩa, ví dụ service ID, plan ID, tenant context và parameters không nhạy cảm.
-3. Chuẩn hóa kiểu số, giá trị mặc định, chuỗi, URL và cấu trúc lồng nhau theo quy tắc đã công bố.
-4. Serialize canonical representation một cách ổn định.
-5. Tính fingerprint bằng hash hoặc HMAC theo chính sách bảo mật.
-6. Lưu fingerprint cùng instance/operation để so sánh retry.
+1. Validate the request against the service and plan schema.
+2. Normalize meaningful fields, such as service ID, plan ID, tenant context, and non-sensitive parameters.
+3. Normalize numeric types, default values, strings, URLs, and nested structures according to published rules.
+4. Serialize the canonical representation stably.
+5. Compute the fingerprint using a hash or HMAC according to security policy.
+6. Store the fingerprint alongside the instance/operation to compare retries.
 
-Ví dụ Java minh họa cho fingerprint chỉ chứa dữ liệu không nhạy cảm:
+Java example illustrating a fingerprint containing only non-sensitive data:
 
 ```java
 public record ProvisionFingerprintInput(
@@ -113,22 +113,22 @@ public record ProvisionFingerprintInput(
 ) {}
 ```
 
-Sau khi canonicalize object trên, ứng dụng có thể tính SHA-256 trên chuỗi canonical. Nếu request có password, token hoặc private key, không đưa giá trị thô vào fingerprint lưu lâu dài. Với trường hợp phải phân biệt request có secret khác nhau, dùng HMAC với khóa riêng được quản lý trong secret manager; không dùng hash thuần của password/token có entropy thấp vì có thể bị dò từ điển.
+After canonicalizing the object above, the application can compute SHA-256 over the canonical string. If the request contains a password, token, or private key, do not include the raw value in a long-lived stored fingerprint. In cases where requests with different secrets must be distinguished, use HMAC with a private key managed in a secret manager; do not use a plain hash of low-entropy passwords/tokens because they are vulnerable to dictionary attacks.
 
-Fingerprint chỉ là một phần của cơ chế idempotency. Nó không thay thế unique constraint, operation state, provider idempotency hoặc kiểm tra quyền truy cập.
+A fingerprint is only one part of the idempotency mechanism. It does not replace unique constraints, operation state, provider idempotency, or access control checks.
 
-## 6. Lưu idempotency state trong database
+## 6. Storing Idempotency State in the Database
 
-Broker cần lưu trạng thái request/operation bền vững. Một mô hình đơn giản:
+The broker must persist request/operation state durably. A simple model:
 
-| Bảng | Trường quan trọng | Vai trò |
+| Table | Key Fields | Role |
 |---|---|---|
-| `service_instance` | `instance_id`, `service_id`, `plan_id`, `state`, `fingerprint`, `external_resource_id` | Nhận diện instance và cấu hình đã chấp nhận. |
-| `service_binding` | `binding_id`, `instance_id`, `consumer_id`, `state`, `fingerprint`, `secret_reference` | Nhận diện binding và credential reference. |
-| `operation` | `operation_id`, `resource_id`, `type`, `state`, `provider_key`, `attempt_count` | Theo dõi một thao tác logic. |
-| `idempotency_record` | `scope`, `key`, `fingerprint`, `operation_id`, `response_status`, `response_ref` | Nhận diện và phục hồi request đã xử lý. |
+| `service_instance` | `instance_id`, `service_id`, `plan_id`, `state`, `fingerprint`, `external_resource_id` | Identifies the instance and its accepted configuration. |
+| `service_binding` | `binding_id`, `instance_id`, `consumer_id`, `state`, `fingerprint`, `secret_reference` | Identifies the binding and credential reference. |
+| `operation` | `operation_id`, `resource_id`, `type`, `state`, `provider_key`, `attempt_count` | Tracks a single logical operation. |
+| `idempotency_record` | `scope`, `key`, `fingerprint`, `operation_id`, `response_status`, `response_ref` | Identifies and recovers already-processed requests. |
 
-Các khóa unique nên phản ánh phạm vi nghiệp vụ. Ví dụ:
+Unique keys should reflect the business scope. For example:
 
 ```sql
 CREATE UNIQUE INDEX uq_service_instance_id
@@ -141,13 +141,13 @@ CREATE UNIQUE INDEX uq_idempotency_scope_key
     ON idempotency_record(scope, idempotency_key);
 ```
 
-Không chỉ kiểm tra `SELECT` trước khi `INSERT`. Hai request đồng thời có thể cùng đọc thấy chưa tồn tại rồi cùng insert. Unique constraint là lớp bảo vệ cuối cùng; ứng dụng cần bắt duplicate-key và đọc lại record đã được request cạnh tranh tạo ra.
+Do not rely solely on checking with `SELECT` before `INSERT`. Two concurrent requests can both read that the record does not yet exist and both attempt to insert. A unique constraint is the final line of defense; the application must catch duplicate-key errors and re-read the record created by the competing request.
 
-Với một operation đang chạy, record idempotency có thể tham chiếu operation ID thay vì lưu toàn bộ response. Với thao tác đã hoàn tất, lưu đủ thông tin để tạo lại response theo contract, nhưng không lưu credential dạng rõ chỉ để replay HTTP response.
+For an in-progress operation, the idempotency record can reference the operation ID instead of storing the entire response. For completed operations, store enough information to reconstruct the response per the contract, but do not store plaintext credentials merely to replay an HTTP response.
 
-## 7. Ghi nhận operation và side effect trong một quy trình bền vững
+## 7. Recording Operations and Side Effects in a Durable Workflow
 
-Đối với thao tác async, broker cần commit ý định trước khi trả `202 Accepted`. Transaction local nên ghi instance/binding state, operation và outbox event cùng nhau.
+For async operations, the broker must commit its intent before returning `202 Accepted`. The local transaction should write the instance/binding state, operation, and outbox event together.
 
 ```mermaid
 sequenceDiagram
@@ -175,11 +175,11 @@ sequenceDiagram
     Broker-->>Platform: state=succeeded
 ```
 
-Transactional Outbox thường giao message ít nhất một lần (at-least-once). Worker có thể nhận cùng event nhiều lần; do đó worker phải claim operation, kiểm tra state/version và dùng idempotency key khi gọi provider. Không giả định queue tự bảo đảm side effect exactly-once.
+Transactional Outbox typically delivers messages at-least-once. A worker may receive the same event multiple times; therefore, the worker must claim the operation, check state/version, and use an idempotency key when calling the provider. Do not assume the queue itself guarantees exactly-once side effects.
 
-## 8. Idempotency ở phía provider
+## 8. Provider-Side Idempotency
 
-Idempotency nội bộ không đủ nếu provider có thể tạo side effect trùng. Broker nên truyền một key ổn định tới provider:
+Internal idempotency is not enough if the provider can create duplicate side effects. The broker should pass a stable key to the provider:
 
 ```http
 POST /v1/databases HTTP/1.1
@@ -197,72 +197,72 @@ Content-Type: application/json
 }
 ```
 
-Provider có thể trả cùng resource result khi nhận lại key đã dùng. Tuy nhiên, broker phải đọc tài liệu provider để hiểu:
+The provider can return the same resource result when receiving an already-used key. However, the broker must read the provider documentation to understand:
 
-- Key được lưu trong bao lâu và phạm vi unique là account, project hay endpoint.
-- Cùng key nhưng request body khác nhau sẽ bị từ chối hay trả kết quả cũ.
-- Provider có hỗ trợ lookup theo key hoặc external correlation ID không.
-- Key có áp dụng cho cả create, update và delete hay từng endpoint có semantics riêng.
-- Response đầu tiên bị timeout thì cách lấy lại kết quả là gì.
+- How long the key is retained and whether the uniqueness scope is per account, project, or endpoint.
+- Whether the same key with a different request body will be rejected or return the old result.
+- Whether the provider supports lookup by key or external correlation ID.
+- Whether the key applies to create, update, and delete alike, or whether each endpoint has distinct semantics.
+- If the first response times out, how to retrieve the result.
 
-Không tự giả định header `Idempotency-Key` có hiệu lực nếu provider không hỗ trợ. Nếu provider không có tính năng này, dùng external name/label có tính duy nhất, ownership tag, operation metadata hoặc API truy vấn để tìm lại resource trước khi retry.
+Do not assume the `Idempotency-Key` header takes effect if the provider does not support it. If the provider lacks this capability, use a unique external name/label, ownership tag, operation metadata, or query API to look up the resource before retrying.
 
-## 9. Xử lý timeout khi không biết provider đã thực hiện hay chưa
+## 9. Handling Timeouts When It Is Unknown Whether the Provider Executed
 
-Đây là tình huống cần đối soát, không phải lúc nào cũng retry ngay.
+This is a situation requiring reconciliation, not always an immediate retry.
 
-Ví dụ provider tạo database thành công nhưng response bị mất. Broker vẫn lưu operation ở `IN_PROGRESS` hoặc `UNKNOWN`. Worker tiếp theo cần:
+For example, the provider creates a database successfully, but the response is lost. The broker still has the operation stored as `IN_PROGRESS` or `UNKNOWN`. The next worker needs to:
 
-1. Tra cứu provider theo idempotency key, external request ID hoặc ownership tag.
-2. Nếu resource đã tồn tại và đúng owner/plan, lưu external resource ID rồi tiếp tục workflow.
-3. Nếu provider xác nhận chưa tạo resource, retry create với cùng idempotency key.
-4. Nếu không thể xác định kết quả, giữ trạng thái `RECONCILIATION_REQUIRED` và chờ đối soát hoặc can thiệp.
+1. Query the provider by idempotency key, external request ID, or ownership tag.
+2. If the resource already exists and has the matching owner/plan, save the external resource ID and continue the workflow.
+3. If the provider confirms the resource has not been created, retry creation with the same idempotency key.
+4. If the outcome cannot be determined, keep the state as `RECONCILIATION_REQUIRED` and wait for reconciliation or intervention.
 
-Không tạo resource thứ hai chỉ vì lần gọi trước timeout. Cũng không đánh dấu thành công nếu chưa có bằng chứng resource tồn tại và thuộc đúng instance.
+Do not create a second resource simply because the previous call timed out. Likewise, do not mark it as succeeded without evidence that the resource exists and belongs to the right instance.
 
-Với DELETE, nếu provider trả not found, broker chỉ coi bước xóa đã đạt mục tiêu sau khi xác minh external ID và ownership. Với UPDATE, cần đọc lại cấu hình thực tế hoặc operation status để biết provider đã áp dụng thay đổi chưa.
+For DELETE, if the provider returns not found, the broker should only consider the deletion step satisfied after verifying the external ID and ownership. For UPDATE, it is necessary to read back the actual configuration or operation status to know whether the provider has applied the change.
 
-## 10. Idempotency cho từng thao tác OSB
+## 10. Idempotency for Each OSB Operation
 
 ### Provision
 
-`instance_id` là khóa chính để nhận diện service instance. Khi request lặp đến:
+`instance_id` is the primary key to identify a service instance. When a repeated request arrives:
 
-- Nếu instance đã `AVAILABLE` và fingerprint tương đương, trả kết quả phù hợp với OSB API mà không tạo resource mới.
-- Nếu instance đang `PROVISIONING`, trả thông tin operation hiện có khi semantics của request cho phép.
-- Nếu cùng ID nhưng service/plan hoặc cấu hình xung đột, trả lỗi xung đột theo contract.
-- Nếu lần trước ở trạng thái không xác định, đối soát provider trước khi tạo mới.
+- If the instance is already `AVAILABLE` and the fingerprint is equivalent, return the result conforming to the OSB API without creating a new resource.
+- If the instance is `PROVISIONING`, return the existing operation information when request semantics allow.
+- If the same ID is used with a conflicting service/plan or configuration, return a conflict error per the contract.
+- If the previous attempt is in an unknown state, reconcile with the provider before creating a new resource.
 
 ### Update
 
-Update có thể được gửi lại sau timeout. Broker cần lưu operation ID, cấu hình đích/fingerprint và version. Nếu provider đã áp dụng cấu hình đích, retry không được tăng dung lượng hoặc tạo replica thêm lần nữa. Nếu request mới có cấu hình khác trong khi update trước chưa kết thúc, cần serialize hoặc từ chối theo chính sách concurrency.
+An update may be resent after a timeout. The broker needs to persist the operation ID, target configuration/fingerprint, and version. If the provider has already applied the target configuration, a retry must not increase storage again or add extra replicas. If a new request arrives with a different configuration while a previous update has not finished, serialize or reject it according to the concurrency policy.
 
 ### Bind
 
-`binding_id` là khóa nhận diện. Cùng binding ID và cùng consumer phải trả lại binding đã tạo hoặc tiếp tục operation đang chạy. Cùng binding ID nhưng consumer/instance khác là xung đột. Nếu provider đã tạo user nhưng DB chưa lưu kết quả, tra cứu user theo binding ID hoặc idempotency key trước khi tạo user mới.
+`binding_id` is the identifying key. The same binding ID and same consumer must return the already-created binding or continue the running operation. The same binding ID with a different consumer/instance is a conflict. If the provider has already created a user but the DB has not saved the result, look up the user by binding ID or idempotency key before creating a new user.
 
 ### Unbind
 
-Unbind lặp cần thu hồi đúng credential của binding đó. Nếu credential đã bị revoke, retry có thể được xem là đã đạt trạng thái đích sau khi xác minh. Không xóa database hoặc credential của binding khác.
+Repeated unbind must revoke only the credentials of that binding. If the credentials have already been revoked, a retry can be considered as having reached the target state after verification. Do not delete the database or credentials of another binding.
 
 ### Deprovision
 
-Deprovision lặp cần tiếp tục cleanup cùng instance. Nếu provider đã xóa resource, broker xác minh theo external ID và ghi nhận trạng thái cuối; không tạo lại tài nguyên hoặc xóa nhầm resource khác.
+Repeated deprovision must continue cleaning up the same instance. If the provider has already deleted the resource, the broker verifies by external ID and records the final state; do not recreate the resource or accidentally delete another resource.
 
-## 11. Xử lý request đồng thời
+## 11. Handling Concurrent Requests
 
-Hai request có thể đến gần như cùng lúc trên hai replica broker. Một pattern `findById()` rồi `save()` không đủ để ngăn duplicate nếu không có constraint/lock.
+Two requests can arrive almost simultaneously on two broker replicas. A `findById()` followed by `save()` pattern is insufficient to prevent duplicates without constraints/locks.
 
-Các cơ chế thường dùng:
+Commonly used mechanisms:
 
-- Unique constraint trên instance ID, binding ID và idempotency scope/key.
-- Transaction local để claim operation hoặc tạo idempotency record.
-- Optimistic locking với cột `version`.
-- Pessimistic lock ngắn khi chuyển trạng thái trong database, không giữ lock trong lúc gọi provider.
-- Lease/claim cho worker để một operation chỉ có một worker đang sở hữu tại một thời điểm.
-- Provider idempotency key để bảo vệ side effect ngay cả khi worker chạy trùng.
+- Unique constraints on instance ID, binding ID, and idempotency scope/key.
+- Local transactions to claim an operation or create an idempotency record.
+- Optimistic locking with a `version` column.
+- Short pessimistic locks during database state transitions, never holding the lock while calling the provider.
+- Lease/claim for workers so that an operation is owned by only one worker at a time.
+- Provider idempotency keys to protect side effects even if workers execute concurrently.
 
-Ví dụ cập nhật state có điều kiện:
+Example of a conditional state update:
 
 ```sql
 UPDATE operation
@@ -275,26 +275,26 @@ WHERE operation_id = :operation_id
   AND (lease_until IS NULL OR lease_until < CURRENT_TIMESTAMP);
 ```
 
-Worker chỉ tiếp tục nếu update claim đúng một dòng. Khi lease hết hạn, worker khác có thể tiếp quản; side effect vẫn phải idempotent vì worker cũ có thể chưa dừng hẳn khi lease hết hạn.
+A worker only proceeds if the update claims exactly one row. When a lease expires, another worker can take over; side effects must still be idempotent because the previous worker may not have fully stopped when the lease expired.
 
-## 12. Lưu response và credential an toàn
+## 12. Storing Responses and Credentials Safely
 
-Một số thao tác trả credential trong response binding. Nếu broker tạo credential nhưng response bị mất, platform có thể retry. Broker cần có chiến lược trả lại kết quả mà không lưu password dạng rõ trong bảng idempotency.
+Some operations return credentials in the binding response. If the broker creates credentials but the response is lost, the platform may retry. The broker needs a strategy to return the result without storing plaintext passwords in the idempotency table.
 
-Các lựa chọn:
+Options include:
 
-- Lưu secret đã mã hóa bằng envelope encryption và chỉ giải mã khi cần trả lại response cho request hợp lệ.
-- Lưu secret trong secret manager và lưu reference có scope theo binding ID.
-- Dùng provider có API lấy lại credential an toàn hoặc tạo credential mới theo một quy trình rotation đã định nghĩa.
-- Nếu không thể lấy lại secret và không được phép lưu, thiết kế lại flow để có cách phục hồi được hỗ trợ; không trả response giả hoặc tạo credential trùng mỗi lần retry.
+- Store encrypted secrets using envelope encryption and decrypt only when needed to return a response to a valid request.
+- Store the secret in a secret manager and store a reference scoped by binding ID.
+- Use a provider with an API to safely retrieve credentials or issue new credentials following a defined rotation workflow.
+- If secrets cannot be retrieved and storage is disallowed, redesign the flow to have a supported recovery path; do not return a fake response or create duplicate credentials on every retry.
 
-Response cache chỉ nên chứa status, operation ID và reference tới response đã bảo vệ. Không lưu Authorization header, raw request body, password, token hoặc private key trong idempotency record.
+The response cache should only contain status, operation ID, and a reference to the protected response. Do not store Authorization headers, raw request bodies, passwords, tokens, or private keys in the idempotency record.
 
-Nếu dùng fingerprint, không ghi fingerprint có thể dò từ điển của secret vào log. Với secret entropy thấp, hash thuần không đủ bảo vệ; dùng HMAC với khóa riêng hoặc bỏ secret khỏi fingerprint và áp dụng quy tắc xung đột phù hợp.
+If using fingerprints, do not log dictionary-attackable fingerprints of secrets. For low-entropy secrets, a plain hash is insufficient protection; use HMAC with a private key or exclude secrets from the fingerprint and apply appropriate conflict rules.
 
-## 13. Ví dụ service layer trong Spring
+## 13. Service Layer Example in Spring
 
-Ví dụ sau minh họa ý tưởng claim một instance bằng unique constraint và transaction local. Các repository method và exception là thành phần do ứng dụng định nghĩa:
+The following example illustrates the idea of claiming an instance using a unique constraint and a local transaction. Repository methods and exceptions are application-defined components:
 
 ```java
 @Service
@@ -325,9 +325,9 @@ public class ProvisionRequestService {
 }
 ```
 
-Trong thực tế, hai request đồng thời có thể cùng đọc thấy instance chưa tồn tại. Unique constraint trên `instance_id` vẫn là bắt buộc. Khi insert gặp duplicate-key, transaction hiện tại có thể cần rollback; tầng điều phối bắt lỗi ở ranh giới transaction rồi đọc lại record đã được request kia tạo và so sánh fingerprint. Không bắt duplicate-key rồi tiếp tục dùng một transaction đã bị đánh dấu rollback-only.
+In practice, two concurrent requests may both read that the instance does not exist yet. A unique constraint on `instance_id` remains mandatory. When an insert encounters a duplicate-key error, the current transaction may need to roll back; the orchestration layer catches the error at the transaction boundary, then re-reads the record created by the other request and compares the fingerprint. Do not catch a duplicate-key error and continue using a transaction already marked rollback-only.
 
-Provider call diễn ra ở worker sau commit:
+The provider call happens in the worker after commit:
 
 ```java
 public void processProvision(ProvisionJob job) {
@@ -339,76 +339,76 @@ public void processProvision(ProvisionJob job) {
 }
 ```
 
-Result recorder mở transaction local ngắn, kiểm tra operation/version và lưu external resource ID. Nếu provider call timeout, worker tra cứu theo provider key hoặc ownership tag trước khi thử lại.
+The result recorder opens a short local transaction, checks the operation/version, and saves the external resource ID. If the provider call times out, the worker looks up by provider key or ownership tag before retrying.
 
-## 14. Retention của idempotency record
+## 14. Idempotency Record Retention
 
-Idempotency record không nhất thiết phải lưu mãi, nhưng xóa quá sớm có thể khiến retry muộn tạo side effect trùng. Thời hạn lưu cần tính tới:
+Idempotency records do not necessarily need to be kept forever, but deleting them too early can cause late retries to create duplicate side effects. Retention periods should account for:
 
-- Thời gian platform có thể retry request.
-- Thời gian operation async có thể chạy hoặc được reconcile.
-- Vòng đời instance/binding và khả năng request lặp sau khi platform restart.
-- Thời gian provider giữ idempotency key.
-- Chính sách audit, billing và retention của tổ chức.
+- How long the platform can retry a request.
+- How long an async operation can run or be reconciled.
+- The instance/binding lifecycle and the possibility of repeated requests after a platform restart.
+- How long the provider retains idempotency keys.
+- Organizational audit, billing, and retention policies.
 
-Với service instance và binding, bản ghi tài nguyên hoặc tombstone thường cần sống lâu hơn một cache HTTP thông thường. Không xóa idempotency state của một instance đã deprovision nếu platform hoặc worker vẫn có thể gửi lại request tham chiếu instance đó. Có thể xóa chi tiết operation cũ theo retention, nhưng cần giữ tombstone/unique identity đủ để ngăn ID cũ bị tái sử dụng ngoài ý muốn.
+For service instances and bindings, resource records or tombstones generally need to live longer than a typical HTTP cache. Do not delete the idempotency state of a deprovisioned instance if the platform or a worker might still resend requests referencing that instance. Old operation details can be purged per retention rules, but keep enough of a tombstone/unique identity to prevent old IDs from being unintentionally reused.
 
-## 15. Observability và vận hành
+## 15. Observability and Operations
 
-Để điều tra retry, log và metric nên ghi nhận:
+To investigate retries, logs and metrics should record:
 
-- Operation ID, instance ID hoặc binding ID.
-- Operation type và trạng thái hiện tại.
-- Provider idempotency key ở dạng đã che hoặc mã tham chiếu an toàn.
-- Số lần nhận request, số lần worker retry và thời gian xử lý.
-- Kết quả lookup/reconciliation và mã lỗi provider đã chuẩn hóa.
-- Version/state transition và worker claim metadata cần thiết.
+- Operation ID, instance ID, or binding ID.
+- Operation type and current state.
+- Provider idempotency key in masked form or a safe reference code.
+- Request receipt count, worker retry count, and processing duration.
+- Lookup/reconciliation outcomes and standardized provider error codes.
+- Necessary version/state transitions and worker claim metadata.
 
-Không log raw request body, credential, secret, Authorization header hoặc provider response chứa thông tin nhạy cảm. Không dùng instance ID hoặc binding ID làm metric label nếu số lượng cao; cardinality có thể tăng mạnh. Dùng counter theo operation type/state/error category và log có correlation ID để tra cứu chi tiết.
+Do not log raw request bodies, credentials, secrets, Authorization headers, or provider responses containing sensitive information. Do not use instance ID or binding ID as metric labels if cardinality is high; cardinality can explode. Use counters by operation type/state/error category and logs with correlation IDs for detailed lookups.
 
-Các cảnh báo hữu ích:
+Useful alerts include:
 
-- Một operation bị `UNKNOWN` hoặc `RECONCILIATION_REQUIRED` quá lâu.
-- Tỷ lệ duplicate request tăng bất thường.
-- Provider idempotency conflict hoặc lookup không tìm được resource.
-- Outbox backlog hoặc worker lease hết hạn thường xuyên.
-- Một instance có nhiều external resource cùng ownership tag.
-- Deprovision đã hoàn tất ở provider nhưng broker chưa cập nhật state.
+- An operation remaining in `UNKNOWN` or `RECONCILIATION_REQUIRED` for too long.
+- An abnormal spike in duplicate request rates.
+- Provider idempotency conflicts or resource lookup failures.
+- Outbox backlog or frequent worker lease expirations.
+- One instance having multiple external resources with the same ownership tag.
+- Deprovision completed on the provider but the broker has not updated its state.
 
-## 16. Kiểm thử idempotency
+## 16. Testing Idempotency
 
-Kiểm thử cần chứng minh request lặp không tạo side effect trùng, kể cả khi có concurrency và timeout:
+Tests must prove that repeated requests do not create duplicate side effects, even under concurrency and timeouts:
 
-1. Gửi hai lần provision giống nhau với cùng instance ID; chỉ có một resource được tạo.
-2. Gửi cùng instance ID nhưng plan hoặc fingerprint khác; broker trả conflict và không gọi provider lần hai.
-3. Gửi hai request đồng thời tới hai replica; unique constraint chỉ cho một operation hợp lệ.
-4. Provider tạo resource nhưng response timeout; retry tìm được resource cũ theo idempotency key/ownership tag.
-5. Outbox phát cùng event hai lần; worker chỉ tạo một side effect logic.
-6. Worker restart sau provider success nhưng trước DB commit; reconcile ghi nhận external resource đã tồn tại.
-7. Bind lặp với cùng binding ID không tạo nhiều credential.
-8. Binding ID gắn với consumer khác bị từ chối.
-9. Unbind/deprovision lặp không xóa nhầm resource khác và ghi nhận trạng thái cuối đúng.
-10. Update lặp không áp dụng tăng dung lượng hoặc tạo replica nhiều lần.
-11. Response replay không làm lộ secret hoặc trả credential cũ đã bị revoke.
-12. Idempotency record hết retention không khiến instance ID cũ bị tái sử dụng ngoài chính sách.
+1. Send two identical provision requests with the same instance ID; only one resource is created.
+2. Send the same instance ID with a different plan or fingerprint; the broker returns a conflict and does not call the provider a second time.
+3. Send two concurrent requests to two replicas; the unique constraint allows only one valid operation.
+4. Provider creates the resource but the response times out; a retry finds the existing resource by idempotency key/ownership tag.
+5. Outbox emits the same event twice; the worker creates only one logical side effect.
+6. Worker restarts after provider success but before DB commit; reconciliation records that the external resource already exists.
+7. Repeated bind with the same binding ID does not create multiple credentials.
+8. A binding ID attached to a different consumer is rejected.
+9. Repeated unbind/deprovision does not accidentally delete other resources and records the correct final state.
+10. Repeated update does not apply storage increases or create replicas multiple times.
+11. Response replay does not expose secrets or return already-revoked credentials.
+12. Idempotency record retention expiration does not allow old instance IDs to be reused against policy.
 
-Một provider fake nên cho phép mô phỏng các thời điểm: timeout trước side effect, timeout sau side effect, success rồi mất response, duplicate idempotency key và resource lookup không khả dụng. Chỉ kiểm tra controller trả cùng status code là chưa đủ; cần xác minh số lần provider thực hiện side effect và trạng thái cuối trong database.
+A fake provider should allow simulating timing scenarios: timeout before side effect, timeout after side effect, success followed by lost response, duplicate idempotency key, and resource lookup unavailable. Simply asserting that the controller returns the same status code is insufficient; verify the number of times the provider executes the side effect and the final state in the database.
 
-## 17. Checklist triển khai
+## 17. Implementation Checklist
 
-- Dùng `instance_id` và `binding_id` làm định danh vòng đời ổn định.
-- Phân biệt operation ID, correlation ID và provider idempotency key.
-- Chuẩn hóa request và so sánh fingerprint theo trường nghiệp vụ có ý nghĩa.
-- Không đưa secret thô vào fingerprint/log/idempotency record.
-- Dùng unique constraint và xử lý duplicate-key an toàn khi request đồng thời.
-- Ghi operation và outbox event trong cùng transaction local.
-- Chấp nhận message at-least-once và deduplicate ở worker.
-- Gửi provider idempotency key ổn định nếu provider hỗ trợ.
-- Sau timeout không rõ kết quả, lookup/reconcile trước khi tạo side effect mới.
-- Lưu external resource ID và state transition bền vững.
-- Xử lý conflict khi cùng ID nhưng nội dung request khác.
-- Bảo vệ response replay, đặc biệt với credential binding.
-- Giữ tombstone/idempotency record đủ lâu cho retry và vòng đời tài nguyên.
-- Có test cho concurrency, timeout sau side effect, worker restart và duplicate event.
+- Use `instance_id` and `binding_id` as stable lifecycle identifiers.
+- Distinguish operation ID, correlation ID, and provider idempotency key.
+- Normalize requests and compare fingerprints based on meaningful business fields.
+- Do not put raw secrets into fingerprints, logs, or idempotency records.
+- Use unique constraints and handle duplicate-key errors safely on concurrent requests.
+- Write the operation and outbox event in the same local transaction.
+- Embrace at-least-once message delivery and deduplicate in the worker.
+- Send a stable provider idempotency key if the provider supports it.
+- After a timeout with an unknown outcome, look up/reconcile before creating a new side effect.
+- Persist the external resource ID and state transitions durably.
+- Handle conflicts when the same ID has different request content.
+- Protect response replay, especially for binding credentials.
+- Keep tombstones/idempotency records long enough for retries and the resource lifecycle.
+- Have tests for concurrency, timeout after side effect, worker restart, and duplicate events.
 
-Idempotency không đến từ một header duy nhất hoặc một câu lệnh `if (exists)`. Nó là thuộc tính của toàn bộ quy trình: nhận diện đúng thao tác logic, lưu trạng thái trước side effect, ngăn request đồng thời, gọi provider bằng khóa ổn định, đối soát khi timeout và trả kết quả nhất quán cho platform. Khi các lớp này phối hợp, service broker có thể chịu được retry tự nhiên của mạng và worker mà không tạo tài nguyên trùng, phát hành credential dư thừa hoặc làm sai lệch vòng đời OSB API.
+Idempotency does not come from a single header or a single `if (exists)` statement. It is a property of the entire workflow: accurately identifying the logical operation, persisting state before side effects, preventing concurrent races, calling the provider with stable keys, reconciling on timeouts, and returning consistent results to the platform. When these layers work together, the service broker can withstand natural network and worker retries without creating duplicate resources, issuing excess credentials, or corrupting the OSB API lifecycle.

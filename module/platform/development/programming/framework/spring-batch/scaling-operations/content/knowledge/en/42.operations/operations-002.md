@@ -1,76 +1,76 @@
-# Kiểm tra JobExecution đang chạy trong Spring Batch
+# Checking Running JobExecutions in Spring Batch
 
-Trong môi trường vận hành, câu hỏi “Job Spring Batch có đang chạy không?” không đơn thuần là kiểm tra một process Java còn sống. Một job có thể chạy bất đồng bộ, chia thành nhiều step, thực thi song song trên nhiều thread hoặc phân phối partition đến các worker. Đôi khi metadata vẫn ghi `STARTED` dù tiến trình đã chết; ngược lại, manager có thể đang chờ phản hồi trong khi worker vẫn xử lý dữ liệu.
+In operational environments, asking "Is the Spring Batch job running?" is not simply checking whether a Java process is alive. A job may execute asynchronously, split into multiple steps, run concurrently across multiple threads, or distribute partitions to workers. Sometimes metadata still reads `STARTED` even though the process has crashed; conversely, the manager may be waiting for a reply while workers are still processing data.
 
-Bài học thuộc chương **Vận hành** của module **SPRING_BATCH_SCALING_OPERATIONS**, tập trung vào cách nhận diện `JobExecution` đang chạy, đọc đúng trạng thái thực thi, phân tích tiến độ và phân biệt job còn hoạt động với job bị treo. Đây là nền tảng để giám sát workload dữ liệu lớn, đo nút thắt, vận hành multi-threaded step, parallel steps, partitioning/remote processing, và đưa ra quyết định stop, retry hay restart an toàn.
+This lesson belongs to the **Operations** chapter of the **SPRING_BATCH_SCALING_OPERATIONS** module and focuses on identifying running `JobExecution` instances, reading execution states accurately, analyzing progress, and distinguishing active jobs from hung jobs. This is foundational for monitoring high-volume workloads, measuring bottlenecks, operating multi-threaded steps, parallel steps, partitioning/remote processing, and making safe stop, retry, or restart decisions.
 
-## 1. Phân biệt Job, JobInstance và JobExecution
+## 1. Distinguishing Job, JobInstance, and JobExecution
 
-Spring Batch có ba khái niệm cần làm rõ ngay khi tra cứu:
+Spring Batch has three concepts that should be clarified immediately when querying:
 
-| Khái niệm | Diễn giải | Ví dụ |
+| Concept | Explanation | Example |
 | --- | --- | --- |
-| `Job` | Định nghĩa công việc batch: tên job, cấu hình step và flow. | `dailySettlementJob` |
-| `JobInstance` | Một lần chạy mang tính nghiệp vụ được xác định bằng **tên job và các identifying JobParameters**. | Tổng kết giao dịch ngày `2026-11-25`. |
-| `JobExecution` | Một lần **thực thi cụ thể** của JobInstance, có ID, trạng thái, thời gian bắt đầu/kết thúc và metadata riêng. | Execution `815` thất bại, sau đó restart tạo execution `823` cho cùng instance. |
-| `StepExecution` | Một lần thực thi step bên trong một JobExecution, lưu tiến độ và trạng thái của step. | Step `aggregatePayments` của execution `823`. |
+| `Job` | Batch job definition: job name, step configuration, and flow. | `dailySettlementJob` |
+| `JobInstance` | A logical business run identified by **job name and identifying JobParameters**. | Daily transaction settlement for `2026-11-25`. |
+| `JobExecution` | A **specific execution attempt** of a JobInstance, with its own ID, status, start/end times, and metadata. | Execution `815` failed, and a restart later created execution `823` for the same instance. |
+| `StepExecution` | An execution of a step inside a JobExecution, storing step progress and status. | Step `aggregatePayments` of execution `823`. |
 
-Một job tên `dailySettlementJob` có thể đồng thời tồn tại nhiều `JobExecution` tương ứng **những JobInstance khác nhau** (ví dụ ngày nghiệp vụ khác nhau), tùy hệ thống cho phép. Ngược lại, Spring Batch không cho khởi chạy đồng thời hai `JobExecution` cho cùng một `JobInstance` đang chạy thông qua cơ chế kiểm soát của `JobRepository`.
+A job named `dailySettlementJob` can have multiple concurrent `JobExecution` instances corresponding to **different JobInstances** (such as different business dates), if the system allows it. Conversely, Spring Batch prevents two `JobExecution` instances from running concurrently for the same active `JobInstance` through `JobRepository` enforcement.
 
-**Khi hỏi “đang chạy”, luôn xác định phạm vi:** hỏi theo tên `Job`, theo một bộ `JobParameters`/JobInstance, hay theo một ID `JobExecution` cụ thể. Mỗi cách có thể trả về kết quả khác nhau.
+**When asking "is it running?", always clarify the scope:** are you querying by `Job` name, by a set of `JobParameters`/JobInstance, or by a specific `JobExecution` ID? Each can yield a different answer.
 
-## 2. Nguồn dữ liệu quan sát: JobRepository, runtime và hệ thống đích
+## 2. Observation Sources: JobRepository, Runtime, and Target Systems
 
-`JobRepository` là nơi Spring Batch lưu metadata về job và step, thường thông qua các bảng `BATCH_JOB_INSTANCE`, `BATCH_JOB_EXECUTION`, `BATCH_STEP_EXECUTION` và các bảng tham số/`ExecutionContext` liên quan.
+`JobRepository` is where Spring Batch stores job and step metadata, typically through `BATCH_JOB_INSTANCE`, `BATCH_JOB_EXECUTION`, `BATCH_STEP_EXECUTION`, and related parameter/`ExecutionContext` tables.
 
-Tuy nhiên, để kết luận thực tế, cần phân biệt:
+However, to draw an accurate real-world conclusion, distinguish between:
 
-1. **Trạng thái ghi nhận:** `JobExecution.status` ở lần cập nhật gần nhất trong JobRepository.
-2. **Tình trạng tiến trình:** JVM/container/job launcher và các worker có còn sống, còn thread xử lý hay đang bị nghẽn?
-3. **Tiến độ xử lý:** `readCount`, `writeCount`, `commitCount`, checkpoint, log và kết quả ở hệ thống đích có thay đổi không?
-4. **Điều phối phân tán:** request/reply queue, consumer, broker và các partition có đang tiến triển không?
+1. **Recorded status:** the most recently persisted `JobExecution.status` in the JobRepository.
+2. **Process health:** are the JVM/container/job launcher and workers still alive, with active threads or blocked threads?
+3. **Processing progress:** are `readCount`, `writeCount`, `commitCount`, checkpoints, logs, and target system outputs advancing?
+4. **Distributed orchestration:** are request/reply queues, consumers, brokers, and partitions making progress?
 
-Ví dụ: `JobExecution.status = STARTED` cho biết metadata được lưu với trạng thái đang chạy. Điều đó **không chứng minh** rằng worker vẫn sống tại thời điểm kiểm tra. Sau khi một máy chết đột ngột, metadata có thể chưa kịp chuyển sang `FAILED`; cần bổ sung thông tin runtime và cơ chế phục hồi.
+For example: `JobExecution.status = STARTED` indicates that metadata was saved with a running status. That **does not prove** workers are still alive at inspection time. After an abrupt machine crash, metadata might not transition to `FAILED`; runtime signals and recovery mechanisms are required.
 
-`JobRepository` và `JobExplorer` cung cấp thông tin bền vững để truy vấn từ tiến trình giám sát; log, tracing và metric giúp kiểm chứng tính sống và tìm nút thắt.
+`JobRepository` and `JobExplorer` provide durable metadata queryable from monitoring processes; logs, tracing, and metrics help verify liveness and pinpoint bottlenecks.
 
-## 3. Hiểu đúng các trạng thái BatchStatus
+## 3. Properly Understanding BatchStatus Values
 
-Các trạng thái thường gặp của `JobExecution` và `StepExecution`:
+Common statuses for `JobExecution` and `StepExecution`:
 
-| `BatchStatus` | Ý nghĩa vận hành | Có thể xem là đang chạy theo metadata? |
+| `BatchStatus` | Operational meaning | Considered running per metadata? |
 | --- | --- | --- |
-| `STARTING` | Execution được tạo và đang bước vào pha khởi động. | Có. |
-| `STARTED` | Execution đã bắt đầu và chưa đánh dấu hoàn tất. | Có. |
-| `STOPPING` | Đã yêu cầu dừng; quá trình dừng có thể còn chờ checkpoint/ranh giới xử lý. | Có, đang trong quá trình dừng. |
-| `STOPPED` | Execution đã dừng. | Không. Có thể được restart nếu điều kiện cho phép. |
-| `COMPLETED` | Execution kết thúc thành công theo quy tắc của job/step. | Không. |
-| `FAILED` | Execution thất bại. | Không. Có thể kiểm tra khả năng restart. |
-| `ABANDONED` | Đã bị đánh dấu bỏ qua; không nên tự giả định có thể restart như `FAILED`. | Không. |
-| `UNKNOWN` | Không xác định chắc trạng thái; cần điều tra trước khi thao tác. | Không thể kết luận chỉ từ trạng thái. |
+| `STARTING` | Execution created and entering the startup phase. | Yes. |
+| `STARTED` | Execution has begun and has not been marked complete. | Yes. |
+| `STOPPING` | Stop requested; stopping may still be waiting for a checkpoint or processing boundary. | Yes, in the process of stopping. |
+| `STOPPED` | Execution has stopped. | No. Can be restarted if conditions allow. |
+| `COMPLETED` | Execution ended successfully per job/step rules. | No. |
+| `FAILED` | Execution failed. | No. Can be evaluated for restartability. |
+| `ABANDONED` | Marked as abandoned; do not assume it can be restarted like `FAILED`. | No. |
+| `UNKNOWN` | Status cannot be reliably determined; investigate before acting. | Cannot be concluded from status alone. |
 
-Trong Spring Batch, API `BatchStatus.isRunning()` coi các trạng thái vòng đời đang thực thi như `STARTING`, `STARTED` và `STOPPING` là running. Nó là kiểm tra **trạng thái của bản ghi**, không phải lệnh kiểm chứng heartbeat của JVM.
+In Spring Batch, `BatchStatus.isRunning()` treats active lifecycle states such as `STARTING`, `STARTED`, and `STOPPING` as running. It checks **the state of the metadata record**, not a JVM heartbeat.
 
-Ngoài `BatchStatus` còn có `ExitStatus`, vốn thể hiện **kết quả/điều kiện điều khiển flow** của step hoặc job. Ví dụ `ExitStatus` có mã tùy biến được dùng để rẽ nhánh. Khi kiểm tra job đang chạy, ưu tiên `BatchStatus`; khi tìm nguyên nhân và quyết định bước tiếp theo, đọc thêm `ExitStatus` và mô tả lỗi.
+In addition to `BatchStatus`, there is `ExitStatus`, which represents **the outcome or flow-control condition** of a step or job. For example, an `ExitStatus` can carry a custom exit code used for conditional branching. When checking whether a job is running, prioritize `BatchStatus`; when diagnosing causes and deciding next steps, also inspect `ExitStatus` and error descriptions.
 
-**Lưu ý:** `END_TIME = NULL` thường gặp khi execution đang diễn ra, nhưng không đủ để khẳng định đang chạy. Execution có thể chết đột ngột và không được cập nhật `END_TIME`.
+**Note:** `END_TIME = NULL` is common while an execution is running, but is insufficient to confirm it is actively running. An execution can die abruptly without updating `END_TIME`.
 
-## 4. Cách chuẩn: dùng JobExplorer tìm các execution đang chạy
+## 4. Standard Approach: Using JobExplorer to Find Running Executions
 
-`JobExplorer` là API đọc metadata của Spring Batch. Khi ứng dụng có quyền truy cập `JobRepository`, đây là lựa chọn thuận tiện để liệt kê execution đang chạy theo **tên job** mà không phụ thuộc tên bảng/SQL của một database cụ thể.
+`JobExplorer` is Spring Batch's read-only metadata API. When your application has access to the `JobRepository`, this is the cleanest way to list running executions by **job name** without coupling to database-specific table names or SQL dialects.
 
-Với Spring Batch 5.x, phương thức cốt lõi:
+In Spring Batch 5.x, the core method is:
 
 ```java
 Set<JobExecution> executions =
     jobExplorer.findRunningJobExecutions("dailySettlementJob");
 ```
 
-Kết quả phản ánh những `JobExecution` có trạng thái running theo metadata repository tại thời điểm truy vấn. Nó có thể gồm các execution bị “kẹt” ở `STARTED` sau crash; đừng dùng riêng kết quả này như bằng chứng chắc chắn tiến trình còn sống.
+The result reflects `JobExecution` records marked as running in repository metadata at query time. It may include executions "stuck" in `STARTED` after a crash; do not rely on this result alone as proof that a process is alive.
 
-### 4.1. Ví dụ service kiểm tra và ghi log
+### 4.1. Example service for inspection and logging
 
-Mã minh họa dưới đây dùng Java 17 và API Spring Batch 5.x:
+The sample below uses Java 17 and Spring Batch 5.x APIs:
 
 ```java
 import java.util.Comparator;
@@ -136,39 +136,39 @@ public class RunningJobInspector {
 }
 ```
 
-Điểm đáng chú ý:
+Key details to note:
 
-- Trả về tập rỗng nghĩa là **repository hiện không ghi nhận execution running** cho tên job đó; không có nghĩa tên job chưa bao giờ chạy. Muốn xem lịch sử, dùng các API tìm `JobInstance`/`JobExecution` phù hợp.
-- `JobExecution.getStepExecutions()` cho các step đã được ghi nhận trong execution. Nếu job vừa chuyển sang `STARTING`, có thể chưa có StepExecution.
-- `startTime`, `endTime`, `lastUpdated` có thể là `null`, phụ thuộc thời điểm lifecycle và tình trạng cập nhật.
-- Chỉ ghi thông tin phục vụ giám sát. `JobParameters` hoặc `ExecutionContext` có thể chứa thông tin nhạy cảm; không log toàn bộ khi không cần.
-- Từ một object `JobExecution` đã nạp, dữ liệu không tự cập nhật theo thời gian. Khi kiểm tra lại, gọi mới `JobExplorer` để có snapshot mới.
-- Với job đang chạy theo lịch, nên dùng endpoint nội bộ hoặc scheduled monitor với chu kỳ hợp lý; tránh gọi DB liên tục ở tần suất quá cao.
+- Returning an empty set means **the repository currently records no running execution** for that job name; it does not mean the job has never run. To inspect history, use the appropriate `JobInstance`/`JobExecution` lookup APIs.
+- `JobExecution.getStepExecutions()` returns the steps recorded so far in the execution. If the job just entered `STARTING`, there may be no `StepExecution` yet.
+- `startTime`, `endTime`, and `lastUpdated` may be `null`, depending on the lifecycle stage and update status.
+- Log only monitoring-relevant fields. `JobParameters` or `ExecutionContext` may contain sensitive data; avoid logging them in full unnecessarily.
+- A loaded `JobExecution` object does not auto-refresh over time. Call `JobExplorer` again whenever you need a fresh snapshot.
+- For scheduled jobs, use an internal endpoint or scheduled monitor with a sensible polling interval; avoid hammering the DB at excessive frequency.
 
-### 4.2. Kiểm tra theo ID khi cần xác minh một lần chạy
+### 4.2. Checking by ID to verify a specific run
 
-Nếu đã có ID, chẳng hạn `823`:
+If you already have an ID, such as `823`:
 
 ```java
 JobExecution execution = jobExplorer.getJobExecution(823L);
 
 if (execution == null) {
-    // Không tồn tại hoặc không truy xuất được ID này trong repository.
+    // Does not exist or cannot be retrieved for this ID in the repository.
 } else {
     boolean runningInMetadata = execution.getStatus().isRunning();
-    // Kiểm tra thêm step, timestamp, tiến độ và hệ thống runtime.
+    // Also inspect steps, timestamps, progress, and runtime health.
 }
 ```
 
-Việc truy vấn theo ID tránh nhầm một execution mới với một lần chạy cũ của cùng tên job. Trong bảng điều khiển vận hành, nên hiển thị đồng thời **job name, instance ID, execution ID, status, start time và last update**.
+Querying by ID prevents confusing a new execution with an older run of the same job name. In an operations console, display **job name, instance ID, execution ID, status, start time, and last update** side by side.
 
-Nếu job chạy qua `TaskExecutorJobLauncher` hoặc scheduler bất đồng bộ, kết quả trả về ngay lúc khởi chạy không khẳng định công việc đã kết thúc. Truy vấn `JobExplorer` lại khi cần đọc trạng thái đã cập nhật.
+If a job runs via `TaskExecutorJobLauncher` or an asynchronous scheduler, the value returned right at launch does not confirm completion. Query `JobExplorer` again whenever you need updated status.
 
-## 5. Truy vấn SQL trên bảng metadata khi điều tra production
+## 5. SQL Queries Against Metadata Tables During Production Investigations
 
-Khi không truy cập được trực tiếp API Java, người vận hành có thể kiểm tra bảng Spring Batch bằng tài khoản **chỉ đọc**. Ví dụ sau dùng schema metadata Spring Batch 5.x thường gặp; tên schema, tiền tố bảng và quyền truy cập thay đổi theo triển khai.
+When Java APIs are not directly accessible, operators can inspect Spring Batch tables using a **read-only** account. The examples below assume the standard Spring Batch 5.x metadata schema; schema names, table prefixes, and permissions vary by deployment.
 
-### 5.1. Liệt kê JobExecution đang chạy theo job name
+### 5.1. List running JobExecutions by job name
 
 ```sql
 SELECT
@@ -189,18 +189,18 @@ WHERE ji.JOB_NAME = 'dailySettlementJob'
 ORDER BY je.CREATE_TIME DESC, je.JOB_EXECUTION_ID DESC;
 ```
 
-Kết quả mẫu:
+Sample output:
 
-| JOB_EXECUTION_ID | STATUS | START_TIME | LAST_UPDATED | Cần làm gì? |
+| JOB_EXECUTION_ID | STATUS | START_TIME | LAST_UPDATED | What to do? |
 | ---: | --- | --- | --- | --- |
-| 823 | STARTED | 02:00:05 | 02:17:42 | Kiểm tra các step và tốc độ tiến độ. |
-| 799 | STOPPING | 01:30:00 | 01:45:10 | Kiểm tra yêu cầu stop, việc cleanup và worker. |
+| 823 | STARTED | 02:00:05 | 02:17:42 | Check steps and progress rate. |
+| 799 | STOPPING | 01:30:00 | 01:45:10 | Check stop request, cleanup, and workers. |
 
-Thời điểm trong bảng là **ví dụ minh họa**. Tùy timezone cấu hình database và ứng dụng, cần chuẩn hóa UTC/offset trước khi tính thời gian chạy hoặc kết luận stale.
+Timestamps in the table are **illustrative examples**. Depending on database and application timezone configuration, normalize UTC/offsets before computing runtime duration or concluding staleness.
 
-Để xem **lần chạy gần nhất**, kể cả `COMPLETED` hay `FAILED`, bỏ bộ lọc trạng thái và giới hạn kết quả theo cú pháp của DB đang dùng. Tuy nhiên “lần chạy gần nhất” và “đang chạy” là hai tập truy vấn khác nhau.
+To view the **most recent run**, including `COMPLETED` or `FAILED`, remove the status filter and limit results using your database's syntax. However, "most recent run" and "currently running" are two distinct queries.
 
-### 5.2. Kiểm tra tất cả step của một execution
+### 5.2. Inspect all steps of an execution
 
 ```sql
 SELECT
@@ -225,17 +225,17 @@ WHERE se.JOB_EXECUTION_ID = 823
 ORDER BY se.STEP_EXECUTION_ID;
 ```
 
-Cần đánh giá:
+Evaluate the following:
 
-- Step nào đã `COMPLETED`, step nào còn `STARTED`, `STOPPING` hoặc `FAILED`?
-- Trong các lần lấy mẫu liên tiếp, `READ_COUNT`/`WRITE_COUNT`/`COMMIT_COUNT` có tăng không?
-- `ROLLBACK_COUNT` và skip có tăng bất thường không?
-- Một partition cụ thể đang mất nhiều thời gian hơn phần còn lại hay tất cả cùng dừng?
-- Step chạy đã bao lâu so với baseline lịch sử và SLA?
+- Which steps are `COMPLETED`, and which are still `STARTED`, `STOPPING`, or `FAILED`?
+- Across consecutive samples, are `READ_COUNT`/`WRITE_COUNT`/`COMMIT_COUNT` increasing?
+- Are `ROLLBACK_COUNT` and skips climbing abnormally?
+- Is one specific partition taking much longer than the rest, or have all stalled together?
+- How long has the step been running compared to historical baselines and SLAs?
 
-`LAST_UPDATED` là thời điểm cập nhật metadata, **không phải heartbeat độc lập**. Với chunk cực dài hoặc custom tasklet không cập nhật metadata thường xuyên, giá trị này có thể cũ dù thread vẫn làm việc. Không được tự động đánh dấu thất bại chỉ vì chênh lệch timestamp vượt một ngưỡng chung.
+`LAST_UPDATED` is when metadata was last updated, **not an independent heartbeat**. For very long chunks or custom tasklets that do not flush metadata frequently, this timestamp may look stale even while the thread is actively working. Never mark a job as failed automatically just because the timestamp age exceeds a generic threshold.
 
-### 5.3. Tìm các bản ghi có thể “stale” (minh họa PostgreSQL)
+### 5.3. Find potentially "stale" records (PostgreSQL illustration)
 
 ```sql
 SELECT
@@ -252,275 +252,274 @@ WHERE je.STATUS IN ('STARTING', 'STARTED', 'STOPPING')
 ORDER BY je.LAST_UPDATED;
 ```
 
-Đây chỉ là truy vấn **sàng lọc**. Một job đang chạy vẫn có thể không cập nhật hàng `BATCH_JOB_EXECUTION` trong suốt thời gian các step hoạt động. Nên ưu tiên kiểm tra `BATCH_STEP_EXECUTION.LAST_UPDATED`, counter, metric và dấu hiệu runtime rồi mới diễn giải. Ngưỡng 30 phút cần điều chỉnh theo nhịp chunk, kiểu tasklet, duration thực tế và mục tiêu SLA; không dùng như quy tắc chung để quyết định kill/restart.
+This is only a **screening** query. A running job might not update its `BATCH_JOB_EXECUTION` row while steps are executing. Check `BATCH_STEP_EXECUTION.LAST_UPDATED`, counters, metrics, and runtime signals before drawing conclusions. A 30-minute threshold must be tuned to chunk cadence, tasklet behavior, actual duration, and SLA targets; do not use it as a blanket rule to kill or restart jobs.
 
-## 6. “Đang chạy” khác “đang tiến triển” và “còn sống”
+## 6. "Running" Differs from "Making Progress" and "Alive"
 
-Xét bốn tín hiệu:
+Consider four signals:
 
-| Tín hiệu | Câu hỏi | Ví dụ |
+| Signal | Question | Example |
 | --- | --- | --- |
-| `BatchStatus` trong JobRepository | Execution **được ghi nhận** đang chạy chứ? | `STARTED` |
-| Health của JVM/container/worker | Tiến trình và thread có còn tồn tại không? | Pod Running, worker heartbeat hiện diện |
-| Tiến độ dữ liệu | Có item/commit mới hoặc checkpoint mới không? | `READ_COUNT` tăng sau 1 phút |
-| Tài nguyên và điều phối | Có đang bị block trên DB, queue, lock, I/O hoặc API không? | Thread `WAITING`, queue backlog tăng |
+| `BatchStatus` in JobRepository | Is the execution **recorded** as running? | `STARTED` |
+| JVM/container/worker health | Are the process and threads still alive? | Pod Running, worker heartbeat present |
+| Data progress | Are there new items/commits or new checkpoints? | `READ_COUNT` increases after 1 minute |
+| Resources and orchestration | Is it blocked on DB, queues, locks, I/O, or APIs? | Thread `WAITING`, queue backlog growing |
 
-Một số tình huống dễ nhầm:
+Commonly confused scenarios:
 
-| Hiện tượng | Diễn giải có thể đúng | Hướng xác minh |
+| Observation | Likely interpretation | Verification path |
 | --- | --- | --- |
-| `STARTED` + read/write tăng | Job đang thực sự tiến triển. | Theo dõi throughput và ETA. |
-| `STARTED` + counters đứng yên, CPU cao | Có thể đang xử lý CPU nặng, GC, retry hoặc vòng lặp. | Thread dump, CPU/GC profile, retry logs. |
-| `STARTED` + counters đứng yên, CPU thấp | Có thể chờ DB lock, API, broker, thread pool hoặc I/O. | Thread dump, timeout, DB wait/locks, broker metrics. |
-| `STARTED` + không có process/worker tương ứng | Có thể metadata còn sót sau crash. | Kiểm tra deployment, scheduler, lịch sử restart và JobRepository. |
-| `STOPPING` kéo dài | Yêu cầu stop chưa đạt điểm dừng an toàn. | Kiểm tra chunk/tasklet, worker và thời gian commit. |
-| `FAILED` nhưng còn message/worker đang xử lý | Có thể luồng phân tán chưa được thu dọn đầy đủ. | Xác minh request/reply, retry của broker, tác động tới dữ liệu đích. |
+| `STARTED` + increasing read/write | Job is genuinely making progress. | Monitor throughput and ETA. |
+| `STARTED` + static counters, high CPU | Possibly heavy CPU work, GC, retries, or tight loops. | Thread dump, CPU/GC profile, retry logs. |
+| `STARTED` + static counters, low CPU | Possibly waiting on DB locks, APIs, broker, thread pool, or I/O. | Thread dump, timeouts, DB waits/locks, broker metrics. |
+| `STARTED` + no matching process/worker | Stale metadata possibly left behind after a crash. | Check deployment, scheduler, restart history, and JobRepository. |
+| Prolonged `STOPPING` | Stop request has not reached a safe stopping point. | Inspect chunks/tasklets, workers, and commit times. |
+| `FAILED` yet messages/workers still processing | Distributed pipeline may not have drained completely. | Verify request/reply, broker retries, impact on target data. |
 
-**Quy tắc vận hành:** `STATUS='STARTED'` là điều kiện để **điều tra tiếp**, không đủ để khẳng định job khỏe mạnh. Việc counter không đổi vài giây cũng chưa nói lên job treo nếu có chunk dài hoặc bước xử lý theo lô.
+**Operational rule:** `STATUS='STARTED'` is a trigger to **investigate further**, not sufficient proof of a healthy job. Unchanged counters over a few seconds also do not imply a hung job if chunks are large or batch steps are working.
 
-## 7. Theo dõi tiến độ thực tế từ StepExecution
+## 7. Tracking Actual Progress from StepExecution
 
-Metadata `StepExecution` có các counter rất hữu ích:
+`StepExecution` metadata provides very useful counters:
 
-| Counter | Ý nghĩa | Cảnh báo khi nào? |
+| Counter | Meaning | When to alert? |
 | --- | --- | --- |
-| `readCount` | Số item reader trả về. | Không tăng đủ lâu so với baseline của step đang đọc. |
-| `writeCount` | Số item được ghi theo logic của step. | Đọc tăng nhưng ghi không tăng, sau khi xét filtering. |
-| `filterCount` | Item được processor lọc ra. | Tăng đột biến so với phân bố dữ liệu dự kiến. |
-| `skipCount` | Tổng số item bỏ qua khi fault-tolerant step cho phép. | Vượt error budget hoặc tập trung vào một partition. |
-| `commitCount` | Số lần commit chunk/step theo metadata. | Đứng yên dài bất thường; xem chunk size/transaction. |
-| `rollbackCount` | Số lần rollback. | Tăng liên tục, có thể khiến throughput ròng rất thấp. |
+| `readCount` | Number of items returned by the reader. | Flat for too long compared to the reading step's baseline. |
+| `writeCount` | Number of items written per step logic. | Reads increase while writes do not, after accounting for filtering. |
+| `filterCount` | Items filtered out by the processor. | Sudden spike compared to expected data distribution. |
+| `skipCount` | Total skipped items when enabled on a fault-tolerant step. | Exceeds error budget or concentrated in a single partition. |
+| `commitCount` | Number of chunk/step commits per metadata. | Unusually flat; inspect chunk size/transactions. |
+| `rollbackCount` | Number of rollbacks. | Continuously rising, potentially cratering net throughput. |
 
-Các counter có ý nghĩa theo **StepExecution cụ thể**. Khi restart, Spring Batch thường tạo `JobExecution` mới và các `StepExecution` theo lifecycle restart; không cộng tất cả bản ghi lịch sử để suy ra số item duy nhất đã xử lý. Các retry/rollback và ghi side effect ngoài transaction càng làm tổng counter khác dữ liệu thực tế ở đích.
+Counters are scoped to a **specific StepExecution**. On restart, Spring Batch typically creates a new `JobExecution` and new `StepExecution` records per restart lifecycle; do not sum all historical records to infer unique items processed. Retries, rollbacks, and non-transactional side effects further diverge raw counter sums from actual target data.
 
-### 7.1. Ước tính throughput từ hai snapshot
+### 7.1. Estimating throughput from two snapshots
 
-Giả sử cùng `StepExecution ID = 9125`:
+Suppose for the same `StepExecution ID = 9125`:
 
-| Thời điểm UTC | `READ_COUNT` | `WRITE_COUNT` | `COMMIT_COUNT` |
+| UTC Time | `READ_COUNT` | `WRITE_COUNT` | `COMMIT_COUNT` |
 | --- | ---: | ---: | ---: |
-| 02:10 | 300.000 | 299.000 | 600 |
-| 02:15 | 450.000 | 448.500 | 900 |
+| 02:10 | 300,000 | 299,000 | 600 |
+| 02:15 | 450,000 | 448,500 | 900 |
 
-Trong năm phút, tốc độ đọc bình quân:
+Over five minutes, average read throughput:
 
 \[
 T_{\text{read}} =
-\frac{450.000-300.000}{5\times60}
-=500\text{ item/giây}
+\frac{450{,}000-300{,}000}{5\times60}
+=500\text{ items/sec}
 \]
 
-Tốc độ ghi bình quân:
+Average write throughput:
 
 \[
 T_{\text{write}} =
-\frac{448.500-299.000}{5\times60}
-\approx498,3\text{ item/giây}
+\frac{448{,}500-299{,}000}{5\times60}
+\approx498.3\text{ items/sec}
 \]
 
-Nếu một step dự kiến phải đọc 900.000 item và tốc độ giữ ổn định, ước tính thời gian còn lại tại thời điểm 02:15:
+If a step is expected to read 900,000 items and speed remains steady, estimated remaining time at 02:15:
 
 \[
-ETA\approx\frac{900.000-450.000}{500}
-=900\text{ giây}=15\text{ phút}
+ETA\approx\frac{900{,}000-450{,}000}{500}
+=900\text{ seconds}=15\text{ minutes}
 \]
 
-**Điều kiện của ETA:** tổng workload phải biết và cố định tương đối; tốc độ tại khoảng đo phải đại diện; partition không quá lệch tải; chưa tính startup, finalization, retry, sự cố và bottleneck của các step tiếp theo. Với job phân tán, thời gian hoàn tất toàn job thường phụ thuộc **partition chậm nhất**, không đơn thuần lấy tổng read count chia tổng throughput.
+**ETA assumptions:** total workload is known and relatively fixed; measured interval speed is representative; partitions are not heavily skewed; excludes startup, finalization, retries, failures, and downstream step bottlenecks. In distributed jobs, total completion time usually depends on the **slowest partition**, not simply total read count divided by aggregate throughput.
 
-### 7.2. Thiết lập baseline để phát hiện sai lệch
+### 7.2. Establishing baselines to detect anomalies
 
-Ghi nhận duration, throughput, latency theo P50/P95, số bản ghi, thời điểm chạy và phiên bản ứng dụng. Một job xử lý 10 triệu dòng cần thời gian khác job xử lý 100 nghìn dòng; đặt cảnh báo duy nhất theo duration sẽ báo sai khi workload dao động. Tốt hơn nên kết hợp:
+Record duration, throughput, P50/P95 latency, record counts, run time, and application version. A job processing 10 million rows takes different time than one processing 100 thousand rows; alerting solely on static duration triggers false positives as workloads fluctuate. A better combination:
 
-- Tỷ lệ `items/giây` hoặc `MB/giây` so với workload tương đương.
-- Thời gian không có commit mới so với P95 chunk duration.
-- Tỷ lệ skip/rollback/retry và lỗi đọc/ghi.
-- Time budget còn lại trước deadline SLA.
-- Tình trạng CPU, heap, connection pool, locks, network, broker và DB.
+- `items/sec` or `MB/sec` rate compared against comparable workloads.
+- Time elapsed without a new commit compared against P95 chunk duration.
+- Skip/rollback/retry rates and read/write error rates.
+- Remaining time budget before the SLA deadline.
+- CPU, heap, connection pool, locks, network, broker, and DB health.
 
-## 8. Spring Batch chạy song song hoặc phân tán: xem gì thêm?
+## 8. Parallel or Distributed Spring Batch: What Else to Inspect?
 
 ### 8.1. Multi-threaded step
 
-Một step có thể sử dụng nhiều thread để xử lý chunk. `StepExecution` cung cấp counter tổng hợp cho step, nhưng chưa cho biết mỗi thread đang làm gì hoặc có thread nào đang chờ. Khi nghi ngờ treo, cần kiểm tra thread dump, task executor queue, connection pool, transaction lock và thread safety của reader/writer.
+A step can use multiple threads to process chunks. `StepExecution` gives aggregate counters for the step, but does not show what each thread is doing or whether any thread is blocked. When suspecting a hang, inspect thread dumps, task executor queues, connection pools, transaction locks, and reader/writer thread safety.
 
-**Không đồng nhất** “có 8 thread” với “đang xử lý 8 chunk”. Thread có thể chờ I/O hoặc thiếu kết nối; counter của StepExecution không tự giải thích điều đó.
+**Do not equate** "8 threads configured" with "actively processing 8 chunks." Threads may be waiting on I/O or starved of connections; `StepExecution` counters alone do not explain that.
 
 ### 8.2. Parallel steps
 
-Job có thể có nhiều flow/step chạy đồng thời. JobExecution vẫn `STARTED` trong khi một số step `COMPLETED`, một số `STARTED`. Xem **tất cả StepExecution**, quan hệ phụ thuộc flow và step đang chặn kết thúc job.
+A job may have multiple flows/steps running concurrently. `JobExecution` remains `STARTED` while some steps are `COMPLETED` and others are `STARTED`. Inspect **all StepExecutions**, flow dependencies, and whichever step is blocking job completion.
 
-### 8.3. Local partitioning và remote partitioning
+### 8.3. Local partitioning and remote partitioning
 
-Trong partitioning, manager tạo nhiều partition step executions. Với **remote partitioning**, worker có thể chạy ở JVM/máy riêng. Manager cần nhận kết quả từ worker qua reply message hoặc cơ chế polling `JobRepository` tùy cấu hình.
+In partitioning, the manager creates multiple partition step executions. With **remote partitioning**, workers can run in separate JVMs/machines. The manager must receive results from workers via reply messages or by polling `JobRepository`, depending on configuration.
 
 ```mermaid
 flowchart TD
-    A["JobExplorer: JobExecution STARTED"] --> B["Xem manager StepExecution"]
-    B --> C["Danh sách partition StepExecution"]
+    A["JobExplorer: JobExecution STARTED"] --> B["Inspect manager StepExecution"]
+    B --> C["List partition StepExecutions"]
     C --> D["Partition 1: COMPLETED"]
     C --> E["Partition 2: STARTED"]
     C --> F["Partition 3: COMPLETED"]
-    E --> G["Kiểm tra worker / broker / DB / checkpoint"]
-    G --> H["Đánh giá tiến độ, timeout và khả năng restart"]
+    E --> G["Check worker / broker / DB / checkpoint"]
+    G --> H["Assess progress, timeouts, and restartability"]
 ```
 
-Để xác định nguyên nhân JobExecution còn chạy, quan sát riêng:
+To determine why a JobExecution is still running, check independently:
 
-1. **Manager:** còn chờ bao nhiêu partition, giới hạn timeout/reply có hợp lý không?
-2. **Worker:** partition nào đang `STARTED`, counters và log của worker có tiến triển?
-3. **Broker:** request queue, reply queue, consumer, retry/DLQ, correlation có chính xác?
-4. **Repository chung:** manager và worker có cùng database metadata, cập nhật trạng thái có bị trễ/khóa?
-5. **Đích nghiệp vụ:** transaction, lock và throughput ghi của tất cả worker.
+1. **Manager:** how many partitions is it still waiting on, and are reply/timeout limits reasonable?
+2. **Workers:** which partitions are `STARTED`, and are worker counters and logs advancing?
+3. **Broker:** are request queues, reply queues, consumers, retries/DLQ, and correlation behaving properly?
+4. **Shared repository:** do manager and workers point to the same metadata database, and are status updates delayed or locked?
+5. **Business target:** transactions, locks, and write throughput across all workers.
 
-Khi một worker chết sau khi commit dữ liệu nhưng trước khi phát reply, manager có thể vẫn đợi hoặc timeout. Không được kết luận partition chưa chạy chỉ vì thiếu reply. Xác minh repository và dữ liệu đích trước khi replay message.
+When a worker dies after committing data but before sending its reply, the manager may remain waiting or time out. Do not conclude a partition has not run solely because a reply is missing. Verify repository state and target data before replaying messages.
 
 ### 8.4. Remote chunking
 
-Remote chunking gửi từng nhóm item cho worker xử lý. Manager có thể vẫn `STARTED` khi đang chờ phản hồi chunk. Khi điều tra cần xem pending chunks, request/reply, retry, khả năng khử trùng lặp và tốc độ xử lý của writer/worker. Đó là cơ chế khác với StepExecution reply của remote partitioning.
+Remote chunking dispatches batches of items to workers for processing. The manager may remain `STARTED` while awaiting chunk replies. When investigating, inspect pending chunks, request/reply channels, retries, deduplication capabilities, and worker writer throughput. This differs from the `StepExecution` reply model of remote partitioning.
 
-## 9. Hướng dẫn xử lý một JobExecution chạy quá lâu
+## 9. Playbook for Investigating an Overly Long JobExecution
 
-Sau đây là quy trình thực tế dành cho người trực vận hành.
+Below is a practical runbook for on-call operators.
 
-### Bước 1 — Xác định chính xác execution
+### Step 1 — Identify the exact execution
 
-Ghi lại **job name**, identifying parameters của JobInstance, `jobInstanceId`, `jobExecutionId`, trạng thái hiện tại, lịch chạy và deadline. Tránh nhầm một execution cũ với execution mới vừa được scheduler kích hoạt.
+Record **job name**, identifying parameters of the JobInstance, `jobInstanceId`, `jobExecutionId`, current status, schedule, and deadline. Avoid confusing an old execution with a newly triggered scheduled run.
 
-### Bước 2 — Chụp snapshot metadata
+### Step 2 — Capture a metadata snapshot
 
-Dùng `JobExplorer` hoặc SQL chỉ đọc, ghi:
+Using `JobExplorer` or read-only SQL, record:
 
 - JobExecution: `status`, `startTime`, `endTime`, `lastUpdated`, `exitStatus`.
-- Các StepExecution: `status`, counter, `lastUpdated`, thứ tự/quan hệ step.
-- Các partition: số lượng dự kiến/đã xong/đang chạy/thất bại.
-- Khoảng cách đến SLA và mức dữ liệu cần hoàn tất.
+- StepExecutions: `status`, counters, `lastUpdated`, step ordering/dependencies.
+- Partitions: expected/completed/running/failed counts.
+- Margin until SLA and remaining data volume.
 
-Đặt lại snapshot sau một khoảng **phù hợp với nhịp commit** để xem delta, không dựa vào một ảnh chụp duy nhất.
+Take another snapshot after an interval **aligned with commit cadence** to measure deltas, rather than relying on a single snapshot.
 
-### Bước 3 — Kiểm tra runtime và dependency
+### Step 3 — Inspect runtime and dependencies
 
-Đối chiếu JVM/container, thread dump, CPU/GC, heap, DB connection pool, DB locks, log exception, API timeout, broker backlog/consumer và mạng. Với worker phân tán, kiểm tra toàn bộ worker đang nhận phân vùng chứ không chỉ manager.
+Cross-check JVM/container metrics, thread dumps, CPU/GC, heap, DB connection pools, DB locks, exception logs, API timeouts, broker backlog/consumers, and network. For distributed workers, check every worker receiving partitions, not just the manager.
 
-### Bước 4 — Chẩn đoán nguyên nhân
+### Step 4 — Diagnose the root cause
 
-Dựa vào bảng tình huống ở phần 6 để phân biệt:
+Use the scenario table in Section 6 to distinguish:
 
-- Công việc đang chạy bình thường nhưng workload lớn hơn dự kiến.
-- Tranh chấp tài nguyên khiến throughput giảm hoặc backpressure.
-- Partition phân bố lệch làm một worker chạy quá lâu.
-- Thử lại/rollback liên tục vì dữ liệu hoặc kết nối lỗi.
-- Worker đã chết nhưng trạng thái metadata chưa chuyển.
-- Mất reply hoặc lệch correlation khiến manager đợi kết quả không đến.
+- Work is progressing normally, but workload volume is larger than expected.
+- Resource contention is throttling throughput or causing backpressure.
+- Partition data skew causes one worker to run far longer than others.
+- Continuous retries/rollbacks due to bad data or connectivity errors.
+- Worker died while metadata status never transitioned.
+- Lost replies or correlation mismatch leaving the manager waiting indefinitely.
 
-### Bước 5 — Chọn hành động an toàn
+### Step 5 — Choose a safe action
 
-Trước khi quyết định dừng/restart, kiểm tra khả năng tiếp tục xử lý và rủi ro ghi trùng ở đích. Nếu công việc còn tiến triển và chưa vi phạm SLA, tiếp tục giám sát có thể là hành động hợp lý. Nếu lỗi rõ ràng, lựa chọn dừng có kiểm soát, khôi phục dependency hoặc chuyển sang recovery theo runbook đã duyệt.
+Before deciding to stop/restart, verify continuation safety and duplicate-write risks at the target. If work is progressing without breaching SLA, continued monitoring may be the right call. If a clear failure exists, perform a controlled stop, restore dependencies, or execute the approved recovery runbook.
 
-**Không trực tiếp sửa `STATUS` trong bảng metadata** để “mở khóa” hoặc ép một execution từ `STARTED` sang `FAILED`. Các bảng có ràng buộc lifecycle, version/optimistic locking và `ExecutionContext`; thao tác thủ công dễ phá vỡ khả năng restart. Với execution ở trạng thái không nhất quán sau crash, cần quy trình khôi phục đã được kiểm tra và bảo đảm không còn worker đang ghi dữ liệu.
+**Do not directly edit `STATUS` in metadata tables** to "unlock" or force an execution from `STARTED` to `FAILED`. Metadata tables enforce lifecycle constraints, version/optimistic locking, and `ExecutionContext`; manual tampering easily breaks restartability. For inconsistent post-crash states, follow a tested recovery procedure and confirm no worker is still writing data.
 
-### Bước 6 — Xác minh sau khôi phục
+### Step 6 — Verify after recovery
 
-Kiểm tra execution mới/cũ, counter, checkpoint, dữ liệu đích, bản ghi trùng, DLQ và kết quả SLA. Ghi nhận thời điểm và nguyên nhân xử lý để tránh lặp lại sự cố.
+Verify old/new executions, counters, checkpoints, target data, duplicate records, DLQ, and SLA outcome. Document timestamps and root cause to prevent recurrence.
 
-## 10. Dừng và khởi động lại: những gì cần xác minh
+## 10. Stopping and Restarting: What to Verify
 
-`JobOperator` có API thao tác vận hành như `stop(executionId)` và `restart(executionId)` trong các phiên bản Spring Batch phù hợp. Đây là thao tác **thay đổi trạng thái hệ thống**, chỉ thực hiện sau khi có bằng chứng và quyền vận hành.
+`JobOperator` exposes operational APIs such as `stop(executionId)` and `restart(executionId)` in supported Spring Batch versions. These are **state-mutating system operations**; invoke them only with supporting evidence and operational authorization.
 
-Khác biệt cần nhớ:
+Key differences to remember:
 
-- **Stop** là yêu cầu dừng có kiểm soát. Không phải mọi step đều dừng tức thì: tác vụ có thể phải hoàn tất transaction/chunk hiện tại hoặc kiểm tra cờ dừng tại ranh giới thích hợp.
-- **Restart** tạo một lần thực thi phù hợp với semantics JobInstance và metadata hiện có. Spring Batch sử dụng trạng thái step và `ExecutionContext` để quyết định bước nào phải làm lại theo cấu hình.
-- **Rerun với tham số identifying khác** thường tạo JobInstance khác; không tương đương restart execution đang lỗi.
-- **Broker redelivery** trong remote processing là trường hợp riêng; có thể chạy lại phần ghi dữ liệu nếu writer không idempotent.
-- **Không khởi động lại khi chưa chắc worker cũ đã dừng**. Nếu process cũ còn ghi nhưng metadata bị stale, hai luồng có thể gây race, ghi lặp hoặc phá tính đúng đắn.
+- **Stop** is a controlled stop request. Not every step stops immediately: work may need to finish the current transaction/chunk or check the stop flag at an appropriate boundary.
+- **Restart** creates a new execution respecting JobInstance semantics and existing metadata. Spring Batch uses step status and `ExecutionContext` to determine which steps must rerun per configuration.
+- **Rerunning with different identifying parameters** usually creates a different JobInstance; it is not equivalent to restarting a failed execution.
+- **Broker redelivery** in remote processing is a separate case; it may replay data writes if writers are not idempotent.
+- **Do not restart until certain the old workers have stopped.** If an old process is still writing while metadata is stale, two concurrent streams can race, duplicate writes, or corrupt correctness.
 
-Sau khi gọi một thao tác stop, nên đọc lại metadata theo ID để xem `STOPPING` có chuyển tới `STOPPED` hay không, rồi kiểm tra worker và dữ liệu đích. Không suy ra quá trình dừng đã hoàn tất chỉ từ việc API tiếp nhận yêu cầu thành công.
+After calling stop, re-read metadata by ID to verify `STOPPING` transitions to `STOPPED`, then check workers and target data. Never infer that stopping succeeded solely because the API accepted the request.
 
-Nếu job kết thúc với `FAILED`, cần đọc `ExitStatus`, stack trace liên quan và trạng thái các step để xác định lỗi có thể retry hay phải sửa dữ liệu. Với `UNKNOWN` hoặc metadata hỏng, dừng việc tự động restart và điều tra trước.
+If a job terminates as `FAILED`, read `ExitStatus`, relevant stack traces, and step statuses to determine whether the error is retryable or requires data remediation. For `UNKNOWN` or corrupted metadata, halt automatic restarts and investigate first.
 
-## 11. Thiết kế dashboard và cảnh báo cho JobExecution
+## 11. Designing Dashboards and Alerts for JobExecution
 
-Dashboard nên trả lời nhanh: **job nào đang chạy, chạy từ khi nào, bước nào đang xử lý, tiến độ tới đâu, còn bao lâu tới deadline và có worker nào bất thường**.
+Dashboards should quickly answer: **which jobs are running, since when, which step is active, how far along it is, how much time remains before the deadline, and whether any worker is unhealthy**.
 
-| Trường hiển thị | Nguồn dữ liệu | Cách sử dụng |
+| Display field | Data source | Usage |
 | --- | --- | --- |
-| `jobName`, `jobInstanceId`, `jobExecutionId` | JobRepository/JobExplorer | Phân biệt job và từng lần chạy. |
-| `status`, `startTime`, duration | JobExecution | Nhận diện lifecycle và job chạy lâu. |
-| Danh sách step/partition + status | StepExecution | Xác định vùng nghẽn cụ thể. |
-| `readCount`, `writeCount`, `commitCount` | StepExecution | Đo delta tiến độ theo thời gian. |
-| Runtime/container/worker health | Orchestrator, application metrics | Kiểm chứng process còn sống. |
-| CPU/GC, DB wait, pool usage, API errors | APM/metrics | Tìm nguyên nhân công suất giảm. |
-| Request/reply queue, retry, DLQ | Broker | Điều tra remote partitioning/chunking. |
-| SLA deadline, dự báo ETA | Scheduler + tiến độ quan sát | Quyết định ưu tiên phản ứng. |
+| `jobName`, `jobInstanceId`, `jobExecutionId` | JobRepository/JobExplorer | Distinguish jobs and individual runs. |
+| `status`, `startTime`, duration | JobExecution | Track lifecycle and long-running jobs. |
+| Step/partition list + status | StepExecution | Pinpoint specific bottlenecks. |
+| `readCount`, `writeCount`, `commitCount` | StepExecution | Measure progress deltas over time. |
+| Runtime/container/worker health | Orchestrator, application metrics | Verify processes are alive. |
+| CPU/GC, DB wait, pool usage, API errors | APM/metrics | Diagnose throughput degradation. |
+| Request/reply queues, retries, DLQ | Broker | Investigate remote partitioning/chunking. |
+| SLA deadline, projected ETA | Scheduler + observed progress | Prioritize incident response. |
 
-Những cảnh báo có ích hơn “STATUS=STARTED quá 5 phút”:
+Alerts more useful than "`STATUS=STARTED` for over 5 minutes":
 
-- Job duration hoặc ETA vượt ngưỡng dự kiến của workload/SLA.
-- Một partition vượt P95 duration lịch sử, trong khi các partition khác đã xong.
-- Nhiều chu kỳ liên tiếp không có commit mới **và** có dấu hiệu lỗi/wait bất thường.
-- `ROLLBACK_COUNT`, skip hoặc retry tăng liên tục.
-- Metadata `STARTED` nhưng runtime tương ứng không còn, sau khi đã loại trừ tình huống chạy trên worker khác.
-- Reply queue/backlog tăng và manager vượt timeout.
-- Tỷ lệ `FAILED`/`STOPPED` theo job hoặc instance tăng ngoài baseline.
+- Job duration or ETA exceeds expected workload/SLA thresholds.
+- One partition exceeds historical P95 duration while sibling partitions have finished.
+- Multiple consecutive intervals with zero new commits **plus** abnormal error/wait signals.
+- Continuously climbing `ROLLBACK_COUNT`, skips, or retries.
+- Metadata shows `STARTED` while no matching runtime remains, after ruling out execution on another worker.
+- Reply queue/backlog climbing and manager timing out.
+- `FAILED`/`STOPPED` rates by job or instance rising above baseline.
 
-Metric có tag `jobName`, `stepName`, trạng thái thường phù hợp để tổng hợp. Tránh gắn `jobExecutionId` hoặc `stepExecutionId` làm tag trên mọi time series vì tạo cardinality rất cao; dùng log có cấu trúc và tracing cho ID chi tiết. Thận trọng với việc đưa JobParameters có dữ liệu cá nhân lên dashboard hoặc log.
+Metrics tagged with `jobName`, `stepName`, and status are well-suited for aggregation. Avoid tagging every time series with `jobExecutionId` or `stepExecutionId` due to high cardinality; use structured logs and tracing for granular IDs. Be careful not to expose `JobParameters` containing personal data on dashboards or in logs.
 
-## 12. Lỗi phổ biến khi kiểm tra job đang chạy
+## 12. Common Mistakes When Checking Running Jobs
 
-1. **Chỉ kiểm tra process Java:** process còn sống không bảo đảm job còn tiến triển; job có thể bị lock hoặc đang chờ broker.
-2. **Chỉ kiểm tra `STARTED`:** crash có thể để lại metadata stale.
-3. **Dùng `END_TIME IS NULL` để kết luận running:** giá trị null cũng gặp khi job chưa khởi động xong hoặc lỗi chưa được ghi trạng thái.
-4. **Xem mỗi `JobExecution`:** bỏ sót step/partition thất bại hoặc bị lệch tải.
-5. **Cộng tổng counter của mọi lần restart:** nhầm số item đã thử với số item duy nhất đã xử lý.
-6. **Đặt timeout giống nhau cho mọi job:** workload, chunk duration và SLA khác nhau nên ngưỡng phải khác.
-7. **Kết luận job treo chỉ vì `LAST_UPDATED` cũ:** metadata không phải heartbeat; cần đối chiếu tiến độ thực và runtime.
-8. **Restart ngay khi không thấy reply:** worker có thể đã commit dữ liệu và chỉ mất tín hiệu trả lời.
-9. **Sửa trực tiếp bảng Spring Batch bằng SQL:** làm mất nhất quán trạng thái, version và checkpoint.
-10. **Không phân biệt JobInstance với JobExecution:** tạo nhầm lần chạy mới và xử lý dữ liệu hai lần.
-11. **Giả định tăng worker luôn tăng throughput:** DB nguồn/đích, pool, thread safety và broker có thể là nút thắt thực sự.
+1. **Checking only the Java process:** a live process does not guarantee progress; the job may be locked or waiting on a broker.
+2. **Checking only `STARTED`:** crashes can leave stale metadata behind.
+3. **Using `END_TIME IS NULL` to conclude running:** null also appears while still starting up or when a failure never updated the status.
+4. **Inspecting only `JobExecution`:** misses failed or skewed steps/partitions.
+5. **Summing counters across all restarts:** confuses attempted items with unique items processed.
+6. **Applying identical timeouts to all jobs:** workloads, chunk durations, and SLAs vary, so thresholds must vary too.
+7. **Assuming a job is hung solely from an old `LAST_UPDATED`:** metadata is not a heartbeat; correlate with actual progress and runtime state.
+8. **Restarting immediately when no reply arrives:** the worker may have committed data and only lost the reply signal.
+9. **Editing Spring Batch tables directly with SQL:** breaks status consistency, versions, and checkpoints.
+10. **Confusing JobInstance with JobExecution:** accidentally creates a new run and processes data twice.
+11. **Assuming more workers always raise throughput:** source/target DBs, pools, thread safety, and brokers may be the real bottleneck.
 
-## 13. Tình huống thực hành: một partition “kẹt”
+## 13. Practice Scenario: One Partition "Stuck"
 
-Một job `dailySettlementJob` có `jobExecutionId = 823`, dự kiến hoàn tất trong 30 phút. Manager chia thành bốn partition:
+A `dailySettlementJob` with `jobExecutionId = 823` is expected to finish in 30 minutes. The manager splits work into four partitions:
 
-| Partition | Trạng thái sau 20 phút | `readCount` | `commitCount` | Dấu hiệu |
+| Partition | Status after 20 minutes | `readCount` | `commitCount` | Observation |
 | --- | --- | ---: | ---: | --- |
-| `p0` | `COMPLETED` | 250.000 | 500 | Đã kết thúc. |
-| `p1` | `COMPLETED` | 250.000 | 500 | Đã kết thúc. |
-| `p2` | `STARTED` | 90.000 | 180 | Không tăng trong 8 phút. |
-| `p3` | `COMPLETED` | 250.000 | 500 | Đã kết thúc. |
+| `p0` | `COMPLETED` | 250,000 | 500 | Finished. |
+| `p1` | `COMPLETED` | 250,000 | 500 | Finished. |
+| `p2` | `STARTED` | 90,000 | 180 | Flat for 8 minutes. |
+| `p3` | `COMPLETED` | 250,000 | 500 | Finished. |
 
-`JobExecution` và manager step đang `STARTED`. Trên worker chạy `p2`, CPU thấp, connection pool DB dùng hết, thread dump ghi nhận các thread đang chờ connection. Khi đó, hướng điều tra ưu tiên là pool usage, transaction mở lâu, lock/connection leak và mức concurrency thực tế. Không nên mặc định tăng số worker: làm vậy có thể khiến tình trạng thiếu kết nối nặng hơn.
+`JobExecution` and the manager step are `STARTED`. On the worker running `p2`, CPU is low, the DB connection pool is exhausted, and thread dumps show threads waiting for connections. Here, the top priority investigation targets pool usage, long-running transactions, lock/connection leaks, and effective concurrency. Do not blindly add more workers: doing so can worsen connection starvation.
 
-**Câu hỏi tự kiểm tra:**
+**Self-check questions:**
 
-1. Tại sao `JobExecution.status = STARTED` là hợp lý dù ba partition đã `COMPLETED`?
-2. Thông số nào cho thấy `p2` có tiến độ thấp, và tại sao chỉ cần một partition chậm cũng kéo dài tổng duration?
-3. Để phân biệt thiếu kết nối DB với worker chết, bạn cần thêm bằng chứng gì?
-4. Vì sao không nên restart `823` ngay lập tức khi worker `p2` có thể vẫn còn transaction đang chờ?
-5. Nếu `p2` có `LAST_UPDATED` cũ nhưng một chunk mất 10 phút mới commit, cần thay đổi cách diễn giải dữ liệu theo dõi thế nào?
+1. Why is `JobExecution.status = STARTED` expected even though three partitions are already `COMPLETED`?
+2. Which metric indicates `p2` has slow progress, and why does even a single slow partition extend total duration?
+3. What additional evidence do you need to distinguish DB connection exhaustion from a dead worker?
+4. Why should you not restart `823` immediately while worker `p2` may still have pending transactions?
+5. If `p2` has an old `LAST_UPDATED` because a single chunk takes 10 minutes to commit, how should monitoring interpretation adjust?
 
-**Gợi ý trả lời:** JobExecution chỉ hoàn tất khi luồng step và các partition cần thiết được tổng hợp theo quy tắc job; cần đo tiến độ theo partition, kiểm tra runtime và tài nguyên đích, chờ trạng thái dừng xác thực, sau đó mới quyết định recovery/restart.
+**Answer hints:** `JobExecution` completes only after step flows and required partitions aggregate according to job rules; measure per-partition progress, check runtime and target resources, wait for verified stop status, and only then decide on recovery/restart.
 
-## 14. Checklist vận hành theo từng chu kỳ giám sát
+## 14. Operational Checklist Across Monitoring Phases
 
-| Thời điểm | Việc cần kiểm tra |
+| Phase | Items to verify |
 | --- | --- |
-| **Trước lịch chạy** | Không có execution cũ bị stale chưa xử lý; nguồn/đích và broker sẵn sàng; batch window còn đủ. |
-| **Ngay sau launch** | JobInstance/JobExecution ID đã được tạo đúng; chuyển `STARTING → STARTED`; step bắt đầu. |
-| **Trong lúc chạy** | Duration, throughput, delta counter, partition chậm, DB/broker/worker và tiến độ tới SLA. |
-| **Khi chậm bất thường** | Chụp snapshot, kiểm tra thread/DB lock/retry, đối chiếu lần chạy tương đương; xác định nguyên nhân. |
-| **Khi stop/fail** | Xác nhận trạng thái cuối, dữ liệu đã commit, checkpoint và điều kiện restart. |
-| **Sau khi hoàn tất** | Job và step terminal statuses, tổng số item xử lý, kết quả nghiệp vụ, cảnh báo còn tồn và thời gian thực hiện. |
+| **Before scheduled run** | No unresolved stale executions; sources/targets and brokers ready; sufficient batch window. |
+| **Right after launch** | JobInstance/JobExecution ID created properly; `STARTING → STARTED` transition; steps started. |
+| **During execution** | Duration, throughput, counter deltas, slow partitions, DB/broker/worker health, SLA pacing. |
+| **When abnormally slow** | Capture snapshots, check threads/DB locks/retries, compare with baseline runs; isolate root cause. |
+| **On stop/fail** | Confirm terminal status, committed data, checkpoints, and restart preconditions. |
+| **After completion** | Terminal job and step statuses, total items processed, business reconciliation, open alerts, total duration. |
 
-## 15. Tài liệu để đối chiếu API và triển khai
+## 15. References for APIs and Implementation
 
-- [Spring Batch Reference – JobRepository](https://docs.spring.io/spring-batch/reference/job/configuring-repository.html): repository và cấu hình metadata của job.
-- [Spring Batch Reference – JobExplorer / JobOperator](https://docs.spring.io/spring-batch/reference/job/advanced-meta-data.html): tra cứu metadata và thao tác vận hành.
-- [Spring Batch Reference – Scaling and Parallel Processing](https://docs.spring.io/spring-batch/reference/scalability.html): multi-threaded step, parallel steps, partitioning và xử lý phân tán.
-- [JobExplorer Java API (Spring Batch 5.2)](https://docs.spring.io/spring-batch/docs/5.2.2/api/org/springframework/batch/core/explore/JobExplorer.html): `findRunningJobExecutions` và tra cứu một execution theo ID.
-- [BatchStatus Java API (Spring Batch 5.2)](https://docs.spring.io/spring-batch/docs/5.2.2/api/org/springframework/batch/core/BatchStatus.html): tập giá trị trạng thái và `isRunning()`.
-- [JobExecution Java API (Spring Batch 5.2)](https://docs.spring.io/spring-batch/docs/5.2.2/api/org/springframework/batch/core/JobExecution.html): thông tin lifecycle, status và quan hệ StepExecution.
+- [Spring Batch Reference – JobRepository](https://docs.spring.io/spring-batch/reference/job/configuring-repository.html): job repository and metadata configuration.
+- [Spring Batch Reference – JobExplorer / JobOperator](https://docs.spring.io/spring-batch/reference/job/advanced-meta-data.html): metadata querying and operational actions.
+- [Spring Batch Reference – Scaling and Parallel Processing](https://docs.spring.io/spring-batch/reference/scalability.html): multi-threaded steps, parallel steps, partitioning, and distributed processing.
+- [JobExplorer Java API (Spring Batch 5.2)](https://docs.spring.io/spring-batch/docs/5.2.2/api/org/springframework/batch/core/explore/JobExplorer.html): `findRunningJobExecutions` and single execution lookup by ID.
+- [BatchStatus Java API (Spring Batch 5.2)](https://docs.spring.io/spring-batch/docs/5.2.2/api/org/springframework/batch/core/BatchStatus.html): status enum values and `isRunning()`.
+- [JobExecution Java API (Spring Batch 5.2)](https://docs.spring.io/spring-batch/docs/5.2.2/api/org/springframework/batch/core/JobExecution.html): lifecycle info, status, and `StepExecution` relationships.
 
-> **Ghi nhớ:** Kiểm tra JobExecution đang chạy bắt đầu bằng `JobExplorer` hoặc metadata SQL, nhưng kết luận vận hành phải kết hợp trạng thái repository, tiến độ của các StepExecution, tình trạng JVM/worker, dependency và dữ liệu đích. Một execution “đang chạy” trong bảng metadata có thể đã mất worker, còn một execution “chậm” vẫn có thể đang tiến triển hợp lệ. Quyết định stop/restart chỉ an toàn khi đã xác minh cả hai phía.
-
+> **Key Takeaway:** Checking running JobExecutions starts with `JobExplorer` or metadata SQL, but operational conclusions must combine repository status, `StepExecution` progress, JVM/worker health, dependencies, and target data. An execution marked "running" in metadata tables may have lost its worker, while a "slow" execution may still be legitimately making progress. Stop/restart decisions are safe only after verifying both sides.

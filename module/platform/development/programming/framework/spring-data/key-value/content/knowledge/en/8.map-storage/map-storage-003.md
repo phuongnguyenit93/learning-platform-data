@@ -1,16 +1,16 @@
-# Lựa chọn Map khác và yêu cầu khởi tạo của adapter
+# Alternative Map Choices and Adapter Initialization Requirements
 
-## Bối cảnh
+## Context
 
-Spring Data KeyValue cung cấp `MapKeyValueAdapter` để lưu entity vào các cấu trúc `Map` trong bộ nhớ. Adapter này là lựa chọn thuận tiện khi học mô hình key–value, thử nghiệm repository hoặc xây dựng một vùng dữ liệu tạm trong một tiến trình. Cấu trúc Map có thể được thay đổi để đáp ứng yêu cầu về thứ tự, khả năng truy cập đồng thời hoặc đặc điểm của key.
+Spring Data KeyValue provides `MapKeyValueAdapter` to store entities in in-memory `Map` structures. This adapter is a convenient choice for learning the key–value model, prototyping repositories, or building a temporary data region within a single process. The Map structure can be changed to satisfy ordering, concurrent access, or key-characteristic requirements.
 
-Module `SPRING_DATA_KEY_VALUE` tập trung vào entity, keyspace, `KeyValueTemplate`, repository, truy vấn, mở rộng adapter và vòng đời dữ liệu. Bài này giải thích cách chọn một kiểu Map phù hợp và những điều kiện cần bảo đảm khi khởi tạo `MapKeyValueAdapter` với store tùy chỉnh.
+The `SPRING_DATA_KEY_VALUE` module focuses on entities, keyspaces, `KeyValueTemplate`, repositories, queries, adapter extensions, and data lifecycle. This lesson explains how to choose an appropriate Map implementation and the conditions that must be met when initializing `MapKeyValueAdapter` with a custom store.
 
-Điểm quan trọng là Map chỉ quyết định cách dữ liệu được giữ trong bộ nhớ. Chọn một Map có khả năng truy cập đồng thời hoặc có thứ tự không tự biến adapter thành cơ sở dữ liệu bền vững, cũng không tạo ra giao dịch nhiều thao tác hay chỉ mục truy vấn.
+The key point is that the Map only determines how data is held in memory. Choosing a concurrent or ordered Map does not turn the adapter into a durable database, nor does it provide multi-operation transactions or query indexes.
 
-## 1. Cấu trúc dữ liệu mà Map adapter quản lý
+## 1. The Data Structure Managed by the Map Adapter
 
-Về mặt khái niệm, adapter cần tổ chức các value theo keyspace, sau đó định vị từng value bằng key:
+Conceptually, the adapter organizes values by keyspace and then locates each value by key:
 
 ```text
 Store
@@ -22,44 +22,44 @@ Store
         └── order-9001 -> PurchaseOrder(...)
 ```
 
-Một cấu trúc store tổng quát có thể biểu diễn bằng kiểu Java:
+A general store structure can be represented by the Java type:
 
 ```java
 Map<String, Map<Object, Object>> store;
 ```
 
-Map bên ngoài liên kết tên keyspace với Map của key/value bên trong. Map bên trong chứa ID và đối tượng được lưu. Kiểu cụ thể được chọn cho từng Map ảnh hưởng đến cách tra cứu, thứ tự duyệt và khả năng truy cập đồng thời.
+The outer Map links each keyspace name to an inner key/value Map. The inner Map holds the IDs and stored objects. The concrete implementation chosen for each Map affects lookup behavior, iteration order, and concurrent access.
 
-Trong cấu hình mặc định, `MapKeyValueAdapter` sử dụng cấu trúc Map đồng thời (`ConcurrentHashMap`) làm backing store. Khi cần cấu trúc khác, có thể truyền store phù hợp vào constructor của adapter. Chữ ký constructor và chi tiết tạo Map con cần được đối chiếu với phiên bản Spring Data KeyValue mà project đang dùng.
+In the default configuration, `MapKeyValueAdapter` uses a concurrent Map structure (`ConcurrentHashMap`) as its backing store. When a different structure is needed, an appropriate store can be passed into the adapter constructor. Constructor signatures and nested-Map creation details should be checked against the Spring Data KeyValue version used by the project.
 
-## 2. Các tiêu chí chọn Map
+## 2. Criteria for Choosing a Map
 
-Không có một implementation `Map` tối ưu cho mọi trường hợp. Hãy bắt đầu từ yêu cầu của ứng dụng:
+No single `Map` implementation is optimal for every case. Start from the application's requirements:
 
-- Có nhiều thread cùng đọc và ghi hay chỉ có một luồng thao tác?
-- Có cần giữ thứ tự chèn hoặc sắp xếp key khi duyệt không?
-- Key có khả năng so sánh tự nhiên hay cần một `Comparator`?
-- Có cần hỗ trợ `null` không, và `null` có thực sự hợp lệ với ID/value không?
-- Store được dùng trong test, demo hay trong một tiến trình phục vụ request đồng thời?
-- Có cần hành vi đặc biệt như so sánh key theo identity hay tự loại bỏ key khi không còn tham chiếu không?
+- Do multiple threads read and write concurrently, or is there only a single thread operating?
+- Is insertion order or sorted key order required during iteration?
+- Do keys have natural ordering, or is a `Comparator` needed?
+- Is `null` support needed, and is `null` actually valid for IDs/values?
+- Is the store used in tests, demos, or a process serving concurrent requests?
+- Is special behavior needed, such as identity-based key comparison or automatically discarding keys when no references remain?
 
-Bảng dưới đây tóm tắt một số implementation thường gặp của Java:
+The table below summarizes several common Java implementations:
 
-| Map implementation | Đặc điểm | Khi cân nhắc | Giới hạn chính |
+| Map implementation | Characteristics | When to consider | Main limitations |
 | --- | --- | --- | --- |
-| `ConcurrentHashMap` | Hỗ trợ truy cập đồng thời; không cho phép key/value `null` | Lựa chọn mặc định hợp lý cho nhiều luồng đọc/ghi | Không bảo đảm nguyên tử cho một quy trình gồm nhiều thao tác riêng; không duy trì thứ tự duyệt |
-| `HashMap` | Tra cứu theo hash; không bảo đảm thứ tự; cho phép một key `null` và nhiều value `null` | Demo hoặc xử lý đơn luồng có kiểm soát | Không an toàn khi nhiều thread cùng sửa mà không đồng bộ |
-| `LinkedHashMap` | Duy trì thứ tự duyệt theo thứ tự chèn hoặc thứ tự truy cập tùy constructor | Khi cần thứ tự duyệt ổn định cho một Map cụ thể | Không an toàn cho truy cập đồng thời nếu không có đồng bộ |
-| `TreeMap` | Duy trì key theo thứ tự sắp xếp tự nhiên hoặc `Comparator` | Khi cần duyệt key theo thứ tự | Key phải so sánh được; thao tác thường có chi phí (O(\log n)\) |
-| `ConcurrentSkipListMap` | Map có thứ tự và hỗ trợ truy cập đồng thời | Khi vừa cần thứ tự key vừa có nhiều thread | Chi phí và bộ nhớ thường cao hơn Map hash; key cần so sánh được |
-| `IdentityHashMap` | So sánh key bằng `==` thay vì `equals()` | Trường hợp đặc biệt cần identity semantics | Không phù hợp với ID thông thường như `String`, vì hai object String cùng nội dung có thể là hai key khác nhau |
-| `WeakHashMap` | Key được giữ bằng weak reference và có thể bị loại bỏ sau garbage collection | Cache đặc biệt có vòng đời phụ thuộc tham chiếu | Dữ liệu có thể biến mất khi GC; không phù hợp làm store dữ liệu nghiệp vụ |
+| `ConcurrentHashMap` | Supports concurrent access; disallows `null` keys/values | Reasonable default choice for multiple reader/writer threads | Does not guarantee atomicity for a workflow of multiple separate operations; does not preserve iteration order |
+| `HashMap` | Hash-based lookup; no ordering guarantee; allows one `null` key and multiple `null` values | Demos or controlled single-threaded processing | Not safe when multiple threads modify it concurrently without synchronization |
+| `LinkedHashMap` | Preserves iteration order by insertion order or access order depending on constructor | When stable iteration order is needed for a specific Map | Not safe for concurrent access without synchronization |
+| `TreeMap` | Maintains keys in natural sorted order or by `Comparator` | When keys need to be traversed in sorted order | Keys must be comparable; operations typically cost \(O(\log n)\) |
+| `ConcurrentSkipListMap` | Ordered Map that supports concurrent access | When both key ordering and multi-threaded access are needed | Usually higher overhead and memory usage than hash-based Maps; keys must be comparable |
+| `IdentityHashMap` | Compares keys using `==` instead of `equals()` | Special cases requiring identity semantics | Unsuitable for normal IDs such as `String`, because two `String` objects with the same content can be treated as two different keys |
+| `WeakHashMap` | Keys are held via weak references and may be removed after garbage collection | Specialized caches whose lifecycle depends on references | Data can disappear during GC; unsuitable as a business data store |
 
-Với ID entity, hành vi thông thường cần dựa trên `equals()` và `hashCode()`. Vì vậy, `HashMap` hoặc `ConcurrentHashMap` thường phù hợp hơn `IdentityHashMap`. `WeakHashMap` cũng không thích hợp khi ứng dụng cần bảo đảm bản ghi còn tồn tại cho tới lúc chủ động xóa.
+For entity IDs, standard behavior should rely on `equals()` and `hashCode()`. Therefore, `HashMap` or `ConcurrentHashMap` is usually more suitable than `IdentityHashMap`. `WeakHashMap` is also unsuitable when the application must guarantee that a record remains present until explicitly deleted.
 
-## 3. Dùng cấu hình mặc định
+## 3. Using the Default Configuration
 
-Nếu không có yêu cầu đặc biệt, có thể dùng constructor mặc định của `MapKeyValueAdapter`:
+If there are no special requirements, you can use the default constructor of `MapKeyValueAdapter`:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -78,15 +78,15 @@ public class KeyValueConfiguration {
 }
 ```
 
-Ở đây, adapter tạo và quản lý backing store mặc định. `KeyValueTemplate` cung cấp API thao tác dữ liệu thông qua `KeyValueOperations`. Service có thể inject `KeyValueOperations` để gọi `insert`, `findById`, `find`, `update` hoặc `delete` theo nhu cầu.
+Here, the adapter creates and manages the default backing store. `KeyValueTemplate` exposes the data-manipulation API via `KeyValueOperations`. Services can inject `KeyValueOperations` to call `insert`, `findById`, `find`, `update`, or `delete` as needed.
 
-Cấu hình mặc định phù hợp để bắt đầu vì không cần tự quản lý cấu trúc Map. Hãy dùng cách này nếu không có lý do cụ thể để thay đổi implementation.
+The default configuration is a good starting point because you do not have to manage Map structures manually. Use this approach unless you have a specific reason to change the implementation.
 
-## 4. Truyền store Map tùy chỉnh
+## 4. Passing a Custom Map Store
 
-Khi cần chọn Map bên ngoài quản lý các keyspace, có thể tạo store theo kiểu mà constructor của `MapKeyValueAdapter` chấp nhận rồi truyền vào adapter.
+When you need to choose the outer Map managing keyspaces, you can create a store matching the type accepted by `MapKeyValueAdapter`'s constructor and pass it to the adapter.
 
-Ví dụ dùng `HashMap` làm store:
+Example using `HashMap` as the store:
 
 ```java
 import java.util.HashMap;
@@ -109,13 +109,13 @@ public class KeyValueConfiguration {
 }
 ```
 
-Store phải có thể thay đổi vì adapter cần thêm Map cho keyspace và thêm/xóa value. Không truyền một Map bất biến như `Map.of(...)` hoặc `Collections.emptyMap()` làm backing store có thể ghi. Những cấu trúc bất biến chỉ phù hợp làm dữ liệu đầu vào cho thao tác đọc riêng, không phù hợp với store mà adapter phải cập nhật.
+The store must be mutable because the adapter needs to add keyspace Maps and insert/remove values. Do not pass an immutable Map such as `Map.of(...)` or `Collections.emptyMap()` as a writable backing store. Immutable structures are only suitable as read-only input data, not as a store that the adapter must update.
 
-`HashMap` không hỗ trợ nhiều thread cùng sửa an toàn. Chỉ chọn nó khi ứng dụng kiểm soát được việc truy cập đơn luồng hoặc đã có cơ chế đồng bộ bao quanh toàn bộ thao tác phù hợp. Trong ứng dụng web, nhiều request có thể được xử lý đồng thời, vì vậy không nên thay `ConcurrentHashMap` bằng `HashMap` chỉ vì muốn cấu hình ngắn hơn.
+`HashMap` does not support safe concurrent modification by multiple threads. Choose it only when the application ensures single-threaded access or wraps all operations with appropriate synchronization. In a web application, multiple requests can be processed concurrently, so do not replace `ConcurrentHashMap` with `HashMap` merely for a shorter configuration.
 
-## 5. Chọn LinkedHashMap hoặc TreeMap
+## 5. Choosing LinkedHashMap or TreeMap
 
-Nếu cần thứ tự duyệt, có thể cân nhắc `LinkedHashMap` hoặc `TreeMap`. Ví dụ tạo store ngoài bằng `LinkedHashMap`:
+If iteration order is needed, consider `LinkedHashMap` or `TreeMap`. Example of creating the outer store with `LinkedHashMap`:
 
 ```java
 Map<String, Map<Object, Object>> store = new LinkedHashMap<>();
@@ -123,22 +123,22 @@ MapKeyValueAdapter adapter = new MapKeyValueAdapter(store);
 KeyValueOperations operations = new KeyValueTemplate(adapter);
 ```
 
-Lưu ý: store ngoài ở đây quản lý thứ tự keyspace. Thứ tự của các bản ghi trong từng keyspace phụ thuộc vào Map bên trong mà adapter tạo hoặc nhận. Vì vậy, dùng `LinkedHashMap` cho store ngoài không tự bảo đảm `findAll()` trả các entity theo thứ tự chèn. Nếu cần thứ tự bản ghi, phải xác minh cách adapter tạo Map con và dùng cơ chế sắp xếp được API hỗ trợ.
+Note: the outer store here manages the order of keyspaces. The order of records within each keyspace depends on the inner Map created or received by the adapter. Therefore, using `LinkedHashMap` for the outer store does not automatically guarantee that `findAll()` returns entities in insertion order. If record ordering is needed, verify how the adapter creates inner Maps and use a sorting mechanism supported by the API.
 
-Với `TreeMap`, key được sắp xếp theo thứ tự tự nhiên hoặc `Comparator`:
+With `TreeMap`, keys are sorted in natural order or by a `Comparator`:
 
 ```java
 Map<String, Map<Object, Object>> store = new TreeMap<>();
 MapKeyValueAdapter adapter = new MapKeyValueAdapter(store);
 ```
 
-Ví dụ này sắp xếp tên keyspace ở Map ngoài. Nếu muốn sắp xếp ID trong từng keyspace, cần kiểm soát Map con tương ứng và bảo đảm kiểu ID có thể so sánh được. Một `TreeMap` dùng natural ordering sẽ không thể xử lý key không triển khai `Comparable`; nếu dùng `Comparator`, comparator phải nhất quán với cách định danh và so sánh key của ứng dụng.
+This example sorts keyspace names in the outer Map. If you want to sort IDs within each keyspace, you must control the corresponding inner Map and ensure the ID type is comparable. A `TreeMap` using natural ordering cannot handle keys that do not implement `Comparable`; if a `Comparator` is used, it must be consistent with how the application identifies and compares keys.
 
-Không nên dựa vào thứ tự nội bộ của Map để thay thế `Sort` trong truy vấn. Khi API truy vấn có hỗ trợ sắp xếp, hãy truyền yêu cầu sắp xếp rõ ràng và kiểm tra hành vi của adapter.
+Do not rely on internal Map ordering as a substitute for `Sort` in queries. When the query API supports sorting, pass an explicit sort specification and verify the adapter's behavior.
 
-## 6. Khởi tạo store có dữ liệu ban đầu
+## 6. Initializing a Store with Seed Data
 
-Một số ứng dụng demo hoặc test cần nạp dữ liệu ban đầu. Có thể tạo Map con cho keyspace rồi đặt vào store trước khi tạo adapter:
+Some demo or test applications need to preload initial data. You can create an inner Map for a keyspace and place it into the store before creating the adapter:
 
 ```java
 import java.util.Map;
@@ -166,29 +166,29 @@ public class KeyValueConfiguration {
 }
 ```
 
-Ví dụ giả định entity `Customer` khai báo `@KeySpace("customers")` và có constructor tương ứng. Keyspace trong Map phải khớp với tên mà mapping metadata phân giải. Nếu entity không khai báo `@KeySpace`, hãy dùng keyspace mặc định tương ứng với resolver, thay vì tự đoán tên từ package.
+The example assumes the `Customer` entity declares `@KeySpace("customers")` and has a matching constructor. The keyspace in the Map must match the name resolved by mapping metadata. If the entity does not declare `@KeySpace`, use the default keyspace produced by the resolver instead of guessing a name from the package.
 
-Việc nạp dữ liệu ban đầu nên có tính lặp an toàn. Nếu mỗi lần khởi tạo đều ghi đè các bản ghi hiện có, ứng dụng có thể mất trạng thái đã được thay đổi trong lúc chạy. Với store trong bộ nhớ, mỗi lần tạo application context có thể tạo một vùng dữ liệu mới; hãy quyết định rõ dữ liệu mẫu có được nạp lại ở mỗi lần khởi động hay chỉ trong profile/test cụ thể.
+Initial data loading should be idempotent. If every initialization overwrites existing records, the application may lose state modified at runtime. With an in-memory store, each application context creation can produce a fresh data region; decide clearly whether sample data should be reloaded on every startup or only under a specific profile/test.
 
-## 7. Yêu cầu của Map truyền vào adapter
+## 7. Requirements for a Map Passed to the Adapter
 
-Khi truyền store tùy chỉnh, cần bảo đảm các điều kiện sau:
+When passing a custom store, ensure the following conditions are met:
 
-1. **Đúng kiểu cấu trúc:** store phải tương thích với kiểu Map mà constructor của adapter yêu cầu, thường là Map keyspace tới Map key/value.
-2. **Có thể ghi:** adapter cần thêm keyspace, thêm value, cập nhật và xóa; Map bất biến sẽ gây lỗi khi ghi.
-3. **Keyspace khớp metadata:** tên keyspace trong store phải giống kết quả resolver hoặc giá trị `@KeySpace`.
-4. **Key hợp lệ:** key phải có kiểu và giá trị phù hợp với ID của entity. Tránh `null` vì nhiều Map đồng thời không chấp nhận key null và ID null không phù hợp với định danh entity.
-5. **Giá trị đúng kiểu:** value trong từng keyspace phải là entity tương ứng, tránh trộn nhiều kiểu đối tượng không tương thích trong cùng namespace.
-6. **Đồng bộ phù hợp:** chọn Map dựa trên số luồng truy cập và bảo vệ các quy trình nhiều bước khi cần.
-7. **Vòng đời rõ ràng:** store phải được tạo trước khi template/repository sử dụng và được chia sẻ đúng cách giữa các bean cần cùng dữ liệu.
+1. **Matching structural type:** the store must be compatible with the Map type required by the adapter constructor, typically a Map from keyspace to a key/value Map.
+2. **Writable:** the adapter needs to add keyspaces, insert values, update, and delete; an immutable Map will fail on writes.
+3. **Keyspace matches metadata:** keyspace names in the store must match the resolver result or `@KeySpace` value.
+4. **Valid keys:** keys must match the type and values of the entity's ID. Avoid `null` because many concurrent Maps reject null keys and null IDs do not suit entity identification.
+5. **Correctly typed values:** values within each keyspace should be the corresponding entities; avoid mixing incompatible object types in the same namespace.
+6. **Appropriate synchronization:** choose a Map based on the number of accessing threads and protect multi-step workflows when necessary.
+7. **Clear lifecycle:** the store must be created before templates/repositories use it and shared properly among beans that need the same data.
 
-Không nên thay backing store sau khi adapter đã hoạt động mà không có kế hoạch chuyển dữ liệu và đồng bộ. Nếu một bean giữ tham chiếu tới store cũ trong khi bean khác sử dụng store mới, ứng dụng có thể xuất hiện hai vùng dữ liệu độc lập.
+Do not swap the backing store after the adapter is already active without a migration and synchronization plan. If one bean holds a reference to the old store while another uses the new store, the application may end up with two independent data regions.
 
-## 8. Chia sẻ cùng một store giữa các thành phần
+## 8. Sharing the Same Store Across Components
 
-Nếu service dùng `KeyValueTemplate` và một thành phần khác dùng adapter riêng, hai thành phần chỉ nhìn thấy cùng dữ liệu khi chúng thực sự chia sẻ cùng store và cùng quy tắc keyspace. Tạo hai lần `new MapKeyValueAdapter()` thường tạo hai adapter với hai vùng dữ liệu riêng.
+If a service uses `KeyValueTemplate` and another component uses a separate adapter, the two components see the same data only if they actually share the same store and keyspace rules. Calling `new MapKeyValueAdapter()` twice typically creates two adapters with two separate data regions.
 
-Có thể đăng ký adapter và template thành các bean riêng để làm rõ vòng đời:
+You can register the adapter and template as separate beans to make the lifecycle explicit:
 
 ```java
 @Configuration
@@ -206,13 +206,13 @@ public class KeyValueConfiguration {
 }
 ```
 
-Trong ví dụ, template nhận đúng bean adapter đã đăng ký. Nếu cần tích hợp Map repositories, hãy kiểm tra cách `@EnableMapRepositories` tạo và nhận adapter ở phiên bản đang dùng. Không nên giả định chỉ cần khai báo thêm bean `MapKeyValueAdapter` là repository tự động dùng cùng bean đó. Cần cấu hình hạ tầng repository theo cơ chế được phiên bản Spring Data hỗ trợ hoặc chọn một phong cách truy cập thống nhất.
+In this example, the template receives the exact registered adapter bean. If you need to integrate Map repositories, check how `@EnableMapRepositories` creates and resolves the adapter in the version in use. Do not assume that simply declaring an extra `MapKeyValueAdapter` bean causes repositories to use that same bean automatically. Configure the repository infrastructure using the mechanism supported by your Spring Data version, or choose a unified access style.
 
-## 9. Đồng thời không đồng nghĩa với giao dịch
+## 9. Concurrency Does Not Mean Transactions
 
-`ConcurrentHashMap` cho phép nhiều thread thực hiện các thao tác riêng lẻ một cách an toàn theo hợp đồng của nó. Điều đó không làm cho một chuỗi thao tác nhiều bước trở thành giao dịch nguyên tử.
+`ConcurrentHashMap` allows multiple threads to execute individual operations safely according to its contract. That does not make a multi-step sequence of operations an atomic transaction.
 
-Ví dụ, quy trình kiểm tra key chưa tồn tại rồi mới thêm value có thể bị hai thread thực hiện đồng thời:
+For example, a flow that checks whether a key does not exist before inserting a value can be executed concurrently by two threads:
 
 ```java
 if (!operations.contains("customer-42", Customer.class)) {
@@ -220,49 +220,49 @@ if (!operations.contains("customer-42", Customer.class)) {
 }
 ```
 
-Giữa bước kiểm tra và bước chèn, thread khác có thể thay đổi cùng key. Đây là tình huống race condition. Nếu cần bảo đảm duy nhất hoặc cập nhật có điều kiện, hãy sử dụng thao tác nguyên tử mà adapter hỗ trợ hoặc đồng bộ hóa quy trình ở tầng ứng dụng. Đừng coi hai lời gọi API riêng biệt là một transaction.
+Between the check step and the insert step, another thread can modify the same key. This is a race condition. If uniqueness or conditional updates must be guaranteed, use an atomic operation supported by the adapter or synchronize the workflow at the application layer. Do not treat two separate API calls as one transaction.
 
-Ngoài ra, Map adapter giữ dữ liệu trong bộ nhớ của tiến trình. Nếu value là một đối tượng mutable, nhiều đoạn mã có thể cùng giữ tham chiếu tới đối tượng đó. `ConcurrentHashMap` bảo vệ cấu trúc Map, không tự bảo vệ các field bên trong entity khỏi việc nhiều thread sửa đồng thời. Hãy áp dụng quy tắc ownership, immutable value hoặc đồng bộ hóa phù hợp cho đối tượng được lưu.
+In addition, the Map adapter keeps data in the process's memory. If a value is a mutable object, multiple pieces of code may hold references to that same object. `ConcurrentHashMap` protects the Map structure, not the internal fields of an entity against concurrent mutation by multiple threads. Apply ownership rules, immutable values, or proper synchronization to stored objects.
 
-## 10. Những giới hạn không được giải quyết bằng cách đổi Map
+## 10. Limitations Not Solved by Changing the Map
 
-Đổi từ `HashMap` sang `ConcurrentHashMap`, `TreeMap` hay `LinkedHashMap` không bổ sung các đặc tính sau:
+Switching from `HashMap` to `ConcurrentHashMap`, `TreeMap`, or `LinkedHashMap` does not add the following capabilities:
 
-- **Độ bền dữ liệu:** dữ liệu vẫn mất khi tiến trình dừng nếu không có cơ chế lưu ngoài.
-- **Chia sẻ nhiều instance:** mỗi tiến trình có Map riêng, trừ khi store được chia sẻ qua một cơ chế khác.
-- **Giao dịch nhiều entity:** Map không tự cung cấp rollback hoặc transaction manager cho nhiều thao tác.
-- **Chỉ mục truy vấn:** tìm theo property có thể cần duyệt value; Map key chỉ hỗ trợ truy cập trực tiếp theo key.
-- **Sao lưu và phục hồi:** backing Map trong heap không tự tạo snapshot bền vững.
-- **Giới hạn dung lượng và TTL:** cần tự quản lý dung lượng, thời hạn sống và dọn dữ liệu nếu nghiệp vụ yêu cầu.
+- **Data durability:** data is still lost when the process stops unless an external persistence mechanism exists.
+- **Multi-instance sharing:** each process has its own Map unless the store is shared via another mechanism.
+- **Multi-entity transactions:** Maps do not automatically provide rollback or a transaction manager across multiple operations.
+- **Query indexes:** searching by property may require scanning values; Map keys only support direct key lookup.
+- **Backup and recovery:** a backing Map on the heap does not automatically create durable snapshots.
+- **Capacity limits and TTL:** capacity, time-to-live, and data eviction must be managed manually if required by the business logic.
 
-Khi các yêu cầu này trở thành bắt buộc, cần chọn backend có tính năng tương ứng hoặc xây dựng adapter riêng. Thay kiểu Map chỉ thay đổi hành vi của cấu trúc dữ liệu cục bộ.
+When these requirements become mandatory, choose a backend with the corresponding features or build a custom adapter. Changing the Map implementation only alters the behavior of the local data structure.
 
-## 11. Hướng dẫn chọn nhanh
+## 11. Quick Selection Guide
 
-| Tình huống | Lựa chọn gợi ý | Lý do |
+| Scenario | Recommended Choice | Reason |
 | --- | --- | --- |
-| Ứng dụng demo hoặc service xử lý nhiều request | `ConcurrentHashMap` mặc định | Có hỗ trợ thao tác đồng thời và không cần tự quản lý store. |
-| Test đơn luồng muốn cấu trúc đơn giản | `HashMap` tùy chỉnh | Dễ tạo và quan sát; cần cô lập test và không truy cập đồng thời. |
-| Cần thứ tự chèn của một Map cụ thể | `LinkedHashMap` | Duy trì thứ tự duyệt theo chính sách của Map đó; phải xác định Map ngoài hay Map từng keyspace. |
-| Cần sắp xếp key tự nhiên | `TreeMap` | Duy trì thứ tự key; key phải so sánh được. |
-| Cần sắp xếp và truy cập đồng thời | `ConcurrentSkipListMap` | Kết hợp thứ tự và hỗ trợ concurrent; cân nhắc chi phí. |
-| Muốn key biến mất theo garbage collection | Không dùng làm kho nghiệp vụ | `WeakHashMap` có thể tự loại bỏ entry. |
+| Demo app or service handling multiple requests | Default `ConcurrentHashMap` | Supports concurrent operations without manual store management. |
+| Single-threaded test wanting a simple structure | Custom `HashMap` | Easy to create and inspect; requires test isolation and no concurrent access. |
+| Need insertion order for a specific Map | `LinkedHashMap` | Preserves iteration order per that Map's policy; must clarify outer Map vs. per-keyspace Map. |
+| Need natural key sorting | `TreeMap` | Maintains key order; keys must be comparable. |
+| Need sorting and concurrent access | `ConcurrentSkipListMap` | Combines ordering and concurrency support; consider overhead. |
+| Want keys to disappear on garbage collection | Do not use as a business store | `WeakHashMap` can automatically drop entries. |
 
-Nếu không có yêu cầu cụ thể, hãy giữ cấu hình mặc định. Chỉ thay Map sau khi xác định rõ hành vi cần có và phạm vi mà adapter cho phép tùy chỉnh.
+If you have no specific requirements, keep the default configuration. Only change the Map after clearly defining the desired behavior and the customization scope permitted by the adapter.
 
-## 12. Checklist trước khi khởi tạo adapter
+## 12. Checklist Before Initializing the Adapter
 
-- [ ] Đã xác định yêu cầu đồng thời, thứ tự và cách so sánh key.
-- [ ] Map được truyền vào có đúng generic type mà constructor yêu cầu.
-- [ ] Store và các Map con cần thiết có thể thay đổi.
-- [ ] Keyspace khớp `@KeySpace` hoặc resolver mặc định.
-- [ ] ID không null và có kiểu nhất quán.
-- [ ] Dữ liệu seed có tính lặp an toàn và chỉ chạy ở môi trường phù hợp.
-- [ ] Các bean cần dùng chung dữ liệu nhận cùng adapter/store.
-- [ ] Đã hiểu giới hạn về persistence, transaction, indexing và nhiều instance.
+- [ ] Concurrency, ordering, and key-comparison requirements have been identified.
+- [ ] The passed-in Map has the exact generic type required by the constructor.
+- [ ] The store and required inner Maps are mutable.
+- [ ] Keyspaces match `@KeySpace` or the default resolver.
+- [ ] IDs are non-null and consistently typed.
+- [ ] Seed data loading is idempotent and runs only in appropriate environments.
+- [ ] Beans that need to share data receive the same adapter/store.
+- [ ] Limitations regarding persistence, transactions, indexing, and multiple instances are understood.
 
-## Kết luận
+## Conclusion
 
-`MapKeyValueAdapter` cho phép dùng cấu trúc Map làm backing store cho Spring Data KeyValue. Cấu hình mặc định dựa trên `ConcurrentHashMap` phù hợp với nhiều tình huống học tập và ứng dụng trong một tiến trình. Khi cần Map khác, hãy chọn theo đặc tính thực tế: `HashMap` cho trường hợp đơn luồng có kiểm soát, `LinkedHashMap` cho thứ tự duyệt, `TreeMap` cho key có thứ tự và các Map concurrent khi có truy cập đồng thời.
+`MapKeyValueAdapter` enables using Map structures as a backing store for Spring Data KeyValue. The default configuration based on `ConcurrentHashMap` fits many learning scenarios and single-process applications. When another Map is needed, choose according to actual characteristics: `HashMap` for controlled single-threaded cases, `LinkedHashMap` for iteration order, `TreeMap` for ordered keys, and concurrent Maps when concurrent access occurs.
 
-Store tùy chỉnh phải đúng kiểu mà adapter yêu cầu, có thể ghi, dùng keyspace khớp metadata và được khởi tạo trước khi các thao tác dữ liệu bắt đầu. Nếu nhiều bean cần nhìn thấy cùng dữ liệu, chúng phải chia sẻ cùng adapter/store. Khả năng đồng thời của Map không tạo ra giao dịch, độ bền hay chỉ mục; các yêu cầu đó cần được giải quyết ở tầng backend và kiến trúc ứng dụng.
+A custom store must have the type required by the adapter, be writable, use keyspaces matching metadata, and be initialized before data operations begin. If multiple beans must see the same data, they must share the same adapter/store. A Map's concurrency capabilities do not create transactions, durability, or indexes; those requirements must be addressed at the backend and application architecture layers.

@@ -1,36 +1,36 @@
-# Trạng thái phiên dùng chung giữa các lệnh
+# Shared Session State Across Commands
 
-Trong một ứng dụng Spring Shell, nhiều command thường cần dùng chung một số thông tin trong suốt phiên chạy. Ví dụ, sau khi người dùng đăng nhập, command `download` cần biết trạng thái kết nối; command `status` cần hiển thị tài khoản hiện tại; command `logout` cần xóa thông tin đăng nhập. Spring Shell 4.x có thể chia sẻ trạng thái này thông qua các Spring bean được quản lý trong cùng application context.
+In a Spring Shell application, multiple commands often need to share certain information throughout a running session. For example, after a user logs in, the `download` command needs to know the connection state; the `status` command needs to display the current account; and the `logout` command needs to clear the login information. Spring Shell 4.x can share this state through Spring beans managed within the same application context.
 
-Bài học thuộc chương **Trạng thái và khả dụng** của Spring Shell. Nội dung tập trung vào cách tổ chức command để chia sẻ state, dùng bean quản lý trạng thái chung giữa nhiều lớp, kiểm soát khả dụng theo state và hiểu vòng đời của dữ liệu trong một tiến trình shell.
+This lesson belongs to the **State and Availability** chapter of Spring Shell. It focuses on how to organize commands to share state, use a bean to manage shared state across multiple classes, control availability based on state, and understand the lifecycle of data within a shell process.
 
-Sau bài học, bạn có thể:
+After completing this lesson, you will be able to:
 
-- Giải thích vì sao các command trong cùng Spring bean có thể chia sẻ field state.
-- Dùng một bean trạng thái dùng chung khi command nằm ở nhiều lớp.
-- Phân biệt state của ứng dụng với `CommandContext` của một lần gọi.
-- Dùng `AvailabilityProvider` để bật hoặc tắt command dựa trên state.
-- Xác định dữ liệu nào chỉ tồn tại trong bộ nhớ và khi nào cần lưu trữ bền vững.
-- Tránh lỗi do singleton mutable state, trạng thái cũ và dữ liệu nhạy cảm.
+- Explain why commands in the same Spring bean can share field state.
+- Use a shared state bean when commands are spread across multiple classes.
+- Distinguish application state from a single invocation's `CommandContext`.
+- Use `AvailabilityProvider` to enable or disable commands based on state.
+- Identify which data exists only in memory and when persistent storage is required.
+- Avoid bugs caused by singleton mutable state, stale state, and sensitive data.
 
-## Trạng thái dùng chung là gì?
+## What is shared state?
 
-Trạng thái dùng chung là dữ liệu được một command cập nhật và command khác đọc lại trong cùng một lần chạy ứng dụng. Ví dụ:
+Shared state is data updated by one command and read back by another command within the same application run. For example:
 
-| Command | Thao tác với state |
+| Command | State operation |
 | --- | --- |
-| `auth login` | Xác thực người dùng và ghi nhận tài khoản hiện tại. |
-| `auth status` | Đọc trạng thái đăng nhập và tên tài khoản. |
-| `download` | Kiểm tra đã kết nối trước khi tải dữ liệu. |
-| `auth logout` | Xóa trạng thái đăng nhập hiện tại. |
+| `auth login` | Authenticates the user and records the current account. |
+| `auth status` | Reads the login state and username. |
+| `download` | Checks whether the session is connected before downloading data. |
+| `auth logout` | Clears the current login state. |
 
-Trong Spring Shell 4.x, các method được đánh dấu `@Command` nằm trong Spring-managed bean. Theo mặc định, Spring bean có scope singleton: một instance được dùng trong application context. Vì vậy, nếu nhiều command method nằm trong cùng một bean, chúng có thể đọc và cập nhật các field của cùng instance.
+In Spring Shell 4.x, methods annotated with `@Command` reside in Spring-managed beans. By default, Spring beans have singleton scope: one instance is used across the application context. Therefore, if multiple command methods are in the same bean, they can read and update fields of that same instance.
 
-Tài liệu Spring Shell khuyến nghị đặt các command liên quan trong cùng lớp khi chúng cần chia sẻ state. Nếu command được chia thành nhiều lớp, hãy đưa state vào một bean riêng và inject bean đó vào các lớp command.
+The Spring Shell documentation recommends placing related commands in the same class when they need to share state. If commands are split across multiple classes, place the state in a separate bean and inject that bean into the command classes.
 
-## Chia sẻ state giữa các command trong cùng một bean
+## Sharing state between commands in the same bean
 
-Ví dụ đơn giản nhất là nhóm các command xác thực vào cùng một lớp. Field `connected` được thay đổi bởi `login` và `logout`, sau đó được đọc bởi `status`:
+The simplest example is grouping authentication commands into the same class. The `connected` field is modified by `login` and `logout`, and then read by `status`:
 
 ```java
 import org.springframework.shell.core.command.annotation.Command;
@@ -45,32 +45,32 @@ class SimpleAuthenticationCommands {
     private boolean connected;
     private String username;
 
-    @Command(name = "login", description = "Đăng nhập")
+    @Command(name = "login", description = "Log in")
     public String login(@Argument(index = 0) String username) {
-        // Ví dụ minh họa: ứng dụng thực tế cần xác thực qua service.
+        // Illustrative example: a real application needs to authenticate via a service.
         this.username = username;
         this.connected = true;
-        return "Đã đăng nhập: " + username;
+        return "Logged in: " + username;
     }
 
-    @Command(name = "status", description = "Xem trạng thái đăng nhập")
+    @Command(name = "status", description = "View login status")
     public String status() {
         if (connected) {
-            return "Đang đăng nhập bằng tài khoản " + username;
+            return "Logged in as " + username;
         }
-        return "Chưa đăng nhập";
+        return "Not logged in";
     }
 
-    @Command(name = "logout", description = "Đăng xuất")
+    @Command(name = "logout", description = "Log out")
     public String logout() {
         connected = false;
         username = null;
-        return "Đã đăng xuất";
+        return "Logged out";
     }
 }
 ```
 
-`@CommandGroup` đặt prefix `auth` cho các command trong lớp. Người dùng có thể gọi:
+`@CommandGroup` sets the `auth` prefix for the commands in the class. Users can invoke:
 
 ```text
 auth login lan
@@ -78,17 +78,17 @@ auth status
 auth logout
 ```
 
-`@CommandGroup` chỉ tổ chức nhóm và prefix command; nó không tự tạo hoặc quản lý state. Các method chia sẻ field vì chúng chạy trên cùng Spring bean instance.
+`@CommandGroup` only organizes command groups and prefixes; it does not create or manage state on its own. The methods share fields because they execute on the same Spring bean instance.
 
-Sau khi `auth login lan` cập nhật field, lần gọi `auth status` tiếp theo đọc được cùng state. `auth logout` đặt lại state để những lần gọi sau nhận biết người dùng đã đăng xuất.
+After `auth login lan` updates the fields, the next `auth status` invocation reads the same state. `auth logout` resets the state so subsequent calls recognize that the user has logged out.
 
-Ví dụ trên chỉ minh họa vòng đời state. Trong ứng dụng thực tế, không nên đánh dấu đăng nhập thành công chỉ vì người dùng đã nhập tên. Hãy gọi service xác thực trước, rồi cập nhật state sau khi xác thực thành công.
+The example above only illustrates the state lifecycle. In a real application, you should not mark a login as successful just because the user entered a name. Call an authentication service first, then update the state after authentication succeeds.
 
-## Chia sẻ state giữa nhiều lớp command
+## Sharing state across multiple command classes
 
-Khi ứng dụng lớn hơn, các command có thể được chia theo chức năng: lớp xác thực, lớp tải file, lớp quản lý tài khoản. Nếu mỗi lớp tự có field `connected` riêng, các giá trị có thể không đồng bộ. Hãy tạo một bean quản lý trạng thái duy nhất và inject nó vào các lớp cần sử dụng.
+When an application grows larger, commands may be split by functionality: an authentication class, a file download class, an account management class. If each class maintains its own `connected` field, the values can get out of sync. Create a single state management bean and inject it into the classes that need it.
 
-### Tạo bean quản lý trạng thái
+### Creating the state management bean
 
 ```java
 import java.util.Optional;
@@ -121,9 +121,9 @@ class ShellSessionState {
 }
 ```
 
-Bean `ShellSessionState` lưu thông tin cần thiết cho phiên shell. Các method được đồng bộ để những lần đọc và cập nhật state không quan sát một phần thay đổi khi ứng dụng có nhiều luồng truy cập.
+The `ShellSessionState` bean stores the information needed for the shell session. Its methods are synchronized so that reads and updates do not observe partial changes when the application has concurrent thread access.
 
-### Cập nhật state sau khi đăng nhập
+### Updating state after login
 
 ```java
 import java.util.Arrays;
@@ -148,42 +148,42 @@ class AuthenticationCommands {
         this.authenticationService = authenticationService;
     }
 
-    @Command(name = "login", description = "Đăng nhập")
+    @Command(name = "login", description = "Log in")
     public String login(
             @Option(longName = "username", required = true) String username,
             CommandContext context) throws Exception {
 
-        char[] password = context.inputReader().readPassword("Mật khẩu: ");
+        char[] password = context.inputReader().readPassword("Password: ");
         try {
             authenticationService.authenticate(username, password);
             sessionState.markConnected(username);
-            return "Đã đăng nhập bằng tài khoản " + username;
+            return "Logged in as " + username;
         }
         finally {
             Arrays.fill(password, '\0');
         }
     }
 
-    @Command(name = "logout", description = "Đăng xuất")
+    @Command(name = "logout", description = "Log out")
     public String logout() {
         sessionState.clear();
-        return "Đã đăng xuất";
+        return "Logged out";
     }
 
-    @Command(name = "status", description = "Xem trạng thái đăng nhập")
+    @Command(name = "status", description = "View login status")
     public String status() {
         return sessionState.username()
-            .map(name -> "Đang đăng nhập bằng tài khoản " + name)
-            .orElse("Chưa đăng nhập");
+            .map(name -> "Logged in as " + name)
+            .orElse("Not logged in");
     }
 }
 ```
 
-`AuthenticationService` đại diện cho service xác thực của ứng dụng. Method `authenticate` phải hoàn tất thành công trước khi `markConnected` được gọi. Mật khẩu chỉ được dùng trong bước xác thực và không được lưu vào `ShellSessionState`.
+`AuthenticationService` represents the application's authentication service. The `authenticate` method must complete successfully before `markConnected` is called. The password is only used during the authentication step and is not stored in `ShellSessionState`.
 
-### Đọc state từ command khác
+### Reading state from another command
 
-Lớp command tải file có thể nhận cùng bean `ShellSessionState` qua constructor:
+The download command class can receive the same `ShellSessionState` bean via its constructor:
 
 ```java
 import org.springframework.shell.core.command.annotation.Command;
@@ -205,26 +205,26 @@ class DownloadCommandsWithGuard {
     @Command(name = "download")
     public String download() {
         if (!sessionState.isConnected()) {
-            return "Bạn cần đăng nhập trước khi tải dữ liệu";
+            return "You need to log in before downloading data";
         }
 
         downloadService.download();
-        return "Đã tải dữ liệu";
+        return "Data downloaded";
     }
 }
 ```
 
-Hai lớp command nhận cùng một bean singleton do Spring quản lý. Khi command đăng nhập gọi `markConnected`, command tải file đọc được giá trị đã cập nhật từ bean đó.
+Both command classes receive the same singleton bean managed by Spring. When the login command calls `markConnected`, the download command reads the updated value from that bean.
 
-Kiểm tra state trong method vẫn hữu ích để bảo vệ nghiệp vụ. Nếu muốn Spring Shell ngăn người dùng gọi command trước khi đủ điều kiện, hãy kết hợp với cơ chế command availability.
+Checking state inside the method is still useful to protect business logic. If you want Spring Shell to prevent users from invoking the command before conditions are met, combine it with the command availability mechanism.
 
-Ví dụ `DownloadCommandsWithGuard` minh họa cách kiểm tra state trực tiếp trong method. Phần tiếp theo trình bày cách dùng `AvailabilityProvider` để Spring Shell thông báo command chưa khả dụng trước khi gọi method.
+The `DownloadCommandsWithGuard` example illustrates checking state directly inside the method. The next section shows how to use `AvailabilityProvider` so Spring Shell reports that the command is unavailable before invoking the method.
 
-## Command availability phụ thuộc state
+## State-dependent command availability
 
-Một command có thể đã được đăng ký nhưng chỉ hợp lệ trong một trạng thái nhất định. Ví dụ, `download` chỉ có ý nghĩa sau khi người dùng đăng nhập. Spring Shell 4.x hỗ trợ `AvailabilityProvider` để mô tả điều kiện đó.
+A command may be registered yet only be valid in a specific state. For example, `download` only makes sense after the user has logged in. Spring Shell 4.x supports `AvailabilityProvider` to describe that condition.
 
-Với annotation, thuộc tính `availabilityProvider` của `@Command` nhận tên bean cung cấp trạng thái khả dụng:
+With annotations, the `availabilityProvider` attribute of `@Command` takes the name of the bean that provides the availability status:
 
 ```java
 import org.springframework.shell.core.command.annotation.Command;
@@ -241,16 +241,16 @@ class DownloadCommands {
 
     @Command(
         name = "download",
-        description = "Tải dữ liệu từ máy chủ",
+        description = "Download data from server",
         availabilityProvider = "downloadAvailability")
     public String download() {
         downloadService.download();
-        return "Đã tải dữ liệu";
+        return "Data downloaded";
     }
 }
 ```
 
-Khai báo bean `AvailabilityProvider` đọc cùng state holder:
+Declare the `AvailabilityProvider` bean reading the same state holder:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -265,109 +265,109 @@ class ShellAvailabilityConfiguration {
     AvailabilityProvider downloadAvailability(ShellSessionState sessionState) {
         return () -> sessionState.isConnected()
             ? Availability.available()
-            : Availability.unavailable("bạn chưa đăng nhập");
+            : Availability.unavailable("you are not logged in");
     }
 }
 ```
 
-Tên bean `downloadAvailability` phải khớp với giá trị `availabilityProvider` trong `@Command`. Khi chưa đăng nhập, Spring Shell cho biết command tồn tại nhưng hiện chưa khả dụng và hiển thị lý do. Sau khi `auth login` cập nhật state, provider trả về `Availability.available()` và command có thể được gọi.
+The bean name `downloadAvailability` must match the `availabilityProvider` value in `@Command`. When not logged in, Spring Shell indicates that the command exists but is currently unavailable and displays the reason. After `auth login` updates the state, the provider returns `Availability.available()` and the command can be invoked.
 
-Một chuỗi thao tác minh họa:
+An illustrative interaction sequence:
 
 ```text
 shell:>download
-Command 'download' exists but is not currently available because bạn chưa đăng nhập
+Command 'download' exists but is not currently available because you are not logged in
 
 shell:>auth login --username lan
-Mật khẩu:
-Đã đăng nhập bằng tài khoản lan
+Password:
+Logged in as lan
 
 shell:>download
-Đã tải dữ liệu
+Data downloaded
 
 shell:>auth logout
-Đã đăng xuất
+Logged out
 
 shell:>download
-Command 'download' exists but is not currently available because bạn chưa đăng nhập
+Command 'download' exists but is not currently available because you are not logged in
 ```
 
-`AvailabilityProvider` là lớp kiểm tra điều kiện để shell trình bày trạng thái command. Logic nghiệp vụ nhạy cảm vẫn nên xác thực quyền trong service trước khi thực hiện thao tác, vì việc ẩn hoặc vô hiệu hóa command không thay thế kiểm tra quyền ở tầng nghiệp vụ.
+`AvailabilityProvider` is a condition-checking layer for the shell to present command status. Sensitive business logic should still verify permissions in the service before performing actions, because hiding or disabling a command does not replace authorization checks at the business layer.
 
-## State của ứng dụng và CommandContext
+## Application state and CommandContext
 
-`CommandContext` cung cấp thông tin của một lần gọi command: input đã parse, registry, output writer và input reader. Đây là context phục vụ lần thực thi hiện tại, không phải kho dữ liệu để giữ trạng thái qua nhiều command.
+`CommandContext` provides information for a single command invocation: parsed input, registry, output writer, and input reader. It is the context serving the current execution, not a data store for holding state across multiple commands.
 
-| Thành phần | Phạm vi tồn tại | Mục đích |
+| Component | Lifetime scope | Purpose |
 | --- | --- | --- |
-| `CommandContext` | Một lần gọi command | Đọc option/argument, đọc input và ghi output. |
-| Field trong command bean singleton | Trong vòng đời bean/application context | Chia sẻ state giữa các method trong cùng bean. |
-| Bean `ShellSessionState` singleton | Trong vòng đời application context | Chia sẻ state giữa nhiều lớp command và service. |
-| Database hoặc secret store | Qua nhiều lần chạy ứng dụng | Lưu dữ liệu cần tồn tại sau khi tiến trình kết thúc. |
+| `CommandContext` | Single command invocation | Reads options/arguments, reads input, and writes output. |
+| Field in a singleton command bean | Lifetime of the bean/application context | Shares state between methods in the same bean. |
+| Singleton `ShellSessionState` bean | Lifetime of the application context | Shares state across multiple command classes and services. |
+| Database or secret store | Across multiple application runs | Stores data that must persist after the process exits. |
 
-Không nên giữ `CommandContext` trong field để dùng ở lần gọi sau. Khi method kết thúc, lần gọi tiếp theo có context mới và dữ liệu của lần trước không được lưu trong context đó.
+Do not retain `CommandContext` in a field for use in a later invocation. Once the method finishes, the next invocation receives a new context, and data from the previous invocation is not preserved in that context.
 
-Trong Spring Shell 3.x từng có `ShellContext` gắn với `CommandContext`; API này mô tả thông tin môi trường shell như interaction mode và khả năng PTY. Không nên nhầm nó với một session store tùy ý cho dữ liệu nghiệp vụ. Với Spring Shell 4.x, hãy quản lý state nghiệp vụ bằng bean ứng dụng.
+In Spring Shell 3.x, there used to be a `ShellContext` attached to `CommandContext`; that API described shell environment information such as interaction mode and PTY capabilities. It should not be confused with an arbitrary session store for business data. In Spring Shell 4.x, manage business state using application beans.
 
-## Vòng đời của trạng thái trong phiên shell
+## Lifecycle of state in a shell session
 
-State lưu trong field hoặc bean singleton chỉ tồn tại trong application context hiện tại:
+State stored in fields or singleton beans exists only within the current application context:
 
 ```mermaid
 flowchart TD
-    A[Khởi động ứng dụng] --> B[Spring tạo ShellSessionState]
-    B --> C[Chưa đăng nhập]
+    A[Application startup] --> B[Spring creates ShellSessionState]
+    B --> C[Not logged in]
     C --> D[auth login]
-    D --> E[State chuyển sang connected]
-    E --> F[status / download / command khác đọc state]
+    D --> E[State transitions to connected]
+    E --> F[status / download / other commands read state]
     F --> G[auth logout]
     G --> C
-    C --> H[Đóng ApplicationContext hoặc JVM]
-    H --> I[State trong bộ nhớ bị giải phóng]
+    C --> H[Close ApplicationContext or JVM]
+    H --> I[In-memory state is released]
     I --> A
 ```
 
-Điều này có một số hệ quả:
+This has several implications:
 
-- Khi chạy nhiều command trong cùng một tiến trình shell, chúng có thể dùng chung state.
-- Khi khởi động lại ứng dụng, field và bean trong bộ nhớ được tạo lại; trạng thái cũ mất đi.
-- Nếu mỗi lệnh không tương tác được chạy bằng một tiến trình JVM riêng, state trong bộ nhớ không được chia sẻ giữa các tiến trình.
-- Khi dùng lệnh script chạy trong cùng shell process, các command trong script có thể quan sát state đã cập nhật bởi command trước đó.
+- When running multiple commands within the same shell process, they can share state.
+- When restarting the application, in-memory fields and beans are recreated; previous state is lost.
+- If each non-interactive command is run in a separate JVM process, in-memory state is not shared across processes.
+- When using a script command running in the same shell process, commands in the script can observe state updated by earlier commands.
 
-Nếu cần giữ đăng nhập qua lần khởi động tiếp theo, hãy dùng cơ chế lưu trữ phù hợp như token/refresh token trong secret store, cấu hình xác thực hoặc một kho dữ liệu an toàn. Không ghi mật khẩu thô vào file cấu hình hay log.
+If login needs to persist across the next startup, use an appropriate storage mechanism such as tokens/refresh tokens in a secret store, authentication configuration, or a secure data store. Do not write raw passwords to configuration files or logs.
 
-## Singleton state và phạm vi người dùng
+## Singleton state and user scope
 
-Spring bean mặc định là singleton trong application context. Vì vậy, một bean `ShellSessionState` thường đại diện cho trạng thái dùng chung của tiến trình CLI hiện tại. Đây là mô hình phù hợp với một shell cục bộ do một người dùng điều khiển.
+Spring beans are singletons by default within the application context. Therefore, a `ShellSessionState` bean typically represents shared state for the current CLI process. This is an appropriate model for a local shell controlled by a single user.
 
-Nếu cùng application context phục vụ nhiều người dùng hoặc nhiều terminal đồng thời, một field `connected` toàn cục không còn đại diện đúng cho từng người dùng. Người dùng A đăng nhập có thể làm command của người dùng B nhìn thấy state đã đăng nhập. Trong trường hợp đó, cần thiết kế state có khóa theo danh tính phiên/người dùng và truyền định danh đó trong mọi lần gọi; có thể dùng một registry phiên có quản lý vòng đời hoặc một kho lưu trữ bên ngoài. Không nên giả định Spring Shell tự tạo một web session riêng cho mỗi terminal.
+If the same application context serves multiple users or multiple terminals concurrently, a global `connected` field no longer accurately represents each individual user. User A logging in could cause User B's commands to see the logged-in state. In that case, design state keyed by session/user identity and pass that identifier on every call; you can use a lifecycle-managed session registry or an external store. Do not assume Spring Shell automatically creates a separate web session per terminal.
 
-Nếu command có thể được gọi từ nhiều luồng, bảo vệ thao tác đọc/ghi state bằng cơ chế đồng bộ phù hợp. Ví dụ `synchronized` ở `ShellSessionState` giúp các thao tác đơn lẻ trong ví dụ không bị xen kẽ. Với nhiều trường phải thay đổi như một giao dịch, nên cập nhật chúng trong một method nguyên tử để không tạo trạng thái nửa cũ nửa mới.
+If commands can be invoked from multiple threads, protect state reads and writes with appropriate synchronization. For example, `synchronized` in `ShellSessionState` ensures individual operations in the example do not interleave. When multiple fields must change together as a transaction, update them in an atomic method so you never produce a half-old, half-new state.
 
-## Thiết kế state an toàn và dễ kiểm thử
+## Designing safe and testable state
 
-Một state holder nên lưu thông tin tối thiểu cần thiết cho các command:
+A state holder should store only the minimum information required by commands:
 
-- Trạng thái đã kết nối hay chưa.
-- Danh tính tài khoản hiện tại nếu cần hiển thị hoặc kiểm tra quyền.
-- Thời điểm hết hạn hoặc thông tin phiên không nhạy cảm nếu nghiệp vụ cần.
+- Whether the session is connected or not.
+- The current account identity if needed for display or permission checks.
+- Expiration timestamp or non-sensitive session info if required by business logic.
 
-Tránh lưu mật khẩu thô. Nếu phải giữ access token trong bộ nhớ, giới hạn nơi truy cập, không ghi token vào output hoặc log và xóa token khi logout. Các command không nên tự thay đổi từng field tùy ý; hãy cung cấp method có ý nghĩa nghiệp vụ như `markConnected`, `clear` hoặc `currentUser`.
+Avoid storing raw passwords. If you must keep an access token in memory, restrict access to it, never write the token to output or logs, and clear the token on logout. Commands should not mutate individual fields arbitrarily; provide meaningful business methods such as `markConnected`, `clear`, or `currentUser`.
 
-Nên giữ logic xác thực, tải dữ liệu và xử lý nghiệp vụ trong service. Command chỉ điều phối: gọi service, cập nhật state sau khi thao tác thành công và hiển thị kết quả. Cách tổ chức này cho phép kiểm thử state holder độc lập với shell.
+Keep authentication, data download, and business processing logic inside services. Commands should only orchestrate: call the service, update state after the operation succeeds, and display the result. This organization allows testing the state holder independently of the shell.
 
-## Kiểm thử trạng thái dùng chung
+## Testing shared state
 
-Có thể kiểm tra theo nhiều lớp:
+You can test at multiple layers:
 
-1. **Unit test state holder:** xác nhận state ban đầu chưa kết nối, `markConnected` cập nhật danh tính và `clear` xóa state.
-2. **Kiểm thử command:** gọi `auth login`, sau đó `auth status`; xác nhận command thứ hai nhìn thấy state từ command thứ nhất.
-3. **Kiểm thử availability:** gọi `download` trước đăng nhập và xác nhận command chưa khả dụng; đăng nhập rồi gọi lại và xác nhận command chạy.
-4. **Kiểm thử logout:** sau `auth logout`, gọi lại `download` và xác nhận command trở về trạng thái chưa khả dụng.
-5. **Kiểm thử vòng đời:** tạo application context mới và xác nhận state trong bộ nhớ bắt đầu lại theo giá trị mặc định.
-6. **Kiểm thử lỗi xác thực:** nếu `AuthenticationService` từ chối thông tin đăng nhập, xác nhận `markConnected` không được gọi.
+1. **Unit testing the state holder:** verify that the initial state is disconnected, `markConnected` updates the identity, and `clear` resets the state.
+2. **Command testing:** invoke `auth login`, then `auth status`; verify that the second command sees the state from the first command.
+3. **Availability testing:** invoke `download` before logging in and verify that the command is unavailable; log in, invoke it again, and verify that the command runs.
+4. **Logout testing:** after `auth logout`, invoke `download` again and verify that the command returns to the unavailable state.
+5. **Lifecycle testing:** create a new application context and verify that in-memory state resets to default values.
+6. **Authentication failure testing:** if `AuthenticationService` rejects the credentials, verify that `markConnected` is not called.
 
-Ví dụ unit test cho state holder:
+Unit test example for the state holder:
 
 ```java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -395,45 +395,45 @@ class ShellSessionStateTests {
 }
 ```
 
-Trong integration test, dùng `ShellTestClient` để gửi nhiều command liên tiếp trong cùng test context. Điều quan trọng là các command phải chạy trong cùng application context để kiểm tra đúng cơ chế chia sẻ state.
+In integration tests, use `ShellTestClient` to send multiple consecutive commands within the same test context. Importantly, the commands must run within the same application context to properly test the state-sharing mechanism.
 
-## Lỗi thường gặp
+## Common pitfalls
 
-| Hiện tượng | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | Resolution |
 | --- | --- | --- |
-| `status` không thấy trạng thái do `login` cập nhật | Mỗi command class giữ một field riêng. | Đưa state vào cùng bean hoặc bean dùng chung được inject. |
-| State biến mất sau khi khởi động lại | Dữ liệu chỉ lưu trong bộ nhớ. | Dùng persistent store hoặc cơ chế credential storage nếu cần giữ qua lần chạy. |
-| `download` vẫn khả dụng khi chưa đăng nhập | Chưa cấu hình availability provider hoặc provider đọc nhầm state. | Kiểm tra tên bean trong `availabilityProvider` và bean state được inject. |
-| Command không tìm thấy availability provider | Tên trong annotation không khớp tên bean. | Đồng bộ `availabilityProvider = "downloadAvailability"` với tên method `@Bean`. |
-| Đăng nhập thất bại nhưng state vẫn là connected | State được cập nhật trước khi service xác thực hoàn tất. | Chỉ cập nhật state sau khi xác thực thành công. |
-| Người dùng khác thấy trạng thái đã đăng nhập | Singleton state bị dùng chung giữa nhiều người dùng/terminal. | Phân tách state theo session hoặc user identity. |
-| State có giá trị không nhất quán | Nhiều field được cập nhật rời rạc hoặc truy cập đồng thời. | Đóng gói thay đổi vào method nguyên tử và đồng bộ phù hợp. |
-| Token hoặc mật khẩu xuất hiện trong log | Command in toàn bộ input hoặc state. | Không log secret; chỉ hiển thị thông tin tài khoản không nhạy cảm. |
+| `status` does not see the state updated by `login` | Each command class holds its own field. | Move the state into the same bean or an injected shared bean. |
+| State disappears after restart | Data is only stored in memory. | Use a persistent store or credential storage mechanism if it must survive across runs. |
+| `download` remains available when not logged in | Availability provider is not configured or reads the wrong state. | Check the bean name in `availabilityProvider` and the injected state bean. |
+| Command cannot find availability provider | Name in the annotation does not match the bean name. | Align `availabilityProvider = "downloadAvailability"` with the `@Bean` method name. |
+| Login fails but state is still connected | State was updated before the authentication service completed. | Only update state after authentication succeeds. |
+| Another user sees the logged-in state | Singleton state is shared across multiple users/terminals. | Partition state by session or user identity. |
+| State has inconsistent values | Multiple fields are updated piecemeal or accessed concurrently. | Encapsulate changes in atomic methods and synchronize appropriately. |
+| Tokens or passwords appear in logs | Command prints full input or state. | Never log secrets; only display non-sensitive account details. |
 
-## Checklist triển khai
+## Implementation checklist
 
-- [ ] Các command cần chia sẻ state đã được xác định rõ.
-- [ ] State được đặt trong cùng command bean hoặc một bean quản lý state dùng chung.
-- [ ] Bean state được inject qua constructor thay vì tự tạo bằng `new` ở từng command.
-- [ ] State chỉ được cập nhật sau khi thao tác nghiệp vụ thành công.
-- [ ] Command phụ thuộc state có `AvailabilityProvider` khi cần ngăn gọi sớm.
-- [ ] Logic nghiệp vụ vẫn kiểm tra quyền trong service.
-- [ ] Dữ liệu nhạy cảm không được lưu hoặc in ra ngoài nhu cầu cần thiết.
-- [ ] Đã xác định state cần tồn tại trong một tiến trình hay phải lưu qua lần chạy.
-- [ ] Nếu có nhiều người dùng hoặc nhiều luồng, phạm vi và đồng bộ state đã được thiết kế phù hợp.
-- [ ] Unit test và integration test bao gồm login, status, command phụ thuộc state và logout.
+- [ ] Commands that need to share state are clearly identified.
+- [ ] State is placed in the same command bean or a shared state management bean.
+- [ ] The state bean is injected via constructor rather than instantiated with `new` in each command.
+- [ ] State is only updated after the business operation succeeds.
+- [ ] State-dependent commands have an `AvailabilityProvider` when early invocation needs to be prevented.
+- [ ] Business logic still checks permissions inside services.
+- [ ] Sensitive data is not stored or printed beyond what is strictly necessary.
+- [ ] Decided whether state needs to live for one process or persist across runs.
+- [ ] If multiple users or threads are involved, state scoping and synchronization are properly designed.
+- [ ] Unit tests and integration tests cover login, status, state-dependent commands, and logout.
 
-## Ghi nhớ
+## Takeaways
 
-Trong Spring Shell 4.x, các command method trong cùng Spring bean có thể chia sẻ field state vì chúng thuộc cùng một instance bean. Khi command nằm ở nhiều lớp, hãy inject một bean trạng thái dùng chung. `CommandContext` chỉ chứa thông tin của lần gọi hiện tại; state nghiệp vụ cần tồn tại giữa các lệnh nên được quản lý bởi bean ứng dụng. Dùng `AvailabilityProvider` để phản ánh điều kiện hiện tại của command, nhưng vẫn kiểm tra quyền trong service. State trong bộ nhớ chỉ tồn tại trong application context, vì vậy cần một kho lưu trữ an toàn nếu dữ liệu phải tồn tại qua lần khởi động lại.
+In Spring Shell 4.x, command methods in the same Spring bean can share field state because they belong to the same bean instance. When commands span multiple classes, inject a shared state bean. `CommandContext` only contains information for the current invocation; business state that must persist across commands should be managed by application beans. Use `AvailabilityProvider` to reflect the command's current precondition, while still checking permissions in services. In-memory state only lives within the application context, so a secure store is required if data must survive restarts.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Shell 4.0.2 — Organizing Commands](https://docs.spring.io/spring-shell/reference/commands/organize.html): nhóm command trong cùng lớp để chia sẻ state và dùng `@CommandGroup`.
-- [Spring Shell 4.0.3 — Command Availability](https://docs.spring.io/spring-shell/reference/commands/availability.html): `AvailabilityProvider`, `Availability` và điều kiện khả dụng theo state.
-- [Spring Shell 4.0.3 — Command Context](https://docs.spring.io/spring-shell/reference/commands/context.html): dữ liệu của lần gọi command và cách đọc/ghi input/output.
-- [Spring Shell 4.0.3 — Reading Input](https://docs.spring.io/spring-shell/reference/commands/reading.html): đọc dữ liệu và mật khẩu bằng `CommandContext.inputReader()`.
-- [Spring Shell 4.0.3 API — `CommandContext`](https://docs.spring.io/spring-shell/reference/api/org/springframework/shell/core/command/CommandContext.html): các thành phần `ParsedInput`, `CommandRegistry`, `InputReader` và `PrintWriter`.
-- [Spring Shell 4.0.3 API — `@Command`](https://docs.spring.io/spring-shell/reference/api/org/springframework/shell/core/command/annotation/Command.html): thuộc tính `availabilityProvider` của command annotation.
-- [Spring Shell 4.0.3 API — `AvailabilityProvider`](https://docs.spring.io/spring-shell/reference/api/org/springframework/shell/core/command/availability/AvailabilityProvider.html): hợp đồng cung cấp trạng thái khả dụng.
-- [Spring Shell v4 Migration Guide](https://github.com/spring-projects/spring-shell/wiki/v4-migration-guide): mô hình command bean và ví dụ state được chia sẻ giữa các command.
+- [Spring Shell 4.0.2 — Organizing Commands](https://docs.spring.io/spring-shell/reference/commands/organize.html): grouping commands in the same class to share state and using `@CommandGroup`.
+- [Spring Shell 4.0.3 — Command Availability](https://docs.spring.io/spring-shell/reference/commands/availability.html): `AvailabilityProvider`, `Availability`, and state-based availability conditions.
+- [Spring Shell 4.0.3 — Command Context](https://docs.spring.io/spring-shell/reference/commands/context.html): data for a command invocation and how to read/write input/output.
+- [Spring Shell 4.0.3 — Reading Input](https://docs.spring.io/spring-shell/reference/commands/reading.html): reading data and passwords using `CommandContext.inputReader()`.
+- [Spring Shell 4.0.3 API — `CommandContext`](https://docs.spring.io/spring-shell/reference/api/org/springframework/shell/core/command/CommandContext.html): components `ParsedInput`, `CommandRegistry`, `InputReader`, and `PrintWriter`.
+- [Spring Shell 4.0.3 API — `@Command`](https://docs.spring.io/spring-shell/reference/api/org/springframework/shell/core/command/annotation/Command.html): the `availabilityProvider` attribute of the command annotation.
+- [Spring Shell 4.0.3 API — `AvailabilityProvider`](https://docs.spring.io/spring-shell/reference/api/org/springframework/shell/core/command/availability/AvailabilityProvider.html): contract for providing availability status.
+- [Spring Shell v4 Migration Guide](https://github.com/spring-projects/spring-shell/wiki/v4-migration-guide): command bean model and examples of state shared across commands.

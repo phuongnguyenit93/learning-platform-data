@@ -1,99 +1,99 @@
-# Quản lý phụ thuộc qua Spring Boot và Gradle
+# Dependency Management with Spring Boot and Gradle
 
-> **Mục tiêu:** thiết lập một dự án Spring Data Cassandra có thể build lặp lại, dùng đúng phiên bản thư viện theo Spring Boot, hiểu sự khác biệt giữa plugin, starter, BOM và driver Cassandra, đồng thời biết kiểm tra và nâng cấp phụ thuộc an toàn.
+> **Goal:** set up a reproducible Spring Data Cassandra project, use the right library versions aligned with Spring Boot, understand the difference between plugins, starters, BOMs, and the Cassandra driver, and know how to verify and upgrade dependencies safely.
 
-## 1. Vấn đề: kết nối Cassandra cần nhiều thư viện nhưng không nên quản lý thủ công từng phiên bản
+## 1. The Problem: Connecting to Cassandra Requires Multiple Libraries, but Versions Should Not Be Managed Manually One by One
 
-Một ứng dụng dùng Spring Data Cassandra thường cần đồng thời:
+An application using Spring Data Cassandra typically needs at the same time:
 
-- **Spring Boot** để cấu hình ứng dụng và vòng đời các bean.
-- **Spring Data Cassandra** để ánh xạ entity, sử dụng `CassandraRepository`, `CassandraTemplate` và các abstraction truy vấn.
-- **Java driver cho Apache Cassandra** để kết nối cluster, gửi CQL, quản lý phiên kết nối, retry và paging state.
-- **Gradle** để tải thư viện, biên dịch, chạy kiểm thử, đóng gói và tạo cấu trúc build có thể tái lập.
+- **Spring Boot** for application configuration and bean lifecycle.
+- **Spring Data Cassandra** for entity mapping, `CassandraRepository`, `CassandraTemplate`, and query abstractions.
+- **Java driver for Apache Cassandra** to connect to the cluster, send CQL, manage sessions, retries, and paging state.
+- **Gradle** to download libraries, compile, run tests, package, and create a reproducible build structure.
 
-Những thành phần trên có quan hệ phụ thuộc lẫn nhau. Ví dụ, phiên bản Spring Data Cassandra cần tương thích với thế hệ Spring Framework và Java driver được chọn. Nếu tự ghi các phiên bản thư viện riêng lẻ mà không có quy tắc thống nhất, dự án dễ gặp lỗi `NoSuchMethodError`, `ClassNotFoundException`, lỗi khởi tạo bean hoặc các hành vi khác nhau giữa máy phát triển và CI.
+These components depend on one another. For example, the Spring Data Cassandra version must be compatible with the chosen Spring Framework generation and Java driver. If you manually hardcode individual library versions without a unified rule, the project can easily hit `NoSuchMethodError`, `ClassNotFoundException`, bean initialization failures, or behavioral differences between developer machines and CI.
 
-Spring Boot giải quyết phần lớn việc **chọn phiên bản tương thích** thông qua cơ chế *dependency management*. Gradle chịu trách nhiệm **khai báo, giải quyết và tái lập** các phụ thuộc đó. Apache Cassandra server là thành phần hạ tầng độc lập: phiên bản server cũng phải kiểm tra khả năng tương thích với driver, nhưng **không được cài như một thư viện Java của ứng dụng**.
+Spring Boot solves most of **choosing compatible versions** through *dependency management*. Gradle is responsible for **declaring, resolving, and reproducing** those dependencies. Apache Cassandra server is an independent infrastructure component: server version compatibility with the driver must also be checked, but **it is not installed as a Java library of the application**.
 
-Trong bài này, ta xây dựng dịch vụ đọc lịch sử sự kiện thiết bị:
+In this guide, we build a service that reads device event history:
 
 ~~~text
-Ứng dụng Spring Boot
+Spring Boot Application
   ├── Spring Data Cassandra
   │     ├── Entity mapping
   │     ├── CassandraRepository
   │     └── CassandraTemplate
-  └── Java driver Cassandra
-        └── kết nối qua CQL protocol
+  └── Cassandra Java driver
+        └── connects over CQL protocol
                 ↓
-          Cluster Apache Cassandra
+          Apache Cassandra Cluster
 ~~~
 
-Mục tiêu cuối cùng là một dự án có khai báo phụ thuộc gọn, nhất quán và có thể xác minh: ứng dụng hiểu cách tìm partition key để đọc sự kiện theo thiết bị/ngày, còn Gradle đảm bảo các thành phần Java được lấy đúng phiên bản.
+The ultimate goal is a project with clean, consistent, and verifiable dependency declarations: the application knows how to look up partition keys to read events by device/day, while Gradle ensures the Java components are resolved at the right versions.
 
-## 2. Phân biệt plugin, starter, BOM, driver và server
+## 2. Distinguishing Plugin, Starter, BOM, Driver, and Server
 
-| Thành phần | Vai trò | Cách quản lý |
+| Component | Role | How It Is Managed |
 | --- | --- | --- |
-| Gradle Wrapper | Chốt cách khởi chạy một bản Gradle đã chọn cho dự án | Tệp `gradlew`, `gradlew.bat`, `gradle/wrapper/*` được quản lý cùng mã nguồn |
-| Plugin `org.springframework.boot` | Tích hợp build Boot, `bootRun` và tạo executable jar | Chốt phiên bản **plugin** trong `plugins` |
-| Plugin `io.spring.dependency-management` | Áp dụng quy tắc quản lý phiên bản phụ thuộc theo BOM | Chốt phiên bản plugin, phối hợp với Boot plugin |
-| Spring Boot BOM | Danh sách phiên bản thư viện đã được một phiên bản Boot quản lý | Để plugin hoặc Gradle `platform(...)` nhập BOM |
-| `spring-boot-starter-data-cassandra` | Bộ dependency dành cho ứng dụng Spring Data Cassandra | Khai báo starter **không ghi phiên bản riêng** khi đã dùng Boot BOM |
-| `spring-data-cassandra` | Entity mapping, repository, `CassandraTemplate` | Thường được starter kéo vào; tránh ghim riêng phiên bản |
-| Java driver Cassandra | `CqlSession`, statement CQL, pooling, paging, topology | Thường là phụ thuộc bắc cầu được BOM quản lý |
-| Cassandra server | Lưu trữ, replication, partition, consistency | Chạy riêng trong container, VM hoặc dịch vụ quản lý; cấu hình qua `spring.cassandra.*` |
+| Gradle Wrapper | Pins how to launch a chosen Gradle version for the project | Files `gradlew`, `gradlew.bat`, `gradle/wrapper/*` managed alongside source code |
+| `org.springframework.boot` plugin | Integrates Boot builds, `bootRun`, and executable jar packaging | Pin the **plugin** version in `plugins` |
+| `io.spring.dependency-management` plugin | Applies dependency version management rules from a BOM | Pin the plugin version, working alongside the Boot plugin |
+| Spring Boot BOM | Curated list of library versions managed by a Boot release | Imported via the plugin or Gradle's `platform(...)` |
+| `spring-boot-starter-data-cassandra` | Dependency bundle for Spring Data Cassandra apps | Declare the starter **without specifying a version** when using the Boot BOM |
+| `spring-data-cassandra` | Entity mapping, repositories, `CassandraTemplate` | Typically pulled in by the starter; avoid pinning a separate version |
+| Cassandra Java driver | `CqlSession`, CQL statements, pooling, paging, topology | Typically a transitive dependency managed by the BOM |
+| Cassandra server | Storage, replication, partitions, consistency | Runs separately in a container, VM, or managed service; configured via `spring.cassandra.*` |
 
-Một điểm rất quan trọng: **có Spring Boot Gradle plugin không đồng nghĩa mọi dependency Java tự nhận phiên bản**. Trong mô hình dưới đây, ta chủ động dùng plugin `io.spring.dependency-management`. Một lựa chọn khác là dùng cơ chế BOM gốc của Gradle (`platform`); hai cách được trình bày riêng ở mục 5.
+A very important point: **having the Spring Boot Gradle plugin does not automatically mean every Java dependency receives a managed version**. In the model below, we explicitly use the `io.spring.dependency-management` plugin. Another option is using Gradle's native BOM support (`platform`); both approaches are presented separately in section 5.
 
-### Bản chất của starter
+### The Nature of a Starter
 
-Khai báo:
+The declaration:
 
 ~~~groovy
 implementation 'org.springframework.boot:spring-boot-starter-data-cassandra'
 ~~~
 
-sẽ kéo theo tập thư viện phục vụ Spring Data Cassandra, bao gồm các thành phần Spring Data và driver cần thiết theo dependency graph của phiên bản Boot đã chọn. Không cần thêm `spring-data-cassandra` và `java-driver-core` bằng tay chỉ để sử dụng repository hoặc template.
+pulls in the suite of libraries serving Spring Data Cassandra, including the necessary Spring Data and driver components according to the chosen Boot version's dependency graph. You do not need to manually add `spring-data-cassandra` and `java-driver-core` just to use repositories or templates.
 
-Điều **không** xảy ra khi thêm starter: Gradle không cài Cassandra server; Cassandra không tự tạo keyspace sản xuất; Gradle không tự xác định partition key cho truy vấn. Đó là trách nhiệm của hạ tầng và thiết kế dữ liệu.
+What does **not** happen when adding the starter: Gradle does not install Cassandra server; Cassandra does not automatically create a production keyspace; Gradle does not determine partition keys for queries. Those are responsibilities of infrastructure and data modeling.
 
-## 3. Điều kiện trước khi tạo dự án
+## 3. Prerequisites Before Creating the Project
 
-Đối với ví dụ sử dụng **Spring Boot 3.5.0** và **Java 17**, bạn cần:
+For the example using **Spring Boot 3.5.0** and **Java 17**, you need:
 
-1. JDK 17 (hoặc JDK nằm trong dải mà phiên bản Boot đang dùng hỗ trợ).
-2. Một Gradle Wrapper tương thích với phiên bản Spring Boot và JDK được chọn.
-3. Quyền truy cập repository Maven chứa các dependency, thông thường là Maven Central.
-4. Một instance Cassandra tương thích để kiểm tra kết nối, chạy riêng ở `127.0.0.1:9042` hoặc trong môi trường phát triển.
+1. JDK 17 (or a JDK within the range supported by the Boot version in use).
+2. A Gradle Wrapper compatible with the chosen Spring Boot and JDK versions.
+3. Access to a Maven repository containing the dependencies, typically Maven Central.
+4. A compatible Cassandra instance for testing connections, running separately at `127.0.0.1:9042` or in a development environment.
 
-**Phiên bản `3.5.0` được cố định chỉ để các ví dụ dưới đây nhất quán, không được hiểu là phiên bản mới nhất tại thời điểm bạn đọc.** Dự án thật cần tra release notes và bảng tương thích của Spring Boot/Gradle/JDK, chọn một phiên bản được tổ chức hỗ trợ, rồi cố định và kiểm thử nó. Không dùng dấu `+` hay `latest.release` cho phiên bản Boot trên nhánh phát hành.
+**The version `3.5.0` is pinned solely to keep the examples below consistent, and should not be taken as the latest version at the time you read this.** Real projects should check release notes and Spring Boot/Gradle/JDK compatibility tables, choose an organizationally supported version, and pin and test it. Do not use `+` or `latest.release` for the Boot version on a release branch.
 
-Kiểm tra môi trường bằng wrapper của dự án:
+Verify the environment using the project wrapper:
 
 ~~~bash
 java -version
 ./gradlew --version
 ~~~
 
-Trên Windows PowerShell:
+On Windows PowerShell:
 
 ~~~powershell
 java -version
 .\gradlew.bat --version
 ~~~
 
-`JAVA_HOME` và Gradle JVM cần trỏ đến JDK phù hợp. Gradle Java toolchain ở phần tiếp theo điều khiển JDK biên dịch ứng dụng, nhưng **không thể làm một Gradle/JDK không tương thích tự chạy được**. Cần xem riêng yêu cầu JDK để chạy Gradle và yêu cầu toolchain để biên dịch.
+`JAVA_HOME` and the Gradle JVM must point to a compatible JDK. The Gradle Java toolchain in the next section controls the JDK used to compile the application, but **cannot make an incompatible Gradle/JDK pair run itself**. Check JDK requirements to run Gradle separately from toolchain requirements to compile.
 
-## 4. Thiết lập dự án với Gradle Groovy DSL
+## 4. Setting Up a Project with Gradle Groovy DSL
 
-Tạo dự án với `settings.gradle`:
+Create the project with `settings.gradle`:
 
 ~~~groovy
 rootProject.name = 'cassandra-device-events'
 ~~~
 
-Định nghĩa `build.gradle` tối thiểu, dùng Maven Central, một phiên bản Boot được ghim, starter Cassandra và JUnit:
+Define a minimal `build.gradle`, using Maven Central, a pinned Boot version, the Cassandra starter, and JUnit:
 
 ~~~groovy
 plugins {
@@ -127,17 +127,17 @@ tasks.named('test') {
 }
 ~~~
 
-Đây là ví dụ cơ sở đủ để phát triển một Spring Boot application dùng Cassandra; không cần đặt phiên bản ở hai dòng starter. Phiên bản plugin `1.1.7` cũng là giá trị cụ thể của **ví dụ**, cần kiểm tra tương thích với phiên bản Boot mà dự án lựa chọn khi nâng cấp.
+This is a sufficient baseline example for developing a Spring Boot application using Cassandra; no version needs to be placed on the two starter lines. The plugin version `1.1.7` is also a concrete **example** value and must be checked for compatibility with the project's chosen Boot version during upgrades.
 
-Ý nghĩa của từng khối:
+Meaning of each block:
 
-- `plugins` xác định năng lực build Java, Boot và quản lý version theo BOM.
-- `java.toolchain` chỉ định Java 17 cho biên dịch và các tác vụ tương ứng, giúp máy phát triển và CI ít khác biệt.
-- `repositories` là nguồn tải các Maven artifacts. Một hệ thống doanh nghiệp có thể dùng artifact proxy nội bộ; khi đó tổ chức cần cấu hình repository đúng tại build/settings.
-- `implementation` chứa thư viện sử dụng khi chạy ứng dụng; `testImplementation` chỉ phục vụ biên dịch/chạy test; `testRuntimeOnly` chỉ cần khi thực thi test.
-- `tasks.named('test')` bật JUnit Platform cho các kiểm thử JUnit 5.
+- `plugins` defines Java build capabilities, Boot integration, and BOM-based version management.
+- `java.toolchain` specifies Java 17 for compilation and corresponding tasks, reducing differences between developer machines and CI.
+- `repositories` defines the source for downloading Maven artifacts. An enterprise system may use an internal artifact proxy; in that case, the organization configures the appropriate repository in build/settings.
+- `implementation` holds libraries used when running the application; `testImplementation` is only for compiling/running tests; `testRuntimeOnly` is only needed when executing tests.
+- `tasks.named('test')` enables JUnit Platform for JUnit 5 tests.
 
-### Cấu trúc thư mục dự án minh họa
+### Illustrative Project Directory Structure
 
 ~~~text
 cassandra-device-events/
@@ -156,11 +156,11 @@ cassandra-device-events/
     └── test/java/com/example/telemetry/...
 ~~~
 
-Gradle Wrapper giúp thành viên nhóm và CI chạy cùng bản Gradle mà không yêu cầu mọi máy tự chọn một bản khác nhau. Nên commit wrapper scripts, wrapper JAR và `gradle-wrapper.properties` đã được kiểm tra nguồn gốc, đồng thời kiểm soát cách nâng phiên bản wrapper.
+The Gradle Wrapper ensures team members and CI run the same Gradle version without requiring every machine to pick its own version. You should commit wrapper scripts, the wrapper JAR, and `gradle-wrapper.properties` from a verified origin, while controlling how wrapper upgrades happen.
 
-## 5. Kotlin DSL và cách nhập BOM bằng Gradle gốc
+## 5. Kotlin DSL and Importing the BOM with Native Gradle
 
-Nếu dùng Kotlin DSL, cùng cấu hình có thể viết trong `build.gradle.kts`:
+If using Kotlin DSL, the same configuration can be written in `build.gradle.kts`:
 
 ~~~kotlin
 plugins {
@@ -194,11 +194,11 @@ tasks.withType<Test> {
 }
 ~~~
 
-Groovy DSL và Kotlin DSL biểu diễn cùng ý tưởng: một phiên bản Boot quản lý bộ dependency liên quan. Chọn một kiểu DSL thống nhất cho dự án để dễ bảo trì.
+Groovy DSL and Kotlin DSL express the same idea: a single Boot version manages the related dependency set. Choose one consistent DSL style for the project for easier maintenance.
 
-### Lựa chọn khác: không dùng plugin dependency-management
+### Alternative Option: Not Using the dependency-management Plugin
 
-Gradle có cơ chế BOM gốc thông qua `platform(...)`. Ví dụ sau là **một cách thay thế độc lập** cho `build.gradle` trên:
+Gradle has native BOM support via `platform(...)`. The following example is **an independent alternative** to the `build.gradle` above:
 
 ~~~groovy
 plugins {
@@ -233,46 +233,46 @@ tasks.named('test') {
 }
 ~~~
 
-Ở đây cần nhập BOM vào các configuration dùng nó; version BOM phải **trùng** với phiên bản Boot plugin. Đây là cách hiểu rõ ràng Gradle platform, nhưng khi dùng nhiều configuration tùy biến bạn phải chủ động áp quy tắc phiên bản phù hợp cho chúng.
+Here you need to import the BOM into the configurations that use it; the BOM version must **match** the Boot plugin version. This is a transparent way to use Gradle platforms, though when using multiple custom configurations you must explicitly apply the appropriate version rules to them.
 
-**Chọn một chiến lược quản lý phiên bản phụ thuộc** cho mỗi dự án: thông qua `io.spring.dependency-management` hoặc dùng Gradle BOM/platform theo chủ đích. Tránh vô tình nhập các BOM chồng chéo hay ghi version tùy ý cho cùng một nhóm thư viện.
+**Choose one dependency version management strategy** per project: either through `io.spring.dependency-management` or intentionally using Gradle BOM/`platform`. Avoid accidentally importing overlapping BOMs or specifying arbitrary versions for the same library group.
 
-## 6. Tại sao không ghim riêng phiên bản Spring Data và driver?
+## 6. Why Not Pin Spring Data and Driver Versions Separately?
 
-Giả sử lập trình viên bổ sung vào `build.gradle`:
+Suppose a developer adds to `build.gradle`:
 
 ~~~groovy
 dependencies {
     implementation 'org.springframework.boot:spring-boot-starter-data-cassandra'
 
-    // Minh họa một cấu hình cần đánh giá, không nên chép vào dự án:
+    // Illustrates a configuration that requires evaluation, do not copy into your project:
     implementation 'org.springframework.data:spring-data-cassandra:4.0.0'
     implementation 'com.datastax.oss:java-driver-core:4.13.0'
 }
 ~~~
 
-Đoạn này có thể phá vỡ ma trận tương thích mà Boot đã chọn: các dependency bắc cầu có thể kéo vào phiên bản khác, trong khi một số API Spring Data hoặc driver đã thay đổi. Gradle có quy tắc giải quyết xung đột phiên bản; kết quả cuối **không nhất thiết đúng với giả định của người vừa thêm dòng dependency**.
+This snippet can break the compatibility matrix chosen by Boot: transitive dependencies may pull in different versions, while some Spring Data or driver APIs have changed. Gradle has version conflict resolution rules; the final result **does not necessarily match the assumptions of the person who just added the dependency lines**.
 
-Các lý do thường thấy khiến người mới tự thêm driver:
+Common reasons beginners manually add the driver:
 
-- Muốn dùng `CqlSession` để chạy CQL.
-- Muốn cấu hình paging hoặc consistency.
-- Nhìn thấy driver trong mã nhưng chưa thấy dependency khai báo trực tiếp.
+- Wanting to use `CqlSession` to run CQL.
+- Wanting to configure paging or consistency.
+- Seeing the driver in code without seeing a direct dependency declaration.
 
-Với starter Cassandra, Java driver đã nằm trong dependency graph; cần xem cấu hình cụ thể bằng `dependencyInsight` trước khi thêm bất kỳ dependency trực tiếp nào.
+With the Cassandra starter, the Java driver is already in the dependency graph; inspect the concrete setup with `dependencyInsight` before adding any direct dependency.
 
-Nếu thật sự cần tính năng chỉ có ở một phiên bản driver mới hơn, hãy làm rõ:
+If you genuinely need a feature only available in a newer driver version, clarify:
 
-1. Tính năng cần dùng là gì và phiên bản đang được Boot quản lý đã hỗ trợ chưa?
-2. Spring Data Cassandra tương thích với phiên bản driver đó không?
-3. Có thể nâng **Spring Boot** lên bản hỗ trợ thay vì override một artifact đơn lẻ không?
-4. Nếu buộc override, những API/bài integration test nào phải kiểm chứng, và khi nào có thể bỏ override?
+1. What feature is needed, and does the version currently managed by Boot already support it?
+2. Is Spring Data Cassandra compatible with that driver version?
+3. Can **Spring Boot** be upgraded to a version that supports it instead of overriding a single artifact?
+4. If an override is unavoidable, which APIs/integration tests must verify it, and when can the override be removed?
 
-Một override có chủ đích cần tài liệu quyết định và test kết nối Cassandra thực tế. Đừng sửa version chỉ để thông báo dependency scanner biến mất nếu chưa kiểm tra toàn bộ chuỗi tương thích và rủi ro bảo mật.
+An intentional override requires documenting the decision and testing real Cassandra connectivity. Do not alter a version just to silence a dependency scanner alert without checking the entire compatibility chain and security risks.
 
-## 7. Cấu hình chạy ứng dụng và phân biệt với dependency build
+## 7. Runtime Application Configuration vs. Build Dependencies
 
-Sau khi khai báo dependency, ứng dụng cần cấu hình **điểm kết nối cluster**, không phải thêm một dependency mới. Ví dụ `src/main/resources/application.yml` cho Cassandra cục bộ:
+After declaring dependencies, the application needs **cluster connection points** configured, not a new dependency added. Example `src/main/resources/application.yml` for local Cassandra:
 
 ~~~yaml
 spring:
@@ -284,9 +284,9 @@ spring:
     schema-action: none
 ~~~
 
-`local-datacenter` phải đúng với tên datacenter do cluster báo, ví dụ này chỉ dùng `datacenter1` khi môi trường Cassandra thực tế có datacenter đó. `schema-action: none` có nghĩa không để ứng dụng tự ý sửa schema ở bước khởi động; hãy tạo keyspace và bảng bằng quy trình CQL/migration của hệ thống.
+`local-datacenter` must match the datacenter name reported by the cluster; this example only uses `datacenter1` when the actual Cassandra environment has that datacenter. `schema-action: none` means the application will not automatically modify the schema at startup; create keyspaces and tables through the system's CQL/migration workflow.
 
-Có starter và cấu hình phù hợp, Spring Boot sẽ tự cấu hình `CqlSession` và các thành phần hỗ trợ như `CassandraTemplate`, đồng thời phát hiện repository trong phạm vi package scan. Một repository ví dụ:
+With the starter and proper configuration in place, Spring Boot auto-configures `CqlSession` and supporting components like `CassandraTemplate`, and scans for repositories within the package scan scope. An example repository:
 
 ~~~java
 import org.springframework.data.cassandra.repository.CassandraRepository;
@@ -296,9 +296,9 @@ public interface DeviceEventRepository
 }
 ~~~
 
-Trong đó `DeviceEvent` là entity có `@Table`, còn `DeviceEventKey` là composite key ánh xạ bằng `@PrimaryKeyClass` và `@PrimaryKeyColumn`. Đối với bảng sự kiện theo thời gian, partition key thường gồm thiết bị và bucket ngày, clustering key chứa thời gian; cách chọn khóa do **mẫu truy vấn** quyết định, không phải do Gradle.
+Here `DeviceEvent` is an entity annotated with `@Table`, and `DeviceEventKey` is a composite key mapped using `@PrimaryKeyClass` and `@PrimaryKeyColumn`. For time-series event tables, the partition key typically consists of device and date bucket, and the clustering key contains time; how keys are chosen is determined by **query patterns**, not by Gradle.
 
-Có thể inject template trực tiếp:
+You can inject the template directly:
 
 ~~~java
 import org.springframework.data.cassandra.core.CassandraTemplate;
@@ -314,26 +314,26 @@ public class EventReader {
 }
 ~~~
 
-Cả repository lẫn template đều sử dụng cấu hình kết nối và driver tương ứng. Nếu muốn viết CQL trực tiếp, có thể inject `CqlSession` mà starter cung cấp; hãy dùng bound parameters/prepared statements cho giá trị động và chỉ đọc/ghi những partition key phù hợp.
+Both repositories and templates use the corresponding connection configuration and driver. If you want to write CQL directly, you can inject the `CqlSession` provided by the starter; use bound parameters/prepared statements for dynamic values and only read/write appropriate partition keys.
 
-### Nhận diện lỗi build và lỗi runtime
+### Identifying Build Errors vs. Runtime Errors
 
-Một dự án biên dịch thành công chưa chắc kết nối được Cassandra. Phân biệt:
+A project that compiles successfully is not guaranteed to connect to Cassandra. Distinguish between them:
 
-| Lỗi | Tầng xảy ra | Hướng kiểm tra |
+| Error | Layer Where It Occurs | Where to Check |
 | --- | --- | --- |
-| `Could not resolve ...` | Gradle dependency resolution | Repository, mạng/proxy, artifact/version, cache |
-| `package ... does not exist` | Compile classpath | Starter đã được thêm vào đúng module/configuration chưa |
-| `NoSuchMethodError` khi khởi động | Runtime classpath | Xung đột thư viện, override version, nhiều BOM |
-| `AllNodesFailedException` hoặc không kết nối được | Driver/runtime | Host, port, cluster sẵn sàng, datacenter, TLS/auth, routing |
-| `InvalidQueryException: Keyspace ... does not exist` | Cassandra schema | Tạo keyspace và cấu hình keyspace đúng |
-| Query timeout dù build đúng | Thiết kế dữ liệu/truy vấn và vận hành | Partition key, số partition bị quét, consistency, paging, tải và network |
+| `Could not resolve ...` | Gradle dependency resolution | Repository, network/proxy, artifact/version, cache |
+| `package ... does not exist` | Compile classpath | Whether the starter was added to the right module/configuration |
+| `NoSuchMethodError` on startup | Runtime classpath | Library conflicts, version overrides, multiple BOMs |
+| `AllNodesFailedException` or unable to connect | Driver/runtime | Host, port, cluster readiness, datacenter, TLS/auth, routing |
+| `InvalidQueryException: Keyspace ... does not exist` | Cassandra schema | Create the keyspace and configure the right keyspace name |
+| Query timeout despite building cleanly | Data/query design and operations | Partition key, number of partitions scanned, consistency, paging, load and network |
 
-Việc thêm dependency `spring-data-cassandra` lần nữa không giải quyết lỗi port, datacenter hoặc thiếu keyspace. Tương tự, sửa cấu hình YAML kết nối sẽ không sửa được classpath có version sai.
+Adding the `spring-data-cassandra` dependency again will not resolve port, datacenter, or missing keyspace errors. Similarly, editing connection YAML configuration will not fix a classpath with wrong versions.
 
-## 8. Kiểm tra dependency graph bằng Gradle
+## 8. Inspecting the Dependency Graph with Gradle
 
-Sau khi thay đổi `build.gradle`, dùng Wrapper để xem phiên bản thực tế được chọn:
+After modifying `build.gradle`, use the Wrapper to see the actual resolved versions:
 
 **Linux/macOS:**
 
@@ -355,33 +355,33 @@ Sau khi thay đổi `build.gradle`, dùng Wrapper để xem phiên bản thực 
 .\gradlew.bat test
 ~~~
 
-Đây là lệnh **tham khảo để người học tự thực hành**; không cần chạy Cassandra server nếu chỉ xem dependency graph và compile source không cần kết nối. Tuy vậy, test tích hợp có thể cần cluster chạy hoặc Testcontainers.
+These are **reference commands for learners to practice on their own**; no running Cassandra server is needed just to inspect the dependency graph and compile sources that do not require a connection. However, integration tests may need a running cluster or Testcontainers.
 
-Trong output `dependencies`, chú ý:
+In the `dependencies` output, pay attention to:
 
-- Có đúng `spring-boot-starter-data-cassandra` trong `runtimeClasspath`?
-- Spring Data Cassandra và driver xuất hiện do starter kéo vào hay do dependency thêm trực tiếp?
-- Có dòng version được nâng/chọn khác so với version yêu cầu ban đầu không?
-- Một dependency khác có mang theo driver hoặc một Spring Framework version không tương thích không?
-- Có trường hợp thêm một dependency nhưng artifact thực tế bị loại trừ bởi `exclude` hoặc dependency constraint không?
+- Is `spring-boot-starter-data-cassandra` actually present in `runtimeClasspath`?
+- Do Spring Data Cassandra and the driver appear because the starter pulled them in or because of a directly added dependency?
+- Is any version line upgraded/selected differently from the originally requested version?
+- Does another dependency bring in an incompatible driver or Spring Framework version?
+- Is there a case where a dependency was added, yet the actual artifact was excluded by an `exclude` or dependency constraint?
 
-`dependencyInsight` giải thích **vì sao** một artifact có mặt và quy tắc nào chọn phiên bản của nó. Nếu thấy hai phiên bản yêu cầu cạnh tranh, phải xem kết quả *resolved* và đường dẫn dependency, thay vì chỉ đọc từng dòng `implementation`.
+`dependencyInsight` explains **why** an artifact is present and which rule selected its version. If you see two competing requested versions, examine the *resolved* result and dependency paths instead of only reading individual `implementation` lines.
 
-### Ví dụ đọc xung đột phiên bản
+### Example of Reading a Version Conflict
 
-Giả sử bản thiết kế mong driver A, nhưng `runtimeClasspath` chọn bản B do một thư viện khác yêu cầu. Không kết luận “Gradle lỗi” chỉ vì B khác A: Gradle có cơ chế chọn phiên bản theo constraints và metadata. Hãy xác định đường dẫn kéo B vào, kiểm tra nó có nằm trong dải hỗ trợ của Boot/Spring Data không, rồi sửa dependency gốc hoặc nâng cả bộ được quản lý.
+Suppose the design expects driver A, but `runtimeClasspath` picks version B because another library requires it. Do not conclude "Gradle is broken" just because B differs from A: Gradle selects versions based on constraints and metadata. Trace the path pulling B in, verify whether it falls within the supported range of Boot/Spring Data, and then fix the root dependency or upgrade the entire managed set.
 
-Lệnh `--refresh-dependencies` có thể yêu cầu Gradle kiểm tra lại metadata/artifact cache khi thật sự nghi cache lỗi. Nó **không** sửa xung đột version hoặc kiến trúc dự án, và không nên là giải pháp mặc định mỗi lần build gặp lỗi.
+The `--refresh-dependencies` flag can ask Gradle to re-verify cached metadata/artifacts when cache corruption is genuinely suspected. It does **not** fix version conflicts or project architecture, and should not be the default reaction every time a build fails.
 
-## 9. Phụ thuộc cho kiểm thử: mock và Cassandra thật
+## 9. Testing Dependencies: Mocks vs. Real Cassandra
 
-Có hai loại kiểm thử với mục tiêu khác nhau:
+There are two types of tests with different goals:
 
-**Unit test/service test** kiểm tra nghiệp vụ, ánh xạ dữ liệu vào yêu cầu repository hoặc logic tạo bucket theo UTC. Thường có thể dùng mock repository và `spring-boot-starter-test`, không cần Cassandra server.
+**Unit tests/service tests** verify business logic, mapping data into repository requests, or UTC bucket calculation logic. They can usually use mock repositories and `spring-boot-starter-test` without a Cassandra server.
 
-**Integration test** kiểm tra Spring context, entity mapping, primary key, CQL, consistency/paging và tương tác driver thực tế. Với loại này cần Cassandra thật hoặc Cassandra container; mock không xác nhận được schema và đặc tính phân tán.
+**Integration tests** verify the Spring context, entity mapping, primary keys, CQL, consistency/paging, and real driver interactions. This type requires a real Cassandra instance or a Cassandra container; mocks cannot verify schemas and distributed characteristics.
 
-Khi dùng Testcontainers, có thể thêm riêng vào `dependencies`:
+When using Testcontainers, you can add separately to `dependencies`:
 
 ~~~groovy
 dependencies {
@@ -391,42 +391,42 @@ dependencies {
 }
 ~~~
 
-Các dòng trên dành cho bộ Spring Boot/Testcontainers **có version tương thích được BOM quản lý**; kiểm tra dependency graph để xác nhận các artifact và API của phiên bản đang dùng. Container cần Docker hoặc runtime container được hỗ trợ trong môi trường test. Định nghĩa schema bằng init script/migration phù hợp trước khi truy vấn; chỉ khởi động container không chứng minh bảng đã được tạo.
+The lines above assume a Spring Boot/Testcontainers set **with compatible versions managed by the BOM**; inspect the dependency graph to confirm the artifacts and APIs of the version in use. Containers require Docker or a supported container runtime in the test environment. Define the schema with an appropriate init script/migration before querying; merely starting the container does not prove tables have been created.
 
-Nếu chọn `@ServiceConnection`, Spring Boot Testcontainers có thể tự lấy connection details từ container được hỗ trợ, giúp tránh hard-code host và mapped port. Tuy nhiên cách khai báo container/JUnit và các module Testcontainers thay đổi theo thế hệ phiên bản, vì vậy cần bám tài liệu dành riêng cho phiên bản Boot đang dùng. Không sao chép ví dụ từ một thế hệ Testcontainers khác mà bỏ qua dependency graph.
+If you choose `@ServiceConnection`, Spring Boot Testcontainers can automatically obtain connection details from a supported container, helping avoid hardcoding host and mapped port. However, container/JUnit declarations and Testcontainers modules vary across major generations, so follow documentation specific to your Boot version. Do not copy examples from a different Testcontainers generation while ignoring the dependency graph.
 
-Một bài test tích hợp có ích cho module Spring Data Cassandra nên kiểm tra:
+A useful integration test for a Spring Data Cassandra module should verify:
 
-1. Ghi entity vào bảng có `PRIMARY KEY ((device_id, event_day), event_time, event_id)` và đọc lại đúng row.
-2. Truy vấn repository trong một partition với thứ tự thời gian giảm dần.
-3. Duyệt tiếp bằng `CassandraPageRequest`/paging state, tránh offset.
-4. Xử lý hai sự kiện cùng millisecond nhưng `event_id` khác nhau.
-5. Ghi thất bại hoặc đọc thiếu dữ liệu theo cấu hình consistency được chọn, nếu test cluster cho phép giả lập tình huống đó.
+1. Writing an entity to a table with `PRIMARY KEY ((device_id, event_day), event_time, event_id)` and reading back the exact row.
+2. Querying the repository within a partition in descending timestamp order.
+3. Paginating further using `CassandraPageRequest`/paging state, avoiding offsets.
+4. Handling two events with the same millisecond but different `event_id` values.
+5. Write failures or incomplete reads under the chosen consistency configuration, if the test cluster allows simulating that scenario.
 
-Các bài test này xác minh rằng dependency, mapping và hạ tầng phối hợp đúng trong thực tế; không chỉ kiểm tra Spring context khởi động.
+These tests verify that dependencies, mapping, and infrastructure work together properly in reality, not just that the Spring context starts up.
 
-## 10. Thêm phụ thuộc tùy chọn theo nhu cầu thực tế
+## 10. Adding Optional Dependencies Based on Actual Needs
 
-Không nên thêm tất cả starter “cho đủ bộ”. Mỗi phụ thuộc tăng classpath, thời gian build, bề mặt nâng cấp và có thể kích hoạt auto-configuration mới.
+Do not add every starter "just to be complete." Each dependency increases classpath size, build time, upgrade surface area, and may activate new auto-configuration.
 
-| Nhu cầu | Phụ thuộc thường gặp | Khi nào nên thêm |
+| Need | Common Dependency | When to Add |
 | --- | --- | --- |
-| Spring Data Cassandra dạng đồng bộ | `spring-boot-starter-data-cassandra` | Ứng dụng dùng repository/template thông thường |
-| Spring Data Cassandra reactive | `spring-boot-starter-data-cassandra-reactive` | Luồng reactive và Reactive Cassandra API được lựa chọn có chủ đích |
-| REST API Servlet/MVC | `spring-boot-starter-web` | Ứng dụng thực sự cần HTTP API theo mô hình MVC |
-| REST API reactive | `spring-boot-starter-webflux` | Ứng dụng có kiến trúc web reactive |
-| Metrics và health endpoint | `spring-boot-starter-actuator` | Cần quan sát tình trạng dịch vụ và kết nối |
-| Kiểm thử bằng container | `spring-boot-testcontainers` và module Testcontainers Cassandra | Cần integration test với Cassandra thật |
+| Synchronous Spring Data Cassandra | `spring-boot-starter-data-cassandra` | App uses standard repository/template |
+| Reactive Spring Data Cassandra | `spring-boot-starter-data-cassandra-reactive` | Reactive flows and Reactive Cassandra APIs are intentionally chosen |
+| Servlet/MVC REST API | `spring-boot-starter-web` | App genuinely needs an MVC-style HTTP API |
+| Reactive REST API | `spring-boot-starter-webflux` | App follows a reactive web architecture |
+| Metrics and health endpoints | `spring-boot-starter-actuator` | Need to observe service and connection health |
+| Container-based testing | `spring-boot-testcontainers` and Testcontainers Cassandra module | Need integration tests with real Cassandra |
 
-Reactive Cassandra không tự biến một `CassandraRepository` đồng bộ thành non-blocking. Nếu chuyển sang reactive, cần xem xét `ReactiveCassandraRepository`/`ReactiveCassandraTemplate` và luồng dữ liệu đầu-cuối. Việc thêm đồng thời starter đồng bộ và reactive có thể hợp lệ trong một số kiến trúc, nhưng hãy xác định rõ lý do và kiểm thử cách cấu hình các bean.
+Reactive Cassandra does not automatically turn a synchronous `CassandraRepository` into a non-blocking one. If switching to reactive, look at `ReactiveCassandraRepository`/`ReactiveCassandraTemplate` and end-to-end data flows. Including both synchronous and reactive starters simultaneously can be valid in certain architectures, but document the clear reason and test how beans are configured.
 
-Với module nhiều Gradle subproject, nên đặt chính sách version/repository thống nhất ở tầng build, còn mỗi subproject chỉ khai báo các starter mà nó thực sự sử dụng. Tránh mỗi module tự ghi một phiên bản Spring Data khác nhau.
+For multi-subproject Gradle builds, establish a unified version/repository policy at the build root, and let each subproject declare only the starters it actually uses. Avoid having each module specify a different Spring Data version.
 
-## 11. Kết nối, cấu hình và dependency ở các môi trường khác nhau
+## 11. Connections, Configuration, and Dependencies Across Environments
 
-Dự án thường có **local, test, staging, production**. Dependency build Java nên ổn định; thay đổi môi trường chủ yếu thông qua cấu hình và secret management.
+Projects typically have **local, test, staging, and production**. Java build dependencies should stay stable; environment differences are handled mainly through configuration and secret management.
 
-Ví dụ:
+Example:
 
 ~~~yaml
 # application-local.yml
@@ -440,7 +440,7 @@ spring:
 ~~~
 
 ~~~yaml
-# application-prod.yml (chỉ là khung, không lưu bí mật thực tế)
+# application-prod.yml (skeleton only, do not store real secrets)
 spring:
   cassandra:
     contact-points: cassandra-node.internal
@@ -450,28 +450,28 @@ spring:
     schema-action: none
 ~~~
 
-Sử dụng hệ quản lý secret hoặc biến môi trường cho tài khoản/mật khẩu, TLS trust material và thông tin nhạy cảm. Không commit password vào `application-prod.yml`. Cấu hình driver trong các phiên bản Boot khác nhau có thể thay đổi property name; khi nâng Boot, đối chiếu *configuration metadata* và release notes thay vì đoán property.
+Use a secret management system or environment variables for usernames/passwords, TLS trust material, and sensitive information. Do not commit passwords into `application-prod.yml`. Driver configuration property names can change across Boot versions; when upgrading Boot, cross-check *configuration metadata* and release notes rather than guessing property names.
 
-Hai ý dễ nhầm:
+Two easily confused points:
 
-- Đổi `contact-points` hoặc `keyspace-name` **không** cần một phiên bản Gradle dependency khác.
-- Nâng phiên bản Cassandra server **có thể** yêu cầu kiểm tra driver/protocol, nhưng vẫn nên đánh giá bằng matrix tương thích và integration test trước khi sửa dependency.
+- Changing `contact-points` or `keyspace-name` does **not** require a different Gradle dependency version.
+- Upgrading Cassandra server **may** require checking the driver/protocol, yet should still be evaluated via compatibility matrices and integration tests before changing dependencies.
 
-Nếu Cassandra sử dụng replication đa datacenter, consistency như `LOCAL_ONE` và `LOCAL_QUORUM` cần được thiết lập có chủ đích cho truy vấn. BOM không quyết định consistency thay ứng dụng. Thư viện chỉ cung cấp API để cấu hình lựa chọn đó; đáp án đúng phụ thuộc vào SLA, replication factor và mức độ chấp nhận đọc dữ liệu cũ.
+If Cassandra uses multi-datacenter replication, consistency levels such as `LOCAL_ONE` and `LOCAL_QUORUM` must be set intentionally per query. The BOM does not decide consistency for the application. The library only provides the API to configure that choice; the right answer depends on SLAs, replication factor, and tolerance for stale reads.
 
-## 12. Tái lập build và kiểm soát phụ thuộc gián tiếp
+## 12. Reproducible Builds and Controlling Transitive Dependencies
 
-BOM cố định nhiều phiên bản, nhưng **reproducible build** còn liên quan đến repository, wrapper, dependency overrides, cách công bố artifact và khóa dependency.
+The BOM pins many versions, but **reproducible builds** also involve repositories, the wrapper, dependency overrides, artifact publishing, and dependency locking.
 
-Các thực hành hữu ích:
+Useful practices:
 
-**Chốt wrapper và toolchain.** Commit tệp Wrapper đã được tạo từ nguồn đáng tin cậy; CI dùng wrapper cùng JDK đã chốt thay vì Gradle toàn cục trên máy agent.
+**Pin the wrapper and toolchain.** Commit Wrapper files generated from a trusted source; have CI use the wrapper with a pinned JDK instead of a global Gradle installation on the build agent.
 
-**Tránh phiên bản động.** Các cú pháp như `1.+`, `latest.integration` hoặc `SNAPSHOT` ngoài chủ đích làm build có thể thay đổi kết quả theo thời gian. `0.0.1-SNAPSHOT` trong ví dụ là **version của ứng dụng**, không phải dependency production cần resolve.
+**Avoid dynamic versions.** Syntax such as `1.+`, `latest.integration`, or unintended `SNAPSHOT` dependencies causes build results to vary over time. `0.0.1-SNAPSHOT` in the example is the **application's own version**, not a production dependency to resolve.
 
-**Kiểm soát repository.** Chỉ dùng các repository cần thiết và được tổ chức cho phép. Với artifact proxy nội bộ, cần xác định rõ nguồn upstream và chính sách lưu trữ để tránh vô tình đổi artifact khi một kho khác được ưu tiên.
+**Control repositories.** Use only repositories that are necessary and approved by the organization. With internal artifact proxies, clearly define upstream sources and retention policies to prevent silently swapping artifacts when another repo takes precedence.
 
-**Kiểm tra dependency locking khi cần.** Gradle hỗ trợ ghi kết quả version resolution vào lockfile để giảm bất ngờ khi dependency graph thay đổi. Ví dụ cấu hình Groovy DSL:
+**Consider dependency locking when needed.** Gradle supports writing version resolution results into lockfiles to reduce surprises when the dependency graph shifts. Groovy DSL example:
 
 ~~~groovy
 dependencyLocking {
@@ -479,55 +479,55 @@ dependencyLocking {
 }
 ~~~
 
-Khóa dependency cần được tạo/cập nhật bằng quy trình có review khi nâng cấp. Lockfile không thay thế BOM: BOM đưa ra phiên bản được quản lý, lockfile ghi nhận phiên bản **đã được resolve** trong cấu hình được khóa. Không nên bật locking rồi bỏ quên các lockfile khi điều chỉnh dependency.
+Dependency locks should be generated/updated through a reviewed process during upgrades. A lockfile does not replace a BOM: the BOM provides managed versions, while the lockfile records the **resolved** versions in locked configurations. Do not enable locking and then forget to update lockfiles when adjusting dependencies.
 
-**Bảo mật supply chain.** Kiểm tra nguồn plugin và thư viện, theo dõi CVE/security advisory, dùng dependency verification/checksum khi chính sách tổ chức yêu cầu, và phân biệt lỗ hổng ở build tool, runtime library và Cassandra server. Sửa bằng một thay đổi có kiểm chứng, tránh ép nâng duy nhất driver làm lệch toàn bộ bộ thư viện.
+**Supply chain security.** Verify plugin and library sources, track CVEs/security advisories, use dependency verification/checksums when organizational policy requires it, and distinguish vulnerabilities in build tools, runtime libraries, and Cassandra server. Remediate with verified changes rather than force-upgrading only the driver and skewing the entire library stack.
 
-## 13. Nâng cấp Spring Boot mà không phá hỏng Spring Data Cassandra
+## 13. Upgrading Spring Boot Without Breaking Spring Data Cassandra
 
-Một quy trình nâng cấp có kiểm soát nên theo thứ tự:
+A controlled upgrade process should follow this order:
 
-1. **Đọc phạm vi thay đổi.** Chọn target Boot version được hỗ trợ; xem release notes, thay đổi Spring Data, Gradle/JDK requirement, Java driver và property deprecations.
-2. **Chốt điểm xuất phát.** Ghi phiên bản Boot plugin, Gradle Wrapper, JDK, runtimeClasspath, phiên bản Cassandra server và kết quả test hiện tại.
-3. **Nâng version tại đúng nguồn sự thật.** Nếu dùng plugin `io.spring.dependency-management`, cập nhật Boot plugin rồi kiểm tra BOM mới; nếu dùng Gradle `platform`, cập nhật cả Boot plugin và tọa độ BOM cùng version.
-4. **Xem lại overrides.** Loại những override không còn cần thiết; kiểm tra artifact bị loại trừ hoặc version constraint tự đặt.
-5. **Giải quyết lại graph.** Chạy `dependencies` và `dependencyInsight` để kiểm tra Spring Data Cassandra, driver và test libraries.
-6. **Build và kiểm thử.** Chạy compile, unit test và integration test với Cassandra server version mà hệ thống vận hành thực tế sử dụng. Kiểm tra query, paging state, consistency và driver connection settings.
-7. **Canary/rollout.** Quan sát tỷ lệ lỗi, latency p95/p99, số kết nối, timeout và tài nguyên. Nếu có vấn đề, rollback cả artifact lẫn config liên quan.
+1. **Read the scope of changes.** Select a supported target Boot version; review release notes, Spring Data changes, Gradle/JDK requirements, Java driver changes, and property deprecations.
+2. **Record the baseline.** Note the Boot plugin version, Gradle Wrapper, JDK, `runtimeClasspath`, Cassandra server version, and current test results.
+3. **Bump versions at the single source of truth.** If using `io.spring.dependency-management`, update the Boot plugin and inspect the new BOM; if using Gradle `platform`, update both the Boot plugin and the BOM coordinates to the same version.
+4. **Review overrides.** Remove overrides that are no longer needed; inspect excluded artifacts or manually set version constraints.
+5. **Re-resolve the graph.** Run `dependencies` and `dependencyInsight` to verify Spring Data Cassandra, the driver, and test libraries.
+6. **Build and test.** Run compilation, unit tests, and integration tests against the Cassandra server version actually used in operations. Verify queries, paging state, consistency, and driver connection settings.
+7. **Canary/rollout.** Monitor error rates, p95/p99 latency, connection counts, timeouts, and resources. If issues arise, roll back both artifacts and related config.
 
-Không nên nâng Cassandra server, Boot, driver override và Gradle Wrapper cùng một lúc nếu không có lý do bắt buộc: khó phân định nguyên nhân khi xảy ra lỗi. Khi có yêu cầu bảo mật gấp, nhóm có thể phải nâng nhanh hơn, nhưng vẫn cần kiểm tra classpath và một tập smoke/integration test trọng yếu.
+Avoid upgrading Cassandra server, Boot, driver overrides, and the Gradle Wrapper all at once unless strictly necessary: it makes root-causing failures difficult. Under urgent security demands, the team may move faster, but must still check the classpath and a critical set of smoke/integration tests.
 
-### Bảng dấu hiệu thường gặp sau nâng cấp
+### Common Post-Upgrade Symptoms Table
 
-| Hiện tượng | Nguồn gây lỗi hay gặp | Hướng xử lý |
+| Symptom | Common Root Cause | How to Address |
 | --- | --- | --- |
-| Gradle không chạy với JDK hiện có | Không tương thích Gradle/JDK | Kiểm tra yêu cầu wrapper và runtime JDK |
-| Thiếu method trong thư viện Spring | Version Spring Framework/Spring Data bị override | Dọn version thủ công, soi `dependencyInsight` |
-| Code import driver cũ không biên dịch | Thay đổi Java driver API/package | Đối chiếu API của driver đang được Boot quản lý |
-| Connection fail sau nâng | Driver settings, TLS, protocol, datacenter | Kiểm tra config/migration guide và kết nối thực tế |
-| Repository trả sai kiểu page | Khác biệt API paging/repository | Kiểm tra release notes và test phân trang, dùng `CassandraPageRequest` phù hợp |
-| Build chạy local nhưng hỏng trên CI | Khác Gradle/JDK, repository hoặc lockfile | Dùng wrapper/toolchain, kiểm tra dependency resolution ở CI |
+| Gradle will not run with current JDK | Gradle/JDK incompatibility | Check wrapper requirements and runtime JDK |
+| Missing method in Spring library | Spring Framework/Spring Data version overridden | Clean up manual versions, inspect `dependencyInsight` |
+| Old driver import code fails to compile | Java driver API/package changes | Check API of the driver currently managed by Boot |
+| Connection fails after upgrade | Driver settings, TLS, protocol, datacenter | Check config/migration guides and real connectivity |
+| Repository returns wrong page type | Paging/repository API differences | Review release notes, test pagination, use appropriate `CassandraPageRequest` |
+| Build passes locally but fails on CI | Different Gradle/JDK, repository, or lockfile | Use wrapper/toolchain, verify CI dependency resolution |
 
-## 14. Thực hành: thêm và xác minh phụ thuộc từ đầu
+## 14. Hands-On Practice: Adding and Verifying Dependencies from Scratch
 
-Giả sử nhóm xây màn hình “50 sự kiện mới nhất theo thiết bị và ngày UTC”. Làm theo checklist thực hành:
+Suppose the team is building a screen for the "50 latest events by device and UTC day." Follow this hands-on checklist:
 
-### Bước 1: Khởi tạo build
+### Step 1: Initialize the Build
 
-Tạo `settings.gradle` và `build.gradle` như mục 4; chọn bộ phiên bản được hỗ trợ; không thêm version riêng cho Spring Data Cassandra/Java driver.
+Create `settings.gradle` and `build.gradle` as in section 4; pick a supported version set; do not add separate versions for Spring Data Cassandra or the Java driver.
 
-### Bước 2: Xem dependency graph trước khi viết entity
+### Step 2: Inspect the Dependency Graph Before Writing Entities
 
 ~~~bash
 ./gradlew dependencyInsight --dependency spring-data-cassandra --configuration runtimeClasspath
 ./gradlew dependencyInsight --dependency java-driver-core --configuration runtimeClasspath
 ~~~
 
-Ghi lại artifact và resolved version. Nếu không thấy dependency mong đợi, kiểm tra starter và cấu hình `runtimeClasspath` thay vì thêm ngẫu nhiên nhiều thư viện.
+Record the artifacts and resolved versions. If the expected dependencies do not appear, check the starter and `runtimeClasspath` configuration instead of adding random libraries.
 
-### Bước 3: Tạo schema Cassandra theo truy vấn
+### Step 3: Create the Cassandra Schema Driven by Queries
 
-Dành cho demo local, ví dụ giản lược:
+For a local demo, a simplified example:
 
 ~~~sql
 CREATE KEYSPACE IF NOT EXISTS telemetry
@@ -544,7 +544,7 @@ CREATE TABLE IF NOT EXISTS telemetry.device_events (
 ) WITH CLUSTERING ORDER BY (event_time DESC, event_id ASC);
 ~~~
 
-`SimpleStrategy` và RF=1 chỉ phù hợp môi trường một node để học; production thường cần `NetworkTopologyStrategy` với RF dựa trên topology và mức chịu lỗi. Một ngày UTC là bucket để tránh partition tồn tại vô hạn. Truy vấn timeline phải cung cấp cả `device_id` và `event_day`, ví dụ:
+`SimpleStrategy` and RF=1 are only suitable for a single-node learning environment; production typically requires `NetworkTopologyStrategy` with an RF based on topology and fault-tolerance targets. A UTC day serves as a bucket to avoid unbounded partitions. Timeline queries must supply both `device_id` and `event_day`, for example:
 
 ~~~sql
 SELECT event_time, event_id, kind, payload
@@ -554,11 +554,11 @@ WHERE device_id = 22222222-2222-4222-8222-222222222222
 LIMIT 50;
 ~~~
 
-BOM không liên quan đến việc Cassandra có thể chạy CQL này nhanh hay chậm; hiệu năng dựa vào phân vùng, clustering, phân bố dữ liệu và tải thực tế.
+The BOM has nothing to do with how fast or slow Cassandra executes this CQL; performance depends on partitioning, clustering, data distribution, and actual workload.
 
-### Bước 4: Cấu hình kết nối, build và smoke test
+### Step 4: Configure Connection, Build, and Smoke Test
 
-Đặt `application.yml` từ mục 7, kiểm tra tên datacenter/keyspace, rồi chạy:
+Place `application.yml` from section 7, verify the datacenter/keyspace name, then run:
 
 ~~~bash
 ./gradlew compileJava
@@ -566,33 +566,33 @@ BOM không liên quan đến việc Cassandra có thể chạy CQL này nhanh ha
 ./gradlew bootRun
 ~~~
 
-Ứng dụng có thể khởi động khi Cassandra chưa sẵn sàng tùy cấu hình/bean được khởi tạo, nhưng thao tác kết nối/truy vấn thật sẽ thất bại nếu cluster không truy cập được. Với bài smoke test có giá trị, phải thực hiện một truy vấn repository hoặc `CassandraTemplate` trên partition mẫu và kiểm tra kết quả, không chỉ thấy dòng log “Started”.
+The application might start even when Cassandra is not yet ready depending on configuration and initialized beans, but actual connection/query operations will fail if the cluster is unreachable. For a meaningful smoke test, execute a repository or `CassandraTemplate` query on a sample partition and inspect the result rather than just seeing a "Started" log line.
 
-### Bước 5: Thử thay đổi phụ thuộc và giải thích hệ quả
+### Step 5: Test a Dependency Change and Explain Its Impact
 
-Giả sử có người đề xuất thêm `com.datastax.oss:java-driver-core` với version được ghim. Trước khi chấp nhận, hãy trả lời: starter đã kéo driver chưa, version nào được resolve, vì sao cần override, và test nào chứng minh Spring Data Cassandra tương thích? Từ đó đề xuất nâng Boot hoặc giữ BOM mặc định khi chưa có yêu cầu chính đáng.
+Suppose someone proposes adding `com.datastax.oss:java-driver-core` with a pinned version. Before accepting, answer: has the starter already pulled in the driver, what version is resolved, why is an override needed, and which tests prove Spring Data Cassandra is compatible? From there, propose upgrading Boot or keeping the default BOM when there is no valid requirement.
 
-## 15. Bài tập tự đánh giá
+## 15. Self-Assessment Exercises
 
-**Bài A — Chẩn đoán phiên bản.** Một dự án có Boot plugin 3.5.0, starter Cassandra không ghi version và `spring-data-cassandra` bị ghim riêng một phiên bản cũ. Hãy giải thích vì sao có rủi ro, dùng lệnh nào tìm phiên bản thực tế và cách sửa nhỏ nhất.
+**Exercise A — Version Diagnosis.** A project uses Boot plugin 3.5.0, an unversioned Cassandra starter, and `spring-data-cassandra` pinned separately to an older version. Explain why this is risky, which command finds the actual resolved version, and the minimal fix.
 
-**Bài B — Đọc classpath.** `compileJava` chạy thành công nhưng `bootRun` báo `NoSuchMethodError` liên quan Java driver. Chỉ ra cách dùng `dependencyInsight --configuration runtimeClasspath` để tìm đường dependency và vì sao không nên thử đổi ngẫu nhiên `spring.cassandra.contact-points`.
+**Exercise B — Reading the Classpath.** `compileJava` succeeds, but `bootRun` throws a `NoSuchMethodError` related to the Java driver. Show how to use `dependencyInsight --configuration runtimeClasspath` to trace the dependency path and why you should not randomly change `spring.cassandra.contact-points`.
 
-**Bài C — Build tái lập.** Đội phát triển dùng Gradle toàn cục trên mỗi máy, một dependency dùng `1.+` và test local khác CI. Hãy xây đề xuất tối thiểu gồm Gradle Wrapper, Java toolchain, version pin/BOM và cách kiểm soát dependency động.
+**Exercise C — Reproducible Builds.** The dev team uses a global Gradle install on each machine, one dependency uses `1.+`, and local tests behave differently from CI. Write a minimal proposal covering the Gradle Wrapper, Java toolchain, version pinning/BOM, and how to control dynamic dependencies.
 
-**Bài D — Kiểm thử Cassandra.** Viết kế hoạch test phân biệt unit test với integration test. Hãy nêu vì sao một mock repository có thể xác nhận logic tính bucket ngày UTC nhưng không chứng minh CQL partition key, sorting trong Cassandra hay paging state hoạt động đúng.
+**Exercise D — Testing Cassandra.** Write a test plan distinguishing unit tests from integration tests. Explain why a mock repository can verify UTC day-bucketing logic but cannot prove that the CQL partition key, Cassandra sorting, or paging state work properly.
 
-**Bài E — Nâng cấp an toàn.** Khi cần nâng Spring Boot, hãy lập danh sách các thành phần phải đối chiếu: Gradle Wrapper, JDK, Spring Data Cassandra, Java driver, Cassandra server, Testcontainers và cấu hình. Chọn tối thiểu ba phép kiểm thử cần chạy trước rollout.
+**Exercise E — Safe Upgrades.** When needing to upgrade Spring Boot, list all components that must be cross-checked: Gradle Wrapper, JDK, Spring Data Cassandra, Java driver, Cassandra server, Testcontainers, and configuration. Choose at least three checks to run before rollout.
 
-**Đạt yêu cầu khi** bạn có thể viết cấu hình build chuẩn với một nguồn quản lý phiên bản rõ ràng, giải thích đường đi của dependency, đọc được resolved versions bằng Gradle, phân biệt lỗi build và lỗi kết nối Cassandra, và lập được kế hoạch kiểm thử/nâng cấp có thể tái hiện.
+**You pass when** you can write a standard build configuration with one clear source of version management, explain dependency paths, read resolved versions using Gradle, distinguish build errors from Cassandra connection errors, and put together a reproducible test/upgrade plan.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Boot — Gradle Plugin](https://docs.spring.io/spring-boot/gradle-plugin/index.html): cấu hình plugin, đóng gói và sử dụng dependency management.
-- [Spring Boot — Dependency Versions](https://docs.spring.io/spring-boot/appendix/dependency-versions/index.html): phiên bản thư viện Spring Boot quản lý.
-- [Spring Boot — Cassandra](https://docs.spring.io/spring-boot/reference/data/nosql.html): starter và các thuộc tính kết nối Cassandra.
-- [Spring Data Cassandra — Reference](https://docs.spring.io/spring-data/cassandra/reference/): repository, `CassandraTemplate`, mapping và truy vấn.
-- [Gradle — Dependency Management](https://docs.gradle.org/current/userguide/dependency_management.html): BOM/platform, dependency resolution và constraints.
-- [Gradle — Dependency Locking](https://docs.gradle.org/current/userguide/dependency_locking.html): quy trình ghi và cập nhật lockfile.
-- [Gradle — Wrapper](https://docs.gradle.org/current/userguide/gradle_wrapper.html): chạy build với Gradle version đã chọn.
-- [Testcontainers — Cassandra Module](https://java.testcontainers.org/modules/databases/cassandra/): integration test với Cassandra container.
+- [Spring Boot — Gradle Plugin](https://docs.spring.io/spring-boot/gradle-plugin/index.html): plugin configuration, packaging, and using dependency management.
+- [Spring Boot — Dependency Versions](https://docs.spring.io/spring-boot/appendix/dependency-versions/index.html): library versions managed by Spring Boot.
+- [Spring Boot — Cassandra](https://docs.spring.io/spring-boot/reference/data/nosql.html): starter and Cassandra connection properties.
+- [Spring Data Cassandra — Reference](https://docs.spring.io/spring-data/cassandra/reference/): repositories, `CassandraTemplate`, mapping, and queries.
+- [Gradle — Dependency Management](https://docs.gradle.org/current/userguide/dependency_management.html): BOM/platform, dependency resolution, and constraints.
+- [Gradle — Dependency Locking](https://docs.gradle.org/current/userguide/dependency_locking.html): workflow for generating and updating lockfiles.
+- [Gradle — Wrapper](https://docs.gradle.org/current/userguide/gradle_wrapper.html): running builds with a chosen Gradle version.
+- [Testcontainers — Cassandra Module](https://java.testcontainers.org/modules/databases/cassandra/): integration testing with Cassandra containers.

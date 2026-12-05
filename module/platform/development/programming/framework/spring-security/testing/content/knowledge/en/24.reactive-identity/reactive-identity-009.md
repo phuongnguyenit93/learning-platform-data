@@ -1,23 +1,23 @@
-# Giữ danh tính độc lập giữa các request được tạo từ client
+# Keeping Identity Independent Across Client-Generated Requests
 
-Trong Spring Security Reactive, mỗi HTTP request phải được xử lý với **danh tính của chính request đó**. Khi dùng `WebTestClient` và `spring-security-test`, bạn có thể tạo các request mang `alice`, `bob` hoặc anonymous trong cùng một bộ kiểm thử. Nếu vô tình gắn authentication của một người dùng lên client dùng chung, sử dụng nhầm `SecurityContextHolder` dạng ThreadLocal hoặc cache kết quả phụ thuộc danh tính, test rất dễ cho kết quả sai: request của `bob` có thể được nhận diện như `alice`.
+In Spring Security Reactive, each HTTP request must be processed with **the identity of that request itself**. When using `WebTestClient` and `spring-security-test`, you can issue requests carrying `alice`, `bob`, or anonymous within the same test suite. If you accidentally attach one user's authentication to a shared client, mistakenly use ThreadLocal `SecurityContextHolder`, or cache identity-dependent results, tests can easily give wrong results: `bob`'s request might be recognized as `alice`.
 
-Bài học thuộc module **SPRING_SECURITY_TESTING**, tập trung vào kiểm chứng xác thực, phân quyền và bảo vệ HTTP với `WebTestClient`. Chủ đề chính là **giữ danh tính độc lập giữa các request được tạo từ client**, trước hết với `mockUser()`, sau đó với `mockJwt()`, Bearer token giả qua decoder, và `ReactiveSecurityContextHolder`. Mục tiêu là tạo test chứng minh cả đường cho phép lẫn đường từ chối, đồng thời chứng minh client dùng chung không mang authentication còn sót lại.
+This lesson belongs to the **SPRING_SECURITY_TESTING** module, focusing on verifying authentication, authorization, and HTTP protection with `WebTestClient`. The main topic is **keeping identity independent across client-generated requests**, first with `mockUser()`, then with `mockJwt()`, mocked Bearer tokens through a decoder, and `ReactiveSecurityContextHolder`. The goal is to build tests that prove both allowed and denied paths, while proving that a shared client carries no leftover authentication.
 
-## 1. Ranh giới danh tính trong ứng dụng Reactive
+## 1. Identity Boundaries in a Reactive Application
 
-Với ứng dụng Servlet, lập trình viên thường gặp `SecurityContextHolder` gắn với thread đang xử lý request. Trong ứng dụng WebFlux, nhiều bước của cùng một pipeline có thể chạy trên những thread khác nhau. Spring Security Reactive cung cấp `ReactiveSecurityContextHolder`, dựa trên **Reactor Context được gắn với subscription**, để lấy `Authentication` đúng ở các bước reactive.
+In Servlet applications, developers commonly encounter `SecurityContextHolder` bound to the thread handling the request. In a WebFlux application, multiple steps of the same pipeline can execute on different threads. Spring Security Reactive provides `ReactiveSecurityContextHolder`, backed by **the Reactor Context bound to the subscription**, to retrieve the right `Authentication` at reactive steps.
 
-Hình dung ba request được phát từ một `WebTestClient` cơ sở:
+Imagine three requests sent from a base `WebTestClient`:
 
 ```mermaid
 sequenceDiagram
     participant Test
-    participant Base as WebTestClient cơ sở
-    participant Alice as Client cho alice
-    participant Bob as Client cho bob
+    participant Base as Base WebTestClient
+    participant Alice as Client for alice
+    participant Bob as Client for bob
     participant App as WebFlux Security
-    Test->>Base: Tạo WebTestClient + springSecurity()
+    Test->>Base: Create WebTestClient + springSecurity()
     Test->>Alice: base.mutateWith(mockUser("alice"))
     Test->>Bob: base.mutateWith(mockUser("bob"))
     Alice->>App: GET /api/me
@@ -30,22 +30,22 @@ sequenceDiagram
     App-->>Base: 401 Unauthorized
 ```
 
-Việc thử **alice → bob → alice → anonymous** là chủ ý: một test chỉ gọi `alice` rồi khẳng định `200` chưa thể chứng minh danh tính không bị rò rỉ giữa các request.
+Testing **alice → bob → alice → anonymous** is deliberate: a test calling only `alice` and asserting `200` cannot prove identity does not leak across requests.
 
-| Thành phần | Phạm vi | Hành vi cần giữ |
+| Component | Scope | Behavior to Preserve |
 | --- | --- | --- |
-| `WebTestClient` cơ sở | Cấu hình HTTP, codec và security test cho nhiều request | Không mang user cụ thể nếu muốn dùng cho nhiều danh tính |
-| `client.mutateWith(mockUser(...))` | Cấu hình authentication kiểm thử trên client dẫn xuất | Danh tính của client dẫn xuất không tự sửa client cơ sở |
-| `SecurityWebFilterChain` | Pipeline xử lý request reactive | Xác thực và phân quyền cho từng request |
-| `ReactiveSecurityContextHolder` | Reactor Context của subscription | Trả authentication thuộc subscription hiện tại |
-| `@WithMockUser` | Authentication giả ở phạm vi method test được cấu hình | Chỉ dùng cho đúng ca test; tránh thiết lập ở class khi cần anonymous |
-| `Jwt/opaqueToken helpers` | Authentication giả cho JWT hoặc opaque token | Không xác minh token thật bằng mật mã hay introspection |
+| Base `WebTestClient` | HTTP, codecs, and security test config for multiple requests | Carries no specific user when meant for multiple identities |
+| `client.mutateWith(mockUser(...))` | Test authentication config on a derived client | Derived client's identity does not mutate the base client |
+| `SecurityWebFilterChain` | Reactive request processing pipeline | Authenticates and authorizes per request |
+| `ReactiveSecurityContextHolder` | Subscription's Reactor Context | Returns the authentication belonging to the current subscription |
+| `@WithMockUser` | Mocked authentication scoped to configured test method | Use only for the exact test case; avoid class-level setup when anonymous is needed |
+| `Jwt/opaqueToken helpers` | Mocked authentication for JWT or opaque tokens | Does not verify real tokens cryptographically or via introspection |
 
-**Nguyên tắc:** khi muốn thử nhiều danh tính, hãy tạo **client dẫn xuất riêng** hoặc đặt credential riêng trên từng request. Luôn có một ca anonymous/không có quyền để kiểm tra ranh giới.
+**Principle:** when testing multiple identities, create **separate derived clients** or set credentials per request. Always include an anonymous/unauthorized case to check the boundary.
 
-## 2. Tạo ứng dụng WebFlux tối thiểu để đọc danh tính
+## 2. Building a Minimal WebFlux App to Read Identity
 
-Ví dụ dùng Java 17+, Spring Boot 3.x, Spring WebFlux, Spring Security, Reactor và JUnit 5. Các đoạn Java bỏ `package`/`import` cho dễ tập trung vào cơ chế. Dự án kiểm thử cần có Spring Security Test.
+Examples use Java 17+, Spring Boot 3.x, Spring WebFlux, Spring Security, Reactor, and JUnit 5. Java snippets omit `package`/`import` to focus on mechanics. The test project requires Spring Security Test.
 
 ```groovy
 dependencies {
@@ -57,9 +57,9 @@ dependencies {
 }
 ```
 
-### 2.1. Controller lấy identity từ Reactor Context
+### 2.1. Controller Reading Identity from Reactor Context
 
-Ta tạo endpoint `/api/me` để trả tên người dùng hiện tại và endpoint `/api/reports` để minh họa phân quyền theo authority.
+We create `/api/me` to return the current user's name and `/api/reports` to illustrate authority-based authorization.
 
 ```java
 record IdentityView(String username, List<String> authorities) {}
@@ -88,11 +88,11 @@ class IdentityController {
 }
 ```
 
-`ReactiveSecurityContextHolder.getContext()` đọc từ **Reactor Context** của request đang chạy. Đừng tạo một biến `static Authentication currentUser`, `AtomicReference<Authentication>` dùng chung hoặc gắn danh tính vào field của singleton controller. Các cách đó làm request của người này có thể ghi đè trạng thái request của người khác.
+`ReactiveSecurityContextHolder.getContext()` reads from the **Reactor Context** of the running request. Never create a `static Authentication currentUser` variable, a shared `AtomicReference<Authentication>`, or store identity in a singleton controller field. Those patterns let one user's request overwrite another's state.
 
-Nếu muốn xử lý anonymous ngay trong controller, cần định nghĩa hành vi khi context không có authentication (chẳng hạn `switchIfEmpty(...)`). Trong ví dụ này `/api/me` yêu cầu đã xác thực, nên anonymous bị chặn bởi security chain trước khi vào controller.
+If you want to handle anonymous directly in the controller, define behavior when the context has no authentication (e.g., `switchIfEmpty(...)`). In this example `/api/me` requires authentication, so anonymous is blocked by the security chain before reaching the controller.
 
-### 2.2. SecurityWebFilterChain áp dụng cho từng request
+### 2.2. SecurityWebFilterChain Applied per Request
 
 ```java
 @Configuration(proxyBeanMethods = false)
@@ -115,13 +115,13 @@ class IdentitySecurityConfig {
 }
 ```
 
-Ví dụ chọn `httpBasic()` để HTTP entry point của request anonymous được xác định rõ: `GET /api/me` không có authentication trả `401 Unauthorized`. User đã được xác thực nhưng thiếu `SCOPE_reports.read` sẽ nhận `403 Forbidden` khi gọi `/api/reports`.
+The example chooses `httpBasic()` so the HTTP entry point for anonymous requests is well-defined: `GET /api/me` without authentication returns `401 Unauthorized`. An authenticated user lacking `SCOPE_reports.read` receives `403 Forbidden` when calling `/api/reports`.
 
-`mockUser()` mô phỏng authentication đã có, nên trong test này **không xác minh mật khẩu HTTP Basic**. Khi cần kiểm tra xử lý credential thật, phải gửi Authorization header và có `ReactiveAuthenticationManager`/user store thực trong phạm vi test.
+`mockUser()` simulates an already-present authentication, so in this test it **does not verify HTTP Basic passwords**. When testing real credential handling, send an Authorization header with a real `ReactiveAuthenticationManager`/user store in test scope.
 
-## 3. Thiết lập WebTestClient và tạo client dẫn xuất cho từng người
+## 3. Setting Up WebTestClient and Creating Derived Clients per User
 
-Với `@WebFluxTest`, đưa cấu hình bảo mật vào slice bằng `@Import`. Nếu dùng client do Spring Boot tự cấp qua `@Autowired WebTestClient`, phải bảo đảm cấu hình kiểm thử đã gắn Spring Security. Ví dụ sau **tạo client cơ sở rõ ràng** để dễ quan sát phạm vi:
+With `@WebFluxTest`, bring the security config into the slice using `@Import`. If using Boot's auto-configured `@Autowired WebTestClient`, ensure test configuration integrates Spring Security. The example below **explicitly creates a base client** so scoping is easy to observe:
 
 ```java
 @WebFluxTest(controllers = IdentityController.class)
@@ -169,7 +169,7 @@ class IdentityIsolationTest {
             .expectBody()
             .jsonPath("$.username").isEqualTo("bob");
 
-        // Gọi lại alice sau bob để phát hiện identity bị ghi đè.
+        // Call alice again after bob to detect overwritten identity.
         aliceClient.get()
             .uri("/api/me")
             .exchange()
@@ -177,7 +177,7 @@ class IdentityIsolationTest {
             .expectBody()
             .jsonPath("$.username").isEqualTo("alice");
 
-        // Client cơ sở không được vô tình kế thừa identity.
+        // Base client must not accidentally inherit an identity.
         baseClient.get()
             .uri("/api/me")
             .exchange()
@@ -186,20 +186,20 @@ class IdentityIsolationTest {
 }
 ```
 
-Các helper `springSecurity()` và `mockUser()` ở đây nằm trong `org.springframework.security.test.web.reactive.server.SecurityMockServerConfigurers`. `.apply(springSecurity())` gắn kiểm thử vào WebFlux security configuration; `.mutateWith(mockUser(...))` tạo biến thể client với authentication tương ứng.
+The helpers `springSecurity()` and `mockUser()` here reside in `org.springframework.security.test.web.reactive.server.SecurityMockServerConfigurers`. `.apply(springSecurity())` integrates testing with the WebFlux security configuration; `.mutateWith(mockUser(...))` creates a client variant with the corresponding authentication.
 
-Điểm cần nhớ:
+Key takeaways:
 
-- `baseClient` được dựng mới ở `@BeforeEach`, dùng như nền tảng cho các case trong một test.
-- `aliceClient` và `bobClient` được dẫn xuất từ **cùng một baseClient** bằng các lời gọi `mutateWith(...)` riêng biệt.
-- Sau khi gọi request của `bob`, request của `alice` vẫn phải trả `alice`.
-- Request từ `baseClient` không mang authentication giả, nên phải bị từ chối theo policy ví dụ.
+- `baseClient` is freshly built in `@BeforeEach`, serving as the foundation for cases in a test.
+- `aliceClient` and `bobClient` are derived from **the same baseClient** through separate `mutateWith(...)` calls.
+- After running `bob`'s request, `alice`'s request must still return `alice`.
+- Requests from `baseClient` carry no mocked authentication, so they must be denied under the example policy.
 
-Không cần lưu `aliceClient` hoặc `bobClient` vào field `static` để chia sẻ giữa các test; tạo chúng gần nơi sử dụng giúp phạm vi danh tính dễ đọc và dễ kiểm soát.
+There is no need to store `aliceClient` or `bobClient` in a `static` field to share across tests; creating them close to usage makes identity scope easy to read and control.
 
-### 3.1. Kiểm chứng danh tính và authority cùng lúc
+### 3.1. Verifying Identity and Authorities Simultaneously
 
-Khi JSON trả về danh sách authorities, có thể khẳng định:
+When JSON returns the authority list, you can assert:
 
 ```java
 aliceClient.get()
@@ -211,13 +211,13 @@ aliceClient.get()
     .jsonPath("$.authorities[0]").isEqualTo("SCOPE_reports.read");
 ```
 
-Test này xác nhận cả tên và authority hiện diện trong `SecurityContext`. Nó vẫn chỉ sử dụng authentication giả do helper tạo. Để kiểm tra một OAuth2 Resource Server có thực sự ánh xạ scope từ JWT/opaque token hay không, cần test riêng cho converter/introspector/decoder.
+This test confirms both name and authority are present in `SecurityContext`. It still uses only mocked authentication generated by the helper. To verify whether an OAuth2 Resource Server actually maps scopes from a JWT/opaque token, write separate tests for the converter/introspector/decoder.
 
-## 4. Kiểm tra quyền của hai request không chồng lên nhau
+## 4. Verifying Permissions of Two Requests Do Not Overlap
 
-Bài kiểm thử ở mục 3 kiểm tra **identity**; bước tiếp theo kiểm tra **authority**. Một người có quyền đọc reports không được làm một client khác cũng có quyền đó.
+The test in section 3 verifies **identity**; the next step verifies **authority**. One user having permission to read reports must not cause another client to also have that permission.
 
-Bổ sung vào `IdentityIsolationTest`:
+Add to `IdentityIsolationTest`:
 
 ```java
 @Test
@@ -258,21 +258,21 @@ void authorityFromReaderDoesNotLeakToViewer() {
 }
 ```
 
-Ma trận mong đợi:
+Expected matrix:
 
-| Request | Authentication | Authority | Kết quả |
+| Request | Authentication | Authority | Result |
 | --- | --- | --- | --- |
 | Alice GET `/api/me` | `alice` | `SCOPE_reports.read` | `200`, body `alice` |
 | Bob GET `/api/me` | `bob` | `SCOPE_profile.read` | `200`, body `bob` |
 | Alice GET `/api/reports` | `alice` | `SCOPE_reports.read` | `200` |
 | Bob GET `/api/reports` | `bob` | `SCOPE_profile.read` | `403` |
-| Base client GET `/api/reports` | Anonymous | Không | `401` |
+| Base client GET `/api/reports` | Anonymous | None | `401` |
 
-Nếu test `bob` trả `200`, có thể client/bảo mật test bị chia sẻ authentication, policy đã bị vô hiệu hóa hoặc endpoint không áp dụng chain như mong đợi. Hãy kiểm tra security configuration đã được `@Import` và client đã `.apply(springSecurity())`, đồng thời thử negative case trước khi nghi ngờ lỗi của Reactor Context.
+If `bob`'s test returns `200`, the test client/security may be sharing authentication, the policy may be disabled, or the endpoint may not be passing through the expected chain. Verify the security configuration is `@Import`ed and the client has `.apply(springSecurity())`, and test a negative case before suspecting a Reactor Context bug.
 
-## 5. Một client dùng chung có thể gây test phụ thuộc thứ tự thế nào?
+## 5. How Can a Shared Client Cause Order-Dependent Tests?
 
-Ví dụ dễ tạo ra **trạng thái gây hiểu nhầm**:
+An example prone to creating **misleading state**:
 
 ```java
 class FragileTest {
@@ -280,13 +280,13 @@ class FragileTest {
     private WebTestClient client;
 
     void signInAsAlice() {
-        // Field dùng chung bị thay bằng client đã gắn alice.
+        // Shared field is overwritten with client carrying alice.
         client = client.mutateWith(mockUser("alice"));
     }
 
     void testBob() {
-        // Nếu dùng lại field này mà quên cấu hình bob,
-        // request vẫn mang authentication của alice.
+        // If reusing this field and forgetting to configure bob,
+        // the request still carries alice's authentication.
         client.get()
             .uri("/api/me")
             .exchange();
@@ -294,9 +294,9 @@ class FragileTest {
 }
 ```
 
-Đây là rủi ro ở **mã tổ chức test**: gán lại biến giữ client dẫn xuất rồi dùng nó cho một người khác. Không nên diễn giải rằng bản thân `mutateWith(...)` sửa toàn cục `SecurityContext` của mọi request. Điểm cần tránh là **làm mất client cơ sở hoặc truyền nhầm client có danh tính**.
+This is a risk in **test organization code**: reassigning a variable holding a derived client and reusing it for another user. Do not interpret this as `mutateWith(...)` itself globally modifying `SecurityContext` for all requests. What to avoid is **losing the base client or passing the wrong identity-bound client**.
 
-Thiết kế rõ ràng hơn:
+A clearer design:
 
 ```java
 WebTestClient alice = baseClient.mutateWith(mockUser("alice"));
@@ -306,7 +306,7 @@ alice.get().uri("/api/me").exchange();
 bob.get().uri("/api/me").exchange();
 ```
 
-Hoặc tạo đối tượng dẫn xuất tại ngay chỗ dùng nếu mỗi danh tính chỉ cần một request:
+Or create the derived instance inline at the call site if each identity needs only one request:
 
 ```java
 baseClient.mutateWith(mockUser("alice"))
@@ -315,11 +315,11 @@ baseClient.mutateWith(mockUser("alice"))
     .expectStatus().isOk();
 ```
 
-Đừng đặt `@WithMockUser(username = "alice")` ở cấp test class nếu cùng lớp có test mong muốn anonymous; annotation cấp class có thể làm mọi phương thức được cung cấp authentication của Alice. Nếu dùng `@WithMockUser` theo từng phương thức, hãy để vòng đời test framework quản lý và nhớ rằng nó **không thay thế** một phép thử HTTP login thật.
+Do not place `@WithMockUser(username = "alice")` at the test class level if the same class has tests expecting anonymous access; class-level annotations can give every method Alice's authentication by default. When using `@WithMockUser` per method, let the test framework lifecycle manage it and remember it **does not replace** a real HTTP login check.
 
-### 5.1. Default Authorization header cũng có phạm vi client
+### 5.1. Default Authorization Headers Are Also Client-Scoped
 
-Một nguồn nhầm lẫn khác là cấu hình token mặc định:
+Another source of confusion is configuring a default token:
 
 ```java
 WebTestClient aliceClient = baseClient.mutate()
@@ -327,9 +327,9 @@ WebTestClient aliceClient = baseClient.mutate()
     .build();
 ```
 
-Mọi request từ `aliceClient` có thể mang header mặc định này. Nếu sau đó dùng `aliceClient` để thử hành vi của Bob mà quên thay token, bài test **không còn độc lập về credential**.
+Every request from `aliceClient` may carry this default header. If you later use `aliceClient` to test Bob's behavior and forget to swap the token, the test **is no longer credential-independent**.
 
-Với test Bearer token, một cách rõ ràng là gắn token trên từng request:
+For Bearer token tests, a clear approach is attaching the token per request:
 
 ```java
 baseClient.get()
@@ -338,13 +338,13 @@ baseClient.get()
     .exchange();
 ```
 
-Tuy nhiên, khi gửi Bearer header thật, WebFlux Resource Server cần một `ReactiveJwtDecoder` hoặc `ReactiveOpaqueTokenIntrospector` phù hợp để chuyển token thành authentication. Với test chỉ dùng `httpBasic()` ở mục 2, gửi header Bearer tùy ý **không khiến ứng dụng tự xác thực JWT**.
+However, when sending a real Bearer header, the WebFlux Resource Server needs a matching `ReactiveJwtDecoder` or `ReactiveOpaqueTokenIntrospector` to convert the token into authentication. With the test using only `httpBasic()` in section 2, sending an arbitrary Bearer header **does not cause the app to automatically authenticate JWTs**.
 
-## 6. JWT giả: giữ riêng claims và scope cho từng client
+## 6. Mocked JWT: Keeping Claims and Scopes Separate per Client
 
-Với Resource Server JWT, `mockJwt()` của Spring Security Test có thể tạo `JwtAuthenticationToken` giả với claims và authorities khác nhau trên từng client.
+For a JWT Resource Server, Spring Security Test's `mockJwt()` can create mocked `JwtAuthenticationToken`s with different claims and authorities per client.
 
-Đây là **biến thể cấu hình riêng**, không ghép trực tiếp vào filter chain dùng HTTP Basic ở mục 2. Thay chain bằng JWT Resource Server:
+This is a **separate configuration variant**, not stacked onto the HTTP Basic filter chain from section 2. Replace the chain with a JWT Resource Server:
 
 ```java
 @Configuration(proxyBeanMethods = false)
@@ -369,7 +369,7 @@ class JwtSecurityConfig {
 }
 ```
 
-Trong một test class riêng dùng `@Import(JwtSecurityConfig.class)` và có `@MockitoBean ReactiveJwtDecoder decoder` để context khởi tạo, có thể viết:
+In a separate test class using `@Import(JwtSecurityConfig.class)` and a `@MockitoBean ReactiveJwtDecoder decoder` so the context initializes, you can write:
 
 ```java
 @Test
@@ -414,13 +414,13 @@ void jwtClaimsAreKeptPerDerivedClient() {
 }
 ```
 
-`mockJwt()` ở đây **không gửi JWT compact đã ký để decoder xác minh**: nó đưa authentication giả vào ngữ cảnh request. Test xác nhận danh tính và scope độc lập trong quá trình kiểm tra authorization. `verifyNoInteractions(decoder)` là bằng chứng rằng mã xác minh chữ ký không được gọi.
+`mockJwt()` here **does not send a signed compact JWT for the decoder to verify**: it places a mocked authentication into the request context. The test confirms independent identity and scope during authorization checks. `verifyNoInteractions(decoder)` proves that signature verification code was not invoked.
 
-Đừng dùng `mockJwt()` rồi khẳng định đã kiểm tra issuer, audience, expiration hay chữ ký JWT. Muốn thử những điều này, gửi Bearer token thật và sử dụng `ReactiveJwtDecoder` thật cùng các validators đúng cấu hình.
+Do not use `mockJwt()` and claim you tested JWT issuer, audience, expiration, or signature. To test those, send real Bearer tokens and use a real `ReactiveJwtDecoder` with properly configured validators.
 
-### 6.1. Tách biệt hai Bearer token khi có decoder giả
+### 6.1. Separating Two Bearer Tokens with a Mocked Decoder
 
-Nếu mục tiêu là kiểm tra Resource Server nhận đúng raw token của từng request, hãy dùng `ReactiveJwtDecoder` mock và gửi Bearer header. Ví dụ helper tạo các `Jwt` đã decode:
+If the goal is to verify that the Resource Server passes each request's exact raw token, use a mocked `ReactiveJwtDecoder` and send Bearer headers. Example helper producing decoded `Jwt`s:
 
 ```java
 private static Jwt fakeDecodedJwt(String raw, String sub) {
@@ -435,7 +435,7 @@ private static Jwt fakeDecodedJwt(String raw, String sub) {
 }
 ```
 
-Trong test JWT configuration riêng:
+In the separate JWT configuration test:
 
 ```java
 @Test
@@ -469,13 +469,13 @@ void bearerRequestsPassTheirOwnTokensToDecoder() {
 }
 ```
 
-Điều kiện: HTTP chain phải dùng `oauth2ResourceServer().jwt()` và bean `ReactiveJwtDecoder` mock phải được inject vào authentication manager của Resource Server. Test này đi qua Bearer filter và decoder **interface**, nhưng chưa kiểm tra mật mã vì decoder đã được thay bằng Mockito.
+Condition: the HTTP chain must use `oauth2ResourceServer().jwt()` and the mock `ReactiveJwtDecoder` bean must be injected into the Resource Server's authentication manager. This test passes through the Bearer filter and decoder **interface**, but does not verify cryptography because the decoder was replaced with Mockito.
 
-## 7. Reactor Context: danh tính gắn với subscription, không gắn vĩnh viễn với thread
+## 7. Reactor Context: Identity Is Bound to Subscription, Not Permanently to a Thread
 
-Trong luồng reactive, một publisher có thể được **subscribe** nhiều lần với các Reactor Context khác nhau. Đây là nền tảng để request không phải chia sẻ Authentication chỉ vì chúng sử dụng cùng controller bean hoặc chạy trên cùng worker thread.
+In reactive flows, a single publisher can be **subscribed** multiple times with different Reactor Contexts. That is why requests do not share Authentication merely because they use the same controller bean or run on the same worker thread.
 
-Xét một publisher đọc username:
+Consider a publisher reading the username:
 
 ```java
 Mono<String> currentUsername =
@@ -484,9 +484,9 @@ Mono<String> currentUsername =
         .map(Authentication::getName);
 ```
 
-Bản thân biểu thức tạo `Mono` chưa nhất thiết đọc username ngay. Giá trị sẽ được lấy khi subscriber chạy trong context phù hợp.
+The expression creating `Mono` itself does not immediately read a username. The value is retrieved when a subscriber runs within an appropriate context.
 
-Bạn có thể kiểm chứng sự độc lập **ngay tại tầng Reactor** mà không cần HTTP:
+You can verify independence **directly at the Reactor layer** without HTTP:
 
 ```java
 @Test
@@ -524,26 +524,26 @@ void eachSubscriptionReadsItsOwnSecurityContext() {
 }
 ```
 
-`StepVerifier` thuộc `reactor-test` (thường có từ `spring-boot-starter-test` trong dự án Boot WebFlux). `contextWrite(ReactiveSecurityContextHolder.withAuthentication(...))` gắn authentication **cho subscription tương ứng**, không đặt một biến global dùng chung. `Mono.zip` đăng ký cả hai nhánh, mỗi nhánh đọc tên riêng từ context của mình.
+`StepVerifier` belongs to `reactor-test` (typically included from `spring-boot-starter-test` in Boot WebFlux projects). `contextWrite(ReactiveSecurityContextHolder.withAuthentication(...))` attaches authentication **for the corresponding subscription**, without setting a shared global variable. `Mono.zip` subscribes to both branches, each reading its own name from its own context.
 
-Test này xác nhận **cơ chế Reactor Context**; nó không thay cho `WebTestClient` test ở tầng HTTP. Dùng cả hai giúp phân biệt lỗi ở nguồn identity của test, ở security filter, hay trong cách code nghiệp vụ đọc context.
+This test confirms **the Reactor Context mechanism**; it does not replace HTTP-level `WebTestClient` tests. Using both helps pinpoint whether a bug lies in the test identity source, the security filter, or how business code reads context.
 
-### Điều gì xảy ra khi chuyển thread?
+### What Happens When Switching Threads?
 
-Reactor Context được lan truyền qua các operator Reactor như `map`, `flatMap`, `publishOn` theo subscription, nên không cần cố định request vào một thread. Điều không an toàn là lưu `Authentication` vào `static`/field mutable của singleton hay sử dụng ThreadLocal tùy ý rồi giả định mọi async callback đều chạy trên thread cũ.
+Reactor Context propagates through Reactor operators like `map`, `flatMap`, and `publishOn` per subscription, so requests do not need to be pinned to one thread. What is unsafe is storing `Authentication` in a `static`/mutable field of a singleton or arbitrarily using ThreadLocal and assuming every async callback executes on the original thread.
 
-Một đoạn cần tránh trong business code WebFlux:
+A pattern to avoid in WebFlux business code:
 
 ```java
-// Không dựa vào ThreadLocal SecurityContextHolder trong reactive chain.
+// Do not rely on ThreadLocal SecurityContextHolder in a reactive chain.
 return Mono.fromSupplier(() ->
     SecurityContextHolder.getContext().getAuthentication().getName()
 );
 ```
 
-Đoạn trên có thể nhận `null` hoặc authentication không đúng ngữ cảnh khi scheduling đổi thread, và không thể hiện contract của Spring Security Reactive.
+The snippet above can receive `null` or an out-of-context authentication when scheduling switches threads, and does not follow Spring Security Reactive's contract.
 
-Ưu tiên:
+Prefer:
 
 ```java
 return ReactiveSecurityContextHolder.getContext()
@@ -551,15 +551,15 @@ return ReactiveSecurityContextHolder.getContext()
     .map(Authentication::getName);
 ```
 
-Nếu thiết kế service nhận `Authentication`/userId làm tham số đã được kiểm chứng ở biên, giữ giá trị này ở dạng dữ liệu bất biến cũng là cách rõ ràng để bảo toàn phạm vi. Tuy nhiên, không tự sao chép ThreadLocal sang vùng nhớ dùng chung.
+If a service is designed to take an already-verified `Authentication`/userId at the boundary as a parameter, keeping that value immutable is also a clean way to preserve scope. However, never copy ThreadLocal into shared memory yourself.
 
-## 8. Các bẫy rò rỉ identity ngoài WebTestClient
+## 8. Identity Leak Traps Outside WebTestClient
 
-### 8.1. Cache kết quả phụ thuộc vào user giữa nhiều subscription
+### 8.1. Caching User-Dependent Results Across Subscriptions
 
-Reactor Context của mỗi request có thể độc lập nhưng kết quả nghiệp vụ vẫn bị rò rỉ nếu cache được chia sẻ không đúng khóa.
+Each request's Reactor Context may be independent, yet business results can still leak if a cache is shared with the wrong key.
 
-Ví dụ không an toàn:
+Unsafe example:
 
 ```java
 @Service
@@ -575,9 +575,9 @@ class IdentityCacheService {
 }
 ```
 
-`cache()` trong singleton có thể **lưu giá trị được tạo bởi subscription đầu tiên**, rồi phát lại cho request của user khác. Lỗi này thuộc **bộ nhớ đệm dùng chung**, không phải chứng cứ rằng Spring Security trộn Reactor Context.
+`cache()` in a singleton can **store the value produced by the first subscription**, then replay it to another user's request. This bug belongs to **shared caching**, not evidence that Spring Security mixes Reactor Contexts.
 
-Giải pháp là đọc identity theo mỗi subscription, hoặc cache kết quả theo **user ID/tenant ID** đã xác thực nếu nghiệp vụ cần cache:
+The fix is to read identity per subscription, or cache results keyed by verified **user ID/tenant ID** if business logic requires caching:
 
 ```java
 Mono<String> currentUsername() {
@@ -586,25 +586,25 @@ Mono<String> currentUsername() {
 }
 ```
 
-Hãy thêm test `alice → bob → alice` để phát hiện cache sai kiểu này. Khi cùng một `Mono` đã được cache rồi trả cho hai user, chỉ kiểm tra status `200` sẽ không phát hiện body chứa sai tên.
+Add an `alice → bob → alice` test to catch this kind of broken cache. When the same cached `Mono` is returned to two users, checking only status `200` will fail to catch the wrong name in the body.
 
-### 8.2. Tự gọi subscribe() trong service
+### 8.2. Calling subscribe() Manually Inside a Service
 
-Gọi `subscribe()` thủ công bên trong một service có thể tạo **subscription thứ hai** ngoài vòng đời và context bạn mong đợi:
+Calling `subscribe()` manually inside a service can create **a second subscription** outside your expected lifecycle and context:
 
 ```java
 void triggerAudit() {
     auditPublisher
         .doOnNext(event -> saveAudit(event))
-        .subscribe(); // Tách khỏi subscription HTTP gốc.
+        .subscribe(); // Detaches from the original HTTP subscription.
 }
 ```
 
-Nếu publisher dựa trên `ReactiveSecurityContextHolder`, việc tạo subscription rời có thể làm thiếu identity hoặc khiến bạn phải tự quản lý context. Trong ứng dụng WebFlux, ưu tiên **compose** pipeline bằng `flatMap`, `then`, `doOn...` và trả publisher về caller; nếu thực sự cần background task, truyền identity dưới dạng dữ liệu nghiệp vụ đã kiểm chứng cùng cơ chế queue/transaction phù hợp.
+If the publisher depends on `ReactiveSecurityContextHolder`, creating a detached subscription can lose identity or force manual context management. In WebFlux apps, prefer **composing** the pipeline with `flatMap`, `then`, `doOn...`, and returning the publisher to the caller; if a background task is truly needed, pass the identity as verified business data with an appropriate queue/transaction mechanism.
 
-### 8.3. Để authentication trong field của service
+### 8.3. Storing Authentication in a Service Field
 
-Sai:
+Wrong:
 
 ```java
 @Service
@@ -620,7 +620,7 @@ class BadIdentityService {
 }
 ```
 
-Khi nhiều request xen kẽ, field `lastAuthentication` có thể bị ghi đè. Mỗi request nên giữ authentication trong scope cục bộ hoặc Reactor Context:
+When multiple requests interleave, the `lastAuthentication` field can be overwritten. Each request should keep authentication in local scope or Reactor Context:
 
 ```java
 Mono<String> getName(Authentication auth) {
@@ -629,54 +629,54 @@ Mono<String> getName(Authentication auth) {
 }
 ```
 
-Đây là một lý do quan trọng để thử hai request khác identity theo cách xen kẽ.
+This is a major reason to test two requests with different identities interleaved.
 
-### 8.4. @WithMockUser ở phạm vi không phù hợp
+### 8.4. @WithMockUser at an Inappropriate Scope
 
-`@WithMockUser(username = "alice")` ở method test có thể hữu ích khi toàn bộ ca test chỉ dùng Alice. Nếu đặt nó ở class, mọi method test có thể được tạo authentication Alice mặc định. Điều đó ảnh hưởng các test anonymous nếu không loại bỏ/cấu hình lại annotation đúng phạm vi.
+`@WithMockUser(username = "alice")` on a test method can be helpful when the entire test case uses Alice. Placed on the class, every test method may receive Alice's authentication by default. That affects anonymous tests unless the annotation is overridden/reconfigured at the right scope.
 
-Với một test kiểm tra **nhiều request khác danh tính trong cùng method**, `mockUser(...)` trên các client dẫn xuất thể hiện ý định rõ hơn. Không nên gọi `SecurityContextHolder.setContext(...)` liên tiếp để giả các request WebFlux, vì đó là cơ chế thread-based không phản ánh Reactor Context.
+For a test checking **multiple requests with different identities in the same method**, `mockUser(...)` on derived clients expresses intent more clearly. Do not call `SecurityContextHolder.setContext(...)` repeatedly to simulate WebFlux requests, as that is a thread-based mechanism that does not reflect Reactor Context.
 
-### 8.5. Đọc Authentication trước lúc subscribe
+### 8.5. Reading Authentication Before Subscribe Time
 
-Trong reactive code, tránh “chụp” authentication ở thời điểm cấu hình publisher nếu giá trị đó không được truyền từ ranh giới đã xác thực:
+In reactive code, avoid "capturing" authentication when configuring a publisher unless that value is passed from an already-authenticated boundary:
 
 ```java
-// Không đọc ThreadLocal một lần trong singleton rồi dùng mãi:
+// Do not read ThreadLocal once in a singleton and reuse forever:
 Authentication captured =
     SecurityContextHolder.getContext().getAuthentication();
 
 Mono<String> result = Mono.just(captured.getName());
 ```
 
-Trong WebFlux, identity phải gắn với subscription hoặc được truyền tường minh theo request. `Mono.defer` có thể giúp trì hoãn các thao tác tạo dữ liệu đến lúc subscription, nhưng vẫn cần đọc `ReactiveSecurityContextHolder` trong Reactor Context thay vì dùng global ThreadLocal.
+In WebFlux, identity must be bound to the subscription or passed explicitly per request. `Mono.defer` can defer data-creation work until subscribe time, but you still need to read `ReactiveSecurityContextHolder` from Reactor Context instead of using a global ThreadLocal.
 
-## 9. Một bài test “xanh” có thể chưa chứng minh isolation
+## 9. A "Green" Test May Not Yet Prove Isolation
 
-| Test đang có | Điều nó chứng minh | Điều còn thiếu |
+| Existing Test | What It Proves | What Is Still Missing |
 | --- | --- | --- |
-| Chỉ Alice nhận `200` ở `/api/me` | Có authentication cho một request | Không biết Bob có bị nhận nhầm Alice không |
-| Alice nhận `200`, Bob nhận `200`, chỉ assert status | Cả hai đi qua chain | Không chứng minh body chứa đúng username |
-| Alice `200`, Bob `403` theo scope | Phân quyền theo authority đã cấp | Chưa chứng minh identity trong body đúng |
-| Alice → Bob → Alice, assert username mỗi lần | Danh tính không bị ghi đè trong chuỗi này | Chưa chứng minh hành vi khi request thực chạy song song |
-| Gọi base client anonymous và nhận `401` | Client cơ sở không mang mock authentication | Chưa kiểm tra các filter/token decoder thật |
-| `mockJwt()` với Alice và Bob | Authentication JWT giả độc lập | Không kiểm chứng chữ ký hoặc claims validator |
-| Bearer header riêng và mock decoder | Đường token input độc lập tới decoder interface | Chưa kiểm chứng decoder mật mã thực |
-| `Mono.zip` với contextWrite khác nhau | Reactor subscription contexts độc lập | Không kiểm tra HTTP/security chain |
+| Only Alice gets `200` on `/api/me` | Authentication works for one request | Unknown whether Bob is mistaken for Alice |
+| Alice gets `200`, Bob gets `200`, asserting only status | Both pass through chain | Does not prove body holds the right username |
+| Alice `200`, Bob `403` by scope | Authorization by granted authority | Does not yet prove identity in body is right |
+| Alice → Bob → Alice, asserting username each time | Identity not overwritten in this sequence | Does not yet prove behavior under truly concurrent requests |
+| Call base client anonymously and get `401` | Base client holds no mock authentication | Has not checked real filters/token decoders |
+| `mockJwt()` with Alice and Bob | Independent mocked JWT authentication | Does not verify signature or claims validator |
+| Separate Bearer headers and mock decoder | Independent token input path to decoder interface | Has not verified real cryptographic decoder |
+| `Mono.zip` with different contextWrites | Independent Reactor subscription contexts | Does not test HTTP/security chain |
 
-Nên có **nhiều lớp test bổ trợ**, không phải một test khổng lồ phải chứng minh mọi thứ. Quan trọng nhất là đặt assertion ở đúng nơi: body `/api/me` cho username, `403` cho policy, `verify(decoder)` cho Bearer flow, và test tích hợp cho các thành phần ngoài test context.
+You should have **multiple complementary test layers**, rather than one giant test trying to prove everything. Most importantly, place assertions in the right place: `/api/me` body for username, `403` for policy, `verify(decoder)` for Bearer flow, and integration tests for components outside test context.
 
-### Khi cần chứng minh cách xử lý đồng thời
+### When You Need to Prove Concurrent Handling
 
-Chuỗi Alice → Bob → Alice chạy tuần tự chỉ bắt được những lỗi rò rỉ trạng thái đơn giản. Nếu hệ thống dùng `flatMap`, scheduler, cache, hoặc gọi dịch vụ bất đồng bộ, hãy bổ sung test với các subscription chồng lấp thời gian và xác minh response được ghép đúng người dùng. Tại tầng thuần Reactor, `Mono.zip` ở mục 7 giúp kiểm tra hai nhánh context. Ở HTTP level, có thể chạy hai request bất đồng bộ với credential riêng và barrier có kiểm soát; bảo đảm test fixture độc lập để không tạo race ngẫu nhiên.
+A sequential Alice → Bob → Alice sequence only catches simple state-leak bugs. If the system uses `flatMap`, schedulers, caches, or async service calls, add tests with temporally overlapping subscriptions and verify responses match the right user. At the pure Reactor layer, `Mono.zip` in section 7 checks two context branches. At the HTTP level, you can run two async requests with separate credentials and a controlled barrier; keep test fixtures independent so they do not create random races.
 
-**Không dùng `Thread.sleep` làm công cụ bảo đảm thứ tự:** dùng `StepVerifier`, scheduler test hoặc các latch/fixture có kiểm soát khi thực sự cần chứng minh một điều kiện cạnh tranh.
+**Do not use `Thread.sleep` to enforce ordering:** use `StepVerifier`, test schedulers, or controlled latches/fixtures when genuinely proving a race condition.
 
-## 10. Phân biệt WebTestClient in-process và HTTP server thật
+## 10. Distinguishing In-Process WebTestClient from a Real HTTP Server
 
-`WebTestClient.bindToApplicationContext(ctx).apply(springSecurity())` chạy request qua WebFlux handler/filter của context ở chế độ in-process. `mockUser()`/`mockJwt()` có thể tạo authentication giả vì test configurer được gắn trực tiếp vào xử lý request.
+`WebTestClient.bindToApplicationContext(ctx).apply(springSecurity())` runs requests through the context's WebFlux handlers/filters in-process. `mockUser()`/`mockJwt()` can synthesize mocked authentication because the test configurer is hooked directly into request processing.
 
-Ngược lại, với:
+Conversely, with:
 
 ```java
 WebTestClient client = WebTestClient
@@ -685,9 +685,9 @@ WebTestClient client = WebTestClient
     .build();
 ```
 
-đây là HTTP client gọi **server thật**. Authentication giả trong process test không tự chuyển thành session/credential cho server khác. Muốn kiểm tra identity độc lập trong integration test qua network, gửi credential thật của môi trường test **trên từng request**, chẳng hạn header Bearer có token A và B, hoặc hai bộ cookie/session riêng.
+this is an HTTP client calling **a real server**. Mock authentication in the test process does not automatically translate into a session/credential for another server. To test independent identity in network integration tests, send real test-environment credentials **per request**, such as Bearer headers with tokens A and B, or two separate cookie/session sets.
 
-Ví dụ hai request HTTP có header khác nhau:
+Example of two HTTP requests with different headers:
 
 ```java
 client.get()
@@ -701,42 +701,42 @@ client.get()
     .exchange();
 ```
 
-Hai token trên chỉ là placeholder. Để test chạy xanh trên server thật, chúng phải được server xác minh hoặc được môi trường test cấp hợp lệ. Không dùng token giả ở integration test rồi kết luận cơ chế xác thực hoạt động.
+The two tokens above are only placeholders. For tests to pass against a real server, they must be verifiable by the server or validly issued by the test environment. Never use fake tokens in an integration test and conclude the authentication mechanism works.
 
-## 11. Checklist kiểm thử đảm bảo danh tính độc lập
+## 11. Checklist to Guarantee Independent Identity in Tests
 
-Trước khi đánh dấu test identity isolation là đạt, kiểm tra:
+Before marking identity isolation tests as complete, check:
 
-1. **Nguồn identity:** `mockUser()`, `mockJwt()` hay credential thật? Test đang chứng minh authentication giả hay xác thực qua filter/decoder?
-2. **Client scope:** có client cơ sở không mang user và các client dẫn xuất riêng cho Alice/Bob không?
-3. **Cấu hình bảo mật:** `SecurityWebFilterChain` đúng đã được đưa vào `@WebFluxTest` hoặc full context chưa?
-4. **Body assertions:** có kiểm tra username/sub thực tế ở response không, hay chỉ nhìn status?
-5. **Negative authorization:** user thiếu scope có nhận `403`, anonymous có nhận `401` đúng cấu hình không?
-6. **Rò rỉ trạng thái:** có test Alice → Bob → Alice và base client anonymous không?
-7. **Reactive Context:** service có dùng `ReactiveSecurityContextHolder` hoặc dữ liệu request bất biến không, hay dùng ThreadLocal/global field?
-8. **Caching/concurrency:** có cache phụ thuộc người dùng không được khóa theo identity, hoặc pipeline detached subscription không?
-9. **Parallel tests:** fixture và mock được cô lập theo test để không ảnh hưởng các request của test khác?
-10. **Giới hạn kết luận:** có mô tả đúng mức kiểm thử, đặc biệt khi dùng helper giả chưa đi qua JWT validation hoặc introspection không?
+1. **Identity source:** `mockUser()`, `mockJwt()`, or real credentials? Is the test proving mocked authentication or authentication through filters/decoders?
+2. **Client scope:** is there a userless base client and separate derived clients for Alice/Bob?
+3. **Security configuration:** is the right `SecurityWebFilterChain` included in `@WebFluxTest` or the full context?
+4. **Body assertions:** are actual username/sub values checked in the response, rather than looking only at status?
+5. **Negative authorization:** does a user lacking scope receive `403` and anonymous receive `401` per configuration?
+6. **State leakage:** is there an Alice → Bob → Alice test and an anonymous base client test?
+7. **Reactive Context:** does the service use `ReactiveSecurityContextHolder` or immutable request data, or does it use ThreadLocal/global fields?
+8. **Caching/concurrency:** are there user-dependent caches not keyed by identity, or pipelines with detached subscriptions?
+9. **Parallel tests:** are fixtures and mocks isolated per test so they do not affect another test's requests?
+10. **Limits of conclusions:** is the verification scope accurately stated, especially when using mock helpers that bypass JWT validation or introspection?
 
-## 12. Bài thực hành
+## 12. Practice Exercise
 
-Tạo `IdentityController` và `IdentitySecurityConfig` như mục 2, rồi thực hành theo thứ tự:
+Create `IdentityController` and `IdentitySecurityConfig` as in section 2, then practice in order:
 
-1. Dựng `baseClient` bằng `bindToApplicationContext(...).apply(springSecurity())` trong `@BeforeEach`.
-2. Tạo `aliceClient` và `bobClient` bằng `baseClient.mutateWith(mockUser(...))`, cùng authority `SCOPE_reports.read`.
-3. Gọi `/api/me` theo thứ tự Alice → Bob → Alice, assert ba response lần lượt `alice`, `bob`, `alice`.
-4. Gọi `/api/me` bằng `baseClient`, assert `401` để chứng minh client cơ sở vẫn anonymous.
-5. Tạo Bob thiếu `SCOPE_reports.read`, thử `/api/reports`: Alice `200`, Bob `403`, Alice `200`.
-6. Thử cố ý làm sai bằng cách dùng lại `aliceClient` cho test Bob; xem assertion username phát hiện lỗi ngay cả khi HTTP vẫn là `200`.
-7. Nếu dùng JWT Resource Server, tách test class cấu hình JWT, thử `mockJwt()` cho hai chủ thể và kiểm tra `verifyNoInteractions(decoder)`; sau đó chuyển sang Bearer header + mock decoder để phân biệt hai mức.
-8. Viết test `Mono.zip` với `contextWrite(ReactiveSecurityContextHolder.withAuthentication(...))` để chứng minh hai subscription độc lập.
+1. Build `baseClient` using `bindToApplicationContext(...).apply(springSecurity())` in `@BeforeEach`.
+2. Create `aliceClient` and `bobClient` using `baseClient.mutateWith(mockUser(...))`, both with authority `SCOPE_reports.read`.
+3. Call `/api/me` in the order Alice → Bob → Alice, asserting the three responses return `alice`, `bob`, `alice` respectively.
+4. Call `/api/me` with `baseClient`, asserting `401` to prove the base client remains anonymous.
+5. Create Bob without `SCOPE_reports.read` and test `/api/reports`: Alice `200`, Bob `403`, Alice `200`.
+6. Intentionally introduce a bug by reusing `aliceClient` for Bob's test; observe how the username assertion catches the bug even while HTTP remains `200`.
+7. If using a JWT Resource Server, separate a JWT-configured test class, test `mockJwt()` for two subjects and check `verifyNoInteractions(decoder)`; then switch to Bearer headers + mock decoder to distinguish the two layers.
+8. Write a `Mono.zip` test with `contextWrite(ReactiveSecurityContextHolder.withAuthentication(...))` to prove two independent subscriptions.
 
-**Tiêu chí hoàn thành:** cùng một cấu hình WebFlux có thể chạy các request thuộc Alice, Bob và anonymous mà không làm lẫn tên người dùng hay authorities. Sự độc lập được chứng minh bằng **giá trị trả về đúng danh tính**, **kết quả phân quyền đúng** và **client cơ sở không giữ authentication**. Mỗi kết luận phải phù hợp với việc bạn dùng mock authentication hay credential thực.
+**Completion criteria:** the same WebFlux configuration can execute requests belonging to Alice, Bob, and anonymous without mixing up usernames or authorities. Independence is proven by **identity-accurate return values**, **accurate authorization results**, and **the base client retaining no authentication**. Each conclusion must match whether you used mock authentication or real credentials.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Security — WebTestClient Setup](https://docs.spring.io/spring-security/reference/reactive/test/web/setup.html): `bindToApplicationContext(...).apply(springSecurity())`.
-- [Spring Security — WebTestClient Authentication](https://docs.spring.io/spring-security/reference/reactive/test/web/authentication.html): `mockUser()`, `@WithMockUser` và authentication trong reactive tests.
-- [Spring Security — Testing OAuth 2.0 Reactive](https://docs.spring.io/spring-security/reference/reactive/test/web/oauth2.html): `mockJwt()` và `mockOpaqueToken()`.
-- [Spring Security — Reactive Security Context](https://docs.spring.io/spring-security/reference/reactive/authorization/method.html): sử dụng Reactor Context trong Reactive Method Security.
-- [Project Reactor — Context](https://projectreactor.io/docs/core/release/reference/advancedFeatures/context.html): phạm vi `Context` theo subscription và `contextWrite`.
+- [Spring Security — WebTestClient Authentication](https://docs.spring.io/spring-security/reference/reactive/test/web/authentication.html): `mockUser()`, `@WithMockUser`, and authentication in reactive tests.
+- [Spring Security — Testing OAuth 2.0 Reactive](https://docs.spring.io/spring-security/reference/reactive/test/web/oauth2.html): `mockJwt()` and `mockOpaqueToken()`.
+- [Spring Security — Reactive Security Context](https://docs.spring.io/spring-security/reference/reactive/authorization/method.html): using Reactor Context in Reactive Method Security.
+- [Project Reactor — Context](https://projectreactor.io/docs/core/release/reference/advancedFeatures/context.html): subscription scope of `Context` and `contextWrite`.

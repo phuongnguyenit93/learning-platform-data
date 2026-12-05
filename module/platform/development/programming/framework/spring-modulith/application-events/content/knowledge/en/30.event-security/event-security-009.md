@@ -1,61 +1,61 @@
-# Audit truy cập
+# Access Auditing
 
-Trong một hệ thống có nhiều module, việc kiểm soát ai được phép đọc hoặc thay đổi dữ liệu chỉ là một nửa của bài toán bảo mật. Hệ thống còn cần trả lời được ai đã truy cập tài nguyên nào, thực hiện hành động gì, quyết định cấp quyền ra sao và kết quả cuối cùng là gì. **Audit truy cập** ghi lại những sự kiện có ý nghĩa bảo mật để phục vụ điều tra, giám sát, đối soát và chứng minh việc thực thi chính sách.
+In a multi-module system, controlling who is permitted to read or modify data is only half the security equation. The system must also answer who accessed which resource, what action they performed, what authorization decision was made, and what the final outcome was. **Access auditing** records security-relevant events to support investigations, monitoring, reconciliation, and proof of policy enforcement.
 
-Trong Spring Modulith, application events có thể chuyển thông tin audit từ module nghiệp vụ tới module chuyên trách lưu trữ hoặc xuất audit record. Cách tổ chức này giúp module nghiệp vụ công bố sự kiện theo contract rõ ràng mà không phụ thuộc trực tiếp vào kho audit, hệ thống SIEM hay công cụ báo cáo. Tuy nhiên, audit event chỉ có giá trị khi được phát ở đúng điểm, mang đủ ngữ cảnh, được lưu bền vững và được bảo vệ khỏi truy cập hoặc sửa đổi trái phép.
+In Spring Modulith, application events can carry audit details from business modules to a dedicated module responsible for storing or exporting audit records. This organization lets business modules publish events under an explicit contract without directly depending on the audit store, SIEM system, or reporting tools. However, audit events are only valuable when emitted at the right boundary, carrying sufficient context, persisted durably, and protected from unauthorized access or tampering.
 
-## 1. Audit truy cập ghi nhận điều gì?
+## 1. What Does Access Auditing Record?
 
-Audit truy cập là bản ghi có cấu trúc về một hành động liên quan tới bảo mật. Nó thường ghi nhận:
+An access audit is a structured record of a security-relevant action. It typically records:
 
-- **Actor:** người dùng, service account hoặc hệ thống khởi tạo hành động.
-- **Action:** hành động được yêu cầu, chẳng hạn đọc hồ sơ, tải báo cáo, cập nhật quyền hoặc xuất dữ liệu.
-- **Resource:** tài nguyên được truy cập, chẳng hạn hồ sơ khách hàng, đơn hàng hoặc cấu hình bảo mật.
-- **Decision:** chính sách cho phép hay từ chối hành động.
-- **Outcome:** hành động thực tế thành công, thất bại hoặc chưa xác định.
-- **Context:** tenant, thời điểm, request/correlation ID, nguồn gọi và lý do có thể ghi nhận an toàn.
+- **Actor:** the user, service account, or system that initiated the action.
+- **Action:** the requested action, such as reading a profile, downloading a report, updating permissions, or exporting data.
+- **Resource:** the target resource accessed, such as a customer profile, order, or security configuration.
+- **Decision:** whether the policy allowed or denied the action.
+- **Outcome:** whether the actual operation succeeded, failed, or remained indeterminate.
+- **Context:** tenant, timestamp, request/correlation ID, call origin, and any reason code safe to record.
 
-Một audit record cần phân biệt quyết định cấp quyền với kết quả thực hiện. Ví dụ, hệ thống có thể cho phép đọc hồ sơ nhưng truy vấn database thất bại; hoặc từ chối truy cập trước khi dữ liệu được đọc. Nếu chỉ ghi `ACCESS_ALLOWED`, người điều tra không biết dữ liệu đã thực sự được trả về hay chưa.
+An audit record must distinguish the authorization decision from the execution outcome. For example, the system might allow reading a profile while the database query fails, or deny access before any data is read. If it logs only `ACCESS_ALLOWED`, investigators cannot tell whether data was actually returned.
 
-| Khái niệm | Câu hỏi | Ví dụ |
+| Concept | Question | Example |
 |---|---|---|
-| Authentication | Chủ thể là ai? | Người dùng đã đăng nhập bằng danh tính nào? |
-| Authorization | Chủ thể có được phép thực hiện hành động không? | Chính sách có cho phép đọc hồ sơ này không? |
-| Access audit | Ai đã thử truy cập tài nguyên nào và quyết định/kết quả ra sao? | Người dùng A được phép đọc hồ sơ B; request hoàn tất thành công |
-| Application log | Chương trình đã chạy qua nhánh kỹ thuật nào? | Repository query mất 42 ms |
-| Business event | Điều gì đã xảy ra trong nghiệp vụ? | Đơn hàng được xác nhận |
+| Authentication | Who is the subject? | Under which identity did the user sign in? |
+| Authorization | Is the subject allowed to perform the action? | Does policy permit reading this profile? |
+| Access audit | Who attempted to access which resource, and what were the decision and outcome? | User A was allowed to read profile B; request completed successfully |
+| Application log | Which technical code path did the program take? | Repository query took 42 ms |
+| Business event | What happened in the business domain? | Order was confirmed |
 
-Audit record không thay thế application log hoặc business event. Log kỹ thuật hỗ trợ debug; business event mô tả thay đổi nghiệp vụ; audit record tập trung vào hành động và trách nhiệm truy cập.
+Audit records do not replace application logs or business events. Technical logs support debugging; business events describe domain state changes; audit records focus on access actions and accountability.
 
-## 2. Xác định phạm vi cần audit
+## 2. Defining the Audit Scope
 
-Không nhất thiết ghi audit cho mọi lần gọi method. Trước hết, xác định tài nguyên và hành động có ý nghĩa bảo mật hoặc tuân thủ. Các ví dụ thường cần audit:
+Not every method call requires an audit record. First, identify resources and actions with security or compliance significance. Common examples requiring auditing:
 
-- Đọc hoặc xuất dữ liệu cá nhân, tài chính hay hồ sơ nhạy cảm.
-- Truy cập dữ liệu của tenant hoặc khách hàng khác trong phạm vi được ủy quyền.
-- Tạo, sửa, xóa hoặc tải xuống tài liệu quan trọng.
-- Thay đổi role, permission, policy, credential hoặc cấu hình bảo mật.
-- Thực hiện thao tác quản trị hoặc truy cập bằng tài khoản đặc quyền.
-- Truy cập bị từ chối vào tài nguyên được bảo vệ.
-- Thực hiện thao tác hàng loạt, export hoặc truy vấn có phạm vi dữ liệu lớn.
+- Reading or exporting personal data, financial data, or sensitive profiles.
+- Accessing data belonging to another tenant or customer within a delegated scope.
+- Creating, modifying, deleting, or downloading critical documents.
+- Changing roles, permissions, policies, credentials, or security configurations.
+- Performing administrative actions or accessing via privileged accounts.
+- Denied access attempts to protected resources.
+- Performing bulk operations, exports, or broad-scope queries.
 
-Với mỗi loại hành động, cần định nghĩa chính xác điều gì được ghi. Ví dụ, `REPORT_EXPORTED` có thể được phát khi file đã được tạo thành công; `REPORT_EXPORT_DENIED` được ghi khi policy từ chối; còn `REPORT_EXPORT_REQUESTED` chỉ thể hiện yêu cầu đã được tiếp nhận. Tên event nên mô tả đúng trạng thái, không khiến người đọc hiểu nhầm một hành động mới chỉ được yêu cầu là đã hoàn tất.
+For each action type, define precisely what is recorded. For example, `REPORT_EXPORTED` may be emitted once the file is successfully generated; `REPORT_EXPORT_DENIED` is recorded when policy denies it; whereas `REPORT_EXPORT_REQUESTED` indicates only that the request was accepted. Event names should accurately reflect state so readers never mistake a mere request for a completed action.
 
-Một ma trận audit có thể giúp thống nhất phạm vi:
+An audit matrix can align scope across teams:
 
-| Resource | Action | Khi nào ghi | Mức độ |
+| Resource | Action | When to Record | Severity |
 |---|---|---|---|
-| Customer profile | `READ` | Sau khi xác định actor, resource và kết quả truy cập | Cao nếu chứa dữ liệu nhạy cảm |
-| Order | `EXPORT` | Khi export thành công hoặc bị từ chối | Cao |
-| Role/permission | `GRANT`, `REVOKE` | Khi thay đổi được chấp nhận và lưu thành công | Rất cao |
-| Security policy | `UPDATE` | Sau khi thay đổi policy commit | Rất cao |
-| Public catalog | `READ` | Chỉ khi có yêu cầu nghiệp vụ/tuân thủ cụ thể | Tùy phạm vi |
+| Customer profile | `READ` | After resolving actor, resource, and access outcome | High if containing sensitive data |
+| Order | `EXPORT` | When export succeeds or is denied | High |
+| Role/permission | `GRANT`, `REVOKE` | When the change is accepted and persisted successfully | Very high |
+| Security policy | `UPDATE` | After the policy change commits | Very high |
+| Public catalog | `READ` | Only when required by specific business/compliance rules | Scope-dependent |
 
-Audit quá rộng tạo lượng dữ liệu lớn, tăng chi phí và làm khó điều tra. Audit quá hẹp có thể bỏ sót hành động quan trọng. Hãy thống nhất phạm vi theo rủi ro, yêu cầu pháp lý và mục đích vận hành của hệ thống.
+Auditing too broadly produces high data volumes, increases costs, and hinders investigations. Auditing too narrowly misses critical actions. Agree on scope based on risk, regulatory obligations, and operational needs.
 
-## 3. Thiết kế audit event contract
+## 3. Designing the Audit Event Contract
 
-Audit event nên là dữ liệu bất biến, độc lập với entity và request object nội bộ. Một contract minh họa:
+Audit events should consist of immutable data, decoupled from internal entities and request objects. An illustrative contract:
 
 ```java
 public record AccessAuditEvent(
@@ -76,34 +76,34 @@ public record AccessAuditEvent(
 ) {}
 ```
 
-Các trường có ý nghĩa:
+Field meanings:
 
-| Trường | Ý nghĩa và lưu ý |
+| Field | Meaning and Notes |
 |---|---|
-| `eventId` | ID duy nhất, ổn định qua retry và replay |
-| `occurredAt` | Thời điểm hành động xảy ra theo quy ước UTC |
-| `actorId` | ID nội bộ đã được chuẩn hóa; không nhất thiết là username/email |
-| `actorType` | `USER`, `SERVICE`, `SYSTEM` hoặc loại được định nghĩa |
-| `tenantId` | Phạm vi tenant đã được xác thực, nếu hệ thống multi-tenant |
-| `action` | Mã hành động có danh mục ổn định |
-| `resourceType` | Loại tài nguyên, không dùng tên class Java làm hợp đồng |
-| `resourceId` | ID tài nguyên cần tra cứu, có kiểm soát quyền hiển thị |
-| `decision` | `ALLOW` hoặc `DENY` theo authorization policy |
-| `outcome` | `SUCCESS`, `FAILURE`, `NOT_COMPLETED` hoặc giá trị đã thống nhất |
-| `reasonCode` | Mã lý do an toàn, tránh lưu nội dung exception tùy ý |
-| `requestId` | ID của request gốc nếu có |
-| `correlationId` | Liên kết các bước xử lý trong cùng luồng |
-| `source` | Tên ứng dụng/module hoặc thành phần phát audit |
+| `eventId` | Unique ID, stable across retries and replays |
+| `occurredAt` | Timestamp when the action occurred, in UTC |
+| `actorId` | Normalized internal ID; not necessarily a username or email |
+| `actorType` | `USER`, `SERVICE`, `SYSTEM`, or defined category |
+| `tenantId` | Verified tenant scope, in multi-tenant systems |
+| `action` | Action code from a stable catalog |
+| `resourceType` | Resource category; avoid using Java class names as contracts |
+| `resourceId` | Lookup ID of the resource, subject to display access controls |
+| `decision` | `ALLOW` or `DENY` per authorization policy |
+| `outcome` | `SUCCESS`, `FAILURE`, `NOT_COMPLETED`, or agreed status |
+| `reasonCode` | Safe reason code; avoid storing arbitrary exception messages |
+| `requestId` | Original request ID, if applicable |
+| `correlationId` | Links processing steps within the same flow |
+| `source` | Application/module name or component emitting the audit |
 
-Không đưa `Authentication`, `HttpServletRequest`, `SecurityContext`, JPA entity hoặc toàn bộ payload nghiệp vụ vào event. Những object này có thể chứa trạng thái theo thread, credential, dữ liệu nhạy cảm hoặc tham chiếu không thể serialize. Hãy trích xuất các giá trị bất biến cần thiết trước khi qua ranh giới bất đồng bộ.
+Do not put `Authentication`, `HttpServletRequest`, `SecurityContext`, JPA entities, or entire business payloads into the event. Those objects can hold thread-bound state, credentials, sensitive data, or non-serializable references. Extract required immutable values before crossing asynchronous boundaries.
 
-Các giá trị như `action`, `decision`, `outcome` và `actorType` nên được quản lý bằng enum hoặc danh mục contract ổn định. Nếu dùng chuỗi, cần validate giá trị trước khi lưu để tránh dữ liệu không nhất quán giữa các module.
+Values such as `action`, `decision`, `outcome`, and `actorType` should be governed via enums or a stable contract catalog. If using strings, validate values before persistence to prevent inconsistency across modules.
 
-## 4. Ghi nhận actor từ ngữ cảnh đã xác thực
+## 4. Capturing the Actor from Authenticated Context
 
-Actor phải được lấy từ nguồn danh tính đã xác thực, không lấy trực tiếp từ trường `userId` tùy ý trong request body. Với request HTTP dùng Spring Security, ứng dụng có thể lấy principal từ `SecurityContext` tại ranh giới request/service, kiểm tra loại principal rồi tạo snapshot actor cho audit event.
+The actor must come from an authenticated identity source, never directly from an arbitrary `userId` field in a request body. For HTTP requests using Spring Security, the application can read the principal from `SecurityContext` at the request/service boundary, inspect the principal type, and build an actor snapshot for the audit event.
 
-Ví dụ minh họa:
+Illustrative example:
 
 ```java
 Authentication authentication = SecurityContextHolder.getContext()
@@ -112,31 +112,31 @@ Authentication authentication = SecurityContextHolder.getContext()
 AuditActor actor = actorResolver.from(authentication);
 ```
 
-`AuditActor` và `actorResolver` là abstraction do ứng dụng định nghĩa. Resolver cần phân biệt người dùng, service account và anonymous request; không giả định principal luôn là một class hoặc luôn có username. Với service-to-service, actor có thể là client/service identity đã được xác thực.
+`AuditActor` and `actorResolver` are application-defined abstractions. The resolver must distinguish human users, service accounts, and anonymous requests; never assume the principal is always a single class or always has a username. For service-to-service calls, the actor can be the authenticated client/service identity.
 
-Đối với tác vụ chạy nền, actor có thể là `SYSTEM` hoặc service account cùng thông tin về tác nhân khởi tạo ban đầu nếu contract có trường riêng. Không gán người dùng cuối làm actor của một job chỉ vì job được tạo bởi request của họ; nên phân biệt `initiatedBy` và `executedBy` nếu cần truy vết cả hai vai trò.
+For background jobs, the actor can be `SYSTEM` or a service account alongside the original initiator if the contract defines a separate field. Do not attribute a job directly to an end user as the executing actor solely because their request queued the job; distinguish `initiatedBy` and `executedBy` when both roles must be traced.
 
-## 5. Ghi nhận quyết định và kết quả truy cập
+## 5. Recording Access Decisions and Outcomes
 
-Audit nên phản ánh đúng thời điểm mà hệ thống biết được quyết định và kết quả. Có thể chia một luồng thành các mốc:
+Audits should reflect the exact points at which the system knows the decision and outcome. A flow can be divided into milestones:
 
-1. Request được tiếp nhận và actor được xác định.
-2. Authorization policy quyết định allow hoặc deny.
-3. Nếu được phép, ứng dụng truy cập tài nguyên.
-4. Ứng dụng hoàn tất hoặc thất bại khi đọc/thay đổi tài nguyên.
-5. Audit event được lưu theo yêu cầu độ bền vững.
+1. Request is received and actor is identified.
+2. Authorization policy decides allow or deny.
+3. If allowed, the application accesses the resource.
+4. The application succeeds or fails when reading/mutating the resource.
+5. The audit event is persisted according to durability requirements.
 
-Với truy cập bị từ chối, không có bước đọc dữ liệu thành công. Với truy cập được phép nhưng database lỗi, quyết định là `ALLOW` còn outcome là `FAILURE`. Với thao tác export, chỉ ghi `SUCCESS` sau khi file hoặc kết quả export thực sự được tạo theo định nghĩa nghiệp vụ.
+For denied access, no successful data read occurs. For permitted access that hits a database error, the decision is `ALLOW` while the outcome is `FAILURE`. For export operations, record `SUCCESS` only after the export file or output is actually produced per business definition.
 
-Một số hệ thống cần hai event: `AccessAttempted` tại thời điểm quyết định và `ResourceAccessCompleted` khi thao tác hoàn tất. Cách này giúp phân tích đầy đủ nhưng tăng số lượng record và yêu cầu correlation. Hệ thống nhỏ hơn có thể ghi một record kết hợp `decision` và `outcome` khi kết quả cuối cùng đã biết. Chọn mô hình theo mục đích điều tra và mức độ chi tiết cần thiết.
+Some systems require two events: `AccessAttempted` at decision time and `ResourceAccessCompleted` upon completion. This provides complete analysis at the cost of higher record volume and correlation complexity. Smaller systems may emit one combined record containing both `decision` and `outcome` once the final result is known. Choose the model suited to your investigative goals and required granularity.
 
-## 6. Phát audit event tại đúng ranh giới
+## 6. Emitting Audit Events at the Right Boundary
 
-Audit event nên được tạo tại nơi có đủ thông tin về actor, action, resource và kết quả. Có thể dùng Spring Security filter/handler cho quyết định ở tầng HTTP, method security cho hành động được bảo vệ hoặc application service cho hành động nghiệp vụ.
+Audit events should be created where full context of actor, action, resource, and outcome is available. You can use Spring Security filters/handlers for HTTP-layer decisions, method security for protected actions, or application services for business actions.
 
-Không nên chỉ ghi audit trong controller nếu cùng một use case còn được gọi qua scheduler, message listener hoặc module API khác. Ngược lại, ghi ở mọi tầng có thể tạo nhiều record cho cùng một hành động. Hãy chọn một ranh giới có thẩm quyền và thống nhất định danh event.
+Do not audit only in controllers if the same use case is also invoked via schedulers, message listeners, or another module's API. Conversely, auditing at every layer can generate duplicate records for a single action. Pick one authoritative boundary and standardize event identification.
 
-Ví dụ service phát event sau khi hoàn thành truy cập:
+Example service emitting events after access resolution:
 
 ```java
 @Service
@@ -180,20 +180,20 @@ class CustomerProfileAccessService {
 }
 ```
 
-Đây là skeleton để minh họa điểm phát event. `AccessPolicy`, `AuditActorProvider` và `AccessAuditEventFactory` là thành phần do ứng dụng định nghĩa. Ví dụ cũng cần được điều chỉnh theo transaction boundary và yêu cầu audit durability: nếu audit event được phát trong transaction sau đó rollback, event có thể không được ghi theo cách mong muốn.
+This is a skeleton illustrating the emission point. `AccessPolicy`, `AuditActorProvider`, and `AccessAuditEventFactory` are application-defined components. The example must also be adapted to transaction boundaries and audit durability requirements: if an audit event is published inside a transaction that subsequently rolls back, the event may not be persisted as intended.
 
-Với truy cập đọc, không phải lúc nào cũng có transaction ghi dữ liệu nghiệp vụ. Nếu audit bắt buộc phải bền vững trước khi trả dữ liệu nhạy cảm, service cần gọi một cổng audit có cam kết lưu bền vững hoặc ghi audit/outbox trong transaction thích hợp trước khi trả kết quả. Không nên chỉ publish một event bất đồng bộ rồi giả định record đã được lưu.
+Read operations do not always run inside a write transaction for business data. If auditing must be durably persisted before returning sensitive data, the service must invoke an audit port with durable persistence guarantees or write the audit/outbox record in an appropriate transaction before returning results. Do not simply publish an asynchronous event and assume the record has already been saved.
 
-## 7. Ghi audit cho truy cập bị từ chối
+## 7. Auditing Denied Access Attempts
 
-Một request bị từ chối thường kết thúc bằng exception hoặc HTTP 403. Nếu audit record được ghi trong cùng transaction sẽ rollback, dấu vết của lần truy cập bị từ chối có thể biến mất.
+A denied request usually ends with an exception or HTTP 403. If the audit record is written inside a transaction that rolls back, evidence of the denied attempt may disappear.
 
-Với Spring Security, có thể ghi nhận từ `AccessDeniedHandler` cho request đã xác thực nhưng không đủ quyền và `AuthenticationEntryPoint` cho request chưa được xác thực. Đây là hai điểm khác nhau:
+With Spring Security, denials can be captured via `AccessDeniedHandler` for authenticated requests lacking sufficient permissions and `AuthenticationEntryPoint` for unauthenticated requests. These are distinct points:
 
-- `AuthenticationEntryPoint`: xử lý request cần authentication nhưng không có thông tin xác thực hợp lệ.
-- `AccessDeniedHandler`: xử lý chủ thể đã được xác thực nhưng không được phép thực hiện hành động.
+- `AuthenticationEntryPoint`: handles requests requiring authentication that lack valid credentials.
+- `AccessDeniedHandler`: handles authenticated subjects not permitted to perform the requested action.
 
-Ví dụ handler minh họa:
+Illustrative handler example:
 
 ```java
 @Component
@@ -217,30 +217,30 @@ class AuditingAccessDeniedHandler implements AccessDeniedHandler {
 }
 ```
 
-`recordDeniedRequest` phải trích xuất actor/resource/action theo dữ liệu đã được xác thực và không ghi raw token hoặc toàn bộ request. Handler cần được đăng ký trong cấu hình Spring Security của ứng dụng. Nếu endpoint được bảo vệ ở method/service layer hoặc request đi qua message listener, handler HTTP không bao phủ các trường hợp đó; cần audit tại boundary tương ứng.
+`recordDeniedRequest` must extract actor/resource/action from authenticated data without logging raw tokens or full requests. The handler must be registered in the application's Spring Security configuration. If endpoints are protected at the method/service layer or requests arrive via message listeners, the HTTP handler does not cover those paths; audit at the corresponding boundary.
 
-Audit denial phải tránh biến thành công cụ thu thập dữ liệu tùy tiện. Không ghi password, bearer token, session cookie, nội dung bí mật trong query string hoặc toàn bộ payload của request. Với resource ID không thể xác định do request sai, ghi loại tài nguyên và reason code phù hợp.
+Denial audits must not become indiscriminate data-capture mechanisms. Never log passwords, bearer tokens, session cookies, secrets in query strings, or entire request payloads. When a resource ID cannot be determined due to a malformed request, record the resource type and an appropriate reason code.
 
-## 8. Transaction và độ bền vững của audit
+## 8. Transactions and Audit Durability
 
-Chọn thời điểm ghi audit dựa trên mức độ bắt buộc của audit record:
+Choose when to persist audits based on how mandatory the audit record is:
 
-| Cách ghi | Đặc điểm | Khi phù hợp |
+| Persistence Strategy | Characteristics | Suitable When |
 |---|---|---|
-| Ghi trực tiếp đồng bộ | Caller biết ngay việc ghi audit thành công hay thất bại | Hành động nhạy cảm cần audit trước khi hoàn tất |
-| Ghi audit trong cùng transaction | Audit record và thay đổi nghiệp vụ cùng commit/rollback | Cần chứng minh thay đổi nghiệp vụ và audit record được lưu nguyên tử trong cùng database |
-| Ghi outbox trong transaction | Lưu intent audit cùng thay đổi, dispatcher gửi/lưu sau commit | Cần độ bền vững nhưng audit sink nằm ngoài transaction nguồn |
-| Listener sau commit | Audit được xử lý sau khi nghiệp vụ commit | Audit có thể trễ và hệ thống có publication persistence/recovery |
+| Synchronous direct write | Caller immediately knows whether audit persistence succeeded or failed | Sensitive actions requiring audit confirmation before completion |
+| Same-transaction write | Audit record and business change commit/roll back together | Must prove business mutation and audit record are stored atomically in the same database |
+| Transactional outbox write | Stores audit intent alongside changes; dispatcher delivers/writes post-commit | Durability is required while the audit sink sits outside the source transaction |
+| Post-commit listener | Audit is processed after business commit | Delayed auditing is acceptable and publication persistence/recovery exists |
 
-`@TransactionalEventListener(phase = AFTER_COMMIT)` chạy sau khi transaction nguồn commit. Nếu listener ghi audit thất bại, không thể rollback transaction nguồn đã commit. Cần một cơ chế theo dõi và phục hồi publication phù hợp.
+`@TransactionalEventListener(phase = AFTER_COMMIT)` runs after the source transaction commits. If the audit-writing listener fails, the already-committed source transaction cannot be rolled back. Appropriate publication tracking and recovery mechanisms are required.
 
-`@ApplicationModuleListener` hỗ trợ xử lý bất đồng bộ tại ranh giới module theo semantics của phiên bản Spring Modulith đang dùng. Caller không chờ listener hoàn tất. Đối với audit bắt buộc, cần xác định rõ liệu có thể chấp nhận audit đến muộn hay thao tác phải chờ xác nhận ghi audit.
+`@ApplicationModuleListener` supports asynchronous processing at module boundaries according to your Spring Modulith version's semantics. The caller does not wait for the listener to finish. For mandatory audits, explicitly decide whether delayed auditing is acceptable or the operation must wait for audit write confirmation.
 
-Event Publication Registry theo dõi publication tới listener và hỗ trợ nhận biết publication chưa hoàn tất với persistence implementation phù hợp. Registry không phải kho audit bất biến và không tự bảo đảm audit record đã được ghi vào hệ thống lưu trữ cuối. Cần phân biệt trạng thái publication với nội dung audit đã được lưu.
+The Event Publication Registry tracks publications to listeners and helps detect incomplete publications with a suitable persistence implementation. The registry is not an immutable audit store and does not by itself guarantee an audit record reached the final audit storage. Distinguish publication state from persisted audit content.
 
-## 9. Thiết kế Audit module trong Spring Modulith
+## 9. Designing an Audit Module in Spring Modulith
 
-Có thể tổ chức một module chuyên trách, ví dụ `audit`, sở hữu contract tiếp nhận và lưu audit record. Các module nghiệp vụ chỉ phụ thuộc vào event contract công khai hoặc một port ghi audit đã được công bố.
+You can organize a dedicated module, such as `audit`, owning the ingestion contract and audit record storage. Business modules depend only on the public event contract or an exposed audit-recording port.
 
 ```mermaid
 flowchart TD
@@ -253,20 +253,20 @@ flowchart TD
     F --> H[SIEM / monitoring export]
 ```
 
-Audit module chịu trách nhiệm:
+The Audit module is responsible for:
 
-- Validate event contract và mã action/resource được phép.
-- Chuẩn hóa actor, tenant, timestamp và correlation metadata.
-- Deduplicate theo `eventId`.
-- Lưu record theo mô hình append-only.
-- Áp dụng retention, phân quyền đọc và quy trình export.
-- Cung cấp API truy vấn có audit trail cho người được phép.
+- Validating event contracts and permitted action/resource codes.
+- Normalizing actor, tenant, timestamp, and correlation metadata.
+- Deduplicating by `eventId`.
+- Storing records in an append-only model.
+- Enforcing retention, read authorization, and export workflows.
+- Providing an audited query API for authorized readers.
 
-Module nghiệp vụ không nên import repository hoặc entity nội bộ của Audit module. Nếu cần xác nhận ghi audit đồng bộ, hãy công bố một interface/port có semantics rõ ràng, chẳng hạn `recordRequiredAudit(...)`, thay vì truy cập trực tiếp bảng lưu trữ.
+Business modules should not import internal repositories or entities of the Audit module. If synchronous audit confirmation is needed, expose an interface/port with explicit semantics—such as `recordRequiredAudit(...)`—instead of accessing storage tables directly.
 
-## 10. Ví dụ listener lưu audit record
+## 10. Example Listener for Saving Audit Records
 
-Một listener có thể nhận event và chuyển thành entity lưu trữ. Cần bảo đảm thao tác lưu có idempotency và transaction riêng phù hợp:
+A listener can receive events and convert them into persisted entities. Ensure the save operation is idempotent with an appropriate dedicated transaction:
 
 ```java
 @Component
@@ -289,9 +289,9 @@ class AccessAuditListener {
 }
 ```
 
-Đây là ví dụ minh họa. Trong triển khai thực tế, `existsByEventId` rồi `save` riêng rẽ có thể gặp race condition khi hai lần giao trùng chạy đồng thời. Cần unique constraint trên `event_id` và thao tác insert-if-absent/upsert phù hợp; nếu insert xung đột, xử lý duplicate như một lần đã được ghi nhận.
+This is an illustrative example. In real implementations, a separate `existsByEventId` followed by `save` can suffer race conditions when two duplicate deliveries run concurrently. Enforce a unique constraint on `event_id` and use an insert-if-absent/upsert pattern; if an insert conflicts, treat the duplicate as already recorded.
 
-Ví dụ schema tối giản:
+Minimal example schema:
 
 ```sql
 CREATE TABLE access_audit_record (
@@ -313,184 +313,184 @@ CREATE TABLE access_audit_record (
 );
 ```
 
-Schema chỉ mang tính minh họa. Cần chọn kiểu timestamp phù hợp database, index theo truy vấn audit, chính sách partition/retention và giới hạn kích thước trường. `occurred_at` là thời điểm hành động; `recorded_at` là thời điểm kho audit ghi nhận. Hai mốc này giúp đo độ trễ và điều tra event đến muộn.
+This schema is illustrative. Select database-appropriate timestamp types, indexes matching audit queries, partition/retention policies, and column length limits. `occurred_at` is when the action took place; `recorded_at` is when the audit store persisted it. These two timestamps help measure latency and investigate delayed events.
 
-## 11. Bảo vệ tính toàn vẹn của audit trail
+## 11. Protecting Audit Trail Integrity
 
-Audit record có giá trị điều tra khi có thể tin cậy rằng chúng không bị sửa hoặc xóa âm thầm. Một bảng database thông thường với quyền `UPDATE` và `DELETE` rộng không tự tạo ra audit trail bất biến.
+Audit records have investigative value only when you can trust they have not been silently altered or deleted. A normal database table with broad `UPDATE` and `DELETE` privileges does not create an immutable audit trail on its own.
 
-Các biện pháp thường dùng:
+Common safeguards:
 
-- Tài khoản ứng dụng chỉ có quyền `INSERT` cần thiết; tách quyền đọc và quyền quản trị.
-- Dùng append-only storage hoặc dịch vụ lưu trữ có retention lock khi yêu cầu phù hợp.
-- Ghi audit sang hệ thống độc lập với workload nghiệp vụ để giảm khả năng một tài khoản bị xâm nhập có thể xóa cả dữ liệu lẫn dấu vết.
-- Giới hạn ai có quyền export, purge hoặc thay đổi retention.
-- Ghi nhận mọi thao tác quản trị đối với chính hệ thống audit.
-- Đồng bộ bản sao hoặc stream audit tới hệ thống giám sát độc lập.
-- Kiểm tra định kỳ tính đầy đủ và khả năng đọc lại record.
+- Grant the application account only `INSERT` where needed; separate read and administrative privileges.
+- Use append-only storage or storage services with retention locks when requirements warrant it.
+- Ship audits to a system independent of the business workload to reduce the chance a compromised account can erase both data and traces.
+- Restrict who can export, purge, or alter retention settings.
+- Record all administrative operations performed on the audit system itself.
+- Replicate or stream audit copies to an independent monitoring system.
+- Periodically verify record completeness and readability.
 
-Có thể bổ sung checksum hoặc chữ ký số để phát hiện thay đổi. Một hash chain có thể liên kết record theo thứ tự, nhưng phải xử lý đồng thời và nhiều partition cẩn thận: mỗi chuỗi cần sequence rõ ràng, khóa cập nhật hoặc cơ chế ký/anchor phù hợp. Hash chain không tự chống được kẻ tấn công có quyền sửa toàn bộ dữ liệu và tính lại hash nếu không có anchor hoặc khóa nằm ngoài vùng bị kiểm soát.
+Checksums or digital signatures can be added to detect tampering. A hash chain can link records sequentially, though concurrency and multi-partitioning must be handled carefully: each chain needs deterministic sequencing, update locking, or suitable signing/anchoring mechanisms. Hash chains alone cannot stop an attacker who has privileges to rewrite all data and recompute hashes unless an external anchor or key lies outside the attacker's control.
 
-Đồng hồ hệ thống cũng ảnh hưởng tới audit. Dùng thời gian UTC, đồng bộ clock giữa các node và lưu thêm sequence/recorded timestamp khi cần thứ tự đáng tin cậy. Không dùng timestamp đơn lẻ làm bằng chứng duy nhất về thứ tự khi nhiều máy phát event.
+System clocks also affect auditing. Use UTC timestamps, synchronize clocks across nodes, and store sequence numbers or recorded timestamps when strict ordering is required. Never rely on a single timestamp as sole proof of ordering across multiple event-producing hosts.
 
-## 12. Phân quyền đọc audit record
+## 12. Authorizing Read Access to Audit Records
 
-Audit record có thể chứa actor ID, tenant, resource ID, hành động quản trị và dấu vết truy cập dữ liệu nhạy cảm. Vì vậy, quyền đọc audit cũng cần được bảo vệ.
+Audit records can contain actor IDs, tenants, resource IDs, administrative actions, and traces of sensitive data access. Consequently, read access to audits must also be protected.
 
-Nên tách các vai trò:
+Separate these roles:
 
-| Vai trò | Quyền phù hợp |
+| Role | Appropriate Permissions |
 |---|---|
-| Audit writer | Ghi record qua API được kiểm soát; không sửa/xóa record cũ |
-| Auditor | Đọc và tìm kiếm trong phạm vi được giao |
-| Security operator | Điều tra sự kiện bảo mật và xem metadata cần thiết |
-| Tenant administrator | Chỉ xem record thuộc tenant của mình nếu policy cho phép |
-| Platform administrator | Quản trị hạ tầng; thao tác trên audit store phải được ghi lại riêng |
+| Audit writer | Writes records via controlled APIs; cannot update/delete historical records |
+| Auditor | Reads and searches within assigned scope |
+| Security operator | Investigates security events and views required metadata |
+| Tenant administrator | Views only records belonging to their own tenant if policy allows |
+| Platform administrator | Administers infrastructure; actions on the audit store must be audited separately |
 
-API truy vấn audit cần xác thực, phân quyền theo tenant và giới hạn filter. Không cho phép client truyền một `tenantId` bất kỳ rồi dùng trực tiếp để đọc dữ liệu audit. Tenant scope phải đến từ danh tính/ủy quyền đã xác thực và được kiểm tra ở server.
+Audit query APIs must enforce authentication, tenant authorization, and filter restrictions. Never allow a client to pass an arbitrary `tenantId` and use it directly to read audit data. Tenant scope must come from verified identity/authorization claims and be enforced server-side.
 
-Các truy vấn audit cũng là hành động nhạy cảm. Nên audit việc tìm kiếm, export và thay đổi cấu hình truy cập audit store. Nếu một auditor tải xuống hàng triệu record, thao tác export cần có giới hạn, phê duyệt hoặc audit event riêng tùy chính sách.
+Audit queries themselves are sensitive actions. Audit searches, exports, and access configuration changes on the audit store. If an auditor downloads millions of records, export operations require limits, approvals, or separate audit events per policy.
 
-## 13. Bảo vệ dữ liệu và quyền riêng tư
+## 13. Data Protection and Privacy
 
-Audit không phải lý do để sao chép toàn bộ dữ liệu nghiệp vụ vào một kho mới. Chỉ lưu thông tin cần để trả lời câu hỏi điều tra. Ví dụ, với việc đọc hồ sơ khách hàng, thường chỉ cần actor ID, resource type/ID, action, decision, outcome và thời điểm; không cần sao chép tên, địa chỉ hoặc nội dung hồ sơ.
+Auditing is not an excuse to copy entire business datasets into a new store. Store only the details required to answer investigative questions. For instance, reading a customer profile usually only needs actor ID, resource type/ID, action, decision, outcome, and timestamp—not copies of names, addresses, or profile contents.
 
-Các nguyên tắc:
+Principles:
 
-- Không ghi password, access token, refresh token, session cookie hoặc secret.
-- Không ghi toàn bộ request/response body mặc định.
-- Hạn chế dữ liệu cá nhân; dùng internal ID hoặc pseudonymous identifier khi phù hợp.
-- Chuẩn hóa reason code thay vì lưu thông báo lỗi có thể chứa dữ liệu nhạy cảm.
-- Mã hóa dữ liệu audit khi lưu và khi truyền theo yêu cầu bảo mật.
-- Đặt retention theo mục đích, nghĩa vụ và chính sách dữ liệu.
-- Giới hạn quyền truy cập log/export và theo dõi truy vấn hàng loạt.
+- Never log passwords, access tokens, refresh tokens, session cookies, or secrets.
+- Never log full request/response bodies by default.
+- Minimize personal data; use internal IDs or pseudonymous identifiers where suitable.
+- Standardize reason codes rather than storing error messages that might contain sensitive data.
+- Encrypt audit data at rest and in transit per security requirements.
+- Set retention according to purpose, legal obligations, and data policy.
+- Restrict log/export access and monitor bulk queries.
 
-Nếu cần lưu địa chỉ IP hoặc thông tin thiết bị, xác định rõ mục đích và thời hạn. Không suy ra danh tính người dùng từ IP nếu không có cơ sở. Việc ẩn danh hoặc xóa dữ liệu phải cân bằng với nghĩa vụ lưu trữ audit và cần được quy định rõ, không xử lý tùy tiện.
+If IP addresses or device metadata must be stored, define a clear purpose and retention limit. Do not infer user identity from IP addresses without basis. Anonymization or deletion must be balanced against audit retention obligations and specified explicitly, never handled ad hoc.
 
-## 14. Tenant isolation trong audit
+## 14. Tenant Isolation in Auditing
 
-Trong hệ thống multi-tenant, mỗi audit record cần gắn tenant theo nguồn tin cậy. Không lấy tenant từ payload tùy ý hoặc từ query parameter mà chưa kiểm tra quyền. Tenant ID phải được xác định tại ranh giới đã xác thực và sao chép vào event bất biến.
+In multi-tenant systems, each audit record must bind its tenant from a trusted source. Never take the tenant from an arbitrary payload or unverified query parameter. `tenantId` must be resolved at an authenticated boundary and copied into the immutable event.
 
-Khi truy vấn, tenant filter phải được áp dụng ở server/repository, không dựa vào việc giao diện tự lọc. Unique ID toàn cục không thay thế tenant authorization: người dùng biết ID của resource tenant khác vẫn không được đọc audit record của tenant đó.
+When querying, tenant filters must be enforced at the server/repository rather than relying on UI filtering. Globally unique IDs do not replace tenant authorization: a user who knows a resource ID from another tenant must still be barred from reading that tenant's audit records.
 
-Với service-to-service hoặc tác vụ hệ thống có thể xử lý nhiều tenant, cần ghi rõ actor type và tenant scope. Nếu một batch chạy cho nhiều tenant, có thể phát record riêng cho từng hành động/tài nguyên hoặc định nghĩa event batch với danh sách phạm vi được kiểm soát; tránh một record mơ hồ không thể xác định tenant nào đã bị tác động.
+For service-to-service calls or system jobs spanning multiple tenants, clearly record the actor type and tenant scope. If a batch runs across multiple tenants, emit separate records per action/resource or define a batch event with a controlled scope list; avoid ambiguous records where impacted tenants cannot be determined.
 
-## 15. Retry, duplicate và audit completeness
+## 15. Retries, Duplicates, and Audit Completeness
 
-Application event có thể được giao lại khi listener lỗi, ứng dụng restart hoặc publication được phục hồi. Audit sink cần idempotent để một event không tạo nhiều record chỉ vì retry.
+Application events can be redelivered when listeners fail, applications restart, or publications recover. Audit sinks must be idempotent so a single event never creates multiple records merely due to retries.
 
-Một unique constraint trên `event_id` giúp deduplicate. Nếu event ID đã tồn tại, listener có thể coi việc lưu đã hoàn tất. Việc kiểm tra và insert cần được thực hiện an toàn trước cạnh tranh; không chỉ dựa vào một lần `exists` rồi `save` không có constraint.
+A unique constraint on `event_id` enables deduplication. If the event ID already exists, the listener can treat persistence as complete. Checking and inserting must be concurrency-safe; do not rely solely on `exists` followed by `save` without a database constraint.
 
-Audit completeness cũng cần được đo. Một listener có thể hoạt động nhưng publication vẫn bị kẹt; một publisher có thể phát event nhưng event không được lưu ở audit store. Theo dõi:
+Audit completeness must also be measured. A listener might appear healthy while publications stall; a publisher might emit an event that never reaches the audit store. Monitor:
 
-- Số audit event được phát và số record đã lưu.
-- Publication incomplete và tuổi publication lâu nhất.
-- Độ trễ từ `occurredAt` đến `recordedAt`.
-- Số duplicate bị loại bỏ và số lỗi validation.
-- Số event bị quarantine hoặc mất khả năng phục hồi.
-- Chênh lệch giữa số hành động nhạy cảm và số audit record khi đối soát.
+- Count of audit events emitted versus records persisted.
+- Incomplete publications and age of the oldest incomplete publication.
+- Latency from `occurredAt` to `recordedAt`.
+- Count of duplicates discarded and validation errors.
+- Count of quarantined or unrecoverable events.
+- Discrepancies between sensitive actions executed and corresponding audit records during reconciliation.
 
-Không giả định Event Publication Registry là nguồn duy nhất để chứng minh audit completeness. Registry theo dõi publication; audit store chứa record được dùng cho điều tra. Cần đối soát cả hai khi yêu cầu kiểm toán đòi hỏi bằng chứng đầy đủ.
+Do not treat the Event Publication Registry as the sole proof of audit completeness. The registry tracks publications; the audit store holds records used for investigation. Reconcile both whenever compliance audits require end-to-end evidence.
 
-## 16. Chọn fail-open hay fail-closed khi audit lỗi
+## 16. Choosing Fail-Open vs. Fail-Closed When Auditing Fails
 
-Nếu không ghi được audit, hệ thống nên tiếp tục hành động hay từ chối hành động? Không có một lựa chọn đúng cho mọi trường hợp. Quyết định phụ thuộc độ nhạy cảm của tài nguyên và yêu cầu kiểm soát.
+If auditing fails to record, should the system proceed with the action or reject it? No single answer fits every case. The decision depends on resource sensitivity and control requirements.
 
-| Loại hành động | Chính sách có thể cân nhắc |
+| Action Type | Policy to Consider |
 |---|---|
-| Đọc dữ liệu công khai, rủi ro thấp | Có thể cho phép tiếp tục khi audit sink tạm lỗi nếu có hàng đợi bền vững hoặc cảnh báo phù hợp |
-| Đọc dữ liệu cá nhân/nhạy cảm | Có thể yêu cầu audit được lưu bền vững trước khi trả dữ liệu |
-| Thay đổi quyền hoặc cấu hình bảo mật | Thường cần ghi audit nguyên tử với thay đổi hoặc xác nhận audit/outbox trước khi hoàn tất |
-| Truy cập quản trị đặc quyền | Có thể fail-closed khi không thể bảo đảm audit theo policy |
-| Request bị từ chối | Cần cố gắng ghi nhận denial; nếu audit store lỗi, có thể dùng kênh dự phòng và cảnh báo |
+| Reading public, low-risk data | May allow proceeding during transient audit sink outages if durable queuing or alerting exists |
+| Reading personal/sensitive data | May require durable audit persistence before returning data |
+| Changing permissions or security configs | Typically requires atomic auditing with the mutation or audit/outbox confirmation before completion |
+| Privileged administrative access | May fail-closed when auditing cannot be guaranteed per policy |
+| Denied requests | Must attempt to record denials; if the audit store fails, use fallback channels and alerts |
 
-Fail-closed bảo vệ khả năng kiểm toán nhưng có thể làm giảm tính sẵn sàng nếu audit store gặp sự cố. Fail-open duy trì dịch vụ nhưng có nguy cơ thiếu dấu vết. Chính sách cần được quyết định theo từng loại hành động, được ghi thành cấu hình/quy tắc rõ ràng và kiểm thử. Không để exception audit bị nuốt âm thầm.
+Fail-closed protects auditability but can reduce availability if the audit store suffers an outage. Fail-open preserves service availability at the risk of missing audit trails. Decide the policy per action type, codify it in explicit rules/configuration, and test it. Never silently swallow audit exceptions.
 
-## 17. Audit event và Spring Security
+## 17. Audit Events and Spring Security
 
-Spring Security có nhiều điểm kiểm soát: authentication filter, authorization manager, method security và exception handler. Audit có thể được tích hợp ở các điểm này, nhưng cần tránh ghi trùng cùng một hành động ở nhiều tầng.
+Spring Security provides multiple enforcement points: authentication filters, authorization managers, method security, and exception handlers. Auditing can integrate at these points, but avoid recording the same action redundantly across multiple layers.
 
-Một thiết kế thường dùng:
+A common design:
 
-- Authentication success/failure được ghi tại security event listener hoặc authentication handler phù hợp.
-- Authorization denial ở HTTP được ghi qua `AccessDeniedHandler` hoặc điểm xử lý tương ứng.
-- Truy cập tài nguyên nhạy cảm được ghi tại application service nơi xác định resource/action và kết quả.
-- Thay đổi role/permission được ghi cùng transaction cập nhật chính sách.
+- Authentication success/failure is recorded via appropriate security event listeners or authentication handlers.
+- HTTP-layer authorization denials are recorded via `AccessDeniedHandler` or equivalent handlers.
+- Sensitive resource accesses are recorded in application services where resource/action and outcome are known.
+- Role/permission changes are recorded in the same transaction updating the policy.
 
-Spring Security cung cấp các event liên quan authentication như success/failure tùy cơ chế xác thực được bật. Những event này không tự cung cấp đầy đủ resource ID hoặc kết quả đọc dữ liệu. Với audit truy cập tài nguyên, application service thường có ngữ cảnh nghiệp vụ chính xác hơn.
+Spring Security emits authentication-related events such as success/failure depending on the enabled authentication mechanism. Those events do not automatically provide full resource IDs or data-read outcomes. For resource access auditing, application services usually have more accurate business context.
 
-Không ghi mọi lần `AuthorizationManager` được gọi thành một audit record nếu một request đi qua nhiều lớp kiểm tra; hãy xác định một event semantics duy nhất cho hành động cần audit. Có thể giữ log bảo mật kỹ thuật riêng cho các quyết định ở tầng thấp hơn.
+Do not record every `AuthorizationManager` invocation as an audit record if a single request passes through multiple check layers; define a single canonical event semantics for each auditable action. Lower-level decisions can be kept in separate technical security logs.
 
-## 18. Correlation và truy vết end-to-end
+## 18. Correlation and End-to-End Traceability
 
-Một thao tác truy cập có thể đi qua gateway, ứng dụng, nhiều module và hệ thống lưu trữ. `requestId` hoặc `correlationId` giúp nối các record liên quan, còn `eventId` định danh một audit event cụ thể.
+An access operation can traverse a gateway, application, multiple modules, and storage systems. `requestId` or `correlationId` links related records, while `eventId` identifies one specific audit event.
 
-Phân biệt:
+Distinguish:
 
-- `eventId`: ID duy nhất của audit event.
-- `requestId`: ID request cụ thể được tiếp nhận.
-- `correlationId`: ID liên kết chuỗi công việc hoặc luồng nghiệp vụ.
-- `causationId`: ID event/command trực tiếp gây ra hành động hiện tại nếu cần.
-- `traceId`: ID của distributed trace theo chuẩn tracing.
+- `eventId`: unique ID of the audit event.
+- `requestId`: ID of the specific incoming request.
+- `correlationId`: ID linking a chain of work or business workflow.
+- `causationId`: ID of the event/command that directly triggered the current action, if needed.
+- `traceId`: distributed trace ID per tracing standards.
 
-Không dùng một ID cho tất cả mục đích nếu semantics khác nhau. Khi qua async boundary, truyền metadata cần thiết trong event hoặc message header; không phụ thuộc `ThreadLocal`, MDC hoặc `SecurityContext` còn tồn tại trên worker thread.
+Do not overload one ID for all purposes when semantics differ. When crossing async boundaries, pass required metadata inside events or message headers; never rely on `ThreadLocal`, MDC, or `SecurityContext` surviving onto worker threads.
 
-Audit record nên lưu thời điểm hành động và thời điểm ghi nhận. Nếu event đến muộn, hai thời điểm này giúp phân biệt thời gian thực hiện với độ trễ của hệ thống.
+Audit records should store both action time and recording time. When events arrive late, these two timestamps distinguish execution time from system processing delay.
 
-## 19. Kiểm thử audit truy cập
+## 19. Testing Access Auditing
 
-Kiểm thử phải xác nhận record được phát ở đúng thời điểm, có dữ liệu đúng và không chứa thông tin cấm.
+Tests must confirm records are emitted at the right moment, contain accurate data, and exclude prohibited information.
 
-| Tình huống | Điều cần xác minh |
+| Scenario | What to Verify |
 |---|---|
-| Người dùng hợp lệ đọc resource | Actor, action, resource, decision và outcome chính xác |
-| Người dùng bị từ chối | Có record denial dù request kết thúc bằng 403 |
-| Authentication thất bại | Ghi nhận actor anonymous/attempt theo policy, không lưu credential |
-| Database đọc lỗi sau khi allow | Decision là allow, outcome phản ánh failure |
-| Tenant không khớp | Không đọc dữ liệu; tenant scope và denial được ghi đúng |
-| Listener audit thất bại | Publication/recovery hoặc fail-closed policy hoạt động đúng |
-| Event được giao lại | Unique event ID ngăn tạo record trùng |
-| Audit event thiếu field | Validation từ chối và ghi nhận lỗi an toàn |
-| Người không có quyền truy vấn audit | API từ chối và có thể audit hành động truy vấn bị từ chối |
-| Export audit | Có giới hạn, phân quyền và record về thao tác export |
-| Dữ liệu nhạy cảm | Token, password và payload không xuất hiện trong record/log |
-| Sửa hoặc xóa record | Quyền storage ngăn thao tác trái phép hoặc phát hiện được thay đổi |
+| Valid user reads resource | Actor, action, resource, decision, and outcome are accurate |
+| User is denied | Denial record exists even though request ends with 403 |
+| Authentication fails | Anonymous/attempt actor recorded per policy without storing credentials |
+| Database read fails after allow | Decision is allow, outcome reflects failure |
+| Tenant mismatch | Data is not read; tenant scope and denial are recorded accurately |
+| Audit listener fails | Publication/recovery or fail-closed policy behaves properly |
+| Event redelivered | Unique event ID prevents duplicate records |
+| Audit event missing fields | Validation rejects and logs error safely |
+| Unauthorized user queries audits | API denies and may audit the denied query attempt |
+| Audit export | Enforces limits, authorization, and records export actions |
+| Sensitive data | Tokens, passwords, and payloads do not appear in records/logs |
+| Record modification or deletion | Storage permissions block unauthorized writes or tampering is detected |
 
-Ở unit test, kiểm tra factory tạo event, policy mapping và actor resolution. Ở integration test, dùng database/persistence thực tế để xác minh transaction, unique constraint và publication lifecycle. Kiểm thử security cần xác nhận cả nhánh allow và deny; chỉ test happy path sẽ bỏ sót những lần truy cập bị từ chối vốn rất quan trọng trong audit.
+In unit tests, verify event factories, policy mappings, and actor resolution. In integration tests, use real databases/persistence to verify transactions, unique constraints, and publication lifecycles. Security tests must cover both allow and deny branches; testing only happy paths misses denied access attempts that are critical for auditing.
 
-## 20. Vận hành và phản ứng với dấu hiệu bất thường
+## 20. Operations and Responding to Anomalies
 
-Audit record hữu ích khi có quy trình xem xét. Một số dấu hiệu nên được giám sát:
+Audit records are useful only when reviewed. Signals to monitor include:
 
-- Một actor đọc số lượng resource bất thường trong thời gian ngắn.
-- Nhiều lần denial liên tiếp trên cùng resource hoặc tenant.
-- Một service account truy cập ngoài phạm vi thường lệ.
-- Thay đổi role/permission ngoài khung thời gian hoặc quy trình phê duyệt.
-- Một tenant administrator truy vấn audit của tenant khác.
-- Lượng export tăng đột biến hoặc truy vấn audit phạm vi lớn.
-- Audit publication backlog hoặc độ trễ lưu tăng cao.
-- Có khoảng trống giữa hành động nhạy cảm và record tương ứng.
+- An actor reading an unusual volume of resources in a short period.
+- Repeated consecutive denials against the same resource or tenant.
+- A service account accessing outside its normal scope.
+- Role/permission changes outside approved windows or workflows.
+- A tenant administrator querying another tenant's audit logs.
+- Spikes in exports or broad-scope audit queries.
+- Rising audit publication backlogs or persistence latency.
+- Gaps between sensitive actions executed and corresponding audit records.
 
-Không kết luận hành vi độc hại chỉ từ một chỉ số. Dùng rule/correlation phù hợp, kết hợp context và quy trình xác minh. Với alert quan trọng, lưu lại người xử lý, thời điểm, quyết định và hành động tiếp theo như một audit trail riêng.
+Do not conclude malicious activity from a single metric alone. Use appropriate correlation rules combined with context and verification workflows. For critical alerts, record who investigated, when, the decision, and follow-up actions as a separate audit trail.
 
-## 21. Checklist thiết kế
+## 21. Design Checklist
 
-- [ ] Phạm vi tài nguyên và hành động cần audit được xác định rõ.
-- [ ] Audit event phân biệt actor, action, resource, decision và outcome.
-- [ ] Actor/tenant lấy từ nguồn đã xác thực, không tin request field tùy ý.
-- [ ] Event contract bất biến, có event ID và timestamp rõ ràng.
-- [ ] Không đưa credential, token hoặc payload nhạy cảm không cần thiết vào audit.
-- [ ] Audit được phát tại boundary có đủ ngữ cảnh và không ghi trùng.
-- [ ] Denied access và authentication failure được ghi theo policy.
-- [ ] Transaction/outbox/AFTER_COMMIT được chọn theo yêu cầu durability.
-- [ ] Event Publication Registry không bị nhầm với audit store.
-- [ ] Audit sink idempotent và có unique constraint theo event ID.
-- [ ] Audit storage append-only hoặc có kiểm soát integrity tương đương.
-- [ ] Quyền writer, auditor, operator và tenant admin được tách rõ.
-- [ ] Tenant isolation được kiểm tra ở server-side query.
-- [ ] Retention, encryption, export và deletion có policy rõ ràng.
-- [ ] Fail-open/fail-closed được quyết định theo mức độ rủi ro.
-- [ ] Có metric, alert, đối soát và quy trình điều tra.
-- [ ] Kiểm thử cả allow, deny, failure, duplicate, privacy và unauthorized audit query.
+- [ ] Scope of auditable resources and actions is clearly defined.
+- [ ] Audit events distinguish actor, action, resource, decision, and outcome.
+- [ ] Actor/tenant are taken from authenticated sources, never trusting arbitrary request fields.
+- [ ] Event contract is immutable with explicit event ID and UTC timestamp.
+- [ ] No credentials, tokens, or unnecessary sensitive payloads are placed in audits.
+- [ ] Audits are emitted at a boundary with full context and without duplicate emission.
+- [ ] Denied accesses and authentication failures are recorded per policy.
+- [ ] Transaction/outbox/`AFTER_COMMIT` is chosen according to durability requirements.
+- [ ] Event Publication Registry is not confused with the audit store.
+- [ ] Audit sink is idempotent with a unique constraint on event ID.
+- [ ] Audit storage is append-only or has equivalent integrity controls.
+- [ ] Writer, auditor, operator, and tenant admin roles are clearly separated.
+- [ ] Tenant isolation is enforced in server-side queries.
+- [ ] Retention, encryption, export, and deletion have explicit policies.
+- [ ] Fail-open/fail-closed behavior is decided per risk level.
+- [ ] Metrics, alerts, reconciliation, and investigation workflows are in place.
+- [ ] Tests cover allow, deny, failure, duplicate, privacy, and unauthorized audit query cases.
 
-Audit truy cập tạo bằng chứng có cấu trúc về ai đã làm gì với tài nguyên nào, theo quyết định và kết quả ra sao. Trong Spring Modulith, các module có thể công bố audit event tới module chuyên trách, nhưng độ tin cậy phụ thuộc vào điểm phát, transaction boundary, persistence, idempotency và chính sách phục hồi. Kết hợp audit contract tối thiểu, kho append-only được bảo vệ, phân quyền truy vấn và đối soát publication giúp hệ thống điều tra được hành vi truy cập mà vẫn giữ ranh giới module và bảo vệ dữ liệu.
+Access auditing produces structured evidence of who did what to which resource, under what authorization decision, and with what outcome. In Spring Modulith, modules can publish audit events to a dedicated module, though reliability depends on emission points, transaction boundaries, persistence, idempotency, and recovery policies. Combining minimal audit contracts, protected append-only storage, query authorization, and publication reconciliation enables thorough access investigations while preserving module boundaries and data protection.

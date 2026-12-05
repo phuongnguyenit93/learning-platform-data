@@ -1,12 +1,12 @@
-# Ngày giờ và số thập phân
+# Dates, times, and decimal numbers
 
-Trong module **SPRING_MODULITH_APPLICATION_EVENTS**, application events giúp các module giao tiếp qua hợp đồng sự kiện. Khi event được externalize sang broker hoặc hệ thống khác, dữ liệu phải đi qua một ranh giới serialization. Hai nhóm giá trị thường gây sai lệch nhất là ngày giờ và số thập phân: thời điểm có thể đổi do timezone hoặc mất độ chính xác, còn số tiền có thể bị làm tròn khi một consumer chuyển JSON number sang kiểu floating point.
+In the **SPRING_MODULITH_APPLICATION_EVENTS** module, application events help modules communicate through event contracts. When an event is externalized to a broker or another system, the data must cross a serialization boundary. The two groups of values most prone to distortion are dates/times and decimal numbers: timestamps can shift due to timezones or lose precision, while monetary amounts can be rounded when a consumer parses a JSON number into a floating-point type.
 
-Một hợp đồng event đáng tin cậy phải mô tả rõ kiểu dữ liệu, định dạng, timezone, độ chính xác và quy tắc làm tròn. Producer và consumer cần hiểu cùng một ý nghĩa cho mỗi trường, kể cả khi chúng được viết bằng ngôn ngữ hoặc nền tảng khác nhau.
+A reliable event contract must clearly specify data types, formats, timezones, precision, and rounding rules. Producer and consumer need to share the exact same meaning for every field, even when written in different languages or on different platforms.
 
-## 1. Serialization là một phần của event contract
+## 1. Serialization is part of the event contract
 
-Serialization chuyển object trong ứng dụng thành biểu diễn có thể truyền qua transport, thường là JSON. Consumer deserialize biểu diễn đó thành kiểu dữ liệu mà nó sử dụng. Ví dụ event nghiệp vụ:
+Serialization converts an in-application object into a representation that can be transmitted over a transport, typically JSON. Consumers deserialize that representation into the data types they use. Example business event:
 
 ~~~java
 public record PaymentCaptured(
@@ -17,14 +17,14 @@ public record PaymentCaptured(
 ) {}
 ~~~
 
-Các kiểu Java trong object không tự động bảo đảm consumer bên ngoài hiểu đúng ý nghĩa. Contract phải chỉ rõ:
+The Java types in the object do not automatically guarantee external consumers understand the meaning correctly. The contract must specify:
 
-- **eventId** là định danh ổn định của cùng một sự kiện qua mọi lần retry.
-- **occurredAt** là thời điểm tuyệt đối, được biểu diễn theo UTC.
-- **amount** là số thập phân chính xác, có quy tắc về scale và rounding.
-- **currencyCode** là mã tiền tệ theo một quy ước được thống nhất, ví dụ ISO 4217.
+- **eventId** is the stable identifier of the same event across all retries.
+- **occurredAt** is an absolute point in time, represented in UTC.
+- **amount** is an exact decimal number, with rules on scale and rounding.
+- **currencyCode** is a currency code following an agreed standard, such as ISO 4217.
 
-Ví dụ JSON minh họa contract dùng timestamp ISO-8601 và amount dưới dạng chuỗi thập phân:
+Example JSON illustrating a contract using an ISO-8601 timestamp and amount as a decimal string:
 
 ~~~json
 {
@@ -35,51 +35,51 @@ Ví dụ JSON minh họa contract dùng timestamp ISO-8601 và amount dưới d�
 }
 ~~~
 
-Trong ví dụ này, **amount** là JSON string để giữ nguyên biểu diễn thập phân và scale. Một contract khác có thể dùng JSON number hoặc số nguyên theo minor unit, nhưng phải công bố lựa chọn đó và yêu cầu consumer xử lý chính xác.
+In this example, **amount** is a JSON string to preserve its decimal representation and scale. Another contract might use a JSON number or an integer in minor units, but must publish that choice and require consumers to handle it accurately.
 
-Với Spring Modulith, annotation **@Externalized** đánh dấu event cần được externalize và cung cấp target logic. Việc chuyển object thành JSON hoặc định dạng khác thuộc integration/transport được ứng dụng sử dụng. Vì vậy, hãy kiểm tra serializer thực tế được outbound adapter dùng; cấu hình một ObjectMapper không có tác dụng nếu adapter đang dùng mapper khác.
+In Spring Modulith, the **@Externalized** annotation marks an event to be externalized and provides the target logic. Converting the object to JSON or another format belongs to the integration/transport used by the application. Therefore, verify the actual serializer used by the outbound adapter; configuring an ObjectMapper has no effect if the adapter uses a different mapper.
 
-## 2. Biểu diễn ngày giờ đúng ý nghĩa
+## 2. Representing dates and times accurately
 
-Java cung cấp nhiều kiểu ngày giờ trong java.time. Chọn kiểu theo ý nghĩa nghiệp vụ, không chỉ theo định dạng mong muốn:
+Java provides multiple date/time types in java.time. Choose a type based on business meaning, not merely the desired formatting:
 
-| Kiểu Java | Ý nghĩa | Trường hợp phù hợp |
+| Java type | Meaning | Suitable cases |
 |---|---|---|
-| **Instant** | Một thời điểm tuyệt đối trên timeline UTC | Thời điểm event xảy ra, thanh toán được ghi nhận, trạng thái được cập nhật |
-| **OffsetDateTime** | Ngày giờ kèm UTC offset | Cần giữ offset mà nguồn gửi đã cung cấp |
-| **ZonedDateTime** | Ngày giờ gắn với timezone và quy tắc vùng | Lập lịch theo vùng như **Asia/Ho_Chi_Minh** |
-| **LocalDate** | Một ngày lịch, không có giờ hoặc timezone | Ngày sinh, ngày hóa đơn, ngày hiệu lực |
-| **LocalDateTime** | Ngày và giờ địa phương, không có offset | Giờ mở cửa hoặc thời gian địa phương chưa gắn với timezone |
-| **Duration** | Khoảng thời gian | Thời lượng xử lý hoặc thời gian chờ |
+| **Instant** | An absolute point on the UTC timeline | Time an event occurred, payment recorded, status updated |
+| **OffsetDateTime** | Date and time with a UTC offset | Need to retain the offset provided by the sending source |
+| **ZonedDateTime** | Date and time tied to a timezone and regional rules | Regional scheduling such as **Asia/Ho_Chi_Minh** |
+| **LocalDate** | A calendar date, without time or timezone | Birth date, invoice date, effective date |
+| **LocalDateTime** | Local date and time, without an offset | Opening hours or local time not yet bound to a timezone |
+| **Duration** | An amount of elapsed time | Processing duration or wait time |
 
-Với event ghi nhận một việc đã xảy ra, thường nên dùng **Instant**. **LocalDateTime** không xác định được một thời điểm duy nhất: cùng giá trị 2026-11-25T09:00:00 có thể chỉ các thời điểm khác nhau ở những timezone khác nhau.
+For an event recording something that happened, **Instant** is usually appropriate. **LocalDateTime** does not identify a single point in time: the same value 2026-11-25T09:00:00 can refer to different instants in different timezones.
 
-Nếu nghiệp vụ cần lưu giờ địa phương, ví dụ lịch hẹn tại một chi nhánh, hãy gửi cả ngày giờ và timezone ID. Offset như +07:00 chỉ cho biết độ lệch tại thời điểm đó; timezone ID như **Asia/Ho_Chi_Minh** còn mang quy tắc lịch sử và thay đổi giờ theo vùng. Với ngày lịch như ngày đáo hạn, dùng **LocalDate** và không tự thêm Z hoặc timezone.
+If business logic needs to store a local time, such as an appointment at a branch, send both the date/time and the timezone ID. An offset like +07:00 only indicates the difference at that instant; a timezone ID such as **Asia/Ho_Chi_Minh** also carries historical and regional daylight-saving rules. For calendar dates such as due dates, use **LocalDate** and do not attach Z or a timezone implicitly.
 
-### Dùng ISO-8601 và UTC cho thời điểm event
+### Using ISO-8601 and UTC for event timestamps
 
-Một **Instant** có thể được biểu diễn bằng chuỗi ISO-8601 có hậu tố Z:
+An **Instant** can be represented by an ISO-8601 string with the Z suffix:
 
 ~~~java
 Instant occurredAt = Instant.now();
 
 String serialized = DateTimeFormatter.ISO_INSTANT.format(occurredAt);
-// Ví dụ: 2026-11-25T13:30:45.123Z
+// Example: 2026-11-25T13:30:45.123Z
 ~~~
 
-Consumer có thể parse lại:
+Consumers can parse it back:
 
 ~~~java
 Instant occurredAt = Instant.parse("2026-11-25T13:30:45.123Z");
 ~~~
 
-Không nên serialize thời điểm event thành chuỗi phụ thuộc locale như 25/11/2026 20:30. Consumer ở locale khác có thể diễn giải khác hoặc không parse được. Cũng không nên bỏ offset rồi mong consumer tự đoán timezone.
+Do not serialize event timestamps as locale-dependent strings like 25/11/2026 20:30. Consumers in another locale may misinterpret or fail to parse them. Also do not drop the offset and expect consumers to guess the timezone.
 
-Nếu contract dùng epoch timestamp, phải quy định đơn vị là giây, mili giây hay micro giây. Một số hệ thống dùng epoch seconds dạng số nguyên, một số API lại dùng milliseconds. Cùng một con số nhưng khác đơn vị có thể tạo ra thời điểm lệch hàng nghìn lần. ISO-8601 thường dễ đọc và ít mơ hồ hơn đối với event contract.
+If the contract uses epoch timestamps, specify whether the unit is seconds, milliseconds, or microseconds. Some systems use integer epoch seconds, while some APIs use milliseconds. The same number with different units can produce timestamps off by a factor of a thousand. ISO-8601 is generally more readable and less ambiguous for event contracts.
 
-### Cấu hình Jackson
+### Configuring Jackson
 
-Với Jackson, hỗ trợ kiểu java.time thường được cung cấp bởi module Java Time. Spring Boot thường tự cấu hình mapper và module tương ứng khi có dependency phù hợp. Cấu hình thường dùng để serialize ngày giờ thành chuỗi thay vì timestamp dạng số:
+With Jackson, support for java.time types is usually provided by the Java Time module. Spring Boot typically auto-configures the mapper and corresponding module when the right dependency is present. Common configuration to serialize dates/times as strings rather than numeric timestamps:
 
 ~~~yaml
 spring:
@@ -89,9 +89,9 @@ spring:
     time-zone: UTC
 ~~~
 
-Cấu hình trên áp dụng cho Jackson mapper được Spring Boot quản lý. Nếu externalization adapter dùng serializer riêng, hãy cấu hình mapper của adapter theo cùng contract. Không tạo mapper mới tùy tiện trong từng listener vì các mapper khác nhau có thể sinh payload khác nhau.
+The configuration above applies to the Jackson mapper managed by Spring Boot. If an externalization adapter uses a separate serializer, configure the adapter's mapper according to the same contract. Do not create new mappers ad hoc in individual listeners because different mappers can produce different payloads.
 
-Khi cần cấu hình thủ công trong một ứng dụng không dùng auto-configuration, có thể đăng ký **JavaTimeModule**:
+When manual configuration is needed in an application without auto-configuration, you can register **JavaTimeModule**:
 
 ~~~java
 ObjectMapper mapper = JsonMapper.builder()
@@ -100,39 +100,39 @@ ObjectMapper mapper = JsonMapper.builder()
     .build();
 ~~~
 
-Đây là ví dụ cấu hình mapper. Trong ứng dụng Spring Boot, ưu tiên sử dụng bean ObjectMapper đã được cấu hình chung và inject vào integration thay vì tự tạo thêm một mapper không đồng nhất.
+This is an example mapper configuration. In a Spring Boot application, prefer using the shared configured ObjectMapper bean and injecting it into the integration rather than creating another inconsistent mapper.
 
-## 3. Quy định độ chính xác của timestamp
+## 3. Specifying timestamp precision
 
-**Instant** trong Java hỗ trợ độ chính xác tới nanosecond, nhưng không phải hệ thống nào cũng giữ được độ chính xác đó. Database column, broker, serializer hoặc consumer có thể chỉ lưu milliseconds hoặc microseconds. Nếu producer gửi nanoseconds mà consumer chỉ lưu milliseconds, phần lẻ sẽ bị cắt hoặc làm tròn.
+**Instant** in Java supports precision down to nanoseconds, yet not every system preserves that precision. Database columns, brokers, serializers, or consumers may only store milliseconds or microseconds. If a producer sends nanoseconds while a consumer stores only milliseconds, the fractional part will be truncated or rounded.
 
-Ví dụ:
+Examples:
 
-| Giá trị nguồn | Độ chính xác |
+| Source value | Precision |
 |---|---|
-| **2026-11-25T13:30:45Z** | Giây |
-| **2026-11-25T13:30:45.123Z** | Mili giây |
-| **2026-11-25T13:30:45.123456Z** | Micro giây |
-| **2026-11-25T13:30:45.123456789Z** | Nano giây |
+| **2026-11-25T13:30:45Z** | Seconds |
+| **2026-11-25T13:30:45.123Z** | Milliseconds |
+| **2026-11-25T13:30:45.123456Z** | Microseconds |
+| **2026-11-25T13:30:45.123456789Z** | Nanoseconds |
 
-Contract cần chốt độ chính xác tối đa và hành vi khi một thành phần không hỗ trợ độ chính xác đó. Nếu hệ thống chỉ cần milliseconds, có thể chuẩn hóa trước khi tạo payload:
+The contract should lock down maximum precision and behavior when a component does not support that precision. If the system only needs milliseconds, you can normalize before building the payload:
 
 ~~~java
 Instant normalized = occurredAt.truncatedTo(ChronoUnit.MILLIS);
 ~~~
 
-Không chuẩn hóa tùy tiện nếu nghiệp vụ cần thứ tự hoặc độ chính xác cao hơn. Khi cần thứ tự event, timestamp không nên là cơ chế duy nhất: hai event có thể có cùng timestamp hoặc đồng hồ giữa các instance có thể lệch. Dùng sequence/version theo aggregate hoặc một cơ chế ordering riêng nếu nghiệp vụ yêu cầu.
+Do not normalize arbitrarily if business logic requires strict ordering or higher precision. When event ordering is needed, timestamps should not be the sole mechanism: two events can share the same timestamp or clocks across instances can skew. Use per-aggregate sequence/version numbers or a dedicated ordering mechanism if required by business rules.
 
-## 4. Vì sao nên dùng BigDecimal cho số thập phân
+## 4. Why use BigDecimal for decimal numbers
 
-**double** và **float** dùng biểu diễn nhị phân dấu phẩy động. Nhiều số thập phân thông thường không thể biểu diễn chính xác bằng dạng nhị phân hữu hạn. Ví dụ:
+**double** and **float** use binary floating-point representation. Many common decimal numbers cannot be represented exactly in finite binary form. For example:
 
 ~~~java
 System.out.println(0.1 + 0.2);
-// Có thể in ra 0.30000000000000004
+// May print 0.30000000000000004
 ~~~
 
-Với tiền tệ, thuế, tỷ lệ hoặc số lượng cần độ chính xác thập phân, nên dùng **BigDecimal**:
+For currency, taxes, rates, or quantities requiring decimal accuracy, use **BigDecimal**:
 
 ~~~java
 BigDecimal first = new BigDecimal("0.1");
@@ -142,31 +142,31 @@ BigDecimal total = first.add(second);
 // 0.3
 ~~~
 
-Tạo **BigDecimal** từ chuỗi thập phân hoặc từ nguồn decimal chính xác. Tránh **new BigDecimal(0.1)** vì giá trị double đã bị xấp xỉ trước khi được chuyển thành BigDecimal.
+Construct **BigDecimal** from decimal strings or exact decimal sources. Avoid **new BigDecimal(0.1)** because the double value is already approximated before being converted to BigDecimal.
 
 ~~~java
 BigDecimal amount = new BigDecimal("1234.50");
 ~~~
 
-**BigDecimal** giữ giá trị thập phân cùng scale. 1234.50 và 1234.5 có cùng giá trị số học nhưng scale khác nhau. Một số contract cần giữ scale để biểu thị số chữ số thập phân có ý nghĩa; contract khác chỉ quan tâm giá trị. Hãy quyết định rõ có chuẩn hóa scale hay không.
+**BigDecimal** preserves the decimal value along with its scale. 1234.50 and 1234.5 have the same numerical value but different scales. Some contracts need to preserve scale to indicate significant decimal digits; others care only about value. Decide explicitly whether to normalize scale.
 
-## 5. Chọn cách serialize decimal
+## 5. Choosing how to serialize decimals
 
-JSON có kiểu number nhưng không quy định consumer phải dùng kiểu số thập phân chính xác. Một consumer JavaScript có thể parse JSON number thành IEEE-754 Number; với số lớn hoặc nhiều chữ số có nghĩa, giá trị có thể bị làm tròn.
+JSON has a number type, yet does not mandate that consumers use an exact decimal type. A JavaScript consumer may parse a JSON number into an IEEE-754 Number; for large numbers or many significant digits, the value can be rounded.
 
-Có ba cách biểu diễn thường gặp:
+Three common representations:
 
-| Cách biểu diễn | Ví dụ | Ưu điểm và giới hạn |
+| Representation | Example | Advantages and limits |
 |---|---|---|
-| JSON number | **"amount": 1234.50** | Tự nhiên với JSON; consumer phải dùng decimal type chính xác, không parse qua floating point |
-| JSON string | **"amount": "1234.50"** | Giữ chính xác chữ số và scale; consumer phải parse theo contract |
-| Integer minor unit | **"amountMinor": 123450** | Dễ biểu diễn chính xác bằng integer; cần định nghĩa exponent của currency và giới hạn số nguyên |
+| JSON number | **"amount": 1234.50** | Natural in JSON; consumers must use an exact decimal type, not parse as floating point |
+| JSON string | **"amount": "1234.50"** | Preserves exact digits and scale; consumers must parse per contract |
+| Integer minor unit | **"amountMinor": 123450** | Easy to represent exactly as integers; requires defining currency exponent and integer limits |
 
-Với dữ liệu tài chính đi qua nhiều ngôn ngữ, biểu diễn decimal dạng string thường là lựa chọn rõ ràng. Nếu chọn JSON number, yêu cầu consumer dùng kiểu decimal chính xác như **BigDecimal** hoặc decimal library tương ứng. Không để một phía hiểu là decimal còn phía kia tự động chuyển thành double.
+For financial data crossing multiple languages, representing decimals as strings is generally a clear choice. If choosing JSON numbers, require consumers to use exact decimal types such as **BigDecimal** or an equivalent decimal library. Never let one side treat it as decimal while the other automatically converts it to double.
 
-### Serialize BigDecimal thành JSON string
+### Serializing BigDecimal as a JSON string
 
-Có thể khai báo rõ cách biểu diễn trên field bằng Jackson:
+You can declare the representation directly on the field with Jackson:
 
 ~~~java
 import com.fasterxml.jackson.databind.annotation.JsonSerialize;
@@ -181,9 +181,9 @@ public record PaymentCaptured(
 ) {}
 ~~~
 
-Với serializer này, **BigDecimal("1234.50")** được ghi thành chuỗi "1234.50" trong JSON. Hãy xác nhận serializer được dùng bởi externalization adapter và test payload thực tế, vì annotation chỉ có tác dụng nếu adapter serialize object bằng Jackson có hỗ trợ annotation đó.
+With this serializer, **BigDecimal("1234.50")** is written as the string "1234.50" in JSON. Verify the serializer used by the externalization adapter and test the actual payload, since the annotation only takes effect if the adapter serializes the object using a Jackson setup that honors it.
 
-Nếu dùng DTO riêng cho external contract, có thể chuyển đổi rõ ràng:
+If using a dedicated DTO for the external contract, you can convert explicitly:
 
 ~~~java
 public record PaymentCapturedPayload(
@@ -203,11 +203,11 @@ public record PaymentCapturedPayload(
 }
 ~~~
 
-**toPlainString()** tạo biểu diễn thập phân không dùng exponent notation. Điều này hữu ích khi contract muốn chuỗi như 0.000001 thay vì 1E-6. Không dùng **stripTrailingZeros()** nếu scale có ý nghĩa đối với nghiệp vụ hoặc hợp đồng.
+**toPlainString()** produces a decimal representation without scientific/exponent notation. This is helpful when the contract expects strings like 0.000001 instead of 1E-6. Do not call **stripTrailingZeros()** if scale is meaningful to business logic or the contract.
 
-## 6. Scale, rounding và currency
+## 6. Scale, rounding, and currency
 
-Không phải mọi phép tính đều cho kết quả có scale đúng theo nghiệp vụ. Chia hai **BigDecimal** có thể tạo ra số thập phân vô hạn, vì vậy phải chỉ rõ scale và rounding mode:
+Not every calculation yields a result with the business-expected scale. Dividing two **BigDecimal** values can produce a non-terminating decimal, so you must specify both scale and rounding mode:
 
 ~~~java
 BigDecimal taxRate = new BigDecimal("0.10");
@@ -218,11 +218,11 @@ BigDecimal tax = subtotal
     .setScale(2, RoundingMode.HALF_UP);
 ~~~
 
-Chọn rounding mode theo quy tắc nghiệp vụ hoặc quy định kế toán. **HALF_UP**, **HALF_EVEN**, **DOWN** và **CEILING** có ý nghĩa khác nhau; không nên để mỗi module tự chọn một cách làm tròn.
+Choose the rounding mode according to business rules or accounting regulations. **HALF_UP**, **HALF_EVEN**, **DOWN**, and **CEILING** have different meanings; do not let each module choose its own rounding behavior independently.
 
-Currency cũng ảnh hưởng tới scale. Không nên mặc định mọi currency đều có hai chữ số thập phân. Ví dụ, có currency thường được biểu diễn với 0, 2 hoặc 3 chữ số thập phân. Nếu dùng integer minor unit, contract phải xác định exponent theo currency. Nếu dùng decimal string, contract vẫn nên quy định scale hợp lệ hoặc cách xử lý số chữ số thập phân vượt quá quy tắc tiền tệ.
+Currency also affects scale. Do not assume every currency has two decimal places. For example, currencies are commonly represented with 0, 2, or 3 decimal places. If using integer minor units, the contract must specify the exponent per currency. If using decimal strings, the contract should still define valid scales or how to handle digits exceeding currency rules.
 
-Nên truyền amount và currency thành hai trường độc lập:
+Transmit amount and currency as two independent fields:
 
 ~~~json
 {
@@ -231,11 +231,11 @@ Nên truyền amount và currency thành hai trường độc lập:
 }
 ~~~
 
-Không gửi chuỗi định dạng theo locale như 1.234,50 € hoặc USD 1,234.50 trong trường amount. Dấu phân cách hàng nghìn, dấu thập phân và ký hiệu tiền tệ thay đổi theo locale. Consumer cần parse giá trị máy đọc được rồi tự định dạng cho giao diện.
+Do not send locale-formatted strings like 1.234,50 € or USD 1,234.50 in the amount field. Thousands separators, decimal separators, and currency symbols vary by locale. Consumers should parse machine-readable values and format them for the UI themselves.
 
-## 7. Một event contract hoàn chỉnh
+## 7. A complete event contract
 
-Ví dụ sau kết hợp thời điểm UTC và decimal string:
+The following example combines UTC timestamps and decimal strings:
 
 ~~~java
 import java.math.BigDecimal;
@@ -257,7 +257,7 @@ public record PaymentCaptured(
 ) {}
 ~~~
 
-Payload JSON tương ứng:
+Corresponding JSON payload:
 
 ~~~json
 {
@@ -269,37 +269,37 @@ Payload JSON tương ứng:
 }
 ~~~
 
-Hợp đồng này xác định event ID, thời điểm tuyệt đối, decimal string và mã tiền tệ. Khi thay đổi format, chẳng hạn chuyển amount từ string sang JSON number hoặc đổi timestamp từ ISO-8601 sang epoch milliseconds, đó là thay đổi contract cần được version hóa hoặc triển khai theo chiến lược tương thích.
+This contract defines the event ID, absolute timestamp, decimal string, and currency code. Changing the format—such as switching amount from a string to a JSON number or changing the timestamp from ISO-8601 to epoch milliseconds—is a contract change that requires versioning or a compatibility rollout strategy.
 
-## 8. Schema evolution và tương thích consumer
+## 8. Schema evolution and consumer compatibility
 
-Một event có thể được nhiều module hoặc hệ thống bên ngoài sử dụng. Khi thay đổi kiểu hoặc định dạng trường, producer cần xem xét các consumer đang triển khai phiên bản cũ.
+An event may be consumed by multiple modules or external systems. When changing field types or formats, the producer must account for consumers running older versions.
 
-Một số nguyên tắc:
+Guidelines:
 
-- Thêm trường mới chỉ khi consumer cũ có thể bỏ qua trường chưa biết hoặc schema cho phép trường tùy chọn.
-- Không đổi **occurredAt** từ ISO-8601 sang epoch mà không version hóa contract.
-- Không đổi **amount** từ string sang number trong cùng version nếu consumer đã dựa vào kiểu string.
-- Không đổi scale hoặc rounding semantics mà không thông báo rõ.
-- Không tái sử dụng tên trường cũ cho ý nghĩa khác.
-- Duy trì event ID ổn định khi retry hoặc replay.
+- Add new fields only when old consumers can ignore unknown fields or the schema allows optional fields.
+- Never change **occurredAt** from ISO-8601 to epoch without versioning the contract.
+- Never change **amount** from string to number within the same version if consumers rely on the string type.
+- Never alter scale or rounding semantics without clear notice.
+- Never reuse an old field name for a different meaning.
+- Keep the event ID stable across retries or replays.
 
-Nếu cần thay đổi không tương thích, tạo version mới của contract hoặc target, chẳng hạn **billing.payment-captured.v2**. Consumer mới có thể được triển khai trước, producer chuyển dần theo kế hoạch, sau đó mới ngừng version cũ khi backlog và consumer cũ đã được xử lý.
+If an incompatible change is needed, create a new version of the contract or target, such as **billing.payment-captured.v2**. New consumers can be deployed first, producers transitioned gradually according to plan, and the old version retired only after backlogs and old consumers have been handled.
 
-## 9. Kiểm thử serialization và round-trip
+## 9. Testing serialization and round-trips
 
-Kiểm thử object trong bộ nhớ chưa đủ. Cần serialize thành payload và deserialize bằng cùng contract mà consumer thực sự dùng. Một số kiểm tra quan trọng:
+Testing objects in memory is not sufficient. You must serialize into payloads and deserialize using the exact contract consumers actually use. Key checks:
 
-1. **Timestamp:** parse lại thành Instant và xác nhận cùng thời điểm sau khi chuẩn hóa precision.
-2. **Timezone:** payload chứa Z hoặc offset rõ ràng; không có chuỗi thời gian phụ thuộc locale.
-3. **Precision:** xác nhận timestamp không bị mất phần lẻ vượt ngoài precision đã cam kết.
-4. **Decimal:** xác nhận "1234.50" vẫn giữ chữ số và scale theo contract.
-5. **Giá trị biên:** kiểm tra số rất lớn, số âm nếu hợp lệ, số có nhiều chữ số thập phân và giá trị bằng zero.
-6. **Rounding:** kiểm tra kết quả ở đúng ranh giới làm tròn theo rounding mode đã chọn.
-7. **Cross-language:** dùng consumer hoặc schema validator đại diện để xác nhận kiểu trường và cách parse.
-8. **Externalization path:** kiểm tra payload thực sự được integration gửi ra broker/endpoint, không chỉ kiểm tra một mapper độc lập.
+1. **Timestamp:** parse back into Instant and verify the same instant after precision normalization.
+2. **Timezone:** payload contains Z or an explicit offset; no locale-dependent date strings.
+3. **Precision:** verify timestamps do not lose fractional precision beyond the promised precision.
+4. **Decimal:** verify "1234.50" preserves digits and scale per contract.
+5. **Edge values:** test very large numbers, negative numbers if valid, numbers with many decimal digits, and zero.
+6. **Rounding:** test results right at rounding boundaries according to the chosen rounding mode.
+7. **Cross-language:** use representative consumers or schema validators to verify field types and parsing.
+8. **Externalization path:** inspect the payload actually sent by the integration to the broker/endpoint, not only an isolated mapper.
 
-Ví dụ kiểm thử Jackson cho timestamp và decimal string:
+Example Jackson test for timestamps and decimal strings:
 
 ~~~java
 @Test
@@ -324,35 +324,34 @@ void serializesTimestampAndDecimalAccordingToContract() throws Exception {
 }
 ~~~
 
-Đây là ví dụ kiểm thử contract; **objectMapper** cần là mapper được cấu hình giống đường đi externalization trong ứng dụng. Nếu adapter sử dụng một serializer khác, kiểm thử phải đi qua adapter hoặc transport test để phát hiện khác biệt.
+This is a contract test example; **objectMapper** should be configured identically to the application's externalization path. If the adapter uses a different serializer, tests must go through the adapter or transport test to catch discrepancies.
 
-## 10. Các lỗi thường gặp
+## 10. Common mistakes
 
-| Lỗi | Hậu quả | Cách phòng tránh |
+| Mistake | Consequence | Prevention |
 |---|---|---|
-| Dùng **LocalDateTime** cho thời điểm event toàn cục | Consumer không biết timezone để xác định instant | Dùng **Instant** hoặc gửi offset/timezone rõ ràng |
-| Dùng chuỗi ngày giờ theo locale | Không parse ổn định giữa môi trường | Dùng ISO-8601 |
-| Không công bố đơn vị epoch | Timestamp lệch giây/mili giây | Ghi rõ unit trong schema |
-| Dùng **double** cho tiền | Sai số thập phân tích lũy | Dùng **BigDecimal** |
-| Dùng **new BigDecimal(double)** | Mang sai số từ double vào decimal | Khởi tạo từ chuỗi hoặc nguồn decimal |
-| Để consumer parse JSON number thành floating point | Mất chữ số có nghĩa | Dùng decimal type hoặc decimal string |
-| Không quy định scale và rounding | Các module cho kết quả tiền khác nhau | Chốt scale, currency và rounding mode |
-| Cấu hình mapper không được adapter sử dụng | Payload thực tế khác test | Kiểm tra serializer của đường externalization thực tế |
+| Using **LocalDateTime** for global event timestamps | Consumers lack timezone to determine the instant | Use **Instant** or send explicit offset/timezone |
+| Using locale-dependent date/time strings | Fails to parse consistently across environments | Use ISO-8601 |
+| Not publishing epoch units | Timestamp off between seconds and milliseconds | Specify units clearly in the schema |
+| Using **double** for money | Accumulated decimal rounding errors | Use **BigDecimal** |
+| Using **new BigDecimal(double)** | Carries approximation error from double into decimal | Construct from strings or exact decimal sources |
+| Letting consumers parse JSON numbers as floating point | Loss of significant digits | Use an exact decimal type or decimal string |
+| Omitting scale and rounding rules | Modules compute different monetary results | Lock down scale, currency, and rounding mode |
+| Configuring a mapper unused by the adapter | Actual payload differs from tests | Verify the serializer of the actual externalization path |
 
-## 11. Checklist cho event serialization
+## 11. Checklist for event serialization
 
-Trước khi công bố một event contract, hãy xác nhận:
+Before publishing an event contract, confirm:
 
-- Thời điểm biểu diễn bằng **Instant**, **OffsetDateTime** hay kiểu ngày lịch đúng với ý nghĩa nghiệp vụ.
-- Timestamp dùng ISO-8601 hay epoch; nếu epoch thì đơn vị đã được ghi rõ.
-- Timezone/offset có được giữ và chuẩn hóa đúng không.
-- Độ chính xác timestamp được thống nhất giữa producer, transport và consumer.
-- Decimal dùng **BigDecimal**, không đi qua **float** hoặc **double**.
-- Contract quy định JSON number, decimal string hay integer minor unit.
-- Scale, rounding mode và currency code được xác định.
-- Jackson mapper mà externalization adapter sử dụng đã được cấu hình và kiểm thử.
-- Thay đổi định dạng có tương thích với consumer cũ hay cần version mới.
-- Event ID và correlation metadata vẫn ổn định qua retry và replay.
+- Timestamps are represented by **Instant**, **OffsetDateTime**, or the calendar date type matching business semantics.
+- Timestamps use ISO-8601 or epoch; if epoch, units are explicitly documented.
+- Timezone/offset is preserved and normalized properly.
+- Timestamp precision is agreed among producer, transport, and consumer.
+- Decimals use **BigDecimal**, without passing through **float** or **double**.
+- The contract specifies JSON number, decimal string, or integer minor units.
+- Scale, rounding mode, and currency code are defined.
+- The Jackson mapper used by the externalization adapter is configured and tested.
+- Format changes are compatible with old consumers or introduce a new version.
+- Event IDs and correlation metadata remain stable across retries and replays.
 
-Serialization chính xác giữ cho ý nghĩa nghiệp vụ không thay đổi khi event rời khỏi module và đi qua các hệ thống khác nhau. Khi chuẩn hóa timestamp, decimal, currency và schema ngay từ contract, các module Spring Modulith có thể trao đổi sự kiện đáng tin cậy mà không phụ thuộc vào timezone, locale hoặc cách biểu diễn số riêng của từng nền tảng.
-
+Accurate serialization keeps business meaning intact when an event leaves a module and passes through different systems. By standardizing timestamps, decimals, currencies, and schemas right in the contract, Spring Modulith modules can exchange events reliably without depending on platform-specific timezones, locales, or numeric representations.

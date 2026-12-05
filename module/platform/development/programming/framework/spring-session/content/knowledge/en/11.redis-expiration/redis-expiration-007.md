@@ -1,12 +1,12 @@
-# Giới hạn giao nhận của Redis Pub/Sub và thông báo keyspace
+# Delivery Limits of Redis Pub/Sub and Keyspace Notifications
 
-Spring Session Redis có thể sử dụng Redis keyspace notifications để nhận biết session key hết hạn hoặc bị xóa, từ đó phát các sự kiện vòng đời như `SessionExpiredEvent` và `SessionDeletedEvent`. Cơ chế này dựa trên Redis Pub/Sub: Redis phát thông báo vào channel, còn ứng dụng đăng ký nhận thông báo đó. Đây là tín hiệu hữu ích cho cleanup, cập nhật chỉ mục và tác vụ phụ trợ, nhưng có giới hạn giao nhận quan trọng.
+Spring Session Redis can use Redis keyspace notifications to detect when session keys expire or are deleted, and thereby publish lifecycle events such as `SessionExpiredEvent` and `SessionDeletedEvent`. This mechanism relies on Redis Pub/Sub: Redis publishes notifications to channels, and the application subscribes to receive them. This is a useful signal for cleanup, index updates, and auxiliary tasks, yet it carries important delivery limits.
 
-Redis Pub/Sub có ngữ nghĩa **at-most-once**: một message được gửi đến subscriber đang nhận tại thời điểm phát, nhưng Redis không lưu message để phát lại khi subscriber ngắt kết nối. Keyspace notifications cũng không phải nhật ký sự kiện bền vững và thời điểm phát thông báo hết hạn không nhất thiết trùng chính xác với thời điểm TTL về 0. Vì vậy, ứng dụng cần hiểu rõ những gì thông báo bảo đảm, những gì có thể bị bỏ lỡ và cách thiết kế xử lý bù.
+Redis Pub/Sub has **at-most-once** semantics: a message is sent to subscribers actively listening at publish time, but Redis does not store messages for replay when a subscriber disconnects. Keyspace notifications are not a durable event log either, and the time an expiration notification is emitted does not necessarily match the exact instant TTL hits 0. Applications must therefore understand what notifications guarantee, what can be missed, and how to design compensating handling.
 
-## 1. Redis Pub/Sub hoạt động ra sao?
+## 1. How Does Redis Pub/Sub Work?
 
-Pub/Sub là mô hình phát và đăng ký nhận message. Publisher gửi message đến một channel; các subscriber đang đăng ký channel đó nhận message. Publisher không cần biết danh tính từng subscriber và Redis không yêu cầu subscriber xác nhận đã xử lý message.
+Pub/Sub is a publish-and-subscribe messaging model. A publisher sends a message to a channel; subscribers currently subscribed to that channel receive the message. The publisher does not need to know each subscriber's identity, and Redis does not require subscribers to acknowledge message processing.
 
 ```mermaid
 flowchart LR
@@ -16,54 +16,54 @@ flowchart LR
     R --> S3[Subscriber C]
 ```
 
-Ví dụ, một publisher gửi thông báo:
+For example, a publisher sends a notification:
 
 ```text
 PUBLISH orders:changed order-1042
 ```
 
-Các client đang subscribe `orders:changed` sẽ nhận message `order-1042`. Client không subscribe tại thời điểm đó không có bản tin chờ để đọc sau.
+Clients currently subscribed to `orders:changed` receive the message `order-1042`. Clients not subscribed at that moment have no queued message waiting to be read later.
 
-Pub/Sub phù hợp với thông báo nhanh, cập nhật cache, tín hiệu đồng bộ tạm thời hoặc thông tin có thể tái tạo từ nguồn dữ liệu chuẩn. Nó không phù hợp làm hàng đợi công việc cần bảo đảm xử lý, nhật ký kiểm toán hay luồng sự kiện cần replay.
+Pub/Sub suits fast signals, cache invalidation, ephemeral sync hints, or information reconstructible from an authoritative data source. It is unsuitable as a work queue requiring guaranteed execution, an audit log, or an event stream requiring replay.
 
-## 2. At-most-once: thông báo có thể bị mất
+## 2. At-Most-Once: Notifications Can Be Lost
 
-Redis Pub/Sub cung cấp giao nhận at-most-once. Điều này có nghĩa message được gửi tối đa một lần đến subscriber; Redis không đảm bảo message sẽ được nhận hoặc xử lý thành công.
+Redis Pub/Sub provides at-most-once delivery. This means a message is delivered at most once to a subscriber; Redis does not guarantee the message will be received or processed successfully.
 
-Các tình huống có thể làm ứng dụng bỏ lỡ message:
+Situations that can cause an application to miss a message:
 
-- Subscriber chưa kết nối hoặc chưa subscribe khi publisher phát message.
-- Kết nối mạng bị đứt tại thời điểm message được phát.
-- Subscriber đang khởi động lại, triển khai phiên bản mới hoặc bị crash.
-- Subscriber nhận message nhưng tiến trình dừng trước khi xử lý xong.
-- Một consumer bị nghẽn hoặc lỗi trong callback; Redis không tự gửi lại message cho callback đó.
+- The subscriber has not connected or subscribed yet when the publisher emits the message.
+- The network connection drops at the moment the message is emitted.
+- The subscriber is restarting, deploying a new version, or crashing.
+- The subscriber receives the message, but the process terminates before finishing processing.
+- A consumer blocks or fails inside its callback; Redis does not redeliver the message to that callback.
 
-Pub/Sub không có acknowledgement, consumer offset, lưu trữ message hay cơ chế retry tích hợp. Nếu subscriber nhận message nhưng xử lý thất bại, Redis không biết để phát lại. Nếu cần thử lại, ứng dụng phải tự xây dựng nguồn dữ liệu và cơ chế retry riêng.
+Pub/Sub has no acknowledgements, consumer offsets, message persistence, or built-in retries. If a subscriber receives a message and fails to process it, Redis has no awareness to resend it. If retries are needed, the application must build its own data source and retry mechanism.
 
-| Đặc tính | Redis Pub/Sub |
+| Characteristic | Redis Pub/Sub |
 |---|---|
-| Lưu message để đọc sau | Không |
-| Phát lại khi subscriber kết nối lại | Không |
-| Acknowledgement từ consumer | Không |
-| Giao nhận | At-most-once |
-| Consumer group và offset | Không có trong Pub/Sub cơ bản |
-| Phù hợp | Tín hiệu tức thời, có thể tái tạo hoặc bỏ lỡ có kiểm soát |
-| Không phù hợp | Công việc quan trọng cần lưu bền vững và xử lý ít nhất một lần |
+| Stores messages for later reading | No |
+| Replays when subscriber reconnects | No |
+| Consumer acknowledgements | No |
+| Delivery guarantee | At-most-once |
+| Consumer groups and offsets | Not present in basic Pub/Sub |
+| Suitable for | Instant signals, reconstructible state, or tolerable misses |
+| Unsuitable for | Critical work requiring durable storage and at-least-once processing |
 
-Nếu nghiệp vụ yêu cầu không mất sự kiện, hãy dùng cơ chế có lưu trữ và xác nhận như Redis Streams với consumer groups, một message broker phù hợp hoặc transactional outbox kết hợp hàng đợi. Chỉ thêm retry trong subscriber không khắc phục được việc message chưa bao giờ được nhận.
+If business logic cannot afford to lose events, use a mechanism with persistence and acknowledgements such as Redis Streams with consumer groups, an appropriate message broker, or a transactional outbox paired with a queue. Simply adding retries inside the subscriber cannot recover a message that was never received.
 
-## 3. Keyspace notifications là Pub/Sub
+## 3. Keyspace Notifications Are Pub/Sub
 
-Keyspace notifications là cơ chế Redis phát thông báo khi một key thay đổi theo các loại sự kiện được bật. Các sự kiện có thể liên quan đến thao tác `DEL`, `EXPIRE`, hết TTL, eviction hoặc thay đổi cấu trúc dữ liệu.
+Keyspace notifications are Redis's mechanism for emitting notifications when a key changes according to enabled event types. Events can relate to `DEL`, `EXPIRE`, TTL expiration, eviction, or data structure mutations.
 
-Thông báo được phát qua các channel Pub/Sub đặc biệt. Có hai cách đặt tên channel:
+Notifications are published over special Pub/Sub channels. There are two channel naming formats:
 
-| Loại channel | Mẫu | Nội dung message |
+| Channel type | Pattern | Message payload |
 |---|---|---|
-| Keyspace | `__keyspace@<db>__:<key>` | Tên sự kiện, ví dụ `expired` |
-| Keyevent | `__keyevent@<db>__:<event>` | Tên key phát sinh sự kiện |
+| Keyspace | `__keyspace@<db>__:<key>` | Event name, e.g., `expired` |
+| Keyevent | `__keyevent@<db>__:<event>` | Name of the key that triggered the event |
 
-Ví dụ, khi key `spring:session:sessions:abc` hết hạn trong database 0:
+For example, when key `spring:session:sessions:abc` expires in database 0:
 
 ```text
 Channel: __keyspace@0__:spring:session:sessions:abc
@@ -73,26 +73,26 @@ Channel: __keyevent@0__:expired
 Message: spring:session:sessions:abc
 ```
 
-Ứng dụng có thể subscribe một channel cụ thể hoặc pattern channel. Spring Session Redis sử dụng keyspace notification để phát hiện các thay đổi vòng đời mà repository cần xử lý. Vì notification được truyền bằng Pub/Sub, giới hạn at-most-once của Pub/Sub cũng áp dụng cho các sự kiện keyspace.
+Applications can subscribe to a specific channel or a pattern channel. Spring Session Redis uses keyspace notifications to detect lifecycle changes the repository needs to handle. Because notifications travel over Pub/Sub, Pub/Sub's at-most-once limitation applies equally to keyspace events.
 
-## 4. Keyspace notifications thường bị tắt mặc định
+## 4. Keyspace Notifications Are Usually Disabled by Default
 
-Redis không phát keyspace notification nếu cấu hình `notify-keyspace-events` không bật loại sự kiện cần thiết. Cấu hình này là một chuỗi cờ, kết hợp nhóm channel và loại sự kiện.
+Redis does not emit keyspace notifications unless `notify-keyspace-events` enables the required event types. This setting is a flag string combining channel classes and event types.
 
-Các cờ quan trọng:
+Important flags:
 
-| Cờ | Ý nghĩa |
+| Flag | Meaning |
 |---|---|
-| `K` | Phát theo keyspace channel `__keyspace@...__` |
-| `E` | Phát theo keyevent channel `__keyevent@...__` |
-| `x` | Sự kiện key hết hạn (`expired`) |
-| `e` | Sự kiện key bị eviction |
-| `g` | Nhóm sự kiện generic, gồm các thao tác như `DEL` |
-| `A` | Alias cho nhóm sự kiện thông dụng, không bao gồm mọi loại sự kiện mới hoặc hiếm |
+| `K` | Emit on keyspace channels `__keyspace@...__` |
+| `E` | Emit on keyevent channels `__keyevent@...__` |
+| `x` | Key expiration events (`expired`) |
+| `e` | Key eviction events |
+| `g` | Generic event group, including operations such as `DEL` |
+| `A` | Alias for common event groups, excluding some newer or rare event types |
 
-Nếu chỉ cần keyevent cho expiration, cấu hình Redis có thể dùng `Ex`. Nếu cần cả generic event như `del`, có thể cần thêm `g`, ví dụ `Egx`. Yêu cầu thực tế của Spring Session phụ thuộc phiên bản và loại repository; hãy kiểm tra cấu hình/tài liệu tương ứng để bật đủ cờ cần thiết, tránh bật tất cả sự kiện trên Redis tải lớn nếu không có lý do.
+If only keyevents for expiration are needed, Redis configuration can use `Ex`. If generic events such as `del` are also needed, `g` may be required, such as `Egx`. Spring Session's exact requirements depend on version and repository type; check the corresponding configuration/documentation to enable just the needed flags, avoiding enabling all events on high-load Redis without reason.
 
-Có thể kiểm tra cấu hình hiện tại bằng Redis CLI:
+You can check the current configuration with the Redis CLI:
 
 ```text
 127.0.0.1:6379> CONFIG GET notify-keyspace-events
@@ -100,31 +100,31 @@ Có thể kiểm tra cấu hình hiện tại bằng Redis CLI:
 2) ""
 ```
 
-Giá trị rỗng cho biết chưa bật notification. Trong môi trường phát triển, có thể thử bật keyevent expiration:
+An empty string indicates notifications are disabled. In a development environment, you can try enabling keyevent expirations:
 
 ```text
 127.0.0.1:6379> CONFIG SET notify-keyspace-events Ex
 OK
 ```
 
-Hoặc đặt trong file cấu hình Redis:
+Or set it in the Redis configuration file:
 
 ```text
 notify-keyspace-events Ex
 ```
 
-Nếu Spring Session cần thêm sự kiện generic, cấu hình tương ứng có thể là `Egx`. Hãy xác định các cờ cần dùng theo phiên bản thư viện, thay vì sao chép một cấu hình rộng vào mọi môi trường.
+If Spring Session also needs generic events, the setting may be `Egx`. Determine the required flags based on your library version rather than copying an overly broad configuration into every environment.
 
-## 5. Vì sao sự kiện expired không xảy ra đúng thời điểm TTL về 0?
+## 5. Why Does the `expired` Event Not Fire at the Exact Moment TTL Hits 0?
 
-Một điểm dễ hiểu nhầm là TTL đạt 0 không có nghĩa Redis lập tức phát sự kiện `expired` đúng tại thời điểm đó. Redis dùng cơ chế expiration kết hợp:
+A common misconception is that TTL hitting 0 means Redis immediately emits the `expired` event at that exact instant. Redis uses a combined expiration mechanism:
 
-- **Lazy expiration:** Redis kiểm tra và loại bỏ key hết hạn khi có thao tác truy cập đến key đó.
-- **Active expiration:** Redis định kỳ lấy mẫu các key có TTL để tìm và loại bỏ key đã hết hạn trong nền.
+- **Lazy expiration:** Redis checks and removes an expired key when an operation accesses that key.
+- **Active expiration:** Redis periodically samples keys with TTLs to find and remove expired keys in the background.
 
-Do đó, sự kiện `expired` được phát khi Redis thực sự loại bỏ key, không nhất thiết ngay tại thời điểm đồng hồ cho biết TTL đã về 0. Nếu key không được truy cập và chưa được active expiration xử lý, sự kiện có thể xuất hiện trễ.
+Therefore, the `expired` event is emitted when Redis actually removes the key, not necessarily at the exact wall-clock instant TTL reached 0. If the key has not been accessed and active expiration has not processed it yet, the event can appear late.
 
-Lệnh `TTL`/`PTTL` giúp kiểm tra thời hạn còn lại:
+`TTL`/`PTTL` commands help inspect remaining lifetime:
 
 ```text
 127.0.0.1:6379> SET demo:session value EX 5
@@ -133,37 +133,37 @@ OK
 (integer) 5
 ```
 
-Giá trị trả về có ý nghĩa:
+Return values mean:
 
-- Số không âm: số giây còn lại.
-- `-1`: key tồn tại nhưng không có expiration.
-- `-2`: key không tồn tại, thường vì đã hết hạn hoặc đã bị xóa.
+- Non-negative number: seconds remaining.
+- `-1`: the key exists without an expiration.
+- `-2`: the key does not exist, usually because it expired or was deleted.
 
-Không dùng thời điểm nhận event làm timestamp chính xác để kết luận người dùng vừa hết phiên. Nếu cần thời gian hết hạn theo nghiệp vụ, hãy lưu thời điểm/TTL dự kiến riêng và vẫn xác minh trạng thái hiện tại ở nơi có thẩm quyền.
+Do not use event receipt time as an exact timestamp to conclude the user's session just ended. If business logic needs exact expiration timestamps, store the expected timestamp/TTL separately and still verify current state at an authoritative source.
 
-## 6. Expired khác với evicted và deleted
+## 6. Expired Differs from Evicted and Deleted
 
-Redis có thể loại bỏ key vì nhiều lý do. Những sự kiện này không đồng nghĩa:
+Redis can remove keys for multiple reasons. These events are not synonymous:
 
-| Tình huống | Ý nghĩa | Notification class |
+| Scenario | Meaning | Notification class |
 |---|---|---|
-| `expired` | Key bị loại bỏ do TTL hết hạn | `x` |
-| `evicted` | Key bị loại bỏ bởi chính sách maxmemory/eviction | `e` |
-| `del` | Key bị xóa bằng thao tác xóa như `DEL` | Nhóm generic `g` |
+| `expired` | Key removed because TTL expired | `x` |
+| `evicted` | Key removed by maxmemory/eviction policy | `e` |
+| `del` | Key deleted by a delete operation such as `DEL` | Generic group `g` |
 
-Nếu ứng dụng chỉ subscribe `expired`, nó không tự nhận biết key bị eviction hoặc bị xóa thủ công. Đối với session, eviction có thể khiến dữ liệu biến mất trước timeout dự kiến. Đây là lý do Redis dùng cho session cần memory policy và dung lượng được thiết kế cẩn thận; không nên dựa vào expiration notification để phát hiện mọi nguyên nhân session mất.
+If an application only subscribes to `expired`, it will not automatically detect keys that were evicted or manually deleted. For sessions, eviction can make data vanish before the expected timeout. This is why Redis instances used for sessions need carefully designed memory policies and capacity; do not rely on expiration notifications to detect every cause of session loss.
 
-Trong vận hành, cần theo dõi riêng số lượng expired và evicted key. Tỷ lệ eviction bất thường có thể cho thấy Redis thiếu bộ nhớ hoặc `maxmemory-policy` không phù hợp với dữ liệu session.
+In operations, monitor expired and evicted key counts separately. An unusual eviction rate can indicate Redis is running out of memory or `maxmemory-policy` is inappropriate for session data.
 
-## 7. Spring Session Redis sử dụng notification như thế nào?
+## 7. How Does Spring Session Redis Use Notifications?
 
-Spring Session Redis có thể lắng nghe Redis keyspace notifications để xử lý vòng đời session. Khi repository nhận được thông báo phù hợp, nó có thể xác định session liên quan và phát sự kiện Spring như:
+Spring Session Redis can listen to Redis keyspace notifications to handle session lifecycles. When the repository receives a matching notification, it can identify the associated session and publish Spring events such as:
 
-- `SessionExpiredEvent`: session hết hạn.
-- `SessionDeletedEvent`: session bị xóa.
-- `SessionCreatedEvent`: session mới được tạo; sự kiện này không nhất thiết bắt nguồn từ keyspace expiration notification.
+- `SessionExpiredEvent`: session expired.
+- `SessionDeletedEvent`: session deleted.
+- `SessionCreatedEvent`: new session created; this event does not necessarily originate from a keyspace expiration notification.
 
-Ứng dụng có thể đăng ký listener Spring để thực hiện công việc phụ trợ:
+Applications can register Spring listeners to perform auxiliary tasks:
 
 ```java
 import org.springframework.context.event.EventListener;
@@ -176,26 +176,26 @@ class SessionLifecycleListener {
 
     @EventListener
     void onExpired(SessionExpiredEvent event) {
-        // Ghi nhận metric hoặc cập nhật trạng thái phụ trợ có thể tái tạo.
-        // Không ghi session ID hoặc attribute nhạy cảm vào log công khai.
+        // Record metrics or update reconstructible auxiliary state.
+        // Do not log session IDs or sensitive attributes to public logs.
     }
 
     @EventListener
     void onDeleted(SessionDeletedEvent event) {
-        // Xử lý dọn dữ liệu phụ trợ theo cách idempotent.
+        // Clean up auxiliary data in an idempotent manner.
     }
 }
 ```
 
-Listener nên thực hiện công việc ngắn, an toàn khi chạy lặp và có thể phục hồi. Nếu phải gọi hệ thống ngoài, cân nhắc đưa công việc vào hàng đợi bền vững thay vì thực hiện một thao tác dài ngay trong callback nhận Pub/Sub.
+Listeners should do brief, idempotent, recoverable work. If calling external systems is necessary, consider enqueuing work into a durable queue instead of executing a long operation directly inside the Pub/Sub callback.
 
-Sự kiện Spring Session là tín hiệu vòng đời ở tầng ứng dụng, không phải bằng chứng rằng mọi subscriber đã nhận event hoặc mọi công việc hậu xử lý đã hoàn tất. Nếu ứng dụng bỏ lỡ notification trong lúc offline, listener không thể xử lý một event mà nó chưa nhận được.
+Spring Session events are application-layer lifecycle signals, not proof that every subscriber received the event or that all post-processing finished. If the application missed notifications while offline, the listener cannot process an event it never received.
 
-## 8. Cấu hình notification trong môi trường Spring Session
+## 8. Configuring Notifications in a Spring Session Environment
 
-Spring Session có cơ chế cấu hình Redis notification thông qua `ConfigureRedisAction`. Trong môi trường Redis cho phép ứng dụng chạy lệnh cấu hình, cơ chế mặc định có thể điều chỉnh `notify-keyspace-events` để bật các sự kiện cần thiết.
+Spring Session has a mechanism for configuring Redis notifications via `ConfigureRedisAction`. In Redis environments that permit the application to run configuration commands, the default mechanism can adjust `notify-keyspace-events` to enable required events.
 
-Một số Redis managed service giới hạn hoặc từ chối lệnh `CONFIG SET`. Khi đó, ứng dụng có thể được cấu hình không tự thay đổi Redis bằng `ConfigureRedisAction.NO_OP`; quản trị viên Redis phải bật các cờ notification cần thiết ở phía dịch vụ:
+Some managed Redis services restrict or reject `CONFIG SET`. In that case, the application can be configured not to alter Redis itself via `ConfigureRedisAction.NO_OP`; a Redis administrator must enable the required notification flags on the service side:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -212,13 +212,13 @@ class RedisNotificationConfiguration {
 }
 ```
 
-`NO_OP` có nghĩa Spring Session không tự gửi lệnh cấu hình notification đến Redis. Nó không bật notification thay cho quản trị viên. Nếu Redis vẫn giữ `notify-keyspace-events` rỗng hoặc thiếu cờ cần thiết, ứng dụng có thể không nhận được các sự kiện expiration/deletion mong đợi.
+`NO_OP` means Spring Session will not send notification configuration commands to Redis itself. It does not enable notifications on the administrator's behalf. If Redis still has an empty `notify-keyspace-events` or lacks required flags, the application may fail to receive expected expiration/deletion events.
 
-Trước khi dùng `NO_OP`, xác nhận nhà cung cấp Redis đã bật các notification phù hợp và ứng dụng có quyền subscribe channel. Không dùng `NO_OP` như một cách che lỗi cấu hình. Khi thay đổi phiên bản Spring Session, kiểm tra lại các loại event cần thiết vì yêu cầu có thể khác.
+Before using `NO_OP`, confirm the Redis provider has enabled appropriate notifications and the application has permission to subscribe to channels. Never use `NO_OP` to hide a configuration error. When changing Spring Session versions, re-check required event types since requirements can differ.
 
-## 9. Subscriber ngắt kết nối và khởi động lại
+## 9. Subscriber Disconnections and Restarts
 
-Giả sử ứng dụng A đang lắng nghe channel `__keyevent@0__:expired`. Redis phát event trong lúc ứng dụng A restart. Khi A kết nối lại, Redis không gửi lại những event đã phát trong thời gian gián đoạn.
+Suppose application A is listening on `__keyevent@0__:expired`. Redis emits an event while application A is restarting. When A reconnects, Redis does not re-send events emitted during the outage.
 
 ```mermaid
 sequenceDiagram
@@ -226,126 +226,126 @@ sequenceDiagram
     participant A as Spring instance A
     participant B as Spring instance B
     A->>R: SUBSCRIBE keyevent expired
-    Note over A: A bị restart / mất kết nối
-    R-->>B: Event expired được phát
-    Note over A: A không subscribe tại thời điểm phát
-    A->>R: Kết nối lại và SUBSCRIBE
-    Note over A: Không có event cũ để replay
+    Note over A: A restarts / loses connection
+    R-->>B: Expired event emitted
+    Note over A: A is not subscribed at emission time
+    A->>R: Reconnects and SUBSCRIBES
+    Note over A: No old events replayed
 ```
 
-Trong ứng dụng chạy nhiều instance, mỗi instance hoặc một nhóm listener có thể nhận cùng event nếu đang subscribe. Không có cơ chế consumer group tự động chia message cho một worker duy nhất như Redis Streams. Nếu tất cả instance cùng nhận một event, cần tránh thực hiện tác vụ phụ trợ không idempotent nhiều lần.
+In a multi-instance deployment, each instance or a group of listeners may receive the same event if subscribed. There is no built-in consumer group automatically sharding messages to a single worker as in Redis Streams. If all instances receive an event simultaneously, avoid executing non-idempotent side effects multiple times.
 
-Ngược lại, nếu chỉ có một instance chịu trách nhiệm nhận event và instance đó bị dừng, sự kiện trong thời gian dừng có thể bị bỏ lỡ. Cần quyết định liệu công việc có thể bỏ lỡ được hay phải có cơ chế kiểm tra bù sau khi khởi động lại.
+Conversely, if only a single instance is responsible for receiving events and that instance stops, events during downtime can be missed. Decide whether the work can tolerate misses or requires a catch-up reconciliation mechanism after restart.
 
-## 10. Redis Cluster và Redis được quản lý
+## 10. Redis Cluster and Managed Redis
 
-Trong Redis Cluster, key được phân bố trên nhiều node. Keyspace notification phát sinh tại node đang quản lý key; không nên giả định một kết nối Pub/Sub đến một node bất kỳ sẽ quan sát mọi keyspace event của toàn cluster. Cần xác minh cách Spring Data Redis và Spring Session phiên bản đang dùng đăng ký listener trong topology Cluster, cũng như khả năng subscribe đến các node chứa key.
+In Redis Cluster, keys are distributed across multiple nodes. Keyspace notifications originate at the node owning the key; do not assume a Pub/Sub connection to any arbitrary node observes all keyspace events across the entire cluster. Verify how your Spring Data Redis and Spring Session versions register listeners in a Cluster topology, as well as the ability to subscribe across nodes holding keys.
 
-Redis Pub/Sub thông thường trong cluster có hành vi phân phối channel khác với keyspace notification cục bộ của từng node. Vì vậy, không suy luận rằng khả năng publish/subscribe toàn cluster đồng nghĩa mọi keyspace event tự động được chuyển đến mọi listener. Hãy kiểm thử trên đúng loại Redis Cluster/managed service sẽ triển khai.
+Standard Redis Pub/Sub in a cluster has different channel distribution behavior than node-local keyspace notifications. Therefore, do not infer that cluster-wide publish/subscribe means all keyspace events are automatically forwarded to every listener. Test on the exact Redis Cluster/managed service topology you will deploy.
 
-Với Redis managed service:
+With managed Redis services:
 
-- Nhà cung cấp có thể giới hạn `CONFIG GET` hoặc `CONFIG SET`.
-- Cấu hình notification có thể được đặt qua parameter group hoặc giao diện quản trị.
-- Một số dịch vụ có nhiều shard/primary và mỗi shard có cấu hình notification riêng.
-- Quyền Pub/Sub, pattern subscription và giới hạn connection có thể khác Redis tự quản lý.
-- Failover có thể làm subscriber phải kết nối lại và trong khoảng gián đoạn có thể mất event.
+- Providers may restrict `CONFIG GET` or `CONFIG SET`.
+- Notification settings may be configured through parameter groups or a management console.
+- Some services have multiple shards/primaries, each with its own notification settings.
+- Pub/Sub permissions, pattern subscriptions, and connection limits may differ from self-managed Redis.
+- Failovers can force subscribers to reconnect, potentially losing events during the interruption.
 
-Hãy phối hợp với người vận hành dịch vụ để bật notification đúng node/shard, xác minh sau failover và giám sát kết nối subscriber. Không đưa mật khẩu hoặc thông tin kết nối Redis vào log chẩn đoán.
+Coordinate with service operators to enable notifications on the right nodes/shards, verify behavior after failovers, and monitor subscriber connections. Do not put Redis passwords or connection secrets into diagnostic logs.
 
-## 11. Tại sao không dùng keyspace notification làm nguồn sự thật nghiệp vụ?
+## 11. Why Not Use Keyspace Notifications as a Business Source of Truth?
 
-Thông báo keyspace chỉ cho biết một thao tác/key lifecycle đã xảy ra. Nó không mang transaction log đầy đủ, không bảo đảm mọi subscriber nhận được, và không lưu lại để kiểm tra sau này. Ví dụ, nếu ứng dụng dùng event `expired` để gửi email xác nhận rằng một hợp đồng đã kết thúc, một lần disconnect có thể khiến email không bao giờ được gửi.
+Keyspace notifications only report that a key operation/lifecycle event happened. They do not carry a complete transaction log, do not guarantee every subscriber received them, and are not stored for later inspection. For example, if an application uses an `expired` event to send an email confirming a contract ended, a single disconnect can prevent the email from ever being sent.
 
-Đối với nghiệp vụ quan trọng:
+For critical business logic:
 
-- Lưu trạng thái nghiệp vụ và thời điểm hết hạn trong cơ sở dữ liệu chuẩn.
-- Dùng scheduler hoặc worker định kỳ tìm các bản ghi đến hạn để đối soát.
-- Dùng transactional outbox hoặc message broker bền vững cho sự kiện cần giao nhận.
-- Thiết kế handler idempotent để xử lý an toàn khi retry hoặc nhận trùng từ nguồn khác.
-- Kiểm tra trạng thái hiện tại trước khi thực hiện hành động; đừng chỉ tin payload event.
+- Persist business state and expiration timestamps in an authoritative database.
+- Use a scheduler or periodic worker to find due records for reconciliation.
+- Use a transactional outbox or durable message broker for events requiring guaranteed delivery.
+- Design idempotent handlers to safely process retries or duplicate deliveries from other sources.
+- Verify current state before acting; never trust an event payload blindly.
 
-Keyspace notification vẫn hữu ích để dọn cache, cập nhật index phụ hoặc phát tín hiệu nhanh. Tuy nhiên, dữ liệu nghiệp vụ cần tồn tại và sự kiện cần được xử lý phải có cơ chế bền vững riêng.
+Keyspace notifications remain useful for cache cleanup, auxiliary index updates, or quick signals. However, business data that must persist and events that must be processed require their own durable mechanisms.
 
-## 12. Chiến lược đối soát khi có thể mất event
+## 12. Reconciliation Strategies When Events May Be Lost
 
-Nếu ứng dụng dựa vào expiration event để duy trì cấu trúc phụ, nên có một con đường sửa sai. Ví dụ, khi listener xử lý sự kiện hết hạn để dọn metadata thiết bị, một job định kỳ có thể tìm metadata tham chiếu đến session không còn tồn tại và dọn các mục cũ.
+If an application relies on expiration events to maintain auxiliary structures, it should have a repair path. For example, when a listener handles expiration events to clean up device metadata, a periodic job can locate metadata referencing sessions that no longer exist and prune stale entries.
 
-Một chiến lược đối soát có thể gồm:
+A reconciliation strategy can include:
 
-1. Xác định nguồn dữ liệu chuẩn cho session và metadata phụ trợ.
-2. Khi nhận event, xử lý nhanh và idempotent; ghi metric thành công/thất bại.
-3. Khi listener reconnect, không giả định đã nhận đủ event trong thời gian offline.
-4. Chạy job định kỳ để tìm và sửa mục phụ trợ mồ côi hoặc lỗi thời.
-5. Giới hạn số lượng bản ghi xử lý mỗi đợt và theo dõi thời gian hoàn tất.
-6. Nếu dữ liệu cần audit, ghi sự kiện nghiệp vụ vào kho bền vững trước khi phát Pub/Sub.
+1. Identify the authoritative source for sessions and auxiliary metadata.
+2. When receiving events, handle them quickly and idempotently; record success/failure metrics.
+3. When a listener reconnects, do not assume all events during offline periods were received.
+4. Run a periodic job to detect and repair orphaned or stale auxiliary entries.
+5. Bound the number of records processed per batch and track completion duration.
+6. If data requires auditing, write business events to a durable store before emitting Pub/Sub.
 
-Đối soát không làm Pub/Sub trở thành reliable queue; nó là cơ chế bù dựa trên nguồn dữ liệu chuẩn. Với dữ liệu lớn, cần phân trang hoặc quét theo khoảng thời gian để tránh tạo tải đột biến.
+Reconciliation does not turn Pub/Sub into a reliable queue; it is a compensating mechanism grounded in an authoritative data source. For large datasets, paginate or scan by time window to avoid traffic spikes.
 
-## 13. Kiểm thử keyspace notification
+## 13. Testing Keyspace Notifications
 
-Có thể kiểm tra Redis độc lập bằng hai cửa sổ terminal. Cửa sổ thứ nhất subscribe keyevent expiration:
+You can test Redis independently using two terminal windows. In the first window, subscribe to expiration keyevents:
 
 ```text
 127.0.0.1:6379> SUBSCRIBE __keyevent@0__:expired
 Reading messages... (press Ctrl-C to quit)
 ```
 
-Cửa sổ thứ hai tạo key có TTL ngắn:
+In the second window, create a key with a short TTL:
 
 ```text
 127.0.0.1:6379> SET demo:expire value EX 2
 OK
 ```
 
-Khi Redis thực sự loại bỏ key, subscriber có thể nhận message chứa `demo:expire`. Kết quả kiểm thử cần tính đến việc event có thể phát trễ hơn thời điểm TTL về 0. Nếu không nhận được, kiểm tra `notify-keyspace-events`, database index trong channel, kết nối subscriber và quyền Pub/Sub.
+When Redis actually removes the key, the subscriber can receive a message containing `demo:expire`. Test expectations must account for the event possibly firing later than when TTL hits 0. If nothing is received, check `notify-keyspace-events`, the database index in the channel, subscriber connectivity, and Pub/Sub permissions.
 
-Với Spring Session, kiểm thử tích hợp nên bao gồm:
+For Spring Session, integration tests should cover:
 
-1. Bật notification cần thiết trong Redis test.
-2. Tạo session qua `HttpSession` và xác nhận session được lưu trong Redis.
-3. Đặt timeout ngắn trong cấu hình test.
-4. Chờ session hết hạn hoặc dùng cơ chế test phù hợp, rồi xác nhận repository không còn coi session là hợp lệ.
-5. Xác nhận listener Spring nhận `SessionExpiredEvent` nếu ứng dụng yêu cầu sự kiện đó.
-6. Ngắt subscriber hoặc khởi động lại ứng dụng trong lúc phát event để xác nhận không có replay tự động.
-7. Kiểm thử event `del` và `evicted` riêng nếu logic ứng dụng cần phân biệt các trường hợp này.
-8. Chạy trên Redis Cluster/managed service staging nếu production sử dụng topology đó.
+1. Enable required notifications in test Redis.
+2. Create a session via `HttpSession` and confirm it is stored in Redis.
+3. Configure a short timeout in test settings.
+4. Wait for the session to expire or use an appropriate test mechanism, then confirm the repository no longer treats the session as valid.
+5. Verify the Spring listener receives `SessionExpiredEvent` if the application relies on that event.
+6. Disconnect the subscriber or restart the application during event emission to confirm no automatic replay occurs.
+7. Test `del` and `evicted` events separately if application logic distinguishes those cases.
+8. Run on staging Redis Cluster/managed service if production uses that topology.
 
-Không dùng `sleep` với một khoảng rất ngắn rồi khẳng định event phải xuất hiện đúng mili giây. Kiểm thử expiration nên có timeout chờ hợp lý, đồng bộ theo điều kiện và tách bạch TTL hết hạn với thời điểm Redis phát notification.
+Do not use a very short `sleep` and assert that the event must appear at an exact millisecond. Expiration tests should use reasonable wait timeouts, synchronize on conditions, and separate TTL expiration from when Redis emits the notification.
 
-## 14. Giám sát và xử lý sự cố
+## 14. Monitoring and Troubleshooting
 
-Các chỉ số nên theo dõi gồm:
+Recommended metrics to monitor include:
 
-- Trạng thái kết nối và số lượng subscriber đang hoạt động.
-- Số event expired, deleted và evicted được listener nhận.
-- Lỗi callback, thời gian xử lý và số tác vụ phụ trợ thất bại.
-- Số session/index phụ trợ còn tồn tại sau thời gian cleanup dự kiến.
-- Redis memory, eviction count, keyspace hit/miss và độ trễ.
-- Số lần reconnect/failover và khoảng thời gian listener không hoạt động.
+- Connection status and number of active subscribers.
+- Counts of expired, deleted, and evicted events received by listeners.
+- Callback errors, processing latency, and failed auxiliary tasks.
+- Count of auxiliary sessions/indexes still present past expected cleanup time.
+- Redis memory, eviction count, keyspace hits/misses, and latency.
+- Reconnect/failover counts and duration listeners spent disconnected.
 
-| Hiện tượng | Nguyên nhân có thể | Cách kiểm tra |
+| Symptom | Possible cause | How to check |
 |---|---|---|
-| Không nhận được `expired` | Notification tắt hoặc thiếu cờ `x`/`E` | Kiểm tra `notify-keyspace-events` và channel subscription |
-| Nhận event trễ | Redis chưa thực sự xóa key tại thời điểm TTL về 0 | Phân biệt TTL với thời điểm expiration thực tế |
-| Bỏ lỡ event khi deploy | Subscriber offline; Pub/Sub không replay | Thực hiện đối soát từ nguồn dữ liệu chuẩn |
-| Có event ở node này nhưng thiếu ở node khác | Redis Cluster phân bố keyspace event theo node | Kiểm tra listener trên từng node/shard và hỗ trợ của thư viện |
-| Session biến mất nhưng không có expired event | Key bị eviction hoặc xóa trực tiếp | Bật/kiểm tra `e` hoặc `g` nếu cần phân biệt |
-| Listener xử lý trùng | Nhiều instance cùng subscribe và cùng chạy side effect | Thiết kế idempotency hoặc phân phối công việc qua hàng đợi bền vững |
-| Managed Redis không cho `CONFIG SET` | Nhà cung cấp giới hạn lệnh cấu hình | Dùng `ConfigureRedisAction.NO_OP` và cấu hình notification tại dịch vụ |
+| No `expired` events received | Notifications disabled or missing `x`/`E` flags | Check `notify-keyspace-events` and channel subscriptions |
+| Events received late | Redis had not physically deleted the key when TTL reached 0 | Distinguish TTL from actual expiration time |
+| Events missed during deployment | Subscriber offline; Pub/Sub does not replay | Reconcile from authoritative data source |
+| Events received on one node but missing on another | Redis Cluster emits keyspace events per node | Check listeners per node/shard and library support |
+| Session disappears with no expired event | Key was evicted or directly deleted | Enable/check `e` or `g` if differentiation is needed |
+| Duplicate listener processing | Multiple instances subscribed and all executed side effects | Design for idempotency or distribute work via a durable queue |
+| Managed Redis disallows `CONFIG SET` | Provider restricts configuration commands | Use `ConfigureRedisAction.NO_OP` and configure notifications on the service |
 
-Không log nguyên session ID, cookie hoặc attribute nhạy cảm. Dùng correlation ID, loại event, loại key đã được che và thời gian xử lý để chẩn đoán.
+Do not log raw session IDs, cookies, or sensitive attributes. Use correlation IDs, event types, masked key types, and processing durations for diagnostics.
 
-## 15. Nguyên tắc lựa chọn
+## 15. Design Principles
 
-- Coi Redis Pub/Sub là kênh thông báo tức thời với giao nhận at-most-once.
-- Bật đúng nhóm keyspace notification cần thiết; mặc định Redis thường không phát các sự kiện này.
-- Hiểu rằng expiration event được phát khi key thực sự bị xóa, có thể trễ so với TTL về 0.
-- Phân biệt `expired`, `evicted` và `del`; bật đúng loại event mà logic cần.
-- Với Spring Session, kiểm tra cấu hình notification theo phiên bản và quyền cấu hình của Redis; `ConfigureRedisAction.NO_OP` yêu cầu hạ tầng tự bật notification.
-- Không giả định subscriber sẽ nhận event trong thời gian offline hoặc nhận lại event sau reconnect.
-- Trên Redis Cluster, xác minh listener nhận notification từ mọi node quản lý key.
-- Dùng listener cho cleanup/tác vụ phụ trợ có thể tái tạo; dùng Streams, outbox hoặc broker bền vững cho công việc không được phép mất.
-- Có job đối soát, metric và xử lý idempotent để sửa trạng thái khi event bị bỏ lỡ hoặc xử lý trùng.
+- Treat Redis Pub/Sub as an instant signaling channel with at-most-once delivery.
+- Enable the exact keyspace notification flags required; Redis usually does not emit these events by default.
+- Understand that expiration events are emitted when keys are actually removed, which may lag behind TTL hitting 0.
+- Distinguish `expired`, `evicted`, and `del`; enable the exact event types your logic needs.
+- With Spring Session, verify notification settings against your library version and Redis configuration permissions; `ConfigureRedisAction.NO_OP` requires infrastructure to enable notifications itself.
+- Never assume subscribers receive events while offline or receive missed events after reconnecting.
+- On Redis Cluster, verify listeners receive notifications from every node managing keys.
+- Use listeners for reconstructible cleanup/auxiliary work; use Streams, an outbox, or a durable broker for work that cannot be lost.
+- Maintain reconciliation jobs, metrics, and idempotent handling to repair state when events are missed or processed more than once.
 
-Trong Spring Session Redis, keyspace notifications giúp repository phản ứng nhanh với vòng đời key session và phát các sự kiện ứng dụng. Nhưng vì chúng chạy trên Redis Pub/Sub, thông báo không có lưu trữ, acknowledgement hay replay, và expiration event có thể đến trễ. Thiết kế an toàn là dùng notification như tín hiệu hỗ trợ, còn tính đúng đắn lâu dài phải dựa vào repository, nguồn dữ liệu chuẩn và cơ chế đối soát phù hợp.
+In Spring Session Redis, keyspace notifications help the repository react promptly to session key lifecycles and publish application events. Because they run over Redis Pub/Sub, notifications lack persistence, acknowledgements, or replay, and expiration events can arrive late. A safe design uses notifications as supporting signals while anchoring long-term correctness in the repository, authoritative data sources, and proper reconciliation mechanisms.

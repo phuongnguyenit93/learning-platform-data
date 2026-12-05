@@ -1,18 +1,18 @@
-# Kiểm thử truy cập đúng collection và phát hiện nhầm namespace trong Spring Data Couchbase
+# Testing Correct Collection Access and Detecting Wrong-Namespace Bugs in Spring Data Couchbase
 
-Trong ứng dụng **Spring Data Couchbase**, một lời gọi `findById("order::1001")` thành công **không đủ chứng minh** ứng dụng đã đọc đúng dữ liệu. Cùng một ID có thể tồn tại ở nhiều collection; một repository có thể bị ghi đè `@Scope` hoặc `@Collection`; một câu SQL++ có thể chứa `FROM` cố định; hoặc Template đã được inject từ bucket khác. Khi triển khai đa tenant, lỗi này còn có thể gây truy cập chéo dữ liệu.
+In a **Spring Data Couchbase** application, a successful `findById("order::1001")` call is **not sufficient proof** that the application read the right data. The same ID can exist across multiple collections; a repository may have an overriding `@Scope` or `@Collection`; a SQL++ statement may contain a hardcoded `FROM`; or a Template may be injected from a different bucket. In multi-tenant deployments, this mistake can even cause cross-tenant data access.
 
-Bài học thuộc chương **Scope và Collection** của module `SPRING_DATA_COUCHBASE`. Mục tiêu là xây dựng **bộ kiểm thử có khả năng phát hiện sai bucket, scope hoặc collection** ở cả thao tác KV, repository, `CouchbaseTemplate`, SQL++ và API reactive. Chúng ta cũng sẽ tránh những kết luận sai do chỉ mục SQL++ cập nhật chậm, dữ liệu test còn sót, quyền truy cập quá rộng hoặc cấu hình môi trường khác nhau.
+This lesson belongs to the **Scopes and Collections** chapter of the `SPRING_DATA_COUCHBASE` module. Its goal is to build **a test suite capable of detecting wrong bucket, scope, or collection errors** across KV operations, repositories, `CouchbaseTemplate`, SQL++, and reactive APIs. We will also avoid false conclusions caused by lagging SQL++ indexes, leftover test data, overly broad permissions, or differing environment configurations.
 
-## 1. Xác định chính xác điều cần kiểm chứng
+## 1. Identifying Exactly What Needs Verification
 
-Couchbase tổ chức dữ liệu theo đường dẫn:
+Couchbase organizes data along the path:
 
 ```text
 bucket.scope.collection
 ```
 
-Ví dụ bucket `shop` chứa:
+For example, bucket `shop` contains:
 
 ```text
 shop
@@ -25,95 +25,95 @@ shop
     └── orders
 ```
 
-Cùng ID `order::1001` có thể có giá trị khác nhau:
+The same ID `order::1001` can hold different values:
 
-| Keyspace | ID | Trạng thái được cố ý gieo vào fixture |
+| Keyspace | ID | Status Intentionally Seeded in Fixture |
 | --- | --- | --- |
 | `shop.commerce.orders` | `order::1001` | `CURRENT` |
 | `shop.archive.orders_history` | `order::1001` | `ARCHIVED` |
 | `shop.tenant_b.orders` | `order::1001` | `TENANT_B` |
 
-Ba document là **ba bản ghi độc lập**. Nếu assertion chỉ viết “kết quả khác `null`”, truy cập nhầm collection vẫn có thể khiến test pass.
+These three documents are **three independent records**. If an assertion checks only "result is not `null`," accessing the wrong collection can still let the test pass.
 
-Cần kiểm chứng năm nhóm bất biến (*invariants*):
+Five groups of *invariants* must be verified:
 
-1. **Đúng địa chỉ:** bucket, scope, collection thực tế phải trùng với đích nghiệp vụ.
-2. **Đúng nội dung:** cùng một ID nhưng dữ liệu ở hai collection phải được phân biệt.
-3. **Không truy cập chéo:** document chỉ tồn tại ở collection B không được xuất hiện qua API mặc định nhắm A.
-4. **Đúng đường truy vấn:** KV và SQL++ phải nhắm cùng keyspace dự kiến khi kiểm thử cùng nghiệp vụ.
-5. **Đúng quyền và ngữ cảnh:** caller không được truy cập collection/tenant ngoài phạm vi được phép, kể cả khi biết ID hoặc tên keyspace.
+1. **Right address:** actual bucket, scope, and collection must match the business target.
+2. **Right content:** the same ID across two collections must be distinguishable by payload.
+3. **No cross-access:** a document existing only in collection B must not appear via an API targeting A by default.
+4. **Right query path:** KV and SQL++ must target the same expected keyspace when testing the same business operation.
+5. **Right permissions and context:** callers must not access collections/tenants outside their authorized scope, even if they know the ID or keyspace name.
 
-**Chiến lược mạnh nhất:** dùng fixture có **cùng ID tại ít nhất hai collection nhưng payload đối lập**, cộng thêm một document **chỉ tồn tại ở collection sai**. Bộ dữ liệu này giúp phân biệt lỗi routing với lỗi không có dữ liệu.
+**Strongest strategy:** use a fixture containing **the same ID in at least two collections with contrasting payloads**, plus a document that **exists only in the wrong collection**. This dataset distinguishes routing bugs from missing-data errors.
 
-## 2. “Nhầm namespace” có thể xảy ra ở những tầng nào?
+## 2. At Which Layers Can "Wrong Namespace" Occur?
 
-Trong Couchbase SQL++, tên namespace đôi khi còn nhắc tới tiền tố `default:`. Tuy nhiên, khi kiểm thử Spring Data, lỗi “nhầm namespace” thường là **nhầm keyspace**: bucket, scope, collection hoặc ngữ cảnh truy vấn.
+In Couchbase SQL++, the term namespace sometimes also refers to the `default:` prefix. However, when testing Spring Data, a "wrong namespace" bug typically means **wrong keyspace**: bucket, scope, collection, or query context.
 
-| Tầng | Cơ chế chọn đích | Kiểu lỗi thường gặp |
+| Layer | Target-Selection Mechanism | Common Error Pattern |
 | --- | --- | --- |
-| Cấu hình ứng dụng | Bucket của `CouchbaseClientFactory`; scope mặc định | Test kết nối đúng cluster nhưng sai bucket hoặc scope nền. |
-| Entity | `@Scope`, `@Collection` | Annotation entity ghi đè scope cấu hình. |
-| Repository | Annotation trên interface hoặc method | Một finder truy vấn archive trong khi `findById` đọc current. |
-| Repository động | `DynamicProxyable.withScope/withCollection` | Dùng proxy sai tenant hoặc chỉ đổi scope mà quên collection. |
-| Template | `inScope/inCollection` trên fluent operation | Thao tác ghi trực tiếp vào collection khác với thao tác đọc. |
-| SQL++ | `FROM` và `query_context` | Context chọn scope A nhưng query ghi cứng keyspace B. |
-| Multi-bucket | Template/client factory | Đổi scope nhưng vẫn ở bucket cũ. |
-| Reactive | Pipeline và context | Truyền sai route hoặc rò trạng thái mutable giữa hai request đồng thời. |
+| Application configuration | `CouchbaseClientFactory` bucket; default scope | Test connects to the right cluster but wrong bucket or baseline scope. |
+| Entity | `@Scope`, `@Collection` | Entity annotation overrides configured scope. |
+| Repository | Annotations on interface or method | One finder queries archive while `findById` reads current. |
+| Dynamic repository | `DynamicProxyable.withScope/withCollection` | Wrong tenant proxy used, or scope switched while forgetting collection. |
+| Template | `inScope/inCollection` on fluent operation | Write operation writes to a different collection than read operation. |
+| SQL++ | `FROM` and `query_context` | Context selects scope A while query hardcodes keyspace B. |
+| Multi-bucket | Template/client factory | Scope changes, yet bucket remains the old one. |
+| Reactive | Pipeline and context | Wrong route passed, or mutable state leaks between two concurrent requests. |
 
-Từ góc độ kiểm thử, cần xác nhận **đích cuối cùng**, không chỉ đọc code hoặc so sánh giá trị cấu hình trước khi thao tác chạy.
+From a testing standpoint, verify **the final target**, rather than merely reading source code or comparing configuration values before operations run.
 
-## 3. Thiết kế fixture có “mồi nhử” để bắt lỗi routing
+## 3. Designing a "Decoy" Fixture to Catch Routing Errors
 
-Một bộ dữ liệu kiểm thử nhỏ nhưng có tính phân biệt cao:
+A small yet highly discriminating test dataset:
 
 ```text
 Test ID A: it::run42::same
-  shop.commerce.orders       -> status=CURRENT
+  shop.commerce.orders        -> status=CURRENT
   shop.archive.orders_history -> status=ARCHIVED
 
 Test ID B: it::run42::archive-only
-  shop.commerce.orders        -> không tồn tại
+  shop.commerce.orders        -> does not exist
   shop.archive.orders_history -> status=ARCHIVE_ONLY
 
 Test ID C: it::run42::current-only
-  shop.commerce.orders       -> status=CURRENT_ONLY
-  shop.archive.orders_history -> không tồn tại
+  shop.commerce.orders        -> status=CURRENT_ONLY
+  shop.archive.orders_history -> does not exist
 ```
 
-Các assertion cần viết rõ:
+Assertions should be explicit:
 
-| Trường hợp | Kỳ vọng |
+| Case | Expectation |
 | --- | --- |
-| Repository current đọc Test ID A | Trả `CURRENT`. |
-| Repository archive đọc Test ID A | Trả `ARCHIVED`. |
-| Repository current đọc Test ID B | Không có kết quả. |
-| Repository archive đọc Test ID C | Không có kết quả. |
-| Xóa Test ID A ở archive | Document current cùng ID vẫn tồn tại. |
-| SQL++ lọc tại current | Không lẫn dữ liệu archive. |
+| Current repository reads Test ID A | Returns `CURRENT`. |
+| Archive repository reads Test ID A | Returns `ARCHIVED`. |
+| Current repository reads Test ID B | Returns empty. |
+| Archive repository reads Test ID C | Returns empty. |
+| Delete Test ID A from archive | The current document with the same ID still exists. |
+| SQL++ filter on current | Does not include archive data. |
 
-Bởi vì một lỗi mapping có thể khiến **cả ghi lẫn đọc cùng đi sai nơi**, không nên tạo tất cả fixture **chỉ bằng chính API đang được kiểm thử**. Ví dụ nếu `OrderRepository.save` sai scope và `OrderRepository.findById` cũng sai scope, test “save rồi find” vẫn có thể pass. Nên **gieo dữ liệu bằng Couchbase Java SDK ở keyspace tường minh**, sau đó đọc bằng repository; đồng thời dùng SDK để kiểm tra nơi dữ liệu Spring Data vừa ghi.
+Because a mapping bug can send **both writes and reads to the same wrong place**, do not seed all fixtures **exclusively through the API under test**. For example, if `OrderRepository.save` uses the wrong scope and `OrderRepository.findById` also uses the wrong scope, a "save then find" test would still pass. Instead, **seed data using the Couchbase Java SDK on explicit keyspaces**, then read via the repository; likewise, use the SDK to verify where Spring Data actually wrote.
 
-### Quy tắc cô lập dữ liệu test
+### Test Data Isolation Rules
 
-- Dùng ID có tiền tố `it::` và UUID cho từng test hoặc từng lần chạy.
-- Không dùng chung một document key giữa các test đang chạy song song, trừ khi chủ ý kiểm tra cùng ID ở nhiều collection **trong một test**.
-- Không sử dụng bucket/collection production để thử ghi hoặc xóa.
-- Dùng Testcontainers hoặc cluster test được provision có chủ đích; dọn dữ liệu sau test nếu cluster được chia sẻ.
-- Ghi rõ bucket/scope/collection của fixture trong code và thông báo lỗi để chẩn đoán dễ hơn.
+- Use IDs prefixed with `it::` and a UUID per test or run.
+- Do not share a single document key across parallel tests unless intentionally testing the same ID across multiple collections **within one test**.
+- Never use production buckets/collections for write or delete testing.
+- Use Testcontainers or a dedicated test cluster; clean up after tests if a cluster is shared.
+- Include the fixture's bucket/scope/collection in test code and failure messages to simplify diagnosis.
 
-## 4. Chuẩn bị môi trường integration test bằng Testcontainers
+## 4. Setting Up an Integration Test Environment with Testcontainers
 
-**Unit test** thích hợp cho logic chọn route, enum, tenant policy và việc tạo đối tượng service. Nhưng một mock repository không chứng minh Couchbase nhận truy vấn tại đúng collection. Muốn kiểm tra mapping thực, cần **integration test** với Couchbase Server.
+**Unit tests** fit route-selection logic, enums, tenant policies, and service wiring. However, a mocked repository does not prove Couchbase receives queries on the right collection. To verify actual mapping, you need **integration tests** against Couchbase Server.
 
-Một cấu hình thường dùng:
+A typical setup:
 
-- JUnit 5 và Spring Boot Test.
+- JUnit 5 and Spring Boot Test.
 - Testcontainers Couchbase module.
-- Couchbase Server hỗ trợ scope/collection (7.0+).
-- Các service **KV**, **QUERY** và **INDEX** nếu test cả SQL++.
-- Spring Data Couchbase tương thích với phiên bản Spring Boot của dự án.
+- Couchbase Server supporting scopes/collections (7.0+).
+- **KV**, **QUERY**, and **INDEX** services if testing SQL++ as well.
+- A Spring Data Couchbase version compatible with your project's Spring Boot version.
 
-Ví dụ phụ thuộc Gradle, với phiên bản do BOM dự án quản lý:
+Example Gradle dependencies, with versions managed by the project BOM:
 
 ```groovy
 dependencies {
@@ -124,9 +124,9 @@ dependencies {
 }
 ```
 
-Tên artifact Testcontainers ở ví dụ phù hợp **Testcontainers 2.x**. Với 1.x, các module Couchbase/JUnit Jupiter có tọa độ artifact khác; hãy dùng bộ dependency **cùng phiên bản** do BOM quản lý. Không trộn 1.x và 2.x chỉ để sao chép code.
+The Testcontainers artifact names above correspond to **Testcontainers 2.x**. For 1.x, Couchbase/JUnit Jupiter modules have different artifact coordinates; use a dependency set of **matching versions** managed by your BOM. Do not mix 1.x and 2.x just to copy snippets.
 
-### 4.1. Chạy container riêng cho lớp test
+### 4.1. Running a Dedicated Container for a Test Class
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -164,19 +164,19 @@ class CollectionRoutingIT {
         registry.add("spring.data.couchbase.bucket-name", () -> "shop");
     }
 
-    // Các test được triển khai ở phần sau.
+    // Tests are implemented in later sections.
 }
 ```
 
-Container được khai báo static nên được chia sẻ giữa những test method trong cùng lớp; các test phải **tự cô lập dữ liệu**, không giả định container khởi động lại trước mỗi method. Docker phải khả dụng ở môi trường chạy CI. Docker image và quota cần được chọn theo tài nguyên/phiên bản thực tế; `7.6.2` là một phiên bản minh họa, không phải yêu cầu cứng.
+Because the container is `static`, it is shared across test methods in the same class; tests must **isolate their own data** and never assume the container restarts before each method. Docker must be available in your CI runner. Choose the Docker image and quotas based on real resources/versions; `7.6.2` is illustrative, not a hard requirement.
 
-**Lưu ý:** ví dụ trên giả định dự án Spring Boot đã có cấu hình scan repository và có `OrderRepository` tương ứng. Đối với ứng dụng dùng `AbstractCouchbaseConfiguration` tùy chỉnh, `@DynamicPropertySource` chỉ có hiệu lực nếu cấu hình thực sự đọc các property tương ứng.
+**Note:** the example above assumes the Spring Boot project already scans repositories and defines `OrderRepository`. For applications using a custom `AbstractCouchbaseConfiguration`, `@DynamicPropertySource` takes effect only if that configuration actually reads those properties.
 
-### 4.2. Tạo scope và collection test một cách tường minh
+### 4.2. Explicitly Creating Test Scopes and Collections
 
-Testcontainers tạo bucket theo `BucketDefinition`. Nó **không tự tạo các scope/collection nghiệp vụ** của ví dụ. Hãy provision trong fixture test hoặc theo migration trước khi dùng repository.
+Testcontainers creates buckets per `BucketDefinition`. It **does not automatically create the domain scopes/collections** in the example. Provision them in the test fixture or via migrations before using repositories.
 
-Ví dụ Java SDK cho một container mới:
+Java SDK example for a fresh container:
 
 ```java
 import java.time.Duration;
@@ -217,13 +217,13 @@ static void closeSdk() {
 }
 ```
 
-Đoạn trên là **phần bổ sung trong lớp** `CollectionRoutingIT`, không phải một Java file độc lập; các `import` cần nằm ở đầu file thực. Trong SDK 3.12+, có overload `createCollection(scopeName, collectionName)`; ở những phiên bản SDK cũ hơn, có thể dùng `CollectionSpec.create(collectionName, scopeName)` rồi gọi `createCollection(spec)`.
+This snippet is an **addition inside** `CollectionRoutingIT`, not a standalone Java file; `import` statements belong at the top of the actual file. In SDK 3.12+, `createCollection(scopeName, collectionName)` overloads exist; in older SDK versions, use `CollectionSpec.create(collectionName, scopeName)` and call `createCollection(spec)`.
 
-Các thao tác quản trị có thể mất thời gian lan truyền trạng thái. Khi sử dụng môi trường dùng chung hoặc retry test, cần xử lý riêng `ScopeExistsException` / `CollectionExistsException` và chờ tài nguyên thực sự sẵn sàng, thay vì coi mọi lỗi “not found” sau khi tạo là lỗi ứng dụng. Không nuốt tất cả exception và tiếp tục chạy.
+Management operations can take time to propagate state. In shared environments or test retries, handle `ScopeExistsException` / `CollectionExistsException` specifically and wait for resources to become ready, rather than treating every post-creation "not found" error as an application bug. Never swallow all exceptions and keep running.
 
-### 4.3. Đừng quên trạng thái index
+### 4.3. Remember Index State
 
-Các test KV theo ID **không cần secondary index SQL++**. Nhưng test finder theo thuộc tính cần có Query Service và index phù hợp; chuẩn bị riêng:
+ID-based KV tests **do not require SQL++ secondary indexes**. However, property-based finder tests require the Query Service and appropriate indexes; provision them separately:
 
 ```sql
 CREATE INDEX ix_it_current_status
@@ -233,11 +233,11 @@ CREATE INDEX ix_it_history_status
 ON `shop`.`archive`.`orders_history`(status);
 ```
 
-Đợi index **ONLINE** trước khi assert kết quả SQL++. Ở các phiên bản Couchbase Server hiện đại, một số truy vấn có thể chạy bằng **sequential scan** ngay cả khi chưa có secondary index; do đó không viết test với giả định “thiếu index thì nhất định phải báo lỗi”. Thay vào đó, kiểm tra **kế hoạch `EXPLAIN`** khi mục tiêu là xác nhận index đúng và hiệu năng.
+Wait for indexes to become **ONLINE** before asserting SQL++ results. In modern Couchbase Server versions, some queries can run via **sequential scan** even without a secondary index; therefore, do not write tests assuming "missing index must throw an error." Instead, inspect the **`EXPLAIN` plan** when the goal is verifying the right index and performance.
 
-## 5. Entity và repository để kiểm thử thực tế
+## 5. Entity and Repository for Real Testing
 
-Sử dụng kiểu entity nhỏ, mapping rõ ràng. Các đoạn mã dưới đây có thể đặt ở những file ứng dụng/test tương ứng; bỏ khai báo package cho gọn.
+Keep the entity small with clear mapping. The snippets below can live in their respective application/test files; package declarations are omitted for brevity.
 
 ### 5.1. Entity
 
@@ -279,7 +279,7 @@ public class OrderDocument {
 }
 ```
 
-### 5.2. Repository current và lựa chọn động
+### 5.2. Active Repository with Dynamic Selection
 
 ```java
 import org.springframework.data.couchbase.repository.Collection;
@@ -295,20 +295,20 @@ public interface OrderRepository
 }
 ```
 
-Hai annotation `@Scope` / `@Collection` thuộc package **`org.springframework.data.couchbase.repository`**, không phải `core.mapping`. `DynamicProxyable<OrderRepository>` trả về proxy cùng kiểu interface khi gọi `withScope()` và `withCollection()`.
+Both `@Scope` / `@Collection` annotations belong to **`org.springframework.data.couchbase.repository`**, not `core.mapping`. `DynamicProxyable<OrderRepository>` returns a proxy of the same interface type when calling `withScope()` and `withCollection()`.
 
-Với repo trên:
+With the repository above:
 
-- `orderRepository.findById(id)` phải nhắm `shop.commerce.orders`.
-- `orderRepository.withScope("archive").withCollection("orders_history").findById(id)` phải nhắm `shop.archive.orders_history`.
+- `orderRepository.findById(id)` must target `shop.commerce.orders`.
+- `orderRepository.withScope("archive").withCollection("orders_history").findById(id)` must target `shop.archive.orders_history`.
 
-Nếu entity cũng có annotation scope/collection, annotation repository có ưu tiên cao hơn. Nếu dùng Template với fluent `inScope/inCollection`, lựa chọn trực tiếp của Template có mức ưu tiên cao hơn annotation entity.
+If the entity also has scope/collection annotations, repository annotations take higher precedence. If using a Template with fluent `inScope/inCollection`, the Template's direct selection takes higher precedence than entity annotations.
 
-## 6. Integration test quan trọng nhất: cùng ID, khác trạng thái
+## 6. The Most Important Integration Test: Same ID, Different Status
 
-Một test hữu ích nên **gieo dữ liệu bằng SDK** tại hai collection, rồi **đọc bằng Spring Data repository**.
+A strong test should **seed data with the SDK** across two collections, then **read via the Spring Data repository**.
 
-Đoạn mã sau được đặt trong `CollectionRoutingIT` ở phần 4, có các field `CB` và `sdk` như đã khai báo:
+The following snippet goes inside `CollectionRoutingIT` from section 4, with `CB` and `sdk` fields already declared:
 
 ```java
 import java.util.UUID;
@@ -337,7 +337,7 @@ void sameId_mustReadFromTheSelectedCollection() {
         .scope("archive")
         .collection("orders_history");
 
-    // Dùng SDK làm oracle độc lập với Spring Data repository.
+    // Use SDK as an oracle independent of the Spring Data repository.
     current.upsert(id, JsonObject.create()
         .put("status", "CURRENT")
         .put("_class", OrderDocument.class.getName()));
@@ -359,7 +359,7 @@ void sameId_mustReadFromTheSelectedCollection() {
     assertEquals("CURRENT", fromCurrent.getStatus());
     assertEquals("ARCHIVED", fromHistory.getStatus());
 
-    // Đối chiếu vị trí vật lý qua Java SDK.
+    // Cross-check physical location via Java SDK.
     assertEquals("CURRENT",
         current.get(id).contentAsObject().getString("status"));
     assertEquals("ARCHIVED",
@@ -367,19 +367,19 @@ void sameId_mustReadFromTheSelectedCollection() {
 }
 ```
 
-Ý nghĩa của từng kiểm tra:
+Purpose of each check:
 
-- Test giữ nguyên **ID**, chỉ thay đổi **keyspace**.
-- Giá trị `status` khác nhau giúp test fail nếu routing sai.
-- Document được SDK tạo có field `_class` tương ứng để các query phụ thuộc metadata của Spring Data có thể lọc đúng kiểu entity.
-- SDK đọc trực tiếp từng collection giúp xác thực dữ liệu thực sự nằm ở đâu, tránh test “Spring Data tự ghi, tự đọc” cùng sai.
-- Việc dùng UUID riêng tránh xung đột với lần chạy trước.
+- The test keeps the **ID** identical and changes only the **keyspace**.
+- Differing `status` values cause the test to fail if routing is wrong.
+- Documents created via SDK include the `_class` field so Spring Data metadata-aware queries can filter the entity type properly.
+- Direct SDK reads on each collection verify where the data physically sits, avoiding tests where "Spring Data writes and reads its own mistake."
+- Fresh UUIDs prevent collisions with previous runs.
 
-Nếu cả hai assertion cùng trả `CURRENT`, đó là dấu hiệu cần kiểm tra việc `withScope/withCollection` có được áp dụng, hay một lớp wrapper/service đã dùng lại repository gốc thay vì proxy được trả về.
+If both assertions return `CURRENT`, check whether `withScope/withCollection` was actually applied, or whether a wrapper/service reused the original repository instead of the returned proxy.
 
-## 7. Negative test: một document chỉ ở collection sai
+## 7. Negative Test: A Document Only in the Wrong Collection
 
-Một phép thử còn mạnh hơn là tạo document **chỉ tồn tại ở archive** và xác nhận repository mặc định **không** trả về nó.
+An even stronger check creates a document **existing only in archive** and verifies the default repository does **not** return it.
 
 ```java
 @Test
@@ -405,19 +405,19 @@ void currentRepository_mustNotSeeArchiveOnlyDocument() {
 }
 ```
 
-Lỗi định tuyến sang archive sẽ khiến assertion `isEmpty()` thất bại. Nếu không tạo document “mồi nhử” ở archive, test chỉ kiểm tra một ID không tồn tại ở cả hai nơi sẽ **pass dù repository trỏ sai**.
+A bug routing to archive causes `isEmpty()` to fail. Without creating the "decoy" document in archive, a test checking an ID absent from both places would **pass even if the repository pointed to the wrong collection**.
 
-Thực hiện bài test đối xứng: document chỉ ở current phải không được xuất hiện qua repository archive.
+Implement the symmetric test as well: a document existing only in current must not appear via the archive repository.
 
-### Vì sao phải kiểm tra cả chiều ngược lại?
+### Why Test the Reverse Direction Too?
 
-Giả sử code chọn sai scope nhưng tình cờ scope sai không có document theo ID đó; test “không tìm thấy” vẫn đúng về kết quả, nhưng sai về đích. Muốn chứng minh không truy cập chéo, cần thiết kế dữ liệu để một lần định tuyến nhầm **để lại dấu hiệu rõ ràng**.
+Suppose code selects the wrong scope, and by coincidence that wrong scope lacks a document for that ID; a "not found" assertion still passes on outcome, yet is wrong on destination. To prove there is no cross-access, design fixtures so any misrouting **leaves an unmistakable signal**.
 
-## 8. Kiểm tra cả đường ghi: đừng chỉ test findById
+## 8. Test the Write Path Too: Do Not Test Only findById
 
-Một rủi ro khác là đọc đúng nhưng `save()` hoặc `upsert` lại ghi vào collection khác vì service dùng Template/repository khác nhau.
+Another risk is reading correctly while `save()` or `upsert` writes to another collection because a service uses a different Template/repository.
 
-### 8.1. Ghi bằng Spring Data, kiểm tra bằng SDK
+### 8.1. Write with Spring Data, Verify with SDK
 
 ```java
 import org.springframework.data.couchbase.core.CouchbaseTemplate;
@@ -451,13 +451,13 @@ void templateWrite_mustLandInCommerceOrdersOnly() {
 }
 ```
 
-Ở đây, oracle chính là Java SDK theo **đường dẫn vật lý tường minh**. Test sẽ thất bại nếu Template thật sự ghi vào `archive.orders_history` hoặc một collection khác.
+Here, the oracle is the Java SDK using **explicit physical paths**. The test fails if the Template actually writes into `archive.orders_history` or another collection.
 
-Việc gọi `inScope()` / `inCollection()` chỉ chọn đích trong **bucket của Template đang được inject**. Nếu ứng dụng có nhiều bucket, cần thêm một bài test kiểm tra đúng `CouchbaseClientFactory`/Template tương ứng; cùng scope và collection nhưng khác bucket vẫn là nơi lưu khác.
+Calling `inScope()` / `inCollection()` selects a target only within **the bucket of the injected Template**. If the application uses multiple buckets, add a test verifying the exact `CouchbaseClientFactory`/Template; identical scope and collection names in a different bucket still represent a different storage location.
 
-### 8.2. Xóa phải có tính cục bộ theo collection
+### 8.2. Deletions Must Be Collection-Local
 
-Với cùng ID ở current và archive, xóa bằng repository archive:
+With the same ID in both current and archive, delete via the archive repository:
 
 ```java
 orderRepository
@@ -466,44 +466,44 @@ orderRepository
     .deleteById(id);
 ```
 
-Assertion cần là:
+Assertions should be:
 
 ```java
 assertTrue(current.exists(id).exists());
 assertTrue(!history.exists(id).exists());
 ```
 
-Trước đoạn này, fixture phải tạo ID ở **cả hai collection**; `current` và `history` là các đối tượng SDK Collection đã lấy đúng scope. Đây là test về **tác dụng phụ**, không chỉ về giá trị trả về.
+Before this step, the fixture must create the ID in **both collections**; `current` and `history` are SDK `Collection` instances retrieved from their respective scopes. This tests **side effects**, not just return values.
 
-## 9. Chẩn đoán rõ “không có document” và “sai namespace”
+## 9. Clearly Distinguishing "Document Not Found" from "Wrong Namespace"
 
-Một lỗi thường gặp là gom mọi trường hợp đọc thất bại vào “not found”. Thực tế cần tách:
+A common mistake is lumping all read failures into "not found." In reality, separate them:
 
-| Kết quả | Khả năng liên quan |
+| Outcome | Likely Cause |
 | --- | --- |
-| `findById(id)` trả `Optional.empty()` | Document không tồn tại ở **keyspace được chọn**; có thể do nhầm mapping. |
-| Lỗi scope/collection không tồn tại | Tài nguyên chưa provision, tên sai hoặc thay scope mà quên collection. |
-| Lỗi quyền | Tài khoản không có quyền KV/Query cần thiết trên keyspace. |
-| SQL++ trả 0 hàng ngay sau ghi | Có thể sai keyspace, filter/mapping sai hoặc secondary index chưa cập nhật. |
-| SQL++ thất bại vì index/query plan | Thiếu hoặc chưa sẵn sàng index phù hợp, hoặc vấn đề Query Service. |
-| Dữ liệu thuộc tenant khác | Định tuyến hoặc kiểm tra authorization/predicate tenant bị lỗi. |
+| `findById(id)` returns `Optional.empty()` | Document does not exist in the **selected keyspace**; possibly due to wrong mapping. |
+| Scope/collection not found error | Resource not provisioned, misspelled name, or switched scope without updating collection. |
+| Permission error | Account lacks required KV/Query permissions on the keyspace. |
+| SQL++ returns 0 rows immediately after write | Possibly wrong keyspace, wrong filter/mapping, or secondary index not yet updated. |
+| SQL++ fails due to index/query plan | Missing or non-ready index, or Query Service issue. |
+| Data belongs to another tenant | Routing or tenant authorization/predicate check failed. |
 
-Trong code production, không nên bắt mọi lỗi SDK rồi chuyển thành `Optional.empty()`. Hành vi đó làm lỗi quyền hoặc cấu hình keyspace trở thành “không có đơn hàng”, che giấu nguyên nhân gốc và khiến test khó phát hiện.
+In production code, never catch all SDK errors and turn them into `Optional.empty()`. That behavior disguises permission or keyspace configuration bugs as "order not found," hiding root causes and making tests harder to catch issues.
 
-### Test tài nguyên bị cấu hình sai
+### Testing Misconfigured Resources
 
-Có thể tạo một test riêng mà cấu hình cố ý chỉ tới collection không tồn tại (ví dụ `orders_typo`). Assertion không nhất thiết gắn với **một subclass exception cụ thể** cho mọi phiên bản SDK, nhưng phải phân biệt hai tình huống:
+You can add a dedicated test whose configuration intentionally points to a nonexistent collection (e.g., `orders_typo`). The assertion need not bind to **one specific exception subclass** across all SDK versions, but it must distinguish two cases:
 
-- Đường dẫn có collection tồn tại, ID không tồn tại → trường hợp không có document.
-- Đường dẫn có collection không tồn tại → **lỗi cấu hình/resource**, không được âm thầm fallback sang `_default`.
+- Path has an existing collection, ID does not exist → missing-document case.
+- Path has a nonexistent collection → **configuration/resource error**, never silently falling back to `_default`.
 
-Hãy kiểm tra exception/log có đủ thông tin keyspace và loại lỗi, không dựa vào một chuỗi message tiếng Anh có thể thay đổi giữa phiên bản server.
+Verify that exceptions/logs contain sufficient keyspace and error-type details rather than relying on an exact English message string that may change across server versions.
 
-## 10. SQL++: xác nhận query keyspace và scan consistency
+## 10. SQL++: Verifying Query Keyspaces and Scan Consistency
 
-### 10.1. Keyspace đầy đủ làm phép thử độc lập
+### 10.1. Full Keyspaces as an Independent Oracle
 
-Với SQL++, đường dẫn đầy đủ loại bỏ phụ thuộc vào query context:
+With SQL++, full paths eliminate dependence on query context:
 
 ```sql
 SELECT META(o).id AS documentId, o.status
@@ -515,13 +515,13 @@ FROM `shop`.`archive`.`orders_history` AS h
 WHERE h.status = "ARCHIVED";
 ```
 
-Nếu test kiểm tra SQL++ qua hai keyspace, hãy dùng cùng một ID kiểm chứng và điều kiện phân biệt tương tự fixture KV.
+When tests verify SQL++ across two keyspaces, use the same test verification IDs and distinguishing conditions as the KV fixture.
 
-### 10.2. Dùng REQUEST_PLUS để tránh test flaky do độ trễ index
+### 10.2. Using REQUEST_PLUS to Avoid Flaky Tests from Index Lag
 
-SQL++ thường đọc qua chỉ mục. Với consistency mặc định, một document mới upsert bằng KV có thể chưa được Query Service quan sát ngay. Đừng dùng `Thread.sleep(1000)` và hy vọng CI luôn đủ nhanh.
+SQL++ usually reads through indexes. With default consistency, a document newly upserted via KV may not yet be visible to the Query Service. Never add `Thread.sleep(1000)` and hope CI is always fast enough.
 
-Ví dụ SDK:
+SDK example:
 
 ```java
 import com.couchbase.client.java.json.JsonObject;
@@ -542,11 +542,11 @@ QueryResult result = sdk.query(
 );
 ```
 
-`REQUEST_PLUS` giúp truy vấn đợi chỉ mục bắt kịp đến thời điểm yêu cầu. Nó có thể tăng độ trễ nên chỉ sử dụng ở những test/nghiệp vụ thực sự cần bảo đảm này. Không lấy REQUEST_PLUS làm cách sửa lỗi sai `FROM` hoặc sai bộ lọc `_class`.
+`REQUEST_PLUS` forces the query to wait until the index catches up to the time of the request. It can increase latency, so use it only in tests or business flows that truly require that guarantee. Never use `REQUEST_PLUS` as a workaround for a wrong `FROM` clause or incorrect `_class` filter.
 
-### 10.3. So sánh query context và keyspace đầy đủ
+### 10.3. Comparing Query Context and Full Keyspaces
 
-Nếu dùng `scope.query(...)`, tên collection rút gọn được phân giải trong scope đó:
+When using `scope.query(...)`, shorthand collection names resolve within that scope:
 
 ```java
 var archiveScope = sdk.bucket("shop").scope("archive");
@@ -562,24 +562,24 @@ QueryResult archived = archiveScope.query(
 );
 ```
 
-Nhưng `cluster.query("FROM `shop`.`commerce`.`orders` ...")` có keyspace đầy đủ sẽ trỏ tới current dù query context được đặt là archive. Trong test, ghi rõ **cả query text và query context** để người đọc không suy luận sai.
+However, `cluster.query("FROM `shop`.`commerce`.`orders` ...")` with a full keyspace points to current even if query context is set to archive. In tests, state **both the query text and query context** explicitly so readers do not draw wrong conclusions.
 
-**Lưu ý:** SQL++ có thể đọc dữ liệu khác phạm vi Spring Data repository nếu bạn viết `FROM` cứng. Do đó, test SQL++ tự viết phải kiểm chứng keyspace từ **chính câu truy vấn cuối cùng**, không chỉ từ annotation.
+**Note:** SQL++ can read data outside the Spring Data repository's scope if you hardcode `FROM`. Therefore, tests for custom SQL++ must verify the keyspace from **the final executed query itself**, not just from annotations.
 
-## 11. Kiểm thử repository finder theo thuộc tính và @Query
+## 11. Testing Property-Based Repository Finders and @Query
 
-Repository có các cơ chế định tuyến scope/collection ưu tiên từ cao xuống thấp:
+Repositories follow scope/collection routing precedence from highest to lowest:
 
-1. `inScope()/inCollection()` của fluent operation trên Template.
-2. `withScope()/withCollection()` của đối tượng Template/repository.
-3. `@Scope/@Collection` trên phương thức repository.
-4. `@Scope/@Collection` trên interface repository.
-5. `@Scope/@Collection` trên entity.
-6. Cấu hình scope nền.
+1. `inScope()/inCollection()` on a fluent Template operation.
+2. `withScope()/withCollection()` on a Template/repository instance.
+3. `@Scope/@Collection` on a repository method.
+4. `@Scope/@Collection` on a repository interface.
+5. `@Scope/@Collection` on an entity.
+6. Baseline scope configuration.
 
-Nếu test chỉ `findById`, bạn mới kiểm tra đường KV. Finder như `findByStatus` thường sinh SQL++ và có thể dùng annotation cấp method khác.
+If tests only call `findById`, you have only tested the KV path. Finders such as `findByStatus` typically generate SQL++ and may use different method-level annotations.
 
-Ví dụ:
+Example:
 
 ```java
 import java.util.List;
@@ -603,14 +603,14 @@ public interface OrderQueryRepository
 }
 ```
 
-**Tình huống phải kiểm thử:**
+**Scenarios that must be tested:**
 
-- `findByStatus("CURRENT")` nhắm current (annotation interface).
-- Finder có annotation method nhắm archive.
-- Finder chạy trên đúng collection nhưng thiếu index vẫn có thể kém hiệu năng hoặc thất bại tùy phiên bản/cấu hình.
-- SQL++ sinh ra có thể có điều kiện phân biệt kiểu entity (thường liên quan `_class`); fixture tạo bằng SDK cần giữ metadata phù hợp.
+- `findByStatus("CURRENT")` targets current (interface annotation).
+- The method-annotated finder targets archive.
+- A finder targeting the right collection without an index may perform poorly or fail depending on version/configuration.
+- Generated SQL++ may include an entity-type filter predicate (often involving `_class`); fixtures created via SDK must retain matching metadata.
 
-Với `@Query` tùy chỉnh:
+With custom `@Query`:
 
 ```java
 import org.springframework.data.couchbase.repository.Query;
@@ -620,47 +620,47 @@ import org.springframework.data.couchbase.repository.Query;
 List<OrderDocument> findWithStatus(String status);
 ```
 
-Các biểu thức SpEL được Spring Data cung cấp hỗ trợ tạo phần SELECT/FROM và điều kiện mapping. Khi test thay scope/collection của repository, cần kiểm tra `@Query` có thực sự sử dụng mapping động hay bị ràng buộc bởi một `FROM` viết cứng.
+SpEL expressions provided by Spring Data build the SELECT/FROM and mapping conditions. When testing repository scope/collection overrides, verify whether `@Query` truly uses dynamic mapping or is pinned by a hardcoded `FROM`.
 
-### Cách test finder hiệu quả
+### How to Test Finders Effectively
 
-1. Chuẩn bị cùng dữ liệu trạng thái ở hai collection với **giá trị nhận diện khác nhau**.
-2. Tạo index cần thiết và đợi online.
-3. Dùng predicate thật của finder, không chỉ `findAll()` nếu nghiệp vụ không dùng `findAll()`.
-4. Kiểm tra **danh sách ID đầy đủ**, không chỉ `size() > 0`.
-5. So sánh với truy vấn SDK dùng đường dẫn keyspace đầy đủ và consistency phù hợp.
-6. Đặt tên test thể hiện phạm vi: `findArchivedOrders_mustNotReturnCurrentOrders`.
+1. Prepare matching status data across two collections with **distinct identifying values**.
+2. Create required indexes and wait for them to go online.
+3. Use the finder's actual predicate, not just `findAll()` if business code does not use `findAll()`.
+4. Assert **the exact set of IDs**, not merely `size() > 0`.
+5. Cross-check against an SDK query using a full keyspace path and appropriate consistency.
+6. Name tests to reflect scope: `findArchivedOrders_mustNotReturnCurrentOrders`.
 
-## 12. Test định tuyến tenant: từ authorization tới storage
+## 12. Testing Tenant Routing: From Authorization to Storage
 
-Nếu mỗi tenant có scope hoặc collection riêng, lỗi sai keyspace có thể trở thành lỗi bảo mật. Một service thường trải qua:
+When each tenant has its own scope or collection, a wrong-keyspace bug becomes a security vulnerability. A service normally flows through:
 
 ```mermaid
 flowchart TD
-    A["Request tenantId + operation"] --> B["Xác thực principal"]
-    B --> C["Kiểm tra membership / quyền"]
-    C --> D{"Có được phép?"}
-    D -->|Không| E["Từ chối, không gọi repository"]
-    D -->|Có| F["Tra registry: tenant -> keyspace"]
-    F --> G{"Tenant ACTIVE và route hợp lệ?"}
-    G -->|Không| E
-    G -->|Có| H["withScope + withCollection / Template"]
+    A["Request tenantId + operation"] --> B["Authenticate principal"]
+    B --> C["Check membership / permissions"]
+    C --> D{"Authorized?"}
+    D -->|No| E["Reject, do not call repository"]
+    D -->|Yes| F["Look up registry: tenant -> keyspace"]
+    F --> G{"Tenant ACTIVE and valid route?"}
+    G -->|No| E
+    G -->|Yes| H["withScope + withCollection / Template"]
     H --> I["Couchbase KV / SQL++"]
 ```
 
-Một bộ test bắt buộc có:
+A mandatory test suite includes:
 
-| Kịch bản | Assertion chính |
+| Scenario | Key Assertion |
 | --- | --- |
-| User A đọc đơn hàng tenant A | Đúng document A, đúng keyspace. |
-| User A yêu cầu tenant B | Bị từ chối **trước** truy cập DB. |
-| User A biết ID đơn hàng tenant B | Không thể đọc/sửa/xóa tại tenant B. |
-| Tenant đang `SUSPENDED` | Registry không trả route active; không fallback sang default. |
-| Chỉ gọi `withScope` mà quên collection | Test phát hiện cặp keyspace sai hoặc thiếu. |
-| Request A và B chạy đồng thời | Không trộn proxy/context giữa hai tenant. |
-| Tài khoản Couchbase có quyền rộng | Application authorization vẫn chặn truy cập trái phép. |
+| User A reads Tenant A's order | Exact document A, exact keyspace. |
+| User A requests Tenant B | Rejected **before** touching the DB. |
+| User A knows Tenant B's order ID | Cannot read/modify/delete in Tenant B. |
+| Tenant is `SUSPENDED` | Registry returns no active route; no fallback to default. |
+| Calling only `withScope` without collection | Test catches wrong or missing keyspace pair. |
+| Requests A and B run concurrently | No proxy/context leakage between the two tenants. |
+| Broad-privilege Couchbase account | Application authorization still blocks unauthorized access. |
 
-Với **shared collection**, không có namespace riêng cho từng tenant ở tầng Couchbase. Khi đó phải kiểm tra điều kiện `tenantId` trong mọi query và quyền sở hữu của document theo ID:
+With a **shared collection**, there is no per-tenant namespace at the Couchbase layer. In that case, verify the `tenantId` predicate in every query and document ownership on ID-based lookups:
 
 ```sql
 SELECT META(o).id AS documentId, o.status
@@ -669,32 +669,32 @@ WHERE o.tenantId = $tenantId
   AND o.status = $status;
 ```
 
-Test cần gieo dữ liệu tenant A và B cùng trạng thái, rồi xác nhận query A chỉ trả ID của A. Không dùng tài khoản admin để suy luận rằng RBAC đã bảo vệ đúng phạm vi người dùng thực.
+Tests must seed Tenant A and Tenant B data with the same status, then confirm Query A returns only A's IDs. Never use an admin account to claim that RBAC protects real end-user scopes.
 
-## 13. Kiểm thử RBAC phải dùng credential hạn chế
+## 13. Testing RBAC Must Use Restricted Credentials
 
-Một test chạy bằng user Couchbase có quyền toàn cluster có thể chứng minh **routing đúng**, nhưng **không chứng minh quyền truy cập bị giới hạn**.
+A test running as a cluster-admin Couchbase user can prove **routing works**, but **cannot prove access is restricted**.
 
-Để test RBAC, nên tạo tài khoản thử riêng, ví dụ:
+To test RBAC, create dedicated test accounts, for example:
 
-- `reader_current` có quyền đọc/query trên `shop.commerce.orders`.
-- Không có quyền trên `shop.archive.orders_history`.
-- Có hai fixture với cùng ID ở current và archive.
+- `reader_current` with read/query permissions on `shop.commerce.orders`.
+- No permissions on `shop.archive.orders_history`.
+- Two fixtures sharing the same ID in current and archive.
 
-Kỳ vọng:
+Expectations:
 
-1. Truy cập current với user có quyền → thành công.
-2. Truy cập archive với cùng user → **bị từ chối**, không trả bản archive.
-3. Ứng dụng không fallback sang current hoặc `_default` khi gặp lỗi quyền archive.
-4. Lỗi quyền được ghi nhận đúng loại, không bị biến thành “document không tồn tại”.
+1. Accessing current with the authorized user → succeeds.
+2. Accessing archive with the same user → **rejected**, never returning archive data.
+3. The application does not fall back to current or `_default` upon hitting an archive permission error.
+4. Permission errors are surfaced as the right error category rather than converted into "document not found."
 
-Role và phạm vi quyền phụ thuộc mô hình truy cập KV hay SQL++ (ví dụ quyền đọc KV và Query SELECT là khác nhau). Tài khoản dùng trong test phải mô phỏng **role thực của service**; không chỉ dùng quyền quản trị Testcontainers.
+Roles and permission scopes depend on KV vs. SQL++ access patterns (for instance, KV read and Query SELECT require different privileges). Test accounts should mirror **the service's real role**, not just Testcontainers admin credentials.
 
-## 14. Kiểm thử API reactive bằng StepVerifier
+## 14. Testing Reactive APIs with StepVerifier
 
-`ReactiveCouchbaseTemplate` và `ReactiveCouchbaseRepository` có cùng yêu cầu định tuyến. Điểm khác là thao tác trả `Mono` hoặc `Flux` và được kích hoạt khi có subscriber.
+`ReactiveCouchbaseTemplate` and `ReactiveCouchbaseRepository` have the exact same routing requirements. The difference is that operations return `Mono` or `Flux` and execute only upon subscription.
 
-Ví dụ:
+Example:
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -733,108 +733,108 @@ void reactiveRead_mustUseArchiveCollection() {
 }
 ```
 
-Đây là đoạn code đặt trong một lớp test đã có `sdk` và import `UUID`/`JsonObject` như ví dụ trước. Nếu không có document ở collection đích, pipeline có thể hoàn thành rỗng thay vì phát giá trị; `assertNext` sẽ giúp phát hiện điều đó.
+This snippet belongs in a test class that already has `sdk` and imports `UUID`/`JsonObject` from earlier examples. If no document exists in the target collection, the pipeline may complete empty without emitting a value; `assertNext` catches that immediately.
 
-Nên bổ sung negative test reactive: document chỉ ở current không được xuất hiện qua Template/repository chọn archive. Nếu ứng dụng dùng `DynamicProxyable<ReactiveOrderRepository>`, cần test cùng ID ở hai nơi tương tự imperative test.
+Add a reactive negative test too: a document existing only in current must not appear through a Template/repository targeting archive. If the application uses `DynamicProxyable<ReactiveOrderRepository>`, test the same ID across both locations just like in imperative tests.
 
-**Tránh bẫy reactive:**
+**Avoid reactive pitfalls:**
 
-- Không chỉ tạo publisher rồi assert một biến: chưa chắc DB đã được gọi.
-- Dùng `StepVerifier` hoặc một subscriber test phù hợp để thực thi pipeline.
-- Không lưu tenant/collection của request vào trường mutable singleton hay `ThreadLocal` không được kiểm soát.
-- Nếu có xử lý đồng thời, chạy test với hai tenant, nhiều publisher và kiểm tra mỗi publisher giữ đúng route.
+- Do not simply create a publisher and assert on the variable: the DB may never have been called.
+- Use `StepVerifier` or an appropriate test subscriber to execute the pipeline.
+- Never store per-request tenant/collection state in a mutable singleton field or uncontrolled `ThreadLocal`.
+- When handling concurrency, run tests with two tenants and multiple publishers, verifying each publisher retains its own route.
 
-## 15. Kiểm thử cấu hình nhiều bucket
+## 15. Testing Multi-Bucket Configurations
 
-Một ứng dụng có thể dùng hai Template:
+An application may use two Templates:
 
 ```text
 liveTemplate    -> bucket shop-live
 auditTemplate   -> bucket shop-audit
 ```
 
-Ngay cả khi cả hai bucket chứa `commerce.orders`, `inScope("commerce").inCollection("orders")` **không thay đổi bucket** của Template.
+Even if both buckets contain `commerce.orders`, `inScope("commerce").inCollection("orders")` **does not change the Template's bucket**.
 
-Một fixture có thể gieo cùng key:
+A fixture can seed the same key:
 
 ```text
 shop-live.commerce.orders  : status=LIVE
 shop-audit.commerce.orders : status=AUDIT_COPY
 ```
 
-Test yêu cầu:
+Required tests:
 
-- Repository current hoặc `liveTemplate` đọc `LIVE`.
-- Repository audit hoặc `auditTemplate` đọc `AUDIT_COPY`.
-- `RepositoryOperationsMapping.map(...)` ánh xạ đúng repository vào đúng bucket.
-- `mapEntity(...)` chỉ áp dụng cho repository không có mapping cụ thể.
-- `setDefault(...)` xử lý repository chưa được map riêng.
-- Nếu có `@EnableCouchbaseRepositories(couchbaseTemplateRef = ...)` theo package, mỗi package được quét đúng một lần.
+- Current repository or `liveTemplate` reads `LIVE`.
+- Audit repository or `auditTemplate` reads `AUDIT_COPY`.
+- `RepositoryOperationsMapping.map(...)` binds the right repository to the right bucket.
+- `mapEntity(...)` applies only to repositories without a specific mapping.
+- `setDefault(...)` handles unmapped repositories.
+- When using `@EnableCouchbaseRepositories(couchbaseTemplateRef = ...)` per package, each package is scanned exactly once.
 
-**Không nên chỉ mock hai bean Template:** như vậy sẽ không bắt được trường hợp cả hai bean vô tình dùng cùng `CouchbaseClientFactory` và cùng bucket.
+**Do not merely mock the two Template beans:** mocking will not catch cases where both beans accidentally share the same `CouchbaseClientFactory` and bucket.
 
-## 16. Kiểm thử TTL, CAS và giao dịch trong đúng collection
+## 16. Testing TTL, CAS, and Transactions in the Exact Collection
 
 ### 16.1. TTL
 
-Nếu một nghiệp vụ ghi document có thời hạn 30 phút, test không nên chỉ assert nó đã được lưu. Cần kiểm tra expiry theo API hoặc test ở một khoảng thời gian thích hợp, đồng thời xác minh **collection được chọn** có chính sách `maxTTL` tương thích.
+If a business flow writes a document with a 30-minute expiration, tests should not assert only that it was saved. Inspect expiry via API or test over a controlled short duration, while verifying the **selected collection** has a compatible `maxTTL` policy.
 
-Không dùng `Thread.sleep(30 phút)` trong CI. Nên dùng cấu hình test với TTL ngắn có kiểm soát, kết hợp API kiểm tra metadata expiry nếu phù hợp, rồi test riêng logic hết hạn. Khi chuyển document giữa collection, expiry không tự được bảo toàn nếu quy trình copy không làm việc đó.
+Never run `Thread.sleep(30 minutes)` in CI. Use test configuration with a controlled short TTL, combine with expiry metadata inspection APIs where appropriate, and test expiration behavior separately. When moving documents between collections, expiry is not automatically preserved unless the copy process explicitly carries it over.
 
-### 16.2. CAS/optimistic locking
+### 16.2. CAS / Optimistic Locking
 
-Thử cập nhật đồng thời cùng document bằng hai bản đọc cũ để xác minh cơ chế `@Version`/CAS nếu ứng dụng có dùng. Nhưng lưu ý **CAS chỉ ràng buộc một document ở đúng collection**. Test xung đột của `shop.commerce.orders` không chứng minh gì về document cùng ID tại `shop.archive.orders_history`.
+Attempt concurrent updates to the same document from two stale reads to verify `@Version`/CAS if your application uses it. Remember, however, that **CAS applies only to one document in one exact collection**. A conflict test on `shop.commerce.orders` proves nothing about a document sharing the same ID in `shop.archive.orders_history`.
 
-### 16.3. Transaction
+### 16.3. Transactions
 
-Nếu một nghiệp vụ ghi nhiều collection, cần có test transaction với API tương ứng và kịch bản failure/retry. Hai lệnh `repository.save()` độc lập không tự nguyên tử. Test “ghi một document, sau đó ghi document khác” không đủ xác minh rollback toàn bộ.
+If a business operation writes across multiple collections, write transaction tests using the corresponding API along with failure/retry scenarios. Two independent `repository.save()` calls are not atomic. A test that "writes one document, then writes another" does not prove full rollback.
 
-**Thứ tự kiểm thử đề xuất:** trước tiên xác minh keyspace của từng thao tác, sau đó mới kiểm tra expiry, CAS hoặc transaction; nếu keyspace sai, các assertion concurrency/consistency có thể đang kiểm tra nhầm document.
+**Recommended testing order:** verify the keyspace of every operation first, and only then test expiry, CAS, or transactions; if the keyspace is wrong, concurrency/consistency assertions may be verifying the wrong document.
 
-## 17. Ma trận kiểm thử khuyến nghị
+## 17. Recommended Test Matrix
 
-Bộ test nên phủ cả **API**, **keyspace** và **hành vi sai**:
+Your test suite should cover **APIs**, **keyspaces**, and **failure modes**:
 
-| Mã | API/luồng | Fixture | Assertion |
+| ID | API / Flow | Fixture | Assertion |
 | --- | --- | --- | --- |
-| T01 | Repository `findById` | Cùng ID tại current/archive, status khác | Chỉ đọc đúng status current. |
-| T02 | Dynamic repository `withScope/withCollection` | Cùng ID | Chỉ đọc đúng status archive. |
-| T03 | Negative KV | ID chỉ có ở archive | Repository current không thấy. |
-| T04 | Template `upsertById` | ID mới | SDK xác nhận chỉ collection đúng có dữ liệu. |
-| T05 | Xóa bằng repo archive | Cùng ID hai nơi | Current vẫn tồn tại, archive đã mất. |
-| T06 | Finder SQL++ | Document khác trạng thái trên hai collection | Danh sách kết quả đúng ID, đúng keyspace. |
-| T07 | `@Query` custom | `FROM` hardcode khác annotation | Test phát hiện query trỏ sai nơi. |
-| T08 | SQL++ query context | Tên collection rút gọn/đầy đủ | Kết quả tương ứng context và keyspace đầy đủ. |
-| T09 | Repository method annotation | Method chọn archive, interface chọn current | Mỗi method truy cập đúng đích. |
-| T10 | Reactive Template/repository | Cùng ID | `StepVerifier` xác nhận route chính xác. |
-| T11 | Tenant A/B | Document cùng ID ở hai scope | Không truy cập chéo dù biết ID. |
-| T12 | RBAC | Credential chỉ có quyền current | Đọc archive bị từ chối, không fallback. |
-| T13 | Multi-bucket | Cùng keyspace suffix ở hai bucket | Mỗi Template đọc đúng bucket. |
-| T14 | Resource sai | Collection chưa tồn tại | Lỗi cấu hình rõ ràng, không coi là empty result. |
-| T15 | Ghi rồi query ngay | KV mới ghi, query SQL++ | Consistency được chọn có chủ đích; không test bằng sleep cố định. |
-| T16 | CAS/TTL/transaction | Document theo chính sách nghiệp vụ | Tính chất được kiểm chứng trong **keyspace đúng**. |
+| T01 | Repository `findById` | Same ID in current/archive, different status | Reads only the current status. |
+| T02 | Dynamic repository `withScope/withCollection` | Same ID | Reads only the archive status. |
+| T03 | Negative KV | ID exists only in archive | Current repository sees nothing. |
+| T04 | Template `upsertById` | New ID | SDK confirms data exists only in the target collection. |
+| T05 | Delete via archive repo | Same ID in both locations | Current still exists; archive is deleted. |
+| T06 | SQL++ finder | Documents with distinct statuses across two collections | Result list has exact IDs from exact keyspace. |
+| T07 | Custom `@Query` | Hardcoded `FROM` differing from annotation | Test detects the query hitting the wrong location. |
+| T08 | SQL++ query context | Shorthand/full collection names | Results match context and full keyspace rules. |
+| T09 | Repository method annotation | Method selects archive, interface selects current | Each method hits its exact target. |
+| T10 | Reactive Template/repository | Same ID | `StepVerifier` confirms exact routing. |
+| T11 | Tenant A/B | Documents with same ID in two scopes | No cross-access even when ID is known. |
+| T12 | RBAC | Credential restricted to current | Archive read rejected, no fallback. |
+| T13 | Multi-bucket | Same keyspace suffix in two buckets | Each Template reads the right bucket. |
+| T14 | Invalid resource | Nonexistent collection | Clear configuration error, never treated as empty result. |
+| T15 | Write then immediate query | Newly written KV, SQL++ query | Consistency explicitly chosen; never tested with fixed sleep. |
+| T16 | CAS/TTL/transaction | Documents per business policy | Properties verified inside the **exact keyspace**. |
 
-Không nhất thiết mọi dự án phải có toàn bộ T01–T16 ở cùng một lớp. Tách thành các nhóm test theo tốc độ và độ tin cậy giúp CI dễ bảo trì.
+Not every project must place all T01–T16 in a single test class. Splitting them into groups by speed and reliability keeps CI maintainable.
 
-## 18. Mẹo bảo đảm test ổn định và dễ chẩn đoán
+## 18. Tips for Keeping Tests Stable and Easy to Diagnose
 
-### 18.1. Đừng phụ thuộc vào thứ tự test
+### 18.1. Do Not Depend on Test Execution Order
 
-Nếu test B chỉ chạy được sau khi test A đã tạo document, đó là dấu hiệu fixture không độc lập. Hãy tạo dữ liệu tại chính test cần dùng, hoặc tạo bằng `@BeforeEach` với ID riêng.
+If test B only passes after test A creates a document, the fixture is not independent. Seed data inside the test that uses it, or in `@BeforeEach` with unique IDs.
 
-### 18.2. Chờ trạng thái resource, không chờ thời gian mù
+### 18.2. Wait for Resource State, Not Blind Timeouts
 
-Sau khi tạo scope/collection/index, cần đợi chúng sẵn sàng. Ưu tiên cơ chế polling có giới hạn, SDK readiness hoặc trạng thái index thay vì chèn một `Thread.sleep(...)` cố định.
+After creating scopes/collections/indexes, wait for them to become ready. Prefer bounded polling, SDK readiness checks, or index state checks over inserting a fixed `Thread.sleep(...)`.
 
-### 18.3. Phân biệt số lượng kết quả và tính đúng đắn
+### 18.3. Distinguish Result Count from Correctness
 
-Assertion yếu:
+Weak assertion:
 
 ```java
 assertTrue(results.size() > 0);
 ```
 
-Assertion tốt hơn:
+Better assertion:
 
 ```java
 assertEquals(
@@ -845,11 +845,11 @@ assertEquals(
 );
 ```
 
-Đồng thời, nên assert kích thước danh sách nếu không muốn dữ liệu trùng hoặc kết quả bổ sung ngoài dự kiến. Với kết quả sắp xếp, kiểm tra đúng thứ tự theo `ORDER BY` được chỉ định.
+Also assert list size when duplicates or unexpected extra results must be prevented. For ordered results, verify exact ordering against the specified `ORDER BY`.
 
-### 18.4. Ghi đủ thông tin keyspace trong lỗi test
+### 18.4. Include Full Keyspace Information in Test Failures
 
-Thông điệp lỗi nên thể hiện:
+Failure messages should display:
 
 ```text
 Expected: shop.commerce.orders / id=it::... / status=CURRENT
@@ -857,69 +857,68 @@ Actual:   shop.archive.orders_history / id=it::... / status=ARCHIVED
 Operation: OrderRepository.findById
 ```
 
-Không ghi credential hoặc payload chứa dữ liệu cá nhân thực vào log CI. Dùng fixture giả và mã nhận diện test.
+Do not log credentials or payloads containing real personal data in CI logs. Use synthetic fixtures and test identifiers.
 
-### 18.5. Testcontainers không thay thế kiểm thử môi trường thật
+### 18.5. Testcontainers Does Not Replace Real Environment Testing
 
-Testcontainers giúp phát hiện routing sai ở tầng Spring Data và SDK, nhưng không tự bảo đảm các đặc tính vận hành như role thực tế, cấu hình chỉ mục production, nhiều node, topology, bucket khác cluster hoặc policy network. Những phần đó cần smoke test/staging riêng.
+Testcontainers catches routing bugs at the Spring Data and SDK layers, but does not automatically validate operational traits like real production roles, production index topologies, multi-node setups, cross-cluster buckets, or network policies. Those require dedicated smoke/staging tests.
 
-## 19. Checklist trước khi merge thay đổi scope/collection
+## 19. Checklist Before Merging Scope/Collection Changes
 
-Khi một pull request thay `@Scope`, `@Collection`, `getScopeName()`, `withScope` hoặc `inCollection`, kiểm tra:
+Whenever a pull request modifies `@Scope`, `@Collection`, `getScopeName()`, `withScope`, or `inCollection`, verify:
 
-1. **Có sơ đồ keyspace** ghi rõ bucket.scope.collection trước/sau thay đổi.
-2. **Có fixture phân biệt:** cùng ID ở collection cũ/mới với payload khác nhau.
-3. **Có positive test** đọc/ghi đúng collection mới.
-4. **Có negative test** không thấy document chỉ ở collection khác.
-5. **Có oracle độc lập** bằng SDK hoặc query keyspace đầy đủ, không chỉ save rồi find qua cùng API.
-6. **Có test finder SQL++** nếu ứng dụng dùng query theo thuộc tính.
-7. **Index và Query Service** được provision và đạt trạng thái sẵn sàng trong test.
-8. **Có kiểm tra `@Query` custom** với `FROM` viết cứng và query context.
-9. **Có test quyền** nếu keyspace tương ứng tenant/role khác nhau.
-10. **Có test reactive và concurrent requests** nếu ứng dụng dùng pipeline Reactor.
-11. **Có kiểm tra multi-bucket** nếu thay ClientFactory/Template mapping.
-12. **Có kế hoạch dữ liệu cũ:** đổi mapping không tự migrate document.
-13. **Không biến lỗi quyền/resource thành empty result**.
-14. **Test có thể chạy lặp lại** trên CI mà không phụ thuộc dữ liệu sót lại.
-15. **Theo dõi hiệu năng:** xem `EXPLAIN` và chỉ mục đúng keyspace, không chỉ xem query trả dữ liệu.
+1. **Keyspace diagram exists** showing `bucket.scope.collection` before and after the change.
+2. **Discriminating fixture exists:** same ID in old and new collections with differing payloads.
+3. **Positive tests exist** reading/writing the exact new collection.
+4. **Negative tests exist** confirming documents residing only in other collections are not visible.
+5. **Independent oracle exists** using the SDK or explicit full-keyspace queries, not just save-then-find via the same API.
+6. **SQL++ finder tests exist** if the application uses property-based queries.
+7. **Indexes and Query Service** are provisioned and ready in tests.
+8. **Custom `@Query` checks exist** for hardcoded `FROM` clauses and query contexts.
+9. **Permission tests exist** if keyspaces correspond to different tenants or roles.
+10. **Reactive and concurrency tests exist** if the application uses Reactor pipelines.
+11. **Multi-bucket checks exist** if `ClientFactory`/Template mappings changed.
+12. **Legacy data plan exists:** changing mappings does not migrate existing documents.
+13. **Permission/resource errors are never turned into empty results**.
+14. **Tests are repeatable** on CI without relying on leftover state.
+15. **Performance checked:** inspect `EXPLAIN` and indexes on the right keyspace, not just whether queries return data.
 
-## 20. Bài tập vận dụng
+## 20. Applied Exercises
 
-**Bài 1 — Cùng ID khác collection.** Một document `order::700` có status `NEW` trong `commerce.orders` và `ARCHIVED` trong `archive.orders_history`. Repository current trả `ARCHIVED`. Nên kiểm tra gì?
+**Exercise 1 — Same ID, Different Collections.** A document `order::700` has status `NEW` in `commerce.orders` and `ARCHIVED` in `archive.orders_history`. The current repository returns `ARCHIVED`. What should you check?
 
-**Đáp án:** kiểm tra bucket của repository, `@Scope/@Collection` ở entity/interface/method, proxy `withScope/withCollection` đã dùng, và đối chiếu trực tiếp từng collection bằng SDK. Đây là dấu hiệu rõ của sai routing hoặc bị ghi đè mapping.
+**Answer:** check the repository's bucket, `@Scope/@Collection` on entity/interface/method, any `withScope/withCollection` proxy used, and inspect each collection directly via the SDK. This is a clear sign of misrouting or an overridden mapping.
 
-**Bài 2 — Save rồi find đều pass.** Một test dùng `repository.save(order)`, sau đó `repository.findById(id)`, kết quả đúng. Test có chứng minh đã lưu ở `commerce.orders` không?
+**Exercise 2 — Save Then Find Both Pass.** A test calls `repository.save(order)` and then `repository.findById(id)`, getting the expected object back. Does the test prove it was saved to `commerce.orders`?
 
-**Đáp án:** chưa. Nếu cả hai thao tác cùng nhắm sai scope, test vẫn pass. Cần kiểm tra vị trí vật lý bằng SDK/query tường minh.
+**Answer:** not yet. If both operations hit the same wrong scope, the test still passes. Verify the physical storage location with an explicit SDK call or query.
 
-**Bài 3 — KV có, query SQL++ chưa thấy.** Ngay sau `upsert`, `findById` thấy document nhưng `findByStatus` chưa thấy. Có thể kết luận repository query dùng sai collection không?
+**Exercise 3 — Present in KV, Missing in SQL++ Query.** Immediately after `upsert`, `findById` finds the document while `findByStatus` does not. Can you conclude the repository query uses the wrong collection?
 
-**Đáp án:** không. Cần xác minh keyspace, index readiness, metadata mapping và scan consistency. Có thể kiểm tra lại bằng `REQUEST_PLUS` khi phù hợp.
+**Answer:** no. Verify keyspace, index readiness, mapping metadata, and scan consistency. You can re-test with `REQUEST_PLUS` where appropriate.
 
-**Bài 4 — Tenant B được đọc bởi user A.** Nếu service account có quyền trên cả hai scope, đổi `withScope("tenant_b")` từ request của user A có tự bị Couchbase ngăn chặn không?
+**Exercise 4 — Tenant B Read by User A.** If the service account has permissions on both scopes, does calling `withScope("tenant_b")` from User A's request get blocked automatically by Couchbase?
 
-**Đáp án:** không nhất thiết. DB RBAC áp dụng theo credential của service. Ứng dụng cần authorize membership và hành động trước khi chọn keyspace; test phải xác minh user A bị từ chối trước truy cập DB.
+**Answer:** not necessarily. DB RBAC applies to the service credential. The application must authorize membership and action before selecting the keyspace; tests must confirm User A is rejected before any DB call.
 
-**Bài 5 — Reactive trả Mono nhưng không thấy query chạy.** Test tạo `Mono<OrderDocument> result` rồi không subscribe. Có thể kiểm tra routing từ điều đó không?
+**Exercise 5 — Reactive Returns Mono Without Running the Query.** A test constructs `Mono<OrderDocument> result` without subscribing. Can you verify routing from that?
 
-**Đáp án:** không. Dùng `StepVerifier` hoặc subscriber test để thực thi pipeline và assert nội dung đúng từ collection mong muốn.
+**Answer:** no. Use `StepVerifier` or a test subscriber to execute the pipeline and assert the exact payload from the expected collection.
 
-**Bài 6 — SQL++ thiếu index.** Query trên Server 7.6+ vẫn chạy dù không có secondary index. Có thể bỏ kiểm thử chỉ mục không?
+**Exercise 6 — SQL++ Missing an Index.** On Server 7.6+, a query still runs without a secondary index. Can you skip index testing?
 
-**Đáp án:** không. Query có thể dùng sequential scan và vẫn trả kết quả; nếu yêu cầu hiệu năng, phải kiểm tra `EXPLAIN`, index readiness và kế hoạch truy vấn thực tế.
+**Answer:** no. The query may fall back to a sequential scan and still return results; when performance matters, check `EXPLAIN`, index readiness, and actual query plans.
 
-## Ghi nhớ
+## Key Takeaways
 
-**Kiểm thử đúng collection là kiểm thử *định tuyến và cô lập dữ liệu*, không chỉ kiểm thử CRUD.** Hãy gieo cùng ID với payload khác nhau ở hai collection, tạo thêm document chỉ tồn tại ở collection “sai”, rồi dùng **SDK làm oracle độc lập**. Kiểm tra cả chiều đọc, ghi, xóa, repository finder, SQL++, Template, reactive và quyền tenant. Khi query SQL++ không thấy dữ liệu mới, phân biệt lỗi keyspace với độ trễ index; khi gặp lỗi quyền hoặc resource, không biến chúng thành “not found”. Đây là cách phát hiện sớm những sai lệch rất khó quan sát khi triển khai.
+**Testing the right collection means testing *data routing and isolation*, not just CRUD.** Seed the same ID with differing payloads in two collections, add a decoy document existing only in the "wrong" collection, and use the **SDK as an independent oracle**. Test reads, writes, deletes, repository finders, SQL++, Templates, reactive flows, and tenant permissions. When SQL++ misses newly written data, distinguish keyspace errors from index lag; when encountering permission or resource errors, never disguise them as "not found." This catches subtle deployment mismatches early.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Data Couchbase — Collection Support](https://docs.spring.io/spring-data/couchbase/reference/couchbase/collections.html): annotation, Template, DynamicProxyable và thứ tự ưu tiên chọn scope/collection.
-- [Spring Data Couchbase — Repositories](https://docs.spring.io/spring-data/couchbase/reference/couchbase/repository.html): khác biệt KV theo ID và SQL++ query theo thuộc tính.
-- [Testcontainers for Java — Couchbase module](https://java.testcontainers.org/modules/databases/couchbase/): khởi động CouchbaseContainer và định nghĩa bucket test.
-- [Testcontainers — JUnit 5](https://java.testcontainers.org/test_framework_integration/junit_5/): vòng đời container static/instance và các giới hạn chạy test song song.
-- [Couchbase Java SDK — Provisioning Cluster Resources](https://docs.couchbase.com/java-sdk/current/howtos/provisioning-cluster-resources.html): tạo scope/collection bằng SDK.
-- [Couchbase Java SDK — SQL++ Queries](https://docs.couchbase.com/java-sdk/current/howtos/sqlpp-queries-with-sdk.html): query, tham số và REQUEST_PLUS.
-- [Couchbase Java SDK — Query Context and Indexes](https://docs.couchbase.com/java-sdk/current/concept-docs/n1ql-query.html): keyspace đầy đủ, query context, chỉ mục và sequential scan.
-
+- [Spring Data Couchbase — Collection Support](https://docs.spring.io/spring-data/couchbase/reference/couchbase/collections.html): annotations, Template, `DynamicProxyable`, and scope/collection precedence order.
+- [Spring Data Couchbase — Repositories](https://docs.spring.io/spring-data/couchbase/reference/couchbase/repository.html): differences between ID-based KV operations and SQL++ property queries.
+- [Testcontainers for Java — Couchbase module](https://java.testcontainers.org/modules/databases/couchbase/): starting `CouchbaseContainer` and defining test buckets.
+- [Testcontainers — JUnit 5](https://java.testcontainers.org/test_framework_integration/junit_5/): static/instance container lifecycles and parallel test constraints.
+- [Couchbase Java SDK — Provisioning Cluster Resources](https://docs.couchbase.com/java-sdk/current/howtos/provisioning-cluster-resources.html): creating scopes/collections with the SDK.
+- [Couchbase Java SDK — SQL++ Queries](https://docs.couchbase.com/java-sdk/current/howtos/sqlpp-queries-with-sdk.html): queries, parameters, and `REQUEST_PLUS`.
+- [Couchbase Java SDK — Query Context and Indexes](https://docs.couchbase.com/java-sdk/current/concept-docs/n1ql-query.html): full keyspaces, query context, indexes, and sequential scans.

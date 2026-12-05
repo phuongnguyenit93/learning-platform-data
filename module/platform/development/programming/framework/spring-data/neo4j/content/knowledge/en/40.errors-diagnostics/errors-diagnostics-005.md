@@ -1,58 +1,58 @@
-# Constructor, alias, kiểu property và giá trị null không khớp
+# Mismatched Constructors, Aliases, Property Types, and Null Values
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Spring Data Neo4j (SDN) chuyển dữ liệu graph thành object Java hoặc Kotlin và chuyển object thành node, relationship cùng property khi ghi. Một lỗi mapping có thể làm repository trả về object thiếu dữ liệu, lỗi khi tạo entity, chuyển đổi sai kiểu hoặc xóa property ngoài ý muốn.
+Spring Data Neo4j (SDN) converts graph data into Java or Kotlin objects and converts objects into nodes, relationships, and properties on writes. A mapping error can cause a repository to return incomplete objects, fail during entity instantiation, convert types incorrectly, or unintentionally delete properties.
 
-Các lỗi thường tập trung ở bốn điểm:
+Errors typically cluster around four areas:
 
-- Constructor được SDN chọn không đúng hoặc tham số không khớp property của entity.
-- Tên property trong class, tên property lưu trong Neo4j và alias trong Cypher không đồng nhất.
-- Kiểu Java không tương thích với kiểu giá trị Cypher hoặc thiếu custom converter.
-- Ứng dụng hiểu sai khác biệt giữa property không tồn tại, giá trị `null`, giá trị mặc định và property bắt buộc.
+- The constructor chosen by SDN is incorrect or its parameters do not match the entity's properties.
+- Property names in the class, property names stored in Neo4j, and aliases in Cypher are inconsistent.
+- The Java type is incompatible with the Cypher value type or a custom converter is missing.
+- The application misunderstands the difference between a missing property, `null`, a default value, and a required property.
 
-Bài học này trình bày cách đọc dấu hiệu lỗi, xác minh dữ liệu graph, sửa mapping metadata và thiết kế integration test để tránh lỗi tái diễn.
+This lesson covers how to read error symptoms, verify graph data, fix mapping metadata, and design integration tests to prevent regressions.
 
-## 1. Hiểu luồng mapping trước khi chẩn đoán
+## 1. Understanding the Mapping Flow Before Diagnosing
 
-Khi đọc một node, SDN phải xác định class đích, tạo object, rồi đưa các giá trị đọc được vào property tương ứng. Khi ghi, SDN thực hiện chiều ngược lại: lấy giá trị từ entity, chuyển đổi sang kiểu mà Neo4j hỗ trợ và ghi property hoặc relationship.
+When reading a node, SDN must determine the target class, instantiate the object, and populate the corresponding properties with the retrieved values. On writes, SDN performs the reverse: extracts values from the entity, converts them to Neo4j-supported types, and writes properties or relationships.
 
-Có thể hình dung luồng đọc như sau:
+The read flow can be visualized as follows:
 
 ```mermaid
 flowchart TD
-    A[Neo4j node và relationship] --> B[Mapping metadata]
-    B --> C[Đọc tên property và alias]
-    C --> D[Chuyển đổi kiểu dữ liệu]
-    D --> E[Chọn constructor hoặc factory]
-    E --> F[Khởi tạo object]
-    F --> G[Điền property còn lại]
-    G --> H[Entity được trả về]
+    A[Neo4j nodes and relationships] --> B[Mapping metadata]
+    B --> C[Read property names and aliases]
+    C --> D[Convert data types]
+    D --> E[Select constructor or factory]
+    E --> F[Instantiate object]
+    F --> G[Populate remaining properties]
+    G --> H[Entity returned]
 ```
 
-Một lỗi ở bước đầu có thể xuất hiện ở bước sau. Ví dụ, tên alias không khớp có thể khiến constructor nhận `null`; lỗi kiểu dữ liệu có thể xuất hiện như lỗi khởi tạo constructor; property thiếu có thể làm primitive nhận giá trị mặc định.
+An error in an early step can surface in a later step. For example, a mismatched alias can pass `null` to a constructor; a data type mismatch can appear as a constructor instantiation error; a missing property can leave a primitive with its default value.
 
-Khi chẩn đoán, cần tách ba câu hỏi:
+When diagnosing, separate three questions:
 
-1. Query có trả về đúng node và đúng key không?
-2. Giá trị từ Neo4j có chuyển được sang kiểu Java đích không?
-3. SDN có đưa giá trị đó vào đúng constructor hoặc property không?
+1. Does the query return the right node and the right keys?
+2. Can the value from Neo4j be converted to the target Java type?
+3. Is SDN passing that value into the right constructor or property?
 
-Đừng bắt đầu bằng cách sửa constructor nếu dữ liệu query thực tế đã thiếu key hoặc trả về alias khác.
+Do not start by editing constructors if the query data itself is already missing keys or returning different aliases.
 
-## 2. Constructor nào được SDN sử dụng?
+## 2. Which Constructor Does SDN Use?
 
-Spring Data tự chọn constructor hoặc factory method để tạo entity khi đọc dữ liệu. Với Java, thứ tự lựa chọn hiện hành về cơ bản là:
+Spring Data automatically chooses a constructor or factory method to instantiate entities when reading data. For Java, the current selection order is essentially:
 
-1. Dùng static factory method duy nhất được đánh dấu `@PersistenceCreator`, nếu có.
-2. Nếu class chỉ có một constructor, dùng constructor đó.
-3. Nếu có nhiều constructor và chỉ một constructor được đánh dấu `@PersistenceCreator`, dùng constructor đó.
-4. Với Java record, dùng canonical constructor.
-5. Nếu không có lựa chọn phù hợp ở trên và class có constructor không tham số, dùng constructor không tham số; các constructor khác bị bỏ qua.
+1. Use the single static factory method annotated with `@PersistenceCreator`, if present.
+2. If the class has only one constructor, use that constructor.
+3. If there are multiple constructors and only one is annotated with `@PersistenceCreator`, use that constructor.
+4. For a Java record, use the canonical constructor.
+5. If none of the above applies and the class has a no-arg constructor, use the no-arg constructor; other constructors are ignored.
 
-Nếu có nhiều constructor nhưng không xác định được constructor phù hợp, mapping có thể thất bại. Vì vậy, không nên thêm constructor tiện dụng vào entity mà quên chỉ rõ constructor dành cho persistence.
+If multiple constructors exist and no suitable constructor can be determined, mapping may fail. Therefore, do not add convenience constructors to an entity without explicitly designating the persistence constructor.
 
-### Ví dụ có nhiều constructor
+### Example with Multiple Constructors
 
 ```java
 import org.springframework.data.annotation.PersistenceCreator;
@@ -95,15 +95,15 @@ public class Customer {
 }
 ```
 
-Constructor có `@PersistenceCreator` là constructor SDN dùng khi hydrate entity. Constructor một tham số vẫn có thể được ứng dụng dùng để tạo object mới.
+The constructor marked with `@PersistenceCreator` is the one SDN uses to hydrate the entity. The single-argument constructor can still be used by application code to create new objects.
 
-Nếu bỏ `@PersistenceCreator` trong class có nhiều constructor, SDN có thể không chọn constructor mà bạn mong muốn. Một constructor không tham số do Lombok sinh ra cũng có thể làm thay đổi quy tắc lựa chọn. Khi dùng Lombok, hãy kiểm tra constructor thực tế được sinh ra, không chỉ nhìn phần source ngắn gọn.
+If `@PersistenceCreator` is omitted in a class with multiple constructors, SDN may not choose the constructor you expect. A no-arg constructor generated by Lombok can also alter the selection rules. When using Lombok, inspect the actually generated constructors rather than looking only at the concise source.
 
-### Tên tham số constructor phải khớp property
+### Constructor Parameter Names Must Match Properties
 
-Tên tham số constructor phải tương ứng với tên property trong mô hình entity. Spring Data cần đọc được tên tham số từ bytecode hoặc từ `@ConstructorProperties`.
+Constructor parameter names must correspond to property names in the entity model. Spring Data needs to read parameter names from bytecode or from `@ConstructorProperties`.
 
-Ví dụ:
+Example:
 
 ```java
 @PersistenceCreator
@@ -114,9 +114,9 @@ public Customer(Long id, String name, Integer loyaltyPoints) {
 }
 ```
 
-Nếu class chỉ có property `loyaltyPoints` nhưng constructor khai báo `Integer points`, Spring Data không thể tự suy ra rằng `points` là `loyaltyPoints`. Hãy đổi tên tham số hoặc khai báo metadata constructor phù hợp.
+If the class only has property `loyaltyPoints` while the constructor declares `Integer points`, Spring Data cannot automatically infer that `points` means `loyaltyPoints`. Rename the parameter or declare appropriate constructor metadata.
 
-Với Java compiler, có thể bật tùy chọn `-parameters` để lưu tên tham số trong bytecode. Một lựa chọn khác là dùng `java.beans.ConstructorProperties`:
+With the Java compiler, you can enable the `-parameters` flag to retain parameter names in bytecode. Another option is `java.beans.ConstructorProperties`:
 
 ```java
 import java.beans.ConstructorProperties;
@@ -131,42 +131,42 @@ public Customer(Long id, String name, Integer points) {
 }
 ```
 
-Các tên trong `@ConstructorProperties` phải theo đúng thứ tự tham số. Nếu dùng annotation này, hãy giữ tên property logic của entity trong danh sách.
+The names in `@ConstructorProperties` must match the exact parameter order. When using this annotation, place the entity's logical property names in the list.
 
-### Immutable entity và property được điền sau constructor
+### Immutable Entities and Properties Populated After the Constructor
 
-Sau khi tạo object, SDN điền các property chưa được constructor tiêu thụ. Nó có thể dùng setter, field mutable, phương thức `with…` hoặc constructor persistence để tạo bản sao mới cho property immutable.
+After instantiating the object, SDN populates properties not consumed by the constructor. It can use setters, mutable fields, `with…` methods, or the persistence constructor to create updated copies for immutable properties.
 
-Nếu class có field `final` nhưng constructor persistence không nhận field đó và cũng không có cơ chế tạo bản sao, SDN có thể không điền được giá trị. Cách khắc phục:
+If a class has a `final` field that the persistence constructor does not accept and has no copy mechanism, SDN may be unable to populate the value. Remedies:
 
-- Đưa property vào persistence constructor.
-- Dùng wither tương ứng như `withDisplayName(...)` hoặc `withId(...)` cho property immutable cần thay đổi sau khi tạo.
-- Dùng field mutable hoặc setter nếu domain model cho phép.
-- Với ID được sinh tự động, thiết kế constructor và cơ chế cập nhật ID theo mẫu mapping immutable của Spring Data.
+- Include the property in the persistence constructor.
+- Provide an appropriate wither such as `withDisplayName(...)` or `withId(...)` for immutable properties that change after creation.
+- Use mutable fields or setters if the domain model permits.
+- For auto-generated IDs, design constructors and ID update mechanisms following Spring Data's immutable mapping pattern.
 
-Không nên thêm setter cho mọi field chỉ để né lỗi mapping. Hãy chọn một mô hình nhất quán: entity immutable với persistence constructor đầy đủ, hoặc entity mutable có đường điền property rõ ràng.
+Do not add setters to every field merely to work around mapping errors. Choose one consistent model: an immutable entity with a complete persistence constructor, or a mutable entity with clear property-population paths.
 
-### Java record và Kotlin data class
+### Java Records and Kotlin Data Classes
 
-Với Java record, SDN dùng canonical constructor. Tên component phải trùng tên property cần ánh xạ.
+For Java records, SDN uses the canonical constructor. Component names must match the mapped property names.
 
-Với Kotlin, Spring Data ưu tiên constructor được đánh dấu `@PersistenceCreator`, sau đó là primary constructor của data class và các quy tắc tương ứng. Tham số có giá trị mặc định có thể nhận default khi property không có trong kết quả hoặc trả về `null`. Đây là khác biệt quan trọng khi so sánh entity Java và Kotlin.
+For Kotlin, Spring Data prioritizes a constructor annotated with `@PersistenceCreator`, followed by the data class primary constructor and corresponding rules. Parameters with default values can receive their defaults when the property is absent from results or returns `null`. This is an important difference when comparing Java and Kotlin entities.
 
-## 3. Phân biệt tên class, tên property và alias
+## 3. Distinguishing Class Names, Property Names, and Aliases
 
-Trong mapping có nhiều loại tên, mỗi loại có vai trò riêng:
+Mapping involves several kinds of names, each with its own role:
 
-| Tên | Ví dụ | Dùng ở đâu |
+| Name | Example | Where used |
 |---|---|---|
-| Tên class | `Customer` | Kiểu object Java |
-| Label Neo4j | `Customer` | Nhận diện node trong graph |
-| Tên property Java | `displayName` | Entity, constructor và derived query |
-| Tên property Neo4j | `full_name` | Dữ liệu node và Cypher |
-| Alias kết quả Cypher | `displayName` | Tên cột trả về cho projection/DTO |
+| Class name | `Customer` | Java object type |
+| Neo4j label | `Customer` | Identifying nodes in the graph |
+| Java property name | `displayName` | Entity, constructor, and derived queries |
+| Neo4j property name | `full_name` | Node data and Cypher |
+| Cypher result alias | `displayName` | Returned column name for projections/DTOs |
 
-### Dùng @Property để ánh xạ tên property
+### Using @Property to Map Property Names
 
-Nếu database hiện có property `full_name`, trong Java có thể dùng tên dễ đọc hơn là `displayName`:
+If the existing database has property `full_name`, Java can use the more readable name `displayName`:
 
 ```java
 import org.springframework.data.neo4j.core.schema.Node;
@@ -194,17 +194,17 @@ public class Customer {
 }
 ```
 
-Ở đây:
+Here:
 
-- `displayName` là property logic trong entity.
-- `full_name` là key được lưu trên node.
-- Constructor nhận tham số `displayName`, không phải `full_name`.
+- `displayName` is the logical property in the entity.
+- `full_name` is the key stored on the node.
+- The constructor takes parameter `displayName`, not `full_name`.
 
-Nếu có `@Property("full_name")` mà constructor nhận `String full_name`, tên tham số không còn khớp property logic. Đây là nguyên nhân thường gặp khiến giá trị constructor không được cấp đúng.
+If `@Property("full_name")` is present while the constructor takes `String full_name`, the parameter name no longer matches the logical property. This is a common reason constructor arguments fail to populate properly.
 
-### Alias trong @Node
+### Aliases in @Node
 
-`@Node` có thuộc tính `labels`; thuộc tính `value` là alias của `labels`. Hai cách sau có ý nghĩa tương đương:
+`@Node` has a `labels` attribute; `value` is an alias for `labels`. The following two forms are equivalent:
 
 ```java
 @Node("Customer")
@@ -218,38 +218,38 @@ class Customer {
 }
 ```
 
-Alias của `@Node` điều khiển label node, không điều khiển tên property. Không nhầm alias label với alias property.
+The alias of `@Node` controls node labels, not property names. Do not confuse label aliases with property aliases.
 
-### Alias trong custom Cypher
+### Aliases in Custom Cypher
 
-Khi query trả về projection hoặc DTO, alias trong `RETURN` phải khớp với tên property/component mà kiểu đích mong đợi.
+When a query returns a projection or DTO, aliases in `RETURN` must match the property/component names expected by the target type.
 
 ```cypher
 MATCH (c:Customer)
 RETURN c.full_name AS displayName
 ```
 
-Ví dụ DTO:
+DTO example:
 
 ```java
 public record CustomerNameView(String displayName) {
 }
 ```
 
-Nếu query trả về `AS full_name` nhưng DTO có component `displayName`, ánh xạ projection có thể thiếu giá trị. Đặt alias nhất quán với tên component DTO.
+If the query returns `AS full_name` while the DTO has component `displayName`, projection mapping may leave the value missing. Align aliases consistently with DTO component names.
 
-Cần phân biệt hai trường hợp:
+Distinguish two cases:
 
-- Query trả về node `RETURN c`: SDN ánh xạ property của node theo metadata entity, bao gồm `@Property`.
-- Query trả về scalar hoặc map projection: tên key trong kết quả query phải khớp tên property của projection/DTO. `@Property` không tự đổi tên alias mà bạn viết trong Cypher.
+- Query returns node `RETURN c`: SDN maps node properties according to entity metadata, including `@Property`.
+- Query returns scalars or a map projection: key names in the query result must match property names of the projection/DTO. `@Property` does not automatically rename aliases you write in Cypher.
 
-Derived query dùng tên property Java. Ví dụ `findByDisplayName(...)` dựa trên property `displayName`; khi SDN tạo query, metadata `@Property("full_name")` được dùng để truy cập đúng key trong graph.
+Derived queries use Java property names. For example, `findByDisplayName(...)` relies on property `displayName`; when SDN generates the query, `@Property("full_name")` metadata is used to access the right key in the graph.
 
-## 4. Chẩn đoán lỗi tên property không khớp
+## 4. Diagnosing Mismatched Property Names
 
-Lỗi alias có thể không làm query thất bại. Node vẫn được đọc, nhưng property trong object có thể là `null` hoặc không được điền.
+An alias error may not fail the query. The node is still read, but the property on the object may be `null` or unpopulated.
 
-Giả sử entity:
+Suppose the entity is:
 
 ```java
 @Node("Customer")
@@ -260,13 +260,13 @@ public class Customer {
 }
 ```
 
-Dữ liệu thực tế trong Neo4j lại lưu `name`:
+Meanwhile, actual data in Neo4j stores `name`:
 
 ```cypher
 CREATE (:Customer {name: "Lan"});
 ```
 
-SDN tìm property `full_name`, không tìm thấy và trả về giá trị thiếu. Sửa một trong hai phía để chúng thống nhất:
+SDN looks for property `full_name`, finds nothing, and returns a missing value. Fix one side so they agree:
 
 ```cypher
 MATCH (c:Customer)
@@ -275,16 +275,16 @@ SET c.full_name = c.name
 REMOVE c.name;
 ```
 
-Hoặc đổi annotation để khớp schema đang có:
+Or update the annotation to match the existing schema:
 
 ```java
 @Property("name")
 private String displayName;
 ```
 
-### Kiểm tra key thật trong Neo4j
+### Inspecting Actual Keys in Neo4j
 
-Dùng Cypher để xem các key của node:
+Use Cypher to view the keys on nodes:
 
 ```cypher
 MATCH (c:Customer)
@@ -294,23 +294,23 @@ RETURN keys(c) AS propertyNames,
 LIMIT 10;
 ```
 
-So sánh kết quả với:
+Compare the output against:
 
-- Tên trong `@Property`.
-- Tên property Java.
-- Tên tham số constructor.
-- Tên alias trong custom query.
-- Tên component trong DTO hoặc record.
+- Name in `@Property`.
+- Java property name.
+- Constructor parameter names.
+- Aliases in custom queries.
+- Component names in DTOs or records.
 
-Không sửa database chỉ để làm cho tên key giống Java nếu database đang có quy ước đặt tên ổn định. `@Property` tồn tại để kết nối mô hình domain với schema thực tế.
+Do not modify the database solely to make key names look like Java if the database already follows a stable naming convention. `@Property` exists to bridge the domain model with the actual schema.
 
-## 5. Các kiểu Java và kiểu property Neo4j
+## 5. Java Types and Neo4j Property Types
 
-Neo4j lưu property bằng các kiểu dữ liệu Cypher. SDN có sẵn nhiều chuyển đổi, nhưng không phải kiểu Java nào cũng được lưu nguyên dạng.
+Neo4j stores properties using Cypher data types. SDN includes many built-in conversions, but not every Java type is stored verbatim.
 
-Một số ánh xạ phổ biến trong SDN hiện hành:
+Common mappings in current SDN:
 
-| Kiểu Java | Kiểu Cypher hoặc cách lưu |
+| Java type | Cypher type or storage representation |
 |---|---|
 | `Boolean`, `boolean` | Boolean |
 | `Long`, `Integer`, `Short` | Integer |
@@ -322,20 +322,20 @@ Một số ánh xạ phổ biến trong SDN hiện hành:
 | `OffsetTime` | Time |
 | `LocalDateTime` | LocalDateTime |
 | `ZonedDateTime` | DateTime |
-| `Instant`, `OffsetDateTime` | DateTime qua conversion |
-| `java.util.Date` | Chuỗi ISO-8601 theo UTC |
+| `Instant`, `OffsetDateTime` | DateTime via conversion |
+| `java.util.Date` | ISO-8601 string in UTC |
 | `Duration`, `Period` | Duration |
 | `BigDecimal`, `BigInteger` | String |
-| `Float` và `float` | String theo conversion mặc định của SDN |
-| `Enum` | String theo tên enum |
+| `Float` and `float` | String per SDN's default conversion |
+| `Enum` | String by enum name |
 | `UUID`, `URI`, `URL` | String |
 | `Point` | Point |
 
-Hãy xem bảng conversion của đúng phiên bản SDN đang dùng khi lựa chọn kiểu domain. Đặc biệt, đừng giả định `Float` luôn được lưu thành Cypher FLOAT hoặc `BigDecimal` luôn được lưu thành số. Nếu cần tính toán, so sánh số học hoặc sắp xếp trong Cypher, hãy chọn cách biểu diễn phù hợp ngay từ đầu.
+Consult the conversion table for your exact SDN version when choosing domain types. In particular, do not assume `Float` is always stored as a Cypher FLOAT or `BigDecimal` is always stored as a number. If you need arithmetic, numeric comparisons, or sorting in Cypher, pick an appropriate representation upfront.
 
-### Ví dụ lỗi sai kiểu dữ liệu
+### Example of a Data Type Mismatch Error
 
-Entity khai báo:
+Entity declaration:
 
 ```java
 @Node("Invoice")
@@ -349,13 +349,13 @@ public class Invoice {
 }
 ```
 
-Dữ liệu import trước đó lại lưu `totalAmount` dưới dạng chuỗi:
+Previously imported data stored `totalAmount` as a string:
 
 ```cypher
 CREATE (:Invoice {totalAmount: "125000"});
 ```
 
-SDN cần chuyển String thành Long. Nếu conversion không được hỗ trợ trong đường mapping đang dùng, thao tác đọc có thể phát sinh lỗi chuyển đổi. Nếu muốn giữ kiểu số, hãy migrate dữ liệu:
+SDN needs to convert String to Long. If that conversion is not supported on the mapping path in use, reading may throw a conversion error. To keep it numeric, migrate the data:
 
 ```cypher
 MATCH (i:Invoice)
@@ -363,7 +363,7 @@ WHERE valueType(i.totalAmount) = "STRING NOT NULL"
 SET i.totalAmount = toInteger(i.totalAmount);
 ```
 
-Trước khi chuyển đổi dữ liệu, hãy kiểm tra các giá trị không thể chuyển thành số để tránh làm migration thất bại giữa chừng:
+Before converting data, check for values that cannot parse as numbers to avoid mid-migration failures:
 
 ```cypher
 MATCH (i:Invoice)
@@ -372,18 +372,18 @@ WHERE valueType(i.totalAmount) = "STRING NOT NULL"
 RETURN i.id, i.totalAmount;
 ```
 
-`valueType()` có từ Neo4j 5.13 và trả về cả thông tin nullability, vì vậy một chuỗi có giá trị thường có kiểu `STRING NOT NULL`. Nếu phiên bản Neo4j đang dùng chưa hỗ trợ `valueType()`, hãy kiểm tra kiểu dữ liệu bằng Neo4j Browser hoặc Neo4j Java Driver tương ứng với phiên bản đó.
+`valueType()` was introduced in Neo4j 5.13 and includes nullability information, so a non-null string typically reports type `STRING NOT NULL`. If your Neo4j version does not support `valueType()`, inspect data types via Neo4j Browser or the Neo4j Java Driver appropriate for that version.
 
-## 6. Khi nào cần custom converter?
+## 6. When Is a Custom Converter Needed?
 
-Dùng custom converter khi domain có kiểu riêng hoặc cần biểu diễn khác với conversion mặc định. Ví dụ, ứng dụng có kiểu `Money` và muốn lưu số tiền dưới dạng integer theo đơn vị nhỏ nhất để tránh sai số dấu phẩy động.
+Use a custom converter when the domain has its own type or needs a different representation from the default conversion. For example, an application has a `Money` type and wants to store amounts as integers in the smallest currency unit to avoid floating-point rounding errors.
 
 ```java
 public record Money(long minorUnits) {
 }
 ```
 
-Converter ghi:
+Writing converter:
 
 ```java
 import org.neo4j.driver.Value;
@@ -401,7 +401,7 @@ public class MoneyWriteConverter implements Converter<Money, Value> {
 }
 ```
 
-Converter đọc:
+Reading converter:
 
 ```java
 import org.neo4j.driver.Value;
@@ -418,7 +418,7 @@ public class MoneyReadConverter implements Converter<Value, Money> {
 }
 ```
 
-Đăng ký converter vào `Neo4jConversions`:
+Register the converters in `Neo4jConversions`:
 
 ```java
 import java.util.List;
@@ -440,21 +440,21 @@ class Neo4jConversionConfiguration {
 }
 ```
 
-Converter phải có chiều ghi và chiều đọc khi entity property cần round-trip. Nếu converter chỉ phục vụ tham số của custom repository query, chiều chuyển đổi vào Neo4j `Value` có thể là đủ.
+Converters must support both writing and reading when entity properties need to round-trip. If a converter only serves parameters of custom repository queries, converting to Neo4j `Value` may suffice.
 
-Nếu chỉ một property cần conversion riêng, có thể dùng `@ConvertWith` trên property thay vì đăng ký converter toàn cục. Chọn phạm vi converter sao cho không vô tình thay đổi cách các entity khác lưu cùng kiểu Java.
+If only one property needs custom conversion, you can use `@ConvertWith` on that property rather than registering a global converter. Scope converters carefully so you do not inadvertently alter how other entities store the same Java type.
 
-### Đừng biến dữ liệu số thành chuỗi ngoài ý muốn
+### Avoid Accidentally Turning Numbers into Strings
 
-Nếu lưu tiền dưới dạng chuỗi như `"125000"`, Cypher sẽ xử lý nó như String. Các phép so sánh và sắp xếp có thể cho kết quả khác với kiểu Integer. Ví dụ, sắp xếp chuỗi `"100"` và `"20"` theo thứ tự từ điển không giống sắp xếp số.
+If money is stored as strings like `"125000"`, Cypher treats it as a String. Comparisons and sorting can produce different results from Integer. For instance, sorting strings `"100"` and `"20"` lexicographically differs from numeric sorting.
 
-Với dữ liệu cần tính toán, chọn kiểu số phù hợp hoặc converter lưu theo đơn vị nhỏ nhất. Chỉ dùng chuỗi khi cần giữ định dạng hoặc khi domain thực sự là văn bản.
+For data requiring calculations, pick a proper numeric type or a converter storing minor units. Use strings only when formatting must be preserved or the domain data is genuinely textual.
 
-## 7. Property không tồn tại và null trong Neo4j
+## 7. Non-Existent Properties and Null in Neo4j
 
-Trong Cypher, `null` biểu thị giá trị thiếu hoặc chưa xác định. Neo4j không lưu property có giá trị null. Khi gán `null` cho property, property đó bị xóa khỏi node hoặc relationship.
+In Cypher, `null` represents a missing or undefined value. Neo4j does not store properties with a null value. Assigning `null` to a property removes that property from the node or relationship.
 
-Ví dụ:
+Example:
 
 ```cypher
 MATCH (c:Customer {customerId: "C-100"})
@@ -462,20 +462,20 @@ SET c.nickname = null
 RETURN c.nickname;
 ```
 
-Kết quả của `c.nickname` là `null`, vì property không còn tồn tại. Khi đọc một property không có trên node, Cypher cũng trả về `null`.
+The result of `c.nickname` is `null` because the property no longer exists. Reading a property that is not present on a node also returns `null` in Cypher.
 
-Điều này có nghĩa:
+This implies:
 
-- Property không tồn tại và giá trị Cypher `null` đều được nhìn thấy như giá trị thiếu khi đọc.
-- Không thể lưu một property Neo4j với giá trị `null` để phân biệt với property chưa từng được tạo.
-- `SET n.property = null` có tác dụng xóa property.
-- Nếu cần phân biệt “chưa biết”, “đã xóa” và “không áp dụng”, hãy biểu diễn các trạng thái đó bằng một mô hình domain rõ ràng, chẳng hạn status hoặc cờ riêng.
+- A non-existent property and a Cypher `null` both look like a missing value when read.
+- You cannot store a Neo4j property with value `null` to distinguish it from a property that was never created.
+- `SET n.property = null` acts to delete the property.
+- If you must distinguish "unknown", "deleted", and "not applicable", model those states explicitly using a domain status or dedicated flag.
 
-### Dùng IS NULL, không dùng = null
+### Use IS NULL, Not = null
 
-Trong Cypher, biểu thức `null = null` không trả về true mà trả về `null`. Vì vậy, không dùng `WHERE n.nickname = null`.
+In Cypher, `null = null` evaluates to `null`, not true. Therefore, do not write `WHERE n.nickname = null`.
 
-Dùng:
+Use:
 
 ```cypher
 MATCH (c:Customer)
@@ -483,7 +483,7 @@ WHERE c.nickname IS NULL
 RETURN c;
 ```
 
-Để tìm property có giá trị:
+To find properties that have a value:
 
 ```cypher
 MATCH (c:Customer)
@@ -491,24 +491,24 @@ WHERE c.nickname IS NOT NULL
 RETURN c;
 ```
 
-Nếu cần giá trị thay thế chỉ cho kết quả truy vấn, dùng `coalesce`:
+If you need a fallback value solely in query output, use `coalesce`:
 
 ```cypher
 MATCH (c:Customer)
-RETURN coalesce(c.nickname, "Chưa đặt biệt danh") AS nickname;
+RETURN coalesce(c.nickname, "No nickname set") AS nickname;
 ```
 
-`coalesce` không tự ghi giá trị mặc định trở lại node. Nó chỉ tạo giá trị thay thế trong kết quả của biểu thức.
+`coalesce` does not write the default value back to the node. It only produces a fallback value in the expression's output.
 
-## 8. Chọn primitive hay wrapper type?
+## 8. Choosing Primitive vs. Wrapper Types
 
-Java primitive không thể biểu diễn trạng thái thiếu. Ví dụ:
+Java primitives cannot represent absence. For example:
 
-- `int` luôn có một giá trị số, mặc định của field là `0`.
-- `boolean` luôn là `true` hoặc `false`, mặc định của field là `false`.
-- `Integer` và `Boolean` có thể là `null`.
+- `int` always holds a numeric value, defaulting to `0` as a field.
+- `boolean` is always `true` or `false`, defaulting to `false` as a field.
+- `Integer` and `Boolean` can be `null`.
 
-Nếu property có thể vắng mặt trong graph, dùng wrapper để giữ khả năng biểu diễn giá trị thiếu:
+If a property may be absent in the graph, use wrappers to preserve the ability to represent missing values:
 
 ```java
 @Node("Customer")
@@ -520,46 +520,46 @@ public class Customer {
 }
 ```
 
-Nếu dùng primitive:
+If primitives are used:
 
 ```java
 private int age;
 private boolean marketingOptIn;
 ```
 
-ứng dụng không thể phân biệt property thiếu với giá trị `0` hoặc `false` sau khi hydrate object. Tùy đường khởi tạo và cách điền property, giá trị mặc định của primitive có thể che giấu dữ liệu bị thiếu hoặc không hợp lệ.
+the application cannot distinguish a missing property from `0` or `false` after object hydration. Depending on instantiation and property-population paths, primitive defaults can mask missing or invalid data.
 
-Quy tắc thực tế:
+Practical guideline:
 
-| Ý nghĩa nghiệp vụ | Kiểu nên cân nhắc |
+| Business meaning | Type to consider |
 |---|---|
-| Tuổi có thể chưa biết | `Integer` |
-| Cờ có thể chưa được người dùng lựa chọn | `Boolean` |
-| Số lần thử luôn phải có giá trị và mặc định 0 là hợp lệ | `int` hoặc `Integer` với default rõ ràng |
-| Cờ bắt buộc và luôn được khởi tạo | `boolean` hoặc `Boolean` với validation |
-| Ngày kết thúc có thể chưa xác định | `LocalDate` hoặc kiểu reference tương ứng |
+| Age may be unknown | `Integer` |
+| Flag may not have been chosen by user yet | `Boolean` |
+| Attempt count must always exist and default 0 is valid | `int` or `Integer` with an explicit default |
+| Required flag always initialized | `boolean` or `Boolean` with validation |
+| End date may be undetermined | `LocalDate` or corresponding reference type |
 
-Không chọn wrapper chỉ vì “an toàn hơn” nếu nghiệp vụ yêu cầu property bắt buộc. Khi property bắt buộc, hãy kiểm tra dữ liệu đầu vào, migration dữ liệu cũ và ràng buộc schema phù hợp. Đừng âm thầm chuyển dữ liệu thiếu thành 0 hoặc false nếu những giá trị đó có ý nghĩa thật.
+Do not choose wrappers merely because they feel "safer" when business rules require the property. For required properties, validate input data, migrate legacy data, and enforce appropriate schema constraints. Never silently coerce missing data to 0 or false if those values carry real meaning.
 
-## 9. Phân biệt không cập nhật và xóa property
+## 9. Distinguishing No Update from Property Deletion
 
-Một lỗi phổ biến xảy ra khi service nhận request cập nhật một phần. Request không gửi `nickname` có thể được deserialize thành `null`. Khi entity được lưu, SDN có thể ghi `null` và khiến property bị xóa.
+A common bug occurs when a service receives a partial update request. Omitting `nickname` in the request may deserialize as `null`. When the entity is saved, SDN may write `null` and delete the property.
 
-Ứng dụng cần phân biệt hai ý định:
+The application must distinguish two intents:
 
-1. Không gửi field: giữ nguyên giá trị hiện tại.
-2. Gửi field với null: xóa giá trị hiện tại.
+1. Field omitted: keep the current value.
+2. Field sent as null: remove the current value.
 
-Một DTO chỉ có field nullable thường không giữ được sự khác biệt này. Có thể dùng một kiểu patch có cờ xác định field đã được cung cấp:
+A DTO with only nullable fields usually loses this distinction. You can use a patch wrapper with a flag indicating whether the field was supplied:
 
 ```java
 public record FieldUpdate<T>(boolean supplied, T value) {
 }
 ```
 
-Mapper của request cần tạo `FieldUpdate(false, null)` khi field không xuất hiện và `FieldUpdate(true, null)` khi client gửi null có chủ đích. Trong service, bảo đảm wrapper `FieldUpdate` luôn được khởi tạo trước khi đọc `supplied`.
+The request mapper must produce `FieldUpdate(false, null)` when the field is absent and `FieldUpdate(true, null)` when the client intentionally sends null. In the service, ensure the `FieldUpdate` wrapper is always initialized before reading `supplied`.
 
-Service chỉ cập nhật khi `supplied` là true:
+The service updates only when `supplied` is true:
 
 ```java
 if (request.nickname().supplied()) {
@@ -567,41 +567,41 @@ if (request.nickname().supplied()) {
 }
 ```
 
-Nếu `value` là null, service hiểu đây là yêu cầu xóa. Nếu `supplied` là false, service giữ nguyên property. Quy tắc này đặc biệt quan trọng với API PATCH và luồng đồng bộ dữ liệu từng phần.
+If `value` is null, the service interprets this as a deletion request. If `supplied` is false, the service leaves the property untouched. This rule is especially important for PATCH APIs and partial data sync pipelines.
 
-## 10. Các lỗi thường gặp và cách nhận diện
+## 10. Common Errors and How to Identify Them
 
-| Dấu hiệu | Nguyên nhân có thể | Cách kiểm tra |
+| Symptom | Possible cause | How to check |
 |---|---|---|
-| Entity được tạo nhưng field luôn null | Tên property hoặc alias không khớp | Kiểm tra `keys(node)`, `@Property` và query alias |
-| Lỗi khởi tạo entity | Constructor không được xác định hoặc tham số không khớp | Kiểm tra constructor, `@PersistenceCreator` và parameter names |
-| Giá trị field bị về 0 hoặc false | Dùng primitive cho property có thể thiếu | Đổi sang wrapper và kiểm tra dữ liệu cũ |
-| Lỗi chuyển đổi kiểu | Neo4j lưu String nhưng entity yêu cầu số, hoặc ngược lại | Kiểm tra kiểu thực tế và conversion table |
-| Giá trị thời gian lệch múi giờ | Dùng kiểu thời gian không giữ timezone mong muốn | Kiểm tra kiểu Java và conversion UTC |
-| Query trả về DTO thiếu field | Alias trong RETURN khác component DTO | Đặt alias khớp property của projection |
-| Ghi entity làm mất property | Field null được ghi thành property bị xóa | Kiểm tra DTO update và ý nghĩa null |
-| Enum không đọc được | Giá trị trong graph không khớp tên enum | Kiểm tra giá trị chuỗi và converter |
-| Giá trị số được sắp xếp sai | Property được lưu thành String | Kiểm tra kiểu Cypher và chuyển dữ liệu |
-| Property immutable không được điền | Không có constructor/wither phù hợp | Đưa property vào persistence constructor hoặc cung cấp wither |
+| Entity is created but field is always null | Property name or alias mismatch | Check `keys(node)`, `@Property`, and query aliases |
+| Entity instantiation fails | Constructor ambiguous or parameter mismatch | Check constructors, `@PersistenceCreator`, and parameter names |
+| Field value becomes 0 or false | Primitive used for an optional/missing property | Switch to wrapper and inspect legacy data |
+| Type conversion failure | Neo4j stores String while entity expects a number, or vice versa | Check actual types and conversion table |
+| Time values shifted by timezone | Time type does not preserve desired timezone | Check Java type and UTC conversion |
+| Query returning DTO misses fields | Alias in RETURN differs from DTO component | Align aliases with projection properties |
+| Saving entity deletes properties | Null field written as property deletion | Check update DTO and null semantics |
+| Enum cannot be read | Graph value does not match enum constant name | Check string values and converters |
+| Numeric values sort incorrectly | Property stored as String | Check Cypher type and migrate data |
+| Immutable property is not populated | No suitable constructor/wither | Add property to persistence constructor or provide a wither |
 
-Tên exception thay đổi theo đường mapping và phiên bản thư viện. Có thể gặp `MappingException`, `MappingInstantiationException`, `ConversionFailedException`, `IllegalArgumentException` hoặc lỗi từ Neo4j Driver. Hãy đọc exception gốc ở phần `Caused by`; exception ngoài cùng thường chỉ cho biết tầng repository hoặc template nơi lỗi xuất hiện.
+Exception names vary by mapping path and library version. You may see `MappingException`, `MappingInstantiationException`, `ConversionFailedException`, `IllegalArgumentException`, or Neo4j Driver exceptions. Read the root cause under `Caused by`; the outermost exception often only indicates the repository or template layer where the failure surfaced.
 
-## 11. Quy trình chẩn đoán theo từng bước
+## 11. Step-by-Step Diagnostic Process
 
-Khi repository trả về object thiếu hoặc sai dữ liệu, hãy làm theo trình tự:
+When a repository returns missing or incorrect data, follow these steps:
 
-1. Xác định node hoặc relationship thực tế mà query phải đọc.
-2. Dùng Cypher xem label, property key và giá trị đang lưu.
-3. So sánh tên key với `@Property` và tên Java property.
-4. Kiểm tra alias trong `RETURN` nếu query trả về projection hoặc DTO.
-5. Kiểm tra kiểu Java so với kiểu Cypher thực tế.
-6. Kiểm tra constructor mà SDN sẽ chọn và tên tham số.
-7. Kiểm tra property immutable có cơ chế được điền sau constructor không.
-8. Kiểm tra property thiếu, null và giá trị mặc định có đúng ý nghĩa nghiệp vụ không.
-9. Viết integration test tái hiện đúng dữ liệu và query gây lỗi.
-10. Chỉ sau khi test xác nhận mapping đúng mới triển khai migration hoặc thay đổi schema.
+1. Identify the exact node or relationship the query is supposed to read.
+2. Use Cypher to inspect labels, property keys, and stored values.
+3. Compare key names against `@Property` and Java property names.
+4. Check aliases in `RETURN` if the query returns a projection or DTO.
+5. Compare the Java type against the actual Cypher type.
+6. Check which constructor SDN will choose and verify parameter names.
+7. Check whether immutable properties have a mechanism to be populated after construction.
+8. Verify missing properties, nulls, and default values match business semantics.
+9. Write an integration test reproducing the exact data and failing query.
+10. Deploy migrations or schema changes only after tests confirm the mapping is correct.
 
-### Query hỗ trợ chẩn đoán
+### Diagnostic Helper Query
 
 ```cypher
 MATCH (c:Customer {customerId: $customerId})
@@ -612,24 +612,24 @@ RETURN labels(c) AS labels,
        valueType(c.loyalty_points) AS pointsType;
 ```
 
-Query này giúp xác minh label, key, giá trị và kiểu dữ liệu đang có. Thay các tên property bằng tên thật của schema. Nếu phiên bản server không hỗ trợ `valueType()`, tạm bỏ biểu thức đó và kiểm tra kiểu qua Neo4j Browser hoặc Driver.
+This query verifies existing labels, keys, values, and data types. Replace property names with the actual schema names. If your server version does not support `valueType()`, temporarily omit that expression and check types via Neo4j Browser or the Driver.
 
-## 12. Kiểm thử mapping bằng Neo4j thật
+## 12. Testing Mapping Against Real Neo4j
 
-Unit test cho constructor hoặc service không chứng minh SDN hydrate dữ liệu đúng. Hãy dùng integration test với Neo4j thật để kiểm tra round-trip: ghi entity, đọc lại và so sánh giá trị.
+Unit tests for constructors or services do not prove SDN hydrates data properly. Use integration tests with real Neo4j to verify round-trips: write the entity, read it back, and compare values.
 
-Các trường hợp nên có:
+Scenarios to include:
 
-- Constructor persistence được chọn đúng khi class có nhiều constructor.
-- Property Java có alias bằng `@Property` được đọc và ghi đúng key.
-- Custom Cypher alias khớp DTO projection.
-- Giá trị số, thời gian, enum và custom type round-trip chính xác.
-- Property không tồn tại được ánh xạ theo chính sách null đã chọn.
-- Property nullable không bị ép thành primitive mặc định.
-- Cập nhật một phần không xóa field không được gửi.
-- Cập nhật với null có chủ đích xóa property.
+- The right persistence constructor is selected when a class has multiple constructors.
+- Java properties aliased via `@Property` read and write the correct key.
+- Custom Cypher aliases match DTO projections.
+- Numeric, temporal, enum, and custom types round-trip accurately.
+- Missing properties map according to the chosen null policy.
+- Nullable properties are not coerced to primitive defaults.
+- Partial updates do not delete omitted fields.
+- Intentional null updates remove the property.
 
-### Ví dụ test alias và null
+### Example Test for Alias and Null
 
 Entity `Customer.java`:
 
@@ -711,58 +711,58 @@ class CustomerMappingTest {
 }
 ```
 
-Test cần dùng database test sạch hoặc khóa dữ liệu riêng. Nếu test slice tự quản lý transaction, hãy hiểu transaction boundary của test khi kiểm tra commit/rollback. Với test round-trip, bảo đảm query setup và repository read cùng nhìn thấy dữ liệu theo đúng transaction semantics.
-Ví dụ giả định Spring test context đã được nối tới Neo4j test instance, chẳng hạn bằng Testcontainers.
+Tests must use a clean test database or isolated data keys. If the test slice manages transactions automatically, understand the test transaction boundary when verifying commits/rollbacks. For round-trip tests, ensure setup queries and repository reads see the data according to proper transaction semantics.
+The example assumes the Spring test context is connected to a Neo4j test instance, such as via Testcontainers.
 
-### Kiểm thử custom converter
+### Testing Custom Converters
 
-Với kiểu riêng như `Money`, kiểm tra cả hai chiều:
+For a custom type like `Money`, test both directions:
 
-1. Lưu entity có `Money`.
-2. Đọc raw property qua Cypher hoặc Driver và xác nhận kiểu biểu diễn.
-3. Đọc entity qua repository.
-4. So sánh giá trị domain sau khi chuyển đổi.
-5. Kiểm tra dữ liệu null hoặc không hợp lệ theo chính sách converter.
+1. Save an entity containing `Money`.
+2. Read the raw property via Cypher or Driver and verify the stored representation.
+3. Read the entity back through the repository.
+4. Compare the domain value after conversion.
+5. Test null or invalid data according to the converter's policy.
 
-Không chỉ test hàm converter riêng. Cần một integration test để xác nhận converter đã được đăng ký vào `Neo4jConversions` mà SDN đang sử dụng.
+Do not only test the converter function in isolation. An integration test is needed to confirm the converter is registered in the `Neo4jConversions` instance used by SDN.
 
-## 13. Checklist trước khi sửa mapping
+## 13. Checklist Before Fixing Mapping
 
-Trước khi sửa entity hoặc schema, hãy xác nhận:
+Before modifying entities or schemas, confirm:
 
-- [ ] Đã xác định đúng node label và property key trong database.
-- [ ] Tên Java property, constructor parameter và alias đã thống nhất.
-- [ ] `@Property` đang trỏ đến key thực tế.
-- [ ] Constructor persistence được xác định rõ.
-- [ ] Parameter names có trong bytecode hoặc được khai báo qua `@ConstructorProperties`.
-- [ ] Property immutable có thể được điền hoặc tạo bản sao.
-- [ ] Kiểu Java có conversion được SDN hỗ trợ.
-- [ ] Custom converter có chiều đọc/ghi cần thiết và đã được đăng ký.
-- [ ] Property nullable dùng wrapper hoặc mô hình biểu diễn absence phù hợp.
-- [ ] Query dùng `IS NULL` và `IS NOT NULL` khi kiểm tra null.
-- [ ] API update phân biệt field không gửi với field được gửi null.
-- [ ] Integration test xác nhận round-trip trên Neo4j thật.
+- [ ] Correct node labels and property keys in the database have been identified.
+- [ ] Java property names, constructor parameters, and aliases are consistent.
+- [ ] `@Property` points to the actual key.
+- [ ] Persistence constructor is clearly designated.
+- [ ] Parameter names are present in bytecode or declared via `@ConstructorProperties`.
+- [ ] Immutable properties can be populated or copied.
+- [ ] Java types have SDN-supported conversions.
+- [ ] Custom converters implement required read/write directions and are registered.
+- [ ] Nullable properties use wrappers or an appropriate absence representation.
+- [ ] Queries use `IS NULL` and `IS NOT NULL` for null checks.
+- [ ] Update APIs distinguish omitted fields from explicitly nulled fields.
+- [ ] Integration tests confirm round-trips against real Neo4j.
 
-## 14. Tự kiểm tra
+## 14. Self-Check
 
-1. SDN chọn constructor nào khi entity chỉ có một constructor?
-2. Khi có nhiều constructor, `@PersistenceCreator` giải quyết vấn đề gì?
-3. Vì sao tên tham số constructor phải khớp tên property Java?
-4. `@Property("full_name")` ảnh hưởng thế nào đến tên tham số constructor?
-5. Khác biệt giữa alias của `@Node`, alias property và alias trong Cypher là gì?
-6. Vì sao custom query trả về DTO cần alias khớp component?
-7. Những kiểu Java nào được chuyển thành String theo conversion mặc định của SDN?
-8. Khi nào cần đăng ký custom converter trong `Neo4jConversions`?
-9. Vì sao primitive không phù hợp với property có thể vắng mặt?
-10. Neo4j xử lý `SET n.property = null` như thế nào?
-11. Vì sao `WHERE n.property = null` không tìm được property thiếu?
-12. Làm thế nào phân biệt không cập nhật field và chủ động xóa field trong API PATCH?
-13. Tại sao unit test converter không đủ để xác nhận SDN mapping hoạt động?
-14. Những dữ liệu nào cần kiểm tra trước khi sửa alias hoặc chuyển kiểu property?
+1. Which constructor does SDN pick when an entity has only one constructor?
+2. When multiple constructors exist, what problem does `@PersistenceCreator` solve?
+3. Why must constructor parameter names match Java property names?
+4. How does `@Property("full_name")` affect constructor parameter names?
+5. What is the difference between `@Node` aliases, property aliases, and Cypher aliases?
+6. Why does a custom query returning a DTO need aliases matching its components?
+7. Which Java types are converted to String by SDN's default conversions?
+8. When should a custom converter be registered in `Neo4jConversions`?
+9. Why are primitives unsuitable for properties that may be absent?
+10. How does Neo4j handle `SET n.property = null`?
+11. Why does `WHERE n.property = null` fail to find missing properties?
+12. How do you distinguish leaving a field unchanged from intentionally deleting it in a PATCH API?
+13. Why are converter unit tests alone insufficient to confirm SDN mapping works?
+14. What data should be inspected before renaming aliases or changing property types?
 
-Hãy tạo entity Customer có property Java `displayName` ánh xạ tới `full_name`, một persistence constructor có `@PersistenceCreator`, và một property tùy chọn kiểu `Integer`. Nạp node bằng Cypher, đọc qua repository, ghi lại entity rồi kiểm tra raw property. Thử thay đổi tên key, đổi kiểu số thành chuỗi và xóa property bằng cách gán null. Với mỗi tình huống, ghi nhận lỗi hoặc kết quả thực tế, sửa mapping và bổ sung integration test để bảo đảm lỗi không quay lại.
+Create a Customer entity with a Java property `displayName` mapped to `full_name`, a persistence constructor annotated with `@PersistenceCreator`, and an optional `Integer` property. Seed a node via Cypher, read it through a repository, save the entity back, and inspect the raw properties. Try changing the key name, changing a numeric type to a string, and deleting a property by setting it to null. For each scenario, record the actual error or result, fix the mapping, and add an integration test to ensure the issue does not return.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Data Neo4j — Metadata-based Mapping](https://docs.spring.io/spring-data/neo4j/reference/object-mapping/metadata-based-mapping.html)
 - [Spring Data Neo4j — Conversions](https://docs.spring.io/spring-data/neo4j/reference/appendix/conversions.html)

@@ -1,42 +1,42 @@
-# ApplicationModules làm nguồn cho tài liệu module
+# ApplicationModules as the Source for Module Documentation
 
-Trong một modular monolith, cấu trúc package, module boundary, API công khai và dependency thường được mô tả ở nhiều nơi: mã nguồn, sơ đồ kiến trúc, wiki và tài liệu onboarding. Nếu các tài liệu này được cập nhật thủ công, chúng dễ lệch khỏi code sau vài lần đổi package hoặc thêm module.
+In a modular monolith, package structure, module boundaries, public APIs, and dependencies are often described in multiple places: source code, architecture diagrams, wikis, and onboarding docs. If these documents are updated manually, they easily drift out of sync with the code after a few package renames or added modules.
 
-Spring Modulith cung cấp `ApplicationModules` để xây dựng mô hình module từ ứng dụng. Mô hình đó có thể được dùng làm nguồn cho `Documenter`, công cụ sinh component diagram và Application Module Canvas. Nhờ vậy, tài liệu kiến trúc được tạo từ cùng cấu trúc mà Spring Modulith dùng để kiểm tra dependency.
+Spring Modulith provides `ApplicationModules` to build a module model from the application. That model can be used as the source for `Documenter`, a tool that generates component diagrams and the Application Module Canvas. As a result, architecture documentation is produced from the same structure that Spring Modulith uses to verify dependencies.
 
-Bài học này hướng dẫn cách tạo mô hình bằng `ApplicationModules`, sinh tài liệu bằng `Documenter`, tùy chỉnh biểu đồ và canvas, đưa việc sinh tài liệu vào test/build, cũng như duy trì đầu ra đồng bộ với source code.
+This lesson walks through building a model with `ApplicationModules`, generating documentation with `Documenter`, customizing diagrams and canvases, integrating documentation generation into tests/builds, and keeping outputs synchronized with source code.
 
-## Mục tiêu
+## Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích vì sao `ApplicationModules` là nguồn mô hình phù hợp để sinh tài liệu kiến trúc.
-- Tạo mô hình module từ application class bằng `ApplicationModules.of(…)`.
-- Dùng `Documenter` để sinh sơ đồ tổng quan, sơ đồ riêng từng module và Module Canvas.
-- Chọn kiểu biểu đồ C4 hoặc UML bằng `DiagramOptions`.
-- Tùy chỉnh nội dung canvas và mức độ hiển thị implementation nội bộ bằng `CanvasOptions`.
-- Sinh tài liệu tổng hợp `all-docs.adoc` để liên kết các đầu ra.
-- Đặt việc sinh tài liệu trong test hoặc build và kiểm tra thay đổi kiến trúc qua version control.
-- Phân biệt tài liệu kiến trúc được sinh với metadata runtime của application module.
+- Explain why `ApplicationModules` is a suitable model source for generating architecture documentation.
+- Build a module model from an application class using `ApplicationModules.of(…)`.
+- Use `Documenter` to generate an overview diagram, individual module diagrams, and Module Canvases.
+- Select C4 or UML diagram styles using `DiagramOptions`.
+- Customize canvas content and the visibility of internal implementations using `CanvasOptions`.
+- Generate the aggregating document `all-docs.adoc` to link the outputs together.
+- Place documentation generation in tests or builds and inspect architectural changes through version control.
+- Distinguish generated architecture documentation from application module runtime metadata.
 
-## Vì sao lấy `ApplicationModules` làm nguồn?
+## Why Use `ApplicationModules` as the Source?
 
-`ApplicationModules` phân tích cấu trúc ứng dụng theo quy tắc Spring Modulith. Mô hình chứa các application module được phát hiện, base package, API công khai, named interfaces và các quan hệ dependency mà công cụ nhận diện.
+`ApplicationModules` analyzes the application structure according to Spring Modulith rules. The model contains the discovered application modules, base packages, public APIs, named interfaces, and dependency relationships recognized by the tool.
 
-Mô hình được tạo từ application class:
+The model is created from the application class:
 
 ```java
 ApplicationModules modules = ApplicationModules.of(Application.class);
 ```
 
-`Application.class` là lớp Spring Boot application hoặc lớp gốc tương ứng mà Spring Modulith dùng để xác định phạm vi quét. Kết quả phụ thuộc vào cấu trúc package, module metadata, detection strategy và classpath của build hiện tại.
+`Application.class` is the Spring Boot application class or corresponding root class that Spring Modulith uses to determine the scanning scope. The result depends on the package structure, module metadata, detection strategy, and classpath of the current build.
 
-Khi đưa cùng một instance `ApplicationModules` vào `Documenter`, tài liệu được sinh dựa trên mô hình đó. Vì thế, nếu package được chuyển, named interface thay đổi hoặc dependency được thêm, tài liệu có thể phản ánh thay đổi sau lần sinh tiếp theo.
+When passing the same `ApplicationModules` instance to `Documenter`, documentation is generated based on that model. Therefore, if a package is moved, a named interface changes, or a dependency is added, the documentation can reflect the change after the next generation run.
 
 ```mermaid
 flowchart TD
-    Source[Mã nguồn và package metadata]
-    Config[Module detection và cấu hình]
+    Source[Source code and package metadata]
+    Config[Module detection and configuration]
     Model[ApplicationModules]
     Verify[Architecture verification]
     Docs[Documenter]
@@ -53,13 +53,13 @@ flowchart TD
     Canvas --> Index
 ```
 
-Điểm quan trọng là sơ đồ và canvas mô tả mô hình mà Spring Modulith phát hiện. Chúng không tự chứng minh mọi quyết định nghiệp vụ đều đúng. Nhóm vẫn cần review boundary, quyền sở hữu dữ liệu và ý nghĩa dependency.
+The key point is that diagrams and canvases describe the model discovered by Spring Modulith. They do not prove by themselves that every business decision is right. The team still needs to review boundaries, data ownership, and the meaning of dependencies.
 
-## Chuẩn bị dependency cho `Documenter`
+## Preparing the Dependency for `Documenter`
 
-`Documenter` nằm trong artifact `spring-modulith-docs`. Vì sinh tài liệu thường diễn ra trong build hoặc test, dependency thường được khai báo ở test scope.
+`Documenter` resides in the `spring-modulith-docs` artifact. Because documentation generation typically runs during the build or tests, the dependency is usually declared in test scope.
 
-Ví dụ Gradle:
+Gradle example:
 
 ```groovy
 dependencies {
@@ -67,7 +67,7 @@ dependencies {
 }
 ```
 
-Ví dụ Maven:
+Maven example:
 
 ```xml
 <dependency>
@@ -77,11 +77,11 @@ Ví dụ Maven:
 </dependency>
 ```
 
-Hãy dùng dependency management hoặc BOM tương ứng với phiên bản Spring Modulith của dự án để đồng bộ phiên bản các artifact. Nếu test đã dùng `ApplicationModules` từ `spring-modulith-core`, chỉ cần bổ sung artifact docs cho API sinh tài liệu.
+Use the dependency management or BOM matching the project's Spring Modulith version to keep artifact versions aligned. If tests already use `ApplicationModules` from `spring-modulith-core`, you only need to add the docs artifact for the documentation generation API.
 
-## Sinh toàn bộ tài liệu bằng `writeDocumentation()`
+## Generating All Documentation with `writeDocumentation()`
 
-Cách ngắn gọn nhất là tạo `ApplicationModules` rồi truyền cho `Documenter`:
+The shortest approach is to create `ApplicationModules` and pass it to `Documenter`:
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -101,17 +101,17 @@ class ModuleDocumentationTests {
 }
 ```
 
-`writeDocumentation()` tạo các đầu ra chính:
+`writeDocumentation()` produces the main outputs:
 
-1. Component diagram tổng quan chứa toàn bộ module và dependency giữa chúng.
-2. Component diagram riêng cho từng module, thể hiện module đó cùng các module liên quan theo hướng dependency.
-3. Application Module Canvas cho từng module.
+1. An overview component diagram containing all modules and the dependencies between them.
+2. Individual component diagrams for each module, showing that module alongside its related modules by dependency direction.
+3. An Application Module Canvas for each module.
 
-Phương thức này cũng tạo `all-docs.adoc`, file Asciidoc tổng hợp liên kết các diagram và canvas vừa sinh.
+This method also generates `all-docs.adoc`, an aggregating Asciidoc file that links the generated diagrams and canvases.
 
-Việc gọi `modules.verify()` trước khi sinh tài liệu giúp test thất bại nếu mô hình có vi phạm kiến trúc. `Documenter` là công cụ tạo tài liệu từ mô hình; không nên coi việc sinh sơ đồ thành công là thay thế cho verification.
+Calling `modules.verify()` before generating documentation ensures the test fails if the model has architectural violations. `Documenter` is a tool for generating documentation from the model; successful diagram generation should not be treated as a substitute for verification.
 
-Nếu chỉ cần một số loại đầu ra, có thể gọi các phương thức riêng:
+If only specific output types are needed, you can call the individual methods:
 
 ```java
 Documenter documenter = new Documenter(modules);
@@ -122,25 +122,25 @@ documenter
     .writeModuleCanvases();
 ```
 
-Các phương thức trả về chính `Documenter`, nên có thể nối lời gọi. Cách này phù hợp khi nhóm muốn kiểm soát rõ loại tài liệu được sinh.
+These methods return the `Documenter` instance itself, so calls can be chained. This approach works well when the team wants explicit control over which documentation types are generated.
 
-## Component diagram tổng quan và diagram riêng từng module
+## Overview Component Diagram and Individual Module Diagrams
 
-`writeModulesAsPlantUml()` tạo component diagram cho toàn bộ application module. Biểu đồ tổng quan giúp người đọc thấy cấu trúc lớn và hướng dependency.
+`writeModulesAsPlantUml()` creates a component diagram for all application modules. The overview diagram helps readers see the overall structure and dependency directions.
 
 ```java
 new Documenter(modules)
     .writeModulesAsPlantUml();
 ```
 
-`writeIndividualModulesAsPlantUml()` tạo biểu đồ riêng cho từng module. Các biểu đồ này hữu ích khi tài liệu hóa một module cùng những module mà nó liên quan trực tiếp, giúp thành viên tập trung vào một phần của hệ thống.
+`writeIndividualModulesAsPlantUml()` creates a separate diagram for each module. These diagrams are useful when documenting a single module together with the modules it directly relates to, helping team members focus on one part of the system.
 
 ```java
 new Documenter(modules)
     .writeIndividualModulesAsPlantUml();
 ```
 
-Spring Modulith hỗ trợ cả C4 component diagram và UML component diagram. Giá trị mặc định có thể phụ thuộc phiên bản và cấu hình; nếu đầu ra cần ổn định giữa các lần nâng cấp, hãy chọn `DiagramStyle` tường minh. Ví dụ dùng UML component diagram:
+Spring Modulith supports both C4 component diagrams and UML component diagrams. The default may depend on the version and configuration; if outputs need to remain stable across upgrades, choose `DiagramStyle` explicitly. Example using UML component diagrams:
 
 ```java
 import org.springframework.modulith.docs.Documenter.DiagramOptions;
@@ -154,42 +154,42 @@ new Documenter(modules)
     .writeIndividualModulesAsPlantUml(options);
 ```
 
-`DiagramStyle.C4` phù hợp để truyền đạt module như các thành phần cấp cao và dependency giữa chúng. `DiagramStyle.UML` phù hợp với nhóm đã dùng UML trong tài liệu thiết kế. Hãy chọn một kiểu nhất quán cho toàn bộ tài liệu.
+`DiagramStyle.C4` is suitable for communicating modules as high-level components and the dependencies between them. `DiagramStyle.UML` fits teams that already use UML in their design documentation. Choose one consistent style across the entire documentation set.
 
-## Application Module Canvas cho từng module
+## Application Module Canvas per Module
 
-Module Canvas là bảng tổng hợp thông tin quan trọng của một application module. Nó giúp người đọc hiểu module làm gì, cung cấp những thành phần nào và tương tác với các module khác qua event ra sao.
+A Module Canvas is a summary table of key information for an application module. It helps readers understand what the module does, what components it exposes, and how it interacts with other modules via events.
 
 ```java
 new Documenter(modules)
     .writeModuleCanvases();
 ```
 
-Canvas mặc định có thể bao gồm:
+The default canvas can include:
 
-| Phần | Nội dung được tổng hợp |
+| Section | Summarized content |
 |---|---|
-| Base package | Package gốc của application module |
-| Spring components | Bean được công bố trong API package hoặc named interface, nhóm theo stereotype |
-| Aggregate roots | Aggregate root được nhận diện qua repository hoặc mô hình jMolecules |
-| Published events | Event do module công bố, nếu được đánh dấu theo vocabulary jMolecules mà Documenter nhận diện |
-| Events listened to | Event module tiêu thụ qua listener được hỗ trợ |
-| Configuration properties | Spring Boot configuration properties được nhận diện từ metadata |
+| Base package | Root package of the application module |
+| Spring components | Beans exposed in the API package or named interfaces, grouped by stereotype |
+| Aggregate roots | Aggregate roots identified via repositories or the jMolecules model |
+| Published events | Events published by the module, if marked using the jMolecules vocabulary recognized by Documenter |
+| Events listened to | Events consumed by the module through supported listeners |
+| Configuration properties | Spring Boot configuration properties identified from metadata |
 
-Các bean được hiển thị là thành phần module công bố trong API hoặc named interface. Implementation nội bộ được ẩn theo mặc định trong canvas để người đọc tập trung vào hợp đồng module.
+The displayed beans are components exposed by the module in its API or named interfaces. Internal implementations are hidden by default in the canvas so readers can focus on the module contract.
 
-Việc nhận diện một số mục phụ thuộc vào metadata và thư viện trên classpath:
+Recognition of certain items depends on metadata and libraries on the classpath:
 
-- Aggregate roots có thể được nhận diện qua repository hoặc jMolecules DDD model.
-- Published events cần được đánh dấu bằng `@DomainEvent` hoặc triển khai `DomainEvent` theo vocabulary jMolecules.
-- Event listener được nhận diện từ `@EventListener`, `@TransactionalEventListener`, `@DomainEventHandler` hoặc bean triển khai `ApplicationListener`.
-- Configuration properties cần `spring-boot-configuration-processor` để tạo metadata mà Documenter sử dụng.
+- Aggregate roots can be identified via repositories or the jMolecules DDD model.
+- Published events need to be annotated with `@DomainEvent` or implement `DomainEvent` per the jMolecules vocabulary.
+- Event listeners are detected from `@EventListener`, `@TransactionalEventListener`, `@DomainEventHandler`, or beans implementing `ApplicationListener`.
+- Configuration properties require `spring-boot-configuration-processor` to generate the metadata used by Documenter.
 
-Nếu một mục không xuất hiện, hãy kiểm tra cách khai báo và dependency metadata tương ứng trước khi kết luận module không có thành phần đó.
+If an item does not appear, check its declaration and corresponding metadata dependency before concluding the module lacks that component.
 
-## Tùy chỉnh Module Canvas
+## Customizing the Module Canvas
 
-`Documenter.CanvasOptions` cho phép điều chỉnh cách nhóm và hiển thị các thành phần trong canvas. Ví dụ, nếu cần xem cả type nội bộ trong quá trình review hoặc migration, có thể bật `revealInternals()`:
+`Documenter.CanvasOptions` lets you adjust how components are grouped and displayed in the canvas. For example, if you also need to inspect internal types during a review or migration, you can enable `revealInternals()`:
 
 ```java
 import org.springframework.modulith.docs.Documenter.CanvasOptions;
@@ -201,23 +201,23 @@ new Documenter(modules)
     .writeModuleCanvases(canvasOptions);
 ```
 
-Đây là lựa chọn phục vụ tài liệu kỹ thuật hoặc phân tích nội bộ. Với tài liệu giới thiệu module cho người tiêu thụ, giữ mặc định ẩn implementation giúp API công khai dễ nhận biết hơn.
+This option is intended for technical documentation or internal analysis. For documentation introducing a module to consumers, keeping the default of hiding internals makes the public API easier to recognize.
 
-CanvasOptions cũng hỗ trợ điều chỉnh grouping và hiển thị dòng trống tùy phiên bản. Có thể dùng grouping mặc định hoặc định nghĩa nhóm riêng theo stereotype, interface, annotation hay tên type. Khi tùy chỉnh sâu, hãy đối chiếu API của đúng phiên bản Spring Modulith để chọn phương thức có sẵn.
+CanvasOptions also supports adjusting grouping and empty-row display depending on the version. You can use the default grouping or define custom groups by stereotype, interface, annotation, or type name. When doing deep customization, check the API of your exact Spring Modulith version to select available methods.
 
-Không nên đưa toàn bộ implementation vào canvas công khai nếu mục đích tài liệu là giải thích hợp đồng module. Tách tài liệu API và tài liệu nội bộ nếu hai nhóm người đọc cần mức chi tiết khác nhau.
+Do not include all internal implementations in public canvases if the goal of the documentation is to explain the module contract. Separate API documentation and internal documentation if two audiences need different levels of detail.
 
-## Tùy chỉnh component diagram
+## Customizing Component Diagrams
 
-`Documenter.DiagramOptions` điều chỉnh cách dựng biểu đồ. Một số lựa chọn thường hữu ích:
+`Documenter.DiagramOptions` adjusts how diagrams are built. Several commonly useful options include:
 
-- `withStyle(…)`: chọn kiểu C4 hoặc UML.
-- `withDependencyDepth(…)`: điều chỉnh độ sâu dependency được thể hiện.
-- `withExclusions(…)`: loại các thành phần không cần xuất hiện trong sơ đồ.
-- `withDefaultDisplayName(…)`: đặt nhãn mặc định dễ đọc khi module chưa có display name.
-- `withDependencyTypes(…)`: chọn loại quan hệ dependency được biểu diễn.
+- `withStyle(…)`: selects C4 or UML style.
+- `withDependencyDepth(…)`: adjusts the depth of dependencies shown.
+- `withExclusions(…)`: excludes components that do not need to appear in the diagram.
+- `withDefaultDisplayName(…)`: sets a readable default label when a module has no display name.
+- `withDependencyTypes(…)`: selects which types of dependency relationships are represented.
 
-Ví dụ đặt display name mặc định theo module identifier:
+Example setting the default display name to the module identifier:
 
 ```java
 var diagramOptions = DiagramOptions.defaults()
@@ -227,13 +227,13 @@ new Documenter(modules)
     .writeModulesAsPlantUml(diagramOptions);
 ```
 
-Nếu module đã khai báo `displayName` bằng `@ApplicationModule`, metadata đó là nơi phù hợp để giữ tên nghiệp vụ nhất quán. Tùy chỉnh mặc định hữu ích cho module chưa có display name hoặc khi tài liệu cần một quy ước nhãn riêng.
+If a module already declares `displayName` via `@ApplicationModule`, that metadata is the right place to keep business names consistent. Default customization is helpful for modules without a display name or when documentation requires a specific labeling convention.
 
-Đừng lọc dependency chỉ để biểu đồ trông đơn giản hơn nếu các quan hệ đó quan trọng với người đọc. Nếu cần sơ đồ cho nhiều đối tượng, có thể tạo một biểu đồ tổng quan và các biểu đồ riêng theo module thay vì làm mất thông tin trong một hình duy nhất.
+Do not filter out dependencies just to make a diagram look simpler if those relationships matter to readers. If diagrams are needed for multiple audiences, you can produce one overview diagram and separate per-module diagrams rather than omitting information from a single chart.
 
-## Sinh tài liệu tổng hợp `all-docs.adoc`
+## Generating the Aggregating Document `all-docs.adoc`
 
-Khi đã có component diagrams và Module Canvases, `writeAggregatingDocument()` tạo file Asciidoc `all-docs.adoc` liên kết các đầu ra hiện có:
+Once component diagrams and Module Canvases are available, `writeAggregatingDocument()` creates the `all-docs.adoc` Asciidoc file linking the existing outputs:
 
 ```java
 new Documenter(modules)
@@ -241,53 +241,53 @@ new Documenter(modules)
     .writeAggregatingDocument();
 ```
 
-File tổng hợp hữu ích khi nhóm muốn đưa toàn bộ tài liệu module vào một trang developer documentation viết bằng Asciidoc. Phương thức này liên kết các sơ đồ và canvas đã được tạo; nếu chưa có đầu ra tương ứng, nó không tự tạo nội dung thay thế.
+The aggregating file is useful when the team wants to include all module documentation on a single developer documentation page written in Asciidoc. This method links the diagrams and canvases that have already been generated; if the corresponding outputs do not exist yet, it does not generate replacement content on its own.
 
-Quy trình thường dùng:
+A typical workflow:
 
-1. Gọi `writeDocumentation()` để tạo sơ đồ và canvas.
-2. Gọi `writeAggregatingDocument()` để tạo `all-docs.adoc`.
-3. Đưa file tổng hợp vào Asciidoc site hoặc tài liệu developer portal của dự án.
+1. Call `writeDocumentation()` to generate diagrams and canvases.
+2. Call `writeAggregatingDocument()` to generate `all-docs.adoc`.
+3. Include the aggregating file in the project's Asciidoc site or developer portal documentation.
 
-Nếu tài liệu được render bởi hệ thống khác, hãy xác nhận hệ thống đó có hỗ trợ PlantUML và các include/đường dẫn mà file tổng hợp sử dụng.
+If the documentation is rendered by another system, verify that the system supports PlantUML and the includes/paths used by the aggregating file.
 
-## Vị trí đầu ra và cách tổ chức trong repository
+## Output Location and Repository Organization
 
-Theo mặc định, `Documenter` ghi tài liệu vào thư mục `spring-modulith-docs` bên trong build directory của build tool. Ví dụ:
+By default, `Documenter` writes documentation into the `spring-modulith-docs` directory inside the build tool's build directory. For example:
 
-| Build tool | Thư mục mặc định |
+| Build tool | Default directory |
 |---|---|
 | Gradle | `build/spring-modulith-docs` |
 | Maven | `target/spring-modulith-docs` |
 
-Đây là đầu ra của build. Nhóm có thể:
+This is a build output. The team can:
 
-- Giữ đầu ra trong build folder và để pipeline tạo lại khi cần.
-- Copy hoặc publish đầu ra sang vị trí tài liệu được quản lý riêng theo quy trình của dự án.
-- Commit các file sinh ra nếu muốn reviewer xem trực tiếp thay đổi sơ đồ trong pull request.
+- Keep outputs in the build folder and let the pipeline regenerate them when needed.
+- Copy or publish outputs to a separately managed documentation location according to project workflow.
+- Commit generated files if reviewers want to inspect diagram changes directly in pull requests.
 
-Nếu commit đầu ra, cần quy định rõ khi nào sinh lại và tránh chỉnh sửa thủ công file được sinh. Mọi thay đổi nên bắt đầu từ source code hoặc module metadata, sau đó chạy lại Documenter để tạo kết quả mới.
+If committing outputs, establish clear rules for when to regenerate them and avoid editing generated files manually. Every change should start from source code or module metadata, followed by re-running Documenter to produce the updated output.
 
-Không nên coi thư mục output là nguồn sự thật. Nguồn sự thật là mã nguồn, package metadata, module detection và dependency rules tạo nên `ApplicationModules`.
+Do not treat the output directory as the source of truth. The source of truth is the source code, package metadata, module detection, and dependency rules that form `ApplicationModules`.
 
-## Phân biệt tài liệu module với runtime metadata
+## Distinguishing Module Documentation from Runtime Metadata
 
-`Documenter` còn có `writeModuleMetadata()`, nhưng phương thức này phục vụ mục đích khác với sinh sơ đồ và canvas. Nó ghi application module metadata vào build folder để có thể đưa vào runtime.
+`Documenter` also has `writeModuleMetadata()`, but this method serves a different purpose from generating diagrams and canvases. It writes application module metadata into the build folder so it can be packaged for runtime use.
 
-| Phương thức | Mục đích |
+| Method | Purpose |
 |---|---|
-| `writeModulesAsPlantUml()` | Sinh component diagram tổng quan |
-| `writeIndividualModulesAsPlantUml()` | Sinh diagram riêng cho từng module |
-| `writeModuleCanvases()` | Sinh bảng tổng hợp thông tin module |
-| `writeAggregatingDocument()` | Tạo `all-docs.adoc` liên kết tài liệu đã sinh |
-| `writeDocumentation()` | Sinh toàn bộ bộ tài liệu mặc định |
-| `writeModuleMetadata()` | Ghi metadata module cho mục đích runtime |
+| `writeModulesAsPlantUml()` | Generate overview component diagram |
+| `writeIndividualModulesAsPlantUml()` | Generate individual diagrams per module |
+| `writeModuleCanvases()` | Generate summary tables of module information |
+| `writeAggregatingDocument()` | Create `all-docs.adoc` linking generated documentation |
+| `writeDocumentation()` | Generate the full default documentation suite |
+| `writeModuleMetadata()` | Write module metadata for runtime use |
 
-Không dùng `writeModuleMetadata()` như một tên khác của `writeDocumentation()`. Nếu mục tiêu là tài liệu developer, hãy dùng các phương thức sinh diagrams, canvases và aggregating document.
+Do not use `writeModuleMetadata()` as another name for `writeDocumentation()`. If the goal is developer documentation, use the methods that generate diagrams, canvases, and the aggregating document.
 
-## Đưa sinh tài liệu vào test/build
+## Integrating Documentation Generation into Tests/Builds
 
-Một test riêng giúp tài liệu được sinh lại theo cùng mô hình mà test kiến trúc sử dụng:
+A dedicated test ensures documentation is regenerated from the same model used by architecture tests:
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -309,69 +309,69 @@ class ModuleDocumentationTests {
 }
 ```
 
-Đặt test trong source set được build CI thực thi. Với Gradle, có thể chạy `./gradlew test` hoặc `./gradlew check`; với Maven, chạy `mvn test` hoặc lifecycle `mvn verify` theo cấu hình dự án. Không cần tạo một bước publish riêng nếu đầu ra chỉ được dùng trong build; nếu tài liệu cần được phát hành, hãy nối bước publish sau khi test và sinh tài liệu thành công.
+Place the test in a source set executed by the CI build. With Gradle, you can run `./gradlew test` or `./gradlew check`; with Maven, run `mvn test` or the `mvn verify` lifecycle depending on project configuration. There is no need to create a separate publish step if outputs are only used during the build; if documentation needs to be published, chain the publish step after tests and documentation generation succeed.
 
-Nếu không muốn sinh tài liệu ở mọi lần test nhanh trên máy phát triển, có thể tách test/documentation task riêng và cấu hình CI chạy task đó ở pull request hoặc nhánh phát hành. Điều quan trọng là tài liệu phải được tạo lại trong một quy trình bắt buộc, dễ tái lập.
+If you do not want to generate documentation on every quick local test run, you can separate a dedicated test/documentation task and configure CI to run that task on pull requests or release branches. What matters is that documentation is regenerated in a mandatory, reproducible process.
 
-## Review tài liệu được sinh trong pull request
+## Reviewing Generated Documentation in Pull Requests
 
-Khi module boundary thay đổi, hãy review cả source code và tài liệu được sinh:
+When module boundaries change, review both the source code and the generated documentation:
 
-- Module nào được thêm, xóa hoặc đổi tên?
-- Dependency mới có đúng hướng và đúng named interface không?
-- Có module nào bắt đầu phụ thuộc vào nhiều module hơn dự kiến?
-- API công khai hoặc event contract nào được bổ sung?
-- Canvas có hiển thị bean, aggregate root, event hoặc configuration property như mong đợi không?
-- Tài liệu tổng hợp có liên kết đúng các sơ đồ và canvas mới không?
+- Which modules were added, removed, or renamed?
+- Are new dependencies in the right direction and targeting the right named interfaces?
+- Has any module started depending on more modules than expected?
+- Which public APIs or event contracts were added?
+- Does the canvas display the expected beans, aggregate roots, events, or configuration properties?
+- Does the aggregating document correctly link the new diagrams and canvases?
 
-Một thay đổi sơ đồ có thể chỉ phản ánh việc đổi package hoặc display name, nhưng cũng có thể cho thấy dependency mới làm kiến trúc chặt hơn. Hãy xem diff của diagram cùng diff source để phân biệt thay đổi trình bày với thay đổi kiến trúc.
+A diagram change might only reflect a package rename or display name update, or it might reveal a new dependency that couples the architecture more tightly. Inspect diagram diffs alongside source diffs to separate presentation changes from architectural changes.
 
-## Những lỗi thường gặp
+## Common Mistakes
 
-| Lỗi | Hậu quả | Cách xử lý |
+| Mistake | Consequence | How to fix |
 |---|---|---|
-| Tự vẽ diagram độc lập với source | Sơ đồ nhanh chóng lỗi thời | Sinh từ `ApplicationModules` bằng `Documenter` |
-| Chỉ gọi Documenter mà không verify | Tài liệu có thể mô tả một mô hình đang vi phạm quy tắc | Gọi `modules.verify()` trước khi sinh |
-| Quên dependency `spring-modulith-docs` | Không biên dịch được import `Documenter` | Thêm artifact docs ở test scope |
-| Chỉ sinh diagram tổng quan | Người đọc khó hiểu chi tiết của từng module | Sinh thêm individual diagrams và canvases |
-| Nghĩ canvas luôn hiển thị mọi class | Implementation nội bộ bị ẩn theo mặc định | Dùng `revealInternals()` khi tài liệu nội bộ cần điều đó |
-| Không có `spring-boot-configuration-processor` | Configuration properties có thể không xuất hiện trong canvas | Thêm processor và kiểm tra metadata được tạo |
-| Nghĩ mọi event đều tự xuất hiện trong canvas | Event không được đánh dấu theo vocabulary có thể không được nhận diện | Dùng `@DomainEvent` hoặc `DomainEvent` theo jMolecules |
-| Sửa file output bằng tay | Lần sinh sau ghi đè thay đổi thủ công | Sửa source hoặc options rồi sinh lại |
-| Nhầm `writeModuleMetadata()` với tài liệu developer | Sinh sai loại output mong muốn | Dùng `writeDocumentation()` hoặc các phương thức riêng |
+| Drawing diagrams independently of source | Diagrams quickly become outdated | Generate from `ApplicationModules` using `Documenter` |
+| Calling Documenter without verify | Documentation may describe a model with rule violations | Call `modules.verify()` before generating |
+| Forgetting `spring-modulith-docs` dependency | Cannot compile `Documenter` import | Add the docs artifact in test scope |
+| Generating only the overview diagram | Readers struggle to understand per-module details | Also generate individual diagrams and canvases |
+| Assuming canvas always shows every class | Internal implementations are hidden by default | Use `revealInternals()` when internal documentation needs it |
+| Missing `spring-boot-configuration-processor` | Configuration properties may not appear in canvas | Add the processor and verify generated metadata |
+| Assuming every event appears automatically in canvas | Events not marked per vocabulary may go unrecognized | Use `@DomainEvent` or `DomainEvent` per jMolecules |
+| Editing output files manually | Subsequent runs overwrite manual edits | Update source or options, then regenerate |
+| Confusing `writeModuleMetadata()` with developer docs | Produces the wrong kind of output | Use `writeDocumentation()` or individual doc methods |
 
-## Quy trình chuẩn để duy trì tài liệu module
+## Standard Workflow for Maintaining Module Documentation
 
-1. Xác định application class và cấu hình detection dùng trong ứng dụng.
-2. Tạo `ApplicationModules` từ application class đó.
-3. Chạy `verify()` để chặn tài liệu hóa một mô hình có vi phạm.
-4. Dùng `Documenter.writeDocumentation()` hoặc các phương thức riêng để sinh diagram và canvas.
-5. Nếu cần, tùy chỉnh `DiagramOptions` và `CanvasOptions` theo đối tượng đọc.
-6. Gọi `writeAggregatingDocument()` để tạo trang Asciidoc tổng hợp.
-7. Review đầu ra cùng source diff khi có thay đổi module boundary.
-8. Đưa việc sinh tài liệu vào test/build CI để tránh tài liệu cũ.
-9. Nếu commit đầu ra, không sửa file sinh bằng tay; luôn tái tạo từ mô hình mới.
+1. Identify the application class and detection configuration used by the application.
+2. Create `ApplicationModules` from that application class.
+3. Run `verify()` to prevent documenting a model with violations.
+4. Use `Documenter.writeDocumentation()` or individual methods to generate diagrams and canvases.
+5. If needed, customize `DiagramOptions` and `CanvasOptions` for the target audience.
+6. Call `writeAggregatingDocument()` to produce the aggregated Asciidoc page.
+7. Review outputs alongside source diffs when module boundaries change.
+8. Include documentation generation in CI tests/builds to prevent stale documentation.
+9. If outputs are committed, do not edit generated files manually; always regenerate from the updated model.
 
-## Bài tập tự đánh giá
+## Self-Assessment Exercise
 
-Một ứng dụng có ba module `orders`, `inventory` và `shipping`. Nhóm đã thay đổi dependency: `shipping` bắt đầu sử dụng named interface `orders::events`, còn `inventory` không còn phụ thuộc vào `orders.internal`. Tài liệu kiến trúc hiện tại vẫn là sơ đồ vẽ tay từ tháng trước.
+An application has three modules: `orders`, `inventory`, and `shipping`. The team changed dependencies: `shipping` started using the named interface `orders::events`, while `inventory` no longer depends on `orders.internal`. Current architecture documentation is still a hand-drawn diagram from last month.
 
-Hãy đề xuất cách cập nhật tài liệu:
+Propose how to update the documentation:
 
-1. Tạo `ApplicationModules` từ lớp nào và vì sao cần dùng đúng application class?
-2. Phương thức nào sinh sơ đồ tổng quan và sơ đồ riêng từng module?
-3. Module Canvas cung cấp thêm thông tin gì ngoài dependency diagram?
-4. Làm thế nào chọn UML thay cho C4 và khi nào nên bật `revealInternals()`?
-5. Cần thêm dependency nào để dùng `Documenter` trong test?
-6. Làm thế nào bảo đảm tài liệu không cũ sau các pull request tiếp theo?
+1. Which class should `ApplicationModules` be created from, and why is it important to use the right application class?
+2. Which methods generate the overview diagram and individual module diagrams?
+3. What additional information does the Module Canvas provide beyond dependency diagrams?
+4. How do you choose UML instead of C4, and when should `revealInternals()` be enabled?
+5. Which dependency needs to be added to use `Documenter` in tests?
+6. How do you ensure documentation does not become stale in subsequent pull requests?
 
-Một hướng triển khai là thêm `spring-modulith-docs` ở test scope, tạo `ApplicationModules.of(Application.class)`, gọi `verify()`, rồi dùng `new Documenter(modules).writeDocumentation().writeAggregatingDocument()`. Nếu người đọc cần sơ đồ UML, truyền `DiagramOptions` với `DiagramStyle.UML`; chỉ bật `CanvasOptions.revealInternals()` cho tài liệu phục vụ nhóm phát triển nội bộ. Đưa test sinh tài liệu vào CI để các thay đổi boundary tạo ra diff có thể review.
+One implementation approach is to add `spring-modulith-docs` in test scope, build `ApplicationModules.of(Application.class)`, call `verify()`, and then run `new Documenter(modules).writeDocumentation().writeAggregatingDocument()`. If readers need UML diagrams, pass `DiagramOptions` with `DiagramStyle.UML`; only enable `CanvasOptions.revealInternals()` for documentation intended for internal developers. Add the documentation generation test to CI so boundary changes produce reviewable diffs.
 
-## Kết luận
+## Conclusion
 
-`ApplicationModules` là mô hình kiến trúc được Spring Modulith tạo từ source và module metadata; `Documenter` dùng mô hình đó để sinh component diagrams, Module Canvases và tài liệu tổng hợp. Kết hợp `verify()` trước khi sinh, tùy chỉnh options theo người đọc và đưa test tài liệu vào CI giúp sơ đồ phản ánh cấu trúc thực tế của modular monolith. Khi tài liệu được sinh từ cùng mô hình mà nhóm dùng để kiểm tra kiến trúc, chi phí duy trì giảm và các thay đổi boundary trở nên dễ review hơn.
+`ApplicationModules` is the architectural model Spring Modulith builds from source and module metadata; `Documenter` uses that model to generate component diagrams, Module Canvases, and an aggregating document. Combining `verify()` before generation, tailoring options to readers, and placing documentation tests in CI ensures diagrams reflect the actual structure of the modular monolith. When documentation is generated from the same model the team uses to verify architecture, maintenance costs drop and boundary changes become easier to review.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Modulith Reference — Documenting Application Modules](https://docs.spring.io/spring-modulith/reference/documentation.html)
 - [Spring Modulith API — `Documenter`](https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/docs/Documenter.html)

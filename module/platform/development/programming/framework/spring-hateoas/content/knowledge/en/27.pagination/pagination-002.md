@@ -1,20 +1,20 @@
-# Pageable parameter
+# Pageable Parameter
 
-`Pageable` là abstraction của Spring Data mô tả yêu cầu phân trang và sắp xếp: trang cần lấy, số phần tử trên mỗi trang và thứ tự sắp xếp. Trong Spring HATEOAS, controller có thể nhận `Pageable` từ query parameter, dùng nó để truy vấn dữ liệu, rồi chuyển `Page<T>` thành `PagedModel` có metadata và các link điều hướng.
+`Pageable` is Spring Data's abstraction describing a pagination and sorting request: which page to retrieve, how many elements per page, and the sort order. In Spring HATEOAS, a controller can accept `Pageable` from query parameters, use it to query data, and then convert `Page<T>` into a `PagedModel` containing metadata and navigation links.
 
-Client thường gửi các tham số `page`, `size` và `sort`. Ví dụ `GET /orders?page=0&size=20&sort=createdAt,desc` yêu cầu trang đầu tiên, tối đa 20 đơn hàng, sắp xếp theo thời gian tạo giảm dần. Spring Data Web tự chuyển các query parameter này thành đối tượng `Pageable` khi hỗ trợ web được cấu hình. Spring HATEOAS dùng kết quả phân trang để tạo các link như `first`, `prev`, `self`, `next` và `last`.
+Clients typically send the `page`, `size`, and `sort` parameters. For example, `GET /orders?page=0&size=20&sort=createdAt,desc` requests the first page, at most 20 orders, sorted by creation time descending. Spring Data Web automatically converts these query parameters into a `Pageable` object when web support is configured. Spring HATEOAS uses the paginated result to generate links such as `first`, `prev`, `self`, `next`, and `last`.
 
-## 1. Pageable là gì?
+## 1. What Is Pageable?
 
-`Pageable` thuộc Spring Data và biểu diễn yêu cầu lấy một phần dữ liệu. Nó cung cấp thông tin như:
+`Pageable` belongs to Spring Data and represents a request for a portion of data. It provides information such as:
 
-- `getPageNumber()`: số thứ tự trang, mặc định đánh số từ 0.
-- `getPageSize()`: số phần tử tối đa trên một trang.
-- `getOffset()`: vị trí bắt đầu trong tập kết quả.
-- `getSort()`: điều kiện sắp xếp.
-- `next()`, `previousOrFirst()` và các phương thức liên quan: tạo yêu cầu trang kế tiếp hoặc trang trước.
+- `getPageNumber()`: the page number, zero-based by default.
+- `getPageSize()`: the maximum number of elements per page.
+- `getOffset()`: the starting position in the result set.
+- `getSort()`: the sorting criteria.
+- `next()`, `previousOrFirst()`, and related methods: create requests for the next or previous page.
 
-Ví dụ:
+Example:
 
 ```java
 import org.springframework.data.domain.PageRequest;
@@ -27,19 +27,19 @@ Pageable pageable = PageRequest.of(
         Sort.by(Sort.Direction.DESC, "createdAt"));
 ```
 
-Đối tượng này yêu cầu trang đầu tiên, kích thước 20 và sắp xếp theo thuộc tính `createdAt` giảm dần. `PageRequest` là một implementation phổ biến của `Pageable`; trong controller, thông thường không cần tự tạo nó vì Spring Data Web có thể phân tích request để cung cấp tham số `Pageable`.
+This object requests the first page, size 20, sorted by the `createdAt` property descending. `PageRequest` is a common implementation of `Pageable`; in a controller, you normally do not need to construct it manually because Spring Data Web can parse the request to supply the `Pageable` parameter.
 
-## 2. Các query parameter cơ bản
+## 2. Basic Query Parameters
 
-Spring Data Web mặc định sử dụng các tham số phổ biến sau:
+By default, Spring Data Web uses the following standard parameters:
 
-| Tham số | Ý nghĩa | Ví dụ |
+| Parameter | Meaning | Example |
 | --- | --- | --- |
-| `page` | Chỉ số trang, bắt đầu từ 0 theo mặc định | `page=0` |
-| `size` | Số phần tử tối đa trên một trang | `size=20` |
-| `sort` | Thuộc tính và hướng sắp xếp | `sort=createdAt,desc` |
+| `page` | Page index, starting at 0 by default | `page=0` |
+| `size` | Maximum number of elements per page | `size=20` |
+| `sort` | Sort property and direction | `sort=createdAt,desc` |
 
-Request đầy đủ:
+Full request:
 
 ```http
 GET /orders?page=0&size=20&sort=createdAt,desc HTTP/1.1
@@ -47,39 +47,39 @@ Host: api.example.test
 Accept: application/hal+json
 ```
 
-`page=0` là trang đầu tiên, không phải trang số 1. Với kích thước 20, trang đầu tiên lấy các phần tử ở vị trí 0 đến 19; trang thứ hai bắt đầu từ vị trí 20. Về mặt khái niệm, offset được tính bằng `page × size`.
+`page=0` is the first page, not page 1. With size 20, the first page retrieves elements at positions 0 through 19; the second page starts at position 20. Conceptually, the offset is calculated as `page × size`.
 
-Nếu client bỏ qua các tham số, Spring Data dùng giá trị fallback được cấu hình trong ứng dụng hoặc giá trị mặc định của resolver. Không nên để client phụ thuộc vào một giá trị mặc định ngầm; API nên công bố rõ kích thước trang mặc định và giới hạn tối đa.
+If the client omits the parameters, Spring Data uses fallback values configured in the application or the resolver's default values. Clients should not rely on implicit defaults; the API should clearly document the default page size and maximum limit.
 
-## 3. Tham số sort
+## 3. The sort Parameter
 
-`sort` mô tả thuộc tính dùng để sắp xếp và hướng sắp xếp. Cú pháp thường dùng là:
+`sort` describes the property to sort by and the sort direction. The common syntax is:
 
 ```text
 sort=property,direction
 ```
 
-Trong đó `direction` thường là `asc` hoặc `desc`. Ví dụ:
+Where `direction` is typically `asc` or `desc`. Example:
 
 ```http
 GET /orders?sort=createdAt,desc HTTP/1.1
 ```
 
-Có thể gửi nhiều tham số `sort` để tạo thứ tự sắp xếp nhiều cấp:
+Multiple `sort` parameters can be sent to build a multi-level sort order:
 
 ```http
 GET /orders?page=0&size=20&sort=status,asc&sort=createdAt,desc HTTP/1.1
 ```
 
-Kết quả được sắp xếp theo `status` tăng dần; nếu nhiều đơn hàng có cùng trạng thái, chúng được sắp xếp tiếp theo `createdAt` giảm dần. Nên thêm một thuộc tính ổn định, duy nhất làm tiêu chí cuối khi cần thứ tự nhất quán giữa các trang, ví dụ `id`.
+Results are sorted by `status` ascending; if multiple orders share the same status, they are further sorted by `createdAt` descending. You should add a stable, unique property as the final criterion when consistent ordering across pages is needed, such as `id`.
 
-Tên thuộc tính trong `sort` phải tương ứng với thuộc tính mà tầng truy vấn hiểu, thường là property của domain model hoặc projection. Không nên mặc định tên cột vật lý trong database là tên mà API phải công bố.
+Property names in `sort` must correspond to properties understood by the query layer, usually properties of the domain model or projection. You should not assume physical database column names are what the API should expose.
 
-## 4. Nhận Pageable trong controller
+## 4. Receiving Pageable in a Controller
 
-Khi Spring Data Web được bật, `PageableHandlerMethodArgumentResolver` phân tích request parameter và cung cấp `Pageable` cho controller. Với Spring Boot và Spring Data, phần hỗ trợ này thường được cấu hình tự động khi các dependency phù hợp có mặt.
+When Spring Data Web is enabled, `PageableHandlerMethodArgumentResolver` parses request parameters and supplies a `Pageable` to the controller. With Spring Boot and Spring Data, this support is typically auto-configured when the appropriate dependencies are present.
 
-Ví dụ controller nhận `Pageable`:
+Example controller accepting `Pageable`:
 
 ```java
 import org.springframework.data.domain.Page;
@@ -111,13 +111,13 @@ class OrderController {
 }
 ```
 
-`@PageableDefault` khai báo giá trị mặc định cho tham số này khi client không cung cấp tương ứng. Ví dụ chọn kích thước 20 và sắp xếp mới nhất trước. Nếu client gửi `size=5`, resolver dùng kích thước được yêu cầu trong giới hạn cấu hình.
+`@PageableDefault` declares default values for this parameter when the client omits them. This example chooses size 20 and sorts newest first. If the client sends `size=5`, the resolver uses the requested size within the configured limits.
 
-Trong ví dụ này repository cần hỗ trợ phương thức `findAll(Pageable)`, thường có sẵn khi dùng Spring Data repository thích hợp. Controller có thể trả `Page<Order>` để minh họa việc truy vấn; phần tiếp theo sẽ chuyển kết quả sang `PagedModel` để công bố theo Spring HATEOAS.
+In this example, the repository needs to support `findAll(Pageable)`, which is usually available when using an appropriate Spring Data repository. A controller can return `Page<Order>` to illustrate querying; a later section converts the result into a `PagedModel` for exposure with Spring HATEOAS.
 
-## 5. Cấu hình mặc định bằng annotation
+## 5. Configuring Defaults with Annotations
 
-`@PageableDefault` cho phép đặt các giá trị như `page`, `size`, `sort` và `direction`:
+`@PageableDefault` lets you specify values such as `page`, `size`, `sort`, and `direction`:
 
 ```java
 import org.springframework.data.domain.Page;
@@ -137,9 +137,9 @@ Page<Order> all(
 }
 ```
 
-Các thuộc tính trên chỉ định fallback của tham số controller. Chúng không buộc client luôn dùng trang hoặc kích thước đó; query parameter hợp lệ do client gửi có thể ghi đè mặc định, trong giới hạn resolver.
+These attributes specify fallbacks for the controller parameter. They do not force the client to always use that page or size; valid query parameters sent by the client override the defaults within the resolver's bounds.
 
-Nếu cần mặc định nhiều tiêu chí sắp xếp, có thể dùng `@SortDefault`:
+If you need defaults for multiple sort criteria, use `@SortDefault`:
 
 ```java
 import org.springframework.data.domain.Page;
@@ -158,13 +158,13 @@ Page<Order> all(
 }
 ```
 
-Các mặc định được dùng khi request không chỉ định thứ tự sắp xếp. Nếu client cung cấp `sort`, resolver sẽ dùng yêu cầu đó theo quy tắc của Spring Data Web.
+The defaults are applied when the request does not specify a sort order. If the client provides `sort`, the resolver uses that request according to Spring Data Web's rules.
 
-## 6. Giới hạn page size và bảo vệ tài nguyên
+## 6. Page Size Limits and Resource Protection
 
-Không nên cho phép client yêu cầu kích thước trang tùy ý. Một request như `size=1000000` có thể khiến truy vấn, bộ nhớ và serialize response tiêu tốn tài nguyên lớn. Hãy cấu hình page size mặc định và giới hạn tối đa.
+Clients must not be allowed to request arbitrary page sizes. A request like `size=1000000` can cause the query, memory usage, and response serialization to consume excessive resources. Always configure a default page size and a maximum limit.
 
-Với Spring Boot, có thể cấu hình trong `application.yml`:
+With Spring Boot, you can configure these in `application.yml`:
 
 ```yaml
 spring:
@@ -180,15 +180,15 @@ spring:
         sort-parameter: sort
 ```
 
-Các thuộc tính này điều chỉnh resolver web của Spring Data trong ứng dụng Spring Boot. `max-page-size` giới hạn kích thước client có thể yêu cầu; `default-page-size` được dùng khi không có `size`; `one-indexed-parameters` quyết định cách diễn giải tham số `page` bên ngoài. Kiểm tra tên property theo phiên bản Spring Boot đang dùng khi nâng cấp.
+These properties tune Spring Data's web resolver in a Spring Boot application. `max-page-size` caps the size a client can request; `default-page-size` is used when `size` is absent; `one-indexed-parameters` determines how the external `page` parameter is interpreted. Verify exact property names for your Spring Boot version when upgrading.
 
-Ngoài giới hạn kích thước, nên giới hạn các thuộc tính được phép sort. Không nên cho client sắp xếp theo mọi property nội bộ, đặc biệt các trường không công bố hoặc thuộc tính gây truy vấn tốn kém. Có thể ánh xạ tên sort công khai sang property được phép trong service hoặc kiểm tra `Sort` trước khi gọi repository.
+In addition to size limits, restrict the properties allowed for sorting. Do not allow clients to sort by any internal property, especially unexposed fields or properties that trigger expensive queries. You can map public sort names to allowed properties in the service or validate `Sort` before calling the repository.
 
-## 7. Chỉ số trang: zero-based và one-based
+## 7. Page Indexing: Zero-Based and One-Based
 
-`Pageable` bên trong Spring Data sử dụng chỉ số trang zero-based: trang đầu là `0`, trang tiếp theo là `1`. Một số API muốn giao diện query thân thiện hơn và dùng trang đầu là `1`.
+Internally, `Pageable` in Spring Data uses zero-based page indexing: the first page is `0`, the next is `1`. Some APIs prefer a more user-friendly query interface where the first page is `1`.
 
-Có thể cấu hình resolver để nhận tham số một-based:
+You can configure the resolver to accept one-based parameters:
 
 ```yaml
 spring:
@@ -198,29 +198,29 @@ spring:
         one-indexed-parameters: true
 ```
 
-Khi bật cấu hình này, client gửi `page=1` để yêu cầu trang đầu. Spring Data chuyển đổi giá trị request sang chỉ số nội bộ phù hợp. Cần kiểm thử cả request và link phân trang được sinh ra để bảo đảm API công bố nhất quán một quy ước.
+When this setting is enabled, clients send `page=1` to request the first page. Spring Data translates the request value to the corresponding internal index. Test both incoming requests and generated pagination links to ensure the API consistently follows one convention.
 
-Không nên tự trừ hoặc cộng 1 trong controller nếu resolver đã được cấu hình xử lý việc này. Việc chuyển đổi hai lần sẽ khiến client nhận sai trang.
+Do not manually subtract or add 1 in the controller if the resolver is already configured to handle it. Double conversion will cause clients to receive the wrong page.
 
-## 8. Pageable, Page, Slice và List
+## 8. Pageable, Page, Slice, and List
 
-`Pageable` là yêu cầu đầu vào; kiểu kết quả truy vấn quyết định metadata mà ứng dụng có thể công bố:
+`Pageable` is the input request; the query return type determines the metadata the application can expose:
 
-| Kiểu kết quả | Nội dung | Khi nào dùng |
+| Result Type | Contents | When to Use |
 | --- | --- | --- |
-| `Page<T>` | Nội dung trang, số phần tử, tổng số phần tử và tổng số trang | Khi client cần biết tổng số kết quả hoặc số trang |
-| `Slice<T>` | Nội dung trang và thông tin còn trang tiếp theo hay không | Khi chỉ cần điều hướng tiếp, không cần tổng số trang |
-| `List<T>` | Danh sách phần tử của trang, không có metadata phân trang đầy đủ | Khi tầng ứng dụng chỉ cần nội dung và tự quản lý metadata |
+| `Page<T>` | Page content, element count, total elements, and total pages | When clients need total result counts or page counts |
+| `Slice<T>` | Page content and whether a next page exists | When only forward navigation is needed without total page counts |
+| `List<T>` | List of elements for the page without full pagination metadata | When the application layer only needs the content and manages metadata itself |
 
-`Page<T>` thường cần truy vấn đếm tổng số phần tử để tính metadata. Với tập dữ liệu lớn hoặc truy vấn phức tạp, chi phí count có thể đáng kể. Nếu giao diện chỉ cần nút “Xem thêm”, `Slice<T>` có thể phù hợp hơn.
+`Page<T>` usually requires a query counting total elements to compute metadata. For large datasets or complex queries, the count cost can be significant. If the UI only needs a "Load more" button, `Slice<T>` may be a better fit.
 
-Spring HATEOAS `PagedModel` thường được tạo từ `Page<T>` thông qua `PagedResourcesAssembler`. Nếu dùng `Slice<T>` hoặc pagination kiểu cursor, cần thiết kế metadata và link điều hướng phù hợp với cơ chế đó; không nên giả định luôn có `last` hoặc tổng số trang.
+Spring HATEOAS `PagedModel` is typically built from `Page<T>` via `PagedResourcesAssembler`. If you use `Slice<T>` or cursor-style pagination, design metadata and navigation links suited to that mechanism; do not assume `last` or total pages are always present.
 
-## 9. Chuyển Page thành PagedModel
+## 9. Converting Page to PagedModel
 
-Trong API hypermedia, nên công bố trang dữ liệu bằng `PagedModel` để response có metadata phân trang và link điều hướng. `PagedResourcesAssembler<T>` của Spring Data Web tích hợp với Spring HATEOAS và chuyển `Page<T>` thành `PagedModel`.
+In a hypermedia API, expose paged data with `PagedModel` so the response carries pagination metadata and navigation links. Spring Data Web's `PagedResourcesAssembler<T>` integrates with Spring HATEOAS and converts `Page<T>` into `PagedModel`.
 
-Assembler cho một đơn hàng:
+Assembler for an order:
 
 ```java
 import org.springframework.hateoas.EntityModel;
@@ -244,7 +244,7 @@ class OrderModelAssembler implements
 }
 ```
 
-Controller sử dụng `PagedResourcesAssembler`:
+Controller using `PagedResourcesAssembler`:
 
 ```java
 import java.util.UUID;
@@ -263,22 +263,22 @@ PagedModel<EntityModel<OrderRepresentation>> all(Pageable pageable) {
 }
 ```
 
-Trong ví dụ, controller cần inject `PagedResourcesAssembler<Order>`, `OrderRepository` và `OrderModelAssembler` qua constructor. `toModel(...)` chuyển từng phần tử trong `Page<Order>` thành `EntityModel<OrderRepresentation>`, thêm metadata trang và tạo link điều hướng tương ứng.
+In this example, the controller needs `PagedResourcesAssembler<Order>`, `OrderRepository`, and `OrderModelAssembler` injected via its constructor. `toModel(...)` transforms each element in `Page<Order>` into an `EntityModel<OrderRepresentation>`, adds page metadata, and generates the corresponding navigation links.
 
-Khi dùng `PagedResourcesAssembler`, Spring Data Web và Spring HATEOAS cần được cấu hình tích hợp. Trong Spring Boot, starter Spring Data và Spring HATEOAS thường cung cấp cấu hình tự động; với cấu hình thủ công, cần bật hỗ trợ Spring Data Web và hypermedia phù hợp.
+When using `PagedResourcesAssembler`, Spring Data Web and Spring HATEOAS must be configured to integrate. In Spring Boot, the Spring Data and Spring HATEOAS starters typically provide auto-configuration; with manual configuration, enable appropriate Spring Data Web and hypermedia support.
 
-## 10. Pageable parameter trong request có filter
+## 10. Pageable Parameter in Filtered Requests
 
-Một endpoint thường kết hợp phân trang với các bộ lọc nghiệp vụ:
+An endpoint often combines pagination with business filters:
 
 ```http
 GET /orders?status=PAID&customerId=C-105&page=0&size=20&sort=createdAt,desc HTTP/1.1
 Accept: application/hal+json
 ```
 
-Controller nhận filter và `Pageable` riêng:
+Controller accepting filters and `Pageable` separately:
 
-Đây là phần method của controller; controller cần inject `OrderService`, `PagedResourcesAssembler<Order>` và `OrderModelAssembler` như ví dụ trước.
+This is a controller method snippet; the controller needs `OrderService`, `PagedResourcesAssembler<Order>`, and `OrderModelAssembler` injected as in the previous example.
 
 ```java
 import java.util.UUID;
@@ -302,35 +302,35 @@ PagedModel<EntityModel<OrderRepresentation>> search(
 }
 ```
 
-`Pageable` chỉ chứa page, size và sort. Các query parameter như `status` và `customerId` là filter riêng của endpoint, không tự trở thành thuộc tính của `Pageable`.
+`Pageable` only holds page, size, and sort. Query parameters such as `status` and `customerId` are separate endpoint filters and do not automatically become properties of `Pageable`.
 
-Khi tạo link `next` hoặc `prev`, cần giữ lại filter để client điều hướng trong cùng tập kết quả. Hãy kiểm tra link được tạo trong response thực tế, đặc biệt nếu ứng dụng dùng custom link base, proxy hoặc tự xây dựng pagination link. Nếu tự tạo link, cần giữ các filter và sort hiện tại, chỉ thay đổi page tương ứng.
+When generating `next` or `prev` links, filters must be preserved so the client navigates within the same result set. Verify the generated links in actual responses, especially if the application uses a custom link base, a proxy, or constructs pagination links manually. If building links manually, preserve the current filters and sort order and change only the page accordingly.
 
-## 11. Nhiều Pageable trong một controller
+## 11. Multiple Pageables in One Controller
 
-Trong một số màn hình, endpoint có thể cần phân trang hai tập dữ liệu độc lập. Spring Data Web hỗ trợ phân biệt các tham số bằng `@Qualifier`:
+In some screens, an endpoint may need to paginate two independent datasets. Spring Data Web supports distinguishing parameters using `@Qualifier`:
 
 ```java
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.data.domain.Pageable;
 import org.springframework.web.bind.annotation.GetMapping;
 
-// Method fragment bên trong controller.
+// Method fragment inside a controller.
 @GetMapping("/dashboard")
 DashboardRepresentation dashboard(
         @Qualifier("orders") Pageable ordersPageable,
         @Qualifier("alerts") Pageable alertsPageable) {
-    // Hai Pageable có page/size/sort độc lập.
+    // Two Pageables with independent page/size/sort.
 }
 ```
 
-Với delimiter mặc định `_`, request có thể dùng các nhóm tham số như `orders_page`, `orders_size`, `orders_sort` và `alerts_page`, `alerts_size`, `alerts_sort`. Cần xác nhận delimiter và prefix theo cấu hình resolver của ứng dụng.
+With the default `_` delimiter, the request can use parameter groups such as `orders_page`, `orders_size`, `orders_sort` and `alerts_page`, `alerts_size`, `alerts_sort`. Verify the delimiter and prefix against your application's resolver configuration.
 
-Chỉ dùng nhiều `Pageable` khi endpoint thực sự trả nhiều collection độc lập. Nếu không, nên tách endpoint để hợp đồng dễ hiểu và link phân trang rõ ràng hơn.
+Only use multiple `Pageable` parameters when the endpoint genuinely returns multiple independent collections. Otherwise, split into separate endpoints so the contract is easier to understand and pagination links remain clear.
 
-## 12. Link phân trang trong HAL
+## 12. Pagination Links in HAL
 
-`PagedResourcesAssembler` tạo `PagedModel` có metadata và link điều hướng. Một response HAL có thể có dạng:
+`PagedResourcesAssembler` produces a `PagedModel` with metadata and navigation links. A HAL response can look like:
 
 ```json
 {
@@ -373,25 +373,25 @@ Chỉ dùng nhiều `Pageable` khi endpoint thực sự trả nhiều collection
 }
 ```
 
-Đây là ví dụ minh họa cho một trang giữa của tập kết quả. Link `next` dẫn đến trang kế tiếp, `prev` dẫn về trang trước; `first` và `last` có thể xuất hiện khi có đủ metadata. Trang đầu không có `prev`, trang cuối không có `next`. `page.number` trong metadata của Spring Data thường là zero-based; nếu resolver nhận tham số một-based, cần xác nhận cách hiển thị và link theo hợp đồng API.
+This illustrates a middle page of a result set. The `next` link leads to the next page and `prev` leads back to the previous page; `first` and `last` can appear when sufficient metadata is available. The first page has no `prev` link, and the last page has no `next` link. `page.number` in Spring Data metadata is normally zero-based; if the resolver accepts one-based parameters, verify how metadata and links are presented according to the API contract.
 
-Client nên theo link được server cung cấp thay vì tự tính `page + 1` và ghép URL. Nhờ vậy, server có thể thay đổi tên query parameter, cấu trúc route hoặc cách phân trang mà client vẫn điều hướng theo hypermedia.
+Clients should follow links provided by the server rather than calculating `page + 1` and concatenating URLs themselves. That way, the server can change query parameter names, route structure, or pagination strategy while clients continue navigating via hypermedia.
 
-## 13. Sắp xếp ổn định giữa các trang
+## 13. Stable Ordering Across Pages
 
-Nếu sort không tạo ra thứ tự duy nhất, các phần tử có cùng giá trị sort có thể thay đổi vị trí giữa những request. Ví dụ chỉ sắp xếp theo `status` có thể khiến các đơn hàng cùng trạng thái xuất hiện không ổn định ở ranh giới trang.
+If a sort does not produce a unique order, elements sharing the same sort value can shift positions between requests. For example, sorting solely by `status` can cause orders with the same status to appear inconsistently across page boundaries.
 
-Hãy thêm một thuộc tính phân biệt, thường là ID:
+Add a discriminating property, usually the ID:
 
 ```http
 GET /orders?page=0&size=20&sort=status,asc&sort=id,asc
 ```
 
-Thứ tự sắp xếp ổn định giúp giảm hiện tượng trùng hoặc bỏ sót phần tử khi client đi qua các trang trong khi dữ liệu ít thay đổi. Tuy nhiên, offset pagination vẫn có thể dịch chuyển kết quả khi bản ghi mới được thêm hoặc xóa giữa các request. Với tập dữ liệu cập nhật liên tục và yêu cầu điều hướng ổn định hơn, cân nhắc keyset/cursor pagination.
+A stable sort order reduces duplicate or skipped elements as clients traverse pages while data changes infrequently. However, offset pagination can still shift results when new records are inserted or deleted between requests. For continuously updated datasets requiring stricter navigation stability, consider keyset/cursor pagination.
 
-## 14. Kiểm thử Pageable parameter và link
+## 14. Testing Pageable Parameters and Links
 
-Kiểm thử controller bằng `MockMvc` có thể xác nhận request parameter được phân tích đúng và response chứa metadata/link:
+Testing the controller with `MockMvc` can verify that request parameters are parsed properly and the response includes metadata/links:
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -427,50 +427,50 @@ class OrderPaginationTest {
 }
 ```
 
-Test cần có dữ liệu đủ để tạo trang và repository/service được cấu hình phù hợp. Nếu chỉ có một trang, link `next` có thể không xuất hiện; hãy chuẩn bị nhiều hơn `size` phần tử khi muốn kiểm tra `next`.
+The test needs enough data to produce pages and a properly configured repository/service. If there is only one page, the `next` link may not appear; seed more than `size` elements when testing `next`.
 
-Nên kiểm tra thêm:
+You should also test:
 
-- Bỏ `page`, `size` và `sort` thì dùng đúng giá trị mặc định.
-- Nhiều tham số `sort` được áp dụng theo đúng thứ tự.
-- `size` vượt giới hạn bị giới hạn theo cấu hình resolver.
-- `page` được diễn giải đúng theo zero-based hoặc one-based.
-- Link `next`, `prev`, `first` và `last` giữ nguyên filter và sort.
-- Link item trong `_embedded` có relation `self` đúng.
-- Trang đầu/cuối không phát link điều hướng không hợp lệ.
-- Sort property không nằm trong allow-list bị từ chối hoặc xử lý theo chính sách API.
+- Omitting `page`, `size`, and `sort` uses the expected defaults.
+- Multiple `sort` parameters are applied in the exact order specified.
+- `size` exceeding the limit is capped according to the resolver configuration.
+- `page` is interpreted accurately as zero-based or one-based.
+- `next`, `prev`, `first`, and `last` links preserve filters and sorting.
+- Item links inside `_embedded` have the correct `self` relation.
+- First/last pages do not emit invalid navigation links.
+- Sort properties outside the allow-list are rejected or handled according to API policy.
 
-## 15. Lỗi thường gặp
+## 15. Common Mistakes
 
-**Nhầm page bắt đầu từ 1:** Spring Data mặc định dùng zero-based. Chỉ dùng one-based khi resolver được cấu hình rõ ràng.
+**Assuming pages start at 1:** Spring Data defaults to zero-based. Only use one-based indexing when the resolver is explicitly configured for it.
 
-**Không giới hạn size:** client có thể yêu cầu lượng dữ liệu quá lớn. Đặt default và max page size.
+**Not capping size:** Clients can request excessive amounts of data. Set both a default and a maximum page size.
 
-**Nhầm Pageable với Page:** `Pageable` là yêu cầu đầu vào; `Page<T>` là kết quả truy vấn có metadata.
+**Confusing Pageable with Page:** `Pageable` is the input request; `Page<T>` is the query result with metadata.
 
-**Trả Page thô như hợp đồng hypermedia:** cấu trúc serialize trực tiếp của `Page` không phải hợp đồng hypermedia ổn định. Dùng `PagedModel` và assembler để công bố metadata/link.
+**Returning raw Page as a hypermedia contract:** The direct serialized structure of `Page` is not a stable hypermedia contract. Use `PagedModel` and an assembler to expose metadata/links.
 
-**Sort theo property tùy ý:** không phải mọi property đều nên công khai để sắp xếp. Kiểm tra allow-list và chi phí truy vấn.
+**Sorting by arbitrary properties:** Not every property should be exposed for sorting. Check against an allow-list and evaluate query cost.
 
-**Không có tiêu chí sort cuối ổn định:** các phần tử có cùng giá trị sort có thể đổi vị trí giữa các trang. Thêm ID hoặc thuộc tính duy nhất làm tie-break.
+**Lacking a stable final sort tie-breaker:** Elements with identical sort values can swap positions between pages. Add an ID or unique property as a tie-breaker.
 
-**Làm mất filter trong link điều hướng:** client có thể rời khỏi tập kết quả đang xem. Giữ filter và sort trong link `next`/`prev`.
+**Dropping filters in navigation links:** Clients may drift out of the result set they are viewing. Keep filters and sorting in `next`/`prev` links.
 
-**Tự ghép URL trang ở client:** cách này gắn client với tên query parameter và route. Hãy theo link do server công bố.
+**Constructing page URLs on the client:** This couples clients to query parameter names and routes. Follow the links published by the server.
 
-## 16. Checklist triển khai
+## 16. Implementation Checklist
 
-- Nhận `Pageable` trực tiếp trong controller thay vì tự parse page/size/sort.
-- Công bố rõ page zero-based hay one-based.
-- Đặt `@PageableDefault` cho kích thước và sort mặc định phù hợp.
-- Cấu hình `default-page-size` và `max-page-size`.
-- Chỉ cho phép sort theo các property được công bố và có chi phí hợp lý.
-- Thêm tie-breaker duy nhất để thứ tự ổn định.
-- Chọn `Page` khi cần tổng số kết quả, `Slice` khi chỉ cần biết còn dữ liệu hay không.
-- Chuyển `Page<T>` thành `PagedModel` bằng `PagedResourcesAssembler`.
-- Kiểm tra metadata và link phân trang trong HAL response.
-- Giữ filter, sort và context path trong link điều hướng.
-- Kiểm thử mặc định, giới hạn, sort nhiều trường và các trang đầu/cuối.
-- Hướng dẫn client theo link do server cung cấp thay vì tự tính URL.
+- Accept `Pageable` directly in controllers instead of manually parsing page/size/sort.
+- Clearly document whether pages are zero-based or one-based.
+- Apply `@PageableDefault` with an appropriate default size and sort.
+- Configure `default-page-size` and `max-page-size`.
+- Only allow sorting on exposed properties with reasonable query cost.
+- Add a unique tie-breaker for deterministic ordering.
+- Choose `Page` when total counts are needed, and `Slice` when only knowing whether more data exists is sufficient.
+- Convert `Page<T>` into `PagedModel` using `PagedResourcesAssembler`.
+- Verify pagination metadata and links in HAL responses.
+- Preserve filters, sorting, and context path in navigation links.
+- Test defaults, limits, multi-field sorting, and first/last pages.
+- Guide clients to follow server-provided links rather than computing URLs themselves.
 
-`Pageable` chuẩn hóa cách client yêu cầu một phần dữ liệu, còn Spring HATEOAS giúp công bố kết quả đó thành một resource collection có metadata và link điều hướng. Khi cấu hình tham số, giới hạn kích thước và thứ tự sắp xếp rõ ràng, API có thể hỗ trợ phân trang nhất quán và cho phép client điều hướng mà không phụ thuộc vào cách server tổ chức truy vấn.
+`Pageable` standardizes how clients request a subset of data, while Spring HATEOAS helps expose that result as a collection resource with metadata and navigation links. With clearly configured parameters, size limits, and sort orderings, an API can provide consistent pagination and allow clients to navigate independently of how the server organizes its queries.

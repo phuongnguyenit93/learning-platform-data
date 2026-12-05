@@ -1,16 +1,16 @@
-# Kiểm thử idle timeout, cookie hết hạn và tác vụ cleanup độc lập
+# Testing Idle Timeout, Cookie Expiration, and Independent Cleanup Jobs
 
-Spring Session quản lý thời gian sống của session ở phía server và có thể lưu dữ liệu trong Redis hoặc JDBC. Trình duyệt đồng thời quản lý cookie chứa session ID. Hai vòng đời này liên quan nhưng độc lập: cookie có thể hết hạn trong browser trong khi session vẫn còn ở kho; ngược lại, cookie vẫn được gửi nhưng session phía server đã hết inactivity timeout.
+Spring Session manages session lifetimes on the server side and can persist data in Redis or JDBC. Meanwhile, the browser manages the cookie containing the session ID. These two lifecycles are related yet independent: a cookie can expire in the browser while the session still remains in the store; conversely, the cookie can still be sent while the server-side session has passed its inactivity timeout.
 
-Kiểm thử đúng cần tách ba hành vi: **idle timeout** quyết định session không còn hợp lệ sau một khoảng không hoạt động; **cookie expiration** quyết định browser còn gửi session ID hay không; **cleanup** thu hồi dữ liệu hết hạn khỏi kho theo cơ chế nền. Cleanup không được phụ thuộc vào việc người dùng gửi request tiếp theo. Bài này trình bày cách kiểm thử ba hành vi với Servlet Spring Session, Redis và JDBC, đồng thời phân biệt hết hạn logic với xóa vật lý.
+Proper testing must separate three behaviors: **idle timeout** decides when a session becomes invalid after inactivity; **cookie expiration** decides whether the browser still sends the session ID; **cleanup** reclaims expired data from the store via a background mechanism. Cleanup must not depend on the user sending another request. This lesson covers testing all three behaviors with Servlet Spring Session, Redis, and JDBC, while distinguishing logical expiration from physical deletion.
 
-## 1. Ba đồng hồ khác nhau
+## 1. Three Different Clocks
 
-### 1.1. Idle timeout ở phía server
+### 1.1. Server-Side Idle Timeout
 
-Spring Session lưu `maxInactiveInterval` và thời điểm truy cập gần nhất (`lastAccessedTime`). Khi session không được sử dụng trong khoảng thời gian cấu hình, nó trở thành expired. Request gửi session ID cũ không được khôi phục trạng thái xác thực hoặc thuộc tính của phiên đã hết hạn.
+Spring Session stores `maxInactiveInterval` and the most recent access timestamp (`lastAccessedTime`). When a session goes unused for the configured duration, it becomes expired. Requests carrying an old session ID must not restore the authentication state or attributes of an expired session.
 
-Ví dụ cấu hình timeout 30 phút:
+Example configuration for a 30-minute timeout:
 
 ```yaml
 spring:
@@ -18,7 +18,7 @@ spring:
     timeout: 30m
 ```
 
-Hoặc cấu hình repository trực tiếp bằng annotation, tùy loại kho và phiên bản:
+Or configure the repository directly via annotation, depending on the store type and version:
 
 ```java
 @Configuration
@@ -27,16 +27,16 @@ public class RedisSessionConfiguration {
 }
 ```
 
-Idle timeout là thời gian không hoạt động, không phải thời gian tuyệt đối tính từ lúc đăng nhập. Một request hợp lệ có thể cập nhật `lastAccessedTime` và làm mới thời hạn theo semantics của repository.
+Idle timeout is an inactivity window, not an absolute duration from login time. A valid request can update `lastAccessedTime` and renew the expiration window according to the repository's semantics.
 
-### 1.2. Cookie expiration ở phía browser
+### 1.2. Browser-Side Cookie Expiration
 
-Cookie chứa session ID có thể là session cookie hoặc persistent cookie:
+The cookie holding the session ID can be a session cookie or a persistent cookie:
 
-- Cookie không có `Max-Age`/`Expires` thường được browser quản lý như session cookie.
-- Cookie có `Max-Age` hoặc `Expires` được browser giữ đến thời điểm hết hạn được chỉ định, trừ khi bị xóa sớm.
+- A cookie without `Max-Age`/`Expires` is normally managed by the browser as a session cookie.
+- A cookie with `Max-Age` or `Expires` is kept by the browser until the specified expiration time unless cleared earlier.
 
-`DefaultCookieSerializer` có thể cấu hình `cookieMaxAge`. Ví dụ:
+`DefaultCookieSerializer` can configure `cookieMaxAge`. Example:
 
 ```java
 @Bean
@@ -52,30 +52,30 @@ CookieSerializer cookieSerializer() {
 }
 ```
 
-Trong ví dụ, cookie được cấu hình với tuổi thọ browser một giờ. Điều đó không làm session ở Redis/JDBC sống một giờ nếu idle timeout phía server ngắn hơn. Ngược lại, cookie hết hạn sau một giờ cũng không có nghĩa repository đã xóa session đúng vào thời điểm đó.
+In this example, the cookie is configured with a one-hour browser lifetime. That does not keep the session in Redis/JDBC alive for an hour if the server-side idle timeout is shorter. Conversely, the cookie expiring after one hour does not mean the repository deleted the session at that exact moment.
 
-Không giả định cookie `Max-Age` tự động trượt theo mỗi request. Hành vi phát lại cookie phụ thuộc resolver, việc session ID có thay đổi và cấu hình serializer. Hãy kiểm tra header `Set-Cookie` thực tế của ứng dụng.
+Do not assume cookie `Max-Age` automatically slides on every request. Cookie re-issuance depends on the resolver, whether the session ID changed, and the serializer configuration. Inspect the application's actual `Set-Cookie` headers.
 
-### 1.3. Cleanup vật lý trong kho
+### 1.3. Physical Cleanup in the Store
 
-Khi session hết hạn logic, dữ liệu có thể vẫn còn trong kho một thời gian:
+When a session expires logically, its data may remain in the store for some time:
 
-- Redis quản lý TTL và expiration event; Spring Session có thể cần xử lý event để dọn key/index liên quan.
-- JDBC giữ row session/attributes cho tới khi tác vụ cleanup xóa chúng.
+- Redis manages TTLs and expiration events; Spring Session may need to process events to clean up related keys/indexes.
+- JDBC retains session/attribute rows until the cleanup task deletes them.
 
-Vì vậy, ba mốc sau không nhất thiết trùng nhau:
+Therefore, these three timestamps do not necessarily coincide:
 
-1. Thời điểm server bắt đầu xem session là expired.
-2. Thời điểm browser ngừng gửi cookie.
-3. Thời điểm key/row được xóa vật lý khỏi Redis/JDBC.
+1. When the server starts treating the session as expired.
+2. When the browser stops sending the cookie.
+3. When the key/row is physically deleted from Redis/JDBC.
 
-Quyết định xác thực phải dựa trên session còn hợp lệ hay không, không dựa vào việc dữ liệu đã biến mất vật lý khỏi kho.
+Authentication decisions must be based on whether the session is still valid, not on whether its data has physically disappeared from the store.
 
-## 2. Luồng kiểm tra idle timeout
+## 2. Idle Timeout Testing Flow
 
-### 2.1. Tạo session và lưu cookie
+### 2.1. Creating the Session and Storing the Cookie
 
-Một endpoint kiểm thử có thể tạo session rõ ràng:
+A test endpoint can create a session explicitly:
 
 ```java
 @RestController
@@ -101,34 +101,34 @@ public class SessionProbeController {
 }
 ```
 
-Endpoint `/current` dùng `getSession(false)` để không tạo một session mới khi cookie không hợp lệ hoặc session đã hết hạn. Nếu dùng `getSession()` ở đây, request kiểm tra có thể tự tạo session khác và làm test hiểu nhầm rằng session cũ vẫn còn.
+The `/current` endpoint uses `getSession(false)` so it does not create a new session when the cookie is invalid or the session has expired. If `getSession()` were used here, the verification request could silently create another session and mislead the test into thinking the old session survived.
 
-### 2.2. Gửi lại cookie để chứng minh session còn hoạt động
+### 2.2. Resending the Cookie to Prove the Session Is Still Active
 
-Quy trình test:
+Test procedure:
 
-1. Gửi POST `/test-session/start`.
-2. Lấy cookie `SESSION` từ response `Set-Cookie`.
-3. Gửi GET `/test-session/current` với cookie vừa lấy.
-4. Xác minh thuộc tính `probe=created` được khôi phục.
-5. Chờ quá idle timeout mà không gửi request nào với cookie đó.
-6. Gửi lại cookie cũ và xác minh session không còn được khôi phục.
+1. Send `POST /test-session/start`.
+2. Extract the `SESSION` cookie from the `Set-Cookie` response header.
+3. Send `GET /test-session/current` with the extracted cookie.
+4. Verify the attribute `probe=created` is restored.
+5. Wait past the idle timeout without sending any requests with that cookie.
+6. Resend the old cookie and verify the session is no longer restored.
 
-Nếu trong thời gian chờ có health check hoặc background client vô tình gửi cookie cũ tới endpoint làm mới session, thời gian idle sẽ được kéo dài. Test phải bảo đảm không có request sử dụng session trong khoảng quan sát.
+If during the wait period a health check or background client accidentally sends the old cookie to an endpoint that refreshes the session, the idle timer will be extended. The test must ensure no requests touch the session during the observation window.
 
-### 2.3. Không nhầm inactivity timeout với absolute timeout
+### 2.3. Do Not Confuse Inactivity Timeout with Absolute Timeout
 
-Nếu người dùng gửi request đều đặn, idle timeout có thể không bao giờ xảy ra. Một số ứng dụng cần thêm absolute session lifetime, ví dụ bắt buộc đăng nhập lại sau 12 giờ dù có hoạt động liên tục. Đây là chính sách khác, cần lưu thời điểm tạo session hoặc thời điểm xác thực gần nhất và kiểm tra riêng.
+If a user sends requests steadily, an idle timeout may never trigger. Some applications also require an absolute session lifetime, such as forcing re-authentication after 12 hours regardless of continuous activity. That is a separate policy, requiring storing the session creation time or latest authentication time and testing it separately.
 
-Không mô tả `maxInactiveInterval` như giới hạn tổng thời gian đăng nhập. Nếu yêu cầu có cả idle timeout và absolute timeout, phải có hai assertion riêng trong test.
+Do not describe `maxInactiveInterval` as a total login duration cap. If requirements specify both an idle timeout and an absolute timeout, write two separate assertions in tests.
 
-## 3. Kiểm thử idle timeout bằng MockMvc
+## 3. Testing Idle Timeout with MockMvc
 
-### 3.1. Dùng repository thật trong integration test
+### 3.1. Using a Real Repository in Integration Tests
 
-`MockMvc` có thể gửi request qua Spring MVC filter chain trong application context. Để kiểm thử Spring Session, test context phải đăng ký đúng `SessionRepositoryFilter` và dùng repository test thật hoặc container Redis/JDBC riêng.
+`MockMvc` can dispatch requests through the Spring MVC filter chain inside the application context. To test Spring Session, the test context must register the real `SessionRepositoryFilter` and use a real test repository or a dedicated Redis/JDBC container.
 
-Ví dụ dưới đây minh họa cách lấy cookie từ response đầu và gửi lại:
+The example below illustrates extracting the cookie from the first response and resending it:
 
 ```java
 @SpringBootTest
@@ -154,25 +154,11 @@ class SessionIdleTimeoutIntegrationTest {
 }
 ```
 
-Test này kiểm tra khôi phục trước timeout. Để kiểm tra timeout thực tế, cấu hình TTL ngắn trong test profile hoặc test configuration, rồi chờ trạng thái expired bằng một điều kiện có giới hạn thời gian.
+This test checks restoration before timeout. To test actual timeout, configure a short TTL in a test profile or test configuration, then wait for the expired state with a bounded condition.
 
-### 3.2. Chờ điều kiện thay vì ngủ đúng một khoảng cố định
+### 3.2. Waiting on a Condition Instead of Sleeping a Fixed Duration
 
-Để tránh request kiểm tra làm mới `lastAccessedTime`, hãy chờ bằng một thao tác đọc repository không tạo hoạt động HTTP mới:
-
-```java
-await()
-    .atMost(Duration.ofSeconds(10))
-    .until(() -> sessionRepository.findById(sessionId) == null);
-```
-
-Đoạn này giả định idle timeout test ngắn hơn 10 giây và `findById` không làm mới last-access time. Sau khi điều kiện đạt, gửi đúng một request HTTP với cookie cũ để xác minh endpoint từ chối session. Không đặt timeout test sát đúng TTL; cần thêm biên cho scheduler, network và CI load. Không dùng `Thread.sleep(2000)` rồi khẳng định chắc chắn key đã được cleanup vật lý.
-
-Lưu ý: mỗi lần gửi request kiểm tra trước khi hết TTL có thể cập nhật last-access time. Vì vậy, polling endpoint HTTP có thể vô tình giữ session sống mãi. Đối với kiểm thử idle timeout, ưu tiên kiểm tra repository bằng một quan sát không làm mới session hoặc chờ qua TTL rồi mới gửi đúng một request xác minh.
-
-### 3.3. Kiểm tra trực tiếp repository
-
-Trong test có thể lưu session ID từ cookie rồi dùng `SessionRepository.findById` để kiểm tra sau TTL:
+To prevent polling requests from refreshing `lastAccessedTime`, wait using a repository read that does not generate new HTTP activity:
 
 ```java
 await()
@@ -180,13 +166,27 @@ await()
     .until(() -> sessionRepository.findById(sessionId) == null);
 ```
 
-Ví dụ minh họa với Servlet `SessionRepository`. Một số repository có thể trả `null` khi session hết hạn logic trước khi dữ liệu được xóa vật lý. Đây là kiểm tra session không còn được nạp, không phải bằng chứng cleanup job đã xóa mọi key/row phụ.
+This snippet assumes the test idle timeout is shorter than 10 seconds and `findById` does not refresh last-access time. Once the condition holds, send a single HTTP request with the old cookie to confirm the endpoint rejects the session. Do not set the test deadline tightly against the TTL; leave headroom for schedulers, networking, and CI load. Do not run `Thread.sleep(2000)` and assert the key was definitely cleaned up physically.
 
-## 4. Kiểm thử cookie hết hạn
+Note: every verification request sent before the TTL elapses can update last-access time. Thus, polling an HTTP endpoint can accidentally keep the session alive forever. For idle timeout tests, prefer observing the repository without refreshing the session, or wait past the TTL before sending a single verification request.
 
-### 4.1. Kiểm tra header `Set-Cookie`
+### 3.3. Inspecting the Repository Directly
 
-Khi cấu hình cookie persistent, kiểm tra response đầu có `Max-Age` hoặc `Expires` theo yêu cầu:
+In tests, you can capture the session ID from the cookie and call `SessionRepository.findById` after the TTL:
+
+```java
+await()
+    .atMost(Duration.ofSeconds(10))
+    .until(() -> sessionRepository.findById(sessionId) == null);
+```
+
+This illustrates a Servlet `SessionRepository`. Some repositories return `null` once a session is logically expired, before data is physically deleted. This tests that the session is no longer loaded, not that the cleanup job has deleted every auxiliary key/row.
+
+## 4. Testing Cookie Expiration
+
+### 4.1. Inspecting the `Set-Cookie` Header
+
+When configuring a persistent cookie, verify the initial response contains the expected `Max-Age` or `Expires`:
 
 ```java
 MvcResult result = mockMvc.perform(post("/test-session/start"))
@@ -199,46 +199,46 @@ assertTrue(setCookie.contains("Max-Age=3600"));
 assertTrue(setCookie.contains("HttpOnly"));
 ```
 
-Header có thể được định dạng hoặc sắp xếp thuộc tính khác nhau theo framework/container. Assertion nên tập trung vào thuộc tính cần kiểm tra thay vì so sánh toàn bộ chuỗi cứng.
+Header formatting and attribute ordering can vary across frameworks and containers. Assertions should target the specific attributes being tested rather than comparing the entire header string literally.
 
-### 4.2. MockMvc không tự mô phỏng browser cookie jar
+### 4.2. MockMvc Does Not Simulate a Browser Cookie Jar
 
-MockMvc không tự đợi `Max-Age` trôi qua rồi xóa cookie như browser. Nếu test gọi `.cookie(sessionCookie)` sau thời điểm hết hạn, test vẫn gửi cookie vì chính test đang chủ động gắn nó vào request.
+MockMvc does not wait for `Max-Age` to elapse and drop the cookie like a browser does. If a test calls `.cookie(sessionCookie)` after the expiration timestamp, the test still sends the cookie because the test code explicitly attaches it to the request.
 
-Do đó cần tách hai loại test:
+Therefore, separate two kinds of tests:
 
-- **Server-side test:** gửi lại cookie cũ sau idle timeout và xác minh repository từ chối session.
-- **Browser cookie test:** dùng browser automation để xác minh browser ngừng gửi cookie sau `Max-Age`/`Expires`.
+- **Server-side test:** resend the old cookie after idle timeout and verify the repository rejects the session.
+- **Browser cookie test:** use browser automation to confirm the browser stops sending the cookie after `Max-Age`/`Expires`.
 
-Không dùng việc browser bỏ cookie làm bằng chứng session đã bị xóa khỏi Redis/JDBC.
+Do not treat the browser dropping a cookie as proof that the session was deleted from Redis/JDBC.
 
-### 4.3. Kiểm thử xóa cookie khi logout
+### 4.3. Testing Cookie Removal on Logout
 
-Logout thường phát một `Set-Cookie` cùng tên/path/domain với giá trị rỗng hoặc chỉ thị hết hạn. Kiểm tra cookie bị hết hạn ở response logout và kiểm tra session ID cũ không còn khôi phục được ở server.
+Logout typically emits a `Set-Cookie` with the same name/path/domain and an empty value or expiration directive. Verify the cookie is expired in the logout response and verify the old session ID can no longer be restored on the server.
 
-Nếu cấu hình cookie name/path/domain tùy chỉnh, cookie xóa phải khớp các thuộc tính định danh của cookie ban đầu. Nếu path hoặc domain không khớp, browser có thể giữ cookie cũ.
+If custom cookie name/path/domain settings are configured, the clearing cookie must match the identifying attributes of the original cookie. If path or domain mismatches, the browser may keep the old cookie.
 
-### 4.4. Cookie hết hạn trước server session
+### 4.4. Cookie Expires Before Server Session
 
-Giả sử browser cookie có `Max-Age=15 phút`, còn server idle timeout là 30 phút. Sau 15 phút, browser không gửi cookie nữa; server có thể vẫn giữ session tới khi idle timeout kết thúc và cleanup xử lý.
+Suppose the browser cookie has `Max-Age=15 minutes`, while the server idle timeout is 30 minutes. After 15 minutes, the browser stops sending the cookie; the server may still retain the session until the idle timeout expires and cleanup runs.
 
-Đây có thể tạo session mồ côi trong kho một khoảng thời gian. Nếu cần giới hạn dung lượng, không đặt cookie max-age dài hơn nhiều so với chính sách session mà không có lý do. Nhưng cookie max-age ngắn cũng không thay thế server-side cleanup.
+This can leave orphaned sessions in the store for a while. If storage capacity needs bounds, do not set cookie max-age vastly shorter or longer than the session policy without reason. Still, a short cookie max-age never replaces server-side cleanup.
 
-### 4.5. Server session hết hạn trước cookie
+### 4.5. Server Session Expires Before Cookie
 
-Nếu cookie sống 8 giờ nhưng server idle timeout là 20 phút, browser có thể tiếp tục gửi cookie cũ sau 20 phút. Server phải từ chối session ID đó. Response có thể phát cookie hết hạn hoặc một identifier mới nếu request chủ động tạo session khác.
+If the cookie lives for 8 hours while the server idle timeout is 20 minutes, the browser can keep sending the old cookie after 20 minutes. The server must reject that session ID. The response may issue an expired cookie or a new identifier if the request actively creates another session.
 
-## 5. Cleanup trong Spring Session JDBC
+## 5. Cleanup in Spring Session JDBC
 
-### 5.1. Hết hạn logic và xóa row
+### 5.1. Logical Expiration and Row Deletion
 
-`JdbcIndexedSessionRepository` lưu session trong bảng `SPRING_SESSION` và các thuộc tính trong `SPRING_SESSION_ATTRIBUTES`. Cột `EXPIRY_TIME` cho biết thời điểm session hết hạn. Khi session đã hết hạn, repository không được xem nó là session hợp lệ, kể cả khi row chưa được cleanup.
+`JdbcIndexedSessionRepository` stores sessions in `SPRING_SESSION` and attributes in `SPRING_SESSION_ATTRIBUTES`. The `EXPIRY_TIME` column indicates when the session expires. Once a session has expired, the repository must not treat it as valid, even if the row has not yet been cleaned up.
 
-Tác vụ cleanup xóa row hết hạn khỏi bảng session; schema và cơ chế cascade/cleanup tương ứng xử lý attributes. Nếu cleanup không chạy, các row hết hạn vẫn chiếm disk và index.
+The cleanup task deletes expired rows from the session table; the schema and corresponding cascade/cleanup mechanism handle attributes. If cleanup stops running, expired rows keep consuming disk and index space.
 
-### 5.2. Cấu hình lịch cleanup
+### 5.2. Configuring the Cleanup Schedule
 
-`@EnableJdbcHttpSession` hỗ trợ cấu hình lịch cleanup qua `cleanupCron` ở các phiên bản tương ứng. Ví dụ trong test profile, chạy mỗi 5 giây:
+`@EnableJdbcHttpSession` supports configuring the cleanup schedule via `cleanupCron` in applicable versions. Example in a test profile, running every 5 seconds:
 
 ```java
 @Configuration
@@ -250,15 +250,15 @@ public class JdbcSessionTestConfiguration {
 }
 ```
 
-Cron sáu trường của Spring có trường giây ở đầu. Giá trị production nên được chọn theo tải database và độ trễ cleanup chấp nhận được; không nhất thiết chạy mỗi vài giây. Kiểm tra API annotation và cơ chế scheduling theo đúng phiên bản Spring Session của dự án.
+Spring's six-field cron has the seconds field first. Production values should be chosen based on database load and acceptable cleanup lag; it does not need to run every few seconds. Check the annotation API and scheduling mechanism for your project's exact Spring Session version.
 
-Nếu dùng Spring Boot auto-configuration, cấu hình cleanup cron qua property được phiên bản đó hỗ trợ hoặc cấu hình annotation tương ứng. Tránh bật hai job cleanup độc lập cùng chạy trên một bảng nếu không cần thiết.
+If using Spring Boot auto-configuration, configure the cleanup cron via the property supported by that version or the corresponding annotation configuration. Avoid enabling two independent cleanup jobs running against the same table unnecessarily.
 
-### 5.3. Cleanup phải chạy khi không có request
+### 5.3. Cleanup Must Run Without Traffic
 
-Đây là thuộc tính quan trọng của cleanup job. Sau khi tạo session và để nó hết hạn, test không gửi request nào tới ứng dụng trong thời gian chờ. Job nền vẫn phải xóa row hết hạn.
+This is a critical property of a cleanup job. After creating a session and letting it expire, the test sends no requests to the application during the wait period. The background job must still delete the expired rows.
 
-Có thể kiểm tra số row bằng SQL:
+You can check row counts with SQL:
 
 ```sql
 SELECT COUNT(*)
@@ -266,7 +266,7 @@ FROM SPRING_SESSION
 WHERE SESSION_ID = ?;
 ```
 
-Và kiểm tra attributes theo primary key của session:
+And check attributes by the session's primary key:
 
 ```sql
 SELECT COUNT(*)
@@ -274,66 +274,66 @@ FROM SPRING_SESSION_ATTRIBUTES
 WHERE SESSION_PRIMARY_ID = ?;
 ```
 
-Lấy `SESSION_PRIMARY_ID` từ row session trước khi cleanup hoặc truy vấn bằng join. Khi cleanup hoàn tất, cả session row và các attribute row liên quan phải được xóa theo schema/repository đang dùng.
+Capture `SESSION_PRIMARY_ID` from the session row before cleanup or query using a join. Once cleanup completes, both the session row and its associated attribute rows must be deleted according to the schema/repository in use.
 
-### 5.4. Kiểm thử scheduled cleanup độc lập
+### 5.4. Testing Independent Scheduled Cleanup
 
-Một test tích hợp nên:
+An integration test should:
 
-1. Tạo session với idle timeout rất ngắn.
-2. Lấy session ID và xác nhận row xuất hiện trong `SPRING_SESSION`.
-3. Không gửi thêm request sử dụng session.
-4. Chờ qua idle timeout.
-5. Chờ lịch cleanup chạy thêm ít nhất một chu kỳ.
-6. Xác minh session row không còn.
-7. Xác minh attribute row liên quan cũng không còn.
-8. Xác minh request gửi cookie cũ bị từ chối.
+1. Create a session with a very short idle timeout.
+2. Capture the session ID and confirm the row appears in `SPRING_SESSION`.
+3. Send no more requests using that session.
+4. Wait past the idle timeout.
+5. Wait at least one full cleanup cron cycle.
+6. Verify the session row is gone.
+7. Verify the related attribute rows are also gone.
+8. Verify a request carrying the old cookie is rejected.
 
-Điều kiện 3 chứng minh cleanup không phụ thuộc traffic. Điều kiện 8 kiểm tra semantics hết hạn, còn điều kiện 6–7 kiểm tra xóa vật lý. Hai nhóm assertion trả lời hai câu hỏi khác nhau.
+Condition 3 proves cleanup does not depend on traffic. Condition 8 tests expiration semantics, whereas conditions 6–7 test physical deletion. The two assertion groups answer different questions.
 
-### 5.5. Tải cleanup và batch
+### 5.5. Cleanup Load and Batching
 
-Trên bảng lớn, cleanup quá thường xuyên hoặc xóa quá nhiều row trong một transaction có thể tạo lock, WAL/transaction log lớn và cạnh tranh I/O với request. Theo dõi số row xóa mỗi lần, thời gian chạy, số row hết hạn còn tồn và query plan trên `EXPIRY_TIME`.
+On large tables, running cleanup too often or deleting too many rows in a single transaction can cause locks, large WAL/transaction logs, and I/O contention with live requests. Monitor rows deleted per run, execution duration, remaining expired row backlog, and the query plan on `EXPIRY_TIME`.
 
-Nếu cần batch cleanup tùy chỉnh, giữ nguyên semantics của repository và schema, kiểm tra foreign key/attributes, dùng index phù hợp và commit theo batch. Không tự viết lệnh xóa chỉ dựa vào tên bảng mà bỏ qua dữ liệu liên quan.
+If custom batch cleanup is needed, preserve repository and schema semantics, check foreign keys/attributes, use appropriate indexes, and commit in batches. Never write ad-hoc delete statements based only on table names while overlooking related data.
 
-## 6. Expiration và cleanup trong Spring Session Redis
+## 6. Expiration and Cleanup in Spring Session Redis
 
-### 6.1. Redis TTL không đồng nghĩa mọi key biến mất cùng lúc
+### 6.1. Redis TTL Does Not Mean Every Key Vanishes at Once
 
-Redis hỗ trợ TTL và expiration cho key. Spring Session Redis có thể dùng các key session, key expiration và index phụ để hỗ trợ truy vấn hoặc phát sự kiện. Vì vậy, số key quan sát trong Redis không nhất thiết bằng số session còn hoạt động.
+Redis supports key TTLs and expiration. Spring Session Redis may use session keys, expiration keys, and secondary indexes to support lookups or emit events. Consequently, the number of keys observed in Redis does not necessarily equal the number of active sessions.
 
-Session có thể đã expired theo `lastAccessedTime`/`maxInactiveInterval` trong khi một số key phụ vẫn còn chờ expiration event hoặc cleanup. Không dùng `SCAN` thấy key còn tồn tại làm bằng chứng session vẫn hợp lệ.
+A session may already be expired according to `lastAccessedTime`/`maxInactiveInterval` while some auxiliary keys still await expiration events or cleanup. Never use seeing a key via `SCAN` as proof that a session is still valid.
 
-### 6.2. Keyspace notifications
+### 6.2. Keyspace Notifications
 
-Spring Session Redis sử dụng Redis expiration events cho một số thao tác lifecycle và cleanup index. Redis keyspace notifications cần được cấu hình theo yêu cầu của phiên bản Spring Session và môi trường Redis. Một số dịch vụ Redis managed hạn chế lệnh `CONFIG`; trong trường hợp đó, cấu hình notification ở tầng dịch vụ và dùng `ConfigureRedisAction.NO_OP` nếu tài liệu Spring Session yêu cầu.
+Spring Session Redis uses Redis expiration events for certain lifecycle operations and index cleanup. Redis keyspace notifications must be configured according to your Spring Session version and Redis environment. Some managed Redis services restrict the `CONFIG` command; in that case, configure notifications at the service layer and use `ConfigureRedisAction.NO_OP` if required by Spring Session documentation.
 
-Không bật hoặc thay đổi `notify-keyspace-events` tùy tiện trên Redis dùng chung nhiều ứng dụng. Xác minh tác động tới toàn cluster và bảo đảm cấu hình có đủ event flags mà repository cần.
+Do not arbitrarily enable or alter `notify-keyspace-events` on a Redis instance shared across multiple applications. Evaluate cluster-wide impact and ensure the configuration includes the exact event flags the repository requires.
 
-### 6.3. Kiểm tra session hết hạn qua repository
+### 6.3. Testing Expired Sessions via the Repository
 
-Để kiểm tra semantics, lấy session ID từ cookie rồi gọi `SessionRepository.findById(sessionId)` sau idle timeout. Repository phải không trả một session hợp lệ. Việc key vật lý biến mất có thể xảy ra sau đó tùy TTL, event và cấu trúc key.
+To verify semantics, extract the session ID from the cookie and call `SessionRepository.findById(sessionId)` after the idle timeout. The repository must not return a valid session. Physical key disappearance may happen afterward depending on TTL, events, and key layout.
 
-Với Redis, kiểm thử integration nên xác minh:
+With Redis, integration tests should verify:
 
-- Session mới được ghi vào namespace mong đợi.
-- TTL của key phù hợp với inactivity interval và cơ chế expiration của repository.
-- Request cũ không khôi phục session sau expiry.
-- Expiration event và index cleanup hoạt động khi notifications được cấu hình.
-- Không để lại dữ liệu phụ tăng vô hạn khi listener bị ngắt hoặc event bị bỏ lỡ.
+- New sessions are written to the expected namespace.
+- Key TTLs align with the inactivity interval and repository expiration mechanism.
+- Old requests do not restore sessions after expiry.
+- Expiration events and index cleanup work when notifications are configured.
+- Auxiliary data does not grow unbounded if listeners disconnect or events are missed.
 
-### 6.4. Không tự xóa key nội bộ bằng wildcard trong ứng dụng
+### 6.4. Never Delete Internal Keys with Wildcards in the Application
 
-Không dùng `KEYS spring:session:*` trong production hoặc xóa key bằng pattern trong request path. Việc đó có thể block Redis hoặc xóa session của ứng dụng khác nếu namespace không tách. Dùng repository API, TTL và quy trình bảo trì có giới hạn, được kiểm thử.
+Never run `KEYS spring:session:*` in production or delete keys by pattern in request paths. That can block Redis or delete another application's sessions if namespaces are not separated. Use repository APIs, TTLs, and bounded, tested maintenance procedures.
 
-## 7. Kiểm thử Redis idle timeout và expiration event
+## 7. Testing Redis Idle Timeout and Expiration Events
 
-### 7.1. Test với Redis container
+### 7.1. Testing with a Redis Container
 
-Khởi chạy Redis riêng bằng Testcontainers và cấu hình `@EnableRedisHttpSession` với timeout ngắn trong test context. Tạo session, lấy cookie, xác minh session được đọc trước TTL, rồi chờ qua TTL và xác minh cookie cũ không còn nạp session.
+Start a dedicated Redis container with Testcontainers and configure `@EnableRedisHttpSession` with a short timeout in the test context. Create a session, grab the cookie, verify the session is read before TTL, then wait past TTL and confirm the old cookie no longer loads the session.
 
-Ví dụ cấu hình test:
+Example test configuration:
 
 ```java
 @Configuration
@@ -345,90 +345,90 @@ class RedisIdleSessionTestConfiguration {
 }
 ```
 
-Test phải dùng Redis container cô lập và namespace riêng. Không chạy TTL ngắn trên Redis development/production dùng chung.
+Tests must use an isolated Redis container and a dedicated namespace. Never run short-TTL experiments on a shared development or production Redis.
 
-### 7.2. Kiểm tra expiration event riêng
+### 7.2. Testing Expiration Events Separately
 
-Nếu ứng dụng dựa vào `SessionExpiredEvent`, hãy kiểm tra event listener nhận event khi Redis key expiration được phát và listener đang hoạt động. Event có thể phụ thuộc keyspace notification và độ trễ Redis; không viết test yêu cầu event đến chính xác tại mili giây TTL.
+If the application relies on `SessionExpiredEvent`, test that the event listener receives the event when Redis key expiration fires and the listener is active. Events can depend on keyspace notifications and Redis latency; do not write tests expecting the event at the exact millisecond of TTL expiration.
 
-Dùng Awaitility để chờ event với timeout hợp lý. Test cũng nên kiểm tra hành vi khi notification bị tắt hoặc listener mất kết nối: session vẫn phải bị xem là expired khi đọc, dù cleanup phụ trợ có thể chậm.
+Use Awaitility to await the event with a reasonable timeout. Tests should also check behavior when notifications are disabled or the listener loses connectivity: sessions must still be treated as expired on read, even if auxiliary cleanup lags.
 
-### 7.3. Phân biệt event với cleanup
+### 7.3. Distinguishing Events from Cleanup
 
-`SessionExpiredEvent` là tín hiệu vòng đời, không phải bằng chứng rằng mọi key phụ đã biến mất. Nếu yêu cầu là dọn index, test phải kiểm tra index/secondary data liên quan sau khi event được xử lý. Nếu yêu cầu là session không thể dùng lại, kiểm tra `findById`/HTTP request.
+`SessionExpiredEvent` is a lifecycle signal, not proof that every auxiliary key has disappeared. If the requirement is index cleanup, the test must inspect the relevant index/secondary data after the event is processed. If the requirement is preventing session reuse, check `findById`/HTTP requests.
 
-## 8. Kiểm thử browser cookie expiration
+## 8. Testing Browser Cookie Expiration
 
-### 8.1. Vì sao cần browser thật?
+### 8.1. Why Is a Real Browser Needed?
 
-MockMvc và WebTestClient cho phép gắn cookie vào request theo ý test. Chúng không tự thực thi đầy đủ quy tắc browser về `Max-Age`, `Expires`, cookie session, Secure, SameSite, domain và path.
+`MockMvc` and `WebTestClient` let tests attach cookies to requests at will. They do not fully enforce browser rules for `Max-Age`, `Expires`, session cookies, `Secure`, `SameSite`, domain, and path.
 
-Để xác minh cookie thực sự hết hạn ở client, dùng browser automation như Playwright hoặc Selenium:
+To verify a cookie truly expires on the client, use browser automation such as Playwright or Selenium:
 
-1. Mở ứng dụng qua HTTPS test.
-2. Gọi endpoint tạo session.
-3. Đọc cookie từ browser context và xác minh thuộc tính `expires`/`maxAge` tương ứng.
-4. Chờ qua thời hạn cookie hoặc dùng browser context/clock test phù hợp.
-5. Gọi endpoint tiếp theo và xác minh cookie không còn được gửi.
-6. Đồng thời kiểm tra server session có thể vẫn còn cho tới idle timeout.
+1. Open the application over test HTTPS.
+2. Call the session-creation endpoint.
+3. Read the cookie from the browser context and verify its `expires`/`maxAge` attributes.
+4. Wait past the cookie lifetime or use an appropriate browser context/clock test mechanism.
+5. Call the next endpoint and confirm the cookie is no longer sent.
+6. At the same time, check that the server session may still remain until the idle timeout.
 
-Không dùng JavaScript `document.cookie` để xác minh cookie `HttpOnly`, vì cookie này cố ý không hiển thị qua API đó. Dùng browser automation cookie API hoặc network request inspection.
+Do not use JavaScript `document.cookie` to verify `HttpOnly` cookies, since those cookies are intentionally hidden from that API. Use the browser automation cookie API or network request inspection.
 
-### 8.2. Cookie session không có Max-Age
+### 8.2. Session Cookies Without `Max-Age`
 
-Cookie session thường không có thời hạn persistent. Browser thường xóa khi session browser kết thúc, nhưng session restore có thể khôi phục cookie tùy browser. Vì vậy, “đóng tab” không phải cách kiểm thử cookie session expiration; đóng tab thường không kết thúc browser session.
+Session cookies typically have no persistent lifetime. Browsers normally remove them when the browser session ends, though session restore features can preserve cookies depending on the browser. Therefore, "closing a tab" is not a valid way to test session cookie expiration; closing a tab rarely ends the browser session.
 
-Kiểm thử browser session cookie cần kiểm soát vòng đời browser context và không suy ra server cleanup từ hành vi client.
+Testing browser session cookies requires controlling the browser context lifecycle and never inferring server cleanup from client behavior.
 
-## 9. Kiểm thử cleanup độc lập với traffic
+## 9. Testing Cleanup Independently of Traffic
 
-### 9.1. Mục tiêu
+### 9.1. Objective
 
-Một cleanup job tốt phải xóa dữ liệu đã hết hạn dù không có request mới. Nếu cleanup chỉ chạy khi có request, session mồ côi có thể chiếm dung lượng lâu dài trong một ứng dụng ít traffic hoặc một tenant đã ngừng hoạt động.
+A solid cleanup job must purge expired data even when no new requests arrive. If cleanup only ran on incoming requests, orphaned sessions could occupy storage indefinitely in low-traffic apps or inactive tenants.
 
-### 9.2. Kịch bản test
+### 9.2. Test Scenario
 
-| Giai đoạn | Hành động | Assertion |
+| Phase | Action | Assertion |
 |---|---|---|
-| Tạo | Tạo session và ghi attribute | Repository/DB có session |
-| Hoạt động | Gửi request với cookie trước TTL | Attribute được khôi phục |
-| Ngừng hoạt động | Dừng mọi request dùng session | Không có hoạt động làm mới last access |
-| Hết hạn | Chờ idle timeout | Repository từ chối session cũ |
-| Cleanup | Không gửi request, chờ job/event | Row/key và dữ liệu phụ được dọn theo cơ chế kho |
-| Sau cleanup | Gửi cookie cũ | Không khôi phục được session |
+| Create | Create session and write attribute | Session exists in repository/DB |
+| Active | Send request with cookie before TTL | Attribute is restored |
+| Inactive | Stop all requests using the session | No activity refreshes last access |
+| Expired | Wait for idle timeout | Repository rejects the old session |
+| Cleanup | Send no requests; wait for job/event | Rows/keys and auxiliary data are cleaned per store mechanism |
+| Post-cleanup | Send old cookie | Session cannot be restored |
 
-### 9.3. Không dùng chính request kiểm tra để giữ session sống
+### 9.3. Do Not Use Verification Requests to Keep the Session Alive
 
-Một lỗi phổ biến là test cứ mỗi giây gọi endpoint `/current` để kiểm tra session đã hết hạn chưa. Nếu request đó được xem là hoạt động hợp lệ, nó làm mới idle timeout và test không bao giờ đạt điều kiện. Hãy dùng repository/DB quan sát không làm mới session hoặc chỉ gửi request kiểm tra sau khi đã chờ qua TTL.
+A common mistake is having a test call `/current` every second to check whether the session has expired. If that request counts as valid activity, it resets the idle timeout and the test never reaches expiration. Use non-refreshing repository/DB observations or wait past the TTL before sending the verification request.
 
-### 9.4. Kiểm tra job chạy khi không có traffic
+### 9.4. Verifying the Job Runs Without Traffic
 
-Với JDBC, dùng `cleanupCron` ngắn trong test và không gửi request sau khi session hết hạn. Với Redis, kiểm tra expiration event/key TTL và các key phụ theo cấu hình repository. Nếu dùng job tùy chỉnh, test job trực tiếp và test scheduler riêng; không gộp hai cơ chế thành một assertion mơ hồ.
+For JDBC, configure a short test `cleanupCron` and send zero requests after the session expires. For Redis, verify expiration events/key TTLs and auxiliary keys according to repository configuration. If using a custom job, test the job directly and test the scheduler separately; do not merge both mechanisms into a single ambiguous assertion.
 
-## 10. Đồng hồ, thời gian và tính ổn định của test
+## 10. Clocks, Timing, and Test Stability
 
-### 10.1. Tránh kiểm thử sát ranh giới thời gian
+### 10.1. Avoid Testing Right on Time Boundaries
 
-TTL phụ thuộc đồng hồ, scheduler, network, container và độ trễ CI. Nếu timeout là 3 giây, không assert tại đúng 3.000 giây. Chờ một khoảng an toàn hoặc dùng eventual assertion có deadline.
+TTLs depend on clocks, schedulers, networking, containers, and CI latency. If the timeout is 3 seconds, do not assert at exactly `3.000` seconds. Wait with a safety margin or use eventual assertions with a deadline.
 
-### 10.2. Clock skew giữa các node
+### 10.2. Clock Skew Across Nodes
 
-Trong cụm nhiều instance, nếu logic expiration dựa vào timestamp do node ghi, đồng hồ giữa các node cần được đồng bộ. Sai lệch lớn có thể khiến node đánh giá session hết hạn sớm hoặc muộn. Dùng NTP/clock sync và giám sát drift.
+In a multi-instance cluster, if expiration logic relies on node-recorded timestamps, clocks across nodes must stay synchronized. Large skew can cause nodes to evaluate session expiration too early or too late. Use NTP/clock synchronization and monitor drift.
 
-### 10.3. Thời gian logic khác thời gian cleanup
+### 10.3. Logical Time Differs from Cleanup Time
 
-Repository có thể từ chối session ngay khi hết hạn logic, trong khi tác vụ cleanup chạy mỗi phút hoặc Redis event đến trễ. Test nên đặt hai mốc riêng:
+The repository can reject a session immediately upon logical expiration, while the cleanup job runs every minute or Redis events arrive slightly later. Tests should define two separate deadlines:
 
-- `logicalExpiryDeadline`: từ thời điểm session hết inactivity timeout.
-- `physicalCleanupDeadline`: từ thời điểm cleanup có cơ hội chạy và hoàn tất.
+- `logicalExpiryDeadline`: from when the session exceeds its inactivity timeout.
+- `physicalCleanupDeadline`: from when cleanup has had an opportunity to run and finish.
 
-Đừng dùng cùng một deadline cho cả hai nếu cleanup là eventual.
+Do not use the same deadline for both if cleanup is eventual.
 
-## 11. Ví dụ truy vấn và quan sát JDBC
+## 11. Example JDBC Queries and Observations
 
-### 11.1. Kiểm tra expiry time
+### 11.1. Inspecting Expiry Time
 
-Có thể kiểm tra thời điểm hết hạn dự kiến:
+You can inspect the expected expiration timestamp:
 
 ```sql
 SELECT SESSION_ID,
@@ -439,9 +439,9 @@ FROM SPRING_SESSION
 WHERE SESSION_ID = ?;
 ```
 
-`EXPIRY_TIME` giúp chẩn đoán row nào đã tới hạn. Không dùng truy vấn này thay cho repository API để quyết định Authentication; repository áp dụng semantics và mapping session của Spring Session.
+`EXPIRY_TIME` helps diagnose which rows are due for expiration. Never use this query in place of the repository API to make `Authentication` decisions; the repository applies Spring Session's semantics and mappings.
 
-### 11.2. Kiểm tra backlog hết hạn
+### 11.2. Checking Expired Backlog
 
 ```sql
 SELECT COUNT(*)
@@ -449,9 +449,9 @@ FROM SPRING_SESSION
 WHERE EXPIRY_TIME < CURRENT_TIMESTAMP;
 ```
 
-Theo dõi backlog theo thời gian. Nếu số row hết hạn tăng liên tục, kiểm tra cleanup schedule, index, lock, transaction timeout và quyền delete của database user.
+Track the backlog over time. If expired row counts climb continuously, inspect the cleanup schedule, indexes, locks, transaction timeouts, and database user delete permissions.
 
-### 11.3. Kiểm tra attributes
+### 11.3. Inspecting Attributes
 
 ```sql
 SELECT COUNT(*)
@@ -460,60 +460,60 @@ JOIN SPRING_SESSION s ON s.PRIMARY_ID = a.SESSION_PRIMARY_ID
 WHERE s.SESSION_ID = ?;
 ```
 
-Sau cleanup, không còn session row nên không còn attributes gắn với session đó theo schema đã áp dụng. Nếu database schema tùy chỉnh, xác minh tên cột và cascade behavior.
+After cleanup, the session row is gone and no attributes tied to that session remain under the applied schema. If using a custom database schema, verify column names and cascade behavior.
 
-## 12. Lỗi thường gặp
+## 12. Common Pitfalls
 
-| Hiện tượng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible cause | Resolution |
 |---|---|---|
-| Cookie còn nhưng request bị logout | Server idle timeout đã hết | Kiểm tra repository `findById`, không chỉ cookie |
-| Browser xóa cookie nhưng Redis vẫn còn session | Cookie Max-Age ngắn hơn server TTL hoặc browser session kết thúc | Đợi server expiry/cleanup; không xem cookie deletion là server deletion |
-| MockMvc vẫn gửi cookie sau Max-Age | Test tự gắn cookie, không có browser cookie jar | Dùng browser automation cho client expiry |
-| Session hết hạn nhưng JDBC row vẫn còn | Cleanup cron chưa chạy hoặc bị lỗi | Kiểm tra `cleanupCron`, job log, index và backlog |
-| JDBC attributes còn lại sau cleanup | Schema/cascade hoặc cleanup tùy chỉnh sai | Kiểm tra foreign key và bảng attributes |
-| Redis key vẫn thấy sau idle timeout | Key phụ/expiration event cleanup trễ | Kiểm tra repository semantics và event notification |
-| `SessionExpiredEvent` không tới | Keyspace notifications chưa bật hoặc listener không hoạt động | Kiểm tra Redis event flags và listener container |
-| Test timeout không bao giờ kết thúc | Request polling liên tục refresh last access | Quan sát repository không làm mới hoặc chờ rồi mới gửi request |
-| Cleanup chỉ chạy khi có traffic | Job bị cấu hình sai hoặc cleanup phụ thuộc request path | Kiểm tra scheduler độc lập và chạy test không traffic |
-| Cleanup làm database chậm | Batch quá lớn, thiếu index hoặc cron quá thường xuyên | Tối ưu `EXPIRY_TIME`, batch và cadence |
-| Session hết hạn sớm trên một node | Clock skew hoặc cấu hình timeout không đồng nhất | Đồng bộ clock và cấu hình repository giữa node |
-| Cookie không được browser gửi | Secure/SameSite/Domain/Path hoặc HTTPS sai | Kiểm tra browser DevTools và reverse proxy |
+| Cookie remains but request is logged out | Server idle timeout elapsed | Check repository `findById`, not just the cookie |
+| Browser clears cookie but Redis still holds session | Cookie `Max-Age` is shorter than server TTL or browser session ended | Wait for server expiry/cleanup; do not equate cookie deletion with server deletion |
+| MockMvc still sends cookie after `Max-Age` | Test explicitly attaches the cookie; there is no browser cookie jar | Use browser automation for client expiry |
+| Session expired but JDBC row remains | Cleanup cron has not run or failed | Check `cleanupCron`, job logs, indexes, and backlog |
+| JDBC attributes remain after cleanup | Broken schema/cascade or custom cleanup | Check foreign keys and attributes table |
+| Redis keys still visible after idle timeout | Auxiliary keys or delayed expiration event cleanup | Check repository semantics and event notifications |
+| `SessionExpiredEvent` never arrives | Keyspace notifications disabled or listener inactive | Check Redis event flags and listener container |
+| Timeout test never finishes | Polling requests keep refreshing last access | Observe repository without refreshing or wait before sending request |
+| Cleanup only runs when traffic arrives | Misconfigured job or cleanup tied to request path | Check independent scheduler and run no-traffic tests |
+| Cleanup slows down the database | Batch too large, missing index, or overly frequent cron | Optimize `EXPIRY_TIME`, batch size, and cadence |
+| Sessions expire early on one node | Clock skew or inconsistent timeout config | Synchronize clocks and repository config across nodes |
+| Cookie not sent by browser | Misconfigured `Secure`/`SameSite`/`Domain`/`Path` or HTTPS | Inspect browser DevTools and reverse proxy |
 
-## 13. Checklist kiểm thử
+## 13. Testing Checklist
 
-Trước khi hoàn tất integration test, xác minh:
+Before finalizing integration tests, verify:
 
-1. Test dùng đúng Spring Session repository và filter của ứng dụng.
-2. Idle timeout được đặt ngắn trong test profile, không thay đổi cấu hình production.
-3. Request đầu tạo session và test lấy cookie session ID từ response.
-4. Request trước TTL khôi phục được attribute.
-5. Không có request nào refresh session trong khoảng idle được đo.
-6. Request sau TTL không khôi phục session cũ.
-7. Cookie `Max-Age`/`Expires` được kiểm tra riêng với server timeout.
-8. Browser expiration được kiểm tra bằng browser automation nếu là yêu cầu sản phẩm.
-9. JDBC cleanup job được kiểm tra khi không có traffic.
-10. Redis expiration event/key cleanup được kiểm tra với keyspace notification phù hợp.
-11. Test phân biệt logical expiration và physical deletion.
-12. Attribute row/key phụ được dọn theo repository semantics.
-13. Eventual assertion có deadline và khoảng an toàn, không phụ thuộc sleep sát ngưỡng.
-14. Không log raw session ID hoặc cookie.
+1. Tests use the application's actual Spring Session repository and filter.
+2. Idle timeout is shortened only in the test profile without altering production config.
+3. The first request creates a session and the test extracts the session ID cookie from the response.
+4. Requests before TTL restore the attribute.
+5. No requests refresh the session during the measured idle window.
+6. Requests after TTL do not restore the old session.
+7. Cookie `Max-Age`/`Expires` is tested separately from server timeout.
+8. Browser expiration is verified with browser automation if required by the product.
+9. The JDBC cleanup job is tested with zero traffic.
+10. Redis expiration events/key cleanup are tested with appropriate keyspace notifications.
+11. Tests distinguish logical expiration from physical deletion.
+12. Auxiliary attribute rows/keys are cleaned up per repository semantics.
+13. Eventual assertions have deadlines and safety margins rather than tight boundary sleeps.
+14. Raw session IDs or cookies are never logged.
 
-## 14. Quy trình thực hành
+## 14. Practical Workflow
 
-1. Cấu hình Spring Session Redis/JDBC với idle timeout ngắn trong test profile.
-2. Tạo endpoint test tạo session và endpoint đọc bằng `getSession(false)`.
-3. Gửi request đầu, lấy cookie và xác minh request tiếp theo khôi phục attribute.
-4. Để session không hoạt động quá TTL mà không gửi request làm mới.
-5. Kiểm tra repository từ chối session ID cũ.
-6. Cấu hình cookie `Max-Age` riêng và kiểm tra `Set-Cookie` header.
-7. Dùng browser automation để xác minh browser ngừng gửi cookie khi cookie hết hạn.
-8. Với JDBC, cấu hình `cleanupCron` test ngắn và xác minh row/attribute bị xóa khi không có traffic.
-9. Với Redis, kiểm tra TTL, keyspace notification và cleanup index/event.
-10. Đo backlog, cleanup duration và lỗi scheduler trong test/monitoring.
+1. Configure Spring Session Redis/JDBC with a short idle timeout in a test profile.
+2. Create test endpoints for session creation and reading via `getSession(false)`.
+3. Send the initial request, extract the cookie, and confirm the next request restores the attribute.
+4. Leave the session idle past the TTL without sending refreshing requests.
+5. Verify the repository rejects the old session ID.
+6. Configure cookie `Max-Age` separately and verify the `Set-Cookie` header.
+7. Use browser automation to confirm the browser stops sending the cookie once it expires.
+8. For JDBC, configure a short test `cleanupCron` and verify rows/attributes are deleted with no traffic.
+9. For Redis, verify TTL, keyspace notifications, and index/event cleanup.
+10. Measure backlog, cleanup duration, and scheduler errors in tests/monitoring.
 
-Idle timeout quyết định khi nào Spring Session không còn chấp nhận phiên; cookie expiration quyết định khi nào client ngừng gửi session ID; cleanup quyết định khi nào dữ liệu hết hạn được dọn vật lý khỏi kho. Kiểm thử phải tách ba hành vi này. Hãy xác minh session cũ bị từ chối sau idle timeout, kiểm tra browser cookie bằng browser thật khi cần, và chứng minh cleanup JDBC/Redis vẫn chạy khi không có request mới.
+Idle timeout governs when Spring Session stops accepting a session; cookie expiration governs when the client stops sending the session ID; cleanup governs when expired data is physically purged from the store. Tests must separate these three behaviors. Verify that old sessions are rejected after idle timeout, test browser cookies with a real browser when needed, and prove JDBC/Redis cleanup still runs when no new requests arrive.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Session — HttpSession Integration](https://docs.spring.io/spring-session/reference/http-session.html)
 - [Spring Session — Redis Configuration and Expiration](https://docs.spring.io/spring-session/reference/configuration/redis.html)

@@ -1,10 +1,10 @@
-# Partition theo range thời gian trong Spring Batch
+# Time-Range Partitioning in Spring Batch
 
-## 1. Tại sao chia dữ liệu theo thời gian?
+## 1. Why Partition Data by Time?
 
-Một hệ thống thanh toán nhận hàng chục triệu sự kiện mỗi ngày. Job đối soát phải đọc sự kiện trong khoảng từ 00:00 ngày hôm trước đến 00:00 ngày hôm nay, tính toán rồi lưu kết quả. Nếu một reader quét toàn bộ khoảng thời gian ấy trên một worker, thời gian hoàn tất bị giới hạn bởi khả năng đọc, xử lý và ghi của một execution.
+A payment system ingests tens of millions of events every day. A reconciliation job must read events from 00:00 yesterday to 00:00 today, compute results, and persist them. If a single reader scans that entire window on one worker, total runtime is bounded by the read, processing, and write throughput of a single execution.
 
-Khi dữ liệu có trường thời gian đáng tin cậy như `event_time`, `created_at` hoặc `ingested_at`, ta có thể chia workload thành **các cửa sổ thời gian không giao nhau**, ví dụ bốn khoảng sáu giờ. Mỗi cửa sổ được giao cho một `StepExecution`, đọc và checkpoint độc lập. Đây là **partition theo range thời gian** ở tầng Spring Batch.
+When records carry a reliable timestamp such as `event_time`, `created_at`, or `ingested_at`, you can split the workload into **non-overlapping time windows**, such as four 6-hour slices. Each window is assigned to its own `StepExecution`, reading and checkpointing independently. This is **time-range partitioning** at the Spring Batch layer.
 
 ~~~text
 Job input: [2026-11-25T00:00Z, 2026-11-26T00:00Z)
@@ -12,87 +12,87 @@ Job input: [2026-11-25T00:00Z, 2026-11-26T00:00Z)
 partition0: [00:00Z, 06:00Z)
 partition1: [06:00Z, 12:00Z)
 partition2: [12:00Z, 18:00Z)
-partition3: [18:00Z, 00:00Z ngày tiếp theo)
+partition3: [18:00Z, 00:00Z next day)
 ~~~
 
-Bài **“Partition theo range thời gian”** thuộc chương **Database scaling** của module `SPRING_BATCH_SCALING_OPERATIONS`. Mục tiêu module là mở rộng Spring Batch cho dữ liệu lớn bằng multi-threaded step, parallel steps, partitioning và mô hình phân tán, đồng thời đo nút thắt, bảo đảm thread safety, retry/restart và chọn kiến trúc phù hợp tài nguyên.
+This lesson, **"Time-Range Partitioning,"** belongs to the **Database scaling** chapter of the `SPRING_BATCH_SCALING_OPERATIONS` module. The module aims to scale Spring Batch for large datasets using multi-threaded steps, parallel steps, partitioning, and distributed architectures while profiling bottlenecks, ensuring thread safety, handling retries/restarts, and selecting resource-appropriate designs.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Thiết kế các khoảng **nửa mở** `[fromInclusive, toExclusive)` để không đọc trùng hay bỏ sót sự kiện ở ranh giới.
-- Viết `Partitioner` tạo `ExecutionContext` theo cửa sổ thời gian và reader `@StepScope` nhận đúng khoảng được giao.
-- Xử lý `Instant`, UTC, múi giờ địa phương và ngày có chuyển giờ mùa hè (DST).
-- Phân biệt partition **logic của Spring Batch** với partition **vật lý của database**.
-- Thiết kế snapshot, cutoff/watermark, xử lý late-arriving data và restart nhất quán.
-- Tối ưu SQL/index, chọn độ rộng cửa sổ theo phân bố dữ liệu và đo bottleneck trước khi tăng worker.
+- Design **half-open** intervals `[fromInclusive, toExclusive)` so boundary events are neither duplicated nor missed.
+- Implement a `Partitioner` producing time-window `ExecutionContext` entries and a `@StepScope` reader receiving its assigned range.
+- Handle `Instant`, UTC, local time zones, and Daylight Saving Time (DST) transition dates.
+- Distinguish Spring Batch **logical partitioning** from database **physical partitioning**.
+- Design snapshots, cutoffs/watermarks, late-arriving data handling, and consistent restarts.
+- Optimize SQL/indexes, choose window widths based on data distribution, and diagnose bottlenecks before adding workers.
 
-Các ví dụ Java chính sử dụng **Java 17+, Spring Batch 5.2.x** và PostgreSQL; khi dùng Spring Batch 6.x, cần đối chiếu import và API builder theo phiên bản. Ví dụ cấu hình được ghi rõ những nơi cần bổ sung bean hoặc tích hợp.
+The main Java examples use **Java 17+, Spring Batch 5.2.x**, and PostgreSQL; when targeting Spring Batch 6.x, verify imports and builder APIs against that version. Configuration snippets note where extra beans or wiring are required.
 
-## 2. Quy tắc quan trọng nhất: dùng khoảng nửa mở
+## 2. The Most Important Rule: Use Half-Open Intervals
 
-Mỗi partition sở hữu khoảng:
+Each partition owns the interval:
 
 \[
 W_i=[t_i,t_{i+1})
 \]
 
-Nghĩa là nhận sự kiện có timestamp **lớn hơn hoặc bằng đầu khoảng**, đồng thời **nhỏ hơn cuối khoảng**:
+That means accepting events whose timestamp is **greater than or equal to the start** and **strictly less than the end**:
 
 ~~~sql
 WHERE event_time >= :fromInclusive
   AND event_time <  :toExclusive
 ~~~
 
-Ví dụ một sự kiện có `event_time = 2026-11-25T06:00:00Z`:
+For example, an event with `event_time = 2026-11-25T06:00:00Z`:
 
-- Không thuộc cửa sổ `[00:00Z, 06:00Z)`.
-- Thuộc cửa sổ `[06:00Z, 12:00Z)`.
+- Does not belong to `[00:00Z, 06:00Z)`.
+- Belongs to `[06:00Z, 12:00Z)`.
 
-Nhờ đó, hai cửa sổ kề nhau **không giao nhau** và hợp của chúng phủ đúng khoảng tổng nếu có:
+Thus, adjacent windows are **disjoint**, and their union covers the entire target range seamlessly:
 
 \[
 t_0<t_1<\dots<t_n,\qquad
 \bigcup_{i=0}^{n-1}[t_i,t_{i+1})=[t_0,t_n)
 \]
 
-### Vì sao không dùng BETWEEN?
+### Why Not `BETWEEN`?
 
 ~~~sql
--- Dễ gây xử lý trùng nếu hai khoảng kề nhau dùng cùng mốc:
+-- Prone to duplicate processing if adjacent ranges share the same boundary:
 WHERE event_time BETWEEN :startTime AND :endTime
 
--- An toàn về ranh giới:
+-- Boundary-safe:
 WHERE event_time >= :startTime
   AND event_time < :endTime
 ~~~
 
-Trong SQL, `BETWEEN` bao gồm **cả hai đầu mút**. Nếu partition A kết thúc 06:00 và partition B bắt đầu 06:00, sự kiện tại đúng 06:00 có thể được đọc **hai lần**.
+In SQL, `BETWEEN` is **inclusive on both ends**. If partition A ends at 06:00 and partition B starts at 06:00, an event at exactly 06:00 would be read **twice**.
 
-Không nên sửa bằng cách lấy `endTime - 1 millisecond`: độ chính xác của timestamp trong PostgreSQL có thể tới microsecond, các database khác có kiểu/time precision khác, và ứng dụng có thể dùng nanosecond. **Đầu cuối loại trừ** là quy tắc đơn giản, nhất quán hơn.
+Do not work around this by subtracting `endTime - 1 millisecond`: PostgreSQL timestamps support microsecond precision, other databases have differing temporal precisions, and applications can use nanoseconds. **An exclusive upper bound** is simpler and universally consistent.
 
-### Điều kiện để không bỏ sót
+### Prerequisites for Zero Omissions
 
-Chỉ chia khoảng đúng chưa đủ. Phải chốt **thời điểm đầu và cuối của cả job**, nguồn dữ liệu không đổi bất ngờ khi đọc, mọi row cần xử lý đều có timestamp hợp lệ, và tất cả partition sử dụng cùng quy tắc múi giờ/kiểu dữ liệu.
+Splitting intervals cleanly is not enough by itself. You must also lock the **job-wide start and end bounds**, ensure the data source does not shift unexpectedly during reads, guarantee every eligible row has a valid timestamp, and apply consistent timezone/type handling across all partitions.
 
-## 3. Chọn cột thời gian nào để chia?
+## 3. Which Time Column Should You Partition By?
 
-Không phải timestamp nào cũng là một khóa partition tốt.
+Not every timestamp makes a good partition key.
 
-| Cột | Ý nghĩa | Lợi ích | Rủi ro |
+| Column | Meaning | Benefits | Risks |
 |---|---|---|---|
-| `event_time` | Thời điểm nghiệp vụ xảy ra | Phù hợp báo cáo theo ngày/giờ nghiệp vụ | Event đến muộn hoặc bị sửa thời gian |
-| `created_at` | Thời điểm row được tạo trong DB | Thường gần ổn định | Có thể khác thời gian sự kiện; import backfill có thời gian tạo mới |
-| `ingested_at` | Thời điểm ingestion ghi nhận | Thuận lợi xây watermark và incremental ETL | Không trùng lịch nghiệp vụ của event |
-| `updated_at` | Thời điểm cập nhật gần nhất | Phù hợp tác vụ đồng bộ thay đổi nếu có CDC/phiên bản | Dễ dịch chuyển giữa partition trong lúc xử lý |
-| `business_date` | Ngày hạch toán | Thuận tiện kế toán theo ngày | Không mang thời gian chính xác, lệ thuộc timezone/calendar |
+| `event_time` | Business occurrence timestamp | Suits business-day/hour reporting | Late arrivals or retroactively edited event timestamps |
+| `created_at` | Row insertion timestamp in DB | Usually near-immutable | May differ from event time; backfills receive new creation times |
+| `ingested_at` | Time recorded by ingestion | Convenient for watermarks and incremental ETL | Does not match business event schedule |
+| `updated_at` | Most recent update timestamp | Fits change-sync tasks with CDC/versioning | Easily shifts rows between partitions during processing |
+| `business_date` | Accounting/settlement date | Convenient for daily accounting | Lacks sub-day precision; depends on timezone/calendar |
 
-**Ưu tiên cột bất biến trong vòng đời một lần chạy.** Nếu worker vừa đọc row vừa cập nhật cột dùng làm điều kiện `WHERE`, những row còn lại có thể dịch chuyển khỏi tập kết quả, đặc biệt khi đọc bằng paging. Nếu nguồn dữ liệu có thể thay đổi, hãy chốt snapshot/version hoặc chuyển sang manifest bất biến.
+**Prefer a column that stays immutable during a run.** If workers update the same column used in the `WHERE` predicate while reading, remaining rows can shift out of the result set, especially with paging readers. If the source mutates concurrently, freeze a snapshot/version or use an immutable manifest.
 
-Trong ví dụ xuyên suốt, `event_time` là thời gian sự kiện theo UTC và `snapshot_id` là định danh tập đầu vào được **đóng băng trước khi job chạy**. `id` là khóa chính duy nhất. Đây là giả định quan trọng: chỉ thêm điều kiện `snapshot_id` mà nguồn vẫn tiếp tục append/edit cùng ID **không** tự tạo snapshot bất biến.
+Throughout our examples, `event_time` is a UTC event timestamp and `snapshot_id` identifies an input set **frozen before the job runs**. `id` is the unique primary key. This assumption matters: merely adding a `snapshot_id` filter while upstream keeps appending or mutating rows under the same ID does **not** magically create an immutable snapshot.
 
-## 4. Mô hình dữ liệu và chỉ mục PostgreSQL
+## 4. Data Model and PostgreSQL Indexing
 
-Giả sử nguồn đã được chuẩn bị thành tập dữ liệu theo snapshot:
+Assume the source is prepared as a snapshot-tagged dataset:
 
 ~~~sql
 CREATE TABLE business_events (
@@ -113,11 +113,11 @@ CREATE TABLE processed_events (
 );
 ~~~
 
-Chọn `TIMESTAMPTZ` để PostgreSQL so sánh theo **instant thực tế**; timezone hiển thị có thể khác nhau theo session nhưng giá trị được chuẩn hóa để so sánh. Ứng dụng truyền `Instant`/`OffsetDateTime` UTC vào prepared statement, không ghép chuỗi thời gian theo timezone của server.
+Use `TIMESTAMPTZ` so PostgreSQL compares **true instants**; display formatting may vary by session timezone, while comparisons remain normalized. The application binds UTC `Instant`/`OffsetDateTime` values via prepared statements instead of formatting local server timezone strings.
 
-Chỉ mục ghép `(snapshot_id, event_time, id)` phục vụ truy vấn lọc theo snapshot rồi quét dải thời gian và sắp thứ tự theo `event_time, id`. Thứ tự cột trong index là một giả thuyết cần **kiểm chứng với dữ liệu và query plan**: nếu workload thường lọc theo tenant, status hoặc có phân bố khác, chỉ mục phù hợp có thể khác.
+The composite index `(snapshot_id, event_time, id)` supports filtering by snapshot, scanning the time range, and ordering by `event_time, id`. Index column order is a hypothesis to **verify against real data and query plans**: if your workload also filters by tenant or status, or has different selectivity, the optimal index may differ.
 
-### Truy vấn chuẩn cho worker
+### Standard Worker Query
 
 ~~~sql
 SELECT id, snapshot_id, event_time, payload
@@ -128,11 +128,11 @@ WHERE snapshot_id = :snapshotId
 ORDER BY event_time ASC, id ASC;
 ~~~
 
-`ORDER BY event_time, id` là **thứ tự tổng xác định** vì `id` duy nhất, ngay cả khi hàng nghìn sự kiện có cùng timestamp. Nếu chỉ `ORDER BY event_time`, các sự kiện trùng timestamp có thể được trả theo thứ tự khác nhau giữa những lần đọc, gây rủi ro cho các kỹ thuật paging/checkpoint dựa trên vị trí.
+`ORDER BY event_time, id` establishes a **deterministic total order** because `id` is unique, even when thousands of events share the exact same timestamp. Sorting by `event_time` alone allows tied rows to return in arbitrary order across reads, breaking position-based paging and checkpoints.
 
-### Xem execution plan trước khi tăng số worker
+### Inspecting Execution Plans Before Scaling Workers
 
-Ví dụ với tham số đã được thay bằng literal khi kiểm tra thủ công:
+Example with literal parameters for manual inspection:
 
 ~~~sql
 EXPLAIN (ANALYZE, BUFFERS)
@@ -144,9 +144,9 @@ WHERE snapshot_id = 'snap-2026-11-25-v1'
 ORDER BY event_time, id;
 ~~~
 
-`EXPLAIN ANALYZE` **thực thi truy vấn** và có thể tạo tải; nên chạy trên staging hoặc trong thời điểm an toàn. Quan sát index/seq scan, số row thực, buffer hit/read, sort spill, latency và sự khác biệt giữa cửa sổ ít/nhiều sự kiện. Một index scan không mặc nhiên nhanh hơn sequential scan khi range chứa phần rất lớn của bảng.
+`EXPLAIN ANALYZE` **executes the query** and consumes resources; run it on staging or during a safe window. Inspect index vs. sequential scans, actual row counts, buffer hits/reads, sort spills, latency, and differences between sparse and dense windows. An index scan is not automatically faster than a sequential scan when a window covers a huge portion of the table.
 
-## 5. Kiến trúc partition theo thời gian của Spring Batch
+## 5. Spring Batch Time-Partitioning Architecture
 
 ~~~mermaid
 flowchart TD
@@ -155,7 +155,7 @@ flowchart TD
     P --> A["window_00000: [00:00Z,06:00Z)"]
     P --> B["window_00001: [06:00Z,12:00Z)"]
     P --> C["window_00002: [12:00Z,18:00Z)"]
-    P --> D["window_00003: [18:00Z,00:00Z hôm sau)"]
+    P --> D["window_00003: [18:00Z,00:00Z next day)"]
     A --> W1[Worker StepExecution A]
     B --> W2[Worker StepExecution B]
     C --> W3[Worker StepExecution C]
@@ -171,17 +171,17 @@ flowchart TD
     W4 --> R
 ~~~
 
-Ba đối tượng có trách nhiệm khác nhau:
+Three components carry distinct responsibilities:
 
-1. **`Partitioner`** chia thời gian và tạo `ExecutionContext` cho từng partition. Nó không cần giữ JDBC cursor hay xử lý record.
-2. **Worker `Step`** là định nghĩa xử lý dùng lại cho mọi partition. Reader `@StepScope` lấy `fromInclusive/toExclusive` từ context của **chính `StepExecution`**.
-3. **`PartitionHandler`** quyết định chạy worker executions tại đâu: thread trong JVM (local partitioning) hoặc qua middleware tới worker services (remote partitioning).
+1. **`Partitioner`** divides the time span and creates an `ExecutionContext` per partition. It does not hold JDBC cursors or process records.
+2. **Worker `Step`** is a reusable step definition shared across all partitions. Its `@StepScope` reader pulls `fromInclusive/toExclusive` from its **own `StepExecution`** context.
+3. **`PartitionHandler`** determines where worker executions run: threads in the same JVM (local partitioning) or via messaging middleware to worker services (remote partitioning).
 
-`gridSize` là gợi ý khi lập partition; nó **không tự tạo thread, pod hoặc connection**. Có thể có 48 partition nhưng chỉ 4 worker đang xử lý đồng thời.
+`gridSize` is a partitioning hint; it **does not itself spawn threads, pods, or connections**. You can have 48 partitions while only 4 workers execute concurrently.
 
-## 6. Triển khai TimeWindowPartitioner
+## 6. Implementing `TimeWindowPartitioner`
 
-Sử dụng `Instant` để biểu diễn ranh giới trên timeline UTC; `Duration` cho độ rộng cửa sổ cố định (ví dụ 6 giờ). Đặt tên partition **xác định**, không phụ thuộc thread hoặc thời điểm worker bắt đầu.
+Use `Instant` to represent boundaries on the UTC timeline and `Duration` for fixed window widths (such as 6 hours). Generate **deterministic** partition names independent of threads or worker start times.
 
 ~~~java
 import java.time.Duration;
@@ -221,8 +221,8 @@ public class TimeWindowPartitioner implements Partitioner {
             throw new IllegalArgumentException("gridSize must be positive");
         }
 
-        // gridSize điều khiển mức concurrency ở cấu hình handler;
-        // với fixed-duration partition, số cửa sổ do khoảng thời gian quyết định.
+        // gridSize controls concurrency in the handler configuration;
+        // with fixed-duration partitioning, the time span determines the window count.
         Map<String, ExecutionContext> partitions = new LinkedHashMap<>();
         Instant cursor = startInclusive;
         int index = 0;
@@ -250,7 +250,7 @@ public class TimeWindowPartitioner implements Partitioner {
 }
 ~~~
 
-Ví dụ gọi:
+Example usage:
 
 ~~~java
 TimeWindowPartitioner p = new TimeWindowPartitioner(
@@ -259,24 +259,24 @@ TimeWindowPartitioner p = new TimeWindowPartitioner(
         Duration.ofHours(6));
 
 Map<String, ExecutionContext> plan = p.partition(4);
-// Có 4 entry: window_00000 ... window_00003.
+// Produces 4 entries: window_00000 ... window_00003.
 ~~~
 
-### Những lựa chọn có chủ đích trong ví dụ
+### Intentional Design Choices in This Example
 
-- `Instant`/ISO-8601 UTC giúp tránh giải thích sai timestamp theo múi giờ mặc định của JVM.
-- Class `TimeWindowPartitioner` không khai báo `final` vì phần cấu hình minh họa bên dưới dùng `@StepScope` với scoped proxy kiểu class; proxy cần có khả năng tạo subclass của target. Nếu chỉ sử dụng singleton partitioner với input cố định, ràng buộc proxy này không còn cần thiết.
-- `[start,end)` bảo đảm mỗi mốc thời gian được gán tối đa một cửa sổ; cửa sổ cuối có thể ngắn hơn `windowWidth`.
-- `String.format("window_%05d", index)` tạo tên partition ổn định nếu **cùng input, độ rộng và thuật toán** được giữ nguyên khi restart.
-- Dùng `LinkedHashMap` giúp thứ tự tạo plan rõ ràng, **không** cam kết worker chạy theo thứ tự này.
-- Giới hạn 10.000 cửa sổ là guard minh họa, không phải giới hạn của Spring Batch.
-- `gridSize` không dùng để đổi thời lượng: một plan gồm N cửa sổ có thể được chạy bởi ít hơn N thread/worker.
+- `Instant`/ISO-8601 UTC prevents timestamp misinterpretation based on the JVM's default timezone.
+- `TimeWindowPartitioner` is not declared `final` because the configuration snippet below uses `@StepScope` with class-based scoped proxies, which require subclassing the target. If you use a singleton partitioner with fixed inputs, this proxy constraint does not apply.
+- `[start, end)` guarantees every instant maps to at most one window; the final window may be shorter than `windowWidth`.
+- `String.format("window_%05d", index)` yields stable partition names as long as **the same input, width, and algorithm** are preserved on restart.
+- `LinkedHashMap` keeps plan creation order clear, though it does **not** guarantee workers execute in that order.
+- The 10,000-window limit is an illustrative guard, not a Spring Batch limit.
+- `gridSize` does not alter duration: a plan of N windows can be executed by fewer than N threads or workers.
 
-**Lưu ý kỹ thuật:** `Instant.plus(Duration)` có thể ném exception nếu cộng vượt miền thời gian mà Java hỗ trợ; cần giới hạn job time range hợp lý ngay từ API/scheduler. Không truyền một job có thời lượng vô hạn hoặc khoảng 1 giây cho tập dữ liệu kéo dài nhiều thập kỷ.
+**Technical note:** `Instant.plus(Duration)` throws an exception if it overflows Java's supported instant range; validate reasonable job time ranges at your API/scheduler boundary. Never pass an unbounded range or a 1-second window across multi-decade data.
 
-### Cấp ranh giới từ JobParameters mà không hardcode
+### Supplying Boundaries from `JobParameters` Without Hardcoding
 
-Trong ứng dụng thực tế, manager nhận `fromUtc`, `toUtc`, `snapshotId` từ `JobParameters`. Vì các tham số chỉ có khi job chạy, có thể tạo partitioner theo step scope:
+In production, the manager receives `fromUtc`, `toUtc`, and `snapshotId` from `JobParameters`. Because parameters are only resolved at runtime, you can declare the partitioner as step-scoped:
 
 ~~~java
 import java.time.Duration;
@@ -285,7 +285,7 @@ import org.springframework.batch.core.configuration.annotation.StepScope;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 
-// Method thuộc class @Configuration của manager:
+// Method inside the manager's @Configuration class:
 @Bean
 @StepScope
 public TimeWindowPartitioner timeWindowPartitioner(
@@ -302,13 +302,13 @@ public TimeWindowPartitioner timeWindowPartitioner(
 }
 ~~~
 
-`snapshotId` được reader lấy trực tiếp từ job parameters; nó phải xác định một dataset đã được chốt. Khi khởi chạy job, nên dùng identifying parameters phù hợp để restart tham chiếu **cùng `JobInstance`**, tránh dùng `run.id` mới nếu mục tiêu là khôi phục execution bị lỗi.
+`snapshotId` is read directly by the reader from job parameters; it must identify a finalized dataset. When launching jobs, choose identifying parameters carefully so restarts reference **the same `JobInstance`**, avoiding fresh `run.id` values when your intent is to recover a failed execution.
 
-## 7. Worker reader @StepScope theo range thời gian
+## 7. `@StepScope` Worker Reader for Time Ranges
 
-`JdbcCursorItemReader` có trạng thái mutable: JDBC cursor, vị trí đọc và checkpoint. Không chia sẻ một instance singleton giữa nhiều partition. `@StepScope` tạo target reader riêng theo `StepExecution`; các dependency singleton như `DataSource` vẫn có thể chia sẻ theo contract thread-safe của pool.
+`JdbcCursorItemReader` holds mutable state: the JDBC cursor, read position, and checkpoint. Never share a singleton instance across partitions. `@StepScope` instantiates a separate target reader per `StepExecution`, while singleton dependencies like `DataSource` can be safely shared per the pool's thread-safety contract.
 
-### Một cấu hình reader cụ thể (Spring Batch 5.2.x)
+### Concrete Reader Configuration (Spring Batch 5.2.x)
 
 ~~~java
 import java.time.Instant;
@@ -378,13 +378,13 @@ public class TimeWindowReaderConfiguration {
 }
 ~~~
 
-Với PostgreSQL JDBC driver hiện đại, `OffsetDateTime` là lựa chọn phù hợp cho `TIMESTAMPTZ`; cần kiểm thử binder và extraction với **driver/database thực tế**. Với database/driver khác, kiểu truyền tham số timestamp có thể cần điều chỉnh. Không chuyển một chuỗi thời gian local mơ hồ thành `java.sql.Timestamp` mà không xác định timezone.
+With modern PostgreSQL JDBC drivers, `OffsetDateTime` pairs cleanly with `TIMESTAMPTZ`; always verify parameter binding and column extraction against your **actual driver and database**. Other databases/drivers may require different timestamp parameter types. Never convert an ambiguous local timestamp string into `java.sql.Timestamp` without an explicit timezone.
 
-**Kiểu trả về bean là `JdbcCursorItemReader<Event>`**, để lifecycle `ItemStream.open/update/close` được framework nhận diện qua scoped proxy. `.name("timeWindowEventReader")` giữ key checkpoint ổn định; nhiều partition dùng cùng tên reader vẫn có context khác nhau vì mỗi partition có `StepExecution` riêng.
+**The bean return type is `JdbcCursorItemReader<Event>`** so the framework recognizes the `ItemStream.open/update/close` lifecycle through the scoped proxy. `.name("timeWindowEventReader")` keeps the checkpoint key stable; multiple partitions sharing the same reader name still maintain separate contexts because each partition runs in its own `StepExecution`.
 
-### Một worker step và writer idempotent
+### Worker Step and Idempotent Writer
 
-Writer mẫu dùng PostgreSQL để mỗi `(snapshot_id,event_id)` được ghi tối đa một row:
+The sample writer uses PostgreSQL to guarantee each `(snapshot_id, event_id)` is written at most once:
 
 ~~~java
 import javax.sql.DataSource;
@@ -436,16 +436,16 @@ public class TimeWindowWorkerConfiguration {
 }
 ~~~
 
-`Event` là record package-private đã định nghĩa trong ví dụ reader; khi chia thành nhiều file Java, đặt record ở package dùng chung (hoặc khai báo `public` trong tệp `Event.java` riêng) và import đúng. `assertUpdates(false)` cần thiết trong ví dụ vì `ON CONFLICT DO NOTHING` có thể cập nhật 0 row cho bản ghi đã tồn tại; nếu không, một số cấu hình writer mặc định kiểm tra row update count và có thể báo lỗi. **Không dùng `DO NOTHING` để che dữ liệu khác nhau dưới cùng business key**: nếu business logic cần cập nhật lại kết quả, phải thiết kế version/checksum/upsert được kiểm soát.
+`Event` is the package-private record defined in the reader example; when splitting across multiple packages, place the record in a shared package (or declare it `public` in its own `Event.java` file) and import it. `assertUpdates(false)` is needed here because `ON CONFLICT DO NOTHING` may update 0 rows for an existing record; otherwise, default writer assertions checking updated row counts would throw an exception. **Do not use `DO NOTHING` to silently mask differing payloads under the same business key**: if business logic requires updating existing results, design controlled versioning, checksums, or explicit upserts.
 
-Nếu worker vừa ghi vào DB vừa gửi message ra broker hoặc gọi API, tính idempotent của phép insert này **không** làm side effect ngoài transaction tự động idempotent. Cần transactional outbox, idempotency key hoặc downstream dedupe.
+If a worker writes to the DB and also publishes broker messages or calls external APIs, DB insert idempotency does **not** automatically make external side effects idempotent. Use a transactional outbox, idempotency keys, or downstream deduplication.
 
-### Manager step: mô hình wiring local partitioning
+### Manager Step: Local Partitioning Wiring Pattern
 
-Với Spring Batch 5.2.x, cấu hình local partitioning có thể theo mẫu:
+In Spring Batch 5.2.x, local partitioning can be wired as follows:
 
 ~~~java
-// Trong class @Configuration của manager:
+// Inside the manager's @Configuration class:
 @Bean
 public Step timeWindowManagerStep(
         JobRepository repository,
@@ -462,13 +462,13 @@ public Step timeWindowManagerStep(
 }
 ~~~
 
-Ví dụ trên **lược bỏ import và cấu hình `TaskExecutor`**; cần cấp executor có giới hạn thread/queue và các dependency theo project. Số partition thực do `TimeWindowPartitioner.partition(...)` trả về, còn executor giới hạn những partition thực thi đồng thời. Với remote partitioning, thay `PartitionHandler`/messaging để gửi mỗi `StepExecution` tới worker process; **hợp đồng cửa sổ thời gian và reader không thay đổi**.
+The snippet above **omits imports and the `TaskExecutor` bean**; provide a bounded thread/queue executor and project dependencies. Actual partition count comes from `TimeWindowPartitioner.partition(...)`, while the executor caps concurrent executions. For remote partitioning, swap in a messaging-backed `PartitionHandler` to dispatch each `StepExecution` to worker processes; **the time-window and reader contract remains unchanged**.
 
-## 8. Timezone, DST và ngày nghiệp vụ
+## 8. Timezones, DST, and Business Dates
 
-Nếu job xử lý dữ liệu theo **UTC duration** (ví dụ mỗi 6 giờ trên timeline), `Instant` và `Duration.ofHours(6)` là lựa chọn thẳng. Nhưng nếu yêu cầu là “mỗi ngày nghiệp vụ theo giờ địa phương”, **không mặc định một ngày dài 24 giờ**.
+If a job processes data by **UTC duration** (e.g., every 6 hours on the timeline), `Instant` and `Duration.ofHours(6)` are straightforward. However, if the requirement is "each business day in local time," **never assume a day is 24 hours long**.
 
-### Đổi một ngày địa phương thành range UTC
+### Converting a Local Business Day to a UTC Range
 
 ~~~java
 import java.time.Duration;
@@ -486,47 +486,47 @@ Instant toUtc =
                 .atStartOfDay(businessZone).toInstant();
 
 long hours = Duration.between(fromUtc, toUtc).toHours();
-// 23 giờ trong ngày chuyển sang daylight saving ở New York.
+// 23 hours on the daylight saving spring-forward day in New York.
 ~~~
 
-Vào ngày chuyển khỏi giờ mùa hè, một ngày địa phương có thể dài **25 giờ**. Dùng `localDate.atStartOfDay(zone)` và **ngày tiếp theo** để tính hai đầu UTC; không cộng cố định `Duration.ofDays(1)` nếu yêu cầu là ngày lịch theo vùng có DST.
+On a fall-back DST transition day, a local day can be **25 hours** long. Always use `localDate.atStartOfDay(zone)` and **the next calendar date** to compute both UTC endpoints; never add a fixed `Duration.ofDays(1)` when the contract specifies local calendar days in a DST-observing zone.
 
-Đối với Việt Nam, ví dụ `Asia/Ho_Chi_Minh` không dùng DST hiện hành, nhưng hệ thống đa quốc gia vẫn phải xét lịch sử timezone và chính sách timezone tương ứng. Tránh dùng `ZoneId.systemDefault()` vì mỗi pod có thể có cấu hình timezone khác nhau.
+For Vietnam, `Asia/Ho_Chi_Minh` does not currently observe DST, yet multinational systems must still account for timezone histories and regional policies. Avoid `ZoneId.systemDefault()`, as different pods may have different system timezones.
 
-### Những lỗi chuyển thời gian phổ biến
+### Common Time-Conversion Pitfalls
 
-| Lỗi | Hậu quả | Cách tránh |
+| Mistake | Consequence | Prevention |
 |---|---|---|
-| Dùng `LocalDateTime` không có zone làm cursor | Cùng chuỗi giờ có thể tương ứng nhiều instant, đặc biệt khi DST fallback | Chuyển sang `Instant` theo business zone ngay từ đầu |
-| Cộng 24 giờ để lấy ngày lịch trong vùng DST | Bỏ hoặc thêm một giờ dữ liệu | Lấy đầu ngày địa phương kế tiếp rồi đổi UTC |
-| Dùng `BETWEEN` trên hai range kề nhau | Double-count tại timestamp ranh giới | Dùng `>= from` và `< to` |
-| Ép timestamp xuống giây hoặc millisecond | Trùng/thiếu tại phần thập phân | Dùng kiểu JDBC/timestamp cùng độ chính xác phù hợp |
-| Truyền timestamp string không kèm zone | Phụ thuộc timezone session DB/worker | Dùng `Instant` hoặc `OffsetDateTime` rõ UTC |
-| Giả định `event_time` luôn đáng tin | Late events/clock skew lọt khỏi lần quét | Dùng watermark và chính sách backfill |
+| Using zone-less `LocalDateTime` as a cursor | Same wall-clock time maps to two instants during DST fall-back | Convert to `Instant` using the business zone up front |
+| Adding 24 hours for a local calendar day under DST | Skips or duplicates one hour of data | Compute start of next local date and convert to UTC |
+| Using `BETWEEN` across adjacent ranges | Double-counts events right on the boundary | Use `>= from` and `< to` |
+| Truncating timestamps to seconds or milliseconds | Duplicates/misses sub-second events | Match JDBC/timestamp types to column precision |
+| Passing timezone-less timestamp strings | Depends on DB/worker session timezone | Pass `Instant` or UTC `OffsetDateTime` explicitly |
+| Assuming `event_time` is always punctual | Late events/clock skew escape the scan | Use watermarks and a backfill policy |
 
-### Nếu cần một partition theo ngày thay vì theo giờ
+### When Daily Partitions Are Needed Instead of Hourly Ones
 
-Không sử dụng cố định `Duration.ofDays(1)` cho lịch địa phương. Có thể lập các cặp `LocalDate` liên tiếp theo `ZoneId`, chuyển **hai đầu mỗi ngày** sang `Instant` và lưu mỗi khoảng `[fromUtc,toUtc)`. Khi restart, giữ nguyên version timezone rules hoặc lưu hẳn ranh giới UTC đã tính trong manifest.
+Never use fixed `Duration.ofDays(1)` for local calendars. Generate pairs of consecutive `LocalDate` values in `ZoneId`, convert **both endpoints of each day** to `Instant`, and store each `[fromUtc, toUtc)` interval. Across restarts, keep tzdata versions consistent or persist the resolved UTC boundaries directly in a manifest.
 
-## 9. Late arrivals, cutoff và watermark
+## 9. Late Arrivals, Cutoffs, and Watermarks
 
-Một sự kiện có `event_time = 10:00` có thể chỉ được ingest lúc `13:00` do mạng chậm. Nếu job chạy lúc 11:00, quét `event_time < 11:00`, sự kiện này **chưa tồn tại trong DB** nên không được đọc. Nó xuất hiện sau khi job đã hoàn tất, dù timestamp của nó nằm trong range đã xử lý.
+An event with `event_time = 10:00` may only be ingested at `13:00` due to network delays. If a job runs at 11:00 scanning `event_time < 11:00`, that event **does not exist in the DB yet** and will not be read. It arrives after the job finishes, even though its timestamp falls within the processed range.
 
-Đây là vấn đề **late-arriving data**, không phải lỗi thuật toán `Partitioner`.
+This is a **late-arriving data** problem, not a `Partitioner` bug.
 
-### Những chiến lược xử lý
+### Mitigation Strategies
 
-1. **Freeze snapshot:** trước khi chạy, chốt dataset/version và tạo manifest. Job chỉ đọc tập đầu vào cố định; batch sau xử lý sự kiện mới.
-2. **Event-time watermark:** chỉ coi khoảng thời gian đủ “ổn định” sau một độ trễ chờ, ví dụ xử lý đến `maxObservedEventTime - allowedLateness` theo quy ước của nguồn. Watermark là một **đảm bảo của hệ thống dữ liệu** cần được kiểm chứng; không phải cứ trừ 2 giờ là mọi late event đã được bao phủ.
-3. **Ingestion-time cutoff:** cắt theo `ingested_at` để đảm bảo dữ liệu đã tới hệ thống, rồi tổng hợp kết quả theo `event_time`/ngày nghiệp vụ.
-4. **Reprocessing/backfill có kiểm soát:** chạy lại cửa sổ cũ sau khi event đến muộn; dùng output idempotent/versioned để tránh nhân đôi.
-5. **CDC hoặc event log:** dùng offset/transaction ID bất biến để theo dõi thay đổi, thay vì giả định một truy vấn theo thời gian là đủ mọi cập nhật.
+1. **Freeze snapshot:** before running, finalize the dataset/version and build a manifest. The job reads only that fixed input set; subsequent batches pick up new events.
+2. **Event-time watermark:** treat a time window as settled only after a safety lag, such as processing up to `maxObservedEventTime - allowedLateness` per upstream guarantees. A watermark is a **data-pipeline guarantee** that must be verified; subtracting 2 hours blindly does not guarantee all late events are covered.
+3. **Ingestion-time cutoff:** slice reads by `ingested_at` to ensure rows have arrived, then aggregate downstream by `event_time` or business date.
+4. **Controlled reprocessing/backfill:** re-run prior windows when late events arrive, relying on idempotent/versioned outputs to avoid duplication.
+5. **CDC or event log:** consume immutable offsets/transaction IDs for changes rather than assuming a single time-window query catches every update.
 
-**Không dùng `MAX(event_time)` đơn lẻ như bằng chứng không còn late events.** Một nguồn có thể gửi sự kiện rất cũ sau hàng giờ hoặc ngày. SLA lateness và logic bù dữ liệu phải là một phần của contract với upstream.
+**Never treat `MAX(event_time)` alone as proof that no late events remain.** Upstream sources can deliver delayed events hours or days later. Lateness SLAs and backfill behavior must be part of your upstream contract.
 
-### Chốt đầu vào theo JobParameters
+### Locking Inputs via `JobParameters`
 
-Ví dụ một job launch với:
+Example job launch parameters:
 
 ~~~text
 fromUtc    = "2026-11-25T00:00:00Z"
@@ -534,68 +534,68 @@ toUtc      = "2026-11-26T00:00:00Z"
 snapshotId = "snap-2026-11-25-v1"
 ~~~
 
-Những identifying parameters này cần gắn với **cùng tập dữ liệu** khi restart. `snapshotId` chỉ hữu ích nếu snapshot đó thực sự bất biến hoặc có version rõ; không dùng một tên logic có thể trỏ sang dữ liệu khác vào ngày hôm sau.
+These identifying parameters must map to **the exact same dataset** on restart. `snapshotId` is only reliable if that snapshot is genuinely immutable or explicitly versioned; never use a mutable logical alias that could point to different rows the next day.
 
-Nếu là workload liên tục, nên ghi lại watermark/offset **sau khi kết quả cửa sổ trước đã commit** theo thiết kế transaction thích hợp. Không chỉ lưu “đã đến giờ 12:00” rồi bỏ qua việc xác minh cửa sổ trước có thực sự hoàn tất.
+For continuous workloads, persist the watermark/offset **only after the prior window's output commits** using proper transaction boundaries. Never advance a watermark simply because "the clock reached 12:00" without confirming the prior window completed.
 
-## 10. Checkpoint, restart và tính nhất quán
+## 10. Checkpointing, Restart, and Consistency
 
-Partitioning giúp mỗi cửa sổ có `StepExecutionContext` và checkpoint riêng, nhưng restart vẫn có thể sai nếu plan bị tạo lại khác hoặc input thay đổi.
+Partitioning gives each window its own `StepExecutionContext` and checkpoint, yet restarts can still corrupt results if the plan changes or inputs shift.
 
-### Kịch bản bình thường
+### Normal Recovery Flow
 
 ~~~text
 window_00000 [00:00,06:00): COMPLETED
 window_00001 [06:00,12:00): COMPLETED
-window_00002 [12:00,18:00): FAILED ở chunk thứ 20
+window_00002 [12:00,18:00): FAILED at chunk 20
 window_00003 [18:00,24:00): COMPLETED
 
-Restart cùng JobInstance:
-  -> framework kiểm tra metadata partition
-  -> các partition đã hoàn tất thường không cần chạy lại
-  -> partition lỗi tiếp tục theo checkpoint nếu reader/step restartable
+Restarting the same JobInstance:
+  -> framework inspects partition metadata
+  -> completed partitions typically do not re-run
+  -> failed partition resumes from checkpoint if reader/step is restartable
 ~~~
 
-Điều này phụ thuộc version/config và trạng thái thực tế trong `JobRepository`; không nên tự thao tác `BATCH_STEP_EXECUTION` bằng SQL để thay status.
+Exact behavior depends on your Spring Batch version, configuration, and `JobRepository` state; never manually edit `BATCH_STEP_EXECUTION` via SQL to force status transitions.
 
-### Các bất biến phải giữ qua restart
+### Invariants to Preserve Across Restarts
 
-- **Cùng identifying `JobParameters`:** `fromUtc`, `toUtc`, `snapshotId` (nếu nhận diện job instance) phải nhất quán. Tự sinh `run.id` mới có thể tạo instance khác.
-- **Partition names và ranh giới ổn định:** không đổi `windowWidth` hay thuật toán chia trong cùng job instance sau khi một số partition đã commit.
-- **Input bất biến:** bản ghi không bị thêm/xóa/đổi `event_time`/`snapshot_id` hoặc thay payload làm checkpoint trở nên vô nghĩa.
-- **Thứ tự đọc ổn định:** `ORDER BY event_time, id`; với JDBC paging/keyset, sort key phải ổn định và đủ duy nhất.
-- **`ItemStream` lifecycle:** có `open/update/close`, `saveState(true)` và tên reader nhất quán giữa các lần chạy.
-- **Writer idempotent:** mọi side effect cần có chiến lược thực thi lại an toàn.
-- **Không đồng thời chạy cùng một execution ở hai worker:** broker redelivery/manager restart có thể gây duplicate dispatch nếu không kiểm soát.
+- **Identical identifying `JobParameters`:** `fromUtc`, `toUtc`, and `snapshotId` (if identifying) must stay consistent. Generating a new `run.id` creates a new `JobInstance`.
+- **Stable partition names and boundaries:** never alter `windowWidth` or splitting logic within the same `JobInstance` once any partition has committed.
+- **Immutable input:** rows must not be inserted, deleted, or modified in `event_time`/`snapshot_id` or payload in ways that invalidate checkpoints.
+- **Deterministic read order:** `ORDER BY event_time, id`; for JDBC paging/keyset readers, sort keys must be stable and unique.
+- **`ItemStream` lifecycle:** `open/update/close` must work properly, with `saveState(true)` and consistent reader names across runs.
+- **Idempotent writer:** all side effects must tolerate re-execution safely.
+- **No concurrent execution of the same partition:** broker redeliveries or manager restarts can trigger duplicate dispatches if unguarded.
 
-**ExecutionContext không phải một distributed lock.** Nó lưu metadata và checkpoint; cần transaction, unique constraint, idempotency key hoặc lease/fencing khi nhiều process có thể cùng tác động lên một tài nguyên.
+**`ExecutionContext` is not a distributed lock.** It stores metadata and checkpoints; you still need transactions, unique constraints, idempotency keys, or leases/fencing when multiple processes can touch shared resources.
 
-### Vì sao chỉ đếm tổng record có thể đánh lừa?
+### Why Total Record Counts Can Mislead
 
-Nếu partition A ghi trùng một ID và partition B bỏ sót một ID, tổng `writeCount` có thể vẫn đúng. Cần đối soát **tập khóa nghiệp vụ** hoặc checksum theo partition, ví dụ số ID độc nhất, không chỉ cộng `readCount`/`writeCount`.
+If partition A writes a duplicate ID while partition B drops an ID, total `writeCount` can still match expectations. Reconcile **business key sets** or per-partition checksums (such as distinct ID counts), not just aggregate `readCount`/`writeCount`.
 
-### Reader cursor so với paging
+### Cursor vs. Paging Readers
 
-`JdbcCursorItemReader` trong ví dụ giữ JDBC cursor trong quá trình step, có thể kéo dài vòng đời kết nối. Với workload lớn, cân nhắc `JdbcPagingItemReader` để đọc theo trang có thứ tự ổn định hoặc thiết kế keyset pagination. Nhưng:
+`JdbcCursorItemReader` in our example holds a JDBC cursor open throughout the step, extending connection lifetimes. For large workloads, consider `JdbcPagingItemReader` for stably ordered page reads or custom keyset pagination. Keep in mind:
 
-- Paging chỉ restart được đáng tin khi **sort keys ổn định/duy nhất** và dataset không dịch chuyển.
-- Offset pagination trên bảng đang bị insert/update/delete có thể bỏ hoặc đọc lại record.
-- Keyset pagination theo `(event_time,id)` có thể ổn định hơn cho quét tiến về phía trước, nhưng vẫn cần snapshot/cutoff và checkpoint của key cuối.
-- Đừng thay reader implementation giữa hai lần chạy của một job instance mà không kiểm tra migration checkpoint.
+- Paging restarts reliably only when **sort keys are stable and unique** and the dataset does not shift.
+- Offset pagination on tables undergoing inserts/updates/deletes can skip or re-read records.
+- Keyset pagination on `(event_time, id)` is typically more stable for forward scans, though it still requires a snapshot/cutoff and checkpointing the last seen key.
+- Never swap reader implementations mid-way between runs of the same `JobInstance` without validating checkpoint compatibility.
 
-## 11. Partition Spring Batch khác partition vật lý trong database
+## 11. Spring Batch Partitioning vs. Physical Database Partitioning
 
-Hai khái niệm có chữ “partition” nhưng **độc lập**:
+Both concepts share the word "partition," yet they are **orthogonal**:
 
-| Thuộc tính | **Spring Batch partitioning** | **Database table partitioning** |
+| Aspect | **Spring Batch partitioning** | **Database table partitioning** |
 |---|---|---|
-| Chia cái gì? | Workload/`StepExecution` | Dữ liệu vật lý của bảng |
-| Ai quyết định? | `Partitioner` và manager step | DDL/table layout/planner DB |
-| Lợi ích chính | Xử lý song song và restart theo đơn vị công việc | Partition pruning, quản lý retention, index/storage per partition |
-| Số phần | Theo plan batch, có thể vài chục/nhìn workload | Theo tháng/ngày/tenant và chiến lược DBA |
-| Có buộc dùng cùng nhau? | Không | Không |
+| What is split? | Workload / `StepExecution` | Physical table storage |
+| Who controls it? | `Partitioner` and manager step | DDL / table layout / DB planner |
+| Primary benefit | Parallel execution and per-slice restart | Partition pruning, retention management, per-partition indexes/storage |
+| Partition count | Driven by batch plan (dozens, depending on workload) | Driven by month/day/tenant and DBA strategy |
+| Required to use together? | No | No |
 
-Ví dụ PostgreSQL table partition theo tháng:
+Example of monthly PostgreSQL table partitioning:
 
 ~~~sql
 CREATE TABLE business_events_native (
@@ -614,34 +614,34 @@ CREATE INDEX idx_events_native_snapshot_time_id
     ON business_events_native (snapshot_id, event_time, id);
 ~~~
 
-Đây là **ví dụ riêng** cho native partitioning, không yêu cầu thay bảng `business_events` ở phần đầu. Trong PostgreSQL, unique/primary key của bảng partitioned có giới hạn liên quan tới partition key; không thể đơn giản tuyên bố `PRIMARY KEY(id)` trên mọi layout partition mà không xét khóa phân vùng. Cần thiết kế khóa, retention và default partition theo dữ liệu thực tế.
+This is a **separate example** illustrating native partitioning; it does not require replacing `business_events` from earlier sections. In PostgreSQL, unique/primary keys on partitioned tables carry constraints tied to the partition key; you cannot simply declare `PRIMARY KEY(id)` on arbitrary partition layouts without including the partition key. Design keys, retention, and default partitions around real data requirements.
 
-**Partition pruning** giúp planner loại bỏ các table partition ngoài khoảng thời gian được truy vấn, nếu điều kiện `event_time` và metadata partition cho phép. Nhưng dù DB có partition theo tháng, Spring Batch vẫn có thể tạo cửa sổ 6 giờ để scale xử lý trong một tháng. Ngược lại, một table thường có index tốt vẫn có thể được đọc bởi nhiều worker batch theo các cửa sổ không giao nhau.
+**Partition pruning** lets the query planner skip physical partitions outside the queried `event_time` range when predicates and metadata align. Even if a table is physically partitioned by month, Spring Batch can still split a month into 6-hour windows to parallelize processing. Conversely, an unpartitioned but well-indexed table can still be read concurrently by multiple batch workers across non-overlapping time windows.
 
-Không tạo hàng chục nghìn table partitions chỉ vì batch có hàng chục nghìn StepExecutions: số partition vật lý lớn có chi phí planning, catalog, maintenance riêng.
+Do not create tens of thousands of physical table partitions just because your batch job creates tens of thousands of `StepExecution` slices: excessive physical partitions carry planning, catalog, and maintenance overhead.
 
-## 12. Chọn độ rộng cửa sổ và xử lý partition skew
+## 12. Choosing Window Width and Handling Partition Skew
 
-Giả sử 24 giờ dữ liệu có phân bố:
+Suppose 24 hours of data have the following distribution:
 
-| Cửa sổ 6 giờ | Số sự kiện | Thời gian xử lý minh họa |
+| 6-hour window | Event count | Illustrative duration |
 |---|---:|---:|
-| 00:00–06:00 UTC | 0,8 triệu | 4 phút |
-| 06:00–12:00 UTC | 1,2 triệu | 6 phút |
-| 12:00–18:00 UTC | 8,0 triệu | 32 phút |
-| 18:00–24:00 UTC | 2,0 triệu | 10 phút |
+| 00:00–06:00 UTC | 0.8 million | 4 minutes |
+| 06:00–12:00 UTC | 1.2 million | 6 minutes |
+| 12:00–18:00 UTC | 8.0 million | 32 minutes |
+| 18:00–24:00 UTC | 2.0 million | 10 minutes |
 
-Dù có 4 worker, job vẫn đợi partition nặng nhất gần **32 phút** (chưa kể overhead), thay vì lý tưởng 13 phút. Đây là **partition skew**, không phải lỗi Spring Batch.
+Even with 4 workers, the job still waits nearly **32 minutes** (plus overhead) for the heaviest partition instead of an ideal 13 minutes. This is **partition skew**, not a Spring Batch defect.
 
-### Ba chiến lược cân tải
+### Three Load-Balancing Strategies
 
-1. **Fixed duration:** mỗi cửa sổ 1/3/6 giờ. Đơn giản, dễ restart; phù hợp phân bố khá đều.
-2. **Adaptive boundaries:** dùng histogram hoặc count theo giờ trong snapshot để chọn ranh giới khác nhau sao cho số record/chi phí gần đồng đều. Cần lưu **manifest các ranh giới đã chọn** để restart không chia lại.
-3. **Hai chiều:** chia theo thời gian và thêm `hash(id)`/tenant/bucket khi một giờ quá nóng. Khi ấy mỗi partition có cả `[from,to)` và `bucketId`; bảo đảm các bucket độc lập và bao phủ toàn tập.
+1. **Fixed duration:** fixed 1/3/6-hour windows. Simple and restart-friendly; works well for fairly uniform traffic.
+2. **Adaptive boundaries:** use histograms or hourly counts from the snapshot to pick unequal time bounds so record counts or costs are balanced. You must persist a **manifest of chosen boundaries** so restarts do not re-slice the ranges.
+3. **Two-dimensional splitting:** split by time plus `hash(id)`/tenant/bucket when a single hour is too hot. Each partition then carries both `[from, to)` and `bucketId`; ensure buckets are disjoint and cover the full set.
 
-Không tự đổi `gridSize` hoặc độ rộng cửa sổ giữa restart chỉ vì máy mới có nhiều CPU hơn; việc thay plan có thể làm mất liên hệ với các checkpoint của partition đã chạy.
+Never change `gridSize` or window width across restarts just because a new host has more CPUs; changing the plan breaks alignment with checkpoints from completed partitions.
 
-### Ví dụ kết hợp thời gian và hash
+### Example Combining Time and Hash Buckets
 
 ~~~sql
 SELECT id, snapshot_id, event_time, payload
@@ -653,18 +653,18 @@ WHERE snapshot_id = :snapshotId
 ORDER BY event_time, id;
 ~~~
 
-Điều kiện bucket chỉ minh họa một công thức xác định cho ID không âm; trong SQL PostgreSQL, `mod` của số âm có quy tắc phần dư có dấu, nên cần chuẩn hóa nếu khóa có thể âm. Một biểu thức `MOD(id, bucketCount)` thường **khó tận dụng btree index thông thường**, nên cần đo plan hoặc dùng hash bucket đã materialize/index. Không đổi `bucketCount` giữa restart cùng job instance.
+The bucket predicate illustrates a deterministic formula for non-negative IDs; in PostgreSQL SQL, `mod` on negative numbers follows signed remainder rules, so normalize if keys can be negative. Expressions like `MOD(id, bucketCount)` typically **cannot use standard B-tree indexes efficiently**, so profile the query plan or use a materialized/indexed bucket column. Never alter `bucketCount` between restarts of the same job instance.
 
-## 13. Tính ngân sách concurrency và database connection
+## 13. Concurrency and Database Connection Budgeting
 
-Một `Partitioner` tạo 48 cửa sổ không có nghĩa 48 worker nên chạy đồng thời. Giả sử có `P=48` partition, `N=4` worker pod và mỗi pod xử lý tối đa `L=2` execution:
+Generating 48 windows from a `Partitioner` does not mean 48 workers should run at once. Suppose you have `P = 48` partitions, `N = 4` worker pods, and each pod runs at most `L = 2` concurrent executions:
 
 \[
 C_{\mathrm{active}}\le \min(P,N\times L)
 =\min(48,4\times2)=8
 \]
 
-Nếu mỗi execution giữ một cursor connection, transaction writer và các lượt metadata update, DB có thể bị nghẽn trước khi CPU đạt tối đa. Ước lượng về số connection **có thể mở**:
+If each execution holds a cursor connection, opens writer transactions, and updates metadata, the database may saturate well before application CPUs max out. Rough estimate of **maximum open pool connections**:
 
 \[
 C_{\mathrm{cluster}}\approx
@@ -673,108 +673,108 @@ N\times P_{\mathrm{pool/worker}}
 +P_{\mathrm{other}}
 \]
 
-Đây là capacity/giới hạn cấu hình, **không phải** số connection active hay số kết nối mỗi partition luôn chiếm. Với hai `DataSource` (business và metadata), tính riêng từng DB; tránh cộng nhầm hai pool phục vụ hai database độc lập rồi so với một `max_connections`.
+This reflects configured pool capacity/ceilings, **not** active in-use connections or guaranteed per-partition usage. When business and metadata tables reside in separate `DataSource` instances, budget each database separately rather than summing pools across independent databases against a single `max_connections` limit.
 
-### Khi tăng worker không tăng tốc
+### When Adding Workers Fails to Speed Up Execution
 
-| Dấu hiệu | Nút thắt khả dĩ | Hành động đo/điều chỉnh |
+| Symptom | Likely bottleneck | Measurement / tuning action |
 |---|---|---|
-| Worker CPU thấp, DB pool pending cao | Thiếu connection hoặc query chậm | Giảm concurrency, tối ưu query/index, kiểm tra DB capacity |
-| DB I/O 100%, buffer read tăng | Range scan gây nhiều disk read | Đo explain/buffers, cache và vật lý bảng |
-| CPU worker cao, DB rảnh | Processor CPU-bound | Có thể tăng worker hoặc CPU limit |
-| Partition duration lệch xa | Skew theo thời gian | Histogram/adaptive boundaries |
-| Deadlock/lock wait tăng | Các worker ghi vào vùng/chỉ mục nóng | Giảm đồng thời, tối ưu transaction và khóa |
-| `BATCH_STEP_EXECUTION` cập nhật chậm | Metadata DB quá tải | Đo commit/polling latency, tránh quá nhiều partition nhỏ |
-| Queue chờ nhiều nhưng DB còn dư | Worker/consumer thiếu | Scale worker trong giới hạn pool và thread safety |
+| Low worker CPU, high DB pool pending | Connection starvation or slow queries | Reduce concurrency, tune queries/indexes, check DB capacity |
+| DB I/O at 100%, rising buffer reads | Range scans causing heavy disk reads | Inspect `EXPLAIN/BUFFERS`, caching, and physical table layout |
+| High worker CPU, idle DB | CPU-bound processor | Increase worker count or CPU limits |
+| Large variance in partition duration | Time-based data skew | Use histograms / adaptive boundaries |
+| Rising deadlocks / lock waits | Workers writing to hot pages or indexes | Reduce concurrency, align write order, keep transactions short |
+| Slow `BATCH_STEP_EXECUTION` updates | Metadata DB overload | Measure commit/polling latency, avoid overly tiny partitions |
+| Deep task queue while DB has headroom | Insufficient worker/consumer capacity | Scale workers within pool limits and thread-safety bounds |
 
-Mỗi cửa sổ quá nhỏ làm tăng overhead tạo `StepExecution`, metadata rows, transaction setup và scheduling. Mỗi cửa sổ quá lớn làm tăng skew, giảm khả năng phục hồi từng phần. Độ rộng tốt nhất phải dựa trên **số record và thời gian thực tế**, không chọn chỉ theo tính đẹp của lịch.
+Overly narrow windows inflate `StepExecution` creation overhead, metadata rows, transaction setup, and scheduling. Overly wide windows increase skew and reduce restart granularity. Choose window widths based on **actual record counts and runtimes**, not calendar aesthetics.
 
-### Benchmark có thể lặp lại
+### Repeatable Benchmarking
 
-Chạy các mức concurrency 1, 2, 4, 8 trên **cùng immutable snapshot**. Thu:
+Run concurrency levels 1, 2, 4, and 8 against **the same immutable snapshot**. Collect:
 
-- Job wall-clock time, throughput (records/s), p50/p95 duration per partition.
-- Rows scanned/returned, query latency, buffer read/cache hit, sort spill.
-- Pool active/idle/pending, DB CPU/IOPS, lock wait, transaction rollback.
-- Worker CPU, heap/GC, active threads và connection lifetime.
-- `readCount`/`writeCount`/skip/retry, checkpoint age và **tập khóa output đúng**.
+- Job wall-clock time, throughput (records/s), and p50/p95 partition durations.
+- Rows scanned/returned, query latency, buffer reads/cache hits, and sort spills.
+- Pool active/idle/pending counts, DB CPU/IOPS, lock waits, and transaction rollbacks.
+- Worker CPU, heap/GC, active threads, and connection lifetimes.
+- `readCount`/`writeCount`/skip/retry counts, checkpoint age, and **exact output key reconciliation**.
 
-Không kết luận partitioning tốt chỉ vì wall-clock giảm nếu có dữ liệu trùng/thiếu. Chất lượng kết quả phải là invariant của benchmark.
+Never declare partitioning successful solely because wall-clock time dropped if duplicates or omissions exist. Output correctness is an invariant of every benchmark.
 
-## 14. Quan sát và runbook xử lý lỗi range
+## 14. Observability and Range Failure Runbook
 
-### Metric và log theo đúng partition
+### Per-Partition Metrics and Logs
 
 ~~~text
 jobName, jobExecutionId, stepExecutionId
 partitionName
 fromInclusive, toExclusive (UTC)
-snapshotId hoặc hashed snapshot key
+snapshotId or hashed snapshot key
 workerInstanceId
 readCount, writeCount, commitCount, rollbackCount
 durationMs, DB pool waitMs, query latency
 last checkpoint / execution status
 ~~~
 
-Vì `JobParameters`/`ExecutionContext` có thể được lưu lâu dài trong metadata, không đặt credential/token hoặc dữ liệu cá nhân nhạy cảm ở đó. Log nên chỉ ghi những key/bounds an toàn và có quyền truy cập phù hợp.
+Because `JobParameters` and `ExecutionContext` are persisted long-term in metadata tables, never store credentials, tokens, or sensitive PII there. Logs should record only safe keys/bounds with appropriate access controls.
 
-### Tình huống A — Có bản ghi bị đọc hai lần ở mốc 06:00
+### Scenario A — Records Read Twice at the 06:00 Boundary
 
-1. Kiểm tra tất cả query có dùng `>= from AND < to` không, có chỗ nào dùng `BETWEEN` hay `<= to` không.
-2. Đối chiếu `fromInclusive/toExclusive` của hai `StepExecution` liền kề.
-3. Xác minh time precision và timezone binder/driver, không ép cắt milli/microsecond sai.
-4. Kiểm tra output có trùng business key vì **retry/duplicate dispatch** chứ không phải vì khoảng thời gian giao nhau.
-5. Thêm test boundary với sự kiện đúng mốc 06:00 trước khi chạy lại.
+1. Verify every query uses `>= from AND < to`, checking for accidental `BETWEEN` or `<= to`.
+2. Compare `fromInclusive`/`toExclusive` across the two adjacent `StepExecution` contexts.
+3. Check timestamp precision and driver/binder timezone handling to ensure no sub-second truncation occurred.
+4. Check whether duplicate business keys came from **retries or duplicate dispatch** rather than overlapping time windows.
+5. Add a boundary test with an event at exact `06:00` before re-running.
 
-### Tình huống B — Số record ngày hôm qua thiếu
+### Scenario B — Yesterday's Record Count Is Short
 
-1. Kiểm tra `fromUtc`/`toUtc` và timezone dùng để đổi từ ngày nghiệp vụ.
-2. Xác định có late-arriving event hay row đã bị sửa `event_time`/snapshot hay không.
-3. Kiểm tra skip/filter/read errors và dữ liệu thỏa `snapshot_id`.
-4. Đối chiếu watermark/manifest và tập event ID thực tế.
-5. Backfill/reprocess có idempotency; không chỉ tăng `gridSize`.
+1. Check `fromUtc`/`toUtc` and the timezone used to convert from the business date.
+2. Determine whether late-arriving events occurred or rows had `event_time`/`snapshot_id` mutated.
+3. Inspect skip/filter/read error counts and verify rows match `snapshot_id`.
+4. Reconcile the watermark/manifest against actual source event IDs.
+5. Backfill/reprocess idempotently; do not merely increase `gridSize`.
 
-### Tình huống C — Một cửa sổ chậm bất thường
+### Scenario C — One Window Is Unusually Slow
 
-1. Đo số row thật trong cửa sổ, so sánh partition khác.
-2. Chạy `EXPLAIN (ANALYZE, BUFFERS)` trên staging/safe window để xem index/pruning.
-3. Kiểm tra DB pool pending, IO latency, lock wait, query sort spill.
-4. Đề xuất histogram/adaptive partition plan cho **job instance mới** nếu cần; không tự chia lại partition đang restart.
+1. Measure the actual row count in that window and compare against other partitions.
+2. Run `EXPLAIN (ANALYZE, BUFFERS)` in staging or a safe window to check index usage and pruning.
+3. Check DB pool pending counts, I/O latency, lock waits, and query sort spills.
+4. Propose a histogram/adaptive partition plan for a **new job instance** if needed; never re-slice partitions during a restart.
 
-### Tình huống D — Worker chết giữa chunk
+### Scenario D — Worker Crashes Mid-Chunk
 
-1. Tra metadata `StepExecution` và checkpoint; xác minh worker cũ đã dừng.
-2. Đối chiếu side effect đã commit và input snapshot bất biến.
-3. Restart cùng `JobInstance`/partition plan, không tự sinh job instance mới để né status lỗi.
-4. Đối soát output theo khóa nghiệp vụ, kiểm tra redelivery nếu chạy remote partitioning.
+1. Inspect `StepExecution` metadata and checkpoint; confirm the old worker has fully stopped.
+2. Reconcile committed side effects and verify the input snapshot remains immutable.
+3. Restart the **same `JobInstance`/partition plan**; do not create a new job instance just to bypass a failed status.
+4. Reconcile output by business key and check for broker redeliveries if running remote partitioning.
 
-### Tình huống E — DB quá tải khi scale
+### Scenario E — Database Overloaded When Scaling Out
 
-1. Giảm đồng thời để bảo vệ hệ thống, đo connection pending và latency.
-2. Kiểm tra index, range scan và số partition chạy đồng thời.
-3. Tách metadata/business pool, giới hạn cursor connection nếu cần.
-4. Tăng worker chỉ khi DB/IO/CPU có capacity; nếu không, tối ưu SQL hoặc dời job ngoài giờ cao điểm.
+1. Lower concurrency immediately to protect the DB, while monitoring connection wait times and query latency.
+2. Inspect indexes, range scans, and the number of concurrently active partitions.
+3. Separate metadata and business connection pools, and cap concurrent cursor connections if needed.
+4. Increase workers only when DB I/O/CPU headroom exists; otherwise tune SQL or schedule the job off-peak.
 
-## 15. Ma trận kiểm thử cần có
+## 15. Essential Test Matrix
 
-| Kịch bản | Input | Kỳ vọng |
+| Scenario | Input | Expected outcome |
 |---|---|---|
-| Ranh giới đúng | Event ở 05:59:59.999999, 06:00:00, 06:00:00.000001 | Mỗi event thuộc chính xác một cửa sổ |
-| Khoảng không chia hết | 13 giờ, windowWidth 6 giờ | Các cửa sổ 6h, 6h, 1h; không vượt `toExclusive` |
-| Không có record | Một cửa sổ trống | Worker hoàn tất với 0 item, không lỗi nếu nghiệp vụ cho phép |
-| Timestamp trùng nhau | 1.000 row cùng `event_time` | `ORDER BY event_time,id` ổn định, đủ ID |
-| Dữ liệu lệch | Một giờ chứa 80% event | Đo skew, không biến sai dữ liệu thành lỗi concurrency |
-| DST forward/backward | Ngày lịch New York qua DST | 23/25 giờ thực, đúng ngày nghiệp vụ |
-| Late event | Event tới sau khi window đã hoàn tất | Có watermark/backfill policy, không “mất im lặng” |
-| Worker crash | Kill giữa chunk đã có commit | Restart đúng checkpoint, writer idempotent |
-| Plan thay đổi | Đổi windowWidth khi restart | Phát hiện/không cho phép âm thầm đổi partition identity |
-| Duplicate request | Broker redeliver một partition | Không ghi trùng business key |
-| DB pool nhỏ | Tăng worker vượt capacity | Cảnh báo/pending rõ, không sai dữ liệu |
-| Physical partition pruning | Query một cửa sổ trong bảng partitioned | Planner loại được phân vùng không liên quan khi điều kiện phù hợp |
+| Exact boundary | Events at `05:59:59.999999`, `06:00:00`, `06:00:00.000001` | Each event falls into exactly one window |
+| Non-divisible span | 13 hours, `windowWidth` 6 hours | Windows of 6h, 6h, 1h; never exceeding `toExclusive` |
+| Empty window | One window with 0 records | Worker completes with 0 items and no error if allowed by business rules |
+| Identical timestamps | 1,000 rows sharing the same `event_time` | `ORDER BY event_time, id` is deterministic with all IDs present |
+| Skewed data | One hour holds 80% of events | Skew is measured without misdiagnosing data skew as a concurrency bug |
+| DST spring-forward / fall-back | New York calendar day crossing DST | Actual 23/25-hour UTC span matching the true business day |
+| Late event | Event arrives after its window completed | Handled by watermark/backfill policy without silent loss |
+| Worker crash | Killed mid-chunk after commits | Restarts cleanly from checkpoint with idempotent writes |
+| Plan mutation | Changing `windowWidth` on restart | Detected/blocked rather than silently altering partition identity |
+| Duplicate dispatch | Broker redelivers a partition | Business keys are not duplicated in output |
+| Small DB pool | Scaling workers past pool capacity | Clear pending/warnings without data corruption |
+| Physical partition pruning | Querying one window on a partitioned table | Planner prunes irrelevant partitions when predicates match |
 
-### Test kiểm tra tính phủ và không giao nhau
+### Verifying Coverage and Disjointness
 
-Với một plan tạo ra N window, có thể xác minh logic:
+For a plan producing `N` windows, verify the invariant logic:
 
 ~~~text
 assert windows[0].fromInclusive == job.fromUtc
@@ -789,55 +789,55 @@ for each input event:
     assert countOfMatchingWindows(event.eventTime) == 1
 ~~~
 
-Đây là **pseudocode**. Test cần dùng timestamps ở mép khoảng, giá trị cùng timestamp, timezone/DST và payload trong snapshot thực; một test chỉ so sánh tổng count chưa chứng minh không có một item trùng và một item thiếu.
+This is **pseudocode**. Tests should exercise boundary timestamps, identical timestamps, timezone/DST transitions, and payloads inside a realistic snapshot; checking total counts alone cannot prove you didn't simultaneously duplicate one item and drop another.
 
-## 16. Checklist triển khai production
+## 16. Production Readiness Checklist
 
-- [ ] Đã chọn đúng timestamp cho contract nghiệp vụ (`event_time`, `ingested_at` hoặc `business_date`).
-- [ ] Tất cả cửa sổ dùng **`[fromInclusive, toExclusive)`**; SQL không dùng `BETWEEN` ở ranh giới.
-- [ ] `fromUtc/toUtc` được xác định theo timezone đúng, có xử lý ngày lịch/DST khi cần.
-- [ ] `JobParameters` và plan partition ổn định cho cùng job instance; input snapshot/cutoff bất biến.
-- [ ] `Partitioner` tạo các `ExecutionContext` độc lập và partition names xác định.
-- [ ] Reader dùng `@StepScope`, `ItemStream` có tên/checkpoint ổn định; không chia sẻ cursor mutable.
-- [ ] SQL có sort key duy nhất/ổn định, index và query plan đã được kiểm tra.
-- [ ] Có chính sách watermark/late events/backfill cho dữ liệu đến muộn.
-- [ ] Writer idempotent; side effect ngoài DB có transactional outbox/deduplication nếu cần.
-- [ ] Đã phân biệt Batch partitioning với DB physical partitioning và chi phí của mỗi loại.
-- [ ] Số partition/concurrency được cân theo DB connection, CPU, IO, lock và metadata load.
-- [ ] Có metric/log theo `stepExecutionId`, `partitionName`, time range và snapshot.
-- [ ] Đã thử restart giữa chunk, duplicate request và đối soát tập khóa output.
-- [ ] Không tự đổi plan, sửa status metadata bằng SQL hoặc tăng worker khi chưa đo nút thắt.
+- [ ] Selected the right timestamp column for the business contract (`event_time`, `ingested_at`, or `business_date`).
+- [ ] All windows use **`[fromInclusive, toExclusive)`**; SQL avoids `BETWEEN` at boundaries.
+- [ ] `fromUtc/toUtc` are computed in the proper timezone, accounting for calendar days/DST when required.
+- [ ] `JobParameters` and the partition plan remain stable for the `JobInstance`; input snapshot/cutoff is immutable.
+- [ ] `Partitioner` produces isolated `ExecutionContext` entries and deterministic partition names.
+- [ ] Reader uses `@StepScope` and an `ItemStream` with stable naming/checkpointing; no shared mutable cursors.
+- [ ] SQL uses a unique/stable sort key, with indexes and execution plans verified.
+- [ ] Watermark, late-arrival, and backfill policies are defined.
+- [ ] Writer is idempotent; external non-DB side effects use a transactional outbox or deduplication if needed.
+- [ ] Batch logical partitioning is clearly separated from physical DB partitioning and each one's cost is understood.
+- [ ] Partition count and concurrency are sized to DB connections, CPU, I/O, locks, and metadata overhead.
+- [ ] Metrics and logs capture `stepExecutionId`, `partitionName`, time range, and snapshot.
+- [ ] Tested mid-chunk restarts, duplicate dispatches, and business-key reconciliation of outputs.
+- [ ] Never alter plans mid-instance, edit metadata statuses via SQL, or scale workers without profiling bottlenecks.
 
-## 17. Bài tập thực hành
+## 17. Hands-On Exercises
 
-### Bài 1 — Vẽ và kiểm chứng các cửa sổ
+### Exercise 1 — Draw and Verify Windows
 
-Với job `[2026-11-25T00:00Z, 2026-11-26T00:00Z)` và cửa sổ `Duration.ofHours(5)`, liệt kê toàn bộ partition. Chứng minh cửa sổ cuối không vượt `toUtc`. Tạo bốn sự kiện tại 04:59:59.999999, 05:00:00, 09:59:59.999999 và 10:00:00, chỉ rõ mỗi event thuộc partition nào.
+Given a job spanning `[2026-11-25T00:00Z, 2026-11-26T00:00Z)` with `Duration.ofHours(5)`, list all partitions. Prove the final window does not exceed `toUtc`. Place four events at `04:59:59.999999`, `05:00:00`, `09:59:59.999999`, and `10:00:00`, identifying which partition owns each event.
 
-### Bài 2 — Viết worker StepScope
+### Exercise 2 — Implement a `@StepScope` Worker
 
-Từ `TimeWindowPartitioner`, tạo manager step và worker `JdbcCursorItemReader`. Dùng `@Value("#{stepExecutionContext['fromInclusive']}")` và `toExclusive`, `jobParameters['snapshotId']`. Bổ sung test một worker nhận đúng range và không đọc dữ liệu của partition liền kề.
+Using `TimeWindowPartitioner`, wire a manager step and a `JdbcCursorItemReader` worker. Inject `@Value("#{stepExecutionContext['fromInclusive']}")`, `toExclusive`, and `jobParameters['snapshotId']`. Add a test proving each worker reads only its assigned range and never touches adjacent partitions.
 
-### Bài 3 — Ngày nghiệp vụ và DST
+### Exercise 3 — Business Dates and DST
 
-Tính `fromUtc`/`toUtc` cho ngày `2026-03-08` và `2026-11-01` ở `America/New_York`. So sánh với việc cộng cố định 24 giờ. Giải thích vì sao một job đối soát theo **ngày địa phương** cần tính biên khác một job chia 24 giờ UTC.
+Compute `fromUtc`/`toUtc` for `2026-03-08` and `2026-11-01` in `America/New_York`. Compare against adding a fixed 24 hours. Explain why a **local business-day** reconciliation job calculates bounds differently from a 24-hour UTC-sliced job.
 
-### Bài 4 — Late events và watermark
+### Exercise 4 — Late Events and Watermarks
 
-Một sự kiện xảy ra lúc 10:00 nhưng `ingested_at=13:00`, job đã xử lý `[00:00,12:00)` lúc 12:10. Thiết kế hai phương án: (a) chờ watermark phù hợp SLA lateness; (b) backfill cửa sổ cũ với writer idempotent. Nêu cách không tạo trùng output.
+An event occurred at 10:00 but has `ingested_at=13:00`, after the job already processed `[00:00, 12:00)` at 12:10. Design two approaches: (a) waiting on a watermark aligned with the lateness SLA; (b) backfilling the prior window with an idempotent writer. Explain how duplicate outputs are prevented.
 
-### Bài 5 — Cân tải theo dữ liệu thật
+### Exercise 5 — Data-Driven Load Balancing
 
-Có bốn cửa sổ 6 giờ với số record lần lượt 1, 2, 12 và 1 triệu. Đề xuất plan thích ứng bằng histogram sao cho một worker không phải gánh gần toàn bộ dữ liệu. Mô tả cách **lưu manifest** để giữ plan ổn định khi restart.
+Four 6-hour windows hold 1, 2, 12, and 1 million records respectively. Propose a histogram-based adaptive partition plan so one worker does not carry nearly the entire load. Describe how to **persist a manifest** so restarts preserve the exact same plan.
 
-### Bài 6 — Benchmark có kiểm soát
+### Exercise 6 — Controlled Benchmarking
 
-Trên cùng snapshot, chạy 1, 2, 4 và 8 worker. Ghi throughput, DB pool pending, CPU/IO, p95 partition duration và tập event ID đã xử lý. Kết luận tại mức nào tăng worker không còn có ích và kiểm tra có phải vấn đề index, skew hay contention.
+On the same snapshot, run 1, 2, 4, and 8 workers. Record throughput, DB pool pending counts, CPU/I/O, p95 partition duration, and the set of processed event IDs. Identify the point where adding workers stops helping and determine whether the bottleneck is indexing, skew, or contention.
 
-**Câu hỏi tự kiểm tra:** Vì sao điều kiện `event_time < toExclusive` tốt hơn `BETWEEN`? Vì sao mỗi worker cần `@StepScope` khi reader có cursor? Giữ `gridSize` lớn có tự tăng số partition/worker thực thi không? Vì sao một ngày lịch có thể dài 23 giờ? Khi nào watermark khác snapshot? Vì sao index theo thời gian chưa đủ nếu dữ liệu skew? Tại sao không nên đổi tên partition hoặc key checkpoint khi restart?
+**Self-check questions:** Why is `event_time < toExclusive` safer than `BETWEEN`? Why does every worker need `@StepScope` when the reader holds a cursor? Does increasing `gridSize` automatically increase active worker threads? Why can a calendar day be 23 hours long? When does a watermark differ from a snapshot? Why is a time index alone insufficient if data is skewed? Why must you avoid changing partition names or checkpoint keys across restarts?
 
-## 18. Tổng kết
+## 18. Summary
 
-**Partition theo range thời gian** giúp Spring Batch chia workload dữ liệu lớn thành các `StepExecution` độc lập, có thể thực thi song song và checkpoint riêng. Nguyên tắc cốt lõi là dùng **cửa sổ nửa mở `[fromInclusive, toExclusive)`**, xác định ranh giới UTC rõ ràng, giữ partition plan ổn định và bảo đảm SQL có thứ tự đọc xác định.
+**Time-range partitioning** lets Spring Batch break large datasets into independent `StepExecution` slices that run in parallel with isolated checkpoints. The core rule is using **half-open windows `[fromInclusive, toExclusive)`**, explicit UTC bounds, a stable partition plan, and deterministic SQL ordering.
 
-Scale đúng không dừng ở việc tạo nhiều cửa sổ. Cần có **snapshot/watermark và chính sách late arrivals, reader `@StepScope` có thể restart, writer idempotent, index/query plan phù hợp và ngân sách connection/CPU/IO thực tế**. Phân biệt partition logic của Batch với partition vật lý database, đo partition skew và đối soát khóa nghiệp vụ sẽ giúp mở rộng hệ thống mà không đánh đổi tính đúng hoặc khả năng khôi phục dữ liệu.
+Effective scaling goes beyond creating more windows. You need **snapshots/watermarks and late-arrival policies, restartable `@StepScope` readers, idempotent writers, proper indexes and execution plans, and realistic connection/CPU/I/O budgets**. Separating batch logical partitioning from physical DB partitioning, measuring skew, and reconciling business keys lets you scale throughput without sacrificing correctness or recoverability.

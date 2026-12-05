@@ -1,34 +1,34 @@
-# Lấy token qua request thật để kiểm tra vòng đời phát và gửi lại
+# Fetching Tokens via Real Requests to Test Issuance and Resubmission Lifecycle
 
-Các helper `csrf()` và `csrf().useInvalidToken()` rất hữu ích khi kiểm tra riêng bộ lọc CSRF trong MockMvc. Nhưng chúng tạo token ngay trong test, nên không chứng minh ứng dụng có phát token đúng cách, browser có giữ cookie/session, hay client có gửi lại token đã nhận từ server hay không.
+The `csrf()` and `csrf().useInvalidToken()` helpers are very useful when testing the CSRF filter in isolation with MockMvc. However, they generate tokens directly inside the test, so they do not prove whether the application issues tokens properly, whether the browser preserves cookies/sessions, or whether the client sends back the token received from the server.
 
-Để kiểm tra **vòng đời token thực tế**, cần thực hiện ít nhất hai request có liên hệ với nhau: request đầu lấy token và cookie/session; request sau gửi lại đúng token trong cùng ngữ cảnh. Bài học này hướng dẫn cách làm với session repository và cookie repository, dùng HTTP client có cookie jar, kiểm thử cả nhánh hợp lệ lẫn thiếu/sai token, và xác minh token cũ sau login/logout hoặc khi đổi phiên.
+To verify the **actual token lifecycle**, you must execute at least two linked requests: the first request obtains the token and cookie/session; the subsequent request sends that exact token back within the same context. This lesson shows how to do this with session repositories and cookie repositories, using an HTTP client with a cookie jar, testing valid as well as missing/invalid token branches, and verifying stale tokens after login/logout or session switches.
 
-## 1. Vòng đời CSRF cần kiểm chứng
+## 1. The CSRF lifecycle to verify
 
-Một luồng CSRF thực tế thường có các bước:
+A real CSRF flow typically follows these steps:
 
-1. Client truy cập trang hoặc endpoint bootstrap để server tạo/tải CSRF token.
-2. Server trả token trong HTML, JSON hoặc cookie; đồng thời có thể phát cookie session.
-3. Client lưu cookie và token theo đúng phạm vi phiên/origin.
-4. Client gửi request thay đổi trạng thái cùng cookie/session và token qua form parameter hoặc header.
-5. Server tải token dự kiến từ repository, giải quyết giá trị request theo request handler rồi so sánh.
-6. Test xác minh request hợp lệ được xử lý, request thiếu/sai token bị từ chối và không tạo tác dụng phụ.
+1. The client accesses a page or bootstrap endpoint so the server generates/loads the CSRF token.
+2. The server returns the token in HTML, JSON, or a cookie, while potentially issuing a session cookie.
+3. The client stores the cookie and token within the proper session/origin scope.
+4. The client sends a state-changing request along with the cookie/session and the token via a form parameter or header.
+5. The server loads the expected token from the repository, resolves the request value via the request handler, and compares them.
+6. The test verifies that valid requests are processed, and missing/invalid token requests are rejected without side effects.
 
-Điểm quan trọng là **request lấy token và request gửi lại token phải dùng cùng cookie jar/session**. Nếu lấy token ở session A rồi gửi cùng cookie của session B, test không còn kiểm tra luồng hợp lệ.
+The critical point is that **the token-fetching request and the token-submitting request must share the same cookie jar/session**. Fetching a token in session A and sending it with session B's cookie no longer tests the valid flow.
 
-| Phần cần kiểm tra | Câu hỏi |
+| Aspect to verify | Question |
 | --- | --- |
-| Token bootstrap | Server có thực sự tạo và trả token không? |
-| Repository | Token được lưu trong session hay cookie? |
-| Cookie | Browser/client có nhận và gửi lại đúng cookie không? |
-| Request handler | Token gửi bằng parameter/header có đúng định dạng được chấp nhận không? |
-| Session lifecycle | Token còn hợp lệ sau login, logout, session rotation hoặc hết hạn không? |
-| Kết quả nghiệp vụ | Request bị từ chối có tránh được tác dụng phụ không? |
+| Token bootstrap | Does the server actually generate and return the token? |
+| Repository | Is the token stored in the session or in a cookie? |
+| Cookie | Does the browser/client receive and send back the right cookie? |
+| Request handler | Is the token sent via parameter/header in an accepted format? |
+| Session lifecycle | Does the token remain valid after login, logout, session rotation, or expiration? |
+| Business outcome | Do rejected requests avoid side effects? |
 
-## 2. Tạo endpoint bootstrap cho session repository
+## 2. Creating a bootstrap endpoint for a session repository
 
-Với `HttpSessionCsrfTokenRepository`, token được lưu trong HTTP session. Một endpoint bootstrap có thể trả token cho client dưới dạng JSON:
+With `HttpSessionCsrfTokenRepository`, the token is stored in the HTTP session. A bootstrap endpoint can return the token to the client as JSON:
 
 ~~~java
 @RestController
@@ -43,31 +43,31 @@ class CsrfBootstrapController {
 }
 ~~~
 
-Endpoint này trả về các thuộc tính của `CsrfToken` như `token`, `parameterName` và `headerName`. Khi response được serialize và thuộc tính token được truy cập, deferred token có thể được materialize và lưu trong session. Client cần giữ cookie session do response phát ra.
+This endpoint returns `CsrfToken` properties such as `token`, `parameterName`, and `headerName`. When the response is serialized and token properties are accessed, the deferred token can be materialized and persisted in the session. The client must retain the session cookie emitted by the response.
 
-Một số lưu ý khi cung cấp token:
+Notes when providing tokens:
 
-- Chỉ tạo endpoint bootstrap nếu kiến trúc client cần endpoint riêng; form server-rendered có thể render token trực tiếp.
-- Không cache response token: dùng `Cache-Control: no-store` để tránh proxy/browser cache nhầm token giữa các phiên.
-- Giữ endpoint cùng origin với ứng dụng nếu có thể; nếu khác origin, cấu hình CORS và credential một cách tường minh.
-- CSRF token không phải access token hay mật khẩu, nhưng vẫn nên tránh ghi token vào log, analytics hoặc cache dùng chung.
-- Endpoint bootstrap không tự xác thực người dùng. Nếu trang cần đăng nhập, client vẫn phải thực hiện login theo cơ chế ứng dụng.
+- Only create a bootstrap endpoint if the client architecture needs a dedicated endpoint; server-rendered forms can render the token directly.
+- Never cache token responses: use `Cache-Control: no-store` to prevent proxies/browsers from mistakenly caching tokens across sessions.
+- Keep the endpoint on the same origin as the application when possible; if cross-origin, configure CORS and credentials explicitly.
+- A CSRF token is not an access token or password, yet you should still avoid writing tokens into logs, analytics, or shared caches.
+- A bootstrap endpoint does not authenticate the user by itself. If the page requires login, the client must still perform login via the application's mechanism.
 
-Ví dụ HTML form có thể render token:
+Example HTML form rendering the token:
 
 ~~~html
 <form method="post" action="/profile">
   <input type="text" name="displayName" value="Lan">
-  <input type="hidden" name="_csrf" value="token-do-server-render">
-  <button type="submit">Lưu</button>
+  <input type="hidden" name="_csrf" value="token-rendered-by-server">
+  <button type="submit">Save</button>
 </form>
 ~~~
 
-Với template engine tích hợp Spring Security, token có thể được thêm tự động khi dùng form action phù hợp. Hãy kiểm tra HTML đã render để tránh thêm hai hidden field CSRF.
+With template engines integrated with Spring Security, the token may be added automatically when using appropriate form actions. Inspect the rendered HTML to avoid adding duplicate hidden CSRF fields.
 
-## 3. Client browser lấy token rồi gửi lại
+## 3. Browser client fetching and resending the token
 
-Với client JavaScript cùng origin, browser tự quản lý cookie theo chính sách cookie của response. Một luồng bootstrap JSON có thể như sau:
+With a same-origin JavaScript client, the browser manages cookies according to response cookie policies. A JSON bootstrap flow can look like:
 
 ~~~javascript
 async function loadCsrfToken() {
@@ -77,7 +77,7 @@ async function loadCsrfToken() {
     cache: 'no-store'
   });
   if (!response.ok) {
-    throw new Error('Không lấy được CSRF token: ' + response.status);
+    throw new Error('Failed to fetch CSRF token: ' + response.status);
   }
   return await response.json();
 }
@@ -97,32 +97,32 @@ async function updateProfile() {
   });
 
   if (!response.ok) {
-    throw new Error('Không cập nhật được hồ sơ: ' + response.status);
+    throw new Error('Failed to update profile: ' + response.status);
   }
 }
 ~~~
 
-Đoạn mã giả định endpoint trả JSON có các thuộc tính `headerName` và `token`, ứng dụng cùng origin dùng cookie session và request handler chấp nhận token được render. Browser giữ session cookie từ lần GET và gửi lại ở POST nhờ `credentials: 'same-origin'`.
+This snippet assumes the endpoint returns JSON with `headerName` and `token` properties, the same-origin application uses session cookies, and the request handler accepts the rendered token. The browser retains the session cookie from the GET and sends it back on POST thanks to `credentials: 'same-origin'`.
 
-Nếu ứng dụng dùng form HTML, browser gửi hidden parameter cùng cookie session khi submit. Nếu dùng SPA với `CookieCsrfTokenRepository`, client thường đọc cookie CSRF rồi gửi giá trị trong header; cần tuân theo request handler được cấu hình, đặc biệt khi có XOR/BREACH protection.
+If the application uses HTML forms, the browser sends the hidden parameter along with the session cookie on submit. If using an SPA with `CookieCsrfTokenRepository`, the client typically reads the CSRF cookie and sends its value in a header; follow the configured request handler, especially when XOR/BREACH protection is enabled.
 
-## 4. Kiểm thử HTTP thật với RestAssured và cookie jar
+## 4. Real HTTP testing with RestAssured and a cookie jar
 
-MockMvc chạy qua servlet filter nhưng không kiểm tra đầy đủ hành vi cookie của browser/container như domain, Path, SameSite, Secure, CORS hoặc TLS. Để kiểm tra request HTTP tới server đang chạy, có thể dùng Spring Boot random port cùng RestAssured.
+MockMvc runs through servlet filters but does not fully test browser/container cookie behaviors like domain, Path, SameSite, Secure, CORS, or TLS. To test HTTP requests against a running server, use Spring Boot's random port together with RestAssured.
 
-Dependency test thường dùng:
+Common test dependencies:
 
 ~~~groovy
 testImplementation 'io.rest-assured:rest-assured'
 testImplementation 'org.springframework.boot:spring-boot-starter-test'
 ~~~
 
-Ví dụ sau giả định:
+The following example assumes:
 
-- Ứng dụng Servlet chạy với `HttpSessionCsrfTokenRepository`.
-- `GET /csrf` trả JSON chứa `token` và `parameterName`.
-- `POST /profile` yêu cầu đăng nhập bằng HTTP Basic, CSRF và trả `204` khi cập nhật thành công.
-- Test environment có user `lan` với mật khẩu test và quyền phù hợp.
+- The Servlet application runs with `HttpSessionCsrfTokenRepository`.
+- `GET /csrf` returns JSON containing `token` and `parameterName`.
+- `POST /profile` requires HTTP Basic login, CSRF, and returns `204` on successful update.
+- The test environment has user `lan` with a test password and matching permissions.
 
 ~~~java
 import io.restassured.filter.cookie.CookieFilter;
@@ -155,7 +155,7 @@ class CsrfRealHttpLifecycleTest {
         String parameterName =
             bootstrap.jsonPath().getString("parameterName");
 
-        // Cùng cookie jar: giữ session cookie nhận được từ GET /csrf.
+        // Same cookie jar: retains the session cookie received from GET /csrf.
         given()
             .baseUri("http://localhost")
             .port(port)
@@ -171,18 +171,18 @@ class CsrfRealHttpLifecycleTest {
 }
 ~~~
 
-`CookieFilter` hoạt động như cookie jar: nó thu cookie từ response bootstrap và gửi lại ở request tiếp theo. Với session repository, cookie jar giữ session ID để server tải đúng token đã lưu. HTTP Basic được gửi ở cả hai request vì Basic authentication không tự duy trì trạng thái đăng nhập trong session.
+`CookieFilter` acts as a cookie jar: it captures cookies from the bootstrap response and sends them back on subsequent requests. With a session repository, the cookie jar preserves the session ID so the server loads the stored token. HTTP Basic is sent on both requests because Basic authentication does not automatically persist login state in the session.
 
-Trong dự án thực, không hard-code mật khẩu người dùng thật vào test. Tạo user test riêng, lấy thông tin từ cấu hình test an toàn hoặc dùng cơ chế đăng nhập của ứng dụng. Nếu dùng form login, chính request POST login cũng có thể cần CSRF token; hãy bootstrap token trước login và lấy token mới sau khi login nếu authentication strategy đã xóa token cũ.
+In real projects, never hardcode real user passwords in tests. Create a dedicated test user, load credentials from safe test configuration, or use the application's login flow. If using form login, the login POST request itself may require a CSRF token; bootstrap a token before logging in and fetch a new token after login if the authentication strategy clears the old token.
 
-## 5. Thử token thiếu, sai và hợp lệ trong cùng cookie jar
+## 5. Testing missing, invalid, and valid tokens in the same cookie jar
 
-Sau khi nhận token từ `GET /csrf`, có thể kiểm tra ba nhánh trên cùng phiên:
+After obtaining the token from `GET /csrf`, you can test all three branches on the same session:
 
-Đoạn dưới đây là phần tiếp nối bên trong cùng test method `obtainsTokenAndReusesItWithSameSession()` ở mục trước; các biến `port`, `cookieJar`, `parameterName` và `token` đã được tạo từ bootstrap response.
+The snippet below continues inside the same `obtainsTokenAndReusesItWithSameSession()` test method from the previous section; `port`, `cookieJar`, `parameterName`, and `token` have already been initialized from the bootstrap response.
 
 ~~~java
-// Không gửi token: bị từ chối.
+// Missing token: rejected.
 given()
     .baseUri("http://localhost")
     .port(port)
@@ -194,7 +194,7 @@ given()
     .then()
     .statusCode(403);
 
-// Có parameter nhưng token sai: bị từ chối.
+// Parameter present but wrong token: rejected.
 given()
     .baseUri("http://localhost")
     .port(port)
@@ -207,7 +207,7 @@ given()
     .then()
     .statusCode(403);
 
-// Token vừa lấy từ server: được chấp nhận.
+// Token just retrieved from server: accepted.
 given()
     .baseUri("http://localhost")
     .port(port)
@@ -221,13 +221,13 @@ given()
     .statusCode(204);
 ~~~
 
-Ba request dùng cùng URL, method, user, body và cookie jar; chỉ khác token. Status `403` là kỳ vọng của cấu hình ví dụ, nhưng ứng dụng có thể tùy chỉnh `AccessDeniedHandler`. Nên kiểm tra thêm dữ liệu profile không đổi sau hai request bị từ chối và chỉ thay đổi sau request hợp lệ.
+All three requests use the exact same URL, method, user, body, and cookie jar; only the token varies. Status `403` is expected under the example configuration, though an application may customize `AccessDeniedHandler`. You should also verify that profile data stays unchanged after the two rejected requests and updates only after the valid request.
 
-Nếu endpoint trả `302`, `401` hoặc `400`, đừng lập tức đổi kỳ vọng thành công. Kiểm tra cookie jar có giữ session không, authentication có hợp lệ không, tên parameter có đúng không, token có bị serialize/mask theo handler không và body có hợp lệ không.
+If the endpoint returns `302`, `401`, or `400`, do not immediately change the expected status to success. Check whether the cookie jar kept the session, whether authentication is valid, whether the parameter name matches, whether the token is serialized/masked per the handler, and whether the body is valid.
 
-## 6. Cookie repository: nhận cookie CSRF rồi gửi header
+## 6. Cookie repository: receiving the CSRF cookie and sending a header
 
-Với SPA, ứng dụng có thể dùng `CookieCsrfTokenRepository`. Một endpoint bootstrap có thể chỉ cần buộc token được tạo để repository phát cookie:
+For an SPA, the application may use `CookieCsrfTokenRepository`. A bootstrap endpoint may simply force token generation so the repository issues the cookie:
 
 ~~~java
 @RestController
@@ -235,7 +235,7 @@ class CsrfCookieBootstrapController {
 
     @GetMapping("/csrf")
     ResponseEntity<Void> csrf(CsrfToken csrfToken) {
-        csrfToken.getToken(); // Materialize deferred token và phát cookie.
+        csrfToken.getToken(); // Materialize the deferred token and issue the cookie.
         return ResponseEntity.noContent()
             .cacheControl(CacheControl.noStore())
             .build();
@@ -243,9 +243,9 @@ class CsrfCookieBootstrapController {
 }
 ~~~
 
-Đoạn này giả định repository là cookie-based. Browser nhận `Set-Cookie: XSRF-TOKEN=...`; JavaScript đọc cookie (nếu `HttpOnly=false`) và gửi giá trị vào header theo tên cấu hình, thường là `X-XSRF-TOKEN`.
+This assumes a cookie-based repository. The browser receives `Set-Cookie: XSRF-TOKEN=...`; JavaScript reads the cookie (if `HttpOnly=false`) and sends the value in the configured header, typically `X-XSRF-TOKEN`.
 
-Ví dụ test HTTP với RestAssured:
+Example HTTP test with RestAssured:
 
 ~~~java
 @Test
@@ -277,55 +277,55 @@ void cookieTokenIsReusedInHeader() {
 }
 ~~~
 
-Ví dụ này giả định ứng dụng đã cấu hình SPA request handler để chấp nhận raw token từ cookie trong header. Với handler XOR mặc định, giá trị cookie raw có thể không giống giá trị masked được render vào request attribute; không nên mặc định copy cookie vào header là luôn hợp lệ. Hãy dùng đúng handler và phiên bản Spring Security của ứng dụng.
+This example assumes the application has configured an SPA request handler to accept the raw token from the cookie in the header. With the default XOR handler, the raw cookie value may differ from the masked value exposed on the request attribute; do not assume copying the cookie into the header is always valid. Use the exact handler and Spring Security version of your application.
 
-Thêm các ca âm tính:
+Add negative cases:
 
-| Cookie CSRF | Header | Kỳ vọng |
+| CSRF Cookie | Header | Expectation |
 | --- | --- | --- |
-| Có | Thiếu | Bị từ chối nếu handler yêu cầu header/parameter. |
-| Có | Sai | Bị từ chối. |
-| Thiếu | Có token | Bị từ chối nếu repository không có token dự kiến để so khớp. |
-| Có | Khớp token theo handler | Qua CSRF và tiếp tục xử lý. |
+| Present | Missing | Rejected if handler requires header/parameter. |
+| Present | Wrong | Rejected. |
+| Missing | Has token | Rejected if repository has no expected token to match. |
+| Present | Matches token per handler | Passes CSRF and continues processing. |
 
-Khi test bằng cookie jar, xác nhận cookie có đúng Path/Domain và được gửi lại. Nếu cookie có cờ Secure, client phải dùng HTTPS để gửi; một test HTTP localhost có thể không tái hiện chính sách cookie của môi trường production.
+When testing with a cookie jar, verify the cookie has the right Path/Domain and is sent back. If the cookie has the `Secure` flag, clients must use HTTPS to send it; an HTTP localhost test may not reproduce production cookie policies.
 
-## 7. Kiểm tra session khác nhau và token cũ
+## 7. Testing different sessions and stale tokens
 
-Token cần gắn với đúng ngữ cảnh repository. Với session repository, test nên tạo hai cookie jar riêng:
+Tokens must stay bound to the right repository context. With a session repository, tests should create two separate cookie jars:
 
-1. Jar A gọi bootstrap, nhận session A và token A.
-2. Jar B gọi bootstrap, nhận session B và token B.
-3. Jar B gửi token A: kỳ vọng bị từ chối.
-4. Jar B gửi token B: kỳ vọng được chấp nhận.
+1. Jar A calls bootstrap, receiving session A and token A.
+2. Jar B calls bootstrap, receiving session B and token B.
+3. Jar B sends token A: expect rejection.
+4. Jar B sends token B: expect acceptance.
 
-Với cookie repository, thực hiện tương tự bằng hai cookie jar riêng và kiểm tra header/cookie của từng jar. Không dùng cookie từ jar A với token của jar B.
+With a cookie repository, do the same using two separate cookie jars and verify the header/cookie of each jar. Never mix cookies from jar A with tokens from jar B.
 
-### Sau login
+### After login
 
-Spring Security có thể đổi session ID để chống session fixation và xóa CSRF token cũ khi authentication thành công. Vì vậy:
+Spring Security may rotate the session ID to prevent session fixation and clear the old CSRF token upon successful authentication. Therefore:
 
-- Nếu bootstrap token trước login, đừng giả định token đó vẫn dùng được sau login.
-- Giữ cookie jar qua response login để nhận session cookie mới.
-- Gọi lại endpoint bootstrap sau login để lấy token mới.
-- Gửi token mới với session hiện tại.
+- If bootstrapping a token before login, do not assume that token remains usable after login.
+- Keep the cookie jar across the login response to receive the new session cookie.
+- Re-call the bootstrap endpoint after login to get a fresh token.
+- Send the new token with the current session.
 
-Nếu form login yêu cầu CSRF, request login ban đầu cũng cần token hợp lệ. Luồng test có thể là GET form/bootstrap, POST login với token và cookie ban đầu, sau đó GET bootstrap lần nữa và gửi token mới cho thao tác nghiệp vụ.
+If form login requires CSRF, the initial login request itself also needs a valid token. The test flow can be: GET form/bootstrap, POST login with the initial token and cookies, then GET bootstrap again and send the new token for business operations.
 
-### Sau logout
+### After logout
 
-Logout handling thường xóa token hiện tại. Sau logout, client không nên tiếp tục dùng token/session cũ. Kiểm thử cần xác minh:
+Logout handling typically clears the current token. After logout, the client must not continue using the old token/session. Tests should verify:
 
-- Logout request được gửi với CSRF token nếu endpoint logout yêu cầu.
-- Response logout xóa/đổi cookie theo cấu hình.
-- Request sau logout không còn được xác thực.
-- Khi đăng nhập lại, client lấy token mới và không tái sử dụng token cũ.
+- The logout request is sent with a CSRF token if the logout endpoint requires it.
+- The logout response clears/updates cookies as configured.
+- Requests after logout are no longer authenticated.
+- When logging back in, the client fetches a new token and does not reuse the old token.
 
-Status login/logout tùy entry point và success handler; mục tiêu là xác minh vòng đời cookie/token, không ép mọi ứng dụng trả cùng một mã.
+Login/logout status codes depend on entry point and success handler configurations; the goal is to verify the cookie/token lifecycle, not force every application to return the same status code.
 
-## 8. Kiểm tra HTML form thật thay vì chỉ JSON bootstrap
+## 8. Checking real HTML forms instead of only JSON bootstrap
 
-Nếu ứng dụng dùng server-rendered form, hãy gọi trang edit bằng HTTP thật và kiểm tra hidden field được render:
+If the application uses server-rendered forms, fetch the edit page over real HTTP and inspect the rendered hidden field:
 
 ~~~java
 Response page = given()
@@ -340,63 +340,63 @@ String html = page.getBody().asString();
 assertTrue(html.contains("name=\"_csrf\""));
 ~~~
 
-Assertion chuỗi chỉ phù hợp khi tên parameter và template đã biết. Với test giao diện, nên dùng HTML parser hoặc browser automation để đọc giá trị hidden input thay vì regex mong manh. Sau đó submit form với cookie jar và giá trị token lấy từ chính trang vừa tải.
+String assertions are only suitable when the parameter name and template are known. For UI tests, use an HTML parser or browser automation to read the hidden input value rather than brittle regexes. Then submit the form using the cookie jar and the token value extracted from that exact fetched page.
 
-Không dùng token cố định trong fixture HTML. Token thay đổi theo session và có thể được masking; fixture tĩnh sẽ không mô phỏng vòng đời token thật.
+Never put a static token in HTML fixtures. Tokens change per session and may be masked; static fixtures fail to simulate real token lifecycles.
 
-## 9. Những gì MockMvc không chứng minh được
+## 9. What MockMvc cannot prove
 
-| MockMvc có thể kiểm tra | Cần HTTP server/browser thật để kiểm tra |
+| What MockMvc can verify | Requires a real HTTP server/browser to verify |
 | --- | --- |
-| `CsrfFilter` chấp nhận/từ chối request | Cookie được browser lưu và gửi theo Domain/Path |
-| Request parameter/header đúng với repository/handler | Cờ Secure, SameSite, HttpOnly trong trình duyệt |
-| Dùng `MockHttpSession` giữa các request test | Session cookie thực và session fixation qua container |
-| Controller/service có chạy hay không | CORS preflight, credential mode và origin |
-| Response status/body trong MVC test | HTTPS/TLS, reverse proxy và cookie behavior ngoài container |
+| `CsrfFilter` accepts/rejects requests | Cookies are stored and sent by browsers per Domain/Path |
+| Request parameter/header matches repository/handler | `Secure`, `SameSite`, `HttpOnly` flags in browsers |
+| Using `MockHttpSession` across test requests | Real session cookies and session fixation across container |
+| Whether controller/service executes | CORS preflight, credential mode, and origin |
+| Response status/body in MVC tests | HTTPS/TLS, reverse proxies, and external cookie behavior |
 
-MockMvc vẫn rất hữu ích cho test nhanh và chính xác ở tầng filter/controller. Dùng test HTTP thật cho các yêu cầu liên quan tới cookie jar, browser, CORS, TLS hoặc quá trình login/logout qua container.
+MockMvc remains very effective for fast, precise tests at the filter/controller layer. Use real HTTP tests for requirements involving cookie jars, browsers, CORS, TLS, or container-backed login/logout flows.
 
-## 10. Đối chiếu với WebFlux và WebTestClient
+## 10. Comparison with WebFlux and WebTestClient
 
-Reactive dùng `ServerWebExchange`, `ServerCsrfTokenRepository` và `WebTestClient`. Mutator `csrf()` của WebTestClient phù hợp để test filter; muốn kiểm tra token được phát và gửi lại qua HTTP thật, phải giữ cookie/session giữa các exchange như với Servlet.
+Reactive uses `ServerWebExchange`, `ServerCsrfTokenRepository`, and `WebTestClient`. WebTestClient's `csrf()` mutator works for testing filters; to verify tokens issued and resent over real HTTP, preserve cookies/sessions across exchanges just like Servlet.
 
-Một luồng kiểm thử ở mức khái niệm:
+Conceptual test flow:
 
-1. Dùng WebTestClient kết nối server đang chạy và gọi GET bootstrap.
-2. Đọc token JSON hoặc cookie từ response.
-3. Lưu cookie `SESSION`/cookie CSRF theo cấu hình WebFlux.
-4. Gửi POST với đúng cookie và header/parameter token.
-5. Gửi lại request thiếu/sai token và xác minh bị từ chối.
+1. Connect `WebTestClient` to a running server and call GET bootstrap.
+2. Read the JSON token or cookie from the response.
+3. Save the `SESSION` cookie / CSRF cookie per WebFlux configuration.
+4. Send POST with the matching cookies and header/parameter token.
+5. Re-send requests with missing/invalid tokens and verify rejection.
 
-Tên cookie session có thể thay đổi theo cấu hình. Không giả định WebFlux dùng `JSESSIONID` hoặc repository Servlet; phải kiểm tra `WebSessionServerCsrfTokenRepository`, cookie repository Reactive và request handler của ứng dụng.
+The session cookie name can vary by configuration. Do not assume WebFlux uses `JSESSIONID` or Servlet repositories; inspect `WebSessionServerCsrfTokenRepository`, Reactive cookie repositories, and the application's request handler.
 
-## 11. Checklist kiểm thử vòng đời token
+## 11. Token lifecycle testing checklist
 
-- [ ] Bootstrap request thực sự tới server và nhận token hoặc cookie CSRF.
-- [ ] Response bootstrap có `Cache-Control: no-store`.
-- [ ] Cookie jar giữ cookie session/CSRF từ response đầu.
-- [ ] Request tiếp theo gửi token từ chính response đó.
-- [ ] Token hợp lệ được chấp nhận và thao tác nghiệp vụ xảy ra đúng.
-- [ ] Request thiếu token bị từ chối.
-- [ ] Request có token sai bị từ chối.
-- [ ] Hai session/cookie jar không dùng chéo token.
-- [ ] Sau login/session rotation, client lấy token mới nếu token cũ bị xóa.
-- [ ] Sau logout, cookie/session/token cũ không còn được sử dụng.
-- [ ] Với SPA cookie repository, raw/masked token và request handler khớp nhau.
-- [ ] Kiểm tra cookie attributes và CORS trong browser khi đó là yêu cầu triển khai.
+- [ ] Bootstrap request actually hits the server and receives a token or CSRF cookie.
+- [ ] Bootstrap response includes `Cache-Control: no-store`.
+- [ ] Cookie jar retains session/CSRF cookies from the initial response.
+- [ ] Subsequent request sends the token from that exact response.
+- [ ] Valid token is accepted and business operation occurs properly.
+- [ ] Missing-token request is rejected.
+- [ ] Invalid-token request is rejected.
+- [ ] Two sessions/cookie jars cannot cross-use tokens.
+- [ ] After login/session rotation, client fetches a new token if the old one was cleared.
+- [ ] After logout, old cookies/sessions/tokens are no longer usable.
+- [ ] With an SPA cookie repository, raw/masked tokens and request handler align.
+- [ ] Verify cookie attributes and CORS in a browser when required by deployment.
 
-## Bài tập thực hành
+## Practice exercise
 
-Một ứng dụng dùng `HttpSessionCsrfTokenRepository`, HTTP Basic và endpoint `POST /profile`. Hãy viết test HTTP thật:
+An application uses `HttpSessionCsrfTokenRepository`, HTTP Basic, and endpoint `POST /profile`. Write real HTTP tests:
 
-1. Gọi GET `/csrf`, lưu token và cookie session bằng cookie jar.
-2. Gửi POST `/profile` thiếu token: bị từ chối.
-3. Gửi POST `/profile` với token sai: bị từ chối.
-4. Gửi POST `/profile` với token nhận từ bootstrap và cùng cookie jar: thành công.
-5. Tạo cookie jar thứ hai, dùng token jar thứ nhất: bị từ chối.
+1. Call GET `/csrf`, store the token and session cookie using a cookie jar.
+2. Send POST `/profile` missing a token: rejected.
+3. Send POST `/profile` with an invalid token: rejected.
+4. Send POST `/profile` with the token received from bootstrap and the same cookie jar: succeeds.
+5. Create a second cookie jar and use the first jar's token: rejected.
 
-Sau đó chuyển sang `CookieCsrfTokenRepository` cho SPA: gọi bootstrap để nhận cookie `XSRF-TOKEN`, đọc token, gửi header `X-XSRF-TOKEN`, rồi thử header sai/thiếu. Giải thích vì sao test cần request handler phù hợp khi ứng dụng bật XOR/BREACH protection.
+Then switch to `CookieCsrfTokenRepository` for an SPA: call bootstrap to receive the `XSRF-TOKEN` cookie, read the token, send the `X-XSRF-TOKEN` header, and test missing/wrong headers. Explain why the test needs a matching request handler when the application enables XOR/BREACH protection.
 
-## Ghi nhớ
+## Key Takeaways
 
-Muốn kiểm tra vòng đời CSRF thực tế, hãy **lấy token qua request thật rồi gửi lại bằng chính cookie jar/session đã nhận token**. Session repository gắn token với session phía server; cookie repository phát token qua cookie và thường cần client gửi lại trong header. Kiểm tra cả nhánh hợp lệ, thiếu, sai, đổi phiên, login/logout và cookie attributes. `csrf()` trong MockMvc/WebTestClient vẫn hữu ích cho filter test, nhưng không thay thế kiểm thử HTTP/browser về quá trình phát, lưu và gửi lại token.
+To verify a real CSRF lifecycle, **fetch the token through a real request and send it back using the exact cookie jar/session that received the token**. Session repositories tie tokens to server-side sessions; cookie repositories issue tokens via cookies and typically require clients to resend them in headers. Test valid, missing, invalid, cross-session, login/logout, and cookie attribute behaviors. `csrf()` in MockMvc/WebTestClient remains useful for filter testing, but does not replace HTTP/browser tests of token issuance, storage, and resubmission.

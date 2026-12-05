@@ -1,8 +1,8 @@
-# Thiết kế thao tác tạo, sửa và xóa có tính lũy đẳng
+# Designing Idempotent Create, Update, and Delete Operations
 
-## 1. Bài toán: request timeout không cho biết lệnh đã thành công hay chưa
+## 1. The Problem: A Request Timeout Does Not Tell You Whether the Command Succeeded
 
-Một ứng dụng bán hàng gọi API:
+A sales application calls an API:
 
 ```http
 POST /api/orders
@@ -14,70 +14,70 @@ Content-Type: application/json
 }
 ```
 
-Server đã lưu đơn vào Couchbase, nhưng kết nối đứt trước khi client nhận `201 Created`. Client retry cùng request. Nếu mỗi lần xử lý lại sinh một UUID mới và gọi `repository.save`, người mua có thể nhận **hai đơn**, tồn kho bị giữ hai lần, hoặc cổng thanh toán bị gọi lặp.
+The server saves the order to Couchbase, but the connection drops before the client receives `201 Created`. The client retries the exact same request. If every attempt generates a new UUID and calls `repository.save`, the buyer may end up with **two orders**, stock reserved twice, or the payment gateway charged twice.
 
-Tình huống tương tự xảy ra với thao tác sửa/xóa:
+Similar issues occur with updates and deletes:
 
-- Retry `PATCH quantity += 1` làm số lượng tăng **hai lần**.
-- Retry `DELETE` sau khi bản ghi bị xóa trả `404`; trạng thái cuối có thể đúng nhưng client không biết liệu lệnh xóa ban đầu có được thực hiện không.
-- Hai request cập nhật cùng một document ghi đè nhau nếu không có CAS/`@Version`.
-- Truy vấn SQL++ ngay sau khi ghi qua KV chưa thấy bản ghi vì secondary index chưa bắt kịp; client hiểu nhầm thành “chưa tạo” và tạo lần nữa.
-- Một `@Transactional` commit thành công nhưng trả về lỗi **commit ambiguous**; retry bên ngoài transaction tạo thêm side effect.
+- Retrying `PATCH quantity += 1` increments the quantity **twice**.
+- Retrying `DELETE` after deletion returns `404`; the final resource state may be correct, yet the client cannot tell whether its original delete ran.
+- Two concurrent requests updating the same document overwrite each other without CAS/`@Version`.
+- A SQL++ query immediately after a KV write misses the record because the secondary index has not caught up; the client misinterprets this as "not created" and creates it again.
+- A `@Transactional` block commits successfully yet throws a **commit ambiguous** error; retrying outside the transaction creates duplicate side effects.
 
-Trong chương **Thiết kế ứng dụng** của **SPRING_DATA_COUCHBASE**, bài này hướng dẫn thiết kế lệnh **tạo, sửa và xóa có tính lũy đẳng (idempotent)**. Phạm vi module gồm document mapping, repository, `CouchbaseTemplate`, SQL++, bucket/scope/collection, chỉ mục, TTL, CAS, giao dịch và reactive API; mỗi công cụ có vai trò riêng trong việc giữ đúng hiệu ứng nghiệp vụ khi request bị gửi lại.
+In the **Application Design** chapter of **SPRING_DATA_COUCHBASE**, this lesson shows how to design **idempotent create, update, and delete commands**. The module covers document mapping, repositories, `CouchbaseTemplate`, SQL++, buckets/scopes/collections, indexes, TTL, CAS, transactions, and reactive APIs; each tool plays a specific role in preserving exact business effects when requests are resent.
 
-**Sau bài này, bạn có thể:**
+**After this lesson, you will be able to:**
 
-1. Phân biệt tính lũy đẳng của **hiệu ứng** với HTTP status/response, atomicity và optimistic concurrency.
-2. Chọn đúng `insert`, `upsert`, `replace`, `remove`, `@Version`/CAS cho các kiểu lệnh.
-3. Thiết kế `Idempotency-Key`, dấu vân tay payload, command receipt và kết quả có thể replay.
-4. Xử lý create-only, cập nhật kiểu **set** so với **increment**, và delete lặp có tombstone.
-5. Giải quyết timeout, duplicate requests, lỗi commit chưa rõ, transaction/outbox và side effect ngoài Couchbase.
-6. Viết kiểm thử cạnh tranh và fault injection để chứng minh **một lệnh nghiệp vụ chỉ có một hiệu ứng**.
+1. Distinguish idempotency of **effects** from HTTP status/responses, atomicity, and optimistic concurrency.
+2. Choose properly among `insert`, `upsert`, `replace`, `remove`, and `@Version`/CAS for each command type.
+3. Design `Idempotency-Key`, payload fingerprints, command receipts, and replayable results.
+4. Handle create-only operations, **set** vs. **increment** updates, and repeated deletes with tombstones.
+5. Resolve timeouts, duplicate requests, commit ambiguity errors, transactions/outbox, and side effects outside Couchbase.
+6. Write concurrency and fault-injection tests proving **one business command produces only one effect**.
 
-> **Bối cảnh kỹ thuật:** Java 17+, Spring Data Couchbase với Spring Boot tương thích và Couchbase Java SDK 3.x. Các ví dụ chia thành mảnh ở tầng Controller, Service, persistence adapter; không phải project hoàn chỉnh để dán vào một file. Khi triển khai phải đối chiếu version server/SDK, cấu hình converter, `@Version`, transaction và expiry của hệ thống thật.
+> **Technical context:** Java 17+, Spring Data Couchbase with compatible Spring Boot, and Couchbase Java SDK 3.x. Examples are split into fragments across Controller, Service, and persistence adapters; they are not a complete project to paste into a single file. In production, verify your real system's server/SDK versions, converter behavior, `@Version`, transactions, and expiry settings.
 
-## 2. Định nghĩa đúng: lũy đẳng không đồng nghĩa “chỉ chạy một lần”
+## 2. Proper Definition: Idempotent Does Not Mean "Runs Only Once"
 
-Một thao tác `f` có tính lũy đẳng về trạng thái nếu:
+An operation `f` is state-idempotent if:
 
 \[
 f(f(S)) = f(S)
 \]
 
-Nghĩa là thực hiện lại cùng thao tác trên trạng thái đã được cập nhật **không làm thay đổi thêm kết quả mong muốn**.
+That means applying the same operation again on the already-updated state **causes no further change beyond the desired outcome**.
 
-Ví dụ:
+Example:
 
 ```text
 SET status = "PAID"
-  Lần 1: NEW  -> PAID
-  Lần 2: PAID -> PAID  (không đổi thêm)
+  Attempt 1: NEW  -> PAID
+  Attempt 2: PAID -> PAID  (no further change)
 
 INCREMENT quantity BY 1
-  Lần 1: 2 -> 3
-  Lần 2: 3 -> 4  (không lũy đẳng)
+  Attempt 1: 2 -> 3
+  Attempt 2: 3 -> 4  (not idempotent)
 ```
 
-Tuy nhiên, nghiệp vụ thực tế còn có:
+In real business workflows, however, you also have:
 
-- **Side effects**: gửi email, thu tiền, trừ hàng tồn, phát event.
-- **Concurrency**: hai command khác nhau cùng sửa một document.
-- **Response**: lần đầu có thể trả `201`, lần sau có thể trả `200`, `204` hoặc `404` tùy hợp đồng.
+- **Side effects**: sending emails, charging cards, deducting stock, emitting events.
+- **Concurrency**: two distinct commands modifying the same document.
+- **Responses**: the first attempt may return `201`, while subsequent attempts may return `200`, `204`, or `404` depending on the contract.
 
-Do đó cần phân biệt ba yêu cầu:
+Therefore, distinguish three guarantees:
 
-| Mức bảo đảm | Nghĩa là gì? | Cách đạt |
+| Guarantee level | What does it mean? | How to achieve it |
 | --- | --- | --- |
-| **Lũy đẳng của phép biến đổi** | Ghi lại cùng giá trị không làm thay đổi trạng thái hơn nữa | `SET status=PAID`, replace với cùng nội dung |
-| **Lũy đẳng của lệnh nghiệp vụ** | Cùng `commandId`/request không tạo thêm đơn, giao dịch tiền, event | Key ổn định, command receipt, kiểm tra fingerprint, transaction/outbox |
-| **An toàn trước ghi đồng thời** | Hai lệnh khác nhau không âm thầm ghi đè nhau | CAS/`@Version`, kiểm tra state machine, transaction khi cần |
+| **Transformation idempotency** | Writing the same value again causes no further state change | `SET status=PAID`, replace with identical content |
+| **Business-command idempotency** | The same `commandId`/request never creates extra orders, charges, or events | Stable keys, command receipts, fingerprint checks, transactions/outbox |
+| **Safety under concurrent writes** | Two different commands never silently overwrite each other | CAS/`@Version`, state-machine checks, transactions when needed |
 
-Một câu `UPDATE status = "PAID"` có thể lũy đẳng ở **field trạng thái**, nhưng nếu mỗi lần chạy lại gọi `sendPaymentEmail()` thì **use case không lũy đẳng**. Ngược lại, CAS giúp phát hiện xung đột nhưng **không tự nhận biết** hai HTTP requests có phải cùng một lệnh retry.
+An `UPDATE status = "PAID"` statement may be idempotent on **the status field**, yet if every run also calls `sendPaymentEmail()`, the **use case is not idempotent**. Conversely, CAS detects write conflicts, but **cannot recognize** whether two HTTP requests are retries of the same command.
 
-### 2.1. At-least-once delivery và exactly-once effect
+### 2.1. At-Least-Once Delivery and Exactly-Once Effect
 
-Client, message broker hoặc load balancer có thể gửi một command **nhiều lần** do retry. Hệ thống phân tán khó đảm bảo “mã xử lý chỉ được gọi đúng một lần” khi mất mạng; mục tiêu thực tế là **hiệu ứng nghiệp vụ quan sát được không bị nhân đôi** trong một phạm vi/key và thời hạn đã cam kết.
+Clients, message brokers, or load balancers can deliver a command **multiple times** via retries. Distributed systems cannot easily guarantee "the handler code runs strictly once" across network failures; the practical goal is **observable business effects are never duplicated** within a defined scope/key and retention window.
 
 ```mermaid
 sequenceDiagram
@@ -85,60 +85,60 @@ sequenceDiagram
     participant API
     participant DB as Couchbase
     Client->>API: POST + Idempotency-Key K
-    API->>DB: Tạo đơn + receipt K
-    DB-->>API: Commit thành công
-    Note over API,Client: Mạng đứt, client không nhận 201
-    Client->>API: Retry POST cùng K
-    API->>DB: Tra receipt K
-    DB-->>API: Lệnh đã thành công, orderId cố định
-    API-->>Client: Replay kết quả đã lưu
+    API->>DB: Create order + receipt K
+    DB-->>API: Commit succeeded
+    Note over API,Client: Network drops; client misses 201
+    Client->>API: Retry POST with same K
+    API->>DB: Look up receipt K
+    DB-->>API: Command already succeeded, fixed orderId
+    API-->>Client: Replay stored result
 ```
 
-**Đơn vị lũy đẳng là một lệnh được định danh**, ví dụ `(tenantId, actor, operation, idempotencyKey)`; không phải tất cả request có JSON trông giống nhau. Hai người đặt cùng SKU và quantity có thể là **hai đơn thật sự khác nhau** nếu dùng hai key khác nhau.
+**The unit of idempotency is an identified command**, e.g., `(tenantId, actor, operation, idempotencyKey)`, not all requests whose JSON looks alike. Two customers ordering the same SKU and quantity can be **two genuinely separate orders** if they carry different keys.
 
-### 2.2. HTTP method và business idempotency
+### 2.2. HTTP Methods and Business Idempotency
 
-Theo HTTP semantics, `PUT` và `DELETE` được định nghĩa là các method lũy đẳng, còn `POST` không mặc định lũy đẳng. Điều này mô tả **hiệu ứng dự kiến của nhiều request giống hệt**, không cam kết response status, log, metrics hay event nội bộ đều giống nhau.
+Under HTTP semantics, `PUT` and `DELETE` are defined as idempotent methods, whereas `POST` is not idempotent by default. This describes **the intended effect of identical repeated requests**, without guaranteeing identical response codes, logs, metrics, or internal events.
 
-| Method/use case | Mức lũy đẳng có thể thiết kế | Cần làm thêm |
+| Method / use case | Achievable idempotency level | Additional requirements |
 | --- | --- | --- |
-| `PUT /orders/{id}` thay toàn bộ state đích | Có nếu cùng biểu diễn luôn đưa tài nguyên tới cùng state | Preconditions, authorization, tránh thay server fields tùy ý |
-| `POST /orders` sinh ID server | **Không mặc định** | `Idempotency-Key` + receipt hoặc deterministic ID |
-| `PATCH /orders/{id}` set `note` | Có thể lũy đẳng về state | CAS, validation, bảo vệ side effects |
-| `PATCH /orders/{id}` `quantity += 1` | Không lũy đẳng | Command ID và dedupe từng phép cộng |
-| `DELETE /orders/{id}` | Xóa lặp không làm tài nguyên “xóa thêm” | Xử lý `404`/`204`/tombstone, ABA và side effects |
-| `POST /payments/capture` | Phụ thuộc giao thức bên ngoài | Provider idempotency key, receipt, reconciliation |
+| `PUT /orders/{id}` replacing full target state | Yes, if the same representation always yields the same state | Preconditions, authorization, prevent arbitrary server-field edits |
+| `POST /orders` with server-generated ID | **Not by default** | `Idempotency-Key` + receipt or deterministic ID |
+| `PATCH /orders/{id}` set `note` | Can be state-idempotent | CAS, validation, side-effect protection |
+| `PATCH /orders/{id}` `quantity += 1` | Not idempotent | Command ID and per-increment deduplication |
+| `DELETE /orders/{id}` | Repeated deletes do not "delete more" | Handle `404`/`204`/tombstones, ABA, and side effects |
+| `POST /payments/capture` | Depends on external protocol | Provider idempotency key, receipt, reconciliation |
 
-Không dùng HTTP verb như **bằng chứng** rằng một handler đã an toàn với duplicate request. Client retry `DELETE` có thể không gây thêm mất dữ liệu nhưng một handler gửi email “đơn bị hủy” mỗi lần vẫn tạo tác dụng phụ lặp.
+Never treat an HTTP verb as **proof** that a handler is safe against duplicate requests. A retried `DELETE` might not delete more data, yet a handler firing an "order cancelled" email every time still produces duplicate side effects.
 
-## 3. Phân biệt các thao tác KV của Couchbase
+## 3. Distinguishing Couchbase KV Operations
 
-Couchbase cung cấp các thao tác trên document key; chúng không thay thế hợp đồng nghiệp vụ.
+Couchbase provides operations on document keys; they do not replace business contracts.
 
-| API KV | Ý nghĩa ở mức document | Nếu lặp cùng request? | Rủi ro |
+| KV API | Document-level meaning | If same request repeats? | Risks |
 | --- | --- | --- | --- |
-| `collection.insert(id, body)` | **Tạo nếu chưa có**, lỗi khi key đã tồn tại | Lần sau thường `DocumentExistsException` | Phải phân biệt retry cùng payload với key bị dùng cho payload khác |
-| `collection.upsert(id, body)` | Tạo **hoặc** thay thế không cần biết có tồn tại | Có thể ghi lại body và đổi CAS/TTL | Không tự chống mất update, duplicate side effects |
-| `collection.replace(id, body, options)` | Ghi đè document **đã tồn tại** | Không CAS có thể ghi đè thay đổi người khác | Cần `cas(...)` và invariant nghiệp vụ |
-| `collection.remove(id, options)` | Xóa document hiện có | Lần sau có thể `DocumentNotFoundException` | Không đủ biết ai đã xóa, có recreate/ABA hay không |
-| `collection.mutateIn(...)` | Cập nhật một/vài path, nguyên tử **trong một document** | Tùy spec: replace giá trị khác increment | Cần CAS khi ràng buộc với trạng thái đã đọc |
-| `@Version` + Spring Data `save` | Mapping CAS/optimistic locking cho entity | Có thể conflict nếu version cũ | Không phải command deduplication |
+| `collection.insert(id, body)` | **Create if absent**; fails if key already exists | Subsequent calls typically throw `DocumentExistsException` | Must distinguish same-payload retry from key reuse with a different payload |
+| `collection.upsert(id, body)` | Create **or** overwrite unconditionally | Rewrites body and changes CAS/TTL | Does not prevent lost updates or duplicate side effects |
+| `collection.replace(id, body, options)` | Overwrite an **existing** document | Without CAS, can overwrite someone else's change | Requires `cas(...)` and business invariants |
+| `collection.remove(id, options)` | Delete an existing document | Subsequent calls may throw `DocumentNotFoundException` | Does not tell who deleted or detect recreate/ABA |
+| `collection.mutateIn(...)` | Update one/several paths, atomic **within one document** | Depends on spec: replace value differs from increment | Needs CAS when coupled to previously read state |
+| `@Version` + Spring Data `save` | Maps CAS/optimistic locking onto entity | Conflicts if version is stale | Not command deduplication |
 
-**CAS (Compare-And-Swap)** là metadata opaque của document. Nó phục vụ “chỉ ghi nếu bản ghi chưa thay đổi từ lần đọc”, **không phải business revision, UUID, idempotency key hay quyền truy cập**.
+**CAS (Compare-And-Swap)** is opaque document metadata. It enforces "write only if the record has not changed since it was read"—it is **not a business revision, UUID, idempotency key, or access permission**.
 
-### 3.1. Chọn API theo mục đích
+### 3.1. Choosing the API by Intent
 
-- **Create-only:** ưu tiên `insert` hoặc thao tác insert-only của `CouchbaseTemplate`; xử lý key đã tồn tại theo receipt/payload.
-- **Set/update có kiểm soát:** đọc current state, kiểm tra tenant/state, ghi với CAS bằng SDK hoặc Spring Data `@Version`.
-- **Upsert cho projection/cache:** phù hợp khi dữ liệu thực sự có thể được thiết lập lại từ source of truth và có cơ chế chống event cũ ghi đè mới.
-- **Delete:** chỉ xóa cứng khi không cần giữ lịch sử/dedupe; ngược lại dùng trạng thái `DELETED`/tombstone có thời gian lưu rõ ràng.
-- **Multi-document effect:** dùng Couchbase transaction khi cần cùng commit trong phạm vi DB; dùng saga/outbox cho hệ thống bên ngoài.
+- **Create-only:** prefer `insert` or `CouchbaseTemplate`'s insert-only operation; handle existing keys via receipts/fingerprints.
+- **Controlled set/update:** read current state, verify tenant/state, write with CAS via SDK or Spring Data `@Version`.
+- **Upsert for projections/caches:** suitable when data can always be rebuilt from a source of truth and stale events are prevented from overwriting newer ones.
+- **Delete:** hard-delete only when history/deduplication is unneeded; otherwise use a `DELETED` status or tombstone with explicit retention.
+- **Multi-document effects:** use Couchbase transactions when all mutations must commit together within DB boundaries; use saga/outbox for external systems.
 
-**Không dùng `upsert` để “biến POST thành lũy đẳng”** nếu mỗi lần POST tạo ID khác nhau. Kể cả ID giống nhau, upsert có thể ghi đè dữ liệu đã được lệnh khác cập nhật hoặc reset expiry theo option/version.
+**Never use `upsert` to "make POST idempotent"** if every POST generates a fresh ID. Even with the same ID, `upsert` can overwrite updates made by another flow or reset expiry depending on options and server version.
 
-### 3.2. Đưa cùng nguyên tắc vào Spring Data Couchbase
+### 3.2. Bringing the Same Principles Into Spring Data Couchbase
 
-Một entity có thể ánh xạ document và CAS:
+An entity mapping document fields and CAS:
 
 ```java
 import org.springframework.data.annotation.Id;
@@ -168,16 +168,16 @@ public class OrderDocument {
     private Long version;
 
     public OrderDocument() {}
-    // Constructor nghiệp vụ, getters/setters dùng cho converter.
+    // Business constructors and getters/setters for converter.
 }
 
 public interface OrderRepository
         extends CouchbaseRepository<OrderDocument, String> {}
 ```
 
-Hai kiểu `public` ở trên cần được đặt trong **hai file Java riêng**. `@Version` ánh xạ **CAS metadata** của document; `commandId` và `requestFingerprint` là **thông tin lũy đẳng do ứng dụng quản lý**, không phải các giá trị CAS. Một entity có `version=null` thường là entity mới theo cơ chế state detection, nhưng **không nên dựa duy nhất vào suy luận về `save`** khi hợp đồng là create-only.
+These two `public` types belong in **two separate Java files**. `@Version` maps the document's **CAS metadata**; `commandId` and `requestFingerprint` are **application-managed idempotency fields**, not CAS values. An entity with `version=null` is usually treated as new by state detection, yet **never rely solely on `save` heuristics** when the contract requires strict create-only semantics.
 
-Với phiên bản Spring Data Couchbase có fluent insert:
+In Spring Data Couchbase versions supporting fluent insert:
 
 ```java
 import org.springframework.data.couchbase.core.CouchbaseTemplate;
@@ -187,19 +187,19 @@ OrderDocument inserted = template
         .one(newOrderDocument);
 ```
 
-`insertById(...).one(...)` cho biết **ý định chỉ tạo**, khác `save`/upsert tổng quát. Khi document ID đã tồn tại, xử lý lỗi duplicate theo **key scope và fingerprint**; đừng catch mọi exception rồi coi là thành công. Với cập nhật, đọc entity hiện hành, kiểm tra tenant và quy tắc nghiệp vụ rồi `repository.save(entity)` để tận dụng `@Version`/CAS. Cần integration test vì cách converter phát hiện entity mới, exception translation và TTL có thể khác theo dependency version.
+`insertById(...).one(...)` states **create-only intent**, distinct from generic `save`/upsert. When the document ID already exists, handle duplicate errors by checking **key scope and fingerprint**; never catch every exception and assume success. For updates, read the current entity, validate tenant and business rules, and call `repository.save(entity)` to leverage `@Version`/CAS. Write integration tests because new-entity detection, exception translation, and TTL handling can vary by dependency version.
 
-**Lưu ý type mapping:** Spring Data có thể ghi `_class`/type discriminator để dựng `OrderDocument`. Nếu lệnh tạo dùng SDK raw nhưng lệnh sửa dùng repository, phải đảm bảo body chứa metadata/mapping phù hợp hoặc dùng một adapter chuyển đổi rõ ràng; một document hợp lệ với SDK không nhất thiết được repository trả về như mong đợi.
+**Type mapping note:** Spring Data may store `_class`/type discriminators to reconstruct `OrderDocument`. If creation uses the raw SDK while updates use a repository, ensure the body includes expected mapping metadata or use a dedicated conversion adapter; a document valid in the SDK will not necessarily be returned by repositories as expected.
 
-## 4. Một mô hình đơn hàng tối giản và hợp đồng API
+## 4. A Minimal Order Model and API Contract
 
-Giả sử lưu đơn trong bucket `shop`, scope `sales`, collection `orders`. Mỗi đơn có key:
+Suppose orders are stored in bucket `shop`, scope `sales`, collection `orders`. Each order has a key:
 
 ```text
 order::<trustedTenantId>::<stableCommandId>
 ```
 
-Body lưu trữ (tạo bởi server, không bind trực tiếp từ client):
+Stored body (built by the server, never bound directly from the client):
 
 ```json
 {
@@ -220,7 +220,7 @@ Body lưu trữ (tạo bởi server, không bind trực tiếp từ client):
 }
 ```
 
-Request DTO chỉ cho client gửi dữ liệu được phép đề xuất:
+The request DTO permits clients to send only proposed inputs:
 
 ```java
 import jakarta.validation.Valid;
@@ -238,11 +238,11 @@ public record ItemRequest(
 ) {}
 ```
 
-Các record `public` phải nằm trong **file Java riêng**. Server nhận `Idempotency-Key` ở HTTP header (hoặc command ID rõ ràng của hệ thống message), lấy tenant/actor từ principal đáng tin cậy và tra giá bằng nguồn nghiệp vụ; không nhận `tenant_id`, `status`, `price`, `created_at_ms`, `@Version` từ JSON tùy ý.
+Each `public` record belongs in **its own Java file**. The server reads `Idempotency-Key` from an HTTP header (or explicit command ID in messaging systems), extracts tenant/actor from a trusted principal, and looks up prices from a business source; it never accepts `tenant_id`, `status`, `price`, `created_at_ms`, or `@Version` from arbitrary JSON.
 
-### 4.1. Idempotency key thuộc phạm vi nào?
+### 4.1. What Scope Does an Idempotency Key Belong To?
 
-Một cách đặt phạm vi:
+One scoping pattern:
 
 ```text
 scope = (tenantId, principalOrCustomerScope, operation="PLACE_ORDER")
@@ -250,20 +250,20 @@ idempotencyKey = "K-7e9a..."
 receiptKey = H(scope || idempotencyKey)
 ```
 
-`H` là phép mã hóa ra key Couchbase an toàn, xác định và khó va chạm; tránh ghép chuỗi mơ hồ không có dấu phân tách hoặc length prefix. **Không dùng key client tự chọn như một quyền truy cập**: lookup receipt vẫn phải kiểm tra principal/tenant và loại thao tác, và key phải đủ entropy để khó đoán.
+`H` is a deterministic, collision-resistant encoding producing a safe Couchbase key; avoid ambiguous string concatenation without delimiters or length prefixes. **Never treat a client-chosen key as an access permission**: receipt lookups must still validate principal/tenant and operation type, and keys must have enough entropy to resist guessing.
 
-Hợp đồng endpoint cần nêu rõ:
+The endpoint contract should specify:
 
-1. Client tạo **một key mới cho một ý định mới** và giữ nguyên key cho mọi retry.
-2. Cùng key + cùng payload đã chuẩn hóa → trả kết quả của lần đầu, **không tạo thêm đơn**.
-3. Cùng key + payload khác → **409 Conflict** hoặc lỗi rõ ràng, không ghi đè đơn cũ.
-4. Cùng key đang xử lý → phản hồi **in-progress** có `Retry-After` hoặc chính sách chờ bounded; không chạy một handler thứ hai.
-5. Key được giữ trong **thời hạn dedupe** công bố; sau thời hạn đó, hệ thống có thể không nhận diện retry trừ khi resource ID/unique constraint vẫn bảo vệ.
-6. Không hứa lũy đẳng vô hạn nếu receipt/tombstone có TTL ngắn và key có thể tái sử dụng.
+1. The client generates **a fresh key for each new intent** and keeps that key across all retries.
+2. Same key + same normalized payload → return the original result, **never creating another order**.
+3. Same key + different payload → **409 Conflict** or clear error, never overwriting the prior order.
+4. Same key currently in progress → return an **in-progress** response with `Retry-After` or bounded wait policy; never run a second handler concurrently.
+5. Keys are retained for a published **dedupe window**; afterward, retries may no longer be recognized unless resource IDs or unique constraints still protect them.
+6. Never promise infinite idempotency if receipts/tombstones have a short TTL and keys can be reused.
 
-### 4.2. Fingerprint phải dựa trên ý định chuẩn hóa
+### 4.2. Fingerprints Must Be Based on Normalized Intent
 
-Hai JSON có thể giống về ngữ nghĩa dù khác thứ tự property/whitespace:
+Two JSON payloads can have identical semantics despite differing property order or whitespace:
 
 ```json
 {"customerId":"C-42","items":[{"sku":"SKU-42","quantity":2}]}
@@ -273,9 +273,9 @@ Hai JSON có thể giống về ngữ nghĩa dù khác thứ tự property/white
 {"items":[{"quantity":2,"sku":"SKU-42"}],"customerId":"C-42"}
 ```
 
-Không nên hash raw JSON bytes nếu hợp đồng coi hai payload trên là một yêu cầu. **Chuẩn hóa** bằng một DTO/command đã validation, sắp xếp key JSON, chuẩn hóa cách biểu diễn number/Unicode/whitespace theo quy tắc nghiệp vụ, rồi tính fingerprint ổn định.
+Do not hash raw JSON bytes if the contract treats both payloads above as the same request. **Normalize** using a validated DTO/command, sort JSON keys, normalize number/Unicode/whitespace formatting per business rules, and compute a stable fingerprint.
 
-Tuy nhiên, **không tự sắp xếp mảng** nếu thứ tự item có ý nghĩa. Với đơn hàng, có thể xác định rõ thứ tự dòng hàng có quan trọng hay không trước khi canonicalize. Nếu giá được lấy từ catalog sau khi client gửi request, fingerprint thường đại diện **ý định request**; giá snapshot/response của lần đầu được lưu lại, retry không tính lại giá mới.
+However, **do not sort arrays** if item order carries meaning. For orders, explicitly decide whether line-item order matters before canonicalizing. When prices are fetched from a catalog after submission, the fingerprint typically represents **request intent**; the initial snapshot price/response is stored so retries never recompute a new price.
 
 ```text
 normalized command:
@@ -286,45 +286,45 @@ normalized command:
 fingerprint = SHA-256(canonical payload)
 ```
 
-Nếu canonical payload có thông tin cá nhân hoặc giá trị dễ đoán, fingerprint không nhất thiết che được dữ liệu; không công khai fingerprint, có thể dùng HMAC với secret phù hợp và không đưa raw payload vào logs.
+If the canonical payload holds personal data or guessable values, a plain hash may not protect confidentiality; never expose fingerprints publicly, consider HMAC with an appropriate secret, and keep raw payloads out of logs.
 
-## 5. Hai cấp độ chống tạo trùng: stable resource ID và command receipt
+## 5. Two Levels of Duplicate Prevention: Stable Resource IDs and Command Receipts
 
-Không phải bài toán nào cũng cần một bảng receipt riêng. Hãy bắt đầu từ mức bảo đảm thực tế.
+Not every problem requires a separate receipt collection. Start from the practical level of guarantee needed.
 
-### 5.1. Cách A: cùng lệnh luôn dùng cùng document ID
+### 5.1. Approach A: The Same Command Always Uses the Same Document ID
 
-Thay vì tạo ID mới khi mỗi HTTP attempt đến:
+Instead of generating a fresh ID whenever an HTTP attempt arrives:
 
 ```text
-KHÔNG NÊN:
+DO NOT:
   HTTP attempt #1 -> UUID-A -> order A
   HTTP attempt #2 -> UUID-B -> order B
 
-NÊN:
+DO:
   commandId K -> deterministic order key X
   attempt #1  -> insert X
-  attempt #2  -> X đã tồn tại, xác minh fingerprint và trả kết quả
+  attempt #2  -> X exists, verify fingerprint and return result
 ```
 
-Nguyên tắc:
+Principles:
 
-1. `commandId` phải giữ nguyên qua các lần retry cùng một ý định.
-2. Document key được **tính xác định** từ tenant + loại thao tác + command ID. Không cho caller truyền nguyên key Couchbase tùy ý.
-3. Dùng **insert-only**, không dùng `upsert`, để tránh ghi đè bản ghi đã tồn tại.
-4. Khi key tồn tại, đọc resource và **so fingerprint**; cùng fingerprint có thể coi là lệnh tạo đã được chấp nhận, khác fingerprint phải báo conflict.
-5. Nếu client cần **replay đúng response lần đầu**, phải lưu một snapshot bất biến của kết quả tạo hoặc dùng receipt riêng. Chỉ đọc **trạng thái hiện tại** của đơn không phải lúc nào cũng trả đúng body `201` ban đầu, vì đơn có thể đã được thanh toán hoặc hủy.
+1. `commandId` remains constant across retries of the same intent.
+2. Document keys are **deterministically derived** from tenant + operation + command ID. Never let callers pass raw Couchbase keys arbitrarily.
+3. Use **insert-only**, never `upsert`, to avoid overwriting an existing record.
+4. When the key exists, read the resource and **compare fingerprints**; matching fingerprints treat creation as already accepted, while mismatched fingerprints report a conflict.
+5. If the client requires **replaying the exact original response**, store an immutable snapshot of the creation result or use a separate receipt. Simply reading the **current state** of the order will not always reproduce the original `201` body, since the order might already have been paid or cancelled.
 
-Đây là mô hình tốt khi **một document là hiệu ứng duy nhất** và không cần tính tiền bên ngoài, ghi reservation hay phát event liên quan. Nó không tự bảo đảm idempotency của side effects ngoài document.
+This pattern works well when **one document is the only effect**, with no external payment charges, separate reservations, or companion events. It does not by itself guarantee idempotency for side effects outside that document.
 
-### 5.2. SDK example: insert-only, đối chiếu key và fingerprint
+### 5.2. SDK Example: Insert-Only, Key Verification, and Fingerprinting
 
-Giả sử application service đã:
+Assume the application service has already:
 
-- Xác thực `trustedTenantId` và quyền tạo đơn.
-- Validate input; chuẩn hóa request; tạo fingerprint ổn định.
-- Chốt đơn giá và `createdAtMillis` **một lần** cho lệnh mới.
-- Chuẩn bị `JsonObject orderBody` với `tenant_id`, `request_fingerprint` và một `creation_result` bất biến.
+- Authenticated `trustedTenantId` and verified order-creation permissions.
+- Validated input, normalized the request, and computed a stable fingerprint.
+- Locked unit prices and `createdAtMillis` **once** for the new command.
+- Prepared `JsonObject orderBody` containing `tenant_id`, `request_fingerprint`, and an immutable `creation_result`.
 
 Persistence adapter:
 
@@ -359,7 +359,7 @@ public final class InsertOnceOrderStore {
                 || idempotencyKey == null
                 || !idempotencyKey.matches("[A-Za-z0-9_-]{16,128}")
                 || fingerprint == null || fingerprint.isBlank()) {
-            throw new IllegalArgumentException("Định danh lệnh không hợp lệ");
+            throw new IllegalArgumentException("Invalid command identifier");
         }
         if (!trustedTenantId.equals(
                 orderBody.getString("tenant_id"))
@@ -367,7 +367,7 @@ public final class InsertOnceOrderStore {
                         orderBody.getString("actor_scope"))
                 || !fingerprint.equals(
                         orderBody.getString("request_fingerprint"))) {
-            throw new IllegalArgumentException("Body sai phạm vi");
+            throw new IllegalArgumentException("Body scope mismatch");
         }
 
         String id = "order::" + digest(
@@ -379,8 +379,8 @@ public final class InsertOnceOrderStore {
         try {
             orders.insert(id, orderBody);
         } catch (DocumentExistsException duplicate) {
-            // Không xem mọi duplicate key là retry hợp lệ.
-            // Cần kiểm tra quyền tenant và fingerprint của bản đã lưu.
+            // Do not treat every duplicate key as a valid retry.
+            // Verify tenant permissions and stored fingerprint.
         }
 
         JsonObject persisted = orders.get(id).contentAsObject();
@@ -393,7 +393,7 @@ public final class InsertOnceOrderStore {
             throw new IdempotencyConflictException();
         }
 
-        // Lấy snapshot gốc, không tái tạo response từ trạng thái hiện hành.
+        // Return the original snapshot rather than rebuilding from current state.
         return new CreateResult(
                 id, persisted.getObject("creation_result"));
     }
@@ -414,32 +414,32 @@ public final class InsertOnceOrderStore {
 }
 ```
 
-`IdempotencyConflictException` là exception ứng dụng cần định nghĩa. Ví dụ sử dụng `DocumentExistsException` của SDK 3.x và `JsonObject.getObject`; khi copy sang hệ thống thật, áp dụng defensive copying nếu body có thể bị thay đổi từ một luồng khác. Với Java 17, `HexFormat` có sẵn.
+`IdempotencyConflictException` is an application exception you must define. The example uses SDK 3.x `DocumentExistsException` and `JsonObject.getObject`; in production, apply defensive copying if the body could be mutated elsewhere. `HexFormat` is built into Java 17.
 
-**Giới hạn quan trọng của code minh họa:**
+**Important limitations of this illustrative code:**
 
-- Sau `orders.insert`, một lần `get` bổ sung được dùng để lấy snapshot đã lưu và xác minh kết quả; không phải tối ưu cuối cùng. Nếu muốn tránh đọc thừa, có thể trả snapshot từ dữ liệu đã ghi khi nhận được ACK chắc chắn và đọc lại **chỉ khi duplicate/retry**.
-- **Không** dùng `catch (Exception)` rồi coi mọi lỗi là key đã tồn tại. Timeout/network failure có thể khiến **kết quả mutation chưa rõ**. Khi đó cần reconciliation theo **cùng key**, không sinh ID mới; có thể tra cứu có backoff/timeout và trả trạng thái pending nếu chưa xác nhận.
-- Nếu command từ client B đoán được key của client A thì fingerprint và tenant phải được kiểm tra **trước khi replay response**. Dù `tenant_id` trùng, hệ thống có phân quyền theo customer cũng phải kiểm tra thêm quyền actor đối với đơn.
-- Một document có `creation_result` bất biến chứa nhiều dữ liệu có thể tốn dung lượng. Nếu payload/response lớn, dùng **receipt riêng** với thông tin tối thiểu và response snapshot an toàn.
-- Việc hash key không thay thế kiểm tra quyền hoặc độ dài/entropy của idempotency key. Ví dụ tạo key từ các thành phần có length prefix bằng `frame(...)` để tránh nhập nhằng khi ghép scope. Trong hệ thống thật, `trustedActorScope` phải đến từ **identity đã xác thực**; không nhận từ request body rồi coi là quyền truy cập.
+- After `orders.insert`, an extra `get` reads back the saved snapshot to verify results; this is not fully optimized. To avoid redundant reads, return the snapshot directly when `insert` receives a definite ACK and read back **only on duplicate/retry**.
+- **Never** use `catch (Exception)` and treat every failure as "key exists." Timeouts or network failures can leave the **mutation outcome unknown**. Reconcile using the **same key** rather than generating a new ID; poll with bounded backoff/timeout and return a pending state if unconfirmed.
+- If client B guesses client A's key, fingerprint and tenant checks must block replay **before returning the response**. Even within the same `tenant_id`, systems with per-customer authorization must verify actor access to the order.
+- Embedding a large immutable `creation_result` inside the order document consumes storage. When payloads/responses are large, use a **separate receipt** holding minimal metadata and a safe response snapshot.
+- Hashing the key does not replace authorization or key length/entropy checks. Length-prefixing scope parts with `frame(...)` avoids delimiter ambiguity. In real systems, `trustedActorScope` must come from **authenticated identity**, never a request body field treated as authorization.
 
-### 5.3. Vì sao cùng ID nhưng `upsert` vẫn không an toàn?
+### 5.3. Why Is `upsert` Still Unsafe Even With the Same ID?
 
 ```java
-// Không dùng cho create-only nếu record có thể đã được sửa.
+// Never use for create-only if the record may already have been modified.
 orders.upsert(documentId, requestBody);
 ```
 
-Giả sử lần đầu tạo đơn `NEW`; sau đó payment handler chuyển nó thành `PAID`. Client retry POST cũ, `upsert` đưa document quay về `NEW`. Cùng document key **không** bảo vệ invariant khi dùng replace/upsert không điều kiện.
+Suppose the initial request creates a `NEW` order, and later a payment handler transitions it to `PAID`. If the client retries its stale POST, `upsert` reverts the document back to `NEW`. A shared document key **does not** protect invariants under unconditional replace/upsert.
 
-Nếu dùng Spring Data `repository.save`, phải nắm rõ entity state detection và `@Version` của phiên bản đang dùng. Khi hợp đồng là **chỉ tạo nếu không tồn tại**, hãy dùng thao tác **insert-only** của Template/SDK và kiểm thử duplicate key; đừng mặc định mọi `save` luôn tương đương `insert`.
+When using Spring Data `repository.save`, understand your version's entity state detection and `@Version` behavior. When the contract is **create only if absent**, use Template/SDK **insert-only** operations and test duplicate keys rather than assuming `save` always acts as `insert`.
 
-## 6. Cách B: command receipt lưu kết quả tạo ban đầu
+## 6. Approach B: Command Receipts Storing the Initial Creation Result
 
-Khi một request còn tạo thêm reservation, outbox event, hoặc response cần được replay chính xác, nên có **idempotency receipt**.
+When a single request also creates reservations, outbox events, or needs exact response replay, maintain an **idempotency receipt**.
 
-Một receipt trong collection `shop.sales.command_receipts`:
+A receipt in collection `shop.sales.command_receipts`:
 
 ```json
 {
@@ -461,43 +461,43 @@ Một receipt trong collection `shop.sales.command_receipts`:
 }
 ```
 
-`dedupe_until_ms` ở đây là **minh họa giá trị deadline cần được tính**, không phải timestamp hoàn chỉnh; trong JSON production phải là số nguyên epoch milliseconds thực. Collection receipt cần policy bảo mật/retention riêng, hạn chế dữ liệu nhạy cảm trong `original_response`.
+`dedupe_until_ms` here **illustrates the computed deadline value** rather than a complete timestamp recipe; in production JSON, store actual integer epoch milliseconds. The receipt collection needs its own security/retention policy minimizing sensitive data inside `original_response`.
 
-### 6.1. Trạng thái receipt
+### 6.1. Receipt States
 
-| Trạng thái | Ý nghĩa | Retry cùng key làm gì? |
+| State | Meaning | What does a retry with the same key do? |
 | --- | --- | --- |
-| `PROCESSING` | Một attempt đang xử lý, chưa có kết quả cuối được xác nhận | Chờ có giới hạn hoặc trả pending; không xử lý song song |
-| `SUCCEEDED` | Hiệu ứng đã commit và có kết quả | Replay response hoặc trả kết quả được định nghĩa |
-| `REJECTED` | Từ chối theo nghiệp vụ mà policy coi là kết quả cuối | Replay lỗi đã lưu (không chạy lại side effects) |
-| `UNKNOWN` | Timeout/commit ambiguous, chưa kết luận thành công hay thất bại | Reconcile trước khi retry; không tạo ID mới |
-| `EXPIRED`/đã dọn | Hết cửa sổ dedupe | Hành vi theo retention contract và stable resource key |
+| `PROCESSING` | An attempt is currently running with no confirmed final outcome | Bounded wait or return pending; never execute concurrently |
+| `SUCCEEDED` | Effects committed and result recorded | Replay stored response or return defined outcome |
+| `REJECTED` | Business rejection treated as final by policy | Replay stored error (without re-running side effects) |
+| `UNKNOWN` | Timeout/commit ambiguity; success or failure unconfirmed | Reconcile before retrying; never create a new ID |
+| `EXPIRED` / purged | Dedupe window elapsed | Behavior governed by retention contract and stable resource keys |
 
-Không phải mọi service đều cần lưu `PROCESSING` và `UNKNOWN` thành document vĩnh viễn. Với transaction tạo receipt ở trạng thái `SUCCEEDED` cùng các mutation, trạng thái trung gian có thể chỉ ở memory hoặc log/monitoring. Với workflow chạy dài, nên có receipt trạng thái và lease hợp lệ để tránh giữ `PROCESSING` vĩnh viễn sau crash.
+Not every service must persist `PROCESSING` and `UNKNOWN` as permanent documents. In a transaction that inserts a `SUCCEEDED` receipt alongside domain mutations, intermediate states may exist only in memory or logs/monitoring. For long-running workflows, persist state and valid leases so crashes do not leave `PROCESSING` stuck forever.
 
-### 6.2. Hai trường hợp đụng cùng key
+### 6.2. Two Same-Key Scenarios
 
-**Retry cùng payload:** `key = K`, `fingerprint = H1`. Nếu receipt K đã `SUCCEEDED(H1)`, trả `original_response` — không tính lại giá, không phát event mới.
+**Same-payload retry:** `key = K`, `fingerprint = H1`. If receipt K is already `SUCCEEDED(H1)`, return `original_response`—do not recalculate prices or emit new events.
 
-**Tái sử dụng key sai mục đích:** `key = K`, `fingerprint = H2` khác H1. Trả conflict, không sửa receipt và không tạo thêm tài nguyên.
+**Misused key reuse:** `key = K`, `fingerprint = H2` differing from H1. Return a conflict without altering the receipt or creating extra resources.
 
-**Không xác định duplicate chỉ bằng payload hash.** Hai lệnh mới có cùng nội dung nhưng **key khác nhau** phải được phép tạo hai đơn nếu nghiệp vụ cho phép. Ngược lại, cùng key khác payload là lỗi cần báo rõ chứ không “cập nhật đơn cho khớp”.
+**Never detect duplicates by payload hash alone.** Two distinct commands with identical contents but **different keys** must be permitted to create two orders if business rules allow. Conversely, same key with different payload is an error to report explicitly, never "update the old order to match."
 
-### 6.3. Chọn TTL của receipt
+### 6.3. Choosing Receipt TTL
 
-Giả sử client được retry trong 24 giờ. Nếu receipt hết TTL sau 10 phút, lần retry sau 30 phút có thể tạo đơn nữa dù client tin key còn hiệu lực. Vì vậy:
+Suppose clients are allowed to retry for 24 hours. If the receipt expires after 10 minutes, a retry at minute 30 can create a second order even though the client believes the key is still valid. Therefore:
 
-- `dedupe_until` phải bao phủ **retry window thực tế**, thời gian queue có thể phát lại và thời gian reconnect.
-- Nếu tài nguyên cần idempotency lâu hơn TTL receipt, thêm **stable document ID hoặc unique command mapping** ở source of truth.
-- TTL chỉ là dọn dữ liệu, **không phải cơ chế khóa chính xác vào một millisecond** hoặc callback “lệnh đã hết hạn”.
-- Khi cập nhật receipt, cần kiểm tra thao tác ghi có **bảo toàn expiry** hay đặt lại TTL ngoài ý muốn.
-- Nếu lưu response snapshot, cân nhắc privacy, mã hóa và retention compliance.
+- `dedupe_until` must cover the **real retry window**, queue redelivery delays, and reconnect durations.
+- If resources need idempotency longer than receipt TTL, back them up with **stable document IDs or unique command mappings** on the source of truth.
+- TTL is only storage cleanup, **not a millisecond-exact lock** or an "expired command" callback.
+- When updating receipts, verify whether writes **preserve expiry** or unintentionally reset TTL.
+- When storing response snapshots, evaluate privacy, encryption, and retention compliance.
 
-Receipt tồn tại bao lâu và retry sau thời hạn đó nhận phản hồi gì là **hợp đồng của API**, không chỉ cấu hình storage.
+How long receipts live and how post-expiry retries behave are **part of the API contract**, not merely a storage tweak.
 
-## 7. Transaction: commit receipt, resource và outbox cùng nhau
+## 7. Transactions: Committing Receipt, Resource, and Outbox Together
 
-Nếu phải tạo ba document:
+If creating an order requires three documents:
 
 ```text
 orders          → Order NEW
@@ -505,9 +505,9 @@ command_receipts→ SUCCEEDED + original_response
 outbox          → OrderCreated event
 ```
 
-thì một thao tác `orders.insert` rồi `receipts.insert` rồi `outbox.insert` **không nguyên tử**. Process có thể chết giữa ba bước. Với các tài nguyên nằm trong cùng ranh giới ghi và cluster Couchbase có hỗ trợ transactions, có thể dùng **distributed transaction**.
+then running `orders.insert` followed by `receipts.insert` and `outbox.insert` separately **is not atomic**. The process can crash between steps. When resources live within the same write boundary and the Couchbase cluster supports transactions, use a **distributed transaction**.
 
-### 7.1. Mẫu SDK transaction
+### 7.1. SDK Transaction Pattern
 
 ```java
 import com.couchbase.client.java.Cluster;
@@ -538,118 +538,118 @@ public final class AtomicOrderCreator {
             JsonObject succeededReceipt,
             JsonObject outboxEvent) {
 
-        // Caller đã validate tenant/authorization/fingerprint và chốt
-        // các ID + payload + timestamp trước khi transaction bắt đầu.
+        // Caller already validated tenant/authorization/fingerprint and locked
+        // IDs + payloads + timestamps before starting the transaction.
         try {
             cluster.transactions().run(ctx -> {
-                // Đặt tất cả thay đổi DB trong cùng callback.
+                // Keep all DB mutations inside the same callback.
                 ctx.insert(receipts, receiptId, succeededReceipt);
                 ctx.insert(orders, orderId, orderBody);
                 ctx.insert(outbox, eventId, outboxEvent);
             });
         } catch (TransactionCommitAmbiguousException ambiguous) {
-            // KHÔNG kết luận rollback! Tầng application phải đối soát
-            // receiptId/orderId, trả PENDING/UNKNOWN khi chưa chắc chắn.
+            // DO NOT assume rollback! The application layer must reconcile
+            // receiptId/orderId and return PENDING/UNKNOWN until certain.
             throw new CreateOutcomeUnknownException(ambiguous);
         } catch (TransactionFailedException failed) {
-            // Có thể do receipt key đã tồn tại, CAS conflict, network,...
-            // Đọc receipt theo cùng key và xác minh fingerprint/tenant
-            // trước khi quyết định replay, conflict hoặc retry có giới hạn.
+            // Could be duplicate receipt key, CAS conflict, network error, etc.
+            // Read the receipt by the same key and verify fingerprint/tenant
+            // before choosing replay, conflict, or bounded retry.
             throw new CreateAttemptFailedException(failed);
         }
     }
 }
 ```
 
-`CreateOutcomeUnknownException` và `CreateAttemptFailedException` là exception ứng dụng phải tự khai báo. Code cho thấy **ba mutation nguyên tử về mặt DB**, không triển khai trọn vẹn handler duplicate/commit ambiguity, transaction retries hoặc HTTP response; chúng thuộc tầng application và bài kiểm thử tích hợp.
+`CreateOutcomeUnknownException` and `CreateAttemptFailedException` are application exceptions you must declare. This code demonstrates **three DB-atomic mutations**, not a complete implementation of duplicate/commit-ambiguity handling, transaction retries, or HTTP responses; those belong in the application layer and integration tests.
 
-### 7.2. Những điều tuyệt đối không làm trong callback
+### 7.2. Things You Must Never Do Inside the Callback
 
-SDK có thể **thực thi lại callback transaction** khi cần retry sau conflict. Vì vậy:
+The SDK may **re-execute the transaction callback** to retry after a conflict. Therefore:
 
 ```java
 cluster.transactions().run(ctx -> {
-    // KHÔNG: sinh ID mới mỗi attempt.
+    // DO NOT: generate a new ID per attempt.
     // String orderId = UUID.randomUUID().toString();
 
-    // KHÔNG: side effect không rollback cùng Couchbase.
+    // DO NOT: run side effects that do not roll back with Couchbase.
     // paymentGateway.charge(...);
     // emailSender.send(...);
 
-    // NÊN: chỉ dùng ID/payload đã chuẩn bị sẵn
-    // và các thao tác ctx.get/insert/replace/remove/query được hỗ trợ.
+    // DO: use only pre-prepared IDs/payloads
+    // and supported ctx.get/insert/replace/remove/query operations.
     ctx.insert(orders, stableOrderId, preparedOrderJson);
 });
 ```
 
-Đoạn này là **minh họa quy tắc**, `stableOrderId` và `preparedOrderJson` là giá trị được chuẩn bị bên ngoài. Trong callback production, không chia sẻ `JsonObject` mutable rồi sửa qua nhiều attempt/subscription; tạo bản sao dữ liệu khi cần.
+This snippet **illustrates the rule**; `stableOrderId` and `preparedOrderJson` are prepared outside. In production callbacks, never share and mutate the same `JsonObject` across retries or subscriptions; clone/copy data when needed.
 
-Không gọi `collection.upsert(...)` ngoài `ctx` từ trong callback rồi tin mutation đó được rollback. Không gọi ngân hàng, Kafka, email hoặc hệ thống khác trong lambda. Nếu cần phát sự kiện, ghi **outbox** trong transaction và để worker publish sau commit; consumer phải dedupe bằng `eventId`.
+Never call `collection.upsert(...)` outside `ctx` from within the callback expecting it to roll back. Never call banks, Kafka, email services, or external systems inside the lambda. To publish events, write to the **outbox** inside the transaction and let a post-commit worker publish them; consumers must deduplicate via `eventId`.
 
-### 7.3. Tiền đề để transaction hoạt động
+### 7.3. Prerequisites for Transactions to Work
 
-Giao dịch Couchbase nhiều document cần phiên bản server/SDK hỗ trợ, cấu hình durability/replica hợp lệ, quyền RBAC, timeout và cơ chế transaction cleanup. Bài học này không giả định mọi Spring `@Transactional` tự động áp dụng cho Java SDK call, và không dùng transaction cho mọi lệnh chỉ vì “an toàn hơn”.
+Multi-document Couchbase transactions require supported server/SDK versions, valid durability/replica settings, RBAC permissions, timeouts, and cleanup processes. This lesson does not assume every Spring `@Transactional` automatically wraps raw Java SDK calls, nor should transactions be used on every command "just to be safer."
 
-Với Spring Data Couchbase, chỉ những thao tác repository/template **được hỗ trợ và tham gia đúng transaction manager/context** mới được điều phối theo `@Transactional`. Kiểm tra docs theo phiên bản, thử failure injection và khẳng định **cả ba document** cùng xuất hiện hoặc cùng không xuất hiện sau khi giao dịch kết thúc.
+With Spring Data Couchbase, only repository/template operations **supported and enlisted in the proper transaction manager/context** participate in `@Transactional`. Check docs for your version, run fault-injection tests, and assert that **all three documents** appear together or none appear after the transaction completes.
 
-### 7.4. Không gọi lại cả workflow sau commit ambiguous
+### 7.4. Never Re-Run the Entire Workflow After Commit Ambiguity
 
 ```mermaid
 flowchart TD
-    START["Attempt tạo đơn với key K"]
-    COMMIT{"Kết quả giao dịch?"}
+    START["Attempt order creation with key K"]
+    COMMIT{"Transaction outcome?"}
     DONE["SUCCEEDED: replay receipt K"]
-    FAIL["FAILED rõ ràng: theo lỗi và chính sách"]
+    FAIL["Clear FAILED: apply error and policy"]
     UNKNOWN["UNKNOWN / commit ambiguous"]
-    CHECK["Đọc receipt/order theo key ổn định; đối soát"]
-    RESOLVE{"Có kết quả xác thực?"}
-    PENDING["Chưa rõ: trả pending, kiểm tra lại có hạn"]
+    CHECK["Read receipt/order by stable key; reconcile"]
+    RESOLVE{"Verified outcome?"}
+    PENDING["Uncertain: return pending, bounded re-check"]
     START --> COMMIT
     COMMIT -->|Committed| DONE
     COMMIT -->|Rejected or failed| FAIL
     COMMIT -->|Ambiguous| UNKNOWN
     UNKNOWN --> CHECK --> RESOLVE
-    RESOLVE -->|Receipt SUCCEEDED đúng fingerprint| DONE
-    RESOLVE -->|Không đủ bằng chứng| PENDING
+    RESOLVE -->|Receipt SUCCEEDED with matching fingerprint| DONE
+    RESOLVE -->|Insufficient evidence| PENDING
 ```
 
-**Tìm không thấy ngay không chứng minh rollback.** Transaction đang hoàn tất/cleanup hoặc hệ thống đang bất ổn; cần bounded retry/reconciliation theo key ổn định. Tránh dựa vào SQL++ index mặc định để quyết định lệnh chưa commit; dùng KV/transaction-aware lookup phù hợp và xử lý các trường hợp kết quả chưa chắc chắn.
+**Not finding it immediately does not prove rollback.** The transaction may still be finalizing/cleaning up or experiencing instability; use bounded retries/reconciliation with stable keys. Avoid relying on default SQL++ indexes to conclude a command never committed; use KV or transaction-aware lookups and handle uncertain outcomes cleanly.
 
-## 8. Thiết kế cập nhật lũy đẳng: “set” khác “increment”
+## 8. Designing Idempotent Updates: "Set" vs. "Increment"
 
-Tạo trùng chỉ là một phần của vấn đề. Sau khi đơn tồn tại, hai lớp thao tác sửa thường xuất hiện:
+Duplicate creation is only half the problem. Once an order exists, two classes of updates typically appear:
 
-| Lệnh | Hiệu ứng khi chạy lần đầu | Khi lặp lại giống hệt | Kết luận |
+| Command | First-run effect | Repeated identically | Conclusion |
 | --- | --- | --- | --- |
-| `setShippingNote("Giao sáng")` | Note trở thành chuỗi cố định | Giá trị giữ nguyên | Lũy đẳng về dữ liệu |
-| `setStatus("PAID")` | State chuyển tới `PAID` nếu hợp lệ | Có thể không đổi nếu vẫn `PAID` | Phải xét state machine và side effect |
-| `replaceAddress(address)` | Địa chỉ thành snapshot cụ thể | Giá trị không đổi nếu không có sửa xen giữa | Phải dùng CAS nếu không muốn ghi đè |
-| `increaseQuantity(1)` | Quantity +1 | Quantity +1 **nữa** | Không lũy đẳng |
-| `addTag("priority")` vào set | Thêm phần tử nếu chưa có | Không tạo bản sao nếu dữ liệu là set | Có thể lũy đẳng, tùy representation |
-| `appendAuditEvent(event)` vào array | Thêm một phần tử | Thêm phần tử trùng nếu không dedupe | Không lũy đẳng |
-| `chargeCard(amount)` | Thu tiền ngoài DB | Có thể thu lại | Cần giao thức idempotency riêng |
+| `setShippingNote("Morning delivery")` | Note becomes fixed string | Value stays unchanged | Data-idempotent |
+| `setStatus("PAID")` | State moves to `PAID` if valid | Unchanged if still `PAID` | Must evaluate state machine and side effects |
+| `replaceAddress(address)` | Address set to snapshot | Unchanged if no concurrent edit | Must use CAS to avoid overwriting others |
+| `increaseQuantity(1)` | Quantity +1 | Quantity +1 **again** | Not idempotent |
+| `addTag("priority")` to set | Adds element if absent | No duplicate if stored as a set | Can be idempotent depending on representation |
+| `appendAuditEvent(event)` to array | Appends an element | Appends duplicate unless deduped | Not idempotent |
+| `chargeCard(amount)` | Charges external card | May double-charge | Needs dedicated idempotency protocol |
 
-### 8.1. Dùng PUT/PATCH với precondition và CAS
+### 8.1. Using PUT/PATCH with Preconditions and CAS
 
-Giả sử API cho phép đặt một ghi chú giao hàng ở trạng thái `NEW` hoặc `PAID`. Với một resource có thể thay đổi đồng thời, client nhận một token phiên bản `ETag` rồi gửi:
+Suppose the API allows setting a shipping note while in `NEW` or `PAID` state. For a resource subject to concurrent edits, the client receives an `ETag` version token and sends:
 
 ```http
 PATCH /api/orders/ord-8934/shipping-note
 If-Match: "opaque-etag-v7"
 Content-Type: application/json
 
-{"shippingNote": "Giao trước 17h"}
+{"shippingNote": "Deliver before 5 PM"}
 ```
 
-Tầng HTTP chuyển `If-Match` thành precondition nội bộ, Service kiểm tra quyền và state machine, persistence ghi dùng CAS. Nếu ETag cũ:
+The HTTP layer translates `If-Match` into an internal precondition, the Service verifies authorization and the state machine, and persistence writes with CAS. If the ETag is stale:
 
-- `412 Precondition Failed` là lựa chọn đúng cho `If-Match` không thỏa theo HTTP semantics.
-- `428 Precondition Required` có thể được dùng nếu API yêu cầu header mà client bỏ qua.
-- `409 Conflict` phù hợp xung đột nghiệp vụ không phải lỗi HTTP precondition, ví dụ `SHIPPED` không cho sửa địa chỉ.
+- `412 Precondition Failed` is the proper response when `If-Match` fails under HTTP semantics.
+- `428 Precondition Required` can be returned if the API requires the header and the client omitted it.
+- `409 Conflict` fits non-precondition business conflicts, e.g., a `SHIPPED` order forbids address edits.
 
-`If-Match`/CAS bảo vệ **concurrent update**, nhưng nếu request đầu tiên đã thành công và response thất lạc, client retry **cùng ETag cũ** có thể nhận `412`. Điều này không phủ nhận phép set là lũy đẳng về **trạng thái**; chỉ cho thấy **replay cùng kết quả HTTP** cần thêm command receipt hoặc policy xem trường hợp ETag đã cũ.
+`If-Match`/CAS protects **concurrent updates**, yet if the first request succeeded and its response was lost, a client retrying with the **same old ETag** may receive `412`. That does not make the set operation non-state-idempotent; it simply shows that **replaying the exact HTTP result** requires a command receipt or explicit stale-ETag handling policy.
 
-### 8.2. SDK example: set ghi chú với CAS
+### 8.2. SDK Example: Setting a Note with CAS
 
 ```java
 import com.couchbase.client.java.Collection;
@@ -662,7 +662,7 @@ public void setShippingNote(
         String trustedTenantId, String note) {
 
     if (note == null || note.isBlank() || note.length() > 500) {
-        throw new IllegalArgumentException("Ghi chú không hợp lệ");
+        throw new IllegalArgumentException("Invalid shipping note");
     }
 
     GetResult current = orders.get(documentId);
@@ -677,7 +677,7 @@ public void setShippingNote(
     }
 
     if (note.equals(body.getString("shipping_note"))) {
-        return; // Trạng thái mong muốn đã tồn tại.
+        return; // Desired state already exists.
     }
 
     body.put("shipping_note", note);
@@ -688,11 +688,11 @@ public void setShippingNote(
 }
 ```
 
-`OrderNotFoundException` và `InvalidOrderStateException` do ứng dụng tự định nghĩa; snippet giả định `trustedTenantId` đã được xác thực/ủy quyền ở Service. `replaceOptions().cas(...)` bảo vệ không ghi đè khi document thay đổi sau lúc đọc. Nếu CAS mismatch, **đọc lại**, kiểm tra trạng thái mới và lệnh nghiệp vụ, rồi quyết định retry giới hạn hoặc báo conflict; đừng `replace` không CAS để “cho xong”.
+`OrderNotFoundException` and `InvalidOrderStateException` are application-defined; the snippet assumes `trustedTenantId` was already authenticated/authorized in the Service. `replaceOptions().cas(...)` prevents overwriting changes made after the read. On CAS mismatch, **re-read**, evaluate the new state and command, and choose a bounded retry or conflict—never call `replace` without CAS "just to make it pass."
 
-**Giới hạn của ví dụ:** một lần set có thể làm CAS đổi nhưng retry mà thấy giá trị bằng note sẽ không ghi thêm. Tuy vậy, nếu đã có một lệnh khác sửa note ở giữa, retry của lệnh cũ **không được phép đè giá trị mới** khi policy cần thứ tự command. Cần `If-Match`, command ID và receipt để phân biệt retry cũ với yêu cầu mới. Nếu body có TTL, kiểm tra `preserveExpiry` hoặc expiry option phù hợp phiên bản thay vì vô tình reset.
+**Limitations of this example:** a set operation advances CAS, while a retry seeing the same note avoids an extra write. However, if a newer command changed the note in between, a stale command retry **must not overwrite the newer value** when command ordering matters. Use `If-Match`, command IDs, and receipts to tell stale retries apart from fresh requests. If the document has a TTL, apply `preserveExpiry` or version-compatible expiry options rather than resetting TTL accidentally.
 
-### 8.3. Tại sao `quantity += 1` cần command ID riêng?
+### 8.3. Why Does `quantity += 1` Need Its Own Command ID?
 
 ```http
 POST /api/orders/ord-8934/increment-quantity
@@ -701,75 +701,75 @@ Idempotency-Key: qty-change-9af...
 {"sku": "SKU-42", "delta": 1}
 ```
 
-Nếu gọi lại vì timeout:
+If retried after a timeout:
 
 ```text
 quantity = 2
 attempt #1: +1 → 3
-attempt #2: +1 → 4    <-- sai nghiệp vụ
+attempt #2: +1 → 4    <-- business error
 ```
 
-Kể cả dùng thao tác tăng counter **nguyên tử** của SDK, hai request lặp vẫn là **hai phép tăng thành công**. Atomic increment giải quyết race của nhiều phép tăng, không giải quyết duplicate của **cùng một command**.
+Even with the SDK's **atomic counter** operations, two repeated requests execute as **two successful increments**. Atomic increments solve concurrent increment races, not duplicate delivery of **the same command**.
 
-Các hướng xử lý:
+Ways to handle this:
 
-1. Chuyển API sang dạng **set quantity = 3** kèm ETag, nếu ý định nghiệp vụ là đặt một giá trị tuyệt đối.
-2. Nếu cần thật sự “+1” theo sự kiện, gán `commandId`; lưu dấu đã áp dụng và cập nhật quantity trong cùng transaction hoặc một document có CAS.
-3. Có thể lưu một **bounded set các commandId gần đây** ngay trong aggregate để dedupe khi số lượng hợp lý; nhưng không để mảng này tăng vô hạn. Với lưu lượng lớn, tách receipt/inbox có retention và unique key.
-4. Khi event đến hai lần hoặc đến sai thứ tự, cân nhắc domain revision và cơ chế replay/reconciliation, không tự lấy CAS làm số thứ tự business.
+1. Redesign the API to **set quantity = 3** with an ETag when the business intent is setting an absolute value.
+2. When true "+1" events are required, assign a `commandId`; record application and update quantity inside one transaction or one CAS-guarded document.
+3. Keep a **bounded set of recent `commandId`s** inside the aggregate for deduplication when volume is small, never letting the array grow unboundedly. At high volume, use a dedicated receipt/inbox collection with retention and unique keys.
+4. When events arrive twice or out of order, consider domain revisions and replay/reconciliation rather than abusing CAS as a business sequence number.
 
-### 8.4. Không để set-status kích hoạt side effect lặp
+### 8.4. Never Let Set-Status Trigger Duplicate Side Effects
 
-Một logic nguy hiểm:
+Dangerous logic:
 
 ```java
 void confirmPaid(String orderId) {
-    orderRepository.setStatus(orderId, "PAID"); // State lũy đẳng?
-    paymentGateway.capture(orderId);           // KHÔNG lũy đẳng mặc định.
+    orderRepository.setStatus(orderId, "PAID"); // State-idempotent?
+    paymentGateway.capture(orderId);           // NOT idempotent by default.
 }
 ```
 
-Thiết kế an toàn hơn:
+Safer design:
 
-- `ConfirmPayment` mang **payment event ID**/provider transaction ID có thể dedupe.
-- Payment owner xác minh chữ ký callback, tenant và trạng thái giao dịch bên provider.
-- Order owner thay đổi state bằng CAS/transaction và ghi outbox event cùng mutation.
-- Gọi capture/notification ngoài DB qua worker có **provider-specific idempotency key**.
-- Retry cùng `paymentEventId` replay outcome đã ghi, không thu tiền lần hai hoặc gửi lặp email.
+- `ConfirmPayment` carries a deduplicatable **payment event ID** / provider transaction ID.
+- The Payment owner verifies callback signatures, tenant, and provider transaction state.
+- The Order owner transitions state with CAS/transaction and writes an outbox event atomically.
+- External capture/notifications run via workers using **provider-specific idempotency keys**.
+- Retries with the same `paymentEventId` replay the recorded outcome instead of double-charging or sending duplicate emails.
 
-Đừng coi `if (status == PAID) return` là đủ trong mọi tình huống: đơn có thể đã đi tới `SHIPPED`, và lệnh retry cũ vẫn phải được nhận diện bằng **command receipt**, không đảo trạng thái về `PAID`.
+Never assume `if (status == PAID) return` is enough in all cases: the order might already have progressed to `SHIPPED`, and a stale retry must still be recognized via **command receipt** rather than reverting state to `PAID`.
 
-## 9. Xóa lũy đẳng: hard delete, soft delete và tombstone
+## 9. Idempotent Deletes: Hard Delete, Soft Delete, and Tombstones
 
-HTTP `DELETE` idempotent theo **hiệu ứng trạng thái đích**: sau nhiều lần xóa cùng tài nguyên, tài nguyên vẫn không còn có thể truy cập như trước. Tuy nhiên, cách triển khai sẽ quyết định client có phân biệt được “đã xóa” với “chưa từng tồn tại” hay không.
+HTTP `DELETE` is idempotent in terms of **target state effect**: after repeated deletes on the same resource, the resource remains inaccessible as before. However, implementation determines whether clients can tell "already deleted" apart from "never existed."
 
-### 9.1. Hai hợp đồng phản hồi đều có thể hợp lệ
+### 9.1. Both Response Contracts Can Be Valid
 
-| Lần gọi | Chính sách A: trạng thái cuối quan trọng | Chính sách B: có chứng cứ xóa |
+| Call | Policy A: final state matters | Policy B: deletion proof |
 | --- | --- | --- |
-| DELETE lần đầu | `204 No Content` | `204 No Content` |
-| Retry khi đã xóa | `204 No Content` | `404 Not Found` hoặc `410 Gone` nếu có tombstone |
-| ID chưa từng tồn tại | `204` theo policy ẩn sự tồn tại | `404` |
+| First DELETE | `204 No Content` | `204 No Content` |
+| Retry after deletion | `204 No Content` | `404 Not Found`, or `410 Gone` if tombstone exists |
+| ID never existed | `204` under existence-hiding policy | `404` |
 
-Việc lần thứ hai trả `404` **không tự làm phương thức DELETE mất tính lũy đẳng** theo HTTP, vì hiệu ứng dự kiến vẫn là tài nguyên vắng mặt. Nhưng với workflow cần replay **kết quả nghiệp vụ của một command xóa**, receipt/tombstone giúp nhận diện cùng lệnh và trả response phù hợp.
+Returning `404` on the second call **does not make DELETE non-idempotent** in HTTP, because the intended effect—the resource being absent—still holds. Yet for workflows needing to replay the **business outcome of a delete command**, a receipt or tombstone identifies the same command and returns the appropriate response.
 
-### 9.2. Hard delete và rủi ro ABA
+### 9.2. Hard Deletes and the ABA Risk
 
 ```text
-T0: Order ID X tồn tại, phiên bản A.
-T1: DELETE X thành công.
-T2: Một request khác tạo lại X với dữ liệu mới, phiên bản B.
-T3: Retry DELETE cũ X -> vô tình xóa tài nguyên B.
+T0: Order ID X exists, generation A.
+T1: DELETE X succeeds.
+T2: Another request recreates X with new data, generation B.
+T3: Stale retry of old DELETE X -> accidentally deletes resource B.
 ```
 
-Đây là biến thể **ABA/recreate risk**. Chỉ `collection.remove(X)` không biết đó là command xóa của thế hệ tài nguyên nào. Một số cách phòng tránh:
+This is a variant of the **ABA / recreate risk**. Plain `collection.remove(X)` cannot tell which generation of the resource the delete command targeted. Defenses include:
 
-- **Không tái sử dụng resource ID** trong thời gian cần bảo vệ; insert-only theo key ổn định.
-- Dùng `If-Match`/CAS để xóa **đúng phiên bản** đã quan sát, không xóa bất kỳ document mới nào có cùng key.
-- Dùng tombstone/receipt lưu generation, `deleteCommandId`, trạng thái và thời hạn dedupe.
-- Với nghiệp vụ cần lưu lịch sử xóa, có thể không hard delete ngay; dùng `DELETED`/ `CANCELLED` do aggregate owner quản lý.
+- **Never reuse resource IDs** within the protection window; use insert-only with stable keys.
+- Use `If-Match`/CAS to delete **only the exact observed version**, never a newly created document at the same key.
+- Keep a tombstone/receipt recording generation, `deleteCommandId`, status, and dedupe window.
+- When deletion history is required, avoid immediate hard deletes; use `DELETED`/`CANCELLED` managed by the aggregate owner.
 
-### 9.3. SDK hard delete có CAS
+### 9.3. SDK Hard Delete with CAS
 
 ```java
 import static com.couchbase.client.java.kv.RemoveOptions.removeOptions;
@@ -783,11 +783,11 @@ if (!trustedTenantId.equals(
 orders.remove(documentId, removeOptions().cas(current.cas()));
 ```
 
-CAS tránh xóa một **phiên bản đã đổi** giữa `get` và `remove`. Nếu retry sau khi xóa, lần `get` mới có thể trả `DocumentNotFoundException`; handler chuyển theo chính sách DELETE của API. Nếu muốn xác định retry đã thuộc cùng command, cần lưu receipt **tồn tại sau hard delete** hoặc thiết kế tombstone.
+CAS prevents deleting a **version modified between `get` and `remove`**. If retried after deletion, the new `get` raises `DocumentNotFoundException`; the handler maps it according to your API's DELETE policy. To recognize whether a retry belonged to the same command, store a receipt **persisting beyond the hard delete** or use a tombstone.
 
-### 9.4. Soft delete với lệnh có định danh
+### 9.4. Soft Delete with Identified Commands
 
-Một document sau xóa mềm:
+A soft-deleted document:
 
 ```json
 {
@@ -800,39 +800,39 @@ Một document sau xóa mềm:
 }
 ```
 
-Đường ghi phải đi qua Service/domain:
+The write path must go through the Service/domain:
 
-1. Xác minh actor có quyền xóa **đơn cụ thể**, không chỉ biết tenant/key.
-2. Đọc status và CAS hiện hành.
-3. Nếu `status=DELETED` và `deleteCommandId` trùng, **replay kết quả**; không phát event mới.
-4. Nếu trạng thái hiện hành cấm xóa (ví dụ đã giao), trả conflict.
-5. Ghi state tombstone và outbox intent **cùng mutation một document** hoặc cùng transaction nếu outbox tách riêng.
-6. Nếu CAS mismatch, đọc lại/reconcile với command ID; không ghi đè bằng `upsert`.
+1. Verify the actor is authorized to delete **that specific order**, not merely knowing the tenant or key.
+2. Read current status and CAS.
+3. If `status=DELETED` and `deleteCommandId` matches, **replay the outcome** without emitting new events.
+4. If the current state forbids deletion (e.g., already shipped), return a conflict.
+5. Write the tombstone state and outbox intent in **one document mutation** or one transaction if the outbox is separate.
+6. On CAS mismatch, re-read and reconcile with the command ID; never overwrite via `upsert`.
 
-Tombstone cho phép chặn recreate cùng ID và hỗ trợ audit, nhưng có chi phí lưu trữ. **Không để tombstone chứa thông tin cá nhân vô thời hạn** nếu retention/privacy policy yêu cầu xóa; có thể lưu dấu tối thiểu, hash và thời hạn có kiểm soát.
+Tombstones prevent same-ID recreation and support auditing, at a storage cost. **Never retain personal data in tombstones indefinitely** if retention/privacy rules mandate erasure; keep minimal markers, hashes, and controlled lifetimes instead.
 
-### 9.5. TTL và lũy đẳng của delete
+### 9.5. TTL and Delete Idempotency
 
-Đặt TTL trên tombstone hoặc receipt là một quyết định **retention**:
+Setting a TTL on tombstones or receipts is a **retention** decision:
 
-- TTL quá ngắn → retry cũ đến sau khi tombstone hết hạn có thể tạo/xóa lại resource mới cùng key.
-- TTL dài → tốn storage, cần chính sách dữ liệu cá nhân và compliance.
-- TTL không tự phát lệnh `ReleaseInventory`, hoàn tiền hoặc gọi external cleanup.
-- Ghi cập nhật tombstone phải giữ expiry theo chính sách nếu dùng `replace`/SDK.
+- Too short a TTL → stale retries arriving after expiration may recreate or delete a new resource sharing the key.
+- Long TTL → storage overhead plus personal-data and compliance obligations.
+- TTL never automatically triggers `ReleaseInventory`, refunds, or external cleanups.
+- Updating tombstones must preserve expiry per policy when using `replace`/SDK calls.
 
-**Tách hai deadline:** `deletedAt` là thời điểm nghiệp vụ; `dedupeUntil` là thời hạn nhận diện retry; `expiry` là thời điểm server có thể dọn document. Không nhập cả ba thành một giá trị chỉ vì dễ code.
+**Separate deadlines:** `deletedAt` is the business timestamp; `dedupeUntil` is the retry recognition window; `expiry` is when the server may purge the document. Never collapse all three into one value merely for convenience.
 
-## 10. Outbox và idempotent consumer: một lệnh không phát hai hiệu ứng
+## 10. Outbox and Idempotent Consumers: One Command Never Triggers Two Effects
 
-Ví dụ sau khi tạo đơn cần phát `OrderCreated`:
+Suppose creating an order must emit `OrderCreated`:
 
 ```java
-// Không an toàn nếu process chết giữa hai lệnh:
+// Unsafe if process crashes between these two calls:
 orderRepository.save(order);
 eventPublisher.publish(new OrderCreated(order.getId()));
 ```
 
-Nếu ghi DB thành công nhưng publish chưa xong, event bị mất. Nếu publish trước ghi và transaction rollback, downstream có thể nhận event cho đơn không tồn tại. Cách khắc phục là **transactional outbox**:
+If the DB write succeeds but publishing fails, the event is lost. If you publish first and the transaction rolls back, downstream receives an event for a nonexistent order. The fix is the **transactional outbox**:
 
 ```text
 Same Couchbase commit:
@@ -845,7 +845,7 @@ After commit:
   Consumer inbox/dedupe -> downstream effect
 ```
 
-Outbox publisher có thể gửi lại cùng event do timeout trước khi nhận ACK từ broker. Hệ thống vì thế thường chấp nhận **at-least-once delivery** và thiết kế **idempotent consumer**:
+The outbox publisher may resend the same event after timing out before receiving a broker ACK. Systems therefore typically accept **at-least-once delivery** and build **idempotent consumers**:
 
 ```text
 inbox::<consumer>::<eventId>
@@ -854,13 +854,13 @@ inbox::<consumer>::<eventId>
       no: apply effect and mark processed atomically when possible
 ```
 
-Khi consumer vừa sửa projection Couchbase vừa ghi inbox, có thể đặt hai mutation trong một transaction. Nếu consumer gọi API bên ngoài (payment/notification), phải dùng idempotency protocol của provider và reconciliation; DB transaction không bao trùm HTTP side effect đó.
+When a consumer updates a Couchbase projection and records its inbox entry together, wrap both mutations in a transaction. When the consumer calls external APIs (payments/notifications), use the provider's idempotency protocol and reconciliation—DB transactions do not cover those HTTP side effects.
 
-**CAS khác domain revision:** CAS là metadata concurrency của Couchbase; `eventId` dùng chống duplicate, `aggregateRevision` dùng kiểm tra thứ tự/replay. Không dùng CAS của hai document khác nhau như một global ordering.
+**CAS differs from domain revision:** CAS is Couchbase concurrency metadata; `eventId` prevents duplicates, and `aggregateRevision` tracks order/replay. Never compare CAS values from two different documents as a global ordering.
 
-## 11. Thiết kế phân tầng: ai chịu trách nhiệm lũy đẳng?
+## 11. Layered Design: Who Owns Idempotency?
 
-Một API không nên đặt toàn bộ dedupe, transaction, domain rules và SQL++ vào Controller. Kiến trúc thực dụng:
+An API should never cram deduplication, transactions, domain rules, and SQL++ into the Controller. Pragmatic architecture:
 
 ```mermaid
 flowchart TB
@@ -887,16 +887,16 @@ flowchart TB
     DB -. "committed events" .-> WORKER
 ```
 
-| Tầng | Trách nhiệm | Không nên làm |
+| Layer | Responsibilities | Should not do |
 | --- | --- | --- |
-| Controller | Đọc header, validate JSON/format key, ánh xạ HTTP status và response | Tự gọi `Cluster.query`, tính lại giá khi retry |
-| Application command service | Kiểm tra authorization, canonicalize, tạo fingerprint, chọn policy replay/conflict/pending | Lưu `ResponseEntity` như domain object |
-| Domain aggregate | Bất biến trạng thái, quy tắc chuyển đổi, kiểm tra dữ liệu | Gọi ngân hàng, gửi email hoặc biết request header |
-| Idempotency coordinator | Claim key, truy receipt, kiểm tra cùng payload, reconcile unknown | Bỏ qua tenant/actor hoặc tự gán “thành công” khi timeout |
-| Persistence adapter | `insert`/CAS/transaction/expiry, mapping document, query theo key | Quyết định user có được confirm payment hay không |
-| Outbox/consumer | Publish theo kết quả đã commit, dedupe event | Phát event trước khi commit hoặc làm side effect trong callback retry |
+| Controller | Read headers, validate JSON/key format, map HTTP status and responses | Call `Cluster.query` directly, recompute prices on retry |
+| Application command service | Enforce authorization, canonicalize, compute fingerprint, apply replay/conflict/pending policy | Store `ResponseEntity` as a domain object |
+| Domain aggregate | State invariants, transition rules, data validation | Call banks, send emails, or inspect request headers |
+| Idempotency coordinator | Claim keys, read receipts, match payloads, reconcile unknown outcomes | Ignore tenant/actor or mark "succeeded" on timeout |
+| Persistence adapter | `insert`/CAS/transactions/expiry, document mapping, key lookups | Decide whether a user can confirm payment |
+| Outbox / consumer | Publish committed results, deduplicate events | Publish before commit or run side effects in retryable callbacks |
 
-### 11.1. Controller minh họa hợp đồng create
+### 11.1. Controller Illustrating the Create Contract
 
 ```java
 import jakarta.validation.Valid;
@@ -934,45 +934,45 @@ public class OrderController {
 }
 ```
 
-`CurrentIdentity`, `OrderCommandService`, `OrderResponse` và `CommandOutcome<T>` là **kiểu ứng dụng minh họa**, phải được định nghĩa trong dự án. `CommandOutcome<T>` ở đây có ít nhất `int httpStatus()` và `T body()`, cùng khả năng lưu/đọc response đã xác nhận trong receipt. Không kết luận mặc định mọi `place` đều trả một body: trường hợp `UNKNOWN`/in-progress có thể dùng exception riêng hoặc outcome `202` không có `OrderResponse`, cần Controller xử lý nhánh đó rõ ràng thay vì gọi `outcome.body().id()`.
+`CurrentIdentity`, `OrderCommandService`, `OrderResponse`, and `CommandOutcome<T>` are **illustrative application types** that must be defined in your project. Here `CommandOutcome<T>` exposes at least `int httpStatus()` and `T body()`, backed by storing/reading confirmed responses in receipts. Never assume every `place` call returns a full body: `UNKNOWN`/in-progress cases may use a dedicated exception or a `202` outcome lacking an `OrderResponse`, so the Controller must handle that branch explicitly rather than calling `outcome.body().id()` unconditionally.
 
-**Chú ý:** Với `Idempotency-Key` bị thiếu, Spring MVC có thể trả `400` do `@RequestHeader` bắt buộc. Khi key sai format/không đủ entropy, Service hoặc validator trả lỗi có kiểm soát. Không dùng giá trị header nguyên văn trong document key/log; chuẩn hóa và hash theo chính sách.
+**Note:** When `Idempotency-Key` is missing, Spring MVC returns `400` because `@RequestHeader` is required. When the key has invalid format or insufficient entropy, the Service or validator returns a controlled error. Never log or use raw header values directly in document keys; normalize and hash per policy.
 
-### 11.2. Trạng thái operation trên HTTP
+### 11.2. Operation States Over HTTP
 
-| Trường hợp | Response hợp lý | Ghi chú |
+| Case | Appropriate response | Notes |
 | --- | --- | --- |
-| Lần đầu tạo thành công | `201 Created` + `Location` | Lưu original status/response trong receipt |
-| Retry cùng key, payload, đã thành công | Replay `201`/body gốc hoặc một response được contract định nghĩa | Không tạo resource/event mới |
-| Cùng key, payload khác | `409 Conflict` | Đảm bảo không tiết lộ dữ liệu của principal khác |
-| Key còn `PROCESSING` | `202 Accepted` + `Retry-After` hoặc lỗi in-progress có tài liệu | Không xử lý song song cùng key |
-| Server chưa phân giải commit ambiguous | `202` pending hoặc `503` có hướng retry/reconciliation | Không báo thất bại chắc chắn khi có thể đã commit |
-| Preconditions `If-Match` không thỏa | `412 Precondition Failed` | Không áp dụng mutation |
-| Cấm chuyển trạng thái | `409 Conflict` theo API contract | Lỗi nghiệp vụ, không phải CAS |
-| DELETE lặp | `204`, `404` hoặc `410` theo policy | Hiệu ứng vẫn idempotent nếu không có tác dụng phụ lặp |
+| First creation succeeds | `201 Created` + `Location` | Store original status/response in receipt |
+| Retry with same key & payload after success | Replay original `201`/body or contract-defined response | Never create extra resources or events |
+| Same key, different payload | `409 Conflict` | Ensure no data from another principal leaks |
+| Key still `PROCESSING` | `202 Accepted` + `Retry-After` or documented in-progress error | Never run the same key concurrently |
+| Server has not resolved commit ambiguity | `202` pending or `503` with retry/reconciliation guidance | Never declare definite failure when it may have committed |
+| `If-Match` precondition fails | `412 Precondition Failed` | Do not apply mutation |
+| Forbidden state transition | `409 Conflict` per API contract | Business error, not CAS |
+| Repeated DELETE | `204`, `404`, or `410` per policy | Remains effect-idempotent if side effects do not repeat |
 
-Với workflow bất đồng bộ, có thể expose một endpoint đọc operation outcome:
+For asynchronous workflows, you can expose an operation-status endpoint:
 
 ```http
 GET /api/operations/{commandId}
 ```
 
-Nó phải kiểm tra **tenant, actor và quyền với resource**, và chỉ trả thông tin operation tối thiểu được phép. Không nhận `commandId` như chứng minh quyền chỉ vì client biết chuỗi đó. Nên có correlation ID để đối chiếu log/trace khi nhận `PENDING`.
+It must verify **tenant, actor, and resource permissions**, returning only minimal authorized operation status. Never accept `commandId` as proof of authorization merely because the client knows the string. Include correlation IDs for log/trace matching when returning `PENDING`.
 
-### 11.3. Đừng nhúng JSON schema response vĩnh viễn vào receipt mà không tính version
+### 11.3. Never Embed Response JSON Schemas Forever in Receipts Without Versioning
 
-Nếu API thay schema sau sáu tháng, replay một response snapshot `v1` cho client `v2` có thể gây lỗi. Vì vậy contract receipt cần xác định:
+If the API changes schema six months later, replaying a `v1` response snapshot to a `v2` client can break the client. Receipt contracts should specify:
 
-- `apiVersion` hoặc response format version của lệnh gốc.
-- Cách replay cùng endpoint/version khi client retry sau deploy.
-- Chỉ lưu dữ liệu cần thiết (resource ID, immutable creation summary), hoặc lưu response snapshot theo phiên bản và giữ code đọc tương thích.
-- Thời gian dedupe tương ứng thời gian version compatibility cần duy trì.
+- `apiVersion` or the response format version of the original command.
+- How retries hitting the same endpoint/version behave after deployments.
+- Storing only essential data (resource ID, immutable creation summary), or storing versioned snapshots alongside compatible decoders.
+- Aligning dedupe retention with the required version compatibility window.
 
-Mục tiêu **replay đúng hiệu ứng**, không nhất thiết phải giữ mãi một blob JSON cũ mà không có chính sách migration/retention.
+The goal is **replaying the right effect**, not hoarding legacy JSON blobs forever without a migration or retention plan.
 
-## 12. Dedupe claim khi có hai request đến đồng thời
+## 12. Dedupe Claim When Two Requests Arrive Concurrently
 
-Trường hợp khó hơn retry sau khi success là **hai request cùng key tới gần như đồng thời**:
+Harder than a retry after success is **two requests sharing the same key arriving nearly simultaneously**:
 
 ```mermaid
 sequenceDiagram
@@ -981,15 +981,15 @@ sequenceDiagram
     participant DB as Couchbase
     A->>DB: INSERT receipt(K, PROCESSING)
     B->>DB: INSERT receipt(K, PROCESSING)
-    DB-->>A: Thành công - claim K
+    DB-->>A: Succeeded - claimed K
     DB-->>B: DocumentExists
-    A->>DB: Xử lý command + finalize
-    B->>DB: GET receipt(K), so fingerprint
+    A->>DB: Execute command + finalize
+    B->>DB: GET receipt(K), compare fingerprint
     DB-->>B: PROCESSING or SUCCEEDED
-    Note over B: Không chạy nghiệp vụ lần hai
+    Note over B: Do not run business logic twice
 ```
 
-**Không dùng**:
+**Never do this**:
 
 ```java
 if (!repository.existsById(receiptKey)) {
@@ -998,36 +998,36 @@ if (!repository.existsById(receiptKey)) {
 }
 ```
 
-Hai request có thể cùng thấy `false` trước khi cái nào `save`. Đây là race condition **check-then-act**. Dùng **atomic insert-if-absent** để claim, hoặc đặt receipt và resource trong một Couchbase transaction với insert-only.
+Two requests can both observe `false` before either calls `save`. That is a classic **check-then-act** race condition. Claim using **atomic insert-if-absent**, or place the receipt and resource inside a single Couchbase transaction with insert-only semantics.
 
-### 12.1. PROCESSING có thể bị mắc kẹt sau crash
+### 12.1. `PROCESSING` Can Get Stuck After a Crash
 
-Nếu dùng claim receipt ở trạng thái `PROCESSING` trước khi chạy workflow:
+If claiming a receipt in `PROCESSING` state before executing a workflow:
 
-- Ghi `leaseOwner`, `leaseUntil`, `attemptId` và command fingerprint.
-- Khi lease hết, worker recovery có thể cố claim lại bằng CAS/version **sau khi đối soát** outcome trước đó.
-- Không chỉ thấy `PROCESSING` quá 30 giây rồi tự tạo order mới; owner cũ có thể đã commit resource nhưng chưa cập nhật receipt.
-- Với thao tác có side effects bên ngoài, lease không bảo đảm at-most-once effect; vẫn cần provider idempotency key và inbox/outbox.
+- Record `leaseOwner`, `leaseUntil`, `attemptId`, and command fingerprint.
+- Once the lease expires, a recovery worker can reclaim via CAS/version **only after reconciling** prior outcomes.
+- Never see `PROCESSING` older than 30 seconds and blindly create a new order; the old owner might have committed the resource before crashing before updating the receipt.
+- For external side effects, leases alone do not guarantee at-most-once effects; provider idempotency keys and inbox/outbox remain mandatory.
 
-Không được coi TTL của receipt `PROCESSING` là một **distributed lock** đầy đủ. TTL dọn document, không cung cấp fencing token để chặn một worker cũ vẫn đang chạy. Nếu ownership chuyển từ worker A sang B, phải dùng version/fencing và điều kiện write để A không ghi hiệu ứng lỗi thời.
+Never treat a `PROCESSING` receipt's TTL as a complete **distributed lock**. TTL only purges documents—it provides no fencing token to block a stalled old worker that wakes up. When ownership moves from worker A to B, use versions/fencing tokens and conditional writes so A cannot apply stale effects.
 
-### 12.2. Key collision và payload mismatch không giống nhau
+### 12.2. Key Collisions and Payload Mismatches Differ
 
-Khi `insert` trả duplicate:
+When `insert` reports a duplicate:
 
-1. Đọc receipt/document bằng KV.
-2. Xác minh tenant/actor/operation của receipt đúng phạm vi được ủy quyền.
-3. So fingerprint theo quy tắc canonicalization.
-4. Nếu **khác**, trả conflict và audit số lần key bị lạm dụng.
-5. Nếu **cùng**, xem trạng thái `PROCESSING`/`SUCCEEDED`/`UNKNOWN` và replay/chờ/reconcile.
+1. Read the receipt/document via KV.
+2. Verify the receipt's tenant/actor/operation matches the authorized scope.
+3. Compare fingerprints per canonicalization rules.
+4. If **different**, return conflict and audit potential key misuse.
+5. If **identical**, inspect `PROCESSING`/`SUCCEEDED`/`UNKNOWN` and replay, wait, or reconcile.
 
-Không chỉ làm `catch (DocumentExistsException) { return 200; }`. Một key có thể tồn tại vì client cố tái sử dụng cho **lệnh khác** hoặc đoán key của user khác.
+Never just write `catch (DocumentExistsException) { return 200; }`. A key can already exist because a client reused it for **a different command** or tried guessing another user's key.
 
-## 13. Secondary index, consistency và TTL trong thiết kế lũy đẳng
+## 13. Secondary Indexes, Consistency, and TTL in Idempotent Design
 
-### 13.1. Dedupe theo key nên ưu tiên KV
+### 13.1. Prefer KV for Key Deduplication
 
-Phần quyết định “lệnh K đã được nhận chưa?” cần lookup nhanh, có thể xác minh trạng thái document **theo exact key**. Dùng `collection.get(receiptKey)` hoặc thao tác transaction tương ứng thường phù hợp hơn query SQL++:
+Determining "was command K already received?" requires a fast lookup verifying document state **by exact key**. `collection.get(receiptKey)` or its transactional equivalent is usually far better than a SQL++ query:
 
 ```sql
 SELECT *
@@ -1035,34 +1035,34 @@ FROM `shop`.`sales`.`command_receipts` AS r
 WHERE r.idempotency_key_hash = $hash;
 ```
 
-Câu SQL++ này cần index, có độ trễ cập nhật secondary index theo scan consistency và không đương nhiên bảo đảm uniqueness của key dưới race. **Nếu mục tiêu là claim một key duy nhất, dùng KV insert-only vào document ID xác định**, không dùng `SELECT` rồi insert.
+This SQL++ query requires an index, incurs secondary index lag depending on scan consistency, and does not enforce key uniqueness under races. **When the goal is claiming a unique key, use KV insert-only on a deterministic document ID**, not `SELECT` followed by insert.
 
-### 13.2. Phân biệt read-your-writes với dedupe
+### 13.2. Distinguish Read-Your-Writes from Deduplication
 
-`OrderRepository.findById(id)` thường truy cập KV; một `findByTenantIdAndStatus` dựa trên SQL++/secondary index có thể chưa thấy order mới. Client retry tạo đơn **không nên dựa vào danh sách search trả rỗng để kết luận đơn chưa được tạo**.
+`OrderRepository.findById(id)` typically uses KV, whereas a SQL++/secondary-index `findByTenantIdAndStatus` may lag behind newly created orders. Retrying order creation **must never inspect an empty search result and conclude the order does not exist**.
 
-Nếu API cần hiển thị ngay sau POST:
+If the API must display data immediately after POST:
 
-- Trả `OrderResponse` từ receipt/resource vừa được commit.
-- Nếu query danh sách ngay lập tức phải thấy bản ghi, chọn **scan consistency** phù hợp (`REQUEST_PLUS` hoặc mutation-state nếu API hỗ trợ) và đo latency.
-- Nếu danh sách lấy từ projection bất đồng bộ, công bố SLA hội tụ hoặc cung cấp đường đọc source of truth.
-- Tránh sử dụng `REQUEST_PLUS` như một cơ chế dedupe: nó không thay thế atomic insert và request fingerprint.
+- Return `OrderResponse` from the just-committed receipt/resource.
+- If a list query must immediately see the record, use suitable **scan consistency** (`REQUEST_PLUS` or mutation-state if supported) and measure latency.
+- If listings come from asynchronous projections, document convergence SLAs or provide a source-of-truth read path.
+- Never use `REQUEST_PLUS` as a deduplication mechanism: it does not replace atomic inserts and request fingerprints.
 
-### 13.3. TTL cho order, receipt và tombstone khác nhau
+### 13.3. Order, Receipt, and Tombstone TTLs Differ
 
-| Document | Có thể dùng TTL? | Cần cân nhắc |
+| Document | Can use TTL? | Considerations |
 | --- | --- | --- |
-| Order chính | Theo retention/compliance của nghiệp vụ | Xóa order sớm có thể cho retry tạo lại nếu receipt cũng hết hạn |
-| Receipt `SUCCEEDED` | Sau cửa sổ dedupe được cam kết | Key tới muộn không còn được nhận diện; cần policy sau hạn |
-| Receipt `PROCESSING` | Dọn dữ liệu theo lease/recovery policy | TTL không phải lock; phải reconcile outcome |
-| Delete tombstone | Theo chống recreate/audit | TTL quá ngắn gây ABA với retry cũ |
-| Outbox event | Sau publish **và** đối soát an toàn | Không xóa trước khi downstream được xử lý |
+| Main order | Per business retention/compliance | Expiring orders too early lets retries recreate them if receipts also expired |
+| `SUCCEEDED` receipt | After the committed dedupe window | Late keys are no longer recognized; define post-window policy |
+| `PROCESSING` receipt | Cleanup per lease/recovery policy | TTL is not a lock; reconcile outcomes |
+| Delete tombstone | Per recreate prevention and audit needs | Too short a TTL causes ABA against stale retries |
+| Outbox event | After publish **and** safe reconciliation | Never purge before downstream processing |
 
-Khi cập nhật document có expiry, thao tác replace/upsert có thể thay đổi chính sách TTL. `preserveExpiry(true)` của Java SDK có yêu cầu hỗ trợ từ Couchbase Server 7.0+; với server cũ hơn phải có nhánh phù hợp để đọc/đặt lại expiry. Kiểm thử create, update, delete/migration với expiry để tránh mất retention ngoài ý muốn.
+When updating documents that carry expiry, `replace`/`upsert` can alter TTL behavior. Java SDK's `preserveExpiry(true)` requires Couchbase Server 7.0+; older servers require explicitly reading and re-applying expiry. Test create, update, and delete/migration flows with TTLs to prevent unintended retention loss.
 
-### 13.4. Index cho dashboard vận hành, không cho claim key
+### 13.4. Indexes Serve Operational Dashboards, Not Key Claiming
 
-Nếu muốn thống kê receipt còn pending hoặc job recovery theo `leaseUntil`, SQL++ index có thể hữu ích:
+To monitor pending receipts or drive recovery jobs by `leaseUntil`, a SQL++ index can help:
 
 ```sql
 CREATE INDEX ix_receipts_state_lease
@@ -1071,19 +1071,19 @@ ON `shop`.`sales`.`command_receipts`(
 );
 ```
 
-Nhưng index không thay đổi quy tắc **insert-only receipt key**. `EXPLAIN` giúp tối ưu dashboard/recovery worker, không được dùng thay chứng minh uniqueness. Đừng tạo primary index production chỉ để một kiểm thử khởi chạy.
+Yet indexes do not change the **insert-only receipt key** rule. `EXPLAIN` optimizes operational dashboards and recovery workers—never use it to prove key uniqueness. Avoid creating production primary indexes just to make a test pass.
 
-## 14. Reactive: publisher có thể bị subscribe lại
+## 14. Reactive: Publishers Can Be Re-Subscribed
 
-Trong WebFlux, một lệnh có thể được thực thi lại khi client retry hoặc khi operator `retry(...)` subscribe lại publisher. Điều này càng làm rõ yêu cầu:
+In WebFlux, a command may re-run when clients retry or when a `retry(...)` operator re-subscribes to a publisher. That makes these rules even more critical:
 
-1. ID và idempotency key phải **ổn định** qua các subscription thuộc **cùng một command**.
-2. Dữ liệu request cần snapshot bất biến; không dùng `JsonObject` mutable rồi thay đổi giữa các lần subscribe.
-3. Không dùng `Mono.just(blockingRepository.save(...))`: lời gọi blocking đã xảy ra trước khi publisher được tạo.
-4. Nếu dùng SDK reactive, `insert` duplicate phải được xử lý theo fingerprint/receipt, không phải bỏ qua mọi error.
-5. Không đặt external side effect trước `retryWhen` mà thiếu idempotency protection.
+1. IDs and idempotency keys must stay **stable** across subscriptions belonging to **the same command**.
+2. Request payloads need immutable snapshots; never mutate a shared `JsonObject` across subscriptions.
+3. Never write `Mono.just(blockingRepository.save(...))`: the blocking call executes before the publisher is even built.
+4. With the reactive SDK, duplicate `insert` errors must check fingerprints/receipts rather than swallowing all errors.
+5. Never place external side effects upstream of `retryWhen` without idempotency guards.
 
-### 14.1. Ví dụ khung reactive insert-only
+### 14.1. Reactive Insert-Only Skeleton
 
 ```java
 import com.couchbase.client.core.error.DocumentExistsException;
@@ -1098,8 +1098,8 @@ public Mono<String> createOnceReactive(
         String fingerprint,
         JsonObject preparedBody) {
 
-    // Validate và chốt stableOrderId/fingerprint ở application trước đây.
-    // preparedBody phải là snapshot riêng cho command này.
+    // Validate and lock stableOrderId/fingerprint in the application layer beforehand.
+    // preparedBody must be a dedicated snapshot for this command.
     return Mono.defer(() ->
             orders.insert(stableOrderId, preparedBody)
                     .thenReturn(stableOrderId)
@@ -1121,48 +1121,48 @@ public Mono<String> createOnceReactive(
 }
 ```
 
-Đây là **khung minh họa**: method cần đặt trong class, exception ứng dụng cần định nghĩa; một endpoint production còn phải kiểm tra actor/customer authorization, thời gian dedupe, replay snapshot và các lỗi timeout/unknown. Đường `onErrorResume` chỉ bắt **duplicate key**, không biến mọi exception thành success. Nếu `preparedBody` là `JsonObject` mutable, phải tránh sửa nó giữa các subscription hoặc clone/rebuild từ command bất biến bên trong `defer`.
+This is an **illustrative skeleton**: place the method in a class, define application exceptions, and in production add actor/customer authorization, dedupe windows, snapshot replay, and timeout/unknown-outcome handling. `onErrorResume` catches **only duplicate keys**, never turning arbitrary errors into success. If `preparedBody` is a mutable `JsonObject`, avoid mutating it across subscriptions or rebuild it from an immutable command inside `defer`.
 
-### 14.2. Retry operator không phải câu trả lời cho mọi lỗi
+### 14.2. The `retry` Operator Is Not the Answer to Every Failure
 
 ```java
-// Không dùng retry vô điều kiện cho lệnh có side effects.
+// Never blindly retry commands with side effects.
 publisher.retry();
 ```
 
-Nếu cần retry theo loại lỗi, dùng bounded retry/backoff phù hợp; điều kiện tiên quyết là mutation có **key cố định, dedupe và reconciliation**. Khi nhận `TransactionCommitAmbiguousException`, không tự giả định callback chắc chắn rollback để chạy lại toàn bộ workflow với IDs mới.
+When retrying specific error types, use bounded retries/backoff, predicated on mutations having **fixed keys, deduplication, and reconciliation**. When catching `TransactionCommitAmbiguousException`, never assume the callback rolled back and re-run the workflow with fresh IDs.
 
-Với reactive transactions, kiểm tra transaction operator/context propagation và phiên bản Spring Data/SDK thực tế. Không kết hợp một transaction reactive với `repository.save` blocking tùy ý rồi mặc định chúng thuộc cùng ranh giới commit.
+For reactive transactions, verify transaction operator/context propagation against your actual Spring Data and SDK versions. Never mix a reactive transaction with arbitrary blocking `repository.save` calls expecting them to share a commit boundary.
 
-## 15. Kiểm thử tính lũy đẳng theo nhiều tầng
+## 15. Multi-Layer Idempotency Testing
 
-Một unit test “gọi method hai lần và được cùng ID” chưa đủ để chứng minh lũy đẳng trong production. Cần kiểm tra **hiệu ứng cuối trên Couchbase** và các side effects sau lỗi mạng, khi nhiều request đến đồng thời.
+A unit test checking "call method twice and get the same ID" does not prove production idempotency. You must verify **final Couchbase effects** and side effects under network faults and concurrent requests.
 
-### 15.1. Ma trận kết quả cần chứng minh
+### 15.1. Outcome Matrix to Prove
 
-| Tình huống | Lệnh gửi vào | Kết quả dữ liệu | Kết quả HTTP/command |
+| Scenario | Input command | Data outcome | HTTP / command outcome |
 | --- | --- | --- | --- |
-| Create thành công | K, payload A lần 1 | 1 Order + 1 receipt + 1 outbox event | 201 + Location ổn định |
-| Retry create | K, payload A lần 2 | **Vẫn 1** Order/receipt/event | Replay result của A |
-| Reuse key khác payload | K, payload B | Không thay Order A | 409 |
-| Hai POST đồng thời | K, payload A song song | Chỉ một execution thắng claim | Một success, request khác replay/pending |
-| Hai POST khác key | K1 và K2 cùng payload A | 2 đơn **nếu** nghiệp vụ cho phép | 2 kết quả riêng |
-| Timeout sau commit | K, payload A | 1 Order đã commit | Reconciliation/replay, không tạo K2 |
-| Transaction rollback | Lỗi trước commit | Không có Order/receipt thành công/outbox | Có lỗi rõ, không báo success |
-| `PROCESSING` bị treo | Worker mất kết nối | Không chạy lại mù quáng | Recovery có lease + reconciliation |
-| PUT/set lặp | Set cùng note | Note giống nhau, không phát hai event | Success/no-op hoặc precondition theo policy |
-| Increment lặp | Command `+1` cùng ID | Chỉ tăng **1 lần** | Replay outcome |
-| CAS conflict | Hai command **khác** cùng sửa | Không có lost update | Một thành công, một conflict/retry có kiểm tra |
-| DELETE lặp | Cùng delete command | Đã xóa/tombstone, không phát hai side effect | 204/404/410 theo hợp đồng |
-| Xóa rồi tạo lại cùng ID | Retry delete cũ | Không được xóa generation mới | Precondition/receipt/tombstone bảo vệ |
-| Receipt hết TTL | K đến sau dedupe window | Theo retention contract | Không cam kết replay vô hạn |
-| Event giao lặp | Event E hai lần | Projection/payment effect áp dụng một lần | Consumer dedupe |
+| Create succeeds | K, payload A attempt 1 | 1 Order + 1 receipt + 1 outbox event | 201 + stable Location |
+| Create retry | K, payload A attempt 2 | **Still 1** Order/receipt/event | Replays A's result |
+| Reuse key, different payload | K, payload B | Order A untouched | 409 |
+| Two concurrent POSTs | K, payload A in parallel | Only one execution wins claim | One succeeds, other replays or gets pending |
+| Two POSTs, different keys | K1 and K2, same payload A | 2 orders **if** business permits | 2 distinct outcomes |
+| Timeout after commit | K, payload A | 1 committed Order | Reconciled/replayed; never creates K2 |
+| Transaction rollback | Error before commit | Zero Order, succeeded receipt, or outbox | Clear failure, never reports success |
+| Stuck `PROCESSING` | Worker loses connection | Never blindly re-executed | Lease recovery + reconciliation |
+| Repeated PUT/set | Set same note | Note unchanged; no duplicate event | Success/no-op or precondition per policy |
+| Repeated increment | Command `+1`, same ID | Incremented **only once** | Replays outcome |
+| CAS conflict | Two **different** commands edit | Zero lost updates | One succeeds, other conflicts/retries safely |
+| Repeated DELETE | Same delete command | Deleted/tombstoned, no duplicate side effects | 204/404/410 per contract |
+| Delete then recreate same ID | Stale delete retry | Never deletes new generation | Protected by precondition/receipt/tombstone |
+| Receipt TTL expired | K arrives past dedupe window | Per retention contract | Never promises infinite replay |
+| Duplicate event delivery | Event E twice | Projection/payment applied once | Consumer deduplicates |
 
-Đặt assertion **trên dữ liệu và số hiệu ứng**, không chỉ trên HTTP status. Một `204` trả về thành công nhưng ghi thêm notification thứ hai vẫn là lỗi lũy đẳng nghiệp vụ.
+Assert on **stored data and side-effect counts**, not just HTTP status codes. A `204` response that still triggers a second notification is a business idempotency bug.
 
-### 15.2. Unit test: create command giữ fingerprint và giá snapshot
+### 15.2. Unit Test: Create Command Preserves Fingerprint and Price Snapshot
 
-Trong class JUnit có `OrderCommandService service` được dựng với các fake/spy adapter:
+In a JUnit class with `OrderCommandService service` wired with fake/spy adapters:
 
 ```java
 import static org.assertj.core.api.Assertions.*;
@@ -1194,13 +1194,13 @@ void sameKeyAndDifferentPayloadMustConflict() {
 }
 ```
 
-Đây là **test pseudocode theo contract**, không phải class runnable độc lập: `validCreateOrderRequest`, `requestWithQuantity`, `authorizedScope`, `fakeStore`, `fakeOutbox` và kiểu outcome cần được định nghĩa trong test fixture. Nó chứng minh mong muốn ở **application layer**; một fake adapter không thể chứng minh atomicity của Couchbase transaction.
+This is **contract pseudocode**, not a standalone runnable class: `validCreateOrderRequest`, `requestWithQuantity`, `authorizedScope`, `fakeStore`, `fakeOutbox`, and the outcome type must be defined in your test fixture. It proves intent at the **application layer**; fake adapters cannot prove Couchbase transaction atomicity.
 
-**Test giá thay đổi:** sau attempt đầu thành công, cho `PriceCatalog` trả giá mới rồi retry cùng key/payload. Kết quả replay phải giữ **giá và timestamp của lần đầu**, không tính lại giá hiện hành. Đây là lỗi thường bị bỏ sót khi implementation chỉ cố định order ID.
+**Price-change test:** after the first attempt succeeds, make `PriceCatalog` return a new price and retry the same key/payload. The replayed response must retain **the initial attempt's price and timestamp**, never recalculating current prices. This bug is frequently missed when implementations only stabilize order IDs.
 
-### 15.3. Integration test: CAS chống lost update
+### 15.3. Integration Test: CAS Prevents Lost Updates
 
-Với Spring Data `OrderDocument` có `@Version Long version`, tạo một fixture độc lập và kiểm tra:
+With Spring Data `OrderDocument` carrying `@Version Long version`, create an isolated fixture and test:
 
 ```java
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -1209,19 +1209,19 @@ import org.springframework.dao.OptimisticLockingFailureException;
 OrderDocument first = repository.findById(documentId).orElseThrow();
 OrderDocument second = repository.findById(documentId).orElseThrow();
 
-first.setShippingNote("Buổi sáng");
+first.setShippingNote("Morning");
 repository.save(first);
 
-second.setShippingNote("Buổi chiều");
+second.setShippingNote("Afternoon");
 assertThatThrownBy(() -> repository.save(second))
         .isInstanceOf(OptimisticLockingFailureException.class);
 ```
 
-Test này là **mảnh nằm trong một integration test có repository/Couchbase thật**. Nó chỉ chứng minh CAS/optimistic locking, không chứng minh cùng một command được dedupe. Test thêm trường hợp `If-Match` cũ phải trả status phù hợp khi đi qua HTTP.
+This snippet belongs **inside an integration test with a real repository/Couchbase instance**. It proves CAS/optimistic locking only, not command deduplication. Also test stale `If-Match` headers over HTTP to verify the expected status code.
 
-### 15.4. Integration test: hai create đồng thời dùng một key
+### 15.4. Integration Test: Two Concurrent Creates Using One Key
 
-Để phát hiện race `exists → save`, dùng hai tác vụ thật trong cùng test run:
+To catch `exists → save` races, run two real concurrent tasks in the same test:
 
 ```text
 Given:
@@ -1230,281 +1230,281 @@ Given:
   requestFingerprint = H1
 
 When:
-  A và B được đồng bộ để cùng bắt đầu gọi POST(K,H1)
+  A and B are synchronized to start POST(K, H1) simultaneously
 
 Then:
-  Chỉ 1 Order có command K
-  Chỉ 1 receipt cho K
-  Chỉ 1 outbox OrderCreated có eventId tương ứng
-  Không có stock/payment side effect lặp
-  A/B nhận success+replay hoặc một success và một pending theo policy
+  Only 1 Order exists for command K
+  Only 1 receipt exists for K
+  Only 1 OrderCreated outbox entry exists with matching eventId
+  Zero duplicate stock/payment side effects
+  A/B receive success+replay or one success and one pending per policy
 ```
 
-**Không dùng** một `synchronized` Java trong Service singleton làm cơ chế chống trùng chính: nhiều pod/instance có JVM khác nhau. Kiểm chứng bằng **insert-only/transaction** trên Couchbase thật. Để test trùng đúng lúc, dùng barrier/test hook có kiểm soát; tránh một bài test quá nhanh vô tình chạy tuần tự và cho kết quả xanh.
+**Never rely on** Java `synchronized` in a singleton Service as your primary deduplication guard: multiple pods/instances run separate JVMs. Verify with **insert-only/transactions** against real Couchbase. Use controlled barriers/hooks to force true overlap rather than fast tests accidentally executing sequentially and passing falsely.
 
-### 15.5. Fault injection theo mốc lỗi
+### 15.5. Fault Injection at Failure Points
 
-Chủ động tạo sự cố ở từng khoảng:
+Intentionally inject failures at each boundary:
 
 ```text
-F0. Sau khi claim receipt PROCESSING nhưng trước khi tạo Order
-F1. Sau khi tạo Order nhưng trước khi final receipt (nếu không transaction)
-F2. Ngay khi transaction commit nhưng trước khi HTTP response
-F3. Sau khi outbox publish nhưng trước khi ghi ACK/mark SENT
-F4. Sau DELETE thành công nhưng trước khi client nhận 204
-F5. Sau khi CAS đọc nhưng trước khi replace/remove
+F0. After claiming PROCESSING receipt, before creating Order
+F1. After creating Order, before finalizing receipt (if non-transactional)
+F2. Right after transaction commit, before HTTP response
+F3. After outbox publish, before writing ACK / marking SENT
+F4. After DELETE succeeds, before client receives 204
+F5. After CAS read, before replace/remove
 ```
 
-Kỳ vọng:
+Expectations:
 
-- **F0:** lease/recovery phân giải `PROCESSING`; không có hai execution hợp lệ đồng thời.
-- **F1:** nếu dùng ba mutation rời, test phát hiện trạng thái nửa hoàn thành — là bằng chứng cần transaction hoặc saga/reconciliation.
-- **F2:** client retry cùng K tra kết quả đã commit, không tạo resource mới.
-- **F3:** worker có thể publish lại; consumer dùng eventId dedupe.
-- **F4:** retry DELETE không xóa thế hệ tài nguyên mới.
-- **F5:** CAS mismatch hoặc lệnh được re-evaluate; không lost update.
+- **F0:** lease/recovery resolves `PROCESSING`; no two valid executions run concurrently.
+- **F1:** if using three separate mutations, the test catches half-completed state—proving why transactions or saga/reconciliation are needed.
+- **F2:** client retry with K looks up the committed outcome without creating a new resource.
+- **F3:** worker can republish; consumer deduplicates by `eventId`.
+- **F4:** DELETE retry never deletes a newer resource generation.
+- **F5:** CAS mismatch or command re-evaluated; zero lost updates.
 
-Với transaction, test rollback bằng cách cố ý làm một mutation không hợp lệ **bên trong cùng transaction**, rồi đọc **từng document qua KV** sau khi transaction kết thúc. Không chỉ assert exception. Với commit ambiguous được giả lập, không biến lỗi network thành chứng minh rollback.
+For transactions, test rollback by forcing an invalid mutation **inside the same transaction**, then read **every document via KV** afterward rather than asserting only the exception. Under simulated commit ambiguity, never treat a network error as proof of rollback.
 
-### 15.6. Kết quả cần kiểm tra khi dùng SQL++
+### 15.6. What to Verify When Using SQL++
 
-Integration test nên seed dữ liệu có hai tenant và một key ngoài phạm vi, rồi:
+Integration tests should seed two tenants plus an out-of-scope key, then:
 
-1. Lookup receipt bằng KV theo key có scope.
-2. Truy vấn danh sách đơn sau mutation với mức consistency đã chọn.
-3. Nếu thấy count khác sau vừa ghi, tách lỗi **index lag** khỏi lỗi dedupe.
-4. Chạy `EXPLAIN` cho dashboard trạng thái receipt/outbox, không dùng query `SELECT` để claim uniqueness.
-5. Đọc metadata CAS/expiry khi kiểm tra cập nhật hoặc tombstone.
-6. Xóa đúng key fixture trong `finally`/`@AfterEach`, không xóa cả collection dùng chung.
+1. Look up receipts via KV using scoped keys.
+2. Query order listings after mutations at the chosen scan consistency.
+3. If counts diverge right after writes, separate **index lag** from deduplication bugs.
+4. Run `EXPLAIN` for receipt/outbox operational dashboards; never use `SELECT` queries to claim key uniqueness.
+5. Inspect CAS/expiry metadata when testing updates or tombstones.
+6. Delete exact fixture keys in `finally`/`@AfterEach` instead of wiping shared collections.
 
-## 16. Các sai lầm thường gặp và cách sửa
+## 16. Common Mistakes and How to Fix Them
 
-### 16.1. “Retry POST thì chỉ cần tìm order có cùng customer/SKU”
+### 16.1. "On POST Retry, Just Search for an Order with the Same Customer/SKU"
 
-Sai: hai đơn khác nhau hoàn toàn có thể có cùng khách hàng/SKU/quantity. Đó không phải bằng chứng cùng **ý định**. Dùng command ID do client giữ ổn định, scope và fingerprint; không suy dedupe từ dữ liệu nghiệp vụ có thể trùng hợp.
+False: two legitimately separate orders can share customer, SKU, and quantity. Business fields are not proof of **the same intent**. Use a client-maintained command ID, scope, and fingerprint instead of inferring deduplication from coincidental business values.
 
-### 16.2. “Cùng document ID thì upsert là lũy đẳng”
+### 16.2. "With the Same Document ID, `upsert` Is Idempotent"
 
-Sai: upsert có thể ghi đè state đã được thay đổi bởi luồng khác và làm CAS/expiry khác đi. Dùng **insert-only** cho tạo mới, CAS cho sửa, receipt cho retry command.
+False: `upsert` can overwrite state updated by another flow and alter CAS/expiry. Use **insert-only** for creation, CAS for updates, and receipts for command retries.
 
-### 16.3. “GET search không thấy thì tạo lại”
+### 16.3. "If GET Search Misses It, Create It Again"
 
-Sai: secondary index có thể chậm cập nhật. Tra **stable key**/receipt qua KV và đối soát; SQL++ `NOT_BOUNDED` không phải nguồn xác nhận mutation vắng mặt.
+False: secondary indexes can lag behind KV writes. Look up **stable keys**/receipts via KV and reconcile; `NOT_BOUNDED` SQL++ never proves a mutation did not happen.
 
-### 16.4. “CAS làm mọi lệnh lũy đẳng”
+### 16.4. "CAS Makes Every Command Idempotent"
 
-Sai: CAS chỉ so phiên bản tại thời điểm ghi. Hai lần increment tuần tự có CAS mới đều thành công và tăng hai lần. Dùng **dedupe command ID**, hoặc đổi command thành set absolute value khi phù hợp.
+False: CAS checks only the version at write time. Two sequential increments reading the latest CAS both succeed and increment twice. Use **command ID deduplication**, or turn the command into setting an absolute value where appropriate.
 
-### 16.5. “DELETE đã idempotent nên cứ gửi email mỗi lần”
+### 16.5. "DELETE Is Idempotent, So Sending Emails Every Time Is Fine"
 
-Sai: HTTP method idempotent không bảo vệ notification, refund hay outbox. Cần dedupe theo delete command/event ID và lưu outcome hoặc tombstone đủ lâu.
+False: an idempotent HTTP verb does not protect notifications, refunds, or outbox events. Deduplicate by delete command/event ID and retain outcomes or tombstones long enough.
 
-### 16.6. “Cùng Idempotency-Key luôn là cùng yêu cầu”
+### 16.6. "Same `Idempotency-Key` Always Means the Same Request"
 
-Sai: key có thể bị tái sử dụng với payload khác, actor khác, endpoint khác hoặc sau phiên bản API thay đổi. Scope phải bao gồm tenant/actor/operation và fingerprint phải được so sánh; với payload khác trả conflict.
+False: keys can be reused with different payloads, actors, endpoints, or API versions. Scope must include tenant/actor/operation and fingerprints must be compared; mismatched payloads must return conflict.
 
-### 16.7. “Chỉ cần catch mọi lỗi rồi thử lại”
+### 16.7. "Just Catch Every Error and Retry"
 
-Sai: timeout có thể là **unknown outcome**; transaction callback có thể được retry; external side effect không rollback cùng Couchbase. Retry có loại lỗi, backoff, giới hạn số lần và reconciliation.
+False: timeouts can leave an **unknown outcome**; transaction callbacks can retry; external side effects do not roll back with Couchbase. Retry selectively by error class with backoff, retry caps, and reconciliation.
 
-### 16.8. “PROCESSING receipt có TTL là một distributed lock”
+### 16.8. "A `PROCESSING` Receipt with TTL Is a Distributed Lock"
 
-Sai: TTL không cung cấp fencing; một worker cũ có thể tiếp tục chạy sau lease timeout. Cần CAS/lease generation và bảo vệ write, đồng thời dedupe hiệu ứng. Nếu workflow dài, dùng state machine bền vững và reconciliation.
+False: TTL provides no fencing; a stalled old worker can resume past lease timeout. Use CAS/lease generations, conditional writes, and effect deduplication. For long workflows, use durable state machines and reconciliation.
 
-### 16.9. “Receipt lưu mãi nên hệ thống an toàn”
+### 16.9. "Keeping Receipts Forever Makes the System Safe"
 
-Không hẳn: lưu response/các field nhạy cảm vô hạn có rủi ro privacy, chi phí index/storage và thay đổi API format. Chọn retention có căn cứ; xóa dữ liệu cá nhân không cần thiết, giữ hash/opaque ID nếu đủ đáp ứng audit.
+Not quite: storing unbounded responses and sensitive fields introduces privacy risks, index/storage bloat, and schema drift issues. Pick a justified retention window, strip unnecessary personal data, and keep hashes/opaque IDs when sufficient for audits.
 
-### 16.10. “Retry lỗi 409/412 cho đến khi thành công”
+### 16.10. "Keep Retrying `409`/`412` Until It Succeeds"
 
-Xung đột có thể do **lệnh khác đã cập nhật hợp lệ**; không được bỏ precondition để ép ghi. Cần đọc lại state, xác minh command còn hợp lệ, và trả lỗi cho client khi ý định cũ không thể áp dụng.
+Conflicts may mean **another command legitimately updated the resource**; never drop preconditions to force a write. Re-read state, verify whether the command still makes sense, and return an error when stale intent is no longer valid.
 
-## 17. Quyết định kiến trúc theo use case
+## 17. Architectural Decisions by Use Case
 
-| Use case | Nên dùng trước tiên | Khi nào cần thêm |
+| Use case | Use first | When you need more |
 | --- | --- | --- |
-| Tạo document độc lập, không side effect | Stable key + `insert` + fingerprint | Receipt riêng nếu phải replay exact response |
-| POST tạo đơn + event | Receipt + Order + Outbox trong cùng transaction | Consumer inbox, provider idempotency |
-| Set trường trong một document | Read/validate + `replace` với CAS | Command receipt nếu client yêu cầu replay exact result |
-| Cập nhật counter/delta | Atomic mutation nếu phù hợp concurrency | **Bắt buộc dedupe** theo command ID khi có retry |
-| Đổi state machine | Aggregate method + CAS | Receipt/outbox cho command/event và tác dụng phụ |
-| Delete tài nguyên đơn giản, không recreate | KV `remove`, policy 204/404 rõ | CAS nếu cần If-Match |
-| Delete có refund/release/khả năng recreate | Tombstone + command ID + CAS | Transaction/outbox/saga, retention |
-| Multi-document invariant trong một Couchbase owner | Transaction với stable IDs | Retry/unknown outcome/reconciliation |
-| Tác dụng phụ ngoài Couchbase | Saga/outbox + idempotency API provider | Inbox/deduplication, monitoring |
+| Create standalone document, no side effects | Stable key + `insert` + fingerprint | Separate receipt if exact response replay is required |
+| POST creating order + event | Receipt + Order + Outbox in one transaction | Consumer inbox, provider idempotency |
+| Set field in one document | Read/validate + `replace` with CAS | Command receipt if client requires exact result replay |
+| Update counter / delta | Atomic mutation if concurrency fits | **Mandatory deduplication** by command ID on retries |
+| State machine transition | Aggregate method + CAS | Receipt/outbox for commands/events and side effects |
+| Simple resource delete, no recreate | KV `remove`, clear 204/404 policy | CAS if `If-Match` is required |
+| Delete with refunds/releases/recreate risk | Tombstone + command ID + CAS | Transaction/outbox/saga, retention |
+| Multi-document invariant under one Couchbase owner | Transaction with stable IDs | Retry/unknown-outcome handling and reconciliation |
+| Side effects outside Couchbase | Saga/outbox + provider idempotency API | Inbox/deduplication, monitoring |
 
-**Chọn bảo đảm theo mức rủi ro:** không phải một endpoint chỉnh tên hiển thị cần một hệ thống saga phức tạp. Ngược lại, không thể dựa vào `upsert` và lời hứa “client chỉ gửi một lần” cho việc thu tiền hoặc trừ tồn kho.
+**Match guarantees to risk:** a display-name endpoint does not need a complex saga. Conversely, you cannot rely on `upsert` and a hope that "the client sends only once" when charging cards or deducting stock.
 
-## 18. Checklist triển khai và vận hành
+## 18. Implementation and Operations Checklist
 
-### 18.1. Hợp đồng của lệnh
+### 18.1. Command Contract
 
-1. **Loại hiệu ứng** được định nghĩa chưa: create-only, set absolute value, delta, transition, hard delete, soft delete?
-2. **Retry scope** là gì: tenant, actor, loại thao tác, resource, key và API version?
-3. Client có cơ chế phát sinh key **mới cho lệnh mới**, giữ key khi retry, đủ entropy, giới hạn độ dài?
-4. Payload fingerprint dựa trên **command chuẩn hóa**, không phụ thuộc thứ tự property JSON vô nghĩa?
-5. Cùng key khác payload trả conflict; cùng key cùng payload trả receipt/replay theo trạng thái?
-6. Có contract rõ cho `PENDING`/`UNKNOWN`, thời hạn dedupe và cách tra cứu outcome?
-7. Nếu dùng `If-Match`, có xác định 412/428 và cách kết hợp với command receipt?
-8. HTTP response chứa resource ID/Location ổn định, không tính lại giá/timestamp khi retry?
+1. Is the **effect type** defined: create-only, absolute set, delta, transition, hard delete, or soft delete?
+2. What is the **retry scope**: tenant, actor, operation type, resource, key, and API version?
+3. Do clients generate **fresh keys for new commands**, keep keys on retry, and meet entropy/length rules?
+4. Is the payload fingerprint computed from a **normalized command** independent of meaningless JSON key order?
+5. Does same key + different payload return conflict, and same key + same payload replay/handle per state?
+6. Are `PENDING`/`UNKNOWN`, dedupe windows, and outcome-lookup contracts clearly defined?
+7. When using `If-Match`, are `412`/`428` and receipt interactions specified?
+8. Do HTTP responses return stable resource IDs/`Location` without recalculating prices or timestamps on retry?
 
-### 18.2. Persistence/Couchbase
+### 18.2. Persistence / Couchbase
 
-1. Create-only dùng **`insert`**, không vô tình `upsert` và ghi đè resource hiện có?
-2. Update có kiểm tra tenant/actor, invariant và CAS/`@Version`; conflict được phân loại?
-3. Delete có chống xóa nhầm generation mới và phản hồi lặp theo chính sách?
-4. Claim receipt dùng **atomic insert**, không dùng `exists + save`?
-5. Receipt, resource và outbox có nguyên tử khi **bất biến yêu cầu**? Transaction manager/callback đúng phiên bản?
-6. Stable IDs, giá snapshot và eventId được xác định **trước transaction attempt**?
-7. Callback retry không gọi external API, sinh random ID mới hoặc sửa object chia sẻ không kiểm soát?
-8. Commit ambiguous có đường reconciliation, không mặc định rollback?
-9. CAS metadata và domain revision được phân biệt; không tự tăng CAS?
-10. TTL/expiry không làm dedupe window ngắn hơn cam kết, và không reset khi replace/migration?
+1. Do create-only paths use **`insert`**, never accidentally calling `upsert` and overwriting existing records?
+2. Do updates check tenant/actor, invariants, and CAS/`@Version`, with conflicts classified cleanly?
+3. Do deletes prevent deleting newer generations and respond consistently per policy?
+4. Do receipt claims use **atomic insert**, never `exists + save`?
+5. Are receipt, resource, and outbox atomic when **invariants demand it**, with compatible transaction manager/callbacks?
+6. Are stable IDs, price snapshots, and `eventId` locked **before transaction attempts**?
+7. Are retryable callbacks free of external APIs, fresh random IDs, and uncontrolled shared mutable objects?
+8. Does commit ambiguity trigger reconciliation instead of assuming rollback?
+9. Are CAS metadata and domain revisions kept separate without manually incrementing CAS?
+10. Do TTL/expiry settings never shorten the promised dedupe window or reset unexpectedly during replaces/migrations?
 
-### 18.3. Bảo mật và vòng đời dữ liệu
+### 18.3. Security and Data Lifecycle
 
-1. Tenant/actor scope lấy từ principal được xác thực, không tin JSON/header tự chọn ngoài authorization?
-2. Một user đoán được key của user khác có bị chặn **trước khi trả receipt/result**?
-3. Fingerprint/receipt/outbox có chứa PII hoặc dữ liệu thanh toán? Có policy encryption/redaction/retention?
-4. Có rate limit chống người dùng cố tạo hàng triệu receipt với key ngẫu nhiên?
-5. Hard delete/tombstone có đáp ứng xóa dữ liệu và audit; không kéo dài retention không cần thiết?
-6. Logs/traces dùng correlation ID, **không in full Idempotency-Key**, payload hoặc secret provider?
+1. Is tenant/actor scope derived from an authenticated principal rather than unverified client JSON/headers?
+2. Is a user guessing another user's key blocked **before replaying receipts/results**?
+3. Do fingerprints/receipts/outbox contain PII or payment data, and are encryption/redaction/retention policies applied?
+4. Are rate limits in place against clients flooding millions of random receipt keys?
+5. Do hard deletes/tombstones satisfy data erasure and audit requirements without over-retaining PII?
+6. Do logs/traces use correlation IDs **without printing full `Idempotency-Key`**, raw payloads, or provider secrets?
 
-### 18.4. Observability và recovery
+### 18.4. Observability and Recovery
 
-Theo dõi tối thiểu:
+Monitor at minimum:
 
-| Metric/signal | Giúp phát hiện |
+| Metric / signal | What it helps detect |
 | --- | --- |
-| `idempotency.hit` | Tỷ lệ retry/replay |
-| `idempotency.key_conflict` | Key bị dùng cho payload khác, lỗi client/tấn công |
-| `idempotency.in_progress_age` | Claim treo, workflow quá chậm |
-| `idempotency.unknown_outcome` | Timeout/commit ambiguous cần đối soát |
-| `cas.conflict` | Nhiều writer cạnh tranh một document |
-| `transaction.retry`, `transaction.abort` | Contention, timeouts, cấu hình durability |
-| `outbox.oldest_pending_age` | Event có nguy cơ không được publish |
-| `consumer.duplicate_event` | At-least-once delivery cần dedupe |
-| `receipt.expired_vs_retry` | Retry đến sau retention window |
-| `api.create_latency_p95/p99` | Chi phí đọc receipt, transaction và query |
+| `idempotency.hit` | Retry/replay rate |
+| `idempotency.key_conflict` | Key reused for different payload, client bug, or abuse |
+| `idempotency.in_progress_age` | Stuck claims or overly slow workflows |
+| `idempotency.unknown_outcome` | Timeouts / commit ambiguity requiring reconciliation |
+| `cas.conflict` | Multiple writers contending on one document |
+| `transaction.retry`, `transaction.abort` | Contention, timeouts, durability issues |
+| `outbox.oldest_pending_age` | Events at risk of not publishing |
+| `consumer.duplicate_event` | At-least-once deliveries requiring deduplication |
+| `receipt.expired_vs_retry` | Retries arriving past the retention window |
+| `api.create_latency_p95/p99` | Cost of receipt reads, transactions, and queries |
 
-Một quy trình vận hành khi receipt mắc `UNKNOWN`:
+An operational procedure when a receipt is stuck in `UNKNOWN`:
 
-1. Truy tìm bằng **receipt key/command ID ổn định** với phạm vi quyền phù hợp.
-2. Đọc trạng thái receipt, Order và outbox bằng API thích hợp; không dựa duy nhất vào SQL++ `NOT_BOUNDED`.
-3. Nếu có bằng chứng commit thành công với đúng fingerprint, đánh dấu/replay `SUCCEEDED` bằng thao tác CAS/transaction an toàn.
-4. Nếu có bằng chứng thất bại dứt khoát, áp dụng policy retry/compensation.
-5. Nếu chưa đủ bằng chứng, giữ `UNKNOWN`, alert/escalate và retry reconciliation có giới hạn; **không tự tạo đơn mới**.
-6. Ghi audit nguyên nhân và thời điểm đổi trạng thái; không sửa receipt thủ công mất dấu vết.
+1. Look up by **stable receipt key / command ID** within proper authorization scope.
+2. Inspect receipt, Order, and outbox states via appropriate APIs; never rely solely on `NOT_BOUNDED` SQL++.
+3. If commit evidence with matching fingerprint exists, mark/replay `SUCCEEDED` using safe CAS/transactional updates.
+4. If definite failure evidence exists, apply retry/compensation policy.
+5. If evidence remains inconclusive, keep `UNKNOWN`, alert/escalate, and run bounded reconciliation retries; **never create a brand-new order automatically**.
+6. Audit the reason and timestamp of state resolution; never manually edit receipts without an audit trail.
 
-## 19. Bài tập tự luyện
+## 19. Practice Exercises
 
-### Bài 1 — Phân loại lũy đẳng
+### Exercise 1 — Classifying Idempotency
 
-Cho các command: `setNote("A")`, `quantity += 2`, `deleteResource(id)`, `addTagToSet("hot")`, `capturePayment(100000)`. Lệnh nào lũy đẳng về **trạng thái**? Lệnh nào vẫn cần receipt/idempotency để bảo vệ **tác dụng phụ**?
+Given commands `setNote("A")`, `quantity += 2`, `deleteResource(id)`, `addTagToSet("hot")`, and `capturePayment(100000)`, which are **state-idempotent**? Which still need receipts/idempotency to guard **side effects**?
 
-**Đáp án gợi ý:** `setNote`, xóa tài nguyên và thêm vào set có thể lũy đẳng về trạng thái; increment và capture không mặc định. Mọi lệnh có event/email/payment đi kèm vẫn cần chống duplicate ở cấp use case; cùng state không bảo đảm cùng side effect.
+**Suggested answer:** `setNote`, resource deletion, and set insertion can be state-idempotent; increment and capture are not by default. Any command triggering events, emails, or payments still requires use-case deduplication; identical final state does not guarantee identical side effects.
 
-### Bài 2 — Sửa POST tạo trùng
+### Exercise 2 — Fixing Duplicate POST Creation
 
-Server hiện gọi:
+The server currently runs:
 
 ```java
 String id = UUID.randomUUID().toString();
 repository.save(new OrderDocument(id, request));
 ```
 
-Client retry sau timeout. Hãy thêm `Idempotency-Key`, đặt scope key theo tenant/actor/operation, chọn insert-only, fingerprint và behavior khi key trùng.
+Clients retry after timeouts. Add `Idempotency-Key`, scope keys by tenant/actor/operation, and specify insert-only, fingerprinting, and duplicate-key handling.
 
-**Gợi ý:** tạo deterministic resource/receipt key từ command ID, atomic insert-if-absent; cùng key/fingerprint replay, khác fingerprint 409; không đổi ID khi retry.
+**Hint:** derive deterministic resource/receipt keys from command IDs with atomic insert-if-absent; matching key/fingerprint replays, mismatched fingerprint returns `409`; never change IDs on retry.
 
-### Bài 3 — Receipt và transaction
+### Exercise 3 — Receipts and Transactions
 
-Đặt đơn phải tạo `Order`, `CommandReceipt` và `OutboxEvent`. Nếu ba lệnh `insert` chạy riêng, hãy liệt kê ít nhất hai thời điểm process chết để lại trạng thái không hoàn chỉnh và thiết kế cách sửa.
+Order placement must create `Order`, `CommandReceipt`, and `OutboxEvent`. If three separate `insert` calls run independently, list at least two crash points leaving partial state and design a fix.
 
-**Đáp án gợi ý:** chết sau Order nhưng trước receipt → retry không biết order đã có; chết sau receipt nhưng trước outbox → downstream không nhận event. Có thể dùng một Couchbase transaction khi nằm cùng boundary, hoặc saga/reconciliation nếu qua hệ thống ngoài.
+**Suggested answer:** crashing after Order but before receipt leaves retries unaware the order exists; crashing after receipt but before outbox loses downstream events. Wrap in a Couchbase transaction within the same boundary, or use saga/reconciliation across external systems.
 
-### Bài 4 — Vì sao CAS không đủ cho increment?
+### Exercise 4 — Why CAS Alone Is Insufficient for Increments
 
-Một document counter được cập nhật bằng CAS và mỗi request `+1` đều thành công khi đọc lại CAS mới. Client retry cùng lệnh hai lần; điều gì xảy ra? Hãy viết cách lưu dấu `commandId` cùng mutation.
+A counter document updates with CAS, and each `+1` request succeeds upon re-reading the latest CAS. A client retries the same command twice; what happens? Show how to track `commandId` alongside the mutation.
 
-**Đáp án:** có thể tăng hai lần vì CAS chỉ bảo vệ ghi tranh chấp. Cần receipt/inbox duy nhất theo ID, cùng transaction với counter hoặc được nhúng vào cùng document với CAS và bounded storage policy.
+**Answer:** it increments twice because CAS guards only concurrent races. You need a unique receipt/inbox by ID—either inside the same transaction as the counter or embedded in the same document under CAS with a bounded storage policy.
 
-### Bài 5 — DELETE lặp và ABA
+### Exercise 5 — Repeated DELETE and ABA
 
-Đơn X bị xóa, sau đó một service khác tạo lại X cho một đơn mới. Retry DELETE cũ đến sau. Vì sao DELETE idempotent theo HTTP **chưa đủ** để bảo vệ thế hệ mới? Đề xuất kết hợp generation, CAS, tombstone hoặc không tái sử dụng ID.
+Order X is deleted, then another service recreates X for a new order. A stale DELETE retry arrives later. Why is HTTP-idempotent DELETE **insufficient** to protect the new generation? Propose combining generations, CAS, tombstones, or non-reused IDs.
 
-**Gợi ý:** không có receipt/generation, retry cũ không phân biệt X cũ với X mới. Ràng buộc lệnh xóa vào resource version/generation và giữ tombstone đủ lâu.
+**Hint:** without receipts/generations, stale retries cannot distinguish old X from new X. Bind delete commands to resource version/generation and retain tombstones long enough.
 
-### Bài 6 — PATCH có `If-Match`
+### Exercise 6 — PATCH with `If-Match`
 
-Một khách hàng gửi `PATCH shippingNote` với ETag cũ, request đầu thực ra đã thành công nhưng response bị mất. Retry cùng ETag nhận 412. Điều này có mâu thuẫn với phép set lũy đẳng không? Làm sao replay outcome của **cùng command** mà vẫn chống ghi đè lệnh mới?
+A customer sends `PATCH shippingNote` with an old ETag; the first request actually succeeded, though its response was lost. A retry with the same ETag receives `412`. Does this contradict state-idempotency of `set`? How can you replay the outcome of **the same command** without overwriting newer commands?
 
-**Đáp án gợi ý:** không mâu thuẫn; 412 bảo vệ precondition, còn phép set cùng giá trị là lũy đẳng về state. Receipt command ID có thể lưu outcome lần đầu; quyền và fingerprint được kiểm tra trước replay, không bỏ qua CAS để áp lại.
+**Suggested answer:** no contradiction; `412` enforces the precondition while setting the same value remains state-idempotent. A command-ID receipt can store the first outcome; permissions and fingerprints are verified before replay rather than bypassing CAS to re-apply.
 
-### Bài 7 — PriceCatalog đổi giá trong lúc retry
+### Exercise 7 — `PriceCatalog` Changes Prices Mid-Retry
 
-POST cùng key/payload tạo đơn giá 250.000 VND, nhưng client không nhận response. Giá SKU tăng lên 275.000 VND trước retry. Nếu Service tính lại giá mỗi lần, có thể xảy ra những lỗi nào? Nêu dữ liệu tối thiểu phải được lưu để replay.
+A POST with key/payload creates an order totaling 250,000 VND, but the client misses the response. The SKU price rises to 275,000 VND before the retry. If the Service recalculates prices every attempt, what bugs arise? List the minimum data to store for replay.
 
-**Gợi ý:** lưu request fingerprint, orderId, price snapshot/total và response kết quả lần đầu. Retry không tạo đơn thứ hai và không silently đổi đơn giá của lệnh cũ.
+**Hint:** store request fingerprint, `orderId`, price snapshot/total, and initial response result. Retries must neither create a second order nor silently alter the unit price of the prior command.
 
-### Bài 8 — Commit ambiguous
+### Exercise 8 — Commit Ambiguity
 
-Một transaction tạo order/receipt/outbox bị timeout ở thời điểm commit. Worker không biết commit hay rollback. Hãy lập flow điều tra bằng key ổn định và các trạng thái `SUCCEEDED`, `UNKNOWN`, `FAILED`. Vì sao query SQL++ không thấy order ngay lập tức **không** đủ để kết luận rollback?
+A transaction creating order/receipt/outbox times out at commit. The worker cannot tell whether it committed or rolled back. Design an investigation flow using stable keys and `SUCCEEDED`, `UNKNOWN`, `FAILED` states. Why does a SQL++ query missing the order immediately **not** prove rollback?
 
-**Đáp án gợi ý:** kết quả commit có thể chưa được client biết; secondary index có thể trễ; kiểm tra KV/receipt/transaction state, retry đối soát có giới hạn. Không tạo ID mới hoặc gửi payment lần nữa khi chưa có kết luận.
+**Suggested answer:** commit outcomes can remain unknown to the client while secondary indexes lag; inspect KV/receipt/transaction state with bounded reconciliation retries. Never generate new IDs or re-run payments while unresolved.
 
-### Bài 9 — Dedupe qua 48 giờ
+### Exercise 9 — Deduplicating Across 48 Hours
 
-Client có thể retry sau tối đa 48 giờ, nhưng receipt TTL chỉ 30 phút. Thiết kế nào có thể tạo trùng? Bạn sẽ đặt `dedupeUntil`, receipt TTL, tombstone retention và resource key như thế nào để đáp ứng hợp đồng?
+Clients may retry for up to 48 hours, yet receipt TTL is only 30 minutes. What scenario creates duplicates? How would you configure `dedupeUntil`, receipt TTL, tombstone retention, and resource keys to satisfy the contract?
 
-**Gợi ý:** dedupe window phải ít nhất bằng retry SLA cộng khoảng trễ hợp lý; sau hết TTL cần quy tắc rõ. Stable ID/command mapping có thể kéo dài bảo vệ vượt receipt retention nếu phù hợp domain.
+**Hint:** the dedupe window must at least match the retry SLA plus reasonable skew; define clear post-TTL semantics. Stable IDs/command mappings can extend protection beyond receipt retention where domain rules fit.
 
-### Bài 10 — Test concurrency có thật
+### Exercise 10 — Real Concurrency Testing
 
-Một unit test với mock chỉ đếm `orders.insert` được gọi một lần. Nó có chứng minh hệ thống hai pod không tạo trùng không? Thiết kế integration test với hai HTTP requests đồng thời, một Couchbase instance thật, receipt unique key, count order/outbox và các nhánh conflict/pending.
+A mock unit test counts `orders.insert` being called once. Does that prove a two-pod deployment will not create duplicates? Design an integration test with two concurrent HTTP requests, a real Couchbase instance, unique receipt keys, order/outbox counts, and conflict/pending branches.
 
-**Đáp án:** mock unit test không mô phỏng atomic insert trên DB qua hai tiến trình. Cần integration test concurrency và fault injection ở commit/response boundary, xác nhận số effect trong database.
+**Answer:** mock unit tests do not model database-level atomic inserts across two processes. You need concurrency integration tests and fault injection at commit/response boundaries asserting stored database effect counts.
 
-### Bài 11 — Phân tích lựa chọn PUT
+### Exercise 11 — Analyzing the PUT Option
 
-Một API muốn client tự đặt `orderId` và gửi:
+An API lets clients pick `orderId` and send:
 
 ```http
 PUT /api/orders/ord-client-42
 If-None-Match: *
 ```
 
-Hãy phân biệt `If-None-Match: *` giúp chống tạo đè với việc replay **cùng response**. Nếu lần đầu tạo thành công nhưng client retry, precondition có thể không còn thỏa. Cần thêm gì để phân biệt retry hợp lệ với client khác cố dùng cùng ID?
+Distinguish how `If-None-Match: *` prevents overwriting existing resources from how to replay **the same response**. If creation succeeded initially and the client retries, the precondition no longer holds. What else is needed to tell a legitimate retry apart from another client colliding on the same ID?
 
-**Gợi ý:** xác minh tenant/actor, fingerprint và receipt/result hoặc GET có quyền; không bỏ `If-None-Match` để upsert bừa bãi.
+**Hint:** verify tenant/actor, fingerprint, and receipt/result or authorized GET; never drop `If-None-Match` to upsert blindly.
 
-### Bài 12 — Thiết kế reactive
+### Exercise 12 — Reactive Design
 
-Viết `Mono<CreateResult>` dùng reactive SDK với ID cố định, `Mono.defer` và `onErrorResume(DocumentExistsException.class,...)`. Giải thích vì sao phải snapshot `JsonObject` và không dùng `.retry()` vô điều kiện. Viết `StepVerifier` cho duplicate key cùng fingerprint và khác fingerprint.
+Write `Mono<CreateResult>` using the reactive SDK with fixed IDs, `Mono.defer`, and `onErrorResume(DocumentExistsException.class,...)`. Explain why `JsonObject` must be snapshotted and why unconditional `.retry()` is dangerous. Write `StepVerifier` tests for duplicate keys with matching vs. differing fingerprints.
 
-## 20. Tổng kết
+## 20. Conclusion
 
-**Lũy đẳng là thuộc tính của hiệu ứng mà hệ thống bảo đảm khi một ý định được gửi lại, không chỉ là tên HTTP method.** Với Spring Data Couchbase, hãy bắt đầu bằng các quyết định nhỏ nhưng chặt chẽ:
+**Idempotency is a property of the effects a system guarantees when an intent is re-sent, not just an HTTP method name.** With Spring Data Couchbase, start with small, rigorous choices:
 
-- **Tạo:** giữ ID/command key ổn định, dùng insert-only, so fingerprint và replay kết quả; thêm receipt/transaction/outbox khi một request gây nhiều hiệu ứng.
-- **Sửa:** phân biệt set absolute value với increment/delta, bảo vệ ghi cạnh tranh bằng CAS/`@Version`, dùng command ID để tránh áp dụng hai lần hiệu ứng không lũy đẳng.
-- **Xóa:** xác định behavior khi DELETE lặp, cân nhắc tombstone/TTL/ABA, không phát refund hoặc event trùng.
-- **Lỗi mạng:** timeout và commit ambiguous không có nghĩa mutation đã thất bại. Đối soát bằng key ổn định, không chạy lại toàn bộ workflow với ID mới.
-- **Vận hành:** dùng KV insert/get để dedupe, để index/SQL++ phục vụ tìm kiếm/giám sát, giới hạn retry, quan sát pending/unknown, và kiểm thử với các request thực sự đồng thời.
+- **Create:** keep IDs/command keys stable, use insert-only, verify fingerprints, and replay results; add receipts/transactions/outbox when one request produces multiple effects.
+- **Update:** separate absolute sets from increments/deltas, guard concurrent writes with CAS/`@Version`, and use command IDs to prevent applying non-idempotent effects twice.
+- **Delete:** define repeated-DELETE behavior, account for tombstones/TTL/ABA, and never issue duplicate refunds or events.
+- **Network failures:** timeouts and commit ambiguity do not mean mutations failed. Reconcile using stable keys rather than re-running workflows with fresh IDs.
+- **Operations:** use KV insert/get for deduplication, reserve indexes/SQL++ for search and monitoring, cap retries, monitor pending/unknown states, and test with truly concurrent requests.
 
-Khi đi qua hệ thống bên ngoài như thanh toán hoặc message broker, Couchbase transaction **không tự bảo đảm exactly-once toàn hệ thống**. Dùng outbox/saga và idempotency key của provider, coi duplicate delivery là bình thường và kiểm soát **hiệu ứng nghiệp vụ đúng một lần trong phạm vi đã công bố**.
+When crossing external systems like payment gateways or message brokers, Couchbase transactions **do not automatically guarantee system-wide exactly-once execution**. Pair outbox/sagas with provider idempotency keys, treat duplicate delivery as normal, and enforce **exactly-once business effects within your published scope**.
 
-## 21. Tài liệu tham khảo
+## 21. Reference Documentation
 
-- [RFC 9110 — Idempotent Methods](https://www.rfc-editor.org/rfc/rfc9110.html#name-idempotent-methods): ý nghĩa của HTTP `PUT`, `DELETE` và retry.
-- [RFC 9110 — Conditional Requests, If-Match](https://www.rfc-editor.org/rfc/rfc9110.html#name-if-match): ETag và conditional write.
-- [RFC 6585 — 428 Precondition Required](https://www.rfc-editor.org/rfc/rfc6585.html#section-3): trường hợp API yêu cầu precondition.
-- [Couchbase Java SDK — KV Operations](https://docs.couchbase.com/java-sdk/current/howtos/kv-operations.html): `insert`, `upsert`, `replace`, `remove`, CAS và expiry.
-- [Couchbase Java SDK — Sub-document Operations](https://docs.couchbase.com/java-sdk/current/howtos/subdocument-operations.html): atomic mutation trong một document và giới hạn ứng dụng.
-- [Couchbase Java SDK — Distributed ACID Transactions](https://docs.couchbase.com/java-sdk/current/howtos/distributed-acid-transactions-from-the-sdk.html): `transactions().run`, transaction callback, retry và commit ambiguity.
-- [Couchbase Java SDK — Transaction Concepts](https://docs.couchbase.com/java-sdk/current/concept-docs/transactions.html): atomicity, staged mutations và visibility.
-- [Spring Data Couchbase — Modeling Entities](https://docs.spring.io/spring-data/couchbase/reference/couchbase/entity.html): `@Id`, `@Version` và optimistic locking.
-- [Spring Data Couchbase — Template Operations](https://docs.spring.io/spring-data/couchbase/reference/couchbase/template.html): insert/update/replace theo entity và fluent API.
-- [Spring Data Couchbase — Transactions](https://docs.spring.io/spring-data/couchbase/reference/couchbase/transactions.html): transaction manager và repository/template participation.
-- [Couchbase Java SDK — SQL++ Queries](https://docs.couchbase.com/java-sdk/current/howtos/sqlpp-queries-with-sdk.html): scan consistency, named parameters và Query Service.
-- [Couchbase Server — Indexing Overview](https://docs.couchbase.com/server/current/indexes/indexing-overview.html): secondary index và `EXPLAIN`.
+- [RFC 9110 — Idempotent Methods](https://www.rfc-editor.org/rfc/rfc9110.html#name-idempotent-methods): semantics of HTTP `PUT`, `DELETE`, and retries.
+- [RFC 9110 — Conditional Requests, If-Match](https://www.rfc-editor.org/rfc/rfc9110.html#name-if-match): ETags and conditional writes.
+- [RFC 6585 — 428 Precondition Required](https://www.rfc-editor.org/rfc/rfc6585.html#section-3): when APIs require preconditions.
+- [Couchbase Java SDK — KV Operations](https://docs.couchbase.com/java-sdk/current/howtos/kv-operations.html): `insert`, `upsert`, `replace`, `remove`, CAS, and expiry.
+- [Couchbase Java SDK — Sub-document Operations](https://docs.couchbase.com/java-sdk/current/howtos/subdocument-operations.html): single-document atomic mutations and application limits.
+- [Couchbase Java SDK — Distributed ACID Transactions](https://docs.couchbase.com/java-sdk/current/howtos/distributed-acid-transactions-from-the-sdk.html): `transactions().run`, transaction callbacks, retries, and commit ambiguity.
+- [Couchbase Java SDK — Transaction Concepts](https://docs.couchbase.com/java-sdk/current/concept-docs/transactions.html): atomicity, staged mutations, and visibility.
+- [Spring Data Couchbase — Modeling Entities](https://docs.spring.io/spring-data/couchbase/reference/couchbase/entity.html): `@Id`, `@Version`, and optimistic locking.
+- [Spring Data Couchbase — Template Operations](https://docs.spring.io/spring-data/couchbase/reference/couchbase/template.html): entity insert/update/replace and fluent APIs.
+- [Spring Data Couchbase — Transactions](https://docs.spring.io/spring-data/couchbase/reference/couchbase/transactions.html): transaction managers and repository/template participation.
+- [Couchbase Java SDK — SQL++ Queries](https://docs.couchbase.com/java-sdk/current/howtos/sqlpp-queries-with-sdk.html): scan consistency, named parameters, and the Query Service.
+- [Couchbase Server — Indexing Overview](https://docs.couchbase.com/server/current/indexes/indexing-overview.html): secondary indexes and `EXPLAIN`.

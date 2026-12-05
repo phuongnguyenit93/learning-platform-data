@@ -1,24 +1,24 @@
-# Dependency graph giữa các `ApplicationModule`
+# Dependency Graph Between `ApplicationModule` Instances
 
-Dependency graph của Spring Modulith biểu diễn module nào cần sử dụng API của module nào. Mỗi application module là một node; một cạnh có hướng từ module tiêu thụ đến module cung cấp API thể hiện quan hệ phụ thuộc trực tiếp. Ví dụ, nếu `checkout` sử dụng `InventoryManagement` của `inventory`, đồ thị có cạnh `checkout → inventory`.
+Spring Modulith's dependency graph represents which module needs to use the API of which other module. Each application module is a node; a directed edge from a consuming module to an API-providing module represents a direct dependency relationship. For example, if `checkout` uses `InventoryManagement` from `inventory`, the graph has an edge `checkout → inventory`.
 
-Đồ thị giúp nhìn thấy mức độ kết nối giữa các phần nghiệp vụ, phát hiện chu trình phụ thuộc và xác định những module đang phụ thuộc quá nhiều vào module khác. Spring Modulith xây dựng mô hình từ package và các tham chiếu trong mã nguồn, sau đó cung cấp `ApplicationModules.verify()` để kiểm tra các quy tắc kiến trúc trên đồ thị đó.
+The graph helps visualize the level of coupling between business domains, detect dependency cycles, and identify modules that depend too heavily on other modules. Spring Modulith builds the model from packages and references in the source code, then provides `ApplicationModules.verify()` to check architectural rules on that graph.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích node, cạnh và hướng của dependency graph giữa các application module.
-- Phân biệt phụ thuộc trực tiếp và phụ thuộc gián tiếp.
-- Đọc một đồ thị module và nhận biết chu trình.
-- Hiểu mối liên hệ giữa API công khai, named interface và cạnh phụ thuộc.
-- Tạo và xác minh mô hình bằng `ApplicationModules`.
+- Explain nodes, edges, and edge direction in a dependency graph between application modules.
+- Distinguish between direct dependencies and indirect dependencies.
+- Read a module graph and recognize cycles.
+- Understand the relationship between public APIs, named interfaces, and dependency edges.
+- Build and verify the model using `ApplicationModules`.
 
-## 1. Node và cạnh trong dependency graph
+## 1. Nodes and edges in a dependency graph
 
-Mỗi `ApplicationModule` được biểu diễn thành một node. Một module có thể cung cấp API cho module khác và đồng thời sử dụng API của module thứ ba.
+Each `ApplicationModule` is represented as a node. A module can provide APIs to other modules while simultaneously using APIs from a third module.
 
-Một cạnh `A → B` có nghĩa là **module A phụ thuộc vào module B**: mã thuộc A sử dụng một phần API được B công khai. Hướng cạnh đi từ bên tiêu thụ đến bên cung cấp. Vì vậy, cạnh đi ra từ A thể hiện các module mà A cần; cạnh đi vào B thể hiện các module đang cần B.
+An edge `A → B` means **module A depends on module B**: code belonging to A uses part of the API exposed by B. The edge direction goes from the consumer to the provider. Therefore, outgoing edges from A show the modules that A needs; incoming edges to B show the modules that need B.
 
-Ví dụ ứng dụng thương mại điện tử có bốn module:
+For example, an e-commerce application has four modules:
 
 ```text
 checkout
@@ -27,13 +27,13 @@ payment
 catalog
 ```
 
-Giả sử:
+Suppose:
 
-- `checkout` gọi API giữ hàng của `inventory`.
-- `checkout` gọi API thanh toán của `payment`.
-- `inventory` sử dụng API tra cứu sản phẩm của `catalog`.
+- `checkout` calls the stock reservation API of `inventory`.
+- `checkout` calls the payment API of `payment`.
+- `inventory` uses the product lookup API of `catalog`.
 
-Đồ thị phụ thuộc:
+Dependency graph:
 
 ```mermaid
 flowchart TD
@@ -42,36 +42,36 @@ flowchart TD
     inventory --> catalog["catalog"]
 ```
 
-Đồ thị này có ba cạnh trực tiếp. Không có cạnh trực tiếp `checkout → catalog` nếu mã của `checkout` không tham chiếu API của `catalog`.
+This graph has three direct edges. There is no direct edge `checkout → catalog` if the code in `checkout` does not reference the API of `catalog`.
 
-Đừng đọc mũi tên như luồng gọi hàm hoặc thứ tự xử lý nghiệp vụ. Mũi tên biểu diễn quan hệ phụ thuộc kiến trúc: module ở đầu mũi tên cần module ở cuối mũi tên.
+Do not read the arrows as function call flows or business processing order. The arrows represent architectural dependency relationships: the module at the tail of the arrow needs the module at the head of the arrow.
 
-## 2. Phụ thuộc trực tiếp và phụ thuộc gián tiếp
+## 2. Direct dependencies and indirect dependencies
 
-Trong đồ thị trên, `checkout` phụ thuộc trực tiếp vào `inventory` và `payment`. Vì `inventory` phụ thuộc vào `catalog`, `checkout` có một đường phụ thuộc gián tiếp đến `catalog` thông qua `inventory`.
+In the graph above, `checkout` directly depends on `inventory` and `payment`. Because `inventory` depends on `catalog`, `checkout` has an indirect dependency path to `catalog` through `inventory`.
 
-| Module nguồn | Phụ thuộc trực tiếp | Có thể tiếp cận gián tiếp qua đồ thị |
+| Source module | Direct dependencies | Indirectly reachable via graph |
 |---|---|---|
-| `checkout` | `inventory`, `payment` | `catalog` qua `inventory` |
-| `inventory` | `catalog` | Không có trong ví dụ |
-| `payment` | Không có | Không có |
-| `catalog` | Không có | Không có |
+| `checkout` | `inventory`, `payment` | `catalog` via `inventory` |
+| `inventory` | `catalog` | None in this example |
+| `payment` | None | None |
+| `catalog` | None | None |
 
-Phụ thuộc gián tiếp là một đường đi qua nhiều cạnh. Nó cho biết thay đổi ở module sâu hơn có thể ảnh hưởng đến chuỗi module phía trên nếu hợp đồng hoặc hành vi được truyền qua các lớp trung gian. Tuy nhiên, đường đi gián tiếp không tự tạo ra một phụ thuộc trực tiếp trong mã nguồn. Nếu `checkout` import trực tiếp một kiểu từ `catalog`, đồ thị sẽ có thêm cạnh `checkout → catalog`.
+An indirect dependency is a path through multiple edges. It indicates that changes in a deeper module can affect the chain of upstream modules if contracts or behaviors propagate through intermediate layers. However, an indirect path does not by itself create a direct dependency in the source code. If `checkout` directly imports a type from `catalog`, the graph will gain an additional edge `checkout → catalog`.
 
-Phân biệt hai loại này giúp bạn hiểu phạm vi của một module. Một module có nhiều cạnh đi ra thường cần nhiều module khác để hoàn thành chức năng. Một module có nhiều cạnh đi vào thường được nhiều module sử dụng và cần giữ API ổn định.
+Distinguishing between these two types helps you understand a module's scope. A module with many outgoing edges typically needs many other modules to fulfill its functionality. A module with many incoming edges is typically used by many modules and needs to keep its API stable.
 
-## 3. Spring Modulith nhận diện phụ thuộc từ đâu?
+## 3. Where does Spring Modulith detect dependencies from?
 
-Spring Modulith xây dựng mô hình application module từ package của ứng dụng và cấu trúc mã. Một module thường có:
+Spring Modulith builds the application module model from the application's packages and code structure. A module typically has:
 
-- **Provided interface:** API mà module công khai qua package gốc, named interface, Spring bean hoặc hợp đồng sự kiện.
-- **Required interface:** các API của module khác mà module cần sử dụng.
-- **Internal implementation:** các lớp và package phục vụ triển khai bên trong module.
+- **Provided interface:** APIs that the module exposes via its root package, named interfaces, Spring beans, or event contracts.
+- **Required interface:** APIs of other modules that the module needs to use.
+- **Internal implementation:** classes and packages serving internal implementation within the module.
 
-Khi mã của module A tham chiếu kiểu được công khai bởi module B, Spring Modulith ghi nhận quan hệ phụ thuộc từ A đến B. Các quan hệ bean và hợp đồng ứng dụng, chẳng hạn module tiêu thụ lắng nghe event type được module khác công khai, cũng là cách các module tương tác cần được thể hiện qua API.
+When code in module A references a type exposed by module B, Spring Modulith records a dependency relationship from A to B. Bean relationships and application contracts, such as a consuming module listening to an event type exposed by another module, are also ways modules interact that need to be expressed through APIs.
 
-Ví dụ, module `inventory` công khai hợp đồng trong package gốc:
+For example, the `inventory` module exposes a contract in its root package:
 
 ```java
 package com.acme.shop.inventory;
@@ -82,7 +82,7 @@ public interface InventoryManagement {
 }
 ```
 
-Module `checkout` sử dụng hợp đồng đó:
+The `checkout` module uses that contract:
 
 ```java
 package com.acme.shop.checkout;
@@ -105,34 +105,34 @@ class CheckoutService {
 }
 ```
 
-Quan hệ tham chiếu này tạo phụ thuộc `checkout → inventory`. Module `checkout` không cần biết `inventory` dùng repository hoặc thuật toán giữ hàng nào ở bên trong.
+This reference creates the dependency `checkout → inventory`. The `checkout` module does not need to know which repository or reservation algorithm `inventory` uses internally.
 
-## 4. Ranh giới API quyết định cạnh nào hợp lệ
+## 4. API boundaries determine which edges are valid
 
-Một cạnh có thể tồn tại trong đồ thị phụ thuộc nhưng vẫn vi phạm kiến trúc. Với module `CLOSED`, module khác chỉ được tham chiếu API công khai: package gốc và các named interface được khai báo. Package con nội bộ không trở thành API chỉ vì lớp Java trong đó có modifier `public`.
+An edge can exist in the dependency graph and still violate the architecture. For a `CLOSED` module, other modules may only reference public APIs: the root package and declared named interfaces. An internal subpackage does not become an API just because a Java class inside it has the `public` modifier.
 
-Ví dụ, module `inventory` có:
+For example, the `inventory` module has:
 
 ```text
 com.acme.shop.inventory
-├── InventoryManagement.java        <- API ở package gốc
+├── InventoryManagement.java        <- API in root package
 ├── spi
 │   ├── package-info.java            <- @NamedInterface("spi")
 │   └── StockReservation.java
 └── internal
-    └── DefaultStockRepository.java  <- nội bộ
+    └── DefaultStockRepository.java  <- internal
 ```
 
-Module khác có thể phụ thuộc vào `InventoryManagement` hoặc `StockReservation` nếu named interface `spi` được công khai. Tham chiếu `DefaultStockRepository` từ module khác là truy cập nội bộ trái quy tắc.
+Other modules can depend on `InventoryManagement` or `StockReservation` if the named interface `spi` is exposed. Referencing `DefaultStockRepository` from another module is a rule-violating internal access.
 
-Khai báo named interface:
+Declaring a named interface:
 
 ```java
 @org.springframework.modulith.NamedInterface("spi")
 package com.acme.shop.inventory.spi;
 ```
 
-Nếu `checkout` được cấu hình allowlist, có thể giới hạn nó vào named interface:
+If `checkout` is configured with an allowlist, it can be restricted to the named interface:
 
 ```java
 @org.springframework.modulith.ApplicationModule(
@@ -141,15 +141,15 @@ Nếu `checkout` được cấu hình allowlist, có thể giới hạn nó vào
 package com.acme.shop.checkout;
 ```
 
-Khi đó, `checkout` được phép tham chiếu `inventory::spi`; tham chiếu package gốc `inventory` hoặc module khác có thể không được phép theo allowlist này. Nếu muốn cho phép cả package gốc lẫn named interface, có thể khai báo `inventory::**`.
+Then `checkout` is allowed to reference `inventory::spi`; referencing the root package `inventory` or another module may be disallowed by this allowlist. If you want to allow both the root package and named interfaces, you can declare `inventory::**`.
 
-Điều này cho thấy dependency graph không chỉ là danh sách module có liên hệ. Việc xác minh còn kiểm tra cạnh có đi qua API được công khai và có nằm trong danh sách phụ thuộc được phép hay không.
+This shows that the dependency graph is not just a list of related modules. Verification also checks whether edges pass through exposed APIs and whether they are in the allowed dependencies list.
 
-## 5. Đồ thị module phải không có chu trình
+## 5. The module graph must be acyclic
 
-Spring Modulith yêu cầu dependency graph ở cấp application module là một directed acyclic graph (DAG), tức đồ thị có hướng không chu trình. Một chu trình xuất hiện khi có thể đi theo các cạnh phụ thuộc và quay lại module ban đầu.
+Spring Modulith requires the dependency graph at the application module level to be a directed acyclic graph (DAG). A cycle occurs when you can follow dependency edges and return to the starting module.
 
-Ví dụ:
+For example:
 
 ```mermaid
 flowchart LR
@@ -158,26 +158,26 @@ flowchart LR
     catalog --> order
 ```
 
-Trong ví dụ này:
+In this example:
 
-- `order` phụ thuộc `inventory`.
-- `inventory` phụ thuộc `catalog`.
-- `catalog` lại phụ thuộc `order`.
+- `order` depends on `inventory`.
+- `inventory` depends on `catalog`.
+- `catalog` in turn depends on `order`.
 
-Ba cạnh tạo thành chu trình `order → inventory → catalog → order`. Các module trở nên gắn chặt theo vòng: thay đổi hợp đồng của một module có thể lan qua các module còn lại và khó xác định ranh giới chịu trách nhiệm.
+The three edges form the cycle `order → inventory → catalog → order`. The modules become tightly coupled in a loop: changing one module's contract can ripple through the remaining modules and make responsibility boundaries hard to determine.
 
-Để phá chu trình, hãy xác định quan hệ nghiệp vụ đang bị đặt sai chiều. Một số cách xử lý thường gặp:
+To break a cycle, identify the business relationship that is pointing in the wrong direction. Some common approaches:
 
-1. Chuyển hợp đồng dùng chung đến module sở hữu đúng khái niệm nghiệp vụ.
-2. Để module phát sự kiện và module cần phản ứng đăng ký listener, thay vì tạo phụ thuộc gọi ngược.
-3. Tách một abstraction ổn định thành API được sở hữu rõ ràng.
-4. Hợp nhất các module nếu chúng luôn thay đổi cùng nhau và thực chất không có ranh giới độc lập.
+1. Move shared contracts to the module that owns the right business concept.
+2. Have a module publish events and let reacting modules register listeners, instead of creating reverse call dependencies.
+3. Extract a stable abstraction into a clearly owned API.
+4. Merge modules if they always change together and do not actually have independent boundaries.
 
-Không nên chỉ xóa một cạnh khỏi sơ đồ bằng cách che giấu tham chiếu. Mã nguồn và quyền sở hữu hợp đồng phải được điều chỉnh để đồ thị phản ánh kiến trúc thực.
+You should not merely remove an edge from a diagram by hiding the reference. The source code and contract ownership must be adjusted so the graph reflects the real architecture.
 
-## 6. Tạo và xem dependency graph bằng `ApplicationModules`
+## 6. Creating and inspecting the dependency graph with `ApplicationModules`
 
-Spring Modulith cung cấp `ApplicationModules` để phân tích ứng dụng và giữ mô hình module trong bộ nhớ. Truyền lớp Spring Boot chính để tạo mô hình:
+Spring Modulith provides `ApplicationModules` to analyze the application and hold the module model in memory. Pass the main Spring Boot class to create the model:
 
 ```java
 import org.springframework.modulith.core.ApplicationModules;
@@ -192,7 +192,7 @@ class ModuleGraphInspection {
 }
 ```
 
-Việc in từng module giúp xem logical name, base package và các Spring bean thuộc module. Để kiểm tra quan hệ phụ thuộc và quy tắc kiến trúc, gọi `verify()`:
+Printing each module helps inspect its logical name, base package, and the Spring beans belonging to the module. To check dependency relationships and architectural rules, call `verify()`:
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -207,34 +207,34 @@ class ModularityTests {
 }
 ```
 
-`verify()` kiểm tra ít nhất các quy tắc quan trọng sau:
+`verify()` checks at least the following important rules:
 
-- Không có chu trình phụ thuộc ở cấp application module.
-- Module chỉ truy cập API package được phép; tham chiếu package nội bộ của module `CLOSED` bị từ chối.
-- Nếu module khai báo `allowedDependencies`, phụ thuộc trực tiếp phải phù hợp với danh sách đó.
+- There are no dependency cycles at the application module level.
+- Modules only access allowed API packages; referencing internal packages of a `CLOSED` module is rejected.
+- If a module declares `allowedDependencies`, direct dependencies must match that list.
 
-Khi có vi phạm, `verify()` ném exception mô tả lỗi kiến trúc. Bạn có thể dùng `detectViolations()` nếu muốn thu thập và xử lý danh sách vi phạm theo cách riêng trước khi quyết định ném lỗi.
+When violations occur, `verify()` throws an exception describing the architectural error. You can use `detectViolations()` if you want to collect and process the list of violations in your own way before deciding to throw an error.
 
-## 7. Đọc đồ thị để đánh giá coupling
+## 7. Reading the graph to evaluate coupling
 
-Khi xem dependency graph, đừng chỉ đếm số node. Hãy đọc cả cạnh đi vào và cạnh đi ra:
+When inspecting a dependency graph, don't just count the number of nodes. Read both incoming edges and outgoing edges:
 
-| Dấu hiệu | Cách diễn giải | Hướng xem xét |
+| Sign | Interpretation | What to examine |
 |---|---|---|
-| Một module có nhiều cạnh đi ra | Module cần nhiều module khác để thực hiện chức năng | Kiểm tra trách nhiệm có quá rộng hoặc hợp đồng bị phân tán không |
-| Một module có nhiều cạnh đi vào | Nhiều module tiêu thụ API của module này | Giữ API ổn định, tránh thay đổi không tương thích |
-| Hai module có cạnh theo hai chiều | Có thể đang tồn tại chu trình trực tiếp | Tách hợp đồng hoặc chuyển giao tiếp sang sự kiện |
-| Một module trung gian có nhiều đường đi | Module này nằm trên nhiều chuỗi phụ thuộc | Kiểm tra nó có đang trở thành điểm kết nối quá quan trọng không |
-| Một cạnh chỉ hợp lệ nhờ API quá rộng | Module tiêu thụ có thể biết quá nhiều chi tiết | Thu hẹp API và dùng named interface |
+| A module has many outgoing edges | The module needs many other modules to perform its function | Check whether responsibilities are too broad or contracts are scattered |
+| A module has many incoming edges | Many modules consume this module's API | Keep the API stable and avoid breaking changes |
+| Two modules have bidirectional edges | A direct cycle may exist | Split contracts or move communication to events |
+| An intermediate module lies on many paths | This module sits on many dependency chains | Check whether it is becoming an overly critical coupling point |
+| An edge is only valid due to an overly broad API | The consuming module may know too many details | Narrow the API and use named interfaces |
 
-Một đồ thị có ít cạnh không tự động có nghĩa kiến trúc tốt. Hãy xem các cạnh có thể giải thích bằng quan hệ nghiệp vụ rõ ràng hay không, module sở hữu API có đúng không và thay đổi ở một module có buộc nhiều module khác phải sửa theo không.
+A graph with few edges does not automatically mean a good architecture. Check whether the edges can be explained by clear business relationships, whether the right module owns the API, and whether a change in one module forces many other modules to be modified as well.
 
-## 8. Ghi nhớ
+## 8. Summary
 
-Dependency graph biểu diễn application module bằng node và quan hệ phụ thuộc trực tiếp bằng cạnh có hướng. Cạnh `A → B` có nghĩa A cần API do B cung cấp. Một đường nhiều cạnh thể hiện phụ thuộc gián tiếp, nhưng không tự tạo thêm cạnh trực tiếp. Spring Modulith kiểm tra đồ thị phải không có chu trình, các tham chiếu phải đi qua API được công khai và các phụ thuộc phải phù hợp với `allowedDependencies` nếu module khai báo allowlist. Dùng `ApplicationModules.of(ShopApplication.class)` để tạo mô hình, quan sát các module và gọi `verify()` để kiểm tra ranh giới kiến trúc.
+A dependency graph represents application modules as nodes and direct dependency relationships as directed edges. An edge `A → B` means A needs an API provided by B. A multi-edge path represents an indirect dependency, but does not by itself create an extra direct edge. Spring Modulith checks that the graph has no cycles, references go through exposed APIs, and dependencies match `allowedDependencies` if a module declares an allowlist. Use `ApplicationModules.of(ShopApplication.class)` to build the model, inspect the modules, and call `verify()` to check architectural boundaries.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Modulith Fundamentals – Application Modules và Dependencies](https://docs.spring.io/spring-modulith/reference/fundamentals.html)
+- [Spring Modulith Fundamentals – Application Modules and Dependencies](https://docs.spring.io/spring-modulith/reference/fundamentals.html)
 - [Verifying Application Module Structure](https://docs.spring.io/spring-modulith/reference/verification.html)
 - [Spring Modulith Runtime Support – Application Module Initializers](https://docs.spring.io/spring-modulith/reference/runtime.html)

@@ -1,59 +1,59 @@
-# Test duplicate message
+# Testing duplicate messages
 
-## 1. Vì sao phải kiểm thử message bị giao trùng?
+## 1. Why must duplicate message delivery be tested?
 
-Trong chương **Testing concurrency** của module **SPRING_BATCH_SCALING_OPERATIONS**, chúng ta nghiên cứu cách kiểm chứng một hệ thống Spring Batch xử lý dữ liệu lớn bằng *multi-threaded step*, *parallel steps*, *partitioning*, remote partitioning và remote chunking. Ngoài throughput, thread safety và restartability, hệ thống cần chịu được một đặc tính quan trọng của giao tiếp phân tán: **một logical message có thể được giao tới worker nhiều lần**.
+In the **Testing concurrency** chapter of the **SPRING_BATCH_SCALING_OPERATIONS** module, we explore how to verify a Spring Batch system processing large datasets using *multi-threaded steps*, *parallel steps*, *partitioning*, remote partitioning, and remote chunking. Beyond throughput, thread safety, and restartability, the system must withstand a fundamental characteristic of distributed communication: **a single logical message can be delivered to workers multiple times**.
 
-Hãy tưởng tượng manager gửi một chunk chứa 100 invoice đến worker qua broker:
+Imagine the manager sends a chunk containing 100 invoices to a worker through a broker:
 
-1. Worker nhận chunk, xử lý xong và commit kết quả.
-2. Worker chưa kịp gửi reply hoặc ACK thì kết nối bị ngắt.
-3. Broker không có bằng chứng delivery hoàn tất nên phát lại message.
-4. Một worker khác nhận chunk và có thể thực thi lại các nghiệp vụ đã commit.
+1. The worker receives the chunk, finishes processing, and commits the results.
+2. Before the worker can send the reply or ACK, the connection drops.
+3. The broker lacks confirmation of completed delivery and redelivers the message.
+4. Another worker picks up the chunk and may re-execute business operations that already committed.
 
-Nếu writer thực hiện `UPDATE balance = balance + amount` mà không có cơ chế chống trùng, số dư có thể bị cộng hai lần. Nếu chỉ kiểm tra `JobExecution.STATUS=COMPLETED`, lỗi này có thể hoàn toàn bị bỏ sót.
+If the writer executes `UPDATE balance = balance + amount` without a deduplication mechanism, the balance can be credited twice. If you only check `JobExecution.STATUS=COMPLETED`, this bug can go completely unnoticed.
 
-**Test duplicate message** phải chứng minh rằng nhiều lần giao cùng công việc logic không làm sai kết quả cuối, kể cả khi:
+**Duplicate message testing** must prove that multiple deliveries of the same logical work do not corrupt the final outcome, even when:
 
-- Hai deliveries đến **đồng thời**, không chỉ lần lượt.
-- Có rollback, retry, process crash và worker replacement.
-- Message có transport ID khác nhau nhưng cùng business effect.
-- Có message payload mâu thuẫn cùng business key.
-- Reply, ACK hoặc cập nhật JobRepository bị mất sau business commit.
-- Manager hoặc broker phát lại toàn chunk/partition, không chỉ một item.
+- Two deliveries arrive **concurrently**, not merely sequentially.
+- Rollbacks, retries, process crashes, and worker replacements occur.
+- Messages carry different transport IDs yet share the same business effect.
+- A message carries a conflicting payload for the same business key.
+- Replies, ACKs, or `JobRepository` updates are lost after the business commit.
+- The manager or broker redelivers an entire chunk/partition, not just a single item.
 
-> **Invariant chính:** Có thể xảy ra nhiều delivery và nhiều execution attempts, nhưng một **business effect** được phép ghi vào đích **không nhiều hơn một lần**, và mọi effect hợp lệ phải cuối cùng được xử lý hoặc được ghi nhận rõ là pending/failed/quarantined theo chính sách. Đây là **exactly-once effect ở ranh giới nghiệp vụ**, không phải cam kết broker chỉ giao message đúng một lần.
+> **Core invariant:** Multiple deliveries and multiple execution attempts may occur, yet a single **business effect** may be persisted to the target **at most once**, and every valid effect must eventually be processed or clearly recorded as pending/failed/quarantined per policy. This is **exactly-once effect at the business boundary**, not a guarantee that the broker delivers every message strictly once.
 
-### Mục tiêu học tập
+### Learning objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-1. Phân biệt duplicate delivery, duplicate message ID, duplicate logical request, replay và duplicate business effect.
-2. Giải thích vì sao at-least-once delivery cần idempotent consumer và không suy ra exactly-once effect.
-3. Xác định business idempotency key ổn định xuyên retry, restart, redelivery và thay worker.
-4. Thiết kế PostgreSQL ledger + unique constraint + business update trong **cùng transaction**.
-5. Viết JUnit integration tests cho duplicate tuần tự, đồng thời, payload conflict và rollback.
-6. Tổ chức Testcontainers/broker tests để xác minh **redelivery thật**, correlation và ACK sau commit.
-7. Tạo fault-injection tại các ranh giới **trước commit**, **sau commit trước reply/ACK** và **manager timeout**.
-8. Hiểu các điểm khác nhau giữa remote chunking, remote partitioning và retry của Spring Batch step.
-9. Đối soát JobRepository, dữ liệu đích, ledger, message deliveries và retry metrics.
-10. Thiết kế kiểm thử tải, CI và runbook để phát hiện duplicated effects ở môi trường phân tán.
+1. Distinguish duplicate delivery, duplicate message ID, duplicate logical request, replay, and duplicate business effect.
+2. Explain why at-least-once delivery requires idempotent consumers and does not automatically imply an exactly-once effect.
+3. Define stable business idempotency keys across retries, restarts, redeliveries, and worker replacements.
+4. Design a PostgreSQL ledger + unique constraint + business update inside **the same transaction**.
+5. Write JUnit integration tests for sequential duplicates, concurrent duplicates, payload conflicts, and rollbacks.
+6. Organize Testcontainers/broker tests to verify **real redelivery**, correlation, and post-commit ACK.
+7. Inject faults at **pre-commit**, **post-commit pre-reply/ACK**, and **manager timeout** boundaries.
+8. Understand the differences across remote chunking, remote partitioning, and Spring Batch step retries.
+9. Reconcile `JobRepository`, target data, ledger, message deliveries, and retry metrics.
+10. Design load tests, CI gates, and runbooks to detect duplicated effects in distributed environments.
 
-## 2. Định nghĩa chính xác: “duplicate” là duplicate của cái gì?
+## 2. Exact definitions: "duplicate" of what?
 
-| Hiện tượng | Ví dụ | Có nhất thiết là lỗi? |
+| Phenomenon | Example | Is it necessarily a bug? |
 | --- | --- | --- |
-| **Transport redelivery** | Broker giao lại cùng message do chưa ACK | Không; là semantics bình thường của at-least-once |
-| **Duplicate transport message** | Producer publish hai messages có ID khác nhau cùng payload | Cần dedup bằng logical key, không tin message ID |
-| **Duplicate logical work** | Hai requests cùng xử lý invoice #42 của snapshot S7 | Có thể hợp lệ nếu hai attempts thuộc recovery; phải có guard |
-| **Duplicate processing attempt** | Processor được gọi lại sau rollback | Thường xảy ra với retry; không được gắn mỗi call với một effect mới |
-| **Duplicate business effect** | Một lần charge bị thực hiện hai lần | Lỗi nghiêm trọng nếu hợp đồng chỉ cho một effect |
-| **Intentional repeated event** | Hai khoản nạp 100.000 đồng khác nhau | **Không** được dedup thành một chỉ vì payload giống nhau |
-| **Conflicting replay** | Cùng effect key nhưng amount/account khác | Phải báo conflict, không silent no-op |
+| **Transport redelivery** | Broker redelivers the same message due to missing ACK | No; normal semantics of at-least-once |
+| **Duplicate transport message** | Producer publishes two messages with different IDs and identical payload | Requires deduplication by logical key; do not trust message IDs |
+| **Duplicate logical work** | Two requests both process invoice #42 of snapshot S7 | May be valid if two attempts belong to recovery; must be guarded |
+| **Duplicate processing attempt** | Processor is invoked again after rollback | Common with retries; must not tie every call to a new effect |
+| **Duplicate business effect** | One charge is executed twice | Critical bug if the contract permits only one effect |
+| **Intentional repeated event** | Two distinct 100,000 VND deposits | Must **not** be deduplicated into one just because payloads match |
+| **Conflicting replay** | Same effect key with different amount/account | Must report conflict, never silent no-op |
 
-### 2.1. Thứ tự message ID, chunk ID và business key
+### 2.1. Hierarchy of message ID, chunk ID, and business key
 
-Một logical effect có thể có nhiều định danh:
+One logical effect can carry multiple identifiers:
 
 ```text
 JobInstance (business workload):
@@ -63,7 +63,7 @@ Logical partition:
     range:00010000-00019999|snapshot=S7
 
 Remote request:
-    ChunkRequest(seq=42) hoặc StepExecutionRequest(...)
+    ChunkRequest(seq=42) or StepExecutionRequest(...)
 
 Transport delivery:
     brokerMessageId=...; deliveryTag=...; redelivered=true/false
@@ -72,15 +72,15 @@ Business effect:
     tenant-A|sourceEventId=EVT-912|operation=APPLY_BALANCE_V1
 ```
 
-Trong test và production, **effect key phải được thiết kế dựa trên đơn vị nghiệp vụ thật**, không lấy ngẫu nhiên một `UUID.randomUUID()` mỗi delivery, `deliveryTag`, `JobExecutionId` hoặc `StepExecutionId` rồi coi là business identity. Các ID execution/transport có thể đổi sau restart hoặc republish.
+In tests and production, **effect keys must be derived from the true business unit**, never from a `UUID.randomUUID()` generated per delivery, `deliveryTag`, `JobExecutionId`, or `StepExecutionId` treated as business identity. Execution and transport IDs can change on restart or republish.
 
-### 2.2. Duplicate effect khác duplicate payload
+### 2.2. Duplicate effect vs. duplicate payload
 
-Hai event có amount, account và timestamp bằng nhau vẫn có thể là hai giao dịch **thực sự khác nhau**. Nếu dedup theo `hash(payload)` mà không có source event ID/operation identity, hệ thống có thể **làm mất giao dịch hợp lệ**.
+Two events with identical amount, account, and timestamp can still be two **genuinely distinct** transactions. If you deduplicate by `hash(payload)` without a source event ID or operation identity, the system can **drop valid transactions**.
 
-Ngược lại, cùng `effect_key` nhưng payload thay đổi là **xung đột dữ liệu**. Một ledger tốt cần lưu hash/canonical version để phát hiện thay đổi, không chỉ `ON CONFLICT DO NOTHING` rồi im lặng.
+Conversely, the same `effect_key` with a changed payload is a **data conflict**. A good ledger stores a canonical payload hash to detect changes rather than silently ignoring them with `ON CONFLICT DO NOTHING`.
 
-## 3. Các cửa sổ lỗi tạo duplicate message
+## 3. Failure windows that produce duplicate messages
 
 ```mermaid
 sequenceDiagram
@@ -93,90 +93,90 @@ sequenceDiagram
     W->>DB: Begin transaction
     W->>DB: Apply effect K + ledger K
     DB-->>W: COMMIT OK
-    Note over W,MQ: Crash/mất kết nối sau commit
+    Note over W,MQ: Crash/disconnect after commit
     MQ->>W: Delivery #2 (same logical K)
     W->>DB: Detect already applied K
     DB-->>W: No-op / previously applied
-    W-->>MQ: ACK / reply theo protocol
+    W-->>MQ: ACK / reply per protocol
 ```
 
-Tình huống trên được gọi là **commit-before-ack/reply**. Đây là cửa sổ kiểm thử quan trọng nhất vì:
+This scenario is called **commit-before-ack/reply**. It is the most important testing window because:
 
-- Nếu crash **trước DB commit**, retry cần thực thi effect để không mất dữ liệu.
-- Nếu crash **sau DB commit trước broker ACK**, retry phải **không thực thi effect thêm lần nữa**.
-- Nếu broker ACK trước DB commit và worker crash, message có thể bị mất mà effect chưa được thực hiện.
-- Nếu manager nhận reply trước khi business effect durable, manager có thể tưởng chunk đã hoàn tất dù worker còn chưa commit.
+- If a crash occurs **before DB commit**, retry must apply the effect so no data is lost.
+- If a crash occurs **after DB commit before broker ACK**, retry must **not apply the effect a second time**.
+- If the broker ACKs before DB commit and the worker crashes, the message can be lost with the effect never applied.
+- If the manager receives a reply before the business effect is durable, the manager may think the chunk is finished even though the worker has not committed.
 
-Không tồn tại một rollback ACID tự động bao trùm mọi API/DB/broker chỉ vì dùng Spring Batch. Khi có hai hệ thống giao dịch khác nhau, cần idempotency, outbox/inbox hoặc giao thức reconciliation tương ứng.
+No automatic ACID rollback spans arbitrary APIs, DBs, and brokers simply by using Spring Batch. Across separate transactional systems, you need idempotency, outbox/inbox patterns, or corresponding reconciliation protocols.
 
-### 3.1. Ma trận cửa sổ lỗi
+### 3.1. Failure window matrix
 
-| Thời điểm lỗi | DB effect | Broker delivery | Yêu cầu với consumer |
+| Failure timing | DB effect | Broker delivery | Consumer requirement |
 | --- | --- | --- | --- |
-| Trước xử lý | Chưa có | Có thể redeliver | Phải áp dụng effect một lần |
-| Sau insert ledger nhưng trước commit | Transaction rollback | Redeliver | Retry phải có thể thắng và áp dụng |
-| Sau effect nhưng trước commit | Transaction rollback nếu cùng DB TX | Redeliver | Không bỏ sót effect |
-| Sau DB commit trước reply | Đã có effect | Có thể redeliver | No-op hoặc trả previous result |
-| Sau reply nhưng trước ACK | Đã có effect | Có thể redeliver | Không nhân đôi effect/reply bookkeeping |
-| ACK trước commit | Effect có thể thiếu | Broker tưởng đã xử lý | **Thiết kế cần loại bỏ**, không thể chữa chỉ bằng dedup |
-| Manager timeout, worker còn chạy | Có thể đang commit | Manager có thể retry work | Ownership/fencing và idempotency |
-| Hai consumers nhận cùng logical key đồng thời | Một hoặc hai TX đang tranh | Concurrent deliveries | Chỉ một effect được commit |
+| Before processing | None yet | May redeliver | Must apply effect once |
+| After ledger insert, before commit | Transaction rolls back | Redeliver | Retry must be able to win and apply |
+| After effect, before commit | Rolls back if same DB TX | Redeliver | Must not lose effect |
+| After DB commit, before reply | Effect exists | May redeliver | No-op or return previous result |
+| After reply, before ACK | Effect exists | May redeliver | Do not duplicate effect/reply bookkeeping |
+| ACK before commit | Effect may be missing | Broker thinks handled | **Design flaw to eliminate**, cannot be fixed by dedup alone |
+| Manager timeout, worker still running | May be committing | Manager might retry work | Ownership/fencing and idempotency |
+| Two consumers receive same logical key concurrently | One or both TXs contend | Concurrent deliveries | At most one effect committed |
 
-**Lưu ý:** Thời điểm ACK/reply phụ thuộc giao thức Spring Integration và broker; ứng dụng không nên tự ý ACK trong một callback nếu điều đó phá flow mặc định của Spring Batch remote handler. Khi test cần biết **đâu là ranh giới commit thực** và **đâu là thời điểm transport coi request resolved**.
+**Note:** ACK/reply timing depends on the Spring Integration protocol and broker; applications should not manually ACK inside a callback if doing so breaks Spring Batch remote handler semantics. When testing, know **where the real commit boundary lies** and **when the transport considers the request resolved**.
 
-## 4. Spring Batch concurrency và vị trí duplicate xuất hiện
+## 4. Spring Batch concurrency and where duplicates arise
 
 ### 4.1. Multi-threaded step
 
-Một multi-threaded chunk step có nhiều chunks được xử lý bởi executor trong **cùng `StepExecution`**. Một chunk rollback có thể làm processor/writer xử lý lại một số items. Nếu writer có side effect không nằm trong chunk transaction (HTTP POST, file publish), replay có thể tạo effect trùng.
+A multi-threaded chunk step processes multiple chunks via an executor within the **same `StepExecution`**. A chunk rollback can cause the processor/writer to reprocess some items. If the writer performs side effects outside the chunk transaction (HTTP POST, file publish), replay can produce duplicate effects.
 
-**Không suy ra** rằng `@StepScope` tạo bean riêng cho mỗi chunk thread: scope là theo `StepExecution`, do đó reader/writer mutable state vẫn cần thread-safety. Test duplicate cần bao gồm replay của cùng item **trong cùng JobExecution**, không chỉ broker messages.
+**Do not infer** that `@StepScope` creates a separate bean per chunk thread: the scope is per `StepExecution`, so mutable reader/writer state still requires thread safety. Duplicate tests must cover replaying the same item **within the same `JobExecution`**, not only broker messages.
 
 ### 4.2. Parallel steps
 
-Hai branches của `split` có thể chạm cùng business key nếu thiết kế source ownership sai. Chạy song song không tự ngăn `stepA` và `stepB` cùng phát event cập nhật account. Nếu có thể dùng cùng effect key, cần invariant partition/route và unique constraint tại sink.
+Two branches of a `split` can touch the same business key if source ownership is poorly designed. Parallel execution does not prevent `stepA` and `stepB` from both emitting events updating the same account. If they might share an effect key, enforce partition/routing invariants and unique constraints at the sink.
 
 ### 4.3. Local partitioning
 
-`Partitioner` chia input thành `ExecutionContext` cho mỗi worker `StepExecution`. Nếu các partition ranges chồng nhau, một source item có thể được xử lý bởi hai partitions **ngay lần đầu**, không cần lỗi broker. Cần:
+`Partitioner` divides input into an `ExecutionContext` per worker `StepExecution`. If partition ranges overlap, a source item can be processed by two partitions **on the very first run**, without any broker failure. You must:
 
-1. Test manifest/partition ranges không chồng lấn nếu business đòi partition độc quyền.
-2. Test mỗi source business key xuất hiện đúng expected count.
-3. Sink idempotent để giảm hậu quả khi replay, nhưng **không lấy dedup thay validation partition plan**.
+1. Test manifests/partition ranges for non-overlap when business logic requires exclusive partitions.
+2. Verify each source business key appears the expected number of times.
+3. Keep the sink idempotent to limit replay damage, while **never substituting deduplication for partition-plan validation**.
 
 ### 4.4. Remote partitioning
 
-Manager thường gửi `StepExecutionRequest`, worker chạy một `StepExecution` liên quan repository. Message redelivery, reply timeout hoặc manager recovery có thể khiến cùng logical partition được yêu cầu xử lý lại. Những request về một `StepExecution` đang `STARTED` không mặc nhiên an toàn khi dispatch cho hai owners.
+The manager typically sends `StepExecutionRequest`, and workers execute a repository-backed `StepExecution`. Message redelivery, reply timeouts, or manager recovery can cause the same logical partition to be dispatched again. Requests for a `StepExecution` already in `STARTED` are not inherently safe to dispatch to two owners.
 
-**JobRepository không thay thế business idempotency.** Metadata có optimistic locking và quản lý restart nhưng **không giao dịch nguyên tử với mọi HTTP/file/database ngoài repository**; nếu effect đã commit trong hệ thống khác nhưng StepExecution metadata chưa kịp checkpoint, replay có thể xảy ra.
+**`JobRepository` does not replace business idempotency.** Metadata uses optimistic locking and manages restarts, yet **does not participate in an atomic transaction across external HTTP/file/database systems**; if an effect committed in another system before `StepExecution` metadata checkpointed, replay can occur.
 
 ### 4.5. Remote chunking
 
-Manager đọc items và gửi `ChunkRequest`; worker process/write và gửi `ChunkResponse`. Một chunk chứa **nhiều business items**, không phải một StepExecution riêng mặc định. Nếu reply mất, broker có thể redeliver chunk chứa các item đã ghi.
+The manager reads items and dispatches `ChunkRequest`; workers process/write and emit `ChunkResponse`. A chunk contains **multiple business items**, not a separate `StepExecution` by default. If a reply is lost, the broker can redeliver a chunk containing already-written items.
 
-Kiểm thử phải đối soát theo **item-level effect key** trong chunk, chứ không chỉ số lần callback của `ChunkProcessor` hoặc sequence của `ChunkRequest`. Ngay cả khi một chunk request có correlation ID được giữ ổn định, đó chưa đủ bảo vệ các side effects phát sinh bởi nhiều items nếu các retries tạo hoặc truyền request khác.
+Tests must reconcile by **item-level effect key** within the chunk, rather than only counting `ChunkProcessor` invocations or `ChunkRequest` sequences. Even if a chunk request keeps a stable correlation ID, that alone is insufficient to protect side effects across multiple items if retries reconstruct or transmit requests differently.
 
-### 4.6. Message delivery và Job restart là hai tầng khác nhau
+### 4.6. Message delivery and Job restart are two separate layers
 
-Một `retryLimit(3)` ở fault-tolerant step không giới hạn số message broker giao lại, và broker redelivery policy không giới hạn số lần HTTP SDK retry bên trong một worker. Vì vậy:
+A `retryLimit(3)` on a fault-tolerant step does not bound broker message redeliveries, and the broker's redelivery policy does not bound HTTP SDK retries inside a worker. Hence:
 
 ```text
 Item retry (Spring Batch)
    × SDK HTTP retry
    × Broker redelivery
    × Job restart
-   = có thể khuếch đại physical attempts
+   = potential amplification of physical attempts
 ```
 
-Phép nhân chỉ là **mô hình worst-case nếu các tầng thực sự lồng nhau**, không phải công thức cứng cho mọi Spring Batch architecture. Mục tiêu của test là đếm **physical attempts** và **unique committed effects** theo cùng logical key.
+Multiplication is only a **worst-case model when layers genuinely nest**, not a rigid formula for every Spring Batch architecture. Tests should count **physical attempts** and **unique committed effects** for the same logical key.
 
-## 5. Xác định hợp đồng idempotency trước khi viết test
+## 5. Defining the idempotency contract before writing tests
 
-Một test không có invariant rõ chỉ có thể chứng minh “method chạy hai lần”, chứ không biết kết quả đó đúng hay sai.
+A test without clear invariants can only prove "the method ran twice", without knowing whether the result is right or wrong.
 
-### 5.1. Ví dụ nghiệp vụ
+### 5.1. Business example
 
-Hệ thống nhận event:
+The system receives an event:
 
 ```json
 {
@@ -189,42 +189,42 @@ Hệ thống nhận event:
 }
 ```
 
-Hợp đồng:
+Contract:
 
-- `eventId` định danh **một sự kiện nguồn duy nhất** trong namespace `tenantId` và snapshot/operation scope thích hợp.
-- Một business event hợp lệ chỉ được cộng `delta` **một lần**, dù giao 1, 2 hay 100 lần.
-- Event khác có cùng `delta` nhưng `eventId` khác được áp dụng riêng.
-- Cùng `eventId` nhưng `accountId`/`delta`/operation khác phải bị phát hiện là **conflict**.
-- Khi transaction rollback, event chưa được tính là applied, delivery sau được phép retry.
-- Khi đã commit, retry trả `ALREADY_APPLIED` hoặc kết quả tương đương, không cộng lại.
-- Nếu có ordering requirement theo account, cần **sequence guard bổ sung**; idempotency không tự ép event đến đúng thứ tự.
+- `eventId` identifies **a single source event** within `tenantId` and the appropriate snapshot/operation scope.
+- A valid business event may add `delta` **at most once**, whether delivered 1, 2, or 100 times.
+- Another event with the same `delta` but a different `eventId` is applied separately.
+- The same `eventId` with a different `accountId`/`delta`/operation must be detected as a **conflict**.
+- On transaction rollback, the event is not treated as applied, and subsequent deliveries may retry.
+- Once committed, retries return `ALREADY_APPLIED` or an equivalent outcome without adding again.
+- If per-account ordering is required, add an **explicit sequence guard**; idempotency alone does not enforce arrival order.
 
-### 5.2. Một bộ invariant có thể đo được
+### 5.2. A measurable set of invariants
 
-| ID | Invariant | Cách kiểm chứng |
+| ID | Invariant | Verification |
 | --- | --- | --- |
-| I01 | Tối đa một committed ledger row cho một `(consumer, effect_key)` | Unique constraint và SQL count |
-| I02 | Một effect hợp lệ chỉ thay đổi balance một lần | So số dư với tổng distinct events |
-| I03 | Duplicate cùng payload không ghi lại | `APPLIED=1`, `ALREADY_APPLIED=N-1` |
-| I04 | Duplicate payload khác phải fail | Conflict exception, balance không đổi |
-| I05 | Crash/exception trước commit không ghi ledger/effect | Query ledger và balance sau rollback |
-| I06 | Replay sau rollback cuối cùng áp dụng một lần | Retry thành công, ledger một row |
-| I07 | Hai deliveries đồng thời không double commit | Start barrier + TX concurrent |
-| I08 | Different business keys vẫn có thể áp dụng | Không dedup nhầm payload giống nhau |
-| I09 | Broker redelivery được quan sát thật | Broker metric/delivery record/test hook |
-| I10 | Sau commit trước ACK crash, output chỉ có một effect | Process kill + query durable DB |
-| I11 | Job restart dùng cùng source identity | Same identifying parameters/snapshot |
-| I12 | Không bị mất business events hợp lệ | Compare manifest/source to committed ledger |
-| I13 | Queue/reply correlation không bị mất | Một logical result cho đúng request context |
-| I14 | Poison payload không lặp mãi | Bounded retry, DLQ/quarantine có audit |
-| I15 | Metrics phân biệt delivery với effect | Counts trên từng phạm vi |
-| I16 | Không có hai worker owners ghi trái fencing | Lease/generation/side-effect guard nếu áp dụng |
+| I01 | At most one committed ledger row per `(consumer, effect_key)` | Unique constraint and SQL count |
+| I02 | A valid effect changes balance once | Compare balance against sum of distinct events |
+| I03 | Same-payload duplicates do not re-apply | `APPLIED=1`, `ALREADY_APPLIED=N-1` |
+| I04 | Different-payload duplicates must fail | Conflict exception, balance unchanged |
+| I05 | Crash/exception before commit leaves no ledger/effect | Query ledger and balance after rollback |
+| I06 | Replay after rollback eventually applies once | Retry succeeds, ledger has one row |
+| I07 | Two concurrent deliveries do not double-commit | Start barrier + concurrent TXs |
+| I08 | Distinct business keys can still apply | Do not mistakenly dedup matching payloads |
+| I09 | Broker redelivery is genuinely observed | Broker metric/delivery record/test hook |
+| I10 | After commit before ACK crash, output has one effect | Process kill + durable DB query |
+| I11 | Job restart uses the same source identity | Same identifying parameters/snapshot |
+| I12 | No valid business events are lost | Compare manifest/source to committed ledger |
+| I13 | Queue/reply correlation is preserved | One logical outcome for the right request context |
+| I14 | Poison payloads do not loop forever | Bounded retries, audited DLQ/quarantine |
+| I15 | Metrics distinguish deliveries from effects | Scoped counts per layer |
+| I16 | No two worker owners write against fencing | Lease/generation/side-effect guard where applicable |
 
-**Không chỉ assert `balance=150` rồi kết luận mọi thứ đúng**: một bug có thể cộng hai lần và trừ bù, hoặc đã publish hai HTTP requests bên ngoài. Test quan trọng cần kiểm tra ledger, output, event IDs, transaction boundaries và downstream side effects độc lập.
+**Do not merely assert `balance=150` and conclude everything is right**: a bug could credit twice and subtract once, or emit two external HTTP requests. Critical tests must inspect the ledger, output, event IDs, transaction boundaries, and external side effects independently.
 
-## 6. PostgreSQL schema: ledger và business effect trong cùng database
+## 6. PostgreSQL schema: ledger and business effect in the same database
 
-Ví dụ kiểm thử sử dụng PostgreSQL. Mục đích là xác minh hai workers đồng thời xử lý **cùng account event** nhưng chỉ một transaction được phép thực sự thay đổi balance.
+The test example uses PostgreSQL. Its goal is verifying two workers concurrently processing **the same account event** while at most one transaction actually mutates the balance.
 
 ```sql
 CREATE TABLE account_balance (
@@ -252,11 +252,11 @@ INSERT INTO account_balance(tenant_id, account_id, balance)
 VALUES ('tenant-A', 'ACC-05', 0);
 ```
 
-**Hai bảng này là schema nghiệp vụ của bài học**, không phải metadata `BATCH_*` do Spring Batch quản lý. Trong production, unique key có thể dùng cột tách riêng `(tenant_id, source_event_id, operation_version)` thay vì ghép chuỗi; sample ghép chuỗi để code ngắn và cần validate namespace/encoding.
+**These two tables are the lesson's business schema**, not `BATCH_*` metadata managed by Spring Batch. In production, the unique key can use separate columns `(tenant_id, source_event_id, operation_version)` instead of string concatenation; the sample concatenates for brevity and must validate namespaces/encoding.
 
-### 6.1. Tại sao unique constraint quan trọng?
+### 6.1. Why is the unique constraint essential?
 
-Chỉ kiểm tra bằng Java:
+Checking only in Java:
 
 ```java
 if (!alreadyProcessed(eventId)) {
@@ -265,11 +265,11 @@ if (!alreadyProcessed(eventId)) {
 }
 ```
 
-**không an toàn khi hai workers chạy song song**. Cả A và B có thể cùng thấy “chưa processed”, rồi cùng cập nhật balance. Một `ConcurrentHashMap` chỉ bảo vệ trong cùng JVM, không bảo vệ 10 pods hoặc process crash/restart.
+**is unsafe when two workers run concurrently**. Both A and B can observe "not yet processed" and then update the balance. A `ConcurrentHashMap` protects only within a single JVM, not across 10 pods or process crashes/restarts.
 
-Unique constraint ở **database chịu trách nhiệm commit** là điểm đồng bộ bền vững. Khi hai transactions INSERT cùng primary key, PostgreSQL điều phối conflict; với `INSERT ... ON CONFLICT DO NOTHING`, một transaction có thể phải chờ transaction cạnh tranh quyết định commit/rollback. Kiểm thử dưới tải thật sẽ xác nhận trường hợp đó.
+A unique constraint on the **database responsible for committing** is the durable synchronization point. When two transactions INSERT the same primary key, PostgreSQL arbitrates the conflict; with `INSERT ... ON CONFLICT DO NOTHING`, one transaction may wait until the competing transaction decides to commit or roll back. Testing under real load verifies this behavior.
 
-### 6.2. Điều kiện bắt buộc: ledger và business update atomic
+### 6.2. Mandatory condition: atomic ledger and business update
 
 ```text
 BEGIN TRANSACTION
@@ -281,27 +281,27 @@ BEGIN TRANSACTION
 COMMIT
 ```
 
-Không commit ledger trong transaction A rồi cập nhật balance ở transaction B. Nếu worker chết giữa hai transaction, retry thấy ledger đã có và có thể **bỏ qua effect chưa bao giờ xảy ra**.
+Never commit the ledger in transaction A and update the balance in transaction B. If the worker dies between the two transactions, retries see the ledger entry and can **skip an effect that never happened**.
 
-Tương tự, cập nhật balance trước rồi mới ghi ledger **ngoài cùng transaction** có thể tạo double effect khi process chết giữa hai bước.
+Similarly, updating the balance first and recording the ledger **outside the same transaction** can create a double effect if the process dies between the two steps.
 
-### 6.3. Một database transaction không bao trùm HTTP/JMS/S3
+### 6.3. One database transaction does not span HTTP/JMS/S3
 
-Nếu worker đồng thời ghi database và gọi HTTP POST, ledger cùng database không tự bảo đảm POST chỉ chạy một lần. Cần:
+If a worker both writes to a database and sends an HTTP POST, a local database ledger does not guarantee the POST executes only once. You need:
 
-- Server-side idempotency key được API nhận và thực thi; hoặc
-- Transactional outbox (ghi ý định phát message cùng business DB transaction) + idempotent consumer bên nhận; hoặc
-- Workflow tra cứu trạng thái, reconciliation và bù trừ theo domain.
+- A server-side idempotency key accepted and enforced by the API; or
+- A transactional outbox (recording the message intent in the same business DB transaction) + an idempotent downstream consumer; or
+- Status lookup, reconciliation, and domain compensation workflows.
 
-**Đừng tuyên bố “exactly once delivery” chỉ từ unique constraint ở một database**; bảo đảm ở đây là **hiệu lực được bảo vệ trong chính database đó**.
+**Never claim "exactly-once delivery" solely from a single database's unique constraint**; the guarantee here is **effect protection within that specific database**.
 
-## 7. Java 17: business message và idempotency key ổn định
+## 7. Java 17: business message and stable idempotency key
 
-Để test dễ quan sát, mỗi message mang:
+For observability in tests, each message carries:
 
-- Identity của sự kiện nguồn, tenant, snapshot và operation.
-- Dữ liệu cập nhật account.
-- Payload hash canonical để nhận biết conflicting replay.
+- Source event, tenant, snapshot, and operation identities.
+- Account update data.
+- A canonical payload hash to detect conflicting replays.
 
 ```java
 import java.math.BigDecimal;
@@ -357,29 +357,29 @@ public record EffectMessage(
 }
 ```
 
-**Ví dụ dùng ký tự `|` để minh họa canonicalization**. Production phải dùng canonical encoding có **length-prefix, escaping hoặc format canonical versioned** để tránh trường hợp hai bộ fields khác nhau tạo cùng chuỗi trước hash. Đặt giới hạn độ dài/format cho business IDs để `effectKey` nằm trong kích thước cột và tránh collision do ghép delimiter.
+**The example uses `|` to illustrate canonicalization**. Production must use canonical encoding with **length-prefixes, escaping, or a versioned canonical format** so two distinct field sets cannot serialize to the same string before hashing. Enforce length/format bounds on business IDs so `effectKey` fits the column and avoids delimiter collisions.
 
-**Không dùng hash payload làm effect key**: hai transactions cùng amount/account có thể giống payload nhưng là hai event độc lập. `effectKey` được xây từ **source event identity** và operation scope; hash dùng để so **tính nhất quán của payload** cho cùng identity.
+**Do not use the payload hash as the effect key**: two transactions with matching amount and account can share identical payloads while being two independent events. `effectKey` is built from **source event identity** and operation scope; the hash verifies **payload consistency** for that same identity.
 
-### 7.1. Một số kiểm thử định danh
+### 7.1. Sample identity test cases
 
-| Đầu vào | Effect key | Kỳ vọng |
+| Input | Effect key | Expected |
 | --- | --- | --- |
-| Cùng event, cùng snapshot, gửi lại | Giữ nguyên | Duplicate no-op |
-| Cùng event, transport message ID mới | Giữ nguyên | Duplicate no-op |
-| Cùng event, worker/job execution mới | Giữ nguyên | Duplicate no-op |
-| Event ID khác, amount giống | Khác | Hai legitimate effects |
-| Cùng event ID nhưng amount khác | Cùng key, hash khác | Conflict |
-| Cùng event ID nhưng operation version khác | Khác theo contract | Có thể là effect khác, cần domain approval |
-| Snapshot mới có ý nghĩa correction | Key theo operation/snapshot policy | Không tự coi là cùng effect nếu domain khác |
+| Same event, same snapshot, redelivered | Unchanged | Duplicate no-op |
+| Same event, new transport message ID | Unchanged | Duplicate no-op |
+| Same event, new worker/job execution | Unchanged | Duplicate no-op |
+| Different event ID, same amount | Different | Two legitimate effects |
+| Same event ID, different amount | Same key, different hash | Conflict |
+| Same event ID, different operation version | Different per contract | May be a distinct effect; requires domain approval |
+| New snapshot representing a correction | Key per operation/snapshot policy | Do not treat as the same effect if domain differs |
 
-Việc đưa `snapshotVersion` vào effect key là lựa chọn **theo hợp đồng giả định** của ví dụ: nếu nghiệp vụ yêu cầu cùng source event chỉ được tính một lần **xuyên mọi snapshot**, cần **không đưa snapshot vào key** hoặc có một lớp business dedup xuyên snapshot. Không áp dụng mẫu một cách máy móc.
+Including `snapshotVersion` in the effect key is an **illustrative contract choice**: if business rules require a source event to be applied at most once **across all snapshots**, either **omit snapshot from the key** or enforce cross-snapshot business deduplication. Never copy a pattern mechanically.
 
-## 8. Java 17 + Spring JDBC: xử lý idempotent có transaction
+## 8. Java 17 + Spring JDBC: transactional idempotent processing
 
-Đây là mã xử lý core business effect; nó **không phụ thuộc trực tiếp vào broker listener**, do đó có thể test transaction trước khi thử JMS/AMQP. `TransactionTemplate` tạo transaction mới cho mỗi lần `apply` trong trường hợp caller chưa mở transaction. Trong ứng dụng thật, cần xác minh transaction propagation với Spring Batch chunk transaction và datasource thực.
+This is the core business-effect logic; it **does not depend directly on a broker listener**, allowing transaction tests before testing JMS/AMQP. `TransactionTemplate` starts a new transaction per `apply` call when the caller has not opened one. In a real application, verify transaction propagation against Spring Batch chunk transactions and the actual datasource.
 
-### 8.1. Contract kết quả và fault hook
+### 8.1. Result contract and fault hook
 
 ```java
 enum ApplyResult {
@@ -397,9 +397,9 @@ interface AfterLedgerInsertHook {
 }
 ```
 
-`AfterLedgerInsertHook` là **test seam**: test có thể ném lỗi sau INSERT ledger nhưng trước khi UPDATE business effect. Production sử dụng `none()` hoặc bỏ hook hoàn toàn. Không để hook có side effect ngoài transaction mà test lầm là sẽ tự rollback theo JDBC.
+`AfterLedgerInsertHook` is a **test seam**: tests can throw after inserting into the ledger but before updating the business effect. Production uses `none()` or removes the hook completely. Never put external side effects inside the hook that tests falsely assume JDBC will roll back.
 
-### 8.2. Service áp dụng effect
+### 8.2. Service applying the effect
 
 ```java
 import java.util.List;
@@ -468,7 +468,7 @@ public final class IdempotentEffectService {
                     return ApplyResult.ALREADY_APPLIED;
                 }
 
-                // Fault injection trong cùng transaction.
+                // Fault injection within the same transaction.
                 hook.afterInsert(message);
 
                 int changed = jdbc.update("""
@@ -481,7 +481,7 @@ public final class IdempotentEffectService {
                     message.accountId());
 
                 if (changed != 1) {
-                    // Exception khiến rollback cả ledger INSERT.
+                    // Exception rolls back the ledger INSERT as well.
                     throw new IllegalStateException(
                         "Account not found or ambiguous");
                 }
@@ -492,19 +492,19 @@ public final class IdempotentEffectService {
 }
 ```
 
-**Tính chất transaction của code:**
+**Transactional properties of this code:**
 
-1. `INSERT ... ON CONFLICT DO NOTHING` là điểm cạnh tranh chính theo effect key.
-2. Nếu INSERT thành công, code UPDATE balance **trong cùng DB transaction**.
-3. Nếu UPDATE lỗi/đổi 0 rows, exception làm rollback **cả ledger và balance**.
-4. Nếu cùng key đã commit, code so hash: giống → no-op; khác → conflict.
-5. Hai threads cùng gửi key, PostgreSQL unique constraint giải quyết cuộc đua, không phụ thuộc Java synchronized.
+1. `INSERT ... ON CONFLICT DO NOTHING` is the primary contention point by effect key.
+2. If INSERT succeeds, the code updates balance **in the same DB transaction**.
+3. If UPDATE fails or modifies 0 rows, the exception rolls back **both ledger and balance**.
+4. If the same key is already committed, it compares hashes: match → no-op; mismatch → conflict.
+5. When two threads submit the same key, PostgreSQL's unique constraint resolves the race without Java `synchronized`.
 
-**Giới hạn cần kiểm chứng:** Ví dụ giả định PostgreSQL isolation `READ COMMITTED` và bảng ledger/business dùng **cùng DataSource/transaction manager**. Dưới isolation khác, ví dụ `REPEATABLE READ` với concurrent conflict, query ngay sau `ON CONFLICT DO NOTHING` có thể không nhìn thấy row đối thủ như kỳ vọng; khi đó phải retry **toàn transaction** theo policy. Lỗi commit ambiguous, deadlock và serialization failure phải được phân loại và xử lý có giới hạn, không đổi sang `retry(Exception.class)`.
+**Limitations to verify:** The example assumes PostgreSQL `READ COMMITTED` isolation and that ledger and business tables share **the same DataSource/transaction manager**. Under other isolation levels—such as `REPEATABLE READ` during concurrent conflicts—the query immediately following `ON CONFLICT DO NOTHING` may not see the competing row as expected; in that case, retry the **entire transaction** per policy. Ambiguous commit errors, deadlocks, and serialization failures must be classified and handled with bounded retries rather than blanket `retry(Exception.class)`.
 
-### 8.3. Không dùng `@Transactional` trên phương thức nội bộ không qua proxy
+### 8.3. Do not rely on `@Transactional` on self-invoked internal methods
 
-Một triển khai khác có thể dùng `@Transactional` trên Spring bean:
+An alternative implementation might place `@Transactional` on a Spring bean:
 
 ```java
 @org.springframework.transaction.annotation.Transactional
@@ -514,11 +514,11 @@ public ApplyResult applyMessage(EffectMessage msg) {
 }
 ```
 
-Nếu gọi `this.applyMessage(...)` từ một method khác trong cùng bean, proxy-based Spring transaction có thể **không được kích hoạt**. Với concurrency tests, nên gọi qua bean proxy thực tế hoặc dùng `TransactionTemplate` tường minh như ví dụ trên. Đừng để test PASS chỉ vì framework test đã mở một transaction ngoại vi và vô tình che lấp boundary của consumer.
+Calling `this.applyMessage(...)` from another method in the same bean can **bypass** proxy-based Spring transactions. In concurrency tests, invoke through the real bean proxy or use `TransactionTemplate` explicitly as shown above. Never let a test PASS merely because the test framework opened an outer transaction that masked the consumer's real boundary.
 
-## 9. Mẫu assertion đáng tin: final effects, không chỉ callback count
+## 9. Reliable assertion pattern: final effects, not just callback counts
 
-Một bộ test nên ghi riêng:
+A test suite should track separately:
 
 ```text
 logical_requests_total      = 1
@@ -530,30 +530,30 @@ ledger_rows_for_effect      = 1
 balance_delta               = +150.00
 ```
 
-Với duplicate đang xử lý đồng thời, thứ tự hoàn tất của ba callback không xác định. **Không assert worker cụ thể luôn thắng**, chỉ assert có đúng một `APPLIED` và những attempt còn lại là `ALREADY_APPLIED` hoặc được retry hợp lệ sau rollback.
+When duplicates run concurrently, the completion order of three callbacks is non-deterministic. **Do not assert that a specific worker always wins**; assert that exactly one returns `APPLIED` and the rest return `ALREADY_APPLIED` or retry cleanly after rollback.
 
-### 9.1. Counter không phải bằng chứng hoàn chỉnh
+### 9.1. Counters are incomplete evidence
 
-Nếu code bắt duplicate bằng `ConcurrentHashMap`, test một JVM có thể PASS nhưng khi chạy hai JVM lại double effect. Ngược lại, nếu chỉ assert `applied=1` từ metric, process crash có thể mất metric trong khi DB đã commit. **Đích bền vững (unique ledger + business state) phải là source of truth của test correctness**.
+If code deduplicates using a `ConcurrentHashMap`, a single-JVM test may PASS while a two-JVM run double-applies effects. Conversely, asserting only `applied=1` from a metric fails to detect cases where a process crash lost the metric after DB commit. **Durable targets (unique ledger + business state) must remain the source of truth for correctness tests**.
 
-### 9.2. Số effect duy nhất phải khớp input manifest
+### 9.2. Unique effect count must match the input manifest
 
-Nếu có 100 source events, 10 events intentional filter, 3 events bị quarantine có audit, output mong đợi là 87 **logical effects thành công**. Không suy ra số records từ broker `message count` vì một chunk chứa nhiều items; không cộng manager `StepExecution` counters với worker counters hai lần.
+With 100 source events, 10 intentionally filtered events, and 3 audited quarantined events, the expected output is 87 **successful logical effects**. Never infer record counts from broker `message count` because one chunk holds multiple items; never add manager `StepExecution` counters to worker counters, double-counting them.
 
-## 10. Testcontainers PostgreSQL: môi trường integration test
+## 10. Testcontainers PostgreSQL: integration test environment
 
-Unit test với `ConcurrentHashMap` hoặc mock `JdbcTemplate` không thể chứng minh unique constraint, transaction visibility, row locking và rollback thật của PostgreSQL. Với duplicate message, các đặc tính **đồng thời trong database** là phần phải kiểm chứng bằng integration test.
+Unit tests using `ConcurrentHashMap` or mocked `JdbcTemplate` cannot prove real PostgreSQL unique constraints, transaction visibility, row locking, and rollbacks. For duplicate messages, **in-database concurrency properties** must be verified via integration tests.
 
-Ví dụ dùng:
+Example stack:
 
-- Java 17+ và JUnit Jupiter 5.
+- Java 17+ and JUnit Jupiter 5.
 - Testcontainers PostgreSQL.
-- Spring JDBC, `DataSourceTransactionManager` và `TransactionTemplate`.
+- Spring JDBC, `DataSourceTransactionManager`, and `TransactionTemplate`.
 - PostgreSQL JDBC driver.
 
-Không cần chạy toàn bộ Spring Boot application để kiểm thử service JDBC; phần broker/Batch end-to-end sẽ được test riêng.
+You do not need to boot the entire Spring Boot application to test the JDBC service; end-to-end broker/Batch behavior is tested separately.
 
-### 10.1. Test fixture cơ bản
+### 10.1. Base test fixture
 
 ```java
 import java.math.BigDecimal;
@@ -665,17 +665,17 @@ class DuplicateMessageJdbcIT {
             new BigDecimal(expected)));
     }
 
-    // Những @Test dưới đây thuộc cùng class fixture.
+    // The @Test methods below belong inside this fixture class.
 }
 ```
 
-**Đây là fixture minh họa, không cần thêm file SQL để hiểu bài.** Production nên tạo schema bằng migration (Flyway/Liquibase) và test nên kiểm tra phiên bản migration thật. `DriverManagerDataSource` mở kết nối mới theo yêu cầu, phù hợp để trình bày transaction behavior trong test nhỏ; production cần bounded connection pool, connection timeout và telemetry.
+**This is an illustrative fixture; no extra SQL file is needed to follow the lesson.** Production should manage schemas via migrations (Flyway/Liquibase), and tests should verify the real migration version. `DriverManagerDataSource` opens a new connection per request, suitable for demonstrating transaction behavior in a small test; production requires a bounded connection pool, connection timeouts, and telemetry.
 
-Các snippets `@Test` ở mục tiếp theo **đặt bên trong class `DuplicateMessageJdbcIT`**, không đặt độc lập ở top-level Java. Tương tự, `EffectMessage`, `IdempotentEffectService`, `ApplyResult` và `AfterLedgerInsertHook` thuộc các source classes tương ứng.
+The `@Test` snippets in the next sections **belong inside `DuplicateMessageJdbcIT`**, not as top-level Java declarations. Likewise, `EffectMessage`, `IdempotentEffectService`, `ApplyResult`, and `AfterLedgerInsertHook` belong to their corresponding source classes.
 
-## 11. Test duplicate tuần tự và hai event hợp lệ cùng payload
+## 11. Testing sequential duplicates and two valid events with matching payloads
 
-### 11.1. D01: cùng message được xử lý hai lần
+### 11.1. D01: same message processed twice
 
 ```java
 @Test
@@ -692,14 +692,14 @@ void sequentialDuplicateAppliesEffectOnlyOnce() {
 }
 ```
 
-Test này kiểm tra cả hai trạng thái:
+This test verifies both states:
 
-- **Ledger có 1 row:** bảo đảm một key chỉ được ghi một lần.
-- **Balance tăng đúng 150:** bảo đảm effect nghiệp vụ không nhân đôi.
+- **Ledger has 1 row:** ensures a key is recorded at most once.
+- **Balance increased by exactly 150:** ensures the business effect is not doubled.
 
-Đừng chỉ assert service trả `ALREADY_APPLIED`: một implementation sai vẫn có thể UPDATE balance lần hai rồi trả ALREADY_APPLIED.
+Do not merely assert the service returns `ALREADY_APPLIED`: a buggy implementation could still UPDATE the balance a second time and then return `ALREADY_APPLIED`.
 
-### 11.2. D02: hai business events khác nhau có cùng amount
+### 11.2. D02: two distinct business events with the same amount
 
 ```java
 @Test
@@ -717,9 +717,9 @@ void distinctEventIdsAreBothAppliedEvenWithSamePayloadAmount() {
 }
 ```
 
-Hai event đều tăng balance thêm 150 nhưng có `eventId` khác nhau. Nếu hệ thống dedup theo toàn bộ serialized payload mà bỏ qua event identity, nó có thể **làm mất effect thứ hai**. Test này bảo vệ sự khác nhau giữa **duplicate delivery** và **hai sự kiện hợp lệ trùng giá trị**.
+Both events increase the balance by 150, yet carry different `eventId`s. If the system deduplicates on the entire serialized payload while ignoring event identity, it can **lose the second effect**. This test protects the distinction between **duplicate delivery** and **two valid events with identical values**.
 
-### 11.3. D03: cùng effect key nhưng payload khác
+### 11.3. D03: same effect key with different payload
 
 ```java
 @Test
@@ -742,13 +742,13 @@ void conflictingDuplicateIsRejectedWithoutSecondEffect() {
 }
 ```
 
-Đây là lỗi **data contract**, không phải transient HTTP failure. Không nên retry message này vô hạn. Có thể chuyển DLQ/quarantine và báo nguồn phát; phải lưu cả effect key, hash cũ/mới, source snapshot và security-safe diagnostic.
+This is a **data contract** error, not a transient HTTP failure. Never retry this message infinitely. Route it to DLQ/quarantine and alert the producer; capture effect key, old/new hashes, source snapshot, and security-safe diagnostics.
 
-## 12. Test duplicate đồng thời trên cùng database
+## 12. Testing concurrent duplicates on the same database
 
-Test tuần tự chưa phơi bày race của `check-then-act`. Cần cho **nhiều transaction bắt đầu gần như cùng lúc** trên cùng effect key.
+Sequential tests do not expose `check-then-act` races. You must make **multiple transactions start nearly simultaneously** on the same effect key.
 
-### 12.1. D04: 16 threads cùng apply một event
+### 12.1. D04: 16 threads applying one event concurrently
 
 ```java
 import java.util.ArrayList;
@@ -781,7 +781,7 @@ void concurrentDuplicateDeliveriesCommitExactlyOneEffect()
         }
 
         boolean allReady = ready.await(10, TimeUnit.SECONDS);
-        start.countDown(); // Luôn mở gate trước assertion.
+        start.countDown(); // Always open the gate before asserting.
         assertTrue(allReady, "Threads did not reach test barrier");
 
         int applied = 0;
@@ -809,20 +809,20 @@ void concurrentDuplicateDeliveriesCommitExactlyOneEffect()
 }
 ```
 
-**Lý do dùng `CountDownLatch`:** Không thể chứng minh xử lý đồng thời bằng cách gọi method 16 lần trong một vòng lặp. Latch ép các threads cùng đến điểm bắt đầu, làm tăng xác suất contention tại unique constraint.
+**Why use `CountDownLatch`:** You cannot prove concurrent handling by calling a method 16 times in a loop. The latch forces all threads to the starting gate together, maximizing contention at the unique constraint.
 
-**Không khẳng định test này tạo đúng một thứ tự giao dịch cố định.** Các threads vẫn chịu scheduling của JVM/OS và PostgreSQL; test quan trọng cần assert **invariant cuối**, không assert “thread #0 luôn thắng”.
+**Do not assume this test forces one fixed transaction winner order.** Threads remain subject to JVM/OS and PostgreSQL scheduling; the test must assert the **final invariants**, not "thread #0 always wins".
 
-**Lưu ý test stability:**
+**Test stability notes:**
 
-- 16 JDBC connections cùng lúc có thể vượt pool nếu dùng HikariCP nhỏ; cần cấu hình pool test phù hợp hoặc giảm `attempts` và ghi rõ giới hạn.
-- Future timeout giúp test fail có giới hạn; nó không ngắt mọi blocking I/O lập tức.
-- Nếu `awaitTermination` fail, phải điều tra DB lock/wait; không bỏ qua để CI trông xanh.
-- Trong test này không có HTTP và broker, vì mục tiêu là **atomic DB effect**. Những tầng đó phải có tests riêng.
+- 16 concurrent JDBC connections may exceed a small HikariCP pool; size the test pool appropriately or lower `attempts` while documenting the limit.
+- Future timeouts let the test fail within bounds; they do not immediately interrupt every blocking I/O call.
+- If `awaitTermination` fails, investigate DB locks/waits rather than ignoring it to keep CI green.
+- This test involves no HTTP or broker because its target is **atomic DB effects**. Those layers require separate tests.
 
-### 12.2. Vì sao khóa Java không phải lời giải cho remote workers?
+### 12.2. Why Java locks are not a solution for remote workers?
 
-Nếu dùng:
+If you write:
 
 ```java
 private final java.util.Set<String> seen =
@@ -833,20 +833,20 @@ if (seen.add(effectKey)) {
 }
 ```
 
-Test 16 threads cùng một JVM có thể PASS. Nhưng:
+A 16-thread test in one JVM may PASS. Yet:
 
-- Worker JVM B có một `seen` khác.
-- Process restart xóa bộ nhớ.
-- Crash **sau `seen.add` nhưng trước DB commit** khiến lần sau khó xác minh trạng thái.
-- Cache eviction có thể đưa key đã xử lý trở lại.
+- Worker JVM B has a separate `seen` set.
+- Process restarts wipe memory.
+- A crash **after `seen.add` but before DB commit** leaves state inconsistent on retry.
+- Cache eviction can let an already-processed key re-enter.
 
-Vì vậy **concurrent set là optimization tại một process**, không thay unique ledger bền vững của business sink.
+Therefore, a **concurrent set is a single-process optimization**, never a substitute for a durable unique ledger at the business sink.
 
-## 13. Test transaction rollback và retry đúng sau lỗi
+## 13. Testing transaction rollback and accurate retry after failure
 
-Một consumer còn cần xử lý trường hợp **ledger đã insert nhưng transaction chưa commit**. Nếu design đánh dấu event “đã xử lý” quá sớm, retry có thể bỏ sót effect.
+A consumer must also handle the case where **the ledger row was inserted but the transaction has not committed**. If the design marks an event "already processed" prematurely, retries can drop the effect.
 
-### 13.1. D05: exception sau ledger INSERT, trước business UPDATE
+### 13.1. D05: exception after ledger INSERT, before business UPDATE
 
 ```java
 @Test
@@ -862,22 +862,22 @@ void rolledBackLedgerDoesNotBurnTheBusinessKey() {
     assertThrows(IllegalStateException.class,
         () -> failing.apply(event()));
 
-    // Không có ledger và không có effect sau rollback.
+    // Neither ledger row nor effect exists after rollback.
     assertEquals(0L, ledgerRows());
     assertBalance("0.00");
 
-    // Delivery sau phải thực thi được, không bị coi là duplicate.
+    // Subsequent delivery must execute instead of being treated as duplicate.
     assertEquals(ApplyResult.APPLIED, service.apply(event()));
     assertEquals(1L, ledgerRows());
     assertBalance("150.00");
 }
 ```
 
-Test này dùng **fault hook nằm bên trong JDBC transaction**. Nó kiểm chứng rollback logic, không phải process crash sau commit. Không dùng D05 để báo rằng đã kiểm tra broker redelivery.
+This test uses a **fault hook inside the JDBC transaction**. It verifies rollback logic, not a post-commit process crash. Never cite D05 as proof that broker redelivery was tested.
 
-### 13.2. D06: exception sau UPDATE nhưng trước COMMIT
+### 13.2. D06: exception after UPDATE but before COMMIT
 
-Muốn test cửa sổ này, cần một hook khác **ngay sau business UPDATE nhưng trước transaction commit**:
+To test this window, add another hook **immediately after the business UPDATE but before transaction commit**:
 
 ```text
 BEGIN
@@ -892,32 +892,32 @@ expected:
   next delivery APPLIED once
 ```
 
-Một test có thể thêm điểm chèn lỗi vào service ở môi trường test hoặc dùng faulting `TransactionSynchronization` với hiểu biết đúng về commit callbacks. **Không ném lỗi sau khi transaction đã commit rồi kỳ vọng DB rollback**.
+A test can inject a hook into the test-scoped service or use a faulting `TransactionSynchronization` with proper understanding of commit callbacks. **Do not throw after the transaction has already committed and expect the DB to roll back**.
 
-### 13.3. D07: first transaction rollback trong khi second chờ cùng key
+### 13.3. D07: first transaction rolls back while second waits on the same key
 
-Để kiểm thử unique index coordination dưới concurrency:
+To test unique-index coordination under concurrency:
 
-1. Transaction A INSERT ledger cho key K, tạm dừng bằng barrier **trước UPDATE/COMMIT**.
-2. Transaction B bắt đầu cùng `INSERT ... ON CONFLICT` và có thể chờ A quyết định.
-3. A rollback do injected failure.
-4. B tiếp tục và có thể INSERT thành công, rồi UPDATE balance/COMMIT.
-5. Assert balance tăng đúng một lần, ledger có một row và không còn blocked transaction.
+1. Transaction A inserts the ledger row for key K and pauses at a barrier **before UPDATE/COMMIT**.
+2. Transaction B begins the same `INSERT ... ON CONFLICT` and may wait for A to decide.
+3. A rolls back due to an injected failure.
+4. B proceeds, inserts successfully, and updates balance/commits.
+5. Assert balance increased once, ledger has one row, and no blocked transactions remain.
 
-Lưu ý **B không nhất thiết đã đến đúng PostgreSQL lock wait** chỉ nhờ `Thread.sleep`; muốn chứng minh contention thật, dùng barrier/hook, database activity views hoặc test log có timestamp. Không nhét `Thread.sleep(500)` vào production service để “giảm race”.
+Note that **B is not guaranteed to have reached PostgreSQL lock wait** simply via `Thread.sleep`; to prove real contention, use barriers/hooks, database activity views, or timestamped test logs. Never embed `Thread.sleep(500)` in production services to "reduce races".
 
-### 13.4. D08: failure tại database commit
+### 13.4. D08: failure at database commit
 
-Một JDBC commit có thể thất bại theo nhiều cách:
+A JDBC commit can fail in different ways:
 
-- Transaction thực sự rollback.
-- Client mất kết nối **sau server commit** nhưng trước khi nhận ACK của commit; outcome không rõ.
+- The transaction genuinely rolled back.
+- The client lost connection **after server commit** before receiving the commit ACK; outcome is uncertain.
 
-Không được tự động kết luận mọi `SQLException` ở commit nghĩa là business effect chưa xảy ra. Với stable effect key, caller có thể retry/reconcile: nếu ledger đã commit, nhận ALREADY_APPLIED; nếu chưa, có thể APPLIED. Test network interruption tại ranh giới commit bằng fault proxy hoặc process control là bài kiểm thử nâng cao, cần tách khỏi lỗi ném **trước commit**.
+Never automatically conclude from a `SQLException` during commit that the business effect did not happen. With a stable effect key, the caller can retry/reconcile: if the ledger committed, it gets `ALREADY_APPLIED`; if not, it can get `APPLIED`. Testing network drops at the commit boundary via a fault proxy or process control is an advanced test separate from exceptions thrown **before commit**.
 
-## 14. Ba cấp kiểm thử không thể thay thế nhau
+## 14. Three non-interchangeable levels of testing
 
-Một chương trình test duplicate message có thể chia thành ba lớp rõ ràng:
+A duplicate-message testing program can be structured across clear tiers:
 
 ```mermaid
 flowchart TD
@@ -927,41 +927,41 @@ flowchart TD
     E --> C["Process crash / chaos tests<br/>after commit before ACK"]
 ```
 
-| Lớp test | Điều chứng minh được | Điều **không** chứng minh |
+| Test tier | What it proves | What it **does not** prove |
 | --- | --- | --- |
-| Pure unit | Key/canonical hash, retry classification | DB unique constraint hoặc broker semantics |
-| PostgreSQL/Testcontainers | Atomic ledger, concurrency, rollback | Broker thực giao trùng hoặc ACK timing |
-| Broker + listener | Redelivery thực, ACK/nack, transport headers | Lifecycle Spring Batch remote protocol |
-| Spring Batch integration | `JobRepository`, StepExecution, chunk/restart | SIGKILL sau commit nếu không thực sự chèn lỗi |
-| Multi-process chaos | Crash/recovery, pending messages, duplicate effects | Mọi môi trường broker/config đều giống nhau |
+| Pure unit | Key/canonical hash, retry classification | DB unique constraint or broker semantics |
+| PostgreSQL/Testcontainers | Atomic ledger, concurrency, rollback | Real broker redeliveries or ACK timing |
+| Broker + listener | Real redelivery, ACK/nack, transport headers | Spring Batch remote protocol lifecycle |
+| Spring Batch integration | `JobRepository`, `StepExecution`, chunk/restart | Post-commit `SIGKILL` unless actually injected |
+| Multi-process chaos | Crash/recovery, pending messages, duplicate effects | Every broker/environment config behaves identically |
 
-### 14.1. Test “gọi handler hai lần” vẫn hữu ích nhưng chưa đủ
+### 14.1. "Calling the handler twice" is useful yet insufficient
 
 ```java
 service.apply(event());
 service.apply(event());
 ```
 
-Đoạn trên kiểm chứng idempotency core. Nó **không xác nhận** rằng khi worker chết, broker thực sự phát lại message; cũng không xác nhận consumer đã cấu hình acknowledgment đúng. Tránh đặt tên test `brokerRedeliversAfterCrash` nếu thực tế test chỉ gọi method hai lần.
+This snippet tests core idempotency. It **does not verify** that when a worker dies, the broker actually redelivers the message; nor does it verify the consumer configured acknowledgments properly. Avoid naming a test `brokerRedeliversAfterCrash` if it merely calls a method twice.
 
-### 14.2. Bài test cần khả năng quan sát transport
+### 14.2. Tests require transport observability
 
-Tùy middleware, ghi:
+Depending on middleware, record:
 
 - Logical request/correlation key.
-- Broker message ID và delivery attempt metadata nếu có.
+- Broker message ID and delivery attempt metadata where available.
 - Consumer instance/worker ID.
-- ACK/nack hoặc transaction completion evidence.
-- Handler start/end và business commit marker.
-- Reply/correlation ID đã được manager chấp nhận.
+- ACK/nack or transaction completion evidence.
+- Handler start/end and business commit marker.
+- Reply/correlation ID accepted by the manager.
 
-**Không dùng transport flag “redelivered” như cơ chế idempotency**. Một producer có thể publish một message logic khác với broker ID mới và flag không báo redelivered, nhưng effect key vẫn phải dedup.
+**Never use a transport "redelivered" flag as an idempotency mechanism**. A producer can publish a duplicate logical message with a new broker ID and `redelivered=false`, yet the effect key must still deduplicate it.
 
-## 15. Broker integration: kiểm thử một consumer có manual ACK
+## 15. Broker integration: testing a consumer with manual ACK
 
-Ví dụ minh họa dùng RabbitMQ/Spring AMQP. Mục đích là làm rõ đường **business commit rồi mới ACK**, không phải thay thế worker handler nội bộ của Spring Batch remote chunking.
+Illustrative example using RabbitMQ/Spring AMQP. The goal is clarifying the **business commit before ACK** path, not replacing Spring Batch remote chunking's internal worker handler.
 
-### 15.1. Listener ví dụ cho business event riêng
+### 15.1. Sample listener for a standalone business event
 
 ```java
 import com.rabbitmq.client.Channel;
@@ -989,43 +989,43 @@ final class BalanceEventListener {
             @Header(AmqpHeaders.DELIVERY_TAG) long tag)
             throws IOException {
 
-        // TransactionTemplate trong service kết thúc trước
-        // khi method apply() trả về, NẾU chưa có outer TX.
+        // TransactionTemplate inside the service completes before
+        // apply() returns, PROVIDED no outer TX is active.
         service.apply(message);
 
-        // ACK sau durable effect. Nếu ACK bị mất và broker
-        // giao lại, unique ledger làm lần sau thành no-op.
+        // ACK after durable effect. If ACK is lost and the broker
+        // redelivers, the unique ledger makes the retry a no-op.
         channel.basicAck(tag, false);
     }
 }
 ```
 
-**Yêu cầu tích hợp để snippet chạy trong ứng dụng:**
+**Integration requirements for this snippet to run in an application:**
 
-- Spring AMQP listener container, queue, converter deserializing `EffectMessage`, `ConnectionFactory` và broker thích hợp phải được cấu hình.
-- `IdempotentEffectService` cần Spring bean hoặc được xây dựng đúng datasource/transaction manager.
-- `@RabbitListener` cần enable theo cấu hình Spring Boot/Spring AMQP đang dùng.
-- Message format, authentication, retry/DLQ policy và consumer concurrency cần được version hóa, kiểm thử.
-- Trong code ví dụ, `TransactionTemplate` phải **thực sự sở hữu commit boundary**; nếu đã có outer transaction, `apply()` có thể chỉ tham gia transaction đó và **chưa commit khi trả về**. Không ACK trước khi transaction thật hoàn tất.
-- Với message có outcome conflict vĩnh viễn, listener cần policy **reject/quarantine** thay vì ném lỗi và broker requeue vô hạn.
+- Spring AMQP listener container, queue, converter deserializing `EffectMessage`, `ConnectionFactory`, and broker must be configured.
+- `IdempotentEffectService` must be a Spring bean or wired with the right datasource/transaction manager.
+- `@RabbitListener` must be enabled per your Spring Boot/Spring AMQP configuration.
+- Message format, authentication, retry/DLQ policies, and consumer concurrency must be versioned and tested.
+- In the sample code, `TransactionTemplate` must **actually own the commit boundary**; if an outer transaction already exists, `apply()` may merely join it and **not have committed upon return**. Never ACK before the real transaction commits.
+- For messages with permanent conflict outcomes, the listener needs a **reject/quarantine** policy instead of throwing and causing infinite broker requeues.
 
-**Quan trọng đối với Spring Batch:** Đây là **consumer cho business event độc lập**, không phải cách thay trực tiếp `ChunkProcessorChunkHandler`/`StepExecutionRequestHandler` bằng `EffectMessage`. Remote chunking/partitioning có wire protocol riêng; test phải dùng builder/handler/message contract của phiên bản Spring Batch Integration thực tế.
+**Important for Spring Batch:** This is a **consumer for standalone business events**, not a pattern for directly replacing `ChunkProcessorChunkHandler`/`StepExecutionRequestHandler` with `EffectMessage`. Remote chunking/partitioning has its own wire protocol; tests must use the builders/handlers/message contracts of your actual Spring Batch Integration version.
 
-### 15.2. Test manual ACK bằng RabbitMQ thật
+### 15.2. Testing manual ACK with real RabbitMQ
 
-Dùng RabbitMQ chạy trong container test, cấu hình queue có ACK thủ công và consumer prefetch hữu hạn:
+Run RabbitMQ in a test container with a manual-ACK queue and bounded consumer prefetch:
 
-1. Publish logical event K với nội dung bất biến.
-2. Consumer #1 nhận K, `service.apply(K)` commit.
-3. Chèn lỗi tại test hook **sau commit nhưng trước `basicAck`** (có thể đóng channel/JVM).
-4. Kiểm tra broker chưa xác nhận delivery, sau đó message được **redeliver** cho consumer #2.
-5. Consumer #2 gọi `apply(K)` và nhận `ALREADY_APPLIED`.
-6. #2 ACK thành công theo protocol.
-7. Assert ledger count = 1, balance tăng một lần, queue cuối cùng resolved, redelivery đã được **quan sát**.
+1. Publish logical event K with immutable content.
+2. Consumer #1 receives K and `service.apply(K)` commits.
+3. Inject a fault at a test hook **after commit but before `basicAck`** (such as closing the channel/JVM).
+4. Verify the broker has not confirmed delivery, and the message is **redelivered** to consumer #2.
+5. Consumer #2 calls `apply(K)` and gets `ALREADY_APPLIED`.
+6. #2 ACKs cleanly per protocol.
+7. Assert ledger count = 1, balance incremented once, queue eventually resolved, and redelivery was **observed**.
 
-Nếu môi trường test chỉ có một receiver gọi hai lần thì **không** được ghi kết quả D09/D10 là “verified broker redelivery”.
+If the test environment merely calls one receiver twice manually, **do not** mark D09/D10 as "verified broker redelivery".
 
-### 15.3. RabbitMQ Testcontainers: cấu hình tham khảo
+### 15.3. RabbitMQ Testcontainers: reference configuration
 
 ```java
 import org.testcontainers.containers.RabbitMQContainer;
@@ -1040,22 +1040,22 @@ class RabbitDuplicateDeliveryIT {
         new RabbitMQContainer(
             "rabbitmq:3.13-management");
 
-    // Khi dùng Spring Boot:
-    // @DynamicPropertySource khai báo spring.rabbitmq.host/port,
-    // username/password từ container.
+    // When using Spring Boot:
+    // @DynamicPropertySource sets spring.rabbitmq.host/port,
+    // username/password from the container.
     //
-    // Cần queue/bindings, publisher và listener container thật,
-    // latch/metrics để đợi ACK và redelivery với timeout hữu hạn.
+    // Requires real queues/bindings, publisher, and listener container,
+    // plus latches/metrics to await ACK and redelivery with a bounded timeout.
     //
-    // Test không được chỉ gọi listener.onMessage(...) thủ công.
+    // Tests must never simply invoke listener.onMessage(...) manually.
 }
 ```
 
-Mã trên là **skeleton**, không phải test tự chạy hoàn chỉnh; cần chọn Spring Boot/Spring AMQP version tương thích và wiring listener/publisher, thậm chí mô hình process riêng nếu muốn thực sự kill worker. Đối với JMS, có thể dùng broker container tương ứng và test `CLIENT_ACKNOWLEDGE`/session transacted theo contract. Broker nào có thể hỗ trợ duplicate redelivery khác nhau, vì vậy **không sao chép giả định RabbitMQ sang JMS hoặc Kafka**.
+This is a **skeleton**, not a complete runnable test; select compatible Spring Boot/Spring AMQP versions, wire listener/publisher beans, and even separate processes if truly killing a worker. For JMS, use a matching broker container and test `CLIENT_ACKNOWLEDGE`/transacted sessions per contract. Different brokers support duplicate redelivery differently, so **never copy RabbitMQ assumptions blindly onto JMS or Kafka**.
 
-### 15.4. Kịch bản ACK lost và duplicate reply
+### 15.4. Lost ACK and duplicate reply scenario
 
-Một message có thể được **xử lý và reply thành công**, nhưng ACK không tới broker. Khi redelivery, worker có thể gửi **reply thứ hai** cho cùng logical request. Manager phải dựa vào correlation/protocol:
+A message may be **processed and replied to successfully**, yet the ACK never reaches the broker. On redelivery, a worker can emit a **second reply** for the same logical request. The manager must rely on correlation/protocol:
 
 ```text
 request K
@@ -1069,31 +1069,31 @@ Manager:
   do not aggregate READ/WRITE/business effects twice
 ```
 
-Business ledger bảo vệ output nhưng **không tự khử duplicate replies** trong queue manager. Test cần kiểm tra đúng handler/correlation trong Spring Batch Integration hoặc ứng dụng đang điều phối.
+The business ledger protects outputs, yet **does not automatically deduplicate replies** inside the manager queue. Tests must exercise the actual handler/correlation in Spring Batch Integration or your orchestrating application.
 
-### 15.5. Không ACK “thành công” trước khi output durable
+### 15.5. Never ACK "success" before output is durable
 
-Một anti-pattern:
+An anti-pattern:
 
 ```text
 receive(K)
-ACK(K)                 <-- quá sớm
+ACK(K)                 <-- too early
 startDatabaseWrite(K)
 worker crashes
-=> broker không giao lại, effect K có thể mất
+=> broker does not redeliver, effect K may be lost
 ```
 
-Lựa chọn an toàn phụ thuộc protocol:
+Safe options depend on the protocol:
 
-- ACK sau commit của business effect; hoặc
-- Bảo đảm message/session transaction và business transaction có phối hợp được kiểm chứng; hoặc
-- Transactional inbox/outbox + reconciler.
+- ACK after the business effect commits; or
+- Ensure message/session transactions and business transactions have verified coordination; or
+- Use transactional inbox/outbox + reconciler.
 
-Đừng giả định **AMQP channel transaction** và JDBC transaction tự trở thành một **distributed ACID transaction** khi đặt cả hai trong một Spring bean.
+Never assume an **AMQP channel transaction** and a JDBC transaction automatically form a **distributed ACID transaction** simply because both live inside one Spring bean.
 
-## 16. Remote chunking: duplicate một chunk khác duplicate một item
+## 16. Remote chunking: duplicating a chunk differs from duplicating an item
 
-Giả sử manager đọc 5.000 invoices, chunk size = 100 và gửi 50 `ChunkRequest`. Mỗi request có nhiều items. Khi một chunk bị redeliver:
+Suppose the manager reads 5,000 invoices with chunk size = 100 and dispatches 50 `ChunkRequest`s. Each request carries many items. When a chunk is redelivered:
 
 ```mermaid
 sequenceDiagram
@@ -1112,60 +1112,60 @@ sequenceDiagram
     B-->>M: ChunkResponse correlated to seq=7
 ```
 
-**Những số sequence là minh họa**, không nhất thiết là chính xác ID/offset được Spring Batch bản cài đặt hiện tại gán. Phải dùng correlation của protocol thật, không tự sửa headers/payload nội bộ.
+**Sequence numbers are illustrative**, not necessarily the exact IDs/offsets assigned by your installed Spring Batch version. Use real protocol correlation rather than manually tampering with internal headers/payloads.
 
-### 16.1. D09: lost reply sau commit cả chunk
+### 16.1. D09: lost reply after committing an entire chunk
 
 Test:
 
-1. Manager publish chunk chứa các business source IDs xác định.
-2. Worker A process/write và commit đầy đủ vào PostgreSQL.
-3. Chặn hoặc làm mất reply sau commit (hoặc kill worker trước reply).
-4. Broker/transport phát lại đúng logical chunk; quan sát delivery thứ hai.
-5. Worker B xử lý lại request.
-6. Kiểm tra **mỗi item effect key** chỉ có một committed ledger row.
-7. Manager nhận được một kết quả logic hợp lệ cho chunk; không tăng business write count/aggregate hai lần.
-8. Checkpoint/restart không làm mất các chunks kế tiếp.
+1. Manager publishes a chunk containing known business source IDs.
+2. Worker A processes/writes and commits fully to PostgreSQL.
+3. Block or drop the reply after commit (or kill the worker before replying).
+4. Broker/transport redelivers the exact logical chunk; observe the second delivery.
+5. Worker B reprocesses the request.
+6. Verify **each item effect key** has at most one committed ledger row.
+7. Manager receives one valid logical result for the chunk without double-incrementing business write counts/aggregates.
+8. Checkpoints/restarts do not skip subsequent chunks.
 
-Nếu manager đã commit checkpoint, broker redelivery có thể xảy ra nhưng không nhất thiết tạo một worker execution giống lần trước. **Không giả định một test specific manager sequencing khi không biết transport/handler configuration**.
+If the manager already committed a checkpoint, broker redelivery may occur without necessarily creating the same worker execution as before. **Never assume specific manager sequencing without inspecting your transport/handler configuration**.
 
-### 16.2. D10: worker commit một phần effect ngoài chunk transaction
+### 16.2. D10: worker commits partial effects outside the chunk transaction
 
-Trong một chunk, nếu worker gọi API ngoài database transaction, 40/100 HTTP POST đã thành công rồi worker crash, broker redeliver cả chunk có thể gọi lại 40 POST.
+Within a chunk, if a worker calls an API outside the database transaction and 40/100 HTTP POSTs succeed before the worker crashes, redelivering the chunk can resend those 40 POSTs.
 
-Giải pháp đúng không phải chỉ có `chunk size=100`:
+The right solution is not merely `chunk size=100`:
 
-- Mỗi POST dùng stable idempotency key, API server bảo đảm no double effect.
-- Hoặc worker ghi durable outbox/ledger rồi một publisher idempotent gửi effect.
-- Các non-idempotent external calls cần reconciliation/compensation.
-- Test phải đo **đích HTTP** (bên server), không chỉ DB của worker.
+- Every POST carries a stable idempotency key, and the API server prevents double effects.
+- Or the worker writes a durable outbox/ledger and an idempotent publisher emits the effects.
+- Non-idempotent external calls require reconciliation/compensation.
+- Tests must verify the **HTTP target** (server side), not just the worker's DB.
 
-### 16.3. D11: hai redeliveries của cùng chunk chạy đồng thời
+### 16.3. D11: two redeliveries of the same chunk running concurrently
 
-Một broker/consumer topology hoặc producer duplicate có thể khiến hai handlers cùng nhận logical chunk K (mặc dù broker delivery ID khác). Test cho A và B xử lý cùng 100 items đồng thời:
+A broker/consumer topology or duplicate producer publish can cause two handlers to receive logical chunk K simultaneously (even with distinct broker delivery IDs). Test A and B processing the same 100 items concurrently:
 
-- Không có hai business effects cho một item.
-- Không có corruption của writer state hoặc shared reader buffer.
-- Không có hai threads đồng thời ghi file output duy nhất không được bảo vệ.
-- Nếu manager xử lý duplicate `ChunkResponse`, chỉ một logical completion được tính.
+- Zero duplicate business effects for any item.
+- Zero corruption of writer state or shared reader buffers.
+- Zero threads concurrently appending to a single unprotected output file.
+- If the manager receives duplicate `ChunkResponse`s, only one logical completion is counted.
 
-**Không dùng `@StepScope` để tuyên bố thread safety tự động.** Với cùng worker `StepExecution` hoặc cùng singleton writer, mutable state có thể vẫn chia sẻ.
+**Never use `@StepScope` to claim automatic thread safety.** Within the same worker `StepExecution` or singleton writer, mutable state can still be shared.
 
-### 16.4. D12: một poison record trong chunk
+### 16.4. D12: one poison record in a chunk
 
-Nếu một item sai schema, worker không nên redeliver toàn chunk mãi mãi. Test:
+If one item violates schema, the worker must not redeliver the entire chunk forever. Test:
 
-- Phân loại validation exception là permanent.
-- Không retry toàn bộ 100 items không giới hạn.
-- Đưa item/request vào quarantine hoặc fail step tùy nghiệp vụ.
-- Giữ audit source identity và lý do để replay có chủ đích sau khi sửa.
-- Không coi việc ACK/drop chunk là xử lý thành công khi 99 items còn lại chưa durable.
+- Classify validation exceptions as permanent.
+- Do not retry all 100 items unboundedly.
+- Move the item/request to quarantine or fail the step per business rules.
+- Preserve audited source identity and reason for intentional replay after fixing.
+- Never treat ACKing/dropping the chunk as success when the remaining 99 items are not durable.
 
-## 17. Remote partitioning: duplicate request và vấn đề hai worker owner
+## 17. Remote partitioning: duplicate requests and the dual-worker-owner problem
 
-Trong remote partitioning, manager gửi `StepExecutionRequest` cho worker. Worker lấy `StepExecution` liên quan repository và thực thi worker `Step`. Một partition có thể chạy hàng phút và commit nhiều chunks, khác với một business message xử lý trong một transaction ngắn.
+In remote partitioning, the manager sends a `StepExecutionRequest` to a worker. The worker loads the repository-backed `StepExecution` and runs the worker `Step`. A partition can run for minutes and commit many chunks, unlike a single short-transaction business message.
 
-### 17.1. D13: duplicate `StepExecutionRequest` khi worker cũ còn sống
+### 17.1. D13: duplicate `StepExecutionRequest` while the old worker is still alive
 
 ```mermaid
 sequenceDiagram
@@ -1187,20 +1187,20 @@ sequenceDiagram
     Note over A,B: Risk of two active owners
 ```
 
-Test phải trả lời **ai được phép thực sự ghi business effects**, không chỉ hai handler có ném `OptimisticLockingFailureException` hay không. Optimistic locking của repository có thể phát hiện update metadata cạnh tranh, nhưng **side effect ở database khác/API có thể đã commit trước khi một metadata conflict được phát hiện**.
+Tests must answer **who is allowed to persist business effects**, not merely whether two handlers throw `OptimisticLockingFailureException`. Repository optimistic locking catches competing metadata updates, yet **side effects in another database/API may have already committed before a metadata conflict is detected**.
 
-**Quy tắc kiểm thử:**
+**Testing rules:**
 
-1. Dùng cùng partition identity/`StepExecution` theo protocol version thật.
-2. Cho worker A dừng tại hook **sau khi đã commit một số chunks** nhưng chưa hoàn thành partition.
-3. Phát lại request hoặc giả lập manager timeout rồi cho worker B nhận.
-4. Quan sát repository status/version và worker ownership.
-5. Nếu hai workers vẫn cùng chạy, sink phải có idempotency/fencing; nếu không, test phải **FAIL hoặc giữ trạng thái cần can thiệp**, không ghi PASS.
-6. Sau khi failover/restart hợp lệ, mọi source item thuộc partition có đúng business effect kỳ vọng.
+1. Use the same partition identity/`StepExecution` per your real protocol version.
+2. Pause worker A at a hook **after it commits several chunks** but before finishing the partition.
+3. Redeliver the request or simulate a manager timeout so worker B picks it up.
+4. Inspect repository statuses/versions and worker ownership.
+5. If both workers keep running, the sink must enforce idempotency/fencing; otherwise, the test must **FAIL or flag intervention required**, never PASS.
+6. After valid failover/restart, every source item in the partition has the exact expected business effect.
 
-### 17.2. D14: fencing stale worker
+### 17.2. D14: fencing a stale worker
 
-Với dữ liệu có ordered state hoặc side effects không cho duplicate concurrent writes, một ledger theo effect key có thể vẫn chưa đủ để ngăn **worker A đời cũ** ghi sau khi B đã nhận owner mới. Một protocol ownership có thể dùng `generation`:
+For ordered state or side effects prohibiting concurrent duplicate writes, a per-effect-key ledger alone may not stop an **old-generation worker A** from writing after B takes ownership. An ownership protocol can use a `generation`:
 
 ```text
 partitionKey = snapshot-S7|range-1000-1999
@@ -1213,55 +1213,55 @@ and
   business effect key not yet committed.
 ```
 
-Để *fencing* có ý nghĩa, kiểm tra generation phải xảy ra tại **cùng ranh giới nguyên tử** với business mutation (hoặc sink external phải hỗ trợ fencing token). Chỉ kiểm tra lease ở đầu `ItemProcessor` rồi gọi HTTP năm phút sau không bảo vệ race: lease có thể đổi chủ trong lúc gọi.
+For *fencing* to mean anything, the generation check must occur at the **exact atomic boundary** as the business mutation (or the external sink must enforce fencing tokens). Checking a lease only at the start of `ItemProcessor` and calling HTTP five minutes later leaves a race window open: ownership can change mid-call.
 
-### 17.3. Không tự dùng lease expiry như kill signal
+### 17.3. Never treat lease expiry as a kill signal
 
-Một worker mất mạng tới coordinator có thể không renew lease, nhưng vẫn có kết nối tới business DB. Nếu manager nhận request timeout rồi tạo B:
+A worker that loses network connectivity to the coordinator may fail to renew its lease while still reaching the business DB. If the manager times out and spawns B:
 
 ```text
-T0: A generation 8 đang ghi DB
-T1: A mất heartbeat
-T2: Lease expire
-T3: Manager gán B generation 9
-T4: A vẫn ghi nếu sink không kiểm tra fencing
+T0: A generation 8 is writing to DB
+T1: A loses heartbeat
+T2: Lease expires
+T3: Manager assigns B generation 9
+T4: A keeps writing if sink does not check fencing
 ```
 
-Test cần kiểm chứng một trong các bảo đảm:
+Tests must verify at least one guarantee:
 
-- A được xác minh đã dừng trước khi B nhận việc; hoặc
-- Sink từ chối mọi write mang generation cũ; hoặc
-- Business side effects idempotent/commutative và concurrency semantics được chứng minh phù hợp.
+- A is confirmed stopped before B starts work; or
+- The sink rejects any write carrying a stale generation; or
+- Business side effects are proven idempotent/commutative under concurrent execution.
 
-Nếu không thể chứng minh, recovery nên dừng ở **REVIEW/manual intervention** thay vì automatic redispatch.
+If none can be proven, recovery should stop at **REVIEW/manual intervention** rather than automatic redispatch.
 
-### 17.4. D15: hai partitions vô tình trùng nguồn
+### 17.4. D15: two partitions accidentally overlap on the source
 
-Để đánh giá concurrency testing đầy đủ, tạo partition plan cố tình giao item ID 1500 cho hai ranges:
+To test concurrency comprehensively, build a partition plan intentionally assigning item ID 1500 to two ranges:
 
 ```text
 partitionA: source_id 1000..1500
 partitionB: source_id 1500..2000
 ```
 
-Item 1500 có thể được đọc hai lần **không do broker redelivery**. Test nên:
+Item 1500 can be read twice **without any broker redelivery**. The test should:
 
-1. Fail validator manifest về overlap nếu business contract yêu cầu partition disjoint.
-2. Nếu vẫn chạy đến sink test, ledger phải bảo vệ không tạo double effect.
-3. Phân biệt metric `partition_overlap_violation` với `broker_redelivery_total` để root cause chính xác.
+1. Fail the manifest validator on overlap if the business contract demands disjoint partitions.
+2. If allowed to reach the sink test, verify the ledger prevents double effects.
+3. Separate the `partition_overlap_violation` metric from `broker_redelivery_total` for accurate root-cause analysis.
 
-**Idempotency là hàng rào cuối**, không phải lý do bỏ qua kiểm tra phân vùng và snapshot.
+**Idempotency is the last line of defense**, never an excuse to skip partition and snapshot validation.
 
-## 18. Process crash thật sau commit nhưng trước ACK/reply
+## 18. Real process crash after commit but before ACK/reply
 
-Lỗi rất phổ biến là đặt test hook **trước database commit**, rồi gọi nó là “crash sau commit”. Test như vậy không chứng minh consumer an toàn khi transaction đã durable nhưng transport chưa biết kết quả.
+A very common mistake is placing a test hook **before database commit** and calling it a "post-commit crash". Such a test fails to prove the consumer is safe when a transaction is already durable while transport remains unaware of the outcome.
 
-### 18.1. Chọn đúng ranh giới
+### 18.1. Choosing the exact boundary
 
 ```text
 Worker process:
   receive(message K)
-  result = service.apply(K) // return SAU COMMIT nếu service sở hữu TX
+  result = service.apply(K) // returns AFTER COMMIT if service owns TX
   signal test harness: AFTER_DB_COMMIT_BEFORE_ACK
   block at test-only barrier
   broker.ack(K)
@@ -1276,21 +1276,21 @@ Test controller:
   query ledger and business state again
 ```
 
-**Nếu `service.apply` tham gia transaction mở bên ngoài**, sự trở về của `apply` không chứng minh commit đã xảy ra. Với Spring Batch chunk step, phải hiểu transaction lifecycle của worker và đặt fault hook **sau commit thật của resource cần bảo vệ**; có thể phối hợp test-only `TransactionSynchronization.afterCommit` nhưng hook đó không nên bị nhầm với bước ACK tự động của broker. Hãy kiểm tra code/config adapter version cụ thể.
+**If `service.apply` participates in an externally opened transaction**, `apply` returning does not prove commit occurred. For a Spring Batch chunk step, understand the worker's transaction lifecycle and place the fault hook **after actual commit of the protected resource**; you may coordinate a test-only `TransactionSynchronization.afterCommit`, without confusing that hook with automatic broker ACK. Verify against your specific adapter code/config version.
 
-### 18.2. D16: test controller kill process
+### 18.2. D16: test controller killing the process
 
-Pseudo harness (minh họa để biến thành integration test trong dự án):
+Pseudo harness (illustrative guide for turning into an integration test in your project):
 
 ```java
-// Trong test process (KHÔNG cùng JVM worker):
+// In the test process (NOT the same JVM as the worker):
 Process worker = startRealWorkerProcessWithTestHook();
 
 publishBusinessMessage(event());
 awaitSignal("AFTER_DB_COMMIT_BEFORE_ACK", 20_000);
 assertEquals(1L, queryDurableLedgerFromSeparateConnection());
 
-worker.destroyForcibly();  // tương đương kill mạnh cho fault test
+worker.destroyForcibly();  // equivalent to hard kill for fault testing
 assertTrue(worker.waitFor(10, TimeUnit.SECONDS));
 
 Process replacement = startRealWorkerProcess();
@@ -1302,34 +1302,34 @@ assertBalance("150.00");
 assertNoUnresolvedMessageOrDuplicateEffect();
 ```
 
-Các hàm `startRealWorkerProcessWithTestHook`, `publishBusinessMessage`, `awaitSignal`, `awaitBrokerDeliveryCountAtLeast` là **test harness placeholders**, không phải APIs có sẵn trong Java/Spring Batch. Không coi snippet là executable JUnit test nếu chưa triển khai process launcher, broker probing, cleanup và timeout handling.
+`startRealWorkerProcessWithTestHook`, `publishBusinessMessage`, `awaitSignal`, and `awaitBrokerDeliveryCountAtLeast` are **test harness placeholders**, not built-in Java/Spring Batch APIs. Do not treat the snippet as an executable JUnit test without implementing the process launcher, broker probing, cleanup, and timeout handling.
 
-Đây là **test cấp process thật**, không phải một test ném exception trong cùng transaction. Chỉ chạy trong môi trường cô lập và điều khiển được, không kill production worker khi đang xử lý dữ liệu thật.
+This is a **true process-level test**, not an in-transaction exception test. Run it only in an isolated, controlled environment—never kill production workers processing real data.
 
-### 18.3. Đừng chỉ chờ status từ cùng process bị kill
+### 18.3. Do not trust status solely from the process being killed
 
-Nếu worker gửi “COMMITTED” trên socket nhưng DB transaction chưa thật sự durable, controller có thể kill quá sớm. Nên:
+If the worker emits "COMMITTED" over a socket before the DB transaction is truly durable, the controller may kill too early. Therefore:
 
-1. Hook chỉ được phát **sau commit thật**.
-2. Test process đọc ledger bằng **connection/transaction mới**.
-3. Xác nhận row bền vững đã thấy từ DB, không phải một cache trong worker.
-4. Sau đó mới kill ở barrier trước ACK/reply.
+1. Emit the hook **only after true commit**.
+2. Have the test process read the ledger over a **new connection/transaction**.
+3. Confirm the durable row is visible from the DB, not an in-worker cache.
+4. Only then kill at the barrier before ACK/reply.
 
-Test cũng nên kiểm tra ACK **chưa** xảy ra trước khi kill. Nếu listener container đã auto-ACK hoặc channel đã commit, broker có thể không redeliver, và test phải **FAIL/INCONCLUSIVE** chứ không tự coi duplicate delivery đã được chứng minh.
+The test must also verify ACK **had not happened** before the kill. If the listener container auto-ACKed or the channel committed, the broker may not redeliver, and the test must **FAIL/INCONCLUSIVE** rather than pretending duplicate delivery was proven.
 
-### 18.4. Khởi động lại không có nghĩa auto-claim được mọi công việc
+### 18.4. Restarting does not mean every piece of work is auto-claimed
 
-Với remote partitioning, sau manager/worker crash, `JobRepository` có thể còn `STARTED` hoặc `UNKNOWN`; xử lý restart phải theo lifecycle hợp lệ và xác minh worker cũ đã dừng. Không sửa `BATCH_STEP_EXECUTION.STATUS` trực tiếp chỉ để test “cho qua”.
+With remote partitioning, after a manager/worker crash, `JobRepository` may still show `STARTED` or `UNKNOWN`; restart handling must follow the valid lifecycle and confirm the old worker has stopped. Never edit `BATCH_STEP_EXECUTION.STATUS` directly just to make a test pass.
 
-Với một business consumer riêng, broker có thể redeliver sau process disconnect. Hai trường hợp khác nhau cần test bằng **đúng topology đang production sử dụng**, không coi kết quả của consumer `@RabbitListener` độc lập tự chứng minh mọi Spring Batch remote handler.
+For a standalone business consumer, the broker can redeliver after process disconnect. The two cases must be tested with **the exact topology used in production**, never treating a standalone `@RabbitListener` consumer test as proof for all Spring Batch remote handlers.
 
-## 19. Restart cùng JobInstance sau duplicate delivery
+## 19. Restarting the same JobInstance after duplicate delivery
 
-Spring Batch lưu `JobInstance` theo tên Job và identifying `JobParameters`. Restart một job thất bại có thể tạo `JobExecution` mới cho **cùng JobInstance**, còn business effect key cần ổn định.
+Spring Batch keys `JobInstance` by job name and identifying `JobParameters`. Restarting a failed job creates a new `JobExecution` for the **same `JobInstance`**, while business effect keys remain stable.
 
-### 19.1. D17: restart không tạo effect mới
+### 19.1. D17: restart creates no new duplicate effects
 
-Ví dụ:
+Example:
 
 ```text
 Job name:       settlementImportJob
@@ -1352,7 +1352,7 @@ Expected:
     all valid input event IDs reconciled
 ```
 
-**Không làm:**
+**Do not do this:**
 
 ```java
 new org.springframework.batch.core.JobParametersBuilder()
@@ -1360,24 +1360,24 @@ new org.springframework.batch.core.JobParametersBuilder()
     .toJobParameters();
 ```
 
-Nếu `run.id` là identifying (mặc định với overload này), nó tạo JobInstance khác và có thể đọc/ghi lại toàn bộ source. Muốn business rerun có chủ đích, xác định rõ snapshot/version và idempotency contract.
+If `run.id` is identifying (the default for this overload), it creates a different `JobInstance` and can re-read/re-write the entire source. For an intentional business rerun, define the snapshot/version and idempotency contract explicitly.
 
-### 19.2. Test checkpoint không đủ chỉ bằng ledger count
+### 19.2. Testing checkpoints requires more than ledger counts
 
-Khi restart:
+On restart:
 
-1. `ItemStream.open/update/close` và `ExecutionContext` phải được dùng đúng trong reader/writer.
-2. Input snapshot và partition plan không đổi cho cùng JobInstance.
-3. Các worker StepExecutions đã `COMPLETED` không tự bị chạy lại sai policy.
-4. Những chunks có commit/rollback ambiguous phải được replay an toàn.
-5. Các output của mọi partitions phải được đối soát với source manifest.
-6. Không gọi `JobOperator.stop` rồi mặc định worker remote đã chết; stop là cooperative.
+1. `ItemStream.open/update/close` and `ExecutionContext` must be used properly in readers/writers.
+2. Input snapshot and partition plan remain unchanged for the same `JobInstance`.
+3. Already-`COMPLETED` worker `StepExecution`s are not re-run contrary to policy.
+4. Chunks with ambiguous commit/rollback states are replayed safely.
+5. Outputs across all partitions are reconciled against the source manifest.
+6. Never call `JobOperator.stop` and assume remote workers are immediately dead; stop is cooperative.
 
-`StepExecution` có thể cung cấp `READ_COUNT`, `WRITE_COUNT` và `ROLLBACK_COUNT`, nhưng **không có cột chuẩn “duplicate_message_count”** trong metadata. Để biết chính xác redelivery và physical effects, cần instrument riêng.
+`StepExecution` provides `READ_COUNT`, `WRITE_COUNT`, and `ROLLBACK_COUNT`, yet **has no standard `duplicate_message_count` column** in metadata. To know exact redeliveries and physical effects, add dedicated instrumentation.
 
-### 19.3. D18: crash khi JobRepository chưa lưu checkpoint
+### 19.3. D18: crash before JobRepository saves checkpoint
 
-Nếu business database và JobRepository không dùng cùng transaction/không cùng resource, có thể xảy ra:
+If the business database and `JobRepository` do not share a transaction/resource, this can happen:
 
 ```text
 business effect K: COMMITTED
@@ -1387,27 +1387,27 @@ restart reader re-emits K
 ledger detects K already applied
 ```
 
-Test phải bắt đúng cửa sổ sau business commit trước metadata checkpoint (hoặc mô phỏng bằng hai datasources với failure hook) và xác minh không double effect. Không tuyên bố Spring Batch luôn commit hai resources nguyên tử theo mặc định.
+Tests must target the exact window after business commit and before metadata checkpoint (or simulate with two datasources and a failure hook) and verify zero double effects. Never claim Spring Batch commits two resources atomically by default.
 
-### 19.4. D19: duplicate từ hai JobInstances khác nhau
+### 19.4. D19: duplicates from two different JobInstances
 
-Một scheduler có thể vô tình khởi chạy cùng dataset hai lần dưới hai bộ identifying params khác nhau. Nếu business contract cho phép effect **chỉ một lần xuyên cả hai JobInstances**, effect key không được phụ thuộc vào `JobExecutionId` hoặc `run.id`. Test cần chạy hai JobInstances khác nhau trên cùng source event và so committed effects.
+A scheduler might accidentally launch the same dataset twice under two different sets of identifying parameters. If the business contract allows an effect **at most once across both `JobInstance`s**, the effect key must not depend on `JobExecutionId` or `run.id`. Tests should run two different `JobInstance`s over the same source events and inspect committed effects.
 
-Ngược lại, nếu nghiệp vụ yêu cầu mỗi snapshot là một phép tính mới có thể cập nhật versioned projection riêng, cần một sink/key contract khác. Không thể quyết định “dedup xuyên mọi JobInstance” chỉ từ framework.
+Conversely, if each snapshot represents a fresh computation updating a separate versioned projection, design the sink/key contract accordingly. You cannot decide "dedup across all `JobInstance`s" from framework defaults alone.
 
-## 20. Spring Batch integration test: nhìn cả Job, Step và business effects
+## 20. Spring Batch integration tests: inspecting Job, Step, and business effects together
 
-Sau khi test service JDBC, cần chạy đúng **job/step topology** của ứng dụng. Nếu chỉ thay remote message worker bằng mock, bài test không kiểm tra:
+After testing the JDBC service, run the application's actual **job/step topology**. If you replace remote message workers with mocks, the test fails to check:
 
-- `JobRepository` đã tạo/restart `JobExecution` và `StepExecution` ra sao.
-- Chunk commit/retry/skip policy khi broker redeliver.
-- `ExecutionContext`/reader checkpoint.
-- Worker concurrency và transaction manager.
-- `PartitionHandler`, message correlation, reply timeout, worker ownership.
+- How `JobRepository` creates/restarts `JobExecution` and `StepExecution`.
+- Chunk commit/retry/skip policies during broker redelivery.
+- `ExecutionContext`/reader checkpoints.
+- Worker concurrency and transaction managers.
+- `PartitionHandler`, message correlation, reply timeouts, and worker ownership.
 
-### 20.1. `@SpringBatchTest` và test utilities
+### 20.1. `@SpringBatchTest` and test utilities
 
-Với Spring Batch Test 5.x, `@SpringBatchTest` cung cấp những tiện ích để test job/step khi ứng dụng Spring context được cấu hình đúng. Ví dụ skeleton dùng Spring Boot 3.x:
+With Spring Batch Test 5.x, `@SpringBatchTest` provides utilities for testing jobs/steps once the Spring context is properly configured. Skeleton example using Spring Boot 3.x:
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -1453,82 +1453,82 @@ class RemoteChunkingJobIT {
 }
 ```
 
-**Đây là skeleton kiến trúc test**, không phải bài integration test đầy đủ: phải khai báo Job bean duy nhất hoặc `JobLauncherTestUtils.setJob`, datasource/JobRepository, broker, remote workers, source fixtures và fault hooks phù hợp. `@SpringBatchTest` **không tự spawn worker JVM** hoặc tạo duplicate deliveries.
+**This is a test architecture skeleton**, not a complete integration test: declare a single `Job` bean or call `JobLauncherTestUtils.setJob`, and configure datasource/`JobRepository`, broker, remote workers, source fixtures, and fault hooks. `@SpringBatchTest` **does not spawn worker JVMs** or generate duplicate deliveries on its own.
 
-Nếu test chỉ có một Spring application context, nó có thể bỏ sót worker isolation, broker network failures và startup/failover giữa processes. Ít nhất một lớp test cần chạy broker cùng các worker processes hoặc môi trường tương đương.
+If a test runs within a single Spring application context, it can miss worker isolation, broker network failures, and cross-process startup/failover. At least one test tier must run a broker alongside real worker processes or equivalent containers.
 
-### 20.2. Test counts đúng scope
+### 20.2. Scoping test counts properly
 
-Trong partitioning, manager `StepExecution` có thể tổng hợp counters của workers; **không cộng manager counts + tất cả worker counts** để suy business items duy nhất. Với remote chunking, một chunk request không đồng nghĩa một StepExecution. Thống kê thực thi là bằng chứng quan sát, còn **ledger + source manifest** mới quyết định correctness của effect.
+In partitioning, the manager `StepExecution` may aggregate worker counters; **never add manager counts + all worker counts** to infer unique business items. In remote chunking, one chunk request does not map to its own `StepExecution`. Execution counters provide observability, while **the ledger + source manifest** determine effect correctness.
 
-### 20.3. Test reader checkpoint và retry
+### 20.3. Testing reader checkpoints and retries
 
-Một test restart cần:
+A restart test must:
 
-1. Seed immutable input snapshot có ID xác định.
-2. Chạy job đến khi vài chunks commit.
-3. Inject failure (read/process/write hoặc kill worker) đúng ranh giới.
-4. Đọc `BATCH_STEP_EXECUTION_CONTEXT`/API `ExecutionContext` và worker status qua API an toàn.
-5. Restart cùng identifying parameters sau khi recovery hợp lệ.
-6. So output source IDs và business effects với manifest.
+1. Seed an immutable input snapshot with known IDs.
+2. Run the job until several chunks commit.
+3. Inject a failure (read/process/write or kill worker) at the exact boundary.
+4. Inspect `BATCH_STEP_EXECUTION_CONTEXT`/`ExecutionContext` and worker statuses via safe APIs.
+5. Restart with the same identifying parameters after valid recovery.
+6. Compare output source IDs and business effects against the manifest.
 
-**Không thay đổi file nguồn, query order hay partition plan** giữa hai attempts rồi coi bất kỳ mismatch nào là lỗi “duplicate message”. Lỗi nguồn không ổn định là một failure mode khác cần test riêng.
+**Do not modify source files, query ordering, or partition plans** between attempts and then blame any mismatch on a "duplicate message" bug. Unstable source inputs are a separate failure mode requiring dedicated tests.
 
-## 21. Bộ ma trận duplicate-message testing đầy đủ
+## 21. Comprehensive duplicate-message testing matrix
 
-Các case D01–D19 đã được giải thích chi tiết; phần này mở rộng các tình huống cần có trước khi scale lên nhiều JVM.
+Cases D01–D19 were covered in detail; this section expands the scenarios required before scaling across multiple JVMs.
 
-| ID | Loại duplicate/fault | Điều kiện khởi tạo | Điều phải assert |
+| ID | Duplicate/fault type | Initial condition | Must assert |
 | --- | --- | --- | --- |
-| D01 | Duplicate tuần tự | Cùng event hai lần | APPLIED một lần; balance đúng |
-| D02 | Hai legitimate events cùng amount | Event ID khác | Cả hai được áp dụng |
-| D03 | Same key, conflicting payload | Amount đổi | Conflict; không double effect |
-| D04 | 16 concurrent duplicates | Start barrier nhiều transactions | Một winner, còn lại no-op |
-| D05 | Exception sau ledger INSERT | Rollback trước business update | Ledger không “burn” key |
-| D06 | Exception sau business UPDATE | Rollback trước commit | Ledger/effect cùng rollback |
-| D07 | Transaction A rollback khi B chờ unique key | Hai transactions cạnh tranh | B có thể thắng; một effect |
-| D08 | Ambiguous DB commit outcome | Network fail tại commit boundary | Reconcile, không double effect |
-| D09 | Remote chunk reply lost sau commit | Redeliver chunk | Mỗi item một effect |
-| D10 | Side effect ngoài chunk transaction | 40/100 POST đã thành công | Server-side key/outbox chống trùng |
-| D11 | Concurrent duplicate chunks | Hai worker xử lý same chunk | Không double effects |
-| D12 | Poison item | Invalid item trong chunk | Bounded retry/quarantine |
-| D13 | Duplicate `StepExecutionRequest` | Worker A vẫn active | Ownership/repo/sink an toàn |
-| D14 | Zombie worker stale generation | Worker B takeover | Stale writes bị từ chối |
-| D15 | Overlap ranges | Hai partitions cùng item | Plan validator fail; sink bảo vệ |
-| D16 | SIGKILL sau DB commit trước ACK | Worker process thật | Broker redelivery thật, một effect |
-| D17 | Restart JobInstance | Lỗi sau vài chunks | Đủ dữ liệu, cùng identity |
-| D18 | Business effect commit nhưng checkpoint chưa | Hai resources | Replay không nhân effect |
-| D19 | Hai JobInstances cùng source | Parameters khác | Domain-level duplicate policy đúng |
-| D20 | Broker ACK trước DB commit | Consumer config lỗi | Test phát hiện lost effect; fail |
-| D21 | ACK/reply gửi hai lần | Duplicate delivery | Một logical completion ở manager |
-| D22 | Broker consumer prefetch cao | In-flight nhiều messages | Capacity bounded, không storm |
-| D23 | Worker restart nhiều pods đồng thời | Recovery surge | Rate/concurrency caps hoạt động |
-| D24 | DLQ replay sau sửa dữ liệu | Same source event ID | One effect; không mất event |
-| D25 | Message IDs khác cùng event key | Republish producer | Dedup theo business key |
-| D26 | Same broker ID nhưng new business key | Bad producer/transport test | Không dedup nhầm legitimate work |
+| D01 | Sequential duplicate | Same event twice | `APPLIED` once; accurate balance |
+| D02 | Two legitimate events, same amount | Distinct event IDs | Both applied |
+| D03 | Same key, conflicting payload | Changed amount | Conflict; zero double effect |
+| D04 | 16 concurrent duplicates | Multi-transaction start barrier | One winner, rest no-op |
+| D05 | Exception after ledger INSERT | Rollback before business update | Ledger does not "burn" key |
+| D06 | Exception after business UPDATE | Rollback before commit | Ledger and effect both roll back |
+| D07 | Transaction A rolls back while B waits on unique key | Competing transactions | B wins cleanly; one effect |
+| D08 | Ambiguous DB commit outcome | Network drop at commit boundary | Reconcile, zero double effect |
+| D09 | Remote chunk reply lost after commit | Redeliver chunk | One effect per item |
+| D10 | Side effect outside chunk transaction | 40/100 POSTs succeeded | Server-side key/outbox prevents duplicates |
+| D11 | Concurrent duplicate chunks | Two workers handle same chunk | Zero double effects |
+| D12 | Poison item | Invalid item in chunk | Bounded retry/quarantine |
+| D13 | Duplicate `StepExecutionRequest` | Worker A still active | Safe ownership/repo/sink |
+| D14 | Zombie worker stale generation | Worker B takes over | Stale writes rejected |
+| D15 | Overlapping ranges | Two partitions share an item | Plan validator fails; sink protects |
+| D16 | `SIGKILL` after DB commit before ACK | Real worker process | Real broker redelivery, one effect |
+| D17 | Restart `JobInstance` | Failure after several chunks | Complete data, same identity |
+| D18 | Business effect committed, checkpoint not | Two resources | Replay does not multiply effects |
+| D19 | Two `JobInstance`s on same source | Different parameters | Domain-level duplicate policy honored |
+| D20 | Broker ACK before DB commit | Misconfigured consumer | Test catches lost effect; fails |
+| D21 | ACK/reply sent twice | Duplicate delivery | One logical completion at manager |
+| D22 | High broker consumer prefetch | Many in-flight messages | Capacity bounded, no storm |
+| D23 | Multiple worker pods restart simultaneously | Recovery surge | Rate/concurrency caps hold |
+| D24 | DLQ replay after data fix | Same source event ID | One effect; no lost event |
+| D25 | Different message IDs, same event key | Producer republish | Deduplicated by business key |
+| D26 | Same broker ID, new business key | Bad producer/transport test | Does not wrongly dedup valid work |
 | D27 | Backpressure & retry saturation | Downstream HTTP 503 | Physical calls bounded |
-| D28 | Manager mất kết nối nhưng worker sống | Remote step ongoing | Không có hai owners không kiểm soát |
-| D29 | Writer file output duy nhất | Hai duplicate workers | Không append cùng file sai thứ tự |
-| D30 | Quota coordinator mất | Distributed permits | Không bypass hard limit trái policy |
+| D28 | Manager disconnects while worker lives | Ongoing remote step | No uncontrolled dual owners |
+| D29 | Single output file writer | Two duplicate workers | No interleaved writes to same file |
+| D30 | Quota coordinator down | Distributed permits | Does not bypass hard limits against policy |
 
-### 21.1. D20: cố ý tạo anti-pattern ACK sớm để test phát hiện
+### 21.1. D20: deliberately introducing the premature-ACK anti-pattern so tests catch it
 
-Một negative test có thể cấu hình consumer ACK trước khi business transaction commit, rồi kill worker trước DB write. Nếu message biến mất và ledger trống, test chứng minh implementation **không an toàn**. Negative test này phải **cố ý FAIL theo quality gate**, không phải expectation “mọi thứ vẫn thành công”.
+A negative test can configure the consumer to ACK before the business transaction commits, then kill the worker before the DB write. If the message disappears and the ledger stays empty, the test proves the implementation is **unsafe**. This negative test must **deliberately FAIL the quality gate**, not expect "everything still succeeds".
 
 ### 21.2. D21: duplicate replies
 
-Gửi hai `ChunkResponse` hoặc response tương đương cùng logical correlation (đúng cách protocol/framework cho phép) và xác minh manager:
+Deliver two `ChunkResponse`s or equivalent responses with the same logical correlation (in a manner valid for the protocol/framework) and verify the manager:
 
-- Không tính completed chunk hai lần.
-- Không increment business totals hai lần.
-- Không chuyển `JobExecution` sang trạng thái kết thúc sai vì reply cũ.
-- Có logging/metric để điều tra duplicate reply.
+- Does not count the completed chunk twice.
+- Does not increment business totals twice.
+- Does not transition `JobExecution` to a wrong terminal state due to an old reply.
+- Emits logs/metrics to investigate duplicate replies.
 
-Không tự sửa một field sequence nội bộ của Spring Batch Integration chỉ để tạo duplicate mà không kiểm chứng message contract; dùng replay thật của message hoặc test adapter đúng version.
+Do not manually tamper with an internal Spring Batch Integration sequence field just to fake duplicates without validating the message contract; use real message replay or a version-matched test adapter.
 
-### 21.3. D22/D27: không gây retry storm khi duplicate
+### 21.3. D22/D27: preventing retry storms on duplicates
 
-Nếu duplicate message phát lại khi HTTP API đang trả 503, worker có thể retry bên trong listener rồi broker tiếp tục redeliver. Thiết lập:
+If duplicate messages replay while an HTTP API returns 503, workers may retry inside listeners while the broker keeps redelivering. Configure:
 
 ```text
 HTTP SDK max attempts:       1
@@ -1539,11 +1539,11 @@ Concurrent worker requests: bounded
 Retry delay:                exponential with jitter
 ```
 
-Con số là ví dụ, không phải cấu hình tự động. Đếm physical HTTP calls và queue age: **thấy nhiều deliveries không có nghĩa được tăng vô hạn concurrency**. Tầng retry phải phối hợp deadline/`Retry-After` và phân loại lỗi; poison payload không tự hết do retry.
+These numbers are examples, not automatic configurations. Count physical HTTP calls and queue age: **seeing many deliveries never justifies increasing concurrency unboundedly**. Retry layers must coordinate deadlines/`Retry-After` and error classification; poison payloads never heal through retries.
 
-## 22. SQL đối soát sau test: đừng đo bằng cảm giác
+## 22. Post-test reconciliation SQL: never measure by intuition
 
-### 22.1. Đếm effect theo account
+### 22.1. Counting effects per account
 
 ```sql
 SELECT
@@ -1556,11 +1556,11 @@ GROUP BY tenant_id, account_id
 ORDER BY tenant_id, account_id;
 ```
 
-Vì primary key `(consumer_name, effect_key)` ngăn trùng ledger rows, `COUNT(*)` là số **committed effect keys** trên bảng này, không phải số lần listener được gọi. Phải so với source manifest và số dư thực.
+Because the primary key `(consumer_name, effect_key)` prevents duplicate ledger rows, `COUNT(*)` reflects **committed effect keys** in this table, not listener invocation counts. Always compare against the source manifest and actual balances.
 
-### 22.2. Đối soát balance với ledger
+### 22.2. Reconciling balances against the ledger
 
-Với fixture bài học có **initial balance = 0**, toàn bộ effect vào account đều đã qua ledger, không có manual corrections:
+For the lesson fixture where **initial balance = 0**, all account mutations went through the ledger, and no manual adjustments exist:
 
 ```sql
 SELECT
@@ -1577,15 +1577,15 @@ GROUP BY a.tenant_id, a.account_id, a.balance
 HAVING a.balance <> COALESCE(SUM(e.delta), 0);
 ```
 
-Kỳ vọng query trả **0 rows**. Với hệ thống có initial balance hoặc nhiều operation types, thay công thức bằng **business reconciliation** thực tế; không tự coi toàn bộ balance bằng tổng ledger nếu dữ liệu còn nhiều nguồn cập nhật khác.
+Expect **0 rows**. For systems with non-zero initial balances or multiple operation types, adapt the formula to **actual business reconciliation**; never assume every balance equals the ledger sum if other mutation sources exist.
 
-### 22.3. Tìm source events chưa có committed effect
+### 22.3. Finding source events missing committed effects
 
-Giả sử dự án có bảng manifest bất biến:
+Assuming the project maintains an immutable manifest table:
 
 ```sql
--- Bảng source_effect_manifest là bảng ứng dụng minh họa;
--- không có trong schema tối thiểu ở mục 6.
+-- source_effect_manifest is an illustrative application table;
+-- not included in the minimal schema in section 6.
 SELECT
     m.effect_key,
     m.tenant_id,
@@ -1599,15 +1599,15 @@ WHERE m.run_key = :runKey
   AND e.effect_key IS NULL;
 ```
 
-Không có source manifest bền vững thì khó chứng minh **không bị mất dữ liệu** sau nhiều retries. `COUNT(*)` source = `COUNT(*)` ledger chưa đủ nếu một source ID bị xử lý hai lần và một ID khác bị bỏ qua (dù primary key ở ledger bảo vệ các effect keys khác nhau thì cần so tập keys).
+Without a durable source manifest, it is difficult to prove **zero data loss** across many retries. `COUNT(*)` source = `COUNT(*)` ledger is insufficient if one source ID applied twice while another was skipped (even when the ledger primary key guards distinct effect keys, compare the full key set).
 
-### 22.4. Phát hiện same key bị republish khác payload
+### 22.4. Detecting same-key republishes with differing payloads
 
-Một unique ledger row không tự phản ánh mọi attempt lỗi. Nên ghi audit conflict an toàn, ví dụ bảng/stream `effect_conflict_audit` chứa:
+A single unique ledger row does not expose failed duplicate attempts. Record a safe conflict audit—for example, an `effect_conflict_audit` table/stream storing:
 
 ```text
 consumerName
-effectKey (có thể redacted/hashed cho logs)
+effectKey (may be redacted/hashed in logs)
 storedPayloadHash
 incomingPayloadHash
 workerId / JobExecution context
@@ -1616,9 +1616,9 @@ broker correlation
 resolution state
 ```
 
-Không ghi raw payment/customer payload chứa PII hoặc secrets vào logs chỉ để debug duplicate; quản lý truy cập và retention.
+Never dump raw payment/customer payloads containing PII or secrets into logs just to debug duplicates; enforce access control and retention.
 
-### 22.5. Truy vấn JobRepository
+### 22.5. Querying JobRepository
 
 ```sql
 SELECT
@@ -1642,33 +1642,33 @@ WHERE JOB_EXECUTION_ID = ?
 ORDER BY STEP_EXECUTION_ID;
 ```
 
-**Không có cột `DUPLICATE_MESSAGE_COUNT` chuẩn** ở đây. Một rollback không tương ứng 1:1 với message redelivery hoặc HTTP retries. Khi partitioning có manager summary counters, không cộng summary với worker counters để suy unique items.
+**There is no standard `DUPLICATE_MESSAGE_COUNT` column** here. A rollback does not correspond 1:1 with message redeliveries or HTTP retries. When partitioning uses manager summary counters, never sum manager summaries with worker counters to count unique items.
 
-`LAST_UPDATED` không phải heartbeat định kỳ chính xác; worker đang chờ API lâu có thể chưa cập nhật repository. Để biết worker có sống, cần liveness/progress metrics độc lập.
+`LAST_UPDATED` is not an exact periodic heartbeat; a worker waiting on a slow API may not update the repository. To tell whether a worker is alive, use independent liveness/progress metrics.
 
-## 23. Metrics và tracing cho duplicate message
+## 23. Metrics and tracing for duplicate messages
 
-| Metric | Scope | Dùng để phát hiện |
+| Metric | Scope | Used to detect |
 | --- | --- | --- |
-| `broker_deliveries_total` | Queue/consumer | Tổng physical deliveries |
-| `broker_redeliveries_total` | Queue/reason | Redelivery do ACK/requeue/crash |
-| `handler_invocations_total` | Worker/operation | Handler bị gọi mấy lần |
-| `business_effect_applied_total` | Operation | Effect mới được commit |
-| `business_effect_duplicate_total` | Operation | Effect đã có cùng hash |
-| `business_effect_conflict_total` | Operation | Same key, payload khác |
-| `business_effect_rollback_total` | DB/operation | Tx rollback trước commit |
-| `broker_unacked_messages` | Queue | Messages đang in-flight chưa ACK |
-| `broker_oldest_message_age` | Queue | Có poison loop/backpressure không |
-| `retry_attempts_total` | Exception/downstream | Retry storm |
-| `job_restart_total` | Job class/reason | Work có replay nhiều |
-| `worker_stale_generation_reject_total` | Partition pool | Fencing có hoạt động |
-| `db_unique_conflict_wait_seconds` | Data source | Hot key contention |
-| `checkpoint_lag_seconds` | Step group | Không có progress |
-| `reconciliation_missing_effects` | Snapshot | Input chưa được xử lý |
+| `broker_deliveries_total` | Queue/consumer | Total physical deliveries |
+| `broker_redeliveries_total` | Queue/reason | Redeliveries from ACK/requeue/crash |
+| `handler_invocations_total` | Worker/operation | How many times handler ran |
+| `business_effect_applied_total` | Operation | Newly committed effects |
+| `business_effect_duplicate_total` | Operation | Effects matching existing hash |
+| `business_effect_conflict_total` | Operation | Same key, differing payload |
+| `business_effect_rollback_total` | DB/operation | TX rollbacks before commit |
+| `broker_unacked_messages` | Queue | In-flight unacknowledged messages |
+| `broker_oldest_message_age` | Queue | Poison loops or backpressure |
+| `retry_attempts_total` | Exception/downstream | Retry storms |
+| `job_restart_total` | Job class/reason | High replay rate |
+| `worker_stale_generation_reject_total` | Partition pool | Whether fencing is working |
+| `db_unique_conflict_wait_seconds` | Data source | Hot-key contention |
+| `checkpoint_lag_seconds` | Step group | Stalled progress |
+| `reconciliation_missing_effects` | Snapshot | Unprocessed inputs |
 
-### 23.1. Không coi duplicate ratio = error ratio
+### 23.1. Do not equate duplicate ratio with error ratio
 
-Một hệ thống at-least-once hoạt động đúng có thể có 1% redeliveries nhưng **0 duplicate effects**. Chỉ số quan trọng là:
+A healthy at-least-once system can experience 1% redeliveries with **0 duplicate effects**. The key indicators are:
 
 \[
 \text{physicalAmplification} =
@@ -1676,53 +1676,53 @@ Một hệ thống at-least-once hoạt động đúng có thể có 1% redelive
      {\text{distinct logical effects}},
 \]
 
-và:
+and:
 
 \[
 \text{businessDuplicateViolationCount}=0.
 \]
 
-Trong cửa sổ ngắn, denominator và numerator có thể khác do effects bắt đầu trước/commit sau; nên dùng correlation và dataset scope phù hợp, không phát alert sai chỉ dựa một tỷ lệ phút đơn lẻ.
+Over short windows, denominator and numerator may diverge because effects start earlier or commit later; use proper correlation and dataset scopes rather than firing false alerts on a single one-minute ratio.
 
-### 23.2. Phân biệt “saw duplicate” và “no-op correctly”
+### 23.2. Distinguishing "saw duplicate" from "no-op correctly"
 
-Một delivery được nhận lại có thể:
+A redelivered message may be:
 
-- Bị framework từ chối vì worker `StepExecution` đã hoàn tất.
-- Được business ledger nhận diện `ALREADY_APPLIED`.
-- Bị bỏ do validation failure.
-- Được broker đưa vào DLQ trước khi xử lý.
-- Gây duplicate effect thật (bug).
+- Rejected by the framework because the worker `StepExecution` already completed.
+- Identified by the business ledger as `ALREADY_APPLIED`.
+- Dropped due to a validation failure.
+- Sent to DLQ by the broker before processing.
+- Triggering a real duplicate effect (bug).
 
-Không gộp mọi tình huống thành một metric `duplicate_total` không phân loại. Khi debug, biết **lớp nào** quyết định không xử lý lại là rất quan trọng.
+Never lump all cases into an unclassified `duplicate_total` metric. When debugging, knowing **which layer** prevented reprocessing is critical.
 
-### 23.3. Cardinality và dữ liệu nhạy cảm
+### 23.3. Cardinality and sensitive data
 
-Không dùng `effectKey`, `sourceEventId`, `JobExecutionId`, message ID hoặc `invoiceId` làm labels có cardinality lớn trong Prometheus/Micrometer. Dùng tags như `operation`, `workerPool`, `statusClass`, `outcome` và `reason`. Correlation IDs thuộc structured logs/traces có phân quyền và sampling policy.
+Never use `effectKey`, `sourceEventId`, `JobExecutionId`, message ID, or `invoiceId` as high-cardinality labels in Prometheus/Micrometer. Use bounded tags like `operation`, `workerPool`, `statusClass`, `outcome`, and `reason`. Correlation IDs belong in structured logs/traces governed by access control and sampling policies.
 
-## 24. DLQ, backpressure và giới hạn duplicate-retry
+## 24. DLQ, backpressure, and bounding duplicate retries
 
-Một message không xử lý được có thể được broker redeliver nhiều lần, nhưng **không phải mọi lỗi đều đáng retry**. Test duplicate message sẽ tạo tải rất lớn nếu có exception vĩnh viễn bị requeue tức thời.
+An unprocessable message may be redelivered repeatedly by the broker, yet **not every error deserves a retry**. Duplicate-message tests will create massive load if permanent exceptions immediately requeue.
 
-### 24.1. Phân loại lỗi theo khả năng phục hồi
+### 24.1. Error classification by recoverability
 
-| Lỗi | Có retry không? | Điều kiện/hành động |
+| Error | Retry? | Condition/action |
 | --- | --- | --- |
-| HTTP 503/502 tạm thời | Có, giới hạn | Backoff jitter, deadline, global quota |
-| HTTP 429 | Có điều kiện | Tôn trọng `Retry-After` và rate limit |
-| JDBC deadlock/serialization failure | Có thể | Retry lại **toàn transaction** sau rollback |
-| DB connection pool exhausted | Cẩn trọng | Có thể là saturation nội bộ; giảm concurrency |
-| Duplicate cùng key, cùng payload | Không cần retry effect | No-op, ACK/reply theo protocol |
-| Duplicate cùng key, hash khác | Không mặc định | Conflict/quarantine/alert |
-| Validation/schema sai | Không mặc định | DLQ, quarantine, sửa source/code |
-| HTTP POST đã commit, response mất | Không retry mù | Stable server idempotency key hoặc status lookup |
-| Worker crash chưa ACK | Broker có thể redeliver | Consumer phải idempotent |
-| Manager timeout, worker còn sống | Không dispatch mù | Ownership/repository reconciliation |
-| Unknown DB commit outcome | Cần reconcile | Query ledger/business state trước kết luận |
+| Transient HTTP 503/502 | Yes, bounded | Jittered backoff, deadline, global quota |
+| HTTP 429 | Conditionally | Honor `Retry-After` and rate limits |
+| JDBC deadlock/serialization failure | Possible | Retry the **entire transaction** after rollback |
+| DB connection pool exhausted | Carefully | May indicate internal saturation; reduce concurrency |
+| Duplicate same key, same payload | Do not retry effect | No-op, ACK/reply per protocol |
+| Duplicate same key, different hash | Not by default | Conflict/quarantine/alert |
+| Validation/schema error | Not by default | DLQ, quarantine, fix source/code |
+| HTTP POST committed, response lost | Never retry blindly | Stable server idempotency key or status lookup |
+| Worker crash before ACK | Broker may redeliver | Consumer must be idempotent |
+| Manager timeout, worker alive | Never redispatch blindly | Ownership/repository reconciliation |
+| Unknown DB commit outcome | Reconcile | Query ledger/business state before concluding |
 
-### 24.2. Duplicate amplification khi nhiều tầng retry
+### 24.2. Duplicate amplification across stacked retry layers
 
-Ví dụ minh họa:
+Illustrative example:
 
 ```text
 Spring Batch fault-tolerant retry: 3 attempts
@@ -1734,20 +1734,20 @@ Potential nested amplification:
     for one logical effect under matching failure path.
 ```
 
-Đây là **upper-bound minh họa**, vì broker redeliver chunk (chứa nhiều items) và từng tầng có policy/cancellation riêng. Không lấy 24 nhân trực tiếp với `requests/s` để suy QPS; cần đo thời gian, concurrency và backoff.
+This is an **illustrative upper bound**, since brokers redeliver chunks (containing multiple items) and each layer has its own policies/cancellation. Never multiply 24 directly by `requests/s` to estimate QPS; measure timings, concurrency, and backoff.
 
-### 24.3. Consumer backpressure và bounded retries
+### 24.3. Consumer backpressure and bounded retries
 
-- Giới hạn worker concurrency, broker prefetch và outstanding chunk requests.
-- Đặt retryLimit/elapsed-time deadline ở tầng sở hữu lỗi; không cho HTTP SDK, Batch, broker và scheduler đều retry ngầm vô hạn.
-- Khi downstream quá tải, **không ACK/drop work chưa durable** chỉ để queue ngắn đi.
-- Dùng retry topic/dead-letter routing hoặc delayed recovery khi broker hỗ trợ, tránh requeue immediate làm queue hot-loop.
-- Một message vào DLQ phải có source identity, correlation, attempt history và reason; replay sau sửa lỗi vẫn giữ **same business key**.
-- Khi downsteam outage kéo dài, có thể fail/defer Job theo SLA, không tạo JobInstance mới với random `run.id` liên tục.
+- Cap worker concurrency, broker prefetch, and outstanding chunk requests.
+- Enforce `retryLimit`/elapsed-time deadlines at the layer owning the error; never let the HTTP SDK, Batch, broker, and scheduler all retry silently without bounds.
+- When downstream is overloaded, **never ACK/drop non-durable work** just to shrink queue depth.
+- Use retry topics/dead-letter routing or delayed recovery when supported by the broker, avoiding immediate requeue hot loops.
+- Every DLQ message must carry source identity, correlation, attempt history, and reason; replaying after a fix preserves the **same business key**.
+- During prolonged downstream outages, fail/defer the Job per SLA rather than endlessly spawning new `JobInstance`s with random `run.id`s.
 
-### 24.4. Duplicate replay sau DLQ vẫn phải an toàn
+### 24.4. Manual replay from DLQ must remain safe
 
-Điều tra một DLQ message, sửa cấu hình rồi replay:
+Investigating a DLQ message, fixing configuration, and replaying:
 
 ```text
 delivery #1: worker committed K but reply lost
@@ -1757,42 +1757,42 @@ operator replays K after fix
 delivery #3: consumer sees ledger K -> ALREADY_APPLIED
 ```
 
-Nếu operator đổi `eventId` hoặc tạo idempotency key mới khi replay, đó có thể được coi là **effect mới** và tạo double charge/balance. Test manual replay path không được bỏ qua việc giữ stable source identity.
+If an operator changes `eventId` or generates a new idempotency key during replay, it can be treated as a **new effect**, causing a double charge/balance credit. Manual replay tests must enforce preserving the stable source identity.
 
-## 25. Lập kế hoạch kiểm thử CI, staging và chaos
+## 25. Planning CI, staging, and chaos testing
 
-### 25.1. Ba nhóm test cần tốc độ khác nhau
+### 25.1. Three test groups with different cadences
 
-| Nhóm | Nơi chạy | Thời gian/kịch bản | Mục tiêu |
+| Group | Where it runs | Duration/scenarios | Goal |
 | --- | --- | --- | --- |
-| **Fast test** | Mỗi pull request | Pure key/hash/exception policy | Bắt lỗi logic thường gặp |
-| **Database integration** | CI chính | PostgreSQL Testcontainers, concurrent 16 threads | Unique constraint/transactions |
-| **Broker integration** | CI mở rộng/staging | RabbitMQ/JMS + listener thật | ACK/redelivery/correlation |
-| **Process crash** | Staging/nightly chaos | SIGKILL, network faults, broker restart | Ambiguous commit/failover |
-| **Scale/load** | Pre-release/performance | 1/2/8/16/32 workers, large input | Contention và retry storm |
+| **Fast tests** | Every pull request | Pure key/hash/exception policies | Catch common logic bugs |
+| **Database integration** | Main CI | PostgreSQL Testcontainers, 16 concurrent threads | Unique constraints/transactions |
+| **Broker integration** | Extended CI/staging | RabbitMQ/JMS + real listeners | ACK/redelivery/correlation |
+| **Process crash** | Staging/nightly chaos | `SIGKILL`, network faults, broker restarts | Ambiguous commits/failover |
+| **Scale/load** | Pre-release/performance | 1/2/8/16/32 workers, large inputs | Contention and retry storms |
 
-Tách test nhanh khỏi chaos giúp pull request không phụ thuộc vào sleep/minutes-long outages. Nhưng **không có nghĩa bỏ qua chaos trong release gate** nếu hệ thống thật dựa vào at-least-once delivery.
+Separating fast tests from chaos keeps pull requests free of sleeps and minutes-long outage simulations. That **does not mean skipping chaos at release gates** if production relies on at-least-once delivery.
 
-### 25.2. Test timeout không được làm CI treo
+### 25.2. Test timeouts must never hang CI
 
-Mọi chỗ đợi:
+Every wait:
 
 - `CountDownLatch.await(timeout)`
 - `Future.get(timeout)`
-- Chờ message redelivery
-- Chờ StepExecution terminal
-- Chờ process exit
-- Chờ queue ACK/empty
+- Waiting for message redelivery
+- Waiting for `StepExecution` terminal state
+- Waiting for process exit
+- Waiting for queue ACK/empty
 
-...phải có **deadline và diagnostic**. Nếu hết hạn, dump metrics/queue depth/worker liveness, fail test và cleanup process/containers. Không dùng `while(true)` polling không timeout hoặc `Thread.sleep(60_000)` cố định thay cho điều kiện quan sát được.
+...must carry a **deadline and diagnostics**. On expiry, dump metrics/queue depths/worker liveness, fail the test, and clean up processes/containers. Never use untimeouted `while(true)` polling or fixed `Thread.sleep(60_000)` instead of observable conditions.
 
-### 25.3. Dùng deterministic synchronization thay vì may rủi
+### 25.3. Use deterministic synchronization rather than luck
 
-**Tốt:** Test hooks tại commit boundary, `CountDownLatch`, durable marker, query từ connection mới, control channel, barrier.
+**Good:** Test hooks at commit boundaries, `CountDownLatch`, durable markers, queries from a fresh connection, control channels, barriers.
 
-**Không đủ:** “Chạy 10.000 lần rồi hy vọng race xảy ra”. Stress testing bổ sung giá trị nhưng không thay test race được ép tại đúng thời điểm.
+**Insufficient:** "Run 10,000 times and hope the race triggers." Stress testing adds value but never replaces deterministic race tests forced at the exact window.
 
-Một mẫu:
+A pattern:
 
 ```text
 Worker A:
@@ -1811,232 +1811,232 @@ Controller:
   assert final ledger + balance
 ```
 
-### 25.4. Isolation của fixture
+### 25.4. Fixture isolation
 
-Nếu hai CI tests dùng cùng tenant/event ID nhưng chung PostgreSQL instance và chạy song song, chúng có thể ảnh hưởng nhau:
+If two CI tests share the same tenant/event ID against a shared PostgreSQL instance concurrently, they can interfere:
 
-- Test A đã insert ledger K, test B tưởng delivery đầu của nó là duplicate.
-- Test B truncate bảng trong khi test A vẫn chạy.
-- Broker queue còn message từ test trước.
+- Test A already inserted ledger K, so Test B mistakes its first delivery for a duplicate.
+- Test B truncates tables while Test A is still running.
+- Broker queues hold leftover messages from a prior test.
 
-Giải pháp:
+Solutions:
 
-1. Mỗi test suite dùng database/schema/vhost/queue riêng hoặc run namespace duy nhất.
-2. Cleanup chỉ khi mọi workers đã dừng và pending deliveries resolved.
-3. Không đặt `@Transactional` trên một test JUnit rồi tin các worker threads chia sẻ transaction của test thread: chúng **không tự chia sẻ**.
-4. Không kiểm tra final ledger trước khi các tasks/ACK/replies đã kết thúc.
-5. Nếu DB unique namespace thay theo run, idempotency key vẫn cần ổn định **trong cùng scenario** qua redelivery.
+1. Each test suite gets its own database/schema/vhost/queue or unique run namespace.
+2. Clean up only after all workers stop and pending deliveries resolve.
+3. Never place `@Transactional` on a JUnit test expecting worker threads to share the test thread's transaction: they **do not share it automatically**.
+4. Never inspect the final ledger before tasks, ACKs, and replies have completed.
+5. Even when DB namespaces vary by run, idempotency keys must remain stable **within the same scenario** across redeliveries.
 
-### 25.5. Performance test với duplicate rate thay đổi
+### 25.5. Performance testing with varying duplicate rates
 
-Chạy:
+Run:
 
-| Scenario | Workers | Duplicate logical requests | Thứ cần đo |
+| Scenario | Workers | Duplicate logical requests | What to measure |
 | --- | ---: | ---: | --- |
-| Baseline | 1 | 0% | useful throughput và latency |
-| Low duplicate | 4 | 1% | ledger conflicts/DB wait |
-| Medium duplicate | 8 | 10% | contention, retry/backoff |
-| High duplicate | 16 | 50% | hot-key bottleneck, quota |
-| Poison burst | 16 | 10% conflicting payloads | DLQ và alert correctness |
-| Crash recovery | 8 | Redelivery sau process kill | time-to-recovery, no double effects |
+| Baseline | 1 | 0% | Useful throughput and latency |
+| Low duplicate | 4 | 1% | Ledger conflicts / DB waits |
+| Medium duplicate | 8 | 10% | Contention, retry/backoff |
+| High duplicate | 16 | 50% | Hot-key bottlenecks, quotas |
+| Poison burst | 16 | 10% conflicting payloads | DLQ and alert accuracy |
+| Crash recovery | 8 | Redelivery after process kill | Time-to-recovery, zero double effects |
 
-Nếu unique ledger tranh chấp trên một hot key, throughput có thể giảm khi tăng workers; đó là **chi phí của correctness và contention thật**, không tự kết luận “cần tăng threadPoolSize”. Cần đo DB lock waits, broker age và unique effect throughput thay vì chỉ handler invocations/s.
+If the unique ledger contends on a hot key, throughput may drop as workers increase; that is the **cost of correctness and real contention**, not a reason to conclude "increase `threadPoolSize`". Measure DB lock waits, broker age, and unique effect throughput rather than handler invocations/s alone.
 
-## 26. Runbook: khi phát hiện duplicate messages hoặc double effect
+## 26. Runbook: when duplicate messages or double effects are detected
 
-### Giai đoạn 1 — Nhận diện lỗi thực tế
+### Phase 1 — Identify the actual failure
 
-1. Xác định đó là **redelivery bình thường** hay **double business effect**. Duplicate delivery với business effect duy nhất có thể là hoạt động đúng.
-2. Lấy tenant, logical effect key, event ID, source snapshot, operation version, worker/partition/correlation context.
-3. Tra ledger, business state và source manifest; không chỉ xem log “processed twice”.
-4. Kiểm tra broker delivered/unacked/redelivery, queue age, DLQ và reply timeout.
-5. Đối chiếu JobExecution/StepExecution/ExecutionContext đúng `JobInstance`.
+1. Determine whether it is **normal redelivery** or a **double business effect**. Duplicate delivery with a single business effect may be expected behavior.
+2. Gather tenant, logical effect key, event ID, source snapshot, operation version, and worker/partition/correlation context.
+3. Inspect the ledger, business state, and source manifest—not merely a "processed twice" log line.
+4. Check broker delivered/unacked/redelivered counts, queue age, DLQ, and reply timeouts.
+5. Reconcile `JobExecution`/`StepExecution`/`ExecutionContext` for the right `JobInstance`.
 
-### Giai đoạn 2 — Khoanh vùng ranh giới bị phá
+### Phase 2 — Isolate the broken boundary
 
-6. Nếu ledger có một row nhưng balance tăng hai lần, kiểm tra writer có đường update **ngoài transaction ledger** không.
-7. Nếu ledger trống nhưng broker đã ACK, kiểm tra ACK quá sớm hoặc source message bị drop.
-8. Nếu cùng effect key có payload khác, điều tra producer/schema/snapshot, **không tiếp tục retry mù**.
-9. Nếu manager timeout nhưng worker vẫn chạy, dừng auto-reassign cho tới khi ownership/fencing rõ ràng.
-10. Nếu nhiều JobInstances cùng dataset, kiểm tra identifying parameters, Cron overlap và scheduler retry.
+6. If the ledger has one row while the balance increased twice, check whether the writer has an update path **outside the ledger transaction**.
+7. If the ledger is empty while the broker ACKed, check for premature ACK or dropped source messages.
+8. If the same effect key carries differing payloads, investigate producer/schema/snapshot—**never keep retrying blindly**.
+9. If the manager timed out while the worker still runs, halt auto-reassignment until ownership/fencing is clear.
+10. If multiple `JobInstance`s processed the same dataset, inspect identifying parameters, cron overlap, and scheduler retries.
 
-### Giai đoạn 3 — Giảm tải mà không mất work
+### Phase 3 — Shed load without losing work
 
-11. Hạn chế new dispatch/consumer concurrency nếu đang có retry storm.
-12. Không xóa broker queue hoặc ACK hàng loạt chưa xử lý chỉ để giảm backlog.
-13. Chuyển poison messages qua DLQ/quarantine theo policy đã kiểm thử.
-14. Bật rate limiter/backoff/circuit breaker đúng downstream đang lỗi.
-15. Với workers đang commit, chỉ dùng cooperative stop nếu có; không kill/takeover mù khi chưa xác minh side effects.
+11. Throttle new dispatches/consumer concurrency during active retry storms.
+12. Never purge broker queues or bulk-ACK unprocessed messages just to clear backlogs.
+13. Route poison messages to DLQ/quarantine per tested policy.
+14. Enable rate limiters/backoff/circuit breakers for struggling downstreams.
+15. For actively committing workers, use cooperative stop if supported; never blindly kill/take over without verifying side effects.
 
-### Giai đoạn 4 — Khôi phục và đối soát
+### Phase 4 — Recover and reconcile
 
-16. Khi nguồn lỗi đã sửa, replay **cùng logical identity** cho DLQ/failed work hợp lệ.
-17. Restart JobInstance đúng identifying params và frozen input/partition plan.
-18. Nếu có effect trùng thật, sửa bằng **compensation/reconciliation nghiệp vụ** có audit, không đơn giản DELETE ledger rồi chạy lại.
-19. So source manifest IDs với committed ledger IDs, kiểm tra output count/amount/trailer theo nghiệp vụ.
-20. Chỉ publish/đánh dấu final success khi coverage, duplicate violation và quality gate đạt.
+16. Once the root cause is fixed, replay DLQ/failed valid work using the **same logical identity**.
+17. Restart the `JobInstance` with exact identifying params and frozen input/partition plan.
+18. If a real double effect occurred, fix it with audited **business compensation/reconciliation**, never by deleting ledger rows and rerunning.
+19. Reconcile source manifest IDs against committed ledger IDs, and check business counts/amounts/trailers.
+20. Publish/mark final success only once coverage, duplicate violations, and quality gates pass.
 
-### Giai đoạn 5 — Ngăn tái phát
+### Phase 5 — Prevent recurrence
 
-21. Bổ sung test D04 concurrent, D05 rollback, D16 process kill sau commit và D17 restart vào release gate.
-22. Cập nhật ACK/reply contract, idempotency scope/version, crash hooks và retry ownership.
-23. Đặt alerts dựa **businessDuplicateViolationCount** chứ không chỉ redelivery ratio.
-24. Tài liệu hóa vùng guarantee: database nào atomic, hệ thống ngoài nào hỗ trợ idempotency, khi nào manual reconciliation.
+21. Add D04 concurrent, D05 rollback, D16 post-commit process kill, and D17 restart tests to release gates.
+22. Update ACK/reply contracts, idempotency scope/version, crash hooks, and retry ownership.
+23. Base alerts on **`businessDuplicateViolationCount`** rather than redelivery ratio alone.
+24. Document guarantee boundaries: which DB is atomic, which external systems support idempotency, and when manual reconciliation applies.
 
-**Không sửa trực tiếp `BATCH_JOB_EXECUTION.STATUS` hoặc `BATCH_STEP_EXECUTION.VERSION` chỉ để “cho retry chạy lại”**. Một transaction đã commit bên ngoài repository có thể chưa được metadata phản ánh; recovery phải theo lifecycle, ownership và business state.
+**Never manually edit `BATCH_JOB_EXECUTION.STATUS` or `BATCH_STEP_EXECUTION.VERSION` just to "let retries run again"**. A transaction committed outside the repository may not yet be reflected in metadata; recovery must honor lifecycle, ownership, and business state.
 
-## 27. Các ngộ nhận thường gặp
+## 27. Common misconceptions
 
-| Ngộ nhận | Vì sao sai | Cách làm |
+| Misconception | Why it is wrong | What to do instead |
 | --- | --- | --- |
-| “Broker có at-least-once thì sẽ không giao trùng.” | At-least-once **cho phép** redelivery | Thiết kế idempotent consumer |
-| “Có exactly-once message processing nghĩa JDBC effect exactly once.” | Broker protocol không ACID xuyên DB ngoài | Ledger/sink semantics |
-| “Test gọi handler hai lần đã chứng minh broker redelivery.” | Không đi qua broker ACK/requeue | Broker integration/chaos |
-| “Message ID là idempotency key tốt nhất.” | Republish có thể đổi message ID | Stable source business key |
-| “`JobExecutionId` ổn định qua restart.” | Restart có JobExecution mới | Identifying source/operation key |
-| “Hash payload giống thì là một business event.” | Hai legitimate events có thể cùng value | Event identity độc lập |
-| “`ON CONFLICT DO NOTHING` luôn đủ.” | Conflict payload có thể bị nuốt | Compare canonical payload hash |
-| “Unique constraint bảo vệ HTTP POST ngoài DB.” | HTTP effect không cùng JDBC TX | Server key/outbox |
-| “Ledger commit trước, business write sau cũng được.” | Crash giữa hai bước làm missing effect | Atomic transaction |
-| “Synchronized Java method bảo vệ nhiều worker JVM.” | Lock chỉ có hiệu lực một process | DB unique constraint/fencing |
-| “`@StepScope` làm mỗi chunk thread có bean riêng.” | Scope theo StepExecution | Thread safety và partition plan |
-| “Worker không ACK nghĩa DB chưa commit.” | DB commit có thể xảy ra trước ACK | Query durable state |
-| “Manager timeout nghĩa worker cũ đã chết.” | Worker có thể còn ghi | Ownership/repo reconciliation |
-| “RetryLimit 3 giới hạn mọi message deliveries.” | Broker và SDK retry khác scope | Budget xuyên tầng |
-| “`ROLLBACK_COUNT` là số broker redeliveries.” | Không tương ứng 1:1 | Transport metrics riêng |
-| “Chỉ có một ledger row là đủ chứng minh không thiếu data.” | Có thể thiếu effect keys khác | Source manifest set reconciliation |
-| “Crash test dùng exception trong transaction là đủ.” | Không test after-commit window | Separate process kill |
-| “Tăng worker sẽ xử lý duplicate nhanh hơn.” | Hot keys/DB locks có thể thành bottleneck | Benchmark contention |
-| “DLQ replay được phép đổi event ID.” | Có thể tạo effect mới ngoài ý muốn | Giữ business identity |
-| “Job COMPLETED đồng nghĩa business output đúng.” | Có thể skip, filter, external duplicate | Quality gate + ledger |
-| “Thấy redelivered=true là đủ để dedup.” | New publish không có flag | Business key check |
-| “Mọi lỗi sau duplicate đều retry được.” | Payload conflict/validation là permanent | Taxonomy + quarantine |
+| "Broker has at-least-once, so it won't deliver duplicates." | At-least-once **permits** redelivery | Design idempotent consumers |
+| "Exactly-once messaging means JDBC effects happen once." | Broker protocols are not ACID across external DBs | Ledger/sink semantics |
+| "Calling the handler twice proved broker redelivery." | Bypassed broker ACK/requeue | Broker integration/chaos tests |
+| "Message ID is the best idempotency key." | Republishing can change message IDs | Stable source business key |
+| "`JobExecutionId` is stable across restarts." | Restart creates a new `JobExecution` | Identifying source/operation key |
+| "Identical payload hashes mean one business event." | Two valid events can share identical values | Independent event identity |
+| "`ON CONFLICT DO NOTHING` is always enough." | Conflicting payloads can be swallowed | Compare canonical payload hash |
+| "Unique constraint protects external HTTP POSTs." | HTTP effects sit outside the JDBC TX | Server keys / outbox |
+| "Committing ledger first, business write later is fine." | Crash in between loses the effect | Atomic transaction |
+| "Java `synchronized` protects multiple worker JVMs." | Locks only apply within one process | DB unique constraints / fencing |
+| "`@StepScope` gives every chunk thread its own bean." | Scope is per `StepExecution` | Thread safety and partition plans |
+| "Worker didn't ACK means DB didn't commit." | DB commit can precede ACK | Query durable state |
+| "Manager timeout means the old worker died." | Worker may still be writing | Ownership/repo reconciliation |
+| "`retryLimit(3)` caps all message deliveries." | Broker and SDK retries have separate scopes | Cross-layer retry budgets |
+| "`ROLLBACK_COUNT` equals broker redeliveries." | No 1:1 correspondence | Dedicated transport metrics |
+| "One ledger row proves no data is missing." | Other effect keys may be missing | Source manifest set reconciliation |
+| "Throwing an exception in-TX is enough for crash tests." | Skips the post-commit window | Separate process-kill tests |
+| "Adding workers speeds up duplicates." | Hot keys/DB locks can bottleneck | Benchmark contention |
+| "DLQ replay may change the event ID." | Can trigger unintended new effects | Preserve business identity |
+| "Job `COMPLETED` means business output is right." | Skips, filters, external duplicates may exist | Quality gates + ledger |
+| "Checking `redelivered=true` is enough to dedup." | Fresh publishes lack that flag | Business key checks |
+| "All post-duplicate errors are retriable." | Payload conflicts/validation are permanent | Taxonomy + quarantine |
 
-## 28. Bài thực hành tổng hợp: Test duplicate message cho Spring Batch phân tán
+## 28. Capstone exercise: testing duplicate messages in distributed Spring Batch
 
-**Tình huống:** Một job xử lý 3,2 triệu events thay đổi số dư. Input nằm trong snapshot bất biến `S7`, chia thành 32 partitions. Hệ thống có 8 worker JVM (mỗi JVM tối đa 4 worker threads), PostgreSQL JobRepository, PostgreSQL business DB, broker AMQP hoặc JMS và một API phụ trợ. Manager có thể dùng remote partitioning; một bước khác của pipeline dùng remote chunking. Hợp đồng là:
+**Scenario:** A job processes 3.2 million balance-changing events. Input resides in immutable snapshot `S7`, split into 32 partitions. The system has 8 worker JVMs (up to 4 worker threads each), PostgreSQL `JobRepository`, PostgreSQL business DB, an AMQP or JMS broker, and an auxiliary API. The manager may use remote partitioning; another pipeline step uses remote chunking. The contract is:
 
-> Mỗi source event hợp lệ được áp dụng chính xác **một business effect** theo identity đã định nghĩa, bất kể có bao nhiêu attempts; những event không thể xử lý phải có trạng thái failed/quarantined rõ ràng và không được âm thầm biến mất.
+> Every valid source event applies **at most one business effect** by its defined identity regardless of attempt count; unprocessable events receive an explicit failed/quarantined status and never silently disappear.
 
-### Phần A — Thiết kế hợp đồng dữ liệu
+### Part A — Designing the data contract
 
-1. Chọn `tenantId, eventId, snapshotVersion, operationVersion` làm logical key và nêu lý do mỗi field có/không có trong namespace.
-2. Tạo hai sự kiện có payload/amount giống nhau nhưng `eventId` khác; chứng minh không được dedup nhầm.
-3. Tạo cùng `eventId` với `delta` khác; định nghĩa conflict exception và quarantine policy.
-4. Định nghĩa canonical payload hash có version, escaping/length-prefix; kiểm tra Unicode và dấu phân tách.
-5. Định nghĩa ý nghĩa của replay sau **JobInstance restart** và replay trong snapshot mới.
-6. Ghi rõ side effects nào nằm trong JDBC transaction và side effects nào nằm ngoài (HTTP/broker/file).
+1. Choose `tenantId, eventId, snapshotVersion, operationVersion` as the logical key and justify why each field belongs in or out of the namespace.
+2. Create two events with identical payload/amount but distinct `eventId`s; prove they are not wrongly deduplicated.
+3. Create the same `eventId` with a different `delta`; define the conflict exception and quarantine policy.
+4. Define a versioned canonical payload hash with escaping/length-prefixes; test Unicode and delimiter characters.
+5. Define the meaning of replay after **`JobInstance` restart** vs. replay under a new snapshot.
+6. Document which side effects sit inside the JDBC transaction and which sit outside (HTTP/broker/files).
 
-### Phần B — Viết idempotent consumer
+### Part B — Implementing the idempotent consumer
 
-7. Tạo PostgreSQL tables `account_balance` và `applied_business_effect` với unique key.
-8. Viết `TransactionTemplate` service với ledger insert + balance update trong **một transaction**.
-9. Nếu ledger đã tồn tại, so stored payload hash; same → `ALREADY_APPLIED`, mismatch → conflict.
-10. Không sử dụng `ConcurrentHashMap` làm nguồn dedup bền vững duy nhất.
-11. Không ACK message trước khi transaction thật đã hoàn tất.
-12. Nếu cần gọi HTTP POST, yêu cầu idempotency ở API server hoặc outbox; không coi DB ledger local là đủ.
+7. Create PostgreSQL tables `account_balance` and `applied_business_effect` with unique keys.
+8. Write a `TransactionTemplate` service performing ledger insert + balance update in **one transaction**.
+9. If the ledger row already exists, compare stored payload hash: match → `ALREADY_APPLIED`, mismatch → conflict.
+10. Never rely on `ConcurrentHashMap` as the sole durable deduplication store.
+11. Never ACK messages before the real transaction completes.
+12. If an HTTP POST is required, enforce idempotency on the API server or use an outbox; never treat a local DB ledger as sufficient.
 
-### Phần C — Unit và JDBC integration tests
+### Part C — Unit and JDBC integration tests
 
-13. Test D01 duplicate tuần tự: một applied, một no-op.
-14. Test D02 hai legitimate events cùng amount: cả hai applied.
-15. Test D03 payload conflict: không ghi lại, không được silent skip.
-16. Test D04 16 threads qua barrier cùng gửi một key: một applied, 15 no-op.
-17. Test D05 exception sau ledger INSERT: transaction rollback, lần sau applied.
-18. Test D06 fault sau balance UPDATE nhưng trước commit: cả ledger và balance rollback.
-19. Test D07 transaction A rollback khi B đang chờ unique index: một effect cuối.
-20. Test commit ambiguous qua fault proxy nếu môi trường đủ kiểm soát; reconciler xác định kết quả cuối.
-21. So source IDs và ledger keys, không chỉ so tổng `COUNT(*)`.
+13. Test D01 sequential duplicate: one applied, one no-op.
+14. Test D02 two legitimate events with matching amounts: both applied.
+15. Test D03 payload conflict: not reapplied, never silently skipped.
+16. Test D04 16 threads through a barrier submitting one key: one applied, 15 no-ops.
+17. Test D05 exception after ledger INSERT: transaction rolls back, next attempt applies.
+18. Test D06 fault after balance UPDATE before commit: both ledger and balance roll back.
+19. Test D07 transaction A rolls back while B waits on unique index: single final effect.
+20. Test ambiguous commit via a fault proxy if controllable; reconciler determines final state.
+21. Compare source IDs against ledger keys, not just `COUNT(*)`.
 
-### Phần D — Broker/remote message tests
+### Part D — Broker/remote messaging tests
 
-22. Dùng broker thật trong Testcontainers, listener manual ACK hoặc transaction policy của project.
-23. Publish K, commit, chặn ACK rồi đóng channel; chờ **redelivery thật** và xác minh effect vẫn một lần.
-24. Cho hai consumers xử lý cùng logical key đồng thời bằng republish hoặc delivery race có điều kiện.
-25. Với remote chunking, giả lập lost `ChunkResponse` sau khi worker commit, verify tất cả item keys trong chunk.
-26. Với remote partitioning, làm manager timeout khi worker A còn sống; kiểm tra owner/`StepExecution`/fencing trước dispatch B.
-27. Tạo payload poison, verify bounded retries, DLQ/quarantine và không ACK/drop phần còn lại sai policy.
-28. Replay từ DLQ sau sửa lỗi bằng **same business key**, verify no duplicate effect.
+22. Run a real broker in Testcontainers with manual ACK listeners or the project's transaction policy.
+23. Publish K, commit, block ACK, and close the channel; await **real redelivery** and verify the effect still ran once.
+24. Have two consumers process the same logical key concurrently via republish or a controlled delivery race.
+25. For remote chunking, simulate a lost `ChunkResponse` after worker commit and verify all item keys in the chunk.
+26. For remote partitioning, force a manager timeout while worker A is alive; check owner/`StepExecution`/fencing before dispatching B.
+27. Inject poison payloads and verify bounded retries, DLQ/quarantine, and never ACKing/dropping remaining items improperly.
+28. Replay from DLQ after fixing using the **same business key**, verifying zero duplicate effects.
 
-### Phần E — Crash/restart thật
+### Part E — Real crashes and restarts
 
-29. Chạy worker trong JVM process riêng với test hook sau DB commit trước ACK.
-30. Test controller chờ durable marker/đọc ledger từ connection mới rồi mới `SIGKILL` worker.
-31. Khởi động worker mới và quan sát redelivery; assert unique effect, broker resolved và không orphaned work.
-32. Làm worker crash sau một số chunks/partitions, restart **cùng JobInstance** với immutable snapshot.
-33. Không sửa `JobRepository` metadata trực tiếp để ép restart; xử lý lifecycle/recovery có kiểm chứng.
-34. Tạo một JobInstance khác trên cùng source để xác minh business dedup **xuyên JobInstances** khi hợp đồng yêu cầu.
-35. Chạy health/recovery test khi broker bị restart và khi worker mất connection tới DB.
+29. Run a worker in a separate JVM process with a post-DB-commit pre-ACK test hook.
+30. Have the test controller wait for the durable marker / read the ledger on a new connection before issuing `SIGKILL` to the worker.
+31. Start a new worker and observe redelivery; assert a single unique effect, broker resolution, and no orphaned work.
+32. Crash a worker after several chunks/partitions and restart the **same `JobInstance`** against the immutable snapshot.
+33. Never edit `JobRepository` metadata directly to force restart; handle lifecycle/recovery cleanly.
+34. Launch a different `JobInstance` on the same source to verify business deduplication **across `JobInstance`s** when required by contract.
+35. Run health/recovery tests when the broker restarts and when workers lose DB connectivity.
 
-### Phần F — Performance, SLO và báo cáo
+### Part F — Performance, SLOs, and reporting
 
-36. Chạy 1/2/8/16/32 worker threads với duplicate rate 0/1/10/50%.
-37. Đo `broker_redeliveries`, `handler_invocations`, `unique_committed_effects`, DB lock waits và queue age.
-38. Tính physical amplification, không lấy số Spring Batch `ROLLBACK_COUNT` làm redelivery count.
-39. Thử HTTP API 503 và bounded retry/backoff/jitter để không phát sinh retry storm.
-40. Chứng minh **không có duplicate business effects**, không thiếu source IDs và không có message pending không được giải thích sau test.
-41. Viết runbook phân biệt duplicate delivery bình thường với double charge/double balance.
-42. Ghi giới hạn thật của bảo đảm: ranh giới transaction, broker, API idempotency, file output và multi-JVM worker fencing.
+36. Run 1/2/8/16/32 worker threads with 0/1/10/50% duplicate rates.
+37. Measure `broker_redeliveries`, `handler_invocations`, `unique_committed_effects`, DB lock waits, and queue age.
+38. Compute physical amplification rather than treating Spring Batch `ROLLBACK_COUNT` as redelivery count.
+39. Simulate HTTP API 503 with bounded retry/backoff/jitter to confirm no retry storm emerges.
+40. Prove **zero duplicate business effects**, zero missing source IDs, and zero unexplained pending messages after tests.
+41. Write a runbook distinguishing normal duplicate deliveries from double charges/double balances.
+42. Document real guarantee boundaries: transaction scopes, broker semantics, API idempotency, file outputs, and multi-JVM worker fencing.
 
-### Tiêu chí nghiệm thu
+### Acceptance criteria
 
-| Tiêu chí | PASS khi |
+| Criterion | PASS when |
 | --- | --- |
-| Tính duy nhất | Mỗi source business effect có tối đa một committed effect key |
-| Tính đầy đủ | Tập expected IDs = successful IDs + audited quarantine/failed IDs theo policy |
-| Atomicity | Ledger và balance rollback/commit cùng nhau trong PostgreSQL |
-| Concurrent duplicates | Không double effect dù 16 threads cùng bắt đầu |
-| Broker behavior | Quan sát broker redelivery/ACK thật, không chỉ mock handler |
-| Crash boundary | Worker bị kill **sau DB commit trước ACK/reply** một cách kiểm chứng được |
-| Restart | Cùng JobInstance/manifest, không replay sai hoặc nhân effects |
-| Conflict | Same key, different payload được phát hiện và escalated |
-| Capacity | Retry/redelivery không vượt policy budget, queue không loop vô hạn |
-| Observability | Có đủ correlation/metrics/audit để giải thích outcome cuối |
+| Uniqueness | Each source business effect has at most one committed effect key |
+| Completeness | Expected IDs = successful IDs + audited quarantined/failed IDs per policy |
+| Atomicity | Ledger and balance roll back/commit together in PostgreSQL |
+| Concurrent duplicates | Zero double effects even with 16 threads starting simultaneously |
+| Broker behavior | Real broker redelivery/ACK observed, not merely handler mocks |
+| Crash boundary | Worker killed **after DB commit before ACK/reply** in a verifiable manner |
+| Restart | Same `JobInstance`/manifest, no mis-replays or multiplied effects |
+| Conflicts | Same key, differing payload detected and escalated |
+| Capacity | Retries/redeliveries stay within policy budgets; queues do not loop infinitely |
+| Observability | Sufficient correlation/metrics/audits exist to explain final outcomes |
 
-## 29. Câu hỏi tự kiểm tra
+## 29. Self-check questions
 
-1. At-least-once delivery khác exactly-once business effect thế nào?
-2. Vì sao broker có thể giao lại message dù worker đã commit database?
-3. Có thể phân biệt “duplicate transport ID” với “duplicate business event” bằng gì?
-4. Tại sao không dùng `JobExecutionId` làm business idempotency key?
-5. Hai events amount bằng nhau có được dedup thành một không? Dựa vào trường nào?
-6. Same effect key nhưng hash khác nên trả `ALREADY_APPLIED` hay conflict?
-7. Vì sao `check-then-act` bằng Java không an toàn trên nhiều worker JVM?
-8. Unique constraint trong PostgreSQL giải quyết đồng thời theo key ra sao?
-9. Nếu ledger commit trước business update, process crash gây vấn đề gì?
-10. Test rollback sau ledger INSERT chứng minh điều gì và **không** chứng minh điều gì?
-11. Vì sao cần test concurrent duplicates thay vì chỉ gọi service hai lần tuần tự?
-12. `CountDownLatch` giúp test điều gì? Vì sao không guarantee một lịch chạy cố định?
-13. Với DB isolation khác `READ COMMITTED`, cần kiểm tra thêm điều gì?
-14. Khi JDBC commit trả lỗi connection, chắc chắn transaction đã rollback chưa?
-15. Vì sao DB ledger không bảo vệ trực tiếp HTTP POST ở hệ thống khác?
-16. Trong remote chunking, một `ChunkRequest` tương ứng một item hay nhiều items?
-17. Vì sao phải kiểm tra item-level effect keys khi một chunk bị redeliver?
-18. Remote partitioning có thể có hai owners khi nào? Timeout có chứng minh worker cũ đã chết không?
-19. `StepExecution` optimistic locking có đủ ngăn double external effects không?
-20. Fencing token phải được kiểm tra ở ranh giới nào để có ý nghĩa?
-21. Test gọi handler hai lần có đủ chứng minh RabbitMQ redelivery không?
-22. Vì sao phải kiểm tra ACK chưa xảy ra trước khi kill worker?
-23. Fault hook bên trong transaction có tương đương crash sau commit không?
-24. Làm sao test controller xác nhận database effect đã durable từ connection khác?
-25. Nếu reply gửi hai lần cho một `ChunkRequest`, manager cần bảo vệ điều gì?
-26. Vì sao `@StepScope` không bảo đảm mọi chunk threads có reader/writer riêng?
-27. Nếu message vào DLQ, lúc replay cần giữ những identity fields nào?
-28. Vì sao `retryLimit(3)` không giới hạn broker redeliveries?
-29. Khi một JobInstance `COMPLETED`, có cần đối soát business effects không?
-30. `BATCH_STEP_EXECUTION.ROLLBACK_COUNT` có thể coi là duplicate delivery count không?
-31. Muốn chứng minh “không mất effect” tại sao phải so tập source IDs thay vì chỉ tổng count?
-32. Nếu broker ACK trước commit, lỗi gì có thể không được idempotency cứu?
-33. Nếu test redelivery không xảy ra, có được ghi PASS “after-commit crash handled” không?
-34. Vì sao CI cần PostgreSQL thật thay vì chỉ dùng mock DAO?
-35. Khi nào nên có một test chạy worker ở JVM riêng?
-36. Làm sao phân biệt retry storm với duplicate delivery bình thường trên dashboard?
-37. Trường hợp nào nên fail/quarantine thay vì redeliver message liên tục?
-38. Nếu data source dùng cho `JobRepository` khác database business, ranh giới nào có thể phát sinh replay?
-39. Test hiệu năng nào chứng minh uniqueness vẫn đúng khi tăng worker concurrency?
-40. Trong trường hợp business state đã bị cập nhật hai lần, vì sao không đơn giản xóa ledger rồi chạy lại?
+1. How does at-least-once delivery differ from an exactly-once business effect?
+2. Why can a broker redeliver a message even after a worker committed to the database?
+3. How can you distinguish a "duplicate transport ID" from a "duplicate business event"?
+4. Why shouldn't `JobExecutionId` be used as a business idempotency key?
+5. Should two events with identical amounts be deduplicated into one? Based on which field?
+6. Should the same effect key with a differing hash return `ALREADY_APPLIED` or conflict?
+7. Why is Java `check-then-act` unsafe across multiple worker JVMs?
+8. How does a PostgreSQL unique constraint arbitrate concurrency per key?
+9. If the ledger commits before the business update, what problem does a process crash cause?
+10. What does a rollback test after ledger INSERT prove, and what does it **not** prove?
+11. Why test concurrent duplicates instead of calling the service sequentially twice?
+12. What does `CountDownLatch` help test? Why doesn't it guarantee a fixed thread schedule?
+13. Under DB isolation levels other than `READ COMMITTED`, what extra checks are needed?
+14. When JDBC commit returns a connection error, is the transaction guaranteed to have rolled back?
+15. Why doesn't a DB ledger directly protect an external HTTP POST on another system?
+16. In remote chunking, does one `ChunkRequest` correspond to one item or multiple items?
+17. Why check item-level effect keys when a chunk is redelivered?
+18. When can remote partitioning end up with two owners? Does a timeout prove the old worker died?
+19. Is `StepExecution` optimistic locking enough to prevent double external effects?
+20. At which boundary must a fencing token be verified to remain meaningful?
+21. Is calling a handler twice enough to prove RabbitMQ redelivery?
+22. Why verify ACK has not occurred before killing a worker?
+23. Is an in-transaction fault hook equivalent to a post-commit crash?
+24. How does the test controller confirm a database effect is durable from another connection?
+25. If a reply is sent twice for one `ChunkRequest`, what must the manager guard against?
+26. Why doesn't `@StepScope` guarantee every chunk thread gets its own reader/writer?
+27. If a message lands in the DLQ, which identity fields must be preserved on replay?
+28. Why doesn't `retryLimit(3)` cap broker redeliveries?
+29. When a `JobInstance` is `COMPLETED`, do you still need to reconcile business effects?
+30. Can `BATCH_STEP_EXECUTION.ROLLBACK_COUNT` be treated as a duplicate delivery count?
+31. To prove "no lost effects", why compare the full set of source IDs rather than total counts alone?
+32. If the broker ACKs before commit, what failure cannot be saved by idempotency?
+33. If redelivery did not occur in a test, may you mark "after-commit crash handled" as PASS?
+34. Why does CI need real PostgreSQL rather than mocked DAOs alone?
+35. When should you run a test with workers in separate JVMs?
+36. How do you distinguish a retry storm from normal duplicate deliveries on a dashboard?
+37. When should you fail/quarantine instead of repeatedly redelivering a message?
+38. If the `JobRepository` datasource differs from the business database, at which boundary can replays occur?
+39. Which performance test proves uniqueness still holds when scaling worker concurrency?
+40. When business state has been updated twice, why shouldn't you simply delete the ledger row and rerun?
 
-## 30. Tài liệu tham khảo
+## 30. References
 
 - [Spring Batch 5.2 — Scaling and Parallel Processing](https://docs.spring.io/spring-batch/reference/5.2/scalability.html).
 - [Spring Batch 5.2 — Chunk-oriented Processing](https://docs.spring.io/spring-batch/reference/5.2/step/chunk-oriented-processing.html).
@@ -2061,11 +2061,4 @@ Nếu unique ledger tranh chấp trên một hot key, throughput có thể giả
 - [JUnit Jupiter — User Guide](https://junit.org/junit5/docs/current/user-guide/).
 - [Micrometer — Metrics](https://docs.micrometer.io/micrometer/reference/).
 
-**Ghi nhớ:** Trong Spring Batch phân tán, duplicate message là một tình huống **phải dự kiến và kiểm thử**, không đơn thuần là lỗi broker. Hãy định danh business effect theo nguồn dữ liệu bất biến, ghi ledger và thay đổi nghiệp vụ **trong cùng transaction**, phát hiện conflicting payload, rồi thử thật các ranh giới **rollback trước commit**, **commit sau đó mất ACK/reply**, **hai worker đồng thời**, **JobInstance restart** và **remote owner failover**. Đánh giá kết quả bằng **source manifest, durable ledger, business state và broker correlation**, không chỉ bằng số callback, `COMPLETED` hoặc `ROLLBACK_COUNT`. Một bài test đạt phải chứng minh **đủ hiệu lực nghiệp vụ, không nhân đôi, không mất work âm thầm và có thể giải thích được toàn bộ recovery path**.
-
-
-
-
-
-
-
+**Remember:** In distributed Spring Batch, duplicate messages are a condition **to anticipate and test**, not merely a broker fluke. Identify business effects from immutable source data, record the ledger and business mutation **within the same transaction**, detect conflicting payloads, and genuinely exercise **pre-commit rollbacks**, **post-commit lost ACK/replies**, **two concurrent workers**, **`JobInstance` restarts**, and **remote owner failover**. Judge outcomes by **the source manifest, durable ledger, business state, and broker correlation**—not solely by callback counts, `COMPLETED`, or `ROLLBACK_COUNT`. A passing test suite must prove **complete business effects, zero duplication, zero silent work loss, and an explainable end-to-end recovery path**.

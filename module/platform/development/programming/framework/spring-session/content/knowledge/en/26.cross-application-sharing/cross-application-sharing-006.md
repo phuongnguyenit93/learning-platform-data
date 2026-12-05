@@ -1,36 +1,36 @@
-# Subdomain, site, origin và giới hạn của cơ chế cookie
+# Subdomain, Site, Origin, and the Limits of the Cookie Mechanism
 
-Spring Session thường nhận diện phiên bằng một session ID được gửi qua cookie. Khi nhiều ứng dụng chạy trên các subdomain, đội phát triển có thể muốn dùng chung cookie để người dùng đã đăng nhập ở một ứng dụng tiếp tục được nhận diện ở ứng dụng khác. Khả năng này phụ thuộc vào cách trình duyệt xác định host, domain, site và origin; các khái niệm này có liên quan nhưng không giống nhau.
+Spring Session typically identifies a session via a session ID sent in a cookie. When multiple applications run on subdomains, development teams may want to share a cookie so users logged into one application remain recognized in another. This capability depends on how the browser defines host, domain, site, and origin; these concepts are related, yet not identical.
 
-Cookie có thể được mở rộng tới các subdomain thuộc cùng một domain cha bằng thuộc tính `Domain`, nhưng không thể đặt cookie cho một registrable domain độc lập khác. `SameSite=None` cũng không vượt qua giới hạn domain, chính sách chặn third-party cookie hoặc cơ chế partitioning của trình duyệt. Ngay cả khi trình duyệt gửi cùng cookie tới hai ứng dụng, hai ứng dụng chỉ đọc được cùng phiên nếu chúng dùng chung session repository và serializer tương thích.
+A cookie can be broadened to subdomains under the same parent domain using the `Domain` attribute, but a cookie cannot be set for another independent registrable domain. `SameSite=None` likewise does not bypass domain boundaries, third-party cookie blocking policies, or browser partitioning mechanisms. Even when the browser sends the same cookie to two applications, those two applications can only read the same session if they share a session repository and a compatible serializer.
 
-## 1. Phân biệt host, domain, site và origin
+## 1. Distinguishing Host, Domain, Site, and Origin
 
-Các khái niệm sau giải quyết những câu hỏi khác nhau:
+The following concepts answer different questions:
 
-| Khái niệm | Thành phần chính | Dùng để quyết định |
+| Concept | Core components | Used to decide |
 |---|---|---|
-| Host | Tên máy chủ trong URL, ví dụ `portal.example.com` | Request đi tới máy chủ nào; cookie host-only gắn với host nào |
-| Cookie domain | Host-only hoặc domain được chỉ định trong `Domain` | Host nào được trình duyệt gửi cookie tới |
-| Site | Scheme và registrable domain theo quy tắc same-site hiện đại | Ngữ cảnh same-site/cross-site cho `SameSite` và một số chính sách trình duyệt |
-| Origin | Scheme, host và port | Same-origin policy, CORS và quyền truy cập giữa các origin |
-| Registrable domain | Domain có thể đăng ký theo Public Suffix List, thường gọi là eTLD+1 | Ranh giới domain chính để xác định site và phạm vi chia sẻ cookie |
+| Host | Hostname in the URL, e.g., `portal.example.com` | Which server the request goes to; which host a host-only cookie is bound to |
+| Cookie domain | Host-only or domain specified in `Domain` | Which hosts the browser sends the cookie to |
+| Site | Scheme and registrable domain under modern same-site rules | Same-site/cross-site context for `SameSite` and certain browser policies |
+| Origin | Scheme, host, and port | Same-origin policy, CORS, and cross-origin access permissions |
+| Registrable domain | Domain registrable under the Public Suffix List, often called eTLD+1 | Primary domain boundary for determining site and cookie sharing scope |
 
-Ví dụ với HTTPS:
+Examples with HTTPS:
 
-- `https://portal.example.com` và `https://api.example.com` là hai origin khác nhau vì host khác nhau.
-- Hai host trên thường cùng site vì có cùng scheme `https` và registrable domain `example.com`.
-- `https://portal.example.com` và `https://portal.example.net` khác site và khác origin.
-- `http://portal.example.com` và `https://api.example.com` là khác scheme; trình duyệt hiện đại áp dụng khái niệm schemeful same-site nên chúng được xem là cross-site.
-- `https://portal.example.com:8443` và `https://portal.example.com:9443` khác origin vì port khác nhau, nhưng port không tạo ra phạm vi cookie riêng và không làm chúng thành hai site khác nhau.
+- `https://portal.example.com` and `https://api.example.com` are two different origins because their hosts differ.
+- The two hosts above are typically same-site because they share the `https` scheme and registrable domain `example.com`.
+- `https://portal.example.com` and `https://portal.example.net` are cross-site and cross-origin.
+- `http://portal.example.com` and `https://api.example.com` differ in scheme; modern browsers apply schemeful same-site, so they are treated as cross-site.
+- `https://portal.example.com:8443` and `https://portal.example.com:9443` are different origins because their ports differ, yet port does not create a separate cookie scope and does not make them two different sites.
 
-Vì vậy, nói “hai ứng dụng cùng domain” chưa đủ chính xác. Cần xác định chúng cùng host, cùng registrable domain, cùng site hay cùng origin tùy vấn đề đang giải quyết.
+Therefore, saying "two applications are on the same domain" is imprecise. Clarify whether they share a host, registrable domain, site, or origin depending on the problem being solved.
 
-## 2. Registrable domain và Public Suffix List
+## 2. Registrable Domain and the Public Suffix List
 
-Registrable domain không đơn giản là lấy hai nhãn cuối cùng của hostname. Trình duyệt dựa vào Public Suffix List để biết phần nào là public suffix và phần nào có thể đăng ký độc lập.
+A registrable domain is not simply the last two labels of a hostname. Browsers rely on the Public Suffix List to know which portion is a public suffix and which portion can be independently registered.
 
-Ví dụ:
+Examples:
 
 | Host | Public suffix | Registrable domain |
 |---|---|---|
@@ -39,116 +39,116 @@ Ví dụ:
 | `shop.example.co.uk` | `co.uk` | `example.co.uk` |
 | `login.example.net` | `net` | `example.net` |
 
-`portal.example.com` và `api.example.com` cùng registrable domain `example.com`. Nhưng `example.com` và `example.net` là hai registrable domain độc lập.
+`portal.example.com` and `api.example.com` share the registrable domain `example.com`. However, `example.com` and `example.net` are two independent registrable domains.
 
-Điều này ảnh hưởng cả SameSite lẫn cookie Domain. Một ứng dụng ở `portal.example.com` có thể phát cookie với `Domain=example.com` để cookie được gửi tới các host phù hợp dưới `example.com`. Nó không thể phát cookie có `Domain=example.net`. Trình duyệt cũng từ chối đặt cookie trên public suffix như `com` hoặc `co.uk`, vì làm vậy sẽ cho phép một website đặt cookie ảnh hưởng tới nhiều website không liên quan.
+This affects both `SameSite` and cookie `Domain`. An application at `portal.example.com` can issue a cookie with `Domain=example.com` so the cookie is sent to matching hosts under `example.com`. It cannot issue a cookie with `Domain=example.net`. Browsers also reject cookies set on a public suffix like `com` or `co.uk`, because doing so would allow one website to set cookies affecting many unrelated websites.
 
-Không tự xác định registrable domain bằng cách tách chuỗi hostname. Với domain nhiều tầng như `example.co.uk`, cách đó dễ tạo kết quả sai. Dùng thư viện hoặc dữ liệu Public Suffix List được cập nhật nếu ứng dụng thật sự cần phân tích site/domain.
+Do not attempt to determine the registrable domain by splitting hostname strings manually. For multi-level domains such as `example.co.uk`, string splitting easily yields wrong results. Use a library or up-to-date Public Suffix List data if your application genuinely needs to analyze sites/domains.
 
-## 3. Cookie host-only và cookie Domain-wide
+## 3. Host-Only Cookies vs. Domain-Wide Cookies
 
-Nếu response `Set-Cookie` không có thuộc tính `Domain`, trình duyệt tạo host-only cookie. Cookie chỉ được gửi tới đúng host đã phát hành.
+If a `Set-Cookie` response omits the `Domain` attribute, the browser creates a host-only cookie. The cookie is sent only to the exact host that issued it.
 
-Ví dụ response từ `portal.example.com`:
+Example response from `portal.example.com`:
 
 ```http
 Set-Cookie: PORTAL_SESSION=opaque-id; Path=/; Secure; HttpOnly; SameSite=Lax
 ```
 
-Cookie này được gửi tới `portal.example.com`, không tự động tới `api.example.com`.
+This cookie is sent to `portal.example.com`, not automatically to `api.example.com`.
 
-Nếu ứng dụng phát:
+If the application issues:
 
 ```http
 Set-Cookie: SHARED_SESSION=opaque-id; Domain=example.com; Path=/; Secure; HttpOnly; SameSite=Lax
 ```
 
-trình duyệt có thể gửi cookie tới `example.com` và các subdomain phù hợp như `portal.example.com`, `api.example.com`. Host phát hành phải domain-match thuộc tính Domain; không thể đặt cookie cho domain cha không liên quan hoặc public suffix.
+the browser can send the cookie to `example.com` and matching subdomains such as `portal.example.com` and `api.example.com`. The issuing host must domain-match the Domain attribute; it cannot set a cookie for an unrelated parent domain or a public suffix.
 
-Một vài quy tắc cần nhớ:
+Key rules to remember:
 
-- Bỏ `Domain` là host-only; đây là lựa chọn giới hạn phạm vi tốt nếu không cần chia sẻ.
-- `Domain=example.com` bao phủ domain đó và các subdomain phù hợp.
-- `Domain=portal.example.com` không bao phủ sibling `api.example.com`.
-- Dấu chấm đầu như `.example.com` không tạo khác biệt trong cách xử lý hiện đại; dùng `example.com`.
-- Cookie không được phân vùng theo port.
-- `Path` lọc request path nhưng không thay thế ranh giới bảo mật theo host.
+- Omitting `Domain` creates a host-only cookie; this is a good scope-limiting default when sharing is not needed.
+- `Domain=example.com` covers that domain and matching subdomains.
+- `Domain=portal.example.com` does not cover sibling `api.example.com`.
+- A leading dot like `.example.com` makes no difference in modern handling; use `example.com`.
+- Cookies are not scoped by port.
+- `Path` filters request paths, yet does not replace host-based security boundaries.
 
-Domain-wide cookie có thể giúp chia sẻ session ID giữa các subdomain, nhưng mọi subdomain trong phạm vi đó trở thành nơi trình duyệt có thể gửi bearer credential. Chỉ dùng khi các subdomain cùng một ranh giới tin cậy.
+A domain-wide cookie enables sharing a session ID across subdomains, yet every subdomain in that scope becomes a destination to which the browser can send the bearer credential. Only use it when those subdomains share a single trust boundary.
 
-## 4. Same-site không đồng nghĩa same-origin
+## 4. Same-Site Does Not Mean Same-Origin
 
-Hai URL có thể cùng site nhưng khác origin. Ví dụ:
+Two URLs can be same-site yet cross-origin. For example:
 
 ```text
 https://portal.example.com  -> origin A
 https://api.example.com     -> origin B
 ```
 
-Chúng khác host nên khác origin. Trình duyệt áp dụng same-origin policy và CORS khi JavaScript từ portal gọi API. Tuy nhiên, chúng thường cùng site vì scheme và registrable domain giống nhau.
+They have different hosts and therefore different origins. The browser enforces the same-origin policy and CORS when JavaScript from the portal calls the API. However, they are typically same-site because their scheme and registrable domain match.
 
-Hệ quả:
+Consequences:
 
-- `SameSite=Lax` hoặc `SameSite=Strict` không nhất thiết ngăn cookie gửi giữa hai subdomain cùng site; cookie vẫn cần domain/path phù hợp.
-- JavaScript từ portal gọi API vẫn là cross-origin và cần CORS policy phù hợp nếu muốn đọc response.
-- `fetch` cross-origin cần cấu hình credentials ở client nếu request phải gửi cookie.
-- CORS không làm cookie vượt qua Domain, Path, Secure hoặc SameSite.
+- `SameSite=Lax` or `SameSite=Strict` does not necessarily block cookies from being sent between two same-site subdomains; the cookie still needs matching domain/path.
+- JavaScript from the portal calling the API is still cross-origin and needs a matching CORS policy to read responses.
+- Cross-origin `fetch` needs client-side credentials configured if requests must carry cookies.
+- CORS does not allow a cookie to bypass Domain, Path, Secure, or SameSite.
 
-Ngược lại, hai URL có thể cùng origin nhưng request vẫn chịu các điều kiện cookie thông thường như Path, Secure và thời hạn. Origin là khái niệm quyền truy cập tài nguyên; cookie scope là một cơ chế riêng.
+Conversely, two URLs can be same-origin while requests remain subject to standard cookie conditions such as Path, Secure, and expiration. Origin governs resource access permissions; cookie scope is a separate mechanism.
 
-## 5. Schemeful same-site và ảnh hưởng HTTP/HTTPS
+## 5. Schemeful Same-Site and HTTP/HTTPS Impact
 
-Trình duyệt hiện đại áp dụng schemeful same-site: scheme là một phần của site. Vì vậy, `http://portal.example.com` và `https://api.example.com` không được xem là cùng site chỉ vì cùng registrable domain.
+Modern browsers enforce schemeful same-site: the scheme is part of the site. Thus, `http://portal.example.com` and `https://api.example.com` are not considered same-site merely for sharing a registrable domain.
 
-Điều này quan trọng trong môi trường có một subdomain cũ chạy HTTP và một ứng dụng mới chạy HTTPS. Cookie `SameSite=Lax` có thể không được gửi trong một số request giữa hai ngữ cảnh này vì chúng là cross-site theo schemeful same-site. Cookie có `Secure` cũng chỉ được gửi qua HTTPS.
+This matters in environments with a legacy HTTP subdomain and a newer HTTPS application. A `SameSite=Lax` cookie may be withheld on certain requests between these two contexts because they are cross-site under schemeful same-site. A `Secure` cookie is also sent only over HTTPS.
 
-Giải pháp đúng thường là chuẩn hóa toàn bộ ứng dụng liên quan sang HTTPS và cấu hình reverse proxy/forwarded headers chính xác. Không hạ `SameSite` hoặc bỏ `Secure` chỉ để che giấu một cấu hình TLS không đồng nhất.
+The proper fix is usually standardizing all involved applications onto HTTPS and configuring reverse proxy/forwarded headers accurately. Do not downgrade `SameSite` or drop `Secure` just to mask an inconsistent TLS setup.
 
-## 6. SameSite Strict, Lax và None
+## 6. SameSite Strict, Lax, and None
 
-`SameSite` quyết định trình duyệt có gửi cookie trong một số ngữ cảnh cross-site hay không. Nó không quyết định cookie thuộc host nào và không làm thay đổi registrable domain.
+`SameSite` controls whether the browser sends a cookie in certain cross-site contexts. It does not determine which hosts own the cookie and does not alter the registrable domain.
 
-| Giá trị | Hành vi khái quát | Tình huống thường cân nhắc |
+| Value | General behavior | Common scenarios to consider |
 |---|---|---|
-| `Strict` | Hạn chế cookie trong ngữ cảnh cross-site | Ứng dụng muốn hạn chế tối đa cookie khi người dùng đi từ site khác |
-| `Lax` | Cho phép cookie trong same-site và một số top-level navigation cross-site an toàn | Nhiều ứng dụng web thông thường |
-| `None` | Cho phép gửi cookie trong ngữ cảnh cross-site nếu các điều kiện khác thỏa | Một số tích hợp cross-site hoặc iframe cần cookie |
+| `Strict` | Restricts cookies in cross-site contexts | Applications wanting maximum cookie restriction when users arrive from another site |
+| `Lax` | Allows cookies in same-site contexts and certain safe cross-site top-level navigations | Most typical web applications |
+| `None` | Allows sending cookies in cross-site contexts if other conditions are satisfied | Certain cross-site integrations or iframes requiring cookies |
 
-Trình duyệt hiện đại yêu cầu cookie `SameSite=None` phải có `Secure`. Tuy nhiên, `SameSite=None; Secure` không bảo đảm cookie third-party được gửi: trình duyệt có thể chặn cookie bên thứ ba hoặc áp dụng partitioning theo chính sách quyền riêng tư.
+Modern browsers require `SameSite=None` cookies to have `Secure`. However, `SameSite=None; Secure` does not guarantee third-party cookies will be sent: browsers may block third-party cookies or apply partitioning based on privacy policies.
 
-Nếu không khai báo SameSite, trình duyệt có thể áp dụng mặc định riêng; nhiều trình duyệt hiện đại mặc định theo hành vi gần với Lax. Không nên dựa vào default vì hành vi có thể khác theo browser/version. Hãy phát thuộc tính tường minh theo yêu cầu ứng dụng.
+If `SameSite` is omitted, browsers may apply their own default; many modern browsers default to behavior close to Lax. Do not rely on defaults because behavior varies across browsers/versions. Emit the attribute explicitly per application requirements.
 
-## 7. Cookie bên thứ ba và giới hạn khi nhúng ứng dụng
+## 7. Third-Party Cookies and Limitations When Embedding Applications
 
-Một cookie có thể được xem là third-party trong request khi site của tài nguyên được tải khác site cấp cao nhất (top-level site) đang mở. Ví dụ, người dùng đang ở `https://news.example.net` và trang nhúng iframe từ `https://portal.example.com`.
+A cookie can be treated as third-party on a request when the site of the loaded resource differs from the currently open top-level site. For instance, the user is visiting `https://news.example.net` and the page embeds an iframe from `https://portal.example.com`.
 
-Trong tình huống này, cookie của `portal.example.com` được sử dụng trong ngữ cảnh bên thứ ba. Dù cookie được phát với `SameSite=None; Secure`, trình duyệt vẫn có thể chặn hoặc hạn chế cookie theo cài đặt người dùng, chế độ riêng tư, chính sách doanh nghiệp hoặc thay đổi của trình duyệt.
+In this scenario, `portal.example.com`'s cookie is used in a third-party context. Even if issued with `SameSite=None; Secure`, the browser can still block or restrict the cookie due to user settings, privacy modes, enterprise policies, or browser updates.
 
-Do đó:
+Therefore:
 
-- Không thiết kế xác thực quan trọng chỉ dựa vào third-party cookie trong iframe.
-- Kiểm thử trên các browser/version mà ứng dụng hỗ trợ và với chính sách chặn cookie bên thứ ba được bật.
-- Cân nhắc top-level redirect tới ứng dụng xác thực để thiết lập phiên trong first-party context.
-- Nếu dùng embedded app, xác định rõ fallback khi cookie bị chặn.
+- Do not design critical authentication around relying solely on third-party cookies inside an iframe.
+- Test across your supported browsers/versions with third-party cookie blocking enabled.
+- Consider a top-level redirect to the authentication application to establish a session in a first-party context.
+- If running an embedded app, explicitly design a fallback when cookies are blocked.
 
-Third-party cookie policy là lớp độc lập với Domain và SameSite. Đặt `Domain=example.com` không giúp cookie của `example.com` được gửi khi trình duyệt chặn cookie bên thứ ba trong ngữ cảnh hiện tại.
+Third-party cookie policy is a layer independent of Domain and SameSite. Setting `Domain=example.com` will not get `example.com`'s cookie sent when the browser blocks third-party cookies in the active context.
 
-## 8. Partitioned cookies và giới hạn chia sẻ
+## 8. Partitioned Cookies and Sharing Limitations
 
-Một số trình duyệt hỗ trợ partitioned cookies (ví dụ thuộc tính `Partitioned`, liên quan tới CHIPS). Cookie partitioned được lưu trong partition gắn với top-level site. Nhờ đó, cùng một embedded service có thể có cookie riêng trong từng site nhúng.
+Some browsers support partitioned cookies (e.g., the `Partitioned` attribute associated with CHIPS). A partitioned cookie is stored inside a partition keyed to the top-level site. This lets an embedded service maintain separate cookies per embedding site.
 
-Partitioning giải quyết một bài toán khác với chia sẻ một session giữa nhiều site:
+Partitioning solves a different problem from sharing one session across multiple sites:
 
-- Cookie partitioned trong `news.example.net` không tự động là cùng cookie trong `shop.example.org`.
-- Giá trị cookie có thể được cô lập theo top-level site, nên không dùng nó làm một session ID toàn cục giữa các ứng dụng khác site.
-- Cookie partitioned không thay thế session repository dùng chung và không biến hai registrable domain thành cùng site.
-- Hỗ trợ và chính sách của trình duyệt cần được kiểm tra thực tế.
+- A partitioned cookie on `news.example.net` is not automatically the same cookie on `shop.example.org`.
+- Cookie storage is isolated by top-level site, so do not use it as a global session ID across different-site applications.
+- Partitioned cookies do not replace a shared session repository and do not turn two registrable domains into the same site.
+- Browser support and policies must be verified empirically.
 
-Nếu ứng dụng cần một danh tính đăng nhập thống nhất qua nhiều site, hãy dùng một giao thức xác thực liên ứng dụng như OpenID Connect thay vì dựa vào partitioned cookie để chia sẻ session.
+If your applications require a unified login identity across multiple sites, use an inter-application authentication protocol like OpenID Connect rather than relying on partitioned cookies to share sessions.
 
-## 9. CORS và fetch giữa các subdomain
+## 9. CORS and Fetch Across Subdomains
 
-`https://portal.example.com` gọi `https://api.example.com` là cross-origin dù thường same-site. Nếu JavaScript cần gửi cookie, phải bật credentials:
+`https://portal.example.com` calling `https://api.example.com` is cross-origin even though typically same-site. If JavaScript must send cookies, enable credentials:
 
 ```javascript
 fetch("https://api.example.com/profile", {
@@ -157,7 +157,7 @@ fetch("https://api.example.com/profile", {
 });
 ```
 
-API cần trả CORS headers cho origin cụ thể:
+The API must return CORS headers for the specific origin:
 
 ```http
 Access-Control-Allow-Origin: https://portal.example.com
@@ -165,52 +165,52 @@ Access-Control-Allow-Credentials: true
 Vary: Origin
 ```
 
-Khi dùng credentials, không thể đặt `Access-Control-Allow-Origin: *`. Server cần cho phép origin cụ thể và xử lý preflight nếu request dùng method hoặc header không đơn giản.
+When using credentials, you cannot set `Access-Control-Allow-Origin: *`. The server must allow the exact origin and handle preflight if the request uses a non-simple method or header.
 
-Hãy phân tích từng lớp độc lập:
+Analyze each layer independently:
 
-1. Domain/host xác định cookie có thể gửi tới host nào.
-2. Path xác định request path nào phù hợp.
-3. Secure xác định cookie có được gửi qua HTTP hay không.
-4. SameSite và browser privacy policy xác định ngữ cảnh site có được phép gửi cookie không.
-5. Fetch credentials mode quyết định JavaScript có yêu cầu gửi credential không.
-6. CORS quyết định JavaScript có được phép đọc response cross-origin hay không.
+1. Domain/host determines which hosts the cookie can be sent to.
+2. Path determines which request paths match.
+3. Secure determines whether the cookie can be sent over plain HTTP.
+4. SameSite and browser privacy policy determine whether the site context permits sending the cookie.
+5. Fetch credentials mode determines whether JavaScript requests credentials to be sent.
+6. CORS determines whether JavaScript is permitted to read the cross-origin response.
 
-Nếu một lớp không thỏa, bật CORS không thể sửa Domain mismatch hoặc cookie bị chặn bởi SameSite. Tương tự, cookie được gửi không có nghĩa JavaScript được phép đọc response.
+If one layer fails, enabling CORS cannot fix a Domain mismatch or a cookie blocked by SameSite. Similarly, a cookie being sent does not mean JavaScript is permitted to read the response.
 
-## 10. Cookie sharing không tự tạo SSO
+## 10. Cookie Sharing Does Not Automatically Create SSO
 
-Giả sử portal và API cùng nhận cookie `SHARED_SESSION`. Việc đó chỉ cung cấp cùng một session ID cho hai ứng dụng. Để thực sự đọc cùng phiên, cả hai phải:
+Suppose the portal and API both receive the `SHARED_SESSION` cookie. That only supplies the same session ID to both applications. To actually read the same session, both must:
 
-- Dùng cùng Redis deployment/namespace hoặc cùng JDBC database/schema phù hợp.
-- Dùng cùng session ID resolver và cookie name.
-- Dùng serializer/converter tương thích với mọi attribute mà ứng dụng cần đọc.
-- Thống nhất idle timeout và cách cập nhật last-access time.
-- Có class principal, Spring Security module và model dữ liệu tương thích.
-- Xác định rõ ứng dụng nào được phép tin cậy session và thuộc tính nào được chia sẻ.
+- Use the same Redis deployment/namespace or the same matching JDBC database/schema.
+- Use the same session ID resolver and cookie name.
+- Use serializers/converters compatible with every attribute the applications need to read.
+- Align idle timeouts and last-access time update behavior.
+- Have compatible principal classes, Spring Security modules, and data models.
+- Clearly define which application may trust the session and which attributes are shared.
 
-Nếu portal dùng Redis namespace `portal:sessions` còn API dùng `api:sessions`, cùng cookie vẫn không giúp API tìm thấy dữ liệu. Nếu hai app dùng serializer khác nhau, API có thể không deserialize được `SecurityContext` hoặc custom principal.
+If the portal uses the `portal:sessions` Redis namespace while the API uses `api:sessions`, the same cookie still will not help the API locate the data. If the two apps use different serializers, the API may fail to deserialize `SecurityContext` or custom principals.
 
-Chia sẻ session không tự giải quyết authorization. API phải tự kiểm tra quyền, tenant, audience và phạm vi truy cập của request. Không nên để một ứng dụng có mức tin cậy thấp đọc toàn bộ session attributes của ứng dụng quản trị chỉ vì chúng cùng dùng một session ID.
+Sharing sessions does not automatically solve authorization. The API must verify permissions, tenant, audience, and access scope for each request. Do not allow a lower-trust application to read all session attributes of an administrative application merely because they share a session ID.
 
-## 11. Giới hạn bảo mật của cookie domain-wide
+## 11. Security Limits of Domain-Wide Cookies
 
-Cookie với `Domain=example.com` được gửi tới các subdomain phù hợp. Điều này mở rộng nơi nhận bearer credential. Một subdomain bị takeover, có DNS misconfiguration hoặc chạy nội dung không tin cậy có thể làm tăng nguy cơ lộ session.
+A cookie with `Domain=example.com` is sent to matching subdomains. This expands where the bearer credential is delivered. A subdomain takeover, DNS misconfiguration, or untrusted content on a subdomain can elevate the risk of session exposure.
 
-Trước khi chia sẻ cookie giữa subdomain, đánh giá:
+Before sharing cookies across subdomains, evaluate:
 
-- Có bao nhiêu subdomain và ai quản lý từng subdomain?
-- Có subdomain do tenant, đối tác hoặc người dùng tự tạo không?
-- Có host phục vụ file upload hoặc nội dung HTML không tin cậy không?
-- Có hệ thống legacy dùng cùng cookie name nhưng repository khác không?
-- Các ứng dụng có cùng mức bảo mật và cùng vòng đời release không?
-- Có thể dùng host-only cookie kết hợp OIDC/token exchange thay vì cookie domain-wide không?
+- How many subdomains exist and who manages each subdomain?
+- Are any subdomains user-, partner-, or tenant-created?
+- Do any hosts serve untrusted file uploads or arbitrary HTML content?
+- Do any legacy systems use the same cookie name with a different repository?
+- Do the applications share the same security posture and release lifecycle?
+- Can host-only cookies combined with OIDC/token exchange be used instead of a domain-wide cookie?
 
-`Path` không phải ranh giới bảo mật mạnh. CORS cũng không ngăn một request được gửi tới server; nó chủ yếu kiểm soát việc script đọc response. `SameSite` không đủ để bảo vệ CSRF giữa các subdomain cùng site nếu một sibling subdomain bị kiểm soát. Ứng dụng dùng cookie authentication vẫn cần CSRF token, kiểm tra `Origin`/`Referer` theo chính sách và authorization server-side.
+`Path` is not a strong security boundary. CORS also does not prevent requests from reaching the server; it primarily controls whether scripts can read responses. `SameSite` is not enough to protect against CSRF between same-site subdomains if a sibling subdomain is compromised. Applications using cookie authentication still require CSRF tokens, policy-appropriate `Origin`/`Referer` checks, and server-side authorization.
 
-## 12. Cấu hình Spring Session cho chia sẻ giữa subdomain
+## 12. Configuring Spring Session for Subdomain Sharing
 
-Với ứng dụng Servlet, `DefaultCookieSerializer` cho phép đặt cookie name, Domain, Path, Secure, HttpOnly và SameSite. Ví dụ:
+For Servlet applications, `DefaultCookieSerializer` lets you configure cookie name, Domain, Path, Secure, HttpOnly, and SameSite. Example:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -235,77 +235,77 @@ class SharedSubdomainSessionCookieConfiguration {
 }
 ```
 
-Ví dụ chỉ phù hợp khi các subdomain thuộc cùng ranh giới tin cậy và thực sự cần cùng cookie. Trong production, HTTPS phải được sử dụng; nếu TLS kết thúc tại reverse proxy, cấu hình forwarded headers và cookie serializer phải thống nhất để cookie được phát với thuộc tính đúng.
+This example is only appropriate when subdomains belong to the same trust boundary and genuinely need the same cookie. In production, HTTPS must be used; if TLS terminates at a reverse proxy, forwarded headers and cookie serializer settings must align so cookies are issued with the right attributes.
 
-Nếu không cần chia sẻ qua subdomain, bỏ `setDomainName` để tạo host-only cookie. Có thể dùng cookie prefix `__Host-` với `Secure`, `Path=/` và không có `Domain` để trình duyệt áp dụng ràng buộc host-only chặt hơn. Cookie `__Host-` không thể dùng để chia sẻ cùng một cookie qua sibling subdomain.
+If subdomain sharing is not needed, omit `setDomainName` to produce a host-only cookie. You can use the `__Host-` cookie prefix with `Secure`, `Path=/`, and no `Domain` so the browser enforces stricter host-only binding. A `__Host-` cookie cannot be used to share the same cookie across sibling subdomains.
 
-Với WebFlux, Spring Session dùng `WebSessionIdResolver` và `CookieWebSessionIdResolver`, không dùng trực tiếp Servlet `DefaultCookieSerializer`. Cấu hình cookie phải theo API của reactive stack.
+With WebFlux, Spring Session uses `WebSessionIdResolver` and `CookieWebSessionIdResolver` rather than Servlet `DefaultCookieSerializer` directly. Cookie configuration must follow the reactive stack's API.
 
-## 13. Khi ứng dụng nằm trên các registrable domain khác nhau
+## 13. When Applications Live on Different Registrable Domains
 
-Ví dụ `portal.example.com` và `identity.example.net` là hai site khác nhau. Không có thuộc tính `Domain` nào cho phép portal đặt cookie để trình duyệt gửi tới `identity.example.net`. `SameSite=None` chỉ thay đổi chính sách gửi cookie trong ngữ cảnh cross-site; nó không thay đổi domain sở hữu cookie.
+For example, `portal.example.com` and `identity.example.net` are two different sites. No `Domain` attribute allows the portal to set a cookie for the browser to send to `identity.example.net`. `SameSite=None` only changes cookie sending rules in cross-site contexts; it does not change which domain owns the cookie.
 
-Giải pháp phù hợp thường là OpenID Connect hoặc một giao thức SSO tương đương:
+The appropriate solution is usually OpenID Connect or an equivalent SSO protocol:
 
-1. Người dùng truy cập ứng dụng A và chưa có phiên local.
-2. Ứng dụng A chuyển hướng trình duyệt tới authorization server ở domain xác thực.
-3. Authorization server sử dụng cookie first-party của chính domain đó để nhận diện người dùng.
-4. Sau xác thực, authorization server trả authorization code về callback của ứng dụng A.
-5. Ứng dụng A đổi code ở back channel, xác minh token và tạo session local bằng Spring Session.
-6. Ứng dụng B thực hiện flow tương tự; authorization server nhận diện phiên của nó trong first-party context và cấp code/token riêng cho B.
+1. The user accesses application A without a local session.
+2. Application A redirects the browser to the authorization server on the authentication domain.
+3. The authorization server uses its own domain's first-party cookie to recognize the user.
+4. After authentication, the authorization server returns an authorization code to application A's callback.
+5. Application A exchanges the code on the back channel, validates the token, and creates a local session using Spring Session.
+6. Application B executes a similar flow; the authorization server recognizes its session in a first-party context and issues a separate code/token for B.
 
-Mỗi ứng dụng giữ cookie session host-only của riêng mình. SSO được cung cấp bởi giao thức xác thực và authorization server, không phải bằng cách chia sẻ cookie giữa hai registrable domain.
+Each application keeps its own host-only session cookie. SSO is provided by the authentication protocol and authorization server, not by sharing a cookie across two registrable domains.
 
-Không đưa session ID của ứng dụng A vào URL để chuyển sang B. URL có thể xuất hiện trong browser history, referrer, proxy log và analytics. Dùng authorization code flow với PKCE cho public clients và token exchange/back-channel phù hợp.
+Never place application A's session ID in a URL to pass it to B. URLs can appear in browser history, referrers, proxy logs, and analytics. Use the authorization code flow with PKCE for public clients and appropriate token exchange/back-channel mechanisms.
 
-## 14. Kiểm thử subdomain, site và origin
+## 14. Testing Subdomain, Site, and Origin Behavior
 
-Kiểm thử bằng unit test header `Set-Cookie` chưa đủ. Cần kiểm thử bằng browser cookie jar qua các host thật hoặc môi trường test có domain tương ứng.
+Unit testing `Set-Cookie` headers is not enough. Test with a browser cookie jar across real hosts or a test environment configured with corresponding domains.
 
-Các kịch bản nên có:
+Scenarios to include:
 
-1. **Host-only:** login ở `portal.example.com`; xác nhận cookie không được gửi tới `api.example.com`.
-2. **Parent Domain:** phát `Domain=example.com`; xác nhận cookie được gửi tới các subdomain phù hợp.
-3. **Domain độc lập:** xác nhận cookie của `example.com` không được gửi tới `example.net`.
-4. **Public suffix:** xác nhận trình duyệt từ chối Domain không hợp lệ như public suffix.
-5. **Same-site khác origin:** gọi API từ portal sang api cùng site và xác nhận cần CORS/credentials phù hợp.
-6. **Schemeful same-site:** kiểm thử HTTP subdomain gọi HTTPS subdomain và xác nhận cookie theo SameSite/Secure policy.
-7. **Khác port:** xác nhận cookie không được cô lập theo port dù origin khác nhau.
-8. **SameSite:** kiểm thử Strict, Lax, None với top-level navigation, cross-site POST và iframe.
-9. **Third-party blocking:** bật chính sách chặn cookie bên thứ ba và xác nhận fallback hoạt động.
-10. **Partitioned cookie:** xác nhận cookie partitioned trong hai top-level site không bị nhầm là cùng một session toàn cục.
-11. **CORS:** kiểm tra `credentials: include`, exact allowed origin, allow credentials và preflight.
-12. **CSRF:** kiểm thử request thay đổi trạng thái từ sibling subdomain không tin cậy.
-13. **Repository sharing:** xác nhận hai ứng dụng dùng cùng cookie có thể đọc cùng session attributes được phép từ cùng backend.
-14. **Logout:** logout ở ứng dụng A và xác nhận cách thu hồi/đóng phiên ở ứng dụng B theo thiết kế event hoặc revocation.
+1. **Host-only:** log in at `portal.example.com`; verify the cookie is not sent to `api.example.com`.
+2. **Parent Domain:** issue `Domain=example.com`; verify the cookie is sent to matching subdomains.
+3. **Independent domains:** verify `example.com` cookies are not sent to `example.net`.
+4. **Public suffix:** verify browsers reject an invalid `Domain` such as a public suffix.
+5. **Same-site cross-origin:** call the API from the portal on the same site and verify matching CORS/credentials are required.
+6. **Schemeful same-site:** test an HTTP subdomain calling an HTTPS subdomain and verify cookie handling under SameSite/Secure policies.
+7. **Different ports:** verify cookies are not isolated by port despite differing origins.
+8. **SameSite:** test Strict, Lax, and None with top-level navigation, cross-site POST, and iframes.
+9. **Third-party blocking:** enable third-party cookie blocking and verify fallbacks work.
+10. **Partitioned cookie:** verify partitioned cookies across two top-level sites are not mistaken for a single global session.
+11. **CORS:** test `credentials: include`, exact allowed origin, allow credentials, and preflight.
+12. **CSRF:** test state-changing requests originating from an untrusted sibling subdomain.
+13. **Repository sharing:** verify two applications using the same cookie can read the permitted shared session attributes from the same backend.
+14. **Logout:** log out at application A and verify session revocation/closure in application B per the event or revocation design.
 
-Kiểm thử trên các browser/version được hỗ trợ vì chính sách third-party cookie và partitioning có thể thay đổi. Dùng tài khoản giả, domain test và cookie jar riêng; không đưa cookie production vào test report.
+Test across supported browsers/versions because third-party cookie and partitioning policies evolve. Use dummy accounts, test domains, and isolated cookie jars; never place production cookies in test reports.
 
-## 15. Lỗi thường gặp và cách xử lý
+## 15. Common Issues and Troubleshooting
 
-| Hiện tượng | Nguyên nhân có thể | Hướng kiểm tra |
+| Symptom | Possible cause | Investigation steps |
 |---|---|---|
-| Subdomain sibling không nhận cookie | Cookie host-only hoặc Domain chỉ là subdomain phát hành | Kiểm tra `Set-Cookie` và Domain attribute |
-| Cookie không đi qua hai domain độc lập | Domain attribute không thể vượt registrable-domain boundary | Dùng OIDC/SSO thay vì cố mở rộng Domain |
-| SameSite=None nhưng iframe vẫn không có cookie | Browser chặn third-party cookie hoặc partitioning | Kiểm tra browser policy và thiết kế top-level redirect/fallback |
-| Cùng site nhưng JavaScript không đọc được API response | Hai subdomain khác origin và CORS chưa đúng | Cấu hình exact origin, credentials và preflight |
-| Cookie không được gửi giữa HTTP và HTTPS subdomain | Schemeful same-site và/hoặc Secure attribute | Chuẩn hóa HTTPS và kiểm tra SameSite/Secure |
-| Cookie gửi tới mọi subdomain ngoài dự kiến | Domain-wide cookie quá rộng | Chuyển host-only hoặc thu hẹp domain architecture |
-| App B nhận cookie nhưng không tìm thấy session | Repository/namespace khác nhau hoặc serializer không tương thích | So sánh session store và serializer của hai app |
-| CSRF từ sibling subdomain vẫn thành công | Cùng site nên SameSite không chặn request; thiếu CSRF/Origin validation | Bổ sung CSRF token và kiểm tra Origin theo allowlist |
-| Port khác nhưng vẫn nhận cùng cookie | Cookie không được phân vùng theo port | Dùng hostname riêng nếu cần cô lập |
-| Cookie cũ vẫn được gửi sau thay đổi | Cookie name giống nhau nhưng scope cũ chưa được xóa đúng | Hết hạn cookie với đúng Domain và Path cũ |
+| Sibling subdomain does not receive cookie | Cookie is host-only or Domain is restricted to issuing subdomain | Inspect `Set-Cookie` and the Domain attribute |
+| Cookie does not cross two independent domains | Domain attribute cannot cross registrable-domain boundaries | Use OIDC/SSO instead of trying to widen Domain |
+| `SameSite=None` yet iframe still lacks cookie | Browser blocks third-party cookies or applies partitioning | Check browser policy and design a top-level redirect/fallback |
+| Same site yet JavaScript cannot read API response | Subdomains are cross-origin and CORS is misconfigured | Configure exact origin, credentials, and preflight |
+| Cookie not sent between HTTP and HTTPS subdomains | Schemeful same-site and/or Secure attribute | Standardize on HTTPS and inspect SameSite/Secure |
+| Cookie sent to unexpected subdomains | Domain-wide cookie scope is too broad | Switch to host-only or tighten domain architecture |
+| App B receives cookie but cannot find session | Different repository/namespace or incompatible serializer | Compare both apps' session stores and serializers |
+| CSRF from sibling subdomain succeeds | Same-site means SameSite does not block it; missing CSRF/Origin validation | Add CSRF tokens and allowlist-based Origin checks |
+| Different ports still receive the same cookie | Cookies are not partitioned by port | Use distinct hostnames if isolation is needed |
+| Old cookie still sent after changes | Same cookie name, old scope not cleared properly | Expire the cookie using the exact old Domain and Path |
 
-## 16. Nguyên tắc triển khai
+## 16. Implementation Guidelines
 
-- Host, cookie domain, site và origin là các khái niệm khác nhau; xác định đúng loại ranh giới trước khi cấu hình.
-- Site hiện đại có tính tới scheme và registrable domain; origin gồm scheme, host và port.
-- Host-only cookie chỉ được gửi tới host phát hành; `Domain=example.com` có thể mở rộng tới subdomain phù hợp.
-- Không thể dùng Domain hoặc `SameSite=None` để chia sẻ cookie giữa các registrable domain độc lập.
-- Cookie không được cô lập theo port; Path chỉ lọc đường dẫn và không phải ranh giới bảo mật.
-- SameSite, Secure, third-party cookie policy và partitioning đều có thể ngăn cookie được gửi dù Domain/Path khớp.
-- Hai subdomain cùng site vẫn có thể khác origin; cross-origin fetch cần credentials và CORS policy chính xác.
-- Chia sẻ cookie chỉ chia sẻ session ID; các ứng dụng còn phải dùng chung repository, namespace, serializer và timeout tương thích.
-- Domain-wide cookie mở rộng bearer credential tới nhiều subdomain; chỉ dùng trong cùng ranh giới tin cậy và vẫn cần CSRF protection.
-- Với các site khác nhau, dùng OIDC/SSO và session local thay vì cố chia sẻ cookie.
-- Kiểm thử bằng browser cookie jar trên nhiều host, scheme, origin, iframe, CORS, logout và browser privacy settings.
+- Host, cookie domain, site, and origin are distinct concepts; identify the right boundary before configuring.
+- Modern sites account for both scheme and registrable domain; origins comprise scheme, host, and port.
+- Host-only cookies are sent only to the issuing host; `Domain=example.com` can expand to matching subdomains.
+- Neither `Domain` nor `SameSite=None` can share cookies across independent registrable domains.
+- Cookies are not isolated by port; `Path` only filters paths and is not a security boundary.
+- `SameSite`, `Secure`, third-party cookie policies, and partitioning can all prevent a cookie from being sent even when Domain/Path match.
+- Two same-site subdomains can still be cross-origin; cross-origin fetches require credentials and exact CORS policies.
+- Sharing a cookie only shares the session ID; applications must also share a compatible repository, namespace, serializer, and timeout.
+- Domain-wide cookies expose a bearer credential across multiple subdomains; use only within the same trust boundary and keep CSRF protection enabled.
+- Across different sites, use OIDC/SSO and local sessions rather than attempting to share cookies.
+- Test using a browser cookie jar across multiple hosts, schemes, origins, iframes, CORS, logout, and browser privacy settings.

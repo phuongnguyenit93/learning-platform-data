@@ -1,35 +1,35 @@
-# Code on demand
+# Code on Demand
 
-**Code on demand** (gửi mã theo yêu cầu) là một ràng buộc tùy chọn trong kiến trúc REST. Server có thể chuyển mã thực thi tới client để bổ sung khả năng cho client tại thời điểm chạy. Trình duyệt tải một JavaScript module từ server rồi thực thi module đó là ví dụ quen thuộc. Thay vì phải đóng gói mọi hành vi vào ứng dụng client ngay từ đầu, client có thể nhận thêm một phần hành vi khi cần.
+**Code on demand** is an optional constraint in the REST architecture. The server can transfer executable code to the client to extend client capabilities at runtime. A browser downloading a JavaScript module from a server and executing that module is a familiar example. Instead of packaging all behavior into the client application upfront, the client can receive additional behavior when needed.
 
-Trong module Spring HATEOAS, cần hiểu code on demand cùng với hypermedia: liên kết có thể giúp client khám phá một tài nguyên chứa mã, nhưng liên kết và mã thực thi là hai thứ khác nhau. Spring HATEOAS hỗ trợ tạo representation và link; nó không tự tải, xác minh hay thực thi mã trên client.
+In the Spring HATEOAS module, code on demand should be understood alongside hypermedia: links can help clients discover a resource containing code, but links and executable code are two distinct things. Spring HATEOAS helps build representations and links; it does not download, verify, or execute code on the client itself.
 
-## Vị trí của code on demand trong REST
+## Role of code on demand in REST
 
-REST được mô tả bằng một tập hợp ràng buộc kiến trúc. Các ràng buộc thường được nhắc đến gồm client-server, stateless, cache, uniform interface, layered system và code on demand. Năm ràng buộc đầu tạo nên nền tảng của phong cách REST; **code on demand là tùy chọn**. Một API có thể tuân theo REST mà không gửi chương trình thực thi cho client.
+REST is described by a set of architectural constraints. The commonly cited constraints are client-server, stateless, cacheable, uniform interface, layered system, and code on demand. The first five form the foundation of the REST style; **code on demand is optional**. An API can conform to REST without sending executable programs to clients.
 
-Code on demand cho phép server mở rộng chức năng của client bằng cách gửi mã mà môi trường client có thể chạy, chẳng hạn JavaScript trong trình duyệt. Cách này có thể giảm lượng logic phải cài đặt sẵn trong client và cho phép bổ sung hành vi mà không cần phát hành lại toàn bộ ứng dụng client. Đổi lại, client phải tin tưởng nguồn mã, hỗ trợ môi trường thực thi tương ứng và chấp nhận những hệ quả về bảo mật, hiệu năng cũng như khả năng tương thích.
+Code on demand enables the server to extend client functionality by sending code that the client's environment can run, such as JavaScript in a browser. This approach can reduce the amount of logic pre-installed in the client and allow adding behavior without re-releasing the entire client application. In return, the client must trust the code source, support the corresponding execution environment, and accept the implications for security, performance, and compatibility.
 
-Không nên nhầm code on demand với **HATEOAS**. HATEOAS yêu cầu client điều hướng trạng thái ứng dụng thông qua các điều khiển hypermedia trong representation. Code on demand cho phép server gửi thêm mã để client thực thi. Một API có thể cung cấp link HATEOAS mà không gửi mã; ngược lại, một trang web có thể tải JavaScript mà không thiết kế API theo HATEOAS.
+Do not confuse code on demand with **HATEOAS**. HATEOAS requires clients to navigate application state through hypermedia controls in representations. Code on demand allows the server to send additional code for the client to execute. An API can provide HATEOAS links without sending code; conversely, a web page can load JavaScript without designing its API according to HATEOAS.
 
-## Luồng hoạt động
+## How the flow works
 
-Một luồng đơn giản có thể diễn ra như sau:
+A simple flow can unfold as follows:
 
-1. Client gửi request lấy tài nguyên, ví dụ một đơn hàng.
-2. Server trả representation của đơn hàng, kèm dữ liệu và các link hypermedia.
-3. Nếu client nhận ra một relation dùng để khám phá module client, nó đọc `href` và metadata của link.
-4. Client kiểm tra nguồn mã có nằm trong danh sách tin cậy và loại nội dung có được hỗ trợ hay không.
-5. Client tải module, kiểm tra response và thực thi theo chính sách của ứng dụng.
-6. Module mở rộng giao diện hoặc hành vi client; khi cần truy cập dữ liệu, nó tiếp tục dùng API và các link được công bố.
+1. The client sends a request to fetch a resource, such as an order.
+2. The server returns the order representation, containing data and hypermedia links.
+3. If the client recognizes a relation used to discover a client module, it reads the link's `href` and metadata.
+4. The client checks whether the code origin is on its trusted list and whether the content type is supported.
+5. The client downloads the module, inspects the response, and executes it according to the application's policy.
+6. The module extends the client UI or behavior; when it needs to access data, it continues using the API and published links.
 
-Điểm quyết định nằm ở client: client phải hiểu relation, hỗ trợ media type và có chính sách cho phép thực thi mã. Việc server gửi một link không buộc client phải tải hoặc chạy tài nguyên đích.
+The decision point rests with the client: the client must understand the relation, support the media type, and have a policy permitting code execution. The server emitting a link does not force the client to download or run the target resource.
 
-## Ví dụ với Spring HATEOAS và JavaScript module
+## Example with Spring HATEOAS and a JavaScript module
 
-Giả sử API trả về đơn hàng và công bố thêm một module JavaScript có thể hiển thị tiện ích cho màn hình đơn hàng. Ứng dụng quy ước relation URI `https://api.example.com/rels/client-module` để chỉ link tới module này. Đây là relation do API định nghĩa; client phải biết ý nghĩa của nó qua hợp đồng API và server cần giữ ý nghĩa của relation ổn định.
+Suppose an API returns an order and also advertises a JavaScript module capable of rendering a widget for the order screen. The application establishes the relation URI `https://api.example.com/rels/client-module` to point to this module. This is an API-defined relation; the client must know its meaning via the API contract and the server must keep the relation's semantics stable.
 
-Controller có thể cung cấp module như một tài nguyên riêng:
+A controller can serve the module as a separate resource:
 
 ```java
 import org.springframework.core.io.ClassPathResource;
@@ -54,9 +54,9 @@ class ClientModuleController {
 }
 ```
 
-Ví dụ giả định file `client-modules/order-panel.js` nằm trong `src/main/resources`. Trong ứng dụng thực tế, có thể dùng cơ chế static resource của Spring Boot hoặc một máy chủ tài nguyên tĩnh để phục vụ module. Điều quan trọng là server trả đúng nội dung mã và media type phù hợp.
+The example assumes `client-modules/order-panel.js` resides under `src/main/resources`. In a real application, you can use Spring Boot's static resource handling or a static asset server to serve the module. What matters is that the server returns the correct code content and appropriate media type.
 
-Controller tài nguyên đơn hàng có thể gắn link tới module vào representation:
+The order resource controller can attach a link to the module in its representation:
 
 ```java
 import static org.springframework.hateoas.server.mvc.WebMvcLinkBuilder.linkTo;
@@ -78,9 +78,9 @@ EntityModel<Order> toModel(Order order) {
 }
 ```
 
-Đây là một phương thức minh họa có thể đặt trong controller hoặc assembler; `Order`, `OrderController` và phần truy xuất dữ liệu thuộc ứng dụng. `withRel(...)` gắn relation URI đã quy ước cho link, còn `withType("text/javascript")` cung cấp gợi ý về loại nội dung đích. `type` chỉ là metadata của link, không phải chỉ thị bắt buộc trình duyệt thực thi mã.
+This is an illustrative method that can live in a controller or assembler; `Order`, `OrderController`, and data access belong to the application. `withRel(...)` attaches the agreed relation URI to the link, while `withType("text/javascript")` provides a hint about the target content type. `type` is only link metadata, not a directive forcing the browser to execute code.
 
-Với HAL JSON, một representation minh họa có thể trông như sau:
+With HAL JSON, an illustrative representation might look like this:
 
 ```json
 {
@@ -98,7 +98,7 @@ Với HAL JSON, một representation minh họa có thể trông như sau:
 }
 ```
 
-Client có thể nhận ra relation URI `https://api.example.com/rels/client-module` và tải module. Ví dụ sau minh họa kiểm tra origin trước khi import:
+The client can recognize the relation URI `https://api.example.com/rels/client-module` and load the module. The following example demonstrates checking the origin before importing:
 
 ```javascript
 const response = await fetch("https://api.example.com/orders/42", {
@@ -106,7 +106,7 @@ const response = await fetch("https://api.example.com/orders/42", {
 });
 
 if (!response.ok) {
-  throw new Error(`Không thể tải đơn hàng: ${response.status}`);
+  throw new Error(`Failed to load order: ${response.status}`);
 }
 
 const order = await response.json();
@@ -117,7 +117,7 @@ if (moduleLink?.type === "text/javascript") {
   const trustedOrigins = new Set(["https://api.example.com"]);
 
   if (!trustedOrigins.has(moduleUrl.origin)) {
-    throw new Error("Nguồn module không được tin cậy");
+    throw new Error("Untrusted module origin");
   }
 
   const orderPanel = await import(moduleUrl.href);
@@ -125,7 +125,7 @@ if (moduleLink?.type === "text/javascript") {
 }
 ```
 
-Module được tải có thể xuất hàm cài đặt giao diện:
+The downloaded module can export a UI installation function:
 
 ```javascript
 export function installOrderPanel(order) {
@@ -133,39 +133,39 @@ export function installOrderPanel(order) {
   if (!panel) return;
 
   const message = document.createElement("p");
-  message.textContent = `Đơn hàng ${order.id}: ${order.status}`;
+  message.textContent = `Order ${order.id}: ${order.status}`;
   panel.replaceChildren(message);
 }
 ```
 
-Đoạn mã client chỉ là ví dụ khái niệm. Ứng dụng cần có phần tử `#order-panel`, xử lý lỗi mạng và kiểm soát phiên bản module. Khi import module từ origin khác, trình duyệt còn áp dụng quy tắc CORS cho JavaScript module và chính sách Content Security Policy của trang. Việc kiểm tra origin trong ví dụ là một lớp allowlist cơ bản, không thay thế quy trình phát hành và kiểm duyệt mã.
+The client snippet is only a conceptual example. An application needs the `#order-panel` element, network error handling, and module version control. When importing modules from another origin, browsers also enforce CORS rules for JavaScript modules and the page's Content Security Policy. The origin check in the example is a basic allowlist layer, not a replacement for code release and review processes.
 
-## Lợi ích và giới hạn
+## Benefits and limitations
 
-Code on demand có thể đem lại một số lợi ích:
+Code on demand can offer several benefits:
 
-- **Mở rộng client:** server cung cấp thêm hành vi cho những client có khả năng hỗ trợ mà không cần đóng gói tất cả chức năng vào bản cài đặt ban đầu.
-- **Tải theo nhu cầu:** client chỉ tải module khi representation và trạng thái hiện tại cho thấy module có ích.
-- **Tách dữ liệu và hành vi:** API có thể tiếp tục trả dữ liệu tài nguyên, trong khi phần mã giao diện hoặc xử lý bổ sung được phân phối như một tài nguyên riêng.
+- **Client extensibility:** the server provides additional behavior to capable clients without bundling every feature into the initial installation.
+- **On-demand loading:** clients only download a module when the representation and current state indicate the module is useful.
+- **Separation of data and behavior:** the API can keep returning resource data, while UI or supplementary processing code is distributed as a separate resource.
 
-Tuy nhiên, cơ chế này cũng có giới hạn:
+However, this mechanism also has limitations:
 
-- Client phải có runtime tương thích với ngôn ngữ và phiên bản module.
-- Mã tải về có thể tăng thời gian tải, chi phí mạng và độ phức tạp khi debug.
-- Client phải tin tưởng server phát hành mã. Một module độc hại có thể thực thi với quyền của trang, đọc dữ liệu mà trang truy cập được hoặc gửi request thay mặt người dùng.
-- Hai phía cần quản lý tương thích giữa module, dữ liệu representation và các endpoint mà module gọi.
-- Không phải mọi client REST đều có khả năng hoặc chính sách cho phép thực thi mã được tải về; client chỉ đọc dữ liệu có thể bỏ qua relation này.
+- The client must have a runtime compatible with the module's language and version.
+- Downloaded code can increase load time, network cost, and debugging complexity.
+- The client must trust the server publishing the code. A malicious module can execute with the page's privileges, read data accessible to the page, or send requests on behalf of the user.
+- Both sides must manage compatibility between the module, representation data, and the endpoints the module calls.
+- Not every REST client has the capability or policy permitting execution of downloaded code; data-only clients can ignore this relation.
 
-## Nguyên tắc bảo mật và vận hành
+## Security and operational principles
 
-Chỉ phân phối mã từ nguồn đã được tổ chức tin cậy và qua quy trình review, kiểm thử, phát hành. Với trình duyệt, nên dùng HTTPS, giới hạn origin được phép tải script, cấu hình Content Security Policy phù hợp và tránh nạp module từ URL tùy ý do dữ liệu đầu vào cung cấp. Không dùng `eval` hoặc cơ chế thực thi chuỗi tùy tiện để chạy nội dung từ response.
+Only distribute code from sources trusted by the organization and vetted through review, testing, and release pipelines. For browsers, use HTTPS, restrict origins allowed to load scripts, configure an appropriate Content Security Policy, and avoid loading modules from arbitrary URLs supplied by input data. Never use `eval` or arbitrary string-execution mechanisms to run content from responses.
 
-Mã module chạy trong môi trường client và có thể có quyền tương đương mã ứng dụng cùng trang. Vì vậy, không đặt bí mật hoặc thông tin xác thực đặc quyền trong module; không coi việc ẩn một link là cơ chế phân quyền; và vẫn phải xác thực, phân quyền mọi request API ở server. Nếu cần chạy mã không đáng tin cậy, hãy xem xét một môi trường cô lập phù hợp thay vì import trực tiếp vào ứng dụng chính.
+Module code runs in the client environment and may share the same privileges as application code on the page. Therefore, do not place secrets or privileged credentials inside modules; do not treat hiding a link as an authorization mechanism; and always authenticate and authorize every API request on the server. If untrusted code must be executed, consider an appropriate isolation environment rather than importing directly into the main application.
 
-Nên version hóa URL module hoặc có chiến lược cache rõ ràng để tránh client dùng mã cũ với hợp đồng API mới. Server cần công bố loại nội dung chính xác; client cần xử lý trường hợp link vắng mặt, module không tải được hoặc phiên bản không tương thích. Link hypermedia giúp khám phá tài nguyên, nhưng không loại bỏ nhu cầu quản lý vòng đời mã.
+Version module URLs or maintain a clear cache strategy to avoid clients running stale code against a newer API contract. The server must advertise accurate content types; the client must handle cases where the link is absent, the module fails to load, or versions are incompatible. Hypermedia links help discover resources, but they do not eliminate the need for code lifecycle management.
 
-## Khi nào nên dùng?
+## When should it be used?
 
-Code on demand phù hợp khi client có runtime đáng tin cậy, nhu cầu mở rộng hành vi rõ ràng và lợi ích của việc phân phối module theo nhu cầu lớn hơn chi phí bảo mật, vận hành và tương thích. Một ví dụ thường gặp là ứng dụng web tải module giao diện theo từng khu vực chức năng.
+Code on demand fits when clients have a reliable runtime, a clear need to extend behavior, and the benefits of on-demand module distribution outweigh security, operational, and compatibility costs. A common example is a web application loading UI modules per functional area.
 
-Với một REST API Spring HATEOAS thông thường, việc trả `EntityModel`, `CollectionModel`, HAL và các link tới tài nguyên thường đã đủ để client điều hướng và thao tác. Chỉ nên thêm link tới mã thực thi khi thực sự cần gửi hành vi cho client. Hãy nhớ ba điểm: code on demand là tùy chọn của REST; hypermedia link có thể giúp khám phá module nhưng không tự thực thi module; và quyết định tải, tin cậy, chạy mã luôn cần nằm trong chính sách có chủ đích của client.
+For a typical Spring HATEOAS REST API, returning `EntityModel`, `CollectionModel`, HAL, and links to resources is usually sufficient for clients to navigate and act. Only add links to executable code when sending behavior to the client is genuinely needed. Keep three points in mind: code on demand is optional in REST; hypermedia links can help discover modules but do not execute them automatically; and the decision to download, trust, and run code must always sit within an intentional client policy.

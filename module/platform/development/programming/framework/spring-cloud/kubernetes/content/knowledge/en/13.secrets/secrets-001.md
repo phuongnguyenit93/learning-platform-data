@@ -1,40 +1,40 @@
-# Secret và ranh giới bảo vệ thông tin nhạy cảm
+# Secret and the Boundaries for Protecting Sensitive Information
 
-Trong chương **Secret** của **SPRING_CLOUD_KUBERNETES**, cần hiểu Secret như một cơ chế phân phối dữ liệu nhạy cảm có kiểm soát. Nó giúp tách mật khẩu, token và khóa riêng khỏi cấu hình thông thường, nhưng không tự bảo vệ dữ liệu trước mọi người dùng, workload hoặc công cụ vận hành.
+In the **Secret** chapter of **SPRING_CLOUD_KUBERNETES**, Secret should be understood as a mechanism for controlled distribution of sensitive data. It helps separate passwords, tokens, and private keys from regular configuration, but it does not automatically protect data from every user, workload, or operational tool.
 
-Một hệ thống chỉ được bảo vệ khi quyền trên Kubernetes, cách đưa dữ liệu vào ứng dụng Spring, việc ghi log và vòng đời thông tin xác thực cùng được thiết kế đúng. Bật Secret trong Spring Cloud Kubernetes không thay thế RBAC; đưa Secret vào volume cũng không ngăn tiến trình đã đọc nó làm lộ giá trị.
+A system is only protected when Kubernetes permissions, how data is delivered to the Spring application, logging, and credential lifecycles are all designed properly. Enabling Secret in Spring Cloud Kubernetes does not replace RBAC; mounting a Secret into a volume also does not prevent a process that has read it from leaking the value.
 
-Bài học này xây dựng ranh giới trách nhiệm đó để bạn chọn đúng cơ chế nạp, chỉ bật các tính năng Kubernetes cần dùng và kiểm tra sức khỏe ứng dụng mà không công khai bí mật.
+This lesson establishes those responsibility boundaries so you can choose the right loading mechanism, enable only the Kubernetes features you need, and check application health without exposing secrets.
 
-## 1. Secret giải quyết vấn đề nào?
+## 1. What Problem Does Secret Solve?
 
-Secret là đối tượng Kubernetes có namespace, dùng để chứa dữ liệu cần kiểm soát truy cập như:
+A Secret is a namespaced Kubernetes object used to hold data that requires access control, such as:
 
-- Mật khẩu tài khoản cơ sở dữ liệu.
-- API token của nhà cung cấp thanh toán hoặc email.
-- Khóa riêng dùng cho TLS hoặc ký dữ liệu.
-- Thông tin xác thực tới registry hoặc hệ thống khác, tùy loại Secret.
+- Database account passwords.
+- API tokens for payment or email providers.
+- Private keys used for TLS or data signing.
+- Credentials for registries or other systems, depending on the Secret type.
 
-Một ứng dụng có thể nhận dữ liệu Secret qua volume, biến môi trường hoặc Kubernetes API. Lựa chọn này ảnh hưởng đến quyền cần cấp, các vị trí dữ liệu xuất hiện và cách cập nhật khi bí mật được xoay vòng.
+An application can receive Secret data via a volume, environment variables, or the Kubernetes API. This choice affects the permissions that must be granted, the places where the data appears, and how updates are handled when secrets are rotated.
 
-Secret đem lại một đối tượng và giao diện riêng để áp dụng chính sách. Nó không phải lời cam kết rằng giá trị đã được mã hóa ở mọi nơi hoặc chỉ ứng dụng chính mới có thể đọc.
+Secret provides a dedicated object and interface for applying policies. It is not a guarantee that values are encrypted everywhere or that only the primary application can read them.
 
-### Phân loại dựa trên nội dung
+### Classification Based on Content
 
-| Giá trị | Nguồn thường phù hợp | Lưu ý |
+| Value | Typically Appropriate Source | Notes |
 | --- | --- | --- |
-| Timeout, giới hạn kết nối, cờ tính năng không nhạy cảm | ConfigMap hoặc cấu hình đóng gói | Không cần quyền Secret chỉ để dùng các tham số này |
-| URL dịch vụ không có thông tin xác thực | ConfigMap, nếu chính sách cho phép | URL vẫn có thể chứa thông tin hạ tầng cần hạn chế |
-| URL có password hoặc token trong query string | Secret hoặc tách phần bí mật | Không coi toàn bộ URL là công khai chỉ vì khóa có tên `url` |
-| Mật khẩu và access token | Secret hoặc hệ thống quản lý bí mật phù hợp | Cần quản lý cả cấp phát, hạn dùng và thu hồi |
-| Khóa riêng | Secret hoặc cơ chế quản lý khóa phù hợp | Không nhầm với chứng thư hoặc khóa công khai |
-| Dữ liệu nghiệp vụ nhạy cảm của khách hàng | Kho dữ liệu nghiệp vụ có kiểm soát | Secret không phải cơ sở dữ liệu cho toàn bộ dữ liệu nhạy cảm |
+| Timeouts, connection limits, non-sensitive feature flags | ConfigMap or packaged configuration | Secret permissions are not needed just to use these parameters |
+| Service URLs without credentials | ConfigMap, if policy allows | URLs can still contain infrastructure details that need restriction |
+| URLs with passwords or tokens in the query string | Secret or split out the secret part | Do not treat the entire URL as public just because the key is named `url` |
+| Passwords and access tokens | Secret or an appropriate secret management system | Issuance, expiration, and revocation also need to be managed |
+| Private keys | Secret or an appropriate key management mechanism | Do not confuse with certificates or public keys |
+| Sensitive customer business data | Access-controlled business data store | Secret is not a database for all sensitive data |
 
-Tên khóa không quyết định mức độ nhạy cảm. Một khóa tên `config` vẫn có thể chứa mật khẩu; một đối tượng tên `public-settings` vẫn có thể bị dùng sai để lưu token.
+A key's name does not determine its sensitivity level. A key named `config` can still contain a password; an object named `public-settings` can still be misused to store tokens.
 
-## 2. Base64 không phải ranh giới bảo mật
+## 2. Base64 Is Not a Security Boundary
 
-Ví dụ một Secret minh họa:
+An illustrative Secret example:
 
 ```yaml
 apiVersion: v1
@@ -47,68 +47,68 @@ stringData:
   payment.api-token: "REPLACE_WITH_TRAINING_TOKEN"
 ```
 
-Giá trị là chỗ giữ để đọc ví dụ, không phải token dùng trong triển khai. Không thay nó bằng thông tin xác thực thật rồi commit manifest vào repository.
+The value is a placeholder for reading the example, not a token used in deployment. Do not replace it with real credentials and commit the manifest to a repository.
 
-Hai trường dữ liệu có vai trò khác nhau:
+The two data fields serve different roles:
 
-| Trường | Cách biểu diễn đầu vào | Ý nghĩa bảo mật |
+| Field | Input Representation | Security Meaning |
 | --- | --- | --- |
-| `data` | Giá trị được biểu diễn bằng base64 | Người đọc được giá trị có thể giải mã biểu diễn này |
-| `stringData` | Chuỗi rõ thuận tiện khi tạo hoặc cập nhật | Không làm dữ liệu bí mật hơn; cần bảo vệ manifest và đường truyền |
+| `data` | Base64-encoded values | Anyone who can read the value can decode this representation |
+| `stringData` | Plaintext strings convenient when creating or updating | Does not make data more secret; manifests and transport still need protection |
 
-Kubernetes chuyển dữ liệu chuỗi được gửi qua `stringData` sang dạng dữ liệu của Secret. Cả hai cách đều không biến manifest chứa giá trị thật thành một tài liệu an toàn để chia sẻ.
+Kubernetes converts string data submitted via `stringData` into the Secret's data format. Neither approach turns a manifest containing real values into a safe document to share.
 
-`type: Opaque` mô tả loại dữ liệu Secret tổng quát; nó không phải lựa chọn thuật toán mã hóa.
+`type: Opaque` describes the generic Secret data type; it is not a choice of encryption algorithm.
 
-Cần phân biệt:
+Distinguish between:
 
-- **Base64**: cách biểu diễn dữ liệu có thể đảo ngược.
-- **Mã hóa khi truyền**: bảo vệ đường truyền theo cơ chế và cấu hình được sử dụng.
-- **Mã hóa khi lưu trữ**: bảo vệ dữ liệu lưu ở lớp lưu trữ theo cấu hình cluster.
-- **Kiểm soát truy cập**: quyết định danh tính nào được phép lấy hoặc sử dụng giá trị.
+- **Base64**: a reversible data representation.
+- **Encryption in transit**: protects the transport channel according to the mechanism and configuration in use.
+- **Encryption at rest**: protects data stored in the storage layer according to cluster configuration.
+- **Access control**: determines which identities are allowed to retrieve or use the value.
 
-Mã hóa khi lưu trữ không chặn một danh tính đã được API cho phép đọc Secret. Khi đọc hợp lệ, bên nhận cần được cung cấp giá trị có thể sử dụng.
+Encryption at rest does not block an identity that has already been permitted by the API to read the Secret. On a legitimate read, the recipient must be given a usable value.
 
-Không suy ra trạng thái mã hóa khi lưu trữ chỉ từ việc đối tượng có `kind: Secret`. Cần biết cấu hình thực tế của cluster, cách bảo vệ khóa mã hóa và các bản sao lưu liên quan.
+Do not infer encryption-at-rest status merely from an object having `kind: Secret`. You need to know the actual cluster configuration, how encryption keys are protected, and the associated backups.
 
-## 3. Xác định các ranh giới mà bí mật đi qua
+## 3. Identify the Boundaries a Secret Crosses
 
-Một đường đi thường gặp:
+A common path:
 
 ```text
-Hệ thống cấp phát thông tin xác thực
-    -> quy trình triển khai hoặc đồng bộ
+Credential issuance system
+    -> deployment or synchronization pipeline
     -> Kubernetes Secret
-    -> Kubernetes API hoặc volume hoặc môi trường container
-    -> tiến trình Spring
-    -> client gọi tài nguyên đích
+    -> Kubernetes API or volume or container environment
+    -> Spring process
+    -> client calling the target resource
 ```
 
-Tại mỗi mũi tên, cần biết ai được phép truy cập và dữ liệu có bị sao chép ra nơi khác không.
+At each arrow, you must know who is allowed access and whether data is copied elsewhere.
 
-| Ranh giới | Chủ thể cần xem xét | Nguy cơ cần kiểm soát |
+| Boundary | Subjects to Consider | Risks to Control |
 | --- | --- | --- |
-| Cấp phát | Quản trị viên, pipeline, hệ thống quản lý bí mật | Token quá rộng quyền, không có hạn dùng hoặc không thể thu hồi |
-| Lưu trong Kubernetes | Danh tính API, quản trị cluster, hệ thống sao lưu | Đọc ngoài nhu cầu, truy cập bản lưu hoặc khóa bảo vệ |
-| Đưa vào Pod | Người tạo Pod, cấu hình volume, quyền truy cập container | Workload không được phép vẫn có đường nhận bí mật |
-| Dùng trong ứng dụng | Mã ứng dụng, thư viện, công cụ chẩn đoán | Log, exception, dump hoặc endpoint làm lộ giá trị |
-| Gọi dịch vụ ngoài | Client và hệ thống đích | Lộ qua URL, header được log, kênh truyền hoặc tài khoản bị lạm dụng |
-| Hết vòng đời | Quy trình rotation và thu hồi | Giá trị cũ vẫn dùng được dù Secret đã bị thay hoặc xóa |
+| Issuance | Administrators, pipelines, secret management systems | Over-privileged tokens, no expiration, or inability to revoke |
+| Storage in Kubernetes | API identities, cluster admins, backup systems | Reading beyond need, accessing backups or protection keys |
+| Injection into Pod | Pod creators, volume configuration, container access | Unauthorized workloads still have a path to receive the secret |
+| In-application use | Application code, libraries, diagnostic tools | Logs, exceptions, dumps, or endpoints leaking values |
+| Calling external services | Client and target system | Leakage via URLs, logged headers, transport channels, or abused accounts |
+| End of lifecycle | Rotation and revocation procedures | Old values remain usable even after the Secret is replaced or deleted |
 
-Một Secret có RBAC chặt nhưng bị in vào log vẫn vượt qua ranh giới ứng dụng. Một Secret được mã hóa khi lưu nhưng cho mọi workload đọc vẫn có phạm vi truy cập quá rộng.
+A Secret with strict RBAC that is still printed to logs crosses the application boundary. A Secret encrypted at rest but readable by every workload still has an overly broad access scope.
 
-## 4. Ai đọc được Secret qua Kubernetes API?
+## 4. Who Can Read a Secret via the Kubernetes API?
 
-RBAC cần xét cả tài nguyên, thao tác và phạm vi namespace.
+RBAC must consider the resource, verbs, and namespace scope.
 
-- `get` cho phép lấy đối tượng theo yêu cầu tương ứng.
-- `list` Secret có thể trả về nội dung của nhiều Secret trong phạm vi được phép, không chỉ danh sách tên.
-- `watch` có thể nhận các sự kiện kèm dữ liệu đối tượng theo quyền và yêu cầu tương ứng.
-- Quyền đọc ở nhiều namespace hoặc toàn cluster mở rộng phạm vi ảnh hưởng.
+- `get` allows retrieving an object according to the corresponding request.
+- `list` on Secrets can return the contents of multiple Secrets within the permitted scope, not just a list of names.
+- `watch` can receive events accompanied by object data according to the corresponding permissions and requests.
+- Read permissions across multiple namespaces or cluster-wide expand the blast radius.
 
-Không cấp `list` tất cả Secret chỉ để xem một token cụ thể có tồn tại hay không.
+Do not grant `list` on all Secrets just to check whether a specific token exists.
 
-Một chính sách hẹp cho client chỉ cần lấy một Secret theo tên có thể được biểu diễn bằng:
+A narrow policy for a client that only needs to retrieve one Secret by name can be expressed as:
 
 ```yaml
 apiVersion: rbac.authorization.k8s.io/v1
@@ -123,7 +123,7 @@ rules:
     verbs: ["get"]
 ```
 
-Role chưa có tác dụng với ServiceAccount nếu chưa được gắn qua RoleBinding. Ví dụ, với ServiceAccount `checkout-service` đã được tạo:
+A Role has no effect on a ServiceAccount unless attached via a RoleBinding. For example, with the `checkout-service` ServiceAccount already created:
 
 ```yaml
 apiVersion: rbac.authorization.k8s.io/v1
@@ -141,43 +141,43 @@ roleRef:
   name: checkout-read-credential
 ```
 
-Mẫu này mô tả quyền `get` đúng một tên; nó không bảo đảm mọi Kubernetes client hoặc cơ chế theo dõi đều chạy chỉ với quyền đó. Một phiên bản thư viện có thể dùng `list` để tìm nguồn hoặc cần thao tác khác.
+This pattern describes `get` permission for a single name; it does not guarantee that every Kubernetes client or watch mechanism will run with only that permission. A library version may use `list` to discover sources or require other operations.
 
-Nếu client cần `list` hoặc `watch`, phải kiểm tra cách gọi và điều kiện giới hạn tài nguyên tương ứng. Không giả định `resourceNames` tự lọc được mọi lời gọi liệt kê. Trước khi mở rộng quyền, cân nhắc cấu hình nguồn cụ thể hoặc chọn đường truyền dữ liệu khác.
+If the client needs `list` or `watch`, you must check how calls are made and the corresponding resource scoping conditions. Do not assume `resourceNames` automatically filters every list call. Before expanding permissions, consider configuring a specific source or choosing a different data delivery path.
 
-Namespace giúp tổ chức phạm vi tài nguyên nhưng không tự tạo ra ranh giới vững chắc nếu danh tính đã được cấp quyền rộng ở nhiều namespace.
+Namespaces help organize resource scope, but they do not create a solid boundary by themselves if an identity has already been granted broad permissions across multiple namespaces.
 
-## 5. Không có quyền get Secret chưa đủ để kết luận không thể lấy bí mật
+## 5. Lacking Permission to `get` Secret Is Not Enough to Conclude Secrets Cannot Be Obtained
 
-Cần xét cả các quyền cho phép đưa dữ liệu tới một workload do người dùng kiểm soát.
+You must also consider permissions that allow delivering data to a user-controlled workload.
 
-Ví dụ, một người có quyền tạo Pod trong namespace có thể tạo workload tham chiếu Secret, nếu các chính sách admission và các ràng buộc khác không ngăn việc đó. Kubernetes có thể cung cấp Secret cho Pod mà không yêu cầu ServiceAccount của tiến trình ứng dụng có quyền `get` Secret qua API.
+For example, someone with permission to create Pods in a namespace can create a workload referencing a Secret if admission policies and other constraints do not prevent it. Kubernetes can provide a Secret to a Pod without requiring the application process's ServiceAccount to have `get` permission on Secrets via the API.
 
-Các đường truy cập cần xem xét gồm:
+Access paths to consider include:
 
-- Tạo hoặc sửa workload để mount Secret.
-- Thêm container hoặc thay image để đọc dữ liệu được cấp cho Pod.
-- Dùng quyền truy cập thực thi trong container đang giữ bí mật.
-- Truy cập node hoặc thành phần hạ tầng có khả năng tiếp cận dữ liệu của workload.
-- Đọc log, bản dump hoặc dữ liệu giám sát mà ứng dụng đã làm lộ.
+- Creating or modifying a workload to mount a Secret.
+- Adding a container or replacing an image to read data supplied to the Pod.
+- Using exec access inside a container holding the secret.
+- Accessing nodes or infrastructure components capable of reaching workload data.
+- Reading logs, dumps, or monitoring data that the application has exposed.
 
-Do đó, chính sách bảo vệ Secret cần kết hợp RBAC, chính sách workload, quyền vận hành và ranh giới hạ tầng. Không dùng một phép kiểm tra quyền `get secrets` duy nhất như bằng chứng hoàn chỉnh rằng bí mật không thể bị đọc.
+Therefore, a Secret protection policy must combine RBAC, workload policies, operational permissions, and infrastructure boundaries. Do not use a single `get secrets` permission check as complete proof that a secret cannot be read.
 
-Quyền sửa Secret cũng đáng chú ý: người không cần đọc giá trị hiện tại nhưng có thể thay nó vẫn có khả năng đổi đích xác thực, gây gián đoạn hoặc tác động đến hành vi ứng dụng. Cần bảo vệ cả tính bí mật và tính toàn vẹn.
+Modify permissions on Secrets also deserve attention: someone who does not need to read the current value but can replace it can still alter authentication targets, cause disruptions, or affect application behavior. Both confidentiality and integrity must be protected.
 
-## 6. Chọn đường đưa Secret vào Spring
+## 6. Choosing How to Deliver Secrets to Spring
 
-| Đường nạp | Ứng dụng có trực tiếp gọi API để lấy Secret không? | Điểm cần bảo vệ |
+| Loading Path | Does the application directly call the API to fetch the Secret? | Points to Protect |
 | --- | --- | --- |
-| Spring Cloud Kubernetes qua API | Có | Danh tính client, RBAC, phạm vi nguồn, dữ liệu trong tiến trình |
-| Secret volume + Spring Boot đọc tệp | Không chỉ để đọc tệp đã mount | Tham chiếu volume, container nhận mount, quyền tệp, dữ liệu trong tiến trình |
-| Biến môi trường từ Secret | Không chỉ để nhận biến môi trường | Môi trường tiến trình, công cụ chẩn đoán, dữ liệu trong tiến trình |
+| Spring Cloud Kubernetes via API | Yes | Client identity, RBAC, source scope, in-process data |
+| Secret volume + Spring Boot file reading | Not just for reading mounted files | Volume references, containers receiving mounts, file permissions, in-process data |
+| Environment variables from Secret | Not just for receiving environment variables | Process environment, diagnostic tools, in-process data |
 
-Không có lựa chọn nào giữ bí mật tuyệt đối trước chính mã ứng dụng đã được phép sử dụng giá trị. Khi tiến trình bị chiếm quyền, phải coi những bí mật mà tiến trình đọc được là có nguy cơ bị lộ.
+No option keeps secrets completely hidden from the application code itself once it is authorized to use the value. When a process is compromised, secrets that the process can read must be considered exposed.
 
-### Lựa chọn A: đọc qua Spring Cloud Kubernetes
+### Option A: Reading via Spring Cloud Kubernetes
 
-Một mẫu ý định nạp một nguồn Secret qua API:
+An example showing the intent to load a single Secret source via the API:
 
 ```yaml
 spring:
@@ -196,21 +196,21 @@ spring:
         namespace: shop
 ```
 
-Mẫu giả định bộ phiên bản Spring Boot, Spring Cloud và starter Spring Cloud Kubernetes tương thích, có hỗ trợ Config Data bằng `kubernetes:`. Cần kiểm tra tùy chọn nguồn theo profile hoặc các lựa chọn bổ sung của phiên bản để xác định đầy đủ tập đối tượng client sẽ đọc.
+The example assumes a compatible set of Spring Boot, Spring Cloud, and Spring Cloud Kubernetes starter versions that support Config Data with `kubernetes:`. You must check profile-specific source options or additional version options to determine the full set of objects the client will read.
 
-Ba điều kiện không thay thế nhau:
+Three conditions are not substitutes for each other:
 
-1. Thư viện và import phải cho phép nạp nguồn.
-2. Cấu hình chức năng phải cho phép đọc Secret qua API.
-3. Danh tính thực tế phải được RBAC cho phép thực hiện thao tác cần thiết.
+1. Libraries and imports must allow loading the source.
+2. Feature configuration must allow reading Secrets via the API.
+3. The actual identity must be permitted by RBAC to perform the required operations.
 
-`enable-api: true` không tự cấp Role. Ngược lại, có Role đọc Secret không tự làm giá trị xuất hiện trong Environment nếu không cấu hình cơ chế nạp.
+`enable-api: true` does not automatically grant a Role. Conversely, having a Role to read Secrets does not automatically make values appear in the Environment unless the loading mechanism is configured.
 
-Nếu ứng dụng chỉ cần đọc một Secret cụ thể, không mở rộng sang lựa chọn tất cả Secret trong namespace cho tiện. Nếu không cần API đọc Secret, cân nhắc đường volume thay vì giữ thêm quyền và client chỉ cho mục đích này.
+If an application only needs to read one specific Secret, do not broaden it to selecting all Secrets in the namespace for convenience. If the API is not needed for reading Secrets, consider the volume path instead of retaining extra permissions and clients just for this purpose.
 
-### Lựa chọn B: mount thành tệp và dùng configtree
+### Option B: Mounting as Files and Using configtree
 
-Với Secret minh họa ở trên, có thể tạo Pod:
+With the Secret illustrated above, a Pod can be created:
 
 ```yaml
 apiVersion: v1
@@ -236,15 +236,15 @@ spec:
             path: payment.api-token
 ```
 
-Image là chỗ giữ cho bài học. Mẫu này giả định ứng dụng không cần gọi Kubernetes API bằng token ServiceAccount được mount.
+The image is a placeholder for this lesson. This example assumes the application does not need to call the Kubernetes API using a mounted ServiceAccount token.
 
-Kubernetes đưa khóa đã chọn thành tệp:
+Kubernetes exposes the selected key as a file:
 
 ```text
 /run/app-secrets/payment.api-token
 ```
 
-Cấu hình khởi động của Spring Boot:
+Spring Boot startup configuration:
 
 ```yaml
 spring:
@@ -260,17 +260,17 @@ spring:
         enabled: false
 ```
 
-Ở đây, Spring Boot đọc cây tệp; chức năng đọc Secret của Spring Cloud Kubernetes không cần bật để thực hiện việc đó. Nếu dự án không có các thư viện Kubernetes tương ứng, chỉ cần phần import phục vụ đọc tệp.
+Here, Spring Boot reads the file tree; Spring Cloud Kubernetes Secret reading does not need to be enabled to do that. If the project does not include the corresponding Kubernetes libraries, only the import for reading files is needed.
 
-Tắt chức năng Secret của Spring Cloud Kubernetes không xóa các tệp mà Kubernetes đã mount và không ngăn Spring Boot đọc chúng bằng cơ chế riêng.
+Disabling the Spring Cloud Kubernetes Secret feature does not delete files that Kubernetes has mounted and does not prevent Spring Boot from reading them through its own mechanism.
 
-`items` chỉ đưa khóa cần thiết vào volume của ví dụ. Không mount toàn bộ tập thông tin xác thực vào một container chỉ cần một token.
+`items` brings only the required key into the example's volume. Do not mount the entire set of credentials into a container that only needs a single token.
 
-Nếu ứng dụng vẫn cần DiscoveryClient hoặc một tính năng khác gọi API, phải cấu hình lại danh tính và quyền tương ứng. Việc đọc Secret từ volume không cấp quyền discovery, cũng không đòi cấp quyền đọc Secret qua API cho client discovery.
+If the application still needs `DiscoveryClient` or another feature that calls the API, the corresponding identity and permissions must be reconfigured. Reading Secrets from a volume does not grant discovery permissions, nor does it require granting Secret API read permissions to the discovery client.
 
-### Lựa chọn C: biến môi trường
+### Option C: Environment Variables
 
-Ví dụ ánh xạ một khóa:
+Example mapping a single key:
 
 ```yaml
 env:
@@ -281,17 +281,17 @@ env:
         key: payment.api-token
 ```
 
-Tên `PAYMENT_APITOKEN` biểu diễn `payment.api-token` theo quy tắc chuyển tên thuộc tính sang biến môi trường của Spring Boot: thay dấu chấm bằng gạch dưới, bỏ dấu gạch nối và viết hoa.
+The name `PAYMENT_APITOKEN` represents `payment.api-token` according to Spring Boot's property-to-environment-variable relaxed binding rules: replace dots with underscores, remove hyphens, and convert to uppercase.
 
-Không đưa giá trị thật vào trường `value` của manifest thay cho `secretKeyRef`. Cũng không in toàn bộ biến môi trường khi xử lý sự cố.
+Do not place real values in the manifest's `value` field instead of `secretKeyRef`. Also do not print all environment variables when troubleshooting.
 
-Biến môi trường của container đang chạy không tự đổi khi Secret đổi. Nếu dùng cách này, phải có chiến lược tạo lại container để nhận giá trị mới.
+Environment variables of a running container do not update automatically when a Secret changes. If using this approach, you must have a strategy to recreate containers to pick up new values.
 
-## 7. Giữ ranh giới bảo vệ sau khi binding
+## 7. Maintaining Protection Boundaries After Binding
 
-Khi dữ liệu vào Spring Environment, nó vẫn là bí mật. Binding thành công không đổi mức độ nhạy cảm.
+Once data enters the Spring Environment, it is still a secret. Successful binding does not change its sensitivity level.
 
-Ví dụ đối tượng thuộc tính cho Java 17, Spring Boot 3 và Bean Validation:
+Example properties class for Java 17, Spring Boot 3, and Bean Validation:
 
 ```java
 package com.example.checkout;
@@ -317,174 +317,174 @@ public class PaymentCredentials {
 }
 ```
 
-Đăng ký lớp này qua `@ConfigurationPropertiesScan` hoặc cơ chế tương đương và có thư viện validation phù hợp.
+Register this class via `@ConfigurationPropertiesScan` or an equivalent mechanism and include the appropriate validation library.
 
-Lớp không sinh `toString()` chứa token. Đây chỉ là một biện pháp tránh lộ ngoài ý muốn, không phải bảo vệ trước mã có quyền gọi getter hoặc đọc bộ nhớ.
+The class does not generate a `toString()` containing the token. This is only a safeguard against accidental exposure, not protection against code authorized to call the getter or read memory.
 
-Các nguyên tắc sử dụng:
+Usage principles:
 
-- Chỉ đưa token tới thành phần cần dùng.
-- Không trả đối tượng thuộc tính qua API chẩn đoán.
-- Không dùng annotation hoặc công cụ tự sinh `toString()` chứa bí mật.
-- Không ghi token vào exception, URL hoặc thông báo validation.
-- Kiểm tra việc log request/response, đặc biệt là header xác thực.
-- Giới hạn quyền truy cập heap dump, bản ghi chẩn đoán và các endpoint quản trị.
+- Pass the token only to components that need it.
+- Do not return the properties object through diagnostic APIs.
+- Do not use annotations or tools that auto-generate a `toString()` containing secrets.
+- Do not log the token in exceptions, URLs, or validation messages.
+- Check request/response logging, especially authentication headers.
+- Restrict access to heap dumps, diagnostic records, and management endpoints.
 
-Record có thể sinh `toString()` từ các thành phần; vì thế, không chọn record chứa token rồi log cả đối tượng như một cấu hình thông thường.
+A Java `record` can generate `toString()` from its components; therefore, do not choose a `record` containing a token and then log the entire object as regular configuration.
 
-Cơ chế che giá trị của công cụ quản trị là một lớp hỗ trợ. Không mặc định mọi khóa tùy biến đều được che đúng hoặc mọi endpoint đều đã có kiểm soát truy cập. Hãy kiểm tra trên dữ liệu giả và chỉ công bố thông tin tối thiểu cần cho vận hành.
+Value masking in management tools is a supporting layer. Do not assume every custom key is masked properly or that every endpoint already has access control. Test with dummy data and publish only the minimum information needed for operations.
 
-## 8. Repository, pipeline và bản sao lưu cũng nằm trong phạm vi bảo vệ
+## 8. Repositories, Pipelines, and Backups Are Also Within the Protection Scope
 
-Bí mật có thể bị lộ trước khi được tạo thành đối tượng Kubernetes.
+Secrets can be leaked before they are ever created as Kubernetes objects.
 
-Những vị trí cần kiểm soát gồm:
+Locations to control include:
 
-| Vị trí | Tình huống dễ làm lộ | Cách giảm rủi ro |
+| Location | Common Leak Scenarios | Risk Mitigation |
 | --- | --- | --- |
-| Repository | Commit manifest có `stringData` thật hoặc `data` base64 thật | Chỉ lưu mẫu không có giá trị thật, hoặc dùng cơ chế quản lý bí mật được tổ chức phê duyệt |
-| Pipeline | In lệnh, biến hoặc nội dung tệp bí mật | Hạn chế dữ liệu đưa vào log, dùng cơ chế truyền bí mật của nền tảng |
-| Artifact | Đóng gói mật khẩu trong image hoặc tệp cấu hình | Cấp dữ liệu khi triển khai theo cơ chế phù hợp |
-| Công cụ quản trị | Xuất toàn bộ Secret để chia sẻ xử lý lỗi | Chia sẻ trạng thái, tên khóa và mã lỗi đã được xem xét thay vì giá trị |
-| Audit và giám sát | Thu thập payload hoặc trường nhạy cảm quá mức | Xem xét chính sách ghi nhận và quyền đọc dữ liệu vận hành |
-| Bản sao lưu | Chứa dữ liệu Secret nhưng được chia sẻ rộng | Bảo vệ bản sao và khóa bảo vệ tương ứng, kiểm soát phục hồi |
+| Repository | Committing manifests with real `stringData` or real base64 `data` | Store only templates without real values, or use an organization-approved secret management mechanism |
+| Pipeline | Printing commands, variables, or secret file contents | Limit data sent to logs, use the platform's secret-passing mechanism |
+| Artifact | Packaging passwords inside images or configuration files | Supply data at deployment time using an appropriate mechanism |
+| Management tools | Exporting entire Secrets to share for troubleshooting | Share reviewed status, key names, and error codes instead of values |
+| Audit and monitoring | Collecting payloads or sensitive fields excessively | Review logging policies and read permissions for operational data |
+| Backups | Containing Secret data while being broadly shared | Protect backups and corresponding protection keys, control restoration |
 
-Xóa một giá trị khỏi phiên bản mới nhất của repository không xóa nó khỏi lịch sử hoặc các bản clone. Nếu giá trị thật đã được công khai ngoài phạm vi cho phép, cần xử lý như một sự cố lộ bí mật và thu hồi hoặc thay thế tại hệ thống cấp phát.
+Removing a value from the latest version of a repository does not remove it from history or clones. If a real value has been exposed outside the authorized scope, treat it as a secret-exposure incident and revoke or replace it at the issuing system.
 
-Hệ thống quản lý bí mật bên ngoài có thể hỗ trợ cấp phát, thời hạn và chính sách truy cập. Nhưng nếu dữ liệu được đồng bộ thêm vào Kubernetes Secret, bản sao trong Kubernetes vẫn cần được bảo vệ. Việc có một nguồn quản lý tập trung không xóa trách nhiệm với các bản sao và tiến trình đã nhận dữ liệu.
+External secret management systems can support issuance, expiration, and access policies. However, if data is additionally synced into Kubernetes Secrets, the copy in Kubernetes still needs protection. Having a centralized management source does not remove responsibility for the copies and processes that have received the data.
 
-## 9. Xoay vòng phải đi tới nơi thực sự sử dụng giá trị
+## 9. Rotation Must Reach Where the Value Is Actually Used
 
-Cần phân biệt ba sự kiện:
+Distinguish three events:
 
 ```text
-Thông tin xác thực mới được cấp
-    -> Secret được cập nhật
-    -> ứng dụng thực sự dùng thông tin xác thực mới
+New credentials are issued
+    -> Secret is updated
+    -> application actually uses the new credentials
 ```
 
-Một Secret mới chỉ giải quyết lớp phân phối. Hệ thống đích mới là nơi quyết định thông tin xác thực nào được chấp nhận.
+A new Secret only resolves the distribution layer. The target system decides which credentials are accepted.
 
-| Cách truyền vào ứng dụng | Sau khi Secret đổi | Điều cần làm rõ |
+| Delivery Method into Application | After Secret Changes | What Needs Clarification |
 | --- | --- | --- |
-| Biến môi trường | Container đang chạy giữ giá trị đã nhận | Tạo lại container để nhận dữ liệu mới |
-| Volume thông thường | Kubernetes có thể cập nhật tệp sau một khoảng trễ | Spring và client có đọc lại, áp dụng lại không? |
-| Volume qua `subPath` | Không nhận cập nhật tự động như mount volume thông thường | Có rollout để nhận dữ liệu mới không? |
-| Config Data qua API | Lần nạp startup không tự bảo đảm có lần nạp tiếp theo | Cơ chế theo dõi, refresh hoặc rollout nào được cấu hình? |
+| Environment variables | Running container keeps the received value | Recreate the container to receive new data |
+| Regular volume | Kubernetes may update files after a delay | Do Spring and the client re-read and reapply them? |
+| Volume via `subPath` | Does not receive automatic updates like a regular volume mount | Is there a rollout to pick up new data? |
+| Config Data via API | Startup load does not automatically guarantee subsequent loads | What watching, refresh, or rollout mechanism is configured? |
 
-Configuration Watcher có thể tham gia đường phản ứng với thay đổi, nhưng không bảo đảm mọi bean, connection pool hoặc thư viện client đều có thể đổi thông tin xác thực tại chỗ.
+Configuration Watcher can participate in the change-reaction path, but it does not guarantee that every bean, connection pool, or client library can swap credentials in place.
 
-Nếu ứng dụng không có yêu cầu cập nhật nóng, rollout có kiểm soát thường là một lựa chọn dễ xác định: instance mới nạp cấu hình mới và tạo lại thành phần sử dụng bí mật.
+If the application has no hot-update requirement, a controlled rollout is often an easy option to reason about: new instances load new configuration and recreate components that use the secret.
 
-### Một quy trình rotation có thể kiểm soát
+### A Controllable Rotation Process
 
-Trong trường hợp hệ thống đích cho phép khoảng chuyển tiếp với hai thông tin xác thực:
+When the target system allows a transition window with two credentials:
 
-1. Cấp thông tin xác thực mới với quyền tối thiểu và hạn dùng phù hợp.
-2. Đưa giá trị mới vào nguồn phân phối theo quy trình được bảo vệ.
-3. Cập nhật workload hoặc cơ chế nạp để các instance nhận giá trị mới.
-4. Xác nhận hành vi xác thực thực tế, không chỉ kiểm tra Secret đã tồn tại.
-5. Xác nhận các instance cần chuyển đổi đã hoàn tất.
-6. Thu hồi thông tin xác thực cũ tại hệ thống đích.
-7. Dọn các nguồn và bản sao không còn cần theo chính sách.
+1. Issue new credentials with least privilege and an appropriate expiration.
+2. Put the new value into the distribution source via a protected process.
+3. Update the workload or loading mechanism so instances receive the new value.
+4. Verify actual authentication behavior, not just that the Secret exists.
+5. Confirm that the instances needing transition have completed it.
+6. Revoke the old credentials at the target system.
+7. Clean up sources and copies no longer needed according to policy.
 
-Nếu hệ thống không hỗ trợ hai giá trị cùng hiệu lực, cần kế hoạch chuyển đổi phù hợp với giới hạn đó. Không mặc định mọi loại token, tài khoản hoặc khóa đều có cùng giao thức rotation.
+If the system does not support two simultaneously valid values, you need a transition plan suited to that limitation. Do not assume every token type, account, or key shares the same rotation protocol.
 
-Khi có nghi ngờ bị lộ, ưu tiên và thứ tự xử lý có thể khác một đợt rotation thông thường. Không khôi phục về một giá trị đã bị lộ chỉ để rollback cấu hình.
+When compromise is suspected, priorities and processing order may differ from a routine rotation. Do not revert to a compromised value just to roll back configuration.
 
-### Xóa Secret không phải thu hồi thông tin xác thực
+### Deleting a Secret Is Not Revoking Credentials
 
-Xóa đối tượng Kubernetes không tự:
+Deleting a Kubernetes object does not automatically:
 
-- Vô hiệu hóa token ở nhà cung cấp.
-- Đổi mật khẩu ở cơ sở dữ liệu.
-- Xóa giá trị đã nhận khỏi môi trường hoặc bộ nhớ của tiến trình.
-- Thu hồi các bản sao đã ghi vào log hoặc artifact.
-- Đóng mọi phiên hoặc kết nối đã được thiết lập.
+- Invalidate a token at the provider.
+- Change a password in the database.
+- Remove received values from a process's environment or memory.
+- Revoke copies already written to logs or artifacts.
+- Close already established sessions or connections.
 
-Cần thu hồi ở nơi cấp và xác minh hành vi của hệ thống đích. Việc đóng hoặc thay kết nối đang tồn tại còn phụ thuộc sản phẩm và giao thức sử dụng.
+You must revoke at the issuer and verify target-system behavior. Closing or replacing existing connections also depends on the product and protocol in use.
 
-Tương tự, ConfigMap hoặc Secret bất biến giúp kiểm soát việc sửa nội dung tại chỗ; tính bất biến không ngăn người có quyền đọc lấy giá trị và không thay thế RBAC.
+Similarly, immutable ConfigMaps or Secrets help control in-place content modification; immutability does not prevent authorized readers from obtaining the value and does not replace RBAC.
 
-## 10. Quan sát và health check mà không làm lộ bí mật
+## 10. Observability and Health Checks Without Leaking Secrets
 
-Mục tiêu chẩn đoán là biết hệ thống có cấu hình cần thiết và có sử dụng được hay không, không phải xem giá trị thật.
+The diagnostic goal is to know whether the system has the required configuration and can use it, not to view the real values.
 
-Có thể ghi nhận:
+You can record:
 
-- Tên nguồn và namespace nếu thông tin đó được phép công bố.
-- Tình trạng có hoặc thiếu khóa cần thiết.
-- Mã phiên bản triển khai hoặc thế hệ thông tin xác thực không bí mật.
-- Kết quả binding và khởi tạo với thông báo đã được xem xét.
-- Thành công hoặc thất bại của thao tác xác thực ở mức thông tin cần thiết.
+- Source name and namespace if that information is allowed to be disclosed.
+- Presence or absence of required keys.
+- Deployment version ID or a non-secret credential generation identifier.
+- Binding and initialization results with reviewed messages.
+- Success or failure of authentication operations at the necessary level of detail.
 
-Không dùng mật khẩu, token, một phần token hoặc hash của bí mật làm định danh log mặc định. Những dấu vết đó cũng có thể tạo thêm thông tin hữu ích cho người không được phép.
+Do not use passwords, tokens, partial tokens, or secret hashes as default log identifiers. Even those traces can give useful information to unauthorized parties.
 
-Phân biệt ba lỗi:
+Distinguish three errors:
 
-| Lỗi | Ý nghĩa | Hướng xử lý |
+| Error | Meaning | Remediation |
 | --- | --- | --- |
-| Không đọc được nguồn | Dữ liệu chưa tới ứng dụng theo đường dự định | Kiểm tra tham chiếu, namespace, cơ chế truyền, quyền |
-| Có giá trị nhưng binding/validation thất bại | Dữ liệu không đáp ứng cấu trúc hoặc ràng buộc | Kiểm tra tên khóa, kiểu, giá trị bắt buộc mà không công khai bí mật |
-| Bind thành công nhưng xác thực thất bại | Hình thức hợp lệ nhưng hệ thống đích không chấp nhận | Kiểm tra cấp phát, hạn dùng, phạm vi quyền, rotation |
+| Unable to read source | Data has not reached the application via the intended path | Check references, namespace, delivery mechanism, permissions |
+| Value present but binding/validation failed | Data does not satisfy structure or constraints | Check key names, types, required values without exposing the secret |
+| Bound successfully but authentication failed | Format is valid but the target system rejects it | Check issuance, expiration, permission scope, rotation |
 
-Một token giả không rỗng vẫn có thể qua `@NotBlank`. Validation thuộc tính không chứng minh token đúng, chưa hết hạn hoặc có đủ quyền.
+A non-empty dummy token can still pass `@NotBlank`. Property validation does not prove a token is correct, unexpired, or sufficiently privileged.
 
-Readiness nên phản ánh khả năng phục vụ mà ứng dụng cần bảo đảm. Nếu thông tin xác thực của một chức năng bắt buộc không dùng được, cần xử lý readiness theo thiết kế của hệ thống. Nếu phụ thuộc là tùy chọn, có thể cần trạng thái giảm chức năng thay vì chặn toàn bộ.
+Readiness should reflect the service capability the application must guarantee. If credentials for a mandatory feature are unusable, handle readiness according to the system design. If a dependency is optional, a degraded state may be appropriate instead of blocking everything.
 
-Không cho liveness thất bại với mọi lỗi xác thực hoặc phụ thuộc bên ngoài chỉ để restart liên tục. Restart không sửa được token đã bị thu hồi hoặc quyền sai.
+Do not fail liveness on every authentication or external dependency error just to trigger continuous restarts. Restarting does not fix a revoked token or wrong permissions.
 
-## 11. Tình huống thực tế: token thanh toán của checkout-service
+## 11. Practical Scenario: Payment Token of `checkout-service`
 
-Giả sử ứng dụng có:
+Suppose an application has:
 
-- ConfigMap chứa địa chỉ nhà cung cấp và timeout.
-- Secret chứa `payment.api-token`.
-- Một client thanh toán tạo khi startup.
-- DiscoveryClient phục vụ một nhu cầu khác trong cluster.
+- A ConfigMap containing the provider address and timeout.
+- A Secret containing `payment.api-token`.
+- A payment client created at startup.
+- A `DiscoveryClient` serving another need in the cluster.
 
-Một thiết kế cần nêu rõ các ranh giới sau:
+A design must state the following boundaries clearly:
 
-1. Token đi qua volume hay API? Không nạp hai lần nếu không có mục đích.
-2. Nếu dùng volume, container nào được mount và đường dẫn nào được import?
-3. Nếu dùng API, ServiceAccount nào đọc và client thực hiện những thao tác nào?
-4. Quyền discovery có tách khỏi quyền đọc Secret không?
-5. Client giữ token lúc tạo hay hỗ trợ thay đổi sau đó?
-6. Ai kích hoạt rollout hoặc refresh?
-7. Cách xác nhận client đã dùng token mới mà không ghi giá trị ra log?
-8. Ai thu hồi token cũ tại nhà cung cấp?
+1. Does the token travel via volume or API? Do not load it twice without purpose.
+2. If using a volume, which container gets the mount and which path is imported?
+3. If using the API, which ServiceAccount reads it and which operations does the client perform?
+4. Are discovery permissions separated from Secret read permissions?
+5. Does the client hold the token at creation time or support changes afterward?
+6. Who triggers rollout or refresh?
+7. How is it verified that the client uses the new token without logging the value?
+8. Who revokes the old token at the provider?
 
-Giả sử Secret đã đổi nhưng client vẫn giữ token cũ trong trường được gán lúc tạo. Pod có thể Running và binding lúc startup đã thành công, nhưng các yêu cầu thanh toán mới bị từ chối sau khi token cũ bị thu hồi.
+Suppose the Secret has changed, but the client still holds the old token in a field assigned at creation. The Pod may be Running and startup binding may have succeeded, yet new payment requests are rejected once the old token is revoked.
 
-Cách sửa không phải in cả Secret để so sánh. Cần xác định đường nạp, vòng đời client và quá trình chuyển đổi các instance, rồi áp dụng cơ chế tạo lại hoặc tái cấu hình đã được hỗ trợ.
+The fix is not printing the entire Secret to compare. You must trace the loading path, client lifecycle, and instance transition process, then apply the supported recreation or reconfiguration mechanism.
 
-## 12. Bài thực hành nhận diện ranh giới
+## 12. Hands-on Exercise for Identifying Boundaries
 
-Chỉ sử dụng dữ liệu giả trong namespace học tập.
+Use only dummy data in a learning namespace.
 
-| Thử nghiệm | Điều cần chứng minh |
+| Experiment | What to Prove |
 | --- | --- |
-| Tạo Secret bằng `stringData` với token giả | Cách nhập chuỗi không phải cơ chế giữ manifest bí mật |
-| Quan sát biểu diễn `data` trên dữ liệu giả | Base64 là biểu diễn có thể đảo ngược |
-| Dùng Role chỉ đọc một tên với client chỉ cần `get` | Quyền có thể gắn với nhu cầu cụ thể |
-| Mount Secret cho ứng dụng không gọi API | Đọc tệp không đòi tiến trình có quyền đọc Secret qua API |
-| Bỏ khóa token bắt buộc hoặc để rỗng | Khâu mount hoặc validation phát hiện theo cấu hình tương ứng |
-| Dùng token giả không rỗng | Validation có thể qua nhưng không chứng minh xác thực thành công |
-| Đổi Secret khi client đã tồn tại | Phân phối dữ liệu mới khác với áp dụng vào client |
-| Kiểm tra log và thông báo lỗi bằng dữ liệu giả | Xác định có giá trị nhạy cảm bị xuất ngoài ý muốn không |
+| Create a Secret with `stringData` using a dummy token | String input format is not a mechanism for keeping manifests secret |
+| Inspect the `data` representation on dummy data | Base64 is a reversible representation |
+| Use a Role reading only a single name with a client needing only `get` | Permissions can be scoped to specific needs |
+| Mount a Secret for an application that does not call the API | Reading files does not require the process to have API read permission on Secrets |
+| Omit a required token key or leave it blank | Mounting or validation detects it according to the corresponding configuration |
+| Use a non-empty dummy token | Validation can pass without proving authentication succeeds |
+| Change the Secret while the client already exists | Distributing new data differs from applying it to the client |
+| Check logs and error messages using dummy data | Determine whether sensitive values are output unintentionally |
 
-Không dùng việc truy cập được tệp như bằng chứng rằng mô hình quyền đã hoàn chỉnh. Cần xem thêm người sửa workload, người truy cập container, quyền của pipeline và dữ liệu chẩn đoán.
+Do not use file access as proof that the permission model is complete. You also need to check who can modify workloads, who can exec into containers, pipeline permissions, and diagnostic data.
 
-## 13. Các câu hỏi cần chốt trước triển khai
+## 13. Questions to Finalize Before Deployment
 
-- Giá trị nào thực sự là bí mật và ai chịu trách nhiệm cấp phát?
-- Mỗi workload cần chính xác những khóa nào?
-- Bí mật được truyền qua API, volume hay môi trường container?
-- Những danh tính nào có thể đọc trực tiếp hoặc tạo đường đọc gián tiếp?
-- Cấu hình mã hóa, bản sao lưu và khóa bảo vệ của môi trường đã được xác định chưa?
-- Ứng dụng có thể làm lộ giá trị qua log, serialization, endpoint hoặc dump không?
-- Khi Secret đổi, client nào cần được tạo lại hoặc tái cấu hình?
-- Khi giá trị cũ bị lộ, ai có quyền thu hồi tại hệ thống đích?
-- Cách quan sát và readiness có cung cấp đủ bằng chứng mà không công khai bí mật không?
+- Which values are truly secrets and who is responsible for issuing them?
+- Exactly which keys does each workload need?
+- Are secrets delivered via API, volume, or container environment?
+- Which identities can read directly or create indirect read paths?
+- Have environment encryption configuration, backups, and protection keys been defined?
+- Can the application leak values via logs, serialization, endpoints, or dumps?
+- When a Secret changes, which clients need to be recreated or reconfigured?
+- When an old value is leaked, who has authority to revoke it at the target system?
+- Do observability and readiness provide sufficient evidence without exposing secrets?
 
-Secret tạo ra một nơi phân phối và áp dụng chính sách riêng cho dữ liệu nhạy cảm. Hiệu quả bảo vệ phụ thuộc vào toàn bộ đường đi của dữ liệu, từ cấp phát đến thu hồi, cùng những danh tính và tiến trình được phép sử dụng nó. Trong Spring Cloud Kubernetes, hãy chỉ mở quyền và bật tính năng tương ứng với đường đi đã chọn.
+Secret provides a dedicated place for distributing and applying policies to sensitive data. Protection effectiveness depends on the entire data path, from issuance to revocation, along with the identities and processes allowed to use it. In Spring Cloud Kubernetes, open only the permissions and enable only the features corresponding to the chosen path.

@@ -1,62 +1,62 @@
-# Kiểm thử mapping không cần server LDAP thật
+# Testing Mapping Without a Real LDAP Server
 
-Khi làm việc với **Spring LDAP**, một phép tìm kiếm thường có hai phần: lấy entry từ thư mục và chuyển dữ liệu của entry thành đối tượng Java. Hai phần này cần được kiểm thử riêng. Để kiểm tra logic chuyển đổi (*mapping*), ta có thể tạo các thuộc tính LDAP ngay trong bộ nhớ, gọi mapper trực tiếp và so sánh kết quả. Không cần khởi động OpenLDAP, Active Directory, embedded LDAP hay mở kết nối mạng.
+When working with **Spring LDAP**, a search operation usually consists of two parts: fetching an entry from the directory and converting the entry's data into a Java object. These two parts should be tested separately. To verify the conversion logic (*mapping*), you can create LDAP attributes directly in memory, invoke the mapper directly, and compare the results. There is no need to start OpenLDAP, Active Directory, or an embedded LDAP server, nor to open any network connection.
 
-Bài này tập trung vào mapping trong **Spring LDAP** với `AttributesMapper` và `ContextMapper`. Đây là một phần của quá trình làm việc với DN, schema, filter, `LdapTemplate`, `LdapClient` và ODM; các kiểm thử đơn vị ở đây giúp phát hiện lỗi chuyển đổi dữ liệu trước khi kiểm thử tích hợp về tìm kiếm, xác thực, TLS và phân quyền.
+This lesson focuses on mapping in **Spring LDAP** with `AttributesMapper` and `ContextMapper`. This is part of working with DNs, schemas, filters, `LdapTemplate`, `LdapClient`, and ODM; unit tests here help catch data conversion errors before integration tests covering search, authentication, TLS, and authorization.
 
-## 1. Ranh giới của phép kiểm thử
+## 1. Boundaries of the Test
 
-Giả sử ứng dụng tìm người dùng bằng LDAP:
+Suppose an application looks up users via LDAP:
 
 ```text
-Ứng dụng
+Application
    │
    ▼
-LdapTemplate / LdapClient ── truy vấn, filter, kết nối ──► LDAP server
+LdapTemplate / LdapClient ── query, filter, connection ──► LDAP server
    │
    ▼
 AttributesMapper / ContextMapper
    │
    ▼
-User hoặc DTO nghiệp vụ
+User or business DTO
 ```
 
-Trong **unit test mapping**, đầu vào của mapper được tạo tại chỗ:
+In a **mapping unit test**, the mapper's input is constructed in place:
 
 ```text
-BasicAttributes / DirContextAdapter (trong bộ nhớ)
+BasicAttributes / DirContextAdapter (in memory)
                          │
                          ▼
-              Mapper thực của ứng dụng
+             Application's real mapper
                          │
                          ▼
-                DTO cần kiểm tra
+                   DTO to verify
 ```
 
-Ta kiểm chứng được tên thuộc tính, kiểu dữ liệu, giá trị mặc định, thuộc tính bắt buộc, thuộc tính nhiều giá trị, dữ liệu Unicode và cách xử lý DN. Ta **chưa** kiểm chứng filter có tìm đúng entry trên server hay không, schema có cho phép thuộc tính đó không, tài khoản có quyền đọc không, hoặc TLS/pooling có hoạt động không. Những hành vi ấy cần kiểm thử tích hợp với một thư mục phù hợp.
+You can verify attribute names, data types, default values, required attributes, multi-valued attributes, Unicode data, and DN handling. You **cannot** yet verify whether a filter matches the right entry on the server, whether the schema allows that attribute, whether the account has read permissions, or whether TLS/pooling works. Those behaviors require integration testing against a suitable directory.
 
-| Cơ chế | Đầu vào có thể tạo trong bộ nhớ | Phạm vi phù hợp |
+| Mechanism | Input constructible in memory | Appropriate scope |
 | --- | --- | --- |
-| `AttributesMapper<T>` | `javax.naming.directory.BasicAttributes`, `BasicAttribute` | Chuyển các thuộc tính của một entry thành đối tượng |
-| `ContextMapper<T>` | `org.springframework.ldap.core.DirContextAdapter` | Chuyển các thuộc tính kèm thông tin context/DN |
-| `LdapTemplate` / `LdapClient` | Mock API truy vấn nếu kiểm thử lớp service | Kiểm tra service gọi mapper hoặc xử lý kết quả ra sao |
-| ODM (`@Entry`, `@Attribute`, `@Id`, …) | Đối tượng Java và fixture riêng cho logic nghiệp vụ | Kiểm tra logic dùng entity; việc Spring LDAP thực sự đọc/ghi entity qua ODM cần kiểm thử tích hợp hoặc phép kiểm thử riêng với hạ tầng ODM |
+| `AttributesMapper<T>` | `javax.naming.directory.BasicAttributes`, `BasicAttribute` | Converting an entry's attributes into an object |
+| `ContextMapper<T>` | `org.springframework.ldap.core.DirContextAdapter` | Converting attributes along with context/DN information |
+| `LdapTemplate` / `LdapClient` | Mock the query API when testing a service layer | Verifying how a service invokes the mapper or processes results |
+| ODM (`@Entry`, `@Attribute`, `@Id`, …) | Java objects and dedicated fixtures for business logic | Testing logic that uses entities; having Spring LDAP actually read/write entities via ODM requires integration tests or dedicated tests with ODM infrastructure |
 
-Các ví dụ bên dưới dùng Java 17+, `spring-ldap-core` và JUnit Jupiter (JUnit 5). Mã nguồn và mã kiểm thử được đặt trong package `com.example.ldap`; dự án cần khai báo `org.springframework.ldap:spring-ldap-core` cùng `org.junit.jupiter:junit-jupiter` ở phạm vi test, theo cơ chế quản lý phiên bản hiện có.
+The examples below use Java 17+, `spring-ldap-core`, and JUnit Jupiter (JUnit 5). Source and test code are placed in package `com.example.ldap`; the project needs to declare `org.springframework.ldap:spring-ldap-core` along with `org.junit.jupiter:junit-jupiter` in test scope, following your existing dependency version management setup.
 
-## 2. Kiểm thử `AttributesMapper` bằng `BasicAttributes`
+## 2. Testing `AttributesMapper` with `BasicAttributes`
 
-`AttributesMapper<T>` nhận `javax.naming.directory.Attributes`, không bắt buộc phải có `DirContext` hoặc kết nối LDAP. Đây là lựa chọn gọn nhất khi chỉ cần map dữ liệu của entry mà không cần DN.
+`AttributesMapper<T>` accepts `javax.naming.directory.Attributes` and does not require a `DirContext` or an LDAP connection. This is the cleanest option when you only need to map an entry's attributes without needing its DN.
 
-Ví dụ một người dùng có ba thuộc tính:
+For example, a user has three attributes:
 
-| Thuộc tính LDAP | Ý nghĩa | Quy tắc mapping |
+| LDAP Attribute | Meaning | Mapping Rule |
 | --- | --- | --- |
-| `uid` | Mã đăng nhập | Bắt buộc, là chuỗi |
-| `cn` | Tên hiển thị | Bắt buộc, là chuỗi |
-| `mail` | Email | Có thể vắng mặt, khi đó trả về `null` |
+| `uid` | Login ID | Required, string |
+| `cn` | Display name | Required, string |
+| `mail` | Email | May be absent, in which case return `null` |
 
-Tạo mapper trong `src/main/java/com/example/ldap/UserAttributesMapper.java`:
+Create the mapper in `src/main/java/com/example/ldap/UserAttributesMapper.java`:
 
 ```java
 package com.example.ldap;
@@ -88,7 +88,7 @@ public final class UserAttributesMapper
         if (attribute == null || attribute.size() == 0) {
             if (required) {
                 throw new IllegalArgumentException(
-                        "Thiếu thuộc tính LDAP bắt buộc: " + name);
+                        "Missing required LDAP attribute: " + name);
             }
             return null;
         }
@@ -96,18 +96,18 @@ public final class UserAttributesMapper
         Object value = attribute.get();
         if (!(value instanceof String text)) {
             throw new IllegalArgumentException(
-                    "Thuộc tính LDAP không phải chuỗi: " + name);
+                    "LDAP attribute is not a string: " + name);
         }
         return text;
     }
 }
 ```
 
-`Attributes.get(name)` có thể trả về `null`, còn `Attribute.get()` có thể ném `NamingException`. Vì vậy mapper kiểm tra thuộc tính vắng mặt hoặc rỗng, đồng thời từ chối dữ liệu không phải chuỗi thay vì âm thầm chuyển `byte[]` thành văn bản sai. Với dữ liệu nghiệp vụ khác, hãy thống nhất quy tắc lỗi theo contract của ứng dụng (ví dụ lỗi mapping riêng).
+`Attributes.get(name)` can return `null`, and `Attribute.get()` can throw `NamingException`. Therefore, the mapper checks for missing or empty attributes, while also rejecting non-string data instead of silently converting a `byte[]` into corrupted text. For other business data, align error rules with the application's contract (for example, a custom mapping exception).
 
-### Unit test đầy đủ
+### Complete Unit Tests
 
-Tạo `src/test/java/com/example/ldap/UserAttributesMapperTest.java`:
+Create `src/test/java/com/example/ldap/UserAttributesMapperTest.java`:
 
 ```java
 package com.example.ldap;
@@ -162,7 +162,7 @@ class UserAttributesMapperTest {
                 IllegalArgumentException.class,
                 () -> mapper.mapFromAttributes(attributes));
 
-        assertEquals("Thiếu thuộc tính LDAP bắt buộc: cn",
+        assertEquals("Missing required LDAP attribute: cn",
                 error.getMessage());
     }
 
@@ -178,15 +178,15 @@ class UserAttributesMapperTest {
 }
 ```
 
-`new BasicAttributes(true)` dùng chế độ **không phân biệt chữ hoa/chữ thường của tên thuộc tính**. Vì thế fixture đặt `UID` vẫn tra được bằng `uid`. Không nhầm tính chất này với quy tắc so khớp **giá trị** của attribute trên LDAP server: so khớp giá trị phụ thuộc schema và matching rule, không thể suy ra từ unit test này.
+`new BasicAttributes(true)` uses **case-insensitive mode for attribute names**. Because of this, even though the fixture sets `UID`, it can still be looked up via `uid`. Do not confuse this behavior with the **value** matching rules of an attribute on an LDAP server: value matching depends on the schema and matching rules, which cannot be inferred from this unit test.
 
-Những kiểm thử trên chạy trong JVM như unit test Java thông thường: không có `ContextSource`, credentials, cổng LDAP hoặc `@SpringBootTest`. Cũng không cần mock `AttributesMapper`, vì mapper chính là đối tượng đang được kiểm thử.
+The tests above run inside the JVM like regular Java unit tests: no `ContextSource`, credentials, LDAP port, or `@SpringBootTest`. There is also no need to mock `AttributesMapper`, because the mapper itself is the object under test.
 
-## 3. Kiểm thử `ContextMapper` bằng `DirContextAdapter`
+## 3. Testing `ContextMapper` with `DirContextAdapter`
 
-Khi việc mapping cần tên phân biệt (DN) hoặc API của `DirContextOperations`, dùng `ContextMapper<T>`. Spring LDAP có `DirContextAdapter`, một đối tượng context có thể tạo trực tiếp, gắn thuộc tính và truyền vào mapper mà không cần mở phiên LDAP.
+When mapping requires the Distinguished Name (DN) or the `DirContextOperations` API, use `ContextMapper<T>`. Spring LDAP provides `DirContextAdapter`, a context object that you can instantiate directly, populate with attributes, and pass to the mapper without opening an LDAP session.
 
-Ví dụ một entry có DN tương đối `uid=u01,ou=people`, tên hiển thị và thuộc tính `memberOf` nhiều giá trị. Tạo `src/main/java/com/example/ldap/MembershipContextMapper.java`:
+For example, consider an entry with the relative DN `uid=u01,ou=people`, a display name, and a multi-valued `memberOf` attribute. Create `src/main/java/com/example/ldap/MembershipContextMapper.java`:
 
 ```java
 package com.example.ldap;
@@ -206,7 +206,7 @@ public final class MembershipContextMapper
     public Membership mapFromContext(Object context) {
         if (!(context instanceof DirContextOperations entry)) {
             throw new IllegalArgumentException(
-                    "Cần một DirContextOperations để mapping");
+                    "A DirContextOperations instance is required for mapping");
         }
 
         String[] memberOf = entry.getStringAttributes("memberOf");
@@ -223,7 +223,7 @@ public final class MembershipContextMapper
 }
 ```
 
-Tạo `src/test/java/com/example/ldap/MembershipContextMapperTest.java`:
+Create `src/test/java/com/example/ldap/MembershipContextMapperTest.java`:
 
 ```java
 package com.example.ldap;
@@ -277,50 +277,50 @@ class MembershipContextMapperTest {
 }
 ```
 
-Ở đây **không so sánh thứ tự** của `memberOf`: các giá trị của thuộc tính LDAP nhiều giá trị thường không có thứ tự ngữ nghĩa. Nếu nghiệp vụ đòi thứ tự, phải có một quy tắc sắp xếp được xác định riêng. DN do `DirContextAdapter` giữ trong ví dụ là DN đã cấp khi khởi tạo; với kết quả tìm kiếm thực tế, cần phân biệt DN tương đối với `base` và DN đầy đủ trước khi đưa vào DTO hoặc liên kết LDAP khác. Khi cần so sánh cấu trúc DN, nên dùng `LdapName`/`Name` thay vì tự tách bằng dấu phẩy (vì giá trị RDN có thể chứa dấu phẩy đã escape).
+Here, we **do not compare the order** of `memberOf`: values of a multi-valued LDAP attribute generally have no semantic order. If business logic requires ordering, an explicit sorting rule must be defined. The DN held by `DirContextAdapter` in the example is the DN provided at instantiation; for real search results, you need to distinguish between a DN relative to `base` and a full DN before passing it into a DTO or another LDAP link. When comparing DN structure, use `LdapName`/`Name` rather than splitting on commas manually (because RDN values may contain escaped commas).
 
-## 4. Thiết kế fixture và ca kiểm thử có giá trị
+## 4. Designing Valuable Fixtures and Test Cases
 
-Fixture càng nhỏ, nguyên nhân lỗi càng rõ. Một fixture tốt chỉ chứa các thuộc tính mà mapper thực sự đọc. Đồng thời phải kiểm thử cả dữ liệu hợp lệ và dữ liệu sai cấu trúc, không chỉ tình huống “đủ tất cả các trường”.
+The smaller the fixture, the clearer the root cause of a failure. A good fixture contains only the attributes that the mapper actually reads. At the same time, you must test both valid data and malformed data, not just the "all fields present" scenario.
 
-| Tình huống | Fixture | Điều cần khẳng định |
+| Scenario | Fixture | What to Assert |
 | --- | --- | --- |
-| Thuộc tính chữ hoa/chữ thường | `BasicAttributes(true)` và `UID` | Mapper đọc đúng `uid` |
-| Chuỗi Unicode | `cn = "Nguyễn An"` | Không lỗi dấu tiếng Việt |
-| Thuộc tính tùy chọn vắng mặt | Không đặt `mail` | Trả về `null` theo contract |
-| Thuộc tính bắt buộc vắng mặt | Không đặt `cn` | Ném lỗi rõ ràng |
-| Thuộc tính có kiểu khác | `cn` chứa `byte[]` | Không ép kiểu sai |
-| Thuộc tính nhiều giá trị | Hai giá trị `memberOf` | Không làm mất giá trị; không phụ thuộc thứ tự |
-| DN có ký tự đặc biệt | Dùng `new LdapName(...)` | Xử lý DN theo cú pháp LDAP, không split thủ công |
-| Thuộc tính rỗng | `new BasicAttribute("cn")` | Thực thi đúng chính sách với giá trị rỗng |
+| Case-insensitive attribute name | `BasicAttributes(true)` and `UID` | Mapper reads `uid` correctly |
+| Unicode string | `cn = "Nguyễn An"` | No corruption of Vietnamese diacritics |
+| Optional attribute absent | Do not set `mail` | Returns `null` per contract |
+| Required attribute absent | Do not set `cn` | Throws a clear exception |
+| Attribute with wrong type | `cn` contains `byte[]` | Does not perform an invalid cast |
+| Multi-valued attribute | Two `memberOf` values | No values lost; order-independent |
+| DN with special characters | Use `new LdapName(...)` | Handles DN per LDAP syntax, no manual splitting |
+| Empty attribute | `new BasicAttribute("cn")` | Enforces the proper policy for empty values |
 
-Với thuộc tính **nhiều giá trị** khi dùng `AttributesMapper`, không nên chỉ gọi `attribute.get()` rồi coi đó là toàn bộ danh sách. Hãy duyệt `attribute.getAll()` qua `NamingEnumeration<?>`, chuyển từng giá trị đúng kiểu và đóng enumeration khi xong. Với thuộc tính nhị phân như `jpegPhoto` hoặc `userCertificate`, xử lý `byte[]` theo schema/contract thay vì dùng `toString()`.
+For **multi-valued** attributes when using `AttributesMapper`, do not simply call `attribute.get()` and assume it is the entire list. Iterate over `attribute.getAll()` via `NamingEnumeration<?>`, convert each value to the appropriate type, and close the enumeration when finished. For binary attributes such as `jpegPhoto` or `userCertificate`, handle `byte[]` according to the schema/contract instead of calling `toString()`.
 
-Đừng nhầm ba tình huống: attribute không tồn tại, attribute tồn tại nhưng không có giá trị, và attribute có chuỗi rỗng. Các trường hợp ấy có thể cần chính sách nghiệp vụ khác nhau. Mapper mẫu trên coi hai trường hợp đầu là thiếu; trường hợp chuỗi rỗng vẫn được giữ nguyên, để ứng dụng quyết định có chấp nhận hay không.
+Do not confuse three scenarios: an attribute does not exist, an attribute exists without any values, and an attribute has an empty string. Those cases may require different business policies. The sample mapper above treats the first two cases as missing; the empty-string case is preserved as-is so the application can decide whether to accept it.
 
-## 5. Khi nào cần mock, khi nào cần LDAP tích hợp?
+## 5. When to Mock and When to Use Integration LDAP?
 
-Với bài toán **kiểm thử mapping**, gọi trực tiếp `mapFromAttributes(...)` hoặc `mapFromContext(...)` là đủ. Không cần mock máy chủ hay mock những class dữ liệu như `BasicAttributes` và `DirContextAdapter`.
+For **mapping tests**, calling `mapFromAttributes(...)` or `mapFromContext(...)` directly is sufficient. There is no need to mock the server or mock data classes such as `BasicAttributes` and `DirContextAdapter`.
 
-Khi kiểm thử một **service** gọi `LdapTemplate.search(...)` hoặc một chuỗi thao tác `LdapClient`, có thể mock `LdapOperations`/lớp client ở ranh giới truy vấn để kiểm tra service xử lý danh sách kết quả, trường hợp không có kết quả và lỗi ứng dụng. Bài kiểm thử service đó chứng minh luồng điều khiển của service; nếu mock trả về DTO dựng sẵn thì **không** chứng minh mapper thực sự chuyển được entry.
+When testing a **service** that calls `LdapTemplate.search(...)` or a chain of `LdapClient` operations, you can mock `LdapOperations`/the client layer at the query boundary to verify how the service handles result lists, empty results, and application errors. That service test proves the service's control flow; if the mock returns a pre-built DTO, it does **not** prove that the mapper can actually convert an entry.
 
-Các phần sau nên được kiểm thử tích hợp riêng bằng LDAP test server hoặc môi trường thư mục dành cho kiểm thử:
+The following areas should be covered by separate integration tests using an LDAP test server or a dedicated test directory environment:
 
-- Filter, base DN, scope tìm kiếm và quy tắc matching do schema quyết định.
-- Mapping ODM thông qua annotation (`@Entry`, `@Attribute`, `@Id`) khi framework thực hiện đọc/ghi entry, cùng các thao tác `bind`, `modify`, `unbind`.
-- Xác thực, quyền truy cập, StartTLS/LDAPS, pooling, referral và xử lý lỗi từ server.
-- Đặc tính thực tế của từng thư mục (ví dụ Active Directory so với OpenLDAP), bao gồm schema, thuộc tính hệ thống và kiểu giá trị.
+- Filters, base DNs, search scopes, and schema-governed matching rules.
+- ODM mapping via annotations (`@Entry`, `@Attribute`, `@Id`) when the framework actually reads/writes entries, as well as `bind`, `modify`, and `unbind` operations.
+- Authentication, access permissions, StartTLS/LDAPS, pooling, referrals, and server-side error handling.
+- Specific behaviors of each directory implementation (for example, Active Directory vs. OpenLDAP), including schemas, system attributes, and value types.
 
-Một bộ kiểm thử cân đối thường gồm nhiều unit test mapping nhanh, một số unit test service sử dụng mock, và các integration test tập trung vào ranh giới giao tiếp LDAP. Unit test mapping phát hiện lỗi chuyển đổi dữ liệu sớm; integration test xác minh rằng dữ liệu thực của server và cách Spring LDAP lấy dữ liệu phù hợp với các giả định trong mapper.
+A well-balanced test suite typically includes many fast mapping unit tests, a number of service unit tests using mocks, and integration tests focused on the LDAP communication boundary. Mapping unit tests catch data conversion bugs early; integration tests verify that actual server data and how Spring LDAP retrieves it match the assumptions made in the mapper.
 
-## 6. Tự kiểm tra kết quả học tập
+## 6. Self-Check Your Learning Outcomes
 
-Sau khi chạy các test JUnit 5 trong dự án, hãy tự trả lời:
+After running the JUnit 5 tests in the project, answer these questions for yourself:
 
-1. Vì sao `BasicAttributes` có thể dùng để kiểm thử `AttributesMapper` mà không cần `ContextSource`?
-2. Khi `mail` vắng mặt và khi `cn` vắng mặt, mapper đưa ra hai kết quả khác nhau như thế nào?
-3. Vì sao nên so sánh các nhóm `memberOf` theo tập hợp thay vì theo chỉ số mảng?
-4. Unit test với `DirContextAdapter` cho biết điều gì về DN, và điều gì vẫn phải xác minh khi truy vấn server thật?
-5. Nếu chuyển sang ODM hoặc dùng TLS, kiểm thử nào cần bổ sung để bao phủ phần việc nằm ngoài mapping?
+1. Why can `BasicAttributes` be used to test `AttributesMapper` without a `ContextSource`?
+2. When `mail` is absent versus when `cn` is absent, how do the mapper's two outcomes differ?
+3. Why should `memberOf` groups be compared as a set rather than by array index?
+4. What does a unit test using `DirContextAdapter` tell you about the DN, and what still needs to be verified when querying a real server?
+5. If switching to ODM or enabling TLS, what tests need to be added to cover the parts outside mapping?
 
-**Kết quả mong đợi:** người học có thể tự tạo một LDAP entry giả bằng các API trong bộ nhớ, gọi mapper thực của ứng dụng, xác nhận đầu ra cho tình huống thường gặp và tình huống lỗi, rồi xác định đúng phần nào cần kiểm thử tích hợp thay vì tự tin quá mức vào unit test.
+**Expected outcome:** Learners can construct a fake LDAP entry using in-memory APIs, invoke the application's real mapper, verify outputs for both normal and error scenarios, and accurately identify which parts require integration testing rather than placing excessive confidence in unit tests.

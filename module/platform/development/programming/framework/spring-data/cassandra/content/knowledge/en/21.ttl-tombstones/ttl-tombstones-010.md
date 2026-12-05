@@ -1,61 +1,61 @@
-# Thiết kế lưu giữ dữ liệu theo cửa sổ thời gian
+# Time-Windowed Data Retention Design
 
-Trong **Apache Cassandra**, dữ liệu sự kiện, log, telemetry và lịch sử hoạt động thường có giá trị chủ yếu trong **một khoảng thời gian hữu hạn**: 7 ngày cho log kỹ thuật, 30 ngày cho sự kiện thiết bị, hoặc 90 ngày cho dữ liệu hỗ trợ vận hành. Ứng dụng muốn vừa đọc nhanh những sự kiện mới nhất, vừa tự động hết hạn dữ liệu cũ, vừa không để tombstone và compaction làm chậm cả cluster.
+In **Apache Cassandra**, events, logs, telemetry, and activity histories are usually valuable primarily within a **finite time window**: 7 days for technical logs, 30 days for device events, or 90 days for operational support data. Applications want to read recent events quickly, automatically expire old data, and keep tombstones and compaction from slowing down the entire cluster.
 
-Thiết kế tốt phải kết hợp **ba cơ chế có trách nhiệm khác nhau**:
+A sound design combines **three mechanisms with distinct responsibilities**:
 
-1. **Time bucketing**: đưa ngày/giờ hoặc một cửa sổ thời gian vào **partition key** để giới hạn kích thước partition và phạm vi đọc.
-2. **TTL (time to live)**: cho các **giá trị được ghi** hết hạn sau số giây hoặc theo chính sách mặc định của bảng.
-3. **TimeWindowCompactionStrategy (TWCS)**: tổ chức SSTable theo **cửa sổ thời gian ghi** nhằm thuận lợi hơn cho các workload dữ liệu tuần tự, có TTL và ít sửa dữ liệu cũ.
+1. **Time bucketing**: placing day/hour or a time window into the **partition key** to bound partition size and read scope.
+2. **TTL (time to live)**: letting **written values** expire after a number of seconds or per a table default policy.
+3. **TimeWindowCompactionStrategy (TWCS)**: organizing SSTables by **write-time windows** to benefit sequential, TTL-based workloads with few edits to old data.
 
-Ba cơ chế **không hoán đổi được**: TTL không tự tạo partition mới; chia bucket không tự xóa dữ liệu; TWCS không tự áp đặt thời hạn lưu giữ. Bài thuộc chương **TTL và tombstone** của module **SPRING_DATA_CASSANDRA**, bao gồm thiết kế khóa, CQL, entity mapping, `CassandraTemplate`, repository, truy vấn theo nhiều cửa sổ, dữ liệu đến muộn và kiểm soát vận hành trong hệ phân tán.
+These three mechanisms are **not interchangeable**: TTL does not create new partitions; bucketing does not delete data; TWCS does not enforce retention deadlines. This lesson belongs to the **TTL and tombstones** chapter of the **SPRING_DATA_CASSANDRA** module, covering key design, CQL, entity mapping, `CassandraTemplate`, repositories, multi-window queries, late-arriving data, and operational control in distributed systems.
 
-## 1. Trước tiên, đặc tả chính sách lưu giữ
+## 1. First, Specify the Retention Policy
 
-Ví dụ nghiệp vụ: hệ thống lưu sự kiện cho từng thiết bị trong **30 ngày**, hiển thị 100 sự kiện gần nhất theo ngày, và đôi khi đọc một khoảng ba ngày để chẩn đoán.
+Business example: a system retains per-device events for **30 days**, displays the 100 latest events by day, and occasionally queries a three-day range for diagnostics.
 
-Trước khi chọn schema, cần trả lời:
+Before choosing a schema, answer:
 
-| Câu hỏi | Ví dụ quyết định | Tác động |
+| Question | Example Decision | Impact |
 | --- | --- | --- |
-| Giữ bao lâu? | 30 ngày | TTL và dung lượng dữ liệu sống |
-| Tính từ mốc nào? | Lúc sự kiện xảy ra, hay lúc hệ thống tiếp nhận? | TTL động hoặc table default TTL |
-| Phạm vi truy vấn? | Một tenant/thiết bị trong 1–3 ngày | Partition key và số bucket cần đọc |
-| Tần suất ghi? | Trung bình 100 sự kiện/giây/thiết bị | Dung lượng partition, hot partition |
-| Có cập nhật sự kiện cũ? | Hiếm, gần như append-only | Có phù hợp TWCS không |
-| Sự kiện đến muộn bao lâu? | Thường dưới 2 giờ, đôi lúc nhiều ngày | TTL còn lại, SSTable chứa dữ liệu đến muộn |
-| Xóa sớm ngoài TTL? | Có thể có yêu cầu xóa dữ liệu cá nhân | Tombstone và quy trình bảo đảm xóa |
-| Cần khôi phục từ snapshot? | Backup 7 ngày | Dữ liệu vật lý có thể tồn tại sau khi hết TTL |
+| How long to retain? | 30 days | TTL and live data volume |
+| Starting from when? | Event occurrence time or ingest time? | Dynamic TTL or table default TTL |
+| Query scope? | One tenant/device over 1–3 days | Partition key and number of buckets to read |
+| Write rate? | Average 100 events/sec/device | Partition size, hot partitions |
+| Updates to old events? | Rare, nearly append-only | Whether TWCS fits |
+| How late can events arrive? | Usually under 2 hours, occasionally days | Remaining TTL, SSTables holding late writes |
+| Early deletion before TTL? | Possible personal-data erasure requests | Tombstones and deletion assurance workflow |
+| Snapshot restores needed? | 7-day backups | Physical data can outlive TTL expiration |
 
-Phải phân biệt **retention logic** (không còn hiện diện trong kết quả đọc) và **physical reclamation** (không gian đĩa được thu hồi). TTL giúp dữ liệu hết hiệu lực về mặt đọc; SSTable, tombstone, compaction, repair và bản sao lưu quyết định phần dữ liệu còn nằm trên đĩa trong bao lâu.
+Always distinguish **logical retention** (no longer present in read results) from **physical reclamation** (disk space freed). TTL invalidates data for reads; SSTables, tombstones, compaction, repair, and backups determine how long bytes stay on disk.
 
-## 2. Time bucket là một phần của partition key
+## 2. Time Buckets as Part of the Partition Key
 
-Giả sử ta đặt một partition cho toàn bộ lịch sử thiết bị:
+Suppose we use one partition for a device's entire history:
 
 ~~~sql
--- Ví dụ KHÔNG phù hợp cho luồng thiết bị tồn tại nhiều năm.
+-- Pattern UNSUITABLE for multi-year device streams.
 PRIMARY KEY ((tenant_id, device_id), event_time, event_id)
 ~~~
 
-Partition này có thể tăng mãi khi thiết bị liên tục gửi dữ liệu. Paging chỉ đọc từng phần **không làm partition vật lý nhỏ lại**. Để giới hạn tăng trưởng, thêm ngày vào partition key:
+This partition grows unboundedly as the device keeps emitting data. Paging reads chunks without **shrinking the physical partition**. To bound growth, add the day to the partition key:
 
 ~~~text
 Partition 1: (tenant=A, device=42, bucket_day=2026-11-24)
 Partition 2: (tenant=A, device=42, bucket_day=2026-11-25)
 Partition 3: (tenant=A, device=42, bucket_day=2026-11-26)
 
-Trong mỗi partition:
+Inside each partition:
   event_time DESC, event_id DESC
 ~~~
 
-Ngày `bucket_day` là **giá trị khóa** chứ không phải cột tùy ý. Cùng một thiết bị, dữ liệu ngày khác nhau nằm ở **partition khác nhau** và có thể được phân phối tới replica khác nhau.
+`bucket_day` is a **key value**, not an arbitrary attribute. For the same device, different days sit in **different partitions** and can distribute across different replicas.
 
-Chọn bucket ngày là quyết định minh họa, không phải mặc định cho mọi tải. Nếu một thiết bị sinh nhiều dữ liệu trong một ngày, bucket theo **giờ** hoặc **ngày + shard** có thể hợp lý hơn; nếu thiết bị rất ít ghi, bucket ngày có thể tạo nhiều partition nhỏ và tăng fan-out khi đọc lịch sử dài.
+Choosing a daily bucket is illustrative, not universal for every load. If one device generates massive daily volume, **hourly** or **day + shard** buckets may fit better; if devices write very rarely, daily buckets can create many tiny partitions and high fan-out on long history reads.
 
-## 3. Schema CQL phục vụ truy vấn theo ngày
+## 3. CQL Schema for Daily Queries
 
-Một bảng cụ thể:
+Concrete table:
 
 ~~~sql
 CREATE KEYSPACE IF NOT EXISTS telemetry_ks
@@ -81,14 +81,14 @@ CREATE TABLE IF NOT EXISTS telemetry_ks.events_by_device_day (
 );
 ~~~
 
-Ở đây:
+Here:
 
-- **Composite partition key** gồm `tenant_id`, `device_id`, `bucket_day`; cần biết đủ cả ba để truy vấn chính xác một partition.
-- **Clustering columns** là `event_time`, `event_id`; thời gian giảm dần bên trong partition, còn `event_id` phân biệt các sự kiện cùng thời điểm.
-- `payload` được minh họa bằng `text`; khi payload rất lớn, nên cân nhắc projection hoặc lưu dữ liệu nặng trong đường truy cập khác.
-- `dc1` và replication factor 3 chỉ là ví dụ; áp dụng theo topology và số node thực tế.
+- **Composite partition key** consists of `tenant_id`, `device_id`, `bucket_day`; all three are needed to query a single partition cleanly.
+- **Clustering columns** are `event_time`, `event_id`; time orders descending inside the partition, and `event_id` breaks ties.
+- `payload` is shown as `text`; for huge payloads, consider projections or offloading heavy blobs to another access path.
+- `dc1` and replication factor 3 are illustrative; match your real topology and node count.
 
-Truy vấn phù hợp:
+Proper query:
 
 ~~~sql
 SELECT event_time, event_id, event_type
@@ -99,7 +99,7 @@ WHERE tenant_id = ?
 LIMIT 100;
 ~~~
 
-Truy vấn range trong cùng bucket:
+Range query within the same bucket:
 
 ~~~sql
 SELECT event_time, event_id, event_type
@@ -112,11 +112,11 @@ WHERE tenant_id = ?
 LIMIT 100;
 ~~~
 
-Điều kiện `>= from AND < to` là **khoảng nửa mở**: giảm rủi ro đếm trùng tại ranh giới hai request/khoảng. Không dùng `ALLOW FILTERING` để tránh đưa `bucket_day` vào `WHERE`.
+`>= from AND < to` is a **half-open interval**: it reduces double-counting risks at boundaries between requests/windows. Never use `ALLOW FILTERING` to skip supplying `bucket_day` in `WHERE`.
 
-## 4. Cửa sổ ngày phải có cùng quy tắc ở writer và reader
+## 4. Writers and Readers Must Share the Exact Same Day-Window Rule
 
-Với sự kiện mang thời điểm UTC, tính bucket từ `Instant`:
+For UTC-timestamped events, derive the bucket from `Instant`:
 
 ~~~java
 import java.time.Instant;
@@ -132,52 +132,52 @@ LocalDate bucketDay = eventTime
 // 2026-11-25
 ~~~
 
-**Không** để writer dùng UTC nhưng reader dùng mặc định timezone của JVM. Một sự kiện gần nửa đêm có thể bị tìm trong **partition khác** dù dữ liệu chưa hề hết TTL.
+**Never** let writers use UTC while readers use the JVM's default timezone. An event near midnight would be queried in a **different partition** long before its TTL expired.
 
-Nếu nghiệp vụ định nghĩa “ngày” theo múi giờ người dùng, phải đặc tả timezone rõ ràng và dùng cùng quy tắc khi ghi, đọc, tính retention. Những ngày có thay đổi DST không nhất thiết dài đúng 86.400 giây; đừng đánh đồng **ngày lịch** với một khoảng `Duration.ofDays(1)` trong mọi timezone.
+If the business defines "day" in a user timezone, explicitly specify the timezone and apply the exact same rule across writes, reads, and retention calculations. Days with DST transitions are not necessarily 86,400 seconds long; never equate a **calendar day** with `Duration.ofDays(1)` across arbitrary timezones.
 
-### Chọn kích thước bucket bằng số liệu
+### Sizing Buckets with Numbers
 
-Một ước lượng ban đầu:
+An initial estimate:
 
 \[
-\text{Số hàng mỗi partition}
+\text{Rows per partition}
 \approx
-\text{Số sự kiện/giây của thiết bị}
+\text{Device events/sec}
 \times
-\text{Số giây của bucket}
+\text{Seconds per bucket}
 \]
 
-Ví dụ thiết bị ghi trung bình **10 sự kiện/giây** trong một ngày UTC:
+For example, a device averaging **10 events/sec** over a UTC day:
 
 \[
-10 \times 86{,}400 = 864{,}000\ \text{hàng/ngày}
+10 \times 86{,}400 = 864{,}000\ \text{rows/day}
 \]
 
-Đây có thể là partition lớn tùy kích thước hàng và tốc độ truy cập; không được chọn bucket ngày chỉ vì phép tính dễ. Nên đo kích thước **byte**, số row/cell, tốc độ ghi đỉnh, read latency và tombstone; nếu cần chia theo giờ hoặc thêm shard, số bucket cần đọc sẽ tăng và phải được xử lý có giới hạn.
+This can be a large partition depending on row size and access rate; do not pick daily buckets solely for simple math. Measure **bytes**, row/cell counts, peak write rate, read latency, and tombstones; if hourly buckets or extra shards are needed, read fan-out increases and must be bounded.
 
-**Không có một ngưỡng kích thước partition duy nhất đúng cho mọi cluster**. Tránh dùng con số tùy ý để thay thế profiling/workload thực.
+**There is no single partition size threshold valid for every cluster**. Avoid arbitrary rules of thumb replacing real workload profiling.
 
-## 5. Đọc một khoảng thời gian trải qua nhiều bucket
+## 5. Reading a Time Range Spanning Multiple Buckets
 
-Giả sử API yêu cầu khoảng `[2026-11-23T20:00Z, 2026-11-25T03:00Z)`. Truy vấn một partition ngày **không thể** tự trả dữ liệu của ba ngày:
+Suppose an API requests `[2026-11-23T20:00Z, 2026-11-25T03:00Z)`. Querying one daily partition **cannot** return three days' worth of data:
 
 ~~~text
-23/11: đọc 20:00 -> hết ngày
-24/11: đọc toàn khoảng ngày
-25/11: đọc đầu ngày -> 03:00
+Nov 23: read 20:00 -> end of day
+Nov 24: read full day
+Nov 25: read start of day -> 03:00
 ~~~
 
-Service có thể:
+The service can:
 
-1. Validate `from < to`, tenant, device và giới hạn tổng số ngày cho phép.
-2. Xác định các ngày UTC giao với khoảng.
-3. Query từng partition với đủ `tenant_id, device_id, bucket_day` và khoảng `event_time`.
-4. Giới hạn concurrency, tổng số hàng và thời gian xử lý.
-5. Gộp kết quả theo `event_time DESC, event_id DESC` nếu API cần thứ tự toàn cục.
-6. Quản lý paging state **riêng cho mỗi partition**, hoặc một cursor cấp ứng dụng có thể tiếp tục từ ngày hiện tại.
+1. Validate `from < to`, tenant, device, and cap total allowed days.
+2. Determine the UTC days intersecting the interval.
+3. Query each partition with full `tenant_id, device_id, bucket_day` and the `event_time` range.
+4. Bound concurrency, total rows, and processing time.
+5. Merge results by `event_time DESC, event_id DESC` if the API needs global ordering.
+6. Track paging state **per partition**, or an application cursor resuming from the active day.
 
-Ví dụ Java biểu diễn tập bucket (giới hạn số ngày phải được áp dụng trước khi lặp):
+Java example enumerating buckets (cap the number of days before looping):
 
 ~~~java
 LocalDate day = from
@@ -191,11 +191,11 @@ while (day.atStartOfDay(ZoneOffset.UTC).toInstant()
 }
 ~~~
 
-Với `from` và `toExclusive` là `Instant` hợp lệ, vòng lặp trả về các bucket liên quan. **Không để client yêu cầu khoảng hàng chục năm rồi fan-out không giới hạn.** Pagination không thay thế việc giới hạn phạm vi dữ liệu.
+With valid `from` and `toExclusive` `Instant`s, the loop yields the intersecting buckets. **Never let clients request multi-decade ranges causing unbounded fan-out.** Pagination does not replace bounding the data range.
 
-## 6. TTL của Cassandra có ý nghĩa ở cấp giá trị/cell
+## 6. Cassandra TTL Operates at Value/Cell Level
 
-TTL được tính bằng **giây**. Ghi một sự kiện với TTL 30 ngày:
+TTL is measured in **seconds**. Writing an event with a 30-day TTL:
 
 ~~~sql
 INSERT INTO telemetry_ks.events_by_device_day (
@@ -205,17 +205,17 @@ INSERT INTO telemetry_ks.events_by_device_day (
 USING TTL 2592000;
 ~~~
 
-Số `2592000` là `30 × 24 × 60 × 60` giây. Với ví dụ này, dữ liệu được ghi với một TTL tương ứng khoảng 30 ngày từ khi ghi được áp dụng. Nó **không** tự hiểu thời điểm sự kiện trong cột `event_time`.
+`2592000` is `30 × 24 × 60 × 60` seconds. Here, written data gets a TTL of ~30 days from when the write applies. It **does not** automatically read the `event_time` column.
 
-TTL thuộc về **giá trị được ghi**, không phải một thao tác “DROP PARTITION vào đúng ngày”:
+TTL belongs to **written values**, not a scheduled "DROP PARTITION on the exact date":
 
-- Những cell khác nhau trong cùng hàng có thể được ghi với TTL khác nhau.
-- Một `UPDATE` chỉ ghi `payload` không mặc nhiên thay TTL của `event_type`.
-- Việc ghi lại một cell có thể làm thay đổi TTL/ thời điểm hết hạn của giá trị theo ngữ nghĩa mutation và write timestamp.
-- Hết TTL không có nghĩa không gian vật lý của SSTable được giải phóng ngay.
-- Partition key không được hiểu như một “đối tượng Java có TTL” riêng biệt; Cassandra quản lý sự tồn tại của hàng/cell theo dữ liệu và metadata lưu trữ.
+- Different cells in the same row can be written with different TTLs.
+- An `UPDATE` writing only `payload` does not alter `event_type`'s TTL.
+- Rewriting a cell can alter its value's TTL/expiration per mutation semantics and write timestamps.
+- TTL expiration does not immediately free physical SSTable space.
+- The partition key is not a standalone "Java object with a TTL"; Cassandra tracks row/cell existence via stored data and metadata.
 
-Để xem thời gian sống còn lại của một cột scalar:
+To inspect remaining lifespan of a scalar column:
 
 ~~~sql
 SELECT event_time, event_id,
@@ -228,59 +228,59 @@ WHERE tenant_id = ?
   AND event_id = ?;
 ~~~
 
-`TTL(payload)` cho số giây còn lại nếu cột có TTL; `WRITETIME(payload)` cho write timestamp ở đơn vị **micro giây**, khác với kiểu CQL `timestamp` của `event_time`.
+`TTL(payload)` returns remaining seconds if the column has a TTL; `WRITETIME(payload)` returns the write timestamp in **microseconds**, distinct from the CQL `timestamp` type of `event_time`.
 
-## 7. Table default TTL hay TTL cho từng statement?
+## 7. Table Default TTL or Per-Statement TTL?
 
-Cassandra có table option `default_time_to_live`. Ví dụ đặt retention mặc định 30 ngày:
+Cassandra offers the `default_time_to_live` table option. Example setting a 30-day default retention:
 
 ~~~sql
 ALTER TABLE telemetry_ks.events_by_device_day
 WITH default_time_to_live = 2592000;
 ~~~
 
-Hai cách áp dụng chính:
+Two main application patterns:
 
-| Chính sách | Cách thể hiện | Phù hợp khi |
+| Policy | How to Express | Fits When |
 | --- | --- | --- |
-| **30 ngày từ lúc ghi** | `default_time_to_live = 2592000` | Luồng ingest ổn định, mọi giá trị nên hết hạn theo thời gian ghi |
-| **30 ngày từ lúc xảy ra** | Tính TTL còn lại và dùng `USING TTL ?` | Sự kiện đến muộn, yêu cầu retention theo event time |
-| Một số bản ghi ngoại lệ | Statement-specific TTL theo quy tắc kiểm soát | Có loại dữ liệu giữ thời gian khác |
-| Dữ liệu vĩnh viễn | Bảng hoặc policy không áp TTL tương ứng | Không trộn tùy tiện với dữ liệu ngắn hạn của TWCS |
+| **30 days from write time** | `default_time_to_live = 2592000` | Steady ingest stream; every value should expire relative to write time |
+| **30 days from event time** | Compute remaining TTL and use `USING TTL ?` | Late-arriving events; retention anchored to event time |
+| Specific exception records | Statement-specific TTL under controlled rules | Some record types need different lifespans |
+| Permanent data | Table or policy without TTL | Avoid mixing indiscriminately with short-lived TWCS data |
 
-Table default TTL giúp giảm rủi ro quên TTL ở một đường ghi, nhưng **không tự sửa các giá trị đã ghi trước đó** khi thay đổi cấu hình. Cần kiểm tra override và hành vi TTL bằng 0 theo **phiên bản Cassandra** nếu muốn viết dữ liệu không hết hạn vào bảng có default TTL.
+Table default TTL cuts the risk of forgetting TTL on a write path, yet **does not retroactively update previously written values** when altered. Check overrides and `TTL 0` behavior on your **Cassandra version** if writing non-expiring data into a table with a default TTL.
 
-**Đừng dùng table default TTL = 0 và giả định dữ liệu tự hết hạn.** Giá trị mặc định bằng 0 thường mang ý nghĩa không có TTL mặc định. Đồng thời, đừng đổi TTL bảng trên production khi chưa đánh giá các writer đang dùng default khác, dữ liệu cũ và vòng đời backup.
+**Never set table default TTL = 0 assuming data will auto-expire.** A default of 0 means no default TTL. Likewise, never alter table TTL in production without reviewing writers relying on the prior default, existing data, and backup lifecycles.
 
-## 8. Chọn mốc retention: ingest time hay event time?
+## 8. Choosing the Retention Anchor: Ingest Time or Event Time?
 
-Đây là quyết định nghiệp vụ quan trọng hơn nhiều so với tên method của repository.
+This business decision matters far more than repository method names.
 
-**Ingest-time retention**: dữ liệu tồn tại 30 ngày kể từ **lúc ghi vào Cassandra**.
+**Ingest-time retention**: data lives 30 days from **when written into Cassandra**.
 
 ~~~text
-Event xảy ra:      2026-11-20 10:00 UTC
-Được ingest:       2026-11-25 10:00 UTC
-TTL lúc ghi:       30 ngày
-Hết hạn logic:     xấp xỉ 2026-12-25 10:00 UTC
+Event occurred:    2026-11-20 10:00 UTC
+Ingested at:       2026-11-25 10:00 UTC
+TTL on write:      30 days
+Logical expiry:    ~2026-12-25 10:00 UTC
 ~~~
 
-**Event-time retention**: dữ liệu tồn tại đến **30 ngày kể từ khi sự kiện xảy ra**, nên TTL phụ thuộc vào độ trễ ingest.
+**Event-time retention**: data lives until **30 days after the event occurred**, so TTL depends on ingest lag.
 
 ~~~text
-Event xảy ra:      2026-11-20 10:00 UTC
-Được ingest:       2026-11-25 10:00 UTC
+Event occurred:    2026-11-20 10:00 UTC
+Ingested at:       2026-11-25 10:00 UTC
 Deadline:          2026-12-20 10:00 UTC
-TTL cần cấp:       khoảng 25 ngày còn lại
+TTL to grant:      ~25 days remaining
 ~~~
 
-Hai chính sách cho **kết quả khác nhau** khi backfill, replay hoặc nhận dữ liệu từ thiết bị offline. Nếu một event đến khi đã quá deadline, hệ thống phải có quy tắc **không ghi dữ liệu đã hết hạn**, hoặc đưa nó vào một đường lưu giữ khác theo yêu cầu nghiệp vụ.
+Both policies yield **different outcomes** during backfills, replays, or buffered uploads from offline devices. If an event arrives past its deadline, the pipeline must enforce a rule **not to write already-expired data**, or route it to a different store per business policy.
 
-**“30 ngày”** cũng cần được đặc tả: 30 × 24 giờ tuyệt đối kể từ `Instant`, hay tới hết ngày lịch thứ 30 trong timezone nghiệp vụ? Hai cách có thể khác nhau tại ranh giới ngày và DST.
+**"30 days"** must also be specified precisely: 30 × 24 hours from an `Instant`, or end of the 30th calendar day in a business timezone? Both diverge across day boundaries and DST.
 
-## 9. Tính TTL còn lại từ deadline ở tầng Java
+## 9. Computing Remaining TTL from a Deadline in Java
 
-Ví dụ Java 17 dùng chính sách **30 × 24 giờ kể từ event time** và làm tròn TTL lên giây để không tạo TTL bằng 0 khi còn ít hơn một giây:
+Java 17 example enforcing **30 × 24 hours from event time**, rounding up to whole seconds so less than one second left does not produce TTL 0:
 
 ~~~java
 import java.time.Duration;
@@ -300,7 +300,7 @@ public final class EventRetention {
         Duration remaining = Duration.between(now, deadline);
         if (remaining.isZero() || remaining.isNegative()) {
             throw new IllegalArgumentException(
-                "Sự kiện đã quá hạn retention");
+                "Event already past retention deadline");
         }
 
         long seconds = remaining.getSeconds();
@@ -309,26 +309,26 @@ public final class EventRetention {
         }
         if (seconds < 1 || seconds > MAX_ALLOWED_TTL_SECONDS) {
             throw new IllegalArgumentException(
-                "TTL ngoài chính sách cho phép");
+                "TTL outside allowed policy");
         }
         return Math.toIntExact(seconds);
     }
 }
 ~~~
 
-Điểm cần nhớ:
+Points to remember:
 
-- Dùng đồng hồ/UTC thống nhất để tính `now` và `eventTime`.
-- Validate event time không quá xa tương lai, payload không vô lý và độ trễ ingest không vượt quy tắc.
-- TTL là **số nguyên giây**; chính sách làm tròn có thể làm deadline lệch dưới một giây.
-- Giới hạn tối đa còn phụ thuộc phiên bản Cassandra và cấu hình; ví dụ Java trên chỉ giới hạn theo **chính sách 30 ngày của ứng dụng**.
-- Không tự động thêm lại 30 ngày nguyên vẹn cho event cũ chỉ vì lần replay xảy ra muộn.
+- Use consistent clocks/UTC when computing `now` and `eventTime`.
+- Validate `eventTime` is not far in the future, payloads are valid, and ingest lag obeys policy.
+- TTL is an **integer number of seconds**; rounding can shift the deadline by under one second.
+- Maximum bounds also depend on Cassandra version and config; the Java example caps only by the **application's 30-day policy**.
+- Never grant a fresh full 30 days to an old event merely because replay ran late.
 
-Đây là tính toán cho retention theo event time. Nếu retention bắt đầu từ ingest time, một TTL cố định theo table default thường đơn giản hơn.
+This computes event-time retention. If retention starts at ingest time, a fixed TTL via table default is usually simpler.
 
-## 10. Viết TTL động bằng prepared statement
+## 10. Writing Dynamic TTL with a Prepared Statement
 
-Java Driver 4.x là đường đi rõ ràng khi cần bind giá trị TTL cho một statement. Với `CqlSession` do Spring Boot quản lý:
+Java Driver 4.x is the cleanest route when binding per-statement TTL values. Using a Spring Boot-managed `CqlSession`:
 
 ~~~java
 import java.time.Instant;
@@ -374,19 +374,19 @@ public final class EventWriter {
 }
 ~~~
 
-Ví dụ trên:
+In the example above:
 
-1. Giữ **cùng tenant, device, eventTime, eventId** cho các retry của cùng một sự kiện.
-2. Tính bucket từ **event time**, không từ `Instant.now()`.
-3. Tính TTL từ deadline chính sách và **thời điểm ingest**.
-4. Bind tham số, không lắp TTL hay giá trị người dùng trực tiếp vào chuỗi CQL.
-5. Chưa gồm retry policy/metrics/kiểm tra quyền/authorization: cần bổ sung ở ứng dụng thực.
+1. Retries for the same event preserve the **same tenant, device, `eventTime`, and `eventId`**.
+2. The bucket is derived from **event time**, not `Instant.now()`.
+3. TTL is computed from the policy deadline and **ingest time**.
+4. Parameters are bound, never concatenating TTL or user values into CQL strings.
+5. Retry policies, metrics, and authorization checks are omitted and must be added in production apps.
 
-Nếu muốn dùng **Spring Data Cassandra entity mapping**, có thể dùng `CassandraRepository` hoặc `CassandraTemplate` cho thao tác thường. Nhưng khi TTL theo từng event, phải bảo đảm đường ghi đó thật sự truyền TTL/WriteOptions theo API phiên bản dự án; không mặc định `repository.save(entity)` sẽ tự đọc retention policy trong Java.
+If using **Spring Data Cassandra entity mapping**, `CassandraRepository` or `CassandraTemplate` works for regular operations. When TTL varies per event, verify the write path actually propagates TTL/`WriteOptions` in your framework version—never assume `repository.save(entity)` reads your Java retention policy automatically.
 
-## 11. Entity mapping cho bảng chia bucket
+## 11. Entity Mapping for a Bucketed Table
 
-Ví dụ cấu trúc khóa trong Spring Data Cassandra:
+Example key structure in Spring Data Cassandra:
 
 ~~~java
 @PrimaryKeyClass
@@ -418,7 +418,7 @@ public class EventKey implements Serializable {
         ordering = Ordering.DESCENDING)
     private UUID eventId;
 
-    // Constructor/accessor/equals/hashCode theo mapping thực tế.
+    // Constructor/accessors/equals/hashCode matching actual mapping.
 }
 
 @Table("events_by_device_day")
@@ -434,9 +434,9 @@ public class EventRow {
 }
 ~~~
 
-Mã lược bỏ import/constructor và phải được tách class vào file Java thích hợp trong dự án thật. Tên cột và thứ tự primary key phải khớp CQL; `event_time` là clustering column, **không phải write timestamp `USING TIMESTAMP`**. Một entity có đầy đủ key không giúp API đọc 30 ngày bằng một partition: reader vẫn cần duyệt bucket.
+Imports and constructors are omitted, and each public class belongs in its own Java file in a real project. Column names and primary key ordering must match CQL; `event_time` is a clustering column, **not a `USING TIMESTAMP` write timestamp**. Having a complete entity key does not let an API read 30 days from one partition—readers still iterate over buckets.
 
-Một repository:
+A repository:
 
 ~~~java
 public interface EventRepository
@@ -454,13 +454,13 @@ public interface EventRepository
 }
 ~~~
 
-Mặc dù code gọn, câu `SELECT *` có thể làm tăng chi phí truyền nếu `payload` lớn; dùng projection hoặc chọn những cột cần thiết cho trang danh sách. Với partition lớn, `List` và `LIMIT` chỉ là giải pháp giới hạn hiển thị, không thay đổi kích thước partition vật lý.
+Though concise, `SELECT *` increases transfer cost if `payload` is large; use projections or select only columns needed for list views. On huge partitions, `List` and `LIMIT` bound only display size, not physical partition size.
 
-## 12. TWCS giải quyết vấn đề gì?
+## 12. What Problem Does TWCS Solve?
 
-Cassandra lưu dữ liệu bất biến trên **SSTable**, và compaction kết hợp các SSTable theo chiến lược bảng. **TimeWindowCompactionStrategy (TWCS)** được thiết kế cho những luồng ghi có tính tuần tự theo thời gian, ít cập nhật dữ liệu cũ và thường dùng TTL.
+Cassandra writes immutable data to **SSTables**, and compaction merges SSTables according to the table's strategy. **TimeWindowCompactionStrategy (TWCS)** is designed for roughly chronological write streams with minimal edits to old data and regular TTL usage.
 
-Ví dụ bật TWCS với cửa sổ compaction theo ngày:
+Example enabling TWCS with a daily compaction window:
 
 ~~~sql
 ALTER TABLE telemetry_ks.events_by_device_day
@@ -471,7 +471,7 @@ WITH compaction = {
 };
 ~~~
 
-Ở bảng có retention theo **ingest time**, có thể kết hợp:
+On a table using **ingest-time** retention, you might combine:
 
 ~~~sql
 ALTER TABLE telemetry_ks.events_by_device_day
@@ -483,97 +483,97 @@ WITH default_time_to_live = 2592000
 };
 ~~~
 
-Đây là cấu hình **minh họa**, không phải lời khuyên thay đổi bảng production ngay. Phải xem phiên bản Cassandra, retention, tốc độ flush, số SSTable và profile công việc trước khi chọn kích thước cửa sổ.
+This is **illustrative configuration**, not advice to modify production tables immediately. Evaluate Cassandra version, retention, flush rate, SSTable counts, and workload profiles before choosing a window size.
 
-### Time bucket không phải TWCS window
+### Time Buckets Are Not TWCS Windows
 
-| Khái niệm | Dựa trên | Ý nghĩa |
+| Concept | Based On | Meaning |
 | --- | --- | --- |
-| `bucket_day` trong partition key | **event time** đã quy ước | Nhóm hàng để định tuyến/đọc theo ngày |
-| TTL 30 ngày | Thời điểm giá trị được ghi và TTL được áp dụng | Khi giá trị hết hiệu lực logic |
-| TWCS window 1 ngày | Mốc thời gian của **dữ liệu ghi/SSTable theo write timestamp** | Gom SSTable để compaction và có thể loại bỏ khi hết hạn |
+| `bucket_day` in partition key | Agreed **event time** | Groups rows for daily routing and reads |
+| 30-day TTL | Write time and applied TTL | When values logically expire |
+| 1-day TWCS window | Timestamp of **written data/SSTable write timestamps** | Groups SSTables for compaction and eventual whole-file dropping |
 
-Các “cửa sổ” này **không tự đồng bộ**. Event xảy ra ngày 10 nhưng đến Cassandra ngày 20 vẫn thuộc partition của ngày 10, trong khi SSTable có thể thuộc cửa sổ ghi ngày 20. TWCS không đọc `bucket_day` để chọn window.
+These "windows" **do not automatically align**. An event occurring on day 10 that reaches Cassandra on day 20 still belongs to day 10's partition, while its SSTable may sit in day 20's write window. TWCS does not inspect `bucket_day` to pick windows.
 
-## 13. Vì sao TWCS có thể giúp thu hồi dữ liệu hết hạn?
+## 13. Why Can TWCS Help Reclaim Expired Data?
 
-Với dữ liệu gần như append-only, TTL đồng nhất và write timestamps theo dòng thời gian, SSTable trong một cửa sổ TWCS có xu hướng chứa những giá trị có tuổi tương tự nhau.
+With mostly append-only writes, uniform TTLs, and chronological write timestamps, SSTables inside a TWCS window tend to hold values of similar ages.
 
 ~~~text
-TWCS, ví dụ dữ liệu được ghi tuần tự:
+TWCS, sequential writes example:
 
-SSTable window ngày 01  ----\
-SSTable window ngày 02   ----+--> sau khi toàn bộ nội dung hết hạn
-SSTable window ngày 03  ----/    và thỏa điều kiện an toàn,
-                                compaction có thể bỏ SSTable cũ
-SSTable window ngày 04  ---------> vẫn chứa dữ liệu sống
+SSTable day 01 window ----\
+SSTable day 02 window  ----+--> once all contents expire
+SSTable day 03 window ----/     and safety checks pass,
+                                compaction can drop old SSTables
+SSTable day 04 window --------> still holds live data
 ~~~
 
-Điểm có ích là có thể **loại bỏ cả SSTable** sau khi toàn bộ dữ liệu của nó đủ điều kiện hết hạn, thay vì phải trộn/đọc lại từng giá trị với SSTable mới trong nhiều vòng compaction.
+The advantage is **dropping entire SSTables** once all data inside them qualifies as expired, instead of repeatedly merging and re-reading individual cells with newer SSTables across compaction rounds.
 
-Tuy nhiên:
+However:
 
-- TWCS **không tự thực hiện DELETE** vào ngày bucket cũ.
-- Một SSTable chứa dù chỉ một phần dữ liệu **chưa hết hạn** có thể chưa được loại bỏ nguyên khối.
-- Dữ liệu có TTL khác nhau, cập nhật cột cũ, ghi đến muộn hoặc viết write timestamp bất thường có thể làm lẫn nhiều vòng đời trong cùng SSTable.
-- Tombstone và điều kiện chống “zombie” vẫn quan trọng; việc đủ điều kiện loại bỏ SSTable phụ thuộc cơ chế compaction/phiên bản, không chỉ vào ngày lịch.
-- Xóa SSTable khỏi dữ liệu sống không tự xóa các snapshot/backups đang giữ file tương ứng.
+- TWCS **does not run `DELETE`** on old bucket dates.
+- An SSTable holding even a tiny bit of **unexpired data** may not be dropped whole.
+- Heterogeneous TTLs, updates to old columns, late arrivals, or unusual custom write timestamps mix multiple lifecycles in one SSTable.
+- Tombstones and anti-zombie safeguards still apply; SSTable drop eligibility depends on compaction/version rules, not just calendar dates.
+- Dropping an active SSTable does not delete snapshots or backups still pinning those files.
 
-Không kích hoạt các tùy chọn “aggressive expiration” không an toàn chỉ để giảm dung lượng nhanh hơn nếu chưa hiểu ràng buộc chống hồi sinh dữ liệu và topology replica.
+Never enable unsafe "aggressive expiration" options merely to shrink disk faster without understanding data-resurrection guards and replica topology.
 
-## 14. Dữ liệu đến muộn làm thay đổi bài toán retention
+## 14. Late-Arriving Data Changes the Retention Problem
 
-Sự kiện IoT có thể bị buffer tại thiết bị rồi gửi lên sau vài ngày:
+IoT events can buffer on a device and arrive days later:
 
 ~~~text
-Ngày xảy ra event:          2026-11-01
-Ngày Cassandra nhận event:  2026-11-20
-Chính sách retention:       30 ngày từ event time
+Event occurrence date:      2026-11-01
+Cassandra ingest date:      2026-11-20
+Retention policy:           30 days from event time
 Deadline:                   2026-12-01
-TTL còn lại lúc nhận:       khoảng 11 ngày
+Remaining TTL on ingest:    ~11 days
 ~~~
 
-Nếu áp dụng table default TTL 30 ngày từ lúc ghi, dữ liệu trên có thể còn sống đến **20/12**, không khớp deadline **01/12**. Cần chọn rõ ràng chính sách, sau đó áp dụng TTL động hoặc xử lý dữ liệu quá hạn ở ingestion pipeline.
+If a 30-day write-time table default TTL applied instead, that record would stay live until **Dec 20**, missing the **Dec 1** deadline. Define the policy explicitly, then apply dynamic TTL or reject/route expired data in the ingestion pipeline.
 
-Với TWCS:
+With TWCS:
 
-- Partition được xác định từ `bucket_day=2026-11-01`.
-- SSTable mới được ghi trong cửa sổ gần 20/11 nếu sử dụng write timestamp hiện hành.
-- TTL còn lại ngắn hơn một event vừa xảy ra ngày 20/11, nên SSTable có thể chứa dữ liệu với **thời điểm hết hạn khác nhau**.
+- The partition comes from `bucket_day=2026-11-01`.
+- The new SSTable is written in the ~Nov 20 window if current write timestamps are used.
+- Its remaining TTL is shorter than a brand-new Nov 20 event, so that SSTable holds data with **different expiration times**.
 
-Do đó, **backfill dữ liệu cũ và TWCS cần kế hoạch riêng**. Có thể dùng pipeline/bảng tạm phù hợp, batch có giới hạn hoặc một chiến lược compaction khác nếu workload thường xuyên sửa dữ liệu lịch sử. Không mặc định TWCS là lựa chọn tối ưu cho dữ liệu cập nhật ngẫu nhiên theo thời gian.
+Therefore, **historical backfills and TWCS need separate planning**. Use dedicated staging/pipelines, bounded batches, or another compaction strategy if your workload frequently modifies historical data. Never assume TWCS is optimal for randomly updated time-series data.
 
-### Cẩn thận với USING TIMESTAMP
+### Be Careful with `USING TIMESTAMP`
 
-Write timestamp dùng cho phân giải xung đột cell và có thể ảnh hưởng cách TWCS nhóm dữ liệu vào cửa sổ. **Đừng tự gán `USING TIMESTAMP` bằng event time cũ** chỉ vì muốn SSTable đi vào window lịch sử: điều đó có thể làm mutation thua những ghi mới hơn và tạo ra hành vi không mong muốn.
+Write timestamps drive cell-level conflict resolution and affect how TWCS assigns data to windows. **Never set `USING TIMESTAMP` to an old event time** just to steer an SSTable into a historical window: that can make mutations lose to newer writes and cause unexpected behavior.
 
-Event time, ingest time, write timestamp và retention deadline là **bốn giá trị khác nhau**; chúng chỉ nên trùng nhau nếu nghiệp vụ thật sự yêu cầu và đã được kiểm thử.
+Event time, ingest time, write timestamp, and retention deadline are **four distinct values**; they should align only when business logic explicitly demands it and it has been tested.
 
-## 15. Tombstone hình thành thế nào khi dữ liệu hết TTL?
+## 15. How Tombstones Form When TTL Expires
 
-Khi TTL hết hạn, Cassandra coi giá trị đã ghi như **giá trị bị xóa theo ngữ nghĩa lưu trữ**, liên quan tới tombstone. Cassandra cần giữ thông tin xóa đủ lâu để replica chậm hoặc từng offline không đưa dữ liệu cũ quay lại.
+When TTL expires, Cassandra treats the written value as **logically deleted at the storage layer**, tied to tombstones. Cassandra retains deletion information long enough to keep slow or previously offline replicas from reintroducing old data.
 
 ~~~text
-T0: INSERT payload với TTL 30 ngày
-T1: Dữ liệu còn sống -> SELECT thấy payload
-T2: TTL hết hạn -> SELECT thông thường không còn thấy giá trị sống
-T3: Tombstone/dữ liệu hết hạn còn trong SSTable
-T4: Khi thỏa điều kiện an toàn và compaction phù hợp,
-    SSTable/giá trị hết hạn có thể được loại bỏ vật lý
+T0: INSERT payload with 30-day TTL
+T1: Live data -> SELECT returns payload
+T2: TTL expires -> normal SELECT no longer sees live value
+T3: Tombstone/expired data remains in SSTable
+T4: Once safety checks and suitable compaction complete,
+    expired SSTable/values can be physically removed
 ~~~
 
-**Không nhầm:**
+**Do not confuse these:**
 
-- TTL hết hạn **không** có nghĩa `DELETE` CQL đã được gửi vào đúng giờ đó.
-- Logically expired **không** bằng đã xóa khỏi SSTable, backup, snapshot hoặc mọi bản sao.
-- Những tombstone xuất hiện trong đường đọc có thể gây chi phí CPU/I/O và ảnh hưởng latency.
-- Một hàng có nhiều cột và nhiều thời điểm cập nhật có thể mang **những trạng thái hết hạn khác nhau**.
+- TTL expiration does **not** mean a CQL `DELETE` was sent at that exact hour.
+- Logically expired does **not** equal deleted from SSTables, backups, snapshots, or every replica.
+- Tombstones encountered on read paths consume CPU/I/O and impact latency.
+- A row with multiple columns and multiple update timestamps can hold **different expiration states**.
 
-Các truy vấn quét một partition quá rộng có nhiều dữ liệu đã hết hạn có thể tốn kém dù số hàng trả về ít. Vì vậy **TTL không cứu một data model đọc sai partition hoặc partition quá lớn**.
+Queries scanning an overly wide partition full of expired data remain expensive even when returning few rows. Thus **TTL cannot rescue a data model with wrong partition keys or oversized partitions**.
 
-## 16. gc_grace_seconds, repair và nguy cơ zombie
+## 16. `gc_grace_seconds`, Repair, and Zombie Risk
 
-Table option `gc_grace_seconds` liên quan đến thời gian giữ thông tin xóa trong một số điều kiện trước khi an toàn loại bỏ qua compaction. Ví dụ xem cấu hình:
+Table option `gc_grace_seconds` governs how long deletion metadata is retained under certain conditions before safe removal via compaction. Example inspecting configuration:
 
 ~~~sql
 SELECT table_name, default_time_to_live,
@@ -583,149 +583,149 @@ WHERE keyspace_name = 'telemetry_ks'
   AND table_name = 'events_by_device_day';
 ~~~
 
-**Đừng xem `gc_grace_seconds` như một TTL thứ hai**, và cũng đừng giảm nó xuống 0 để “xóa nhanh hơn” mà không hiểu yêu cầu đồng bộ replica.
+**Never treat `gc_grace_seconds` as a second TTL**, and never lower it to 0 to "delete faster" without understanding replica synchronization requirements.
 
-Tình huống nguy hiểm có thể xảy ra:
+A dangerous scenario:
 
 ~~~text
-Replica A: nhận DELETE/tombstone
-Replica B: offline, giữ giá trị cũ
-Replica A: tombstone bị loại bỏ quá sớm
-Replica B: trở lại với dữ liệu cũ
-=> rủi ro dữ liệu đã xóa xuất hiện trở lại ("zombie")
+Replica A: receives DELETE/tombstone
+Replica B: offline, keeps old value
+Replica A: tombstone purged too early
+Replica B: rejoins with old data
+=> risk of deleted data reappearing ("zombie")
 ~~~
 
-Vận hành đúng cần xét **khoảng thời gian replica có thể offline**, chiến lược repair/anti-entropy, consistency, dữ liệu TTL và phiên bản Cassandra. Một số cấu hình/phiên bản có tối ưu xử lý tombstone riêng, nhưng điều đó không làm thay đổi nghĩa vụ đánh giá replication/repair.
+Sound operations consider **how long replicas may stay offline**, repair/anti-entropy schedules, consistency, TTL data, and Cassandra version. Certain versions/options add tombstone optimizations, yet none remove the duty to evaluate replication and repair.
 
-**Không có công thức “đặt gc_grace = retention / 2” áp dụng chung**. Đặt giá trị thấp chỉ khi đội vận hành nắm được các điều kiện an toàn và có quy trình bảo đảm replica được sửa chữa đủ thường xuyên.
+**There is no universal rule like "set `gc_grace = retention / 2`".** Only use low values when operations fully understand safety bounds and guarantee repairs run frequently enough.
 
-## 17. Định nghĩa cửa sổ compaction dựa trên workload
+## 17. Sizing Compaction Windows Around Workload
 
-Nếu TTL khoảng 30 ngày và dữ liệu liên tục được ghi, có thể **bắt đầu đánh giá** TWCS window một ngày, vì nó tạo ra số cửa sổ ở mức có thể quan sát. Nhưng kích thước tối ưu tùy số lượng SSTable, flush cadence, tốc độ ghi, memory, đợt backfill và cách dữ liệu hết hạn.
+With a ~30-day TTL and steady writes, you can **start evaluating** a 1-day TWCS window because it produces a manageable window count. Optimal size still depends on SSTable count, flush cadence, write throughput, memory, backfills, and expiration patterns.
 
-| Thuộc tính | Cửa sổ rất ngắn | Cửa sổ rất dài |
+| Attribute | Very Short Window | Very Long Window |
 | --- | --- | --- |
-| Số window trong retention | Nhiều | Ít |
-| Số nhóm SSTable cần quản lý | Có thể cao | Có thể thấp |
-| Mức trộn dữ liệu có tuổi khác nhau | Có thể ít hơn | Có thể lớn hơn |
-| Khả năng loại bỏ cả SSTable | Có thể hạt mịn hơn | Có thể phải đợi phần dữ liệu trẻ nhất trong SSTable |
-| Độ phù hợp | Phải đo | Phải đo |
+| Windows per retention period | Many | Few |
+| SSTable groups to manage | Potentially high | Potentially low |
+| Mixing of data ages | Potentially lower | Potentially higher |
+| Granularity of whole-SSTable drops | Finer-grained | Must wait for youngest data in SSTable |
+| Suitability | Must measure | Must measure |
 
-Hướng kiểm tra:
+Checklist to evaluate:
 
-1. Có thực sự **append-mostly** hay thường cập nhật/xóa sự kiện cũ?
-2. Các cell có TTL tương tự nhau hay trộn nhiều chính sách retention?
-3. Dữ liệu đến muộn và replay chiếm bao nhiêu phần trăm?
-4. Số lượng SSTable, read amplification và compaction pending ra sao?
-5. Dữ liệu cần giữ bao lâu và việc thu hồi đĩa có bị snapshot/backups giữ lại không?
+1. Is traffic truly **append-mostly**, or are old events frequently updated/deleted?
+2. Do cells share similar TTLs or mix multiple retention policies?
+3. What percentage of traffic is late-arriving data and replays?
+4. What do SSTable counts, read amplification, and pending compactions look like?
+5. How long is data retained, and are snapshots/backups pinning disk reclamation?
 
-**TWCS tối ưu theo write timestamp/SSTable, không theo khóa bucket ngày.** Nếu workload ghi quá nhiều dữ liệu cũ, dùng timestamp không tuần tự hoặc cập nhật qua nhiều cửa sổ, cần đánh giá chiến lược khác thay vì cố giữ TWCS vì tên “time window”.
+**TWCS optimizes by write timestamp/SSTables, not by daily partition-bucket keys.** If your workload writes lots of old data, uses non-sequential timestamps, or updates across many windows, evaluate another strategy instead of clinging to TWCS for its "time window" name.
 
-## 18. Định lượng kích thước partition và tổng dung lượng
+## 18. Quantifying Partition Size and Total Storage
 
-Một mô hình ước lượng đơn giản:
-
-\[
-\text{Dữ liệu sống (logic)}
-\approx
-\text{Tốc độ ghi byte/giây} \times \text{TTL giây}
-\]
-
-Với dòng ghi ví dụ 1 MiB/giây và TTL 30 ngày, lượng dữ liệu sống ở mức **hàng terabyte trước replication và overhead**. Dung lượng vật lý còn có RF, index/metadata, memtable/SSTable, compaction headroom, tombstone, repair và backup/snapshot.
-
-Để sizing một partition:
+A simple estimation model:
 
 \[
-\text{Byte/partition}
+\text{Live data (logical)}
 \approx
-\text{Events/s của thiết bị}
-\times
-\text{Giây/bucket}
-\times
-\text{Byte/event trung bình}
+\text{Write rate (bytes/sec)} \times \text{TTL (seconds)}
 \]
 
-Ví dụ thiết bị ghi 20 event/giây, mỗi event sau mã hóa khoảng 500 byte, bucket ngày:
+At 1 MiB/sec ingest and a 30-day TTL, live data reaches **multiple terabytes before replication and overhead**. Physical disk also includes RF, indexes/metadata, memtables/SSTables, compaction headroom, tombstones, repairs, and backups/snapshots.
+
+To size one partition:
+
+\[
+\text{Bytes/partition}
+\approx
+\text{Device events/sec}
+\times
+\text{Seconds/bucket}
+\times
+\text{Average bytes/event}
+\]
+
+For a device emitting 20 events/sec at ~500 encoded bytes each with daily buckets:
 
 ~~~text
-20 × 86.400 × 500 ≈ 864.000.000 byte/partition
+20 × 86,400 × 500 ≈ 864,000,000 bytes/partition
 ~~~
 
-Đây là partition rất lớn đối với nhiều workload; nên cân nhắc bucket giờ hoặc shard thay vì chỉ trông chờ TTL. Cần đo **đỉnh tải** và phân bố, không chỉ trung bình: vài thiết bị nóng có thể ảnh hưởng nhiều replica dù phần lớn thiết bị bình thường.
+That is a very large partition for many workloads; consider hourly buckets or sharding instead of relying solely on TTL. Measure **peak traffic** and skew, not just averages: a few hot devices can strain many replicas even if most devices are quiet.
 
-Lưu ý `RF=3` không phải số ba nhân vào **một partition trong một node**; nó là số bản sao của partition trên các node mục tiêu. Khi tính dung lượng toàn cluster, phải dự trù overhead/phân bố và capacity headroom tương ứng.
+Note that `RF=3` does not triple **one partition inside a single node**; it is the number of replicas across target nodes. When sizing cluster storage, budget for overhead, skew, and capacity headroom accordingly.
 
-## 19. Khi nào xóa theo ngày, khi nào để TTL?
+## 19. When to Delete by Day vs. Rely on TTL?
 
-Có hai cách lưu giữ hay gặp:
+Two common retention patterns:
 
-**A. TTL per-cell / table default:** đơn giản để dữ liệu tự hết hạn logic và phù hợp luồng append-mostly. Tuy nhiên việc thu hồi vật lý không có thời điểm chính xác, có tombstone và có thể cần compaction/repair thích hợp.
+**A. Per-cell / table-default TTL:** simple logical auto-expiration suited to append-mostly streams. Physical reclamation has no exact deadline, creates tombstones, and requires aligned compaction/repair.
 
-**B. Tách dữ liệu theo đơn vị quản trị có thể loại bỏ:** ví dụ tách bảng hoặc keyspace theo một số giai đoạn khi yêu cầu xóa vật lý khối lượng lớn có kế hoạch. Phương án này tăng độ phức tạp schema, routing, triển khai, backup và truy vấn nhiều giai đoạn; không nên tạo một bảng mới mỗi ngày theo thói quen.
+**B. Partitioning storage into droppable administrative units:** e.g., rotating tables or keyspaces across time periods when planned bulk physical erasure is required. This adds schema, routing, deployment, backup, and multi-period query complexity; never create a new table every day by habit.
 
-Trong Cassandra, **bucket ngày trong partition key không có nghĩa có thể `DROP PARTITION` trực tiếp như một bảng**. Một câu `DELETE` theo partition key có thể tạo **partition tombstone** và yêu cầu compaction; không phải thao tác xóa tức thì toàn bộ SSTable tương ứng.
+In Cassandra, **a daily bucket in the partition key does not let you run `DROP PARTITION` like dropping a table**. A partition-key `DELETE` creates a **partition tombstone** requiring compaction; it is not an instant erase of matching SSTables.
 
-Không thay TTL bằng việc chạy job `DELETE` từng hàng cũ ở tốc độ cao nếu không đánh giá tombstone và chi phí coordinator/replica. Với workload phần lớn append-only, TTL và chiến lược compaction phù hợp thường dễ kiểm soát hơn.
+Never replace TTL with high-rate jobs running per-row `DELETE`s without measuring tombstones and coordinator/replica load. For mostly append-only workloads, TTL plus a suitable compaction strategy is usually far easier to manage.
 
-## 20. Dữ liệu đã hết hạn có còn trong snapshot, backup không?
+## 20. Does Expired Data Still Exist in Snapshots and Backups?
 
-Có thể. Cơ chế TTL/tombstone của Cassandra quản lý dữ liệu trong vòng đời lưu trữ và compaction, nhưng **backup, snapshot và bản sao ngoài cluster** có chính sách tồn tại riêng.
+Possibly. Cassandra's TTL/tombstone lifecycle manages data across live storage and compaction, yet **backups, snapshots, and off-cluster copies** follow separate retention rules.
 
-Nếu dữ liệu nhạy cảm phải được xóa sau một thời hạn:
+When sensitive data must be deleted after a deadline:
 
-- Đặc tả thời điểm **không còn được đọc qua API**, thời điểm **dọn dữ liệu vật lý** và thời hạn **backup/snapshot** riêng.
-- Kiểm tra chính sách snapshot trước/sau compaction, thời gian lưu backup và quy trình phục hồi.
-- Tránh tái nạp snapshot cũ làm dữ liệu hết hạn xuất hiện trở lại ngoài kỳ vọng; cần áp dụng quy tắc retention khi restore/backfill.
-- Với yêu cầu pháp lý/xóa cá nhân, TTL đơn thuần có thể **không đáp ứng** mọi ràng buộc; phối hợp chính sách mã hóa, backup lifecycle và quy trình kiểm chứng xóa.
+- Specify separately when data is **no longer readable via APIs**, when it is **physically purged**, and **backup/snapshot retention**.
+- Review snapshot policies before/after compaction, backup retention windows, and restore workflows.
+- Prevent restoring old snapshots from unexpectedly resurrecting expired data; enforce retention filtering during restores/backfills.
+- For legal/privacy deletion mandates, TTL alone may **not satisfy** all requirements; combine encryption/key destruction, backup lifecycles, and deletion verification workflows.
 
-Không hứa “dữ liệu được xóa vĩnh viễn ngay tại giây TTL=0” nếu chưa có cơ chế chứng minh trên toàn chuỗi lưu trữ.
+Never promise "data is permanently erased at the exact second TTL=0" without proof across the entire storage chain.
 
-## 21. Vận hành: các chỉ số cần theo dõi
+## 21. Operations: Metrics to Monitor
 
-| Nhóm chỉ số | Mục tiêu quan sát |
+| Metric Group | Monitoring Objective |
 | --- | --- |
-| Dung lượng partition (byte/row) | Phát hiện bucket ngày/giờ quá lớn và thiết bị nóng |
-| Read latency p95/p99 | Biết khi nào tombstone/partition lớn làm chậm truy vấn |
-| Tombstone scanned / tombstone warnings | Phát hiện truy vấn phải quét nhiều giá trị hết hạn |
-| Số SSTable và pending compactions | Đánh giá TWCS và áp lực dọn dữ liệu |
-| Disk usage và compaction headroom | Tránh hết đĩa trước khi SSTable hết hạn được dọn |
-| Tỷ lệ event đến muộn | Biết mức trộn dữ liệu qua window và hiệu quả TTL động |
-| TTL remaining / retention audit | Xác nhận chính sách hết hạn logic |
-| Replica health, repair status | Giảm rủi ro dữ liệu xóa xuất hiện trở lại |
-| Backup/snapshot retention | Kiểm soát dữ liệu tồn tại ngoài vòng đời đọc thường |
+| Partition size (bytes/rows) | Catch oversized daily/hourly buckets and hot devices |
+| Read latency p95/p99 | Detect when tombstones or large partitions slow queries |
+| Tombstones scanned / warnings | Spot queries scanning excessive expired values |
+| SSTable count and pending compactions | Evaluate TWCS health and cleanup pressure |
+| Disk usage and compaction headroom | Avoid filling disks before expired SSTables drop |
+| Late-arrival event ratio | Track cross-window mixing and dynamic TTL effectiveness |
+| Remaining TTL / retention audit | Verify logical expiration policy |
+| Replica health, repair status | Reduce risk of deleted data resurrecting |
+| Backup/snapshot retention | Control data persisting outside normal read paths |
 
-Không đặt cảnh báo tombstone chỉ từ một số đếm cố định mà thiếu thông tin về query shape, version cluster, tỷ lệ lỗi và độ trễ. Cần kết hợp metrics driver, truy vấn mẫu và công cụ vận hành Cassandra.
+Never configure tombstone alerts solely from a fixed counter without context on query shape, cluster version, error rate, and latency. Correlate driver metrics, sample queries, and Cassandra operational tools.
 
-### Checklist trước production
+### Production Readiness Checklist
 
-- [ ] Đã chọn retention theo **ingest time hay event time** và định nghĩa “ngày”/timezone.
-- [ ] Bucket size được tính từ lượng dữ liệu đỉnh và kích thước hàng; partition không tăng mãi.
-- [ ] Query có đủ partition key và có giới hạn trang/khoảng thời gian.
-- [ ] Cấu hình table default TTL hoặc statement TTL nhất quán giữa mọi writer.
-- [ ] Dữ liệu late arrival và replay có quy tắc deadline, không tự gia hạn vô ý.
-- [ ] Chỉ dùng TWCS nếu write pattern/TTL phù hợp; đã kiểm tra write timestamps.
-- [ ] Đã đánh giá tombstone, gc_grace_seconds, repair và điều kiện compaction.
-- [ ] Có capacity headroom cho replication/compaction/backup.
-- [ ] Có test retention logic và chính sách xóa snapshot/backup nếu dữ liệu nhạy cảm.
-- [ ] Không dựa vào TTL để sửa truy vấn thiếu khóa hoặc làm nhỏ partition quá lớn.
+- [ ] Retention anchored to **ingest time or event time**, with "day" and timezone defined.
+- [ ] Bucket size calculated from peak ingest and row size; partitions do not grow unboundedly.
+- [ ] Queries supply full partition keys with bounded paging/time intervals.
+- [ ] Table default TTL or statement TTL is consistent across all writers.
+- [ ] Late arrivals and replays follow deadline rules without unintentionally extending retention.
+- [ ] TWCS used only if write patterns/TTL align; write timestamps verified.
+- [ ] Tombstones, `gc_grace_seconds`, repairs, and compaction conditions evaluated.
+- [ ] Capacity headroom provisioned for replication, compaction, and backups.
+- [ ] Tests cover retention logic and snapshot/backup deletion policies for sensitive data.
+- [ ] TTL is never relied upon to fix keyless queries or shrink oversized partitions.
 
-## 22. Kiểm thử end-to-end trên Cassandra
+## 22. End-to-End Testing on Cassandra
 
-Làm trên môi trường test có schema, driver và cấu hình tương đồng môi trường đích:
+Run in a test environment matching target schema, driver, and configuration:
 
-1. **Schema:** tạo bảng, kiểm tra partition key và `CLUSTERING ORDER BY`; xác định RF của keyspace.
-2. **Bucket UTC:** ghi các event ở 23:59:59Z và 00:00:01Z ngày kế tiếp; xác minh chúng vào đúng hai partition.
-3. **TTL:** dùng TTL nhỏ cho dữ liệu test, ví dụ 120 giây; kiểm tra `TTL(payload)` giảm dần.
-4. **Hết hạn:** sau thời hạn, query thường không còn trả giá trị sống; không dùng disk usage làm tiêu chí duy nhất.
-5. **Per-cell:** cập nhật riêng `payload`; kiểm tra `TTL(payload)` và `TTL(event_type)` có thể khác nhau.
-6. **Late arrival:** gửi event từ nhiều ngày trước; xác minh TTL còn lại theo event time, không gia hạn nguyên 30 ngày.
-7. **Expired event:** gửi event quá hạn; ingest pipeline từ chối hoặc xử lý theo chính sách, không ghi TTL âm/0 tùy tiện.
-8. **Range qua ba ngày:** kiểm tra API chia bucket, giới hạn fan-out, gộp thứ tự và paging.
-9. **TWCS:** quan sát số SSTable, pending compaction và tuổi dữ liệu; không kỳ vọng file đĩa biến mất ngay tại deadline.
-10. **Repair/replica:** trên cluster test, kiểm tra hành vi khi một replica chậm hoặc phục hồi, không cố ý giảm `gc_grace_seconds` vô điều kiện.
-11. **Restore:** xác minh quy trình khôi phục tôn trọng deadline retention và không cho dữ liệu quá hạn xuất hiện lại ngoài hợp đồng.
+1. **Schema:** create table, verify partition key and `CLUSTERING ORDER BY`, confirm keyspace RF.
+2. **UTC buckets:** write events at 23:59:59Z and 00:00:01Z the next day; verify they land in two separate partitions.
+3. **TTL:** use a small test TTL, e.g., 120 seconds; verify `TTL(payload)` counts down.
+4. **Expiration:** past the deadline, normal queries stop returning live values; do not use disk usage as the sole check.
+5. **Per-cell:** update only `payload`; confirm `TTL(payload)` and `TTL(event_type)` can diverge.
+6. **Late arrival:** send an event from several days prior; confirm remaining TTL follows event time rather than granting a fresh 30 days.
+7. **Expired event:** send an already-expired event; ingestion pipeline rejects or handles per policy, never writing negative/0 TTL arbitrarily.
+8. **Three-day range:** test API bucket splitting, fan-out caps, merge ordering, and paging.
+9. **TWCS:** observe SSTable counts, pending compactions, and data ages; do not expect disk files to vanish at the exact deadline.
+10. **Repair/replicas:** on a test cluster, test slow or recovering replicas without recklessly setting `gc_grace_seconds = 0`.
+11. **Restore:** verify restore workflows enforce retention deadlines so expired data never resurfaces out of contract.
 
-Ví dụ đọc dữ liệu và TTL một partition:
+Example reading data and TTL from one partition:
 
 ~~~sql
 SELECT event_time, event_id, event_type,
@@ -737,57 +737,57 @@ WHERE tenant_id = ?
 LIMIT 50;
 ~~~
 
-Trong kiểm thử, hãy kiểm tra **giá trị CQL thực tế** thay vì chỉ so sánh entity Java đã được converter ánh xạ. Đừng thử TTL 120 giây trên dữ liệu sản xuất cần giữ 30 ngày.
+In tests, assert **actual CQL values** rather than comparing only converter-mapped Java entities. Never test 120-second TTLs on production data meant to live 30 days.
 
-## 23. Các sai lầm thường gặp
+## 23. Common Mistakes
 
-| Sai lầm | Vì sao không đúng | Cách xử lý |
+| Mistake | Why It Is Wrong | Fix |
 | --- | --- | --- |
-| “Có TTL thì partition tự nhỏ lại.” | Partition key không đổi; SSTable/tombstone có vòng đời riêng. | Thiết kế time bucket và giới hạn kích thước. |
-| “Bucket ngày nghĩa là TWCS theo ngày.” | Bucket dựa event time; TWCS nhóm theo write timestamp/SSTable. | Thiết kế/đo hai cơ chế độc lập. |
-| “TTL 30 ngày luôn là 30 ngày từ event time.” | TTL gắn với lần ghi; event có thể đến muộn. | Tính deadline theo chính sách, cấp TTL còn lại. |
-| “Hết TTL là dữ liệu đã xóa khỏi disk và backup.” | Còn compaction, tombstone, snapshot/backup. | Quản trị vòng đời lưu trữ và backup. |
-| “TWCS phù hợp cả với update dữ liệu cũ liên tục.” | Các window có thể bị trộn tuổi, giảm hiệu quả expiry. | Đo workload, xem xét chiến lược khác. |
-| “Giảm gc_grace_seconds về 0 luôn an toàn.” | Replica cũ có thể làm dữ liệu xóa hồi sinh. | Đánh giá repair/phiên bản/quy trình vận hành. |
-| “Cứ chia partition theo ngày là luôn đủ nhỏ.” | Thiết bị nóng có thể tạo hàng triệu row/ngày. | Ước lượng byte và tải, đổi bucket/shard. |
-| “Query qua 30 ngày chỉ cần một paging state.” | Có 30 partition; state gắn query/parameter. | Cursor quản lý từng bucket và giới hạn fan-out. |
-| “Ghi lại TTL giống nhau không đổi deadline.” | Thời điểm ghi/write timestamp có thể khác. | Chính sách retry và retention deadline rõ ràng. |
-| “Tăng CL sẽ dọn tombstone nhanh hơn.” | CL là yêu cầu phản hồi replica, không phải compaction. | Theo dõi compaction/repair/data model. |
+| "TTL automatically keeps partitions small." | Partition key doesn't change; SSTables/tombstones have their own lifecycle. | Design time buckets and bound sizes. |
+| "Daily buckets mean daily TWCS." | Buckets follow event time; TWCS groups by write timestamps/SSTables. | Design and measure both mechanisms independently. |
+| "30-day TTL always means 30 days from event time." | TTL counts from write; events can arrive late. | Compute policy deadline and grant remaining TTL. |
+| "Once TTL expires, data is gone from disk and backups." | Compaction, tombstones, snapshots, and backups remain involved. | Manage storage and backup lifecycles. |
+| "TWCS fits frequent updates to old data." | Windows mix data ages, hurting expiration efficiency. | Profile workload and consider other strategies. |
+| "Setting `gc_grace_seconds` to 0 is always safe." | Stale replicas can resurrect deleted data. | Evaluate repair, versions, and operations procedures. |
+| "Partitioning by day is always small enough." | Hot devices can produce millions of rows/day. | Estimate bytes/load and adjust buckets or shards. |
+| "A 30-day query needs only one paging state." | There are 30 partitions; state binds to query/parameters. | Manage cursors per bucket and cap fan-out. |
+| "Retrying with the same TTL preserves the deadline." | Write time/write timestamp shifts on retry. | Use explicit retry policies and retention deadlines. |
+| "Raising CL cleans tombstones faster." | CL governs replica acknowledgments, not compaction. | Monitor compaction, repair, and data modeling. |
 
-## 24. Tự kiểm tra
+## 24. Self-Check
 
-**Câu 1.** Vì sao TTL 30 ngày không thay thế việc đưa `bucket_day` vào partition key?
+**Question 1.** Why doesn't a 30-day TTL replace including `bucket_day` in the partition key?
 
-**Đáp án:** TTL điều khiển vòng đời giá trị, không định tuyến dữ liệu hay giới hạn số hàng được ghi vào một partition trong thời gian bucket. Cần partition key phù hợp truy vấn và sizing.
+**Answer:** TTL governs value lifespan, not data routing or bounding how many rows accumulate in a partition during the retention window. You still need query-aligned partition keys and sizing.
 
-**Câu 2.** Thiết bị gửi event ngày 01/11 nhưng server nhận ngày 20/11; retention là 30 ngày từ event time. Có nên cấp TTL nguyên 30 ngày tại 20/11?
+**Question 2.** A device emits an event on Nov 1, but the server receives it on Nov 20; retention is 30 days from event time. Should you grant a full 30-day TTL on Nov 20?
 
-**Đáp án:** Không. Phải tính thời gian còn lại tới deadline 01/12 theo chính sách, hoặc bỏ ghi nếu đã quá hạn.
+**Answer:** No. Compute remaining time until the Dec 1 deadline per policy, or reject/skip the write if already past deadline.
 
-**Câu 3.** TWCS window 1 ngày có đồng nghĩa một SSTable chứa đúng một partition ngày không?
+**Question 3.** Does a 1-day TWCS window mean one SSTable holds exactly one day's partition?
 
-**Đáp án:** Không. TWCS nhóm SSTable theo thời gian ghi/write timestamps, không theo giá trị `bucket_day`.
+**Answer:** No. TWCS groups SSTables by write times/write timestamps, not by the `bucket_day` column value.
 
-**Câu 4.** Khi `TTL(payload)` hết hạn, có thể khẳng định file SSTable và mọi snapshot đã bị xóa không?
+**Question 4.** Once `TTL(payload)` expires, can you conclude SSTables and all snapshots are deleted?
 
-**Đáp án:** Không. Hết hạn logic khác thu hồi vật lý và khác chính sách backup/snapshot.
+**Answer:** No. Logical expiration differs from physical reclamation and backup/snapshot policies.
 
-**Câu 5.** Vì sao cập nhật những sự kiện rất cũ có thể làm TWCS kém hiệu quả?
+**Question 5.** Why can updating very old events hurt TWCS efficiency?
 
-**Đáp án:** Ghi mới của dữ liệu lịch sử có thể rơi vào cửa sổ SSTable hiện tại hoặc trộn dữ liệu có TTL/tuổi khác nhau, khiến khó loại bỏ nguyên SSTable khi hết hạn.
+**Answer:** Fresh writes for historical rows land in current SSTable windows or mix data of varying TTLs/ages, preventing clean whole-SSTable drops upon expiration.
 
-**Câu 6.** Có nên đặt `gc_grace_seconds = 0` chỉ để reclaim đĩa nhanh?
+**Question 6.** Should you set `gc_grace_seconds = 0` solely to reclaim disk fast?
 
-**Đáp án:** Không mặc định. Cần xét repair, thời gian replica offline, topology và cơ chế chống hồi sinh dữ liệu đã xóa.
+**Answer:** Not by default. Consider repair cadence, offline replica windows, topology, and zombie-data safeguards.
 
-**Câu 7.** API đọc 7 ngày từ bảng partition theo tenant/device/day cần bao nhiêu partition?
+**Question 7.** How many partitions must an API read to fetch 7 days from a tenant/device/day-partitioned table?
 
-**Đáp án:** Thường ít nhất những partition ngày giao với khoảng, tối đa khoảng 7–8 ngày tùy ranh giới của khoảng nửa mở; phải tính chính xác từ `from/to` và dùng query/paging state cho từng partition.
+**Answer:** Generally the daily partitions intersecting the interval—up to ~7–8 days depending on half-open interval boundaries; compute exact buckets from `from/to` and track queries/paging state per partition.
 
-**Câu 8.** Vì sao retention theo event time cần xác định múi giờ và chính sách ngày lịch?
+**Question 8.** Why does event-time retention require defining timezone and calendar-day rules?
 
-**Đáp án:** Nếu ứng dụng dùng ngày lịch theo timezone khác UTC, ranh giới ngày và DST có thể khác 24 giờ. Writer, reader và deadline phải thống nhất cùng quy tắc.
+**Answer:** If the app uses calendar days in a non-UTC timezone, day boundaries and DST shifts can differ from 24 hours. Writers, readers, and deadlines must share the exact same rule.
 
 ---
 
-**Ghi nhớ:** thiết kế lưu giữ dữ liệu theo cửa sổ thời gian cần phối hợp **time bucket trong partition key**, **TTL để giá trị hết hạn**, và **TWCS nếu workload ghi gần tuần tự, ít cập nhật dữ liệu cũ**. Phải quyết định retention từ **event time hay ingest time**, xử lý late arrivals, giới hạn kích thước partition và số bucket đọc, hiểu tombstone/`gc_grace_seconds`/repair/compaction, đồng thời quản lý vòng đời snapshot và backup. Spring Data Cassandra giúp mapping, repository và thực thi CQL, nhưng **không thay thế một chính sách retention được đặc tả và kiểm chứng trên toàn hệ thống phân tán**.
+**Key takeaway:** Time-windowed retention design must coordinate **time buckets in the partition key**, **TTL for value expiration**, and **TWCS when writes are mostly sequential with minimal old-data edits**. Decide up front between **event-time vs. ingest-time** retention, handle late arrivals, cap partition sizes and read fan-out, account for tombstones/`gc_grace_seconds`/repair/compaction, and govern snapshot/backup lifecycles. Spring Data Cassandra assists with mapping, repositories, and CQL execution, yet **cannot replace a retention policy specified and verified across the entire distributed system**.

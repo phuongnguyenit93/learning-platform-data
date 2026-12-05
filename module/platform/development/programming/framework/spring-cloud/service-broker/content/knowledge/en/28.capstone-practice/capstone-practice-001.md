@@ -1,48 +1,48 @@
-# Xây dựng broker tối thiểu với catalog tĩnh và nhà cung cấp mô phỏng
+# Building a Minimal Broker with a Static Catalog and a Mock Provider
 
-Trong capstone này, bạn sẽ xây dựng một service broker nhỏ bằng Spring Boot và Spring Cloud Open Service Broker. Broker công bố một dịch vụ PostgreSQL giả lập cùng một service plan tĩnh, nhận yêu cầu tạo service instance, tạo binding chứa credentials, thu hồi binding và deprovision instance. Một lớp provider mô phỏng giữ dữ liệu trong bộ nhớ để bạn quan sát đầy đủ luồng OSB mà chưa cần cài database hoặc kết nối cloud provider thật.
+In this capstone, you will build a small service broker using Spring Boot and Spring Cloud Open Service Broker. The broker publishes a mock PostgreSQL service along with a static service plan, receives requests to create service instances, creates bindings containing credentials, revokes bindings, and deprovisions instances. A mock provider layer keeps data in memory so you can observe the full OSB flow without installing a database or connecting to a real cloud provider.
 
-Bài thực hành tập trung vào cách các thành phần phối hợp: catalog mô tả dịch vụ mà platform có thể chọn; ServiceInstanceService quản lý instance; ServiceInstanceBindingService cấp và thu hồi credentials; provider adapter mô phỏng side effect; Spring Security bảo vệ endpoint; và test xác nhận response cùng tính idempotent. Các thao tác trong bài chạy đồng bộ để dễ theo dõi. Khi đã hiểu luồng cơ bản, bạn có thể mở rộng sang database bền vững, asynchronous operation, worker và provider thật.
+This hands-on exercise focuses on how the components work together: the catalog describes the service that the platform can select; ServiceInstanceService manages instances; ServiceInstanceBindingService issues and revokes credentials; the provider adapter simulates side effects; Spring Security protects the endpoints; and tests verify responses along with idempotency. Operations in this exercise run synchronously for easy tracking. Once you understand the basic flow, you can extend it to a persistent database, asynchronous operations, workers, and a real provider.
 
-Kết quả cuối cùng là một ứng dụng có endpoint /v2/catalog và các endpoint lifecycle theo Open Service Broker API (OSB API). Bạn có thể gọi chúng bằng curl, quan sát HTTP status, kiểm tra request lặp và xác nhận tài nguyên giả lập được dọn khi xóa.
+The final result is an application with a /v2/catalog endpoint and lifecycle endpoints according to the Open Service Broker API (OSB API). You can call them with curl, observe HTTP status codes, test repeated requests, and verify that mock resources are cleaned up upon deletion.
 
-## 1. Mục tiêu và phạm vi capstone
+## 1. Capstone Objectives and Scope
 
-Sau khi hoàn thành, bạn có thể:
+After completing this exercise, you will be able to:
 
-- Khởi tạo một Spring Boot application có Spring Cloud Open Service Broker.
-- Công bố một catalog tĩnh gồm service definition và service plan.
-- Triển khai provision và deprovision service instance.
-- Triển khai create binding và delete binding cho application consumer.
-- Tạo credentials giả lập và trả chúng trong binding response.
-- Lưu trạng thái instance/binding trong một provider mô phỏng.
-- Xử lý request lặp theo nguyên tắc idempotency.
-- Ánh xạ xung đột tài nguyên sang exception OSB phù hợp.
-- Bảo vệ /v2/** bằng HTTP Basic cho môi trường thực hành.
-- Kiểm tra catalog và toàn bộ vòng đời bằng HTTP request.
+- Initialize a Spring Boot application with Spring Cloud Open Service Broker.
+- Publish a static catalog containing a service definition and a service plan.
+- Implement service instance provisioning and deprovisioning.
+- Implement binding creation and binding deletion for application consumers.
+- Generate mock credentials and return them in the binding response.
+- Store instance/binding state in a mock provider.
+- Handle repeated requests according to the idempotency principle.
+- Map resource conflicts to the appropriate OSB exceptions.
+- Protect /v2/** with HTTP Basic authentication for the hands-on environment.
+- Test the catalog and the entire lifecycle using HTTP requests.
 
-Capstone chỉ triển khai các thao tác được catalog công bố. Catalog không bật plan update, instance retrieval hoặc binding retrieval, vì vậy ứng dụng chưa cần triển khai các method tương ứng. Provision, deprovision, bind và unbind đều chạy đồng bộ; không có last_operation trong phiên bản đầu tiên.
+The capstone only implements operations published by the catalog. The catalog does not enable plan updates, instance retrieval, or binding retrieval, so the application does not need to implement the corresponding methods yet. Provisioning, deprovisioning, binding, and unbinding all run synchronously; there is no last_operation in this first version.
 
-### Mô hình dịch vụ giả lập
+### Mock Service Model
 
-| Thành phần | Giá trị |
+| Component | Value |
 |---|---|
 | Service ID | mock-postgres |
 | Service name | mock-postgres |
 | Plan ID | sandbox |
 | Plan name | sandbox |
-| Service có thể bind | Có |
+| Bindable service | Yes |
 | Provider | MockDatabaseProvider |
-| Instance state | Map trong bộ nhớ |
-| Binding credentials | URI, username và password giả lập |
-| Async operation | Chưa bật |
-| Persistence | Chỉ tồn tại trong vòng đời process |
+| Instance state | In-memory map |
+| Binding credentials | Mock URI, username, and password |
+| Async operation | Not enabled |
+| Persistence | Exists only for the process lifetime |
 
-Provider không tạo database PostgreSQL thật. URI dùng hostname thuộc miền .invalid, nên credentials trong ví dụ không thể kết nối đến một hệ thống thật. Không dùng mã này để cấp credentials production.
+The provider does not create a real PostgreSQL database. The URI uses a hostname in the .invalid domain, so the credentials in the example cannot connect to a real system. Do not use this code to issue production credentials.
 
-## 2. Kiến trúc và luồng xử lý
+## 2. Architecture and Processing Flow
 
-Spring Cloud Open Service Broker cung cấp HTTP controller, model và auto-configuration cho OSB API. Bạn tập trung viết các Spring bean triển khai catalog và service interfaces.
+Spring Cloud Open Service Broker provides the HTTP controllers, models, and auto-configuration for the OSB API. You focus on writing the Spring beans that implement the catalog and service interfaces.
 
 ~~~mermaid
 flowchart TD
@@ -56,41 +56,41 @@ flowchart TD
     Provider --> Bindings[("In-memory bindings")]
 ~~~
 
-Luồng provision:
+Provisioning flow:
 
-1. Platform gửi PUT /v2/service_instances/{instance_id} cùng service_id, plan_id và parameters.
-2. Spring Cloud Open Service Broker kiểm tra request và resolve service/plan từ catalog.
-3. MockServiceInstanceService gọi MockDatabaseProvider.provision().
-4. Provider tạo database reference giả lập hoặc nhận diện request đã được thực hiện.
-5. Broker trả response đồng bộ.
+1. The platform sends PUT /v2/service_instances/{instance_id} with service_id, plan_id, and parameters.
+2. Spring Cloud Open Service Broker validates the request and resolves the service/plan from the catalog.
+3. MockServiceInstanceService calls MockDatabaseProvider.provision().
+4. The provider creates a mock database reference or recognizes that the request has already been executed.
+5. The broker returns a synchronous response.
 
-Luồng binding:
+Binding flow:
 
-1. Platform gửi PUT /v2/service_instances/{instance_id}/service_bindings/{binding_id}.
-2. Binding service kiểm tra instance và app GUID.
-3. Provider tạo username/password giả lập và lưu theo cặp instance/binding.
-4. Broker trả credentials cho platform.
-5. Khi unbind, provider xóa đúng credentials của binding đó.
+1. The platform sends PUT /v2/service_instances/{instance_id}/service_bindings/{binding_id}.
+2. The binding service checks the instance and app GUID.
+3. The provider generates a mock username/password and stores them by the instance/binding pair.
+4. The broker returns credentials to the platform.
+5. Upon unbinding, the provider removes the exact credentials for that binding.
 
-Luồng deprovision:
+Deprovisioning flow:
 
-1. Platform gỡ các binding đang sử dụng.
-2. Platform gửi DELETE /v2/service_instances/{instance_id}.
-3. Provider xóa instance và dọn binding còn sót của instance đó.
-4. Broker trả kết quả hoàn tất.
+1. The platform removes active bindings.
+2. The platform sends DELETE /v2/service_instances/{instance_id}.
+3. The provider deletes the instance and cleans up any remaining bindings for that instance.
+4. The broker returns the completion result.
 
-## 3. Chọn phiên bản và tạo project
+## 3. Choosing Versions and Creating the Project
 
-Ví dụ dưới đây dùng Java 17, Spring Boot 4.1.2 và Spring Cloud Open Service Broker 5.2.1. Release 5.2.1 được xây dựng với Spring Boot 4.1.2, yêu cầu Java 17 trở lên và hỗ trợ OSB API v2.17. Khi nâng phiên bản, hãy kiểm tra compatibility matrix của Spring Cloud Open Service Broker thay vì nâng riêng starter mà không kiểm tra Spring Boot.
+The example below uses Java 17, Spring Boot 4.1.2, and Spring Cloud Open Service Broker 5.2.1. Release 5.2.1 is built with Spring Boot 4.1.2, requires Java 17 or higher, and supports OSB API v2.17. When upgrading versions, check the Spring Cloud Open Service Broker compatibility matrix instead of upgrading the starter alone without checking Spring Boot.
 
-Tạo project Maven với các dependency:
+Create a Maven project with the following dependencies:
 
-- Spring Web để chạy HTTP server theo Spring MVC.
-- Spring Cloud Open Service Broker để cung cấp OSB API.
-- Spring Security để bảo vệ endpoint broker.
-- Spring Boot Test để viết unit/integration test.
+- Spring Web to run an HTTP server with Spring MVC.
+- Spring Cloud Open Service Broker to provide the OSB API.
+- Spring Security to protect the broker endpoints.
+- Spring Boot Test to write unit/integration tests.
 
-Cấu trúc thư mục:
+Directory structure:
 
 ~~~text
 mock-service-broker/
@@ -115,9 +115,9 @@ mock-service-broker/
             └── MockDatabaseProviderTest.java
 ~~~
 
-### 3.1. Maven dependencies
+### 3.1. Maven Dependencies
 
-Tạo pom.xml:
+Create pom.xml:
 
 ~~~xml
 <project xmlns="http://maven.apache.org/POM/4.0.0"
@@ -178,9 +178,9 @@ Tạo pom.xml:
 </project>
 ~~~
 
-### 3.2. Main application
+### 3.2. Main Application
 
-Tạo BrokerApplication.java:
+Create BrokerApplication.java:
 
 ~~~java
 package com.example.mockbroker;
@@ -199,13 +199,13 @@ public class BrokerApplication {
 }
 ~~~
 
-@SpringBootApplication kích hoạt component scan và auto-configuration. Starter Open Service Broker đăng ký các controller OSB khi ứng dụng có Spring Web. @ConfigurationPropertiesScan tìm cấu hình security dạng record ở phần sau.
+@SpringBootApplication enables component scanning and auto-configuration. The Open Service Broker starter registers the OSB controllers when the application has Spring Web. @ConfigurationPropertiesScan discovers the record-based security configuration introduced later.
 
-## 4. Khai báo catalog tĩnh
+## 4. Declaring a Static Catalog
 
-Catalog là metadata platform dùng để hiển thị service offerings và plans. Trong capstone, catalog chỉ có một service và một plan. Vì nội dung không thay đổi theo request hoặc tenant, cung cấp một bean Catalog là cách đơn giản nhất.
+The catalog is metadata the platform uses to display service offerings and plans. In this capstone, the catalog has only one service and one plan. Because the content does not vary by request or tenant, providing a Catalog bean is the simplest approach.
 
-Tạo CatalogConfiguration.java:
+Create CatalogConfiguration.java:
 
 ~~~java
 package com.example.mockbroker.config;
@@ -224,14 +224,14 @@ public class CatalogConfiguration {
         Plan sandboxPlan = Plan.builder()
                 .id("sandbox")
                 .name("sandbox")
-                .description("Gói PostgreSQL giả lập dành cho thực hành")
+                .description("Mock PostgreSQL plan for hands-on practice")
                 .free(true)
                 .build();
 
         ServiceDefinition postgresService = ServiceDefinition.builder()
                 .id("mock-postgres")
                 .name("mock-postgres")
-                .description("PostgreSQL service được mô phỏng trong bộ nhớ")
+                .description("In-memory mocked PostgreSQL service")
                 .bindable(true)
                 .tags("database", "postgresql", "mock")
                 .plans(sandboxPlan)
@@ -244,29 +244,29 @@ public class CatalogConfiguration {
 }
 ~~~
 
-Các trường cần hiểu:
+Key fields to understand:
 
-- id của service và plan là định danh ổn định mà platform lưu trong service instance.
-- name là tên hiển thị trong marketplace.
-- description mô tả chức năng và giới hạn của service.
-- bindable(true) cho biết service hỗ trợ application binding.
-- plans(...) công bố các lựa chọn cấu hình mà platform có thể cung cấp cho người dùng.
-- free(true) khai báo plan không tính phí trong catalog mẫu.
+- The id of a service and plan is a stable identifier that the platform stores in the service instance.
+- name is the display name in the marketplace.
+- description describes the capabilities and limitations of the service.
+- bindable(true) indicates that the service supports application binding.
+- plans(...) publishes the configuration options the platform can offer to users.
+- free(true) declares that the plan has no charge in the sample catalog.
 
-Không bật plan_updateable hoặc instances_retrievable trong bài này. Vì vậy broker không công bố khả năng update plan hoặc fetch service instance. Nếu sau này bật các capability này, phải triển khai các method tương ứng trong service interface và bổ sung test.
+Neither plan_updateable nor instances_retrievable is enabled in this exercise. Therefore, the broker does not advertise plan updates or service instance fetching. If you enable these capabilities later, you must implement the corresponding methods in the service interface and add tests.
 
-Sau khi ứng dụng khởi động, framework cung cấp endpoint GET /v2/catalog. Bạn không cần tự viết controller cho endpoint này.
+Once the application starts, the framework provides the GET /v2/catalog endpoint. You do not need to write a controller for this endpoint yourself.
 
-## 5. Tạo nhà cung cấp PostgreSQL giả lập
+## 5. Creating the Mock PostgreSQL Provider
 
-Provider adapter đại diện cho hệ thống thật mà broker quản lý. Trong production, adapter có thể gọi API của cloud database, Kubernetes operator, hệ thống cấp phát nội bộ hoặc SDK của nhà cung cấp. Trong capstone, MockDatabaseProvider mô phỏng những side effect đó bằng hai map:
+The provider adapter represents the real system managed by the broker. In production, an adapter might call a cloud database API, a Kubernetes operator, an internal provisioning system, or a vendor SDK. In this capstone, MockDatabaseProvider simulates those side effects using two maps:
 
-- instances: lưu service instance đã provision.
-- bindings: lưu credentials theo cặp instance ID và binding ID.
+- instances: stores provisioned service instances.
+- bindings: stores credentials keyed by instance ID and binding ID.
 
-Các thao tác được đánh dấu synchronized để hai request đồng thời trong cùng JVM không cùng tạo một instance hoặc binding. Đây chỉ là bảo vệ concurrency cho bài thực hành một process; nó không thay thế transaction hoặc distributed lock khi chạy nhiều replica.
+Operations are marked synchronized so two concurrent requests in the same JVM cannot create the same instance or binding simultaneously. This is only concurrency protection for a single-process exercise; it does not replace transactions or distributed locks when running multiple replicas.
 
-Tạo MockDatabaseProvider.java:
+Create MockDatabaseProvider.java:
 
 ~~~java
 package com.example.mockbroker.provider;
@@ -460,28 +460,28 @@ public class MockDatabaseProvider {
 }
 ~~~
 
-### 5.1. Đọc cách provider xử lý idempotency
+### 5.1. Understanding How the Provider Handles Idempotency
 
-provision() dùng instance ID làm khóa. Nếu khóa chưa tồn tại, provider tạo instance và trả instanceExisted=false. Nếu request lặp có cùng service ID, plan ID và parameters, provider trả lại kết quả đã lưu với instanceExisted=true. Nếu cùng ID nhưng nội dung khác, provider ném InstanceConflictException.
+provision() uses the instance ID as the key. If the key does not exist yet, the provider creates the instance and returns instanceExisted=false. If a repeated request has the same service ID, plan ID, and parameters, the provider returns the stored result with instanceExisted=true. If the ID is the same but the content differs, the provider throws InstanceConflictException.
 
-bind() dùng cặp instance ID và binding ID làm khóa. Khi request lặp có cùng app GUID và parameters, provider trả lại credentials đã tạo trước đó. Nhờ vậy retry không tạo username/password mới và không làm mất khả năng kết nối của consumer đang dùng binding cũ.
+bind() uses the pair of instance ID and binding ID as the key. When a repeated request has the same app GUID and parameters, the provider returns the previously generated credentials. Thus, a retry does not create a new username/password and does not break connectivity for a consumer already using the old binding.
 
-Provider xử lý unbind và deprovision theo cách idempotent ở tầng state: lần đầu xóa resource và lần sau nhận diện resource đã gone. Service layer ánh xạ trường hợp binding hoặc instance đã mất thành exception OSB để framework trả HTTP 410 Gone. deprovision() cũng dọn mọi binding còn sót thuộc instance đó. Trong luồng chuẩn, platform sẽ gọi delete binding trước deprovision; phần dọn bổ sung giúp provider mô phỏng không để lại binding orphan.
+The provider handles unbind and deprovision idempotently at the state layer: the first call deletes the resource, and subsequent calls recognize that the resource is already gone. The service layer maps the missing binding or instance case to an OSB exception so the framework returns HTTP 410 Gone. deprovision() also cleans up any remaining bindings belonging to that instance. In the standard flow, the platform calls delete binding before deprovision; this extra cleanup ensures the mock provider does not leave orphan bindings behind.
 
-### 5.2. Giới hạn của provider trong bộ nhớ
+### 5.2. Limitations of the In-Memory Provider
 
-Các map chỉ tồn tại trong JVM. Khi restart ứng dụng, toàn bộ instance và binding biến mất. Nếu chạy hai replica, mỗi replica có map riêng và kết quả sẽ không nhất quán. Vì vậy:
+The maps exist only in the JVM. When the application restarts, all instances and bindings disappear. If you run two replicas, each replica has its own maps and results will be inconsistent. Therefore:
 
-- Chỉ chạy một process khi thực hành capstone.
-- Không dùng provider này để đăng ký với platform production.
-- Không dùng credentials giả lập cho dữ liệu thật.
-- Khi mở rộng bài, thay map bằng repository/database dùng chung và quản lý secret bằng secret manager.
+- Run only a single process when practicing the capstone.
+- Do not use this provider to register with a production platform.
+- Do not use mock credentials for real data.
+- When extending the exercise, replace the maps with a shared repository/database and manage secrets with a secret manager.
 
-## 6. Triển khai ServiceInstanceService
+## 6. Implementing ServiceInstanceService
 
-ServiceInstanceService nhận request provision, update và deprovision. Catalog không bật plan updateable, vì vậy capstone chỉ override createServiceInstance() và deleteServiceInstance().
+ServiceInstanceService handles provision, update, and deprovision requests. Since the catalog does not enable plan updates, the capstone only overrides createServiceInstance() and deleteServiceInstance().
 
-Tạo MockServiceInstanceService.java:
+Create MockServiceInstanceService.java:
 
 ~~~java
 package com.example.mockbroker.service;
@@ -553,21 +553,21 @@ public class MockServiceInstanceService
 }
 ~~~
 
-Điểm cần chú ý:
+Key points to note:
 
-- Mono.fromCallable() tạo một reactive publisher chứa kết quả của thao tác đồng bộ.
-- instanceExisted(false) cho biết provider vừa tạo tài nguyên; framework trả HTTP 201 Created.
-- instanceExisted(true) cho biết tài nguyên cùng request đã tồn tại; framework trả HTTP 200 OK.
-- ServiceInstanceExistsException biểu diễn trường hợp cùng instance ID nhưng request có service, plan hoặc parameters khác; framework ánh xạ thành HTTP 409 Conflict.
-- Deprovision gọi provider để thu hồi tài nguyên trước khi trả response.
+- Mono.fromCallable() creates a reactive publisher holding the result of the synchronous operation.
+- instanceExisted(false) indicates the provider just created the resource; the framework returns HTTP 201 Created.
+- instanceExisted(true) indicates a resource with the same request already exists; the framework returns HTTP 200 OK.
+- ServiceInstanceExistsException represents the case where the instance ID is the same but the request has a different service, plan, or parameters; the framework maps this to HTTP 409 Conflict.
+- Deprovision calls the provider to revoke the resource before returning the response.
 
-Trong ứng dụng thật, deprovision phải xử lý lỗi từ provider và chỉ báo thành công khi trạng thái tài nguyên đã được xác nhận. Không được nuốt exception rồi trả response thành công.
+In a real application, deprovision must handle errors from the provider and only report success once the resource state is confirmed. Never swallow exceptions and return a success response.
 
-## 7. Triển khai ServiceInstanceBindingService
+## 7. Implementing ServiceInstanceBindingService
 
-Binding cung cấp thông tin kết nối cho consumer. Với application binding, broker thường trả credentials trong response. Broker phải lưu credentials đủ lâu để retry cùng binding trả lại đúng bộ credentials đã cấp, đồng thời phải thu hồi chúng khi unbind.
+A binding provides connection information to a consumer. For an application binding, the broker typically returns credentials in the response. The broker must retain credentials long enough so retries for the same binding return the exact same set of issued credentials, while revoking them upon unbind.
 
-Tạo MockServiceInstanceBindingService.java:
+Create MockServiceInstanceBindingService.java:
 
 ~~~java
 package com.example.mockbroker.service;
@@ -669,17 +669,17 @@ public class MockServiceInstanceBindingService
 }
 ~~~
 
-CreateServiceInstanceAppBindingResponse là response cho application binding. Các credentials được trả về dưới dạng object trong body. Trong thực tế, platform có thể chuyển chúng vào môi trường ứng dụng, chẳng hạn VCAP_SERVICES trên Cloud Foundry.
+CreateServiceInstanceAppBindingResponse is the response for an application binding. Credentials are returned as an object in the body. In practice, the platform can inject them into the application environment, such as VCAP_SERVICES on Cloud Foundry.
 
-Framework cung cấp default method cho thao tác fetch binding và last operation. Capstone không quảng cáo bindings_retrievable và không dùng asynchronous binding, nên không cần override hai method đó.
+The framework provides default methods for binding retrieval and last operation. Since the capstone does not advertise bindings_retrievable and does not use asynchronous binding, there is no need to override those two methods.
 
-## 8. Bảo vệ endpoint broker bằng Spring Security
+## 8. Securing Broker Endpoints with Spring Security
 
-Spring Cloud Open Service Broker cung cấp controller OSB nhưng không tự cấu hình authentication/authorization cho broker. Cần thêm Spring Security và áp dụng chính sách bảo vệ cho /v2/**.
+Spring Cloud Open Service Broker provides OSB controllers but does not configure authentication or authorization for the broker on its own. You need to add Spring Security and apply a protection policy to /v2/**.
 
-### 8.1. Khai báo credentials theo cấu hình
+### 8.1. Declaring Configuration Credentials
 
-Tạo BrokerSecurityProperties.java:
+Create BrokerSecurityProperties.java:
 
 ~~~java
 package com.example.mockbroker.config;
@@ -693,7 +693,7 @@ public record BrokerSecurityProperties(
 }
 ~~~
 
-Tạo BrokerSecurityConfiguration.java:
+Create BrokerSecurityConfiguration.java:
 
 ~~~java
 package com.example.mockbroker.config;
@@ -753,9 +753,9 @@ public class BrokerSecurityConfiguration {
 }
 ~~~
 
-### 8.2. Cấu hình local
+### 8.2. Local Configuration
 
-Tạo application.yml:
+Create application.yml:
 
 ~~~yaml
 server:
@@ -774,37 +774,37 @@ broker:
     password: change-me-local-only
 ~~~
 
-Credentials mặc định chỉ phục vụ chạy local. Trước khi expose endpoint ra mạng, hãy override bằng secret riêng, bật HTTPS, thiết lập rotation và giới hạn nguồn truy cập. Không commit password production vào application.yml.
+The default credentials are only for local execution. Before exposing endpoints over a network, override them with a dedicated secret, enable HTTPS, configure rotation, and restrict access sources. Do not commit production passwords into application.yml.
 
-Basic Auth không thay thế TLS. Không truyền credentials broker qua HTTP không mã hóa. Ngoài ra, cần phân biệt credentials platform-to-broker với credentials mà broker trả cho app consumer trong binding response.
+Basic Auth does not replace TLS. Never transmit broker credentials over unencrypted HTTP. Additionally, distinguish platform-to-broker credentials from the credentials the broker returns to an application consumer in the binding response.
 
-## 9. Khởi chạy ứng dụng
+## 9. Starting the Application
 
-Từ thư mục project, chạy:
+From the project directory, run:
 
 ~~~bash
 ./mvnw clean test
 ./mvnw spring-boot:run
 ~~~
 
-Trên Windows PowerShell dùng Maven Wrapper tương ứng:
+On Windows PowerShell, use the corresponding Maven Wrapper:
 
 ~~~powershell
 .\mvnw.cmd clean test
 .\mvnw.cmd spring-boot:run
 ~~~
 
-Khi ứng dụng khởi động, kiểm tra log không có lỗi bean hoặc dependency. Broker chạy tại http://localhost:8080; endpoint catalog nằm ở /v2/catalog.
+When the application starts, verify that the logs show no bean or dependency errors. The broker runs at http://localhost:8080; the catalog endpoint is at /v2/catalog.
 
-Nếu gặp lỗi ServiceInstanceService hoặc ServiceInstanceBindingService bean không tồn tại, kiểm tra:
-- Class implementation có annotation @Service.
-- Package của class nằm dưới package gốc được @SpringBootApplication scan.
-- Dependency spring-cloud-starter-open-service-broker đã được khai báo.
-- Ứng dụng có spring-boot-starter-web để kích hoạt web auto-configuration.
+If you encounter an error stating that the ServiceInstanceService or ServiceInstanceBindingService bean does not exist, verify that:
+- The implementation class has the @Service annotation.
+- The class package lies under the root package scanned by @SpringBootApplication.
+- The spring-cloud-starter-open-service-broker dependency is declared.
+- The application includes spring-boot-starter-web to trigger web auto-configuration.
 
-## 10. Kiểm tra catalog
+## 10. Checking the Catalog
 
-Gọi:
+Call:
 
 ~~~bash
 curl -i \
@@ -813,9 +813,9 @@ curl -i \
   http://localhost:8080/v2/catalog
 ~~~
 
-Kết quả cần có một service definition với ID mock-postgres, bindable: true và plan sandbox.
+The output should contain a service definition with ID mock-postgres, bindable: true, and plan sandbox.
 
-Ví dụ rút gọn:
+Abbreviated example:
 
 ~~~json
 {
@@ -823,14 +823,14 @@ Ví dụ rút gọn:
     {
       "id": "mock-postgres",
       "name": "mock-postgres",
-      "description": "PostgreSQL service được mô phỏng trong bộ nhớ",
+      "description": "In-memory mocked PostgreSQL service",
       "bindable": true,
       "tags": ["database", "postgresql", "mock"],
       "plans": [
         {
           "id": "sandbox",
           "name": "sandbox",
-          "description": "Gói PostgreSQL giả lập dành cho thực hành",
+          "description": "Mock PostgreSQL plan for hands-on practice",
           "free": true
         }
       ]
@@ -839,11 +839,11 @@ Ví dụ rút gọn:
 }
 ~~~
 
-Nếu catalog rỗng, kiểm tra bean Catalog có được tạo và trả về đúng Catalog.builder().serviceDefinitions(...). Không tạo REST controller riêng cho /v2/catalog khi đã dùng auto-configuration của framework.
+If the catalog is empty, check that the Catalog bean is created and returns Catalog.builder().serviceDefinitions(...). Do not create a separate REST controller for /v2/catalog when using the framework's auto-configuration.
 
-## 11. Provision service instance
+## 11. Provisioning a Service Instance
 
-Gửi yêu cầu tạo instance có ID inst-orders:
+Send a request to create an instance with ID inst-orders:
 
 ~~~bash
 curl -i \
@@ -861,15 +861,15 @@ curl -i \
   "http://localhost:8080/v2/service_instances/inst-orders?accepts_incomplete=false"
 ~~~
 
-Vì provider mô phỏng hoàn tất ngay trong process, response là synchronous. Lần đầu tạo instance thành công thường trả HTTP 201 Created. Broker không trả async=true và không cần endpoint last_operation.
+Because the mock provider completes immediately in-process, the response is synchronous. The first successful instance creation typically returns HTTP 201 Created. The broker does not return async=true and does not need a last_operation endpoint.
 
-Gửi lại chính request trên. Provider nhận ra instance ID và parameters đã tồn tại, trả instanceExisted=true; framework trả HTTP 200 OK. Không tạo database giả lập thứ hai.
+Send the exact same request again. The provider recognizes that the instance ID and parameters already exist and returns instanceExisted=true; the framework returns HTTP 200 OK. No second mock database is created.
 
-Nếu gửi cùng instance ID nhưng plan hoặc parameters khác, provider ném InstanceConflictException, service chuyển thành ServiceInstanceExistsException và framework trả HTTP 409 Conflict.
+If you send the same instance ID with a different plan or parameters, the provider throws InstanceConflictException, the service converts it to ServiceInstanceExistsException, and the framework returns HTTP 409 Conflict.
 
-## 12. Tạo service binding
+## 12. Creating a Service Binding
 
-Sau khi provision thành công, tạo binding cho application có GUID giả lập app-orders-api:
+After provisioning succeeds, create a binding for an application with mock GUID app-orders-api:
 
 ~~~bash
 curl -i \
@@ -887,7 +887,7 @@ curl -i \
   "http://localhost:8080/v2/service_instances/inst-orders/service_bindings/bind-orders-api?accepts_incomplete=false"
 ~~~
 
-Response chứa credentials giả lập:
+The response contains mock credentials:
 
 ~~~json
 {
@@ -899,17 +899,17 @@ Response chứa credentials giả lập:
 }
 ~~~
 
-Các giá trị username/password được sinh ngẫu nhiên và lưu trong map của provider. Nếu cùng binding ID và app GUID gửi lại cùng parameters, broker trả lại đúng credentials cũ với binding_existed=true; framework phản hồi HTTP 200 OK. Nếu binding ID giống nhau nhưng request khác, broker trả HTTP 409 Conflict.
+The username/password values are randomly generated and stored in the provider's map. If the same binding ID and app GUID send the same parameters again, the broker returns the exact same previous credentials with binding_existed=true; the framework responds with HTTP 200 OK. If the binding ID is the same but the request differs, the broker returns HTTP 409 Conflict.
 
-Thử bind vào instance không tồn tại. Provider ném InstanceMissingException, service chuyển thành ServiceInstanceDoesNotExistException; framework trả lỗi tài nguyên không tồn tại.
+Try binding to a nonexistent instance. The provider throws InstanceMissingException, the service converts it to ServiceInstanceDoesNotExistException, and the framework returns a resource-not-found error.
 
-Không đưa credentials vào log, screenshot, ticket hoặc Git. Khi kiểm tra response, chỉ dùng môi trường local và dữ liệu giả lập.
+Do not put credentials into logs, screenshots, tickets, or Git. When inspecting responses, use only a local environment and mock data.
 
-## 13. Unbind và deprovision
+## 13. Unbinding and Deprovisioning
 
-### 13.1. Thu hồi binding
+### 13.1. Revoking a Binding
 
-Gọi DELETE binding:
+Call DELETE binding:
 
 ~~~bash
 curl -i \
@@ -919,11 +919,11 @@ curl -i \
   "http://localhost:8080/v2/service_instances/inst-orders/service_bindings/bind-orders-api?service_id=mock-postgres&plan_id=sandbox&accepts_incomplete=false"
 ~~~
 
-Provider xóa record binding và credentials. Nếu binding đã không còn tồn tại, broker ném ServiceInstanceBindingDoesNotExistException để framework trả HTTP 410 Gone theo OSB. Request xóa lặp vẫn giữ trạng thái tài nguyên đã xóa; platform nhận được tín hiệu chuẩn rằng binding đã gone.
+The provider removes the binding record and credentials. If the binding no longer exists, the broker throws ServiceInstanceBindingDoesNotExistException so the framework returns HTTP 410 Gone per OSB. Repeated delete requests preserve the deleted state of the resource; the platform receives the standard signal that the binding is gone.
 
-### 13.2. Deprovision instance
+### 13.2. Deprovisioning an Instance
 
-Sau khi đã gỡ các binding, xóa instance:
+After removing the bindings, delete the instance:
 
 ~~~bash
 curl -i \
@@ -933,31 +933,31 @@ curl -i \
   "http://localhost:8080/v2/service_instances/inst-orders?service_id=mock-postgres&plan_id=sandbox&accepts_incomplete=false"
 ~~~
 
-Provider xóa instance và các binding còn sót của nó. Trong thực tế, platform phải xóa các binding trước khi deprovision. Nếu instance không tồn tại, broker ném ServiceInstanceDoesNotExistException để framework trả HTTP 410 Gone. Theo OSB, 410 là kết quả đúng khi platform yêu cầu xóa một instance đã gone; không trả 200 cho request DELETE lặp trên resource không tồn tại.
+The provider deletes the instance and its remaining bindings. In practice, the platform must delete bindings before deprovisioning. If the instance does not exist, the broker throws ServiceInstanceDoesNotExistException so the framework returns HTTP 410 Gone. According to OSB, 410 is the correct result when the platform requests deletion of an instance that is already gone; do not return 200 for repeated DELETE requests on a nonexistent resource.
 
-Kiểm tra lại bằng cách thử bind vào instance đã xóa. Request phải nhận lỗi instance không tồn tại. Nếu provision lại cùng instance ID, provider tạo một database name giả lập mới.
+Verify again by attempting to bind to the deleted instance. The request must receive a nonexistent instance error. If you provision the same instance ID again, the provider generates a new mock database name.
 
-## 14. Kiểm thử idempotency và conflict
+## 14. Testing Idempotency and Conflicts
 
-Các tình huống quan trọng:
+Key scenarios:
 
-| Request | Kết quả mong đợi |
+| Request | Expected Result |
 |---|---|
-| Provision instance ID mới | HTTP 201, tạo một instance |
-| Provision lại cùng ID, service, plan và parameters | HTTP 200, trả instance_existed=true |
-| Provision cùng ID nhưng parameters khác | HTTP 409 |
-| Bind vào instance tồn tại | HTTP 201, tạo credentials |
-| Bind lại cùng instance/binding/app/parameters | HTTP 200, trả credentials đã lưu |
-| Bind cùng ID nhưng app hoặc parameters khác | HTTP 409 |
-| Bind vào instance không tồn tại | Lỗi resource not found |
-| Unbind một binding | HTTP 200, credentials bị xóa |
-| Unbind lặp khi binding đã mất | HTTP 410 Gone |
-| Deprovision instance | HTTP 200, instance bị xóa |
-| Deprovision lặp khi instance đã mất | HTTP 410 Gone |
+| Provision a new instance ID | HTTP 201, creates an instance |
+| Provision again with the same ID, service, plan, and parameters | HTTP 200, returns instance_existed=true |
+| Provision with the same ID but different parameters | HTTP 409 |
+| Bind to an existing instance | HTTP 201, creates credentials |
+| Bind again with the same instance/binding/app/parameters | HTTP 200, returns stored credentials |
+| Bind with the same ID but different app or parameters | HTTP 409 |
+| Bind to a nonexistent instance | Resource not found error |
+| Unbind a binding | HTTP 200, credentials deleted |
+| Repeated unbind when the binding is already gone | HTTP 410 Gone |
+| Deprovision an instance | HTTP 200, instance deleted |
+| Repeated deprovision when the instance is already gone | HTTP 410 Gone |
 
-### 14.1. Unit test cho provider
+### 14.1. Unit Tests for the Provider
 
-Tạo MockDatabaseProviderTest.java:
+Create MockDatabaseProviderTest.java:
 
 ~~~java
 package com.example.mockbroker.provider;
@@ -1080,162 +1080,162 @@ class MockDatabaseProviderTest {
 }
 ~~~
 
-Chạy test:
+Run the tests:
 
 ~~~bash
 ./mvnw test
 ~~~
 
-Các test này xác nhận provider mock xử lý idempotency và cleanup. Bạn vẫn cần integration test cho HTTP controller, authentication, catalog JSON và response status nếu muốn kiểm tra cả contract OSB.
+These tests confirm that the mock provider handles idempotency and cleanup. You still need integration tests for HTTP controllers, authentication, catalog JSON, and response status codes if you want to verify the full OSB contract.
 
-## 15. Đọc đường đi của một request
+## 15. Tracing the Path of a Request
 
-Khi provision được gửi, Spring Cloud Open Service Broker thực hiện phần HTTP protocol:
+When a provision request is sent, Spring Cloud Open Service Broker handles the HTTP protocol layer:
 
-1. Đọc path và query parameter.
-2. Kiểm tra API version và request body.
-3. Resolve service definition và plan từ catalog.
-4. Gọi MockServiceInstanceService.createServiceInstance().
-5. Serialize response và chọn HTTP status theo trường instanceExisted.
+1. Reads path and query parameters.
+2. Validates the API version and request body.
+3. Resolves the service definition and plan from the catalog.
+4. Calls MockServiceInstanceService.createServiceInstance().
+5. Serializes the response and selects the HTTP status based on the instanceExisted field.
 
-Code capstone không cần viết:
-- @RestController cho /v2/catalog.
-- Controller riêng cho provision/deprovision.
-- JSON parser thủ công cho OSB request.
-- Logic tự chọn HTTP status cho response thành công.
-- Endpoint riêng cho last_operation khi không bật async.
+The capstone code does not need to write:
+- A @RestController for /v2/catalog.
+- Separate controllers for provision/deprovision.
+- A manual JSON parser for OSB requests.
+- Logic to manually select HTTP status codes for success responses.
+- A separate endpoint for last_operation when async is not enabled.
 
-Framework đảm nhiệm những phần protocol này. Code của bạn tập trung vào nghiệp vụ provider.
+The framework takes care of these protocol responsibilities. Your code focuses on provider business logic.
 
-### 15.1. Phân biệt OSB model và provider model
+### 15.1. Distinguishing OSB Models and Provider Models
 
-| OSB model | Provider model trong capstone |
+| OSB model | Provider model in capstone |
 |---|---|
-| CreateServiceInstanceRequest | Tham số truyền vào provision() |
-| CreateServiceInstanceResponse | ProvisionResult được ánh xạ thành response |
-| CreateServiceInstanceBindingRequest | Tham số truyền vào bind() |
-| CreateServiceInstanceAppBindingResponse | Credentials từ BindingResult |
-| DeleteServiceInstanceBindingRequest | Khóa instance ID + binding ID |
-| DeleteServiceInstanceRequest | Instance ID cần deprovision |
+| CreateServiceInstanceRequest | Parameters passed to provision() |
+| CreateServiceInstanceResponse | ProvisionResult mapped into response |
+| CreateServiceInstanceBindingRequest | Parameters passed to bind() |
+| CreateServiceInstanceAppBindingResponse | Credentials from BindingResult |
+| DeleteServiceInstanceBindingRequest | Instance ID + binding ID key |
+| DeleteServiceInstanceRequest | Instance ID to deprovision |
 
-Tách hai lớp này giúp sau này thay mock provider bằng API thật mà không phải viết lại toàn bộ phần HTTP protocol.
+Separating these two layers makes it possible to replace the mock provider with a real API later without rewriting the entire HTTP protocol layer.
 
-## 16. Những gì chưa có trong capstone
+## 16. What Is Not Included in the Capstone
 
-Bài thực hành được cố ý giữ nhỏ để người học tập trung vào catalog và lifecycle cơ bản. Trước khi đưa một broker vào môi trường thật, cần bổ sung các phần sau:
+This hands-on exercise is intentionally kept small so learners can focus on the catalog and basic lifecycle. Before deploying a broker to a real environment, the following components must be added:
 
-| Thành phần | Capstone hiện tại | Hướng nâng cấp |
+| Component | Current Capstone | Upgrade Direction |
 |---|---|---|
-| Instance state | HashMap trong JVM | Database bền vững, transaction và migration |
-| Binding state | HashMap trong JVM | Repository riêng, ràng buộc instance/binding |
-| Credentials | Password ngẫu nhiên trong bộ nhớ | Secret manager, mã hóa và rotation |
-| Provider | Database giả lập | Adapter gọi API/SDK thật |
-| Idempotency | So sánh ID, plan và parameters trong synchronized method | Unique constraint, request fingerprint và transaction |
-| Async operation | Không bật | Operation table, outbox, worker và last_operation |
-| Concurrency | Một JVM | Optimistic/pessimistic lock hoặc distributed coordination |
-| Authentication | HTTP Basic local | TLS, secret rotation, OAuth2/mTLS nếu platform hỗ trợ |
-| Observability | Chưa triển khai | Structured log, correlation ID, metrics và tracing |
-| Tenant isolation | Chưa triển khai | Scope theo platform/organization/space/tenant |
+| Instance state | HashMap in JVM | Persistent database, transactions, and migrations |
+| Binding state | HashMap in JVM | Dedicated repository, instance/binding constraints |
+| Credentials | Random password in memory | Secret manager, encryption, and rotation |
+| Provider | Mock database | Adapter calling real API/SDK |
+| Idempotency | Compare ID, plan, and parameters in synchronized method | Unique constraints, request fingerprints, and transactions |
+| Async operation | Not enabled | Operation table, outbox, worker, and last_operation |
+| Concurrency | Single JVM | Optimistic/pessimistic locking or distributed coordination |
+| Authentication | Local HTTP Basic | TLS, secret rotation, OAuth2/mTLS if supported by platform |
+| Observability | Not implemented | Structured logging, correlation IDs, metrics, and tracing |
+| Tenant isolation | Not implemented | Scoped by platform/organization/space/tenant |
 
-Không deploy nhiều replica với provider in-memory. Hai Pod có thể trả credentials hoặc trạng thái instance khác nhau cho cùng một ID. Khi thay provider bằng hệ thống thật, lưu trạng thái broker bền vững và bảo đảm retry đến bất kỳ replica nào cũng nhận diện được cùng operation.
+Do not deploy multiple replicas with the in-memory provider. Two Pods could return different credentials or instance states for the same ID. When replacing the provider with a real system, persist broker state durably and ensure retries reaching any replica recognize the same operation.
 
-## 17. Mở rộng capstone theo từng giai đoạn
+## 17. Extending the Capstone in Phases
 
-Sau khi các request đồng bộ hoạt động, có thể mở rộng bài theo trình tự:
+Once synchronous requests work, you can extend the exercise in sequence:
 
-### Giai đoạn A: Thêm service plan thứ hai
+### Phase A: Add a Second Service Plan
 
-Tạo plan small và standard, thêm thuộc tính capacity vào mock instance. Kiểm tra catalog hiển thị cả hai plan và provider lưu đúng plan ID.
+Create small and standard plans, and add a capacity attribute to the mock instance. Verify that the catalog displays both plans and the provider stores the correct plan ID.
 
-### Giai đoạn B: Thêm validation parameters
+### Phase B: Add Parameter Validation
 
-Dùng service instance schema trong catalog để mô tả parameters được chấp nhận, chẳng hạn database name hoặc backup policy. Validate lại ở provider layer; không chỉ dựa vào form validation phía platform.
+Use the service instance schema in the catalog to describe accepted parameters, such as database name or backup policy. Re-validate at the provider layer; do not rely solely on platform-side form validation.
 
-### Giai đoạn C: Thay in-memory map bằng database
+### Phase C: Replace the In-Memory Map with a Database
 
-Tạo bảng broker_instance và broker_binding. Dùng unique constraint trên instance ID và cặp instance/binding ID. Lưu credential reference, không lưu password dạng plaintext nếu không có yêu cầu rõ ràng.
+Create broker_instance and broker_binding tables. Use unique constraints on the instance ID and the instance/binding ID pair. Store credential references, and do not store plaintext passwords unless explicitly required.
 
-### Giai đoạn D: Thêm asynchronous provision
+### Phase D: Add Asynchronous Provisioning
 
-Khi provider thật mất nhiều thời gian:
-1. Commit instance record, operation record và outbox event.
-2. Trả response async=true cùng operation token.
-3. Worker xử lý provider call.
-4. getLastOperation() trả IN_PROGRESS, SUCCEEDED hoặc FAILED.
-5. Platform polling đến khi operation kết thúc.
+When a real provider takes a long time:
+1. Commit the instance record, operation record, and outbox event.
+2. Return async=true along with an operation token.
+3. A worker processes the provider call.
+4. getLastOperation() returns IN_PROGRESS, SUCCEEDED, or FAILED.
+5. The platform polls until the operation completes.
 
-Nếu request không chấp nhận async, broker phải tuân thủ OSB và trả lỗi phù hợp thay vì trả 202 tùy ý.
+If a request does not accept async, the broker must comply with OSB and return the appropriate error rather than arbitrarily returning 202.
 
-### Giai đoạn E: Thêm update
+### Phase E: Add Updates
 
-Chỉ bật plan_updateable trong catalog khi broker thực sự hỗ trợ update. Triển khai updateServiceInstance(), kiểm tra previous plan, parameters và trạng thái instance. Xác định rõ instance còn usable hay không nếu update thất bại.
+Enable plan_updateable in the catalog only when the broker truly supports updates. Implement updateServiceInstance(), checking the previous plan, parameters, and instance state. Clearly define whether the instance remains usable if an update fails.
 
-### Giai đoạn F: Tích hợp provider thật
+### Phase F: Integrate a Real Provider
 
-Thay MockDatabaseProvider bằng adapter:
-- provision: gọi API tạo database.
-- bind: tạo user hoặc credential riêng cho app.
-- unbind: revoke credential.
-- deprovision: xóa resource theo policy.
-- Mọi call có timeout, retry có giới hạn và idempotency key.
-- Provider timeout sau side effect phải được reconciliation trước khi retry.
+Replace MockDatabaseProvider with an adapter:
+- provision: call the API to create a database.
+- bind: create a dedicated user or credential for the app.
+- unbind: revoke the credential.
+- deprovision: delete the resource according to policy.
+- Every call has a timeout, bounded retries, and an idempotency key.
+- A provider timeout after a side effect must be reconciled before retrying.
 
-## 18. Lỗi thường gặp và cách xử lý
+## 18. Common Errors and Troubleshooting
 
-**GET /v2/catalog trả 404.** Kiểm tra starter dependency, Spring Web dependency và component scan. Không tự viết controller trước khi xác nhận auto-configuration.
+**GET /v2/catalog returns 404.** Check the starter dependency, Spring Web dependency, and component scanning. Do not write a custom controller before confirming auto-configuration.
 
-**GET /v2/catalog trả 401.** Gửi đúng Basic Auth hoặc kiểm tra cấu hình BrokerSecurityProperties. Nếu không có Spring Security filter chain đúng, endpoint có thể bị bảo vệ theo cấu hình mặc định ngoài dự kiến.
+**GET /v2/catalog returns 401.** Send the correct Basic Auth credentials or check the BrokerSecurityProperties configuration. Without a proper Spring Security filter chain, endpoints might be protected by unexpected default settings.
 
-**Request trả 412 Precondition Failed.** Header X-Broker-API-Version không khớp phiên bản broker cấu hình. Dùng v2.17 cho ví dụ 5.2.1 hoặc điều chỉnh cấu hình API version phù hợp.
+**Request returns 412 Precondition Failed.** The X-Broker-API-Version header does not match the broker's configured version. Use v2.17 for the 5.2.1 example or adjust the API version configuration accordingly.
 
-**Provision trả 409 dù request giống nhau.** Kiểm tra provider có so sánh service ID, plan ID và parameters nhất quán không. Tránh đưa timestamp hoặc random value vào parameters fingerprint.
+**Provision returns 409 even for identical requests.** Check whether the provider compares the service ID, plan ID, and parameters consistently. Avoid including timestamps or random values in the parameters fingerprint.
 
-**Bind trả 404.** Instance chưa được provision hoặc instance ID trong binding path không khớp.
+**Bind returns 404.** The instance has not been provisioned or the instance ID in the binding path does not match.
 
-**Bind trả 409 khi retry.** App GUID hoặc binding parameters khác lần đầu. Kiểm tra platform có đang dùng lại binding ID cho consumer khác không.
+**Bind returns 409 on retry.** The app GUID or binding parameters differ from the first request. Check whether the platform is reusing the binding ID for a different consumer.
 
-**Retry bind trả credentials mới.** Provider không lưu credentials theo binding key hoặc đang tạo password trước khi kiểm tra binding tồn tại. Chỉ tạo credentials khi binding mới được tạo thành công.
+**Bind retry returns new credentials.** The provider is not storing credentials by binding key or is generating a password before checking whether the binding already exists. Only generate credentials when a new binding is successfully created.
 
-**Xóa instance nhưng binding còn tồn tại.** Kiểm tra deprovision có cleanup binding theo instance ID và platform có thực hiện unbind trước không.
+**Instance is deleted but bindings still exist.** Check whether deprovision cleans up bindings by instance ID and whether the platform unbinds first.
 
-**Ứng dụng mất toàn bộ service sau restart.** Đây là giới hạn có chủ ý của in-memory provider. Thay state store bằng database trước khi chạy ngoài môi trường thực hành.
+**Application loses all services after restart.** This is an intentional limitation of the in-memory provider. Replace the state store with a database before running outside the hands-on environment.
 
-**Một replica thấy instance, replica khác không thấy.** Mỗi process có map riêng. Dùng shared database hoặc không scale capstone in-memory.
+**One replica sees the instance, another replica does not.** Each process has its own map. Use a shared database or do not scale the in-memory capstone.
 
-**Credentials xuất hiện trong log.** Kiểm tra log request/response, debug serialization và exception. Không log binding response hoặc credentials map.
+**Credentials appear in logs.** Check request/response logging, debug serialization, and exceptions. Do not log binding responses or the credentials map.
 
-## 19. Tiêu chí hoàn thành capstone
+## 19. Capstone Completion Criteria
 
-Capstone đạt yêu cầu khi bạn chứng minh được các điều kiện:
+The capstone meets requirements when you can demonstrate the following conditions:
 
-- [ ] Ứng dụng Spring Boot khởi động thành công.
-- [ ] GET /v2/catalog trả service mock-postgres và plan sandbox.
-- [ ] Endpoint /v2/** yêu cầu authentication.
-- [ ] Provision instance mới trả HTTP 201.
-- [ ] Provision lại cùng request trả HTTP 200 và không tạo instance thứ hai.
-- [ ] Cùng instance ID nhưng parameters khác trả HTTP 409.
-- [ ] Bind instance hợp lệ trả credentials giả lập.
-- [ ] Bind retry trả lại đúng credentials cũ.
-- [ ] Binding ID trùng nhưng request khác trả HTTP 409.
-- [ ] Bind vào instance không tồn tại trả lỗi resource not found.
-- [ ] Unbind xóa credentials của đúng binding.
-- [ ] Unbind lặp sau khi binding đã gone trả HTTP 410.
-- [ ] Deprovision xóa instance và cleanup binding còn sót.
-- [ ] Deprovision lặp sau khi instance đã gone trả HTTP 410.
-- [ ] Test provider cho idempotency và cleanup đều pass.
-- [ ] Không có password production hoặc credentials thật trong repository/log.
+- [ ] The Spring Boot application starts successfully.
+- [ ] GET /v2/catalog returns the mock-postgres service and sandbox plan.
+- [ ] The /v2/** endpoints require authentication.
+- [ ] Provisioning a new instance returns HTTP 201.
+- [ ] Re-provisioning the same request returns HTTP 200 and does not create a second instance.
+- [ ] Same instance ID with different parameters returns HTTP 409.
+- [ ] Binding a valid instance returns mock credentials.
+- [ ] Retrying a bind returns the exact same previous credentials.
+- [ ] Duplicate binding ID with a different request returns HTTP 409.
+- [ ] Binding to a nonexistent instance returns a resource not found error.
+- [ ] Unbinding removes the credentials of the exact binding.
+- [ ] Repeated unbind after the binding is gone returns HTTP 410.
+- [ ] Deprovisioning removes the instance and cleans up any remaining bindings.
+- [ ] Repeated deprovision after the instance is gone returns HTTP 410.
+- [ ] Provider tests for idempotency and cleanup all pass.
+- [ ] No production passwords or real credentials exist in the repository/logs.
 
-Khi demo, hãy thực hiện theo thứ tự: đọc catalog, provision, provision retry, bind, bind retry, unbind và deprovision. Sau mỗi bước, giải thích service nào xử lý request và dữ liệu nào thay đổi trong provider giả lập.
+When demonstrating, execute in this order: read catalog, provision, provision retry, bind, bind retry, unbind, and deprovision. After each step, explain which service handles the request and what data changes in the mock provider.
 
-## 20. Nguyên tắc triển khai trong Spring Cloud Service Broker
+## 20. Implementation Principles in Spring Cloud Service Broker
 
-Một broker tối thiểu cần có catalog ổn định, service instance service, binding service và provider adapter. Spring Cloud Open Service Broker cung cấp các controller và model OSB; các bean của ứng dụng thực hiện logic nghiệp vụ. Catalog tĩnh phù hợp khi service và plan ít thay đổi. Khi metadata phụ thuộc cấu hình hoặc nguồn dữ liệu bên ngoài, có thể chuyển sang CatalogService.
+A minimal broker needs a stable catalog, a service instance service, a binding service, and a provider adapter. Spring Cloud Open Service Broker provides the OSB controllers and models; the application beans implement the business logic. A static catalog is appropriate when services and plans rarely change. When metadata depends on configuration or external data sources, you can switch to CatalogService.
 
-Trong capstone, provision và binding được thực hiện đồng bộ. Provider mock lưu instance và binding trong bộ nhớ, trả lại kết quả cũ cho request lặp và từ chối request trùng ID nhưng có nội dung khác. Binding response trả credentials giả lập; unbind thu hồi credentials; deprovision dọn instance cùng binding liên quan.
+In this capstone, provisioning and binding are executed synchronously. The mock provider stores instances and bindings in memory, returns the previous result for repeated requests, and rejects requests with the same ID but different content. The binding response returns mock credentials; unbinding revokes credentials; deprovisioning cleans up the instance along with related bindings.
 
-Đây là nền tảng để mở rộng sang provider thật. Khi thay map bằng database, hãy giữ idempotency và tính nhất quán giữa các replica. Khi thao tác dài, ghi operation bền vững trước khi trả asynchronous response và triển khai last_operation. Trước khi expose broker cho platform, bảo vệ endpoint bằng TLS và authentication, quản lý secret riêng, kiểm thử toàn bộ lifecycle và bảo đảm trạng thái broker luôn đối chiếu được với tài nguyên provider.
+This serves as the foundation for extending to a real provider. When replacing the maps with a database, preserve idempotency and consistency across replicas. For long-running operations, persist the operation before returning an asynchronous response and implement last_operation. Before exposing the broker to a platform, secure endpoints with TLS and authentication, manage secrets separately, test the full lifecycle, and ensure broker state can always be reconciled against provider resources.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Cloud Open Service Broker – Reference Documentation](https://docs.spring.io/spring-cloud-open-service-broker/docs/4.4.1/reference/)
 - [Spring Cloud Open Service Broker – Project and version information](https://spring.io/projects/spring-cloud-open-service-broker/)
@@ -1245,4 +1245,3 @@ Trong capstone, provision và binding được thực hiện đồng bộ. Provi
 - [Spring Cloud Open Service Broker – ServiceInstanceBindingDoesNotExistException](https://docs.spring.io/spring-cloud-open-service-broker/docs/4.4.1/apidocs/org/springframework/cloud/servicebroker/exception/ServiceInstanceBindingDoesNotExistException.html)
 - [Spring Boot – Building an Application](https://docs.spring.io/spring-boot/reference/using/build-systems.html)
 - [Spring Security – HTTP Basic Authentication](https://docs.spring.io/spring-security/reference/servlet/authentication/passwords/basic.html)
-

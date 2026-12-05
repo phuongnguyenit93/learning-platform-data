@@ -1,65 +1,65 @@
-# Đọc tài liệu đúng phiên bản và theo dõi tính năng bị ngừng hỗ trợ
+# Reading Version-Matched Documentation and Tracking Deprecated Features
 
-Khi học **SPRING_AMQP**, một ví dụ RabbitTemplate hoặc @RabbitListener có thể chạy trên dự án này nhưng không biên dịch, không có cùng cấu hình hoặc không hoạt động như mong đợi trên dự án khác. Nguyên nhân không nhất thiết nằm ở đoạn Java: phiên bản Spring Boot, Spring AMQP, RabbitMQ Java client, RabbitMQ broker và Java runtime có thể khác nhau. Tài liệu của nhánh mới nhất cũng không mặc nhiên mô tả chính xác ứng dụng đang chạy bản cũ.
+When learning **SPRING_AMQP**, a `RabbitTemplate` or `@RabbitListener` example may run on one project yet fail to compile, lack the same configuration properties, or behave differently on another. The culprit is not always the Java snippet: Spring Boot, Spring AMQP, the RabbitMQ Java client, the RabbitMQ broker, and the Java runtime may differ. Nor does the latest branch's documentation automatically describe an application running an older version accurately.
 
-Bài học thuộc chương **Phiên bản và thư viện**, hướng dẫn cách đối chiếu tài liệu với phiên bản thực tế, phát hiện API/cấu hình đã bị đánh dấu ngừng hỗ trợ, đánh giá thay đổi trước khi nâng cấp, và lưu lại bằng chứng để nhóm có thể bảo trì hệ thống dùng exchange, queue, binding, RabbitTemplate, @RabbitListener, retry, dead-letter, xác nhận giao nhận và các luồng bất đồng bộ đáng tin cậy.
+This lesson belongs to the **Versions and Libraries** chapter and shows how to match documentation to your actual versions, spot APIs/settings marked deprecated, evaluate changes before upgrading, and record evidence so your team can maintain systems built on exchanges, queues, bindings, `RabbitTemplate`, `@RabbitListener`, retries, dead-lettering, delivery confirmations, and reliable asynchronous flows.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Liệt kê những phiên bản ảnh hưởng đến một ứng dụng Spring AMQP và phân biệt phiên bản khai báo với phiên bản thực tế được giải quyết khi build/chạy.
-2. Tìm đúng **Reference Guide**, **API Javadoc**, **release notes**, **migration guide** và tài liệu RabbitMQ cho phiên bản đang sử dụng.
-3. Phân biệt **deprecated**, **scheduled for removal**, **removed**, **changed behavior**, **unsupported/EOL** và lỗ hổng bảo mật.
-4. Đọc cảnh báo deprecation trong IDE/compiler, so sánh các API tương ứng và lập kế hoạch thay đổi có căn cứ.
-5. Thiết kế kiểm tra hồi quy để bảo vệ đường đi của message, cấu hình listener, acknowledgements, retry/DLQ và khả năng tương thích producer–consumer sau nâng cấp.
+1. List the versions that affect a Spring AMQP application and distinguish declared versions from the actual versions resolved at build/runtime.
+2. Locate the right **Reference Guide**, **API Javadoc**, **release notes**, **migration guide**, and RabbitMQ docs for the version in use.
+3. Distinguish **deprecated**, **scheduled for removal**, **removed**, **changed behavior**, **unsupported/EOL**, and security vulnerabilities.
+4. Read deprecation warnings in your IDE/compiler, compare replacement APIs, and plan evidence-based changes.
+5. Design regression checks to protect message paths, listener configuration, acknowledgments, retries/DLQs, and producer–consumer compatibility after upgrades.
 
-## 2. “Phiên bản Spring AMQP” không phải một con số duy nhất
+## 2. "Spring AMQP Version" Is Not a Single Number
 
-Một ứng dụng gửi message thường có nhiều lớp phụ thuộc:
+A messaging application typically spans multiple dependency layers:
 
 ~~~mermaid
 flowchart TD
-    APP["Ứng dụng Java"]
-    BOOT["Spring Boot<br/>starter, auto-configuration, dependency management"]
+    APP["Java Application"]
+    BOOT["Spring Boot<br/>starters, auto-configuration, dependency management"]
     AMQP["Spring AMQP<br/>spring-rabbit / spring-amqp"]
     CLIENT["RabbitMQ Java Client<br/>com.rabbitmq:amqp-client"]
-    BROKER["RabbitMQ Server<br/>exchange, queue, DLX, policy"]
-    ERLANG["Erlang/OTP runtime của broker"]
-    JVM["JDK/JRE của ứng dụng"]
+    BROKER["RabbitMQ Server<br/>exchanges, queues, DLX, policies"]
+    ERLANG["Broker's Erlang/OTP runtime"]
+    JVM["Application's JDK/JRE"]
     APP --> BOOT
     BOOT --> AMQP
     AMQP --> CLIENT
-    CLIENT <-->|"AMQP 0-9-1, mạng"| BROKER
+    CLIENT <-->|"AMQP 0-9-1, network"| BROKER
     BROKER --> ERLANG
     JVM -.-> APP
 ~~~
 
-| Lớp | Tìm thông tin ở đâu | Vì sao cần kiểm tra |
+| Layer | Where to Find Info | Why You Must Check It |
 |---|---|---|
-| **Java/JDK** | Java runtime chạy ứng dụng; cấu hình toolchain/build | Phiên bản tối thiểu, cú pháp Java, thư viện và khả năng chạy |
-| **Spring Boot** | Plugin, parent/BOM, dependency tree | Starter AMQP, auto-configuration, tên cấu hình và tập dependency được quản lý |
-| **Spring Framework** | Dependency tree/BOM | Cơ sở tương thích cho các module Spring |
-| **Spring AMQP** | spring-rabbit, spring-amqp trong dependency tree | RabbitTemplate, listener containers, annotation, converter, retry và các API |
-| **RabbitMQ Java client** | com.rabbitmq:amqp-client trong dependency tree | Connection/channel, recovery, các API phía client |
-| **RabbitMQ broker** | Thông tin cluster/node đang chạy | Kiểu queue, policies, dead-letter, plugin và hành vi phía server |
-| **Erlang/OTP** | Thông tin cài đặt broker và bảng hỗ trợ RabbitMQ | Tính tương thích của runtime với phiên bản broker; khác JVM của ứng dụng |
+| **Java/JDK** | Java runtime running the app; toolchain/build config | Minimum version, Java syntax, libraries, and runtime support |
+| **Spring Boot** | Plugin, parent/BOM, dependency tree | AMQP starters, auto-configuration, property names, and managed dependency set |
+| **Spring Framework** | Dependency tree/BOM | Compatibility foundation for Spring modules |
+| **Spring AMQP** | `spring-rabbit`, `spring-amqp` in dependency tree | `RabbitTemplate`, listener containers, annotations, converters, retries, and APIs |
+| **RabbitMQ Java client** | `com.rabbitmq:amqp-client` in dependency tree | Connections/channels, recovery, and client-side APIs |
+| **RabbitMQ broker** | Running cluster/node info | Queue types, policies, dead-lettering, plugins, and server-side behavior |
+| **Erlang/OTP** | Broker installation info and RabbitMQ support matrix | Runtime compatibility with the broker version; separate from your app's JVM |
 
-**AMQP 0-9-1** là phiên bản giao thức được RabbitMQ Java client truyền thống sử dụng trong các trường hợp phổ biến với Spring AMQP. Đây là một thông số giao thức, **không** phải số phiên bản artifact `spring-amqp`. Một số hệ thống RabbitMQ còn có các giao thức và kiểu workload khác; cần xác nhận ứng dụng thật sự dùng stack nào trước khi lấy tài liệu.
+**AMQP 0-9-1** is the protocol version traditionally used by the RabbitMQ Java client in standard Spring AMQP setups. It is a protocol specification, **not** the `spring-amqp` artifact version. Some RabbitMQ deployments also use other protocols and workload types; confirm which stack your application actually runs before pulling documentation.
 
-### Ví dụ sai lệch dễ gặp
+### Common Mismatch Example
 
-Giả sử ứng dụng đang dùng một nhánh Spring Boot A, có các Spring AMQP artifact được BOM quản lý, trong khi người phát triển mở trang “current” của Spring AMQP nhánh B mới hơn. Trang này có thể giới thiệu một class, property, signature hoặc hành vi chỉ tồn tại ở B. Việc đoạn mã đó có vẻ đúng về logic không chứng minh nó sử dụng được với artifact A.
+Suppose an application uses Spring Boot branch A with BOM-managed Spring AMQP artifacts, while a developer opens the "current" docs page for a newer Spring AMQP branch B. That page may introduce a class, property, method signature, or behavior that only exists in B. The snippet looking logically sound does not prove it works with artifact A.
 
-Tương tự, một trang RabbitMQ mô tả tính năng hoặc tùy chọn của broker mới hơn không bảo đảm cụm RabbitMQ đang chạy đã hỗ trợ tính năng đó. Với quorum queue, dead-letter, policies hay plugin, phiên bản **server** rất quan trọng; với các lời gọi Channel/Connection, phiên bản **Java client** cũng quan trọng.
+Similarly, a RabbitMQ doc page describing a newer broker feature or option does not guarantee your running RabbitMQ cluster supports it. For quorum queues, dead-lettering, policies, or plugins, the **server** version matters; for `Channel`/`Connection` calls, the **Java client** version matters too.
 
-## 3. Xác định phiên bản thực tế trước khi tìm tài liệu
+## 3. Determine Actual Versions Before Searching Documentation
 
-Thực hiện bước này trên **đúng branch, commit, profile, môi trường và artifact** bạn đang sửa. Một dự án có thể chạy khác nhau ở local, staging và production.
+Run this step against **the exact branch, commit, profile, environment, and artifact** you are modifying. A project can behave differently across local, staging, and production.
 
-### 3.1. Nếu ứng dụng dùng Gradle
+### 3.1. If the Application Uses Gradle
 
-Với Spring Boot, thường có dependency như:
+With Spring Boot, you typically have a dependency like:
 
 ~~~groovy
 dependencies {
@@ -67,9 +67,9 @@ dependencies {
 }
 ~~~
 
-Phiên bản của `spring-boot-starter-amqp` và các thư viện con thường được quyết định bởi Spring Boot BOM hoặc cơ chế quản lý dependency của build. Khai báo không có số phiên bản **không có nghĩa** là ứng dụng sử dụng bản mới nhất trên Internet.
+The versions of `spring-boot-starter-amqp` and its transitive libraries are normally determined by the Spring Boot BOM or build dependency management. Omitting a version number **does not mean** the application uses the newest release on the Internet.
 
-Để xem phiên bản thật đã được giải quyết (ví dụ trên PowerShell/Windows):
+To inspect the actually resolved versions (e.g., on PowerShell/Windows):
 
 ~~~powershell
 .\gradlew.bat dependencies --configuration runtimeClasspath
@@ -79,20 +79,20 @@ Phiên bản của `spring-boot-starter-amqp` và các thư viện con thường
 .\gradlew.bat dependencyInsight --dependency spring-boot-starter-amqp --configuration runtimeClasspath
 ~~~
 
-Ở Linux/macOS, đổi `.\gradlew.bat` thành `./gradlew`. Đối với module nhiều project, thêm đường dẫn task của module cần kiểm tra (ví dụ `:app:dependencyInsight`). Nếu classpath dùng tên khác, chọn đúng configuration được ứng dụng triển khai.
+On Linux/macOS, replace `.\gradlew.bat` with `./gradlew`. For multi-project builds, prefix the module task path (e.g., `:app:dependencyInsight`). If the runtime uses a differently named classpath, inspect the exact configuration deployed by the application.
 
-Khi đọc kết quả, chú ý:
+When reading the output, note:
 
-- **Requested version:** yêu cầu ban đầu, có thể là khoảng phiên bản, version catalog, plugin hoặc dependency khác.
-- **Selected/resolved version:** phiên bản Gradle cuối cùng chọn.
-- **Selection reason:** ví dụ được ràng buộc bởi dependency constraints, BOM hoặc một conflict resolution.
-- **Dependency origin:** thư viện nào kéo artifact đến; phiên bản được override trực tiếp hay do starter quản lý.
+- **Requested version:** the initial request, which may come from a version range, version catalog, plugin, or another dependency.
+- **Selected/resolved version:** the version Gradle ultimately chose.
+- **Selection reason:** e.g., enforced by dependency constraints, a BOM, or conflict resolution.
+- **Dependency origin:** which library pulled the artifact in; whether the version was overridden directly or managed by the starter.
 
-Nếu compileClasspath và runtimeClasspath có kết quả khác nhau, phải hiểu điểm khác biệt đó trước khi kết luận phiên bản đang chạy. `gradlew --version` cho biết phiên bản công cụ Gradle và JVM chạy Gradle, **không** tự nói lên phiên bản RabbitMQ client đang được đóng gói.
+If `compileClasspath` and `runtimeClasspath` resolve differently, understand why before concluding which version runs. `gradlew --version` reports the Gradle tool version and the JVM running Gradle—it does **not** report the RabbitMQ client version packaged into your app.
 
-### 3.2. Nếu ứng dụng dùng Maven
+### 3.2. If the Application Uses Maven
 
-Kiểm tra dependency được giải quyết:
+Inspect resolved dependencies:
 
 ~~~bash
 ./mvnw dependency:tree
@@ -100,52 +100,52 @@ Kiểm tra dependency được giải quyết:
 ./mvnw help:effective-pom
 ~~~
 
-Trong Windows/PowerShell, dùng `mvnw.cmd` thay `./mvnw`; cần trích dẫn/escape đối số chứa `*` tùy shell. `dependency:tree` giúp nhìn bản thực tế và nguồn phụ thuộc; `effective-pom` cho biết dependency management/parent và các cấu hình Maven hợp thành. Hãy phân biệt phiên bản được parent/BOM định nghĩa với phiên bản bị override ở từng module.
+On Windows/PowerShell, use `mvnw.cmd` instead of `./mvnw`, quoting/escaping arguments containing `*` as required by your shell. `dependency:tree` shows the actual versions and origins; `effective-pom` shows merged dependency management/parent settings and Maven configurations. Distinguish parent/BOM-defined versions from per-module overrides.
 
-### 3.3. Xác định Java runtime và RabbitMQ server
+### 3.3. Determine Java Runtime and RabbitMQ Server Versions
 
 ~~~bash
 java -version
 rabbitmqctl status
 ~~~
 
-`java -version` phải được kiểm tra trong môi trường **chạy ứng dụng** (container hoặc máy chủ), vì JDK trên máy phát triển có thể khác. `rabbitmqctl status` chạy ở môi trường có quyền truy cập node RabbitMQ; tùy cách triển khai, thông tin phiên bản có thể xem qua RabbitMQ Management UI/API hoặc công cụ quản trị tương ứng. Với cluster, kiểm tra các node có liên quan và nhận biết giai đoạn rolling upgrade có thể có nhiều phiên bản.
+Check `java -version` in the environment **running the application** (container or server), since your local dev JDK may differ. Run `rabbitmqctl status` where you have access to the RabbitMQ node; depending on deployment, version details may also appear in the RabbitMQ Management UI/API or corresponding admin tools. In clusters, inspect all relevant nodes and keep in mind that rolling upgrades can temporarily mix versions.
 
-Không cần chạy command trên production chỉ để học; điều cần ghi nhận là **kết quả có nguồn gốc rõ ràng**, bao gồm thời điểm, môi trường và cách thu thập.
+You do not need to run commands against production just to learn; what matters is recording **clearly sourced results**, including timestamp, environment, and collection method.
 
-### 3.4. Lập “bản chụp phiên bản”
+### 3.4. Create a "Version Snapshot"
 
-Một bảng nhỏ giúp tránh tranh luận dựa trên giả định:
+A small table prevents assumption-based debates:
 
-| Thành phần | Phiên bản xác minh | Nguồn chứng cứ | Môi trường |
+| Component | Verified Version | Evidence Source | Environment |
 |---|---|---|---|
-| JDK | `<java-runtime-version>` | `java -version` của process/container | staging |
+| JDK | `<java-runtime-version>` | `java -version` from process/container | staging |
 | Spring Boot | `<boot-version>` | parent/BOM + dependency tree | staging build |
-| spring-rabbit | `<resolved-version>` | Gradle dependencyInsight / Maven dependency:tree | staging build |
+| spring-rabbit | `<resolved-version>` | Gradle `dependencyInsight` / Maven `dependency:tree` | staging build |
 | spring-amqp | `<resolved-version>` | Dependency tree | staging build |
 | amqp-client | `<resolved-version>` | Dependency tree | staging build |
 | RabbitMQ Server | `<broker-version>` | Node/management information | staging cluster |
 
-Các giá trị trong dấu `<...>` chỉ là chỗ điền, không phải phiên bản khuyến nghị. Nếu hệ thống dùng Spring Boot BOM, vẫn phải kiểm tra dependency tree để phát hiện override hoặc phiên bản được chọn do xung đột.
+Values inside `<...>` are placeholders, not recommended versions. Even when using the Spring Boot BOM, check the dependency tree for overrides or conflict-resolved versions.
 
-## 4. Tìm đúng tài liệu: chọn sản phẩm, chọn nhánh, chọn thời điểm
+## 4. Finding the Right Docs: Right Product, Right Branch, Right Time
 
-Nguồn ưu tiên cho một câu hỏi kỹ thuật phụ thuộc vào loại câu hỏi:
+The best source for a technical question depends on the question type:
 
-| Cần trả lời điều gì? | Nguồn thích hợp nhất |
+| What Needs Answering? | Best Source |
 |---|---|
-| RabbitTemplate, @RabbitListener, converter hoặc listener container hoạt động thế nào? | **Spring AMQP Reference Guide** cùng nhánh/version và API Javadoc tương ứng |
-| Một API có mặt, bị deprecated hoặc bị xóa từ phiên bản nào? | **Javadoc/class source** của bản đang dùng; release notes/migration guide của bản đích |
-| `spring.rabbitmq.*` cấu hình như thế nào? | **Spring Boot Reference** và configuration metadata của đúng Spring Boot version |
-| BOM quản lý phiên bản nào? | **Spring Boot dependency versions** hoặc effective dependency graph của ứng dụng |
-| DLX, queue TTL, quorum queue, exchange/binding được broker xử lý ra sao? | **RabbitMQ server documentation** đúng phiên bản/capability, cộng với cấu hình thực tế |
-| Nâng cấp có breaking changes gì? | **Release notes, migration/upgrade guide, changelog** xuyên suốt các phiên bản bị bỏ qua |
-| Có còn nhận bản vá bảo mật không? | **Chính sách hỗ trợ và thông báo bảo mật** chính thức của nhánh đó |
+| How do `RabbitTemplate`, `@RabbitListener`, converters, or listener containers work? | **Spring AMQP Reference Guide** for the matching branch/version and corresponding API Javadoc |
+| From which version was an API added, deprecated, or removed? | **Javadoc/class source** of the version in use; release notes/migration guide of the target version |
+| How is `spring.rabbitmq.*` configured? | **Spring Boot Reference** and configuration metadata for the exact Spring Boot version |
+| Which versions does the BOM manage? | **Spring Boot dependency versions** or the application's effective dependency graph |
+| How does the broker handle DLX, queue TTL, quorum queues, or exchanges/bindings? | **RabbitMQ server documentation** for the matching version/capabilities, plus actual configuration |
+| What breaking changes occur during an upgrade? | **Release notes, migration/upgrade guides, and changelogs** across every intermediate version |
+| Does a branch still receive security patches? | Official **support policy and security advisories** for that branch |
 
-Các điểm bắt đầu từ nguồn chính thức:
+Official starting points:
 
 - Spring AMQP Reference: <https://docs.spring.io/spring-amqp/reference/>
-- Spring AMQP project/releases: <https://spring.io/projects/spring-amqp> và <https://github.com/spring-projects/spring-amqp/releases>
+- Spring AMQP project/releases: <https://spring.io/projects/spring-amqp> and <https://github.com/spring-projects/spring-amqp/releases>
 - Spring Boot Reference: <https://docs.spring.io/spring-boot/reference/>
 - Spring Boot AMQP messaging: <https://docs.spring.io/spring-boot/reference/messaging/amqp.html>
 - RabbitMQ documentation: <https://www.rabbitmq.com/docs>
@@ -153,39 +153,39 @@ Các điểm bắt đầu từ nguồn chính thức:
 - RabbitMQ Java client repository/releases: <https://github.com/rabbitmq/rabbitmq-java-client/releases>
 - RabbitMQ ↔ Erlang/OTP compatibility: <https://www.rabbitmq.com/docs/which-erlang>
 
-**Lưu ý:** Các đường dẫn “reference” không gắn phiên bản thường hướng đến tài liệu hiện hành. Trước khi dùng làm bằng chứng cho phiên bản cũ, hãy chọn phiên bản trong bộ chọn tài liệu hoặc truy cập bản lưu trữ đúng nhánh, kiểm tra số version trên trang và ghi lại URL chính xác. Không suy từ đường dẫn “current”, “stable” hay “latest” rằng trang đang xem phù hợp với artifact của dự án. Một số dự án thay đổi cấu trúc URL theo nhánh; sử dụng trình chọn phiên bản và liên kết được công bố trên trang dự án sẽ an toàn hơn việc tự đoán một URL.
+**Note:** Unversioned "reference" URLs usually point to current documentation. Before citing a page as evidence for an older version, pick the version in the doc switcher or open the archived branch docs, verify the version number on the page, and record the exact URL. Never assume a "current", "stable", or "latest" URL matches your project's artifacts. Some projects reorganize URL paths between branches; using the version selector and official project links is safer than guessing URLs.
 
-### Quy trình đọc một vấn đề cụ thể
+### Workflow for Researching a Specific Issue
 
-Ví dụ câu hỏi: *“Làm sao để listener dùng manual acknowledgement?”*
+Example question: *"How do I configure a listener for manual acknowledgment?"*
 
-1. Xác định version `spring-rabbit`, Spring Boot, RabbitMQ Java client đang dùng.
-2. Mở mục **listener containers/acknowledgement** của Spring AMQP Reference **đúng version**.
-3. Nếu cấu hình bằng `spring.rabbitmq.listener.simple.*` hoặc `spring.rabbitmq.listener.direct.*`, đối chiếu **Spring Boot Reference** cùng version để xem tên property và kiểu listener container.
-4. Đối chiếu Javadoc cho method/class đang gọi, ví dụ `AcknowledgeMode`, `SimpleRabbitListenerContainerFactory` hoặc các tham số listener.
-5. Kiểm tra release notes của các phiên bản ở giữa nếu đang nâng cấp; cách sử dụng hợp lệ hôm nay có thể đã đổi default hoặc nhận cảnh báo deprecation.
-6. Thử với message thành công, message lỗi, consumer restart và redelivery để xác minh **hành vi chạy thật**.
+1. Identify the exact `spring-rabbit`, Spring Boot, and RabbitMQ Java client versions in use.
+2. Open the **listener containers/acknowledgement** section of the Spring AMQP Reference for **that exact version**.
+3. If configuring via `spring.rabbitmq.listener.simple.*` or `spring.rabbitmq.listener.direct.*`, check the **Spring Boot Reference** for the same version for property names and container types.
+4. Check Javadoc for the classes/methods you call, such as `AcknowledgeMode`, `SimpleRabbitListenerContainerFactory`, or listener parameters.
+5. Check release notes for intermediate versions if upgrading; valid usage today may have changed defaults or acquired deprecation warnings.
+6. Test with successful messages, failed messages, consumer restarts, and redeliveries to verify **actual runtime behavior**.
 
-Trang Stack Overflow, blog và ví dụ GitHub có thể hữu ích để hiểu vấn đề, nhưng cần biết ngày đăng, phiên bản nguồn và cấu hình thực tế. Copy một đoạn code không có thông tin version là nguồn phổ biến của lỗi biên dịch hoặc lỗi hành vi.
+Stack Overflow, blogs, and GitHub examples can help clarify concepts, but always check publication dates, source versions, and real configuration. Copying code without version context is a common cause of compile or behavioral bugs.
 
-## 5. Đọc thông tin deprecation và ngừng hỗ trợ cho đúng
+## 5. Reading Deprecation and End-of-Support Notices Properly
 
-Các từ khóa thường bị hiểu lẫn:
+Frequently confused terms:
 
-| Trạng thái | Diễn giải chính xác | Hành động |
+| Status | Accurate Interpretation | Action |
 |---|---|---|
-| **Deprecated** | API vẫn có thể tồn tại nhưng tác giả khuyến nghị không dùng cho code mới | Đọc Javadoc về API thay thế; lập kế hoạch đổi |
-| **Deprecated for removal** | Có chỉ báo dự định loại bỏ API trong tương lai; không tự khẳng định phiên bản xóa | Ưu tiên thay trước khi lên nhánh đích; kiểm tra release notes |
-| **Removed** | API/cấu hình không còn hiện diện hoặc không còn được nhận trong một bản cụ thể | Phải migrate để build/chạy trên bản đó |
-| **Changed behavior** | API còn tên nhưng default, semantics, error handling hoặc điều kiện hoạt động đã khác | Kiểm thử hành vi, không chỉ compile |
-| **Unsupported / EOL** | Nhánh hoặc sản phẩm đã hết phạm vi hỗ trợ theo chính sách nhà cung cấp | Xem lựa chọn nâng cấp và rủi ro vận hành/bảo mật |
-| **Vulnerable** | Một phiên bản có cảnh báo bảo mật cụ thể | Xác minh phạm vi ảnh hưởng, bản vá và biện pháp giảm thiểu |
+| **Deprecated** | The API may still exist, but the authors advise against using it in new code | Read Javadoc for the replacement API; plan to migrate |
+| **Deprecated for removal** | Signals intent to remove the API in a future release; does not specify which version removes it | Prioritize replacing before upgrading to the target line; check release notes |
+| **Removed** | The API or property no longer exists or is no longer recognized in a specific release | Must migrate to build/run on that release |
+| **Changed behavior** | The API keeps its name, but defaults, semantics, error handling, or preconditions changed | Test runtime behavior, not just compilation |
+| **Unsupported / EOL** | The branch or product is outside the vendor's support window | Evaluate upgrade options and operational/security risks |
+| **Vulnerable** | A specific version has a disclosed security advisory | Verify impact scope, patched version, and mitigations |
 
-Không thể kết luận một API bị xóa chỉ vì IDE gạch ngang nó. Ngược lại, code biên dịch thành công không chứng minh cấu hình cũ vẫn còn hiệu lực hoặc hành vi khi có lỗi vẫn giống trước.
+You cannot assume an API was removed just because your IDE crosses it out. Conversely, clean compilation does not prove legacy settings remain active or error behavior stayed the same.
 
-### 5.1. Đọc @Deprecated của Java
+### 5.1. Reading Java's `@Deprecated`
 
-Ví dụ **minh họa về cú pháp Java**, không phải tên API có thật trong Spring AMQP:
+Example **illustrating Java syntax**, not real Spring AMQP API names:
 
 ~~~java
 public class ExampleApi {
@@ -203,43 +203,43 @@ public class ExampleApi {
 }
 ~~~
 
-Ở đây:
+Here:
 
-- `@Deprecated` là tín hiệu của tác giả thư viện; compiler/IDE có thể cảnh báo khi code sử dụng API đó.
-- `since` diễn đạt phiên bản bắt đầu đánh dấu deprecated **theo tác giả API**, không tự cho biết phiên bản xóa.
-- `forRemoval = true` nói có kế hoạch loại bỏ, nhưng **không** cho biết ngày hoặc bản cụ thể.
-- Phần Javadoc `@deprecated` có thể giải thích vì sao bỏ API và nên thay bằng gì. Nếu Javadoc không nêu cách thay, cần xem release notes, migration guide hoặc thay đổi source code tương ứng.
+- `@Deprecated` is a signal from the library author; compilers and IDEs can warn when code uses that API.
+- `since` states when it was marked deprecated **according to the API author**, not when it will be removed.
+- `forRemoval = true` indicates plans for removal, without specifying an exact date or release.
+- The Javadoc `@deprecated` tag often explains why the API is being retired and what replaces it. When Javadoc omits the replacement, consult release notes, migration guides, or the corresponding source commits.
 
-Khi kiểm tra Spring AMQP, phải đọc Javadoc **của đúng class/method trên đúng phiên bản**. Tên method giống nhau nhưng overload, kiểu trả về và khả năng xử lý ngoại lệ có thể đã khác.
+When checking Spring AMQP, read Javadoc **for the exact class/method on the exact version**. Method names may stay the same while overloads, return types, or exception handling differ.
 
-### 5.2. Những dạng thay đổi không phát cảnh báo @Deprecated
+### 5.2. Changes That Do Not Emit `@Deprecated` Warnings
 
-Ví dụ một phiên bản mới có thể thay đổi:
+For example, a new release may change:
 
-- Giá trị mặc định của cấu hình listener, converter hoặc recovery.
-- Property cấu hình Spring Boot bị đổi tên, chuyển scope hoặc không còn được bind.
-- Định dạng/kiểu của message headers do converter hoặc framework tạo.
-- Yêu cầu Java tối thiểu hoặc khả năng tương thích giữa các thế hệ Spring Framework.
-- Tính năng RabbitMQ broker/policy khiến cùng message được xếp hàng, hết TTL hoặc dead-letter khác đi.
+- Default values for listener, converter, or recovery settings.
+- Spring Boot configuration properties that were renamed, re-scoped, or stopped binding.
+- Formats/types of message headers produced by converters or the framework.
+- Minimum Java requirements or compatibility across Spring Framework generations.
+- RabbitMQ broker/policy behaviors causing the same message to queue, expire by TTL, or dead-letter differently.
 
-Đặc biệt, chuyển thế hệ Spring Boot/Spring Framework có thể kéo theo thay đổi nền tảng như Java baseline và hệ sinh thái `javax.*`/`jakarta.*`. Đây là những **điểm phải kiểm tra ở migration guide của nhánh cụ thể**; không suy ra mọi dự án hoặc mọi phiên bản đều gặp cùng thay đổi.
+In particular, jumping Spring Boot/Spring Framework generations can entail foundational shifts like Java baselines and the `javax.*`/`jakarta.*` transition. These are **items to check in the specific branch's migration guide**; do not assume every project or release hits the exact same changes.
 
-## 6. Theo dõi deprecation thành công việc thực tế
+## 6. Turning Deprecation Tracking into Actionable Work
 
-Một cảnh báo chỉ có ích khi nhóm biết **nó xuất hiện ở đâu, ảnh hưởng gì và cần thay trước mốc nào**. Hãy duy trì danh sách theo dõi theo các trường:
+A warning is only useful when the team knows **where it appears, what it affects, and by which milestone it must be replaced**. Maintain a tracking list with these fields:
 
-| Trường | Nội dung cần ghi |
+| Field | What to Record |
 |---|---|
-| Component | `spring-rabbit`, `spring-amqp`, Spring Boot, `amqp-client`, RabbitMQ broker... |
-| Current → target | Phiên bản thực tế hiện tại và phiên bản mục tiêu đã quyết định |
-| API/property/feature | Tên đầy đủ, vị trí gọi, file và dòng trong code hoặc cấu hình |
-| Thay đổi | Deprecated, removal, behavior change, EOL, security advisory |
-| Nguồn chính thức | URL docs/Javadoc/release notes của đúng phiên bản |
-| Giải pháp | API/property thay thế, thay đổi topology hay quy trình vận hành |
-| Ảnh hưởng | Compile, runtime, routing, dữ liệu, khả năng tương thích, downtime |
-| Xác minh | Test dự kiến/kết quả, người phụ trách, thời điểm triển khai |
+| Component | `spring-rabbit`, `spring-amqp`, Spring Boot, `amqp-client`, RabbitMQ broker, etc. |
+| Current → target | Current actual version and chosen target version |
+| API/property/feature | Full name, call site, file and line in code or configuration |
+| Change type | Deprecated, removal, behavior change, EOL, security advisory |
+| Official source | Versioned URL to docs/Javadoc/release notes |
+| Resolution | Replacement API/property, topology change, or operational change |
+| Impact | Compile, runtime, routing, data, compatibility, downtime |
+| Verification | Planned/observed tests, owner, rollout schedule |
 
-Ví dụ bảng tiến độ **giả định** (không khẳng định một API Spring AMQP thật đang deprecated):
+Example **hypothetical** tracking entry (not asserting that any real Spring AMQP API is currently deprecated):
 
 ~~~text
 Component: <artifact-and-version>
@@ -253,24 +253,24 @@ Validation: compile + integration tests with real RabbitMQ
 Owner / Due date: <team> / <date>
 ~~~
 
-Tránh tạo “danh sách deprecated toàn hệ thống” chỉ bằng tìm chuỗi trong source. Một trường hợp có thể thuộc API của Java, Spring Framework, Spring Boot, Spring AMQP, RabbitMQ Java client hoặc plugin của tổ chức; chính sách nâng cấp và nguồn chứng cứ khác nhau.
+Avoid generating a "system-wide deprecation list" purely by grepping source strings. An item may belong to Java, Spring Framework, Spring Boot, Spring AMQP, the RabbitMQ Java client, or an internal plugin; upgrade policies and evidence sources differ for each.
 
-### Cách rà soát định kỳ
+### Periodic Review Process
 
-1. Khi nhận yêu cầu nâng cấp hoặc có bản vá bảo mật, chụp lại dependency graph và phiên bản broker.
-2. Đọc **toàn bộ release notes/migration guide của các nhánh bị vượt qua**, không chỉ ghi chú của bản đích.
-3. Kiểm tra các cảnh báo compiler/IDE và tài liệu chính thức của API đang gọi.
-4. Kiểm tra thay đổi default hoặc cấu hình bị ngừng hỗ trợ ngay cả khi không có cảnh báo compile.
-5. Đưa vấn đề thành công việc có chủ sở hữu, mức độ ưu tiên và tiêu chí kiểm thử.
-6. Sau nâng cấp, ghi lại phiên bản thực tế, kết quả kiểm thử và các điểm còn phải theo dõi.
+1. When an upgrade request or security patch arrives, snapshot the dependency graph and broker version.
+2. Read **all release notes/migration guides across every intermediate branch**, not just the final target release notes.
+3. Audit compiler/IDE warnings and the official documentation for every API called.
+4. Check for changed defaults or retired properties even when no compiler warning fires.
+5. Turn findings into tracked tasks with owners, priorities, and test criteria.
+6. After upgrading, record the final resolved versions, test outcomes, and follow-up monitoring notes.
 
-## 7. Quản lý thư viện để tránh đọc nhầm tài liệu
+## 7. Managing Libraries to Avoid Reading the Wrong Docs
 
-### 7.1. Ưu tiên hệ sinh thái phiên bản được quản lý
+### 7.1. Prefer the Managed Version Ecosystem
 
-Trong ứng dụng Spring Boot, cách phổ biến là khai báo `spring-boot-starter-amqp` và cho phép **BOM tương ứng** quản lý bộ dependency tương thích. Không nên thêm phiên bản `spring-rabbit` hoặc `amqp-client` tùy ý chỉ để copy một ví dụ trên mạng. Một override có thể làm lệch quan hệ giữa starter, Spring Framework, converter, client và autoconfiguration.
+In Spring Boot apps, the standard pattern is declaring `spring-boot-starter-amqp` and letting **the matching BOM** manage a compatible dependency set. Never override `spring-rabbit` or `amqp-client` arbitrarily just to make an online snippet compile. An override can break alignment among the starter, Spring Framework, converters, clients, and auto-configuration.
 
-Ví dụ build **minh họa**, cần thay placeholder bằng phiên bản có thật và phù hợp với dự án:
+**Illustrative** build snippet—replace placeholders with real, project-appropriate versions:
 
 ~~~groovy
 plugins {
@@ -285,28 +285,28 @@ dependencies {
 }
 ~~~
 
-Đoạn này thể hiện cơ chế dependency management, **không** phải mẫu có thể copy chạy ngay khi chưa thay placeholder và cấu hình repository/toolchain cần thiết. Nếu dùng Gradle native platforms/BOM hoặc version catalog, hãy kiểm tra cơ chế đang áp dụng thay vì thêm plugin mới theo thói quen.
+This snippet illustrates the dependency-management mechanism; it is **not** a copy-paste template ready to run before filling placeholders and configuring repositories/toolchains. If you use Gradle native platforms/BOM or version catalogs, check your active setup instead of adding plugins out of habit.
 
-Khi buộc phải override một dependency:
+Whenever a dependency override is unavoidable:
 
-- Có lý do cụ thể (ví dụ bản vá bảo mật, lỗi được xác nhận, yêu cầu sản phẩm).
-- Đã kiểm tra các ràng buộc tương thích do Spring Boot/Spring AMQP công bố.
-- Có test integration đủ chứng minh luồng publish, consume, reconnect, retry và các loại queue đang dùng.
-- Có ghi lại thay đổi dependency graph và cách rollback.
+- Document a concrete reason (e.g., security patch, confirmed bug, product requirement).
+- Verify compatibility constraints published by Spring Boot/Spring AMQP.
+- Back it with integration tests covering publishing, consuming, reconnection, retries, and active queue types.
+- Record the dependency-graph diff and rollback plan.
 
-### 7.2. Khóa phiên bản hay luôn cập nhật latest?
+### 7.2. Pin Versions or Always Track "Latest"?
 
-Một build tái lập cần biết chính xác tập phiên bản được giải quyết. BOM, lockfile, artifact repository policy và container image digest là những công cụ hỗ trợ tính tái lập (tùy hệ thống). “Dùng latest” liên tục mà không khóa hoặc kiểm chứng có thể làm một build hôm nay khác build tuần sau.
+Reproducible builds require knowing the exact resolved version set. BOMs, lockfiles, artifact repository policies, and container image digests support reproducibility (depending on your setup). Tracking "latest" continuously without pinning or verification can make today's build differ from next week's.
 
-Ngược lại, khóa mãi phiên bản đã hết hỗ trợ khiến ứng dụng lỡ bản vá và cải tiến. Quy trình tốt là **cập nhật có kiểm soát**: có ứng viên phiên bản cụ thể, kiểm tra release notes, xây dựng/test, triển khai từng môi trường và theo dõi trước khi áp dụng rộng.
+Conversely, staying pinned indefinitely on unsupported versions leaves applications missing patches and fixes. The sound process is **controlled updates**: pick a specific candidate version, review release notes, build and test, roll out stage by stage, and monitor before broad adoption.
 
-## 8. Phân biệt các nguồn tài liệu khi nâng cấp Spring AMQP
+## 8. Distinguishing Documentation Sources During a Spring AMQP Upgrade
 
-Đọc tài liệu theo **câu hỏi**, tránh dùng một trang cho mọi vấn đề.
+Read documentation **by question**, rather than expecting one page to answer everything.
 
-### 8.1. Spring Boot và Spring AMQP có vai trò khác nhau
+### 8.1. Spring Boot and Spring AMQP Play Different Roles
 
-Ví dụ bạn thấy:
+Suppose you see:
 
 ~~~properties
 spring.rabbitmq.host=localhost
@@ -314,13 +314,13 @@ spring.rabbitmq.port=5672
 spring.rabbitmq.listener.simple.acknowledge-mode=auto
 ~~~
 
-Các property `spring.rabbitmq.*` được Spring Boot bind theo tính năng/autoconfiguration của phiên bản Boot. Nhưng chi tiết `RabbitTemplate`, `MessageConverter`, `AcknowledgeMode` và cách listener container xử lý delivery nằm ở Spring AMQP. Vì vậy phải đọc **cả hai bộ tài liệu ở phiên bản phù hợp**, nhất là khi thay đổi chế độ ack, requeue, concurrency hoặc retry.
+`spring.rabbitmq.*` properties are bound by Spring Boot according to that Boot version's features and auto-configuration. Yet the details of `RabbitTemplate`, `MessageConverter`, `AcknowledgeMode`, and how listener containers process deliveries live in Spring AMQP. Read **both documentation sets for their matching versions**, especially when changing ack modes, requeue behavior, concurrency, or retries.
 
-Lưu ý: `auto` ở đây là **AUTO acknowledgement mode theo Spring AMQP**, không đơn giản bằng “broker auto-ack ngay khi nhận”; cách container ack/nack phụ thuộc kết quả xử lý và cấu hình. Đừng tự suy luận semantics chỉ từ tên property.
+Note: `auto` here is **Spring AMQP's `AUTO` acknowledgment mode**, not simply "broker auto-acks immediately on delivery"; how the container acks/nacks depends on processing outcome and configuration. Never guess semantics from property names alone.
 
-### 8.2. RabbitMQ server có vòng đời riêng
+### 8.2. RabbitMQ Server Has Its Own Lifecycle
 
-Một cấu hình queue có arguments:
+A queue configuration with arguments:
 
 ~~~java
 Queue queue = QueueBuilder.durable("orders.created.q")
@@ -328,166 +328,166 @@ Queue queue = QueueBuilder.durable("orders.created.q")
         .build();
 ~~~
 
-Code sử dụng API của Spring AMQP để khai báo queue. Tuy nhiên, việc dead-letter xảy ra thế nào, policy nào được áp dụng, queue đích tồn tại hay không, và giới hạn của từng loại queue là hành vi của RabbitMQ broker. Khi nâng cấp broker, phải đọc tài liệu server riêng.
+The code uses Spring AMQP's API to declare the queue. However, how dead-lettering executes, which policies apply, whether the target queue exists, and per-queue-type limits are RabbitMQ broker behaviors. Read the server documentation separately when upgrading the broker.
 
-Trong vận hành thực tế, RabbitMQ khuyến nghị cân nhắc policies cho các tham số vận hành có thể thay đổi, thay vì luôn hard-code `x-arguments` trong ứng dụng. Tuy nhiên, lựa chọn cụ thể phụ thuộc loại tham số và kiến trúc; một số tham số chỉ thiết lập được lúc khai báo queue. Nên kiểm tra tài liệu đúng broker version và thử sự tương tác giữa policy và client-declared arguments.
+In production operations, RabbitMQ recommends considering policies for operational parameters that may evolve, rather than hard-coding every `x-argument` in application code. Still, the right choice depends on the parameter and architecture; some arguments can only be set at queue declaration time. Check docs for your exact broker version and test interactions between policies and client-declared arguments.
 
-### 8.3. API tồn tại không đồng nghĩa tính năng hỗ trợ end-to-end
+### 8.3. An API Existing Does Not Mean End-to-End Support
 
-Khi muốn dùng một tính năng queue hoặc delivery mới, hãy kiểm tra tuần tự:
+When adopting a new queue or delivery feature, check step by step:
 
 ~~~mermaid
 flowchart TD
-    A["Tính năng định dùng"] --> B{"Broker version và plugin hỗ trợ?"}
-    B -->|Không| R["Chọn giải pháp khác / kế hoạch nâng cấp broker"]
-    B -->|Có| C{"Java client và Spring AMQP có API/phương thức phù hợp?"}
-    C -->|Không| S["Kiểm tra library upgrade hoặc cách tích hợp khác"]
-    C -->|Có| D{"Cấu hình ứng dụng và topology tương thích?"}
-    D -->|Không| T["Sửa cấu hình, policy, binding, triển khai"]
-    D -->|Có| E["Integration test với cùng đặc tính broker đích"]
+    A["Feature to adopt"] --> B{"Broker version and plugins support it?"}
+    B -->|No| R["Choose another solution / plan broker upgrade"]
+    B -->|Yes| C{"Java client and Spring AMQP have matching APIs/methods?"}
+    C -->|No| S["Check library upgrade or alternative integration"]
+    C -->|Yes| D{"App config and topology compatible?"}
+    D -->|No| T["Fix config, policy, binding, deployment"]
+    D -->|Yes| E["Integration test against target broker characteristics"]
 ~~~
 
-Điều này quan trọng cho quorum queues, stream workload, dead-lettering, publisher confirms và consumer recovery: mỗi tính năng có tập điều kiện riêng. Không lập một “ma trận tất cả tương thích” bằng suy đoán từ số phiên bản major.
+This matters for quorum queues, stream workloads, dead-lettering, publisher confirms, and consumer recovery: each feature has its own prerequisites. Never build an "everything is compatible" matrix by guessing from major version numbers.
 
-## 9. Quy trình nâng cấp có bằng chứng
+## 9. Evidence-Based Upgrade Workflow
 
-Giả sử mục tiêu là nâng một hệ thống đang dùng RabbitTemplate gửi `OrderCreated` vào direct exchange, @RabbitListener nhận từ queue, có retry và dead-letter khi xử lý lỗi.
+Suppose the goal is upgrading a system using `RabbitTemplate` to send `OrderCreated` to a direct exchange, `@RabbitListener` consuming from a queue, with retries and dead-lettering on errors.
 
-### Bước 1 — Chốt baseline
+### Step 1 — Capture the Baseline
 
-Ghi lại branch/commit, phiên bản Java, Spring Boot BOM, spring-amqp/spring-rabbit, amqp-client và RabbitMQ server. Giữ cấu hình liên quan: exchange, routing key, queue, binding, kiểu queue, durability, TTL, DLX, listener container, retry/requeue, concurrency, ack mode, publisher confirms/returns.
+Record branch/commit, Java version, Spring Boot BOM, `spring-amqp`/`spring-rabbit`, `amqp-client`, and RabbitMQ server versions. Preserve relevant configuration: exchanges, routing keys, queues, bindings, queue types, durability, TTL, DLX, listener containers, retry/requeue settings, concurrency, ack mode, and publisher confirms/returns.
 
-### Bước 2 — Chọn ứng viên nâng cấp rõ ràng
+### Step 2 — Pick Explicit Upgrade Candidates
 
-Nêu **phiên bản nguồn** và **phiên bản đích** của từng thành phần. Kiểm tra chính sách hỗ trợ và bảng tương thích do các dự án công bố. Nếu chỉ cần sửa lỗi ở client, cân nhắc mức thay đổi nhỏ nhất được hỗ trợ; nếu cần nâng major, chuẩn bị kiểm tra sâu hơn.
+State the **source version** and **target version** of every component. Check published support policies and compatibility matrices. If you only need a client bugfix, consider the smallest supported change; if doing a major upgrade, plan deeper verification.
 
-### Bước 3 — Đọc đầy đủ các thay đổi giữa hai điểm
+### Step 3 — Read Every Change Between the Two Versions
 
-Theo dõi release notes, migration guides, deprecated API, removal, behavior/default changes và yêu cầu nâng Java/Framework. Tách thay đổi bắt buộc để build khỏi thay đổi cần test runtime. Không bỏ qua các phiên bản trung gian khi thay đổi trải qua nhiều release.
+Review release notes, migration guides, deprecated APIs, removals, behavior/default changes, and Java/Framework requirements. Separate changes required merely to compile from changes needing runtime tests. Never skip intermediate versions when crossing multiple releases.
 
-### Bước 4 — Sửa code/cấu hình theo bản đích
+### Step 4 — Update Code and Config for the Target Version
 
-Tìm các call sites của API bị deprecated/removed, cập nhật các method/class/configuration property bằng **hướng dẫn thay thế thực tế** của dự án. Sau khi sửa, compile và kiểm tra còn cảnh báo deprecation nào trong phần code mình sở hữu.
+Locate call sites of deprecated/removed APIs and update methods/classes/configuration properties using the project's **actual replacement guidance**. After editing, compile and inspect any remaining deprecation warnings in code you own.
 
-Không thay mọi tên có chứa “old” hoặc mọi property nghe có vẻ lỗi thời: một API có thể vẫn được hỗ trợ vì hợp đồng tương thích, còn một thay đổi khác không có cảnh báo compiler nhưng lại ảnh hưởng semantics.
+Do not blindly replace every symbol containing "old" or every property that sounds dated: an API may remain supported for compatibility, while another silent change carries no compiler warning yet alters runtime semantics.
 
-### Bước 5 — Kiểm thử hành vi liên quan message
+### Step 5 — Test Message-Level Behavior
 
-| Kịch bản | Điều cần chứng minh |
+| Scenario | What Must Be Proven |
 |---|---|
-| Publish bình thường | Message vào đúng queue theo exchange, routing key và binding |
-| Publish unroutable | Ứng dụng xử lý chính sách mandatory/returns và log đúng nếu được cấu hình |
-| Payload/headers | JSON hoặc định dạng dùng thực tế, converter, contentType, schema version tương thích |
-| Ack thành công | Listener xử lý message và xác nhận đúng theo ack mode |
-| Exception tạm thời | Retry/backoff/requeue đúng giới hạn, tránh lặp vô hạn |
-| Exception vĩnh viễn | Reject/dead-letter đúng theo policy/configuration, DLQ nhận được message mong đợi |
-| Consumer mất kết nối | Recovery, redelivery và idempotency hoạt động như thiết kế |
-| Broker restart/failover | Các cam kết về durability, confirms, reconnect và queue type được kiểm chứng |
-| Producer/consumer phiên bản khác nhau | Các bên trao đổi được message khi rolling deploy |
+| Normal publish | Message lands in the expected queue via exchange, routing key, and binding |
+| Unroutable publish | Application handles mandatory/returns policy and logs properly if configured |
+| Payload/headers | Production JSON or wire format, converters, `contentType`, and schema versions are compatible |
+| Successful ack | Listener processes message and acknowledges per the configured ack mode |
+| Transient exception | Retry/backoff/requeue stay bounded, avoiding infinite loops |
+| Permanent exception | Reject/dead-letter runs per policy/config, and DLQ receives the expected message |
+| Consumer disconnect | Recovery, redelivery, and idempotency work as designed |
+| Broker restart/failover | Durability, confirms, reconnection, and queue-type guarantees hold |
+| Mixed producer/consumer versions | Both sides exchange messages cleanly during rolling deployments |
 
-Kiểm thử tích hợp cần sử dụng RabbitMQ có **phiên bản và cấu hình tương đương môi trường đích**; unit test với mock RabbitTemplate không đủ để chứng minh dead-letter, confirm hay redelivery từ broker. Có thể dùng môi trường test được quản lý hoặc container hóa với version cố định.
+Integration tests must use a RabbitMQ instance matching **the target environment's version and configuration**; unit tests mocking `RabbitTemplate` cannot prove broker dead-lettering, confirms, or redelivery. Use a managed test environment or pinned container version.
 
-### Bước 6 — Triển khai theo giai đoạn và theo dõi
+### Step 6 — Phased Rollout and Monitoring
 
-Với hệ thống bất đồng bộ, nên đo ít nhất: độ sâu queue, tỷ lệ lỗi listener, số message trong DLQ, số lần retry, độ trễ xử lý, tỷ lệ connection recovery, publisher confirm/return failure (nếu đã cấu hình). Kiểm tra cả **thời gian xử lý** và **khả năng xử lý trùng** sau rolling deploy.
+For asynchronous systems, track at least: queue depth, listener error rate, DLQ message count, retry count, processing latency, connection recovery rate, and publisher confirm/return failures (when configured). Verify both **processing time** and **duplicate-handling behavior** after rolling deployments.
 
-Một bản nâng cấp thành công không chỉ là build xanh; nó cần bảo vệ trạng thái message và hợp đồng với những producer/consumer triển khai lệch phiên bản trong thời gian chuyển tiếp.
+A successful upgrade is more than a green build; it protects in-flight message state and compatibility with producers/consumers running staggered versions during transition.
 
-## 10. Tình huống phân tích: tài liệu mới làm mẫu code cũ không chạy
+## 10. Diagnostic Scenarios: Newer Docs Breaking Old Code Examples
 
-### Tình huống A — Ví dụ không có class hoặc method
+### Scenario A — Missing Class or Method in Example
 
-**Dấu hiệu:** IDE báo `Cannot resolve symbol` hoặc `NoSuchMethodError` khi chạy.
+**Symptom:** IDE reports `Cannot resolve symbol`, or runtime throws `NoSuchMethodError`.
 
-**Kiểm tra:**
+**Checks:**
 
-1. Đọc dependency tree: phiên bản nào thực sự chứa trong build/runtime?
-2. Mở Javadoc/class source đúng artifact version, xem signature và overload.
-3. So ngày/nhánh của trang ví dụ với bản đang dùng.
-4. Kiểm tra conflict hoặc jar cũ xuất hiện lúc runtime dù compile dùng jar mới.
-5. Chọn API phù hợp với phiên bản hiện tại hoặc nâng cấp theo migration guide.
+1. Inspect the dependency tree: which version is actually present at build/runtime?
+2. Open Javadoc/class source for that exact artifact version and inspect signatures and overloads.
+3. Compare the doc page's date/branch with the version you run.
+4. Check for conflicts or an older JAR sneaking onto runtime classpath even when compile uses a newer JAR.
+5. Either use the API available in your current version or upgrade via the migration guide.
 
-`NoSuchMethodError` có thể xuất hiện do **binary incompatibility** hoặc classpath runtime không nhất quán. Không nên kết luận đơn giản rằng RabbitMQ server quá cũ khi lỗi thực tế nằm ở jar Java.
+`NoSuchMethodError` can result from **binary incompatibility** or inconsistent runtime classpaths. Do not jump to blaming an old RabbitMQ server when the actual issue sits in Java JARs.
 
-### Tình huống B — Cấu hình không tạo hành vi mong đợi
+### Scenario B — Configuration Does Not Produce Expected Behavior
 
-**Dấu hiệu:** Listener vẫn tự ack, retry không diễn ra, hoặc hàng đợi không dead-letter như bài hướng dẫn.
+**Symptom:** Listener still auto-acks, retries never happen, or queues do not dead-letter as shown in a guide.
 
-**Kiểm tra:**
+**Checks:**
 
-- Property có được Spring Boot version này hỗ trợ và bind tới đúng listener container không?
-- Có custom `RabbitListenerContainerFactory` nào override auto-configuration không?
-- Retry là retry trong memory của listener hay dùng message/broker để trì hoãn?
-- Queue có DLX, DLQ và binding phù hợp? Broker có quyền publish tới DLX và config policy tương ứng không?
-- Các mặc định requeue/ack trong Spring AMQP version đang chạy là gì?
+- Does this Spring Boot version support the property and bind it to the active listener container?
+- Does a custom `RabbitListenerContainerFactory` override auto-configuration?
+- Are retries in-memory inside the listener or broker/message-delayed?
+- Does the queue have a DLX, DLQ, and matching binding? Does the broker have permission to publish to the DLX and matching policy config?
+- What are the requeue/ack defaults in the running Spring AMQP version?
 
-Đôi khi code hoàn toàn hợp lệ nhưng property đặt cho `simple` container trong khi ứng dụng tạo `direct` container, nên hành vi vẫn khác. Cần đọc cả tài liệu Boot và AMQP đúng phiên bản, kiểm tra cấu hình bean đang hoạt động.
+Sometimes the code is completely valid, yet properties target the `simple` container while the app builds a `direct` container, causing different behavior. Read both Boot and AMQP docs for the exact versions and inspect the active bean configuration.
 
-### Tình huống C — Nâng cấp có cảnh báo deprecated nhưng vẫn chạy
+### Scenario C — Upgrade Emits Deprecation Warnings Yet Still Runs
 
-**Dấu hiệu:** Application startup ổn, song IDE ghi cảnh báo từ một class hoặc setter.
+**Symptom:** Application starts cleanly, while the IDE warns on a class or setter.
 
-**Xử lý:** tìm cảnh báo ở Javadoc/version đang dùng, đọc lý do và tên thay thế; xem release notes bản đích. Nếu chỉ có deprecation, thường chưa buộc sửa ngay để chạy phiên bản hiện tại. Tuy vậy, hãy ghi vào danh sách theo dõi vì bản đích tương lai có thể loại bỏ API hoặc đổi semantics.
+**Action:** look up the warning in Javadoc for your current version, read the rationale and replacement name, and check the target version's release notes. If it is only a deprecation, immediate rewriting is not always required to run on the current version. Still, log it on your tracking list because a future target version may remove the API or alter semantics.
 
-### Tình huống D — Tài liệu RabbitMQ “current” khác cluster
+### Scenario D — "Current" RabbitMQ Docs Differ from the Cluster
 
-**Dấu hiệu:** Server trả lỗi khai báo queue, policy hoặc unsupported argument.
+**Symptom:** Server returns errors when declaring queues, policies, or unsupported arguments.
 
-**Kiểm tra:** version/node thực tế, loại queue, plugin và khả năng hỗ trợ của server; đọc tài liệu phù hợp; rà soát thay đổi trên các node đang rolling upgrade. Không suy từ version Spring AMQP rằng broker đã có tính năng tương ứng.
+**Checks:** actual server/node version, queue type, plugins, and server capabilities; read matching docs; audit nodes undergoing rolling upgrades. Never infer broker feature support from the Spring AMQP version.
 
-## 11. Bảng quyết định nhanh khi đọc một trang tài liệu
+## 11. Quick Decision Table When Reading Any Doc Page
 
-Với một trang nói về Spring AMQP/RabbitMQ, tự trả lời sáu câu:
+For any page covering Spring AMQP or RabbitMQ, answer six questions:
 
-| Câu hỏi | Nếu chưa biết, làm gì? |
+| Question | If Unknown, What to Do? |
 |---|---|
-| **Đây là tài liệu sản phẩm nào?** | Phân biệt Spring Boot, Spring AMQP, Java client và RabbitMQ broker |
-| **Trang này mô tả phiên bản nào?** | Tìm version selector, banner và nguồn release |
-| **Ứng dụng đang chạy bản nào?** | Kiểm tra resolved dependencies và broker/runtime thực tế |
-| **Nội dung nói về API, config hay broker?** | Chọn Javadoc, Boot Reference hoặc RabbitMQ docs đúng loại |
-| **Có cảnh báo deprecated/removed/changed behavior không?** | Tra Javadoc, migration guide và release notes các bản trung gian |
-| **Điều này đã được kiểm thử trên stack mục tiêu chưa?** | Thêm kiểm thử thực tế với phiên bản/configuration tương ứng |
+| **Which product is this doc for?** | Distinguish Spring Boot, Spring AMQP, Java client, and RabbitMQ broker |
+| **Which version does this page describe?** | Check the version selector, banner, and release source |
+| **Which version is the app actually running?** | Inspect resolved dependencies and actual broker/runtime |
+| **Is the content about API, config, or broker?** | Pick Javadoc, Boot Reference, or RabbitMQ docs accordingly |
+| **Are there deprecation/removal/behavior-change warnings?** | Check Javadoc, migration guides, and intermediate release notes |
+| **Has this been tested on the target stack?** | Add real tests with the matching versions and configuration |
 
-Nếu chưa xác nhận **cả trang đang đọc và phiên bản đang chạy**, đừng áp dụng thay đổi chỉ vì ví dụ trông quen thuộc.
+Until you confirm **both the page you are reading and the version you are running**, do not apply a change just because the snippet looks familiar.
 
-## 12. Bài tập thực hành
+## 12. Hands-On Practice Exercises
 
-### Bài 1 — Bắt lỗi “đọc nhầm bản”
+### Exercise 1 — Catching a "Wrong Version Read" Error
 
-Bạn thấy ví dụ `RabbitTemplate` dùng một overload mới trên tài liệu hiện hành nhưng IDE dự án báo không có method.
+You spot a `RabbitTemplate` example using a new overload in current docs, yet your project IDE says the method does not exist.
 
-Hãy mô tả các bước cần làm **trước khi sửa code**. Đáp án mong đợi: xác nhận `spring-rabbit` đã resolved; mở Javadoc đúng version; kiểm tra overload/since và release notes; xác định có thể dùng API tương đương trên nhánh cũ hay phải nâng cấp cùng BOM.
+Describe the steps to take **before changing code**. Expected answer: confirm the resolved `spring-rabbit` version; open Javadoc for that exact version; check overloads/`since` and release notes; decide whether an equivalent API exists on the current branch or if a BOM-aligned upgrade is needed.
 
-### Bài 2 — Phân loại thông báo
+### Exercise 2 — Classifying Notices
 
-Phân loại các tình huống sau thành deprecated, removal, behavior change hoặc unsupported:
+Classify each case as deprecated, removal, behavior change, or unsupported:
 
-1. Javadoc có `@Deprecated(since="X")` và method vẫn biên dịch.
-2. Build lên phiên bản Y thì method không còn trong jar.
-3. Method giữ nguyên chữ ký nhưng default requeue không phù hợp cấu hình trước đó.
-4. Nhánh thư viện không còn được nhà cung cấp hỗ trợ.
+1. Javadoc has `@Deprecated(since="X")` and the method still compiles.
+2. After bumping to version Y, the method no longer exists in the JAR.
+3. The method keeps its signature, but default requeue no longer matches earlier configuration.
+4. A library branch is no longer supported by the vendor.
 
-Đáp án: lần lượt là **deprecated**, **removed**, **changed behavior** và **unsupported/EOL**. Trường hợp 3 phải xác minh thay đổi thực sự từ release notes/tests; ở đây chỉ là tình huống giả định.
+Answers: respectively **deprecated**, **removed**, **changed behavior**, and **unsupported/EOL**. Case 3 must be verified against actual release notes/tests; here it serves as a hypothetical scenario.
 
-### Bài 3 — Soạn bảng phiên bản môi trường
+### Exercise 3 — Building an Environment Version Table
 
-Lấy số phiên bản thực tế của JDK, Spring Boot, `spring-rabbit`, `spring-amqp`, `amqp-client`, RabbitMQ server trong môi trường thực hành. Ghi rõ nguồn, ngày thu thập và môi trường. Sau đó mở tài liệu của đúng nhánh để tìm cấu hình ack/retry.
+Collect the actual versions of JDK, Spring Boot, `spring-rabbit`, `spring-amqp`, `amqp-client`, and RabbitMQ server in your practice environment. Record the source, collection date, and environment. Then open documentation for the exact branch to look up ack/retry configuration.
 
-### Bài 4 — Thiết kế regression test trước nâng cấp
+### Exercise 4 — Designing Pre-Upgrade Regression Tests
 
-Hệ thống dùng direct exchange, queue durable, publisher confirms và listener có DLQ. Hãy đề xuất ít nhất năm bài test nhằm kiểm tra routing, xác nhận publish, xử lý lỗi, dead-letter và redelivery sau broker/consumer restart. Với từng test, nêu kết quả mong đợi và bằng chứng quan sát (message trong queue, callback, DLQ, log, metrics).
+A system uses a direct exchange, durable queue, publisher confirms, and a listener with a DLQ. Propose at least five tests covering routing, publish confirmation, error handling, dead-lettering, and redelivery after broker/consumer restarts. For each test, state expected results and observable evidence (queued messages, callbacks, DLQ, logs, metrics).
 
-### Bài 5 — Xử lý override dependency
+### Exercise 5 — Handling a Dependency Override
 
-Một nhóm override `com.rabbitmq:amqp-client` lên version khác với BOM chỉ vì nhìn thấy một ví dụ mới. Trước khi chấp nhận thay đổi, họ cần bằng chứng gì? Đáp án: lý do override, ma trận/ghi chú tương thích chính thức, resolved dependency graph, release notes và integration tests đúng luồng message. Không kết luận tương thích chỉ vì Maven/Gradle build thành công.
+A team overrides `com.rabbitmq:amqp-client` to a different version from the BOM simply because they saw a newer example. Before accepting the change, what evidence do they need? Answer: rationale for the override, official compatibility matrix/notes, resolved dependency graph, release notes, and integration tests exercising the actual message flows. Never declare compatibility merely because Maven/Gradle builds cleanly.
 
-## 13. Ghi nhớ
+## 13. Key Takeaways
 
-- **Luôn xác minh phiên bản thực tế:** BOM/parent chỉ là điểm xuất phát; resolved dependency tree và runtime/broker mới phản ánh stack đang dùng.
-- **Tài liệu “current/latest” không mặc định đúng với dự án:** chọn Reference, Javadoc, release notes và migration guide theo nhánh của artifact hoặc server.
-- **Deprecated khác removed, và compile pass khác behavior pass:** phải xét cả thay đổi API, default, cấu hình, schema và vận hành.
-- **Spring Boot, Spring AMQP, RabbitMQ Java client và RabbitMQ server có tài liệu/vòng đời riêng:** đọc đúng tầng đang gây vấn đề.
-- **Theo dõi thay đổi bằng bằng chứng:** lưu API/property, version nguồn–đích, URL nguồn chính thức, mức ảnh hưởng và test xác minh.
-- **Nâng cấp cần kiểm thử luồng message end-to-end:** routing, converter, ack, retry, DLQ, recovery, confirms, idempotency và khả năng trao đổi khi các service chạy phiên bản khác nhau.
+- **Always verify actual versions:** the BOM/parent is only the starting point; the resolved dependency tree and runtime/broker reflect your real stack.
+- **"Current/latest" docs do not automatically match your project:** select Reference docs, Javadoc, release notes, and migration guides for your exact artifact or server branch.
+- **Deprecated differs from removed, and compiling differs from behaving identically:** examine API, default, configuration, schema, and operational changes together.
+- **Spring Boot, Spring AMQP, the RabbitMQ Java client, and RabbitMQ server have separate docs and lifecycles:** read at the layer where the issue lives.
+- **Track changes with evidence:** record APIs/properties, source–target versions, official doc URLs, impact, and verification tests.
+- **Upgrades require end-to-end message testing:** routing, converters, acks, retries, DLQ, recovery, confirms, idempotency, and interoperability across services running staggered versions.
 
-Khả năng đọc đúng tài liệu theo phiên bản giúp bạn dùng RabbitTemplate và @RabbitListener một cách có căn cứ, tránh xây giải pháp trên những API đã đổi hoặc tính năng RabbitMQ broker chưa hỗ trợ, đồng thời giảm rủi ro khi duy trì hệ thống xử lý bất đồng bộ lâu dài.
+Reading version-matched documentation lets you use `RabbitTemplate` and `@RabbitListener` on solid footing—avoiding solutions built on changed APIs or unsupported broker features while reducing risk across long-lived asynchronous systems.

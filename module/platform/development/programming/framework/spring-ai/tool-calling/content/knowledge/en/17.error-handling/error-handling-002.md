@@ -1,75 +1,75 @@
-# ToolExecutionException và ToolExecutionExceptionProcessor
+# ToolExecutionException and ToolExecutionExceptionProcessor
 
-Khi một công cụ Spring AI gặp lỗi trong lúc thực thi, framework biểu diễn lỗi đó bằng `ToolExecutionException`. `ToolExecutionExceptionProcessor` quyết định bước tiếp theo: chuyển lỗi thành một chuỗi an toàn để gửi lại mô hình, hoặc ném exception để ứng dụng xử lý.
+When a Spring AI tool encounters an error during execution, the framework represents that failure with `ToolExecutionException`. `ToolExecutionExceptionProcessor` decides the next step: convert the error into a safe string to send back to the model, or throw the exception for the application to handle.
 
-Hai thành phần này có trách nhiệm khác nhau. `ToolExecutionException` là exception bao quanh lỗi thực thi và giữ định nghĩa của công cụ đã thất bại. `ToolExecutionExceptionProcessor` là chính sách xử lý exception đó. Nhờ tách riêng hai phần, ứng dụng có thể chọn cách xử lý theo loại lỗi mà không phải nhúng logic điều phối hội thoại vào từng tool.
+These two components have distinct responsibilities. `ToolExecutionException` is the exception wrapping the execution failure and holding the definition of the failed tool. `ToolExecutionExceptionProcessor` is the policy for handling that exception. Separating the two lets the application choose how to handle each error type without embedding conversation orchestration logic into every tool.
 
-Các ví dụ trong bài dùng API Spring AI 1.0.x, được đối chiếu với tài liệu và Javadocs Spring AI 1.0.9. Những API cốt lõi này được giới thiệu từ Spring AI 1.0.0; hãy kiểm tra Javadocs của phiên bản dự án nếu đang dùng dòng phiên bản khác.
+The examples in this article use Spring AI 1.0.x APIs, verified against the Spring AI 1.0.9 documentation and Javadocs. These core APIs were introduced in Spring AI 1.0.0; check the Javadocs for your project's version if you are using a different version line.
 
-## Exception xuất hiện ở đâu trong luồng tool calling?
+## Where Do Exceptions Appear in the Tool Calling Flow?
 
-Mô hình chỉ yêu cầu gọi công cụ và tạo arguments. Ứng dụng mới là thành phần thực thi callback. Khi method, function hoặc custom callback thất bại, lỗi đi qua `ToolCallingManager`, nơi `ToolExecutionExceptionProcessor` được gọi để quyết định cách phản hồi.
+The model only requests tool calls and generates arguments. The application is the component that executes the callback. When a method, function, or custom callback fails, the error passes through `ToolCallingManager`, where `ToolExecutionExceptionProcessor` is invoked to decide how to respond.
 
 ```mermaid
 sequenceDiagram
-    actor User as Người dùng
+    actor User as User
     participant Model as ChatModel
     participant Manager as ToolCallingManager
     participant Callback as ToolCallback
-    participant Service as Service nghiệp vụ
+    participant Service as Business Service
     participant Processor as ToolExecutionExceptionProcessor
 
-    User->>Model: Yêu cầu nghiệp vụ
+    User->>Model: Business request
     Model-->>Manager: Tool call + arguments
-    Manager->>Callback: Thực thi công cụ
-    Callback->>Service: Gọi service
-    Service--xCallback: Ném exception
+    Manager->>Callback: Execute tool
+    Callback->>Service: Invoke service
+    Service--xCallback: Throw exception
     Callback-->>Manager: ToolExecutionException
     Manager->>Processor: process(exception)
-    alt Chuyển lỗi về mô hình
-        Processor-->>Manager: Error message dạng String
-        Manager-->>Model: Tool response chứa lỗi
-        Model-->>User: Giải thích hoặc thử hướng khác
-    else Ném lỗi cho ứng dụng
-        Processor--xManager: Ném exception
-        Manager--xModel: Dừng tool execution
-        Note over Manager,User: Ứng dụng xử lý exception ở tầng gọi
+    alt Return error to model
+        Processor-->>Manager: Error message as String
+        Manager-->>Model: Tool response containing error
+        Model-->>User: Explain or try another approach
+    else Throw error to application
+        Processor--xManager: Throw exception
+        Manager--xModel: Stop tool execution
+        Note over Manager,User: Application handles exception at caller layer
     end
 ```
 
-Với framework-controlled tool execution, `ChatModel` dùng `ToolCallingManager` để chạy công cụ và xử lý kết quả. Nếu chọn user-controlled execution, ứng dụng gọi `ToolCallingManager.executeToolCalls(...)` trong vòng lặp của mình; processor vẫn được dùng bên trong `DefaultToolCallingManager`. Nếu ứng dụng gọi trực tiếp một callback bên ngoài manager, processor không tự động chạy — caller phải tự xử lý lỗi.
+With framework-controlled tool execution, `ChatModel` uses `ToolCallingManager` to run tools and process results. If using user-controlled execution, the application invokes `ToolCallingManager.executeToolCalls(...)` inside its own loop; the processor is still used inside `DefaultToolCallingManager`. If the application invokes a callback directly outside the manager, the processor does not run automatically — the caller must handle errors itself.
 
-## ToolExecutionException là gì?
+## What Is ToolExecutionException?
 
-`ToolExecutionException` nằm trong package `org.springframework.ai.tool.execution` và kế thừa `RuntimeException`. Nó được dùng để biểu diễn một lỗi xảy ra khi thực thi tool.
+`ToolExecutionException` lives in the `org.springframework.ai.tool.execution` package and extends `RuntimeException`. It is used to represent a failure that occurs during tool execution.
 
-Constructor của Spring AI 1.0.x nhận hai giá trị:
+The Spring AI 1.0.x constructor takes two arguments:
 
 ```java
 public ToolExecutionException(ToolDefinition toolDefinition, Throwable cause)
 ```
 
-Các thông tin quan trọng:
+Key details:
 
-| Thành phần | Ý nghĩa |
+| Member | Meaning |
 | --- | --- |
-| `getToolDefinition()` | Trả về định nghĩa của tool đã thất bại, gồm tên, mô tả và input schema. |
-| `getCause()` | Lỗi gốc do method, function hoặc callback gây ra. |
-| `getMessage()` | Thông điệp của exception bao; không nên mặc định xem đây là thông điệp an toàn để gửi cho mô hình. |
+| `getToolDefinition()` | Returns the definition of the failed tool, including name, description, and input schema. |
+| `getCause()` | The underlying cause thrown by the method, function, or callback. |
+| `getMessage()` | Message of the wrapper exception; should not be assumed safe to send to the model by default. |
 
-Ví dụ tạo exception cho callback tùy chỉnh:
+Example creating the exception in a custom callback:
 
 ```java
 throw new ToolExecutionException(toolDefinition, cause);
 ```
 
-Với method được đánh dấu `@Tool` hoặc `FunctionToolCallback`, Spring AI quản lý callback và bọc lỗi thực thi theo cơ chế của framework. Nếu tự triển khai `ToolCallback`, tài liệu Spring AI yêu cầu ném `ToolExecutionException` khi logic trong `call()` thất bại để `ToolExecutionExceptionProcessor` nhận được đúng loại exception.
+For `@Tool`-annotated methods or `FunctionToolCallback`, Spring AI manages the callback and wraps execution errors using the framework's mechanism. If implementing `ToolCallback` manually, the Spring AI documentation requires throwing `ToolExecutionException` when logic inside `call()` fails so `ToolExecutionExceptionProcessor` receives the proper exception type.
 
-`ToolExecutionException` giữ `ToolDefinition`, vì vậy log có thể ghi nhận tên tool mà không cần phân tích message. Không nên đưa toàn bộ tool arguments vào exception message: dữ liệu đó có thể chứa thông tin cá nhân, token hoặc nội dung nhạy cảm.
+`ToolExecutionException` holds the `ToolDefinition`, so logs can record the tool name without parsing the message. Do not include full tool arguments in the exception message: that data may contain personal information, tokens, or sensitive content.
 
-## ToolExecutionExceptionProcessor quyết định điều gì?
+## What Does ToolExecutionExceptionProcessor Decide?
 
-`ToolExecutionExceptionProcessor` là functional interface có một phương thức:
+`ToolExecutionExceptionProcessor` is a functional interface with a single method:
 
 ```java
 package org.springframework.ai.tool.execution;
@@ -81,24 +81,24 @@ public interface ToolExecutionExceptionProcessor {
 }
 ```
 
-Khi nhận exception, processor có hai cách kết thúc:
+Upon receiving the exception, the processor has two ways to conclude:
 
-1. Trả về `String`: manager dùng chuỗi đó làm nội dung tool response và gửi lại mô hình. Mô hình có thể giải thích lỗi, yêu cầu thêm thông tin hoặc chọn một công cụ khác.
-2. Ném exception: lỗi đi ngược về caller để controller, service hoặc exception handler của ứng dụng xử lý.
+1. Return a `String`: the manager uses that string as the tool response content and sends it back to the model. The model can explain the error, ask for more information, or choose another tool.
+2. Throw an exception: the error propagates back to the caller to be handled by the application's controller, service, or exception handler.
 
-Chuỗi trả về không phải HTTP response và cũng không tự động trở thành thông báo cho người dùng. Khi processor trả chuỗi, mô hình nhận nó như kết quả của tool; mô hình có thể diễn giải lại trong câu trả lời cuối.
+The returned string is not an HTTP response and does not automatically become a message to the user. When the processor returns a string, the model receives it as the tool's output; the model may paraphrase it in the final answer.
 
-Vì chuỗi lỗi trở thành dữ liệu đầu vào của mô hình, chỉ nên trả nội dung đã được chuẩn hóa. Không trả stack trace, SQL, tên bảng, endpoint nội bộ, thông tin xác thực hoặc nguyên văn exception message nếu chưa đánh giá nội dung đó.
+Because the error string becomes input data for the model, only normalized content should be returned. Do not return stack traces, SQL, table names, internal endpoints, credentials, or raw exception messages unless their content has been vetted.
 
-## Hành vi mặc định của DefaultToolExecutionExceptionProcessor
+## Default Behavior of DefaultToolExecutionExceptionProcessor
 
-Khi dùng Spring AI Spring Boot Starter, `DefaultToolExecutionExceptionProcessor` được auto-configure. Theo mặc định trong Spring AI 1.0.x:
+When using the Spring AI Spring Boot Starter, `DefaultToolExecutionExceptionProcessor` is auto-configured. By default in Spring AI 1.0.x:
 
-- Message của lỗi có cause là `RuntimeException` được chuyển thành chuỗi gửi lại mô hình.
-- Checked exception và `Error` luôn được ném ra để caller xử lý.
-- Có thể đặt `alwaysThrow = true` để ném `ToolExecutionException` thay vì gửi thông điệp lỗi về mô hình.
+- Messages from errors whose cause is a `RuntimeException` are converted to a string and sent back to the model.
+- Checked exceptions and `Error` are always thrown to the caller.
+- You can set `alwaysThrow = true` to throw `ToolExecutionException` instead of sending error messages to the model.
 
-Ví dụ một tool tìm đơn hàng:
+Example of an order lookup tool:
 
 ```java
 import org.springframework.ai.tool.annotation.Tool;
@@ -111,7 +111,7 @@ public class OrderTools {
         this.orderService = orderService;
     }
 
-    @Tool(description = "Tra cứu đơn hàng theo mã")
+    @Tool(description = "Look up order by ID")
     public OrderSummary findOrder(String orderId) {
         return this.orderService.findById(orderId)
                 .orElseThrow(() -> new OrderNotFoundException(orderId));
@@ -119,11 +119,11 @@ public class OrderTools {
 }
 ```
 
-Nếu `OrderNotFoundException` là một `RuntimeException`, processor mặc định có thể gửi message của nó về mô hình. Nếu exception message chứa mã đơn hàng hoặc dữ liệu không nên tiết lộ, hãy đổi cách xử lý bằng processor tùy chỉnh hoặc cấu hình ném lỗi về caller.
+If `OrderNotFoundException` is a `RuntimeException`, the default processor may send its message back to the model. If the exception message contains an order ID or data that should not be disclosed, change the handling with a custom processor or configure it to throw errors to the caller.
 
-### Cấu hình bằng application.yml
+### Configuration via application.yml
 
-Property `spring.ai.tools.throw-exception-on-error` điều khiển chế độ của default processor:
+The `spring.ai.tools.throw-exception-on-error` property controls the default processor's mode:
 
 ```yaml
 spring:
@@ -132,18 +132,18 @@ spring:
       throw-exception-on-error: true
 ```
 
-| Giá trị | Hành vi | Mặc định |
+| Value | Behavior | Default |
 | --- | --- | --- |
-| `false` | Lỗi runtime được chuyển thành thông điệp gửi lại mô hình; checked exception và `Error` vẫn được ném ra. | Có |
-| `true` | Tool execution error được ném về caller để ứng dụng xử lý. | Không |
+| `false` | Runtime errors are converted into a message sent back to the model; checked exceptions and `Error` are still thrown. | Yes |
+| `true` | Tool execution errors are thrown to the caller for the application to handle. | No |
 
-Đặt `true` phù hợp khi API cần trả HTTP status rõ ràng, ví dụ 403 khi không đủ quyền hoặc 404 khi tài nguyên không tồn tại. Đặt `false` phù hợp với lỗi nghiệp vụ có thể phục hồi trong hội thoại, chẳng hạn dữ liệu tra cứu không tồn tại và mô hình có thể hỏi người dùng kiểm tra lại mã.
+Setting `true` is appropriate when the API needs to return explicit HTTP statuses, such as 403 for insufficient permissions or 404 when a resource does not exist. Setting `false` is suitable for business errors recoverable in conversation, such as looked-up data not existing where the model can ask the user to double-check the ID.
 
-Property này điều khiển default processor do auto-configuration tạo. Nếu ứng dụng cung cấp một `ToolExecutionExceptionProcessor` bean riêng, hãy cấu hình chính sách trong bean đó thay vì giả định property sẽ thay đổi logic tùy chỉnh.
+This property controls the default processor created by auto-configuration. If the application provides a custom `ToolExecutionExceptionProcessor` bean, configure the policy inside that bean rather than assuming the property will alter custom logic.
 
-### Cấu hình bằng constructor
+### Configuration via Constructor
 
-Có thể thay đổi chế độ bằng constructor:
+You can change the mode using the constructor:
 
 ```java
 @Bean
@@ -152,11 +152,11 @@ ToolExecutionExceptionProcessor toolExecutionExceptionProcessor() {
 }
 ```
 
-Khi `true`, processor ném exception để caller xử lý. Khi `false`, processor dùng hành vi mặc định: lỗi runtime có thể được gửi lại mô hình, còn checked exception và `Error` vẫn được ném ra.
+When `true`, the processor throws the exception for the caller to handle. When `false`, the processor uses the default behavior: runtime errors may be sent back to the model, while checked exceptions and `Error` are still thrown.
 
-## Allowlist exception cần được ném lại
+## Allowlisting Exceptions to Rethrow
 
-`DefaultToolExecutionExceptionProcessor.Builder` cho phép cấu hình danh sách các lớp exception runtime cần được unwrap và ném lại mà không chuyển thành thông điệp cho mô hình. Đây là cách giữ hành vi hội thoại cho lỗi thông thường nhưng vẫn chuyển một số lỗi quan trọng về ứng dụng.
+`DefaultToolExecutionExceptionProcessor.Builder` lets you configure a list of runtime exception classes to unwrap and rethrow rather than converting into a message for the model. This preserves conversational behavior for ordinary errors while routing specific critical exceptions back to the application.
 
 ```java
 import java.util.List;
@@ -176,17 +176,17 @@ ToolExecutionExceptionProcessor toolExecutionExceptionProcessor() {
 }
 ```
 
-Trong ví dụ:
+In this example:
 
-- Lỗi runtime thông thường vẫn được chuyển thành thông điệp cho mô hình.
-- `AccessDeniedException` và `PaymentApprovalRequiredException` được unwrap và ném lại để tầng ứng dụng xử lý.
-- Checked exception và `Error` vẫn được ném theo hành vi mặc định.
+- Ordinary runtime errors are still converted into messages for the model.
+- `AccessDeniedException` and `PaymentApprovalRequiredException` are unwrapped and rethrown for the application layer to handle.
+- Checked exceptions and `Error` are still thrown per the default behavior.
 
-Các kiểu trong `rethrowExceptions(...)` phải là lớp con của `RuntimeException`. Chỉ đưa vào allowlist những exception mà caller thực sự cần xử lý riêng. Nếu đặt `alwaysThrow(true)`, tất cả lỗi đều được ném nên allowlist thường không còn cần thiết.
+Types in `rethrowExceptions(...)` must be subclasses of `RuntimeException`. Only allowlist exceptions that the caller actually needs to handle separately. If `alwaysThrow(true)` is set, all errors are thrown, so an allowlist is typically unnecessary.
 
-## Tạo ToolExecutionExceptionProcessor tùy chỉnh
+## Creating a Custom ToolExecutionExceptionProcessor
 
-Khi cần phân loại lỗi theo nghiệp vụ, hãy triển khai processor riêng. Ví dụ, lỗi không tìm thấy đơn hàng có thể trả một mã lỗi ổn định cho mô hình; lỗi truy cập bị từ chối được chuyển về caller; lỗi chưa biết không nên lộ message gốc.
+When errors need business-specific classification, implement a custom processor. For instance, an order-not-found error can return a stable error code to the model; an access-denied error is propagated to the caller; unknown errors should not leak their original message.
 
 ```java
 import org.springframework.ai.tool.execution.ToolExecutionException;
@@ -204,32 +204,32 @@ public class ApplicationToolExceptionProcessor
 
         if (cause instanceof OrderNotFoundException) {
             return "{\"code\":\"ORDER_NOT_FOUND\","
-                    + "\"message\":\"Không tìm thấy đơn hàng. Hãy kiểm tra lại mã đơn.\"}";
+                    + "\"message\":\"Order not found. Please check the order ID.\"}";
         }
 
         if (cause instanceof InvalidOrderStateException) {
             return "{\"code\":\"INVALID_ORDER_STATE\","
-                    + "\"message\":\"Đơn hàng hiện không ở trạng thái cho phép thao tác này.\"}";
+                    + "\"message\":\"The order is not currently in a state that allows this operation.\"}";
         }
 
         if (cause instanceof AccessDeniedException) {
-            // Để tầng ứng dụng xử lý quyền truy cập; không yêu cầu mô hình quyết định quyền.
+            // Let the application layer handle access control; do not ask the model to decide permissions.
             throw exception;
         }
 
-        // Lỗi chưa biết: chuyển cho caller, không gửi exception message thô đến model.
+        // Unknown error: propagate to caller, do not send raw exception message to the model.
         throw exception;
     }
 }
 ```
 
-Processor trả chuỗi JSON cho hai lỗi nghiệp vụ đã biết. Mô hình có thể dùng `code` để giải thích hoặc hỏi người dùng cung cấp thông tin khác. Với lỗi quyền và lỗi chưa biết, processor ném `ToolExecutionException` để tầng ứng dụng xử lý. Cách này tránh để mô hình diễn giải một lỗi bảo mật hoặc lỗi nội bộ thành một lời hứa sẽ thực hiện thao tác.
+The processor returns JSON strings for the two known business errors. The model can use `code` to explain the issue or ask the user for different details. For permission errors and unknown errors, the processor throws `ToolExecutionException` so the application layer handles them. This prevents the model from interpreting a security or internal failure as a promise to perform the action later.
 
-Nếu muốn ghi log, hãy lấy tên tool từ `exception.getToolDefinition().name()` và loại cause. Không ghi toàn bộ input, context hoặc secret vào log. Log exception đầy đủ chỉ nên được lưu trong hệ thống log nội bộ có kiểm soát quyền truy cập.
+If you want to log, extract the tool name via `exception.getToolDefinition().name()` and the cause class. Do not log full inputs, context, or secrets. Full exception logs should only be stored in internal logging systems with access controls.
 
-### Đăng ký processor bằng Spring bean
+### Registering the Processor as a Spring Bean
 
-Với Spring Boot, cung cấp bean tùy chỉnh để thay thế default processor:
+With Spring Boot, provide a custom bean to replace the default processor:
 
 ```java
 @Configuration
@@ -242,11 +242,11 @@ class ToolErrorConfiguration {
 }
 ```
 
-Nếu processor là `@Component`, không cần khai báo thêm bean thứ hai. Chỉ nên có một bean processor được dùng cho default tool calling manager; nhiều bean cùng loại có thể làm việc inject trở nên mơ hồ hoặc khiến cấu hình không rõ ràng.
+If the processor is a `@Component`, do not declare a second bean. There should be only one processor bean used for the default tool calling manager; multiple beans of the same type can cause ambiguous injection or unclear configuration.
 
-### Đăng ký qua ToolCallingManager.Builder
+### Registering via ToolCallingManager.Builder
 
-Khi tự tạo `DefaultToolCallingManager`, truyền processor qua builder:
+When constructing `DefaultToolCallingManager` manually, pass the processor through the builder:
 
 ```java
 import org.springframework.ai.model.tool.DefaultToolCallingManager;
@@ -262,11 +262,11 @@ ToolCallingManager toolCallingManager(
 }
 ```
 
-`DefaultToolCallingManager.Builder.toolExecutionExceptionProcessor(...)` nhận processor cần dùng trong lúc thực thi. Cách này hữu ích khi ứng dụng muốn tự cấu hình manager hoặc dùng manager với `ToolCallbackResolver` riêng. Nếu đã cung cấp manager bean, hãy xác nhận `ChatModel` hoặc `ToolCallingAdvisor` thực sự sử dụng manager đó; tạo một bean không được wiring vào luồng thực thi sẽ không thay đổi hành vi.
+`DefaultToolCallingManager.Builder.toolExecutionExceptionProcessor(...)` accepts the processor to use during execution. This is useful when the application wants to configure the manager itself or pair it with a custom `ToolCallbackResolver`. If providing a manager bean, verify that `ChatModel` or `ToolCallingAdvisor` actually uses that manager; creating a bean that is not wired into the execution flow will not change behavior.
 
-## Custom ToolCallback phải ném đúng loại exception
+## Custom ToolCallback Must Throw the Right Exception Type
 
-Với method `@Tool` và `FunctionToolCallback`, Spring AI cung cấp implementation callback và bọc lỗi thực thi. Khi tự triển khai `ToolCallback`, callback cần ném `ToolExecutionException` để manager chuyển lỗi qua processor.
+For `@Tool` methods and `FunctionToolCallback`, Spring AI supplies the callback implementation and wraps execution failures. When implementing `ToolCallback` yourself, the callback must throw `ToolExecutionException` so the manager routes the error through the processor.
 
 ```java
 import org.springframework.ai.tool.ToolCallback;
@@ -316,69 +316,69 @@ public final class InventoryLookupCallback implements ToolCallback {
 }
 ```
 
-`parseAndValidate(...)` và `serializeResult(...)` đại diện cho các hàm parse/serialize do ứng dụng triển khai. Trong code thực tế, có thể bắt các exception cụ thể thay vì bắt toàn bộ `Exception`, nhưng lỗi phát sinh trong `call()` cần được chuyển thành `ToolExecutionException` nếu muốn dùng processor chung. Không bắt `Error` rồi chuyển thành lỗi nghiệp vụ thông thường.
+`parseAndValidate(...)` and `serializeResult(...)` represent application-implemented parsing/serialization helpers. In production code, you can catch specific exceptions instead of catching generic `Exception`, but failures inside `call()` must be converted into `ToolExecutionException` if you want to use the shared processor. Never catch `Error` and turn it into an ordinary business error.
 
-Không nên tự gọi `ToolExecutionExceptionProcessor.process(...)` bên trong callback. Callback chỉ nên ném lỗi có định nghĩa tool và cause; `ToolCallingManager` là nơi áp dụng chính sách chung. Nếu callback tự xử lý trước, nó sẽ bỏ qua chính sách tập trung và có thể tạo hành vi khác nhau giữa các tool.
+Do not call `ToolExecutionExceptionProcessor.process(...)` directly inside the callback. The callback should only throw the error with the tool definition and cause; `ToolCallingManager` is where the shared policy is applied. If the callback handles it preemptively, it bypasses the centralized policy and can create inconsistent behavior across tools.
 
-## Phân loại lỗi: lỗi nào gửi mô hình, lỗi nào trả caller?
+## Classifying Errors: Which Go to the Model, Which Go to the Caller?
 
-Không phải mọi lỗi đều phù hợp để mô hình tự phục hồi. Hãy phân loại theo khả năng phục hồi và mức độ nhạy cảm:
+Not every error is suitable for model self-recovery. Classify them by recoverability and sensitivity:
 
-| Loại lỗi | Ví dụ | Hướng xử lý thường phù hợp |
+| Error type | Example | Typically appropriate handling |
 | --- | --- | --- |
-| Đầu vào nghiệp vụ không hợp lệ | Trạng thái không được hỗ trợ, ngày kết thúc trước ngày bắt đầu | Trả mã lỗi đã chuẩn hóa để mô hình yêu cầu người dùng sửa dữ liệu, nếu lỗi không chứa thông tin nhạy cảm. |
-| Không tìm thấy tài nguyên | Không có đơn hàng với mã đã nhập | Trả thông điệp `not_found` rõ ràng để mô hình giải thích. |
-| Xung đột trạng thái | Đơn hàng đã giao nên không thể hủy | Trả mã lỗi nghiệp vụ để mô hình giải thích điều kiện không thỏa mãn. |
-| Không đủ quyền | Người dùng không có quyền hoàn tiền | Ném về caller hoặc trả thông điệp từ chối tối thiểu; tuyệt đối không để mô hình tự cấp quyền. |
-| Lỗi hạ tầng tạm thời | Timeout database, service phụ thuộc không khả dụng | Thường xử lý ở tầng ứng dụng/resilience; nếu gửi mô hình, chỉ cung cấp thông báo tạm thời đã lọc. |
-| Lỗi lập trình hoặc lỗi hệ thống nghiêm trọng | `NullPointerException`, `OutOfMemoryError` | Ném về caller và xử lý như lỗi hệ thống; không yêu cầu mô hình sửa lỗi. |
+| Business-invalid input | Unsupported status, end date before start date | Return a standardized error code so the model asks the user to fix the input, provided the error contains no sensitive info. |
+| Resource not found | No order exists with the entered ID | Return a clear `not_found` message for the model to explain. |
+| State conflict | Order already shipped so it cannot be canceled | Return a business error code so the model explains the unmet precondition. |
+| Insufficient permissions | User lacks permission to issue refunds | Throw to caller or return a minimal denial message; never let the model grant itself permissions. |
+| Transient infrastructure failure | Database timeout, dependent service unavailable | Usually handled at application/resilience layer; if sent to model, provide only a filtered temporary-error message. |
+| Programming bug or severe system error | `NullPointerException`, `OutOfMemoryError` | Throw to caller and handle as a system error; do not ask the model to fix it. |
 
-Một quy tắc thực tế: chỉ gửi mô hình những lỗi có thể giúp nó đưa ra bước tiếp theo an toàn. Những lỗi cần HTTP status, audit, rollback, cảnh báo vận hành hoặc điều tra bảo mật nên được chuyển về ứng dụng.
+A practical rule: only send the model errors that help it take a safe next step. Errors requiring HTTP status codes, auditing, rollback, ops alerts, or security investigation should be routed back to the application.
 
-## Không nhầm lỗi tool với lỗi gọi mô hình
+## Do Not Confuse Tool Errors with Model Call Errors
 
-`ToolExecutionExceptionProcessor` xử lý exception phát sinh trong quá trình thực thi tool thông qua `DefaultToolCallingManager`. Nó không phải bộ xử lý tổng quát cho mọi lỗi của ứng dụng AI.
+`ToolExecutionExceptionProcessor` handles exceptions raised during tool execution via `DefaultToolCallingManager`. It is not a catch-all handler for every error in an AI application.
 
-| Lỗi | Có đi qua ToolExecutionExceptionProcessor? | Nơi xử lý phù hợp |
+| Error | Goes through ToolExecutionExceptionProcessor? | Appropriate handling point |
 | --- | --- | --- |
-| `@Tool` method ném runtime exception | Có, thông qua callback và manager | Processor hoặc caller. |
-| Function callback ném exception | Có, thông qua callback và manager | Processor hoặc caller. |
-| Custom `ToolCallback.call()` ném `ToolExecutionException` | Có | Processor hoặc caller. |
-| Custom callback ném exception tùy ý mà không bọc đúng loại | Không bảo đảm theo hợp đồng custom callback | Sửa callback để ném `ToolExecutionException`. |
-| Provider/model API trả lỗi xác thực hoặc timeout | Không | Model/provider exception handler, retry hoặc API error mapping. |
-| Controller/service lỗi trước khi tool được gọi | Không | Exception handler của ứng dụng. |
-| Ứng dụng gọi callback trực tiếp, bỏ qua manager | Không tự động | Caller tự xử lý exception. |
+| `@Tool` method throws runtime exception | Yes, via callback and manager | Processor or caller. |
+| Function callback throws exception | Yes, via callback and manager | Processor or caller. |
+| Custom `ToolCallback.call()` throws `ToolExecutionException` | Yes | Processor or caller. |
+| Custom callback throws arbitrary exception without proper wrapping | Not guaranteed by custom callback contract | Fix callback to throw `ToolExecutionException`. |
+| Provider/model API returns auth error or timeout | No | Model/provider exception handler, retry, or API error mapping. |
+| Controller/service fails before tool is called | No | Application exception handler. |
+| Application invokes callback directly, bypassing manager | Not automatically | Caller handles exception directly. |
 
-Nếu dùng framework-controlled execution, manager được gọi bên trong `ChatModel`. Nếu dùng user-controlled execution, vẫn nên dùng `ToolCallingManager` thay vì tự gọi callback từng cái để tận dụng resolver, quan sát và exception processor có sẵn.
+When using framework-controlled execution, the manager is called inside `ChatModel`. When using user-controlled execution, still use `ToolCallingManager` rather than invoking callbacks individually so you benefit from the built-in resolver, observability, and exception processor.
 
-## Bảo mật thông điệp lỗi gửi lại mô hình
+## Securing Error Messages Sent Back to the Model
 
-Khi processor trả về một chuỗi, nội dung đó trở thành tool response mà mô hình đọc được. Hãy xem nó như dữ liệu được gửi đến một nhà cung cấp mô hình bên ngoài.
+When the processor returns a string, that content becomes a tool response read by the model. Treat it as data sent to an external model provider.
 
-- Không gửi stack trace, SQL, câu lệnh shell, tên bảng, internal URL hoặc thông tin kết nối.
-- Không gửi access token, API key, session ID, cookie hoặc nội dung `ToolContext`.
-- Không gửi nguyên văn message của exception nếu message có thể chứa dữ liệu đầu vào hoặc dữ liệu cá nhân.
-- Dùng mã lỗi ổn định như `ORDER_NOT_FOUND`, `INVALID_ORDER_STATE` hoặc `SERVICE_TEMPORARILY_UNAVAILABLE`.
-- Chỉ mô tả điều kiện cần sửa, không đưa chi tiết nội bộ của hệ thống.
-- Với lỗi phân quyền, không để mô hình quyết định có được phép thử lại bằng danh tính khác hay không.
-- Giới hạn số lần thử lại và dùng idempotency cho công cụ có side effect.
+- Do not send stack traces, SQL, shell commands, table names, internal URLs, or connection details.
+- Do not send access tokens, API keys, session IDs, cookies, or `ToolContext` contents.
+- Do not send raw exception messages if they might contain input data or personal data.
+- Use stable error codes such as `ORDER_NOT_FOUND`, `INVALID_ORDER_STATE`, or `SERVICE_TEMPORARILY_UNAVAILABLE`.
+- Describe only the condition that needs correction, without internal system details.
+- For authorization errors, do not let the model decide whether to retry under another identity.
+- Cap retry attempts and use idempotency for tools with side effects.
 
-Ví dụ thông điệp phù hợp cho mô hình:
+Example of a model-appropriate message:
 
 ```json
 {
   "code": "INVALID_ORDER_STATE",
-  "message": "Đơn hàng hiện không ở trạng thái cho phép hủy. Không thử lại thao tác hủy."
+  "message": "The order is not currently in a state that allows cancellation. Do not retry canceling."
 }
 ```
 
-Thông điệp này đủ để mô hình giải thích cho người dùng nhưng không tiết lộ câu truy vấn, tên bảng hoặc chi tiết triển khai. Với lỗi không thể phục hồi trong hội thoại, hãy ném exception để tầng ứng dụng trả response phù hợp.
+This message gives the model enough information to explain the issue to the user without exposing queries, table names, or implementation details. For errors that cannot be recovered within the conversation, throw the exception so the application layer returns an appropriate response.
 
-## Kiểm thử ToolExecutionExceptionProcessor
+## Testing ToolExecutionExceptionProcessor
 
-Nên kiểm thử processor độc lập bằng cách tạo `ToolExecutionException` có `ToolDefinition` và cause cụ thể. Không cần gọi model thật để kiểm tra chính sách phân loại lỗi.
+Test the processor independently by constructing a `ToolExecutionException` with a specific `ToolDefinition` and cause. No real model call is needed to verify error classification policies.
 
-Các snippet dưới đây giả định `processor` là instance của `ApplicationToolExceptionProcessor` được inject vào test. Helper tạo exception dùng chung:
+The snippets below assume `processor` is an instance of `ApplicationToolExceptionProcessor` injected into the test. Shared helper for creating exceptions:
 
 ```java
 import org.springframework.ai.tool.definition.ToolDefinition;
@@ -387,21 +387,21 @@ import org.springframework.ai.tool.execution.ToolExecutionException;
 private static ToolExecutionException toolExecutionException(Throwable cause) {
     ToolDefinition definition = ToolDefinition.builder()
             .name("orders_lookup")
-            .description("Tra cứu đơn hàng")
+            .description("Look up order")
             .inputSchema("{\"type\":\"object\"}")
             .build();
     return new ToolExecutionException(definition, cause);
 }
 ```
 
-### Kiểm thử lỗi nghiệp vụ được chuyển thành thông điệp an toàn
+### Testing Business Error Conversion to a Safe Message
 
 ```java
 @Test
 void mapsOrderNotFoundToSafeModelMessage() {
     ToolDefinition definition = ToolDefinition.builder()
             .name("orders_lookup")
-            .description("Tra cứu đơn hàng")
+            .description("Look up order")
             .inputSchema("{\"type\":\"object\"}")
             .build();
 
@@ -416,14 +416,14 @@ void mapsOrderNotFoundToSafeModelMessage() {
 }
 ```
 
-### Kiểm thử lỗi phân quyền được ném về caller
+### Testing Authorization Error Propagation to Caller
 
 ```java
 @Test
 void rethrowsAccessDeniedInsteadOfSendingItToModel() {
     ToolDefinition definition = ToolDefinition.builder()
             .name("payments_refund")
-            .description("Hoàn tiền")
+            .description("Issue refund")
             .inputSchema("{\"type\":\"object\"}")
             .build();
 
@@ -436,7 +436,7 @@ void rethrowsAccessDeniedInsteadOfSendingItToModel() {
 }
 ```
 
-### Kiểm thử default processor
+### Testing the Default Processor
 
 ```java
 @Test
@@ -449,58 +449,58 @@ void defaultProcessorCanBeConfiguredToAlwaysThrow() {
 }
 ```
 
-Các ca kiểm thử nên có:
+Recommended test cases:
 
-1. Runtime exception thông thường được chuyển thành thông điệp khi `alwaysThrow = false`.
-2. Checked exception và `Error` được ném ra theo hành vi mặc định.
-3. Exception thuộc allowlist được unwrap và ném lại.
-4. `alwaysThrow = true` ném `ToolExecutionException`.
-5. Custom processor chỉ trả mã lỗi an toàn, không trả raw exception message.
-6. Custom `ToolCallback` bọc lỗi bằng `ToolExecutionException` có đúng `ToolDefinition`.
-7. Lỗi provider/model không bị nhầm thành lỗi tool.
-8. Khi processor ném exception, controller/global exception handler ánh xạ đúng HTTP status.
+1. Ordinary runtime exceptions are converted to messages when `alwaysThrow = false`.
+2. Checked exceptions and `Error` are thrown per default behavior.
+3. Allowlisted exceptions are unwrapped and rethrown.
+4. `alwaysThrow = true` throws `ToolExecutionException`.
+5. Custom processor returns only safe error codes, never raw exception messages.
+6. Custom `ToolCallback` wraps errors in `ToolExecutionException` with the correct `ToolDefinition`.
+7. Provider/model errors are not mistaken for tool errors.
+8. When the processor throws an exception, the controller/global exception handler maps the correct HTTP status.
 
-## Kiểm thử tích hợp với tool calling
+## Integration Testing with Tool Calling
 
-Sau unit test, dùng callback giả hoặc service mock để kiểm tra luồng qua `ToolCallingManager`/`ChatClient`:
+After unit tests, use stub callbacks or mock services to test the flow through `ToolCallingManager`/`ChatClient`:
 
-- Tool chạy thành công: processor không được gọi.
-- Tool ném lỗi runtime và processor trả chuỗi: tool response chứa chuỗi đã chuẩn hóa và mô hình có thể tiếp tục.
-- Tool ném lỗi phân quyền và processor ném exception: request dừng và caller nhận lỗi.
-- Một tool trong batch thất bại: kiểm tra hành vi của batch và kết quả các tool khác theo implementation/version đang dùng; không giả định side effect đã chạy được rollback.
-- Callback tùy chỉnh ném exception đúng wrapper: processor nhận được tool name và cause.
-- Log chỉ chứa metadata an toàn, không chứa arguments hoặc secrets.
+- Tool succeeds: processor is not invoked.
+- Tool throws a runtime error and processor returns a string: tool response contains the normalized string and the model can continue.
+- Tool throws an authorization error and processor throws an exception: request stops and caller receives the error.
+- One tool in a batch fails: verify batch behavior and results of other tools for your implementation/version; do not assume already-executed side effects are rolled back.
+- Custom callback throws a properly wrapped exception: processor receives the tool name and cause.
+- Logs contain only safe metadata, never arguments or secrets.
 
-Khi dùng user-controlled execution, gọi `ToolCallingManager.executeToolCalls(prompt, chatResponse)` trong test để xác nhận processor được áp dụng. Khi gọi `ChatModel` hoặc callback trực tiếp mà không đi qua manager, test cần xử lý exception ở caller vì processor không tự được gọi.
+When using user-controlled execution, call `ToolCallingManager.executeToolCalls(prompt, chatResponse)` in tests to confirm the processor is applied. When calling `ChatModel` or callbacks directly without going through the manager, tests must handle exceptions at the caller because the processor is not invoked automatically.
 
-## Lỗi thường gặp
+## Common Pitfalls
 
-| Hiện tượng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible cause | Resolution |
 | --- | --- | --- |
-| Runtime exception bị mô hình nhìn thấy | Default processor mặc định gửi message runtime exception về mô hình | Đặt `spring.ai.tools.throw-exception-on-error=true` hoặc viết processor lọc lỗi. |
-| Checked exception không được gửi về mô hình | Default processor luôn ném checked exception và `Error` | Xử lý ở caller hoặc chuyển lỗi nghiệp vụ thành exception runtime phù hợp có chủ đích. |
-| Custom callback không đi qua processor | Callback ném exception tùy ý thay vì `ToolExecutionException` | Bọc lỗi bằng `new ToolExecutionException(toolDefinition, cause)`. |
-| Mô hình nhìn thấy SQL hoặc thông tin nội bộ | Processor trả `exception.getMessage()` không lọc | Trả mã lỗi và thông điệp công khai đã chuẩn hóa. |
-| Lỗi quyền bị mô hình diễn giải thành có thể thử lại | Processor trả lỗi phân quyền như lỗi nghiệp vụ thông thường | Ném về caller hoặc dùng thông điệp từ chối rõ ràng; service vẫn kiểm tra quyền. |
-| Property không thay đổi hành vi | Ứng dụng đã cung cấp processor bean tùy chỉnh hoặc manager dùng processor khác | Kiểm tra bean và `ToolCallingManager` thực tế đang được sử dụng. |
-| Processor tùy chỉnh không chạy | Ứng dụng gọi callback trực tiếp hoặc tự dùng manager khác | Đưa execution qua `DefaultToolCallingManager` đã cấu hình hoặc tự xử lý ở caller. |
-| Exception bị bọc nhiều lớp | Callback và service cùng bọc exception mà không giữ cause rõ ràng | Giữ một chuỗi cause có ý nghĩa và tránh bọc lại `ToolExecutionException`. |
+| Runtime exception is visible to the model | Default processor sends runtime exception messages to the model by default | Set `spring.ai.tools.throw-exception-on-error=true` or write a filtering processor. |
+| Checked exception is not sent to the model | Default processor always throws checked exceptions and `Error` | Handle at caller or intentionally convert business errors into appropriate runtime exceptions. |
+| Custom callback bypasses processor | Callback throws an arbitrary exception instead of `ToolExecutionException` | Wrap the error with `new ToolExecutionException(toolDefinition, cause)`. |
+| Model sees SQL or internal details | Processor returns unfiltered `exception.getMessage()` | Return standardized error codes and public messages. |
+| Permission error interpreted by model as retryable | Processor returns authorization errors like normal business errors | Throw to caller or use an explicit denial message; service must still enforce permissions. |
+| Property does not change behavior | Application already provides a custom processor bean or manager uses a different processor | Inspect the actual bean and `ToolCallingManager` in use. |
+| Custom processor does not run | Application invokes callback directly or uses a separate manager | Route execution through the configured `DefaultToolCallingManager` or handle at caller. |
+| Exception is wrapped multiple times | Both callback and service wrap exceptions without preserving a clear cause | Maintain a meaningful cause chain and avoid re-wrapping `ToolExecutionException`. |
 
-## Quy trình thiết kế chính sách lỗi
+## Error Policy Design Workflow
 
-1. Xác định loại lỗi mà mỗi tool có thể phát sinh: validation, not found, conflict, access denied và infrastructure failure.
-2. Quyết định lỗi nào mô hình có thể dùng để phục hồi và lỗi nào phải trả về caller.
-3. Giữ default processor nếu chính sách runtime exception mặc định phù hợp; nếu không, tạo processor tùy chỉnh.
-4. Dùng allowlist để unwrap/rethrow các runtime exception quan trọng khi cần giữ chính sách mặc định cho lỗi khác.
-5. Với custom `ToolCallback`, luôn ném `ToolExecutionException` có `ToolDefinition` và cause.
-6. Chỉ trả thông điệp lỗi đã chuẩn hóa cho mô hình; không trả raw exception message hoặc stack trace.
-7. Kiểm tra bean processor và manager được wiring đúng vào luồng tool execution.
-8. Kiểm thử cả đường framework-controlled và user-controlled execution nếu ứng dụng hỗ trợ cả hai.
-9. Kết hợp exception processing với timeout, retry có giới hạn, idempotency, authorization và audit.
+1. Identify the error types each tool can produce: validation, not found, conflict, access denied, and infrastructure failure.
+2. Decide which errors the model can use to recover and which must return to the caller.
+3. Keep the default processor if the default runtime exception policy fits; otherwise, create a custom processor.
+4. Use the allowlist to unwrap/rethrow critical runtime exceptions when keeping the default policy for others.
+5. For custom `ToolCallback`, always throw `ToolExecutionException` with `ToolDefinition` and cause.
+6. Return only normalized error messages to the model; never return raw exception messages or stack traces.
+7. Verify the processor bean and manager are properly wired into the tool execution flow.
+8. Test both framework-controlled and user-controlled execution paths if the application supports both.
+9. Combine exception processing with timeouts, bounded retries, idempotency, authorization, and auditing.
 
-`ToolExecutionException` cung cấp ngữ cảnh về công cụ thất bại; `ToolExecutionExceptionProcessor` quyết định lỗi đó được trả lại mô hình hay chuyển cho ứng dụng. Khi phân loại đúng và chuẩn hóa thông điệp, mô hình có thể phục hồi với lỗi nghiệp vụ phù hợp, còn ứng dụng vẫn kiểm soát lỗi bảo mật, lỗi hệ thống và các thao tác có tác động phụ.
+`ToolExecutionException` provides context about the failed tool; `ToolExecutionExceptionProcessor` decides whether that error is returned to the model or propagated to the application. With accurate classification and normalized messages, the model can recover from suitable business errors while the application retains control over security errors, system errors, and operations with side effects.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring AI 1.0.9 Reference — Tool Calling / Exception Handling](https://docs.spring.io/spring-ai/reference/1.0/api/tools.html)
 - [Spring AI 1.0.x API — ToolExecutionException](https://docs.spring.io/spring-ai/docs/1.0.x/api/org/springframework/ai/tool/execution/ToolExecutionException.html)

@@ -1,55 +1,55 @@
-# Hủy luồng và xử lý công việc đã bắt đầu hoặc đã tạo tác động
+# Canceling a Stream and Handling Work Already Started or Committed
 
-Khi người dùng đóng tab, ngắt kết nối SSE hoặc bấm nút Hủy, ứng dụng có thể nhận tín hiệu cancellation từ Reactor. Tín hiệu này dừng việc phát dữ liệu cho subscriber và được truyền ngược lên publisher theo quy tắc Reactive Streams. Tuy nhiên, một tool callback có thể đã bắt đầu chạy, một giao dịch có thể đã commit hoặc một hệ thống bên ngoài đã nhận lệnh thanh toán/gửi email. Hủy luồng không tự động đảo ngược những tác động đó.
+When a user closes a tab, disconnects SSE, or clicks a Cancel button, the application can receive a Reactor cancellation signal. That signal stops emitting data to the subscriber and propagates upstream to the publisher per Reactive Streams rules. However, a tool callback may have already started running, a transaction may have already committed, or an external system may have already accepted a payment or email request. Canceling the stream does not automatically undo those effects.
 
-Với Spring AI, một request streaming có thể đi qua nhiều vòng: model phát tool call, ứng dụng thực thi callback, tool result được gửi lại model và model tiếp tục stream. Khi subscription bị hủy, ứng dụng cần ngăn các vòng tiếp theo, truyền yêu cầu dừng đến công việc còn có thể dừng, ghi nhận chính xác những tác động đã hoàn tất và bù trừ khi nghiệp vụ cho phép.
+With Spring AI, a streaming request can pass through multiple iterations: the model emits a tool call, the application executes the callback, the tool result is sent back to the model, and the model continues streaming. When the subscription is canceled, the application needs to prevent subsequent iterations, forward the stop request to work that can still be stopped, accurately record effects that already completed, and compensate when business policy allows.
 
-Bài này sử dụng Spring AI 2.1.0, Reactor và Spring Framework làm mốc. Nội dung phân biệt ba khái niệm:
+This guide uses Spring AI 2.1.0, Reactor, and Spring Framework as its baseline. It distinguishes three concepts:
 
-- **Hủy luồng:** subscriber không muốn nhận thêm dữ liệu.
-- **Hủy công việc:** ứng dụng yêu cầu một tác vụ đang chạy dừng lại.
-- **Hoàn tác hoặc bù trừ:** xử lý nghiệp vụ để đảo ngược hay cân bằng một tác động đã xảy ra.
+- **Stream cancellation:** the subscriber no longer wants to receive data.
+- **Work cancellation:** the application asks a running task to stop.
+- **Undo or compensation:** business-level handling to reverse or balance an effect that already occurred.
 
-Ba việc này có thể xảy ra cùng nhau nhưng không đồng nghĩa. Thiết kế đúng phải xác định trạng thái của từng công việc và từng side effect trước khi thông báo cho người dùng rằng yêu cầu đã bị hủy.
+These three can happen together, yet they are not synonymous. A sound design must determine the state of each task and each side effect before informing the user that the request has been canceled.
 
-## Ba vòng đời cần theo dõi riêng
+## Three Lifecycles to Track Separately
 
-Không nên dùng một cờ boolean cancelled cho toàn bộ request. Một request có thể mất kết nối trong khi công việc vẫn chạy; một tool có thể hoàn tất dù request đã bị hủy; hoặc công việc có thể cần bù trừ sau khi side effect đã commit.
+Do not use a single `cancelled` boolean flag for the entire request. A request may lose its connection while work keeps running; a tool may finish even after the request is canceled; or work may need compensation after a side effect has committed.
 
-| Vòng đời | Trạng thái ví dụ | Ý nghĩa |
+| Lifecycle | Example states | Meaning |
 |---|---|---|
-| Subscription/stream | ACTIVE, CANCELLED, COMPLETED, ERROR | Trạng thái truyền dữ liệu tới một subscriber. |
-| Run/workflow | RUNNING, CANCEL_REQUESTED, CANCELLED, COMPLETED, FAILED, PARTIAL | Trạng thái của toàn bộ tác vụ AI và các bước nghiệp vụ. |
-| Tool operation | NOT_STARTED, RUNNING, COMMITTED, CANCELLED, COMPENSATION_PENDING, COMPENSATED, FAILED | Trạng thái của một lần thực thi công cụ và tác động của nó. |
+| Subscription/stream | ACTIVE, CANCELLED, COMPLETED, ERROR | Data delivery state toward one subscriber. |
+| Run/workflow | RUNNING, CANCEL_REQUESTED, CANCELLED, COMPLETED, FAILED, PARTIAL | State of the overall AI run and business steps. |
+| Tool operation | NOT_STARTED, RUNNING, COMMITTED, CANCELLED, COMPENSATION_PENDING, COMPENSATED, FAILED | State of a single tool execution and its side effect. |
 
-Ví dụ, người dùng ngắt kết nối SSE trong khi tool đang tạo báo cáo:
+For example, the user disconnects SSE while a tool is generating a report:
 
-1. Subscription chuyển sang CANCELLED.
-2. Ứng dụng ghi nhận subscriber đã rời đi.
-3. Nếu chính sách yêu cầu dừng run khi không còn subscriber, run chuyển sang CANCEL_REQUESTED.
-4. Tool kiểm tra cancellation token và dừng nếu vẫn còn ở giai đoạn có thể dừng an toàn.
-5. Nếu file báo cáo đã được tạo và lưu, ứng dụng phải xóa file theo chính sách hoặc giữ lại như một kết quả đã hoàn tất; tín hiệu cancel không tự xóa file.
+1. Subscription transitions to CANCELLED.
+2. The application records that the subscriber has left.
+3. If policy requires stopping the run when no subscriber remains, the run transitions to CANCEL_REQUESTED.
+4. The tool checks its cancellation token and stops if still in a safely stoppable phase.
+5. If the report file was already created and saved, the application must delete the file per policy or keep it as a completed output; the cancel signal does not delete the file automatically.
 
-Một trạng thái stream kết thúc không đủ để suy ra trạng thái nghiệp vụ. Hãy lưu cả hai.
+A terminated stream state is not enough to infer business state. Persist both.
 
-## Reactor cancellation thực sự có nghĩa gì?
+## What Does Reactor Cancellation Actually Mean?
 
-Trong Reactive Streams, subscriber có thể gọi Subscription.cancel() để yêu cầu publisher ngừng phát dữ liệu. Reactor truyền tín hiệu hủy ngược qua pipeline. Các toán tử như take, next và timeout cũng có thể gây cancellation.
+In Reactive Streams, a subscriber can invoke Subscription.cancel() to ask the publisher to stop emitting data. Reactor propagates the cancel signal upstream through the pipeline. Operators such as take, next, and timeout can also trigger cancellation.
 
-Một vài điểm quan trọng:
+Key points:
 
-- Cancellation là tín hiệu điều khiển luồng dữ liệu, không phải lệnh rollback nghiệp vụ.
-- Publisher hoặc nguồn dữ liệu có thể giải phóng tài nguyên khi nhận cancellation.
-- Một nguồn bất đồng bộ có thể hủy request đang chờ nếu client và server hỗ trợ.
-- Một tác vụ blocking đang chạy có thể không dừng ngay; khả năng ngắt phụ thuộc scheduler, thread, thư viện I/O và cách callback xử lý interruption.
-- Nếu dịch vụ bên ngoài đã nhận và xử lý lệnh, hủy kết nối phía client không bảo đảm dịch vụ đó chưa tạo side effect.
-- Cancellation signal không cho biết lý do cụ thể. Nó có thể đến từ người dùng, timeout, take(1), subscriber downstream hoặc một toán tử khác.
+- Cancellation is a data-flow control signal, not a business rollback command.
+- A publisher or data source may release resources upon receiving cancellation.
+- An asynchronous source can abort an in-flight request if both client and server support it.
+- A running blocking task may not stop immediately; interruptibility depends on the scheduler, thread, I/O library, and how the callback handles interruption.
+- If an external service has already received and processed the command, dropping the client connection does not guarantee that service avoided side effects.
+- A cancellation signal carries no specific reason. It could originate from the user, a timeout, take(1), a downstream subscriber, or another operator.
 
-Vì vậy, không được coi cancellation như bằng chứng rằng tool chưa chạy hoặc dữ liệu chưa thay đổi.
+Therefore, never treat cancellation as proof that a tool never ran or that data did not change.
 
-### doOnCancel và doFinally
+### doOnCancel and doFinally
 
-Reactor cung cấp hook để quan sát việc hủy:
+Reactor provides hooks to observe cancellation:
 
 ~~~java
 Flux<String> answerStream = chatClient.prompt()
@@ -62,16 +62,16 @@ Flux<String> answerStream = chatClient.prompt()
                 runRegistry.recordStreamTermination(runId, signalType.name()));
 ~~~
 
-- doOnCancel chạy khi subscription nhận cancellation.
-- doFinally chạy khi pipeline kết thúc do complete, error hoặc cancel; callback nhận SignalType.
+- doOnCancel runs when the subscription receives cancellation.
+- doFinally runs when the pipeline terminates via complete, error, or cancel; the callback receives SignalType.
 
-Hai hook phù hợp để ghi nhận trạng thái, giải phóng tài nguyên cục bộ hoặc phát tín hiệu tới bộ điều phối. Không thực hiện một quy trình bù trừ dài, gọi HTTP blocking hoặc chờ transaction trong doOnCancel/doFinally. Hãy gửi lệnh tới một cancellation coordinator hoặc durable job manager để xử lý theo vòng đời riêng.
+Both hooks are suited for recording status, releasing local resources, or signaling a coordinator. Do not run a lengthy compensation workflow, make blocking HTTP calls, or wait on transactions inside doOnCancel/doFinally. Send a command to a cancellation coordinator or durable job manager to handle on its own lifecycle.
 
-Không gắn trực tiếp requestCancel(runId) vào mọi doOnCancel nếu chính sách sản phẩm cho phép công việc tiếp tục sau khi client rời đi. Hãy phân biệt sự kiện subscriber disconnect với yêu cầu hủy nghiệp vụ rõ ràng.
+Do not wire requestCancel(runId) directly into every doOnCancel if product policy allows work to continue after a client leaves. Distinguish a subscriber disconnect event from an explicit business cancellation request.
 
-### Ghi nhận nguồn yêu cầu hủy
+### Recording the Source of a Cancellation Request
 
-Vì Reactor cancellation signal không mang theo lý do, hãy ghi nhận nguồn hủy ở nơi phát sinh sự kiện:
+Because a Reactor cancellation signal carries no reason, record the cancellation source where the event originates:
 
 ~~~java
 public enum CancellationSource {
@@ -84,45 +84,45 @@ public enum CancellationSource {
 }
 ~~~
 
-Endpoint cancel có thể lưu USER_REQUEST; timeout handler lưu REQUEST_TIMEOUT; hook của SSE chỉ lưu CLIENT_DISCONNECT. Không suy đoán nguồn hủy từ SignalType.CANCEL. Nguồn và thời điểm hủy giúp quyết định run nên tiếp tục nền, dừng ngay hay chuyển sang compensation.
+A cancel endpoint can record USER_REQUEST; a timeout handler records REQUEST_TIMEOUT; an SSE hook records only CLIENT_DISCONNECT. Do not guess the cancellation source from SignalType.CANCEL. The source and timing help decide whether the run should continue in the background, stop immediately, or transition to compensation.
 
-## Hủy stream của ChatClient và vòng lặp ToolCallingAdvisor
+## Canceling a ChatClient Stream and the ToolCallingAdvisor Loop
 
-Trong Spring AI 2.x, ChatClient tự đăng ký ToolCallingAdvisor. Advisor quản lý vòng model/tool: gọi model, nhận tool call, thực thi qua ToolCallingManager, nối tool result vào conversation history và gọi model tiếp cho đến khi không còn tool call.
+In Spring AI 2.x, ChatClient auto-registers ToolCallingAdvisor. The advisor manages the model/tool loop: calling the model, receiving tool calls, executing via ToolCallingManager, appending tool results to conversation history, and calling the model again until no tool calls remain.
 
-Khi dùng .stream(), response được phát dưới dạng Flux. Nếu subscriber hủy, cancellation được truyền qua pipeline reactive và không nên có iteration mới được khởi tạo sau khi cancellation đã được quan sát. Tuy nhiên, nếu callback đã được dispatch, ứng dụng không được giả định callback hoặc side effect bên dưới đã bị rollback hay dừng tức thì.
+When using .stream(), responses are emitted as a Flux. If the subscriber cancels, cancellation propagates through the reactive pipeline and no new iteration should be initiated once cancellation has been observed. However, if a callback has already been dispatched, the application must not assume the callback or underlying side effects were rolled back or stopped instantaneously.
 
-Một vòng có thể ở các thời điểm khác nhau khi cancel đến:
+A loop can be at various points when cancellation arrives:
 
-| Thời điểm nhận cancel | Điều có thể đã xảy ra | Hành động cần làm |
+| Point when cancel arrives | What may have happened | Action to take |
 |---|---|---|
-| Trước khi model request được gửi | Chưa có model call hoặc tool execution. | Đánh dấu run hủy và không khởi tạo request. |
-| Model đang stream text | Chưa chắc có tool call. | Hủy subscription/model request nếu provider client hỗ trợ. |
-| Model đang stream partial tool arguments | Chưa có tool call hoàn chỉnh. | Không dispatch partial arguments; dừng iteration. |
-| Model đã trả tool call hoàn chỉnh, chưa dispatch | Chưa có callback chạy. | Kiểm tra cancellation trước khi dispatch và bỏ qua call nếu run đã hủy. |
-| Callback đang chạy | Tool có thể đã đọc dữ liệu hoặc tạo side effect. | Truyền cancellation token; chờ trạng thái thực tế và kiểm tra commit boundary. |
-| Tool đã commit, model chưa được gọi lại | Side effect đã xảy ra. | Ghi nhận kết quả đã commit; không báo rằng thao tác chưa xảy ra. |
-| Model đang tạo câu trả lời cuối | Side effect trước đó có thể đã hoàn tất. | Dừng phần stream còn lại; giữ trạng thái nghiệp vụ đã xác minh. |
+| Before model request is sent | No model call or tool execution yet. | Mark the run canceled and do not initiate the request. |
+| Model is streaming text | Possibly no tool call yet. | Cancel subscription/model request if provider client supports it. |
+| Model is streaming partial tool arguments | No complete tool call yet. | Do not dispatch partial arguments; stop the iteration. |
+| Model returned complete tool call, not yet dispatched | No callback has run yet. | Check cancellation before dispatch and skip the call if the run is canceled. |
+| Callback is running | Tool may have read data or created side effects. | Pass cancellation token; wait for actual status and check commit boundary. |
+| Tool committed, model not called again yet | Side effect already occurred. | Record committed result; do not claim the operation did not happen. |
+| Model is generating final answer | Prior side effects may have completed. | Stop remaining stream output; preserve verified business state. |
 
-Nếu cần kiểm soát chính xác trước từng tool dispatch, phê duyệt hoặc cancellation, ứng dụng có thể tắt auto-registration của ToolCallingAdvisor và tự điều phối bằng ToolCallingManager. Nếu chỉ cần quan sát tiến độ, custom advisor nằm bên trong vòng lặp thường giữ được composition tốt hơn.
+If precise control is needed before each tool dispatch, approval, or cancellation, the application can disable ToolCallingAdvisor auto-registration and orchestrate manually via ToolCallingManager. If only progress observation is needed, a custom advisor inside the loop generally preserves better composition.
 
-## Phân biệt disconnect với yêu cầu hủy nghiệp vụ
+## Distinguishing Disconnect from a Business Cancellation Request
 
-Đóng tab hoặc mất mạng là sự kiện transport. Người dùng bấm nút Hủy là một ý định nghiệp vụ rõ ràng. Hai sự kiện này không nên tự động có cùng chính sách.
+Closing a tab or losing network connectivity is a transport event. A user clicking Cancel is an explicit business intent. These two events should not automatically share the same policy.
 
-| Sự kiện | Mặc định nên cân nhắc | Ví dụ |
+| Event | Default to consider | Example |
 |---|---|---|
-| Browser disconnect | Detach subscriber; run có thể tiếp tục ở nền. | Báo cáo mất 30 giây, người dùng có thể mở lại trang để xem kết quả. |
-| Người dùng bấm Hủy | Gửi cancellation request tới run. | Người dùng không muốn tiếp tục tra cứu hoặc xử lý yêu cầu. |
-| Request timeout | Dừng chờ của request và áp dụng deadline policy. | Gateway đóng request sau 20 giây. |
-| Server shutdown | Lưu trạng thái và bàn giao/khôi phục job theo chính sách. | Instance bị restart khi một tác vụ đang chạy. |
-| Policy/security revoke | Dừng các bước tiếp theo và chặn dispatch mới. | Quyền truy cập của user bị thu hồi giữa workflow. |
+| Browser disconnect | Detach subscriber; run may continue in background. | A report takes 30 seconds; the user can reopen the page to view results. |
+| User clicks Cancel | Send cancellation request to the run. | The user no longer wants to continue the lookup or request processing. |
+| Request timeout | Stop waiting for the request and apply deadline policy. | Gateway closes the request after 20 seconds. |
+| Server shutdown | Persist state and hand off/recover job per policy. | An instance restarts while a task is running. |
+| Policy/security revoke | Stop subsequent steps and block new dispatches. | User permissions are revoked mid-workflow. |
 
-Nếu ứng dụng chọn hủy run khi subscriber disconnect, hãy công bố hành vi đó và kiểm thử các tình huống mạng chập chờn. Với tác vụ dài hoặc có side effect, thường nên tách job khỏi vòng đời kết nối SSE: SSE chỉ là kênh quan sát trạng thái, còn job có ID và trạng thái bền vững riêng.
+If the application chooses to cancel a run upon subscriber disconnect, document that behavior and test flaky network conditions. For long-running tasks or tasks with side effects, it is usually better to decouple the job from the SSE connection lifecycle: SSE is purely a status observation channel, while the job has its own ID and durable state.
 
-## Thiết kế API cho job có thể hủy
+## Designing APIs for Cancellable Jobs
 
-Với tác vụ có thể chạy lâu hơn kết nối HTTP, tạo job trước rồi trả về runId:
+For tasks that can outlive an HTTP connection, create the job first and return a runId:
 
 ~~~java
 @PostMapping("/reports")
@@ -147,9 +147,9 @@ public Mono<CancelResult> cancel(@PathVariable String runId) {
 }
 ~~~
 
-detachSubscriber chỉ ghi nhận kênh theo dõi đã đóng. Endpoint cancel mới gửi yêu cầu dừng nghiệp vụ. runId phải được kiểm tra quyền sở hữu hoặc quyền quản trị trước khi đọc trạng thái, xem event hoặc hủy job.
+detachSubscriber only records that the observation channel closed. The cancel endpoint is what sends the business stop request. runId must undergo ownership or admin authorization checks before reading status, viewing events, or canceling the job.
 
-Trạng thái job nên được lưu bền vững nếu cần tiếp tục sau restart:
+Job state should be persisted durably if recovery after restart is required:
 
 ~~~java
 public enum RunStatus {
@@ -168,18 +168,18 @@ public enum RunStatus {
 }
 ~~~
 
-Không dùng một Disposable trong bộ nhớ làm nguồn trạng thái duy nhất cho job dài hạn. Disposable hữu ích để hủy subscription cục bộ, nhưng không sống qua restart và không cho biết một giao dịch bên ngoài đã commit hay chưa.
+Do not use an in-memory Disposable as the sole source of truth for a long-running job. Disposable is useful for canceling a local subscription, but does not survive restarts and cannot tell whether an external transaction has committed.
 
-## Truyền cancellation vào tool đang chạy
+## Propagating Cancellation into a Running Tool
 
-Một tool callback nên kiểm tra cancellation ở các ranh giới an toàn:
+A tool callback should check cancellation at safe boundaries:
 
-1. Trước khi bắt đầu công việc.
-2. Trước mỗi bước I/O hoặc bước tốn tài nguyên.
-3. Trước khi thực hiện side effect không thể đảo ngược.
-4. Sau khi nhận kết quả từ dịch vụ ngoài và trước khi bắt đầu bước tiếp theo.
+1. Before starting work.
+2. Before each I/O step or resource-intensive step.
+3. Before executing an irreversible side effect.
+4. After receiving an external service result and before starting the next step.
 
-Ứng dụng có thể định nghĩa một cancellation token riêng:
+The application can define its own cancellation token:
 
 ~~~java
 public interface RunCancellation {
@@ -189,7 +189,7 @@ public interface RunCancellation {
 }
 ~~~
 
-Truyền token hoặc run ID đã xác thực qua ToolContext hay một registry theo run. Không lấy cancellation state từ arguments do mô hình tạo.
+Pass the token or authenticated run ID via ToolContext or a per-run registry. Never take cancellation state from model-generated arguments.
 
 ~~~java
 @Component
@@ -203,7 +203,7 @@ class ReportTools {
         this.runControls = runControls;
     }
 
-    @Tool(description = "Tạo báo cáo cho người dùng hiện tại")
+    @Tool(description = "Generate a report for the current user")
     public ReportResult generateReport(
             String reportType,
             ToolContext toolContext) {
@@ -220,31 +220,31 @@ class ReportTools {
 }
 ~~~
 
-RunCancellation, RunControlRegistry và các service trong ví dụ là abstraction của ứng dụng. Với một công việc dài, ReportService.generate cần kiểm tra token bên trong các vòng xử lý và giữa các lần gọi I/O; chỉ kiểm tra một lần ở đầu method không đủ.
+RunCancellation, RunControlRegistry, and the services in this example are application abstractions. For a long-running task, ReportService.generate must check the token inside processing loops and between I/O calls; checking only once at the start of the method is insufficient.
 
-### Hủy một HTTP request đang chờ
+### Canceling an In-Flight HTTP Request
 
-Nếu service dùng WebClient, cancellation của reactive pipeline có thể được truyền tới request đang chờ ở client. Tuy nhiên, nếu server đích đã nhận request và bắt đầu xử lý, việc client hủy kết nối không bảo đảm server dừng hoặc hoàn tác tác động.
+If a service uses WebClient, reactive pipeline cancellation can propagate to an in-flight client request. However, if the target server has already received the request and started processing, dropping the client connection does not guarantee the server stops or undoes the effect.
 
-Với thao tác ghi qua HTTP:
+For HTTP write operations:
 
-- Dùng idempotency key hoặc operation ID do ứng dụng tạo.
-- Có endpoint truy vấn trạng thái theo operation ID.
-- Nếu API hỗ trợ, dùng endpoint cancel riêng theo operation ID.
-- Sau khi cancel, truy vấn trạng thái thực tế trước khi quyết định retry hoặc bù trừ.
-- Không gửi lại lệnh ghi chỉ vì client không nhận được response; request trước có thể đã thành công.
+- Use an application-generated idempotency key or operation ID.
+- Provide a status lookup endpoint keyed by operation ID.
+- If the API supports it, use a dedicated cancel endpoint by operation ID.
+- After canceling, query the actual status before deciding to retry or compensate.
+- Never resend a write command solely because the client failed to receive a response; the prior request may have succeeded.
 
-### Hủy một tác vụ blocking
+### Canceling a Blocking Task
 
-Future.cancel(true) hoặc interruption có thể yêu cầu thread dừng, nhưng chỉ có tác dụng nếu tác vụ và thư viện bên dưới hợp tác với interruption. Không dùng nó như bảo đảm rằng JDBC driver, SDK thanh toán, file operation hoặc remote server đã dừng.
+Future.cancel(true) or thread interruption can ask a thread to stop, but only works if the task and underlying libraries cooperate with interruption. Never treat it as a guarantee that a JDBC driver, payment SDK, file operation, or remote server has stopped.
 
-Không nuốt InterruptedException. Khôi phục trạng thái interrupt khi cần và thoát khỏi bước xử lý ở ranh giới an toàn. Nếu thao tác đã commit, chuyển sang xử lý trạng thái sau commit thay vì báo CANCELLED giả.
+Never swallow InterruptedException. Restore interrupt status when appropriate and exit processing at a safe boundary. If the operation has already committed, switch to post-commit state handling instead of falsely reporting CANCELLED.
 
-## Phân biệt transaction rollback với side effect đã commit
+## Distinguishing Transaction Rollback from Committed Side Effects
 
-Cancellation có thể dẫn đến rollback khi thao tác vẫn nằm trong một reactive transaction đang hoạt động. Spring Framework quy định cancel signal trên reactive transaction dẫn tới rollback; điều này áp dụng khi toàn bộ công việc tham gia cùng ReactiveTransactionManager và pipeline chưa commit.
+Cancellation can trigger a rollback while an operation is still inside an active reactive transaction. Spring Framework specifies that a cancel signal on a reactive transaction triggers rollback; this applies when the entire work participates in the same ReactiveTransactionManager and the pipeline has not yet committed.
 
-Ví dụ:
+Example:
 
 ~~~java
 public Mono<Void> updateOrderReactive(String orderId) {
@@ -255,38 +255,38 @@ public Mono<Void> updateOrderReactive(String orderId) {
 }
 ~~~
 
-Nếu subscriber hủy pipeline trước khi transaction hoàn tất, TransactionalOperator có thể rollback transaction đó. Hãy kiểm thử với transaction manager và database thực tế.
+If the subscriber cancels the pipeline before the transaction finishes, TransactionalOperator can roll back that transaction. Test with your actual transaction manager and database.
 
-Nhưng có các ranh giới mà rollback không thể đi qua:
+However, there are boundaries rollback cannot cross:
 
-- Một method imperative dùng @Transactional đã kết thúc và commit trước khi callback trả về.
-- Một API thanh toán đã chấp nhận giao dịch.
-- Email/SMS đã được gửi.
-- Một message đã được consumer bên ngoài xử lý.
-- File đã được upload sang object storage hoặc một hệ thống khác.
-- Một database khác đã commit trong khi không có distributed transaction chung.
+- An imperative method using @Transactional has already finished and committed before the callback returns.
+- A payment API has already accepted the transaction.
+- An email/SMS has already been sent.
+- A message has already been processed by an external consumer.
+- A file has already been uploaded to object storage or another system.
+- Another database committed without a shared distributed transaction.
 
-Transaction database chỉ bảo đảm atomicity trong phạm vi transaction manager quản lý. Nó không tự rollback một HTTP request hoặc một email đã gửi. Không giữ transaction database mở trong lúc chờ model stream hoặc dịch vụ ngoài; việc đó kéo dài lock và không tạo ra rollback xuyên hệ thống.
+A database transaction only guarantees atomicity within the scope managed by its transaction manager. It does not automatically roll back an HTTP request or a sent email. Never hold a database transaction open while waiting on a model stream or external service; doing so prolongs locks and does not achieve cross-system rollback.
 
-## Xác định commit boundary cho từng tool
+## Identifying the Commit Boundary for Each Tool
 
-Mỗi tool có thể có nhiều bước và nhiều loại tác động. Hãy ghi nhận điểm mà tác động trở nên có hiệu lực:
+Each tool may have multiple steps and types of effects. Record the exact point at which the effect takes force:
 
-| Tool | Trước commit | Sau commit | Cách xử lý khi cancel đến muộn |
+| Tool | Before commit | After commit | Handling when cancel arrives late |
 |---|---|---|---|
-| Tạo báo cáo | Đang truy vấn và dựng nội dung tạm. | File đã được lưu và có report ID. | Giữ báo cáo, xóa theo policy hoặc đánh dấu kết quả đã hoàn tất. |
-| Đặt chỗ | Đang kiểm tra chỗ trống và giữ reservation tạm. | Hệ thống xác nhận booking. | Gửi yêu cầu hủy booking nếu còn được phép; ghi nhận trạng thái hủy riêng. |
-| Thanh toán | Đang validate và authorize. | Payment provider xác nhận capture. | Tạo refund/void theo trạng thái provider; không giả định transaction local đã rollback. |
-| Gửi email | Đang tạo nội dung và xếp hàng. | Mail service đã nhận/gửi message. | Có thể gửi email đính chính; thường không thể thu hồi email đã gửi. |
-| Cập nhật hồ sơ | Đang validate và chuẩn bị thay đổi. | Database transaction commit. | Tạo một lệnh sửa ngược có audit hoặc giữ nguyên thay đổi theo policy. |
+| Report generation | Querying and assembling temporary content. | File saved and report ID assigned. | Keep the report, delete per policy, or mark result completed. |
+| Reservation | Checking availability and holding temporary reservation. | System confirms booking. | Send a booking cancellation request if still allowed; record separate cancellation state. |
+| Payment | Validating and authorizing. | Payment provider confirms capture. | Issue refund/void per provider state; do not assume local transaction rolled back. |
+| Email sending | Drafting content and queuing. | Mail service accepted/sent message. | Can send a follow-up correction email; usually cannot recall a sent email. |
+| Profile update | Validating and preparing changes. | Database transaction commits. | Create an audited compensating update or keep the change per policy. |
 
-Trước commit, cancellation có thể cho phép dừng và bỏ thay đổi chưa commit. Sau commit, trạng thái đúng thường là COMPLETED_WITH_SIDE_EFFECTS, COMPENSATION_PENDING hoặc CANCEL_TOO_LATE, tùy hợp đồng API. Không trả CANCELLED nếu tác động đã xảy ra mà không được bù trừ.
+Before commit, cancellation may allow stopping and discarding uncommitted changes. After commit, the accurate status is usually COMPLETED_WITH_SIDE_EFFECTS, COMPENSATION_PENDING, or CANCEL_TOO_LATE, depending on the API contract. Never return CANCELLED if the effect occurred without being compensated.
 
-## Xử lý side effect bằng idempotency và operation ledger
+## Handling Side Effects with Idempotency and an Operation Ledger
 
-Một vấn đề phổ biến là người dùng hủy nhưng không nhận được response; sau đó họ thử lại. Request đầu có thể đã tạo tác động dù browser không thấy kết quả. Nếu request mới thực thi lại, ứng dụng có thể gửi hai email, tạo hai booking hoặc thu tiền hai lần.
+A common issue occurs when a user cancels without receiving a response and then retries. The first request may have produced a side effect even though the browser never saw the result. If the new request runs again, the application could send two emails, create two bookings, or charge twice.
 
-Hãy cấp operation ID/idempotency key cho từng thao tác có side effect:
+Assign an operation ID/idempotency key to each operation with side effects:
 
 ~~~java
 public record OperationCommand(
@@ -298,55 +298,55 @@ public record OperationCommand(
 }
 ~~~
 
-Trong database, đặt unique constraint cho idempotency key theo phạm vi phù hợp. Trước khi thực thi:
+In the database, place a unique constraint on the idempotency key within the appropriate scope. Before executing:
 
-1. Tìm operation theo idempotency key.
-2. Nếu đã COMMITTED, trả lại kết quả đã lưu thay vì thực thi lần nữa.
-3. Nếu đang RUNNING, trả trạng thái đang xử lý hoặc nối vào operation hiện tại.
-4. Nếu CANCEL_REQUESTED trước commit, dừng ở ranh giới an toàn.
-5. Nếu operation thất bại trước side effect, retry theo policy.
-6. Nếu kết quả không xác định do timeout, truy vấn trạng thái provider trước khi retry.
+1. Look up the operation by idempotency key.
+2. If already COMMITTED, return the stored result instead of executing again.
+3. If currently RUNNING, return an in-progress status or attach to the active operation.
+4. If CANCEL_REQUESTED before commit, stop at a safe boundary.
+5. If the operation failed before any side effect, retry per policy.
+6. If the outcome is unknown due to a timeout, query provider status before retrying.
 
-Operation ledger nên lưu run ID, operation ID, loại hành động, resource reference, trạng thái, idempotency key, timestamp, kết quả đã lọc và thông tin correlation cần thiết. Không lưu secret hoặc payload nhạy cảm nếu không có nhu cầu và chính sách bảo vệ rõ ràng.
+The operation ledger should store run ID, operation ID, action type, resource reference, status, idempotency key, timestamps, sanitized result, and necessary correlation info. Do not store secrets or sensitive payloads without a clear need and protection policy.
 
-Idempotency không phải rollback. Nó ngăn một lệnh được áp dụng lặp lại ngoài ý muốn và giúp ứng dụng tra cứu kết quả của lần thực thi trước.
+Idempotency is not rollback. It prevents a command from being applied repeatedly by accident and lets the application look up the result of a previous execution.
 
-## Bù trừ tác động đã hoàn tất bằng Saga
+## Compensating Completed Effects with a Saga
 
-Khi một workflow gồm nhiều dịch vụ không thể dùng chung một transaction, hãy mô hình hóa các bước như một saga. Mỗi bước thành công có thể có một hành động bù trừ tương ứng.
+When a workflow spans multiple services that cannot share a single transaction, model the steps as a saga. Each successful step can have a corresponding compensating action.
 
-Ví dụ quy trình đặt và thanh toán đơn hàng:
+Example order placement and payment flow:
 
-| Bước | Tác động | Hành động bù trừ có thể có |
+| Step | Effect | Possible compensating action |
 |---|---|---|
-| 1. Giữ hàng | Tồn kho được reserve. | Giải phóng reservation. |
-| 2. Tạo đơn | Đơn hàng chuyển sang trạng thái đã tạo. | Hủy đơn nếu chưa được giao. |
-| 3. Thu tiền | Payment được capture. | Refund hoặc void theo trạng thái provider. |
-| 4. Gửi xác nhận | Email được gửi. | Gửi email đính chính; không thể đảm bảo thu hồi email cũ. |
+| 1. Reserve stock | Inventory is reserved. | Release reservation. |
+| 2. Create order | Order transitions to created state. | Cancel order if not yet shipped. |
+| 3. Capture payment | Payment is captured. | Refund or void per provider status. |
+| 4. Send confirmation | Email is sent. | Send correction email; cannot guarantee recalling old email. |
 
-Compensation là một nghiệp vụ mới nhằm cân bằng tác động trước đó; nó không phải rollback nguyên tử. Compensation có thể thất bại, cần retry hoặc cần người vận hành can thiệp. Hãy lưu riêng COMPENSATION_PENDING, COMPENSATED và COMPENSATION_FAILED.
+Compensation is a new business action meant to balance an earlier effect; it is not an atomic rollback. Compensation itself can fail, require retries, or need operator intervention. Track COMPENSATION_PENDING, COMPENSATED, and COMPENSATION_FAILED separately.
 
-Không chạy compensation chỉ vì browser disconnect. Trước tiên phải xác định run có nhận yêu cầu hủy nghiệp vụ hay không, operation nào đã commit và policy có cho phép đảo ngược không.
+Do not run compensation solely because the browser disconnected. First determine whether the run received a business cancellation request, which operations committed, and whether policy permits reversal.
 
-### Dùng outbox để không mất lệnh bù trừ
+### Using an Outbox So Compensation Commands Are Never Lost
 
-Nếu việc hủy cần phát một lệnh compensation tới worker hoặc message broker, ghi trạng thái operation và outbox message trong cùng database transaction. Worker đọc outbox, thực hiện bù trừ với idempotency key rồi cập nhật trạng thái.
+If cancellation must dispatch a compensation command to a worker or message broker, write the operation status and outbox message in the same database transaction. The worker reads the outbox, performs compensation using an idempotency key, and updates status.
 
-Outbox giúp tránh tình huống database đã ghi COMPENSATION_PENDING nhưng ứng dụng chết trước khi publish message. Worker cần hỗ trợ retry, deduplication và dead-letter handling.
+An outbox prevents the scenario where the database records COMPENSATION_PENDING but the application crashes before publishing the message. Workers must support retries, deduplication, and dead-letter handling.
 
-## Xử lý race giữa cancel và commit
+## Handling Races Between Cancel and Commit
 
-Một race condition thường gặp:
+A common race condition:
 
-1. Tool kiểm tra isCancellationRequested() và nhận false.
-2. Người dùng gửi cancel.
-3. Tool tiếp tục gọi payment provider.
-4. Payment provider capture thành công.
-5. Run bị đánh dấu CANCELLED.
+1. The tool checks isCancellationRequested() and gets false.
+2. The user submits cancel.
+3. The tool proceeds to call the payment provider.
+4. The payment provider capture succeeds.
+5. The run is marked CANCELLED.
 
-Kết quả này sai vì trạng thái run nói đã hủy trong khi payment đã commit.
+This outcome is wrong because run status claims canceled while payment has committed.
 
-Không chỉ kiểm tra cancellation bằng một lần đọc boolean. Hãy phối hợp run state và operation state bằng thao tác atomic/transaction:
+Do not check cancellation solely via a single boolean read. Coordinate run state and operation state with an atomic/transactional transition:
 
 ~~~sql
 UPDATE tool_operation
@@ -356,121 +356,121 @@ WHERE operation_id = :operationId
   AND cancel_requested = FALSE;
 ~~~
 
-Nếu update không thay đổi hàng nào, cancellation hoặc một chuyển trạng thái khác đã thắng race; tool không được bắt đầu commit. Nếu operation đã chuyển sang COMMITTING, cancel handler phải biết thao tác đã vượt qua ranh giới an toàn và chuyển sang trạng thái chờ kết quả/compensation theo policy.
+If the update modifies zero rows, cancellation or another state transition won the race; the tool must not begin committing. If the operation already transitioned to COMMITTING, the cancel handler knows the operation crossed the safe boundary and transitions to awaiting outcome/compensation per policy.
 
-Đối với external provider, không thể giữ transaction database mở để khóa provider. Hãy dùng operation ID, idempotency key và state machine để đối soát trạng thái sau request. Cần xử lý cả trường hợp timeout mà provider đã thành công nhưng client chưa nhận response.
+For external providers, you cannot hold a database transaction open to lock the provider. Use operation IDs, idempotency keys, and a state machine to reconcile status after the request. Also handle timeout scenarios where the provider succeeded but the client never received the response.
 
-## Hủy trước dispatch, trong khi chạy và sau commit
+## Canceling Before Dispatch, While Running, and After Commit
 
-Một coordinator có thể cung cấp các thao tác:
+A coordinator can expose these operations:
 
-| Thao tác | Thời điểm | Kết quả mong đợi |
+| Operation | Timing | Expected outcome |
 |---|---|---|
-| requestRunCancellation(runId) | Người dùng gửi yêu cầu hủy. | Atomically chuyển run từ RUNNING sang CANCEL_REQUESTED. |
-| checkBeforeModelCall(runId) | Trước mỗi iteration model. | Không tạo model request mới nếu run đã hủy. |
-| checkBeforeToolDispatch(runId, toolCallId) | Sau khi tool call hoàn chỉnh, trước dispatch. | Không chạy callback mới nếu cancellation đã thắng. |
-| signalRunningOperation(operationId) | Tool đang chạy. | Truyền cancellation token tới công việc hợp tác. |
-| recordCommit(operationId, result) | Side effect được xác nhận. | Lưu trạng thái COMMITTED và kết quả đã lọc. |
-| scheduleCompensation(operationId) | Cancel đến sau commit và policy cho phép bù trừ. | Tạo công việc bù trừ bền vững. |
-| finalizeRun(runId) | Không còn bước nào cần chạy. | Chọn CANCELLED, PARTIAL, COMPLETED hoặc trạng thái compensation phù hợp. |
+| requestRunCancellation(runId) | User submits cancellation request. | Atomically transition run from RUNNING to CANCEL_REQUESTED. |
+| checkBeforeModelCall(runId) | Before each model iteration. | Do not initiate a new model request if run is canceled. |
+| checkBeforeToolDispatch(runId, toolCallId) | After complete tool call, before dispatch. | Do not run new callbacks if cancellation won. |
+| signalRunningOperation(operationId) | Tool is running. | Propagate cancellation token to cooperative work. |
+| recordCommit(operationId, result) | Side effect is confirmed. | Persist COMMITTED status and sanitized result. |
+| scheduleCompensation(operationId) | Cancel arrived after commit and policy allows compensation. | Create a durable compensation job. |
+| finalizeRun(runId) | No steps remain to run. | Choose CANCELLED, PARTIAL, COMPLETED, or appropriate compensation state. |
 
-Với Spring AI 2.1.0, Tool Call Confirmation là cơ chế tạm dừng trước khi tool call được thực thi và chờ quyết định của con người. Nó phù hợp với phê duyệt trước side effect. Confirmation khác với cancellation: confirmation quyết định có cho phép call chạy hay không; cancellation yêu cầu dừng một run hoặc operation đang diễn ra.
+With Spring AI 2.1.0, Tool Call Confirmation is a mechanism to pause before a tool call executes and await a human decision. It fits pre-side-effect approval. Confirmation differs from cancellation: confirmation decides whether a call is permitted to run; cancellation asks to stop an in-progress run or operation.
 
-## Không dùng một transaction bao trùm toàn bộ tool loop
+## Never Wrap the Entire Tool Loop in One Transaction
 
-Một tool loop có thể kéo dài qua nhiều model call, nhiều callback và nhiều hệ thống. Không mở transaction database bao trùm toàn bộ loop:
+A tool loop can span multiple model calls, callbacks, and external systems. Never open a database transaction spanning the entire loop:
 
-- Model provider có thể mất nhiều giây hoặc timeout.
-- Tool có thể gọi dịch vụ ngoài không tham gia transaction.
-- Một tool result có thể cần được gửi lại model trước khi biết bước tiếp theo.
-- Người dùng có thể hủy hoặc cần phê duyệt giữa các iteration.
-- Transaction dài giữ connection/lock và làm tăng nguy cơ deadlock.
+- The model provider may take many seconds or time out.
+- Tools may call external services that do not participate in the transaction.
+- A tool result may need to go back to the model before the next step is known.
+- The user may cancel or need to approve between iterations.
+- Long transactions hold connections/locks and heighten deadlock risk.
 
-Hãy dùng transaction ngắn cho từng thay đổi dữ liệu cục bộ. Ghi trạng thái workflow bền vững giữa các bước. Nếu nhiều dịch vụ cần phối hợp, dùng saga/outbox và compensation thay vì cố giả lập một transaction phân tán.
+Use short transactions for each local data change. Persist durable workflow state between steps. When multiple services must coordinate, use sagas/outboxes and compensation instead of trying to simulate a distributed transaction.
 
-## Trạng thái trả về cho người dùng
+## Status Returned to the User
 
-Khi nhận cancellation, hãy xác định điều gì đã thực sự xảy ra trước khi trả trạng thái:
+Upon receiving cancellation, determine what actually happened before returning status:
 
-| Trạng thái | Khi dùng | Thông điệp phù hợp |
+| Status | When used | Appropriate message |
 |---|---|---|
-| CANCELLED | Dừng trước khi có side effect hoặc mọi thay đổi chưa commit đã rollback. | “Yêu cầu đã được hủy.” |
-| CANCEL_REQUESTED | Đã nhận yêu cầu hủy nhưng tool đang chạy/chưa xác định kết quả. | “Đang dừng tác vụ và kiểm tra trạng thái.” |
-| COMPLETED_WITH_SIDE_EFFECTS | Tác động đã commit trước khi hủy đến. | “Thao tác đã hoàn tất trước khi yêu cầu hủy được xử lý.” |
-| COMPENSATION_PENDING | Đã commit và đang thực hiện bù trừ. | “Thao tác đã phát sinh; hệ thống đang xử lý yêu cầu hoàn tác.” |
-| COMPENSATED | Hành động bù trừ đã hoàn tất và được xác minh. | “Tác động đã được bù trừ.” |
-| COMPENSATION_FAILED | Bù trừ thất bại hoặc cần can thiệp. | “Không thể tự động hoàn tác; yêu cầu cần được hỗ trợ.” |
-| PARTIAL | Một số bước hoàn tất, một số bước chưa chạy hoặc thất bại. | Nêu rõ phần đã hoàn tất và phần còn lại. |
+| CANCELLED | Stopped before any side effect or all uncommitted changes rolled back. | "The request has been canceled." |
+| CANCEL_REQUESTED | Cancellation received, but a tool is running/outcome not yet determined. | "Stopping the task and checking status." |
+| COMPLETED_WITH_SIDE_EFFECTS | Effect committed before cancellation arrived. | "The operation completed before the cancellation request was processed." |
+| COMPENSATION_PENDING | Committed and compensation is underway. | "The operation has already occurred; the system is processing the reversal request." |
+| COMPENSATED | Compensating action completed and verified. | "The effect has been compensated." |
+| COMPENSATION_FAILED | Compensation failed or requires intervention. | "Cannot automatically undo; support assistance is required." |
+| PARTIAL | Some steps completed while others did not run or failed. | Clearly state completed parts and remaining parts. |
 
-Không thông báo “Đã hủy thanh toán” nếu mới chỉ gửi yêu cầu hủy tới payment provider. Chỉ xác nhận khi provider trả trạng thái void/refund phù hợp và ứng dụng đã lưu kết quả.
+Never display "Payment canceled" if you only sent a cancel request to the payment provider. Only confirm after the provider returns an appropriate void/refund status and the application has persisted the result.
 
-## Kiểm thử cancellation và side effect
+## Testing Cancellation and Side Effects
 
-Các test cần điều khiển thời điểm cancel bằng latch/barrier hoặc fake service thay vì dựa vào Thread.sleep() tùy ý.
+Tests should control cancellation timing using latches/barriers or fake services instead of relying on arbitrary Thread.sleep() calls.
 
-| Tình huống | Kết quả cần xác minh |
+| Scenario | Expected result to verify |
 |---|---|
-| Cancel trước khi model call bắt đầu | Không gửi request tới model. |
-| Cancel khi model đang stream text | Stream dừng và không khởi tạo iteration mới. |
-| Cancel khi partial tool arguments đang được stream | Callback không chạy vì chưa có tool call hoàn chỉnh. |
-| Cancel sau tool call hoàn chỉnh nhưng trước dispatch | Gate kiểm tra cancellation chặn callback. |
-| Cancel trong khi callback đang chạy | Callback dừng tại cancellation checkpoint nếu có thể; trạng thái operation phản ánh thực tế. |
-| Callback blocking không hợp tác với interruption | Run không báo đã dừng operation cho tới khi xác định được trạng thái. |
-| Cancel trước commit trong reactive transaction | Transaction rollback theo cấu hình và transaction manager thực tế. |
-| Cancel sau commit database | Không giả định rollback; chuyển sang policy giữ kết quả hoặc compensation. |
-| Cancel sau payment capture | Tra cứu provider và thực hiện void/refund nếu nghiệp vụ cho phép. |
-| Client disconnect nhưng job chạy nền | Subscriber detached; job tiếp tục theo policy. |
-| Người dùng bấm Hủy | Run nhận cancellation request có xác thực. |
-| Hai cancel request đồng thời | Chỉ một chuyển trạng thái hợp lệ; xử lý idempotent. |
-| Cancel race với commit | Atomic transition xác định bên thắng; không báo sai trạng thái. |
-| Retry sau khi response bị mất | Idempotency key ngăn side effect trùng. |
-| Compensation thất bại | Lưu COMPENSATION_FAILED và tạo cảnh báo/hàng đợi xử lý. |
-| Server restart giữa workflow | Run và operation được khôi phục từ durable state/outbox. |
+| Cancel before model call starts | No request sent to the model. |
+| Cancel while model streams text | Stream stops and no new iteration starts. |
+| Cancel while partial tool arguments stream | Callback does not run because no complete tool call exists. |
+| Cancel after complete tool call, before dispatch | Cancellation gate blocks the callback. |
+| Cancel while callback is running | Callback stops at cancellation checkpoint if possible; operation state reflects reality. |
+| Blocking callback ignores interruption | Run does not report operation stopped until state is determined. |
+| Cancel before commit in reactive transaction | Transaction rolls back per actual config and transaction manager. |
+| Cancel after database commit | Does not assume rollback; transitions to keep-result or compensation policy. |
+| Cancel after payment capture | Queries provider and executes void/refund if business rules allow. |
+| Client disconnects while job runs in background | Subscriber detached; job continues per policy. |
+| User clicks Cancel | Run receives an authenticated cancellation request. |
+| Two concurrent cancel requests | Only one valid state transition; idempotent handling. |
+| Cancel races with commit | Atomic transition determines winner; never misreports status. |
+| Retry after lost response | Idempotency key prevents duplicate side effects. |
+| Compensation fails | Persists COMPENSATION_FAILED and raises alert/processing queue item. |
+| Server restarts mid-workflow | Run and operations recover from durable state/outbox. |
 
-Nên kiểm thử cả cancellation signal của Reactor, explicit cancel API, timeout và disconnect. Chúng có thể cùng tạo cancellation ở pipeline nhưng phải được ghi nhận đúng nguồn để áp dụng chính sách phù hợp.
+Test Reactor cancellation signals, explicit cancel APIs, timeouts, and disconnects. They can all trigger pipeline cancellation, yet must be recorded with the proper source to apply the right policy.
 
-## Bài tập thực hành
+## Hands-On Exercise
 
-Xây dựng luồng tạo báo cáo có thể hủy:
+Build a cancellable report generation flow:
 
-1. Endpoint POST tạo report run và trả runId.
-2. Endpoint SSE chỉ theo dõi event của run; browser disconnect chỉ detach subscriber.
-3. Endpoint POST /reports/{runId}/cancel gửi cancellation request có xác thực.
-4. Tool tạo báo cáo nhận run ID từ ToolContext và kiểm tra cancellation giữa các bước.
-5. Trước khi lưu file cuối, tool dùng atomic state transition để kiểm tra cancellation.
-6. Nếu file chưa commit, dừng và dọn file tạm.
-7. Nếu file đã lưu, ghi operation COMMITTED; không trả CANCELLED giả.
-8. Nếu policy yêu cầu xóa báo cáo sau commit, tạo compensation job qua outbox.
-9. Thử ngắt SSE, bấm Hủy trước commit, bấm Hủy sau commit và restart worker.
-10. Thử gửi lại cùng command với idempotency key để xác minh không tạo báo cáo trùng.
+1. POST endpoint creates a report run and returns runId.
+2. SSE endpoint only observes events for the run; browser disconnect only detaches the subscriber.
+3. POST /reports/{runId}/cancel endpoint submits an authenticated cancellation request.
+4. Report generation tool receives run ID from ToolContext and checks cancellation between steps.
+5. Before saving the final file, the tool uses an atomic state transition to check cancellation.
+6. If the file has not committed, stop and clean up temporary files.
+7. If the file has already been saved, record operation COMMITTED; do not return a fake CANCELLED.
+8. If policy requires deleting the report post-commit, create a compensation job via the outbox.
+9. Test disconnecting SSE, clicking Cancel before commit, clicking Cancel after commit, and restarting the worker.
+10. Resend the same command with the idempotency key to verify no duplicate report is created.
 
-Bạn hoàn thành khi có thể trả lời chính xác: subscription đã hủy chưa, run có nhận cancel request không, tool nào đã bắt đầu, operation nào đã commit và compensation nào còn đang chờ.
+You are done when you can accurately answer: whether the subscription was canceled, whether the run received a cancel request, which tools started, which operations committed, and which compensations remain pending.
 
-## Danh sách kiểm tra trước khi triển khai
+## Pre-Implementation Checklist
 
-- [ ] Tách trạng thái subscription, run và từng tool operation.
-- [ ] Phân biệt browser disconnect với explicit business cancellation.
-- [ ] Dùng doOnCancel/doFinally để quan sát và cleanup nhẹ; không chạy compensation dài trong hook.
-- [ ] Kiểm tra cancellation trước model call và trước tool dispatch.
-- [ ] Truyền cancellation token tới công việc dài và kiểm tra ở các checkpoint an toàn.
-- [ ] Không giả định callback blocking hoặc remote service dừng ngay khi subscriber cancel.
-- [ ] Xác định commit boundary cho từng tool có side effect.
-- [ ] Chỉ dựa vào reactive transaction rollback khi thao tác thực sự nằm trong transaction đó và chưa commit.
-- [ ] Có idempotency key và operation ledger cho thao tác ghi.
-- [ ] Dùng saga/compensation khi cần đảo ngược side effect đã commit.
-- [ ] Lưu compensation request bền vững bằng outbox khi cần xử lý nền.
-- [ ] Có atomic transition để giải quyết race giữa cancel và commit.
-- [ ] Không retry lệnh ghi khi chưa đối soát trạng thái lần chạy trước.
-- [ ] Tách job dài khỏi vòng đời SSE và hỗ trợ resume/status lookup.
-- [ ] Trả trạng thái chính xác: CANCELLED, CANCEL_REQUESTED, COMPLETED_WITH_SIDE_EFFECTS, COMPENSATION_PENDING hoặc PARTIAL.
-- [ ] Có test cho disconnect, explicit cancel, timeout, partial tool call, commit race, duplicate request và restart.
+- [ ] Separated subscription, run, and individual tool operation states.
+- [ ] Distinguished browser disconnect from explicit business cancellation.
+- [ ] Used doOnCancel/doFinally for lightweight observation and cleanup; never run long compensation inside hooks.
+- [ ] Checked cancellation before model calls and before tool dispatch.
+- [ ] Passed cancellation tokens to long-running tasks and checked at safe checkpoints.
+- [ ] Did not assume blocking callbacks or remote services stop immediately on subscriber cancel.
+- [ ] Defined commit boundaries for each tool with side effects.
+- [ ] Relied on reactive transaction rollback only when operations truly live in that transaction and have not committed.
+- [ ] Implemented idempotency keys and an operation ledger for writes.
+- [ ] Used saga/compensation when committed side effects must be reversed.
+- [ ] Persisted compensation requests durably with an outbox for background handling.
+- [ ] Implemented atomic transitions to resolve races between cancel and commit.
+- [ ] Never retried write commands without reconciling prior execution state.
+- [ ] Decoupled long jobs from the SSE lifecycle and supported resume/status lookup.
+- [ ] Returned accurate statuses: CANCELLED, CANCEL_REQUESTED, COMPLETED_WITH_SIDE_EFFECTS, COMPENSATION_PENDING, or PARTIAL.
+- [ ] Wrote tests for disconnect, explicit cancel, timeout, partial tool calls, commit races, duplicate requests, and restarts.
 
-Hủy luồng chỉ dừng việc truyền dữ liệu. Hủy công việc cần cơ chế hợp tác ở tầng ứng dụng và tool. Với tác động đã commit, ứng dụng phải ghi nhận kết quả hoặc chạy một hành động bù trừ có thể kiểm chứng. Khi ba vòng đời này được quản lý riêng, người dùng nhận được trạng thái trung thực và hệ thống tránh lặp hoặc bỏ sót side effect.
+Stream cancellation only stops data transmission. Canceling work requires cooperative mechanisms at the application and tool layers. For committed effects, the application must either record the outcome or execute a verifiable compensating action. When these three lifecycles are managed separately, users receive truthful statuses and the system avoids duplicate or lost side effects.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring AI 2.1.0 – ToolCallingAdvisor và tool execution lifecycle](https://docs.spring.io/spring-ai/reference/api/tools/tool-calling-advisor.html)
-- [Spring AI 2.1.0 – Tool Calling và Tool Call Confirmation](https://docs.spring.io/spring-ai/reference/api/tools.html)
-- [Spring Framework – Programmatic Transaction Management và Cancel Signals](https://docs.spring.io/spring-framework/reference/data-access/transaction/programmatic.html)
+- [Spring AI 2.1.0 – ToolCallingAdvisor and tool execution lifecycle](https://docs.spring.io/spring-ai/reference/api/tools/tool-calling-advisor.html)
+- [Spring AI 2.1.0 – Tool Calling and Tool Call Confirmation](https://docs.spring.io/spring-ai/reference/api/tools.html)
+- [Spring Framework – Programmatic Transaction Management and Cancel Signals](https://docs.spring.io/spring-framework/reference/data-access/transaction/programmatic.html)
 - [Spring Framework 6.2 – Reactive Transaction Cancel Signals](https://docs.spring.io/spring-framework/reference/6.2/data-access/transaction/programmatic.html)
-- [Project Reactor – Mono doOnCancel và doFinally](https://projectreactor.io/docs/core/release/api/reactor/core/publisher/Mono.html)
+- [Project Reactor – Mono doOnCancel and doFinally](https://projectreactor.io/docs/core/release/api/reactor/core/publisher/Mono.html)

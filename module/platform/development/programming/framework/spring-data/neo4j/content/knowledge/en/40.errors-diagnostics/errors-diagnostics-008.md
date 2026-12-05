@@ -1,51 +1,51 @@
-# Save tạo node trùng hoặc xóa liên kết ngoài dự kiến
+# Save Creating Duplicate Nodes or Unexpectedly Deleting Links
 
-Trong Spring Data Neo4j (SDN), `save(entity)` lưu entity cùng phần graph được mô hình hóa qua các relationship của entity đó. Đây không phải lúc nào cũng là thao tác cập nhật một vài property độc lập. SDN cần xác định node là mới hay đã tồn tại, sau đó đồng bộ các relationship được khai báo trong object với graph.
+In Spring Data Neo4j (SDN), `save(entity)` persists an entity along with the subgraph modeled via its relationships. It is not always an isolated patch of a few properties. SDN must determine whether a node is new or existing, and then synchronize the relationships declared on the object with the graph.
 
-Hai nhóm lỗi thường gặp xuất phát từ hai quyết định khác nhau:
+Two common failure categories stem from two different decisions:
 
-- **Node bị tạo trùng:** SDN không nhận ra object là entity đã tồn tại, thường do cách khai báo hoặc quản lý identity chưa đúng.
-- **Relationship bị xóa:** object đem đi save chỉ chứa một phần các relationship hiện có, nên trạng thái object bị hiểu là trạng thái đầy đủ cần ghi xuống graph.
+- **Duplicate nodes created:** SDN does not recognize the object as an existing entity, typically because identity declaration or management is wrong.
+- **Relationships deleted:** The object passed to save holds only a subset of existing relationships, so the object's state is treated as the complete state to write to the graph.
 
-Muốn chẩn đoán đúng, cần kiểm tra cả identity của node lẫn mức độ đầy đủ của graph được ánh xạ vào object.
+To diagnose accurately, check both node identity and the completeness of the graph mapped into the object.
 
-## 1. Hiểu đúng thao tác save của SDN
+## 1. Understanding SDN's Save Operation
 
-Một node được quản lý cần có identity để SDN liên kết instance Java với node trong Neo4j. Với entity đã tồn tại, SDN cập nhật property và xử lý những relationship được khai báo trong domain model.
+A managed node needs an identity so SDN can link the Java instance to a node in Neo4j. For an existing entity, SDN updates properties and processes the relationships declared in the domain model.
 
-Với một relationship được quản lý, quy trình save về cơ bản là:
+For a managed relationship, the save process essentially follows these steps:
 
-1. Xác định node gốc là mới hay đã tồn tại.
-2. Nếu node đã tồn tại, xóa các relationship thuộc loại được quản lý ở điểm đó để đồng bộ lại.
-3. Lưu hoặc xác định các node đích được tham chiếu.
-4. Tạo lại các relationship được biểu diễn trong object.
-5. Tiếp tục xử lý các relationship được khai báo ở các entity liên quan trong graph được lưu.
+1. Determine whether the root node is new or already exists.
+2. If the node exists, remove existing relationships of the managed type at that point to resynchronize.
+3. Save or resolve referenced target nodes.
+4. Recreate the relationships represented on the object.
+5. Continue processing relationships declared on related entities in the saved graph.
 
-Ví dụ, entity `Movie` khai báo relationship `ACTED_IN` đến các `Actor`. Khi save một `Movie` đã tồn tại, SDN có thể xóa các relationship `ACTED_IN` hiện tại của node phim rồi tạo lại các relationship có trong collection `actors` của object.
+For example, a `Movie` entity declares an `ACTED_IN` relationship to `Actor` nodes. When saving an existing `Movie`, SDN may delete the movie node's existing `ACTED_IN` relationships and recreate the relationships present in the object's `actors` collection.
 
 ```mermaid
 flowchart TD
-    A["movieRepository.save(movie)"] --> B["SDN xác định identity"]
-    B --> C["Entity đã tồn tại?"]
-    C -->|Chưa| D["Tạo node"]
-    C -->|Rồi| E["Cập nhật node"]
-    D --> F["Xử lý relationship đã khai báo"]
-    E --> G["Đồng bộ relationship theo object"]
-    G --> H["Xóa relationship thuộc loại được quản lý"]
-    H --> I["Tạo lại relationship có trong object"]
-    F --> J["Graph sau save"]
+    A["movieRepository.save(movie)"] --> B["SDN determines identity"]
+    B --> C["Entity already exists?"]
+    C -->|No| D["Create node"]
+    C -->|Yes| E["Update node"]
+    D --> F["Process declared relationships"]
+    E --> G["Synchronize relationships from object"]
+    G --> H["Delete relationships of managed type"]
+    H --> I["Recreate relationships present in object"]
+    F --> J["Graph after save"]
     I --> J
 ```
 
-Đây là lý do SDN khuyến nghị tránh load, thao tác rồi save các subgraph không đầy đủ: các relationship không có trong object có thể bị loại khỏi graph.
+This is why SDN recommends avoiding loading, modifying, and saving incomplete subgraphs: relationships absent from the object can be removed from the graph.
 
-`save` không có nghĩa là xóa node đích. Trong tình huống này, SDN thường xóa relationship rồi tạo lại các relationship được mô hình hóa; các node `Actor` vẫn có thể tồn tại độc lập trong graph.
+`save` does not mean deleting target nodes. In this situation, SDN typically deletes relationships and recreates modeled relationships; `Actor` nodes can still exist independently in the graph.
 
-## 2. Nguyên nhân node bị tạo trùng
+## 2. Causes of Duplicate Node Creation
 
-### 2.1. Gán business ID nhưng không khai báo @Version
+### 2.1. Assigning a Business ID Without Declaring @Version
 
-Một business ID thường được gán ngay khi tạo object:
+A business ID is usually assigned right when constructing the object:
 
 ```java
 @Node("Movie")
@@ -63,20 +63,20 @@ public class Movie {
 }
 ```
 
-Vấn đề là `externalId` đã có giá trị trước khi SDN xử lý entity. Chỉ nhìn vào ID này, SDN không thể biết object vừa được tạo trong ứng dụng hay được load từ database. Theo hướng dẫn của SDN, với business ID được gán sẵn, SDN xem entity là mới nếu không có trường `@Version` để phân biệt trạng thái.
+The problem is that `externalId` already has a value before SDN processes the entity. Looking solely at this ID, SDN cannot tell whether the object was just instantiated in the application or loaded from the database. Per SDN guidance, with a pre-assigned business ID, SDN treats the entity as new if there is no `@Version` field to distinguish state.
 
-Vì vậy, mỗi lần gọi `save` với object mới có cùng `externalId`, ứng dụng có thể tạo thêm node:
+Therefore, each call to `save` with a new object carrying the same `externalId` can create another node:
 
 ```java
 movieRepository.save(new Movie("movie-42", "Graph Journey"));
 movieRepository.save(new Movie("movie-42", "Graph Journey - Updated"));
 ```
 
-Đây không phải một upsert theo business ID mà ứng dụng có thể mặc định kỳ vọng. Cần cấu hình identity detection đúng với chiến lược ID đang dùng.
+This is not an upsert by business ID as the application might assume by default. Identity detection must be configured to match the ID strategy in use.
 
-### 2.2. Dùng @Version cho business ID
+### 2.2. Using @Version for Business IDs
 
-Với business ID được gán từ ứng dụng, thêm trường `@Version`:
+With an application-assigned business ID, add a `@Version` field:
 
 ```java
 import org.springframework.data.annotation.Version;
@@ -113,17 +113,17 @@ public class Movie {
 }
 ```
 
-`@Version` giúp SDN phân biệt entity mới và entity đã được lưu; đồng thời hỗ trợ optimistic locking:
+`@Version` lets SDN distinguish new entities from previously saved entities while also enabling optimistic locking:
 
-- Khi tạo mới, SDN khởi tạo version.
-- Khi cập nhật thành công, version được tăng tự động.
-- Nếu một object cũ cố cập nhật entity đã bị transaction khác thay đổi, SDN có thể ném `OptimisticLockingFailureException`.
+- On creation, SDN initializes version.
+- On successful update, version increments automatically.
+- If a stale object attempts to update an entity already modified by another transaction, SDN may throw `OptimisticLockingFailureException`.
 
-Không tự gán hoặc tăng `version`. Khi gặp optimistic locking failure, hãy load lại entity với version hiện tại, áp dụng lại thay đổi nghiệp vụ trên dữ liệu mới rồi retry theo chính sách của ứng dụng.
+Do not manually assign or increment `version`. When an optimistic locking failure occurs, reload the entity with its current version, reapply business changes on top of the fresh data, and retry according to application policy.
 
-### 2.3. Dùng ID được sinh tự động
+### 2.3. Using Auto-Generated IDs
 
-Nếu không cần business ID làm identity của entity, có thể dùng ID được SDN sinh:
+If a business ID is not needed as entity identity, you can use an SDN-generated ID:
 
 ```java
 @Node("Movie")
@@ -145,35 +145,35 @@ public class Movie {
 }
 ```
 
-Với `Long` và `@GeneratedValue`, SDN ánh xạ Neo4j internal ID. Một object mới có ID chưa được gán; sau save, entity trả về mang ID để các lần cập nhật tiếp theo có thể nhận diện đúng node.
+With `Long` and `@GeneratedValue`, SDN maps Neo4j's internal ID. A new object has an unassigned ID; after save, the returned entity carries the ID so subsequent updates recognize the right node.
 
-Hãy giữ instance được trả về từ `save`, đặc biệt khi domain object bất biến hoặc ID được gán thông qua quá trình mapping:
+Retain the instance returned by `save`, especially when domain objects are immutable or IDs are populated during mapping:
 
 ```java
 Movie movie = new Movie("Graph Journey");
 movie = movieRepository.save(movie);
 
-// Giữ movie đã được lưu và có identity.
+// Keep the saved movie with its identity.
 movie.setTitle("Graph Journey - Updated");
 movieRepository.save(movie);
 ```
 
-Nếu ứng dụng bỏ kết quả save rồi liên tục tạo object mới với ID rỗng, SDN không có identity cũ để cập nhật. Mỗi object mới có thể tạo thêm node.
+If the application discards the save result and keeps creating new objects with empty IDs, SDN has no prior identity to update. Each new object can create another node.
 
-`@GeneratedValue` cũng hỗ trợ generator tùy chỉnh, chẳng hạn UUID string generator. Không tự điền một giá trị vào field vốn được cấu hình là generated ID.
+`@GeneratedValue` also supports custom generators, such as a UUID string generator. Do not manually populate a value into a field configured as a generated ID.
 
-### 2.4. Kiểm tra nhầm field identity
+### 2.4. Checking Identity Field Mistakes
 
-Các trường hợp sau có thể làm SDN không xác định đúng node:
+The following cases can prevent SDN from identifying the right node:
 
-- Field định danh chưa có `@Id`.
-- `@Id` được đặt nhầm trên property có thể thay đổi như tên hiển thị.
-- Một field business ID được gán sẵn nhưng thiếu `@Version`.
-- Ứng dụng tạo object mới sau mỗi lần đọc/cập nhật và không mang identity đã lưu.
-- `@GeneratedValue` bị dùng đồng thời với việc tự gán ID.
-- Nhiều loại entity dùng chung label và có chiến lược ID không thống nhất.
+- The identifier field lacks `@Id`.
+- `@Id` is mistakenly placed on a mutable property like display name.
+- A pre-assigned business ID field lacks `@Version`.
+- The application creates new objects after each read/update without carrying over the persisted identity.
+- `@GeneratedValue` is combined with manually assigned IDs.
+- Multiple entity types share a label with inconsistent ID strategies.
 
-Kiểm tra label và ID thực tế bằng Cypher:
+Check actual labels and IDs using Cypher:
 
 ```cypher
 MATCH (m:Movie {externalId: $externalId})
@@ -181,11 +181,11 @@ RETURN count(m) AS matches,
        collect(elementId(m)) AS nodeIds;
 ```
 
-Nếu `matches` lớn hơn một, dữ liệu đã có nhiều node dùng cùng business ID. Hãy xử lý dữ liệu trùng và thêm uniqueness constraint để ngăn việc tái diễn.
+If `matches` is greater than one, the data already has multiple nodes sharing the same business ID. Clean up duplicate data and add a uniqueness constraint to prevent recurrence.
 
-### 2.5. Bảo vệ business ID bằng uniqueness constraint
+### 2.5. Protecting Business IDs with Uniqueness Constraints
 
-`@Id` trong mapping không tự thay thế việc quản lý constraint trong database. Với business ID, nên tạo uniqueness constraint:
+`@Id` in mapping does not replace constraint management in the database. For business IDs, create a uniqueness constraint:
 
 ```cypher
 CREATE CONSTRAINT movie_external_id_unique IF NOT EXISTS
@@ -193,15 +193,15 @@ FOR (m:Movie)
 REQUIRE m.externalId IS UNIQUE;
 ```
 
-Constraint là lớp bảo vệ dữ liệu khi nhiều request hoặc instance cùng tạo một business ID. Nó không thay thế `@Version`: constraint ngăn hai node trùng key, còn `@Version` giúp SDN phân biệt entity mới/đã tồn tại và phát hiện cập nhật cạnh tranh.
+Constraints act as a data safeguard when multiple requests or instances attempt to create the same business ID concurrently. They do not replace `@Version`: constraints prevent two nodes with duplicate keys, while `@Version` helps SDN distinguish new/existing entities and detect concurrent updates.
 
-Trước khi tạo constraint trên dữ liệu đang có, cần tìm và xử lý các node trùng key; nếu còn dữ liệu vi phạm, Neo4j sẽ không tạo được constraint.
+Before creating a constraint on existing data, find and resolve nodes with duplicate keys; if violating data remains, Neo4j will reject constraint creation.
 
-## 3. Nguyên nhân relationship bị xóa ngoài dự kiến
+## 3. Causes of Unexpected Relationship Deletion
 
-### 3.1. Save một object chỉ chứa một phần relationship
+### 3.1. Saving an Object Containing Only Partial Relationships
 
-Giả sử graph có:
+Suppose the graph contains:
 
 ```text
 (Movie)-[:ACTED_IN]->(Actor A)
@@ -226,12 +226,12 @@ public class Movie {
 }
 ```
 
-Nếu ứng dụng load một `Movie` chỉ với Actor A và B, hoặc tự tạo object chỉ chứa A và B, rồi gọi `save`, SDN có thể hiểu rằng danh sách đó là trạng thái relationship đầy đủ cần ghi. Relationship tới Actor C không có trong object nên có thể bị xóa.
+If the application loads a `Movie` with only Actor A and B, or constructs an object containing only A and B, and then calls `save`, SDN may treat that list as the complete relationship state to persist. The relationship to Actor C is absent from the object and can be deleted.
 
-Một trường hợp dễ gặp là lấy entity từ API request:
+A common case is building/updating an entity from an API request:
 
 ```java
-// Mapper tạo một Movie mới từ payload chỉ chứa actor đang hiển thị.
+// Mapper creates a new Movie from a payload containing only currently displayed actors.
 Movie movie = movieRepository
         .findByExternalId(request.movieId())
         .orElseThrow();
@@ -241,32 +241,32 @@ movie.setActors(request.actorsFromRequest());
 movieRepository.save(movie);
 ```
 
-Ví dụ giả định entity có các setter tương ứng. Dù entity được load đầy đủ từ database, dòng `setActors` vẫn thay collection hiện tại bằng danh sách từ request. Nếu request chỉ gửi các actor đang hiển thị trên màn hình, collection mới không phản ánh đầy đủ relationship trong database và lần save có thể xóa các liên kết còn lại.
+This example assumes the entity has the corresponding setters. Even when the entity was loaded completely from the database, `setActors` replaces the existing collection with the list from the request. If the request only sent actors currently displayed on screen, the new collection no longer reflects all relationships in the database, and saving can wipe out the remaining links.
 
-### 3.2. Collection null hoặc rỗng không có nghĩa là “không cập nhật”
+### 3.2. A Null or Empty Collection Does Not Mean "Do Not Update"
 
-Trong một object mới dựng từ request:
+In a newly constructed object from a request:
 
-- `actors == null` có thể biểu diễn field không được gửi lên.
-- `actors.isEmpty()` có thể biểu diễn người dùng chủ động xóa tất cả actor.
+- `actors == null` might mean the field was not submitted.
+- `actors.isEmpty()` might mean the user intentionally cleared all actors.
 
-Hai ý nghĩa này khác nhau về nghiệp vụ, nhưng không nên giả định SDN tự hiểu `null` là “bỏ qua field”. Nếu entity được save với relationship collection rỗng hoặc thiếu dữ liệu, các relationship được quản lý có thể bị loại bỏ khi đồng bộ.
+These two business meanings differ, but do not assume SDN automatically treats `null` as "skip field". When an entity is saved with an empty or missing relationship collection, managed relationships may be removed during synchronization.
 
-Hãy phân biệt rõ ba trạng thái ở tầng API/service:
+Explicitly distinguish three states at the API/service layer:
 
-| Trạng thái đầu vào | Ý nghĩa nghiệp vụ | Cách xử lý |
+| Input state | Business meaning | Handling |
 |---|---|---|
-| Field không được gửi | Không yêu cầu thay đổi relationship | Không đưa field này vào thao tác save |
-| Collection rỗng có chủ đích | Xóa toàn bộ relationship loại đó | Thực hiện lệnh xóa rõ ràng |
-| Collection có phần tử | Thay thế hoặc cập nhật theo danh sách được xác định | Load trạng thái cần thiết rồi áp dụng thay đổi |
+| Field not supplied | No relationship changes requested | Omit this field from the save operation |
+| Intentionally empty collection | Remove all relationships of that type | Execute an explicit delete operation |
+| Collection has elements | Replace or update to the specified list | Load necessary state then apply changes |
 
-Đừng dùng một collection rỗng để biểu diễn đồng thời “không biết dữ liệu” và “xóa hết liên kết”.
+Do not use an empty collection to represent both "unknown/omitted data" and "delete all links".
 
-### 3.3. Load subgraph không đầy đủ rồi save lại
+### 3.3. Loading an Incomplete Subgraph and Saving It Back
 
-SDN xây dựng query dựa trên graph được khai báo trong domain model. Query tùy chỉnh hoặc projection có thể chỉ trả một phần property/relationship. Nếu lấy kết quả đó, chuyển thành entity rồi save như thể nó là aggregate đầy đủ, relationship không được load có thể bị hiểu là đã bị loại bỏ.
+SDN builds queries based on the graph declared in the domain model. Custom queries or projections may return only a subset of properties/relationships. Taking that result, treating it as an entity, and saving it as if it were the complete aggregate can cause unloaded relationships to be interpreted as removed.
 
-Ví dụ, một custom query chỉ trả node:
+For example, a custom query returning only the node:
 
 ```java
 @Query("""
@@ -276,21 +276,21 @@ Ví dụ, một custom query chỉ trả node:
 Optional<Movie> findNodeOnly(String id);
 ```
 
-Nếu mapping không trả các relationship mà entity khai báo, không nên mặc định object kết quả có đầy đủ `actors`. Không lấy entity này làm nguồn cho một thao tác save toàn graph nếu nghiệp vụ cần giữ các liên kết chưa được tải.
+If the query does not return the relationships declared on the entity, do not assume the resulting object has complete `actors`. Do not use this entity as the source for a full-graph save if business rules require preserving unloaded links.
 
-Tương tự, không save entity được ghép từ nhiều nguồn hoặc DTO mà không xác định rõ property/relationship nào là đầy đủ và được phép thay đổi.
+Similarly, do not save an entity assembled from multiple sources or DTOs without clearly establishing which properties/relationships are complete and permitted to change.
 
-### 3.4. Relationship hai chiều làm graph được tải rộng hơn dự kiến
+### 3.4. Bidirectional Relationships Loading a Broader Graph Than Intended
 
-Nếu cùng một relationship được khai báo ở cả hai đầu entity, SDN có thể truy vấn sâu hơn: từ `Movie` sang `Actor`, rồi từ `Actor` sang các `Movie` khác. Điều này làm graph được load rộng và khiến save một object có thể tác động đến nhiều relationship hơn dự kiến.
+If the same relationship is declared on both entity ends, SDN may query deeper: from `Movie` to `Actor`, and from `Actor` to other `Movie` nodes. This widens the loaded graph and means saving one object can affect more relationships than expected.
 
-Chỉ khai báo relationship ở phía aggregate thực sự sở hữu thao tác ghi nếu use case cho phép. Nếu cần truy vấn từ đầu còn lại, có thể dùng query/projection riêng thay vì khai báo mọi quan hệ hai chiều chỉ để tiện đọc.
+Declare relationships only on the aggregate side that truly owns writes whenever the use case allows. If you need to query from the opposite end, use a dedicated query or projection rather than making every relationship bidirectional just for read convenience.
 
-## 4. Cách cập nhật an toàn khi cần giữ relationship
+## 4. Safe Update Patterns When Relationships Must Be Preserved
 
-### 4.1. Load aggregate đầy đủ, thay đổi rồi save
+### 4.1. Load the Full Aggregate, Modify, and Save
 
-Đây là lựa chọn phù hợp khi nghiệp vụ thực sự cập nhật entity cùng các relationship mà entity quản lý:
+This fits when the business operation legitimately updates the entity alongside the relationships it manages:
 
 ```java
 @Service
@@ -314,13 +314,13 @@ public class MovieService {
 }
 ```
 
-Repository đọc entity theo cách SDN có thể hydrate graph được mô hình hóa. Service chỉ thay đổi title; collection actor được giữ nguyên từ object đã load.
+The repository loads the entity in a way that lets SDN hydrate the modeled graph. The service only updates `title`; the `actors` collection stays intact from the loaded object.
 
-Điều kiện quan trọng là query đọc phải trả đầy đủ relationship mà thao tác save sau đó sẽ quản lý. Nếu dùng query tùy chỉnh, hãy xác minh graph trả về có đủ association cần giữ.
+A key condition is that the read query must return all relationships that the subsequent save will manage. If using a custom query, verify the returned graph contains every association that must be preserved.
 
-### 4.2. Dùng @ReadOnlyProperty cho relationship chỉ cần đọc
+### 4.2. Using @ReadOnlyProperty for Read-Only Relationships
 
-Nếu một relationship cần được hydrate để hiển thị hoặc tính toán nhưng không được ghi qua entity đó, có thể đánh dấu `@ReadOnlyProperty`:
+If a relationship must be hydrated for display or calculation but never written through that entity, annotate it with `@ReadOnlyProperty`:
 
 ```java
 import org.springframework.data.annotation.ReadOnlyProperty;
@@ -340,13 +340,13 @@ public class Movie {
 }
 ```
 
-`@ReadOnlyProperty` cho phép đọc/hydrate field nhưng loại field đó khỏi thao tác ghi của mapping framework. Khi dùng trên relationship, lưu ý các entity trong collection đó sẽ không được persist từ field này nếu không được liên kết ở nơi khác.
+`@ReadOnlyProperty` allows reading/hydrating the field while excluding it from the mapping framework's write operations. When placed on a relationship, note that entities in that collection will not be persisted via this field unless linked elsewhere.
 
-Đây là lựa chọn phù hợp cho relationship được quản lý bởi một quy trình khác hoặc chỉ được dùng để đọc. Không dùng annotation này nếu service cần thêm/xóa actor thông qua `movieRepository.save(movie)`.
+This works well for relationships managed by another workflow or used strictly for reading. Do not use this annotation if the service needs to add/remove actors via `movieRepository.save(movie)`.
 
-### 4.3. Dùng projection làm mặt nạ cho save
+### 4.3. Using Projections as a Save Mask
 
-Nếu chỉ muốn cập nhật một số property hoặc relationship, SDN hỗ trợ projection làm giới hạn cho thao tác save. Ví dụ, projection chỉ cho phép ghi `title`:
+If you only want to update specific properties or relationships, SDN supports projections to scope save operations. For example, a projection permitting only `title` writes:
 
 ```java
 interface MovieTitleProjection {
@@ -354,22 +354,22 @@ interface MovieTitleProjection {
 }
 ```
 
-Sau đó dùng `Neo4jTemplate`:
+Then use `Neo4jTemplate`:
 
 ```java
 MovieTitleProjection saved =
         neo4jTemplate.saveAs(movie, MovieTitleProjection.class);
 ```
 
-Chỉ các field được projection khai báo mới tham gia thao tác save. Projection có thể giới hạn cả property và relationship.
+Only fields declared on the projection participate in the save operation. Projections can constrain both properties and relationships.
 
-Nếu projection có relationship, hãy bảo đảm đã load ít nhất tất cả dữ liệu cần ghi cho relationship đó. Projection không tự suy ra những association bị thiếu từ object.
+If the projection includes a relationship, ensure at least all data required to write that relationship has been loaded. Projections do not infer missing associations from the object.
 
-Không nên tiếp tục dùng object trả về từ một thao tác save bị giới hạn như thể nó là entity đầy đủ nếu nó chưa được hydrate toàn bộ. Nếu cần thao tác tiếp trên aggregate, hãy load lại bằng repository/query phù hợp.
+Do not continue using the object returned from a scoped save as if it were a fully hydrated entity if it was never fully loaded. If further aggregate operations are needed, reload it via the appropriate repository/query.
 
-### 4.4. Dùng Cypher cập nhật hẹp cho một property
+### 4.4. Using Narrow Cypher Updates for a Single Property
 
-Nếu use case chỉ thay đổi một property, có thể dùng Cypher trực tiếp để tránh đồng bộ toàn bộ object graph:
+If a use case only modifies one property, direct Cypher avoids synchronizing the whole object graph:
 
 ```java
 public void updateMovieTitle(String externalId, String title) {
@@ -383,18 +383,18 @@ public void updateMovieTitle(String externalId, String title) {
 }
 ```
 
-Lệnh này chỉ thay đổi property `title`; nó không yêu cầu SDN đồng bộ collection relationship trong một entity được dựng một phần.
+This statement changes only the `title` property; it does not require SDN to synchronize relationship collections inside a partially hydrated entity.
 
-Khi dùng Cypher trực tiếp:
+When using direct Cypher:
 
-- Bind tham số thay vì nối chuỗi dữ liệu vào query.
-- Đặt thao tác trong transaction phù hợp nếu cần kết hợp với các thay đổi khác.
-- Nếu entity dùng `@Version`, hãy quản lý optimistic locking nhất quán. Một câu Cypher tự viết không tự động thực hiện đầy đủ quy tắc version của `save`.
-- Không trộn một bản entity cũ trong bộ nhớ với kết quả Cypher vừa cập nhật rồi save lại mà không reload; dữ liệu cũ có thể ghi đè thay đổi mới.
+- Bind parameters rather than concatenating values into query strings.
+- Place the operation inside an appropriate transaction if combining with other changes.
+- If the entity uses `@Version`, manage optimistic locking consistently. A custom Cypher statement does not automatically enforce all `save` version rules.
+- Do not mix a stale in-memory entity instance with a newly executed Cypher update and then call `save` without reloading; stale data can overwrite the fresh change.
 
-## 5. Relationship có property cần identity riêng
+## 5. Relationships with Properties Need Their Own Identity
 
-Khi relationship có property nghiệp vụ như vai diễn, thời điểm tham gia hoặc trạng thái, hãy mô hình hóa bằng `@RelationshipProperties`:
+When a relationship carries business properties such as role, joined timestamp, or status, model it with `@RelationshipProperties`:
 
 ```java
 @RelationshipProperties
@@ -415,22 +415,22 @@ public class ActingCredit {
 }
 ```
 
-Trong entity:
+Inside the entity:
 
 ```java
 @Relationship(type = "ACTED_IN")
 private List<ActingCredit> credits = new ArrayList<>();
 ```
 
-Field `@RelationshipId` giữ internal identity của relationship. SDN dùng identity này để xác định relationship hiện có nào có thể được cập nhật an toàn, tránh ghi đè nhầm property của một relationship khác.
+The `@RelationshipId` field holds the internal identity of the relationship. SDN uses this identity to know which existing relationship can be safely updated, avoiding overwriting properties of another relationship by mistake.
 
-Nếu thiếu relationship ID trong class `@RelationshipProperties`, SDN có thể không khởi động được mapping. Ở các phiên bản SDN cũ hơn, tài liệu dùng `@Id @GeneratedValue` cho internal relationship ID; hãy theo đúng API của phiên bản dự án đang sử dụng.
+If a `@RelationshipProperties` class is missing a relationship ID, SDN may fail to initialize mapping. In older SDN versions, documentation used `@Id @GeneratedValue` for internal relationship IDs; follow the exact API of your project's version.
 
-Relationship ID không thay thế identity của node đầu/cuối và cũng không có nghĩa có thể save một collection relationship chưa đầy đủ. Vẫn cần truyền đúng graph mà nghiệp vụ muốn ghi.
+Relationship IDs do not replace start/end node identity, nor do they allow saving an incomplete relationship collection. You still must pass the complete graph the business operation intends to persist.
 
-## 6. Quy trình chẩn đoán node trùng
+## 6. Diagnostic Workflow for Duplicate Nodes
 
-### Bước 1: Kiểm tra số node theo business key
+### Step 1: Count Nodes by Business Key
 
 ```cypher
 MATCH (m:Movie {externalId: $externalId})
@@ -438,19 +438,19 @@ RETURN count(m) AS nodeCount,
        collect(elementId(m)) AS elementIds;
 ```
 
-Nếu `nodeCount` lớn hơn một, xác nhận có duplicate node theo business key.
+If `nodeCount` exceeds one, duplicate nodes exist for the business key.
 
-### Bước 2: Kiểm tra mapping identity
+### Step 2: Inspect Identity Mapping
 
-Xác minh:
+Verify:
 
-- Class có đúng `@Node` và label không?
-- Field `@Id` có đúng property định danh không?
-- Nếu dùng `@GeneratedValue`, ứng dụng có giữ instance đã save và identity được trả về không?
-- Nếu dùng business ID, đã khai báo `@Version` chưa?
-- Có code nào tạo object mới với cùng business ID cho mỗi lần cập nhật không?
+- Does the class have the proper `@Node` and label?
+- Is `@Id` on the right identifier property?
+- If using `@GeneratedValue`, does the application retain the saved instance and returned identity?
+- If using a business ID, is `@Version` declared?
+- Is any code creating new objects with the same business ID on every update?
 
-### Bước 3: Kiểm tra uniqueness constraint
+### Step 3: Check Uniqueness Constraints
 
 ```cypher
 SHOW CONSTRAINTS
@@ -459,15 +459,15 @@ RETURN name, type, labelsOrTypes, properties
 ORDER BY name;
 ```
 
-Xác nhận constraint đang bảo vệ đúng label và property business ID.
+Confirm the constraint protects the right label and business ID property.
 
-### Bước 4: Kiểm tra version
+### Step 4: Check Version
 
-Với entity có `@Version`, đọc version từ database và so sánh với object đang save. Nếu object cũ hơn, xử lý `OptimisticLockingFailureException` bằng cách reload và áp dụng lại thay đổi.
+For entities with `@Version`, read the version from the database and compare it with the object being saved. If the object is stale, handle `OptimisticLockingFailureException` by reloading and reapplying changes.
 
-## 7. Quy trình chẩn đoán relationship bị xóa
+## 7. Diagnostic Workflow for Deleted Relationships
 
-### Bước 1: Đếm relationship trước và sau save
+### Step 1: Count Relationships Before and After Save
 
 ```cypher
 MATCH (m:Movie {externalId: $externalId})
@@ -476,37 +476,37 @@ RETURN count(r) AS actingCredits,
        collect(a.externalId) AS actorIds;
 ```
 
-Chạy query trước và sau thao tác save để biết relationship nào biến mất.
+Run the query before and after saving to see which relationships disappeared.
 
-### Bước 2: Kiểm tra object ngay trước save
+### Step 2: Inspect the Object Immediately Before Save
 
-Log hoặc debug:
+Log or debug:
 
-- Root entity có đúng ID không?
-- Collection relationship là `null`, rỗng hay có phần tử?
-- Collection có đủ toàn bộ relationship cần giữ không?
-- Entity có được tạo từ request DTO hoặc custom query chỉ trả một phần graph không?
-- Có code nào replace collection bằng danh sách chỉ chứa phần tử đang hiển thị không?
+- Does the root entity have the right ID?
+- Is the relationship collection `null`, empty, or populated?
+- Does the collection contain all relationships that must be preserved?
+- Was the entity built from a request DTO or a custom query that returned only a partial graph?
+- Is any code replacing the collection with a list containing only currently displayed items?
 
-### Bước 3: Kiểm tra domain mapping
+### Step 3: Check Domain Mapping
 
-Đối chiếu:
+Cross-check:
 
-- `@Relationship` type và direction.
-- Relationship được khai báo ở một đầu hay cả hai đầu.
-- Có dùng `@ReadOnlyProperty` không?
-- Relationship có property riêng và `@RelationshipId` không?
-- Projection hoặc custom save có giới hạn field nào được ghi không?
+- `@Relationship` type and direction.
+- Whether the relationship is declared on one side or both sides.
+- Whether `@ReadOnlyProperty` is used.
+- Whether the relationship has properties and `@RelationshipId`.
+- Whether a projection or custom save restricts which fields are written.
 
-### Bước 4: Xem Cypher thực thi
+### Step 4: Inspect Executed Cypher
 
-Khi cần, bật query logging phù hợp với phiên bản Neo4j Driver/SDN hoặc xem query log ở database. Tìm các đoạn `DELETE` relationship theo type và các đoạn tạo lại relationship.
+When needed, enable query logging appropriate for your Neo4j Driver/SDN version or inspect database query logs. Look for `DELETE` relationship statements by type and relationship recreation statements.
 
-Không chỉ kiểm tra câu lệnh `DELETE`: hãy xem node bắt đầu, relationship type, direction và điều kiện match để xác định phạm vi thực tế.
+Do not inspect only the `DELETE` statement: look at the starting node, relationship type, direction, and match conditions to determine the actual scope.
 
-## 8. Kiểm thử để ngăn lỗi quay lại
+## 8. Testing to Prevent Regressions
 
-Một integration test nên kiểm tra cả identity và relationship:
+An integration test should verify both identity and relationships:
 
 ```java
 @DataNeo4jTest
@@ -558,65 +558,65 @@ class MovieSaveTest {
 }
 ```
 
-Test giả định fixture đã tạo một phim có `externalId` và các actor liên quan. Repository và entity trong dự án cần cung cấp finder, setter và mapping tương ứng.
+The test assumes a fixture has already created a movie with `externalId` and related actors. Your project's repository and entity must provide the corresponding finder, setter, and mapping.
 
-Nên bổ sung các trường hợp:
+Additional cases to cover:
 
-1. Save entity mới lần đầu và kiểm tra ID/version được gán.
-2. Save lại entity đã load và xác nhận node count không tăng.
-3. Cập nhật property nhưng giữ nguyên số lượng relationship.
-4. Cập nhật có chủ đích danh sách relationship và xác nhận đúng các liên kết bị thêm/xóa.
-5. Gửi request không có field relationship và xác nhận service không biến nó thành collection rỗng rồi save.
-6. Tạo hai transaction cập nhật cùng entity và xác nhận optimistic locking được xử lý đúng.
-7. Lưu relationship có property và xác nhận các property của relationship vẫn còn sau update.
+1. Save a new entity for the first time and verify assigned ID/version.
+2. Re-save a loaded entity and confirm node count does not grow.
+3. Update a property while keeping relationship count unchanged.
+4. Intentionally update the relationship list and verify the exact links added/removed.
+5. Submit a request omitting the relationship field and verify the service does not turn it into an empty collection and save.
+6. Run two concurrent transactions updating the same entity and verify optimistic locking is handled properly.
+7. Save a relationship with properties and verify relationship properties remain intact after updates.
 
-Dùng Neo4j thật hoặc Testcontainers cho các test này. Mock repository không thể xác minh cách SDN tạo Cypher và đồng bộ graph.
+Use real Neo4j or Testcontainers for these tests. Mocking repositories cannot verify how SDN generates Cypher and synchronizes the graph.
 
-## 9. Bảng lỗi và hướng xử lý
+## 9. Error and Resolution Table
 
-| Triệu chứng | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible cause | Resolution |
 |---|---|---|
-| Mỗi lần save tạo thêm node cùng business ID | Business ID được gán sẵn nhưng thiếu `@Version` | Thêm `@Version` và kiểm tra identity detection |
-| Mỗi request tạo object mới có ID rỗng | Không giữ identity của entity đã save | Dùng ID generated đúng cách và giữ kết quả save |
-| Node trùng key xuất hiện khi nhiều request đồng thời | Không có uniqueness constraint | Tạo constraint trên business key và xử lý conflict |
-| Save một phim làm mất actor không có trong request | Collection relationship chỉ chứa một phần dữ liệu | Load đầy đủ aggregate hoặc dùng thao tác cập nhật hẹp |
-| Save entity với collection rỗng làm mất tất cả liên kết | Empty collection bị hiểu là trạng thái cần ghi | Phân biệt “không cập nhật” với “xóa hết” |
-| Custom query load node nhưng không load relationship | Entity kết quả không phải aggregate đầy đủ | Không save lại toàn entity; dùng projection hoặc Cypher |
-| Save DTO được chuyển thành entity làm mất liên kết | DTO không mang đầy đủ graph state | Load entity trong service rồi áp dụng field được phép sửa |
-| Relationship có property bị mất hoặc ghi đè | Thiếu identity cho relationship properties hoặc collection không đầy đủ | Khai báo `@RelationshipId` và load đúng relationship |
-| Cập nhật bị `OptimisticLockingFailureException` | Object đang save có version cũ | Reload, áp dụng lại thay đổi và retry |
-| Save một entity làm thay đổi nhiều nhánh graph | Relationship được khai báo hai chiều hoặc cascade sâu | Thiết kế aggregate boundary và query/projection có chủ đích |
-| Relationship chỉ dùng để hiển thị nhưng bị ghi lại | Field read/write chưa được tách | Cân nhắc `@ReadOnlyProperty` |
+| Every save creates another node with the same business ID | Pre-assigned business ID lacks `@Version` | Add `@Version` and check identity detection |
+| Every request creates a new object with an empty ID | Not retaining identity of saved entity | Use generated IDs properly and retain save return value |
+| Duplicate-key nodes appear under concurrent requests | Missing uniqueness constraint | Create constraint on business key and handle conflicts |
+| Saving a movie drops actors omitted from request | Relationship collection contains partial data | Load full aggregate or use narrow updates |
+| Saving entity with empty collection deletes all links | Empty collection treated as target state | Distinguish "do not update" from "delete all" |
+| Custom query loads node without relationships | Resulting entity is not a complete aggregate | Do not re-save full entity; use projections or Cypher |
+| Saving DTO converted to entity loses links | DTO does not carry full graph state | Load entity in service then apply allowed fields |
+| Relationship with properties is lost or overwritten | Missing identity on relationship properties or incomplete collection | Declare `@RelationshipId` and load full relationships |
+| Update throws `OptimisticLockingFailureException` | Saved object has stale version | Reload, reapply changes, and retry |
+| Saving one entity alters multiple graph branches | Bidirectional relationships or deep cascade | Design aggregate boundaries and intentional queries/projections |
+| Read-only display relationship gets rewritten | Read/write fields not separated | Consider `@ReadOnlyProperty` |
 
-## 10. Checklist trước khi gọi save
+## 10. Pre-Save Checklist
 
-1. `@Id` đang đại diện cho internal/generated ID hay business ID?
-2. Nếu business ID được gán trước, entity đã có `@Version` chưa?
-3. Business ID đã được bảo vệ bằng uniqueness constraint chưa?
-4. Với generated ID, ứng dụng có giữ entity trả về từ `save` không?
-5. Entity đem save có phải object đầy đủ được load từ database không?
-6. Mọi relationship collection được SDN quản lý có chứa đủ dữ liệu cần giữ không?
-7. `null`, collection rỗng và “không cập nhật” có được phân biệt ở tầng nghiệp vụ không?
-8. Có thể dùng `@ReadOnlyProperty`, projection hoặc Cypher hẹp thay cho save toàn graph không?
-9. Relationship có property đã có `@RelationshipId` đúng phiên bản SDN chưa?
-10. Có test xác minh node count, relationship count và optimistic locking không?
+1. Does `@Id` represent an internal/generated ID or a business ID?
+2. If the business ID is pre-assigned, does the entity have `@Version`?
+3. Is the business ID guarded by a uniqueness constraint?
+4. For generated IDs, does the application retain the entity returned by `save`?
+5. Is the entity being saved a complete object loaded from the database?
+6. Does every SDN-managed relationship collection hold all data that must be preserved?
+7. Are `null`, empty collections, and "do not update" distinguished at the business layer?
+8. Can `@ReadOnlyProperty`, projections, or narrow Cypher replace a full-graph save?
+9. Do relationships with properties have `@RelationshipId` matching the SDN version?
+10. Are there tests verifying node counts, relationship counts, and optimistic locking?
 
-## 11. Tự kiểm tra
+## 11. Self-Check
 
-1. Vì sao `save(entity)` trong SDN không nên được hiểu như một lệnh patch vài property?
-2. Vì sao business ID được gán sẵn có thể khiến SDN xem entity là mới nếu thiếu `@Version`?
-3. `@Version` vừa hỗ trợ identity detection vừa bảo vệ cập nhật đồng thời như thế nào?
-4. Vì sao nên giữ instance được trả về từ `repository.save()` khi dùng generated ID?
-5. SDN xử lý relationship đã tồn tại và relationship có trong object như thế nào khi save entity?
-6. Vì sao collection rỗng và field không được gửi từ API cần có ý nghĩa nghiệp vụ riêng?
-7. Khi nào nên đánh dấu relationship bằng `@ReadOnlyProperty`?
-8. Projection có thể giới hạn phạm vi save như thế nào?
-9. Vì sao `@RelationshipId` quan trọng với `@RelationshipProperties`?
-10. Khi nào nên dùng Cypher cập nhật một property thay cho `save(entity)`?
+1. Why should `save(entity)` in SDN not be treated like a partial-property patch command?
+2. Why can a pre-assigned business ID cause SDN to treat an entity as new when `@Version` is missing?
+3. How does `@Version` support both identity detection and concurrent update protection?
+4. Why should you retain the instance returned by `repository.save()` when using generated IDs?
+5. How does SDN handle existing relationships vs. relationships present on the object when saving an entity?
+6. Why must an empty collection and an omitted API field carry distinct business meanings?
+7. When should a relationship be annotated with `@ReadOnlyProperty`?
+8. How can projections constrain the scope of a save?
+9. Why is `@RelationshipId` important for `@RelationshipProperties`?
+10. When should you use Cypher to update a single property instead of `save(entity)`?
 
-Khi identity được khai báo đúng và object đem save phản ánh đúng graph cần quản lý, SDN có thể cập nhật node và relationship một cách dự đoán được. Nếu use case chỉ thay đổi một phần dữ liệu, hãy giới hạn rõ phạm vi ghi bằng projection, `@ReadOnlyProperty` hoặc Cypher thay vì đưa một subgraph chưa đầy đủ vào thao tác save toàn entity.
+When identity is properly declared and the saved object accurately reflects the managed graph, SDN updates nodes and relationships predictably. If a use case only modifies a slice of data, explicitly bound the write scope using projections, `@ReadOnlyProperty`, or Cypher instead of passing an incomplete subgraph into a full-entity save.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Data Neo4j — Query creation and save behavior](https://docs.spring.io/spring-data/neo4j/reference/7.5/appendix/query-creation.html)
 - [Spring Data Neo4j — Metadata-based Mapping](https://docs.spring.io/spring-data/neo4j/reference/8.0/object-mapping/metadata-based-mapping.html)

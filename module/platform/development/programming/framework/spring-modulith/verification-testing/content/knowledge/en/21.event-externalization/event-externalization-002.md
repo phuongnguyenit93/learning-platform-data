@@ -1,74 +1,74 @@
-# Chọn event được gửi ra ngoài module
+# Selecting events to externalize outside a module
 
-Không phải mọi sự kiện được phát trong một ứng dụng Spring Modulith đều cần xuất ra message broker. Ví dụ, khi đơn hàng được chấp nhận, `orders` có thể phát `OrderAccepted` để dịch vụ ngoài ứng dụng nhận và cập nhật báo cáo. Nhưng khi người dùng sửa một bản nháp, event `OrderDraftEdited` có thể chỉ phục vụ cập nhật cache hoặc giao diện nội bộ. Nếu externalize cả hai mà không có tiêu chí, các hệ thống ngoài sẽ phụ thuộc vào chi tiết triển khai không ổn định, nhận quá nhiều thông điệp và có nguy cơ tiếp cận dữ liệu không cần thiết.
+Not every event published inside a Spring Modulith application needs to be emitted to a message broker. For example, when an order is accepted, `orders` may publish `OrderAccepted` so an out-of-process service can receive it and update reports. Yet when a user edits a draft, `OrderDraftEdited` may only serve internal cache or UI updates. If both are externalized without criteria, external systems will couple to unstable implementation details, receive too many messages, and risk accessing unnecessary data.
 
-**Chọn event được gửi ra ngoài module** là quyết định về **hợp đồng tích hợp và ranh giới công bố**, không chỉ là thêm một annotation. Trong chương **Externalization** của học phần `SPRING_MODULITH_VERIFICATION_TESTING`, ta phải biết phân biệt event nội bộ và event dành cho hệ thống ngoài, đặt quy tắc lựa chọn có thể kiểm chứng, rồi dùng `ApplicationModules.verify()`, `@ApplicationModuleTest`, kiểm thử giao dịch/cơ sở dữ liệu/broker và quality gate CI để phát hiện hồi quy.
+**Selecting events to externalize outside a module** is a decision about **integration contracts and publication boundaries**, not merely adding an annotation. In the **Externalization** chapter of the `SPRING_MODULITH_VERIFICATION_TESTING` module, we must distinguish internal events from events meant for external systems, establish verifiable selection rules, and then use `ApplicationModules.verify()`, `@ApplicationModuleTest`, transaction/database/broker tests, and CI quality gates to catch regressions.
 
-## 1. “Ra ngoài module” có hai cấp độ khác nhau
+## 1. "Outside the module" has two different levels
 
-Một application module trong Spring Modulith thường là một phần của **cùng ứng dụng Java**. Vì vậy phải tách rõ:
+An application module in Spring Modulith is usually part of the **same Java application**. Therefore, clearly separate:
 
-1. **Event đi từ module A sang module B trong cùng JVM:** A phát Spring application event; B có thể lắng nghe bằng `@EventListener`, `@TransactionalEventListener` hoặc cơ chế lắng nghe phù hợp. Đây là **giao tiếp liên module nội bộ**.
-2. **Event được externalize ra khỏi ứng dụng:** Spring Modulith chọn một số event để chuyển tới Kafka, AMQP/RabbitMQ, JMS hoặc transport ngoài ứng dụng thông qua adapter và cấu hình thích hợp. Đây là **hợp đồng với hệ thống ngoài**.
+1. **Events going from module A to module B within the same JVM:** A publishes a Spring application event; B can listen using `@EventListener`, `@TransactionalEventListener`, or an appropriate listener mechanism. This is **internal inter-module communication**.
+2. **Events externalized out of the application:** Spring Modulith selects certain events to forward to Kafka, AMQP/RabbitMQ, JMS, or an external transport via an adapter and suitable configuration. This is a **contract with external systems**.
 
 ```mermaid
 flowchart LR
     O["orders<br/>publish OrderAccepted"] --> E["Spring application event"]
-    E --> I["Listener của module khác<br/>trong JVM"]
-    E --> X["Externalization selector<br/>chỉ chọn event phù hợp"]
+    E --> I["Other module's listener<br/>within JVM"]
+    E --> X["Externalization selector<br/>selects eligible events only"]
     X --> B["Broker / transport"]
-    B --> C["Consumer bên ngoài"]
+    B --> C["External consumer"]
 ```
 
-Một event có thể được listener nội bộ tiêu thụ mà **không** được externalize. Một event được externalize cũng có thể đồng thời có listener nội bộ. Hai quyết định đó không loại trừ nhau.
+An event can be consumed by an internal listener **without** being externalized. An externalized event can also have internal listeners at the same time. Those two decisions are not mutually exclusive.
 
-**Điểm mấu chốt:** việc có `ApplicationEventPublisher.publishEvent(event)` chỉ xác nhận application event được phát trong ứng dụng theo cơ chế Spring; nó **không tự chứng minh** adapter đã chọn event, broker nhận message hoặc consumer xử lý thành công.
+**Key takeaway:** having `ApplicationEventPublisher.publishEvent(event)` only confirms the application event was published inside the application under Spring semantics; it **does not prove** the adapter selected the event, the broker received the message, or the consumer processed it successfully.
 
-## 2. Mục tiêu khi chọn event externalization
+## 2. Goals when selecting events for externalization
 
-Một tập sự kiện được công bố tốt cần thỏa ba nguyên tắc:
+A well-curated set of published events should satisfy three principles:
 
-- **Có ý nghĩa với consumer bên ngoài:** biểu đạt một sự thật nghiệp vụ hoặc trạng thái công khai mà hệ thống khác cần.
-- **Có hợp đồng đủ ổn định:** payload, tên sự kiện, version, định danh và ngữ nghĩa thay đổi theo quy trình kiểm soát.
-- **Có khả năng vận hành an toàn:** quyền truy cập, dữ liệu tối thiểu, serialization, routing, độ tin cậy, duplicate handling và kiểm thử được định nghĩa.
+- **Meaningful to external consumers:** expresses a business fact or public state that another system needs.
+- **Sufficiently stable contract:** payload, event name, version, identifiers, and semantics change under a controlled process.
+- **Safely operable:** permissions, minimal data, serialization, routing, reliability, duplicate handling, and testing are defined.
 
-Ngược lại, các event mô tả cache invalidation, vòng đời bean, thao tác tạm thời hoặc thay đổi trạng thái chưa commit thường **không nên được công bố trực tiếp** chỉ vì chúng tồn tại trong JVM.
+Conversely, events describing cache invalidation, bean lifecycles, temporary operations, or uncommitted state changes should typically **not be published externally** simply because they exist in the JVM.
 
-| Câu hỏi lựa chọn | Nếu câu trả lời chưa rõ |
+| Selection question | If the answer is unclear |
 | --- | --- |
-| Ai cần event ngoài ứng dụng? | Chưa nên externalize; xác định consumer hoặc yêu cầu tích hợp |
-| Event nói về điều đã xảy ra hay chỉ yêu cầu sẽ làm? | Đặt tên/thiết kế lại contract cho đúng ngữ nghĩa |
-| Có thể giải thích payload mà không cần biết entity nội bộ? | Tách integration payload khỏi internal model |
-| Consumer có được phép nhận dữ liệu này? | Rà soát bảo mật, PII, quyền và retention |
-| Nếu event đến trễ, trùng, sai thứ tự thì sao? | Thiết kế idempotency, thứ tự và failure policy |
-| Có test broker/contract cho event này không? | Chưa đủ bằng chứng để coi luồng xuất bản đã hoàn tất |
+| Who needs the event outside the application? | Do not externalize yet; identify the consumer or integration requirement |
+| Does the event describe what already happened or a request to do something? | Rename/redesign the contract to match the exact semantics |
+| Can the payload be explained without knowing internal entities? | Separate the integration payload from the internal model |
+| Is the consumer allowed to receive this data? | Review security, PII, permissions, and retention |
+| What if the event arrives late, duplicated, or out of order? | Design idempotency, ordering, and failure policy |
+| Are there broker/contract tests for this event? | Insufficient evidence to treat the publication flow as complete |
 
-Không nên dùng “cứ phát tất cả, consumer tự lọc” làm chính sách mặc định. Khi event đã ra ngoài, ngay cả một trường hoặc topic tưởng như nhỏ cũng có thể trở thành dependency lâu dài của hệ thống khác.
+Do not use "just publish everything and let consumers filter" as a default policy. Once an event leaves the application, even a seemingly minor field or topic can become a long-lived dependency for another system.
 
-## 3. Phân loại event trước khi đánh dấu externalization
+## 3. Classifying events before marking them for externalization
 
-Trong một luồng đặt hàng, có thể có nhiều loại event:
+In an ordering flow, there can be many event types:
 
-| Event | Ý nghĩa | Consumer dự kiến | Quyết định minh họa |
+| Event | Meaning | Intended consumer | Illustrative decision |
 | --- | --- | --- | --- |
-| `OrderDraftEdited` | Bản nháp bị sửa khi chưa được chấp nhận | Cache/read model nội bộ | **Không externalize** |
-| `OrderValidationFailed` | Một lần kiểm tra đầu vào thất bại | UI/log nội bộ | **Không externalize** |
-| `OrderAccepted` | Đơn đã được hệ thống chấp nhận theo quy tắc nghiệp vụ | Analytics, fulfillment ngoài ứng dụng | **Có thể externalize** |
-| `OrderEmailTemplateRebuilt` | Tái tạo template trong ứng dụng | Module thông báo nội bộ | **Không externalize** |
-| `OrderCancelled` | Đơn bị hủy và đã ghi nhận trạng thái | Fulfillment, reporting ngoài ứng dụng | **Có thể externalize** |
-| `PaymentCardTokenRefreshed` | Thông tin token/thẻ được cập nhật | Thành phần thanh toán có quyền riêng | **Không phát rộng**; cần review bảo mật đặc biệt |
+| `OrderDraftEdited` | Draft modified before acceptance | Internal cache/read model | **Do not externalize** |
+| `OrderValidationFailed` | An input validation check failed | Internal UI/logs | **Do not externalize** |
+| `OrderAccepted` | Order was accepted under business rules | External analytics, fulfillment | **Can externalize** |
+| `OrderEmailTemplateRebuilt` | Template rebuilt inside the application | Internal notification module | **Do not externalize** |
+| `OrderCancelled` | Order was cancelled and state recorded | External fulfillment, reporting | **Can externalize** |
+| `PaymentCardTokenRefreshed` | Token/card info updated | Payment component with dedicated privileges | **Do not broadcast broadly**; requires special security review |
 
-Các quyết định trên chỉ là ví dụ; **ý nghĩa tên event và consumer thật của dự án** quyết định kết quả cuối cùng. `OrderAccepted` không đồng nghĩa `OrderPaid` hay `OrderShipped`: nếu consumer cần bằng chứng thanh toán hoàn tất, đừng dùng nhầm `OrderAccepted`.
+The decisions above are only examples; **the meaning of the event name and the project's real consumers** determine the final outcome. `OrderAccepted` does not mean `OrderPaid` or `OrderShipped`: if a consumer needs proof that payment completed, do not misuse `OrderAccepted`.
 
-Trong tài liệu thiết kế nên phân biệt:
+Design documentation should distinguish:
 
-**Domain event:** biểu đạt sự kiện nghiệp vụ bên trong bounded context, có thể phục vụ các module nội bộ.
+**Domain event:** expresses a business event within a bounded context, usable by internal modules.
 
-**Integration event:** biểu đạt thông tin mà bên ngoài được phép biết, với schema và ngữ nghĩa được công bố. Đôi khi một record có thể đảm nhiệm cả hai vai trò, nhưng khi yêu cầu ổn định/bảo mật khác nhau, nên xây dựng integration payload riêng.
+**Integration event:** expresses information that external parties are permitted to know, with a published schema and semantics. Sometimes one record can serve both roles, but when stability or security requirements differ, a separate integration payload should be built.
 
-## 4. Ví dụ kiến trúc: chọn `OrderAccepted`, không chọn `OrderDraftEdited`
+## 4. Architectural example: select `OrderAccepted`, not `OrderDraftEdited`
 
-Cấu trúc minh họa:
+Illustrative structure:
 
 ```text
 com.example.shop
@@ -86,27 +86,27 @@ com.example.shop
         └── OrderAcceptedListener.java
 ```
 
-`orders` và `reporting` là application module theo cấu trúc Spring Modulith thông dụng. `OrderAccepted` nằm ở package công khai của `orders` vì listener của `reporting` có thể dùng kiểu này; `OrderDraftEdited` nằm ở `orders.internal` vì nó không dành cho bên ngoài module.
+`orders` and `reporting` are application modules in the standard Spring Modulith layout. `OrderAccepted` resides in the public package of `orders` because `reporting`'s listener can use this type; `OrderDraftEdited` resides in `orders.internal` because it is not meant for outside the module.
 
-Sơ đồ cho thấy một event được chia sẻ, một event không:
+Diagram showing one shared event and one unshared event:
 
 ```mermaid
 flowchart LR
-    S["OrderService"] --> A["OrderAccepted<br/>event công khai"]
-    S --> D["OrderDraftEdited<br/>event nội bộ"]
-    A --> R["reporting listener<br/>cùng ứng dụng"]
+    S["OrderService"] --> A["OrderAccepted<br/>public event"]
+    S --> D["OrderDraftEdited<br/>internal event"]
+    A --> R["reporting listener<br/>same application"]
     A --> X["Externalization adapter"]
     X --> B["orders.accepted.v1<br/>broker"]
-    D --> L["cache listener<br/>trong orders"]
+    D --> L["cache listener<br/>inside orders"]
 ```
 
-Chúng ta không cần tạo một `KafkaTemplate` trong `OrderService` để thể hiện khác biệt đó. Thay vào đó, **quy tắc selection** quyết định event nào được export.
+We do not need a `KafkaTemplate` in `OrderService` to express this difference. Instead, **selection rules** decide which events are exported.
 
-## 5. Cách 1: đánh dấu loại event bằng `@Externalized`
+## 5. Approach 1: marking event types with `@Externalized`
 
-Spring Modulith hỗ trợ annotation `org.springframework.modulith.events.Externalized` để đánh dấu event được chọn cho externalization khi cơ chế tương ứng được cấu hình.
+Spring Modulith supports the `org.springframework.modulith.events.Externalized` annotation to mark events selected for externalization when the corresponding mechanism is configured.
 
-Ví dụ record được công bố:
+Example published record:
 
 ```java
 // com/example/shop/orders/OrderAccepted.java
@@ -127,18 +127,18 @@ public record OrderAccepted(
 ) {}
 ```
 
-**Giải thích lựa chọn:**
+**Explanation of choices:**
 
-- `@Externalized` biểu đạt việc **event type này được đề cử externalize**.
-- `"orders.accepted.v1"` biểu đạt destination/route mục tiêu của ví dụ; adapter cụ thể quyết định cách diễn giải thành topic, exchange hoặc destination.
-- `eventId` là mã cố định của một sự kiện nghiệp vụ, hữu ích khi consumer phải chống xử lý trùng.
-- `orderId` phục vụ liên hệ aggregate; `customerReference` cần được phân loại dữ liệu, không mặc định là vô hại vì có thể liên kết tới một cá nhân.
-- `amountMinorUnits` và `currency` làm rõ đơn vị tiền; consumer không cần đoán `BigDecimal` là VND, USD hay số cent.
-- `occurredAt` là thời điểm sự kiện nghiệp vụ, không nhất thiết trùng thời điểm broker nhận message.
+- `@Externalized` expresses that **this event type is nominated for externalization**.
+- `"orders.accepted.v1"` expresses the target destination/route in the example; the specific adapter decides how to interpret it as a topic, exchange, or destination.
+- `eventId` is a fixed identifier for a business event, useful when consumers must prevent duplicate processing.
+- `orderId` links to the aggregate; `customerReference` must be data-classified—do not assume it is harmless because it may link to an individual.
+- `amountMinorUnits` and `currency` clarify monetary units; consumers do not have to guess whether `BigDecimal` is VND, USD, or cents.
+- `occurredAt` is the business event timestamp, not necessarily the time the broker received the message.
 
-**Không có bảo đảm tự động chỉ từ annotation.** Ứng dụng còn cần adapter externalization phù hợp, Spring event được phát thật, cấu hình transport, destination và serializer. Quy tắc lựa chọn tổng thể cũng có thể bị thay đổi bởi cấu hình externalization theo chương trình.
+**There is no automatic guarantee from the annotation alone.** The application still needs an appropriate externalization adapter, actual Spring event publication, transport configuration, destination, and serializer. The overall selection rules can also be altered by programmatic externalization configuration.
 
-### Không đánh dấu event chỉ phục vụ nội bộ
+### Do not mark internal-only events
 
 ```java
 // com/example/shop/orders/internal/OrderDraftEdited.java
@@ -149,21 +149,21 @@ import java.util.UUID;
 public record OrderDraftEdited(UUID orderId) {}
 ```
 
-Không dùng `@Externalized` cho `OrderDraftEdited` trong chính sách **opt-in bằng annotation**. Tuy nhiên, nếu dự án cấu hình một selector theo chương trình chọn mọi event trong package `orders`, cần kiểm tra selector đó; “không có annotation” **không luôn đủ** để chứng minh event không được export trong mọi cấu hình.
+Do not put `@Externalized` on `OrderDraftEdited` under an **annotation opt-in** policy. However, if the project configures a programmatic selector that picks every event in package `orders`, inspect that selector; "missing the annotation" is **not always enough** to prove an event is not exported in all configurations.
 
-### Tại sao không dùng entity làm event payload?
+### Why not use an entity as an event payload?
 
 ```java
-// Phản ví dụ: lộ implementation và dữ liệu dư thừa
+// Anti-example: exposes implementation and unnecessary data
 // @Externalized("orders.accepted.v1")
 // public record OrderAccepted(OrderEntity entity) {}
 ```
 
-JPA entity có thể chứa lazy proxy, quan hệ tới những aggregate khác và trường nhạy cảm. Xuất entity làm integration payload buộc consumer hiểu schema nội bộ. Để có hợp đồng ổn định, chỉ công bố **các giá trị nghiệp vụ consumer thật sự cần**.
+A JPA entity may hold lazy proxies, relationships to other aggregates, and sensitive fields. Exporting an entity as an integration payload forces consumers to understand internal schemas. For a stable contract, publish only **the business values consumers actually need**.
 
-## 6. Phát event trong nghiệp vụ: được chọn và không được chọn
+## 6. Publishing events in business logic: selected and unselected
 
-Việc chọn event để externalize **không thay thế thao tác phát event**. Một service có thể phát nhiều event:
+Selecting an event for externalization **does not replace publishing the event**. One service can publish multiple events:
 
 ```java
 // com/example/shop/orders/internal/OrderService.java
@@ -194,7 +194,7 @@ class OrderService {
         UUID orderId = UUID.randomUUID();
         repository.saveAccepted(orderId, customerReference, amountMinorUnits);
 
-        // Event tích hợp có chủ đích:
+        // Intentional integration event:
         events.publishEvent(new OrderAccepted(
                 UUID.randomUUID(),
                 orderId,
@@ -207,23 +207,23 @@ class OrderService {
     }
 
     void editDraft(UUID orderId) {
-        // Event này chỉ phục vụ xử lý nội bộ:
+        // This event is for internal handling only:
         events.publishEvent(new OrderDraftEdited(orderId));
     }
 }
 ```
 
-`OrderRepository` trong đoạn minh họa là một thành phần nội bộ giả định có thao tác `saveAccepted(...)`; cần implementation/repository thực để chạy một ứng dụng hoàn chỉnh. Phương thức `accept(...)` phải kiểm tra đầy đủ điều kiện nghiệp vụ trước khi tuyên bố đơn được chấp nhận.
+`OrderRepository` in the illustrative snippet is a hypothetical internal component with a `saveAccepted(...)` operation; a real implementation/repository is required to run a complete application. The `accept(...)` method must check all business preconditions before declaring the order accepted.
 
-Khi gọi `accept(...)`, một `OrderAccepted` được publish trong JVM; khi gọi `editDraft(...)`, một `OrderDraftEdited` cũng được publish trong JVM. **Cả hai là Spring events**, nhưng theo quy tắc opt-in annotation của ví dụ, chỉ `OrderAccepted` được đánh dấu dành cho externalization.
+Calling `accept(...)` publishes an `OrderAccepted` in the JVM; calling `editDraft(...)` also publishes an `OrderDraftEdited` in the JVM. **Both are Spring events**, yet under the example's annotation opt-in rule, only `OrderAccepted` is marked for externalization.
 
-Với nghiệp vụ đang trong transaction, cần xác định cơ chế xử lý event/registry/adapter theo pha commit. **Thứ tự mã `repository.saveAccepted(...)` rồi `events.publishEvent(...)` không tự chứng minh broker chỉ nhận event sau khi transaction commit thành công.**
+For business logic inside a transaction, determine how the event/registry/adapter mechanism handles the commit phase. **Writing `repository.saveAccepted(...)` followed by `events.publishEvent(...)` does not by itself prove the broker only receives the event after the transaction commits successfully.**
 
-## 7. Cách 2: lựa chọn tập trung bằng cấu hình theo chương trình
+## 7. Approach 2: centralized selection via programmatic configuration
 
-Một số dự án không muốn domain event biết marker `@Externalized`, hoặc muốn policy selection tập trung ở module hạ tầng tích hợp. Spring Modulith có cơ chế cấu hình externalization bằng chương trình (chẳng hạn thông qua `EventExternalizationConfiguration` trong các phiên bản hỗ trợ) để **chọn event, ánh xạ payload và xác định routing**.
+Some projects prefer domain events not to know about the `@Externalized` marker, or want selection policy centralized in an integration infrastructure module. Spring Modulith provides programmatic externalization configuration (for example via `EventExternalizationConfiguration` in supported versions) to **select events, map payloads, and determine routing**.
 
-Chính sách mong muốn có thể được viết dưới dạng quy tắc:
+The desired policy can be written as rules:
 
 ```text
 SELECT:
@@ -233,43 +233,43 @@ SELECT:
   OrderValidationFailed  -> do not externalize
 
 MAP:
-  event được chọn -> integration payload theo schema đã công bố
+  selected event -> integration payload per published schema
 
 ROUTE:
   OrderAccepted  -> orders.accepted.v1
   OrderCancelled -> orders.cancelled.v1
 ```
 
-Đây là **pseudocode mô tả chính sách**, không phải cú pháp API của một phiên bản cụ thể. Khi triển khai thật, cần dùng builder/selector/mapping/routing được phiên bản Spring Modulith đang dùng hỗ trợ và kiểm tra cách adapter diễn giải destination.
+This is **policy-describing pseudocode**, not the API syntax of a specific version. In actual implementation, use the builder/selector/mapping/routing supported by the Spring Modulith version in use and verify how the adapter interprets destinations.
 
-Nếu dùng cấu hình selection tập trung:
+If using centralized selection configuration:
 
-- Ghi rõ **danh sách được phép**; tránh quy tắc quá rộng như “mọi event của `orders`”.
-- Đặt policy ở một nơi dễ review thay vì phân tán tùy ý trong nhiều configuration class.
-- Kiểm tra tác động khi thêm event type mới: mặc định **không tự xuất ra** nếu chưa có quyết định công bố.
-- Kiểm tra schema, routing và authorization tương ứng sau mọi thay đổi policy.
-- Có test xác nhận cả **event được chọn** và **event bị loại**, không chỉ test trường hợp thành công.
+- Specify an explicit **allowlist**; avoid overly broad rules such as "every event in `orders`."
+- Place the policy in one easily reviewable location rather than scattering it across arbitrary configuration classes.
+- Check the impact when adding a new event type: by default it should **not be auto-exported** without a publication decision.
+- Verify schema, routing, and corresponding authorization after every policy change.
+- Write tests verifying both **selected events** and **excluded events**, not just the happy path.
 
-**Chọn một nguồn chính sách rõ ràng.** Nếu vừa đánh dấu `@Externalized` vừa thêm cấu hình lựa chọn theo chương trình, phải hiểu cơ chế kết hợp/ghi đè theo phiên bản. Không kết luận từ một annotation rằng tập externalized cuối cùng luôn giữ nguyên.
+**Choose one clear policy source.** If you both annotate with `@Externalized` and add programmatic selection configuration, understand the combination/override behavior for your version. Do not conclude from a single annotation that the final externalized set stays unchanged.
 
-## 8. Khi nào nên dùng annotation, khi nào cấu hình tập trung?
+## 8. When to use annotations vs. centralized configuration?
 
-| Tiêu chí | `@Externalized` trên event type | Selector theo chương trình |
+| Criterion | `@Externalized` on the event type | Programmatic selector |
 | --- | --- | --- |
-| Nơi biểu đạt quyết định | Ngay trên class/record event | Trong cấu hình tích hợp |
-| Dễ hiểu khi đọc event | Cao: nhìn type biết ý định công bố | Cần xem policy tập trung |
-| Tách domain khỏi công nghệ externalization | Marker nằm trong event type | Có thể giữ event type trung lập hơn |
-| Chính sách chọn theo điều kiện phức tạp | Thường ít linh hoạt hơn | Có thể phù hợp khi cần filter/mapping/routing |
-| Nguy cơ | Developer thêm annotation nhầm hoặc quên review | Rule quá rộng khiến event mới tự bị export |
-| Kiểm thử cần thiết | Marker + broker selection/contract test | Policy test + broker selection/contract test |
+| Where the decision is expressed | Directly on the event class/record | In integration configuration |
+| Readability when inspecting an event | High: seeing the type shows publishing intent | Requires checking centralized policy |
+| Decoupling domain from externalization tech | Marker lives on the event type | Can keep event types more neutral |
+| Complex conditional selection policies | Usually less flexible | Can fit well when filtering/mapping/routing is needed |
+| Risk | Developer adds annotation by mistake or skips review | Overly broad rule accidentally exports new events |
+| Required testing | Marker + broker selection/contract tests | Policy tests + broker selection/contract tests |
 
-Không có lựa chọn tối ưu cho mọi dự án. Với ít sự kiện công bố, annotation có thể minh bạch; khi nhiều loại event, các transport khác nhau và policy thay đổi thường xuyên, cấu hình tập trung có thể dễ quản trị hơn.
+There is no single optimal choice for every project. With few published events, annotations can be transparent; with many event types, multiple transports, and frequently changing policies, centralized configuration may be easier to govern.
 
-**Đừng thiết kế hai nguồn chính sách cạnh tranh** mà không có một quy tắc ưu tiên và test rõ ràng.
+**Do not design two competing policy sources** without a clear precedence rule and tests.
 
-## 9. Có cần tách domain event và integration event không?
+## 9. Should domain events and integration events be separated?
 
-Một internal domain event đôi khi chứa chi tiết không nên phát ra ngoài:
+An internal domain event sometimes contains details that must not be emitted externally:
 
 ```java
 // com/example/shop/orders/internal/OrderAcceptedInternally.java
@@ -284,9 +284,9 @@ record OrderAcceptedInternally(
 ) {}
 ```
 
-Các trường `internalRiskCategory` và `customerEmail` có thể chỉ phục vụ một số tác vụ nội bộ và chịu ràng buộc bảo mật. Không nên gắn `@Externalized` lên event này chỉ vì analytics cần biết có đơn hàng mới.
+The fields `internalRiskCategory` and `customerEmail` may serve only internal tasks and carry security constraints. You should not slap `@Externalized` onto this event just because analytics needs to know about new orders.
 
-Thay vào đó, công bố một integration event riêng:
+Instead, publish a separate integration event:
 
 ```java
 // com/example/shop/orders/OrderAccepted.java
@@ -306,56 +306,56 @@ public record OrderAccepted(
 ) {}
 ```
 
-Đây là **biến thể hợp đồng** so với `OrderAccepted` ở phần 5, nhằm minh họa data minimization; trong source thật chỉ nên chọn **một định nghĩa cuối cùng**, không tạo hai record cùng tên trong cùng package.
+This is a **contract variant** compared to `OrderAccepted` in section 5, illustrating data minimization; in real source code choose **one final definition**, do not create two records with the same name in the same package.
 
-Module sở hữu đơn hàng chuyển dữ liệu **bên trong ranh giới của chính nó** trước khi externalize. Mapping có thể diễn ra lúc xử lý nghiệp vụ hoặc qua một lớp adapter được thiết kế rõ transaction/phase; không nên mặc định việc mapping sau commit có cùng bảo đảm nguyên tử với giao dịch lưu đơn.
+The module owning orders transforms the data **within its own boundaries** before externalization. Mapping can happen during business handling or via an adapter layer with well-defined transaction/phase behavior; do not assume post-commit mapping has the same atomicity guarantees as the order-saving transaction.
 
-### Tránh phát hai sự kiện mô tả cùng một sự thật mà không có phân biệt
+### Avoid emitting two events describing the same fact without distinction
 
-Nếu ứng dụng phát `OrderAcceptedInternally` và `OrderAccepted`, cần ghi rõ:
+If the application publishes `OrderAcceptedInternally` and `OrderAccepted`, document clearly:
 
-- Cái nào là event nội bộ, cái nào là integration event?
-- `eventId`/correlation được liên kết ra sao?
-- Nếu retry, có sinh thêm một integration event mới hay giữ nguyên định danh?
-- Ai sở hữu quy tắc mapping và phiên bản schema?
-- Khi sửa domain object, có làm thay đổi integration contract không?
+- Which is the internal event and which is the integration event?
+- How are `eventId`/correlation linked?
+- On retry, is a new integration event generated or is the identifier preserved?
+- Who owns the mapping rules and schema versions?
+- When modifying the domain object, does it alter the integration contract?
 
-Việc tách payload là hữu ích khi yêu cầu khác nhau, nhưng cũng tạo thêm bước mapping cần kiểm thử.
+Separating payloads is useful when requirements diverge, but also adds a mapping step that must be tested.
 
-## 10. Đặt tên event theo sự thật đã xảy ra
+## 10. Naming events after facts that occurred
 
-Consumer ngoài ứng dụng thường chỉ nhìn event name và payload. Vì vậy tên phải phản ánh đúng trạng thái được cam kết:
+Consumers outside the application often see only the event name and payload. Therefore, the name must reflect the committed state accurately:
 
-| Tên | Cách hiểu thường gặp | Điều cần cân nhắc |
+| Name | Common interpretation | Considerations |
 | --- | --- | --- |
-| `OrderSubmitted` | Yêu cầu đặt đơn đã được gửi | Chưa đồng nghĩa được chấp nhận/thanh toán |
-| `OrderAccepted` | Đơn đã được chấp nhận | Không mặc định hàng đã giao |
-| `OrderPaymentAuthorized` | Bước ủy quyền thanh toán đã thành công | Không mặc định đã capture hoặc settle |
-| `OrderCancelled` | Đơn đã được hủy theo quy tắc | Cần định nghĩa thời điểm có hiệu lực |
-| `ReserveStockRequested` | Yêu cầu giữ hàng | Là command/intention, không phải kết quả giữ thành công |
-| `StockReserved` | Giữ hàng đã được xác nhận | Cần transaction/reservation thực tế hỗ trợ |
+| `OrderSubmitted` | An order placement request was submitted | Does not mean accepted/paid yet |
+| `OrderAccepted` | The order was accepted | Does not imply goods were shipped |
+| `OrderPaymentAuthorized` | Payment authorization step succeeded | Does not imply captured or settled |
+| `OrderCancelled` | Order was cancelled per rules | Effective timestamp must be defined |
+| `ReserveStockRequested` | Request to reserve stock | A command/intention, not a successful reservation result |
+| `StockReserved` | Stock reservation confirmed | Needs real transaction/reservation backing |
 
-Một “request event” có thể dùng trong hệ thống message-driven, nhưng nên đặt tên khác với **event kết quả**. Nếu consumer phải ra quyết định dựa vào một trạng thái đã hoàn tất, đừng externalize một event được publish trước khi kết quả thật được xác nhận.
+A "request event" can be used in message-driven systems, but should be named differently from a **result event**. If consumers make decisions based on a completed state, do not externalize an event published before the real outcome is confirmed.
 
-Quyết định **không externalize** cũng nên được ghi nhận: không phải chỉ vì event thiếu annotation mà không ai cần; có thể nó cố ý thuộc vòng đời UI, bảo mật hoặc transaction nội bộ.
+Decisions **not to externalize** should also be documented: it is not simply that an event lacks an annotation because nobody needs it; it may intentionally belong to UI, security, or internal transaction lifecycles.
 
-## 11. Quyền riêng tư và data minimization là cổng bắt buộc
+## 11. Privacy and data minimization are mandatory gates
 
-Một event đã xuất ra broker có thể được nhiều consumer đọc, lưu lâu hơn, sao chép giữa vùng dữ liệu và xuất hiện trong log. Do đó, kiểm tra bảo mật cần xảy ra **trước khi** thêm event vào danh sách externalized:
+An event emitted to a broker can be read by multiple consumers, retained longer, replicated across data regions, and written to logs. Therefore, security checks must happen **before** adding an event to the externalized list:
 
-- **PII:** email, tên, địa chỉ, số điện thoại, mã khách hàng có thể liên kết đến người thật.
-- **Bí mật:** token truy cập, thông tin thanh toán nhạy cảm, secret, khóa API tuyệt đối không nên đưa vào event công bố rộng.
-- **Phân quyền:** producer được publish tới topic nào, consumer nào được subscribe, dữ liệu nào họ thực sự cần?
-- **Retention:** broker giữ event bao lâu, có yêu cầu xóa hoặc giới hạn vùng lưu trữ không?
-- **Schema và log:** serializer hoặc logging framework có vô tình ghi đầy đủ payload không?
+- **PII:** emails, names, addresses, phone numbers, customer IDs linkable to a real person.
+- **Secrets:** access tokens, sensitive payment data, secrets, API keys must never enter broadly published events.
+- **Authorization:** which topics can the producer publish to, which consumers can subscribe, and what data do they actually need?
+- **Retention:** how long does the broker retain events, and are deletion or data residency rules required?
+- **Schema and logs:** could serializers or logging frameworks accidentally log the full payload?
 
-Một event `OrderAccepted` dành cho analytics có thể chỉ cần `orderId`, `amountMinorUnits`, `currency`, `occurredAt`. Một consumer fulfillment có thể cần địa chỉ giao hàng, nhưng thường nên nhận thông qua **contract/permission riêng** thay vì thêm địa chỉ vào event đọc được bởi mọi subscriber.
+An `OrderAccepted` event for analytics may only need `orderId`, `amountMinorUnits`, `currency`, `occurredAt`. A fulfillment consumer may need the shipping address, yet should usually receive it through a **separate contract/permission** instead of adding the address to an event readable by every subscriber.
 
-Vì vậy, **quyết định lựa chọn event và quyết định lựa chọn field payload phải được review cùng nhau**.
+Therefore, **event selection decisions and payload field decisions must be reviewed together**.
 
-## 12. Routing và adapter: chọn event chưa đủ
+## 12. Routing and adapters: selecting the event is not enough
 
-Sau khi một event type được chọn, adapter phải định tuyến đến đúng destination:
+Once an event type is selected, the adapter must route it to the right destination:
 
 ```text
 OrderAccepted
@@ -367,81 +367,81 @@ OrderAccepted
   -> consumer handling (separate milestone)
 ```
 
-`@Externalized("orders.accepted.v1")` diễn đạt đích của ví dụ, nhưng **Kafka topic**, **AMQP exchange/routing key** và **JMS destination** không cùng một khái niệm. Tên route trong annotation hoặc cấu hình phải được giải thích theo adapter/phiên bản đang dùng.
+`@Externalized("orders.accepted.v1")` expresses the example's target, yet **Kafka topic**, **AMQP exchange/routing key**, and **JMS destination** are not the same concept. Route names in annotations or configuration must be interpreted according to the adapter/version in use.
 
-Ví dụ dependency adapter có thể bao gồm `spring-modulith-events-kafka` hoặc `spring-modulith-events-amqp`, nhưng cần kiểm tra phiên bản/bộ starter thực tế và cấu hình broker/serializer của dự án. Việc thêm annotation **không** tự cài đặt transport, tạo topic, cấp quyền hoặc thiết lập consumer.
+Example adapter dependencies might include `spring-modulith-events-kafka` or `spring-modulith-events-amqp`, but you must verify the actual version/starters and the project's broker/serializer configuration. Adding the annotation **does not** automatically install the transport, create topics, grant permissions, or set up consumers.
 
-### Key và thứ tự
+### Keys and ordering
 
-Nếu consumer cần giữ thứ tự của các event thuộc **cùng một đơn hàng** trên Kafka, có thể chọn routing/message key dựa trên `orderId`. Nhưng partition key chỉ hỗ trợ một phần của chiến lược thứ tự; còn phải xét số partition, producer, cấu hình retry và cách consumer xử lý. Không suy ra thứ tự toàn cục hoặc exactly-once chỉ từ tên route.
+If consumers need ordering preserved for events belonging to **the same order**, you can choose a routing/message key based on `orderId`. Yet a partition key only supports part of an ordering strategy; you must also consider partition count, producers, retry configuration, and how consumers process messages. Do not infer global ordering or exactly-once from a route name alone.
 
-## 13. Chọn theo **loại event** hay theo **từng instance**?
+## 13. Selecting by **event type** or by **individual instance**?
 
-Ví dụ `@Externalized` trên record `OrderAccepted` là một cách tuyên bố **loại event này có thể được externalize**. Một số chính sách theo chương trình có thể chọn event dựa vào điều kiện khác, tùy API và phiên bản. Nhưng đưa logic lọc theo giá trị dữ liệu cá thể vào đường externalization có thể tạo sự nhập nhằng:
+Putting `@Externalized` on the `OrderAccepted` record declares that **this event type can be externalized**. Some programmatic policies can select events based on other conditions, depending on APIs and versions. However, putting per-instance data-value filtering inside the externalization path can introduce ambiguity:
 
 ```text
-Ví dụ chính sách rủi ro:
-  OrderAccepted (đơn thông thường)   -> gửi analytics
-  OrderAccepted (đơn VIP)             -> không gửi analytics
+Example risky policy:
+  OrderAccepted (regular order) -> send to analytics
+  OrderAccepted (VIP order)     -> do not send to analytics
 ```
 
-Nếu người nhận mong mọi `OrderAccepted`, chính sách “chỉ gửi một số instance” sẽ khiến analytics thiếu dữ liệu mà không có dấu hiệu rõ ràng. Nếu cần hai hợp đồng khác nhau, nên cân nhắc **event type riêng**, phân quyền topic riêng hoặc hợp đồng dữ liệu được định nghĩa trước.
+If receivers expect every `OrderAccepted`, a "send only some instances" policy will leave analytics missing data with no obvious signal. If two different contracts are needed, consider **distinct event types**, separate topic permissions, or predefined data contracts.
 
-Nếu business thật sự yêu cầu filter theo điều kiện, cần:
+If business logic truly requires conditional filtering, you must:
 
-1. Ghi rõ **tiêu chí lọc** và đơn vị sở hữu chính sách.
-2. Đảm bảo tiêu chí không phụ thuộc một field bất ổn hoặc dữ liệu nhạy cảm không nên đọc ở tầng tích hợp.
-3. Có test cho **cả hai nhánh** và số liệu quan sát để giải thích vì sao event bị loại.
-4. Xem xét tính nhất quán khi rule thay đổi qua các phiên bản và môi trường.
+1. Clearly document the **filter criteria** and policy owner.
+2. Ensure criteria do not depend on an unstable field or sensitive data that should not be read at the integration layer.
+3. Have tests for **both branches** and observability metrics explaining why an event was excluded.
+4. Review consistency when rules change across versions and environments.
 
-Không dùng condition filtering để lặng lẽ bỏ những event thất bại của adapter. **“Không được chọn”** và **“được chọn nhưng gửi lỗi”** phải là hai trạng thái vận hành khác nhau.
+Do not use conditional filtering to silently drop adapter failures. **"Not selected"** and **"selected but failed to send"** must be two distinct operational states.
 
-## 14. Transaction: chọn đúng event nhưng gửi sai thời điểm vẫn nguy hiểm
+## 14. Transactions: selecting the right event but sending at the wrong time is still dangerous
 
-Giả sử `OrderAccepted` được đánh dấu externalize, nhưng service phát nó **trước khi ghi database thành công**. Broker có thể nhận event về một đơn không tồn tại nếu transaction rollback.
+Suppose `OrderAccepted` is marked for externalization, yet the service publishes it **before writing to the database succeeds**. The broker might receive an event about an order that does not exist if the transaction rolls back.
 
-Một luồng có yêu cầu nhất quán tốt thường được mô tả:
+A flow with strong consistency requirements is often described as:
 
 ```mermaid
 flowchart TD
-    A["Bắt đầu transaction đặt đơn"]
-    B["Validation + lưu Order"]
-    C["Publish OrderAccepted trong ứng dụng"]
+    A["Begin order placement transaction"]
+    B["Validation + save Order"]
+    C["Publish OrderAccepted inside app"]
     D{"Transaction commit?"}
-    E["Publication có điều kiện hợp lệ<br/>theo cơ chế được cấu hình"]
-    F["Không externalize sự thật thành công sai"]
-    G["Adapter gửi tới broker"]
+    E["Publication eligible<br/>per configured mechanism"]
+    F["Do not externalize false success fact"]
+    G["Adapter sends to broker"]
     A --> B --> C --> D
-    D -->|Có| E --> G
+    D -->|Yes| E --> G
     D -->|Rollback| F
 ```
 
-Sơ đồ này là **mục tiêu hành vi**, không phải lời bảo đảm cho mọi cấu hình. Với Spring Modulith, cơ chế event publication/registry và adapter được cấu hình đúng có thể hỗ trợ theo dõi publication và xử lý liên quan tới transaction; nhưng không thể mặc định mọi `@Externalized` đều đã có lưu trữ bền vững hoặc tự phục hồi.
+This diagram shows the **target behavior**, not a guarantee for every configuration. With Spring Modulith, the event publication/registry mechanism and a properly configured adapter can support tracking publications and transaction-related handling; however, you cannot assume every `@Externalized` automatically has durable storage or self-recovery.
 
-Đặc biệt, cần phân biệt:
+In particular, distinguish:
 
 1. **Domain transaction commit**.
-2. **Broker xác nhận publication**.
-3. **Consumer hoàn tất xử lý**.
+2. **Broker publication acknowledgment**.
+3. **Consumer processing completion**.
 
-Ba mốc không tự trùng nhau. Nếu broker xác nhận nhưng ứng dụng chưa kịp đánh dấu publication complete, một lần phục hồi có thể **gửi lại** event. Vì vậy cần `eventId` ổn định và consumer idempotent.
+These three milestones do not automatically coincide. If the broker acknowledges, yet the application fails before marking the publication complete, a recovery pass can **resend** the event. That is why a stable `eventId` and an idempotent consumer are needed.
 
-## 15. Định nghĩa các event được phép như một hợp đồng có version
+## 15. Defining allowed events as a versioned contract
 
-Khi event `OrderAccepted` được externalize, nó không còn là class Java chỉ dùng nội bộ. Những yếu tố sau trở thành hợp đồng:
+Once `OrderAccepted` is externalized, it is no longer just an internal Java class. The following elements become the contract:
 
-| Phần hợp đồng | Ví dụ | Cần chính sách gì? |
+| Contract part | Example | What policy is needed? |
 | --- | --- | --- |
-| Tên event | `OrderAccepted` | Ngữ nghĩa không mơ hồ |
-| Destination | `orders.accepted.v1` | Route/version và quyền truy cập |
-| Event ID | UUID `eventId` | Stable across retry |
-| Aggregate ID | UUID `orderId` | Kiểu/format/semantics |
-| Payload | `amountMinorUnits`, `currency` | Schema và data minimization |
-| Time | `occurredAt` | Múi giờ, đơn vị và ý nghĩa thời điểm |
-| Compatibility | v1, v2 | Mức thay đổi nào tương thích |
-| Ownership | `orders` | Ai phê duyệt thay đổi |
+| Event name | `OrderAccepted` | Unambiguous semantics |
+| Destination | `orders.accepted.v1` | Route/version and access permissions |
+| Event ID | UUID `eventId` | Stable across retries |
+| Aggregate ID | UUID `orderId` | Type/format/semantics |
+| Payload | `amountMinorUnits`, `currency` | Schema and data minimization |
+| Time | `occurredAt` | Time zone, unit, and timestamp meaning |
+| Compatibility | v1, v2 | Which changes are compatible |
+| Ownership | `orders` | Who approves changes |
 
-Ví dụ payload JSON chỉ mang tính minh họa:
+Illustrative JSON payload example only:
 
 ```json
 {
@@ -454,15 +454,15 @@ Ví dụ payload JSON chỉ mang tính minh họa:
 }
 ```
 
-Đây **không phải cam kết serializer thực tế phát đúng JSON như trên**. Các adapter/serializer có thể dùng headers, type metadata hoặc schema khác. Test integration phải so khớp representation thực tế và consumer contract.
+This is **not a guarantee that the real serializer emits this exact JSON**. Adapters/serializers may use headers, type metadata, or different schemas. Integration tests must match the actual representation against the consumer contract.
 
-**Thêm một field tùy chọn** thường dễ duy trì tương thích hơn **đổi tên/xóa field bắt buộc**, nhưng cần kiểm tra policy schema và consumer thật. Với thay đổi không tương thích, cân nhắc xuất `OrderAcceptedV2` hoặc destination/schema version mới và có kế hoạch chuyển đổi.
+**Adding an optional field** is usually easier to keep compatible than **renaming/removing a required field**, though you must verify schema policies and real consumers. For incompatible changes, consider emitting `OrderAcceptedV2` or a new destination/schema version with a migration plan.
 
-## 16. Kiểm thử hai tầng: event được phát và event được chọn
+## 16. Two-layer testing: published events and selected events
 
-### 16.1. Unit test cho ý định chọn bằng annotation
+### 16.1. Unit tests for annotation-based selection intent
 
-Với ví dụ policy opt-in:
+For the opt-in policy example:
 
 ```java
 // src/test/java/com/example/shop/orders/ExternalizationSelectionTests.java
@@ -485,13 +485,13 @@ class ExternalizationSelectionTests {
 }
 ```
 
-Để ví dụ test biên dịch qua package, `OrderDraftEdited` phải có mức truy cập Java phù hợp hoặc test phải nằm trong cùng package `orders.internal`. **Trong cấu trúc minh họa trước, `OrderDraftEdited` đã được khai báo `public` nên có thể import từ test**; việc Java `public` không tự công bố nó thành API Spring Modulith ra module khác.
+For this test example to compile across packages, `OrderDraftEdited` must have appropriate Java visibility or the test must reside in the same `orders.internal` package. **In the illustrative structure above, `OrderDraftEdited` was declared `public` so it can be imported by tests**; Java `public` visibility does not automatically expose it as a Spring Modulith API to other modules.
 
-Test này chỉ kiểm tra **marker trên class**, không chứng minh cấu hình externalization theo chương trình, serializer hoặc broker đã hoạt động. Với policy tập trung, thay bằng test cho **selector thực tế** và các nhánh của quy tắc đó.
+This test only verifies **the marker on the class**; it does not prove programmatic externalization configuration, serialization, or the broker works. For a centralized policy, replace it with tests for the **actual selector** and all branches of its rules.
 
-### 16.2. `@ApplicationModuleTest` và `PublishedEvents`
+### 16.2. `@ApplicationModuleTest` and `PublishedEvents`
 
-Kiểm thử rằng nghiệp vụ thực sự publish những event cần thiết:
+Test that business logic actually publishes the required events:
 
 ```java
 // src/test/java/com/example/shop/orders/internal/OrdersEventsTests.java
@@ -519,61 +519,61 @@ class OrdersEventsTests {
 }
 ```
 
-Test này cần `OrderRepository`, entity/fixture và Spring context phù hợp. `PublishedEvents` giúp quan sát event đã được phát **bên trong ứng dụng**; nó **không phải bộ đếm message Kafka** và không đủ để kết luận event đã được externalize thành công.
+This test requires `OrderRepository`, entities/fixtures, and an appropriate Spring context. `PublishedEvents` lets you observe events published **inside the application**; it is **not a Kafka message counter** and is insufficient to conclude an event was successfully externalized.
 
-## 17. Test **event không được chọn** cũng quan trọng như test event được chọn
+## 17. Testing **unselected events** is just as important as testing selected ones
 
-Chỉ kiểm thử `OrderAccepted` có message ở `orders.accepted.v1` chưa đủ: một selector quá rộng có thể đồng thời export `OrderDraftEdited` và các event nội bộ khác.
+Testing only that `OrderAccepted` appears on `orders.accepted.v1` is not enough: an overly broad selector might simultaneously export `OrderDraftEdited` and other internal events.
 
-Tập ca kiểm thử nên có:
+Test cases should include:
 
-| Case | Đầu vào | Kết quả mong đợi |
+| Case | Input | Expected outcome |
 | --- | --- | --- |
-| Event được phép | Publish `OrderAccepted` rồi commit theo chính sách | Adapter gửi payload tới destination đã quy định |
-| Event không được phép | Publish `OrderDraftEdited` | Không tạo publication ngoại bộ từ event này |
-| Event khác module nhưng chưa được duyệt | Publish event nội bộ của `inventory` | Không bị xuất ra do một selector quá rộng |
-| Rollback | Phát `OrderAccepted` trong transaction rollback | Không có publication thành công sai theo contract đã chọn |
-| Lỗi serialize | Event được chọn có payload không hợp lệ | Quan sát lỗi, không âm thầm mark complete |
-| Retry | Broker nhận rồi publisher crash trước khi mark complete | Có thể gửi lại, `eventId` giữ nguyên |
-| Event version mới | `OrderAcceptedV2` | Chỉ gửi nếu đã duyệt policy/schema/route v2 |
+| Allowed event | Publish `OrderAccepted` and commit per policy | Adapter sends payload to the specified destination |
+| Disallowed event | Publish `OrderDraftEdited` | No external publication created from this event |
+| Unapproved event from another module | Publish an internal event of `inventory` | Not exported due to an overly broad selector |
+| Rollback | Publish `OrderAccepted` in a rolled-back transaction | No false success publication under the chosen contract |
+| Serialization error | Selected event with invalid payload | Error observed, not silently marked complete |
+| Retry | Broker receives, then publisher crashes before marking complete | Can resend, `eventId` preserved |
+| New event version | `OrderAcceptedV2` | Only sent if v2 policy/schema/route is approved |
 
-**Negative test cần thiết kế tránh flaky.** Chỉ đọc một topic trong vài mili-giây rồi kết luận “không có event” là chưa đủ chắc chắn, đặc biệt với luồng bất đồng bộ. Nên kết hợp test selector/registry để xác nhận event bị loại ngay tại nguồn với integration test quan sát transport trong cửa sổ thời gian đủ hợp lý và một broker test cô lập.
+**Negative tests must be designed to avoid flakiness.** Polling a topic for a few milliseconds and concluding "no event" is not reliable enough, especially with asynchronous flows. Combine selector/registry tests confirming the excluded event is rejected at the source with integration tests observing the transport over a reasonable window on an isolated test broker.
 
-Nếu framework/adapter cung cấp điểm quan sát selection, hãy ưu tiên kiểm tra **không có publication record tương ứng** cho event bị loại, thay vì chỉ suy từ việc consumer chưa đọc được message. Cách quan sát thực tế phụ thuộc transport và bản Spring Modulith đang dùng.
+If the framework/adapter provides an observation point for selection, prefer checking that **no corresponding publication record exists** for the excluded event rather than relying solely on a consumer not reading a message. Actual observation mechanisms depend on the transport and Spring Modulith version used.
 
-## 18. Integration test xác nhận sự kiện thật sự ra broker
+## 18. Integration testing confirms events actually reach the broker
 
-Để khẳng định một event được chọn có thể gửi ra ngoài, dùng broker thật hoặc broker thử nghiệm như Kafka/RabbitMQ Testcontainers, cùng adapter và serializer thực tế:
+To prove a selected event can be sent externally, use a real or test broker such as Kafka/RabbitMQ Testcontainers along with the real adapter and serializer:
 
 ```text
 given:
-  Spring Modulith externalization adapter đã bật
-  broker test và topic / destination được provision
-  OrderAccepted nằm trong allowlist
-  OrderDraftEdited bị loại khỏi allowlist
+  Spring Modulith externalization adapter is enabled
+  test broker and topic / destination are provisioned
+  OrderAccepted is in the allowlist
+  OrderDraftEdited is excluded from the allowlist
 
 when:
-  tạo đơn hợp lệ, transaction commit
+  create a valid order, transaction commits
 
 then:
-  consumer test đọc được message ở orders.accepted.v1
-  eventId, orderId, amountMinorUnits, currency đúng
-  schema/headers/key khớp hợp đồng
+  test consumer reads the message on orders.accepted.v1
+  eventId, orderId, amountMinorUnits, currency are correct
+  schema/headers/key match the contract
 
 and:
-  sau khi sửa bản nháp, không có publication ngoài app
-  cho OrderDraftEdited theo selection policy
+  after editing a draft, no external publication occurs
+  for OrderDraftEdited per selection policy
 ```
 
-Không nên ghi một test giả định hoàn toàn độc lập với adapter. Với Kafka cần xác định key/partition, test consumer group và offset; với RabbitMQ cần exchange/binding/queue; với JMS cần destination và provider. **Chỉ thêm `@Externalized` trong source không cấu hình được tự động toàn bộ transport.**
+Do not write a test assumed to be completely adapter-independent. Kafka requires specifying key/partition, test consumer group, and offset; RabbitMQ requires exchange/binding/queue; JMS requires destination and provider. **Merely adding `@Externalized` in source code does not automatically configure the entire transport.**
 
-Trong integration test còn cần thử broker tạm ngừng, destination thiếu quyền và failure/retry theo Event Publication Registry **nếu ứng dụng đã cấu hình lưu publication bền vững và cơ chế khôi phục phù hợp**.
+Integration tests should also cover temporary broker outages, insufficient destination permissions, and failures/retries with the Event Publication Registry **if the application configures durable publication persistence and recovery**.
 
-## 19. Chọn event đúng vẫn phải giữ ranh giới Java module
+## 19. Selecting the right events still requires preserving Java module boundaries
 
-Việc externalize `orders.OrderAccepted` đến analytics ngoài JVM không có nghĩa mọi module khác trong JVM được tự do sử dụng class nội bộ của `orders`.
+Externalizing `orders.OrderAccepted` to an out-of-JVM analytics service does not mean other modules inside the JVM may freely use `orders` internal classes.
 
-Ví dụ listener trong `reporting`:
+Example listener in `reporting`:
 
 ```java
 // com/example/shop/reporting/internal/OrderAcceptedListener.java
@@ -587,14 +587,14 @@ import org.springframework.stereotype.Component;
 class OrderAcceptedListener {
     @EventListener
     void on(OrderAccepted event) {
-        // Cập nhật báo cáo nội bộ theo hợp đồng event công khai.
+        // Update internal reports per public event contract.
     }
 }
 ```
 
-Listener có tham số kiểu `OrderAccepted` của `orders`, nên tạo cạnh phụ thuộc kiểu **`reporting → orders`**. Đây là quan hệ nội bộ có thể được kiểm chứng bằng Spring Modulith. Nó không phải cạnh từ analytics service ngoài JVM, vì dịch vụ ngoài không nằm trong cùng application-module graph.
+The listener has a parameter of type `OrderAccepted` from `orders`, creating a type dependency edge **`reporting → orders`**. This is an internal relationship verifiable by Spring Modulith. It is not an edge from the out-of-JVM analytics service, since the external service is not inside the same application-module graph.
 
-Để kiểm chứng cấu trúc:
+To verify structure:
 
 ```java
 // src/test/java/com/example/shop/ModularityTests.java
@@ -611,13 +611,13 @@ class ModularityTests {
 }
 ```
 
-`verify()` kiểm tra các quy tắc cấu trúc áp dụng, bao gồm chu trình phụ thuộc, quyền truy cập API/named interface và `allowedDependencies` nếu được khai báo. Nó **không tự đánh giá** consumer ngoài JVM có được đọc destination, event schema có tương thích hoặc routing có chính xác hay không.
+`verify()` checks applicable structural rules, including dependency cycles, API/named interface access, and `allowedDependencies` if declared. It **does not automatically evaluate** whether an out-of-JVM consumer may read a destination, whether event schemas are compatible, or whether routing is accurate.
 
-**Cũng không được nhầm “event được externalize” với “dependency cycle đã biến mất”.** Nếu `orders` sử dụng kiểu `reporting` đồng thời `reporting` lắng nghe `orders.OrderAccepted`, hai module có thể tạo vòng dù event đang được gửi tới broker.
+**Also do not confuse "event is externalized" with "the dependency cycle disappeared."** If `orders` uses a `reporting` type while `reporting` listens to `orders.OrderAccepted`, the two modules can still form a cycle even though the event is being sent to a broker.
 
-## 20. Quality gate CI cho chính sách lựa chọn event
+## 20. CI quality gate for event selection policy
 
-Một pipeline có ý nghĩa cần bảo vệ cả **danh sách event được phép** lẫn **đường đi thực tế qua broker**:
+A meaningful pipeline must protect both **the list of allowed events** and **the actual path through the broker**:
 
 ```text
 Pull request
@@ -630,124 +630,124 @@ ModularityTests -> ApplicationModules.verify()
   |
   v
 Selection policy tests
-  |-- approved event types đúng?
-  |-- internal event types bị loại?
-  '-- không có rule auto-select quá rộng?
+  |-- approved event types correct?
+  |-- internal event types excluded?
+  '-- no overly broad auto-select rules?
   |
   v
 @ApplicationModuleTest + PublishedEvents
-  '-- nghiệp vụ publish đúng event?
+  '-- business logic publishes the right events?
   |
   v
 Schema/serialization contract tests
-  '-- payload/version tương thích?
+  '-- payload/version compatible?
   |
   v
 Broker integration tests
-  |-- chọn đúng destination/key/payload?
-  |-- không xuất event ngoài allowlist?
-  '-- xử lý failure/retry/duplicate theo thiết kế?
+  |-- right destination/key/payload selected?
+  |-- no events outside allowlist emitted?
+  '-- failure/retry/duplicate handled per design?
   |
   v
-Merge khi các gate bắt buộc PASS
+Merge when required gates PASS
 ```
 
-**Đưa selection policy vào code review:** mỗi event mới được externalize cần có chủ sở hữu, lý do, consumer, destination, payload, phân loại dữ liệu, version và test. Một annotation bổ sung vào record có thể thay đổi quyền truy cập của hệ thống ngoài, vì vậy không nên xem là sửa đổi kỹ thuật nhỏ không cần review.
+**Include selection policy in code reviews:** every newly externalized event needs an owner, rationale, consumers, destination, payload, data classification, version, and tests. Adding an annotation to a record can alter what external systems can access, so it should not be treated as a trivial change needing no review.
 
-CI phải **thực sự chạy** những test này; một test `ApplicationModules.verify()` được viết nhưng bị `skipTests` hoặc filter loại khỏi job không tạo quality gate.
+CI must **actually run** these tests; an `ApplicationModules.verify()` test that is written but skipped by `skipTests` or filtered out of the job provides no quality gate.
 
-## 21. Quy trình quyết định trước khi cho một event ra ngoài
+## 21. Decision workflow before letting an event leave the module
 
-Giả sử team có yêu cầu: “Analytics cần biết khi nào đơn hàng được chấp nhận.”
+Suppose a team receives the requirement: "Analytics needs to know when an order is accepted."
 
-1. **Xác định bên nhận và mục đích:** analytics cần trạng thái accepted, không cần sự kiện sửa draft.
-2. **Chốt sự thật nghiệp vụ:** `OrderAccepted` chỉ phát sau các điều kiện validation và ghi nhận thích hợp; đừng nhầm với `OrderSubmitted`.
-3. **Chọn người sở hữu:** module `orders` công bố integration event; adapter bên ngoài không tự đoán business state từ database.
-4. **Thiết kế payload tối thiểu:** `eventId`, `orderId`, amount/currency, timestamp; rà soát `customerReference`/PII.
-5. **Chọn cơ chế policy:** đánh dấu `@Externalized` hoặc selector trung tâm có allowlist chặt.
-6. **Thiết kế routing/versioning:** `orders.accepted.v1`, schema và quyền subscribe rõ ràng.
-7. **Bảo đảm transaction/delivery theo mức rủi ro:** publication registry/recovery nếu cần, consumer idempotent.
-8. **Viết positive và negative tests:** selected event gửi được; event nội bộ không ra broker.
-9. **Chạy kiểm chứng module, test tích hợp/contract và quality gate CI** trước khi deploy.
-10. **Theo dõi production:** publication chưa hoàn tất, broker errors, consumer lag, schema mismatch và duplicate count.
+1. **Identify receiver and purpose:** analytics needs accepted status, not draft-edit events.
+2. **Lock down the business fact:** `OrderAccepted` is only published after proper validation and persistence; do not confuse with `OrderSubmitted`.
+3. **Choose the owner:** the `orders` module publishes the integration event; external adapters must not infer business state from the database.
+4. **Design minimal payload:** `eventId`, `orderId`, amount/currency, timestamp; review `customerReference`/PII.
+5. **Choose policy mechanism:** mark with `@Externalized` or a centralized selector with a strict allowlist.
+6. **Design routing/versioning:** `orders.accepted.v1`, clear schema and subscribe permissions.
+7. **Ensure transaction/delivery per risk level:** publication registry/recovery if needed, idempotent consumer.
+8. **Write positive and negative tests:** selected events send properly; internal events do not reach the broker.
+9. **Run module verification, integration/contract tests, and CI quality gates** before deployment.
+10. **Monitor production:** incomplete publications, broker errors, consumer lag, schema mismatches, and duplicate counts.
 
-Khi muốn ngừng externalize một event đã công bố, cũng cần **quy trình deprecation**. Xóa `@Externalized` hoặc đổi selector có thể làm consumer không còn dữ liệu mới mà không báo lỗi compile ở producer. Phải thông báo consumer, kiểm tra các subscriber và triển khai thay thế/version mới theo kế hoạch.
+When stopping externalization of a previously published event, a **deprecation process** is also needed. Removing `@Externalized` or changing a selector can cut off data to consumers without causing any compiler error on the producer. Notify consumers, check active subscribers, and roll out replacements/new versions according to plan.
 
-## 22. Bài tập tự kiểm tra
+## 22. Self-check exercises
 
-### Bài 1 — Internal module event có phải externalized event?
+### Exercise 1 — Is an internal module event an externalized event?
 
-`orders` phát `OrderDraftEdited`. `reporting` trong cùng JVM có `@EventListener` cho kiểu này; không có `@Externalized` và selector chỉ chọn `OrderAccepted`.
+`orders` publishes `OrderDraftEdited`. `reporting` in the same JVM has an `@EventListener` for this type; there is no `@Externalized` and the selector only selects `OrderAccepted`.
 
-**Hỏi:** `OrderDraftEdited` có bắt buộc đi Kafka không?
+**Question:** Must `OrderDraftEdited` go to Kafka?
 
-**Đáp án:** **Không.** Một event có thể được module khác trong cùng ứng dụng nhận mà không được chọn gửi ra broker. Cần phân biệt giao tiếp nội bộ JVM và externalization.
+**Answer:** **No.** An event can be received by another module in the same application without being selected to go to a broker. Distinguish intra-JVM communication from externalization.
 
-### Bài 2 — Marker trên event có đủ để khẳng định đã gửi?
+### Exercise 2 — Is a marker on the event enough to confirm delivery?
 
-`OrderAccepted` mang `@Externalized("orders.accepted.v1")`; ứng dụng thiếu adapter transport và topic chưa được provision.
+`OrderAccepted` carries `@Externalized("orders.accepted.v1")`; the application lacks a transport adapter and the topic has not been provisioned.
 
-**Hỏi:** Có thể khẳng định broker đã nhận event không?
+**Question:** Can we assert the broker received the event?
 
-**Đáp án:** **Không.** Marker thể hiện ý định selection; vẫn cần adapter, cấu hình, broker và kiểm thử transport thực tế.
+**Answer:** **No.** The marker expresses selection intent; an adapter, configuration, broker, and real transport tests are still required.
 
-### Bài 3 — Một selector quá rộng
+### Exercise 3 — An overly broad selector
 
-Team dùng policy “externalize mọi event trong package `orders`” và sau đó thêm `OrderValidationFailed` chứa email khách.
+A team uses a policy "externalize every event in package `orders`" and later adds `OrderValidationFailed` containing customer email.
 
-**Hỏi:** Nguy cơ là gì và sửa thế nào?
+**Question:** What is the risk and how to fix it?
 
-**Đáp án:** Event mới có thể tự được xuất ra ngoài, rò rỉ dữ liệu và mở rộng hợp đồng không được duyệt. Nên dùng allowlist theo loại event, bổ sung negative tests và rà soát quyền riêng tư/payload.
+**Answer:** The new event may automatically be exported externally, leaking data and expanding unapproved contracts. Use an explicit event-type allowlist, add negative tests, and review privacy/payloads.
 
-### Bài 4 — Domain event và integration event
+### Exercise 4 — Domain event and integration event
 
-`OrderAcceptedInternally` chứa `internalRiskCategory` và `customerEmail`. Analytics chỉ cần tổng số tiền đơn hàng đã được chấp nhận.
+`OrderAcceptedInternally` contains `internalRiskCategory` and `customerEmail`. Analytics only needs the total amount of accepted orders.
 
-**Hỏi:** Có nên externalize trực tiếp internal event?
+**Question:** Should the internal event be externalized directly?
 
-**Đáp án:** Thường **không**. Nên công bố integration payload tối thiểu như `orderId`, amount/currency và `occurredAt`, loại bỏ trường không phục vụ consumer, đặt schema/version và test mapping.
+**Answer:** Usually **no**. Publish a minimal integration payload such as `orderId`, amount/currency, and `occurredAt`, drop fields unnecessary for consumers, version the schema, and test the mapping.
 
-### Bài 5 — Được chọn nhưng bị lỗi gửi
+### Exercise 5 — Selected but failed to send
 
-`OrderAccepted` được chọn externalize, nhưng broker tạm dừng. `OrderDraftEdited` không được chọn.
+`OrderAccepted` is selected for externalization, but the broker is temporarily down. `OrderDraftEdited` is not selected.
 
-**Hỏi:** Hai tình huống có cùng trạng thái không?
+**Question:** Do the two situations have the same status?
 
-**Đáp án:** **Không.** `OrderAccepted` có một publication cần xử lý theo failure/recovery policy; `OrderDraftEdited` bị loại ngay bởi selection policy và không nên tạo publication ngoại bộ. Monitoring và test phải phân biệt hai trạng thái.
+**Answer:** **No.** `OrderAccepted` has a publication that must be handled per failure/recovery policy; `OrderDraftEdited` is rejected immediately by the selection policy and must not create an external publication. Monitoring and tests must distinguish both states.
 
-### Bài 6 — Cùng một event gửi lại
+### Exercise 6 — Resending the same event
 
-Một `OrderAccepted` được broker nhận, nhưng ứng dụng crash trước khi cập nhật trạng thái publication. Lần khôi phục gửi lại cùng event.
+An `OrderAccepted` is received by the broker, but the application crashes before updating publication status. Recovery resends the same event.
 
-**Hỏi:** Consumer nên dựa vào gì để không ghi nhận doanh thu hai lần?
+**Question:** What should the consumer rely on to avoid recording revenue twice?
 
-**Đáp án:** Dựa vào `eventId` ổn định của cùng sự kiện, kết hợp unique constraint/transaction hoặc một cơ chế idempotency phù hợp. Không mặc định Event Publication Registry tạo exactly-once end-to-end.
+**Answer:** Rely on the stable `eventId` of the same event, combined with a unique constraint/transaction or an appropriate idempotency mechanism. Do not assume Event Publication Registry creates end-to-end exactly-once.
 
-### Bài 7 — Kiểm thử `PublishedEvents`
+### Exercise 7 — Testing `PublishedEvents`
 
-`@ApplicationModuleTest` xác nhận có một `OrderAccepted` trong `PublishedEvents`.
+`@ApplicationModuleTest` confirms there is one `OrderAccepted` in `PublishedEvents`.
 
-**Hỏi:** Đã chứng minh message ở `orders.accepted.v1` chưa?
+**Question:** Does that prove the message is on `orders.accepted.v1`?
 
-**Đáp án:** **Chưa.** Nó xác nhận Spring event đã được publish trong phạm vi test. Cần selection policy test và broker integration test để chứng minh externalization, routing, schema và gửi/nhận thật.
+**Answer:** **Not yet.** It confirms the Spring event was published within test scope. Selection policy tests and broker integration tests are needed to prove externalization, routing, schema, and actual sending/receiving.
 
-### Bài 8 — Xóa annotation khi consumer còn dùng
+### Exercise 8 — Removing an annotation while consumers still rely on it
 
-Developer xóa `@Externalized` khỏi `OrderAccepted` vì không còn cần ở một màn hình nội bộ, trong khi dịch vụ đối soát ngoài ứng dụng vẫn subscribe `orders.accepted.v1`.
+A developer removes `@Externalized` from `OrderAccepted` because an internal screen no longer needs it, while an out-of-application reconciliation service still subscribes to `orders.accepted.v1`.
 
-**Hỏi:** Đây có phải refactor nội bộ an toàn không?
+**Question:** Is this a safe internal refactoring?
 
-**Đáp án:** **Không.** Thay đổi selection có thể làm đứt hợp đồng ngoài JVM. Cần xem event catalog, xác nhận consumer, có quy trình deprecation/thay thế và kiểm thử hợp đồng.
+**Answer:** **No.** Changing selection can break an out-of-JVM contract. Consult the event catalog, verify consumers, follow a deprecation/replacement process, and run contract tests.
 
-## 23. Tổng kết
+## 23. Summary
 
-**Chọn event được gửi ra ngoài module** là xây dựng một **allowlist hợp đồng tích hợp**: event phải có ý nghĩa với consumer, được module sở hữu công bố, có payload tối thiểu và ổn định, schema/version rõ ràng, cùng các yêu cầu bảo mật, transaction và vận hành tương xứng. `@Externalized` là cách biểu đạt selection ngay trên event type; cấu hình externalization theo chương trình là một hướng thay thế để quản lý policy tập trung.
+**Selecting events to externalize outside a module** means building an **integration contract allowlist**: events must be meaningful to consumers, published by the owning module, have minimal and stable payloads, clear schemas/versions, plus matching security, transaction, and operational requirements. `@Externalized` expresses selection right on the event type; programmatic externalization configuration is an alternative for managing policies centrally.
 
-Việc một Spring event được phát hoặc một listener trong module khác nhận event **không đồng nghĩa** event được externalize ra broker. Ngược lại, được chọn externalize không bảo đảm đã serialize, route, broker ack hay consumer xử lý. Vì vậy phải kiểm thử **cả event được chọn và event bị loại**, kết hợp kiểm thử giao dịch, broker và consumer contract.
+A Spring event being published or received by another module's listener **does not mean** it is externalized to a broker. Conversely, being selected for externalization does not guarantee serialization, routing, broker ack, or consumer processing. Therefore, test **both selected events and excluded events**, combining transaction, broker, and consumer contract tests.
 
-Trong `SPRING_MODULITH_VERIFICATION_TESTING`, dùng **`ApplicationModules.verify()`** để giữ ranh giới Java, **`@ApplicationModuleTest`/`PublishedEvents`** để xác nhận event nghiệp vụ, **selection/contract/broker integration tests** để kiểm soát việc công bố ra ngoài và **quality gate CI** để ngăn một event nội bộ bị lộ hoặc một integration event bị ngắt mà không được phát hiện.
+In `SPRING_MODULITH_VERIFICATION_TESTING`, use **`ApplicationModules.verify()`** to preserve Java boundaries, **`@ApplicationModuleTest`/`PublishedEvents`** to confirm business events, **selection/contract/broker integration tests** to govern external publication, and **CI quality gates** to prevent internal events from leaking or integration events from breaking unnoticed.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Modulith — Application Events & Event Externalization](https://docs.spring.io/spring-modulith/reference/events.html)
 - [Spring Modulith — Integration Testing Application Modules](https://docs.spring.io/spring-modulith/reference/testing.html)

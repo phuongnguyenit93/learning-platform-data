@@ -1,120 +1,120 @@
-# Giới hạn số thao tác đồng thời để bảo vệ cluster
+# Limiting Concurrent Operations to Protect the Cluster
 
-Trong **SPRING_DATA_COUCHBASE**, API reactive giúp ứng dụng tạo và phối hợp nhiều thao tác I/O không chặn thread theo cách sử dụng `Mono` và `Flux`. Tuy nhiên, **không chặn thread không đồng nghĩa hệ thống có thể gửi vô hạn yêu cầu tới Couchbase**. Nếu một request gọi `flatMap(repository::findById)` trên 20.000 ID, hoặc hàng trăm HTTP request đồng thời tạo truy vấn SQL++ nặng, cluster vẫn phải sử dụng CPU, bộ nhớ, network, Query Service, Index Service và tài nguyên xử lý key-value (KV) để phục vụ chúng.
+In **SPRING_DATA_COUCHBASE**, reactive APIs help an application compose and coordinate many non-blocking I/O operations using `Mono` and `Flux`. However, **non-blocking threads do not mean the system can send unlimited requests to Couchbase**. If one request calls `flatMap(repository::findById)` over 20,000 IDs, or hundreds of concurrent HTTP requests trigger heavy SQL++ queries, the cluster still has to spend CPU, memory, network bandwidth, Query Service, Index Service, and key-value (KV) resources to serve them.
 
-Bài thuộc chương **Truy cập phản ứng**, tập trung vào kỹ năng **giới hạn số thao tác đồng thời để bảo vệ cluster**. Ta sẽ phân biệt giới hạn *in-flight concurrency* với *throughput/rate limit*, backpressure và hàng đợi; sử dụng `flatMap(..., concurrency)`, `concatMap` và một **bulkhead** không blocking; điều chỉnh retry, timeout, phân quyền tenant và quan sát tải. Từ đó kết nối các quyết định ở tầng Reactor với thực tế vận hành Couchbase: bucket/scope/collection, document mapping, repository, `ReactiveCouchbaseTemplate`, truy vấn SQL++, index, TTL, CAS, giao dịch và độ nhất quán dữ liệu.
+This lesson belongs to the **Reactive Access** chapter and focuses on **limiting concurrent operations to protect the cluster**. We will distinguish *in-flight concurrency* limits from *throughput/rate limits*, backpressure, and queues; use `flatMap(..., concurrency)`, `concatMap`, and a non-blocking **bulkhead**; tune retries, timeouts, tenant authorization, and load observability. From there, we connect Reactor-layer decisions to Couchbase operational reality: buckets/scopes/collections, document mapping, repositories, `ReactiveCouchbaseTemplate`, SQL++ queries, indexes, TTL, CAS, transactions, and data consistency.
 
-> **Nguyên tắc:** Reactive tiết kiệm thread khi chờ I/O, **không tự tăng năng lực của Couchbase Server**. Bảo vệ cluster cần giới hạn có chủ đích ở **nhiều phạm vi**, kiểm soát retry, ngăn hàng đợi phình to, ưu tiên truy vấn có index và quan sát kết quả khi tải thực tế thay đổi.
+> **Principle:** Reactive saves threads while waiting on I/O; it **does not increase Couchbase Server's capacity**. Protecting the cluster requires deliberate limits at **multiple scopes**, controlled retries, bounded queues, indexed queries, and observing results as real load changes.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-1. Giải thích vì sao `Flux.flatMap` không giới hạn hoặc giới hạn sai phạm vi có thể tạo quá nhiều thao tác đồng thời.
-2. Phân biệt **concurrency**, **rate/throughput**, **backpressure**, **buffer/queue**, **timeout** và **connection pool**.
-3. Dùng `flatMap(mapper, maxConcurrency)` để giới hạn các publisher bên trong một luồng xử lý.
-4. Biết khi nào `concatMap` phù hợp và vì sao nó không phải giải pháp mặc định cho mọi yêu cầu đọc.
-5. Nhận diện giới hạn **theo một Flux**, **theo một HTTP request**, **theo một ứng dụng/pod**, **theo một tenant** và **theo cả cụm**.
-6. Thiết kế bulkhead với cơ chế **thử nhận permit không chặn** và trả lỗi có chủ đích khi hết năng lực.
-7. Phối hợp concurrency limit, bounded queue, rate limit, deadline và retry budget để tránh *retry storm*.
-8. Phân biệt giới hạn KV lookup với giới hạn SQL++ query; biết sử dụng index và `EXPLAIN`.
-9. Đánh giá tác động của CAS conflict, TTL, scan consistency và giao dịch đến lựa chọn mức đồng thời.
-10. Kiểm chứng cấu hình với `StepVerifier`, metrics p95/p99, số thao tác in-flight, lỗi và benchmark trên môi trường đại diện.
+1. Explain why unbounded or mis-scoped `Flux.flatMap` calls can generate too many concurrent operations.
+2. Distinguish **concurrency**, **rate/throughput**, **backpressure**, **buffers/queues**, **timeouts**, and **connection pools**.
+3. Use `flatMap(mapper, maxConcurrency)` to cap active inner publishers within a processing stream.
+4. Know when `concatMap` fits and why it is not the default choice for every read workload.
+5. Identify limits **per Flux**, **per HTTP request**, **per application/pod**, **per tenant**, and **across the whole fleet**.
+6. Design a bulkhead using **non-blocking permit acquisition** and intentional error responses when capacity is exhausted.
+7. Combine concurrency limits, bounded queues, rate limits, deadlines, and retry budgets to prevent a *retry storm*.
+8. Distinguish KV lookup limits from SQL++ query limits, and know how to use indexes and `EXPLAIN`.
+9. Evaluate the impact of CAS conflicts, TTL, scan consistency, and transactions on concurrency choices.
+10. Verify configurations with `StepVerifier`, p95/p99 metrics, in-flight counts, error rates, and representative load tests.
 
-## 2. Vì sao cluster có thể quá tải dù ứng dụng không blocking?
+## 2. Why Can the Cluster Overload Even When the App Is Non-Blocking?
 
-Giả sử một endpoint nhận danh sách 2.000 document ID rồi thực hiện:
+Suppose an endpoint receives a list of 2,000 document IDs and runs:
 
 ```java
 Flux<Customer> customers = Flux.fromIterable(customerIds)
     .flatMap(repository::findById);
 ```
 
-`findById` trả `Mono<Customer>`, nên `flatMap` có thể subscribe nhiều inner publisher theo cơ chế và **giới hạn mặc định của Reactor phiên bản đang dùng**. Mặc định này không được xem là chính sách năng lực cho một cluster cụ thể. Với nhiều request HTTP đồng thời, số thao tác đi tới Couchbase có thể tăng rất nhanh.
+`findById` returns `Mono<Customer>`, so `flatMap` may subscribe to multiple inner publishers according to **Reactor's default mechanism and limit for your version**. That default is not a capacity policy for a specific cluster. Under many concurrent HTTP requests, operations sent to Couchbase can surge rapidly.
 
-Hậu quả có thể bao gồm:
+Consequences can include:
 
-- **KV Service:** thêm thao tác đọc/ghi, sử dụng network và tài nguyên xử lý lệnh, phát sinh timeout.
-- **Query Service:** nhận nhiều SQL++ cùng lúc, phải lập kế hoạch/truy xuất dữ liệu/sort/aggregate.
-- **Index Service:** nhiều index scan cùng lúc, tăng áp lực trên tài nguyên và độ trễ.
-- **Ứng dụng:** tạo thêm publisher đang chờ, response buffer, object mapping và hàng đợi retry.
-- **Nghiệp vụ:** nhiều cập nhật cùng document gây CAS conflict; retry sai có thể tạo vòng lặp tranh chấp.
-- **Người dùng:** p95/p99 latency tăng, thời gian chờ dài, kết quả bị timeout dù CPU của app chưa cao.
+- **KV Service:** extra read/write operations, network and command-processing pressure, and timeouts.
+- **Query Service:** many simultaneous SQL++ queries needing planning, data fetching, sorting, and aggregation.
+- **Index Service:** many concurrent index scans, increasing resource pressure and latency.
+- **Application:** more pending publishers, response buffers, object mapping, and retry queues.
+- **Business logic:** concurrent updates to the same document causing CAS conflicts; poorly designed retries creating contention loops.
+- **Users:** rising p95/p99 latency, long waits, and timeouts even while app CPU remains modest.
 
-`Mono` và `Flux` giải quyết **mô hình tiêu thụ I/O**, không bảo đảm server có đủ năng lực phục vụ số operation mà app phát ra.
+`Mono` and `Flux` solve **the I/O consumption model**, not whether the server has capacity to handle every operation the app emits.
 
-### 2.1. Sơ đồ quá tải thường gặp
+### 2.1. Common Overload Feedback Loop
 
 ```mermaid
 flowchart TD
-    A[Nhiều HTTP request] --> B[Flux / flatMap ở mỗi request]
-    B --> C{Có giới hạn tổng không?}
-    C -- Không --> D[Nhiều KV và SQL++ cùng in-flight]
-    D --> E[Độ trễ tăng và timeout]
-    E --> F[Retry đồng loạt]
+    A[Many HTTP requests] --> B[Flux / flatMap per request]
+    B --> C{Is there a global cap?}
+    C -- No --> D[Many KV and SQL++ ops in-flight simultaneously]
+    D --> E[Latency spikes and timeouts]
+    E --> F[Simultaneous retries]
     F --> D
-    C -- Có --> G[Bulkhead + admission control]
-    G --> H[Concurrency phù hợp]
-    H --> I[Couchbase xử lý với độ trễ có thể quan sát]
+    C -- Yes --> G[Bulkhead + admission control]
+    G --> H[Appropriate concurrency]
+    H --> I[Couchbase processes with observable latency]
 ```
 
-Sơ đồ thể hiện một **vòng phản hồi xấu**: khi cluster chậm, nhiều thao tác ở trạng thái đang chờ hơn; nếu client retry ngay và không giới hạn, tải mới tiếp tục đẩy cluster vào tình trạng nặng hơn.
+This diagram shows a **vicious feedback loop**: when the cluster slows down, more operations pile up in flight; if clients retry immediately without bounds, new load drives the cluster deeper into overload.
 
-## 3. Năm khái niệm dễ bị nhầm lẫn
+## 3. Five Easily Confused Concepts
 
-| Khái niệm | Câu hỏi nó trả lời | Nó **không** tự làm |
+| Concept | Question it answers | What it does **not** do automatically |
 | --- | --- | --- |
-| **Concurrency / in-flight** | Có tối đa bao nhiêu thao tác đang diễn ra/đang chờ kết quả cùng lúc? | Không bảo đảm số thao tác mỗi giây cố định. |
-| **Rate limit** | Cho phép tối đa bao nhiêu thao tác đi vào trong một khoảng thời gian? | Không đảm bảo in-flight thấp khi mỗi thao tác trở nên rất chậm. |
-| **Backpressure** | Downstream yêu cầu bao nhiêu phần tử từ upstream qua `request(n)`? | Không tự tạo SQL++ `LIMIT` hay giới hạn toàn cluster. |
-| **Queue / buffer** | Bao nhiêu thao tác được chờ khi chưa có slot để chạy? | Không làm cluster có thêm năng lực; queue lớn tăng latency/RAM. |
-| **Timeout / deadline** | Một thao tác được phép chờ tối đa bao lâu? | Không chắc hủy hoàn toàn lệnh Couchbase đã gửi hoặc rollback mutation. |
+| **Concurrency / in-flight** | How many operations are active/awaiting results at the same time? | Does not guarantee a fixed operations-per-second rate. |
+| **Rate limit** | How many operations may enter within a time window? | Does not keep in-flight low if each operation becomes very slow. |
+| **Backpressure** | How many elements does downstream request from upstream via `request(n)`? | Does not add SQL++ `LIMIT` or enforce cluster-wide caps. |
+| **Queue / buffer** | How many operations wait when no slot is free? | Does not add cluster capacity; large queues increase latency/RAM. |
+| **Timeout / deadline** | How long may an operation wait at most? | Does not guarantee cancelling an already-sent Couchbase command or rolling back a mutation. |
 
-**Ví dụ:** Nếu một operation mất 50 ms, 10 slot in-flight có thể xử lý nhiều operation trong một giây khi không có nghẽn khác. Khi latency tăng lên 1 giây, cùng 10 slot đó phục vụ ít operation mỗi giây hơn. Vì vậy cùng một concurrency cap **không tạo ra QPS bất biến**.
+**Example:** If one operation takes 50 ms, 10 in-flight slots can handle many operations per second when nothing else bottlenecks. When latency rises to 1 second, those same 10 slots serve far fewer operations per second. Thus the same concurrency cap **does not yield a constant QPS**.
 
-### 3.1. Concurrency không đồng nghĩa số thread
+### 3.1. Concurrency Does Not Equal Thread Count
 
-Một `Mono` có thể chờ I/O mà không chiếm một thread blocking riêng. Do đó `flatMap(..., 16)` có nghĩa cho phép tối đa một số inner publisher đang hoạt động theo logic Reactor, **không** có nghĩa tạo 16 threads hoặc 16 connections.
+A `Mono` can await I/O without occupying a dedicated blocking thread. Hence `flatMap(..., 16)` means at most a certain number of inner publishers active per Reactor logic, **not** creating 16 threads or 16 connections.
 
-Tương tự, scheduler, connection pool và các thông số nội bộ của Couchbase SDK không được xem là cùng một thứ với Reactor concurrency. Đẩy lời gọi reactive vốn không blocking sang `boundedElastic()` không tự giảm tải Query Service.
+Likewise, schedulers, connection pools, and internal Couchbase SDK parameters are not the same thing as Reactor concurrency. Moving an already non-blocking reactive call onto `boundedElastic()` does not reduce Query Service load.
 
-### 3.2. Backpressure không phải rate limiter
+### 3.2. Backpressure Is Not a Rate Limiter
 
-`Flux.limitRate(n)` ảnh hưởng cách yêu cầu phần tử từ upstream; `Flux.take(n)` giới hạn số item truyền xuống downstream. Chúng **không** cung cấp bảo đảm “tối đa n Couchbase operations mỗi giây trên toàn ứng dụng”.
+`Flux.limitRate(n)` affects how elements are requested from upstream; `Flux.take(n)` caps items delivered downstream. Neither guarantees "at most n Couchbase operations per second across the application."
 
-Muốn giới hạn số operation theo thời gian cần chính sách rate limiting thực sự ở tầng thích hợp; muốn giới hạn thao tác đang diễn ra cần in-flight limiter/bulkhead.
+To cap operations over time, enforce a real rate-limiting policy at the appropriate layer; to cap simultaneously running operations, use an in-flight limiter/bulkhead.
 
-## 4. Xác định đúng phạm vi của giới hạn
+## 4. Choosing the Right Scope for Limits
 
-Cùng một số `8` có thể mang ý nghĩa khác nhau nếu đặt ở những phạm vi khác nhau.
+The same number `8` means very different things at different scopes.
 
-| Phạm vi | Ví dụ | Điều cần cẩn thận |
+| Scope | Example | What to watch out for |
 | --- | --- | --- |
-| **Một Flux / batch** | `flatMap(repo::findById, 8)` | Mỗi batch/request có tối đa khoảng 8 inner theo operator; nhiều batch cộng dồn. |
-| **Một HTTP request** | Tối đa 8 lookup fan-out/request | 200 request có thể tạo tới 1.600 lookup nếu không có giới hạn chung. |
-| **Một app instance/pod** | Bulkhead 32 subscriptions KV | Nhiều pod nhân thêm năng lực phát tải. |
-| **Một tenant** | Tenant A được ngân sách riêng | Tenant lớn không chiếm hết slot của tenant nhỏ. |
-| **Một workload/loại API** | 32 KV reads, 8 SQL++ heavy queries | Tránh một query nặng chiếm toàn bộ ngân sách thao tác nhẹ. |
-| **Nhiều instance/toàn hệ thống** | Rate/admission phân tán | In-process semaphore một mình không áp đặt cap toàn cluster ứng dụng. |
+| **One Flux / batch** | `flatMap(repo::findById, 8)` | Each batch/request has up to ~8 inners per operator; multiple batches add up. |
+| **One HTTP request** | Up to 8 fan-out lookups/request | 200 requests can trigger up to 1,600 lookups without a shared cap. |
+| **One app instance/pod** | Bulkhead of 32 KV subscriptions | Multiple pods multiply total load capacity. |
+| **One tenant** | Tenant A gets a dedicated budget | Large tenants do not starve small tenants' slots. |
+| **One workload/API class** | 32 KV reads, 8 heavy SQL++ queries | Prevents heavy queries from exhausting lightweight operation budgets. |
+| **Multi-instance/system-wide** | Distributed rate/admission control | An in-process semaphore alone cannot cap the whole application fleet. |
 
-**Không nên viết tài liệu vận hành rằng `flatMap(..., 8)` giới hạn toàn bộ ứng dụng ở tám Couchbase operations.** Nó chỉ giới hạn số publisher con đang được xử lý trong phạm vi operator đó.
+**Never document in runbooks that `flatMap(..., 8)` limits the entire application to eight Couchbase operations.** It only caps concurrent child publishers within that single operator instance.
 
-### 4.1. Ví dụ nhân tải giữa các request
+### 4.1. Example of Load Multiplication Across Requests
 
-Một endpoint cho phép tối đa 12 lần đọc đồng thời trong mỗi request:
+An endpoint allows up to 12 concurrent reads per request:
 
 ```java
 Flux<Customer> results = Flux.fromIterable(ids)
     .flatMap(repository::findById, 12);
 ```
 
-Nếu có 100 request cùng chạy, ngân sách lý thuyết có thể lên đến khoảng **1.200 inner lookups đang hoạt động** trước khi tính các tác vụ khác. Con số chỉ minh họa phép nhân giới hạn cục bộ, không phải throughput thực đo và không đảm bảo server đồng thời nhận đủ số đó.
+If 100 requests run simultaneously, the theoretical budget reaches roughly **1,200 active inner lookups** before counting other tasks. This number merely illustrates multiplying a local cap, not measured throughput or a guarantee the server handles that many at once.
 
-Vì vậy cần kết hợp **giới hạn cục bộ theo batch** với **giới hạn chung theo instance** và chính sách tổng tải khi scale ứng dụng.
+Therefore, combine **local per-batch limits** with **shared per-instance limits** and fleet-wide load policies as the application scales.
 
-## 5. Bối cảnh Spring Data Couchbase của bài
+## 5. Spring Data Couchbase Context for This Lesson
 
-Giả sử CRM lưu khách hàng trong bucket `app`, scope `crm` và collection `customers`:
+Suppose the CRM stores customers in bucket `app`, scope `crm`, and collection `customers`:
 
 ```json
 {
@@ -126,7 +126,7 @@ Giả sử CRM lưu khách hàng trong bucket `app`, scope `crm` và collection 
 }
 ```
 
-Document ID ví dụ `customer::tenant-a::C001` được lưu trong metadata key-value. Entity:
+Document ID `customer::tenant-a::C001` is stored in key-value metadata. Entity:
 
 ```java
 package example.crm;
@@ -175,11 +175,11 @@ public class Customer {
         this.loyaltyPoints = value;
     }
 
-    // Constructor nghiệp vụ và accessors khác lược bỏ.
+    // Business constructors and other accessors omitted.
 }
 ```
 
-`@Field` ánh xạ property Java sang tên JSON, ví dụ `loyaltyPoints` → `loyalty_points`. `@Version` tham gia optimistic locking/CAS tùy API và Spring Data Couchbase release. Không tự mặc định version này là một field JSON thông thường.
+`@Field` maps Java properties to JSON names, e.g., `loyaltyPoints` → `loyalty_points`. `@Version` participates in optimistic locking/CAS depending on the API and Spring Data Couchbase release. Do not assume this version is a regular JSON field.
 
 Repository:
 
@@ -199,20 +199,20 @@ public interface CustomerRepository
 }
 ```
 
-### 5.1. KV và SQL++ là hai nhóm tải khác nhau
+### 5.1. KV and SQL++ Are Two Distinct Load Classes
 
-`findById(id)` thường thực hiện **key-value lookup** theo document ID. `findByTenantIdAndStatus` thường được Spring Data Couchbase diễn dịch thành **SQL++** trên field JSON qua Query Service và secondary index.
+`findById(id)` typically performs a **key-value lookup** by document ID. `findByTenantIdAndStatus` is typically translated by Spring Data Couchbase into **SQL++** over JSON fields via the Query Service and secondary indexes.
 
 ```text
 findById(id)                       -> KV Service
 findByTenantIdAndStatus(...)       -> SQL++ / Query Service / Index Service
 ```
 
-Điều này quan trọng khi xây concurrency budget: **một SQL++ query scan lớn có thể đắt hơn rất nhiều một KV get theo ID**. Không áp dụng cùng cap hoặc coi mọi operation có chi phí ngang nhau mà không đo thực tế.
+This matters when budgeting concurrency: **a large SQL++ scan can cost orders of magnitude more than a KV get by ID**. Never share one blind cap or treat every operation as equal cost without real measurements.
 
-## 6. Giới hạn đầu tiên: `Flux.flatMap(..., concurrency)`
+## 6. First Limit: `Flux.flatMap(..., concurrency)`
 
-Ví dụ lấy customer theo ID:
+Example fetching customers by ID:
 
 ```java
 import reactor.core.publisher.Flux;
@@ -225,24 +225,24 @@ public Flux<Customer> loadCustomers(
 }
 ```
 
-`8` là **giới hạn số inner publisher được xử lý đồng thời trong Flux này**. Nó hữu ích để tránh subscribe ngay toàn bộ thao tác từ một batch dài.
+`8` is the **maximum number of inner publishers processed concurrently within this Flux**. It helps avoid subscribing to every operation in a long batch all at once.
 
-Nhưng cần hiểu:
+Keep in mind:
 
-- Nó không giới hạn toàn bộ ứng dụng; mỗi request có thể tạo một Flux khác.
-- Nó không điều khiển số TCP connections hoặc node Couchbase được sử dụng.
-- Nếu publisher bên trong có retry, nhiều attempt có thể phát sinh theo chính sách retry.
-- Nếu downstream bị hủy, lệnh đã gửi tới Couchbase có thể vẫn hoàn tất.
-- Với `flatMap`, thứ tự phát có thể khác thứ tự input, vì I/O hoàn tất không đồng thời.
+- It does not cap the whole application; each request can spin up another Flux.
+- It does not control the number of TCP connections or Couchbase nodes used.
+- If inner publishers have retries, multiple attempts can occur per retry policy.
+- If downstream cancels, commands already sent to Couchbase may still finish.
+- With `flatMap`, emission order can differ from input order because I/O completes asynchronously.
 
-### 6.1. Dùng concurrency phù hợp với loại tác vụ
+### 6.1. Match Concurrency to Task Cost
 
 ```java
 Flux<Customer> byId = Flux.fromIterable(ids)
     .flatMap(repository::findById, 8);
 ```
 
-Có thể phù hợp để thử tải KV. Nhưng nếu mỗi inner là một SQL++ query nặng:
+This can be a reasonable starting point for KV lookups. Yet if each inner is a heavy SQL++ query:
 
 ```java
 Flux<Customer> heavy = Flux.fromIterable(statusFilters)
@@ -255,60 +255,60 @@ Flux<Customer> heavy = Flux.fromIterable(statusFilters)
     );
 ```
 
-ngay cả concurrency `3` vẫn có thể tốn kém nếu mỗi query không chọn lọc, phải scan/sort hàng triệu document. Đây là lúc thiết kế index hoặc **gộp thành một SQL++ query theo tập điều kiện** có thể quan trọng hơn tăng/giảm con số concurrency.
+even concurrency `3` can be expensive if each query is unselective and scans/sorts millions of documents. In that case, designing an index or **consolidating into a single set-based SQL++ query** matters far more than tweaking the concurrency number.
 
-### 6.2. Đừng chỉ dựa vào giá trị mặc định
+### 6.2. Do Not Rely Only on Library Defaults
 
-`flatMap(mapper)` có cấu hình concurrency/prefetch mặc định theo thư viện Reactor; mặc định có thể thay đổi theo phiên bản và không phản ánh tải được phép trên cluster. Khi đây là đường fan-out có thể lớn, **khai báo giới hạn rõ** và đo lại khi thay đổi workload.
+`flatMap(mapper)` uses Reactor's default concurrency/prefetch settings; defaults can vary by version and do not reflect your cluster's safe capacity. Whenever a fan-out path can grow large, **declare an explicit limit** and re-measure when workloads change.
 
-## 7. `concatMap` và `flatMapSequential`: giới hạn theo mục đích
+## 7. `concatMap` and `flatMapSequential`: Purpose-Driven Limits
 
-`concatMap` thực hiện inner publisher lần lượt:
+`concatMap` executes inner publishers one at a time:
 
 ```java
 Flux<Customer> serial = Flux.fromIterable(customerIds)
     .concatMap(repository::findById);
 ```
 
-Đây là cách giữ thứ tự thao tác trong **một subscription**. Nó đặc biệt hữu ích khi có chuỗi sự kiện phụ thuộc nhau trên một document, nhưng không phải cấu hình lý tưởng cho mọi batch đọc độc lập.
+This preserves operation execution order within **one subscription**. It is especially useful for dependent event sequences on a document, though not ideal for large batches of independent reads.
 
-`flatMapSequential` có thể subscribe nhiều inner cùng lúc mà vẫn phát output theo thứ tự input:
+`flatMapSequential` can subscribe to multiple inners at once while emitting output in input order:
 
 ```java
 Flux<Customer> ordered = Flux.fromIterable(customerIds)
     .flatMapSequential(repository::findById, 8);
 ```
 
-Nó **không serialize các lệnh ghi**. Hai mutation có thể đã chạy song song và chỉ được phát kết quả theo thứ tự; vì vậy không dùng nó như thay thế cho `concatMap` khi một lệnh bắt buộc phải hoàn tất trước lệnh kế tiếp.
+It **does not serialize writes**. Two mutations may execute concurrently and merely emit results in order; never use it as a substitute for `concatMap` when one write must finish before the next starts.
 
-| Yêu cầu | Lựa chọn |
+| Requirement | Choice |
 | --- | --- |
-| KV lookup độc lập, không cần giữ thứ tự | `flatMap(..., maxConcurrency)` |
-| Sự kiện phải xử lý lần lượt trong một pipeline | `concatMap` |
-| KV lookup độc lập, output giữ thứ tự | `flatMapSequential(..., maxConcurrency)` |
-| Toàn app/pod phải giữ một cap chung | Bulkhead/admission control ngoài `flatMap` |
-| Cần cap toàn hệ thống nhiều pod | Điều phối phân tán hoặc hạn mức vận hành ở tầng thích hợp |
+| Independent KV lookups, order irrelevant | `flatMap(..., maxConcurrency)` |
+| Events must run one after another in one pipeline | `concatMap` |
+| Independent KV lookups, ordered output | `flatMapSequential(..., maxConcurrency)` |
+| Entire app/pod must share a single cap | Bulkhead/admission control outside `flatMap` |
+| Fleet-wide cap across many pods | Distributed coordination or operational quotas at the right layer |
 
-### 7.1. Thứ tự không phải tính nguyên tử
+### 7.1. Order Is Not Atomicity
 
-Nếu các lệnh save nối bằng `concatMap`, thao tác trước có thể commit rồi thao tác sau thất bại. `concatMap` không cung cấp rollback, transaction hay serialization giữa các instance ứng dụng khác nhau.
+If save commands are chained with `concatMap`, an earlier operation can commit before a later operation fails. `concatMap` provides neither rollback, transactions, nor serialization across separate application instances.
 
-Đối với ghi cùng document, kết hợp CAS/`@Version` và chính sách xử lý xung đột. Với nhiều document cần all-or-nothing, dùng transaction API Couchbase phù hợp SDK/Spring Data release đang chạy.
+For updates to the same document, combine CAS/`@Version` with conflict handling. For multi-document all-or-nothing guarantees, use the Couchbase transaction API appropriate to your SDK/Spring Data release.
 
-## 8. Giới hạn per-request chưa đủ: cần bulkhead chung
+## 8. Per-Request Limits Are Not Enough: Need a Shared Bulkhead
 
-Một **bulkhead** giới hạn số việc có thể diễn ra đồng thời trong một vùng tài nguyên. Nếu app có 300 HTTP request, mỗi request dùng `flatMap(..., 8)`, tổng số I/O có thể vẫn quá lớn. Bulkhead đặt ở tầng gọi chung giúp chia sẻ một ngân sách giữa nhiều request.
+A **bulkhead** bounds how much work can run concurrently in a resource pool. If an app serves 300 HTTP requests, each using `flatMap(..., 8)`, total I/O can still overwhelm the cluster. Placing a bulkhead at the shared call layer enforces a common budget across requests.
 
-Hai chính sách thường gặp:
+Two common policies:
 
-1. **Fail fast:** nếu hết slot, từ chối ngay, không chặn event-loop và không tích lũy queue.
-2. **Bounded waiting:** cho phép chờ tối đa một số phần tử/thời gian; hết queue hoặc deadline thì từ chối.
+1. **Fail fast:** if no slot is free, reject immediately without blocking the event loop or growing a queue.
+2. **Bounded waiting:** allow up to a capped queue size/wait duration; reject once the queue or deadline expires.
 
-**Không** dùng `Semaphore.acquire()` blocking trực tiếp trong callback reactive trên event loop. Nếu bắt buộc chờ slot, cần một cơ chế **asynchronous admission** được thiết kế có giới hạn và hỗ trợ cancellation; không tạo hàng nghìn `Mono.delay` polling permit vô hạn.
+**Never** call blocking `Semaphore.acquire()` inside a reactive callback on an event-loop thread. If waiting for slots is mandatory, build a bounded **asynchronous admission** mechanism supporting cancellation; never spawn thousands of `Mono.delay` polling loops indefinitely.
 
-## 9. Ví dụ bulkhead không chặn bằng `tryAcquire`
+## 9. Non-Blocking Bulkhead Example Using `tryAcquire`
 
-Một mẫu Java có thể dùng trong một instance ứng dụng để minh họa **fail-fast cap**:
+A Java pattern within one application instance illustrating a **fail-fast cap**:
 
 ```java
 package example.crm;
@@ -346,18 +346,18 @@ public final class ReactiveInFlightBulkhead {
 }
 ```
 
-Điểm thiết kế:
+Design notes:
 
-- `tryAcquire()` **không chờ blocking**; khi hết slot sẽ trả false ngay.
-- Bao cả việc lấy permit trong `Mono.defer` để thao tác chỉ xảy ra khi có subscription.
-- `Mono.defer(action)` để publisher do callback tạo được tham gia chuỗi signal; lỗi đồng bộ khi tạo publisher được chuyển thành tín hiệu lỗi theo semantics Reactor.
-- `doFinally` giải phóng permit khi publisher complete, error hoặc bị cancel.
-- Nếu một publisher được subscribe lại, nó phải tranh permit lại, không sử dụng “slot đã nhận trước”.
-- Đây là **cap của subscription trong một JVM instance**, không phải hạn mức phân tán cho cả hệ thống.
+- `tryAcquire()` is **non-blocking**; when slots are exhausted it returns false immediately.
+- Wrapping permit acquisition in `Mono.defer` ensures work only happens on subscription.
+- `Mono.defer(action)` keeps publisher construction inside the signal chain so synchronous exceptions in the supplier convert to Reactor error signals.
+- `doFinally` releases the permit on completion, error, or cancellation.
+- If a publisher is subscribed again, it must re-acquire a permit rather than reusing a "pre-acquired slot."
+- This is an **in-JVM subscription cap**, not a distributed system-wide quota.
 
-### 9.1. Áp dụng trong service
+### 9.1. Applying It in a Service
 
-Giả sử bulkhead được cấu hình là **singleton bean** và inject vào mọi service dùng cùng ngân sách:
+Assuming the bulkhead is configured as a **singleton bean** injected into every service sharing that budget:
 
 ```java
 import reactor.core.publisher.Mono;
@@ -369,9 +369,9 @@ public Mono<Customer> getById(String customerId) {
 }
 ```
 
-Nếu dùng `new ReactiveInFlightBulkhead(32)` ở **mỗi request**, mỗi request có 32 permit riêng, nên hoàn toàn không đạt giới hạn chung. Đối tượng bulkhead phải được chia sẻ ở đúng phạm vi.
+Instantiating `new ReactiveInFlightBulkhead(32)` **per request** gives every request its own 32 permits and achieves no shared cap at all. Share the bulkhead at the right scope.
 
-### 9.2. Kết hợp per-batch và per-instance
+### 9.2. Combining Per-Batch and Per-Instance Caps
 
 ```java
 public Flux<Customer> loadBounded(
@@ -387,29 +387,29 @@ public Flux<Customer> loadBounded(
 }
 ```
 
-Ở đây có hai lớp:
+Two layers work together here:
 
-- `8` giới hạn số inner publisher do **batch này** thực hiện đồng thời.
-- Bulkhead giới hạn số publisher được **cả instance** chấp nhận, miễn mọi đường truy cập liên quan đều đi qua cùng bulkhead.
+- `8` limits concurrent inner publishers started by **this batch**.
+- The bulkhead limits total publishers accepted by **the entire instance**, provided all relevant paths go through that bulkhead.
 
-Nếu permit cạn, một inner báo `RejectedExecutionException`; `flatMap` thông thường sẽ truyền lỗi và có thể hủy các inner khác. API phải quyết định có trả toàn bộ lỗi, trả outcome từng ID hoặc từ chối request trước khi bắt đầu batch để tránh partial result không mong muốn.
+If permits run out, an inner emits `RejectedExecutionException`; standard `flatMap` propagates the error and may cancel sibling inners. Your API must decide whether to fail the whole request, return per-ID outcomes, or reject upfront before starting the batch to avoid unwanted partial results.
 
-### 9.3. Hạn chế của ví dụ semaphore
+### 9.3. Limitations of the Semaphore Example
 
-Cần phân biệt hai loại in-flight:
+Distinguish two kinds of in-flight work:
 
-- **Publisher in-flight**: đã được bulkhead chấp nhận và chưa hoàn tất/hủy theo quan sát của ứng dụng.
-- **Operation thực sự còn chạy phía Couchbase**: SDK/Server có thể vẫn xử lý sau khi subscriber cancel hoặc timeout.
+- **In-flight publishers:** accepted by the bulkhead and not yet completed/cancelled from the app's perspective.
+- **Operations still running on Couchbase:** the SDK/Server may continue executing after a subscriber cancels or times out.
 
-`doFinally(CANCEL)` giải phóng permit ở phía app, **không chứng minh lệnh server đã dừng ngay**. Do đó bulkhead này là **hàng rào ứng dụng theo subscription**, không phải bằng chứng chính xác tuyệt đối về số tác vụ server đang thực hiện trong mọi tình huống hủy.
+`doFinally(CANCEL)` frees the app-side permit, **not proof that server work stopped immediately**. Thus this bulkhead is an **application-side subscription guardrail**, not an exact gauge of active server tasks under cancellation.
 
-Cũng cần xử lý trường hợp tiến trình crash, scale nhiều pod, phân quyền tenant, phân biệt KV/SQL++, metrics và policy HTTP. Đây là ví dụ kỹ thuật nhỏ, **chưa phải hệ thống điều tiết tải production hoàn chỉnh**.
+You also need crash handling, multi-pod scaling, tenant authorization, KV vs. SQL++ separation, metrics, and HTTP error policies. This is a compact technical pattern, **not a complete production load-shedding system**.
 
-## 10. Một truy vấn `Flux` dài chiếm slot trong bao lâu?
+## 10. How Long Does a Long `Flux` Query Hold a Slot?
 
-Ví dụ bulkhead ở mục 9 dùng `Mono<T>`, phù hợp với một KV lookup/ghi hoặc query trả một giá trị. Nhưng SQL++ trả nhiều row có thể được biểu diễn bằng `Flux<Customer>`.
+Section 9's bulkhead used `Mono<T>`, fitting KV lookups/writes or single-value queries. Multi-row SQL++ queries return `Flux<Customer>`.
 
-Nếu muốn giới hạn số **query subscriptions** đang tồn tại, có thể mở rộng mẫu:
+To cap active **query subscriptions**, extend the pattern:
 
 ```java
 import java.util.concurrent.RejectedExecutionException;
@@ -430,16 +430,16 @@ public <T> Flux<T> protectFlux(Supplier<Flux<T>> action) {
 }
 ```
 
-Đoạn này là **phương thức bổ sung đặt bên trong cùng class `ReactiveInFlightBulkhead` của mục 9** (để dùng field `permits`), không phải standalone class. Một permit được giữ trong suốt vòng đời `Flux`: tới khi complete, error hoặc cancel.
+This is an **additional method inside the same `ReactiveInFlightBulkhead` class from section 9** (reusing the `permits` field), not a standalone class. One permit is held for the entire `Flux` lifetime until completion, error, or cancellation.
 
-Hệ quả:
+Implications:
 
-- Nếu downstream tiêu thụ chậm, query subscription có thể giữ slot lâu.
-- Nếu `Flux` dài và không giới hạn số row, chỉ một số query cũng có thể chiếm nhiều tài nguyên.
-- Timeout/cancel phía client có thể giải phóng permit nhưng không cam kết Query Service ngừng ngay.
-- Nên kết hợp **query-side `LIMIT`/`ORDER BY`**, index, deadline và bounded response size.
+- If downstream consumes slowly, a query subscription can hold a slot for a long time.
+- If a `Flux` is long and unbounded in row count, just a few queries can tie up substantial resources.
+- Client timeouts/cancellations release the permit without guaranteeing the Query Service stops immediately.
+- Pair this with **query-side `LIMIT`/`ORDER BY`**, indexes, deadlines, and bounded response sizes.
 
-Ví dụ sử dụng:
+Example usage:
 
 ```java
 Flux<Customer> active = queryBulkhead.protectFlux(() ->
@@ -449,25 +449,25 @@ Flux<Customer> active = queryBulkhead.protectFlux(() ->
 );
 ```
 
-Một query trả 50.000 row không “nhẹ” chỉ vì nó chiếm một permit; khi có workload đa dạng, cần tách ngân sách hoặc dùng cơ chế tính trọng số theo chi phí.
+A query returning 50,000 rows is not "lightweight" just because it holds only one permit; with mixed workloads, separate budgets or use cost-weighted admission.
 
-## 11. Không gom KV và SQL++ nặng vào một ngân sách duy nhất một cách mù quáng
+## 11. Do Not Blindly Lump KV and Heavy SQL++ into One Budget
 
-KV lookup theo document ID và SQL++ với `WHERE`/`ORDER BY`/aggregate có đường tài nguyên khác nhau. Một cách chia ngân sách để **bắt đầu đo**:
+KV lookups by document ID and SQL++ queries with `WHERE`/`ORDER BY`/aggregates hit different resource paths. A starting taxonomy to **begin measuring**:
 
-| Nhóm workload | Ví dụ | Kiểu giới hạn |
+| Workload class | Example | Limit approach |
 | --- | --- | --- |
-| KV lookup ngắn | `findById(id)` | Nhiều slot hơn, nhưng vẫn có cap. |
-| KV mutation | `save(customer)`, `deleteById(id)` | Cap riêng; tính xung đột CAS và retry. |
-| SQL++ query chọn lọc | `findByTenantIdAndStatus` với index tốt | Cap vừa phải; theo dõi latency/rows. |
-| SQL++ nặng | Report aggregate/sort lớn | Cap thấp hơn, deadline và ưu tiên riêng. |
-| Batch/background | Đồng bộ dữ liệu/hủy hàng loạt | Budget và thời điểm chạy riêng với API tương tác. |
+| Short KV lookups | `findById(id)` | Higher slot count, still capped. |
+| KV mutations | `save(customer)`, `deleteById(id)` | Separate cap; account for CAS conflicts and retries. |
+| Selective SQL++ queries | `findByTenantIdAndStatus` with good index | Moderate cap; track latency/row counts. |
+| Heavy SQL++ | Reports with large aggregates/sorts | Lower cap, dedicated deadlines and priority. |
+| Batch/background | Data sync/bulk deletes | Separate budget and schedule from interactive APIs. |
 
-Các mức này là **phân loại cần đo** chứ không phải con số mặc định của Couchbase. Ngân sách phù hợp tùy kích thước cluster, số node mỗi service, index, loại document, Query Service concurrency, SLA và traffic.
+These tiers are **categories to measure**, not built-in Couchbase defaults. Proper budgets depend on cluster size, nodes per service, indexes, document types, Query Service concurrency, SLAs, and traffic patterns.
 
-### 11.1. Tại sao cần giảm fan-out SQL++?
+### 11.1. Why Reduce SQL++ Fan-Out?
 
-Một anti-pattern:
+Anti-pattern:
 
 ```java
 Flux<Customer> all = Flux.fromIterable(statuses)
@@ -477,10 +477,10 @@ Flux<Customer> all = Flux.fromIterable(statuses)
     );
 ```
 
-Nếu có 30 status và mỗi query thực hiện scan riêng, cluster có thể chịu nhiều công việc lặp lại. Trong trường hợp phù hợp, **một query set-based** với `status IN $statuses` có thể giảm overhead và tận dụng index tốt hơn.
+If there are 30 statuses and each query runs a separate scan, the cluster wastes repeated work. When appropriate, **a single set-based query** using `status IN $statuses` reduces overhead and uses indexes more efficiently.
 
 ```sql
--- SQL++ minh họa ý định, không phải projection Spring Data sinh nguyên văn.
+-- Illustrative SQL++ intent; not the literal Spring Data projection.
 SELECT c.*
 FROM `app`.`crm`.`customers` AS c
 WHERE c.`tenant_id` = $tenantId
@@ -488,141 +488,141 @@ WHERE c.`tenant_id` = $tenantId
 LIMIT $maxResults;
 ```
 
-Cần kiểm tra câu query thực tế, binding danh sách, metadata mapping và index. Một query gộp không phải lúc nào cũng nhanh hơn, nhưng tránh fan-out là phương án nên đánh giá trước khi nâng concurrency.
+Verify the actual query, list parameter binding, metadata mapping, and index plan. A combined query is not automatically faster in every scenario, yet eliminating unnecessary fan-out should be evaluated before raising concurrency.
 
-## 12. Budget theo instance, số pod và toàn hệ thống
+## 12. Budgets per Instance, Pod Count, and Fleet
 
-Giả sử có **6 application instances**, mỗi instance áp dụng bulkhead **32 query subscriptions**. Tổng số publisher được **những bulkhead cục bộ đó** cho phép có thể tới khoảng:
+Suppose **6 application instances** each enforce a **32-subscription** query bulkhead. Total concurrent publishers permitted by **those local bulkheads** can reach:
 
 ```text
 6 instances × 32 slots/instance = 192 active subscriptions
 ```
 
-Con số này **không** phải số Query Service operations thực tế, và không có nghĩa cluster Couchbase có thể chịu 192 truy vấn nặng. Khi autoscaling từ 6 lên 12 instances, khả năng gửi yêu cầu đồng thời từ ứng dụng có thể tăng gấp đôi nếu giữ nguyên cap mỗi instance.
+This number is **not** the exact Query Service operation count, nor proof the Couchbase cluster can sustain 192 heavy queries. When autoscaling from 6 to 12 instances, potential concurrent load doubles if per-instance caps stay unchanged.
 
-### 12.1. Chọn cơ chế theo phạm vi
+### 12.1. Match Mechanisms to Scope
 
-- **Một instance:** semaphore/bulkhead library có chia sẻ trong DI container.
-- **Nhiều instances:** giới hạn request ở gateway/service mesh, hạn mức phân tán, hàng đợi job hoặc điều phối workload phù hợp.
-- **Một tenant:** quota/token bucket/concurrency partition theo tenant để một khách hàng không độc chiếm tài nguyên.
-- **Batch:** worker pool có số consumer/partition giới hạn, tiến độ có checkpoint.
+- **Single instance:** shared semaphore/bulkhead library in the DI container.
+- **Multiple instances:** gateway/service-mesh limits, distributed quotas, job queues, or appropriate workload scheduling.
+- **Per tenant:** per-tenant quotas/token buckets/concurrency partitions so one customer cannot monopolize shared capacity.
+- **Batch:** worker pools with bounded consumers/partitions and checkpointed progress.
 
-Không cố áp một con số toàn hệ thống bằng cách sửa `flatMap` ở một controller rồi cho rằng mọi job khác sẽ tuân thủ.
+Never try to enforce a fleet-wide limit by tweaking `flatMap` in one controller and assuming every other job obeys it.
 
-### 12.2. Thận trọng với semaphore chia theo tenant
+### 12.2. Be Careful with Per-Tenant Semaphores
 
-Nếu tạo một `Semaphore` riêng cho **mỗi tenant ID** rồi giữ vĩnh viễn trong `Map`, số lượng tenant tăng có thể làm tăng bộ nhớ không giới hạn. Các cơ chế quota per-tenant cần TTL/eviction hoặc thư viện có quản lý lifecycle, quota tenant không tin cậy từ client và một cap **toàn instance** bổ sung.
+Creating a separate `Semaphore` for **every tenant ID** and keeping it forever in a `Map` causes unbounded memory growth as tenants grow. Per-tenant quota structures need TTL/eviction or lifecycle-managed libraries, authenticated tenant IDs (never raw client strings), and an overarching **instance-wide** cap.
 
-## 13. Ước lượng ngân sách từ throughput và latency
+## 13. Estimating Budgets from Throughput and Latency
 
-Một cách tư duy ban đầu là quan hệ gần đúng:
+A useful initial mental model is the approximate relationship:
 
 \[
 \text{In-flight} \approx \text{throughput (ops/s)} \times \text{latency (s)}
 \]
 
-Đây là một dạng áp dụng **Little's Law** trong trạng thái ổn định, với các giả thiết rõ ràng. Nó giúp kiểm tra một mục tiêu có thực tế không, **không phải công thức tự động suy ra mức concurrency tối ưu**.
+This applies **Little's Law** in steady state under clear assumptions. It helps sanity-check whether a target is realistic, **not as a magic formula that yields optimal concurrency automatically**.
 
-Ví dụ giả định:
+Hypothetical example:
 
-- Workload mục tiêu: **1.200 KV lookups/giây**.
-- Thời gian trung bình mỗi lookup: **0,08 giây**.
-- Số thao tác in-flight trung bình theo phép ước lượng: khoảng **96**.
+- Target workload: **1,200 KV lookups/sec**.
+- Average latency per lookup: **0.08 seconds**.
+- Estimated average in-flight operations: roughly **96**.
 
-Nếu sáu app instances chia tải tương đối đều, điểm bắt đầu để thử nghiệm là ngân sách khoảng **16 in-flight lookups/instance**. Nhưng:
+If six app instances share traffic evenly, a starting point for load testing is roughly **16 in-flight lookups/instance**. However:
 
-1. Phân bố latency có đuôi dài; p95/p99 có thể khác xa trung bình.
-2. Traffic không đều giữa các instances và giữa các tenant.
-3. Một query SQL++ nặng không tương đương một KV lookup.
-4. Overhead mapping, retries và timeout làm thay đổi tải.
-5. Khi hệ thống đến gần giới hạn năng lực, latency có thể tăng phi tuyến.
+1. Latency distributions have long tails; p95/p99 can be far higher than the mean.
+2. Traffic is uneven across instances and across tenants.
+3. One heavy SQL++ query does not equal one KV lookup.
+4. Mapping overhead, retries, and timeouts alter real load.
+5. Near capacity limits, latency can spike nonlinearly.
 
-**Hãy dùng con số trên để xây bài thử tải, không dùng như cấu hình production đã được chứng minh.**
+**Use such numbers to design load tests, not as proven production settings.**
 
-### 13.1. Tiêu chí điều chỉnh
+### 13.1. Tuning Criteria
 
-Tăng cap chỉ khi cụm vẫn có headroom và việc tăng thực sự cải thiện **throughput đạt SLA**. Nếu tăng cap làm p99 và timeout tăng nhanh hơn throughput, cần giảm cap hoặc tối ưu query/index trước.
+Raise caps only while the cluster still has headroom and higher concurrency genuinely improves **SLA-compliant throughput**. If raising caps drives p99 and timeouts up faster than throughput, lower caps or optimize queries/indexes first.
 
-Đo ở nhiều điểm tải, tối thiểu gồm: ổn định, gần giới hạn và quá tải có chủ đích trong môi trường thử nghiệm.
+Measure across multiple load regimes: steady state, near capacity, and intentional overload in a test environment.
 
-## 14. Rate limit và concurrency limit phải phối hợp
+## 14. Rate Limits and Concurrency Limits Must Work Together
 
-Một concurrency cap giúp không có quá nhiều công việc **đang hoạt động**. Nhưng nếu các operation cực nhanh, app vẫn có thể phát số request/giây rất cao; nếu operation trở nên rất chậm, một rate limit đơn lẻ vẫn cho phép in-flight tích tụ.
+A concurrency cap limits how much work is **currently active**. Yet if operations finish very fast, the app can still send huge requests/sec; conversely, if operations turn very slow, a rate limit alone still allows in-flight work to pile up.
 
-Vì vậy một thiết kế bảo vệ toàn diện thường dùng:
+A comprehensive protection stack therefore often layers:
 
 ```text
 Request
   -> authentication + tenant quota
   -> rate limit / admission policy
-  -> bounded queue hoặc fail-fast
+  -> bounded queue or fail-fast
   -> per-request fan-out cap
   -> per-instance bulkhead
   -> SDK / Couchbase cluster
 ```
 
-Không phải mọi ứng dụng đều cần triển khai tất cả tầng. Chọn theo loại workload, số instances và rủi ro quá tải.
+Not every application needs every layer. Pick based on workload profile, instance count, and overload risk.
 
-### 14.1. `delayElements` không phải limiter toàn ứng dụng
+### 14.1. `delayElements` Is Not an App-Wide Limiter
 
-`Flux.delayElements(Duration.ofMillis(...))` chỉ điều chỉnh thời gian phát của **một pipeline** trong phạm vi đó. Nếu có hàng trăm request, mỗi request tự delay nhưng vẫn gửi request riêng, không có bảo đảm tổng QPS toàn instance hay toàn cluster.
+`Flux.delayElements(Duration.ofMillis(...))` only spaces out emissions inside **one pipeline**. Across hundreds of concurrent requests, each request delays itself independently with no fleet- or instance-wide QPS bound.
 
-Tương tự, `limitRate(n)` chỉ điều chỉnh cách downstream yêu cầu dữ liệu; nó không tương đương token bucket điều phối giữa các HTTP request.
+Likewise, `limitRate(n)` only shapes upstream demand within a stream; it is not a token bucket coordinating across HTTP requests.
 
-### 14.2. Khi nào nên từ chối sớm?
+### 14.2. When to Reject Early?
 
-Nếu hết slot và không có lợi ích khi chờ quá lâu, fail-fast giúp tránh queue phình to. Ở HTTP layer, có thể ánh xạ:
+When slots are full and waiting brings no benefit, failing fast prevents queue bloat. At the HTTP layer, you can map rejections to:
 
-- **429 Too Many Requests** khi người dùng/tenant vượt hạn mức chính sách.
-- **503 Service Unavailable** hoặc một mã overload được định nghĩa khi ứng dụng tạm thời hết khả năng phục vụ.
-- Có thể kèm hướng dẫn retry phù hợp nếu chính sách cho phép, tránh khiến tất cả client retry ngay cùng lúc.
+- **429 Too Many Requests** when a user/tenant exceeds policy quotas.
+- **503 Service Unavailable** or a defined overload code when the service temporarily lacks capacity.
+- Appropriate retry guidance if policy permits, avoiding synchronized client retries.
 
-`RejectedExecutionException` trong ví dụ bulkhead chỉ là tín hiệu Java. **Spring WebFlux không tự đảm bảo** biến nó thành mã HTTP mong muốn; cần ánh xạ lỗi tại tầng API.
+`RejectedExecutionException` in the bulkhead example is just a Java signal. **Spring WebFlux does not automatically map it** to your desired HTTP status; configure error mapping at the API layer.
 
-## 15. Hàng đợi phải có giới hạn và deadline
+## 15. Queues Must Have Bounds and Deadlines
 
-Một thiết kế queue không giới hạn thường dời vấn đề từ cluster sang RAM ứng dụng:
+An unbounded queue usually shifts the failure from the cluster into application RAM:
 
 ```text
 Incoming requests > processing capacity
     -> queue grows
     -> wait time grows
-    -> requests timeout before được xử lý
+    -> requests timeout before being processed
     -> memory grows
-    -> retries tạo thêm arrivals
+    -> retries generate even more arrivals
 ```
 
-Cần xác định:
+Define explicit limits:
 
-| Tham số | Ví dụ câu hỏi |
+| Parameter | Example question |
 | --- | --- |
-| `maxInFlight` | Cho phép bao nhiêu thao tác bắt đầu cùng lúc? |
-| `maxQueueSize` | Có bao nhiêu công việc được phép chờ? |
-| `maxWait` | Chờ slot tối đa bao lâu trước khi từ chối? |
-| `requestDeadline` | Tổng thời gian còn lại của HTTP request/job là bao nhiêu? |
-| `retryBudget` | Tổng số lần thử thêm có được phép trong khoảng này? |
-| `priority`/`tenantQuota` | Request tương tác và batch chia tài nguyên thế nào? |
+| `maxInFlight` | How many operations may start simultaneously? |
+| `maxQueueSize` | How many tasks may wait? |
+| `maxWait` | How long to wait for a slot before rejecting? |
+| `requestDeadline` | How much total time remains for the HTTP request/job? |
+| `retryBudget` | How many total retry attempts are allowed in this window? |
+| `priority`/`tenantQuota` | How do interactive requests and batch jobs share resources? |
 
-Đối với ứng dụng reactive, ưu tiên hàng đợi bất đồng bộ có **kích thước hữu hạn**, cancellation support và metrics. Không đặt `Semaphore.acquire()` vào event loop; không dùng `Thread.sleep` để chờ permit.
+For reactive apps, prefer asynchronous queues with **bounded size**, cancellation support, and metrics. Never put `Semaphore.acquire()` on the event loop, and never use `Thread.sleep` to wait for permits.
 
-### 15.1. Backpressure phải kéo được về nguồn
+### 15.1. Backpressure Must Reach the Source
 
-Nếu nguồn là một message broker, cần cấu hình số message prefetch và số consumer/worker sao cho tín hiệu chậm có thể giảm tốc đọc từ broker. Nếu nguồn là request HTTP đang ập đến, backpressure của một `Flux` **không tự giảm tốc** số client tạo request; cần admission/rate limit ở tầng nhận.
+If the source is a message broker, configure message prefetch and consumer/worker counts so slowdowns throttle broker consumption. If the source is incoming HTTP traffic, `Flux` backpressure **does not slow down** external clients; apply admission/rate limits at the ingress layer.
 
-## 16. Retry storm: có limit mà vẫn có thể tự gây quá tải
+## 16. Retry Storms: Having a Limit Can Still Cause Self-Inflicted Overload
 
-Một pipeline đọc:
+A read pipeline:
 
 ```java
 Mono<Customer> read = repository.findById(id)
     .retry(3);
 ```
 
-có thể tạo thêm các attempts khi gặp lỗi. Nếu hàng nghìn request đều retry ngay trong lúc cluster chậm, tổng tải có thể tăng gấp nhiều lần.
+generates extra attempts on failure. If thousands of requests retry immediately while the cluster is slow, total load can multiply severalfold.
 
-### 16.1. Retry có giới hạn và backoff
+### 16.1. Bounded Retries with Backoff
 
-Ví dụ minh họa cấu trúc:
+Illustrative structure:
 
 ```java
 import java.time.Duration;
@@ -636,13 +636,13 @@ Mono<Customer> readWithRetry = repository.findById(id)
     );
 ```
 
-`isTransientReadFailure` là helper **do ứng dụng triển khai** để phân loại lỗi dựa trên SDK/repository version; đoạn này không phải chính sách production hoàn chỉnh. Backoff, jitter, deadline và tổng số attempts cần thiết kế theo SLO, tránh retry các lỗi quyền, validation hoặc syntax/index không có khả năng phục hồi bằng cách thử lại y hệt.
+`isTransientReadFailure` is an **application-implemented** helper classifying errors based on your SDK/repository version; this snippet is not a complete production policy. Design backoff, jitter, deadlines, and total attempts around SLOs, avoiding retries on permission, validation, or syntax/index errors that cannot recover via identical retries.
 
-### 16.2. Đặt retry trước hay sau bulkhead?
+### 16.2. Put Retries Inside or Outside the Bulkhead?
 
-Có hai lựa chọn với ý nghĩa khác nhau:
+Two placements have distinct semantics:
 
-**A. Giữ một permit qua cả chuỗi retry/backoff:**
+**A. Hold one permit across the entire retry/backoff sequence:**
 
 ```java
 Mono<Customer> guardedWithRetry =
@@ -652,9 +652,9 @@ Mono<Customer> guardedWithRetry =
     );
 ```
 
-Ưu: một request chiếm một slot trong toàn bộ tiến trình, tránh nhiều request retry cùng lúc vượt admission. Nhược: slot có thể bị giữ **cả khi đang backoff**, khiến throughput giảm và nhiều request mới bị từ chối.
+Pro: one request holds one slot throughout, preventing retries from multiplying admitted load. Con: the slot stays occupied **even during backoff**, reducing throughput and causing more rejections.
 
-**B. Mỗi attempt nhận lại permit:**
+**B. Acquire a permit per attempt:**
 
 ```java
 Mono<Customer> retryOutside =
@@ -662,23 +662,23 @@ Mono<Customer> retryOutside =
         .retryWhen(readRetrySpec);
 ```
 
-Ưu: giữa các attempt, permit có thể được nhả, không chiếm slot suốt backoff. Nhược: retry lại tham gia admission và có thể gặp từ chối; nếu retry policy xem từ chối như lỗi tạm thời, cần ngăn vòng retry quá tải.
+Pro: permits are released between attempts instead of sitting idle during backoff. Con: retries re-enter admission and can be rejected; if the retry policy treats rejections as transient errors, you must prevent an overload retry loop.
 
-**Không có thứ tự operator duy nhất tốt cho mọi hệ thống.** Quyết định phải gắn với deadline, fairness, quota, retry budget và metrics; `readRetrySpec` là cấu hình được tạo bởi ứng dụng, không phải global mặc định.
+**No single operator order fits every system.** Base the choice on deadlines, fairness, quotas, retry budgets, and metrics; `readRetrySpec` is application-configured, not a global default.
 
-### 16.3. Mutation phải có idempotency
+### 16.3. Mutations Must Be Idempotent
 
-Với `save`, tăng điểm, gửi audit hoặc xóa document, một timeout có thể xảy ra sau khi lệnh **đã commit phía Couchbase** nhưng response bị mất. Retry mù quáng có thể tạo tác động lặp.
+For `save`, point increments, audit writes, or deletes, a timeout can occur after the command **already committed in Couchbase** while the response was lost. Blind retries risk duplicate side effects.
 
-Đặc biệt:
-- Set một field về giá trị cố định có tính lặp khác tăng điểm `+100`.
-- Insert-only cần khóa xác định hoặc idempotency token.
-- CAS conflict cần chính sách đọc lại/giải quyết xung đột, không gửi object stale vô hạn.
-- Transaction có cơ chế retry riêng theo API; không đặt thêm retry chung một cách máy móc bên ngoài.
+Specifically:
+- Setting a field to a fixed value has different repeatability than incrementing `+100`.
+- Insert-only requires deterministic keys or idempotency tokens.
+- CAS conflicts need re-read/conflict policies, not endlessly resending stale objects.
+- Transactions have their own API retry rules; never wrap external generic retries around them blindly.
 
-## 17. Giới hạn concurrency khi ghi: tránh xung đột CAS
+## 17. Limiting Write Concurrency: Avoiding CAS Conflicts
 
-Giả sử một batch cập nhật **cùng một customer** theo các sự kiện khác nhau:
+Suppose a batch updates **the same customer** across multiple events:
 
 ```java
 Flux<Customer> updates = Flux.fromIterable(commands)
@@ -692,9 +692,9 @@ Flux<Customer> updates = Flux.fromIterable(commands)
     );
 ```
 
-`commands` và `command.newPoints()` là dữ liệu/record minh họa. Nếu nhiều command cùng trỏ tới một ID, tám mutation có thể đọc phiên bản cũ rồi tranh nhau ghi; CAS conflicts và lost update sẽ tăng. Không dùng concurrency cao cho những cập nhật có quan hệ nhân quả.
+`commands` and `command.newPoints()` represent illustrative data/records. If multiple commands target the same ID, eight mutations can read stale versions and race to save; CAS conflicts and lost updates will spike. Never run causally dependent updates on the same key with high concurrency.
 
-### 17.1. Serialize trong một pipeline
+### 17.1. Serialize Within One Pipeline
 
 ```java
 Flux<Customer> serial = Flux.fromIterable(commands)
@@ -707,15 +707,15 @@ Flux<Customer> serial = Flux.fromIterable(commands)
     );
 ```
 
-`concatMap` chờ mutation trước hoàn tất rồi mới chạy mutation tiếp trong **subscription này**. Nhưng instance khác vẫn có thể sửa cùng ID. Nếu cần thứ tự toàn hệ thống, phải phân vùng sự kiện theo key, dùng CAS/transaction hoặc cơ chế coordination tương ứng.
+`concatMap` waits for each mutation to finish before starting the next in **this subscription**. However, other instances can still modify the same ID. For system-wide ordering, partition events by key, use CAS/transactions, or apply external coordination.
 
-### 17.2. Bulkhead không thay CAS
+### 17.2. A Bulkhead Does Not Replace CAS
 
-Bulkhead giảm tổng tải, **không** đảm bảo hai request không sửa cùng document ở những instance khác nhau. Ngược lại, CAS bảo vệ tính nhất quán của một document trong đường ghi đúng điều kiện, **không** bảo vệ cluster khỏi fan-out quá lớn. Hai cơ chế bổ sung cho nhau.
+A bulkhead caps aggregate load; it **does not** stop two requests on different instances from editing the same document. Conversely, CAS protects single-document consistency under conditional writes, **not** the cluster against excessive fan-out. The two mechanisms complement each other.
 
-## 18. Query Service và secondary index: tối ưu trước khi tăng slot
+## 18. Query Service and Secondary Indexes: Optimize Before Raising Slots
 
-Một truy vấn reactive:
+A reactive query:
 
 ```java
 Flux<Customer> active = repository.findByTenantIdAndStatus(
@@ -724,19 +724,19 @@ Flux<Customer> active = repository.findByTenantIdAndStatus(
 );
 ```
 
-có thể tạo SQL++ gần ý định sau:
+can produce SQL++ along the lines of:
 
 ```sql
--- Minh họa logic; framework có thể thêm metadata/discriminator.
+-- Illustrates intent; framework may add metadata/discriminators.
 SELECT c.*
 FROM `app`.`crm`.`customers` AS c
 WHERE c.`tenant_id` = $tenantId
   AND c.`status` = "ACTIVE";
 ```
 
-Nếu query phải scan toàn collection, giảm concurrency có thể hạn chế thiệt hại tức thời nhưng không sửa nguyên nhân gốc. Cần index theo query thực tế.
+If the query scans the whole collection, lowering concurrency limits immediate damage without fixing the root cause. Index the actual query.
 
-### 18.1. Index minh họa
+### 18.1. Illustrative Index
 
 ```sql
 CREATE INDEX ix_customer_tenant_status
@@ -746,7 +746,7 @@ ON `app`.`crm`.`customers`(
 );
 ```
 
-Index này chỉ là ví dụ. Spring Data Couchbase có thể thêm type discriminator hoặc projection khác; chiến lược index phải dựa trên SQL++ và dữ liệu thực tế. Kiểm tra bằng:
+This index is an example only. Spring Data Couchbase may add a type discriminator or different projection; base index strategy on real SQL++ and data. Inspect with:
 
 ```sql
 EXPLAIN
@@ -756,9 +756,9 @@ WHERE c.`tenant_id` = "tenant-a"
   AND c.`status` = "ACTIVE";
 ```
 
-Xem index scan, fetch, filter, sort, số row ước tính và số row thực trả ở tải đại diện. Đừng giả định index được dùng chỉ vì nó tồn tại.
+Inspect index scans, fetches, filters, sorts, estimated rows, and actual rows under representative load. Never assume an index is used simply because it exists.
 
-### 18.2. Giới hạn row ở server
+### 18.2. Limit Rows on the Server
 
 ```java
 Flux<Customer> ten = repository
@@ -766,15 +766,15 @@ Flux<Customer> ten = repository
     .take(10);
 ```
 
-`take(10)` **không tự thêm `LIMIT 10` vào SQL++**. Nếu UI yêu cầu “10 customer mới nhất”, cần `ORDER BY`, `LIMIT` và index tương ứng ở phía Query Service; khả năng `TopN`/`Pageable` trong reactive repository phải được xác minh theo Spring Data Couchbase version.
+`take(10)` **does not inject `LIMIT 10` into SQL++**. If the UI wants "the 10 newest customers," put `ORDER BY`, `LIMIT`, and an appropriate index on the Query Service side; verify `TopN`/`Pageable` support in your Spring Data Couchbase version.
 
-### 18.3. Tách ngân sách của query nặng
+### 18.3. Isolate Heavy Query Budgets
 
-Một báo cáo aggregate có thể quét nhiều dữ liệu và chiếm tài nguyên lâu hơn KV lookup. Nếu gộp mọi tác vụ vào cùng bulkhead, một vài report có thể làm endpoint tra cứu ID bị từ chối. Cân nhắc **bulkhead riêng**, queue batch ở thời điểm ít tải và circuit breaker/admission policy phù hợp.
+An aggregate report can scan large datasets and hold resources much longer than KV lookups. Mixing everything into one bulkhead allows a few reports to starve ID-lookup endpoints. Consider **separate bulkheads**, off-peak batch queues, and appropriate circuit breakers/admission policies.
 
-## 19. Read-after-write và scan consistency cũng tiêu thụ ngân sách
+## 19. Read-After-Write and Scan Consistency Also Consume Budget
 
-Ví dụ:
+Example:
 
 ```java
 Flux<Customer> afterSave = repository.save(customer)
@@ -786,107 +786,107 @@ Flux<Customer> afterSave = repository.save(customer)
     );
 ```
 
-`flatMapMany` đảm bảo bước query được nối sau khi save phát kết quả; nó **không tự bắt secondary index chờ cập nhật**. Query SQL++ có thể chưa thấy mutation mới với scan consistency thông thường.
+`flatMapMany` sequences the query after save emits; it **does not force secondary indexes to catch up**. SQL++ queries may not see the fresh mutation under default scan consistency.
 
-Khi nghiệp vụ bắt buộc read-your-own-write qua query, cần cân nhắc query scan consistency mức tương đương `REQUEST_PLUS` nếu SDK/Spring Data phiên bản hỗ trợ, hoặc cách đợi dựa trên mutation state. Mức consistency mạnh hơn có thể làm query **đợi lâu hơn**, từ đó tăng thời gian giữ slot bulkhead; phải phản ánh trong budget và benchmark.
+When read-your-own-write via queries is mandatory, evaluate scan consistency equivalent to `REQUEST_PLUS` if supported by your SDK/Spring Data version, or mutation-state waiting. Stronger consistency makes queries **wait longer**, increasing how long bulkhead slots stay held; account for this in budgets and benchmarks.
 
-Không giảm consistency tùy tiện chỉ để tăng throughput nếu nghiệp vụ có yêu cầu đúng đắn nghiêm ngặt. Ngược lại, không bật consistency mạnh cho mọi query mà chưa có phân loại workload.
+Do not weaken consistency arbitrarily just to boost throughput if strict correctness is required. Conversely, do not enable strong consistency globally without classifying workloads.
 
-## 20. TTL, cancellation và thời gian giữ permit
+## 20. TTL, Cancellation, and Permit Hold Times
 
-### 20.1. TTL khiến kết quả thay đổi giữa các lần đọc
+### 20.1. TTL Causes Results to Change Between Reads
 
-Một document hết hạn có thể không còn tồn tại khi request tới lượt chạy trong queue. Nếu queue chờ quá lâu, một thao tác hợp lệ lúc nhận request có thể không còn hợp lệ lúc thực thi. Do đó:
+An expired document may no longer exist when a queued request finally runs. If queues wait too long, an operation valid at ingress may be invalid by execution time. Therefore:
 
-- Thiết kế deadline/max wait.
-- Xác minh lại trạng thái tại thời điểm mutation.
-- Phân biệt document không tồn tại (hoặc hết TTL) với timeout.
-- Tránh cache kết quả `Mono` quá lâu nếu trạng thái dữ liệu thay đổi.
+- Enforce deadlines and max wait times.
+- Re-verify state at mutation time.
+- Distinguish missing/expired documents from timeouts.
+- Avoid caching `Mono` results too long when underlying data changes.
 
-### 20.2. Cancel không có nghĩa lệnh server đã kết thúc
+### 20.2. Cancel Does Not Mean Server Work Stopped
 
-Nếu client đóng kết nối, Reactor có thể gọi cancel; `doFinally(CANCEL)` giải phóng permit trong bulkhead minh họa. Nhưng mutation/SQL++ có thể đã gửi tới server và vẫn đang xử lý. Do đó metric “số permit đang giữ” chỉ phản ánh phía app, không phải số task server đang chạy trong mọi tình huống.
+When a client disconnects, Reactor can trigger cancel; `doFinally(CANCEL)` frees the permit in our illustrative bulkhead. Yet the mutation or SQL++ query may already be executing on the server. Thus "held permits" reflects app-side state, not guaranteed server-side task counts in all cancellation cases.
 
-Cần quan sát đồng thời:
+Monitor simultaneously:
 
-- Thời gian subscription và thời gian SDK operation.
-- Số request bị cancel/timeout.
-- Metric/query status của Couchbase nếu có.
-- Tỉ lệ mutation outcome không xác định sau cancel.
-- Ảnh hưởng của retry lên in-flight và tài nguyên thực tế.
+- Subscription duration and SDK operation duration.
+- Cancelled/timed-out request counts.
+- Couchbase server metrics/query status where available.
+- Rate of ambiguous mutation outcomes after cancellation.
+- Impact of retries on actual in-flight load and resources.
 
-### 20.3. Không dùng timeout để đảm bảo rollback
+### 20.3. Never Use Timeouts to Guarantee Rollback
 
-`timeout(Duration)` giới hạn thời gian chờ tín hiệu ở Reactor. Nó không thay thế transaction, CAS, idempotency hay một cơ chế hủy server có xác nhận. Với thao tác ghi quan trọng, cần cơ chế kiểm tra trạng thái cuối trước khi retry.
+`timeout(Duration)` bounds how long Reactor waits for signals. It does not replace transactions, CAS, idempotency, or verified server cancellation. For critical writes, inspect final state before retrying.
 
-## 21. Phân quyền và công bằng tài nguyên giữa tenant
+## 21. Authorization and Resource Fairness Across Tenants
 
-Giới hạn đồng thời là một phần của **bảo vệ dịch vụ**, nhưng không thay thế phân quyền dữ liệu.
+Concurrency limits are part of **service protection**, not a substitute for data authorization.
 
-Một API nhận danh sách ID rồi thực hiện:
+An API accepting an ID list and running:
 
 ```java
 Flux<Customer> results = Flux.fromIterable(requestedIds)
     .flatMap(repository::findById, 8);
 ```
 
-vẫn chưa an toàn nếu ID do client chọn có thể thuộc tenant khác. Cần lấy tenant từ context xác thực và kiểm tra quyền ở mỗi kết quả, hoặc dùng truy vấn có ràng buộc tenant chính xác.
+remains unsafe if client-chosen IDs can belong to another tenant. Obtain the tenant from an authenticated context and verify each result, or query with strict tenant filters.
 
-Khi thiết kế quota per-tenant:
+When designing per-tenant quotas:
 
-- Tenant được xác định từ **identity đã xác thực**, không chỉ từ một query param.
-- Dùng giới hạn tổng để tất cả tenants không cộng dồn vượt khả năng instance.
-- Có thể dành ngân sách cho các endpoint/tenant quan trọng theo chính sách.
-- Tránh một tenant tạo queue lớn làm tăng latency cho tenant khác.
-- Theo dõi rejections/latency theo tenant ở dạng an toàn, không log dữ liệu nhạy cảm.
+- Identify the tenant from **authenticated identity**, never just a query parameter.
+- Maintain an overall cap so combined tenants cannot exceed instance capacity.
+- Reserve budget for high-priority endpoints/tenants per policy if needed.
+- Prevent one tenant's deep queue from degrading latency for others.
+- Track rejections and latency per tenant safely without logging sensitive data.
 
-Một quota không đồng nghĩa quyền đọc hoặc sửa; cả hai lớp phải tồn tại độc lập.
+A quota never implies read or write permission; both layers must exist independently.
 
-## 22. Observability: đo những chỉ số nào?
+## 22. Observability: Which Metrics Should You Collect?
 
-Không nên chọn cap chỉ theo một benchmark đơn giản hoặc theo số core CPU của app. Một bảng đo đáng dùng:
+Never pick caps based solely on a toy benchmark or app CPU core count. A practical observability table:
 
-| Nhóm | Chỉ số cần thu thập | Mục tiêu |
+| Group | Metrics to collect | Goal |
 | --- | --- | --- |
-| **Application admission** | accepted/rejected, số permits đang giữ, thời gian chờ queue | Biết có đang chạm cap và từ chối sớm không. |
-| **Reactive pipeline** | subscriptions, cancellations, retry attempts, active inner publishers | Phân biệt nhu cầu mới và retry. |
-| **Latency** | p50/p95/p99 KV, SQL++ và end-to-end | Không để tail latency tăng mất kiểm soát. |
-| **Error** | timeout, 429/503, CAS conflict, index/query failure | Tách overload với lỗi nghiệp vụ. |
-| **Database load** | Query Service latency/CPU/queue, Index Service scan, KV operation metrics | Xem cluster có còn headroom không. |
-| **Cardinality** | rows per query, bytes returned, batch size | Phát hiện query/batch quá rộng. |
-| **Tenant/workload** | quota hits, tỉ lệ từ chối, throughput theo loại | Kiểm tra fairness và ưu tiên. |
-| **Mutation safety** | unknown outcomes sau timeout, duplicate/retry conflict | Bảo vệ dữ liệu khi quá tải. |
+| **Application admission** | accepted/rejected, active permits, queue wait time | Know when caps trigger early rejections. |
+| **Reactive pipeline** | subscriptions, cancellations, retry attempts, active inner publishers | Separate new demand from retries. |
+| **Latency** | p50/p95/p99 for KV, SQL++, and end-to-end | Prevent runaway tail latency. |
+| **Errors** | timeouts, 429/503, CAS conflicts, index/query failures | Separate overload from business errors. |
+| **Database load** | Query Service latency/CPU/queues, Index Service scans, KV op metrics | Verify whether the cluster still has headroom. |
+| **Cardinality** | rows per query, bytes returned, batch size | Catch oversized queries and batches. |
+| **Tenant/workload** | quota hits, rejection rates, throughput per class | Verify fairness and prioritization. |
+| **Mutation safety** | unknown outcomes after timeout, duplicate/retry conflicts | Protect data integrity under overload. |
 
-Tên metric thực tế phụ thuộc Spring Boot/Micrometer, Couchbase SDK, Server và công cụ quan sát được triển khai. Bảng trên mô tả **câu hỏi cần đo**, không khẳng định SDK luôn cung cấp sẵn một metric cụ thể.
+Exact metric names depend on Spring Boot/Micrometer, Couchbase SDK, Server, and your telemetry stack. This table lists **questions to measure**, not a claim that the SDK exposes every metric out of the box.
 
-### 22.1. Log nên ghi gì?
+### 22.1. What Should Logs Record?
 
-Ghi correlation ID, loại workload (KV/SQL++), kết quả admission, timeout, số ID của batch, thời gian và mã lỗi đã phân loại. Tránh log email, token, customer JSON, SQL++ bind values nhạy cảm hoặc stack trace có dữ liệu nội bộ ở môi trường chia sẻ.
+Log correlation IDs, workload class (KV/SQL++), admission outcomes, timeouts, batch ID counts, durations, and classified error codes. Never log emails, tokens, customer JSON, sensitive SQL++ bind values, or stack traces containing internal data in shared logs.
 
-## 23. Kịch bản kiểm thử năng lực từng bước
+## 23. Step-by-Step Capacity Testing Playbook
 
-Nên kiểm chứng trên môi trường Couchbase đại diện, tránh tạo tải đến cluster production chỉ để thử số concurrency mới.
+Verify on a representative Couchbase environment; never blast production clusters just to experiment with concurrency numbers.
 
-1. **Chuẩn bị fixture ổn định:** đủ nhiều document, kích thước gần thực tế, đúng scope/collection và index.
-2. **Đo baseline:** một request/operation, xác định latency KV và SQL++ riêng.
-3. **Đặt cap thấp:** ví dụ 4 inner mỗi batch và một bulkhead instance chia sẻ.
-4. **Tăng dần tải:** đồng thời tăng số HTTP requests/batch; không tăng mọi tham số cùng lúc.
-5. **Quan sát điểm bắt đầu bão hòa:** p99, timeout, queue, rejections, CPU/query/index.
-6. **Thử overload chủ động:** kiểm tra API từ chối hợp lý thay vì giữ queue vô hạn.
-7. **Thử retry storm:** giả lập lỗi tạm thời có giới hạn, xem retry có phá cap hay deadline không.
-8. **Thử cancel:** ngắt HTTP request và quan sát operation outcome ở Couchbase.
-9. **Thử mutation conflict:** nhiều event cùng document, xem CAS conflict khi tăng concurrency.
-10. **Thử read-after-write:** đánh giá consistency option và thời gian giữ slot.
-11. **Thử scale-out:** tăng instances, kiểm tra tổng tải và quota toàn hệ thống.
-12. **Chốt cấu hình theo chứng cứ:** ghi version, workload, p95/p99, số rejections và điều kiện sử dụng.
+1. **Prepare stable fixtures:** enough documents of realistic size, in the right scope/collection with indexes.
+2. **Measure baseline:** single request/operation, separating KV and SQL++ latencies.
+3. **Start with conservative caps:** e.g., 4 inners per batch and a shared instance bulkhead.
+4. **Ramp load gradually:** increase concurrent HTTP requests/batches one variable at a time.
+5. **Spot saturation onset:** watch p99, timeouts, queues, rejections, and CPU/query/index metrics.
+6. **Test deliberate overload:** verify the API sheds load cleanly instead of growing unbounded queues.
+7. **Test retry storms:** simulate bounded transient errors and confirm retries do not breach caps or deadlines.
+8. **Test cancellations:** drop HTTP connections and observe server-side operation outcomes.
+9. **Test mutation conflicts:** send concurrent updates to the same document and observe CAS conflicts as concurrency rises.
+10. **Test read-after-write:** measure consistency options and slot hold times.
+11. **Test scale-out:** add instances and verify aggregate load and system-wide quotas.
+12. **Document evidence-backed config:** record versions, workload, p95/p99, rejections, and operating limits.
 
-**Một cấu hình đạt p99 tốt ở 100 document nhỏ không thể tự xem là đạt ở báo cáo SQL++ quét hàng triệu document.** Test cần đại diện phân bố dữ liệu, index và input thực.
+**A config with great p99 on 100 tiny documents proves nothing for SQL++ reports scanning millions of documents.** Tests must mirror real data distributions, indexes, and inputs.
 
-## 24. Test Reactor chứng minh giới hạn subscribe
+## 24. Reactor Tests Proving Subscription Limits
 
-Dùng `reactor-test` có thể kiểm tra **số inner publisher được subscribe trước khi có kết quả hoàn tất**, không cần dựa vào độ trễ mạng thật.
+Using `reactor-test`, you can assert **how many inner publishers are subscribed before any complete**, without depending on real network timing.
 
-### 24.1. Test với các nguồn chưa hoàn tất
+### 24.1. Testing with Pending Sources
 
 ```java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -932,18 +932,18 @@ class FlatMapConcurrencyTest {
 }
 ```
 
-Ý nghĩa:
+Meaning:
 
-- Sáu `Sinks.One` mô phỏng sáu operation chưa trả kết quả.
-- Vì concurrency là 2, trước khi bất kỳ inner nào hoàn tất, chỉ hai inner đầu được subscribe.
-- Khi inner 0 hoàn tất, operator có thể subscribe inner tiếp theo.
-- Test được huỷ có chủ đích; đây là **unit test Reactor**, không khẳng định KV/SQL++ đã hủy ở server.
+- Six `Sinks.One` instances simulate six pending operations.
+- With concurrency 2, before any inner finishes, only the first two inners are subscribed.
+- Once inner 0 completes, the operator subscribes to the next inner.
+- The test cancels intentionally; this is a **Reactor unit test**, not proof of server-side KV/SQL++ cancellation.
 
-Nếu test chạy với phiên bản Java chưa có `Stream.toList()`, dùng `collect(Collectors.toList())` thích hợp. Cần dependency `reactor-test`/JUnit/AssertJ cho dự án thực tế.
+If running on a Java version without `Stream.toList()`, use `collect(Collectors.toList())`. Include `reactor-test`/JUnit/AssertJ dependencies in the real project.
 
-### 24.2. Test bulkhead từ chối khi hết slot
+### 24.2. Testing Bulkhead Rejection When Slots Are Exhausted
 
-Để kiểm chứng cơ chế fail-fast, cần giữ một subscription đầu **chưa hoàn tất** trong khi tạo subscription thứ hai. Nếu chỉ nối `first.flatMap(...second...)`, bước hai bắt đầu **sau khi bước một hoàn tất**, nên đó không phải test tranh slot.
+To verify fail-fast rejection, keep a first subscription **pending** while triggering a second subscription. Chaining `first.flatMap(...second...)` starts the second **after the first completes**, which would not test slot contention.
 
 ```java
 import java.util.concurrent.RejectedExecutionException;
@@ -962,7 +962,7 @@ class ReactiveBulkheadTest {
 
         Sinks.One<String> pending = Sinks.one();
 
-        // Subscription thứ nhất giữ permit vì chưa phát tín hiệu cuối.
+        // First subscription holds the permit until it emits a terminal signal.
         Disposable first = bulkhead.protect(pending::asMono)
             .subscribe(value -> { }, error -> { });
 
@@ -973,7 +973,7 @@ class ReactiveBulkheadTest {
                 .expectError(RejectedExecutionException.class)
                 .verify();
         } finally {
-            // Hủy subscription đầu và nhả permit theo doFinally.
+            // Cancel first subscription and release permit via doFinally.
             first.dispose();
         }
 
@@ -986,15 +986,15 @@ class ReactiveBulkheadTest {
 }
 ```
 
-Test xác nhận **cap theo subscription trong JVM**: yêu cầu thứ hai bị từ chối khi slot đã bị giữ; sau cancellation, yêu cầu mới được chấp nhận. Nó **không** chứng minh một thao tác Couchbase đã gửi tới server ngừng ngay khi hủy, nên integration/load test vẫn cần đo mức tải thực tế.
+This test confirms the **in-JVM subscription cap**: the second request is rejected while the slot is held; after cancellation, a new request is accepted. It **does not** prove an in-flight Couchbase server call stopped on cancel, so integration/load tests must still measure actual server load.
 
-### 24.3. Test cần bao phủ cancellation và recovery
+### 24.3. Tests Must Cover Cancellation and Recovery
 
-Cần thêm assertions: sau khi publisher hoàn tất/lỗi/hủy, permit được giải phóng và một yêu cầu mới có thể được chấp nhận. Với hoạt động thật, test integration phải xem thêm liệu tác vụ server có tiếp tục sau client cancel hay không, để không nhầm chỉ số permit của app với mức tải Server.
+Add assertions confirming that after completion, error, or cancellation, permits are freed and new requests succeed. For real operations, integration tests must also check whether server work continues after client cancellation so app permit counters are not mistaken for server load.
 
-## 25. Integration test với Couchbase
+## 25. Integration Tests Against Couchbase
 
-Một test trên Couchbase thật cần cluster và collection chỉ dùng cho test, có fixture/document ID cố định, index và consistency phù hợp:
+A test against real Couchbase requires a dedicated test cluster and collection, deterministic fixture/document IDs, indexes, and appropriate consistency:
 
 ```java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -1003,7 +1003,7 @@ import java.util.List;
 import org.junit.jupiter.api.Test;
 import reactor.test.StepVerifier;
 
-// Khung ví dụ: repository/service, fixture và test context do dự án cung cấp.
+// Example skeleton: repository/service, fixtures, and test context provided by project.
 @Test
 void readsOnlyKnownIdsWithinTenant() {
     List<String> ids = List.of(
@@ -1027,149 +1027,149 @@ void readsOnlyKnownIdsWithinTenant() {
 }
 ```
 
-`service.loadAuthorizedCustomers` là phương thức nghiệp vụ minh họa cần được implement có **kiểm tra quyền tenant**, cap và input validation; test này không phải Java file độc lập. Không chạy trên production.
+`service.loadAuthorizedCustomers` is an illustrative business method to implement with **tenant authorization**, caps, and input validation; this is not a standalone Java file. Never run against production.
 
-### 25.1. Tập test tối thiểu
+### 25.1. Minimal Test Matrix
 
-| Kiểm thử | Điều cần chứng minh |
+| Test case | What to verify |
 | --- | --- |
-| Fan-out 100 ID | Số inner subscription không vượt cap cục bộ đã đặt. |
-| 20 HTTP requests đồng thời | Bulkhead instance có số accepted/rejected đúng policy. |
-| Scale 2→6 instances | Tổng tải không vượt khả năng cluster chỉ nhờ cap cục bộ. |
-| SQL++ nặng | Có index, query-side LIMIT, deadline và bulkhead riêng. |
-| KV lookup | Đúng ID và tenant, không lộ thông tin khách hàng khác. |
-| Batch save có một lỗi | Ghi nhận mutation thành công/thất bại từng ID; không giả rollback. |
-| CAS conflict | Đọc hai bản cùng version, save thứ hai bị xử lý theo policy. |
-| Timeout/cancel | Không giả định server đã ngừng hoặc mutation rollback. |
-| Query sau save | Scan consistency đáp ứng yêu cầu read-your-own-write. |
-| Document TTL | Phân biệt hết hạn với overload/rejection. |
-| Retry storm | Có retry budget, backoff và giới hạn tổng tải. |
-| Quota tenant | Tenant có tải lớn không làm tenant khác mất mọi slot. |
+| 100-ID fan-out | Active inner subscriptions never exceed the configured local cap. |
+| 20 concurrent HTTP requests | Instance bulkhead accepts/rejects according to policy. |
+| Scaling 2→6 instances | Aggregate load does not overwhelm cluster thanks only to local caps. |
+| Heavy SQL++ | Indexed, query-side `LIMIT`, deadlines, and dedicated bulkhead. |
+| KV lookup | Exact ID and tenant isolation without leaking other customers. |
+| Batch save with one failure | Per-ID success/failure outcomes recorded; no false rollback claims. |
+| CAS conflict | Two reads at same version; second save handled per conflict policy. |
+| Timeout/cancel | Never assume server stopped or mutations rolled back. |
+| Query after save | Scan consistency meets read-your-own-write requirements. |
+| Document TTL | Distinguish expiration from overload/rejection. |
+| Retry storm | Retry budget, backoff, and total load bounds enforced. |
+| Tenant quota | High-load tenant does not starve other tenants of all slots. |
 
-## 26. Quy trình xử lý khi cluster đã có dấu hiệu quá tải
+## 26. Incident Runbook When the Cluster Shows Overload Signs
 
-Khi độ trễ và timeout tăng, nên ưu tiên xác minh nguyên nhân trước khi tăng số connection hoặc concurrency:
+When latency and timeouts spike, diagnose root causes before increasing connections or concurrency:
 
-1. **Kiểm tra nguồn tải:** requests/giây, batch size, số subscription, retry attempts và các job nền.
-2. **Xác định operation đắt:** KV, SQL++, FTS hay mutation xung đột; phân loại rõ.
-3. **Đo saturation:** Query Service, Index Service, KV, network, memory, p95/p99 và queue.
-4. **Xác minh query/index:** lấy SQL++ thật, `EXPLAIN`, sort, predicate, LIMIT, discriminator.
-5. **Giảm fan-out:** gộp query theo tập khi hợp lý, giới hạn batch và bảo vệ endpoint.
-6. **Áp dụng bulkhead/admission:** cap theo loại workload và instance; từ chối sớm khi hết năng lực.
-7. **Chặn retry storm:** giới hạn số lần, dùng backoff/jitter, giữ deadline; mutation cần idempotency.
-8. **Kiểm soát background jobs:** đặt giờ chạy hoặc quota riêng để không cạnh tranh với traffic chính.
-9. **Theo dõi sau thay đổi:** nếu throughput không cải thiện nhưng latency tăng, xem lại cap/index.
-10. **Chỉ scale cluster hoặc app khi có bằng chứng:** thêm app replicas không mặc nhiên giảm tải Couchbase; đôi khi còn tăng tổng số requests.
+1. **Inspect load sources:** requests/sec, batch sizes, subscription counts, retry attempts, and background jobs.
+2. **Identify expensive operations:** KV, SQL++, FTS, or contending mutations; classify clearly.
+3. **Measure saturation:** Query Service, Index Service, KV, network, memory, p95/p99, and queues.
+4. **Verify queries/indexes:** capture actual SQL++, `EXPLAIN`, sorts, predicates, `LIMIT`, discriminators.
+5. **Reduce fan-out:** consolidate into set-based queries where sensible, cap batch sizes, and harden endpoints.
+6. **Apply bulkheads/admission control:** cap by workload class and instance; reject early when saturated.
+7. **Stop retry storms:** cap attempts, add backoff/jitter, respect deadlines; ensure mutation idempotency.
+8. **Control background jobs:** schedule off-peak or isolate quotas from interactive traffic.
+9. **Monitor after changes:** if throughput fails to improve while latency climbs, revisit caps/indexes.
+10. **Scale cluster or app only with evidence:** adding app replicas does not automatically relieve Couchbase and can even increase total request load.
 
-Các bước trên có thể cần phối hợp đội vận hành; ở bài học này, mục tiêu là hiểu **vì sao giảm concurrency đúng tầng** thường tốt hơn tăng song song thiếu kiểm soát.
+These steps may involve operations teams; in this lesson, the focus is understanding **why lowering concurrency at the right layer** usually beats uncontrolled parallelism.
 
-## 27. Những sai lầm thường gặp
+## 27. Common Mistakes
 
-| Sai lầm | Vì sao nguy hiểm? | Hướng sửa |
+| Mistake | Why it is dangerous | Fix |
 | --- | --- | --- |
-| `flatMap(repo::findById)` trên tập không giới hạn | Có thể tạo fan-out lớn hoặc dựa vào default không phù hợp. | Đặt concurrency rõ và giới hạn input. |
-| “`flatMap(..., 8)` bảo vệ toàn cluster.” | Cap chỉ thuộc một operator/Flux. | Thêm bulkhead per-instance và policy toàn hệ thống. |
-| Tạo bulkhead mới cho mỗi request | Mỗi request có permits riêng, không chia ngân sách. | Dùng singleton/shared dependency đúng phạm vi. |
-| Dùng `Semaphore.acquire()` trong WebFlux | Blocking event loop. | `tryAcquire` fail-fast hoặc async bounded admission. |
-| Queue không giới hạn | Tích tụ RAM, timeout và retry. | Bounded queue + maxWait + rejection. |
-| Chỉ dùng rate limit | Operation chậm vẫn làm in-flight tăng. | Kết hợp cap concurrency. |
-| Chỉ dùng concurrency limit | Operation nhanh vẫn có QPS rất cao. | Kết hợp rate limit khi cần. |
-| `limitRate` được xem là QPS limiter | Nó điều chỉnh demand upstream của pipeline. | Rate limiting riêng có phạm vi chính xác. |
-| `flatMapSequential` để serialize ghi | Inner vẫn có thể chạy song song. | `concatMap` + CAS nếu cần thứ tự trong luồng. |
-| Tăng concurrency khi query thiếu index | Query Service càng dễ quá tải. | `EXPLAIN` và tối ưu SQL++ trước. |
-| Dùng `take(10)` thay `LIMIT 10` | Server vẫn có thể scan nhiều document. | Limit/order ở query. |
-| Retry không phân loại | Retry storm và duplicate mutation. | Error taxonomy, budget, idempotency. |
-| Tin cancel làm dừng mutation | Server có thể đã commit. | Kiểm tra outcome/idempotency/CAS. |
-| Không phân chia KV và báo cáo SQL++ | Query nặng chiếm slot của lookup nhẹ. | Budget theo workload, ưu tiên phù hợp. |
-| Dựa vào số pod cố định | Autoscaling làm tăng tổng giới hạn phát tải. | Đo tổng hệ thống và re-evaluate cap. |
-| Không kiểm tra tenant khi fan-out ID | Có thể lộ dữ liệu chéo tenant. | Authentication + authorization trên từng kết quả. |
-| Chạy benchmark trực tiếp trên production | Tạo sự cố thực tế. | Môi trường test đại diện, rollout có giám sát. |
+| `flatMap(repo::findById)` on unbounded input | Can trigger massive fan-out or rely on unsuitable defaults. | Set explicit concurrency and bound inputs. |
+| "`flatMap(..., 8)` protects the whole cluster." | Cap applies only to one operator/Flux. | Add per-instance bulkheads and system-wide policies. |
+| Creating a new bulkhead per request | Each request gets its own permits with no shared budget. | Share a singleton/scoped dependency properly. |
+| Calling `Semaphore.acquire()` in WebFlux | Blocks the event loop. | Fail-fast `tryAcquire` or async bounded admission. |
+| Unbounded queues | Accumulate RAM, timeouts, and retries. | Bounded queue + `maxWait` + rejection. |
+| Rate limit only | Slow operations still pile up in flight. | Pair with a concurrency cap. |
+| Concurrency limit only | Fast operations can still generate excessive QPS. | Pair with rate limits where needed. |
+| Treating `limitRate` as a QPS limiter | Only regulates upstream demand in one pipeline. | Use dedicated rate limiting at the right scope. |
+| `flatMapSequential` to serialize writes | Inners can still run in parallel. | `concatMap` + CAS if sequential execution is needed. |
+| Raising concurrency on unindexed queries | Overloads Query Service even faster. | Run `EXPLAIN` and optimize SQL++ first. |
+| Using `take(10)` instead of `LIMIT 10` | Server can still scan many documents. | Apply query-side limits/ordering. |
+| Unclassified retries | Causes retry storms and duplicate mutations. | Error taxonomy, budgets, and idempotency. |
+| Trusting cancel to stop mutations | Server may already have committed. | Check outcomes, idempotency, and CAS. |
+| Mixing KV and SQL++ reports in one pool | Heavy queries starve lightweight lookups. | Per-workload budgets and prioritization. |
+| Assuming fixed pod counts | Autoscaling multiplies total load capacity. | Track aggregate fleet capacity and adjust caps. |
+| Skipping tenant checks on ID fan-out | Risks cross-tenant data leaks. | Authenticate and authorize every result. |
+| Benchmarking directly in production | Causes real outages. | Use representative test environments and monitored rollouts. |
 
-## 28. Bài tập vận dụng
+## 28. Practice Exercises
 
-### Bài A — Một request hay toàn ứng dụng?
+### Exercise A — One Request or Whole App?
 
-Một controller trả `Flux.fromIterable(ids).flatMap(repository::findById, 8)`. Có 100 request đồng thời. Có được kết luận cả app chỉ gửi tối đa 8 KV lookups cùng lúc không?
+A controller returns `Flux.fromIterable(ids).flatMap(repository::findById, 8)`. There are 100 concurrent requests. Can you conclude the app sends at most 8 KV lookups simultaneously?
 
-**Đáp án:** Không. Mỗi Flux có cap cục bộ 8; tổng số operation có thể tăng theo số request. Cần một bulkhead/shared budget ở phạm vi instance và policy phù hợp khi có nhiều instances.
+**Answer:** No. Each Flux has a local cap of 8; aggregate operations scale with concurrent requests. You need an instance-wide bulkhead/shared budget and fleet-level policies across multiple instances.
 
-### Bài B — Giới hạn concurrency và rate
+### Exercise B — Concurrency Limits vs. Rate Limits
 
-Một limiter cho phép 20 in-flight operations, nhưng mỗi operation mất 5 ms nên hệ thống có thể gửi rất nhiều requests/giây. Tại sao cap 20 chưa đủ để bảo vệ một backend có ngưỡng QPS?
+A limiter allows 20 in-flight operations, yet each operation takes 5 ms so the app can fire thousands of requests/sec. Why is a cap of 20 insufficient to protect a QPS-constrained backend?
 
-**Đáp án:** Concurrency cap giới hạn số công việc *đang hoạt động*, không trực tiếp giới hạn số operation *bắt đầu trong mỗi giây*. Cần rate limit phù hợp nếu bottleneck là request rate.
+**Answer:** A concurrency cap bounds *simultaneously active* work, not *operations started per second*. Add a rate limit if request rate is the bottleneck.
 
-### Bài C — SQL++ nặng
+### Exercise C — Heavy SQL++
 
-Một endpoint gọi mười `findByTenantIdAndStatus` song song, mỗi query mất nhiều giây vì thiếu index. Có nên tăng concurrency từ 10 lên 100 để tăng throughput?
+An endpoint runs ten `findByTenantIdAndStatus` calls in parallel, each taking several seconds due to missing indexes. Should you raise concurrency from 10 to 100 to boost throughput?
 
-**Đáp án:** Không nên mặc định. Trước hết lấy SQL++, dùng `EXPLAIN` và tối ưu index/filter, cân nhắc gộp thành một query set-based, giới hạn kích thước trả về và tách bulkhead SQL++.
+**Answer:** Not by default. First capture the SQL++, run `EXPLAIN`, optimize indexes/filters, consider consolidating into a set-based query, cap returned rows, and isolate SQL++ bulkheads.
 
-### Bài D — Mutation cùng ID
+### Exercise D — Mutations on the Same ID
 
-Có 20 lệnh cập nhật một customer và dùng `flatMap(repo::save, 20)`. Điều gì có thể xảy ra?
+20 commands update the same customer using `flatMap(repo::save, 20)`. What can happen?
 
-**Đáp án:** Các lệnh có thể chồng lấn, dùng CAS cũ, gây conflict hoặc thay đổi thứ tự. `concatMap` giúp serialize trong một pipeline; vẫn cần CAS/điều phối xuyên worker và hợp đồng nghiệp vụ rõ.
+**Answer:** Commands can overlap, read stale CAS, trigger conflicts, or apply out of order. `concatMap` serializes within one pipeline; you still need CAS/cross-worker coordination and clear business contracts.
 
-### Bài E — Retry storm
+### Exercise E — Retry Storm
 
-Cluster gặp timeout, mọi publisher đều `retry(3)` ngay lập tức. Vì sao concurrency cap cục bộ chưa đủ?
+The cluster experiences timeouts and every publisher runs `.retry(3)` immediately. Why is a local concurrency cap insufficient?
 
-**Đáp án:** Retry có thể làm tăng arrivals, kéo dài thời gian giữ slot, tạo thêm rejection và áp lực cluster. Cần phân loại lỗi, backoff/jitter, retry budget, deadline và idempotency, cùng admission control.
+**Answer:** Retries multiply arrival pressure, prolong slot hold times, trigger more rejections, and increase cluster load. You need error classification, backoff/jitter, retry budgets, deadlines, idempotency, and admission control.
 
-### Bài F — Hàng đợi
+### Exercise F — Queues
 
-Một bulkhead có 10 permits nhưng cho phép 50.000 jobs xếp hàng không deadline. Tác hại?
+A bulkhead has 10 permits yet allows 50,000 jobs to queue with no deadline. What is the harm?
 
-**Đáp án:** Hàng đợi có thể tiêu tốn RAM, tăng latency, chứa yêu cầu đã hết hạn và đẩy tải muộn về cluster. Dùng bounded queue/maxWait hoặc fail-fast.
+**Answer:** The queue consumes RAM, inflates latency, holds already-expired requests, and dumps delayed load onto the cluster. Use bounded queues/`maxWait` or fail fast.
 
-### Bài G — Huỷ request
+### Exercise G — Request Cancellation
 
-Một publisher save bị cancel và `doFinally` giải phóng semaphore permit. Có thể kết luận Couchbase đã dừng save không?
+A save publisher is cancelled and `doFinally` releases the semaphore permit. Can you conclude Couchbase stopped the save?
 
-**Đáp án:** Không. Hủy subscriber không bảo đảm server rollback/dừng mutation; cần kiểm tra trạng thái cuối và thiết kế idempotency khi retry.
+**Answer:** No. Subscriber cancellation does not guarantee server rollback/cancellation; check final state and design idempotency for retries.
 
-### Bài H — Scale nhiều pod
+### Exercise H — Multi-Pod Scaling
 
-Sáu pod, mỗi pod bulkhead 32 query subscriptions. Autoscale lên 12 pod nhưng giữ nguyên 32. Hệ quả?
+Six pods each run a 32-subscription query bulkhead. Autoscaling scales to 12 pods while keeping 32 per pod. What happens?
 
-**Đáp án:** Ngân sách admission cục bộ cộng dồn có thể tăng từ tối đa 192 lên 384 subscriptions. Cluster Couchbase không tự mở rộng tương ứng; cần điều chỉnh cap và theo dõi tổng tải.
+**Answer:** Combined local admission capacity doubles from up to 192 to 384 subscriptions. The Couchbase cluster does not scale automatically alongside app pods; adjust caps and monitor aggregate load.
 
-### Bài I — Tại sao `take(10)` không phải biện pháp bảo vệ Query Service hoàn chỉnh?
+### Exercise I — Why Is `take(10)` Not Complete Query Service Protection?
 
-**Đáp án:** `take` giới hạn downstream item, không tự thêm SQL++ `LIMIT`/`ORDER BY` và không bảo đảm planner chỉ scan 10 document. Cần giới hạn server-side và index phù hợp.
+**Answer:** `take` caps downstream items without injecting SQL++ `LIMIT`/`ORDER BY` or ensuring the planner scans only 10 documents. Add server-side limits and suitable indexes.
 
-### Bài J — Công bằng tenant
+### Exercise J — Tenant Fairness
 
-Tenant A gửi hàng nghìn request, tenant B có vài request quan trọng. Một bulkhead toàn instance có đủ bảo đảm tenant B luôn có slot không?
+Tenant A sends thousands of requests while Tenant B sends a few critical ones. Is a single instance-wide bulkhead enough to ensure Tenant B always gets slots?
 
-**Đáp án:** Không. Bulkhead chung giới hạn tổng nhưng không tự bảo đảm fairness/priority. Cân nhắc tenant quota hoặc phân bổ ngân sách, cùng một global cap bổ sung.
+**Answer:** No. A shared bulkhead caps total load without enforcing fairness or priority. Consider per-tenant quotas or budget partitioning alongside a global cap.
 
-### Checklist trước khi đưa giới hạn concurrency vào production
+### Pre-Production Concurrency Checklist
 
-| Câu hỏi | Bằng chứng cần có |
+| Question | Required evidence |
 | --- | --- |
-| Đã phân loại KV/query/mutation/batch chưa? | Budget riêng khi chi phí khác nhau. |
-| Có cap per-Flux/per-request rõ ràng không? | `flatMap(..., concurrency)` và input bound. |
-| Có cap chia sẻ trong app instance không? | Bulkhead singleton/library đúng phạm vi. |
-| Có nhiều pods/instances không? | Tổng ngân sách và phân tán/admission policy. |
-| Có quota theo tenant/ưu tiên không? | Bảo vệ tenant nhỏ trước noisy neighbor. |
-| Có rate limit khi cần không? | Không nhầm với `limitRate`/`delayElements`. |
-| Queue có giới hạn size và maxWait không? | Không tích lũy RAM/yêu cầu hết hạn. |
-| Khi hết slot sẽ phản hồi gì? | Policy reject/429/503 và client retry guidance. |
-| Có retry budget và backoff/jitter không? | Không tạo retry storm. |
-| Mutation có idempotency/CAS/transaction khi cần không? | Không nhân đôi ghi khi timeout. |
-| Có biết cancel không bảo đảm server dừng không? | Metrics/outcome và chính sách xác nhận trạng thái. |
-| SQL++ có index, sort, limit thích hợp chưa? | `EXPLAIN` và query plan thực tế. |
-| Consistency ảnh hưởng thời gian giữ slot không? | Đo read-after-write và request deadline. |
-| TTL và data lifecycle có tác động không? | Test expiration trong queue/batch. |
-| Đã đo latency p95/p99 và rejections chưa? | SLO trước/sau thay đổi. |
-| Có test concurrency với StepVerifier không? | Unit test limits và cancellation. |
-| Có test trên cluster đại diện không? | Load test có kiểm soát, không thử bừa trên production. |
-| Có ghi version cấu hình và rollback plan không? | Dependency/SDK/Server/traffic cùng kết quả đo. |
+| Are KV/query/mutation/batch classes separated? | Separate budgets when costs differ. |
+| Are per-Flux/per-request caps explicit? | `flatMap(..., concurrency)` and input bounds. |
+| Is there an instance-wide shared cap? | Properly scoped singleton/library bulkhead. |
+| Are multiple pods/instances accounted for? | Aggregate budget and distributed/admission policy. |
+| Are per-tenant quotas or priorities set? | Protect smaller tenants from noisy neighbors. |
+| Are rate limits applied where needed? | Not confused with `limitRate`/`delayElements`. |
+| Do queues bound size and `maxWait`? | Prevent RAM growth and stale queued work. |
+| Is saturation response defined? | Reject/429/503 policy and client retry guidance. |
+| Are retry budgets and backoff/jitter configured? | Prevent retry storms. |
+| Do mutations have idempotency/CAS/transactions? | Prevent duplicate writes on timeout. |
+| Is cancel behavior understood? | Metrics/outcomes and state-verification policies. |
+| Do SQL++ queries have indexes, sorts, and limits? | `EXPLAIN` and real query plans. |
+| Does scan consistency affect slot hold time? | Measure read-after-write and request deadlines. |
+| Are TTL and data lifecycle impacts tested? | Expiration tested inside queues/batches. |
+| Are p95/p99 latency and rejections measured? | Before/after SLO comparisons. |
+| Is concurrency tested with `StepVerifier`? | Unit tests for caps and cancellations. |
+| Is load tested on a representative cluster? | Controlled load tests, never random production tests. |
+| Are config versions and rollback plans recorded? | Dependencies/SDK/Server/traffic and measured results. |
 
-## 29. Ghi nhớ
+## 29. Summary
 
-**Giới hạn concurrency để bảo vệ cluster** là kiểm soát số thao tác đang diễn ra, không chỉ làm cho code reactive trông gọn hơn. `Flux.flatMap(mapper, maxConcurrency)` giới hạn fan-out trong một pipeline, `concatMap` phù hợp với công việc cần thứ tự thực thi, còn bulkhead chia sẻ giúp áp ngân sách **theo instance**. Khi có nhiều request, tenant và application instances, phải đánh giá thêm rate limit, bounded queue, admission control và ngân sách tổng.
+**Limiting concurrency to protect the cluster** means controlling active operations in flight rather than just making reactive code look tidy. `Flux.flatMap(mapper, maxConcurrency)` caps fan-out within a single pipeline, `concatMap` suits workloads requiring sequential execution, and shared bulkheads enforce budgets **per instance**. Across many requests, tenants, and app instances, you must also evaluate rate limits, bounded queues, admission control, and aggregate capacity.
 
-Trong Spring Data Couchbase, **một operation không luôn có chi phí như nhau**: `findById` thường là KV, truy vấn derived/`@Query` theo field thường dùng SQL++ và secondary index, còn mutation có thể gặp CAS conflict. Cần tối ưu query/index, đặt `LIMIT` tại server, kiểm tra scan consistency/TTL, giới hạn retry và bảo đảm idempotency trước khi tăng mức đồng thời. Cuối cùng, chỉ chọn con số limit dựa trên **load test và metrics thực tế**: throughput đạt SLO, p95/p99, timeout, số rejection, tài nguyên cluster và hành vi khi quá tải.
+In Spring Data Couchbase, **not all operations cost the same**: `findById` is typically KV, derived/`@Query` field searches typically use SQL++ and secondary indexes, and mutations face CAS conflicts. Optimize queries and indexes, push `LIMIT` to the server, account for scan consistency and TTL, bound retries, and ensure idempotency before raising concurrency. Ultimately, choose limits based on **real load tests and metrics**: SLA-compliant throughput, p95/p99 latency, timeouts, rejections, cluster headroom, and behavior under overload.

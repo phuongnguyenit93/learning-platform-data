@@ -1,10 +1,10 @@
-# ODM ánh xạ thiếu thuộc tính hoặc không đọc được dữ liệu nhị phân
+# ODM Misses Mapped Attributes or Fails to Read Binary Data
 
-## 1. Tình huống: entry tồn tại nhưng đối tượng Java bị thiếu dữ liệu
+## 1. Scenario: Entry Exists but Java Object Is Missing Data
 
-Trong **Spring Data LDAP**, repository và `LdapTemplate` giúp ứng dụng Java tìm kiếm, đọc, sửa và ánh xạ entry của dịch vụ thư mục thành đối tượng Java. Một entry được xác định bằng **DN** (*Distinguished Name*), mang các thuộc tính theo `objectClass` và schema của LDAP server. Khi áp dụng **Object-Directory Mapping (ODM)** của Spring LDAP, lỗi không phải lúc nào cũng là “không tìm được entry”: có trường hợp entry đã được tìm thấy nhưng **một số trường trong object nhận `null`**, hoặc dữ liệu như ảnh `jpegPhoto` và chứng chỉ `userCertificate` không đọc được dưới dạng `byte[]`.
+In **Spring Data LDAP**, repositories and `LdapTemplate` allow Java applications to search, read, modify, and map directory entries into Java objects. An entry is identified by a **DN** (*Distinguished Name*) and carries attributes defined by its `objectClass` and the LDAP server's schema. When using Spring LDAP **Object-Directory Mapping (ODM)**, failures are not always "entry not found": sometimes the entry is found, yet **certain fields on the object receive `null`**, or data such as `jpegPhoto` images and `userCertificate` certificates cannot be read as `byte[]`.
 
-Ví dụ directory có entry:
+For example, the directory contains the entry:
 
 ~~~text
 dn: uid=alice,ou=people,dc=example,dc=org
@@ -16,10 +16,10 @@ uid: alice
 cn: Alice Nguyen
 sn: Nguyen
 mail: alice@example.org
-jpegPhoto:: <dữ liệu Base64 của ảnh JPEG thử nghiệm>
+jpegPhoto:: <Base64 data of test JPEG image>
 ~~~
 
-Nhưng service Java lại nhận:
+Yet the Java service receives:
 
 ~~~text
 dn       = uid=alice,ou=people
@@ -29,34 +29,34 @@ email    = null
 photo    = null
 ~~~
 
-Không thể kết luận ngay rằng Spring LDAP có bug, ảnh bị hỏng hay dữ liệu đã bị xóa. Ta phải xác định **dữ liệu biến mất ở tầng nào**:
+You cannot immediately conclude that Spring LDAP has a bug, the image is corrupted, or the data was deleted. You must determine **at which layer the data disappears**:
 
-1. **LDAP server:** entry/thuộc tính có thực sự tồn tại, phù hợp schema, và tài khoản bind có được phép đọc không?
-2. **Request LDAP:** base DN, scope, filter và danh sách thuộc tính yêu cầu có đúng không?
-3. **JNDI LDAP provider:** giá trị được trả thành `String`, `byte[]` hay kiểu khác?
-4. **Spring LDAP ODM:** annotation, tên trường, kiểu Java và conversion service có ánh xạ được giá trị không?
-5. **Tầng ứng dụng:** DTO, JSON serializer, quyền hiển thị hoặc logic xử lý có vô tình bỏ trường không?
+1. **LDAP server:** do the entry and attributes actually exist, match the schema, and is the bind account permitted to read them?
+2. **LDAP request:** are the base DN, scope, filter, and requested attribute list correct?
+3. **JNDI LDAP provider:** is the value returned as `String`, `byte[]`, or another type?
+4. **Spring LDAP ODM:** can the annotations, field names, Java types, and conversion service map the value?
+5. **Application layer:** does a DTO, JSON serializer, visibility rule, or processing logic accidentally drop the field?
 
-Bài học tập trung vào **chẩn đoán có bằng chứng** và sửa đúng tầng, tránh tắt TLS, mở rộng ACL hoặc thay đổi schema một cách mù quáng.
+This lesson focuses on **evidence-based diagnostics** and fixing the exact offending layer rather than blindly disabling TLS, broadening ACLs, or altering the schema.
 
-## 2. Phân biệt “không có entry”, “thiếu thuộc tính” và “sai kiểu”
+## 2. Distinguishing "No Entry", "Missing Attribute", and "Wrong Type"
 
-| Triệu chứng | Bằng chứng khả dĩ | Ý nghĩa ban đầu |
+| Symptom | Possible Evidence | Initial Interpretation |
 | --- | --- | --- |
-| `findByDn` không đọc được entry | DN sai hoặc lỗi `noSuchObject`/ACL/kết nối | Trước tiên kiểm tra DN và quyền đọc, chưa phải lỗi ánh xạ thuộc tính |
-| Search trả danh sách rỗng | Filter/scope/base không khớp, server không cho search | Có thể không có entry khớp; chưa chứng minh thuộc tính bị thiếu |
-| Raw LDAP trả entry nhưng không trả `mail` | Thuộc tính không tồn tại, không được yêu cầu hoặc bị ACL ẩn | Cần phân biệt ba nguyên nhân bằng request và quyền phù hợp |
-| Raw LDAP có `cn`, object Java `fullName == null` | Tên ánh xạ `@Attribute`, conversion, projection | Nghi ngờ tầng ODM hoặc mapping |
-| Raw LDAP có `jpegPhoto`, Java nhận `String` | JNDI coi thuộc tính là chuỗi, hoặc giá trị đã chuyển kiểu | Kiểm tra khai báo binary và LDAP provider |
-| Raw LDAP có `byte[]`, entity `photo == null`/ném lỗi | Kiểu field không tương thích, `@Attribute` sai, converter thiếu | Kiểm tra mapping ODM |
-| Entity có `byte[]`, response REST không có ảnh | DTO/serializer không đưa field ra, API cố ý ẩn dữ liệu | Lỗi ở tầng ứng dụng, không phải LDAP |
-| Một server đọc được nhưng server khác không | Schema, ACL, replication, directory vendor hoặc connection khác | So sánh từng endpoint và bind identity |
+| `findByDn` cannot read entry | Wrong DN or `noSuchObject`/ACL/connection error | Check DN and read permissions first; not an attribute mapping issue yet |
+| Search returns an empty list | Filter/scope/base mismatch, server forbids search | Likely no matching entry; does not prove attributes are missing |
+| Raw LDAP returns entry without `mail` | Attribute absent, not requested, or hidden by ACL | Distinguish the three causes via proper requests and permissions |
+| Raw LDAP has `cn`, Java object has `fullName == null` | `@Attribute` name mapping, conversion, projection | Suspect the ODM or mapping layer |
+| Raw LDAP has `jpegPhoto`, Java receives `String` | JNDI treats attribute as string, or value was converted | Check binary declaration and LDAP provider |
+| Raw LDAP has `byte[]`, entity `photo == null`/throws error | Incompatible field type, wrong `@Attribute`, missing converter | Check ODM mapping |
+| Entity has `byte[]`, REST response omits image | DTO/serializer omits field, API intentionally hides data | Application-layer issue, not LDAP |
+| One server reads it while another does not | Schema, ACL, replication, directory vendor, or different connection | Compare each endpoint and bind identity |
 
-**Quy tắc:** Khi cùng một thuộc tính không đọc được, đối chiếu **cùng DN, cùng server, cùng tài khoản bind, cùng thời điểm và cùng danh sách thuộc tính** ở từng tầng. So sánh kết quả từ tài khoản admin với ứng dụng read-only chỉ để phát hiện **khác biệt ACL**, không lấy quyền admin làm chuẩn hoạt động cho production.
+**Rule:** When an attribute fails to read, compare the **same DN, same server, same bind account, same point in time, and same attribute list** across each layer. Comparing an admin account against a read-only application account is only for detecting **ACL differences**, never for using admin privileges as the production operating baseline.
 
-## 3. Preflight: khóa chặt DN, base, schema và account
+## 3. Preflight: Lock Down DN, Base, Schema, and Account
 
-Giả sử Spring Boot cấu hình:
+Suppose Spring Boot is configured as:
 
 ~~~yaml
 spring:
@@ -67,35 +67,35 @@ spring:
     password: "${LDAP_BIND_PASSWORD}"
 ~~~
 
-Với cấu hình này, ứng dụng thường truyền DN **tương đối** cho `LdapTemplate`:
+With this configuration, the application usually passes a **relative** DN to `LdapTemplate`:
 
 ~~~text
 uid=alice,ou=people
 ~~~
 
-DN đầy đủ trên server là:
+The full DN on the server is:
 
 ~~~text
 uid=alice,ou=people,dc=example,dc=org
 ~~~
 
-Đọc entry sai DN, hoặc đưa DN đầy đủ vào API đã tự cộng base, có thể dẫn tới tìm sai nơi hoặc lỗi `NameNotFoundException`. Nếu tập kết quả thiếu người dùng, kiểm tra:
+Reading an entry with the wrong DN, or passing a full DN into an API that already appends the base, leads to searching the wrong location or `NameNotFoundException`. If a result set is missing the user, verify:
 
-- **Base DN:** ứng dụng có đang nhìn vào `ou=people` hay một OU khác?
-- **Search scope:** `ONELEVEL` chỉ gồm con trực tiếp; `SUBTREE` gồm mọi cấp dưới.
-- **Filter:** `(&(objectClass=inetOrgPerson)(uid=alice))` có khớp entry thực tế không?
-- **`objectClass`:** entry có đủ lớp mà `@Entry` của ODM yêu cầu không? Có lớp vendor bổ sung không?
-- **Schema:** thuộc tính `mail`, `jpegPhoto`, `userCertificate` có được định nghĩa và cho phép trên loại entry đó không?
-- **ACL:** service account có được phép *search*, *read* và đọc chính thuộc tính đang cần không?
-- **Replica:** sau khi ghi, ứng dụng có đang đọc một replica chưa đồng bộ không?
+- **Base DN:** is the application looking under `ou=people` or another OU?
+- **Search scope:** `ONELEVEL` includes direct children only; `SUBTREE` includes all nested levels.
+- **Filter:** does `(&(objectClass=inetOrgPerson)(uid=alice))` match the actual entry?
+- **`objectClass`:** does the entry include every class required by ODM's `@Entry`? Are there additional vendor classes?
+- **Schema:** are attributes `mail`, `jpegPhoto`, `userCertificate` defined and permitted on that entry type?
+- **ACL:** is the service account allowed to *search*, *read*, and specifically read the target attribute?
+- **Replica:** after a write, is the application reading from an unsynchronized replica?
 
-Nếu lỗi chỉ xảy ra với một trường mà các trường khác của cùng entry vẫn đúng, ưu tiên kiểm tra **thuộc tính được trả về và mapping**, thay vì đổi connection pool hay sửa DN trên diện rộng.
+If the issue affects only one field while other fields on the same entry map correctly, prioritize checking **returned attributes and mapping** rather than changing connection pools or modifying DNs broadly.
 
-## 4. Tầng 1: chứng minh LDAP server đang trả gì
+## 4. Layer 1: Proving What the LDAP Server Returns
 
-### 4.1. `ldapsearch` với đúng DN và account
+### 4.1. `ldapsearch` with the Exact DN and Account
 
-Dùng công cụ có thể gửi LDAP Search thực tế, chẳng hạn OpenLDAP `ldapsearch`:
+Use a tool capable of sending a real LDAP Search, such as OpenLDAP `ldapsearch`:
 
 ~~~bash
 ldapsearch -LLL -x \
@@ -106,59 +106,59 @@ ldapsearch -LLL -x \
   dn objectClass uid cn sn mail jpegPhoto userCertificate
 ~~~
 
-Lệnh trên dùng `-W` để nhập mật khẩu qua prompt và **LDAPS** với chứng chỉ server phải được xác minh. Đừng đưa mật khẩu trực tiếp vào `-w` hoặc lệnh được lưu trong CI log. Output của `ldapsearch` có thể chứa dữ liệu cá nhân và ảnh/chứng chỉ; chỉ chạy với danh tính kiểm thử được cấp phép, và không đăng nguyên output lên hệ thống issue công khai.
+This command uses `-W` to prompt for the password and **LDAPS** with server certificate verification enabled. Do not put passwords inline with `-w` or in commands saved to CI logs. `ldapsearch` output may contain personal data and images/certificates; run only with an authorized test identity and never post raw output to public issue trackers.
 
-Cần phân biệt:
+Distinguish the outcomes:
 
-- Có entry và có `mail: alice@example.org`: server trả giá trị text.
-- Có `jpegPhoto:: /9j/...`: LDIF biểu diễn dữ liệu nhị phân bằng **Base64**, dấu `::` là cú pháp LDIF; chưa phải chuỗi JPEG của Java.
-- Không thấy `jpegPhoto`: có thể entry không lưu ảnh, ACL không trả, tên attribute không khớp hoặc yêu cầu không được đáp ứng.
-- Server trả lỗi: ghi nhận **result code** và thông tin kết nối/bind để tiếp tục chẩn đoán, không coi đó là “không có ảnh”.
+- Entry returned with `mail: alice@example.org`: the server returns a text value.
+- Entry returned with `jpegPhoto:: /9j/...`: LDIF encodes binary data in **Base64**; the double colon `::` is LDIF syntax, not a Java JPEG string.
+- No `jpegPhoto` shown: the entry may have no photo, ACLs may withhold it, the attribute name may differ, or it was not requested.
+- Server returns an error: record the **result code** and connection/bind details to continue diagnosis; do not interpret it as "no photo".
 
-**Nhắc lại:** phần `jpegPhoto:: ...` là cách *hiển thị* bytes trong LDIF, không chứng minh JNDI đã chuyển bytes thành `String`.
+**Reminder:** `jpegPhoto:: ...` is how LDIF *displays* bytes; it does not prove JNDI converted the bytes into a `String`.
 
-### 4.2. `*`, `+` và danh sách thuộc tính cụ thể
+### 4.2. `*`, `+`, and Explicit Attribute Lists
 
-LDAP Search có thể yêu cầu các thuộc tính theo những cách khác nhau:
+LDAP Search can request attributes in different ways:
 
-| Yêu cầu | Ý nghĩa thực tế |
+| Request | Practical Meaning |
 | --- | --- |
-| `cn mail jpegPhoto` | Xin trả chính xác các thuộc tính này, nếu có và ACL cho phép |
-| `*` | Xin các thuộc tính **user attributes** thông thường |
-| `+` | Xin các **operational attributes** (LDAPv3) như `modifyTimestamp`, tùy server |
-| `1.1` | **Không yêu cầu thuộc tính nào**; thường dùng để chỉ kiểm tra có entry khớp |
-| `dn` trong công cụ `ldapsearch` | Hiển thị DN của entry; DN nằm ngoài tập thuộc tính được ánh xạ thông thường |
+| `cn mail jpegPhoto` | Return exactly these attributes, if present and permitted by ACLs |
+| `*` | Request standard **user attributes** |
+| `+` | Request **operational attributes** (LDAPv3) such as `modifyTimestamp`, server-dependent |
+| `1.1` | Request **no attributes**; typically used only to check whether matching entries exist |
+| `dn` in `ldapsearch` | Displays the entry's DN; DN is outside normal mapped attributes |
 
-Nếu gọi Search bằng `setReturningAttributes(new String[]{"uid","cn"})`, server **không được yêu cầu trả `mail` hoặc `jpegPhoto`**. Entity lấy từ kết quả chỉ có dữ liệu mà thao tác Search đã cấp cho mapper; đừng kết luận các thuộc tính chưa được yêu cầu là “LDAP server đã làm mất dữ liệu”.
+If a Search uses `setReturningAttributes(new String[]{"uid","cn"})`, the server **is never asked to return `mail` or `jpegPhoto`**. Entities constructed from that result only contain data the Search provided to the mapper; do not claim unrequested attributes were "lost by the LDAP server".
 
-Thuộc tính vận hành như `modifyTimestamp` thường không tự xuất hiện trong kết quả mặc định, và có thể được cấu hình là chỉ đọc. Khi cần nó để chẩn đoán, yêu cầu rõ ràng và kiểm tra ACL; không coi timestamp luôn sẵn có hay là phiên bản có thể khóa lạc quan trên mọi server.
+Operational attributes such as `modifyTimestamp` do not usually appear in default results and may be read-only. When needed for diagnostics, request them explicitly and verify ACLs; do not assume timestamps are always present or usable as optimistic locking versions on every server.
 
-### 4.3. Kiểm chứng bằng nhiều tài khoản mà không phá nguyên tắc quyền tối thiểu
+### 4.3. Verifying Across Accounts Without Violating Least Privilege
 
-Khi service account không đọc được `jpegPhoto` nhưng tài khoản quản trị đọc được:
+When the service account cannot read `jpegPhoto` while an admin account can:
 
-1. Ghi lại DN, endpoint và filter giống nhau.
-2. Thử `ldapsearch` bằng hai danh tính trong **môi trường được phép**; tránh hiển thị raw binary.
-3. Đối chiếu ACL trên **thuộc tính cần đọc**, không chỉ quyền search trên OU.
-4. Nếu nghiệp vụ thật sự cần ảnh, đề xuất cấp quyền đọc **tối thiểu** cho đúng nhánh/thuộc tính.
-5. Không đổi ứng dụng sang bind bằng admin chỉ để “sửa” trường `null`.
+1. Record the identical DN, endpoint, and filter.
+2. Run `ldapsearch` under both identities in an **authorized environment**; avoid printing raw binary payloads.
+3. Compare ACLs on the **target attribute**, not just search rights on the OU.
+4. If the business logic truly needs the photo, request **minimal** read permission on that exact branch/attribute.
+5. Never switch the application to bind as admin just to "fix" a `null` field.
 
-Ngược lại, nếu cả admin cũng không thấy attribute, phải xác minh **giá trị có tồn tại**, có được nhập vào đúng entry, có bị replication trễ và schema của server có cho phép không.
+Conversely, if even the admin does not see the attribute, verify **whether the value exists**, whether it was imported onto the right entry, whether replication lags, and whether the server schema allows it.
 
-## 5. Tầng 2: kiểm tra kiểu dữ liệu JNDI nhận được
+## 5. Layer 2: Inspecting the Data Type Received by JNDI
 
-Spring LDAP dựa trên **JNDI LDAP provider**. Ở tầng này, các giá trị của `javax.naming.directory.Attributes` có thể là `String` hoặc `byte[]`, tùy **schema/encoding và cách provider phân loại attribute**.
+Spring LDAP builds on the **JNDI LDAP provider**. At this layer, values inside `javax.naming.directory.Attributes` can be `String` or `byte[]`, depending on **schema/encoding and how the provider classifies the attribute**.
 
-Điều này đặc biệt quan trọng với:
+This matters especially for:
 
-- `jpegPhoto`: thường là byte JPEG.
-- `userCertificate` hoặc `userCertificate;binary`: dữ liệu certificate dạng DER, cách biểu diễn và option phụ thuộc schema/server/provider.
-- Thuộc tính binary tùy biến (`customBinaryData`, `employeeBlob`, ...) theo schema nội bộ.
-- Thuộc tính đa trị chứa nhiều dữ liệu binary, không thể mặc định mỗi attribute chỉ có một giá trị.
+- `jpegPhoto`: typically JPEG bytes.
+- `userCertificate` or `userCertificate;binary`: DER-encoded certificate bytes; representation and options depend on schema/server/provider.
+- Custom binary attributes (`customBinaryData`, `employeeBlob`, ...) defined in internal schemas.
+- Multi-valued attributes holding multiple binary items; you cannot assume every attribute has a single value.
 
-### 5.1. Đọc raw entry bằng `LdapTemplate.lookup`
+### 5.1. Reading a Raw Entry with `LdapTemplate.lookup`
 
-Ví dụ Java 17+, dùng `LdapTemplate` đã có `ContextSource` với base `dc=example,dc=org`:
+Java 17+ example using an `LdapTemplate` whose `ContextSource` has base `dc=example,dc=org`:
 
 ~~~java
 import javax.naming.Name;
@@ -205,7 +205,7 @@ public final class RawAttributeDiagnostics {
                     ? bytes.length
                     : null;
 
-                // Chỉ trả metadata: không log ảnh, DN nhạy cảm, Base64.
+                // Return metadata only: do not log image, sensitive DN, or Base64.
                 return new Snapshot(
                     mail != null, true, type, length
                 );
@@ -215,22 +215,22 @@ public final class RawAttributeDiagnostics {
 }
 ~~~
 
-Ví dụ quan sát (không phải kết quả cố định):
+Example observation (not a guaranteed output):
 
 ~~~text
 Snapshot[mailReturned=true, photoReturned=true,
          rawType=[B, photoBytes=18422]
 ~~~
 
-`[B` là tên lớp runtime của **`byte[]`** trong Java. Nếu `rawType=java.lang.String`, cần kiểm tra xem provider đã nhận attribute dưới dạng chuỗi hay cấu hình/cách trả response khác mong đợi.
+`[B` is the JVM runtime class name for **`byte[]`**. If `rawType=java.lang.String`, investigate whether the provider received the attribute as text or if configuration/response format differs from expectations.
 
-**Không gọi** `(byte[]) photo.get()` trước khi kiểm tra kiểu vì có thể ném `ClassCastException`. Đồng thời, `photo == null` chỉ có nghĩa **attribute không có trong kết quả lookup này**; không đủ để chứng minh attribute không tồn tại ở server.
+**Never call** `(byte[]) photo.get()` before checking its type, as it can throw `ClassCastException`. Furthermore, `photo == null` only means **the attribute is absent from this lookup result**; it does not prove the attribute is absent on the server.
 
-`AttributesMapper` giúp kiểm tra kiểu raw mà **chưa qua ODM**. Nếu raw đã đúng `byte[]`, lỗi chuyển đổi tiếp theo nhiều khả năng nằm ở annotation, Java field hoặc bộ converter. Nếu raw là `String`, cần kiểm tra tầng JNDI/provider trước.
+`AttributesMapper` lets you inspect the raw type **without going through ODM**. If the raw value is already `byte[]`, any remaining conversion failure likely sits in annotations, Java field types, or converters. If the raw value is `String`, inspect the JNDI/provider layer first.
 
-### 5.2. Cách kiểm tra thuộc tính đa trị
+### 5.2. Inspecting Multi-Valued Attributes
 
-Với attribute có thể chứa nhiều giá trị, `attribute.get()` chỉ lấy **một** giá trị. Để kiểm tra số phần tử:
+For attributes that can hold multiple values, `attribute.get()` retrieves only **one** value. To inspect the item count:
 
 ~~~java
 Attribute value = attrs.get("customBinaryData");
@@ -238,37 +238,37 @@ if (value != null) {
     int count = value.size();
     for (int i = 0; i < count; i++) {
         Object item = value.get(i);
-        // Ghi metadata count và item.getClass(), không ghi nội dung.
+        // Log count and item.getClass() metadata only, not the contents.
     }
 }
 ~~~
 
-Đoạn mã là minh họa **bên trong một `AttributesMapper`**, nơi biến `attrs` đang được cung cấp. Không chọn `String`/`byte[]` field đơn trị nếu schema thực sự trả nhiều giá trị mà nghiệp vụ phải giữ nguyên; có thể cần collection và converter phù hợp.
+This snippet illustrates logic **inside an `AttributesMapper`**, where `attrs` is provided. Do not choose a single-valued `String`/`byte[]` field if the schema returns multiple values that business logic must preserve; a collection and matching converter may be required.
 
-## 6. Tầng 3: sửa mapping Spring LDAP ODM
+## 6. Layer 3: Fixing Spring LDAP ODM Mapping
 
-### 6.1. Annotation đúng package và tên LDAP attribute
+### 6.1. Correct Annotation Package and LDAP Attribute Names
 
-Spring LDAP ODM dùng annotation thuộc package `org.springframework.ldap.odm.annotations`:
+Spring LDAP ODM uses annotations from `org.springframework.ldap.odm.annotations`:
 
-- `@Entry`: khai báo `objectClass` và base cho entity.
-- `@Id`: trỏ tới DN, trường phải có kiểu `javax.naming.Name` hoặc kiểu triển khai.
-- `@Attribute`: ánh xạ field Java tới LDAP attribute.
-- `@DnAttribute`: lấy giá trị thành phần DN, không có nghĩa bỏ ánh xạ thuộc tính.
-- `@Transient`: bỏ qua field khi ODM map/persist.
+- `@Entry`: declares `objectClass` values and base for the entity.
+- `@Id`: points to the DN; the field must be `javax.naming.Name` or an implementation type.
+- `@Attribute`: maps a Java field to an LDAP attribute.
+- `@DnAttribute`: binds a DN component value; it does not imply skipping attribute mapping.
+- `@Transient`: excludes a field during ODM mapping/persistence.
 
-**Chú ý:** Import `org.springframework.ldap.odm.annotations.Id`, **không phải** `org.springframework.data.annotation.Id` hoặc `jakarta.persistence.Id` cho entity ODM.
+**Important:** Import `org.springframework.ldap.odm.annotations.Id`, **not** `org.springframework.data.annotation.Id` or `jakarta.persistence.Id`, for ODM entities.
 
-Mặc định, field Java không đánh dấu `@Transient` có thể được ODM ánh xạ theo **chính tên field**. Vì vậy `private String fullName;` sẽ không tự biết nó phải đọc từ LDAP `cn`. Muốn ánh xạ khác tên, dùng:
+By default, a Java field not marked `@Transient` may be mapped by ODM using the **exact field name**. Therefore `private String fullName;` will not automatically know to read from LDAP `cn`. To map a different name, use:
 
 ~~~java
 @Attribute(name = "cn")
 private String fullName;
 ~~~
 
-`@Entry(objectClasses=...)` cần khớp các lớp thuộc entry và các thuộc tính được quản lý. Với `inetOrgPerson`, nên kiểm tra chuỗi lớp `top`, `person`, `organizationalPerson`, `inetOrgPerson` của entry thực; nếu server dùng thêm lớp vendor/auxiliary class, kiểm tra tác động lên ODM và schema thay vì giảm filter một cách mù quáng.
+`@Entry(objectClasses=...)` should match the classes present on the entry and managed attributes. For `inetOrgPerson`, inspect the real entry's class chain `top`, `person`, `organizationalPerson`, `inetOrgPerson`; if the server uses additional vendor/auxiliary classes, check their effect on ODM and schema rather than weakening filters blindly.
 
-### 6.2. Entity có attribute text và binary
+### 6.2. Entity with Text and Binary Attributes
 
 ~~~java
 import javax.naming.Name;
@@ -334,20 +334,20 @@ public class PersonEntry {
 }
 ~~~
 
-Những chi tiết cần ghi nhớ:
+Key details to remember:
 
-- `@Attribute(name = "jpegPhoto", type = Attribute.Type.BINARY)` cho ODM biết trường phải được coi là **binary**. `Attribute.Type.BINARY` nói tới giá trị JNDI `byte[]`, không phải chuỗi Base64.
-- `private byte[] photo` giữ dữ liệu raw. **Không** khai báo `String photo` chỉ vì `ldapsearch` hiển thị `jpegPhoto:: ...`.
-- `@Attribute(name = "modifyTimestamp", readonly = true)` giúp tránh ghi trả một thuộc tính chỉ đọc khi update entity; bản thân annotation không cấp thêm quyền đọc hoặc buộc server trả timestamp.
-- `@Transient` ngăn một field ứng dụng không có trong directory bị ODM coi như LDAP attribute.
-- Field `sn` không có trong ví dụ vì bài chỉ tập trung đọc; **khi tạo mới** `inetOrgPerson`, schema thông thường vẫn yêu cầu `sn` và `cn`, do đó phải bổ sung dữ liệu bắt buộc nếu dùng entity này để tạo mới.
-- Nếu ứng dụng dùng repository `save`/`update`, hãy xem xét đầy đủ các field được ánh xạ để không vô ý xóa hoặc ghi đè dữ liệu từ một entity chỉ được load một phần.
+- `@Attribute(name = "jpegPhoto", type = Attribute.Type.BINARY)` tells ODM the field should be treated as **binary**. `Attribute.Type.BINARY` refers to a JNDI `byte[]` value, not a Base64 string.
+- `private byte[] photo` holds the raw bytes. **Do not** declare `String photo` simply because `ldapsearch` displays `jpegPhoto:: ...`.
+- `@Attribute(name = "modifyTimestamp", readonly = true)` prevents writing back a read-only attribute when updating the entity; the annotation itself neither grants read permission nor forces the server to return timestamps.
+- `@Transient` prevents an application-only field absent from the directory from being treated as an LDAP attribute by ODM.
+- Field `sn` is omitted in this example because the lesson focuses on reading; **when creating** a new `inetOrgPerson`, the standard schema still requires `sn` and `cn`, so required fields must be added if using this entity for creation.
+- If the application uses repository `save`/`update`, review all mapped fields carefully so a partially loaded entity does not inadvertently clear or overwrite existing data.
 
-**Để đọc binary**, không cần tạo một entity riêng cho từng giá trị ảnh; nhưng nếu mỗi người có nhiều ảnh (nếu schema cho phép) hoặc attribute dùng loại dữ liệu tùy biến, cần mapping và conversion tương thích với **cấu trúc đa trị**.
+**To read binary data**, you do not need a separate entity per image value; however, if a person has multiple photos (when schema allows) or an attribute uses a custom type, mapping and conversion must support **multi-valued structures**.
 
-### 6.3. Đối chiếu hai cách đọc trên cùng DN
+### 6.3. Comparing Both Reads on the Same DN
 
-Ví dụ với `LdapTemplate`:
+Example with `LdapTemplate`:
 
 ~~~java
 import javax.naming.Name;
@@ -369,32 +369,32 @@ public class PersonOdmDiagnostics {
 }
 ~~~
 
-So sánh trạng thái:
+State comparison:
 
-| Kết quả `lookup` raw | Kết quả `findByDn` ODM | Vùng cần điều tra |
+| Raw `lookup` Result | ODM `findByDn` Result | Area to Investigate |
 | --- | --- | --- |
-| Có `mail`, có `cn` | `email` và `fullName` có giá trị | Mapping text hoạt động |
-| Có `cn` | `fullName == null` | Tên field, `@Attribute(name="cn")`, converter, entity class |
-| Có `jpegPhoto` kiểu `byte[]` | `photo == null` | `@Attribute(type=BINARY)`, tên attribute, field type, converter |
-| Có `jpegPhoto` kiểu `String` | `photo` lỗi hoặc `null` | JNDI phân loại binary, attribute option, schema |
-| Không có `jpegPhoto` raw | ODM không có `photo` | Chưa thể quy lỗi cho ODM; quay lại request/server/ACL |
-| Raw đọc đúng server A, ODM truy vấn server B | Kết quả khác nhau | Endpoint, replica, bind account, base DN phải thống nhất |
+| Has `mail`, has `cn` | `email` and `fullName` populated | Text mapping works |
+| Has `cn` | `fullName == null` | Field name, `@Attribute(name="cn")`, converter, entity class |
+| Has `jpegPhoto` as `byte[]` | `photo == null` | `@Attribute(type=BINARY)`, attribute name, field type, converter |
+| Has `jpegPhoto` as `String` | `photo` errors or `null` | JNDI binary classification, attribute option, schema |
+| Raw lacks `jpegPhoto` | ODM lacks `photo` | Cannot blame ODM yet; revisit request/server/ACL |
+| Raw reads server A, ODM hits server B | Divergent results | Endpoint, replica, bind account, base DN must align |
 
-Không bắt toàn bộ lỗi rồi trả `null`: `ClassCastException`, lỗi converter, `NameNotFoundException`, từ chối quyền và lỗi TLS có ý nghĩa khác nhau.
+Do not swallow all exceptions and return `null`: `ClassCastException`, converter errors, `NameNotFoundException`, permission denials, and TLS errors mean very different things.
 
-## 7. Vì sao `Attribute.Type.BINARY` chưa đủ trong mọi trường hợp?
+## 7. Why `Attribute.Type.BINARY` Is Not Always Enough
 
-Theo Spring LDAP, `@Attribute(type = BINARY)` xác định trường được xem là binary khi mapping. Tuy nhiên, **JNDI LDAP provider phải nhận biết thuộc tính là binary** để trả `byte[]`. Với một số thuộc tính chuẩn, provider thường biết trước; với attribute tùy biến, việc phân loại có thể cần cấu hình bổ sung.
+According to Spring LDAP, `@Attribute(type = BINARY)` marks a field as binary during mapping. However, **the JNDI LDAP provider must recognize the attribute as binary** in order to return `byte[]`. For well-known standard attributes, the provider already knows; for custom attributes, classification may require extra configuration.
 
-JNDI LDAP provider của JDK hỗ trợ environment property:
+The JDK JNDI LDAP provider supports the environment property:
 
 ~~~text
 java.naming.ldap.attributes.binary
 ~~~
 
-Giá trị là danh sách tên attribute mà provider phải coi là binary. Cách áp dụng phụ thuộc vào **provider và cấu hình `ContextSource` thực tế**.
+Its value is a space-delimited list of attribute names the provider should treat as binary. How it is applied depends on the **actual provider and `ContextSource` configuration**.
 
-Ví dụ phác thảo tại nơi ứng dụng **tự cấu hình** `LdapContextSource`:
+Illustrative sketch where the application **manually configures** `LdapContextSource`:
 
 ~~~java
 import java.util.HashMap;
@@ -402,8 +402,8 @@ import java.util.Map;
 
 import org.springframework.ldap.core.support.LdapContextSource;
 
-// Chỉ là phần cấu hình binary của một ContextSource đang được xây dựng.
-// url/base/bind DN/password và lifecycle bean phải được thiết lập riêng.
+// Binary configuration portion only of a ContextSource being constructed.
+// url/base/bind DN/password and bean lifecycle must be configured separately.
 LdapContextSource contextSource = new LdapContextSource();
 
 Map<String, Object> jndiProperties = new HashMap<>();
@@ -415,9 +415,9 @@ jndiProperties.put(
 contextSource.setBaseEnvironmentProperties(jndiProperties);
 ~~~
 
-**Lưu ý:** Đây là đoạn cấu hình **minh họa**, không phải bean hoàn chỉnh. Nếu Spring Boot đã auto-configure `ContextSource`, việc tạo một instance khác trong test không làm thay đổi bean ứng dụng đang dùng. Hãy áp dụng property tại đúng `ContextSource` và kiểm tra sau khi khởi tạo, với dependency/version thực tế. Tránh ghi đè các environment properties khác có sẵn.
+**Note:** This is an **illustrative snippet**, not a complete bean definition. When Spring Boot auto-configures `ContextSource`, creating a separate instance in a test will not affect the bean used by the application. Apply the property on the active `ContextSource` and verify after startup against your real dependency/version. Avoid overwriting existing environment properties.
 
-Trong một số directory, tên attribute trả về có **option** như `userCertificate;binary`. Việc server có trả về tên kèm option và JNDI có nhận biết nó hay không phụ thuộc schema/provider. Khi raw `attrs.get("userCertificate")` trả `null`, hãy **kiểm tra các attribute IDs thực tế** được trả về, không mặc định thêm `;binary` cho mọi thuộc tính:
+In some directories, returned attribute names carry an **option** such as `userCertificate;binary`. Whether the server returns the optioned name and JNDI recognizes it depends on schema/provider. When raw `attrs.get("userCertificate")` returns `null`, **inspect the actual returned attribute IDs** instead of blindly appending `;binary` to every attribute:
 
 ~~~java
 import javax.naming.NamingEnumeration;
@@ -427,25 +427,25 @@ NamingEnumeration<? extends Attribute> all = attrs.getAll();
 while (all.hasMore()) {
     Attribute attribute = all.next();
     String id = attribute.getID();
-    // Chỉ ghi tên thuộc tính và loại dữ liệu, không ghi nội dung.
+    // Log only the attribute name and data type, not the contents.
 }
 ~~~
 
-Đoạn này chạy bên trong `AttributesMapper` hoặc logic có sẵn `Attributes attrs`. Nếu muốn map certificate DER, cần bảo đảm tên LDAP attribute, option, cú pháp và field Java `byte[]` hoặc converter đã được thử trực tiếp với server.
+This snippet runs inside an `AttributesMapper` or logic holding `Attributes attrs`. To map a DER certificate, test the LDAP attribute name, option, syntax, and Java `byte[]` field or converter directly against the server.
 
-**Không sửa schema** hoặc đổi dữ liệu nhị phân thành text chỉ vì một client không hiểu cách trả giá trị. Hãy xác định **kiểu dữ liệu thực sự** và chuẩn LDAP tương ứng.
+**Never modify the schema** or convert binary data into text just because a client misinterprets the returned value. Identify the **actual data type** and follow the corresponding LDAP standard.
 
-## 8. Khi nào cần conversion service tùy chỉnh?
+## 8. When Is a Custom Conversion Service Needed?
 
-Không phải attribute nào cũng là `String` hoặc `byte[]` đơn giản trong mô hình nghiệp vụ. Ví dụ:
+Not every attribute is a simple `String` or `byte[]` in the domain model. Examples:
 
-- Một attribute DER muốn chuyển sang `X509Certificate`.
-- Một attribute binary chứa payload chuyên biệt của doanh nghiệp cần giải mã thành cấu trúc Java.
-- Một tập giá trị binary có thể cần `List<byte[]>` hoặc tập đối tượng tùy chỉnh.
+- Converting a DER attribute into an `X509Certificate`.
+- Decoding a binary attribute holding a proprietary enterprise payload into a Java structure.
+- Mapping a multi-valued binary attribute into `List<byte[]>` or a custom object collection.
 
-Spring LDAP ODM có khả năng sử dụng `ConversionService` với các `Converter` do ứng dụng cung cấp (cách đăng ký phụ thuộc Spring Boot/Spring LDAP version). Trước khi viết converter, **chứng minh raw type** và kiểm tra annotation/field type; nếu raw đã là `byte[]` và field cũng là `byte[]` thì thường không cần thêm conversion tầng nghiệp vụ.
+Spring LDAP ODM can use a `ConversionService` with application-supplied `Converter` implementations (registration mechanics depend on the Spring Boot/Spring LDAP version). Before writing a converter, **verify the raw type** and check annotations/field types; if the raw value is already `byte[]` and the field is `byte[]`, no extra business-layer conversion is usually needed.
 
-Ví dụ chuyển **DER certificate bytes** thành đối tượng X.509 trong lớp service, **không** tự động thực hiện trong mọi mapping LDAP:
+Example converting **DER certificate bytes** into an X.509 object in the service layer, **not** automatically inside every LDAP mapping:
 
 ~~~java
 import java.io.ByteArrayInputStream;
@@ -456,7 +456,7 @@ public final class CertificateParser {
 
     public static X509Certificate fromDer(byte[] der) throws Exception {
         if (der == null || der.length == 0) {
-            throw new IllegalArgumentException("Thiếu dữ liệu certificate");
+            throw new IllegalArgumentException("Missing certificate data");
         }
 
         CertificateFactory factory = CertificateFactory.getInstance("X.509");
@@ -467,107 +467,107 @@ public final class CertificateParser {
 }
 ~~~
 
-Lưu ý phân biệt:
+Important distinction:
 
-- **Certificate trong thuộc tính `userCertificate`** là dữ liệu directory mà ứng dụng được phép đọc.
-- **Truststore của JVM dùng xác minh TLS với LDAP server** là một cấu hình bảo mật khác. Đọc được một `userCertificate` **không** có nghĩa Java tự tin cậy certificate đó.
-- Một giá trị DER parse được chưa chứng minh nó đáng tin cậy; xác thực PKIX/CA/hostname là quy trình riêng khi certificate được dùng làm chứng cứ bảo mật.
+- **A certificate in the `userCertificate` attribute** is directory data the application is permitted to read.
+- **The JVM truststore used to verify TLS against the LDAP server** is a separate security configuration. Being able to read a `userCertificate` **does not** mean Java automatically trusts that certificate.
+- A parseable DER value does not prove it is trustworthy; PKIX/CA/hostname validation is a separate process when a certificate is used as security evidence.
 
-Với ảnh JPEG, `byte[]` là dữ liệu gốc; nếu ứng dụng cần kiểm tra định dạng, có thể dùng thư viện đọc ảnh ở tầng service nhưng phải giới hạn **kích thước, định dạng, thời gian xử lý và bộ nhớ**. Không hiển thị trực tiếp dữ liệu nhận từ directory thành HTML không kiểm soát.
+For JPEG images, `byte[]` is the raw payload; if the application needs format validation, use an image-reading library at the service layer with strict bounds on **size, format, processing time, and memory**. Never render unvalidated directory data directly into HTML.
 
-## 9. Những lỗi mapping khác có thể làm trường thành `null`
+## 9. Other Mapping Mistakes That Leave Fields `null`
 
-### 9.1. Field Java và LDAP attribute có tên khác nhau
+### 9.1. Java Field and LDAP Attribute Have Different Names
 
 ~~~java
-// Sai khi directory chỉ có thuộc tính cn:
+// Wrong when the directory only has attribute cn:
 private String fullName;
 
-// Đúng mapping:
+// Correct mapping:
 @Attribute(name = "cn")
 private String fullName;
 ~~~
 
-Tên attribute LDAP thường không phân biệt hoa/thường theo quy tắc schema; **tên field Java vẫn phải được ánh xạ đúng**. Không suy đoán `displayName`, `fullName`, `commonName` là alias của `cn` khi schema không quy định.
+LDAP attribute names are typically case-insensitive per schema rules; **Java field names must still map accurately**. Never assume `displayName`, `fullName`, or `commonName` are aliases of `cn` unless the schema defines them.
 
-### 9.2. `@Entry.objectClasses` hoặc `base` không phù hợp
+### 9.2. Mismatched `@Entry.objectClasses` or `base`
 
-Nếu entry có `inetOrgPerson`, `organizationalPerson`, `person`, `top`, trong khi `@Entry` khai báo lớp không đúng hoặc ánh xạ một lớp thuộc tính không tương ứng, ODM có thể không tìm được entry/mapping như kỳ vọng. Đối chiếu **`objectClass` raw của entry**, không chỉ nhìn tên class Java.
+If an entry has `inetOrgPerson`, `organizationalPerson`, `person`, `top`, while `@Entry` declares wrong classes or maps an incompatible attribute set, ODM may fail to match or map the entry as expected. Inspect the entry's **raw `objectClass` values**, not just the Java class name.
 
-Nếu base trên entity đã là `ou=people` và `ContextSource` có base `dc=example,dc=org`, kiểm tra cách library kết hợp chúng. Không đưa `dc=example,dc=org` lặp lại vào các API mong DN tương đối.
+If the entity base is `ou=people` and `ContextSource` has base `dc=example,dc=org`, verify how the library combines them. Do not repeat `dc=example,dc=org` in APIs expecting relative DNs.
 
-### 9.3. `@DnAttribute`, `@Transient` và ID
+### 9.3. `@DnAttribute`, `@Transient`, and ID
 
-`@DnAttribute` có thể lấy dữ liệu từ RDN, ví dụ `uid=alice`, ngay cả khi cách đọc attribute thông thường khác. Nó **không tự loại field khỏi ánh xạ LDAP attribute**. Nếu muốn một field chỉ là thành phần tính toán hoặc không persistent, cân nhắc `@Transient` đúng mục đích.
+`@DnAttribute` can populate data from the RDN, such as `uid=alice`, even when standard attribute reads differ. It **does not automatically exclude the field from LDAP attribute mapping**. If a field should remain purely computed or non-persistent, consider `@Transient` as appropriate.
 
-`@Id` phải giữ DN kiểu `javax.naming.Name` và dùng annotation Spring LDAP ODM. Nếu nhầm với `@Id` của JPA hoặc Spring Data Commons, entity LDAP có thể không map đúng danh tính.
+`@Id` must store a DN of type `javax.naming.Name` and use the Spring LDAP ODM annotation. Confusing it with JPA or Spring Data Commons `@Id` prevents the LDAP entity from mapping identity properly.
 
-### 9.4. Tập kết quả bị cắt do projection/attribute selection
+### 9.4. Result Set Truncated by Projection/Attribute Selection
 
-Khi dùng API `lookup(..., String[] attrs, mapper)` hay `SearchControls.setReturningAttributes(...)`, một mapper chỉ thấy **các trường được server trả cho request đó**. Nếu danh sách chỉ là `uid`, `cn`, việc thiếu `jpegPhoto` trong object không chứng minh ODM hỏng.
+When using `lookup(..., String[] attrs, mapper)` or `SearchControls.setReturningAttributes(...)`, a mapper only sees **the fields returned by the server for that request**. If the list only includes `uid` and `cn`, missing `jpegPhoto` on the object does not prove ODM is broken.
 
-Với truy vấn repository/ODM, hãy kiểm tra khả năng attribute projection của đường truy vấn đang dùng và so sánh với `LdapTemplate.lookup` raw. Tránh dùng một entity **chưa load đầy đủ** để `save/update` khi có nguy cơ ghi đè những thuộc tính không được tải.
+For repository/ODM queries, check whether attribute projection is active on the query path and compare with raw `LdapTemplate.lookup`. Avoid calling `save/update` with a **partially loaded** entity when there is a risk of overwriting attributes that were never fetched.
 
-### 9.5. Dữ liệu đa trị, các loại số/ngày và converter
+### 9.5. Multi-Valued Data, Numbers/Dates, and Converters
 
-Không mặc định một giá trị LDAP có thể cast sang mọi kiểu Java tương ứng. Ví dụ, server có thể trả `String` cho một giá trị timestamp dạng Generalized Time; cần converter trước khi gán vào `Instant`. Với thuộc tính đa trị như `member`/`uniqueMember`, dùng collection tương ứng, không lấy phần tử đầu tiên rồi cho rằng đó là toàn bộ dữ liệu.
+Never assume an LDAP value can be cast directly to every Java type. For instance, the server may return a `String` for a Generalized Time timestamp; a converter is needed before assigning to `Instant`. For multi-valued attributes such as `member`/`uniqueMember`, use an appropriate collection rather than grabbing only the first element and treating it as the whole dataset.
 
-## 10. Quy trình chẩn đoán có thể lặp lại
+## 10. Repeatable Diagnostic Workflow
 
-Có thể áp dụng quy trình sau cho **bất cứ field nào bị null hoặc bị sai kiểu**:
+Apply the following workflow to **any field that is `null` or has the wrong type**:
 
 ~~~mermaid
 flowchart TD
-    A["Lỗi: field ODM null / binary đọc sai"] --> B["Khóa DN, server, bind identity"]
-    B --> C["ldapsearch tại đúng DN và attribute"]
-    C --> D{"Raw LDAP có attribute?"}
-    D -->|Không| E["Kiểm tra entry, schema, ACL, replication, search attrs"]
-    D -->|Có| F["LdapTemplate.lookup nhận giá trị và raw type"]
-    F --> G{"Raw JNDI là byte[] như kỳ vọng?"}
-    G -->|Không| H["Kiểm tra JNDI binary config, attribute option, provider"]
-    G -->|Có| I["Đọc qua ODM findByDn / repository"]
-    I --> J{"Entity có dữ liệu?"}
-    J -->|Không| K["Kiểm tra @Entry, @Attribute, @Id, field type, converter"]
-    J -->|Có| L["Kiểm tra DTO, serializer, phân quyền hiển thị"]
+    A["Error: ODM field null / binary read failure"] --> B["Lock down DN, server, bind identity"]
+    B --> C["ldapsearch at exact DN and attributes"]
+    C --> D{"Does raw LDAP have attribute?"}
+    D -->|No| E["Check entry, schema, ACL, replication, search attrs"]
+    D -->|Yes| F["LdapTemplate.lookup gets value and raw type"]
+    F --> G{"Is raw JNDI byte[] as expected?"}
+    G -->|No| H["Check JNDI binary config, attribute option, provider"]
+    G -->|Yes| I["Read via ODM findByDn / repository"]
+    I --> J{"Does entity have data?"}
+    J -->|No| K["Check @Entry, @Attribute, @Id, field type, converter"]
+    J -->|Yes| L["Check DTO, serializer, display permissions"]
 ~~~
 
-### Checklist chẩn đoán
+### Diagnostic Checklist
 
-1. Ghi lại **tên lỗi, môi trường, phiên bản Spring LDAP/JDK, endpoint LDAP**, không ghi secret.
-2. Xác minh **DN đầy đủ**, base cấu hình và đúng `objectClass`.
-3. Dùng `ldapsearch -s base` với **cùng bind identity** để đọc đúng attribute.
-4. Kiểm tra **attribute selection**; `*` cho user attrs, `+` cho operational attrs; lưu ý quyền của server.
-5. Dùng `LdapTemplate.lookup` raw để đo **presence, runtime class, byte length**.
-6. Nếu binary raw sai kiểu, kiểm tra `Attribute.Type.BINARY`, tùy chỉnh JNDI binary property khi cần, và tên attribute có option.
-7. Nếu raw đúng nhưng ODM sai, sửa `@Entry`, `@Attribute`, `@Id`, `@Transient`, field type và converter.
-8. Nếu ODM đúng nhưng API sai, kiểm tra DTO mapping, JSON serializer, response policy và nơi che dữ liệu nhạy cảm.
-9. Kiểm thử lại trên **directory test có schema và ACL tương ứng**.
-10. Chỉ deploy thay đổi sau khi đã chứng minh sửa đúng nguyên nhân; theo dõi regression của các thuộc tính khác.
+1. Record **error name, environment, Spring LDAP/JDK versions, and LDAP endpoint**, without secrets.
+2. Verify **full DN**, configured base, and exact `objectClass` values.
+3. Run `ldapsearch -s base` with the **same bind identity** to read the exact attributes.
+4. Check **attribute selection**; `*` for user attrs, `+` for operational attrs; respect server permissions.
+5. Use raw `LdapTemplate.lookup` to inspect **presence, runtime class, and byte length**.
+6. If raw binary has the wrong type, check `Attribute.Type.BINARY`, JNDI binary properties if needed, and optioned attribute names.
+7. If raw is correct but ODM fails, fix `@Entry`, `@Attribute`, `@Id`, `@Transient`, field types, and converters.
+8. If ODM succeeds but API output fails, inspect DTO mapping, JSON serializers, response policies, and sensitive-data redaction.
+9. Re-test against a **test directory with matching schema and ACLs**.
+10. Deploy changes only after proving the root cause is fixed; monitor other attributes for regressions.
 
-### Bảng lỗi và hướng xử lý nhanh
+### Quick Error and Resolution Reference
 
-| Dấu hiệu | Nguyên nhân có thể | Bước kiểm tra đúng |
+| Symptom | Likely Cause | Correct Verification Step |
 | --- | --- | --- |
-| `mail == null` nhưng `uid` đúng | Không có `mail`, ACL, thiếu `@Attribute` hoặc request không xin `mail` | Đọc `mail` bằng raw `ldapsearch` và `lookup` |
-| `fullName == null` trong khi raw có `cn` | Field khác tên LDAP attribute | `@Attribute(name="cn")` |
-| `ClassCastException: String cannot be cast to byte[]` | JNDI trả text hoặc cast sai | Log raw class, kiểm tra `Type.BINARY` và cấu hình provider |
-| Conversion exception | Converter không hỗ trợ raw Java type → field | Kiểm tra `raw.getClass()`, `ConversionService`, field type |
-| `jpegPhoto` có trong LDIF nhưng không ở LDAP | Import lỗi, schema từ chối hoặc đang đọc server khác | Kiểm tra kết quả import và truy vấn tại đúng DN/endpoint |
-| Đọc raw được bằng admin nhưng service không đọc được | ACL thuộc tính/entry | Kiểm tra quyền tối thiểu và bind identity |
-| Không thấy `modifyTimestamp` | Operational attribute không được yêu cầu/ACL | Yêu cầu `+` hoặc tên attribute cụ thể |
-| `userCertificate` raw null, có `userCertificate;binary` | Attribute option khác | Liệt kê attribute IDs thực trả về |
-| Entity có `byte[]`, REST trả không có ảnh | Field bị ẩn trong DTO/serializer | Kiểm tra tầng API, không sửa LDAP |
-| Mapping được trên embedded, lỗi trên production | Khác schema, ACL, provider hoặc attribute options | Test trên container/ directory tương đương production |
-| Photo quá lớn gây chậm/OOM | Tải nhị phân trong truy vấn danh sách | Tách truy vấn ảnh theo DN; giới hạn kích thước |
-| Sau ghi không thấy dữ liệu mới | Replication delay/đọc replica khác | Đọc cùng server ghi, kiểm tra độ trễ và topology |
+| `mail == null` while `uid` works | No `mail`, ACL, missing `@Attribute`, or request omits `mail` | Read `mail` with raw `ldapsearch` and `lookup` |
+| `fullName == null` while raw has `cn` | Java field name differs from LDAP attribute | `@Attribute(name="cn")` |
+| `ClassCastException: String cannot be cast to byte[]` | JNDI returns text or unsafe cast | Log raw class, check `Type.BINARY` and provider config |
+| Conversion exception | Converter does not support raw Java type → field | Inspect `raw.getClass()`, `ConversionService`, field type |
+| `jpegPhoto` in LDIF but absent in LDAP | Import failed, schema rejected, or reading wrong server | Check import result and query exact DN/endpoint |
+| Readable raw as admin but not service account | Attribute/entry ACL | Check least-privilege rights and bind identity |
+| `modifyTimestamp` missing | Operational attribute not requested/ACL | Request `+` or explicit attribute name |
+| `userCertificate` raw null, `userCertificate;binary` present | Different attribute option | List actual returned attribute IDs |
+| Entity has `byte[]`, REST response omits photo | Field omitted in DTO/serializer | Inspect API layer; do not touch LDAP |
+| Maps on embedded, fails in production | Different schema, ACL, provider, or attribute options | Test against container/directory matching production |
+| Oversized photo causes slowness/OOM | Loading binaries in list queries | Fetch photos separately by DN; enforce size limits |
+| New data missing right after write | Replication lag/reading different replica | Read from the write server; check lag and topology |
 
-## 11. Kiểm thử hồi quy trước khi chốt sửa lỗi
+## 11. Regression Testing Before Finalizing a Fix
 
-Một test có ý nghĩa phải chứng minh **raw LDAP** và **ODM** nhất quán. Dùng LDAP embedded hoặc container được chuẩn bị với schema và quyền gần giống hệ thống thật.
+A meaningful test must prove **raw LDAP** and **ODM** agree. Use an embedded or containerized LDAP server configured with schema and permissions close to production.
 
-### 11.1. Seed ảnh thử và certificate thử đúng định dạng
+### 11.1. Seeding Valid Test Photos and Certificates
 
-Với LDIF, dữ liệu binary được mã hóa Base64:
+In LDIF, binary data is Base64-encoded:
 
 ~~~ldif
 dn: uid=alice,ou=people,dc=example,dc=org
@@ -578,12 +578,12 @@ objectClass: inetOrgPerson
 uid: alice
 cn: Alice Nguyen
 sn: Nguyen
-jpegPhoto:: <BASE64_CUA_ANH_JPEG_GIA_DUNG_TRONG_TEST>
+jpegPhoto:: <BASE64_OF_DUMMY_TEST_JPEG_IMAGE>
 ~~~
 
-Đoạn trên là **minh họa cú pháp**, không phải fixture LDIF có thể import nguyên văn: thay placeholder bằng Base64 được tạo từ một file JPEG **hợp lệ dùng cho test** và tuân thủ cách xuống dòng/folding của RFC 2849. Không đưa ảnh người dùng thật vào source kiểm thử.
+The snippet above is a **syntax illustration**, not a verbatim importable LDIF fixture: replace the placeholder with Base64 generated from a **valid test JPEG file** and follow RFC 2849 line folding. Never put real user photos into test source code.
 
-Ví dụ tạo Base64 trong Java:
+Example generating Base64 in Java:
 
 ~~~java
 import java.nio.file.Files;
@@ -593,13 +593,13 @@ import java.util.Base64;
 byte[] jpegBytes = Files.readAllBytes(Path.of("src/test/resources/sample.jpg"));
 String base64 = Base64.getEncoder().encodeToString(jpegBytes);
 
-// Khi tạo LDIF thật, cần fold dòng theo cú pháp RFC 2849.
+// When generating a real LDIF, fold lines according to RFC 2849 syntax.
 String attributeLine = "jpegPhoto:: " + base64;
 ~~~
 
-Đây là code minh họa chạy **trong dự án ví dụ của người học**, không phải lệnh tạo file trong workspace đang biên soạn. Test với ảnh hợp lệ, kích thước nhỏ và không nhạy cảm. Tránh chèn certificate/private key thật vào LDIF fixture.
+This is illustrative code for **the learner's example project**, not a command to create files in this repository. Test with small, valid, non-sensitive images. Avoid embedding real certificates or private keys in LDIF fixtures.
 
-### 11.2. Test raw trước, ODM sau
+### 11.2. Test Raw First, Then ODM
 
 ~~~java
 import java.util.List;
@@ -654,65 +654,65 @@ class BinaryOdmIntegrationTest {
 }
 ~~~
 
-Trước khi chạy, fixture cần có `uid=alice` với `jpegPhoto` hợp lệ, `uid=bob` **không có ảnh**, và `ContextSource.base=dc=example,dc=org`. Các test phải chạy với quyền LDAP cho phép đọc ảnh. Nếu schema/vendor không dùng `jpegPhoto`, điều chỉnh fixture và mapping đúng thuộc tính được cấp phép.
+Before running, the fixture needs `uid=alice` with a valid `jpegPhoto`, `uid=bob` **without a photo**, and `ContextSource.base=dc=example,dc=org`. Tests must run with LDAP permissions allowing photo reads. If the schema/vendor does not use `jpegPhoto`, adjust the fixture and mapping to an authorized attribute.
 
-Với dữ liệu ảnh lớn, không load tất cả photos trong `findAll()` nếu chỉ cần danh sách người dùng. Ưu tiên truy vấn các trường text, rồi đọc ảnh theo **DN được phép** khi thực sự có yêu cầu.
+For large images, do not fetch all photos in `findAll()` when only a user list is needed. Query text fields first, then fetch photos by **authorized DN** when actually requested.
 
-### 11.3. Các case nên có trong CI
+### 11.3. Recommended CI Test Cases
 
-| Ca kiểm thử | Kỳ vọng |
+| Test Case | Expectation |
 | --- | --- |
-| Entry có đủ text + ảnh | Đọc được `cn`, `mail` và `byte[]` giống raw |
-| Entry không có `mail`/`jpegPhoto` | Mapper không ném NPE; trường tùy chọn vắng mặt xử lý hợp lý |
-| User bind thiếu quyền đọc ảnh | Ảnh không bị lộ; ứng dụng tuân thủ ACL và không giả dữ liệu |
-| Thuộc tính đa trị | Không mất phần tử, converter/collection xử lý đúng |
-| `userCertificate;binary` khi server hỗ trợ | Kiểm tra tên attribute + bytes DER trả về |
-| Entity được đọc bằng `findByDn` và `repository.findById` | Quy ước DN và ODM mapping nhất quán |
-| Sai `objectClass` / schema | Test báo lỗi/không match rõ ràng |
-| Tài khoản test ghi cập nhật `mail` | Không vô tình ghi đè hoặc xóa `jpegPhoto` |
-| Chuyển server/JDK khác | Mapping binary không phụ thuộc giả định riêng môi trường |
-| TLS không tin CA hoặc hostname sai | Bị từ chối, không tắt xác thực để test xanh |
+| Entry with text + photo | Reads `cn`, `mail`, and `byte[]` matching raw |
+| Entry without `mail`/`jpegPhoto` | Mapper does not throw NPE; absent optional fields handled cleanly |
+| Bind user lacks photo read permission | Photo is not exposed; app honors ACLs and does not fake data |
+| Multi-valued attribute | No elements dropped; converter/collection handles them properly |
+| `userCertificate;binary` when server supports it | Verifies attribute name + returned DER bytes |
+| Entity read via `findByDn` and `repository.findById` | Consistent DN conventions and ODM mapping |
+| Wrong `objectClass` / schema | Test fails or mismatches clearly |
+| Test account updates `mail` | Does not accidentally overwrite or delete `jpegPhoto` |
+| Switching server/JDK | Binary mapping does not rely on environment-specific assumptions |
+| Untrusted CA TLS or wrong hostname | Rejected; never disable verification to make tests green |
 
-**Không** chỉ mock `LdapTemplate` rồi assert field có giá trị: mock không chứng minh được JNDI binary classification, cách server trả attribute, ACL hay schema.
+**Do not** simply mock `LdapTemplate` and assert fields are populated: mocking never proves JNDI binary classification, server attribute formatting, ACLs, or schema behavior.
 
-## 12. Bảo mật, khả năng vận hành và tối ưu
+## 12. Security, Operations, and Optimization
 
-- **Bảo vệ dữ liệu:** `jpegPhoto`, certificate và các thuộc tính cá nhân có thể nhạy cảm. Không log raw bytes, Base64, toàn bộ `Attributes` hoặc private key. Chỉ ghi presence, runtime class, kích thước và mã lỗi cần thiết trong môi trường có quyền kiểm tra.
-- **Bảo đảm TLS:** dùng LDAPS hoặc StartTLS, xác minh certificate và hostname, không bật `TrustManager` chấp nhận tất cả chỉ để đọc ảnh.
-- **Giới hạn truy vấn:** Search theo base DN/scope nhỏ, giới hạn count/time và thuộc tính trả về. Không yêu cầu `jpegPhoto` trong trang danh sách nếu không hiển thị ảnh.
-- **Không thay đổi schema vội vàng:** mismatch giữa field Java và attribute phải xử lý ở mapper/provider nếu schema đúng; thêm objectClass/attribute vào production cần được phê duyệt.
-- **Không bỏ qua ACL:** nếu tài khoản ứng dụng không được phép đọc ảnh thì kết quả không có ảnh có thể là **đúng chính sách**; không dùng admin account thay thế.
-- **Cẩn thận khi `save` entity thiếu dữ liệu:** ánh xạ một phần không phải phép cập nhật một field an toàn mặc định. Đọc đủ entry hoặc dùng `LdapTemplate.modifyAttributes` với `ModificationItem` nhắm đúng thuộc tính cần sửa.
-- **Theo dõi hiệu năng:** đo latency và dung lượng khi truy vấn binary; với tập dữ liệu lớn, tách endpoint lấy ảnh/certificate theo DN và giới hạn quyền, kích thước, caching theo chính sách.
-- **Không suy luận thất bại từ `null` duy nhất:** bao gồm DN, endpoint, code LDAP, loại thao tác và ACL trong chẩn đoán để tránh sửa sai tầng.
+- **Data protection:** `jpegPhoto`, certificates, and personal attributes can be sensitive. Never log raw bytes, Base64, full `Attributes`, or private keys. Only log presence, runtime class, byte size, and required error codes in authorized diagnostic environments.
+- **TLS enforcement:** use LDAPS or StartTLS, verify certificates and hostnames, and never enable a trust-all `TrustManager` just to read photos.
+- **Query bounds:** search with narrow base DN/scope, count/time limits, and explicit attribute lists. Never request `jpegPhoto` in list pages when photos are not displayed.
+- **Do not alter schema hastily:** mismatches between Java fields and attributes belong in the mapper/provider if the schema is already valid; adding objectClasses/attributes to production requires approval.
+- **Do not bypass ACLs:** if the application account is not permitted to read photos, an empty photo field may be **by policy**; do not substitute an admin account.
+- **Be careful calling `save` on partial entities:** partial mapping is not a safe default single-field update. Load the full entry or use `LdapTemplate.modifyAttributes` with `ModificationItem` targeting only the modified attribute.
+- **Monitor performance:** measure latency and payload sizes for binary queries; for large datasets, split photo/certificate retrieval into a separate DN-based endpoint with appropriate authorization, size limits, and caching policies.
+- **Do not infer failure from a single `null`:** include DN, endpoint, LDAP code, operation type, and ACL status in diagnostics to avoid fixing the wrong layer.
 
-## 13. Câu hỏi tự kiểm tra
+## 13. Self-Check Questions
 
-1. Một entry đã được `findByDn`, `uid` đúng nhưng `fullName == null`. Vì sao nên đọc raw `cn` trước khi sửa Java class?
-2. `@Attribute(name="cn")` và `@DnAttribute("uid")` giải quyết hai nhu cầu khác nhau như thế nào?
-3. Vì sao `ldapsearch` in `jpegPhoto:: <Base64>` không có nghĩa nên khai báo `String photo`?
-4. Với raw `attrs.get("jpegPhoto").get()` trả `java.lang.String`, cần xem xét những nguyên nhân nào trước khi cast sang `byte[]`?
-5. `@Attribute(type = Attribute.Type.BINARY)` dùng cho mục đích gì? Khi nào cần thêm `java.naming.ldap.attributes.binary` ở JNDI provider?
-6. Làm thế nào phân biệt **không có attribute** với **attribute không được trả** do projection hoặc ACL?
-7. Vì sao cần xem các ID thực tế trong `Attributes` khi xử lý `userCertificate;binary`?
-8. Khi raw JNDI đã trả `byte[]` đúng nhưng entity ODM còn `null`, đâu là các vị trí nên kiểm tra?
-9. Vì sao `@Attribute(readonly = true)` không tự cấp quyền đọc `modifyTimestamp`?
-10. Nếu entity có ảnh nhưng REST API trả JSON không có trường ảnh, tại sao không nên sửa LDAP server?
-11. Vì sao không nên dùng `save(...)` ngay trên entity chỉ được load hai thuộc tính khi entry có nhiều thuộc tính khác?
-12. Hãy mô tả một integration test giúp phát hiện lỗi dữ liệu binary bị đổi kiểu khi nâng JDK hoặc đổi LDAP server.
+1. An entry is returned by `findByDn` with the right `uid`, yet `fullName == null`. Why should you inspect raw `cn` before editing the Java class?
+2. How do `@Attribute(name="cn")` and `@DnAttribute("uid")` solve two different needs?
+3. Why does `ldapsearch` printing `jpegPhoto:: <Base64>` not mean you should declare `String photo`?
+4. When raw `attrs.get("jpegPhoto").get()` returns `java.lang.String`, which causes should you investigate before casting to `byte[]`?
+5. What is `@Attribute(type = Attribute.Type.BINARY)` used for? When is `java.naming.ldap.attributes.binary` needed on the JNDI provider?
+6. How do you distinguish **attribute does not exist** from **attribute not returned** due to projection or ACLs?
+7. Why should you inspect actual IDs in `Attributes` when handling `userCertificate;binary`?
+8. When raw JNDI already returns `byte[]` properly yet the ODM entity field remains `null`, where should you check?
+9. Why does `@Attribute(readonly = true)` not grant read permission for `modifyTimestamp`?
+10. If the entity has the photo but the REST API JSON omits the photo field, why should you not change the LDAP server?
+11. Why should you avoid calling `save(...)` on an entity loaded with only two attributes when the entry has many other attributes?
+12. Describe an integration test that catches binary data changing type when upgrading the JDK or switching LDAP servers.
 
-## 14. Tổng kết
+## 14. Summary
 
-Khi **ODM ánh xạ thiếu thuộc tính hoặc không đọc được dữ liệu nhị phân**, cách xử lý đáng tin cậy nhất là **đối chiếu từng tầng**: directory có trả thuộc tính hay không → request có yêu cầu đúng attribute không → JNDI trả `String` hay `byte[]` → ODM có dùng đúng annotation, tên field và converter không → tầng ứng dụng có giữ dữ liệu không.
+When **ODM misses mapped attributes or fails to read binary data**, the most reliable approach is **layer-by-layer verification**: does the directory return the attribute → did the request ask for the right attribute → does JNDI return `String` or `byte[]` → does ODM use the right annotations, field names, and converters → does the application layer preserve the data.
 
-Với text field, `@Attribute(name=...)` và `@Entry` thường là điểm cần kiểm tra; với dữ liệu binary như `jpegPhoto`, sử dụng `@Attribute(type=Attribute.Type.BINARY)` và trường `byte[]`, đồng thời xác minh JNDI provider đã nhận biết binary attribute. Không dùng Base64 xuất từ `ldapsearch` làm kiểu Java mặc định và không mở rộng ACL khi chưa có nhu cầu nghiệp vụ được phê duyệt.
+For text fields, `@Attribute(name=...)` and `@Entry` are usually the first places to inspect; for binary data such as `jpegPhoto`, use `@Attribute(type=Attribute.Type.BINARY)` with a `byte[]` field while verifying that the JNDI provider recognizes the binary attribute. Never treat `ldapsearch` Base64 output as the default Java type, and never broaden ACLs without an approved business requirement.
 
-Hãy xác nhận bằng **integration test raw-vs-ODM trên một LDAP server có schema/ACL tương ứng**, sau đó mới triển khai thay đổi. Cách tiếp cận này giúp chẩn đoán đúng nguyên nhân, giảm mất dữ liệu và giữ an toàn cho truy vấn repository, `LdapTemplate` và các chức năng CRUD trong Spring Data LDAP.
+Validate fixes with a **raw-vs-ODM integration test on an LDAP server with matching schema and ACLs** before deploying changes. This approach pinpoints root causes accurately, prevents data loss, and keeps repository queries, `LdapTemplate`, and Spring Data LDAP CRUD operations safe.
 
-### Tài liệu tham khảo
+### References
 
 - [Spring LDAP Reference — Object-Directory Mapping (ODM)](https://docs.spring.io/spring-ldap/reference/odm.html).
-- [Spring LDAP API — `@Attribute` và `Attribute.Type.BINARY`](https://docs.spring.io/spring-ldap/reference/4.2-SNAPSHOT/api/java/org/springframework/ldap/odm/annotations/Attribute.html).
+- [Spring LDAP API — `@Attribute` and `Attribute.Type.BINARY`](https://docs.spring.io/spring-ldap/reference/4.2-SNAPSHOT/api/java/org/springframework/ldap/odm/annotations/Attribute.html).
 - [Spring LDAP API — `LdapTemplate`](https://docs.spring.io/spring-ldap/reference/api/java/org/springframework/ldap/core/LdapTemplate.html).
 - [Oracle JNDI/LDAP Service Provider — `java.naming.ldap.attributes.binary`](https://docs.oracle.com/javase/7/docs/technotes/guides/jndi/jndi-ldap.html).
 - [RFC 4511 — Lightweight Directory Access Protocol (LDAP): The Protocol](https://www.rfc-editor.org/rfc/rfc4511).

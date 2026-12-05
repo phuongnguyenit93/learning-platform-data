@@ -1,47 +1,47 @@
-# Mất context và trace bị tách rời
+# Lost Context and Disconnected Traces
 
-## 1. Vấn đề trong ứng dụng Spring Modulith
+## 1. The Problem in Spring Modulith Applications
 
-Trong ứng dụng Spring Boot sử dụng **Spring Modulith**, một yêu cầu nghiệp vụ có thể đi qua nhiều application module. Ví dụ, request tạo đơn hàng vào module `orders`, phát domain event `OrderPlaced`, rồi module `inventory` giữ hàng và module `notifications` gửi thông báo. Khi tất cả thao tác chạy đồng bộ trên cùng thread, tracing thường có thể liên kết các span trong một trace. Nhưng nếu listener chuyển sang executor khác, chạy bằng `@Async`, Reactor hoặc message broker, **context có thể không đi theo công việc**.
+In a Spring Boot application using **Spring Modulith**, a business request can traverse multiple application modules. For instance, an order-creation request enters the `orders` module, publishes an `OrderPlaced` domain event, and then the `inventory` module reserves stock while `notifications` sends a notification. When all operations run synchronously on the same thread, tracing can typically link the spans into a single trace. However, if a listener moves onto another executor, runs via `@Async`, Reactor, or a message broker, **context may fail to travel with the work**.
 
-Triệu chứng thường thấy:
+Common symptoms:
 
-- Log ở publisher có `traceId` nhưng log ở listener không có.
-- Trace HTTP kết thúc sau khi phát event; listener xuất hiện như một trace mới hoặc không có span liên quan.
-- Các span của module `inventory`/`notifications` không có quan hệ cha-con hoặc link như mong đợi.
-- Không thể lần theo một request từ module phát event đến module nhận event dù nghiệp vụ vẫn hoàn thành.
+- Publisher logs contain `traceId`, while listener logs do not.
+- The HTTP trace ends after publishing the event; the listener appears as a brand-new trace or has no linked span.
+- Spans for `inventory`/`notifications` lack the expected parent–child relationship or span link.
+- You cannot trace a single request from the publishing module to the receiving module even though business logic succeeds.
 
-Đây là vấn đề **context propagation**. Context chứa dữ liệu gắn với quá trình xử lý hiện tại, chẳng hạn trace/span đang hoạt động, baggage và MDC. Khi luồng thực thi đổi thread hoặc vượt qua ranh giới tiến trình, cần một cơ chế chuyển context có chủ đích.
+This is a **context propagation** problem. Context contains state attached to the ongoing execution, such as active trace/span info, baggage, and MDC. When execution switches threads or crosses a process boundary, an intentional context-transfer mechanism is required.
 
-Bài học thuộc chương **Context propagation** của module **SPRING_MODULITH_DOCUMENTATION_OBSERVABILITY**. Mục tiêu là hiểu vì sao mất context làm trace bị tách rời, cách truyền context qua executor và các phương tiện bất đồng bộ, cách kiểm tra bằng module spans, logging và tracing backend, đồng thời phân biệt context observability với transaction/security context.
+This lesson belongs to the **Context propagation** chapter of **SPRING_MODULITH_DOCUMENTATION_OBSERVABILITY**. The goal is to understand why losing context splits traces, how to propagate context across executors and async mechanisms, how to verify using module spans, logging, and tracing backends, and how to separate observability context from transaction/security contexts.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích sự khác nhau giữa trace context, MDC, Reactor Context và ThreadLocal.
-- Nhận diện những ranh giới dễ làm mất context: `@Async`, executor, event multicaster, CompletableFuture, Reactor và message broker.
-- Cấu hình `ContextPropagatingTaskDecorator` cho đúng executor và kiểm tra lời gọi thực sự dùng executor đó.
-- Hiểu inject/extract trace context qua message headers và giới hạn của việc truyền context giữa các tiến trình.
-- Chẩn đoán trace bị tách, span thiếu `traceId` và log không có correlation.
-- Đối chiếu trace với module graph và event metrics để tránh kết luận sai về hành vi nghiệp vụ.
+- Explain the differences among trace context, MDC, Reactor Context, and `ThreadLocal`.
+- Identify boundaries prone to losing context: `@Async`, executors, event multicasters, `CompletableFuture`, Reactor, and message brokers.
+- Configure `ContextPropagatingTaskDecorator` on the right executor and verify calls actually use it.
+- Understand trace context inject/extract via message headers and the boundaries of cross-process propagation.
+- Diagnose split traces, spans missing `traceId`, and uncorrelated logs.
+- Cross-check traces against the module graph and event metrics to avoid false conclusions about business behavior.
 
-## 2. Context và trace context gồm những gì?
+## 2. What Do Context and Trace Context Contain?
 
-**Context** là tập thông tin đi kèm với một đơn vị thực thi. Trong observability, context có thể chứa:
+**Context** is the set of information accompanying an execution unit. In observability, context can contain:
 
-| Thành phần | Ý nghĩa | Ví dụ |
+| Component | Meaning | Example |
 | --- | --- | --- |
-| `traceId` | Định danh toàn bộ hành trình được tracing liên kết. | Một request đặt hàng cùng các thao tác con được liên kết. |
-| `spanId` | Định danh một span cụ thể trong trace. | Span xử lý `inventory.reserve(...)`. |
-| Parent/span relationship | Thể hiện quan hệ giữa thao tác hiện tại và thao tác gọi nó. | Span listener là child hoặc được liên kết với span publisher theo mô hình tracing. |
-| Baggage | Các giá trị ngữ cảnh được truyền qua các ranh giới theo cấu hình propagator. | Một mã vùng hoặc tenant đã được cho phép sử dụng. |
-| MDC | Các key-value gắn với logging framework để chèn vào log. | `traceId`, `spanId` trong log pattern. |
-| Observation context | Context của Micrometer Observation, chứa metadata cho observation handler. | Module identifier, operation name. |
+| `traceId` | Identifier for the entire correlated tracing journey. | An order request along with its linked child operations. |
+| `spanId` | Identifier for a specific span inside a trace. | The span processing `inventory.reserve(...)`. |
+| Parent/span relationship | Shows the relationship between the current operation and its caller. | Listener span is a child of or linked to the publisher span per the tracing model. |
+| Baggage | Contextual values forwarded across boundaries per propagator settings. | A region code or permitted tenant key. |
+| MDC | Key-value pairs bound to the logging framework for log output. | `traceId`, `spanId` in the log pattern. |
+| Observation context | Micrometer Observation context holding metadata for observation handlers. | Module identifier, operation name. |
 
-Các thành phần này liên quan nhưng không đồng nhất. `traceId`/`spanId` thuộc tracing; MDC là cơ chế hỗ trợ logging; Micrometer Observation có context và handlers riêng. Một hệ thống tích hợp có thể ánh xạ trace context vào MDC, nhưng việc MDC còn hay mất không phải bằng chứng duy nhất cho việc trace context đã được truyền đúng.
+These components are related yet not identical. `traceId`/`spanId` belong to tracing; MDC is a logging-support mechanism; Micrometer Observation has its own context and handlers. An integrated system may map trace context into MDC, but whether MDC is present or missing is not the sole proof of whether trace context was propagated properly.
 
-### 2.1. Vì sao ThreadLocal gây khó khăn khi đổi thread?
+### 2.1. Why Does ThreadLocal Cause Trouble When Switching Threads?
 
-Nhiều thư viện lưu ngữ cảnh hiện tại trong **ThreadLocal**. ThreadLocal gắn giá trị với một thread cụ thể:
+Many libraries store current context in **`ThreadLocal`**. A `ThreadLocal` binds a value to one specific thread:
 
 ```text
 Thread A:
@@ -50,87 +50,87 @@ Thread A:
     traceId = 7ab...
 
 Thread B:
-  current trace = (không có context được truyền)
+  current trace = (no context propagated)
   MDC:
-    (trống hoặc chứa giá trị khác)
+    (empty or holds a different value)
 ```
 
-Khi công việc được chuyển từ Thread A sang Thread B, ThreadLocal của A không tự xuất hiện ở B. Thread B có thể là một worker được tái sử dụng từ thread pool; nếu ứng dụng tự ghi ThreadLocal mà không dọn dẹp đúng cách, dữ liệu của tác vụ trước thậm chí có thể rò sang tác vụ sau.
+When work moves from Thread A to Thread B, A's `ThreadLocal` does not automatically appear on B. Thread B may also be a reused worker from a thread pool; if the application sets `ThreadLocal` manually without proper cleanup, data from an earlier task can even leak into the next task.
 
-**Không nên tự sao chép một vài key MDC bằng tay rồi xem đó là truyền trace context đầy đủ.** Trace context còn có sampling state, parent/span relationship, baggage và các thành phần do tracer quản lý. Hãy dùng integration của Micrometer Tracing/Context Propagation để capture, restore và cleanup context.
+**Do not manually copy a few MDC keys and treat that as complete trace context propagation.** Trace context also carries sampling state, parent/span relationships, baggage, and tracer-managed internals. Use Micrometer Tracing/Context Propagation integrations to capture, restore, and clean up context.
 
-### 2.2. Trace bị tách rời trông như thế nào?
+### 2.2. What Does a Disconnected Trace Look Like?
 
 ```mermaid
 flowchart TD
     A["HTTP request<br/>traceId = T1"] --> B["orders: placeOrder"]
     B --> C["publish OrderPlaced"]
-    C --> D["Đưa listener vào executor"]
-    D --> E["inventory listener<br/>không có context"]
-    E --> F["Trace mới T2 hoặc span không được export"]
+    C --> D["Dispatch listener to executor"]
+    D --> E["inventory listener<br/>no context"]
+    E --> F["New trace T2 or span not exported"]
     style F stroke-dasharray: 5 5
 ```
 
-Nếu context được truyền đúng, listener có thể tiếp tục trace gốc:
+When context is propagated properly, the listener can continue the original trace:
 
 ```mermaid
 flowchart TD
     A["HTTP request<br/>traceId = T1"] --> B["orders: placeOrder"]
     B --> C["publish OrderPlaced"]
-    C --> D["Capture context và dispatch"]
+    C --> D["Capture context and dispatch"]
     D --> E["inventory listener<br/>traceId = T1"]
-    E --> F["notifications listener<br/>traceId = T1 hoặc quan hệ link được thiết kế"]
+    E --> F["notifications listener<br/>traceId = T1 or designed link relationship"]
 ```
 
-Đây là sơ đồ khái niệm. Với xử lý bất đồng bộ, việc mô hình hóa quan hệ bằng child span hay span link tùy semantics, instrumentation và transport; không phải mọi listener đều phải là child span trực tiếp của HTTP span. Mục tiêu là bảo toàn **mối liên hệ trace có ý nghĩa**, không ép tất cả công việc bất đồng bộ thành một cây span giả tạo.
+This is a conceptual diagram. With asynchronous processing, modeling the relationship as a child span or a span link depends on semantics, instrumentation, and transport; not every listener has to be a direct child span of the HTTP span. The goal is preserving **meaningful trace correlation**, not forcing every async job into an artificial span tree.
 
-## 3. Những ranh giới thường làm mất context
+## 3. Boundaries Where Context Is Commonly Lost
 
-| Ranh giới | Vì sao dễ mất context? | Dấu hiệu |
+| Boundary | Why context is easily lost | Symptom |
 | --- | --- | --- |
-| `@Async` | Method được thực thi trên executor thread khác. | Listener log thiếu correlation ID hoặc span có trace ID mới. |
-| `ExecutorService.submit(...)` | Runnable/Callable được đưa vào thread pool không tự capture ThreadLocal. | Task con không nối được với trace của request. |
-| `CompletableFuture.*Async(...)` | Overload mặc định có thể dùng common pool; không nhất thiết là executor được cấu hình. | Trace đứt khi qua stage async. |
-| `SimpleApplicationEventMulticaster` với executor | Listener được dispatch sang executor thay vì chạy trên publisher thread. | Publisher có trace, listener không có. |
-| Reactor scheduler/operator | Reactor dùng Reactor Context; việc đổi thread không giống cơ chế ThreadLocal thuần. | Context có ở một operator nhưng mất khi tích hợp imperative/reactive. |
-| Message broker / HTTP sang service khác | ThreadLocal không thể tự đi qua network/process boundary. | Consumer tạo trace mới hoặc không có parent/link tới producer. |
-| Scheduled/background job | Không có request context ban đầu hoặc job chạy độc lập. | Không có trace ID request để kế thừa; cần root trace cho job hoặc correlation riêng. |
+| `@Async` | Method executes on another executor thread. | Listener logs miss correlation ID or span gets a new trace ID. |
+| `ExecutorService.submit(...)` | `Runnable`/`Callable` submitted to a pool does not auto-capture `ThreadLocal`. | Child task fails to link to the request trace. |
+| `CompletableFuture.*Async(...)` | Default overload may use the common pool, not necessarily your configured executor. | Trace breaks across async stages. |
+| `SimpleApplicationEventMulticaster` with executor | Listeners are dispatched to an executor rather than running on the publisher thread. | Publisher has a trace, listener does not. |
+| Reactor scheduler/operator | Reactor uses Reactor Context; thread switching differs from pure `ThreadLocal`. | Context exists in one operator but disappears across imperative/reactive boundaries. |
+| Message broker / HTTP to another service | `ThreadLocal` cannot cross network/process boundaries automatically. | Consumer starts a new trace or lacks parent/link to producer. |
+| Scheduled/background job | No originating request context or job runs independently. | No request trace ID to inherit; needs its own root trace or separate correlation. |
 
-**Không phải mọi bất đồng bộ đều là lỗi.** Một background job độc lập có thể cần trace root riêng. Một message xử lý sau nhiều phút có thể được mô hình hóa bằng span link thay vì giữ một trace request mở quá lâu. Quan trọng là thiết kế correlation rõ ràng và quan sát được quan hệ giữa các công việc.
+**Not every async break is a bug.** An independent background job may legitimately need its own root trace. A message processed minutes later may be better modeled with a span link instead of keeping a request trace artificially open. What matters is designing clear correlation and observing relationships between units of work.
 
-## 4. Micrometer Context Propagation giải quyết điều gì?
+## 4. What Does Micrometer Context Propagation Solve?
 
-**Micrometer Context Propagation** cung cấp cơ chế capture, lưu trữ và khôi phục context giữa các vùng thực thi. Thư viện có thể làm việc với:
+**Micrometer Context Propagation** provides mechanisms to capture, store, and restore context across execution boundaries. The library can work with:
 
-- **ThreadLocal values** thông qua `ThreadLocalAccessor`.
-- **Reactor Context** thông qua tích hợp Reactor tương ứng.
-- **ContextSnapshot** để capture context hiện hành và khôi phục trong lúc chạy một tác vụ khác.
-- **ContextRegistry** để đăng ký các accessor được phép truyền.
+- **`ThreadLocal` values** via `ThreadLocalAccessor`.
+- **Reactor Context** via the corresponding Reactor integration.
+- **`ContextSnapshot`** to capture active context and restore it while running another task.
+- **`ContextRegistry`** to register accessors allowed to propagate.
 
-Spring Framework cung cấp `ContextPropagatingTaskDecorator` để kết hợp cơ chế này với task execution. Decorator chụp context khi task được submit và khôi phục context trong lúc task chạy, sau đó trả trạng thái thread về đúng phạm vi của nó.
+Spring Framework provides `ContextPropagatingTaskDecorator` to combine this mechanism with task execution. The decorator captures context when a task is submitted and restores context while the task runs, then returns thread state to its proper scope.
 
 ```mermaid
 sequenceDiagram
     participant P as Publisher thread
     participant E as Executor
     participant W as Worker thread
-    P->>P: Trace context T1 đang active
+    P->>P: Trace context T1 is active
     P->>E: Submit task
-    E->>E: TaskDecorator capture snapshot
-    E->>W: Chạy decorated task
+    E->>E: TaskDecorator captures snapshot
+    E->>W: Run decorated task
     W->>W: Restore snapshot (T1)
-    W->>W: Listener tạo observation/span
-    W-->>E: Task kết thúc
-    E->>W: Scope được đóng, context được khôi phục/cleanup
+    W->>W: Listener creates observation/span
+    W-->>E: Task finishes
+    E->>W: Scope closes, context restored/cleaned up
 ```
 
-Decorator **không tự tạo tracing backend** và không tự instrument mọi thư viện. Nó chỉ giúp truyền context mà Micrometer đã đăng ký accessor. Để có trace, ứng dụng vẫn cần Micrometer Tracing, tracer bridge, exporter và cấu hình sampling phù hợp.
+The decorator **does not create a tracing backend** and does not instrument every library automatically. It only propagates contexts for which Micrometer has registered accessors. To get traces, your application still needs Micrometer Tracing, a tracer bridge, an exporter, and appropriate sampling configuration.
 
-## 5. Truyền context qua @Async và executor
+## 5. Propagating Context Through @Async and Executors
 
-### 5.1. Cấu hình một executor có ContextPropagatingTaskDecorator
+### 5.1. Configuring an Executor with ContextPropagatingTaskDecorator
 
-Ví dụ Spring Boot servlet application dùng Spring Framework có `ContextPropagatingTaskDecorator`:
+Example of a Spring Boot servlet application using Spring Framework's `ContextPropagatingTaskDecorator`:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -157,11 +157,11 @@ class AsyncExecutionConfiguration {
 }
 ```
 
-Bean được Spring quản lý vòng đời; `ThreadPoolTaskExecutor` sẽ được khởi tạo và shutdown theo lifecycle của context. `ContextPropagatingTaskDecorator` capture/restore context khi executor chạy task.
+The bean's lifecycle is managed by Spring; `ThreadPoolTaskExecutor` is initialized and shut down with the context lifecycle. `ContextPropagatingTaskDecorator` captures/restores context when the executor runs tasks.
 
-### 5.2. Dùng đúng executor trong listener
+### 5.2. Using the Right Executor in the Listener
 
-Ví dụ listener Spring:
+Spring listener example:
 
 ```java
 import org.springframework.scheduling.annotation.Async;
@@ -174,25 +174,25 @@ class InventoryListener {
     @Async("contextAwareExecutor")
     @EventListener
     public void on(OrderPlaced event) {
-        // Giữ hàng bất đồng bộ.
-        // Trace/log context được decorator truyền nếu có context lúc submit.
+        // Reserve stock asynchronously.
+        // Trace/log context is propagated by the decorator if present at submit time.
     }
 }
 ```
 
-Điểm cần xác nhận:
+Points to verify:
 
-1. Method được gọi qua Spring proxy; self-invocation trong cùng bean không kích hoạt `@Async` theo proxy mode thông thường.
-2. Tên executor trong `@Async("contextAwareExecutor")` khớp với bean đã khai báo.
-3. Executor thực sự được dùng bởi listener; chỉ khai báo một bean decorator nhưng listener lại dùng executor khác sẽ không giúp ích.
-4. Ứng dụng có Micrometer Tracing/context accessors đã được đăng ký; decorator không thể truyền một context mà không có accessor tương ứng.
-5. Kiểm tra cleanup khi task kết thúc để không rò context sang tác vụ tiếp theo trong pool.
+1. The method is called through a Spring proxy; self-invocation within the same bean does not trigger `@Async` in standard proxy mode.
+2. The executor name in `@Async("contextAwareExecutor")` matches the declared bean.
+3. The executor is actually used by the listener; merely declaring a decorator bean while the listener uses a different executor will not help.
+4. The application has Micrometer Tracing/context accessors registered; the decorator cannot propagate a context without a matching accessor.
+5. Verify cleanup when the task completes so context does not leak to the next task in the pool.
 
-Với Spring Modulith, listener có thể dùng `@ApplicationModuleListener` để thể hiện một application module listener có transaction/async semantics theo phiên bản. Nếu dùng annotation này, hãy cấu hình decorator trên **executor thực sự được chọn bởi cơ chế @Async của listener** (thường là executor mặc định hoặc executor do ứng dụng cung cấp). Không giả định bean `contextAwareExecutor` ở ví dụ được tự động chọn nếu annotation không chỉ định tên executor.
+With Spring Modulith, listeners can use `@ApplicationModuleListener` to express an application module listener with version-specific transaction/async semantics. When using this annotation, configure the decorator on **the executor actually selected by the listener's `@Async` mechanism** (usually the default executor or an application-supplied executor). Do not assume the `contextAwareExecutor` bean in this example is selected automatically if the annotation does not specify an executor name.
 
-### 5.3. Dùng executor cho event multicaster
+### 5.3. Using an Executor for the Event Multicaster
 
-Một ứng dụng có thể cấu hình `SimpleApplicationEventMulticaster` để dispatch listener bằng executor. Trong trường hợp đó, task decorator phải gắn vào chính executor của multicaster:
+An application may configure `SimpleApplicationEventMulticaster` to dispatch listeners via an executor. In that case, the task decorator must be attached to the multicaster's executor:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -215,13 +215,13 @@ class EventMulticasterConfiguration {
 }
 ```
 
-Đây là một cấu hình thay thế cho trường hợp muốn dispatch application events qua executor; không cần thêm multicaster tùy chỉnh nếu ứng dụng không có nhu cầu đó. Khi thay multicaster mặc định, cần kiểm tra cả error handling, transaction event listener semantics, thứ tự thực thi và việc shutdown. Task decorator không làm cho event trở thành durable hoặc bảo đảm listener xử lý thành công.
+This is an alternative configuration when you want to dispatch application events through an executor; do not add a custom multicaster if your application has no need for it. When replacing the default multicaster, check error handling, transactional event listener semantics, execution order, and shutdown behavior. A task decorator does not make events durable or guarantee listener success.
 
-## 6. CompletableFuture và các tác vụ nền
+## 6. CompletableFuture and Background Tasks
 
-`CompletableFuture.supplyAsync(...)` không có executor chỉ định có thể dùng common ForkJoinPool. Nếu context propagation chỉ được cấu hình cho một `ThreadPoolTaskExecutor` của ứng dụng, task chạy trên common pool **không được hưởng decorator đó**.
+`CompletableFuture.supplyAsync(...)` without a specified executor can use the common `ForkJoinPool`. If context propagation is configured only on an application `ThreadPoolTaskExecutor`, tasks running on the common pool **do not benefit from that decorator**.
 
-Nên truyền executor đã cấu hình:
+Pass the configured executor explicitly:
 
 ```java
 CompletableFuture.supplyAsync(
@@ -230,22 +230,22 @@ CompletableFuture.supplyAsync(
 );
 ```
 
-Ở đây `contextAwareExecutor` là executor đã gắn `ContextPropagatingTaskDecorator`. Nếu dùng API khác để tự tạo task, có thể dùng `ContextSnapshotFactory`/cơ chế snapshot phù hợp của Micrometer Context Propagation để capture và wrap Runnable/Callable, nhưng phải đảm bảo scope được đóng đúng cách.
+Here `contextAwareExecutor` is the executor equipped with `ContextPropagatingTaskDecorator`. If you use another API to spawn tasks manually, you can use `ContextSnapshotFactory` / Micrometer Context Propagation's snapshot mechanism to capture and wrap `Runnable`/`Callable`, making sure the scope is closed properly.
 
-Đừng tự lưu một `traceId` dạng String rồi gán vào ThreadLocal tùy tiện. Việc đó có thể làm log trông giống có correlation nhưng tracer không biết parent span, sampling state hay baggage; đồng thời dễ để lại giá trị trên pooled thread. Hãy truyền **context của tracer** bằng integration đã hỗ trợ.
+Do not manually store a `traceId` String and set it into an ad-hoc `ThreadLocal`. That can make logs appear correlated while the tracer lacks parent spans, sampling state, or baggage—and easily leaves stale values on pooled threads. Propagate the **tracer's context** using a supported integration.
 
-## 7. Reactor: context không chỉ là ThreadLocal
+## 7. Reactor: Context Is More Than ThreadLocal
 
-Reactor sử dụng **Reactor Context** để mang dữ liệu xuyên qua reactive chain. Một pipeline có thể chạy trên nhiều thread do `publishOn` hoặc `subscribeOn`, nhưng Reactor Context đi theo subscription thay vì phụ thuộc trực tiếp vào một thread duy nhất.
+Reactor uses **Reactor Context** to carry data across reactive chains. A pipeline can run on multiple threads due to `publishOn` or `subscribeOn`, yet Reactor Context follows the subscription instead of relying directly on a single thread.
 
-Vì thế:
+Therefore:
 
-- `ContextPropagatingTaskDecorator` dành cho task executor, không phải giải pháp duy nhất cho mọi Reactor operator.
-- Tích hợp Micrometer Context Propagation có thể bridge giữa Reactor Context và ThreadLocal khi cấu hình chế độ phù hợp.
-- Spring Boot có hỗ trợ cấu hình Reactor context propagation theo phiên bản; hãy kiểm tra property và default của dòng Boot đang dùng.
-- Không nên dựa vào việc một log ở operator này có MDC để kết luận tất cả operator và callback ngoài Reactor đều giữ context.
+- `ContextPropagatingTaskDecorator` is for task executors, not the sole solution for every Reactor operator.
+- Micrometer Context Propagation integration can bridge between Reactor Context and `ThreadLocal` when configured in an appropriate mode.
+- Spring Boot supports configuring Reactor context propagation depending on version; check the property and default of your Boot line.
+- Do not rely on one operator's log having MDC to conclude that all operators and non-Reactor callbacks retain context.
 
-Ví dụ khái niệm:
+Conceptual example:
 
 ```java
 Mono.deferContextual(contextView ->
@@ -253,13 +253,13 @@ Mono.deferContextual(contextView ->
 );
 ```
 
-Đây là minh họa cách đọc Reactor Context, không tự tạo hoặc propagate trace headers. Với ứng dụng reactive, hãy dùng instrumentation Micrometer/Boot và cấu hình Reactor Context Propagation theo tài liệu đúng phiên bản.
+This illustrates reading Reactor Context; it does not create or propagate trace headers on its own. For reactive applications, use Micrometer/Boot instrumentation and configure Reactor Context Propagation per your version's documentation.
 
-## 8. Message broker và ranh giới giữa các tiến trình
+## 8. Message Brokers and Cross-Process Boundaries
 
-ThreadLocal hoặc executor decorator chỉ hoạt động trong **cùng tiến trình**. Khi event được gửi qua Kafka, RabbitMQ hoặc broker khác, producer và consumer có thể chạy trên hai JVM khác nhau. Không thể truyền Java ThreadLocal qua network.
+`ThreadLocal` or an executor decorator only works within **the same process**. When an event goes over Kafka, RabbitMQ, or another broker, producer and consumer may run in two separate JVMs. A Java `ThreadLocal` cannot cross the network.
 
-Cơ chế đúng là **inject/extract** trace context vào message headers:
+The right mechanism is **injecting/extracting** trace context into message headers:
 
 ```mermaid
 sequenceDiagram
@@ -268,123 +268,123 @@ sequenceDiagram
     participant C as Consumer / inventory
     P->>P: Trace context T1 active
     P->>B: Publish message + trace headers
-    Note over P,B: Inject traceparent (W3C) hoặc format đã cấu hình
+    Note over P,B: Inject traceparent (W3C) or configured format
     B->>C: Deliver message + headers
     C->>C: Extract context
-    C->>C: Start consumer span trong trace phù hợp
+    C->>C: Start consumer span in appropriate trace
 ```
 
-Các nguyên tắc:
+Principles:
 
-1. Chọn một propagator tương thích giữa producer, broker instrumentation và consumer, ví dụ **W3C Trace Context** với header `traceparent` và có thể `tracestate`.
-2. Producer phải inject context đang active vào message headers.
-3. Consumer phải extract headers trước khi tạo observation/span xử lý.
-4. Kiểm tra thư viện messaging/instrumentation đã tự động làm việc này chưa; tránh inject thủ công trùng với auto-instrumentation.
-5. Không đặt `userId`, token, email hoặc payload nhạy cảm vào baggage chỉ để thuận tiện debug.
+1. Choose a compatible propagator across producer, broker instrumentation, and consumer—such as **W3C Trace Context** with `traceparent` and optionally `tracestate`.
+2. The producer must inject active context into message headers.
+3. The consumer must extract headers before creating the processing observation/span.
+4. Check whether the messaging/instrumentation library already handles this automatically; avoid manual injection colliding with auto-instrumentation.
+5. Never put `userId`, tokens, emails, or sensitive payloads into baggage just for debugging convenience.
 
-Với message xử lý rất lâu sau khi producer hoàn tất, trace backend có thể phù hợp hơn khi biểu diễn quan hệ bằng **span link** thay vì giữ trace request mở và tạo một cây parent-child kéo dài không hợp lý. Cách mô hình hóa phụ thuộc semantics của hệ thống và instrumentation.
+For messages processed long after the producer finishes, a tracing backend may represent the relationship better with a **span link** instead of keeping a request trace open and building an unreasonably stretched parent–child tree. How to model it depends on system semantics and instrumentation.
 
-## 9. Vì sao log và trace có thể không khớp?
+## 9. Why Might Logs and Traces Disagree?
 
-Khi điều tra, cần phân biệt các tình huống:
+When investigating, distinguish these situations:
 
-| Triệu chứng | Khả năng | Cách hiểu |
+| Symptom | Possibility | Interpretation |
 | --- | --- | --- |
-| Log listener thiếu `traceId`, không có span listener | Context không được truyền, tracer chưa cấu hình hoặc listener không được instrument. | Chưa đủ bằng chứng listener không chạy. |
-| Log có `traceId` giống publisher nhưng trace backend không có span | Chỉ MDC được copy thủ công, sampling/exporter lỗi hoặc span không được tạo. | Log correlation không thay thế trace context. |
-| Listener có trace ID mới | Consumer không extract parent context, hoặc thiết kế job chủ động tạo root trace. | Kiểm tra headers và mô hình tracing mong muốn. |
-| Trace ID giống nhau nhưng span không có quan hệ cha-con rõ | Parent context/span không được truyền đúng, hoặc backend hiển thị link/async relationship khác. | Xem span IDs, parent IDs, links và propagation state. |
-| Thread pool xử lý tác vụ sau mang trace ID của request trước | ThreadLocal/MDC được đặt thủ công nhưng không cleanup. | Có nguy cơ context leakage giữa các request. |
-| Publisher metric tăng nhưng không thấy listener trace | Metric đo publication; listener có thể chạy async, sampling hoặc thiếu propagation. | Dùng consumer metrics/logs và kiểm tra transport. |
+| Listener log lacks `traceId`, no listener span | Context not propagated, tracer unconfigured, or listener uninstrumented. | Not enough evidence to conclude the listener failed to run. |
+| Logs share publisher's `traceId` yet trace backend has no span | Only MDC was copied manually, sampling/exporter failed, or span was not created. | Log correlation does not replace trace context. |
+| Listener has a new trace ID | Consumer failed to extract parent context, or job intentionally creates a root trace. | Check headers and desired tracing model. |
+| Same trace ID yet spans lack clear parent–child relationship | Parent context/span not propagated properly, or backend renders link/async relationship differently. | Inspect span IDs, parent IDs, links, and propagation state. |
+| Thread pool task inherits previous request's trace ID | `ThreadLocal`/MDC set manually without cleanup. | Risk of context leakage between requests. |
+| Publisher metric increases yet no listener trace appears | Metric counts publication; listener may run async, be sampled out, or lack propagation. | Check consumer metrics/logs and inspect transport. |
 
-### 9.1. Kiểm tra bằng chứng theo thứ tự
+### 9.1. Inspect Evidence in Order
 
-1. Xác nhận request đầu vào có trace/span và log correlation.
-2. Kiểm tra publisher span và thời điểm dispatch task/message.
-3. Xác định executor hoặc transport **thực tế** mà listener dùng.
-4. Kiểm tra decorator/accessor hoặc inject/extract instrumentation có được áp dụng ở đúng ranh giới không.
-5. Kiểm tra consumer span có trace ID, span ID, parent ID hoặc span link đúng mong đợi không.
-6. Xem sampling/exporter/backend trước khi kết luận span bị mất.
-7. Đối chiếu log, metric xử lý listener và trạng thái nghiệp vụ.
+1. Confirm the incoming request has a trace/span and log correlation.
+2. Inspect the publisher span and task/message dispatch timing.
+3. Identify the **actual** executor or transport used by the listener.
+4. Check whether decorator/accessors or inject/extract instrumentation are applied at the right boundary.
+5. Check whether the consumer span has the expected trace ID, span ID, parent ID, or span link.
+6. Check sampling/exporter/backend before concluding a span was lost.
+7. Cross-check logs, listener processing metrics, and business state.
 
-## 10. Thực hành với Spring Modulith: publisher và listener
+## 10. Practice with Spring Modulith: Publisher and Listener
 
-Giả sử module `orders` phát `OrderPlaced` và module `inventory` tiếp nhận. Một cách triển khai thử nghiệm:
+Suppose the `orders` module publishes `OrderPlaced` and the `inventory` module consumes it. An experimental setup:
 
 ```java
-// Event do module orders công bố.
+// Event published by the orders module.
 public record OrderPlaced(UUID orderId) {}
 ```
 
 ```java
-// Listener trong module inventory.
+// Listener in the inventory module.
 @Component
 class InventoryListener {
 
     @Async("contextAwareExecutor")
     @EventListener
     public void on(OrderPlaced event) {
-        // Gọi nghiệp vụ giữ hàng.
+        // Execute stock reservation logic.
     }
 }
 ```
 
-Thực hiện kiểm chứng:
+Run verification:
 
-1. Cấu hình `spring-modulith-observability-core` hoặc Insight starter và tracing pipeline của Spring Boot.
-2. Tạo executor có `ContextPropagatingTaskDecorator`; bảo đảm listener dùng executor này.
-3. Gọi request tạo đơn và ghi lại trace ID ở publisher.
-4. Tìm module entry span của listener `inventory`; kiểm tra `module.identifier=inventory`, `module.invocation-type` và `module.method` nếu instrumentation phiên bản đang dùng phát các tag này.
-5. So sánh trace ID/parent relationship ở publisher và listener theo thiết kế; xem log listener có correlation tương ứng.
-6. Tạm bỏ decorator trong môi trường thử nghiệm để so sánh hiện tượng, rồi bật lại và kiểm tra sự khác biệt. Không tắt context propagation trên môi trường production để thử.
-7. Thử trường hợp listener lỗi; kiểm tra exception, metric kết quả xử lý và event publication counter. Không kết luận event được xử lý thành công chỉ vì publication counter tăng.
+1. Configure `spring-modulith-observability-core` or the Insight starter along with Spring Boot's tracing pipeline.
+2. Create an executor with `ContextPropagatingTaskDecorator`; verify the listener uses it.
+3. Call the order-creation endpoint and record the publisher's `traceId`.
+4. Locate the `inventory` listener's module entry span; check `module.identifier=inventory`, `module.invocation-type`, and `module.method` if your version's instrumentation emits these tags.
+5. Compare `traceId`/parent relationships between publisher and listener per your design; verify listener logs carry matching correlation.
+6. Temporarily remove the decorator in a test environment to compare behavior, then re-enable it and verify the difference. Never disable context propagation in production to test.
+7. Trigger a listener failure; inspect the exception, outcome metrics, and event publication counter. Never conclude an event was processed successfully simply because a publication counter incremented.
 
-**Lưu ý:** Ví dụ `@Async("contextAwareExecutor")` + `@EventListener` là Spring async listener thông thường. Nếu dự án dùng `@ApplicationModuleListener` của Spring Modulith, annotation đó có async/transaction semantics theo phiên bản; hãy gắn decorator vào executor mà listener thực sự sử dụng. Không mặc định hai cách cấu hình chọn cùng executor.
+**Note:** `@Async("contextAwareExecutor")` + `@EventListener` is a standard Spring async listener. If your project uses Spring Modulith's `@ApplicationModuleListener`, that annotation carries version-specific async/transaction semantics; attach the decorator to the executor that listener actually uses. Do not assume both configurations select the same executor.
 
-## 11. Những điều ContextPropagatingTaskDecorator không làm
+## 11. What ContextPropagatingTaskDecorator Does Not Do
 
-Context propagation thường bị hiểu quá rộng. Decorator:
+Context propagation is often over-interpreted. The decorator:
 
-- **Không tạo tracer hoặc exporter.** Cần Micrometer Tracing, bridge, exporter và backend riêng.
-- **Không tự gửi context qua message broker hoặc HTTP.** Cần inject/extract headers và instrumentation cho transport.
-- **Không bảo đảm mọi ThreadLocal được truyền.** Chỉ những context/accessor đã đăng ký mới được capture/restore theo integration.
-- **Không mặc định truyền transaction, JPA EntityManager hoặc security context.** Các context đó có vòng đời và quy tắc an toàn riêng; cần cơ chế hỗ trợ rõ ràng, không sao chép tùy tiện.
-- **Không bảo đảm listener thành công hoặc event được giao đúng một lần.** Đây là vấn đề event delivery, transaction, retry và idempotency.
-- **Không biến mọi span async thành child span của request.** Cần mô hình quan hệ trace phù hợp với vòng đời công việc.
+- **Does not create a tracer or exporter.** Micrometer Tracing, a bridge, an exporter, and a backend are still needed separately.
+- **Does not automatically send context over a message broker or HTTP.** Header inject/extract and transport instrumentation are required.
+- **Does not guarantee every `ThreadLocal` propagates.** Only contexts/accessors registered per the integration are captured/restored.
+- **Does not propagate transactions, JPA `EntityManager`, or security context by default.** Those have separate lifecycles and safety rules; use explicit supported mechanisms rather than copying arbitrarily.
+- **Does not guarantee listener success or exactly-once event delivery.** Those belong to event delivery, transactions, retries, and idempotency.
+- **Does not turn every async span into a child span of the request.** Model trace relationships according to the work's lifecycle.
 
-Việc propagate toàn bộ dữ liệu không chọn lọc có thể làm lộ thông tin hoặc tạo liên kết sai. Chỉ truyền context thực sự cần thiết, giữ thời gian sống hợp lý và cleanup sau khi task kết thúc.
+Indiscriminately propagating all data can leak sensitive info or create misleading links. Propagate only truly required context, bound its lifetime, and clean up when tasks finish.
 
-## 12. Checklist trước khi triển khai
+## 12. Pre-Deployment Checklist
 
-| Kiểm tra | Tiêu chí đạt |
+| Check | Passing criteria |
 | --- | --- |
-| Tracing pipeline | Có Micrometer Tracing, tracer/exporter và backend được cấu hình. |
-| Executor | Listener dùng đúng executor có TaskDecorator. |
-| Proxy | Method async được gọi qua Spring proxy, không self-invocation. |
-| Accessor | Context cần truyền đã được đăng ký và được integration hỗ trợ. |
-| Thread cleanup | Context được khôi phục/cleanup sau mỗi task; không rò sang worker kế tiếp. |
-| Event multicaster | Nếu dispatch async, decorator gắn đúng executor của multicaster. |
-| Reactor | Sử dụng Reactor Context propagation phù hợp, không chỉ dựa vào ThreadLocal. |
-| Broker/HTTP | Trace context được inject/extract qua headers theo propagator đã thống nhất. |
-| Async relationship | Parent/child hoặc span links phản ánh đúng semantics công việc. |
-| Bảo mật | Không propagate token/PII/baggage không cần thiết. |
-| Kiểm chứng | Trace, logs và listener metrics được kiểm tra trên môi trường gần production. |
+| Tracing pipeline | Micrometer Tracing, tracer/exporter, and backend are configured. |
+| Executor | Listener uses the exact executor equipped with `TaskDecorator`. |
+| Proxy | Async method is invoked through a Spring proxy, not self-invocation. |
+| Accessor | Required contexts are registered and supported by integrations. |
+| Thread cleanup | Context is restored/cleaned up after each task; no leakage to the next worker. |
+| Event multicaster | If dispatching async, decorator is attached to the multicaster's executor. |
+| Reactor | Appropriate Reactor Context propagation is used rather than relying solely on `ThreadLocal`. |
+| Broker/HTTP | Trace context is injected/extracted via headers using an agreed propagator. |
+| Async relationship | Parent/child or span links accurately reflect work semantics. |
+| Security | Unnecessary tokens/PII/baggage are not propagated. |
+| Verification | Traces, logs, and listener metrics are verified in a production-like environment. |
 
-## 13. Ghi nhớ
+## 13. Key Takeaways
 
-Trace bị tách rời thường xuất hiện khi **context đang hoạt động ở publisher thread không được chuyển sang executor, Reactor pipeline hoặc tiến trình nhận message**. Vì tracing thường dựa vào context hiện hành, listener có thể mất correlation, sinh trace mới hoặc không xuất span. Việc này không tự chứng minh nghiệp vụ thất bại.
+Disconnected traces usually appear when **active context on the publisher thread is not transferred to an executor, Reactor pipeline, or message-receiving process**. Because tracing relies on current context, listeners can lose correlation, spawn new traces, or emit no spans. This alone does not prove business logic failed.
 
-Trong Spring Boot/Spring Modulith, hãy chọn giải pháp theo đúng ranh giới: dùng `ContextPropagatingTaskDecorator` cho executor trong cùng JVM; dùng Reactor Context Propagation cho reactive chain; dùng inject/extract trace headers cho broker hoặc HTTP liên tiến trình. Sau đó kiểm tra module entry spans, logs, event metrics và module graph để hiểu cả **cấu trúc** lẫn **hành trình runtime**. Truyền context có chủ đích và cleanup đúng cách giúp trace liền mạch mà không tạo rò rỉ dữ liệu giữa các tác vụ.
+In Spring Boot/Spring Modulith, choose the solution matching the boundary: use `ContextPropagatingTaskDecorator` for in-JVM executors; use Reactor Context Propagation for reactive chains; use trace header inject/extract for cross-process brokers or HTTP. Then inspect module entry spans, logs, event metrics, and the module graph to understand both **structure** and **runtime journeys**. Intentional propagation and proper cleanup keep traces continuous without leaking data across tasks.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Boot — Observability](https://docs.spring.io/spring-boot/reference/actuator/observability.html): Micrometer Observation, context propagation và các điểm tích hợp.
-- [Spring Boot — Tracing](https://docs.spring.io/spring-boot/reference/actuator/tracing.html): trace context, sampling, propagation và exporter.
-- [Spring Framework — Task Execution and Scheduling](https://docs.spring.io/spring-framework/reference/integration/scheduling.html): executor, `@Async` và task decoration.
-- [Spring Framework — ContextPropagatingTaskDecorator API](https://docs.spring.io/spring-framework/docs/current/javadoc-api/org/springframework/core/task/support/ContextPropagatingTaskDecorator.html): capture/restore context khi chạy task.
-- [Micrometer Context Propagation — Purpose](https://docs.micrometer.io/context-propagation/reference/purpose.html): chuyển context giữa ThreadLocal và Reactor Context.
-- [Micrometer Context Propagation — Usage](https://docs.micrometer.io/context-propagation/reference/usage.html): ContextRegistry, ContextSnapshot và accessor.
-- [Spring Modulith — Events](https://docs.spring.io/spring-modulith/reference/events.html): domain event, module listener và event handling.
-- [W3C Trace Context](https://www.w3.org/TR/trace-context/): định dạng truyền trace context qua HTTP/message headers.
+- [Spring Boot — Observability](https://docs.spring.io/spring-boot/reference/actuator/observability.html): Micrometer Observation, context propagation, and integration points.
+- [Spring Boot — Tracing](https://docs.spring.io/spring-boot/reference/actuator/tracing.html): trace context, sampling, propagation, and exporters.
+- [Spring Framework — Task Execution and Scheduling](https://docs.spring.io/spring-framework/reference/integration/scheduling.html): executors, `@Async`, and task decoration.
+- [Spring Framework — ContextPropagatingTaskDecorator API](https://docs.spring.io/spring-framework/docs/current/javadoc-api/org/springframework/core/task/support/ContextPropagatingTaskDecorator.html): capturing/restoring context during task execution.
+- [Micrometer Context Propagation — Purpose](https://docs.micrometer.io/context-propagation/reference/purpose.html): bridging context between `ThreadLocal` and Reactor Context.
+- [Micrometer Context Propagation — Usage](https://docs.micrometer.io/context-propagation/reference/usage.html): `ContextRegistry`, `ContextSnapshot`, and accessors.
+- [Spring Modulith — Events](https://docs.spring.io/spring-modulith/reference/events.html): domain events, module listeners, and event handling.
+- [W3C Trace Context](https://www.w3.org/TR/trace-context/): standard format for propagating trace context over HTTP/message headers.
 
-> **Giới hạn phiên bản:** Ví dụ dùng API Spring Framework 6.1+ có `ContextPropagatingTaskDecorator` và Micrometer Context Propagation tương ứng. Cách Spring Boot cấu hình executor, Reactor và Spring Modulith listener có thể khác theo phiên bản; hãy xác nhận executor/transport thực tế của ứng dụng trước khi kết luận propagation đã hoạt động.
+> **Version limit:** examples use Spring Framework 6.1+ APIs with `ContextPropagatingTaskDecorator` and compatible Micrometer Context Propagation. How Spring Boot configures executors, Reactor, and Spring Modulith listeners can differ across versions; confirm your application's actual executor/transport before concluding propagation is active.

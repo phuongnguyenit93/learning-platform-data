@@ -1,43 +1,43 @@
-# Tách phép tính nghiệp vụ khỏi tác dụng phụ lưu trữ
+# Separating Business Calculations from Storage Side Effects
 
-Khi xây dựng ứng dụng với **Spring Data Cassandra**, một phương thức xử lý thường phải đọc dữ liệu bằng repository hoặc `CassandraTemplate`, áp dụng quy tắc nghiệp vụ, rồi ghi kết quả qua CQL. Nếu ba việc này trộn lẫn, một thay đổi nhỏ trong cách truy cập Cassandra có thể làm hỏng quy tắc tính toán; ngược lại, muốn kiểm tra phép tính lại phải chuẩn bị kết nối, dữ liệu và trạng thái của cụm Cassandra.
+When building applications with **Spring Data Cassandra**, a handler method often has to read data using a repository or `CassandraTemplate`, apply business rules, and write the result back via CQL. When those three concerns are tangled together, a minor change in how Cassandra is accessed can break calculation logic; conversely, testing the calculation requires standing up connections, test data, and Cassandra cluster state.
 
-Thiết kế tốt là **đưa dữ liệu cần thiết vào một hàm tính toán thuần túy**, để việc đọc, ghi, chọn consistency level, xử lý lỗi mạng và retry nằm ở lớp điều phối hoặc adapter lưu trữ. Đây là nguyên tắc đặc biệt hữu ích với Apache Cassandra: bảng được thiết kế theo truy vấn, dữ liệu phân tán trên các partition, các thao tác ghi mặc định có tính chất upsert và không thể giả định có transaction ACID bao trùm nhiều partition như ở cơ sở dữ liệu quan hệ.
+Good design **passes required inputs into a pure calculation function**, keeping reads, writes, consistency level choices, network error handling, and retries in the orchestration layer or storage adapter. This principle is especially valuable with Apache Cassandra: tables are query-driven, data is distributed across partitions, writes default to upsert semantics, and cross-partition ACID transactions cannot be assumed as in relational databases.
 
-## 1. Nhận diện ranh giới nghiệp vụ và I/O
+## 1. Identifying the Boundary Between Business Logic and I/O
 
-Xét chức năng tạo báo giá thuê thiết bị: người dùng chọn một thiết bị và khoảng ngày thuê; hệ thống đọc đơn giá hiện hành từ Cassandra, tính số ngày, tiền trước giảm giá, tiền giảm và tổng phải trả, sau đó lưu báo giá.
+Consider creating an equipment rental quote: the user picks an item and a date range; the system reads the current rate from Cassandra, calculates rental days, gross amount, discount, and total payable, then saves the quote.
 
-| Công việc | Thuộc lớp nào? | Lý do |
+| Task | Which Layer? | Why |
 | --- | --- | --- |
-| Đọc đơn giá theo `tenant_id` và `sku` | Tác dụng phụ đọc | Phụ thuộc cấu trúc bảng, độ trễ mạng, tính sẵn sàng và mức nhất quán của Cassandra. |
-| Tính số ngày thuê từ ngày bắt đầu và kết thúc | Phép tính thuần túy | Với cùng hai ngày và quy tắc tính, kết quả luôn giống nhau. |
-| Tính tiền, mức giảm giá và làm tròn | Phép tính thuần túy | Chỉ cần đầu vào và chính sách giá; không cần database. |
-| Lấy thời điểm hiện tại, tạo ID ngẫu nhiên | Ranh giới tác dụng phụ | Phụ thuộc đồng hồ hoặc nguồn ngẫu nhiên; cần truyền giá trị vào phép tính nếu có sử dụng. |
-| Lưu báo giá và kiểm tra `IF NOT EXISTS` | Tác dụng phụ ghi | Có thể thành công, thất bại, timeout hoặc nhận kết quả không chắc chắn. |
-| Ghi log, phát sự kiện, gọi API thanh toán | Tác dụng phụ bên ngoài | Là hành động quan sát được, không được âm thầm thực hiện trong hàm tính giá. |
+| Read rate by `tenant_id` and `sku` | Read side effect | Depends on table layout, network latency, availability, and Cassandra consistency. |
+| Compute rental days from start and end dates | Pure calculation | Given the same two dates and calculation rules, the result never changes. |
+| Compute price, discount, and rounding | Pure calculation | Needs only inputs and pricing policy; no database needed. |
+| Obtain current time or generate random IDs | Side-effect boundary | Depends on clock or randomness; pass values into the calculation if used. |
+| Save quote and check `IF NOT EXISTS` | Write side effect | Can succeed, fail, time out, or yield an indeterminate outcome. |
+| Log, emit events, call payment APIs | External side effects | Observable actions; must never happen silently inside pricing calculations. |
 
-Một cách phân chia trách nhiệm dễ kiểm soát:
+A clean separation of responsibilities:
 
 ```mermaid
 flowchart LR
-    A[HTTP / Consumer] --> B[Use case điều phối]
+    A[HTTP / Consumer] --> B[Orchestration use case]
     B --> C[RateReader]
     C --> D[(Cassandra: rate_by_tenant_and_sku)]
     C --> B
-    B --> E[QuoteCalculator thuần túy]
+    B --> E[Pure QuoteCalculator]
     E --> B
     B --> F[QuoteStore]
     F --> G[(Cassandra: quote_by_id)]
     F --> B
-    B --> H[Phản hồi]
+    B --> H[Response]
 ```
 
-Điểm quan trọng: **"thuần túy" không có nghĩa là không dùng dữ liệu từ database**. Hàm thuần túy hoàn toàn có thể tính trên một *snapshot* vừa được đọc từ Cassandra, miễn là nó không tự đọc, ghi hoặc thay đổi trạng thái bên ngoài.
+Key point: **"pure" does not mean avoiding database data**. A pure function can happily compute over a *snapshot* just read from Cassandra, provided it neither reads, writes, nor mutates external state itself.
 
-## 2. Đưa quy tắc tính giá vào một hàm thuần túy
+## 2. Extracting Pricing Rules into a Pure Function
 
-Ví dụ sau dùng Java 17+, `BigDecimal` và quy ước `startInclusive`/`endExclusive`: ngày bắt đầu được tính, ngày kết thúc không được tính. Để tập trung vào kiến trúc, ví dụ dùng loại tiền có **hai chữ số thập phân**; trong hệ thống thực tế phải quy định cách làm tròn theo loại tiền và hợp đồng nghiệp vụ.
+The example below uses Java 17+, `BigDecimal`, and `startInclusive`/`endExclusive` convention: the start date is counted, the end date is excluded. To keep focus on architecture, the example assumes a currency with **two decimal places**; production systems must specify rounding per currency and business contract.
 
 ```java
 import java.math.BigDecimal;
@@ -50,7 +50,7 @@ record RateSnapshot(
         String version,
         String currency,
         BigDecimal dailyPrice,
-        BigDecimal discountRate // Từ 0 đến 1; 0.10 tương đương giảm 10%.
+        BigDecimal discountRate // From 0 to 1; 0.10 equals 10% off.
 ) {}
 
 record QuotePrice(
@@ -76,12 +76,12 @@ public final class QuoteCalculator {
 
         long days = ChronoUnit.DAYS.between(startInclusive, endExclusive);
         if (days < 1 || days > 90) {
-            throw new IllegalArgumentException("Số ngày thuê phải từ 1 đến 90");
+            throw new IllegalArgumentException("Rental days must be between 1 and 90");
         }
         if (rate.dailyPrice().signum() < 0
                 || rate.discountRate().compareTo(BigDecimal.ZERO) < 0
                 || rate.discountRate().compareTo(BigDecimal.ONE) > 0) {
-            throw new IllegalArgumentException("Đơn giá hoặc tỷ lệ giảm không hợp lệ");
+            throw new IllegalArgumentException("Invalid unit price or discount rate");
         }
 
         BigDecimal gross = rate.dailyPrice()
@@ -96,18 +96,18 @@ public final class QuoteCalculator {
 }
 ```
 
-Với khoảng ngày `[2026-12-01, 2026-12-04)`, đơn giá `100.00` và tỷ lệ giảm `0.10`, kết quả là **3 ngày**, tiền gốc **300.00**, giảm **30.00**, tổng **270.00**. Thay đổi endpoint HTTP, driver Cassandra, repository hay cách triển khai retry không làm thay đổi kết quả của `QuoteCalculator`.
+For `[2026-12-01, 2026-12-04)`, daily price `100.00`, and discount rate `0.10`, the result is **3 days**, gross **300.00**, discount **30.00**, total **270.00**. Changing HTTP endpoints, the Cassandra driver, repositories, or retry policies never alters `QuoteCalculator`'s output.
 
-Các tính chất cần duy trì:
+Properties to preserve:
 
-- **Đầu vào tường minh:** ngày thuê, snapshot giá, phiên bản giá và chính sách làm tròn phải rõ ràng; không tự gọi repository hoặc lấy cấu hình động trong lúc tính.
-- **Không thay đổi đối tượng bên ngoài:** dùng `record`/giá trị bất biến và trả một kết quả mới, không ghi vào entity có thể được chia sẻ giữa các bước.
-- **Không phụ thuộc thời gian ngầm:** nếu quy tắc có hạn khuyến mại, lớp điều phối lấy `Instant` từ `Clock` và truyền thời điểm đó vào hàm.
-- **Không dùng `double` cho tiền:** dùng `BigDecimal`, xác định thời điểm làm tròn, đơn vị tiền và cách xử lý các trường hợp biên.
+- **Explicit inputs:** rental dates, rate snapshot, rate version, and rounding rules must be explicit; never call repositories or fetch dynamic config mid-calculation.
+- **Never mutate external objects:** use `record`/immutable values and return a new result rather than mutating an entity shared across steps.
+- **No hidden time dependency:** if rules check promotion deadlines, the orchestrator obtains `Instant` from `Clock` and passes it in.
+- **Never use `double` for money:** use `BigDecimal`, explicitly defining rounding points, currency units, and edge-case handling.
 
-## 3. Lớp điều phối chỉ ghép các bước
+## 3. The Orchestration Layer Only Wires Steps Together
 
-Use case biết **khi nào** phải đọc và ghi, còn `QuoteCalculator` biết **cách** tính giá. Hai cổng (`port`) che giấu chi tiết Cassandra để phần nghiệp vụ không phụ thuộc trực tiếp vào Spring Data hoặc DataStax Java Driver.
+The use case knows **when** to read and write, while `QuoteCalculator` knows **how** to calculate prices. Two ports hide Cassandra details so business logic does not depend directly on Spring Data or the DataStax Java Driver.
 
 ```java
 import java.time.Clock;
@@ -119,7 +119,7 @@ import org.springframework.stereotype.Service;
 
 record QuoteCommand(
         String tenantId,
-        UUID requestId, // ID ổn định qua các lần retry của cùng yêu cầu.
+        UUID requestId, // Stable ID across retries of the same request.
         String sku,
         LocalDate startInclusive,
         LocalDate endExclusive
@@ -167,7 +167,7 @@ public final class CreateQuoteService {
     }
 
     public StoredQuote create(QuoteCommand command) {
-        // Đọc trước để yêu cầu retry giữ nguyên báo giá đã lưu.
+        // Read first so retried requests preserve the already-stored quote.
         Optional<StoredQuote> existing = quoteStore.find(
                 command.tenantId(), command.requestId());
         if (existing.isPresent()) {
@@ -187,36 +187,36 @@ public final class CreateQuoteService {
             return candidate;
         }
 
-        // Một request đồng thời khác có thể vừa tạo cùng khóa.
+        // Another concurrent request may have just inserted the same key.
         StoredQuote saved = quoteStore.find(command.tenantId(), command.requestId())
                 .orElseThrow(() -> new IllegalStateException(
-                        "Chưa đọc được báo giá đã tồn tại; cần retry có kiểm soát"));
+                        "Existing quote could not be read yet; controlled retry needed"));
         return validateAndReturn(saved, command);
     }
 
     private static StoredQuote validateAndReturn(
             StoredQuote stored, QuoteCommand command) {
         if (!stored.matchesRequest(command)) {
-            throw new IllegalArgumentException("requestId đã dùng cho yêu cầu khác");
+            throw new IllegalArgumentException("requestId already used for another request");
         }
         return stored;
     }
 }
 ```
 
-Đây là mã minh họa kiến trúc: ứng dụng cần kiểm tra xác thực/quyền truy cập `tenantId`, xác nhận các giá trị bắt buộc của `QuoteCommand`, cấu hình bean `Clock`, chuyển lỗi thành HTTP/API response và triển khai hai port phù hợp.
+This code illustrates the architecture: a real application must enforce authentication/authorization for `tenantId`, validate required `QuoteCommand` fields, configure a `Clock` bean, map exceptions to HTTP/API responses, and implement both ports properly.
 
-**Vì sao đọc báo giá cũ trước khi đọc đơn giá?** Nếu cùng `requestId` được gửi lại sau khi bảng giá thay đổi, hệ thống phải trả báo giá đã tạo thay vì âm thầm tính một số tiền mới. Lần đọc đầu chỉ là bước tối ưu và giữ nguyên kết quả; `insertIfAbsent` mới là hàng rào ngăn hai yêu cầu đồng thời cùng tạo một khóa.
+**Why read an existing quote before reading the unit rate?** If the same `requestId` is retried after the rate table changes, the system must return the previously created quote instead of silently computing a different price. The initial read optimizes and preserves results; `insertIfAbsent` is the actual barrier stopping two concurrent requests from creating the same key.
 
-## 4. Thiết kế bảng theo truy vấn, rồi triển khai adapter Cassandra
+## 4. Design Tables by Query, Then Implement the Cassandra Adapter
 
-Trước khi viết repository, hãy xác định chính xác các truy vấn cần phục vụ:
+Before writing a repository, identify the exact queries to serve:
 
-1. `load(tenantId, sku)` — lấy **một** phiên bản đơn giá hiện hành cho thiết bị trong tenant.
-2. `find(tenantId, requestId)` — tìm báo giá theo khóa định danh yêu cầu.
-3. `insertIfAbsent(quote)` — chỉ tạo báo giá nếu khóa đó chưa tồn tại.
+1. `load(tenantId, sku)` — fetch **one** active rate version for the item within the tenant.
+2. `find(tenantId, requestId)` — look up a quote by request identifier.
+3. `insertIfAbsent(quote)` — create the quote only if that key does not yet exist.
 
-Một lược đồ tối giản đáp ứng ba thao tác này:
+A minimal schema satisfying these three operations:
 
 ```sql
 CREATE TABLE rate_by_tenant_and_sku (
@@ -246,9 +246,9 @@ CREATE TABLE quote_by_id (
 );
 ```
 
-Trong ví dụ này, cặp `(tenant_id, request_id)` là **composite partition key**, nên mỗi ID báo giá tạo một partition nhỏ và tra cứu bằng đủ hai giá trị. Không dùng `ALLOW FILTERING` để cứu một truy vấn không khớp khóa. Nếu cần liệt kê báo giá theo khách hàng hoặc theo thời gian, phải thiết kế thêm bảng phục vụ truy vấn ấy với phân vùng và clustering phù hợp; không đọc hết `quote_by_id` rồi lọc bằng Java. Bảng đơn giá là snapshot đầu vào tại thời điểm tính; báo giá lưu cả `rate_version` và các giá trị tiền đã tính để giải thích kết quả sau này.
+Here `(tenant_id, request_id)` is the **composite partition key**, so each quote ID creates a small partition looked up with both values. Never use `ALLOW FILTERING` to rescue a query that mismatches keys. If you need to list quotes by customer or time, design an additional query-aligned table with appropriate partitioning and clustering rather than reading all of `quote_by_id` and filtering in Java. The rate table acts as an input snapshot at calculation time; the quote persists both `rate_version` and calculated amounts so results remain explainable later.
 
-Ở adapter, `CassandraRepository` hoặc `CassandraTemplate` phù hợp cho ánh xạ entity, đọc theo khóa và những truy vấn được thiết kế rõ. Tuy nhiên **`repository.save(...)` thông thường là upsert**, không có nghĩa "chỉ lưu nếu chưa tồn tại". Với yêu cầu tạo một báo giá duy nhất cho một `requestId`, dùng CQL có điều kiện:
+In the adapter, `CassandraRepository` or `CassandraTemplate` works well for entity mapping, keyed reads, and well-structured queries. However, **plain `repository.save(...)` is an upsert**, not "save only if absent." To create a single quote per `requestId`, use conditional CQL:
 
 ```sql
 INSERT INTO quote_by_id (
@@ -258,7 +258,7 @@ INSERT INTO quote_by_id (
 IF NOT EXISTS;
 ```
 
-Ví dụ adapter sử dụng `CqlSession` của DataStax Java Driver 4.x để minh họa rõ tác dụng phụ ghi. Các trường hợp đọc thông thường có thể được triển khai bằng repository/template hoặc bằng truy vấn theo đúng partition key:
+This adapter example uses `CqlSession` from DataStax Java Driver 4.x to highlight write side effects clearly. Routine reads can be implemented via repositories/templates or partition-key queries:
 
 ```java
 import com.datastax.oss.driver.api.core.CqlSession;
@@ -325,39 +325,39 @@ public final class CassandraQuoteStore implements QuoteStore {
 }
 ```
 
-Đoạn mã trên dùng statement đơn giản cho dễ đọc. Khi triển khai thực tế, nên cân nhắc prepared statement cho câu lệnh gọi thường xuyên và cấu hình **consistency level, serial consistency, timeout, retry policy** theo yêu cầu của hệ thống, thay vì mặc nhiên dựa vào giá trị mặc định của driver. Các phần này thuộc adapter/cấu hình hạ tầng, không chèn vào `QuoteCalculator`.
+The snippet uses `SimpleStatement` for readability. In production, prefer prepared statements for frequently executed queries and explicitly configure **consistency level, serial consistency, timeouts, and retry policies** per system requirements instead of relying blindly on driver defaults. Those details live in the adapter/infrastructure configuration, never inside `QuoteCalculator`.
 
-### Vì sao cần phân biệt upsert và ghi có điều kiện?
+### Why Distinguish Upserts from Conditional Writes?
 
-Trong Cassandra, `INSERT` thông thường có thể ghi đè giá trị của cùng khóa. `IF NOT EXISTS` sử dụng *lightweight transaction* (LWT) để quyết định nguyên tử việc tạo bản ghi theo khóa được kiểm tra; nếu khóa đã tồn tại, `wasApplied()` trả `false`. Đổi lại, LWT có chi phí phối hợp cao hơn ghi thường nên chỉ dùng cho bất biến thật sự cần bảo đảm (ở đây là một báo giá cho một khóa idempotency).
+In Cassandra, a plain `INSERT` can overwrite values under the same key. `IF NOT EXISTS` uses a *lightweight transaction* (LWT) to atomically decide record creation on the checked key; if the key already exists, `wasApplied()` returns `false`. Because LWT carries higher coordination overhead than ordinary writes, reserve it for invariants that genuinely require it (here, one quote per idempotency key).
 
-LWT cho một partition **không tạo transaction xuyên nhiều partition/bảng**. Nếu quy trình còn cập nhật tồn kho, ghi booking và phát sự kiện, không được suy ra ba tác động đó sẽ commit hoặc rollback cùng nhau. Cần thiết kế trạng thái quy trình, idempotency riêng cho từng bước, hoặc cơ chế điều phối bù trừ phù hợp.
+An LWT on one partition **does not create a transaction across multiple partitions or tables**. If a workflow also updates inventory, writes a booking, and emits an event, never infer those three effects commit or roll back together. Model workflow states, per-step idempotency, or compensating orchestration appropriately.
 
-## 5. Thiết kế retry, idempotency và mức nhất quán
+## 5. Designing Retries, Idempotency, and Consistency Levels
 
-Ranh giới tách biệt làm rõ ba tình huống rất khác nhau:
+Clear boundaries separate three very different situations:
 
-| Tình huống | Cách xử lý hợp lý |
+| Situation | Appropriate Handling |
 | --- | --- |
-| Tính sai do ngày thuê hoặc tỷ lệ giảm không hợp lệ | Hàm thuần túy ném lỗi miền nghiệp vụ; trả lỗi đầu vào, không retry Cassandra. |
-| Đã tạo báo giá nhưng client gửi lại cùng `requestId` | Đọc báo giá cũ, so khớp nội dung yêu cầu và trả kết quả đã lưu. |
-| Ghi Cassandra timeout sau khi gửi lệnh | Trạng thái ghi có thể **chưa xác định**; đọc lại bằng khóa, hoặc retry có kiểm soát với cùng `requestId` và câu lệnh có điều kiện. |
-| Hai request khác nhau dùng chung `requestId` | Trả lỗi xung đột khóa idempotency; không trả dữ liệu của yêu cầu khác như thể thành công. |
-| Đọc lại ngay sau LWT chưa thấy hàng vừa tạo | Không suy diễn "chưa tồn tại" từ một lần đọc yếu; chọn consistency phù hợp, có retry hữu hạn và cơ chế báo lỗi có thể thử lại. |
+| Invalid rental dates or discount rate | Pure function throws a domain validation error; return input error, do not retry Cassandra. |
+| Quote already created and client resends the same `requestId` | Read stored quote, verify request payload matches, and return stored result. |
+| Cassandra write times out after sending | Write status may be **indeterminate**; read back by key, or perform controlled retry with the same `requestId` and conditional statement. |
+| Two different requests share the same `requestId` | Return idempotency-key conflict error; never return the other request's data as success. |
+| Immediate read after LWT misses newly created row | Never assume "does not exist" from a weak read; use matching consistency, bounded retries, and retryable error reporting. |
 
-Vì dữ liệu phân tán, **consistency không phải chi tiết có thể bỏ qua**. Bảo đảm nhìn thấy dữ liệu phụ thuộc mức nhất quán của đọc/ghi, replica, topology và cách dùng LWT. Với các thao tác có điều kiện, cần xem xét serial consistency như `LOCAL_SERIAL` (khi phù hợp phạm vi datacenter) và mức nhất quán của các lần đọc sau ghi. `LOCAL_QUORUM` thường là lựa chọn đáng cân nhắc trong một datacenter, nhưng không tự động giải quyết mọi bất biến hay xung đột giữa các bảng.
+Because data is distributed, **consistency cannot be ignored**. Visibility depends on read/write consistency levels, replicas, topology, and LWT usage. For conditional writes, consider serial consistency such as `LOCAL_SERIAL` (when appropriate for single-DC scope) and consistency levels for post-write reads. `LOCAL_QUORUM` is often a sensible choice within one datacenter, yet does not automatically resolve cross-table invariants or conflicts.
 
-Các nguyên tắc thực tế:
+Practical rules:
 
-- Sinh `requestId` ổn định ở ranh giới API; cùng một thao tác logic phải dùng lại ID khi retry. Đổi ID ở mỗi lần thử sẽ tạo nhiều báo giá hợp lệ nhưng trùng ý nghĩa.
-- Không bắt lỗi timeout rồi kết luận ghi thất bại: coordinator có thể mất phản hồi sau khi replica đã ghi. Phải có chiến lược đối soát trạng thái.
-- Không `save()` một entity cũ nhằm "khôi phục" sau lỗi mà không xét phiên bản và cạnh tranh ghi; upsert có thể ghi đè thay đổi mới hơn.
-- Nếu đặt TTL cho bảng giữ khóa idempotency, xác định rõ thời hạn hiệu lực: sau khi bản ghi hết hạn, cùng ID có thể được dùng lại. Không để TTL tình cờ phá vỡ cam kết nghiệp vụ.
-- Giới hạn số vòng retry, ghi nhận metrics và phân loại lỗi đầu vào, lỗi xung đột, lỗi tạm thời của Cassandra. Retry không giới hạn có thể khuếch đại tải lên cụm đang gặp sự cố.
+- Generate a stable `requestId` at the API boundary; one logical action must reuse that ID on retries. Minting a new ID per attempt creates multiple valid yet semantically duplicate quotes.
+- Never catch a timeout and assume the write failed: the coordinator may drop the response after replicas already persisted the write. Maintain a state reconciliation strategy.
+- Never call `save()` on a stale entity to "recover" from an error without versioning and contention control; an upsert can overwrite newer changes.
+- If setting a TTL on the idempotency-key table, clearly define its validity horizon: after the record expires, the same ID could be reused. Never let TTL accidentally break business guarantees.
+- Cap retry attempts, emit metrics, and classify input errors, conflicts, and transient Cassandra errors. Unbounded retries amplify load on an already degraded cluster.
 
-## 6. Kiểm thử đúng chỗ
+## 6. Testing in the Right Place
 
-Phần lớn quy tắc nghiệp vụ nên được xác minh bằng **unit test không khởi động Spring và không dùng Cassandra**:
+Most business rules should be verified with **unit tests that start neither Spring nor Cassandra**:
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -383,36 +383,36 @@ class QuoteCalculatorTest {
 }
 ```
 
-Sau đó kiểm tra use case bằng fake/mock `RateReader`, `QuoteStore` và `Clock.fixed(...)`: khi báo giá đã có thì không tính lại; khi hai request đua nhau thì chỉ một bản ghi được tạo; khi dùng lại ID với dữ liệu khác thì báo xung đột. Cuối cùng dùng **integration test với Cassandra thực** (ví dụ Testcontainers) để xác minh câu CQL, codec `date`/`decimal`/`timestamp`, partition key, kết quả `IF NOT EXISTS` và hành vi đọc theo consistency đã cấu hình. Mock không thay thế được kiểm thử các đặc tính phân tán này.
+Next, test the use case with fake/mock `RateReader`, `QuoteStore`, and `Clock.fixed(...)`: when a quote already exists, it is not recalculated; when two requests race, only one record is created; when an ID is reused with different parameters, a conflict is raised. Finally, run **integration tests against real Cassandra** (e.g., via Testcontainers) to verify CQL, `date`/`decimal`/`timestamp` codecs, partition keys, `IF NOT EXISTS` outcomes, and read behavior under configured consistency. Mocks cannot replace testing these distributed characteristics.
 
-Nên chia ranh giới kiểm thử thành ba lớp:
+Split testing cleanly into three layers:
 
-| Lớp | Điều cần chứng minh | Phụ thuộc Cassandra? |
+| Layer | What to Prove | Depends on Cassandra? |
 | --- | --- | --- |
-| `QuoteCalculator` | Đúng số ngày, giảm giá, quy tắc làm tròn, dữ liệu biên | Không |
-| `CreateQuoteService` | Đúng thứ tự đọc/tính/ghi, xử lý trùng request và lỗi | Không, dùng fake/mock các port |
-| `CassandraQuoteStore` | CQL tương thích schema, ánh xạ kiểu, LWT và consistency | Có, nên kiểm thử tích hợp |
+| `QuoteCalculator` | Accurate day counts, discounts, rounding rules, edge inputs | No |
+| `CreateQuoteService` | Read/calculate/write order, duplicate requests, error handling | No, uses fake/mock ports |
+| `CassandraQuoteStore` | Schema-compatible CQL, type mapping, LWT, consistency | Yes, verify with integration tests |
 
-## 7. Những dấu hiệu đang trộn lẫn trách nhiệm
+## 7. Warning Signs of Mixed Responsibilities
 
-**Hàm tính giá nhận `CassandraRepository` hoặc `CassandraTemplate`.** Khi phải mock Cassandra chỉ để kiểm tra một phép nhân, ranh giới đang đặt sai. Đọc snapshot trước, rồi gọi hàm nhận các giá trị rõ ràng.
+**Pricing function accepts `CassandraRepository` or `CassandraTemplate`.** When you have to mock Cassandra just to test multiplication, the boundary is in the wrong place. Read the snapshot first, then call a function taking explicit values.
 
-**Vòng lặp tính tiền gọi database cho từng dòng.** Đây là mẫu N+1 I/O: chi phí mạng tăng theo số dòng và có thể đọc các phiên bản không đồng nhất. Thu thập một tập dữ liệu có giới hạn theo các truy vấn thiết kế sẵn, rồi tính trên snapshot đó. Với tập lớn, dùng paging theo token của Cassandra hoặc xử lý từng batch có giới hạn; đừng nạp cả partition không giới hạn vào bộ nhớ.
+**Calculation loop calls the database for every row.** This is an N+1 I/O anti-pattern: network cost scales linearly with rows and reads can see inconsistent versions. Fetch a bounded dataset with pre-designed queries, then calculate over that snapshot. For large datasets, use Cassandra paging tokens or bounded batching; never load an unbounded partition into memory.
 
-**Tính lại báo giá từ đơn giá mới khi người dùng retry.** Kết quả thay đổi dù request logic không đổi. Lưu snapshot kết quả và phiên bản chính sách đã dùng; dùng ID ổn định để truy xuất lại.
+**Recalculating quotes from updated unit rates on user retries.** Results drift even though the logical request did not change. Store the calculated snapshot and applied policy version; retrieve them by stable ID.
 
-**Dựa vào `@Transactional` để mong nhiều bản ghi trên nhiều partition rollback cùng nhau.** Các bảo đảm transaction quen thuộc của RDBMS không thể áp thẳng vào Cassandra. Cần mô hình hóa từng bước ghi, trạng thái trung gian và khả năng phục hồi nếu nghiệp vụ chạm nhiều partition.
+**Relying on `@Transactional` expecting records across multiple partitions to roll back together.** Relational transaction guarantees do not map directly onto Cassandra. Model each write step, intermediate state, and recovery path when workflows span partitions.
 
-**Tự gọi `Instant.now()`, random UUID hoặc API ngoài trong hàm tính.** Kết quả không còn phụ thuộc duy nhất vào đối số. Đưa thời điểm, ID và dữ liệu bên ngoài thành input; để use case quyết định khi nào truy cập các nguồn đó.
+**Calling `Instant.now()`, random UUIDs, or external APIs inside calculation functions.** Outputs cease to depend solely on arguments. Make timestamps, IDs, and external data explicit inputs; let the use case decide when to access those sources.
 
-## 8. Checklist áp dụng vào dự án Spring Data Cassandra
+## 8. Checklist for Spring Data Cassandra Projects
 
-1. Xác định trước những truy vấn Cassandra thực sự cần phục vụ; thiết kế partition key/clustering key theo access pattern và giới hạn kích thước partition.
-2. Tạo các DTO/snapshot bất biến cho dữ liệu nghiệp vụ, phân biệt chúng với entity dùng để mapping bảng Cassandra.
-3. Viết hàm tính thuần túy không phụ thuộc Spring, driver, repository, đồng hồ hệ thống hoặc API ngoài.
-4. Đặt thao tác đọc/ghi trong adapter; chỉ use case điều phối trình tự, quản lý ID, thời gian, lỗi và retry.
-5. Phân biệt `save`/upsert với điều kiện `IF NOT EXISTS`; chỉ dùng LWT cho bất biến cần thiết và hiểu chi phí của nó.
-6. Xác định yêu cầu consistency, chiến lược xử lý timeout, idempotency và thời hạn lưu bản ghi; không giả định transaction xuyên partition.
-7. Kiểm tra quy tắc tính bằng unit test nhanh; kiểm tra mapping, CQL và hành vi phân tán bằng integration test.
+1. Identify the exact Cassandra queries needed first; design partition/clustering keys from access patterns and bound partition sizes.
+2. Create immutable DTOs/snapshots for domain data, keeping them distinct from Cassandra table-mapping entities.
+3. Write pure calculation functions free of Spring, drivers, repositories, system clocks, or external APIs.
+4. Keep reads/writes inside adapters; let the use case orchestrate sequence, IDs, time, errors, and retries.
+5. Distinguish `save`/upserts from conditional `IF NOT EXISTS`; reserve LWT for necessary invariants and account for its overhead.
+6. Specify consistency requirements, timeout handling, idempotency, and retention lifetimes; never assume cross-partition transactions.
+7. Verify calculation rules with fast unit tests; verify mapping, CQL, and distributed behavior with integration tests.
 
-**Nguyên tắc ghi nhớ:** Cassandra cung cấp dữ liệu đầu vào và nơi lưu kết quả; use case điều phối các tác dụng phụ; hàm nghiệp vụ nhận snapshot rõ ràng và trả kết quả xác định. Cách chia này giúp quy tắc dễ hiểu, dễ kiểm thử và giữ các quyết định đặc thù của hệ thống lưu trữ phân tán ở đúng ranh giới kỹ thuật.
+**Rule to remember:** Cassandra supplies input data and stores outcomes; the use case orchestrates side effects; pure business functions take explicit snapshots and return deterministic results. This separation keeps rules clear, easily testable, and isolates distributed-storage trade-offs at the right architectural boundaries.

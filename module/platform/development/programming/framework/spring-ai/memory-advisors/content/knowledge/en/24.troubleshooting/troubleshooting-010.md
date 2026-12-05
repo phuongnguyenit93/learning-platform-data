@@ -1,73 +1,73 @@
-# Lỗi chuỗi công cụ do thiếu thông điệp trung gian
+# Broken Tool Chains Caused by Missing Intermediate Messages
 
-> **Chương:** Chẩn đoán lỗi  
+> **Chapter:** Troubleshooting  
 > **Module:** SPRING_AI_MEMORY_ADVISORS  
-> **Phạm vi:** Điều tra và khắc phục việc thiếu, sai thứ tự hoặc không tương quan các thông điệp `AssistantMessage` chứa tool call và `ToolResponseMessage` trong Spring AI. Kết hợp `ChatClient`, `MessageChatMemoryAdvisor`, `ChatMemoryRepository`, `ToolCallingAdvisor`, Session Memory và các đường streaming, nhằm bảo toàn ngữ cảnh, kiểm soát chi phí, quyền riêng tư và tính nhất quán.
+> **Scope:** Investigating and fixing missing, misordered, or uncorrelated `AssistantMessage`s with tool calls and `ToolResponseMessage`s in Spring AI. Combines `ChatClient`, `MessageChatMemoryAdvisor`, `ChatMemoryRepository`, `ToolCallingAdvisor`, Session Memory, and streaming paths to preserve context, control cost, protect privacy, and maintain consistency.
 
-## 1. Tình huống: mô hình báo lỗi dù công cụ đã chạy
+## 1. Scenario: The Model Errors Even Though the Tool Executed
 
-Một gia sư Spring AI được hỏi:
+A Spring AI tutor is asked:
 
-> “Kiểm tra tiến độ của tôi rồi gợi ý bài Java tiếp theo.”
+> “Check my progress and recommend the next Java lesson.”
 
-Ứng dụng cần gọi `getCourseProgress`, nhận kết quả và chuyển kết quả ấy lại cho model. Trên lần gọi đầu, người dùng nhận được đáp án đúng. Nhưng khi tiếp tục hội thoại hoặc khôi phục history sau restart, provider trả lỗi về cấu trúc tool messages, hoặc bot hành xử như chưa gọi công cụ.
+The app needs to call `getCourseProgress`, receive its result, and return that result to the model. On the first call, the user gets the right answer. Yet when continuing the conversation or restoring history after restart, the provider returns an error about tool message structure, or the bot behaves as if it never called the tool.
 
-Lý do có thể không nằm ở tool business logic. Chuỗi thông điệp model cần nhìn thấy là:
+The cause may not be in tool business logic. The message sequence the model expects to see is:
 
 ~~~text
-1. USER       "Kiểm tra tiến độ của tôi"
+1. USER       "Check my progress"
 2. ASSISTANT  tool_call(id=call_17, name=getCourseProgress, args={...})
 3. TOOL       tool_result(id=call_17, data={"completed":7,"total":10})
-4. ASSISTANT  "Bạn đã hoàn thành 7/10 bài..."
+4. ASSISTANT  "You have completed 7/10 lessons..."
 ~~~
 
-Nếu trong history chỉ còn:
+If history only retains:
 
 ~~~text
-1. USER       "Kiểm tra tiến độ của tôi"
+1. USER       "Check my progress"
 2. ASSISTANT  tool_call(id=call_17, name=getCourseProgress, args={...})
-3. ASSISTANT  "Bạn đã hoàn thành 7/10 bài..."
+3. ASSISTANT  "You have completed 7/10 lessons..."
 ~~~
 
-thì **tool result bị mất**; model thấy một request công cụ chưa được trả lời. Một số provider kiểm tra nghiêm ngặt và từ chối prompt. Trường hợp ngược lại cũng hỏng: chỉ còn `TOOL result` mà không có `ASSISTANT tool_call` trước đó.
+then the **tool result was lost**; the model sees an unanswered tool request. Strict providers validate this and reject the prompt. The reverse breaks too: a `TOOL result` left behind without a preceding `ASSISTANT tool_call`.
 
-**Tuy nhiên, cần phân biệt:** history chỉ gồm `USER` và `ASSISTANT final` (không có cả cặp tool-call/tool-result) **có thể hoàn toàn hợp lệ**. Spring AI mặc định không lưu các thông điệp trung gian vào `ChatMemoryRepository` cũ. Điều này làm giảm khả năng nhớ lại chi tiết công cụ, nhưng tự nó **không đồng nghĩa prompt sai cấu trúc**.
+**However, make a key distinction:** history containing only `USER` and `ASSISTANT final` (missing the entire tool-call/tool-result pair) **can be completely valid**. By default, Spring AI does not persist intermediate tool messages into the legacy `ChatMemoryRepository`. That reduces recall of detailed tool outputs, yet by itself **does not mean the prompt is structurally invalid**.
 
-### 1.1. Mục tiêu học tập
+### 1.1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt tool call, tool result, câu trả lời cuối và nội dung streaming chưa hoàn tất.
-2. Nhận diện lỗi chuỗi công cụ do thiếu message trung gian, mất ID, sai role hoặc sai thứ tự.
-3. Phân biệt **history nội bộ của ToolCallingAdvisor trong một lượt** với **ChatMemoryRepository lưu giữa các lượt**.
-4. Xác định tác động của thứ tự Advisor và chế độ internal conversation history.
-5. Kiểm tra khả năng serialize tool messages của JDBC, Mongo, InMemory, Redis, Neo4j và Session Memory.
-6. Phân tích các ca thiếu dữ liệu sau window eviction, compaction, metadata filter và migration.
-7. Viết test Java để tìm call mồ côi, result mồ côi, trùng ID và lượt chưa hoàn tất.
-8. Tổ chức kiểm thử round-trip với mock model, repository thật và nhiều lượt ChatClient.
-9. Xử lý resume sau confirmation, tool returnDirect, streaming cancellation và tool lỗi.
-10. Phục hồi an toàn khi history đã hỏng mà **không tự chạy lại công cụ có side effect**.
-11. Giảm việc ghi log nội dung nhạy cảm, kiểm soát token và concurrency theo conversation ID.
+1. Distinguish tool calls, tool results, final answers, and incomplete streaming content.
+2. Recognize broken tool chains caused by missing intermediate messages, lost IDs, wrong roles, or wrong ordering.
+3. Distinguish **internal per-turn history inside ToolCallingAdvisor** from **cross-turn persistence in ChatMemoryRepository**.
+4. Determine the impact of Advisor ordering and internal conversation history modes.
+5. Verify tool-message serialization support across JDBC, Mongo, InMemory, Redis, Neo4j, and Session Memory.
+6. Analyze missing data after window eviction, compaction, metadata filters, and migrations.
+7. Write Java tests to detect orphaned calls, orphaned results, duplicate IDs, and incomplete turns.
+8. Organize round-trip testing with mock models, real repositories, and multi-turn ChatClient calls.
+9. Handle resuming after confirmation, `returnDirect` tools, streaming cancellation, and failing tools.
+10. Recover safely when history is corrupted **without re-running side-effecting tools**.
+11. Reduce logging of sensitive content while controlling tokens and per-conversation-ID concurrency.
 
-## 2. Hai khái niệm “thiếu” có mức độ nghiêm trọng khác nhau
+## 2. Two Meanings of “Missing” With Very Different Severities
 
-| Trường hợp | Ví dụ history đã lưu | Hệ quả |
+| Case | Example stored history | Consequence |
 | --- | --- | --- |
-| **Không lưu intermediate theo thiết kế** | `USER → ASSISTANT final` | Có thể tiếp tục chat bình thường; không replay được tool exchange cũ |
-| **Thiếu result nhưng còn call** | `ASSISTANT call(a) → ASSISTANT final` | Prompt thường không hợp lệ; provider có thể từ chối |
-| **Thiếu call nhưng còn result** | `TOOL result(a)` | Tool response bị mồ côi; thường không hợp lệ |
-| **Sai ID** | `call(a) → result(b)` | Không khớp correlation |
-| **Thiếu một trong nhiều results** | `call(a,b) → result(a)` | Một call không được trả lời |
-| **Sai thứ tự** | `TOOL result(a) → ASSISTANT call(a)` | Không đúng thứ tự nhân quả |
-| **Lặp message sau retry** | `call(a) → result(a) → result(a)` | Dư tool result hoặc trùng lần thực thi |
-| **Cắt cửa sổ ở giữa một lượt** | View bắt đầu từ `TOOL result(a)` | Hỏng prompt chỉ vì truncation |
-| **Đang chờ confirmation** | `ASSISTANT call(a)` chưa có result | Có thể là **trạng thái chờ hợp lệ trong event log**, không nên replay như một lượt tool hoàn tất |
+| **Intermediates omitted by design** | `USER → ASSISTANT final` | Chat continues normally; old tool exchange cannot be replayed verbatim |
+| **Missing result while call remains** | `ASSISTANT call(a) → ASSISTANT final` | Prompt usually invalid; provider may reject |
+| **Missing call while result remains** | `TOOL result(a)` | Orphaned tool response; usually invalid |
+| **Mismatched ID** | `call(a) → result(b)` | Correlation mismatch |
+| **One of several results missing** | `call(a,b) → result(a)` | One call remains unanswered |
+| **Wrong order** | `TOOL result(a) → ASSISTANT call(a)` | Violates causal ordering |
+| **Duplicated message after retry** | `call(a) → result(a) → result(a)` | Extra tool result or duplicate execution |
+| **Window cut mid-turn** | View starts at `TOOL result(a)` | Prompt broken solely by truncation |
+| **Awaiting confirmation** | `ASSISTANT call(a)` with no result yet | May be a **valid waiting state in event log**, not to be replayed as a completed tool turn |
 
-**Chẩn đoán phải bắt đầu bằng việc kiểm tra prompt thực sự gửi tới model**, không chỉ nhìn các row trong database. Một repository có thể lưu nhiều sự kiện, nhưng một prompt view lọc/compact chúng trước khi gửi.
+**Diagnostics must begin by inspecting the actual prompt sent to the model**, not just database rows. A repository may store full events while a prompt view filters or compacts them before sending.
 
-### 2.1. Ví dụ lỗi provider thường gặp
+### 2.1. Common Provider Error Examples
 
-Thông báo phụ thuộc nhà cung cấp và phiên bản, có thể có nghĩa tương tự:
+Messages vary by provider and version, often conveying:
 
 ~~~text
 HTTP 400 / invalid request
@@ -80,75 +80,75 @@ for each tool_call_id
 Invalid role sequence / orphan tool result
 ~~~
 
-Các dòng trên chỉ là **diễn giải các nhóm lỗi thường gặp**, không phải chuỗi thông báo bảo đảm nguyên văn từ một provider. Khi triage, kiểm tra HTTP status/error category, số message/role và ID tương quan trước khi giả định model “không hỗ trợ tool”.
+These lines are **paraphrases of common error categories**, not guaranteed verbatim messages from any single provider. When triaging, check HTTP status/error category, message count/roles, and correlation IDs before assuming the model “doesn't support tools”.
 
-### 2.2. Lỗi business logic khác lỗi chuỗi thông điệp
+### 2.2. Business Logic Errors vs. Message Chain Errors
 
-Nếu tool thực thi và trả `{"status":"not_found"}` với cấu trúc result hợp lệ, đây là kết quả nghiệp vụ cần model xử lý. Nếu tool ném exception trước khi framework có result, đó là **lỗi execution**, có thể dẫn tới một tool call chưa được kết thúc tùy cách ứng dụng xử lý. Nếu result đã lưu nhưng ID bị đổi trong quá trình serialize, đó là **lỗi message integrity**.
+If a tool executes and returns `{"status":"not_found"}` with valid result structure, that is a business result for the model to handle. If the tool throws before the framework obtains a result, that is an **execution error**, which may leave an unclosed tool call depending on app handling. If the result was saved yet its ID changed during serialization, that is a **message integrity bug**.
 
-Không “sửa” một lỗi tool message bằng cách tắt mọi kiểm tra quyền hoặc chuyển `TOOL` thành `USER` để provider chấp nhận prompt. Làm như vậy vừa sai ngữ nghĩa vừa có nguy cơ nâng dữ liệu công cụ thành nội dung điều khiển mô hình.
+Never “fix” a broken tool message by disabling permission checks or converting `TOOL` into `USER` just so the provider accepts the prompt. That breaks semantics and risks elevating tool output into user/control instructions.
 
-## 3. Luồng tool calling đúng trong Spring AI
+## 3. Correct Tool Calling Flow in Spring AI
 
 ~~~mermaid
 sequenceDiagram
     autonumber
-    actor U as Người học
+    actor U as Learner
     participant C as ChatClient
     participant A as ToolCallingAdvisor
     participant M as ChatModel
     participant T as ToolCallback
-    U->>C: Câu hỏi
+    U->>C: Question
     C->>A: Request + history
     A->>M: USER + tool definitions
     M-->>A: ASSISTANT tool_call(id=a)
-    A->>T: Thực thi getCourseProgress(args)
+    A->>T: Execute getCourseProgress(args)
     T-->>A: Tool result(id=a)
     A->>M: USER, ASSISTANT call(a), TOOL result(a)
     M-->>A: ASSISTANT final answer
     A-->>C: Final response
-    C-->>U: Câu trả lời
+    C-->>U: Answer
 ~~~
 
-`ToolCallingAdvisor` quản lý một vòng model → tool → model. Mỗi lần model đưa ra tool call, tầng ứng dụng/tool manager thực hiện `ToolCallback` và chuyển kết quả trở lại model. **LLM không tự gọi API của tool trực tiếp**: đó là phần trách nhiệm của application Spring AI.
+`ToolCallingAdvisor` orchestrates a model → tool → model loop. Whenever the model emits a tool call, the application/tool manager executes `ToolCallback` and returns the result to the model. **The LLM never calls tool APIs directly**: that is the Spring AI application's responsibility.
 
-Trong đường mặc định của Spring AI 2.1, `ToolCallingAdvisor` duy trì intermediate conversation history **bên trong vòng lặp của lượt hiện tại**. Memory Advisor ở bên ngoài chỉ thấy kết quả cuối, không phải mọi bước.
+On Spring AI 2.1's default path, `ToolCallingAdvisor` maintains intermediate conversation history **internally within the current turn's loop**. An outer Memory Advisor sees only the final outcome, not every intermediate step.
 
-### 3.1. Cấu trúc message tối thiểu
+### 3.1. Minimal Message Structure
 
-| Java type | `MessageType` | Nội dung cần bảo toàn |
+| Java type | `MessageType` | What must be preserved |
 | --- | --- | --- |
-| `UserMessage` | `USER` | Lời user và media/metadata theo phạm vi |
-| `AssistantMessage` có `toolCalls` | `ASSISTANT` | `tool_call.id`, `type`, `name`, `arguments` |
-| `ToolResponseMessage` | `TOOL` | ID liên kết với call, tên tool, result |
-| `AssistantMessage` final | `ASSISTANT` | Lời giải cuối cùng hoặc trạng thái được thiết kế |
+| `UserMessage` | `USER` | User text and scoped media/metadata |
+| `AssistantMessage` with `toolCalls` | `ASSISTANT` | `tool_call.id`, `type`, `name`, `arguments` |
+| `ToolResponseMessage` | `TOOL` | Linked call ID, tool name, result |
+| `AssistantMessage` final | `ASSISTANT` | Final explanation or designed state |
 
-**Không bắt buộc một tool call phải có text assistant.** Một `AssistantMessage` chỉ có tool calls và `getText()` null/rỗng vẫn là message có ý nghĩa và **không được drop chỉ vì không có text**.
+**A tool-calling message need not carry assistant text.** An `AssistantMessage` holding only tool calls with null/empty `getText()` is still meaningful and **must never be dropped merely for lacking text**.
 
-### 3.2. Một lượt có nhiều tool calls
+### 3.2. Multiple Tool Calls in One Turn
 
 ~~~text
-USER "Tìm tiến độ và lịch học"
+USER "Find progress and study schedule"
 ASSISTANT tool_calls:
     id=a, name=getCourseProgress
     id=b, name=getStudySchedule
 TOOL results:
     id=a, name=getCourseProgress
     id=b, name=getStudySchedule
-ASSISTANT final "Bạn hoàn thành 7/10 bài. Lịch học tiếp..."
+ASSISTANT final "You completed 7/10 lessons. Next schedule..."
 ~~~
 
-`name` không đủ để tương quan vì một tool có thể được gọi nhiều lần với tham số khác nhau. Khi provider có ID, **dùng ID của tool call làm khóa tương quan**. Nếu provider không trả ID, cần contract riêng và kiểm tra với implementation thực tế; không tự bịa ID lúc replay mà không cập nhật toàn bộ chuỗi theo chính sách đã kiểm chứng.
+`name` alone is insufficient for correlation because one tool can be called multiple times with different arguments. When the provider supplies IDs, **use the tool-call ID as the correlation key**. If a provider omits IDs, define an explicit contract and test the real implementation; never invent IDs during replay without updating the entire chain under a verified policy.
 
-## 4. Vai trò của MessageChatMemoryAdvisor và ToolCallingAdvisor
+## 4. Roles of MessageChatMemoryAdvisor and ToolCallingAdvisor
 
-Đây là nguồn nhầm lẫn lớn khi debug. Trong Spring AI 2.1:
+This is a major source of confusion during debugging. In Spring AI 2.1:
 
-- `MessageChatMemoryAdvisor` mặc định có order tương đương `Ordered.HIGHEST_PRECEDENCE + 200`.
-- `ToolCallingAdvisor` mặc định ở `HIGHEST_PRECEDENCE + 300`.
-- Order số nhỏ chạy **ngoài**; order số lớn nằm **bên trong** vòng tool.
-- Với cấu hình mặc định, Memory Advisor đọc history một lần và lưu `USER`/`ASSISTANT final` sau vòng tool.
-- `ToolCallingAdvisor` tự giữ các bước `ASSISTANT tool_call → TOOL result` trong lượt để model tiếp tục có đủ context.
+- `MessageChatMemoryAdvisor` defaults to order `Ordered.HIGHEST_PRECEDENCE + 200`.
+- `ToolCallingAdvisor` defaults to `HIGHEST_PRECEDENCE + 300`.
+- Lower order numbers wrap **outside**; higher order numbers sit **inside** the tool loop.
+- By default, the Memory Advisor reads history once and writes `USER`/`ASSISTANT final` after the tool loop finishes.
+- `ToolCallingAdvisor` retains `ASSISTANT tool_call → TOOL result` internally within the turn so the model keeps context across rounds.
 
 ~~~mermaid
 flowchart TD
@@ -159,32 +159,32 @@ flowchart TD
     TOOL["ToolCallback"]
     STORE[("ChatMemoryRepository")]
     CLIENT --> OUTER
-    OUTER -->|Đọc history đầu lượt| STORE
+    OUTER -->|Reads history at start of turn| STORE
     OUTER --> LOOP
     LOOP --> MODEL
     MODEL -->|Tool call| LOOP
     LOOP --> TOOL
     TOOL -->|Tool result| LOOP
-    LOOP -->|Lượt model kế tiếp| MODEL
+    LOOP -->|Next model round| MODEL
     LOOP -->|Final answer| OUTER
-    OUTER -->|Lưu USER + final ASSISTANT| STORE
+    OUTER -->|Saves USER + final ASSISTANT| STORE
 ~~~
 
-### 4.1. Mặc định không lưu intermediate có phải bug?
+### 4.1. Is Omitting Intermediates by Default a Bug?
 
-**Không nhất thiết.** Đường mặc định được thiết kế tương thích với nhiều backend `ChatMemoryRepository` chỉ hỗ trợ message user/assistant đơn giản. Miễn `ToolCallingAdvisor` chuyển đúng tool results trong **lượt đang chạy**, model vẫn có thể sử dụng công cụ thành công.
+**Not necessarily.** The default path is designed for compatibility with `ChatMemoryRepository` backends that support only simple user/assistant messages. As long as `ToolCallingAdvisor` forwards tool results within the **active turn**, the model uses tools successfully.
 
-**Mất chức năng** xảy ra khi yêu cầu nghiệp vụ là:
+**Missing functionality** occurs when business requirements demand:
 
-- Audit chính xác công cụ đã được gọi ở lượt trước.
-- Tiếp tục workflow bị tạm dừng chờ confirmation.
-- Đọc kết quả tool cũ để tránh gọi lại một hành động có phí.
-- Debug từng bước tool sau restart.
-- Cung cấp full tool transcript cho model ở những lượt tiếp theo.
+- Auditing exact tools called in previous turns.
+- Resuming a workflow paused awaiting confirmation.
+- Reading prior tool outputs to avoid re-invoking expensive actions.
+- Debugging tool steps across restarts.
+- Providing the full tool transcript to the model on subsequent turns.
 
-Trong những trường hợp ấy, mặc định chỉ lưu final message không đáp ứng yêu cầu và cần thay kiến trúc lưu/session, **không đơn giản tăng `maxMessages`**.
+In those cases, saving only the final message falls short and requires changing storage/session architecture—**not simply increasing `maxMessages`**.
 
-### 4.2. Cấu hình mặc định an toàn cho ChatMemory cũ
+### 4.2. Safe Default Configuration for Legacy ChatMemory
 
 ~~~java
 import org.springframework.ai.chat.client.ChatClient;
@@ -199,15 +199,15 @@ ChatClient chatClient = ChatClient.builder(chatModel)
         .build();
 ~~~
 
-`chatModel` và `chatMemory` đã được tạo bởi ứng dụng. `ChatClient` tự đăng ký một `ToolCallingAdvisor` trong phiên bản Spring AI 2.1 khi không bị tắt bằng cấu hình. **Không tự thêm advisor thứ hai** nếu không có lý do và cơ chế đăng ký rõ ràng.
+`chatModel` and `chatMemory` are application-configured beans. `ChatClient` auto-registers one `ToolCallingAdvisor` in Spring AI 2.1 unless disabled by config. **Never manually register a second tool advisor** without clear intent and registration control.
 
-Mỗi lời gọi sử dụng memory cần truyền ID có quyền:
+Every call using memory must pass an authorized ID:
 
 ~~~java
 import org.springframework.ai.chat.client.advisor.api.MemoryAdvisor;
 
 String answer = chatClient.prompt()
-        .user("Kiểm tra tiến độ khóa Spring AI")
+        .user("Check Spring AI course progress")
         .advisors(spec -> spec.param(
                 MemoryAdvisor.CONVERSATION_ID,
                 verifiedConversationId))
@@ -215,135 +215,135 @@ String answer = chatClient.prompt()
         .content();
 ~~~
 
-`verifiedConversationId` là khóa đã được backend kiểm tra owner/tenant, không phải ID mà người dùng được tự do chọn để truy cập history của người khác.
+`verifiedConversationId` is a key checked by the backend for owner/tenant access—never an arbitrary ID a user chooses to read someone else's history.
 
-## 5. Repository không hỗ trợ tool messages: dữ liệu biến mất ở bước lưu
+## 5. Repositories Without Tool-Message Support: Data Vanishes on Save
 
-Mọi `ChatMemoryRepository` cùng interface nhưng không cùng khả năng tuần tự hóa.
+Every `ChatMemoryRepository` shares an interface, not identical serialization capabilities.
 
-Theo tài liệu Spring AI 2.1:
+Per Spring AI 2.1 documentation:
 
-| Repository | Lưu đầy đủ tool call và tool response? | Khuyến nghị |
+| Repository | Persists full tool calls and tool responses? | Recommendation |
 | --- | --- | --- |
-| `InMemoryChatMemoryRepository` | Được tài liệu liệt kê có hỗ trợ | Dùng test/demo; không bền qua restart |
-| `RedisChatMemoryRepository` | Được tài liệu liệt kê có hỗ trợ | Kiểm thử format, TTL, phiên bản |
-| `Neo4jChatMemoryRepository` | Được tài liệu liệt kê có hỗ trợ | Kiểm thử mapping/provider parts |
-| `JdbcChatMemoryRepository` | **Không**; lọc tool messages khi save | Chỉ dùng ngoài tool loop hoặc chuyển Session Memory/JDBC |
-| `MongoChatMemoryRepository` | **Không**; lọc tương tự | Không kỳ vọng round-trip tool history |
-| `CassandraChatMemoryRepository` | **Không** theo tài liệu | Không đặt memory trong tool loop nếu cần tool transcript |
-| Repository tự viết | Phải tự chứng minh | Round-trip tất cả role, parts, metadata |
+| `InMemoryChatMemoryRepository` | Listed as supported in docs | Tests/demos only; does not survive restarts |
+| `RedisChatMemoryRepository` | Listed as supported in docs | Test format, TTL, version |
+| `Neo4jChatMemoryRepository` | Listed as supported in docs | Test mapping/provider parts |
+| `JdbcChatMemoryRepository` | **No**; filters tool messages on save | Use outside tool loop only or move to Session Memory/JDBC |
+| `MongoChatMemoryRepository` | **No**; filters similarly | Do not expect tool history round-trips |
+| `CassandraChatMemoryRepository` | **No** per docs | Do not place inside tool loop if tool transcript is needed |
+| Custom repository | Must prove via tests | Round-trip all roles, parts, metadata |
 
-Đặc biệt với JDBC/Mongo/Cassandra, `AssistantMessage` chứa tool calls và `ToolResponseMessage` có thể bị **lọc âm thầm** khi lưu. Vì vậy:
+Specifically with JDBC/Mongo/Cassandra, `AssistantMessage`s containing tool calls and `ToolResponseMessage`s can be **silently filtered out** on save. Thus:
 
 ~~~text
-Trước repository.saveAll:
+Before repository.saveAll:
   USER
   ASSISTANT [tool_call id=a]
   TOOL      [result id=a]
   ASSISTANT [final answer]
 
-Sau repository.findByConversationId (JDBC/Mongo/Cassandra):
+After repository.findByConversationId (JDBC/Mongo/Cassandra):
   USER
   ASSISTANT [final answer]
 ~~~
 
-Điều này không tạo orphan tool result, vì **cả call và result đều bị bỏ**, nhưng làm mất khả năng replay/audit. Nếu pipeline dùng serializer tùy chỉnh chỉ lọc một bên, mới sinh ra chuỗi **không hợp lệ**.
+This does not produce an orphaned tool result because **both call and result were dropped**, yet it loses replay/audit capability. Only if a custom pipeline/serializer filters one side does an **invalid** sequence arise.
 
-### 5.1. Đừng cho rằng save thành công nghĩa là dữ liệu trọn vẹn
+### 5.1. Do Not Assume Save Success Means Complete Data
 
-Một lệnh `chatMemory.add(id, messages)` hoặc `repository.saveAll(id, messages)` không phải bằng chứng mọi subtype đã được giữ. Cần **đọc lại chính backend** và kiểm tra số message theo role/tool link.
+`chatMemory.add(id, messages)` or `repository.saveAll(id, messages)` succeeding does not prove every message subtype was retained. **Read back from the actual backend** and check counts by role and tool link.
 
-Trong JDBC, `sequence_id` đảm bảo thứ tự của những message **được giữ**, không thể giúp khôi phục các tool messages đã bị lọc.
+In JDBC, `sequence_id` preserves ordering among messages **that were kept**; it cannot recover tool messages that were filtered out.
 
-### 5.2. Thử nhanh mà không gọi LLM
+### 5.2. Quick Check Without Calling an LLM
 
-Tạo một chuỗi `Message` có `UserMessage`, `AssistantMessage` tool-call, `ToolResponseMessage` và final assistant. Lưu bằng repository mục tiêu, sau đó gọi `findByConversationId` hoặc `ChatMemory.get(id)` và kiểm tra:
+Build a `Message` list containing `UserMessage`, a tool-call `AssistantMessage`, `ToolResponseMessage`, and a final assistant message. Save via the target repository, then call `findByConversationId` or `ChatMemory.get(id)` and verify:
 
-- Số message có giữ đủ không?
-- Có `ASSISTANT` với `getToolCalls()` không?
-- Có `TOOL` với ID khớp không?
-- Có mất metadata hoặc thay text không?
-- Có thay đổi thứ tự do window eviction không?
+- Did all messages survive?
+- Is there an `ASSISTANT` with `getToolCalls()`?
+- Is there a `TOOL` message with matching IDs?
+- Was any metadata lost or text altered?
+- Did window eviction alter ordering?
 
-**Cần phân biệt test repository trực tiếp với test qua `MessageWindowChatMemory`** vì window có thể loại bớt message; nếu không tách ra sẽ nhầm lỗi eviction với lỗi serializer.
+**Separate direct repository tests from `MessageWindowChatMemory` tests** because windowing can evict messages; mixing them conflates eviction with serializer drops.
 
-## 6. Thất lạc khi cắt history, compaction hoặc lọc loại message
+## 6. Losses During History Trimming, Compaction, or Message Filtering
 
-Một kho lưu tool messages đầy đủ vẫn có thể tạo **prompt view lỗi** nếu cắt giữa một lượt.
+Even a repository storing complete tool messages can emit a **broken prompt view** if trimmed mid-turn.
 
 ~~~text
-Toàn bộ log:
+Full log:
   U1 -> A(call a) -> TOOL(result a) -> A(final)
   U2 -> A(final)
 
-View sai do cắt theo "4 message gần nhất":
+Broken view from taking "last 4 messages":
   TOOL(result a) -> A(final) -> U2 -> A(final)
 ~~~
 
-View bắt đầu ở `TOOL result` mồ côi. Nếu cố giữ assistant call nhưng filter xóa mọi `MessageType.TOOL`, lại tạo call không có result.
+The view starts with an orphaned `TOOL result`. Conversely, keeping the assistant call while a filter strips all `MessageType.TOOL` messages leaves an unanswered call.
 
-### 6.1. Quy tắc cắt hợp lý
+### 6.1. Sound Trimming Rules
 
-- Cắt theo **ranh giới lượt**, không cắt tùy ý ở phần giữa cặp call/result.
-- Nếu một lượt dài hơn giới hạn context, cần **tóm tắt một lượt đã hoàn tất** hoặc bỏ cả lượt, không chỉ giữ tool result.
-- Giữ một map các ID call chưa có result; không coi số lượng call bằng số lượng result là đủ.
-- Giữ metadata nguồn và sự khác biệt giữa result thành công, result lỗi và result chưa có.
-- Không nâng một đoạn summary từ tool thành `SystemMessage` có ưu tiên cao.
+- Trim on **turn boundaries**, never slicing between a call and its result.
+- If one turn exceeds the context limit, **summarize a completed turn** or drop the whole turn rather than leaving just the tool result.
+- Track a map of call IDs awaiting results; simply checking `callCount == resultCount` is insufficient.
+- Preserve source metadata and distinguish successful results, error results, and missing results.
+- Never elevate a tool summary into a high-privilege `SystemMessage`.
 
-`MessageWindowChatMemory` và Session Memory có chính sách cửa sổ/compaction theo lượt ở những phiên bản hỗ trợ; khi tự tạo `ChatMemory` hoặc dùng `subList(...)` thủ công, phải triển khai invariant này.
+`MessageWindowChatMemory` and Session Memory implement turn-aware windowing/compaction in supporting versions; if building a custom `ChatMemory` or slicing with `subList(...)`, enforce this invariant yourself.
 
-### 6.2. Vì sao topK vector/RAG không sửa được?
+### 6.2. Why Vector/RAG topK Cannot Fix This
 
-`VectorStoreChatMemoryAdvisor` truy hồi văn bản tương tự và đưa nội dung vào prompt, chủ yếu như ngữ cảnh trong system text. Nó **không** đảm bảo dựng lại vai trò `ASSISTANT tool_call` hoặc `TOOL result` với ID chính xác.
+`VectorStoreChatMemoryAdvisor` retrieves similar text and injects it into the prompt, mostly as system context. It **does not** reconstruct `ASSISTANT tool_call` or `TOOL result` roles with exact correlation IDs.
 
-Vì vậy, **đừng dùng Vector Store như bản sao đầy đủ của transcript tool** chỉ vì nó tìm được đoạn “tool trả kết quả 7/10”. Bộ nhớ ngữ nghĩa và lịch sử công cụ là hai loại dữ liệu khác nhau; mỗi loại có chi phí, retention và phân quyền riêng.
+Therefore, **never treat Vector Store as a complete tool transcript** just because it recalls “tool returned 7/10”. Semantic memory and tool history are distinct data classes with different costs, retention, and permissions.
 
-### 6.3. Không tự giải quyết bằng cách tăng maxMessages
+### 6.3. Never Fix by Simply Raising maxMessages
 
-Nếu repository đã loại `TOOL` khi lưu, tăng `maxMessages(10)` lên `maxMessages(50)` chỉ giữ nhiều message được hỗ trợ hơn; **không thể lấy lại messages chưa từng được lưu**. Nếu lỗi là filter view cắt sai, việc tăng window có thể tình cờ che lỗi ở case nhỏ nhưng vẫn hỏng khi hội thoại dài.
+If the repository dropped `TOOL` on save, raising `maxMessages(10)` to `maxMessages(50)` only retains more supported messages; **it cannot resurrect messages never saved**. If the bug is a faulty view filter slicing mid-turn, widening the window only masks the bug on short chats and still breaks on longer conversations.
 
-## 7. Chẩn đoán theo luồng dữ liệu, không theo cảm giác
+## 7. Diagnose by Data Flow, Not Hunches
 
-Một quy trình kiểm tra hữu ích:
+A practical investigation flow:
 
 ~~~mermaid
 flowchart TD
-    ERR["Model/provider báo lỗi tool messages"]
-    A["Kiểm tra conversation ID + ACL"]
-    P["Lấy trace cấu trúc prompt được phép"]
-    DEC{"Thiếu pair trong prompt?"}
-    NO["Xem tool execution/provider khác"]
-    S["So sánh trước và sau repository"]
-    REPO{"Mất khi lưu?"}
-    B["Đổi repository/Session Memory"]
-    ADV["Kiểm tra Advisor order, loop, filter"]
-    CUT["Kiểm tra window/stream/confirmation"]
-    FIX["Đặt test round-trip + contract"]
+    ERR["Model/provider reports tool-message error"]
+    A["Verify conversation ID + ACL"]
+    P["Inspect authorized prompt structure trace"]
+    DEC{"Pair missing in prompt?"}
+    NO["Check tool execution / other provider issues"]
+    S["Compare before vs. after repository"]
+    REPO{"Lost on save?"}
+    B["Switch repository / Session Memory"]
+    ADV["Check Advisor order, loop, filters"]
+    CUT["Check window / stream / confirmation"]
+    FIX["Add round-trip + contract tests"]
     ERR --> A --> P --> DEC
-    DEC -->|Không| NO
-    DEC -->|Có| S --> REPO
-    REPO -->|Có| B --> FIX
-    REPO -->|Không| ADV --> CUT --> FIX
+    DEC -->|No| NO
+    DEC -->|Yes| S --> REPO
+    REPO -->|Yes| B --> FIX
+    REPO -->|No| ADV --> CUT --> FIX
 ~~~
 
-Thứ tự đọc evidence:
+Evidence collection order:
 
-1. **Request đang bị lỗi là lượt nào?** Có tool calls ở cùng lượt hay chỉ replay history cũ?
-2. **Lỗi đến từ đâu?** HTTP provider validation, tool callback exception, ChatMemoryRepository hay ứng dụng?
-3. **Input prompt thật** có `ASSISTANT call`/`TOOL result` đúng thứ tự không?
-4. **Memory snapshot trước request** có đúng pair không?
-5. **Dữ liệu ngay trước khi lưu** có pair không?
-6. **Dữ liệu sau khi đọc lại từ repository** có pair không?
-7. **Advisor order** và internal history có đúng mô hình mong muốn không?
-8. **Filter/compaction/window** có bỏ một bên?
-9. **Stream/confirmation/retry** có tạo incomplete turn không?
-10. **Thao tác đồng thời** có ghi đè history snapshot bằng `saveAll` cũ không?
+1. **Which turn failed?** Did tool calls happen in the current turn or during replay of old history?
+2. **Where did the error originate?** HTTP provider validation, tool callback exception, `ChatMemoryRepository`, or app code?
+3. **Does the real input prompt** contain `ASSISTANT call`/`TOOL result` in valid order?
+4. **Did the pre-request memory snapshot** contain intact pairs?
+5. **Did data right before save** contain intact pairs?
+6. **Did data read back from the repository** contain intact pairs?
+7. **Do Advisor order** and internal history match the intended model?
+8. **Did filters/compaction/windowing** strip one half?
+9. **Did streaming/confirmation/retries** produce an incomplete turn?
+10. **Did concurrent requests** overwrite the snapshot with a stale `saveAll`?
 
-**Không log nguyên tool arguments/results hoặc toàn bộ prompt production** để điều tra. Nên log tối thiểu số message, role, ID đã làm mờ, số call/result, trạng thái kết thúc, order và loại lỗi, có phân quyền truy cập trace.
+**Never log raw tool arguments/results or full production prompts** to investigate. Log minimal counts, roles, masked IDs, call/result counts, terminal states, Advisor orders, and error categories behind proper trace ACLs.
 
-## 8. Java: kiểm tra cấu trúc history không tiết lộ nội dung
+## 8. Java: Inspecting History Structure Without Exposing Content
 
-Một chẩn đoán nên **đếm cấu trúc**, không phải in toàn bộ message.
+Diagnostics should **count structure**, not print entire messages.
 
 ~~~java
 import java.util.List;
@@ -384,7 +384,7 @@ public final class ToolTranscriptDiagnostics {
 }
 ~~~
 
-Ví dụ output có thể cho thấy:
+Sample output:
 
 ~~~text
 index=0 role=USER callCount=0 resultCount=0
@@ -393,9 +393,9 @@ index=2 role=TOOL callCount=0 resultCount=1
 index=3 role=ASSISTANT callCount=0 resultCount=0
 ~~~
 
-Một call đang thiếu result. Nhưng đừng chỉ kết luận bằng count: nếu số call/result đều bằng 2 mà ID khác nhau thì history vẫn sai.
+One call lacks its result. Still, never rely on counts alone: if both counts equal 2 yet IDs differ, history is still invalid.
 
-### 8.1. Đọc memory sau khi đã xác thực quyền
+### 8.1. Reading Memory After Authorization Verification
 
 ~~~java
 import java.util.List;
@@ -429,7 +429,7 @@ public final class MemoryInspectionService {
     }
 }
 
-// Interfaces/records do ứng dụng định nghĩa:
+// Application-defined interfaces/records:
 record AuthenticatedActor(
         String tenantId, String userId) {
 }
@@ -441,22 +441,22 @@ interface ConversationAccessService {
 }
 ~~~
 
-`MemoryInspectionService` minh họa **một lớp chẩn đoán của ứng dụng**. Nó không tự lấy được prompt của từng iteration trong `ToolCallingAdvisor`; để xem prompt đó cần observability/hook có quyền và được làm mờ. Nếu chỉ đọc `memory.get(...)` ở đường mặc định, bạn sẽ thấy user/final assistant chứ không thấy các intermediate messages theo thiết kế.
+`MemoryInspectionService` illustrates an **application diagnostic class**. It cannot directly capture prompts inside each iteration of `ToolCallingAdvisor`; inspecting those requires authorized, redacted observability/hooks. Reading `memory.get(...)` on the default path shows user/final assistant without intermediate messages by design.
 
-### 8.2. Bốn ranh giới cần đo riêng
+### 8.2. Four Boundaries to Measure Separately
 
-| Ranh giới | Câu hỏi kiểm tra |
+| Boundary | Verification question |
 | --- | --- |
-| Model response đầu tiên | Model có yêu cầu tool với ID, name, arguments không? |
-| Tool manager | Tool đã được gọi? Có result ID, trạng thái lỗi hay returnDirect? |
-| Prompt model iteration tiếp theo | Tool request và result có cùng hiện diện, đúng thứ tự? |
-| Storage / prompt view lượt kế tiếp | Repository giữ gì? View có cắt mất một nửa không? |
+| First model response | Did the model request tools with ID, name, and arguments? |
+| Tool manager | Was the tool invoked? Did it produce a result ID, error state, or `returnDirect`? |
+| Next-iteration model prompt | Are tool request and result both present in the right order? |
+| Storage / next-turn prompt view | What did the repository retain? Did the view slice off one half? |
 
-Nếu lỗi xuất hiện **ngay trong cùng một lượt**, thường nên xem tool loop hoặc custom Advisor trước khi đổ lỗi cho `ChatMemoryRepository`, vì default ToolCallingAdvisor đã quản lý intermediate history nội bộ trong lượt đó.
+If the error occurs **within the same turn**, inspect the tool loop or custom Advisors before blaming `ChatMemoryRepository`, since default `ToolCallingAdvisor` manages intermediate history internally for that turn.
 
-## 9. Java: validator phát hiện tool call/result không khớp
+## 9. Java: Validator Detecting Mismatched Tool Calls/Results
 
-Một validator cấp transcript giúp phát hiện dữ liệu sai **trước khi** đưa lại cho model. Mẫu sau yêu cầu tool call ID không rỗng, một result cho mỗi ID, name khớp, response đến sau call; đây là **chính sách strict cho transcript hoàn tất**.
+A transcript-level validator catches malformed sequences **before** sending them back to the model. The example below requires non-blank tool call IDs, one result per ID, matching names, and responses arriving after calls; this is a **strict policy for completed transcripts**.
 
 ~~~java
 import java.util.HashMap;
@@ -550,30 +550,30 @@ public final class ToolTranscriptValidator {
 }
 ~~~
 
-### 9.1. Giới hạn của validator mẫu
+### 9.1. Limitations of the Sample Validator
 
-- Phù hợp transcript **hoàn tất** với tool call/result dạng legacy text view và ID hợp lệ.
-- Một lời gọi đang **tạm dừng chờ approval** có pending call là trạng thái chờ, không nên chạy validator strict như thể đã hoàn tất.
-- Một số provider có thể không cung cấp ID theo cùng cách; lúc đó cần policy đối chiếu riêng, không tự đặt ID ngẫu nhiên khi khôi phục.
-- `ToolResponseMessage.getResponses()` là text-oriented legacy view; với rich `ToolResultPart`, media, `isError` hoặc `OpaquePayload`, cần kiểm tra `getParts()/getResults()` và codec part-level.
-- Validator không kiểm tra quyền gọi tool, không chứng minh tool thực thi thành công, không kiểm soát side effect.
-- Cần test thứ tự và tính đầy đủ của **phần history thực sự được gửi cho model**, không chỉ data ở storage.
+- Fits **completed** transcripts using the legacy text-oriented tool call/result view with valid IDs.
+- A call **paused awaiting approval** legitimately has a pending call; do not run a strict completion validator against it as if it were finished.
+- Some providers may not issue IDs in the same way; use a dedicated correlation policy rather than fabricating random IDs on recovery.
+- `ToolResponseMessage.getResponses()` is a text-oriented legacy view; for rich `ToolResultPart`, media, `isError`, or `OpaquePayload`, inspect `getParts()/getResults()` and part-level codecs.
+- The validator checks neither tool authorization, execution success, nor side effects.
+- Test ordering and completeness of the **actual history slice sent to the model**, not only raw storage.
 
-### 9.2. Đừng sửa transcript bị hỏng bằng cách bịa result
+### 9.2. Never Patch a Broken Transcript by Fabricating Results
 
-Đoạn mã sau là một ví dụ **không an toàn**:
+An **unsafe** example:
 
 ~~~java
-// KHÔNG KHUYẾN NGHỊ:
-// Nếu thiếu result, tự thêm ToolResponseMessage("success")
-// để provider ngừng báo lỗi.
+// NOT RECOMMENDED:
+// If a result is missing, fabricate ToolResponseMessage("success")
+// so the provider stops throwing errors.
 ~~~
 
-Một result giả “thành công” có thể khiến model tin rằng đã cập nhật tài khoản, gửi email hoặc xóa file khi không có chứng cứ. Biện pháp phục hồi hợp lý hơn là cách ly lượt không hoàn chỉnh hoặc ghi trạng thái “không có kết quả được lưu” một cách **tường minh và có nguồn**, không tự tạo số liệu nghiệp vụ.
+A fake “success” result convinces the model that accounts were updated, emails sent, or files deleted with zero evidence. Proper recovery isolates incomplete turns or records an **explicit, sourced** “no result recorded” status rather than inventing business outcomes.
 
-## 10. Kiểm thử validator bằng JUnit 5
+## 10. Testing the Validator With JUnit 5
 
-Các test không gọi provider và không phụ thuộc embedding. Đầu tiên tạo transcript nhỏ có hai tool calls.
+These tests make no provider calls and need no embeddings. First build a small transcript with two tool calls.
 
 ~~~java
 import java.util.List;
@@ -591,7 +591,7 @@ public final class ToolTranscriptFixtures {
     public static List<Message> validTurn() {
 
         return List.of(
-                new UserMessage("Kiểm tra tiến độ và lịch học"),
+                new UserMessage("Check progress and schedule"),
                 AssistantMessage.builder()
                         .toolCalls(List.of(
                                 new AssistantMessage.ToolCall(
@@ -615,13 +615,13 @@ public final class ToolTranscriptFixtures {
                                         "{\"next\":\"JDBC\"}")))
                         .build(),
                 new AssistantMessage(
-                        "Bạn đã hoàn thành 7/10 bài.")
+                        "You have completed 7/10 lessons.")
         );
     }
 }
 ~~~
 
-### 10.1. Test lượt hợp lệ
+### 10.1. Testing a Valid Turn
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
@@ -640,7 +640,7 @@ class ToolTranscriptValidatorValidTest {
 }
 ~~~
 
-### 10.2. Test thiếu một result
+### 10.2. Testing One Missing Result
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -659,7 +659,7 @@ class ToolTranscriptValidatorMissingResultTest {
     void rejectsOneOfTwoMissingResults() {
 
         List<Message> broken = List.of(
-                new UserMessage("Tìm hai nguồn"),
+                new UserMessage("Check two sources"),
                 AssistantMessage.builder()
                         .toolCalls(List.of(
                                 new AssistantMessage.ToolCall(
@@ -672,7 +672,7 @@ class ToolTranscriptValidatorMissingResultTest {
                                 new ToolResponseMessage.ToolResponse(
                                         "a", "first", "ok")))
                         .build(),
-                new AssistantMessage("Đã xong"));
+                new AssistantMessage("Done"));
 
         assertThrows(
                 IllegalStateException.class,
@@ -682,7 +682,7 @@ class ToolTranscriptValidatorMissingResultTest {
 }
 ~~~
 
-### 10.3. Test result mồ côi
+### 10.3. Testing an Orphaned Result
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -699,7 +699,7 @@ class ToolTranscriptValidatorOrphanTest {
     @Test
     void rejectsResultWithoutRequest() {
         List<Message> broken = List.of(
-                new UserMessage("Kiểm tra tiến độ"),
+                new UserMessage("Check progress"),
                 ToolResponseMessage.builder()
                         .responses(List.of(
                                 new ToolResponseMessage.ToolResponse(
@@ -716,13 +716,13 @@ class ToolTranscriptValidatorOrphanTest {
 }
 ~~~
 
-Nên bổ sung các test sai name, trùng ID, tool response trước request, gọi tool liên tiếp khi kết quả cũ còn pending, và two-turn transcript chỉ chứa user/final assistant. **Đừng chỉ test trường hợp dễ** mà không tái tạo được lỗi production.
+Add tests for mismatched names, duplicate IDs, tool response preceding its request, consecutive tool calls while prior results remain pending, and two-turn transcripts holding only user/final assistant. **Never test only the happy path** that fails to reproduce production issues.
 
-## 11. Cách cấu hình khi muốn lưu tool transcript đầy đủ
+## 11. Configuration When Full Tool Transcript Persistence Is Desired
 
-Nếu memory cần thấy các bước tool **trong vòng lặp** và repository hỗ trợ đầy đủ, đặt order sau `ToolCallingAdvisor`. Trong Spring AI 2.1, auto-registered ToolCallingAdvisor có thể tự xử lý internal history khi phát hiện một Memory Advisor bên trong loop; nếu xây tool advisor thủ công, phải đảm bảo không giữ **hai bản history** độc lập.
+If memory needs to observe tool steps **inside the loop** and the repository supports them fully, order the Memory Advisor after `ToolCallingAdvisor`. In Spring AI 2.1, the auto-registered `ToolCallingAdvisor` automatically adjusts internal history when it detects a Memory Advisor inside the loop; if configuring the tool advisor manually, ensure **two independent copies of history** are not kept.
 
-### 11.1. Memory Advisor bên trong tool loop
+### 11.1. Memory Advisor Inside the Tool Loop
 
 ~~~java
 import org.springframework.ai.chat.client.ChatClient;
@@ -742,15 +742,15 @@ ChatClient client = ChatClient.builder(chatModel)
         .build();
 ~~~
 
-Ở đây:
+Here:
 
-- `chatMemory` phải dùng repository tương thích, ví dụ InMemory/Redis/Neo4j như tài liệu liệt kê.
-- Chỉ có **một** đường quản lý history của tool loop; không thêm một custom Advisor thứ hai làm ghi trùng.
-- `ChatClient` quản lý một `ToolCallingAdvisor` tự đăng ký trừ khi bị tắt. Không tự đăng ký thêm rồi gây lỗi single-`ToolAdvisor`.
-- Ví dụ sử dụng `.order(...)` theo Javadoc `MessageChatMemoryAdvisor.Builder` 2.1; một số trang upgrade notes có minh họa tên method cũ. Cần đối chiếu BOM/Javadoc của phiên bản thực tế.
-- `advisorOrder` quyết định nơi Advisor chạy; nó không nâng cấp khả năng tuần tự hóa của repository.
+- `chatMemory` must use a compatible repository, such as InMemory/Redis/Neo4j per docs.
+- Keep **one** manager of tool-loop history; never add a second custom Advisor duplicating writes.
+- `ChatClient` manages one auto-registered `ToolCallingAdvisor` unless disabled. Do not manually register a duplicate triggering a single-`ToolAdvisor` error.
+- This example uses `.order(...)` per the 2.1 `MessageChatMemoryAdvisor.Builder` Javadoc; some upgrade notes show older method names. Check the Javadoc for your resolved BOM.
+- `advisorOrder` sets where the Advisor runs; it does not upgrade a repository's serialization capabilities.
 
-### 11.2. Khi tự cấu hình ToolCallingAdvisor
+### 11.2. When Manually Configuring ToolCallingAdvisor
 
 ~~~java
 import org.springframework.ai.chat.client.advisor.ToolCallingAdvisor;
@@ -761,29 +761,29 @@ ToolCallingAdvisor toolAdvisor =
                 .build();
 ~~~
 
-**Chỉ sử dụng trong cấu hình thay thế tool advisor mặc định**, không vô ý đăng ký thêm một bản song song. Lý do: khi Memory Advisor bên trong loop đã lưu/rebuild intermediate messages, `ToolCallingAdvisor` không nên tự gắn thêm toàn bộ internal history lần nữa.
+**Use this only when replacing the default tool advisor**, never accidentally registering a parallel duplicate. Rationale: once an in-loop Memory Advisor saves/rebuilds intermediate messages, `ToolCallingAdvisor` must not also append its own internal history on top.
 
-Ở các phiên bản mới, `DefaultChatClient` bảo đảm một `ToolAdvisor` trong chain; nếu bạn đăng ký trùng, có thể nhận lỗi cấu hình rõ ràng thay vì hai vòng chạy bí mật. Nên ưu tiên auto-registration mặc định khi không có nhu cầu đặc biệt.
+In recent versions, `DefaultChatClient` enforces a single `ToolAdvisor` in the chain; registering a duplicate yields an explicit config error rather than running two loops silently. Prefer default auto-registration unless you have special requirements.
 
-### 11.3. Vì sao không dùng JDBC ChatMemoryRepository cho trường hợp này?
+### 11.3. Why Not Use JDBC ChatMemoryRepository Here?
 
-Khi memory ở trong loop, từng iteration có thể gửi `ASSISTANT tool_call` và `TOOL result` đến repository. `JdbcChatMemoryRepository` cũ **lọc cả hai loại message**, nên lượt kế tiếp chỉ còn đoạn cuối, không đạt mục tiêu full transcript dù order đúng.
+With memory inside the loop, each iteration sends `ASSISTANT tool_call` and `TOOL result` to the repository. Legacy `JdbcChatMemoryRepository` **filters out both message types**, leaving only the final text on the next turn—missing the goal of a full transcript despite the right Advisor order.
 
-**Hướng thay thế JDBC đúng:** `Session Memory` với `JdbcSessionRepository`, hoặc một event store tự xây bảo đảm đủ role, ordered parts, metadata và link ID.
+**Proper JDBC alternative:** **Session Memory** with `JdbcSessionRepository`, or a custom event store preserving full roles, ordered parts, metadata, and link IDs.
 
-## 12. Session Memory: giải pháp cho log công cụ đầy đủ
+## 12. Session Memory: Solution for Full Tool Logs
 
-Spring AI 2.1 đưa vào **Session Memory** thay cho API ChatMemory cũ. Khác với snapshot message dạng phẳng, session quản lý **append-only event log** và một **prompt view** riêng. Việc compaction/cửa sổ thay đổi view chứ không xóa event log gốc ngay.
+Spring AI 2.1 introduces **Session Memory** replacing the legacy ChatMemory API. Unlike a flat message snapshot, a session maintains an **append-only event log** and a separate **prompt view**. Compaction/windowing updates the view without deleting the underlying event log immediately.
 
-Hai Advisor phối hợp:
+Two Advisors collaborate:
 
-| Thành phần | Vị trí mặc định | Vai trò |
+| Component | Default position | Role |
 | --- | --- | --- |
-| `SessionTurnAdvisor` | Ngoài vòng tool, order +200 | Quản lý cả lượt, xử lý trường hợp tool loop kết thúc đặc biệt và compaction |
-| `ToolCallingAdvisor` | Order +300 | Thực thi vòng model/tool |
-| `SessionMemoryAdvisor` | Trong vòng tool, order +1000 | Lấy prompt view và lưu tool call/results, model replies theo từng round |
+| `SessionTurnAdvisor` | Outside tool loop, order +200 | Manages the whole turn, special tool-loop exits, and compaction |
+| `ToolCallingAdvisor` | Order +300 | Executes the model/tool loop |
+| `SessionMemoryAdvisor` | Inside tool loop, order +1000 | Loads prompt view and saves tool calls/results and model replies per round |
 
-### 12.1. Cấu hình SessionAdvisors
+### 12.1. Configuring SessionAdvisors
 
 ~~~java
 import org.springframework.ai.chat.client.ChatClient;
@@ -798,62 +798,62 @@ ChatClient client = ChatClient.builder(chatModel)
         .build();
 
 String answer = client.prompt()
-        .user("Kiểm tra tiến độ Java")
+        .user("Check Java progress")
         .advisors(
                 SessionAdvisors.session(verifiedSessionId))
         .call()
         .content();
 ~~~
 
-`sessionService` được cấu hình bằng InMemorySessionRepository cho test hoặc JdbcSessionRepository cho production, tùy nhu cầu và các starter Spring AI phù hợp. Đoạn trên minh họa API 2.1; cần bảo đảm imports bằng BOM thực tế khi triển khai. Có thể thay lời gọi `SessionAdvisors.session(...)` bằng context key `SessionMemoryAdvisor.SESSION_ID_CONTEXT_KEY` tương ứng.
+`sessionService` is backed by `InMemorySessionRepository` for tests or `JdbcSessionRepository` for production, depending on requirements and Spring AI starters. This illustrates the 2.1 API; align imports with your BOM. You can also pass `SessionMemoryAdvisor.SESSION_ID_CONTEXT_KEY` instead of `SessionAdvisors.session(...)`.
 
-### 12.2. Session Memory còn phải xử lý prompt view bị hỏng
+### 12.2. Session Memory Still Must Handle Corrupted Prompt Views
 
-Theo tài liệu Session ChatClient Integration 2.1:
+Per Spring AI 2.1 Session ChatClient Integration docs:
 
-- **Cửa sổ theo lượt:** view không cắt giữa tool call và result của cùng lượt.
-- **Read guard:** phát hiện assistant tool call thiếu result hoặc tool result không có call; loại đoạn không nhất quán khỏi **prompt view** và cảnh báo nguyên nhân.
-- **Write side:** tool call và result phải được lưu như những message có cấu trúc trong log.
-- **Unanswered calls:** một lượt có thể tạm dừng chờ confirmation hoặc lỗi giữa chừng; SessionTurnAdvisor có cơ chế đánh dấu call thiếu result cho lượt tiếp theo.
-- **Concurrency:** tài liệu cảnh báo không chạy hai call đồng thời trên cùng session khi chúng có thể xen kẽ events; ứng dụng nên tuần tự hóa yêu cầu theo session.
+- **Turn-boundary windowing:** views never slice between a turn's tool call and its result.
+- **Read guard:** detects an assistant tool call missing its result or a tool result lacking its call; drops the inconsistent fragment from the **prompt view** and logs a warning.
+- **Write side:** tool calls and results must be saved as structured messages in the log.
+- **Unanswered calls:** a turn may pause awaiting confirmation or fail mid-way; `SessionTurnAdvisor` handles marking unanswered calls for the next turn.
+- **Concurrency:** docs warn against running two concurrent calls on the same session when they could interleave events; applications should serialize requests per session.
 
-**Read guard không chữa lại dữ liệu nguồn đã mất.** Nó giúp không gửi prompt sai cho model. Một công cụ đã thực thi nhưng result không được lưu vẫn cần investigation; không tự kết luận tool chưa từng chạy.
+**A read guard does not repair lost source data.** It simply prevents sending broken prompts to the model. A tool that executed without its result being saved still requires investigation; never assume the tool never ran.
 
-### 12.3. Khi migration không thể lấy lại lịch sử
+### 12.3. When Migration Cannot Recover History
 
-Nếu JDBC ChatMemoryRepository cũ đã lọc tool messages qua nhiều tháng, chuyển sang Session Memory **không thể khôi phục** những tool calls/results chưa từng được ghi. Migration phải xác định:
+If legacy `JdbcChatMemoryRepository` filtered out tool messages for months, switching to Session Memory **cannot resurrect** tool calls/results that were never persisted. Migration must distinguish:
 
-1. Dữ liệu nào còn đầy đủ.
-2. Những lượt có final text nhưng thiếu tool transcript chỉ còn là history rút gọn.
-3. Những lượt không hoàn tất phải có trạng thái rõ ràng.
-4. Các side effects đã xảy ra phải đối chiếu từ hệ thống nghiệp vụ hoặc audit log được phép.
-5. Lịch sử mới sau migration được ghi bằng Session Memory với schema và ID/ACL thích hợp.
+1. Which records remain complete.
+2. Turns with final text yet no tool transcript, retained as summarized history only.
+3. Incomplete turns requiring explicit status.
+4. Past side effects reconciled via business systems or authorized audit logs.
+5. New post-migration history recorded via Session Memory with proper schema, IDs, and ACLs.
 
-## 13. Streaming: fragment không phải tool call hoàn chỉnh
+## 13. Streaming: Fragments Are Not Complete Tool Calls
 
-Streaming làm lỗi “thiếu thông điệp trung gian” khó phát hiện hơn. Provider có thể phát từng mảnh arguments của tool call, ví dụ:
+Streaming makes “missing intermediate messages” harder to spot. Providers can stream tool call arguments piece by piece, for example:
 
 ~~~text
 Chunk 1: ToolCallPart PARTIAL, id=a, name=getProgress, args="{\"course"
 Chunk 2: ToolCallPart PARTIAL, id=a, name=getProgress, args="Id\":\"spring"
 Chunk 3: ToolCallPart PARTIAL, id=a, name=getProgress, args="-ai\"}"
-Chunk cuối: ToolCallPart COMPLETE, id=a, name=getProgress,
-            args="{\"courseId\":\"spring-ai\"}"
+Final chunk: ToolCallPart COMPLETE, id=a, name=getProgress,
+             args="{\"courseId\":\"spring-ai\"}"
 ~~~
 
-Từng fragment thường **chưa phải JSON hợp lệ** và **chưa được phép thực thi như một tool call độc lập**. Spring AI 2.1 có `ToolCallPart` và `StreamingParts`; partial tool call được nhận diện riêng, và các legacy view `AssistantMessage.getToolCalls()`/`hasToolCalls()` không coi nó là complete tool call.
+Individual fragments are usually **invalid JSON** and **must not execute as standalone tool calls**. Spring AI 2.1 provides `ToolCallPart` and `StreamingParts`; partial tool calls are distinguished explicitly, and legacy `AssistantMessage.getToolCalls()`/`hasToolCalls()` do not treat partials as complete calls.
 
-### 13.1. Vì sao chỉ nhìn stream().content() không đủ?
+### 13.1. Why Watching stream().content() Alone Is Insufficient
 
-`ChatClient.prompt().stream().content()` trả các **text deltas**. Tool-call argument fragments không nhất thiết mang text để hiển thị, nên không thể dùng số chunk text như số tool calls.
+`ChatClient.prompt().stream().content()` yields **text deltas**. Tool-call argument fragments carry no display text, so text chunk counts do not reflect tool calls.
 
-Khi cần quan sát loại part, hãy kiểm tra ở `.stream().chatResponse()` và các `Generation`/`MessagePart`; phân biệt phần partial và phần complete theo API đúng phiên bản.
+To inspect part types, examine `.stream().chatResponse()` and `Generation`/`MessagePart`s, separating partial from complete parts per your API version.
 
-**Không ghi từng arguments fragment vào ChatMemoryRepository như một `AssistantMessage` có tool call đã hoàn chỉnh.** Nếu stream bị hủy sau chunk 2, một bản ghi arguments JSON dở dang không nên được replay để thực thi tool.
+**Never write each argument fragment to ChatMemoryRepository as a complete tool-calling `AssistantMessage`.** If a stream cancels after chunk 2, a half-formed JSON call must never be replayed to invoke a tool.
 
-### 13.2. Lỗi do tự aggregate sai
+### 13.2. Bugs From Faulty Custom Aggregation
 
-Một pipeline tự xây có thể gây lỗi:
+A custom pipeline can fail like this:
 
 ~~~text
 Model emits partial call(a)
@@ -864,170 +864,170 @@ Model emits partial call(a)
   -> provider rejects prompt
 ~~~
 
-Spring AI 2.1 đã thay đổi cơ chế partial streaming để tránh một nhánh sai trước đây. Tài liệu upgrade notes nêu cấu hình `streamToolCallResponses(...)` đã **bị loại bỏ**, bởi việc stream intermediate tool-call response xuống downstream trước đây có thể làm Memory Advisor lưu request công cụ mà không nhận được tool response đi kèm.
+Spring AI 2.1 changed partial streaming mechanics to prevent an earlier failure mode. Upgrade notes report that `streamToolCallResponses(...)` was **removed** because streaming intermediate tool-call responses downstream previously risked Memory Advisors saving a tool request without its paired tool response.
 
-Không tái hiện phương pháp cũ bằng cách đăng ký một StreamAdvisor tự ghi partial chunks. Hãy quan sát progress phục vụ UI **riêng** với bản ghi transcript dùng để replay.
+Do not recreate that old behavior by writing a `StreamAdvisor` that persists partial chunks. Track UI progress **separately** from replayable transcript records.
 
-### 13.3. Test ba kết thúc
+### 13.3. Testing Three Outcomes
 
-| Kịch bản | Điều phải xác minh |
+| Scenario | What to verify |
 | --- | --- |
-| Model complete, tool có result | Chỉ lưu/replay complete tool call + result hợp lệ |
-| Model error sau partial arguments | Không biến partial thành complete tool call |
-| Subscriber cancel sau partial | Không ghi lời gọi chưa đủ vào history |
-| Tool đã chạy nhưng stream hủy trước final | Lưu trạng thái tool thật ở event log, không giả định rollback |
-| Retry sau lỗi | Không thực thi tool lần nữa nếu action cần idempotency |
+| Model completes, tool returns result | Only valid complete tool call + result saved/replayed |
+| Model errors after partial arguments | Partials never promoted to complete tool call |
+| Subscriber cancels after partials | Incomplete call never persisted to history |
+| Tool ran yet stream cancelled before final | Real tool state recorded in event log; never assume rollback |
+| Retry after error | Tool never re-executed if action requires idempotency |
 
-`StepVerifier.thenCancel()` kiểm tra cancellation ở Reactor, nhưng **không chứng minh provider hoặc tool ngoài process đã dừng**. Khi cần audit, kết hợp test Flux với event store và fake tool để kiểm tra state sau khi hủy.
+`StepVerifier.thenCancel()` tests Reactor cancellation, yet **does not prove an external provider or out-of-process tool stopped**. For audits, combine Flux tests with an event store and fake tools to check post-cancel state.
 
-## 14. Tool confirmation: dừng có chủ đích khác hỏng lịch sử
+## 14. Tool Confirmation: Intentional Pause vs. Corrupted History
 
-Một số tool không được tự động chạy ngay, ví dụ gửi email, xóa file hoặc thực hiện thanh toán. Spring AI 2.1 có chức năng **tool call confirmation**: vòng tool dừng để người dùng chấp nhận hoặc từ chối.
+Some tools must not run automatically—such as sending emails, deleting files, or processing payments. Spring AI 2.1 includes **tool call confirmation**: the tool loop pauses for user approval or denial.
 
 ~~~mermaid
 sequenceDiagram
-    participant U as Người dùng
+    participant U as User
     participant C as ChatClient
     participant M as Model
     participant T as Tool
-    U->>C: "Gửi báo cáo cho giáo viên"
+    U->>C: "Send report to teacher"
     C->>M: Prompt + tool definitions
     M-->>C: ASSISTANT call(id=a, sendReport)
-    C-->>U: Chờ xác nhận
-    Note over C: Chưa có ToolResponseMessage(a)
-    U->>C: Chấp thuận a
-    C->>T: Thực thi sendReport
+    C-->>U: Awaiting confirmation
+    Note over C: No ToolResponseMessage(a) yet
+    U->>C: Approve a
+    C->>T: Execute sendReport
     T-->>C: TOOL result(id=a)
-    C->>M: Tiếp tục với call+result
+    C->>M: Continue with call+result
     M-->>U: Final answer
 ~~~
 
-Một event log ở thời điểm “chờ xác nhận” có thể **cố ý chứa assistant tool call chưa được trả lời**. Nếu bạn chạy validator dành cho **transcript đã hoàn tất** lên trạng thái này, nó sẽ báo lỗi mặc dù workflow đang chờ hợp lệ.
+An event log “awaiting confirmation” can **intentionally hold an unanswered assistant tool call**. Running a strict **completed-transcript** validator on that state will throw even though the workflow is cleanly paused.
 
-### 14.1. Cần trạng thái rõ ràng
+### 14.1. Explicit Business States Are Required
 
-| Trạng thái nghiệp vụ | Lưu gì? | Có được đưa nguyên làm prompt hoàn chỉnh? |
+| Business state | What to store | Replay verbatim as completed prompt? |
 | --- | --- | --- |
-| `WAITING_CONFIRMATION` | Pending assistant call và identity của yêu cầu xác nhận | Chỉ theo protocol resume được thiết kế |
-| `APPROVED` | Quyết định và danh sách calls được phép chạy | Không coi là tool result nghiệp vụ |
-| `DENIED` | Kết quả từ chối theo hợp đồng | Phải phản ánh tool chưa chạy |
-| `TOOL_RUNNING` | Event dispatch/idempotency key | Không tạo result “success” giả |
-| `TOOL_COMPLETED` | Result thực, cùng ID | Có thể replay nếu full turn hợp lệ |
-| `TOOL_FAILED` | Error result hoặc trạng thái lỗi có cấu trúc | Không tự chuyển thành thành công |
-| `ABANDONED` | Call chưa được giải quyết, lý do và thời gian | Read guard/repair theo policy |
+| `WAITING_CONFIRMATION` | Pending assistant call and confirmation request identity | Only via the designed resume protocol |
+| `APPROVED` | Decision and approved call list | Do not treat as a business tool result |
+| `DENIED` | Rejection outcome per contract | Must reflect the tool did not execute |
+| `TOOL_RUNNING` | Dispatch event / idempotency key | Never fabricate a “success” result |
+| `TOOL_COMPLETED` | Real result with matching ID | Replayable if full turn is valid |
+| `TOOL_FAILED` | Error result or structured error state | Never convert silently to success |
+| `ABANDONED` | Unresolved call, reason, and timestamp | Handled by read guard / repair policy |
 
-**Không suy ra “thiếu result = tool chưa chạy”.** Một request có thể đã thực thi side effect rồi crash trước khi ghi result. Muốn biết thực tế, phải đối chiếu idempotency/event log/hệ thống đích.
+**Never equate “missing result = tool never ran”.** A request may have executed a side effect and crashed before writing the result. Check idempotency/event logs/target systems to know reality.
 
-### 14.2. Người dùng gửi câu hỏi mới khi vẫn đang chờ xác nhận
+### 14.2. User Sends a New Question While Confirmation Is Pending
 
-Theo tài liệu Session Memory 2.1, một lượt mới có thể đóng một pending confirmation cũ bằng result placeholder biểu thị **không có kết quả được ghi nhận**, để prompt không còn call mồ côi. Đây là cơ chế giữ prompt hợp lệ, không phải bằng chứng tool chắc chắn chưa thực thi.
+Per Spring AI 2.1 Session Memory docs, a new turn can close an old pending confirmation with a placeholder result stating **no result was recorded**, preventing an orphaned call in the prompt. This keeps prompts structurally valid—it is not proof the tool never ran.
 
-Nếu người dùng sau đó cố xác nhận lại pending call cũ, có nguy cơ tạo **result thứ hai cho cùng ID**. Ứng dụng nên từ chối resume một confirmation đã bị abandoned/closed.
+If the user later attempts to confirm that stale pending call, there is a risk of producing a **second result for the same ID**. Applications should reject resuming confirmations already closed/abandoned.
 
-### 14.3. Resume phải dùng lịch sử đã xác thực
+### 14.3. Resuming Must Use Verified History
 
-Không để client gửi nguyên JSON `AssistantMessage` và `ToolResponseMessage` tùy ý rồi coi đó là dữ liệu đáng tin. Backend phải lưu request/decision state, đối chiếu ID/tenant/owner, xác thực quyền và tạo result từ quá trình thực thi thật.
+Never accept raw client-submitted `AssistantMessage` and `ToolResponseMessage` JSON as trusted history. The backend must store request/decision state, verify ID/tenant/owner, enforce authorization, and generate results from real execution.
 
-Nếu phải đưa kết quả đã có vào một lượt ChatClient mới, **không đưa lại cả đoạn history vốn đã được Memory Advisor nạp** rồi tạo duplicate. Theo tài liệu tool confirmation, cách tiếp tục khác nhau tùy memory ngoài/inside loop và dạng result; cần tuân theo protocol của phiên bản triển khai và test prompt cuối.
+When injecting completed results into a new ChatClient turn, **never re-supply history already loaded by the Memory Advisor**, which creates duplicates. Per tool-confirmation docs, continuation differs between outer vs. inner memory and result shapes; follow your version's protocol and assert the final prompt.
 
-## 15. returnDirect, giới hạn tool calls và vòng kết thúc đặc biệt
+## 15. returnDirect, Tool-Call Limits, and Special Loop Exits
 
-Không phải lượt tool nào cũng có dạng `assistant tool_call → TOOL result → assistant final`:
+Not every tool turn follows `assistant tool_call → TOOL result → assistant final`:
 
-- Với `returnDirect=true`, công cụ có thể trả kết quả trực tiếp cho caller, **không gọi model thêm một round để diễn giải**.
-- Nếu vượt giới hạn tool call của `ToolCallingAdvisor`, một số tool trong batch có thể đã chạy trước khi lỗi giới hạn xuất hiện.
-- Khi một tool cần confirmation, vòng có thể tạm dừng trước khi thực thi.
-- Lỗi network hoặc timeout có thể để lại trạng thái mơ hồ sau khi tool đã có side effect.
+- With `returnDirect=true`, a tool returns its output directly to the caller **without invoking another model round to summarize**.
+- When exceeding `ToolCallingAdvisor`'s tool-call limit, earlier tools in the batch may already have run before the limit error triggers.
+- When a tool needs confirmation, the loop pauses prior to execution.
+- Network errors or timeouts can leave ambiguous state after side effects already occurred.
 
-### 15.1. Vì sao trả thẳng kết quả cần attention đặc biệt?
+### 15.1. Why Direct Return Needs Special Attention
 
 ~~~text
-USER "Tra trạng thái đăng ký"
+USER "Look up enrollment status"
 ASSISTANT tool_call(id=x)
 TOOL result(id=x, returnDirect=true)
-[Không có ASSISTANT final mới từ model]
+[No new ASSISTANT final from model]
 ~~~
 
-Nếu một Advisor chỉ ghi ở bước “model trả câu trả lời cuối”, phần result của `returnDirect` có thể không được lưu theo cách cần thiết. SessionTurnAdvisor của Spring AI 2.1 được thiết kế ghi tool results khi tool loop kết thúc mà **không có model round tiếp theo**, ví dụ `returnDirect` hoặc breach giới hạn tool.
+If an Advisor writes only when “the model produces a final reply”, `returnDirect` results may go unpersisted. Spring AI 2.1's `SessionTurnAdvisor` is designed to persist tool results when the tool loop terminates **without another model round**, such as `returnDirect` or hitting tool-call limits.
 
-Ở một hệ cũ hoặc pipeline tùy chỉnh, hãy test rõ path này. Không tự tạo thêm assistant final message giả chỉ để hoàn tất UI nếu không có hợp đồng nghiệp vụ.
+In legacy systems or custom pipelines, test this path explicitly. Never fabricate a fake final assistant message just to satisfy the UI unless business contracts define one.
 
-### 15.2. Tool-call limit không có nghĩa các tool trước đó chưa chạy
+### 15.2. Tool-Call Limit Does Not Mean Earlier Tools Never Ran
 
-Khi một batch có nhiều calls, hệ thống có thể chạm giới hạn sau khi một số tool đã hoàn tất. Không được retry toàn batch từ đầu chỉ vì final response báo lỗi giới hạn.
+In a multi-call batch, the system can hit the limit after several tools already executed. Never blindly retry the entire batch from scratch just because the final response reported a limit error.
 
-Spring AI 2.1 có metadata để ghi nhận một số partial tool responses khi giới hạn bị vi phạm. Khi debug, hãy giữ quan sát **ID/call count/outcome**, không log arguments chứa thông tin cá nhân.
+Spring AI 2.1 exposes metadata capturing partial tool responses when limits trigger. During debugging, observe **IDs/call counts/outcomes** without logging arguments containing PII.
 
-### 15.3. Retry đúng hơn là “gọi lại tất cả”
+### 15.3. Proper Retry Rather Than “Re-Run Everything”
 
-Một policy an toàn:
+A safe policy:
 
-1. Tìm kết quả đã commit cho `turnId + toolCallId`.
-2. Nếu tool action idempotent, có thể dùng response cũ.
-3. Nếu tool chưa chạy, xác thực quyền và dispatch một lần.
-4. Nếu trạng thái `UNKNOWN`, đối soát hệ thống đích trước khi retry.
-5. Không gọi tool phá hủy, gửi email hoặc thanh toán lặp lại chỉ để lấp chỗ trống của transcript.
-6. Chỉ lưu `ToolResponseMessage` thật/được xác nhận theo cùng ID và sau call tương ứng.
+1. Check for a committed result for `turnId + toolCallId`.
+2. If the tool action is idempotent, reuse the existing response.
+3. If the tool never ran, verify permissions and dispatch once.
+4. If state is `UNKNOWN`, reconcile with the target system before retrying.
+5. Never re-run destructive, email-sending, or payment tools just to fill a transcript gap.
+6. Persist only genuine/confirmed `ToolResponseMessage`s under the matching ID after their call.
 
-## 16. Hai lượt đồng thời trên cùng conversation làm rối chuỗi
+## 16. Concurrent Turns on One Conversation Scramble the Chain
 
-Giả sử người dùng bấm gửi hai câu hỏi liên tiếp khi C1 đang xử lý tool:
+Suppose a user submits two questions back to back while C1 is running a tool:
 
 ~~~text
-R1: USER "Gửi báo cáo"
+R1: USER "Send report"
 R1: ASSISTANT call(a)
-R2: USER "Kết quả thế nào?"
-R2: ASSISTANT final("Đang xem")
+R2: USER "What is the status?"
+R2: ASSISTANT final("Checking")
 R1: TOOL result(a)
-R1: ASSISTANT final("Đã gửi")
+R1: ASSISTANT final("Sent")
 ~~~
 
-Nếu một repository hoặc event log cho phép message xen kẽ như trên, prompt view theo thứ tự đơn thuần có thể thấy **USER mới trước khi tool response của lượt cũ tới**.
+If a repository or event log permits interleaved writes like this, a simple sequential prompt view sees the **new USER message before the old turn's tool response arrives**.
 
-### 16.1. Cần điều phối theo conversation/session
+### 16.1. Coordinate per Conversation/Session
 
-Lựa chọn:
+Options:
 
-| Cách | Ưu điểm | Điều phải kiểm chứng |
+| Approach | Advantage | What to verify |
 | --- | --- | --- |
-| Chỉ một active turn/conversation | Không xen call/result giữa lượt | Queue/lease đa instance |
-| Optimistic revision/compare-and-swap | Phát hiện write dựa trên snapshot cũ | Xử lý retry/chuyển state |
-| Append-only log theo turn ID | Có event đầy đủ | Prompt view xây theo ranh giới lượt |
-| Fencing token khi lease hết hạn | Loại writer cũ | Mọi writer tuân thủ tại commit |
-| Application-level queue per session | Dễ biểu đạt thứ tự | Không bỏ sót khi crash/restart |
+| One active turn per conversation | Prevents call/result interleaving | Multi-instance queue/lease |
+| Optimistic revision / compare-and-swap | Detects writes based on stale snapshots | Retry / state-transition handling |
+| Append-only log keyed by turn ID | Preserves full events | Prompt view built along turn boundaries |
+| Fencing token on lease expiry | Rejects stale writers | All writers enforce at commit |
+| App-level per-session queue | Clear ordering | No dropped work on crash/restart |
 
-**Một `synchronized` trong JVM không giải quyết hệ nhiều instance.** Đừng giữ database row lock trong suốt lời gọi model/tool chậm; nên dùng trạng thái/lease và transaction ngắn ở các điểm cập nhật.
+**In-JVM `synchronized` fails across multiple instances.** Never hold a DB row lock across slow model/tool calls; use leases/states and short transactions at update points.
 
-### 16.2. ChatMemoryRepository.saveAll có thể mất lượt
+### 16.2. ChatMemoryRepository.saveAll Can Drop Turns
 
-`ChatMemoryRepository.saveAll(id, messages)` thay thế snapshot của hội thoại. Nếu R1/R2 cùng đọc phiên bản cũ rồi ghi hai snapshot khác nhau, lượt ghi cuối có thể **đè** lượt kia. Khi một bên có tool pair, việc mất một phần/lượt có thể gây lệch nhận thức lịch sử.
+`ChatMemoryRepository.saveAll(id, messages)` replaces a conversation's snapshot. If R1 and R2 read an older snapshot and write divergent lists, the last write **overwrites** the other. When one side holds tool pairs, losing a turn/fragment corrupts historical continuity.
 
-Không chỉ kiểm tra thứ tự message, cần kiểm tra **version của snapshot và idempotency**. Với Session Memory, docs cũng yêu cầu app không chạy hai calls đồng thời trên cùng session vì session log không tự biết lượt nào đang còn active.
+Check not only message order, but also **snapshot versions and idempotency**. For Session Memory, docs likewise instruct apps not to run two concurrent calls on the same session since the log cannot tell which turn is still active.
 
-## 17. Serialization: role, parts, error và opaque payload
+## 17. Serialization: Roles, Parts, Errors, and Opaque Payloads
 
-Một serializer chỉ lưu `getText()` là không đủ cho transcript tool. Trong Spring AI 2.1, `Message` có thể chứa ordered `MessagePart`:
+A serializer storing only `getText()` cannot preserve tool transcripts. In Spring AI 2.1, a `Message` can hold ordered `MessagePart`s:
 
-- `TextPart`: nội dung văn bản.
-- `ToolCallPart`: ID/name/arguments và attributes/payload.
-- `ToolResultPart`: ID/name, nested contents, `isError` và payload.
-- `MediaPart`: ảnh, âm thanh hoặc dữ liệu media.
-- `ReasoningPart`: phần reasoning theo cơ chế provider.
-- `UnknownPart`: phần payload đặc thù chưa mô hình hóa đầy đủ.
+- `TextPart`: text content.
+- `ToolCallPart`: ID/name/arguments and attributes/payload.
+- `ToolResultPart`: ID/name, nested contents, `isError`, and payload.
+- `MediaPart`: images, audio, or media data.
+- `ReasoningPart`: provider reasoning content.
+- `UnknownPart`: provider-specific payload not yet fully modeled.
 
-### 17.1. Những phép chuyển đổi mất dữ liệu
+### 17.1. Lossy Conversions
 
 ~~~java
-// MẤT CẤU TRÚC: chỉ để minh họa anti-pattern.
+// LOSSY: anti-pattern illustration only.
 String serialized = history.stream()
         .map(message -> message.getText() == null
                 ? "" : message.getText())
         .collect(java.util.stream.Collectors.joining("\n"));
 ~~~
 
-Khi deserialize, chuỗi trên không còn role, ID tool call, result name, thứ tự parts hay metadata. Một assistant chỉ chứa tool call có thể biến thành dòng rỗng. Không có cách khôi phục chính xác từ một chuỗi text đã làm mất thông tin.
+On deserialization, this string lacks roles, tool-call IDs, result names, part order, and metadata. A tool-call-only assistant message turns into an empty line. There is no way to reconstruct lost structure from flattened text.
 
-### 17.2. JSON envelope có phiên bản
+### 17.2. Versioned JSON Envelope
 
 ~~~json
 {
@@ -1052,71 +1052,71 @@ Khi deserialize, chuỗi trên không còn role, ID tool call, result name, th�
 }
 ~~~
 
-Đây là **schema nghiệp vụ minh họa**, không phải JSON mặc định của Spring AI. Với tool result tương ứng, cần `role=TOOL`, `parts.kind=tool_result`, `id=call_abc` và dữ liệu có cấu trúc của result.
+This is an **illustrative domain schema**, not Spring AI's built-in JSON. Its matching tool result needs `role=TOOL`, `parts.kind=tool_result`, `id=call_abc`, and structured result data.
 
-### 17.3. Bảo toàn opaque payload khi provider yêu cầu
+### 17.3. Preserve Opaque Payloads When Providers Require Them
 
-Một số provider cần dữ liệu đặc thù từ response trước (ví dụ signature của tool call/reasoning) để tiếp tục một lượt. `OpaquePayload` có thể chứa thông tin không thể tự tái tạo từ text.
+Some providers require specialized fields from prior responses (such as tool-call or reasoning signatures) to continue a turn. `OpaquePayload` can hold information impossible to reconstruct from text.
 
-Nếu serializer bỏ payload mà provider yêu cầu, prompt có thể bị từ chối dù ID/tool name/result đều còn. **Không tự xóa, diễn giải hoặc gửi opaque payload sang provider khác** khi không biết contract; cần versioned codec, policy bảo mật và kiểm thử đúng provider.
+If a serializer strips a provider-required payload, the prompt can still be rejected despite intact IDs, tool names, and results. **Never strip, interpret, or forward opaque payloads to a different provider** without knowing the contract; use versioned codecs, security policies, and provider-specific tests.
 
-### 17.4. Fallback cho unknown parts
+### 17.4. Fallback for Unknown Parts
 
-Nếu codec gặp `UnknownPart` hoặc nested media mà không hỗ trợ, nên:
+When a codec encounters an unsupported `UnknownPart` or nested media:
 
-- Chặn replay có thông báo và đưa event vào hàng chờ migration, hoặc
-- Lưu dạng opaque theo schema provider được phép và có version, hoặc
-- Dùng cơ chế lưu mặc định đã được kiểm thử hỗ trợ full parts.
+- Block replay with an explicit notice and queue the event for migration, or
+- Persist it opaquely under an allowed, versioned provider schema, or
+- Use the default storage mechanism tested to support full parts.
 
-Không bỏ qua part lạ rồi tuyên bố round-trip thành công. Với dữ liệu không thể lưu theo chính sách quyền riêng tư, giảm tính năng replay một cách **minh bạch**, không đánh tráo bằng việc tạo message giả.
+Never ignore an unknown part and claim round-trip success. When privacy rules forbid storing certain data, degrade replay **transparently** instead of faking replacement messages.
 
-## 18. Quy trình phục hồi khi history đã hỏng
+## 18. Recovery Procedure When History Is Already Corrupted
 
-Phục hồi cần phân biệt **prompt view** (những gì model nhận) với **source of truth** (event log và kết quả tool thực sự đã xảy ra).
+Recovery must distinguish the **prompt view** (what the model receives) from the **source of truth** (event logs and actual tool execution outcomes).
 
-### 18.1. Khoanh vùng trước khi sửa
+### 18.1. Isolate Before Repairing
 
-1. Đánh dấu conversation/turn đang lỗi, hạn chế tự động replay.
-2. Chụp snapshot kỹ thuật được phép, có retention ngắn; không ghi nguyên tool arguments/results ra log.
-3. Xác minh owner/tenant trước khi đọc history.
-4. Chạy `ToolTranscriptValidator` trên **view hoàn tất** được đưa vào model.
-5. So sánh với repository trước/sau save và event log độc lập.
-6. Đối chiếu trạng thái tool từ hệ đích, nhất là hành động có side effect.
-7. Không tự retry tool đang ở trạng thái không rõ đã thực thi hay chưa.
+1. Flag the broken conversation/turn and pause automatic replay.
+2. Take an authorized technical snapshot with short retention; never log raw tool arguments/results.
+3. Verify owner/tenant before reading history.
+4. Run `ToolTranscriptValidator` on the **completed view** fed to the model.
+5. Compare pre-save/post-save repository state against independent event logs.
+6. Reconcile tool status against target systems, especially for side-effecting actions.
+7. Never auto-retry tools whose execution status is unknown.
 
-### 18.2. Chọn cách sửa theo dữ liệu còn lại
+### 18.2. Choose Remediation Based on Surviving Data
 
-| Dữ liệu còn lại | Cách sửa |
+| Surviving data | Remediation |
 | --- | --- |
-| Event log đủ cả call/result, prompt view bị lọc sai | Sửa filter/compaction và dựng view mới |
-| Có cả pair nhưng sai thứ tự | Phục hồi sequence theo turn ID với migration có audit |
-| Call pending chờ confirmation | Giữ trạng thái pending và dùng protocol resume |
-| Call không có result, tool được xác nhận chưa thực thi | Ghi trạng thái chưa chạy hoặc dispatch sau khi được duyệt |
-| Không rõ tool đã thực thi hay chưa | Đối soát idempotency/audit/hệ đích trước mọi retry |
-| Tool đã chạy, result còn đáng tin ở hệ đích | Khôi phục result với ID gốc sau khi kiểm tra quyền |
-| Tool đã chạy, result không thể tìm lại | Đánh dấu kết quả không rõ, tránh đưa call mồ côi vào view |
-| Chỉ còn USER + ASSISTANT final | Giữ transcript rút gọn, không bịa intermediate messages |
-| Chỉ có arguments fragment chưa hoàn tất | Không biến fragment thành complete tool call |
-| Repository không hỗ trợ tool role | Chuyển sang Session Memory/full-message store |
+| Event log has full call/result, view filtered wrongly | Fix filter/compaction and rebuild view |
+| Both halves exist yet out of order | Repair sequence per turn ID via audited migration |
+| Pending call awaiting confirmation | Keep pending state and use resume protocol |
+| Call lacks result, tool confirmed never ran | Mark unexecuted or dispatch after approval |
+| Unknown whether tool executed | Reconcile idempotency/audit/target system before any retry |
+| Tool ran, result reliably held in target system | Restore result under original ID after auth checks |
+| Tool ran, result unrecoverable | Mark outcome unknown; exclude orphaned call from view |
+| Only `USER + ASSISTANT final` remains | Keep summarized transcript; never fabricate intermediate messages |
+| Only incomplete arguments fragment exists | Never promote fragment to complete tool call |
+| Repository lacks tool-role support | Move to Session Memory / full-message store |
 
-**Không chèn một `ToolResponseMessage("success")` giả.** Cách ấy khiến model tin rằng hệ thống đã cập nhật dữ liệu hoặc gửi email dù không có bằng chứng.
+**Never insert a fake `ToolResponseMessage("success")`.** Doing so tricks the model into telling the user data was updated or emails were sent without proof.
 
-### 18.3. Kiểm tra sau sửa
+### 18.3. Post-Repair Verification
 
-- Tool call/result trong prompt view đúng ID, role, name và thứ tự.
-- Không có result mồ côi, call chưa trả lời trong **lượt được đánh dấu hoàn tất**.
-- Metadata và opaque payload cần thiết được giữ trong trường hợp replay.
-- Migration/repair được ghi nhận, không ghi đè source of truth không phục hồi được.
-- Tái chạy test fake model/provider sandbox không còn schema errors.
-- Không chạy lại tool có side effect khi kiểm tra.
-- Không tăng phạm vi đọc ngoài ACL.
-- Restart/retry không tái tạo lỗi.
+- Tool calls/results in the prompt view match ID, role, name, and order.
+- Zero orphaned results or unanswered calls in **completed turns**.
+- Required metadata and opaque payloads preserved for replay.
+- Migration/repair audited without overwriting unrecoverable source-of-truth records.
+- Fake model / provider sandbox tests pass with zero schema errors.
+- No side-effecting tools re-run during verification.
+- Read scope never widened beyond ACLs.
+- Restarts/retries do not reintroduce the bug.
 
-Nếu production chưa thể chuyển lưu trữ ngay, có thể trả Memory Advisor về **ngoài vòng tool** mặc định, để ToolCallingAdvisor tự giữ history trong lượt và chỉ lưu user/final assistant ở kho cũ. Đây là biện pháp giảm thiểu để prompt không hỏng, **không khôi phục lịch sử công cụ đầy đủ**.
+If production cannot switch stores right away, return the Memory Advisor **outside the tool loop** (default), letting `ToolCallingAdvisor` hold in-turn history while the legacy store saves only user/final assistant. This mitigates broken prompts **without restoring full tool history**.
 
-## 19. Kiểm thử round-trip repository
+## 19. Repository Round-Trip Testing
 
-Dùng fixture `ToolTranscriptFixtures.validTurn()` từ mục 10 để xác định mất dữ liệu xảy ra ở nơi lưu hay do prompt view.
+Use `ToolTranscriptFixtures.validTurn()` from section 10 to determine whether loss happens in storage or prompt view.
 
 ### 19.1. InMemoryChatMemoryRepository
 
@@ -1155,11 +1155,11 @@ class InMemoryToolTranscriptRoundTripTest {
 }
 ~~~
 
-Test trực tiếp repository tránh nhầm serialization với chính sách cửa sổ của `MessageWindowChatMemory`. Nếu cấu hình `maxMessages` quá nhỏ, một lượt có thể bị loại ngay cả khi repository có khả năng lưu đầy đủ.
+Testing the repository directly avoids confusing serialization with `MessageWindowChatMemory` windowing. If `maxMessages` is too small, a turn can be evicted even when the repository supports full persistence.
 
-### 19.2. Characterization test cho JDBC, Mongo và Cassandra
+### 19.2. Characterization Test for JDBC, Mongo, and Cassandra
 
-Theo giới hạn đã được tài liệu Spring AI mô tả:
+Per limitations documented in Spring AI:
 
 ~~~text
 Input:
@@ -1168,108 +1168,108 @@ Input:
   TOOL      [result(id=a)]
   ASSISTANT [final]
 
-Readback từ ChatMemoryRepository JDBC/Mongo/Cassandra:
+Readback from JDBC/Mongo/Cassandra ChatMemoryRepository:
   USER
   ASSISTANT [final]
 ~~~
 
-Đừng kết luận Spring AI đang hỏng chỉ vì test này không giữ tool pair; các backend ấy không đáp ứng yêu cầu full transcript. Nếu cần JDBC bền vững, chuyển sang `JdbcSessionRepository` và kiểm tra lại toàn bộ role/parts/tool links bằng integration test.
+Do not conclude Spring AI is broken just because this test drops tool pairs; those backends are not designed for full tool transcripts. When durable JDBC persistence is needed, move to `JdbcSessionRepository` and test all roles/parts/tool links via integration tests.
 
-### 19.3. Test prompt view tách khỏi test lưu dữ liệu
+### 19.3. Decouple Prompt-View Tests From Storage Tests
 
-Ngay cả khi event log giữ đủ pair, một event filter chỉ chọn `USER/ASSISTANT` vẫn có thể làm view thiếu `TOOL`. Vì thế phải có hai test khác nhau:
+Even when the event log retains full pairs, an event filter keeping only `USER/ASSISTANT` still strips `TOOL` from the view. Write two distinct tests:
 
-1. **Storage test:** role, parts, IDs, thứ tự và metadata có được đọc lại từ backend đúng không?
-2. **Prompt view test:** model có thật sự nhận một lượt hoàn chỉnh và hợp lệ không?
+1. **Storage test:** do roles, parts, IDs, order, and metadata round-trip cleanly from the backend?
+2. **Prompt view test:** does the model actually receive a complete, valid turn?
 
-Trong Session Memory, read guard có thể loại đoạn không hợp lệ khỏi prompt, nhưng cần kiểm tra WARN và nguyên nhân vì nội dung có thể không còn xuất hiện trong ngữ cảnh.
+In Session Memory, the read guard can strip invalid segments from prompts—always check WARN logs and root causes because content may disappear from context.
 
-### 19.4. Test bền vững qua restart
+### 19.4. Restart Durability Tests
 
-Một bộ test tích hợp nên:
+An integration suite should:
 
-1. Tạo DB/SessionRepository trong môi trường test cô lập.
-2. Ghi một lượt có hai tool calls và results.
-3. Đọc lại và chạy validator.
-4. Khởi tạo một instance/service khác dùng cùng kho.
-5. Đọc lại lần nữa, xác minh role/sequence/ID không mất.
-6. Compact/window rồi xác minh prompt view không cắt giữa lượt.
-7. Gửi thêm một câu hỏi, kiểm tra response model dùng đúng lịch sử.
-8. Lặp với failed/pending/returnDirect turn.
+1. Provision an isolated test DB/`SessionRepository`.
+2. Persist a turn with two tool calls and results.
+3. Read back and run the validator.
+4. Boot a second instance/service against the same store.
+5. Read back again, confirming roles/sequence/IDs survived.
+6. Compact/window and confirm prompt view never slices mid-turn.
+7. Send a follow-up question and verify the model receives the history.
+8. Repeat for failed, pending, and `returnDirect` turns.
 
-## 20. Kiểm thử ChatClient qua hai vòng model
+## 20. Testing ChatClient Across Two Model Rounds
 
-Một fake ChatModel có thể cung cấp hai phản hồi định trước:
+A fake `ChatModel` can return two scripted responses:
 
-- **Model round 1:** trả `AssistantMessage` yêu cầu tool `a`.
-- **ToolCallback giả:** trả result cho tool `a`.
-- **Model round 2:** trả `AssistantMessage` final.
+- **Model round 1:** returns `AssistantMessage` requesting tool `a`.
+- **Fake `ToolCallback`:** returns result for tool `a`.
+- **Model round 2:** returns final `AssistantMessage`.
 
-Test cần thu lại `Prompt` của từng lần model được gọi, không chỉ nhìn chuỗi final. Kỳ vọng:
+Capture the `Prompt` from every model invocation rather than inspecting only the final string. Expected:
 
 ~~~text
 First model invocation:
-  USER "Kiểm tra tiến độ" + tool definition
+  USER "Check progress" + tool definitions
 
 Second model invocation:
-  USER "Kiểm tra tiến độ"
+  USER "Check progress"
   ASSISTANT tool_call(id=a)
   TOOL result(id=a)
-  (tool call/result không bị lặp)
+  (tool call/result not duplicated)
 
 Final answer:
-  ASSISTANT text "Bạn hoàn thành 7/10 bài"
+  ASSISTANT text "You completed 7/10 lessons"
 ~~~
 
-### 20.1. Ma trận cấu hình cần chạy
+### 20.1. Configuration Matrix to Test
 
-| Cấu hình | Lịch sử sau một lượt | Kết luận |
+| Configuration | History after one turn | Conclusion |
 | --- | --- | --- |
-| Memory ngoài loop, tool tự giữ history | USER + final ASSISTANT | Đúng mặc định |
-| Memory trong loop, InMemory/Redis/Neo4j | Intermediate messages được hỗ trợ | Cần round-trip test |
-| Memory trong loop, JDBC ChatMemory cũ | Mất tool messages | Không dùng cho full transcript |
-| SessionAdvisors + JDBC SessionRepository | Event log đầy đủ, view theo lượt | Đề xuất khi cần JDBC/tool history |
-| Custom tool loop | Tùy implementation | Phải kiểm tra từng model prompt |
+| Outer memory, tool manages internal history | `USER + final ASSISTANT` | Expected default |
+| In-loop memory, InMemory/Redis/Neo4j | Intermediate messages supported | Needs round-trip tests |
+| In-loop memory, legacy JDBC ChatMemory | Drops tool messages | Do not use for full transcripts |
+| `SessionAdvisors` + `JdbcSessionRepository` | Full event log, turn-aware view | Recommended for JDBC tool history |
+| Custom tool loop | Implementation-dependent | Must inspect every model prompt |
 
-### 20.2. Negative tests không thể thiếu
+### 20.2. Essential Negative Tests
 
-| Ca | Kỳ vọng |
+| Case | Expectation |
 | --- | --- |
-| Một trong hai tool results bị mất | Validator phát hiện |
-| Result đến trước call | Validator từ chối |
-| Result name sai dù ID đúng | Validator từ chối |
-| Retry tạo result thứ hai | Không replay như hai kết quả hợp lệ |
-| Tool throw trước result | Không bịa success; status được ghi |
-| ReturnDirect không có model round cuối | Tool result vẫn được quản lý theo hợp đồng |
-| Confirmation chờ | Được coi là pending, không ép validator complete |
-| Confirmation đã abandoned | Không resume tạo result thứ hai |
-| Streaming hủy sau partial arguments | Không lưu partial như call hoàn chỉnh |
-| Hai lượt cùng session | Không xen messages hoặc lost update |
-| Sai tenant biết conversation ID | Không được đọc/tool/replay |
-| Xóa khi tool đang chạy | Không ghi muộn sau deletion barrier |
+| One of two tool results missing | Validator catches it |
+| Result precedes call | Validator rejects |
+| Wrong result name despite matching ID | Validator rejects |
+| Retry produces second result | Not replayed as two valid results |
+| Tool throws before result | Never fabricates success; status recorded |
+| `returnDirect` skips final model round | Tool result still handled per contract |
+| Pending confirmation | Treated as pending; never forced through completion validator |
+| Abandoned confirmation | Resuming blocked from creating a second result |
+| Stream cancelled after partial arguments | Partials not stored as complete call |
+| Two turns on one session | No interleaved messages or lost updates |
+| Wrong tenant knows conversation ID | Blocked from read/tool/replay |
+| Deleted while tool executes | Late writes blocked by deletion barrier |
 
-## 21. Observability: đủ dữ liệu để chẩn đoán, không làm lộ tool payload
+## 21. Observability: Diagnostic Detail Without Exposing Tool Payloads
 
-Lỗi tool transcript thường khó nhìn thấy nếu log chỉ có câu trả lời cuối. Cần theo dõi **cấu trúc thông điệp**, không mặc định lưu nội dung nhạy cảm.
+Tool transcript bugs are hard to spot if logs record only the final answer. Monitor **message structure** without logging sensitive contents by default.
 
-| Trường cần theo dõi | Cách ghi an toàn |
+| Field to track | Safe recording method |
 | --- | --- |
-| Turn/attempt ID | Correlation ID không chứa thông tin cá nhân |
-| Conversation ID | Tham chiếu đã băm/ẩn hoặc trace có ACL, không đưa raw ID vào metrics |
-| Advisor order | Tên Advisor và giá trị `getOrder()` |
-| Tool-call count | Số calls trong lượt, không in arguments |
-| Tool-result count | Tách success/error/pending |
-| Missing pair count | Số call chưa được trả lời ở **lượt đã hoàn tất** |
-| Orphan result count | Số result không có call tương ứng |
-| Role sequence | Vai trò và vị trí, không cần text |
-| Repository kind | Loại backend, phiên bản |
+| Turn/attempt ID | PII-free correlation ID |
+| Conversation ID | Hashed/opaque reference or ACL trace; never raw ID in metrics |
+| Advisor order | Advisor names and `getOrder()` values |
+| Tool-call count | Call count per turn without printing arguments |
+| Tool-result count | Split by success/error/pending |
+| Missing pair count | Unanswered calls in **completed turns** |
+| Orphan result count | Results lacking a matching call |
+| Role sequence | Roles and positions without text |
+| Repository kind | Backend type and version |
 | Stream outcome | `complete/error/cancel/timeout` |
-| Compaction/window | Số turns bị cắt, số events trong view |
-| Provider validation failure | HTTP status và error category |
+| Compaction/window | Trimmed turns and view event counts |
+| Provider validation failure | HTTP status and error category |
 | Tool execution state | `NOT_RUN/RUNNING/SUCCEEDED/FAILED/UNKNOWN` |
-| Revision/fence conflicts | Số lần từ chối ghi snapshot cũ |
+| Revision/fence conflicts | Rejected stale-snapshot writes |
 
-### 21.1. Metric Micrometer dùng nhãn cardinality thấp
+### 21.1. Low-Cardinality Micrometer Metrics
 
 ~~~java
 import io.micrometer.core.instrument.MeterRegistry;
@@ -1286,7 +1286,7 @@ public final class ToolTranscriptMetrics {
             String backendKind,
             String mismatchKind) {
 
-        // Chỉ truyền giá trị từ enum/allowlist.
+        // Pass only bounded enum/allowlist values.
         registry.counter(
                 "app.tool.transcript.mismatch",
                 "backend", backendKind,
@@ -1296,9 +1296,9 @@ public final class ToolTranscriptMetrics {
 }
 ~~~
 
-**Không dùng** raw user ID, conversation ID, full tool name không được kiểm soát, exception message hoặc tool arguments làm labels của metrics; các giá trị nhiều và nhạy cảm gây cardinality explosion và rò rỉ dữ liệu.
+**Never use** raw user IDs, conversation IDs, uncontrolled tool names, exception messages, or tool arguments as metric labels; high-cardinality sensitive labels blow up metrics and leak data.
 
-### 21.2. Trace tối thiểu có thể hỗ trợ chẩn đoán
+### 21.2. Minimal Diagnostic Trace
 
 ~~~json
 {
@@ -1314,239 +1314,239 @@ public final class ToolTranscriptMetrics {
 }
 ~~~
 
-Đây là **schema ghi log ứng dụng minh họa**, không phải output mặc định của Spring AI. Nếu cần forensic với nội dung thật, phải có quyền truy cập riêng, retention ngắn và kiểm tra nghĩa vụ bảo vệ dữ liệu.
+This is an **illustrative application log schema**, not Spring AI's default output. Where real content forensics are mandatory, enforce separate access controls, short retention, and data-protection compliance.
 
-### 21.3. Cảnh báo nên thiết lập
+### 21.3. Recommended Alerts
 
-- Provider báo prompt tool invalid tăng đột ngột sau deploy.
-- Truy vấn session bị read guard drop nhiều thông điệp.
-- Complete turns có số tool calls và results không khớp.
-- Nhiều retry của tool có side effect.
-- Stream cancel nhưng hệ thống vẫn ghi final response không đúng policy.
-- Hai request trên cùng conversation làm revision/sequence conflict.
-- Kích thước prompt tăng mạnh sau khi đổi order/internal history.
-- Tỷ lệ lỗi serialization/unknown part tăng sau nâng Spring AI hoặc provider.
+- Spike in provider invalid-tool-prompt errors after deployment.
+- Increase in session queries stripped by read guard.
+- Completed turns with mismatched tool-call vs. tool-result counts.
+- High retry rates on side-effecting tools.
+- Cancelled streams persisting final responses against policy.
+- Two concurrent requests causing revision/sequence conflicts on one conversation.
+- Prompt size spikes after changing Advisor order or internal history.
+- Serialization/unknown-part errors rising after Spring AI or provider upgrades.
 
-Không kết luận “số tool calls luôn bằng số tool results ở mọi thời điểm”: pending confirmation là trạng thái chờ hợp lệ. Metric lỗi phải lọc những **turn đã kết thúc** và xét loại terminal state.
+Never assume “tool calls always equal tool results at all times”: pending confirmation is a valid intermediate state. Error metrics must filter on **terminated turns** and inspect terminal status.
 
-## 22. An toàn dữ liệu, phân quyền và quản lý chi phí
+## 22. Data Safety, Authorization, and Cost Management
 
-Tool arguments/results có thể chứa mã sinh viên, lịch học, email, dữ liệu tài chính hoặc đường dẫn nội bộ. Một history có cấu trúc đầy đủ thường chứa **nhiều dữ liệu nhạy cảm hơn** transcript text-only.
+Tool arguments and results can contain student IDs, schedules, emails, financial records, or internal paths. Full structured history typically carries **more sensitive data** than text-only transcripts.
 
-### 22.1. Quy tắc an toàn
+### 22.1. Safety Rules
 
-1. Kiểm tra owner/tenant trước khi đọc `ChatMemory` hoặc Session log.
-2. Tool tự kiểm tra quyền tại thời điểm thực thi, không tin nội dung prompt là credential.
-3. Không nâng `ToolResponseMessage` lên `SystemMessage` để đi vòng role validation.
-4. Không dùng một đoạn RAG làm bằng chứng hệ thống đã thực thi tool.
-5. Không ghi raw prompt/tool payload trong production để debug theo mặc định.
-6. Giữ provider opaque payload chỉ khi được phép và cần cho replay.
-7. Đặt retention, encryption at rest, ACL và quy trình xóa cho từng loại dữ liệu.
-8. Dùng idempotency key khi tool có side effect.
-9. Khi xóa conversation, ngăn writer cũ bằng tombstone/epoch tại commit.
-10. Khi khôi phục history, không tăng quyền truy cập cho người chỉ biết conversation ID.
+1. Verify owner/tenant before reading `ChatMemory` or Session logs.
+2. Tools enforce authorization at execution time; never trust prompt text as credentials.
+3. Never promote `ToolResponseMessage` to `SystemMessage` to bypass role validation.
+4. Never treat a RAG snippet as proof a tool actually ran.
+5. Never log raw prompts/tool payloads in production by default.
+6. Retain provider opaque payloads only when permitted and required for replay.
+7. Set retention, encryption at rest, ACLs, and deletion flows per data class.
+8. Use idempotency keys for side-effecting tools.
+9. On conversation deletion, fence stale writers via tombstones/epochs at commit.
+10. During history recovery, never expand access to someone who merely knows a conversation ID.
 
-### 22.2. Xóa một cuộc hội thoại không tự xóa mọi nơi
+### 22.2. Clearing One Conversation Does Not Clear Everywhere
 
-`ChatMemory.clear(id)` có thể xóa dữ liệu của repository cũ nhưng không tự xóa:
+`ChatMemory.clear(id)` clears only the legacy repository; it does not automatically wipe:
 
-- Session event log thuộc kho khác.
-- Vector Store chứa semantic memory.
-- Cache/file/tool result attachments.
-- Traces hoặc backup có retention riêng.
-- Email hoặc hành động đã commit tại hệ ngoài.
+- Session event logs in a separate store.
+- Semantic memory in a Vector Store.
+- Caches, files, or tool-result attachments.
+- Traces or backups with independent retention.
+- Emails or actions committed in external systems.
 
-Không hứa rằng mọi side effect đã được hoàn tác chỉ vì một hàm clear đã trả về.
+Never claim all side effects were undone simply because a `clear` method returned.
 
-### 22.3. Tối ưu context không được bỏ một nửa tool pair
+### 22.3. Optimizing Context Must Never Drop Half a Tool Pair
 
-Giữ đầy đủ tool calls/results có thể tăng input tokens và độ trễ model. Khi vượt context budget:
+Retaining full tool calls/results increases input tokens and model latency. When exceeding context budget:
 
-- Chỉ giữ các lượt gần và có giá trị, với ranh giới trọn vẹn.
-- Tóm tắt **lượt hoàn tất** kèm nguồn nếu policy cho phép.
-- Không đưa JSON result quá lớn khi có thể trả các field đã được duyệt.
-- Đừng bỏ riêng ToolResponseMessage để tiết kiệm tokens.
-- Tránh lưu nguyên tool result vào Vector Store nếu chỉ cần vài facts có consent.
-- Đo prompt tokens, retries, số model rounds và chi phí thật theo provider.
+- Keep only recent, valuable turns along intact turn boundaries.
+- Summarize **completed turns** with provenance if policy allows.
+- Trim oversized JSON results to approved fields.
+- Never drop `ToolResponseMessage` alone just to save tokens.
+- Avoid dumping raw tool results into Vector Store when only a few consented facts are needed.
+- Measure prompt tokens, retries, model rounds, and real provider costs.
 
-`maxMessages`, `topK` và số tool calls không phải trần token. Một tool response JSON dài có thể vượt context dù chỉ là một message.
+`maxMessages`, `topK`, and tool-call counts are not token ceilings. One huge JSON tool response can overflow context despite being a single message.
 
-## 23. Bảng chẩn đoán nhanh theo triệu chứng
+## 23. Quick Symptom-Based Troubleshooting Table
 
-| Triệu chứng | Nguyên nhân nên kiểm tra | Bước xử lý |
+| Symptom | Causes to check | Action |
 | --- | --- | --- |
-| Provider từ chối assistant tool_calls thiếu result | Tool result bị drop hoặc sai order | Kiểm tra prompt view, ID và terminal state |
-| Provider báo tool result không có call | Call bị filter/eviction hoặc serializer làm mất | Kiểm tra repository, view và builder |
-| Tool hoạt động ở lượt đầu, bot quên ở lượt sau | Memory ngoài loop chỉ lưu final | Đúng default; chuyển Session Memory nếu cần replay |
-| JDBC save thành công nhưng tool pair biến mất | Repository lọc unsupported message types | Dùng Session JDBC khi cần full transcript |
-| Mongo/Cassandra tool history mất | Giới hạn repository | Đổi kiến trúc hoặc chỉ lưu final |
-| Có tool pair trong DB, prompt vẫn thiếu | Event filter/window/compaction sai | So sánh storage với prompt view |
-| Chỉ thấy assistant call mà không có result trong stream | Partial arguments/cancel/error | Không replay partial như complete |
-| Tool name đúng nhưng vẫn mismatch | Tool call IDs không khớp | Giữ ID khi serialize/resume |
-| Cùng tool chạy hai lần | Retry/duplicate subscription/confirmation resume | Idempotency và audit |
-| Hai results cùng ID | Retry hoặc tool result được chèn hai lần | Kiểm tra turn ID và loại duplicate theo policy |
-| Một trong hai parallel tool results mất | Aggregator/serializer hoặc tool error | Kiểm tra đủ ID và trạng thái lỗi |
-| Sau tăng `maxMessages` vẫn thiếu tool messages | Backend không hỗ trợ subtype | Đổi repository/session, không tăng window vô hạn |
-| Khi bật Memory trong loop thì prompt dài/lặp | Internal history cũng đang bật hoặc duplicate Advisor | Một nơi quản lý history, kiểm tra order |
-| ToolCallingAdvisor bị đăng ký trùng | Cấu hình thủ công + auto-registration | Giữ đúng một ToolAdvisor |
-| Error xuất hiện sau upgrade | API/order/streaming semantics thay đổi | Đối chiếu release notes, chạy characterization tests |
-| Model báo lỗi sau restart | Serializer hoặc migration mất role/parts | Test round-trip qua restart |
-| Bot vẫn gọi tool dù vừa chạy | Final text không có audit fact hoặc tool log không được lưu | Thiết kế session/event store, idempotency |
-| Confirmation resume thất bại | Pending call đã đóng hoặc kết quả đến muộn | Không gửi result thứ hai, kiểm tra decision state |
-| returnDirect không có assistant final | Hợp đồng returnDirect | Không bịa final; dùng SessionTurnAdvisor theo flow |
-| Model nhận ToolResponse như user text | Mapping role sai | Giữ đúng MessageType.TOOL |
-| Stream cancel nhưng tool gửi email | Side effect ngoài Reactor | Xác minh hệ đích; compensation nếu có |
-| Người dùng khác thấy tool result | Sai ACL hoặc conversation ID | Chặn tại backend trước retrieval/tool execution |
-| Kết quả câu trả lời sai nhưng prompt hợp lệ | Tool data/business logic sai, không phải message schema | Debug tool/provider riêng |
+| Provider rejects assistant `tool_calls` missing result | Tool result dropped or misordered | Inspect prompt view, IDs, and terminal state |
+| Provider reports tool result without call | Call filtered/evicted or lost by serializer | Check repository, view, and builder |
+| Tool works on turn 1, bot forgets on turn 2 | Outer-loop memory saves only final reply | Expected default; move to Session Memory if replay needed |
+| JDBC save succeeds yet tool pair disappears | Repository filters unsupported message types | Use Session JDBC for full transcripts |
+| Mongo/Cassandra tool history lost | Repository limitation | Change architecture or store finals only |
+| DB has tool pair, prompt still lacks it | Broken event filter/window/compaction | Compare storage against prompt view |
+| Stream shows assistant call with no result | Partial arguments / cancel / error | Never replay partials as complete calls |
+| Tool name matches yet still mismatches | Tool-call IDs differ | Preserve IDs across serialization/resume |
+| Same tool executes twice | Retry / duplicate subscription / confirmation resume | Idempotency and auditing |
+| Two results share one ID | Retry or duplicate tool-result insertion | Check turn ID and deduplicate per policy |
+| One of two parallel tool results missing | Aggregator/serializer or tool error | Verify all IDs and error states |
+| Raising `maxMessages` still misses tool messages | Backend drops subtype | Switch repository/session rather than widening window infinitely |
+| Enabling in-loop memory bloats/duplicates prompt | Internal history still enabled or duplicate Advisor | Single history manager; check order |
+| `ToolCallingAdvisor` registered twice | Manual config + auto-registration | Keep exactly one `ToolAdvisor` |
+| Error appears right after upgrade | API/order/streaming semantics changed | Review release notes; run characterization tests |
+| Model errors after restart | Serializer or migration dropped roles/parts | Add restart round-trip tests |
+| Bot re-calls tool it just ran | Final text omitted audit fact or tool log wasn't saved | Design session/event store + idempotency |
+| Confirmation resume fails | Pending call closed or result arrived late | Block second result; inspect decision state |
+| `returnDirect` lacks final assistant | `returnDirect` contract | Never fake final; use `SessionTurnAdvisor` flow |
+| Model sees `ToolResponse` as user text | Wrong role mapping | Preserve `MessageType.TOOL` |
+| Stream cancelled yet tool sent email | Side effect outside Reactor | Reconcile target system; compensate if needed |
+| Another user sees tool result | Broken ACL or conversation ID | Block at backend before retrieval/tool execution |
+| Answer wrong despite valid prompt | Wrong tool data/business logic, not message schema | Debug tool/provider separately |
 
-## 24. Bài thực hành: điều tra một hội thoại bị lỗi
+## 24. Hands-On Lab: Investigating a Broken Conversation
 
-**Bối cảnh:** xây trợ lý Spring AI cho người học Java, dùng ChatClient và công cụ `getCourseProgress`, đồng thời hỗ trợ lưu history, restart, streaming và approval trước khi gửi email.
+**Context:** build a Spring AI assistant for Java learners using `ChatClient` and `getCourseProgress`, supporting history persistence, restarts, streaming, and approval before sending emails.
 
-### Phần A — Tạo và nhận diện lỗi
+### Part A — Create and Detect Failures
 
-1. Tạo `UserMessage` yêu cầu tiến độ.
-2. Tạo `AssistantMessage` có hai tool calls với ID khác nhau.
-3. Tạo `ToolResponseMessage` có hai results đúng ID.
-4. Thêm `AssistantMessage` cuối trả lời người học.
-5. Chạy `ToolTranscriptValidator.requireComplete`, xác nhận hợp lệ.
-6. Lần lượt xóa một result, đổi ID, đổi name và đảo thứ tự messages.
-7. Chứng minh validator phát hiện từng loại.
-8. Tạo một assistant chỉ có tool calls, `getText()` rỗng/null; không để nó biến mất khi encode.
-9. Tạo cặp call/result với một tool trả error, ghi trạng thái rõ ràng.
+1. Build a `UserMessage` asking for progress.
+2. Build an `AssistantMessage` with two tool calls holding distinct IDs.
+3. Build a `ToolResponseMessage` with two results matching those IDs.
+4. Append a final `AssistantMessage` replying to the learner.
+5. Run `ToolTranscriptValidator.requireComplete` and confirm it passes.
+6. Separately delete one result, alter an ID, alter a name, and swap message order.
+7. Confirm the validator catches each defect.
+8. Build a tool-call-only assistant with null/empty `getText()`; ensure encoding never drops it.
+9. Build a call/result pair where the tool returns an error, preserving explicit error state.
 
-### Phần B — Repository và Advisor
+### Part B — Repositories and Advisors
 
-10. Lưu/đọc fixture bằng InMemoryChatMemoryRepository, so sánh role và tool links.
-11. Tạo test riêng với JdbcChatMemoryRepository, quan sát giới hạn mất tool messages.
-12. Tạo ChatClient có MessageChatMemoryAdvisor **ngoài loop**; sau hai lượt xem memory chứa gì.
-13. Đưa memory vào loop với backend tương thích; xác minh history có tool steps.
-14. Đọc/kiểm tra `getOrder()` của các Advisor và xác minh chỉ một ToolAdvisor.
-15. Tạo cấu hình SessionAdvisors với InMemorySessionRepository, xem log/view của một lượt.
-16. Thiết kế migration sang JdbcSessionRepository nếu cần giữ lịch sử công cụ qua restart.
+10. Save/read fixtures with `InMemoryChatMemoryRepository`, comparing roles and tool links.
+11. Run a separate test with `JdbcChatMemoryRepository` and observe tool-message filtering.
+12. Configure `ChatClient` with `MessageChatMemoryAdvisor` **outside the loop**; check memory after two turns.
+13. Move memory inside the loop on a compatible backend; verify history retains tool steps.
+14. Inspect `getOrder()` across Advisors and confirm only one `ToolAdvisor`.
+15. Configure `SessionAdvisors` with `InMemorySessionRepository` and inspect the log and view for one turn.
+16. Design a migration to `JdbcSessionRepository` if tool history must survive restarts.
 
-### Phần C — Các nhánh hiếm
+### Part C — Edge Cases
 
-17. Mô phỏng stream phát partial tool arguments rồi bị cancel; không ghi thành complete call.
-18. Mô phỏng confirmation đang chờ, sau đó user gửi lượt mới; không tạo result thứ hai nếu confirmation cũ bị đóng.
-19. Mô phỏng `returnDirect`: không có model final round nhưng tool result được xử lý theo contract.
-20. Mô phỏng tool lỗi rồi retry; sử dụng idempotency key, tránh side effect lặp.
-21. Gửi hai request đồng thời trên cùng conversation; kiểm tra thứ tự lượt và revision conflict.
-22. Xóa conversation khi tool còn chạy; xác minh writer muộn bị chặn.
-23. Truy cập conversation khác tenant; backend phải chặn trước khi xem tool details.
-24. Ghi metric số call/result/mismatch với labels cardinality thấp, không log payload.
+17. Simulate a stream emitting partial tool arguments then cancelling; ensure it is not saved as a complete call.
+18. Simulate a pending confirmation followed by a new user turn; block creating a second result if the stale confirmation closed.
+19. Simulate `returnDirect`: no final model round, yet the tool result persists per contract.
+20. Simulate a failing tool followed by retry; use idempotency keys to avoid duplicate side effects.
+21. Send two concurrent requests on one conversation; check turn order and revision conflicts.
+22. Delete the conversation mid-tool-execution; confirm late writers are fenced.
+23. Attempt cross-tenant access knowing a conversation ID; backend must block before touching tool details.
+24. Emit call/result/mismatch metrics with low-cardinality labels and zero logged payloads.
 
-### Tiêu chí hoàn thành
+### Completion Criteria
 
-- Không nhầm memory mặc định ngoài loop với lỗi prompt thật.
-- Các cặp tool call/result được so khớp đúng role, ID và thứ tự.
-- Biết backend nào không giữ được full transcript và có giải pháp JDBC phù hợp.
-- Một pending call không bị xử lý như final answer thành công.
-- Không tái thực thi tool nhạy cảm khi chỉ cần sửa lịch sử.
-- Có kiểm thử qua restart, stream cancel, concurrent turns và authorization.
-- Có kế hoạch lưu/xóa/retention và kiểm soát chi phí context.
+- Never confuse default outer-loop memory with a broken prompt.
+- Tool call/result pairs match accurately on role, ID, and order.
+- Know which backends cannot persist full transcripts and select the right JDBC solution.
+- Pending calls are never treated as completed final answers.
+- Sensitive tools are never re-executed merely to patch history.
+- Tests cover restarts, stream cancellation, concurrent turns, and authorization.
+- Plans exist for storage, deletion, retention, and context cost control.
 
-## 25. Câu hỏi tự kiểm tra
+## 25. Self-Check Questions
 
-**1. Vì sao ChatMemoryRepository không có tool messages chưa chắc là lỗi?**
+**1. Why doesn't an empty tool-message list in `ChatMemoryRepository` automatically mean a bug?**
 
-Vì Memory Advisor mặc định nằm ngoài vòng tool, chỉ lưu user và final assistant. ToolCallingAdvisor vẫn có thể quản lý intermediate history trong cùng lượt.
+Because the default Memory Advisor sits outside the tool loop, storing only user and final assistant messages. `ToolCallingAdvisor` still manages intermediate history within the active turn.
 
-**2. Khi nào prompt tool thật sự sai?**
+**2. When is a tool prompt genuinely broken?**
 
-Khi model nhận assistant tool call thiếu tool result, tool result không có call, ID/name không khớp, hoặc thứ tự/role không hợp lệ theo provider.
+When the model receives an assistant tool call missing its tool result, a tool result lacking a preceding call, mismatched IDs/names, or invalid role/message ordering per provider rules.
 
-**3. Vì sao hai tool calls cùng tên phải có ID riêng?**
+**3. Why must two tool calls with the same tool name carry distinct IDs?**
 
-Vì tool name không định danh một lần gọi cụ thể. ID phân biệt các lần gọi và tương quan đúng result.
+Because tool names do not identify individual invocations. IDs distinguish calls and correlate each result accurately.
 
-**4. JDBC ChatMemoryRepository có giữ đầy đủ tool transcript trong Spring AI 2.1 không?**
+**4. Does legacy `JdbcChatMemoryRepository` keep full tool transcripts in Spring AI 2.1?**
 
-Không. Nó lọc các AssistantMessage chứa tool calls và ToolResponseMessage. Khi cần JDBC full history, xem Session Memory/JdbcSessionRepository.
+No. It filters out `AssistantMessage`s containing tool calls and `ToolResponseMessage`s. For full JDBC history, use Session Memory / `JdbcSessionRepository`.
 
-**5. Tăng maxMessages có sửa được việc backend lọc tool response khi save không?**
+**5. Does raising `maxMessages` fix a backend filtering out tool responses on save?**
 
-Không. Những messages chưa từng được lưu không thể xuất hiện khi mở rộng cửa sổ.
+No. Messages that were never persisted cannot appear by widening the window.
 
-**6. Memory Advisor trong loop cần lưu ý gì?**
+**6. What must be watched when placing a Memory Advisor inside the tool loop?**
 
-Repository phải hỗ trợ tool messages và không để ToolCallingAdvisor tự gắn thêm toàn bộ internal history, tránh duplicate. Kiểm tra order và tool advisor count.
+The repository must support tool messages, and `ToolCallingAdvisor` must not also append internal history, avoiding duplicates. Check Advisor order and tool-advisor count.
 
-**7. Nếu một lượt có hai calls nhưng chỉ một result, có được coi complete không?**
+**7. If a turn makes two calls yet only receives one result, is it complete?**
 
-Không nếu contract yêu cầu cả hai trả kết quả. Cần kiểm tra ID và trạng thái lỗi/pending thay vì chỉ đếm calls.
+Not if the contract requires both results. Inspect IDs and error/pending states rather than merely counting calls.
 
-**8. Partial ToolCallPart trong streaming có được thực thi ngay không?**
+**8. Should a partial `ToolCallPart` during streaming execute immediately?**
 
-Không. Arguments fragment có thể chưa hợp lệ; chờ complete tool call theo contract.
+No. Argument fragments may be invalid JSON; wait for a complete tool call per contract.
 
-**9. Một pending call chờ confirmation có luôn là corrupted history?**
+**9. Is a pending call awaiting confirmation always corrupted history?**
 
-Không. Đó có thể là trạng thái tạm dừng hợp lệ. Cần protocol resume và state rõ.
+No. It can be a valid paused state requiring an explicit resume protocol and state tracking.
 
-**10. Nếu user bỏ qua confirmation rồi gửi câu hỏi mới, có nên chấp thuận confirmation cũ sau đó không?**
+**10. If a user ignores a confirmation and sends a new question, should the old confirmation be approved later?**
 
-Không tùy tiện. Nếu lượt chờ đã bị đóng/abandoned, resume có thể tạo result thứ hai cho cùng call.
+Not arbitrarily. Once the waiting turn is closed/abandoned, resuming risks creating a second result for the same call.
 
-**11. returnDirect khác tool round thông thường thế nào?**
+**11. How does `returnDirect` differ from a regular tool round?**
 
-Tool result có thể đi thẳng về caller, không có model round cuối. SessionTurnAdvisor xử lý trường hợp lưu result này.
+The tool result returns straight to the caller without a final model round. `SessionTurnAdvisor` handles persisting this outcome.
 
-**12. Có thể sửa lỗi bằng cách đổi ToolResponseMessage thành UserMessage không?**
+**12. Can you fix the error by changing `ToolResponseMessage` into `UserMessage`?**
 
-Không. Sai role và ranh giới trust, có thể tạo prompt injection và làm mất correlation.
+No. That breaks roles and trust boundaries, risks prompt injection, and loses correlation.
 
-**13. Nếu tool side effect đã chạy nhưng result không được lưu, có nên chạy lại tool ngay?**
+**13. If a side-effecting tool executed yet its result wasn't saved, should you immediately re-run the tool?**
 
-Không. Phải đối soát idempotency/audit/hệ thống đích trước. Không tự giả định tool chưa chạy.
+No. Reconcile idempotency/audit/target systems first. Never assume the tool didn't run.
 
-**14. Session Memory có giúp gì?**
+**14. How does Session Memory help?**
 
-Log append-only và prompt view theo lượt, giữ tool calls/results; read guard kiểm tra đoạn bất toàn, nhưng không phục hồi được dữ liệu trước đây chưa từng lưu.
+It maintains an append-only event log and turn-aware prompt views retaining tool calls/results; its read guard filters broken fragments, though it cannot recover data never saved previously.
 
-**15. Vì sao không chạy hai calls song song trên cùng session nếu không có điều phối?**
+**15. Why shouldn't two calls run concurrently on the same session without coordination?**
 
-Chúng có thể xen messages/turns, gây result mồ côi hoặc khiến bước kiểm tra orphan nhầm giữa các lượt.
+They can interleave messages/turns, causing orphaned results or making orphan checks confuse turns.
 
-**16. Có thể dùng VectorStoreChatMemoryAdvisor thay event log cho tool replay không?**
+**16. Can `VectorStoreChatMemoryAdvisor` replace an event log for tool replay?**
 
-Không. Bộ nhớ ngữ nghĩa chứa văn bản tìm theo similarity, không bảo toàn role/ordered tool IDs như transcript.
+No. Semantic memory stores similarity-searched text rather than preserving exact roles and ordered tool IDs like a transcript.
 
-**17. Có thể log full prompt/tool response để debug production không?**
+**17. Can full prompts and tool responses be logged to debug production?**
 
-Chỉ khi có chính sách/quyền phù hợp và giới hạn chặt. Nên mặc định log cấu trúc, counts và correlation metadata an toàn.
+Only under strict policies, authorization, and tight bounds. Default to structural logs, counts, and safe correlation metadata.
 
-**18. Test final answer đúng có chứng minh prompt tool hợp lệ không?**
+**18. Does a test checking only the final answer prove the tool prompt was valid?**
 
-Không. Fake model có thể sinh final text giống kỳ vọng mà không dùng tool. Phải kiểm tra các `Prompt`/events ở từng iteration.
+No. A fake model can emit the expected final text without touching tools. Assert `Prompt`s/events at every iteration.
 
-## 26. Tổng kết và tài liệu tham khảo
+## 26. Summary and References
 
-**Chẩn đoán lỗi chuỗi công cụ phải kiểm tra cả ba lớp: những gì tool thực hiện, những gì framework đưa vào prompt và những gì bộ nhớ thật sự lưu lại.**
+**Troubleshooting broken tool chains requires inspecting all three layers: what tools executed, what the framework put into prompts, and what memory actually persisted.**
 
-Quy trình phù hợp:
+Recommended workflow:
 
-1. Kiểm tra role và ID của `ASSISTANT tool_call` với `TOOL result`.
-2. Xác định đang thiếu **cả cặp theo thiết kế** hay thiếu **một nửa cặp do lỗi**.
-3. Phân biệt runtime history bên trong ToolCallingAdvisor với ChatMemoryRepository giữa các lượt.
-4. Kiểm tra repository compatibility, Advisor order, event filter, window/compaction, streaming và confirmation.
-5. Phục hồi từ nguồn đáng tin, không bịa result hoặc chạy lại tool có side effect.
-6. Nếu cần đầy đủ lịch sử tool trên JDBC, chọn Session Memory/JdbcSessionRepository.
-7. Tạo unit/integration tests cho cả completion, error, cancel, restart và concurrency.
-8. Bảo vệ quyền riêng tư, session ID, token budget và retention.
+1. Check roles and IDs pairing `ASSISTANT tool_call` with `TOOL result`.
+2. Determine whether **both halves are omitted by design** or **one half was lost due to a bug**.
+3. Separate runtime history inside `ToolCallingAdvisor` from cross-turn persistence in `ChatMemoryRepository`.
+4. Check repository compatibility, Advisor order, event filters, windowing/compaction, streaming, and confirmation flows.
+5. Recover from authoritative sources without fabricating results or re-running side-effecting tools.
+6. When full tool history on JDBC is required, adopt Session Memory / `JdbcSessionRepository`.
+7. Write unit/integration tests covering completion, errors, cancellation, restarts, and concurrency.
+8. Protect privacy, session IDs, token budgets, and retention.
 
-Theo Spring AI **2.1.0**, `MessageChatMemoryAdvisor` và nhóm ChatMemory API cũ đã được đánh dấu deprecated, hướng thay thế là **Session Memory**. Sự thay đổi API không làm biến mất trách nhiệm của ứng dụng trong việc kiểm tra quyền, kiểm soát trạng thái tool và quản lý đồng thời.
+In Spring AI **2.1.0**, `MessageChatMemoryAdvisor` and legacy ChatMemory APIs are marked deprecated in favor of **Session Memory**. API changes never eliminate the application's duty to enforce authorization, track tool state, and coordinate concurrency.
 
-### Tài liệu tham khảo chính thức
+### Official References
 
-- [Spring AI — Tool Calling](https://docs.spring.io/spring-ai/reference/api/tools.html): vòng tool, Memory Advisor trong/ngoài loop, partial streaming và backend compatibility.
-- [Spring AI — ToolCallingAdvisor](https://docs.spring.io/spring-ai/reference/api/tools/tool-calling-advisor.html): order, history behavior, giới hạn và cấu hình.
-- [Spring AI — Tool Call Confirmation](https://docs.spring.io/spring-ai/reference/api/tools/tool-call-confirmation.html): chờ duyệt và tiếp tục tool calls.
-- [Spring AI — Chat Memory](https://docs.spring.io/spring-ai/reference/api/chat-memory.html): MessageChatMemoryAdvisor, JDBC/Mongo/Cassandra filtering, window và repository.
-- [Spring AI — Session Memory](https://docs.spring.io/spring-ai/reference/api/session.html): append-only events, view, compaction, repository.
-- [Spring AI — Session ChatClient Integration](https://docs.spring.io/spring-ai/reference/api/session/chat-client.html): SessionAdvisors, tool-call integrity, read guard, concurrency.
-- [Spring AI — Migrating to Session Memory](https://docs.spring.io/spring-ai/reference/2.1-SNAPSHOT/upgrading/session-memory.html): mapping ChatMemory sang session APIs.
-- [Spring AI — Upgrade Notes](https://docs.spring.io/spring-ai/reference/upgrade-notes.html): thay đổi order, internal history, streaming tool-call responses, yêu cầu conversation ID.
-- [Spring AI — Chat Client API](https://docs.spring.io/spring-ai/reference/api/chatclient.html): ChatClient, per-request Advisor context, call và stream.
-- [Spring AI — Advisors API](https://docs.spring.io/spring-ai/reference/api/advisors.html): chain, order, StreamAdvisor và CallAdvisor.
-- [Spring AI — Vector Databases](https://docs.spring.io/spring-ai/reference/api/vectordbs.html): khi dùng semantic memory, không thay thế tool transcript.
+- [Spring AI — Tool Calling](https://docs.spring.io/spring-ai/reference/api/tools.html): tool loop, Memory Advisors inside/outside the loop, partial streaming, and backend compatibility.
+- [Spring AI — ToolCallingAdvisor](https://docs.spring.io/spring-ai/reference/api/tools/tool-calling-advisor.html): order, history behavior, limits, and configuration.
+- [Spring AI — Tool Call Confirmation](https://docs.spring.io/spring-ai/reference/api/tools/tool-call-confirmation.html): waiting for approval and resuming tool calls.
+- [Spring AI — Chat Memory](https://docs.spring.io/spring-ai/reference/api/chat-memory.html): `MessageChatMemoryAdvisor`, JDBC/Mongo/Cassandra filtering, windowing, and repositories.
+- [Spring AI — Session Memory](https://docs.spring.io/spring-ai/reference/api/session.html): append-only events, views, compaction, and repositories.
+- [Spring AI — Session ChatClient Integration](https://docs.spring.io/spring-ai/reference/api/session/chat-client.html): `SessionAdvisors`, tool-call integrity, read guard, and concurrency.
+- [Spring AI — Migrating to Session Memory](https://docs.spring.io/spring-ai/reference/2.1-SNAPSHOT/upgrading/session-memory.html): mapping `ChatMemory` to session APIs.
+- [Spring AI — Upgrade Notes](https://docs.spring.io/spring-ai/reference/upgrade-notes.html): ordering changes, internal history, streaming tool-call responses, and conversation ID requirements.
+- [Spring AI — Chat Client API](https://docs.spring.io/spring-ai/reference/api/chatclient.html): `ChatClient`, per-request Advisor context, `call`, and `stream`.
+- [Spring AI — Advisors API](https://docs.spring.io/spring-ai/reference/api/advisors.html): chains, ordering, `StreamAdvisor`, and `CallAdvisor`.
+- [Spring AI — Vector Databases](https://docs.spring.io/spring-ai/reference/api/vectordbs.html): when using semantic memory—never a substitute for tool transcripts.

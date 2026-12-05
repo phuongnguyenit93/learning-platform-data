@@ -1,16 +1,16 @@
-# concurrentConsumers, maxConcurrentConsumers và consumersPerQueue
+# concurrentConsumers, maxConcurrentConsumers, and consumersPerQueue
 
-**Chương:** Listener container
+**Chapter:** Listener container
 
-Trong Spring AMQP, viết một phương thức `@RabbitListener` để nhận message là phần dễ nhìn thấy nhất. Bên dưới nó, **listener container** đăng ký consumer với RabbitMQ, giữ channel, phân phối delivery cho handler, quản lý acknowledgement, retry, recovery và số lượng consumer hoạt động song song. Khi lưu lượng tăng, ba tên cấu hình rất dễ bị nhầm là **`concurrentConsumers`**, **`maxConcurrentConsumers`** và **`consumersPerQueue`**. Chúng **không đồng nghĩa** và thuộc về **hai loại container khác nhau**.
+In Spring AMQP, writing a `@RabbitListener` method to receive messages is only the most visible part. Underneath it, the **listener container** registers consumers with RabbitMQ, holds channels, dispatches deliveries to handlers, and manages acknowledgements, retries, recovery, and the number of consumers running in parallel. As traffic grows, three configuration names are very easy to confuse: **`concurrentConsumers`**, **`maxConcurrentConsumers`**, and **`consumersPerQueue`**. They are **not synonymous** and belong to **two different container types**.
 
-Bài học thuộc mô-đun **SPRING_AMQP**, tập trung tích hợp RabbitMQ qua `RabbitTemplate`, `@RabbitListener`, exchange, queue, binding và xây dựng xử lý bất đồng bộ đáng tin cậy có ACK, retry, dead-letter, giao dịch, giám sát. Phạm vi kỹ thuật ở đây là **`spring-rabbit` sử dụng RabbitMQ AMQP 0.9.1**, không phải generic AMQP 1.0 (`spring-amqp-client`).
+This lesson belongs to the **SPRING_AMQP** module, focusing on RabbitMQ integration via `RabbitTemplate`, `@RabbitListener`, exchanges, queues, and bindings, and building reliable asynchronous processing with ACKs, retries, dead-lettering, transactions, and monitoring. The technical scope here is **`spring-rabbit` using RabbitMQ AMQP 0.9.1**, not generic AMQP 1.0 (`spring-amqp-client`).
 
-**Mục tiêu:** Sau bài học, bạn có thể chọn đúng tham số theo container, tính tổng consumer/channel cho nhiều queue và nhiều instance, hiểu khi nào SMLC tự mở rộng/thu hẹp, cấu hình bằng Java và Spring Boot, đồng thời tránh việc tăng concurrency làm mất thứ tự, tăng `unacked` hoặc gây quá tải cho hệ thống downstream.
+**Objective:** After this lesson, you will be able to select the right parameter for each container, calculate total consumers/channels across multiple queues and instances, understand when SMLC scales up or down automatically, configure via Java and Spring Boot, and avoid raising concurrency in ways that break ordering, spike `unacked`, or overload downstream systems.
 
-## 1. Bức tranh tổng thể: listener, container và consumer
+## 1. Big Picture: Listener, Container, and Consumer
 
-Một ví dụ xử lý đơn hàng:
+An order-processing example:
 
 ```mermaid
 flowchart LR
@@ -29,50 +29,50 @@ flowchart LR
     C1 & C2 & C3 --> H
 ```
 
-Khi có `@RabbitListener(queues = "orders.work.q")`, Spring AMQP tạo **listener endpoint** rồi nhờ một `RabbitListenerContainerFactory` tạo container. Container sử dụng `basic.consume` để đăng ký consumer dài hạn. RabbitMQ đẩy delivery tới các consumer còn khả năng nhận; **đây là cơ chế push**, không phải mỗi worker tự gọi `basic.get` liên tục.
+When `@RabbitListener(queues = "orders.work.q")` is present, Spring AMQP creates a **listener endpoint** and uses a `RabbitListenerContainerFactory` to build a container. The container uses `basic.consume` to register long-lived consumers. RabbitMQ pushes deliveries to consumers that have capacity; **this is a push mechanism**, not each worker repeatedly calling `basic.get`.
 
-Cần phân biệt bốn đại lượng:
+Distinguish these quantities:
 
-| Đại lượng | Ý nghĩa | Ví dụ |
+| Term | Meaning | Example |
 | --- | --- | --- |
-| **Queue** | Nơi message chờ và được giao cho consumer | `orders.work.q` |
-| **Consumer registration** | Đăng ký `basic.consume` trên một queue, có consumer tag | RabbitMQ Management UI ghi nhận 4 consumers |
-| **AMQP channel** | Phiên logic chạy bên trong TCP connection, phục vụ consumer/publish | Một channel có thể đăng ký nhiều queue trong SMLC |
-| **Worker / invocation đồng thời** | Số đoạn handler có thể đang chạy cùng lúc | 2–6 worker trong SMLC |
-| **Service instance** | Một JVM/pod ứng dụng; mỗi instance có thể tạo nhiều consumer | 3 replica chạy cùng listener |
+| **Queue** | Where messages wait and are delivered to consumers | `orders.work.q` |
+| **Consumer registration** | A `basic.consume` subscription on a queue, with a consumer tag | RabbitMQ Management UI reports 4 consumers |
+| **AMQP channel** | Logical session inside a TCP connection, serving consume/publish | One channel can subscribe to multiple queues in SMLC |
+| **Worker / concurrent invocation** | Number of handler executions that can run simultaneously | 2–6 workers in SMLC |
+| **Service instance** | One application JVM/pod; each instance can create multiple consumers | 3 replicas running the same listener |
 
-Một instance không nhất thiết tương đương một consumer, và một consumer không nhất thiết tương đương một TCP connection. Với `CachingConnectionFactory` ở chế độ mặc định `CHANNEL`, nhiều consumer có thể dùng nhiều channel trên **một connection vật lý dùng chung**.
+One instance does not necessarily equal one consumer, and one consumer does not necessarily equal one TCP connection. With `CachingConnectionFactory` in its default `CHANNEL` mode, many consumers can use multiple channels over **one shared physical connection**.
 
-### 1.1. Ba nút chính thuộc container nào?
+### 1.1. Which Container Owns Which Knob?
 
-| Tham số | Container hỗ trợ | Ý nghĩa | Có tự scale theo tải? |
+| Parameter | Supported container | Meaning | Auto-scales with load? |
 | --- | --- | --- | --- |
-| `concurrentConsumers` | **`SimpleMessageListenerContainer` (SMLC)** | Số consumer ban đầu và mức sàn duy trì | Không nếu không đặt trần cao hơn |
-| `maxConcurrentConsumers` | **SMLC** | Trần consumer cho thuật toán tự tăng/giảm theo hoạt động | **Có**, nếu lớn hơn `concurrentConsumers` |
-| `consumersPerQueue` | **`DirectMessageListenerContainer` (DMLC)** | Số consumer đăng ký **cho từng queue** trong container | Không có cơ chế tự scale min–max kiểu SMLC; có thể điều chỉnh bằng code |
-| `concurrency` trên `@RabbitListener` | Cả hai, nhưng **ngữ nghĩa tùy container** | Với SMLC là số cố định hoặc dải `m-n`; với DMLC là **một số nguyên** cho `consumersPerQueue` | Tùy cách diễn giải ở trên |
+| `concurrentConsumers` | **`SimpleMessageListenerContainer` (SMLC)** | Initial consumer count and minimum floor | No unless a higher ceiling is set |
+| `maxConcurrentConsumers` | **SMLC** | Consumer ceiling for the activity-based scale-up/scale-down algorithm | **Yes**, when greater than `concurrentConsumers` |
+| `consumersPerQueue` | **`DirectMessageListenerContainer` (DMLC)** | Number of consumers registered **for each queue** in the container | No SMLC-style min–max auto-scaling; adjustable via code |
+| `concurrency` on `@RabbitListener` | Both, but **semantics depend on container** | For SMLC, fixed count or `m-n` range; for DMLC, **a single integer** for `consumersPerQueue` | Depends on the interpretation above |
 
-Đừng đặt `maxConcurrentConsumers` với hy vọng nó sẽ điều chỉnh DMLC: DMLC không dùng tham số đó. Ngược lại, `consumersPerQueue` không phải tham số định lượng consumer của SMLC.
+Do not set `maxConcurrentConsumers` expecting it to control DMLC: DMLC does not use that parameter. Conversely, `consumersPerQueue` is not how SMLC sizes consumers.
 
-## 2. `SimpleMessageListenerContainer`: `concurrentConsumers` và `maxConcurrentConsumers`
+## 2. `SimpleMessageListenerContainer`: `concurrentConsumers` and `maxConcurrentConsumers`
 
-### 2.1. `concurrentConsumers` là mức cơ sở
+### 2.1. `concurrentConsumers` Is the Baseline
 
-`SimpleMessageListenerContainer` thường bắt đầu với **một consumer** nếu chưa cấu hình. Khi đặt:
+`SimpleMessageListenerContainer` typically starts with **one consumer** if left unconfigured. When you set:
 
 ```java
 factory.setConcurrentConsumers(3);
 ```
 
-SMLC tạo **ba consumer thực thi** để xử lý message; với **một queue**, thông thường có ba subscription tương ứng trên broker. Nếu **không** đặt `maxConcurrentConsumers` cao hơn mức cơ sở, số consumer không tự tăng chỉ vì queue dài hơn.
+SMLC creates **three execution consumers** to process messages; with **one queue**, there are usually three corresponding subscriptions on the broker. If you do **not** set `maxConcurrentConsumers` higher than the baseline, the consumer count will not scale up automatically just because the queue grows.
 
-Một consumer của SMLC có **thread xử lý riêng** được cấp qua `TaskExecutor`. Trong kiến trúc SMLC, RabbitMQ Java client nhận delivery rồi chuyển qua **hàng đợi nội bộ của container** để thread này gọi listener. Hàng đợi nội bộ chỉ là cơ chế handoff trong JVM; **broker vẫn dùng `basic.consume` push**.
+Each SMLC consumer has its **own processing thread** supplied via `TaskExecutor`. In SMLC's architecture, the RabbitMQ Java client receives a delivery and passes it through the **container's internal queue** so this thread can invoke the listener. The internal queue is purely an in-JVM handoff mechanism; **the broker still uses `basic.consume` push**.
 
 ```mermaid
 flowchart TD
     Q[(RabbitMQ queue)]
     J[RabbitMQ Java client delivery threads]
-    I[Internal handoff queue của SMLC]
+    I[SMLC internal handoff queue]
     W1[Consumer thread 1]
     W2[Consumer thread 2]
     W3[Consumer thread 3]
@@ -81,32 +81,32 @@ flowchart TD
     W1 & W2 & W3 --> H[Business handler]
 ```
 
-Sơ đồ chỉ minh họa ý tưởng; số handoff queue và cách container tổ chức các consumer trong code không nhất thiết trùng với một hàng đợi duy nhất trong hình.
+The diagram only illustrates the concept; the number of handoff queues and internal consumer structures in code need not map to literally a single queue shown in the figure.
 
-### 2.2. `maxConcurrentConsumers` mở trần để tự scale
+### 2.2. `maxConcurrentConsumers` Opens the Ceiling for Auto-Scaling
 
-Khi đặt:
+When you set:
 
 ```java
 factory.setConcurrentConsumers(2);
 factory.setMaxConcurrentConsumers(6);
 ```
 
-SMLC cố duy trì **ít nhất 2** consumer và **không vượt quá 6** consumer **trong container đó**. Khi có tải đủ dài, nó có thể bổ sung consumer; khi nhàn rỗi đủ lâu, có thể gỡ bớt về mức 2.
+SMLC maintains **at least 2** consumers and **at most 6** consumers **within that container**. When load persists long enough, it can add consumers; when idle long enough, it can scale back down toward 2.
 
-**Ý nghĩa chính xác:**
+**Exact meaning:**
 
-- `concurrentConsumers=2` **không có nghĩa chỉ được phép chạy 2 mãi mãi** khi trần lớn hơn.
-- `maxConcurrentConsumers=6` **không có nghĩa tự tạo 6 consumer ngay lúc startup**.
-- `maxConcurrentConsumers` là **giới hạn trên**, không phải yêu cầu broker phải phát đủ message để sử dụng hết 6.
-- Cần `concurrentConsumers > 0` và `maxConcurrentConsumers >= concurrentConsumers`. Các cấu hình không hợp lệ có thể khiến khởi tạo thất bại.
-- Nếu bật **exclusive consumer** cho queue, cấu hình concurrency thường phải bằng 1; không thể vừa exclusive vừa mở nhiều competing consumers.
+- `concurrentConsumers=2` **does not mean only 2 may ever run** when the ceiling is higher.
+- `maxConcurrentConsumers=6` **does not mean 6 consumers are created immediately at startup**.
+- `maxConcurrentConsumers` is an **upper bound**, not a guarantee that the broker will push enough messages to saturate all 6.
+- You need `concurrentConsumers > 0` and `maxConcurrentConsumers >= concurrentConsumers`. Invalid values can cause startup failure.
+- If **exclusive consumer** is enabled for a queue, concurrency must generally be 1; you cannot combine exclusivity with multiple competing consumers.
 
-Ví dụ một queue chứa 10.000 job, có `concurrentConsumers=2`, `maxConcurrentConsumers=6`. SMLC **không nhất thiết nhảy ngay lên 6** khi nhìn thấy backlog. Quyết định tăng dựa vào **chu kỳ active của consumer và khoảng cách thời gian**, không chỉ dựa trên queue depth.
+For example, suppose a queue holds 10,000 jobs with `concurrentConsumers=2` and `maxConcurrentConsumers=6`. SMLC **does not necessarily jump straight to 6** upon seeing the backlog. The scale-up decision depends on **consumer active cycles and time intervals**, not solely on queue depth.
 
-### 2.3. `concurrency="2-6"` là cú pháp rút gọn
+### 2.3. `concurrency="2-6"` Is Shorthand Syntax
 
-Từ Spring AMQP 2.0, với SMLC có thể viết:
+Since Spring AMQP 2.0, with SMLC you can write:
 
 ```java
 @RabbitListener(
@@ -118,42 +118,42 @@ public void onMessage(String orderId) {
 }
 ```
 
-Ở đây:
+Here:
 
-- `2` tương đương `concurrentConsumers = 2`.
-- `6` tương đương `maxConcurrentConsumers = 6`.
-- `concurrency = "4"` là **số consumer cố định 4**, không phải “tự tăng tới 4”.
+- `2` maps to `concurrentConsumers = 2`.
+- `6` maps to `maxConcurrentConsumers = 6`.
+- `concurrency = "4"` means **a fixed 4 consumers**, not "auto-scale up to 4."
 
-Thuộc tính annotation **ghi đè cấu hình concurrency tương ứng của factory cho endpoint này**. Nếu factory đặt `2–6` nhưng annotation đặt `"4"`, endpoint sẽ chạy theo cấu hình cố định 4 chứ không theo dải factory.
+The annotation attribute **overrides the corresponding concurrency setting on the factory for this endpoint**. If the factory sets `2–6` while the annotation sets `"4"`, the endpoint runs with a fixed 4 rather than the factory's range.
 
-## 3. Thuật toán auto-scale của SMLC
+## 3. SMLC's Auto-Scale Algorithm
 
-SMLC không tăng/giảm consumer theo một phép toán đơn giản từ `ready` hoặc `unacked`. Thuật toán xem các **chu kỳ xử lý active/idle** của consumer và giới hạn khoảng thời gian giữa các lần thay đổi.
+SMLC does not scale consumers up or down from a simple arithmetic check on `ready` or `unacked`. The algorithm inspects **active/idle processing cycles** of consumers and enforces minimum intervals between adjustments.
 
-### 3.1. Bốn tham số điều khiển
+### 3.1. Four Governing Parameters
 
-| Tham số | Giá trị mặc định thường dùng | Khi nào được xét? |
+| Parameter | Typical default | When is it evaluated? |
 | --- | --- | --- |
-| `consecutiveActiveTrigger` | **10** | Một consumer active đủ số chu kỳ liên tiếp mới có thể kích hoạt scale-up |
-| `startConsumerMinInterval` | **10.000 ms** | Khoảng tối thiểu giữa hai lần khởi động consumer bổ sung |
-| `consecutiveIdleTrigger` | **10** | Consumer idle đủ số chu kỳ liên tiếp mới có thể kích hoạt scale-down |
-| `stopConsumerMinInterval` | **60.000 ms** | Khoảng tối thiểu giữa hai lần dừng consumer khi thu hẹp |
-| `receiveTimeout` (liên quan) | Thường **1.000 ms** | Độ dài mỗi lần chờ nhận |
-| `batchSize` (liên quan) | Phụ thuộc cấu hình | Góp phần quyết định độ dài một chu kỳ active/idle |
+| `consecutiveActiveTrigger` | **10** | A consumer must be active for enough consecutive cycles before triggering scale-up |
+| `startConsumerMinInterval` | **10,000 ms** | Minimum interval between starting two additional consumers |
+| `consecutiveIdleTrigger` | **10** | A consumer must be idle for enough consecutive cycles before triggering scale-down |
+| `stopConsumerMinInterval` | **60,000 ms** | Minimum interval between stopping consumers during scale-down |
+| `receiveTimeout` (related) | Often **1,000 ms** | Duration of each receive wait |
+| `batchSize` (related) | Config-dependent | Contributes to the duration of an active/idle cycle |
 
-Theo tài liệu Spring AMQP, một chu kỳ active được tính khi consumer **nhận được ít nhất một message** trong khoảng tới `batchSize × receiveTimeout`; chu kỳ idle là khoảng không nhận được message. Ví dụ `receiveTimeout=1s`, `batchSize=4` thì một chu kỳ idle có thể kéo dài tới khoảng **4 giây**. Sau 10 chu kỳ idle, điều kiện thứ nhất có thể đạt sau khoảng **40 giây**, nhưng còn phải thỏa điều kiện thời gian dừng tối thiểu.
+According to Spring AMQP documentation, an active cycle occurs when a consumer **receives at least one message** within up to `batchSize × receiveTimeout`; an idle cycle is one without messages. For example, with `receiveTimeout=1s` and `batchSize=4`, one idle cycle can take up to roughly **4 seconds**. After 10 idle cycles, the first condition may be met around **40 seconds**, though the minimum stop interval must also pass.
 
-Cần chú ý: các giá trị trên là **defaults được mô tả trong tài liệu**. Các yếu tố như cấu hình batch, retry, handler latency và phiên bản thư viện có thể ảnh hưởng hành vi quan sát được; không dùng bảng như SLA rằng “mỗi 10 giây sẽ tăng đúng một consumer”.
+Note: the values above are **documented defaults**. Factors such as batch settings, retries, handler latency, and library version can affect observed behavior; do not treat the table as an SLA claiming "every 10 seconds exactly one consumer is added."
 
-### 3.2. Scale-up diễn ra như thế nào?
+### 3.2. How Scale-Up Happens
 
-SMLC chỉ cân nhắc tăng thêm **một consumer** khi đồng thời:
+SMLC only considers adding **one consumer** when all of the following hold simultaneously:
 
-1. Có một consumer đạt ngưỡng **active liên tiếp** (mặc định 10).
-2. Số consumer hiện tại **chưa chạm `maxConcurrentConsumers`**.
-3. Đã trôi qua ít nhất `startConsumerMinInterval` từ lần bắt đầu consumer bổ sung gần nhất.
+1. A consumer reaches the **consecutive active** threshold (default 10).
+2. Current consumer count has **not reached `maxConcurrentConsumers`**.
+3. At least `startConsumerMinInterval` has elapsed since the last additional consumer was started.
 
-Kết quả có thể minh họa:
+Illustrative timeline:
 
 ```text
 Configuration: concurrentConsumers = 2
@@ -166,64 +166,64 @@ Sustained load
    after conditions met -> 3 consumers
    after more conditions  -> 4 consumers
    after more conditions  -> 5 consumers
-Ceiling reached:           không tăng thêm
+Ceiling reached:           no further increase
 ```
 
-Đây là **timeline có điều kiện**, không phải cam kết thời điểm chính xác: nếu consumer bị ngắt quãng vì chờ DB hoặc không nhận liên tục, counter active có thể bị reset và không scale lên dù backlog từng tăng.
+This is a **conditional timeline**, not an exact timing guarantee: if a consumer pauses waiting on the DB or does not receive continuously, the active counter can reset and fail to scale up even when a backlog exists.
 
-### 3.3. Scale-down diễn ra như thế nào?
+### 3.3. How Scale-Down Happens
 
-Khi có nhiều hơn mức sàn `concurrentConsumers`, SMLC cân nhắc dừng một consumer nếu:
+When running above the `concurrentConsumers` floor, SMLC considers stopping one consumer if:
 
-1. Consumer đạt ngưỡng **idle liên tiếp** (mặc định 10).
-2. Đã qua ít nhất `stopConsumerMinInterval` kể từ lần dừng consumer bổ sung gần nhất.
-3. Số consumer dừng đi vẫn không thấp hơn `concurrentConsumers`.
+1. A consumer reaches the **consecutive idle** threshold (default 10).
+2. At least `stopConsumerMinInterval` has elapsed since the last extra consumer was stopped.
+3. Stopping it keeps consumer count at or above `concurrentConsumers`.
 
-Ví dụ một container đang ở 5 consumer, min = 2. Khi tải ngừng, container có thể dần giảm `5 → 4 → 3 → 2`. Nó không tức thì biến 5 thành 2. Vì RabbitMQ chia message giữa các consumer, việc nhận diện một consumer idle thực sự có thể khó cho đến khi **toàn container gần như nhàn rỗi**.
+For instance, a container is at 5 consumers with min = 2. When load stops, the container gradually steps down `5 → 4 → 3 → 2`. It does not instantly drop from 5 to 2. Because RabbitMQ distributes messages across consumers, identifying an actually idle consumer may not happen until the **entire container is nearly idle**.
 
-### 3.4. Vì sao queue rất dài mà container vẫn không scale tới max?
+### 3.4. Why Might a Container Not Scale to Max Despite a Long Queue?
 
-Một vài nguyên nhân thường gặp:
+Several common reasons:
 
-- **Handler xử lý chậm** hoặc chờ một API nên chu kỳ receive không liên tiếp như dự đoán.
-- Tải mới xuất hiện chưa đủ lâu để đạt `consecutiveActiveTrigger` và `startConsumerMinInterval`.
-- **Prefetch rất cao** khiến một số consumer giữ sẵn nhiều delivery, nhóm khác ít nhận hơn; việc phân phối không thể suy ra chỉ từ ready depth.
-- `TaskExecutor` không đủ thread để khởi tạo consumer mới.
-- `maxConcurrentConsumers` đang bằng mức min hoặc annotation `concurrency="n"` ghi đè dải mong muốn.
-- Nút thắt thực là DB, CPU, connection pool hoặc rate limit; tăng concurrency không tăng tốc được nghiệp vụ.
+- **Slow handler processing** or API waits prevent consecutive receive cycles from qualifying as expected.
+- Load burst has not lasted long enough to satisfy `consecutiveActiveTrigger` and `startConsumerMinInterval`.
+- **Very high prefetch** lets some consumers buffer many deliveries while others receive fewer; distribution cannot be inferred from ready depth alone.
+- `TaskExecutor` lacks enough threads to spawn new consumers.
+- `maxConcurrentConsumers` equals min, or `@RabbitListener(concurrency="n")` overrides the intended range.
+- The real bottleneck is DB, CPU, connection pools, or rate limits; adding concurrency will not speed up business work.
 
-**Khuyến nghị:** nếu cần xử lý một burst ngắn trong vài giây, đừng kỳ vọng thuật toán SMLC luôn tăng tới max ngay trước khi burst kết thúc. Có thể chọn số consumer cố định cao hơn hoặc cơ chế scale instance ngoài JVM, sau khi đo chi phí.
+**Recommendation:** if you need to absorb a short few-second burst, do not expect SMLC's algorithm to hit max before the burst ends. Choose a higher fixed consumer count or external instance scaling after measuring cost.
 
 ## 4. `DirectMessageListenerContainer`: `consumersPerQueue`
 
-DMLC dùng kiến trúc khác SMLC: callback listener được kích hoạt **trực tiếp hơn trên thread dispatch của RabbitMQ Java client**, không có cùng handoff queue/consumer worker thread của SMLC.
+DMLC uses a different architecture from SMLC: listener callbacks are triggered **more directly on the RabbitMQ Java client's dispatch thread**, without SMLC's handoff queue and consumer worker threads.
 
-Tham số concurrency chính:
+Primary concurrency parameter:
 
 ```java
 factory.setConsumersPerQueue(3);
 ```
 
-Có nghĩa **mỗi queue** mà container theo dõi được đăng ký **ba consumer**.
+This means **each queue** monitored by the container gets **three registered consumers**.
 
-### 4.1. Một queue
+### 4.1. Single Queue
 
 ```text
 queues = ["jobs.fast.q"]
 consumersPerQueue = 3
 
 => 3 consumer registrations
-=> 3 consumer channels (xấp xỉ theo mô hình DMLC)
+=> 3 consumer channels (roughly, under the DMLC model)
 ```
 
-### 4.2. Ba queue trong cùng container
+### 4.2. Three Queues in the Same Container
 
 ```text
 queues = ["jobs.fast.q", "jobs.slow.q", "jobs.audit.q"]
 consumersPerQueue = 3
 
 => 3 queues × 3 consumers/queue = 9 consumer registrations
-=> 9 consumer channels cho nhóm DMLC này
+=> 9 consumer channels for this DMLC group
 ```
 
 ```mermaid
@@ -241,9 +241,9 @@ flowchart LR
     C --> B1 & B2
 ```
 
-DMLC không có `maxConcurrentConsumers` để tự tăng 2 lên 6 khi tải tăng. Bạn có thể thay đổi `consumersPerQueue` lúc container đang chạy bằng API của DMLC; framework sẽ điều chỉnh consumer tương ứng. Nhưng việc **ai quyết định thay đổi** (autoscaler/policy/operator) thuộc hệ thống điều phối của bạn, không phải thuật toán min/max của SMLC.
+DMLC has no `maxConcurrentConsumers` to auto-scale from 2 to 6 under load. You can change `consumersPerQueue` while the container is running via DMLC's API; the framework adjusts consumers accordingly. However, **who decides to change it** (autoscaler/policy/operator) belongs to your orchestration layer, not an SMLC min/max algorithm.
 
-### 4.3. `@RabbitListener(concurrency = "3")` với DMLC
+### 4.3. `@RabbitListener(concurrency = "3")` with DMLC
 
 ```java
 @RabbitListener(
@@ -255,47 +255,47 @@ public void handle(String jobId) {
 }
 ```
 
-Ở DMLC, `"3"` nghĩa là **3 consumers cho mỗi queue**. Không dùng `"2-6"` vì DMLC chỉ chấp nhận **một số nguyên** cho `consumersPerQueue`. Với hai queue trong annotation trên, số consumer registrations là khoảng **6** cho một instance.
+In DMLC, `"3"` means **3 consumers per queue**. Do not use `"2-6"` because DMLC only accepts **a single integer** for `consumersPerQueue`. With two queues in the annotation above, consumer registrations total roughly **6** for one instance.
 
-### 4.4. SMLC và DMLC khác nhau khi nghe nhiều queue
+### 4.4. How SMLC and DMLC Differ When Listening to Multiple Queues
 
-Đây là điểm rất quan trọng khi sizing:
+This is crucial for capacity sizing:
 
-| Tình huống | SMLC `concurrentConsumers=2` | DMLC `consumersPerQueue=2` |
+| Scenario | SMLC `concurrentConsumers=2` | DMLC `consumersPerQueue=2` |
 | --- | --- | --- |
-| Một queue | 2 consumer workers, thường 2 channels | 2 registrations, 2 channels |
-| Hai queue cùng container | 2 consumer workers; mỗi worker đăng ký nhận cả hai queue trên channel của mình | 2 consumer/queue × 2 queue = **4** consumer/channel |
-| Bốn queue cùng container | 2 worker threads/channels; các worker đăng ký với cả bốn queue | 2 × 4 = **8** consumer/channel |
-| Broker consumer tags hiển thị | Có thể có **2 × số queue** subscriptions vì mỗi SMLC worker có subscription từng queue | **2 × số queue** |
-| Số handler có thể chạy đồng thời theo thiết kế | Chủ yếu giới hạn bởi **2 worker threads** trong container SMLC | Phụ thuộc số consumer và **client executor threads** trong DMLC |
+| One queue | 2 consumer workers, typically 2 channels | 2 registrations, 2 channels |
+| Two queues in one container | 2 consumer workers; each worker subscribes to both queues on its channel | 2 consumers/queue × 2 queues = **4** consumers/channels |
+| Four queues in one container | 2 worker threads/channels; workers subscribe to all four queues | 2 × 4 = **8** consumers/channels |
+| Broker consumer tags shown | Can show **2 × queue count** subscriptions because each SMLC worker has a subscription per queue | **2 × queue count** |
+| Handlers able to run concurrently by design | Primarily bounded by **2 worker threads** in the SMLC container | Depends on consumer count and **client executor threads** in DMLC |
 
-Với SMLC có nhiều queue, **một consumer worker có thể đăng ký nhiều queue nhưng chỉ sử dụng một channel**; vì thế số consumer tag do broker hiển thị **không đồng nghĩa số worker threads**. Với DMLC, mỗi consumer per queue thường có channel riêng. Muốn đo đúng, xem **cả broker consumer tags, channels và số thread/callback hoạt động**.
+With SMLC on multiple queues, **one consumer worker can subscribe to multiple queues while using only one channel**; hence the number of consumer tags shown by the broker **does not equal the number of worker threads**. With DMLC, each per-queue consumer typically has its own channel. To measure accurately, check **broker consumer tags, channels, and active threads/callbacks together**.
 
-### 4.5. Thread pool của DMLC
+### 4.5. DMLC Thread Pool
 
-DMLC gọi listener trên thread của RabbitMQ Java client executor. Điều đó giảm một bước handoff nhưng có một hệ quả: **handler blocking lâu sẽ chiếm thread dispatch**. Nếu có nhiều DMLC cùng dùng connection factory, phải tính cả nhu cầu thread của chúng.
+DMLC invokes listeners on threads from the RabbitMQ Java client executor. That eliminates a handoff step, with one consequence: **long-blocking handlers tie up dispatch threads**. If multiple DMLCs share a connection factory, account for their combined thread demand.
 
-Đừng đơn giản đặt `consumersPerQueue=50` rồi kỳ vọng có 50 business handlers đồng thời chạy tốt. Thread pool, broker channels, CPU, DB pool và downstream giới hạn năng lực thật. Các phiên bản RabbitMQ Java client có chiến lược executor khác nhau; nên đo và cấu hình `TaskExecutor`/executor thích hợp thay vì áp một công thức cố định.
+Do not blindly set `consumersPerQueue=50` expecting 50 concurrent business handlers to perform well. Thread pools, broker channels, CPU, DB pools, and downstream services bound real capacity. Different RabbitMQ Java client versions have different executor strategies; measure and configure an appropriate `TaskExecutor`/executor rather than applying a fixed formula.
 
-## 5. Chọn container trước khi chọn tham số
+## 5. Choose the Container Before Choosing Parameters
 
-| Yêu cầu | Lựa chọn bắt đầu hợp lý | Vì sao |
+| Requirement | Sensible starting choice | Why |
 | --- | --- | --- |
-| Một queue, muốn min 2 / max 8 tự tăng giảm khi load kéo dài | **SMLC** | Có `concurrentConsumers` và `maxConcurrentConsumers` |
-| Một queue, cần đúng 4 consumers ổn định | SMLC cố định 4 **hoặc** DMLC `consumersPerQueue=4` | Cả hai khả thi, khác threading |
-| Nhiều queue cùng một endpoint, muốn 2 workers xử lý chung | **SMLC** | Worker threads không nhân tuyến tính theo số queue |
-| Nhiều queue và cần số consumer riêng trên từng queue | **DMLC** hoặc tách nhiều listener/container | `consumersPerQueue` tính riêng cho từng queue |
-| Thường xuyên thêm/bớt queue khi service đang chạy | Cân nhắc **DMLC** | Thay đổi queue có thể ít ảnh hưởng các consumer khác |
-| Handler blocking nặng và cần worker thread riêng | Thường bắt đầu bằng **SMLC** | Handoff tới TaskExecutor riêng |
-| Muốn batching phía consumer theo `batchSize` | **SMLC** | Hỗ trợ các chức năng batching mà DMLC không có tương đương hoàn toàn |
-| Cần tối thiểu một consumer active và dự phòng standby | Xem **Single Active Consumer** | Không giải quyết bằng min/max đơn thuần |
-| Bắt buộc xử lý đúng thứ tự nghiệp vụ | Ít consumer, kiểm soát prefetch / theo partition key | Concurrency cao có thể phá thứ tự hoàn tất |
+| One queue, want min 2 / max 8 scaling under sustained load | **SMLC** | Provides `concurrentConsumers` and `maxConcurrentConsumers` |
+| One queue, need exactly 4 steady consumers | SMLC fixed 4 **or** DMLC `consumersPerQueue=4` | Both work, differing in threading |
+| Multiple queues on one endpoint, want 2 shared workers | **SMLC** | Worker threads do not multiply linearly with queue count |
+| Multiple queues needing dedicated consumer counts per queue | **DMLC** or separate listeners/containers | `consumersPerQueue` scales per individual queue |
+| Frequently adding/removing queues while service is running | Consider **DMLC** | Queue changes can have less impact on other consumers |
+| Heavy blocking handler needing dedicated worker threads | Usually start with **SMLC** | Handoff to a dedicated `TaskExecutor` |
+| Want consumer-side batching via `batchSize` | **SMLC** | Supports batching features without an identical DMLC equivalent |
+| Need one active consumer with standby failover | Look at **Single Active Consumer** | Cannot be solved with min/max concurrency alone |
+| Strict business ordering required | Few consumers, controlled prefetch / partition keys | High concurrency can break completion ordering |
 
-Không có container luôn tốt hơn container kia; chọn theo tính chất workload và kiểm thử, không theo suy đoán “Direct chắc chắn nhanh nhất”.
+Neither container is universally better; choose based on workload characteristics and testing, not a guess that "Direct must be fastest."
 
-## 6. Ví dụ thực hành: topology hai queue
+## 6. Hands-On Example: Two-Queue Topology
 
-Ta tạo hai lớp công việc độc lập trong một ứng dụng: `jobs.fast.q` và `jobs.slow.q`. Cả hai nhận message từ `jobs.events` nhưng với **routing key khác nhau**. Vì vậy một job không bị nhân bản chỉ do có hai queue.
+We create two independent job classes in one application: `jobs.fast.q` and `jobs.slow.q`. Both receive messages from `jobs.events` under **different routing keys**, so a single job is not duplicated merely because two queues exist.
 
 ```mermaid
 flowchart LR
@@ -312,7 +312,7 @@ flowchart LR
     S --> LF
 ```
 
-**Topology Java — chỉ dành cho local/test có quyền khai báo:**
+**Java Topology — strictly for local/test environments with declaration privileges:**
 
 ```java
 import org.springframework.amqp.core.*;
@@ -352,7 +352,7 @@ class LocalJobsTopology {
 }
 ```
 
-`Declarables` chỉ mô tả tài nguyên. Để RabbitMQ có exchange/queue/binding thật, cần một `RabbitAdmin` phù hợp hoặc công cụ provisioning riêng. Trong production, đội vận hành có thể quản lý topology qua IaC; không dùng quyền quản trị broker cho tài khoản runtime chỉ để chạy listener.
+`Declarables` only describes resources. For RabbitMQ to actually hold the exchanges/queues/bindings, an appropriate `RabbitAdmin` or separate provisioning tool is required. In production, operations teams often manage topology via IaC; avoid granting broker admin permissions to runtime accounts that only run listeners.
 
 **Producer:**
 
@@ -379,9 +379,9 @@ class JobPublisher {
 }
 ```
 
-Body ví dụ dùng `String` nên có thể dùng converter mặc định trong môi trường thử nghiệm. Khi chuyển sang JSON, phải cấu hình `MessageConverter` tương thích cho producer và consumer, thống nhất `contentType` và schema.
+The example body uses `String` so the default converter works in test environments. When switching to JSON, configure a compatible `MessageConverter` on both producer and consumer, aligning `contentType` and schema.
 
-## 7. Cấu hình SMLC bằng Java
+## 7. Configuring SMLC in Java
 
 ```java
 import org.springframework.amqp.core.AcknowledgeMode;
@@ -406,7 +406,7 @@ class SmlcJobsConfig {
         factory.setConcurrentConsumers(2);
         factory.setMaxConcurrentConsumers(6);
 
-        // Mặc định trong tài liệu, ghi ra để người học dễ theo dõi:
+        // Documented defaults, written explicitly for learning visibility:
         factory.setConsecutiveActiveTrigger(10);
         factory.setConsecutiveIdleTrigger(10);
         factory.setStartConsumerMinInterval(10_000L);
@@ -436,17 +436,17 @@ class SmlcJobsHandler {
             queues = {"jobs.fast.q", "jobs.slow.q"},
             containerFactory = "smlcJobsFactory")
     public void handle(String jobId) {
-        // Gọi application service có idempotency theo jobId/eventId.
+        // Call an application service with idempotency by jobId/eventId.
         System.out.println("SMLC received " + jobId);
     }
 }
 ```
 
-Khi listener chạy một instance, dự kiến **từ 2 đến 6 worker consumers** theo tải và giới hạn. Với hai queue, số RabbitMQ consumer registrations có thể cao hơn số worker vì mỗi worker đăng ký trên cả hai queue.
+When running one instance, expect **between 2 and 6 worker consumers** depending on load and limits. With two queues, RabbitMQ consumer registrations can exceed the worker count because each worker subscribes to both queues.
 
-**Đừng đồng thời bật listener DMLC bên dưới** trên cùng hai queue nếu mục tiêu lab là đo một container; nếu cả hai hoạt động, chúng thành competing consumers, chia message khiến số liệu so sánh bị sai.
+**Do not enable the DMLC listener below simultaneously** on the same two queues if the lab goal is measuring one container; if both run, they become competing consumers, splitting messages and skewing comparison metrics.
 
-## 8. Cấu hình DMLC bằng Java
+## 8. Configuring DMLC in Java
 
 ```java
 import org.springframework.amqp.core.AcknowledgeMode;
@@ -472,7 +472,7 @@ class DmlcJobsConfig {
         factory.setPrefetchCount(10);
         factory.setAcknowledgeMode(AcknowledgeMode.AUTO);
 
-        // Không có setMaxConcurrentConsumers() ở Direct factory.
+        // No setMaxConcurrentConsumers() on Direct factory.
         return factory;
     }
 }
@@ -500,28 +500,28 @@ class DmlcJobsHandler {
 }
 ```
 
-Trong ví dụ: **2 queues × 2 consumers/queue = 4 consumer registrations** ở một service instance. Số channels cũng gần tương ứng 4 theo mô hình DMLC. Không có cơ chế min2/max6 auto-scale như SMLC; nếu cần tăng lên 3 consumers/queue, phải điều chỉnh cấu hình hoặc gọi setter khi chạy.
+In this example: **2 queues × 2 consumers/queue = 4 consumer registrations** on one service instance. Channel count is also roughly 4 under the DMLC model. There is no SMLC-style min2/max6 auto-scaling; if you need 3 consumers/queue, update configuration or call the setter at runtime.
 
-### 8.1. Cấu hình annotation có hiệu lực ưu tiên cho endpoint
+### 8.1. Annotation Configuration Takes Precedence for the Endpoint
 
-Bảng:
+Table:
 
-| Factory | Annotation | Kết quả |
+| Factory | Annotation | Result |
 | --- | --- | --- |
-| SMLC min2/max6 | Không có `concurrency` | SMLC chạy 2–6 tùy tải |
-| SMLC min2/max6 | `concurrency="4"` | Cố định 4 consumer cho endpoint |
-| SMLC min2/max6 | `concurrency="1-3"` | Sàn 1, trần 3 cho endpoint |
-| DMLC `consumersPerQueue=2` | Không có `concurrency` | 2 consumer/queue |
-| DMLC `consumersPerQueue=2` | `concurrency="3"` | 3 consumer/queue |
-| DMLC `consumersPerQueue=2` | `concurrency="2-6"` | **Sai**: DMLC không hỗ trợ dải min–max |
+| SMLC min2/max6 | No `concurrency` | SMLC runs 2–6 based on load |
+| SMLC min2/max6 | `concurrency="4"` | Fixed 4 consumers for the endpoint |
+| SMLC min2/max6 | `concurrency="1-3"` | Floor 1, ceiling 3 for the endpoint |
+| DMLC `consumersPerQueue=2` | No `concurrency` | 2 consumers/queue |
+| DMLC `consumersPerQueue=2` | `concurrency="3"` | 3 consumers/queue |
+| DMLC `consumersPerQueue=2` | `concurrency="2-6"` | **Invalid**: DMLC does not support min–max ranges |
 
-Nên xác định rõ nơi sở hữu concurrency: chung ở factory, riêng từng endpoint ở annotation hay qua cấu hình vận hành. Hai nơi đặt khác nhau mà không chủ đích dễ tạo nhầm lẫn khi quan sát.
+Establish clear ownership of concurrency: shared at the factory level, per-endpoint on the annotation, or via operational config. Setting two different places unintentionally leads to confusion during monitoring.
 
-## 9. Cấu hình qua Spring Boot
+## 9. Configuring via Spring Boot
 
-Với phiên bản Spring Boot có auto-configuration cho **RabbitMQ AMQP 0.9.1** và `spring.rabbitmq.listener.*`, cách cấu hình thường là:
+For a Spring Boot version with auto-configuration for **RabbitMQ AMQP 0.9.1** and `spring.rabbitmq.listener.*`, typical configuration is:
 
-### 9.1. Chọn SMLC
+### 9.1. Choosing SMLC
 
 ```yaml
 spring:
@@ -538,12 +538,12 @@ spring:
         auto-startup: true
 ```
 
-- `simple.concurrency` → `concurrentConsumers` (mức sàn).
-- `simple.max-concurrency` → `maxConcurrentConsumers` (mức trần).
-- `simple.prefetch` giới hạn delivery outstanding của mỗi consumer.
-- `acknowledge-mode: auto` nghĩa là Spring container tự ACK sau khi xử lý thành công, **không** phải AMQP `autoAck=true`.
+- `simple.concurrency` → `concurrentConsumers` (floor).
+- `simple.max-concurrency` → `maxConcurrentConsumers` (ceiling).
+- `simple.prefetch` limits outstanding deliveries per consumer.
+- `acknowledge-mode: auto` means the Spring container ACKs after successful processing, **not** AMQP `autoAck=true`.
 
-### 9.2. Chọn DMLC
+### 9.2. Choosing DMLC
 
 ```yaml
 spring:
@@ -560,124 +560,124 @@ spring:
 ```
 
 - `direct.consumers-per-queue` → `consumersPerQueue`.
-- Không có `direct.max-concurrency` tương đương thuật toán SMLC.
-- Nếu một endpoint nghe hai queue, đây là **3 × 2 = 6** consumer registrations cho endpoint ấy trên **mỗi instance**.
+- There is no `direct.max-concurrency` equivalent to SMLC's algorithm.
+- If one endpoint listens to two queues, that yields **3 × 2 = 6** consumer registrations for that endpoint **per instance**.
 
-**Quan trọng về version:** Spring Boot có các starter AMQP/RabbitMQ khác nhau tùy release. Phải xác nhận starter đang dùng tạo `RabbitTemplate` và `@RabbitListener` thuộc `spring-rabbit`. YAML trên là mẫu cho Spring Boot **có cấu hình RabbitMQ listener tương ứng**; không tự áp dụng cho generic AMQP 1.0.
+**Important note on versions:** Spring Boot ships different AMQP/RabbitMQ starters depending on release. Confirm that your starter wires `RabbitTemplate` and `@RabbitListener` from `spring-rabbit`. The YAML above is a template for Spring Boot **with the matching RabbitMQ listener properties**; it does not apply blindly to generic AMQP 1.0.
 
-### 9.3. Java factory, YAML và annotation: chọn một nguồn sự thật
+### 9.3. Java Factory, YAML, and Annotation: Pick One Source of Truth
 
-Một ứng dụng có thể vừa khai báo bean `rabbitListenerContainerFactory` thủ công vừa đặt YAML. Lúc này **không chắc mọi property trong YAML được áp dụng vào factory tự tạo** nếu không gọi Boot configurer hoặc customizer phù hợp.
+An application might declare a manual `rabbitListenerContainerFactory` bean while also setting YAML properties. In that case, **YAML properties are not guaranteed to apply to the manually created factory** unless you invoke the appropriate Boot configurer or customizer.
 
-Quy ước dễ quản lý:
+Easy-to-manage conventions:
 
-1. Nếu muốn đơn giản: dùng **Boot auto-configured factory và YAML**, chỉ dùng `@RabbitListener` không ghi đè tùy tiện.
-2. Nếu có một listener đặc biệt: dùng **factory riêng** và chỉ rõ `containerFactory` trên annotation.
-3. Nếu cần cấu hình endpoint khác số mặc định: dùng `@RabbitListener(concurrency=...)` với chủ ý và ghi chú vì sao.
-4. Khi debug, xem **container cuối cùng thực sự tạo ra**, không chỉ đọc một giá trị YAML trong repo.
+1. For simplicity: use the **Boot auto-configured factory and YAML**, leaving `@RabbitListener` free of ad-hoc overrides.
+2. For a specialized listener: define a **custom factory** and explicitly set `containerFactory` on the annotation.
+3. When an endpoint needs a different count from default: use `@RabbitListener(concurrency=...)` deliberately and document why.
+4. When debugging, inspect the **actual runtime container produced**, not just a YAML line in the repository.
 
-## 10. Tính tổng consumer/channel khi deploy nhiều instance
+## 10. Calculating Total Consumers/Channels Across Multiple Instances
 
-Khi scale service trên Kubernetes hoặc nhiều JVM, **mỗi replica tự tạo listener container của nó**.
+When scaling a service on Kubernetes or multiple JVMs, **each replica creates its own listener containers**.
 
-### 10.1. Một queue, SMLC
+### 10.1. One Queue, SMLC
 
 ```text
 instances: 4
 SMLC concurrentConsumers: 2
 SMLC maxConcurrentConsumers: 6
 
-Worker consumers tối thiểu toàn hệ thống: 4 × 2 = 8
-Worker consumers tối đa toàn hệ thống: 4 × 6 = 24
+System-wide minimum worker consumers: 4 × 2 = 8
+System-wide maximum worker consumers: 4 × 6 = 24
 ```
 
-Đây là tổng theo cấu hình, giả sử tất cả instance hoạt động và không bị ràng buộc bởi exclusive mode hoặc sự cố. Không phải lúc nào broker cũng thấy 24 consumers; số thực tế phụ thuộc autoscale và trạng thái ứng dụng.
+This is the configured total, assuming all instances are healthy and unconstrained by exclusive mode or failures. The broker will not always show 24 consumers; actual count depends on autoscaling and application state.
 
-### 10.2. Ba queue, DMLC
+### 10.2. Three Queues, DMLC
 
 ```text
 instances: 4
-queues trong mỗi container: 3
+queues per container: 3
 DMLC consumersPerQueue: 2
 
-Consumer registrations tối đa theo cấu hình:
+Maximum configured consumer registrations:
 4 instances × 3 queues × 2 consumers/queue = 24
 ```
 
-Ở DMLC, nếu thay `consumersPerQueue=2` thành 5 trên 4 instance/3 queue, tổng lên **60 registrations/channels**. Khi RabbitMQ và hệ thống downstream đã có tải cao, thay đổi nhỏ một property có thể tăng tài nguyên gấp 2,5 lần.
+In DMLC, changing `consumersPerQueue=2` to 5 across 4 instances and 3 queues raises the total to **60 registrations/channels**. When RabbitMQ and downstream systems are already heavily loaded, a small edit to one property can multiply resource usage by 2.5x.
 
-### 10.3. Ba queue, SMLC
+### 10.3. Three Queues, SMLC
 
 ```text
 instances: 4
-queues trong mỗi SMLC container: 3
+queues per SMLC container: 3
 concurrentConsumers: 2
 maxConcurrentConsumers: 6
 
-Worker threads/consumer objects tại mỗi instance: 2..6
-Worker threads toàn hệ thống: 8..24
+Worker threads/consumer objects per instance: 2..6
+System-wide worker threads: 8..24
 
-Số basic.consume registrations trên broker có thể:
+Possible basic.consume registrations on broker:
 4 instances × 3 queues × (2..6) = 24..72
 ```
 
-**Đừng nhầm 72 consumer tags với 72 handler threads**. Một SMLC consumer worker có thể subscribe nhiều queue thông qua một channel. Thống kê broker và số concurrency code-level cần được giải thích theo container type.
+**Do not confuse 72 consumer tags with 72 handler threads.** One SMLC consumer worker can subscribe to multiple queues through a single channel. Broker statistics and code-level concurrency must be interpreted according to the container type.
 
-### 10.4. Số consumer không bằng năng lực xử lý
+### 10.4. Consumer Count Does Not Equal Processing Capacity
 
-Giả sử mỗi job mất trung bình 0,2 giây CPU/đợi I/O và mỗi worker thực hiện tuần tự:
+Suppose each job takes an average of 0.2 seconds of CPU/I/O wait and each worker executes sequentially:
 
 ```text
-1 worker: khoảng 1 / 0.2 = 5 jobs/s
-6 workers:  khoảng 30 jobs/s (ước tính lý tưởng)
+1 worker: ~ 1 / 0.2 = 5 jobs/s
+6 workers:  ~ 30 jobs/s (idealized estimate)
 ```
 
-Nếu database xử lý tối đa 15 transaction/s hoặc cổng thanh toán giới hạn 10 request/s, tăng consumer trên 6 không giúp đạt 30 jobs/s mà có thể tạo retry storm. Concurrency phải được chọn bằng **đo throughput, p95 latency và giới hạn downstream**, không chỉ queue depth.
+If the database supports at most 15 transactions/s or a payment gateway caps at 10 requests/s, scaling beyond 6 consumers will not reach 30 jobs/s and can trigger a retry storm. Concurrency must be chosen by **measuring throughput, p95 latency, and downstream limits**, not queue depth alone.
 
-## 11. Prefetch và ACK: concurrency chỉ là một nửa bài toán
+## 11. Prefetch and ACK: Concurrency Is Only Half the Problem
 
-`prefetchCount` giới hạn số delivery **chưa được ACK** mà broker có thể gửi đến consumer.
+`prefetchCount` limits how many **unacknowledged** deliveries the broker can dispatch ahead to a consumer.
 
-Ví dụ:
+Example:
 
 ```text
 4 consumer workers
 prefetch = 20
 
-Cận trên gần đúng: 4 × 20 = 80 deliveries đang outstanding
+Approximate upper bound: 4 × 20 = 80 outstanding deliveries
 ```
 
-Nếu một message lớn 1 MiB, số byte outstanding của các message đã giao có thể rất đáng kể, chưa kể object/buffer. Khi tăng consumer, tổng số outstanding cũng tăng. Không nên tăng concurrency và prefetch đồng thời rồi không biết yếu tố nào gây hiệu ứng.
+If each message is 1 MiB, the outstanding byte volume of delivered messages can be substantial, not counting objects and buffers. Raising consumer count also raises total outstanding deliveries. Never increase concurrency and prefetch simultaneously without knowing which variable caused which effect.
 
-### 11.1. Các chế độ acknowledgement
+### 11.1. Acknowledgement Modes
 
-| Chế độ Spring AMQP | Khi nào ACK? | Hệ quả khi tăng concurrency |
+| Spring AMQP Mode | When is ACK sent? | Consequence when increasing concurrency |
 | --- | --- | --- |
-| `AUTO` | Container ACK sau khi listener hoàn tất thành công; khi lỗi thì xử lý reject/nack theo chính sách | Thêm consumer có thể tăng throughput nhưng cũng tăng số delivery đồng thời đang chờ ACK |
-| `MANUAL` | Handler tự gọi `basicAck`/`basicNack` với delivery tag phù hợp | Dễ quên ACK hoặc ACK trùng; cần tránh chia sẻ channel tùy tiện |
-| `NONE` | Broker coi delivery đã acknowledged ngay khi gửi | Mất khả năng redelivery tin cậy khi handler crash; không khuyến nghị cho job quan trọng |
+| `AUTO` | Container ACKs after listener finishes normally; on error, handles reject/nack per policy | More consumers can boost throughput, while increasing concurrent deliveries awaiting ACK |
+| `MANUAL` | Handler manually calls `basicAck`/`basicNack` with the right delivery tag | Easy to forget ACKs or double-ACK; avoid sharing channels carelessly |
+| `NONE` | Broker treats delivery as acknowledged upon sending | Loses reliable redelivery on handler crash; not recommended for critical jobs |
 
-**Spring `AUTO` không phải RabbitMQ auto-ack**. Đó là container điều phối manual acknowledgements ở tầng giao thức.
+**Spring `AUTO` is not RabbitMQ auto-ack.** It is the container coordinating protocol-level manual acknowledgements.
 
-### 11.2. Prefetch và thứ tự
+### 11.2. Prefetch and Ordering
 
-- Với nhiều consumer, các message có thể được xử lý **song song** và **hoàn tất khác thứ tự publish**.
-- Với prefetch lớn, một consumer có thể nhận nhiều message trước khi consumer khác rảnh, làm phân phối không đều.
-- Retry/requeue có thể đưa message quay lại trong lúc message đến sau đã hoàn tất.
-- `concurrency=1` và `prefetch=1` chỉ giúp giảm mức song song, **không tự bảo đảm business ordering xuyên nhiều replica hoặc khi có redelivery**.
-- Nếu cần thứ tự theo `orderId`, cân nhắc partition theo key, single active consumer, xử lý version/sequence và idempotency.
+- With multiple consumers, messages can be processed **in parallel** and **finish out of publish order**.
+- With large prefetch, one consumer can buffer many messages before another consumer becomes free, causing uneven distribution.
+- Retries/requeues can push an older message back after a newer message has already completed.
+- `concurrency=1` and `prefetch=1` only reduce parallelism; they **do not guarantee business ordering across multiple replicas or during redeliveries**.
+- If ordering by `orderId` is required, consider key partitioning, Single Active Consumer, version/sequence checks, and idempotency.
 
-### 11.3. Consumer priority không giống concurrency
+### 11.3. Consumer Priority Is Not Concurrency
 
-RabbitMQ hỗ trợ `x-priority` khi đăng ký consumer, cho phép nhóm priority cao được ưu tiên nhận delivery khi active. Điều đó khác với việc **tăng số consumer**: priority chọn *consumer nào*, concurrency quyết định *có bao nhiêu consumer*. Nếu muốn chỉ một active consumer tại một thời điểm, nghiên cứu **Single Active Consumer**, không dựa vào mức priority cao.
+RabbitMQ supports `x-priority` on consumer registration, allowing higher-priority consumers to receive deliveries preferentially when active. That differs from **increasing consumer count**: priority picks *which consumer*, while concurrency decides *how many consumers*. If you want only one active consumer at a time, study **Single Active Consumer**, rather than relying on high priority values.
 
-## 12. Thay đổi cấu hình khi container đang chạy
+## 12. Changing Configuration While the Container Is Running
 
-Spring AMQP cho phép điều chỉnh số consumer của các container đang hoạt động. Nhưng với các endpoint được tạo bởi `@RabbitListener`, đối tượng container thường được lưu trong `RabbitListenerEndpointRegistry`, **không phải một bean tự động autowire theo ID annotation**.
+Spring AMQP allows adjusting consumer counts on running containers. However, for endpoints created via `@RabbitListener`, container instances are stored in `RabbitListenerEndpointRegistry`, **not as autowirable beans named after the annotation ID**.
 
-### 12.1. SMLC: điều chỉnh min/max
+### 12.1. SMLC: Adjusting Min/Max
 
-Ví dụ điều chỉnh một endpoint có ID `jobs-smlc`:
+Example adjusting an endpoint with ID `jobs-smlc`:
 
 ```java
 import org.springframework.amqp.rabbit.listener.RabbitListenerEndpointRegistry;
@@ -701,7 +701,7 @@ class SmlcConcurrencyController {
         var container = registry.getListenerContainer("jobs-smlc");
 
         if (container instanceof SimpleMessageListenerContainer simple) {
-            // Ví dụ này dùng khi đã bảo đảm minimum <= max hiện tại.
+            // This example assumes minimum <= current max.
             simple.setMaxConcurrentConsumers(maximum);
             simple.setConcurrentConsumers(minimum);
         } else {
@@ -711,9 +711,9 @@ class SmlcConcurrencyController {
 }
 ```
 
-**Lưu ý thứ tự khi thay đổi tại runtime:** nếu `maximum` mới **nhỏ hơn mức minimum cũ**, gọi `setMaxConcurrentConsumers(maximum)` trước có thể thất bại vì trần không được thấp hơn sàn hiện tại. Một công cụ vận hành hoàn chỉnh phải kiểm tra **trạng thái cũ** và chọn thứ tự cập nhật an toàn (giảm min trước khi giảm max, tăng max trước khi tăng min). Đoạn mã trên chỉ minh họa đường API, không phải một bộ autoscaler production hoàn chỉnh. **Không mở endpoint thay đổi concurrency công khai** thiếu xác thực/ủy quyền/audit.
+**Ordering caveat at runtime:** if the new `maximum` is **smaller than the old minimum**, calling `setMaxConcurrentConsumers(maximum)` first can fail because ceiling cannot drop below the current floor. A complete operational tool must inspect the **prior state** and update in safe order (lower min before lowering max; raise max before raising min). The snippet above only illustrates the API path, not a full production autoscaler. **Never expose a public concurrency-mutation endpoint** without authentication, authorization, and auditing.
 
-### 12.2. DMLC: thay số consumer trên mỗi queue
+### 12.2. DMLC: Changing Consumers per Queue
 
 ```java
 import org.springframework.amqp.rabbit.listener.DirectMessageListenerContainer;
@@ -745,89 +745,89 @@ class DmlcConcurrencyController {
 }
 ```
 
-`setConsumersPerQueue` có thể điều chỉnh tăng/giảm registrations khi DMLC đang chạy. Nhưng việc thay đổi **không chỉ ảnh hưởng một queue** nếu container theo dõi nhiều queue: đổi từ 2 lên 4 với 3 queue có thể tăng từ 6 lên 12 consumers trong một instance.
+`setConsumersPerQueue` can scale registrations up or down while DMLC is running. Yet the change **does not affect only a single queue** if the container monitors multiple queues: raising 2 to 4 across 3 queues scales from 6 to 12 consumers in one instance.
 
-### 12.3. Có nên dùng autoscaler JVM hay tăng số replica?
+### 12.3. Should You Use In-JVM Autoscaling or Add Replicas?
 
-| Cách scale | Ưu điểm | Nhược điểm |
+| Scaling method | Pros | Cons |
 | --- | --- | --- |
-| Tăng `concurrentConsumers`/`maxConcurrentConsumers` trong một JVM | Không cần khởi động pod mới; SMLC có cơ chế min–max | Giới hạn CPU/RAM và thread/DB pool của một JVM |
-| Tăng `consumersPerQueue` trong DMLC | Có thể tăng nhanh số registrations per queue | Không có autoscale tự động min–max; dễ nhân số consumer quá mức |
-| Tăng số replicas | Phân tán CPU/RAM, resilience giữa host | Mỗi replica nhân toàn bộ consumer config; startup và scaling policy phải được tính |
-| Tách queue/workload | Cách ly SLA, retry/DLQ và concurrency từng nhóm | Thêm topology và vận hành |
+| Raise `concurrentConsumers`/`maxConcurrentConsumers` inside one JVM | No new pod startup needed; SMLC has min–max scaling | Bounded by single-JVM CPU/RAM and thread/DB pools |
+| Raise `consumersPerQueue` in DMLC | Quickly scales per-queue registrations | No automatic min–max scaling; easy to over-multiply consumers |
+| Add replicas | Distributes CPU/RAM, host-level resilience | Every replica multiplies full consumer config; startup and scaling policies must be budgeted |
+| Split queues/workloads | Isolates SLAs, retry/DLQ, and concurrency per group | Adds topology and operational overhead |
 
-Nếu vừa dùng HPA/KEDA (autoscale số replica) vừa bật SMLC min–max rộng, tổng consumer có thể tăng theo **hai tầng**. Phải đặt **ngân sách concurrency toàn dịch vụ**, nếu không đợt spike sẽ kéo theo quá nhiều DB connections hoặc HTTP requests.
+If you combine HPA/KEDA (replica autoscaling) with a wide SMLC min–max range, total consumers can multiply across **two layers**. Enforce a **service-wide concurrency budget**, otherwise traffic spikes will overwhelm DB connections or HTTP endpoints.
 
-## 13. Lỗi, retry, dead-letter và tác động của concurrency
+## 13. Failures, Retry, Dead-Lettering, and the Impact of Concurrency
 
-Trong ví dụ topology có `jobs.dlx` và `jobs.failed.q`. Nếu handler thất bại:
+The topology example includes `jobs.dlx` and `jobs.failed.q`. If a handler fails:
 
-- Lỗi tạm thời: retry giới hạn, backoff hoặc retry queue có delay.
-- Lỗi vĩnh viễn: reject không requeue và dead-letter nếu DLX/binding hợp lệ.
-- Poison message: tránh vòng lặp `basicNack(requeue=true)` liên tục khi số consumer lớn.
-- Message đã xử lý nghiệp vụ nhưng ACK thất lạc: broker có thể redeliver; consumer cần **idempotency**.
+- Transient errors: bounded retry, backoff, or delayed retry queues.
+- Permanent errors: reject without requeue and dead-letter if DLX/bindings are valid.
+- Poison messages: avoid continuous `basicNack(requeue=true)` loops at high consumer counts.
+- Business work completed but ACK lost: broker can redeliver; consumers need **idempotency**.
 
-### 13.1. Concurrency cao làm rủi ro retry lớn hơn
+### 13.1. High Concurrency Amplifies Retry Risk
 
-Ví dụ mỗi consumer retry 3 lần ngay lập tức khi DB đang lỗi, và service có 30 consumer. Một sự cố ngắn có thể sinh rất nhiều lần gọi DB trong thời gian cực ngắn, làm hồi phục chậm hơn.
+Suppose each consumer retries 3 times immediately when the DB is degraded, and the service has 30 consumers. A brief outage can unleash a flood of DB calls in milliseconds, delaying recovery.
 
-Biện pháp:
+Mitigations:
 
-1. Retry có giới hạn và backoff/jitter.
-2. Giới hạn số concurrent calls tới downstream (semaphore/bulkhead).
-3. Giảm concurrency tạm thời khi cần bảo vệ DB.
-4. Phân biệt lỗi dữ liệu không phục hồi với lỗi hạ tầng tạm thời.
-5. Sử dụng DLQ và runbook replay có kiểm soát thay vì discard hoặc vòng requeue vô hạn.
+1. Bounded retries with backoff/jitter.
+2. Cap concurrent downstream calls (semaphore/bulkhead).
+3. Temporarily lower concurrency when needed to protect the DB.
+4. Separate unrecoverable data errors from transient infrastructure errors.
+5. Use a DLQ and controlled replay runbooks instead of discarding or infinite requeue loops.
 
-### 13.2. Transactional outbox và consumer idempotency
+### 13.2. Transactional Outbox and Consumer Idempotency
 
-Một event sinh từ thay đổi database có thể không được publish nếu JVM crash giữa commit DB và `RabbitTemplate.convertAndSend`. Dùng **transactional outbox** khi yêu cầu nghiệp vụ cần tránh mất sự kiện.
+An event triggered by a database change may fail to publish if the JVM crashes between the DB commit and `RabbitTemplate.convertAndSend`. Use a **transactional outbox** when business requirements forbid losing events.
 
-Đối với consumer, ngay cả khi publisher dùng confirms, delivery vẫn có thể trùng (producer retry hoặc broker redeliver). Tạo `eventId` bền và **unique constraint/atomic insert** trong DB khi thực hiện tác dụng phụ; không chỉ `existsById` rồi `save` tách rời trong nhiều consumer.
+On the consumer side, even when publishers use confirms, deliveries can still duplicate (producer retries or broker redeliveries). Assign a durable `eventId` and enforce **unique constraints / atomic inserts** in the DB when applying side effects; do not rely on a separate `existsById` followed by `save` across concurrent consumers.
 
-**Bật 10 consumers không làm hệ thống exactly-once.** Nó tăng năng lực xử lý đồng thời và vì vậy càng cần kiểm soát idempotency, transaction, thứ tự và conflict.
+**Enabling 10 consumers does not make a system exactly-once.** It increases concurrent execution and thus makes idempotency, transactions, ordering, and conflict handling even more critical.
 
-### 13.3. Consumer ACK khác publisher confirm
+### 13.3. Consumer ACK Is Not Publisher Confirm
 
-- **Publisher confirm**: RabbitMQ xác nhận với producer rằng broker đã xử lý publish theo điều kiện tương ứng.
-- **Consumer ACK**: listener/container báo với RabbitMQ đã chấp nhận delivery.
-- **Business complete**: DB/workflow xác nhận kết quả nghiệp vụ.
+- **Publisher confirm**: RabbitMQ confirms to the producer that the broker handled the publication under the configured criteria.
+- **Consumer ACK**: listener/container tells RabbitMQ it accepted the delivery.
+- **Business complete**: DB/workflow commits the business outcome.
 
-Concurrency tăng có thể tăng số message đang xử lý, nhưng không làm publisher confirms xác nhận thay cho business completion. Cần đo cả ba tầng độc lập.
+Higher concurrency can increase in-flight messages, but does not make publisher confirms prove business completion. Measure all three layers independently.
 
-## 14. Monitoring: biết đang chạy bao nhiêu consumer thật sự
+## 14. Monitoring: Knowing How Many Consumers Are Actually Running
 
-RabbitMQ Management UI và Spring logs cung cấp nhiều tín hiệu, nhưng phải diễn giải đúng:
+RabbitMQ Management UI and Spring logs provide many signals, but they must be interpreted properly:
 
-| Tín hiệu | Nơi xem | Ý nghĩa |
+| Signal | Where to view | Meaning |
 | --- | --- | --- |
-| `consumers` theo queue | RabbitMQ Management UI/Prometheus | Số consumer registrations trên queue |
-| `channels` theo connection/node | RabbitMQ | Chi phí channel; SMLC nhiều queue có thể ít channel hơn consumer tags |
-| `messages_ready` | Broker | Message đang chờ |
-| `messages_unacknowledged` | Broker | Delivery đã gửi nhưng chưa ACK |
-| Deliver/ACK rate | Broker | Nhận và hoàn tất delivery ra sao |
-| Processing latency p50/p95/p99 | Application metrics | Handler chậm hay không |
-| Retry/redelivery/DLQ count | Broker + app | Lỗi, poison message |
-| CPU, memory, thread utilization | JVM/pod/node | Giới hạn tài nguyên |
-| DB pool usage, HTTP downstream p95 | APM/downstream | Có đang tăng concurrency vượt sức chịu đựng |
-| Container start/stop/recovery events | Spring logs/events | SMLC scale hoặc consumer reconnect |
+| `consumers` per queue | RabbitMQ Management UI/Prometheus | Number of consumer registrations on the queue |
+| `channels` per connection/node | RabbitMQ | Channel cost; multi-queue SMLC may use fewer channels than consumer tags |
+| `messages_ready` | Broker | Messages waiting to be delivered |
+| `messages_unacknowledged` | Broker | Deliveries sent but not yet ACKed |
+| Deliver/ACK rate | Broker | How fast deliveries are received and completed |
+| Processing latency p50/p95/p99 | Application metrics | Whether handlers are slow |
+| Retry/redelivery/DLQ count | Broker + app | Errors, poison messages |
+| CPU, memory, thread utilization | JVM/pod/node | Resource limits |
+| DB pool usage, HTTP downstream p95 | APM/downstream | Whether concurrency exceeds downstream capacity |
+| Container start/stop/recovery events | Spring logs/events | SMLC scaling or consumer reconnects |
 
-### 14.1. Chẩn đoán theo tổ hợp metric
+### 14.1. Diagnosing by Metric Combinations
 
-| Triệu chứng | Khả năng | Kiểm tra tiếp |
+| Symptom | Likely cause | Next check |
 | --- | --- | --- |
-| `ready` tăng, `unacked` thấp, consumer count 0 | Listener chưa subscribe/queue sai/connection lỗi | Registry, container logs, vhost/permissions |
-| `ready` tăng, số consumer ổn định ở min | SMLC chưa đạt active trigger, max=min hoặc executor nghẽn | `consecutiveActiveTrigger`, thời gian, thread pool |
-| `ready` tăng, `unacked` cao, ACK rate thấp | Handler/DB chậm hoặc prefetch quá lớn | Thread dump, DB pool, p95 latency |
-| DMLC có nhiều consumer tags nhưng CPU thấp | Client executor không đủ hoặc external API đang block | TaskExecutor, network calls và downstream |
-| SMLC tăng rồi giảm chậm | 10 idle triggers + stop interval 60 s | Chu kỳ idle, `batchSize`, `receiveTimeout` |
-| Sau scale-out DB connection pool cạn | Tổng consumer nhân theo số replica | Tính lại max consumers × số replica |
-| Redelivery tăng khi thêm consumers | Xử lý/ACK lỗi, conflict, retry storm | Transaction, idempotency, DLQ |
-| Message đến hai listener không như mong đợi | Cả hai cùng đọc **một queue** | Hai listener là competing consumers, không fan-out |
+| `ready` climbs, `unacked` low, consumer count 0 | Listener not subscribed / wrong queue / connection error | Registry, container logs, vhost/permissions |
+| `ready` climbs, consumers stuck at min | SMLC hasn't met active triggers, max=min, or executor stalled | `consecutiveActiveTrigger`, duration, thread pool |
+| `ready` climbs, `unacked` high, ACK rate low | Slow handler/DB or prefetch too large | Thread dumps, DB pool, p95 latency |
+| DMLC shows many consumer tags yet CPU is low | Client executor undersized or external API blocking | TaskExecutor, network calls, downstream |
+| SMLC scales up then scales down slowly | 10 idle triggers + 60 s stop interval | Idle cycles, `batchSize`, `receiveTimeout` |
+| DB connection pool exhausted after scale-out | Total consumers multiplied by replica count | Recalculate max consumers × replicas |
+| Redeliveries spike when adding consumers | Processing/ACK failures, conflicts, retry storm | Transactions, idempotency, DLQ |
+| Messages go to two listeners unexpectedly | Both read **the same queue** | Both listeners are competing consumers, not fan-out |
 
-### 14.2. Đếm consumer bằng công thức trước khi triển khai
+### 14.2. Counting Consumers by Formula Before Deployment
 
-Một bảng capacity plan nên có ít nhất:
+A capacity plan should include at least:
 
 ```text
 Service: jobs-worker
@@ -842,150 +842,150 @@ DB connection pool per replica: 16
 Max external API rate: 100 requests/s
 ```
 
-Với SMLC, thay công thức thành `replicas × min/max worker consumers` cho luồng chạy handler và tính riêng broker registrations nếu có nhiều queue. Dùng số liệu thực tế để chọn max sao cho không vượt tài nguyên downstream.
+For SMLC, change the formula to `replicas × min/max worker consumers` for handler execution threads, and count broker registrations separately when listening to multiple queues. Use measured data to set max bounds so downstream resources are never exceeded.
 
-## 15. Các hiểu sai thường gặp
+## 15. Common Misconceptions
 
-| Nhận định | Sự thật |
+| Claim | Reality |
 | --- | --- |
-| “`concurrentConsumers=3` nghĩa là 3 TCP connections” | Thường là 3 consumer workers/channels; nhiều channel có thể chung một connection |
-| “`maxConcurrentConsumers=8` thì startup tạo 8 consumers” | SMLC bắt đầu ở min; scale lên theo active triggers |
-| “`concurrentConsumers` đã có nên `maxConcurrentConsumers` không cần” | Không đặt trần cao hơn thì SMLC không tự mở rộng vượt min |
-| “`consumersPerQueue=3` nghĩa là 3 consumers toàn container” | Với DMLC là 3 **mỗi queue** |
-| “Đặt `concurrency="2-6"` trên DMLC sẽ tự scale” | Sai; DMLC chỉ nhận một số nguyên cho consumersPerQueue |
-| “Tăng concurrency sẽ chắc chắn tăng throughput” | DB/CPU/HTTP downstream có thể là bottleneck |
-| “Queue depth 10.000 làm SMLC lập tức lên max” | Scale dựa trên active/idle cycles và khoảng thời gian |
-| “Mỗi RabbitMQ consumer tag tương đương một thread SMLC” | SMLC nghe nhiều queue có thể đăng ký nhiều tags trên một worker/channel |
-| “Bật prefetch=1000 giúp tận dụng 1000 workers” | Prefetch là delivery outstanding/consumer, không phải số worker |
-| “Nhiều consumers giữ thứ tự FIFO hoàn tất” | Xử lý song song, retry và ACK có thể làm thứ tự hoàn tất khác |
-| “Hai listener khác service nghe một queue sẽ đều nhận mỗi event” | Competing consumers: message được chia; cần hai queue/bindings nếu muốn fan-out |
-| “AUTO ACK nghĩa là broker auto-ack khi delivery” | Spring AUTO là container ACK sau khi handler thành công |
-| “Publisher confirm đảm bảo listener đã xử lý” | Publisher confirm không phải consumer ACK |
-| “SMLC và DMLC dùng cùng thread pool kiểu nhau” | SMLC có worker handoff; DMLC callback trên client dispatch threads |
-| “DMLC không thể đổi concurrency runtime” | Có `setConsumersPerQueue` điều chỉnh consumer registrations khi chạy |
-| “Thêm consumers tự sửa lỗi poison message” | Cần retry giới hạn, DLQ, validation và idempotency |
+| "`concurrentConsumers=3` means 3 TCP connections" | Usually 3 consumer workers/channels; multiple channels can share one connection |
+| "`maxConcurrentConsumers=8` creates 8 consumers at startup" | SMLC starts at min; scales up via active triggers |
+| "`concurrentConsumers` is set so `maxConcurrentConsumers` isn't needed" | Without a higher ceiling, SMLC never auto-scales above min |
+| "`consumersPerQueue=3` means 3 consumers for the whole container" | In DMLC it is 3 **per queue** |
+| "Setting `concurrency="2-6"` on DMLC auto-scales it" | False; DMLC only accepts a single integer for `consumersPerQueue` |
+| "Increasing concurrency always increases throughput" | DB/CPU/HTTP downstream may be the real bottleneck |
+| "Queue depth 10,000 makes SMLC jump to max immediately" | Scaling relies on active/idle cycles and timing intervals |
+| "Every RabbitMQ consumer tag equals one SMLC thread" | SMLC listening to multiple queues can register multiple tags on one worker/channel |
+| "Setting prefetch=1000 uses 1000 workers" | Prefetch is outstanding deliveries per consumer, not worker count |
+| "Multiple consumers preserve FIFO completion order" | Parallel processing, retries, and ACKs can reorder completion |
+| "Two different services listening to one queue both get every event" | Competing consumers: messages are split; use two queues/bindings for fan-out |
+| "AUTO ACK means broker auto-ack on delivery" | Spring AUTO means the container ACKs after handler success |
+| "Publisher confirm guarantees the listener finished processing" | Publisher confirm is not consumer ACK |
+| "SMLC and DMLC use thread pools the same way" | SMLC uses worker handoff; DMLC runs callbacks on client dispatch threads |
+| "DMLC cannot change concurrency at runtime" | `setConsumersPerQueue` adjusts consumer registrations while running |
+| "Adding consumers fixes poison messages" | Requires bounded retries, DLQ, validation, and idempotency |
 
-## 16. Bài thực hành có kết quả đo
+## 16. Hands-On Labs with Measurable Results
 
-**Chuẩn bị:** RabbitMQ ở local/test, Spring Boot cùng `spring-rabbit`, exchange/queues như mục 6. Chọn **một trong hai profile** `smlc-demo` hoặc `dmlc-demo` cho mỗi lượt đo; có thể bật `local` để khai báo tài nguyên. Đảm bảo message cũ được xử lý hết hoặc dùng queue mới trước mỗi phép so sánh.
+**Setup:** Local/test RabbitMQ, Spring Boot with `spring-rabbit`, and exchange/queues as in section 6. Enable **one of the two profiles** `smlc-demo` or `dmlc-demo` per measurement run; enable `local` to declare resources. Drain old messages or use fresh queues before each comparison.
 
-### Bài A — Nhận diện ý nghĩa ba tham số
+### Lab A — Identifying the Meaning of the Three Parameters
 
-1. Sử dụng SMLC với `concurrentConsumers=2`, `maxConcurrentConsumers=6` và một queue.
-2. Quan sát consumer count khi startup.
-3. Gửi burst ngắn, ghi nhận có lên 6 hay không; giải thích bằng trigger thời gian.
-4. Gửi tải liên tục đủ lâu, đo thời điểm consumer tăng, sau đó tạm dừng publish để quan sát scale-down.
-5. Thử đặt max = min = 3, xem không còn tăng theo tải.
-6. Chuyển sang DMLC `consumersPerQueue=3`; xác minh không có SMLC min/max scaling.
+1. Use SMLC with `concurrentConsumers=2`, `maxConcurrentConsumers=6`, and one queue.
+2. Observe consumer count at startup.
+3. Send a short burst and record whether it hits 6; explain via timing triggers.
+4. Send sustained load long enough, measure when consumers scale up, then pause publishing to observe scale-down.
+5. Set max = min = 3 and verify it no longer scales with load.
+6. Switch to DMLC `consumersPerQueue=3`; confirm there is no SMLC min/max scaling.
 
-**Tiêu chí:** mô tả được min, max và per-queue; không diễn giải max là số consumer phải tạo ngay.
+**Criterion:** clearly describe min, max, and per-queue without interpreting max as consumers created immediately.
 
-### Bài B — Nhiều queue trong một container
+### Lab B — Multiple Queues in One Container
 
-1. Provision `jobs.fast.q`, `jobs.slow.q` và binding tương ứng.
-2. Chạy SMLC fixed `concurrentConsumers=2`, quan sát threads/channels/consumer tags.
-3. Chạy DMLC `consumersPerQueue=2` cùng hai queue, quan sát số consumer tags và channels.
-4. Thêm queue thứ ba vào cấu hình trên môi trường disposable.
-5. Tính trước và kiểm tra sự khác nhau: DMLC tạo thêm hai consumers/channels; SMLC không tự nhân đôi worker threads.
-6. Ghi lại cách RabbitMQ Management UI có thể hiển thị consumer tags khác số worker.
+1. Provision `jobs.fast.q`, `jobs.slow.q`, and their bindings.
+2. Run fixed SMLC `concurrentConsumers=2` and observe threads/channels/consumer tags.
+3. Run DMLC `consumersPerQueue=2` on both queues and observe consumer tags and channels.
+4. Add a third queue to the config in a disposable environment.
+5. Predict and verify the difference: DMLC adds two more consumers/channels; SMLC does not double worker threads.
+6. Note how RabbitMQ Management UI can display a consumer tag count different from worker count.
 
-**Tiêu chí:** tính chính xác tổng workers, consumer registrations và channels khi có Q queue.
+**Criterion:** accurately calculate total workers, consumer registrations, and channels for Q queues.
 
-### Bài C — Prefetch và downstream bottleneck
+### Lab C — Prefetch and Downstream Bottleneck
 
-1. Gửi 500 jobs có thời gian xử lý giả lập 200 ms.
-2. Đặt SMLC 1 consumer, prefetch 1; đo throughput và latency.
-3. Tăng 4 consumers, prefetch giữ 1; đo lại.
-4. Tăng prefetch lên 20; xem outstanding/unacked và memory.
-5. Giả lập downstream chỉ cho 10 request/s; đo retry/timeout khi tăng concurrency tiếp.
-6. Đưa ra mức concurrency phù hợp từ số liệu, không dựa vào max 6 như một mục tiêu.
+1. Send 500 jobs with simulated 200 ms processing time.
+2. Set SMLC to 1 consumer, prefetch 1; measure throughput and latency.
+3. Raise to 4 consumers, keeping prefetch at 1; re-measure.
+4. Raise prefetch to 20; observe outstanding/unacked and memory.
+5. Simulate a downstream service limited to 10 requests/s; observe retries/timeouts when raising concurrency further.
+6. Choose an appropriate concurrency from data rather than treating max 6 as a target.
 
-**Tiêu chí:** giải thích được tại sao độ dài queue không phải lý do duy nhất để tăng consumers.
+**Criterion:** explain why queue depth is not the sole reason to add consumers.
 
-### Bài D — Annotation override và sai cấu hình
+### Lab D — Annotation Override and Misconfiguration
 
-1. Đặt factory SMLC `2–6` và annotation `concurrency="4"`.
-2. Xác minh endpoint chạy cố định 4.
-3. Chuyển annotation thành `"1-3"`; quan sát dải min/max thay đổi.
-4. Trên DMLC, dùng `concurrency="2"`; xác minh 2 consumers/queue.
-5. Thử `"2-6"` trên DMLC **chỉ trong test**, quan sát lỗi cấu hình và sửa lại số nguyên.
-6. Kiểm tra liệu Java factory tự tạo có áp dụng YAML của Spring Boot hay không.
+1. Set SMLC factory to `2–6` and annotation `concurrency="4"`.
+2. Verify the endpoint runs fixed at 4.
+3. Change annotation to `"1-3"`; observe the updated min/max range.
+4. On DMLC, use `concurrency="2"`; verify 2 consumers/queue.
+5. Try `"2-6"` on DMLC **in tests only**, observe the configuration error, and restore an integer.
+6. Check whether a manually created Java factory applies Spring Boot's YAML settings.
 
-**Tiêu chí:** biết precedence và ý nghĩa annotation phụ thuộc loại container.
+**Criterion:** know precedence and how annotation meaning depends on container type.
 
-### Bài E — Retry, DLQ, idempotency khi tăng consumer
+### Lab E — Retry, DLQ, and Idempotency When Scaling Consumers
 
-1. Dùng queue lab có DLX/DLQ như mục 6.
-2. Gửi các job hợp lệ và một job cố ý lỗi nghiệp vụ.
-3. Cấu hình retry có giới hạn, reject không requeue và quan sát job lỗi đến `jobs.failed.q`.
-4. Tăng concurrency, tạo tình huống DB timeout và quan sát retry storm.
-5. Ngắt consumer sau khi commit nghiệp vụ nhưng trước ACK trên môi trường test; xác minh idempotency khi broker redeliver.
-6. Ghi nhận publisher confirms, consumer ACK và business completion là các mốc độc lập.
+1. Use the lab queue with DLX/DLQ from section 6.
+2. Send valid jobs and one intentionally failing business job.
+3. Configure bounded retry and reject without requeue; observe the failed job arriving in `jobs.failed.q`.
+4. Increase concurrency, simulate DB timeouts, and observe a retry storm.
+5. Kill a consumer after business commit but before ACK in a test environment; verify idempotency when the broker redelivers.
+6. Record that publisher confirms, consumer ACKs, and business completion are independent milestones.
 
-**Tiêu chí:** không dùng tăng consumers để che lỗi dữ liệu hay tuyên bố exactly-once.
+**Criterion:** never rely on adding consumers to mask data errors or claim exactly-once.
 
-### Bài F — Sizing nhiều replica
+### Lab F — Multi-Replica Sizing
 
-1. Giả định hệ thống có 3 replicas, 4 queues, DMLC `consumersPerQueue=3`.
-2. Tính tổng consumer registrations: `3 × 4 × 3 = 36`.
-3. Với prefetch 20, tính cận trên đơn giản của outstanding: `36 × 20 = 720`.
-4. So sánh với SMLC min2/max5 trên 3 replicas: khoảng 6–15 worker threads, còn registrations tùy số queue.
-5. Đặt giả định DB pool 10 connections/replica và API rate limit 50 req/s; đánh giá có cần giảm concurrency/tách queue không.
-6. Viết bảng capacity plan và cảnh báo khi queue ready/unacked vượt SLA.
+1. Assume a system with 3 replicas, 4 queues, and DMLC `consumersPerQueue=3`.
+2. Calculate total consumer registrations: `3 × 4 × 3 = 36`.
+3. With prefetch 20, calculate the simple upper bound of outstanding deliveries: `36 × 20 = 720`.
+4. Compare with SMLC min2/max5 across 3 replicas: roughly 6–15 worker threads, with registrations depending on queue count.
+5. Assume a DB pool of 10 connections/replica and an API rate limit of 50 req/s; evaluate whether to lower concurrency or split queues.
+6. Write a capacity plan table and alerts for when ready/unacked exceeds SLA.
 
-**Tiêu chí:** biết nhân số consumer theo **queue × replicas** cho DMLC và **worker min/max × replicas** cho SMLC.
+**Criterion:** know to multiply consumers by **queues × replicas** for DMLC and **min/max workers × replicas** for SMLC.
 
-## 17. Checklist production
+## 17. Production Checklist
 
-Trước khi điều chỉnh concurrency:
+Before tuning concurrency:
 
-- **Container:** Đang chạy SMLC hay DMLC? Có biết annotation `concurrency` ghi đè factory không?
-- **Quy mô:** Một endpoint nghe bao nhiêu queue? Có bao nhiêu replicas và endpoint trên mỗi instance?
-- **Giới hạn:** Tính được min/max worker threads, consumer registrations và channels chưa?
-- **Autoscale:** Với SMLC, bốn tham số active/idle triggers và start/stop intervals có phù hợp kiểu tải không?
-- **Thread pool:** SMLC `TaskExecutor` hoặc DMLC RabbitMQ client dispatch executor có đủ năng lực không?
-- **Prefetch/ACK:** Bao nhiêu deliveries có thể outstanding? Có kiểm tra timeout, shutdown, redelivery và manual ACK nếu dùng?
-- **Downstream:** DB pool, external API, CPU, broker memory/channel limit có cho phép số consumer dự kiến?
-- **Reliability:** Retry/backoff có giới hạn, DLX/DLQ hợp lệ, idempotency và transactional outbox khi cần chưa?
-- **Thứ tự:** Có yêu cầu ordering theo một khóa nghiệp vụ không? Nếu có, scale concurrency sẽ ảnh hưởng thế nào?
-- **Observability:** Có dashboard ready/unacked, consumers/channels, processing latency, redelivery, retry, DLQ và business completion?
-- **Rollout:** Có thể giảm số consumers khi thấy lỗi mà không mất message? Thử trên staging và có runbook rollback chưa?
+- **Container:** Are you running SMLC or DMLC? Do you know if `@RabbitListener(concurrency=...)` overrides the factory?
+- **Scale:** How many queues does one endpoint listen to? How many replicas and endpoints per instance?
+- **Bounds:** Have you calculated min/max worker threads, consumer registrations, and channels?
+- **Autoscaling:** For SMLC, do the four active/idle triggers and start/stop intervals fit your traffic pattern?
+- **Thread pools:** Does SMLC's `TaskExecutor` or DMLC's RabbitMQ client dispatch executor have enough capacity?
+- **Prefetch/ACK:** How many deliveries can be outstanding? Have you verified timeouts, shutdown, redelivery, and manual ACK if used?
+- **Downstream:** Can the DB pool, external APIs, CPU, and broker memory/channel limits sustain the projected consumer count?
+- **Reliability:** Are bounded retries/backoff, valid DLX/DLQ, idempotency, and transactional outbox in place where needed?
+- **Ordering:** Is ordering required per business key? If so, how will scaling concurrency affect it?
+- **Observability:** Do you have dashboards for ready/unacked, consumers/channels, processing latency, redeliveries, retries, DLQ, and business completion?
+- **Rollout:** Can you dial down consumers on error without losing messages? Have you tested on staging and prepared a rollback runbook?
 
-## 18. Câu hỏi tự kiểm tra
+## 18. Self-Check Questions
 
-1. `concurrentConsumers` áp dụng cho SMLC hay DMLC? Nó là mức sàn hay mức trần?
-2. Khi đặt `concurrentConsumers=2` và `maxConcurrentConsumers=6`, có chắc chắn có 6 consumers ngay lúc startup không?
-3. Nêu đủ bốn tham số quyết định auto-scale của SMLC và giá trị mặc định thường gặp.
-4. Vì sao SMLC có thể không tăng consumer dù queue đang có backlog?
-5. `consumersPerQueue=3` trên DMLC có hai queue tạo bao nhiêu consumer registrations?
-6. Hai queue, SMLC `concurrentConsumers=2`: có bao nhiêu worker threads và bao nhiêu subscription tags trên broker?
-7. Vì sao `@RabbitListener(concurrency="2-6")` không dùng được cho DMLC?
-8. Nếu có 5 replicas, 4 queues và DMLC `consumersPerQueue=2`, tổng consumers dự kiến là bao nhiêu?
-9. Tăng `prefetch` có giống tăng concurrency không? Khác ở chỗ nào?
-10. Vì sao consumer ACK không phải bằng chứng một tác dụng phụ bất đồng bộ ngoài hệ thống đã hoàn tất?
-11. Nếu listener đang ghi DB và JVM chết trước ACK, điều gì xảy ra và cần cơ chế bảo vệ nào?
-12. Kết hợp autoscale số pod với SMLC max lớn có nguy cơ gì?
-13. Khi muốn đảm bảo thứ tự xử lý theo `orderId`, vì sao chỉ đặt concurrency 1 trên một instance có thể vẫn chưa đủ?
-14. Có nên tăng `maxConcurrentConsumers` để giải quyết poison message đang retry mãi không? Vì sao?
-15. Một queue được hai service lắng nghe có nghĩa mỗi service nhận một bản message không?
+1. Does `concurrentConsumers` apply to SMLC or DMLC? Is it a floor or a ceiling?
+2. When setting `concurrentConsumers=2` and `maxConcurrentConsumers=6`, are 6 consumers guaranteed at startup?
+3. Name all four parameters governing SMLC auto-scaling and their common defaults.
+4. Why might SMLC not add consumers even when a queue has a backlog?
+5. How many consumer registrations does `consumersPerQueue=3` on DMLC with two queues create?
+6. Two queues, SMLC `concurrentConsumers=2`: how many worker threads and how many subscription tags on the broker?
+7. Why cannot `@RabbitListener(concurrency="2-6")` be used with DMLC?
+8. With 5 replicas, 4 queues, and DMLC `consumersPerQueue=2`, what is the projected total consumer count?
+9. Is increasing `prefetch` the same as increasing concurrency? How do they differ?
+10. Why is consumer ACK not proof that an external asynchronous side effect has completed?
+11. If a listener writes to the DB and the JVM crashes before ACK, what happens and what protection is required?
+12. What is the risk of combining pod autoscaling with a high SMLC max?
+13. When ordering by `orderId` is required, why might setting concurrency to 1 on one instance still be insufficient?
+14. Should you increase `maxConcurrentConsumers` to solve a poison message retrying forever? Why or why not?
+15. Does one queue listened to by two services mean each service receives a copy of every message?
 
-## 19. Ghi nhớ
+## 19. Key Takeaways
 
-**`concurrentConsumers` và `maxConcurrentConsumers` thuộc về SMLC**: chúng tạo **dải số worker consumer từ min đến max** và cho phép container tự điều chỉnh chậm theo chu kỳ active/idle, với điều kiện thời gian khởi động/dừng.
+**`concurrentConsumers` and `maxConcurrentConsumers` belong to SMLC**: they define a **min-to-max range of worker consumers** and allow the container to adjust slowly over active/idle cycles, gated by start/stop intervals.
 
-**`consumersPerQueue` thuộc về DMLC**: nó xác định **số consumer cho từng queue**, không phải toàn bộ container; với nhiều queue và nhiều replicas, số registrations/channels tăng theo phép nhân. DMLC không dùng thuật toán tự tăng/giảm min–max của SMLC, dù có thể thay số consumers per queue khi đang chạy.
+**`consumersPerQueue` belongs to DMLC**: it specifies the **number of consumers per queue**, not for the whole container; with multiple queues and multiple replicas, registrations/channels scale multiplicatively. DMLC lacks SMLC's min–max auto-scaling algorithm, though `consumersPerQueue` can be updated at runtime.
 
-Cần đọc cấu hình này cùng với **prefetch, acknowledge mode, số instance, thread pool, khả năng DB/API downstream, yêu cầu thứ tự, retry, DLQ và idempotency**. Mục đích không phải đạt số consumer càng cao càng tốt, mà là đạt throughput và độ trễ cần thiết **mà vẫn kiểm soát được lỗi và tài nguyên**.
+Read these settings alongside **prefetch, acknowledgement mode, instance count, thread pools, downstream DB/API capacity, ordering requirements, retries, DLQ, and idempotency**. The goal is not maximizing consumer count, but hitting target throughput and latency **while keeping errors and resources under control**.
 
-### Tài liệu tham khảo chính thức
+### Official References
 
-- [Spring AMQP — Listener Concurrency](https://docs.spring.io/spring-amqp/reference/amqp/listener-concurrency.html): `concurrentConsumers`, `maxConcurrentConsumers`, autoscale triggers và `consumersPerQueue`.
-- [Spring AMQP — Choosing a Container](https://docs.spring.io/spring-amqp/reference/amqp/receiving-messages/choose-container.html): kiến trúc SMLC/DMLC và trade-offs.
-- [Spring AMQP — Message Listener Container Configuration](https://docs.spring.io/spring-amqp/reference/amqp/containerAttributes.html): thuộc tính concurrency, prefetch, batching và lifecycle.
-- [Spring AMQP — Enable Listener Endpoint Annotations](https://docs.spring.io/spring-amqp/reference/amqp/receiving-messages/async-annotation-driven/enable.html): `@RabbitListener(concurrency)` và container factory.
-- [Spring AMQP — Container Management](https://docs.spring.io/spring-amqp/reference/amqp/receiving-messages/async-annotation-driven/container-management.html): registry, start/stop và runtime management.
-- [Spring AMQP — Threading](https://docs.spring.io/spring-amqp/reference/amqp/receiving-messages/threading.html): worker/client executor và hiệu năng.
-- [Spring Boot — Common Application Properties](https://docs.spring.io/spring-boot/appendix/application-properties/): `spring.rabbitmq.listener.simple.concurrency`, `max-concurrency` và `direct.consumers-per-queue`.
-- [RabbitMQ — Consumers](https://www.rabbitmq.com/docs/consumers): `basic.consume`, prefetch, consumer lifecycle và ưu tiên.
-- [RabbitMQ — Consumer Acknowledgements and Publisher Confirms](https://www.rabbitmq.com/docs/confirms): consumer ACK, publisher confirm và giao nhận.
-- [RabbitMQ — Dead Letter Exchanges](https://www.rabbitmq.com/docs/dlx): xử lý message bị reject/expired qua DLX/DLQ.
+- [Spring AMQP — Listener Concurrency](https://docs.spring.io/spring-amqp/reference/amqp/listener-concurrency.html): `concurrentConsumers`, `maxConcurrentConsumers`, autoscale triggers, and `consumersPerQueue`.
+- [Spring AMQP — Choosing a Container](https://docs.spring.io/spring-amqp/reference/amqp/receiving-messages/choose-container.html): SMLC/DMLC architecture and trade-offs.
+- [Spring AMQP — Message Listener Container Configuration](https://docs.spring.io/spring-amqp/reference/amqp/containerAttributes.html): concurrency, prefetch, batching, and lifecycle attributes.
+- [Spring AMQP — Enable Listener Endpoint Annotations](https://docs.spring.io/spring-amqp/reference/amqp/receiving-messages/async-annotation-driven/enable.html): `@RabbitListener(concurrency)` and container factory.
+- [Spring AMQP — Container Management](https://docs.spring.io/spring-amqp/reference/amqp/receiving-messages/async-annotation-driven/container-management.html): registry, start/stop, and runtime management.
+- [Spring AMQP — Threading](https://docs.spring.io/spring-amqp/reference/amqp/receiving-messages/threading.html): worker/client executors and performance.
+- [Spring Boot — Common Application Properties](https://docs.spring.io/spring-boot/appendix/application-properties/): `spring.rabbitmq.listener.simple.concurrency`, `max-concurrency`, and `direct.consumers-per-queue`.
+- [RabbitMQ — Consumers](https://www.rabbitmq.com/docs/consumers): `basic.consume`, prefetch, consumer lifecycle, and priority.
+- [RabbitMQ — Consumer Acknowledgements and Publisher Confirms](https://www.rabbitmq.com/docs/confirms): consumer ACK, publisher confirm, and delivery semantics.
+- [RabbitMQ — Dead Letter Exchanges](https://www.rabbitmq.com/docs/dlx): handling rejected/expired messages via DLX/DLQ.

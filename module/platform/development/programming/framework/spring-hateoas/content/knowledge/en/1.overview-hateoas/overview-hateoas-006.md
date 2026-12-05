@@ -1,21 +1,21 @@
-# Điều hướng bằng liên kết
+# Link-Based Navigation
 
-Trong REST, một tài nguyên không chỉ là dữ liệu được trả về từ máy chủ. Phản hồi còn có thể chỉ cho client biết tài nguyên liên quan nào có thể truy cập và những thao tác nào đang khả dụng. Cách thiết kế này được gọi là **HATEOAS** (*Hypermedia as the Engine of Application State*): client khám phá các bước tiếp theo bằng cách đọc liên kết và thông tin hypermedia trong phản hồi.
+In REST, a resource is not just data returned from the server. A response can also tell the client which related resources are reachable and which actions are currently available. This design approach is called **HATEOAS** (*Hypermedia as the Engine of Application State*): clients discover next steps by reading links and hypermedia metadata in responses.
 
-Spring HATEOAS cung cấp các kiểu mô hình và công cụ tạo liên kết để xây dựng cách điều hướng đó trong ứng dụng Spring. Bài học này thuộc chương **Tổng quan HATEOAS**, tập trung vào cách dùng `RepresentationModel`, xây dựng liên kết theo controller, biểu diễn hành động khả dụng, xuất dữ liệu HAL và kiểm thử hợp đồng hypermedia.
+Spring HATEOAS provides the model types and link-building utilities to construct this kind of navigation in Spring applications. This lesson belongs to the **Overview of HATEOAS** chapter, focusing on using `RepresentationModel`, building controller-driven links, expressing available actions, producing HAL payloads, and testing hypermedia contracts.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt URI của tài nguyên với quan hệ liên kết (*link relation*).
-- Chọn `RepresentationModel`, `EntityModel`, `CollectionModel` hoặc `PagedModel` phù hợp với phản hồi.
-- Tạo liên kết bằng `linkTo` và `methodOn` thay vì ghép chuỗi URL thủ công.
-- Thêm liên kết có điều kiện và mô tả thao tác bằng affordance.
-- Đọc cấu trúc HAL và kiểm thử liên kết theo quan hệ của chúng.
-- Thiết kế client có thể thích nghi khi đường dẫn hoặc trạng thái tài nguyên thay đổi.
+- Distinguish a resource URI from a *link relation*.
+- Choose `RepresentationModel`, `EntityModel`, `CollectionModel`, or `PagedModel` to fit a response.
+- Build links using `linkTo` and `methodOn` instead of manual URL string concatenation.
+- Add conditional links and describe operations using affordances.
+- Read HAL structures and test links by their relations.
+- Design clients that adapt when paths or resource states change.
 
-## 1. HATEOAS biến phản hồi thành điểm bắt đầu điều hướng
+## 1. HATEOAS turns responses into navigation entry points
 
-Giả sử client gọi `GET /orders/42` để đọc đơn hàng. Một API chỉ trả về dữ liệu có thể gửi:
+Suppose a client calls `GET /orders/42` to read an order. A data-only API might return:
 
 ```json
 {
@@ -25,9 +25,9 @@ Giả sử client gọi `GET /orders/42` để đọc đơn hàng. Một API ch�
 }
 ```
 
-Client muốn xem danh sách hoặc hủy đơn hàng phải biết trước các đường dẫn tương ứng, chẳng hạn `/orders` và `/orders/42/cancellation`. Khi đường dẫn thay đổi, client có thể phải cập nhật theo.
+A client wanting to view the list or cancel the order must know the corresponding paths in advance, such as `/orders` and `/orders/42/cancellation`. When paths change, the client may have to be updated accordingly.
 
-Với HATEOAS, máy chủ gửi kèm các liên kết mô tả quan hệ của tài nguyên:
+With HATEOAS, the server attaches links describing the resource's relationships:
 
 ```json
 {
@@ -42,33 +42,33 @@ Với HATEOAS, máy chủ gửi kèm các liên kết mô tả quan hệ của t
 }
 ```
 
-Client đọc quan hệ `orders` để tìm danh sách và quan hệ `cancel` để biết thao tác hủy đang được cung cấp. Client không cần tự ghép URI từ ID hoặc dựa vào cấu trúc đường dẫn nội bộ của máy chủ.
+The client reads the `orders` relation to locate the list and the `cancel` relation to see that the cancellation operation is offered. The client does not need to construct URIs from IDs or depend on the server's internal path structure.
 
-Một liên kết thường có hai thành phần quan trọng:
+A link typically has two key components:
 
-| Thành phần | Ý nghĩa |
+| Component | Meaning |
 |---|---|
-| `rel` | Quan hệ hoặc ý nghĩa của liên kết, ví dụ `self`, `next`, `orders`, `cancel`. |
-| `href` | URI mà client có thể truy cập để đi theo quan hệ đó. |
+| `rel` | The relation or meaning of the link, e.g., `self`, `next`, `orders`, `cancel`. |
+| `href` | The URI the client can access to follow that relation. |
 
-Một số định dạng còn hỗ trợ thuộc tính như `title`, `type`, `hreflang` hoặc `deprecation` để cung cấp thêm ngữ cảnh. `href` cho biết đích đến; `rel` cho biết client nên hiểu liên kết đó như thế nào. Vì vậy, tên quan hệ cần ổn định và có ý nghĩa rõ ràng.
+Some formats also support attributes such as `title`, `type`, `hreflang`, or `deprecation` to supply extra context. `href` specifies the destination; `rel` tells the client how to interpret the link. Therefore, relation names should be stable and have clear meanings.
 
-`self`, `next`, `prev` là những quan hệ phổ biến đã được chuẩn hóa. Các quan hệ theo nghiệp vụ như `cancel`, `approve` hoặc `payment` thường là quan hệ riêng của API; hãy mô tả ý nghĩa của chúng trong hợp đồng API để client có thể sử dụng nhất quán.
+`self`, `next`, and `prev` are common standardized relations. Business relations like `cancel`, `approve`, or `payment` are usually API-specific; document their meaning in the API contract so clients can use them consistently.
 
-## 2. Các kiểu mô hình của Spring HATEOAS
+## 2. Model types in Spring HATEOAS
 
-Spring HATEOAS cung cấp các lớp mô hình để gắn liên kết với dữ liệu trả về. Các lớp này thuộc gói `org.springframework.hateoas`.
+Spring HATEOAS provides model classes to pair links with returned data. These classes live in the `org.springframework.hateoas` package.
 
-| Kiểu | Khi sử dụng | Vai trò |
+| Type | When to use | Role |
 |---|---|---|
-| `RepresentationModel<T>` | Xây dựng kiểu biểu diễn riêng | Lớp cơ sở có khả năng chứa các liên kết. |
-| `EntityModel<T>` | Trả về một đối tượng | Bọc một đối tượng miền và các liên kết của nó. |
-| `CollectionModel<T>` | Trả về một tập hợp | Bọc nhiều mô hình phần tử và có thể thêm liên kết cho cả tập hợp. |
-| `PagedModel<T>` | Trả về dữ liệu phân trang | Biểu diễn tập hợp có metadata trang và các liên kết điều hướng trang. |
+| `RepresentationModel<T>` | Building a custom representation type | Base class capable of holding links. |
+| `EntityModel<T>` | Returning a single object | Wraps a domain object along with its links. |
+| `CollectionModel<T>` | Returning a collection | Wraps multiple element models and can add collection-level links. |
+| `PagedModel<T>` | Returning paginated data | Represents a collection with page metadata and pagination navigation links. |
 
-Ví dụ, `EntityModel<Order>` biểu diễn một đơn hàng; `CollectionModel<EntityModel<Order>>` biểu diễn danh sách các đơn hàng mà từng phần tử có thể có liên kết riêng.
+For example, `EntityModel<Order>` represents a single order; `CollectionModel<EntityModel<Order>>` represents a list of orders where each element can carry its own links.
 
-Nếu cần một kiểu biểu diễn chuyên biệt, bạn có thể kế thừa `RepresentationModel`:
+If you need a specialized representation type, you can extend `RepresentationModel`:
 
 ```java
 public class OrderRepresentation extends RepresentationModel<OrderRepresentation> {
@@ -91,16 +91,16 @@ public class OrderRepresentation extends RepresentationModel<OrderRepresentation
 }
 ```
 
-Với trường hợp thông thường, `EntityModel` thường đủ dùng và tránh phải tạo thêm lớp chỉ để bọc dữ liệu. Chỉ tạo kiểu kế thừa riêng khi biểu diễn API cần cấu trúc hoặc hành vi riêng.
+For typical cases, `EntityModel` is usually sufficient and avoids creating extra classes solely to wrap data. Only create a dedicated subclass when the API representation requires custom structure or behavior.
 
-## 3. Tạo liên kết theo phương thức controller
+## 3. Building links from controller methods
 
-Spring HATEOAS có `WebMvcLinkBuilder` để tạo liên kết từ mapping của Spring MVC. Hai hàm thường dùng là:
+Spring HATEOAS provides `WebMvcLinkBuilder` to create links from Spring MVC mappings. Two commonly used functions are:
 
-- `linkTo(...)`: xác định controller hoặc phương thức làm đích liên kết.
-- `methodOn(...)`: tạo lời gọi proxy tới phương thức controller để Spring HATEOAS đọc mapping và tham số đường dẫn.
+- `linkTo(...)`: specifies the controller or method to use as the link target.
+- `methodOn(...)`: creates a proxy invocation on the controller method so Spring HATEOAS can inspect the mapping and path parameters.
 
-Ví dụ dưới đây giả định ứng dụng đã có `OrderService` để truy vấn và cập nhật đơn hàng:
+The example below assumes the application already has an `OrderService` for querying and updating orders:
 
 ```java
 import java.math.BigDecimal;
@@ -176,20 +176,20 @@ class OrderController {
 }
 ```
 
-Trong ví dụ:
+In this example:
 
-1. `self` trỏ tới chính đơn hàng đang được biểu diễn.
-2. `orders` cho phép client quay lại tập hợp đơn hàng.
-3. `cancel` chỉ xuất hiện khi trạng thái là `PENDING`, tức là thao tác này đang khả dụng theo quy tắc nghiệp vụ.
-4. `all` gắn `self` cho từng đơn hàng và cho cả tập hợp.
+1. `self` points to the current order being represented.
+2. `orders` allows the client to navigate back to the order collection.
+3. `cancel` only appears when the status is `PENDING`, meaning the operation is available according to business rules.
+4. `all` attaches `self` to each individual order as well as to the collection itself.
 
-Lời gọi trong `methodOn` chỉ dùng để Spring HATEOAS xác định mapping; nó không thực thi nghiệp vụ của phương thức controller như một lời gọi trực tiếp thông thường. Các tham số được dùng để dựng URI, đặc biệt là `@PathVariable`. Khi một mapping thay đổi, cách tạo liên kết theo phương thức giúp giảm việc phải sửa các chuỗi URL rải rác trong mã nguồn.
+The call inside `methodOn` is only used by Spring HATEOAS to determine the mapping; it does not execute the controller method's business logic like a normal direct call. Arguments are used to build the URI, especially `@PathVariable` values. When a mapping changes, method-based link generation eliminates having to update URL strings scattered across the codebase.
 
-Bạn cũng có thể tạo liên kết tĩnh bằng `Link.of(uri).withRel("...")`, nhưng với endpoint của ứng dụng Spring MVC, nên ưu tiên `linkTo(methodOn(...))` để liên kết bám theo mapping đã khai báo.
+You can also create static links with `Link.of(uri).withRel("...")`, but for Spring MVC application endpoints, prefer `linkTo(methodOn(...))` so links stay aligned with declared mappings.
 
-## 4. Tách logic tạo biểu diễn bằng assembler
+## 4. Separating representation logic with assemblers
 
-Khi nhiều endpoint cần tạo biểu diễn cho cùng một loại tài nguyên, việc đặt toàn bộ logic tạo liên kết trong controller dễ dẫn tới lặp mã. `RepresentationModelAssembler` cho phép tập trung cách chuyển đối tượng miền thành mô hình hypermedia.
+When multiple endpoints need to create representations for the same resource type, placing all link-building logic inside controllers easily leads to code duplication. `RepresentationModelAssembler` lets you centralize how domain objects are converted into hypermedia models.
 
 ```java
 import org.springframework.hateoas.EntityModel;
@@ -214,15 +214,15 @@ class OrderModelAssembler
 }
 ```
 
-Controller có thể gọi `assembler.toModel(order)` cho từng phần tử. Cách này giúp các phản hồi về cùng một loại tài nguyên giữ cấu trúc liên kết nhất quán. Với danh sách, kết quả từ assembler được đưa vào `CollectionModel`; với trang kết quả, có thể dùng `PagedModel` và cung cấp liên kết `first`, `prev`, `self`, `next`, `last` khi tương ứng.
+Controllers can call `assembler.toModel(order)` for each element. This keeps the link structure consistent across responses for the same resource type. For lists, results from the assembler are wrapped into `CollectionModel`; for paged results, you can use `PagedModel` and provide `first`, `prev`, `self`, `next`, and `last` links when applicable.
 
-Nếu cần kiểm soát tên quan hệ của phần tử nhúng trong HAL, có thể khai báo `@Relation` trên lớp biểu diễn với `itemRelation` và `collectionRelation`. Việc đặt tên quan hệ tường minh hữu ích khi tên lớp Java có thể thay đổi nhưng hợp đồng API cần giữ ổn định.
+If you need to control the relation name of embedded items in HAL, you can annotate the representation class with `@Relation`, specifying `itemRelation` and `collectionRelation`. Explicit relation naming is helpful when Java class names may change while the API contract must remain stable.
 
-## 5. Biểu diễn hành động khả dụng bằng affordance
+## 5. Representing available actions with affordances
 
-Một liên kết cho biết có thể điều hướng tới đâu. Tuy nhiên, chỉ có `href` thường chưa mô tả đầy đủ cách thực hiện thao tác: client có thể cần biết HTTP method, kiểu nội dung hoặc các trường đầu vào. Spring HATEOAS hỗ trợ **affordance** để gắn mô tả thao tác với một liên kết.
+A link tells you where you can navigate. However, `href` alone often does not fully describe how to execute an operation: the client may need to know the HTTP method, content type, or input fields. Spring HATEOAS supports **affordances** to attach operation descriptions to a link.
 
-Ví dụ, liên kết `self` của đơn hàng có thể mang thêm affordance cho thao tác hủy:
+For example, the order's `self` link can carry an affordance for the cancel operation:
 
 ```java
 import static org.springframework.hateoas.server.mvc.WebMvcLinkBuilder.afford;
@@ -236,23 +236,23 @@ if ("PENDING".equals(order.status())) {
 }
 ```
 
-`afford(...)` lấy thông tin từ mapping của phương thức controller. Spring HATEOAS có thể dùng thông tin đó để mô tả phương thức HTTP và dữ liệu đầu vào mà thao tác yêu cầu. Affordance thường được gắn với liên kết đại diện tài nguyên, chẳng hạn `self`, để mô tả các hành động có thể thực hiện trên tài nguyên đó.
+`afford(...)` inspects mapping metadata from the controller method. Spring HATEOAS can use that metadata to describe the HTTP method and input fields the operation requires. Affordances are often attached to a link representing the resource, such as `self`, to describe actions that can be performed on that resource.
 
-Affordance là metadata giúp client hiểu cách tương tác; nó không tự thực thi thao tác, không thay thế kiểm tra quyền và cũng không đảm bảo thao tác sẽ thành công. Máy chủ vẫn phải xác thực, phân quyền, kiểm tra trạng thái hiện tại và xác thực dữ liệu khi nhận request.
+Affordances are metadata that help clients understand how to interact; they do not execute operations themselves, do not replace authorization checks, and do not guarantee an operation will succeed. The server must still authenticate, authorize, check the current state, and validate input data upon receiving a request.
 
-Định dạng phản hồi quyết định metadata này được trình bày thế nào. HAL JSON tiêu chuẩn tập trung vào `_links` và `_embedded`; nếu muốn biểu diễn các mẫu thao tác như form, có thể thương lượng nội dung với HAL-FORMS (`application/prs.hal-forms+json`). Client chỉ sử dụng được metadata affordance khi định dạng được chọn và client hỗ trợ nó. Vì vậy, cần chọn media type phù hợp với khả năng của client.
+The response format determines how this metadata is rendered. Standard HAL JSON focuses on `_links` and `_embedded`; to represent operation templates like forms, you can negotiate content with HAL-FORMS (`application/prs.hal-forms+json`). Clients can only consume affordance metadata when both the selected format and the client support it. Therefore, choose a media type appropriate for your clients' capabilities.
 
-## 6. HAL và cấu trúc JSON
+## 6. HAL and JSON structure
 
-HAL (*Hypertext Application Language*) là một định dạng biểu diễn hypermedia phổ biến. Trong Spring Boot, dependency `spring-boot-starter-hateoas` cung cấp tích hợp Spring HATEOAS và cấu hình chuyển đổi phù hợp để các mô hình như `EntityModel` được tuần tự hóa thành HAL.
+HAL (*Hypertext Application Language*) is a widely used hypermedia representation format. In Spring Boot, the `spring-boot-starter-hateoas` dependency provides Spring HATEOAS integration and appropriate converter configuration so models like `EntityModel` serialize to HAL.
 
-Một tài nguyên HAL thường có:
+A HAL resource typically contains:
 
-- Các thuộc tính dữ liệu của tài nguyên.
-- `_links`: các liên kết được nhóm theo quan hệ.
-- `_embedded`: các tài nguyên khác được nhúng, thường gặp trong biểu diễn tập hợp.
+- Data properties of the resource.
+- `_links`: links grouped by relation.
+- `_embedded`: other embedded resources, commonly seen in collection representations.
 
-Ví dụ phản hồi cho một đơn hàng:
+Example response for an order:
 
 ```json
 {
@@ -273,35 +273,35 @@ Ví dụ phản hồi cho một đơn hàng:
 }
 ```
 
-Client nên tìm `_links.cancel` theo quan hệ thay vì giả định URL luôn kết thúc bằng `/cancellation`. Khi đơn hàng đã được giao, máy chủ có thể bỏ quan hệ `cancel`; sự vắng mặt đó báo hiệu client không được cung cấp thao tác hủy ở trạng thái hiện tại. Client vẫn phải xử lý trường hợp liên kết biến mất giữa lúc hiển thị giao diện và lúc gửi request, vì trạng thái có thể thay đổi đồng thời.
+Clients should look up `_links.cancel` by relation rather than assuming the URL always ends with `/cancellation`. When an order has already been shipped, the server can omit the `cancel` relation; its absence signals to the client that cancellation is not offered in the current state. Clients must still handle the case where a link disappears between rendering the UI and sending the request, as state can change concurrently.
 
-Để yêu cầu HAL JSON, client có thể gửi header:
+To request HAL JSON, a client can send the header:
 
 ```http
 Accept: application/hal+json
 ```
 
-Nếu endpoint chỉ cung cấp một định dạng, có thể khai báo `produces = MediaTypes.HAL_JSON_VALUE` trên mapping. Nếu API hỗ trợ nhiều định dạng, hãy để content negotiation lựa chọn biểu diễn phù hợp và kiểm tra đúng `Accept`/`Content-Type` trong kiểm thử.
+If an endpoint only provides one format, you can declare `produces = MediaTypes.HAL_JSON_VALUE` on the mapping. If the API supports multiple formats, let content negotiation select the appropriate representation and assert `Accept`/`Content-Type` properly in tests.
 
-## 7. Thiết kế điều hướng để hợp đồng API có thể tiến hóa
+## 7. Designing navigation so the API contract can evolve
 
-Hypermedia giúp client ít phụ thuộc vào cấu trúc URI cụ thể, nhưng không tự động làm cho mọi thay đổi API trở nên tương thích. Để hợp đồng có thể tiến hóa, cần giữ ổn định ý nghĩa của quan hệ và cách client diễn giải chúng.
+Hypermedia reduces client coupling to concrete URI structures, but it does not automatically make every API change compatible. For the contract to evolve, keep relation semantics and how clients interpret them stable.
 
-**Giữ ổn định quan hệ, cho phép thay đổi URI.** Nếu đường dẫn chi tiết đơn hàng đổi từ `/orders/42` sang một cấu trúc khác, client vẫn có thể đi theo `self` do máy chủ cung cấp. Tránh yêu cầu client tự dựng URL từ ID hoặc ghép chuỗi đường dẫn.
+**Keep relations stable, allow URIs to change.** If the order detail path changes from `/orders/42` to another structure, clients can still follow the `self` link provided by the server. Avoid requiring clients to construct URLs from IDs or concatenate path strings.
 
-**Dùng sự hiện diện của liên kết để công bố khả năng.** Một đơn hàng đang chờ có thể có `cancel`; đơn đã giao có thể không có. Client kiểm tra liên kết trước khi hiển thị hành động. Không nên gửi một liên kết tới thao tác chắc chắn bị từ chối bởi trạng thái nghiệp vụ hiện tại.
+**Use link presence to advertise capabilities.** A pending order can have `cancel`; a delivered order might not. Clients check for the link before presenting the action. Avoid emitting a link to an operation guaranteed to be rejected by the current business state.
 
-**Định nghĩa rõ quan hệ tùy chỉnh.** `cancel` phải có ý nghĩa thống nhất: tài nguyên đích là gì, thao tác mong đợi là gì và điều kiện nào khiến thao tác khả dụng. Không tái sử dụng cùng một tên quan hệ cho hai ý nghĩa khác nhau.
+**Define custom relations clearly.** `cancel` must have consistent semantics: what the target resource is, what operation is expected, and under what conditions the operation is available. Never reuse the same relation name for two different meanings.
 
-**Không xem liên kết là cơ chế bảo mật.** Việc ẩn liên kết chỉ giúp mô tả khả năng hiện tại cho client. Máy chủ vẫn cần xác thực và phân quyền trên endpoint, vì client có thể lưu URI cũ hoặc gửi request trực tiếp.
+**Do not treat links as a security mechanism.** Hiding a link only describes currently available capabilities to the client. The server still needs authentication and authorization on the endpoint, because a client might cache an old URI or send requests directly.
 
-**Thay đổi biểu diễn có chủ đích.** Có thể bổ sung quan hệ mới mà client cũ chưa biết và client có thể bỏ qua quan hệ không sử dụng. Với thay đổi làm đổi ý nghĩa của quan hệ hoặc cấu trúc dữ liệu theo cách không tương thích, hãy cân nhắc quan hệ mới, media type có phiên bản hoặc chiến lược versioning phù hợp.
+**Make representation changes intentionally.** You can add new relations unknown to older clients, and clients can ignore relations they do not use. For changes that incompatibly alter relation semantics or payload structure, consider introducing a new relation, a versioned media type, or an appropriate versioning strategy.
 
-**Giữ ý nghĩa nghiệp vụ tách khỏi tên phương thức Java.** Tên phương thức controller có thể được refactor. Quan hệ như `orders` hoặc `cancel` là một phần của hợp đồng mà client dựa vào, nên cần được xem xét như API công khai.
+**Keep domain semantics separate from Java method names.** Controller method names can be refactored. Relations like `orders` or `cancel` are part of the contract clients rely on, so treat them as public API.
 
-## 8. Kiểm thử liên kết và hành vi điều hướng
+## 8. Testing links and navigation behavior
 
-Kiểm thử HATEOAS cần xác nhận phản hồi cung cấp đúng quan hệ trong đúng trạng thái, thay vì chỉ xác nhận JSON có dữ liệu. Với Spring MVC, có thể dùng `MockMvc` và JSONPath để kiểm tra HAL.
+HATEOAS tests need to verify that responses provide the right relations in the right states, rather than only asserting that JSON contains data. With Spring MVC, you can use `MockMvc` and JSONPath to inspect HAL responses.
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -343,39 +343,39 @@ class OrderControllerTest {
 }
 ```
 
-Ví dụ giả định dữ liệu kiểm thử đã được chuẩn bị để đơn hàng `42` ở trạng thái `PENDING` và đơn hàng `43` ở trạng thái đã giao. Trong dự án thực tế, hãy dùng fixture hoặc mock service để thiết lập trạng thái rõ ràng, tránh phụ thuộc dữ liệu môi trường.
+The example assumes test data is prepared so order `42` is in the `PENDING` state and order `43` is in a delivered state. In real projects, use fixtures or mock services to establish state explicitly and avoid depending on environment data.
 
-Các điểm nên kiểm tra:
+Points to check:
 
-- Phản hồi dùng media type mà client yêu cầu.
-- Tài nguyên có quan hệ `self` và các quan hệ điều hướng cần thiết.
-- Liên kết hành động chỉ xuất hiện khi điều kiện nghiệp vụ cho phép.
-- Liên kết của từng phần tử trong collection trỏ tới đúng tài nguyên.
-- Nếu xuất affordance qua HAL-FORMS, kiểm tra template, HTTP method và metadata đầu vào theo hợp đồng đã công bố.
-- Client hoặc kiểm thử không phụ thuộc vào host, port hay URI đầy đủ cố định nếu các giá trị đó có thể thay đổi theo môi trường.
+- The response uses the media type requested by the client.
+- The resource includes the `self` relation and required navigation relations.
+- Action links only appear when business conditions allow.
+- Links for each element in a collection point to the right resource.
+- If affordances are exposed via HAL-FORMS, verify templates, HTTP methods, and input metadata against the published contract.
+- Clients and tests do not depend on hardcoded hosts, ports, or full URIs if those values can vary across environments.
 
-## 9. Lỗi thiết kế thường gặp
+## 9. Common design mistakes
 
-| Lỗi | Hệ quả | Cách xử lý |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Ghép URL bằng chuỗi trong nhiều controller | Mapping đổi nhưng liên kết cũ vẫn tồn tại | Dùng `linkTo(methodOn(...))`. |
-| Chỉ trả dữ liệu, không có liên kết | Client phải biết trước đường dẫn và luồng nghiệp vụ | Bổ sung mô hình hypermedia phù hợp. |
-| Dùng URI làm ý nghĩa của thao tác | Client phụ thuộc vào cấu trúc path | Dùng quan hệ có ý nghĩa như `cancel`, `orders`. |
-| Luôn trả liên kết hủy dù đơn đã giao | Client nhìn thấy hành động không còn hợp lệ | Chỉ thêm liên kết theo trạng thái và quyền phù hợp. |
-| Cho rằng có liên kết nghĩa là được phép gọi | Request trực tiếp vẫn có thể vượt qua giao diện client | Kiểm tra quyền và trạng thái ở máy chủ. |
-| Đổi ý nghĩa của một relation đã công bố | Client cũ diễn giải sai hành động | Giữ ngữ nghĩa ổn định hoặc công bố relation mới. |
-| Lặp logic tạo link ở nhiều nơi | Các phản hồi cùng loại tài nguyên không nhất quán | Dùng `RepresentationModelAssembler`. |
+| Concatenating URL strings across multiple controllers | Mappings change while stale links persist | Use `linkTo(methodOn(...))`. |
+| Returning only data without links | Clients must know paths and business flows upfront | Add appropriate hypermedia models. |
+| Using the URI as the operation's meaning | Clients become coupled to path structure | Use meaningful relations such as `cancel`, `orders`. |
+| Always returning the cancel link even for delivered orders | Clients see actions that are no longer valid | Add links conditionally based on state and permissions. |
+| Assuming link presence implies authorization | Direct requests can bypass the client UI | Enforce permissions and state checks on the server. |
+| Changing the meaning of a published relation | Older clients misinterpret the action | Keep semantics stable or introduce a new relation. |
+| Duplicating link-building logic in multiple places | Responses for the same resource type become inconsistent | Use `RepresentationModelAssembler`. |
 
-## 10. Quy trình áp dụng
+## 10. Implementation workflow
 
-Khi bổ sung điều hướng hypermedia cho một tài nguyên, có thể thực hiện theo trình tự sau:
+When adding hypermedia navigation to a resource, you can follow this sequence:
 
-1. Xác định tài nguyên và các trạng thái nghiệp vụ mà API cần biểu diễn.
-2. Đặt tên các quan hệ liên kết theo ý nghĩa mà client cần hiểu, ví dụ `self`, `orders`, `cancel`.
-3. Chọn kiểu mô hình: `EntityModel` cho một đối tượng, `CollectionModel` cho tập hợp, `PagedModel` cho trang kết quả hoặc `RepresentationModel` cho kiểu biểu diễn riêng.
-4. Dùng `linkTo(methodOn(...))` để tạo URI theo mapping của controller.
-5. Chỉ thêm liên kết hành động khi thao tác khả dụng; dùng affordance khi client cần metadata về cách thực hiện.
-6. Chọn HAL hoặc HAL-FORMS phù hợp với nhu cầu biểu diễn và khả năng client.
-7. Kiểm thử quan hệ, media type và điều kiện xuất hiện của liên kết ở các trạng thái khác nhau.
+1. Identify the resource and the business states the API needs to represent.
+2. Name link relations according to the semantics clients need to understand, e.g., `self`, `orders`, `cancel`.
+3. Choose the model type: `EntityModel` for a single object, `CollectionModel` for a collection, `PagedModel` for paged results, or `RepresentationModel` for a custom representation type.
+4. Use `linkTo(methodOn(...))` to generate URIs from controller mappings.
+5. Add action links only when the operation is available; use affordances when clients need metadata on how to execute them.
+6. Choose HAL or HAL-FORMS based on representation requirements and client capabilities.
+7. Test relations, media types, and link presence conditions across different states.
 
-Điều hướng bằng liên kết là một phần của hợp đồng REST. Khi quan hệ được đặt tên rõ ràng, được tạo nhất quán và được kiểm thử theo hành vi, client có thể khám phá tài nguyên và hành động qua phản hồi của máy chủ, còn ứng dụng có thêm không gian để thay đổi cách tổ chức URI mà không buộc mọi client phải biết trước từng đường dẫn.
+Link-based navigation is part of the REST contract. When relations are named clearly, generated consistently, and tested for behavior, clients can discover resources and actions through server responses, while the application gains room to reorganize URIs without forcing every client to know every path ahead of time.

@@ -1,30 +1,30 @@
-# LinkRelation là gì
+# What is LinkRelation?
 
-`LinkRelation` trong Spring HATEOAS biểu diễn **ý nghĩa của mối quan hệ giữa tài nguyên hiện tại và tài nguyên được liên kết**. Một liên kết có URI đích (`href`) và relation (`rel`). URI cho biết client có thể đi tới đâu; relation cho biết liên kết đó có ý nghĩa gì trong ngữ cảnh representation.
+`LinkRelation` in Spring HATEOAS represents **the semantics of the relationship between the current resource and the linked resource**. A link has a target URI (`href`) and a relation (`rel`). The URI tells the client where it can go; the relation tells the client what that link means in the context of the representation.
 
-Ví dụ, một đơn hàng có thể chứa liên kết `self` trỏ về chính đơn hàng, `collection` trỏ về tập hợp đơn hàng và `cancel` trỏ tới endpoint xử lý hủy đơn. Spring HATEOAS dùng kiểu `LinkRelation` để biểu diễn relation một cách rõ ràng trong code, đồng thời cung cấp các relation chuẩn qua `IanaLinkRelations` và cơ chế xác định tên relation cho tài nguyên qua `LinkRelationProvider`.
+For example, an order might contain a `self` link pointing to the order itself, a `collection` link pointing to the orders collection, and a `cancel` link pointing to the order cancellation endpoint. Spring HATEOAS uses the `LinkRelation` type to represent relations explicitly in code, while also providing standard relations via `IanaLinkRelations` and a mechanism to resolve relation names for resources via `LinkRelationProvider`.
 
-## Mục tiêu
+## Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt `rel` và `href` trong một liên kết hypermedia.
-- Sử dụng `LinkRelation` và `IanaLinkRelations` trong Spring HATEOAS.
-- Chọn relation chuẩn hoặc định nghĩa relation mở rộng cho nghiệp vụ.
-- Dùng `LinkRelationProvider` và `@Relation` để xác định relation cho item và collection.
-- Gắn relation vào `Link`, `EntityModel` và representation HAL.
-- Kiểm thử relation để giữ ổn định hợp đồng API.
+- Distinguish between `rel` and `href` in a hypermedia link.
+- Use `LinkRelation` and `IanaLinkRelations` in Spring HATEOAS.
+- Choose a standard relation or define an extension relation for business logic.
+- Use `LinkRelationProvider` and `@Relation` to resolve relations for items and collections.
+- Attach relations to `Link`, `EntityModel`, and HAL representations.
+- Test relations to keep the API contract stable.
 
-## Relation mô tả điều gì?
+## What does a relation describe?
 
-Một liên kết hypermedia có thể được hiểu qua hai thành phần cốt lõi:
+A hypermedia link can be understood through two core components:
 
-| Thành phần | Câu hỏi được trả lời | Ví dụ |
+| Component | Question answered | Example |
 |---|---|---|
-| `href` | Client đi tới URI nào? | `/orders/42` |
-| `rel` | Liên kết này có quan hệ gì với tài nguyên hiện tại? | `self`, URI relation `orders`, URI relation `cancel` |
+| `href` | Which URI does the client navigate to? | `/orders/42` |
+| `rel` | What relationship does this link have with the current resource? | `self`, URI relation `orders`, URI relation `cancel` |
 
-Ví dụ một representation HAL:
+Example of a HAL representation:
 
 ```json
 {
@@ -44,13 +44,13 @@ Ví dụ một representation HAL:
 }
 ```
 
-`self` và hai URI relation còn lại là các tên quan hệ. Giá trị trong `href` là địa chỉ đích. Khi server đổi mapping từ `/orders/42` sang `/sales/orders/42`, client vẫn có thể tìm relation `self` và theo `href` mới. Vì vậy, relation nên có ý nghĩa ổn định trong hợp đồng API.
+`self` and the other two URI relations are relation names. The value in `href` is the target address. When the server changes the mapping from `/orders/42` to `/sales/orders/42`, the client can still look up the `self` relation and follow the new `href`. Therefore, a relation should have stable semantics within the API contract.
 
-Relation không phải HTTP method. `cancel` có thể trỏ tới endpoint nhận `POST`, nhưng bản thân relation không cho client biết method, schema request body hoặc các trường bắt buộc. Nếu cần mô tả chi tiết hành động, hãy dùng affordance và media type có hỗ trợ mô tả thao tác, chẳng hạn HAL-FORMS.
+A relation is not an HTTP method. `cancel` might point to an endpoint that accepts `POST`, but the relation itself does not tell the client the method, request body schema, or required fields. If you need to describe operation details, use affordances and a media type that supports operation descriptions, such as HAL-FORMS.
 
-## `LinkRelation` trong Spring HATEOAS
+## `LinkRelation` in Spring HATEOAS
 
-`org.springframework.hateoas.LinkRelation` là kiểu giá trị dùng để biểu diễn relation của một `Link`. Có thể tạo relation bằng `LinkRelation.of(...)`:
+`org.springframework.hateoas.LinkRelation` is a value type used to represent the relation of a `Link`. You can create a relation using `LinkRelation.of(...)`:
 
 ```java
 import org.springframework.hateoas.Link;
@@ -63,9 +63,9 @@ Link self = Link.of("https://api.example.test/orders/42", selfRel.value());
 Link orders = Link.of("https://api.example.test/orders", ordersRel.value());
 ```
 
-`LinkRelation` giúp tách giá trị relation khỏi chuỗi được dùng khi tạo liên kết. Điều này hữu ích khi relation được chia sẻ giữa assembler, controller và các thành phần kiểm thử. Khi cần lấy giá trị dạng chuỗi, dùng `value()`.
+`LinkRelation` helps separate the relation value from the string used when creating links. This is useful when relations are shared across assemblers, controllers, and test components. When you need the string value, call `value()`.
 
-Spring HATEOAS cũng cho phép đặt relation trực tiếp trên link builder:
+Spring HATEOAS also lets you set the relation directly on the link builder:
 
 ```java
 Link self = linkTo(methodOn(OrderController.class).one(42L))
@@ -75,25 +75,25 @@ Link collection = linkTo(methodOn(OrderController.class).all())
     .withRel("https://api.example.test/rels/orders");
 ```
 
-`withSelfRel()` tạo relation chuẩn `self`. `withRel(...)` đặt relation tùy chỉnh. Nếu relation đã được biểu diễn dưới dạng `LinkRelation`, có thể truyền giá trị của nó bằng `.withRel(relation.value())`.
+`withSelfRel()` creates the standard `self` relation. `withRel(...)` sets a custom relation. If the relation is already represented as a `LinkRelation`, you can pass its value with `.withRel(relation.value())`.
 
-## Relation chuẩn và `IanaLinkRelations`
+## Standard Relations and `IanaLinkRelations`
 
-IANA duy trì danh mục các link relation chuẩn dùng chung trên Web. Spring HATEOAS cung cấp lớp `IanaLinkRelations` với các hằng số tương ứng để tránh gõ lại tên relation và giảm lỗi chính tả.
+IANA maintains a registry of standard link relations shared across the Web. Spring HATEOAS provides the `IanaLinkRelations` class with corresponding constants to avoid retyping relation names and reduce typos.
 
-Một số relation thường gặp:
+Some common relations:
 
-| Hằng số Spring | Giá trị relation | Ý nghĩa thường dùng |
+| Spring Constant | Relation Value | Common Meaning |
 |---|---|---|
-| `IanaLinkRelations.SELF` | `self` | Tài nguyên hiện tại |
-| `IanaLinkRelations.NEXT` | `next` | Trang hoặc mục kế tiếp |
-| `IanaLinkRelations.PREV` | `prev` | Trang hoặc mục trước |
-| `IanaLinkRelations.FIRST` | `first` | Trang đầu tiên của tập hợp phân trang |
-| `IanaLinkRelations.LAST` | `last` | Trang cuối cùng của tập hợp phân trang |
-| `IanaLinkRelations.ALTERNATE` | `alternate` | Biểu diễn hoặc tài nguyên thay thế |
-| `IanaLinkRelations.RELATED` | `related` | Tài nguyên có liên quan |
+| `IanaLinkRelations.SELF` | `self` | The current resource |
+| `IanaLinkRelations.NEXT` | `next` | The next page or item |
+| `IanaLinkRelations.PREV` | `prev` | The previous page or item |
+| `IanaLinkRelations.FIRST` | `first` | The first page of a paginated collection |
+| `IanaLinkRelations.LAST` | `last` | The last page of a paginated collection |
+| `IanaLinkRelations.ALTERNATE` | `alternate` | An alternate representation or resource |
+| `IanaLinkRelations.RELATED` | `related` | A related resource |
 
-Ví dụ sử dụng relation chuẩn:
+Example of using standard relations:
 
 ```java
 import org.springframework.hateoas.IanaLinkRelations;
@@ -104,15 +104,15 @@ Link next = Link.of("/orders?page=1", IanaLinkRelations.NEXT.value());
 Link previous = Link.of("/orders?page=0", IanaLinkRelations.PREV.value());
 ```
 
-Trong code tạo link từ controller, có thể dùng trực tiếp builder tương ứng như `withSelfRel()` hoặc dùng `withRel(IanaLinkRelations.NEXT.value())` khi relation được chọn động.
+In code that creates links from controllers, you can use the corresponding builder method directly such as `withSelfRel()`, or use `withRel(IanaLinkRelations.NEXT.value())` when the relation is chosen dynamically.
 
-Nên ưu tiên relation chuẩn khi ý nghĩa liên kết đã được IANA định nghĩa. Client có thể hiểu `self`, `next` hoặc `related` theo ngữ nghĩa phổ biến mà không cần một định nghĩa riêng của từng API.
+You should prefer standard relations when the link meaning is already defined by IANA. Clients can understand `self`, `next`, or `related` with common semantics without needing an API-specific definition.
 
-## Relation mở rộng cho nghiệp vụ
+## Extension Relations for Business Logic
 
-API thường có các quan hệ riêng của miền nghiệp vụ như `approve`, `cancel`, `submit`, `shipment` hoặc `invoice`. Nếu relation không thuộc danh mục chuẩn, nên định danh relation mở rộng bằng một URI tuyệt đối do tổ chức API kiểm soát.
+APIs often have domain-specific relations such as `approve`, `cancel`, `submit`, `shipment`, or `invoice`. If a relation is not in the standard registry, you should identify the extension relation using an absolute URI controlled by the API's organization.
 
-Ví dụ:
+Example:
 
 ```java
 import org.springframework.hateoas.LinkRelation;
@@ -132,7 +132,7 @@ final class OrderRelations {
 }
 ```
 
-Assembler sử dụng relation đã đặt tên:
+The assembler uses the named relations:
 
 ```java
 record Order(long id, String status) {
@@ -189,7 +189,7 @@ class OrderModelAssembler {
 }
 ```
 
-Controller khai báo các phương thức được assembler tham chiếu để Spring HATEOAS có thể lấy mapping và sinh URI:
+The controller declares the methods referenced by the assembler so Spring HATEOAS can inspect the mappings and generate URIs:
 
 ```java
 import org.springframework.hateoas.EntityModel;
@@ -233,21 +233,21 @@ class OrderController {
 }
 ```
 
-Các phương thức `canCancel()` và `canApprove()` đại diện cho quy tắc nghiệp vụ của ví dụ. Trong ứng dụng thực tế, điều kiện công bố liên kết còn có thể phụ thuộc quyền của principal hiện tại. Service vẫn phải xác thực lại trạng thái và quyền khi client gọi endpoint.
+The `canCancel()` and `canApprove()` methods represent the business rules in this example. In a real application, the condition for advertising a link may also depend on the current principal's permissions. The service must still re-validate state and permissions when the client calls the endpoint.
 
-Không nên dùng tên relation ngắn tùy ý như `cancel` làm hợp đồng công khai nếu không có quy ước namespace rõ ràng. Hai API độc lập có thể vô tình gán ý nghĩa khác nhau cho cùng tên. URI relation giúp tránh xung đột namespace và có thể trỏ tới tài liệu mô tả quan hệ.
+You should not use arbitrary short relation names like `cancel` as part of a public contract without a clear namespacing convention. Two independent APIs might accidentally assign different meanings to the same name. URI relations help avoid namespace collisions and can point to documentation describing the relationship.
 
-## `LinkRelationProvider` và quan hệ item/collection
+## `LinkRelationProvider` and Item/Collection Relations
 
-Spring HATEOAS cung cấp `LinkRelationProvider` để xác định relation dùng cho một tài nguyên đơn lẻ và một tập hợp tài nguyên. Điều này đặc biệt hữu ích khi tạo `CollectionModel`, nơi HAL cần một relation cho từng phần tử trong `_embedded`.
+Spring HATEOAS provides `LinkRelationProvider` to determine the relation used for a single resource and a collection of resources. This is especially useful when creating a `CollectionModel`, where HAL needs a relation for the items inside `_embedded`.
 
-Interface `LinkRelationProvider` cung cấp các phương thức chính:
+The `LinkRelationProvider` interface provides the main methods:
 
-- `getItemResourceRelFor(Class<?>)`: lấy relation cho một phần tử.
-- `getCollectionResourceRelFor(Class<?>)`: lấy relation cho tập hợp phần tử.
-- `supports(Class<?>)`: kiểm tra provider có hỗ trợ kiểu được hỏi hay không.
+- `getItemResourceRelFor(Class<?>)`: retrieves the relation for a single item.
+- `getCollectionResourceRelFor(Class<?>)`: retrieves the relation for a collection of items.
+- `supports(Class<?>)`: checks whether the provider supports the requested type.
 
-Ví dụ, một assembler có thể nhận provider qua dependency injection:
+For example, an assembler can receive the provider via dependency injection:
 
 ```java
 import org.springframework.hateoas.LinkRelation;
@@ -273,7 +273,7 @@ class OrderRelationNames {
 }
 ```
 
-Spring HATEOAS có provider mặc định dùng quy tắc số ít/số nhiều để suy ra tên relation. Tuy nhiên, suy luận tự động không phải lúc nào cũng đúng với từ bất quy tắc hoặc thuật ngữ nghiệp vụ. Có thể khai báo tường minh bằng annotation `@Relation`.
+Spring HATEOAS has a default provider that uses singular/plural rules to infer relation names. However, automatic inference does not always work well for irregular words or domain terminology. You can declare them explicitly using the `@Relation` annotation.
 
 ```java
 import org.springframework.hateoas.RepresentationModel;
@@ -303,11 +303,11 @@ public class OrderModel extends RepresentationModel<OrderModel> {
 }
 ```
 
-Với annotation trên, relation của một phần tử và relation collection đều được định danh bằng URI. `LinkRelationProvider` đọc metadata này để trả relation phù hợp. Nếu representation có tên nghiệp vụ không tuân theo quy tắc số nhiều thông thường, khai báo rõ ràng giúp tránh phụ thuộc vào cách suy luận.
+With the annotation above, both the item relation and the collection relation are identified by URIs. `LinkRelationProvider` reads this metadata to return the appropriate relation. If a representation has a domain name that does not follow regular pluralization rules, declaring it explicitly avoids relying on inference.
 
-## Dùng relation khi tạo collection model
+## Using Relations When Creating Collection Models
 
-Khi trả tập hợp, relation collection xác định tên thuộc tính trong `_embedded`. Có thể tạo `CollectionModel` cùng liên kết tới endpoint collection:
+When returning a collection, the collection relation determines the property name inside `_embedded`. You can create a `CollectionModel` along with a link to the collection endpoint:
 
 ```java
 import java.util.List;
@@ -340,13 +340,13 @@ class OrderCollectionAssembler {
 }
 ```
 
-Trong một API thực tế, `RepresentationModelAssembler` có thể chuyển từng domain object thành `EntityModel`, sau đó `CollectionModel` bọc các phần tử và thêm liên kết cấp collection. Với phân trang, `PagedResourcesAssembler` tạo `PagedModel` cùng metadata và các relation điều hướng trang như `first`, `prev`, `next`, `last`.
+In a real API, a `RepresentationModelAssembler` can convert each domain object into an `EntityModel`, and then `CollectionModel` wraps the items and adds collection-level links. For pagination, `PagedResourcesAssembler` creates a `PagedModel` with metadata and page navigation relations such as `first`, `prev`, `next`, `last`.
 
-## Relation trong HAL
+## Relations in HAL
 
-HAL biểu diễn các liên kết trong thuộc tính `_links`. Tên key bên trong `_links` chính là relation; mỗi relation có một hoặc nhiều link object tùy cấu trúc response.
+HAL represents links inside the `_links` property. Each key inside `_links` is a relation; each relation has one or more link objects depending on the response structure.
 
-Ví dụ:
+Example:
 
 ```json
 {
@@ -363,11 +363,11 @@ Ví dụ:
 }
 ```
 
-Relation mở rộng dạng URI có thể dài. HAL hỗ trợ CURIE (Compact URI) để biểu diễn URI relation bằng tên rút gọn, nếu API khai báo CURIE tương ứng trong liên kết `curies`. Khi dùng CURIE, client cần hiểu cách mở rộng tên rút gọn thành URI relation gốc. Không được thay đổi ý nghĩa của CURIE prefix hoặc relation đã công bố mà không quản lý tương thích hợp đồng.
+URI-based extension relations can be long. HAL supports CURIEs (Compact URIs) to represent URI relations with a shorter name, provided the API declares the corresponding CURIE in the `curies` link. When using CURIEs, clients need to understand how to expand the shortened name back to the original URI relation. Do not change the meaning of a CURIE prefix or published relation without managing contract compatibility.
 
-## Kiểm thử relation
+## Testing Relations
 
-Kiểm thử nên xác nhận relation cần thiết có mặt và relation không khả dụng không xuất hiện. Ví dụ với MockMvc:
+Tests should verify that expected relations are present and unavailable relations do not appear. Example with MockMvc:
 
 ```java
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -406,29 +406,29 @@ class OrderRelationControllerTest {
 }
 ```
 
-Trong ví dụ, `@Import` đăng ký assembler trong test slice và mock `OrderService` trả về đơn hàng `NEW`, vì vậy assembler công bố relation `cancel`. Nếu API dùng CURIE, kiểm thử cả `curies` và tên relation rút gọn mà client nhận được.
+In this example, `@Import` registers the assembler in the test slice and the mocked `OrderService` returns a `NEW` order, so the assembler advertises the `cancel` relation. If the API uses CURIEs, test both `curies` and the shortened relation name received by the client.
 
-Nên có các kiểm thử bổ sung:
+Additional tests should cover:
 
-- Relation chuẩn `self` luôn trỏ tới URI tài nguyên hiện tại.
-- Collection relation dùng đúng tên đã khai báo trong `@Relation`.
-- Relation hành động chỉ xuất hiện khi trạng thái và quyền cho phép.
-- Relation tùy chỉnh giữ nguyên URI hoặc CURIE đã công bố.
-- Client có thể tìm relation theo ngữ nghĩa và đi theo `href` mà không ghép URI.
+- The standard `self` relation always points to the current resource's URI.
+- Collection relations use the exact name declared in `@Relation`.
+- Action relations only appear when state and permissions allow.
+- Custom relations preserve the published URI or CURIE.
+- Clients can look up relations semantically and follow `href` without constructing URIs.
 
-## Tiến hóa hợp đồng và các lỗi thường gặp
+## Contract Evolution and Common Pitfalls
 
-Relation là một phần của hợp đồng hypermedia. Đổi `rel` có thể làm client cũ không còn tìm thấy liên kết, ngay cả khi `href` vẫn hoạt động. Ngược lại, đổi `href` nhưng giữ nguyên relation có thể tương thích với client biết khám phá liên kết.
+Relations are part of the hypermedia contract. Changing `rel` can prevent older clients from finding a link, even if `href` still works. Conversely, changing `href` while keeping the relation unchanged can remain compatible with clients that discover links dynamically.
 
-| Lỗi | Hệ quả | Cách xử lý |
+| Mistake | Consequence | How to Handle |
 |---|---|---|
-| Nhầm `rel` với `href` | Client coi tên quan hệ như địa chỉ truy cập | Dùng `rel` để hiểu ý nghĩa và `href` để điều hướng |
-| Dùng relation chuẩn sai ngữ nghĩa | Client diễn giải sai liên kết | Chọn relation IANA đúng nghĩa hoặc định nghĩa relation mở rộng |
-| Dùng tên tùy chỉnh ngắn không có namespace | Dễ xung đột giữa các API | Dùng URI relation tuyệt đối hoặc CURIE có quy ước |
-| Đổi tên relation mà không quản lý phiên bản | Client cũ không tìm được hành động | Giữ relation ổn định hoặc công bố chuyển tiếp tương thích |
-| Cho rằng relation mô tả HTTP method | Client không biết cách gửi request | Dùng affordance/media type phù hợp khi cần mô tả thao tác |
-| Để provider tự suy luận tên không phù hợp | Relation item/collection sai ngữ nghĩa | Khai báo `@Relation` rõ ràng |
+| Confusing `rel` with `href` | Clients treat the relation name as an access address | Use `rel` to understand meaning and `href` to navigate |
+| Using a standard relation with wrong semantics | Clients misinterpret the link | Pick the IANA relation with the right meaning or define an extension relation |
+| Using unnamespaced short custom names | Easy collisions between APIs | Use absolute URI relations or CURIEs with a convention |
+| Renaming a relation without version management | Old clients cannot find the action | Keep relations stable or publish a compatible transition |
+| Assuming a relation describes the HTTP method | Clients do not know how to send the request | Use appropriate affordances/media types when describing operations |
+| Letting the provider infer unsuitable names | Item/collection relations have wrong semantics | Declare `@Relation` explicitly |
 
-## Ghi nhớ
+## Key Takeaways
 
-`LinkRelation` biểu diễn ý nghĩa của liên kết; `href` mới là URI đích. Dùng `IanaLinkRelations` cho các relation chuẩn như `self`, `next`, `prev`, `first` và `last`. Với quan hệ nghiệp vụ riêng, nên dùng URI relation ổn định và quản lý namespace. `LinkRelationProvider` xác định relation cho item và collection; `@Relation` giúp khai báo rõ tên số ít và số nhiều. Khi serialize HAL, relation trở thành key trong `_links` hoặc tên collection trong `_embedded`, vì vậy cần kiểm thử và giữ ổn định ngữ nghĩa để client có thể tiến hóa cùng API.
+`LinkRelation` represents the meaning of a link; `href` is the target URI. Use `IanaLinkRelations` for standard relations like `self`, `next`, `prev`, `first`, and `last`. For domain-specific relationships, use stable URI relations and manage namespaces. `LinkRelationProvider` resolves relations for items and collections; `@Relation` helps explicitly declare singular and plural names. When serializing HAL, relations become keys in `_links` or collection names in `_embedded`, so test them and keep their semantics stable so clients can evolve alongside the API.

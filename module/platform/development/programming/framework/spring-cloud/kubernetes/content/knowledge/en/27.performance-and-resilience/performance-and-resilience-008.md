@@ -1,98 +1,98 @@
-# Chi phí bộ nhớ của danh sách tài nguyên và metadata
+# Memory Cost of Resource Lists and Metadata
 
-## 1. Bối cảnh và mục tiêu
+## 1. Context and Objectives
 
-Một ứng dụng Spring có thể chỉ gọi vài dịch vụ nhưng vẫn giữ trong heap thông tin về hàng nghìn Service, endpoint hoặc Pod. Phần bộ nhớ này thuộc đường tích hợp với Kubernetes; nó có thể tăng theo quy mô cụm ngay cả khi lưu lượng nghiệp vụ không đổi.
+A Spring application might call only a few services yet still retain information in its heap about thousands of Services, endpoints, or Pods. This memory belongs to the Kubernetes integration path; it can grow with cluster scale even when business traffic stays unchanged.
 
-Trong module **SPRING_CLOUD_KUBERNETES**, bài học này thuộc chương **Hiệu năng và độ bền**. Mục tiêu là hiểu chi phí của dữ liệu discovery và cấu hình để chọn đúng những tính năng cần thiết: DiscoveryClient, Spring Cloud LoadBalancer, nguồn ConfigMap/Secret và Configuration Watcher.
+In the **SPRING_CLOUD_KUBERNETES** module, this lesson belongs to the **Performance and Resilience** chapter. The goal is understanding the cost of discovery and configuration data so you can choose only the features you actually need: DiscoveryClient, Spring Cloud LoadBalancer, ConfigMap/Secret sources, and Configuration Watcher.
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Phân biệt kích thước phản hồi API, bộ nhớ cấp phát tạm thời và bộ nhớ còn được giữ.
-- Ước lượng ảnh hưởng của số tài nguyên, số endpoint, metadata và số replica.
-- Thu hẹp phạm vi discovery mà vẫn giữ đúng hành vi định tuyến và cập nhật cấu hình.
-- Đo bộ nhớ khi khởi động, vận hành ổn định và đồng bộ lại dữ liệu.
-- Phân biệt cache có kích thước lớn hợp lệ với việc giữ dữ liệu cũ ngoài ý muốn.
+- Distinguish API response size, temporary allocation memory, and retained memory.
+- Estimate the impact of resource counts, endpoint counts, metadata, and replica counts.
+- Narrow discovery scope while preserving routing behavior and configuration updates.
+- Measure memory at startup, during steady-state operation, and during data resynchronization.
+- Distinguish legitimately large caches from unintended retention of stale data.
 
-Bài giả định bạn đã biết Service, namespace, nhãn, annotation và cách ứng dụng Spring lấy danh sách ServiceInstance. Các con số phía dưới là **giả định để tính toán**, không phải benchmark hoặc giới hạn cố định của thư viện.
+This lesson assumes you already know Services, namespaces, labels, annotations, and how Spring applications retrieve ServiceInstance lists. Figures below are **hypothetical for calculation purposes**, not benchmarks or fixed library limits.
 
-## 2. Một danh sách tài nguyên đi qua những lớp nào?
+## 2. Which Layers Does a Resource List Pass Through?
 
-Xét một ứng dụng dùng Kubernetes client trong cùng tiến trình để phục vụ DiscoveryClient:
+Consider an application using an in-process Kubernetes client to serve DiscoveryClient:
 
 ~~~text
 Kubernetes API
     |
-    | LIST ban đầu và các thay đổi qua WATCH
+    | Initial LIST and updates via WATCH
     v
-HTTP buffer / dữ liệu giải mã
+HTTP buffers / decoded data
     |
     v
-Đối tượng Java: Service, Endpoints hoặc EndpointSlice...
+Java objects: Service, Endpoints, or EndpointSlice...
     |
     v
-Store/cache và index của client, nếu implementation sử dụng
+Client store/cache and indexes, if used by the implementation
     |
     v
-Danh sách ServiceInstance và các map metadata
+ServiceInstance list and metadata maps
     |
     v
-Supplier/cache của LoadBalancer và tham chiếu trong ứng dụng
+LoadBalancer supplier/cache and application references
 ~~~
 
-Sơ đồ mô tả những lớp **có thể tồn tại**. Nó không khẳng định mọi implementation đều tạo đủ các lớp hoặc sao chép toàn bộ dữ liệu.
+The diagram shows layers **that may exist**. It does not claim every implementation builds all layers or copies all data.
 
-Spring Cloud Kubernetes có client dựa trên Fabric8, Kubernetes Java Client và client HTTP sử dụng DiscoveryServer. Với client HTTP, phải tính cả bộ nhớ của server discovery và phía ứng dụng. [Tài liệu DiscoveryClient](https://docs.spring.io/spring-cloud-kubernetes/reference/discovery-client.html).
+Spring Cloud Kubernetes includes clients based on Fabric8, Kubernetes Java Client, and an HTTP client using DiscoveryServer. With the HTTP client, account for memory on both the discovery server and the application side. [DiscoveryClient Documentation](https://docs.spring.io/spring-cloud-kubernetes/reference/discovery-client.html).
 
-### 2.1. Dữ liệu trên mạng
+### 2.1. Data on the Wire
 
-Kích thước JSON hoặc dữ liệu đã nén chỉ mô tả lượng dữ liệu truyền. Sau giải mã, ứng dụng có thể có thêm đối tượng Java, mảng, map, chuỗi và cấu trúc chỉ mục.
+JSON size or compressed payload size describes only transfer volume. After decoding, the application may hold additional Java objects, arrays, maps, strings, and index structures.
 
-Vì vậy, một phản hồi nhỏ trên mạng chưa chứng minh rằng phần dữ liệu tương ứng chiếm ít heap. Không có hệ số chung như “JSON nhân ba” áp dụng chính xác cho mọi client và JVM.
+Therefore, a small network response does not prove the corresponding data occupies little heap. There is no universal multiplier such as "JSON times three" that holds accurately across all clients and JVMs.
 
-### 2.2. Bộ nhớ được giữ lâu dài
+### 2.2. Long-Lived Retained Memory
 
-**Retained memory** là phần bộ nhớ còn sống do một chủ thể vẫn giữ tham chiếu, trực tiếp hoặc gián tiếp. Ví dụ, store giữ một Service; Service giữ metadata; metadata giữ các map nhãn và annotation.
+**Retained memory** is live memory kept alive because an owner holds references, directly or indirectly. For example, a store holds a Service; the Service holds metadata; metadata holds label and annotation maps.
 
-Cần phân biệt:
+Distinguish:
 
-- **Shallow size**: bộ nhớ của chính đối tượng đang xét.
-- **Retained size**: phần có thể được thu hồi nếu chủ thể đó cùng những đối tượng chỉ còn được nó giữ trở nên không thể truy cập.
+- **Shallow size**: memory of the object itself.
+- **Retained size**: memory that would be reclaimed if that owner and objects reachable solely through it became unreachable.
 
-Một đối tượng danh sách có thể rất nhỏ, trong khi các phần tử mà nó giữ chiếm nhiều MiB. Ngược lại, hai danh sách có thể chỉ giữ tham chiếu tới cùng các phần tử, nên cộng toàn bộ retained size của cả hai sẽ đếm trùng.
+A list object itself may be tiny while the elements it holds consume many MiB. Conversely, two lists may simply hold references to the same elements, so summing both retained sizes would double-count.
 
-### 2.3. Bộ nhớ tạm và tốc độ cấp phát
+### 2.3. Temporary Allocations and Allocation Rate
 
-Một lần lấy danh sách có thể đồng thời cần buffer nhận dữ liệu, đối tượng đang giải mã và đối tượng đã xử lý. Khi chuyển đổi sang ServiceInstance, ứng dụng còn có thể tạo các danh sách hoặc map mới.
+A single list fetch may simultaneously require receive buffers, in-flight decoded objects, and processed objects. When converting to ServiceInstance, the application may also allocate new lists or maps.
 
-Hai triệu chứng cần chẩn đoán riêng:
+Two symptoms to diagnose separately:
 
-- Heap còn sống sau các chu kỳ GC tăng: kiểm tra số tài nguyên, cache và chủ thể giữ tham chiếu.
-- Heap ổn định nhưng GC hoạt động nhiều: kiểm tra tốc độ tạo danh sách, chuyển đổi metadata và tần suất truy vấn.
+- Live heap after GC cycles increases: inspect resource counts, caches, and reference owners.
+- Live heap stays flat while GC runs frequently: inspect list creation rate, metadata transformation, and query frequency.
 
-Việc heap tăng trong lúc nhận dữ liệu rồi giảm không tự chứng minh có rò rỉ bộ nhớ. Điều cần biết là dữ liệu nào vẫn được giữ sau khi đợt xử lý kết thúc.
+Heap spiking during data ingestion and then dropping does not by itself prove a memory leak. What matters is which data remains retained after the processing burst completes.
 
-## 3. Những dữ liệu nào tạo chi phí?
+## 3. Which Data Creates Cost?
 
-| Nhóm dữ liệu | Điều làm bộ nhớ tăng | Câu hỏi cần trả lời |
+| Data group | What increases memory | Question to answer |
 | --- | --- | --- |
-| Service | Số Service, số cổng và metadata mỗi Service | Ứng dụng cần thấy những Service nào? |
-| Endpoints hoặc EndpointSlice | Số địa chỉ, cổng, điều kiện và các đối tượng chứa chúng | Tổng số instance phải định tuyến là bao nhiêu? |
-| Pod, nếu tính năng thực sự đọc Pod | Spec, status, container, metadata và index | Có cần toàn bộ đối tượng Pod để thực hiện yêu cầu này không? |
-| ConfigMap | Số nguồn cấu hình, kích thước dữ liệu và các biểu diễn sau khi phân tích | Có đang đọc cấu hình của ứng dụng khác không? |
-| Secret | Dữ liệu nhận từ API, biểu diễn giải mã và giá trị cấu hình được giữ | Thành phần nào thật sự cần đọc Secret? |
-| ServiceInstance | Số endpoint được chuyển đổi, metadata và số snapshot còn sống | Danh sách này được tạo lại và giữ bao lâu? |
-| Hàng đợi sự kiện | Tốc độ thay đổi và tốc độ xử lý | Consumer có theo kịp sự kiện không? |
+| Service | Service count, port count, and per-Service metadata | Which Services does the application need to see? |
+| Endpoints or EndpointSlice | Address count, ports, conditions, and container objects | How many total instances must be routed to? |
+| Pod, if feature actually reads Pods | Spec, status, containers, metadata, and indexes | Is the entire Pod object needed for this requirement? |
+| ConfigMap | Source count, payload size, and parsed representations | Are another application's configs being read? |
+| Secret | API-received payload, decoded representation, and held config values | Which component genuinely needs to read Secrets? |
+| ServiceInstance | Converted endpoint count, metadata, and live snapshot count | How often is this list rebuilt and how long is it kept? |
+| Event queues | Change rate and processing speed | Is the consumer keeping up with events? |
 
-Số Service chưa đủ để mô tả quy mô. Một Service có hàng nghìn endpoint có thể đắt hơn nhiều Service nhỏ. Cũng không nên dùng số Pod thay cho số ServiceInstance một cách máy móc: cổng, họ địa chỉ, trạng thái sẵn sàng và cách chuyển đổi của client đều ảnh hưởng kết quả.
+Service count alone is insufficient to describe scale. One Service with thousands of endpoints can cost more than many small Services. Nor should Pod count mechanically substitute for ServiceInstance count: ports, address families, readiness status, and client conversion logic all affect the result.
 
-Nếu bật thêm dữ liệu Pod hoặc một tính năng theo dõi khác, hãy kiểm tra implementation và lưu lượng API thực tế. Không mặc định rằng discovery luôn cần tải toàn bộ Pod, hoặc rằng một tùy chọn metadata chắc chắn tạo thêm đúng một cache Pod.
+If enabling additional Pod data or another watch feature, inspect the implementation and actual API traffic. Do not assume discovery always downloads full Pods, or that one metadata flag guarantees adding exactly one Pod cache.
 
-## 4. Mô hình dự toán bộ nhớ
+## 4. Memory Estimation Model
 
-### 4.1. Bộ nhớ ổn định của một tiến trình
+### 4.1. Steady-State Memory of One Process
 
-Có thể bắt đầu bằng mô hình:
+You can start with this model:
 
 ~~~text
 H_stable ≈ H_base
@@ -103,51 +103,51 @@ H_stable ≈ H_base
          + H_other_features
 ~~~
 
-Trong đó:
+Where:
 
-- H_base là heap nền của ứng dụng trong cùng điều kiện tải.
-- N_resource_type là số đối tượng thực sự được giữ cho từng loại tài nguyên.
-- B_retained_per_resource là chi phí trung bình của đối tượng thuộc loại đó.
-- H_indexes là phần riêng của các index, không cộng lại dữ liệu đã được tính ở đối tượng.
-- H_instance_snapshots là phần bổ sung cho ServiceInstance và metadata được giữ.
-- H_queues là bộ nhớ sự kiện chưa xử lý.
-- H_other_features gồm các tính năng khác như nguồn cấu hình, cache nghiệp vụ.
+- H_base is baseline application heap under the same load conditions.
+- N_resource_type is the number of objects actually retained per resource type.
+- B_retained_per_resource is the average cost per object of that type.
+- H_indexes is the exclusive portion of indexes, without double-counting object data already counted.
+- H_instance_snapshots is the additional portion for retained ServiceInstances and metadata.
+- H_queues is memory for unprocessed events.
+- H_other_features includes other features such as config sources and business caches.
 
-Đây là phép phân rã để đặt câu hỏi và tổ chức phép đo. Khi dùng heap analyzer, phải loại bỏ phần dùng chung giữa các nhóm để tránh cộng hai lần.
+This is a decomposition for asking questions and structuring measurements. When using a heap analyzer, exclude shared portions across groups to avoid double-counting.
 
-### 4.2. Ví dụ tính toán
+### 4.2. Calculation Example
 
-Giả sử một phép đo thử nghiệm cho kết quả sau. Mỗi dòng biểu thị phần bộ nhớ **riêng**, chưa được tính trong dòng khác:
+Suppose an experimental measurement yields the following. Each row represents **exclusive** memory not counted in another row:
 
-| Thành phần | Số lượng | Chi phí giả định | Thành tiền |
+| Component | Quantity | Hypothetical cost | Subtotal |
 | --- | ---: | ---: | ---: |
-| Service trong store | 1.200 | 6 KiB/Service | 7.200 KiB |
-| Đối tượng chứa endpoint | 1.200 | 14 KiB/đối tượng | 16.800 KiB |
-| ServiceInstance cùng phần metadata riêng | 12.000 | 1,5 KiB/instance | 18.000 KiB |
-| Index và cấu trúc hỗ trợ | Một tập | 5 MiB | 5 MiB |
+| Services in store | 1,200 | 6 KiB/Service | 7,200 KiB |
+| Endpoint container objects | 1,200 | 14 KiB/object | 16,800 KiB |
+| ServiceInstances plus exclusive metadata | 12,000 | 1.5 KiB/instance | 18,000 KiB |
+| Indexes and supporting structures | One set | 5 MiB | 5 MiB |
 
-Tổng phần tích hợp discovery:
-
-~~~text
-(7.200 + 16.800 + 18.000) / 1.024 + 5
-= 46,015625 MiB
-≈ 46,02 MiB
-~~~
-
-Nếu 30 replica giữ các tập dữ liệu tương đương:
+Total discovery integration portion:
 
 ~~~text
-30 × 46,015625 ≈ 1.380,47 MiB
-                    ≈ 1,35 GiB
+(7,200 + 16,800 + 18,000) / 1,024 + 5
+= 46.015625 MiB
+≈ 46.02 MiB
 ~~~
 
-Đó mới là phần heap discovery trong giả định này. Chưa bao gồm heap nền, bộ nhớ ngoài heap, buffer mạng và tải nghiệp vụ của mỗi replica.
+If 30 replicas hold equivalent datasets:
 
-Ví dụ minh họa tác động của việc nhân bản cache. Tăng số replica để xử lý lưu lượng thường nhân thêm các bản dữ liệu discovery; nó không tự chia nhỏ danh sách mà mỗi replica theo dõi.
+~~~text
+30 × 46.015625 ≈ 1,380.47 MiB
+               ≈ 1.35 GiB
+~~~
 
-### 4.3. Dự toán đỉnh
+That is only the discovery heap portion in this assumption. It excludes baseline heap, off-heap memory, network buffers, and each replica's business workload.
 
-Heap ổn định chưa thể hiện toàn bộ yêu cầu khi khởi động hoặc thay đổi dữ liệu:
+This example illustrates the effect of cache replication. Scaling replicas to handle traffic typically multiplies copies of discovery data; it does not automatically partition the list each replica watches.
+
+### 4.3. Peak Estimation
+
+Steady-state heap does not reflect total demand during startup or data updates:
 
 ~~~text
 H_peak ≈ H_stable
@@ -157,61 +157,61 @@ H_peak ≈ H_stable
        + H_event_backlog
 ~~~
 
-Không mặc định đỉnh luôn gấp đôi trạng thái ổn định. Có implementation cập nhật từng phần; cũng có đường xử lý giữ snapshot cũ trong lúc dựng snapshot mới. Phải đo đúng client, phiên bản và tính năng được bật.
+Do not assume peak is always double steady state. Some implementations update incrementally; other processing paths retain the old snapshot while constructing a new one. Measure the exact client, version, and enabled features.
 
-Đặc biệt, giữ danh sách cũ trong một biến lịch sử, một publisher hoặc một cache tự viết có thể kéo dài tuổi thọ dữ liệu dù cache của thư viện đã thay thế nó.
+In particular, retaining an old list in a history variable, a publisher, or a custom cache can extend data lifetime even after the library's cache has replaced it.
 
-## 5. Vì sao metadata dễ bị đánh giá thấp?
+## 5. Why Is Metadata Easily Underestimated?
 
-### 5.1. Metadata có thể xuất hiện ở nhiều biểu diễn
+### 5.1. Metadata Can Appear in Multiple Representations
 
-Với một Service có E instance và phần metadata riêng kích thước B:
+For a Service with E instances and exclusive metadata of size B:
 
 ~~~text
-Phần sao chép bổ sung tối đa trong mô hình đơn giản ≈ E × B
+Maximum extra duplication in simple model ≈ E × B
 ~~~
 
-Giả sử E bằng 250 và mỗi map metadata riêng chiếm 4 KiB, phần bổ sung là khoảng 1.000 KiB, tức gần 0,98 MiB.
+Suppose E equals 250 and each exclusive metadata map occupies 4 KiB; the extra portion is roughly 1,000 KiB, or nearly 0.98 MiB.
 
-Nếu các instance dùng chung một map bất biến thì mô hình này sẽ phóng đại chi phí. Nếu chỉ sao chép map nhưng chia sẻ chuỗi thì chi phí nằm giữa hai trường hợp. Phải nhìn cấu trúc giữ tham chiếu trong heap; không suy ra số byte từ số lần gọi getMetadata().
+If instances share one immutable map, this model overstates cost. If maps are copied while strings are shared, cost lies in between. Inspect actual reference structures in the heap; do not infer byte counts from `getMetadata()` call counts.
 
-### 5.2. Nhãn và annotation cần được xét theo nhu cầu sử dụng
+### 5.2. Labels and Annotations Must Be Evaluated by Usage Need
 
-Một khóa nhãn ngắn có thể phục vụ định tuyến theo môi trường hoặc nhóm ứng dụng. Một annotation chứa cấu hình nhiều dòng có thể lớn hơn toàn bộ dữ liệu cần cho việc chọn endpoint.
+A short label key may drive environment or application-group routing. An annotation containing multi-line config can exceed all the data needed for endpoint selection.
 
-Các chi phí dễ bị bỏ sót gồm:
+Easily overlooked costs include:
 
-- Map, entry và tham chiếu ngoài phần ký tự nhìn thấy.
-- Khóa giống nhau nhưng chưa chắc dùng chung cùng đối tượng chuỗi.
-- Metadata quản lý của Kubernetes như ownerReferences hoặc managedFields, nếu client tải và giữ các trường đó.
-- Snapshot cũ còn sống sau một lần cập nhật.
-- Thay đổi metadata tạo thêm công việc xử lý dù địa chỉ endpoint không đổi.
+- Map entries and references beyond visible characters.
+- Identical keys that may not share the same string object.
+- Kubernetes management metadata such as `ownerReferences` or `managedFields`, if the client downloads and retains those fields.
+- Stale snapshots still alive after an update.
+- Metadata changes triggering processing work even when endpoint addresses stay unchanged.
 
-Không cần xóa nhãn mà công cụ vận hành đang dùng. Mục tiêu là tránh chuyển tiếp và giữ những dữ liệu không phục vụ thành phần đang xét.
+There is no need to delete labels used by operations tooling. The goal is avoiding forwarding and retaining data that does not serve the component under consideration.
 
-### 5.3. Tắt metadata ở đầu ra có tác dụng tới đâu?
+### 5.3. How Effective Is Disabling Output Metadata?
 
-Spring Cloud Kubernetes cung cấp các cờ bổ sung nhãn, annotation, thông tin cổng và metadata Pod vào kết quả discovery. [Danh mục thuộc tính](https://docs.spring.io/spring-cloud-kubernetes/reference/appendix.html).
+Spring Cloud Kubernetes provides flags to include labels, annotations, port info, and Pod metadata in discovery results. [Property Catalog](https://docs.spring.io/spring-cloud-kubernetes/reference/appendix.html).
 
-Cần phân biệt hai phạm vi:
+Distinguish two scopes:
 
 ~~~text
-Tài nguyên gốc được client giữ
+Original resources retained by the client
     !=
-Metadata được đưa vào ServiceInstance
+Metadata attached to ServiceInstance
 ~~~
 
-Tắt việc thêm annotation vào ServiceInstance có thể giảm phần đối tượng đầu ra. Thao tác đó không chứng minh rằng trường annotation đã biến mất khỏi Service gốc trong store. Cũng không chứng minh số tài nguyên hoặc kích thước phản hồi API đã giảm.
+Disabling annotation inclusion on ServiceInstance can shrink output objects. That setting does not prove annotation fields vanished from the underlying Service in the store. Nor does it prove resource counts or API response sizes shrank.
 
-Đây là suy luận từ vị trí dữ liệu trong đường xử lý: muốn giảm một lớp phải tác động vào cách lớp đó tải, chuyển đổi hoặc giữ dữ liệu, rồi kiểm chứng bằng phép đo.
+This follows from data placement in the pipeline: to shrink a layer, you must act on how that layer fetches, transforms, or retains data, then verify with measurements.
 
-## 6. Thu hẹp dữ liệu trước khi tăng heap
+## 6. Narrow Data Before Increasing Heap
 
-### 6.1. Chọn namespace và Service cần thiết
+### 6.1. Select Required Namespaces and Services
 
-DiscoveryClient hỗ trợ giới hạn namespace và chọn Service bằng nhãn. Với client HTTP, phạm vi discovery cần cấu hình ở DiscoveryServer. [Phạm vi tìm kiếm của DiscoveryClient](https://docs.spring.io/spring-cloud-kubernetes/reference/discovery-client.html).
+DiscoveryClient supports restricting namespaces and selecting Services by label. With the HTTP client, discovery scope must be configured on DiscoveryServer. [DiscoveryClient Search Scope](https://docs.spring.io/spring-cloud-kubernetes/reference/discovery-client.html).
 
-Ví dụ dưới đây dành cho ứng dụng dùng client trong tiến trình, chỉ cần discovery ở namespace commerce. Đây là đoạn cấu hình để tích hợp vào dự án đã có bộ dependency tương thích:
+The example below is for an application using an in-process client, needing discovery only in the `commerce` namespace. This snippet integrates into a project already using a compatible dependency set:
 
 ~~~yaml
 spring:
@@ -231,9 +231,9 @@ spring:
           add-pod-annotations: false
 ~~~
 
-Các cờ metadata trong ví dụ chỉ phù hợp khi consumer không dùng những trường bổ sung đó. Đối chiếu tên thuộc tính với phiên bản đang triển khai. [Thuộc tính discovery](https://docs.spring.io/spring-cloud-kubernetes/reference/appendix.html).
+The metadata flags in this example fit only when consumers do not use those extra fields. Verify property names against the deployed version. [Discovery Properties](https://docs.spring.io/spring-cloud-kubernetes/reference/appendix.html).
 
-Service tham gia tập discovery có thể được khai báo như sau:
+A Service participating in the discovery set can be declared as:
 
 ~~~yaml
 apiVersion: v1
@@ -252,104 +252,104 @@ spec:
       targetPort: 8080
 ~~~
 
-Có hai phép chọn độc lập trong ví dụ:
+There are two independent selections in this example:
 
-- Nhãn ở metadata.labels xác định Service thuộc tập discovery nào.
-- spec.selector xác định Pod phục vụ Service đó.
+- Labels in `metadata.labels` determine which discovery set the Service belongs to.
+- `spec.selector` determines which Pods back that Service.
 
-Gắn nhãn discovery chỉ vào Pod sẽ không làm Service tự có nhãn tương ứng. Khi đánh giá hiệu quả, đếm cả Service lẫn tài nguyên endpoint còn được client giữ; không suy ra mọi store đều thu nhỏ theo cùng một tỷ lệ.
+Putting discovery labels only on Pods will not automatically give the Service matching labels. When evaluating impact, count both Services and endpoint resources still retained by the client; do not assume all stores shrink by the same ratio.
 
-### 6.2. Phân biệt lọc đầu vào và lọc sau khi nhận dữ liệu
+### 6.2. Distinguish Input Filtering from Post-Fetch Filtering
 
-Thuộc tính discovery.filter dùng SpEL lọc sau khi đã lấy dữ liệu từ API. Vì vậy, danh sách đầu ra nhỏ không chứng minh chi phí tải dữ liệu nhỏ. [Mô tả thuộc tính filter](https://docs.spring.io/spring-cloud-kubernetes/reference/appendix.html).
+The `discovery.filter` property uses SpEL to filter after fetching data from the API. Therefore, a small output list does not prove low data-transfer cost. [Filter Property Description](https://docs.spring.io/spring-cloud-kubernetes/reference/appendix.html).
 
-Đối với một client tự viết, phép chọn ở yêu cầu API có dạng:
+For a custom client, selection in the API request looks like:
 
 ~~~http
 GET /api/v1/namespaces/commerce/services?labelSelector=discovery-scope%3Dcommerce
 ~~~
 
-Đường dẫn trên minh họa namespace và nhãn được đưa vào yêu cầu. Khi khảo sát ứng dụng thật, kiểm tra request thực tế hoặc số phần tử trong store thay vì chỉ nhìn YAML cấu hình.
+This path illustrates namespace and label passed in the request. When inspecting a real application, check actual requests or item counts in the store instead of looking only at config YAML.
 
-Lọc sớm thường có cơ hội giảm nhiều lớp chi phí hơn. Lọc trong danh sách Java sau khi đã tải đầy đủ vẫn có thể cần cho nghiệp vụ, nhưng không thay thế việc giới hạn phạm vi thu thập.
+Filtering early generally has a chance to reduce more cost layers. Filtering in a Java list after full download may still be needed for business logic, but does not replace bounding collection scope.
 
-### 6.3. Kiểm tra các consumer của metadata
+### 6.3. Check Metadata Consumers
 
-Trước khi tắt một nhóm metadata, tìm nơi tiêu thụ nó:
+Before turning off a metadata group, locate where it is consumed:
 
-| Consumer | Điều phải xác nhận |
+| Consumer | What must be confirmed |
 | --- | --- |
-| Quy tắc chọn instance | Có dùng nhãn hoặc annotation để chọn phiên bản, nhóm hay vùng không? |
-| LoadBalancer hoặc ServiceInstanceListSupplier tùy biến | Có đọc khóa metadata cụ thể không? |
-| Chọn cổng | Có code đọc thông tin cổng trong metadata không? |
-| Configuration Watcher | Cơ chế xác định đích refresh đang dùng tên hay nhãn? |
-| Quan sát và chẩn đoán | Dashboard hoặc mã log có phụ thuộc trường vừa bỏ không? |
+| Instance selection rules | Are labels or annotations used to pick version, group, or zone? |
+| LoadBalancer or custom `ServiceInstanceListSupplier` | Does it read specific metadata keys? |
+| Port selection | Does code read port information from metadata? |
+| Configuration Watcher | Does target resolution use name or labels? |
+| Observability and diagnostics | Do dashboards or logging code depend on the removed field? |
 
-Chẳng hạn, Configuration Watcher hỗ trợ xác định đích từ nhãn trong metadata của ServiceInstance; cách đó yêu cầu bật add-labels. [Yêu cầu metadata của Configuration Watcher](https://docs.spring.io/spring-cloud-kubernetes/reference/spring-cloud-kubernetes-configuration-watcher.html).
+For example, Configuration Watcher supports resolving targets from labels inside `ServiceInstance` metadata; that mode requires `add-labels` enabled. [Configuration Watcher Metadata Requirements](https://docs.spring.io/spring-cloud-kubernetes/reference/spring-cloud-kubernetes-configuration-watcher.html).
 
-Nếu consumer cần nhãn, giữ phần đó và cân nhắc giảm annotation hoặc phạm vi discovery. Giảm bộ nhớ chỉ có giá trị khi chức năng sử dụng dữ liệu vẫn hoạt động đúng.
+If a consumer needs labels, keep that portion and consider trimming annotations or discovery scope. Memory reduction only has value when features using the data continue working correctly.
 
-## 7. LIST, WATCH, phân trang và EndpointSlice
+## 7. LIST, WATCH, Pagination, and EndpointSlice
 
-### 7.1. Danh sách nhỏ hơn mỗi lần chưa chắc tạo cache nhỏ hơn
+### 7.1. Smaller Individual Lists Do Not Guarantee Smaller Caches
 
-Kubernetes hỗ trợ chia kết quả LIST bằng limit và continue. Khi lấy hết các trang rồi giữ mọi đối tượng, cache cuối cùng vẫn chứa toàn bộ tập đã chọn. WATCH cũng không có nghĩa là client không giữ trạng thái. [Cơ chế danh sách và theo dõi thay đổi](https://kubernetes.io/docs/reference/using-api/api-concepts/).
+Kubernetes supports splitting LIST results using `limit` and `continue`. If you fetch every page and retain every object, the final cache still holds the entire selected set. WATCH also does not mean the client holds no state. [List and Change Tracking Mechanisms](https://kubernetes.io/docs/reference/using-api/api-concepts/).
 
 ~~~text
-Một trang có tối đa 200 đối tượng
+One page has at most 200 objects
     |
-    | Lặp qua 25 trang
+    | Loop across 25 pages
     v
-Store có thể vẫn giữ 5.000 đối tượng
+Store may still retain 5,000 objects
 ~~~
 
-Phân trang có thể giảm phần dữ liệu đang nhận và giải mã tại một thời điểm. Nó không giải quyết việc ứng dụng giữ quá nhiều đối tượng sau đó. Tương tự, nén mạng không loại bỏ đối tượng Java đã được giải mã.
+Pagination can reduce data currently in transit and decoding at one instant. It does not solve an application retaining too many objects afterward. Likewise, network compression does not eliminate decoded Java objects.
 
-Với client tự viết, xử lý từng trang rồi bỏ dữ liệu không cần giữ có thể hữu ích. Với framework, phải xác nhận đường gọi và phiên bản có hỗ trợ cơ chế đó; không tự thêm một thuộc tính Spring không được tài liệu hóa.
+For custom clients, processing page by page and discarding unneeded data can help. For frameworks, verify the call path and version support that behavior; do not invent an undocumented Spring property.
 
-### 7.2. Đồng bộ lại có thể tạo một đợt cấp phát mới
+### 7.2. Resynchronization Can Trigger a Fresh Allocation Burst
 
-Khi WATCH nhận 410 Gone do lịch sử cần thiết không còn, client phải lấy lại trạng thái rồi tiếp tục theo dõi. [Xử lý resourceVersion hết hiệu lực](https://kubernetes.io/docs/reference/using-api/api-concepts/).
+When WATCH receives `410 Gone` because required history is gone, the client must re-fetch state and resume watching. [Handling Expired resourceVersion](https://kubernetes.io/docs/reference/using-api/api-concepts/).
 
-Đây là tình huống cần đo cùng với khởi động. Một ứng dụng có heap ổn định chấp nhận được vẫn có thể gặp đỉnh lớn khi dựng lại tập dữ liệu.
+This is a scenario to measure alongside startup. An application with acceptable steady-state heap can still suffer a large spike when rebuilding its dataset.
 
-Cũng cần phân biệt đồng bộ lại từ API với “resync” trong một thư viện informer: thuật ngữ resync có thể chỉ việc xử lý lại đối tượng đã có, tùy implementation; không phải mọi lần resync đều tạo LIST mới.
+Also distinguish resynchronizing from the API from "resync" in an informer library: the term resync may refer to re-processing already-cached objects depending on implementation; not every resync issues a new LIST.
 
-### 7.3. EndpointSlice chia nhỏ đơn vị cập nhật
+### 7.3. EndpointSlice Splits the Unit of Update
 
-EndpointSlice chia tập endpoint thành nhiều đối tượng nhỏ hơn. Điều này có lợi cho cách phân phối và cập nhật endpoint ở quy mô lớn. [Thiết kế EndpointSlice](https://kubernetes.io/docs/concepts/services-networking/endpoint-slices/).
+EndpointSlice divides endpoint sets into smaller objects. This benefits endpoint distribution and updates at large scale. [EndpointSlice Design](https://kubernetes.io/docs/concepts/services-networking/endpoint-slices/).
 
-Tuy nhiên, nếu ứng dụng vẫn cần toàn bộ địa chỉ thì tổng dữ liệu endpoint không biến mất. Số đối tượng chứa, metadata của từng slice và các index còn ảnh hưởng footprint.
+However, if the application still needs all addresses, total endpoint data does not vanish. Container object counts, per-slice metadata, and indexes still affect footprint.
 
-Đánh giá việc chuyển sang EndpointSlice bằng cùng số endpoint và cùng tính năng. Phải kiểm tra hỗ trợ của client và quyền truy cập tương ứng; không coi đây là một công tắc bảo đảm giảm heap theo tỷ lệ cố định.
+Evaluate switching to EndpointSlice with the same endpoint count and same features. Verify client support and corresponding access permissions; do not treat it as a switch guaranteed to shrink heap by a fixed percentage.
 
-## 8. ConfigMap, Secret, Configuration Watcher và RBAC
+## 8. ConfigMap, Secret, Configuration Watcher, and RBAC
 
-### 8.1. Tính riêng các nguồn cấu hình
+### 8.1. Account for Configuration Sources Separately
 
-Phạm vi discovery không đại diện cho phạm vi đọc cấu hình. Khi lập ngân sách, tách các thành phần:
+Discovery scope does not represent configuration read scope. When budgeting, separate components:
 
 ~~~text
-Ứng dụng:
-  tài nguyên discovery
-  + cấu hình thực sự được nạp
-  + giá trị cấu hình sau phân tích hoặc binding
+Application:
+  discovery resources
+  + configuration actually loaded
+  + parsed or bound configuration values
 
 Configuration Watcher:
-  tài nguyên theo dõi
-  + dữ liệu xác định đích cập nhật
-  + công việc thông báo chưa xử lý
+  watched resources
+  + data identifying update targets
+  + pending notification work
 ~~~
 
-Một ConfigMap có thể tồn tại dưới dạng đối tượng client, chuỗi nội dung, property source và đối tượng cấu hình đã bind. Đây là những biểu diễn cần kiểm tra, không phải khẳng định mọi đường nạp đều giữ đủ bốn bản sao.
+A ConfigMap can exist as a client object, raw content string, property source, and bound config object. These are representations to inspect, not a claim that every loading path retains all four copies.
 
-Tương tự, việc đọc Secret từ API có thể tạo dữ liệu giải mã và giá trị trong bộ nhớ ứng dụng. Đưa Secret vào volume không làm giá trị hết chiếm heap sau khi ứng dụng đọc nó. Khi lấy heap dump để khảo sát, phải bảo vệ dữ liệu cấu hình nhạy cảm có thể xuất hiện trong dump.
+Similarly, reading Secrets from the API can create decoded data and in-memory values in the application. Mounting a Secret in a volume does not stop its values from occupying heap once the application reads it. When capturing a heap dump for investigation, protect sensitive configuration data that may appear inside the dump.
 
-Configuration Watcher có cấu hình namespace theo dõi riêng. Giới hạn thành phần này theo tập ứng dụng nó phục vụ. [Phạm vi của Configuration Watcher](https://docs.spring.io/spring-cloud-kubernetes/reference/spring-cloud-kubernetes-configuration-watcher.html).
+Configuration Watcher has its own watched-namespace configuration. Scope this component to the set of applications it serves. [Configuration Watcher Scope](https://docs.spring.io/spring-cloud-kubernetes/reference/spring-cloud-kubernetes-configuration-watcher.html).
 
-### 8.2. RBAC hỗ trợ giới hạn trách nhiệm
+### 8.2. RBAC Supports Bounding Responsibility
 
-Dưới đây là **trích đoạn Role** dành cho một thành phần discovery dùng Service và EndpointSlice trong namespace commerce:
+Below is a **Role excerpt** for a discovery component using Services and EndpointSlices in the `commerce` namespace:
 
 ~~~yaml
 apiVersion: rbac.authorization.k8s.io/v1
@@ -366,33 +366,33 @@ rules:
     verbs: ["get", "list", "watch"]
 ~~~
 
-Cần RoleBinding tới đúng ServiceAccount; trích đoạn trên chưa phải bộ triển khai hoàn chỉnh. Nếu client dùng Endpoints thì cần quyền cho tài nguyên đó. Chỉ thêm Pod, ConfigMap hoặc Secret khi chức năng tương ứng cần chúng.
+A RoleBinding to the exact ServiceAccount is required; the excerpt above is not a complete deployment set. If the client uses Endpoints, permissions for that resource are needed. Add Pod, ConfigMap, or Secret only when the corresponding feature requires them.
 
-RBAC thông thường không tự giới hạn đối tượng theo nhãn. Giới hạn list/watch bằng resourceNames còn đòi hỏi client gửi field selector metadata.name phù hợp. [Quy tắc RBAC](https://kubernetes.io/docs/reference/access-authn-authz/rbac/).
+Standard RBAC does not automatically restrict objects by label. Restricting list/watch via `resourceNames` also requires the client to send a matching `metadata.name` field selector. [RBAC Rules](https://kubernetes.io/docs/reference/access-authn-authz/rbac/).
 
-Vì vậy, namespace và selector trong client vẫn cần được thiết kế rõ ràng. Một yêu cầu quá rộng bị 403 sẽ tạo lỗi cần sửa; không phải một chiến lược giảm bộ nhớ.
+Therefore, namespaces and selectors inside the client still need explicit design. An overly broad request rejected with 403 creates an error to fix, not a memory-reduction strategy.
 
-## 9. Đo đúng lớp bộ nhớ
+## 9. Measure the Right Memory Layer
 
-### 9.1. Chọn tập tín hiệu
+### 9.1. Choose a Signal Set
 
-Không kết luận từ một con số memory duy nhất. Thu thập đồng thời:
+Never conclude from a single memory number. Collect simultaneously:
 
-| Tín hiệu | Giúp trả lời | Giới hạn |
+| Signal | Helps answer | Limitation |
 | --- | --- | --- |
-| Heap used và heap sau các chu kỳ GC | Dữ liệu sống có tăng không? | Phải so sánh cùng giai đoạn tải |
-| Allocation rate và thời gian GC | Có đang tạo quá nhiều đối tượng ngắn hạn không? | Không chỉ ra chủ thể giữ dữ liệu |
-| Histogram và dominator tree | Đối tượng nào nhiều, ai giữ chúng? | Histogram chỉ có shallow size theo lớp |
-| RSS hoặc working set của container | Container đang tiến gần ngân sách nào? | Khác với heap used |
-| Số tài nguyên và độ dài hàng đợi | Footprint tăng theo quy mô hay backlog? | Có thể cần bổ sung metric riêng |
-| LIST/WATCH, reconnect và thời gian đồng bộ | Đỉnh có gắn với cập nhật từ API không? | Cần ghép với timeline bộ nhớ |
-| Readiness, lỗi gọi dịch vụ và độ trễ | Tối ưu có giữ được hành vi mong muốn không? | Phải kiểm tra theo luồng nghiệp vụ |
+| Heap used and heap after GC cycles | Is live data growing? | Must compare across equivalent load phases |
+| Allocation rate and GC duration | Are too many short-lived objects being created? | Does not identify who retains data |
+| Histogram and dominator tree | Which objects are numerous, and who holds them? | Histogram shows only shallow size per class |
+| Container RSS or working set | How close is the container to its budget? | Differs from heap used |
+| Resource counts and queue depth | Does footprint grow with scale or backlog? | May require custom metrics |
+| LIST/WATCH, reconnects, and sync duration | Do spikes align with API updates? | Must align with memory timeline |
+| Readiness, service call errors, and latency | Did optimization preserve desired behavior? | Must verify across business flows |
 
-Không gắn tên từng Pod hoặc toàn bộ metadata làm nhãn metric bộ nhớ. Một metric tổng hợp theo loại tài nguyên và namespace được kiểm soát thường dễ vận hành hơn; thêm cardinality không cần thiết sẽ tạo một nguồn chi phí quan sát khác.
+Do not attach individual Pod names or full metadata as labels on memory metrics. An aggregated metric by resource type and controlled namespace is usually easier to operate; adding unnecessary cardinality creates another observability cost.
 
-### 9.2. Quan sát từ Spring Boot Actuator
+### 9.2. Observing via Spring Boot Actuator
 
-Trong môi trường thử nghiệm có Actuator và endpoint metrics đã được cấu hình truy cập phù hợp:
+In a test environment with Actuator and the metrics endpoint properly exposed:
 
 ~~~bash
 curl "http://localhost:8080/actuator/metrics"
@@ -400,13 +400,13 @@ curl "http://localhost:8080/actuator/metrics/jvm.memory.used?tag=area:heap"
 curl "http://localhost:8080/actuator/metrics/jvm.memory.committed?tag=area:heap"
 ~~~
 
-Endpoint metrics cho phép xem các meter hiện có và lọc theo tag. Tên meter hiển thị ở đây có thể khác cách đặt tên tại hệ thống xuất metric. [Spring Boot Metrics](https://docs.spring.io/spring-boot/reference/actuator/metrics.html).
+The metrics endpoint lets you view available meters and filter by tags. Meter names shown here may differ from naming conventions in your metric exporter. [Spring Boot Metrics](https://docs.spring.io/spring-boot/reference/actuator/metrics.html).
 
-Heap used lấy ở một thời điểm có thể gồm dữ liệu sắp được GC thu hồi. Hãy ghi chuỗi thời gian và so các đoạn ổn định tương đương. Không dùng heap committed như số byte đối tượng còn sống.
+Heap used sampled at one instant may include garbage about to be reclaimed by GC. Record time series and compare equivalent steady-state intervals. Do not treat heap committed as live object bytes.
 
-### 9.3. Khảo sát JVM trong môi trường thử nghiệm
+### 9.3. Inspecting the JVM in a Test Environment
 
-Các lệnh dưới đây minh họa chẩn đoán HotSpot, không phải lệnh bắt buộc chạy trên production:
+The commands below illustrate HotSpot diagnostics, not mandatory production commands:
 
 ~~~bash
 jcmd -l
@@ -415,37 +415,37 @@ jcmd <PID> GC.class_histogram
 jcmd <PID> JFR.start name=k8s-memory settings=profile duration=60s filename=/tmp/k8s-memory.jfr
 ~~~
 
-Thay <PID> bằng PID thật. jcmd cần môi trường và quyền attach phù hợp. GC.class_histogram có mức tác động cao; chỉ dùng khi chấp nhận ảnh hưởng phép đo. [Tài liệu jcmd](https://docs.oracle.com/en/java/javase/21/docs/specs/man/jcmd.html).
+Replace `<PID>` with the actual PID. `jcmd` requires suitable environment and attach permissions. `GC.class_histogram` has high impact; use it only when measurement perturbation is acceptable. [jcmd Documentation](https://docs.oracle.com/en/java/javase/21/docs/specs/man/jcmd.html).
 
-Khi đọc kết quả, tìm các nhóm liên quan:
+When reading results, look for relevant groups:
 
-- Model của Kubernetes client đang dùng.
-- Map, entry, String và mảng byte.
-- ServiceInstance và danh sách chứa chúng.
-- Store, index, queue và supplier đang giữ tham chiếu.
+- Models from the Kubernetes client in use.
+- Maps, entries, Strings, and byte arrays.
+- `ServiceInstance` objects and lists holding them.
+- Stores, indexes, queues, and suppliers holding references.
 
-Tên lớp nhiều nhất chưa đủ để kết luận nguyên nhân. Ví dụ, String có thể thuộc cấu hình, HTTP, discovery hoặc nghiệp vụ. Dùng đường tham chiếu từ GC root và dominator tree để xác định phần nào thuộc tập tài nguyên đang khảo sát.
+The most numerous class name alone is not enough to pinpoint cause. For example, Strings could belong to configuration, HTTP, discovery, or business data. Use reference paths from GC roots and the dominator tree to determine which portion belongs to the watched resource set.
 
-Nếu chỉ số container tăng trong khi heap sống ổn định, mở rộng khảo sát sang thread stack, direct buffer, metaspace và các phần native. Không quy mọi chênh lệch cho metadata.
+If container metrics rise while live heap stays flat, expand investigation to thread stacks, direct buffers, metaspace, and native allocations. Do not blame metadata for every discrepancy.
 
-## 10. Bài thực hành: thu hẹp dữ liệu nhưng giữ đúng chức năng
+## 10. Hands-On: Shrinking Data While Keeping Functionality Intact
 
-Bài thực hành thực hiện trên môi trường thử nghiệm. Không cần cố tình gây OOM để chứng minh chi phí bộ nhớ.
+Perform this exercise in a test environment. There is no need to intentionally trigger OOM to prove memory cost.
 
-### 10.1. Chuẩn bị một phép so sánh công bằng
+### 10.1. Prepare a Fair Comparison
 
-Giữ cố định:
+Keep constant:
 
-- Phiên bản Spring Boot, Spring Cloud, Kubernetes client và JDK.
-- Image ứng dụng, cờ JVM, tài nguyên container và số replica.
-- Số tài nguyên trong cụm, tải gọi dịch vụ và thời gian quan sát.
-- Tính năng discovery, cache và cấu hình đang bật.
+- Versions of Spring Boot, Spring Cloud, Kubernetes client, and JDK.
+- Application image, JVM flags, container resources, and replica count.
+- Cluster resource counts, service-call load, and observation window.
+- Enabled discovery, cache, and configuration features.
 
-Ghi lại namespace cần thiết, các Service đích, tổng endpoint và consumer của metadata. Nếu baseline đã giới hạn phạm vi hợp lý thì dùng chính baseline đó; không cần mở quyền toàn cụm chỉ để tạo một phép so sánh.
+Record required namespaces, target Services, total endpoints, and metadata consumers. If the baseline already has a reasonable scope, use that baseline directly; do not open cluster-wide permissions solely to create a comparison.
 
-### 10.2. Đếm tập dữ liệu quan sát được
+### 10.2. Count the Observable Dataset
 
-Các lệnh chỉ đọc dưới đây chạy từ máy quản trị có kubectl. Chúng giúp kiểm kê, không đo heap của ứng dụng:
+The read-only commands below run from an admin workstation with `kubectl`. They help inventory resources, not measure application heap:
 
 ~~~bash
 kubectl get services -n commerce -o name
@@ -454,91 +454,91 @@ kubectl get endpointslices.discovery.k8s.io -n commerce -l kubernetes.io/service
 kubectl top pod -n commerce --containers
 ~~~
 
-Lệnh top cần Metrics Server. Chỉ số container từ top không thay thế phép đo heap và có thể bỏ lỡ một đỉnh ngắn.
+The `top` command requires Metrics Server. Container numbers from `top` do not replace heap measurements and can miss brief spikes.
 
-Đối chiếu tập kiểm kê với dữ liệu client thực sự giữ. Nếu implementation không có metric số phần tử store, có thể dùng công cụ chẩn đoán trong thử nghiệm hoặc bổ sung metric tổng hợp ở lớp mà ứng dụng kiểm soát. Tránh gọi một API đoán định không tồn tại trong thư viện.
+Cross-check the inventory against data the client actually retains. If the implementation lacks a store element count metric, use diagnostic tools in testing or add an aggregate metric in a layer controlled by the application. Avoid calling a guessed API that does not exist in the library.
 
-### 10.3. Thực hiện từng thay đổi
+### 10.3. Apply One Change at a Time
 
-| Lượt | Thay đổi | Điều cần quan sát |
+| Run | Change | What to observe |
 | --- | --- | --- |
-| A | Giữ baseline | Số tài nguyên, heap ổn định, đỉnh khởi động và hành vi discovery |
-| B | Thu hẹp namespace | Những tập dữ liệu nào thực sự nhỏ đi? |
-| C | Thêm nhãn chọn Service phù hợp | Store Service và dữ liệu endpoint thay đổi ra sao? |
-| D | Bỏ nhóm metadata không dùng | Phần ServiceInstance giảm hay cả tài nguyên gốc cũng giảm? |
-| E | Thử cập nhật cấu hình và thay đổi endpoint có kiểm soát | Cache cập nhật đúng, refresh đúng đích và đỉnh vẫn nằm trong ngân sách? |
+| A | Keep baseline | Resource counts, steady heap, startup peak, and discovery behavior |
+| B | Narrow namespaces | Which datasets actually shrink? |
+| C | Add appropriate Service selection labels | How do the Service store and endpoint data change? |
+| D | Disable unused metadata groups | Does only `ServiceInstance` shrink, or do base resources shrink too? |
+| E | Test controlled config updates and endpoint changes | Does cache update accurately, refresh hit targets, and peak stay in budget? |
 
-Giữ mỗi thay đổi đủ lâu để cache đồng bộ và ứng dụng đi qua cùng chu kỳ tải. Các lượt sau kế thừa cấu hình cần thiết của lượt trước; ghi rõ điều đó trong kết quả.
+Keep each change active long enough for caches to sync and the application to run through the same load cycle. Later runs inherit necessary settings from earlier runs; note that clearly in results.
 
-Ở mỗi lượt, lấy mẫu lúc khởi động, lúc ổn định và khi thay đổi endpoint. Nếu cần kiểm tra phục hồi kết nối WATCH, dùng kịch bản thử nghiệm có kiểm soát và ghi nhận client có thực sự LIST lại hay chỉ tiếp tục WATCH.
+On each run, sample at startup, steady state, and during endpoint changes. If testing WATCH recovery, use a controlled test scenario and record whether the client actually re-LISTs or simply resumes WATCH.
 
-### 10.4. Mẫu ghi kết quả
+### 10.4. Results Recording Template
 
-Đây là **biểu mẫu**, không phải số đo đã chạy:
+This is a **template**, not executed measurements:
 
-| Cấu hình | Service giữ | Endpoint giữ | Heap ổn định sau GC | Heap đỉnh | Memory container đỉnh | Thời gian sẵn sàng | Kết quả chức năng |
+| Configuration | Retained Services | Retained Endpoints | Steady heap after GC | Peak heap | Peak container memory | Time to ready | Functional result |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| Baseline | Điền số đo | Điền số đo | Điền số đo | Điền số đo | Điền số đo | Điền số đo | Điền kết quả |
-| Giới hạn namespace | Điền số đo | Điền số đo | Điền số đo | Điền số đo | Điền số đo | Điền số đo | Điền kết quả |
-| Thêm selector | Điền số đo | Điền số đo | Điền số đo | Điền số đo | Điền số đo | Điền số đo | Điền kết quả |
-| Giảm metadata | Điền số đo | Điền số đo | Điền số đo | Điền số đo | Điền số đo | Điền số đo | Điền kết quả |
+| Baseline | Fill in measurement | Fill in measurement | Fill in measurement | Fill in measurement | Fill in measurement | Fill in measurement | Fill in result |
+| Restrict namespaces | Fill in measurement | Fill in measurement | Fill in measurement | Fill in measurement | Fill in measurement | Fill in measurement | Fill in result |
+| Add selector | Fill in measurement | Fill in measurement | Fill in measurement | Fill in measurement | Fill in measurement | Fill in measurement | Fill in result |
+| Reduce metadata | Fill in measurement | Fill in measurement | Fill in measurement | Fill in measurement | Fill in measurement | Fill in measurement | Fill in result |
 
-Một kết quả thuyết phục cần giải thích được cả số tài nguyên, bộ nhớ và hành vi. Ví dụ: “ServiceInstance bớt giữ map annotation, heap phần đầu ra giảm, trong khi store Service gần như không đổi” cụ thể hơn “ứng dụng nhẹ hơn”.
+A convincing result must explain resource counts, memory, and behavior together. For example: "`ServiceInstance` stopped holding annotation maps and output-layer heap dropped, while the Service store stayed nearly unchanged" is more specific than "the app got lighter."
 
-## 11. Liên hệ giữa bộ nhớ và độ bền
+## 11. Connection Between Memory and Resilience
 
-### 11.1. Khởi động đồng thời tạo tải đồng thời
+### 11.1. Simultaneous Startups Create Simultaneous Load
 
-Khi nhiều replica khởi động cùng lúc, chúng có thể đồng thời lấy danh sách và dựng cache. Tổng tác động gồm bộ nhớ từng replica, lưu lượng API và thời gian xử lý.
+When many replicas start simultaneously, they may fetch lists and build caches simultaneously. Total impact includes per-replica memory, API traffic, and processing time.
 
-Đo thêm số replica khởi động đồng thời trong một đợt rollout. Nếu từng Pod ổn định khi chạy riêng nhưng đồng bộ chậm khi cả đợt chạy, cần xem lại cả phía client lẫn tải API.
+Also measure how many replicas start concurrently during a rollout. If individual Pods look fine running alone yet sync slowly when the full batch starts, review both the client side and API load.
 
-### 11.2. Đừng để kiểm tra sức khỏe khuếch đại vấn đề
+### 11.2. Do Not Let Health Checks Amplify the Problem
 
-Đường kiểm tra readiness cần phản ánh khả năng phục vụ thực tế, với thời gian đồng bộ ban đầu được tính đến. Việc buộc liveness thất bại mỗi khi Kubernetes API tạm gián đoạn có thể gây restart, tạo thêm LIST và tăng cấp phát.
+Readiness checks must reflect real serving capacity, factoring in initial sync time. Forcing liveness to fail whenever the Kubernetes API briefly drops can trigger restarts, causing extra LISTs and higher allocation bursts.
 
-Khi chẩn đoán, ghép các mốc sau trên cùng timeline:
-
-~~~text
-Sự kiện tài nguyên hoặc mất kết nối
-    -> hoạt động đồng bộ
-    -> cấp phát và GC
-    -> readiness / lỗi gọi dịch vụ
-    -> restart nếu có
-~~~
-
-Nếu restart lặp lại, giảm dữ liệu theo dõi và sửa hành vi kiểm tra sức khỏe có thể quan trọng ngang việc cấp thêm bộ nhớ.
-
-### 11.3. Đặt ngân sách theo container
-
-Một mô hình lập kế hoạch đơn giản:
+When diagnosing, align these events on the same timeline:
 
 ~~~text
-Ngân sách container
-    > heap hoạt động và đỉnh đã đo
-    + phần ngoài heap đã quan sát
-    + phần bộ nhớ khác được tính cho container
-    + khoảng dự phòng theo mức biến động
+Resource event or disconnect
+    -> sync activity
+    -> allocations and GC
+    -> readiness / service-call errors
+    -> restarts if any
 ~~~
 
-Đây là ngân sách thực nghiệm, không phải phép cộng chính xác giữa RSS, heap committed và working set. Những chỉ số đó có định nghĩa khác nhau.
+If restarts repeat, reducing watched data and fixing health check behavior can matter just as much as adding more memory.
 
-Memory limit được thực thi ở cấp container và việc vượt giới hạn có thể dẫn đến OOM kill. Do đó, -Xmx không nên được coi là toàn bộ nhu cầu bộ nhớ của tiến trình Java. [Quản lý bộ nhớ container](https://kubernetes.io/docs/concepts/configuration/manage-resources-containers/).
+### 11.3. Budget per Container
 
-Không áp dụng một tỷ lệ heap cố định cho mọi dịch vụ. Đo tải thực, đỉnh đồng bộ và bộ nhớ ngoài heap trước khi quyết định request, limit và cấu hình JVM.
+A simple planning model:
 
-## 12. Chọn đúng mức tích hợp
+~~~text
+Container budget
+    > measured active and peak heap
+    + observed off-heap portion
+    + other memory accounted to the container
+    + headroom margin for variance
+~~~
 
-| Nhu cầu | Hướng thiết kế để cân nhắc | Phần bộ nhớ vẫn cần tính |
+This is an empirical budget, not an exact sum of RSS, heap committed, and working set. Those metrics have different definitions.
+
+Memory limits are enforced at the container level, and exceeding the limit can lead to an OOM kill. Therefore, `-Xmx` should not be treated as the entire memory demand of a Java process. [Manage Container Resources](https://kubernetes.io/docs/concepts/configuration/manage-resources-containers/).
+
+Do not apply a single fixed heap ratio across all services. Measure actual load, sync peaks, and off-heap memory before setting requests, limits, and JVM flags.
+
+## 12. Choose the Right Integration Level
+
+| Need | Design direction to consider | Memory still required to budget |
 | --- | --- | --- |
-| Chỉ gọi một địa chỉ Service ổn định | Dùng DNS/Service của Kubernetes nếu đáp ứng yêu cầu | HTTP client, kết nối và dữ liệu nghiệp vụ |
-| Cần danh sách instance để chọn tại ứng dụng | DiscoveryClient với phạm vi rõ ràng | Tài nguyên gốc, ServiceInstance và cache liên quan |
-| Nhiều ứng dụng cần discovery qua một server chung | Đánh giá DiscoveryServer cùng yêu cầu sẵn sàng | Cache phía server và kết quả/caches phía client |
-| Cần cập nhật cấu hình động | Chọn nguồn cấu hình và phạm vi Configuration Watcher | Dữ liệu cấu hình, dữ liệu theo dõi và thông báo |
-| Cần quan sát sức khỏe từng Pod | Xác định dữ liệu và thành phần chuyên trách cần dùng | Dữ liệu Pod hoặc kết quả kiểm tra thực sự được giữ |
+| Only call a stable Service address | Use Kubernetes DNS/Service if requirements are met | HTTP client, connections, and business data |
+| Need an instance list for client-side selection | DiscoveryClient with explicit scope | Base resources, `ServiceInstance`, and related caches |
+| Many apps need discovery through a shared server | Evaluate DiscoveryServer with availability requirements | Server-side caches and client-side results/caches |
+| Need dynamic config updates | Choose config sources and Configuration Watcher scope | Config data, watch data, and notifications |
+| Need per-Pod health observation | Identify exact data and dedicated component needed | Pod data or check results actually retained |
 
-Dùng DNS/Service là một lựa chọn kiến trúc khi không cần danh sách instance hoặc metadata ở phía ứng dụng; không thay thế máy móc trong hệ thống đang phụ thuộc chọn instance.
+Using DNS/Service is an architectural choice when instance lists or metadata are not needed in the application; do not swap it in mechanically where logic depends on instance selection.
 
-Đưa discovery sang một server chung cũng chỉ chuyển và tổ chức lại trách nhiệm. Server vẫn cần ngân sách bộ nhớ, khả năng chịu lỗi và phạm vi dữ liệu phù hợp; client vẫn có thể giữ kết quả.
+Moving discovery to a shared server also only shifts and reorganizes responsibility. The server still needs memory budget, fault tolerance, and appropriate data scope; clients may still retain results.
 
-Khi hoàn thành bài thực hành, bạn nên có một quyết định cụ thể: giữ những tài nguyên nào, giữ metadata nào, thành phần nào chịu trách nhiệm cập nhật, và bằng chứng nào cho thấy bộ nhớ ổn định lẫn đỉnh đáp ứng ngân sách mà chức năng vẫn đúng.
+Upon completing the lab, you should arrive at a concrete decision: which resources to keep, which metadata to keep, which component owns updates, and what evidence demonstrates both steady-state and peak memory meet budget while functionality stays accurate.

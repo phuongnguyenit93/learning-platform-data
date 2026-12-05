@@ -1,116 +1,116 @@
-# Độ trễ tải, lưu phiên và phần chi phí trong một yêu cầu HTTP
+# Session Load Latency, Save Latency, and Overhead in an HTTP Request
 
-Khi ứng dụng dùng Spring Session, một request HTTP có thể phát sinh thêm công việc ngoài xử lý controller: đọc session từ Redis/JDBC, deserialize attribute, cập nhật last-access time, serialize dữ liệu thay đổi và ghi session trở lại repository. Những thao tác này tiêu thụ thời gian CPU, network, connection pool và tài nguyên của store. Với request đơn giản, phần chi phí session có thể chiếm tỷ lệ đáng kể trong tổng latency; với request nặng, nó có thể bị che khuất bởi truy vấn nghiệp vụ hoặc gọi dịch vụ ngoài.
+When an application uses Spring Session, an HTTP request can incur extra work beyond controller processing: reading the session from Redis/JDBC, deserializing attributes, updating the last-access time, serializing changed data, and writing the session back to the repository. These operations consume CPU time, network bandwidth, connection pool capacity, and store resources. For simple requests, session overhead can account for a significant share of total latency; for heavy requests, it may be masked by business queries or external service calls.
 
-Muốn tối ưu đúng, cần đo riêng thời gian tải session, thời gian lưu session và các thành phần bên trong như chờ connection, query/Redis command, serialize và kích thước payload. Chỉ nhìn latency tổng của endpoint không cho biết session repository có phải nút thắt hay không. Ngược lại, chỉ đo thời gian Redis/JDBC cũng chưa đủ nếu phần lớn chi phí nằm ở serialize object lớn hoặc filter lifecycle.
+To optimize effectively, you need to measure session load time, session save time, and internal components such as connection wait, query/Redis command execution, serialization, and payload size separately. Looking only at total endpoint latency does not reveal whether the session repository is the bottleneck. Conversely, measuring only Redis/JDBC time is not enough if most of the cost lies in serializing large objects or the filter lifecycle.
 
-## 1. Một request có thể trả chi phí session ở đâu?
+## 1. Where can a request pay session overhead?
 
-Trong Servlet stack, `SessionRepositoryFilter` bọc request/response để thay `HttpSession` container bằng session do Spring Session quản lý. Khi ứng dụng cần session, filter/repository tìm session theo ID từ cookie. Khi session thay đổi, repository lưu dữ liệu theo chính sách flush/save và vòng đời request.
+In the Servlet stack, `SessionRepositoryFilter` wraps the request/response to replace the container `HttpSession` with a session managed by Spring Session. When the application needs the session, the filter/repository looks up the session by ID from the cookie. When the session changes, the repository persists the data according to the flush/save policy and request lifecycle.
 
 ```mermaid
 flowchart TD
     A[HTTP request + session cookie] --> B[SessionRepositoryFilter]
     B --> C[Resolve session ID]
-    C --> D[Load session từ repository]
-    D --> E[Deserialize metadata và attributes]
+    C --> D[Load session from repository]
+    D --> E[Deserialize metadata and attributes]
     E --> F[Spring Security / Controller / Service]
-    F --> G{Session có thay đổi?}
-    G -->|Có| H[Dirty tracking / serialize]
-    G -->|Không| I[Hoàn tất xử lý]
+    F --> G{Did the session change?}
+    G -->|Yes| H[Dirty tracking / serialize]
+    G -->|No| I[Finish processing]
     H --> J[Save / flush repository]
-    J --> K[Response wrapper và commit]
+    J --> K[Response wrapper and commit]
     I --> K
     K --> L[HTTP response]
 ```
 
-Đây là luồng khái quát. Việc tải có thể diễn ra khi session thực sự được truy cập, còn thời điểm lưu phụ thuộc `FlushMode`, repository implementation và response lifecycle. Không phải mọi request đều chắc chắn tải toàn bộ session; request không sử dụng session có thể tránh một số thao tác. Cần xác minh bằng trace và query/command thực tế của ứng dụng.
+This is a high-level flow. Loading may occur when the session is actually accessed, while the timing of saving depends on `FlushMode`, the repository implementation, and the response lifecycle. Not every request is guaranteed to load the entire session; requests that do not use the session may avoid some operations. Verify with actual traces and queries/commands from your application.
 
-## 2. Phân rã latency của một request
+## 2. Breaking down request latency
 
-Một cách nhìn hữu ích là phân rã thời gian request thành các thành phần:
+A useful way to view request duration is to break it down into components:
 
 \[
 T_{request} = T_{queue} + T_{session-load} + T_{application} + T_{session-save} + T_{response}
 \]
 
-Trong đó:
+Where:
 
-- `T_queue`: thời gian chờ thread, connection hoặc tài nguyên trước khi xử lý.
-- `T_session-load`: tìm session, đọc payload và khôi phục object.
-- `T_application`: Spring Security, controller, service, truy vấn nghiệp vụ và gọi dịch vụ khác.
-- `T_session-save`: xác định thay đổi, serialize và ghi repository.
-- `T_response`: hoàn thiện response và truyền dữ liệu về client.
+- `T_queue`: wait time for threads, connections, or resources before processing.
+- `T_session-load`: looking up the session, reading the payload, and restoring objects.
+- `T_application`: Spring Security, controller, service, business queries, and calls to other services.
+- `T_session-save`: detecting changes, serializing, and writing to the repository.
+- `T_response`: finalizing the response and transmitting data back to the client.
 
-Đây là mô hình tư duy, không phải phép cộng chính xác cho mọi hệ thống. Một số công việc có thể chồng lấp hoặc được thực hiện ở thread khác; khi đo bằng distributed tracing cần tránh cộng hai lần cùng một khoảng thời gian.
+This is a mental model, not an exact sum for every system. Some work may overlap or execute on another thread; when measuring with distributed tracing, avoid double-counting the same time interval.
 
-Ví dụ một endpoint `/profile` có latency p95 là 120 ms. Trace cho thấy session load p95 18 ms, session save p95 12 ms, còn phần xử lý ứng dụng và response khoảng 90 ms. Nếu tối ưu repository làm session load/save giảm một nửa, mức cải thiện tối đa của endpoint vẫn bị giới hạn bởi phần còn lại. Đo tỷ trọng giúp chọn đúng nơi đầu tư.
+For example, an endpoint `/profile` has a p95 latency of 120 ms. Traces show session load p95 is 18 ms, session save p95 is 12 ms, and application processing plus response takes around 90 ms. If optimizing the repository cuts session load/save in half, the maximum improvement of the endpoint is still bounded by the remaining portion. Measuring proportions helps invest effort in the right place.
 
-## 3. Những thành phần tạo độ trễ khi tải session
+## 3. Components that contribute to session load latency
 
-Tải session thường gồm một số bước:
+Loading a session typically involves several steps:
 
-1. Đọc cookie hoặc resolver để lấy session ID.
-2. Gọi repository `findById` hoặc thao tác tương đương.
-3. Chờ connection pool nếu dùng JDBC hoặc chờ kết nối/client resource nếu dùng Redis.
-4. Gửi lệnh qua network đến store.
-5. Store tìm key/row, đọc metadata và attribute.
-6. Truyền payload về ứng dụng.
-7. Deserialize attribute thành object Java.
-8. Kiểm tra expiration và cập nhật metadata theo repository semantics.
+1. Reading the cookie or resolver to obtain the session ID.
+2. Calling repository `findById` or an equivalent operation.
+3. Waiting on the connection pool if using JDBC, or waiting for a connection/client resource if using Redis.
+4. Sending the command over the network to the store.
+5. The store locating the key/row and reading metadata and attributes.
+6. Returning the payload to the application.
+7. Deserializing attributes into Java objects.
+8. Checking expiration and updating metadata according to repository semantics.
 
-Không phải repository nào cũng thực hiện từng bước bằng một round-trip riêng. Redis repository có thể dùng một hoặc nhiều command tùy cấu trúc lưu trữ; JDBC repository có thể đọc metadata và attributes qua các query. Hãy đo số command/SQL thực tế, không giả định cố định “một request bằng một query”.
+Not every repository executes each step as a separate round-trip. A Redis repository may use one or multiple commands depending on its storage structure; a JDBC repository may read metadata and attributes across queries. Measure the actual command/SQL count rather than assuming a fixed "one request equals one query".
 
-### Kích thước session ảnh hưởng trực tiếp
+### Session size has a direct impact
 
-Session có 20 attribute nhỏ thường rẻ hơn session chứa một object lớn với danh sách hàng nghìn phần tử. Kích thước ảnh hưởng đến:
+A session with 20 small attributes is usually cheaper than a session containing one large object with a list of thousands of elements. Size affects:
 
-- Byte phải truyền giữa ứng dụng và store.
-- CPU serialize/deserialize.
-- Bộ nhớ tạm trong JVM.
-- Thời gian xử lý Redis hoặc database.
-- Garbage collection do tạo nhiều object.
+- Bytes transferred between the application and the store.
+- Serialization/deserialization CPU.
+- Temporary memory in the JVM.
+- Redis or database processing time.
+- Garbage collection caused by creating many objects.
 
-Không lưu entity JPA, object graph lớn, ảnh, file, cache nghiệp vụ hoặc dữ liệu có thể truy vấn lại dễ dàng trong session. Nên lưu ID và trạng thái ngắn cần thiết cho luồng người dùng.
+Do not store JPA entities, large object graphs, images, files, business caches, or data that can easily be re-queried in the session. Store IDs and short-lived state needed for the user flow instead.
 
-## 4. Những thành phần tạo độ trễ khi lưu session
+## 4. Components that contribute to session save latency
 
-Khi session thay đổi, Spring Session phải xác định dữ liệu cần lưu và ghi xuống repository. Chi phí có thể gồm:
+When a session changes, Spring Session must determine what data needs to be saved and write it to the repository. The cost can include:
 
-- Theo dõi attribute đã được set hoặc remove.
-- Serialize attribute được chọn.
-- Chờ connection hoặc client resource.
-- Thực thi Redis command hoặc SQL update/insert/delete.
-- Cập nhật last-access time và expiration metadata.
-- Cập nhật index principal hoặc cấu trúc phụ trợ nếu repository cần.
-- Xử lý retry hoặc lỗi transaction.
+- Tracking attributes that were set or removed.
+- Serializing selected attributes.
+- Waiting for a connection or client resource.
+- Executing Redis commands or SQL update/insert/delete statements.
+- Updating last-access time and expiration metadata.
+- Updating the principal index or auxiliary structures if required by the repository.
+- Handling retries or transaction errors.
 
-Một request chỉ đổi `locale` nhưng session chứa object `cart` lớn có thể vẫn phải serialize nhiều dữ liệu nếu `SaveMode` hoặc repository strategy yêu cầu ghi nhiều attribute. Cần kiểm tra cả số attribute dirty và số byte ghi.
+A request that only changes `locale` on a session containing a large `cart` object might still have to serialize a lot of data if `SaveMode` or the repository strategy requires writing many attributes. Check both the number of dirty attributes and the number of bytes written.
 
-## 5. Redis và JDBC có profile chi phí khác nhau
+## 5. Redis and JDBC have different cost profiles
 
-| Thành phần | Spring Session Redis | Spring Session JDBC |
+| Component | Spring Session Redis | Spring Session JDBC |
 |---|---|---|
-| Đường truy cập | Redis client, network, Redis command | JDBC pool, SQL, transaction và database |
-| Chờ tài nguyên | Connection/client resource, event loop hoặc pool tùy client | Chờ connection từ HikariCP/DataSource |
-| Tải dữ liệu | Đọc key/hash/structure theo repository implementation | Đọc row session và attributes theo schema/query |
-| Lưu thay đổi | Redis write command, TTL và index | SQL insert/update/delete, index và transaction |
-| Độ trễ thường bị ảnh hưởng bởi | Network RTT, Redis CPU, payload và command latency | Pool wait, query plan, lock, I/O và transaction |
-| Expiration | TTL/expiration và cleanup/index behavior | `EXPIRY_TIME` và tác vụ cleanup |
+| Access path | Redis client, network, Redis commands | JDBC pool, SQL, transactions, and database |
+| Resource wait | Connection/client resource, event loop, or pool depending on client | Waiting for a connection from HikariCP/DataSource |
+| Loading data | Reading key/hash/structure per repository implementation | Reading session and attribute rows per schema/query |
+| Saving changes | Redis write commands, TTL, and indexes | SQL insert/update/delete, indexes, and transactions |
+| Latency typically affected by | Network RTT, Redis CPU, payload, and command latency | Pool wait, query plan, locks, I/O, and transactions |
+| Expiration | TTL/expiration and cleanup/index behavior | `EXPIRY_TIME` and cleanup job |
 
-Không có quy tắc rằng Redis luôn nhanh hơn JDBC trong mọi workload. Redis có thể chậm khi payload lớn, network xa hoặc instance quá tải; JDBC có thể đáp ứng tốt khi database đã được tối ưu và session load không quá cao. Đo trên topology thật và dữ liệu đại diện.
+There is no rule that Redis is always faster than JDBC for every workload. Redis can be slow when payloads are large, network distance is high, or the instance is overloaded; JDBC can perform well when the database is tuned and session load is not excessive. Measure on your real topology and representative data.
 
-## 6. `SaveMode` quyết định phạm vi dữ liệu ghi
+## 6. `SaveMode` determines the scope of data written
 
-`SaveMode` ảnh hưởng đến tập attribute được ghi khi session save:
+`SaveMode` affects the set of attributes written when saving a session:
 
-| Giá trị | Hành vi | Tác động hiệu năng |
+| Value | Behavior | Performance impact |
 |---|---|---|
-| `ON_SET_ATTRIBUTE` | Đánh dấu attribute được set rõ ràng | Thường giảm ghi thừa nếu code gọi `setAttribute` sau khi thay đổi |
-| `ON_GET_ATTRIBUTE` | Đánh dấu attribute đã đọc hoặc set | Hỗ trợ mutable object nhưng chỉ đọc nhiều cũng có thể làm tăng serialize/ghi |
-| `ALWAYS` | Ghi tất cả attribute khi save | Đơn giản nhưng có thể tạo write amplification lớn |
+| `ON_SET_ATTRIBUTE` | Marks attributes that are explicitly set | Usually reduces unnecessary writes if code calls `setAttribute` after changes |
+| `ON_GET_ATTRIBUTE` | Marks attributes that were read or set | Supports mutable objects, but heavy read-only access can still increase serialization/writes |
+| `ALWAYS` | Writes all attributes on save | Simple, but can cause significant write amplification |
 
-Ví dụ cấu hình Redis Servlet:
+Example Redis Servlet configuration:
 
 ```java
 @Configuration
@@ -121,69 +121,69 @@ class SessionConfiguration {
 }
 ```
 
-Tên package và thuộc tính annotation phụ thuộc Spring Session version. Kiểm tra API đúng phiên bản trước khi sao chép cấu hình.
+Package names and annotation attributes depend on the Spring Session version. Check the API for your exact version before copying the configuration.
 
-Với `ON_SET_ATTRIBUTE`, code nên ưu tiên thay object bằng giá trị mới và gọi `setAttribute`. Nếu lấy một `List` từ session rồi sửa tại chỗ mà không gọi lại `setAttribute`, thay đổi có thể không được đánh dấu như mong muốn. `ON_GET_ATTRIBUTE` hỗ trợ trường hợp này nhưng có thể ghi lại nhiều attribute chỉ đọc.
+With `ON_SET_ATTRIBUTE`, code should prefer replacing objects with new values and calling `setAttribute`. If you retrieve a `List` from the session and mutate it in place without calling `setAttribute` again, the change may not be marked dirty as expected. `ON_GET_ATTRIBUTE` supports this case, but may rewrite many read-only attributes.
 
-## 7. `FlushMode` quyết định thời điểm ghi
+## 7. `FlushMode` determines when writes happen
 
-`FlushMode` điều khiển thời điểm thay đổi được đẩy xuống repository:
+`FlushMode` controls when changes are pushed to the repository:
 
-- `ON_SAVE`: gom thay đổi và ghi khi repository được gọi save, thường trong giai đoạn hoàn tất request/response.
-- `IMMEDIATE`: đẩy thay đổi sớm hơn khi thao tác session phát sinh, tùy semantics repository.
+- `ON_SAVE`: batches changes and writes them when repository save is invoked, typically during the request/response completion phase.
+- `IMMEDIATE`: pushes changes earlier as session operations occur, depending on repository semantics.
 
-`ON_SAVE` thường giảm số round-trip khi một request thay đổi nhiều attribute, vì có thể gom chúng vào lần lưu cuối. `IMMEDIATE` có thể làm dữ liệu được ghi sớm hơn nhưng tăng số lần I/O. Không nên chọn `IMMEDIATE` chỉ với giả định nó luôn nhanh hoặc bảo đảm durability tuyệt đối ngay khi setter trả về.
+`ON_SAVE` typically reduces the number of round-trips when a request modifies multiple attributes, because it can batch them into the final save. `IMMEDIATE` can persist data earlier, but increases the number of I/O operations. Do not choose `IMMEDIATE` merely assuming it is always faster or guarantees absolute durability the moment a setter returns.
 
-Hai chế độ không thay thế transaction hoặc optimistic locking. Nếu hai request cùng sửa một session, `IMMEDIATE` không tự ngăn lost update; nó chỉ thay đổi thời điểm ghi.
+Neither mode replaces transactions or optimistic locking. If two requests modify the same session concurrently, `IMMEDIATE` does not prevent lost updates on its own; it only changes when writes occur.
 
-## 8. Ví dụ: một request thay đổi nhiều attribute
+## 8. Example: a request that modifies multiple attributes
 
-Giả sử request cập nhật ngôn ngữ, theme và bước checkout:
+Suppose a request updates language, theme, and checkout step:
 
 ```java
 @PostMapping("/profile/preferences")
 void updatePreferences(HttpSession session) {
-    session.setAttribute("locale", "vi-VN");
+    session.setAttribute("locale", "en-US");
     session.setAttribute("theme", "dark");
     session.setAttribute("checkoutStep", 2);
 }
 ```
 
-Với `ON_SAVE`, repository có thể ghi các thay đổi tại thời điểm save cuối request. Với `IMMEDIATE`, các thao tác có thể phát sinh ghi sớm hơn và nhiều hơn. Chi phí thực tế phụ thuộc repository và cách Spring Session theo dõi attribute.
+With `ON_SAVE`, the repository can write the changes at the final save time of the request. With `IMMEDIATE`, the operations may trigger earlier and more frequent writes. Actual cost depends on the repository and how Spring Session tracks attributes.
 
-Nếu request có nhiều lần set cùng một attribute, tránh tạo và serialize object lớn nhiều lần không cần thiết. Gom logic cập nhật trong bộ nhớ rồi set giá trị cuối cùng khi phù hợp.
+If a request sets the same attribute multiple times, avoid unnecessarily creating and serializing large objects repeatedly. Consolidate the update logic in memory and set the final value when appropriate.
 
-## 9. Session load có thể xảy ra dù controller không gọi `getSession()` trực tiếp
+## 9. Session loading can happen even if the controller never calls `getSession()` directly
 
-Các thành phần khác có thể truy cập session:
+Other components may access the session:
 
-- Spring Security tải `SecurityContext` từ `HttpSessionSecurityContextRepository`.
-- CSRF token repository có thể dùng session.
-- Request cache lưu request ban đầu trước khi redirect login.
-- MVC interceptor hoặc framework integration đọc session.
-- Code tiện ích gọi `request.getSession()` trong filter hoặc view.
+- Spring Security loads `SecurityContext` from `HttpSessionSecurityContextRepository`.
+- The CSRF token repository may use the session.
+- Request cache saves the original request before redirecting to login.
+- MVC interceptors or framework integrations read the session.
+- Utility code calls `request.getSession()` in a filter or view.
 
-Vì vậy, endpoint trông như stateless có thể vẫn chạm session do filter chain. Nếu muốn endpoint thực sự stateless, cần cấu hình SecurityFilterChain và các thành phần liên quan theo stateless policy; chỉ tránh gọi `getSession()` trong controller là chưa đủ.
+Therefore, an endpoint that looks stateless may still touch the session because of the filter chain. If you want an endpoint to be truly stateless, configure `SecurityFilterChain` and related components with a stateless policy; simply avoiding `getSession()` in the controller is not enough.
 
-Khi điều tra, so sánh endpoint có/không có session cookie và theo dõi repository calls. Không suy luận từ code controller đơn lẻ.
+When investigating, compare the endpoint with and without a session cookie and trace repository calls. Do not infer behavior from controller code alone.
 
-## 10. Chi phí của session không thay đổi
+## 10. Overhead of an unchanged session
 
-Một request chỉ đọc session có thể không cần ghi toàn bộ attributes, nhưng repository vẫn có thể cập nhật last-access time hoặc expiration metadata. Điều này phụ thuộc repository và `FlushMode`.
+A request that only reads the session may not need to write all attributes, yet the repository may still update the last-access time or expiration metadata. This depends on the repository and `FlushMode`.
 
-Nếu session timeout được gia hạn theo hoạt động, một request đọc session vẫn có thể tạo thao tác ghi metadata/TTL. Vì thế, workload “chỉ đọc” ở tầng controller chưa chắc là read-only ở tầng repository.
+If the session timeout is extended on activity, a session-reading request can still generate a metadata/TTL write operation. Thus, a workload that is "read-only" at the controller layer is not necessarily read-only at the repository layer.
 
-Để đo chính xác:
+To measure accurately:
 
-- Theo dõi số lần `findById`, `save` và `deleteById`.
-- Đếm SQL/Redis command liên quan session.
-- Phân biệt ghi attribute với cập nhật metadata/expiration.
-- So sánh request không gửi cookie, request có cookie nhưng không truy cập session và request đọc attribute.
-- Kiểm tra semantics `lastAccessedTime` của repository đang dùng.
+- Track the counts of `findById`, `save`, and `deleteById`.
+- Count session-related SQL/Redis commands.
+- Distinguish attribute writes from metadata/expiration updates.
+- Compare requests with no cookie, requests with a cookie that do not access the session, and requests that read attributes.
+- Check the `lastAccessedTime` semantics of the repository in use.
 
-## 11. Instrument repository bằng Micrometer
+## 11. Instrumenting the repository with Micrometer
 
-Micrometer `Timer` có thể đo thời gian gọi repository. Một decorator minh họa:
+A Micrometer `Timer` can measure repository call duration. An illustrative decorator:
 
 ```java
 import io.micrometer.core.instrument.MeterRegistry;
@@ -255,15 +255,15 @@ class TimedSessionRepository<S extends Session>
 }
 ```
 
-Đây là decorator minh họa cho `SessionRepository` đồng bộ. Cách đăng ký wrapper phụ thuộc auto-configuration và repository bean của ứng dụng; tránh tạo vòng lặp khi delegate vô tình trỏ lại chính decorator. Với repository reactive, dùng `Mono`/`Flux` instrumentation và đo thời gian từ subscription đến terminal signal, không đo lúc tạo publisher.
+This is an illustrative decorator for a synchronous `SessionRepository`. How you register the wrapper depends on your application's auto-configuration and repository beans; avoid creating a cycle where the delegate accidentally points back to the decorator itself. For reactive repositories, use `Mono`/`Flux` instrumentation and measure from subscription to terminal signal, not at publisher creation time.
 
-Timer trên đo thời gian lời gọi repository từ ứng dụng, có thể bao gồm client wait, network và xử lý repository. Nó không tự tách thời gian serialize khỏi thời gian store. Muốn phân tách sâu hơn, cần instrumentation tại client/driver hoặc trace span riêng.
+The timer above measures repository call duration from the application side, which may include client wait, network, and repository processing. It does not automatically separate serialization time from store time. To break it down further, instrument at the client/driver level or add dedicated trace spans.
 
-Không thêm `sessionId`, username, email hoặc tenant ID làm metric tag. Các giá trị đó tạo cardinality cao và có thể tiết lộ dữ liệu nhạy cảm. Tag chỉ nên là tập hữu hạn như operation, store type và outcome.
+Do not add `sessionId`, username, email, or tenant ID as metric tags. Those values create high cardinality and can expose sensitive data. Tags should only be a bounded set such as operation, store type, and outcome.
 
-## 12. Đo latency bằng distributed tracing
+## 12. Measuring latency with distributed tracing
 
-Một trace HTTP có thể có các span hoặc event sau:
+An HTTP trace might include the following spans or events:
 
 ```text
 HTTP GET /profile
@@ -278,226 +278,226 @@ HTTP GET /profile
        └─ redis command / JDBC update
 ```
 
-Tên span chỉ là gợi ý. Spring Boot/Micrometer Observation có thể cung cấp instrumentation cho một số thành phần, nhưng không nên giả định mọi phiên bản Spring Session đều tự tạo span riêng cho load/save. Có thể bổ sung Observation/Timer quanh repository hoặc client nếu cần.
+Span names are just suggestions. Spring Boot/Micrometer Observation may provide instrumentation for some components, but do not assume every version of Spring Session automatically creates separate spans for load/save. You can add Observation/Timer wrappers around the repository or client if needed.
 
-Trace nên giúp trả lời:
+Traces should help answer:
 
-- Session load bắt đầu và kết thúc ở đâu?
-- Thời gian chờ connection chiếm bao nhiêu?
-- Redis/JDBC command mất bao lâu?
-- Deserialize/serialize có chiếm CPU đáng kể không?
-- Save có nằm trên critical path trước response commit không?
-- Request nào không truy cập session nhưng vẫn bị filter/security chain tạo session?
+- Where does session load start and end?
+- How much time is spent waiting for a connection?
+- How long do Redis/JDBC commands take?
+- Does deserialization/serialization consume significant CPU?
+- Is save on the critical path before response commit?
+- Which requests do not access the session yet still have a session created by the filter/security chain?
 
-Sampling cần phù hợp với lưu lượng và chi phí telemetry. Không đưa cookie, session ID hoặc serialized session vào span attribute. Nếu cần liên kết log, dùng trace ID hoặc correlation ID.
+Sampling must match traffic volume and telemetry cost. Do not put cookies, session IDs, or serialized session data in span attributes. If you need log correlation, use a trace ID or correlation ID.
 
-## 13. Các metric nên theo dõi
+## 13. Metrics to monitor
 
-### Tầng HTTP
+### HTTP layer
 
-- Request rate và response status.
-- p50, p95, p99 latency theo endpoint hoặc nhóm endpoint.
-- Số request timeout và lỗi 5xx.
-- Thread pool queue và request concurrency.
+- Request rate and response status.
+- p50, p95, p99 latency by endpoint or endpoint group.
+- Request timeouts and 5xx errors.
+- Thread pool queue and request concurrency.
 
-### Tầng Spring Session
+### Spring Session layer
 
-- Số lần load/save/delete trên mỗi request.
-- Latency của `findById`, `save` và `deleteById`.
-- Tỷ lệ session not-found, expired và repository error.
-- Kích thước session, số attribute và số byte serialize/ghi nếu đo được.
-- Số lần serialize/deserialize lỗi.
-- Tỷ lệ request tạo session mới.
+- Load/save/delete counts per request.
+- Latency of `findById`, `save`, and `deleteById`.
+- Rate of session not-found, expired, and repository errors.
+- Session size, attribute count, and serialized/written bytes if measurable.
+- Serialization/deserialization error counts.
+- Rate of requests creating new sessions.
 
-### Tầng Redis
+### Redis layer
 
-- Command latency và command rate.
+- Command latency and command rate.
 - CPU, memory, network throughput.
-- Connected clients, blocked clients và pool/client saturation.
-- Eviction, expired keys và replication lag nếu có.
-- Latency theo command liên quan session.
+- Connected clients, blocked clients, and pool/client saturation.
+- Evictions, expired keys, and replication lag if applicable.
+- Latency per session-related command.
 
-### Tầng JDBC/database
+### JDBC/database layer
 
-- Hikari active, idle, pending và acquisition time.
-- Query latency, rows read/written và top SQL.
-- Lock wait, deadlock và transaction duration.
-- Connection timeout, database CPU và I/O.
-- Cleanup duration và số session/attribute được xóa.
+- Hikari active, idle, pending, and acquisition time.
+- Query latency, rows read/written, and top SQL.
+- Lock waits, deadlocks, and transaction duration.
+- Connection timeouts, database CPU, and I/O.
+- Cleanup duration and number of sessions/attributes deleted.
 
-Đo metric theo node và tổng hợp toàn cụm. Một node có thể chậm do pool riêng bị cạn dù database tổng thể chưa đạt giới hạn; ngược lại mọi node có thể cùng chậm do store quá tải.
+Measure metrics per node as well as cluster-wide. A single node can slow down due to its own pool exhaustion even when the overall database has not hit its limit; conversely, all nodes may slow down together due to an overloaded store.
 
-## 14. Percentile quan trọng hơn chỉ nhìn trung bình
+## 14. Percentiles matter more than looking only at averages
 
-Session load trung bình 3 ms không có nghĩa mọi request đều nhanh. Một số request có session lớn hoặc store chậm có thể mất 100 ms và làm p99 tăng.
+An average session load of 3 ms does not mean every request is fast. Some requests with large sessions or a slow store may take 100 ms and push p99 up.
 
-| Chỉ số | Cách đọc |
+| Metric | How to read it |
 |---|---|
-| p50 | Request điển hình ở giữa phân bố |
-| p95 | 5% request chậm hơn ngưỡng này |
-| p99 | 1% request chậm hơn ngưỡng này; hữu ích cho tail latency |
-| max | Giá trị lớn nhất quan sát được, nhạy với outlier |
-| mean | Trung bình; có thể che khuất tail latency |
+| p50 | Typical request at the midpoint of the distribution |
+| p95 | 5% of requests are slower than this threshold |
+| p99 | 1% of requests are slower than this threshold; useful for tail latency |
+| max | Highest observed value, sensitive to outliers |
+| mean | Average; can hide tail latency |
 
-Không cộng p95 của session load với p95 của session save rồi gọi đó là p95 request; percentile của tổng không bằng tổng percentile thành phần. Dùng trace hoặc histogram cùng request correlation để hiểu phân bố tổng thể.
+Do not add p95 of session load to p95 of session save and call that the request p95; the percentile of a sum does not equal the sum of component percentiles. Use traces or histograms with request correlation to understand the overall distribution.
 
-## 15. Tính phần chi phí session trong request
+## 15. Calculating the session share of request overhead
 
-Trong workload đồng bộ, có thể ước lượng phần thời gian session bằng:
+In a synchronous workload, you can estimate the session time ratio as:
 
 \[
 R_{session} = \frac{T_{load} + T_{save}}{T_{request}} \times 100\%
 \]
 
-Ví dụ một endpoint có thời gian trung vị 50 ms, trong đó load 4 ms và save 6 ms. Phần session chiếm khoảng 20% ở median theo các số đo này. Nếu endpoint khác mất 500 ms do gọi dịch vụ ngoài, cùng 10 ms session chỉ chiếm 2%.
+For example, an endpoint has a median duration of 50 ms, of which load is 4 ms and save is 6 ms. The session portion accounts for roughly 20% at the median according to these measurements. If another endpoint takes 500 ms due to an external service call, the same 10 ms of session time accounts for only 2%.
 
-Chỉ so sánh các phép đo cùng request population và cùng percentile. Không lấy median session time chia cho p99 request time. Nếu span chồng lấp hoặc session save chạy trong async task, cần xác định critical path thay vì cộng thời lượng một cách máy móc.
+Only compare measurements from the same request population and the same percentile. Do not divide median session time by p99 request time. If spans overlap or session save runs in an async task, determine the critical path instead of mechanically adding durations.
 
-## 16. Tối ưu kích thước session
+## 16. Optimizing session size
 
-Session nhỏ thường giúp giảm cả load và save. Một số cách:
+Smaller sessions typically reduce both load and save overhead. Some techniques:
 
-- Lưu ID thay vì toàn bộ entity hoặc object graph.
-- Lưu dữ liệu UI ngắn hạn, không lưu kết quả truy vấn lớn có thể tải lại.
-- Dọn attribute không còn cần sau khi hoàn tất luồng.
-- Dùng DTO nhỏ và cấu trúc dễ serialize.
-- Tránh collection không giới hạn như lịch sử thao tác hoặc danh sách sản phẩm lớn.
-- Đặt giới hạn số lượng phần tử cho cart/recent items và chỉ lưu thông tin cần thiết.
-- Không lưu stream, file, socket, connection hoặc object gắn với request.
+- Store IDs instead of full entities or object graphs.
+- Store short-lived UI data, not large query results that can be reloaded.
+- Clean up attributes that are no longer needed once a flow completes.
+- Use small DTOs and structures that serialize efficiently.
+- Avoid unbounded collections such as action histories or large product lists.
+- Cap the number of items for carts/recent items and store only essential fields.
+- Never store streams, files, sockets, connections, or request-bound objects.
 
-Đo kích thước session thực tế theo phân bố, không chỉ xem một session mẫu. Theo dõi p50/p95/p99 bytes và số attribute để phát hiện một số session bất thường lớn.
+Measure actual session sizes across the distribution, not just a single sample session. Track p50/p95/p99 bytes and attribute counts to detect abnormally large sessions.
 
-## 17. Giảm số lần truy cập session
+## 17. Reducing the number of session accesses
 
-Không gọi `request.getSession()` hoặc `request.getSession(true)` một cách vô thức trong mọi filter/controller. Nếu chỉ cần đọc, dùng `getSession(false)` để tránh tạo session mới khi chưa có. Không tạo session cho endpoint stateless như health check hoặc webhook nếu không cần.
+Do not blindly call `request.getSession()` or `request.getSession(true)` in every filter/controller. If you only need to read, use `getSession(false)` to avoid creating a new session when none exists. Do not create sessions for stateless endpoints like health checks or webhooks unless required.
 
-Kiểm tra các thành phần tự động truy cập session:
+Check components that automatically access the session:
 
 - Spring Security context persistence.
 - CSRF token repository.
 - Request cache.
-- Flash attributes và MVC redirect flow.
-- Custom interceptor/filter.
-- Template/view helper.
+- Flash attributes and MVC redirect flows.
+- Custom interceptors/filters.
+- Template/view helpers.
 
-Nếu endpoint không cần session, cấu hình SecurityFilterChain stateless phù hợp và bảo đảm các thành phần khác không tạo session ngoài ý muốn. Đừng đổi toàn ứng dụng sang stateless chỉ để giảm một query nếu các luồng form login cần session.
+If an endpoint does not need a session, configure an appropriate stateless `SecurityFilterChain` and ensure other components do not inadvertently create sessions. Do not switch the entire application to stateless just to save one query if form login flows require sessions.
 
-## 18. Tối ưu truy cập Redis
+## 18. Optimizing Redis access
 
-Với Redis:
+For Redis:
 
-- Đặt Redis gần application region/zone để giảm network RTT.
-- Dùng connection pool/client phù hợp với concurrency và client implementation.
-- Theo dõi command latency, network và payload size.
-- Tránh session payload lớn khiến command transfer và serialization tốn thời gian.
-- Chọn serializer hiệu quả nhưng vẫn an toàn và tương thích version.
-- Không dùng Redis scan toàn bộ key session trên request path.
-- Kiểm tra eviction policy và memory headroom để tránh mất session ngoài dự kiến.
-- Theo dõi replication lag nếu đọc từ replica; session cần read-after-write consistency phù hợp.
+- Place Redis close to the application region/zone to reduce network RTT.
+- Use a connection pool/client suited to your concurrency and client implementation.
+- Monitor command latency, network, and payload size.
+- Avoid large session payloads that make command transfer and serialization expensive.
+- Choose a serializer that is efficient yet safe and version-compatible.
+- Do not scan all session keys in Redis on the request path.
+- Check eviction policy and memory headroom to avoid unexpected session loss.
+- Monitor replication lag if reading from replicas; sessions need appropriate read-after-write consistency.
 
-Không gộp nhiều thao tác thành script tùy chỉnh nếu chưa hiểu semantics expiration, index và concurrency của repository. Một tối ưu command có thể phá vỡ TTL hoặc principal index nếu bỏ qua thao tác phụ.
+Do not combine multiple operations into custom scripts without understanding repository expiration, index, and concurrency semantics. A command optimization can break TTL or the principal index if it skips secondary operations.
 
-## 19. Tối ưu truy cập JDBC
+## 19. Optimizing JDBC access
 
-Với JDBC:
+For JDBC:
 
-- Dùng database dialect/schema đúng và tạo index theo query repository.
-- Theo dõi Hikari acquisition time và connection usage duration.
-- Giữ transaction ngắn, không giữ connection trong khi gọi dịch vụ ngoài.
-- Kiểm tra execution plan cho query theo session ID, expiry và principal.
-- Theo dõi lock wait, deadlock và cleanup query.
-- Tính tổng `maximumPoolSize` của tất cả node, không chỉ một JVM.
-- Dùng batch/cleanup có giới hạn nếu implementation hỗ trợ và phù hợp.
-- Tránh lưu session attribute quá lớn khiến serialization và SQL payload tăng.
+- Use the right database dialect/schema and create indexes matching repository queries.
+- Monitor Hikari acquisition time and connection usage duration.
+- Keep transactions short; do not hold a connection while calling external services.
+- Check execution plans for queries by session ID, expiry, and principal.
+- Monitor lock waits, deadlocks, and cleanup queries.
+- Sum `maximumPoolSize` across all nodes, not just one JVM.
+- Use bounded/batched cleanup if the implementation supports it and it fits your workload.
+- Avoid storing oversized session attributes that bloat serialization and SQL payloads.
 
-Không tăng pool vô hạn khi acquisition time cao. Nếu database CPU/lock đã quá tải, thêm connection có thể làm throughput giảm. Tìm query chậm và transaction dài trước khi thay pool size.
+Do not increase pool size indefinitely when acquisition time is high. If database CPU or locks are already saturated, adding connections can reduce throughput. Find slow queries and long transactions before changing pool size.
 
-## 20. Đo hiệu năng bằng workload đại diện
+## 20. Benchmarking performance with a representative workload
 
-Benchmark nên có nhiều nhóm request:
+Benchmarks should cover multiple request groups:
 
-1. Không gửi session cookie và không tạo session.
-2. Có cookie nhưng endpoint không đọc attribute.
-3. Đọc một attribute nhỏ.
-4. Đọc session có nhiều attribute.
-5. Thay đổi một attribute nhỏ.
-6. Thay đổi nhiều attribute trong một request.
-7. Session có payload lớn.
-8. Logout/invalidate và delete.
-9. Request đồng thời dùng cùng session ID.
-10. Nhiều node cùng truy cập store.
+1. No session cookie sent and no session created.
+2. Cookie present, but endpoint reads no attributes.
+3. Reading one small attribute.
+4. Reading a session with many attributes.
+5. Modifying one small attribute.
+6. Modifying multiple attributes in one request.
+7. Session with a large payload.
+8. Logout/invalidate and delete.
+9. Concurrent requests sharing the same session ID.
+10. Multiple nodes accessing the store concurrently.
 
-Với từng nhóm, đo request rate, p50/p95/p99, CPU, allocation/GC, số repository operations, command/SQL rate và store latency. Thực hiện warm-up, chạy đủ lâu để ổn định và giữ cố định dataset/cấu hình khi so sánh.
+For each group, measure request rate, p50/p95/p99, CPU, allocation/GC, repository operation counts, command/SQL rate, and store latency. Warm up properly, run long enough to stabilize, and keep the dataset/configuration constant when comparing.
 
-Đừng chỉ benchmark một request tuần tự. Spring Session thường được dùng dưới tải đồng thời; connection pool, lock, network queue và contention chỉ hiện rõ khi concurrency tăng.
+Do not benchmark only sequential single requests. Spring Session is normally used under concurrent load; connection pools, locks, network queues, and contention only become visible as concurrency rises.
 
-## 21. Ví dụ kế hoạch so sánh `SaveMode` và `FlushMode`
+## 21. Example plan for comparing `SaveMode` and `FlushMode`
 
-Có thể chạy cùng workload với một số cấu hình:
+You can run the same workload across several configurations:
 
-| Thử nghiệm | SaveMode | FlushMode | Câu hỏi |
+| Experiment | SaveMode | FlushMode | Question |
 |---|---|---|---|
-| A | `ON_SET_ATTRIBUTE` | `ON_SAVE` | Baseline khi code set attribute rõ ràng |
-| B | `ON_GET_ATTRIBUTE` | `ON_SAVE` | Chi phí khi attribute được đọc nhiều |
-| C | `ALWAYS` | `ON_SAVE` | Write amplification khi ghi mọi attribute |
-| D | `ON_SET_ATTRIBUTE` | `IMMEDIATE` | Tác động của flush sớm và số round-trip |
+| A | `ON_SET_ATTRIBUTE` | `ON_SAVE` | Baseline when code sets attributes explicitly |
+| B | `ON_GET_ATTRIBUTE` | `ON_SAVE` | Cost when attributes are frequently read |
+| C | `ALWAYS` | `ON_SAVE` | Write amplification when writing every attribute |
+| D | `ON_SET_ATTRIBUTE` | `IMMEDIATE` | Impact of early flush and round-trip count |
 
-Giữ nguyên kích thước session, số attribute, request mix, node count và store version. So sánh:
+Keep session size, attribute count, request mix, node count, and store version identical. Compare:
 
 - Session save latency.
 - Repository operations/request.
-- Redis command hoặc SQL statement/request.
+- Redis commands or SQL statements/request.
 - Serialized bytes/request.
 - HTTP p95/p99.
-- CPU và allocation rate.
-- Store CPU/IO và connection pool wait.
+- CPU and allocation rate.
+- Store CPU/IO and connection pool wait.
 
-Không chọn cấu hình chỉ dựa vào benchmark micro của một method. Cần xác nhận endpoint thật và semantics khi lỗi hoặc request đồng thời.
+Do not choose a configuration based solely on a microbenchmark of a single method. Validate real endpoints and semantics under errors or concurrent requests.
 
-## 22. Kiểm thử và giám sát regression
+## 22. Regression testing and monitoring
 
-Khi thay đổi serializer, session model, repository hoặc timeout, cần so sánh với baseline trước thay đổi. Đặt ngưỡng cảnh báo cho p95/p99 session load/save và request latency, nhưng tránh alert theo một mẫu ngắn hoặc một outlier.
+When changing serializers, session models, repositories, or timeouts, compare against the pre-change baseline. Set alert thresholds on p95/p99 session load/save and request latency, but avoid alerting on a short sample or a single outlier.
 
-Một quy trình regression:
+A regression workflow:
 
-1. Chạy integration test Redis/JDBC để xác nhận chức năng.
-2. Chạy benchmark workload đại diện với cấu hình baseline.
-3. Thay đổi một yếu tố tại một thời điểm.
-4. Đo lại cùng môi trường và dataset.
-5. So sánh latency, throughput, bytes, CPU, GC và store load.
-6. Chạy kiểm thử đồng thời và multi-node để bảo đảm tối ưu không làm mất cập nhật.
-7. Triển khai canary và theo dõi production metrics trước rollout toàn bộ.
+1. Run Redis/JDBC integration tests to confirm functionality.
+2. Run a representative workload benchmark with the baseline configuration.
+3. Change one factor at a time.
+4. Re-measure in the same environment and with the same dataset.
+5. Compare latency, throughput, bytes, CPU, GC, and store load.
+6. Run concurrency and multi-node tests to ensure optimizations do not drop updates.
+7. Deploy a canary and monitor production metrics before full rollout.
 
-Không giảm timeout hoặc bỏ ghi session chỉ để cải thiện latency nếu điều đó làm sai semantics đăng nhập hoặc mất trạng thái nghiệp vụ.
+Do not lower timeouts or skip saving sessions just to improve latency if doing so breaks login semantics or loses business state.
 
-## 23. Các lỗi thường gặp
+## 23. Common issues
 
-| Hiện tượng | Nguyên nhân có thể | Hướng điều tra |
+| Symptom | Possible cause | Investigation direction |
 |---|---|---|
-| Endpoint đơn giản vẫn chậm khi có cookie | Security/CSRF/request cache tải session | So sánh request có và không có cookie; trace filter chain |
-| Load nhanh nhưng save chậm | Serialize lớn, dirty tracking rộng hoặc store write chậm | Đo save riêng, bytes và command/SQL |
-| Save latency tăng khi số attribute tăng | `ALWAYS`/`ON_GET_ATTRIBUTE` hoặc session payload lớn | Đo attribute dirty và kích thước session |
-| p99 cao nhưng median ổn | Store queue, pool wait, lock hoặc session outlier lớn | Phân tích percentile và trace chậm |
-| Redis CPU thấp nhưng session latency cao | Network RTT, client pool hoặc payload transfer | Đo client wait và network RTT |
-| JDBC pool pending tăng | Query chậm, connection giữ lâu hoặc pool quá nhỏ | Xem Hikari metrics, query plan và transaction |
-| Request đọc session vẫn ghi store | Last-access/expiration metadata được cập nhật | Đếm SQL/Redis command thực tế |
-| Tối ưu `IMMEDIATE` làm request chậm hơn | Nhiều lần ghi trong một request | So sánh command count với `ON_SAVE` |
-| Tăng pool nhưng latency xấu hơn | Database quá tải hoặc lock contention | Kiểm tra DB CPU, lock và active query |
-| Session mất sau tối ưu SaveMode | Mutable object không được đánh dấu dirty | Gọi lại `setAttribute` hoặc chọn mode phù hợp |
+| Simple endpoint is still slow when a cookie is present | Security/CSRF/request cache loads session | Compare requests with and without cookie; trace filter chain |
+| Load is fast but save is slow | Large serialization, broad dirty tracking, or slow store writes | Measure save separately, bytes, and commands/SQL |
+| Save latency grows as attribute count grows | `ALWAYS`/`ON_GET_ATTRIBUTE` or large session payload | Measure dirty attributes and session size |
+| High p99 while median is stable | Store queue, pool wait, locks, or large outlier sessions | Analyze percentiles and slow traces |
+| Redis CPU is low but session latency is high | Network RTT, client pool, or payload transfer | Measure client wait and network RTT |
+| JDBC pool pending count rises | Slow queries, connections held too long, or pool too small | Check Hikari metrics, query plans, and transactions |
+| Session-reading requests still write to the store | Last-access/expiration metadata is updated | Count actual SQL/Redis commands |
+| Switching to `IMMEDIATE` makes requests slower | Multiple writes within a single request | Compare command count with `ON_SAVE` |
+| Increasing pool size worsens latency | Database overloaded or lock contention | Check DB CPU, locks, and active queries |
+| Session state lost after `SaveMode` optimization | Mutable object not marked dirty | Call `setAttribute` again or choose an appropriate mode |
 
-## 24. Checklist hiệu năng
+## 24. Performance checklist
 
-- Đo riêng latency `findById`, `save`, `deleteById`.
-- Đo cả HTTP p50/p95/p99 và phần session trên critical path.
-- Theo dõi số lần repository operation trên mỗi request.
-- Đo kích thước session, số attribute và bytes serialize.
-- Xác định filter/security component nào truy cập session.
-- Chọn `SaveMode` phù hợp với cách code thay đổi attribute.
-- Chọn `FlushMode` theo yêu cầu latency và số lần I/O.
-- Với Redis, đo command latency, network, client saturation và memory.
-- Với JDBC, đo pool wait, query plan, lock và transaction duration.
-- Không dùng session ID hoặc principal làm metric label.
-- Benchmark với session size, request mix, concurrency và số node gần production.
-- Kiểm thử regression chức năng và race condition sau mỗi tối ưu.
+- Measure `findById`, `save`, and `deleteById` latencies separately.
+- Measure both HTTP p50/p95/p99 and the session portion on the critical path.
+- Track the number of repository operations per request.
+- Measure session size, attribute count, and serialized bytes.
+- Identify which filter/security components access the session.
+- Choose a `SaveMode` matching how your code mutates attributes.
+- Choose a `FlushMode` based on latency requirements and I/O count.
+- For Redis, measure command latency, network, client saturation, and memory.
+- For JDBC, measure pool wait, query plans, locks, and transaction duration.
+- Never use session ID or principal as a metric label.
+- Benchmark with session sizes, request mix, concurrency, and node counts close to production.
+- Run functional regression and race condition tests after every optimization.
 
-Độ trễ session là tổng của tải dữ liệu, deserialize, xử lý thay đổi, serialize và ghi repository, cộng với thời gian chờ tài nguyên ở Redis/JDBC. `SaveMode` ảnh hưởng lượng dữ liệu cần ghi; `FlushMode` ảnh hưởng thời điểm và số lần ghi. Đo riêng load/save bằng metric và trace, kết hợp percentile HTTP, kích thước session và chỉ số store, sẽ cho biết chi phí thực sự nằm ở đâu. Tối ưu hiệu quả thường bắt đầu bằng session nhỏ, ít truy cập không cần thiết, dirty tracking đúng và connection/query được cấu hình theo workload; mọi thay đổi cần được benchmark và kiểm tra lại tính đúng đắn khi nhiều request cùng hoạt động.
+Session latency is the sum of loading data, deserializing, processing changes, serializing, and writing to the repository, plus resource wait time in Redis/JDBC. `SaveMode` affects how much data is written; `FlushMode` affects when and how often writes occur. Measuring load/save separately via metrics and traces, combined with HTTP percentiles, session size, and store metrics, reveals where the real cost lies. Effective optimization usually starts with small sessions, avoiding unnecessary accesses, proper dirty tracking, and tuning connections/queries for the workload; every change should be benchmarked and re-verified for correctness under concurrent requests.

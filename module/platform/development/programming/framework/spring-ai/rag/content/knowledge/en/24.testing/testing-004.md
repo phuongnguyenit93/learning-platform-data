@@ -1,46 +1,46 @@
-# Kiểm thử retriever giả lập với tập Document xác định
+# Testing Mocked Retrievers with Deterministic Document Sets
 
-Retriever là thành phần biến câu hỏi thành danh sách tài liệu có thể dùng làm bằng chứng cho câu trả lời RAG. Nếu mỗi lần kiểm thử đều gọi vector database thật, kết quả có thể thay đổi theo dữ liệu index, embedding provider, cấu hình metric, độ trễ hoặc trạng thái môi trường. Điều đó làm unit test khó lặp lại và khó xác định nguyên nhân khi thất bại.
+A retriever is the component that turns a question into a list of documents usable as evidence for a RAG answer. If every test calls a real vector database, results can shift due to indexed data, embedding provider changes, metric configuration, latency, or environment state. That makes unit tests hard to reproduce and hard to diagnose when they fail.
 
-Một cách kiểm thử ổn định là tạo trước một tập `Document` xác định rồi dùng mock hoặc fake để trả đúng tập đó theo từng kịch bản. Test có thể xác nhận ứng dụng gọi retriever với truy vấn phù hợp, xử lý đúng danh sách kết quả, giữ metadata và không đưa tài liệu ngoài phạm vi vào context. Với Spring AI, có thể mock `VectorStore` để kiểm tra `VectorStoreDocumentRetriever`, hoặc mock `DocumentRetriever` để tập trung kiểm thử service phía trên.
+A reliable testing approach is to predefine a deterministic set of `Document` objects and use a mock or fake to return that exact set per scenario. Tests can verify that the application calls the retriever with the proper query, handles the result list correctly, preserves metadata, and excludes out-of-scope documents from context. With Spring AI, you can mock `VectorStore` to test `VectorStoreDocumentRetriever`, or mock `DocumentRetriever` to focus on testing the service layer above it.
 
-Test giả lập kiểm tra hợp đồng và luồng xử lý của ứng dụng. Nó không chứng minh embedding, similarity metric hay thuật toán tìm kiếm của backend vector hoạt động đúng. Những hành vi đó cần integration test riêng với vector store thật và dữ liệu kiểm thử được kiểm soát.
+Mocked tests verify the application's contract and processing flow. They do not prove that embeddings, similarity metrics, or the vector backend's search algorithm work properly. Those behaviors require separate integration tests with a real vector store and controlled test data.
 
-## Phạm vi cần kiểm thử
+## Scope of Testing
 
-Trong Spring AI RAG, luồng retrieval thường có các bước:
+In Spring AI RAG, the retrieval flow typically includes these steps:
 
-1. Nhận câu hỏi hoặc `Query` từ tầng ứng dụng.
-2. Chuyển truy vấn thành yêu cầu tìm kiếm cho `VectorStore`.
-3. Áp dụng `topK`, similarity threshold và metadata filter.
-4. Nhận danh sách `Document`.
-5. Kiểm tra kết quả, metadata và quyền truy cập.
-6. Chuyển tài liệu hợp lệ sang bước dựng context hoặc post-processing.
+1. Receive a question or `Query` from the application layer.
+2. Convert the query into a search request for `VectorStore`.
+3. Apply `topK`, similarity threshold, and metadata filters.
+4. Receive a list of `Document` objects.
+5. Validate results, metadata, and access permissions.
+6. Pass valid documents to context construction or post-processing.
 
-Nên chia test theo trách nhiệm:
+Split tests by responsibility:
 
-| Loại test | Thành phần được kiểm tra | Có cần vector database thật? |
+| Test type | Component under test | Requires a real vector database? |
 |---|---|---|
-| Unit test `VectorStoreDocumentRetriever` | Cách retriever tạo search request và chuyển kết quả từ `VectorStore` | Không; mock `VectorStore` |
-| Unit test service dùng retriever | Cách ứng dụng xử lý danh sách `Document`, rỗng, trùng, metadata và context | Không; mock `DocumentRetriever` hoặc dùng fake |
-| Integration test adapter | Cách adapter gọi backend, lưu vector, filter metadata và trả kết quả | Có |
-| Evaluation test | Chất lượng retrieval trên tập query/document có nhãn | Thường cần index thử nghiệm cố định |
+| `VectorStoreDocumentRetriever` unit test | How the retriever builds search requests and forwards results from `VectorStore` | No; mock `VectorStore` |
+| Service unit test using retriever | How the application handles `Document` lists, empty results, duplicates, metadata, and context | No; mock `DocumentRetriever` or use a fake |
+| Adapter integration test | How the adapter calls the backend, stores vectors, filters metadata, and returns results | Yes |
+| Evaluation test | Retrieval quality on a labeled query/document dataset | Usually requires a fixed test index |
 
-Không nên dùng một test duy nhất để kết luận toàn bộ pipeline RAG hoạt động đúng. Mock ở ranh giới phù hợp giúp xác định lỗi thuộc tầng nào.
+Do not rely on a single test to conclude that the entire RAG pipeline works correctly. Mocking at the right boundaries makes it clear which layer owns a failure.
 
-## Tạo tập Document fixture xác định
+## Create a Deterministic Document Fixture Set
 
-Fixture là dữ liệu kiểm thử được tạo trực tiếp trong mã nguồn hoặc tệp test resource. Một fixture tốt có ID ổn định, nội dung dễ nhận biết và metadata đủ để kiểm tra kết quả.
+A fixture is test data defined directly in source code or test resource files. A good fixture has stable IDs, recognizable content, and sufficient metadata to assert outcomes.
 
-Ví dụ ba tài liệu:
+Example with three documents:
 
-| ID | Nội dung | Metadata đáng chú ý |
+| ID | Content | Notable metadata |
 |---|---|---|
-| `chunk-mfa-01` | Tài khoản quản trị phải bật MFA trước khi truy cập production. | `sourceId=policy-access-v3`, `section=4.2`, `tenantId=tenant-a` |
-| `chunk-mfa-02` | Tài khoản dịch vụ có thể được miễn MFA nếu đáp ứng điều kiện phê duyệt. | `sourceId=policy-access-v3`, `section=4.3`, `tenantId=tenant-a` |
-| `chunk-audit-01` | Nhóm kiểm toán kiểm tra tỷ lệ tài khoản quản trị đã bật MFA mỗi tháng. | `sourceId=audit-procedure-v2`, `section=7.1`, `tenantId=tenant-a` |
+| `chunk-mfa-01` | Administrator accounts must enable MFA before accessing production. | `sourceId=policy-access-v3`, `section=4.2`, `tenantId=tenant-a` |
+| `chunk-mfa-02` | Service accounts may be exempted from MFA if approval requirements are met. | `sourceId=policy-access-v3`, `section=4.3`, `tenantId=tenant-a` |
+| `chunk-audit-01` | The audit team checks the percentage of administrator accounts with MFA enabled each month. | `sourceId=audit-procedure-v2`, `section=7.1`, `tenantId=tenant-a` |
 
-Dùng constructor `Document` với ID, text và metadata giúp test không phụ thuộc vào ID tự sinh:
+Using the `Document` constructor with an explicit ID, text, and metadata keeps tests independent of auto-generated IDs:
 
 ~~~java
 import java.util.List;
@@ -56,51 +56,51 @@ final class RetrievalFixtures {
         return List.of(
                 new Document(
                         "chunk-mfa-01",
-                        "Tài khoản quản trị phải bật MFA trước khi truy cập production.",
+                        "Administrator accounts must enable MFA before accessing production.",
                         Map.of(
                                 "sourceId", "policy-access-v3",
                                 "section", "4.2",
                                 "tenantId", "tenant-a",
-                                "language", "vi")),
+                                "language", "en")),
                 new Document(
                         "chunk-mfa-02",
-                        "Tài khoản dịch vụ có thể được miễn MFA nếu đáp ứng điều kiện phê duyệt.",
+                        "Service accounts may be exempted from MFA if approval requirements are met.",
                         Map.of(
                                 "sourceId", "policy-access-v3",
                                 "section", "4.3",
                                 "tenantId", "tenant-a",
-                                "language", "vi")),
+                                "language", "en")),
                 new Document(
                         "chunk-audit-01",
-                        "Nhóm kiểm toán kiểm tra tỷ lệ tài khoản quản trị đã bật MFA mỗi tháng.",
+                        "The audit team checks the percentage of administrator accounts with MFA enabled each month.",
                         Map.of(
                                 "sourceId", "audit-procedure-v2",
                                 "section", "7.1",
                                 "tenantId", "tenant-a",
-                                "language", "vi"))
+                                "language", "en"))
         );
     }
 }
 ~~~
 
-Fixture nên đủ nhỏ để người đọc hiểu ngay mỗi tài liệu đại diện cho điều gì. Tránh dùng dữ liệu ngẫu nhiên hoặc gọi LLM để tạo nội dung trong lúc test, vì kết quả sẽ khó tái lập. Với các trường hợp đặc biệt, tạo fixture riêng thay vì sửa chung dữ liệu của nhiều test.
+Fixtures should be small enough that readers immediately grasp what each document represents. Avoid random data or calling an LLM to generate content during tests, as results become hard to reproduce. For special cases, create dedicated fixtures rather than modifying shared data across many tests.
 
-### Những thuộc tính cần cố định
+### Properties to Fix
 
-- ID của từng `Document`.
-- Text và ngôn ngữ.
-- `sourceId`, phiên bản, section/page hoặc citation anchor.
-- Tenant và metadata phân quyền cần kiểm tra.
-- Thứ tự danh sách kết quả khi thứ tự là một phần hợp đồng.
-- Trường hợp danh sách rỗng, thiếu metadata hoặc dữ liệu bất thường.
+- The ID of each `Document`.
+- Text and language.
+- `sourceId`, version, section/page, or citation anchor.
+- Tenant and authorization metadata under test.
+- Result list order when ordering is part of the contract.
+- Edge cases such as empty lists, missing metadata, or malformed data.
 
-Không cần thêm vector embedding giả vào metadata nếu test chỉ kiểm tra việc truyền `Document`. Nếu đang kiểm thử thuật toán similarity do ứng dụng tự viết, hãy tạo vector số cố định và kiểm thử riêng.
+There is no need to add fake vector embeddings to metadata if the test only checks `Document` propagation. If you are testing a custom similarity algorithm, create fixed numeric vectors and test it separately.
 
-## Mock VectorStore để kiểm thử VectorStoreDocumentRetriever
+## Mock VectorStore to Test VectorStoreDocumentRetriever
 
-Spring AI cung cấp `VectorStoreDocumentRetriever` để dùng `VectorStore` làm nguồn lấy `Document`. Có thể mock `VectorStore.similaritySearch(SearchRequest)` bằng Mockito để trả một danh sách fixture đã xác định.
+Spring AI provides `VectorStoreDocumentRetriever` to use `VectorStore` as a source of `Document` objects. You can mock `VectorStore.similaritySearch(SearchRequest)` with Mockito to return a deterministic fixture list.
 
-Ví dụ dưới đây dùng JUnit 5, Mockito và AssertJ. Các thư viện test này thường được cung cấp qua `spring-boot-starter-test` trong dự án Spring Boot:
+The example below uses JUnit 5, Mockito, and AssertJ. These test libraries are typically provided via `spring-boot-starter-test` in a Spring Boot project:
 
 ~~~java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -141,7 +141,7 @@ class VectorStoreDocumentRetrieverTest {
                 .build();
 
         List<Document> actual = retriever.retrieve(
-                new Query("Điều kiện MFA cho tài khoản quản trị là gì?"));
+                new Query("What are the MFA requirements for administrator accounts?"));
 
         assertThat(actual)
                 .extracting(Document::getId)
@@ -169,7 +169,7 @@ class VectorStoreDocumentRetrieverTest {
                 .similarityThreshold(0.72)
                 .build();
 
-        String queryText = "Cách kiểm tra tuân thủ MFA?";
+        String queryText = "How is MFA compliance checked?";
         retriever.retrieve(new Query(queryText));
 
         ArgumentCaptor<SearchRequest> captor =
@@ -194,34 +194,34 @@ class VectorStoreDocumentRetrieverTest {
                 .build();
 
         List<Document> actual = retriever.retrieve(
-                new Query("Chính sách không tồn tại trong fixture"));
+                new Query("Policy that does not exist in fixture"));
 
         assertThat(actual).isEmpty();
     }
 }
 ~~~
 
-Test thứ nhất kiểm tra retriever trả lại đúng các `Document` do vector store giả lập cung cấp và metadata còn nguyên. Test thứ hai dùng `ArgumentCaptor` để kiểm tra nội dung query, `topK` và threshold mà retriever chuyển xuống `VectorStore`. Test thứ ba xác nhận trường hợp không có kết quả được xử lý như danh sách rỗng.
+The first test verifies that the retriever returns the exact `Document` objects supplied by the mocked vector store with metadata intact. The second test uses `ArgumentCaptor` to inspect the query text, `topK`, and threshold forwarded by the retriever to `VectorStore`. The third test confirms that no matches are handled as an empty list.
 
-Tên package, builder và getter cần khớp phiên bản Spring AI trong dự án. Ở các phiên bản khác nhau, API có thể thay đổi; hãy điều chỉnh import hoặc cách tạo retriever theo dependency thực tế. Mục tiêu của test vẫn giữ nguyên: mock đúng ranh giới `VectorStore`, cố định đầu vào/đầu ra và kiểm tra search request được tạo.
+Package names, builders, and getters must match the Spring AI version in your project. APIs can vary across versions; adjust imports or retriever construction to match your actual dependency. The test objective remains the same: mock right at the `VectorStore` boundary, fix inputs and outputs, and inspect the constructed search request.
 
-### Giới hạn của test dùng mock VectorStore
+### Limitations of Tests Using a Mocked VectorStore
 
-Trong ví dụ trên, Mockito trả về fixture bất kể search request có `topK` hay threshold nào. Do đó:
+In the example above, Mockito returns the fixture regardless of the `topK` or threshold on the search request. Consequently:
 
-- Test chứng minh retriever đã chuyển query và cấu hình đúng.
-- Test chứng minh ứng dụng xử lý đúng các `Document` trả về.
-- Test không chứng minh backend thật lọc threshold chính xác.
-- Test không chứng minh embedding gần nghĩa sẽ được xếp hạng đúng.
-- Test không chứng minh metadata filter được thực thi đúng trong database.
+- The test proves the retriever passed the query and configuration correctly.
+- The test proves the application handles returned `Document` objects properly.
+- The test does not prove the real backend filters by threshold accurately.
+- The test does not prove semantically close embeddings rank correctly.
+- The test does not prove metadata filters are enforced accurately in the database.
 
-Không nên viết assertion rằng tài liệu dưới threshold bị loại nếu mock luôn trả danh sách cố định. Muốn kiểm tra hành vi đó, hãy dùng fake có logic rõ ràng hoặc integration test với backend.
+Never assert that documents below the threshold are excluded if your mock always returns a fixed list. To verify that behavior, use a fake with explicit logic or an integration test against the backend.
 
-## Mock DocumentRetriever để kiểm thử service phía trên
+## Mock DocumentRetriever to Test Upper Service Layers
 
-Nhiều ứng dụng không gọi `VectorStoreDocumentRetriever` trực tiếp ở mọi nơi. Service nghiệp vụ thường phụ thuộc vào abstraction `DocumentRetriever`. Khi kiểm thử service, mock abstraction này để tập trung vào logic của service và không kéo chi tiết vector store vào test.
+Many applications do not invoke `VectorStoreDocumentRetriever` directly everywhere. Business services typically depend on the `DocumentRetriever` abstraction. When testing a service, mock this abstraction to focus on service logic without pulling vector store details into the test.
 
-Ví dụ service dựng context:
+Example context-building service:
 
 ~~~java
 import java.util.List;
@@ -248,7 +248,7 @@ public class EvidenceContextService {
 }
 ~~~
 
-Test service với fixture cố định:
+Testing the service with a fixed fixture:
 
 ~~~java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -281,7 +281,7 @@ class EvidenceContextServiceTest {
 
         var service = new EvidenceContextService(retriever);
         List<Document> actual = service.findEvidence(
-                "Điều kiện miễn MFA cho tài khoản dịch vụ?");
+                "What are the MFA exemption conditions for service accounts?");
 
         assertThat(actual)
                 .extracting(Document::getId)
@@ -292,18 +292,18 @@ class EvidenceContextServiceTest {
 
         verify(retriever).retrieve(argThat(
                 query -> query.text().equals(
-                        "Điều kiện miễn MFA cho tài khoản dịch vụ?")));
+                        "What are the MFA exemption conditions for service accounts?")));
     }
 }
 ~~~
 
-Test này xác nhận service chuyển đúng câu hỏi và trả lại evidence từ retriever. Nếu service có thêm logic lọc, nhóm, sắp xếp hoặc giới hạn context, hãy tạo test riêng cho từng quy tắc với fixture có kết quả mong đợi rõ ràng. Không cần mock lại các thành phần nội bộ không liên quan đến hành vi đang kiểm tra.
+This test verifies that the service forwards the exact question and returns the evidence from the retriever. If the service performs additional filtering, grouping, sorting, or context limiting, write separate tests for each rule using fixtures with clear expected results. Do not mock internal components unrelated to the behavior under test.
 
-## Fake retriever khi muốn kiểm soát nhiều kịch bản
+## Fake Retrievers for Controlling Multiple Scenarios
 
-Mock phù hợp khi cần xác minh lời gọi và đối số. Fake phù hợp khi muốn một đối tượng thay thế có hành vi đơn giản, xác định và tái sử dụng trong nhiều test.
+Mocks work well when you need to verify invocations and arguments. Fakes work well when you want a substitute object with simple, deterministic behavior reusable across many tests.
 
-Ví dụ fake triển khai `DocumentRetriever`:
+Example fake implementing `DocumentRetriever`:
 
 ~~~java
 import java.util.List;
@@ -333,25 +333,25 @@ public class FixedDocumentRetriever implements DocumentRetriever {
 }
 ~~~
 
-Fake trên luôn trả cùng một danh sách và ghi lại query cuối cùng. Nó hữu ích cho test service hoặc context builder. Nếu test chạy song song trên cùng instance, không dùng trạng thái `lastQuery` dùng chung; tạo fake mới cho từng test hoặc dùng mock có captor.
+This fake always returns the same list and records the last query. It is useful for testing services or context builders. If tests run in parallel against the same instance, do not share mutable `lastQuery` state; create a new fake per test or use a mock with an argument captor.
 
-Có thể tạo nhiều kịch bản bằng cách truyền các fixture khác nhau:
+You can cover many scenarios by passing different fixtures:
 
-| Kịch bản | Fixture | Điều cần xác nhận |
+| Scenario | Fixture | What to verify |
 |---|---|---|
-| Có kết quả | Ba Document MFA | Context có đủ bằng chứng và giữ citation metadata |
-| Không có kết quả | Danh sách rỗng | Service trả trạng thái không có bằng chứng |
-| Một kết quả | Một Document cụ thể | Không giả định danh sách luôn có nhiều phần tử |
-| Metadata thiếu | Document thiếu `sourceId` hoặc `section` | Validation phát hiện dữ liệu không đủ để dẫn nguồn |
-| Khác tenant | Có Document của `tenant-a` và `tenant-b` | Tài liệu ngoài phạm vi không đi vào context |
-| Kết quả lặp | Hai phần tử có cùng ID | Quy tắc deduplication hoạt động nếu sản phẩm yêu cầu |
-| Nhiều nguồn | Document từ nhiều `sourceId` | Context và citation giữ đúng từng nguồn |
+| Matches found | Three MFA Documents | Context includes all evidence and retains citation metadata |
+| No matches | Empty list | Service returns a no-evidence state |
+| Single match | One specific Document | Code never assumes the list always has multiple elements |
+| Missing metadata | Document missing `sourceId` or `section` | Validation detects insufficient data for citations |
+| Cross-tenant | Documents from `tenant-a` and `tenant-b` | Out-of-scope documents never enter context |
+| Duplicate results | Two elements with the same ID | Deduplication rules trigger if required by the product |
+| Multiple sources | Documents from multiple `sourceId` values | Context and citations preserve each individual source |
 
-## Kiểm thử metadata filter và tenant isolation
+## Testing Metadata Filters and Tenant Isolation
 
-Một mock trả về fixture không tự thực thi metadata filter. Nếu fixture chứa tài liệu của nhiều tenant, test có thể kiểm tra tầng ứng dụng không chuyển tài liệu ngoài phạm vi sang context. Tuy nhiên, kiểm tra này không thay thế integration test xác nhận backend thực thi filter.
+A mock returning a fixture does not evaluate metadata filters on its own. If a fixture contains documents from multiple tenants, tests can verify that the application layer excludes out-of-scope documents from context. However, this check does not replace integration tests proving the backend enforces filters.
 
-Ví dụ hàm lọc phòng vệ ở tầng ứng dụng:
+Example defensive filtering helper at the application layer:
 
 ~~~java
 import java.util.List;
@@ -369,40 +369,40 @@ public List<Document> retainTenantDocuments(
 }
 ~~~
 
-`authenticatedTenantId` phải đến từ security context phía máy chủ. Không lấy tenant ID từ query text hoặc metadata do người dùng gửi. Trong hệ thống thực tế, filter nên được áp dụng ngay tại retriever/vector store để tránh lấy dữ liệu không được phép; kiểm tra phòng vệ sau retrieval chỉ là lớp bổ sung.
+`authenticatedTenantId` must come from the server-side security context. Never read the tenant ID from the query text or user-supplied metadata. In real systems, filters should be applied directly at the retriever/vector store to avoid fetching unauthorized data; post-retrieval defensive checks are only a secondary safeguard.
 
-Với Spring AI, biểu thức filter được cấu hình theo API của `VectorStore` adapter. Hãy kiểm tra request được gửi xuống có filter mong muốn, sau đó chạy integration test với backend thật để xác nhận filter thực sự loại tài liệu của tenant khác. Một unit test chỉ kiểm tra chuỗi filter không thể chứng minh cơ chế phân quyền trong database.
+With Spring AI, filter expressions are configured via the `VectorStore` adapter API. Inspect the outgoing request to confirm the expected filter is attached, then run integration tests against a real backend to verify the filter actually excludes other tenants' documents. A unit test that only inspects the filter string cannot prove database-level authorization.
 
-## Kiểm thử thứ tự, deduplication và giới hạn kết quả
+## Testing Ordering, Deduplication, and Result Limits
 
-Không phải service nào cũng được phép sắp xếp lại kết quả. Nếu thứ tự retriever là thứ hạng relevance, việc đổi thứ tự có thể làm thay đổi context. Khi thứ tự là một phần hợp đồng, dùng assertion `containsExactly` để xác nhận cả phần tử lẫn vị trí. Nếu chỉ quan tâm tập ID, dùng assertion không phụ thuộc thứ tự và nêu rõ lý do.
+Not every service is allowed to reorder results. If retriever ordering represents relevance ranking, altering the order can change the context. When order is part of the contract, use `containsExactly` assertions to verify both elements and positions. If only the set of IDs matters, use order-independent assertions and state why.
 
-Khi ứng dụng có quy tắc deduplicate, hãy xác định khóa trùng:
+When the application enforces deduplication rules, define the deduplication key:
 
-- `Document.id` nếu cùng một chunk được trả nhiều lần.
-- `sourceId + section` nếu nhiều bản sao đại diện cùng một vị trí nguồn.
-- `contentHash` nếu muốn phát hiện nội dung trùng giữa các nguồn.
+- `Document.id` if the same chunk is returned multiple times.
+- `sourceId + section` if multiple copies represent the same source location.
+- `contentHash` if detecting duplicate content across sources.
 
-Không tự động gộp hai tài liệu chỉ vì text giống nhau; chúng có thể khác phiên bản, quyền truy cập, attribution hoặc thẩm quyền. Test phải phản ánh chính sách deduplication của sản phẩm.
+Do not automatically merge two documents merely because their text is identical; they may differ in version, access permissions, attribution, or authority. Tests must reflect the product's deduplication policy.
 
-Nếu ứng dụng giới hạn số tài liệu sau retrieval, test các biên `0`, `1`, đúng giới hạn và vượt giới hạn. Cũng cần xác nhận metadata citation còn nguyên sau khi chọn hoặc sắp xếp lại.
+If the application caps the number of documents after retrieval, test boundary values `0`, `1`, at the limit, and above the limit. Also verify that citation metadata remains intact after selection or re-ranking.
 
-## Kiểm thử trường hợp lỗi và dữ liệu bất thường
+## Testing Failure Cases and Anomalous Data
 
-Ngoài trường hợp thành công, cần xác định hành vi với:
+Beyond happy paths, define behavior for:
 
-- `VectorStore` trả `null` nếu adapter hoặc mock được cấu hình sai. Ứng dụng nên phát hiện lỗi hợp đồng thay vì âm thầm coi như không có kết quả.
-- `Document` thiếu ID hoặc text rỗng.
-- Metadata thiếu `sourceId`, URI, version hoặc section cần cho citation.
-- Lỗi timeout hoặc exception từ vector store.
-- Kết quả chứa nội dung đã hết hiệu lực.
-- Kết quả có metadata sai kiểu hoặc giá trị không hợp lệ.
+- `VectorStore` returning `null` if an adapter or mock is misconfigured. The application should detect the contract violation rather than silently treating it as zero results.
+- `Document` missing an ID or having empty text.
+- Metadata missing `sourceId`, URI, version, or section needed for citations.
+- Timeouts or exceptions from the vector store.
+- Results containing expired content.
+- Results with mistyped metadata or invalid values.
 
-Không phải mọi lỗi đều nên chuyển thành danh sách rỗng. Danh sách rỗng có nghĩa truy vấn không tìm thấy kết quả; timeout hoặc lỗi kết nối có nghĩa retrieval chưa hoàn tất. Phân biệt hai trường hợp giúp hệ thống không tạo câu trả lời “không có tài liệu” khi thực tế database đang lỗi.
+Not every error should be converted into an empty list. An empty list means the query found no matches; a timeout or connection failure means retrieval did not complete. Distinguishing the two prevents the system from responding "no documentation found" when the database is actually failing.
 
-Ví dụ test exception được truyền đúng:
+Example test for proper exception propagation:
 
-Đặt phương thức này trong `VectorStoreDocumentRetrieverTest` ở trên; `vectorStore` là field mock của lớp test đó.
+Place this method in `VectorStoreDocumentRetrieverTest` above; `vectorStore` is the mocked field on that test class.
 
 ~~~java
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -425,60 +425,60 @@ void shouldPropagateVectorStoreFailure() {
             .build();
 
     assertThatThrownBy(() -> retriever.retrieve(
-            new Query("Tìm tài liệu MFA")))
+            new Query("Find MFA documentation")))
             .isInstanceOf(IllegalStateException.class)
             .hasMessage("Vector store unavailable");
 }
 ~~~
 
-Tùy chính sách resilience, exception có thể được chuyển thành lỗi miền hoặc retry có giới hạn ở tầng service. Test cần xác nhận đúng hành vi đã chọn, tránh retry vô hạn hoặc biến lỗi hạ tầng thành kết quả rỗng.
+Depending on resilience policy, exceptions may be translated into domain errors or retried with bounded backoff at the service layer. Tests must verify the chosen behavior, avoiding infinite retries or turning infrastructure errors into empty results.
 
-## Kiểm thử tính ổn định và độc lập
+## Testing Stability and Independence
 
-Test retriever giả lập nên chạy nhanh và cho cùng kết quả ở mọi lần chạy. Để đạt điều đó:
+Mocked retriever tests should run fast and produce the same outcome on every run. To achieve this:
 
-1. Không gọi embedding API, LLM provider hoặc vector database thật trong unit test.
-2. Không dùng thời gian hiện tại, UUID ngẫu nhiên hoặc dữ liệu sinh ngẫu nhiên trong expected result.
-3. Không phụ thuộc thứ tự của `HashMap` hoặc collection không bảo đảm thứ tự.
-4. Tạo fixture mới cho từng test nếu test có thể thay đổi metadata/list.
-5. Không chia sẻ mock hoặc fake có trạng thái giữa các test chạy song song.
-6. Chỉ stub lời gọi cần thiết; verify những tương tác thuộc hợp đồng.
-7. Giữ test tập trung vào hành vi quan sát được thay vì chi tiết private của implementation.
+1. Never call real embedding APIs, LLM providers, or vector databases in unit tests.
+2. Never use current timestamps, random UUIDs, or randomly generated data in expected results.
+3. Never depend on the iteration order of `HashMap` or unordered collections.
+4. Create fresh fixtures for each test if a test may mutate metadata or lists.
+5. Never share stateful mocks or fakes across parallel tests.
+6. Stub only the calls needed; verify interactions that belong to the contract.
+7. Keep tests focused on observable behavior rather than private implementation details.
 
-Nếu muốn kiểm tra ranking của một retriever tự viết, dùng các vector hoặc điểm số cố định. Định nghĩa rõ công thức và expected order. Không giả lập similarity bằng cách dựa vào kết quả ngẫu nhiên từ một model embedding trong unit test.
+If you need to test the ranking logic of a custom retriever, use fixed vectors or scores. Define the formula and expected order explicitly. Never simulate similarity by relying on non-deterministic outputs from an embedding model in unit tests.
 
-## Từ unit test đến integration test
+## From Unit Tests to Integration Tests
 
-Sau khi unit test xác nhận ứng dụng xử lý đúng fixture, cần một số integration test nhỏ với vector store thật để kiểm tra adapter và backend:
+Once unit tests confirm the application handles fixtures properly, add a small set of integration tests against a real vector store to verify the adapter and backend:
 
-| Nội dung | Unit test giả lập | Integration test |
+| Aspect | Mocked unit test | Integration test |
 |---|---|---|
-| Tạo `SearchRequest` | Có | Có thể quan sát qua hành vi |
-| Xử lý danh sách `Document` | Có | Có |
-| Embedding và dimension | Không | Có |
-| Similarity metric và ranking | Không | Có |
-| Metadata filter thực thi trong backend | Không | Có |
-| Kết nối, schema và index | Không | Có |
-| Tenant isolation ở tầng database | Không đủ | Phải kiểm tra |
-| Hiệu năng với dữ liệu lớn | Không | Cần benchmark riêng |
+| Building `SearchRequest` | Yes | Observable via behavior |
+| Handling `Document` lists | Yes | Yes |
+| Embeddings and dimensions | No | Yes |
+| Similarity metric and ranking | No | Yes |
+| Backend metadata filter execution | No | Yes |
+| Connectivity, schema, and index | No | Yes |
+| Database-tier tenant isolation | Insufficient | Must be verified |
+| Performance on large datasets | No | Requires dedicated benchmark |
 
-Integration test nên dùng namespace/schema hoặc collection riêng, dữ liệu fixture có ID xác định và dọn dữ liệu sau test. Không dùng index production. Khi cần tái lập ranking, cố định embedding model, revision, metric, chunking, dữ liệu và tham số tìm kiếm.
+Integration tests should use an isolated namespace/schema or collection, fixture data with deterministic IDs, and cleanup after tests. Never use a production index. When ranking reproducibility is required, pin the embedding model, revision, metric, chunking, dataset, and search parameters.
 
-Một bộ kiểm thử phù hợp thường có nhiều unit test nhanh và một số integration test tập trung vào các hành vi backend mà mock không thể chứng minh. Nếu thay vector database hoặc embedding model, chạy lại integration/evaluation suite tương ứng.
+A well-balanced test suite typically contains many fast unit tests and a focused set of integration tests covering backend behaviors that mocks cannot prove. Whenever you change the vector database or embedding model, re-run the corresponding integration and evaluation suites.
 
-## Checklist kiểm thử retriever giả lập
+## Mocked Retriever Testing Checklist
 
-- Dùng fixture `Document` có ID và metadata xác định.
-- Mock `VectorStore` khi kiểm tra `VectorStoreDocumentRetriever`.
-- Capture `SearchRequest` để xác nhận query, topK và similarity threshold.
-- Xác nhận thứ tự và ID kết quả theo đúng hợp đồng.
-- Kiểm tra metadata provenance và citation không bị mất.
-- Kiểm tra danh sách rỗng và lỗi từ vector store.
-- Mock `DocumentRetriever` hoặc dùng fake khi kiểm thử service phía trên.
-- Tạo fixture khác tenant để kiểm tra dữ liệu ngoài phạm vi không vào context.
-- Kiểm tra deduplication, giới hạn số kết quả và metadata thiếu nếu ứng dụng có các quy tắc đó.
-- Không tuyên bố mock test đã xác minh embedding, ranking hoặc metadata filter của backend.
-- Bổ sung integration test với vector store thật cho similarity, filter, index và tenant isolation.
-- Giữ unit test deterministic, độc lập và không gọi dịch vụ bên ngoài.
+- Use `Document` fixtures with deterministic IDs and metadata.
+- Mock `VectorStore` when testing `VectorStoreDocumentRetriever`.
+- Capture `SearchRequest` to assert query, topK, and similarity threshold.
+- Verify result ordering and IDs per contract.
+- Check that provenance and citation metadata are preserved.
+- Test empty result lists and vector store failures.
+- Mock `DocumentRetriever` or use a fake when testing upper service layers.
+- Include cross-tenant fixtures to verify out-of-scope data never enters context.
+- Test deduplication, result caps, and missing metadata if the application enforces those rules.
+- Never claim mock tests verify backend embeddings, ranking, or metadata filtering.
+- Add integration tests with a real vector store for similarity, filters, indexes, and tenant isolation.
+- Keep unit tests deterministic, isolated, and free of external service calls.
 
-Kiểm thử retriever bằng tập `Document` xác định giúp nhóm phát triển kiểm soát đầu vào, kết quả và các trường hợp biên mà không phụ thuộc trạng thái của vector database. Mock `VectorStore` phù hợp để kiểm tra cách `VectorStoreDocumentRetriever` tạo search request; mock hoặc fake `DocumentRetriever` phù hợp để kiểm tra service và context builder. Khi ranh giới test được xác định rõ và integration test xác minh các hành vi backend, pipeline Spring AI RAG có thể được thay đổi an toàn hơn mà vẫn giữ được tính lặp lại và khả năng truy nguyên lỗi.
+Testing retrievers with deterministic `Document` sets gives teams full control over inputs, outputs, and edge cases without depending on vector database state. Mocking `VectorStore` fits testing how `VectorStoreDocumentRetriever` constructs search requests; mocking or faking `DocumentRetriever` fits testing services and context builders. When test boundaries are well defined and integration tests verify backend behaviors, a Spring AI RAG pipeline can evolve safely while preserving repeatability and root-cause traceability.

@@ -1,82 +1,82 @@
-# Kiểm thử thứ tự thông điệp và cách chia ranh giới lượt
+# Testing Message Ordering and Turn-Boundary Splitting
 
-## 1. Tại sao không thể chỉ đếm số message?
+## 1. Why can't you just count messages?
 
-Một trợ lý hỗ trợ học Spring AI dùng `ChatMemory` để lưu lịch sử và `ChatClient` để gọi Chat Model. Sau một số lượt, bạn thấy repository vẫn còn năm message. Điều đó **chưa chứng minh** model sẽ nhận được một cuộc hội thoại hợp lệ:
+A Spring AI learning assistant uses `ChatMemory` to store history and `ChatClient` to call a Chat Model. After several turns, you see that the repository still has five messages. That **does not prove** the model will receive a valid conversation:
 
-- `AssistantMessage` có thể đứng **trước** câu hỏi `UserMessage` mà nó trả lời.
-- `ToolResponseMessage` có thể còn lại sau khi message chứa tool call bị cắt mất.
-- Một lời gọi model có thể bao gồm **nhiều rounds** nhưng vẫn chỉ thuộc **một lượt** của người dùng.
-- Một bộ lọc chỉ giữ `ASSISTANT` và `TOOL` có thể làm view bắt đầu giữa lượt.
-- Hai request đồng thời cùng `conversationId` có thể lưu message bị chen nhau.
-- Một lần compaction có thể giảm active view, dù full session event log vẫn giữ nguyên thứ tự lịch sử.
+- An `AssistantMessage` might appear **before** the `UserMessage` question it answers.
+- A `ToolResponseMessage` might remain after the message containing the tool call was trimmed away.
+- One model call sequence may span **multiple rounds** while still belonging to **one user turn**.
+- A filter that keeps only `ASSISTANT` and `TOOL` can cause the view to begin mid-turn.
+- Two concurrent requests with the same `conversationId` can interleave saved messages.
+- A compaction can shrink the active view while the full session event log retains the historical sequence.
 
-Vì vậy, các kiểm thử quan trọng nhất không hỏi “còn bao nhiêu message?” mà hỏi:
+Therefore, the most important tests do not ask “how many messages remain?”—they ask:
 
-1. **Thứ tự có đúng không?** Message được lưu và đưa vào prompt theo thứ tự logic của các sự kiện đã xảy ra.
-2. **Ranh giới lượt có toàn vẹn không?** Việc cắt ngữ cảnh không giữ lại nửa lượt với lời gọi công cụ thiếu kết quả.
-3. **Vai trò có đúng không?** `USER`, `ASSISTANT`, `TOOL` và `SYSTEM` không bị đổi nhầm.
-4. **Thông điệp thuộc đúng hội thoại không?** Không trộn dữ liệu các principal hoặc tenant.
-5. **Dữ liệu đang kiểm tra thuộc lớp nào?** Repository gốc, memory window, Session active view hay prompt cuối cùng.
+1. **Is the order right?** Messages are stored and placed into the prompt in the logical order of the events that occurred.
+2. **Are turn boundaries intact?** Context trimming never leaves a half-turn with tool calls missing results or vice versa.
+3. **Are roles right?** `USER`, `ASSISTANT`, `TOOL`, and `SYSTEM` are never accidentally swapped.
+4. **Do messages belong to the right conversation?** Data from different principals or tenants is never mixed.
+5. **Which data layer is under test?** Raw repository, memory window, Session active view, or final prompt.
 
-Bài thuộc chương **Kiểm thử** của module **SPRING_AI_MEMORY_ADVISORS**. Toàn module học quản lý ngữ cảnh bằng `ChatMemory`, `ChatMemoryRepository` và các Advisor gắn với `ChatClient`; lưu/truy xuất thông điệp, giới hạn cửa sổ, kết hợp ký ức ngữ nghĩa từ Vector Store, đồng thời giữ quyền riêng tư, kiểm soát chi phí và tính nhất quán. Trọng tâm bài này là **kiểm chứng cấu trúc và thứ tự của lịch sử** trước khi dựa vào câu trả lời từ LLM.
+This lesson belongs to the **Testing** chapter of the **SPRING_AI_MEMORY_ADVISORS** module. The overall module covers managing context with `ChatMemory`, `ChatMemoryRepository`, and `ChatClient` Advisors; storing/retrieving messages, bounding windows, combining semantic memory from a Vector Store, and maintaining privacy, cost control, and consistency. The focus of this lesson is **verifying the structure and ordering of history** before relying on LLM answers.
 
-### Kết quả học tập
+### Learning outcomes
 
-Sau khi học, bạn có thể:
+After studying this lesson, you can:
 
-- Định nghĩa *turn*, *model round* và *message* theo cách Spring AI 2.1 dùng.
-- Viết unit test cho `MessageWindowChatMemory` để đảm bảo eviction **không cắt giữa một lượt**.
-- Viết integration-style test cho `SessionService` và `EventFilter.lastN` để kiểm tra cửa sổ **mở rộng về đầu lượt**.
-- Kiểm tra cặp tool call/result theo **ID, role và thứ tự**, kể cả kết quả có nhiều công cụ.
-- Capture `Prompt.getInstructions()` để test kết quả thực sự đi vào Chat Model.
-- Phân biệt full log, active view, summary, synthetic events và message filters.
-- Phát hiện lỗi do streaming, tool loop, retry, đồng thời ghi, sai ID và repository không lưu một số kiểu message.
+- Define *turn*, *model round*, and *message* as used in Spring AI 2.1.
+- Write unit tests for `MessageWindowChatMemory` ensuring eviction **does not cut mid-turn**.
+- Write integration-style tests for `SessionService` and `EventFilter.lastN` verifying the window **expands back to the start of the turn**.
+- Validate tool call/result pairs by **ID, role, and order**, including multi-tool responses.
+- Capture `Prompt.getInstructions()` to test what actually goes into the Chat Model.
+- Distinguish full log, active view, summary, synthetic events, and message filters.
+- Catch bugs caused by streaming, tool loops, retries, concurrent writes, wrong IDs, and repositories that drop certain message types.
 
-## 2. Hợp đồng về message, round và turn
+## 2. Message, round, and turn contracts
 
-### 2.1. Đơn vị nhỏ nhất: `Message`
+### 2.1. The smallest unit: `Message`
 
-Các kiểu thường gặp trong Spring AI:
+Common types in Spring AI:
 
-| Kiểu Java | `MessageType` | Vai trò |
+| Java Type | `MessageType` | Role |
 | --- | --- | --- |
-| `SystemMessage` | `SYSTEM` | Chỉ dẫn ứng dụng, không coi là một lượt user |
-| `UserMessage` | `USER` | Mở đầu một lượt mới |
-| `AssistantMessage` | `ASSISTANT` | Phản hồi model; có thể mang **tool calls** |
-| `ToolResponseMessage` | `TOOL` | Kết quả của tool, gắn với lời gọi assistant trước đó |
+| `SystemMessage` | `SYSTEM` | Application instruction; not counted as a user turn |
+| `UserMessage` | `USER` | Starts a new turn |
+| `AssistantMessage` | `ASSISTANT` | Model response; may carry **tool calls** |
+| `ToolResponseMessage` | `TOOL` | Tool result linked to a preceding assistant call |
 
-Trong Spring AI 2.1, `Message` còn có các **content parts** cho text, media, reasoning, tool call/result. Bài minh họa bằng văn bản và tool calls; trong production, **không** quy tất cả message thành `getText()` rồi cho rằng đã giữ đủ thông tin đa phương thức.
+In Spring AI 2.1, `Message` also supports **content parts** for text, media, reasoning, and tool calls/results. This lesson illustrates with text and tool calls; in production, **do not** collapse every message to `getText()` and assume multimodal data was preserved.
 
-### 2.2. Một lượt (turn) bắt đầu từ đâu?
+### 2.2. Where does a turn start?
 
-Trong Session Memory 2.1, một *turn* bắt đầu tại `UserMessage` và gồm **toàn bộ message đi sau nó cho đến trước `UserMessage` kế tiếp**. Ví dụ:
+In Session Memory 2.1, a *turn* starts at a `UserMessage` and includes **all subsequent messages up to the next `UserMessage`**. For example:
 
 ```text
 TURN 1
-  USER: "ChatMemory là gì?"
-  ASSISTANT: "Một lớp trừu tượng để giữ ngữ cảnh."
+  USER: "What is ChatMemory?"
+  ASSISTANT: "An abstraction for maintaining context."
 
 TURN 2
-  USER: "Tìm bài giải thích Advisor rồi trả lời."
+  USER: "Find the lesson explaining Advisors and answer."
   ASSISTANT(tool_call id=call-7, name=searchCourse)
-  TOOL(result for call-7): "Tìm được tài liệu..."
-  ASSISTANT: "Đây là phần giải thích..."
+  TOOL(result for call-7): "Found documentation..."
+  ASSISTANT: "Here is the explanation..."
 
 TURN 3
-  USER: "Cho ví dụ khác."
-  ASSISTANT: "Ví dụ tiếp theo..."
+  USER: "Give another example."
+  ASSISTANT: "Here is another example..."
 ```
 
-**TURN 2 có bốn message nhưng chỉ là một lượt.** Model đã gọi nhiều lần; đó là các **model rounds**, không phải nhiều lượt user mới.
+**TURN 2 has four messages yet is only one turn.** The model was invoked multiple times; those are **model rounds**, not multiple new user turns.
 
-### 2.3. Tại sao ranh giới lượt quan trọng với tool calling?
+### 2.3. Why do turn boundaries matter with tool calling?
 
-Giả sử ứng dụng cắt mất message `ASSISTANT(tool_call id=call-7)` nhưng còn `TOOL(result call-7)`. Provider có thể từ chối prompt vì có kết quả công cụ không có lời gọi tương ứng.
+Suppose the application trims away `ASSISTANT(tool_call id=call-7)` while keeping `TOOL(result call-7)`. The provider may reject the prompt because a tool result has no matching call.
 
-Tình huống đối xứng: giữ tool call nhưng bỏ result. Provider có thể báo một lời gọi chưa được trả lời. Với một *paused tool confirmation* trong event log, tool call chưa có result **có thể là trạng thái hợp lệ ở tầng lưu trữ**, nhưng **không có nghĩa nên gửi nguyên văn chuỗi chưa khép kín đó vào model** trong một prompt tiếp theo.
+The symmetric failure: keeping the tool call while dropping its result. The provider may complain about an unanswered call. With a *paused tool confirmation* in the event log, a tool call without a result yet **can be valid state at the storage layer**, yet **that does not mean you should send that incomplete sequence verbatim to the model** in a subsequent prompt.
 
-### 2.4. Một sơ đồ toàn vẹn
+### 2.4. An integrity diagram
 
 ```mermaid
 flowchart LR
@@ -89,108 +89,108 @@ flowchart LR
     U3 --> A3["ASSISTANT A3"]
 ```
 
-Khi chọn cửa sổ gần đây, **điểm cắt** hợp lệ là trước `USER U2` hoặc trước `USER U3`, không phải trước `TOOL result call-7`. Một bộ kiểm thử đúng phải biểu diễn rõ điểm cắt này.
+When selecting a recent window, a valid **cut point** is before `USER U2` or before `USER U3`, not before `TOOL result call-7`. A proper test suite must explicitly verify this cut point.
 
-## 3. Định nghĩa các invariant để test
+## 3. Defining invariants to test
 
-Một bộ kiểm thử có thể tuyên bố các invariant như sau:
+A test suite can state invariants such as:
 
-| Mã | Invariant | Cách chứng minh |
+| Code | Invariant | How to verify |
 | --- | --- | --- |
-| O1 | Message trong một read được trả về **cũ → mới** | So sánh role/text/event ID theo thứ tự |
-| O2 | Khi lịch sử còn các message hội thoại, phần đầu (bỏ system/preamble) bắt đầu bằng `USER` | Kiểm tra phần tử đầu phù hợp |
-| O3 | Không cắt một turn thành mẩu cuối rồi xem như turn đầy đủ | Seed turn nhiều message, áp window/compaction |
-| O4 | `ToolResponse` đáp đúng tool call ID và tên công cụ | Kiểm tra `ToolCall.id` và `ToolResponse.id` |
-| O5 | Không có tool result đứng trước assistant tool call tương ứng | Duyệt danh sách theo thứ tự |
-| O6 | Một model round không bị tính thành một user turn mới | Đếm user turn starts thay vì model calls |
-| O7 | `SYSTEM` có chính sách xử lý riêng | Test system pinning/replacement, không cộng vào turn count |
-| O8 | Hai ID khác nhau không truy hồi chéo message | Gọi API cho A/B rồi so sánh |
-| O9 | Full session log không bị mất event vì compaction | So sánh trước/sau compaction |
-| O10 | Prompt thực gửi tới model có thứ tự hợp lệ | Capture `Prompt` của Chat Model giả |
-| O11 | Retry và ghi đồng thời không làm rơi/lặp event ngoài hợp đồng | Test ID ổn định, version/CAS hoặc turn serialization |
-| O12 | Streaming lỗi/hủy không bị coi là một turn hoàn chỉnh | Phân biệt `onComplete`, `onError`, `cancel` |
+| O1 | Messages in a single read are returned **oldest → newest** | Compare role/text/event ID in sequence |
+| O2 | When conversation messages remain, the start (excluding system/preamble) begins with `USER` | Inspect the appropriate first element |
+| O3 | Never cut a turn into a trailing fragment and treat it as a full turn | Seed multi-message turns, apply window/compaction |
+| O4 | `ToolResponse` answers the exact tool call ID and tool name | Verify `ToolCall.id` and `ToolResponse.id` |
+| O5 | No tool result appears before its corresponding assistant tool call | Scan the list sequentially |
+| O6 | A model round is not counted as a new user turn | Count user turn starts rather than model calls |
+| O7 | `SYSTEM` follows its dedicated policy | Test system pinning/replacement without adding to turn count |
+| O8 | Different IDs never cross-retrieve messages | Call API for A/B and compare |
+| O9 | Full session log loses no events due to compaction | Compare before/after compaction |
+| O10 | Prompt actually sent to the model has valid ordering | Capture `Prompt` on a fake Chat Model |
+| O11 | Retries and concurrent writes never drop/duplicate events outside contract | Test idempotency IDs, version/CAS, or turn serialization |
+| O12 | Streaming error/cancel is never treated as a completed turn | Distinguish `onComplete`, `onError`, `cancel` |
 
-**Không nên gộp mọi invariant vào một assert khổng lồ.** Khi test thất bại, cần biết đó là lỗi thứ tự, sai role, cắt lượt, thiếu result, sai quyền hay thiếu persistence.
+**Do not cram every invariant into one giant assertion.** When a test fails, you need to know whether it is an ordering bug, wrong role, split turn, missing result, authorization leak, or missing persistence.
 
-### 3.1. Scope của invariant
+### 3.1. Scope of invariants
 
-Hãy phân biệt:
+Distinguish between:
 
-- **Raw event log:** có thể chứa turn đang xử lý, tool call chờ duyệt, compaction boundary và event ứng dụng; không bắt buộc mọi turn đã kết thúc.
-- **Memory window:** chỉ chứa các message còn trong chính sách lưu, có thể không có lượt cũ.
-- **Session active view:** chứa những message có hiệu lực để dựng prompt, có thể có **synthetic summary turn**.
-- **Prompt gửi model:** phải hợp lệ theo provider và chính sách quyền; Session read guard có thể loại tool exchange chưa toàn vẹn.
-- **Transcript giao diện:** có thể có chunk đang streaming; chưa phải assistant final.
+- **Raw event log:** may contain in-flight turns, tool calls awaiting approval, compaction boundaries, and app events; not every turn must be finished.
+- **Memory window:** contains only messages within the retention policy; older turns may be absent.
+- **Session active view:** holds effective messages for prompt building; may include a **synthetic summary turn**.
+- **Prompt sent to model:** must be valid per provider rules and access policy; Session read guard may strip incomplete tool exchanges.
+- **UI transcript:** may hold streaming chunks; not yet a final assistant message.
 
-Chỉ áp invariant “mọi tool call đều đã có kết quả” cho **turn đã hoàn tất hoặc prompt phải khép kín**, không cho mọi snapshot của event log đang ở trạng thái `AWAITING_APPROVAL`.
+Only enforce “every tool call has a result” on **completed turns or prompts that must be closed**, not on every raw event log snapshot in `AWAITING_APPROVAL` state.
 
-## 4. Spring AI 2.1: `MessageWindowChatMemory` cắt tại ranh giới lượt
+## 4. Spring AI 2.1: `MessageWindowChatMemory` cuts at turn boundaries
 
-`MessageWindowChatMemory` là implementation của API `ChatMemory` cũ. Nó giữ tối đa `maxMessages` message (mặc định 20) và khi vượt ngưỡng thì **evict các turn cũ trọn vẹn**, thay vì cắt đúng một vị trí đếm message dù vị trí đó nằm giữa lượt.
+`MessageWindowChatMemory` is the implementation of the legacy `ChatMemory` API. It retains up to `maxMessages` messages (default 20) and, when exceeded, **evicts whole old turns** instead of cutting at an exact message count if that point falls mid-turn.
 
-Theo hợp đồng của Spring AI 2.1:
+Per Spring AI 2.1's contract:
 
-1. Bắt đầu từ các message trong repository và các message mới.
-2. Xử lý `SystemMessage` riêng: **giữ system**, nếu thêm một system mới thì thay các system cũ theo quy tắc.
-3. Nếu vượt `maxMessages`, tính vị trí phải loại theo số message.
-4. Nếu vị trí cắt rơi vào `ASSISTANT` hoặc `TOOL`, **dịch điểm cắt về phía trước đến `UserMessage` kế tiếp**.
-5. Xóa toàn bộ các non-system messages trước điểm cắt.
+1. Start from the repository's existing messages plus incoming messages.
+2. Handle `SystemMessage` separately: **keep system**, and if a new system message arrives, replace older ones per policy.
+3. If total exceeds `maxMessages`, compute the raw removal index by message count.
+4. If the cut lands on `ASSISTANT` or `TOOL`, **advance the cut forward to the next `UserMessage`**.
+5. Remove all non-system messages before the cut point.
 
-**Hệ quả:** `maxMessages` là **giới hạn trên**, không phải số lượng message chắc chắn được giữ. Nếu một turn dài hơn cả cửa sổ, toàn bộ non-system messages của turn đó có thể bị evict.
+**Consequence:** `maxMessages` is an **upper bound**, not a guaranteed count of retained messages. If a single turn is longer than the window itself, all non-system messages of that turn may be evicted.
 
-### 4.1. Ví dụ cửa sổ 5 message
+### 4.1. Example with a 5-message window
 
-Ban đầu:
-
-```text
-S  U1 A1 U2 A2       (5 message)
-```
-
-Ghi thêm `U3 A3`:
+Initial:
 
 ```text
-S  U1 A1 U2 A2 U3 A3       (7 message)
-         ^ vị trí cắt thô rơi vào U2
+S  U1 A1 U2 A2       (5 messages)
 ```
 
-Kết quả:
+Append `U3 A3`:
 
 ```text
-S  U2 A2 U3 A3              (5 message)
+S  U1 A1 U2 A2 U3 A3       (7 messages)
+         ^ raw cut lands on U2
 ```
 
-Trong ví dụ có hai điểm cắt hợp lệ trước `U2` và `U3`. Do vị trí cắt đã đúng tại `U2`, thuật toán giữ hai lượt cuối. Bản `SYSTEM` không biến thành một turn user.
+Result:
 
-### 4.2. Trường hợp điểm cắt nằm giữa một lượt
+```text
+S  U2 A2 U3 A3              (5 messages)
+```
 
-Giả sử không có system:
+There are two valid cut points in the example: before `U2` and before `U3`. Since the raw cut already lands on `U2`, the algorithm keeps the last two turns. `SYSTEM` does not become a user turn.
+
+### 4.2. Case where the cut point falls mid-turn
+
+Assume no system message:
 
 ```text
 U1 A1  U2 A2[tool_call] T2[tool_result] A2-final  U3 A3
-             ^ vị trí cắt thô (maxMessages=5)
+             ^ raw cut point (maxMessages=5)
 ```
 
-Với `maxMessages=5`, chuỗi có 8 message, phải loại tối thiểu 3. Chỉ số cắt thô là vị trí thứ tư (`A2[tool_call]`), **không phải đầu lượt**. Thuật toán dịch tới `U3` rồi loại toàn bộ các message trước đó.
+With `maxMessages=5`, the 8-message sequence must drop at least 3. The raw cut index lands at the fourth position (`A2[tool_call]`), **not a turn start**. The algorithm advances to `U3` and drops everything before it.
 
-Kết quả đúng:
+Correct result:
 
 ```text
 U3 A3
 ```
 
-Không được mong đợi “giữ đúng 5 message”, vì năm message cuối nếu giữ cơ học sẽ bắt đầu bằng một phần của turn 2.
+Do not expect “keep exactly 5 messages,” because mechanically taking the last five would begin midway through turn 2.
 
-### 4.3. Cửa sổ nhỏ hơn một turn
+### 4.3. Window smaller than a single turn
 
-Nếu `maxMessages=3` nhưng một turn có `U2 + A(tool call) + T(result) + A(final)` = 4 message, toàn bộ turn có thể bị loại. Đây là **hành vi theo hợp đồng**, không phải repository bị mất ngẫu nhiên.
+If `maxMessages=3` while one turn has `U2 + A(tool call) + T(result) + A(final)` = 4 messages, the entire turn may be evicted. This is **contracted behavior**, not a random repository loss.
 
-Nếu ứng dụng thường xuyên dùng tool calling dài, cấu hình window cần đủ rộng cho turn điển hình hoặc chuyển sang Session Memory có active-view/compaction phù hợp.
+If your application frequently runs long tool-calling turns, size the window for a typical turn or move to Session Memory with suitable active-view/compaction settings.
 
-## 5. JUnit 5: kiểm thử chính xác thứ tự và eviction của cửa sổ
+## 5. JUnit 5: testing exact ordering and window eviction
 
-Các ví dụ dùng **JUnit 5** và Spring AI 2.1; không cần gọi LLM hoặc database thật. `InMemoryChatMemoryRepository` phù hợp với unit test có lịch sử nhỏ và deterministic.
+Examples use **JUnit 5** and Spring AI 2.1; no live LLM or real database is required. `InMemoryChatMemoryRepository` fits deterministic unit tests with small histories.
 
-### 5.1. Kiểm thử cả role lẫn nội dung
+### 5.1. Testing both roles and content
 
 ```java
 import static org.junit.jupiter.api.Assertions.*;
@@ -219,7 +219,7 @@ class MessageWindowTurnBoundaryTest {
         String id = "unit-order-1";
 
         memory.add(id, List.of(
-            new SystemMessage("Bạn là trợ lý học Java."),
+            new SystemMessage("You are a Java learning assistant."),
             new UserMessage("U1"),
             new AssistantMessage("A1"),
             new UserMessage("U2"),
@@ -240,7 +240,7 @@ class MessageWindowTurnBoundaryTest {
         ), actual.stream().map(Message::getMessageType).toList());
 
         assertEquals(List.of(
-            "Bạn là trợ lý học Java.", "U2", "A2", "U3", "A3"
+            "You are a Java learning assistant.", "U2", "A2", "U3", "A3"
         ), actual.stream().map(Message::getText).toList());
 
         assertFalse(actual.stream().anyMatch(
@@ -249,23 +249,23 @@ class MessageWindowTurnBoundaryTest {
 }
 ```
 
-**Vì sao test này mạnh hơn `assertEquals(5, actual.size())`?** Vì một implementation có thể giữ năm message nhưng trả `[A1,U2,A2,U3,A3]`, sai ranh giới và không còn câu hỏi của turn 1. Kiểm tra **danh sách chính xác** phát hiện lỗi này.
+**Why is this test stronger than `assertEquals(5, actual.size())`?** Because an implementation could keep five messages yet return `[A1,U2,A2,U3,A3]`, breaking the turn boundary and losing turn 1's question. Checking the **exact list** catches that bug.
 
-### 5.2. Hạn chế của test in-memory
+### 5.2. Limitations of in-memory tests
 
-Test trên chứng minh luật eviction của `MessageWindowChatMemory` trong môi trường đơn tiến trình. Nó **không chứng minh**:
+The test above proves `MessageWindowChatMemory` eviction rules in a single process. It **does not prove**:
 
-- JDBC đã lưu/reload đúng thứ tự qua restart.
-- Hai luồng cùng ghi ID không mất cập nhật.
-- Tool call/result đa phương thức được repository cụ thể hỗ trợ.
-- `MessageChatMemoryAdvisor` thực sự đưa lịch sử đó vào prompt.
-- Dữ liệu không bị rò rỉ giữa tenant.
+- JDBC saves and reloads the exact order across restarts.
+- Concurrent threads writing to the same ID avoid lost updates.
+- Multimodal tool calls/results are supported by a specific repository.
+- `MessageChatMemoryAdvisor` actually injects that history into the prompt.
+- Data does not leak across tenants.
 
-Các vấn đề này cần test khác ở những lớp tương ứng.
+Those concerns require dedicated tests at their respective layers.
 
-## 6. Java: dựng một turn có tool call và tool result đúng ID
+## 6. Java: constructing a turn with matching tool call and tool result IDs
 
-Trong Spring AI 2.1, lời gọi công cụ thuộc `AssistantMessage`. Kết quả tool thuộc `ToolResponseMessage`. Hai bên được nối bởi **tool-call ID**, không chỉ bằng tên hoặc nội dung text.
+In Spring AI 2.1, tool calls live on `AssistantMessage`, and tool results live on `ToolResponseMessage`. The two sides are linked by **tool-call ID**, not merely by name or text content.
 
 ```java
 import java.util.List;
@@ -284,47 +284,47 @@ AssistantMessage calls = AssistantMessage.builder()
 ToolResponseMessage results = ToolResponseMessage.builder()
     .responses(List.of(
         new ToolResponseMessage.ToolResponse(
-            "call-7", "searchCourse", "Tìm thấy hai bài học")
+            "call-7", "searchCourse", "Found two lessons")
     ))
     .build();
 ```
 
-Code minh họa trên dùng API `AssistantMessage.ToolCall` và `ToolResponseMessage.ToolResponse`. Với Spring AI 2.1, `ToolResponseMessage.getResults()` còn có các `ToolResultPart` hỗ trợ nội dung không chỉ là text; `getResponses()` là view tương thích dành cho kết quả text.
+The snippet above uses `AssistantMessage.ToolCall` and `ToolResponseMessage.ToolResponse`. In Spring AI 2.1, `ToolResponseMessage.getResults()` also provides `ToolResultPart` entries supporting non-text content; `getResponses()` is a compatibility view for text results.
 
-### 6.1. Cặp tool đúng không nhất thiết chỉ có một `TOOL`
+### 6.1. A valid tool pair does not always mean a single `TOOL` entry
 
-Một assistant response có thể chứa **hai tool calls**. Kết quả có thể nằm trong một `ToolResponseMessage` gồm hai phần response, hoặc nhiều message/parts theo hợp đồng provider. Ví dụ:
+An assistant response can contain **two tool calls**. The results may live in one `ToolResponseMessage` containing two response items, or across multiple messages/parts depending on the provider contract. For example:
 
 ```text
-USER: so sánh hai tài liệu
+USER: compare two documents
 ASSISTANT tool_calls:
     call-a -> searchCourse("memory")
     call-b -> searchCourse("session")
 TOOL:
-    (call-a, searchCourse, "Tài liệu A")
-    (call-b, searchCourse, "Tài liệu B")
-ASSISTANT: kết luận
+    (call-a, searchCourse, "Document A")
+    (call-b, searchCourse, "Document B")
+ASSISTANT: conclusion
 ```
 
-Một validator chỉ đếm “1 assistant tool-call message và 1 tool result message” sẽ bỏ sót trường hợp một trong **hai call IDs** không có result.
+A validator that only checks “1 assistant tool-call message and 1 tool result message” will miss cases where one of the **two call IDs** lacks a result.
 
-### 6.2. Bộ invariant riêng cho một **completed turn**
+### 6.2. Invariants specific to a **completed turn**
 
-Với một turn đã chốt, có thể yêu cầu:
+For a finalized turn, you can require:
 
-- `UserMessage` đứng đầu; các `SystemMessage` nếu có được xử lý ở preamble riêng.
-- Khi `AssistantMessage` có tool calls, mọi call ID phải phân biệt được hoặc phải được định danh theo giao thức provider/confirmation tương ứng.
-- Các tool results trả về phải đáp ứng **đúng tập call IDs và tool names**.
-- Tool result không đứng trước lời gọi của assistant.
-- Chỉ sau khi cặp call/result được khép kín mới đến assistant final hoặc bước model tiếp.
-- Không tự thêm một `UserMessage` mới vào cùng turn đang còn pending results.
-- Trường hợp `returnDirect` có thể kết thúc với **tool result là kết quả cuối** mà không có assistant final; validator phải cho phép theo hợp đồng.
+- `UserMessage` leads; any `SystemMessage` is handled in a separate preamble.
+- When `AssistantMessage` contains tool calls, every call ID must be distinguishable or identified per the corresponding provider/confirmation protocol.
+- Returned tool results must match the **exact set of call IDs and tool names**.
+- No tool result precedes its assistant call.
+- Only after call/result pairs are closed does a final assistant or next model step appear.
+- No new `UserMessage` is inserted into a turn that still has pending results.
+- `returnDirect` cases may end with a **tool result as the final output** without a final assistant message; the validator must allow this per contract.
 
-**Không dùng validator completed-turn để từ chối một paused tool call đang chờ phê duyệt trong raw session log.** Với trạng thái đó, kiểm tra workflow `AWAITING_APPROVAL` và chính sách resume; prompt cho model phải qua read guard hợp lệ.
+**Do not use a completed-turn validator to reject a paused tool call awaiting approval in the raw session log.** For that state, test the `AWAITING_APPROVAL` workflow and resume policy; prompts for the model must pass through a valid read guard.
 
-## 7. Helper test: phát hiện tool result mồ côi hoặc sai thứ tự
+## 7. Test helper: detecting orphaned or out-of-order tool results
 
-Đoạn dưới đây là một **assertion helper tự xây cho completed textual turns**; không phải validator tích hợp của Spring AI. Nó dùng `getToolCalls()` và `getResponses()` để kiểm tra message text thông thường.
+Below is a **custom assertion helper for completed textual turns**; it is not a built-in Spring AI validator. It uses `getToolCalls()` and `getResponses()` to check standard text messages.
 
 ```java
 import static org.junit.jupiter.api.Assertions.*;
@@ -387,9 +387,9 @@ final class TurnAssertions {
 }
 ```
 
-Đây là kiểm tra cấu trúc **đơn giản cho text-only và completed turns**. Nó không chứng minh kết quả nghiệp vụ của tool đúng, không xử lý đầy đủ provider-specific tool-call IDs rỗng/trùng hay đa phương thức. Với dữ liệu phức tạp, cần xử lý `ToolResultPart` và các khóa fallback `#0`, `#1` theo `ToolCallDecisions.toolCallKeys(...)` đúng hợp đồng.
+This is a **simple structural check for text-only completed turns**. It does not prove business correctness of tool outputs, nor does it fully handle provider-specific blank/duplicate tool-call IDs or multimodal payloads. For complex data, handle `ToolResultPart` and fallback keys `#0`, `#1` per `ToolCallDecisions.toolCallKeys(...)` according to the contract.
 
-### 7.1. Hai ca test có lỗi được phát hiện
+### 7.1. Two test cases demonstrating failure detection
 
 ```java
 import static org.junit.jupiter.api.Assertions.*;
@@ -417,10 +417,10 @@ class ToolTurnIntegrityTest {
 
         assertDoesNotThrow(() -> TurnAssertions.assertCompletedToolTurn(
             List.of(
-                new UserMessage("Tìm tài liệu"),
+                new UserMessage("Find docs"),
                 call,
                 result,
-                new AssistantMessage("Đã tìm được tài liệu.")
+                new AssistantMessage("Found the docs.")
             )));
     }
 
@@ -434,30 +434,30 @@ class ToolTurnIntegrityTest {
         assertThrows(AssertionError.class,
             () -> TurnAssertions.assertCompletedToolTurn(
                 List.of(
-                    new UserMessage("Tìm tài liệu"),
+                    new UserMessage("Find docs"),
                     result,
-                    new AssistantMessage("Đã tìm.")
+                    new AssistantMessage("Found.")
                 )));
     }
 }
 ```
 
-Nếu test helper dùng `fail(...)` của JUnit, phương thức có thể ném `AssertionFailedError` (là `AssertionError`). Đây là lý do test `assertThrows(AssertionError.class, ...)` là đủ rộng cho ví dụ; khi muốn thông báo lỗi đẹp hơn, dùng `assertThrows(AssertionFailedError.class, ...)`.
+If the test helper calls JUnit's `fail(...)`, it throws `AssertionFailedError` (a subclass of `AssertionError`). That is why `assertThrows(AssertionError.class, ...)` is broad enough for the example; for stricter failure reporting, use `assertThrows(AssertionFailedError.class, ...)`.
 
-### 7.2. Khi nào helper này không được dùng?
+### 7.2. When must this helper NOT be used?
 
-Không áp nó cho:
-- Full event log còn **tool call đang chờ xác nhận**;
-- Một turn đang streaming;
-- Lịch sử đã được filter bỏ `TOOL` hoặc `ASSISTANT`;
-- Kết quả công cụ đa phương thức nếu không duyệt `getResults()`;
-- Một prompt server-side đang dùng provider-managed conversation thay vì các message do app sở hữu.
+Do not apply it to:
+- A full event log still holding **tool calls awaiting confirmation**;
+- An actively streaming turn;
+- History already filtered to exclude `TOOL` or `ASSISTANT`;
+- Multimodal tool results without inspecting `getResults()`;
+- Server-side prompts using provider-managed conversation state instead of app-owned messages.
 
-Trước hết hãy xác định **tập dữ liệu kiểm tra** là “completed turn phải hợp lệ” hay chỉ “log ghi lại mọi trạng thái, kể cả tạm thời”.
+First define whether the **dataset under test** is “completed turns must be valid” or “the log records every state, including transient ones.”
 
-## 8. Test cửa sổ bị cắt giữa tool turn: loại cả turn, không cắt tool result
+## 8. Testing a window cut mid-tool-turn: drop the whole turn, never orphan a tool result
 
-Dùng dữ liệu ở phần 4.2:
+Using the data from section 4.2:
 
 ```java
 import static org.junit.jupiter.api.Assertions.*;
@@ -505,18 +505,18 @@ class LongToolTurnEvictionTest {
         assertEquals(List.of("U3", "A3"),
             kept.stream().map(Message::getText).toList());
 
-        assertEquals(2, kept.size()); // < maxMessages là hợp lệ.
+        assertEquals(2, kept.size()); // < maxMessages is valid.
     }
 }
 ```
 
-**Chú ý:** ví dụ dùng `InMemoryChatMemoryRepository` để có thể lưu/đọc `ToolResponseMessage`. `JdbcChatMemoryRepository` legacy trong Spring AI 2.1 **không hỗ trợ lưu tool-call/tool-response messages** và có thể âm thầm lọc chúng, nên test này **không thể** dùng nguyên kỳ vọng ở JDBC Chat Memory. Với JDBC và tool calls, ưu tiên **Session Memory**.
+**Note:** this example uses `InMemoryChatMemoryRepository` so it can store and read back `ToolResponseMessage`. Legacy `JdbcChatMemoryRepository` in Spring AI 2.1 **does not support persisting tool-call/tool-response messages** and may silently filter them out, so this test **cannot** use the exact same expectation on JDBC Chat Memory. For JDBC with tool calls, prefer **Session Memory**.
 
-## 9. Test `ChatClient`: capture `Prompt` thực gửi model
+## 9. Testing `ChatClient`: capture the actual `Prompt` sent to the model
 
-Một cửa sổ lưu đúng không bảo đảm Advisor đưa message đúng vào model. Vì vậy test integration-style nên dùng **Chat Model giả** rồi bắt `Prompt` sau khi `MessageChatMemoryAdvisor` đã chạy.
+A properly windowed store does not guarantee the Advisor injects messages properly into the model. Integration-style tests should use a **fake Chat Model** and capture `Prompt` after `MessageChatMemoryAdvisor` executes.
 
-### 9.1. Hai lượt bình thường cùng conversation
+### 9.1. Two normal turns in the same conversation
 
 ```java
 import static org.junit.jupiter.api.Assertions.*;
@@ -597,56 +597,56 @@ class ChatClientPromptOrderTest {
 }
 ```
 
-Bài test này kiểm tra **đúng thứ tự dữ liệu đầu vào model**, không chỉ kiểm tra model “có vẻ nhớ” nội dung cũ. Không dùng LLM thật trong test thứ tự vì LLM có thể dự đoán câu trả lời mà không cần memory.
+This test checks **exact ordering of model input**, not merely whether a model “seems to remember” earlier content. Never use a live LLM for ordering tests because an LLM can guess answers without memory.
 
-### 9.2. Hai conversation độc lập
+### 9.2. Two independent conversations
 
-Sau khi đã có lượt ở A, gọi cùng câu hỏi dưới ID B. Prompt của B **không được** chứa U1/A1 của A. Test với dữ liệu có cùng từ khóa nhưng khác nội dung (“A đang học Java 21”, “B đang học Python”) để phát hiện rò rỉ.
+After adding turns to A, ask the same question under ID B. B's prompt **must not** contain A's U1/A1. Test with data sharing similar keywords but different facts (“A is learning Java 21”, “B is learning Python”) to catch cross-talk.
 
-Nếu dùng principal/tenant có database thật, phải thử trường hợp B cố truyền ID của A: backend cần **từ chối trước khi đi vào Memory Advisor**. `conversationId` chỉ là khóa truy xuất, **không tự là cơ chế phân quyền**.
+When using principals/tenants with a real database, also test B attempting to supply A's ID: the backend must **deny access before reaching the Memory Advisor**. `conversationId` is merely a lookup key, **not an authorization mechanism**.
 
-## 10. Session Memory 2.1: event log và cửa sổ **mở rộng** về đầu lượt
+## 10. Session Memory 2.1: event log and windows that **expand** back to turn start
 
-Các API `ChatMemory`, `ChatMemoryRepository` và `MessageChatMemoryAdvisor` đã được đánh dấu **deprecated từ Spring AI 2.1.0**, dự kiến loại bỏ ở 3.0. Với ứng dụng mới, dùng **Session Memory** qua `SessionService` và `SessionAdvisors`.
+`ChatMemory`, `ChatMemoryRepository`, and `MessageChatMemoryAdvisor` are marked **deprecated as of Spring AI 2.1.0**, slated for removal in 3.0. For new applications, use **Session Memory** via `SessionService` and `SessionAdvisors`.
 
-Session Memory có hai lớp:
+Session Memory has two layers:
 
-- **Full event log:** append-only, chứa message events, compaction boundaries và những event của ứng dụng.
-- **Active view:** một projection từ log để dựng prompt; việc compact/window **không xóa event nguồn**.
+- **Full event log:** append-only, holding message events, compaction boundaries, and application events.
+- **Active view:** a projection over the log used to assemble prompts; compaction/windowing **never deletes source events**.
 
-### 10.1. Ngữ nghĩa khác biệt của `EventFilter.lastN`
+### 10.1. Different semantics of `EventFilter.lastN`
 
-Trong Session Memory 2.1:
+In Session Memory 2.1:
 
-> `EventFilter.lastN(n)` lấy **ít nhất n event cuối** phù hợp rồi **mở rộng ngược về đầu lượt** nếu điểm bắt đầu rơi vào giữa một turn.
+> `EventFilter.lastN(n)` selects **at least the last n matching events** and **expands backward to the start of the turn** if the start falls inside a turn.
 
-Vì thế, **n là lower bound**, không phải upper bound. Nó trái ngược một cách có chủ ý với `MessageWindowChatMemory.maxMessages(n)`, nơi hệ thống **dịch điểm cắt về phía trước**, có thể còn ít hơn n message.
+Consequently, **n is a lower bound**, not an upper bound. This deliberately contrasts with `MessageWindowChatMemory.maxMessages(n)`, which **shifts the cut point forward** and can retain fewer than n messages.
 
-| API | Hướng điều chỉnh ranh giới | Ví dụ |
+| API | Boundary adjustment direction | Example |
 | --- | --- | --- |
-| `MessageWindowChatMemory.maxMessages(5)` | **Cắt thêm về phía trước** tới `USER` kế tiếp | 8 message có thể chỉ còn 2 |
-| `EventFilter.lastN(2)` | **Lấy thêm về phía trước trong lịch sử (ngược thời gian)** tới `USER` mở turn | 2 event cuối có thể trả 4 event |
-| `WindowCompactionStrategy.lastTurns(k)` | Giữ k **lượt hoàn chỉnh** | Không cắt giữa tool call/result |
-| `getActiveMessages(id)` | Đọc active view theo compaction/filter | Có thể chứa summary synthetic |
+| `MessageWindowChatMemory.maxMessages(5)` | **Trims forward** to the next `USER` | 8 messages may shrink to 2 |
+| `EventFilter.lastN(2)` | **Expands backward in history** to the turn-opening `USER` | Last 2 events may return 4 events |
+| `WindowCompactionStrategy.lastTurns(k)` | Keeps k **complete turns** | Never splits between tool call and result |
+| `getActiveMessages(id)` | Reads active view per compaction/filters | May include synthetic summary |
 
-### 10.2. Ví dụ cửa sổ `lastN(2)`
+### 10.2. Example of an `EventFilter.lastN(2)` window
 
 ```text
 FULL LOG:
   U1 A1   U2 A2(tool-call) T2(tool-result) A2-final
 
-Nếu chỉ lấy 2 event cuối:
-  T2 A2-final                  <-- SAI: mất tool call
+If taking only the last 2 events:
+  T2 A2-final                  <-- WRONG: missing tool call
 
-Session EventFilter.lastN(2) thực tế:
-  U2 A2(tool-call) T2 A2-final <-- ĐÚNG: giữ cả turn
+Actual Session EventFilter.lastN(2):
+  U2 A2(tool-call) T2 A2-final <-- RIGHT: preserves the whole turn
 ```
 
-Đây là **trường hợp bắt buộc phải test** khi ứng dụng sử dụng memory window trong tool loop. Nếu một adapter tự viết chỉ dùng SQL `LIMIT 2` rồi trả nguyên hai bản ghi cuối, adapter đó **không tuân thủ hợp đồng turn-aware** của Session Memory.
+This is a **mandatory test case** when an application uses a memory window inside a tool loop. If a custom adapter runs SQL `LIMIT 2` and returns only the last two rows verbatim, that adapter **violates Session Memory's turn-aware contract**.
 
-## 11. JUnit 5: kiểm tra `EventFilter.lastN` với SessionService
+## 11. JUnit 5: testing `EventFilter.lastN` with SessionService
 
-Trong test, `DefaultSessionService` và `InMemorySessionRepository` cho phép tạo session/event mà không cần model hoặc database. Các import thuộc package `org.springframework.ai.session`.
+In tests, `DefaultSessionService` and `InMemorySessionRepository` let you create sessions and events with no model or database. Imports belong to `org.springframework.ai.session`.
 
 ```java
 import static org.junit.jupiter.api.Assertions.*;
@@ -714,46 +714,46 @@ class SessionTurnBoundaryTest {
 }
 ```
 
-Kỳ vọng test rất cụ thể: **yêu cầu 2 event nhưng nhận 4 event**, vì phải bắt đầu tại `U2`. Bộ lọc không xóa các event `U1`/`A1` trong full log.
+The test expectation is very specific: **request 2 events, receive 4 events**, because expansion must reach `U2`. The filter does not delete `U1`/`A1` from the full log.
 
-### 11.1. Khi nào `lastN` không thể mở rộng?
+### 11.1. When can `lastN` NOT expand?
 
-Tài liệu Spring AI nêu những ngoại lệ:
-- Chưa có một user/turn-start trước điểm cắt (preamble events);
-- Bạn cấu hình `messageTypes` loại `USER` trước khi áp cửa sổ;
-- Cửa sổ lớn hơn toàn bộ lịch sử.
+Spring AI documentation lists exceptions:
+- There is no user/turn-start before the cut point (preamble events);
+- You configured `messageTypes` excluding `USER` before applying the window;
+- The window exceeds the entire history.
 
-Vì thế, nếu tự cấu hình filter **chỉ lấy `TOOL` và `ASSISTANT`**, bạn có thể tự bỏ đi anchor để hệ thống tìm ranh giới. Không coi `lastN` là công cụ sửa mọi filter sai.
+Therefore, if you configure a filter **keeping only `TOOL` and `ASSISTANT`**, you strip away the anchor needed to locate turn boundaries. Do not treat `lastN` as a silver bullet that repairs broken filters.
 
-### 11.2. Filter đọc khác filter ghi
+### 11.2. Read filters vs. write filters
 
-- `EventFilter`: quyết định **đọc những event nào** trong log hoặc active view.
-- `MessageFilter`: quyết định **những message nào được lưu** bởi `SessionMemoryAdvisor` trong những đường được hỗ trợ.
-- Read guard: chặn các **cặp tool-call/result chưa hợp lệ** khỏi prompt sau khi đọc.
+- `EventFilter`: determines **which events are read** from the log or active view.
+- `MessageFilter`: determines **which messages are saved** by `SessionMemoryAdvisor` on supported paths.
+- Read guard: blocks **invalid tool-call/result pairs** from entering the prompt after reading.
 
-Cấu hình `messageTypes` không bao gồm `TOOL` có thể làm prompt mất tool results dù log còn đủ. Hãy test **full log**, **kết quả filter** và **prompt sau read guard** riêng để tìm đúng nguyên nhân.
+Configuring `messageTypes` without `TOOL` can drop tool results from the prompt even when the log has them all. Test **full log**, **filter output**, and **prompt after read guard** separately to pinpoint the cause.
 
-## 12. Compaction: không tách lượt và không xóa event nguồn
+## 12. Compaction: never split turns and never delete source events
 
-Khi Session Memory cần giảm context, `WindowCompactionStrategy` có thể giữ k lượt gần nhất. Compaction ghi **`COMPACTION` boundary event**; nếu dùng summarizer thì có thể ghi thêm **synthetic summary turn**.
+When Session Memory needs to shrink context, `WindowCompactionStrategy` can keep the last k turns. Compaction writes a **`COMPACTION` boundary event**; if a summarizer is enabled, it may also record a **synthetic summary turn**.
 
-### 12.1. Ba lớp so sánh
+### 12.1. Comparing the three views
 
 ```text
 FULL LOG:
   U1 A1 U2 A2 U3 A3 COMPACTION
-   └── các event cũ vẫn nằm trong log
+   └── older events remain in the log
 
-ACTIVE VIEW sau compact giữ lastTurns(1):
+ACTIVE VIEW after compaction keeping lastTurns(1):
   U3 A3
 
-ACTIVE VIEW với summarizer, ví dụ:
+ACTIVE VIEW with summarizer, for example:
   USummary(synthetic) ASummary(synthetic) U3 A3
 ```
 
-`USummary` là **shadow user prompt** mở summary turn, `ASummary` là summary của assistant; không được coi chúng là **hai lượt user thật** khi tính số turn nghiệp vụ.
+`USummary` is a **shadow user prompt** opening the summary turn, and `ASummary` is the assistant summary; they must not be counted as **two real user turns** when measuring business turn counts.
 
-### 12.2. Test compaction không có summarizer
+### 12.2. Testing compaction without a summarizer
 
 ```java
 import static org.junit.jupiter.api.Assertions.*;
@@ -793,10 +793,10 @@ class SessionCompactionBoundaryTest {
 
         assertFalse(result.isUnchanged());
 
-        // getMessages đọc message events của cả log, không mất lịch sử.
+        // getMessages reads message events across the full log, losing no history.
         assertEquals(6, sessions.getMessages(id).size());
 
-        // Active view chỉ còn turn cuối.
+        // Active view keeps only the final turn.
         var active = sessions.getActiveMessages(id);
         assertEquals(2, active.size());
         assertEquals("U3", active.get(0).getText());
@@ -805,77 +805,77 @@ class SessionCompactionBoundaryTest {
 }
 ```
 
-Đây là ví dụ **window-only compaction** không gọi Chat Model để tạo summary. Khi dùng `ChatModelSummarizer`, active view có thể chứa summary synthetic bên cạnh các lượt được giữ; test phải kiểm tra **vai trò và provenance** của chúng thay vì áp `active.size()==2`.
+This example shows **window-only compaction** without calling a Chat Model to generate a summary. When using `ChatModelSummarizer`, the active view may contain a synthetic summary alongside retained turns; tests must check their **roles and provenance** instead of asserting `active.size()==2`.
 
-### 12.3. Vì sao không test bằng timestamp?
+### 12.3. Why not test by timestamp?
 
-`SessionEvent` có timestamp, nhưng **thứ tự của event log là thứ tự append**. `JdbcSessionRepository` dùng `seq` tăng dần trong session. Một summary sinh ở thời điểm compaction có thể được đưa trước recent turns trong active view qua boundary, dù nó được ghi **sau** các event gần đây.
+`SessionEvent` has a timestamp, yet **the order of the event log is append order**. `JdbcSessionRepository` uses an increasing `seq` within a session. A summary generated at compaction time may be placed ahead of recent turns in the active view across the boundary, even though it was written **after** those recent events.
 
-Do đó:
-- Test thứ tự log bằng **vị trí/seq/event ID**, không sort lại bằng `timestamp`.
-- Test thứ tự active view bằng danh sách sau phép projection.
-- Không giả định “event có timestamp mới nhất luôn là message cuối trong prompt”.
+Therefore:
+- Test log order by **position/seq/event ID**, without re-sorting by `timestamp`.
+- Test active view order via the projected list.
+- Do not assume “the event with the newest timestamp is always the last message in the prompt.”
 
-### 12.4. Với summarizer và synthetic events
+### 12.4. With a summarizer and synthetic events
 
-Tạo test có `ChatModelSummarizer` giả (hoặc mô hình test) để kiểm tra:
-1. Full log còn những message đã được covered.
-2. Active view chứa summary turn có `USER` synthetic + `ASSISTANT` synthetic theo hợp đồng.
-3. `EventFilter.excludeSynthetic(true)` có thể ẩn chúng khi đọc cho một mục đích riêng.
-4. `CompactionRequest.currentTurnCount()` không cộng synthetic user vào số lượt thật.
-5. Một compaction tiếp theo không ghép nhầm summary mới vào giữa tool exchange.
+Write tests using a fake `ChatModelSummarizer` (or test model) to verify:
+1. Full log still retains all covered messages.
+2. Active view holds a summary turn with synthetic `USER` + synthetic `ASSISTANT` per contract.
+3. `EventFilter.excludeSynthetic(true)` hides them when reading for a specific purpose.
+4. `CompactionRequest.currentTurnCount()` does not count synthetic users toward real turn count.
+5. Subsequent compaction does not mistakenly insert a new summary into the middle of a tool exchange.
 
-**Đừng áp `excludeSynthetic(true)` bừa bãi khi dựng prompt**: bạn có thể làm mất phần duy nhất đại diện cho nhiều turn đã compact.
+**Do not blindly apply `excludeSynthetic(true)` when assembling prompts**: you could drop the only representation of many compacted turns.
 
-## 13. Read guard và tool call chưa có kết quả
+## 13. Read guard and unanswered tool calls
 
-Trong Session Memory 2.1, `SessionMemoryAdvisor` kiểm tra lịch sử để không gửi chuỗi tool không hợp lệ:
+In Session Memory 2.1, `SessionMemoryAdvisor` inspects history so invalid tool sequences are not sent:
 
-- Một `AssistantMessage` có tool calls mà **không đủ các tool result đi ngay sau** sẽ không được đưa nguyên trạng vào prompt.
-- `ToolResponseMessage` không đáp một tool call trước đó cũng bị loại khỏi prompt.
-- Advisor ghi cảnh báo khi phát hiện, ví dụ do `messageTypes` filter loại `TOOL` hoặc do tool loop lỗi giữa chừng.
+- An `AssistantMessage` with tool calls that lacks **all immediate matching tool results** will not be included verbatim in the prompt.
+- A `ToolResponseMessage` that does not answer a preceding tool call is also stripped from the prompt.
+- The Advisor logs warnings when detected, such as when a `messageTypes` filter removes `TOOL` or a tool loop fails mid-execution.
 
-Điều này **không xóa** message khỏi event log. Hãy tách kiểm tra “event đã lưu” với kiểm tra “message thực sự được model nhận”.
+This **does not delete** messages from the event log. Separate assertions for “events saved” from assertions for “messages actually received by the model.”
 
-### 13.1. Lượt đang chờ xác nhận
+### 13.1. Turn awaiting confirmation
 
 ```text
 LOG:
-  USER: "Đặt lịch"
+  USER: "Book appointment"
   ASSISTANT(tool-call call-17, requiresConfirmation)
-  [chưa có TOOL RESULT]
+  [no TOOL RESULT yet]
 ```
 
-Đây là **pause hợp lệ** nếu workflow đang ở trạng thái chờ duyệt. Nhưng một prompt gửi model không được tùy tiện nối thêm user turn mới phía sau một tool call chưa có result.
+This is a **valid pause** if the workflow is waiting for approval. However, a prompt sent to the model must never arbitrarily append a new user turn directly after an unanswered tool call.
 
-Theo Spring AI 2.1, nếu một turn trước để lại tool calls chưa trả và người dùng gửi **một turn mới** thay vì resume, `SessionTurnAdvisor` có thể ghi kết quả trung tính `UNANSWERED_TOOL_RESULT` cho các call cũ. Nó **không chứng minh tool chưa chạy**, chỉ thể hiện log không có result; nếu một tool đã gây side effect nhưng lỗi trước khi ghi kết quả, cần đối soát hệ thống nghiệp vụ.
+According to Spring AI 2.1, if a prior turn left unanswered tool calls and the user submits a **new turn** instead of resuming, `SessionTurnAdvisor` may record a neutral `UNANSWERED_TOOL_RESULT` for the old calls. It **does not prove the tool never ran**, only that the log lacks a result; if a tool caused a side effect and failed before recording its result, business reconciliation is needed.
 
-### 13.2. Ma trận test cho read guard
+### 13.2. Read guard test matrix
 
-| Dữ liệu đã lưu | Prompt mong đợi | Cần điều tra gì |
+| Stored data | Expected prompt | What to investigate |
 | --- | --- | --- |
-| Assistant tool-call + đầy đủ result | Giữ cặp đúng thứ tự | Kiểm tra ID/name |
-| Assistant tool-call thiếu 1 trong 2 results | Không đưa cặp thiếu đó như lịch sử hợp lệ | Kết quả có bị filter? tool thất bại? |
-| Tool result không có lời gọi trước | Loại phần orphan | Có replay nhầm result? |
-| Pause `AWAITING_APPROVAL` | Không chạy tool khi chưa duyệt | Backend lưu paused state |
-| User gửi yêu cầu mới bỏ qua pause | Đóng pending calls theo cơ chế turn advisor | Không resume muộn gây hai results |
-| Một call ID có hai tool results | Không coi là hoàn tất hợp lệ | Duplicate delivery/race |
-| Turn có `returnDirect` | Ghi result theo đúng đường session turn advisor | Không bắt buộc final assistant round |
+| Assistant tool-call + complete results | Keep pair in exact order | Check IDs/names |
+| Assistant tool-call missing 1 of 2 results | Do not include incomplete pair as valid history | Were results filtered? Did tool fail? |
+| Tool result with no prior call | Strip orphaned item | Was a result replayed erroneously? |
+| `AWAITING_APPROVAL` pause | Do not run tool prior to approval | Backend persists paused state |
+| User sends new request bypassing pause | Close pending calls per turn advisor rules | Prevent late resume producing duplicate results |
+| One call ID has two tool results | Do not treat as validly completed | Duplicate delivery/race |
+| Turn with `returnDirect` | Record result per session turn advisor path | Final assistant round not required |
 
-### 13.3. Bảo vệ tool calls không chỉ là thứ tự
+### 13.3. Protecting tool calls goes beyond ordering
 
-Một `ToolResponseMessage` được đặt đúng vị trí **không chứng minh công cụ thực thi thành công**. Tool có thể trả thông báo lỗi hoặc dữ liệu sai quyền. Hãy kiểm tra `ToolResultPart`, event/status nghiệp vụ và quyền đọc. Không dùng text của tool hoặc summary làm chứng chỉ rằng đã thanh toán, xóa dữ liệu hoặc cấp quyền thành công.
+A `ToolResponseMessage` placed in the right position **does not prove the tool executed successfully**. The tool may have returned an error message or unauthorized data. Check `ToolResultPart`, business events/status, and read permissions. Never use tool text or a summary as proof that payment, data deletion, or privilege grants succeeded.
 
-## 14. Tích hợp `SessionAdvisors`: kiểm tra prompt theo từng model round
+## 14. Integrating `SessionAdvisors`: inspecting prompts per model round
 
-`SessionAdvisors` dựng hai Advisor:
+`SessionAdvisors` wires two Advisors:
 
-| Advisor | Vị trí mặc định | Vai trò |
+| Advisor | Default order | Role |
 | --- | --- | --- |
-| `SessionTurnAdvisor` | Ngoài `ToolCallingAdvisor` | Một `ChatClient.call()` = một turn, xử lý kết thúc/compaction |
-| `SessionMemoryAdvisor` | Trong vòng tool | Đọc active view, ghi user/tool results và assistant reply **mỗi model round** |
+| `SessionTurnAdvisor` | Outside `ToolCallingAdvisor` | One `ChatClient.call()` = one turn; handles completion/compaction |
+| `SessionMemoryAdvisor` | Inside tool loop | Reads active view, writes user/tool results and assistant reply **per model round** |
 
-Một cấu hình Spring AI 2.1:
+A Spring AI 2.1 configuration:
 
 ```java
 import org.springframework.ai.chat.client.ChatClient;
@@ -892,52 +892,52 @@ ChatClient client = ChatClient.builder(chatModel)
     .build();
 
 String reply = client.prompt()
-    .user("Tìm tài liệu về Session Memory.")
+    .user("Find documentation on Session Memory.")
     .tools(new CourseSearchTools(knowledgeService))
     .advisors(SessionAdvisors.session(verifiedSessionId))
     .call()
     .content();
 ```
 
-`CourseSearchTools` và `knowledgeService` là thành phần do ứng dụng tự viết. `verifiedSessionId` phải thuộc quyền principal hiện tại. Khi test, fake Chat Model trả một tool-call response rồi một final response. Capture hai `Prompt`:
-- **Round 1:** có user question của turn.
-- **Round 2:** có lịch sử đến thời điểm đó cùng tool-call/result theo vai trò, không có bản copy lặp của những message cũ.
-- **Lượt tiếp theo:** active history có final assistant của lượt trước.
-- **Session log:** có dữ liệu cần thiết cho việc dựng lại, kể cả tool messages theo hợp đồng.
+`CourseSearchTools` and `knowledgeService` are application components. `verifiedSessionId` must belong to the current principal. In tests, a fake Chat Model returns one tool-call response followed by a final response. Capture both `Prompt` instances:
+- **Round 1:** contains the user question for the turn.
+- **Round 2:** contains history up to that point plus the tool call/result by role, without duplicate copies of earlier messages.
+- **Next turn:** active history includes the final assistant reply from the previous turn.
+- **Session log:** contains the data needed for reconstruction, including tool messages per contract.
 
-Không dùng số vòng gọi model để đếm turn; một turn có thể tạo nhiều lời gọi model. Việc lọc `EventFilter.lastN(50)` giữ ranh giới lượt, nhưng chỉ **đọc** dữ liệu; nó không giới hạn số event thật sự lưu vào repository.
+Do not count model invocations to count turns; one turn can make multiple model calls. `EventFilter.lastN(50)` preserves turn boundaries, yet only **reads** data; it does not cap how many events are actually stored in the repository.
 
-### 14.1. Khi nào test sai dù hệ thống đúng?
+### 14.1. When can a test fail even though the system is right?
 
-Nếu bạn viết:
+If you write:
 
 ```java
 assertEquals(2, sessionService.getMessages(id).size());
 ```
 
-cho một lượt có tool calls, test có thể sai vì một turn có `USER`, `ASSISTANT(tool call)`, `TOOL` và `ASSISTANT(final)` — bốn message, chưa kể tool rounds khác. Kiểm tra **cấu trúc turn** thay vì áp “mỗi lượt luôn là 2 message”.
+for a turn with tool calls, the test may fail because one turn has `USER`, `ASSISTANT(tool call)`, `TOOL`, and `ASSISTANT(final)` — four messages, not counting additional tool rounds. Verify **turn structure** instead of asserting “every turn is always 2 messages.”
 
-Nếu bạn dùng `getMessages(id)` sau compaction rồi mong nó chỉ trả active view, test cũng sai: `getMessages` trả **full message log**. Dùng `getActiveMessages` để đo ngữ cảnh mô hình nhận.
+If you call `getMessages(id)` after compaction expecting only the active view, the test will also fail: `getMessages` returns the **full message log**. Use `getActiveMessages` to inspect the context the model receives.
 
-## 15. Streaming: ranh giới lượt chỉ được chốt khi có kết thúc hợp lệ
+## 15. Streaming: turn boundaries finalize only upon valid completion
 
-`ChatClient.prompt().stream()` trả `Flux`. Các chunk có thể đến theo thứ tự:
+`ChatClient.prompt().stream()` returns a `Flux`. Chunks may arrive in sequence:
 
 ```text
 subscribe
-  onNext("Tôi ")
-  onNext("đang ")
-  onNext("học Java.")
+  onNext("I ")
+  onNext("am ")
+  onNext("learning Java.")
   onComplete
 ```
 
-Có hai chuyện khác nhau:
-1. Thứ tự **các chunks** trong một model response.
-2. Thứ tự **message đã được ghi vào memory/session** sau khi phản hồi được tổng hợp.
+There are two distinct things:
+1. Order of **chunks** within one model response.
+2. Order of **messages written to memory/session** once the reply is aggregated.
 
-Không được ghi mỗi chunk thành một `AssistantMessage` độc lập rồi coi đó là nhiều lượt assistant. Khi `MessageChatMemoryAdvisor` lưu streaming, nó dùng logic tổng hợp phản hồi cuối; user message có thể đã được ghi trước khi model hoàn thành. Nếu stream lỗi/hủy, không giả định assistant final đã được lưu.
+Never write each chunk as its own `AssistantMessage` and treat it as multiple assistant turns. When `MessageChatMemoryAdvisor` saves streaming output, it aggregates the final response; the user message may already have been written before the model finishes. If the stream errors or cancels, do not assume a final assistant message was saved.
 
-### 15.1. Test happy-path streaming
+### 15.1. Testing happy-path streaming
 
 ```java
 import static org.junit.jupiter.api.Assertions.*;
@@ -971,9 +971,9 @@ class StreamingMemoryOrderTest {
         when(model.stream(any(Prompt.class)))
             .thenReturn(Flux.just(
                 new ChatResponse(List.of(
-                    new Generation(new AssistantMessage("Tôi ")))),
+                    new Generation(new AssistantMessage("I am ")))),
                 new ChatResponse(List.of(
-                    new Generation(new AssistantMessage("học Java."))))
+                    new Generation(new AssistantMessage("learning Java."))))
             ));
 
         ChatMemory memory = MessageWindowChatMemory.builder()
@@ -989,68 +989,68 @@ class StreamingMemoryOrderTest {
         String id = "stream-complete";
 
         StepVerifier.create(client.prompt()
-                .user("Bạn đang học gì?")
+                .user("What are you learning?")
                 .advisors(a -> a.param(ChatMemory.CONVERSATION_ID, id))
                 .stream()
                 .content()
                 .collectList())
             .assertNext(parts ->
-                assertEquals("Tôi học Java.", String.join("", parts)))
+                assertEquals("I am learning Java.", String.join("", parts)))
             .verifyComplete();
 
         List<Message> stored = memory.get(id);
 
         assertEquals(List.of(MessageType.USER, MessageType.ASSISTANT),
             stored.stream().map(Message::getMessageType).toList());
-        assertEquals("Tôi học Java.", stored.get(1).getText());
+        assertEquals("I am learning Java.", stored.get(1).getText());
     }
 }
 ```
 
-Bài test này có **hai chunks nhưng chỉ một assistant message** sau khi stream hoàn tất bình thường. Không dựa trên text UI đơn thuần; nó đọc lại memory.
+This test produces **two chunks yet only one assistant message** after normal stream completion. It does not rely merely on UI text; it reads back memory.
 
-### 15.2. Error/cancel không phải completed turn
+### 15.2. Error/cancel is not a completed turn
 
-Thêm hai test đối chứng:
+Add two control tests:
 
-- `Flux.concat(Flux.just(firstChunk), Flux.error(...))`: provider lỗi giữa chừng; không chấm assistant final như câu trả lời hoàn chỉnh.
-- `StepVerifier.create(stream).expectNextCount(2).thenCancel().verify()`: subscriber hủy; không coi `doFinally(CANCEL)` là `onComplete`.
+- `Flux.concat(Flux.just(firstChunk), Flux.error(...))`: provider fails mid-stream; never record a partial assistant as a completed answer.
+- `StepVerifier.create(stream).expectNextCount(2).thenCancel().verify()`: subscriber cancels; never treat `doFinally(CANCEL)` as `onComplete`.
 
-Một `take(2)` có thể hoàn tất downstream và **hủy upstream**, nên khi đo trạng thái phải xác định đang quan sát nhánh nào. Khi ứng dụng cần lưu partial transcript cho UI, phải đánh dấu `INCOMPLETE` riêng, không đưa chúng vào memory như một assistant final bình thường.
+A `take(2)` can complete downstream while **canceling upstream**, so when inspecting state be explicit about which signal path you are observing. When an app must persist partial transcripts for the UI, mark them `INCOMPLETE` separately rather than inserting them into memory as normal final assistant replies.
 
-## 16. JDBC và thứ tự: kiểm tra bằng kho thật, không sort theo thời gian
+## 16. JDBC and ordering: verify against a real store, do not sort by timestamp
 
-`JdbcChatMemoryRepository` trong Spring AI 2.1 lưu `sequence_id` để đọc message **cũ → mới**; `timestamp` trong metadata dùng cho hiển thị hoặc phân tích. Nếu hai message có timestamp bằng nhau, thứ tự vẫn được xác định từ chuỗi/số thứ tự repository, không phải bằng việc bạn tự sort theo `createdAt`.
+`JdbcChatMemoryRepository` in Spring AI 2.1 stores `sequence_id` to read messages **oldest → newest**; `timestamp` in metadata is for display or analytics. When two messages share the same timestamp, ordering is still determined by the repository's sequence/index, not by sorting manually on `createdAt`.
 
-### 16.1. Test tích hợp cần kiểm tra gì?
+### 16.1. What should integration tests verify?
 
-1. Tạo database test riêng, schema/dialect tương thích với Spring AI đang dùng.
-2. Ghi 2–3 turn qua `ChatMemory`; đọc lại bằng một repository instance khác dùng **cùng database**.
-3. Xác nhận thứ tự role và text chính xác.
-4. Restart context hoặc mở connection mới và đọc lại, xác nhận persistence.
-5. Thử thêm một `SystemMessage` mới, xác nhận policy giữ system mới và bỏ system cũ theo cấu hình.
-6. Nếu cần tool transcript với JDBC, **không dùng kỳ vọng rằng legacy JDBC Chat Memory giữ tool messages**; sử dụng `JdbcSessionRepository` của Session Memory.
-7. Thử đọc bằng conversation ID khác; repository chỉ trả đúng ID đã yêu cầu.
-8. Kiểm tra quyền owner/tenant **trước** khi cho caller truy cập ID.
+1. Set up a dedicated test database with schema/dialect matching your Spring AI version.
+2. Write 2–3 turns via `ChatMemory`; read back with a different repository instance pointing to the **same database**.
+3. Assert exact role and text order.
+4. Restart the context or open a new connection and read back to confirm persistence.
+5. Add a new `SystemMessage` and verify the policy keeps the new system and drops the old one per config.
+6. If you need tool transcripts with JDBC, **do not assume legacy JDBC Chat Memory retains tool messages**; use Session Memory's `JdbcSessionRepository`.
+7. Read using a different conversation ID; the repository must return only the requested ID.
+8. Verify owner/tenant authorization **before** letting the caller access any ID.
 
-### 16.2. Đừng dùng timestamp thay thứ tự event
+### 16.2. Do not use timestamp in place of event order
 
 ```sql
--- Minh họa việc kiểm tra thứ tự lưu message:
--- tên schema/column phụ thuộc dialect và bản Spring AI.
+-- Illustration for inspecting stored message order:
+-- exact schema/column names depend on dialect and Spring AI version.
 SELECT *
 FROM SPRING_AI_CHAT_MEMORY
 WHERE conversation_id = :conversation_id
 ORDER BY sequence_id ASC;
 ```
 
-Đây là câu SQL **minh họa để quan sát**, không phải hướng dẫn sửa bảng do Spring AI quản lý. Dùng API `ChatMemory.get(...)`/`SessionService.getEvents(...)` trong test ứng dụng trước; chỉ query SQL khi điều tra lỗi persistence/dialect.
+This SQL is **illustrative for inspection**, not an instruction to alter Spring AI-managed tables. Use `ChatMemory.get(...)`/`SessionService.getEvents(...)` in application tests first; query SQL directly only when diagnosing persistence/dialect issues.
 
-Với Session JDBC, `SessionEvent` được đọc theo **thứ tự chèn/seq**, không theo timestamp; compaction boundary có thể sắp lại active view có chủ đích. Không so sánh “log order == active view order” một cách mù quáng sau compaction.
+With Session JDBC, `SessionEvent` records are read in **insertion/`seq` order**, not timestamp order; compaction boundaries can intentionally re-project the active view. Do not blindly assert “log order == active view order” after compaction.
 
-## 17. Ghi đồng thời: kiểm tra thứ tự *logical turn*, không chỉ thứ tự commit
+## 17. Concurrent writes: test *logical turn* ordering, not just commit order
 
-Hai yêu cầu A và B cùng `conversationId` có thể chạy đồng thời:
+Two requests A and B with the same `conversationId` can run concurrently:
 
 ```text
 Thread A                       Thread B
@@ -1060,242 +1060,242 @@ append U2                      append U3
 call model A ...               call model B ...
 saveAll [U1,A1,U2,A2]          saveAll [U1,A1,U3,A3]
          \                     /
-          \--- last writer wins --> có nguy cơ mất một turn
+          \--- last writer wins --> risk of losing a turn
 ```
 
-`ChatMemoryRepository.saveAll` có nghĩa **replace danh sách** đối với conversation ID. Transaction của mỗi lệnh save **không tự ngăn lost update** khi hai request cùng đọc state cũ.
+`ChatMemoryRepository.saveAll` means **replace the list** for that conversation ID. The transaction of each individual save **does not prevent lost updates** when two requests read the same stale state.
 
-### 17.1. Phép thử đồng thời cần đồng bộ tại barrier
+### 17.1. Concurrency tests should synchronize at a barrier
 
-Đừng cố tái hiện race bằng `Thread.sleep(50)` rồi hy vọng chúng giao nhau. Dùng `CountDownLatch` hoặc barrier trong fake repository/service:
+Do not try to reproduce races with `Thread.sleep(50)` hoping they overlap. Use `CountDownLatch` or a barrier inside a fake repository/service:
 
 ```text
-1. Repository có [U1, A1].
-2. Thread A đọc snapshot, dừng ở barrier.
-3. Thread B đọc cùng snapshot, dừng ở barrier.
-4. Thả cả hai, mỗi thread thêm một turn.
-5. Kiểm tra có bao nhiêu turn được lưu; nếu thiếu là lost update.
-6. Bật queue/CAS/fencing theo conversation.
-7. Lặp lại và chứng minh hai lượt đều tồn tại, theo thứ tự được chấp nhận.
+1. Repository holds [U1, A1].
+2. Thread A reads snapshot, pauses at barrier.
+3. Thread B reads same snapshot, pauses at barrier.
+4. Release both; each thread adds a turn.
+5. Check how many turns were saved; if one is missing, that is a lost update.
+6. Enable per-conversation queue/CAS/fencing.
+7. Repeat and prove both turns survive in an acceptable order.
 ```
 
-Đây là **test chứng minh nhu cầu điều phối**, không phải test hứa rằng `MessageWindowChatMemory` có sẵn lock xuyên pod. Nếu nghiệp vụ yêu cầu hội thoại tuyến tính, dùng **một active turn/session tại một thời điểm**, queue theo ID hoặc compare-and-swap event version.
+This is a **test proving the need for coordination**, not a test claiming `MessageWindowChatMemory` includes cross-pod locking out of the box. If business logic requires linear conversations, enforce **one active turn/session at a time**, queue by ID, or use compare-and-swap event versions.
 
-### 17.2. Session Memory cũng cần serialize turn
+### 17.2. Session Memory also requires serialized turns
 
-`SessionRepository` có optimistic concurrency cho append events, nhưng Session Memory **không tự biết một tool call đang chạy hay chỉ bị bỏ dở**. Một turn mới có thể thấy tool call đang mở và xem đó là pause bị bỏ. Spring AI khuyến cáo **một ChatClient call tại một thời điểm cho mỗi session**.
+`SessionRepository` provides optimistic concurrency for appending events, yet Session Memory **does not automatically know whether a tool call is still running or abandoned**. A new turn might observe an open tool call and treat it as an abandoned pause. Spring AI recommends **one `ChatClient` call at a time per session**.
 
-- Test hai lượt cùng session được queue và không xen message.
-- Test optimistic append với `getEventVersion`/`appendEvents(expectedVersion)` để phát hiện stale writer.
-- Test một tool call bị bỏ dở và cách `SessionTurnAdvisor` đóng nó khi có turn mới.
-- Test không resume một pending confirmation sau khi turn mới đã chốt kết quả thay thế.
-- Không giữ JDBC transaction mở trong suốt lúc chờ LLM/tool.
+- Test that two turns on the same session are queued and never interleave messages.
+- Test optimistic append with `getEventVersion`/`appendEvents(expectedVersion)` to detect stale writers.
+- Test an abandoned tool call and how `SessionTurnAdvisor` closes it when a new turn arrives.
+- Test that a pending confirmation cannot be resumed after a new turn already finalized a replacement outcome.
+- Never hold a JDBC transaction open while waiting on an LLM or tool call.
 
-## 18. Bộ test hồi quy và kỹ thuật phát hiện lỗi
+## 18. Regression suite and fault-detection techniques
 
-### 18.1. Ma trận bắt buộc
+### 18.1. Mandatory matrix
 
-| Kịch bản | Input/cách tạo | Kỳ vọng |
+| Scenario | Input/setup | Expected |
 | --- | --- | --- |
-| Hai turn đơn giản | `U1,A1,U2,A2` | Giữ đúng thứ tự |
-| Cửa sổ vừa khít | `maxMessages=4`, bốn message | Không evict |
-| Cắt đúng `USER` | `maxMessages=5` với system | Bỏ đúng turn cũ |
-| Cắt giữa `ASSISTANT` | Turn nhiều message | Dịch tới user tiếp theo, không giữ nửa turn |
-| Một turn dài hơn window | 4 message, `maxMessages=3` | Có thể bỏ toàn bộ non-system turn |
-| Thay system | Thêm system mới | System cũ bị thay theo policy |
-| Tool call/result hợp lệ | Call ID `call-7` và response `call-7` | Không orphan, role chính xác |
-| Tool result sai ID | Call `call-7`, result `call-8` | Validator phát hiện |
-| Tool result đi trước | TOOL trước ASSISTANT call | Validator phát hiện |
-| Hai tool calls, thiếu một result | `call-a`, `call-b`; chỉ có a | Không coi turn completed hợp lệ |
-| Session `lastN(2)` | Đuôi tool turn có 4 message | Mở rộng về `USER`, trả 4 event |
-| Filter ẩn USER | Filter chỉ ASSISTANT/TOOL | Không giả định tự mở rộng về user |
-| Compaction 3→1 turn | Giữ lastTurns(1) | Full log còn, active view giữ nguyên turn |
-| Summary synthetic | Summarizer bật | Phân biệt synthetic turn và turn thật |
-| Prompt qua Advisor | Chat Model giả capture prompt | History trước user mới, không trùng |
-| Tool loop hai rounds | Model→tool→model | Chỉ một user turn |
-| Unanswered tool call | Tool call thiếu result trong log | Read guard không đưa prompt sai |
-| Confirmation pause | Pending approval | Không tự thực thi tool hoặc resume sai |
-| Streaming complete | Hai chunks | Một assistant final và đúng thứ tự |
-| Streaming cancel | Hủy trước terminal | Không chốt final giả |
-| Legacy JDBC | Ghi tool messages | Biết repository có thể filter chúng |
-| Session JDBC | Ghi tool messages | Persist call/result và đúng seq |
-| Hai request cùng ID | Barrier concurrent writes | Không mất/invert turn sau điều phối |
-| Hai principal | Dùng A/B IDs | Không lấy nhầm memory |
-| Xóa trong khi stream | Mark DELETING, chặn writer | Không hồi sinh turn sau xóa |
-| Vector Store retrieval | Ký ức xa tìm theo nghĩa | Không suy “độ tương đồng cao” thành thứ tự thời gian |
+| Two simple turns | `U1,A1,U2,A2` | Exact order preserved |
+| Window exact fit | `maxMessages=4`, four messages | No eviction |
+| Cut right at `USER` | `maxMessages=5` with system | Drops exact old turn |
+| Cut mid-`ASSISTANT` | Multi-message turn | Advances to next user, never keeps half-turn |
+| Single turn longer than window | 4 messages, `maxMessages=3` | May evict entire non-system turn |
+| Replace system | Add new system | Old system replaced per policy |
+| Valid tool call/result | Call ID `call-7` and response `call-7` | No orphans, exact roles |
+| Tool result wrong ID | Call `call-7`, result `call-8` | Validator catches mismatch |
+| Tool result precedes call | TOOL before ASSISTANT call | Validator catches order error |
+| Two tool calls, missing one result | `call-a`, `call-b`; only a answered | Do not treat as valid completed turn |
+| Session `lastN(2)` | Trailing 4-message tool turn | Expands back to `USER`, returns 4 events |
+| Filter hiding USER | Filter keeping only ASSISTANT/TOOL | Do not assume automatic expansion to user |
+| Compaction 3→1 turn | Keep `lastTurns(1)` | Full log intact, active view keeps whole turn |
+| Synthetic summary | Summarizer enabled | Distinguish synthetic turn from real turns |
+| Prompt via Advisor | Fake Chat Model captures prompts | History precedes new user, no duplicates |
+| Two-round tool loop | Model→tool→model | Still only one user turn |
+| Unanswered tool call | Tool call missing result in log | Read guard omits invalid prompt |
+| Confirmation pause | Pending approval | Do not auto-run tool or resume wrongly |
+| Streaming complete | Two chunks | One final assistant in right order |
+| Streaming cancel | Cancel before terminal | Do not record fake final |
+| Legacy JDBC | Write tool messages | Know repository may filter them |
+| Session JDBC | Write tool messages | Persists call/result with exact seq |
+| Two requests same ID | Barrier concurrent writes | No lost/inverted turns after coordination |
+| Two principals | A/B IDs | No cross-tenant memory leakage |
+| Delete during stream | Mark DELETING, fence writers | No turn resurrection after delete |
+| Vector Store retrieval | Distant memory matched by semantics | Do not confuse “high similarity” with chronological order |
 
 ### 18.2. Property-based testing
 
-Ngoài vài fixture cố định, hãy sinh nhiều chuỗi turn hợp lệ:
+Beyond a few fixed fixtures, generate many valid turn sequences:
 
 ```text
 Turn = USER
-       + 0..k lần [ASSISTANT(tool_calls) + TOOL(results)]
-       + 0..1 lần ASSISTANT(final)
+       + 0..k times [ASSISTANT(tool_calls) + TOOL(results)]
+       + 0..1 times ASSISTANT(final)
 
 Conversation = Turn1 + Turn2 + ... + TurnN
 WindowSize = 1..M
 ```
 
-Với mỗi chuỗi và kích thước:
-1. Dùng cửa sổ Spring AI thực hoặc một reference model độc lập.
-2. Kiểm tra mọi non-system message còn lại **bắt đầu ở đầu turn**.
-3. Kiểm tra thứ tự của các message còn lại là một **suffix của các turn nguyên vẹn**, không đảo.
-4. Với Session filter, kiểm tra kết quả cuối **không cắt giữa turn** khi có turn-start trong tập lọc.
-5. Kiểm tra bảo toàn tool call/result cho completed turns, không tạo orphan.
-6. Khi kích hoạt compaction, kiểm tra full log giữ nguyên nguồn và active view hợp lệ.
+For each sequence and window size:
+1. Run the real Spring AI window or an independent reference model.
+2. Verify remaining non-system messages **begin at a turn start**.
+3. Verify the order of remaining messages is a **suffix of intact turns**, never scrambled.
+4. For Session filters, verify the result **never cuts mid-turn** when a turn-start is included in the filtered set.
+5. Verify tool call/result preservation for completed turns without creating orphans.
+6. When compaction triggers, verify the full log keeps all source events and the active view is valid.
 
-Đây là mô tả **chiến lược kiểm thử**; có thể dùng jqwik hoặc QuickTheories trong ứng dụng Java. Đừng viết một property “cửa sổ lúc nào cũng có đúng N message”: nó trái hợp đồng turn-boundary eviction.
+This describes a **testing strategy**; you can use jqwik or QuickTheories in Java applications. Never write a property stating “the window always has exactly N messages”—that violates turn-boundary eviction.
 
 ### 18.3. Metamorphic tests
 
-Một vài quan hệ dễ kiểm chứng mà không cần LLM thật:
-- Thêm một turn **mới và hoàn chỉnh** không được đảo thứ tự các turn còn giữ.
-- Tăng `maxMessages` không được làm mất thêm một turn hợp lệ khi cùng một lịch sử được nạp ở một lần xử lý (cần lưu ý khác biệt nếu chạy incremental eviction từ các trạng thái đã mất dữ liệu).
-- Thay `conversationId` nhưng không đổi nội dung phải tạo lịch sử độc lập.
-- Tắt compaction không được làm thay đổi thứ tự **raw append log** đã ghi.
-- Thay provider/model stub không được ảnh hưởng phép so sánh message role/ID ở một fixture cố định.
-- Bật logging/metrics Advisor không được tự tạo message mới hoặc subscribe stream lần thứ hai.
+Several relations easy to verify without a live LLM:
+- Appending a **new complete turn** must never invert the order of remaining turns.
+- Increasing `maxMessages` must never drop an additional valid turn when the same history is processed in one pass (note differences if running incremental eviction from already-trimmed states).
+- Changing `conversationId` with identical content must yield independent histories.
+- Disabling compaction must not alter the order of the persisted **raw append log**.
+- Swapping provider/model stubs must not affect message role/ID comparisons on a fixed fixture.
+- Enabling logging/metrics Advisors must not create extra messages or subscribe to streams a second time.
 
-**Đừng chạy test property trên LLM thật** nếu mục đích là invariant cấu trúc: nondeterminism, chi phí và độ trễ làm lỗi khó tái hiện.
+**Do not run property tests against a live LLM** when testing structural invariants: non-determinism, cost, and latency make failures hard to reproduce.
 
-## 19. Các lỗi kiểm thử thường gặp
+## 19. Common testing mistakes
 
-### Lỗi 1 — Chỉ dùng `assertEquals(N, memory.get(id).size())`
+### Mistake 1 — Using only `assertEquals(N, memory.get(id).size())`
 
-Đếm đúng không chứng minh thứ tự đúng, thậm chí có thể trái với turn-boundary eviction. **Sửa:** so sánh role + text + ID theo thứ tự và điểm bắt đầu lượt.
+Having the right count does not prove order, and can even contradict turn-boundary eviction. **Fix:** verify role + text + ID in order and check turn starts.
 
-### Lỗi 2 — Đồng nhất maxMessages với số turn
+### Mistake 2 — Equating maxMessages with turn count
 
-Một turn có nhiều message, nhất là khi gọi công cụ. **Sửa:** đếm `UserMessage` mở lượt, không lấy `messages.size()/2`.
+A single turn can contain many messages, especially with tool calling. **Fix:** count turn-opening `UserMessage` entries instead of dividing `messages.size()/2`.
 
-### Lỗi 3 — Tưởng `Session EventFilter.lastN(n)` phải trả đúng n
+### Mistake 3 — Assuming `Session EventFilter.lastN(n)` must return exactly n
 
-Nó có thể **trả nhiều hơn n** khi mở rộng ngược về đầu lượt. **Sửa:** test lower bound và toàn vẹn turn.
+It can **return more than n** when expanding backward to the start of a turn. **Fix:** test the lower bound and turn completeness.
 
-### Lỗi 4 — Tưởng window legacy luôn giữ n message cuối
+### Mistake 4 — Assuming legacy window always keeps the last n messages
 
-Nếu điểm cắt rơi giữa lượt, hệ thống dịch tới user tiếp theo; có thể giữ ít hơn n. **Sửa:** test whole-turn eviction.
+If the cut lands mid-turn, the window advances to the next user; fewer than n may remain. **Fix:** test whole-turn eviction.
 
-### Lỗi 5 — Dùng `getMessages` để đo active view
+### Mistake 5 — Using `getMessages` to inspect the active view
 
-`SessionService.getMessages` đọc full message log; `getActiveMessages` đọc active view. **Sửa:** chọn đúng API và chấm riêng.
+`SessionService.getMessages` reads the full message log; `getActiveMessages` reads the active view. **Fix:** choose the right API and assert separately.
 
-### Lỗi 6 — Sort event theo timestamp
+### Mistake 6 — Sorting events by timestamp
 
-Timestamps có thể trùng, còn compaction xây view theo boundary. **Sửa:** giữ insertion/sequence order.
+Timestamps can tie, and compaction builds views by boundary. **Fix:** preserve insertion/sequence order.
 
-### Lỗi 7 — Đọc `ToolResponseMessage.getText()` và tưởng đã giữ tất cả content parts
+### Mistake 7 — Reading `ToolResponseMessage.getText()` and assuming all content parts are intact
 
-Với media/multimodal, text không bao quát mọi nội dung. **Sửa:** test `getResults()` và `getParts()` khi ứng dụng có media.
+With media/multimodal data, text does not cover all content. **Fix:** inspect `getResults()` and `getParts()` whenever media is used.
 
-### Lỗi 8 — Yêu cầu mọi paused tool call trong raw log đều có result
+### Mistake 8 — Requiring every paused tool call in the raw log to have a result
 
-Pause đang chờ duyệt có thể hợp lệ. **Sửa:** kiểm tra trạng thái workflow và read guard của prompt.
+A pause awaiting approval can be valid. **Fix:** check workflow state and the prompt's read guard.
 
-### Lỗi 9 — Dùng legacy JDBC để kiểm thử persistence của tool messages
+### Mistake 9 — Using legacy JDBC to test tool message persistence
 
-Repository legacy JDBC có thể lọc các message đó. **Sửa:** dùng `JdbcSessionRepository` khi cần lưu tool flow.
+Legacy JDBC repositories may filter those messages out. **Fix:** use `JdbcSessionRepository` when persisting tool flows.
 
-### Lỗi 10 — Test Chat Model bằng câu trả lời tự nhiên
+### Mistake 10 — Testing Chat Model behavior via natural-language answers
 
-Model có thể đoán đúng dù prompt thiếu lịch sử. **Sửa:** capture `Prompt.getInstructions()` và so sánh cấu trúc.
+The model may guess correctly even when the prompt lacks history. **Fix:** capture `Prompt.getInstructions()` and check structure.
 
-### Lỗi 11 — Dùng `Thread.sleep` để tạo race
+### Mistake 11 — Using `Thread.sleep` to trigger races
 
-Không deterministic, dễ flaky CI. **Sửa:** barrier/latch/fake repository có lịch điều khiển.
+Non-deterministic and prone to flaky CI. **Fix:** barrier/latch/fake repository with deterministic scheduling.
 
-### Lỗi 12 — Chỉ test cùng conversation ID trong một thread
+### Mistake 12 — Testing only one conversation ID on a single thread
 
-Không phát hiện rò rỉ liên tenant hoặc lost update. **Sửa:** test nhiều ID, nhiều principal và concurrency.
+Misses cross-tenant leaks and lost updates. **Fix:** test multiple IDs, multiple principals, and concurrency.
 
-### Lỗi 13 — Coi streaming `onNext` là assistant final
+### Mistake 13 — Treating streaming `onNext` as a final assistant
 
-Chunk là phần của response, không phải turn hoàn chỉnh. **Sửa:** kiểm tra normal completion và readback memory.
+Chunks are parts of a response, not completed turns. **Fix:** test normal completion and memory readback.
 
-### Lỗi 14 — Không kiểm tra quyền trước memory retrieval
+### Mistake 14 — Skipping authorization checks before memory retrieval
 
-`conversationId` là định danh, không phải quyền. **Sửa:** service xác thực owner/tenant trước khi gọi Advisor; test `FORBIDDEN` riêng.
+`conversationId` is an identifier, not permission. **Fix:** service validates owner/tenant before invoking Advisors; test `FORBIDDEN` explicitly.
 
-## 20. Bài thực hành
+## 20. Hands-on exercises
 
-### Bài tập A — Xác định điểm cắt hợp lệ
+### Exercise A — Identify the valid cut point
 
-Cho chuỗi:
+Given the sequence:
 
 ```text
 S U1 A1 U2 A(tool-a) T(a) A2-final U3 A3
 ```
 
-Với `MessageWindowChatMemory.maxMessages(5)`, hãy xác định message còn lại và giải thích vì sao `ToolResponseMessage` không thể là message đầu cửa sổ. Sau đó áp `EventFilter.lastN(2)` cho **full Session log tương đương, không tính S trong các event test**. Giải thích vì sao hai API có thể cho kết quả khác nhau mà vẫn đúng hợp đồng.
+With `MessageWindowChatMemory.maxMessages(5)`, determine which messages remain and explain why `ToolResponseMessage` cannot be the first message of the window. Then apply `EventFilter.lastN(2)` to the **equivalent full Session log, excluding S from the test events**. Explain why the two APIs can yield different outputs while both obeying their contracts.
 
-### Bài tập B — Tạo validator có nhiều tool calls
+### Exercise B — Build a validator supporting multiple tool calls
 
-Mở rộng `TurnAssertions` để hỗ trợ:
-- Hai tool calls trong một assistant reply;
-- Tool ID bị trùng và fallback position key theo provider;
-- `ToolResultPart` có nội dung đa phương thức;
-- Một tool result báo lỗi nhưng vẫn có ID hợp lệ;
-- Một turn kết thúc `returnDirect` mà không có final assistant.
+Extend `TurnAssertions` to support:
+- Two tool calls in a single assistant reply;
+- Duplicate tool IDs and provider positional fallback keys;
+- `ToolResultPart` with multimodal content;
+- A tool result reporting an error while still having a valid ID;
+- A turn ending via `returnDirect` with no final assistant message.
 
-**Đạt:** không bỏ sót một result hoặc nhầm “có result” với “tool thành công”.
+**Pass criteria:** never miss a result or confuse “has a result” with “tool succeeded.”
 
-### Bài tập C — Session 2.1 và compaction
+### Exercise C — Session 2.1 and compaction
 
-Tạo 10 turn, trong đó một turn có hai vòng tool. Test `EventFilter.lastN(3)`, compaction giữ `lastTurns(2)`, full log và active view. Bật summarizer giả trả một summary kiểm soát được, xác minh synthetic summary turn và không tăng số user turns thật.
+Create 10 turns, one of which has two tool rounds. Test `EventFilter.lastN(3)`, compaction keeping `lastTurns(2)`, full log, and active view. Enable a fake summarizer returning a deterministic summary, verify the synthetic summary turn, and confirm real user turn count does not increase.
 
-**Đạt:** không mất event gốc và không cắt tool call/result.
+**Pass criteria:** no source events lost and no split tool calls/results.
 
-### Bài tập D — Thứ tự prompt qua ChatClient
+### Exercise D — Prompt ordering through ChatClient
 
-Dùng Mockito Chat Model với `MessageChatMemoryAdvisor` và hai conversation IDs. Sau hai lượt A, một lượt B, capture ba `Prompt` và đối chiếu role/text ở đúng ID.
+Use a Mockito Chat Model with `MessageChatMemoryAdvisor` and two conversation IDs. After two turns on A and one turn on B, capture all three `Prompt` instances and verify roles/texts for each ID.
 
-**Đạt:** prompt A2 chứa A1 trước user mới; prompt B không chứa bất kỳ thông tin nào của A.
+**Pass criteria:** prompt A2 includes A1 before the new user input; prompt B contains nothing from A.
 
-### Bài tập E — JDBC và concurrency
+### Exercise E — JDBC and concurrency
 
-Dùng Testcontainers PostgreSQL cho `JdbcSessionRepository`. Tạo một session, chạy các turn qua service có **một active turn**. Cho hai HTTP requests tới gần như đồng thời; kiểm tra thứ tự event, số event và không có result mồ côi. Bỏ cơ chế serialize trong môi trường test cô lập để thấy race có thể xảy ra.
+Use Testcontainers PostgreSQL for `JdbcSessionRepository`. Create a session and run turns through a service enforcing **one active turn**. Send two HTTP requests nearly simultaneously; check event order, event count, and zero orphaned results. Disable serialization in an isolated test environment to observe how the race occurs.
 
-**Đạt:** kết quả bền vững qua restart và có quy tắc thứ tự theo session, không dựa vào timestamp.
+**Pass criteria:** state survives restarts and follows session sequence rules rather than timestamps.
 
-### Bài tập F — Streaming hoàn tất, lỗi và hủy
+### Exercise F — Streaming completion, error, and cancellation
 
-Fake Chat Model phát chunks thành công, lỗi giữa chừng và bị subscriber cancel. Đọc lại memory sau từng nhánh; phân biệt `UserMessage` đã chấp nhận, assistant partial và assistant final.
+Have a fake Chat Model emit chunks successfully, fail mid-stream, and be cancelled by the subscriber. Read back memory after each branch; distinguish accepted `UserMessage`, partial assistant, and final assistant.
 
-**Đạt:** không lưu mỗi chunk như một turn, không biến cancel thành completion.
+**Pass criteria:** never save each chunk as a turn, and never turn a cancellation into a completion.
 
-### Tự đánh giá
+### Self-check
 
-**1. Một turn bắt đầu bởi message nào?** Thông thường bởi `UserMessage` và kéo dài đến ngay trước `UserMessage` kế tiếp.
+**1. Which message starts a turn?** Typically a `UserMessage`, extending up to right before the next `UserMessage`.
 
-**2. Có phải mỗi turn luôn có hai message?** Không; tool call/result và nhiều rounds làm một turn có nhiều message.
+**2. Does every turn always have two messages?** No; tool calls/results and multiple rounds make a turn span many messages.
 
-**3. `MessageWindowChatMemory.maxMessages(5)` có luôn trả năm message không?** Không; whole-turn eviction có thể làm danh sách ngắn hơn.
+**3. Does `MessageWindowChatMemory.maxMessages(5)` always return five messages?** No; whole-turn eviction can yield a shorter list.
 
-**4. `EventFilter.lastN(2)` có thể trả bốn event không?** Có; nó mở rộng về đầu turn nếu điểm cắt rơi giữa turn.
+**4. Can `EventFilter.lastN(2)` return four events?** Yes; it expands backward to the turn start if the cut falls mid-turn.
 
-**5. Vì sao không xóa tool-call message mà giữ tool result?** Vì provider cần cặp tool-call/result hợp lệ; một result mồ côi có thể làm prompt bị từ chối.
+**5. Why shouldn't you delete the tool-call message while keeping the tool result?** Because providers require valid tool-call/result pairs; an orphaned result can cause the prompt to be rejected.
 
-**6. Tại sao `getMessages` khác `getActiveMessages`?** Một bên đọc full message log, một bên đọc active view sau compaction.
+**6. Why does `getMessages` differ from `getActiveMessages`?** One reads the full message log, while the other reads the active view after compaction.
 
-**7. Thứ tự Session event có nên sắp bằng `Instant` không?** Không; thứ tự append/seq mới là hợp đồng đọc log.
+**7. Should Session events be sorted by `Instant`?** No; append/`seq` order is the contract for reading the log.
 
-**8. Legacy JDBC Chat Memory có phù hợp để lưu tool transcript đầy đủ không?** Không; nhiều tool messages bị lọc. Dùng Session JDBC nếu cần lưu toàn bộ tool flow.
+**8. Is legacy JDBC Chat Memory suitable for storing full tool transcripts?** No; many tool messages are filtered out. Use Session JDBC when full tool flows must be persisted.
 
-**9. Tool call chưa có result trong raw log có luôn là lỗi không?** Không; có thể là trạng thái pause hợp lệ, nhưng prompt phải được xử lý bởi read guard hoặc quy trình đóng pending calls.
+**9. Is an unanswered tool call in the raw log always a bug?** No; it can be a valid pause state, though prompts must go through a read guard or pending-call closure flow.
 
-**10. Lấy memory A bằng ID A có tự chứng minh người gọi có quyền đọc không?** Không. Cần kiểm tra principal/tenant/owner tại backend.
+**10. Does retrieving memory A with ID A prove the caller is authorized to read it?** No. Principal/tenant/owner checks must happen on the backend.
 
-## 21. Tài liệu tham khảo
+## 21. References
 
-- [Spring AI 2.1 — Chat Memory, turn-boundary eviction và MessageWindowChatMemory](https://docs.spring.io/spring-ai/reference/api/chat-memory.html)
-- [Spring AI 2.1 — Session Memory: append-only log và active view](https://docs.spring.io/spring-ai/reference/api/session.html)
-- [Spring AI 2.1 — Session Concepts: turn, synthetic summary và event ordering](https://docs.spring.io/spring-ai/reference/api/session/concepts.html)
-- [Spring AI 2.1 — Event Filtering và `EventFilter.lastN`](https://docs.spring.io/spring-ai/reference/api/session/event-filter.html)
-- [Spring AI 2.1 — Session ChatClient Integration, read guard và tool loop](https://docs.spring.io/spring-ai/reference/api/session/chat-client.html)
-- [Spring AI 2.1 — Session Compaction và WindowCompactionStrategy](https://docs.spring.io/spring-ai/reference/api/session/compaction.html)
-- [Spring AI 2.1 — ChatClient và MessageChatMemoryAdvisor](https://docs.spring.io/spring-ai/reference/api/chatclient.html)
-- [Spring AI 2.1 — Tool Calling và advisor order](https://docs.spring.io/spring-ai/reference/api/tools.html)
+- [Spring AI 2.1 — Chat Memory, turn-boundary eviction, and MessageWindowChatMemory](https://docs.spring.io/spring-ai/reference/api/chat-memory.html)
+- [Spring AI 2.1 — Session Memory: append-only log and active view](https://docs.spring.io/spring-ai/reference/api/session.html)
+- [Spring AI 2.1 — Session Concepts: turn, synthetic summary, and event ordering](https://docs.spring.io/spring-ai/reference/api/session/concepts.html)
+- [Spring AI 2.1 — Event Filtering and `EventFilter.lastN`](https://docs.spring.io/spring-ai/reference/api/session/event-filter.html)
+- [Spring AI 2.1 — Session ChatClient Integration, read guard, and tool loop](https://docs.spring.io/spring-ai/reference/api/session/chat-client.html)
+- [Spring AI 2.1 — Session Compaction and WindowCompactionStrategy](https://docs.spring.io/spring-ai/reference/api/session/compaction.html)
+- [Spring AI 2.1 — ChatClient and MessageChatMemoryAdvisor](https://docs.spring.io/spring-ai/reference/api/chatclient.html)
+- [Spring AI 2.1 — Tool Calling and advisor order](https://docs.spring.io/spring-ai/reference/api/tools.html)
 - [Spring AI 2.1 — `AssistantMessage.Builder` Javadoc](https://docs.spring.io/spring-ai/docs/2.1.x/api/org/springframework/ai/chat/messages/AssistantMessage.Builder.html)
 - [Spring AI 2.1 — `ToolResponseMessage` Javadoc](https://docs.spring.io/spring-ai/docs/2.1.x/api/org/springframework/ai/chat/messages/ToolResponseMessage.html)
 - [Spring AI 2.1 — `EventFilter` Javadoc](https://docs.spring.io/spring-ai/docs/2.1.x/api/org/springframework/ai/session/EventFilter.html)
@@ -1304,4 +1304,4 @@ Fake Chat Model phát chunks thành công, lỗi giữa chừng và bị subscri
 - [Project Reactor — StepVerifier](https://projectreactor.io/docs/core/release/reference/testing.html)
 - [JUnit 5 — Assertions](https://junit.org/junit5/docs/current/user-guide/)
 
-> **Ghi nhớ:** Kiểm thử memory không chỉ là đếm message. Với **`MessageWindowChatMemory`**, điểm cắt được dịch **về phía trước** để giữ những turn nguyên vẹn, nên cửa sổ có thể ngắn hơn `maxMessages`. Với **Session Memory `EventFilter.lastN`**, điểm bắt đầu được mở rộng **ngược về đầu turn**, nên kết quả có thể dài hơn `n`. Luôn kiểm tra **thứ tự theo sự kiện, vai trò, cặp tool-call/result, ranh giới lượt và prompt thực sự gửi model**; đồng thời tách full log khỏi active view, giữ quyền tenant và không biến streaming partial thành assistant final.
+> **Remember:** Testing memory is not just counting messages. With **`MessageWindowChatMemory`**, the cut point shifts **forward** to keep turns intact, so the window may be shorter than `maxMessages`. With **Session Memory `EventFilter.lastN`**, the start expands **backward to the start of the turn**, so the result may be longer than `n`. Always verify **event ordering, roles, tool-call/result pairs, turn boundaries, and the actual prompt sent to the model**; while keeping the full log distinct from the active view, enforcing tenant isolation, and never turning partial streaming chunks into a final assistant message.

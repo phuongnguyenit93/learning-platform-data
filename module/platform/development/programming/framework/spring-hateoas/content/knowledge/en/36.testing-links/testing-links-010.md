@@ -1,16 +1,16 @@
-# Golden response test cho Spring HATEOAS
+# Golden response tests for Spring HATEOAS
 
-Một API có hypermedia không chỉ trả dữ liệu. Representation còn chứa link relation, URI, embedded resource, metadata phân trang và đôi khi cả affordance. Khi một thay đổi serializer hoặc assembler vô tình làm mất link **self**, đổi relation hoặc thay cấu trúc HAL, unit test cho service vẫn có thể pass dù client thực tế bị hỏng.
+An API with hypermedia returns more than data. A representation also includes link relations, URIs, embedded resources, pagination metadata, and sometimes affordances. When a serializer or assembler change accidentally drops the **self** link, alters a relation, or changes the HAL structure, service unit tests can still pass while real clients break.
 
-**Golden response test** kiểm tra representation HTTP hoàn chỉnh bằng cách so sánh response hiện tại với một response chuẩn đã được duyệt. Với Spring HATEOAS, cách làm này giúp phát hiện thay đổi ngoài ý muốn trong HAL JSON, đồng thời giữ được contract mà client đang sử dụng.
+A **golden response test** checks the complete HTTP representation by comparing the current response against an approved reference response. With Spring HATEOAS, this approach catches unintended changes in HAL JSON while preserving the contract clients depend on.
 
-Bài này xây dựng golden response test cho endpoint **GET /orders/{id}** bằng MockMvc và JSONAssert, sau đó mở rộng sang collection, pagination, link relation, content negotiation và các response phụ thuộc quyền truy cập.
+This lesson builds a golden response test for the **GET /orders/{id}** endpoint using MockMvc and JSONAssert, then extends it to collections, pagination, link relations, content negotiation, and permission-dependent responses.
 
-## 1. Golden response test là gì?
+## 1. What is a golden response test?
 
-Golden response test còn được gọi là snapshot test hoặc approval test. Test lưu một response mẫu đã được xác nhận là đúng. Mỗi lần chạy, ứng dụng tạo response mới rồi so sánh nó với fixture chuẩn.
+A golden response test is also known as a snapshot test or approval test. The test stores a sample response verified to be correct. On each run, the application produces a fresh response and compares it against the reference fixture.
 
-Ví dụ response chuẩn cho một đơn hàng:
+Example reference response for an order:
 
 ~~~json
 {
@@ -28,40 +28,40 @@ Ví dụ response chuẩn cho một đơn hàng:
 }
 ~~~
 
-Golden test kiểm tra response hiện tại có cùng cấu trúc và giá trị contract với fixture hay không. Nếu assembler vô tình bỏ link customer, đổi relation self, đổi kiểu dữ liệu total hoặc thêm field không mong muốn, test sẽ báo khác biệt.
+The golden test checks whether the current response has the same structure and contract values as the fixture. If an assembler accidentally omits the customer link, changes the self relation, alters the data type of total, or adds an unexpected field, the test reports a difference.
 
-Golden response test phù hợp để bảo vệ contract serialization. Nó không thay thế unit test cho nghiệp vụ, test authorization hoặc test từng link relation. Nên kết hợp các cấp test để vừa phát hiện thay đổi toàn response, vừa xác định rõ nguyên nhân khi có lỗi.
+Golden response tests are well suited for protecting serialization contracts. They do not replace business-logic unit tests, authorization tests, or individual link-relation tests. Combine testing levels so you both detect response-wide regressions and pinpoint the exact cause when a failure occurs.
 
-## 2. Vì sao hypermedia cần golden response test?
+## 2. Why does hypermedia need golden response tests?
 
-Một response HATEOAS có nhiều phần mà client có thể phụ thuộc:
+A HATEOAS response has many parts that clients may rely on:
 
-- Field dữ liệu như id, status, total.
-- Link relation như self, next, search, customer.
-- URI đích trong thuộc tính href.
-- Cấu trúc _embedded của collection.
-- Metadata phân trang trong page.
-- Metadata affordance hoặc template khi media type hỗ trợ.
+- Data fields such as id, status, and total.
+- Link relations such as self, next, search, and customer.
+- Target URIs inside the href property.
+- The _embedded structure of collections.
+- Pagination metadata inside page.
+- Affordance or template metadata when supported by the media type.
 
-Một thay đổi tưởng như nhỏ có thể phá client. Ví dụ:
+A seemingly minor change can break clients. For example:
 
-| Thay đổi ngoài ý muốn | Ảnh hưởng tới client |
+| Unintended change | Impact on clients |
 |---|---|
-| Xóa link self | Client mất URI chuẩn để quay lại resource |
-| Đổi relation customer thành client | Client không tìm thấy link theo relation cũ |
-| Đổi href từ /customers/7 sang URI nội bộ | Client không thể truy cập tài nguyên |
-| Đổi _embedded.orders thành _embedded.orderList | Client không tìm thấy collection |
-| Bỏ link next | Client không thể tiếp tục duyệt trang |
-| Đổi page.totalElements thành field khác | Client mất metadata phân trang |
-| Serialize số tiền thành chuỗi | Client có thể không parse được kiểu dữ liệu cũ |
+| Removing the self link | Clients lose the canonical URI to revisit the resource |
+| Changing relation customer to client | Clients cannot find the link under the old relation |
+| Changing href from /customers/7 to an internal URI | Clients cannot reach the resource |
+| Changing _embedded.orders to _embedded.orderList | Clients cannot locate the collection |
+| Dropping the next link | Clients cannot continue paging |
+| Renaming page.totalElements to another field | Clients lose pagination metadata |
+| Serializing monetary amounts as strings | Clients may fail to parse the old numeric type |
 
-Golden response test bảo vệ toàn representation. Các test focused vẫn cần thiết để diễn đạt rõ các yêu cầu quan trọng như link self phải trỏ đúng item hoặc next phải giữ filter.
+Golden response tests protect the entire representation. Focused tests remain essential to express key requirements clearly, such as ensuring the self link points to the exact item or next preserves filters.
 
-## 3. Golden fixture nên được lưu ở đâu?
+## 3. Where should golden fixtures be stored?
 
-Lưu response chuẩn trong test resources, tách khỏi source code production.
+Store reference responses in test resources, separate from production source code.
 
-Một cấu trúc thường dùng:
+A common layout:
 
 ~~~text
 src/
@@ -77,11 +77,11 @@ src/
                 └── orders-empty.hal.json
 ~~~
 
-Tên fixture nên thể hiện endpoint và tình huống. Ví dụ **order-42.hal.json** mô tả response chi tiết một đơn hàng; **orders-page-0.hal.json** mô tả trang đầu; **orders-empty.hal.json** mô tả kết quả tìm kiếm rỗng.
+Fixture names should reflect the endpoint and scenario. For example, **order-42.hal.json** describes a single order detail response; **orders-page-0.hal.json** describes the first page; **orders-empty.hal.json** describes an empty search result.
 
-Không lưu fixture ở thư mục production resources. Fixture là dữ liệu kiểm thử và nên được quản lý cùng test để reviewer thấy rõ thay đổi contract trong pull request.
+Do not store fixtures in production resource directories. Fixtures are test data and should be managed alongside tests so reviewers can clearly see contract changes in pull requests.
 
-Với response phụ thuộc vai trò hoặc media type, tạo fixture riêng có tên thể hiện điều kiện:
+For responses that vary by role or media type, create separate fixtures whose names reflect the condition:
 
 ~~~text
 golden/
@@ -93,13 +93,13 @@ golden/
     └── order-search.hal-forms.json
 ~~~
 
-Chỉ tạo nhiều fixture khi các response thực sự có contract khác nhau. Không nhân bản fixture cho những trường hợp chỉ khác dữ liệu không có ý nghĩa với contract.
+Only create multiple fixtures when responses genuinely have different contracts. Do not duplicate fixtures for cases that only differ in data without contract significance.
 
-## 4. Chuẩn bị dữ liệu kiểm thử ổn định
+## 4. Preparing deterministic test data
 
-Golden test chỉ đáng tin khi đầu vào có thể tái tạo. Không nên để response phụ thuộc vào dữ liệu ngẫu nhiên hoặc thời gian hiện tại.
+Golden tests are only trustworthy when inputs are reproducible. Avoid letting responses depend on random data or the current wall-clock time.
 
-Một fixture đơn hàng nên có dữ liệu cố định:
+An order fixture should use fixed data:
 
 ~~~java
 Order order = new Order(
@@ -111,9 +111,9 @@ Order order = new Order(
 );
 ~~~
 
-Các giá trị như ID, trạng thái, số tiền và thời gian phải được kiểm soát. Nếu service tạo timestamp bằng clock hiện tại, hãy inject Clock và dùng Clock.fixed(...) trong test.
+Values such as IDs, status, amounts, and timestamps must be controlled. If a service generates timestamps using the current clock, inject a Clock and supply Clock.fixed(...) in tests.
 
-Ví dụ:
+Example:
 
 ~~~java
 Clock fixedClock = Clock.fixed(
@@ -122,23 +122,23 @@ Clock fixedClock = Clock.fixed(
 );
 ~~~
 
-Với repository hoặc service mock, cấu hình trả về cùng một object cho mỗi lần chạy. Với integration test dùng database test, tạo dữ liệu fixture theo script hoặc factory có giá trị cố định.
+With mocked repositories or services, configure them to return the exact same objects on every run. With integration tests using a test database, seed fixture data via scripts or factories with fixed values.
 
-Tránh đưa vào golden response:
+Avoid including in golden responses:
 
-- UUID ngẫu nhiên tạo mới mỗi lần test.
-- Timestamp lấy từ Instant.now().
-- Request ID hoặc trace ID thay đổi theo lần chạy.
-- Dữ liệu phụ thuộc thứ tự không được quy định.
-- Giá trị host hoặc port ngẫu nhiên nếu link được serialize thành absolute URI.
+- Random UUIDs generated anew on every test run.
+- Timestamps taken from Instant.now().
+- Request IDs or trace IDs that change per run.
+- Data depending on unspecified ordering.
+- Random host or port values when links are serialized as absolute URIs.
 
-Nếu một field thay đổi là một phần contract và cần được kiểm tra, hãy làm cho nó xác định bằng clock, fixture hoặc cấu hình test thay vì bỏ qua field đó.
+If a varying field is part of the contract and needs verification, make it deterministic through a clock, fixture, or test configuration instead of ignoring that field.
 
-## 5. Ổn định host, scheme và port trong link
+## 5. Stabilizing host, scheme, and port in links
 
-Spring HATEOAS có thể tạo absolute link dựa trên HTTP request hiện tại. Vì vậy, response có thể chứa host, scheme và port.
+Spring HATEOAS can generate absolute links from the current HTTP request. Consequently, responses may contain host, scheme, and port.
 
-Nếu test chạy trên môi trường khác nhau, link có thể thay đổi:
+If tests run across different environments, links may vary:
 
 ~~~text
 http://localhost/orders/42
@@ -146,7 +146,7 @@ https://test-host/orders/42
 https://api.example.test:8443/orders/42
 ~~~
 
-Nếu href là một phần contract, hãy cố định request context để tạo URI nhất quán. Với MockMvc, có thể dùng request post-processor:
+If href is part of the contract, fix the request context to produce consistent URIs. With MockMvc, you can use a request post-processor:
 
 ~~~java
 MockHttpServletRequestBuilder request = get("/orders/42")
@@ -159,19 +159,19 @@ MockHttpServletRequestBuilder request = get("/orders/42")
     .accept(MediaTypes.HAL_JSON);
 ~~~
 
-Sau đó fixture có thể dùng host chuẩn:
+Then the fixture can use the standard host:
 
 ~~~text
 https://api.example.test:8443/orders/42
 ~~~
 
-Nếu API contract cố ý dùng relative URI, fixture nên chứa relative URI và test cần cấu hình link generation tương ứng. Không nên chuẩn hóa hoặc bỏ qua toàn bộ href chỉ để test pass, vì khi đó golden test không còn bảo vệ được link.
+If the API contract intentionally uses relative URIs, the fixture should contain relative URIs and tests should configure link generation accordingly. Do not normalize away or ignore all hrefs just to make tests pass, because then the golden test stops protecting links.
 
-Trong môi trường có reverse proxy, forwarded headers có thể ảnh hưởng URI được tạo. Hãy có test riêng xác nhận scheme, host và prefix bên ngoài mà client thực sự nhìn thấy.
+In environments with a reverse proxy, forwarded headers can affect generated URIs. Write dedicated tests verifying the external scheme, host, and prefix that clients actually observe.
 
-## 6. Tạo golden fixture cho một HAL response
+## 6. Creating a golden fixture for a HAL response
 
-Ví dụ file **src/test/resources/golden/orders/order-42.hal.json**:
+Example file **src/test/resources/golden/orders/order-42.hal.json**:
 
 ~~~json
 {
@@ -190,23 +190,23 @@ Ví dụ file **src/test/resources/golden/orders/order-42.hal.json**:
 }
 ~~~
 
-Fixture chỉ lưu field công khai của representation. Không đưa dữ liệu nội bộ như entity version, database key không công bố hoặc thông tin debug vào fixture.
+Fixtures should contain only public representation fields. Do not include internal data such as entity versions, unpublished database keys, or debug details in fixtures.
 
-Cấu trúc JSON của fixture cần khớp với media type được endpoint trả về. Nếu endpoint trả HAL JSON, test phải gửi **Accept: application/hal+json** và kiểm tra content type tương thích với HAL.
+The fixture's JSON structure must match the media type returned by the endpoint. If the endpoint returns HAL JSON, the test must send **Accept: application/hal+json** and assert a HAL-compatible content type.
 
-## 7. So sánh JSON bằng JSONAssert
+## 7. Comparing JSON with JSONAssert
 
-Không nên so sánh response JSON bằng chuỗi thuần:
+Do not compare JSON responses using plain string equality:
 
 ~~~java
 assertThat(actual).isEqualTo(expected);
 ~~~
 
-So sánh chuỗi nhạy cảm với khoảng trắng, xuống dòng và thứ tự field JSON. Hai JSON object có thể tương đương về cấu trúc nhưng khác thứ tự key.
+String comparison is sensitive to whitespace, line breaks, and JSON field order. Two JSON objects can be structurally equivalent while having different key ordering.
 
-JSONAssert so sánh cấu trúc JSON. Với **JSONCompareMode.STRICT**, test yêu cầu các field khớp, không cho phép field thừa và giữ thứ tự phần tử trong array; thứ tự key của JSON object không phải yếu tố quyết định.
+JSONAssert compares JSON structure. With **JSONCompareMode.STRICT**, tests require fields to match, disallow extra fields, and preserve array element order; JSON object key order is not a deciding factor.
 
-Ví dụ:
+Example:
 
 ~~~java
 JSONAssert.assertEquals(
@@ -216,13 +216,13 @@ JSONAssert.assertEquals(
 );
 ~~~
 
-Chế độ strict phù hợp khi fixture đại diện cho contract response đầy đủ. Nếu một phần response được phép mở rộng, hãy dùng custom comparator hoặc các assertion focused cho đúng field đó thay vì chuyển toàn bộ test sang chế độ quá dễ dãi.
+Strict mode is appropriate when a fixture represents the complete response contract. If one part of a response is allowed to be extensible, use a custom comparator or focused assertions for that specific field instead of switching the entire test to an overly permissive mode.
 
-## 8. Viết golden response test bằng MockMvc
+## 8. Writing a golden response test with MockMvc
 
-MockMvc chạy request qua Spring MVC pipeline trong môi trường test. Nó có thể kiểm tra controller, assembler, message converter và content negotiation mà không cần mở cổng HTTP thật.
+MockMvc runs requests through the Spring MVC pipeline inside the test environment. It can verify controllers, assemblers, message converters, and content negotiation without opening a real HTTP port.
 
-Ví dụ test:
+Example test:
 
 ~~~java
 import static java.nio.charset.StandardCharsets.UTF_8;
@@ -309,15 +309,15 @@ class OrderControllerGoldenTest {
 }
 ~~~
 
-Trong test slice, cần đăng ký controller, assembler và các dependency liên quan bằng cấu hình test. Nếu mục tiêu là kiểm tra cả auto-configuration Spring Boot, có thể dùng **@SpringBootTest** kết hợp **@AutoConfigureMockMvc**.
+In a slice test, register the controller, assembler, and related dependencies via test configuration. If the goal is to also verify Spring Boot auto-configuration, you can use **@SpringBootTest** combined with **@AutoConfigureMockMvc**.
 
-Golden test trên xác nhận response hoàn chỉnh. Khi một field hoặc link thay đổi, JSONAssert chỉ ra vị trí khác biệt để reviewer đánh giá thay đổi đó có chủ đích hay không.
+The golden test above verifies the complete response. When a field or link changes, JSONAssert pinpoints the differing location so reviewers can evaluate whether the change was intentional.
 
-## 9. Kết hợp golden test với assertion theo link relation
+## 9. Combining golden tests with link-relation assertions
 
-Golden fixture tốt cho việc phát hiện thay đổi toàn response, nhưng assertion riêng giúp mô tả rõ hành vi hypermedia quan trọng.
+Golden fixtures are great for detecting whole-response changes, while dedicated assertions clearly document important hypermedia behavior.
 
-Ví dụ:
+Example:
 
 ~~~java
 mockMvc.perform(
@@ -330,20 +330,20 @@ mockMvc.perform(
     .andExpect(jsonPath("$._links.customer.href").exists());
 ~~~
 
-Một số điều cần kiểm tra:
+Things to verify:
 
-- Link self trỏ đúng resource hiện tại.
-- Link relation tới customer chỉ xuất hiện khi đơn hàng có customer.
-- Link payment chỉ xuất hiện khi workflow cho phép.
-- Link cancel không xuất hiện khi đơn đã hoàn tất.
-- Link search được đánh dấu templated: true nếu href chứa URI template.
-- Link next chỉ xuất hiện khi còn trang tiếp theo.
+- The self link points to the current resource.
+- The customer link relation appears only when the order has a customer.
+- The payment link appears only when permitted by the workflow.
+- The cancel link does not appear once the order is completed.
+- The search link is marked templated: true if href contains a URI template.
+- The next link appears only when a next page exists.
 
-Các assertion này kiểm tra semantics. Một golden fixture có thể cho biết response thay đổi, còn assertion relation giúp giải thích vì sao thay đổi đó không hợp lệ.
+These assertions verify semantics. A golden fixture tells you that a response changed, whereas relation assertions explain why that change is invalid.
 
-## 10. Golden test cho collection response
+## 10. Golden tests for collection responses
 
-Collection HAL có thêm _embedded và link cấp collection. Ví dụ:
+HAL collections add _embedded and collection-level links. Example:
 
 ~~~json
 {
@@ -381,13 +381,13 @@ Collection HAL có thêm _embedded và link cấp collection. Ví dụ:
 }
 ~~~
 
-Golden test collection cần kiểm tra cả cấu trúc _embedded và link ở cấp collection. Không nhầm link self của từng item với link self của collection.
+Collection golden tests must verify both the _embedded structure and collection-level links. Do not confuse each item's self link with the collection's self link.
 
-Nếu thứ tự item là một phần contract, fixture nên giữ thứ tự và so sánh array ở chế độ strict. Nếu thứ tự không được quy định, test có thể so sánh theo ID hoặc dùng comparator phù hợp; không nên vô tình bỏ qua thứ tự khi API có cam kết sort.
+If item order is part of the contract, the fixture should maintain that order and compare arrays in strict mode. If order is unspecified, tests can compare by ID or use an appropriate comparator; do not accidentally ignore ordering when the API promises sorted results.
 
-## 11. Golden test cho PagedModel
+## 11. Golden tests for PagedModel
 
-Paged response có thêm metadata phân trang và các link điều hướng.
+Paged responses add pagination metadata and navigation links.
 
 ~~~json
 {
@@ -421,9 +421,9 @@ Paged response có thêm metadata phân trang và các link điều hướng.
 }
 ~~~
 
-Fixture phải dùng tập dữ liệu cố định để totalElements, totalPages và link next không thay đổi giữa các lần chạy.
+Fixtures must use a fixed dataset so totalElements, totalPages, and the next link do not change across runs.
 
-Các assertion quan trọng:
+Key assertions:
 
 ~~~java
 .andExpect(jsonPath("$.page.number").value(0))
@@ -432,11 +432,11 @@ Các assertion quan trọng:
 .andExpect(jsonPath("$._links.next.href").exists());
 ~~~
 
-Với trang cuối, cần fixture hoặc focused test xác nhận next không còn tồn tại. Với trang đầu, kiểm tra hành vi prev theo contract của API. Nếu endpoint có filter và sort, link điều hướng phải giữ những query parameter đó.
+For the last page, include a fixture or focused test confirming that next no longer exists. For the first page, check prev behavior according to the API contract. If the endpoint accepts filters and sorting, navigation links must retain those query parameters.
 
-## 12. Golden test cho search template và affordance
+## 12. Golden tests for search templates and affordances
 
-Search link là một phần contract hypermedia quan trọng. Ví dụ:
+The search link is an important part of the hypermedia contract. Example:
 
 ~~~json
 {
@@ -449,7 +449,7 @@ Search link là một phần contract hypermedia quan trọng. Ví dụ:
 }
 ~~~
 
-Test nên xác nhận cả relation, URI template và metadata:
+Tests should verify the relation, URI template, and metadata:
 
 ~~~java
 mockMvc.perform(
@@ -463,40 +463,40 @@ mockMvc.perform(
         .value(org.hamcrest.Matchers.containsString("{?status")));
 ~~~
 
-Nếu API hỗ trợ HAL-FORMS, template có thể được serialize trong _templates. Golden fixture HAL-FORMS nên được tách riêng khỏi HAL JSON vì cấu trúc representation và media type khác nhau.
+If the API supports HAL-FORMS, templates may be serialized inside _templates. HAL-FORMS golden fixtures should be kept separate from HAL JSON because their representation structures and media types differ.
 
-Không nên chỉ kiểm tra href có chứa một chuỗi bất kỳ. Hãy xác nhận các biến quan trọng mà client cần dùng và bảo đảm link có relation đúng.
+Do not merely assert that href contains an arbitrary string. Confirm the important variables clients need to use and verify the link has the right relation.
 
-## 13. Xử lý các giá trị động trong golden response
+## 13. Handling dynamic values in golden responses
 
-Một số field có thể thay đổi theo request hoặc môi trường:
+Some fields can vary by request or environment:
 
-- Absolute URI chứa host và port.
-- Timestamp do hệ thống tạo.
-- ID sinh tự động.
-- Correlation ID.
-- Giá trị phân trang phụ thuộc dữ liệu.
-- Link chỉ xuất hiện với một role hoặc tenant cụ thể.
+- Absolute URIs containing host and port.
+- System-generated timestamps.
+- Auto-generated IDs.
+- Correlation IDs.
+- Data-dependent pagination values.
+- Links appearing only for a specific role or tenant.
 
-Có ba chiến lược:
+There are three strategies:
 
-**1. Cố định đầu vào và môi trường.** Đây là lựa chọn ưu tiên. Dùng ID cố định, clock cố định, host/port cố định, database fixture và principal xác định.
+**1. Fix inputs and environment.** This is the preferred choice. Use fixed IDs, a fixed clock, fixed host/port, database fixtures, and deterministic principals.
 
-**2. Chuẩn hóa đúng field không thuộc contract.** Nếu một giá trị thực sự không phải contract, có thể parse JSON rồi thay giá trị đó bằng placeholder trước khi so sánh. Chỉ chuẩn hóa field cụ thể; không xóa toàn bộ _links hoặc href.
+**2. Normalize only non-contract fields.** If a value is genuinely not part of the contract, you can parse the JSON and replace that value with a placeholder before comparing. Normalize only the specific field; never strip entire _links or href entries.
 
-**3. Dùng custom comparator.** Khi một field cần được kiểm tra theo quy tắc thay vì giá trị chính xác, custom comparator có thể xác nhận dạng URI, timestamp hoặc pattern. Comparator phải vẫn bắt được thay đổi contract có ý nghĩa.
+**3. Use a custom comparator.** When a field must be checked by pattern rather than an exact value, a custom comparator can validate URI format, timestamp syntax, or regex patterns. The comparator must still catch meaningful contract changes.
 
-Ví dụ, nếu correlation ID không phải nội dung API công bố cho client, có thể loại riêng field đó khỏi phép so sánh. Nhưng nếu href thay đổi từ public host sang internal host, đó là lỗi contract cần phát hiện, không phải biến động nên bỏ qua.
+For example, if a correlation ID is not content published for client consumption, you can exclude that specific field from comparison. However, if href changes from a public host to an internal host, that is a contract bug to catch, not noise to ignore.
 
-## 14. Golden response theo quyền người dùng
+## 14. Golden responses by user permissions
 
-Link có thể thay đổi theo authorization. Ví dụ:
+Links can change depending on authorization. For example:
 
-- Customer chỉ thấy link self, customer và payment.
-- Support agent thấy thêm link refund.
-- Administrator thấy thêm link audit.
+- Customers see only self, customer, and payment links.
+- Support agents additionally see the refund link.
+- Administrators additionally see the audit link.
 
-Nếu response khác nhau theo role, hãy tạo test với principal xác định và fixture riêng cho mỗi contract cần bảo vệ.
+If responses vary by role, write tests with fixed principals and separate fixtures for each contract to protect.
 
 ~~~java
 mockMvc.perform(
@@ -508,19 +508,19 @@ mockMvc.perform(
     .andExpect(jsonPath("$._links.refund.href").exists());
 ~~~
 
-Test cho customer có thể xác nhận link refund không được công bố nếu contract yêu cầu ẩn capability đó:
+Tests for customers can assert that the refund link is not published when the contract requires hiding that capability:
 
 ~~~java
 .andExpect(jsonPath("$._links.refund").doesNotExist());
 ~~~
 
-Ẩn link không thay thế kiểm tra quyền ở endpoint đích. Golden response chỉ kiểm tra representation được trả cho principal cụ thể; cần test authorization riêng để xác nhận người dùng không thể gọi trực tiếp hành động không được phép.
+Hiding a link does not replace permission checks on the target endpoint. Golden responses only verify the representation returned to a specific principal; dedicated authorization tests are needed to confirm users cannot directly invoke unauthorized actions.
 
-## 15. Golden test cho content negotiation
+## 15. Golden tests for content negotiation
 
-Một endpoint có thể hỗ trợ nhiều media type. Test phải gửi đúng Accept header và xác nhận Content-Type của response.
+An endpoint can support multiple media types. Tests must send the right Accept header and assert the response Content-Type.
 
-Ví dụ HAL:
+HAL example:
 
 ~~~java
 mockMvc.perform(
@@ -533,97 +533,97 @@ mockMvc.perform(
     ));
 ~~~
 
-Nếu endpoint hỗ trợ thêm representation khác, hãy tạo test riêng cho từng media type. Không dùng chung fixture HAL cho response JSON thuần hoặc HAL-FORMS.
+If the endpoint supports additional representations, create separate tests for each media type. Do not share a HAL fixture for plain JSON or HAL-FORMS responses.
 
-Nếu client gửi media type không được hỗ trợ, test có thể xác nhận 406 Not Acceptable theo cấu hình content negotiation của ứng dụng.
+When a client sends an unsupported media type, tests can verify 406 Not Acceptable according to the application's content negotiation setup.
 
-## 16. Khi nào dùng golden test, khi nào dùng focused test?
+## 16. When to use golden tests vs. focused tests?
 
-Hai dạng test phục vụ mục đích khác nhau:
+Both test styles serve different purposes:
 
-| Tiêu chí | Golden response | Focused assertion |
+| Criterion | Golden response | Focused assertion |
 |---|---|---|
-| Phạm vi | Toàn representation | Một field, link hoặc quy tắc |
-| Phát hiện field bị thêm/xóa | Có | Chỉ khi có assertion |
-| Phát hiện link relation thay đổi | Có | Có nếu test đúng relation |
-| Giải thích mục đích assertion | Thường ít cụ thể | Rõ ràng |
-| Bảo trì fixture | Cần cập nhật khi contract thay đổi | Thường ít công việc hơn |
-| Phù hợp | Regression contract, serialization | Quy tắc nghiệp vụ và hypermedia cụ thể |
+| Scope | Entire representation | One field, link, or rule |
+| Detects added/removed fields | Yes | Only when asserted |
+| Detects changed link relations | Yes | Yes if testing that relation |
+| Explains assertion intent | Often less specific | Explicit |
+| Fixture maintenance | Must update when contract changes | Typically less work |
+| Best suited for | Contract regressions, serialization | Specific business and hypermedia rules |
 
-Một chiến lược cân bằng là có golden test cho một số response đại diện và focused test cho các điều kiện quan trọng. Không cần snapshot mọi endpoint và mọi tổ hợp filter; số lượng fixture quá lớn làm việc cập nhật trở nên tốn kém.
+A balanced strategy combines golden tests for representative responses with focused tests for critical conditions. There is no need to snapshot every endpoint and every filter combination; too many fixtures make updates expensive.
 
-## 17. Cập nhật golden fixture khi contract thay đổi
+## 17. Updating golden fixtures when the contract changes
 
-Khi golden test thất bại, không nên tự động chép response mới thành fixture. Hãy xác định nguyên nhân trước:
+When a golden test fails, do not blindly copy the new response into the fixture. Determine the cause first:
 
-1. Đọc diff để biết field, relation hoặc href nào đã thay đổi.
-2. Kiểm tra thay đổi có được yêu cầu trong task hoặc thiết kế API không.
-3. Xác nhận thay đổi có tương thích với client hiện tại không.
-4. Cập nhật tài liệu contract và focused test nếu semantics thay đổi.
-5. Chỉ cập nhật fixture sau khi reviewer chấp thuận thay đổi.
-6. Chạy lại test để xác nhận fixture mới phản ánh contract đã duyệt.
+1. Read the diff to see which field, relation, or href changed.
+2. Check whether the change was requested by the task or API design.
+3. Confirm whether the change is compatible with existing clients.
+4. Update contract documentation and focused tests if semantics changed.
+5. Update the fixture only after reviewers approve the change.
+6. Re-run tests to confirm the new fixture reflects the approved contract.
 
-Một fixture thay đổi cùng code trong cùng pull request giúp reviewer nhìn thấy contract HTTP thay đổi. Không cập nhật fixture chỉ để làm build xanh nếu chưa hiểu vì sao response khác.
+Updating a fixture alongside code in the same pull request helps reviewers see HTTP contract changes clearly. Never update a fixture just to turn the build green without understanding why the response changed.
 
-Nếu response mới chỉ khác timestamp hoặc host do môi trường test không ổn định, hãy sửa cách tạo dữ liệu hoặc request context để test deterministic thay vì cập nhật fixture theo giá trị ngẫu nhiên.
+If the new response only differs in timestamps or host because of an unstable test environment, fix data seeding or the request context to make the test deterministic rather than updating the fixture with random values.
 
-## 18. Tránh golden test quá mong manh
+## 18. Avoiding overly brittle golden tests
 
-Golden test có thể trở nên khó bảo trì nếu nó so sánh các chi tiết không có ý nghĩa với client.
+Golden tests can become hard to maintain if they compare details meaningless to clients.
 
-Một số cách giảm độ mong manh:
+Ways to reduce brittleness:
 
-- So sánh JSON theo cấu trúc thay vì chuỗi.
-- Giữ fixture nhỏ, chỉ chứa response tiêu biểu.
-- Cố định clock, ID, host, port và database state.
-- Không đưa stack trace, debug data hoặc request ID vào representation công khai.
-- Dùng custom comparator cho đúng field thực sự động.
-- Không bỏ qua toàn bộ _links hoặc _embedded.
-- Kiểm tra riêng relation và URI quan trọng.
-- Giữ thứ tự array khi thứ tự đó là một phần contract.
-- Tách fixture theo media type và role khi response thực sự khác nhau.
+- Compare JSON structurally rather than as raw strings.
+- Keep fixtures small, covering only representative responses.
+- Fix the clock, IDs, host, port, and database state.
+- Exclude stack traces, debug data, or request IDs from public representations.
+- Use custom comparators only for fields that are genuinely dynamic.
+- Do not ignore entire _links or _embedded sections.
+- Test key relations and URIs separately.
+- Preserve array ordering when ordering is part of the contract.
+- Separate fixtures by media type and role when responses truly differ.
 
-Không nên dùng một chế độ so sánh quá lỏng cho tất cả fixture. Nếu test cho phép field thừa và thiếu tùy ý, nó có thể bỏ lọt thay đổi phá client.
+Avoid using an overly permissive comparison mode for all fixtures. If tests allow arbitrary extra or missing fields, they can miss client-breaking changes.
 
-## 19. Kiểm thử lỗi và response không có link
+## 19. Testing errors and responses without links
 
-Golden test không chỉ dành cho response thành công. Có thể lưu fixture cho lỗi theo Problem Details hoặc format lỗi riêng của API, nếu cấu trúc đó là contract công khai.
+Golden tests are not limited to success responses. You can store fixtures for errors using Problem Details or your API's custom error format if that structure is a public contract.
 
-Các trường hợp đáng kiểm tra:
+Cases worth testing:
 
-| Trường hợp | Điều cần xác nhận |
+| Case | What to verify |
 |---|---|
-| Item không tồn tại | Status 404 và error representation đúng |
-| Không có quyền | Status 403 hoặc chính sách 404, không lộ link bị cấm |
-| Collection rỗng | _embedded vắng mặt hoặc rỗng theo serializer contract |
-| Trang cuối | Không có link next |
-| Hành động không khả dụng | Không công bố affordance hoặc action link |
-| Accept không hỗ trợ | Status 406 theo cấu hình |
+| Item does not exist | Status 404 and accurate error representation |
+| Unauthorized | Status 403 or 404 policy, no forbidden links leaked |
+| Empty collection | _embedded absent or empty per serializer contract |
+| Last page | No next link |
+| Unavailable action | No affordance or action link published |
+| Unsupported Accept | Status 406 per configuration |
 
-Không cần tạo fixture cho mọi lỗi kỹ thuật nội bộ. Chỉ golden-test các error representation mà client được kỳ vọng sẽ đọc và xử lý.
+There is no need to create fixtures for every internal technical error. Only golden-test error representations that clients are expected to parse and handle.
 
-## 20. Quy trình xây dựng golden response test
+## 20. Workflow for building golden response tests
 
-Khi bảo vệ contract Spring HATEOAS bằng golden response test, hãy thực hiện theo trình tự:
+When protecting a Spring HATEOAS contract with golden response tests, follow this sequence:
 
-1. Chọn một endpoint đại diện và media type cụ thể.
-2. Tạo dữ liệu kiểm thử ổn định.
-3. Cố định clock, host, scheme và port nếu chúng ảnh hưởng response.
-4. Gọi endpoint qua MockMvc với Accept phù hợp.
-5. Kiểm tra HTTP status và Content-Type.
-6. Đọc response body và fixture JSON từ test resources.
-7. So sánh cấu trúc bằng JSONAssert hoặc JSONUnit.
-8. Thêm focused assertion cho relation, href, embedded resource và page metadata quan trọng.
-9. Tạo fixture riêng cho role hoặc media type nếu contract khác nhau.
-10. Review mọi fixture diff trước khi chấp nhận thay đổi.
-11. Chạy lại test để xác nhận representation mới ổn định qua nhiều lần thực thi.
+1. Select a representative endpoint and specific media type.
+2. Create deterministic test data.
+3. Fix the clock, host, scheme, and port if they affect the response.
+4. Call the endpoint through MockMvc with the appropriate Accept header.
+5. Verify HTTP status and Content-Type.
+6. Read the response body and the JSON fixture from test resources.
+7. Compare structure using JSONAssert or JSONUnit.
+8. Add focused assertions for critical relations, hrefs, embedded resources, and page metadata.
+9. Create separate fixtures by role or media type when contracts differ.
+10. Review every fixture diff before accepting changes.
+11. Re-run tests to confirm the new representation stays stable across multiple runs.
 
-Golden response test giúp bảo vệ representation mà client thực sự nhận được. Kết hợp MockMvc, fixture JSON ổn định, so sánh cấu trúc và assertion theo link relation, nhóm test này phát hiện sớm các thay đổi ngoài ý muốn trong dữ liệu, URI và hypermedia controls của Spring HATEOAS.
+Golden response tests protect the exact representation clients receive. Combining MockMvc, deterministic JSON fixtures, structural comparison, and link-relation assertions lets this test suite catch unintended changes in Spring HATEOAS data, URIs, and hypermedia controls early.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Framework — MockMvc](https://docs.spring.io/spring-framework/reference/testing/mockmvc.html)
-- [Spring HATEOAS Reference — Representation models](https://docs.spring.io/spring-hateoas/docs/current/reference/html/#fundamentals.representation-models)
-- [Spring HATEOAS Reference — Hypermedia support](https://docs.spring.io/spring-hateoas/docs/current/reference/html/#mediatypes)
+- [Spring Framework – MockMvc](https://docs.spring.io/spring-framework/reference/testing/mockmvc.html)
+- [Spring HATEOAS Reference – Representation models](https://docs.spring.io/spring-hateoas/docs/current/reference/html/#fundamentals.representation-models)
+- [Spring HATEOAS Reference – Hypermedia support](https://docs.spring.io/spring-hateoas/docs/current/reference/html/#mediatypes)
 - [JSONAssert — JSON comparison library](https://github.com/skyscreamer/JSONassert)
 - [RFC 9457 — Problem Details for HTTP APIs](https://www.rfc-editor.org/rfc/rfc9457)

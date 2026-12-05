@@ -1,25 +1,25 @@
-# Timeout kho phiên và phân biệt lỗi xác thực với lỗi hạ tầng
+# Session Store Timeouts and Distinguishing Auth Failures from Infrastructure Errors
 
-Spring Session lưu trạng thái phiên bên ngoài tiến trình ứng dụng, thường trong Redis hoặc JDBC. Khi một request cần khôi phục `HttpSession` hoặc `WebSession`, ứng dụng phải truy cập kho dữ liệu này. Nếu thao tác đọc hoặc ghi bị timeout, ứng dụng không thể kết luận rằng người dùng đã đăng xuất, session đã hết hạn hay thông tin đăng nhập sai. Đó có thể là lỗi hạ tầng khiến trạng thái xác thực tạm thời không thể được xác minh.
+Spring Session stores session state outside the application process, usually in Redis or JDBC. When a request needs to restore `HttpSession` or `WebSession`, the application must reach this datastore. If the read or write operation times out, the application cannot conclude that the user logged out, the session expired, or the credentials were wrong. It may be an infrastructure error temporarily preventing verification of authentication state.
 
-Trong vận hành cần phân biệt hai nhóm timeout rất khác nhau: **thời hạn không hoạt động của session** và **thời gian chờ một thao tác tới kho session**. Nhóm đầu là chính sách vòng đời phiên; nhóm sau là giới hạn thời gian kết nối, lấy connection, chạy command/query hoặc chờ phản hồi. Trộn hai nhóm này có thể làm ứng dụng chuyển lỗi Redis/JDBC thành màn hình đăng nhập, khiến người dùng đăng nhập lại liên tục và che giấu sự cố hạ tầng.
+In operations, two very different timeout categories must be distinguished: **session inactivity timeout** and **timeouts waiting for a session store operation**. The former is a session lifecycle policy; the latter bounds connection setup, pool acquisition, command/query execution, or response waiting. Conflating these two can turn Redis/JDBC failures into login screens, forcing users to log in repeatedly and masking infrastructure outages.
 
-## 1. Hai ý nghĩa khác nhau của “timeout session store”
+## 1. Two Distinct Meanings of "Session Store Timeout"
 
-| Loại timeout | Ví dụ | Kết quả đúng khi xảy ra |
+| Timeout type | Example | Correct outcome when it occurs |
 |---|---|---|
-| Session inactivity timeout | Người dùng không hoạt động trong 30 phút | Session hết hạn theo chính sách; request tiếp theo cần xác thực lại |
-| Redis connect timeout | Ứng dụng không kết nối được Redis trong thời hạn cấu hình | Lỗi hạ tầng; không thể xác minh session hiện tại |
-| Redis command timeout | Lệnh đọc/ghi session không nhận phản hồi kịp | Lỗi hạ tầng; kết quả thao tác có thể chưa rõ |
-| JDBC pool acquisition timeout | Không lấy được connection từ HikariCP | Lỗi bão hòa pool hoặc database; không phải thông tin đăng nhập sai |
-| JDBC query/statement timeout | Truy vấn session chạy quá lâu | Lỗi truy cập kho dữ liệu; cần điều tra query, lock hoặc tải DB |
-| HTTP/proxy timeout | Gateway hết thời gian chờ ứng dụng | Request bị kết thúc ở tầng HTTP; nguyên nhân có thể nằm ở app hoặc store |
+| Session inactivity timeout | User inactive for 30 minutes | Session expires per policy; next request must re-authenticate |
+| Redis connect timeout | Application cannot connect to Redis within limit | Infrastructure error; current session cannot be verified |
+| Redis command timeout | Session read/write command receives no timely reply | Infrastructure error; operation outcome may be uncertain |
+| JDBC pool acquisition timeout | Unable to obtain a connection from HikariCP | Pool saturation or database error; not invalid credentials |
+| JDBC query/statement timeout | Session query runs too long | Datastore access error; investigate query, locks, or DB load |
+| HTTP/proxy timeout | Gateway stops waiting for the application | Request terminated at HTTP layer; cause may be app or store |
 
-`maxInactiveInterval` điều khiển thời gian session có thể không hoạt động. Nó không phải socket timeout của Redis, không phải thời gian chờ connection pool và cũng không phải timeout của HTTP request.
+`maxInactiveInterval` controls how long a session can remain idle. It is not a Redis socket timeout, not a connection pool wait timeout, and not an HTTP request timeout.
 
-## 2. Vòng đời request khi Spring Session truy cập repository
+## 2. Request Lifecycle When Spring Session Accesses the Repository
 
-Trong ứng dụng Servlet, `SessionRepositoryFilter` bọc request/response để `HttpSession` được quản lý bởi Spring Session. Khi code hoặc Spring Security cần session, repository tải dữ liệu từ Redis/JDBC. Thay đổi session được lưu theo lifecycle và `FlushMode`/`SaveMode` của cấu hình.
+In a Servlet application, `SessionRepositoryFilter` wraps request/response so `HttpSession` is managed by Spring Session. When code or Spring Security needs the session, the repository loads data from Redis/JDBC. Session changes are persisted according to the configured lifecycle and `FlushMode`/`SaveMode`.
 
 ```mermaid
 sequenceDiagram
@@ -30,74 +30,74 @@ sequenceDiagram
     C->>A: Request + session cookie
     A->>F: Resolve HttpSession
     F->>R: Load session by ID
-    alt Store trả dữ liệu
-        R-->>F: Session hoặc không tìm thấy/đã hết hạn
-        F-->>A: Session hợp lệ hoặc session mới/anonymous
-        A-->>F: Response và thay đổi session
-        F->>R: Save/delete nếu cần
-        R-->>F: Hoàn tất
+    alt Store returns data
+        R-->>F: Session or not found/expired
+        F-->>A: Valid session or new/anonymous session
+        A-->>F: Response and session changes
+        F->>R: Save/delete if needed
+        R-->>F: Complete
         F-->>C: HTTP response
-    else Store timeout hoặc không kết nối được
+    else Store timeout or unreachable
         R--xF: Connection/command/query failure
         F--xA: Repository exception
-        A-->>C: Lỗi dịch vụ nếu được ánh xạ đúng
+        A-->>C: Service error if mapped properly
     end
 ```
 
-Một kết quả “không tìm thấy session” là khác với “không thể truy vấn session”. Nếu repository trả về không có bản ghi hoặc session đã hết hạn, ứng dụng có thể xử lý như phiên anonymous. Nếu repository không phản hồi, ứng dụng không biết session có tồn tại hay không.
+A "session not found" result is different from "unable to query session". If the repository returns no record or an expired session, the application can treat it as an anonymous session. If the repository does not respond, the application does not know whether the session exists.
 
-## 3. Phân biệt lỗi xác thực, session hết hạn và lỗi hạ tầng
+## 3. Distinguishing Auth Errors, Expired Sessions, and Infrastructure Errors
 
-Ba tình huống có thể khiến người dùng không còn được xem là đã đăng nhập, nhưng nguyên nhân và cách xử lý khác nhau:
+Three situations can cause a user to no longer appear logged in, yet their causes and handling differ:
 
-| Tình huống | Điều ứng dụng biết | Hành vi thường phù hợp |
+| Situation | What the application knows | Typical appropriate behavior |
 |---|---|---|
-| Sai username/password | Authentication provider đã kiểm tra credential và từ chối | `401` hoặc redirect về login theo kiểu ứng dụng |
-| Tài khoản bị khóa/vô hiệu hóa | Provider xác định trạng thái tài khoản không được đăng nhập | Từ chối xác thực, hiển thị thông báo phù hợp và không tiết lộ quá nhiều chi tiết |
-| Session ID không tồn tại hoặc đã hết hạn | Repository truy vấn thành công và xác nhận không có session hợp lệ | Anonymous, `401` hoặc redirect login |
-| Người dùng đã logout/phiên bị thu hồi | Repository truy vấn thành công nhưng session đã bị xóa/không hợp lệ | Anonymous hoặc từ chối request được bảo vệ |
-| Thiếu quyền truy cập | Người dùng đã xác thực nhưng không đủ authority | `403 Forbidden` theo cấu hình |
-| Redis/JDBC timeout | Không thể xác định session state | Lỗi dịch vụ, thường `503` hoặc lỗi `5xx` được phân loại |
-| Connection pool cạn | Ứng dụng không lấy được connection để đọc/ghi session | Lỗi hạ tầng; điều tra pool/database và tải |
+| Wrong username/password | Authentication provider checked credentials and rejected them | `401` or redirect to login depending on app style |
+| Account locked/disabled | Provider determined account state is not allowed to log in | Deny authentication, show suitable message without leaking too much detail |
+| Session ID does not exist or expired | Repository queried successfully and confirmed no valid session | Anonymous, `401`, or redirect to login |
+| User logged out/session revoked | Repository queried successfully but session was deleted/invalidated | Anonymous or reject protected request |
+| Missing access permission | User is authenticated but lacks required authority | `403 Forbidden` per configuration |
+| Redis/JDBC timeout | Cannot determine session state | Service error, typically `503` or classified `5xx` |
+| Connection pool exhausted | Application cannot acquire a connection to read/write session | Infrastructure error; investigate pool/database and load |
 
-`401` và redirect login là cách biểu diễn phổ biến cho request chưa xác thực, nhưng chính xác response phụ thuộc `AuthenticationEntryPoint`, loại client và cấu hình Spring Security. `403` cũng có thể xuất hiện do CSRF hoặc authorization policy, không chỉ do người dùng thiếu role.
+`401` and login redirects are common representations for unauthenticated requests, though exact responses depend on `AuthenticationEntryPoint`, client type, and Spring Security configuration. `403` can also stem from CSRF or authorization policies, not solely from missing roles.
 
-Điểm cốt lõi: chỉ coi request là anonymous vì session không tồn tại khi repository đã trả lời thành công. Timeout không phải bằng chứng rằng session đã hết hạn.
+Core rule: treat a request as anonymous due to a missing session only when the repository answered successfully. A timeout is not evidence that the session expired.
 
-## 4. Phân biệt session inactivity timeout với cookie lifetime
+## 4. Distinguishing Session Inactivity Timeout from Cookie Lifetime
 
-Session server-side và cookie trình duyệt có thời hạn độc lập:
+Server-side sessions and browser cookies have independent lifetimes:
 
-- `maxInactiveInterval`: thời gian session được phép không có hoạt động trước khi hết hạn.
-- Redis TTL hoặc `EXPIRY_TIME` trong JDBC: cơ chế lưu trữ/đánh dấu thời điểm hết hạn của repository.
-- Cookie `Max-Age`/`Expires`: thời gian browser giữ cookie session ID.
-- Remember-me validity: thời gian credential dài hạn của Spring Security có thể đăng nhập lại.
-- HTTP request timeout: giới hạn thời gian xử lý một request.
+- `maxInactiveInterval`: how long a session may remain idle before expiring.
+- Redis TTL or `EXPIRY_TIME` in JDBC: the repository's storage/marking mechanism for expiration time.
+- Cookie `Max-Age`/`Expires`: how long the browser retains the session ID cookie.
+- Remember-me validity: how long Spring Security's long-lived credential can re-authenticate automatically.
+- HTTP request timeout: total time limit for processing one request.
 
-Đóng browser không đảm bảo session trong Redis/JDBC bị xóa ngay. Cookie có thể hết hạn ở browser trong khi session record còn chờ cleanup. Ngược lại, cookie có thể vẫn được gửi nhưng session server-side đã hết hạn; repository trả về không có session hợp lệ.
+Closing the browser does not guarantee the session in Redis/JDBC is deleted immediately. The cookie may expire in the browser while the session record awaits cleanup. Conversely, a cookie may still be sent after the server-side session has expired; the repository returns no valid session.
 
-Nếu session timeout là 30 phút, request hợp lệ có thể cập nhật last-access time và gia hạn inactivity window theo semantics repository. Không nhầm việc Redis key vật lý còn tồn tại trong một khoảng grace period với việc session vẫn được phép xác thực. Repository phải áp dụng kiểm tra hết hạn logic.
+With a 30-minute session timeout, a valid request can update last-access time and extend the inactivity window per repository semantics. Do not confuse a Redis key physically lingering during a grace period with the session still being valid for authentication. The repository must enforce logical expiration checks.
 
-## 5. Cấu hình timeout theo từng lớp
+## 5. Configuring Timeouts Layer by Layer
 
-Không nên đặt một timeout duy nhất cho mọi tầng. Mỗi timeout bảo vệ một tài nguyên khác nhau:
+Do not set one uniform timeout across every layer. Each timeout protects a different resource:
 
-| Tầng | Cấu hình/điểm kiểm soát | Mục tiêu |
+| Layer | Config/control point | Purpose |
 |---|---|---|
-| Spring Session | `spring.session.timeout` hoặc `setMaxInactiveInterval` | Vòng đời không hoạt động của session |
-| Redis connect | Connect timeout của Redis client | Giới hạn thời gian thiết lập kết nối |
-| Redis command | Command/socket timeout của client | Giới hạn thời gian chờ phản hồi command |
-| Connection pool | Thời gian chờ lấy connection | Tránh request đợi pool vô hạn |
-| JDBC connection | HikariCP `connection-timeout` | Giới hạn thời gian chờ connection |
-| JDBC statement/query | Query timeout hoặc statement/database timeout | Giới hạn truy vấn chậm/lock |
-| Application request | Servlet async/request deadline nếu có | Giới hạn thời gian xử lý tổng thể |
-| Gateway/load balancer | Upstream response timeout | Giới hạn thời gian client chờ |
+| Spring Session | `spring.session.timeout` or `setMaxInactiveInterval` | Session inactivity lifecycle |
+| Redis connect | Redis client connect timeout | Limit connection establishment wait |
+| Redis command | Client command/socket timeout | Limit command response wait |
+| Connection pool | Pool borrow wait limit | Prevent requests waiting indefinitely on pool |
+| JDBC connection | HikariCP `connection-timeout` | Limit connection acquisition wait |
+| JDBC statement/query | Query timeout or statement/database timeout | Bound slow queries/locks |
+| Application request | Servlet async/request deadline if present | Bound total processing time |
+| Gateway/load balancer | Upstream response timeout | Bound how long the client waits |
 
-Các giá trị cần có quan hệ hợp lý. Thời gian chờ pool cộng thời gian thao tác store và xử lý ứng dụng phải nằm trong ngân sách request. Nếu gateway timeout sau 2 giây nhưng JDBC query timeout là 30 giây, client đã nhận lỗi trong khi worker có thể vẫn chiếm connection và tiếp tục xử lý.
+Values must maintain sensible relationships. Pool wait time plus store operation time and application processing must fit within the request budget. If the gateway times out after 2 seconds while the JDBC query timeout is 30 seconds, the client already gets an error while the worker may keep holding a connection and continuing work.
 
-## 6. Ví dụ cấu hình Spring Boot
+## 6. Spring Boot Configuration Example
 
-Ví dụ dưới đây minh họa các property phổ biến ở các dòng Spring Boot hiện đại:
+The example below illustrates common properties in modern Spring Boot releases:
 
 ```properties
 # Session inactivity timeout
@@ -111,15 +111,15 @@ spring.data.redis.timeout=700ms
 spring.datasource.hikari.connection-timeout=1000
 ```
 
-Property prefix và kiểu cấu hình Redis có thể khác giữa phiên bản Spring Boot (ví dụ các dòng cũ dùng `spring.redis.*`). Hãy xác minh metadata của phiên bản dự án. `spring.datasource.hikari.connection-timeout` chỉ giới hạn thời gian chờ lấy connection từ pool; nó không phải query timeout. Với JDBC statement, dùng API/configuration được hỗ trợ bởi driver, `JdbcTemplate` hoặc database để đặt query timeout phù hợp.
+Property prefixes and Redis configuration styles can vary across Spring Boot versions (for example, older lines used `spring.redis.*`). Verify your project version's metadata. `spring.datasource.hikari.connection-timeout` only bounds waiting to borrow a connection from the pool; it is not a query timeout. For JDBC statements, use the API/configuration supported by your driver, `JdbcTemplate`, or database to set an appropriate query timeout.
 
-Giá trị 1 giây/700 mili giây chỉ là ví dụ để minh họa quan hệ timeout, không phải khuyến nghị áp dụng nguyên trạng. Hãy đo latency thực tế, network topology, tải đỉnh và yêu cầu SLA trước khi chọn.
+Values like 1 second and 700 milliseconds are purely illustrative to show timeout relationships, not universal production recommendations. Measure real latency, network topology, peak load, and SLA requirements before choosing values.
 
-Nếu khai báo `@EnableRedisHttpSession` với `maxInactiveIntervalInSeconds`, hãy bảo đảm giá trị annotation và `spring.session.timeout` không gây nhầm lẫn. Cấu hình Java tường minh có thể quyết định repository thay cho auto-configuration.
+If declaring `@EnableRedisHttpSession` with `maxInactiveIntervalInSeconds`, ensure the annotation value and `spring.session.timeout` do not create confusion. Explicit Java configuration may govern the repository instead of auto-configuration.
 
-## 7. Chọn ngân sách timeout theo request deadline
+## 7. Budgeting Timeouts Against Request Deadlines
 
-Một request có thể cần lấy connection, kết nối tới Redis, chạy nhiều command, xử lý nghiệp vụ và ghi session trước khi response hoàn tất. Hãy phân bổ ngân sách theo deadline tổng:
+A single request may need to acquire a connection, reach Redis, run multiple commands, execute business logic, and persist the session before completing the response. Allocate budgets against the end-to-end deadline:
 
 ```text
 Gateway deadline:                 2,000 ms
@@ -130,311 +130,311 @@ Application processing budget:   1,600 ms
   Session save + response margin:  300 ms
 ```
 
-Đây chỉ là ví dụ phân bổ, không phải phép cộng luôn chính xác cho mọi request; một số thao tác chạy song song hoặc tái sử dụng connection. Mục tiêu là tránh để timeout ở tầng trong dài hơn deadline ngoài quá nhiều, đồng thời dành đủ thời gian cho việc lưu session và gửi response.
+This is an illustrative allocation, not an exact additive formula for every request; some operations overlap or reuse connections. The goal is to prevent inner-layer timeouts from greatly exceeding outer deadlines while leaving enough headroom to save the session and send the response.
 
-Nếu repository timeout sát bằng gateway timeout, ứng dụng có thể không kịp phân loại lỗi hoặc trả response có cấu trúc. Nếu repository timeout quá ngắn, các đợt latency tăng nhẹ sẽ tạo lỗi giả. Dùng histogram p95/p99 và error rate để điều chỉnh.
+If the repository timeout nearly equals the gateway timeout, the application may not have time to classify the error or return a structured response. If the repository timeout is too tight, minor latency blips cause false errors. Use p95/p99 histograms and error rates to tune.
 
-## 8. Redis timeout: connect, command và pool
+## 8. Redis Timeouts: Connect, Command, and Pool
 
-Các lỗi Redis cần được phân biệt:
+Distinguish these Redis errors:
 
-- **Connect timeout:** không hoàn tất bắt tay TCP/TLS hoặc thiết lập kết nối tới Redis.
-- **Command timeout:** command đã gửi nhưng client không nhận response trong giới hạn.
-- **Pool wait timeout:** không có connection/connection slot sẵn sàng trong thời gian chờ.
-- **Connection reset/closed:** connection bị đóng do mạng, failover hoặc server.
-- **Server busy/slow command:** Redis phản hồi chậm do tải, command nặng hoặc persistence/failover.
+- **Connect timeout:** failed to finish TCP/TLS handshake or establish a connection to Redis.
+- **Command timeout:** command was sent, but the client received no response within the limit.
+- **Pool wait timeout:** no connection or connection slot became available within the wait window.
+- **Connection reset/closed:** connection dropped due to network, failover, or server close.
+- **Server busy/slow command:** Redis responds slowly due to load, heavy commands, or persistence/failover.
 
-Một command timeout có kết quả không chắc chắn: Redis có thể đã thực hiện command nhưng response bị mất trên đường về. Với lệnh đọc, retry thường ít rủi ro hơn; với lệnh ghi, cần xét tính idempotent và trạng thái cuối. Không retry vô hạn hoặc retry toàn bộ request nếu nghiệp vụ có side effect.
+A command timeout has an uncertain outcome: Redis may have executed the command while the reply was lost on the wire. For read commands, retrying is usually low-risk; for write commands, evaluate idempotency and final state. Never retry unboundedly or replay entire requests with business side effects.
 
-Theo dõi latency Redis, connected clients, rejected connections, pool active/idle, pending acquisition, command latency và lỗi failover. Nếu nhiều instance cùng timeout, điều tra Redis/network trước khi tăng pool size một cách mù quáng.
+Monitor Redis latency, connected clients, rejected connections, pool active/idle, pending acquisitions, command latency, and failover errors. If multiple instances time out simultaneously, investigate Redis/networking before blindly enlarging pool sizes.
 
-## 9. JDBC timeout: lấy connection, query và lock
+## 9. JDBC Timeouts: Acquisition, Query, and Lock
 
-Với Spring Session JDBC, thao tác load/save/delete đi qua datasource và database. Các nguyên nhân timeout thường gặp:
+With Spring Session JDBC, load/save/delete operations flow through the datasource and database. Common timeout causes:
 
-- HikariCP hết connection vì request chờ hoặc giữ connection quá lâu.
-- Database quá tải CPU/I/O.
-- Query session chờ lock hoặc bị chậm do index không phù hợp.
-- Network giữa ứng dụng và database bị gián đoạn.
-- Database failover hoặc connection cũ không còn hợp lệ.
-- Cleanup session chạy quá nặng và tranh chấp tài nguyên với request.
+- HikariCP runs out of connections because requests wait or hold connections too long.
+- Database is CPU- or I/O-saturated.
+- Session queries wait on locks or run slowly due to missing/unsuitable indexes.
+- Network between application and database experiences packet loss or drops.
+- Database failover or stale connections in the pool.
+- Session cleanup runs too heavily and contends with request traffic.
 
-Phân biệt pool acquisition timeout với statement timeout. Pool timeout xảy ra trước khi câu SQL được gửi. Query timeout xảy ra khi connection đã được cấp nhưng câu lệnh không hoàn tất đúng hạn.
+Distinguish pool acquisition timeouts from statement timeouts. Pool timeouts happen before any SQL statement is sent. Query timeouts happen after a connection is granted, when the statement fails to finish on time.
 
-Theo dõi HikariCP active/idle/pending, acquisition time, usage time, connection timeout, DB lock wait, slow query, transaction duration và cleanup job. Đừng tăng `maximumPoolSize` nếu database đã quá tải; điều đó có thể làm nhiều truy vấn đồng thời hơn và khiến tình trạng xấu đi.
+Monitor HikariCP active/idle/pending, acquisition time, usage time, connection timeouts, DB lock waits, slow queries, transaction duration, and cleanup jobs. Do not raise `maximumPoolSize` if the database is already overloaded; doing so lets more concurrent queries hit the DB and worsens congestion.
 
-## 10. Xử lý lỗi xác thực theo đúng ngữ nghĩa
+## 10. Handling Authentication Errors with Accurate Semantics
 
-Spring Security phân biệt lỗi trong quá trình xác thực và lỗi truy cập tài nguyên:
+Spring Security separates authentication-stage errors from resource-access errors:
 
-- `AuthenticationException`: quá trình xác thực thất bại, ví dụ credential không hợp lệ hoặc tài khoản không được phép đăng nhập.
-- `AccessDeniedException`: người dùng đã xác thực nhưng không có quyền hoặc request vi phạm policy như CSRF.
-- Session không tồn tại/hết hạn: không có Authentication được khôi phục; ứng dụng xử lý request như anonymous.
-- Repository/hạ tầng exception: không thể tải hoặc lưu trạng thái xác thực; không được đổi thành sai mật khẩu.
+- `AuthenticationException`: authentication failed, e.g., invalid credentials or account disallowed from logging in.
+- `AccessDeniedException`: user is authenticated but lacks permission, or request violates a policy such as CSRF.
+- Missing/expired session: no `Authentication` is restored; application treats request as anonymous.
+- Repository/infrastructure exception: unable to load or persist authentication state; must not be converted into bad password.
 
-Nếu người dùng nhập sai mật khẩu, hệ thống có thể trả thông báo xác thực thất bại và ghi metric `authentication_failure`. Nếu Redis timeout khi Spring Security đang khôi phục `SecurityContext`, đó là `session_store_failure` hoặc `dependency_timeout`. Hai metric cần tách biệt để đội vận hành không nhầm một đợt Redis outage với đợt credential stuffing.
+If a user enters a wrong password, the system can return an authentication failure message and increment `authentication_failure`. If Redis times out while Spring Security restores `SecurityContext`, that is `session_store_failure` or `dependency_timeout`. Keep these two metrics separate so operations does not mistake a Redis outage for credential stuffing.
 
-Không bắt mọi exception rồi ném `BadCredentialsException`. Cách đó vừa làm sai thông điệp cho người dùng, vừa làm hỏng số liệu bảo mật và có thể kích hoạt khóa tài khoản do lỗi hạ tầng.
+Never catch all exceptions and throw `BadCredentialsException`. Doing so misleads users, corrupts security metrics, and may trigger account lockouts due to infrastructure errors.
 
-## 11. Khi repository không truy cập được, phải fail closed
+## 11. When the Repository Is Unreachable, Fail Closed
 
-Nếu ứng dụng không thể đọc session store, nó không thể xác minh session ID hiện tại có ánh xạ tới SecurityContext hợp lệ hay không. Đối với endpoint yêu cầu xác thực, hành vi an toàn là từ chối xử lý như một request đã xác thực và báo lỗi dịch vụ phù hợp.
+If the application cannot read the session store, it cannot verify whether the current session ID maps to a valid `SecurityContext`. For endpoints requiring authentication, safe behavior is refusing to process as an authenticated request and returning an appropriate service error.
 
-Không nên:
+Do not:
 
-- Tạo một session in-memory riêng trên node như fallback ngầm.
-- Giả định người dùng đã logout chỉ vì Redis không phản hồi.
-- Chuyển repository exception thành `BadCredentialsException`.
-- Bỏ qua kiểm tra authorization vì không đọc được SecurityContext.
-- Trả response thành công cho thao tác nhạy cảm khi không thể xác minh session.
+- Silently fall back to a per-node in-memory session.
+- Assume the user logged out simply because Redis failed to reply.
+- Translate repository exceptions into `BadCredentialsException`.
+- Bypass authorization checks because `SecurityContext` could not be read.
+- Return a success response for sensitive operations when the session cannot be verified.
 
-Một số endpoint public/stateless có thể tiếp tục phục vụ nếu không cần session store. Có thể tách rõ các đường dẫn không dùng session hoặc dùng security policy stateless. Nhưng với request cần khôi phục trạng thái xác thực, không được tự suy diễn danh tính khi repository lỗi.
+Public/stateless endpoints may keep serving if they do not require the session store. Separate session-free paths explicitly or apply a stateless security policy. However, for requests requiring restored authentication state, never infer identity when the repository fails.
 
-Fail closed không có nghĩa mọi request đều phải thất bại nếu Redis mất kết nối. Endpoint public không phụ thuộc session có thể tiếp tục chạy; endpoint yêu cầu session cần từ chối hoặc trả lỗi dịch vụ. Phạm vi ảnh hưởng phải được xác định rõ trong security configuration.
+Failing closed does not mean every request must fail if Redis disconnects. Public endpoints independent of sessions can keep running; session-requiring endpoints must reject or return a service error. Scope of impact must be clearly defined in security configuration.
 
-## 12. Ánh xạ lỗi hạ tầng thành HTTP response
+## 12. Mapping Infrastructure Errors to HTTP Responses
 
-Lỗi Redis/JDBC có thể xuất hiện trong filter chain, khi controller gọi `getSession()`, hoặc lúc `SessionRepositoryFilter` lưu session sau khi downstream filter/controller hoàn tất. Vì vậy, một `@ControllerAdvice` đơn thuần có thể không bắt được mọi lỗi phát sinh ở filter hoặc response commit.
+Redis/JDBC errors can occur in the filter chain, when a controller calls `getSession()`, or when `SessionRepositoryFilter` saves the session after downstream filters/controllers finish. Consequently, a plain `@ControllerAdvice` alone may miss exceptions thrown inside filters or during response commit.
 
-Thiết kế xử lý lỗi cần:
+Error handling design should:
 
-1. Nhận diện nhóm exception repository/driver đã biết, không bắt mọi `RuntimeException`.
-2. Ánh xạ lỗi dependency tạm thời thành response `503 Service Unavailable` hoặc mã `5xx` phù hợp với API contract.
-3. Với request browser, có thể hiển thị trang lỗi tạm thời; không redirect tới login như thể session đã hết hạn.
-4. Giữ nguyên `401`/redirect cho trường hợp xác thực thật sự thất bại hoặc session không còn hợp lệ.
-5. Không trả tên host, connection string, SQL hoặc stack trace cho client.
-6. Ghi log có correlation ID, loại dependency và exception class đã làm sạch.
+1. Recognize known repository/driver exception types rather than catching every `RuntimeException`.
+2. Map transient dependency errors to `503 Service Unavailable` or an API-contract-appropriate `5xx` status.
+3. For browser requests, display a temporary error page; do not redirect to login as if the session expired.
+4. Preserve `401`/login redirects for genuine authentication failures or invalid/expired sessions.
+5. Never expose hostnames, connection strings, SQL, or stack traces to clients.
+6. Log correlation ID, dependency type, and sanitized exception class.
 
-Đặt exception translation ở ranh giới đủ bao phủ thao tác session, gồm cả phần filter save nếu cần. Trong Servlet, có thể cần filter bao ngoài Spring Session filter hoặc cơ chế error dispatch của container; phải kiểm thử thứ tự filter thực tế. Đừng thêm filter tùy tiện trước/sau mà vô tình thay đổi thứ tự `SessionRepositoryFilter` và Spring Security.
+Place exception translation at a boundary wide enough to cover session operations, including filter save if needed. In Servlet apps, this may require an outer filter wrapping Spring Session's filter or container error dispatch handling; test actual filter ordering. Never insert filters arbitrarily in a way that alters the relative order of `SessionRepositoryFilter` and Spring Security.
 
-## 13. Vì sao không nên redirect tới login khi Redis timeout?
+## 13. Why Not Redirect to Login When Redis Times Out?
 
-Giả sử browser gửi cookie session hợp lệ nhưng Redis tạm thời không phản hồi. Nếu ứng dụng biến lỗi đó thành anonymous và redirect `/login`, người dùng sẽ thấy như bị đăng xuất. Sau khi Redis phục hồi, session cũ có thể vẫn còn và người dùng có thể đăng nhập lại trong khi session cũ chưa bị thu hồi.
+Suppose the browser sends a valid session cookie while Redis temporarily stops responding. If the application converts that error into an anonymous session and redirects to `/login`, the user perceives being logged out. After Redis recovers, the old session may still exist and the user could create a second session without revoking the first.
 
-Hành vi này gây ra:
+This behavior causes:
 
-- Nhầm lẫn giữa lỗi vận hành và lỗi xác thực.
-- Tăng login traffic sau khi store phục hồi.
-- Có thể tạo nhiều session cho cùng người dùng.
-- Làm sai metric logout/session expiration.
-- Che giấu Redis/JDBC outage và kéo dài thời gian khắc phục.
+- Confusion between operational outages and authentication failures.
+- Login traffic spikes immediately after the store recovers.
+- Duplicate sessions for the same user.
+- Skewed logout/session-expiration metrics.
+- Masked Redis/JDBC outages and longer time to resolution.
 
-Với API, trả `503` giúp client phân biệt dependency unavailable và có thể retry theo policy. Với browser, hiển thị thông báo “dịch vụ phiên tạm thời không khả dụng, vui lòng thử lại” thay vì xóa cookie hoặc bắt nhập lại mật khẩu. Không xóa session cookie khi chưa biết trạng thái server-side.
+For APIs, returning `503` lets clients recognize dependency unavailability and retry per policy. For browsers, show a "session service temporarily unavailable, please try again" message rather than clearing cookies or forcing password re-entry. Never delete the session cookie when server-side state is unknown.
 
-## 14. Lỗi xảy ra khi lưu session sau khi nghiệp vụ đã chạy
+## 14. Errors Saving Session After Business Logic Committed
 
-Một tình huống khó là controller đã thực hiện nghiệp vụ nhưng session save thất bại ở cuối request. Ví dụ, controller cập nhật giỏ hàng trong database nghiệp vụ rồi response được chuẩn bị, nhưng `SessionRepositoryFilter` không lưu được attribute `cartId`.
+A tricky scenario is when the controller completes business work, yet session save fails at the end of the request. For instance, the controller updates a shopping cart in the business database and prepares the response, then `SessionRepositoryFilter` fails to save the `cartId` attribute.
 
-Không nên tự động retry toàn bộ request chỉ vì session save timeout. Nghiệp vụ có thể đã commit, dẫn tới tạo đơn hàng hoặc thanh toán hai lần. Cần:
+Do not blindly retry the whole request just because session save timed out. Business work may have committed, risking duplicate orders or double payments. Instead:
 
-- Dùng idempotency key cho các thao tác nghiệp vụ không thể lặp an toàn.
-- Tách transaction nghiệp vụ khỏi session state và xác định kết quả commit.
-- Ghi log correlation ID để điều tra trạng thái không đồng bộ.
-- Chỉ retry thao tác repository khi semantics của thao tác cho phép và dữ liệu đầu vào còn mới.
-- Không trả thành công nếu response phụ thuộc vào session state chưa lưu và việc lưu thất bại.
+- Use idempotency keys for business operations that cannot safely repeat.
+- Separate business transactions from session state and establish commit outcome clearly.
+- Log correlation IDs to investigate out-of-sync state.
+- Retry repository operations only when operation semantics permit and inputs are still valid.
+- Do not report success if the response depends on unsaved session state and saving failed.
 
-Một timeout ở phía client cũng không chứng minh server chưa commit. API có side effect nên có cơ chế tra cứu kết quả theo idempotency key thay vì yêu cầu người dùng bấm lại.
+A client-side timeout also does not prove the server failed to commit. APIs with side effects should support outcome lookup by idempotency key rather than asking users to resubmit.
 
-## 15. Retry, circuit breaker và giới hạn chờ
+## 15. Retries, Circuit Breakers, and Wait Caps
 
-Retry có thể giúp vượt qua lỗi mạng ngắn, nhưng retry sai cách làm tăng tải đúng lúc dependency đang quá tải.
+Retries can ride out brief network glitches, but poorly designed retries amplify load right when the dependency is struggling.
 
-Nguyên tắc:
+Principles:
 
-- Chỉ retry lỗi tạm thời đã nhận diện, không retry lỗi xác thực hoặc lỗi dữ liệu.
-- Giới hạn số lần và tổng thời gian retry.
-- Dùng exponential backoff có jitter khi phù hợp.
-- Không giữ servlet thread hoặc JDBC connection trong lúc chờ dài.
-- Tránh retry đồng thời ở nhiều lớp (HTTP client, service, repository, proxy) gây nhân số request.
-- Với thao tác ghi có kết quả không chắc chắn, đánh giá idempotency trước khi retry.
-- Circuit breaker có thể ngăn request tiếp tục dồn vào dependency đang lỗi, nhưng trạng thái open phải trả lỗi dịch vụ rõ ràng.
+- Retry only recognized transient errors, never authentication or data errors.
+- Cap both retry attempts and total retry duration.
+- Use exponential backoff with jitter where appropriate.
+- Do not pin servlet threads or JDBC connections during long waits.
+- Avoid stacked retries across multiple layers (HTTP client, service, repository, proxy) multiplying request counts.
+- For uncertain write outcomes, assess idempotency before retrying.
+- Circuit breakers can stop piling requests onto a failing dependency, provided the open state returns an explicit service error.
 
-Không dùng fallback cache hoặc in-memory session để giả lập một session store khỏe mạnh. Fallback chỉ phù hợp nếu được thiết kế rõ về consistency, expiry, security và reconciliation; trong đa số ứng dụng xác thực, một session local không thể thay thế trạng thái dùng chung an toàn.
+Do not use fallback caches or in-memory sessions to simulate a healthy session store. Fallbacks are viable only when explicitly architected for consistency, expiry, security, and reconciliation; in most authenticated apps, a local session cannot safely replace shared state.
 
-## 16. Readiness, liveness và tình trạng session store
+## 16. Readiness, Liveness, and Session Store Health
 
-Readiness và liveness phục vụ mục tiêu khác nhau:
+Readiness and liveness serve distinct goals:
 
-- **Liveness:** tiến trình có còn sống và có thể tiếp tục chạy không?
-- **Readiness:** instance có đủ khả năng nhận request production không, gồm dependency bắt buộc như session store?
+- **Liveness:** is the process alive and able to continue running?
+- **Readiness:** is the instance capable of serving production traffic, including required dependencies like the session store?
 
-Nếu Redis/JDBC là dependency bắt buộc cho request xác thực, readiness có thể chuyển `DOWN` khi store không thể truy cập trong ngưỡng đã định. Load balancer/người điều phối khi đó ngừng gửi request mới tới instance không sẵn sàng.
+If Redis/JDBC is a hard dependency for authenticated requests, readiness can transition to `DOWN` when the store is unreachable beyond a defined threshold. The load balancer/orchestrator then stops routing new requests to unready instances.
 
-Không nên làm liveness fail ngay khi Redis có một lỗi transient, khiến orchestrator restart hàng loạt instance và tạo thêm kết nối tới dependency đang quá tải. Liveness nên phản ánh sức khỏe tiến trình; readiness phản ánh khả năng phục vụ. Health indicator cần timeout ngắn, tránh tạo thêm tải hoặc treo thread khi dependency lỗi.
+Do not fail liveness immediately on transient Redis errors, which causes orchestrators to restart fleets en masse and unleash reconnection storms onto an overloaded dependency. Liveness reflects process health; readiness reflects serving capability. Health indicators need short timeouts to avoid adding load or hanging threads when dependencies fail.
 
-Nếu một số endpoint không cần session vẫn có thể phục vụ, cân nhắc readiness theo nhóm dịch vụ hoặc định tuyến riêng. Tuy nhiên, không cho endpoint yêu cầu xác thực đi vào node không thể kiểm tra session.
+If certain sessionless endpoints can still serve, consider scoped readiness or separate routing. However, never send authentication-requiring endpoints to nodes unable to check sessions.
 
-## 17. Quan sát và cảnh báo đúng loại lỗi
+## 17. Observing and Alerting on the Right Error Types
 
-Theo dõi riêng các chỉ số:
+Track metrics separately:
 
-| Metric/log | Phân loại | Mục đích |
+| Metric/log | Category | Purpose |
 |---|---|---|
-| Authentication failures | Xác thực | Phát hiện credential sai hoặc tấn công đăng nhập |
-| Session not found/expired | Vòng đời session | Đo session hết hạn và cookie cũ |
-| Session repository load/save failures | Hạ tầng session | Phát hiện Redis/JDBC lỗi |
-| Redis connect/command timeout | Redis | Phân biệt mạng, server và command chậm |
-| Hikari pending/acquisition timeout | JDBC pool | Phát hiện pool cạn hoặc DB chậm |
-| SQL query/lock timeout | Database | Phát hiện truy vấn và lock |
-| HTTP 503/5xx do dependency | Ứng dụng | Theo dõi tác động tới người dùng |
-| Session save latency p95/p99 | Repository | Nhận diện suy giảm trước khi timeout hàng loạt |
+| Authentication failures | Authentication | Detect invalid credentials or login attacks |
+| Session not found/expired | Session lifecycle | Track session expiry and stale cookies |
+| Session repository load/save failures | Session infrastructure | Detect Redis/JDBC errors |
+| Redis connect/command timeouts | Redis | Distinguish network, server, and slow commands |
+| Hikari pending/acquisition timeouts | JDBC pool | Detect pool exhaustion or slow DB |
+| SQL query/lock timeouts | Database | Detect slow queries and locks |
+| HTTP 503/5xx from dependency | Application | Track user-facing impact |
+| Session save latency p95/p99 | Repository | Spot degradation before widespread timeouts |
 
-Log nên có request correlation ID, instance ID, dependency type, operation (load/save/delete), elapsed time và exception class. Không ghi session ID, cookie, password, OTP, token hoặc SecurityContext payload. Nếu cần liên kết nhiều log, dùng hash hoặc identifier đã che với thời hạn lưu ngắn.
+Logs should include request correlation ID, instance ID, dependency type, operation (load/save/delete), elapsed time, and exception class. Never log session IDs, cookies, passwords, OTPs, tokens, or `SecurityContext` payloads. When linking multiple logs is needed, use short-lived redacted hashes or identifiers.
 
-Đặt alert riêng cho authentication failure spike và repository timeout spike. Một đợt credential stuffing thường có nhiều request bị từ chối xác thực; một đợt Redis outage thường có lỗi phân bố trên nhiều principal, nhiều instance và cùng thời điểm dependency.
+Set separate alerts for authentication failure spikes and repository timeout spikes. Credential stuffing typically shows high rejection counts for authentication; a Redis outage typically shows errors distributed across many principals, multiple instances, and aligned with dependency telemetry.
 
-## 18. Runbook: phân loại một request bị chuyển về login
+## 18. Runbook: Classifying a Request Redirected to Login
 
-Khi người dùng báo bị chuyển về trang login hoặc API trả `401`, thực hiện theo thứ tự:
+When users report being sent to login or an API returns `401`, proceed in order:
 
-1. Kiểm tra response và correlation ID; xác định lỗi là `401`, redirect, `403` hay `5xx`.
-2. Kiểm tra request có gửi cookie session đúng name/path/domain hay không, nhưng không copy giá trị cookie vào ticket/log.
-3. Kiểm tra repository load có hoàn tất thành công hay timeout.
-4. Nếu load thành công nhưng không có session/đã hết hạn, kiểm tra inactivity timeout, logout và cookie cũ.
-5. Nếu repository load thất bại, kiểm tra Redis/JDBC, network, TLS, DNS, pool và failover.
-6. Kiểm tra Spring Security log để phân biệt `AuthenticationException`, `AccessDeniedException` và exception repository.
-7. So sánh nhiều instance: có node nào dùng namespace, serializer hoặc datasource khác không?
-8. Kiểm tra liệu ứng dụng có ánh xạ lỗi repository thành anonymous/login redirect sai không.
-9. Sau khi dependency phục hồi, xác minh request với cookie cũ theo chính sách; không tự động xóa hoặc tái tạo session hàng loạt.
-10. Ghi nhận thời điểm bắt đầu/kết thúc, tỷ lệ lỗi và các thao tác phục hồi.
+1. Inspect response and correlation ID; determine whether it was `401`, redirect, `403`, or `5xx`.
+2. Check whether the request sent the session cookie with the right name/path/domain, without copying cookie values into tickets/logs.
+3. Check whether repository load completed successfully or timed out.
+4. If load succeeded with missing/expired session, check inactivity timeout, logout, and stale cookies.
+5. If repository load failed, check Redis/JDBC, network, TLS, DNS, pools, and failover.
+6. Check Spring Security logs to distinguish `AuthenticationException`, `AccessDeniedException`, and repository exceptions.
+7. Compare across instances: is one node using a different namespace, serializer, or datasource?
+8. Check whether the app mis-maps repository errors into anonymous state/login redirects.
+9. After dependency recovery, verify requests carrying existing cookies per policy; avoid bulk-deleting or regenerating sessions automatically.
+10. Record start/end times, error rates, and recovery actions.
 
-Không yêu cầu người dùng nhập lại mật khẩu nhiều lần khi chưa xác định lỗi xác thực hay lỗi hạ tầng. Việc lặp login có thể làm tăng tải identity provider và tạo thêm session.
+Do not ask users to re-enter passwords repeatedly before determining whether the issue is authentication or infrastructure. Repeated logins can overload identity providers and mint extra sessions.
 
-## 19. Runbook: Redis không phản hồi
+## 19. Runbook: Redis Unresponsive
 
-Các bước chẩn đoán:
+Diagnostic steps:
 
-- Kiểm tra DNS, route, firewall, TLS certificate và credential/ACL.
-- Kiểm tra Redis endpoint, primary/replica role và trạng thái failover.
-- Kiểm tra connected clients, rejected connections, memory, CPU, latency và slow commands.
-- Kiểm tra Lettuce/Jedis pool: active, idle, pending và acquisition wait.
-- Kiểm tra connect timeout và command timeout đang được áp dụng ở từng instance.
-- Xác nhận tất cả instance dùng cùng endpoint, database và namespace.
-- Kiểm tra lỗi serialization riêng biệt; lỗi deserialize không giống connection timeout.
-- Nếu Redis đã phục hồi, kiểm tra read/write session bằng test account và xác minh logout/expiry.
+- Check DNS, routing, firewall, TLS certificates, and credentials/ACLs.
+- Check Redis endpoint, primary/replica roles, and failover state.
+- Check connected clients, rejected connections, memory, CPU, latency, and slow commands.
+- Check Lettuce/Jedis pools: active, idle, pending, and acquisition waits.
+- Check connect timeout and command timeout applied on each instance.
+- Confirm every instance uses the same endpoint, database, and namespace.
+- Inspect serialization errors separately; deserialization errors are not connection timeouts.
+- Once Redis recovers, test session read/write with a test account and verify logout/expiry.
 
-Không chạy `FLUSHDB`/`FLUSHALL` để “sửa” session store. Không tăng timeout vô hạn hoặc tăng connection pool thiếu kiểm soát. Nếu Redis failover, chờ client reconnect theo cấu hình và xác minh trạng thái session; không giả định mọi lệnh ghi có timeout đều chưa được thực hiện.
+Never run `FLUSHDB`/`FLUSHALL` to "fix" the session store. Never raise timeouts unboundedly or expand connection pools recklessly. If Redis failed over, allow clients to reconnect per config and verify session state; never assume every timed-out write failed to execute.
 
-## 20. Runbook: JDBC session repository chậm hoặc timeout
+## 20. Runbook: JDBC Session Repository Slow or Timing Out
 
-Các bước chẩn đoán:
+Diagnostic steps:
 
-- Kiểm tra database availability, DNS, TLS và network.
-- Kiểm tra Hikari active/idle/pending và acquisition timeout.
-- Kiểm tra query session, execution plan, index và lock wait.
-- Kiểm tra transaction duration và cleanup job đang chạy.
-- Kiểm tra database failover hoặc connection stale trong pool.
-- Phân biệt lỗi lấy connection với query timeout.
-- Xác nhận A/B dùng cùng datasource/schema/table và migration tương thích.
-- Sau phục hồi, xác minh session có thể được tải và lưu, sau đó kiểm tra expiration cleanup.
+- Check database availability, DNS, TLS, and network.
+- Check Hikari active/idle/pending and acquisition timeouts.
+- Check session queries, execution plans, indexes, and lock waits.
+- Check transaction durations and running cleanup jobs.
+- Check database failover or stale connections in the pool.
+- Distinguish connection acquisition errors from query timeouts.
+- Confirm nodes share the same datasource/schema/table and compatible migrations.
+- After recovery, verify sessions can load and save, then verify expiration cleanup.
 
-Không truncate bảng session để khắc phục pool timeout. Không tăng pool size nếu database đang bão hòa. Tìm nguyên nhân giữ connection lâu, truy vấn chậm hoặc thiếu capacity trước khi điều chỉnh.
+Never truncate session tables to resolve pool timeouts. Never enlarge pools if the database is saturated. Find the cause of long-held connections, slow queries, or insufficient capacity before tuning.
 
-## 21. Phục hồi sau khi store hoạt động trở lại
+## 21. Verifying Recovery After the Store Returns
 
-Khi Redis/JDBC phục hồi, cần xác minh theo các lớp:
+Once Redis/JDBC recovers, verify across layers:
 
-1. Connection pool/client reconnect thành công.
-2. Repository có thể đọc một session test đã biết.
-3. Repository có thể tạo, cập nhật và xóa session test.
-4. Các instance cùng đọc được session từ kho chung.
-5. Session đã hết hạn vẫn không được khôi phục chỉ vì key/hàng vật lý còn tồn tại.
-6. Session đã logout không được sống lại từ cache hoặc bản sao cũ.
-7. Event listener/expiration subscriber kết nối lại nếu implementation cần chúng.
-8. Metrics và alert trở về mức bình thường.
+1. Connection pool/client reconnects cleanly.
+2. Repository can read a known test session.
+3. Repository can create, update, and delete a test session.
+4. Different instances read the same session from the shared store.
+5. Expired sessions are still not restored merely because physical keys/rows linger.
+6. Logged-out sessions do not resurrect from caches or stale replicas.
+7. Event listeners/expiration subscribers reconnect if required by the implementation.
+8. Metrics and alerts return to baseline.
 
-Nếu có replica lag hoặc restore từ backup, đánh giá nguy cơ session đã bị thu hồi xuất hiện trở lại. Có thể cần đổi namespace/version hoặc yêu cầu xác thực lại theo kế hoạch nếu không thể chứng minh trạng thái thu hồi được bảo toàn.
+If replica lag or backup restoration occurred, assess the risk of revoked sessions reappearing. You may need to rotate namespaces/versions or require planned re-authentication if revocation integrity cannot be proven.
 
-## 22. Kiểm thử timeout và phân biệt lỗi
+## 22. Testing Timeouts and Error Distinction
 
-Test cần tạo ra cả tình huống session hết hạn hợp lệ và tình huống repository không truy cập được:
+Tests must simulate both valid session expiration and unreachable repositories:
 
-| Test case | Cách tạo tình huống | Kết quả mong đợi |
+| Test case | How to simulate | Expected outcome |
 |---|---|---|
-| Session hết inactivity timeout | Tạo session timeout ngắn và chờ/điều khiển clock | Repository trả không có session hợp lệ; request thành anonymous/login |
-| Cookie ID không tồn tại | Gửi ID ngẫu nhiên | Không khôi phục authentication; không báo store outage |
-| Redis connection refused | Dừng Redis hoặc chặn kết nối trong test | Dependency error/503 cho endpoint cần session |
-| Redis command delay | Fault injection/proxy làm command chậm hơn timeout | Repository timeout được phân loại là hạ tầng |
-| JDBC pool exhausted | Giữ hết connection trong test có kiểm soát | Pool acquisition timeout, không phải bad credentials |
-| JDBC query/lock timeout | Giữ lock hoặc tạo query chậm trong database test | Database operation timeout và alert tương ứng |
-| Logout khi store khỏe | Invalidate session qua một node | Node khác từ chối cookie cũ |
-| Store outage rồi phục hồi | Ngắt rồi mở lại dependency | Session state được xử lý theo dữ liệu repository; không fallback local |
-| Save timeout sau business commit | Cố ý làm store chậm sau thao tác nghiệp vụ | Không retry side effect một cách mù quáng |
+| Session hits inactivity timeout | Create short-timeout session and wait/advance clock | Repository returns no valid session; request becomes anonymous/login |
+| Non-existent cookie ID | Send random ID | Authentication not restored; no store outage reported |
+| Redis connection refused | Stop Redis or block connections in test | Dependency error/`503` for session-requiring endpoints |
+| Redis command delay | Fault injection/proxy delays commands past timeout | Repository timeout classified as infrastructure |
+| JDBC pool exhausted | Hold all connections in controlled test | Pool acquisition timeout, not bad credentials |
+| JDBC query/lock timeout | Hold lock or induce slow query in test DB | Database operation timeout and matching alert |
+| Logout while store healthy | Invalidate session via one node | Other nodes reject old cookie |
+| Store outage then recovery | Break then restore dependency | Session state obeys repository data; no local fallback |
+| Save timeout after business commit | Deliberately slow store after business work | Side effects not blindly retried |
 
-Dùng Testcontainers cho Redis/JDBC và proxy/fault injection trong môi trường test. Không gây lỗi mạng hoặc dừng dependency production để thử runbook. Mỗi test cần timeout hữu hạn và cleanup tài nguyên.
+Use Testcontainers for Redis/JDBC and proxies/fault injection in test environments. Never induce network faults or stop production dependencies to rehearse runbooks. Every test needs finite timeouts and resource cleanup.
 
-## 23. Kiểm thử exception translation trong filter chain
+## 23. Testing Exception Translation in the Filter Chain
 
-Vì Spring Session filter có thể đọc hoặc lưu session ngoài thời điểm controller đang chạy, test chỉ gọi service method không đủ. Cần kiểm tra request HTTP qua filter chain:
+Because the Spring Session filter may read or save sessions outside controller execution, unit tests calling service methods alone are insufficient. Test HTTP requests through the full filter chain:
 
-1. Gửi request có session cookie hợp lệ tới endpoint được bảo vệ.
-2. Làm repository fail ở thao tác load; xác nhận response là lỗi dependency, không phải redirect login.
-3. Cho load thành công nhưng làm thao tác save thất bại khi request hoàn tất; xác nhận response không bị báo thành công sai nếu save là điều kiện của thao tác.
-4. Gửi credential sai khi store khỏe; xác nhận vẫn là authentication failure.
-5. Gửi cookie session hết hạn khi store khỏe; xác nhận anonymous/login behavior.
-6. Gửi request public không cần session khi store lỗi; xác nhận behavior theo security design, không vô tình tạo session.
+1. Send a request with a valid session cookie to a protected endpoint.
+2. Make repository load fail; confirm the response is a dependency error, not a login redirect.
+3. Let load succeed but fail save when the request finishes; confirm success is not falsely reported if save is required for the operation.
+4. Send bad credentials while the store is healthy; confirm it remains an authentication failure.
+5. Send an expired session cookie while the store is healthy; confirm anonymous/login behavior.
+6. Send a sessionless public request while the store fails; confirm behavior matches security design without accidentally creating a session.
 
-Test phải chạy với filter order production. Nếu exception translation filter đặt sai vị trí, nó có thể không bắt được lỗi xảy ra trong `SessionRepositoryFilter` hoặc có thể thay đổi security semantics.
+Tests must run with production filter ordering. If an exception translation filter is placed in the wrong order, it may miss errors raised inside `SessionRepositoryFilter` or alter security semantics.
 
-## 24. Đồng bộ đồng hồ và thời hạn
+## 24. Clock Synchronization and Expiration
 
-Expiration dựa trên thời gian nên đồng hồ hệ thống cần được đồng bộ. Các instance chạy lệch giờ có thể tính last-access/expiry khác nhau, đặc biệt khi metadata hoặc timestamp được tạo ở ứng dụng rồi lưu vào database.
+Expiration relies on time, so system clocks must be synchronized. Instances with drifting clocks may compute last-access/expiry timestamps differently, especially when timestamps are generated in the application and persisted to a database.
 
-- Đồng bộ clock bằng NTP/chrony hoặc cơ chế nền tảng.
-- Theo dõi clock skew giữa app nodes và database.
-- Không đặt timeout cực ngắn sát giới hạn clock skew.
-- Trong test, ưu tiên clock có thể điều khiển hoặc polling điều kiện hết hạn thay vì `Thread.sleep` cố định.
-- Phân biệt thời điểm hết hạn logic với lúc Redis/JDBC cleanup xóa vật lý.
+- Synchronize clocks using NTP/chrony or platform services.
+- Monitor clock skew between application nodes and databases.
+- Avoid setting ultra-short timeouts close to clock skew margins.
+- In tests, prefer controllable clocks or polling for expiration conditions instead of fixed `Thread.sleep` calls.
+- Distinguish logical expiration time from physical deletion time by Redis/JDBC cleanup.
 
-Clock skew không phải lỗi xác thực và cũng không phải Redis command timeout. Nếu nhiều node báo session hết hạn bất thường, so sánh timestamp/clock trước khi kết luận cookie hoặc credential sai.
+Clock skew is neither an authentication failure nor a Redis command timeout. If multiple nodes report abnormal session expirations, compare timestamps/clocks before blaming cookies or credentials.
 
-## 25. Các anti-pattern cần tránh
+## 25. Anti-Patterns to Avoid
 
-| Anti-pattern | Hậu quả | Cách xử lý |
+| Anti-pattern | Consequence | Better approach |
 |---|---|---|
-| Chuyển repository timeout thành `BadCredentialsException` | Sai metric, khóa tài khoản nhầm, người dùng bị bắt login lại | Phân loại dependency exception riêng |
-| Coi mọi session miss là store outage | Báo lỗi sai khi session thật sự hết hạn | Phân biệt kết quả rỗng với exception |
-| Coi store timeout là session expired | Có thể xóa cookie và mất khả năng tiếp tục phiên sau phục hồi | Trả lỗi dịch vụ, giữ nguyên credential client |
-| Fallback sang in-memory session trên mỗi node | Trạng thái xác thực phân mảnh, logout không nhất quán | Fail closed cho endpoint cần session |
-| Retry vô hạn | Khuếch đại outage và giữ thread/connection | Retry hữu hạn, backoff và deadline |
-| Tăng pool size để chữa DB chậm | Làm database quá tải hơn | Phân tích pool wait, query, lock và DB capacity |
-| Đặt store timeout dài hơn gateway nhiều lần | Worker tiếp tục chạy sau khi client đã timeout | Căn chỉnh ngân sách timeout |
-| Bắt mọi exception rồi trả 503 | Che lỗi lập trình và lỗi nghiệp vụ | Chỉ ánh xạ exception hạ tầng đã nhận diện |
-| Retry toàn bộ POST sau save timeout | Side effect nghiệp vụ có thể lặp | Idempotency key và kiểm tra kết quả commit |
+| Translating repository timeouts to `BadCredentialsException` | Wrong metrics, false account lockouts, forced re-logins | Classify dependency exceptions separately |
+| Treating every session miss as a store outage | False outage alerts when sessions legitimately expire | Distinguish empty results from exceptions |
+| Treating store timeouts as session expired | May delete cookies and break session resumption after recovery | Return service error, preserve client cookie |
+| Falling back to per-node in-memory sessions | Fragmented auth state, inconsistent logout | Fail closed for session-requiring endpoints |
+| Unbounded retries | Amplifies outages and pins threads/connections | Bounded retries, backoff, and deadlines |
+| Increasing pool size to cure slow DB | Overloads database further | Analyze pool wait, queries, locks, and DB capacity |
+| Setting store timeouts far longer than gateway timeouts | Workers keep running after clients already timed out | Align timeout budgets |
+| Catching all exceptions and returning `503` | Hides programming and business bugs | Map only recognized infrastructure exceptions |
+| Retrying full `POST` after save timeout | Business side effects may repeat | Use idempotency keys and check commit outcome |
 
-## 26. Checklist cấu hình và vận hành
+## 26. Configuration and Operations Checklist
 
-| Hạng mục | Điều kiện đạt |
+| Item | Pass criteria |
 |---|---|
-| Session TTL | Được cấu hình theo chính sách inactivity, không nhầm với network timeout |
-| Redis/JDBC timeout | Có giới hạn connect, command/query và pool wait |
-| Request deadline | Các timeout tầng trong nằm trong ngân sách tổng thể |
-| Error classification | Auth failure, session expiry và repository failure có metric/response riêng |
-| Failure mode | Endpoint cần session fail closed khi không thể xác minh trạng thái |
-| HTTP response | Dependency timeout không bị chuyển thành login redirect hoặc bad credentials |
-| Retry | Hữu hạn, có backoff và xét idempotency |
-| Health | Readiness phản ánh dependency; liveness không restart-loop do lỗi transient |
-| Observability | Có latency, timeout, pool, query/command và 5xx metrics |
-| Security | Không log session ID, cookie, token hoặc credential |
-| Recovery | Có test read/write/delete và kiểm tra session cũ sau phục hồi |
-| Testing | Có fault injection cho Redis/JDBC và test qua filter chain |
+| Session TTL | Configured per inactivity policy, not confused with network timeouts |
+| Redis/JDBC timeouts | Bounds set for connect, command/query, and pool wait |
+| Request deadline | Inner-layer timeouts fit inside overall request budget |
+| Error classification | Auth failure, session expiry, and repository failure have separate metrics/responses |
+| Failure mode | Session-requiring endpoints fail closed when state cannot be verified |
+| HTTP response | Dependency timeouts are never turned into login redirects or bad credentials |
+| Retries | Bounded, with backoff and idempotency awareness |
+| Health | Readiness reflects dependencies; liveness avoids restart loops on transient errors |
+| Observability | Latency, timeout, pool, query/command, and 5xx metrics exist |
+| Security | Logs never contain session IDs, cookies, tokens, or credentials |
+| Recovery | Read/write/delete and post-recovery existing-session checks exist |
+| Testing | Fault injection for Redis/JDBC and filter-chain tests exist |
 
-## 27. Quy trình xử lý sự cố cho đội vận hành
+## 27. Incident Handling Procedure for Operations Teams
 
-1. Xác định thời điểm bắt đầu, phạm vi instance và tỷ lệ request lỗi.
-2. Phân loại response: auth failure, anonymous/session expired, `403`, `503` hay lỗi `5xx`.
-3. Kiểm tra repository load/save latency và exception class.
-4. Kiểm tra Redis connection/command hoặc JDBC pool/query/lock tương ứng.
-5. So sánh timeout giữa client, gateway, application, pool và store.
-6. Chuyển readiness của instance không thể truy cập dependency theo chính sách; tránh restart hàng loạt nếu tiến trình còn khỏe.
-7. Khôi phục dependency hoặc network, theo dõi client reconnect.
-8. Xác minh session đọc/ghi/xóa trên kho dùng chung và kiểm tra logout/expiry.
-9. Kiểm tra side effect nghiệp vụ của request timeout trước khi yêu cầu client retry.
-10. Đóng sự cố khi error rate, latency và readiness ổn định; ghi nhận nguyên nhân và điều chỉnh timeout/alert.
+1. Determine start time, affected instance scope, and error rate.
+2. Classify responses: auth failure, anonymous/session expired, `403`, `503`, or `5xx`.
+3. Inspect repository load/save latency and exception classes.
+4. Inspect Redis connections/commands or JDBC pool/queries/locks accordingly.
+5. Compare timeouts across client, gateway, application, pool, and store.
+6. Transition readiness of instances unable to reach the dependency per policy; avoid mass restarts if processes are healthy.
+7. Restore dependency or network connectivity and monitor client reconnection.
+8. Verify session read/write/delete on the shared store and verify logout/expiry.
+9. Check business side effects of timed-out requests before asking clients to retry.
+10. Close incident once error rates, latency, and readiness stabilize; document root cause and tune timeouts/alerts.
 
-## 28. Tài liệu chính thức để đối chiếu
+## 28. Official Documentation for Reference
 
-Property và exception cụ thể thay đổi theo phiên bản Spring Boot, Spring Session, Spring Data Redis và JDBC driver. Hãy đối chiếu đúng dependency đang chạy:
+Exact properties and exceptions vary across Spring Boot, Spring Session, Spring Data Redis, and JDBC driver versions. Cross-check against your exact running dependencies:
 
 - [Spring Session — Redis configuration](https://docs.spring.io/spring-session/reference/configuration/redis.html)
 - [Spring Session — JDBC configuration](https://docs.spring.io/spring-session/reference/configuration/jdbc.html)
@@ -442,4 +442,4 @@ Property và exception cụ thể thay đổi theo phiên bản Spring Boot, Spr
 - [Spring Security — Authentication architecture](https://docs.spring.io/spring-security/reference/servlet/authentication/architecture.html)
 - [Spring Boot — Application properties](https://docs.spring.io/spring-boot/appendix/application-properties/index.html)
 
-Session hết inactivity timeout là một kết quả vòng đời bình thường: repository truy vấn thành công nhưng không còn phiên hợp lệ. Redis/JDBC timeout là lỗi hạ tầng: ứng dụng không thể xác định trạng thái session. Hãy giữ hai tình huống riêng trong exception handling, HTTP response, metric và runbook. Đặt timeout kết nối, pool, command/query và request theo một ngân sách rõ ràng; khi kho phiên không thể xác minh trạng thái, endpoint cần xác thực phải fail closed và báo lỗi dịch vụ thay vì giả vờ người dùng nhập sai mật khẩu hoặc đã đăng xuất.
+A session hitting its inactivity timeout is a normal lifecycle result: the repository queried successfully and found no valid session remaining. A Redis/JDBC timeout is an infrastructure error: the application cannot determine session state. Keep these two cases distinct in exception handling, HTTP responses, metrics, and runbooks. Budget connect, pool, command/query, and request timeouts coherently; when the session store cannot verify state, authenticated endpoints must fail closed and report a service error rather than pretending the user mistyped a password or logged out.

@@ -1,34 +1,34 @@
-# Kiểm thử phân trang, giới hạn máy chủ và referral
+# Testing Paging, Server Limits, and Referrals
 
-Trong **SPRING_DATA_LDAP**, ứng dụng Java truy cập directory theo DN (*Distinguished Name*), `objectClass` và schema. Một truy vấn có thể trả về hàng trăm hoặc hàng nghìn entry, trải qua nhiều naming context, hoặc bị giới hạn bởi cấu hình của directory server. Vì vậy, kiểm thử search không chỉ dừng ở việc xác nhận filter trả đúng một vài entry.
+In **SPRING_DATA_LDAP**, Java applications access a directory by DN (*Distinguished Name*), `objectClass`, and schema. A single query can return hundreds or thousands of entries, span multiple naming contexts, or hit limits enforced by the directory server. Therefore, search testing cannot stop at verifying a filter returns a couple of entries.
 
-Một bài kiểm thử đáng tin cậy cần chứng minh rằng:
+A reliable test suite must prove that:
 
-- Client nhận đủ các page theo cookie và không lặp/mất entry trong điều kiện dữ liệu ổn định.
-- Ứng dụng nhận biết giới hạn số lượng và thời gian của search.
-- Kết quả một phần không bị nhầm thành kết quả đầy đủ.
-- Referral được theo đúng chính sách hoặc được báo rõ là chưa xử lý.
-- Hành vi khác nhau giữa OpenLDAP, Active Directory và các server khác được kiểm tra trên đúng loại directory triển khai.
+- The client receives all pages via cookies without duplicates or missing entries under stable data.
+- The application detects search count and time limits.
+- Partial results are never mistaken for complete results.
+- Referrals are followed per policy or clearly reported as unhandled.
+- Differences across OpenLDAP, Active Directory, and other servers are tested on the actual deployed directory type.
 
-Sau bài này, bạn có thể thiết kế integration test cho RFC 2696 Paged Results, kiểm tra `sizeLimit`/`timeLimit`/`adminLimitExceeded`, cấu hình referral `ignore`/`follow`/`throw`, và xác minh cách Spring LDAP biểu diễn partial result.
+After this lesson, you can design integration tests for RFC 2696 Paged Results, verify `sizeLimit`/`timeLimit`/`adminLimitExceeded`, configure `ignore`/`follow`/`throw` referral policies, and validate how Spring LDAP surfaces partial results.
 
-## 1. Chọn đúng tầng kiểm thử
+## 1. Choosing the Right Test Layer
 
-Không phải mọi lỗi phân trang hay referral đều có thể phát hiện bằng unit test. Hãy tách trách nhiệm kiểm thử:
+Not every paging or referral bug can be caught by unit tests. Separate testing responsibilities:
 
-| Tầng | Điều cần kiểm tra | Công cụ phù hợp |
+| Layer | What to verify | Suitable tools |
 |---|---|---|
-| Unit test | Mapper, logic xử lý page, phát hiện UID trùng, trạng thái hoàn tất | JUnit, AssertJ, mock |
-| Integration test với LDAP | Search scope/filter, cookie, page size, giới hạn, response controls | `LdapTemplate`, `LdapContextSource`, LDAP test server |
-| Topology test | Referral sang server khác, DNS, TLS, credential và naming context | Ít nhất hai LDAP server riêng |
-| Compatibility test | Hành vi thật của OpenLDAP/AD, hard limit, referral, paging control | Directory server cùng họ/phiên bản triển khai |
-| End-to-end test | API ứng dụng trả trang đầy đủ, trạng thái incomplete và lỗi vận hành | Spring Boot test + directory test environment |
+| Unit test | Mappers, page-processing logic, duplicate UID detection, completion state | JUnit, AssertJ, mocks |
+| LDAP integration test | Search scope/filter, cookies, page size, limits, response controls | `LdapTemplate`, `LdapContextSource`, LDAP test server |
+| Topology test | Referrals to another server, DNS, TLS, credentials, and naming contexts | At least two separate LDAP servers |
+| Compatibility test | Real OpenLDAP/AD behavior, hard limits, referrals, paging controls | Directory server matching deployment family/version |
+| End-to-end test | App API returning full pages, incomplete states, and operational errors | Spring Boot tests + test directory environment |
 
-Một embedded LDAP server có thể hữu ích cho CRUD và mapping nhưng không mặc định hỗ trợ đầy đủ RFC 2696, referral hoặc giới hạn quản trị giống production. Nếu tính năng phụ thuộc vào một control hoặc hành vi server cụ thể, hãy kiểm tra khả năng của server test trước khi viết assertion.
+An embedded LDAP server helps with CRUD and mapping, yet does not automatically support full RFC 2696, referrals, or production-like administrative limits. If a feature relies on a specific control or server behavior, check your test server's capabilities before writing assertions.
 
-## 2. Chuẩn bị fixture đủ lớn và có thể kiểm soát
+## 2. Preparing a Sufficiently Large, Controlled Fixture
 
-Hãy dùng dữ liệu có số lượng đã biết, UID duy nhất và DN dễ truy vết. Ví dụ:
+Use data with a known count, unique UIDs, and traceable DNs. Example:
 
 ```text
 dc=example,dc=org
@@ -40,21 +40,21 @@ dc=example,dc=org
     └── uid=user-0237
 ```
 
-Fixture nên có:
+The fixture should include:
 
-- Ít nhất vài page, ví dụ 237 entry với page size 37.
-- Một thuộc tính định danh duy nhất như `uid`.
-- Một số entry có `cn` trùng nhau để tránh test phụ thuộc thứ tự không ổn định.
-- Một OU riêng cho các test giới hạn và referral.
-- Một tập dữ liệu không bị ghi đồng thời trong test pagination cơ bản.
+- At least several pages, e.g., 237 entries with a page size of 37.
+- A unique identifying attribute such as `uid`.
+- Some entries sharing `cn` values so tests do not rely on unstable ordering.
+- A dedicated OU for limit and referral tests.
+- A dataset free from concurrent writes during baseline pagination tests.
 
-Không dùng dữ liệu production hoặc thông tin định danh thật. Test phải tự tạo và xóa dữ liệu trong naming context dành riêng cho test.
+Never use production data or real identifying information. Tests must create and clean up data inside a test-dedicated naming context.
 
-### 2.1. Ghi rõ cấu hình SearchRequest
+### 2.1. Recording SearchRequest Settings
 
-Khi kiểm tra kết quả, lưu lại các tham số:
+When inspecting results, document the parameters:
 
-| Thành phần | Ví dụ |
+| Component | Example |
 |---|---|
 | Endpoint | `ldap://localhost:1389` |
 | Base DN | `ou=people,dc=example,dc=org` |
@@ -62,38 +62,38 @@ Khi kiểm tra kết quả, lưu lại các tham số:
 | Filter | `(objectClass=inetOrgPerson)` |
 | Attributes | `uid`, `cn` |
 | Page size | 37 |
-| Client count limit | 0 hoặc giá trị được test riêng |
-| Client time limit | 0 hoặc giá trị được test riêng |
-| Referral policy | `ignore`, `follow` hoặc `throw` |
+| Client count limit | 0 or separately tested value |
+| Client time limit | 0 or separately tested value |
+| Referral policy | `ignore`, `follow`, or `throw` |
 
-Giữ nguyên base, scope, filter, requested attributes và controls giữa các page trong cùng một chuỗi. Nếu thay filter hoặc scope giữa chừng, cookie không còn đại diện cho cùng SearchRequest.
+Keep base, scope, filter, requested attributes, and controls unchanged across pages in one sequence. Altering the filter or scope mid-way means the cookie no longer represents the same SearchRequest.
 
-## 3. Kiểm thử Paged Results theo RFC 2696
+## 3. Testing RFC 2696 Paged Results
 
-Paged Results control cho phép client yêu cầu server trả một phần kết quả và tiếp tục bằng cookie do server cấp. OID của control là `1.2.840.113556.1.4.319`.
+The Paged Results control lets a client request a subset of results from the server and continue using a server-issued cookie. The control OID is `1.2.840.113556.1.4.319`.
 
-Client gửi page size và cookie ban đầu rỗng. Sau mỗi page, server trả cookie mới. Client phải:
+The client sends a page size and an initially empty cookie. After each page, the server returns a new cookie. The client must:
 
-1. Giữ cookie mới nhất từ `SearchResultDone`.
-2. Gửi lại cùng SearchRequest, ngoại trừ message ID, cookie và page size có thể thay đổi.
-3. Không tự giải mã hoặc sửa cookie.
-4. Dừng khi cookie rỗng.
-5. Không sử dụng cookie cũ sau khi chuỗi paging hoàn tất.
+1. Keep the latest cookie from `SearchResultDone`.
+2. Resend the same SearchRequest, except message ID, cookie, and optionally page size.
+3. Never decode or modify the cookie itself.
+4. Stop when the cookie is empty.
+5. Never reuse an old cookie after the paging sequence finishes.
 
-RFC 2696 cũng cho phép hủy chuỗi paging bằng request có page size bằng 0 và cookie mới nhất. Cookie không phải offset hoặc số trang.
+RFC 2696 also allows abandoning a paging sequence by sending a request with page size 0 and the latest cookie. A cookie is not an offset or page number.
 
-### 3.1. Kiểm tra đủ page và không trùng entry
+### 3.1. Verifying All Pages and Zero Duplicates
 
-Với fixture có 237 entry và page size 37, test kỳ vọng:
+With a 237-entry fixture and page size 37, tests expect:
 
-- Tổng số entry nhận được là 237.
-- Mỗi UID xuất hiện đúng một lần khi dữ liệu không thay đổi.
-- Có 7 page: 6 page đủ 37 entry và page cuối có 15 entry.
-- Cookie kết thúc ở page cuối.
+- Total entries received equals 237.
+- Every UID appears exactly once when data does not change.
+- Seven pages total: six full pages of 37 entries and a final page of 15 entries.
+- Cookie terminates on the final page.
 
-Spring LDAP cung cấp `PagedResultsControlExchangeDirContextProcessor` để tạo request control, nhận response control và quản lý cookie. Cần dùng cùng underlying LDAP connection cho tất cả page. Spring LDAP minh họa việc này bằng `SingleContextSource` hoặc `ContextSourceTransactionManager` cùng `TransactionAwareContextSourceProxy`.
+Spring LDAP provides `PagedResultsControlExchangeDirContextProcessor` to create request controls, read response controls, and manage cookies. The same underlying LDAP connection must be used across all pages. Spring LDAP illustrates this with `SingleContextSource` or `ContextSourceTransactionManager` paired with `TransactionAwareContextSourceProxy`.
 
-Ví dụ integration test:
+Integration test example:
 
 ```java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -161,75 +161,75 @@ class PagedSearchIntegrationTest {
 }
 ```
 
-Test này kiểm tra hành vi paging end-to-end với directory server. Nó không phải unit test cho cookie: processor thật gửi control và đọc response control từ `LdapContext`.
+This test verifies paging end-to-end against a directory server. It is not a unit test for cookies: the real processor sends controls and reads response controls from `LdapContext`.
 
-Ví dụ giả định Spring TestContext đã được kích hoạt (chẳng hạn qua `@SpringJUnitConfig`) và có bean `ContextSource` cho directory test. Test fixture phải cấu hình server không áp dụng page cap nhỏ hơn 37.
+The example assumes Spring TestContext is active (e.g., via `@SpringJUnitConfig`) and provides a `ContextSource` bean for the test directory. The test fixture must configure the server without a page cap smaller than 37.
 
-Nếu server trả page cuối nhỏ hơn dự kiến nhưng tổng số entry vẫn đúng, hãy kiểm tra page size, server policy và việc có thay đổi dữ liệu trong lúc test. Đừng khẳng định server luôn phải trả page cuối có đúng số phần tử cụ thể nếu fixture hoặc policy có thể thay đổi.
+If the server returns a smaller last page than expected while total entry count stays right, check page size, server policy, and whether data changed mid-test. Avoid asserting exact per-page element counts if fixtures or server policies can vary.
 
-### 3.2. Xác nhận cùng một kết nối được sử dụng
+### 3.2. Confirming the Same Connection Is Reused
 
-Paged Results cookie có thể gắn với trạng thái search trên server. Spring LDAP yêu cầu dùng cùng underlying connection cho các request tiếp theo. Nếu mỗi page lấy một context mới, test có thể thất bại với cookie không hợp lệ hoặc trả kết quả sai.
+Paged Results cookies may be bound to search state on the server. Spring LDAP requires using the same underlying connection for subsequent requests. Acquiring a new context per page can fail with invalid-cookie errors or return wrong results.
 
-Trong test, hãy đặt toàn bộ vòng lặp `do/while` bên trong một callback `SingleContextSource.doWithSingleContext(...)`. Không tạo `SingleContextSource` mới cho từng page.
+In tests, wrap the entire `do/while` loop inside one `SingleContextSource.doWithSingleContext(...)` callback. Never create a new `SingleContextSource` per page.
 
-Nếu dùng transaction-aware context, xác nhận `ContextSourceTransactionManager` và `TransactionAwareContextSourceProxy` đang trỏ đến đúng `ContextSource` mà `LdapTemplate` sử dụng.
+If using a transaction-aware context, verify `ContextSourceTransactionManager` and `TransactionAwareContextSourceProxy` point to the exact `ContextSource` used by `LdapTemplate`.
 
-### 3.3. Kiểm tra page size không phải hard size limit
+### 3.3. Testing That Page Size Is Not a Hard Size Limit
 
-Page size là số entry client muốn nhận trong một lần trả kết quả. Nó không thay thế `SearchRequest.sizeLimit` và cũng không xóa giới hạn do server quản trị.
+Page size is the number of entries a client requests per response batch. It does not replace `SearchRequest.sizeLimit`, nor does it override server administrative limits.
 
-RFC 2696 nêu rằng page size có thể nhỏ hơn `sizeLimit` trong SearchRequest. Nếu page size lớn hơn hoặc bằng `sizeLimit`, server nên bỏ qua paging control vì request có thể được thỏa mãn trong một page.
+RFC 2696 notes that page size may be smaller than `sizeLimit` in the SearchRequest. If page size is greater than or equal to `sizeLimit`, the server should ignore the paging control because the request fits in one page.
 
-Vì vậy:
+Therefore:
 
-- Với test paging cơ bản, đặt count limit bằng 0 (không giới hạn phía client).
-- Chọn page size nhỏ hơn hard size limit của test server.
-- Test count limit riêng, không trộn hai biến trong cùng một assertion.
-- Xác minh server thực sự trả Paged Results response control.
+- For basic paging tests, set client count limit to 0 (no client-side limit).
+- Choose a page size smaller than the test server's hard size limit.
+- Test count limits separately rather than mixing both variables in one assertion.
+- Verify the server actually returns the Paged Results response control.
 
-Không suy ra paging đã hoạt động chỉ vì client nhận được một list có số phần tử nhỏ.
+Never infer paging worked simply because the client received a small list of entries.
 
-### 3.4. Cookie và dữ liệu thay đổi giữa các page
+### 3.4. Cookies and Data Changes Between Pages
 
-RFC 2696 không cung cấp snapshot transaction. Nếu tập kết quả thay đổi sau request đầu tiên, client có thể nhận một entry nhiều lần hoặc bỏ lỡ entry phù hợp với filter.
+RFC 2696 does not provide snapshot transactions. If the result set mutates after the first request, the client may receive an entry multiple times or miss matching entries.
 
-Hãy tách hai test:
+Keep two separate tests:
 
-- **Stable fixture test:** không ghi dữ liệu trong khi paging; yêu cầu đủ và không trùng UID.
-- **Concurrent mutation test:** thêm, xóa hoặc sửa một entry giữa các page; ghi nhận hành vi thực tế của directory, không khẳng định kết quả luôn là snapshot.
+- **Stable fixture test:** no writes occur during paging; require complete, duplicate-free UIDs.
+- **Concurrent mutation test:** add, delete, or modify an entry between pages; observe actual directory behavior rather than asserting snapshot guarantees.
 
-Test concurrent mutation nên mô tả tính chất eventual/operational của directory. Nếu nghiệp vụ yêu cầu snapshot nhất quán, cần cơ chế snapshot/export khác phù hợp với server.
+Concurrent mutation tests should document the directory's eventual/operational behavior. If business rules require a consistent snapshot, use an appropriate server-supported snapshot/export mechanism.
 
-## 4. Kiểm thử client limit và server limit
+## 4. Testing Client Limits and Server Limits
 
-LDAP Search có hai giới hạn do client yêu cầu và server áp dụng:
+LDAP Search exposes two client-requested, server-enforced limits:
 
-- `sizeLimit`: số entry tối đa server được yêu cầu trả về cho Search.
-- `timeLimit`: thời gian tối đa server được yêu cầu dành cho Search.
+- `sizeLimit`: maximum number of entries the server is asked to return for the Search.
+- `timeLimit`: maximum time the server is asked to spend on the Search.
 
-Giá trị 0 trong SearchRequest nghĩa là client không yêu cầu giới hạn tương ứng. Server vẫn có thể áp dụng hard limit của chính nó.
+A value of 0 in SearchRequest means the client requests no limit. The server can still enforce its own hard limits.
 
-Ngoài ra, server có thể áp dụng giới hạn quản trị phức tạp hơn và trả `adminLimitExceeded (11)`.
+Additionally, servers can enforce stricter administrative limits and return `adminLimitExceeded (11)`.
 
-### 4.1. Các result code cần nhận biết
+### 4.1. Result Codes to Recognize
 
-| LDAP result code | Ý nghĩa | Điều cần xác minh |
+| LDAP result code | Meaning | What to verify |
 |---|---|---|
-| `success (0)` | Search hoàn tất thành công | Đã lấy đủ page/cookie chưa? |
-| `timeLimitExceeded (3)` | Vượt giới hạn thời gian | SearchRequest time limit hay hard time limit của server? |
-| `sizeLimitExceeded (4)` | Vượt giới hạn số entry | Client count limit hay server size limit? |
-| `referral (10)` | Cần tiếp tục ở server khác | Client có follow referral không? |
-| `adminLimitExceeded (11)` | Vượt giới hạn quản trị | Server giới hạn subtree, filter, page hoặc tài nguyên nào? |
-| `unavailableCriticalExtension (12)` | Server không hỗ trợ control critical | Control paging có được hỗ trợ không? |
+| `success (0)` | Search finished successfully | Were all pages/cookies consumed? |
+| `timeLimitExceeded (3)` | Time limit exceeded | SearchRequest time limit or server hard time limit? |
+| `sizeLimitExceeded (4)` | Entry count limit exceeded | Client count limit or server size limit? |
+| `referral (10)` | Must continue on another server | Does the client follow referrals? |
+| `adminLimitExceeded (11)` | Administrative limit exceeded | Which subtree, filter, page, or resource limit was hit? |
+| `unavailableCriticalExtension (12)` | Server does not support a critical control | Is the paging control supported? |
 
-`timeLimitExceeded` và `sizeLimitExceeded` là kết quả Search chưa hoàn tất. Một server hoặc provider có thể đã chuyển một số entry trước khi báo lỗi. Vì vậy, không được coi phần dữ liệu đã nhận là toàn bộ kết quả.
+`timeLimitExceeded` and `sizeLimitExceeded` indicate incomplete Search results. A server or provider may have already streamed some entries before reporting the error. Never treat partial data received so far as complete results.
 
-### 4.2. Đặt count limit và time limit trong SearchControls
+### 4.2. Setting Count Limit and Time Limit on `SearchControls`
 
-`SearchControls.setCountLimit(long)` đặt số entry tối đa phía client yêu cầu. `setTimeLimit(int)` nhận thời gian theo milliseconds ở JNDI `SearchControls`.
+`SearchControls.setCountLimit(long)` sets the client-requested maximum entry count. `setTimeLimit(int)` takes milliseconds in JNDI `SearchControls`.
 
-Ví dụ:
+Example:
 
 ```java
 SearchControls controls = new SearchControls();
@@ -239,21 +239,21 @@ controls.setCountLimit(50);
 controls.setTimeLimit(2_000);
 ```
 
-Hai giá trị trên là giới hạn của request. Chúng không buộc server phải trả đủ 50 entry và không thể nâng hard limit của server. `timeLimit` cũng không phải timeout end-to-end của HTTP request; tầng ứng dụng vẫn cần timeout riêng cho toàn bộ workflow.
+Both values are request-level bounds. They do not force the server to return 50 entries and cannot raise server hard limits. Nor is `timeLimit` an end-to-end HTTP request timeout; the application layer still needs its own overall workflow timeout.
 
-### 4.3. Spring LDAP có thể bỏ qua SizeLimitExceededException
+### 4.3. Spring LDAP May Suppress `SizeLimitExceededException`
 
-`LdapTemplate` hiện hành có các default đáng chú ý:
+Current `LdapTemplate` defaults deserve attention:
 
-| Property | Default | Hành vi |
+| Property | Default | Behavior |
 |---|---:|---|
-| `ignoreNameNotFoundException` | `false` | Base DN không tồn tại được giữ như lỗi |
-| `ignorePartialResultException` | `false` | Partial result được giữ như lỗi |
-| `ignoreSizeLimitExceededException` | `true` | `SizeLimitExceededException` được bỏ qua và phần kết quả đã nhận có thể được trả về |
-| `defaultCountLimit` | `0` | Không đặt count limit mặc định |
-| `defaultTimeLimit` | `0` | Không đặt time limit mặc định |
+| `ignoreNameNotFoundException` | `false` | Missing base DN propagates as an error |
+| `ignorePartialResultException` | `false` | Partial results propagate as an error |
+| `ignoreSizeLimitExceededException` | `true` | `SizeLimitExceededException` is suppressed and entries received so far may be returned |
+| `defaultCountLimit` | `0` | No default count limit set |
+| `defaultTimeLimit` | `0` | No default time limit set |
 
-Khi test tính đầy đủ, nên cấu hình rõ `ignoreSizeLimitExceededException(false)` để không âm thầm biến một search bị giới hạn thành một list có vẻ hoàn chỉnh.
+When testing completeness, explicitly set `ignoreSizeLimitExceededException(false)` so a truncated search is never silently turned into an apparently complete list.
 
 ```java
 import org.springframework.ldap.core.LdapTemplate;
@@ -264,13 +264,13 @@ strictTemplate.setIgnorePartialResultException(false);
 strictTemplate.setIgnoreSizeLimitExceededException(false);
 ```
 
-Trong một test riêng, có thể đặt `ignoreSizeLimitExceededException(true)` để kiểm tra ứng dụng có đánh dấu kết quả là partial hay không. Nếu API trả một list partial mà không kèm trạng thái incomplete, tầng gọi rất dễ dùng dữ liệu thiếu như dữ liệu đầy đủ.
+In a separate test, you can set `ignoreSizeLimitExceededException(true)` to verify the app flags results as partial. If an API returns a partial list without an incomplete status, callers easily mistake truncated data for full data.
 
-### 4.4. Test size limit theo hai chế độ
+### 4.4. Testing Size Limit in Both Modes
 
-Giả sử fixture có 20 entry và test đặt count limit là 5:
+Assume the fixture contains 20 entries and the test sets count limit to 5:
 
-Đoạn test giả định Spring TestContext đã được kích hoạt (qua `SpringJUnitConfig`/`SpringExtension`) và cung cấp bean `ContextSource` cho directory test.
+This snippet assumes Spring TestContext is active (via `SpringJUnitConfig`/`SpringExtension`) and provides a `ContextSource` bean for the test directory.
 
 ```java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -326,64 +326,64 @@ class SearchLimitIntegrationTest {
                 attrs -> attrs.get("uid").get());
 
         assertThat(returned).hasSizeLessThanOrEqualTo(5);
-        // Test/service phải gắn trạng thái PARTIAL hoặc LIMIT_REACHED.
+        // Test/service must attach PARTIAL or LIMIT_REACHED status.
     }
 }
 ```
 
-Kết quả chính xác phụ thuộc provider và server. Test phải chạy với server được cấu hình để có nhiều hơn 5 entry phù hợp; nếu fixture chỉ có 5 entry thì không có lý do để vượt limit.
+Exact outcomes depend on the provider and server. Tests must run against a server configured with more than 5 matching entries; if the fixture has only 5 entries, there is no reason to exceed the limit.
 
-`ignoreSizeLimitExceededException(true)` chỉ thay đổi cách Spring LDAP xử lý exception. Nó không làm server trả thêm dữ liệu và không biến kết quả thành đầy đủ.
+`ignoreSizeLimitExceededException(true)` only changes how Spring LDAP handles the exception. It does not make the server return more data and does not make the result complete.
 
-### 4.5. Test time limit và admin limit
+### 4.5. Testing Time Limits and Admin Limits
 
-Không dùng `Thread.sleep()` trong test để cố tạo timeout. Kết quả sẽ phụ thuộc tải máy, scheduler và tốc độ directory.
+Never use `Thread.sleep()` in tests to try forcing timeouts. Outcomes will depend on machine load, schedulers, and directory speed.
 
-Để kiểm tra `timeLimitExceeded (3)`:
+To test `timeLimitExceeded (3)`:
 
-1. Dùng một directory test có thể cấu hình giới hạn thời gian Search.
-2. Tạo dataset đủ lớn hoặc filter có chi phí đã biết trong fixture.
-3. Đặt time limit ở server/test profile có thể tái lập.
-4. Gửi SearchRequest với `SearchControls.setTimeLimit(...)`.
-5. Xác minh client nhận timeout/partial-result behavior đúng với provider.
+1. Use a test directory where Search time limits are configurable.
+2. Seed a sufficiently large dataset or a filter with known cost in the fixture.
+3. Configure a reproducible time limit in the server/test profile.
+4. Send a SearchRequest with `SearchControls.setTimeLimit(...)`.
+5. Verify the client observes timeout/partial-result behavior matching the provider.
 
-Để kiểm tra `adminLimitExceeded (11)`, cấu hình hard administrative limit của directory test rồi chạy Search vượt ngưỡng. Không giả định mọi server dùng cùng một ngưỡng hoặc cùng một result code cho mọi loại giới hạn.
+To test `adminLimitExceeded (11)`, configure a hard administrative limit on the test directory and run a Search exceeding that threshold. Do not assume every server uses the same threshold or result code for every limit type.
 
-Trong Spring LDAP, `defaultTimeLimit` và `defaultCountLimit` có thể đặt cho `LdapTemplate`; giá trị mặc định của cả hai là 0. XML configuration hiện hành mô tả `time-limit` theo milliseconds và `count-limit` bằng 0 là không giới hạn.
+In Spring LDAP, `defaultTimeLimit` and `defaultCountLimit` can be set on `LdapTemplate`; both default to 0. Current XML configuration documents `time-limit` in milliseconds and `count-limit` of 0 as unlimited.
 
-### 4.6. Không dùng một list partial làm bằng chứng paging thành công
+### 4.6. Never Use a Partial List as Proof of Working Paging
 
-Paged Results và size limit là hai cơ chế khác nhau:
+Paged Results and size limits are two separate mechanisms:
 
-- Page size kiểm soát số entry trong mỗi response page.
-- Count/size limit giới hạn tổng số entry Search được phép trả theo request/server policy.
-- Time limit giới hạn thời gian xử lý Search.
-- Administrative limit có thể từ chối search do chính sách tài nguyên.
+- Page size controls how many entries arrive per response page.
+- Count/size limits cap the total entries a Search may return per request/server policy.
+- Time limits cap Search execution duration.
+- Administrative limits can reject searches under resource policies.
 
-Nếu page 1 thành công nhưng page tiếp theo bị `sizeLimitExceeded`, `timeLimitExceeded` hoặc `adminLimitExceeded`, chuỗi paging chưa hoàn tất. API nên trả trạng thái lỗi/incomplete rõ ràng thay vì trả list đã gom và coi như thành công.
+If page 1 succeeds while a later page hits `sizeLimitExceeded`, `timeLimitExceeded`, or `adminLimitExceeded`, the paging sequence is incomplete. The API should return an explicit error/incomplete status instead of returning the accumulated list as a success.
 
-## 5. Kiểm thử referral và continuation reference
+## 5. Testing Referrals and Continuation References
 
-Referral xuất hiện khi server được hỏi không thể hoặc không muốn xử lý toàn bộ operation và chỉ ra server khác có thể tiếp tục.
+Referrals occur when the queried server cannot or will not process the full operation and points to another server that can continue.
 
-Trong LDAP Search, referral có hai dạng cần phân biệt:
+In LDAP Search, distinguish two referral forms:
 
-- **Referral result:** `SearchResultDone` có result code `referral (10)`, thường khi server không tìm thấy base cục bộ nhưng biết nơi khác có thể xử lý.
-- **SearchResultReference:** continuation reference có thể xuất hiện xen kẽ với `SearchResultEntry` khi server tìm thấy base nhưng cần hỏi server khác để hoàn tất subtree search.
+- **Referral result:** `SearchResultDone` with result code `referral (10)`, typically when the server lacks the local base yet knows where else it can be handled.
+- **SearchResultReference:** continuation references interleaved with `SearchResultEntry` items when the server holds the base yet needs another server to complete a subtree search.
 
-Vì vậy, một Search có thể đã trả một số entry rồi mới gặp referral. Test chỉ kiểm tra số entry đầu tiên có thể bỏ sót phần dữ liệu nằm ở naming context khác.
+Thus, a Search may already return several entries before encountering a referral. Tests checking only the first few entries can miss data residing in another naming context.
 
-### 5.1. JNDI có ba chính sách referral
+### 5.1. JNDI Has Three Referral Policies
 
-`Context.REFERRAL` hỗ trợ:
+`Context.REFERRAL` supports:
 
-| Giá trị | Hành vi |
+| Value | Behavior |
 |---|---|
-| `ignore` | Bỏ qua referral |
-| `follow` | Tự động theo referral |
-| `throw` | Ném `ReferralException` để caller xử lý |
+| `ignore` | Ignore referrals |
+| `follow` | Automatically follow referrals |
+| `throw` | Throw `ReferralException` for the caller to handle |
 
-Nếu không cấu hình, JNDI mặc định là `ignore`. Spring LDAP cho phép cấu hình referral qua `AbstractContextSource.setReferral(...)` hoặc thuộc tính `referral` trên context source. Ở chế độ ignore, provider thường yêu cầu server trả referral như entry thường qua Manage Referral control; nếu server không hỗ trợ cơ chế đó và vẫn gửi referral, JNDI có thể ném `PartialResultException`.
+When unconfigured, JNDI defaults to `ignore`. Spring LDAP allows setting referrals via `AbstractContextSource.setReferral(...)` or the `referral` property on the context source. In ignore mode, providers often ask the server to return referrals as ordinary entries via the Manage Referral control; if the server lacks that support and still sends referrals, JNDI may throw `PartialResultException`.
 
 ```java
 LdapContextSource contextSource = new LdapContextSource();
@@ -395,11 +395,11 @@ contextSource.setReferral("follow");
 contextSource.afterPropertiesSet();
 ```
 
-Ví dụ dùng `follow` cho topology test. Referral target phải truy cập được qua DNS/network, phải có TLS trust phù hợp nếu dùng LDAPS/StartTLS và phải chấp nhận danh tính xác thực của client.
+This example uses `follow` for topology tests. The referral target must be reachable over DNS/network, have matching TLS trust if using LDAPS/StartTLS, and accept the client's authentication identity.
 
-### 5.2. Thiết kế topology có ít nhất hai server
+### 5.2. Designing a Topology with at Least Two Servers
 
-Để kiểm thử referral thực tế, chuẩn bị:
+To test real referrals, prepare:
 
 ```text
 Directory A: ldap://directory-a.test:1389
@@ -415,166 +415,166 @@ Directory B: ldap://directory-b.test:2389
   └── uid=remote-002
 ```
 
-Search từ Directory A với scope `SUBTREE` phải có thể gặp:
+A Search on Directory A with `SUBTREE` scope should encounter:
 
-- Entry local trong `ou=people`.
-- Referral/continuation reference trỏ sang Directory B.
-- Entry remote nếu referral được follow thành công.
+- Local entries under `ou=people`.
+- A referral/continuation reference pointing to Directory B.
+- Remote entries if referrals are followed successfully.
 
-Fixture phải tạo dữ liệu remote độc lập để assertion biết chính xác entry nào đến từ server nào. Test topology nên dùng cùng họ directory hoặc server thực tế mà production đang chạy.
+Fixtures must create distinct remote data so assertions know precisely which entries came from which server. Topology tests should use the same directory family or actual server product deployed in production.
 
-### 5.3. Test follow referral
+### 5.3. Testing Follow Referral
 
-Với `referral=follow`, test xác minh:
+With `referral=follow`, tests verify:
 
-1. Search trên Directory A nhận được entry local.
-2. Client theo referral đến Directory B.
-3. Entry remote xuất hiện trong kết quả nếu Bind identity có quyền và endpoint truy cập được.
-4. Không lặp referral vô hạn giữa hai server.
-5. TLS/credential của referral target được xử lý theo chính sách triển khai.
+1. Searching Directory A returns local entries.
+2. The client follows the referral to Directory B.
+3. Remote entries appear in results when Bind identity has permissions and the endpoint is reachable.
+4. No infinite referral loops occur between two servers.
+5. TLS/credentials for referral targets are handled per deployment policy.
 
-Không chỉ assert tổng số entry. Hãy kiểm tra tập UID hoặc DN kỳ vọng để phát hiện trường hợp local entries có nhưng remote entries bị thiếu.
+Do not assert only total entry count. Assert the expected UID or DN set to catch cases where local entries appear while remote entries are missing.
 
-### 5.4. Test ignore referral
+### 5.4. Testing Ignore Referral
 
-Với `referral=ignore`, client không tiếp tục tìm ở server được referral chỉ ra. Kết quả có thể thiếu entry remote dù Search ở server ban đầu không ném exception.
+With `referral=ignore`, the client does not chase referenced servers. Results may omit remote entries even though searching the initial server throws no exception.
 
-Test cần xác nhận ứng dụng biểu diễn đây là kết quả theo phạm vi server đã truy cập, hoặc đánh dấu kết quả chưa đầy đủ nếu nghiệp vụ yêu cầu toàn bộ naming context.
+Tests must confirm the application represents results as scoped to the queried server, or flags results as incomplete when business rules require all naming contexts.
 
-Không dùng `ignore` làm cấu hình mặc định cho một API được quảng bá là tìm toàn bộ directory phân tán nếu ứng dụng không có cơ chế thông báo dữ liệu remote bị bỏ qua.
+Never leave `ignore` as the default for an API advertised as searching the entire distributed directory unless the application explicitly signals omitted remote data.
 
-### 5.5. Test throw referral
+### 5.5. Testing Throw Referral
 
-Với `referral=throw`, JNDI có thể trả các entry local trong enumeration trước khi ném `ReferralException` khi gặp continuation reference. Khi Spring LDAP dịch lỗi qua `LdapTemplate`, exception có thể được bọc trong hierarchy của Spring LDAP; hãy kiểm tra root cause và provider đang dùng.
+With `referral=throw`, JNDI may yield local entries in the enumeration before throwing `ReferralException` upon hitting a continuation reference. When Spring LDAP translates exceptions via `LdapTemplate`, the exception may be wrapped in Spring LDAP's hierarchy; inspect the root cause and your actual provider.
 
-Test nên dùng một request riêng để xác minh:
+Tests should run a dedicated request to verify:
 
-- Có entry local trước khi referral được phát hiện.
-- Caller nhận được exception/partial-result indication theo provider.
-- Ứng dụng không trả list local như thể Search đã hoàn tất.
+- Local entries appear prior to encountering the referral.
+- The caller receives the provider-appropriate exception/partial-result indication.
+- The application does not return the local list as though the Search completed.
 
-Không giả định mọi provider đều ném cùng một lớp exception hoặc ném ở cùng thời điểm. Dùng integration test trên JNDI provider thực tế trong runtime.
+Never assume every provider throws the exact same exception class or at the exact same point. Run integration tests against the real runtime JNDI provider.
 
-## 6. PartialResultException và hành vi riêng của Spring LDAP
+## 6. `PartialResultException` and Spring LDAP-Specific Behavior
 
-Spring LDAP `LdapTemplate` hiện hành có `ignorePartialResultException` mặc định là `false`. Khi directory/provider không theo referral thành công và ném `PartialResultException`, `LdapTemplate` sẽ giữ lỗi này.
+Spring LDAP's `LdapTemplate` currently defaults `ignorePartialResultException` to `false`. When a directory/provider fails to chase referrals automatically and throws `PartialResultException`, `LdapTemplate` preserves the error.
 
-Một số Active Directory server không xử lý referral tự động như JNDI mong đợi. Spring LDAP ghi nhận trường hợp này có thể làm phát sinh `PartialResultException`.
+Some Active Directory servers do not handle referrals automatically the way JNDI expects. Spring LDAP documents that this scenario can trigger `PartialResultException`.
 
-Có thể đặt:
+You can configure:
 
 ```java
 LdapTemplate ldapTemplate = new LdapTemplate(contextSource);
 ldapTemplate.setIgnorePartialResultException(true);
 ```
 
-Đây là workaround để search tiếp tục trả về kết quả đã nhận khi provider ném `PartialResultException`. Tuy nhiên, tài liệu Spring LDAP cảnh báo khi bật cờ này, các referral đều bị bỏ qua và không có thông báo trực tiếp rằng exception đã xảy ra (ngoài log). `LdapTemplate` hiện không cung cấp cơ chế thủ công đơn giản để nhận từng `ReferralException` và tự điều phối referral.
+This is a workaround allowing search to keep returning received results when the provider throws `PartialResultException`. However, Spring LDAP docs warn that enabling this flag ignores all referrals with no direct indication that an exception occurred (beyond logging). `LdapTemplate` currently offers no simple manual hook to intercept each `ReferralException` and dispatch referrals yourself.
 
-Vì vậy, test cần hai cấu hình:
+Therefore, tests need both configurations:
 
-| Cấu hình | Điều cần xác nhận |
+| Configuration | What to confirm |
 |---|---|
-| `ignorePartialResultException=false` | Partial result được báo lỗi; caller không coi search là hoàn chỉnh |
-| `ignorePartialResultException=true` | Method có thể trả phần kết quả đã nhận; telemetry/log phải cho biết referral bị bỏ qua |
+| `ignorePartialResultException=false` | Partial results raise an error; caller never treats search as complete |
+| `ignorePartialResultException=true` | Method can return entries received; telemetry/logs show referrals were ignored |
 
-Không bật cờ ignore chỉ để làm test pass. Nếu nghiệp vụ cần kết quả từ mọi naming context, phải kiểm tra `follow` và topology thực tế; bỏ qua partial result sẽ làm mất dữ liệu remote.
+Never flip the ignore flag just to make tests pass. If business rules need entries from every naming context, test `follow` against a real topology; ignoring partial results drops remote data.
 
-### 6.1. Test referral bị hỏng hoặc không truy cập được
+### 6.1. Testing Broken or Unreachable Referrals
 
-Tạo referral trỏ tới host/port không tồn tại trong directory test. Với `follow`, test phải xác minh lỗi kết nối hoặc partial result được báo rõ; không biến thành thành công giả.
+Create a referral pointing to a non-existent host/port in the test directory. With `follow`, tests must verify connection errors or partial results are clearly surfaced rather than turning into silent false success.
 
-Tạo thêm trường hợp:
+Also add scenarios for:
 
-- Referral URL không phân giải DNS.
-- Referral target từ chối Bind.
-- TLS certificate của target không được trust.
-- Referral trỏ vòng lặp A → B → A.
-- Referral target không chứa base DN được chỉ ra.
+- Referral URL failing DNS resolution.
+- Referral target rejecting Bind.
+- Untrusted TLS certificate on the referral target.
+- Referral cycle A → B → A.
+- Referral target missing the indicated base DN.
 
-Các trường hợp này giúp kiểm tra hành vi thực tế của provider, nhưng nên chạy trong test profile riêng để không phụ thuộc mạng bên ngoài.
+These scenarios verify real provider behavior, though they should run in an isolated test profile so they never depend on external networks.
 
-### 6.2. Kiểm tra bảo mật khi follow referral
+### 6.2. Security Checks When Following Referrals
 
-Referral URL có thể chứa hostname, port, DN hoặc thông tin định tuyến nhạy cảm. Không log toàn bộ URL và credential. Hãy:
+Referral URLs can contain sensitive hostnames, ports, DNs, or routing details. Never log full URLs and credentials. Ensure:
 
-- Chỉ follow referral đến domain/endpoint được tổ chức cho phép.
-- Xác minh TLS certificate của mỗi target.
-- Kiểm tra Bind identity và quyền trên từng server.
-- Không giả định service account có cùng quyền trên tất cả naming context.
-- Không để referral do dữ liệu không tin cậy điều khiển client kết nối tùy ý.
+- Referrals are followed only to organization-approved domains/endpoints.
+- Each target's TLS certificate is verified.
+- Bind identity and permissions are checked on every server.
+- Never assume a service account holds identical rights across every naming context.
+- Never allow referrals from untrusted data to steer the client toward arbitrary endpoints.
 
-## 7. Kết hợp paging và referral trong test
+## 7. Combining Paging and Referrals in Tests
 
-Đây là tổ hợp dễ phát hiện lỗi nhất vì paging cookie, continuation reference và underlying connection có thể tương tác.
+This combination exposes bugs readily because paging cookies, continuation references, and underlying connections interact.
 
-Một số điểm cần kiểm tra:
+Points to check:
 
-- Paging control được gửi cho từng SearchRequest thuộc chuỗi page.
-- Cookie mới nhất được gửi tiếp theo đúng RFC 2696.
-- Referral target có hỗ trợ paged-results control tương ứng hay không.
-- Cùng kết nối được giữ cho chuỗi page theo yêu cầu Spring LDAP.
-- Client có theo continuation reference trước khi đánh dấu Search hoàn tất hay không.
-- Kết quả không bị lặp khi server trả local entries và remote entries ở các nhánh khác nhau.
+- The paging control is sent on every SearchRequest in the page sequence.
+- The latest cookie is forwarded strictly per RFC 2696.
+- Whether the referral target supports the paged-results control.
+- The same connection is held across the page sequence as Spring LDAP requires.
+- Whether the client chases continuation references before marking the Search complete.
+- No duplicate results occur when servers return local and remote entries across branches.
 
-Không giả định cookie từ server A có thể được dùng để tiếp tục Search trên server B. Cookie là opaque và thuộc trạng thái do server cấp; khi referral được theo, JNDI provider có thể quản lý continuation riêng. Hãy test trên đúng provider/server combination.
+Never assume a cookie from server A can resume a Search on server B. Cookies are opaque, server-issued state; when chasing referrals, the JNDI provider may manage continuation independently. Test against the exact provider/server combination.
 
-Ma trận integration test tối thiểu:
+Minimum integration test matrix:
 
-| Paging | Referral | Kết quả cần xác minh |
+| Paging | Referral | Outcome to verify |
 |---|---|---|
-| Tắt | `ignore` | Chỉ entry nhìn thấy ở server ban đầu |
-| Tắt | `follow` | Local và remote entries theo topology |
-| Tắt | `throw` | Partial entries và referral exception |
-| Bật | `ignore` | Cookie/page hoạt động trên server ban đầu; remote có thể bị thiếu |
-| Bật | `follow` | Không mất/nhân đôi entry qua các page và referral |
-| Bật | `throw` | Chuỗi paging kết thúc với trạng thái partial/error rõ ràng |
+| Off | `ignore` | Only entries visible on the initial server |
+| Off | `follow` | Local and remote entries per topology |
+| Off | `throw` | Partial entries and referral exception |
+| On | `ignore` | Cookies/pages work on initial server; remote entries may be missing |
+| On | `follow` | Zero lost or duplicated entries across pages and referrals |
+| On | `throw` | Paging sequence ends with explicit partial/error status |
 
-Nếu server hoặc provider không hỗ trợ kết hợp hai tính năng, test phải ghi rõ giới hạn tương thích thay vì bỏ qua lỗi.
+If a server or provider does not support combining both features, tests must document the compatibility limit rather than ignoring errors.
 
-## 8. Một bộ test case nên có trước khi phát hành
+## 8. Recommended Pre-Release Test Cases
 
-| ID | Tình huống | Kỳ vọng |
+| ID | Scenario | Expectation |
 |---|---|---|
-| PAG-01 | Fixture nhỏ hơn một page | Một page, cookie kết thúc |
-| PAG-02 | Fixture bằng đúng page size | Không tạo page rỗng ngoài dự kiến |
-| PAG-03 | Fixture lớn hơn nhiều page | Nhận đủ entry, không trùng UID |
-| PAG-04 | Cookie được tiếp tục trên cùng context | Search tiếp tục đúng |
-| PAG-05 | Mở context mới cho cookie cũ | Test phát hiện lỗi/không hỗ trợ tiếp tục |
-| PAG-06 | Cookie rỗng ở page cuối | Dừng vòng lặp |
-| PAG-07 | SearchRequest thay đổi filter giữa page | Không tiếp tục chuỗi cũ |
-| PAG-08 | Dataset thay đổi giữa page | Ghi nhận khả năng duplicate/missing theo RFC 2696 |
-| LIM-01 | Count limit thấp hơn số entry match | Nhận size limit/partial behavior |
-| LIM-02 | Ignore size limit bật | List partial được đánh dấu incomplete |
-| LIM-03 | Ignore size limit tắt | Lỗi được truyền lên |
-| LIM-04 | Server hard size limit thấp | Client không vượt được giới hạn server |
-| LIM-05 | Time limit của server bị vượt | Nhận timeout/partial behavior |
-| LIM-06 | Admin limit bị vượt | Lỗi quản trị được quan sát và phân loại |
-| REF-01 | Referral ignore | Remote entries không được trả |
-| REF-02 | Referral follow | Remote entries được trả nếu Bind/TLS hợp lệ |
-| REF-03 | Referral throw | Caller nhận referral/partial exception |
-| REF-04 | Referral target unreachable | Lỗi kết nối được báo |
-| REF-05 | Referral target từ chối Bind | Lỗi xác thực được báo |
-| REF-06 | Referral loop | Client không lặp vô hạn |
-| REF-07 | AD PartialResultException | Hành vi ignore flag được xác minh |
-| MIX-01 | Paging + follow referral | Kiểm tra đủ entry và không trùng |
-| MIX-02 | Paging + referral bị lỗi | Không trả kết quả partial như hoàn chỉnh |
+| PAG-01 | Fixture smaller than one page | Single page, cookie ends |
+| PAG-02 | Fixture equal to page size | No unexpected extra empty page issues |
+| PAG-03 | Fixture spanning multiple pages | All entries received, zero duplicate UIDs |
+| PAG-04 | Cookie continued on same context | Search resumes accurately |
+| PAG-05 | New context opened for old cookie | Test detects failure/unsupported continuation |
+| PAG-06 | Empty cookie on final page | Loop terminates |
+| PAG-07 | SearchRequest changes filter mid-paging | Does not continue old sequence |
+| PAG-08 | Dataset changes between pages | Documents duplicate/missing behavior per RFC 2696 |
+| LIM-01 | Count limit lower than matching entries | Observes size limit/partial behavior |
+| LIM-02 | Ignore size limit enabled | Partial list flagged incomplete |
+| LIM-03 | Ignore size limit disabled | Error propagates upward |
+| LIM-04 | Lower server hard size limit | Client cannot bypass server limit |
+| LIM-05 | Server time limit exceeded | Observes timeout/partial behavior |
+| LIM-06 | Admin limit exceeded | Administrative error observed and classified |
+| REF-01 | Referral ignore | Remote entries not returned |
+| REF-02 | Referral follow | Remote entries returned when Bind/TLS valid |
+| REF-03 | Referral throw | Caller receives referral/partial exception |
+| REF-04 | Referral target unreachable | Connection failure reported |
+| REF-05 | Referral target rejects Bind | Authentication error reported |
+| REF-06 | Referral loop | Client does not loop infinitely |
+| REF-07 | AD `PartialResultException` | Ignore flag behavior verified |
+| MIX-01 | Paging + follow referral | All entries present without duplicates |
+| MIX-02 | Paging + failing referral | Partial results never returned as complete |
 
-## 9. Cách ghi nhận kết quả test và quan sát production
+## 9. Recording Test Results and Observing Production
 
-Khi search có thể bị giới hạn hoặc có referral, log/metric cần phân biệt:
+When searches can hit limits or referrals, logs/metrics must distinguish:
 
-- Số page đã nhận.
-- Số entry mỗi page và tổng số entry.
-- Có cookie tiếp tục hay đã kết thúc.
+- Pages received.
+- Entries per page and total entries.
+- Whether a continuation cookie remained or ended.
 - Search result code.
-- `SizeLimitExceededException`, `TimeLimitExceededException`, `PartialResultException` hoặc lỗi referral.
-- Referral policy đang dùng.
-- Server/endpoint đã được hỏi và target được follow (dùng mã định danh đã che thông tin nhạy cảm).
-- Search có hoàn tất đầy đủ hay chỉ trả một phần.
+- `SizeLimitExceededException`, `TimeLimitExceededException`, `PartialResultException`, or referral errors.
+- Active referral policy.
+- Queried server/endpoint and followed targets (using masked/pseudonymized identifiers).
+- Whether the Search completed fully or returned partial data.
 
-Không log password, bind token, toàn bộ DN hoặc referral URL có thể tiết lộ cấu trúc nội bộ. Dùng request ID, mã principal đã pseudonymize và tên môi trường để đối chiếu.
+Never log passwords, bind tokens, full DNs, or referral URLs that could expose internal structure. Use request IDs, pseudonymized principal IDs, and environment names for correlation.
 
-Một API service có thể biểu diễn kết quả theo trạng thái:
+An API service can model results with explicit completion status:
 
 ```java
 enum SearchCompletion {
@@ -590,49 +590,49 @@ record DirectorySearchResult<T>(
         int pagesRead) {}
 ```
 
-Kiểu dữ liệu này nhắc tầng gọi rằng `entries` không nhất thiết là toàn bộ dữ liệu. Không chuyển `PARTIAL_LIMIT` hoặc `PARTIAL_REFERRAL` thành HTTP success giống `COMPLETE` nếu nghiệp vụ cần đầy đủ kết quả.
+This type reminds callers that `entries` is not necessarily the entire dataset. Never map `PARTIAL_LIMIT` or `PARTIAL_REFERRAL` to an HTTP success identical to `COMPLETE` when business rules require full results.
 
-## 10. Những anti-pattern thường gặp
+## 10. Common Anti-Patterns
 
-| Anti-pattern | Hậu quả | Cách xử lý |
+| Anti-pattern | Consequence | Fix |
 |---|---|---|
-| Test chỉ kiểm tra page đầu | Không phát hiện cookie sai hoặc mất page | Duyệt đến cookie rỗng |
-| Dùng fixture nhỏ hơn page size | Không test continuation | Tạo nhiều page |
-| Mỗi page tạo connection mới | Cookie có thể không hợp lệ | Dùng `SingleContextSource` |
-| Coi page size là server size limit | Test sai semantics | Kiểm tra hai limit riêng |
-| Bật `ignoreSizeLimitExceededException` rồi coi list là đầy đủ | Dữ liệu thiếu âm thầm | Đánh dấu partial hoặc fail |
-| Bật `ignorePartialResultException` để né referral lỗi | Mất remote entries mà không rõ | Test follow và topology |
-| Dùng một embedded server để kết luận AD/OpenLDAP giống nhau | Bỏ sót khác biệt sản phẩm | Compatibility test theo server |
-| Dùng `Thread.sleep()` để tạo time limit | Test chập chờn | Cấu hình server limit tái lập |
-| Không test referral target | Không phát hiện lỗi DNS/TLS/Bind | Dùng topology hai server |
-| Chỉ assert tổng số entry | Có thể có UID trùng và UID thiếu | Assert tập UID/DN duy nhất |
-| Dùng cookie cũ sau khi hoàn tất | Hành vi không xác định | Chỉ dùng cookie mới nhất trong chuỗi đang mở |
-| Follow referral tùy ý | Nguy cơ kết nối ngoài phạm vi tin cậy | Allowlist target và xác minh TLS |
+| Testing only the first page | Misses broken cookies or dropped pages | Iterate until cookie is empty |
+| Using a fixture smaller than page size | Never tests continuation | Seed multiple pages |
+| Opening a new connection per page | Cookies may become invalid | Use `SingleContextSource` |
+| Treating page size as server size limit | Tests wrong semantics | Test both limits separately |
+| Enabling `ignoreSizeLimitExceededException` and treating list as complete | Silent data truncation | Flag partial or fail |
+| Enabling `ignorePartialResultException` to bypass referral errors | Silently drops remote entries | Test `follow` and topology |
+| Using an embedded server to conclude AD/OpenLDAP parity | Misses vendor differences | Run server-specific compatibility tests |
+| Using `Thread.sleep()` to trigger time limits | Flaky tests | Configure reproducible server limits |
+| Skipping referral target testing | Misses DNS/TLS/Bind bugs | Use a two-server topology |
+| Asserting only total entry count | Can hide duplicate UIDs paired with missing UIDs | Assert unique UID/DN sets |
+| Reusing an old cookie after completion | Undefined behavior | Use only the latest cookie within an active sequence |
+| Chasing arbitrary referrals | Risks connecting outside trusted boundaries | Allowlist targets and verify TLS |
 
-## 11. Câu hỏi tự đánh giá
+## 11. Self-Assessment Questions
 
-1. Vì sao cần giữ cùng underlying connection trong chuỗi Paged Results của Spring LDAP?
-2. Cookie RFC 2696 có phải offset hoặc page number không?
-3. Khi nào cookie được xem là hết hiệu lực?
-4. Vì sao page size không thay thế `sizeLimit` của SearchRequest?
-5. LDAP phân biệt `sizeLimitExceeded`, `timeLimitExceeded` và `adminLimitExceeded` như thế nào?
-6. Vì sao `ignoreSizeLimitExceededException=true` có thể làm ứng dụng trả một list partial?
-7. `SearchControls.setTimeLimit()` nhận đơn vị nào?
-8. Referral result và `SearchResultReference` khác nhau ở đâu?
-9. JNDI `ignore`, `follow`, `throw` có hành vi gì?
-10. Vì sao `ignorePartialResultException=true` có thể làm mất entry từ referral?
-11. Vì sao Active Directory có thể phát sinh `PartialResultException` khi theo referral?
-12. Làm sao kiểm thử paging và referral đồng thời?
-13. Vì sao integration test cần ít nhất hai LDAP server để kiểm tra referral thực tế?
-14. Những thông tin nào nên ghi log khi search không hoàn tất?
+1. Why must Spring LDAP Paged Results hold the same underlying connection across a sequence?
+2. Is an RFC 2696 cookie an offset or page number?
+3. When is a cookie considered exhausted?
+4. Why doesn't page size replace SearchRequest `sizeLimit`?
+5. How does LDAP distinguish `sizeLimitExceeded`, `timeLimitExceeded`, and `adminLimitExceeded`?
+6. Why can `ignoreSizeLimitExceededException=true` cause an application to return a partial list?
+7. What unit does `SearchControls.setTimeLimit()` take?
+8. How do a referral result and a `SearchResultReference` differ?
+9. What do JNDI `ignore`, `follow`, and `throw` policies do?
+10. Why can `ignorePartialResultException=true` drop entries from referrals?
+11. Why can Active Directory raise `PartialResultException` when chasing referrals?
+12. How do you test paging and referrals together?
+13. Why do integration tests need at least two LDAP servers to test real referrals?
+14. What details should be logged when a Search completes only partially?
 
-**Ghi nhớ:** test phân trang phải duyệt hết cookie, giữ cùng kết nối và kiểm tra đủ/không trùng entry. Test giới hạn phải phân biệt page size, client `sizeLimit`/`timeLimit` và hard limit của server. Test referral phải kiểm tra `ignore`/`follow`/`throw`, partial results và topology thật. Nếu Spring LDAP được cấu hình bỏ qua `SizeLimitExceededException` hoặc `PartialResultException`, ứng dụng phải có cách nhận biết kết quả chỉ là một phần.
+**Key takeaway:** paging tests must drain cookies to completion, hold the same connection, and verify completeness without duplicate entries. Limit tests must separate page size, client `sizeLimit`/`timeLimit`, and server hard limits. Referral tests must verify `ignore`/`follow`/`throw`, partial results, and real topology. Whenever Spring LDAP is configured to ignore `SizeLimitExceededException` or `PartialResultException`, the application must explicitly signal that results are only partial.
 
-### Tài liệu tham khảo
+### References
 
-- IETF [RFC 2696 — LDAP Control Extension for Simple Paged Results Manipulation](https://www.rfc-editor.org/rfc/rfc2696): page size, cookie opaque, request tiếp theo, kết thúc và hủy chuỗi paging.
-- IETF [RFC 4511 — LDAP: The Protocol](https://www.rfc-editor.org/rfc/rfc4511): SearchRequest size/time limit, result codes, referral và SearchResultReference.
-- Spring LDAP Reference — [Processing the DirContext](https://docs.spring.io/spring-ldap/reference/processing-the-dircontext.html): `DirContextProcessor`, `PagedResultsControlExchangeDirContextProcessor`, cookie và `SingleContextSource`.
-- Spring LDAP Reference — [Configuration](https://docs.spring.io/spring-ldap/reference/configuration.html): `ContextSource` referral strategy, `LdapTemplate` count/time limit và các cờ ignore exception.
-- Spring LDAP API — [LdapTemplate](https://docs.spring.io/spring-ldap/docs/current/api/org/springframework/ldap/core/LdapTemplate.html): default và cách xử lý `SizeLimitExceededException`, `PartialResultException`, `NameNotFoundException`.
-- Oracle JNDI Tutorial — [Referrals in the JNDI](https://docs.oracle.com/javase/jndi/tutorial/ldap/referral/jndi.html): `Context.REFERRAL` với `ignore`, `follow`, `throw`, continuation reference và `PartialResultException`.
+- IETF [RFC 2696 — LDAP Control Extension for Simple Paged Results Manipulation](https://www.rfc-editor.org/rfc/rfc2696): page size, opaque cookies, continuation requests, completion, and abandoning sequences.
+- IETF [RFC 4511 — LDAP: The Protocol](https://www.rfc-editor.org/rfc/rfc4511): SearchRequest size/time limits, result codes, referrals, and `SearchResultReference`.
+- Spring LDAP Reference — [Processing the DirContext](https://docs.spring.io/spring-ldap/reference/processing-the-dircontext.html): `DirContextProcessor`, `PagedResultsControlExchangeDirContextProcessor`, cookies, and `SingleContextSource`.
+- Spring LDAP Reference — [Configuration](https://docs.spring.io/spring-ldap/reference/configuration.html): `ContextSource` referral strategy, `LdapTemplate` count/time limits, and exception-ignore flags.
+- Spring LDAP API — [LdapTemplate](https://docs.spring.io/spring-ldap/docs/current/api/org/springframework/ldap/core/LdapTemplate.html): defaults and handling of `SizeLimitExceededException`, `PartialResultException`, and `NameNotFoundException`.
+- Oracle JNDI Tutorial — [Referrals in the JNDI](https://docs.oracle.com/javase/jndi/tutorial/ldap/referral/jndi.html): `Context.REFERRAL` with `ignore`, `follow`, `throw`, continuation references, and `PartialResultException`.

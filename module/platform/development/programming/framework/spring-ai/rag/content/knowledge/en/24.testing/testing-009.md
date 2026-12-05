@@ -1,78 +1,78 @@
-# Kiểm thử tích hợp với kho vector thật bằng Testcontainers khi phù hợp
+# Integration Testing Against Real Vector Stores with Testcontainers When Appropriate
 
-Một bài kiểm thử RAG có thể chạy thành công với mock `VectorStore` nhưng vẫn thất bại khi kết nối kho vector thật. Mock không phát hiện được lỗi tạo extension, schema, kiểu vector, chiều embedding, filter metadata, câu lệnh SQL, cấu hình index hoặc khác biệt hành vi giữa môi trường phát triển và production. Với các thành phần này, kiểm thử tích hợp bằng một kho vector thực chạy trong container giúp phát hiện lỗi gần với môi trường triển khai.
+A RAG test can pass with a mocked `VectorStore` yet still fail when connected to a real vector database. Mocks cannot catch bugs in extension setup, schemas, vector column types, embedding dimensions, metadata filters, SQL queries, index configuration, or behavioral differences between development and production environments. For those components, integration testing against a real vector store running in a container catches issues close to the deployment environment.
 
-Testcontainers cho phép khởi động dịch vụ phụ thuộc như PostgreSQL có pgvector, Qdrant hoặc một vector database khác trong vòng đời test. Ứng dụng kết nối đến container bằng cấu hình test, thực hiện các thao tác thực như ghi document, similarity search, lọc metadata và xóa dữ liệu, rồi dọn tài nguyên sau khi hoàn tất. Không phải mọi bài test đều cần container: unit test vẫn nên dùng mock hoặc fake nhẹ; Testcontainers phù hợp khi cần xác minh hợp đồng tích hợp với backend thật.
+Testcontainers lets you launch dependent services such as PostgreSQL with pgvector, Qdrant, or another vector database within the test lifecycle. The application connects to the container via test configuration, performs real operations—writing documents, similarity search, metadata filtering, and deletion—and tears down resources afterward. Not every test needs a container: unit tests should still use lightweight mocks or fakes; Testcontainers fits when you must verify the integration contract with a real backend.
 
-Bài học thuộc chương **Kiểm thử** của module **SPRING_AI_RAG**. Module hướng dẫn xây dựng ứng dụng Retrieval-Augmented Generation bằng Spring AI, kết hợp nạp và chia nhỏ tài liệu, embedding, vector store, truy xuất và bổ sung ngữ cảnh cho mô hình ngôn ngữ. Nội dung chú trọng đánh giá chất lượng câu trả lời, dẫn nguồn, bảo vệ dữ liệu, quan sát pipeline và tối ưu chi phí.
+This lesson belongs to the **Testing** chapter of the **SPRING_AI_RAG** module. The module teaches how to build Retrieval-Augmented Generation applications with Spring AI, combining document loading and splitting, embeddings, vector stores, retrieval, and context augmentation for language models. It emphasizes answer quality evaluation, citations, data protection, pipeline observability, and cost optimization.
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-- Phân biệt unit test, integration test với fake và integration test dùng vector database thật.
-- Xác định trường hợp nên dùng Testcontainers cho vector store.
-- Khởi chạy PostgreSQL/pgvector bằng Testcontainers và cấu hình Spring Boot kết nối container.
-- Tạo `VectorStore` của Spring AI dùng database thật trong test.
-- Kiểm tra ghi, truy xuất, metadata filter, xóa và hành vi schema/index.
-- Dùng embedding test deterministic để kiểm soát kết quả mà không phụ thuộc API bên ngoài.
-- Cô lập dữ liệu giữa test, quản lý lifecycle container và xử lý test chạy song song.
-- Đánh giá độ tin cậy, thời gian chạy và giới hạn của kiểm thử tích hợp.
+- Distinguish unit tests, fake-backed integration tests, and integration tests using a real vector database.
+- Identify when Testcontainers should be used for a vector store.
+- Launch PostgreSQL/pgvector with Testcontainers and configure Spring Boot to connect to it.
+- Construct a Spring AI `VectorStore` backed by a real database in tests.
+- Test writes, retrieval, metadata filtering, deletion, and schema/index behavior.
+- Use deterministic test embeddings to control results without depending on external APIs.
+- Isolate data across tests, manage container lifecycles, and handle parallel test execution.
+- Evaluate reliability, execution time, and trade-offs of integration testing.
 
-## 1. Vì sao cần kiểm thử với kho vector thật?
+## 1. Why Test Against a Real Vector Store?
 
-Một mock có thể trả về danh sách document được lập trình sẵn. Điều đó hữu ích để kiểm tra service gọi retriever đúng cách, nhưng không chứng minh rằng vector database thật có thể lưu và tìm dữ liệu theo cấu hình của ứng dụng.
+A mock can return a hardcoded list of documents. That is useful for verifying that a service invokes the retriever properly, but it does not prove that a real vector database can store and search data under the application's configuration.
 
-Các lỗi thường chỉ xuất hiện khi tích hợp backend:
+Bugs that typically surface only during real backend integration:
 
-- Extension hoặc kiểu dữ liệu vector chưa được cài đặt.
-- Schema được tạo sai hoặc thiếu cột metadata.
-- Chiều vector trong database không khớp embedding model.
-- Cấu hình cosine distance, inner product hoặc Euclidean distance không đúng.
-- Metadata filter được dịch sang câu lệnh backend khác với kỳ vọng.
-- Document được ghi nhưng không tìm thấy do index, transaction hoặc cấu hình collection.
-- Lệnh delete không xóa đúng ID hoặc điều kiện filter.
-- Cấu hình connection pool, timeout hoặc credential không hoạt động.
-- Phiên bản database trong production khác phiên bản được giả lập ở test.
+- Required extensions or vector data types are not installed.
+- Schemas are generated incorrectly or lack metadata columns.
+- Database vector dimensions do not match the embedding model.
+- Cosine distance, inner product, or Euclidean distance settings are misconfigured.
+- Metadata filters translate into backend queries differently than expected.
+- Documents are written yet not found due to indexes, transactions, or collection configuration.
+- Delete operations fail to remove the intended IDs or filter conditions.
+- Connection pool, timeout, or credential configurations fail at runtime.
+- Production database versions differ from what tests simulated.
 
-Testcontainers giúp kiểm tra những hành vi này bằng dịch vụ thực trong container. Test không cần kết nối database dùng chung của developer hoặc môi trường CI, nên có thể tạo dữ liệu độc lập và dọn dẹp sau khi chạy.
+Testcontainers verifies these behaviors against a real containerized service. Tests avoid shared developer or CI databases, enabling isolated datasets and clean teardown after each run.
 
-## 2. Chọn đúng loại test cho từng mục tiêu
+## 2. Choose the Right Test Type for Each Goal
 
-Không nên thay tất cả unit test bằng Testcontainers. Mỗi tầng test trả lời một nhóm câu hỏi khác nhau:
+Do not replace all unit tests with Testcontainers. Each testing tier answers a different set of questions:
 
-| Loại test | Phụ thuộc | Nên xác minh |
+| Test type | Dependencies | What to verify |
 |---|---|---|
-| Unit test | Mock/fake `VectorStore`, `EmbeddingModel` hoặc retriever | Logic chọn query, xử lý kết quả, fallback và điều kiện nghiệp vụ |
-| Integration test với fake embedding | Vector database thật và embedding deterministic | Schema, ghi/đọc vector, similarity search, filter, delete và persistence |
-| Integration test với embedding provider thật | Vector database và provider embedding | Tương thích model, dimension, chất lượng embedding và kết nối ngoài |
-| End-to-end RAG test | Ứng dụng, vector store, chat model và các thành phần liên quan | Luồng ingest/retrieval/generation, citation và hành vi API |
+| Unit test | Mock/fake `VectorStore`, `EmbeddingModel`, or retriever | Query selection logic, result handling, fallbacks, and business conditions |
+| Integration test with fake embeddings | Real vector database and deterministic embeddings | Schema, vector read/write, similarity search, filtering, deletion, and persistence |
+| Integration test with real embedding provider | Vector database and embedding provider | Model compatibility, dimensions, embedding quality, and external connectivity |
+| End-to-end RAG test | Application, vector store, chat model, and related components | Ingest/retrieval/generation flow, citations, and API behavior |
 
-Một bộ test cân bằng thường có nhiều unit test nhanh, một số integration test với Testcontainers và một số end-to-end test có kiểm soát. Không cần gọi LLM bên ngoài trong mọi integration test chỉ để chứng minh vector store hoạt động.
+A balanced suite typically has many fast unit tests, a focused set of Testcontainers integration tests, and a controlled set of end-to-end tests. There is no need to call an external LLM in every integration test merely to prove the vector store works.
 
-## 3. Khi nào nên dùng Testcontainers?
+## 3. When Should You Use Testcontainers?
 
-Testcontainers phù hợp khi một thuộc tính phụ thuộc vào hành vi thật của dịch vụ:
+Testcontainers fits when a property depends on real service behavior:
 
-- Ứng dụng sử dụng PostgreSQL với extension pgvector và cần xác minh schema hoặc truy vấn vector.
-- Ứng dụng dùng Qdrant, Milvus, Weaviate, Elasticsearch/OpenSearch hoặc backend khác có filter/search semantics riêng.
-- Cần kiểm tra migration, index, persistence, delete hoặc metadata filter.
-- Cần kiểm tra ứng dụng kết nối bằng đúng driver, URL, credential và cấu hình TLS/network.
-- Cần tái tạo lỗi chỉ xảy ra với phiên bản backend cụ thể.
+- The application uses PostgreSQL with the pgvector extension and must verify schemas or vector queries.
+- The application uses Qdrant, Milvus, Weaviate, Elasticsearch/OpenSearch, or another backend with distinct filter/search semantics.
+- You need to test migrations, indexes, persistence, deletions, or metadata filters.
+- You need to verify the application connects using the right driver, URL, credentials, and TLS/network settings.
+- You need to reproduce bugs specific to a backend version.
 
-Testcontainers có thể không cần thiết khi:
+Testcontainers may be unnecessary when:
 
-- Test chỉ kiểm tra service có gọi `VectorStore.similaritySearch()` với đúng tham số.
-- Test kiểm tra logic format citation hoặc mapping metadata thuần Java.
-- Một fake nhỏ đã mô tả đầy đủ hành vi cần kiểm tra.
-- CI không có runtime container và test không xác minh hành vi phụ thuộc database.
-- Test chỉ kiểm tra chất lượng câu trả lời ở mức prompt mà không cần persistence thật.
+- A test only verifies that a service calls `VectorStore.similaritySearch()` with expected parameters.
+- A test checks pure Java citation formatting or metadata mapping logic.
+- A small fake fully models the behavior under test.
+- CI lacks a container runtime and the test does not verify database-dependent behavior.
+- A test evaluates prompt-level answer quality without needing real persistence.
 
-Chọn đúng backend mà ứng dụng sẽ triển khai. Nếu production dùng Qdrant, một test với pgvector chỉ chứng minh tích hợp PostgreSQL; nó không chứng minh filter hoặc ranking trên Qdrant hoạt động tương tự.
+Choose the exact backend your application deploys to. If production runs Qdrant, a pgvector test only proves PostgreSQL integration; it does not prove Qdrant filtering or ranking behaves identically.
 
-## 4. Testcontainers và các thành phần cần thiết
+## 4. Testcontainers and Required Components
 
-Testcontainers cung cấp thư viện JUnit Jupiter và module cho các dịch vụ như PostgreSQL. Với PostgreSQL có pgvector, có thể dùng image đã cài extension vector.
+Testcontainers provides a JUnit Jupiter library and modules for services such as PostgreSQL. For PostgreSQL with pgvector, use an image pre-installed with the vector extension.
 
-Ví dụ dependency Gradle (version được quản lý bởi Spring Boot/Testcontainers BOM của dự án):
+Example Gradle dependencies (versions managed by your project's Spring Boot/Testcontainers BOM):
 
 ```kotlin
 dependencies {
@@ -80,18 +80,18 @@ dependencies {
     testImplementation("org.testcontainers:junit-jupiter")
     testImplementation("org.testcontainers:postgresql")
 
-    // Module/starter vector store phải khớp Spring AI BOM của dự án.
+    // Vector store module/starter must match the project's Spring AI BOM.
     implementation("org.springframework.ai:spring-ai-starter-vector-store-pgvector")
 }
 ```
 
-Với Maven, thêm các dependency tương đương cho `spring-boot-starter-test`, `org.testcontainers:junit-jupiter`, `org.testcontainers:postgresql` và module PgVector của Spring AI. Không tự đặt version riêng nếu dự án đã quản lý qua BOM; hãy dùng đúng artifact của release Spring AI đang sử dụng vì tên starter/module có thể khác giữa các thế hệ.
+With Maven, add the equivalent dependencies for `spring-boot-starter-test`, `org.testcontainers:junit-jupiter`, `org.testcontainers:postgresql`, and Spring AI's PgVector module. Do not pin separate versions if the project manages them via a BOM; use the exact artifacts for your Spring AI release, since starter/module names can differ across versions.
 
-Máy chạy test cần Docker-compatible runtime. Trong CI, runner phải được cấp quyền sử dụng Docker hoặc Testcontainers Cloud tương ứng. Nếu runtime không sẵn sàng, test cần báo rõ điều kiện môi trường thay vì âm thầm chuyển sang mock rồi vẫn đánh dấu integration test thành công.
+Test runners need a Docker-compatible runtime. In CI, runners must have permission to use Docker or Testcontainers Cloud. If the runtime is unavailable, tests should clearly report the missing environment prerequisite rather than silently falling back to mocks and marking integration tests as passed.
 
-## 5. Khởi động PostgreSQL có pgvector
+## 5. Starting PostgreSQL with pgvector
 
-Ví dụ dùng image `pgvector/pgvector` tương thích với PostgreSQL 16:
+Example using a `pgvector/pgvector` image compatible with PostgreSQL 16:
 
 ```java
 import org.testcontainers.containers.PostgreSQLContainer;
@@ -108,13 +108,13 @@ static final PostgreSQLContainer<?> POSTGRES =
         .withPassword("test");
 ```
 
-Image này chứa extension pgvector. Việc khai báo `asCompatibleSubstituteFor("postgres")` cho Testcontainers biết image thay thế tương thích với PostgreSQL container type. Hãy cố định tag hoặc digest trong CI thay vì dùng tag trôi nổi, và chọn phiên bản gần với production.
+This image includes the pgvector extension. Calling `asCompatibleSubstituteFor("postgres")` tells Testcontainers this substitute image is compatible with the PostgreSQL container type. Pin image tags or digests in CI rather than using floating tags, and pick a version close to production.
 
-Không nên giả định extension đã được kích hoạt chỉ vì image có cài pgvector. Schema initializer hoặc migration cần thực hiện `CREATE EXTENSION IF NOT EXISTS vector` theo quyền của user test. Bài test nên xác minh bước này chạy thành công.
+Never assume the extension is already enabled merely because the image ships pgvector. Schema initializers or migrations must run `CREATE EXTENSION IF NOT EXISTS vector` under appropriate privileges. Tests should verify this step succeeds.
 
-## 6. Cấu hình Spring Boot kết nối container
+## 6. Configuring Spring Boot to Connect to the Container
 
-`@DynamicPropertySource` cho phép đưa JDBC URL, username và password được cấp lúc container khởi động vào Spring ApplicationContext:
+`@DynamicPropertySource` injects the JDBC URL, username, and password assigned when the container starts into the Spring `ApplicationContext`:
 
 ```java
 import org.springframework.test.context.DynamicPropertyRegistry;
@@ -144,13 +144,13 @@ class PgVectorStoreIntegrationTest {
 }
 ```
 
-Container được khai báo `static` để JUnit Testcontainers extension quản lý theo lifecycle của class. Spring tạo datasource từ các property động sau khi container sẵn sàng. Không hardcode cổng host vì Testcontainers ánh xạ cổng động.
+Declaring the container `static` lets the JUnit Testcontainers extension manage it at the class lifecycle level. Spring creates the datasource from dynamic properties once the container is ready. Never hardcode host ports, because Testcontainers binds dynamic ports.
 
-Nếu ứng dụng cần property riêng của PgVectorStore như dimensions, distance type hoặc schema initialization, cấu hình thêm qua test properties hoặc tạo bean test riêng. Hãy đảm bảo datasource và vector store dùng cùng database do container cung cấp.
+If the application needs PgVectorStore-specific properties such as dimensions, distance type, or schema initialization, configure them via test properties or a dedicated test bean. Ensure both the datasource and the vector store point to the same containerized database.
 
-## 7. Tạo PgVectorStore dùng database thật
+## 7. Creating PgVectorStore Against a Real Database
 
-Có thể dùng auto-configuration của Spring AI hoặc tạo `PgVectorStore` trực tiếp. Cách tạo bean trực tiếp giúp test thể hiện rõ dimension và hành vi khởi tạo schema:
+You can rely on Spring AI auto-configuration or build `PgVectorStore` explicitly. Constructing the bean directly makes dimension and schema initialization behavior explicit in the test:
 
 ```java
 import org.springframework.ai.embedding.EmbeddingModel;
@@ -178,37 +178,37 @@ class PgVectorTestConfiguration {
 }
 ```
 
-Ví dụ dùng vector ba chiều để test deterministic embedding ngắn gọn. Production phải dùng dimension khớp embedding model thực tế. Các enum, builder option và package của PgVectorStore cần khớp release Spring AI trong BOM; nếu release đang dùng có property hoặc constructor khác, giữ nguyên mục tiêu kiểm thử và điều chỉnh API theo phiên bản.
+This example uses three-dimensional vectors to keep deterministic test embeddings concise. Production must use dimensions matching the real embedding model. Enums, builder options, and packages for `PgVectorStore` must match the Spring AI release in your BOM; if your release uses different properties or constructors, keep the test goal intact and adapt the API to your version.
 
-Nếu schema được quản lý bằng Flyway/Liquibase trong production, nên có một test riêng xác minh migration tạo extension, bảng, index và metadata column. Tránh vừa để migration tạo schema vừa bật initializer tạo lại cùng cấu trúc mà không hiểu thứ tự và tính idempotent.
+If production manages schemas via Flyway/Liquibase, write a dedicated test verifying migrations create the extension, tables, indexes, and metadata columns. Avoid letting migrations create schemas while simultaneously enabling the initializer to recreate the same objects without verifying ordering and idempotency.
 
-## 8. Dùng embedding deterministic để test ổn định
+## 8. Using Deterministic Embeddings for Stable Tests
 
-Một integration test vector store không nhất thiết phải gọi embedding provider thật. Có thể cung cấp một `EmbeddingModel` test double tạo vector xác định từ nội dung. Khi đó database vẫn là thật và thực hiện phép lưu/tìm kiếm vector thật, còn đầu vào embedding có thể lặp lại giữa các lần chạy.
+A vector store integration test does not need to call a real embedding provider. You can supply a test-double `EmbeddingModel` that produces deterministic vectors from text content. The database remains real and performs real vector storage and search, while embedding inputs stay reproducible across runs.
 
-Ví dụ quy ước vector ba chiều cho bộ dữ liệu test:
+Example 3D vector convention for a test dataset:
 
-| Nội dung test | Vector |
+| Test content | Vector |
 |---|---|
-| Chính sách nghỉ phép | `[1, 0, 0]` |
-| Quy trình xin nghỉ phép | `[0.98, 0.02, 0]` |
-| Chính sách giao hàng | `[0, 1, 0]` |
+| Leave policy | `[1, 0, 0]` |
+| Leave request procedure | `[0.98, 0.02, 0]` |
+| Delivery policy | `[0, 1, 0]` |
 
-Test embedding model nên:
+A test embedding model should:
 
-- Trả cùng vector cho cùng text trong mọi lần chạy.
-- Trả đúng số chiều đã cấu hình trong PgVectorStore.
-- Có quy tắc rõ cho cả embed một text và embed batch.
-- Không phụ thuộc thời gian, random seed không cố định hoặc dịch vụ mạng.
-- Không dùng các vector giả này để đánh giá chất lượng embedding production.
+- Return identical vectors for identical text on every run.
+- Return the exact dimension count configured on `PgVectorStore`.
+- Define clear rules for both single-text and batch embedding.
+- Depend on zero timestamps, unseeded randomness, or network services.
+- Never be used to evaluate production embedding quality.
 
-Có thể định nghĩa adapter `DeterministicEmbeddingModel` triển khai `EmbeddingModel` theo API của Spring AI release đang dùng. Adapter ánh xạ nội dung test sang vector cố định và trả `EmbeddingResponse` đúng cấu trúc. Chữ ký `call(EmbeddingRequest)`, cách tạo `Embedding` và các method default có thể thay đổi theo phiên bản; hãy triển khai dựa trên interface trong BOM của dự án.
+You can implement a `DeterministicEmbeddingModel` adapter implementing `EmbeddingModel` for your Spring AI release. The adapter maps test content to fixed vectors and returns a properly structured `EmbeddingResponse`. Signatures for `call(EmbeddingRequest)`, `Embedding` construction, and default methods may vary by version; implement against the interface in your project's BOM.
 
-Nếu dùng Mockito thay vì adapter, cần stub cả đường embed đơn và embed batch mà `VectorStore` thực sự gọi. Chỉ stub một overload có thể khiến test vô tình gọi method mặc định chưa được cấu hình hoặc trả vector rỗng.
+If using Mockito instead of an adapter, stub both single and batch embedding methods actually called by `VectorStore`. Stubbing only one overload can cause tests to hit an unconfigured default method or receive empty vectors.
 
-## 9. Kiểm tra ghi và truy xuất similarity search
+## 9. Testing Writes and Similarity Search Retrieval
 
-Một integration test cơ bản nên xác minh document đã ghi có thể được tìm thấy qua vector similarity search:
+A basic integration test should verify that a written document can be retrieved via vector similarity search:
 
 ```java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -231,7 +231,7 @@ void storesAndFindsRelevantDocument() {
     String testId = UUID.randomUUID().toString();
     Document document = Document.builder()
         .id("it-" + testId)
-        .text("Chính sách nghỉ phép năm quy định điều kiện đăng ký nghỉ phép.")
+        .text("Annual leave policy defines the conditions for requesting leave.")
         .metadata(Map.of(
             "testId", testId,
             "tenantId", "tenant-test",
@@ -242,7 +242,7 @@ void storesAndFindsRelevantDocument() {
 
     List<Document> results = vectorStore.similaritySearch(
         SearchRequest.builder()
-            .query("Điều kiện đăng ký nghỉ phép năm")
+            .query("Conditions for requesting annual leave")
             .topK(3)
             .build());
 
@@ -252,15 +252,15 @@ void storesAndFindsRelevantDocument() {
 }
 ```
 
-Đoạn code là khung test; cần đưa field và method vào class test, đồng thời cấu hình embedding test double trước khi chạy. `Document.builder()` và `SearchRequest.builder()` phải theo API của release Spring AI đang dùng.
+This snippet is a test skeleton; place fields and methods inside a test class and configure the embedding test double before running. `Document.builder()` and `SearchRequest.builder()` must match your Spring AI release's API.
 
-Không chỉ kiểm tra danh sách kết quả khác rỗng. Nên xác minh đúng document ID, metadata và thứ tự liên quan trong bộ dữ liệu test có vector được thiết kế tách biệt. Với cosine distance, vector cùng hướng nên gần nhau hơn vector trực giao; kết quả cụ thể còn phụ thuộc cấu hình distance/index và cách backend trả score.
+Do not assert only that the result list is non-empty. Verify exact document IDs, metadata, and relevance ordering using test datasets with well-separated vectors. Under cosine distance, vectors pointing in the same direction should rank closer than orthogonal vectors; exact results also depend on distance/index settings and backend scoring.
 
-## 10. Kiểm tra metadata filter và tenant isolation
+## 10. Testing Metadata Filters and Tenant Isolation
 
-Metadata filter là một phần quan trọng của RAG nhiều tenant. Test cần xác minh backend thật thực thi filter đúng, không chỉ kiểm tra service đã truyền chuỗi filter.
+Metadata filtering is critical in multi-tenant RAG. Tests must verify that the real backend enforces filters accurately, not just that a service passed a filter string.
 
-Ví dụ:
+Example:
 
 ```java
 @Test
@@ -268,19 +268,19 @@ void searchRespectsTenantFilter() {
     vectorStore.add(List.of(
         Document.builder()
             .id("leave-tenant-a")
-            .text("Chính sách nghỉ phép của nhân viên")
+            .text("Employee leave policy")
             .metadata(Map.of("tenantId", "tenant-a"))
             .build(),
         Document.builder()
             .id("leave-tenant-b")
-            .text("Chính sách nghỉ phép của nhân viên")
+            .text("Employee leave policy")
             .metadata(Map.of("tenantId", "tenant-b"))
             .build()
     ));
 
     List<Document> results = vectorStore.similaritySearch(
         SearchRequest.builder()
-            .query("Chính sách nghỉ phép")
+            .query("Leave policy")
             .topK(10)
             .filterExpression("tenantId == 'tenant-a'")
             .build());
@@ -291,26 +291,26 @@ void searchRespectsTenantFilter() {
 }
 ```
 
-Filter expression phải dùng cú pháp được vector store và Spring AI release hỗ trợ. Một số backend ánh xạ metadata filter sang JSONB, payload filter hoặc DSL khác; không giả định cùng một expression hoạt động giống nhau trên mọi store.
+Filter expressions must use syntax supported by your vector store and Spring AI release. Different backends map metadata filters to JSONB, payload filters, or custom DSLs; never assume an identical expression behaves identically across stores.
 
-Trong ứng dụng production, tenant filter phải được backend tạo từ danh tính đã xác thực. Test này chứng minh semantics của filter tại vector store; nó không thay thế test authorization ở service/controller.
+In production, tenant filters must be constructed server-side from an authenticated identity. This test proves filter semantics at the vector store; it does not replace service/controller authorization tests.
 
-## 11. Kiểm tra delete và vòng đời dữ liệu
+## 11. Testing Deletion and Data Lifecycle
 
-Test nên xác minh document có thể bị xóa theo ID và không còn xuất hiện trong search sau khi thao tác hoàn tất:
+Tests should verify that a document can be deleted by ID and no longer appears in search afterward:
 
 ```java
 @Test
 void deletesDocumentById() {
     String id = "delete-it-" + UUID.randomUUID();
     vectorStore.add(List.of(
-        new Document(id, "Tài liệu kiểm tra xóa", Map.of("testId", id))));
+        new Document(id, "Document for deletion test", Map.of("testId", id))));
 
     vectorStore.delete(List.of(id));
 
     List<Document> results = vectorStore.similaritySearch(
         SearchRequest.builder()
-            .query("Tài liệu kiểm tra xóa")
+            .query("Document for deletion test")
             .topK(10)
             .build());
 
@@ -318,22 +318,22 @@ void deletesDocumentById() {
 }
 ```
 
-Tùy backend, delete có thể bất đồng bộ hoặc index cần thời gian cập nhật. Nếu store có eventual consistency, dùng cơ chế chờ có giới hạn hoặc kiểm tra trạng thái theo API chính thức; không dùng `Thread.sleep()` cố định kéo dài để che dấu race condition.
+Depending on the backend, deletion may be asynchronous or index updates may lag slightly. For eventually consistent stores, use bounded waits or status checks supported by official APIs; avoid long fixed `Thread.sleep()` calls that mask race conditions.
 
-Nếu test xóa theo filter, cần tạo dữ liệu riêng có `testId` và chỉ xóa phạm vi đó. Không dùng `deleteAll()` trên database hoặc collection được chia sẻ giữa các test.
+When testing delete by filter, create dedicated records tagged with `testId` and delete only that scope. Never call `deleteAll()` on a database or collection shared across tests.
 
-## 12. Kiểm tra schema, extension và dimension
+## 12. Testing Schemas, Extensions, and Dimensions
 
-Testcontainers đặc biệt hữu ích để xác minh các điều kiện khởi tạo:
+Testcontainers is particularly effective for verifying initialization conditions:
 
-- Extension `vector` có thể được tạo và sử dụng.
-- Bảng lưu embedding và metadata tồn tại.
-- Index được tạo theo cấu hình.
-- Cột vector có đúng dimension.
-- Migration chạy được trên database mới.
-- Khởi động lại ApplicationContext không làm schema bị tạo lỗi hoặc mất dữ liệu.
+- The `vector` extension can be created and used.
+- Embedding and metadata tables exist.
+- Indexes are created as configured.
+- Vector columns match the expected dimensions.
+- Migrations succeed on a fresh database.
+- Restarting `ApplicationContext` does not break schemas or lose data.
 
-Với pgvector, có thể dùng `JdbcTemplate` trong test để xác minh extension hoặc schema:
+With pgvector, use `JdbcTemplate` in tests to inspect extensions or schemas:
 
 ```java
 @Autowired
@@ -349,38 +349,38 @@ void pgvectorExtensionIsAvailable() {
 }
 ```
 
-Test này xác nhận extension đã được kích hoạt. Kiểm tra index hoặc tên bảng cụ thể cần khớp schema do PgVectorStore hoặc migration của ứng dụng tạo; không hardcode tên nội bộ nếu nó không phải hợp đồng ổn định của ứng dụng.
+This test confirms the extension is enabled. Specific index or table checks must match the schema created by `PgVectorStore` or your migrations; avoid hardcoding internal names that are not stable application contracts.
 
-Dimension mismatch nên được kiểm tra bằng cách khởi tạo store với dimension khác embedding output và xác minh thao tác ghi thất bại theo hành vi backend. Không bắt lỗi rồi bỏ qua; lỗi này có thể làm toàn bộ ingestion production thất bại.
+Test dimension mismatches by initializing a store with a different dimension than the embedding output and verifying writes fail per backend behavior. Never swallow these errors; dimension mismatches can break all production ingestion.
 
-## 13. Kiểm tra persistence qua hai lần tạo store
+## 13. Testing Persistence Across Two Store Instances
 
-Một test có thể tạo document bằng một instance store rồi truy xuất bằng instance mới dùng cùng database. Điều này giúp xác minh dữ liệu được lưu bền vững trong backend, không chỉ nằm trong cache của object đang chạy.
+A test can write a document with one store instance and retrieve it with a fresh instance pointing to the same database. This verifies data persists in the backend rather than sitting in an in-memory cache of the active object.
 
-Quy trình:
+Workflow:
 
-1. Tạo `PgVectorStore` thứ nhất kết nối database container.
-2. Ghi document có ID và metadata duy nhất.
-3. Tạo instance thứ hai với cùng datasource và cấu hình embedding.
-4. Search bằng instance thứ hai.
-5. Xác minh document ID, nội dung và metadata.
+1. Create the first `PgVectorStore` connected to the containerized database.
+2. Write a document with a unique ID and metadata.
+3. Create a second instance sharing the same datasource and embedding config.
+4. Search using the second instance.
+5. Verify document ID, content, and metadata.
 
-Nếu ứng dụng dùng connection pool hoặc Spring singleton, có thể test bằng cách tạo lại `VectorStore` bean hoặc đóng/mở ApplicationContext theo cách phù hợp. Không nên suy luận persistence chỉ từ việc gọi `add()` rồi `similaritySearch()` trên cùng object nếu mục tiêu test là kiểm tra dữ liệu tồn tại độc lập với instance.
+If the application uses connection pools or Spring singletons, test by recreating the `VectorStore` bean or closing/reopening the `ApplicationContext` appropriately. Do not infer durability solely from calling `add()` then `similaritySearch()` on the same instance when your goal is testing instance-independent persistence.
 
-## 14. Cô lập dữ liệu giữa các test
+## 14. Isolating Data Between Tests
 
-Container dùng chung cho cả class giúp giảm thời gian khởi động, nhưng dữ liệu test có thể ảnh hưởng lẫn nhau nếu dùng ID cố định hoặc truy vấn không filter.
+Sharing one container across a test class cuts startup time, but tests can interfere with each other if they reuse fixed IDs or run unfiltered queries.
 
-Các cách cô lập:
+Isolation techniques:
 
-- Sinh ID có UUID hoặc test-specific prefix.
-- Gắn `testId` vào metadata và giới hạn mọi assertion trong test đó.
-- Dọn document đã tạo trong `@AfterEach` bằng ID đã biết.
-- Dùng database/schema/collection riêng cho mỗi test suite nếu backend hỗ trợ.
-- Không dùng `deleteAll()` trên store chia sẻ giữa các class.
-- Không giả định thứ tự chạy test.
+- Generate IDs with UUIDs or test-specific prefixes.
+- Attach `testId` to metadata and scope all assertions to that test.
+- Clean up created documents in `@AfterEach` using tracked IDs.
+- Use separate databases/schemas/collections per test suite if supported by the backend.
+- Never call `deleteAll()` on a store shared across classes.
+- Never assume test execution order.
 
-Ví dụ cleanup:
+Cleanup example:
 
 ```java
 private final List<String> insertedIds = new ArrayList<>();
@@ -394,67 +394,67 @@ void cleanUp() {
 }
 ```
 
-Sau mỗi lần `add`, test ghi ID vào `insertedIds`. Nếu một assertion thất bại trước cleanup, `@AfterEach` vẫn được JUnit gọi trong điều kiện test framework hoạt động bình thường. Có thể kết hợp database riêng cho class để cleanup toàn bộ dữ liệu khi container kết thúc.
+Record IDs into `insertedIds` after each `add`. If an assertion fails before cleanup, JUnit still invokes `@AfterEach` under normal framework execution. Combine this with class-scoped databases so container teardown wipes all remaining state.
 
-## 15. Test chạy song song và container lifecycle
+## 15. Parallel Test Execution and Container Lifecycle
 
-Khi bật parallel test execution, nhiều test có thể cùng dùng một database container. Nếu cùng tạo/xóa collection, migration hoặc index, chúng có thể tranh chấp.
+When parallel test execution is enabled, multiple tests may hit the same database container simultaneously. Concurrent collection, migration, or index mutations can cause contention.
 
-Biện pháp:
+Mitigations:
 
-- Dùng ID và metadata riêng cho từng test.
-- Tránh chạy đồng thời các test thay đổi schema.
-- Dùng resource lock nếu một test cần thao tác độc quyền.
-- Tạo database/schema riêng theo worker hoặc test class nếu backend cho phép.
-- Không khởi động nhiều container nặng không cần thiết.
-- Cố định image version để kết quả ổn định.
+- Assign unique IDs and metadata per test.
+- Avoid running schema-mutating tests concurrently.
+- Use resource locks when a test requires exclusive access.
+- Provision separate databases/schemas per worker or test class if the backend permits.
+- Avoid spinning up unnecessary heavy containers.
+- Pin image versions for deterministic behavior.
 
-`@Testcontainers` và `@Container` quản lý container theo lifecycle JUnit. Có thể dùng singleton container khi cần chia sẻ giữa nhiều class, nhưng phải tự quản lý lifecycle và bảo đảm không có test ghi đè dữ liệu của test khác. Chỉ bật container reuse trong môi trường local khi hiểu rõ dữ liệu cũ có thể còn lại; CI nên có môi trường sạch, tái lập được.
+`@Testcontainers` and `@Container` bind container lifecycles to JUnit. Singleton containers can be shared across classes, provided you manage lifecycles explicitly and prevent tests from overwriting each other's data. Enable container reuse only locally when you understand leftover state risks; CI should run clean, reproducible environments.
 
-## 16. Kiểm thử với backend khác PostgreSQL
+## 16. Testing Backends Other Than PostgreSQL
 
-Nếu production dùng Qdrant, có thể dùng module Testcontainers tương ứng hoặc `GenericContainer` với image Qdrant. Với Milvus, Weaviate hoặc OpenSearch, cần khởi động các thành phần phụ thuộc theo tài liệu của image, có thể gồm nhiều container.
+If production uses Qdrant, use the corresponding Testcontainers module or `GenericContainer` with the Qdrant image. For Milvus, Weaviate, or OpenSearch, start any required sidecar/dependent services per image documentation, which may involve multiple containers.
 
-Nguyên tắc vẫn giống nhau:
+The principles remain identical:
 
-1. Dùng đúng phiên bản backend gần production.
-2. Chờ health check hoặc readiness endpoint trước khi khởi tạo client.
-3. Cấu hình URL, port và credential động qua property registry.
-4. Khởi tạo collection/index theo đúng cấu hình ứng dụng.
-5. Ghi vector, search, filter, delete và kiểm tra metadata.
-6. Dọn collection hoặc namespace do test tạo.
+1. Use a backend version close to production.
+2. Wait for health checks or readiness endpoints before initializing clients.
+3. Inject dynamic URLs, ports, and credentials via the property registry.
+4. Initialize collections/indexes matching application config.
+5. Test vector writes, search, filters, deletion, and metadata.
+6. Tear down test-created collections or namespaces.
 
-Không dùng kết quả test của pgvector để kết luận Qdrant có cùng semantics về filter, distance, score threshold hoặc delete. Các abstraction của Spring AI giúp thống nhất API ứng dụng, nhưng backend vẫn có đặc tính riêng.
+Never extrapolate pgvector test results to conclude Qdrant shares identical filtering, distance, score threshold, or deletion semantics. Spring AI abstractions unify the application API, but each backend retains distinct behaviors.
 
-## 17. Tách test vector store khỏi test embedding provider
+## 17. Separating Vector Store Tests from Embedding Provider Tests
 
-Một test tích hợp vector store nên tập trung vào database và adapter của vector store. Dùng embedding deterministic giúp loại biến động do provider, mạng, quota hoặc thay đổi model.
+A vector store integration test should focus on the vector database and its adapter. Using deterministic embeddings eliminates flakiness from providers, networks, quotas, or model updates.
 
-Nên có một bộ test khác cho embedding integration nếu cần xác minh:
+Maintain a separate test suite for embedding integration when you need to verify:
 
-- API key và kết nối provider.
-- Model ID và dimension thực tế.
-- Batch embedding và giới hạn request.
-- Token/usage, retry và rate limit.
-- Nội dung đa ngôn ngữ và chất lượng vector.
+- API keys and provider connectivity.
+- Real model IDs and dimensions.
+- Batch embedding and request limits.
+- Token/usage tracking, retries, and rate limits.
+- Multilingual content and vector quality.
 
-Không gọi embedding API trả phí trong mỗi lần chạy unit/integration test thông thường. Có thể chạy một test smoke riêng theo lịch hoặc trên pipeline có credential, budget và kiểm soát rõ ràng.
+Never call paid embedding APIs on every routine unit/integration test run. Run a small smoke test on a schedule or gated pipeline with explicit credentials, budgets, and controls.
 
-## 18. Tích hợp Testcontainers với Spring AI RAG pipeline
+## 18. Integrating Testcontainers with Spring AI RAG Pipelines
 
-Sau khi kiểm tra trực tiếp `VectorStore`, có thể kiểm tra `DocumentRetriever` hoặc `RetrievalAugmentationAdvisor` dùng cùng store thật. Test này xác minh cấu hình tích hợp của Spring AI, không chỉ API vector store.
+After testing `VectorStore` directly, test `DocumentRetriever` or `RetrievalAugmentationAdvisor` backed by the same real store. This verifies Spring AI integration wiring, not just raw vector store calls.
 
-Một test ở tầng retriever có thể:
+A retriever-level test can:
 
-1. Ghi document có metadata vào vector store container.
-2. Khởi tạo `VectorStoreDocumentRetriever` với `topK` và filter.
-3. Gọi `retrieve(Query)` với câu hỏi phù hợp.
-4. Xác minh document được trả về và metadata không bị mất.
-5. Xác minh filter tenant/version loại đúng candidate.
+1. Write documents with metadata into the containerized vector store.
+2. Construct `VectorStoreDocumentRetriever` with `topK` and filters.
+3. Call `retrieve(Query)` with an appropriate question.
+4. Verify returned documents and preserved metadata.
+5. Verify tenant/version filters exclude non-matching candidates.
 
-Nếu kiểm thử `RetrievalAugmentationAdvisor`, có thể dùng chat model giả để xác minh context được dựng từ document truy xuất. Khi mục tiêu là vector store, không cần gọi chat model thật; hãy tách test retrieval khỏi test generation để biết lỗi thuộc tầng nào.
+When testing `RetrievalAugmentationAdvisor`, use a fake chat model to verify context assembled from retrieved documents. When the test target is the vector store, skip calling a real chat model; decouple retrieval tests from generation tests so failures stay localized.
 
-Ví dụ cấu hình retriever:
+Example retriever configuration:
 
 ```java
 var retriever = VectorStoreDocumentRetriever.builder()
@@ -463,89 +463,89 @@ var retriever = VectorStoreDocumentRetriever.builder()
     .build();
 
 List<Document> documents = retriever.retrieve(
-    new Query("Chính sách nghỉ phép năm"));
+    new Query("Annual leave policy"));
 ```
 
-Package và builder của retriever cần theo phiên bản Spring AI trong dự án. Nếu phiên bản có filter expression, threshold hoặc post-processor, hãy test các tham số đó riêng vì chúng ảnh hưởng trực tiếp kết quả retrieval.
+Retriever packages and builders must align with your project's Spring AI version. If your version exposes filter expressions, thresholds, or post-processors, test those parameters individually since they directly shape retrieval outputs.
 
-## 19. Kiểm thử migration và thay đổi schema
+## 19. Testing Migrations and Schema Changes
 
-Schema vector store là một phần của ứng dụng. Nếu production dùng Flyway hoặc Liquibase, nên chạy migration trên database container sạch trong test.
+Vector store schemas are part of your application. If production uses Flyway or Liquibase, execute migrations against a clean containerized database in tests.
 
-Các tình huống cần kiểm tra:
+Scenarios to verify:
 
-- Database trống có thể chạy toàn bộ migration.
-- Extension được tạo trước khi dùng kiểu vector.
-- Bảng và index có dimension đúng.
-- Metadata column hỗ trợ filter cần thiết.
-- Migration chạy lại không làm mất dữ liệu.
-- Upgrade từ schema phiên bản trước hoàn tất.
-- Rollback hoặc quy trình khôi phục được xác định nếu migration thất bại.
+- An empty database runs all migrations cleanly.
+- The extension is created before vector column types are referenced.
+- Tables and indexes have the right dimensions.
+- Metadata columns support required filters.
+- Re-running migrations loses zero data.
+- Upgrades from prior schema versions complete cleanly.
+- Rollback or recovery procedures are defined if a migration fails.
 
-Không chỉ kiểm tra migration file tồn tại. Test cần khởi tạo database thật từ trạng thái ban đầu và để migration tool thực thi. Với migration nâng cấp, tạo schema ở version cũ, thêm dữ liệu mẫu rồi nâng lên version mới và xác minh dữ liệu còn nguyên.
+Do not merely check that migration files exist. Boot a real empty database and let the migration tool execute. For upgrade migrations, seed an older schema version with sample data, migrate to the new version, and verify data remains intact.
 
-## 20. Test hiệu năng nhỏ và giới hạn diễn giải
+## 20. Lightweight Performance Checks and Interpretation Limits
 
-Testcontainers có thể dùng để đo smoke performance hoặc phát hiện suy giảm lớn, nhưng không tự động tạo ra benchmark production đáng tin cậy. Container chạy trên máy CI có CPU, RAM, disk và network khác môi trường thật.
+Testcontainers can catch gross regressions or run smoke checks, but it never produces reliable production benchmarks. CI runners have different CPU, RAM, disk, and network profiles than production.
 
-Có thể đo:
+Useful measurements:
 
-- Thời gian khởi tạo schema/index.
-- Thời gian ghi batch document.
-- Thời gian similarity search ở topK xác định.
-- Thời gian filter metadata.
-- Tỷ lệ lỗi và timeout.
-- Mức sử dụng tài nguyên khi tăng số document.
+- Schema/index initialization time.
+- Document batch write latency.
+- Similarity search latency at fixed `topK`.
+- Metadata filter latency.
+- Error and timeout rates.
+- Resource utilization as document counts grow.
 
-Không dùng một lần chạy với vài chục document để tuyên bố throughput production. Benchmark cần dataset, số lượng vector, dimension, index, concurrency, warm-up và phần cứng được kiểm soát. Test tích hợp thông thường chỉ nên có ngưỡng rộng để phát hiện lỗi nghiêm trọng, không nên thất bại vì dao động vài mili giây trên CI.
+Never extrapolate throughput from a test run with a few dozen documents to production capacity claims. Real benchmarks require controlled datasets, vector counts, dimensions, indexes, concurrency, warm-up, and production-grade hardware. Routine integration tests should use generous thresholds that catch major failures without flaking over millisecond CI variance.
 
-## 21. Xử lý lỗi môi trường và độ ổn định CI
+## 21. Handling Environment Errors and CI Stability
 
-Testcontainers có thể thất bại trước khi test bắt đầu do Docker daemon không hoạt động, image không tải được, registry rate limit hoặc thiếu tài nguyên. Cần phân biệt lỗi môi trường với lỗi ứng dụng.
+Testcontainers can fail before tests even run due to a stopped Docker daemon, unreachable images, registry rate limits, or resource exhaustion. Distinguish environment failures from application bugs.
 
-Một số thực hành:
+Best practices:
 
-- Pin image version và ưu tiên image có sẵn trong registry CI.
-- Cache image nếu pipeline hỗ trợ.
-- Đặt startup timeout phù hợp nhưng không quá dài.
-- Ghi rõ container log khi khởi động thất bại.
-- Chờ readiness/health check, không dùng sleep tùy ý.
-- Dùng credential test không có quyền production.
-- Không phụ thuộc database dùng chung hoặc dữ liệu của developer.
-- Chạy test integration trong CI stage có Docker support.
-- Nếu không có Docker, đánh dấu test bị skip theo điều kiện môi trường rõ ràng; không báo PASS giả.
+- Pin image versions and prefer images mirrored in your CI registry.
+- Cache images where the pipeline supports it.
+- Configure reasonable startup timeouts without making them excessive.
+- Capture container logs whenever startup fails.
+- Wait on readiness/health checks rather than arbitrary sleeps.
+- Use test credentials with zero production access.
+- Never rely on shared databases or developer-local data.
+- Run integration tests in a CI stage provisioned with Docker support.
+- If Docker is unavailable, mark tests skipped via explicit environment conditions; never report a false PASS.
 
-## 22. Lỗi thường gặp
+## 22. Common Pitfalls
 
-| Hiện tượng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible cause | Fix |
 |---|---|---|
-| Container không khởi động | Docker daemon, image hoặc registry lỗi | Kiểm tra runtime, pin image và xem container logs |
-| `type vector does not exist` | Extension pgvector chưa được kích hoạt | Dùng image có pgvector và chạy `CREATE EXTENSION` qua migration/initializer |
-| Lỗi dimension mismatch | Dimension store khác embedding output | Đồng bộ dimension trong model, schema và test fixture |
-| Search trả document không mong muốn | Vector test không phân biệt, filter sai hoặc dữ liệu test cũ | Dùng vector deterministic, ID duy nhất và filter theo test ID |
-| Test pass riêng nhưng fail khi chạy cả suite | Dữ liệu hoặc schema dùng chung, test phụ thuộc thứ tự | Cô lập dữ liệu và schema; bỏ giả định thứ tự |
-| Metadata filter không hoạt động | Cú pháp filter hoặc kiểu metadata không được backend hỗ trợ | Test theo DSL/backend và kiểm tra mapping của Spring AI |
-| Delete xong vẫn tìm thấy document | Eventual consistency hoặc delete sai ID | Kiểm tra API delete, chờ có giới hạn và xác minh trạng thái |
-| Test rất chậm | Khởi động container nhiều lần hoặc gọi embedding provider | Chia sẻ container theo class và dùng embedding deterministic |
-| CI không có Docker | Runner không hỗ trợ container runtime | Chuyển integration stage sang runner phù hợp hoặc dùng dịch vụ Testcontainers được hỗ trợ |
-| Schema bị tạo hai lần | Migration và initializer cùng quản lý schema | Chọn một cơ chế sở hữu schema và test thứ tự khởi tạo |
+| Container fails to start | Docker daemon, image, or registry issue | Verify runtime, pin images, and inspect container logs |
+| `type vector does not exist` | `pgvector` extension not enabled | Use a pgvector image and run `CREATE EXTENSION` in migration/initializer |
+| Dimension mismatch error | Store dimensions differ from embedding output | Align dimensions across model, schema, and test fixtures |
+| Search returns unexpected documents | Indistinct test vectors, bad filter, or leftover data | Use deterministic vectors, unique IDs, and `testId` filters |
+| Tests pass alone but fail in suite | Shared data or schema, order dependency | Isolate data and schemas; remove ordering assumptions |
+| Metadata filter fails to filter | Filter syntax or metadata type unsupported by backend | Test against backend DSL and inspect Spring AI mapping |
+| Document still found after delete | Eventual consistency or wrong delete ID | Verify delete API, use bounded waits, and re-verify state |
+| Tests run very slowly | Restarting containers repeatedly or calling live embedders | Share containers per class and use deterministic embeddings |
+| CI lacks Docker | Runner has no container runtime | Route integration stage to Docker-capable runners or supported Testcontainers service |
+| Schema created twice | Both migration and initializer manage schema | Pick one schema owner and test initialization order |
 
-## 23. Checklist triển khai
+## 23. Implementation Checklist
 
-- [ ] Đã xác định mục tiêu cần kiểm tra có phụ thuộc backend vector thật không.
-- [ ] Đã chọn đúng image và version gần production.
-- [ ] Testcontainers dependency và JUnit extension đã được cấu hình.
-- [ ] Container có readiness check và credential riêng cho test.
-- [ ] Spring datasource/client nhận URL và port động từ container.
-- [ ] Extension, schema, index và dimension được khởi tạo đúng.
-- [ ] Embedding test double deterministic hoặc provider test riêng được chọn có chủ đích.
-- [ ] Đã test add, similarity search, metadata filter và delete.
-- [ ] Đã kiểm tra tenant isolation và metadata cần thiết.
-- [ ] Dữ liệu test được cô lập bằng ID/schema/collection riêng.
-- [ ] Test chạy song song không xóa hoặc ghi đè dữ liệu của nhau.
-- [ ] Migration được kiểm tra trên database container sạch.
-- [ ] Có phân biệt lỗi môi trường Docker với lỗi ứng dụng.
-- [ ] Không dùng benchmark nhỏ để kết luận hiệu năng production.
-- [ ] CI có môi trường container và không báo PASS giả khi test bị skip.
+- [ ] Confirmed the test goal depends on real vector backend behavior.
+- [ ] Selected the right container image and version close to production.
+- [ ] Configured Testcontainers dependencies and JUnit extension.
+- [ ] Container enforces readiness checks and uses dedicated test credentials.
+- [ ] Spring datasource/client receives dynamic URL and port from the container.
+- [ ] Extension, schema, index, and dimensions initialize properly.
+- [ ] Deterministic embedding test double or isolated provider test chosen deliberately.
+- [ ] Verified add, similarity search, metadata filtering, and deletion.
+- [ ] Verified tenant isolation and required metadata preservation.
+- [ ] Test data isolated via unique IDs/schemas/collections.
+- [ ] Parallel tests do not delete or overwrite each other's data.
+- [ ] Migrations tested against a clean containerized database.
+- [ ] Docker environment errors separated from application failures.
+- [ ] Small container benchmarks never cited as production capacity proof.
+- [ ] CI provides a container runtime and never reports false PASS on skipped tests.
 
-Testcontainers hữu ích khi cần kiểm tra hành vi thật của vector database như schema, extension, dimension, similarity search, metadata filter, persistence và delete. Với Spring AI, có thể khởi chạy đúng backend bằng container, cấp cấu hình động cho datasource/client và dùng embedding deterministic để test ổn định. Giữ unit test nhanh cho logic thuần, dùng integration test cho hợp đồng với backend thật và dành end-to-end test cho toàn pipeline RAG; cách phân tầng này giúp tìm lỗi đúng nơi mà vẫn kiểm soát được thời gian chạy và chi phí.
+Testcontainers is valuable whenever you must verify real vector database behaviors such as schemas, extensions, dimensions, similarity search, metadata filters, persistence, and deletion. With Spring AI, you can launch the target backend in a container, inject dynamic connection properties into datasources/clients, and use deterministic embeddings for repeatable runs. Keep fast unit tests for pure logic, integration tests for real backend contracts, and end-to-end tests for the full RAG pipeline; this layering pinpoints bugs quickly while controlling execution time and cost.

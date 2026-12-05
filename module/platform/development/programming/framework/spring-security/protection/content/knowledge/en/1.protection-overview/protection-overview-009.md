@@ -1,108 +1,108 @@
-# Lộ trình học từ một yêu cầu HTTP đến hành trình người dùng hoàn chỉnh
+# Learning Path From a Single HTTP Request to a Complete User Journey
 
-> **Chương:** Bản đồ bảo vệ  
-> **Phạm vi học phần:** `SPRING_SECURITY_HTTP_PROTECTION` — áp dụng các lớp phòng vệ HTTP và trình duyệt trong Spring Security: CSRF, CORS, security headers, CSP, HSTS, HTTP firewall và bảo vệ session. Lộ trình đi từ một request độc lập đến chuỗi tương tác thực tế, có ví dụ cho **Servlet (Spring MVC)** và **Reactive (WebFlux)**, kiểm thử kịch bản tấn công web và chẩn đoán xung đột trong triển khai.
+> **Chapter:** Protection Map  
+> **Module Scope:** `SPRING_SECURITY_HTTP_PROTECTION` — applying HTTP and browser defense layers in Spring Security: CSRF, CORS, security headers, CSP, HSTS, HTTP firewall, and session protection. The path progresses from a standalone request to real-world interaction sequences, with examples for **Servlet (Spring MVC)** and **Reactive (WebFlux)**, web-attack scenario testing, and diagnosing deployment conflicts.
 
-## 1. Tại sao phải học theo hành trình thay vì học riêng từng filter?
+## 1. Why Learn by User Journey Instead of Isolated Filters?
 
-Một test `GET /api/orders/42` trả `200` chỉ chứng minh được một lát cắt rất nhỏ. Người dùng thật thường bắt đầu từ một trình duyệt chưa đăng nhập, được chuyển đến trang login, nhận session cookie, tải dữ liệu, gửi biểu mẫu có CSRF token, mở một tab khác, chờ session hết hạn rồi đăng xuất.
+A test where `GET /api/orders/42` returns `200` proves only a tiny slice. Real users typically start from an unauthenticated browser, get redirected to a login page, receive a session cookie, fetch data, submit a form with a CSRF token, open another tab, wait for the session to expire, and eventually log out.
 
-Trong chuỗi đó, một request có thể hợp lệ **khi đứng một mình** nhưng thất bại khi đặt vào hành trình:
+Along that sequence, a request can pass **in isolation** yet fail inside the full journey:
 
-- Login thành công nhưng frontend không lấy lại được CSRF token sau khi session thay đổi.
-- GET hoạt động bằng `curl` nhưng SPA bị CORS chặn đọc response.
-- POST thiếu token trả `403`; lập trình viên tắt CSRF để “sửa nhanh”, làm mất lớp phòng vệ.
-- Trình duyệt truy cập HTTPS qua gateway, còn backend tưởng là HTTP nên thiếu HSTS hoặc tạo redirect loop.
-- Trang HTML có CSP đúng, nhưng đường trả lỗi từ CDN lại mất header.
-- Sau logout, giao diện chuyển về login nhưng cookie phiên cũ vẫn dùng được trên node khác.
+- Login succeeds, yet the frontend fails to retrieve a fresh CSRF token after session rotation.
+- GET works via `curl`, yet the SPA is blocked by CORS from reading the response.
+- POST without a token returns `403`; a developer disables CSRF as a "quick fix," stripping away the protection layer.
+- The browser hits HTTPS via a gateway, while the backend sees HTTP—omitting HSTS or creating redirect loops.
+- The HTML page carries the right CSP, yet error paths served from a CDN drop the header.
+- After logout, the UI returns to login, yet the old session cookie still works on another node.
 
-Vì vậy, đơn vị học tập nên tiến hóa theo thứ tự:
+Therefore, the unit of study should evolve in order:
 
-**Một HTTP request → một tập điều kiện bảo mật → một chuỗi request có trạng thái → một hành trình người dùng → một hệ thống sau proxy và trình duyệt thật.**
+**One HTTP request → one set of security conditions → a stateful request sequence → a user journey → a system behind a real proxy and browser.**
 
-### Kết quả cần đạt
+### Target Outcomes
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-1. Theo dõi một request từ browser qua proxy, firewall, security chain, controller/handler và service.
-2. Giải thích cách authentication, authorization, CSRF, CORS, security headers, HTTPS/HSTS và session ảnh hưởng đến **cùng một request**.
-3. Xây dựng luồng login → xem tài nguyên → sửa tài nguyên → logout; chỉ ra thời điểm cookie và CSRF token được tạo, gửi, thay đổi hoặc mất hiệu lực.
-4. Phân biệt một API cùng origin với SPA gọi API khác origin; hiểu sự khác nhau giữa **origin** và **site**.
-5. Cấu hình các điểm bảo vệ tương ứng cho Servlet và WebFlux, không sao chép sai API.
-6. Viết test cho từng chặng và một kịch bản end-to-end kiểm tra tính đúng đắn của **toàn hành trình**, không chỉ HTTP status.
-7. Dùng bảng triệu chứng để chẩn đoán hành trình bị đứt mà không phải tắt ngẫu nhiên các lớp bảo mật.
+1. Trace a request from the browser through proxy, firewall, security chain, controller/handler, and service.
+2. Explain how authentication, authorization, CSRF, CORS, security headers, HTTPS/HSTS, and sessions affect **the exact same request**.
+3. Build a login → view resource → modify resource → logout flow; pinpoint when cookies and CSRF tokens are created, sent, rotated, or invalidated.
+4. Distinguish a same-origin API from an SPA calling a cross-origin API; understand the difference between **origin** and **site**.
+5. Configure corresponding protections for Servlet and WebFlux without copying incompatible APIs.
+6. Write tests for each stage plus an end-to-end scenario verifying **the entire journey**, not just HTTP status codes.
+7. Use symptom tables to diagnose broken journeys without randomly disabling security layers.
 
-## 2. Bản đồ lộ trình: các cột mốc cần vượt qua
+## 2. Roadmap Map: Milestones to Pass
 
-| Chặng | Đơn vị quan sát | Khái niệm trọng tâm | Bằng chứng để qua chặng |
+| Stage | Unit of Observation | Core Concepts | Evidence to Clear Stage |
 | --- | --- | --- | --- |
-| 0. Đặt nền | Một tài nguyên và mô hình xác thực | Actor, asset, endpoint, trust boundary | Viết được kỳ vọng cho request hợp lệ và trái quyền |
-| 1. Đọc một URL | Một `GET` | HTTP parser/firewall, chain, authentication, authorization | Anonymous bị từ chối, người đủ quyền được đọc |
-| 2. Thay đổi dữ liệu | Một `POST` | Safe/unsafe methods, CSRF, quyền hành động | Thiếu token bị chặn và database không đổi |
-| 3. Nhận response | Một HTML/JSON response | Headers, CSP, cache, frame policy | Browser thực thi CSP/frame policy, nội dung hợp lệ vẫn chạy |
-| 4. Hai origin | Một request có preflight | CORS, cookies, credential mode, CSRF | Origin hợp lệ đọc được, origin lạ không đọc được |
-| 5. Có phiên | Nhiều request nối tiếp | Login, session rotation, token lifecycle, logout | Phiên hợp lệ chạy; phiên cũ sau logout bị từ chối |
-| 6. Có hạ tầng | Browser → edge → app | TLS, HSTS, forwarded headers, URL rewrite | HTTPS/redirect/HSTS đúng; path lạ không bypass |
-| 7. Người dùng thật | Một hành trình hoàn chỉnh | Tất cả lớp phối hợp, trạng thái nhiều tab và lỗi | E2E test có cả nhánh thành công và nhánh bị từ chối |
+| 0. Baseline | One resource and auth model | Actor, asset, endpoint, trust boundary | Expectations written for valid and unauthorized requests |
+| 1. Read a URL | One `GET` | HTTP parser/firewall, chain, authentication, authorization | Anonymous rejected, authorized user can read |
+| 2. Mutate data | One `POST` | Safe/unsafe methods, CSRF, action permissions | Missing token blocked and database unchanged |
+| 3. Receive response | One HTML/JSON response | Headers, CSP, cache, frame policy | Browser enforces CSP/frame policy, valid content still runs |
+| 4. Two origins | One preflighted request | CORS, cookies, credential mode, CSRF | Valid origin reads, external origin cannot read |
+| 5. Stateful session | Multiple chained requests | Login, session rotation, token lifecycle, logout | Active session works; old post-logout session fails |
+| 6. With infrastructure | Browser → edge → app | TLS, HSTS, forwarded headers, URL rewrites | HTTPS/redirects/HSTS work; anomalous paths don't bypass |
+| 7. Real user | One complete journey | All layers coordinated, multi-tab state and errors | E2E test covers both success and rejection branches |
 
-Không cần viết mọi lớp ngay từ chặng 1. Mỗi chặng bổ sung **một loại câu hỏi bảo mật mới** và giữ lại các bất biến đã kiểm thử ở những chặng trước.
+You do not need to build every layer in Stage 1. Each stage introduces **one new class of security question** while preserving invariants already verified in earlier stages.
 
-## 3. Một ví dụ thống nhất cho toàn lộ trình
+## 3. One Unified Example for the Whole Path
 
-Ta sử dụng ứng dụng **Order Review**:
+We will use the **Order Review** application:
 
-- Trang web: `https://shop.example.com`.
-- API minh họa: `https://api.example.com`.
-- Người dùng đăng nhập bằng **session cookie**.
-- Nhân viên đọc đơn hàng thuộc tenant của mình.
-- Reviewer có thể duyệt đơn đang `PENDING` nếu được phân công.
-- Trang HTML hiển thị ghi chú do người dùng nhập.
-- Reverse proxy kết thúc HTTPS trước Spring Boot.
+- Website: `https://shop.example.com`.
+- Illustrative API: `https://api.example.com`.
+- Users log in with a **session cookie**.
+- Employees read orders belonging to their own tenant.
+- Reviewers can approve `PENDING` orders when assigned.
+- The HTML page displays user-entered notes.
+- A reverse proxy terminates HTTPS in front of Spring Boot.
 
-Dữ liệu thử nghiệm:
+Sample test data:
 
-| Đối tượng | Tenant | Quyền | Trạng thái |
+| Subject / Entity | Tenant | Permissions | State |
 | --- | --- | --- | --- |
-| Alice | A | `ORDER_READ`, `ORDER_APPROVE` | Reviewer được giao đơn 42 |
-| Bob | B | `ORDER_READ` | Không được xem đơn 42 |
-| Carol | A | `ORDER_READ` | Xem được đơn được chia sẻ, không được duyệt |
-| Order 42 | A | Giao Alice duyệt | `PENDING` |
-| Order 43 | A | Giao Alice duyệt | `CANCELLED`, không được duyệt |
+| Alice | A | `ORDER_READ`, `ORDER_APPROVE` | Reviewer assigned to order 42 |
+| Bob | B | `ORDER_READ` | Not allowed to view order 42 |
+| Carol | A | `ORDER_READ` | Can view shared orders, cannot approve |
+| Order 42 | A | Assigned to Alice | `PENDING` |
+| Order 43 | A | Assigned to Alice | `CANCELLED`, cannot be approved |
 
-Định nghĩa route của ví dụ:
+Example route definitions:
 
-| Route | Method | Mục đích | Chính sách |
+| Route | Method | Purpose | Policy |
 | --- | --- | --- | --- |
-| `/` | GET | Trang HTML | Tùy mức public, CSP và cache |
-| `/login` | GET/POST | Đăng nhập | Authentication; POST cần CSRF nếu dùng form/session |
-| `/api/orders/42` | GET | Đọc đơn | Authn + `ORDER_READ` + quyền theo đối tượng |
-| `/api/orders/42/approve` | POST | Duyệt đơn | Authn + `ORDER_APPROVE` + CSRF + quyền nghiệp vụ |
-| `/api/orders/42/download` | GET | Tải bản PDF | Quyền đọc order 42 và bảo vệ file/cache |
-| `/logout` | POST | Đăng xuất | Session invalidation; CSRF nếu dùng cookie |
-| `/health` | GET | Health check | Chỉ công khai nếu có chủ đích |
+| `/` | GET | HTML page | Public level per design, CSP, and caching |
+| `/login` | GET/POST | Sign in | Authentication; POST needs CSRF if using form/session |
+| `/api/orders/42` | GET | Read order | Authn + `ORDER_READ` + object-level permission |
+| `/api/orders/42/approve` | POST | Approve order | Authn + `ORDER_APPROVE` + CSRF + business rules |
+| `/api/orders/42/download` | GET | Download PDF | Order 42 read permission and file/cache protection |
+| `/logout` | POST | Sign out | Session invalidation; CSRF if cookie-based |
+| `/health` | GET | Health check | Public only if intentional |
 
-**Giả định quan trọng:** bài dùng cookie/session cho hành trình browser. Khi chuyển sang bearer-only API, chính sách CSRF và vòng đời session phải được đánh giá lại, không mặc định giữ hoặc tắt theo tên framework.
+**Important assumption:** this lesson uses cookies/sessions for the browser journey. When switching to a bearer-only API, re-evaluate CSRF policies and session lifecycles rather than blindly enabling or disabling them based on framework names.
 
-## 4. Chặng 0 — Trước khi gửi request: mô tả bất biến an ninh
+## 4. Stage 0 — Before Sending Any Request: State Security Invariants
 
-Nếu không định nghĩa điều kiện đúng/sai, kiểm thử rất dễ biến thành “request trả mã mong muốn”. Hãy viết trước các bất biến:
+Without defining pass/fail conditions upfront, tests easily degrade into "the request returned the status code I hoped for." Write invariants first:
 
-- **S-01:** User chưa xác thực không đọc được đơn hàng riêng tư.
-- **S-02:** User có `ORDER_READ` nhưng thuộc tenant khác không đọc/download được đơn 42.
-- **S-03:** POST duyệt từ session cookie thiếu/sai CSRF token không thay đổi dữ liệu.
-- **S-04:** Token đúng không tự cấp `ORDER_APPROVE` hoặc quyền trên đơn 42.
-- **S-05:** Đơn đã hủy không thể duyệt dù người gửi có quyền.
-- **S-06:** JavaScript từ origin ngoài allowlist không đọc được response API trong browser.
-- **S-07:** Nội dung ghi chú không tin cậy không được chạy thành script; trang có CSP phù hợp.
-- **S-08:** Browser nhận HTTPS/HSTS theo policy và không bị lừa bằng header proxy giả mạo.
-- **S-09:** Sau logout, session đã vô hiệu không thể tiếp tục đọc/sửa đơn.
-- **S-10:** Đường download/export/cache không làm lộ order của người khác.
+- **S-01:** Unauthenticated users cannot read private orders.
+- **S-02:** A user holding `ORDER_READ` in another tenant cannot read/download order 42.
+- **S-03:** An approval POST using a session cookie with a missing/invalid CSRF token never alters data.
+- **S-04:** A valid CSRF token alone never grants `ORDER_APPROVE` or permission on order 42.
+- **S-05:** A cancelled order cannot be approved even by an authorized caller.
+- **S-06:** JavaScript from an origin outside the allowlist cannot read API responses in the browser.
+- **S-07:** Untrusted note content never executes as script; the page carries an appropriate CSP.
+- **S-08:** Browsers receive HTTPS/HSTS per policy and cannot be tricked by spoofed proxy headers.
+- **S-09:** After logout, an invalidated session can no longer read or modify orders.
+- **S-10:** Download/export/cache paths never leak another user's orders.
 
-Mỗi bất biến cần có **test hợp lệ** và **test bị từ chối**; với hành động ghi phải kiểm tra **trạng thái trước/sau**.
+Every invariant needs both a **valid test** and a **rejected test**; mutating actions must verify **before/after state**.
 
-## 5. Chặng 1 — Theo dấu một GET duy nhất
+## 5. Stage 1 — Tracing a Single `GET`
 
-Bắt đầu bằng yêu cầu:
+Start with the request:
 
 ```http
 GET /api/orders/42 HTTP/1.1
@@ -111,7 +111,7 @@ Accept: application/json
 Cookie: JSESSIONID=<opaque-session-id>
 ```
 
-Cần phân biệt **request được trình duyệt phát ra** với **request backend nhìn thấy** sau khi đi qua reverse proxy. Trong ứng dụng HTTP thực, chuỗi kiểm tra có thể bao gồm:
+Distinguish **the request sent by the browser** from **the request seen by the backend** after traversing a reverse proxy. In a real HTTP application, checks may include:
 
 ```mermaid
 flowchart LR
@@ -126,28 +126,28 @@ flowchart LR
     R --> B
 ```
 
-Thứ tự ở sơ đồ là **logic kiểm tra**, không phải sơ đồ filter order tuyệt đối của mọi bản Spring Security.
+The sequence in the diagram shows **logical checks**, not the absolute filter order across every Spring Security release.
 
-### 5.1. HTTP firewall giải quyết biểu diễn của URL
+### 5.1. HTTP Firewall Resolves URL Representations
 
-Proxy, Servlet container/Reactive runtime và request matcher cần hiểu URL thống nhất. Một số đường dẫn chứa `%2F`, dấu `;`, double slash hoặc encoding lạ có thể bị từ chối.
+The proxy, Servlet container/Reactive runtime, and request matcher must agree on URL meaning. Paths containing `%2F`, `;`, double slashes, or unusual encodings may be rejected.
 
-- **Servlet:** `StrictHttpFirewall`, tích hợp với `FilterChainProxy`.
-- **WebFlux:** `StrictServerWebExchangeFirewall`, tích hợp với cơ chế Reactive tương ứng.
+- **Servlet:** `StrictHttpFirewall`, integrated with `FilterChainProxy`.
+- **WebFlux:** `StrictServerWebExchangeFirewall`, integrated with the corresponding Reactive mechanism.
 
-Chặng này kiểm tra: request với URL chuẩn được xử lý; URL đáng ngờ không đi vòng qua authorization. Firewall không xác minh Bob có quyền với order 42 hay không.
+This stage verifies: normal URLs are processed; suspicious URLs do not bypass authorization. The firewall does not check whether Bob has permissions on order 42.
 
-### 5.2. Authentication xác định principal, không xác định quyền sở hữu
+### 5.2. Authentication Identifies the Principal, Not Ownership
 
-Nếu cookie không mang phiên hợp lệ, ứng dụng có thể trả `401` hoặc redirect tới login tùy cơ chế entry point. Nếu có phiên, principal Alice/Bob được xác định.
+If the cookie carries no valid session, the app may return `401` or redirect to login depending on the entry point. With a valid session, principal Alice/Bob is resolved.
 
-**Đừng đồng nhất `authenticated()` với `authorized for this object`.** Bob đăng nhập hợp lệ vẫn không thể xem đơn của tenant A.
+**Never equate `authenticated()` with `authorized for this object`.** Validly logged-in Bob still cannot view tenant A's orders.
 
-### 5.3. Route authorization và object authorization khác nhau
+### 5.3. Route Authorization and Object Authorization Differ
 
-Route có thể yêu cầu `ORDER_READ`. Tiếp đó service phải kiểm tra tenant, owner, ACL, trạng thái hoặc điều kiện khác của order 42.
+The route may require `ORDER_READ`. Next, the service must verify tenant, owner, ACL, state, or other constraints on order 42.
 
-Ví dụ ý tưởng service (giả định các lớp nghiệp vụ đã tồn tại):
+Illustrative service concept (assuming domain classes exist):
 
 ```java
 public OrderView readOrder(String id, Authentication actor) {
@@ -162,23 +162,23 @@ public OrderView readOrder(String id, Authentication actor) {
 }
 ```
 
-Đây là ví dụ Java Servlet-style đồng bộ; với Reactive repository cần dùng `Mono` và `flatMap` phù hợp. Quyền phải được xác minh **sau khi biết đối tượng nào được truy vấn**, không dựa vào ID khó đoán.
+This is a synchronous Servlet-style Java example; with a Reactive repository, use `Mono` and `flatMap` appropriately. Permissions must be checked **after loading the target object**, never relying on hard-to-guess IDs.
 
-### 5.4. Bằng chứng hoàn thành chặng 1
+### 5.4. Stage 1 Completion Evidence
 
-| Test | Chủ thể | Request | Kỳ vọng |
+| Test | Subject | Request | Expectation |
 | --- | --- | --- | --- |
-| GET-01 | Anonymous | GET order 42 | Không trả nội dung |
-| GET-02 | Alice | GET order 42 | Được đọc những field hợp lệ |
-| GET-03 | Bob | GET order 42 | Bị từ chối/404 theo policy; không lộ nội dung |
-| GET-04 | Alice | GET order không tồn tại | Không tiết lộ thông tin hệ thống |
-| GET-05 | Bob | GET order 42/download | Không bypass được quyền qua URL phụ |
+| GET-01 | Anonymous | GET order 42 | No content returned |
+| GET-02 | Alice | GET order 42 | Reads permitted fields |
+| GET-03 | Bob | GET order 42 | Denied/`404` per policy; no content leaked |
+| GET-04 | Alice | GET non-existent order | No internal system info exposed |
+| GET-05 | Bob | GET order 42/download | Cannot bypass permissions via secondary URL |
 
-Qua chặng 1 khi **GET-02 thành công** và **GET-01/03/05 bảo vệ đúng**; không chỉ khi endpoint trả `200` cho một người.
+Stage 1 passes when **GET-02 succeeds** and **GET-01/03/05 protect properly**—not merely when an endpoint returns `200` for one user.
 
-## 6. Chặng 2 — Thêm một POST và nhìn thấy CSRF
+## 6. Stage 2 — Adding a `POST` and Observing CSRF
 
-Request tiếp theo:
+Next request:
 
 ```http
 POST /api/orders/42/approve HTTP/1.1
@@ -190,119 +190,119 @@ X-CSRF-TOKEN: <csrf-token>
 {"decision":"APPROVE"}
 ```
 
-Với browser dùng cookie, một website ngoài có thể tìm cách khiến trình duyệt gửi request cùng thông tin xác thực tùy cookie policy. Vì vậy:
+With cookie-using browsers, an external website can try to make the browser fire a state-changing request carrying credentials under active cookie rules. Therefore:
 
-- **CSRF:** request thay đổi trạng thái cần token hợp lệ theo policy.
-- **Authentication:** session xác thực Alice.
-- **Route authorization:** Alice có authority `ORDER_APPROVE`.
-- **Object/state authorization:** Alice được phân công order 42 và đơn `PENDING`.
-- **Transaction/integrity:** xử lý an toàn khi nhiều yêu cầu cùng lúc, không duyệt lặp.
-- **Audit:** ghi actor và kết quả mà không ghi secret.
+- **CSRF:** state-changing requests require a valid token per policy.
+- **Authentication:** session authenticates Alice.
+- **Route authorization:** Alice holds `ORDER_APPROVE`.
+- **Object/state authorization:** Alice is assigned order 42 and the order is `PENDING`.
+- **Transaction/integrity:** safe handling under concurrent calls without duplicate approvals.
+- **Audit:** records actor and outcome without logging secrets.
 
 ```mermaid
 flowchart TD
-    R["POST /orders/42/approve"] --> C{"CSRF hợp lệ nếu bắt buộc?"}
-    C -- Không --> C403["Từ chối; order không đổi"]
-    C -- Có --> U{"Có principal?"}
-    U -- Không --> U401["401 / redirect login"]
-    U -- Có --> A{"ORDER_APPROVE?"}
-    A -- Không --> A403["403"]
-    A -- Có --> P{"Được giao order 42 và PENDING?"}
-    P -- Không --> P403["Từ chối theo policy"]
-    P -- Có --> S["Duyệt trong transaction + audit"]
+    R["POST /orders/42/approve"] --> C{"Valid CSRF if required?"}
+    C -- No --> C403["Rejected; order unchanged"]
+    C -- Yes --> U{"Principal present?"}
+    U -- No --> U401["401 / login redirect"]
+    U -- Yes --> A{"ORDER_APPROVE?"}
+    A -- No --> A403["403"]
+    A -- Yes --> P{"Assigned order 42 and PENDING?"}
+    P -- No --> P403["Rejected per policy"]
+    P -- Yes --> S["Approve in transaction + audit"]
 ```
 
-Sơ đồ chỉ mô tả các **điều kiện cần đúng**; thực tế vị trí CSRF/authentication trong filter chain tùy stack và cấu hình.
+This diagram illustrates **conditions that must hold**; actual CSRF/authentication filter placement in the chain depends on stack and configuration.
 
-### 6.1. Điều kiện nền: HTTP safe methods
+### 6.1. Prerequisite: HTTP Safe Methods
 
-GET/HEAD/OPTIONS/TRACE được xem là safe theo ngữ nghĩa HTTP và thông thường được miễn kiểm tra CSRF mặc định. Đừng viết `GET /api/orders/42/approve` chỉ để “không bị CSRF” — chính việc dùng GET để thay đổi trạng thái mới là lỗi.
+GET/HEAD/OPTIONS/TRACE are considered safe under HTTP semantics and are typically skipped by default CSRF verification. Never build `GET /api/orders/42/approve` just to "avoid CSRF"—using GET to mutate state is the bug itself.
 
-POST/PUT/PATCH/DELETE là những method thường phải được phòng vệ trong ứng dụng cookie/session. `DELETE` có thể idempotent nhưng **không phải** safe.
+POST/PUT/PATCH/DELETE are the methods that normally require protection in cookie/session apps. `DELETE` may be idempotent yet is **not** safe.
 
-### 6.2. CSRF token đến từ đâu?
+### 6.2. Where Do CSRF Tokens Come From?
 
-Với ứng dụng HTML server-rendered, template có thể thêm token vào form. Với SPA, ứng dụng phải thiết kế cách **cấp token** qua endpoint/response thích hợp, gửi token trong header hoặc parameter, và **cập nhật token** sau login/logout/session rotation nếu cần.
+In server-rendered HTML apps, templates can embed the token in forms. In SPAs, the app must design a flow to **issue tokens** via an appropriate endpoint/response, send the token in a header or parameter, and **refresh tokens** after login/logout/session rotation as needed.
 
-Spring Security hiện đại có cơ chế deferred token loading và request handlers xử lý masked token/BREACH; không mặc định rằng đọc một cookie chứa token rồi phản chiếu sang header sẽ luôn hoạt động nếu chưa cấu hình handler/repository phù hợp.
+Modern Spring Security uses deferred token loading and request handlers supporting masked tokens/BREACH protection; do not assume reading a token cookie and echoing it into a header works automatically without configuring a compatible handler/repository.
 
-- Servlet dùng `CsrfFilter` và `CsrfTokenRepository`, thường có `HttpSessionCsrfTokenRepository`.
-- Reactive dùng `CsrfWebFilter` và `ServerCsrfTokenRepository`, thường có `WebSessionServerCsrfTokenRepository`.
+- Servlet uses `CsrfFilter` and `CsrfTokenRepository`, commonly `HttpSessionCsrfTokenRepository`.
+- Reactive uses `CsrfWebFilter` and `ServerCsrfTokenRepository`, commonly `WebSessionServerCsrfTokenRepository`.
 
-CSRF token đúng **không phải** chứng cứ Alice có quyền duyệt mọi đơn.
+A valid CSRF token **is not** proof that Alice is allowed to approve every order.
 
-### 6.3. Bằng chứng hoàn thành chặng 2
+### 6.3. Stage 2 Completion Evidence
 
-| Test | Điều kiện | Kỳ vọng |
+| Test | Condition | Expectation |
 | --- | --- | --- |
-| POST-01 | Alice đủ quyền, thiếu token | Bị CSRF từ chối; order 42 vẫn `PENDING` |
-| POST-02 | Alice đủ quyền, token sai | Bị từ chối; không tạo audit duyệt |
-| POST-03 | Carol chỉ có `ORDER_READ`, token đúng | Bị authorization từ chối |
-| POST-04 | Alice, token đúng, order 43 `CANCELLED` | Bị business rule từ chối |
-| POST-05 | Alice, token đúng, order 42 `PENDING` | Duyệt thành công đúng một lần |
-| POST-06 | Alice gửi lại hành động duyệt khi order đã `APPROVED` | Theo rule nghiệp vụ, không tạo duyệt trùng |
+| POST-01 | Alice authorized, missing token | Rejected by CSRF; order 42 stays `PENDING` |
+| POST-02 | Alice authorized, wrong token | Rejected; no approval audit created |
+| POST-03 | Carol holds only `ORDER_READ`, valid token | Rejected by authorization |
+| POST-04 | Alice, valid token, order 43 `CANCELLED` | Rejected by business rules |
+| POST-05 | Alice, valid token, order 42 `PENDING` | Approved successfully exactly once |
+| POST-06 | Alice retries approval after order is already `APPROVED` | Per business rules, no duplicate approval |
 
-Cần giữ nguyên những fixture thích hợp để cô lập lớp bị kiểm tra. Nếu Alice không có quyền, test POST thiếu token trả `403` **không đủ** chứng minh chính CSRF đã chặn.
+Keep fixtures intact to isolate the layer under test. If Alice lacks permission, a token-less POST returning `403` **is not enough** to prove CSRF blocked it.
 
-## 7. Chặng 3 — Response cũng là một phần của bảo mật
+## 7. Stage 3 — The Response Is Part of Security Too
 
-Một response không kết thúc nghĩa vụ bảo vệ khi server đã trả `200`. Browser sẽ xử lý HTML, script, iframe, redirect, file download và cache theo các chính sách nó nhận được.
+Protection duties do not end once the server returns `200`. The browser processes HTML, scripts, iframes, redirects, file downloads, and caching according to the policies it receives.
 
-### 7.1. Security headers thường gặp
+### 7.1. Common Security Headers
 
-| Chính sách | Bên gửi | Bên thực thi | Lưu ý với học viên |
+| Policy | Sender | Enforcer | Learner Note |
 | --- | --- | --- | --- |
-| `Content-Security-Policy` | Server/edge phát trên HTML | Browser | Chọn `script-src`, `frame-ancestors`, v.v. phù hợp |
-| `X-Frame-Options` | Server/edge | Browser | Giảm clickjacking |
-| `X-Content-Type-Options: nosniff` | Server/edge | Browser | Trả content type chính xác |
-| `Cache-Control` | Server/edge | Browser/proxy/CDN | Không cache chung dữ liệu cá nhân |
-| `Referrer-Policy` | Server/edge | Browser | Giảm rò rỉ URL qua referrer |
-| `Strict-Transport-Security` | Server/edge trên HTTPS | Browser | HSTS áp dụng các lần truy cập sau |
-| `Set-Cookie` thuộc tính `Secure`/`HttpOnly`/`SameSite` | Nơi tạo cookie | Browser | Kiểm chứng riêng sau login/logout |
+| `Content-Security-Policy` | Server/edge on HTML | Browser | Pick appropriate `script-src`, `frame-ancestors`, etc. |
+| `X-Frame-Options` | Server/edge | Browser | Mitigates clickjacking |
+| `X-Content-Type-Options: nosniff` | Server/edge | Browser | Return accurate content types |
+| `Cache-Control` | Server/edge | Browser/proxy/CDN | Never shared-cache personal data |
+| `Referrer-Policy` | Server/edge | Browser | Reduce URL leakage via referrer |
+| `Strict-Transport-Security` | Server/edge over HTTPS | Browser | HSTS applies on subsequent visits |
+| `Set-Cookie` attributes `Secure`/`HttpOnly`/`SameSite` | Cookie issuer | Browser | Verify separately after login/logout |
 
-Một số header như cache control, `nosniff`, frame options và HSTS có thể được Spring Security thêm theo mặc định và điều kiện cụ thể. **CSP không thể tự suy ra từ dự án**; ứng dụng phải thiết kế.
+Several headers like cache control, `nosniff`, frame options, and HSTS may be added by Spring Security by default under specific conditions. **CSP cannot be inferred from the project automatically**; the application must design it.
 
-### 7.2. CSP: chính sách cần nằm trên HTML đúng nơi
+### 7.2. CSP: The Policy Must Sit on the Right HTML
 
-Ví dụ chính sách CSP khởi điểm:
+Example starter CSP policy:
 
 ```http
 Content-Security-Policy: default-src 'self'; script-src 'self'; object-src 'none'; base-uri 'self'; frame-ancestors 'none'
 ```
 
-Nó có thể chặn inline scripts hoặc script từ CDN hợp lệ nếu chưa điều chỉnh. Cần:
+It may block inline scripts or legitimate CDN scripts until tuned. You need to:
 
-- Output encoding/sanitization dữ liệu không tin cậy để chống XSS ngay tại nguồn.
-- Xác định script, style, images, fonts, API connections và iframe cần thiết.
-- Dùng nonce/hash khi có lý do cho inline script; tránh mở `'unsafe-inline'` đại trà.
-- Có thể dùng `Content-Security-Policy-Report-Only` để khảo sát trước, nhớ rằng report-only **không chặn thực thi**.
+- Output-encode/sanitize untrusted data to stop XSS at the source.
+- Inventory required scripts, styles, images, fonts, API connections, and iframes.
+- Use nonces/hashes when inline scripts are justified; avoid opening `'unsafe-inline'` broadly.
+- Optionally pilot with `Content-Security-Policy-Report-Only`, remembering report-only **does not block execution**.
 
-**Điểm thử quan trọng:** nếu HTML SPA được phục vụ từ `shop.example.com` còn API JSON do `api.example.com` trả, CSP **cần có trên HTML của `shop.example.com`**. CSP trên JSON API không tự áp lên document SPA.
+**Critical test point:** if SPA HTML is served from `shop.example.com` while JSON APIs come from `api.example.com`, CSP **must sit on `shop.example.com`'s HTML**. CSP on a JSON API never protects the SPA document automatically.
 
-### 7.3. File download và cache
+### 7.3. File Downloads and Caching
 
-`GET /api/orders/42/download` cũng phải kiểm tra quyền order 42, không chỉ kiểm tra quyền với API metadata. PDF cần `Content-Type`, `Content-Disposition` và cache policy phù hợp.
+`GET /api/orders/42/download` must also check permissions on order 42, not just the metadata API. PDFs need proper `Content-Type`, `Content-Disposition`, and cache policies.
 
-Dữ liệu riêng tư không nên nằm trong shared cache để Bob có thể nhận lại response của Alice. Với response đặc biệt nhạy cảm, `Cache-Control: no-store` thường là một lựa chọn phù hợp; với static assets có fingerprint, cache dài có thể hợp lý.
+Private data must never sit in a shared cache where Bob could receive Alice's response. For highly sensitive responses, `Cache-Control: no-store` is often appropriate; for fingerprinted static assets, long caching makes sense.
 
-### 7.4. Bằng chứng hoàn thành chặng 3
+### 7.4. Stage 3 Completion Evidence
 
-- Trang HTML nhận CSP và header chống iframe theo policy.
-- Script từ nguồn không được tin không chạy; script hợp lệ của ứng dụng vẫn chạy.
-- Ghi chú chứa HTML không được tin cậy được render thành text an toàn.
-- JSON API không bị nhầm là nguồn CSP của HTML SPA.
-- PDF download của Bob bị chặn dù Bob biết đúng ID.
-- CDN không phát lại response order riêng tư từ Alice cho Bob.
+- HTML page receives CSP and anti-framing headers per policy.
+- Untrusted external scripts fail to run; legitimate app scripts still run.
+- Notes containing untrusted HTML render safely as text.
+- JSON API is not mistaken for the SPA HTML's CSP source.
+- Bob's PDF download is blocked even if Bob knows the exact ID.
+- CDN never replays Alice's private order response to Bob.
 
-## 8. Chặng 4 — Thêm frontend khác origin: CORS và cookie
+## 8. Stage 4 — Adding a Cross-Origin Frontend: CORS and Cookies
 
-`https://shop.example.com` và `https://api.example.com` là **khác origin** vì host khác nhau. Chúng có thể là **cùng site** khi scheme và registrable domain phù hợp. Hai khái niệm này ảnh hưởng đến các cơ chế khác nhau:
+`https://shop.example.com` and `https://api.example.com` are **cross-origin** because their hosts differ. They may be **same-site** when scheme and registrable domain align. These two concepts govern different mechanisms:
 
-- **CORS** quan tâm origin của script và quyền đọc response cross-origin.
-- **SameSite** liên quan đến việc browser có gửi cookie trong bối cảnh same-site/cross-site.
-- **CSRF** liên quan đến request dùng ambient credentials có thể bị khởi tạo ngoài ý muốn.
+- **CORS** governs a script's origin and cross-origin response-reading permission.
+- **SameSite** governs whether the browser sends cookies in same-site vs. cross-site contexts.
+- **CSRF** governs side-effecting requests relying on ambient credentials that could be triggered unintentionally.
 
-### 8.1. Một GET cross-origin có thể cần credentials
+### 8.1. A Cross-Origin `GET` May Need Credentials
 
 ```javascript
 const response = await fetch(
@@ -314,9 +314,9 @@ const response = await fetch(
 );
 ```
 
-`credentials: "include"` không vượt qua `SameSite`, `Secure`, domain/path hoặc chính sách browser về third-party cookies. Server phải trả CORS headers phù hợp nếu JavaScript được phép đọc response.
+`credentials: "include"` does not override `SameSite`, `Secure`, domain/path, or browser third-party cookie policies. The server must return matching CORS headers if JavaScript is allowed to read the response.
 
-### 8.2. Một POST với custom header thường kích hoạt preflight
+### 8.2. A `POST` with Custom Headers Usually Triggers a Preflight
 
 ```http
 OPTIONS /api/orders/42/approve HTTP/1.1
@@ -326,7 +326,7 @@ Access-Control-Request-Method: POST
 Access-Control-Request-Headers: content-type,x-csrf-token
 ```
 
-Response minh họa:
+Illustrative response:
 
 ```http
 HTTP/1.1 204 No Content
@@ -337,28 +337,28 @@ Access-Control-Allow-Credentials: true
 Vary: Origin
 ```
 
-**Preflight thông thường không mang cookie phiên.** Nếu authentication chặn `OPTIONS` trước xử lý CORS, trình duyệt báo lỗi CORS. CORS cần được tích hợp phù hợp trong security chain hoặc do edge được chỉ định quản lý.
+**Preflights normally omit session cookies.** If authentication blocks `OPTIONS` before CORS runs, the browser reports a CORS error. CORS must be integrated properly in the security chain or managed by a designated edge layer.
 
-### 8.3. CORS không quyết định người dùng có quyền hay không
+### 8.3. CORS Does Not Decide User Permissions
 
-Browser chỉ cho phép origin được khai báo **đọc response**; server vẫn phải xác thực session, kiểm tra CSRF với POST cookie và quyền trên order 42. Một cross-origin form có thể gửi request theo quy tắc browser dù script không đọc được response.
+The browser merely allows declared origins to **read responses**; the server must still authenticate the session, validate CSRF on cookie-backed POSTs, and check permissions on order 42. A cross-origin form can send a request under browser rules even if scripts cannot read the response.
 
-Với credentialed response, không dùng `Access-Control-Allow-Origin: *`. Không phản chiếu tùy ý mọi `Origin`; phải có allowlist cụ thể.
+For credentialed responses, never use `Access-Control-Allow-Origin: *`. Never reflect arbitrary `Origin` headers; maintain an explicit allowlist.
 
-### 8.4. Bằng chứng hoàn thành chặng 4
+### 8.4. Stage 4 Completion Evidence
 
-| Test | Cách kiểm tra | Kỳ vọng |
+| Test | How to Verify | Expectation |
 | --- | --- | --- |
-| CORS-01 | Browser thật tại `shop.example.com` | Đọc được API khi đã đăng nhập và đủ quyền |
-| CORS-02 | Browser thật tại origin lạ | Không được cấp quyền đọc response |
-| CORS-03 | OPTIONS preflight hợp lệ | Không bị auth chặn vì thiếu cookie |
-| CORS-04 | POST hợp lệ, có cookie nhưng thiếu CSRF | Không đổi dữ liệu |
-| CORS-05 | Cookie không xuất hiện | Browser diagnostics xác định SameSite/Secure/credentials |
-| CORS-06 | Gọi bằng `curl` | Không dùng kết quả curl làm bằng chứng browser đã áp CORS |
+| CORS-01 | Real browser at `shop.example.com` | Reads API when logged in and authorized |
+| CORS-02 | Real browser at untrusted origin | Denied permission to read response |
+| CORS-03 | Valid `OPTIONS` preflight | Not blocked by auth for missing cookies |
+| CORS-04 | Valid POST with cookie but missing CSRF | Data remains unchanged |
+| CORS-05 | Cookie not attached | Browser diagnostics pinpoint SameSite/Secure/credentials |
+| CORS-06 | Calling with `curl` | Never treat curl output as proof that browser CORS works |
 
-## 9. Chặng 5 — Nối các request thành phiên đăng nhập thật
+## 9. Stage 5 — Connecting Requests Into a Real Login Session
 
-Hành trình browser dùng session cookie gồm **nhiều trạng thái**. Không thể kiểm tra toàn bộ bằng một lần gọi `get()`.
+A browser journey using session cookies spans **multiple states**. You cannot verify it all with a single `get()` call.
 
 ```mermaid
 sequenceDiagram
@@ -366,117 +366,117 @@ sequenceDiagram
     participant P as Edge / TLS Proxy
     participant S as Spring Security
     participant D as Domain Service
-    B->>P: GET / (chưa login)
+    B->>P: GET / (unauthenticated)
     P->>S: Request
-    S-->>B: HTML + CSP + các headers
-    B->>P: GET form/token theo cơ chế ứng dụng
-    P->>S: Request token
-    S-->>B: CSRF token phù hợp session
+    S-->>B: HTML + CSP + headers
+    B->>P: GET form/token per app mechanism
+    P->>S: Token request
+    S-->>B: Session-bound CSRF token
     B->>P: POST /login + credentials + CSRF
-    P->>S: Xác thực login
+    P->>S: Authenticate login
     S-->>B: Session cookie + redirect/response
-    Note over B,S: Session có thể được đổi ID khi authentication thành công
+    Note over B,S: Session ID may rotate on successful authentication
     B->>P: GET /api/orders/42 + cookie
-    P->>S: Authentication và route authorization
-    S->>D: Kiểm tra quyền trên order 42
-    D-->>B: Dữ liệu hợp lệ
-    B->>P: POST /api/orders/42/approve + cookie + CSRF mới/hợp lệ
+    P->>S: Authentication and route authorization
+    S->>D: Check permissions on order 42
+    D-->>B: Authorized data
+    B->>P: POST /api/orders/42/approve + cookie + fresh/valid CSRF
     P->>S: CSRF + authentication + authorization
-    S->>D: Kiểm tra reviewer và trạng thái
-    D-->>B: Duyệt và ghi audit
+    S->>D: Verify reviewer and state
+    D-->>B: Approve and record audit
     B->>P: POST /logout + CSRF
-    P->>S: Logout/invalidate session
-    S-->>B: Redirect/response và cookie clearing nếu cấu hình
-    B->>P: GET /api/orders/42 với cookie cũ
-    P->>S: Không còn session hợp lệ
-    S-->>B: 401 / redirect login
+    P->>S: Logout / invalidate session
+    S-->>B: Redirect/response and cookie clearing if configured
+    B->>P: GET /api/orders/42 with old cookie
+    P->>S: No valid session remains
+    S-->>B: 401 / login redirect
 ```
 
-Sơ đồ là **luồng chức năng**, không chỉ rõ từng HTTP response phụ, thứ tự Spring Security filters, hay tự khẳng định SPA login cross-origin có thể hoạt động nếu chưa tích hợp cookie/CORS/token đúng.
+This diagram is a **functional flow**, not an exhaustive listing of every auxiliary HTTP response, exact Spring Security filter order, or a guarantee that cross-origin SPA login works before cookies/CORS/tokens are wired.
 
-### 9.1. Trạng thái trước login
+### 9.1. Pre-Login State
 
-Khi browser truy cập HTML và trang login:
+When the browser fetches HTML and the login page:
 
-- Trang HTML có thể là public nhưng vẫn cần CSP, frame policy và HTTPS.
-- Nếu HTML dùng form login, POST login dựa cookie thường cần CSRF token.
-- Một session chưa xác thực có thể đã tồn tại để gắn token/other state, tùy thiết kế.
+- HTML pages may be public yet still require CSP, frame policy, and HTTPS.
+- If HTML uses form login, cookie-backed login POSTs usually require a CSRF token.
+- An unauthenticated session may already exist to bind tokens or other state, depending on design.
 
-### 9.2. Đăng nhập và session fixation protection
+### 9.2. Login and Session Fixation Protection
 
-Sau login thành công, Spring Security Servlet thông thường có bảo vệ session fixation, thường thay session ID trên Servlet container hiện đại. Điều này giảm rủi ro attacker cố định một session ID trước login.
+Upon successful login, Spring Security Servlet normally provides session fixation protection, commonly rotating the session ID on modern Servlet containers. This reduces the risk of attackers fixing a session ID pre-login.
 
-Không tự giả định các luồng custom login, SSO, gateway login, hoặc WebFlux có **cùng class và cùng cấu hình Servlet session**; kiểm chứng theo stack và cơ chế persistence thật.
+Never assume custom logins, SSO, gateway logins, or WebFlux share **identical Servlet session classes and settings**; verify against your actual stack and persistence mechanism.
 
-### 9.3. Browser mang session đi qua các request
+### 9.3. Browser Carries the Session Across Requests
 
-Ví dụ cookie:
+Example cookie:
 
 ```http
 Set-Cookie: JSESSIONID=<opaque-session-id>; Path=/; Secure; HttpOnly; SameSite=Lax
 ```
 
-Đây là giá trị **minh họa**, không phải cam kết mọi môi trường tự phát đủ thuộc tính. Cookie có thể do Servlet container, Spring Session, WebSession hoặc proxy quản lý.
+These values are **illustrative**, not a promise every environment emits all attributes automatically. Cookies may be managed by the Servlet container, Spring Session, `WebSession`, or a proxy.
 
-- `Secure`: chỉ gửi cookie trên kết nối HTTPS phù hợp.
-- `HttpOnly`: hạn chế script đọc trực tiếp cookie, **không** ngăn XSS dùng cookie để gửi request trong origin hợp lệ.
-- `SameSite`: điều chỉnh gửi cookie theo site context; không đồng nghĩa same-origin.
-- `Domain/Path`: giới hạn phạm vi cookie.
-- Session timeout: server-side và cookie expiration cần được phối hợp.
+- `Secure`: sends the cookie only over appropriate HTTPS connections.
+- `HttpOnly`: blocks direct JS reads of the cookie, **not** XSS requests sent within a trusted origin.
+- `SameSite`: controls cookie sending by site context; not synonymous with same-origin.
+- `Domain/Path`: scopes cookie transmission.
+- Session timeout: server-side expiry and cookie lifetime must align.
 
-### 9.4. Token CSRF và chuyển trạng thái login/logout
+### 9.4. CSRF Tokens Across Login/Logout State Transitions
 
-Khi authentication hoặc session thay đổi, token CSRF cũ có thể không còn hợp lệ. SPA phải biết **khi nào lấy token mới**; không giữ token cache vô thời hạn và không coi session cookie là CSRF token.
+When authentication or session state changes, old CSRF tokens may become invalid. The SPA must know **when to fetch a fresh token**; never cache tokens indefinitely and never treat the session cookie itself as the CSRF token.
 
-Khi POST logout:
+On POST logout:
 
-- CSRF có thể được yêu cầu vì đây là thao tác thay đổi trạng thái.
-- Server cần invalidation session và dọn security context theo cơ chế tương ứng.
-- Cookie clearing phải có attributes phù hợp để browser xóa đúng cookie.
-- Test không chỉ xác nhận “đã chuyển về login”, mà còn phải thử **dùng lại session cũ**.
+- CSRF may be required because logout mutates state.
+- Server must invalidate session state and clear security context per mechanism.
+- Cookie clearing must match `Domain`/`Path` attributes so browsers remove the cookie properly.
+- Tests must do more than check "redirected to login"—they must attempt to **reuse the old session**.
 
-### 9.5. Các nhánh người dùng thực không được bỏ qua
+### 9.5. Real User Edge Cases That Must Not Be Skipped
 
-- Người dùng mở tab thứ hai trước khi đăng nhập.
-- Session hết hạn trong lúc nhập form.
-- Người dùng đăng nhập lại nhưng tab cũ còn CSRF token cũ.
-- Double-click nút duyệt tạo hai POST gần đồng thời.
-- Browser back/refresh sau logout.
-- Mạng lỗi sau khi server đã duyệt nhưng trước khi client nhận response.
-- Một phiên trên thiết bị khác vẫn còn hiệu lực theo session policy.
-- Trang review cached vẫn hiển thị nội dung cũ sau logout.
+- User opens a second tab before logging in.
+- Session expires while filling out a form.
+- User logs in again while an old tab still holds an expired CSRF token.
+- Double-clicking the approve button fires two nearly simultaneous POSTs.
+- Browser back/refresh after logout.
+- Network drop after the server approves but before the client receives the response.
+- Another session on a separate device remains active per session policy.
+- Cached review page displays stale private data after logout.
 
-**CSRF token không giải quyết idempotency.** Hành động có tác dụng tài chính phải có transaction, kiểm soát trạng thái và biện pháp chống thực thi lặp theo nghiệp vụ.
+**CSRF tokens do not solve idempotency.** Financial or critical mutations need transactions, state guards, and business-level duplicate-execution protection.
 
-## 10. Chặng 6 — Đặt toàn bộ hành trình sau HTTPS proxy
+## 10. Stage 6 — Placing the Entire Journey Behind an HTTPS Proxy
 
-Một ứng dụng thường đi qua hạ tầng trung gian:
+Applications commonly sit behind intermediate infrastructure:
 
 ```mermaid
 flowchart LR
     B["Browser\nHTTPS"] -->|"TLS"| E["Reverse proxy / Ingress\nTLS termination"]
-    E -->|"HTTP(S) nội bộ"| APP["Spring Boot\nServlet hoặc WebFlux"]
+    E -->|"Internal HTTP(S)"| APP["Spring Boot\nServlet or WebFlux"]
     APP --> E
     E -->|"HTTPS response"| B
 ```
 
-Việc frontend truy cập HTTPS tới edge không chứng minh backend đang dùng HTTPS ở hop nội bộ. Cần đánh giá kết nối edge → backend theo yêu cầu bảo mật thực tế.
+Browsers speaking HTTPS to the edge does not prove the backend speaks HTTPS on the internal hop. Evaluate the edge → backend link based on real security requirements.
 
-### 10.1. HSTS và redirect thuộc lớp nào?
+### 10.1. Which Layer Owns HSTS and Redirects?
 
-`Strict-Transport-Security` là header **do server/edge gửi qua HTTPS hợp lệ**, còn trình duyệt ghi nhớ và ưu tiên HTTPS cho các request sau:
+`Strict-Transport-Security` is a header **sent by the server/edge over valid HTTPS**, while the browser remembers it and upgrades subsequent requests:
 
 ```http
 Strict-Transport-Security: max-age=31536000
 ```
 
-HSTS không tự thiết lập TLS/certificate, và không phải một HTTP → HTTPS redirect. `includeSubDomains` và `preload` có tác động dài hạn lên phạm vi host nên chỉ dùng sau khi kiểm kê subdomain.
+HSTS does not establish TLS/certificates itself, nor is it an HTTP → HTTPS redirect. `includeSubDomains` and `preload` carry long-term impact across hostnames, so enable them only after auditing subdomains.
 
-Nếu backend thấy HTTP sau TLS termination, Spring Security có thể không phát HSTS trong một số cấu hình. Có thể để edge sở hữu HSTS hoặc cấu hình trusted forwarding để app nhận diện HTTPS bên ngoài.
+If the backend sees HTTP behind TLS termination, Spring Security may omit HSTS in some configurations. Either let the edge own HSTS or configure trusted forwarding so the app detects external HTTPS.
 
-### 10.2. Forwarded headers không tự đáng tin
+### 10.2. Forwarded Headers Are Not Automatically Trustworthy
 
-Proxy có thể tạo:
+A proxy may emit:
 
 ```http
 Forwarded: for=198.51.100.10;proto=https;host=api.example.com
@@ -484,69 +484,69 @@ X-Forwarded-Proto: https
 X-Forwarded-Host: api.example.com
 ```
 
-**Không tin những header này nếu client Internet có thể tự đặt.** Proxy cần loại bỏ/ghi đè header do client gửi và backend chỉ tin metadata từ hop đáng tin. Khi cấu hình Spring Boot `server.forward-headers-strategy: framework` hoặc cơ chế container tương ứng, phải có trust boundary này.
+**Never trust these headers if Internet clients can inject them directly.** The proxy must strip/overwrite client-sent headers and the backend must trust metadata only from trusted hops. When setting Spring Boot `server.forward-headers-strategy: framework` or container equivalents, enforce this trust boundary.
 
-### 10.3. URL rewrite và HTTP firewall
+### 10.3. URL Rewriting and HTTP Firewall
 
-Một path do gateway nhận có thể được decode hoặc rewrite trước khi Spring Security áp matcher. Các biểu diễn như `%2F`, `;`, `//` hoặc backslash có nguy cơ được các lớp hiểu không nhất quán.
+A path received by the gateway may be decoded or rewritten before Spring Security evaluates matchers. Representations like `%2F`, `;`, `//`, or backslashes risk inconsistent parsing across layers.
 
-- Servlet dùng `StrictHttpFirewall`.
-- WebFlux dùng `StrictServerWebExchangeFirewall`.
+- Servlet uses `StrictHttpFirewall`.
+- WebFlux uses `StrictServerWebExchangeFirewall`.
 
-Không nới firewall để hết `400` nếu chưa xác định URL có hợp lệ, parser nào từ chối và có khả năng bypass authorization hay không. Test phải chạy cả **backend local** và **tuyến public qua gateway**.
+Never loosen the firewall to silence `400` errors without confirming the URL is valid, identifying which parser rejected it, and verifying no authorization bypass is introduced. Test both **local backend** and **public gateway routes**.
 
-### 10.4. CDN cache và response do edge sinh
+### 10.4. CDN Caching and Edge-Generated Responses
 
-Backend có thể kiểm tra đúng quyền khi trả `200` cho Alice, nhưng CDN cache sai theo URL và phát nội dung cho Bob trước khi gọi backend. Đồng thời, response `403/502` do WAF/proxy tự tạo có thể không đi qua Spring Security headers.
+The backend might enforce permissions accurately when returning `200` to Alice, yet a misconfigured CDN caches by URL and serves that content to Bob before ever calling the backend. Meanwhile, `403/502` responses generated directly by a WAF/proxy may bypass Spring Security's response headers.
 
-Bằng chứng chặng này:
+Stage 6 evidence:
 
-- HTTPS response cuối cùng có HSTS, CSP (với HTML) và cookie attributes phù hợp.
-- HTTP redirect không loop, URL có host/scheme đúng.
-- Request path bất thường không bypass matcher.
-- Hai người dùng khác nhau không nhận chéo dữ liệu do cache.
-- Response lỗi do edge tạo không làm mất các header bắt buộc theo policy.
+- Final HTTPS response carries proper HSTS, CSP (for HTML), and cookie attributes.
+- HTTP redirects never loop and target the right host/scheme.
+- Anomalous URL paths do not bypass matchers.
+- Two distinct users never receive each other's data via cache.
+- Edge-generated error responses retain policy-mandated headers.
 
-## 11. Chặng 7 — Một hành trình hoàn chỉnh với các điểm kiểm chứng
+## 11. Stage 7 — A Complete Journey with Verification Checkpoints
 
-Hãy coi hành trình của Alice là một **state machine** chứ không chỉ một chuỗi API:
+Treat Alice's journey as a **state machine**, not merely a list of APIs:
 
 ```mermaid
 stateDiagram-v2
     [*] --> Anonymous
-    Anonymous --> Authenticated: Login hợp lệ
-    Anonymous --> Anonymous: Login sai / thiếu CSRF
-    Authenticated --> Viewing: GET order 42 có quyền
-    Viewing --> PendingSubmit: Mở form duyệt và có token
-    PendingSubmit --> Approved: POST hợp lệ, order PENDING
-    PendingSubmit --> PendingSubmit: POST thiếu token / thiếu quyền
+    Anonymous --> Authenticated: Valid login
+    Anonymous --> Anonymous: Bad login / missing CSRF
+    Authenticated --> Viewing: Authorized GET order 42
+    Viewing --> PendingSubmit: Open approval form with token
+    PendingSubmit --> Approved: Valid POST, order PENDING
+    PendingSubmit --> PendingSubmit: POST missing token / missing permission
     Authenticated --> Expired: Session timeout
     Viewing --> Expired: Session timeout
     Approved --> LoggedOut: POST logout
     Viewing --> LoggedOut: POST logout
-    Expired --> Anonymous: Đăng nhập lại
-    LoggedOut --> Anonymous: Request mới cần đăng nhập
+    Expired --> Anonymous: Re-authenticate
+    LoggedOut --> Anonymous: New request requires login
 ```
 
-Các nhánh cần được kiểm tra riêng:
+Branches to test explicitly:
 
-| Bước | Action | Điều kiện để tiếp tục | Test âm tính |
+| Step | Action | Condition to Proceed | Negative Test |
 | --- | --- | --- | --- |
-| 1 | Tải HTML | TLS/CSP/frame policy đúng | Trang bị nhúng trái phép, CSP thiếu |
-| 2 | Login | Credential hợp lệ; CSRF nếu dùng form/cookie | Sai password hoặc token thiếu |
-| 3 | Truy vấn danh sách | Session hợp lệ, đúng tenant | Anonymous/tenant khác |
-| 4 | Xem order 42 | `ORDER_READ` và quyền object | Bob đoán ID |
-| 5 | Mở form duyệt | CSRF token hiện hành | Tab cũ giữ token hết hiệu lực |
-| 6 | Submit approve | Token, `ORDER_APPROVE`, assignment, state | Carol thiếu quyền, order canceled, double submit |
-| 7 | Nhận response | CSP/cache/header hợp lệ | Browser chặn script thật, CDN cache nhầm |
-| 8 | Logout | Invalidate server session | Dùng lại cookie cũ |
-| 9 | Truy cập lại | Phải xác thực lại | Browser back/refresh dùng nội dung bí mật cũ |
+| 1 | Load HTML | Valid TLS/CSP/frame policy | Unauthorized framing, missing CSP |
+| 2 | Login | Valid credentials; CSRF if form/cookie | Wrong password or missing token |
+| 3 | Query list | Valid session, right tenant | Anonymous / cross-tenant |
+| 4 | View order 42 | `ORDER_READ` and object permission | Bob guessing ID |
+| 5 | Open approval form | Active CSRF token | Old tab holding stale token |
+| 6 | Submit approve | Token, `ORDER_APPROVE`, assignment, state | Carol lacking permission, cancelled order, double submit |
+| 7 | Receive response | Valid CSP/cache/headers | Browser blocks real scripts, CDN mis-caches |
+| 8 | Logout | Invalidate server session | Reuse old cookie |
+| 9 | Re-access | Must re-authenticate | Browser back/refresh shows stale private content |
 
-**Kết quả cuối** không chỉ là “Alice duyệt được order 42”. Phải đồng thời chứng minh Bob không xem được, Carol không duyệt được, request CSRF giả không tạo tác dụng phụ và session cũ sau logout không dùng được.
+The **final outcome** is not just "Alice approved order 42." You must simultaneously prove Bob cannot view it, Carol cannot approve it, forged CSRF requests cause no side effects, and old post-logout sessions no longer work.
 
-## 12. Cấu hình cơ sở Servlet: bắt đầu từ một chain rõ ràng
+## 12. Servlet Baseline Config: Starting From One Clear Chain
 
-Ví dụ Spring MVC dùng form login/session cookie và HTML cùng origin. Nếu frontend tách origin, thêm CORS và token flow ở mục sau.
+Spring MVC example using form login/session cookies and same-origin HTML. If the frontend moves to another origin, add CORS and token flows as shown in Section 14.
 
 ```java
 @Configuration
@@ -583,25 +583,25 @@ class OrderServletSecurity {
 }
 ```
 
-Đây là khung học tập; cần imports, authentication provider/user store, controller, HTML templates, cách cấp CSRF token, object policy và route khác của sản phẩm.
+This is an educational skeleton; add imports, authentication provider/user store, controllers, HTML templates, CSRF token delivery, object policies, and remaining product routes.
 
-**Giải thích theo chặng:**
+**Stage-by-stage explanation:**
 
-- Chặng 1: `authorizeHttpRequests` kiểm tra quyền chức năng trên GET; service kiểm tra order cụ thể.
-- Chặng 2: `csrf(withDefaults())` giữ token protection cho POST cookie; `POST /approve` cần authority.
-- Chặng 3: `headers(...CSP...)` bổ sung policy cho HTML **do ứng dụng này trả**.
-- Chặng 5: `formLogin` và `logout` tạo các điểm chuyển session; cần kiểm tra cookie và vòng đời phiên.
-- Chặng 6: HSTS, proxy và firewall phải được kiểm tra ở tuyến triển khai thực.
+- Stage 1: `authorizeHttpRequests` checks functional permissions on GET; the service checks the specific order.
+- Stage 2: `csrf(withDefaults())` preserves token checks on cookie POSTs; `POST /approve` requires authority.
+- Stage 3: `headers(...CSP...)` adds policy for HTML **returned by this application**.
+- Stage 5: `formLogin` and `logout` create session transitions; verify cookies and session lifecycle.
+- Stage 6: HSTS, proxies, and firewall must be tested along the real deployment path.
 
-`anyRequest().denyAll()` làm lộ rõ những route chưa được thiết kế; khi áp dụng thực tế phải khai báo đầy đủ các trang, static assets và API cần phục vụ.
+`anyRequest().denyAll()` highlights uncategorized routes; in production, explicitly declare all required pages, static assets, and APIs.
 
-### 12.1. Vì sao chưa viết CORS ngay?
+### 12.1. Why Omit CORS at First?
 
-Nếu dùng chung origin, CORS không cần thiết để browser đọc API. Đặt CORS mặc định rộng trước khi xác định frontend origin có thể làm tăng nguy cơ sai cấu hình. Khi SPA ở origin khác, bổ sung đúng policy theo mục 14.
+On a shared origin, CORS is unnecessary for the browser to read API responses. Adding a permissive default CORS policy before knowing your frontend origins increases misconfiguration risk. Add a targeted policy per Section 14 once an SPA sits on another origin.
 
-## 13. Cấu hình cơ sở WebFlux: cùng bất biến, API khác
+## 13. WebFlux Baseline Config: Same Invariants, Different APIs
 
-WebFlux dùng `ServerHttpSecurity` và `SecurityWebFilterChain`; CSRF với `CsrfWebFilter` và `WebSession` tương ứng.
+WebFlux uses `ServerHttpSecurity` and `SecurityWebFilterChain`, paired with `CsrfWebFilter` and `WebSession`.
 
 ```java
 @Configuration
@@ -636,30 +636,30 @@ class OrderReactiveSecurity {
 }
 ```
 
-Cũng như Servlet, đây là khung học tập cho **form login/session cookie**. Endpoint login phải được kiểm chứng theo filter chain và config của phiên bản Spring Security đang dùng; `permitAll` không loại bỏ CSRF trên request unsafe. Nếu kết hợp logout, khai báo và kiểm thử các route logout theo cơ chế Reactive.
+Like Servlet, this is an educational skeleton for **form login/session cookies**. Verify the login endpoint against your Spring Security version's filter chain and defaults; `permitAll` does not skip CSRF on unsafe requests. When adding logout, declare and test logout routes using Reactive mechanisms.
 
-### 13.1. Hai ngăn xếp khác nhau ở đâu?
+### 13.1. Where Do the Two Stacks Differ?
 
-| Cần triển khai | Servlet | WebFlux |
+| Implementation Item | Servlet | WebFlux |
 | --- | --- | --- |
-| Cấu hình | `HttpSecurity` | `ServerHttpSecurity` |
+| Configuration | `HttpSecurity` | `ServerHttpSecurity` |
 | Chain | `SecurityFilterChain` | `SecurityWebFilterChain` |
 | Route authorization | `authorizeHttpRequests` | `authorizeExchange` |
 | CSRF filter | `CsrfFilter` | `CsrfWebFilter` |
 | CSRF repository | `CsrfTokenRepository` / `HttpSessionCsrfTokenRepository` | `ServerCsrfTokenRepository` / `WebSessionServerCsrfTokenRepository` |
 | Session | `HttpSession` | `WebSession` |
-| Context | `SecurityContextHolder` và tích hợp request/thread | `ReactiveSecurityContextHolder` trong Reactor context |
+| Context | `SecurityContextHolder` and request/thread integration | `ReactiveSecurityContextHolder` in Reactor context |
 | Firewall | `StrictHttpFirewall` | `StrictServerWebExchangeFirewall` |
 | CORS source | `org.springframework.web.cors.*` | `org.springframework.web.cors.reactive.*` |
-| Test | `MockMvc` | `WebTestClient` |
+| Testing | `MockMvc` | `WebTestClient` |
 
-**Lỗi phổ biến:** gọi `SecurityContextHolder.getContext()` trong pipeline `Mono` rồi giả định principal luôn nằm ở cùng thread. Reactive security context đi theo Reactor context; sử dụng handler arguments hoặc `ReactiveSecurityContextHolder` phù hợp. Không dùng `block()` trong event-loop để lấy context hay dữ liệu.
+**Common pitfall:** calling `SecurityContextHolder.getContext()` inside a `Mono` pipeline and assuming the principal stays on the same thread. Reactive security context rides on the Reactor context; use handler parameters or `ReactiveSecurityContextHolder`. Never call `block()` on the event loop to extract context or data.
 
-## 14. Nâng cấp lên SPA khác origin: cấu hình CORS đúng stack
+## 14. Upgrading to a Cross-Origin SPA: Configuring CORS for the Right Stack
 
-Khi `shop.example.com` gọi `api.example.com` bằng cookie session, cần kết hợp **CORS + CSRF + cookie policy**, không chọn một thay thế các lớp còn lại.
+When `shop.example.com` calls `api.example.com` with session cookies, combine **CORS + CSRF + cookie policies** rather than substituting one for the others.
 
-### 14.1. Servlet CORS source
+### 14.1. Servlet CORS Source
 
 ```java
 @Bean
@@ -679,9 +679,9 @@ UrlBasedCorsConfigurationSource corsConfigurationSource() {
 }
 ```
 
-Thêm `.cors(Customizer.withDefaults())` vào `HttpSecurity` nếu dùng integration này. `UrlBasedCorsConfigurationSource` trong Servlet thuộc `org.springframework.web.cors`.
+Add `.cors(Customizer.withDefaults())` to `HttpSecurity` when using this integration. Servlet's `UrlBasedCorsConfigurationSource` lives in `org.springframework.web.cors`.
 
-### 14.2. Reactive CORS source
+### 14.2. Reactive CORS Source
 
 ```java
 @Bean
@@ -703,24 +703,24 @@ org.springframework.web.cors.reactive.UrlBasedCorsConfigurationSource
 }
 ```
 
-Tích hợp source bằng `ServerHttpSecurity.cors(...)` phù hợp; không import nhầm class Servlet cùng tên.
+Wire the source using `ServerHttpSecurity.cors(...)`; never mistakenly import the identically named Servlet class.
 
-### 14.3. CORS chỉ là một phần của hành trình cross-origin
+### 14.3. CORS Is Only Part of a Cross-Origin Journey
 
-Một SPA dùng cookie cần xử lý cả:
+An SPA using cookies also needs to handle:
 
-- Cơ chế cấp CSRF token sau login và khi cần refresh.
-- Endpoint login/logout/token nếu chúng được SPA gọi cross-origin, không chỉ `/api/**`; CORS mapping phải bao phủ **đúng routes thật**.
-- `fetch` với `credentials: "include"` khi có nhu cầu cookie.
-- Cookie `Secure`, `SameSite`, Domain/Path và browser third-party cookie policy.
-- CSP trên response HTML của host `shop.example.com`, không kỳ vọng JSON API cấp CSP cho SPA.
-- Logout và retry token sau khi session timeout.
+- Issuing CSRF tokens after login and refreshing when needed.
+- Login/logout/token endpoints if called cross-origin by the SPA—not just `/api/**`; CORS mappings must cover **all real routes**.
+- `fetch` with `credentials: "include"` when cookies are needed.
+- Cookie `Secure`, `SameSite`, Domain/Path, and browser third-party cookie rules.
+- CSP on HTML responses from `shop.example.com`, rather than expecting the JSON API to supply CSP for the SPA.
+- Logout and token retry after session timeout.
 
-Các source code trên chỉ cấu hình CORS cho `/api/**`. **Chúng chưa phải ví dụ hoàn thiện login cross-origin**, vì route `/login`/`/logout` và token endpoint cần được thiết kế riêng nếu SPA thực sự gọi chúng từ origin khác.
+The snippets above configure CORS only for `/api/**`. **They are not complete cross-origin login examples**, since `/login`, `/logout`, and token endpoints require dedicated design if the SPA calls them from another origin.
 
-## 15. Mở rộng service: quyền trên từng order ở hai stack
+## 15. Extending the Service: Per-Order Permissions on Both Stacks
 
-### 15.1. Servlet-style service
+### 15.1. Servlet-Style Service
 
 ```java
 @Transactional
@@ -741,9 +741,9 @@ public void approveOrder(String orderId, Authentication actor) {
 }
 ```
 
-Các kiểu và service trong ví dụ là thành phần nghiệp vụ giả định. Trong môi trường thật cần transaction/concurrency control, xử lý audit và kiểm tra quyền field-level khi có khả năng mass assignment.
+Types and services here are assumed business components. Production code also needs transaction/concurrency control, audit handling, and field-level checks where mass assignment is possible.
 
-### 15.2. Reactive-style service
+### 15.2. Reactive-Style Service
 
 ```java
 Mono<OrderView> readOrder(
@@ -761,24 +761,24 @@ Mono<OrderView> readOrder(
 }
 ```
 
-Nếu `canRead` cần truy vấn dữ liệu Reactive, dùng `Mono<Boolean>` và kết hợp bất đồng bộ phù hợp. Không chuyển một permission check có I/O blocking vào event-loop mà không có thiết kế xử lý blocking rõ ràng.
+If `canRead` performs reactive queries, return `Mono<Boolean>` and compose asynchronously. Never move blocking I/O permission checks onto the event loop without an explicit blocking-execution strategy.
 
-**Bất biến giống nhau:** quyền chức năng ở filter không tự cấp quyền trên ID, tenant, file download hoặc bản export.
+**Same invariant:** functional permissions at the filter never grant access to specific IDs, tenants, file downloads, or exports.
 
-## 16. Thực hành từng bước với MockMvc trên Servlet
+## 16. Step-by-Step Practice with `MockMvc` in Servlet
 
-### 16.1. Bước A — Anonymous GET bị chặn
+### 16.1. Step A — Anonymous `GET` Is Blocked
 
-Với một `MockMvc` đã áp dụng Spring Security filters, request chưa xác thực tới dữ liệu riêng tư phải bị từ chối hoặc redirect login theo entry point.
+With `MockMvc` applying Spring Security filters, unauthenticated requests to private data must be denied or redirected to login per entry point.
 
 ```java
 mvc.perform(get("/api/orders/42"))
    .andExpect(status().is3xxRedirection());
 ```
 
-Đây là kỳ vọng với **cấu hình form login cụ thể**; API dùng HTTP Basic/bearer thường trả `401`, không phải redirect. Chọn assertion theo hợp đồng thực tế.
+This expectation applies to a **specific form-login setup**; HTTP Basic/bearer APIs normally return `401`, not a redirect. Match assertions to your real contract.
 
-### 16.2. Bước B — Người đủ role nhưng khác tenant
+### 16.2. Step B — Right Role, Wrong Tenant
 
 ```java
 mvc.perform(get("/api/orders/42")
@@ -787,9 +787,9 @@ mvc.perform(get("/api/orders/42")
    .andExpect(status().isForbidden());
 ```
 
-Nếu hệ thống trả `404` để tránh lộ sự tồn tại order, dùng assertion phù hợp. Bắt buộc kiểm tra không lộ payload nhạy cảm.
+If your system returns `404` to avoid disclosing order existence, adjust the assertion accordingly. Always verify no sensitive payload leaks.
 
-### 16.3. Bước C — Có quyền duyệt nhưng thiếu CSRF token
+### 16.3. Step C — Approval Permission Present, Missing CSRF Token
 
 ```java
 mvc.perform(post("/api/orders/42/approve")
@@ -802,9 +802,9 @@ assertThat(orderRepository.findById("42").orElseThrow()
     .isEqualTo(OrderState.PENDING);
 ```
 
-Test này chỉ chứng minh CSRF nếu Alice **đủ điều kiện quyền nghiệp vụ**; nếu Alice không được giao duyệt, `403` có thể đến từ authorization. Việc assert database không đổi xác minh không có side effect.
+This test only proves CSRF if Alice **meets all business permissions**; if Alice was unassigned, `403` might come from authorization. Asserting the database remains unchanged verifies no side effects occurred.
 
-### 16.4. Bước D — CSRF đúng nhưng thiếu quyền
+### 16.4. Step D — Valid CSRF, Missing Authority
 
 ```java
 mvc.perform(post("/api/orders/42/approve")
@@ -814,11 +814,11 @@ mvc.perform(post("/api/orders/42/approve")
    .andExpect(status().isForbidden());
 ```
 
-`with(csrf())` thêm token hợp lệ vào request test; không cấp `ORDER_APPROVE` hay quyền trên order.
+`with(csrf())` adds a valid token to the test request; it grants neither `ORDER_APPROVE` nor order permissions.
 
-### 16.5. Bước E — Test happy path
+### 16.5. Step E — Happy-Path Test
 
-Với Alice, token hợp lệ, order 42 ở trạng thái `PENDING`:
+With Alice, valid token, and order 42 in `PENDING`:
 
 ```java
 mvc.perform(post("/api/orders/42/approve")
@@ -832,15 +832,15 @@ assertThat(orderRepository.findById("42").orElseThrow()
     .isEqualTo(OrderState.APPROVED);
 ```
 
-Status thành công cần khớp hợp đồng controller thực tế; nếu handler trả redirect sau POST, dùng assertion 3xx phù hợp.
+Success status assertions must match your actual controller contract; if the handler redirects after POST, assert the matching 3xx status.
 
-**Các helper test không xác minh login/session thật.** `with(user(...))` và `with(csrf())` giả principal/token để kiểm tra chính sách. Cần thêm integration test login/logout thực, session fixation và browser cookie behavior.
+**Test helpers do not verify real login/sessions.** `with(user(...))` and `with(csrf())` mock principals and tokens to test policies. Add integration tests for real login/logout, session fixation, and browser cookie behavior.
 
-## 17. Thực hành tương ứng với WebTestClient trên WebFlux
+## 17. Corresponding Practice with `WebTestClient` in WebFlux
 
-Với WebFlux session/form login, `spring-security-test` cung cấp `mockUser()`, `csrf()` và cơ chế tích hợp với `WebTestClient`.
+For WebFlux sessions/form login, `spring-security-test` supplies `mockUser()`, `csrf()`, and `WebTestClient` integration.
 
-### 17.1. POST thiếu CSRF
+### 17.1. POST Missing CSRF
 
 ```java
 webTestClient.mutateWith(mockUser("alice")
@@ -851,7 +851,7 @@ webTestClient.mutateWith(mockUser("alice")
     .expectStatus().isForbidden();
 ```
 
-### 17.2. POST có CSRF nhưng thiếu quyền
+### 17.2. POST with CSRF, Missing Authority
 
 ```java
 webTestClient.mutateWith(mockUser("carol")
@@ -863,9 +863,9 @@ webTestClient.mutateWith(mockUser("carol")
     .expectStatus().isForbidden();
 ```
 
-### 17.3. Reactive test phải quan sát side effect
+### 17.3. Reactive Tests Must Observe Side Effects
 
-Ví dụ với repository trả `Mono<Order>`:
+Example with a repository returning `Mono<Order>`:
 
 ```java
 StepVerifier.create(orderRepository.findById("42"))
@@ -874,256 +874,256 @@ StepVerifier.create(orderRepository.findById("42"))
     .verifyComplete();
 ```
 
-Nếu test tích hợp với một request hợp lệ, hãy assert response và trạng thái `APPROVED` tương ứng. `exchange()` không có assertion thì chưa phải bằng chứng chức năng thành công.
+For valid-request integration tests, assert both the response and transition to `APPROVED`. Calling `exchange()` without assertions is not proof of success.
 
-### 17.4. Tránh giả định về token trong Reactive
+### 17.4. Avoid Token Assumptions in Reactive
 
-WebFlux dùng `WebSessionServerCsrfTokenRepository` và Reactor context. Dùng repository/helper của Servlet trong Reactive là sai stack. Nếu API chuyển sang JWT bearer-only, có thể sử dụng `mockJwt()` để thử authority nhưng **cần test decoder thật** cho signature, issuer, audience và expiry.
+WebFlux uses `WebSessionServerCsrfTokenRepository` and the Reactor context. Using Servlet repositories/helpers in Reactive targets the wrong stack. If an API uses bearer-only JWTs, `mockJwt()` helps test authorities, yet **you must test the real decoder** for signature, issuer, audience, and expiry.
 
-## 18. Khi nào API có thể không dùng CSRF?
+## 18. When Can an API Go Without CSRF?
 
-Một API **thực sự chỉ chấp nhận** bearer token được client chủ động gửi trong `Authorization` có mô hình CSRF khác web app dựa cookie. Có thể thiết kế miễn CSRF cho một chain **được giới hạn phạm vi**, sau khi chứng minh:
+An API that **genuinely accepts only** bearer tokens explicitly set by clients in `Authorization` has a different CSRF profile than cookie-based web apps. You may exempt CSRF on a **narrowly scoped** chain after proving:
 
-1. Không có đường xác thực cookie, HTTP Basic hoặc credential được browser tự đính kèm trên chain đó.
-2. Browser login/logout/refresh nếu vẫn dùng cookie nằm trong chain có bảo vệ phù hợp.
-3. Request chỉ mang cookie không được xác thực với API bearer-only.
-4. Matcher/order của nhiều security chains không làm browser request đi nhầm vào bearer-only chain.
-5. JWT validation, route/object authorization, TLS và firewall vẫn hoạt động.
+1. No cookie auth, HTTP Basic, or browser auto-sent credentials are accepted on that chain.
+2. Browser login/logout/refresh flows—if cookie-backed—live in a properly protected chain.
+3. Cookie-only requests are never authenticated on the bearer-only API.
+4. Multi-chain matchers/ordering never route browser requests into the bearer-only chain by mistake.
+5. JWT validation, route/object authorization, TLS, and firewall remain active.
 
-`csrf.disable()` không phải “yêu cầu của REST” và không tự trở nên đúng vì dự án dùng JWT.
+`csrf.disable()` is not "a REST requirement" and does not become valid automatically merely because a project uses JWTs.
 
-### 18.1. Những test nên giữ
+### 18.1. Tests Worth Keeping
 
-| Kiến trúc | Test |
+| Architecture | Test |
 | --- | --- |
-| Browser cookie chain | POST thiếu token phải bị từ chối |
-| Bearer-only chain | Request chỉ có cookie không được xem là authenticated |
-| Bearer-only chain | JWT giả/không hợp lệ/hết hạn bị từ chối |
-| Bearer-only chain | JWT đúng scope nhưng khác tenant vẫn không xem được dữ liệu |
-| Multi-chain app | Request khớp đúng chain và fallback từ chối route không định nghĩa |
+| Browser cookie chain | POST missing token must be rejected |
+| Bearer-only chain | Cookie-only requests are not treated as authenticated |
+| Bearer-only chain | Forged/invalid/expired JWTs are rejected |
+| Bearer-only chain | Right-scope JWT from wrong tenant still cannot read data |
+| Multi-chain app | Requests hit the intended chain and fallback denies undefined routes |
 
-## 19. Kiểm thử end-to-end của một hành trình, không chỉ một endpoint
+## 19. End-to-End Testing of a Journey, Not Just One Endpoint
 
-Một test suite hoàn chỉnh nên có các nhóm theo **cấp độ bằng chứng**:
+A complete test suite spans multiple **evidence levels**:
 
-| Cấp độ | Công cụ phù hợp | Điều chứng minh được | Không tự chứng minh |
+| Level | Right Tool | What It Proves | What It Does Not Prove Alone |
 | --- | --- | --- | --- |
-| Chính sách service | Unit test | Ownership, tenant, state transition | Cookie, CSRF filters, TLS |
-| HTTP security chain | MockMvc / WebTestClient | CSRF, authn/authz, headers do app trả | Browser thực thi CORS/CSP/HSTS, CDN |
-| Integration với database | HTTP test + persistence | Side effects, audit, transaction | Edge và browser thật |
-| Browser automation | Trình duyệt thực | CORS, CSP, cookie policy, iframe, navigation | Token validation nội bộ nếu mock |
-| E2E qua gateway | Browser + proxy/CDN giống production | TLS, forwarded headers, caching, redirect | Mọi nhánh nghiệp vụ nếu không tạo fixture |
-| Quan sát vận hành | Audit, metrics, traces an toàn | Bất thường/rủi ro sau deploy | Bằng chứng không có lỗi hoặc không bị tấn công |
+| Service policy | Unit test | Ownership, tenant, state transitions | Cookies, CSRF filters, TLS |
+| HTTP security chain | `MockMvc` / `WebTestClient` | CSRF, authn/authz, app-emitted headers | Browser CORS/CSP/HSTS enforcement, CDN |
+| DB integration | HTTP tests + persistence | Side effects, audits, transactions | Edge and real browsers |
+| Browser automation | Real browser | CORS, CSP, cookie policies, iframes, navigation | Internal token validation if mocked |
+| E2E through gateway | Browser + prod-like proxy/CDN | TLS, forwarded headers, caching, redirects | All business branches without fixtures |
+| Operational telemetry | Audits, metrics, safe traces | Post-deploy anomalies/risks | Proof of zero bugs or zero attacks |
 
-### 19.1. Một kịch bản E2E có thể chạy trên staging
+### 19.1. An E2E Scenario Runnable on Staging
 
-1. Mở `https://shop.example.com` bằng browser profile mới, xác nhận HTML có CSP phù hợp và HTTPS.
-2. Đi tới login, hoàn tất CSRF flow và đăng nhập Alice bằng tài khoản test.
-3. Xác nhận cookie có các thuộc tính phù hợp và session có hiệu lực.
-4. GET order 42; xác nhận response đúng dữ liệu của Alice.
-5. POST approve với CSRF token; xác nhận order chuyển `APPROVED` đúng một lần.
-6. Gửi một POST tương tự thiếu token trong môi trường test; xác nhận không thay đổi state.
-7. Đăng nhập Bob trong profile khác; xác nhận GET/download order 42 bị từ chối.
-8. Từ origin lạ, thử đọc API bằng browser; xác nhận CORS không cấp quyền đọc response.
-9. Đăng xuất Alice; thử request với session cookie cũ; xác nhận không truy cập được.
-10. Kiểm tra headers, redirect, cache và HSTS trên response cuối sau proxy.
+1. Open `https://shop.example.com` in a fresh browser profile; confirm HTML carries valid CSP and HTTPS.
+2. Navigate to login, complete the CSRF flow, and sign in as Alice using a test account.
+3. Confirm the session cookie has expected attributes and active session state.
+4. GET order 42; confirm response matches Alice's data.
+5. POST approve with CSRF token; confirm order moves to `APPROVED` exactly once.
+6. Send a matching POST missing the token in the test environment; confirm state stays unchanged.
+7. Log in as Bob in a separate profile; confirm GET/download of order 42 is denied.
+8. From a disallowed origin, try reading the API in a browser; confirm CORS blocks response reads.
+9. Log Alice out; retry a request with the old session cookie; confirm access fails.
+10. Inspect headers, redirects, caching, and HSTS on final post-proxy responses.
 
-Với request làm thay đổi dữ liệu, chỉ chạy trên tài khoản/đơn hàng test và reset dữ liệu trước/sau. Không dùng giao dịch thật.
+For mutating requests, run strictly against test accounts/orders and reset state before/after. Never use real production transactions.
 
-### 19.2. Hành trình có thể có nhiều request 302, OPTIONS, 401, 403
+### 19.2. A Journey Can Involve Many `302`, `OPTIONS`, `401`, and `403` Responses
 
-Ví dụ khi `POST /login` trả `302`, browser theo `Location` rồi tải trang đích; một `fetch` với custom headers có thể phát `OPTIONS` trước POST; khi session hết hạn, server có thể redirect login hoặc trả `401`.
+For example, when `POST /login` returns `302`, the browser follows `Location` to load the target page; a `fetch` with custom headers may trigger `OPTIONS` before POST; on session expiry, the server may redirect to login or return `401`.
 
-Vì vậy nên kiểm tra **trình tự trạng thái**, không chỉ kỳ vọng mọi request đều `200`. Một `403` do CSRF có thể là kết quả bảo mật **đúng** nếu request thiếu token, nhưng là lỗi tích hợp nếu form hợp lệ không có cơ chế lấy token.
+Verify the **state progression**, rather than expecting every HTTP call to return `200`. A `403` from CSRF can be the **right** security outcome when a request lacks a token, yet an integration bug if a valid form has no way to obtain one.
 
-## 20. Cách ghi bằng chứng từng chặng
+## 20. How to Record Evidence Stage by Stage
 
-Một báo cáo test đáng tin không chỉ có dòng “PASS”.
+A credible test report records more than "PASS."
 
 ```text
 Scenario: Order approval journey
 Environment: staging via HTTPS proxy (browser + Servlet/WebFlux API)
-Build/Version: [ghi phiên bản thực đã chạy]
+Build/Version: [record actual executed build]
 User: alice (tenant A), test order: 42 (PENDING)
 Precondition: Alice assigned to approve order 42
 Step: POST /api/orders/42/approve without CSRF token
 Expected: Reject request; order 42 remains PENDING;
           no successful approval audit event
-Observed: [điền từ execution thật]
+Observed: [fill from actual execution]
 Result: PASS / FAIL / BLOCKED
 Coverage limit: Browser policy and CDN cache tested separately
 ```
 
-Đây là **mẫu ghi chép**, không phải kết quả một test đã chạy. Không điền `PASS` khi chưa thực sự thực thi. Tuyệt đối không đưa session ID, bearer token, mật khẩu hoặc CSRF token thật vào báo cáo.
+This is a **recording template**, not a report of an executed test. Never mark `PASS` without actually executing it. Never include real session IDs, bearer tokens, passwords, or CSRF tokens in reports.
 
-Tốt nhất đặt một mã định danh cho từng bất biến và từng test, ví dụ `S-03 → POST-01 → Evidence-03`, để khi route thay đổi vẫn biết test nào phải cập nhật.
+Best practice is assigning stable IDs linking each invariant to tests—such as `S-03 → POST-01 → Evidence-03`—so route changes clearly show which tests need updating.
 
-## 21. Những điểm hành trình hay đứt khi triển khai
+## 21. Where Journeys Commonly Break in Deployment
 
-| Triệu chứng | Request/điểm chuyển trạng thái | Nguyên nhân có thể | Cách tìm bằng chứng |
+| Symptom | Request / State Transition | Possible Causes | How to Gather Evidence |
 | --- | --- | --- | --- |
-| Login thành công nhưng POST đầu tiên `403` | Sau login → cập nhật | CSRF token cũ, session/token lifecycle | So sánh có/không token, không log giá trị; refresh token đúng |
-| SPA nhận CORS error | OPTIONS/actual request | Allowlist, auth chặn preflight, headers từ edge | DevTools Network; response cuối |
-| Cookie không gửi tới API | GET/POST cross-origin | `credentials`, SameSite, Secure, Domain/Path | Browser cookie diagnostics |
-| GET được nhưng download bị lộ | Metadata → file | Download route thiếu object authorization | Test Bob với file URL phụ |
-| Alice không xem được order | GET sau login | Chain/matcher, authority, session | Phân biệt authentication với quyền dữ liệu |
-| Carol duyệt được order | POST approve | Thiếu route/object/state authorization | Test token đúng nhưng thiếu quyền |
-| HTML bị vỡ sau thêm CSP | Load document/scripts | CSP chặn script/CDN hợp lệ | Violation report, điều chỉnh nguồn có lý do |
-| CSP thêm ở API mà SPA vẫn XSS | HTML vs JSON | Đặt header trên sai origin/response | Xem CSP của document HTML |
-| HSTS thiếu trên production | Browser → TLS proxy | Backend thấy HTTP hoặc header bị edge xóa | Kiểm tra HTTPS response cuối |
-| Redirect loop | Proxy → app | External scheme không tin cậy/không đúng | Trace `Location`, trusted forwarding |
-| URL mã hóa trả `400` | Proxy/parser/firewall | URL nhập nhằng, Strict firewall chặn | So sánh request ở từng hop, không vội nới |
-| Sau logout vẫn xem dữ liệu | Logout → back/GET | Session chưa invalidated hoặc cache phát lại | Replay cookie và test cache/browser |
-| Double-click tạo hai duyệt | POST lặp | Thiếu transaction/idempotency/state guard | Test concurrency và audit count |
-| Một số response mất headers | WAF/edge-generated error | Response không đi qua Spring Security | Kiểm tra 4xx/5xx ở edge |
-| API chỉ bearer vẫn nhận cookie | Chain selection sai | API chain chấp nhận ambient credential | Test chỉ-cookie và matcher/order |
+| Login succeeds, first POST gets `403` | Post-login → mutation | Stale CSRF token, session/token lifecycle | Compare token presence without logging values; fix token refresh |
+| SPA gets CORS error | OPTIONS / actual request | Allowlist, auth blocking preflight, edge headers | DevTools Network; inspect final response |
+| Cookie not sent to API | Cross-origin GET/POST | `credentials`, SameSite, Secure, Domain/Path | Browser cookie diagnostics |
+| GET works, download leaks | Metadata → file | Download route lacks object authorization | Test Bob with secondary file URL |
+| Alice cannot view order | Post-login GET | Chain/matcher, authority, session | Separate authentication from data permissions |
+| Carol can approve order | POST approve | Missing route/object/state authorization | Test valid token with missing authority |
+| HTML breaks after adding CSP | Loading document/scripts | CSP blocks valid scripts/CDNs | Violation reports; refine sources deliberately |
+| CSP added to API, SPA still suffers XSS | HTML vs. JSON | Header placed on wrong origin/response | Inspect CSP on the HTML document |
+| HSTS missing in production | Browser → TLS proxy | Backend sees HTTP or edge strips header | Inspect final HTTPS response |
+| Redirect loop | Proxy → app | Untrusted/wrong external scheme | Trace `Location`, trusted forwarding |
+| Encoded URL returns `400` | Proxy/parser/firewall | Ambiguous URL blocked by strict firewall | Compare request at each hop; avoid blind relaxation |
+| Data still visible after logout | Logout → back/GET | Uninvalidated session or cached replay | Replay cookie and test cache/browser |
+| Double-click approves twice | Duplicate POST | Missing transaction/idempotency/state guard | Test concurrency and audit counts |
+| Some responses lack headers | WAF/edge-generated error | Response bypassed Spring Security | Inspect 4xx/5xx at edge |
+| Bearer-only API accepts cookies | Wrong chain selection | API chain accepts ambient credentials | Cookie-only test and matcher/order audit |
 
-### Quy trình chẩn đoán bốn câu hỏi
+### Four-Question Diagnostic Workflow
 
-1. **Request nào?** Method, URL, origin, cookie/token có/không, path sau proxy.
-2. **Nó đang ở bước nào của hành trình?** Trước login, sau login, POST unsafe, session timeout hay logout?
-3. **Lớp nào quyết định kết quả?** Parser/firewall, CSRF, authentication, route/object authorization, browser policy hay CDN cache?
-4. **Bằng chứng nào sẽ phân biệt các giả thuyết?** Một negative test cô lập lỗi, một positive test tương ứng và quan sát dữ liệu trước/sau.
+1. **Which request?** Method, URL, origin, cookie/token presence, post-proxy path.
+2. **Which step of the journey?** Pre-login, post-login, unsafe POST, session timeout, or logout?
+3. **Which layer decided the outcome?** Parser/firewall, CSRF, authentication, route/object authorization, browser policy, or CDN cache?
+4. **Which evidence separates the hypotheses?** One negative test isolating the cause, one matching positive test, and before/after data checks.
 
-Không chọn giải pháp “tắt CSRF”, “CORS allow all” hay “nới firewall mọi thứ” chỉ vì một HTTP status không mong muốn.
+Never resort to "disable CSRF," "CORS allow all," or "disable firewall rules" simply because of an unexpected HTTP status.
 
-## 22. Bài tập thực hành theo ngày học hoặc theo phiên
+## 22. Practice Plan by Study Day or Session
 
-Lộ trình có thể thực hiện theo **7 phiên học**; thời lượng thực tế tùy kinh nghiệm và bộ công cụ sẵn có, không phải cam kết mỗi phiên cần một khoảng cố định.
+This roadmap can be structured into **7 study sessions**; actual duration varies with experience and tooling, rather than enforcing a fixed time per session.
 
-### Phiên 1 — Một GET và quyền theo tài nguyên
+### Session 1 — One `GET` and Resource Permissions
 
-Thực hiện route GET order 42, chỉ cho `ORDER_READ` và tenant phù hợp. Tạo fixture Alice/Bob. Đầu ra: test anonymous, authorized và cross-tenant. Không triển khai CSRF trước khi hiểu quyền trên tài nguyên.
+Implement `GET` order 42 restricted to `ORDER_READ` and the matching tenant. Create Alice/Bob fixtures. Output: anonymous, authorized, and cross-tenant tests. Do not configure CSRF before understanding resource permissions.
 
-### Phiên 2 — Một POST thay đổi trạng thái
+### Session 2 — One State-Changing `POST`
 
-Thêm `approve`, giữ CSRF với cookie/session. Viết test thiếu token, token đúng nhưng thiếu quyền, token đúng nhưng order không `PENDING`. Đầu ra: kiểm tra **database không đổi** cho mọi request bị từ chối.
+Add `approve`, keeping CSRF for cookies/sessions. Write tests for missing token, valid token without permission, and valid token on non-`PENDING` orders. Output: verify **database unchanged** across every rejected request.
 
-### Phiên 3 — Response và tài nguyên phụ
+### Session 3 — Responses and Secondary Resources
 
-Bổ sung CSP/frame policy trên HTML, MIME/cache policy cho file download. Kiểm tra dữ liệu ghi chú không chạy script. Đầu ra: test browser script bị chặn và download không vượt quyền.
+Add CSP/frame policy on HTML, and MIME/cache policies on downloads. Verify untrusted notes do not execute scripts. Output: browser test showing scripts blocked and downloads respecting authorization.
 
-### Phiên 4 — Hai origin và một preflight
+### Session 4 — Two Origins and One Preflight
 
-Đưa frontend sang origin khác. Cấu hình CORS allowlist và credentials; viết browser test origin hợp lệ/lạ. Đầu ra: giải thích được vì sao preflight không có cookie và CORS không thay CSRF.
+Move the frontend to a separate origin. Configure CORS allowlists and credentials; write browser tests for allowed/disallowed origins. Output: explain why preflight omits cookies and CORS never replaces CSRF.
 
-### Phiên 5 — Phiên đăng nhập có vòng đời
+### Session 5 — Stateful Login Session Lifecycle
 
-Thực hiện login → GET → POST → logout; quan sát cookie và CSRF token ở từng điểm. Đầu ra: kiểm thử login thật, session rotation nếu áp dụng, POST logout và replay cookie cũ.
+Execute login → GET → POST → logout; inspect cookies and CSRF tokens at each step. Output: tests covering real login, session rotation where applicable, POST logout, and old-cookie replay.
 
-### Phiên 6 — Reverse proxy và HTTPS
+### Session 6 — Reverse Proxy and HTTPS
 
-Đặt ứng dụng sau TLS proxy của môi trường test. Kiểm tra forwarded headers đáng tin, redirect, HSTS, path rewriting và headers sau edge. Đầu ra: HTTP trace và test URL bất thường không bypass.
+Place the app behind a test-environment TLS proxy. Verify trusted forwarding headers, redirects, HSTS, path rewriting, and post-edge headers. Output: HTTP traces and tests proving unusual URLs do not bypass rules.
 
-### Phiên 7 — Người dùng hoàn chỉnh và nhánh lỗi
+### Session 7 — Full User Journey and Failure Branches
 
-Chạy một E2E scenario có Alice, Bob, origin lạ, tab cũ, session timeout, request lặp và CDN cache. Đầu ra: báo cáo chứng cứ theo bất biến và các regression tests.
+Run an E2E scenario covering Alice, Bob, an untrusted origin, a stale tab, session timeout, duplicate requests, and CDN caching. Output: invariant-linked evidence report and regression tests.
 
-### Tiêu chí hoàn thành cuối khóa
+### Course Completion Criteria
 
-- Người hợp lệ hoàn thành hành trình duyệt đơn.
-- Người không hợp lệ bị từ chối **đúng lớp** mà không lộ/đổi dữ liệu.
-- SPA và browser thực thi CORS/CSP/cookie policy đúng.
-- HTTPS/HSTS/redirect/proxy không làm thay đổi security invariants.
-- Logout thực sự vô hiệu hóa phiên, không chỉ thay giao diện.
-- Cấu hình của Servlet và WebFlux dùng đúng class/filter/test tool tương ứng.
+- Authorized users complete the order-approval journey.
+- Unauthorized actors are rejected at the **right layer** without leaking or altering data.
+- SPA and browser enforce CORS/CSP/cookie policies properly.
+- HTTPS/HSTS/redirects/proxies never weaken security invariants.
+- Logout genuinely invalidates sessions rather than merely switching UI screens.
+- Servlet and WebFlux configurations use the right stack-specific classes, filters, and test tools.
 
-## 23. Bài tập mở rộng: thay đổi một giả định để xem chính sách đổi ra sao
+## 23. Extension Exercise: Change One Assumption to See How Policies Shift
 
-### Biến thể A: API chuyển sang bearer-only
+### Variant A: API Switches to Bearer-Only
 
-Ứng dụng mobile gọi API bằng `Authorization: Bearer ...`, không dùng cookie và không có cơ chế authentication ambient cho API. Hỏi:
+A mobile app calls the API with `Authorization: Bearer ...`, using no cookies and no ambient auth mechanisms for the API. Questions:
 
-- CSRF có thể được miễn ở phạm vi nào sau khi xác minh threat model?
-- JWT validator kiểm tra signature/issuer/audience/expiry ở đâu?
-- Browser CORS có còn cần nếu client không phải browser không?
-- Object authorization và HTTP firewall có cần giữ không?
-- Logout/token revocation thay thế session invalidation ra sao?
+- In what scope can CSRF be exempted after verifying the threat model?
+- Where does the JWT validator check signature/issuer/audience/expiry?
+- Is browser CORS still needed if clients are non-browser?
+- Must object authorization and the HTTP firewall remain active?
+- How do logout/token revocation replace session invalidation?
 
-### Biến thể B: SPA và API cùng origin qua BFF
+### Variant B: SPA and API Share One Origin via BFF
 
-Một reverse proxy cùng origin định tuyến `/api/**` tới backend, browser chỉ nhìn một origin. Hỏi:
+A same-origin reverse proxy routes `/api/**` to the backend so the browser sees only one origin. Questions:
 
-- CORS có còn cần không?
-- Session cookie/CSRF có thay đổi bản chất không?
-- CSP đặt ở HTML do lớp nào phát?
-- Proxy path rewrite có ảnh hưởng firewall/matcher không?
+- Is CORS still required?
+- Does the nature of session cookies/CSRF change?
+- Which layer serves the HTML carrying CSP?
+- Does proxy path rewriting affect the firewall/matchers?
 
-### Biến thể C: Người dùng mở nhiều tab và hết phiên giữa chừng
+### Variant C: User Opens Multiple Tabs and Session Expires Mid-Flow
 
-Alice mở form duyệt, tạm ngưng rồi login lại ở tab khác. Hỏi:
+Alice opens the approval form, pauses, and logs in again on another tab. Questions:
 
-- Token CSRF trong tab cũ còn hợp lệ không?
-- Form cần hành vi refresh token hoặc hiển thị thông báo nào?
-- Submit có được thực hiện hai lần sau khi reconnect không?
-- Test nào chứng minh không có side effect khi token không hợp lệ?
+- Is the CSRF token in the old tab still valid?
+- Should the form refresh the token or display a prompt?
+- Could submitting after reconnect execute twice?
+- Which test proves invalid tokens cause no side effects?
 
-### Biến thể D: CDN cache HTML riêng tư
+### Variant D: CDN Caches Private HTML
 
-Trang `/review` được CDN cache nhưng chứa tên và dữ liệu của Alice. Hỏi:
+The `/review` page is cached by the CDN yet renders Alice's name and data. Questions:
 
-- Vì sao backend kiểm tra auth đúng ở lần đầu vẫn chưa đủ?
-- Cache policy và cache key cần đổi thế nào?
-- Bằng chứng A/B user nên được thu thập tại hop nào?
+- Why is correct backend auth on the first request insufficient?
+- How must cache policies and cache keys change?
+- At which hop should A/B user evidence be collected?
 
-## 24. Checklist tự đánh giá trước khi kết thúc hành trình
+## 24. Self-Assessment Checklist Before Completing the Journey
 
-- [ ] Tôi có thể mô tả một request với method, origin, credential, URL, tài nguyên và hành động cụ thể.
-- [ ] Tôi biết một GET có thể bị firewall/authentication/authorization từ chối ở đâu.
-- [ ] Tôi phân biệt `authenticated()`, authority và quyền trên owner/tenant/object.
-- [ ] Tôi biết vì sao browser cookie/session cần CSRF trên request thay đổi trạng thái.
-- [ ] Tôi có test POST thiếu token **và** test token đúng nhưng thiếu quyền.
-- [ ] Tôi có test request bị từ chối **không làm thay đổi database/audit**.
-- [ ] Tôi biết CORS là browser policy và không dùng nó thay authn/authz/CSRF.
-- [ ] Tôi phân biệt same-origin với same-site và giải thích `credentials: "include"`.
-- [ ] Tôi có thể tìm CSP trên HTML document đúng host, không nhầm JSON API.
-- [ ] Tôi kiểm tra cache, file download và iframe như các đường dữ liệu riêng.
-- [ ] Tôi biết HTTPS, redirect và HSTS khác nhau và kiểm tra được qua TLS proxy.
-- [ ] Tôi biết chỉ tin forwarded headers từ proxy đáng tin cậy.
-- [ ] Tôi biết HTTP firewall không thay object authorization và không nới path bừa bãi.
-- [ ] Tôi xác minh session ID/cookie lifecycle, logout và trường hợp session hết hạn.
-- [ ] Tôi sử dụng đúng `HttpSecurity`/`SecurityFilterChain` cho Servlet.
-- [ ] Tôi sử dụng đúng `ServerHttpSecurity`/`SecurityWebFilterChain` cho WebFlux.
-- [ ] Tôi có kiểm thử bằng `MockMvc` hoặc `WebTestClient` phù hợp và thêm browser/E2E khi cần.
-- [ ] Tôi có ít nhất một E2E scenario gồm login, đọc, sửa, từ chối, logout và replay session cũ.
-- [ ] Tôi không đưa mật khẩu, session ID, bearer token hoặc CSRF token thật vào log/bằng chứng.
-- [ ] Tôi phân biệt **cấu hình đã khai báo** với **hành vi đã được kiểm chứng trên hệ thống chạy thực**.
+- [ ] I can describe a request by method, origin, credentials, URL, resource, and concrete action.
+- [ ] I know where a `GET` can be rejected across firewall, authentication, and authorization.
+- [ ] I distinguish `authenticated()`, authorities, and owner/tenant/object permissions.
+- [ ] I know why browser cookies/sessions require CSRF on state-changing requests.
+- [ ] I have tests for POST missing a token **and** valid token without permission.
+- [ ] I have tests proving rejected requests **leave database/audits unchanged**.
+- [ ] I recognize CORS as a browser policy and never substitute it for authn/authz/CSRF.
+- [ ] I distinguish same-origin from same-site and can explain `credentials: "include"`.
+- [ ] I can inspect CSP on the right host's HTML document without confusing it with JSON APIs.
+- [ ] I check caching, file downloads, and iframes as distinct data paths.
+- [ ] I distinguish HTTPS, redirects, and HSTS and test them behind a TLS proxy.
+- [ ] I know to trust forwarded headers only from trusted proxies.
+- [ ] I know HTTP firewalls never replace object authorization and must not be loosened carelessly.
+- [ ] I verify session ID/cookie lifecycles, logout, and session expiration.
+- [ ] I use the right `HttpSecurity`/`SecurityFilterChain` for Servlet.
+- [ ] I use the right `ServerHttpSecurity`/`SecurityWebFilterChain` for WebFlux.
+- [ ] I test with `MockMvc` or `WebTestClient` appropriately and add browser/E2E tests when needed.
+- [ ] I have at least one E2E scenario covering login, read, mutate, denials, logout, and old-session replay.
+- [ ] I never record real passwords, session IDs, bearer tokens, or CSRF tokens in logs/evidence.
+- [ ] I distinguish **declared configuration** from **verified runtime behavior**.
 
-## 25. Câu hỏi tự kiểm tra
+## 25. Self-Check Questions
 
-**1. Vì sao một GET test thành công không đủ chứng minh người dùng an toàn?**  
-Vì còn login/session lifecycle, request unsafe, CSRF, quyền đối tượng, browser policies, download, proxy và cache. Một GET chỉ kiểm tra một lát cắt.
+**1. Why isn't a passing `GET` test enough to prove user security?**  
+Because login/session lifecycles, unsafe requests, CSRF, object permissions, browser policies, downloads, proxies, and caching remain untested. One `GET` checks only a single slice.
 
-**2. Vì sao `403` ở POST chưa chứng minh CSRF hoạt động?**  
-Vì thiếu quyền cũng có thể tạo 403. Hãy dùng fixture người đủ quyền, chỉ bỏ token và assert database không đổi.
+**2. Why doesn't a `403` on POST prove CSRF is working?**  
+Because missing authorization can also produce `403`. Use an authorized-user fixture, omit only the token, and assert the database stays unchanged.
 
-**3. Khi nào có preflight OPTIONS?**  
-Khi browser thực hiện một số cross-origin request không thỏa điều kiện simple request, chẳng hạn custom header hoặc method cần preflight. Preflight thường không chứa cookie phiên.
+**3. When does an `OPTIONS` preflight occur?**  
+When a browser performs certain cross-origin requests that fail simple-request criteria, such as custom headers or preflighted methods. Preflights usually omit session cookies.
 
-**4. CSP nên đặt ở HTML hay JSON API?**  
-CSP điều khiển HTML document mà browser render. Nếu SPA HTML từ host frontend khác API JSON, cần CSP trên HTML đúng host.
+**4. Should CSP sit on HTML or on the JSON API?**  
+CSP governs the HTML document rendered by the browser. If SPA HTML sits on a frontend host separate from the JSON API, CSP must be on the HTML from the right host.
 
-**5. HSTS có thay được redirect hoặc TLS không?**  
-Không. HSTS là policy browser ghi nhớ từ HTTPS hợp lệ; TLS/chứng chỉ và redirect cần triển khai riêng.
+**5. Can HSTS replace redirects or TLS?**  
+No. HSTS is a browser policy remembered from valid HTTPS; TLS/certificates and redirects must still be deployed independently.
 
-**6. Spring Security có tự hiểu order 42 thuộc Alice không?**  
-Không. Route auth chỉ kiểm tra chức năng; quyền đối tượng/tenant do policy nghiệp vụ xác định.
+**6. Does Spring Security automatically know order 42 belongs to Alice?**  
+No. Route auth checks functional permissions; object/tenant ownership is enforced by business policy.
 
-**7. Vì sao logout phải thử lại session cookie cũ?**  
-Để chứng minh session thực sự vô hiệu ở server, thay vì chỉ xác nhận frontend đã chuyển trang.
+**7. Why must logout tests replay the old session cookie?**  
+To prove the session was genuinely invalidated on the server rather than merely verifying a UI redirect.
 
-**8. Một API WebFlux có thể dùng `StrictHttpFirewall` của Servlet không?**  
-Không. WebFlux dùng `ServerWebExchangeFirewall`/`StrictServerWebExchangeFirewall` tương ứng.
+**8. Can a WebFlux API use Servlet's `StrictHttpFirewall`?**  
+No. WebFlux uses `ServerWebExchangeFirewall`/`StrictServerWebExchangeFirewall`.
 
-**9. Khi không thấy cookie trên cross-origin fetch, chỉ sửa CORS có đủ không?**  
-Không. Cần xem `credentials`, SameSite, Secure, Domain/Path, browser third-party-cookie policy và TLS.
+**9. When cookies fail to attach on a cross-origin fetch, is fixing CORS enough?**  
+No. Check `credentials`, `SameSite`, `Secure`, `Domain`/`Path`, browser third-party cookie policies, and TLS.
 
-**10. Test hoàn chỉnh quan trọng nhất là gì?**  
-Một hành trình có cả người hợp lệ hoàn thành mục tiêu và nhiều nhánh bị từ chối **không tạo side effect**; thêm browser/edge evidence ở nơi framework unit tests không bao phủ.
+**10. What is the single most important end-to-end test?**  
+A full journey where valid users complete their goal while multiple negative branches fail **without side effects**—backed by browser/edge evidence wherever framework unit tests stop short.
 
-## 26. Tài liệu tham khảo chính thức
+## 26. Official Reference Documentation
 
-Những tài liệu dưới đây giúp tra cứu API theo **phiên bản Spring Security/Spring Boot đang dùng**. Các đoạn mã là ví dụ học tập, cần imports, cấu hình user store, frontend, service và test fixtures thực tế.
+Consult these docs to verify APIs for **your active Spring Security/Spring Boot version**. Snippets are educational examples requiring imports, user stores, frontend wiring, services, and real test fixtures.
 
 - [Spring Security — Servlet architecture](https://docs.spring.io/spring-security/reference/servlet/architecture.html)
 - [Spring Security — Reactive architecture](https://docs.spring.io/spring-security/reference/reactive/architecture.html)
@@ -1146,5 +1146,4 @@ Những tài liệu dưới đây giúp tra cứu API theo **phiên bản Spring
 - [MDN — Strict-Transport-Security](https://developer.mozilla.org/en-US/docs/Web/HTTP/Headers/Strict-Transport-Security)
 - [OWASP — Application Security Verification Standard](https://owasp.org/www-project-application-security-verification-standard/)
 
-**Thông điệp cuối:** Spring Security Protection không phải tập các cấu hình rời rạc. Khi hiểu một request, ghép thành một chuỗi có cookie/session, đặt chuỗi đó vào trình duyệt thật và đi qua proxy, ta mới kiểm tra được **người dùng hoàn thành mục tiêu hợp lệ mà mọi đường đi trái quyền, giả mạo hoặc thiếu bảo vệ đều bị từ chối ở ranh giới phù hợp**. Đó là lộ trình từ một yêu cầu HTTP đến một hành trình người dùng an toàn và có bằng chứng kiểm thử.
-
+**Closing message:** Spring Security Protection is not a pile of isolated settings. Only when you understand one request, connect it into a cookie/session sequence, run that sequence in a real browser, and route it through a proxy can you verify that **legitimate users achieve their goal while every unauthorized, forged, or unprotected path is stopped at the proper boundary**. That is the journey from a single HTTP request to a secure, evidence-backed user experience.

@@ -1,50 +1,50 @@
-# Đổi định danh và giữ nhất quán dữ liệu, chỉ mục liên quan
+# Rotating Session Identifiers While Keeping Related Data and Indexes Consistent
 
-Custom SessionRepository có thể lưu session theo một định danh do client gửi lên, đồng thời duy trì các cấu trúc phụ để tìm phiên theo principal, thời hạn hoặc thuộc tính nghiệp vụ. Khi session ID thay đổi, ví dụ sau đăng nhập để chống session fixation, repository phải giữ nhất quán toàn bộ dữ liệu liên quan. Nếu chỉ đổi ID ở object hoặc cookie mà không cập nhật bản ghi và index, hệ thống có thể tạo phiên mồ côi, giữ tham chiếu đến ID cũ hoặc làm mất khả năng tìm phiên theo người dùng.
+A custom `SessionRepository` may store sessions under an identifier sent by the client while maintaining auxiliary structures to look up sessions by principal, expiration time, or business attributes. When the session ID changes—such as after login to prevent session fixation—the repository must keep all related data consistent. Changing only the object ID or cookie without updating records and indexes can leave orphaned sessions, retain references to the old ID, or break session lookup by user.
 
-Spring Session cung cấp API chung để tạo, đọc, lưu và xóa session. Repository tùy chỉnh chịu trách nhiệm ánh xạ các thao tác đó vào store cụ thể và bảo toàn hợp đồng khi ID thay đổi. Bài học này trình bày cách thiết kế định danh, khóa nội bộ và secondary index; cách triển khai rotation; cách phối hợp thao tác nguyên tử với transaction; và cách kiểm thử nhiều node cùng cập nhật một phiên.
+Spring Session provides a shared API to create, read, save, and delete sessions. The custom repository is responsible for mapping those operations onto the target store and preserving the contract when IDs change. This lesson covers designing identifiers, internal keys, and secondary indexes; implementing rotation; coordinating atomic operations with transactions; and testing multiple nodes updating the same session concurrently.
 
-## 1. Phân biệt ba loại định danh
+## 1. Distinguishing Three Types of Identifiers
 
-Một repository có thể có nhiều loại khóa. Không nên coi tất cả đều là session ID:
+A repository may use multiple kinds of keys. Do not treat them all as the session ID:
 
-| Loại | Mục đích | Có thể thay đổi khi rotation? |
+| Type | Purpose | Changes on Rotation? |
 |---|---|---|
-| Session ID công khai | Giá trị client gửi qua cookie/header để khôi phục phiên | Có |
-| Khóa bản ghi nội bộ | Khóa chính của row/document dùng để lưu session | Không nhất thiết |
-| Khóa chỉ mục phụ | Liên kết session với principal, expiry bucket hoặc thuộc tính tra cứu | Tùy cách thiết kế index |
+| Public session ID | Value sent by the client via cookie/header to resume the session | Yes |
+| Internal record key | Primary key of the row/document used to store the session | Not necessarily |
+| Secondary index key | Links the session to a principal, expiry bucket, or lookup attribute | Depends on index design |
 
-Ví dụ với JDBC, bảng session tiêu chuẩn có PRIMARY_ID làm khóa chính nội bộ và SESSION_ID có unique index. Hai cột có vai trò khác nhau. Khi session ID thay đổi, có thể cập nhật SESSION_ID trong khi giữ nguyên PRIMARY_ID, các attribute row vẫn liên kết bằng khóa nội bộ. Với Redis, repository thường dùng session ID trong key; nếu index cũng chứa session ID, cần thay mọi tham chiếu phụ cùng lúc.
+For example, in JDBC, the standard session table has `PRIMARY_ID` as the internal primary key and `SESSION_ID` with a unique index. The two columns serve different roles. When the session ID changes, `SESSION_ID` can be updated while `PRIMARY_ID` stays the same, and attribute rows remain linked by the internal key. In Redis, repositories typically use the session ID in keys; if indexes also contain the session ID, every auxiliary reference must be updated together.
 
-Một thiết kế custom repository nên quyết định sớm:
+A custom repository design should decide early:
 
-- Session ID có phải khóa chính của dữ liệu lưu trữ hay chỉ là khóa tra cứu?
-- Các index phụ lưu session ID hay lưu khóa nội bộ ổn định?
-- ID mới có thể va chạm với phiên đang tồn tại không?
-- Có hỗ trợ truy vấn theo principal hoặc thuộc tính khác không?
-- Một lần lưu session có thể ghi bao nhiêu store hoặc partition?
+- Is the session ID the primary key of stored data or only a lookup key?
+- Do secondary indexes store the session ID or a stable internal key?
+- Can a new ID collide with an existing session?
+- Are lookups by principal or other attributes supported?
+- How many stores or partitions can a single session save write to?
 
-Nếu có thể, giữ một khóa nội bộ ổn định và coi session ID là bí danh có thể xoay vòng. Khi đó rotation không buộc phải đổi mọi quan hệ nội bộ. Tuy nhiên, các API trả kết quả theo session ID vẫn phải trả ID hiện hành, không trả bí danh cũ.
+When possible, keep a stable internal key and treat the session ID as a rotatable alias. Then rotation does not force updating every internal relationship. However, APIs returning results keyed by session ID must still return the current ID, never the old alias.
 
-## 2. Hợp đồng SessionRepository và Session
+## 2. SessionRepository and Session Contracts
 
-API cơ bản của Spring Session là SessionRepository<S extends Session>. Các thao tác chính gồm:
+Spring Session's foundational API is `SessionRepository<S extends Session>`. The primary operations are:
 
-- createSession(): tạo một session có thể được repository đó lưu.
-- findById(id): đọc session theo ID; trả null nếu không tìm thấy hoặc session đã hết hạn theo hợp đồng implementation.
-- save(session): lưu session được tạo hoặc đọc từ cùng repository.
-- deleteById(id): xóa session theo ID; nếu không tồn tại thì không làm gì.
+- `createSession()`: creates a session that can be persisted by that repository.
+- `findById(id)`: reads a session by ID; returns `null` if not found or expired per the implementation's contract.
+- `save(session)`: saves a session created or loaded from the same repository.
+- `deleteById(id)`: deletes a session by ID; does nothing if it does not exist.
 
-Session cung cấp getId() và changeSessionId(). Sau khi gọi changeSessionId(), getId() trả về ID mới. Thao tác này thay đổi định danh trên đối tượng Session; custom repository vẫn phải bảo đảm lần persist tiếp theo cập nhật đúng khóa lưu trữ và mọi index mà nó quản lý.
+`Session` provides `getId()` and `changeSessionId()`. After calling `changeSessionId()`, `getId()` returns the new ID. This operation changes the identifier on the `Session` object; the custom repository must still ensure the next persist updates the storage key and all indexes it manages.
 
-Không nên tạo một MapSession tùy ý rồi đưa vào repository nếu implementation cần theo dõi dirty attributes, original ID, version hoặc trạng thái xóa. createSession() và findById() nên trả về loại Session mà repository biết cách persist.
+Do not construct an arbitrary `MapSession` and pass it into a repository if the implementation needs to track dirty attributes, original ID, version, or deletion state. `createSession()` and `findById()` should return the `Session` type the repository knows how to persist.
 
-Ví dụ sử dụng API ở mức ứng dụng:
+Application-level API usage example:
 
 ~~~java
 Session session = repository.findById(currentId);
 if (session == null) {
-    throw new IllegalStateException("Session không còn hợp lệ");
+    throw new IllegalStateException("Session is no longer valid");
 }
 
 String oldId = session.getId();
@@ -53,33 +53,33 @@ String newId = session.changeSessionId();
 repository.save(session);
 ~~~
 
-Ví dụ chỉ minh họa chuỗi thao tác. Trong ứng dụng web, nên để Servlet container, Spring Session filter và Spring Security thực hiện session ID rotation qua cơ chế chuẩn. Không tự cập nhật cookie hoặc gọi repository trực tiếp trong controller chỉ để thay thế session fixation protection.
+This example only illustrates the sequence of calls. In web applications, let the Servlet container, Spring Session filter, and Spring Security handle session ID rotation via standard mechanisms. Do not manually update cookies or call the repository directly in controllers merely to replace session fixation protection.
 
-## 3. Các index cần giữ nhất quán
+## 3. Indexes That Must Stay Consistent
 
-Một repository có thể chỉ cần tra cứu theo session ID. Nếu cần tìm theo các tiêu chí khác, nó có thể triển khai FindByIndexNameSessionRepository hoặc một API tra cứu riêng.
+A repository might only need lookup by session ID. If lookup by other criteria is needed, it can implement `FindByIndexNameSessionRepository` or a dedicated lookup API.
 
-Các index thường gặp:
+Common indexes:
 
-| Index | Dữ liệu được lập chỉ mục | Mục đích |
+| Index | Indexed Data | Purpose |
 |---|---|---|
-| Session ID unique index | Session ID hiện hành | Tìm đúng một session |
-| Principal index | Tên principal đã chuẩn hóa | Tìm các phiên của một người dùng |
-| Expiration index | Thời điểm hoặc bucket hết hạn | Cleanup session quá hạn |
-| Tenant/application index | Tenant hoặc ứng dụng sở hữu phiên | Phân vùng tra cứu nếu nghiệp vụ cần |
-| Custom attribute index | Giá trị thuộc tính đã được duyệt | Tra cứu chức năng chuyên biệt |
+| Session ID unique index | Current session ID | Look up an exact session |
+| Principal index | Normalized principal name | Find a user's sessions |
+| Expiration index | Expiration timestamp or bucket | Clean up overdue sessions |
+| Tenant/application index | Tenant or app owning the session | Partition lookups if business rules require |
+| Custom attribute index | Approved attribute value | Specialized feature lookups |
 
-FindByIndexNameSessionRepository mở rộng SessionRepository để tìm một Map có khóa là session ID và giá trị là Session theo index name/index value. Với principal, tên index chuẩn là PRINCIPAL_NAME_INDEX_NAME. Spring Session không biết mọi cơ chế xác thực tùy chỉnh của ứng dụng, nên ứng dụng phải bảo đảm principal name được đưa vào session/index; một số repository tích hợp có thể tự suy ra tên người dùng từ Spring Security context.
+`FindByIndexNameSessionRepository` extends `SessionRepository` to find a `Map` keyed by session ID with `Session` values for a given index name/value. For principals, the standard index name is `PRINCIPAL_NAME_INDEX_NAME`. Spring Session does not know every custom authentication mechanism an application may use, so the application must ensure the principal name is placed in the session/index; some built-in repositories automatically derive the username from the Spring Security context.
 
-Không phải custom repository nào cũng bắt buộc phải triển khai index. Chỉ cung cấp FindByIndexNameSessionRepository khi implementation có thể duy trì kết quả tra cứu đúng. Một index không đầy đủ hoặc stale nguy hiểm hơn việc không công bố API index.
+Not every custom repository is required to implement indexing. Only expose `FindByIndexNameSessionRepository` when the implementation can maintain accurate lookup results. An incomplete or stale index is more dangerous than not exposing an index API at all.
 
-## 4. Chọn cách lưu secondary index
+## 4. Choosing How to Store Secondary Indexes
 
-Có hai chiến lược thường dùng.
+There are two common strategies.
 
-### 4.1. Index trỏ đến session ID
+### 4.1. Index Pointing to the Session ID
 
-Ví dụ:
+Example:
 
 ~~~text
 principal:alice -> { sid-A, sid-B }
@@ -87,11 +87,11 @@ expiry:2026-11-26 -> { sid-A, sid-C }
 session:sid-A -> session data
 ~~~
 
-Ưu điểm là truy vấn trực tiếp và dễ triển khai. Nhược điểm là khi đổi sid-A thành sid-Z, repository phải thay sid-A bằng sid-Z trong mọi index liên quan. Nếu bỏ sót một index, tra cứu có thể trả ID cũ.
+The advantage is direct querying and simple implementation. The drawback is that when rotating `sid-A` to `sid-Z`, the repository must replace `sid-A` with `sid-Z` across every related index. Missing even one index can cause lookups to return the old ID.
 
-### 4.2. Index trỏ đến khóa nội bộ ổn định
+### 4.2. Index Pointing to a Stable Internal Key
 
-Ví dụ:
+Example:
 
 ~~~text
 principal:alice -> { record-17, record-22 }
@@ -99,45 +99,45 @@ expiry:2026-11-26 -> { record-17, record-31 }
 record:17 -> { currentSessionId: sid-Z, session data }
 ~~~
 
-Khi rotation, repository chỉ cập nhật currentSessionId trong bản ghi record-17; index principal và expiry vẫn trỏ đến cùng khóa nội bộ. Khi API cần trả session ID, repository đọc bản ghi và lấy ID hiện hành.
+On rotation, the repository only updates `currentSessionId` inside `record-17`; principal and expiry indexes still point to the same internal key. When an API needs to return session IDs, the repository reads the record and retrieves the current ID.
 
-Chiến lược này giảm số index phải thay đổi khi ID công khai được xoay. Đổi lại, mỗi lần tra cứu qua index có thể cần bước ánh xạ từ khóa nội bộ sang session ID và session data. Cần cân nhắc chi phí join/lookup, khả năng phân vùng và cách cleanup.
+This strategy reduces the number of indexes that must change when public IDs rotate. In return, each index lookup may require mapping from the internal key to the session ID and session data. Weigh join/lookup costs, partitioning support, and cleanup behavior.
 
-Không có một chiến lược tối ưu cho mọi store. Điều quan trọng là xác định rõ index chứa loại khóa nào và giữ hợp đồng đó nhất quán trong create, save, rotate, delete và expiration.
+No single strategy fits every store. What matters is specifying clearly which type of key the index stores and keeping that contract consistent across create, save, rotate, delete, and expiration.
 
-## 5. Rotation phải là một thay đổi nhất quán
+## 5. Rotation Must Be a Consistent Change
 
-Khi ID thay đổi từ oldId sang newId, repository cần bảo đảm:
+When the ID changes from `oldId` to `newId`, the repository must guarantee:
 
-1. ID mới không trùng với một session khác.
-2. Dữ liệu session hiện tại được giữ nguyên, trừ các thay đổi hợp lệ của request.
-3. Bản ghi chính có thể được tra cứu bằng ID mới.
-4. ID cũ không còn tìm được session đã xác thực.
-5. Principal index và các index phụ vẫn trỏ đến phiên hiện hành.
-6. Expiration metadata và lịch cleanup vẫn gắn đúng session.
-7. Attribute data không bị nhân đôi hoặc mất.
-8. Cookie/header trả cho client chứa ID mới.
+1. The new ID does not collide with another session.
+2. Current session data is preserved, aside from valid request changes.
+3. The primary record can be looked up by the new ID.
+4. The old ID can no longer locate the authenticated session.
+5. The principal index and auxiliary indexes still point to the active session.
+6. Expiration metadata and cleanup schedules remain attached to the right session.
+7. Attribute data is neither duplicated nor lost.
+8. The cookie/header returned to the client carries the new ID.
 
 ~~~mermaid
 flowchart TD
-    A[Đọc session bằng oldId] --> B[Session.changeSessionId()]
-    B --> C[Kiểm tra newId chưa được dùng]
-    C --> D{Định danh hợp lệ?}
-    D -->|Không| E[Rollback và báo xung đột]
-    D -->|Có| F[Cập nhật bản ghi session]
-    F --> G[Cập nhật hoặc giữ nguyên khóa index]
-    G --> H[Xóa alias/bản ghi oldId]
+    A[Read session by oldId] --> B[Session.changeSessionId()]
+    B --> C[Check newId is unused]
+    C --> D{Valid identifier?}
+    D -->|No| E[Rollback and report conflict]
+    D -->|Yes| F[Update session record]
+    F --> G[Update or retain index keys]
+    G --> H[Delete oldId alias/record]
     H --> I[Commit transaction/atomic operation]
-    I --> J[Trả cookie/header newId]
+    I --> J[Return newId cookie/header]
 ~~~
 
-Không gửi ID mới cho client trước khi store đã commit. Nếu response mang ID mới nhưng repository chưa lưu xong, request kế tiếp có thể không tìm thấy session. Ngược lại, nếu store đã commit nhưng response mất, client có thể tiếp tục gửi ID cũ; ứng dụng cần xử lý theo chính sách an toàn, thường yêu cầu xác thực lại nếu không thể khôi phục mapping một cách tin cậy.
+Never send the new ID to the client before the store commits. If the response carries the new ID while the repository has not finished persisting, the next request may fail to find the session. Conversely, if the store committed but the response was lost, the client may keep sending the old ID; the application must handle this under security policy, typically requiring re-authentication if the mapping cannot be reliably recovered.
 
-## 6. Theo dõi original ID và phiên bản bản ghi
+## 6. Tracking Original ID and Record Version
 
-Custom Session implementation nên theo dõi định danh đã được persist gần nhất. Khi getId() khác original ID, repository biết đây là rotation thay vì một session mới.
+A custom `Session` implementation should track the most recently persisted identifier. When `getId()` differs from the original ID, the repository knows this is a rotation rather than a brand-new session.
 
-Một cấu trúc minh họa:
+An illustrative structure:
 
 ~~~java
 final class TrackedSession {
@@ -168,13 +168,13 @@ final class TrackedSession {
 }
 ~~~
 
-Đây là khung ý tưởng, không phải implementation đầy đủ của Session. Một custom Session phải delegate các method còn lại, quản lý attributes, thời gian, max inactive interval và dirty tracking. Khi repository đọc session, nó đặt persistedId và version theo dữ liệu đã lưu. Sau khi save thành công, nó cập nhật lại hai giá trị đó.
+This is a conceptual sketch, not a full `Session` implementation. A custom `Session` must delegate the remaining methods, manage attributes, timestamps, max inactive interval, and dirty tracking. When the repository reads a session, it sets `persistedId` and `version` from persisted data. After a successful save, it updates both values.
 
-Version giúp phát hiện request cũ ghi sau request mới. Nếu chỉ theo dõi original ID mà không có version, hai request cùng đọc một ID có thể lần lượt save; request cũ có thể vô tình tạo lại bản ghi hoặc ghi đè dữ liệu sau rotation.
+Versioning helps detect stale requests writing after newer requests. Tracking only the original ID without a version lets two requests that read the same ID save sequentially; the older request might accidentally recreate the record or overwrite data after rotation.
 
-## 7. Cập nhật ID và index trong JDBC transaction
+## 7. Updating IDs and Indexes in a JDBC Transaction
 
-Với JDBC, transaction là cách tự nhiên để cập nhật bản ghi session và các index trong cùng database. Nếu dùng khóa nội bộ ổn định, rotation có thể cập nhật SESSION_ID trên row hiện tại:
+With JDBC, transactions are the natural way to update the session record and indexes in the same database. If using a stable internal key, rotation can update `SESSION_ID` on the existing row:
 
 ~~~sql
 UPDATE APP_SESSION
@@ -185,22 +185,22 @@ WHERE PRIMARY_ID = ?
   AND VERSION = ?;
 ~~~
 
-Các tham số gồm ID mới, khóa nội bộ, ID cũ và version đã đọc. Điều kiện SESSION_ID cùng VERSION ngăn request cũ cập nhật row sau khi một request khác đã xoay ID hoặc ghi version mới.
+Parameters include the new ID, internal key, old ID, and read version. Conditioning on both `SESSION_ID` and `VERSION` prevents an older request from updating the row after another request rotated the ID or wrote a new version.
 
-Trong cùng transaction:
+Inside the same transaction:
 
-1. Khóa hoặc đọc row với version cần thiết.
-2. Kiểm tra ID mới chưa tồn tại.
-3. Cập nhật SESSION_ID có điều kiện.
-4. Lưu delta của attributes và metadata.
-5. Cập nhật các bảng index nếu chúng lưu session ID.
+1. Lock or read the row with the required version.
+2. Verify the new ID does not already exist.
+3. Conditionally update `SESSION_ID`.
+4. Save attribute and metadata deltas.
+5. Update index tables if they store the session ID.
 6. Commit.
 
-Nếu index phụ dùng PRIMARY_ID ổn định, không cần thay giá trị trong index chỉ vì session ID đổi; nhưng mọi truy vấn index phải join/ánh xạ sang ID hiện hành. Nếu index phụ dùng session ID, phải xóa old ID và thêm new ID trong cùng transaction.
+If secondary indexes use the stable `PRIMARY_ID`, index entries do not need rewriting just because the session ID changed; however, every index query must join/map to the current ID. If secondary indexes store the session ID, remove the old ID and insert the new ID within the same transaction.
 
-Unique constraint trên SESSION_ID là lớp bảo vệ cuối cùng chống trùng. Không chỉ chạy SELECT kiểm tra ID mới rồi mới UPDATE, vì hai transaction có thể cùng thấy ID chưa tồn tại. Bắt lỗi unique violation và xử lý như xung đột ID.
+A unique constraint on `SESSION_ID` is the final safeguard against duplicates. Never rely solely on a `SELECT` check for the new ID followed by an `UPDATE`, as two transactions can both observe the ID absent. Catch unique constraint violations and handle them as ID conflicts.
 
-### 7.1. Ví dụ service ở mức khái niệm
+### 7.1. Conceptual Service Example
 
 ~~~java
 @Transactional
@@ -230,13 +230,13 @@ public long saveRotatedSession(TrackedSession session) {
 }
 ~~~
 
-Tên DAO và method là minh họa. Thứ tự khóa và câu SQL phải được thiết kế theo database thực tế. Nếu indexDao dùng khóa nội bộ ổn định, method replace có thể không cần thay các index; nếu index chứa session ID, cập nhật phải nằm trong cùng transaction. Sau khi lời gọi qua Spring proxy trả về thành công (nghĩa là transaction đã commit), caller mới gọi `session.markPersisted(newId, committedVersion)`. Nếu dùng transaction API khác, chỉ cập nhật trạng thái tracked object trong callback after-commit tương ứng.
+DAO and method names are illustrative. Lock ordering and SQL statements must be designed for your actual database. If `indexDao` uses a stable internal key, `replaceSessionIdReferences` may not need to alter indexes; if indexes contain the session ID, the update must happen inside the same transaction. Only after the Spring-proxied call returns normally (meaning the transaction committed) should the caller invoke `session.markPersisted(newId, committedVersion)`. If using another transaction API, update tracked object state only in the corresponding after-commit callback.
 
-Không đánh dấu session.markPersisted bên trong phần thân method transactional trước khi commit hoàn tất. Nếu commit thất bại, object trong memory không được coi là đã lưu với ID mới.
+Do not call `session.markPersisted` inside the transactional method body before commit finishes. If the commit fails, the in-memory object must not be treated as saved under the new ID.
 
-## 8. Cập nhật index trong Redis
+## 8. Updating Indexes in Redis
 
-Nếu custom repository dùng Redis và index lưu session ID, rotation phải phối hợp nhiều key:
+If a custom repository uses Redis and indexes store the session ID, rotation must coordinate multiple keys:
 
 ~~~text
 session:{sid-old}
@@ -245,207 +245,207 @@ expiry:{bucket} -> sid-old
 custom-index:{tenant-7} -> sid-old
 ~~~
 
-Một thao tác atomic có thể:
+An atomic operation can:
 
-1. Xác nhận key cũ tồn tại và version còn đúng.
-2. Xác nhận key mới chưa tồn tại.
-3. Ghi session data dưới ID mới.
-4. Thay old ID bằng new ID trong principal/custom indexes.
-5. Cập nhật expiration index.
-6. Xóa key cũ.
-7. Tăng version.
+1. Verify the old key exists and the version still matches.
+2. Verify the new key does not yet exist.
+3. Write session data under the new ID.
+4. Replace the old ID with the new ID in principal/custom indexes.
+5. Update the expiration index.
+6. Delete the old key.
+7. Increment the version.
 
-Lua script hoặc transaction phù hợp có thể thực hiện nhóm lệnh trong Redis. Tuy nhiên, Redis Cluster yêu cầu các key tham gia một Lua script/transaction nhiều key phải tương thích slot; có thể dùng hash tag để đặt các key liên quan vào cùng slot. Nếu các index nằm ở nhiều slot, một script không thể tự biến chúng thành transaction phân tán.
+A Lua script or appropriate transaction can execute this group of commands in Redis. However, Redis Cluster requires keys participating in a multi-key Lua script/transaction to be slot-compatible; hash tags can be used to co-locate related keys in the same slot. If indexes live in different slots, a single script cannot automatically turn them into a distributed transaction.
 
-Trong trường hợp không thể cập nhật mọi key atomically, cần chọn một thiết kế khác:
+When updating all keys atomically is not possible, choose an alternative design:
 
-- Dùng khóa nội bộ ổn định làm giá trị trong secondary index.
-- Dùng một bản ghi ánh xạ ID hiện hành làm nguồn có thẩm quyền.
-- Dùng trạng thái pending/committed và cơ chế repair có thể chạy lại an toàn.
-- Chấp nhận eventual consistency chỉ với index không ảnh hưởng quyết định xác thực hoặc quyền truy cập, và có quy trình reconciliation rõ ràng.
+- Use a stable internal key as the value stored in secondary indexes.
+- Use a single authoritative current-ID mapping record.
+- Use pending/committed states with an idempotent repair mechanism.
+- Accept eventual consistency only for indexes that do not affect authentication or access decisions, paired with an explicit reconciliation process.
 
-Không xóa key cũ trước khi dữ liệu mới và index mới đã được ghi thành công. Nếu xóa trước rồi lỗi, session có thể biến mất. Nếu ghi mới rồi không xóa cũ, phải bảo đảm old ID không còn được chấp nhận; một alias tạm chỉ được giữ nếu có chính sách rotation rõ ràng và không cho phép old ID tiếp tục truy cập ngoài ý muốn.
+Never delete the old key before the new data and new indexes are successfully written. Deleting first and then failing can make the session vanish. If writing the new record first and deleting the old one fails, ensure the old ID is no longer accepted; any temporary alias must follow a strict rotation policy and never allow unintended prolonged access via the old ID.
 
-## 9. Principal index và thay đổi danh tính
+## 9. Principal Index and Identity Changes
 
-Principal index thường dùng để tìm các phiên của một người dùng, ví dụ giới hạn concurrent sessions hoặc logout tất cả thiết bị. Giá trị index phải ổn định và được chuẩn hóa giống nhau trên mọi node.
+The principal index is typically used to find a user's sessions, such as for concurrent session limits or logging out all devices. Index values must be stable and normalized identically across every node.
 
-Khi session ID thay đổi nhưng principal không đổi:
+When the session ID changes while the principal stays the same:
 
-- Nếu index trỏ đến khóa nội bộ ổn định, giữ nguyên liên kết.
-- Nếu index chứa session ID, thay old ID bằng new ID.
+- If the index points to a stable internal key, keep the existing link.
+- If the index stores the session ID, replace the old ID with the new ID.
 
-Khi principal thay đổi, ví dụ người dùng đăng xuất rồi đăng nhập tài khoản khác trong cùng session:
+When the principal changes—for instance, a user logs out and logs into another account within the same session:
 
-1. Xác định principal cũ từ dữ liệu đã persist.
-2. Xác định principal mới từ trạng thái xác thực mới.
-3. Xóa session khỏi index principal cũ.
-4. Thêm session vào index principal mới.
-5. Lưu SecurityContext/session attributes tương ứng.
+1. Determine the old principal from persisted data.
+2. Determine the new principal from the new authentication state.
+3. Remove the session from the old principal's index.
+4. Add the session to the new principal's index.
+5. Save the corresponding `SecurityContext`/session attributes.
 
-Không chỉ thêm vào index mới mà quên xóa index cũ. Khi đó logout-all hoặc concurrent-session control có thể tìm phiên dưới cả hai principal.
+Do not only add to the new index while forgetting to remove from the old index. Otherwise, logout-all or concurrent-session controls could find the session under both principals.
 
-Nếu repository triển khai FindByIndexNameSessionRepository, method findByIndexNameAndIndexValue phải trả map keyed bằng session ID hiện hành. Không trả old ID hoặc khóa nội bộ trong map key trừ khi đó chính là contract mà API công bố.
+If the repository implements `FindByIndexNameSessionRepository`, `findByIndexNameAndIndexValue` must return a map keyed by the current session ID. Never return the old ID or internal key as the map key unless that is explicitly the published API contract.
 
-## 10. Expiration index và cleanup
+## 10. Expiration Index and Cleanup
 
-Nhiều repository duy trì index theo thời gian hết hạn để tìm session cần cleanup. Khi rotation chỉ thay ID mà không đổi thời gian hết hạn, index expiry vẫn phải tham chiếu đúng session hiện hành.
+Many repositories maintain an expiration index to find sessions needing cleanup. When rotation changes only the ID without changing the expiration time, the expiry index must still reference the current active session.
 
-Nếu expiry index lưu session ID:
+If the expiry index stores the session ID:
 
-- Xóa old ID khỏi bucket hoặc sorted set cũ.
-- Thêm new ID với cùng expiration score.
-- Nếu interval thay đổi trong cùng request, tính score mới và cập nhật đúng bucket.
+- Remove the old ID from the old bucket or sorted set.
+- Add the new ID with the same expiration score.
+- If the interval changed in the same request, compute the new score and update the right bucket.
 
-Nếu expiry index lưu khóa nội bộ ổn định, rotation không cần thay phần tử index, nhưng cleanup phải đọc ID hiện hành trước khi xóa bản ghi. Không để cleanup xóa theo ID cũ rồi bỏ sót bản ghi mới.
+If the expiry index stores a stable internal key, rotation does not need to modify the index element, but cleanup must read the current ID before deleting the record. Never let cleanup delete by an old ID and leave the new record orphaned.
 
-Khi xóa session hoặc hết hạn, cần xóa tất cả index tương ứng. TTL của key chính không đảm bảo mọi secondary index tự được dọn nếu store không có cơ chế đồng bộ. Cần listener, scheduled cleanup hoặc tác vụ repair theo thiết kế.
+On session deletion or expiration, delete all corresponding indexes. TTL on the primary key does not guarantee all secondary indexes are cleaned up automatically if the store lacks a built-in sync mechanism. Listeners, scheduled cleanup, or repair tasks are needed per design.
 
-## 11. Save delta để tránh ghi đè thay đổi đồng thời
+## 11. Saving Deltas to Avoid Overwriting Concurrent Changes
 
-Spring Session có thể persist HttpSession nhiều lần trong một request: lần đầu để session sẵn sàng khi client nhận ID, và lần nữa sau khi request hoàn tất vì attributes có thể tiếp tục thay đổi. Tài liệu Spring Session khuyến nghị custom repository theo dõi thay đổi và chỉ lưu delta khi có thể, thay vì ghi đè toàn bộ snapshot.
+Spring Session may persist `HttpSession` multiple times in a single request: first to ensure the session is ready when the client receives the ID, and again after the request finishes because attributes may keep changing. Spring Session documentation recommends that custom repositories track changes and save only deltas when possible instead of overwriting the entire snapshot.
 
-Điều này quan trọng khi nhiều request cùng thao tác một session:
+This matters when multiple requests operate on the same session:
 
-- Request A thêm attribute cartHint.
-- Request B cập nhật attribute locale.
-- Cả hai cùng tải snapshot cũ.
-- Nếu mỗi request ghi toàn bộ snapshot, lần ghi sau có thể xóa thay đổi của request trước.
+- Request A adds attribute `cartHint`.
+- Request B updates attribute `locale`.
+- Both loaded the same prior snapshot.
+- If each request writes the entire snapshot, the later write can wipe out the earlier request's change.
 
-Một tracked session nên ghi nhận:
+A tracked session should record:
 
-- Attribute mới hoặc đã thay đổi.
-- Attribute bị xóa.
-- Thay đổi metadata như last accessed time và max inactive interval.
-- Original ID và current ID.
-- Version đã đọc.
+- New or modified attributes.
+- Removed attributes.
+- Metadata changes such as last accessed time and max inactive interval.
+- Original ID and current ID.
+- Read version.
 
-Khi save, repository chỉ áp dụng thay đổi có chủ đích và kiểm tra version. Delta tracking giảm lost update do ghi toàn bộ object cũ, nhưng không tự giải quyết xung đột khi hai request cùng sửa một attribute. Với dữ liệu quan trọng, vẫn cần version, transaction hoặc invariant ở store nghiệp vụ.
+On save, the repository applies only intended changes and checks the version. Delta tracking reduces lost updates caused by overwriting entire stale objects, though it does not resolve conflicts when two requests modify the exact same attribute. For critical data, versioning, transactions, or business-store invariants are still required.
 
-## 12. Xử lý ID collision và retry
+## 12. Handling ID Collisions and Retries
 
-Generator có xác suất va chạm rất thấp nhưng repository vẫn phải xử lý collision đúng cách. Các tình huống:
+Generators have very low collision probability, yet repositories must still handle collisions properly. Scenarios include:
 
-- ID mới đã tồn tại do lỗi generator hoặc va chạm hiếm.
-- Request retry sau timeout và không biết lần rotation trước đã commit chưa.
-- Hai request cùng rotation một session từ cùng old ID.
-- Node cũ ghi session với old ID sau khi node mới đã rotation.
+- The new ID already exists due to a generator bug or rare collision.
+- A request retries after a timeout without knowing whether the previous rotation committed.
+- Two requests concurrently rotate the same session from the same old ID.
+- An older node writes a session under the old ID after a newer node rotated it.
 
-Quy tắc:
+Rules:
 
-- Không ghi đè một session khác khi new ID đã tồn tại.
-- Dùng unique constraint hoặc atomic create-if-absent cho ID mới.
-- Kiểm tra old ID và version trong cùng thao tác update.
-- Nếu update không khớp, tải trạng thái mới và xử lý như conflict; không tự tạo lại old record.
-- Retry chỉ khi thao tác idempotent và biết được trạng thái commit.
-- Không gửi ID mới tới client trước khi store xác nhận commit.
+- Never overwrite a different session if the new ID already exists.
+- Use unique constraints or atomic create-if-absent for the new ID.
+- Check both the old ID and version in the same update operation.
+- If the update matches nothing, reload current state and treat it as a conflict; never recreate the old record.
+- Retry only when the operation is idempotent and commit status is handled safely.
+- Never send the new ID to the client before the store confirms commit.
 
-Nếu client mất response sau commit, request sau có thể gửi old ID. Tùy kiến trúc, ứng dụng có thể từ chối và yêu cầu đăng nhập lại, hoặc giữ một alias rotation rất ngắn có kiểm soát. Alias phải bị giới hạn thời gian, không làm old ID có thể dùng như một credential đầy đủ sau khi rotation.
+If the client loses the response after commit, the next request may send the old ID. Depending on architecture, the application can reject it and require re-login, or keep a tightly controlled, ultra-short rotation alias. Any alias must be strictly time-bounded and never make the old ID act as a full-fledged credential after rotation.
 
-## 13. Tránh ghi đè từ request cũ sau rotation
+## 13. Preventing Stale Requests from Overwriting After Rotation
 
-Một race condition nguy hiểm:
+A dangerous race condition:
 
-1. Request A và B cùng tải session sid-old, version 10.
-2. A đăng nhập và đổi ID thành sid-new, ghi version 11.
-3. B kết thúc muộn và lưu snapshot version 10.
-4. Nếu repository cho phép ghi mù, B có thể tạo lại sid-old hoặc ghi đè dữ liệu của A.
+1. Requests A and B both load session `sid-old`, version 10.
+2. A authenticates and rotates the ID to `sid-new`, writing version 11.
+3. B finishes late and saves its version-10 snapshot.
+4. If the repository permits blind writes, B can recreate `sid-old` or overwrite A's data.
 
-Giải pháp:
+Solutions:
 
-- Mỗi session có version tăng đơn điệu.
-- Save yêu cầu version đã đọc phải khớp version trong store.
-- Rotation cập nhật ID và version trong một thao tác có điều kiện.
-- Khi conflict, request cũ không được ghi lại bản ghi đã bị thay thế.
-- Nếu cần, dùng fencing token để ngăn worker cũ tiếp tục ghi sau khi lease/ownership thay đổi.
+- Every session has a monotonically increasing version.
+- `save` requires the read version to match the stored version.
+- Rotation updates ID and version in one conditional operation.
+- On conflict, the older request must not overwrite the superseded record.
+- If needed, use fencing tokens to stop older workers from writing after lease/ownership changes.
 
-Không coi last-write-wins là chính sách mặc định an toàn cho session ID hoặc trạng thái xác thực. Nếu request cũ mang SecurityContext cũ, nó không được phép khôi phục một định danh đã bị thu hồi.
+Never treat last-write-wins as a safe default policy for session IDs or authentication state. If an older request carries an old `SecurityContext`, it must never restore a revoked identifier.
 
-## 14. Quy trình migration khi thay cấu trúc định danh
+## 14. Migration Workflow When Changing Identifier Structure
 
-Nếu thay cách tạo ID, định dạng ID hoặc schema/index của custom repository, hãy triển khai theo giai đoạn:
+If changing ID generation, ID format, or custom repository schema/indexes, roll out in phases:
 
-1. Xác định format cũ/mới và tất cả nơi lưu hoặc parse ID.
-2. Thêm schema/index mới theo hướng tương thích ngược.
-3. Triển khai code có thể đọc cả ID cũ và mới.
-4. Chỉ sau khi mọi node đọc được cả hai, bật generator hoặc rotation format mới.
-5. Theo dõi lookup miss, unique conflict và index mismatch.
-6. Chờ session cũ hết hạn hoặc được thu hồi theo chính sách.
-7. Chạy reconciliation để tìm index stale và bản ghi mồ côi.
-8. Chỉ bỏ hỗ trợ format cũ khi không còn dữ liệu hợp lệ dùng format đó.
+1. Identify old/new formats and every place storing or parsing IDs.
+2. Add new schema/indexes in a backward-compatible way.
+3. Deploy code able to read both old and new IDs.
+4. Only after every node can read both, enable the new generator or rotation format.
+5. Monitor lookup misses, unique conflicts, and index mismatches.
+6. Wait for old sessions to expire or be revoked per policy.
+7. Run reconciliation to locate stale indexes and orphaned records.
+8. Drop support for the old format only when no valid data uses it anymore.
 
-Nếu dùng index lưu session ID, có thể cần backfill index hoặc xây dựng lại từ primary records. Nếu index lưu khóa nội bộ ổn định, migration có thể đơn giản hơn, nhưng vẫn cần kiểm tra truy vấn trả đúng session ID hiện hành.
+If indexes store session IDs, you may need to backfill or rebuild indexes from primary records. If indexes store stable internal keys, migration can be simpler, though you must still verify queries return the current session ID.
 
-Không xóa dữ liệu cũ chỉ vì phiên bản ứng dụng mới đã được triển khai. Trong rolling deployment, node cũ có thể còn phục vụ request và session cũ vẫn có thể hợp lệ.
+Do not delete old data merely because a new application version was deployed. During rolling deployments, old nodes may still be serving traffic and old sessions may still be valid.
 
-## 15. Reconciliation và tự sửa index
+## 15. Reconciliation and Self-Healing Indexes
 
-Secondary index nên được xem là dữ liệu có thể tái tạo từ session record nếu kiến trúc cho phép. Một job reconciliation có thể:
+Secondary indexes should be treated as data reconstructible from session records when the architecture allows. A reconciliation job can:
 
-- Tìm index entry trỏ đến session ID không tồn tại.
-- Tìm session còn hạn nhưng thiếu principal/expiry index.
-- Tìm một session xuất hiện nhiều lần trong cùng index.
-- So sánh principal/expiry metadata trong bản ghi chính với index.
-- Sửa sai lệch theo batch có giới hạn.
+- Find index entries pointing to nonexistent session IDs.
+- Find valid sessions missing principal/expiry index entries.
+- Find a session appearing multiple times in the same index.
+- Compare principal/expiry metadata in the primary record against the index.
+- Repair discrepancies in bounded batches.
 
-Job phải idempotent và có checkpoint. Không quét hoặc sửa toàn bộ store trong một transaction dài. Ghi metric về số entry được kiểm tra, sửa, bỏ qua và lỗi; không ghi session ID hoặc principal nhạy cảm vào log nếu không cần thiết.
+The job must be idempotent and checkpointed. Never scan or repair the entire store inside a single long transaction. Emit metrics on entries checked, fixed, skipped, and errored; avoid logging session IDs or sensitive principals unless necessary.
 
-Nếu repository dùng khóa nội bộ ổn định, reconciliation có thể so sánh index key với metadata của bản ghi chính. Nếu index dùng session ID, cần xác nhận ID đó là current ID chứ không phải alias cũ.
+If the repository uses stable internal keys, reconciliation can compare index keys against primary record metadata. If indexes use session IDs, verify the ID is the current ID rather than an old alias.
 
-## 16. Kiểm thử tính nhất quán khi đổi ID
+## 16. Testing Consistency During ID Rotation
 
-Unit test cho Session.changeSessionId() chưa đủ. Cần kiểm tra cả dữ liệu chính, index và hành vi qua HTTP:
+Unit tests for `Session.changeSessionId()` are not enough. Verify primary data, indexes, and HTTP behavior:
 
-| Kịch bản | Cách kiểm thử | Kết quả mong đợi |
+| Scenario | How to Test | Expected Result |
 |---|---|---|
-| Rotation cơ bản | Tạo, lưu, đổi ID, lưu lại | ID mới tìm thấy; ID cũ không tìm thấy |
-| Giữ attributes | Ghi nhiều attribute trước rotation | Tất cả attribute hợp lệ còn nguyên |
-| Principal index | Tìm theo principal trước/sau rotation | Vẫn tìm thấy session bằng ID hiện hành |
-| Principal đổi | Chuyển principal trong cùng session | Index cũ bị xóa, index mới được thêm |
-| Expiry index | Rotation khi thời gian hết hạn giữ nguyên | Cleanup vẫn tìm đúng session |
-| Xóa sau rotation | Delete bằng ID mới | Bản ghi và mọi index được dọn |
-| ID collision | Ép generator trả ID đang tồn tại | Không ghi đè session khác |
-| Hai request cùng rotation | Gửi song song cùng old ID/version | Một cập nhật thắng; request còn lại conflict |
-| Request cũ save sau rotation | Cố tình trì hoãn save version cũ | Không tạo lại old ID hoặc ghi đè dữ liệu mới |
-| Store lỗi giữa chừng | Làm transaction/script thất bại | Rollback hoặc repair đưa dữ liệu về trạng thái nhất quán |
-| Multi-node | Rotate ở node A, đọc/xóa ở node B | B thấy ID mới và không chấp nhận ID cũ |
-| Rolling deployment | Node cũ và mới cùng chạy | Cả hai đọc được format được hỗ trợ theo kế hoạch |
+| Basic rotation | Create, save, change ID, save again | New ID found; old ID not found |
+| Attribute preservation | Write multiple attributes before rotation | All valid attributes remain intact |
+| Principal index | Look up by principal before/after rotation | Session still found under current ID |
+| Principal change | Switch principal within the same session | Old index removed, new index added |
+| Expiry index | Rotate while keeping expiration time | Cleanup still finds the right session |
+| Delete after rotation | Delete by new ID | Record and all indexes cleaned up |
+| ID collision | Force generator to return an existing ID | Does not overwrite another session |
+| Two concurrent rotations | Send parallel requests with same old ID/version | One update wins; the other hits conflict |
+| Stale save after rotation | Deliberately delay saving old version | Neither recreates old ID nor overwrites new data |
+| Mid-flight store failure | Cause transaction/script to fail | Rollback or repair restores consistent state |
+| Multi-node | Rotate on Node A, read/delete on Node B | B sees new ID and rejects old ID |
+| Rolling deployment | Old and new nodes run concurrently | Both read supported formats as planned |
 
-### 16.1. Kiểm thử repository thật
+### 16.1. Testing Against a Real Repository
 
-Với JDBC, chạy test trên cùng hệ quản trị production để kiểm tra transaction, unique constraint, row lock, index và rollback. Với Redis, kiểm tra Lua/MULTI, key slot trong Redis Cluster, TTL và hành vi khi một lệnh thất bại.
+For JDBC, run tests against the same database engine as production to verify transactions, unique constraints, row locks, indexes, and rollbacks. For Redis, test Lua/`MULTI`, key slots in Redis Cluster, TTL, and partial command failures.
 
-Mock store không chứng minh tính nguyên tử của database hoặc Redis. Nên tạo test tích hợp có barrier/latch để hai request bắt đầu đồng thời và xác minh invariant cuối cùng: chỉ có một ID hiện hành, không còn index stale và không mất attribute.
+Mock stores do not prove database or Redis atomicity. Build integration tests using barriers/latches so two requests start simultaneously and verify the final invariant: only one current ID exists, no stale indexes remain, and no attributes are lost.
 
-## 17. Lỗi thường gặp
+## 17. Common Mistakes
 
-| Biểu hiện | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible Cause | Remediation |
 |---|---|---|
-| ID mới dùng được nhưng tìm theo principal không thấy | Principal index vẫn trỏ old ID | Cập nhật index cùng transaction hoặc dùng khóa nội bộ ổn định |
-| ID cũ vẫn khôi phục session | Không xóa alias/key cũ hoặc request cũ ghi lại | Xóa/thu hồi old ID và dùng version check |
-| Session biến mất sau rotation | Xóa old record trước khi new record/index được commit | Ghi và xác nhận dữ liệu mới trước; transaction/atomic script |
-| Thuộc tính bị mất | Ghi snapshot cũ hoặc save delta sai | Theo dõi dirty attributes, version và conflict |
-| Logout-all bỏ sót phiên | Principal index không được cập nhật hoặc index stale | Sửa index lifecycle và reconciliation |
-| Cleanup xóa nhầm hoặc bỏ sót phiên | Expiry index vẫn chứa old ID | Cập nhật expiry reference hoặc dùng internal key ổn định |
-| Hai session bị gộp | ID collision và không có unique constraint | Enforce uniqueness tại store |
-| Lỗi chỉ xảy ra trên một node | Node chạy code/schema/index format khác | Đồng bộ phiên bản và migration tương thích |
-| Redis script lỗi trong cluster | Các key liên quan nằm ở slot khác nhau | Thiết kế hash tag hoặc chuyển index về khóa ổn định |
-| Request cũ khôi phục ID đã thu hồi | Không kiểm tra version/fencing | Conditional save và từ chối stale write |
+| New ID works, but lookup by principal misses | Principal index still points to old ID | Update index in same transaction or use stable internal key |
+| Old ID still restores session | Old alias/key not deleted or stale request rewrote it | Delete/revoke old ID and enforce version checks |
+| Session disappears after rotation | Old record deleted before new record/index committed | Write and verify new data first; transaction/atomic script |
+| Attributes lost | Overwrote with stale snapshot or broken delta save | Track dirty attributes, versions, and conflicts |
+| Logout-all misses sessions | Principal index not updated or stale | Fix index lifecycle and reconciliation |
+| Cleanup deletes wrong session or misses it | Expiry index still holds old ID | Update expiry reference or use stable internal key |
+| Two sessions merged | ID collision with no unique constraint | Enforce uniqueness in the store |
+| Errors occur on only one node | Node running different code/schema/index format | Align versions and compatible migrations |
+| Redis script fails in cluster | Involved keys sit in different slots | Design hash tags or index by stable keys |
+| Stale request restores revoked ID | Missing version/fencing checks | Conditional save and reject stale writes |
 
-## 18. Nguyên tắc triển khai
+## 18. Implementation Principles
 
-- Phân biệt session ID client dùng, khóa bản ghi nội bộ và khóa secondary index.
-- Dùng Session.changeSessionId() qua cơ chế Spring Session/Servlet chuẩn; không tự sửa cookie hoặc key nội bộ.
-- Xác định rõ secondary index lưu session ID hay khóa nội bộ ổn định.
-- Khi index lưu session ID, thay old ID bằng new ID trong cùng transaction hoặc atomic operation.
-- Khi dùng khóa nội bộ ổn định, mọi API index phải ánh xạ về session ID hiện hành.
-- Enforce uniqueness tại database/Redis; không chỉ kiểm tra trước bằng một lệnh đọc riêng.
-- Theo dõi original ID và version để chặn stale save sau rotation.
-- Lưu delta attributes và metadata; tránh ghi toàn bộ snapshot cũ lên dữ liệu mới.
-- Cập nhật principal index, expiry index và custom index trong create/save/rotate/delete/expire.
-- Chỉ phát cookie/header ID mới sau khi store commit thành công.
-- Với nhiều store hoặc Redis Cluster, xác định rõ phạm vi atomicity và cách repair khi một bước thất bại.
-- Kiểm thử rotation, collision, concurrent requests, rollback, cleanup, nhiều node và rolling deployment.
-- Có reconciliation idempotent để phát hiện và sửa index stale hoặc bản ghi mồ côi.
+- Distinguish the client-facing session ID, internal record key, and secondary index keys.
+- Use `Session.changeSessionId()` via standard Spring Session/Servlet mechanisms; do not manually tweak cookies or internal keys.
+- Decide explicitly whether secondary indexes store the session ID or a stable internal key.
+- When indexes store the session ID, replace the old ID with the new ID inside the same transaction or atomic operation.
+- When using a stable internal key, all index APIs must map results back to the current session ID.
+- Enforce uniqueness in the database/Redis; do not rely only on a separate pre-read check.
+- Track original ID and version to block stale saves after rotation.
+- Save attribute and metadata deltas; avoid overwriting newer data with an entire stale snapshot.
+- Update principal indexes, expiry indexes, and custom indexes across create/save/rotate/delete/expire.
+- Issue the new ID cookie/header only after the store commit succeeds.
+- Across multiple stores or Redis Cluster, clearly define atomicity boundaries and repair procedures when a step fails.
+- Test rotation, collisions, concurrent requests, rollbacks, cleanup, multiple nodes, and rolling deployments.
+- Provide idempotent reconciliation to detect and repair stale indexes or orphaned records.
 
-Đổi session ID là một thay đổi định danh xuyên suốt repository. Custom implementation phải bảo đảm bản ghi chính, attributes, principal index, expiry index và mọi tham chiếu phụ cùng phản ánh ID hiện hành. Thiết kế khóa nội bộ ổn định, cập nhật nguyên tử, version check và reconciliation giúp rotation an toàn ngay cả khi nhiều request hoặc nhiều instance cùng thao tác một phiên.
+Changing a session ID is an identifier transition spanning the entire repository. A custom implementation must ensure the primary record, attributes, principal index, expiry index, and all auxiliary references reflect the current ID together. Designing stable internal keys, atomic updates, version checks, and reconciliation keeps rotation safe even when multiple requests or instances operate on a session concurrently.

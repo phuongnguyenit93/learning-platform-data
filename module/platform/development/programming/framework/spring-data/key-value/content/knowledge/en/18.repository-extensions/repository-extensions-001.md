@@ -1,36 +1,36 @@
-# Lựa chọn phương thức suy diễn, Template hoặc mã repository tùy chỉnh
+# Choosing Derived Methods, Template, or Custom Repository Code
 
-Spring Data KeyValue cho phép truy cập dữ liệu qua nhiều mức trừu tượng. **Phương thức suy diễn** (derived query) phù hợp với điều kiện đơn giản, ổn định và được QueryCreator hỗ trợ. **KeyValueTemplate** phù hợp khi cần tạo Query/Criteria linh hoạt hoặc gọi trực tiếp các thao tác KeyValue. **Custom repository fragment** phù hợp khi muốn đóng gói logic truy vấn riêng sau một API repository thống nhất.
+Spring Data KeyValue allows data access through multiple levels of abstraction. **Derived methods** (derived queries) are suitable for simple, stable conditions that are supported by QueryCreator. **KeyValueTemplate** is suitable when you need to build flexible Query/Criteria objects or call KeyValue operations directly. **Custom repository fragments** are suitable when you want to encapsulate custom query logic behind a unified repository API.
 
-Chọn đúng cách giúp mã ứng dụng dễ đọc và dễ kiểm thử. Không cần đưa mọi truy vấn vào một phương thức repository dài; cũng không cần bỏ repository chỉ vì có một điều kiện động. Hãy dựa vào độ phức tạp của truy vấn, khả năng của adapter và nơi logic đó được tái sử dụng.
+Choosing the right approach keeps application code readable and testable. You do not need to cram every query into a long repository method; nor do you need to abandon repositories just because there is one dynamic condition. Base your choice on query complexity, adapter capabilities, and where that logic is reused.
 
-## Mục tiêu
+## Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Phân biệt derived query, KeyValueTemplate và custom repository fragment.
-- Chọn cách truy vấn theo độ phức tạp và khả năng tái sử dụng.
-- Khai báo phương thức repository suy diễn cho điều kiện đơn giản.
-- Dùng KeyValueOperations/KeyValueTemplate để xây dựng Query và Criteria động.
-- Tích hợp thao tác tùy chỉnh vào repository bằng fragment.
-- Tránh phụ thuộc vòng giữa repository và fragment implementation.
-- Nhận biết khi nào cần mở rộng QueryCreator hoặc adapter thay vì lọc dữ liệu thủ công.
+- Distinguish between derived queries, KeyValueTemplate, and custom repository fragments.
+- Choose a querying approach based on complexity and reusability.
+- Declare derived repository methods for simple conditions.
+- Use KeyValueOperations/KeyValueTemplate to build dynamic Query and Criteria objects.
+- Integrate custom operations into a repository using a fragment.
+- Avoid circular dependencies between a repository and a fragment implementation.
+- Recognize when to extend QueryCreator or the adapter instead of filtering data manually.
 
-## 1. Ba cách truy cập và mở rộng
+## 1. Three Ways to Access and Extend
 
-| Cách tiếp cận | Vai trò | Nên dùng khi |
+| Approach | Role | When to use |
 |---|---|---|
-| Derived query | Spring phân tích tên phương thức và tạo truy vấn | Điều kiện đơn giản, ổn định, từ khóa được hỗ trợ |
-| KeyValueTemplate / KeyValueOperations | Gọi API KeyValue và tự tạo Query/Criteria | Điều kiện động, thao tác nhiều bước hoặc cần quyền kiểm soát trực tiếp |
-| Custom repository fragment | Đóng gói truy vấn tùy chỉnh sau interface repository | Logic đặc thù cần nằm trong hợp đồng repository và được tái sử dụng |
+| Derived query | Spring parses the method name and builds the query | Simple, stable conditions with supported keywords |
+| KeyValueTemplate / KeyValueOperations | Call the KeyValue API and build Query/Criteria manually | Dynamic conditions, multi-step operations, or when direct control is needed |
+| Custom repository fragment | Encapsulate custom queries behind the repository interface | Specialized logic that belongs in the repository contract and needs to be reused |
 
-Các cách này có thể cùng tồn tại trong một repository. Một repository có thể có phương thức `findByStatus`, kế thừa một fragment cho tìm kiếm nâng cao và dùng các thao tác CRUD cơ bản từ `CrudRepository`.
+These approaches can coexist in a single repository. One repository can have a `findByStatus` method, inherit a fragment for advanced search, and use basic CRUD operations from `CrudRepository`.
 
-## 2. Khi nào dùng derived query?
+## 2. When to Use Derived Queries?
 
-Derived query là lựa chọn gọn cho truy vấn có cấu trúc rõ ràng. Spring phân tích tên phương thức, phân giải property path và chuyển predicate thành query thông qua QueryCreator đã cấu hình.
+Derived queries are a concise choice for queries with a clear structure. Spring parses the method name, resolves property paths, and translates predicates into queries via the configured QueryCreator.
 
-Ví dụ entity:
+Example entity:
 
 ~~~java
 import java.math.BigDecimal;
@@ -112,28 +112,28 @@ public interface ProductRepository
 }
 ~~~
 
-Các phương thức này diễn đạt điều kiện trực tiếp qua tên:
+These methods express conditions directly through their names:
 
-- `findByStatus`: bằng trên thuộc tính status.
-- `findByCategoryAndStatus`: cả category và status phải khớp.
-- `findByStatusAndPriceGreaterThanEqual`: status khớp và price lớn hơn hoặc bằng ngưỡng.
+- `findByStatus`: equality on the status property.
+- `findByCategoryAndStatus`: both category and status must match.
+- `findByStatusAndPriceGreaterThanEqual`: status matches and price is greater than or equal to the threshold.
 
-### Ưu điểm
+### Advantages
 
-- Interface cho thấy rõ các truy vấn mà repository cung cấp.
-- Không cần viết lớp implementation riêng.
-- Dễ gọi từ service và dễ mock trong unit test.
-- Spring quản lý việc phân tích tên phương thức và tạo query.
+- The interface clearly shows the queries the repository provides.
+- No separate implementation class needs to be written.
+- Easy to call from services and easy to mock in unit tests.
+- Spring manages method-name parsing and query creation.
 
-### Khi nào không nên kéo dài tên phương thức?
+### When Not to Elongate Method Names?
 
-Nếu tên phương thức có nhiều nhánh AND/OR, nhiều tham số tùy chọn hoặc biểu thức nghiệp vụ phức tạp, tên method trở nên khó đọc. Ngoài ra, từ khóa query derivation phụ thuộc QueryCreator và QueryEngine của store. Danh sách keyword chung của Spring Data không bảo đảm mọi adapter đều hỗ trợ tất cả.
+If a method name has many AND/OR branches, multiple optional parameters, or complex business expressions, the method name becomes hard to read. In addition, query derivation keywords depend on the store's QueryCreator and QueryEngine. Spring Data's general keyword list does not guarantee that every adapter supports all of them.
 
-Với Map repositories, hãy xác nhận QueryCreator được cấu hình và QueryEngine có thể thực thi dạng query được tạo. Khi một điều kiện không được hỗ trợ, cân nhắc dùng Query API hoặc mở rộng có chủ đích.
+With Map repositories, verify that the configured QueryCreator and QueryEngine can execute the generated query form. When a condition is not supported, consider using the Query API or extending deliberately.
 
-## 3. Khi nào dùng KeyValueTemplate trực tiếp?
+## 3. When to Use KeyValueTemplate Directly?
 
-KeyValueTemplate cung cấp API cấp thấp hơn repository. Ứng dụng có thể inject interface `KeyValueOperations` để tránh phụ thuộc trực tiếp vào lớp triển khai:
+KeyValueTemplate provides a lower-level API than repositories. Applications can inject the `KeyValueOperations` interface to avoid depending directly on the implementation class:
 
 ~~~java
 import java.math.BigDecimal;
@@ -164,11 +164,11 @@ public class ProductLookupService {
 }
 ~~~
 
-Template dùng metadata của `Product.class` để xác định keyspace, còn Query/Criteria mô tả điều kiện trên các thuộc tính của entity.
+The template uses the metadata of `Product.class` to determine the keyspace, while Query/Criteria describe conditions on the entity's properties.
 
-### Truy vấn động theo bộ lọc
+### Dynamic Queries by Filter
 
-Một trường hợp phù hợp với Template là khi tham số bộ lọc có thể có hoặc không:
+A good fit for Template is when filter parameters may or may not be present:
 
 ~~~java
 public record ProductFilter(
@@ -178,7 +178,7 @@ public record ProductFilter(
 }
 ~~~
 
-Service có thể thêm điều kiện chỉ khi người dùng cung cấp giá trị:
+The service can add conditions only when the user provides values:
 
 ~~~java
 public List<Product> search(ProductFilter filter) {
@@ -196,32 +196,32 @@ public List<Product> search(ProductFilter filter) {
 }
 ~~~
 
-Nếu dùng derived query cho mọi tổ hợp bộ lọc tùy chọn, số lượng phương thức có thể tăng nhanh. Với Criteria động, service chỉ thêm điều kiện thật sự cần thiết.
+If you use derived queries for every combination of optional filters, the number of methods can grow rapidly. With dynamic Criteria, the service only adds the conditions that are actually needed.
 
-### Khi nào Template phù hợp?
+### When Is Template Suitable?
 
-- Bộ lọc thay đổi theo đầu vào.
-- Cần tạo Query/Criteria tại runtime.
-- Cần gọi trực tiếp `insert`, `update`, `delete`, `count` hoặc các thao tác KeyValue khác.
-- Logic chỉ được dùng trong một service và không cần công bố như một khả năng của repository.
-- Cần kiểm soát rõ cách kết hợp điều kiện.
+- Filters change depending on input.
+- Query/Criteria must be constructed at runtime.
+- Direct calls to `insert`, `update`, `delete`, `count`, or other KeyValue operations are needed.
+- The logic is used in only one service and does not need to be exposed as a repository capability.
+- Explicit control over how conditions are combined is required.
 
-### Điểm cần cân nhắc
+### Points to Consider
 
-Dùng Template trực tiếp khiến service biết nhiều hơn về API lưu trữ và tên thuộc tính query. Nếu cùng truy vấn được dùng ở nhiều service hoặc là một phần hợp đồng của ProductRepository, hãy cân nhắc đưa nó vào custom repository fragment.
+Using Template directly makes the service more aware of the storage API and query property names. If the same query is used in multiple services or is part of the ProductRepository contract, consider moving it into a custom repository fragment.
 
-Template cũng không tự làm cho truy vấn nhanh hơn. MapKeyValueAdapter có thể phải duyệt các object trong bộ nhớ để đánh giá Criteria. Với adapter khác, khả năng đẩy điều kiện xuống store phụ thuộc implementation.
+Template also does not automatically make queries faster. MapKeyValueAdapter may have to iterate through objects in memory to evaluate Criteria. With other adapters, the ability to push conditions down to the store depends on the implementation.
 
-## 4. Khi nào tạo custom repository fragment?
+## 4. When to Create a Custom Repository Fragment?
 
-Custom repository fragment cho phép thêm hành vi tùy chỉnh vào repository mà vẫn giữ interface làm điểm truy cập. Fragment hữu ích khi truy vấn:
+Custom repository fragments allow you to add custom behavior to a repository while keeping the interface as the entry point. Fragments are useful when a query:
 
-- Có nhiều điều kiện động hoặc quy tắc nghiệp vụ riêng.
-- Được dùng ở nhiều nơi và nên có một API thống nhất.
-- Cần phối hợp nhiều thao tác hoặc gọi KeyValueOperations.
-- Không phù hợp để biểu diễn bằng tên phương thức.
+- Has many dynamic conditions or specialized business rules.
+- Is used in multiple places and should have a unified API.
+- Needs to coordinate multiple operations or call KeyValueOperations.
+- Is not suitable to express via a method name.
 
-Repository infrastructure phải scan package chứa repository. Với Map store, cấu hình thường bắt đầu bằng:
+The repository infrastructure must scan the package containing the repository. For a Map store, configuration typically starts with:
 
 ~~~java
 import org.springframework.context.annotation.Configuration;
@@ -233,9 +233,9 @@ public class MapRepositoryConfiguration {
 }
 ~~~
 
-Đặt repository interface và fragment implementation trong phạm vi package được phát hiện theo quy ước của cấu hình này, hoặc điều chỉnh scan khi dự án tổ chức package khác.
+Place the repository interface and fragment implementation within the package scope discovered by this configuration's conventions, or adjust the scan when the project uses a different package layout.
 
-### Bước 1: Khai báo fragment interface
+### Step 1: Declare the Fragment Interface
 
 ~~~java
 import java.math.BigDecimal;
@@ -250,11 +250,11 @@ public interface ProductSearch {
 }
 ~~~
 
-Fragment interface mô tả hành vi mà repository muốn bổ sung.
+The fragment interface describes the behavior that the repository wants to add.
 
-### Bước 2: Viết implementation
+### Step 2: Write the Implementation
 
-Theo quy ước mặc định, implementation dùng tên fragment interface cộng hậu tố `Impl`:
+By default convention, the implementation uses the fragment interface name with the `Impl` suffix:
 
 ~~~java
 import java.math.BigDecimal;
@@ -292,9 +292,9 @@ public class ProductSearchImpl implements ProductSearch {
 }
 ~~~
 
-Implementation nhận `KeyValueOperations` qua constructor. Nó không cần tự tạo adapter hoặc template, do Spring đã quản lý bean lưu trữ.
+The implementation receives `KeyValueOperations` via constructor injection. It does not need to create an adapter or template itself, since Spring already manages the storage beans.
 
-### Bước 3: Kết hợp fragment với repository
+### Step 3: Combine the Fragment with the Repository
 
 ~~~java
 import java.math.BigDecimal;
@@ -319,33 +319,33 @@ public interface ProductRepository
 }
 ~~~
 
-Repository hiện có ba loại khả năng:
+The repository now has three kinds of capabilities:
 
-- CRUD từ `CrudRepository`.
-- Derived query từ các phương thức `findBy...`.
-- Truy vấn động từ fragment `ProductSearch`.
+- CRUD from `CrudRepository`.
+- Derived queries from the `findBy...` methods.
+- Dynamic querying from the `ProductSearch` fragment.
 
-Spring Data kết hợp fragment implementation vào repository proxy khi tạo repository bean.
+Spring Data composes the fragment implementation into the repository proxy when creating the repository bean.
 
-### Quy ước tìm implementation
+### Implementation Discovery Conventions
 
-Theo quy ước mặc định, Spring tìm implementation có tên fragment interface cộng hậu tố `Impl`. Ví dụ:
+By default convention, Spring looks for an implementation named after the fragment interface with the `Impl` suffix. For example:
 
 - Fragment interface: `ProductSearch`.
 - Implementation: `ProductSearchImpl`.
 
-Implementation cần nằm trong phạm vi package mà repository infrastructure có thể phát hiện. Nếu đổi hậu tố hoặc cấu hình scan, hãy kiểm tra quy tắc tìm custom implementation của phiên bản Spring Data đang dùng.
+The implementation must reside in a package scope that the repository infrastructure can discover. If you change the suffix or scan configuration, check the custom implementation lookup rules for the version of Spring Data you are using.
 
-Không nên đặt tên implementation chung chung như `ProductRepositoryImpl` khi muốn mở rộng theo fragment nếu dự án đang dùng composition theo fragment. Tên theo fragment giúp tách từng phần mở rộng và kết hợp nhiều fragment rõ ràng hơn.
+Avoid generic implementation names like `ProductRepositoryImpl` when extending by fragments if the project uses fragment composition. Fragment-based naming separates individual extensions and makes composing multiple fragments clearer.
 
-Spring Data cũng hỗ trợ custom implementation cho toàn repository theo quy ước cũ dựa trên tên repository interface. Với thiết kế mới, fragment riêng thường dễ ghép nhiều phần mở rộng và tránh một lớp implementation lớn chứa mọi hành vi. Nếu cần thay đổi hành vi nền tảng cho nhiều repository cùng lúc, hãy kiểm tra khả năng cấu hình custom repository base class của repository factory đang dùng.
+Spring Data also supports a single custom implementation for an entire repository under the older convention based on the repository interface name. With newer designs, separate fragments make it easier to compose multiple extensions and avoid a single large implementation class containing all behavior. If you need to change base behavior across many repositories at once, check the custom repository base class configuration options of the repository factory you are using.
 
-## 5. Tránh phụ thuộc vòng trong custom fragment
+## 5. Avoiding Circular Dependencies in Custom Fragments
 
-Một lỗi dễ gặp là inject chính `ProductRepository` vào `ProductSearchImpl`:
+A common mistake is injecting `ProductRepository` itself into `ProductSearchImpl`:
 
 ~~~java
-// Không nên làm theo cách này.
+// Do not do it this way.
 public class ProductSearchImpl implements ProductSearch {
 
     private final ProductRepository repository;
@@ -356,55 +356,55 @@ public class ProductSearchImpl implements ProductSearch {
 }
 ~~~
 
-Fragment implementation là một phần cấu thành ProductRepository. Inject lại repository vào chính fragment có thể tạo phụ thuộc vòng khi Spring khởi tạo bean.
+The fragment implementation is a constituent part of ProductRepository. Injecting the repository back into its own fragment can create a circular dependency when Spring initializes the beans.
 
-Nếu fragment cần truy cập dữ liệu, hãy inject `KeyValueOperations` hoặc một service độc lập phù hợp. Khi cần gọi một hành vi dùng chung, tách hành vi đó thành bean riêng để repository và fragment cùng phụ thuộc vào bean đó.
+If a fragment needs data access, inject `KeyValueOperations` or an appropriate independent service. When you need to call shared behavior, extract that behavior into a separate bean so both the repository callers and the fragment can depend on that bean.
 
-## 6. So sánh ba cách tiếp cận
+## 6. Comparing the Three Approaches
 
-| Tiêu chí | Derived query | Template trực tiếp | Custom fragment |
+| Criterion | Derived query | Direct Template | Custom fragment |
 |---|---|---|---|
-| Nơi khai báo | Repository interface | Service hoặc component | Fragment interface |
-| Nơi viết logic | Spring tạo từ tên method | Service tự tạo Query/Criteria | Fragment implementation |
-| Điều kiện động | Hạn chế khi có nhiều tổ hợp | Linh hoạt | Linh hoạt |
-| Khả năng tái sử dụng | Qua repository method | Tùy cách tổ chức service | Qua repository API |
-| Mức độ gắn với KeyValue API | Thấp | Cao hơn | Cao trong implementation, thấp ở caller |
-| Phù hợp với | Truy vấn đơn giản | Truy vấn cục bộ hoặc thao tác trực tiếp | Logic truy vấn đặc thù, tái sử dụng |
+| Where declared | Repository interface | Service or component | Fragment interface |
+| Where logic lives | Spring generates from method name | Service builds Query/Criteria | Fragment implementation |
+| Dynamic conditions | Limited when there are many combinations | Flexible | Flexible |
+| Reusability | Via repository method | Depends on service organization | Via repository API |
+| Coupling to KeyValue API | Low | Higher | High in implementation, low at caller |
+| Best suited for | Simple queries | Local queries or direct operations | Specialized, reusable query logic |
 
-### Quy tắc lựa chọn nhanh
+### Quick Selection Rules
 
-- Dùng **derived query** khi điều kiện ngắn, ổn định và được QueryCreator hỗ trợ.
-- Dùng **Template trực tiếp** khi service cần tạo query động hoặc gọi API KeyValue mà không cần công bố thành repository method.
-- Dùng **custom fragment** khi logic phức tạp cần gắn vào repository interface và được tái sử dụng.
-- Nếu nhiều repository cần cùng một hành vi cơ sở, cân nhắc custom repository base class; cấu hình base class phụ thuộc repository infrastructure và phiên bản store.
+- Use a **derived query** when conditions are short, stable, and supported by QueryCreator.
+- Use **Template directly** when a service needs to build dynamic queries or call KeyValue APIs without exposing them as repository methods.
+- Use a **custom fragment** when complex logic needs to be attached to the repository interface and reused.
+- If multiple repositories need the same base behavior, consider a custom repository base class; base class configuration depends on the repository infrastructure and store version.
 
-## 7. Khi nào cần mở rộng QueryCreator hoặc adapter?
+## 7. When Should You Extend QueryCreator or the Adapter?
 
-Custom fragment có thể tổ chức logic ứng dụng, nhưng không tự bổ sung khả năng native cho storage engine. Nếu truy vấn cần một toán tử mà QueryEngine không hỗ trợ, có ba hướng:
+A custom fragment can organize application logic, but it does not automatically add native capabilities to the storage engine. If a query needs an operator that QueryEngine does not support, there are three directions:
 
-1. **Dùng Query/Criteria hiện có:** nếu QueryEngine đã hỗ trợ điều kiện cần thiết, tạo query trực tiếp qua Template.
-2. **Viết logic ở custom fragment:** phù hợp với tập dữ liệu nhỏ hoặc nghiệp vụ cần phối hợp nhiều bước. Cần cân nhắc việc đọc toàn bộ dữ liệu rồi lọc trong Java.
-3. **Mở rộng QueryCreator/QueryEngine hoặc adapter:** phù hợp khi cần toán tử mới ở tầng truy vấn hoặc muốn tận dụng khả năng native của store.
+1. **Use existing Query/Criteria:** if QueryEngine already supports the required condition, build the query directly via Template.
+2. **Write logic in a custom fragment:** suitable for small datasets or business logic requiring multi-step coordination. Consider the implications of reading all data and filtering in Java.
+3. **Extend QueryCreator/QueryEngine or the adapter:** suitable when a new operator is needed at the query layer or when you want to leverage native store capabilities.
 
-Không nên tải toàn bộ keyspace về Java chỉ để mô phỏng một truy vấn có thể được thực hiện hiệu quả hơn ở storage engine. Với Map adapter, duyệt dữ liệu có thể chấp nhận được trong ví dụ học tập hoặc dữ liệu nhỏ; với dữ liệu lớn, chi phí bộ nhớ và thời gian cần được đo lường.
+Do not load the entire keyspace into Java just to simulate a query that can be executed more efficiently by the storage engine. With the Map adapter, scanning data may be acceptable in learning examples or small datasets; for larger datasets, memory and time costs must be measured.
 
-### Giữ QueryCreator và QueryEngine tương thích
+### Keeping QueryCreator and QueryEngine Compatible
 
-QueryCreator tạo cấu trúc query; QueryEngine đánh giá cấu trúc đó. Nếu thay QueryCreator để tạo loại Predicate mới nhưng QueryEngine không biết cách diễn giải, truy vấn sẽ không chạy đúng.
+QueryCreator builds the query structure; QueryEngine evaluates that structure. If you replace QueryCreator to produce a new Predicate type that QueryEngine does not know how to interpret, the query will not run properly.
 
-Tương tự, custom fragment dùng KeyValueOperations vẫn chịu khả năng và giới hạn của adapter bên dưới. Tách logic vào fragment không biến adapter thành một database có index hoặc transaction.
+Similarly, a custom fragment using KeyValueOperations remains subject to the capabilities and limitations of the underlying adapter. Moving logic into a fragment does not turn an adapter into an indexed or transactional database.
 
-## 8. Kiểm thử theo từng lớp
+## 8. Testing Layer by Layer
 
-Nên kiểm thử ba lớp riêng:
+The three layers should be tested separately:
 
-**Derived query:** tạo repository context với adapter thực tế, lưu dữ liệu mẫu và xác nhận phương thức suy diễn trả đúng kết quả. Kiểm tra cả keyword, kiểu dữ liệu và trường hợp biên.
+**Derived query:** create a repository context with the actual adapter, store sample data, and verify that derived methods return the expected results. Check keywords, data types, and edge cases.
 
-**Template trực tiếp:** kiểm tra Criteria được tạo theo từng tổ hợp filter. Bổ sung trường hợp filter null, chuỗi rỗng, giá trị biên và không có kết quả.
+**Direct Template:** test the Criteria built for each filter combination. Include cases with null filters, empty strings, boundary values, and no results.
 
-**Custom fragment:** kiểm tra fragment implementation thông qua repository được Spring tạo để xác nhận việc ghép fragment và wiring đúng. Có thể kiểm thử riêng implementation nếu chỉ cần xác minh logic xây dựng query.
+**Custom fragment:** test the fragment implementation through the Spring-created repository to verify fragment composition and wiring. You can test the implementation in isolation if you only need to verify query-building logic.
 
-Ví dụ kiểm thử fragment qua repository:
+Example of testing a fragment through the repository:
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -450,38 +450,37 @@ class ProductSearchTests {
 }
 ~~~
 
-Ví dụ giả định test đã cấu hình Map repository và dữ liệu test được cô lập. Với Map adapter, hãy làm sạch keyspace giữa các test hoặc tạo application context/store riêng để test không phụ thuộc thứ tự chạy.
+The example assumes the test has configured a Map repository and test data is isolated. With the Map adapter, clear the keyspace between tests or create separate application contexts/stores so tests do not depend on execution order.
 
-## 9. Những lỗi thường gặp
+## 9. Common Pitfalls
 
-**Dùng derived query cho bộ lọc có quá nhiều tổ hợp.** Tên method dài và khó hiểu. Chuyển phần điều kiện động sang Template hoặc fragment.
+**Using derived queries for filters with too many combinations.** Method names become long and hard to understand. Move dynamic conditions to Template or a fragment.
 
-**Dùng Template ở nhiều service với cùng logic.** Điều kiện bị lặp và có thể lệch nhau. Đóng gói thành fragment hoặc service dùng chung.
+**Using Template across multiple services with the same logic.** Conditions are duplicated and can diverge. Encapsulate them into a fragment or a shared service.
 
-**Tạo fragment nhưng implementation không được phát hiện.** Kiểm tra tên hậu tố, package scan và cấu hình repository.
+**Creating a fragment whose implementation is not discovered.** Check the suffix name, package scan, and repository configuration.
 
-**Inject repository vào chính fragment của repository đó.** Có thể tạo phụ thuộc vòng. Inject KeyValueOperations hoặc một collaborator độc lập.
+**Injecting a repository into its own fragment.** This can create a circular dependency. Inject KeyValueOperations or an independent collaborator.
 
-**Cho rằng fragment mở rộng khả năng của adapter.** Fragment chỉ tổ chức logic; toán tử truy vấn vẫn phải được QueryEngine hỗ trợ.
+**Assuming a fragment extends the adapter's capabilities.** A fragment only organizes logic; query operators must still be supported by QueryEngine.
 
-**Lọc toàn bộ dữ liệu trong Java mà không đánh giá chi phí.** Cách này có thể phù hợp với Map nhỏ, nhưng không nên mặc định dùng cho tập dữ liệu lớn.
+**Filtering all data in Java without evaluating cost.** This may fit small Maps, but should not be used by default for large datasets.
 
-**Bỏ qua khác biệt phiên bản.** QueryCreator, QueryEngine và cấu hình Map repositories có thể khác giữa các phiên bản Spring Data. Kiểm tra API mà dự án đang dùng.
+**Ignoring version differences.** QueryCreator, QueryEngine, and Map repository configuration can differ between Spring Data versions. Check the API used by your project.
 
-## 10. Tự kiểm tra
+## 10. Self-Check
 
-1. Khi nào derived query là lựa chọn phù hợp nhất?
-2. Vì sao KeyValueTemplate phù hợp với bộ lọc có nhiều điều kiện tùy chọn?
-3. Custom repository fragment bổ sung hành vi vào repository theo cách nào?
-4. Với fragment interface `ProductSearch`, tên implementation mặc định là gì?
-5. Vì sao không nên inject ProductRepository vào ProductSearchImpl?
-6. Custom fragment có thể làm QueryEngine hỗ trợ một toán tử mới mà không cần mở rộng engine không?
-7. Khi nào nên mở rộng QueryCreator hoặc adapter?
-8. Vì sao không nên đọc toàn bộ keyspace rồi lọc trong Java cho mọi truy vấn?
+1. When is a derived query the best choice?
+2. Why is KeyValueTemplate suitable for filters with many optional conditions?
+3. How does a custom repository fragment add behavior to a repository?
+4. For the fragment interface `ProductSearch`, what is the default implementation name?
+5. Why should you not inject ProductRepository into ProductSearchImpl?
+6. Can a custom fragment make QueryEngine support a new operator without extending the engine?
+7. When should you extend QueryCreator or the adapter?
+8. Why should you avoid reading the entire keyspace and filtering in Java for every query?
 
-**Gợi ý trả lời:** derived query phù hợp điều kiện đơn giản và được hỗ trợ; Template tạo Criteria động; fragment kết hợp interface và implementation vào repository proxy; implementation mặc định là ProductSearchImpl; inject repository có thể tạo vòng phụ thuộc; fragment không tự mở rộng engine; cần mở rộng khi thiếu toán tử hoặc muốn dùng native store; lọc toàn bộ có chi phí bộ nhớ và thời gian.
+**Answer hints:** derived queries fit simple, supported conditions; Template builds dynamic Criteria; fragments compose an interface and implementation into the repository proxy; the default implementation is ProductSearchImpl; injecting the repository can create a circular dependency; fragments do not automatically extend the engine; extend when an operator is missing or you want native store capabilities; full-scan filtering incurs memory and time costs.
 
-## Kết luận
+## Conclusion
 
-Derived query phù hợp với điều kiện đơn giản, Template phù hợp với truy vấn động hoặc thao tác KeyValue trực tiếp, còn custom repository fragment giúp đóng gói logic đặc thù thành một phần của repository API. Hãy chọn theo độ phức tạp và nhu cầu tái sử dụng, giữ fragment implementation phụ thuộc vào KeyValueOperations thay vì chính repository, và nhớ rằng khả năng truy vấn cuối cùng vẫn do QueryCreator, QueryEngine và adapter quyết định.
-
+Derived queries fit simple conditions, Template fits dynamic queries or direct KeyValue operations, and custom repository fragments encapsulate specialized logic as part of the repository API. Choose based on complexity and reuse needs, keep fragment implementations depending on KeyValueOperations rather than the repository itself, and remember that ultimate querying capabilities remain determined by QueryCreator, QueryEngine, and the adapter.

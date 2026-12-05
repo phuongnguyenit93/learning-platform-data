@@ -1,8 +1,8 @@
-# Thử lại toàn bộ chu trình trên dữ liệu mới nhất trong Spring Data Couchbase
+# Retrying the Entire Cycle on the Latest Data in Spring Data Couchbase
 
-## 1. Tình huống: retry đúng là làm lại quyết định, không chỉ lặp câu lệnh ghi
+## 1. Scenario: A Proper Retry Redoes the Decision, Not Just the Write Call
 
-Một hệ thống đăng ký khóa học lưu số chỗ còn lại trong Couchbase:
+A course registration system stores remaining seat capacity in Couchbase:
 
 ```json
 {
@@ -19,53 +19,53 @@ Document ID:
 course-capacity::acme::java-101
 ```
 
-Hai request A và B cùng đăng ký một chỗ. Mỗi request đọc `remainingSeats = 2`, kiểm tra đủ chỗ và tính giá trị mới `1`. Nếu hệ thống dùng CAS, một request ghi thành công; request còn lại nhận **optimistic locking conflict** vì document đã thay đổi.
+Two requests A and B both register for one seat. Each reads `remainingSeats = 2`, checks availability, and computes the new value `1`. With CAS, one request writes successfully; the other gets an **optimistic locking conflict** because the document changed.
 
-Sai lầm phổ biến là chỉ lặp lại:
+A common mistake is repeating only:
 
 ```java
-repository.save(staleEntity); // Entity vẫn mang CAS cũ.
+repository.save(staleEntity); // Entity still carries the stale CAS.
 ```
 
-Lệnh ghi lại **không có thông tin mới**. Nó vẫn dựa trên body và token CAS lỗi thời. Cách xử lý đúng, khi nghiệp vụ cho phép tự retry, phải lặp **toàn bộ chu trình đọc → kiểm tra → tính toán → ghi**:
+That write attempt **has no fresh information**. It still relies on the stale body and stale CAS token. The right approach, when business rules allow automatic retries, is to repeat **the entire read → check → compute → write cycle**:
 
 ```mermaid
 flowchart TD
-    A["Bắt đầu một yêu cầu logic với operationId ổn định"] --> B["Đọc document và CAS hiện hành"]
-    B --> C["Kiểm tra quyền + bất biến nghiệp vụ trên dữ liệu vừa đọc"]
-    C -->|Không còn hợp lệ| D["Trả lỗi nghiệp vụ; không retry"]
-    C -->|Hợp lệ| E["Tính nội dung mới từ snapshot vừa đọc"]
-    E --> F["Replace/save có điều kiện CAS"]
-    F -->|Thành công| G["Xác nhận một lần; trả phiên bản mới"]
-    F -->|CAS conflict| H{"Còn ngân sách retry?"}
-    H -->|Có| I["Backoff ngắn có jitter"]
+    A["Start a logical request with a stable operationId"] --> B["Read current document and CAS"]
+    B --> C["Check permissions + business invariants on read data"]
+    C -->|No longer valid| D["Return business error; do not retry"]
+    C -->|Valid| E["Compute new content from read snapshot"]
+    E --> F["Conditional replace/save with CAS"]
+    F -->|Success| G["Confirm once; return new version"]
+    F -->|CAS conflict| H{"Retry budget remaining?"}
+    H -->|Yes| I["Short backoff with jitter"]
     I --> B
-    H -->|Không| J["Trả conflict / chuyển điều phối"]
-    F -->|Timeout không rõ commit| K["Đối soát bằng operationId; KHÔNG retry như CAS conflict"]
+    H -->|No| J["Return conflict / escalate"]
+    F -->|Timeout with unknown commit| K["Reconcile via operationId; DO NOT retry as CAS conflict"]
 ```
 
-Đây là bài học chuyên sâu về **retry toàn bộ read–modify–write trên dữ liệu mới nhất** trong chương **Khóa lạc quan** của Spring Data Couchbase. Nội dung bao gồm cơ chế CAS/`@Version`, code repository và Java SDK, backoff/retry budget, reactive resubscription, yêu cầu idempotency, HTTP If-Match, transaction, TTL và kiểm thử race.
+This is a deep-dive lesson on **retrying the full read–modify–write cycle on the latest data** in the **Optimistic Locking** chapter of Spring Data Couchbase. It covers CAS/`@Version` mechanics, repository and Java SDK code, backoff/retry budgets, reactive resubscription, idempotency requirements, HTTP `If-Match`, transactions, TTL, and race testing.
 
-### 1.1. Định nghĩa hai cụm từ dễ nhầm
+### 1.1. Defining Two Easily Confused Terms
 
-**Retry một mutation** nghĩa là gửi lại lệnh ghi, có thể với body và CAS cũ. Với optimistic conflict, việc này thường không giải quyết vấn đề.
+**Retrying a mutation** means resending a write command, possibly with the old body and CAS. For optimistic conflicts, this usually solves nothing.
 
-**Retry một command nghiệp vụ** nghĩa là tải lại dữ liệu, đánh giá lại yêu cầu trên phiên bản mới và tính lại sự thay đổi. Đây mới là mục tiêu của bài, **nhưng chỉ được phép** nếu command được thiết kế để tái đánh giá an toàn.
+**Retrying a business command** means reloading the data, re-evaluating the request on the fresh version, and recomputing the change. That is the goal of this lesson — **but it is only allowed** if the command is designed for safe re-evaluation.
 
-> **Quy tắc:** CAS mismatch là lời nhắc rằng giả định về dữ liệu đã sai. Phải kiểm tra lại giả định, không chỉ sửa số lần gọi `save`.
+> **Rule:** A CAS mismatch reminds you that an assumption about the data became invalid. Recheck the assumption — do not just increase `save` call counts.
 
-## 2. Nhìn rõ race trong chu trình read–modify–write
+## 2. Seeing the Race Inside Read–Modify–Write Clearly
 
-Quy trình đọc–sửa–ghi (*read–modify–write*, RMW) là:
+The *read–modify–write* (RMW) workflow is:
 
 ```text
-READ  -> đọc body của document K cùng CAS c0
-CHECK -> kiểm tra điều kiện nghiệp vụ trên body đó
-MODIFY-> tạo nội dung mới từ body đó
-WRITE -> yêu cầu replace K nếu CAS hiện hành vẫn bằng c0
+READ  -> read body of document K along with CAS c0
+CHECK -> check business preconditions on that body
+MODIFY-> produce new content from that body
+WRITE -> request replace K if current CAS still equals c0
 ```
 
-Với hai request:
+With two requests:
 
 ```mermaid
 sequenceDiagram
@@ -76,40 +76,40 @@ sequenceDiagram
     C-->>A: seats=2, CAS=c0
     B->>C: get(K)
     C-->>B: seats=2, CAS=c0
-    A->>A: kiểm tra >=1, tính 2-1=1
-    B->>B: kiểm tra >=1, tính 2-1=1
+    A->>A: check >=1, compute 2-1=1
+    B->>B: check >=1, compute 2-1=1
     A->>C: replace(K, seats=1, cas=c0)
     C-->>A: OK, CAS=c1
     B->>C: replace(K, seats=1, cas=c0)
     C-->>B: CAS mismatch
-    B->>C: get(K) ở lượt thử mới
+    B->>C: get(K) on new attempt
     C-->>B: seats=1, CAS=c1
-    B->>B: kiểm tra >=1, tính 1-1=0
+    B->>B: check >=1, compute 1-1=0
     B->>C: replace(K, seats=0, cas=c1)
     C-->>B: OK, CAS=c2
 ```
 
-Ở cuối, hai request hợp lệ đã lấy hết hai chỗ, giá trị lưu bằng `0`. Nếu số chỗ ban đầu là `1` thì khi B đọc lại sẽ thấy `0` và **không được ghi**, dù B còn số lần retry.
+At the end, two valid requests claimed both seats and the stored value is `0`. If initial seats had been `1`, B would re-read `0` and **must not write**, even if B still had retries left.
 
-### 2.1. Điều gì xảy ra nếu bỏ CAS?
+### 2.1. What Happens Without CAS?
 
-Hai request cùng đọc 2, cùng ghi 1; kết quả cuối có thể là 1 dù hai yêu cầu đã được chấp nhận. Đây là **lost update**. Một lệnh `replace`/`upsert` riêng lẻ có thể được thực thi nguyên tử, nhưng **cả chu trình RMW gồm nhiều bước không tự nguyên tử**.
+Both requests read `2` and write `1`; the final value could be `1` even though both requests were accepted. That is a **lost update**. An individual `replace`/`upsert` command executes atomically, yet **the multi-step RMW cycle is not automatically atomic**.
 
-### 2.2. CAS không khóa document trong khi Java tính toán
+### 2.2. CAS Does Not Lock the Document While Java Computes
 
-Couchbase trả CAS như một **token phiên bản opaque 64 bit**. Nó không phải counter nghiệp vụ hoặc timestamp và không thể tự tạo bằng `cas + 1`. Trong khoảng giữa `get` và `replace`, writer khác vẫn được quyền cập nhật document. Lúc ghi, server so token đã quan sát với token hiện hành và có thể từ chối nếu khác.
+Couchbase returns CAS as an **opaque 64-bit version token**. It is not a business counter or timestamp and cannot be computed manually via `cas + 1`. Between `get` and `replace`, other writers remain free to update the document. At write time, the server compares the observed token with the current token and rejects mismatches.
 
-| Khái niệm | Trả lời câu hỏi | Không tự bảo đảm |
+| Concept | Question Answered | Not Automatically Guaranteed |
 | --- | --- | --- |
-| Document ID / `@Id` | Đang sửa document nào trong collection? | Document không bị thay đổi |
-| CAS / `@Version` | Phiên bản được đọc còn hiện hành khi ghi không? | Điều kiện nghiệp vụ vẫn hợp lệ sau conflict |
-| Retry toàn chu trình | Có thể tính lại trên phiên bản mới không? | Request chưa từng commit trước timeout |
-| Idempotency key | Hai lần gửi có cùng ý định logic không? | Các thao tác của nhiều document cùng atomic |
-| Transaction | Nhiều thao tác tham gia cùng một commit không? | Side effect ngoài Couchbase được bao trùm |
+| Document ID / `@Id` | Which document in the collection is targeted? | That the document stays unchanged |
+| CAS / `@Version` | Is the read version still current at write time? | That business preconditions still hold after conflict |
+| Full-cycle retry | Can the command recompute on the new version? | That the request did not commit before a timeout |
+| Idempotency key | Do two submissions share one logical intent? | Atomicity across multiple documents |
+| Transaction | Do multiple operations share one commit? | Inclusion of side effects outside Couchbase |
 
-## 3. Tại sao lặp `save(staleEntity)` là sai?
+## 3. Why Repeating `save(staleEntity)` Is Wrong
 
-Giả sử entity có:
+Suppose an entity holds:
 
 ```text
 id      = course-capacity::acme::java-101
@@ -117,42 +117,42 @@ seats   = 2
 version = c0
 ```
 
-Một writer khác lưu thành công, tạo phiên bản `c1`. Sau đó:
+Another writer saves successfully, creating version `c1`. Then:
 
 ```java
-// Anti-pattern: dùng lại snapshot và CAS cũ.
+// Anti-pattern: reusing stale snapshot and CAS.
 for (int attempt = 0; attempt < 10; attempt++) {
     repository.save(staleEntity);
 }
 ```
 
-Nếu thao tác save dùng optimistic locking, lần thử với CAS `c0` tiếp tục bị từ chối. Nếu mã “sửa lỗi” bằng cách thay `version` hoặc ghi `upsert` không điều kiện, nó có thể **ghi đè dữ liệu mới và đánh bại chính cơ chế khóa lạc quan**.
+If `save` enforces optimistic locking, attempts with CAS `c0` keep getting rejected. If code "fixes" it by tampering with `version` or issuing an unconditional `upsert`, it **overwrites newer data and defeats optimistic locking**.
 
-Ba vấn đề của retry sai:
+Three flaws of a broken retry:
 
-1. **CAS cũ:** server không chấp nhận lệnh cập nhật có điều kiện.
-2. **Body cũ:** dữ liệu có thể thiếu cập nhật của writer khác.
-3. **Quy tắc cũ:** việc đặt một chỗ có thể không còn hợp lệ nếu sức chứa đã hết.
+1. **Stale CAS:** the server rejects the conditional update.
+2. **Stale body:** the payload may lack updates from other writers.
+3. **Stale validation:** reserving a seat may no longer be valid if capacity hit zero.
 
-Một vòng retry đúng phải có **lần đọc mới và đánh giá lại nghiệp vụ** trước mỗi lần ghi.
+A valid retry loop must perform **a fresh read and business re-evaluation** before each write.
 
-### 3.1. Một số phép biến đổi có thể tái áp dụng, một số thì không
+### 3.1. Some Transformations Can Reapply; Others Cannot
 
-| Ý định | Có thể áp dụng lại trên bản mới? | Điều kiện |
+| Intent | Can Reapply on Fresh Data? | Conditions |
 | --- | --- | --- |
-| Đặt `displayName` thành X | Có thể | Endpoint được phép ghi trên bản mới nhất; không vi phạm If-Match của UI |
-| Thêm tag vào một tập tag | Thường có | Kiểm tra tag đã tồn tại; tránh lặp side effect |
-| Trừ một chỗ còn lại | Có thể có điều kiện | Kiểm tra lại `remainingSeats >= 1` và idempotency của reservation |
-| Tăng `completedLessons` từ event | Chỉ theo chính sách | Không ghi lùi tiến độ; có thể cần sequence/event ID |
-| Trừ tiền trong ví | Không tự động | Cần operation ID, kiểm tra số dư, transaction/idempotency |
-| Chuyển order `NEW → PAID` | Phụ thuộc trạng thái mới | Không được tự ghi nếu đã `CANCELLED` hoặc event cũ |
-| Ghi toàn bộ form từ phiên bản cũ | Thường không | Phải tôn trọng ETag/If-Match mà người dùng đã xem |
+| Set `displayName` to X | Potentially | Endpoint is permitted to write on latest; no UI `If-Match` violation |
+| Add a tag to a tag set | Usually yes | Check whether tag already exists; avoid duplicate side effects |
+| Deduct one remaining seat | Conditionally | Recheck `remainingSeats >= 1` and reservation idempotency |
+| Advance `completedLessons` from event | Only per policy | Never move progress backward; may need sequence/event ID |
+| Deduct wallet balance | Not automatically | Needs operation ID, balance check, transaction/idempotency |
+| Transition order `NEW → PAID` | Depends on current state | Must not overwrite if `CANCELLED` or stale event |
+| Save whole form from old snapshot | Usually no | Must respect `ETag`/`If-Match` the user viewed |
 
-**Retry chỉ đúng khi phép biến đổi nghiệp vụ được định nghĩa trên dữ liệu mới nhất và có thể xác minh lại tại mỗi lượt.**
+**Retrying is valid only when the business transformation is defined on the latest state and can be revalidated on every attempt.**
 
-## 4. Mô hình Spring Data Couchbase dùng `@Version`
+## 4. Spring Data Couchbase Model Using `@Version`
 
-Ví dụ entity chứa số chỗ còn lại:
+Example entity storing remaining seats:
 
 ```java
 import java.time.Instant;
@@ -180,7 +180,7 @@ public class CourseCapacityDocument {
     public CourseCapacityDocument(
             String id, String tenantId, String courseId, int seats) {
         if (seats < 0) {
-            throw new IllegalArgumentException("seats phải >= 0");
+            throw new IllegalArgumentException("seats must be >= 0");
         }
         this.id = id;
         this.tenantId = tenantId;
@@ -197,7 +197,7 @@ public class CourseCapacityDocument {
 
     public void reserve(int units) {
         if (units <= 0) {
-            throw new IllegalArgumentException("units phải dương");
+            throw new IllegalArgumentException("units must be positive");
         }
         if (!"OPEN".equals(status)) {
             throw new CapacityClosedException();
@@ -213,13 +213,13 @@ public class CourseCapacityDocument {
 
 class CapacityClosedException extends RuntimeException {
     CapacityClosedException() {
-        super("Đã đóng đăng ký");
+        super("Registration is closed");
     }
 }
 
 class NotEnoughSeatsException extends RuntimeException {
     NotEnoughSeatsException() {
-        super("Không còn đủ chỗ");
+        super("Not enough seats remaining");
     }
 }
 ```
@@ -234,19 +234,19 @@ public interface CourseCapacityRepository
 }
 ```
 
-**Ý nghĩa các trường:**
+**Meaning of fields:**
 
-- `@Id` là document ID trong collection đích, ví dụ `course-capacity::acme::java-101`.
-- `@Version` đến từ `org.springframework.data.annotation.Version`. Với Couchbase, field này được framework dùng để ánh xạ CAS.
-- `remainingSeats` và `status` là **trạng thái nghiệp vụ**; chúng phải được kiểm tra lại sau khi đọc phiên bản mới.
-- `updatedAt` dùng cho audit/quan sát, **không thay thế CAS**.
-- Không có setter công khai để client tự tăng CAS hoặc làm rỗng version.
+- `@Id` is the document ID in the target collection, e.g. `course-capacity::acme::java-101`.
+- `@Version` comes from `org.springframework.data.annotation.Version`. With Couchbase, the framework uses this field to map CAS.
+- `remainingSeats` and `status` are **business state**; they must be rechecked after reading the fresh version.
+- `updatedAt` is for auditing/observability; **it does not replace CAS**.
+- There is no public setter allowing callers to manually increment CAS or clear `version`.
 
-Entity mới với version chưa có được xử lý khác entity đã tải từ database. Một object vừa tạo với `id` đã được cấp vẫn có thể **chưa có CAS**; không dựng lại entity từ HTTP body rồi gọi `save` để giả định đó là bản cập nhật có điều kiện.
+A new entity without a version is handled differently from an entity loaded from the database. A newly constructed object with a pre-assigned `id` can still **lack a CAS**; do not rebuild an entity from an HTTP body and call `save` assuming it performs a conditional update.
 
-## 5. Vòng retry toàn chu trình bằng repository blocking
+## 5. Full-Cycle Retry Loop Using a Blocking Repository
 
-Hàm dưới đây thực hiện **một command RMW trên một document**, thử tối đa ba lần, và chỉ retry loại conflict mà optimistic locking nhận diện.
+The method below performs **one single-document RMW command**, attempts up to three tries, and retries only conflicts recognized by optimistic locking.
 
 ```java
 import java.util.NoSuchElementException;
@@ -264,113 +264,113 @@ public final class CapacityService {
             int units) {
 
         if (units <= 0) {
-            throw new IllegalArgumentException("units phải dương");
+            throw new IllegalArgumentException("units must be positive");
         }
 
         final int maxAttempts = 3;
 
         for (int attempt = 1; attempt <= maxAttempts; attempt++) {
-            // Bước 1: GET mới trong MỖI lượt thử.
+            // Step 1: fresh GET on EVERY attempt.
             CourseCapacityDocument current = repository
                 .findById(authorizedCapacityId)
                 .orElseThrow(() ->
-                    new NoSuchElementException("Không thấy lớp học"));
+                    new NoSuchElementException("Course capacity not found"));
 
-            // Bước 2: kiểm tra nghiệp vụ và tính lại trên dữ liệu mới.
-            // Nếu lớp đóng/không đủ chỗ: lỗi domain, KHÔNG retry CAS.
+            // Step 2: check business rules and recompute on fresh data.
+            // If closed/not enough seats: domain error, DO NOT CAS-retry.
             current.reserve(units);
 
             try {
-                // Bước 3: lưu với CAS thuộc entity vừa đọc.
-                // Chỉ writer thấy phiên bản vẫn đúng mới được ghi.
+                // Step 3: save with the CAS belonging to the newly read entity.
+                // Only a writer whose version is still current may write.
                 return repository.save(current);
             } catch (OptimisticLockingFailureException conflict) {
                 if (attempt == maxAttempts) {
                     throw conflict;
                 }
-                // Production: áp dụng backoff/jitter và giới hạn tổng
-                // thời gian; không chèn payment/email ở đây.
+                // Production: apply backoff/jitter and total time limit;
+                // do not place payment/email calls here.
             }
         }
 
-        throw new IllegalStateException("Không thể tới nhánh này");
+        throw new IllegalStateException("Unreachable branch");
     }
 }
 ```
 
-Giả định `authorizedCapacityId` đã được xác thực, ủy quyền đối với tenant và repository trỏ đúng collection. Ví dụ này cố ý không nhúng toàn bộ hệ thống đặt chỗ/thanh toán để nổi bật **phạm vi retry**.
+This assumes `authorizedCapacityId` has already been authenticated, authorized for the tenant, and the repository targets the right collection. The example intentionally omits full booking/payment orchestration to highlight **the retry scope**.
 
-### 5.1. Tại sao vị trí `findById` quan trọng?
+### 5.1. Why Does the Position of `findById` Matter?
 
-Nếu `findById` nằm **ngoài** vòng `for`, các lượt sau vẫn dùng bản cũ. Ở đây, mỗi lần lặp lại:
+If `findById` sat **outside** the `for` loop, subsequent iterations would reuse the stale snapshot. Here, every iteration:
 
-1. Tải body cùng CAS mới.
-2. Kiểm tra trạng thái `OPEN` và số chỗ còn lại.
-3. Tính số chỗ sau khi đặt.
-4. `save` có điều kiện CAS.
-5. Nếu CAS conflict, bắt đầu lượt khác từ bước 1.
+1. Loads the fresh body and CAS.
+2. Checks `OPEN` status and remaining seats.
+3. Computes seats after reservation.
+4. Calls `save` with the CAS condition.
+5. On CAS conflict, restarts from step 1.
 
-Không dùng `current.setVersion(...)` với một số tự tính hoặc cố tình đặt version `null`. CAS là metadata do Couchbase quản lý; phải lấy từ document thật.
+Never call `current.setVersion(...)` with a calculated value or deliberately null out `version`. CAS is server-managed metadata; it must come from the real document.
 
-### 5.2. Khi nào vòng lặp dừng?
+### 5.2. When Does the Loop Stop?
 
-Có ba nhánh chính:
+There are three main outcomes:
 
-| Trạng thái sau một lượt | Hành động |
+| Outcome After an Attempt | Action |
 | --- | --- |
-| `save` thành công | Trả entity kết quả/CAS mới, **không** chạy tiếp |
-| `reserve` phát hiện không đủ chỗ hoặc lớp đóng | Trả lỗi nghiệp vụ; retry CAS không giúp |
-| `save` nhận optimistic conflict | Có thể đọc lại nếu còn ngân sách |
-| Hết số lần retry | Trả conflict/chuyển xử lý khác, không ghi mù |
-| Timeout hoặc lỗi mạng không rõ commit | **Không** xử lý như CAS mismatch; cần đối soát |
-| Document bị xóa/hết TTL | Theo policy not-found, không tự reset version rồi insert |
+| `save` succeeds | Return resulting entity/new CAS; **stop** looping |
+| `reserve` finds insufficient seats or closed class | Return business error; CAS retries cannot help |
+| `save` hits optimistic conflict | May re-read if budget remains |
+| Retry budget exhausted | Return conflict / escalate; never write blindly |
+| Timeout or network error with unknown commit | **Do not** treat as CAS mismatch; reconcile |
+| Document deleted / TTL expired | Follow not-found policy; do not reset version and insert |
 
-Một thuật toán retry hữu hạn phải có **điểm kết thúc** rõ. Vòng `while(true)` có thể gây starvation khi nhiều writer cập nhật cùng một hot key.
+A bounded retry algorithm must have a clear **stopping condition**. A `while(true)` loop risks starvation when many writers hammer one hot key.
 
-### 5.3. Retry tối đa ba lần nghĩa là gì?
+### 5.3. What Does "Retry Up to Three Times" Mean?
 
-Trong code blocking ở trên, `maxAttempts=3` nghĩa là **nhiều nhất ba lần thử tổng cộng**, bao gồm lần đầu. Với API Reactor `Retry.backoff(2, ...)` ở phần sau, số `2` lại biểu thị **hai lần retry bổ sung**, tức tối đa ba lần subscribe/lượt thử.
+In the blocking code above, `maxAttempts=3` means **at most three total attempts**, including the initial try. In Reactor's `Retry.backoff(2, ...)` shown later, `2` means **two additional retries**, i.e. up to three total subscriptions/attempts.
 
-Khi cấu hình, phải thống nhất cách đếm để không vô tình mở rộng tải lên Couchbase.
+When configuring budgets, align your counting convention so you do not inadvertently multiply load on Couchbase.
 
-## 6. Cần ngân sách retry, backoff và jitter
+## 6. Retry Budgets, Backoff, and Jitter Are Essential
 
-Một vòng retry ngay lập tức có thể khiến nhiều worker đồng loạt tranh tiếp cùng document:
+An immediate retry loop causes contending workers to collide on the same document simultaneously:
 
 ```text
-100 worker cùng đọc CAS c0
-1 worker ghi thành công
-99 worker retry đồng thời -> tiếp tục tranh CAS c1
+100 workers concurrently read CAS c0
+1 writer succeeds
+99 workers retry concurrently -> contend on CAS c1 again
 ...
 ```
 
-Hiện tượng này gọi là **retry storm**. Một thiết kế production nên đặt:
+This phenomenon is a **retry storm**. A production design should enforce:
 
-- **Giới hạn số lần thử:** ví dụ 2–4 lần tùy workload, không mặc định con số cố định cho mọi thao tác.
-- **Giới hạn tổng thời gian:** không tiếp tục retry khi request đã vượt deadline/SLA.
-- **Backoff:** chờ ngắn sau conflict thay vì lập tức tấn công lại key nóng.
-- **Jitter:** làm lệch thời gian giữa các worker để tránh tất cả tỉnh dậy đồng thời.
-- **Chỉ số và cảnh báo:** tỷ lệ conflict, số lượt retry, độ trễ, số yêu cầu vượt ngân sách.
+- **Attempt limit:** e.g., 2–4 attempts depending on workload, not one blind constant for every operation.
+- **Total time budget:** stop retrying once the request approaches its deadline/SLA.
+- **Backoff:** pause briefly after a conflict rather than hammering the hot key immediately.
+- **Jitter:** stagger wakeups across workers so they do not wake up in lockstep.
+- **Metrics and alerts:** conflict rate, retry count, latency, and budget-exhaustion rate.
 
-Ví dụ một lịch chờ minh họa:
+Example illustrative schedule:
 
-| Sau lượt thất bại | Thời gian chờ cơ sở | Jitter minh họa |
+| After Failed Attempt | Base Wait | Illustrative Jitter |
 | --- | ---: | ---: |
-| Lượt 1 | 20 ms | 10–30 ms |
-| Lượt 2 | 40 ms | 20–60 ms |
-| Lượt 3 | 80 ms | 40–120 ms |
+| Attempt 1 | 20 ms | 10–30 ms |
+| Attempt 2 | 40 ms | 20–60 ms |
+| Attempt 3 | 80 ms | 40–120 ms |
 
-**Các số trên chỉ minh họa**, không phải khuyến nghị chung của Couchbase. Phải dựa vào tốc độ ghi, contention, latency và timeout budget thật. Khi code blocking sử dụng sleep/backoff, cũng cần tính tới khả năng giữ thread và lượng request đang đợi; với reactive, dùng operator bất đồng bộ.
+**These numbers are illustrative only**, not universal Couchbase recommendations. Tune based on real write speed, contention, latency, and timeout budgets. In blocking code, `sleep`/backoff holds threads and queued requests; in reactive code, use non-blocking operators.
 
-### 6.1. Khi nào không nên retry nhiều lần?
+### 6.1. When Should You Not Retry Repeatedly?
 
-Nếu một document chứa trạng thái bị hàng nghìn writer tranh chấp, retry thêm có thể làm hiệu năng tệ hơn. Cân nhắc tách aggregate, serialize theo key, sub-document atomic operation hoặc atomic counter khi ngữ nghĩa phù hợp.
+If a stateful document faces contention from thousands of writers, more retries can degrade performance further. Consider splitting aggregates, serializing per key, atomic sub-document operations, or atomic counters when semantics allow.
 
-Không dùng counter mù nếu nghiệp vụ yêu cầu điều kiện `remainingSeats >= 0`: thao tác giảm phải giữ bất biến và không xử lý lặp request. CAS có thể bị thay bằng thiết kế atomic phù hợp, nhưng điều kiện nghiệp vụ vẫn phải được bảo đảm.
+Do not use a blind counter if the business requires `remainingSeats >= 0`: decrements must enforce the invariant and prevent duplicate processing. CAS can be replaced by a suitable atomic design, while business invariants remain mandatory.
 
-## 7. Cùng mô hình bằng Couchbase Java SDK
+## 7. The Same Pattern with the Couchbase Java SDK
 
-SDK trực tiếp dùng `GetResult.cas()` và `ReplaceOptions.cas(...)`. Khác với repository, SDK không tự đọc annotation `@Version` trên Java class.
+The direct SDK uses `GetResult.cas()` and `ReplaceOptions.cas(...)`. Unlike repositories, the SDK does not read `@Version` annotations on Java classes.
 
 ```java
 import com.couchbase.client.core.error.CasMismatchException;
@@ -390,12 +390,12 @@ public final class CapacityKvService {
 
     public long reserveWithCasRetry(String key, int units) {
         if (units <= 0) {
-            throw new IllegalArgumentException("units phải dương");
+            throw new IllegalArgumentException("units must be positive");
         }
 
         final int maxAttempts = 3;
         for (int attempt = 1; attempt <= maxAttempts; attempt++) {
-            // Lần đọc MỚI của từng lượt, CAS cùng phiên bản với body.
+            // FRESH read per attempt; CAS from the same version as body.
             GetResult observed = collection.get(key);
             JsonObject content = observed.contentAsObject();
 
@@ -422,51 +422,51 @@ public final class CapacityKvService {
                 if (attempt == maxAttempts) {
                     throw conflict;
                 }
-                // Thêm backoff/jitter/deadline phù hợp ở production.
+                // Add appropriate backoff/jitter/deadline in production.
             }
         }
 
-        throw new IllegalStateException("Không thể tới nhánh này");
+        throw new IllegalStateException("Unreachable branch");
     }
 }
 ```
 
-Đây là code cho một lần **logical command** chưa commit ở nơi khác. Nó không cung cấp idempotency cho HTTP retry sau timeout và chưa xử lý tất cả lỗi hạ tầng.
+This handles a single **logical command** not committed elsewhere. It does not provide HTTP retry idempotency after timeouts or cover every infrastructure failure.
 
-### 7.1. Đừng trộn CAS của lần đọc khác vào body đang sửa
+### 7.1. Never Mix CAS from Another Read into the Body Being Modified
 
-Sai:
+Wrong:
 
 ```java
 GetResult oldRead = collection.get(key);
 JsonObject oldBody = oldRead.contentAsObject();
 
-// Trong khi đó có writer khác ghi...
+// Meanwhile another writer updates...
 GetResult latestRead = collection.get(key);
 
-// Sai: dùng body cũ với CAS mới để hợp thức hóa snapshot cũ.
+// Wrong: using old body with new CAS to legitimize a stale snapshot.
 collection.replace(
     key,
     oldBody,
     replaceOptions().cas(latestRead.cas()));
 ```
 
-Ở đây, CAS mới không làm nội dung `oldBody` trở thành hiện hành. Nó có thể khiến server chấp nhận ghi đè thay đổi mà `latestRead` đã thấy.
+Here, the fresh CAS does not make `oldBody` fresh. It causes the server to accept overwriting changes that `latestRead` already saw.
 
-**Mỗi lượt thử phải giữ cùng cặp “body đã đọc + CAS của chính body đó”**, tính toán từ phiên bản ấy và truyền CAS tương ứng.
+**Each attempt must keep the paired "read body + CAS of that exact body"**, compute from that version, and pass that matching CAS.
 
-### 7.2. Không coi `DocumentExistsException` là CAS conflict
+### 7.2. Do Not Treat `DocumentExistsException` as a CAS Conflict
 
-- `insert(key, body)` dùng khi cần tạo mới nếu key chưa tồn tại; trùng key dẫn tới lỗi create.
-- `replace(key, body, CAS)` dùng khi đã có document và cần sửa đúng phiên bản.
-- `upsert` không điều kiện có thể ghi đè và không tự bảo vệ lost update.
-- `remove` có thể dùng CAS để chỉ xóa đúng phiên bản đã đọc.
+- `insert(key, body)` creates a document only if absent; key collision causes a create error.
+- `replace(key, body, CAS)` updates an existing document at a specific version.
+- Unconditional `upsert` can overwrite and offers no automatic lost-update protection.
+- `remove` can use CAS to delete only the exact read version.
 
-Không thay một `replace` gặp `CasMismatchException` bằng `upsert` để “cố thành công”.
+Never replace a `replace` that threw `CasMismatchException` with an `upsert` just to "make it succeed".
 
-## 8. Reactive: retry phải bao quanh cả chuỗi đọc–sửa–ghi
+## 8. Reactive: Retries Must Wrap the Entire Read–Modify–Write Chain
 
-Với Reactor, điều quan trọng là **vị trí đặt `retryWhen(...)`**. Retry chỉ một publisher `save(staleEntity)` có thể dùng lại entity và CAS cũ. Retry từ đầu chuỗi `findById → reserve → save` khiến mỗi lần subscribe đọc lại dữ liệu.
+In Reactor, **where you place `retryWhen(...)`** is critical. Retrying only a `save(staleEntity)` publisher reuses the stale entity and CAS. Retrying from the start of `findById → reserve → save` makes every resubscription re-read the document.
 
 ```java
 import java.time.Duration;
@@ -492,15 +492,15 @@ public final class ReactiveCapacityService {
 
         if (units <= 0) {
             return Mono.error(
-                new IllegalArgumentException("units phải dương"));
+                new IllegalArgumentException("units must be positive"));
         }
 
         return Mono.defer(() ->
                 repository.findById(authorizedCapacityId)
                     .switchIfEmpty(Mono.error(
-                        new NoSuchElementException("Không thấy lớp học")))
+                        new NoSuchElementException("Course capacity not found")))
                     .flatMap(current -> {
-                        // Có phiên bản mới sau mỗi subscription.
+                        // Gets a fresh version on each subscription.
                         current.reserve(units);
                         return repository.save(current);
                     }))
@@ -515,22 +515,22 @@ public final class ReactiveCapacityService {
 }
 ```
 
-Ý nghĩa:
+How it works:
 
-- `Mono.defer` tạo luồng thực thi khi có subscription; một lần resubscribe đi vào **`findById` mới**.
-- `retryWhen` nằm **bên ngoài toàn bộ luồng**, không chỉ bao quanh `save`.
-- `filter` chỉ chọn lỗi optimistic locking để retry; `NotEnoughSeatsException`, lỗi validation, not-found hay timeout không được tự gom chung.
-- `Retry.backoff(2,...)` cho tối đa **hai lượt retry sau lượt đầu**.
-- `onRetryExhaustedThrow` bảo toàn lỗi cuối để controller phân loại, thay vì không chủ đích nhận một exception bọc khác.
-- Không có payment/email/event publish trong nhánh có thể bị subscribe lại.
+- `Mono.defer` constructs the execution chain on subscription; each resubscription enters a **fresh `findById`**.
+- `retryWhen` wraps **the entire flow**, not just `save`.
+- `filter` retries only optimistic locking errors; `NotEnoughSeatsException`, validation errors, not-found, and timeouts are excluded.
+- `Retry.backoff(2, ...)` grants up to **two retries after the initial attempt**.
+- `onRetryExhaustedThrow` preserves the final error for controller classification instead of wrapping it unintentionally.
+- No payment, email, or event publishing sits inside the resubscribable branch.
 
-Đây là ví dụ cho một đường reactive repository đã được cấu hình và authorized. Khi sản xuất, còn phải xét deadline của request, cancellation, metrics, hợp đồng idempotency và khả năng các writer khác không dùng CAS.
+This illustrates a configured, authorized reactive repository path. Production code must also account for request deadlines, cancellation, metrics, idempotency contracts, and non-CAS writers.
 
-### 8.1. Vị trí retry sai
+### 8.1. Wrong Retry Placement
 
 ```java
-// Anti-pattern: staleEntity được đọc từ trước và giữ CAS cũ.
-// Ví dụ là method minh họa trong class có trường repository.
+// Anti-pattern: staleEntity was read earlier and holds a stale CAS.
+// Illustrative method inside a class with a repository field.
 public Mono<CourseCapacityDocument> retryOnlySave(
         CourseCapacityDocument staleEntity) {
     return repository.save(staleEntity)
@@ -538,24 +538,24 @@ public Mono<CourseCapacityDocument> retryOnlySave(
 }
 ```
 
-Đây là anti-pattern về **phạm vi retry**: dù method có thể được gọi, các lần resubscribe không thực hiện `findById` mới hoặc đánh giá lại business rule. Không áp dụng mẫu này khi cần xử lý optimistic locking conflict.
+This is a **retry-scope** anti-pattern: although the method compiles, resubscriptions neither perform a fresh `findById` nor re-evaluate business rules. Never use this pattern for handling optimistic locking conflicts.
 
-### 8.2. Retry không làm cho subscription “exactly once”
+### 8.2. Retrying Does Not Make Subscriptions "Exactly Once"
 
-Reactor có thể resubscribe cùng pipeline. Nếu bạn sinh UUID, gọi payment gateway hoặc gửi email bên trong một đoạn được retry, side effect đó có thể chạy nhiều lần.
+Reactor can resubscribe the pipeline. If you generate UUIDs, call a payment gateway, or send emails inside a retried segment, those side effects can execute multiple times.
 
-Do đó:
+Therefore:
 
-1. Chọn business operation ID/idempotency key **ổn định** cho cùng logical request.
-2. Khi retry CAS, chỉ lặp các thao tác tính toán/đọc/ghi đủ điều kiện.
-3. Dời side effect ngoài Couchbase sang giai đoạn sau khi kết quả đã được xác nhận, hoặc dùng outbox/downstream idempotency.
-4. Không dùng `retryWhen` làm bằng chứng chỉ một order/enrollment được tạo.
+1. Use a **stable** business operation ID / idempotency key for the logical request.
+2. During CAS retries, repeat only eligible read/validate/write steps.
+3. Move external side effects after confirmed commit, or use an outbox / downstream idempotency.
+4. Never rely on `retryWhen` as proof that only one order or enrollment was created.
 
-## 9. Spring Retry: retry phương thức chứa toàn bộ chu trình
+## 9. Spring Retry: Annotating the Method Containing the Full Cycle
 
-Một số ứng dụng dùng Spring Retry hoặc AOP. Cơ chế annotation có thể tiện, nhưng phải đặt retry ở **phương thức chứa cả find + validate + save**, không chỉ phương thức `repository.save`.
+Some applications use Spring Retry or AOP. Annotations can be convenient, provided retry wraps **the method containing find + validate + save**, not just `repository.save`.
 
-Ví dụ minh họa khi dự án có Spring Retry và đã bật cơ chế hỗ trợ:
+Illustrative example when Spring Retry is present and enabled:
 
 ```java
 import org.springframework.dao.OptimisticLockingFailureException;
@@ -585,59 +585,59 @@ public class CapacityRetryFacade {
 }
 ```
 
-Ví dụ chỉ minh họa scope. Lớp phải là **bean được Spring quản lý và được gọi qua proxy** thì cơ chế annotation mới có thể hoạt động theo dự kiến. Trên Spring Retry phiên bản cụ thể, hãy xác minh availability/cú pháp `@Retryable` và `@Backoff`, bật retry qua cấu hình phù hợp và kiểm tra độ dài retry trước deadline.
+This illustrates scope only. The class must be a **Spring-managed bean invoked through its proxy** for the annotation to activate as intended. For your specific Spring Retry version, verify `@Retryable` / `@Backoff` availability and syntax, enable retry configuration, and bound total retry time within request deadlines.
 
-**Hai bẫy AOP quan trọng:**
+**Two crucial AOP traps:**
 
-- **Self-invocation:** gọi một phương thức `@Retryable` từ phương thức khác **trên cùng instance** có thể bypass proxy; annotation không kích hoạt như kỳ vọng.
-- **Transaction boundary:** `@Retryable` và `@Transactional` có thứ tự interceptors và scope. Không giả định mỗi lượt thử tự có một transaction mới hợp lệ hoặc transaction đã aborted có thể được reuse. Kiểm thử và cấu hình retry–transaction rõ ràng theo stack đang dùng.
+- **Self-invocation:** calling a `@Retryable` method from another method **on the same instance** bypasses the proxy, so retry does not trigger.
+- **Transaction boundaries:** `@Retryable` and `@Transactional` have interceptor ordering and scope interactions. Never assume every retry automatically opens a clean transaction or can reuse an aborted one. Configure and test retry–transaction ordering explicitly for your stack.
 
-Không thêm annotation rồi coi mọi lỗi là retryable. Lỗi nghiệp vụ, permission, timeout không rõ commit và lỗi không thể phục hồi cần được xử lý riêng.
+Do not slap `@Retryable` on and treat all errors as retryable. Domain errors, permission errors, ambiguous timeouts, and unrecoverable faults need distinct handling.
 
-## 10. Phân loại lỗi trước khi quyết định retry
+## 10. Classify Errors Before Deciding to Retry
 
-Cùng một endpoint `save` có thể thất bại bởi nhiều nguyên nhân. Hành vi phù hợp phụ thuộc vào ngữ nghĩa, không chỉ HTTP status:
+The same `save` endpoint can fail for many reasons. Proper behavior depends on semantics, not merely HTTP status:
 
-| Lỗi hoặc tình huống | Có retry toàn RMW tự động không? | Giải thích |
+| Error or Situation | Auto-Retry Full RMW? | Explanation |
 | --- | --- | --- |
-| `OptimisticLockingFailureException` do stale CAS | **Có điều kiện** | Đọc lại + tái đánh giá nếu command cho phép |
-| SDK `CasMismatchException` | **Có điều kiện** | Chỉ retry khi giữ đúng logical intent |
-| Hết chỗ, trạng thái CLOSED | **Không** | Bất biến nghiệp vụ không còn hợp lệ |
-| Dữ liệu đầu vào sai | **Không** | Cần caller sửa request |
-| Thiếu quyền tenant | **Không** | Retry không cấp quyền |
-| Document không còn tồn tại | Thường **không** theo update-only | Cần policy về TTL/xóa/tạo lại |
-| Insert trùng key | Không coi là stale CAS | Cần kiểm tra ID/identity, idempotency |
-| Timeout không biết mutation đã commit chưa | **Không** retry mù | Cần reconciliation, xem phần 11 |
-| Lỗi dịch vụ hạ tầng tạm thời | Theo resilience policy riêng | Không gộp với optimistic retry |
-| Transaction abort/conflict | Theo API transaction | Tái chạy transaction theo hướng dẫn, tránh side effect lặp |
-| Client `If-Match` đã cũ | **Không vượt điều kiện** | Trả 412 để caller quyết định |
-| Worker event cũ nhưng state hiện mới hơn | **Không** | Loại event/gộp theo sequence nghiệp vụ |
+| `OptimisticLockingFailureException` from stale CAS | **Conditionally** | Re-read + re-evaluate if command permits |
+| SDK `CasMismatchException` | **Conditionally** | Retry only while preserving logical intent |
+| No seats left, `CLOSED` status | **No** | Business invariant no longer holds |
+| Invalid input payload | **No** | Caller must fix the request |
+| Missing tenant permission | **No** | Retrying does not grant authorization |
+| Document no longer exists | Usually **no** for update-only | Apply TTL/deletion/recreation policy |
+| Insert duplicate key | Do not treat as stale CAS | Check ID/identity and idempotency |
+| Timeout unsure whether mutation committed | **Never** blind-retry | Reconcile first; see Section 11 |
+| Transient infrastructure error | Per separate resilience policy | Do not mix with optimistic retries |
+| Transaction abort/conflict | Per transaction API | Re-run transaction per guidelines; avoid duplicate effects |
+| Client `If-Match` is stale | **Never bypass** | Return `412` so caller decides |
+| Stale worker event while state is newer | **No** | Discard or merge by business sequence |
 
-### 10.1. Lỗi được kỳ vọng không nên bị che bằng 500
+### 10.1. Expected Failures Should Not Be Masked as `500`
 
-Ở API command không yêu cầu If-Match từ caller, khi hết retry do optimistic conflict, phản hồi `409 Conflict` có mã lỗi ổn định thường hợp lý.
+For command APIs not requiring `If-Match` from callers, returning `409 Conflict` with a stable error code when optimistic retries exhaust is usually appropriate.
 
-Ở API có `If-Match` của client, stale version là **tiền điều kiện HTTP thất bại**: phản hồi `412 Precondition Failed`, không tự đọc bản mới rồi ghi đè. Nếu endpoint bắt buộc If-Match nhưng caller không gửi, có thể phản hồi `428 Precondition Required`.
+For APIs with client `If-Match`, a stale version is a **failed HTTP precondition**: return `412 Precondition Failed` instead of reading the latest version and overwriting. If `If-Match` is required and omitted, return `428 Precondition Required`.
 
-Không ngầm chuyển lỗi optimistic conflict thành một chuỗi retry vô tận hoặc một status 500 chung chung.
+Never silently turn optimistic conflicts into infinite retries or generic `500` errors.
 
-## 11. Timeout sau mutation: trường hợp nguy hiểm hơn CAS mismatch
+## 11. Post-Mutation Timeouts: More Dangerous Than CAS Mismatches
 
-CAS mismatch của một `replace` có điều kiện nghĩa là thao tác đó **không thể ghi trên phiên bản đã yêu cầu**. Nhưng timeout có thể xảy ra **sau khi Couchbase đã ghi thành công** và trước khi response tới client.
+A CAS mismatch on a conditional `replace` guarantees the operation **did not write onto the requested version**. A timeout, however, can occur **after Couchbase already committed** and before the response reached the client.
 
 ```text
 T0: Worker A GET K -> CAS c0, remaining=2
 T1: A REPLACE remaining=1, CAS c0
-T2: Server có thể commit; response bị mất
-T3: A thấy timeout, không biết đã trừ hay chưa
-T4: Nếu A đọc lại K rồi trừ thêm 1 -> có thể trừ hai lần
+T2: Server may commit; response is lost
+T3: A sees timeout, unsure whether seat was deducted
+T4: If A re-reads K and deducts 1 again -> may deduct twice
 ```
 
-Đây là lý do không được retry mọi exception bằng cùng một thuật toán “đọc mới rồi tính lại”.
+This is why you cannot handle every exception with one "re-read and recompute" algorithm.
 
-### 11.1. Bảo vệ một logical operation qua nhiều lần gửi
+### 11.1. Protecting One Logical Operation Across Retries
 
-Nếu nghiệp vụ là **đặt một chỗ** cho người học, cần identity của chính yêu cầu đặt chỗ:
+If the business operation is **reserving a seat** for a learner, give the reservation request its own identity:
 
 ```text
 reservationOperationId = reg-2026-00017
@@ -645,29 +645,29 @@ document ID capacity   = course-capacity::acme::java-101
 document ID enrollment = enrollment::acme::reg-2026-00017
 ```
 
-Một workflow có thể:
+A workflow can:
 
-1. Kiểm tra hoặc claim operation ID bằng document chống lặp.
-2. Lưu trạng thái/identity nhất quán với thao tác trừ chỗ và tạo enrollment.
-3. Khi timeout, tra cứu kết quả theo operation ID trước khi thử tiếp.
-4. Dùng transaction phù hợp nếu hai document cần cập nhật nguyên tử.
-5. Phát email/event theo cơ chế outbox hoặc downstream idempotency.
+1. Check or claim the operation ID via a deduplication document.
+2. Persist state/identity consistently with seat deduction and enrollment creation.
+3. On timeout, look up the outcome by operation ID before trying again.
+4. Use an appropriate transaction if both documents must update atomically.
+5. Emit emails/events via an outbox or downstream idempotency.
 
-**Không dùng `@Version` làm idempotency key.** CAS thay đổi theo mỗi mutation, còn operation ID phải ổn định qua retry của cùng ý định.
+**Never use `@Version` as an idempotency key.** CAS changes on every mutation, whereas an operation ID must remain stable across retries of the same intent.
 
-### 11.2. CAS mismatch sau timeout không giải thích được outcome ban đầu
+### 11.2. A CAS Mismatch After a Timeout Cannot Explain the Initial Outcome
 
-Giả sử A nhận timeout rồi cố lại với CAS c0, lần hai nhận CAS mismatch. Có thể:
+Suppose A times out, then retries with CAS `c0` and receives a CAS mismatch. Possible explanations:
 
-- Lần đầu **đã ghi thành công**, CAS đổi sang c1.
-- Writer **khác** ghi, CAS đổi sang c1.
-- Có nhiều thay đổi đã diễn ra giữa hai lượt.
+- The first attempt **succeeded**, changing CAS to `c1`.
+- **Another writer** wrote, changing CAS to `c1`.
+- Multiple changes occurred in between.
 
-Chỉ nhìn CAS mismatch không đủ xác định điều nào đã xảy ra. Cần đối soát với business operation ID, record bền vững và các trạng thái liên quan.
+Seeing a CAS mismatch alone cannot distinguish these cases. Reconcile against the business operation ID, durable records, and related state.
 
-## 12. HTTP If-Match: không tự retry bằng cách chấp nhận phiên bản mới
+## 12. HTTP `If-Match`: Never Auto-Retry by Accepting the Newer Version
 
-Một endpoint chỉnh sửa course từ giao diện thường yêu cầu client cung cấp phiên bản đã xem:
+A UI course-editing endpoint usually requires the client to supply the version it viewed:
 
 ```http
 GET /api/courses/java-101
@@ -676,89 +676,89 @@ HTTP/1.1 200 OK
 ETag: "opaque-version-c0"
 Content-Type: application/json
 
-{"displayTitle":"Java căn bản"}
+{"displayTitle":"Java Fundamentals"}
 ```
 
-Sau khi người khác sửa course, client gửi:
+After someone else edits the course, the client sends:
 
 ```http
 PUT /api/courses/java-101
 If-Match: "opaque-version-c0"
 Content-Type: application/json
 
-{"displayTitle":"Java nâng cao"}
+{"displayTitle":"Java Advanced"}
 ```
 
-Nếu CAS hiện hành đã đổi, đúng hợp đồng phải là **từ chối điều kiện** (thường 412), không tự đọc CAS mới rồi lưu `"Java nâng cao"`. Làm vậy có thể ghi đè sửa đổi mà người dùng chưa bao giờ xem.
+If the current CAS has changed, the contract requires **rejecting the precondition** (typically `412`), not reading the new CAS and saving `"Java Advanced"`. Doing the latter can overwrite edits the user never saw.
 
-### 12.1. Phân biệt hai loại command
+### 12.1. Distinguishing Two Command Types
 
-| Loại command | Mục tiêu | Hành vi khi CAS mismatch |
+| Command Type | Goal | Behavior on CAS Mismatch |
 | --- | --- | --- |
-| “Áp dụng thay đổi này lên **trạng thái mới nhất**” | Hợp với worker có quy tắc gộp rõ | Có thể retry full RMW sau khi kiểm tra lại |
-| “Chỉ thay **phiên bản tôi đã nhìn thấy**” | Hợp với UI/conditional HTTP | **Không** vượt qua If-Match; trả 412 |
-| “Thực hiện operation X **đúng một lần logic**” | Hợp với charge/enrollment | Cần idempotency và transaction/workflow; CAS chỉ là một thành phần |
+| "Apply this change onto **the latest state**" | Suits workers with clear merge rules | May retry full RMW after revalidation |
+| "Modify **only the version I saw**" | Suits UIs / conditional HTTP | **Never** bypass `If-Match`; return `412` |
+| "Execute operation X **logically once**" | Suits charges / enrollments | Needs idempotency and transaction/workflow; CAS is only one piece |
 
-Không thể quyết định retry chỉ bằng tên exception mà bỏ qua loại command.
+You cannot decide whether to retry by exception name alone while ignoring the command type.
 
-### 12.2. Tại sao vẫn dùng CAS ở bước cuối của If-Match?
+### 12.2. Why Still Use CAS at the Final Step of `If-Match`?
 
-Ngay cả khi phiên bản client gửi khớp với bản server đọc, writer khác vẫn có thể chen vào giữa bước so version và bước ghi:
+Even when the client's version matches what the server reads, another writer can slip in between the version check and the write:
 
 ```text
-T0: server đọc c0, thấy If-Match=c0
-T1: worker khác ghi -> CAS c1
-T2: server gọi save(entity c0)
+T0: server reads c0, sees If-Match=c0
+T1: another worker writes -> CAS c1
+T2: server calls save(entity c0)
 ```
 
-CAS trong mutation bảo vệ race T0–T2. Nếu thao tác save bị conflict, endpoint có If-Match có thể chuyển sang 412 theo hợp đồng, **không retry trên c1**.
+CAS in the mutation guards the T0–T2 race. If `save` hits a conflict, the `If-Match` endpoint translates it to `412` per contract — **do not retry onto `c1`**.
 
-## 13. Retry khi business rule phụ thuộc dữ liệu mới
+## 13. Retrying When Business Rules Depend on Newer Data
 
-Một lợi ích của retry toàn chu trình là **quy tắc nghiệp vụ được kiểm tra lại trên dữ liệu hiện hành**. Xét trạng thái đơn hàng:
+One benefit of full-cycle retries is that **business rules are re-evaluated against current data**. Consider order states:
 
 ```text
 NEW -> APPROVED -> PAID
 NEW -> CANCELLED
-CANCELLED không được chuyển thành APPROVED
+CANCELLED cannot transition to APPROVED
 ```
 
-Worker A muốn duyệt đơn, worker B đồng thời hủy. Cả hai đọc `NEW`:
+Worker A tries to approve the order while Worker B concurrently cancels it. Both read `NEW`:
 
 ```text
-A đọc NEW, c0 -> muốn APPROVED
-B đọc NEW, c0 -> muốn CANCELLED
-B ghi CANCELLED, c1
-A ghi APPROVED bằng c0 -> conflict
+A reads NEW, c0 -> wants APPROVED
+B reads NEW, c0 -> wants CANCELLED
+B writes CANCELLED, c1
+A writes APPROVED with c0 -> conflict
 ```
 
-Nếu A đọc lại và thấy `CANCELLED`, điều kiện “chỉ duyệt khi NEW” không còn đúng, nên phải **từ chối lệnh duyệt**, không ép `APPROVED`.
+When A re-reads and sees `CANCELLED`, the rule "approve only when `NEW`" no longer holds, so A must **reject approval** rather than forcing `APPROVED`.
 
-Ví dụ domain method:
+Domain method example:
 
 ```java
 public void approve() {
     if (!"NEW".equals(status)) {
         throw new IllegalStateException(
-            "Chỉ được duyệt đơn đang ở NEW");
+            "Only orders in NEW status can be approved");
     }
     status = "APPROVED";
 }
 ```
 
-Ở vòng retry, phải gọi lại domain method trên object đã tải mới. Không lưu một bản snapshot `APPROVED` đã được tính từ `NEW` rồi chỉ cập nhật CAS cho hợp lệ.
+In the retry loop, invoke the domain method on the freshly loaded object. Never keep a precomputed `APPROVED` snapshot derived from `NEW` and merely swap in the new CAS.
 
-### 13.1. Xung đột cùng field và khác field
+### 13.1. Same-Field vs. Different-Field Conflicts
 
-Nếu hai writer sửa **cùng field**, retry có thể cần con người hoặc quy tắc ưu tiên rõ.
+If two writers edit **the same field**, a retry may require human intervention or explicit precedence rules.
 
-Nếu hai writer sửa **hai field khác nhau**, vẫn có thể lost update nếu mỗi bên ghi lại toàn bộ document từ snapshot cũ. Full RMW retry có thể cho phép gộp có chủ đích: đọc body mới, chỉ thay field thuộc command, rồi ghi với CAS hiện hành.
+If two writers edit **different fields**, overwriting the whole document from a stale snapshot still loses updates. A full RMW retry can enable intentional merging: read the fresh body, apply only the field belonging to the command, and write with the current CAS.
 
-Nhưng “khác field” **không chứng minh độc lập nghiệp vụ**. Ví dụ đổi currency và amount là hai field khác nhau nhưng liên quan chặt chẽ; không được merge mù.
+Yet "different fields" **does not prove business independence**. Currency and amount, for instance, are separate fields tightly coupled by domain rules — never merge blindly.
 
-## 14. Cập nhật với SQL++ và các writer không dùng `@Version`
+## 14. Updating with SQL++ and Writers Not Using `@Version`
 
-Spring Data Couchbase hỗ trợ SQL++ để query theo field và chỉ mục. Ví dụ lấy course còn chỗ:
+Spring Data Couchbase supports SQL++ queries and indexes to search by fields. Example finding courses with open seats:
 
 ```sql
 CREATE INDEX ix_course_capacity_open
@@ -777,79 +777,79 @@ WHERE c.tenantId = $tenantId
   AND c.remainingSeats > 0;
 ```
 
-Ứng dụng bind tham số `$tenantId` từ ngữ cảnh đã được ủy quyền. Query và index giúp **tìm candidate**, nhưng không giữ khóa cho tới lúc service ghi. Từ khi query trả kết quả tới khi RMW thực hiện, sức chứa có thể đã thay đổi.
+Bind `$tenantId` from the authorized security context. Queries and indexes help **find candidates**, yet hold no lock until the service writes. Between query return and RMW execution, capacity may change.
 
-Nếu ứng dụng dùng **SQL++ UPDATE** hoặc SDK `upsert` trực tiếp để ghi, các đường đó **không tự sử dụng `@Version` của Java entity**. Chúng có thể tạo phiên bản CAS mới và khiến repository đang giữ snapshot cũ gặp conflict, nhưng bản thân chúng cần chính sách concurrent update riêng.
+If the application writes via **SQL++ `UPDATE`** or direct SDK `upsert`, those paths **do not automatically use a Java entity's `@Version`**. They create new CAS values that will cause repositories holding stale snapshots to conflict, while those direct writers need their own concurrency policies.
 
-**Cách đơn giản khi biết document ID:** tải bằng KV/repository để lấy body + CAS, sau đó thực hiện write có điều kiện. Khi cần update theo tập điều kiện phức tạp, phải kiểm tra semantics của chính API query/transaction đang sử dụng, không giả định một SELECT trước đó sẽ khóa kết quả.
+**Simpler rule when the document ID is known:** load via KV/repository to get body + CAS, then perform a conditional write. For complex multi-condition updates, verify the semantics of your exact query/transaction API rather than assuming an earlier `SELECT` locks results.
 
-## 15. TTL, xóa/tạo lại và collection là các biến số riêng
+## 15. TTL, Delete/Recreate, and Collections Are Independent Variables
 
-Một document có thể hết hạn TTL sau lúc đọc:
+A document can hit its TTL after being read:
 
 ```text
 T0: GET K -> CAS c0
-T1: K hết hạn TTL
-T2: REPLACE K, cas=c0 -> có thể document không còn tồn tại
+T1: K expires via TTL
+T2: REPLACE K, cas=c0 -> document may no longer exist
 ```
 
-Đây là tình huống **not-found**, không nhất thiết là CAS mismatch. Nếu nghiệp vụ yêu cầu update-only, **không** tự tạo entity mới bằng cách đặt `version=null` rồi gọi save. Điều đó có thể làm hồi sinh dữ liệu đã hết hiệu lực.
+This is a **not-found** scenario, not necessarily a CAS mismatch. If business rules dictate update-only, **never** recreate the entity by setting `version=null` and calling `save`. That can resurrect expired data.
 
-Tương tự:
+Similarly:
 
-- Document bị xóa bởi một worker khác.
-- Document được tạo lại với cùng ID sau khi xóa.
-- Đường reader/writer đang trỏ tới bucket/scope/collection khác nhau.
-- Kết quả ghi thay đổi expiry do option/phương thức được chọn.
+- The document was deleted by another worker.
+- A document was recreated with the same ID after deletion.
+- Reader/writer paths point to different buckets, scopes, or collections.
+- The write alters expiry due to the selected option or method.
 
-CAS xác định phiên bản **của document tại key trong collection hiện hành**. Nó không chứng minh vòng đời thực thể vẫn liên tục, không cam kết TTL được giữ và không cam kết mức durability.
+CAS identifies the version **of a document at that key in the current collection**. It does not prove entity lifecycle continuity, guarantee TTL preservation, or guarantee durability.
 
-### 15.1. Giữ expiry khi replace
+### 15.1. Preserving Expiry on Replace
 
-Nếu dùng Couchbase Java SDK để thay body, cần kiểm tra option preserve expiry khi muốn giữ thời điểm hết hạn theo chính sách. Một mutation thành công kèm CAS không tự chứng minh document vẫn có TTL đúng như trước.
+If using the Couchbase Java SDK to replace a body, check the preserve-expiry option when policy requires keeping the original expiration time. A successful CAS mutation does not automatically prove the document kept its prior TTL.
 
-Hãy kiểm thử expired document, near-expiry update, create lại cùng key và chính sách stale events trước khi áp dụng retry trên dữ liệu có TTL.
+Test expired documents, near-expiry updates, same-key recreations, and stale event policies before enabling retries on TTL-bound data.
 
-## 16. Transaction: retry toàn RMW một document không đủ cho cả workflow
+## 16. Transactions: Single-Document Full-RMW Retries Do Not Cover Multi-Document Workflows
 
-Giả sử đăng ký khóa học cần:
+Suppose course registration requires:
 
 ```text
 capacity::acme::java-101.remainingSeats -= 1
 enrollment::acme::reg-17 = created
 ```
 
-Retry RMW trên capacity bằng CAS có thể bảo vệ số chỗ khỏi lost update, nhưng không bảo đảm việc tạo enrollment cùng thành công. Nếu capacity đã giảm mà insert enrollment thất bại, dữ liệu có thể không nhất quán.
+Retrying RMW on `capacity` with CAS guards seat count against lost updates, but does not ensure enrollment creation succeeds together. If `capacity` is decremented and inserting `enrollment` fails, data becomes inconsistent.
 
-Khi cần tính nguyên tử giữa nhiều document:
+When multi-document atomicity is required:
 
-1. Cân nhắc **Couchbase distributed ACID transactions** và chỉ sử dụng các thao tác được hỗ trợ tham gia transaction.
-2. Với hệ thống ngoài hoặc workflow nhiều bước, dùng state machine/saga, compensation và idempotency.
-3. Trong callback transaction có thể bị retry, **không** gọi payment/email/event không-idempotent.
-4. Không lồng một vòng retry CAS thủ công vào transaction callback theo giả định transaction vẫn có thể commit; xử lý abort/retry theo contract transaction của SDK.
-5. Đo contention trên các document chung thay vì mặc định tăng số retry.
+1. Consider **Couchbase distributed ACID transactions** and use only operations supported inside transactions.
+2. For external systems or multi-step workflows, use state machines/sagas, compensation, and idempotency.
+3. Inside a retriable transaction callback, **never** invoke non-idempotent payments, emails, or events.
+4. Do not nest a manual CAS retry loop inside a transaction callback assuming the transaction can commit anyway; handle aborts/retries per the SDK transaction contract.
+5. Measure contention on shared documents instead of blindly bumping retry limits.
 
-### 16.1. Lost update và write skew khác nhau
+### 16.1. Lost Updates and Write Skew Are Different
 
-CAS bảo vệ ghi dựa trên phiên bản cũ của **một document**. Với một bất biến liên quan nhiều document, có thể xảy ra **write skew**: hai luồng cùng đọc một điều kiện chung, mỗi luồng cập nhật document khác nhau và cả hai CAS đều hợp lệ, nhưng điều kiện chung bị vi phạm.
+CAS prevents writes based on a stale version of **one document**. For cross-document invariants, **write skew** can still occur: two flows read a shared precondition, each updates a different document, and both CAS checks pass — yet the shared invariant is violated.
 
-Phải dùng transaction/thiết kế aggregate phù hợp để bảo vệ bất biến liên document. Retry từng document riêng lẻ không đủ.
+Use appropriate transactions or aggregate boundaries to enforce cross-document invariants. Retrying individual documents separately is not enough.
 
-## 17. Thiết kế trả kết quả sau khi hết ngân sách retry
+## 17. Designing Responses After Retry Budget Exhaustion
 
-Khi một command đã thử lại an toàn nhưng vẫn liên tục gặp optimistic conflict, ứng dụng cần trả một kết quả có nghĩa:
+When a command has retried safely yet keeps hitting optimistic conflicts, return a meaningful result:
 
-| Ngữ cảnh | Gợi ý xử lý |
+| Context | Handling Suggestion |
 | --- | --- |
-| API command không yêu cầu client version | Trả `409 Conflict` cùng mã `CONCURRENT_MODIFICATION` hoặc đặt vào hàng đợi nếu hợp đồng cho phép |
-| API yêu cầu `If-Match` | Trả `412 Precondition Failed` ngay khi token đã cũ, **không** tự lấy token mới |
-| Thiếu `If-Match` bắt buộc | Trả `428 Precondition Required` |
-| Business invariant không hợp lệ sau đọc lại | Trả lỗi domain (ví dụ không đủ chỗ), không gán nhãn CAS conflict |
-| Document không tồn tại | Trả 404 hoặc xử lý policy xóa/TTL |
-| Worker backend không có caller chờ | Retry hữu hạn, sau đó dead-letter/reconcile hoặc can thiệp theo SLA |
-| Timeout kết quả commit không rõ | Tra cứu/đối soát theo operation ID, tránh tạo request logic mới |
+| Command API without client version | Return `409 Conflict` with code `CONCURRENT_MODIFICATION`, or enqueue if contract allows |
+| API requiring `If-Match` | Return `412 Precondition Failed` immediately on stale token; **never** fetch a newer token silently |
+| Missing required `If-Match` | Return `428 Precondition Required` |
+| Business invariant invalid after reload | Return domain error (e.g., no seats left); do not label as CAS conflict |
+| Document does not exist | Return `404` or follow deletion/TTL policy |
+| Backend worker with no waiting caller | Bounded retries, then dead-letter/reconcile or escalate per SLA |
+| Timeout with unknown commit | Look up / reconcile via operation ID; avoid creating a new logical request |
 
-Ví dụ HTTP Problem Details:
+HTTP Problem Details example:
 
 ```http
 HTTP/1.1 409 Conflict
@@ -859,28 +859,28 @@ Content-Type: application/problem+json
 ```json
 {
   "type": "about:blank",
-  "title": "Tài liệu đang bị cập nhật",
+  "title": "Document is being updated",
   "status": 409,
-  "detail": "Không thể ghi sau số lần thử giới hạn. Hãy tải lại và thử khi phù hợp.",
+  "detail": "Unable to write after the bounded number of attempts. Please reload and retry when appropriate.",
   "code": "CONCURRENT_MODIFICATION"
 }
 ```
 
-Không trả stack trace, CAS thô, body chứa PII hoặc thông tin quyền truy cập nội bộ cho người không có quyền. Cần có `requestId`/correlation ID để chẩn đoán nhưng không tiết lộ bí mật.
+Never return stack traces, raw CAS values, bodies with PII, or internal access-control details to unauthorized callers. Include a `requestId`/correlation ID for diagnostics without exposing secrets.
 
-## 18. Kiểm thử đúng retry toàn chu trình
+## 18. Properly Testing Full-Cycle Retries
 
-Một test đơn giản chạy một request tuần tự không thể chứng minh vòng retry hoạt động. Phải **chủ động gây conflict** giữa read và save.
+A simple sequential single-request test cannot prove a retry loop works. You must **deliberately inject a conflict** between read and save.
 
-### 18.1. Integration test với hai snapshot cùng CAS
+### 18.1. Integration Test with Two Snapshots Sharing CAS
 
-1. Tạo document có `remainingSeats = 2`.
-2. Đọc bản A và bản B **trước khi ghi** để cả hai có cùng CAS `c0`.
-3. A gọi `reserve(1)` và save thành công; document còn 1, CAS c1.
-4. B gọi `reserve(1)` trên bản c0 rồi save, kỳ vọng `OptimisticLockingFailureException`.
-5. B **đọc lại** từ repository, nhận remaining=1 và CAS c1.
-6. B `reserve(1)` lại, save thành công; document còn 0.
-7. Kiểm tra giá trị cuối và số lượt ghi thành công. Không assert CAS phải tăng đúng 1.
+1. Create a document with `remainingSeats = 2`.
+2. Read copy A and copy B **before any write** so both share CAS `c0`.
+3. Have A call `reserve(1)` and save successfully; document has `1` left, CAS `c1`.
+4. Have B call `reserve(1)` on snapshot `c0` and save; assert `OptimisticLockingFailureException`.
+5. Have B **re-read** from the repository, receiving `remaining=1` and CAS `c1`.
+6. Have B call `reserve(1)` again and save successfully; document has `0` left.
+7. Verify the final value and successful write count. Do not assert that CAS increased by exactly `1`.
 
 ```java
 import static org.junit.jupiter.api.Assertions.*;
@@ -888,7 +888,7 @@ import org.junit.jupiter.api.Test;
 import org.springframework.dao.OptimisticLockingFailureException;
 
 class CapacityConflictIntegrationTest {
-    // Repository được inject trong fixture test thực tế.
+    // Repository is injected in a real test fixture.
     private CourseCapacityRepository repository;
 
     @Test
@@ -927,71 +927,71 @@ class CapacityConflictIntegrationTest {
 }
 ```
 
-Đây là **khung integration test**, chưa chạy độc lập: test fixture cần Couchbase, repository bean, ID dữ liệu sạch và cleanup, cũng như xác nhận exception translation theo đúng phiên bản Spring Data được sử dụng.
+This is an **integration test skeleton**, not runnable standalone: the test fixture requires Couchbase, a repository bean, clean test IDs, cleanup, and verified exception translation for your Spring Data version.
 
-### 18.2. Kiểm thử tự động retry trong service
+### 18.2. Testing Automatic Retries in the Service
 
-Đối với hàm `CapacityService.reserveWithRetry`, có thể dùng mock repository hoặc fixture điều phối concurrency:
+For `CapacityService.reserveWithRetry`, use a mocked repository or concurrency-coordinated fixture:
 
-- Lượt 1: `findById` trả snapshot c0.
-- `save` lượt 1 bị giả lập `OptimisticLockingFailureException`.
-- Lượt 2: `findById` bắt buộc trả snapshot c1 có giá trị mới.
-- Khẳng định business method tính trên c1, không dùng lại object c0.
-- Khẳng định sau thành công service **dừng** và trả entity/CAS mới.
-- Khẳng định không retry với `NotEnoughSeatsException`, `NoSuchElementException` hoặc timeout.
-- Khẳng định `maxAttempts=3` chỉ cho tối đa ba lần ghi.
+- Attempt 1: `findById` returns snapshot `c0`.
+- Attempt 1 `save`: throws simulated `OptimisticLockingFailureException`.
+- Attempt 2: `findById` must return snapshot `c1` with updated state.
+- Assert the domain method runs on `c1`, not reusing the `c0` instance.
+- Assert that after succeeding, the service **stops** and returns the new entity/CAS.
+- Assert no retries occur on `NotEnoughSeatsException`, `NoSuchElementException`, or timeouts.
+- Assert `maxAttempts=3` permits at most three write attempts.
 
-Nếu dùng mock, cần bảo đảm mock phản ánh **hai snapshot độc lập**, không phải cùng object mutable rồi vô tình làm cả hai cùng thay đổi.
+When mocking, ensure the mock returns **two independent snapshots**, not the same mutable object mutated across calls.
 
-### 18.3. Kiểm thử reactive với StepVerifier
+### 18.3. Testing Reactive Flows with `StepVerifier`
 
-Các trường hợp đáng kiểm tra:
+Cases worth verifying:
 
-1. Mock `findById` trả snapshot mới theo **mỗi subscription**.
-2. `repository.save` thất bại bằng `OptimisticLockingFailureException` ở lượt đầu, thành công ở lượt sau.
-3. `StepVerifier` xác minh publisher thành công và `findById` được thực thi lại.
-4. `NotEnoughSeatsException` không được retry.
-5. Vượt retry budget thì publisher phát lỗi cuối, không nuốt thành thành công.
-6. Có test timeout không rõ commit riêng, không để `retryWhen` xử lý như CAS mismatch.
+1. Mock `findById` to return a fresh snapshot **per subscription**.
+2. `repository.save` fails with `OptimisticLockingFailureException` on the first attempt and succeeds on the next.
+3. `StepVerifier` asserts the publisher succeeds and `findById` executed again.
+4. `NotEnoughSeatsException` is not retried.
+5. Once the retry budget is exhausted, the publisher emits the final error rather than swallowing it as success.
+6. Test timeouts with unknown commit separately, ensuring `retryWhen` does not treat them as CAS mismatches.
 
-Đừng chỉ test số lần gọi `save`; phải test việc **đọc lại và tính lại nghiệp vụ**.
+Do not test only `save` invocation counts; test **re-reading and revalidating business rules**.
 
-### 18.4. Ma trận lỗi cần có
+### 18.4. Essential Error Matrix
 
-| Trường hợp | Kỳ vọng |
+| Case | Expectation |
 | --- | --- |
-| Conflict duy nhất, đọc lại đủ chỗ | Retry thành công trên CAS mới |
-| Conflict, đọc lại hết chỗ | Dừng với lỗi nghiệp vụ |
-| Liên tục conflict | Dừng khi hết số lượt/deadline |
-| Retry cùng stale entity | Test phát hiện không làm fresh read |
-| Writer khác sửa field không liên quan | Giữ cập nhật writer khác |
-| Writer khác đóng đăng ký | Không tự mở lại bằng snapshot cũ |
-| Timeout sau ghi thành công | Recovery theo operation ID, không trừ tiếp |
-| Chạy lại cùng HTTP request | Một logical reservation, không hai lần trừ |
-| Document hết TTL giữa đọc/ghi | Xử lý policy, không reset version mù |
-| Hai collection có cùng ID | Dùng đúng collection trong toàn bộ chu trình |
-| Multi-document enrollment | Transaction/compensation bảo vệ bất biến |
-| SQL++/SDK upsert writer | Phát hiện writer không dùng policy CAS chung |
-| Client If-Match cũ | 412, không vượt điều kiện bằng retry |
-| Reactive resubscription | Không tạo ID mới/side effect thêm |
-| Contention cao | Đo conflict/retry/latency và không retry storm |
+| Single conflict; re-read still has seats | Retry succeeds on new CAS |
+| Conflict; re-read shows zero seats | Stops with business error |
+| Repeated conflicts | Stops at max attempts / deadline |
+| Retry with same stale entity | Test catches missing fresh read |
+| Other writer modified unrelated field | Preserves the other writer's update |
+| Other writer closed registration | Does not reopen via stale snapshot |
+| Timeout after successful write | Recovers via operation ID; does not deduct again |
+| Same HTTP request replayed | One logical reservation; never double-deducted |
+| Document hit TTL between read/write | Follows policy; never resets version blindly |
+| Two collections sharing same ID | Uses correct collection throughout cycle |
+| Multi-document enrollment | Transaction/compensation guards invariant |
+| SQL++/SDK `upsert` writer | Flags writer not honoring shared CAS policy |
+| Client sent stale `If-Match` | `412`; never bypasses precondition via retry |
+| Reactive resubscription | No new IDs or extra side effects |
+| High contention | Conflict/retry/latency measured; no retry storm |
 
-## 19. Quan sát, giới hạn tài nguyên và hiệu năng
+## 19. Observability, Resource Limits, and Performance
 
-Một retry strategy đúng về logic vẫn có thể gây hại nếu không quan sát được:
+Even a logically sound retry strategy can cause harm without observability:
 
-- **Conflict rate:** số optimistic locking failures theo operation/document type.
-- **Retry count:** số lần thử và tỷ lệ đạt giới hạn.
-- **Total request duration:** thời gian từ lúc nhận command tới lúc hoàn thành hoặc dừng.
-- **Read–write window:** thời gian giữ snapshot trước khi ghi; càng dài càng dễ conflict.
-- **Hot key distribution:** document nào tập trung nhiều writer.
-- **Business rejection after retry:** ví dụ không đủ chỗ sau khi đọc lại.
-- **Ambiguous timeout/reconciliation:** bao nhiêu request không xác định commit.
-- **Idempotency hit rate:** bao nhiêu request trùng được nhận diện và phát lại đúng outcome.
-- **Data correctness:** không âm số chỗ, không duplicate enrollment, không ghi lùi trạng thái.
-- **Downstream side effects:** email/payment/event có bị lặp khi retry không?
+- **Conflict rate:** optimistic locking failures by operation and document type.
+- **Retry count:** attempts per request and budget-exhaustion rate.
+- **Total request duration:** time from receiving the command until completion or failure.
+- **Read–write window:** how long snapshots are held before writing; longer windows raise conflicts.
+- **Hot key distribution:** which documents attract concentrated writers.
+- **Business rejections after retry:** e.g., insufficient seats after reloading.
+- **Ambiguous timeouts / reconciliations:** how many requests have unknown commit state.
+- **Idempotency hit rate:** how many duplicate requests are caught and replayed cleanly.
+- **Data correctness:** non-negative seats, no duplicate enrollments, no backward state regressions.
+- **Downstream side effects:** whether emails/payments/events duplicated during retries.
 
-Có thể log nội bộ theo dạng:
+Internal logs can follow:
 
 ```text
 event=optimistic_retry
@@ -1002,22 +1002,22 @@ failure=CAS_CONFLICT
 decision=RELOAD_AND_REVALIDATE
 ```
 
-Không log raw body chứa thông tin nhạy cảm, không xem giá trị CAS số như metric số lần cập nhật. Metric phải phân biệt lỗi CAS bình thường với sự cố hot key và retry storm.
+Never log raw bodies containing sensitive info, and never treat numeric CAS values as an update-count metric. Metrics must distinguish normal CAS conflicts from hot-key incidents and retry storms.
 
-### 19.1. Khi nào nên thay đổi mô hình dữ liệu?
+### 19.1. When Should You Redesign the Data Model?
 
-Nếu quá nhiều request cùng tranh một document duy nhất:
+If too many requests contend on a single document:
 
-- Rút ngắn khoảng từ đọc đến ghi, không gọi API ngoài trong lúc giữ snapshot.
-- Dùng atomic counter/sub-document mutation **khi bất biến nghiệp vụ cho phép**.
-- Chia các trạng thái độc lập thành aggregate riêng thay vì cập nhật cả document lớn.
-- Xếp hàng/sắp thứ tự command theo document ID.
-- Dùng transaction hoặc state machine khi bất biến liên document cần được bảo vệ.
-- Giới hạn đồng thời ở tầng application để tránh mọi worker cùng tranh một hot key.
+- Shorten the read-to-write window; avoid external API calls while holding a snapshot.
+- Use atomic counters or sub-document mutations **when business invariants permit**.
+- Split independent state into separate aggregates instead of rewriting one large document.
+- Queue or serialize commands by document ID.
+- Use transactions or state machines when cross-document invariants must hold.
+- Limit application-level concurrency to stop all workers from piling onto one hot key.
 
-Không tiếp tục tăng `maxAttempts` vô hạn khi mô hình đang tạo xung đột mang tính cấu trúc.
+Do not keep raising `maxAttempts` indefinitely when the data model creates structural contention.
 
-## 20. Bài tập tình huống: hai học viên tranh chỗ cuối cùng
+## 20. Case Study Exercise: Two Learners Competing for the Last Seat
 
 Document:
 
@@ -1028,55 +1028,55 @@ remainingSeats: 1
 CAS: c0
 ```
 
-Request A và B cùng gọi API đặt một chỗ. A có operation ID `reg-A`, B có `reg-B`. Cả hai đọc c0. A lưu thành công và nhận c1; B nhận optimistic conflict. Trong lúc đó, một worker nền có thể đóng đăng ký.
+Requests A and B both call the API to reserve one seat. A carries operation ID `reg-A`; B carries `reg-B`. Both read `c0`. A saves successfully and gets `c1`; B gets an optimistic conflict. Meanwhile, a background worker may close registration.
 
-**Yêu cầu:**
+**Tasks:**
 
-1. Vẽ timeline của A/B từ `get` tới `replace`.
-2. Nêu chính xác vòng retry của B phải bắt đầu từ bước nào.
-3. Nếu B đọc lại `remainingSeats=0` thì phải trả gì? Có được tự tăng số chỗ để hoàn tất request không?
-4. Nếu worker đóng đăng ký trước khi B đọc lại, B phải kiểm tra những trường nào?
-5. Nếu A bị timeout sau khi giảm chỗ nhưng trước khi client nhận response, tại sao không được chạy lại cả nghiệp vụ một lần nữa mà không có idempotency?
-6. Nếu việc giảm chỗ và tạo enrollment là hai document, cần điều phối chúng như thế nào?
-7. Nếu client PUT từ một form cũ có `If-Match=c0`, có được tự retry với c1 không?
-8. Viết các test cần có để chứng minh không overbooking và không duplicate enrollment.
+1. Draw the timeline of A and B from `get` to `replace`.
+2. State the exact step where B's retry loop must restart.
+3. If B re-reads `remainingSeats=0`, what must it return? May it increment seats to satisfy the request?
+4. If the worker closed registration before B re-reads, which fields must B recheck?
+5. If A times out after deducting the seat and before the client receives a response, why must the operation not simply re-run without idempotency?
+6. If deducting a seat and creating the enrollment live in two documents, how must they be coordinated?
+7. If a client sends PUT from an old form with `If-Match=c0`, may the server auto-retry with `c1`?
+8. List the tests needed to prove zero overbooking and zero duplicate enrollments.
 
-**Gợi ý lời giải:** A commit và giảm về 0. B bắt đầu lại từ `get`, đọc body/CAS mới, kiểm tra `OPEN` và `remainingSeats >= 1` rồi dừng với lỗi không đủ chỗ. Không tự cộng chỗ hoặc bỏ kiểm tra. A phải dùng `reg-A` để đối soát lần tạo trước khi retry HTTP. Tạo enrollment và giảm capacity cần transaction phù hợp hoặc workflow bù trừ/idempotency. Endpoint có If-Match stale nên trả 412, không tự đổi sang c1.
+**Solution hints:** A commits and lowers seats to `0`. B restarts at `get`, reads the new body/CAS, checks `OPEN` and `remainingSeats >= 1`, and stops with an insufficient-seats error — never adding seats or skipping checks. A must use `reg-A` to reconcile the prior attempt before retrying HTTP. Creating the enrollment and deducting capacity require an appropriate transaction or compensation/idempotency workflow. An endpoint with stale `If-Match` must return `412` rather than switching to `c1`.
 
-## 21. Checklist triển khai retry toàn read–modify–write
+## 21. Checklist for Implementing Full Read–Modify–Write Retries
 
-1. Đã định nghĩa rõ **command nào được phép tái áp dụng trên dữ liệu mới**?
-2. Vòng retry có bao gồm `findById/get` **trong mỗi lượt**?
-3. Mỗi lượt có **kiểm tra lại quyền, trạng thái và bất biến nghiệp vụ**?
-4. Mỗi lượt có tính body mới từ **chính snapshot và CAS của lượt ấy**?
-5. `save` dùng entity có `@Version` hoặc SDK `replace` có `cas(...)` thực sự?
-6. Không tăng CAS bằng tay, reset version, upsert để né conflict?
-7. Chỉ retry lỗi optimistic locking dự kiến, không bắt mọi `Exception`?
-8. Không retry `NotEnoughSeatsException`, validation hoặc permission?
-9. Có retry budget gồm max attempts, deadline, backoff/jitter?
-10. Hết budget có trả conflict/điều phối rõ ràng, không treo vô hạn?
-11. Không giữ side effect ngoài DB trong vòng retry mà thiếu idempotency?
-12. Nếu request bị gửi lại sau timeout, có operation ID/idempotency key bền vững?
-13. Có phân biệt CAS conflict với timeout **không rõ commit**?
-14. Nếu API có `If-Match`, có **không** tự vượt qua phiên bản người dùng đã xem?
-15. Entity detached/builder có giữ đúng `@Version`, không dựng lại để update mù?
-16. Spring Retry/AOP có chạy qua proxy và bao phủ đúng scope method?
-17. Reactive `retryWhen` có resubscribe **cả find → validate → save**?
-18. Repository, template, SDK, SQL++ writer có cùng concurrency policy?
-19. Document TTL/xóa/tạo lại có chính sách xử lý riêng?
-20. Multi-document workflow có transaction hoặc workflow nhất quán?
-21. Có test concurrency, CAS stale, business invalid sau reload, timeout và reactive resubscribe?
-22. Có metric conflict, hot key, retry count, deadline và idempotency outcome?
+1. Have you clearly defined **which commands may safely reapply onto fresh data**?
+2. Does the retry loop include `findById`/`get` **inside every iteration**?
+3. Does every iteration **recheck permissions, state, and business invariants**?
+4. Does every iteration compute the new body from **that iteration's snapshot and CAS**?
+5. Does `save` genuinely use an entity with `@Version` or SDK `replace` with `cas(...)`?
+6. Do you avoid manually incrementing CAS, resetting `version`, or using `upsert` to bypass conflicts?
+7. Do you retry only expected optimistic locking errors instead of catching every `Exception`?
+8. Do you avoid retrying `NotEnoughSeatsException`, validation errors, or permission errors?
+9. Do you enforce a retry budget with max attempts, deadline, and backoff/jitter?
+10. When the budget runs out, do you return a clear conflict or escalate rather than hanging indefinitely?
+11. Are non-DB side effects kept outside non-idempotent retry loops?
+12. When requests are retried after timeouts, is there a durable operation ID / idempotency key?
+13. Do you distinguish CAS conflicts from timeouts with **unknown commit**?
+14. If the API uses `If-Match`, do you **never** bypass the version the user viewed?
+15. Do detached entities/builders preserve `@Version` rather than rebuilding entities for blind updates?
+16. Does Spring Retry/AOP run through a proxy covering the full method scope?
+17. Does reactive `retryWhen` resubscribe **the entire `find` → `validate` → `save`** chain?
+18. Do repositories, templates, SDK, and SQL++ writers follow the same concurrency policy?
+19. Are there explicit policies for document TTL, deletion, and recreation?
+20. Do multi-document workflows use transactions or consistent workflows?
+21. Are concurrency, stale CAS, invalid-after-reload business rules, timeouts, and reactive resubscription tested?
+22. Are conflict rates, hot keys, retry counts, deadlines, and idempotency outcomes tracked via metrics?
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Data Couchbase Reference](https://docs.spring.io/spring-data/couchbase/reference/): entity mapping, optimistic locking, repository và reactive operations.
-- [Spring Data Commons Reference](https://docs.spring.io/spring-data/commons/reference/): phiên bản entity và nguyên tắc nhận biết/ghi đồng thời.
-- [Couchbase Java SDK — Key-Value Operations](https://docs.couchbase.com/java-sdk/current/howtos/kv-operations.html): `get`, `replace`, CAS, lỗi KV và expiry.
-- [Couchbase Java SDK — Distributed ACID Transactions](https://docs.couchbase.com/java-sdk/current/howtos/distributed-acid-transactions-from-the-sdk.html): transaction khi phải thay đổi nhiều document.
-- [Project Reactor — Retry](https://projectreactor.io/docs/core/release/reference/coreFeatures/error-handling.html): cơ chế retry/resubscribe và tác động đến publisher.
-- [Spring Retry Reference](https://docs.spring.io/spring-retry/reference/): chính sách retry và cấu hình annotation khi dự án dùng Spring Retry.
+- [Spring Data Couchbase Reference](https://docs.spring.io/spring-data/couchbase/reference/): entity mapping, optimistic locking, repositories, and reactive operations.
+- [Spring Data Commons Reference](https://docs.spring.io/spring-data/commons/reference/): entity versioning and concurrent state detection/write principles.
+- [Couchbase Java SDK — Key-Value Operations](https://docs.couchbase.com/java-sdk/current/howtos/kv-operations.html): `get`, `replace`, CAS, KV errors, and expiry.
+- [Couchbase Java SDK — Distributed ACID Transactions](https://docs.couchbase.com/java-sdk/current/howtos/distributed-acid-transactions-from-the-sdk.html): transactions when changes span multiple documents.
+- [Project Reactor — Retry](https://projectreactor.io/docs/core/release/reference/coreFeatures/error-handling.html): retry/resubscribe mechanics and effects on publishers.
+- [Spring Retry Reference](https://docs.spring.io/spring-retry/reference/): retry policies and annotation configuration when using Spring Retry.
 
-## Kết luận
+## Conclusion
 
-**“Thử lại toàn bộ chu trình trên dữ liệu mới nhất” nghĩa là sau optimistic conflict phải đọc lại document, lấy CAS hiện hành, kiểm tra lại business invariant, tính lại thay đổi và chỉ ghi nếu CAS của chính phiên bản đó vẫn khớp.** Trong Spring Data Couchbase, có thể thực hiện bằng vòng retry quanh `findById → domain method → save` với `@Version`, bằng `get → replace(cas=...)` ở Java SDK, hoặc bằng Reactor `retryWhen` bao quanh toàn bộ publisher. Luôn giới hạn số lần thử và thời gian, phân biệt conflict với timeout commit không rõ, không lặp side effect hoặc ghi đè snapshot của người dùng có If-Match cũ. CAS, idempotency, transaction và kiểm tra bất biến cùng nhau tạo nên tính đúng của hệ thống; retry một mình không thể thay thế các cơ chế đó.
+**"Retrying the entire cycle on the latest data" means that after an optimistic conflict you must re-read the document, capture the current CAS, recheck business invariants, recompute changes, and write only if that exact version's CAS still matches.** In Spring Data Couchbase, this can be implemented as a retry loop around `findById → domain method → save` with `@Version`, `get → replace(cas=...)` in the Java SDK, or Reactor `retryWhen` wrapping the full publisher. Always bound attempts and duration, separate conflicts from ambiguous-commit timeouts, and never repeat external side effects or overwrite a user's stale `If-Match` snapshot. CAS, idempotency, transactions, and invariant checks together ensure system correctness — retrying alone cannot replace any of them.

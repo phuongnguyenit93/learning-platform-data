@@ -1,36 +1,36 @@
-# Dựng broker tối thiểu và gọi thử GET /v2/catalog
+# Building a Minimal Broker and Calling GET /v2/catalog
 
-## Mục tiêu và phạm vi
+## Objectives and Scope
 
-Trong module Spring Cloud Service Broker, service broker là ứng dụng đứng giữa nền tảng triển khai và hệ thống cung cấp dịch vụ. Broker công bố những dịch vụ có thể được cấp phát, mô tả các plan và tiếp nhận những yêu cầu vòng đời theo Open Service Broker API (OSB API).
+In the Spring Cloud Service Broker module, a service broker is an application sitting between a deployment platform and a service provisioning system. The broker advertises services that can be provisioned, describes available plans, and accepts lifecycle requests according to the Open Service Broker API (OSB API).
 
-Bài này dựng một broker tối thiểu bằng Spring Boot và Spring Cloud Open Service Broker, khai báo một catalog tĩnh, khởi động ứng dụng và gọi thử endpoint GET /v2/catalog. Đây là bước khởi tạo để xác nhận ba thành phần đã kết nối đúng:
+This lesson builds a minimal broker with Spring Boot and Spring Cloud Open Service Broker, declares a static catalog, starts the application, and calls the `GET /v2/catalog` endpoint. This initialization step verifies that three components are wired properly:
 
-1. Ứng dụng Spring Boot khởi động được.
-2. Spring Cloud Open Service Broker nhận diện implementation của CatalogService và cung cấp endpoint OSB API.
-3. Nền tảng hoặc công cụ HTTP có thể xác thực và đọc catalog ở đường dẫn /v2/catalog.
+1. The Spring Boot application starts cleanly.
+2. Spring Cloud Open Service Broker detects the `CatalogService` implementation and exposes the OSB API endpoints.
+3. The platform or an HTTP tool can authenticate and read the catalog at `/v2/catalog`.
 
-Phạm vi này chỉ kiểm tra khả năng công bố catalog. Broker chưa cấp phát database, chưa tạo binding và chưa thu hồi tài nguyên. Các thao tác đó cần service implementation, lưu trạng thái và backend adapter ở những bước tiếp theo.
+This scope tests only catalog publication. The broker does not provision databases, create bindings, or reclaim resources yet. Those operations require service implementations, state persistence, and backend adapters in subsequent lessons.
 
-Sau bài học, bạn có thể giải thích cấu trúc tối thiểu của một broker, khai báo service definition và service plan, chạy ứng dụng ở môi trường local, kiểm tra response HTTP và nhận biết các lỗi thường gặp khi endpoint catalog không hoạt động.
+After completing this lesson, you will be able to explain the minimal structure of a broker, declare a service definition and service plan, run the application locally, inspect the HTTP response, and recognize common errors when the catalog endpoint fails.
 
-## 1. Các thành phần cần có
+## 1. Required Components
 
-Một broker khởi tạo cần các thành phần sau:
+An initial broker requires the following components:
 
-| Thành phần | Vai trò |
+| Component | Role |
 |---|---|
-| Spring Boot application | Khởi động ứng dụng, quản lý cấu hình và dependency injection |
-| Spring Cloud Open Service Broker | Cung cấp tích hợp HTTP và các abstraction theo OSB API |
-| CatalogService | Trả về danh sách service definition và plan |
-| Spring Security | Xác thực nền tảng khi gọi broker |
-| HTTP client | Gửi request kiểm tra GET /v2/catalog |
+| Spring Boot application | Bootstraps the application, manages configuration, and provides dependency injection |
+| Spring Cloud Open Service Broker | Provides HTTP integration and OSB API abstractions |
+| `CatalogService` | Returns the list of service definitions and plans |
+| Spring Security | Authenticates the platform when calling the broker |
+| HTTP client | Sends a test `GET /v2/catalog` request |
 
-Luồng xử lý ở mức tối thiểu:
+Minimal processing flow:
 
 ~~~mermaid
 flowchart LR
-    CLIENT[Nền tảng / curl] -->|HTTPS hoặc HTTP local| SECURITY[Spring Security]
+    CLIENT[Platform / curl] -->|HTTPS or local HTTP| SECURITY[Spring Security]
     SECURITY --> API[OSB API Endpoint]
     API --> CATALOG[CatalogService]
     CATALOG --> MODEL[Catalog]
@@ -38,26 +38,26 @@ flowchart LR
     RESPONSE --> CLIENT
 ~~~
 
-Spring Cloud Open Service Broker tích hợp các endpoint OSB API vào ứng dụng Spring. Vì vậy, implementation của broker tập trung vào các abstraction nghiệp vụ mà thư viện yêu cầu. Với bài này, ta chỉ cần cung cấp CatalogService để endpoint catalog có dữ liệu trả về.
+Spring Cloud Open Service Broker integrates OSB API endpoints into the Spring application. Consequently, the broker's implementation focuses on the business abstractions required by the library. For this lesson, we only need to provide `CatalogService` so the catalog endpoint has data to return.
 
-Không cần tự tạo một REST controller có mapping trùng với /v2/catalog. Nếu tự xây endpoint riêng, ứng dụng có thể vô tình bỏ qua các quy tắc request, response, phiên bản giao thức hoặc xử lý lỗi mà thư viện đã cung cấp.
+Do not create a custom REST controller mapped to `/v2/catalog`. Building your own endpoint may inadvertently bypass request/response rules, protocol version handling, or error handling already provided by the library.
 
-## 2. Chuẩn bị project Spring Boot
+## 2. Preparing the Spring Boot Project
 
-### 2.1. Yêu cầu môi trường
+### 2.1. Environment Requirements
 
-Chuẩn bị:
+Prepare:
 
-- JDK tương thích với phiên bản Spring Boot của project.
-- Maven hoặc Gradle theo cách quản lý build hiện tại.
-- Một IDE hoặc terminal để chạy ứng dụng.
-- Công cụ gọi HTTP như curl, curl.exe trên Windows, Postman hoặc HTTP client trong IDE.
+- A JDK compatible with the project's Spring Boot version.
+- Maven or Gradle matching your current build setup.
+- An IDE or terminal to run the application.
+- An HTTP client such as `curl`, `curl.exe` on Windows, Postman, or an IDE HTTP client.
 
-Chọn phiên bản Spring Boot và Spring Cloud Open Service Broker tương thích với nhau. Không lấy ngẫu nhiên phiên bản mới nhất của từng thư viện vì Spring Cloud phát hành theo các release train có ma trận tương thích riêng. Nếu project đã có Spring Cloud BOM, ưu tiên dùng dependency management của project. Nếu chưa có, hãy chọn release train tương thích với Spring Boot đang sử dụng và tham khảo hướng dẫn phiên bản của thư viện trước khi khóa version.
+Choose compatible versions of Spring Boot and Spring Cloud Open Service Broker. Do not randomly pick the latest version of each library, because Spring Cloud releases in release trains with specific compatibility matrices. If the project already has a Spring Cloud BOM, prefer the project's dependency management. Otherwise, select a release train compatible with your Spring Boot version and consult the library's version guide before locking versions.
 
-### 2.2. Thêm dependency
+### 2.2. Adding Dependencies
 
-Với Maven, dependency chính của broker có dạng:
+With Maven, the broker's core dependency looks like:
 
 ~~~xml
 <dependency>
@@ -66,7 +66,7 @@ Với Maven, dependency chính của broker có dạng:
 </dependency>
 ~~~
 
-Để bảo vệ endpoint bằng HTTP Basic trong môi trường thử nghiệm, thêm Spring Security:
+To protect endpoints with HTTP Basic in a test environment, add Spring Security:
 
 ~~~xml
 <dependency>
@@ -75,7 +75,7 @@ Với Maven, dependency chính của broker có dạng:
 </dependency>
 ~~~
 
-Nếu project quản lý phiên bản Spring Cloud bằng BOM, phần dependency management có dạng khái quát:
+If the project manages Spring Cloud versions with a BOM, the dependency management section looks roughly like:
 
 ~~~xml
 <dependencyManagement>
@@ -91,9 +91,9 @@ Nếu project quản lý phiên bản Spring Cloud bằng BOM, phần dependency
 </dependencyManagement>
 ~~~
 
-SPRING_CLOUD_VERSION là chỗ giữ phiên bản release train tương thích với Spring Boot trong project. Không sao chép một version minh họa vào project mà chưa kiểm tra ma trận tương thích.
+`SPRING_CLOUD_VERSION` is a placeholder for the release train compatible with your project's Spring Boot version. Never copy an illustrative version into a project without checking the compatibility matrix.
 
-Với Gradle, dependency chính có dạng:
+With Gradle, the core dependencies look like:
 
 ~~~groovy
 dependencies {
@@ -102,11 +102,11 @@ dependencies {
 }
 ~~~
 
-Cách khai báo version hoặc BOM trong Gradle phụ thuộc vào plugin quản lý dependency mà project đang sử dụng. Giữ nhất quán với cấu hình build hiện tại.
+How versions or BOMs are declared in Gradle depends on the dependency management plugin used by your project. Stay consistent with your existing build configuration.
 
-## 3. Tạo ứng dụng Spring Boot
+## 3. Creating the Spring Boot Application
 
-Một lớp main tối thiểu:
+A minimal main class:
 
 ~~~java
 package com.example.broker;
@@ -123,9 +123,9 @@ public class ServiceBrokerApplication {
 }
 ~~~
 
-Spring Boot quét component trong package hiện tại và các package con. Vì vậy, nên đặt CatalogService implementation trong package com.example.broker hoặc một package con để component scan tìm thấy bean.
+Spring Boot scans components in the current package and its sub-packages. Therefore, place the `CatalogService` implementation in `com.example.broker` or a sub-package so component scanning discovers the bean.
 
-Cấu trúc mã nguồn minh họa:
+Illustrative source layout:
 
 ~~~text
 src/main/java/
@@ -138,27 +138,27 @@ src/main/resources/
 └── application.yml
 ~~~
 
-Đây là cấu trúc nhỏ để bắt đầu. Khi broker phát triển, có thể tách catalog, service instance, binding, domain, persistence và backend adapter thành các package riêng.
+This is a small starter layout. As the broker grows, you can separate catalog, service instance, binding, domain, persistence, and backend adapters into dedicated packages.
 
-## 4. Khai báo catalog đầu tiên
+## 4. Declaring the First Catalog
 
-### 4.1. Catalog gồm những gì?
+### 4.1. What Does a Catalog Contain?
 
-Catalog là danh sách dịch vụ broker công bố cho nền tảng. Một catalog gồm một hoặc nhiều service definition. Mỗi service definition mô tả một loại dịch vụ và chứa các service plan có thể lựa chọn.
+A catalog is the list of services a broker advertises to the platform. A catalog consists of one or more service definitions. Each service definition describes a service type and contains selectable service plans.
 
-Các khái niệm:
+Key concepts:
 
-- **Service definition:** định nghĩa sản phẩm, ví dụ dịch vụ PostgreSQL được quản lý.
-- **Service ID:** định danh ổn định của service definition. Nền tảng dùng ID này trong các request vòng đời.
-- **Service plan:** một cấu hình hoặc cấp dịch vụ, ví dụ development hoặc production.
-- **Plan ID:** định danh ổn định của plan.
-- **Bindable:** cho biết service có hỗ trợ tạo service binding hay không.
+- **Service definition:** product definition, such as a managed PostgreSQL service.
+- **Service ID:** stable identifier for the service definition. The platform sends this ID in lifecycle requests.
+- **Service plan:** a tier or configuration of the service, such as `development` or `production`.
+- **Plan ID:** stable identifier for the plan.
+- **Bindable:** indicates whether the service supports creating service bindings.
 
-Trong ví dụ này, broker công bố một dịch vụ PostgreSQL với một plan development. Ta đặt bindable=false vì bài này chưa triển khai service binding. Catalog phải mô tả đúng khả năng hiện có của broker, không bật capability chỉ để làm ví dụ trông đầy đủ.
+In this example, the broker advertises one PostgreSQL service with a `development` plan. We set `bindable=false` because this lesson has not implemented service binding yet. The catalog must accurately reflect the broker's current capabilities—never enable a capability just to make an example look more complete.
 
-### 4.2. Cài đặt CatalogService
+### 4.2. Implementing CatalogService
 
-Tạo lớp DemoCatalogService:
+Create the `DemoCatalogService` class:
 
 ~~~java
 package com.example.broker.catalog;
@@ -182,13 +182,13 @@ public class DemoCatalogService implements CatalogService {
         Plan developmentPlan = Plan.builder()
                 .id("2b10d3a0-40a0-4b19-a0f4-12a9b8000001")
                 .name("development")
-                .description("PostgreSQL plan cho moi truong phat trien")
+                .description("PostgreSQL plan for development environment")
                 .build();
 
         ServiceDefinition postgresql = ServiceDefinition.builder()
                 .id("8b5d3d7a-1f10-4b2c-9e70-7f4e8d0a1001")
                 .name("managed-postgresql")
-                .description("PostgreSQL database duoc quan ly boi broker")
+                .description("PostgreSQL database managed by the broker")
                 .bindable(false)
                 .plans(List.of(developmentPlan))
                 .build();
@@ -205,29 +205,29 @@ public class DemoCatalogService implements CatalogService {
 }
 ~~~
 
-Implementation tạo catalog khi Spring khởi tạo bean và trả về catalog dưới dạng Mono. Đây là kiểu trả về reactive của Spring Cloud Open Service Broker. Với catalog tĩnh, Mono.just phù hợp vì dữ liệu đã có sẵn trong bộ nhớ.
+The implementation constructs the catalog when Spring initializes the bean and returns it wrapped in a `Mono`. This is Spring Cloud Open Service Broker's reactive return type. For a static catalog, `Mono.just` is appropriate because the data is already in memory.
 
-Những điểm cần chú ý:
+Important points to note:
 
-- Service ID và plan ID phải ổn định giữa các lần khởi động.
-- Mỗi plan phải thuộc một service definition cụ thể.
-- Tên và mô tả nên giúp người dùng hiểu mục đích của dịch vụ.
-- bindable=false phản ánh việc chưa có luồng binding.
-- Không tạo ID ngẫu nhiên trong mỗi lần gọi getCatalog; platform có thể lưu các ID để tham chiếu ở những request sau.
+- Service IDs and plan IDs must remain stable across restarts.
+- Every plan must belong to a specific service definition.
+- Names and descriptions should help users understand the service's purpose.
+- `bindable=false` reflects that no binding flow exists yet.
+- Never generate random IDs on each `getCatalog` call; the platform stores these IDs to reference in subsequent requests.
 
-Nếu phiên bản thư viện trong project có thay đổi package hoặc chữ ký builder, đối chiếu API của đúng phiên bản dependency đang dùng. Không trộn class từ các phiên bản khác nhau.
+If your project's library version changes packages or builder signatures, consult the API for the exact dependency version in use. Do not mix classes from different versions.
 
-### 4.3. Đăng ký CatalogService với Spring
+### 4.3. Registering CatalogService with Spring
 
-Annotation @Service khiến Spring tạo bean cho DemoCatalogService. Spring Cloud Open Service Broker sử dụng bean CatalogService để lấy catalog khi nhận request GET /v2/catalog.
+The `@Service` annotation instructs Spring to create a bean for `DemoCatalogService`. Spring Cloud Open Service Broker uses the `CatalogService` bean to retrieve the catalog when receiving a `GET /v2/catalog` request.
 
-Một lỗi phổ biến là viết class đúng nhưng đặt ngoài vùng component scan hoặc quên annotation đăng ký bean. Khi đó endpoint có thể được tạo nhưng ứng dụng không tìm thấy implementation phù hợp để trả catalog.
+A common mistake is writing the class properly but placing it outside component scan scope or forgetting the bean registration annotation. In that case, the endpoint may exist, yet the application finds no implementation to return the catalog.
 
-Có thể dùng cấu hình @Bean thay cho @Service nếu muốn quản lý catalog ở một lớp cấu hình. Chỉ nên có một implementation CatalogService chính cho catalog mà broker cần công bố, trừ khi phiên bản thư viện và kiến trúc ứng dụng có chủ đích hỗ trợ cách phân tách khác.
+You can use `@Bean` configuration instead of `@Service` if you prefer managing the catalog in a configuration class. There should be only one primary `CatalogService` implementation for the catalog the broker advertises, unless your library version and application architecture intentionally support another split.
 
-## 5. Cấu hình cổng và xác thực local
+## 5. Configuring the Port and Local Authentication
 
-Tạo file application.yml:
+Create `application.yml`:
 
 ~~~yaml
 server:
@@ -242,35 +242,35 @@ spring:
       password: local-dev-only
 ~~~
 
-Với dependency Spring Security và cấu hình người dùng trên, Spring Boot có thể bảo vệ các endpoint HTTP bằng HTTP Basic theo auto-configuration mặc định. Khi gọi endpoint cần gửi đúng username và password.
+With the Spring Security dependency and user configuration above, Spring Boot protects HTTP endpoints with HTTP Basic via default auto-configuration. When calling the endpoint, you must send the matching username and password.
 
-Giá trị local-dev-only chỉ dùng để thử nghiệm trên máy cá nhân. Khi chạy ở môi trường dùng chung hoặc production, cấp secret qua biến môi trường hoặc secret manager, sử dụng TLS và cấu hình xác thực theo yêu cầu bảo mật của nền tảng.
+The `local-dev-only` value is strictly for testing on a personal machine. When running in shared or production environments, supply secrets via environment variables or a secret manager, enable TLS, and configure authentication according to the platform's security requirements.
 
-Một số lưu ý:
+Key notes:
 
-- Không commit password thật vào repository.
-- Không dùng tài khoản local chung cho nhiều nền tảng production.
-- Giới hạn quyền của tài khoản broker ở đúng phạm vi cần thiết.
-- Không tắt xác thực chỉ để làm request catalog chạy được.
-- Khi triển khai sau reverse proxy, kiểm tra cấu hình TLS và chuyển tiếp header một cách an toàn.
+- Never commit real passwords to the repository.
+- Never reuse a single shared local account across multiple production platforms.
+- Restrict the broker account's permissions to only the required scope.
+- Never disable authentication just to make catalog requests work.
+- When deploying behind a reverse proxy, verify TLS configuration and safe header forwarding.
 
-Trong môi trường production, có thể cần một SecurityFilterChain riêng để chỉ định rõ cơ chế xác thực, quyền truy cập và chính sách CSRF cho các endpoint API. Cấu hình đó phải tương thích với phiên bản Spring Security đang dùng và cơ chế xác thực mà platform hỗ trợ.
+In production environments, you may need a custom `SecurityFilterChain` to explicitly specify authentication mechanisms, access rules, and CSRF policies for API endpoints. That configuration must match your Spring Security version and the authentication mechanism supported by the platform.
 
-## 6. Khởi động broker
+## 6. Starting the Broker
 
-Với Maven Wrapper trên Windows:
+With Maven Wrapper on Windows:
 
 ~~~powershell
 .\mvnw.cmd spring-boot:run
 ~~~
 
-Với Maven trên Linux hoặc macOS:
+With Maven on Linux or macOS:
 
 ~~~bash
 ./mvnw spring-boot:run
 ~~~
 
-Nếu project dùng Gradle Wrapper:
+If the project uses Gradle Wrapper:
 
 ~~~powershell
 .\gradlew.bat bootRun
@@ -280,42 +280,42 @@ Nếu project dùng Gradle Wrapper:
 ./gradlew bootRun
 ~~~
 
-Chọn lệnh tương ứng với build system thực tế của project. Khi ứng dụng khởi động thành công, log Spring Boot sẽ cho biết ứng dụng đã chạy và cổng HTTP đang lắng nghe. Nếu cổng 8080 đã được sử dụng, đổi server.port trong application.yml hoặc truyền cấu hình tương ứng khi chạy.
+Pick the command matching your project's actual build system. When the application starts successfully, Spring Boot logs indicate the application is running and which HTTP port it is listening on. If port 8080 is already in use, change `server.port` in `application.yml` or pass the corresponding setting at launch.
 
-Khi ứng dụng không khởi động:
+When the application fails to start:
 
-1. Kiểm tra phiên bản JDK và phiên bản Spring Boot.
-2. Kiểm tra dependency Spring Cloud Open Service Broker đã được resolve.
-3. Kiểm tra dependency management có xung đột phiên bản hay không.
-4. Kiểm tra lỗi compile trong DemoCatalogService.
-5. Kiểm tra bean CatalogService đã được component scan phát hiện.
-6. Kiểm tra cổng server.port có bị tiến trình khác chiếm dụng hay không.
+1. Check the JDK version and Spring Boot version.
+2. Check that the Spring Cloud Open Service Broker dependency resolved properly.
+3. Check dependency management for version conflicts.
+4. Check for compilation errors in `DemoCatalogService`.
+5. Check that the `CatalogService` bean was picked up by component scanning.
+6. Check whether another process is occupying `server.port`.
 
-Không nên bắt đầu kiểm tra HTTP khi ứng dụng còn chưa khởi động hoàn tất.
+Do not begin HTTP testing before the application finishes starting up.
 
-## 7. Gọi thử GET /v2/catalog
+## 7. Testing GET /v2/catalog
 
-### 7.1. Request bằng curl
+### 7.1. Request with curl
 
-Mở terminal khác với terminal đang chạy broker và gửi request:
+Open a separate terminal from the one running the broker and send the request:
 
 ~~~bash
 curl -i -u broker-local:local-dev-only -H "Accept: application/json" -H "X-Broker-API-Version: 2.16" http://localhost:8080/v2/catalog
 ~~~
 
-Header X-Broker-API-Version minh họa phiên bản OSB API mà client yêu cầu. Hãy thay giá trị này bằng phiên bản được hỗ trợ bởi phiên bản thư viện broker và platform đang tích hợp. Với môi trường local, HTTP được dùng để kiểm tra trên máy. Khi triển khai thực tế, endpoint broker cần được bảo vệ bằng HTTPS.
+The `X-Broker-API-Version` header illustrates the OSB API version requested by the client. Replace this value with a version supported by both your broker library version and the target platform. For local environments, plain HTTP is used for workstation testing. In real deployments, broker endpoints must be protected with HTTPS.
 
-Trên Windows PowerShell, gọi curl.exe để sử dụng chương trình curl thay vì alias Invoke-WebRequest:
+In Windows PowerShell, invoke `curl.exe` to run the actual `curl` binary rather than the `Invoke-WebRequest` alias:
 
 ~~~powershell
 curl.exe -i -u broker-local:local-dev-only -H "Accept: application/json" -H "X-Broker-API-Version: 2.16" http://localhost:8080/v2/catalog
 ~~~
 
-Không đưa password thật vào lịch sử shell hoặc tài liệu chia sẻ. Có thể cấu hình biến môi trường riêng cho local và dùng cơ chế nhập secret an toàn của công cụ HTTP.
+Never leave real passwords in shell history or shared documentation. Configure local environment variables or use your HTTP tool's secure secret input features.
 
-### 7.2. Response mong đợi
+### 7.2. Expected Response
 
-Nếu xác thực thành công và CatalogService đã được đăng ký, server trả HTTP 200 OK cùng JSON catalog. Cấu trúc response có dạng:
+If authentication succeeds and `CatalogService` is registered, the server returns `HTTP 200 OK` with the catalog JSON. The response structure looks like:
 
 ~~~json
 {
@@ -323,13 +323,13 @@ Nếu xác thực thành công và CatalogService đã được đăng ký, serv
     {
       "id": "8b5d3d7a-1f10-4b2c-9e70-7f4e8d0a1001",
       "name": "managed-postgresql",
-      "description": "PostgreSQL database duoc quan ly boi broker",
+      "description": "PostgreSQL database managed by the broker",
       "bindable": false,
       "plans": [
         {
           "id": "2b10d3a0-40a0-4b19-a0f4-12a9b8000001",
           "name": "development",
-          "description": "PostgreSQL plan cho moi truong phat trien"
+          "description": "PostgreSQL plan for development environment"
         }
       ]
     }
@@ -337,120 +337,120 @@ Nếu xác thực thành công và CatalogService đã được đăng ký, serv
 }
 ~~~
 
-Response thực tế có thể chứa thêm trường metadata hoặc capability tùy cấu hình và phiên bản thư viện. Điều cần xác nhận trong smoke test là:
+The actual response may contain additional metadata or capability fields depending on configuration and library version. What you need to verify in the smoke test:
 
-- HTTP status là 200.
-- JSON có mảng services.
-- Service ID và tên service đúng như đã khai báo.
-- Service có ít nhất một plan với plan ID ổn định.
-- bindable là false vì chưa triển khai binding.
-- Response không chứa password hoặc secret.
+- HTTP status is `200`.
+- JSON contains the `services` array.
+- Service ID and service name match what was declared.
+- The service has at least one plan with a stable plan ID.
+- `bindable` is `false` because binding is not implemented yet.
+- The response contains no passwords or secrets.
 
-### 7.3. Kiểm tra bằng HTTP client
+### 7.3. Testing with an HTTP Client
 
-Trong Postman hoặc HTTP client của IDE, tạo request:
+In Postman or an IDE HTTP client, create a request:
 
-| Thuộc tính | Giá trị |
+| Property | Value |
 |---|---|
-| Method | GET |
-| URL | http://localhost:8080/v2/catalog |
+| Method | `GET` |
+| URL | `http://localhost:8080/v2/catalog` |
 | Authorization | Basic Auth |
-| Username | broker-local |
-| Password | Giá trị local password đã cấu hình |
-| Accept | application/json |
-| X-Broker-API-Version | Phiên bản OSB API được broker hỗ trợ |
+| Username | `broker-local` |
+| Password | Configured local password value |
+| Accept | `application/json` |
+| `X-Broker-API-Version` | OSB API version supported by the broker |
 
-Gửi request và đối chiếu response với catalog đã khai báo trong DemoCatalogService. Nếu sử dụng môi trường local, có thể giữ request trong collection để chạy lại sau khi thay đổi catalog.
+Send the request and compare the response with the catalog declared in `DemoCatalogService`. For local development, you can keep the request in a collection to rerun after modifying the catalog.
 
-## 8. Hiểu kết quả của smoke test
+## 8. Interpreting Smoke Test Results
 
-GET /v2/catalog là bước kiểm tra đầu tiên của broker vì nó xác nhận ứng dụng có thể công bố danh mục dịch vụ theo giao thức OSB API.
+`GET /v2/catalog` is the broker's first verification step because it confirms the application can advertise its service catalog over the OSB API protocol.
 
-| Kết quả | Ý nghĩa có thể xảy ra | Hướng kiểm tra |
+| Result | Possible Meaning | What to Check |
 |---|---|---|
-| 200 OK | Request được xử lý và catalog được trả về | Kiểm tra service ID, plan ID và capability |
-| 401 Unauthorized | Thiếu hoặc sai thông tin xác thực | Kiểm tra Basic Auth và secret local |
-| 403 Forbidden | Đã xác thực nhưng không được phép truy cập | Kiểm tra cấu hình authorization |
-| 404 Not Found | Đường dẫn không được ánh xạ | Kiểm tra starter, auto-configuration và path |
-| 406 Not Acceptable | Server không đáp ứng media type được yêu cầu | Kiểm tra Accept header |
-| 5xx | Lỗi trong ứng dụng hoặc xử lý catalog | Đọc log server và kiểm tra bean CatalogService |
+| `200 OK` | Request processed and catalog returned | Verify service ID, plan ID, and capabilities |
+| `401 Unauthorized` | Missing or invalid authentication credentials | Check Basic Auth and local secret |
+| `403 Forbidden` | Authenticated but not permitted to access | Check authorization configuration |
+| `404 Not Found` | Path is not mapped | Check starter, auto-configuration, and path |
+| `406 Not Acceptable` | Server cannot produce the requested media type | Check `Accept` header |
+| `5xx` | Error inside the application or catalog processing | Read server logs and inspect the `CatalogService` bean |
 
-Một số nguyên nhân cụ thể:
+Specific root causes:
 
-**401 Unauthorized:** request không có Authorization header hoặc username/password không khớp cấu hình. Nếu ứng dụng dùng Spring Security, kiểm tra cấu hình người dùng và xem có cấu hình bảo mật tùy chỉnh ghi đè auto-configuration hay không.
+**`401 Unauthorized`:** the request lacks an `Authorization` header or the username/password does not match configuration. If the application uses Spring Security, inspect user settings and check whether custom security configuration overrides auto-configuration.
 
-**404 Not Found:** dependency Open Service Broker có thể chưa được thêm đúng, auto-configuration không được kích hoạt hoặc URL bị thêm context path. Kiểm tra endpoint thực tế và log khởi động.
+**`404 Not Found`:** the Open Service Broker dependency may not be added properly, auto-configuration did not trigger, or the URL includes a context path. Check effective endpoints and startup logs.
 
-**500 Internal Server Error:** CatalogService có thể ném exception khi tạo catalog hoặc một giá trị bắt buộc bị thiếu. Xem stack trace phía server; không đưa stack trace vào response gửi cho platform.
+**`500 Internal Server Error`:** `CatalogService` may throw an exception while constructing the catalog or a required value may be missing. Inspect the server-side stack trace; never include stack traces in responses sent to the platform.
 
-**Catalog rỗng:** kiểm tra danh sách serviceDefinitions được truyền vào Catalog.builder. Catalog rỗng có thể là response hợp lệ về mặt cấu trúc nhưng không hữu ích cho người dùng nền tảng.
+**Empty catalog:** check the `serviceDefinitions` list passed into `Catalog.builder`. An empty catalog may be structurally valid JSON, but it is useless to platform users.
 
-**Không thấy service vừa khai báo:** xác minh bean được Spring tạo, implementation getCatalog trả đúng object và ứng dụng đang chạy đúng profile/cấu hình.
+**Newly declared service missing:** verify the bean is created by Spring, `getCatalog` returns the right object, and the application is running with the intended profile/configuration.
 
-## 9. Vì sao catalog phải ổn định?
+## 9. Why Must the Catalog Be Stable?
 
-Platform không chỉ hiển thị catalog một lần. Nó có thể đọc catalog khi đăng ký broker, khi làm mới danh sách service hoặc trong quá trình vận hành. Sau đó, platform gửi service ID và plan ID trong các request provision, update hoặc deprovision.
+The platform does not display the catalog only once. It may fetch the catalog when registering the broker, refreshing service listings, or during normal operations. Afterward, the platform sends service IDs and plan IDs in provision, update, or deprovision requests.
 
-Nếu broker sinh ID mới mỗi lần khởi động, platform có thể không còn tham chiếu đúng các service instance đã tạo trước đó. Vì vậy:
+If the broker generates new IDs on every restart, the platform can no longer accurately reference previously created service instances. Therefore:
 
-- Dùng ID ổn định cho service definition và plan.
-- Không tạo UUID ngẫu nhiên trong getCatalog.
-- Không đổi ID chỉ vì đổi tên hiển thị.
-- Nếu thay đổi ý nghĩa của plan, cân nhắc công bố plan mới.
-- Chỉ công bố capability mà broker thực sự triển khai.
+- Use stable IDs for service definitions and plans.
+- Never generate random UUIDs inside `getCatalog`.
+- Do not change IDs simply because a display name changed.
+- If a plan's semantics change, consider publishing a new plan.
+- Only advertise capabilities that the broker actually implements.
 
-Tên service và plan có thể được cải thiện để dễ đọc, nhưng ID là định danh giao thức và cần được quản lý như dữ liệu tương thích lâu dài.
+Service and plan names can be refined for readability, but IDs are protocol identifiers and must be managed as long-lived compatibility data.
 
-## 10. Từ broker tối thiểu đến broker có vòng đời
+## 10. From a Minimal Broker to a Full-Lifecycle Broker
 
-Sau khi GET /v2/catalog hoạt động, có thể mở rộng broker theo từng nhóm chức năng:
+Once `GET /v2/catalog` works, you can expand the broker capability by capability:
 
 ~~~mermaid
 flowchart TD
-    A[Spring Boot khởi động] --> B[CatalogService]
-    B --> C[GET /v2/catalog hoạt động]
+    A[Spring Boot startup] --> B[CatalogService]
+    B --> C[GET /v2/catalog working]
     C --> D[ServiceInstanceService]
     D --> E[Provision / Retrieve / Update / Deprovision]
-    E --> F[Persistence và Operation State]
+    E --> F[Persistence and Operation State]
     F --> G[Async Worker, Retry, Reconciliation]
     G --> H[Binding Service]
-    H --> I[Credentials và Unbind]
+    H --> I[Credentials and Unbind]
     I --> J[Backend Adapters]
     J --> K[Cloud Foundry / Kubernetes / Resource APIs]
 ~~~
 
-Các bước mở rộng có thể được tổ chức như sau:
+Expansion steps can be organized as follows:
 
-1. **Service instance:** triển khai service xử lý provision và deprovision; xác định service ID, plan ID, instance ID và parameters.
-2. **Persistence:** lưu instance, tenant, plan, backend reference và trạng thái trong database.
-3. **Async operation:** thêm operation record và worker khi backend mất nhiều thời gian.
-4. **Idempotency:** xử lý request lặp bằng định danh ổn định, unique constraint và kiểm tra trạng thái backend.
-5. **Binding:** tạo credentials riêng cho consumer và thu hồi credentials khi unbind.
-6. **Backend adapter:** kết nối PostgreSQL, Redis, queue, object storage hoặc Kubernetes.
-7. **Security và observability:** hoàn thiện xác thực, phân quyền tenant, secret management, audit, metrics và tracing.
-8. **Platform integration:** đăng ký broker với Cloud Foundry hoặc xây dựng controller/adapter để tích hợp Kubernetes.
+1. **Service instance:** implement the service handling provision and deprovision; validate service ID, plan ID, instance ID, and parameters.
+2. **Persistence:** persist instances, tenants, plans, backend references, and states in a database.
+3. **Async operation:** add operation records and workers when backend provisioning takes significant time.
+4. **Idempotency:** handle retried requests with stable identifiers, unique constraints, and backend state verification.
+5. **Binding:** create per-consumer credentials and revoke credentials on unbind.
+6. **Backend adapter:** connect to PostgreSQL, Redis, queues, object storage, or Kubernetes.
+7. **Security and observability:** finalize authentication, tenant authorization, secret management, auditing, metrics, and tracing.
+8. **Platform integration:** register the broker with Cloud Foundry or build controllers/adapters for Kubernetes integration.
 
-Mỗi giai đoạn nên có kiểm tra độc lập. Ví dụ, trước khi thử provision qua platform, kiểm tra catalog trả đúng service ID và plan ID; trước khi thử bind, xác nhận instance đã READY và backend có khả năng tạo credential riêng.
+Each stage should have independent verification. For example, before attempting provisioning through the platform, verify the catalog returns the right service ID and plan ID; before attempting binding, confirm the instance is READY and the backend can create dedicated credentials.
 
-## 11. Giới hạn của broker trong bài thực hành
+## 11. Limitations of the Broker in This Exercise
 
-Broker trong bài mới chỉ công bố catalog. Việc GET /v2/catalog trả HTTP 200 không chứng minh toàn bộ vòng đời dịch vụ đã hoạt động.
+The broker in this lesson only publishes a catalog. Receiving `HTTP 200` from `GET /v2/catalog` does not prove the full service lifecycle works.
 
-Ở trạng thái này:
+In this state:
 
-- Platform có thể đọc service definition và plan.
-- Broker chưa có logic tạo service instance.
-- Broker chưa lưu trạng thái instance hoặc operation.
-- Broker chưa xử lý update và deprovision.
-- Broker chưa tạo binding hoặc trả credentials.
-- Chưa có adapter kết nối hệ thống tài nguyên phía sau.
+- The platform can read service definitions and plans.
+- The broker has no logic to create service instances yet.
+- The broker does not persist instance or operation state yet.
+- The broker does not handle updates or deprovisioning yet.
+- The broker does not create bindings or return credentials yet.
+- No adapter connects to an underlying resource system yet.
 
-Do đó, không nên đăng ký broker này như một dịch vụ production có khả năng provision thực tế. Khi platform gửi request vòng đời mà broker chưa triển khai, request có thể nhận lỗi hoặc chưa có service handler phù hợp.
+Therefore, do not register this broker as a production service capable of actual provisioning. When the platform sends lifecycle requests the broker has not implemented yet, requests will fail or lack an appropriate service handler.
 
-Catalog tối thiểu là nền móng để xác nhận tích hợp giao thức và phát triển tiếp. Nó cũng giúp nhóm thống nhất tên dịch vụ, service ID, plan ID và capability trước khi triển khai backend.
+The minimal catalog is the foundation for verifying protocol integration and continuing development. It also helps the team align on service names, service IDs, plan IDs, and capabilities before implementing the backend.
 
-## Kết luận
+## Conclusion
 
-Một broker Spring Cloud tối thiểu cần ứng dụng Spring Boot, dependency Spring Cloud Open Service Broker, một implementation CatalogService và cấu hình xác thực cho request từ platform. Khi ứng dụng khởi động, thư viện cung cấp endpoint GET /v2/catalog và gọi CatalogService để tạo response JSON.
+A minimal Spring Cloud broker requires a Spring Boot application, the Spring Cloud Open Service Broker dependency, a `CatalogService` implementation, and authentication configuration for platform requests. When the application starts, the library exposes `GET /v2/catalog` and invokes `CatalogService` to produce the JSON response.
 
-Smoke test thành công khi request được xác thực, endpoint trả HTTP 200 và response chứa đúng service definition cùng service plan đã khai báo. Đây là mốc khởi tạo quan trọng để tiếp tục xây dựng service instance lifecycle, operation bền vững, xử lý bất đồng bộ, idempotency, binding và backend adapter cho Cloud Foundry hoặc Kubernetes.
+The smoke test succeeds when the request authenticates, the endpoint returns `HTTP 200`, and the response contains the exact declared service definitions and service plans. This is an essential initialization milestone before building out the service instance lifecycle, durable operations, asynchronous processing, idempotency, binding, and backend adapters for Cloud Foundry or Kubernetes.

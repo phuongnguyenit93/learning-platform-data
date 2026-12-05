@@ -1,22 +1,22 @@
-# Kubeconfig và context khi chạy ứng dụng ngoài cluster
+# Kubeconfig and Context When Running Applications Outside the Cluster
 
-Khi ứng dụng Spring chạy trong Kubernetes, Java client thường có thể dùng thông tin in-cluster và ServiceAccount của Pod. Khi chạy trên máy phát triển, trong CI hoặc trong một job bên ngoài cluster, ứng dụng không còn được cung cấp mặc định các thông tin đó. Nó cần biết API server nào, dùng credential nào, CA nào và namespace nào.
+When a Spring application runs inside Kubernetes, the Java client can usually use in-cluster configuration and the Pod's ServiceAccount. When running on a developer workstation, in CI, or in a job outside the cluster, the application no longer receives those defaults automatically. It needs to know which API server to call, which credentials to use, which CA to trust, and which namespace to target.
 
-**Kubeconfig** là tài liệu cấu hình các cluster, user/credential và context. **Context** là lựa chọn kết hợp một cluster, một user và một namespace mặc định. Hiểu đúng hai khái niệm này giúp ứng dụng Spring Cloud Kubernetes gọi đúng API server và tránh dùng nhầm credential production.
+**Kubeconfig** is a configuration document defining clusters, users/credentials, and contexts. A **context** is a selection pairing a cluster, a user, and a default namespace. Understanding both concepts helps a Spring Cloud Kubernetes application call the right API server and avoid accidentally using production credentials.
 
-Bài học thuộc chương **Kết nối Kubernetes API** của module **Spring Cloud Kubernetes** (`SPRING_CLOUD_KUBERNETES`). Module học tích hợp ứng dụng Spring với Kubernetes qua `DiscoveryClient`, ConfigMap, Secret, Spring Cloud LoadBalancer và Configuration Watcher; bài này tập trung vào trường hợp client Java chạy ngoài cluster và cần đọc cấu hình Kubernetes một cách an toàn, có thể kiểm tra.
+This lesson belongs to the **Kubernetes API Connectivity** chapter of the **Spring Cloud Kubernetes** (`SPRING_CLOUD_KUBERNETES`) module. The module covers integrating Spring applications with Kubernetes via `DiscoveryClient`, ConfigMap, Secret, Spring Cloud LoadBalancer, and Configuration Watcher; this lesson focuses on scenarios where the Java client runs outside the cluster and needs to read Kubernetes configuration safely and verifiably.
 
-## 1. Kubeconfig chứa những gì?
+## 1. What Does a Kubeconfig Contain?
 
-Một kubeconfig thường có ba nhóm dữ liệu:
+A kubeconfig typically contains three groups of data:
 
-| Nhóm | Vai trò | Ví dụ |
+| Group | Role | Example |
 |---|---|---|
-| `clusters` | Địa chỉ API server và thông tin CA/TLS | `https://api.dev.example` |
-| `users` | Credential hoặc cơ chế lấy credential | token, client certificate, exec plugin |
-| `contexts` | Ghép cluster, user và namespace | `dev-catalog` |
+| `clusters` | API server address and CA/TLS details | `https://api.dev.example` |
+| `users` | Credentials or credential retrieval mechanism | token, client certificate, exec plugin |
+| `contexts` | Pairs a cluster, user, and namespace | `dev-catalog` |
 
-Ví dụ rút gọn:
+Condensed example:
 
 ```yaml
 apiVersion: v1
@@ -39,13 +39,13 @@ contexts:
 current-context: shop-dev-catalog
 ```
 
-Kubeconfig không phải lúc nào cũng chứa token tĩnh. User có thể dùng client certificate, dữ liệu được mã hóa bởi công cụ quản lý credential hoặc `exec` plugin trả credential tạm thời. Cách xác thực phụ thuộc cluster và tổ chức.
+A kubeconfig does not always contain a static token. Users may rely on client certificates, data encrypted by a credential manager, or an `exec` plugin returning short-lived credentials. The authentication method depends on the cluster and organization.
 
-Không commit kubeconfig thật vào repository, không đưa token production vào image và không in toàn bộ kubeconfig vào log. Ngay cả trường `certificate-authority-data` không phải secret theo cùng nghĩa token, nhưng toàn bộ file thường chứa thông tin nhạy cảm về endpoint và danh tính.
+Do not commit real kubeconfigs to a repository, bake production tokens into images, or print the entire kubeconfig to logs. Even though `certificate-authority-data` is not a secret in the same sense as a token, the file as a whole often contains sensitive information about endpoints and identities.
 
-## 2. Context là lựa chọn triển khai, không phải một cluster mới
+## 2. Context Is a Deployment Selection, Not a New Cluster
 
-Một file có thể chứa nhiều cluster và user:
+A single file can contain multiple clusters and users:
 
 ```text
 context shop-dev-catalog
@@ -59,73 +59,73 @@ context shop-prod-readonly
   → namespace shop
 ```
 
-Context giúp công cụ và client chọn một bộ cấu hình. Đổi context có thể đổi cả API server lẫn credential. Đây là rủi ro lớn khi thao tác từ máy có nhiều môi trường.
+A context allows tools and clients to select a configuration set. Switching contexts can change both the API server and the credentials. This is a major risk when operating from a machine connected to multiple environments.
 
-Ứng dụng Java không nên âm thầm phụ thuộc vào “current context” của máy developer cho mọi môi trường. Khi chạy local, có thể dùng context để thuận tiện; khi chạy CI, nên chỉ định file hoặc context rõ ràng qua cấu hình pipeline. Khi tạo một tool quản trị, hãy hiển thị cluster/namespace đã chọn trong log an toàn để người vận hành nhận ra đích.
+Java applications should not silently depend on a developer machine's "current context" across every environment. Locally, a context can be used for convenience; in CI, specify the file or context explicitly via pipeline configuration. When building an administrative tool, log the selected cluster/namespace safely so operators recognize the target.
 
-## 3. Namespace trong context hoạt động thế nào?
+## 3. How Does Namespace in Context Work?
 
-Namespace trong context thường là namespace mặc định cho request khi client không chỉ rõ namespace. Nó không cấp quyền và cũng không giới hạn tuyệt đối mọi request của client.
+The namespace in a context generally acts as the default namespace for requests when the client does not specify one explicitly. It does not grant permissions and does not strictly restrict all client requests.
 
 ```text
 context.namespace = shop
-  → client gọi resource namespaced mà không truyền namespace
-  → dùng shop theo cấu hình client
+  → client calls a namespaced resource without passing a namespace
+  → uses shop per client configuration
 ```
 
-Một user vẫn có thể có quyền đọc namespace khác nếu RBAC cho phép. Ngược lại, context đặt `shop` không giúp client đọc được resource nếu user không có quyền.
+A user may still have permission to read another namespace if RBAC allows it. Conversely, setting `shop` in the context does not allow the client to read resources if the user lacks permissions.
 
-Để tránh nhầm:
+To avoid confusion:
 
-- xem namespace như default của request, không phải security boundary;
-- adapter nghiệp vụ nên chỉ rõ namespace theo cấu hình đã kiểm soát;
-- không lấy namespace từ input người dùng rồi ghép trực tiếp vào request quản trị;
-- kiểm tra namespace thực tế khi test local, CI và production.
+- treat the context namespace as a request default, not a security boundary;
+- business adapters should explicitly specify the namespace from controlled configuration;
+- never take a namespace from user input and pass it directly into administrative requests;
+- verify the effective namespace during local, CI, and production tests.
 
-Nếu Spring Cloud Kubernetes được cấu hình đọc ConfigMap trong `shop`, một kubeconfig đang có context mặc định `default` có thể làm client đọc sai nơi hoặc nhận `NotFound`. Nếu context trỏ production nhưng tên resource giống development, ứng dụng có thể đọc dữ liệu hợp lệ từ sai cluster — đây là lỗi nguy hiểm hơn một lỗi kết nối rõ ràng.
+If Spring Cloud Kubernetes is configured to read ConfigMaps in `shop`, a kubeconfig whose current context defaults to `default` may cause the client to read from the wrong place or receive `NotFound`. If the context points to production while resource names match development, the application may read valid data from the wrong cluster — an error far more dangerous than an obvious connection failure.
 
-## 4. Luồng kết nối ngoài cluster
+## 4. Out-of-Cluster Connection Flow
 
-Một Java client ngoài cluster thường đi theo luồng:
+A Java client outside the cluster typically follows this flow:
 
 ```mermaid
 flowchart LR
-    A[Ứng dụng Spring ngoài cluster] --> K[Kubeconfig hoặc cấu hình tương đương]
-    K --> CT[Context được chọn]
-    CT --> EP[API server endpoint]
-    CT --> CR[Credential + CA/TLS]
-    EP --> API[Kubernetes API server]
+    A[Spring App Outside Cluster] --> K[Kubeconfig or Equivalent Config]
+    K --> CT[Selected Context]
+    CT --> EP[API Server Endpoint]
+    CT --> CR[Credentials + CA/TLS]
+    EP --> API[Kubernetes API Server]
     CR --> API
     API --> AUTH[Authentication]
     AUTH --> RBAC[RBAC]
-    RBAC --> R[Resource hoặc lỗi]
+    RBAC --> R[Resource or Error]
 ```
 
-Cả năm chặng đều có thể gây lỗi:
+All five stages can fail:
 
-1. Client không tìm thấy file kubeconfig.
-2. Context không tồn tại hoặc chọn sai.
-3. DNS, proxy, firewall hoặc route không tới API server.
-4. TLS/CA hoặc credential không hợp lệ.
-5. User đã xác thực nhưng không có quyền RBAC.
+1. The client cannot find the kubeconfig file.
+2. The context does not exist or the wrong one is selected.
+3. DNS, proxy, firewall, or route does not reach the API server.
+4. TLS/CA or credentials are invalid.
+5. The user is authenticated but lacks RBAC permissions.
 
-Một lỗi `Forbidden` chứng minh request đã tới API server và danh tính đã được nhận diện ở mức đủ để kiểm tra quyền. Nó khác với lỗi DNS, TLS hoặc `Unauthorized`.
+A `Forbidden` error proves the request reached the API server and the identity was recognized well enough to evaluate permissions. It differs from DNS, TLS, or `Unauthorized` errors.
 
-## 5. Client Java tìm kubeconfig như thế nào?
+## 5. How Do Java Clients Locate Kubeconfig?
 
-Fabric8 và Kubernetes Java Client có cơ chế builder, thứ tự ưu tiên cấu hình và cách đặt tên API khác nhau theo version. Vì vậy, đừng giả định hai client sẽ chọn cùng một file hoặc cùng một context chỉ vì cùng chạy trên một máy.
+Fabric8 and the Kubernetes Java Client have different builders, configuration precedence orders, and API naming across versions. Therefore, do not assume two clients will select the same file or context simply because they run on the same machine.
 
-Một builder thường có thể hỗ trợ các nguồn như:
+A builder can typically support sources such as:
 
 ```text
-1. Cấu hình được truyền rõ trong code hoặc bean
-2. Cờ/property chỉ định kubeconfig
-3. Biến môi trường của tiến trình
-4. Kubeconfig mặc định của user
-5. In-cluster config nếu đang chạy trong Pod
+1. Configuration passed explicitly in code or a bean
+2. Flag/property specifying kubeconfig
+3. Process environment variables
+4. User's default kubeconfig
+5. In-cluster config if running inside a Pod
 ```
 
-Thứ tự chính xác phải được kiểm tra theo version client. Khi tích hợp vào Spring, nên làm cho nguồn cấu hình hiển thị rõ bằng property của ứng dụng:
+The exact order must be verified for your client version. When integrating into Spring, make the configuration source explicit via application properties:
 
 ```yaml
 kubernetes:
@@ -135,56 +135,56 @@ kubernetes:
     namespace: ${KUBE_NAMESPACE:shop}
 ```
 
-Đây là cấu hình ứng dụng minh họa, không phải tên property bắt buộc của mọi starter. Adapter hoặc auto-configuration phải map property này vào builder đúng phiên bản. Không tự tạo một property rồi cho rằng thư viện tự hiểu nó.
+This is an illustrative application configuration, not mandatory property names for every starter. An adapter or auto-configuration must map these properties onto the right builder for the version in use. Do not invent a property and assume the library understands it automatically.
 
-## 6. Tách local, CI và production
+## 6. Separating Local, CI, and Production
 
-Một thiết kế an toàn không dùng cùng một credential tĩnh cho mọi môi trường:
+A secure design does not reuse the same static credentials across all environments:
 
-| Môi trường | Nguồn cấu hình | Danh tính nên dùng |
+| Environment | Configuration Source | Identity to Use |
 |---|---|---|
-| Máy developer | kubeconfig local hoặc profile riêng | User dev giới hạn namespace |
-| CI | Secret store/identity của pipeline | Service identity chỉ có quyền test/deploy cần thiết |
-| Job ngoài cluster | File tạm hoặc workload identity | Identity riêng của job |
-| Pod trong cluster | In-cluster ServiceAccount | ServiceAccount của workload |
+| Developer machine | Local kubeconfig or dedicated profile | Namespace-scoped dev user |
+| CI | Pipeline secret store/identity | Service identity with only necessary test/deploy permissions |
+| Out-of-cluster job | Temporary file or workload identity | Dedicated job identity |
+| Pod inside cluster | In-cluster ServiceAccount | Workload's ServiceAccount |
 
-CI không nên đọc kubeconfig production của developer được lưu trong artifact. Nếu pipeline cần nhiều cluster, mỗi job nên nhận đúng credential và context cần dùng, tránh một file lớn chứa quyền thừa.
+CI should not read a developer's production kubeconfig stored in an artifact. If a pipeline interacts with multiple clusters, each job should receive only the credentials and context it needs, avoiding one large file filled with excess permissions.
 
-Một quy trình có thể là:
+A workflow could look like:
 
 ```text
 pipeline secret store
-  → tạo file kubeconfig tạm với quyền tối thiểu
-  → đặt context được chỉ định
-  → chạy integration task
-  → xóa file và revoke/expire credential
+  → generate temporary kubeconfig with least privilege
+  → set designated context
+  → run integration task
+  → delete file and revoke/expire credentials
 ```
 
-Không ghi nội dung file tạm vào log. Nếu pipeline fail, kiểm tra hệ thống log có thu thập environment variable hoặc command line chứa token không.
+Do not print the contents of the temporary file to logs. If a pipeline fails, verify whether the logging system captures environment variables or command lines containing tokens.
 
-## 7. Authentication và TLS
+## 7. Authentication and TLS
 
-Client ngoài cluster thường cần xác thực TLS tới API server. Kubeconfig có thể cung cấp CA dạng file hoặc `certificate-authority-data`. Nếu cluster dùng client certificate, user có thể có `client-certificate` và `client-key`. Nếu dùng token, token có thể là static hoặc được cấp tạm thời qua plugin.
+Out-of-cluster clients typically need TLS verification to the API server. Kubeconfig can provide the CA as a file path or `certificate-authority-data`. If the cluster uses client certificates, the user entry may contain `client-certificate` and `client-key`. If using tokens, the token may be static or issued temporarily via a plugin.
 
-Các lỗi thường gặp:
+Common errors:
 
-| Lỗi | Nguyên nhân cần xem xét |
+| Error | Cause to Investigate |
 |---|---|
-| Certificate signed by unknown authority | Client chưa dùng đúng CA của cluster |
-| Hostname verification failed | Endpoint trong kubeconfig không khớp certificate |
-| Unauthorized | Token/certificate hết hạn hoặc sai user |
-| Connection refused | API server không lắng nghe ở endpoint/port hoặc route sai |
-| Timeout | Firewall, proxy, DNS hoặc API server quá tải |
+| Certificate signed by unknown authority | Client is not using the cluster's CA |
+| Hostname verification failed | Endpoint in kubeconfig does not match the certificate |
+| Unauthorized | Token/certificate expired or wrong user |
+| Connection refused | API server is not listening on the endpoint/port or route is wrong |
+| Timeout | Firewall, proxy, DNS, or overloaded API server |
 
-Không tắt kiểm tra TLS để “làm cho chạy được”. Bỏ verify certificate khiến credential có thể bị gửi tới endpoint giả. Nếu local test cần CA khác, sửa cấu hình trust đúng cách hoặc dùng cluster test hợp lệ.
+Do not disable TLS checks "just to make it work." Skipping certificate verification allows credentials to be sent to a spoofed endpoint. If local testing requires a different CA, configure trust properly or use a valid test cluster.
 
-Proxy HTTP/HTTPS cũng cần được kiểm tra. Một số môi trường có proxy cho internet nhưng không cho API server nội bộ, hoặc proxy yêu cầu authentication riêng. Hãy xác định client Java có dùng proxy property, proxy của JVM hay cấu hình transport riêng.
+HTTP/HTTPS proxies must also be checked. Some environments configure a proxy for the internet but not for internal API servers, or the proxy requires its own authentication. Determine whether the Java client uses proxy properties, JVM proxy settings, or custom transport configuration.
 
-## 8. RBAC ngoài cluster không khác về bản chất
+## 8. Out-of-Cluster RBAC Is Fundamentally No Different
 
-Chạy ngoài cluster không làm user có nhiều quyền hơn. API server vẫn xác thực danh tính và áp dụng RBAC.
+Running outside the cluster does not grant a user more permissions. The API server still authenticates the identity and enforces RBAC.
 
-Ví dụ Role đọc ConfigMap trong namespace `shop`:
+Example Role to read ConfigMaps in the `shop` namespace:
 
 ```yaml
 apiVersion: rbac.authorization.k8s.io/v1
@@ -198,23 +198,23 @@ rules:
     verbs: ["get", "list", "watch"]
 ```
 
-Với user/ServiceAccount ngoài cluster, RoleBinding trỏ tới subject phù hợp với identity cluster. Không cấp `cluster-admin` chỉ vì tool local cần đọc một ConfigMap.
+For an out-of-cluster user/ServiceAccount, the RoleBinding points to the subject matching the cluster identity. Do not grant `cluster-admin` just because a local tool needs to read one ConfigMap.
 
-Một client discovery có thể cần đọc Service, Endpoints hoặc EndpointSlice. Một client cấu hình có thể cần đọc ConfigMap/Secret. Quyền phải phản ánh đúng tính năng:
+A discovery client may need to read Services, Endpoints, or EndpointSlices. A configuration client may need to read ConfigMaps/Secrets. Permissions must mirror the actual features:
 
 ```text
-DNS Service nội bộ        → không nhất thiết cần API RBAC
-DiscoveryClient            → quyền đọc resource discovery
-ConfigMap qua API          → quyền đọc ConfigMap
-Secret qua API             → quyền đọc Secret riêng
-Watch                      → thường cần watch, đôi khi list để resync
+Internal Service DNS       → does not necessarily need API RBAC
+DiscoveryClient            → permission to read discovery resources
+ConfigMap via API          → permission to read ConfigMaps
+Secret via API             → permission to read specific Secrets
+Watch                      → typically needs watch, sometimes list for resync
 ```
 
-`list` và `watch` có thể làm lộ nhiều resource hơn `get` một tên cụ thể. Chỉ cấp chúng khi client thật sự cần.
+`list` and `watch` can expose more resources than `get` on a specific name. Grant them only when the client actually requires them.
 
-## 9. Chọn context một cách kiểm soát trong Spring
+## 9. Controlled Context Selection in Spring
 
-Nếu ứng dụng khởi tạo client từ current context mà không ghi nhận lựa chọn, cùng một binary có thể đọc dev hôm nay và production ngày mai trên máy có kubeconfig khác. Nên làm cho lựa chọn context là input rõ ràng:
+If an application initializes its client from the current context without recording the choice, the same binary might read dev today and production tomorrow on a machine with a different kubeconfig. Make context selection an explicit input:
 
 ```java
 @ConfigurationProperties(prefix = "kubernetes.client")
@@ -223,19 +223,19 @@ public class KubernetesClientProperties {
     private String context;
     private String namespace;
 
-    // getter/setter
+    // getters/setters
 }
 ```
 
-Adapter xây dựng client có thể:
+The adapter building the client can:
 
-1. nhận path kubeconfig từ property được kiểm soát;
-2. chọn context nếu property có giá trị;
-3. xác định namespace mặc định;
-4. log tên context/cluster đã chọn ở mức an toàn;
-5. không log token, certificate key hoặc toàn bộ config.
+1. accept the kubeconfig path from a controlled property;
+2. select the context if the property has a value;
+3. determine the default namespace;
+4. log the selected context/cluster name safely;
+5. avoid logging tokens, certificate keys, or the full configuration.
 
-Ví dụ pseudo-code:
+Pseudo-code example:
 
 ```java
 Client build(KubernetesClientProperties properties) {
@@ -250,25 +250,25 @@ Client build(KubernetesClientProperties properties) {
 }
 ```
 
-Tên class và method phụ thuộc Fabric8 hay Kubernetes Java Client. Ý chính là không để current context ẩn quyết định môi trường của ứng dụng quan trọng.
+Exact class and method names depend on Fabric8 or the Kubernetes Java Client. The key idea is never letting an implicit current context decide the environment of a critical application.
 
-## 10. Kubeconfig merge và nhiều file
+## 10. Kubeconfig Merging and Multiple Files
 
-Một số môi trường sử dụng nhiều kubeconfig được merge qua biến môi trường hoặc cơ chế của tool. Khi merge, cùng tên cluster/user/context có thể ghi đè hoặc tạo kết quả khó đoán tùy thứ tự file.
+Some environments merge multiple kubeconfigs via environment variables or tooling mechanisms. When merging, identical cluster/user/context names can overwrite one another or produce unpredictable results depending on file order.
 
-Rủi ro thường gặp:
+Common risks:
 
-- context trùng tên nhưng trỏ tới cluster khác;
-- user cùng tên nhưng credential thuộc môi trường khác;
-- current-context từ file cuối làm thay đổi lựa chọn;
-- path certificate tương đối được hiểu theo file kubeconfig khác;
-- file được tạo từ secret nhưng thiếu quyền đọc hoặc có line ending không phù hợp.
+- identically named contexts pointing to different clusters;
+- identically named users carrying credentials for different environments;
+- `current-context` from the last file altering the active selection;
+- relative certificate paths resolved against a different kubeconfig file;
+- files generated from secrets lacking read permissions or having incompatible line endings.
 
-Đối với CI, file kubeconfig riêng cho job thường dễ review hơn một cấu hình merge nhiều nguồn. Nếu bắt buộc merge, hãy kiểm tra tên context, endpoint và namespace trước khi khởi chạy task.
+For CI, a dedicated kubeconfig file per job is usually easier to review than a multi-source merged configuration. If merging is unavoidable, verify the context name, endpoint, and namespace before launching the task.
 
-## 11. Đường dẫn certificate và tính di động
+## 11. Certificate Paths and Portability
 
-Kubeconfig có thể tham chiếu file certificate bằng path thay vì nhúng dữ liệu base64:
+Kubeconfig can reference certificate files by path instead of embedding base64 data:
 
 ```yaml
 cluster:
@@ -276,150 +276,150 @@ cluster:
   certificate-authority: C:\secure\kubernetes\dev-ca.crt
 ```
 
-Path tuyệt đối có thể hoạt động trên máy tạo file nhưng không hoạt động trong container hoặc agent CI. Path tương đối cũng phụ thuộc vị trí kubeconfig và working directory. Khi đóng gói cấu hình cho CI/job, ưu tiên cơ chế secret mount hoặc dữ liệu được quản lý rõ, rồi kiểm tra file có tồn tại trong runtime.
+An absolute path may work on the machine where the file was created but fail inside a container or CI agent. Relative paths also depend on the kubeconfig location and working directory. When packaging configuration for CI/jobs, prefer secret mounts or explicitly managed inline data, and verify file existence at runtime.
 
-Không copy private key vào image. Nếu client certificate là cần thiết, mount từ secret store hoặc dùng identity tạm thời theo chính sách tổ chức.
+Do not copy private keys into container images. If a client certificate is required, mount it from a secret store or use temporary identities according to organizational policy.
 
-## 12. Khác biệt giữa chạy ngoài cluster và chạy trong Pod
+## 12. Differences Between Out-of-Cluster and In-Cluster Execution
 
-Một Spring Cloud Kubernetes application có thể chạy hai chế độ:
+A Spring Cloud Kubernetes application can run in two modes:
 
 ```mermaid
 flowchart TD
-    A[Java application] --> B{Đang ở trong cluster?}
-    B -->|Có| C[In-cluster config]
+    A[Java application] --> B{Running inside cluster?}
+    B -->|Yes| C[In-cluster config]
     C --> D[ServiceAccount + cluster CA]
-    B -->|Không| E[Kubeconfig/context]
-    E --> F[Local/CI credential + endpoint]
+    B -->|No| E[Kubeconfig/context]
+    E --> F[Local/CI credentials + endpoint]
     D --> G[Kubernetes API]
     F --> G
 ```
 
-Khác biệt chính:
+Key differences:
 
-| Nội dung | Trong cluster | Ngoài cluster |
+| Aspect | In-Cluster | Out-of-Cluster |
 |---|---|---|
-| Endpoint | Thường được cung cấp từ môi trường Pod | Kubeconfig hoặc property |
-| Identity | ServiceAccount của Pod | User/certificate/plugin của kubeconfig |
-| Network | Mạng Pod tới API server | VPN, proxy, firewall, route ngoài |
-| Namespace | Có thể suy ra từ file mount/service account | Context hoặc property |
-| Failure mode | RBAC, DNS cluster, token mount | File, context, TLS, VPN, credential |
+| Endpoint | Usually provided from Pod environment | Kubeconfig or property |
+| Identity | Pod's ServiceAccount | Kubeconfig user/certificate/plugin |
+| Network | Pod network to API server | VPN, proxy, firewall, external route |
+| Namespace | Can be inferred from mounted file/service account | Context or property |
+| Failure modes | RBAC, cluster DNS, token mount | File, context, TLS, VPN, credentials |
 
-Không nên giả định cấu hình local chứng minh production sẽ chạy. Hãy test cả hai mode nếu cùng một ứng dụng hỗ trợ.
+Do not assume local configuration proves production will run. Test both modes if the same application supports both.
 
-## 13. Kết nối từ ứng dụng Spring Cloud Kubernetes
+## 13. Connecting from a Spring Cloud Kubernetes Application
 
-Nếu dùng `DiscoveryClient` hoặc configuration integration, hãy xác định abstraction đang tự xây client hay nhận một client bean đã cấu hình. Có ba mô hình:
+When using `DiscoveryClient` or configuration integration, identify whether the abstraction builds the client itself or consumes a pre-configured client bean. There are three patterns:
 
-1. Starter tự động tạo client từ in-cluster/kubeconfig.
-2. Ứng dụng cung cấp bean client và starter dùng bean đó.
-3. Ứng dụng giữ một client trực tiếp trong adapter riêng.
+1. The starter automatically creates a client from in-cluster/kubeconfig.
+2. The application provides a client bean and the starter uses it.
+3. The application holds a client directly inside a custom adapter.
 
-Không cấu hình cùng một property ở nhiều lớp rồi kỳ vọng biết lớp nào thắng. Khi kết nối ngoài cluster, cần lập bản đồ:
+Do not configure the same property across multiple layers and guess which layer wins. When connecting from outside the cluster, map out:
 
 ```text
 Spring property
   → auto-configuration/builder
   → kubeconfig path/context
-  → API endpoint và identity
+  → API endpoint and identity
   → RBAC request
 ```
 
-Tên property, starter và khả năng override phụ thuộc bộ phiên bản Spring Boot/Spring Cloud/Spring Cloud Kubernetes. Hãy kiểm tra dependency và tài liệu của chính bộ phiên bản trong dự án trước khi triển khai; không copy tên property giữa các major version.
+Property names, starters, and override capabilities depend on the Spring Boot / Spring Cloud / Spring Cloud Kubernetes release set. Check the dependencies and documentation for the exact versions in your project before deploying; do not copy property names across major versions.
 
-## 14. Chẩn đoán theo thứ tự
+## 14. Diagnosing in Order
 
-Khi app ngoài cluster không gọi được Kubernetes API, nên kiểm tra từ thấp tới cao:
+When an out-of-cluster application cannot call the Kubernetes API, inspect from lowest layer to highest:
 
-### Bước 1: file và context
+### Step 1: File and Context
 
-Xác nhận process thấy đúng path kubeconfig, context tồn tại và context trỏ tới endpoint mong đợi. Không in token để kiểm tra.
+Confirm the process sees the right kubeconfig path, the context exists, and the context points to the expected endpoint. Do not print tokens to check.
 
-### Bước 2: endpoint và DNS
+### Step 2: Endpoint and DNS
 
-Kiểm tra hostname API server có phân giải từ máy/agent không. Địa chỉ có thể chỉ truy cập qua VPN hoặc private network.
+Check whether the API server hostname resolves from the machine or agent. The address might only be reachable over a VPN or private network.
 
-### Bước 3: TCP/TLS
+### Step 3: TCP/TLS
 
-Phân biệt connection refused, timeout và certificate error. Một lỗi TLS không được sửa bằng cách tăng request timeout.
+Distinguish connection refused, timeout, and certificate errors. A TLS error cannot be fixed by increasing the request timeout.
 
-### Bước 4: authentication
+### Step 4: Authentication
 
-Credential có hết hạn không? Exec plugin có chạy được trên agent không? Certificate key có tồn tại và có quyền đọc không?
+Have credentials expired? Can the exec plugin run on the agent? Does the certificate key exist with read permissions?
 
-### Bước 5: authorization
+### Step 5: Authorization
 
-Nếu nhận `Forbidden`, xem resource, verb, namespace và subject trong RoleBinding. Đừng cấp quyền rộng chỉ để xác nhận một giả thuyết.
+If you receive `Forbidden`, inspect the resource, verb, namespace, and subject in the RoleBinding. Do not grant broad permissions just to test a hypothesis.
 
-### Bước 6: application mapping
+### Step 6: Application Mapping
 
-Client có đọc đúng ConfigMap/Service name, namespace và API group không? Kết quả API có được chuyển đúng vào Spring `Environment` hoặc `DiscoveryClient` không?
+Is the client reading the right ConfigMap/Service name, namespace, and API group? Are API results properly mapped into the Spring `Environment` or `DiscoveryClient`?
 
-## 15. Ma trận lỗi
+## 15. Error Matrix
 
-| Triệu chứng | Lớp cần kiểm tra | Hướng xử lý |
+| Symptom | Layer to Check | Resolution |
 |---|---|---|
-| Không tìm thấy kubeconfig | File/path/process environment | Chỉ định nguồn rõ ràng, kiểm tra quyền file |
-| Context không tồn tại | Tên context hoặc file merge | Dùng context hợp lệ, tránh current-context ẩn |
-| `no such host` | DNS/VPN/endpoint | Kiểm tra route và hostname API server |
-| `connection timed out` | Firewall/proxy/API server | Xác nhận đường mạng, không tăng vô hạn timeout |
-| `certificate verify failed` | CA/hostname/TLS | Dùng CA đúng, giữ verify TLS |
-| `Unauthorized` | Token/certificate/plugin | Làm mới identity hoặc sửa exec environment |
-| `Forbidden` | RBAC | Cấp đúng Role/RoleBinding/resource/verb |
-| `NotFound` | Cluster/context/namespace/name | Xác nhận đang ở đúng môi trường |
-| App đọc được nhưng sai dữ liệu | Context hoặc namespace sai | Log tên cluster/context/namespace an toàn |
-| CI chạy khác local | Credential/network/plugin khác | Tạo kubeconfig job riêng và kiểm tra runtime |
+| Kubeconfig not found | File/path/process environment | Specify source explicitly, check file permissions |
+| Context does not exist | Context name or merged files | Use a valid context, avoid implicit current-context |
+| `no such host` | DNS/VPN/endpoint | Verify routes and API server hostname |
+| `connection timed out` | Firewall/proxy/API server | Verify network path, do not raise timeouts indefinitely |
+| `certificate verify failed` | CA/hostname/TLS | Use the right CA, keep TLS verification enabled |
+| `Unauthorized` | Token/certificate/plugin | Refresh identity or fix exec environment |
+| `Forbidden` | RBAC | Grant the right Role/RoleBinding/resource/verb |
+| `NotFound` | Cluster/context/namespace/name | Confirm you are targeting the right environment |
+| App reads successfully but gets wrong data | Wrong context or namespace | Safely log cluster/context/namespace names |
+| CI behaves differently from local | Different credentials/network/plugin | Create a job-specific kubeconfig and test the runtime |
 
-## 16. Bảo mật khi dùng kubeconfig
+## 16. Security When Using Kubeconfig
 
-Kubeconfig có thể cấp quyền rất lớn. Hãy áp dụng các nguyên tắc:
+A kubeconfig can carry very broad permissions. Apply these principles:
 
-- dùng identity riêng cho từng người, job và môi trường;
-- cấp quyền namespace/resource tối thiểu;
-- ưu tiên credential ngắn hạn hoặc workload identity;
-- bảo vệ file bằng permission của hệ điều hành và secret store;
-- không commit, upload artifact hoặc paste kubeconfig vào issue/log;
-- rotate/revoke credential khi mất máy hoặc thay đổi thành viên;
-- kiểm tra exec plugin trước khi chạy trên CI không tin cậy;
-- giữ hostname verification và CA validation;
-- xác nhận context trước thao tác có thể thay đổi resource.
+- use separate identities for each person, job, and environment;
+- grant least-privilege namespace/resource permissions;
+- prefer short-lived credentials or workload identity;
+- protect files with OS permissions and secret stores;
+- never commit, upload as artifacts, or paste kubeconfigs into issues/logs;
+- rotate/revoke credentials when a device is lost or team membership changes;
+- audit exec plugins before running them in untrusted CI;
+- keep hostname verification and CA validation enabled;
+- verify the context before operations that can modify resources.
 
-Đặc biệt, một context tên `prod` không đảm bảo nó thực sự trỏ production, và một context tên `dev` không đảm bảo quyền chỉ đọc. Endpoint, user và RBAC mới là dữ liệu cần kiểm chứng.
+In particular, a context named `prod` does not guarantee it actually points to production, and a context named `dev` does not guarantee read-only permissions. The endpoint, user, and RBAC are what must be verified.
 
-## 17. Mô hình triển khai cho integration test ngoài cluster
+## 17. Deployment Pattern for Out-of-Cluster Integration Tests
 
-Một pipeline integration test có thể dùng namespace tạm:
+An integration test pipeline can use a temporary namespace:
 
 ```text
 CI job
-  → identity test-reader/test-writer giới hạn
-  → kubeconfig tạm, context test-namespace
+  → scoped test-reader/test-writer identity
+  → temporary kubeconfig, test-namespace context
   → Java client
-  → tạo/đọc resource trong namespace test
-  → cleanup hoặc TTL
+  → create/read resources in test namespace
+  → cleanup or TTL
 ```
 
-Nếu test chỉ đọc ConfigMap và Service, không cấp quyền quản trị cluster. Nếu test cần tạo resource, tách identity test khỏi identity deploy production. Khi test fail, artifact nên giữ log đã lọc và metadata context an toàn, không giữ token hay private key.
+If tests only read ConfigMaps and Services, do not grant cluster-admin permissions. If tests must create resources, separate test identities from production deployment identities. When tests fail, artifacts should retain sanitized logs and safe context metadata, never tokens or private keys.
 
-## 18. Checklist trước khi chạy ứng dụng ngoài cluster
+## 18. Checklist Before Running an Application Outside the Cluster
 
-- [ ] Đã xác định rõ API server, cluster và namespace mục tiêu.
-- [ ] Kubeconfig được lấy từ nguồn an toàn và không commit vào repository.
-- [ ] Context được chỉ định rõ, không phụ thuộc current-context ngẫu nhiên.
-- [ ] Credential hợp lệ trong runtime thực tế của local/CI.
-- [ ] CA và hostname verification được bật đúng.
-- [ ] Proxy, VPN, firewall và DNS đã được kiểm tra.
-- [ ] ServiceAccount/user có Role tối thiểu cho ConfigMap, Secret hoặc discovery.
-- [ ] Client reuse connection và có lifecycle đóng đúng.
-- [ ] Timeout và retry không che giấu lỗi TLS, authentication hoặc RBAC.
-- [ ] Log có cluster/context/namespace đã lọc nhưng không có secret.
-- [ ] Có test cho sai context, sai namespace, Unauthorized và Forbidden.
-- [ ] Chế độ ngoài cluster và trong cluster được phân biệt trong cấu hình.
+- [ ] Target API server, cluster, and namespace are clearly identified.
+- [ ] Kubeconfig is retrieved from a secure source and not committed to the repository.
+- [ ] Context is explicitly specified rather than relying on an arbitrary `current-context`.
+- [ ] Credentials are valid in the actual local/CI runtime.
+- [ ] CA and hostname verification are properly enabled.
+- [ ] Proxy, VPN, firewall, and DNS have been verified.
+- [ ] ServiceAccount/user has a minimal Role for ConfigMap, Secret, or discovery.
+- [ ] Client reuses connections and has proper shutdown lifecycle handling.
+- [ ] Timeouts and retries do not mask TLS, authentication, or RBAC errors.
+- [ ] Logs include filtered cluster/context/namespace info without secrets.
+- [ ] Tests cover wrong context, wrong namespace, Unauthorized, and Forbidden cases.
+- [ ] Out-of-cluster and in-cluster modes are cleanly separated in configuration.
 
-## 19. Kết luận
+## 19. Conclusion
 
-Kubeconfig cung cấp dữ liệu kết nối, còn context chọn một tổ hợp cluster, user và namespace. Khi ứng dụng Spring chạy ngoài cluster, mọi lỗi từ file, context, DNS, TLS, credential tới RBAC đều có thể xuất hiện trước khi code nghiệp vụ được thực thi.
+Kubeconfig supplies connection details, while a context selects a combination of cluster, user, and namespace. When a Spring application runs outside the cluster, failures anywhere from files, context, DNS, TLS, credentials, to RBAC can appear before business code executes.
 
-Hãy làm cho lựa chọn context và namespace rõ ràng, tách credential theo môi trường, giữ TLS validation, cấp RBAC tối thiểu và kiểm tra đường mạng của runtime thực tế. Với Spring Cloud Kubernetes, cần biết starter hoặc adapter nào sở hữu việc tạo Java client để không cấu hình chồng chéo hoặc vô tình dùng current context của máy developer.
+Make context and namespace selection explicit, isolate credentials per environment, keep TLS validation intact, enforce least-privilege RBAC, and verify the network path of the actual runtime. With Spring Cloud Kubernetes, know which starter or adapter owns Java client creation so you do not create overlapping configuration or accidentally rely on a developer machine's current context.
 
-Một kết nối ngoài cluster đáng tin cậy là kết nối có thể trả lời chính xác ba câu hỏi: ứng dụng đang gọi API server nào, đang dùng identity nào và identity đó được phép đọc/thay đổi resource nào. Khi ba câu hỏi này được kiểm soát, `DiscoveryClient`, ConfigMap, Secret và Configuration Watcher mới có nền tảng vận hành an toàn.
+A reliable out-of-cluster connection is one that can accurately answer three questions: which API server the application is calling, which identity it is using, and which resources that identity is allowed to read or modify. Once these three questions are under control, `DiscoveryClient`, ConfigMap, Secret, and Configuration Watcher have a safe foundation to operate on.

@@ -1,32 +1,32 @@
-# Search relation
+# Search Relation
 
-Trong hypermedia API, client cần khám phá cách tìm kiếm tài nguyên thông qua những link mà server công bố. Spring HATEOAS hỗ trợ relation chuẩn IANA `search` bằng hằng số `IanaLinkRelations.SEARCH`. Link mang relation này chỉ ra một tài nguyên có thể được dùng để tìm kiếm trong ngữ cảnh của link hiện tại và các tài nguyên liên quan.
+In a hypermedia API, clients need to discover how to search for resources through links advertised by the server. Spring HATEOAS supports the standard IANA `search` relation via the `IanaLinkRelations.SEARCH` constant. A link carrying this relation points to a resource that can be used to search within the context of the current link and its related resources.
 
-Ví dụ, representation của collection sản phẩm có thể chứa link `search` trỏ đến endpoint `/products/search`. Link đó có thể là URI template với các biến như `q` và `category` để client cung cấp từ khóa và bộ lọc. Client tìm link theo relation chuẩn thay vì phải biết trước đường dẫn hoặc tên controller.
+For example, a product collection representation can contain a `search` link pointing to `/products/search`. That link can be a URI template with variables such as `q` and `category` so clients can supply keywords and filters. Clients look up the link by its standard relation rather than knowing the path or controller name in advance.
 
-Cần phân biệt relation với cơ chế tìm kiếm. Relation `search` mô tả ý nghĩa của liên kết; bản thân nó không quy định HTTP method, tên query parameter, cú pháp biểu thức tìm kiếm, định dạng kết quả hoặc thuật toán xếp hạng. Những chi tiết đó phải được mô tả bằng URI template, affordance, media type hoặc hợp đồng API thích hợp.
+You must distinguish the relation from the search mechanism itself. The `search` relation describes the meaning of the link; by itself, it does not dictate the HTTP method, query parameter names, search expression syntax, result format, or ranking algorithm. Those details must be described using URI templates, affordances, media types, or an appropriate API contract.
 
-Bài học này tập trung vào ý nghĩa của search relation, cách tạo link bằng Spring HATEOAS, cách công bố query template, cách client khám phá và mở rộng link, sự khác nhau giữa endpoint tìm kiếm và OpenSearch Description Document, cùng các cách kiểm thử hợp đồng hypermedia.
+This lesson focuses on the meaning of the `search` relation, how to build links in Spring HATEOAS, how to advertise query templates, how clients discover and expand links, the difference between a search endpoint and an OpenSearch Description Document, and how to test the hypermedia contract.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích ý nghĩa của relation `search` trong IANA Link Relation Registry.
-- Dùng `IanaLinkRelations.SEARCH` để tạo link tìm kiếm chuẩn.
-- Phân biệt search relation với URI, query parameter và search result.
-- Công bố search link dưới dạng URI template.
-- Tạo search link từ controller mapping bằng `WebMvcLinkBuilder`.
-- Giúp client tìm và mở rộng search link bằng `RepresentationModel` và `Link.expand(...)`.
-- Phân biệt link đến search endpoint với link đến OpenSearch Description Document.
-- Kiểm thử relation, target, template variables và response được serialize.
-- Thiết kế search contract rõ ràng, an toàn và có thể tiến hóa.
+- Explain the meaning of the `search` relation in the IANA Link Relation Registry.
+- Use `IanaLinkRelations.SEARCH` to create standard search links.
+- Distinguish the `search` relation from URIs, query parameters, and search results.
+- Advertise a search link as a URI template.
+- Build search links from controller mappings using `WebMvcLinkBuilder`.
+- Enable clients to find and expand search links using `RepresentationModel` and `Link.expand(...)`.
+- Distinguish a link to a search endpoint from a link to an OpenSearch Description Document.
+- Test relations, targets, template variables, and serialized responses.
+- Design a clear, secure, and evolvable search contract.
 
-## 1. Search relation là gì?
+## 1. What is the search relation?
 
-Link relation mô tả quan hệ ngữ nghĩa giữa tài nguyên hiện tại (context) và tài nguyên đích (target). Relation không phải tên của endpoint hoặc tên một phương thức Java.
+A link relation describes the semantic relationship between the current resource (context) and the target resource (target). A relation is not the name of an endpoint or a Java method.
 
-Relation `search` được đăng ký trong IANA Link Relation Registry với ý nghĩa: liên kết đến một tài nguyên có thể được dùng để tìm kiếm trong ngữ cảnh của liên kết và các tài nguyên liên quan.
+The `search` relation is registered in the IANA Link Relation Registry with the meaning: a link to a resource that can be used to search within the context of the link and its related resources.
 
-Ví dụ một collection sản phẩm:
+Example of a product collection:
 
 ~~~json
 {
@@ -42,54 +42,54 @@ Ví dụ một collection sản phẩm:
 }
 ~~~
 
-Trong ví dụ:
+In this example:
 
-- `self` định danh collection sản phẩm đang được biểu diễn.
-- `search` trỏ đến khả năng tìm kiếm trong ngữ cảnh collection đó.
-- `q` là biến query cho từ khóa.
-- `category` là biến query tùy chọn để giới hạn danh mục.
-- `templated: true` cho biết href chứa URI template variables.
+- `self` identifies the product collection currently being represented.
+- `search` points to the search capability within the context of that collection.
+- `q` is the query variable for the keyword.
+- `category` is an optional query variable to narrow by category.
+- `templated: true` indicates that `href` contains URI template variables.
 
-Client có thể tìm link theo relation `search`, lấy danh sách biến và mở rộng link với giá trị tìm kiếm. Nó không cần ghép đường dẫn `/products/search` từ một quy ước riêng của ứng dụng.
+The client can locate the link by the `search` relation, inspect its variable list, and expand the link with search values. It does not need to construct the `/products/search` path from an application-specific convention.
 
-### 1.1. Relation là ngữ nghĩa, href là đích
+### 1.1. Relation is semantics, href is target
 
-Một link có hai thành phần cốt lõi:
+A link has two core components:
 
-| Thành phần | Trả lời câu hỏi | Ví dụ |
+| Component | Answers the question | Example |
 |---|---|---|
-| Relation | Liên kết này có ý nghĩa gì? | `search` |
-| Href | Client đi đến đâu? | `/products/search{?q,category}` |
+| Relation | What does this link mean? | `search` |
+| Href | Where does the client go? | `/products/search{?q,category}` |
 
-Nếu chỉ có href mà không có relation, client phải dựa vào quy ước riêng để đoán mục đích của URI. Nếu chỉ có relation mà không có href, client không có địa chỉ để truy cập tài nguyên đích.
+If only `href` is present without a relation, the client must rely on private conventions to guess the URI's purpose. If only a relation is present without an `href`, the client has no address to access the target resource.
 
-Spring HATEOAS biểu diễn hai phần này bằng `Link` và `LinkRelation`.
+Spring HATEOAS represents both parts using `Link` and `LinkRelation`.
 
-### 1.2. Search relation không phải kết quả tìm kiếm
+### 1.2. The search relation is not the search result
 
-Một link `search` thường trỏ đến endpoint hoặc tài nguyên mô tả cách tìm kiếm. Nó không tự chứa danh sách kết quả.
+A `search` link typically points to an endpoint or a resource describing how to search. It does not contain the result list itself.
 
-Ví dụ:
+For example:
 
-- `/products` là collection resource.
-- `/products/search{?q}` là khả năng tìm kiếm collection.
-- `/products/search?q=spring` là một truy vấn cụ thể.
-- Response từ truy vấn đó là search result, có thể được biểu diễn bằng `CollectionModel` hoặc `PagedModel`.
+- `/products` is the collection resource.
+- `/products/search{?q}` is the search capability for the collection.
+- `/products/search?q=spring` is a concrete query.
+- The response from that query is the search result, which can be represented using `CollectionModel` or `PagedModel`.
 
-Việc phân biệt này giúp client biết khi nào cần theo link để bắt đầu tìm kiếm và khi nào đang đọc kết quả của một truy vấn đã thực hiện.
+This distinction helps clients know when to follow a link to initiate a search and when they are reading the results of an already executed query.
 
-## 2. IanaLinkRelations.SEARCH trong Spring HATEOAS
+## 2. IanaLinkRelations.SEARCH in Spring HATEOAS
 
-Spring HATEOAS cung cấp lớp `IanaLinkRelations` để sử dụng các link relation chuẩn đã đăng ký với IANA. Search relation được truy cập qua:
+Spring HATEOAS provides the `IanaLinkRelations` class for using standard link relations registered with IANA. The `search` relation is accessed via:
 
 ~~~java
 IanaLinkRelations.SEARCH
 IanaLinkRelations.SEARCH_VALUE
 ~~~
 
-`SEARCH` là một `LinkRelation`; `SEARCH_VALUE` là giá trị chuỗi tương ứng.
+`SEARCH` is a `LinkRelation`; `SEARCH_VALUE` is the corresponding string value.
 
-Ví dụ:
+Example:
 
 ~~~java
 Link search = Link.of(
@@ -98,58 +98,58 @@ Link search = Link.of(
 );
 ~~~
 
-Hoặc gắn relation sau khi tạo link:
+Or attach the relation after creating the link:
 
 ~~~java
 Link search = Link.of("/products/search")
     .withRel(IanaLinkRelations.SEARCH);
 ~~~
 
-Cả hai cách đều tạo link có relation `search`.
+Both approaches produce a link with the `search` relation.
 
-Import:
+Imports:
 
 ~~~java
 import org.springframework.hateoas.IanaLinkRelations;
 import org.springframework.hateoas.Link;
 ~~~
 
-### 2.1. Vì sao nên dùng hằng số IANA?
+### 2.1. Why use IANA constants?
 
-Có thể viết trực tiếp:
+You could write directly:
 
 ~~~java
 Link search = Link.of("/products/search", "search");
 ~~~
 
-Tuy nhiên, `IanaLinkRelations.SEARCH` có một số lợi ích:
+However, `IanaLinkRelations.SEARCH` offers several benefits:
 
-- Thể hiện rõ đây là relation chuẩn IANA.
-- Tránh lỗi chính tả khi viết chuỗi.
-- Dễ dùng chung relation ở server, client và test.
-- Giúp phân biệt relation chuẩn với relation tùy chỉnh của ứng dụng.
+- Clearly signals that this is a standard IANA relation.
+- Prevents typos when writing string literals.
+- Makes it easy to share the relation across server, client, and tests.
+- Helps distinguish standard relations from custom application relations.
 
-Nếu ứng dụng cần một quan hệ riêng không có trong IANA registry, có thể dùng `LinkRelation.of("...")`. Với ý nghĩa tìm kiếm thông thường, hãy ưu tiên relation chuẩn `search`.
+If the application needs a custom relationship not in the IANA registry, you can use `LinkRelation.of("...")`. For general search semantics, prefer the standard `search` relation.
 
-### 2.2. Tìm link theo relation
+### 2.2. Looking up a link by relation
 
-Các representation model của Spring HATEOAS lưu link trong `RepresentationModel`. Client có thể tìm link:
+Spring HATEOAS representation models store links in `RepresentationModel`. Clients can look up a link:
 
 ~~~java
 Link search = model.getRequiredLink(IanaLinkRelations.SEARCH);
 ~~~
 
-Nếu link có thể không tồn tại:
+If the link might not exist:
 
 ~~~java
 Optional<Link> search = model.getLink(IanaLinkRelations.SEARCH);
 
 search.ifPresent(link -> {
-    // Xử lý khả năng tìm kiếm được công bố.
+    // Handle the advertised search capability.
 });
 ~~~
 
-Có thể kiểm tra sự hiện diện trước:
+You can check for presence first:
 
 ~~~java
 if (model.hasLink(IanaLinkRelations.SEARCH)) {
@@ -157,20 +157,20 @@ if (model.hasLink(IanaLinkRelations.SEARCH)) {
 }
 ~~~
 
-Các API thường dùng:
+Commonly used APIs:
 
-| API | Ý nghĩa |
+| API | Meaning |
 |---|---|
-| `getLink(IanaLinkRelations.SEARCH)` | Trả về `Optional<Link>` |
-| `getRequiredLink(IanaLinkRelations.SEARCH)` | Trả link hoặc báo lỗi nếu thiếu |
-| `hasLink(IanaLinkRelations.SEARCH)` | Kiểm tra representation có search link hay không |
-| `Link.hasRel(IanaLinkRelations.SEARCH)` | Kiểm tra relation của một link |
+| `getLink(IanaLinkRelations.SEARCH)` | Returns `Optional<Link>` |
+| `getRequiredLink(IanaLinkRelations.SEARCH)` | Returns the link or throws an error if missing |
+| `hasLink(IanaLinkRelations.SEARCH)` | Checks whether the representation has a search link |
+| `Link.hasRel(IanaLinkRelations.SEARCH)` | Checks the relation of a link |
 
-Client nên xử lý trường hợp link không có mặt. Search có thể không khả dụng trong một ngữ cảnh, với một trạng thái tài nguyên hoặc đối với một người dùng cụ thể.
+Clients should handle the case where the link is absent. Search may be unavailable in a given context, resource state, or for a particular user.
 
-## 3. Tạo search link trỏ đến endpoint
+## 3. Creating a search link pointing to an endpoint
 
-Giả sử API có collection sản phẩm và endpoint tìm kiếm:
+Suppose the API has a product collection and a search endpoint:
 
 ~~~java
 @RestController
@@ -179,7 +179,7 @@ class ProductController {
 
     @GetMapping
     CollectionModel<EntityModel<ProductRepresentation>> all() {
-        // Trả về collection sản phẩm.
+        // Return the product collection.
         // ...
     }
 
@@ -187,13 +187,13 @@ class ProductController {
     CollectionModel<EntityModel<ProductRepresentation>> search(
             @RequestParam("q") String query,
             @RequestParam(required = false) String category) {
-        // Tìm kiếm theo từ khóa và danh mục.
+        // Search by keyword and category.
         // ...
     }
 }
 ~~~
 
-Có thể tạo link trỏ đến endpoint search:
+You can create a link pointing to the search endpoint:
 
 ~~~java
 Link search = linkTo(
@@ -201,20 +201,20 @@ Link search = linkTo(
 ).withRel(IanaLinkRelations.SEARCH);
 ~~~
 
-Link có relation `search` và href đến mapping của phương thức `search`.
+The link has the `search` relation and an `href` pointing to the mapping of the `search` method.
 
-Các import tĩnh:
+Static imports:
 
 ~~~java
 import static org.springframework.hateoas.server.mvc.WebMvcLinkBuilder.linkTo;
 import static org.springframework.hateoas.server.mvc.WebMvcLinkBuilder.methodOn;
 ~~~
 
-`methodOn(...)` tạo proxy để link builder phân tích mapping. Các tham số thông thường của method invocation không tự động trở thành query template variables; ngoại lệ quan trọng là các giá trị được dùng làm `@PathVariable`. Vì vậy, nếu muốn công bố các query parameter mà client tự điền, cần bổ sung URI template variables một cách tường minh.
+`methodOn(...)` creates a proxy for the link builder to inspect the mapping. Regular parameters of a method invocation do not automatically become query template variables; an important exception is values used as `@PathVariable`. Therefore, if you want to advertise query parameters for clients to fill in, add URI template variables explicitly.
 
-### 3.1. Tạo search link có query variables
+### 3.1. Creating a search link with query variables
 
-Dùng `UriTemplate` và `TemplateVariable.requestParameter(...)` để công bố các biến tìm kiếm:
+Use `UriTemplate` and `TemplateVariable.requestParameter(...)` to advertise search variables:
 
 ~~~java
 URI searchUri = linkTo(
@@ -231,13 +231,13 @@ Link search = Link.of(
 ).withTitle("Search products");
 ~~~
 
-Href có dạng:
+The `href` looks like:
 
 ~~~text
 /products/search{?q,category}
 ~~~
 
-Các import:
+Imports:
 
 ~~~java
 import java.net.URI;
@@ -251,11 +251,11 @@ import static org.springframework.hateoas.server.mvc.WebMvcLinkBuilder.linkTo;
 import static org.springframework.hateoas.server.mvc.WebMvcLinkBuilder.methodOn;
 ~~~
 
-`linkTo(methodOn(...))` lấy URI từ mapping thực tế của controller. Sau đó `UriTemplate` thêm các query variable mà client được phép cung cấp.
+`linkTo(methodOn(...))` resolves the URI from the actual controller mapping. Then `UriTemplate` appends the query variables the client is allowed to provide.
 
-### 3.2. Thêm search link vào collection representation
+### 3.2. Adding a search link to a collection representation
 
-Có thể gắn search link vào `CollectionModel`:
+You can attach the search link to a `CollectionModel`:
 
 ~~~java
 CollectionModel<EntityModel<ProductRepresentation>> model =
@@ -270,9 +270,9 @@ CollectionModel<EntityModel<ProductRepresentation>> model =
         );
 ~~~
 
-Trong ứng dụng thực tế, nên lấy URI gốc từ controller mapping thay vì lặp chuỗi path. Ví dụ trên làm rõ cấu trúc link và relation.
+In a real application, derive the base URI from the controller mapping rather than repeating path strings. The example above highlights the link structure and relation.
 
-Khi serialize thành HAL, representation có thể có dạng:
+When serialized as HAL, the representation can look like:
 
 ~~~json
 {
@@ -292,27 +292,27 @@ Khi serialize thành HAL, representation có thể có dạng:
 }
 ~~~
 
-Tên relation `search` xuất hiện trong `_links`. Đây là điểm mà client có thể khám phá để bắt đầu tìm kiếm.
+The `search` relation name appears under `_links`. This is the entry point clients can discover to start searching.
 
-## 4. URI template mô tả cách cung cấp tiêu chí tìm kiếm
+## 4. URI templates describe how to supply search criteria
 
-Search relation chỉ công bố ngữ nghĩa của link. URI template cung cấp tên biến để client điền vào href.
+The `search` relation only advertises the link's semantics. The URI template provides variable names for the client to substitute into `href`.
 
-Ví dụ:
+Example:
 
 ~~~text
 /products/search{?q,category,available}
 ~~~
 
-Các biến:
+Variables:
 
-| Biến | Ý nghĩa trong API ví dụ |
+| Variable | Meaning in the example API |
 |---|---|
-| `q` | Từ khóa tìm kiếm |
-| `category` | Danh mục cần giới hạn |
-| `available` | Chỉ lấy sản phẩm còn hàng |
+| `q` | Search keyword |
+| `category` | Category to filter by |
+| `available` | Return only in-stock products |
 
-Khi client cung cấp:
+When the client supplies:
 
 ~~~java
 Map<String, Object> parameters = Map.of(
@@ -324,7 +324,7 @@ Map<String, Object> parameters = Map.of(
 Link expanded = search.expand(parameters);
 ~~~
 
-Href sau khi mở rộng có dạng:
+The expanded `href` looks like:
 
 ~~~text
 /products/search?q=spring&category=books&available=true
@@ -336,45 +336,45 @@ Import:
 import java.util.Map;
 ~~~
 
-`Link.expand(Map)` tạo link mới với các giá trị được thay vào template. Các query variable tùy chọn không được cung cấp sẽ không xuất hiện trong URI mở rộng.
+`Link.expand(Map)` creates a new link with the values substituted into the template. Unsupplied optional query variables do not appear in the expanded URI.
 
-### 4.1. Tìm kiếm chỉ với từ khóa
+### 4.1. Searching with only a keyword
 
-Client có thể chỉ gửi `q`:
+The client can pass only `q`:
 
 ~~~java
 Link expanded = search.expand(Map.of("q", "spring"));
 ~~~
 
-Href có dạng:
+The `href` looks like:
 
 ~~~text
 /products/search?q=spring
 ~~~
 
-Các bộ lọc không được cung cấp sẽ bị bỏ qua. API cần quy định rõ cách xử lý khi chỉ có từ khóa, chỉ có bộ lọc hoặc không có tiêu chí nào.
+Omitted filters are ignored. The API must clearly specify how it handles requests with only a keyword, only filters, or no criteria at all.
 
-### 4.2. Mã hóa giá trị tìm kiếm
+### 4.2. Encoding search values
 
-Không nên nối chuỗi query thủ công:
+Do not concatenate query strings manually:
 
 ~~~java
 String href = "/products/search?q=" + query;
 ~~~
 
-Từ khóa có thể chứa dấu cách, dấu tiếng Việt, dấu `&`, dấu `+` hoặc ký tự cần percent-encoding. Dùng URI template expansion để các giá trị được xử lý theo quy tắc URI.
+Keywords can contain spaces, accented characters, `&`, `+`, or characters requiring percent-encoding. Use URI template expansion so values are processed according to URI rules.
 
-Ví dụ từ khóa `spring & hateoas` không được làm dấu `&` trở thành dấu phân cách của một query parameter mới. Hãy kiểm thử cả dữ liệu Unicode và ký tự đặc biệt mà API cho phép.
+For example, the keyword `spring & hateoas` must not let `&` turn into a delimiter for a new query parameter. Test both Unicode data and special characters allowed by the API.
 
-### 4.3. URI template không tự mô tả toàn bộ search contract
+### 4.3. URI templates do not describe the entire search contract
 
-Template cho biết tên các biến và cách đưa chúng vào URI. Nó không nhất thiết mô tả kiểu dữ liệu của từng biến, giá trị hợp lệ, cách kết hợp các điều kiện, quy tắc phân tích từ khóa, cách xếp hạng kết quả, cấu trúc response và pagination.
+A template tells you variable names and how they fit into the URI. It does not necessarily describe each variable's data type, valid values, how conditions combine, keyword tokenization rules, result ranking, response structure, and pagination.
 
-Nếu client cần những thông tin đó, hãy bổ sung affordance metadata, tài liệu API, profile hoặc một search description document phù hợp.
+If clients need that information, provide affordance metadata, API documentation, profiles, or an appropriate search description document.
 
-## 5. Công bố search link từ controller
+## 5. Advertising a search link from a controller
 
-Một controller có thể tạo collection model và thêm search link:
+A controller can build a collection model and add a search link:
 
 ~~~java
 @RestController
@@ -429,7 +429,7 @@ class ProductController {
 }
 ~~~
 
-Các import cho controller (không bao gồm các kiểu service và model của ứng dụng):
+Imports for the controller (excluding application service and model types):
 
 ~~~java
 import java.net.URI;
@@ -449,51 +449,51 @@ import static org.springframework.hateoas.server.mvc.WebMvcLinkBuilder.linkTo;
 import static org.springframework.hateoas.server.mvc.WebMvcLinkBuilder.methodOn;
 ~~~
 
-Đoạn code thể hiện các trách nhiệm:
+This code illustrates the responsibilities:
 
-1. `all()` trả về collection resource.
-2. Link `self` xác định collection hiện tại.
-3. URI của search endpoint được lấy từ mapping `search(...)`.
-4. `UriTemplate` công bố query variable `q` và `category`.
-5. `IanaLinkRelations.SEARCH` gắn ngữ nghĩa chuẩn cho link.
-6. Client có thể tìm link bằng relation `search` và mở rộng nó.
+1. `all()` returns the collection resource.
+2. The `self` link identifies the current collection.
+3. The search endpoint URI is derived from the `search(...)` mapping.
+4. `UriTemplate` advertises the `q` and `category` query variables.
+5. `IanaLinkRelations.SEARCH` attaches standard semantics to the link.
+6. Clients can find the link via the `search` relation and expand it.
 
-Các kiểu `ProductService`, `ProductModelAssembler` và `ProductRepresentation` thuộc ứng dụng. Ví dụ tập trung vào việc tạo và công bố search relation.
+The `ProductService`, `ProductModelAssembler`, and `ProductRepresentation` types belong to the application. The example focuses on constructing and advertising the search relation.
 
-### 5.1. Tách search endpoint khỏi collection endpoint
+### 5.1. Separating the search endpoint from the collection endpoint
 
-Trong một API, collection endpoint có thể trả danh sách mặc định hoặc các tài nguyên hiện tại; search endpoint thực hiện truy vấn theo tiêu chí.
+In an API, the collection endpoint can return a default list or current resources, while the search endpoint executes criteria-based queries.
 
-Có thể thiết kế:
+You can structure it as:
 
-| Endpoint | Trách nhiệm |
+| Endpoint | Responsibility |
 |---|---|
-| `GET /products` | Đọc collection mặc định |
-| `GET /products/search?q=...` | Tìm sản phẩm theo từ khóa |
-| `GET /products/{id}` | Đọc một sản phẩm |
+| `GET /products` | Read the default collection |
+| `GET /products/search?q=...` | Search products by keyword |
+| `GET /products/{id}` | Read a single product |
 
-Không bắt buộc phải có path `/search` riêng. Một API có thể dùng cùng collection URI với query parameter, chẳng hạn `GET /products?q=spring`. Search relation chỉ cần trỏ đến URI phù hợp với thiết kế API.
+A separate `/search` path is not mandatory. An API can use the same collection URI with query parameters, such as `GET /products?q=spring`. The `search` relation simply needs to point to the URI matching the API design.
 
-Điều quan trọng là target và query template phải khớp với endpoint thực tế.
+What matters is that the target and query template match the actual endpoint.
 
-### 5.2. Search theo trạng thái tài nguyên
+### 5.2. Searching based on resource state
 
-Search link có thể được công bố theo ngữ cảnh hoặc quyền của người dùng. Ví dụ collection sản phẩm công khai có search link chung, trong khi một collection quản trị có thể công bố thêm bộ lọc nội bộ.
+A search link can be advertised depending on context or user permissions. For instance, a public product collection may expose a general search link, whereas an admin collection may expose additional internal filters.
 
-Server có thể quyết định link nào được đưa vào representation dựa trên trạng thái tài nguyên và quyền của người dùng hiện tại. Tuy nhiên, việc không công bố link không thay thế kiểm tra quyền ở endpoint tìm kiếm. Server vẫn phải xác thực quyền trên mỗi request.
+The server can decide which links to include in a representation based on resource state and the current user's permissions. However, omitting a link does not replace permission checks on the search endpoint. The server must still authorize every request.
 
-## 6. Search relation và OpenSearch Description Document
+## 6. The search relation and OpenSearch Description Documents
 
-Một trường hợp phổ biến của relation `search` là trỏ đến OpenSearch Description Document (OSDD). Tài liệu này mô tả search engine, URL template, định dạng kết quả và một số metadata của dịch vụ tìm kiếm.
+A common use of the `search` relation is pointing to an OpenSearch Description Document (OSDD). This document describes a search engine, URL templates, result formats, and search service metadata.
 
-Khi target là OSDD, link thường có các thuộc tính:
+When the target is an OSDD, the link typically has the following attributes:
 
 - `rel="search"`.
 - `type="application/opensearchdescription+xml"`.
-- `title` mô tả search engine.
-- `href` trỏ đến tài liệu XML mô tả tìm kiếm.
+- `title` describing the search engine.
+- `href` pointing to the XML document describing search.
 
-Trong Spring HATEOAS:
+In Spring HATEOAS:
 
 ~~~java
 Link openSearchDescription = Link.of(
@@ -503,24 +503,24 @@ Link openSearchDescription = Link.of(
  .withTitle("Product search");
 ~~~
 
-`withType(...)` đặt media type gợi ý của tài nguyên đích. Ở đây giá trị đó mô tả tài liệu XML mà client sẽ tải từ `/opensearch.xml`; nó không phải `Content-Type` của representation collection hiện tại.
+`withType(...)` sets the media type hint for the target resource. Here that value describes the XML document the client will fetch from `/opensearch.xml`; it is not the `Content-Type` of the current collection representation.
 
-Link này vẫn dùng search relation, nhưng target là tài liệu mô tả search engine chứ không phải trực tiếp endpoint trả kết quả.
+This link still uses the `search` relation, but its target is a document describing the search engine rather than an endpoint directly returning results.
 
-### 6.1. OSDD và search endpoint là hai tài nguyên khác nhau
+### 6.1. OSDD and search endpoint are two different resources
 
-| Thành phần | Vai trò |
+| Component | Role |
 |---|---|
-| Search relation link đến endpoint | Cho client địa chỉ thực hiện tìm kiếm |
-| Search relation link đến OSDD | Cho client địa chỉ tải mô tả search service |
-| OSDD | Mô tả search URL template và định dạng kết quả |
-| Search endpoint | Nhận tiêu chí tìm kiếm và trả kết quả |
+| Search relation link to endpoint | Gives the client the address to perform searches |
+| Search relation link to OSDD | Gives the client the address to download the search service description |
+| OSDD | Describes search URL templates and result formats |
+| Search endpoint | Accepts search criteria and returns results |
 
-Không phải mọi search link đều phải trỏ đến OSDD. Một API hypermedia có thể công bố trực tiếp URI template của endpoint tìm kiếm. Dùng OSDD khi muốn tương thích với client và công cụ hiểu OpenSearch.
+Not every search link has to point to an OSDD. A hypermedia API can advertise the search endpoint's URI template directly. Use an OSDD when compatibility with OpenSearch-aware clients and tools is desired.
 
-### 6.2. Ví dụ discovery trong HTML
+### 6.2. Discovery example in HTML
 
-OpenSearch thường sử dụng phần tử link trong HTML head để công bố OSDD:
+OpenSearch commonly uses a `<link>` element in the HTML `<head>` to advertise an OSDD:
 
 ~~~html
 <link
@@ -530,35 +530,35 @@ OpenSearch thường sử dụng phần tử link trong HTML head để công b�
     href="/opensearch.xml" />
 ~~~
 
-Đây là cách discovery của HTML. Trong representation Spring HATEOAS, cùng ngữ nghĩa relation có thể được biểu diễn trong `_links` của HAL.
+This is the HTML discovery approach. In Spring HATEOAS representations, the same relation semantics can be expressed inside HAL's `_links`.
 
-## 7. Search relation khác gì với các relation khác?
+## 7. How does the search relation differ from other relations?
 
-Một số relation có thể xuất hiện gần search trong API nhưng có ý nghĩa khác nhau.
+Several relations can appear near `search` in an API while carrying different meanings.
 
-| Relation | Ý nghĩa |
+| Relation | Meaning |
 |---|---|
-| `search` | Tài nguyên đích có thể dùng để tìm kiếm trong ngữ cảnh hiện tại và tài nguyên liên quan |
-| `self` | Định danh tài nguyên hiện tại |
-| `collection` | Trỏ đến collection resource chứa tài nguyên hiện tại |
-| `item` | Trỏ đến một thành viên của collection |
-| `next` | Trỏ đến tài nguyên tiếp theo trong một chuỗi |
-| `related` | Trỏ đến tài nguyên có liên quan |
-| `create-form` | Trỏ đến tài nguyên cung cấp form tạo mới |
-| `edit-form` | Trỏ đến tài nguyên cung cấp form chỉnh sửa |
+| `search` | Target resource can be used to search within the current context and related resources |
+| `self` | Identifies the current resource |
+| `collection` | Points to the collection resource containing the current resource |
+| `item` | Points to a member of a collection |
+| `next` | Points to the next resource in a series |
+| `related` | Points to a related resource |
+| `create-form` | Points to a resource providing a creation form |
+| `edit-form` | Points to a resource providing an editing form |
 
-Search relation không phải relation pagination. Một search link có thể trả về collection được phân trang, nhưng link `next` mới mô tả trang tiếp theo trong chuỗi kết quả.
+The `search` relation is not a pagination relation. A search link can return a paginated collection, while the `next` link describes the next page in the result series.
 
-Search relation cũng không đồng nghĩa với affordance POST. Nếu API cần mô tả thao tác POST với request body phức tạp, hãy dùng affordance để công bố HTTP method và input metadata; relation `search` vẫn có thể được dùng để định danh ngữ nghĩa của tài nguyên tìm kiếm nếu phù hợp với hợp đồng.
+Nor is the `search` relation synonymous with a POST affordance. If an API needs to describe a POST operation with a complex request body, use an affordance to advertise the HTTP method and input metadata; the `search` relation can still identify the semantic purpose of the search resource if that fits the contract.
 
-## 8. Client khám phá và sử dụng search relation
+## 8. Client discovery and usage of the search relation
 
-Client không nên hard-code path `/products/search`. Thay vào đó, client đọc representation và tìm link theo relation.
+Clients should not hardcode the `/products/search` path. Instead, the client reads the representation and finds the link by relation.
 
-Ví dụ:
+Example:
 
 ~~~java
-CollectionModel<EntityModel<ProductRepresentation>> model = // response đã đọc
+CollectionModel<EntityModel<ProductRepresentation>> model = // deserialized response
 
 Link search = model.getRequiredLink(IanaLinkRelations.SEARCH);
 
@@ -571,7 +571,7 @@ Link requestLink = search.expand(parameters);
 URI searchUri = requestLink.toUri();
 ~~~
 
-Các import:
+Imports:
 
 ~~~java
 import java.net.URI;
@@ -581,44 +581,44 @@ import org.springframework.hateoas.IanaLinkRelations;
 import org.springframework.hateoas.Link;
 ~~~
 
-Trong một client thực tế, bước tiếp theo là gửi HTTP GET đến URI đã mở rộng bằng HTTP client phù hợp. Spring HATEOAS cung cấp hỗ trợ client như Traverson và LinkDiscoverer để làm việc với representation hypermedia.
+In a real client, the next step is sending an HTTP GET request to the expanded URI using an appropriate HTTP client. Spring HATEOAS provides client utilities such as `Traverson` and `LinkDiscoverer` for working with hypermedia representations.
 
-### 8.1. Xử lý khi search relation không có mặt
+### 8.1. Handling the absence of the search relation
 
-Không phải mọi representation đều cần có search link. Ví dụ:
+Not every representation needs a search link. For example:
 
-- Tài nguyên không hỗ trợ tìm kiếm liên quan.
-- Người dùng hiện tại không có quyền tìm kiếm.
-- Một trạng thái nghiệp vụ chưa cho phép thao tác.
-- Search service tạm thời không khả dụng và server không công bố link.
+- The resource does not support related searches.
+- The current user lacks permission to search.
+- A business state does not yet permit the operation.
+- The search service is temporarily unavailable and the server omits the link.
 
-Client nên dùng `getLink(...)` để xử lý trường hợp không có link:
+Clients should use `getLink(...)` to handle a missing link:
 
 ~~~java
 model.getLink(IanaLinkRelations.SEARCH)
     .ifPresent(search -> {
-        // Hiển thị chức năng tìm kiếm nếu có link.
+        // Show search functionality if the link is present.
     });
 ~~~
 
-Không nên giả định link luôn tồn tại hoặc tự tạo URL thay thế khi link vắng mặt.
+Do not assume the link always exists or fabricate a fallback URL when the link is absent.
 
-### 8.2. Client không cần biết controller
+### 8.2. Clients do not need to know the controller
 
-Một client hypermedia chỉ cần hiểu:
+A hypermedia client only needs to understand:
 
-- Relation `search` có nghĩa gì.
-- Link có phải URI template hay không.
-- Các biến nào có thể mở rộng.
-- Media type và định dạng response mà API công bố.
+- What the `search` relation means.
+- Whether the link is a URI template.
+- Which variables can be expanded.
+- The media types and response formats advertised by the API.
 
-Client không cần biết tên class controller, route nội bộ hoặc cách server tổ chức service. Đây là lợi ích quan trọng của việc sử dụng relation chuẩn và link động.
+The client does not need to know controller class names, internal routes, or how the server organizes services. This is a major benefit of using standard relations and dynamic links.
 
-## 9. Kiểm thử search relation
+## 9. Testing the search relation
 
-Kiểm thử nên xác nhận relation chuẩn, URI template và biến tìm kiếm được công bố.
+Tests should verify the standard relation, URI template, and advertised search variables.
 
-### 9.1. Unit test cho relation và template
+### 9.1. Unit test for the relation and template
 
 ~~~java
 @Test
@@ -641,7 +641,7 @@ void createsSearchLinkWithQueryVariables() {
 }
 ~~~
 
-Import:
+Imports:
 
 ~~~java
 import java.util.Map;
@@ -655,9 +655,9 @@ import org.springframework.hateoas.UriTemplate;
 import static org.assertj.core.api.Assertions.assertThat;
 ~~~
 
-Kiểm thử này bảo đảm relation không bị đổi thành chuỗi tùy chỉnh và client có thể khám phá đúng query variable.
+This test ensures the relation has not been altered to a custom string and clients can discover the expected query variables.
 
-### 9.2. Unit test cho mở rộng link
+### 9.2. Unit test for link expansion
 
 ~~~java
 @Test
@@ -684,9 +684,9 @@ void expandsSearchLink() {
 }
 ~~~
 
-Kiểm thử này xác nhận link sau khi mở rộng vẫn giữ relation `search` và chứa các giá trị query mong muốn.
+This test confirms the expanded link retains the `search` relation and contains the expected query values.
 
-### 9.3. Kiểm thử search link trong HAL response
+### 9.3. Testing the search link in a HAL response
 
 ~~~java
 mvc.perform(get("/products")
@@ -698,7 +698,7 @@ mvc.perform(get("/products")
         .value(containsString("/products/search{?q,category}")));
 ~~~
 
-Import:
+Imports:
 
 ~~~java
 import org.springframework.hateoas.MediaTypes;
@@ -710,11 +710,11 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 ~~~
 
-Nếu ứng dụng tạo absolute URI, hãy kiểm tra phần path và template thay vì so sánh toàn bộ href với một chuỗi tương đối cố định.
+If the application produces absolute URIs, assert on the path and template portion instead of comparing the entire `href` against a fixed relative string.
 
-### 9.4. Kiểm thử endpoint tìm kiếm
+### 9.4. Testing the search endpoint
 
-Kiểm thử link không chứng minh endpoint thực hiện truy vấn đúng. Cần có test riêng cho endpoint:
+Testing the link does not prove the endpoint executes the query correctly. Write separate tests for the endpoint:
 
 ~~~java
 mvc.perform(get("/products/search")
@@ -724,97 +724,96 @@ mvc.perform(get("/products/search")
     .andExpect(status().isOk());
 ~~~
 
-Kiểm thử response collection nên xác nhận dữ liệu kết quả, pagination và các link tiếp theo nếu endpoint có hỗ trợ. Kiểm thử search relation bảo vệ discovery; kiểm thử endpoint bảo vệ hành vi tìm kiếm.
+Tests of the collection response should assert result data, pagination, and follow-up links if supported by the endpoint. Testing the `search` relation protects discovery; testing the endpoint protects search behavior.
 
-## 10. Những lưu ý khi thiết kế search contract
+## 10. Considerations when designing a search contract
 
-### 10.1. Đặt tên relation và query variable đúng vai trò
+### 10.1. Name relations and query variables according to their roles
 
-Dùng relation `search` để biểu thị ngữ nghĩa tìm kiếm. Dùng query variable như `q`, `category`, `sort` hoặc `page` để mô tả đầu vào cụ thể.
+Use the `search` relation to express search semantics. Use query variables such as `q`, `category`, `sort`, or `page` to describe concrete inputs.
 
-Không nên đặt relation thành `searchByCategory` chỉ để thể hiện một filter. Có thể dùng một search link duy nhất với nhiều query variable nếu API hỗ trợ nhiều tiêu chí.
+Avoid naming a relation `searchByCategory` just to represent a single filter. A single `search` link with multiple query variables suffices when the API supports multiple criteria.
 
-### 10.2. Công bố chính xác các biến được hỗ trợ
+### 10.2. Advertise only supported variables
 
-Nếu URI template có `q` và `category`, endpoint cần thực sự nhận và xử lý hai biến đó. Không công bố biến mà server bỏ qua hoặc chưa triển khai.
+If the URI template includes `q` and `category`, the endpoint must actually accept and process both variables. Do not advertise variables that the server ignores or has not implemented yet.
 
-Khi search contract thay đổi, hãy cập nhật đồng bộ controller, link template và contract test.
+When the search contract changes, update the controller, link template, and contract tests in sync.
 
-### 10.3. Xác định rõ ngữ nghĩa truy vấn
+### 10.3. Define query semantics clearly
 
-Tài liệu API nên giải thích:
+API documentation should explain:
 
-- `q` tìm trên những trường nào.
-- Các filter kết hợp bằng AND hay OR.
-- Tìm kiếm có phân biệt hoa thường hay dấu tiếng Việt hay không.
-- Có hỗ trợ prefix, phrase hoặc full-text search hay không.
-- Kết quả được sắp xếp theo tiêu chí nào.
-- Pagination và giới hạn số kết quả hoạt động ra sao.
+- Which fields `q` searches against.
+- Whether filters combine with AND or OR.
+- Whether search is case-sensitive or diacritic-sensitive.
+- Whether prefix, phrase, or full-text search is supported.
+- How results are ordered.
+- How pagination and result limits behave.
 
-Relation `search` không định nghĩa những quy tắc nghiệp vụ này.
+The `search` relation does not define these business rules.
 
-### 10.4. Bảo vệ search endpoint
+### 10.4. Protect the search endpoint
 
-Search endpoint nhận đầu vào từ client. Server cần:
+The search endpoint receives input from clients. The server must:
 
-- Kiểm tra độ dài từ khóa.
-- Giới hạn số filter và kích thước trang.
-- Allowlist trường có thể tìm hoặc sắp xếp.
-- Tránh đưa trực tiếp tên trường client gửi vào SQL hoặc JPQL.
-- Áp dụng phân quyền cho tập dữ liệu được tìm.
-- Giới hạn chi phí truy vấn và chống lạm dụng.
+- Validate keyword length.
+- Limit filter count and page size.
+- Allowlist searchable or sortable fields.
+- Never pass client-supplied field names directly into SQL or JPQL.
+- Enforce authorization on the searchable dataset.
+- Bound query cost and prevent abuse.
 
-Việc công bố search link không làm cho endpoint trở thành endpoint công khai không cần xác thực.
+Advertising a search link does not turn the endpoint into an unauthenticated public endpoint.
 
-### 10.5. Chọn GET hay POST theo đặc điểm truy vấn
+### 10.5. Choose GET or POST based on query characteristics
 
-GET phù hợp với truy vấn có tham số gọn, không làm thay đổi trạng thái server và có thể biểu diễn trong URI. Nó cũng hỗ trợ caching và chia sẻ URL theo chính sách phù hợp.
+GET suits queries with concise parameters that do not mutate server state and fit cleanly into a URI. It also supports caching and URL sharing under appropriate policies.
 
-Nếu bộ lọc quá lớn, có cấu trúc lồng nhau hoặc chứa dữ liệu không phù hợp để đưa vào URI, có thể thiết kế endpoint POST cho truy vấn. Khi đó, cần mô tả input bằng affordance hoặc một cơ chế form/schema phù hợp. Search relation vẫn chỉ định ngữ nghĩa tìm kiếm; nó không tự quy định method.
+If filters are too large, nested, or contain data unsuitable for a URI, design a POST endpoint for the query. In that case, describe the input using an affordance or an appropriate form/schema mechanism. The `search` relation still denotes search semantics; it does not mandate the HTTP method.
 
-## 11. Lỗi thường gặp
+## 11. Common mistakes
 
-| Lỗi | Hệ quả | Cách khắc phục |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Dùng chuỗi relation tùy ý cho tìm kiếm | Client không nhận ra relation chuẩn | Dùng `IanaLinkRelations.SEARCH` |
-| Coi search relation là URL cố định | Client phụ thuộc vào route nội bộ | Công bố link từ mapping hoặc URI template |
-| Nghĩ relation tự mô tả query parameter | Client không biết gửi tiêu chí nào | Thêm URI template hoặc affordance metadata |
-| Nghĩ `methodOn` tự tạo query variables | Link thiếu các biến query mong muốn | Bổ sung `TemplateVariable.requestParameter(...)` |
-| Coi search link là search result | Client không biết phải gọi endpoint | Phân biệt target search và response kết quả |
-| Dùng `related` thay cho `search` | Mất ngữ nghĩa tìm kiếm chuẩn | Chọn relation theo ý nghĩa target |
-| Nhầm search relation với `next` | Sai điều hướng pagination | Dùng relation pagination cho trang kế tiếp |
-| Coi search link là cơ chế phân quyền | Endpoint vẫn có thể bị gọi trực tiếp | Kiểm tra quyền tại server |
-| Công bố query variable không được xử lý | Client gửi truy vấn vô hiệu | Đồng bộ template với controller |
-| Không kiểm thử relation sau serialize | Link có thể bị mất hoặc sai rel | Kiểm thử HAL response và relation |
+| Using an arbitrary relation string for search | Clients fail to recognize the standard relation | Use `IanaLinkRelations.SEARCH` |
+| Treating the search relation as a fixed URL | Clients become coupled to internal routes | Advertise links from mappings or URI templates |
+| Assuming the relation self-describes query parameters | Clients do not know which criteria to send | Add URI templates or affordance metadata |
+| Assuming `methodOn` auto-generates query variables | Links miss expected query variables | Add `TemplateVariable.requestParameter(...)` |
+| Treating the search link as the search result | Clients do not know to invoke the endpoint | Distinguish search targets from result responses |
+| Using `related` instead of `search` | Loses standard search semantics | Choose relations matching target meaning |
+| Confusing the search relation with `next` | Broken pagination navigation | Use pagination relations for subsequent pages |
+| Treating the search link as access control | Endpoint can still be called directly | Enforce server-side authorization |
+| Advertising unhandled query variables | Clients send ineffective queries | Sync templates with controller parameters |
+| Failing to test relations after serialization | Links may be dropped or have the wrong rel | Test HAL responses and relations |
 
-## 12. Quy trình triển khai search relation
+## 12. Workflow for implementing a search relation
 
-Khi thêm search relation vào một hypermedia API, hãy thực hiện theo trình tự:
+When adding a search relation to a hypermedia API, follow these steps:
 
-1. Xác định tài nguyên hiện tại và phạm vi dữ liệu có thể tìm kiếm.
-2. Chọn endpoint hoặc search description resource làm target.
-3. Dùng `IanaLinkRelations.SEARCH` để tạo relation chuẩn.
-4. Nếu client cần tự cung cấp tiêu chí, công bố URI template variables.
-5. Lấy URI từ controller mapping bằng `WebMvcLinkBuilder` khi có thể.
-6. Đặt tên query variable và định nghĩa ngữ nghĩa của từng biến.
-7. Gắn search link vào `RepresentationModel` hoặc `CollectionModel` thích hợp.
-8. Kiểm tra quyền và giới hạn truy vấn ở endpoint.
-9. Kiểm thử relation, href, template variables và response serialization.
-10. Kiểm thử riêng endpoint và kết quả tìm kiếm.
-11. Cập nhật contract test khi search behavior hoặc query contract thay đổi.
+1. Identify the current resource and the searchable data scope.
+2. Select the target endpoint or search description resource.
+3. Use `IanaLinkRelations.SEARCH` to create the standard relation.
+4. If clients must supply criteria, advertise URI template variables.
+5. Derive the URI from the controller mapping with `WebMvcLinkBuilder` whenever possible.
+6. Name query variables and define the semantics of each variable.
+7. Attach the search link to the appropriate `RepresentationModel` or `CollectionModel`.
+8. Enforce authorization and query limits on the endpoint.
+9. Test the relation, `href`, template variables, and response serialization.
+10. Separately test the endpoint and search results.
+11. Update contract tests whenever search behavior or the query contract changes.
 
-## 13. Kết luận
+## 13. Conclusion
 
-Search relation là một link relation chuẩn IANA cho biết tài nguyên đích có thể được dùng để tìm kiếm trong ngữ cảnh tài nguyên hiện tại và các tài nguyên liên quan. Spring HATEOAS cung cấp `IanaLinkRelations.SEARCH` để tạo link có ngữ nghĩa thống nhất. Khi kết hợp với `UriTemplate` và `TemplateVariable.requestParameter(...)`, server có thể công bố các query variable để client mở rộng link bằng `Link.expand(...)`.
+The `search` relation is a standard IANA link relation indicating that a target resource can be used to search within the context of the current resource and related resources. Spring HATEOAS provides `IanaLinkRelations.SEARCH` to build links with consistent semantics. Combined with `UriTemplate` and `TemplateVariable.requestParameter(...)`, the server can advertise query variables for clients to expand with `Link.expand(...)`.
 
-Relation chỉ mô tả mục đích của liên kết. API vẫn phải định nghĩa HTTP method, query contract, cách xử lý tìm kiếm và cấu trúc kết quả. Khi client khám phá link theo relation chuẩn, mở rộng template và theo các link tiếp theo trong response, client giảm phụ thuộc vào URL nội bộ và có thể tiến hóa cùng hợp đồng hypermedia của server.
+A relation only describes the purpose of a link. The API still needs to define the HTTP method, query contract, search processing, and result structure. When clients discover links by standard relations, expand templates, and follow subsequent links in responses, they reduce coupling to internal URLs and can evolve alongside the server's hypermedia contract.
 
-## Tài liệu tham khảo
+## References
 
-- [IANA Link Relation Registry](https://www.iana.org/assignments/link-relations): định nghĩa relation `search` và các relation chuẩn khác.
-- [Spring HATEOAS Reference — Link relations](https://docs.spring.io/spring-hateoas/docs/current/reference/html/#fundamentals.links.link-relations): sử dụng relation chuẩn và `IanaLinkRelations`.
-- [Spring HATEOAS Reference — URI templates](https://docs.spring.io/spring-hateoas/docs/current/reference/html/#fundamentals.uri-templates): URI template variables và mở rộng link.
-- [Spring HATEOAS API — IanaLinkRelations](https://docs.spring.io/spring-hateoas/docs/current/api/org/springframework/hateoas/IanaLinkRelations.html): hằng số `SEARCH` và `SEARCH_VALUE`.
-- [Spring HATEOAS API — Link](https://docs.spring.io/spring-hateoas/docs/current/api/org/springframework/hateoas/Link.html): tạo link từ `UriTemplate`, đặt relation và mở rộng link.
-- [MDN — OpenSearch description format](https://developer.mozilla.org/en-US/docs/Web/XML/Guides/OpenSearch): discovery link và định dạng OpenSearch Description Document.
-
+- [IANA Link Relation Registry](https://www.iana.org/assignments/link-relations): definition of the `search` relation and other standard relations.
+- [Spring HATEOAS Reference — Link relations](https://docs.spring.io/spring-hateoas/docs/current/reference/html/#fundamentals.links.link-relations): using standard relations and `IanaLinkRelations`.
+- [Spring HATEOAS Reference — URI templates](https://docs.spring.io/spring-hateoas/docs/current/reference/html/#fundamentals.uri-templates): URI template variables and link expansion.
+- [Spring HATEOAS API — IanaLinkRelations](https://docs.spring.io/spring-hateoas/docs/current/api/org/springframework/hateoas/IanaLinkRelations.html): `SEARCH` and `SEARCH_VALUE` constants.
+- [Spring HATEOAS API — Link](https://docs.spring.io/spring-hateoas/docs/current/api/org/springframework/hateoas/Link.html): creating links from `UriTemplate`, setting relations, and expanding links.
+- [MDN — OpenSearch description format](https://developer.mozilla.org/en-US/docs/Web/XML/Guides/OpenSearch): discovery links and OpenSearch Description Document format.

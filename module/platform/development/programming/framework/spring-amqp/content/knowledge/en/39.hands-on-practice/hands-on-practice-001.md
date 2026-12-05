@@ -1,22 +1,22 @@
-# Dựng producer/consumer với topology khai báo bằng Spring
+# Building a Producer/Consumer with Spring-Declared Topology
 
-## 1. Mục tiêu và sản phẩm sau buổi thực hành
+## 1. Objectives and Deliverables After the Lab
 
-Bài **“Dựng producer/consumer với topology khai báo bằng Spring”** thuộc chương **Thực hành tổng hợp** của module **`SPRING_AMQP`**. Chúng ta xây một ứng dụng Spring Boot nhỏ mô phỏng luồng tạo đơn hàng:
+The lesson **"Building a Producer/Consumer with Spring-Declared Topology"** belongs to the **Hands-On Practice** chapter of the **`SPRING_AMQP`** module. We will build a small Spring Boot application simulating an order creation flow:
 
-1. HTTP client gọi `POST /lab/orders` với `orderId` và tổng tiền.
-2. **Producer** chuyển yêu cầu thành sự kiện JSON `OrderCreated`, gắn `eventId`, publish bằng `RabbitTemplate`.
-3. **Spring** khai báo direct exchange, durable work queue, dead-letter exchange, DLQ và hai bindings thông qua bean `Declarables`.
-4. RabbitMQ định tuyến message dựa trên **exchange + routing key**.
-5. **Consumer** dùng `@RabbitListener`, đọc JSON, kiểm tra hợp đồng và thực hiện một tác động nghiệp vụ giả lập.
-6. Handler thành công thì listener container ACK; handler lỗi thì broker dead-letter theo cấu hình.
-7. Chạy kiểm thử cả luồng bình thường, sai routing key, poison message, duplicate và sự cố kết nối.
+1. An HTTP client calls `POST /lab/orders` with `orderId` and the total amount.
+2. The **Producer** converts the request into an `OrderCreated` JSON event, attaches `eventId`, and publishes it using `RabbitTemplate`.
+3. **Spring** declares a direct exchange, a durable work queue, a dead-letter exchange, a DLQ, and two bindings through a `Declarables` bean.
+4. RabbitMQ routes messages based on **exchange + routing key**.
+5. The **Consumer** uses `@RabbitListener`, reads the JSON, validates the contract, and performs a simulated business side effect.
+6. If the handler succeeds, the listener container ACKs; if the handler fails, the broker dead-letters the message according to configuration.
+7. Run tests covering the normal flow, wrong routing key, poison message, duplicates, and connection failures.
 
-Kết quả mong đợi là **một lab có thể khởi động từ project mới**, có mã producer/consumer, cấu hình topology do Spring sở hữu và các bước xác minh trên RabbitMQ Management UI.
+The expected outcome is **a lab that can be bootstrapped from a new project**, containing producer/consumer code, Spring-owned topology configuration, and verification steps in the RabbitMQ Management UI.
 
-> **Phạm vi phiên bản:** Ví dụ dùng **Java 17, Spring Boot 3.5.x và Spring AMQP 3.x**, giao thức **AMQP 0-9-1**. Đối với Spring Boot 4.x/Spring AMQP 4.x, một số dependency và converter APIs thay đổi; cần đối chiếu tài liệu của đúng phiên bản trước khi áp dụng nguyên mẫu. Các ví dụ sau chạy trong **môi trường lab**, không phải cấu hình production.
+> **Version Scope:** Examples use **Java 17, Spring Boot 3.5.x, and Spring AMQP 3.x**, on the **AMQP 0-9-1** protocol. For Spring Boot 4.x/Spring AMQP 4.x, some dependencies and converter APIs change; consult the documentation for your exact version before applying the templates as-is. The following examples run in a **lab environment**, not a production configuration.
 
-### Kiến trúc thực hành
+### Lab Architecture
 
 ```mermaid
 flowchart LR
@@ -29,48 +29,48 @@ flowchart LR
     DLX -->|"order.created.failed"| DLQ["lab.orders.created.dlq"]
 ```
 
-**Sản phẩm cần chứng minh:**
+**Deliverables to verify:**
 
-| Hạng mục | Khi thành công |
+| Item | When Successful |
 | --- | --- |
-| HTTP | Request hợp lệ trả `202 Accepted` và `eventId` sau broker publisher confirm |
-| Producer | Message có body JSON UTF-8, `contentType=application/json`, `messageId=eventId` |
+| HTTP | Valid request returns `202 Accepted` and `eventId` after broker publisher confirm |
+| Producer | Message has UTF-8 JSON body, `contentType=application/json`, `messageId=eventId` |
 | Exchange | Direct exchange `lab.orders.events.x`, durable |
-| Work queue | `lab.orders.created.q`, durable, có DLX và binding chính xác |
-| Consumer | Có log xử lý event và dữ liệu hiện trong `GET /lab/processed` |
-| DLQ | Event có `orderId` bắt đầu `FAIL-` xuất hiện trong `lab.orders.created.dlq` |
-| Negative routing | Publish với routing key khác binding được nhận biết qua **publisher return** |
-| Duplicate | Cùng `eventId` được giao hai lần nhưng lab processor chỉ đếm **một** tác động |
+| Work queue | `lab.orders.created.q`, durable, with DLX and exact binding |
+| Consumer | Event processing log appears and data shows up in `GET /lab/processed` |
+| DLQ | Events whose `orderId` starts with `FAIL-` appear in `lab.orders.created.dlq` |
+| Negative routing | Publishing with a routing key different from the binding is detected via **publisher return** |
+| Duplicate | The same `eventId` is delivered twice, but the lab processor counts only **one** side effect |
 
-## 2. Các khái niệm cần hiểu trước khi chạy
+## 2. Concepts to Understand Before Running
 
-| Khái niệm | Vai trò trong lab | Ngộ nhận cần tránh |
+| Concept | Role in the Lab | Misconception to Avoid |
 | --- | --- | --- |
-| **Producer** | Tạo message và publish tới exchange bằng `RabbitTemplate` | Producer không publish thẳng tới mọi consumer |
-| **Direct exchange** | So khớp routing key chính xác với binding key | Exchange không lưu message như một queue |
-| **Queue** | Giữ delivery cho consumer; queue durable phục hồi metadata qua restart | `durable=true` không tự bảo đảm mọi message đã đến queue |
-| **Binding** | Nối exchange với queue bằng routing key | Tạo queue không tự khiến mọi key route vào queue |
-| **Consumer** | Lấy delivery từ queue qua `@RabbitListener` | Hai consumer cùng queue **cạnh tranh** delivery, không nhận hai bản copy |
-| **Consumer ACK** | Xác nhận message đã được xử lý để broker xóa khỏi queue | Publisher confirm không phải consumer ACK |
-| **Publisher confirm** | Broker xác nhận publish đã được xử lý | Confirm ACK không chứng minh side effect database đã commit |
-| **Publisher return** | Phản hồi message không route được khi `mandatory=true` | Message không route vẫn có thể được broker confirm ACK |
-| **DLX/DLQ** | Chuyển message bị reject/expired tới nơi điều tra | Có DLX nhưng thiếu binding đích vẫn có thể làm mất message |
-| **`eventId`** | Danh tính một logical event để kiểm tra duplicate | `deliveryTag` không thay cho idempotency key |
+| **Producer** | Creates messages and publishes to an exchange using `RabbitTemplate` | The producer does not publish directly to every consumer |
+| **Direct exchange** | Matches the routing key exactly against the binding key | An exchange does not store messages like a queue |
+| **Queue** | Holds deliveries for consumers; a durable queue recovers metadata across restarts | `durable=true` does not by itself guarantee every message reached the queue |
+| **Binding** | Connects an exchange to a queue with a routing key | Creating a queue does not automatically route all keys into it |
+| **Consumer** | Pulls deliveries from a queue via `@RabbitListener` | Two consumers on the same queue **compete** for deliveries rather than receiving two copies |
+| **Consumer ACK** | Confirms a message has been processed so the broker removes it from the queue | Publisher confirm is not consumer ACK |
+| **Publisher confirm** | Broker confirms the publish has been handled | Confirm ACK does not prove a database side effect has committed |
+| **Publisher return** | Reports an unroutable message when `mandatory=true` | An unroutable message can still receive a broker confirm ACK |
+| **DLX/DLQ** | Routes rejected/expired messages to a place for investigation | Having a DLX without a target binding can still lose messages |
+| **`eventId`** | Identity of a logical event for duplicate checking | `deliveryTag` is not a substitute for an idempotency key |
 
-Với **direct exchange**, routing key `order.created` chỉ đến queue có binding key **đúng bằng** `order.created`; key `order.cancelled` **không** đi qua binding đó.
+With a **direct exchange**, routing key `order.created` only reaches a queue whose binding key is **exactly equal to** `order.created`; key `order.cancelled` **does not** pass through that binding.
 
-## 3. Chuẩn bị môi trường lab
+## 3. Preparing the Lab Environment
 
-Cần có:
+Requirements:
 
-- JDK 17+ và một Gradle wrapper tương thích với Spring Boot đã chọn.
-- Docker Desktop/Engine có quyền chạy container (hoặc RabbitMQ thử nghiệm tương đương).
-- Curl hoặc Postman để gọi HTTP API.
-- Cổng **5672** cho AMQP, **15672** cho RabbitMQ Management UI và **8080** cho Spring Boot chưa bị chiếm.
+- JDK 17+ and a Gradle wrapper compatible with the chosen Spring Boot version.
+- Docker Desktop/Engine with permission to run containers (or an equivalent test RabbitMQ instance).
+- Curl or Postman to call the HTTP API.
+- Ports **5672** for AMQP, **15672** for the RabbitMQ Management UI, and **8080** for Spring Boot must be free.
 
-### 3.1. Chạy RabbitMQ
+### 3.1. Running RabbitMQ
 
-Trên terminal có Docker:
+In a terminal with Docker:
 
 ```bash
 docker run -d \
@@ -80,7 +80,7 @@ docker run -d \
   rabbitmq:4-management
 ```
 
-Mở Management UI:
+Open the Management UI:
 
 ```text
 URL:      http://localhost:15672
@@ -89,32 +89,32 @@ Password: guest
 Virtual host: /
 ```
 
-Đây là tài khoản mặc định cho **kết nối từ localhost trong lab**. RabbitMQ mặc định hạn chế user `guest` truy cập từ xa. **Không** mở các cổng/credential thử nghiệm này ra Internet hoặc dùng trong production.
+This is the default account for **localhost connections in the lab**. RabbitMQ restricts the `guest` user from remote access by default. **Do not** expose these test ports/credentials to the Internet or use them in production.
 
-Kiểm tra container:
+Check the container:
 
 ```bash
 docker ps --filter name=spring-amqp-lab
 docker logs spring-amqp-lab
 ```
 
-**Không tạo exchange/queue bằng tay trước bước khai báo Spring.** Mục tiêu của bài là để `RabbitAdmin` đọc các beans Spring và khai báo topology.
+**Do not manually create exchanges/queues before the Spring declaration step.** The goal of this lab is to let `RabbitAdmin` read Spring beans and declare the topology.
 
-### 3.2. Khởi tạo Spring Boot
+### 3.2. Initializing Spring Boot
 
-Có thể dùng [Spring Initializr](https://start.spring.io/), chọn:
+You can use [Spring Initializr](https://start.spring.io/), choosing:
 
 ```text
 Project:       Gradle - Groovy
 Language:      Java
-Spring Boot:   3.5.x (bản vá được dự án hỗ trợ)
+Spring Boot:   3.5.x (a patch release supported by your project)
 Java:          17
 Group:         com.example
 Artifact:      spring-amqp-lab
 Dependencies:  Spring for RabbitMQ, Spring Web
 ```
 
-Nếu tạo từ Spring Initializr, giữ phiên bản plugin/BOM do Initializr cung cấp. Phần dependencies cần có:
+If generating from Spring Initializr, keep the plugin/BOM versions provided by Initializr. Required dependencies:
 
 ```gradle
 dependencies {
@@ -130,9 +130,9 @@ dependencies {
 }
 ```
 
-Các dependency **không ghi version riêng** để Spring Boot BOM quản lý. Ví dụ Testcontainers phía dưới dùng **Testcontainers 1.x** đi cùng package `org.testcontainers.containers.RabbitMQContainer`; nếu dự án chọn Testcontainers 2.x, đối chiếu tên artifact/package mới ở tài liệu trước khi copy test.
+Dependencies **omit explicit versions** so the Spring Boot BOM manages them. The Testcontainers example below uses **Testcontainers 1.x** with the `org.testcontainers.containers.RabbitMQContainer` package; if your project selects Testcontainers 2.x, check the new artifact/package names in its documentation before copying the tests.
 
-### 3.3. Cấu trúc project
+### 3.3. Project Structure
 
 ```text
 spring-amqp-lab/
@@ -154,11 +154,11 @@ spring-amqp-lab/
         OrderMessagingTest.java
 ```
 
-Tất cả file Java dưới đây dùng cùng package `com.example.lab`, đặt đúng từng file như cấu trúc trên.
+All Java files below share the `com.example.lab` package and should be placed in the exact paths shown above.
 
-## 4. Cấu hình ứng dụng và connection
+## 4. Configuring the Application and Connection
 
-Trong `src/main/resources/application.yml`:
+In `src/main/resources/application.yml`:
 
 ```yaml
 server:
@@ -190,18 +190,18 @@ logging:
     com.example.lab: INFO
 ```
 
-Ý nghĩa những cấu hình dễ nhầm:
+Meaning of commonly confused settings:
 
-- `spring.rabbitmq.*` tạo/configure connection tới **RabbitMQ AMQP 0-9-1**. Không dùng cùng tên cho client AMQP 1.0 khác.
-- `publisher-confirm-type=correlated` cho phép đợi `CorrelationData.getFuture()` theo từng publish.
-- `publisher-returns=true` và `template.mandatory=true` cần cho phát hiện publish **không route được**.
-- `acknowledge-mode=auto` là **Spring tự ACK sau khi listener method thành công**; khác với RabbitMQ `autoAck=true` hoặc `AcknowledgeMode.NONE`.
-- `default-requeue-rejected=false` trong lab làm listener exception dẫn tới **reject không requeue**, cho phép broker gửi message sang DLX. Đây **không phải retry policy cho lỗi tạm thời**; ta sẽ mở rộng retry sau.
-- `prefetch=5` cho phép tối đa vài delivery outstanding trên consumer, không có nghĩa mỗi message chạy trên một thread riêng.
+- `spring.rabbitmq.*` creates/configures connections to **RabbitMQ AMQP 0-9-1**. Do not use the same property names for a different AMQP 1.0 client.
+- `publisher-confirm-type=correlated` allows waiting on `CorrelationData.getFuture()` per publish.
+- `publisher-returns=true` and `template.mandatory=true` are required to detect **unroutable** publishes.
+- `acknowledge-mode=auto` means **Spring automatically ACKs after the listener method succeeds**; this differs from RabbitMQ `autoAck=true` or `AcknowledgeMode.NONE`.
+- `default-requeue-rejected=false` in the lab causes listener exceptions to result in **reject without requeue**, allowing the broker to route the message to the DLX. This is **not a retry policy for transient errors**; we will add retry later.
+- `prefetch=5` allows up to a few outstanding deliveries on a consumer; it does not mean each message runs on its own thread.
 
-**Lưu ý:** Spring Boot tự cấu hình `ConnectionFactory`, `RabbitTemplate` và `AmqpAdmin` khi AMQP starter cùng các điều kiện auto-configuration tương ứng tồn tại. Nếu tự tạo nhiều `ConnectionFactory`/`RabbitAdmin` hoặc tắt auto declare, cần cấu hình rõ bean nào được phép declare topology; snippet lab giả định **một** broker và **một** cấu hình chính.
+**Note:** Spring Boot auto-configures `ConnectionFactory`, `RabbitTemplate`, and `AmqpAdmin` when the AMQP starter and matching auto-configuration conditions are present. If you define multiple `ConnectionFactory`/`RabbitAdmin` instances manually or disable auto-declaration, you must explicitly configure which beans are allowed to declare topology; the lab snippets assume **one** broker and **one** primary configuration.
 
-## 5. Khởi động Spring Boot application
+## 5. Starting the Spring Boot Application
 
 `AmqpLabApplication.java`:
 
@@ -221,11 +221,11 @@ public class AmqpLabApplication {
 }
 ```
 
-`@SpringBootApplication` quét các beans trong package `com.example.lab` và các subpackages; `@EnableRabbit` làm rõ việc đăng ký listener endpoints. Trong ứng dụng Spring Boot hiện đại, phần hỗ trợ listener có thể đã được auto-configuration kích hoạt, nhưng để annotation hiển thị tường minh trong bài thực hành là hữu ích.
+`@SpringBootApplication` scans beans in package `com.example.lab` and its subpackages; `@EnableRabbit` explicitly enables listener endpoint registration. In modern Spring Boot applications, listener support may already be activated by auto-configuration, but keeping the annotation visible is helpful in a hands-on lab.
 
-## 6. Khai báo exchange, queue và binding **bằng Spring**
+## 6. Declaring Exchange, Queue, and Binding **with Spring**
 
-Đây là bước cốt lõi. Không khai báo thủ công bằng Management UI: tạo Spring bean `Declarables` gồm các đối tượng `DirectExchange`, `Queue`, `Binding`.
+This is the core step. Do not declare resources manually in the Management UI: create a Spring `Declarables` bean containing `DirectExchange`, `Queue`, and `Binding` objects.
 
 `LabTopology.java`:
 
@@ -277,46 +277,46 @@ public class LabTopology {
 }
 ```
 
-### 6.1. Điều gì xảy ra khi application kết nối broker?
+### 6.1. What Happens When the Application Connects to the Broker?
 
-`RabbitAdmin` phát hiện các `Declarable` objects nằm trong `Declarables` bean. Khi kết nối RabbitMQ được thiết lập và auto declaration có hiệu lực, nó gửi các lệnh AMQP để:
+`RabbitAdmin` discovers the `Declarable` objects inside the `Declarables` bean. When the RabbitMQ connection is established and auto-declaration is enabled, it sends AMQP commands to:
 
-1. Declare direct exchange `lab.orders.events.x` với `durable=true`.
+1. Declare direct exchange `lab.orders.events.x` with `durable=true`.
 2. Declare direct exchange `lab.orders.dead.x`.
-3. Declare queue `lab.orders.created.q`, durable, có hai arguments `x-dead-letter-exchange` và `x-dead-letter-routing-key`.
+3. Declare queue `lab.orders.created.q`, durable, with two arguments: `x-dead-letter-exchange` and `x-dead-letter-routing-key`.
 4. Declare queue `lab.orders.created.dlq`, durable.
-5. Bind queue công việc vào exchange chính với key `order.created`.
-6. Bind DLQ vào dead exchange với key `order.created.failed`.
+5. Bind the work queue to the main exchange with key `order.created`.
+6. Bind the DLQ to the dead exchange with key `order.created.failed`.
 
 ```mermaid
 sequenceDiagram
     participant S as Spring application context
     participant A as RabbitAdmin
     participant R as RabbitMQ
-    S->>A: Phát hiện Declarables bean
+    S->>A: Discover Declarables bean
     A->>R: exchange.declare events + dead
     A->>R: queue.declare work + DLQ
     A->>R: queue.bind routing keys
     R-->>A: Declarations accepted
-    Note over S,R: Topology đã tồn tại trước<br/>khi bắt đầu gửi/nhận message
+    Note over S,R: Topology already exists before<br/>sending/receiving messages begins
 ```
 
-**Tính lặp lại:** Declare cùng tên với **thuộc tính tương đương** thường an toàn khi restart application. Nhưng nếu queue tồn tại là `classic` mà app khai báo lại là `quorum`, hoặc đổi DLX argument trong queue bean, RabbitMQ có thể trả `406 PRECONDITION_FAILED - inequivalent arg` và đóng channel. **Không xóa queue đang có dữ liệu** để che lỗi cấu hình; cần kế hoạch thay đổi topology.
+**Idempotency of declarations:** Declaring the same name with **equivalent properties** is normally safe across application restarts. However, if an existing queue is `classic` and the app redeclares it as `quorum`, or changes a DLX argument in the queue bean, RabbitMQ may return `406 PRECONDITION_FAILED - inequivalent arg` and close the channel. **Do not delete a queue containing data** to hide a configuration error; plan topology changes properly.
 
-### 6.2. Cách tự kiểm tra topology trong Management UI
+### 6.2. How to Verify the Topology in the Management UI
 
-Sau khi application khởi động:
+After the application starts:
 
-- Vào **Exchanges**: hai exchange `lab.orders.events.x`, `lab.orders.dead.x` đều có type `direct`.
-- Vào **Queues and Streams**: có `lab.orders.created.q` và `lab.orders.created.dlq`.
-- Mở work queue để kiểm tra arguments `x-dead-letter-exchange=lab.orders.dead.x`, `x-dead-letter-routing-key=order.created.failed`.
-- Mở phần **Bindings**: `order.created` nối events exchange → work queue, `order.created.failed` nối dead exchange → DLQ.
+- Go to **Exchanges**: both `lab.orders.events.x` and `lab.orders.dead.x` have type `direct`.
+- Go to **Queues and Streams**: `lab.orders.created.q` and `lab.orders.created.dlq` exist.
+- Open the work queue to verify arguments `x-dead-letter-exchange=lab.orders.dead.x` and `x-dead-letter-routing-key=order.created.failed`.
+- Open the **Bindings** section: `order.created` connects the events exchange → work queue, and `order.created.failed` connects the dead exchange → DLQ.
 
-Nếu chưa thấy tài nguyên, kiểm tra RabbitMQ connection, vhost, quyền `configure`, RabbitAdmin startup/auto declare và log lỗi khai báo. Chỉ nhìn thấy queue **không đủ** chứng minh binding đúng; cần test publish thật.
+If resources do not appear, check the RabbitMQ connection, vhost, `configure` permissions, `RabbitAdmin` startup/auto-declare settings, and declaration error logs. Simply seeing the queue is **not enough** to prove the binding is correct; you must test an actual publish.
 
-## 7. Xác định message contract độc lập transport
+## 7. Defining a Transport-Independent Message Contract
 
-Ta dùng JSON UTF-8 với ID ổn định để Spring AMQP và các consumer khác ngôn ngữ đều có thể đọc.
+We use UTF-8 JSON with a stable ID so both Spring AMQP and consumers in other languages can read it.
 
 `OrderCreated.java`:
 
@@ -332,7 +332,7 @@ public record OrderCreated(
 ) {}
 ```
 
-Ví dụ message:
+Example message:
 
 ```json
 {
@@ -344,11 +344,11 @@ Ví dụ message:
 }
 ```
 
-`totalMinorUnits` là **đơn vị tiền nhỏ nhất** theo hợp đồng của bài lab, không phải số thực double; khi dùng VND, cần xác định cách ứng dụng mô hình hóa đơn vị tiền. `occurredAt` là ISO-8601 UTC. Mỗi logical event có một `eventId`; nếu publish lại cùng sự kiện sau timeout, **không tạo eventId mới**.
+`totalMinorUnits` is the **smallest currency unit** per the lab contract, not a floating-point `double`; when using VND, clarify how the application models currency units. `occurredAt` is ISO-8601 UTC. Each logical event has one `eventId`; if republishing the same event after a timeout, **do not generate a new eventId**.
 
-Ta dùng `ObjectMapper.writeValueAsBytes` để tạo body JSON thay vì phụ thuộc Java serialization hoặc header `__TypeId__`. Metadata `contentType`, encoding và `messageId` được đặt riêng qua `MessageProperties`.
+We use `ObjectMapper.writeValueAsBytes` to build the JSON body instead of relying on Java serialization or the `__TypeId__` header. `contentType`, encoding, and `messageId` metadata are set explicitly via `MessageProperties`.
 
-## 8. Viết producer với RabbitTemplate và publisher confirm
+## 8. Writing a Producer with RabbitTemplate and Publisher Confirms
 
 `OrderPublisher.java`:
 
@@ -411,8 +411,8 @@ public class OrderPublisher {
                 attempt
         );
 
-        // Lab chọn đợi confirm để học ranh giới broker acceptance.
-        // Production nên xử lý async confirms/bounded in-flight.
+        // Lab waits synchronously for confirm to demonstrate the broker acceptance boundary.
+        // Production should handle async confirms/bounded in-flight publishes.
         CorrelationData.Confirm confirm =
                 attempt.getFuture().get(10, TimeUnit.SECONDS);
         if (!confirm.isAck()) {
@@ -429,27 +429,27 @@ public class OrderPublisher {
 }
 ```
 
-### Vì sao không chỉ gọi `rabbitTemplate.convertAndSend(...)`?
+### Why Not Just Call `rabbitTemplate.convertAndSend(...)`?
 
-`convertAndSend(...)` rất hữu ích khi dùng `MessageConverter`, ví dụ Jackson JSON converter. Nhưng trong lab, ta cố tình làm rõ:
+`convertAndSend(...)` is very convenient when using a `MessageConverter`, such as a Jackson JSON converter. In the lab, however, we intentionally make the pipeline explicit:
 
 ```text
 business event
     ↓ ObjectMapper.writeValueAsBytes
 byte[] body + MessageProperties
     ↓ RabbitTemplate.send(exchange, routingKey, message, correlationData)
-RabbitMQ exchange → queue theo binding
+RabbitMQ exchange → queue via binding
 ```
 
-Nhờ vậy người học tự nhìn thấy body, charset, delivery mode, `messageId` và correlation cho publisher confirm. `CorrelationData.id` **định danh publish attempt**, không phải AMQP `MessageProperties.correlationId`.
+This lets learners directly inspect the body, charset, delivery mode, `messageId`, and correlation for publisher confirms. `CorrelationData.id` **identifies the publish attempt**, not AMQP `MessageProperties.correlationId`.
 
-**Chú ý quan trọng:** `RabbitTemplate.send(...)` có thể return trước khi publisher confirm tới. Producer ở trên chủ động đợi `CorrelationData.getFuture()` và kiểm tra `getReturned()`. `confirm.isAck()` nghĩa là broker đã xử lý publish theo semantics publisher confirms, **không** có nghĩa consumer đã commit nghiệp vụ. Timeout là **kết quả chưa xác định**, vì broker có thể đã nhận event nhưng phản hồi bị mất.
+**Important Note:** `RabbitTemplate.send(...)` can return before the publisher confirm arrives. The producer above explicitly waits on `CorrelationData.getFuture()` and checks `getReturned()`. `confirm.isAck()` means the broker handled the publish according to publisher confirm semantics—it does **not** mean the consumer committed the business logic. A timeout is an **indeterminate outcome**, because the broker may have received the event while the response was lost.
 
-### Một giới hạn chủ đích của ví dụ
+### An Intentional Limitation of the Example
 
-Mỗi lần HTTP gọi `publish(...)` sẽ sinh `eventId` mới. Đây là cách dễ hiểu cho **lab**, nhưng **chưa an toàn cho HTTP retry**: người dùng có thể gửi lại cùng đơn hàng sau timeout và tạo event mới. Trong production nên có `requestId`/idempotency key ổn định, database transaction ghi **order + outbox event**, relay publish lại **cùng eventId** cho đến khi confirm được đối soát.
+Each HTTP call to `publish(...)` generates a new `eventId`. This is easy to follow for a **lab**, but **not safe for HTTP retries**: a user might resubmit the same order after a timeout and create a new event. Production should use a stable client `requestId`/idempotency key, a database transaction writing **order + outbox event**, and a relay republishing **the same eventId** until the confirm is reconciled.
 
-## 9. Thêm HTTP API để kích hoạt producer
+## 9. Adding an HTTP API to Trigger the Producer
 
 `OrderApi.java`:
 
@@ -505,8 +505,8 @@ public class OrderApi {
                     )
             );
         } catch (Exception failure) {
-            // Kết quả publish có thể chưa xác định nếu timeout.
-            // Không tự retry bằng eventId khác trong handler này.
+            // Publish outcome may be indeterminate on timeout.
+            // Do not auto-retry with a different eventId in this handler.
             throw new ResponseStatusException(
                     HttpStatus.SERVICE_UNAVAILABLE,
                     "Publish not confirmed; investigate event outcome",
@@ -521,15 +521,15 @@ public class OrderApi {
 }
 ```
 
-`202 Accepted` ở đây chỉ nói producer **nhận publisher confirm và không thấy unroutable return** trong thời hạn chờ. Nó **không** nói fulfillment đã xử lý xong. API `/lab/processed` chỉ phục vụ quan sát trong lab; một hệ thống thật dùng database, metrics, audit trail và phân quyền.
+`202 Accepted` here only means the producer **received a publisher confirm and saw no unroutable return** within the timeout. It does **not** mean fulfillment has finished processing. The `/lab/processed` API is solely for lab observability; a real system uses a database, metrics, an audit trail, and authorization.
 
-Nếu API trả `503`, đừng suy chắc broker không nhận message. Đó là lý do production cần **idempotency key từ client** và transactional outbox, không tạo một event mới sau mỗi HTTP retry.
+If the API returns `503`, do not assume the broker did not receive the message. That is why production needs a **client-supplied idempotency key** and a transactional outbox rather than generating a new event on every HTTP retry.
 
-## 10. Tạo consumer xử lý message từ queue
+## 10. Creating a Consumer to Process Messages from the Queue
 
-Ta tách phần **tiếp nhận AMQP** khỏi **tác động nghiệp vụ**. Phần processor chỉ dùng bộ nhớ để người học có thể kiểm tra nhanh; phần production sẽ dùng database.
+We separate **AMQP message reception** from **business side effects**. The processor uses in-memory storage so learners can inspect it quickly; production would use a database.
 
-### 10.1. Processor giả lập idempotency
+### 10.1. Processor Simulating Idempotency
 
 `LabOrderProcessor.java`:
 
@@ -563,7 +563,7 @@ public class LabOrderProcessor {
             return;
         }
 
-        // Tác động nghiệp vụ giả lập chỉ là log.
+        // Simulated business side effect is only a log entry.
         log.info("Order processed eventId={} orderId={} amount={}",
                 event.eventId(),
                 event.orderId(),
@@ -576,9 +576,9 @@ public class LabOrderProcessor {
 }
 ```
 
-Đây **không phải cơ chế exactly-once production**: `processed` là state trong RAM, biến mất khi restart; nhiều replica không chia sẻ set; nếu thêm database side effect sau `processed.add(...)` rồi fail, event sẽ bị đánh dấu sai là đã xử lý. Nó chỉ là mô hình minh họa việc **cùng `eventId` không tạo hai log effect** trong một tiến trình.
+This is **not a production exactly-once mechanism**: `processed` is in-RAM state that disappears on restart; multiple replicas do not share the set; and if a database side effect is added after `processed.add(...)` and fails, the event would be falsely marked as processed. It merely demonstrates that **the same `eventId` does not produce two log effects** within a single process.
 
-### 10.2. `@RabbitListener` nhận message và kiểm tra contract
+### 10.2. `@RabbitListener` Receiving Messages and Validating the Contract
 
 `OrderConsumer.java`:
 
@@ -639,50 +639,50 @@ public class OrderConsumer {
                 incoming.getMessageProperties().isRedelivered());
 
         processor.process(event);
-        // Khi method trả thành công: container AUTO ACK.
-        // Khi có exception: container reject không requeue theo YAML.
+        // On normal return: container sends AUTO ACK.
+        // On exception: container rejects without requeue per YAML.
     }
 }
 ```
 
-Chúng ta nhận `org.springframework.amqp.core.Message` và tự parse JSON. Cách này thể hiện rõ **body bytes + properties** và không phụ thuộc Java header `__TypeId__`. Trong ứng dụng thực, có thể cấu hình `Jackson2JsonMessageConverter` (Spring AMQP 3.x) để `@RabbitListener` nhận DTO trực tiếp; vẫn phải test body, content type và trusted packages.
+We accept `org.springframework.amqp.core.Message` and parse JSON manually. This makes **body bytes + properties** explicit and avoids relying on the Java `__TypeId__` header. In a real application, you can configure `Jackson2JsonMessageConverter` (Spring AMQP 3.x) so `@RabbitListener` receives DTOs directly; you still need to test the body, content type, and trusted packages.
 
-### 10.3. Vì sao `AUTO ACK` không phải ACK trước khi xử lý?
+### 10.3. Why `AUTO ACK` Does Not Mean ACKing Before Processing
 
-Với `spring.rabbitmq.listener.simple.acknowledge-mode=auto`:
+With `spring.rabbitmq.listener.simple.acknowledge-mode=auto`:
 
 ```text
 Broker deliver
    ↓
-Spring gọi OrderConsumer.receive(message)
+Spring invokes OrderConsumer.receive(message)
    ↓
 ObjectMapper deserialize + validate
    ↓
 LabOrderProcessor.process(...)
-   ├─ return thành công  → container basicAck
-   └─ throw exception    → container basicReject/basicNack
-                             theo cấu hình lỗi
+   ├─ returns normally  → container basicAck
+   └─ throws exception  → container basicReject/basicNack
+                          according to error configuration
 ```
 
-Lab đặt `default-requeue-rejected=false`; message lỗi bị reject không requeue và được broker chuyển đến DLQ nếu DLX binding đúng. Nếu không có DLX hoặc binding sai, message có thể bị **drop**.
+The lab sets `default-requeue-rejected=false`; failed messages are rejected without requeue and routed by the broker to the DLQ if the DLX binding is correct. If there is no DLX or the binding is wrong, the message may be **dropped**.
 
-Một số lỗi deserialize có thể xảy ra **trước** khi handler được gọi nếu dùng converter tự động; `ConditionalRejectingErrorHandler` có thể xử lý lỗi loại này khác lỗi nghiệp vụ. Vì thế không chỉ unit test method mà cần **integration test trên broker thật**.
+Some deserialization errors can occur **before** the handler is invoked if an automatic converter is used; `ConditionalRejectingErrorHandler` can treat such errors differently from business errors. Therefore, unit-testing the method alone is not enough—you need **integration tests against a real broker**.
 
-## 11. Chạy ứng dụng và kiểm tra happy path
+## 11. Running the Application and Verifying the Happy Path
 
-Trong terminal tại project đã tạo:
+In a terminal inside the created project:
 
 ```bash
 ./gradlew bootRun
 ```
 
-Trên Windows PowerShell/cmd dùng wrapper phù hợp:
+On Windows PowerShell/cmd, use the appropriate wrapper:
 
 ```powershell
 .\gradlew.bat bootRun
 ```
 
-Sau khi app báo started và RabbitMQ connection hoạt động, thử:
+Once the app reports it has started and the RabbitMQ connection is active, try:
 
 ```bash
 curl -i -X POST http://localhost:8080/lab/orders \
@@ -690,50 +690,50 @@ curl -i -X POST http://localhost:8080/lab/orders \
   -d '{"orderId":"ORD-42","totalMinorUnits":150000}'
 ```
 
-**Kỳ vọng** (eventId là giá trị phát sinh, mỗi lần gọi khác nhau):
+**Expected** (`eventId` is generated dynamically and differs on each call):
 
 ```http
 HTTP/1.1 202 Accepted
 Content-Type: application/json
 
-{"eventId":"<uuid sinh ra>","publishStatus":"broker-confirmed"}
+{"eventId":"<generated uuid>","publishStatus":"broker-confirmed"}
 ```
 
-Trong application logs:
+In the application logs:
 
 ```text
 Received eventId=<uuid> redelivered=false
 Order processed eventId=<uuid> orderId=ORD-42 amount=150000
 ```
 
-Lấy danh sách event đã xử lý:
+Fetch the list of processed events:
 
 ```bash
 curl http://localhost:8080/lab/processed
 ```
 
-Kết quả ví dụ:
+Example output:
 
 ```json
-["<uuid sinh ra>"]
+["<generated uuid>"]
 ```
 
-**Nếu response HTTP là `202` nhưng ngay lập tức `/lab/processed` còn trống**: hệ thống là bất đồng bộ; consumer có thể chưa kịp xử lý. Poll lại có **deadline**, đừng coi đây là lỗi tức thì. Nếu mãi không có kết quả, kiểm tra connection, binding, consumer count, application exceptions và DLQ.
+**If the HTTP response is `202` but `/lab/processed` is immediately empty**: the system is asynchronous; the consumer may not have processed it yet. Poll again with a **deadline** instead of treating it as an immediate failure. If no result ever appears, check the connection, binding, consumer count, application exceptions, and DLQ.
 
-### 11.1. Xem queue trong Management UI
+### 11.1. Inspecting the Queue in the Management UI
 
-Vào `http://localhost:15672`, mở `lab.orders.created.q`:
+Open `http://localhost:15672` and select `lab.orders.created.q`:
 
-- `Consumers` dự kiến có **1** khi app chạy.
-- `Ready` thường về **0** sau khi listener ACK thành công.
-- `Unacked` có thể tăng thoáng qua trong lúc listener đang xử lý.
-- DLQ vẫn **0** nếu không có lỗi.
+- `Consumers` should show **1** while the app is running.
+- `Ready` normally returns to **0** after the listener ACKs successfully.
+- `Unacked` may spike briefly while the listener is processing.
+- DLQ remains **0** if there are no errors.
 
-Nếu không có consumer, Spring có thể chưa tạo được listener do queue khai báo lỗi, thiếu quyền hoặc sai vhost. Nếu queue có `Ready` tăng mãi, kiểm tra handler có chạy hay không và kết nối consumer.
+If there are no consumers, Spring may have failed to create the listener due to a queue declaration error, missing permissions, or wrong vhost. If `Ready` keeps growing, check whether the handler is running and inspect the consumer connection.
 
-## 12. Thử lỗi cố ý: message đi vào DLQ
+## 12. Testing an Intentional Failure: Message Routed to DLQ
 
-Trong `LabOrderProcessor`, `orderId` bắt đầu bằng `FAIL-` làm handler ném exception.
+In `LabOrderProcessor`, an `orderId` starting with `FAIL-` causes the handler to throw an exception.
 
 ```bash
 curl -i -X POST http://localhost:8080/lab/orders \
@@ -741,9 +741,9 @@ curl -i -X POST http://localhost:8080/lab/orders \
   -d '{"orderId":"FAIL-42","totalMinorUnits":150000}'
 ```
 
-HTTP có thể vẫn trả **`202 Accepted`** vì publisher chỉ đợi broker confirm, **không đợi consumer commit**.
+HTTP can still return **`202 Accepted`** because the publisher only waits for the broker confirm, **not for consumer commit**.
 
-Nhờ `default-requeue-rejected=false`, message lỗi được reject **không requeue**. RabbitMQ dùng DLX và routing key đã cấu hình để chuyển tới `lab.orders.created.dlq`:
+Because `default-requeue-rejected=false`, the failed message is rejected **without requeue**. RabbitMQ uses the configured DLX and routing key to move it to `lab.orders.created.dlq`:
 
 ```mermaid
 sequenceDiagram
@@ -762,15 +762,15 @@ sequenceDiagram
     R->>D: Dead-letter message
 ```
 
-Mở queue `lab.orders.created.dlq` trong Management UI, dùng tính năng **Get messages** của môi trường lab để xem body/properties và `x-death` metadata. Chỉ chọn thao tác lấy message phù hợp (ví dụ requeue để giữ message trong DLQ) nếu muốn tiếp tục điều tra; việc lấy bằng `ack` sẽ **loại message khỏi DLQ**.
+Open queue `lab.orders.created.dlq` in the Management UI and use the lab environment's **Get messages** feature to inspect the body/properties and `x-death` metadata. Choose the appropriate retrieval mode (e.g., requeue to keep the message in the DLQ) if you want to continue investigating; fetching with `ack` will **remove the message from the DLQ**.
 
-**Tự trả lời:** Vì sao HTTP có thể trả 202 dù message ở DLQ? Vì publisher confirm và consumer ACK là **hai quá trình độc lập**, và lỗi nghiệp vụ xảy ra sau khi message đã được broker tiếp nhận.
+**Self-check:** Why can HTTP return 202 even though the message ends up in the DLQ? Because publisher confirm and consumer ACK are **two independent processes**, and the business error occurs after the broker has already accepted the message.
 
-## 13. Thử negative routing và publisher returns
+## 13. Testing Negative Routing and Publisher Returns
 
-Direct exchange chỉ route những routing keys có binding tương ứng. Trong lab, key `order.created` là hợp lệ còn `order.unknown` **không** match.
+A direct exchange only routes routing keys that have a matching binding. In the lab, key `order.created` is valid while `order.unknown` **does not** match.
 
-Một đoạn test đơn giản bên trong Spring context:
+A simple test snippet inside the Spring context:
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -801,15 +801,15 @@ System.out.println("Publisher ACK? " + confirm.isAck());
 System.out.println("Returned? " + (correlation.getReturned() != null));
 ```
 
-**Kỳ vọng:** Publish đến **exchange tồn tại** có thể được broker confirm ACK dù không queue nào nhận. Vì đã bật `mandatory=true` và `publisher-returns=true`, `correlation.getReturned()` sẽ chứa thông tin `NO_ROUTE` cho message này. `CorrelationData.getReturned()` được populate trước khi confirm future hoàn tất (với kết hợp confirms/returns được cấu hình).
+**Expected:** Publishing to an **existing exchange** can receive a broker confirm ACK even when no queue receives the message. Because `mandatory=true` and `publisher-returns=true` are enabled, `correlation.getReturned()` will contain `NO_ROUTE` details for this message. `CorrelationData.getReturned()` is populated before the confirm future completes (with the configured confirms/returns combination).
 
-Không nhầm với publish tới **exchange không tồn tại**: trường hợp đó broker có thể đóng channel vì lỗi protocol, **không** nhất thiết có return. Nếu sự kiện quan trọng mà không thể route, producer phải xử lý như publish thất bại, không âm thầm đánh dấu “đã giao”.
+Do not confuse this with publishing to a **non-existent exchange**: in that case the broker may close the channel due to a protocol error without necessarily sending a return. If an important event cannot be routed, the producer must treat it as a publish failure rather than silently marking it "delivered".
 
-## 14. Bài kiểm thử tự động với RabbitMQ thật
+## 14. Automated Integration Tests with Real RabbitMQ
 
-Để chứng minh **exchange, queue, binding thực sự hoạt động**, dùng RabbitMQ Testcontainers. Mock `RabbitTemplate` hoặc `TestRabbitTemplate` chỉ thích hợp kiểm tra phần Java/listener, **không chứng minh RabbitMQ đã route theo binding**.
+To prove **exchanges, queues, and bindings actually work**, use RabbitMQ Testcontainers. Mocking `RabbitTemplate` or using `TestRabbitTemplate` only tests Java/listener logic and **does not prove RabbitMQ routed according to the bindings**.
 
-> **Giả định của ví dụ:** Spring Boot 3.5.x và Testcontainers 1.x, Docker hoạt động, mỗi test suite có broker container riêng. Không chạy bộ test trên queue production; các test dùng `eventId` riêng để tránh nhầm.
+> **Example Assumptions:** Spring Boot 3.5.x and Testcontainers 1.x, Docker running, each test suite gets its own broker container. Do not run test suites against production queues; tests use distinct `eventId` values to avoid confusion.
 
 `OrderMessagingTest.java`:
 
@@ -909,27 +909,27 @@ class OrderMessagingTest {
 }
 ```
 
-Chạy integration tests trong project lab đã tạo:
+Run integration tests in your created lab project:
 
 ```bash
 ./gradlew test --tests com.example.lab.OrderMessagingTest
 ```
 
-Chỉ dùng tên `OrderMessagingTest` để bài kiểm thử được JUnit Platform/Gradle phát hiện theo quy tắc tên mặc định. Nếu muốn đặt tên hậu tố `IT` và chạy trong task `integrationTest` riêng, cần cấu hình test task và test discovery thích hợp.
+Using the `OrderMessagingTest` name ensures JUnit Platform/Gradle discovers the test under default naming conventions. If you want an `IT` suffix and a separate `integrationTest` task, configure the test task and discovery filters accordingly.
 
-### 14.1. Tại sao bộ test trên cần broker thật?
+### 14.1. Why Does This Test Suite Need a Real Broker?
 
-- `AmqpAdmin.getQueueProperties(...)` kiểm tra work queue và DLQ có tồn tại; **không so sánh toàn bộ queue arguments**. Muốn kiểm tra DLX, type, binding details cần thêm Management API hoặc kiểm tra behavior.
-- `publisher.publish(...)` dùng `CorrelationData` để nhận confirm và return trên broker thật.
-- `processor.processedIds()` chứng minh listener chạy trong application context, không chỉ publisher gửi message đi.
-- `template.receive(DLQ, timeout)` lấy message từ DLQ và xác nhận đã có đường dead-letter phù hợp. Đây là **consumer polling test**, không phải công cụ giám sát production.
-- Các test cần chạy **không song song** nếu chia sẻ cùng queue và cùng singleton processor. Khi CI chạy parallel tests, dùng container/vhost/queue names riêng theo suite.
+- `AmqpAdmin.getQueueProperties(...)` verifies the work queue and DLQ exist; it **does not compare all queue arguments**. To verify DLX, queue type, or binding details, add Management API checks or behavioral assertions.
+- `publisher.publish(...)` uses `CorrelationData` to observe confirms and returns from a real broker.
+- `processor.processedIds()` proves the listener ran inside the application context, not just that the publisher sent a message.
+- `template.receive(DLQ, timeout)` pulls a message from the DLQ to confirm the dead-letter path works. This is a **consumer polling test**, not a production monitoring tool.
+- Tests must **not run in parallel** if they share the same queues and singleton processor. When CI runs parallel tests, isolate containers, vhosts, or queue names per suite.
 
-Lưu ý `RabbitMQContainer` từ Testcontainers 2.x có thể đổi module/package; ví dụ trên cố ý dùng dependency **Testcontainers 1.x**. Với Spring Boot 4.x, cũng cần điều chỉnh imports và dependencies tương ứng. **Bài này không yêu cầu chạy Gradle tại repository tài liệu**, các câu lệnh là hướng dẫn để người học thực hành trong project riêng.
+Note that `RabbitMQContainer` in Testcontainers 2.x may change module/package names; the example intentionally targets **Testcontainers 1.x**. For Spring Boot 4.x, adjust imports and dependencies accordingly. **This lesson does not require running Gradle in the documentation repository**; the commands guide learners practicing in their own project.
 
-### 14.2. Thử duplicate bằng cùng `eventId`
+### 14.2. Testing Duplicates with the Same `eventId`
 
-Không gọi `OrderPublisher.publish` hai lần vì method này **sinh hai ID khác nhau**. Muốn test idempotency, tạo **một** event JSON và publish **hai lần** giữ nguyên `eventId`/`messageId`:
+Do not call `OrderPublisher.publish` twice because that method **generates two different IDs**. To test idempotency, construct **one** JSON event and publish it **twice** keeping the same `eventId`/`messageId`:
 
 ```java
 String eventId = "dup-" + UUID.randomUUID();
@@ -950,15 +950,15 @@ template.send(LabTopology.EVENTS_EXCHANGE,
         new Message(bytes, props));
 ```
 
-Giả sử đoạn trên chạy trong một test được inject `ObjectMapper`/`RabbitTemplate` và có cùng broker context. `LabOrderProcessor` ghi một log `Order processed` cho event ID, lần sau ghi `Duplicate ignored`. Đây vẫn **chưa** kiểm tra idempotency database đa instance; phần nâng cấp cần kiểm tra với bảng inbox thật.
+Assuming this snippet runs in a test with injected `ObjectMapper`/`RabbitTemplate` and the same broker context, `LabOrderProcessor` logs `Order processed` once for the event ID and `Duplicate ignored` on the second delivery. This still **does not** test multi-instance database idempotency; production upgrades must validate against a real inbox table.
 
-## 15. Nâng lab từ in-memory sang xử lý bất đồng bộ đáng tin cậy
+## 15. Upgrading the Lab from In-Memory to Reliable Async Processing
 
-Lab hiện chứng minh producer, consumer, topology và các đường thành công/thất bại. Với một ứng dụng thực tế có `OrderPaid`, `ShipmentRequested` hoặc tác động tài chính, cần thêm các lớp bảo vệ sau.
+The lab currently demonstrates producer, consumer, topology, and success/failure paths. A real application handling `OrderPaid`, `ShipmentRequested`, or financial side effects needs the following safeguards.
 
-### 15.1. Consumer inbox trong database transaction
+### 15.1. Consumer Inbox in a Database Transaction
 
-Ví dụ PostgreSQL:
+PostgreSQL example:
 
 ```sql
 CREATE TABLE processed_events (
@@ -967,7 +967,7 @@ CREATE TABLE processed_events (
 );
 ```
 
-Trong **một database transaction**:
+Inside **a single database transaction**:
 
 ```text
 BEGIN
@@ -981,11 +981,11 @@ COMMIT
 Spring listener returns -> container sends ACK
 ```
 
-Nếu database commit xong nhưng connection RabbitMQ bị ngắt trước ACK, broker có thể **redeliver** cùng event. Unique constraint + transaction ngăn side effect lần hai. Đừng dùng `if(!exists(eventId)) insert` như hai bước không atomic: hai consumers có thể cùng thấy event chưa tồn tại.
+If the database commits but the RabbitMQ connection drops before ACK, the broker may **redeliver** the same event. The unique constraint + transaction prevent a second side effect. Do not use `if(!exists(eventId)) insert` as two non-atomic steps: two consumers can both see the event as absent.
 
-### 15.2. Producer transactional outbox
+### 15.2. Producer Transactional Outbox
 
-Trong ứng dụng HTTP/database:
+In an HTTP/database application:
 
 ```text
 BEGIN
@@ -1000,11 +1000,11 @@ Relay:
   mark PUBLISHED
 ```
 
-Một confirm timeout có thể xảy ra **sau khi broker đã nhận** message; relay gửi lại vẫn giữ `eventId`, còn consumer inbox chặn duplicate. `@Transactional` bao cả `repository.save` và `RabbitTemplate.send` **không tự tạo một XA transaction nguyên tử** giữa database và RabbitMQ.
+A confirm timeout may happen **after the broker has already received** the message; the relay retries using the same `eventId`, and the consumer inbox blocks duplicates. Wrapping `repository.save` and `RabbitTemplate.send` in `@Transactional` **does not create an atomic XA transaction** between the database and RabbitMQ.
 
-### 15.3. Retry có giới hạn, rồi DLQ
+### 15.3. Bounded Retry, Then DLQ
 
-Trong lab ban đầu, mọi exception đi DLQ ngay. Để thử transient errors, Spring Boot 3.x có thể bật Spring Retry cho **simple listener container**:
+In the initial lab, every exception goes straight to the DLQ. To test transient errors, Spring Boot 3.x can enable Spring Retry on the **simple listener container**:
 
 ```yaml
 spring:
@@ -1020,55 +1020,55 @@ spring:
         default-requeue-rejected: false
 ```
 
-Khi bật retry trong listener container, các lần thử có thể xảy ra **trong cùng một broker delivery** trước khi cuối cùng reject/dead-letter. Không suy `max-attempts=3` nghĩa RabbitMQ đã giao lại message ba lần; `x-delivery-count` không nhất thiết tăng theo những lần retry nội bộ.
+When retry is enabled on the listener container, attempts can happen **within the same broker delivery** before finally rejecting/dead-lettering. Do not assume `max-attempts=3` means RabbitMQ redelivered the message three times; `x-delivery-count` does not necessarily increment for internal in-memory retries.
 
-Với lỗi schema vĩnh viễn, không nên retry vô ích; trong production cần phân loại lỗi và một recoverer phù hợp. Với lỗi downstream kéo dài, tránh giữ thread/connection trong thời gian backoff quá lớn; có thể dùng retry queues TTL/DLX, delayed retry hoặc lịch xử lý riêng.
+For permanent schema errors, pointless retries should be avoided; production needs error classification and an appropriate recoverer. For prolonged downstream outages, avoid holding threads/connections during long backoffs; use TTL/DLX retry queues, delayed retries, or a separate schedule.
 
 ### 15.4. Observability
 
-Theo dõi:
+Monitor:
 
-| Layer | Tín hiệu quan trọng |
+| Layer | Key Signals |
 | --- | --- |
 | Producer | `eventId`, publisher ACK/NACK, returned unroutable, confirm timeout |
 | Broker | Exchange/binding, queue `ready`, `unacked`, consumer count, disk/memory alarms |
 | Consumer | Listener success/failure, validation errors, retry attempts, DB latency |
-| DLQ | Queue depth, `x-death.reason`, tuổi event và số lần replay |
-| Business | Event ID đã commit, duplicate prevented, order state |
-| Trace/log | `traceId`, `correlationId`, `messageId`, queue, event type (không log PII) |
+| DLQ | Queue depth, `x-death.reason`, event age, and replay count |
+| Business | Committed event IDs, duplicates prevented, order state |
+| Trace/log | `traceId`, `correlationId`, `messageId`, queue, event type (do not log PII) |
 
-Khi mở rộng, có thể bật Micrometer Observation trên `RabbitTemplate` và listener container để truyền trace context. `traceId` phục vụ quan sát, còn `eventId`/`messageId` phục vụ tra cứu và dedup; **không dùng trace ID làm khóa business**.
+When scaling up, you can enable Micrometer Observation on `RabbitTemplate` and listener containers to propagate trace context. `traceId` is for observability, while `eventId`/`messageId` are for lookup and deduplication; **do not use trace ID as a business key**.
 
-## 16. Bảng lỗi thường gặp và cách sửa
+## 16. Common Errors and Troubleshooting Table
 
-| Triệu chứng | Nguyên nhân hay gặp | Cách kiểm tra |
+| Symptom | Common Cause | How to Check |
 | --- | --- | --- |
-| `Connection refused` tới `localhost:5672` | RabbitMQ chưa chạy, Docker port chưa map, app ở container khác | `docker ps`, broker logs, host/container network |
-| `ACCESS_REFUSED - Login was refused` | Sai username/password, user guest bị giới hạn localhost | Credentials, vhost và log auth broker |
-| `NOT_FOUND - no exchange` | Exchange chưa được RabbitAdmin tạo, sai vhost/name | Management UI, `RabbitAdmin` startup |
-| `PRECONDITION_FAILED - inequivalent arg` | Queue/exchange cùng tên nhưng type/arguments khác | So sánh durable, DLX, queue type, policy |
-| HTTP 202 nhưng không có log consumer | Producer ACK không phải consumer ACK; binding sai hoặc consumer chưa start | Queue Ready/Consumers/Unacked, publisher return |
-| `messageId` null/mismatch | Producer không đặt property ID hoặc body eventId khác | Inspect message properties và payload |
-| DLQ không nhận message lỗi | Chưa cấu hình DLX/route, listener requeue, worker queue sai | Queue arguments, DLX bindings, exception logs |
-| DLQ tăng liên tục | Schema lỗi, handler crash, cấu hình retry không phù hợp | `x-death`, event ID, log stack trace |
-| Message bị xử lý hai lần | Consumer crash sau commit trước ACK hoặc producer retry | Inbox/idempotency và log correlation |
-| JSON decode lỗi | `contentType`, charset, DTO/schema thay đổi | Raw bytes, `ObjectMapper`, version contract |
-| Consumer chạy nhưng queue không giảm | DB chậm, handler block, unacked tăng | DB metrics, prefetch, listener logs |
-| `guest` chỉ hoạt động từ local | RabbitMQ mặc định hạn chế remote guest | Tạo user/vhost có quyền phù hợp cho môi trường test |
+| `Connection refused` to `localhost:5672` | RabbitMQ not running, Docker port not mapped, app in a different container | `docker ps`, broker logs, host/container network |
+| `ACCESS_REFUSED - Login was refused` | Wrong username/password, `guest` user restricted to localhost | Credentials, vhost, and broker auth logs |
+| `NOT_FOUND - no exchange` | Exchange not created by `RabbitAdmin`, wrong vhost/name | Management UI, `RabbitAdmin` startup |
+| `PRECONDITION_FAILED - inequivalent arg` | Queue/exchange with same name has different type/arguments | Compare durable, DLX, queue type, policies |
+| HTTP 202 but no consumer logs | Producer ACK is not consumer ACK; wrong binding or consumer not started | Queue Ready/Consumers/Unacked, publisher returns |
+| `messageId` null/mismatch | Producer did not set property ID or body `eventId` differs | Inspect message properties and payload |
+| DLQ does not receive failed messages | DLX/route not configured, listener requeuing, wrong work queue | Queue arguments, DLX bindings, exception logs |
+| DLQ growing continuously | Schema error, handler crash, inappropriate retry configuration | `x-death`, event ID, stack trace logs |
+| Message processed twice | Consumer crashed after commit before ACK, or producer retried | Inbox/idempotency and correlation logs |
+| JSON decode error | `contentType`, charset, DTO/schema mismatch | Raw bytes, `ObjectMapper`, version contract |
+| Consumer running but queue not draining | Slow DB, blocked handler, rising `unacked` | DB metrics, prefetch, listener logs |
+| `guest` only works locally | RabbitMQ restricts remote `guest` by default | Create a user/vhost with appropriate permissions for test environments |
 
-**Không chữa lỗi bằng cách xóa queue production.** Khi queue có dữ liệu, cần bảo toàn backlog và có phương án migration/restore.
+**Never fix errors by deleting a production queue.** When a queue contains data, preserve the backlog and plan a migration/restore.
 
-## 17. Bài tập mở rộng có tiêu chí chấm
+## 17. Extension Exercises with Grading Criteria
 
-### Bài tập A — Thay đổi routing một cách có kiểm soát
+### Exercise A — Controlled Routing Changes
 
-Tạo thêm queue `lab.orders.audit.q` và bind nó vào `lab.orders.events.x` cùng key `order.created`. Gửi một event và chứng minh **hai queue** đều nhận bản copy của cùng publish, trong khi hai consumers cùng đọc **một** queue chỉ cạnh tranh delivery.
+Create an additional queue `lab.orders.audit.q` and bind it to `lab.orders.events.x` with the same `order.created` key. Send one event and prove **both queues** receive a copy of the same publish, whereas two consumers reading **one** queue only compete for deliveries.
 
-**Đạt:** Topology có hai bindings; event xuất hiện trong cả hai queue khi không có competing consumer làm mất dấu phép đo.
+**Pass:** Topology has two bindings; the event appears in both queues when no competing consumer removes the measurement trace.
 
-### Bài tập B — Quorum queue
+### Exercise B — Quorum Queue
 
-Chuyển lab sang **một queue tên mới** dùng:
+Switch the lab to **a new queue name** using:
 
 ```java
 Queue quorum = QueueBuilder.durable("lab.orders.created.qq")
@@ -1076,13 +1076,13 @@ Queue quorum = QueueBuilder.durable("lab.orders.created.qq")
         .build();
 ```
 
-Không redeclare `lab.orders.created.q` đang là classic thành quorum cùng tên. Đo publisher confirm latency và so với classic trên cùng payload, nhưng hiểu rằng quorum 1 member trên broker Docker đơn node **không chứng minh HA/replication ba node**.
+Do not redeclare the existing classic `lab.orders.created.q` as quorum under the same name. Measure publisher confirm latency and compare with classic on the same payload, understanding that a 1-member quorum queue on a single-node Docker broker **does not prove 3-node HA/replication**.
 
-**Đạt:** Queue mới có type quorum, producer/consumer route đúng, có ghi nhận khác biệt storage/replication và giới hạn benchmark.
+**Pass:** New queue has type `quorum`, producer/consumer route properly, with notes on storage/replication differences and benchmark limitations.
 
-### Bài tập C — Manual ACK
+### Exercise C — Manual ACK
 
-Tạo `SimpleRabbitListenerContainerFactory` có `AcknowledgeMode.MANUAL` và listener method nhận `Channel` + `Message`:
+Create a `SimpleRabbitListenerContainerFactory` with `AcknowledgeMode.MANUAL` and a listener method accepting `Channel` + `Message`:
 
 ```java
 @RabbitListener(
@@ -1092,83 +1092,83 @@ public void receive(Message message,
                     com.rabbitmq.client.Channel channel)
         throws java.io.IOException {
     long tag = message.getMessageProperties().getDeliveryTag();
-    // Commit DB trước khi gọi basicAck...
+    // Commit DB before calling basicAck...
     channel.basicAck(tag, false);
 }
 ```
 
-Đây là **khung minh họa**, chưa có factory, queue hay error handling tương ứng; người học phải bổ sung. **Không** manual ACK trên factory `AUTO` rồi cho container ACK thêm lần nữa: broker sẽ báo lỗi `unknown delivery tag` và đóng channel.
+This is an **illustrative skeleton** without the factory, queue, or error handling; learners must add them. **Do not** manually ACK on an `AUTO` factory and let the container ACK again: the broker will report `unknown delivery tag` and close the channel.
 
-**Đạt:** Handler success → ACK, exception → đúng nack/reject/requeue, không double ACK, stop app với unacked → redelivery có idempotency.
+**Pass:** Handler success → ACK, exception → proper nack/reject/requeue, no double ACK, stopping the app with unacked messages → redelivery handled idempotently.
 
-### Bài tập D — Phát hiện event không route được
+### Exercise D — Detecting Unroutable Events
 
-Thay routing key của producer thành `order.missing` trong một **test riêng**, giữ exchange. Yêu cầu `getReturned()` khác null. Khôi phục key đúng rồi xác minh `getReturned()==null`.
+Change the producer's routing key to `order.missing` in a **separate test**, keeping the exchange. Assert `getReturned()` is non-null. Restore the correct key and verify `getReturned()==null`.
 
-**Đạt:** Phân biệt publisher confirm ACK với publisher return `NO_ROUTE`.
+**Pass:** Clearly distinguishes publisher confirm ACK from publisher return `NO_ROUTE`.
 
-### Bài tập E — Retry và DLQ
+### Exercise E — Retry and DLQ
 
-Chỉ bật retry trên lab, gửi `FAIL-42`, đếm tối đa các lần handler được gọi rồi theo dõi event vào DLQ. So sánh lần lỗi `IllegalStateException` với lỗi JSON không parse được.
+Enable retry in the lab only, send `FAIL-42`, count the maximum handler invocations, and observe the event reaching the DLQ. Compare an `IllegalStateException` failure with an unparseable JSON failure.
 
-**Đạt:** Không có vòng lặp nóng vô hạn, DLQ giữ đúng `messageId`, người học lý giải được retry nội bộ khác broker redelivery.
+**Pass:** No infinite hot loop, DLQ preserves `messageId`, and the learner explains how internal retries differ from broker redelivery.
 
-### Bài tập F — Chạy hai consumer cùng queue
+### Exercise F — Running Two Consumers on the Same Queue
 
-Khởi động hai instance ứng dụng trên **cổng HTTP khác nhau** nhưng cùng work queue, rồi gửi nhiều event. Quan sát số consumer tăng và message được chia giữa hai instances.
+Start two application instances on **different HTTP ports** sharing the same work queue, then send multiple events. Observe the consumer count increasing and messages being distributed across the two instances.
 
-**Đạt:** Không suy rằng mỗi instance nhận mọi message; chứng minh idempotency in-memory **không chia sẻ state giữa các instance**, cần database inbox.
+**Pass:** Does not assume every instance receives every message; proves in-memory idempotency **does not share state across instances**, requiring a database inbox.
 
-## 18. Checklist nghiệm thu
+## 18. Acceptance Checklist
 
-| Tiêu chí | Hoàn tất |
+| Criterion | Completed |
 | --- | --- |
-| RabbitMQ container chạy và Management UI truy cập được | [ ] |
-| Spring Boot project dùng dependencies AMQP và Web đúng phiên bản | [ ] |
-| `@SpringBootApplication` và listener activation hoạt động | [ ] |
-| Spring `Declarables` khai báo đủ hai exchanges, hai queues, hai bindings | [ ] |
-| Direct exchange route đúng key `order.created` | [ ] |
-| `OrderCreated` có eventId, schema version và JSON UTF-8 | [ ] |
-| Producer đặt messageId, content type, delivery mode persistent | [ ] |
-| Publisher confirms và mandatory returns được xử lý phân biệt | [ ] |
-| Consumer đọc body, validate schema, chỉ ACK sau xử lý thành công | [ ] |
-| `POST /lab/orders` → event xuất hiện trong `/lab/processed` | [ ] |
-| `FAIL-` event được dead-letter vào DLQ | [ ] |
-| Sai routing key phát hiện qua returned/unroutable | [ ] |
-| Testcontainers integration tests dùng broker thật | [ ] |
-| Duplicate logical event không sinh hai tác động trong lab | [ ] |
-| Có ghi chú về giới hạn in-memory idempotency và HTTP retry | [ ] |
-| Đề xuất outbox/inbox, retry/backoff và monitoring cho production | [ ] |
+| RabbitMQ container runs and Management UI is accessible | [ ] |
+| Spring Boot project uses AMQP and Web dependencies with matching versions | [ ] |
+| `@SpringBootApplication` and listener activation work | [ ] |
+| Spring `Declarables` declares two exchanges, two queues, and two bindings | [ ] |
+| Direct exchange routes key `order.created` accurately | [ ] |
+| `OrderCreated` has `eventId`, schema version, and UTF-8 JSON | [ ] |
+| Producer sets `messageId`, content type, and persistent delivery mode | [ ] |
+| Publisher confirms and mandatory returns are handled distinctly | [ ] |
+| Consumer reads body, validates schema, and ACKs only after successful processing | [ ] |
+| `POST /lab/orders` → event appears in `/lab/processed` | [ ] |
+| `FAIL-` events are dead-lettered to the DLQ | [ ] |
+| Wrong routing key is detected via returned/unroutable handling | [ ] |
+| Testcontainers integration tests use a real broker | [ ] |
+| Duplicate logical event does not cause two side effects in the lab | [ ] |
+| Limitations of in-memory idempotency and HTTP retries are documented | [ ] |
+| Outbox/inbox, retry/backoff, and monitoring are proposed for production | [ ] |
 
-## 19. Câu hỏi tự kiểm tra
+## 19. Self-Check Questions
 
-1. Vì sao khai báo một queue durable chưa đủ để producer publish event đúng nơi? Cần thêm đối tượng Spring nào?
-2. `Declarables` và `RabbitAdmin` có vai trò khác nhau như thế nào?
-3. Trong direct exchange, `order.created` và `order.cancelled` có route vào cùng binding không? Vì sao?
-4. Khi producer đặt `contentType=application/json`, consumer nên kiểm tra điều gì nữa trước khi xử lý nghiệp vụ?
-5. `MessageProperties.messageId`, `MessageProperties.correlationId` và `CorrelationData.id` khác nhau ra sao?
-6. Vì sao HTTP `202 Accepted` trong lab chưa chứng minh order đã được fulfillment xử lý?
-7. `RabbitTemplate.send(...)` return có phải publisher confirm không? Nếu confirm timeout, trạng thái event có chắc thất bại?
-8. `default-requeue-rejected=false` ảnh hưởng gì đến listener exception khi queue có DLX?
-9. Nếu đổi work queue từ classic sang quorum nhưng giữ nguyên tên queue đang tồn tại, broker có thể phản hồi gì?
-10. Vì sao hai `@RabbitListener` cùng subscribe một work queue không nhận được hai bản copy của event?
-11. Viết một integration test chứng minh publish tới key sai sinh publisher return nhưng broker vẫn có thể ACK publish.
-12. Tại sao bộ `Set<String>` trong lab không phải phương án idempotency cho production?
-13. Nếu database commit xong nhưng consumer mất connection trước ACK, những gì có thể xảy ra sau restart?
-14. Khi cần retry lâu, vì sao phải có backoff và DLQ thay vì `basicNack(requeue=true)` lặp nóng?
-15. Phân biệt kiểm thử bằng mock RabbitTemplate, `TestRabbitTemplate` và Testcontainers RabbitMQ.
+1. Why is declaring a durable queue alone insufficient for a producer to publish events to the right place? Which additional Spring objects are needed?
+2. How do the roles of `Declarables` and `RabbitAdmin` differ?
+3. In a direct exchange, do `order.created` and `order.cancelled` route through the same binding? Why or why not?
+4. When the producer sets `contentType=application/json`, what else should the consumer validate before running business logic?
+5. How do `MessageProperties.messageId`, `MessageProperties.correlationId`, and `CorrelationData.id` differ?
+6. Why does HTTP `202 Accepted` in the lab not prove the order has been fulfilled?
+7. Does `RabbitTemplate.send(...)` returning mean a publisher confirm arrived? If confirm times out, is the event guaranteed to have failed?
+8. How does `default-requeue-rejected=false` affect listener exceptions when a queue has a DLX?
+9. If you change the work queue from classic to quorum while keeping the existing queue name, how may the broker respond?
+10. Why do two `@RabbitListener` instances subscribing to the same work queue not receive two copies of an event?
+11. Write an integration test proving that publishing to an unbound key produces a publisher return while the broker can still ACK the publish.
+12. Why is the `Set<String>` in the lab not a production idempotency solution?
+13. If the database commits but the consumer loses connection before ACK, what can happen after restart?
+14. When long retries are needed, why are backoff and a DLQ required instead of a tight `basicNack(requeue=true)` loop?
+15. Compare testing with a mocked `RabbitTemplate`, `TestRabbitTemplate`, and Testcontainers RabbitMQ.
 
-**Ghi nhớ:** Trong Spring AMQP, **producer publish tới exchange bằng routing key**, RabbitMQ định tuyến qua **binding vào queue**, còn `@RabbitListener` tiêu thụ delivery từ queue. `Declarables` + `RabbitAdmin` giúp Spring sở hữu topology một cách tường minh, có thể kiểm tra ngay trên broker. Publisher confirms/returns, consumer ACK, retry và DLQ là những cơ chế **khác nhau** và phải thử cả đường lỗi. Lab minh họa đường đi message; ứng dụng bất đồng bộ đáng tin cậy cần thêm **transactional outbox, idempotent inbox, schema contract, retry/backoff, quan sát và kế hoạch phục hồi**.
+**Key Takeaway:** In Spring AMQP, **producers publish to an exchange with a routing key**, RabbitMQ routes via **bindings into queues**, and `@RabbitListener` consumes deliveries from a queue. `Declarables` + `RabbitAdmin` let Spring own the topology explicitly so it can be verified directly on the broker. Publisher confirms/returns, consumer ACKs, retries, and DLQs are **distinct** mechanisms and both success and failure paths must be tested. The lab demonstrates message flow; reliable asynchronous applications additionally require **transactional outbox, idempotent inbox, schema contracts, retry/backoff, observability, and recovery plans**.
 
-### Tài liệu tham khảo chính thức
+### Official References
 
-- [Spring AMQP — Configuring the Broker](https://docs.spring.io/spring-amqp/reference/amqp/broker-configuration.html): `AmqpAdmin`, `RabbitAdmin`, `Declarables`, exchange/queue/binding auto declaration.
-- [Spring AMQP — AmqpTemplate](https://docs.spring.io/spring-amqp/reference/amqp/template.html): `RabbitTemplate`, `CorrelationData`, confirms/returns và unroutable messages.
-- [Spring AMQP — Sending Messages](https://docs.spring.io/spring-amqp/reference/amqp/sending-messages.html): `Message`, `MessageProperties` và conversion.
-- [Spring AMQP — Annotation-driven Listener](https://docs.spring.io/spring-amqp/reference/amqp/receiving-messages/async-annotation-driven.html): `@RabbitListener`, container và binding annotation.
+- [Spring AMQP — Configuring the Broker](https://docs.spring.io/spring-amqp/reference/amqp/broker-configuration.html): `AmqpAdmin`, `RabbitAdmin`, `Declarables`, auto-declaration of exchanges/queues/bindings.
+- [Spring AMQP — AmqpTemplate](https://docs.spring.io/spring-amqp/reference/amqp/template.html): `RabbitTemplate`, `CorrelationData`, confirms/returns, and unroutable messages.
+- [Spring AMQP — Sending Messages](https://docs.spring.io/spring-amqp/reference/amqp/sending-messages.html): `Message`, `MessageProperties`, and conversion.
+- [Spring AMQP — Annotation-driven Listener](https://docs.spring.io/spring-amqp/reference/amqp/receiving-messages/async-annotation-driven.html): `@RabbitListener`, containers, and binding annotations.
 - [Spring AMQP — Resilience and Error Handling](https://docs.spring.io/spring-amqp/reference/amqp/resilience-recovering-from-errors-and-broker-failures.html): listener exceptions, requeue, reject/recoverers.
-- [Spring Boot — AMQP](https://docs.spring.io/spring-boot/3.5/reference/messaging/amqp.html): Boot 3.5 auto-configuration, listener và RabbitTemplate.
-- [Spring Boot — Application Properties](https://docs.spring.io/spring-boot/3.5/appendix/application-properties/): RabbitMQ connection, publisher confirms, listener retries và ACK mode.
-- [Testcontainers — RabbitMQ](https://java.testcontainers.org/modules/rabbitmq/): RabbitMQ container cho integration tests.
-- [RabbitMQ — AMQP 0-9-1 Concepts](https://www.rabbitmq.com/tutorials/amqp-concepts): exchange, queue, binding và routing.
-- [RabbitMQ — Consumer Acknowledgements and Publisher Confirms](https://www.rabbitmq.com/docs/confirms): khác biệt publisher confirms/returns và consumer ACK.
+- [Spring Boot — AMQP](https://docs.spring.io/spring-boot/3.5/reference/messaging/amqp.html): Boot 3.5 auto-configuration, listeners, and `RabbitTemplate`.
+- [Spring Boot — Application Properties](https://docs.spring.io/spring-boot/3.5/appendix/application-properties/): RabbitMQ connection, publisher confirms, listener retries, and ACK mode.
+- [Testcontainers — RabbitMQ](https://java.testcontainers.org/modules/rabbitmq/): RabbitMQ container for integration tests.
+- [RabbitMQ — AMQP 0-9-1 Concepts](https://www.rabbitmq.com/tutorials/amqp-concepts): exchanges, queues, bindings, and routing.
+- [RabbitMQ — Consumer Acknowledgements and Publisher Confirms](https://www.rabbitmq.com/docs/confirms): differences between publisher confirms/returns and consumer ACKs.

@@ -1,29 +1,29 @@
-# Khi nào ràng buộc nghiệp vụ cần giao dịch nhiều tài liệu
+# When a Business Constraint Requires a Multi-Document Transaction
 
-Trong module **SPRING_DATA_COUCHBASE**, thao tác đọc, ghi hoặc xóa **một document** có thể được thực hiện qua `CouchbaseRepository`, `CouchbaseTemplate` hoặc Couchbase Java SDK. Khi nghiệp vụ thay đổi **nhiều document**, một câu hỏi xuất hiện: *Nếu chỉ một số thao tác thành công thì dữ liệu có còn hợp lệ hay không?*
+In the **SPRING_DATA_COUCHBASE** module, reading, writing, or deleting **a single document** can be performed via `CouchbaseRepository`, `CouchbaseTemplate`, or the Couchbase Java SDK. When a business operation modifies **multiple documents**, a question arises: *If only some of the operations succeed, is the data still valid?*
 
-Đó là câu hỏi để quyết định **có cần giao dịch nhiều tài liệu (multi-document transaction) hay không**. Một lần gọi `saveAll`, hai lần `save` liên tiếp hay một phương thức Java được đánh dấu `@Transactional` không tự bảo đảm toàn bộ thay đổi thuộc cùng một giao dịch Couchbase.
+That is the question that determines **whether a multi-document transaction is needed**. Calling `saveAll` once, calling `save` twice in sequence, or annotating a Java method with `@Transactional` does not automatically guarantee that all changes belong to the same Couchbase transaction.
 
-Bài học thuộc chương **Giao dịch** giải thích cách nhận diện **ràng buộc bất biến nghiệp vụ (business invariant)**, phân biệt những gì CAS trên một document có thể bảo vệ với những gì cần transaction, và cân nhắc khi nào nên thay transaction bằng mô hình một document, xử lý độc lập, eventual consistency hoặc quy trình bù trừ. Các ví dụ gắn với Spring Data Couchbase, document mapping, bucket/scope/collection, SQL++, chỉ mục, TTL, API reactive và các giới hạn vận hành thực tế.
+This lesson in the **Transactions** chapter explains how to identify a **business invariant**, distinguish what single-document CAS can protect from what requires a transaction, and evaluate when to replace a transaction with a single-document model, independent processing, eventual consistency, or a compensating workflow. The examples tie directly to Spring Data Couchbase, document mapping, bucket/scope/collection, SQL++, indexes, TTL, the reactive API, and real-world operational constraints.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Viết rõ **bất biến nghiệp vụ** trước khi quyết định dùng transaction; nhận ra bất biến cần được bảo vệ trên **một document** hay **nhiều document**.
-- Giải thích tại sao một chuỗi KV mutation, `repository.saveAll`, `deleteAllById` hoặc SQL++ thay đổi nhiều document không mặc nhiên cung cấp hợp đồng **all-or-nothing** cho cả nghiệp vụ.
-- Phân biệt **atomicity**, **isolation**, **durability**, **CAS/optimistic locking**, **query scan consistency** và **idempotency**.
-- Chọn tình huống phù hợp cho **Couchbase transactions**: chuyển điểm giữa hai tài khoản, tạo reservation cùng trừ tồn, duy trì document nghiệp vụ và document tra cứu liên quan.
-- Hiểu những trường hợp **không cần transaction**: thao tác một document, các công việc độc lập chấp nhận kết quả từng phần, hoặc read model có thể cập nhật bất đồng bộ.
-- Xây dựng luồng giao dịch nhiều document bằng Couchbase Java SDK, biết phải giữ toàn bộ thao tác thuộc **transaction context**.
-- Phân loại lỗi xung đột, timeout, commit không rõ kết quả và retry an toàn; tránh tác động ngoài Couchbase bị lặp khi transaction callback được chạy lại.
-- Thiết kế kiểm thử bất biến dưới đồng thời và sự cố, không chỉ kiểm tra đường chạy thành công.
+- Clearly state the **business invariant** before deciding to use a transaction; recognize whether the invariant needs to be protected across **one document** or **multiple documents**.
+- Explain why a sequence of KV mutations, `repository.saveAll`, `deleteAllById`, or SQL++ modifying multiple documents does not by default provide an **all-or-nothing** contract for the entire business operation.
+- Distinguish between **atomicity**, **isolation**, **durability**, **CAS/optimistic locking**, **query scan consistency**, and **idempotency**.
+- Choose appropriate scenarios for **Couchbase transactions**: transferring points between two accounts, creating a reservation while deducting inventory, or maintaining a business document and its related lookup document.
+- Understand cases **where a transaction is not needed**: single-document operations, independent jobs that tolerate partial results, or read models that can be updated asynchronously.
+- Build a multi-document transaction flow using the Couchbase Java SDK, knowing that all operations must be kept within the **transaction context**.
+- Classify conflict errors, timeouts, ambiguous commit outcomes, and safe retries; avoid repeating external side effects outside Couchbase when a transaction callback is retried.
+- Design invariant tests under concurrency and failures, rather than only testing the happy path.
 
-## 2. Bắt đầu từ ràng buộc nghiệp vụ, không bắt đầu từ annotation
+## 2. Start from Business Constraints, Not from Annotations
 
-**Ràng buộc nghiệp vụ** là điều kiện dữ liệu phải đúng ở các trạng thái mà hệ thống tuyên bố là đã hoàn tất. Có ràng buộc chỉ liên quan một document, nhưng cũng có ràng buộc trải qua nhiều document.
+A **business constraint** is a condition that data must satisfy in states that the system declares completed. Some constraints involve only one document, while others span multiple documents.
 
-Ví dụ hệ thống điểm thưởng có hai document:
+For example, a loyalty points system has two documents:
 
 ```text
 Bucket:      appdata
@@ -37,63 +37,63 @@ Document key: account::tenant-a::A102
 rewardPoints: 50
 ```
 
-Người dùng yêu cầu **chuyển 40 điểm** từ A101 sang A102. Bất biến cần giữ là:
+A user requests to **transfer 40 points** from A101 to A102. The invariant to preserve is:
 
-\[P_{\text{A101}} \ge 0 \quad \text{và} \quad P_{\text{A101}} + P_{\text{A102}} = 200\]
+\[P_{\text{A101}} \ge 0 \quad \text{and} \quad P_{\text{A101}} + P_{\text{A102}} = 200\]
 
-Sau giao dịch thành công, trạng thái mong muốn:
+After a successful transaction, the desired state is:
 
 ```text
 A101: 110
 A102:  90
-Tổng: 200
+Total: 200
 ```
 
-Nếu chỉ ghi A101 mà chưa ghi A102, tổng thành **160**. Trạng thái này **không hợp lệ nếu được công bố là một lần chuyển điểm đã hoàn tất**.
+If only A101 is written without writing A102, the total becomes **160**. This state **is invalid if it is published as a completed points transfer**.
 
-Đây là tình huống có **bất biến xuyên hai document**, vì hệ thống phải phối hợp cả việc trừ và cộng như một đơn vị. Chuyển điểm giữa hai customer không đơn thuần là “hai lời gọi `save`”; đó là **một hành động nghiệp vụ không được phép hoàn tất một nửa**.
+This is a scenario with a **cross-document invariant**, because the system must coordinate both the deduction and the addition as a single unit. Transferring points between two customers is not simply "two calls to `save`"; it is **a single business action that must not complete halfway**.
 
-### 2.1. Viết bất biến bằng một câu kiểm tra được
+### 2.1. Write the Invariant as a Testable Sentence
 
-Thay vì nói “cần transaction vì thao tác có hai bước”, hãy mô tả rõ:
+Instead of saying "we need a transaction because the operation has two steps," describe it clearly:
 
-> Sau khi một lệnh chuyển điểm được xác nhận thành công, tổng điểm của hai tài khoản không đổi, tài khoản nguồn không âm và không có trường hợp chỉ một tài khoản được cập nhật.
+> After a points transfer command is confirmed as successful, the total points of the two accounts remain unchanged, the source account is non-negative, and there is no case where only one account is updated.
 
-Cách mô tả này có lợi vì:
+This phrasing is beneficial because it:
 
-1. Xác định được điều gì **không được phép xảy ra**.
-2. Biết dữ liệu cần đọc để quyết định.
-3. Biết dữ liệu cần thay đổi cùng nhau.
-4. Biết cách viết integration test kiểm chứng.
-5. Cho phép cân nhắc các giải pháp khác, không chỉ transaction.
+1. Identifies what **must not happen**.
+2. Identifies what data must be read to make the decision.
+3. Identifies what data must change together.
+4. Shows how to write an integration test to verify it.
+5. Allows considering other solutions, not just transactions.
 
-### 2.2. Một mẫu câu để nhận diện transaction
+### 2.2. A Sentence Template to Identify Transaction Needs
 
-Hãy hoàn thành câu sau cho use case của bạn:
+Complete the following sentence for your use case:
 
 ```text
-Nếu document A đã được thay đổi nhưng document B chưa được thay đổi,
-thì __________________________ sẽ bị vi phạm.
+If document A has been modified but document B has not been modified,
+then __________________________ will be violated.
 ```
 
-Nếu phần trống là một **bất biến bắt buộc ngay khi commit**, transaction có thể cần thiết. Nếu phần trống chỉ là “màn hình B chậm cập nhật vài giây” và nghiệp vụ cho phép, eventual consistency có thể phù hợp hơn.
+If the blank is a **mandatory invariant immediately upon commit**, a transaction may be necessary. If the blank is just "screen B lags by a few seconds" and the business allows it, eventual consistency may be more suitable.
 
-## 3. Điều gì sai khi ghi hai document độc lập?
+## 3. What Goes Wrong When Writing Two Documents Independently?
 
-Ví dụ hai entity Spring Data Couchbase đã được đọc:
+Suppose two Spring Data Couchbase entities have been read:
 
 ```java
 Account source = repository.findById(sourceKey).orElseThrow();
 Account target = repository.findById(targetKey).orElseThrow();
 
 source.setRewardPoints(source.getRewardPoints() - 40);
-repository.save(source); // Có thể đã commit.
+repository.save(source); // May have already committed.
 
 target.setRewardPoints(target.getRewardPoints() + 40);
-repository.save(target); // Có thể ném exception.
+repository.save(target); // May throw an exception.
 ```
 
-Đoạn mã trên là **ví dụ phản diện**. Nếu thao tác thứ hai gặp timeout, lỗi quyền, lỗi CAS hoặc cluster có sự cố, mutation thứ nhất có thể đã được lưu. Exception không tự đảo ngược việc trừ điểm.
+The code above is an **anti-pattern**. If the second operation encounters a timeout, permission error, CAS error, or cluster failure, the first mutation may already have been persisted. An exception does not automatically reverse the point deduction.
 
 ```mermaid
 sequenceDiagram
@@ -101,114 +101,114 @@ sequenceDiagram
     participant A as Document A101
     participant B as Document A102
     S->>A: save(A101, points=110)
-    A-->>S: Thành công
+    A-->>S: Success
     S->>B: save(A102, points=90)
-    B--xS: Lỗi hoặc mất phản hồi
-    Note over A,B: Có thể A=110, B=50
-    Note over S: Không được công bố chuyển điểm đã hoàn tất
+    B--xS: Error or lost response
+    Note over A,B: Possibly A=110, B=50
+    Note over S: Must not publish transfer as completed
 ```
 
-**Giới hạn quan trọng:** ngay cả khi cả hai mutation cuối cùng thành công, một tác vụ đọc khác có thể quan sát trạng thái ở giữa nếu không có cơ chế transaction/isolation phù hợp. Cần xem cả **atomic commit** lẫn **khả năng quan sát dữ liệu** của các actor liên quan.
+**Important limitation:** even if both mutations eventually succeed, another read operation may observe the intermediate state without an appropriate transaction/isolation mechanism. You must consider both **atomic commit** and **data visibility** for the actors involved.
 
-### 3.1. `saveAll` không tự giải quyết vấn đề
+### 3.1. `saveAll` Does Not Solve the Problem Automatically
 
 ```java
 repository.saveAll(List.of(source, target));
 ```
 
-Một lời gọi `saveAll` thuận tiện hơn trong code, nhưng không phải hợp đồng rằng **cả hai document cùng thành công hoặc cùng rollback**. Tương tự, `deleteAllById` nhận nhiều key cũng không tự tạo transaction.
+A single call to `saveAll` is more convenient in code, but it is not a contract that **both documents succeed together or roll back together**. Similarly, `deleteAllById` accepting multiple keys does not automatically create a transaction.
 
-Hãy phân biệt:
+Let's distinguish:
 
-| Khái niệm | Ý nghĩa | Có bảo đảm cả hai document cùng commit? |
+| Concept | Meaning | Guarantees both documents commit together? |
 | --- | --- | --- |
-| `save` trên một document | Một mutation theo key/entity | Không áp dụng cho document khác |
-| `saveAll` trên nhiều entity | API xử lý một tập entity | **Không mặc nhiên** |
-| `@Version`/CAS | Phát hiện bản cũ khi ghi **từng document** | **Không** |
-| SQL++ `UPDATE`/`DELETE` trên nhiều hàng | Một statement truy vấn/thay đổi tập document | Không suy luận all-or-nothing cho cả workflow |
-| Couchbase transaction dùng đúng context | Phối hợp các mutation được hỗ trợ trong phạm vi giao dịch | **Có**, theo bảo đảm và giới hạn của transaction API |
-| Durability cho mỗi mutation | Mức xác nhận lưu trữ của mutation | **Không** biến một nhóm mutation thành transaction |
+| `save` on one document | A single mutation by key/entity | Does not apply to other documents |
+| `saveAll` on multiple entities | An API processing a collection of entities | **Not by default** |
+| `@Version`/CAS | Detects stale versions when writing **each document** | **No** |
+| SQL++ `UPDATE`/`DELETE` on multiple rows | A single statement querying/modifying a set of documents | Do not infer all-or-nothing for the whole workflow |
+| Couchbase transaction using the proper context | Coordinates supported mutations within the transaction scope | **Yes**, subject to the guarantees and limits of the transaction API |
+| Durability per mutation | Storage acknowledgment level of a mutation | **Does not** turn a group of mutations into a transaction |
 
-## 4. Atomicity, isolation, durability và consistency không giống nhau
+## 4. Atomicity, Isolation, Durability, and Consistency Are Not the Same
 
-Để xác định ràng buộc cần transaction, phải hiểu chính xác từng thuộc tính.
+To determine whether a constraint requires a transaction, you must understand each property accurately.
 
-### 4.1. Atomicity: hoặc toàn bộ, hoặc không commit
+### 4.1. Atomicity: All or No Commit
 
-Với một **transaction nhiều document** được thực hiện đúng API:
+With a **multi-document transaction** executed via the proper API:
 
-- Khi commit thành công, các mutation thuộc transaction được cam kết như một đơn vị.
-- Khi transaction bị hủy trước commit, thay đổi của transaction không được xem là hoàn tất.
-- Nếu client không nhận được xác nhận commit rõ ràng, **trạng thái kết quả có thể không chắc chắn từ góc nhìn client**; không tự kết luận đã rollback chỉ vì có timeout.
+- When the commit succeeds, the mutations belonging to the transaction are committed as a single unit.
+- When the transaction is aborted before commit, the transaction's changes are not considered complete.
+- If the client does not receive an explicit commit confirmation, **the resulting state may be uncertain from the client's perspective**; do not automatically conclude it rolled back just because a timeout occurred.
 
-Atomicity là thuộc tính cốt lõi của trường hợp chuyển điểm A → B.
+Atomicity is the core property of the A → B points transfer case.
 
-### 4.2. Isolation: tác vụ đồng thời nhìn thấy điều gì?
+### 4.2. Isolation: What Do Concurrent Operations See?
 
-Một transaction còn cần chính sách cô lập khi nhiều actor đọc/ghi cùng dữ liệu. Điều quan trọng không chỉ là callback có đọc A và B, mà còn là các ghi đồng thời có thể xung đột hay không.
+A transaction also requires an isolation policy when multiple actors read and write the same data. What matters is not only whether the callback reads A and B, but also whether concurrent writes can conflict.
 
-Không nên suy diễn rằng mọi Couchbase transaction cung cấp mọi bảo đảm của **serializable isolation** cho mọi kiểu truy vấn hoặc predicate. Hãy kiểm tra mức isolation và giới hạn của Couchbase Server/SDK đang dùng; với các bất biến theo số đếm hoặc điều kiện trên tập, đôi khi cần **một document giữ quota/guard** được ghi trong transaction để các request cạnh tranh cùng xung đột trên một điểm bảo vệ.
+Do not assume that every Couchbase transaction provides all guarantees of **serializable isolation** for every query type or predicate. Check the isolation level and limitations of the Couchbase Server/SDK version you are using; for invariants based on counts or set conditions, you sometimes need **a document holding a quota/guard** written inside the transaction so competing requests conflict on a single protection point.
 
-### 4.3. Durability: ghi được xác nhận bền vững tới mức nào?
+### 4.3. Durability: How Persistently Is a Write Acknowledged?
 
-Durability liên quan tới cách mutation được xác nhận trong cluster và khả năng duy trì khi lỗi nút. Nó **không** đồng nghĩa atomicity. Hai mutation KV mỗi mutation có durability cao vẫn có thể hoàn tất một phần nếu không dùng transaction.
+Durability relates to how a mutation is acknowledged in the cluster and its ability to survive node failures. It is **not** synonymous with atomicity. Two KV mutations, each with high durability, can still complete partially if no transaction is used.
 
-### 4.4. Consistency: cả bất biến và mức mới của kết quả đọc
+### 4.4. Consistency: Both Invariants and Read Freshness
 
-Trong thực tế, từ “consistency” được dùng theo hai nghĩa cần tách biệt:
+In practice, the word "consistency" is used in two senses that must be separated:
 
-- **Bất biến nghiệp vụ:** tổng điểm, số lượng hàng tồn, quan hệ giữa hai document phải đúng ở trạng thái commit.
-- **Query scan consistency:** truy vấn SQL++ có thấy các mutation KV mới nhất trong secondary index hay chưa.
+- **Business invariant:** total points, inventory count, and relationships between two documents must hold at commit state.
+- **Query scan consistency:** whether a SQL++ query sees the latest KV mutations in the secondary index yet.
 
-Mức `REQUEST_PLUS` giúp SQL++ chờ index theo ngữ nghĩa scan consistency; nó **không biến** chuỗi kiểm tra quota rồi ghi document thành một transaction. Ngược lại, có transaction đúng không có nghĩa mọi truy vấn độc lập ngoài transaction sẽ luôn có cùng chiến lược quan sát mới nhất nếu không đặt yêu cầu tương ứng.
+The `REQUEST_PLUS` level makes SQL++ wait for the index according to scan consistency semantics; it **does not turn** a sequence of checking quota and then writing a document into a transaction. Conversely, having a proper transaction does not mean every independent query outside the transaction will always have the same freshness observation strategy unless an appropriate requirement is set.
 
-## 5. Khi nào bắt buộc cân nhắc transaction nhiều document?
+## 5. When Must a Multi-Document Transaction Be Considered?
 
-Một dấu hiệu mạnh là **thao tác chỉ có ý nghĩa khi các thay đổi liên quan được commit cùng nhau**.
+A strong indicator is that **the operation only makes sense when related changes are committed together**.
 
-| Tình huống nghiệp vụ | Các document phải thay đổi | Bất biến cần bảo vệ | Transaction có phù hợp? |
+| Business Scenario | Documents That Must Change | Invariant to Protect | Is a Transaction Appropriate? |
 | --- | --- | --- | --- |
-| Chuyển điểm A → B | Tài khoản nguồn, tài khoản đích | Không mất/nhân đôi điểm; nguồn không âm | **Có**, nếu hai tài khoản là nguồn sự thật |
-| Giữ hàng cho đơn mới | Document tồn kho/quota và reservation/order | Không nhận reservation khi không còn tồn; không trừ tồn mà mất reservation | **Có**, khi đây là một đơn vị commit |
-| Chuyển document sang archive | Document hiện tại và bản lưu archive | Không mất bản ghi hoặc tạo trạng thái không hợp lệ lúc commit | **Có** nếu cần move nguyên tử |
-| Tạo thực thể và key tra cứu duy nhất | Document nghiệp vụ và guard/index document | Không có hai thực thể dùng cùng một mã/email nghiệp vụ | **Có hoặc thiết kế cùng một key**, tùy mô hình |
-| Xóa tài khoản cùng trạng thái khóa liên quan | Document tài khoản và document trạng thái kiểm soát | Không để dữ liệu tham chiếu ở trạng thái vi phạm quy tắc | **Có** nếu ràng buộc phải giữ tức thời |
-| Ghi order rồi cập nhật read model tìm kiếm | Order nguồn sự thật và projection để đọc | Projection có thể chậm vài giây | **Thường không bắt buộc**; outbox/eventual consistency có thể phù hợp |
-| Cập nhật trạng thái 1.000 document độc lập | 1.000 key riêng | Từng phần tử được xử lý độc lập | **Thường không**; batch và retry riêng tốt hơn |
-| Đọc hai document để dựng màn hình | Hai lần đọc | Không có thay đổi chung cần commit | **Không nhất thiết**; tùy yêu cầu snapshot |
+| Transfer points A → B | Source account, target account | No lost/duplicated points; source non-negative | **Yes**, if the two accounts are the source of truth |
+| Reserve stock for a new order | Inventory/quota document and reservation/order | Never accept a reservation when out of stock; never deduct stock without a reservation | **Yes**, when this is a single commit unit |
+| Move document to archive | Current document and archive copy | Never lose a record or create an invalid state on commit | **Yes**, if an atomic move is needed |
+| Create entity and unique lookup key | Business document and guard/index document | No two entities share the same business code/email | **Yes, or design with the same key**, depending on the model |
+| Delete account along with related lock status | Account document and control status document | Never leave referenced data in a rule-violating state | **Yes**, if the constraint must hold immediately |
+| Write order then update search read model | Source-of-truth order and read projection | Projection may lag by a few seconds | **Usually not required**; outbox/eventual consistency may fit |
+| Update status of 1,000 independent documents | 1,000 separate keys | Each item is processed independently | **Usually no**; batching and individual retries are better |
+| Read two documents to render a screen | Two reads | No shared change to commit | **Not necessarily**; depends on snapshot requirements |
 
-Từ “bắt buộc” ở đây là **bắt buộc về bảo vệ bất biến**, không có nghĩa mọi bất biến xuyên hai document đều chỉ có một lời giải là transaction. Có thể thay đổi mô hình lưu trữ để bất biến nằm trong **một document**, hoặc thiết kế workflow chấp nhận trạng thái trung gian có kiểm soát.
+The word "must" here means **mandatory for protecting the invariant**, not that every cross-document invariant has only a transaction as its solution. You can change the storage model so the invariant resides in **a single document**, or design a workflow that tolerates controlled intermediate states.
 
-## 6. Câu hỏi quyết định trước khi thêm transaction
+## 6. Decision Questions Before Adding a Transaction
 
-Dùng cây quyết định sau khi thiết kế một use case:
+Use the following decision tree when designing a use case:
 
 ```mermaid
 flowchart TD
-    A["Một yêu cầu nghiệp vụ"] --> B{"Có ghi nhiều document?"}
-    B -->|"Không"| C["Một document: KV + CAS/điều kiện ghi"]
-    B -->|"Có"| D{"Cho phép kết quả thành công một phần?"}
-    D -->|"Có"| E["Batch độc lập + idempotency/retry"]
-    D -->|"Không"| F{"Có thể gom bất biến vào một document?"}
-    F -->|"Có"| G["Mô hình một document + mutation nguyên tử"]
-    F -->|"Không"| H{"Mọi thao tác nằm trong phạm vi Couchbase transaction được hỗ trợ?"}
-    H -->|"Có"| I["Couchbase transaction + kiểm thử cạnh tranh"]
-    H -->|"Không"| J["Thiết kế lại ranh giới, outbox/saga hoặc bù trừ"]
+    A["A business request"] --> B{"Writes multiple documents?"}
+    B -->|"No"| C["Single document: KV + CAS/conditional write"]
+    B -->|"Yes"| D{"Allows partial success results?"}
+    D -->|"Yes"| E["Independent batch + idempotency/retry"]
+    D -->|"No"| F{"Can invariant be merged into one document?"}
+    F -->|"Yes"| G["Single-document model + atomic mutation"]
+    F -->|"No"| H{"Are all operations within supported Couchbase transaction scope?"}
+    H -->|"Yes"| I["Couchbase transaction + concurrency testing"]
+    H -->|"No"| J["Redesign boundaries, outbox/saga, or compensation"]
 ```
 
-Năm câu hỏi cần trả lời bằng văn bản:
+Five questions to answer in writing:
 
-1. **Bất biến là gì?** Ví dụ tổng điểm không đổi, tồn kho không âm, không hai tài khoản dùng cùng mã nghiệp vụ.
-2. **Những document nào thuộc read set và write set?** Cần đọc gì để quyết định và sẽ sửa những key nào?
-3. **Có khoảng thời gian nào được phép không nhất quán?** Nếu có, thời gian bao lâu và ai được nhìn thấy?
-4. **Một thất bại ở bước thứ hai có được phép để nguyên bước thứ nhất?** Nếu không, phải có cơ chế nguyên tử hoặc khôi phục đảm bảo quy tắc.
-5. **Các bước có nằm cùng một datastore/transaction context không?** Nếu có Kafka, email, PostgreSQL hoặc dịch vụ thanh toán, transaction Couchbase **không tự bao phủ** chúng.
+1. **What is the invariant?** For example, total points unchanged, non-negative inventory, no two accounts sharing the same business code.
+2. **Which documents belong to the read set and write set?** What must be read to decide, and which keys will be modified?
+3. **Is any window of inconsistency allowed?** If so, how long and who is allowed to observe it?
+4. **Can a failure in the second step leave the first step intact?** If not, there must be an atomic mechanism or recovery ensuring the rule.
+5. **Are the steps in the same datastore/transaction context?** If Kafka, email, PostgreSQL, or a payment service is involved, a Couchbase transaction **does not automatically cover** them.
 
-## 7. Khi không cần transaction: một document đã đủ
+## 7. When a Transaction Is Not Needed: One Document Is Enough
 
-Nếu các trường phải thay đổi cùng nhau nằm trong **một document**, Couchbase KV có thể thực hiện mutation của document đó như một đơn vị.
+If the fields that must change together reside in **one document**, Couchbase KV can execute that document's mutation as a single unit.
 
-Ví dụ, customer có cả `rewardPoints` và `rewardTier`:
+For example, a customer has both `rewardPoints` and `rewardTier`:
 
 ```json
 {
@@ -219,7 +219,7 @@ Ví dụ, customer có cả `rewardPoints` và `rewardTier`:
 }
 ```
 
-Một thao tác replace của document có thể cập nhật cả hai trường. Nếu có request cạnh tranh, Spring Data `@Version`/CAS hoặc KV CAS giúp phát hiện phiên bản cũ.
+A single document replace operation can update both fields. If there are competing requests, Spring Data `@Version`/CAS or KV CAS helps detect stale versions.
 
 ```java
 Customer customer = repository.findById(customerKey)
@@ -231,36 +231,36 @@ customer.setRewardTier("GOLD");
 repository.save(customer);
 ```
 
-Ví dụ giả định entity có các getter/setter tương ứng. Mục đích là cho thấy **hai trường trong cùng một document** không tự yêu cầu transaction nhiều document.
+The example assumes the entity has the corresponding getters/setters. The point is to show that **two fields in the same document** do not automatically require a multi-document transaction.
 
-### 7.1. Khi nào nên gom dữ liệu vào một document?
+### 7.1. When Should Data Be Combined into One Document?
 
-Ưu tiên xem xét khi:
+Prefer considering this when:
 
-- Hai trường luôn được đọc và ghi cùng nhau.
-- Kích thước document và tần suất cập nhật vẫn phù hợp.
-- Cần cập nhật nguyên tử nhiều thuộc tính trên **một key**.
-- Có thể dùng CAS hoặc một thao tác sub-document/atomic counter được API hỗ trợ.
+- The two fields are always read and written together.
+- Document size and update frequency remain suitable.
+- Atomic updates of multiple attributes on **a single key** are needed.
+- CAS or an API-supported sub-document/atomic counter operation can be used.
 
-Tuy nhiên, gom mọi dữ liệu vào một document khổng lồ có thể gây **hot key**, tăng contention, payload và khó mở rộng. Thiết kế document là đánh đổi giữa tính nguyên tử cục bộ và quy mô truy cập.
+However, packing all data into one giant document can cause a **hot key**, increase contention and payload size, and hinder scalability. Document design is a trade-off between local atomicity and access scale.
 
-### 7.2. CAS bảo vệ một document, không bảo vệ cả nhóm
+### 7.2. CAS Protects One Document, Not a Group
 
-`@Version` trong Spring Data Couchbase được sử dụng cho optimistic locking trên từng document khi API ghi hỗ trợ. Một phương thức:
+`@Version` in Spring Data Couchbase is used for optimistic locking on each document when the write API supports it. A method call like:
 
 ```java
 repository.saveAll(List.of(accountA, accountB));
 ```
 
-dù hai entity đều có `@Version` vẫn **không tự rollback mutation đã hoàn tất của accountA khi accountB bị CAS conflict**. CAS hữu ích cho update an toàn của từng key; transaction phối hợp các mutation thành một đơn vị commit.
+even when both entities have `@Version`, **does not automatically roll back an already completed mutation of accountA if accountB hits a CAS conflict**. CAS is useful for safe updates of individual keys; a transaction coordinates mutations into a single commit unit.
 
-## 8. Khi không cần transaction: xử lý độc lập hoặc eventual consistency
+## 8. When a Transaction Is Not Needed: Independent Processing or Eventual Consistency
 
-Không phải mọi danh sách nhiều document đều phải được commit cùng nhau.
+Not every list of multiple documents needs to be committed together.
 
-### 8.1. Các thay đổi độc lập
+### 8.1. Independent Changes
 
-Ví dụ tác vụ gắn nhãn lại 5.000 customer độc lập. Nếu 4.980 thành công, 20 thất bại và có thể chạy lại, một batch có **checkpoint, trạng thái từng phần tử và retry idempotent** thường tiết kiệm hơn giữ một transaction rất lớn.
+For example, a job reclassifying 5,000 independent customers. If 4,980 succeed, 20 fail, and they can be rerun, a batch with **checkpoints, per-item status, and idempotent retries** is usually more economical than holding a very large transaction.
 
 ```text
 Job ID: reclassify-2026-11
@@ -271,19 +271,19 @@ Job ID: reclassify-2026-11
   ...
 ```
 
-Một lỗi timeout có thể đồng nghĩa client **chưa biết kết quả**, không chứng minh mutation chưa commit. Cần đối chiếu key và trạng thái hiện tại trước khi retry các phép cộng/trừ không idempotent.
+A timeout error may mean the client **does not yet know the outcome**, not proof that the mutation did not commit. You must reconcile the key and current state before retrying non-idempotent additions/subtractions.
 
-### 8.2. Read model hoặc dashboard được phép trễ
+### 8.2. Read Models or Dashboards That Tolerate Lag
 
-Giả sử mỗi lần tạo đơn hàng, ứng dụng cập nhật document `dashboard::daily-sales`. Nếu dashboard được phép trễ vài giây và order trong hệ thống là nguồn sự thật, có thể sử dụng event/outbox và cập nhật read model bất đồng bộ.
+Suppose every time an order is created, the application updates the document `dashboard::daily-sales`. If the dashboard is allowed to lag by a few seconds and the order in the system is the source of truth, you can use events/outbox and update the read model asynchronously.
 
-**Không cần transaction nhiều document chỉ để bảng dashboard luôn có số đếm mới nhất**, nếu yêu cầu sản phẩm cho phép eventual consistency và có cơ chế tái đồng bộ.
+**You do not need a multi-document transaction just so a dashboard table always has the latest count**, if product requirements allow eventual consistency and there is a resynchronization mechanism.
 
-Nhưng nếu dashboard count được dùng **để thực thi hạn mức thanh toán hoặc quota bắt buộc**, nó không còn là read model đơn thuần; phải thiết kế ranh giới ghi/đọc phù hợp với bất biến.
+However, if the dashboard count is used **to enforce payment limits or mandatory quotas**, it is no longer a mere read model; read/write boundaries must be designed to match the invariant.
 
-## 9. Mô hình tài khoản điểm với Spring Data Couchbase
+## 9. Loyalty Account Model with Spring Data Couchbase
 
-Giả sử hai tài khoản ở cùng collection `appdata.loyalty.accounts`. Document mẫu:
+Suppose two accounts are in the same collection `appdata.loyalty.accounts`. Sample document:
 
 ```json
 {
@@ -294,7 +294,7 @@ Giả sử hai tài khoản ở cùng collection `appdata.loyalty.accounts`. Doc
 }
 ```
 
-Entity dùng trong các thao tác repository thông thường:
+Entity used in standard repository operations:
 
 ```java
 package com.example.loyalty;
@@ -380,15 +380,15 @@ public interface AccountRepository
 }
 ```
 
-Các phương thức `findById` và `save` hữu ích cho các thao tác độc lập. Tuy nhiên, **không** dùng hai lần `repository.save` thông thường cho việc chuyển điểm yêu cầu all-or-nothing nếu các lần gọi không được đặt trong một transaction được hỗ trợ.
+`findById` and `save` are useful for independent operations. However, **do not** use two regular `repository.save` calls for a points transfer requiring all-or-nothing unless those calls are placed inside a supported transaction.
 
-Các annotation entity chọn scope/collection, **không tự tạo** keyspace. Ứng dụng cần kết nối bucket, scope, collection đúng và tài khoản có quyền đọc/ghi cần thiết.
+Entity annotations select the scope/collection; they **do not automatically create** the keyspace. The application must connect to the right bucket, scope, and collection, and the account must have the necessary read/write permissions.
 
-## 10. Ví dụ giao dịch nhiều document qua Couchbase Java SDK
+## 10. Multi-Document Transaction Example via the Couchbase Java SDK
 
-Couchbase Java SDK cung cấp **Transactions API** để thực thi các mutation được hỗ trợ bên trong một transaction context. Ví dụ chuyển điểm dưới đây cho thấy cách biểu đạt bất biến và dùng cùng transaction cho hai document.
+The Couchbase Java SDK provides the **Transactions API** to execute supported mutations inside a transaction context. The transfer example below demonstrates how to express the invariant and use the same transaction for both documents.
 
-### 10.1. Mã minh họa
+### 10.1. Illustrative Code
 
 ```java
 package com.example.loyalty;
@@ -417,15 +417,15 @@ public class LoyaltyTransfer {
 
         if (amount <= 0) {
             throw new IllegalArgumentException(
-                    "Số điểm phải lớn hơn 0");
+                    "Points must be greater than 0");
         }
         if (Objects.equals(fromKey, toKey)) {
             throw new IllegalArgumentException(
-                    "Không được chuyển cho cùng một tài khoản");
+                    "Cannot transfer to the same account");
         }
 
-        // authorizedTenantId phải xuất phát từ ngữ cảnh đã
-        // xác thực và phân quyền; không tin tenant do client tự khai.
+        // authorizedTenantId must come from an authenticated and
+        // authorized context; do not trust client-declared tenants.
         cluster.transactions().run(ctx -> {
             TransactionGetResult from = ctx.get(accounts, fromKey);
             TransactionGetResult to = ctx.get(accounts, toKey);
@@ -438,27 +438,27 @@ public class LoyaltyTransfer {
                     || !authorizedTenantId.equals(
                     toJson.getString("tenantId"))) {
                 throw new IllegalStateException(
-                        "Tài khoản không thuộc tenant được phép");
+                        "Account does not belong to an authorized tenant");
             }
 
             if (!"OPEN".equals(fromJson.getString("status"))
                     || !"OPEN".equals(toJson.getString("status"))) {
                 throw new IllegalStateException(
-                        "Tài khoản chưa sẵn sàng giao dịch");
+                        "Account is not ready for transactions");
             }
 
             Long sourcePoints = fromJson.getLong("rewardPoints");
             Long targetPoints = toJson.getLong("rewardPoints");
             if (sourcePoints == null || targetPoints == null) {
                 throw new IllegalStateException(
-                        "Document thiếu rewardPoints");
+                        "Document is missing rewardPoints");
             }
             if (sourcePoints < amount) {
                 throw new IllegalStateException(
-                        "Số điểm không đủ");
+                        "Insufficient points");
             }
 
-            // Ngăn tràn số ở phép cộng điểm.
+            // Prevent integer overflow when adding points.
             long newTarget = Math.addExact(targetPoints, amount);
             long newSource = sourcePoints - amount;
 
@@ -473,100 +473,100 @@ public class LoyaltyTransfer {
 }
 ```
 
-Ví dụ giả định `accounts` là đối tượng `Collection` SDK trỏ đúng `appdata.loyalty.accounts` và `cluster` đã được ứng dụng quản lý vòng đời. Hai key phải được xác minh đúng định dạng và đúng quyền người dùng trước khi thao tác.
+The example assumes `accounts` is an SDK `Collection` object pointing to `appdata.loyalty.accounts` and `cluster` has its lifecycle managed by the application. Both keys must be verified for proper format and user authorization before operating on them.
 
-**Điểm quyết định:** cả `ctx.get` và `ctx.replace` đều đi qua **cùng transaction context**. Nếu kiểm tra số điểm thất bại, callback ném exception trước commit; nếu transaction commit thành công, hai mutation thuộc cùng đơn vị giao dịch.
+**Key takeaway:** both `ctx.get` and `ctx.replace` go through the **same transaction context**. If the points check fails, the callback throws an exception before commit; if the transaction commits successfully, both mutations belong to the same transaction unit.
 
-Các tên lớp/phương thức và option transaction có thể thay đổi giữa các phiên bản SDK. Khi áp dụng production, đối chiếu dependency và tài liệu API của phiên bản thực tế, nhất là transaction configuration, timeout và xử lý lỗi commit không rõ kết quả.
+Class/method names and transaction options can vary between SDK versions. In production, cross-check the dependency and API documentation for your actual version, especially transaction configuration, timeouts, and handling of ambiguous commit errors.
 
-### 10.2. Vì sao ví dụ dùng SDK thay vì ép repository?
+### 10.2. Why Does the Example Use the SDK Instead of Forcing Repository Usage?
 
-`CouchbaseRepository` và `CouchbaseTemplate` có lợi ích lớn trong entity mapping và CRUD thông thường. Nhưng không nên giả định rằng **gọi hai repository methods bên trong một Java lambda bất kỳ** sẽ tự tham gia Couchbase transaction.
+`CouchbaseRepository` and `CouchbaseTemplate` are highly beneficial for entity mapping and regular CRUD. However, you should not assume that **calling two repository methods inside an arbitrary Java lambda** will automatically join a Couchbase transaction.
 
-Ví dụ SDK dùng rõ `ctx.get` và `ctx.replace` để biểu đạt một transaction. Khi dùng Spring Data Couchbase transaction integration, phải xác minh:
+The SDK example explicitly uses `ctx.get` and `ctx.replace` to express a transaction. When using Spring Data Couchbase transaction integration, you must verify:
 
-- Có transaction manager và integration đúng phiên bản không?
-- `@Transactional` đang chọn **đúng transaction manager** không?
-- Những Repository/Template operations có thật sự tham gia cùng transaction context không?
-- Có truy vấn SQL++ hoặc SDK call nào nằm ngoài context không?
-- Các yêu cầu về timeout, phiên bản Couchbase và keyspace có được hỗ trợ không?
+- Is there a transaction manager and integration matching the exact version?
+- Is `@Transactional` selecting the **right transaction manager**?
+- Do those Repository/Template operations actually participate in the same transaction context?
+- Are there any SQL++ queries or SDK calls outside the context?
+- Are the requirements for timeouts, Couchbase version, and keyspace supported?
 
-**Chỉ thêm `@Transactional` là chưa đủ để tuyên bố có giao dịch Couchbase**, và càng không tạo giao dịch chung Couchbase + JPA/PostgreSQL.
+**Simply adding `@Transactional` is not enough to claim you have a Couchbase transaction**, and it certainly does not create a joint transaction across Couchbase + JPA/PostgreSQL.
 
-### 10.3. SDK JSON và Spring Data entity mapping là hai tầng khác nhau
+### 10.3. SDK JSON and Spring Data Entity Mapping Are Two Different Layers
 
-Ví dụ dùng `JsonObject` SDK trực tiếp; nó không tự đọc các annotation `@Document`/`@Field` hoặc converter của Spring Data. Vì vậy phải kiểm tra tên trường JSON, kiểu dữ liệu và version của document thực tế.
+The example uses SDK `JsonObject` directly; it does not automatically read Spring Data's `@Document`/`@Field` annotations or converters. Therefore, you must verify the JSON field names, data types, and version of the actual document.
 
-Nếu ứng dụng chủ yếu dùng entity mapping Spring Data nhưng có một thao tác transaction đặc biệt, hãy đặt logic SDK transaction trong **một persistence adapter/service riêng**, không rải `JsonObject` và chi tiết transaction vào mọi service nghiệp vụ.
+If the application primarily uses Spring Data entity mapping but has a special transactional operation, isolate the SDK transaction logic in **a dedicated persistence adapter/service**, rather than scattering `JsonObject` and transaction details across every business service.
 
-## 11. Transaction callback, conflict và retry
+## 11. Transaction Callbacks, Conflicts, and Retries
 
-Transaction không xóa bỏ cạnh tranh; nó cung cấp cơ chế phối hợp và phản ứng khi dữ liệu bị thay đổi đồng thời.
+Transactions do not eliminate contention; they provide a mechanism to coordinate and react when data is modified concurrently.
 
-Hai request cùng chuyển điểm từ A101:
+Two requests transferring points from A101 concurrently:
 
 ```text
 T0: A101 = 100
 
-Request X: đọc A101 = 100, muốn chuyển 70
-Request Y: đọc A101 = 100, muốn chuyển 60
+Request X: reads A101 = 100, wants to transfer 70
+Request Y: reads A101 = 100, wants to transfer 60
 
-Nếu cả hai đều áp dụng độc lập, A101 có thể âm
-hoặc dữ liệu nguồn/đích bị cập nhật mất cân đối.
+If both apply independently, A101 can become negative
+or source/target data can be updated inconsistently.
 ```
 
-Khi cùng cập nhật A101 qua transaction, các request có thể gặp conflict và một transaction phải retry/abort theo cơ chế được API hỗ trợ. Khi transaction được thử lại, điều kiện số điểm phải được **đánh giá lại trên trạng thái hợp lệ ở lần thử mới**.
+When concurrently updating A101 through a transaction, requests may encounter conflicts, and a transaction must retry or abort according to the mechanism supported by the API. When the transaction is retried, the points condition must be **re-evaluated against the valid state on the new attempt**.
 
-### 11.1. Không đặt side effect bên ngoài trong callback có thể chạy lại
+### 11.1. Do Not Place External Side Effects Inside a Retryable Callback
 
-Không nên:
+Do not write:
 
 ```java
 cluster.transactions().run(ctx -> {
-    // Những thao tác Couchbase transaction...
-    emailService.sendTransferNotice(); // Không an toàn!
+    // Couchbase transaction operations...
+    emailService.sendTransferNotice(); // Unsafe!
 });
 ```
 
-Callback có thể được SDK chạy lại khi gặp xung đột hoặc lỗi có thể retry theo chính sách. Email có thể gửi nhiều lần dù transaction chỉ commit một lần, hoặc gửi dù transaction cuối cùng thất bại.
+The callback may be re-executed by the SDK upon conflicts or retryable errors according to policy. An email might be sent multiple times even though the transaction only commits once, or sent even if the transaction ultimately fails.
 
-Tương tự, tránh trong callback:
+Similarly, avoid inside the callback:
 
-- Gọi cổng thanh toán.
-- Gửi message tới broker không có cơ chế deduplication.
-- Ghi side effect ra một database không tham gia transaction.
-- Tăng một counter bên ngoài transaction.
-- Phụ thuộc vào một lần gọi callback duy nhất để sinh ID/timestamp nghiệp vụ không có chính sách ổn định.
+- Calling a payment gateway.
+- Sending messages to a broker without a deduplication mechanism.
+- Writing side effects to a database that does not participate in the transaction.
+- Incrementing a counter outside the transaction.
+- Relying on a single callback invocation to generate a business ID/timestamp without a deterministic policy.
 
-Cần dùng **outbox/event** được tạo có kiểm soát trong transaction (nếu nằm trong Couchbase và được hỗ trợ), hoặc thiết kế gửi sự kiện sau commit cùng idempotency, reconciliation thích hợp.
+Use an **outbox/event** created in a controlled manner inside the transaction (if stored in Couchbase and supported), or design post-commit event publishing with proper idempotency and reconciliation.
 
-### 11.2. Trạng thái commit không rõ kết quả
+### 11.2. Ambiguous Commit States
 
-Đặc biệt với lỗi mạng hoặc timeout ở giai đoạn commit, client có thể không phân biệt được:
+Especially with network errors or timeouts during the commit phase, the client may not be able to distinguish between:
 
-- Transaction chưa commit.
-- Transaction đã commit nhưng phản hồi xác nhận bị mất.
-- Transaction đang ở trạng thái cần giải quyết/đối soát.
+- The transaction has not committed.
+- The transaction committed, but the acknowledgment response was lost.
+- The transaction is in a state that needs resolution/reconciliation.
 
-Vì thế, **không coi mọi exception là đã rollback** và không retry mù quáng một lệnh chuyển điểm.
+Therefore, **do not treat every exception as rolled back** and do not blindly retry a points transfer command.
 
-Một phương án production là cấp `transferId` duy nhất theo yêu cầu nghiệp vụ, lưu dấu vết giao dịch/idempotency key được bảo vệ trong ranh giới nhất quán, rồi **đối chiếu theo transferId** nếu kết quả chưa rõ. Chỉ sau khi xác định lần chuyển trước không được áp dụng, hoặc đã áp dụng an toàn theo thiết kế idempotent, mới quyết định retry.
+A production approach is to assign a unique `transferId` per business request, store a transaction trace/idempotency key protected within the consistency boundary, and then **reconcile by `transferId`** if the outcome is unclear. Only after determining that the previous transfer was not applied, or has already been safely applied per idempotent design, should you decide to retry.
 
-### 11.3. Transaction retry khác application retry
+### 11.3. Transaction Retry Differs from Application Retry
 
-- **SDK transaction retry:** cơ chế thử lại nội bộ theo chính sách transaction và lỗi phù hợp.
-- **Application retry:** service nhận lỗi, quyết định chạy lại use case.
-- **User retry:** người dùng nhấn “Chuyển” lần nữa hoặc HTTP client gửi lại sau timeout.
+- **SDK transaction retry:** internal retry mechanism following the transaction policy and eligible errors.
+- **Application retry:** the service receives an error and decides to re-run the use case.
+- **User retry:** the user clicks "Transfer" again or the HTTP client resends after a timeout.
 
-Ba mức retry có thể cùng tồn tại. Nếu use case là **chuyển điểm**, cả ba mức phải thống nhất qua một **mã yêu cầu duy nhất** và quy tắc chống xử lý trùng.
+All three levels of retry can coexist. If the use case is a **points transfer**, all three levels must align around a **unique request identifier** and duplicate-processing prevention rules.
 
-## 12. Bất biến trên tập: quota, điều kiện đếm và write skew
+## 12. Set Invariants: Quotas, Count Conditions, and Write Skew
 
-Không phải ràng buộc nào cũng gắn với hai key cố định. Ví dụ tenant chỉ được có tối đa 100 reservation đang ACTIVE:
+Not every constraint is tied to two fixed keys. For example, a tenant may have at most 100 ACTIVE reservations:
 
 \[N_{\text{ACTIVE}}(\text{tenant-a}) \le 100\]
 
-Mẫu dễ sai:
+An error-prone pattern:
 
 ```java
 long count = reservationRepository
@@ -577,41 +577,41 @@ if (count < 100) {
 }
 ```
 
-Hai request có thể cùng thấy `count = 99` rồi cùng thêm một document, khiến số lượng thành 101. Ngay cả khi dùng mức query scan consistency mạnh hơn, nó **không tự khóa khoảng trống giữa count và insert**.
+Two requests can both see `count = 99` and each insert a document, bringing the count to 101. Even using a stronger query scan consistency level **does not lock the gap between count and insert**.
 
-### 12.1. Có transaction là đủ trong mọi trường hợp predicate không?
+### 12.1. Is a Transaction Sufficient for Every Predicate Case?
 
-Không nên mặc định. Cần đánh giá mức isolation và cách phát hiện conflict đối với **predicate trên một tập document**. Nếu mỗi request chỉ thêm một reservation mới với key khác nhau, hai transaction có thể không ghi cùng một document. Tùy bảo đảm isolation thực tế, chỉ kiểm tra count rồi thêm bản ghi mới có thể chưa tạo được một **điểm cạnh tranh chung** để bảo vệ quota.
+Do not assume so by default. You must evaluate the isolation level and conflict detection mechanism for **predicates over a set of documents**. If each request only inserts a new reservation with a different key, two transactions might not write to the same document. Depending on the actual isolation guarantees, simply checking the count and adding a new record may fail to create a **shared point of contention** to protect the quota.
 
-Một thiết kế mạnh hơn:
+A stronger design:
 
-1. Tạo document `quota::tenant-a` chứa số slot đã dùng và hạn mức.
-2. Mỗi lần tạo reservation phải **đọc và cập nhật quota document** cùng lúc với việc tạo reservation trong **một transaction**.
-3. Các request cùng tenant sẽ tranh chấp cùng quota key, giúp phát hiện và xử lý cập nhật đồng thời.
-4. Bảo đảm mọi đường tạo, hủy, hết hạn reservation đều cập nhật quota theo quy tắc nhất quán.
+1. Create a `quota::tenant-a` document holding the used slots and the limit.
+2. Each reservation creation must **read and update the quota document** simultaneously with creating the reservation in **a single transaction**.
+3. Requests for the same tenant contend on the same quota key, enabling concurrent updates to be detected and handled.
+4. Ensure every path that creates, cancels, or expires a reservation updates the quota under consistent rules.
 
-Nếu chỉ dùng CAS để tăng quota nhưng tạo reservation ở một mutation độc lập, có thể còn trạng thái “đã chiếm slot nhưng không có reservation” khi bước sau thất bại. Khi bất biến bắt buộc, cả hai phải nằm trong cùng transaction hoặc có một thiết kế khác đủ mạnh và có cơ chế phục hồi.
+If you only use CAS to increment the quota while creating the reservation in an independent mutation, you can end up in a "slot claimed but no reservation exists" state when the second step fails. When the invariant is mandatory, both must be in the same transaction or have another sufficiently strong design with a recovery mechanism.
 
-### 12.2. Unique field không đồng nghĩa unique key
+### 12.2. A Unique Field Is Not a Unique Key
 
-Couchbase bảo đảm tính duy nhất của **document key trong collection**, nhưng không tự tạo unique constraint cho mọi trường JSON như `email`.
+Couchbase guarantees the uniqueness of the **document key within a collection**, but it does not automatically create unique constraints on arbitrary JSON fields like `email`.
 
-Nếu hai request cùng kiểm tra “email chưa tồn tại” bằng SQL++, rồi tạo hai customer có **hai key khác nhau**, phép kiểm tra ban đầu không bảo vệ uniqueness.
+If two requests simultaneously check "email does not exist" via SQL++, and then create two customers with **two different keys**, the initial check does not protect uniqueness.
 
-Một giải pháp là dùng document guard:
+One solution is to use a guard document:
 
 ```text
 customer::tenant-a::C102
 unique-email::tenant-a::hash(normalized-email)
 ```
 
-Trong transaction, insert-only guard và customer document như một đơn vị, hoặc thiết kế document key chính dựa trên định danh nghiệp vụ phù hợp. Khi xóa/đổi email, phải duy trì guard với cùng quy tắc nhất quán. Hash và chuẩn hóa email cần chính sách riêng; ví dụ chỉ minh họa ý tưởng, không phải cơ chế bảo mật tự động.
+Inside a transaction, insert-only the guard and the customer document as a single unit, or design the primary document key based on an appropriate business identifier. When deleting or changing an email, the guard must be maintained under the same consistency rules. Email hashing and normalization require their own policies; this example only illustrates the concept, not an automatic security mechanism.
 
-## 13. SQL++ trong transaction và ngoài transaction khác nhau
+## 13. SQL++ Inside vs. Outside a Transaction
 
-Spring Data Couchbase hỗ trợ truy vấn theo trường JSON bằng derived query, `@Query` hoặc Template. Những truy vấn này thường đi qua **SQL++ Query Service** và cần index.
+Spring Data Couchbase supports querying by JSON fields via derived queries, `@Query`, or Template. These queries typically go through the **SQL++ Query Service** and require indexes.
 
-Ví dụ đọc reservation ACTIVE:
+Example reading ACTIVE reservations:
 
 ```sql
 SELECT META(r).id AS documentKey,
@@ -622,7 +622,7 @@ WHERE r.tenantId = $tenantId
   AND r.status = "ACTIVE";
 ```
 
-Một index minh họa:
+An illustrative index:
 
 ```sql
 CREATE INDEX ix_reservations_tenant_status
@@ -632,56 +632,56 @@ ON `appdata`.`loyalty`.`reservations`(
 );
 ```
 
-**Phân biệt rõ:**
+**Distinguish clearly:**
 
-- Query được gọi trực tiếp qua `cluster.query(...)` là một yêu cầu Query Service thông thường.
-- Query được gọi qua API transaction như `ctx.query(...)` (khi được phiên bản SDK hỗ trợ) tham gia **transaction context** theo các tùy chọn và giới hạn của API đó.
-- Một derived query repository thông thường **không tự động tham gia SDK transaction chỉ vì nó được gọi trong một callback Java**.
-- Index scan consistency (`NOT_BOUNDED`, `REQUEST_PLUS` hoặc theo mutation state) không thay thế cơ chế transaction.
+- A query called directly via `cluster.query(...)` is a regular Query Service request.
+- A query called via a transaction API such as `ctx.query(...)` (when supported by the SDK version) participates in the **transaction context** subject to that API's options and limits.
+- A regular repository derived query **does not automatically join an SDK transaction simply because it is called inside a Java callback**.
+- Index scan consistency (`NOT_BOUNDED`, `REQUEST_PLUS`, or by mutation state) does not replace a transaction mechanism.
 
-Nếu use case cần đọc theo điều kiện rồi ghi nhiều document, xác minh cách SQL++ tham gia transaction, quyền, index, timeout và mức isolation trước khi phụ thuộc vào kết quả. Khi invariant gắn với số lượng/tập hợp, nên cân nhắc **document guard** thay vì kỳ vọng một câu COUNT đơn lẻ tự bảo vệ toàn bộ predicate.
+If a use case needs to read conditionally and then write multiple documents, verify how SQL++ participates in transactions, permissions, indexes, timeouts, and isolation levels before relying on the results. When an invariant is tied to counts/sets, consider a **guard document** rather than expecting a single `COUNT` query to protect the entire predicate.
 
-## 14. TTL, CAS, xóa và phạm vi keyspace
+## 14. TTL, CAS, Deletion, and Keyspace Scope
 
-### 14.1. TTL có thể thay đổi tập document độc lập
+### 14.1. TTL Can Alter a Document Set Independently
 
-Một document có expiration có thể hết hạn khi job đang chạy. Nếu mô hình tính quota dựa trên số reservation đang còn sống, TTL có thể làm số lượng giảm **mà không có request hủy rõ ràng**.
+A document with expiration may expire while a job is running. If a quota calculation model relies on the number of living reservations, TTL can cause the count to drop **without an explicit cancellation request**.
 
-Khi duy trì quota/counter document, phải thiết kế cách xử lý expiration và reconciliation. Không mặc định rằng Couchbase tự cập nhật một counter document khác khi reservation hết hạn. Trường hợp TTL là công cụ dọn dẹp dữ liệu tạm, nhưng bất biến cần exact count, hãy cân nhắc lưu thêm trạng thái/hạn chót và quy trình hết hạn nhất quán.
+When maintaining a quota/counter document, you must design how to handle expiration and reconciliation. Do not assume Couchbase automatically updates another counter document when a reservation expires. When TTL is used to clean up temporary data but the invariant requires an exact count, consider storing an explicit status/deadline and a consistent expiration workflow.
 
-### 14.2. CAS và transaction cùng tồn tại nhưng có vai trò khác
+### 14.2. CAS and Transactions Coexist with Different Roles
 
-- CAS bảo vệ điều kiện ghi của **một document** theo version.
-- Transaction điều phối các mutation được hỗ trợ **trên nhiều document**.
-- Trong transaction, SDK có cơ chế phát hiện xung đột và retry riêng; không tự mang CAS đọc bên ngoài vào một callback và kỳ vọng nó tạo transaction.
-- Nếu một document đã được cập nhật bởi tác vụ khác, transaction có thể cần retry/abort và nghiệp vụ phải đánh giá lại.
+- CAS protects the write condition of **a single document** by version.
+- Transactions coordinate supported mutations **across multiple documents**.
+- Inside a transaction, the SDK has its own conflict detection and retry mechanisms; do not bring an externally read CAS into a callback expecting it to create a transaction.
+- If a document has been updated by another operation, the transaction may need to retry/abort and the business logic must re-evaluate.
 
-### 14.3. Xóa theo key và xóa theo điều kiện
+### 14.3. Deleting by Key vs. Conditional Deletion
 
-`deleteById` tác động theo một document key; `deleteAllById` xử lý danh sách key và không tự all-or-nothing. SQL++ `DELETE ... WHERE` có thể ảnh hưởng nhiều document dựa trên index/điều kiện, nhưng không vì thế tự tạo transaction cho **cả use case**.
+`deleteById` acts on a single document key; `deleteAllById` processes a list of keys and is not automatically all-or-nothing. SQL++ `DELETE ... WHERE` can affect multiple documents based on indexes/conditions, but that does not automatically make **the entire use case** transactional.
 
-Nếu nghiệp vụ cần “archive document rồi xóa bản gốc” như một hành động không được hoàn tất một phần, hãy chọn transaction qua API hỗ trợ cả collection nguồn và đích, hoặc một quy trình bù trừ/idempotent với bất biến được định nghĩa rõ.
+If the business operation requires "archive a document then delete the original" as an action that must not complete partially, choose a transaction via an API supporting both source and target collections, or a compensating/idempotent workflow with a clearly defined invariant.
 
-### 14.4. Bucket/scope/collection là một phần của phạm vi nghiệp vụ
+### 14.4. Bucket/Scope/Collection Are Part of the Business Scope
 
-Document key chỉ duy nhất trong **collection**. Hai key cùng chuỗi trong `appdata.loyalty.accounts` và `appdata.loyalty.archive` là hai document khác nhau.
+A document key is only unique within a **collection**. Two identical key strings in `appdata.loyalty.accounts` and `appdata.loyalty.archive` are two different documents.
 
-Khi dùng transaction trên nhiều collection, kiểm tra khả năng hỗ trợ của server/SDK, cấu hình metadata transaction, quyền đọc–ghi và keyspace của từng thao tác. Không suy ra chỉ cần tên key giống nhau là transaction đang dùng đúng document.
+When using transactions across multiple collections, verify server/SDK support, transaction metadata configuration, read-write permissions, and the keyspace of each operation. Do not infer that just because key names match, the transaction is operating on the intended document.
 
-## 15. So sánh ba hướng thiết kế cùng một ràng buộc
+## 15. Comparing Three Design Approaches for the Same Constraint
 
-Giả sử cần cập nhật số chỗ trống và ghi reservation mới.
+Suppose we need to update available inventory and write a new reservation.
 
-### Hướng A: hai mutation không có transaction
+### Approach A: Two Mutations Without a Transaction
 
 ```text
-1. Trừ inventory.available
-2. Tạo reservation
+1. Deduct inventory.available
+2. Create reservation
 ```
 
-Ưu điểm: đơn giản, ít overhead. Rủi ro: bước 1 commit, bước 2 lỗi → giữ chỗ bị mất mà reservation không tồn tại. **Không đạt bất biến mạnh** nếu không có cơ chế phục hồi nghiêm ngặt.
+Pros: simple, low overhead. Risk: step 1 commits, step 2 fails → stock is lost while no reservation exists. **Does not satisfy a strong invariant** without a strict recovery mechanism.
 
-### Hướng B: gộp vào một document
+### Approach B: Combine into a Single Document
 
 ```json
 {
@@ -693,47 +693,47 @@ Giả sử cần cập nhật số chỗ trống và ghi reservation mới.
 }
 ```
 
-Một mutation trên document duy nhất có thể cập nhật `available` và thêm reservation đồng thời. Ưu điểm: một key, atomicity đơn giản. Rủi ro: document tăng kích thước và trở thành hot key; đọc/ghi đặt chỗ có thể tranh chấp cao.
+A single mutation on one document can update `available` and add the reservation simultaneously. Pros: one key, simple atomicity. Risk: the document grows in size and becomes a hot key; reservation reads/writes can suffer high contention.
 
-### Hướng C: transaction nhiều document
+### Approach C: Multi-Document Transaction
 
 ```text
 Transaction:
-  đọc inventory::P100
-  kiểm tra available > 0
-  cập nhật available - 1
+  read inventory::P100
+  check available > 0
+  update available - 1
   insert reservation::R501
 Commit
 ```
 
-Ưu điểm: giữ model tách document và bảo vệ bất biến cùng commit. Đánh đổi: cần transaction API, conflict handling, timeout, retry và kiểm thử tải.
+Pros: keeps documents separated and protects the invariant on commit. Trade-offs: requires the transaction API, conflict handling, timeouts, retries, and load testing.
 
-**Chọn hướng dựa trên invariant, mô hình truy cập, contention và quy mô dữ liệu**, không chỉ vì “đang sử dụng Spring Data” hay muốn code ngắn.
+**Choose an approach based on the invariant, access pattern, contention, and data scale**, not simply because you are "using Spring Data" or want shorter code.
 
-## 16. Các giới hạn quan trọng khi dùng transaction
+## 16. Important Limitations When Using Transactions
 
-Transaction nhiều document không phải một công tắc để loại bỏ mọi rủi ro.
+Multi-document transactions are not a magic switch that eliminates all risks.
 
-| Giới hạn | Điều cần hiểu |
+| Limitation | What to Understand |
 | --- | --- |
-| **Chi phí phối hợp** | Có thêm hoạt động đọc/ghi metadata và commit; không nên bọc mọi CRUD độc lập vào transaction |
-| **Xung đột** | Nhiều transaction chạm cùng document có thể retry, abort hoặc tăng độ trễ |
-| **Timeout** | Transaction quá dài dễ gặp lỗi và kết quả chưa rõ ở giai đoạn commit |
-| **Query/index** | Query theo thuộc tính vẫn cần index; transaction không tự tạo index |
-| **Tập đọc/ghi lớn** | Transaction trên quá nhiều document làm tăng tài nguyên và conflict |
-| **Side effects** | Email, message broker và hệ thống ngoài không tự tham gia giao dịch Couchbase |
-| **Cross-datastore** | Couchbase transaction không tự tạo ACID chung với PostgreSQL/JPA |
-| **Kết quả không rõ** | Commit ambiguous yêu cầu đối soát/idempotency thay vì retry mù quáng |
-| **DDL và vận hành** | Tạo bucket, scope, collection, index không phải một phần của transaction nghiệp vụ thông thường |
-| **Version/khả năng hỗ trợ** | Cú pháp, tùy chọn và phạm vi API cần xác minh theo Couchbase Server/Java SDK/Spring Data version |
+| **Coordination cost** | Adds metadata reads/writes and commit overhead; do not wrap every independent CRUD operation in a transaction |
+| **Conflicts** | Multiple transactions touching the same document may retry, abort, or increase latency |
+| **Timeouts** | Long-running transactions are prone to errors and ambiguous outcomes at the commit phase |
+| **Queries/indexes** | Attribute-based queries still require indexes; transactions do not create indexes automatically |
+| **Large read/write sets** | Transactions spanning too many documents increase resource usage and conflict rates |
+| **Side effects** | Email, message brokers, and external systems do not automatically join Couchbase transactions |
+| **Cross-datastore** | Couchbase transactions do not automatically create joint ACID semantics with PostgreSQL/JPA |
+| **Ambiguous outcomes** | Ambiguous commits require reconciliation/idempotency rather than blind retries |
+| **DDL and operations** | Creating buckets, scopes, collections, or indexes is not part of regular business transactions |
+| **Version/capabilities** | Syntax, options, and API scope must be verified against your Couchbase Server/Java SDK/Spring Data versions |
 
-Nên thiết kế transaction **ngắn**, chỉ chứa các bước đọc/ghi cần bảo vệ invariant, hạn chế fan-out và tránh gọi dịch vụ chậm trong callback.
+Design transactions to be **short**, containing only the read/write steps needed to protect the invariant, limiting fan-out, and avoiding slow service calls inside callbacks.
 
-## 17. Reactive transactions: cách phối hợp khác, invariant vẫn vậy
+## 17. Reactive Transactions: Different Coordination, Same Invariant
 
-Spring Data Couchbase có `ReactiveCouchbaseRepository` với các phương thức trả `Mono`/`Flux`. Couchbase Java SDK cũng cung cấp API transactions dạng reactive ở các phiên bản hỗ trợ.
+Spring Data Couchbase provides `ReactiveCouchbaseRepository` with methods returning `Mono`/`Flux`. The Couchbase Java SDK also provides a reactive transactions API in supported versions.
 
-Một lời gọi:
+Calls like:
 
 ```java
 Mono<Account> source =
@@ -743,7 +743,7 @@ Mono<Account> target =
         reactiveRepository.findById(targetKey);
 ```
 
-hoặc:
+or:
 
 ```java
 Mono<Void> workflow = Mono.when(
@@ -751,43 +751,43 @@ Mono<Void> workflow = Mono.when(
         updateTarget());
 ```
 
-**không tạo transaction nhiều document**. `Mono.when` chỉ phối hợp việc hoàn tất các publisher; nếu một publisher thất bại, mutation của publisher kia có thể đã thành công.
+**do not create a multi-document transaction**. `Mono.when` only coordinates publisher completion; if one publisher fails, the other publisher's mutation may have already succeeded.
 
-Nếu cần atomicity, sử dụng **reactive transaction API/context** được hỗ trợ, đặt các bước liên quan trong đúng phạm vi và xác minh cách retry/commit của phiên bản SDK. Không gọi `block()` tùy tiện trong reactive event loop; không chuyển từ imperative sang reactive với kỳ vọng tính nguyên tử tự xuất hiện.
+If atomicity is required, use the supported **reactive transaction API/context**, place the related steps within the proper scope, and verify how your SDK version handles retries/commits. Do not arbitrarily call `block()` on a reactive event loop; do not switch from imperative to reactive expecting atomicity to appear automatically.
 
-Một quy trình reactive có side effect cần đặc biệt thận trọng khi `retryWhen`/resubscribe, bởi subscription lại có thể **thực thi mutation lần nữa** nếu không có idempotency.
+A reactive workflow with side effects requires extra caution with `retryWhen`/resubscribe, because re-subscribing can **execute mutations again** without idempotency.
 
-## 18. Thiết kế kết quả API và đối soát
+## 18. Designing API Responses and Reconciliation
 
-Một dịch vụ chuyển điểm có thể gặp ba trạng thái từ góc nhìn phía caller:
+A points transfer service can encounter three states from the caller's perspective:
 
-| Trạng thái | Ý nghĩa | Phản hồi/hành động |
+| Status | Meaning | Response/Action |
 | --- | --- | --- |
-| `COMMITTED` | Transaction được xác nhận commit | Trả thành công và transferId |
-| `REJECTED` | Điều kiện nghiệp vụ không thỏa, ví dụ số điểm không đủ | Trả lỗi nghiệp vụ; không retry tự động |
-| `UNKNOWN` | Timeout/mất phản hồi, chưa kết luận commit | Trả trạng thái cần đối soát hoặc tra cứu qua transferId |
+| `COMMITTED` | Transaction confirmed committed | Return success and transferId |
+| `REJECTED` | Business condition not met, e.g., insufficient points | Return business error; do not auto-retry |
+| `UNKNOWN` | Timeout/lost response, commit inconclusive | Return reconciliation-needed status or look up by transferId |
 
-Các mã HTTP cụ thể tùy chính sách ứng dụng, nhưng **không được công bố giao dịch thành công khi chưa xác nhận** hoặc tự động phát lại một transfer có thể đã commit.
+Specific HTTP status codes depend on application policy, but **never report a transaction as successful before confirmation** or automatically replay a transfer that may have already committed.
 
-### 18.1. Idempotency key phải bảo vệ được ở thời điểm ghi
+### 18.1. Idempotency Keys Must Be Protected at Write Time
 
-Một `transferId` do client tạo hoặc server cấp có thể được dùng làm key của document nghiệp vụ, ví dụ `transfer::tenant-a::T9001`. Khi xử lý yêu cầu, ứng dụng kiểm tra/ghi nhận transferId bằng một mutation insert-only hoặc transaction phù hợp.
+A client-generated or server-issued `transferId` can be used as the key of a business document, e.g., `transfer::tenant-a::T9001`. When handling a request, the application checks/records the `transferId` via an insert-only mutation or an appropriate transaction.
 
-Không chỉ dùng `existsById(transferId)` trước khi chuyển điểm: hai request có thể cùng thấy chưa có rồi cùng thực hiện. Hãy bảo vệ tính duy nhất **ngay khi ghi**, và để cùng một transferId được nhận diện là cùng một ý định nghiệp vụ trong các lần retry.
+Do not merely use `existsById(transferId)` before transferring points: two requests can both see it absent and proceed simultaneously. Protect uniqueness **at write time**, and allow the same `transferId` to be recognized as the same business intent across retries.
 
-### 18.2. Audit và ledger
+### 18.2. Audit and Ledger
 
-Đối với quy tắc tài chính hoặc điểm thưởng quan trọng, cân nhắc **ledger ghi nhận sự kiện chuyển điểm** bên cạnh số dư hiện tại. Ledger giúp kiểm toán, đối soát và phục hồi khi kết quả callback không rõ. Nếu ledger entry phải luôn tương ứng với hai thay đổi số dư, nó cũng nằm trong phạm vi transaction hoặc một thiết kế có bất biến phục hồi được chứng minh.
+For critical financial or loyalty rules, consider a **ledger recording transfer events** alongside current balances. A ledger aids auditing, reconciliation, and recovery when callback results are unknown. If a ledger entry must always correspond to the two balance changes, it also belongs inside the transaction scope or a design with a proven recoverable invariant.
 
-Transaction giải quyết atomic commit trong datastore, nhưng không thay thế yêu cầu audit, logging có kiểm soát và giám sát.
+Transactions solve atomic commits within the datastore, but they do not replace requirements for auditing, controlled logging, and monitoring.
 
-## 19. Kiểm thử bất biến dưới lỗi và concurrency
+## 19. Testing Invariants Under Failures and Concurrency
 
-Một bài kiểm thử transaction tốt phải cố gắng chứng minh **trạng thái sai không thể được công bố như thành công**, thay vì chỉ kiểm tra method chạy hết mà không ném exception.
+A good transaction test must aim to prove that **an invalid state cannot be published as successful**, rather than merely checking that a method finishes without throwing an exception.
 
-### 19.1. Kịch bản chuyển điểm
+### 19.1. Transfer Scenarios
 
-Chuẩn bị:
+Setup:
 
 ```text
 A101 = 150
@@ -795,20 +795,20 @@ A102 = 50
 Total = 200
 ```
 
-Các tình huống:
+Scenarios:
 
-1. **Thành công:** chuyển 40; kiểm tra A101 = 110, A102 = 90, tổng = 200.
-2. **Không đủ điểm:** chuyển 160; callback từ chối, cả hai số dư giữ nguyên.
-3. **Cùng key:** sourceKey = targetKey; yêu cầu bị từ chối trước transaction.
-4. **Khác tenant:** một document không thuộc tenant đã được phép; không commit mutation.
-5. **Document thiếu:** một key bị xóa trước khi transaction đọc; xử lý lỗi, không công bố chuyển thành công.
-6. **Xung đột đồng thời:** hai transfer cùng đọc/cập nhật A101; chỉ những transfer hợp lệ sau retry mới được commit.
-7. **Lỗi trước commit:** cố tình ném exception trong callback sau khi stage mutation thứ nhất; xác minh không có trạng thái hoàn tất một nửa được cam kết.
-8. **Commit không rõ:** giả lập mất phản hồi ở giai đoạn commit; tra cứu trạng thái theo transferId thay vì lập tức chạy lại.
-9. **Event bị gửi trùng:** kiểm tra consumer nhận cùng eventId hai lần vẫn không cộng/trừ điểm hai lần.
-10. **Reactive resubscribe:** xác minh retry publisher không tạo transfer mới ngoài ý định.
+1. **Success:** transfer 40; verify A101 = 110, A102 = 90, total = 200.
+2. **Insufficient points:** transfer 160; callback rejects, both balances remain unchanged.
+3. **Same key:** `sourceKey = targetKey`; request rejected before transaction.
+4. **Different tenant:** one document does not belong to the authorized tenant; no mutations committed.
+5. **Missing document:** a key is deleted before the transaction reads it; handle error, do not report transfer as successful.
+6. **Concurrent conflict:** two transfers read/update A101 concurrently; only valid transfers after retry are committed.
+7. **Pre-commit failure:** intentionally throw an exception in the callback after staging the first mutation; verify no half-completed state is committed.
+8. **Ambiguous commit:** simulate a lost response during commit; look up status by `transferId` instead of immediately re-running.
+9. **Duplicate event delivery:** verify a consumer receiving the same `eventId` twice does not add/deduct points twice.
+10. **Reactive resubscribe:** verify publisher retries do not create unintended new transfers.
 
-### 19.2. Kiểm tra invariant bằng dữ liệu thực
+### 19.2. Checking Invariants Against Real Data
 
 ```java
 Account a = repository.findById(
@@ -822,70 +822,70 @@ long total = Math.addExact(
 
 if (total != 200L) {
     throw new AssertionError(
-            "Bất biến tổng điểm bị vi phạm");
+            "Total points invariant violated");
 }
 ```
 
-Đây là kiểm tra hậu giao dịch **trong môi trường thử nghiệm cô lập**. Nếu có giao dịch khác đồng thời đang diễn ra, hai lần đọc repository độc lập không tự là snapshot thống nhất; cần sắp xếp test để kiểm tra sau khi tất cả tác vụ liên quan đã hoàn tất hoặc dùng cơ chế đọc nhất quán thích hợp. Không dùng phép đọc hai key độc lập làm bằng chứng cho isolation ở mọi thời điểm.
+This is a post-transaction check **in an isolated test environment**. If other concurrent transactions are running, two independent repository reads do not automatically form a consistent snapshot; structure tests to verify after all related tasks have finished or use an appropriate consistent read mechanism. Do not use two independent key reads as proof of isolation at arbitrary points in time.
 
-### 19.3. Kiểm thử năng lực vận hành
+### 19.3. Operational Capacity Testing
 
-Ngoài tính đúng, đo:
+In addition to correctness, measure:
 
-- Latency p95/p99 của transaction khi tăng concurrency.
-- Số lần retry/conflict/abort.
-- Tỷ lệ timeout và commit ambiguous.
-- Quy mô read set/write set của mỗi transaction.
-- Lỗi quyền, thiếu index, keyspace sai và kết nối.
-- Chi phí transaction so với giải pháp một document hoặc batch eventual.
-- Khả năng phục hồi sau khi client hoặc nút mất kết nối.
+- Transaction p95/p99 latency as concurrency increases.
+- Retry/conflict/abort counts.
+- Timeout and ambiguous commit rates.
+- Read set/write set sizes per transaction.
+- Permission errors, missing indexes, wrong keyspaces, and connection errors.
+- Transaction overhead compared to single-document or eventual-batch solutions.
+- Recovery behavior after client or node disconnection.
 
-Không có con số transaction throughput phù hợp cho mọi topology. Dùng dữ liệu, phiên bản Couchbase và tải đại diện để lựa chọn.
+There is no single transaction throughput number suitable for every topology. Use representative data, Couchbase versions, and workloads to decide.
 
-## 20. Bài thực hành có hướng dẫn
+## 20. Guided Hands-On Exercises
 
-Thực hiện trên Couchbase thử nghiệm có bucket `appdata`, scope `loyalty`, collection `accounts`; tạo hai document account A101/A102 với điểm 150 và 50.
+Perform on a test Couchbase instance with bucket `appdata`, scope `loyalty`, collection `accounts`; create two account documents A101/A102 with 150 and 50 points.
 
-**Bài 1 — Phát hiện trạng thái hoàn tất một phần.** Viết service chuyển điểm bằng hai lần `repository.save`. Cố tình gây exception sau lần ghi thứ nhất trong môi trường cô lập. Ghi lại giá trị từng tài khoản và lý do bất biến không được bảo vệ.
+**Exercise 1 — Detect Partial Completion State.** Write a transfer service using two `repository.save` calls. Intentionally trigger an exception after the first write in an isolated environment. Record each account's value and why the invariant was not protected.
 
-**Bài 2 — Ghi rõ invariant.** Viết công thức tổng điểm phải không đổi và nguồn không âm. Xác định read set, write set, điều kiện từ chối và dữ liệu cần đối soát.
+**Exercise 2 — State the Invariant.** Write the formula ensuring total points stay constant and the source remains non-negative. Identify the read set, write set, rejection conditions, and data needed for reconciliation.
 
-**Bài 3 — Transaction SDK.** Dùng transaction API ở mục 10 để chuyển 40 điểm. Đọc lại hai document sau khi commit thành công và xác minh kết quả 110/90.
+**Exercise 3 — SDK Transaction.** Use the transaction API from Section 10 to transfer 40 points. Re-read both documents after a successful commit and verify the 110/90 result.
 
-**Bài 4 — Cạnh tranh.** Chạy đồng thời hai yêu cầu chuyển 100 điểm từ A101 trong các transaction riêng; ghi nhận request nào được commit hay từ chối sau đánh giá lại, không để điểm âm.
+**Exercise 4 — Contention.** Run two concurrent requests transferring 100 points from A101 in separate transactions; record which request commits or gets rejected after re-evaluation, ensuring points never go negative.
 
-**Bài 5 — TTL/quota.** Thiết kế quota reservation theo tenant khi reservation có thể hết hạn TTL. Giải thích vì sao chỉ tăng/giảm một counter theo request tạo/hủy có thể bị lệch nếu expiration không được xử lý.
+**Exercise 5 — TTL/Quota.** Design a per-tenant reservation quota when reservations can expire via TTL. Explain why merely incrementing/decrementing a counter on create/cancel requests can drift if expiration is not handled.
 
-**Bài 6 — Unique email.** Đề xuất cách tạo customer và guard document theo email chuẩn hóa; mô phỏng hai request trùng email và chứng minh không tạo hai customer vi phạm quy tắc.
+**Exercise 6 — Unique Email.** Propose how to create a customer and a guard document by normalized email; simulate two duplicate-email requests and demonstrate that two violating customers are not created.
 
-**Bài 7 — Outbox.** Phân tích nghiệp vụ “commit đơn hàng PostgreSQL rồi gửi cập nhật customer Couchbase”. Giải thích vì sao Couchbase transaction không bao trùm PostgreSQL, và đề xuất outbox/idempotency.
+**Exercise 7 — Outbox.** Analyze the business flow "commit an order in PostgreSQL then send a customer update to Couchbase." Explain why a Couchbase transaction does not cover PostgreSQL, and propose an outbox/idempotency approach.
 
-**Bài 8 — Reactive.** So sánh `Mono.when(updateA(), updateB())` với reactive transaction context, làm rõ cách xử lý error/rollback và retry.
+**Exercise 8 — Reactive.** Compare `Mono.when(updateA(), updateB())` with a reactive transaction context, clarifying error/rollback handling and retries.
 
-Chỉ sử dụng dữ liệu có thể tạo lại. Không thử tiêm lỗi hoặc thực hiện giao dịch cạnh tranh trên collection vận hành thực tế.
+Use only recreatable test data. Do not inject faults or execute competing transactions against production collections.
 
-## 21. Tự kiểm tra
+## 21. Self-Check
 
-1. Một use case ghi hai document nhưng hai thay đổi độc lập có bắt buộc cần transaction không? Vì sao?
-2. Nếu chuyển 40 điểm bằng hai lần `save`, điều gì xảy ra nếu lần thứ hai lỗi sau khi lần thứ nhất đã commit?
-3. `@Version`/CAS có tự rollback mutation của document khác không?
-4. Vì sao `saveAll` và `deleteAllById` không được xem là transaction all-or-nothing?
-5. Khi nào có thể thiết kế lại dữ liệu để chỉ phải cập nhật một document?
-6. `REQUEST_PLUS` trong SQL++ có bảo đảm hai document cùng commit không?
-7. Vì sao điều kiện `countByTenantIdAndStatus(...) < limit` không bảo vệ quota dưới hai request đồng thời?
-8. Tại sao transaction nhiều document có thể cần một **quota guard document** cho bất biến theo tập?
-9. Vì sao không nên gửi email từ transaction callback có khả năng được retry?
-10. Lỗi timeout ở giai đoạn commit có chứng minh transaction chắc chắn đã rollback không?
-11. Transaction Couchbase có tự commit cùng một JPA transaction ở PostgreSQL không?
-12. Vì sao `Mono.when` không phải transaction?
-13. Làm thế nào dùng transferId để tránh xử lý trùng một chuyển điểm khi client retry?
-14. Khi nào batch có checkpoint và idempotency thích hợp hơn transaction?
-15. Điều gì cần kiểm tra về SDK, transaction manager và keyspace trước khi đưa transaction vào production?
+1. If a use case writes two documents but the two changes are independent, is a transaction mandatory? Why?
+2. If transferring 40 points with two `save` calls, what happens if the second fails after the first has committed?
+3. Does `@Version`/CAS automatically roll back mutations on another document?
+4. Why are `saveAll` and `deleteAllById` not considered all-or-nothing transactions?
+5. When can data be redesigned so only a single document needs to be updated?
+6. Does `REQUEST_PLUS` in SQL++ guarantee that two documents commit together?
+7. Why does checking `countByTenantIdAndStatus(...) < limit` fail to protect a quota under two concurrent requests?
+8. Why might a multi-document transaction need a **quota guard document** for a set invariant?
+9. Why shouldn't you send an email from a transaction callback that can be retried?
+10. Does a timeout error during the commit phase prove that the transaction definitely rolled back?
+11. Does a Couchbase transaction automatically commit alongside a JPA transaction in PostgreSQL?
+12. Why is `Mono.when` not a transaction?
+13. How do you use `transferId` to prevent duplicate processing of a transfer when a client retries?
+14. When is a batch with checkpoints and idempotency preferable to a transaction?
+15. What must be verified regarding the SDK, transaction manager, and keyspace before putting transactions into production?
 
-## 22. Ghi nhớ
+## 22. Key Takeaways
 
-**Ràng buộc nghiệp vụ cần giao dịch nhiều tài liệu khi trạng thái được công bố là hoàn tất chỉ hợp lệ nếu nhiều mutation được commit cùng nhau.** Hãy bắt đầu bằng cách viết invariant, xác định read/write set và tình huống thất bại; đừng bắt đầu bằng `@Transactional` hay `saveAll`.
+**A business constraint requires a multi-document transaction when the state published as completed is only valid if multiple mutations commit together.** Start by writing down the invariant, identifying the read/write set, and analyzing failure scenarios; do not start with `@Transactional` or `saveAll`.
 
-Trong Spring Data Couchbase, **CAS** bảo vệ ghi đồng thời trên một document; **SQL++ index và scan consistency** quyết định khả năng tìm/quan sát dữ liệu theo query; **transaction context** mới phối hợp các mutation được hỗ trợ thành một đơn vị commit. Nếu có thể gom bất biến vào một document thì không nhất thiết phải dùng transaction nhiều document. Nếu nghiệp vụ chấp nhận nhất quán cuối cùng hoặc tác vụ độc lập, batch, outbox, saga và idempotency có thể phù hợp hơn.
+In Spring Data Couchbase, **CAS** protects concurrent writes on a single document; **SQL++ indexes and scan consistency** govern query visibility and lookup capabilities; **a transaction context** coordinates supported mutations into a single commit unit. If the invariant can be consolidated into one document, a multi-document transaction is not strictly necessary. If the business accepts eventual consistency or independent tasks, batching, outbox, sagas, and idempotency may be a better fit.
 
-Một thiết kế giao dịch tốt cũng phải giải quyết xung đột, callback retry, commit ambiguous, TTL, phạm vi bucket/scope/collection và side effect ngoài Couchbase. Chỉ công bố thành công khi có cơ sở xác nhận, và kiểm thử cả đường lỗi lẫn cạnh tranh trước khi đưa quy tắc nghiệp vụ vào vận hành.
+A sound transactional design must also address conflicts, callback retries, ambiguous commits, TTL, bucket/scope/collection boundaries, and external side effects outside Couchbase. Only publish success when you have a confirmed basis, and test both failure paths and concurrency before putting business rules into production.

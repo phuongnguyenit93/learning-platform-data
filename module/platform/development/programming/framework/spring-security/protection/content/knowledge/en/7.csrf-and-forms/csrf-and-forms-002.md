@@ -1,25 +1,25 @@
-# Tích hợp với form tag và template engine phù hợp
+# Integrating with the Right Form Tags and Template Engine
 
-Trong module `SPRING_SECURITY_HTTP_PROTECTION`, CSRF là một trong các lớp bảo vệ HTTP và trình duyệt bên cạnh CORS, security headers, CSP, HSTS, HTTP firewall và bảo vệ phiên. Với ứng dụng có biểu mẫu HTML được render trên máy chủ, chỉ bật `csrf()` trong Spring Security là chưa đủ để form hoạt động: **view phải đưa token thích hợp vào dữ liệu submit**. Cách thực hiện phụ thuộc việc dùng Thymeleaf, Spring MVC form tag, JSP thuần, FreeMarker, Mustache hay template engine tự phát triển.
+In the `SPRING_SECURITY_HTTP_PROTECTION` module, CSRF is one of the HTTP and browser protection layers alongside CORS, security headers, CSP, HSTS, HTTP firewall, and session protection. For applications with server-rendered HTML forms, simply enabling `csrf()` in Spring Security is not enough for forms to work: **the view must include the appropriate token in the submitted data**. How this is done depends on whether you use Thymeleaf, Spring MVC form tags, plain JSP, FreeMarker, Mustache, or a custom template engine.
 
-Bài này tập trung vào **cơ chế tích hợp giữa Spring Security và công cụ render form**, cách chọn giải pháp tương ứng và cách kiểm chứng. Các ví dụ ưu tiên ứng dụng Spring MVC/Servlet; phần cuối chỉ rõ sự khác biệt khi chuyển sang WebFlux/Reactive.
+This lesson focuses on **the integration mechanism between Spring Security and form rendering tools**, how to choose the appropriate approach, and how to verify it. Examples prioritize Spring MVC/Servlet applications; the final section highlights the differences when moving to WebFlux/Reactive.
 
-## 1. Mục tiêu
+## 1. Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Chọn cơ chế tích hợp cho từng loại form: `th:action`, `<form:form>`, `<sec:csrfInput />` hoặc chèn token bằng dữ liệu model.
-- Phân biệt **binding dữ liệu form** với **thêm CSRF token**, hiểu vì sao có công cụ hỗ trợ cả hai.
-- Giải thích vị trí của `CsrfRequestDataValueProcessor` trong đường đi từ filter security đến template.
-- Triển khai form có dữ liệu model và CSRF mà không chèn trùng hidden field hoặc vô tình tắt bảo vệ.
-- Đọc HTML đã render, kiểm tra POST, tìm nguyên nhân HTTP 403 và viết kiểm thử có ý nghĩa.
-- Nêu điểm cần thay đổi trong Reactive/WebFlux, nơi token ban đầu được cung cấp bất đồng bộ.
+- Choose the right integration mechanism for each type of form: `th:action`, `<form:form>`, `<sec:csrfInput />`, or inserting the token via model data.
+- Distinguish **form data binding** from **adding a CSRF token**, and understand why some tools support both.
+- Explain the role of `CsrfRequestDataValueProcessor` along the path from the security filter to the template.
+- Implement forms with model data and CSRF without duplicating hidden fields or accidentally disabling protection.
+- Inspect rendered HTML, test POST requests, diagnose HTTP 403 errors, and write meaningful tests.
+- Identify what changes in Reactive/WebFlux, where the token is initially provided asynchronously.
 
-## 2. Tích hợp thực chất diễn ra ở đâu?
+## 2. Where Does Integration Actually Happen?
 
-Trình duyệt gửi cookie phiên theo quy tắc cookie, nhưng trang độc hại có thể tạo một form POST gửi sang ứng dụng đích. Với CSRF protection, request thay đổi trạng thái cần gửi **một giá trị token hợp lệ**, ngoài cookie phiên. Token trong hidden input không phải mật khẩu: người dùng có thể xem nó trong HTML của trang hợp lệ; trang độc hại ở origin khác thông thường không thể đọc nội dung trang đó do same-origin policy.
+The browser sends session cookies according to cookie rules, yet a malicious page can create a POST form targeting the application. With CSRF protection, a state-changing request must send **a valid token value** in addition to the session cookie. The token in a hidden input is not a secret from the user: the user can inspect it in the HTML of the legitimate page; a malicious page on another origin normally cannot read that page's content due to the same-origin policy.
 
-Trong Spring MVC/Servlet, các mắt xích là:
+In Spring MVC/Servlet, the chain of components is:
 
 ```text
 GET /profile/edit
@@ -27,8 +27,8 @@ GET /profile/edit
        v
 Spring Security filter chain
   CsrfFilter
-  CsrfTokenRepository       : tạo / tải token kỳ vọng
-  CsrfTokenRequestHandler   : đưa token cho request / view
+  CsrfTokenRepository       : generates / loads expected token
+  CsrfTokenRequestHandler   : exposes token to request / view
        |
        v
 Controller -> model -> view
@@ -36,66 +36,66 @@ Controller -> model -> view
        +-- Thymeleaf th:action ---------+
        |                                |
        +-- JSP <form:form> -------------+--> RequestDataValueProcessor
-       |                                |    -> hidden input CSRF
-       +-- JSP raw / engine khác -------+--> tự chèn qua request/model
+       |                                |    -> CSRF hidden input
+       +-- Raw JSP / other engines -----+--> manual insertion via request/model
        |
        v
-HTML trả về trình duyệt:
+HTML returned to browser:
 <form method="post" ...>
     ...
     <input type="hidden" name="_csrf" value="...">
 </form>
        |
        v
-POST /profile/edit: cookie + dữ liệu form + _csrf
+POST /profile/edit: cookie + form data + _csrf
        |
        v
-CsrfFilter kiểm tra trước khi controller xử lý
+CsrfFilter validates before controller executes
 ```
 
-### 2.1. Những thành phần cần phân biệt
+### 2.1. Components to Distinguish
 
-| Thành phần | Nhiệm vụ | Điều dễ nhầm |
+| Component | Responsibility | Common Misconception |
 | --- | --- | --- |
-| `CsrfFilter` | Quyết định request nào cần CSRF và kiểm tra token khi request tới. | Controller có thể chưa chạy vì filter đã trả 403. |
-| `CsrfTokenRepository` | Tạo, lưu, tải token kỳ vọng; mặc định trên Servlet là `HttpSessionCsrfTokenRepository`. | Repository không tự sửa HTML của form. |
-| `CsrfTokenRequestHandler` | Cung cấp token cho request và giải mã/đọc token khi submit. | Token được render có thể khác chuỗi token gốc trong repository. |
-| `CsrfRequestDataValueProcessor` | Kết nối với hệ thống `RequestDataValueProcessor` của Spring MVC để cung cấp hidden field cho những form được hỗ trợ. | Chỉ hoạt động khi view/tag thực sự gọi cơ chế xử lý tương ứng. |
-| `<form:form>`, `th:action` | Cách view engine dựng action và có thể lấy thêm CSRF hidden field. | `th:field` / `form:input` chủ yếu phục vụ data binding, không phải bộ kiểm tra CSRF. |
-| `<sec:csrfInput />` | Thẻ JSP bổ sung trường CSRF cho một form HTML thông thường. | Không cần lặp lại bên trong form đã tự chèn token. |
+| `CsrfFilter` | Decides which requests require CSRF protection and validates the token when a request arrives. | The controller may never run because the filter already returned 403. |
+| `CsrfTokenRepository` | Generates, stores, and loads the expected token; defaults on Servlet to `HttpSessionCsrfTokenRepository`. | The repository does not modify form HTML itself. |
+| `CsrfTokenRequestHandler` | Exposes the token to the request and resolves/decodes the submitted token. | The rendered token may differ from the raw token string in the repository. |
+| `CsrfRequestDataValueProcessor` | Plugs into Spring MVC's `RequestDataValueProcessor` mechanism to supply hidden fields for supported forms. | Only works when the view/tag actually invokes the corresponding processor mechanism. |
+| `<form:form>`, `th:action` | How the view engine builds the form action and can pick up the CSRF hidden field. | `th:field` / `form:input` are primarily for data binding, not CSRF verification. |
+| `<sec:csrfInput />` | JSP tag that adds a CSRF field to a standard HTML form. | Should not be repeated inside a form that already inserts the token automatically. |
 
-Spring Security 6 sử dụng **deferred token loading** và mặc định áp dụng cơ chế che token nhằm giảm nguy cơ BREACH. Một token lưu trong session có thể được biểu diễn bằng các chuỗi khác nhau khi render. Vì vậy hãy lấy **token do request hiện tại cung cấp** (ví dụ `_csrf.token`), không tự lấy chuỗi thô từ repository để ghép vào template.
+Spring Security 6 uses **deferred token loading** and applies token masking by default to mitigate BREACH attacks. A single token stored in the session can be represented by different strings when rendered. Therefore, always use **the token provided by the current request** (such as `_csrf.token`), rather than reading the raw string from the repository to assemble into a template.
 
-### 2.2. Data binding và CSRF là hai trách nhiệm khác nhau
+### 2.2. Data Binding and CSRF Are Separate Responsibilities
 
-Ví dụ với profile có thuộc tính `displayName`:
+Consider a profile with a `displayName` property:
 
-- `th:object="${profileForm}"` và `th:field="*{displayName}"` trong Thymeleaf giúp liên kết model với trường nhập.
-- `modelAttribute="profileForm"` và `<form:input path="displayName" />` của Spring form tags cũng phục vụ data binding.
-- `th:action` trên form POST và `<form:form>` là điểm tích hợp phổ biến để có thêm hidden CSRF field.
-- `CsrfFilter`, không phải template engine, mới là nơi **thực hiện kiểm tra CSRF của request**.
+- `th:object="${profileForm}"` and `th:field="*{displayName}"` in Thymeleaf bind the model to the input field.
+- `modelAttribute="profileForm"` and `<form:input path="displayName" />` in Spring form tags also handle data binding.
+- `th:action` on a POST form and `<form:form>` are common integration points for adding the hidden CSRF field.
+- `CsrfFilter`—not the template engine—is what **enforces CSRF validation on the request**.
 
-Một form có thể bind dữ liệu chính xác nhưng vẫn trả 403 nếu token không được gửi. Ngược lại, POST có token hợp lệ vẫn phải qua xác thực, phân quyền, kiểm tra dữ liệu đầu vào và nghiệp vụ.
+A form can bind data properly and still return 403 if the token is missing. Conversely, a POST with a valid token still has to pass authentication, authorization, input validation, and business logic.
 
-## 3. Chọn công cụ theo loại ứng dụng
+## 3. Choosing the Right Tool by Application Type
 
-| Môi trường render | Cách dùng nên ưu tiên | Khi nào phải tự chèn? | Điều cần kiểm tra |
+| Rendering Environment | Preferred Approach | When Must You Insert Manually? | What to Verify |
 | --- | --- | --- | --- |
-| Spring MVC + Thymeleaf (tích hợp Spring) | `<form th:action="@{/...}" method="post">`; dùng `th:object`, `th:field` nếu bind model. | Form không đi qua tích hợp Thymeleaf/Spring, hoặc dùng template tùy biến. | HTML Response có hidden CSRF input và action đúng context path. |
-| Spring MVC + JSP Spring form tags | `<form:form method="post" modelAttribute="...">`, kết hợp `<form:input>`. | Chỉ dùng thẻ `<form>` thuần, không qua Spring form tag. | Có đúng model attribute và hidden CSRF input sau render. |
-| JSP HTML thuần | `<sec:csrfInput />` nếu đã có `spring-security-taglibs`. | Khi không dùng security JSP taglib, chèn input từ `_csrf`. | Không chèn lặp, không vô tình dùng action URL sai. |
-| FreeMarker / Mustache / engine tự tạo | Chủ động đưa token từ request vào view model và render hidden input. | Thường cần tự tích hợp nếu engine không gọi `RequestDataValueProcessor`. | Escape dữ liệu an toàn; token lấy từ request đã được Spring Security xử lý. |
-| Spring WebFlux + engine Reactive | Dùng tích hợp view tương thích Reactive; kiểm tra cơ chế auto CSRF của engine đó. | Khi template/custom view cần tiêu thụ `Mono<CsrfToken>` và tự render. | Tránh cast `Mono` thành token và tránh `block()` trong pipeline. |
+| Spring MVC + Thymeleaf (Spring-integrated) | `<form th:action="@{/...}" method="post">`; use `th:object`, `th:field` when binding a model. | Form does not go through Thymeleaf/Spring integration, or uses a custom template. | HTML response has the hidden CSRF input and an action matching the context path. |
+| Spring MVC + JSP Spring form tags | `<form:form method="post" modelAttribute="...">`, paired with `<form:input>`. | Only plain `<form>` tags are used without Spring form tags. | Model attribute binds properly and hidden CSRF input appears after rendering. |
+| Plain HTML in JSP | `<sec:csrfInput />` if `spring-security-taglibs` is available. | When not using the security JSP taglib, insert the input from `_csrf`. | No duplicate insertion and no incorrect action URL. |
+| FreeMarker / Mustache / custom engine | Explicitly pass the token from the request into the view model and render a hidden input. | Usually requires manual integration if the engine does not call `RequestDataValueProcessor`. | Safe escaping; token comes from the request as processed by Spring Security. |
+| Spring WebFlux + Reactive engine | Use a Reactive-compatible view integration; verify that engine's auto-CSRF support. | When a template/custom view needs to consume `Mono<CsrfToken>` and render it manually. | Avoid casting `Mono` to a token and avoid `block()` in the reactive pipeline. |
 
-**Nguyên tắc chọn:** Ưu tiên đường tích hợp có sẵn của view engine và Spring Security. Chỉ bổ sung input thủ công khi HTML đầu ra thực sự thiếu token. Với nhiều template khác nhau trong cùng hệ thống, kiểm tra từng loại form vì không có một bộ tự chèn duy nhất áp dụng cho mọi engine.
+**Selection principle:** Prefer the built-in integration path between the view engine and Spring Security. Only add manual inputs when the output HTML genuinely lacks the token. If multiple template engines coexist in the same system, verify each form type because no single auto-insertion mechanism applies to every engine.
 
-## 4. Ví dụ Spring MVC + Thymeleaf
+## 4. Spring MVC + Thymeleaf Example
 
-### 4.1. Controller và form model
+### 4.1. Controller and Form Model
 
-Ví dụ dưới đây áp dụng cho Spring Boot sử dụng Spring MVC, Spring Security, Thymeleaf. Phần phụ thuộc cần có: `spring-boot-starter-web`, `spring-boot-starter-security`, `spring-boot-starter-thymeleaf`; với kiểm thử cần `spring-security-test` và bộ starter test phù hợp phiên bản Spring Boot.
+The example below applies to Spring Boot using Spring MVC, Spring Security, and Thymeleaf. Required dependencies: `spring-boot-starter-web`, `spring-boot-starter-security`, `spring-boot-starter-thymeleaf`; for testing, add `spring-security-test` and the test starter appropriate for your Spring Boot version.
 
-Tạo JavaBean để Spring MVC bind dữ liệu:
+Create a JavaBean for Spring MVC data binding:
 
 ```java
 public class ProfileForm {
@@ -111,7 +111,7 @@ public class ProfileForm {
 }
 ```
 
-Controller cung cấp model cho GET và nhận model đã bind ở POST:
+The controller supplies the model on GET and receives the bound model on POST:
 
 ```java
 import org.springframework.stereotype.Controller;
@@ -133,14 +133,14 @@ public class ProfileController {
     @PostMapping("/profile/edit")
     String save(@ModelAttribute("profileForm") ProfileForm form,
                 RedirectAttributes redirects) {
-        // Minh họa: ứng dụng thực cần validate, phân quyền và lưu dữ liệu.
-        redirects.addFlashAttribute("notice", "Đã nhận thông tin");
+        // Illustration: a real application must validate, authorize, and persist data.
+        redirects.addFlashAttribute("notice", "Information received");
         return "redirect:/profile/edit";
     }
 }
 ```
 
-Cấu hình Security ngắn gọn để có thể thử GET/POST mà không cần đăng nhập:
+Minimal Security configuration so GET/POST can be tested without logging in:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -165,18 +165,18 @@ public class SecurityConfiguration {
 }
 ```
 
-`permitAll()` chỉ miễn yêu cầu xác thực ở đường dẫn minh họa. **Nó không miễn kiểm tra CSRF.** Trong hệ thống thật, trang chỉnh sửa hồ sơ thường cần authenticated user và kiểm tra người dùng có quyền sửa đúng tài nguyên.
+`permitAll()` only waives the authentication requirement for this illustrative path. **It does not waive CSRF validation.** In a real system, a profile edit page typically requires an authenticated user and checks that the user is authorized to edit that resource.
 
-### 4.2. Template Thymeleaf
+### 4.2. Thymeleaf Template
 
-Tạo `src/main/resources/templates/profile-edit.html`:
+Create `src/main/resources/templates/profile-edit.html`:
 
 ```html
 <!DOCTYPE html>
-<html lang="vi" xmlns:th="http://www.thymeleaf.org">
+<html lang="en" xmlns:th="http://www.thymeleaf.org">
 <head>
     <meta charset="UTF-8">
-    <title>Chỉnh sửa hồ sơ</title>
+    <title>Edit Profile</title>
 </head>
 <body>
     <p th:if="${notice}" th:text="${notice}"></p>
@@ -184,68 +184,68 @@ Tạo `src/main/resources/templates/profile-edit.html`:
     <form th:action="@{/profile/edit}"
           th:object="${profileForm}"
           method="post">
-        <label for="displayName">Tên hiển thị</label>
+        <label for="displayName">Display name</label>
         <input id="displayName"
                type="text"
                th:field="*{displayName}">
-        <button type="submit">Lưu</button>
+        <button type="submit">Save</button>
     </form>
 </body>
 </html>
 ```
 
-Tại đây:
+Here:
 
-1. `th:action="@{/profile/edit}"` tính action của form theo context path, đồng thời đưa form POST qua điểm tích hợp với Spring `RequestDataValueProcessor`.
-2. `th:object` chọn đối tượng form trong model; `th:field` tạo `name="displayName"` và bind giá trị.
-3. Với Thymeleaf tích hợp Spring MVC/Spring Security đúng cách, hidden CSRF input được thêm **khi render**, dù mã nguồn template không viết nó.
-4. `th:text` xuất thông báo theo cách escape HTML, tránh biến nội dung động thành mã HTML do người dùng điều khiển.
+1. `th:action="@{/profile/edit}"` resolves the form action with the context path and passes the POST form through Spring's `RequestDataValueProcessor` integration.
+2. `th:object` selects the form object in the model; `th:field` generates `name="displayName"` and binds the value.
+3. With Thymeleaf properly integrated with Spring MVC/Spring Security, the hidden CSRF input is added **at render time**, even though it is not written in the template source.
+4. `th:text` outputs the notice with HTML escaping, preventing dynamic content from turning into user-controlled HTML.
 
-HTML được gửi về trình duyệt có thể tương tự:
+The HTML sent to the browser will look similar to:
 
 ```html
 <form action="/profile/edit" method="post">
-    <label for="displayName">Tên hiển thị</label>
+    <label for="displayName">Display name</label>
     <input id="displayName" type="text" name="displayName" value="">
-    <button type="submit">Lưu</button>
-    <input type="hidden" name="_csrf" value="gia-tri-do-spring-security-render">
+    <button type="submit">Save</button>
+    <input type="hidden" name="_csrf" value="value-rendered-by-spring-security">
 </form>
 ```
 
-Không giả định chính xác vị trí input trong HTML hoặc giá trị token. Cần kiểm tra **response HTML thực tế** trong Network tab; mã nguồn template được lưu trên đĩa chưa phản ánh các input được thêm khi render.
+Do not assume the exact position of the input in HTML or the token value. Inspect the **actual HTML response** in the Network tab; the template source stored on disk does not reflect inputs added at render time.
 
-### 4.3. Sai lầm dễ gặp với Thymeleaf
+### 4.3. Common Thymeleaf Mistake
 
 ```html
-<!-- Thiếu th:action: không nên mặc định trông chờ tích hợp tự thêm token -->
+<!-- Missing th:action: do not expect automatic token insertion by default -->
 <form action="/profile/edit" method="post">
     <input name="displayName">
-    <button type="submit">Lưu</button>
+    <button type="submit">Save</button>
 </form>
 ```
 
-Đây có thể là form hợp lệ về HTML nhưng **không kích hoạt tích hợp tạo hidden input của Thymeleaf**. Dùng `th:action` như ví dụ chuẩn, hoặc chủ động render token nếu hệ thống dùng form HTML thuần:
+This may be valid HTML, yet it **does not trigger Thymeleaf's automatic hidden-input integration**. Use `th:action` as in the standard example, or explicitly render the token if the system uses plain HTML forms:
 
 ```html
-<!-- Cách thủ công chỉ dùng khi biết form chưa được tự chèn CSRF token -->
+<!-- Manual approach only when you know the form does not receive an auto-inserted CSRF token -->
 <form action="/profile/edit" method="post">
     <input name="displayName">
     <input type="hidden"
            th:name="${_csrf.parameterName}"
            th:value="${_csrf.token}">
-    <button type="submit">Lưu</button>
+    <button type="submit">Save</button>
 </form>
 ```
 
-Trong phương án thủ công, phải đảm bảo action có context path phù hợp với nơi triển khai và `_csrf` hiện diện trong request. **Không thêm cả hai phương án** rồi để hai hidden input có cùng tên vì thứ tự hoặc cách đọc các tham số lặp có thể gây kết quả khó dự đoán.
+In the manual approach, ensure the action includes the context path matching the deployment and that `_csrf` is present in the request. **Do not include both approaches** and end up with two hidden inputs sharing the same name, as parameter order or how duplicate parameters are read can produce unpredictable results.
 
-## 5. Spring MVC form tag trong JSP
+## 5. Spring MVC Form Tags in JSP
 
-### 5.1. Form binding và CSRF cùng hoạt động
+### 5.1. Form Binding and CSRF Working Together
 
-Với JSP, Spring MVC cung cấp thư viện tag có URI `http://www.springframework.org/tags/form`. Khi form được render bằng `<form:form>`, Spring form tag dùng `RequestDataValueProcessor` và tương thích với việc Spring Security bổ sung CSRF hidden input.
+For JSP, Spring MVC provides a tag library with URI `http://www.springframework.org/tags/form`. When a form is rendered with `<form:form>`, Spring form tags use `RequestDataValueProcessor` and work seamlessly with Spring Security to add the CSRF hidden input.
 
-Ví dụ JSP (dùng lại model `profileForm` do controller cung cấp):
+JSP example (reusing the `profileForm` model supplied by the controller):
 
 ```jsp
 <%@ taglib prefix="c" uri="jakarta.tags.core" %>
@@ -256,26 +256,26 @@ Ví dụ JSP (dùng lại model `profileForm` do controller cung cấp):
 <form:form action="${saveUrl}"
            method="post"
            modelAttribute="profileForm">
-    <label for="displayName">Tên hiển thị</label>
+    <label for="displayName">Display name</label>
     <form:input path="displayName" id="displayName" />
-    <button type="submit">Lưu</button>
+    <button type="submit">Save</button>
 </form:form>
 ```
 
-Cụ thể:
+Specifically:
 
-- `modelAttribute="profileForm"` phải khớp với model controller tạo; nếu không, view có thể gặp lỗi binding trước khi kiểm tra CSRF.
-- `<form:input path="displayName" />` bind trường thuộc JavaBean và xử lý giá trị form.
-- `<form:form method="post">` đưa form qua integration của Spring MVC và Spring Security; hidden input được thêm tự động vào HTML.
-- `<c:url>` tạo URL có xét context path, tránh hardcode đường dẫn tuyệt đối khi ứng dụng không chạy tại `/`.
+- `modelAttribute="profileForm"` must match the model created by the controller; otherwise, the view may fail binding before CSRF is even checked.
+- `<form:input path="displayName" />` binds the JavaBean field and handles form values.
+- `<form:form method="post">` routes the form through Spring MVC and Spring Security integration; the hidden input is added automatically to the HTML.
+- `<c:url>` builds a URL that respects the context path, avoiding hardcoded absolute paths when the app does not run at `/`.
 
-**Không cần đặt `<sec:csrfInput />` bên trong `<form:form>` khi automatic integration đang hoạt động.** Nếu thấy hai input cùng tên `_csrf` trong HTML thì cần loại bỏ đường chèn trùng.
+**Do not place `<sec:csrfInput />` inside `<form:form>` when automatic integration is active.** If you see two inputs named `_csrf` in the HTML, remove one insertion mechanism.
 
-Lưu ý môi trường: JSP thường cần cấu hình view resolver, JSP engine và kiểu đóng gói tương thích với Spring Boot/container. URI taglib JSTL `jakarta.tags.core` áp dụng cho Jakarta hiện đại; dự án Java EE cũ có thể dùng URI `http://java.sun.com/jsp/jstl/core`. Khác biệt taglib hoặc container là vấn đề render, không phải lỗi CSRF.
+Environment note: JSP typically requires view resolver configuration, a JSP engine, and a packaging format compatible with Spring Boot/the servlet container. The JSTL taglib URI `jakarta.tags.core` applies to modern Jakarta environments; older Java EE projects may use `http://java.sun.com/jsp/jstl/core`. Taglib or container mismatches are rendering issues, not CSRF bugs.
 
-### 5.2. JSP thuần và Spring Security taglib
+### 5.2. Plain JSP and Spring Security Taglib
 
-Nếu không dùng `<form:form>`, có thể chèn token bằng Spring Security JSP tag:
+If not using `<form:form>`, you can insert the token with the Spring Security JSP tag:
 
 ```jsp
 <%@ taglib prefix="c" uri="jakarta.tags.core" %>
@@ -283,14 +283,14 @@ Nếu không dùng `<form:form>`, có thể chèn token bằng Spring Security J
 <c:url var="saveUrl" value="/profile/edit" />
 
 <form action="${saveUrl}" method="post">
-    <label for="displayName">Tên hiển thị</label>
+    <label for="displayName">Display name</label>
     <input id="displayName" name="displayName">
     <sec:csrfInput />
-    <button type="submit">Lưu</button>
+    <button type="submit">Save</button>
 </form>
 ```
 
-`<sec:csrfInput />` thuộc thư viện JSP tag của Spring Security (artifact `spring-security-taglibs`). Nó sinh hidden input CSRF khi CSRF đang được bật. Với JSP thuần và không có taglib này, lấy từ thuộc tính request:
+`<sec:csrfInput />` belongs to the Spring Security JSP tag library (`spring-security-taglibs` artifact). It outputs a CSRF hidden input when CSRF is enabled. With plain JSP and without this taglib, read from the request attribute:
 
 ```jsp
 <form action="${saveUrl}" method="post">
@@ -298,19 +298,19 @@ Nếu không dùng `<form:form>`, có thể chèn token bằng Spring Security J
     <input type="hidden"
            name="${_csrf.parameterName}"
            value="${_csrf.token}">
-    <button type="submit">Lưu</button>
+    <button type="submit">Save</button>
 </form>
 ```
 
-Tên tham số và giá trị token phải được xuất từ request tương ứng, không cố định `_csrf` hoặc giá trị token trong mã nguồn. Khi dùng form tag tự động hoặc `sec:csrfInput`, không cần tự viết hidden input này.
+The parameter name and token value must be output from the corresponding request, not hardcoded as `_csrf` or a fixed token string in source code. When using automatic form tags or `sec:csrfInput`, do not write this hidden input manually.
 
-## 6. Template engine không có tích hợp tự động
+## 6. Template Engines Without Automatic Integration
 
-FreeMarker, Mustache hoặc view renderer tự tạo có thể không gọi `RequestDataValueProcessor` khi render form HTML. Khi đó ứng dụng cần **đưa CSRF token đã được Spring Security expose vào view model** rồi render một hidden input.
+FreeMarker, Mustache, or custom view renderers may not invoke `RequestDataValueProcessor` when rendering HTML forms. In such cases, the application must **put the CSRF token exposed by Spring Security into the view model** and render a hidden input.
 
-### 6.1. Controller đưa token vào model (Servlet)
+### 6.1. Controller Exposes the Token to the Model (Servlet)
 
-Ví dụ thêm một endpoint dùng FreeMarker/Mustache:
+Example adding an endpoint using FreeMarker/Mustache:
 
 ```java
 import jakarta.servlet.http.HttpServletRequest;
@@ -328,7 +328,7 @@ public class ManualProfilePageController {
                 CsrfToken.class.getName());
 
         if (token == null) {
-            throw new IllegalStateException("Không có CSRF token trong request");
+            throw new IllegalStateException("No CSRF token present in request");
         }
 
         model.addAttribute("csrfParameterName", token.getParameterName());
@@ -338,38 +338,38 @@ public class ManualProfilePageController {
 }
 ```
 
-Ở đây, token lấy từ **request attribute do Spring Security quản lý** nên giữ đúng hình thức được handler cung cấp cho view. Không tự gọi `CsrfTokenRepository.loadToken(...)` rồi render token thô khi ứng dụng đang dùng handler che token (ví dụ cơ chế XOR mặc định của Servlet Security 6).
+Here, the token is read from **the request attribute managed by Spring Security**, preserving the form provided by the handler for the view. Do not call `CsrfTokenRepository.loadToken(...)` directly and render the raw token when the application uses a masking handler (such as Servlet Security 6's default XOR mechanism).
 
-### 6.2. Ví dụ FreeMarker
+### 6.2. FreeMarker Example
 
-Với template `profile-manual.ftlh`, cấu hình output format HTML và auto escaping để dữ liệu trong attribute được escape đúng cách:
+For `profile-manual.ftlh`, configure HTML output format and auto-escaping so values inside attributes are properly escaped:
 
 ```ftl
 <#ftl output_format="HTML" auto_esc=true>
 <!DOCTYPE html>
-<html lang="vi">
+<html lang="en">
 <head>
     <meta charset="UTF-8">
-    <title>Chỉnh sửa hồ sơ</title>
+    <title>Edit Profile</title>
 </head>
 <body>
     <form method="post" action="/profile/edit">
-        <label for="displayName">Tên hiển thị</label>
+        <label for="displayName">Display name</label>
         <input id="displayName" name="displayName">
         <input type="hidden"
                name="${csrfParameterName}"
                value="${csrfTokenValue}">
-        <button type="submit">Lưu</button>
+        <button type="submit">Save</button>
     </form>
 </body>
 </html>
 ```
 
-Đường dẫn action cần được xây dựng theo context path thực tế nếu ứng dụng không chạy tại root; có thể truyền một `formAction` đã tính đúng vào model. Đừng nối URL bằng dữ liệu người dùng không kiểm soát.
+The action path should be built according to the actual context path if the application does not run at root; you can pass a properly computed `formAction` into the model. Never concatenate URLs with untrusted user data.
 
-### 6.3. Ví dụ Mustache
+### 6.3. Mustache Example
 
-Nếu model đã có `csrfParameterName` và `csrfTokenValue`, form Mustache có thể sử dụng:
+If the model already contains `csrfParameterName` and `csrfTokenValue`, a Mustache form can use:
 
 ```html
 <form method="post" action="/profile/edit">
@@ -377,28 +377,28 @@ Nếu model đã có `csrfParameterName` và `csrfTokenValue`, form Mustache có
     <input type="hidden"
            name="{{csrfParameterName}}"
            value="{{csrfTokenValue}}">
-    <button type="submit">Lưu</button>
+    <button type="submit">Save</button>
 </form>
 ```
 
-Thông thường biến Mustache dạng `{{name}}` được escape; tránh kiểu output không escape như `{{{name}}}` đối với dữ liệu có thể chứa nội dung không tin cậy. Không giả định mọi cấu hình Mustache tự thêm CSRF. Cần xem **HTML sau render** và thử request thực tế.
+Standard Mustache variables like `{{name}}` are HTML-escaped; avoid unescaped output syntax like `{{{name}}}` for any data that could hold untrusted content. Do not assume every Mustache setup adds CSRF automatically. Inspect the **rendered HTML** and test an actual request.
 
-**Điều kiện chung:** Security filter chain phải áp dụng cho GET render form và POST xử lý form; nếu GET đi qua pipeline khác, token có thể không được expose. Với view engine tuỳ biến, trách nhiệm chính là đọc đúng token dành cho request, tạo hidden input và đảm bảo output encoding phù hợp.
+**General requirement:** The security filter chain must apply to both the GET that renders the form and the POST that processes it; if GET goes through a different pipeline, the token may not be exposed. For custom view engines, the core responsibilities are reading the token meant for the request, creating the hidden input, and ensuring proper output encoding.
 
-## 7. WebFlux/Reactive: tương đồng về mục tiêu, khác về cách lấy token
+## 7. WebFlux/Reactive: Same Goal, Different Way to Obtain the Token
 
-Trong WebFlux, Spring Security sử dụng `CsrfWebFilter`. Repository mặc định gắn với `WebSession`; thuộc tính exchange theo khóa `CsrfToken.class.getName()` là **`Mono<CsrfToken>`**, không phải `CsrfToken` trực tiếp.
+In WebFlux, Spring Security uses `CsrfWebFilter`. The default repository is backed by `WebSession`; the exchange attribute under key `CsrfToken.class.getName()` is a **`Mono<CsrfToken>`**, not a `CsrfToken` directly.
 
-Sự khác biệt này quyết định cách tích hợp view engine:
+This difference determines how view engines integrate:
 
-| Câu hỏi | Servlet / Spring MVC | Reactive / WebFlux |
+| Question | Servlet / Spring MVC | Reactive / WebFlux |
 | --- | --- | --- |
-| Lấy token ở đầu luồng render | `HttpServletRequest` attribute `_csrf` / `CsrfToken.class.getName()` | `ServerWebExchange` attribute `CsrfToken.class.getName()` chứa `Mono<CsrfToken>` |
-| Chuẩn bị dữ liệu model cho template tùy biến | Đọc token đồng bộ rồi đặt vào `Model` | Tiêu thụ publisher bất đồng bộ rồi mới đặt vào model |
-| Bộ lọc thực thi | `CsrfFilter` | `CsrfWebFilter` |
-| Tích hợp form tự động | `RequestDataValueProcessor` trên nền Spring MVC | Tích hợp riêng của view engine/Reactive; xác minh support và HTML cuối cùng |
+| Obtaining the token at the start of rendering | `HttpServletRequest` attribute `_csrf` / `CsrfToken.class.getName()` | `ServerWebExchange` attribute `CsrfToken.class.getName()` holding `Mono<CsrfToken>` |
+| Preparing model data for a custom template | Read token synchronously and place it in `Model` | Consume the publisher asynchronously before placing values in the model |
+| Enforcing filter | `CsrfFilter` | `CsrfWebFilter` |
+| Automatic form integration | `RequestDataValueProcessor` on Spring MVC | View engine/Reactive-specific integration; verify support and final HTML |
 
-Với WebFlux + Thymeleaf được cấu hình phù hợp, form có `th:action` có thể tự nhận hidden CSRF input thông qua tích hợp Reactive. Nếu render bằng template tự tạo, controller có thể lấy token bất đồng bộ để cấp cho model như sau:
+With properly configured WebFlux + Thymeleaf, forms with `th:action` can automatically receive the hidden CSRF input through Reactive integration. When rendering with a custom template, the controller can obtain the token asynchronously for the model as follows:
 
 ```java
 import org.springframework.security.web.server.csrf.CsrfToken;
@@ -418,7 +418,7 @@ public class ReactiveManualProfileController {
 
         if (csrfMono == null) {
             return Mono.error(new IllegalStateException(
-                    "Spring Security chưa cung cấp CSRF token"));
+                    "Spring Security has not provided a CSRF token"));
         }
 
         return csrfMono.map(token -> {
@@ -430,55 +430,55 @@ public class ReactiveManualProfileController {
 }
 ```
 
-Đây là ví dụ cho **renderer cần model thủ công** và giả định nó render view `profile-manual` khi publisher hoàn thành. Nếu Thymeleaf Reactive đã tự chèn token thì không nên bổ sung hidden input lần nữa. Tránh `block()` ngay trên event loop hoặc ép kiểu `Mono<CsrfToken>` thành `CsrfToken`; cả hai đều bỏ qua mô hình xử lý Reactive.
+This example is for a **renderer requiring a manual model** and assumes it renders `profile-manual` once the publisher completes. If Reactive Thymeleaf already inserts the token automatically, do not add a second hidden input. Avoid calling `block()` on the event loop or casting `Mono<CsrfToken>` to `CsrfToken`; both violate the Reactive execution model.
 
-## 8. Các tình huống dễ sai khi phối hợp form và bảo vệ HTTP
+## 8. Common Pitfalls When Combining Forms and HTTP Protection
 
-### 8.1. Nhiều form trên cùng một trang
+### 8.1. Multiple Forms on the Same Page
 
-Trang quản trị có thể có form sửa tên, khóa tài khoản và xóa tài khoản. **Mỗi form POST** cần được render và submit cùng token hợp lệ. Khi dùng Thymeleaf, đặt `th:action` trên từng form; với JSP form tag, dùng đúng `<form:form>` cho từng form. Đối với form HTML thuần, chèn một hidden input token trong mỗi form cần bảo vệ. Không đặt input ngoài form với hy vọng mọi form đều gửi nó.
+An admin page might have forms for renaming, locking an account, and deleting an account. **Every POST form** must be rendered and submitted with a valid token. When using Thymeleaf, put `th:action` on each form; with JSP form tags, use `<form:form>` for each form. For plain HTML forms, insert a hidden token input inside each protected form. Never place an input outside the forms expecting every form to submit it.
 
-### 8.2. Đổi HTTP method bằng hidden field
+### 8.2. Changing HTTP Methods via a Hidden Field
 
-HTML chỉ hỗ trợ form method GET và POST. Nếu ứng dụng dùng `HiddenHttpMethodFilter` với trường `_method` để xử lý PUT/PATCH/DELETE, điều đó không bỏ yêu cầu CSRF. Cần kiểm tra thứ tự filter và cơ chế method override thực tế; token phải được gửi trên request mà Spring Security bảo vệ.
+HTML forms only support GET and POST methods. If an application uses `HiddenHttpMethodFilter` with a `_method` field to handle PUT/PATCH/DELETE, that does not remove the CSRF requirement. Check filter ordering and the actual method-override mechanism; the token must be sent on the request protected by Spring Security.
 
-### 8.3. Xử lý URL, session và cache
+### 8.3. Handling URLs, Sessions, and Caching
 
-- Dùng `th:action="@{/...}"` hoặc `<c:url>` để tính đường dẫn có context path; với template custom, truyền URL đã tạo đúng từ server.
-- Không đặt CSRF token vào query string, fragment hoặc form action; token phải nằm trong body/field phù hợp với yêu cầu của CSRF handler.
-- Không dùng HTML đã cache **chung cho nhiều session** nếu chứa token phụ thuộc phiên người dùng.
-- Sau login/logout hoặc khi phiên thay đổi, token cũ có thể bị làm mới/xóa: người dùng cần tải lại form nếu POST token cũ bị 403.
-- Token CSRF không thay thế cookie flags, CSP, HSTS, output encoding, validation hay kiểm soát quyền. Những lớp bảo vệ này phối hợp với nhau.
-- `SameSite`, CORS hoặc `permitAll()` không đồng nghĩa với việc tắt yêu cầu CSRF; không dùng `csrf.disable()` để che lỗi tích hợp form.
+- Use `th:action="@{/...}"` or `<c:url>` to compute context-aware paths; for custom templates, pass a properly generated URL from the server.
+- Never put the CSRF token in the query string, fragment, or form action; the token must reside in the body/field expected by the CSRF handler.
+- Do not serve cached HTML **shared across multiple sessions** if it contains a user-session-dependent token.
+- After login/logout or when the session changes, the old token may be rotated or cleared: the user must reload the form if submitting with an old token returns 403.
+- CSRF tokens do not replace cookie flags, CSP, HSTS, output encoding, input validation, or access control. These defense layers work together.
+- `SameSite`, CORS, or `permitAll()` do not mean CSRF checking is disabled; never use `csrf.disable()` to mask a form integration bug.
 
-### 8.4. Phân biệt 403 từ CSRF và lỗi khác
+### 8.4. Distinguishing CSRF 403 from Other Errors
 
-Một POST bị 403 có thể do token thiếu/sai hoặc do authorization. Kiểm tra kết hợp: browser Network payload, cookie session, cấu hình matcher, log Spring Security ở môi trường phát triển và request thực tế. Với CSRF sai, thông thường bộ lọc từ chối **trước khi** controller thực thi; với token đúng, controller vẫn có thể bị chặn bởi quy tắc khác.
+A POST returning 403 may be caused by a missing/invalid token or by authorization rules. Inspect together: browser Network payload, session cookie, matcher configuration, Spring Security logs in development, and the actual request. With a bad CSRF token, the filter normally rejects the request **before** the controller runs; with a valid token, access can still be blocked by other rules.
 
-## 9. Kiểm thử cơ chế tích hợp và hành vi CSRF
+## 9. Testing Integration and CSRF Behavior
 
-Cần **hai tầng kiểm chứng**:
+Two **layers of verification** are required:
 
-1. **Kiểm tra view:** HTML đã render có field CSRF cho từng form POST cần bảo vệ, action chính xác và không có hai input cùng tên.
-2. **Kiểm tra request:** POST hợp lệ qua được bước CSRF, thiếu token hoặc token sai trả 403 (với cấu hình mặc định) khi authorization và controller không gây nhiễu.
+1. **View check:** The rendered HTML contains the CSRF field for every protected POST form, has the right action, and does not have duplicate inputs with the same name.
+2. **Request check:** A valid POST passes CSRF validation, while a missing or invalid token returns 403 (under default configuration) without authorization or controller issues interfering.
 
-### 9.1. Thao tác bằng trình duyệt
+### 9.1. Manual Browser Testing
 
-Mở `GET /profile/edit`, kiểm tra Response HTML hoặc View Source. Sau đó vào Network và submit. Request POST thường có dữ liệu tương tự:
+Open `GET /profile/edit`, inspect the Response HTML or View Source. Then open Network and submit. The POST request typically looks like:
 
 ```text
 POST /profile/edit
-Cookie: JSESSIONID=...  (nếu dùng session)
+Cookie: JSESSIONID=...  (if using a session)
 Content-Type: application/x-www-form-urlencoded
 
-displayName=An&_csrf=token-duoc-render
+displayName=An&_csrf=rendered-token
 ```
 
-Đây là minh họa cấu trúc payload. Token và cookie thực cần được sinh trong chính phiên thử nghiệm; không sao chép token mẫu. Dùng **Copy as cURL** rồi bỏ `_csrf` hoặc thay bằng chuỗi sai, giữ cùng cookie và các thông tin khác, để quan sát phản hồi 403. Nếu một view không chèn input, hãy sửa điểm tích hợp template thay vì vô hiệu hóa CSRF.
+This illustrates the payload structure. The actual token and cookie must be generated in the active test session; do not copy sample tokens. Use **Copy as cURL**, then omit `_csrf` or replace it with an invalid string while keeping the same cookie and headers, to observe the 403 response. If a view fails to insert the input, fix the template integration instead of disabling CSRF.
 
-### 9.2. MockMvc: kiểm tra render lẫn kiểm tra filter
+### 9.2. MockMvc: Testing Both Rendering and the Filter
 
-Thêm `spring-security-test` để sử dụng `csrf()`. Với controller và SecurityFilterChain ở mục 4:
+Add `spring-security-test` to use `csrf()`. Using the controller and `SecurityFilterChain` from Section 4:
 
 ```java
 import static org.hamcrest.Matchers.containsString;
@@ -532,40 +532,40 @@ class ProfileFormSecurityTests {
 }
 ```
 
-`csrf()` trong MockMvc tạo request có token hợp lệ phục vụ kiểm thử. **Nó không chứng minh view đã tự chèn token**, vì vậy test kiểm tra HTML là phần riêng và bắt buộc khi mục tiêu là tích hợp template. Với tên tham số CSRF cấu hình tùy chỉnh, cập nhật assertion theo tên thực tế.
+`csrf()` in MockMvc creates a request with a valid token for testing. **It does not prove the view automatically inserts the token**, so the HTML inspection test is separate and mandatory when template integration is the goal. If using a custom CSRF parameter name, update the assertion to match the actual name.
 
-Với WebFlux, có thể dùng `WebTestClient` và `SecurityMockServerConfigurers.csrf()` để gửi request có CSRF token hợp lệ, kết hợp kiểm thử GET/POST không có token. Kết quả thành công cụ thể phụ thuộc controller và authorization, nên assertion phải phù hợp với endpoint Reactive của dự án.
+For WebFlux, you can use `WebTestClient` and `SecurityMockServerConfigurers.csrf()` to send requests with a valid CSRF token, combined with GET/POST tests without tokens. The exact success status depends on your controller and authorization setup, so tailor assertions to your project's Reactive endpoints.
 
-## 10. Bảng chẩn đoán tích hợp
+## 10. Integration Troubleshooting Table
 
-| Quan sát | Nguyên nhân có thể | Cách xử lý |
+| Observation | Possible Cause | Resolution |
 | --- | --- | --- |
-| Template có form POST nhưng HTML đầu ra thiếu token | Form HTML thuần; Thymeleaf thiếu `th:action`; renderer không gọi `RequestDataValueProcessor` | Kiểm tra engine thực sự render, sử dụng tích hợp chuẩn hoặc cấp token từ request sang model. |
-| Spring JSP form tag render lỗi trước khi xuất HTML | `modelAttribute` không có trong model, `path` sai hoặc taglib/JSP container không khớp | Đồng bộ controller và model; sửa cấu hình JSP trước khi kiểm tra CSRF. |
-| JSP xuất hai hidden input `_csrf` | Dùng cả `<form:form>` lẫn `<sec:csrfInput />` hoặc tự chèn thêm input | Bỏ một đường chèn, kiểm tra lại HTML cuối cùng. |
-| Mustache/FreeMarker in literal tên biến, token rỗng | Controller chưa đưa token vào model hoặc cú pháp template/escaping sai | Đọc request attribute đã được Security expose, cấp biến model và render lại. |
-| Token có mặt nhưng POST vẫn trả 403 | Cookie khác phiên, token không đúng request, token cũ, handler cấu hình khác | Lấy cookie + token từ cùng lượt GET; kiểm tra Security filter và request payload. |
-| Thymeleaf form chạy trong MVC nhưng không chạy khi chuyển WebFlux | Ứng dụng đang dùng tích hợp Servlet hoặc lấy sai kiểu token | Dùng view integration Reactive, xử lý `Mono<CsrfToken>` đúng cách. |
-| Token đúng nhưng response vẫn 403 | Phân quyền từ chối sau bước CSRF | Kiểm tra security matcher, user principal và quyền thao tác. |
-| Token bị đưa vào URL hoặc bị ghi log | Template tự nối action/query string | Chuyển token sang hidden field hoặc header phù hợp; tránh log giá trị token. |
+| Template has a POST form, but HTML output lacks a token | Plain HTML form; Thymeleaf missing `th:action`; renderer does not call `RequestDataValueProcessor` | Verify which engine actually renders it, use standard integration, or pass the token from the request to the model. |
+| Spring JSP form tag fails before outputting HTML | `modelAttribute` missing from model, invalid `path`, or taglib/JSP container mismatch | Align controller and model; fix JSP configuration before testing CSRF. |
+| JSP outputs two `_csrf` hidden inputs | Both `<form:form>` and `<sec:csrfInput />` are used, or an extra manual input was added | Remove one insertion mechanism and re-check the final HTML. |
+| Mustache/FreeMarker prints literal variable names or empty token | Controller did not add token to model, or template syntax/escaping is wrong | Read the Security-exposed request attribute, populate model variables, and re-render. |
+| Token is present, but POST still returns 403 | Cookie from a different session, token for wrong request, stale token, or customized handler | Take the cookie and token from the same GET request; inspect Security filter and request payload. |
+| Thymeleaf form works in MVC but fails after switching to WebFlux | App is using Servlet integration or reading the wrong token type | Use Reactive view integration and handle `Mono<CsrfToken>` properly. |
+| Valid token, yet response is still 403 | Authorization denied the request after the CSRF step | Check security matchers, user principal, and permissions. |
+| Token appears in URL or gets logged | Template manually appends it to action/query string | Move the token to a hidden field or appropriate header; avoid logging token values. |
 
-## 11. Bài thực hành tổng hợp
+## 11. Comprehensive Practice Exercise
 
-**Yêu cầu:** Xây hai phiên bản của trang `/profile/edit` dùng chung controller, một bằng Thymeleaf và một bằng JSP hoặc template engine tùy chỉnh. Cả hai phải đáp ứng cùng chính sách CSRF.
+**Requirement:** Build two versions of `/profile/edit` sharing the same controller: one with Thymeleaf and one with JSP or a custom template engine. Both must satisfy the same CSRF policy.
 
-1. **Thymeleaf:** Tạo `profileForm`, dùng `th:object` và `th:field`, form POST có `th:action`. Ghi nhận hidden input do view render, không tự chèn.
-2. **JSP hoặc engine khác:** Chọn `<form:form>` hoặc `<sec:csrfInput />` / chèn từ model theo đúng công cụ. Giải thích vì sao đã chọn giải pháp đó.
-3. **Kiểm chứng:** Với mỗi phiên bản, submit token hợp lệ, thiếu và sai. Quan sát status, payload và việc controller có chạy hay không.
-4. **Sửa lỗi:** Cố tình tạo form chỉ có `action="/profile/edit"` và không có integration; xác định vì sao thiếu token, sửa đúng ở template.
-5. **Chẩn đoán phiên:** Làm mới session hoặc logout/login (nếu cấu hình), sau đó thử submit lại form cũ; xác định thời điểm cần lấy token mới.
-6. **Mở rộng Reactive:** Với WebFlux, mô tả sự khác nhau giữa lấy token đồng bộ từ request attribute và tiêu thụ `Mono<CsrfToken>`.
+1. **Thymeleaf:** Create `profileForm`, use `th:object` and `th:field`, and give the POST form `th:action`. Record the hidden input rendered by the view without adding it manually.
+2. **JSP or another engine:** Choose `<form:form>`, `<sec:csrfInput />`, or model-based insertion depending on the tool. Explain why you chose that option.
+3. **Verification:** For each version, submit with a valid, missing, and invalid token. Observe the status code, payload, and whether the controller executes.
+4. **Debugging:** Intentionally create a form with only `action="/profile/edit"` and no integration; diagnose why the token is missing and fix it properly in the template.
+5. **Session diagnostics:** Refresh the session or log out/log in (if configured), then try submitting the old form again; identify when a fresh token is required.
+6. **Reactive extension:** For WebFlux, describe the difference between synchronously reading the token from a request attribute and consuming `Mono<CsrfToken>`.
 
-**Tiêu chí hoàn thành:** Người học xác định đúng nơi token được chèn, chọn cơ chế phù hợp với view engine, chứng minh behavior POST qua kiểm thử và không cần tắt CSRF để form hoạt động.
+**Completion criteria:** The learner accurately locates where the token is inserted, chooses the mechanism suited to the view engine, proves POST behavior through tests, and makes forms work without disabling CSRF.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Security Reference — Servlet CSRF](https://docs.spring.io/spring-security/reference/servlet/exploits/csrf.html): `CsrfFilter`, token repository, token request handler và tích hợp với form/template.
-- [Spring Security Reference — JSP Tag Libraries](https://docs.spring.io/spring-security/reference/servlet/integrations/jsp-taglibs.html): `csrfInput` và các tag Spring Security.
+- [Spring Security Reference — Servlet CSRF](https://docs.spring.io/spring-security/reference/servlet/exploits/csrf.html): `CsrfFilter`, token repository, token request handler, and form/template integration.
+- [Spring Security Reference — JSP Tag Libraries](https://docs.spring.io/spring-security/reference/servlet/integrations/jsp-taglibs.html): `csrfInput` and Spring Security tags.
 - [Spring Security Reference — MockMvc CSRF Testing](https://docs.spring.io/spring-security/reference/servlet/test/mockmvc/csrf.html): `csrf()`, `useInvalidToken()`.
-- [Spring Security Reference — Reactive CSRF](https://docs.spring.io/spring-security/reference/reactive/exploits/csrf.html): `CsrfWebFilter`, `Mono<CsrfToken>` và view integration.
-- [Thymeleaf + Spring Tutorial](https://www.thymeleaf.org/doc/tutorials/3.1/thymeleafspring.html): `th:action`, `th:object`, `th:field` và Spring MVC binding.
+- [Spring Security Reference — Reactive CSRF](https://docs.spring.io/spring-security/reference/reactive/exploits/csrf.html): `CsrfWebFilter`, `Mono<CsrfToken>`, and view integration.
+- [Thymeleaf + Spring Tutorial](https://www.thymeleaf.org/doc/tutorials/3.1/thymeleafspring.html): `th:action`, `th:object`, `th:field`, and Spring MVC binding.

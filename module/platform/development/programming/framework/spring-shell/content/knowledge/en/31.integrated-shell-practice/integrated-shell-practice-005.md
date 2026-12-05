@@ -1,59 +1,59 @@
-# Gợi ý giá trị phụ thuộc ngữ cảnh mà không thay thế validation
+# Providing Context-Dependent Value Suggestions Without Replacing Validation
 
-Trong một CLI thực tế, giá trị hợp lệ của một option có thể phụ thuộc vào option đã nhập trước đó hoặc trạng thái hiện tại của người dùng. Ví dụ, danh sách vùng triển khai phụ thuộc vào môi trường **development**, **staging** hay **production**; danh sách người nhận phụ thuộc vào dự án; nhánh Git phụ thuộc vào repository đang chọn.
+In a real-world CLI, valid values for one option often depend on a previously entered option or the user's current state. For example, the list of deployment regions depends on whether the environment is **development**, **staging**, or **production**; the list of assignees depends on the project; Git branches depend on the selected repository.
 
-Spring Shell 4.x cho phép xây dựng các gợi ý như vậy bằng **CompletionProvider** ở cấp command. Provider nhận **CompletionContext**, đọc trạng thái dòng lệnh hiện tại và trả về danh sách **CompletionProposal**. Nhờ đó, gợi ý có thể thay đổi theo ngữ cảnh thay vì luôn hiển thị một danh sách cố định.
+Spring Shell 4.x lets you build such suggestions using a command-level **CompletionProvider**. The provider receives a **CompletionContext**, reads the current command-line state, and returns a list of **CompletionProposal** items. This allows suggestions to adapt to context instead of always displaying a static list.
 
-Completion chỉ giúp người dùng nhập nhanh và khám phá lựa chọn. Người dùng vẫn có thể tự gõ một giá trị không được gợi ý, gọi command từ non-interactive mode hoặc gửi lại một lệnh cũ sau khi dữ liệu đã thay đổi. Vì vậy, command và service phải kiểm tra lại dữ liệu, quyền truy cập và quy tắc nghiệp vụ khi thực thi.
+Completion only helps users type faster and discover valid choices. Users can still manually type a value that was not suggested, invoke the command from non-interactive mode, or re-run an old command after data has changed. Therefore, the command and service must still re-verify inputs, permissions, and business rules at execution time.
 
-Bài thực hành xây dựng command **deploy**: người dùng chọn môi trường trước, sau đó nhận danh sách region phù hợp với môi trường đó. Khi thực thi, service vẫn xác minh region có được phép triển khai trong môi trường đã chọn hay không.
+This practice exercise builds a **deploy** command: users select an environment first, then receive a list of regions permitted for that environment. Upon execution, the service still verifies whether the region is allowed for the chosen environment.
 
-## 1. Hoàn cảnh bài toán
+## 1. Problem Context
 
-Giả sử ứng dụng quản lý triển khai có ba môi trường:
+Suppose a deployment management application has three environments:
 
-| Môi trường | Một số region được phép |
+| Environment | Allowed Regions (Example) |
 | --- | --- |
 | **DEVELOPMENT** | **local**, **ap-southeast-1** |
 | **STAGING** | **ap-southeast-1**, **ap-southeast-2** |
 | **PRODUCTION** | **ap-southeast-1**, **eu-west-1** |
 
-Người dùng nhập:
+The user types:
 
 ```text
 deploy --environment=PRODUCTION --region=<Tab>
 ```
 
-Shell nên gợi ý:
+The shell should suggest:
 
 ```text
 --region=ap-southeast-1
 --region=eu-west-1
 ```
 
-Nếu người dùng đổi môi trường:
+If the user switches the environment:
 
 ```text
 deploy --environment=DEVELOPMENT --region=<Tab>
 ```
 
-thì gợi ý chuyển thành:
+the suggestions update to:
 
 ```text
 --region=local
 --region=ap-southeast-1
 ```
 
-Provider cần biết hai điều:
+The provider needs to know two things:
 
-1. Cursor hiện đang hoàn thành giá trị của option nào?
-2. Người dùng đã nhập môi trường nào trong phần command trước đó?
+1. Which option's value is the cursor currently completing?
+2. Which environment did the user enter earlier on the command line?
 
-Đây là ví dụ về completion phụ thuộc ngữ cảnh. Danh sách region được truy vấn từ catalog theo môi trường và người dùng hiện tại; command vẫn phải xác thực lựa chọn sau khi được gọi.
+This is an example of context-dependent completion. The region list is queried from a catalog based on the environment and current user; the command must still validate the selection once invoked.
 
-## 2. CompletionProvider trong Spring Shell 4.x
+## 2. CompletionProvider in Spring Shell 4.x
 
-Trong Spring Shell 4.x, **CompletionProvider** là một functional interface tương đương hàm nhận **CompletionContext** và trả về **List<CompletionProposal>**:
+In Spring Shell 4.x, **CompletionProvider** is a functional interface equivalent to a function taking a **CompletionContext** and returning a **List<CompletionProposal>**:
 
 ```java
 @FunctionalInterface
@@ -62,52 +62,52 @@ public interface CompletionProvider
 }
 ```
 
-Các lớp thường dùng nằm trong package **org.springframework.shell.core.command.completion**:
+Commonly used classes reside in the **org.springframework.shell.core.command.completion** package:
 
-| Thành phần | Vai trò |
+| Component | Role |
 | --- | --- |
-| **CompletionProvider** | Hợp đồng tạo gợi ý theo ngữ cảnh |
-| **CompletionContext** | Mô tả dòng lệnh và vị trí cursor khi completion được kích hoạt |
-| **CompletionProposal** | Một giá trị gợi ý cùng metadata hiển thị |
-| **DefaultCompletionProvider** | Gợi ý mặc định, bao gồm giá trị enum và tiền tố option |
-| **EnumCompletionProvider** | Gợi ý các giá trị của một enum |
-| **FileNameCompletionProvider** | Gợi ý tên file và thư mục cục bộ |
-| **CompositeCompletionProvider** | Kết hợp nhiều provider |
+| **CompletionProvider** | Contract for generating context-aware suggestions |
+| **CompletionContext** | Describes the command line and cursor position when completion is triggered |
+| **CompletionProposal** | A suggested value along with display metadata |
+| **DefaultCompletionProvider** | Default suggestions, including enum values and option prefixes |
+| **EnumCompletionProvider** | Suggests values of an enum |
+| **FileNameCompletionProvider** | Suggests local file and directory names |
+| **CompositeCompletionProvider** | Combines multiple providers |
 
-Completion provider tùy chỉnh được khai báo thành Spring bean, sau đó gắn với method command bằng thuộc tính **completionProvider** của **@Command**. Với command khai báo bằng API lập trình, có thể gắn provider bằng **Command.Builder.completionProvider(...)**.
+A custom completion provider is declared as a Spring bean and then attached to a command method via the **completionProvider** attribute on **@Command**. For programmatically declared commands, attach the provider with **Command.Builder.completionProvider(...)**.
 
-Tab completion được cung cấp bởi shell dùng JLine. Nó hỗ trợ phiên tương tác; một command chạy non-interactive hoặc từ script không tự dừng để người dùng nhấn Tab.
+Tab completion is supplied by the JLine-backed shell. It supports interactive sessions; a command running non-interactively or from a script does not pause for the user to press Tab.
 
-## 3. Đọc CompletionContext
+## 3. Reading CompletionContext
 
-**CompletionContext** cung cấp thông tin cần thiết để quyết định gợi ý:
+**CompletionContext** provides the information needed to decide on suggestions:
 
-| Phương thức | Ý nghĩa |
+| Method | Meaning |
 | --- | --- |
-| **getWords()** | Các từ trong buffer, không bao gồm tên command |
-| **getWordIndex()** | Chỉ số từ mà cursor đang đứng |
-| **getPosition()** | Vị trí cursor bên trong từ hiện tại |
-| **currentWord()** | Toàn bộ từ tại vị trí cursor; có thể là null nếu cursor ở sau từ cuối |
-| **currentWordUpToCursor()** | Phần từ hiện tại nằm trước cursor |
-| **upToCursor()** | Nội dung buffer tính đến cursor |
-| **getCommand()** | Command đang được hoàn thành, nếu đã xác định |
-| **getCommandOption()** | Option đang được hoàn thành, nếu có |
+| **getWords()** | Tokens in the buffer, excluding the command name |
+| **getWordIndex()** | Index of the word where the cursor currently sits |
+| **getPosition()** | Cursor position inside the current word |
+| **currentWord()** | Full word at the cursor position; may be null if cursor is past the last word |
+| **currentWordUpToCursor()** | Portion of the current word preceding the cursor |
+| **upToCursor()** | Buffer contents up to the cursor |
+| **getCommand()** | Command being completed, if already identified |
+| **getCommandOption()** | Option being completed, if applicable |
 
-**getCommandOption()** rất hữu ích khi một provider phục vụ nhiều option. Provider có thể kiểm tra **isOptionEqual("region")** để chỉ tạo gợi ý khi người dùng đang hoàn thành region.
+**getCommandOption()** is especially useful when one provider serves multiple options. The provider can check **isOptionEqual("region")** so it only produces suggestions while the user is completing region.
 
-Ví dụ, với dòng:
+For example, with the line:
 
 ```text
 deploy --environment=PRODUCTION --region=ap
 ```
 
-context chứa các từ đã nhập và option hiện tại. Provider có thể đọc **--environment=PRODUCTION** từ **getWords()**, nhận biết option hiện tại là **region**, rồi tạo các đề xuất region tương ứng.
+the context holds the entered words and the current option. The provider can read **--environment=PRODUCTION** from **getWords()**, recognize the current option as **region**, and generate the corresponding region proposals.
 
-Không nên giả định cursor luôn nằm ở cuối dòng. Người dùng có thể di chuyển cursor vào giữa một từ để sửa lệnh. Khi logic cần phần văn bản đang nhập, dùng **currentWordUpToCursor()** hoặc **upToCursor()** thay vì luôn đọc toàn bộ chuỗi và coi nó là phần đã hoàn chỉnh.
+Do not assume the cursor is always at the end of the line. Users may move the cursor into the middle of a word to edit a command. When logic needs the text typed so far, use **currentWordUpToCursor()** or **upToCursor()** rather than always reading the whole string and treating it as complete.
 
-## 4. Định nghĩa model và command
+## 4. Defining the Model and Command
 
-Trước tiên, khai báo kiểu môi trường:
+First, declare the environment type:
 
 ```java
 public enum Environment {
@@ -117,7 +117,7 @@ public enum Environment {
 }
 ```
 
-Command nhận môi trường, region và artifact:
+The command accepts environment, region, and artifact:
 
 ```java
 import jakarta.validation.constraints.NotBlank;
@@ -138,7 +138,7 @@ public class DeploymentCommands {
 
     @Command(
             name = "deploy",
-            description = "Triển khai artifact lên một môi trường",
+            description = "Deploy an artifact to an environment",
             completionProvider = "deployCompletionProvider"
     )
     public String deploy(
@@ -150,24 +150,24 @@ public class DeploymentCommands {
             @NotBlank String artifact) {
 
         deploymentService.deploy(environment, region, artifact);
-        return "Đã gửi yêu cầu triển khai " + artifact
-                + " lên " + environment + " tại " + region;
+        return "Submitted deployment of " + artifact
+                + " to " + environment + " in " + region;
     }
 }
 ```
 
-Các annotation Bean Validation kiểm tra những điều kiện cơ bản trước khi method command chạy:
+Bean Validation annotations check basic conditions before the command method runs:
 
-- **required = true** yêu cầu người dùng cung cấp option.
-- **@NotNull** yêu cầu môi trường có giá trị.
-- **@NotBlank** từ chối region hoặc artifact rỗng/toàn khoảng trắng.
-- Kiểu **Environment** yêu cầu giá trị chuyển đổi được thành một enum hợp lệ.
+- **required = true** requires the user to supply the option.
+- **@NotNull** requires environment to have a value.
+- **@NotBlank** rejects empty or whitespace-only region or artifact values.
+- The **Environment** type requires the value to convert to a valid enum constant.
 
-Đảm bảo dự án có implementation của Jakarta Bean Validation, thường được cung cấp qua **spring-boot-starter-validation**. Các constraint chỉ kiểm tra những gì chúng mô tả; chúng chưa xác minh region có được phép dùng cho môi trường hoặc tài khoản hiện tại.
+Ensure the project includes a Jakarta Bean Validation implementation, typically provided via **spring-boot-starter-validation**. These constraints only check what they declare; they do not verify whether the region is permitted for the selected environment or current account.
 
-## 5. Tạo provider gợi ý region theo environment
+## 5. Creating a Provider That Suggests Regions by Environment
 
-Giả sử ứng dụng có một catalog cung cấp các region mà người dùng hiện tại được phép chọn:
+Suppose the application has a catalog returning regions the current user is permitted to choose:
 
 ```java
 public record RegionSuggestion(String code, String description) {
@@ -179,7 +179,7 @@ public interface RegionCatalog {
 }
 ```
 
-Provider dùng **CompletionContext** để xác định option đang được hoàn thành, lấy môi trường từ các từ đã nhập và truy vấn catalog:
+The provider uses **CompletionContext** to identify the option being completed, extract the environment from entered words, and query the catalog:
 
 ```java
 import java.util.List;
@@ -267,61 +267,61 @@ public class DeploymentCompletionConfiguration {
 }
 ```
 
-Có ba điểm quan trọng trong provider:
+Three important points in this provider:
 
-1. **Kiểm tra option hiện tại.** Provider chỉ trả region khi **getCommandOption()** là option **region**. Khi người dùng hoàn thành tên option hoặc một option khác, provider trả danh sách rỗng.
-2. **Đọc ngữ cảnh đã nhập.** Hàm **optionValue(...)** hỗ trợ cả hai cách viết **--environment=PRODUCTION** và **--environment PRODUCTION**.
-3. **Lọc theo ngữ cảnh và người dùng.** Catalog chỉ trả những region được phép gợi ý cho môi trường và người dùng hiện tại.
+1. **Check the current option.** The provider returns regions only when **getCommandOption()** is the **region** option. When the user is completing an option name or a different option, the provider returns an empty list.
+2. **Read entered context.** The **optionValue(...)** helper supports both **--environment=PRODUCTION** and **--environment PRODUCTION**.
+3. **Filter by context and user.** The catalog returns only regions allowed to be suggested for the current environment and user.
 
-**DefaultCompletionProvider** được kết hợp để giữ các gợi ý mặc định như tên option và giá trị enum. **CompositeCompletionProvider** gọi nhiều provider và kết hợp kết quả của chúng. Nếu muốn tự điều khiển toàn bộ gợi ý, có thể bỏ provider mặc định và cung cấp danh sách phù hợp với command.
+**DefaultCompletionProvider** is composed in to retain default suggestions such as option names and enum values. **CompositeCompletionProvider** invokes multiple providers and merges their results. If you want full control over all suggestions, omit the default provider and provide a list tailored to the command.
 
-**CompletionProposal** nhận giá trị sẽ được chèn vào dòng lệnh. Các thuộc tính **displayText**, **description** và **category** giúp hiển thị gợi ý dễ hiểu hơn. Trong ví dụ, giá trị chèn là **--region=ap-southeast-1**, còn nội dung hiển thị là mã region.
+**CompletionProposal** takes the value to insert into the command line. **displayText**, **description**, and **category** make the suggestions easier to understand. In the example, the inserted value is **--region=ap-southeast-1**, while the displayed text is the region code.
 
-## 6. Quan sát hành vi khi dùng Tab
+## 6. Observing Tab Behavior
 
-Sau khi đăng ký command và provider, người dùng có thể thử:
+After registering the command and provider, users can try:
 
 ```text
 shell:>deploy --environment=DEVELOPMENT --region=<Tab>
 ```
 
-Shell đưa ra các region mà catalog cho phép trong môi trường development. Nếu người dùng nhập:
+The shell presents the regions allowed by the catalog in the development environment. If the user types:
 
 ```text
 shell:>deploy --environment=PRODUCTION --region=<Tab>
 ```
 
-provider trả các region thuộc môi trường production.
+the provider returns regions belonging to the production environment.
 
-Khi chưa nhập environment:
+When no environment has been entered yet:
 
 ```text
 shell:>deploy --region=<Tab>
 ```
 
-provider trả danh sách rỗng vì chưa đủ ngữ cảnh để chọn region. Người dùng cần nhập environment trước.
+the provider returns an empty list because there is not enough context to select regions. The user needs to specify an environment first.
 
-Nếu người dùng nhập một environment không hợp lệ hoặc một region đã bị thu hồi quyền truy cập, provider cũng có thể trả danh sách rỗng. Đây là hành vi an toàn: không đoán môi trường và không đưa ra những lựa chọn mà catalog không xác nhận.
+If the user enters an invalid environment or a region whose access was revoked, the provider can also return an empty list. This is safe behavior: do not guess an environment and do not surface choices the catalog has not confirmed.
 
-Completion là trợ giúp khi soạn lệnh. Nó không thay đổi cú pháp command và không tự điền các option bắt buộc còn thiếu.
+Completion is a command-authoring aid. It does not change command syntax and does not automatically populate missing required options.
 
-## 7. Tách gợi ý khỏi validation nghiệp vụ
+## 7. Separating Suggestions from Business Validation
 
-Đây là nguyên tắc quan trọng nhất của bài thực hành:
+This is the most important principle of the practice exercise:
 
-**Completion trả lời câu hỏi “Người dùng có thể muốn chọn giá trị nào?”. Validation trả lời câu hỏi “Giá trị được gửi có thực sự hợp lệ và được phép thực hiện không?”.**
+**Completion answers "Which values might the user want to choose?". Validation answers "Is the submitted value actually valid and permitted to execute?".**
 
-Hai câu hỏi này có mục đích và thời điểm khác nhau:
+These two questions differ in purpose and timing:
 
 | Completion | Validation |
 | --- | --- |
-| Chạy khi người dùng yêu cầu gợi ý, thường bằng Tab | Chạy khi command được thực thi |
-| Có thể chỉ trả một danh sách rút gọn | Phải kiểm tra giá trị thực tế được gửi |
-| Có thể dựa trên cache hoặc dữ liệu gần nhất | Phải dựa trên quy tắc và trạng thái hiện hành |
-| Không ngăn người dùng tự gõ giá trị khác | Có quyền từ chối giá trị không hợp lệ |
-| Hỗ trợ khám phá và nhập nhanh | Bảo vệ tính đúng đắn và quyền truy cập |
+| Runs when the user requests suggestions, typically via Tab | Runs when the command is executed |
+| May return only a narrowed subset | Must inspect the actual submitted value |
+| May rely on cache or recent data | Must rely on current rules and live state |
+| Does not prevent the user from typing another value | Has authority to reject invalid values |
+| Assists discovery and fast entry | Protects correctness and access control |
 
-Ví dụ, provider có thể gợi ý **ap-southeast-1** cho production. Nhưng giữa thời điểm người dùng nhấn Tab và lúc command được thực thi, quyền truy cập hoặc chính sách triển khai có thể thay đổi. Service phải kiểm tra lại:
+For example, the provider may suggest **ap-southeast-1** for production. Yet between the moment the user presses Tab and the moment the command executes, permissions or deployment policy may change. The service must re-verify:
 
 ```java
 import org.springframework.stereotype.Service;
@@ -358,45 +358,45 @@ public class DeploymentService {
 }
 ```
 
-**DeploymentPolicy.requireAllowed(...)** phải xác minh lại các điều kiện nghiệp vụ:
+**DeploymentPolicy.requireAllowed(...)** must re-verify business conditions:
 
-- Region tồn tại.
-- Region được hỗ trợ trong environment đã chọn.
-- Người dùng hiện tại có quyền triển khai tới region đó.
-- Môi trường đang mở cho hoạt động triển khai.
-- Artifact tồn tại và đáp ứng chính sách phát hành.
+- The region exists.
+- The region is supported in the selected environment.
+- The current user has permission to deploy to that region.
+- The environment is open for deployments.
+- The artifact exists and satisfies release policies.
 
-Không dùng kết quả của CompletionProvider làm bằng chứng rằng command được phép chạy. Không truyền danh sách gợi ý vào service để service bỏ qua bước kiểm tra quyền hoặc trạng thái hiện tại.
+Do not treat the output of CompletionProvider as proof that the command is allowed to run. Do not pass the suggestion list into the service so the service skips permission or current-state checks.
 
-## 8. Những loại kiểm tra nên đặt ở từng lớp
+## 8. Which Checks Belong in Each Layer
 
-Một command có thể dùng nhiều lớp kiểm tra bổ sung nhau:
+A command can use multiple complementary validation layers:
 
-| Lớp | Ví dụ | Thời điểm |
+| Layer | Example | Timing |
 | --- | --- | --- |
-| Parser/converter | **PRODUCTION** chuyển thành enum **Environment** | Khi phân tích command |
-| Bean Validation | **@NotNull**, **@NotBlank**, **@Size**, **@Pattern** | Trước khi method command chạy |
-| Domain validation | Region thuộc environment và artifact hợp lệ | Trong service nghiệp vụ |
-| Authorization | Người dùng được phép triển khai vào region | Khi thực thi nghiệp vụ |
-| State validation | Environment chưa bị khóa hoặc đóng băng | Ngay trước side effect |
+| Parser/converter | **PRODUCTION** converted into **Environment** enum | During command parsing |
+| Bean Validation | **@NotNull**, **@NotBlank**, **@Size**, **@Pattern** | Before the command method executes |
+| Domain validation | Region belongs to environment and artifact is valid | Inside the business service |
+| Authorization | User is permitted to deploy to the region | During business execution |
+| State validation | Environment is not locked or frozen | Immediately before side effects |
 
-Ví dụ, **@NotBlank** có thể từ chối chuỗi rỗng nhưng không thể tự biết region có thuộc environment đã chọn hay không. Một constraint đơn giản trên tham số cũng không thay thế được kiểm tra quyền truy cập dựa trên người dùng hiện tại.
+For example, **@NotBlank** can reject an empty string, but it cannot know on its own whether a region belongs to the chosen environment. A simple parameter constraint also cannot replace access-control checks based on the current user.
 
-Nếu dùng custom Bean Validation constraint để kiểm tra quan hệ giữa nhiều trường, vẫn cần bảo vệ ở service khi có side effect quan trọng. Validation ở command boundary cải thiện thông báo lỗi; service boundary bảo vệ nghiệp vụ kể cả khi được gọi từ một luồng khác.
+Even if you use a custom Bean Validation constraint to check cross-field relationships, the service still needs protection whenever significant side effects occur. Validation at the command boundary improves error messages; the service boundary protects business invariants even when called from another path.
 
-## 9. Kết hợp các provider có sẵn
+## 9. Combining Built-In Providers
 
-Không phải mọi danh sách đều cần provider tùy chỉnh:
+Not every list requires a custom provider:
 
-| Loại dữ liệu | Provider phù hợp | Ví dụ |
+| Data Type | Suitable Provider | Example |
 | --- | --- | --- |
-| Enum cố định | **EnumCompletionProvider** | Environment, status, log level |
-| Đường dẫn file | **FileNameCompletionProvider** | File cấu hình, file script |
-| Gợi ý mặc định và enum option | **DefaultCompletionProvider** | Option name, enum value |
-| Nhiều nguồn gợi ý | **CompositeCompletionProvider** | Enum kết hợp danh sách động |
-| Dữ liệu phụ thuộc option trước | Custom **CompletionProvider** | Region theo environment, user theo project |
+| Fixed enum | **EnumCompletionProvider** | Environment, status, log level |
+| File paths | **FileNameCompletionProvider** | Config files, script files |
+| Default hints and enum options | **DefaultCompletionProvider** | Option names, enum values |
+| Multiple suggestion sources | **CompositeCompletionProvider** | Enum combined with dynamic list |
+| Data depending on an earlier option | Custom **CompletionProvider** | Region by environment, user by project |
 
-Ví dụ gợi ý enum độc lập:
+Standalone enum suggestion example:
 
 ```java
 @Bean
@@ -408,7 +408,7 @@ CompletionProvider environmentCompletionProvider() {
 }
 ```
 
-Ví dụ gợi ý tên file:
+File name suggestion example:
 
 ```java
 @Bean
@@ -417,7 +417,7 @@ CompletionProvider configFileCompletionProvider() {
 }
 ```
 
-Nếu command cần nhiều loại gợi ý, kết hợp chúng:
+If a command needs multiple suggestion types, compose them:
 
 ```java
 return new CompositeCompletionProvider(
@@ -427,19 +427,19 @@ return new CompositeCompletionProvider(
 );
 ```
 
-Mỗi provider nên chịu trách nhiệm cho một nhóm giá trị rõ ràng. Kiểm tra **getCommandOption()** để tránh provider gợi ý nhầm option.
+Each provider should own a clear group of values. Check **getCommandOption()** so a provider does not suggest values for the wrong option.
 
-## 10. Gợi ý dữ liệu động từ database hoặc service
+## 10. Suggesting Dynamic Data from a Database or Service
 
-Trong thực tế, dữ liệu có thể đến từ database hoặc API nội bộ:
+In practice, data may come from a database or internal API:
 
-- Project theo workspace hiện tại.
-- User được phép gán vào một project.
-- Artifact đã được build và lưu trong registry.
-- Region được bật cho tenant.
-- Branch tồn tại trong repository đang chọn.
+- Projects in the current workspace.
+- Users eligible to be assigned to a project.
+- Artifacts built and stored in a registry.
+- Regions enabled for a tenant.
+- Branches existing in the selected repository.
 
-Một provider có thể inject service Spring như các bean khác:
+A provider can inject Spring services like any other bean:
 
 ```java
 @Bean
@@ -462,70 +462,70 @@ CompletionProvider projectCompletionProvider(ProjectCatalog projectCatalog) {
 }
 ```
 
-Trong ứng dụng nhiều tenant, **findVisibleToCurrentUser()** cần giới hạn dữ liệu theo principal và tenant hiện tại. Không trả toàn bộ tên project, username hoặc tài nguyên nhạy cảm cho mọi người dùng chỉ vì completion được gọi.
+In a multi-tenant application, **findVisibleToCurrentUser()** must restrict data by the current principal and tenant. Do not return all project names, usernames, or sensitive resources to every user merely because completion was invoked.
 
-### Hiệu năng của provider
+### Provider Performance
 
-Completion có thể được gọi nhiều lần trong lúc người dùng gõ và di chuyển cursor. Một lần nhấn Tab không nên gây ra nhiều truy vấn chậm hoặc một chuỗi request tới dịch vụ bên ngoài.
+Completion can be invoked repeatedly while the user types and moves the cursor. Pressing Tab once should not trigger slow queries or a cascade of external service calls.
 
-Nên áp dụng:
+Apply these practices:
 
-- Chỉ truy vấn khi cursor đang ở đúng option cần gợi ý.
-- Dùng prefix hiện tại để giới hạn số kết quả khi danh sách lớn.
-- Giới hạn số proposal trả về, sắp xếp kết quả theo mức liên quan.
-- Cache danh mục ít thay đổi với thời hạn phù hợp.
-- Đặt timeout cho truy vấn dữ liệu từ xa.
-- Trả danh sách rỗng hoặc fallback rõ ràng nếu nguồn gợi ý tạm thời không khả dụng.
-- Không log dữ liệu nhạy cảm hoặc toàn bộ buffer command.
+- Query only when the cursor is on the exact option needing suggestions.
+- Use the current prefix to limit result sets when lists are large.
+- Cap the number of returned proposals and sort results by relevance.
+- Cache slowly changing catalogs with an appropriate TTL.
+- Set timeouts on remote data queries.
+- Return an empty list or clear fallback if the suggestion source is temporarily unavailable.
+- Do not log sensitive data or the entire command buffer.
 
-Cache chỉ phục vụ gợi ý. Khi command thực thi, service vẫn kiểm tra lại trạng thái mới nhất.
+Caching serves suggestions only. When the command executes, the service still checks the latest state.
 
-## 11. Xử lý prefix và giá trị đang nhập
+## 11. Handling Prefixes and Partially Typed Values
 
-Completion provider có thể nhận một từ chưa hoàn chỉnh. Ví dụ:
+A completion provider can receive an incomplete word. For example:
 
 ```text
 deploy --environment=PRODUCTION --region=ap
 ```
 
-Người dùng mong muốn các kết quả bắt đầu bằng **ap**. Có hai cách:
+The user expects results starting with **ap**. There are two approaches:
 
-1. Trả toàn bộ region hợp lệ và để completion engine lọc theo phần từ hiện tại.
-2. Đọc **currentWordUpToCursor()** rồi lọc danh sách ngay trong provider.
+1. Return all valid regions and let the completion engine filter by the current token.
+2. Read **currentWordUpToCursor()** and filter the list directly inside the provider.
 
-Với danh sách nhỏ, cách thứ nhất đơn giản. Với danh sách lớn, lọc theo prefix trong service hoặc catalog sẽ giảm số proposal.
+For small lists, the first approach is simple. For large lists, prefix filtering inside the service or catalog reduces proposal count.
 
-Nếu tự lọc, cần xác định phần prefix đúng với cú pháp command đang dùng. Ví dụ, khi cursor đang ở **--region=ap**, phần cần lọc là **ap**, còn phần **--region=** là tiền tố cú pháp. Không so sánh toàn bộ token với mã region.
+If filtering manually, extract the prefix matching the command syntax in use. For example, when the cursor is at **--region=ap**, the portion to match is **ap**, whereas **--region=** is the syntax prefix. Do not compare the entire token against the region code.
 
-Khi người dùng đặt cursor giữa từ, dùng phần trước cursor để tạo gợi ý. Tránh cắt chuỗi bằng một vị trí cố định vì giá trị có thể có độ dài khác nhau hoặc option có thể được viết ở dạng **--region ap**.
+When the user places the cursor mid-word, use the text before the cursor to build suggestions. Avoid slicing at a fixed character index because option values vary in length or options may be written in **--region ap** form.
 
-## 12. Kiểm thử completion và validation
+## 12. Testing Completion and Validation
 
-Nên kiểm thử provider và service độc lập:
+Test the provider and service independently:
 
-### Kiểm thử provider
+### Testing the Provider
 
-- Đang hoàn thành **region** và đã nhập **DEVELOPMENT**: chỉ trả region thuộc development.
-- Đang hoàn thành **region** và đã nhập **PRODUCTION**: chỉ trả region thuộc production.
-- Chưa có environment: trả danh sách rỗng.
-- Environment không hợp lệ: không ném lỗi không cần thiết; trả danh sách rỗng.
-- Đang hoàn thành **environment**: provider region không trả gợi ý region.
-- Đang hoàn thành option khác: provider region không can thiệp.
-- Người dùng khác nhau: catalog chỉ trả dữ liệu mà người đó được phép xem.
-- Prefix hiện tại: kết quả phù hợp với phần người dùng đã gõ.
+- Completing **region** with **DEVELOPMENT** entered: returns only development regions.
+- Completing **region** with **PRODUCTION** entered: returns only production regions.
+- No environment entered yet: returns an empty list.
+- Invalid environment: does not throw unnecessary errors; returns an empty list.
+- Completing **environment**: region provider does not return region suggestions.
+- Completing another option: region provider does not interfere.
+- Different users: catalog returns only data that user is allowed to see.
+- Current prefix: results match what the user has typed so far.
 
-### Kiểm thử validation
+### Testing Validation
 
-- Region hợp lệ với environment được chọn: command được phép đi tiếp.
-- Region tồn tại nhưng không thuộc environment: service từ chối.
-- Region thuộc environment nhưng người dùng không có quyền: service từ chối.
-- Region từng được gợi ý nhưng đã bị thu hồi quyền trước khi thực thi: service từ chối.
-- Người dùng tự gõ region không nằm trong danh sách gợi ý: service vẫn kiểm tra và từ chối nếu không hợp lệ.
-- Environment hoặc artifact thiếu/không hợp lệ: Bean Validation từ chối trước khi command chạy.
+- Valid region for the selected environment: command proceeds.
+- Existing region not belonging to the environment: service rejects it.
+- Region belongs to the environment but user lacks permission: service rejects it.
+- Previously suggested region whose permission was revoked before execution: service rejects it.
+- User manually types a region outside the suggested list: service still validates and rejects if invalid.
+- Missing/invalid environment or artifact: Bean Validation rejects before the command runs.
 
-### Kiểm thử command
+### Testing the Command
 
-Dùng **@ShellTest** và **ShellTestClient** để kiểm tra command được parse và thực thi:
+Use **@ShellTest** and **ShellTestClient** to verify command parsing and execution:
 
 ```java
 @ShellTest
@@ -545,76 +545,76 @@ class DeploymentCommandTests {
 }
 ```
 
-Thông điệp và loại exception chính xác phụ thuộc exception mapping của ứng dụng. Test cần xác nhận command không gọi **DeploymentExecutor** khi policy từ chối. Có thể mock service hoặc dùng fake policy để kiểm tra side effect không xảy ra.
+The exact message and exception type depend on the application's exception mapping. Tests should confirm the command does not invoke **DeploymentExecutor** when policy rejects the call. You can mock the service or use a fake policy to verify no side effects occur.
 
-**ShellTestClient** kiểm tra đường đi thực thi command, không thay thế kiểm thử tương tác Tab trên JLine. Với provider, nên có unit test gọi provider bằng các **CompletionContext** đại diện và một integration test chạy shell JLine trong môi trường hỗ trợ terminal.
+**ShellTestClient** tests the command execution path and does not replace interactive Tab completion testing on JLine. For providers, include unit tests invoking the provider with representative **CompletionContext** instances and an integration test running the JLine shell in a terminal-capable environment.
 
-## 13. Khác biệt với Spring Shell 3.x
+## 13. Differences from Spring Shell 3.x
 
-Spring Shell 3.x thường khai báo completion cho từng option thông qua **ValueProvider** và **@ShellOption(valueProvider = ...)**. Cách đó phù hợp với danh sách tĩnh nhưng khó tạo gợi ý phụ thuộc chéo vào nhiều option trong cùng command.
+Spring Shell 3.x typically declared per-option completion via **ValueProvider** and **@ShellOption(valueProvider = ...)**. That works well for static lists but makes it hard to build suggestions that cross-depend on multiple options within the same command.
 
-Spring Shell 4 chuyển sang completion tập trung ở cấp command:
+Spring Shell 4 moves completion to a centralized command-level model:
 
 | Spring Shell 3.x | Spring Shell 4.x |
 | --- | --- |
 | **ValueProvider** | **CompletionProvider** |
 | **@ShellOption(valueProvider = ...)** | **@Command(completionProvider = "beanName")** |
-| Gợi ý gắn riêng vào option | Provider nhận toàn bộ **CompletionContext** của command |
-| **@OptionValues** | Đã bị loại bỏ |
-| Nhiều provider theo từng option | Có thể kết hợp bằng **CompositeCompletionProvider** |
+| Suggestions bound per option | Provider receives the command's full **CompletionContext** |
+| **@OptionValues** | Removed |
+| Multiple per-option providers | Composable via **CompositeCompletionProvider** |
 
-Migration guide 4.x nêu rõ completion được tập trung ở cấp command để giải quyết giới hạn của mô hình cũ: provider riêng cho từng option không có đủ khả năng phối hợp thông tin giữa các option.
+The 4.x migration guide notes that completion was centralized at the command level to overcome the old model's limitation: per-option providers lacked sufficient ability to coordinate state across options.
 
-Khi nâng cấp, không nên chỉ đổi tên **ValueProvider** thành **CompletionProvider**. Hãy chuyển logic sang một provider nhận toàn bộ context, kiểm tra option hiện tại và đọc các từ đã nhập để xây dựng gợi ý phù hợp.
+When upgrading, do not merely rename **ValueProvider** to **CompletionProvider**. Migrate the logic into a provider that receives the full context, inspects the current option, and reads entered words to construct appropriate suggestions.
 
-## 14. Lỗi thường gặp
+## 14. Common Errors
 
-| Hiện tượng | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | Resolution |
 | --- | --- | --- |
-| Không thấy gợi ý khi nhấn Tab | Đang dùng runner không có JLine completion | Kiểm tra JLine shell/runner |
-| Provider luôn trả danh sách rỗng | **getCommandOption()** không phải option mà provider xử lý | Kiểm tra tên option và **isOptionEqual(...)** |
-| Region không đổi khi đổi environment | Provider đọc nhầm token hoặc chỉ dùng danh sách cache chung | Đọc lại **getWords()** và lọc theo environment |
-| Gợi ý chỉ hoạt động với **--env=value** | Helper chỉ xử lý dạng option có dấu bằng | Hỗ trợ cả **--env value** |
-| Gợi ý chứa tài nguyên người dùng khác | Catalog không lọc theo principal/tenant | Lọc ở service truy vấn gợi ý |
-| Command vẫn nhận giá trị không nằm trong gợi ý | Completion không phải validation | Kiểm tra lại ở Bean Validation và service |
-| Người dùng chọn gợi ý cũ nhưng command thất bại | Trạng thái đã thay đổi sau khi completion | Xác thực lại ngay trước side effect |
-| Tab completion chậm | Truy vấn remote hoặc database mỗi lần nhấn Tab | Giới hạn truy vấn, cache và timeout |
-| Provider gợi ý sai option | Không kiểm tra **getCommandOption()** | Chỉ trả proposal cho option phù hợp |
-| Unit test pass nhưng Tab không hoạt động | Chưa kiểm tra với JLine terminal thực tế | Bổ sung integration/smoke test interactive |
+| No suggestions appear on Tab | Running with a runner that lacks JLine completion | Check the JLine shell/runner |
+| Provider always returns an empty list | **getCommandOption()** is not the option the provider handles | Check option name and **isOptionEqual(...)** |
+| Regions do not change when environment changes | Provider reads the wrong token or uses a shared cached list | Re-read **getWords()** and filter by environment |
+| Suggestions work only for **--env=value** | Helper only handles equals-sign syntax | Support **--env value** as well |
+| Suggestions leak another user's resources | Catalog does not filter by principal/tenant | Filter inside the suggestion query service |
+| Command still accepts unsuggested values | Completion is not validation | Re-check in Bean Validation and the service |
+| User selects an old suggestion and command fails | State changed after completion | Re-validate immediately before side effects |
+| Tab completion is slow | Remote or database query on every Tab press | Scope queries, cache, and set timeouts |
+| Provider suggests values for the wrong option | Missing **getCommandOption()** check | Return proposals only for the matching option |
+| Unit tests pass but Tab does not work | Not tested against a real JLine terminal | Add an interactive integration/smoke test |
 
-## 15. Checklist triển khai
+## 15. Implementation Checklist
 
-- Xác định option nào cần gợi ý phụ thuộc vào option khác.
-- Dùng **CompletionContext.getCommandOption()** để nhận biết option hiện tại.
-- Dùng **getWords()** hoặc phần buffer trước cursor để đọc ngữ cảnh đã nhập.
-- Khai báo provider thành Spring bean.
-- Gắn provider vào **@Command(completionProvider = "...")**.
-- Dùng **DefaultCompletionProvider**, **EnumCompletionProvider** hoặc **FileNameCompletionProvider** cho nhu cầu phổ biến.
-- Kết hợp nhiều provider bằng **CompositeCompletionProvider**.
-- Tạo **CompletionProposal** với value, display text và description phù hợp.
-- Lọc gợi ý theo người dùng và tenant hiện tại.
-- Giới hạn độ trễ, số lượng kết quả và truy vấn từ xa.
-- Dùng Bean Validation cho ràng buộc cơ bản của tham số.
-- Kiểm tra domain rule và authorization trong service khi command thực thi.
-- Không coi giá trị đã được gợi ý là giá trị đã được xác thực.
-- Kiểm thử provider, command và policy ở các tầng riêng.
-- Kiểm tra Tab completion trên JLine interactive shell.
+- Identify which options need suggestions dependent on other options.
+- Use **CompletionContext.getCommandOption()** to identify the current option.
+- Use **getWords()** or the buffer before the cursor to read entered context.
+- Declare the provider as a Spring bean.
+- Attach the provider via **@Command(completionProvider = "...")**.
+- Use **DefaultCompletionProvider**, **EnumCompletionProvider**, or **FileNameCompletionProvider** for common needs.
+- Combine multiple providers with **CompositeCompletionProvider**.
+- Build **CompletionProposal** objects with appropriate value, display text, and description.
+- Filter suggestions by the current user and tenant.
+- Bound latency, result count, and remote queries.
+- Use Bean Validation for basic parameter constraints.
+- Enforce domain rules and authorization in the service at execution time.
+- Never treat a suggested value as a validated value.
+- Test provider, command, and policy in separate layers.
+- Verify Tab completion in a JLine interactive shell.
 
-## 16. Bài tập thực hành
+## 16. Practice Exercise
 
-Mở rộng command **deploy** để gợi ý artifact theo environment và project:
+Extend the **deploy** command to suggest artifacts based on environment and project:
 
-1. Thêm option **--project**.
-2. Khi người dùng nhập project, chỉ gợi ý artifact thuộc project đó.
-3. Khi environment là production, chỉ gợi ý artifact đã được đánh dấu release-ready.
-4. Hiển thị tên artifact ở **displayText** và version ở **description**.
-5. Không gợi ý artifact thuộc tenant khác.
-6. Khi command thực thi, kiểm tra lại artifact vẫn tồn tại, thuộc project và được phép triển khai production.
-7. Viết test xác nhận artifact cũ đã bị thu hồi vẫn bị từ chối dù trước đó từng xuất hiện trong completion.
+1. Add a **--project** option.
+2. When the user enters a project, suggest only artifacts belonging to that project.
+3. When the environment is production, suggest only artifacts marked release-ready.
+4. Show the artifact name in **displayText** and the version in **description**.
+5. Do not suggest artifacts belonging to other tenants.
+6. When the command executes, re-verify that the artifact still exists, belongs to the project, and is permitted for production deployment.
+7. Write a test confirming that a stale revoked artifact is still rejected even if it previously appeared in completion.
 
-**Tiêu chí hoàn thành:** đổi project hoặc environment làm thay đổi danh sách gợi ý; người dùng có thể tự gõ giá trị ngoài danh sách nhưng service từ chối nếu vi phạm policy; không có side effect khi validation hoặc authorization thất bại.
+**Completion criteria:** changing project or environment updates the suggestion list; users can manually type values outside the list, yet the service rejects policy violations; no side effects occur when validation or authorization fails.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Shell 4.0.3 — Command Completion](https://docs.spring.io/spring-shell/reference/commands/completion.html)
 - [Spring Shell 4.0.3 — CompletionProvider API](https://docs.spring.io/spring-shell/reference/api/org/springframework/shell/core/command/completion/CompletionProvider.html)

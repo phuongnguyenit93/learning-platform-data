@@ -1,73 +1,73 @@
-# Đọc văn bản và quản lý charset, Unicode cùng dấu tiếng Việt
+# Reading Text and Managing Charsets, Unicode, and Vietnamese Diacritics
 
-Trong pipeline Retrieval-Augmented Generation (RAG), chất lượng truy xuất bắt đầu từ bước đọc dữ liệu. Nếu byte của tệp được giải mã bằng sai charset, nội dung tiếng Việt có thể biến thành chuỗi ký tự lỗi như `Tiáº¿ng Viá»‡t`. Nếu văn bản bị mất dấu, xuất hiện ký tự thay thế hoặc bị chuẩn hóa không nhất quán, embedding và kết quả tìm kiếm cũng bị ảnh hưởng.
+In a Retrieval-Augmented Generation (RAG) pipeline, retrieval quality starts at the data reading step. If a file's bytes are decoded with the wrong charset, Vietnamese content can turn into garbled character sequences like `Tiáº¿ng Viá»‡t`. If text loses diacritics, contains replacement characters, or is normalized inconsistently, embeddings and search results are also affected.
 
-Ứng dụng cần xác định encoding của nguồn, giải mã byte thành chuỗi Unicode đúng cách, xử lý BOM và chuẩn hóa văn bản có kiểm soát trước khi tạo `Document`, chia chunk và embedding. Các bước này cần giữ đủ thông tin để kiểm tra và dẫn nguồn trở lại nội dung gốc.
+The application must determine the source's encoding, decode bytes into Unicode strings properly, handle BOMs, and apply controlled text normalization before creating `Document` objects, chunking, and embedding. These steps must preserve enough information to inspect and cite back to the original content.
 
-Bài học thuộc chương **Thu thập tài liệu** của module **SPRING_AI_RAG**. Module hướng dẫn xây dựng ứng dụng Retrieval-Augmented Generation bằng Spring AI, kết hợp nạp và chia nhỏ tài liệu, embedding, vector store, truy xuất và bổ sung ngữ cảnh cho mô hình ngôn ngữ. Nội dung chú trọng đánh giá chất lượng câu trả lời, dẫn nguồn, bảo vệ dữ liệu, quan sát pipeline và tối ưu chi phí.
+This lesson belongs to the **Document Ingestion** chapter of the **SPRING_AI_RAG** module. The module teaches how to build Retrieval-Augmented Generation applications with Spring AI, combining document loading and splitting, embeddings, vector stores, retrieval, and context augmentation for language models. The content emphasizes answer quality evaluation, source citation, data protection, pipeline observability, and cost optimization.
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Phân biệt byte, charset, Unicode code point và chuỗi Java.
-- Chọn charset đúng cho nguồn văn bản và giải mã dữ liệu an toàn.
-- Nhận biết BOM, lỗi mojibake và các dạng Unicode tiếng Việt được mã hóa khác nhau.
-- Chuẩn hóa Unicode và xuống dòng mà vẫn giữ khả năng truy vết nguồn.
-- Xử lý văn bản từ tệp, HTTP, CSV, JSON và tài liệu nhị phân trước khi đưa vào Spring AI.
-- Xây dựng bước kiểm tra chất lượng văn bản trước khi chia chunk và tạo embedding.
+- Distinguish between bytes, charsets, Unicode code points, and Java strings.
+- Choose the right charset for a text source and decode data safely.
+- Recognize BOMs, mojibake errors, and different Unicode encodings of Vietnamese text.
+- Normalize Unicode and newlines while preserving source traceability.
+- Process text from files, HTTP, CSV, JSON, and binary documents before passing it into Spring AI.
+- Build text quality validation before chunking and generating embeddings.
 
-## 1. Từ byte đến văn bản mà RAG có thể sử dụng
+## 1. From Bytes to Text Usable by RAG
 
-Máy tính lưu dữ liệu tệp dưới dạng byte. Để biến các byte thành ký tự, chương trình phải biết quy tắc mã hóa của chúng. Quy tắc đó được gọi là **charset** hoặc character encoding. Kết quả giải mã thường được ứng dụng biểu diễn thành chuỗi Unicode.
+Computers store file data as bytes. To turn bytes into characters, a program must know their encoding rules. That rule is called a **charset** or character encoding. The decoded output is typically represented by the application as a Unicode string.
 
-Một pipeline đọc văn bản có thể mô tả như sau:
+A text reading pipeline can be described as follows:
 
 ```text
-Tệp hoặc response bytes
-    -> Xác định charset theo định dạng và metadata nguồn
-    -> Decode bytes thành Unicode text
-    -> Xử lý BOM, newline và Unicode normalization
-    -> Kiểm tra chất lượng và cấu trúc
-    -> Tạo Document
+File or response bytes
+    -> Determine charset from format and source metadata
+    -> Decode bytes into Unicode text
+    -> Handle BOM, newlines, and Unicode normalization
+    -> Validate quality and structure
+    -> Create Document
     -> Chunking -> Embedding -> Vector store
 ```
 
-Các khái niệm cần phân biệt:
+Key concepts to distinguish:
 
-| Khái niệm | Ý nghĩa | Ví dụ |
+| Concept | Meaning | Example |
 |---|---|---|
-| Byte | Đơn vị dữ liệu được lưu hoặc truyền | `E1 BA BF` |
-| Charset / encoding | Quy tắc ánh xạ byte thành ký tự | UTF-8, UTF-16LE, Windows-1258 |
-| Unicode | Hệ thống mã hóa ký tự dùng chung nhiều ngôn ngữ | Ký tự `ế` có code point U+1EBF ở dạng dựng sẵn |
-| Code point | Giá trị số xác định một ký tự Unicode | `U+1EBF` |
-| Java `String` | Chuỗi UTF-16 code unit trong JVM | `String text = "Tiếng Việt";` |
+| Byte | Unit of data stored or transmitted | `E1 BA BF` |
+| Charset / encoding | Rule mapping bytes to characters | UTF-8, UTF-16LE, Windows-1258 |
+| Unicode | Shared character encoding system across many languages | The character `ế` has code point U+1EBF in precomposed form |
+| Code point | Numeric value identifying a Unicode character | `U+1EBF` |
+| Java `String` | Sequence of UTF-16 code units in the JVM | `String text = "Tiếng Việt";` |
 
-Charset là quy tắc giải mã byte. Unicode xác định ký tự sau khi giải mã. Vì vậy, `UTF-8` và `Unicode` không phải hai lựa chọn đối lập: UTF-8 là một cách mã hóa các ký tự Unicode thành byte.
+A charset is the rule for decoding bytes. Unicode defines the characters after decoding. Therefore, `UTF-8` and `Unicode` are not opposing choices: UTF-8 is one way of encoding Unicode characters into bytes.
 
-Nếu byte UTF-8 bị giải mã như Windows-1252 hoặc ISO-8859-1, chương trình có thể tạo ra mojibake. Nếu byte không hợp lệ với charset đã chọn, một số API có thể thay byte lỗi bằng ký tự `�` (U+FFFD). Khi ký tự đã bị thay thế, thông tin gốc có thể không còn khôi phục được từ chuỗi kết quả.
+If UTF-8 bytes are decoded as Windows-1252 or ISO-8859-1, the program can produce mojibake. If bytes are invalid for the chosen charset, some APIs may replace the malformed bytes with `�` (U+FFFD). Once characters have been replaced, the original information may no longer be recoverable from the resulting string.
 
-## 2. UTF-8 và tiếng Việt
+## 2. UTF-8 and Vietnamese
 
-UTF-8 là lựa chọn mặc định phù hợp cho phần lớn dữ liệu văn bản mới, gồm tiếng Việt. UTF-8 mã hóa code point bằng một đến bốn byte. Ký tự tiếng Việt có dấu có thể chiếm nhiều byte; điều đó là bình thường và không có nghĩa nội dung bị lỗi.
+UTF-8 is the appropriate default choice for most new text data, including Vietnamese. UTF-8 encodes code points using one to four bytes. Vietnamese characters with diacritics can occupy multiple bytes; that is normal and does not mean the content is corrupted.
 
-Ví dụ, chuỗi `Tiếng Việt` được biểu diễn bằng các ký tự Unicode. Khi ghi ra UTF-8, mỗi ký tự được mã hóa thành byte theo quy tắc UTF-8. Nếu cùng chuỗi được ghi thành UTF-8 nhưng lúc đọc lại chương trình dùng charset khác, byte vẫn giữ nguyên nhưng ký tự hiển thị sẽ sai.
+For example, the string `Tiếng Việt` is represented by Unicode characters. When written as UTF-8, each character is encoded into bytes according to UTF-8 rules. If the same string is written as UTF-8 but read back using a different charset, the bytes remain the same while the displayed characters will be wrong.
 
-Một số nguồn cũ có thể dùng encoding khác:
+Some legacy sources may use other encodings:
 
-| Encoding | Tình huống có thể gặp | Lưu ý |
+| Encoding | Likely Scenario | Notes |
 |---|---|---|
-| UTF-8 | Tệp văn bản và API hiện đại | Nên dùng làm mặc định cho dữ liệu mới khi kiểm soát được cả đầu ghi và đầu đọc |
-| UTF-8 có BOM | Một số tệp được tạo bởi công cụ văn phòng hoặc trình soạn thảo | Cần xử lý BOM đầu tệp nếu parser không tự loại bỏ |
-| UTF-16LE / UTF-16BE | Một số tệp văn bản xuất từ ứng dụng hoặc hệ thống cũ | Xác định endianness bằng BOM hoặc đặc tả nguồn |
-| Windows-1258 | Một số dữ liệu tiếng Việt trên Windows cũ | Chỉ dùng khi nguồn xác nhận encoding và runtime hỗ trợ charset đó |
-| TCVN3 / VNI | Tài liệu tiếng Việt cũ | Cần bộ chuyển mã phù hợp; không thể mặc định giải mã bằng UTF-8 |
+| UTF-8 | Modern text files and APIs | Should be the default for new data when both writer and reader are controlled |
+| UTF-8 with BOM | Some files created by office tools or editors | Strip the leading BOM if the parser does not remove it automatically |
+| UTF-16LE / UTF-16BE | Some text files exported from legacy apps or systems | Determine endianness from BOM or source specification |
+| Windows-1258 | Some Vietnamese data on older Windows systems | Use only when the source confirms the encoding and the runtime supports that charset |
+| TCVN3 / VNI | Legacy Vietnamese documents | Requires an appropriate transcoder; cannot default to decoding as UTF-8 |
 
-Không nên thử lần lượt nhiều charset rồi chọn kết quả “trông có vẻ đúng” trong luồng xử lý production. Cần ưu tiên metadata đáng tin cậy từ nguồn, định dạng tệp hoặc hợp đồng trao đổi dữ liệu. Heuristic chỉ nên là phương án dự phòng có log và bước kiểm tra, vì một chuỗi có thể trông hợp lệ dù đã bị giải mã sai.
+Do not try multiple charsets sequentially and pick whichever result "looks right" in production pipelines. Prioritize trustworthy metadata from the source, file format, or data exchange contract. Heuristics should only be a fallback with logging and validation, because a string can look valid even after being decoded incorrectly.
 
-## 3. Giải mã tệp văn bản trong Java
+## 3. Decoding Text Files in Java
 
-### 3.1. Khai báo charset tường minh
+### 3.1. Declare the Charset Explicitly
 
-Với tệp được quy định là UTF-8, hãy truyền charset rõ ràng khi đọc. Không phụ thuộc vào charset mặc định của hệ điều hành hoặc JVM.
+For files specified as UTF-8, always pass the charset explicitly when reading. Do not rely on the operating system or JVM default charset.
 
 ```java
 import java.io.IOException;
@@ -78,7 +78,7 @@ import java.nio.file.Path;
 String text = Files.readString(path, StandardCharsets.UTF_8);
 ```
 
-Với API đọc theo dòng:
+With line-by-line reading APIs:
 
 ```java
 try (var reader = Files.newBufferedReader(path, StandardCharsets.UTF_8)) {
@@ -93,11 +93,11 @@ try (var reader = Files.newBufferedReader(path, StandardCharsets.UTF_8)) {
 }
 ```
 
-`readLine()` bỏ ký tự kết thúc dòng, vì vậy ví dụ chủ động thêm `\n`. Nếu vị trí ký tự, dòng hoặc byte là căn cứ để trích dẫn nguồn, cần xác định và lưu quy ước newline trước khi thay đổi nội dung.
+`readLine()` strips line terminators, so the example explicitly appends `\n`. If character, line, or byte offsets serve as the basis for source citations, define and store the newline convention before modifying the content.
 
-### 3.2. Giải mã nghiêm ngặt khi cần phát hiện byte lỗi
+### 3.2. Strict Decoding When Detecting Malformed Bytes
 
-Một số constructor giải mã có thể thay byte lỗi bằng ký tự thay thế. Trong pipeline nạp dữ liệu, điều đó có thể che giấu lỗi nguồn. Khi cần phát hiện dữ liệu không hợp lệ, tạo `CharsetDecoder` với chế độ `REPORT`:
+Some decoding constructors silently replace malformed bytes with replacement characters. In an ingestion pipeline, that can hide source errors. When you need to detect invalid data, create a `CharsetDecoder` with `REPORT` mode:
 
 ```java
 import java.io.IOException;
@@ -128,13 +128,13 @@ static String readUtf8Strict(Path path) throws IOException {
 }
 ```
 
-Với chế độ `REPORT`, byte không hợp lệ khiến decoder báo lỗi thay vì âm thầm thay bằng `�`. Ứng dụng có thể ghi nhận tài liệu thất bại, giữ nguồn để điều tra và yêu cầu xác nhận charset. Không nên tự động bỏ byte lỗi hoặc chuyển sang charset khác mà không ghi nhận quyết định đó.
+With `REPORT` mode, invalid bytes cause the decoder to throw an error instead of silently substituting `�`. The application can mark the document as failed, retain the source for investigation, and request charset confirmation. Do not automatically discard malformed bytes or switch to another charset without recording that decision.
 
-`Files.readString(path, StandardCharsets.UTF_8)` cũng là lựa chọn ngắn gọn cho tệp vừa với bộ nhớ; hãy chọn cách đọc streaming cho tệp lớn. Việc chỉ định charset tường minh vẫn là điều cần thiết trong cả hai trường hợp.
+`Files.readString(path, StandardCharsets.UTF_8)` is also a concise option for files that fit in memory; choose streaming reads for large files. Specifying the charset explicitly remains necessary in both cases.
 
-### 3.3. Charset cũ phải được xác nhận
+### 3.3. Legacy Charsets Must Be Confirmed
 
-Nếu hệ thống nguồn xác nhận tệp dùng Windows-1258, có thể lấy charset theo tên nếu JDK đang chạy hỗ trợ:
+If the source system confirms that a file uses Windows-1258, you can retrieve the charset by name if supported by the running JDK:
 
 ```java
 import java.nio.charset.Charset;
@@ -143,13 +143,13 @@ Charset legacyCharset = Charset.forName("windows-1258");
 String text = Files.readString(path, legacyCharset);
 ```
 
-Tên charset và khả năng hỗ trợ cần được kiểm tra trong môi trường chạy. Với TCVN3 hoặc VNI, có thể cần thư viện hoặc bước chuyển mã chuyên dụng. Không đổi encoding bằng cách thay chuỗi ký tự sau khi decode sai; cần quay lại byte gốc và giải mã bằng đúng bảng mã.
+Charset names and runtime support must be verified in the target environment. For TCVN3 or VNI, a dedicated library or transcoding step may be required. Do not fix encoding by replacing characters in a string after an incorrect decode; go back to the raw bytes and decode with the right codepage.
 
-## 4. BOM và ký tự đầu tệp
+## 4. BOM and Leading File Characters
 
-BOM (Byte Order Mark) là dấu hiệu ở đầu luồng byte có thể chỉ ra encoding hoặc byte order. UTF-8 không cần BOM để xác định byte order, nhưng một số công cụ vẫn thêm ba byte `EF BB BF` ở đầu tệp. Khi giải mã UTF-8, BOM có thể xuất hiện trong Java `String` dưới dạng U+FEFF.
+A BOM (Byte Order Mark) is a marker at the beginning of a byte stream that can indicate encoding or byte order. UTF-8 does not need a BOM to indicate byte order, yet some tools still prepend three bytes `EF BB BF` at the start of a file. When decoded as UTF-8, the BOM can appear in a Java `String` as U+FEFF.
 
-Nếu parser không tự xử lý, ký tự này có thể làm hỏng tên cột CSV đầu tiên, heading Markdown, khóa JSON hoặc nội dung chunk đầu tiên. Có thể bỏ một BOM UTF-8 ở đầu nội dung sau khi đã giải mã đúng:
+If a parser does not handle it automatically, this character can corrupt the first CSV column header, Markdown heading, JSON key, or the first chunk's content. You can strip a single leading UTF-8 BOM after decoding properly:
 
 ```java
 static String removeLeadingBom(String text) {
@@ -160,26 +160,26 @@ static String removeLeadingBom(String text) {
 }
 ```
 
-Chỉ xử lý U+FEFF ở đầu luồng theo quy tắc định dạng. Không xóa mọi ký tự U+FEFF ở giữa văn bản một cách mù quáng, vì ký tự này có thể có ý nghĩa trong một số nội dung.
+Only handle U+FEFF at the start of the stream according to format rules. Do not blindly delete all U+FEFF characters in the middle of text, as this character can carry meaning in certain content.
 
-Với UTF-16, BOM có thể giúp xác định little-endian hoặc big-endian. Nếu không có BOM, phải dựa vào đặc tả nguồn hoặc metadata; không suy đoán byte order tùy tiện.
+For UTF-16, a BOM can help identify little-endian or big-endian byte order. If there is no BOM, rely on the source specification or metadata; do not guess byte order arbitrarily.
 
-## 5. Unicode và các dạng biểu diễn dấu tiếng Việt
+## 5. Unicode and Representations of Vietnamese Diacritics
 
-Unicode cho phép một ký tự hiển thị được biểu diễn theo nhiều chuỗi code point tương đương về mặt chuẩn tắc. Chẳng hạn, chữ `ế` có thể được biểu diễn bằng một code point dựng sẵn U+1EBF, hoặc bằng chữ `e` kết hợp các dấu dạng combining mark.
+Unicode allows a visual character to be represented by multiple canonically equivalent code point sequences. For example, the letter `ế` can be represented as a single precomposed code point U+1EBF, or as the letter `e` combined with combining marks.
 
-Hai chuỗi có thể hiển thị giống nhau nhưng có dãy code point khác nhau. Điều này ảnh hưởng đến so sánh chuỗi, tìm kiếm chính xác, tính hash và một số phép xử lý văn bản.
+Two strings can look identical visually while having different sequences of code points. This affects string comparisons, exact matching, hash calculation, and certain text processing operations.
 
-Các dạng chuẩn hóa phổ biến:
+Common normalization forms:
 
-| Dạng | Cách hoạt động | Trường hợp sử dụng |
+| Form | How It Works | Use Case |
 |---|---|---|
-| NFC | Kết hợp các chuỗi có thể tạo thành ký tự dựng sẵn theo dạng chuẩn tắc | Lựa chọn thông dụng để lưu và lập chỉ mục văn bản thống nhất |
-| NFD | Phân rã ký tự thành chuỗi thành phần theo dạng chuẩn tắc | Một số quy trình phân tích hoặc xử lý dấu cần dạng phân rã |
-| NFKC | Chuẩn hóa tương thích, có thể gộp các ký tự tương đương theo quy tắc compatibility | Chỉ dùng khi yêu cầu nghiệp vụ xác định rõ vì có thể làm mất khác biệt định dạng |
-| NFKD | Phân rã theo dạng compatibility | Dùng trong một số quy trình tìm kiếm hoặc biến đổi chuyên biệt, cần kiểm soát |
+| NFC | Composes sequences that can form precomposed characters canonically | Common choice for storing and indexing uniform text |
+| NFD | Decomposes characters into component sequences canonically | Certain analysis or diacritic-processing workflows requiring decomposed form |
+| NFKC | Compatibility normalization; may merge characters equivalent under compatibility rules | Use only when business requirements clearly specify it, as it can lose formatting distinctions |
+| NFKD | Compatibility decomposition | Used in specialized search or transformation workflows, requiring control |
 
-Với nội dung tiếng Việt trong RAG, NFC thường là lựa chọn phù hợp để thống nhất văn bản trước khi chia chunk và embedding:
+For Vietnamese content in RAG, NFC is usually the right choice to unify text before chunking and embedding:
 
 ```java
 import java.text.Normalizer;
@@ -187,15 +187,15 @@ import java.text.Normalizer;
 String normalized = Normalizer.normalize(text, Normalizer.Form.NFC);
 ```
 
-Không nên tự ý loại bỏ dấu tiếng Việt trong nội dung chính. `ma`, `má`, `mà`, `mã` có thể mang nghĩa khác nhau. Xóa dấu có thể làm giảm chất lượng tìm kiếm và làm thay đổi nội dung được trích dẫn. Nếu sản phẩm cần tìm kiếm không dấu, hãy tạo trường phụ dành riêng cho mục đích đó, giữ nguyên nội dung chuẩn làm bằng chứng và đánh giá riêng chất lượng truy xuất.
+Do not arbitrarily strip Vietnamese diacritics in the main content. `ma`, `má`, `mà`, and `mã` can carry completely different meanings. Stripping diacritics degrades search quality and alters quoted content. If a product requires accent-insensitive search, create a secondary field dedicated to that purpose, preserve the canonical content as evidence, and evaluate retrieval quality separately.
 
-NFKC cũng không nên được dùng như một bước “làm sạch” mặc định cho mọi tài liệu. Nó có thể biến đổi các ký tự tương đương theo compatibility và làm thay đổi nội dung mà nguồn muốn giữ. Chọn dạng chuẩn hóa theo yêu cầu rõ ràng và áp dụng nhất quán cho dữ liệu lập chỉ mục cùng truy vấn.
+NFKC should also not be used as a default "cleanup" step for every document. It can transform compatibility-equivalent characters and alter content the source intended to preserve. Choose a normalization form based on explicit requirements and apply it consistently to both indexed data and queries.
 
-## 6. Chuẩn hóa xuống dòng, khoảng trắng và ký tự điều khiển
+## 6. Normalizing Newlines, Whitespace, and Control Characters
 
-Văn bản có thể đến từ Windows (`CRLF`), Unix (`LF`) hoặc hệ thống cũ (`CR`). Việc thống nhất newline giúp chunker hoạt động ổn định hơn, nhưng có thể ảnh hưởng đến số dòng dùng trong trích dẫn.
+Text can originate from Windows (`CRLF`), Unix (`LF`), or legacy systems (`CR`). Unifying newlines helps chunkers behave more reliably, though it can affect line numbers used in citations.
 
-Ví dụ chuẩn hóa newline:
+Example newline normalization:
 
 ```java
 static String normalizeNewlines(String text) {
@@ -204,21 +204,21 @@ static String normalizeNewlines(String text) {
 }
 ```
 
-Không nên xóa toàn bộ whitespace hoặc gộp mọi dòng thành một đoạn. Xuống dòng có thể thể hiện tiêu đề, danh sách, bảng, code block hoặc ranh giới đoạn văn. Cần hiểu cấu trúc nguồn trước khi chuẩn hóa.
+Do not strip all whitespace or collapse every line into a single paragraph. Line breaks can represent headings, lists, tables, code blocks, or paragraph boundaries. Understand the source structure before normalizing.
 
-Một số ký tự điều khiển hoặc ký tự zero-width có thể xuất hiện trong dữ liệu copy/paste, OCR hoặc HTML. Hãy đo lường và xử lý theo danh sách cho phép của định dạng nguồn. Không xóa hàng loạt ký tự Unicode chỉ vì chúng không hiển thị; có thể làm mất dấu kết hợp, ký tự ngôn ngữ hoặc cấu trúc văn bản hợp lệ.
+Certain control characters or zero-width characters can appear in copy/pasted data, OCR output, or HTML. Measure and handle them against an allowlist for the source format. Do not bulk-delete Unicode characters just because they are non-printing; you risk stripping combining marks, language characters, or valid text structure.
 
-## 7. Đọc văn bản từ HTTP và API
+## 7. Reading Text from HTTP and APIs
 
-Khi lấy nội dung qua HTTP, cần xem xét header `Content-Type`, ví dụ:
+When fetching content over HTTP, inspect the `Content-Type` header, for example:
 
 ```http
 Content-Type: text/plain; charset=UTF-8
 ```
 
-Charset trong header là tín hiệu về cách giải mã response body. Ứng dụng nên tuân theo hợp đồng API và quy tắc của media type, đồng thời kiểm tra dữ liệu khi có bất thường. Không nên bỏ qua header rồi tự giải mã mọi response theo charset mặc định của máy.
+The charset in the header signals how to decode the response body. Applications should follow the API contract and media type rules while validating data for anomalies. Do not ignore the header and decode every response with the machine's default charset.
 
-Ví dụ đọc một response văn bản UTF-8 bằng Java HTTP Client:
+Example of reading a UTF-8 text response using the Java HTTP Client:
 
 ```java
 HttpResponse<byte[]> response = client.send(
@@ -227,44 +227,44 @@ HttpResponse<byte[]> response = client.send(
 );
 
 if (response.statusCode() / 100 != 2) {
-    throw new IOException("Không thể tải tài liệu: HTTP " + response.statusCode());
+    throw new IOException("Unable to download document: HTTP " + response.statusCode());
 }
 
 String contentType = response.headers()
     .firstValue("Content-Type")
     .orElse("");
 
-// Ví dụ này áp dụng khi hợp đồng nguồn xác nhận response là UTF-8.
+// This example applies when the source contract confirms the response is UTF-8.
 String text = new String(response.body(), StandardCharsets.UTF_8);
 ```
 
-Đoạn code trên giả định nguồn đã thống nhất UTF-8; nó chưa phải bộ phân tích đầy đủ cho mọi `Content-Type`. Trong ứng dụng production, cần parse media type và charset, giới hạn kích thước response, kiểm tra status, timeout, redirect và loại nội dung được phép. Nếu charset không rõ hoặc không hỗ trợ, ghi nhận lỗi thay vì đoán.
+The snippet above assumes the source has agreed on UTF-8; it is not a full parser for every `Content-Type`. In production applications, parse the media type and charset, limit response size, and check status, timeouts, redirects, and allowed content types. If the charset is unknown or unsupported, log an error instead of guessing.
 
-Đối với HTML, charset có thể được mô tả bởi HTTP header hoặc khai báo trong tài liệu. Parser HTML phù hợp nên chịu trách nhiệm xử lý quy tắc encoding của HTML và cấu trúc DOM. Tránh tự tách văn bản bằng regex rồi bỏ qua encoding và markup.
+For HTML, the charset can be specified by the HTTP header or declared inside the document. A proper HTML parser should handle HTML encoding rules and DOM structure. Avoid splitting text manually with regex while ignoring encoding and markup.
 
-## 8. CSV, JSON và tài liệu nhị phân
+## 8. CSV, JSON, and Binary Documents
 
-Không phải nguồn nào cũng nên được xử lý như một tệp text thuần.
+Not every source should be treated as a plain text file.
 
-| Định dạng | Cách tiếp cận |
+| Format | Approach |
 |---|---|
-| TXT, Markdown | Đọc bằng charset được quy định; xử lý BOM và newline; giữ cấu trúc heading và code block |
-| CSV | Dùng parser CSV; xác định charset, delimiter, quote và BOM; kiểm tra header tiếng Việt |
-| JSON | Dùng JSON parser; tuân thủ encoding theo đặc tả và hợp đồng API; không tự tách bằng chuỗi |
-| HTML | Dùng HTML parser; xem xét charset HTTP và khai báo trong tài liệu; loại phần markup theo quy tắc |
-| PDF | Dùng PDF text extractor; PDF là định dạng nhị phân và có thể chứa font mapping hoặc nội dung scan |
-| DOCX / XLSX / PPTX | Dùng parser tương ứng như Apache POI hoặc tích hợp phù hợp; không giải mã byte của file Office như UTF-8 |
-| Ảnh scan | Dùng OCR có hỗ trợ ngôn ngữ tiếng Việt nếu cần; kiểm tra lỗi nhận dạng dấu và bố cục |
+| TXT, Markdown | Read with the specified charset; handle BOM and newlines; preserve heading and code block structure |
+| CSV | Use a CSV parser; verify charset, delimiter, quoting, and BOM; inspect Vietnamese headers |
+| JSON | Use a JSON parser; follow encoding per spec and API contract; do not split strings manually |
+| HTML | Use an HTML parser; check HTTP charset and in-document declarations; strip markup by rules |
+| PDF | Use a PDF text extractor; PDF is a binary format and may contain font mappings or scanned content |
+| DOCX / XLSX / PPTX | Use appropriate parsers such as Apache POI or suitable integrations; do not decode Office file bytes as UTF-8 |
+| Scanned images | Use OCR with Vietnamese language support when needed; inspect diacritic recognition and layout errors |
 
-Với CSV, BOM UTF-8 có thể khiến tên cột đầu tiên trở thành `\uFEFFemployeeId` nếu parser không xử lý. Với JSON, hãy để parser xử lý cấu trúc và escape sequence. Với PDF hoặc tài liệu Office, việc trích xuất văn bản phải hiểu định dạng nhị phân; chỉ sau bước trích xuất mới áp dụng các quy tắc chuẩn hóa văn bản.
+With CSV, a UTF-8 BOM can turn the first column name into `\uFEFFemployeeId` if the parser does not handle it. With JSON, let the parser handle structure and escape sequences. With PDF or Office documents, text extraction must understand the binary format; only apply text normalization rules after extraction.
 
-OCR tiếng Việt cần được kiểm tra riêng. Một chữ `ộ` có thể bị nhận thành `o`, `ô` hoặc ký tự khác; nếu không kiểm tra, lỗi đó sẽ được embedding và lưu vào vector store như thể nội dung đúng. Có thể dùng confidence score, kiểm tra mẫu hoặc quy trình duyệt đối với tài liệu quan trọng.
+Vietnamese OCR requires dedicated verification. A character like `ộ` can be misrecognized as `o`, `ô`, or another glyph; without checking, those errors get embedded and stored in the vector store as if they were valid content. Use confidence scores, sample checks, or review workflows for critical documents.
 
-## 9. Đưa văn bản đã xử lý vào Spring AI `Document`
+## 9. Putting Processed Text into a Spring AI `Document`
 
-Sau khi giải mã và chuẩn hóa, ứng dụng có thể tạo `Document` chứa văn bản cùng metadata nguồn. Bước đọc và chuẩn hóa nên nằm trước chunking, embedding và lưu vector.
+After decoding and normalization, the application can construct a `Document` containing the text and source metadata. Reading and normalization should precede chunking, embedding, and vector storage.
 
-Ví dụ đơn giản:
+Simple example:
 
 ```java
 String rawText = Files.readString(path, StandardCharsets.UTF_8);
@@ -286,114 +286,114 @@ Document sourceText = Document.builder()
     .build();
 ```
 
-Đây là minh họa mô hình dữ liệu. Với tài liệu lớn hoặc có cấu trúc, parser nên tạo nhiều `Document` hoặc cấu trúc trung gian giữ trang, heading và vị trí trước khi chunking. Một `Document` chứa toàn bộ văn bản nguồn trong ví dụ chưa có nghĩa là toàn bộ nội dung nên được đưa thẳng vào vector store như một chunk duy nhất.
+This illustrates the data model. For large or structured documents, the parser should produce multiple `Document` objects or an intermediate structure retaining pages, headings, and positions before chunking. Having a single `Document` containing the entire source text in the example does not mean all content should go straight into the vector store as a single chunk.
 
-Metadata như `sourceCharset` và `unicodeNormalization` hỗ trợ điều tra dữ liệu. Cần lưu thêm ID nguồn, phiên bản, loại nội dung, vị trí và thông tin quyền theo thiết kế của ứng dụng. Không ghi credential, thông tin bí mật hoặc nội dung nhạy cảm vào metadata hay log chỉ để phục vụ debug.
+Metadata such as `sourceCharset` and `unicodeNormalization` aid data investigation. Also store source ID, version, content type, location, and permission info according to your application design. Do not write credentials, secrets, or sensitive content into metadata or logs merely for debugging.
 
-## 10. Giữ khả năng dẫn nguồn khi chuẩn hóa
+## 10. Preserving Source Provenance During Normalization
 
-Chuẩn hóa Unicode và newline có thể thay đổi số lượng code point hoặc vị trí ký tự trong chuỗi. Ví dụ, một ký tự dựng sẵn ở NFC có thể trở thành nhiều code point ở NFD. Nếu hệ thống lưu `startOffset` và `endOffset`, offset trên chuỗi đã chuẩn hóa có thể không còn trùng với offset trên văn bản trích xuất ban đầu.
+Unicode and newline normalization can change the number of code points or character offsets within a string. For example, one precomposed character in NFC may become multiple code points in NFD. If the system stores `startOffset` and `endOffset`, offsets on the normalized string may no longer match offsets on the initially extracted text.
 
-Để giữ khả năng kiểm chứng:
+To preserve verifiability:
 
-- Giữ tệp gốc hoặc tham chiếu bất biến đến nguồn có thẩm quyền.
-- Lưu bản trích xuất gốc trước khi chuẩn hóa nếu quy trình cần kiểm toán.
-- Ghi rõ phiên bản parser, charset và dạng Unicode normalization đã áp dụng.
-- Ưu tiên định vị theo trang, heading, ID bảng hoặc ID bản ghi khi nguồn có cấu trúc.
-- Nếu cần offset ký tự, duy trì ánh xạ từ đoạn chuẩn hóa về vị trí của bản trích xuất gốc.
-- Khi tạo citation, lấy vị trí từ metadata đã được kiểm chứng; không suy ra trang hoặc dòng chỉ từ thứ tự chunk.
+- Retain the original file or an immutable reference to the authoritative source.
+- Store the raw extracted text before normalization if the workflow requires auditing.
+- Record the parser version, charset, and Unicode normalization form applied.
+- Prefer locating by page, heading, table ID, or record ID when the source is structured.
+- If character offsets are needed, maintain a mapping from normalized segments back to positions in the raw extracted text.
+- When generating citations, pull locations from verified metadata; do not infer page or line numbers solely from chunk index.
 
-Việc chuẩn hóa không được làm mất mối liên hệ giữa chunk và tài liệu gốc. Một câu trả lời có nội dung đúng nhưng dẫn đến sai trang hoặc sai phiên bản vẫn là một kết quả khó kiểm chứng.
+Normalization must not sever the link between a chunk and its original document. An answer with accurate content that cites the wrong page or wrong version remains hard to verify.
 
-## 11. Phát hiện mojibake và lỗi văn bản tiếng Việt
+## 11. Detecting Mojibake and Vietnamese Text Errors
 
-Một số dấu hiệu thường gặp:
+Common symptoms:
 
-| Dấu hiệu | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Likely Cause | Remediation |
 |---|---|---|
-| `Tiáº¿ng Viá»‡t` thay cho `Tiếng Việt` | Byte UTF-8 bị giải mã bằng charset đơn byte như Windows-1252 hoặc ISO-8859-1 | Quay lại byte nguồn và giải mã bằng UTF-8 nếu nguồn xác nhận UTF-8 |
-| Xuất hiện nhiều ký tự `�` | Byte không hợp lệ hoặc decoder đã thay byte lỗi | Dùng chế độ strict decode, kiểm tra charset và nguồn |
-| Chữ tiếng Việt mất dấu | OCR, chuyển mã hoặc bước làm sạch đã loại dấu | Kiểm tra dữ liệu trước từng bước; lấy lại nguồn nếu thông tin đã mất |
-| Ký tự đầu cột CSV bị lạ | BOM chưa được xử lý | Kiểm tra U+FEFF ở đầu nội dung và dùng parser BOM-aware |
-| Hai chuỗi nhìn giống nhau nhưng so sánh không bằng | Dạng Unicode NFC/NFD khác nhau | Chuẩn hóa nhất quán trước so sánh và lập chỉ mục |
-| Nội dung có dấu bị đảo hoặc sai chữ | Dùng nhầm TCVN3, VNI, Windows-1258 hoặc charset khác | Xác nhận encoding gốc và chuyển mã bằng công cụ phù hợp |
+| `Tiáº¿ng Viá»‡t` instead of `Tiếng Việt` | UTF-8 bytes decoded with a single-byte charset such as Windows-1252 or ISO-8859-1 | Return to source bytes and decode as UTF-8 if source confirms UTF-8 |
+| Frequent `�` characters | Malformed bytes or decoder substituted error bytes | Use strict decode mode, check charset and source |
+| Vietnamese text missing diacritics | OCR, transcoding, or cleanup step stripped accents | Inspect data before each step; re-fetch source if information is lost |
+| Strange characters at start of first CSV column | Unhandled BOM | Check for leading U+FEFF and use a BOM-aware parser |
+| Two visually identical strings fail equality checks | Different Unicode NFC/NFD forms | Normalize consistently before comparison and indexing |
+| Accented text scrambled or wrong letters | Wrong legacy charset such as TCVN3, VNI, Windows-1258, or others | Confirm original encoding and transcode using an appropriate tool |
 
-Không nên sửa mojibake bằng các phép thay chuỗi như thay `Ã` thành `ă` hoặc `áº` thành một ký tự tiếng Việt. Những chuỗi sai có thể phát sinh từ nhiều encoding khác nhau; thay thế thủ công thường làm hỏng dữ liệu hợp lệ và không giải quyết nguyên nhân gốc.
+Do not fix mojibake using string replacements such as replacing `Ã` with `ă` or `áº` with a Vietnamese character. Corrupted sequences can arise from multiple encodings; manual replacements often corrupt valid data and fail to address the root cause.
 
-## 12. Kiểm tra chất lượng trước khi lập chỉ mục
+## 12. Quality Validation Before Indexing
 
-Trước khi chunking, cần có bước validation để phát hiện dữ liệu lỗi sớm. Một số kiểm tra hữu ích:
+Before chunking, include a validation step to catch bad data early. Useful checks include:
 
-1. **Giải mã:** nguồn có charset xác định không; decoder có báo lỗi không; có byte hoặc ký tự thay thế bất thường không?
-2. **BOM:** có BOM ở đầu tệp không; parser đã xử lý đúng chưa?
-3. **Unicode:** văn bản có được chuẩn hóa theo quy tắc thống nhất không; có ký tự combining mark bất thường hoặc chuỗi không hợp lệ không?
-4. **Ngôn ngữ và dấu:** mẫu nội dung tiếng Việt có giữ dấu; có mojibake hoặc mất dấu hàng loạt không?
-5. **Cấu trúc:** tiêu đề, đoạn, bảng, danh sách và code block có còn đúng trật tự không?
-6. **Độ đầy đủ:** số trang, số dòng, số bản ghi hoặc kích thước trích xuất có hợp lý so với nguồn không?
-7. **Nội dung rỗng/trùng:** parser có tạo nội dung rỗng, lặp header/footer hoặc nhiều bản sao giống nhau không?
-8. **Truy vết:** có ID tài liệu, phiên bản, charset và vị trí nguồn để điều tra không?
+1. **Decoding:** does the source have a defined charset; did the decoder report errors; are there anomalous bytes or replacement characters?
+2. **BOM:** is there a leading BOM; did the parser handle it properly?
+3. **Unicode:** is text normalized under a consistent rule; are there abnormal combining marks or invalid sequences?
+4. **Language and diacritics:** do Vietnamese text samples retain diacritics; is there mojibake or widespread accent loss?
+5. **Structure:** are headings, paragraphs, tables, lists, and code blocks still in proper order?
+6. **Completeness:** are page counts, line counts, record counts, or extracted sizes reasonable relative to the source?
+7. **Empty/duplicate content:** did the parser generate empty content, repeated headers/footers, or identical duplicates?
+8. **Traceability:** are document ID, version, charset, and source location available for investigation?
 
-Ví dụ, một bộ kiểm tra đơn giản có thể phát hiện ký tự thay thế và nội dung rỗng:
+For example, a simple validator can detect replacement characters and empty content:
 
 ```java
 static void validateExtractedText(String text) {
     if (text == null || text.isBlank()) {
-        throw new IllegalArgumentException("Nội dung trích xuất rỗng");
+        throw new IllegalArgumentException("Extracted content is empty");
     }
 
     if (text.indexOf('\uFFFD') >= 0) {
         throw new IllegalArgumentException(
-            "Nội dung có ký tự thay thế U+FFFD; cần kiểm tra charset"
+            "Content contains replacement character U+FFFD; check charset"
         );
     }
 }
 ```
 
-Đây chỉ là kiểm tra cơ bản. Không phải mọi tài liệu có U+FFFD đều do lỗi decode ở lần nạp hiện tại; ký tự đó có thể đã có trong nguồn. Ngược lại, văn bản giải mã sai vẫn có thể không chứa U+FFFD. Vì vậy, nên kết hợp validation tự động với mẫu kiểm tra trực quan, thống kê theo nguồn và kiểm tra chất lượng trích xuất.
+This is only a baseline check. Not every document containing U+FFFD was caused by a decode error in the current run; the character may already exist in the source. Conversely, improperly decoded text might still contain no U+FFFD. Therefore, combine automated validation with visual spot checks, per-source statistics, and extraction quality checks.
 
-## 13. Ảnh hưởng đến embedding, retrieval và chi phí
+## 13. Impact on Embeddings, Retrieval, and Cost
 
-Lỗi encoding hoặc mất dấu làm thay đổi nội dung đầu vào embedding model. Khi câu hỏi có dấu tiếng Việt nhưng tài liệu đã bị mojibake hoặc chuyển thành không dấu, khoảng cách vector có thể không phản ánh đúng quan hệ ngữ nghĩa. Lỗi này thường khó phát hiện ở bước truy vấn vì vector store vẫn trả về kết quả, chỉ là kết quả kém phù hợp.
+Encoding errors or lost diacritics alter the input sent to the embedding model. When a query has Vietnamese diacritics while the indexed document has mojibake or stripped accents, vector distances may not accurately reflect semantic relationships. This bug is often hard to catch at query time because the vector store still returns results—just poorly relevant ones.
 
-Chuẩn hóa nhất quán giúp giảm khác biệt không cần thiết giữa các nguồn. Tuy nhiên, chuẩn hóa không thể phục hồi nội dung đã bị mất hoặc giải mã sai. Nếu văn bản gốc đã hỏng, cần quay lại nguồn và xử lý lại trước khi tạo embedding.
+Consistent normalization reduces unnecessary variance across sources. However, normalization cannot recover lost or misdecoded content. If the source text is already corrupted, go back to the source and reprocess before generating embeddings.
 
-Chất lượng đọc văn bản cũng ảnh hưởng chi phí:
+Text reading quality also affects cost:
 
-- Ký tự lỗi hoặc header/footer lặp làm tăng token nhưng không tăng bằng chứng hữu ích.
-- Parser giữ sai cấu trúc có thể tạo chunk quá nhiều hoặc quá lớn.
-- Nạp lại toàn bộ tài liệu khi chỉ một phần nhỏ thay đổi làm tăng số lần tạo embedding.
-- Chuẩn hóa không nhất quán có thể tạo các bản nội dung gần trùng lặp trong vector store.
+- Corrupted characters or repeated headers/footers increase token counts without adding useful evidence.
+- Parsers that misread structure can produce too many or oversized chunks.
+- Re-ingesting entire documents when only a small section changed increases embedding calls.
+- Inconsistent normalization can create near-duplicate content entries in the vector store.
 
-Nên ghi nhận số byte nguồn, số ký tự/code point sau decode, số chunk, số token ước tính và số lỗi parser theo từng lần ingest. Các chỉ số này giúp nhận biết một nguồn đột nhiên tạo ra lượng văn bản bất thường hoặc mất dấu so với phiên bản trước. Log chỉ nên chứa metadata cần thiết, tránh ghi toàn bộ nội dung nhạy cảm.
+Record source byte count, post-decode character/code point count, chunk count, estimated token count, and parser errors per ingest run. These metrics help spot when a source suddenly yields an unusual volume of text or loses diacritics compared to the previous version. Logs should contain only necessary metadata, avoiding full dumps of sensitive content.
 
-## 14. Ví dụ xử lý tệp chính sách tiếng Việt
+## 14. Example: Processing a Vietnamese Policy File
 
-Giả sử hệ thống nhận `quy-trinh-hoan-tien.txt` từ kho tài liệu nội bộ. Hợp đồng nguồn quy định file được mã hóa UTF-8. Pipeline có thể thực hiện:
+Suppose the system receives `quy-trinh-hoan-tien.txt` from an internal document repository. The source contract specifies that the file is UTF-8 encoded. The pipeline can do the following:
 
-1. Lưu byte gốc và định danh `refund-policy`, phiên bản `v4`.
-2. Đọc bằng UTF-8 strict decoder để phát hiện byte lỗi.
-3. Loại một UTF-8 BOM ở đầu nếu có.
-4. Chuẩn hóa newline về LF và Unicode về NFC.
-5. Kiểm tra nội dung rỗng, U+FFFD, tiêu đề và dấu tiếng Việt.
-6. Giữ metadata charset, normalization, trang hoặc heading nguồn.
-7. Tạo `Document`, chia chunk theo từng mục chính sách và tạo embedding.
-8. Lưu vector cùng metadata để truy xuất và dẫn nguồn.
+1. Store the raw bytes and identifier `refund-policy`, version `v4`.
+2. Read using a strict UTF-8 decoder to detect malformed bytes.
+3. Strip one leading UTF-8 BOM if present.
+4. Normalize newlines to LF and Unicode to NFC.
+5. Check for empty content, U+FFFD, headings, and Vietnamese diacritics.
+6. Preserve charset, normalization, page, or source heading metadata.
+7. Create `Document` objects, chunk by policy section, and generate embeddings.
+8. Store vectors along with metadata for retrieval and citation.
 
-Nếu strict decoder báo lỗi, pipeline đánh dấu lần ingest thất bại và giữ byte nguồn để điều tra. Nhóm vận hành xác nhận liệu nguồn có thực sự dùng UTF-8 hay không. Nếu nguồn là Windows-1258 hoặc TCVN3, nhóm chọn bộ giải mã hoặc chuyển mã tương ứng rồi chạy lại từ byte gốc. Không sửa trực tiếp chuỗi lỗi sau khi đã decode sai.
+If the strict decoder throws an error, the pipeline marks the ingest run as failed and retains the source bytes for investigation. The operations team confirms whether the source truly uses UTF-8. If the source is Windows-1258 or TCVN3, the team selects the corresponding decoder or transcoder and re-runs from the raw bytes. Never patch garbled strings directly after an incorrect decode.
 
-Khi người dùng hỏi về điều kiện hoàn tiền, câu trả lời cần dùng nội dung chunk đã kiểm tra và dẫn về đúng phiên bản `v4`. Nếu phiên bản mới được phát hành, pipeline nạp lại và chuyển trạng thái chỉ mục theo quy trình quản lý phiên bản tài liệu.
+When a user asks about refund conditions, the answer should use the validated chunk content and cite the exact `v4` version. If a new version is published, the pipeline re-ingests and switches index status according to the document versioning workflow.
 
-## 15. Checklist đọc và chuẩn hóa văn bản
+## 15. Text Reading and Normalization Checklist
 
-- [ ] Đã xác định định dạng nguồn và charset theo hợp đồng hoặc metadata đáng tin cậy.
-- [ ] Đã chỉ định charset rõ ràng trong Java.
-- [ ] Có chế độ phát hiện byte không hợp lệ cho nguồn cần độ tin cậy cao.
-- [ ] Đã xử lý BOM theo định dạng, không xóa ký tự tùy tiện.
-- [ ] Đã thống nhất quy tắc newline và Unicode normalization.
-- [ ] Không tự ý loại bỏ dấu tiếng Việt hoặc biến đổi nội dung gốc.
-- [ ] Tệp PDF, Office và ảnh được xử lý bằng parser/OCR phù hợp, không decode byte như text thuần.
-- [ ] Đã kiểm tra mojibake, ký tự thay thế, nội dung rỗng và cấu trúc bị mất.
-- [ ] Metadata giữ charset, parser version, nguồn, phiên bản và vị trí cần thiết.
-- [ ] Có thể truy ngược chunk về nguồn gốc và tái xử lý từ byte hoặc tệp nguồn.
+- [ ] Identified source format and charset from a contract or reliable metadata.
+- [ ] Specified the charset explicitly in Java.
+- [ ] Enabled malformed-byte detection for sources requiring high reliability.
+- [ ] Handled BOM according to format rules without arbitrary character deletion.
+- [ ] Standardized newline and Unicode normalization rules.
+- [ ] Avoided arbitrarily stripping Vietnamese diacritics or altering original content.
+- [ ] Processed PDF, Office, and image files with appropriate parsers/OCR rather than decoding bytes as plain text.
+- [ ] Checked for mojibake, replacement characters, empty content, and lost structure.
+- [ ] Preserved charset, parser version, source, version, and required location metadata.
+- [ ] Able to trace chunks back to the original source and reprocess from raw bytes or source files.
 
-Đọc văn bản đúng charset và xử lý Unicode nhất quán là nền tảng của bước ingest. Với dữ liệu tiếng Việt, cần giữ nguyên dấu, phát hiện mojibake, xử lý BOM và chuẩn hóa Unicode có kiểm soát trước khi tạo chunk và embedding. Trong Spring AI, chỉ đưa nội dung đã được kiểm tra vào `Document`; đồng thời giữ metadata về nguồn, phiên bản và vị trí để câu trả lời RAG có thể được truy xuất và kiểm chứng.
+Reading text with the right charset and handling Unicode consistently form the foundation of the ingest stage. For Vietnamese data, preserve diacritics, detect mojibake, handle BOMs, and apply controlled Unicode normalization before chunking and embedding. In Spring AI, only pass validated content into `Document` objects, while preserving source, version, and location metadata so RAG answers can be retrieved and verified.

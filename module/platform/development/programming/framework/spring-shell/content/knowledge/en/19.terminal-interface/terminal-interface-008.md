@@ -1,56 +1,56 @@
-# Console JDK cơ bản so với các khả năng cần môđun JLine
+# Basic JDK Console vs. Capabilities Requiring the JLine Module
 
-Spring Shell có thể tương tác với terminal bằng API `java.io.Console` có sẵn trong JDK hoặc bằng JLine. Cả hai đều cho phép ứng dụng đọc và ghi văn bản, nhưng mức hỗ trợ cho trải nghiệm nhập lệnh rất khác nhau.
+Spring Shell can interact with the terminal using the built-in `java.io.Console` API in the JDK or using JLine. Both allow an application to read and write text, yet the level of support for the command-entry experience differs greatly.
 
-Trong Spring Shell 4.x, thay đổi module làm cho sự khác biệt này trở nên rõ ràng: `spring-shell-core` không còn phụ thuộc JLine và mặc định dùng console của JDK. Nếu cần lịch sử lệnh, chỉnh sửa dòng nhập, tab completion và định dạng văn bản phong phú, ứng dụng cần có module `spring-shell-jline`.
+In Spring Shell 4.x, module changes make this distinction explicit: `spring-shell-core` no longer depends on JLine and defaults to the JDK console. If you need command history, line editing, tab completion, and rich text formatting, the application requires the `spring-shell-jline` module.
 
-Bài học dùng Spring Shell 4.0.4 làm mốc chính, đồng thời giải thích khác biệt với dòng 3.3.x để tránh áp dụng nhầm hướng dẫn dependency khi nâng cấp.
+This lesson uses Spring Shell 4.0.4 as the primary baseline while explaining differences from the 3.3.x line to avoid misapplying dependency guidance when upgrading.
 
-## 1. Terminal interface là gì?
+## 1. What Is a Terminal Interface?
 
-Terminal interface là lớp giao tiếp giữa ứng dụng dòng lệnh và môi trường terminal nơi ứng dụng chạy. Lớp này chịu trách nhiệm nhận ký tự người dùng nhập, hiển thị output và xử lý một số khả năng của terminal như di chuyển con trỏ, kích thước màn hình, màu sắc hoặc phím điều khiển.
+The terminal interface is the communication layer between a command-line application and the terminal environment where it runs. This layer is responsible for receiving typed characters, displaying output, and handling terminal capabilities such as cursor movement, screen dimensions, colors, or control keys.
 
-Một ứng dụng CLI đơn giản có thể chỉ cần:
+A simple CLI application may only need to:
 
-- Hiển thị một dòng thông báo.
-- Đọc một dòng văn bản.
-- In kết quả xử lý.
-- Đọc mật khẩu mà không hiển thị ký tự người dùng gõ.
+- Display a message line.
+- Read a line of text.
+- Print processing results.
+- Read a password without echoing typed characters.
 
-Một shell tương tác giàu tính năng có thể cần thêm:
+A feature-rich interactive shell may additionally need to:
 
-- Di chuyển con trỏ và sửa nội dung ở giữa dòng.
-- Duyệt lịch sử lệnh bằng phím lên/xuống.
-- Gợi ý command hoặc giá trị option khi nhấn Tab.
-- Hiển thị màu, kiểu chữ và văn bản có định dạng.
-- Nhận biết kích thước terminal và điều chỉnh cách hiển thị.
-- Xử lý key binding và tín hiệu terminal.
+- Move the cursor and edit content in the middle of a line.
+- Browse command history with up/down arrow keys.
+- Suggest commands or option values when pressing Tab.
+- Display colors, text styles, and formatted text.
+- Detect terminal dimensions and adapt display layout.
+- Handle key bindings and terminal signals.
 
-JDK có sẵn `java.io.Console` cho nhu cầu nhập/xuất cơ bản. JLine bổ sung lớp xử lý terminal và bộ đọc dòng nâng cao để xây dựng trải nghiệm shell tương tác.
+The JDK includes `java.io.Console` for basic input/output needs. JLine adds a terminal handling layer and an advanced line reader for building an interactive shell experience.
 
-## 2. Console của JDK cung cấp những gì?
+## 2. What Does the JDK Console Provide?
 
-`java.io.Console` là API tiêu chuẩn từ JDK 6 để đọc và ghi dữ liệu dạng ký tự tới console gắn với JVM.
+`java.io.Console` is a standard API since JDK 6 for reading and writing character-based data to the console attached to the JVM.
 
-Lấy đối tượng console qua:
+Obtain the console object via:
 
 ```java
 Console console = System.console();
 ```
 
-Một số phương thức thường dùng:
+Some commonly used methods:
 
-| Phương thức | Chức năng |
+| Method | Function |
 |---|---|
-| `System.console()` | Lấy console gắn với JVM, có thể trả về `null` |
-| `readLine()` | Đọc một dòng văn bản |
-| `readLine(format, args...)` | Hiển thị prompt rồi đọc một dòng |
-| `readPassword()` | Đọc mật khẩu mà không echo ký tự |
-| `writer()` | Lấy `PrintWriter` để ghi output |
-| `printf()` / `format()` | Ghi văn bản theo định dạng |
-| `flush()` | Đẩy dữ liệu đang đệm ra console |
+| `System.console()` | Get the console attached to the JVM; may return `null` |
+| `readLine()` | Read a line of text |
+| `readLine(format, args...)` | Display a prompt and then read a line |
+| `readPassword()` | Read a password without echoing characters |
+| `writer()` | Get a `PrintWriter` to write output |
+| `printf()` / `format()` | Write formatted text |
+| `flush()` | Flush buffered data to the console |
 
-Ví dụ một chương trình Java độc lập:
+Example of a standalone Java program:
 
 ```java
 import java.io.Console;
@@ -63,21 +63,21 @@ public class ConsoleExample {
 
         if (console == null) {
             throw new IllegalStateException(
-                "Không tìm thấy console tương tác"
+                "No interactive console found"
             );
         }
 
-        String username = console.readLine("Tên đăng nhập: ");
-        char[] password = console.readPassword("Mật khẩu: ");
+        String username = console.readLine("Username: ");
+        char[] password = console.readPassword("Password: ");
 
         if (password == null) {
-            return; // Người dùng đã kết thúc input.
+            return; // User ended input.
         }
 
         try {
-            console.printf("Xin chào %s%n", username);
+            console.printf("Hello %s%n", username);
 
-            // Xác thực username và password ở đây.
+            // Authenticate username and password here.
         } finally {
             Arrays.fill(password, '\0');
         }
@@ -85,20 +85,20 @@ public class ConsoleExample {
 }
 ```
 
-`readPassword()` trả về `char[]` thay vì `String`. Sau khi sử dụng, nên ghi đè mảng ký tự để giảm thời gian dữ liệu nhạy cảm tồn tại trong bộ nhớ.
+`readPassword()` returns `char[]` instead of `String`. After use, overwrite the character array to reduce how long sensitive data remains in memory.
 
-### 2.1. System.console() có thể trả về null
+### 2.1. System.console() Can Return Null
 
-Không phải mọi tiến trình Java đều có console. JDK có thể trả về `null` nếu JVM được chạy mà không có console gắn kèm, ví dụ:
+Not every Java process has a console. The JDK may return `null` if the JVM is launched without an attached console, for example:
 
-- Ứng dụng chạy từ một background job hoặc scheduler.
-- Standard input/output được redirect hoặc nối vào pipe.
-- Một số cấu hình chạy từ IDE hoặc công cụ test.
-- Tiến trình được khởi chạy trong môi trường không cung cấp terminal.
+- The application runs from a background job or scheduler.
+- Standard input/output is redirected or piped.
+- Certain run configurations from an IDE or test runner.
+- The process is launched in an environment that does not provide a terminal.
 
-Vì vậy, không nên gọi `System.console().readLine()` mà không kiểm tra null trước.
+Therefore, do not call `System.console().readLine()` without checking for null first.
 
-Ví dụ xử lý an toàn:
+Safe handling example:
 
 ```java
 import java.io.Console;
@@ -107,49 +107,49 @@ Console console = System.console();
 
 if (console == null) {
     System.err.println(
-        "Lệnh này cần terminal tương tác. Hãy truyền dữ liệu qua option."
+        "This command requires an interactive terminal. Please pass data via options."
     );
     return;
 }
 
-String value = console.readLine("Giá trị: ");
+String value = console.readLine("Value: ");
 ```
 
-Khi chạy Spring Shell trong môi trường tự động, nên dùng chế độ non-interactive và truyền dữ liệu qua option hoặc argument thay vì phụ thuộc vào `Console`.
+When running Spring Shell in an automated environment, use non-interactive mode and pass data via options or arguments rather than relying on `Console`.
 
-### 2.2. Giới hạn của Console
+### 2.2. Limitations of Console
 
-`Console` phù hợp với các thao tác nhập/xuất theo dòng. API này không cung cấp sẵn một bộ soạn thảo dòng lệnh có lịch sử, tab completion hoặc cơ chế định dạng văn bản phong phú.
+`Console` is suitable for line-based input/output operations. This API does not provide a built-in command-line editor with history, tab completion, or rich text formatting.
 
-| Khả năng | JDK Console |
+| Capability | JDK Console |
 |---|---|
-| Đọc một dòng | Có |
-| In prompt và output | Có |
-| Đọc password không echo | Có |
-| Định dạng output cơ bản | Có |
-| Lịch sử lệnh | Không có sẵn |
-| Sửa dòng bằng phím mũi tên | Không có bộ line editor tích hợp |
-| Tab completion | Không có sẵn |
-| Key binding tùy chỉnh | Không có sẵn |
-| Rich text và điều khiển terminal nâng cao | Hạn chế |
+| Reading a line | Yes |
+| Printing prompts and output | Yes |
+| Reading passwords without echo | Yes |
+| Basic output formatting | Yes |
+| Command history | Not built-in |
+| Line editing with arrow keys | No built-in line editor |
+| Tab completion | Not built-in |
+| Custom key bindings | Not built-in |
+| Rich text and advanced terminal control | Limited |
 
-Các giới hạn này không làm `Console` trở nên kém hữu ích. Nếu CLI chỉ cần nhận command hoặc đọc vài giá trị đơn giản, API tiêu chuẩn giúp giảm dependency và giữ ứng dụng gọn.
+These limitations do not make `Console` less useful. If a CLI only needs to accept commands or read a few simple values, the standard API reduces dependencies and keeps the application lightweight.
 
-## 3. JLine bổ sung những khả năng nào?
+## 3. What Capabilities Does JLine Add?
 
-JLine là thư viện Java chuyên xử lý terminal và nhập dòng tương tác. Spring Shell dùng JLine để cung cấp trải nghiệm REPL nâng cao.
+JLine is a Java library dedicated to terminal handling and interactive line input. Spring Shell uses JLine to provide an enhanced REPL experience.
 
-Những khả năng quan trọng gồm:
+Key capabilities include:
 
-- **Line editing:** di chuyển con trỏ, chèn/xóa ký tự và chỉnh sửa nội dung ngay trong dòng hiện tại.
-- **History:** lưu và duyệt các lệnh đã nhập.
-- **Tab completion:** hiển thị các gợi ý command, option hoặc giá trị có thể nhập tiếp.
-- **Key bindings:** gán hành động cho các tổ hợp phím.
-- **Terminal capabilities:** làm việc với đặc điểm của terminal và các chuỗi điều khiển tương ứng.
-- **Styled output:** hỗ trợ màu sắc và định dạng văn bản.
-- **Terminal size:** có thể đọc thông tin kích thước để bố trí output phù hợp.
+- **Line editing:** move the cursor, insert/delete characters, and edit content right within the current line.
+- **History:** store and browse previously entered commands.
+- **Tab completion:** display suggestions for commands, options, or values that can be entered next.
+- **Key bindings:** assign actions to key combinations.
+- **Terminal capabilities:** work with terminal characteristics and their corresponding control sequences.
+- **Styled output:** support colors and text formatting.
+- **Terminal size:** read size information to lay out output appropriately.
 
-Ví dụ, trong một shell có JLine, người dùng có thể:
+For example, in a shell with JLine, the user can:
 
 ```text
 shell:>proj<Tab>
@@ -162,44 +162,44 @@ shell:>project li<Tab>
 shell:>project list
 ```
 
-Các giá trị completion cụ thể phụ thuộc vào command và CompletionProvider mà ứng dụng đăng ký. JLine cung cấp cơ chế đọc phím và hiển thị gợi ý; ứng dụng vẫn phải khai báo dữ liệu hoặc logic gợi ý phù hợp.
+Specific completion values depend on the commands and `CompletionProvider` registered by the application. JLine provides the mechanism for reading keys and displaying suggestions; the application still declares the appropriate completion data or logic.
 
-### 3.1. JLine không thay thế command parser
+### 3.1. JLine Does Not Replace the Command Parser
 
-Cần phân biệt ba trách nhiệm:
+Three responsibilities should be distinguished:
 
-1. **JLine** đọc và chỉnh sửa dòng người dùng nhập, xử lý phím và tương tác với terminal.
-2. **Spring Shell command parser** phân tích dòng lệnh thành tên command, option và argument.
-3. **Command handler** thực hiện nghiệp vụ sau khi tham số đã được bind.
+1. **JLine** reads and edits the line entered by the user, handles keys, and interacts with the terminal.
+2. **Spring Shell command parser** parses the command line into command name, options, and arguments.
+3. **Command handler** executes business logic after parameters are bound.
 
-JLine giúp người dùng nhập lệnh thuận tiện hơn. Việc kiểm tra cú pháp, chuyển đổi kiểu, validation và thực thi vẫn do Spring Shell cùng ứng dụng đảm nhiệm.
+JLine makes entering commands more convenient for users. Syntax checking, type conversion, validation, and execution remain handled by Spring Shell and the application.
 
-## 4. Thay đổi module trong Spring Shell 4.x
+## 4. Module Changes in Spring Shell 4.x
 
-Trong Spring Shell 4.x, `spring-shell-core` không còn phụ thuộc vào JLine. Core sử dụng console tiêu chuẩn của JDK để cung cấp shell tương tác cơ bản.
+In Spring Shell 4.x, `spring-shell-core` no longer depends on JLine. Core uses the standard JDK console to provide a basic interactive shell.
 
-Hai runner tương tác chính có thể dùng là:
+The two primary interactive runners available are:
 
-| Runner | Công nghệ | Đặc điểm |
+| Runner | Technology | Characteristics |
 |---|---|---|
-| `SystemShellRunner` | JDK `java.io.Console` | Chức năng shell cơ bản, không cần dependency JLine |
-| `JLineShellRunner` | JLine | Có line editing, history, completion và hỗ trợ terminal nâng cao |
+| `SystemShellRunner` | JDK `java.io.Console` | Basic shell functionality, no JLine dependency required |
+| `JLineShellRunner` | JLine | Line editing, history, completion, and advanced terminal support |
 
-`NonInteractiveShellRunner` là runner dành cho cách chạy command từ đối số, script và automation; nó không cần mở REPL tương tác.
+`NonInteractiveShellRunner` is the runner for executing commands from arguments, scripts, and automation; it does not open an interactive REPL.
 
-Khi JLine không có trên classpath, Spring Shell dùng `SystemShellRunner`. Khi ứng dụng có JLine và cấu hình tương ứng, `JLineShellRunner` được chọn. Với Spring Boot starter của Spring Shell, JLine được tích hợp để cung cấp trải nghiệm tương tác phong phú.
+When JLine is not on the classpath, Spring Shell uses `SystemShellRunner`. When the application includes JLine and the corresponding configuration, `JLineShellRunner` is selected. With Spring Shell's Spring Boot starter, JLine is integrated to provide a rich interactive experience.
 
-### 4.1. Sơ đồ lựa chọn
+### 4.1. Selection Diagram
 
 ```text
 Spring Shell 4.x
        |
        v
-Có JLine trên classpath?
+Is JLine on classpath?
        |
    +---+---+
    |       |
-  Không   Có
+  No      Yes
    |       |
    v       v
 System   JLine
@@ -207,16 +207,16 @@ Shell    Shell
 Runner   Runner
    |       |
    v       v
+Basic    Advanced
 JDK      JLine
 Console  Terminal
-cơ bản   nâng cao
 ```
 
-Điểm cần nhớ khi nâng cấp: không còn giả định rằng JLine luôn được kéo vào chỉ vì dự án có `spring-shell-core`. Hãy kiểm tra dependency tree và chọn module phù hợp với trải nghiệm terminal mà ứng dụng cần.
+Key takeaway when upgrading: no longer assume JLine is always pulled in merely because the project depends on `spring-shell-core`. Inspect the dependency tree and choose the module matching the terminal experience your application requires.
 
-## 5. Cấu hình dùng JDK Console trong Spring Shell 4.x
+## 5. Configuring the JDK Console in Spring Shell 4.x
 
-Nếu ứng dụng chỉ cần shell cơ bản, có thể dùng `spring-shell-core` cùng module autoconfigure trong ứng dụng Spring Boot:
+If an application only needs a basic shell, you can use `spring-shell-core` together with the autoconfigure module in a Spring Boot application:
 
 ```xml
 <dependency>
@@ -230,23 +230,23 @@ Nếu ứng dụng chỉ cần shell cơ bản, có thể dùng `spring-shell-co
 </dependency>
 ```
 
-Các dependency này được quản lý phiên bản qua BOM `spring-shell-dependencies` hoặc dependency management tương ứng của dự án.
+These dependencies are version-managed via the `spring-shell-dependencies` BOM or your project's corresponding dependency management.
 
-Với cấu hình này, Spring Shell có thể sử dụng `SystemShellRunner` dựa trên console của JDK. Không cần thêm JLine chỉ để hiển thị prompt, đọc dòng và thực thi command cơ bản.
+With this setup, Spring Shell can use `SystemShellRunner` backed by the JDK console. There is no need to add JLine just to display a prompt, read lines, and execute basic commands.
 
-Phù hợp khi:
+Suitable when:
 
-- Ứng dụng chỉ có vài command đơn giản.
-- Người dùng nhập lệnh theo dòng và không cần lịch sử.
-- Muốn giảm số dependency runtime.
-- Môi trường triển khai có terminal hỗ trợ Java Console.
-- Ưu tiên shell gọn cho công cụ nội bộ.
+- The application only has a few simple commands.
+- Users enter commands line by line and do not need history.
+- You want to minimize runtime dependencies.
+- The deployment environment provides a terminal supporting Java Console.
+- A lightweight shell is preferred for an internal tool.
 
-Nếu dùng Spring Boot, cần bảo đảm có module `spring-shell-core-autoconfigure` hoặc starter tương ứng để cấu hình tự động các bean của Spring Shell.
+If using Spring Boot, ensure `spring-shell-core-autoconfigure` or the corresponding starter is included to auto-configure Spring Shell beans.
 
-## 6. Thêm JLine bằng spring-shell-jline
+## 6. Adding JLine with spring-shell-jline
 
-Nếu muốn có trải nghiệm terminal nâng cao, thêm dependency `spring-shell-jline`:
+If you want an enhanced terminal experience, add the `spring-shell-jline` dependency:
 
 ```xml
 <dependency>
@@ -255,38 +255,38 @@ Nếu muốn có trải nghiệm terminal nâng cao, thêm dependency `spring-sh
 </dependency>
 ```
 
-`spring-shell-jline` cung cấp các API và cấu hình để Spring Shell tích hợp với JLine. Module này phụ thuộc vào `spring-shell-core` và thư viện JLine.
+`spring-shell-jline` provides the APIs and configurations for Spring Shell to integrate with JLine. This module depends on `spring-shell-core` and the JLine library.
 
-Nếu dự án dùng Spring Shell starter đã bao gồm JLine, không cần khai báo lại module này. Nếu tự lắp ghép các module, hãy thêm `spring-shell-jline` một cách tường minh.
+If the project uses a Spring Shell starter that already includes JLine, do not declare this module again. If assembling modules manually, add `spring-shell-jline` explicitly.
 
-Một số starter chuyên biệt có thể chọn terminal provider cho JLine:
+Certain specialized starters select a terminal provider for JLine:
 
-| Starter | Terminal provider |
+| Starter | Terminal Provider |
 |---|---|
 | `spring-shell-starter-jansi` | JLine Jansi |
 | `spring-shell-starter-jni` | JLine JNI |
 | `spring-shell-starter-jna` | JLine JNA |
-| `spring-shell-starter-ffm` | JLine FFM, yêu cầu JDK 22+ |
+| `spring-shell-starter-ffm` | JLine FFM, requires JDK 22+ |
 
-Các provider này liên quan đến cách JLine tương tác với terminal ở cấp hệ điều hành. Với phần lớn ứng dụng, hãy bắt đầu từ cấu hình JLine cơ bản; chỉ chọn provider chuyên biệt khi có yêu cầu tương thích terminal hoặc native access cụ thể.
+These providers relate to how JLine interacts with the terminal at the OS level. For most applications, start with the basic JLine configuration; only select a specialized provider when there are specific terminal compatibility or native access requirements.
 
-### 6.1. Chọn dependency theo cách triển khai
+### 6.1. Choosing Dependencies by Setup Approach
 
-| Cách xây dựng ứng dụng | Dependency phù hợp |
+| Application Setup | Appropriate Dependency |
 |---|---|
-| Dùng JDK Console cơ bản | `spring-shell-core` và `spring-shell-core-autoconfigure` |
-| Tự lắp ghép và muốn JLine | Thêm `spring-shell-jline` |
-| Dùng Spring Boot starter với JLine | `spring-shell-starter` |
-| Cần chọn JLine Jansi provider | `spring-shell-starter-jansi` |
-| Cần chọn JLine JNI/JNA provider | Starter tương ứng |
+| Using basic JDK Console | `spring-shell-core` and `spring-shell-core-autoconfigure` |
+| Manual assembly wanting JLine | Add `spring-shell-jline` |
+| Using Spring Boot starter with JLine | `spring-shell-starter` |
+| Need JLine Jansi provider | `spring-shell-starter-jansi` |
+| Need JLine JNI/JNA provider | Corresponding starter |
 
-Spring Shell 4.x dựa trên Spring Framework 7 và Spring Boot 4. Khi chuyển từ Spring Shell 3.x, cần nâng nền tảng tương ứng trước khi dùng module mới.
+Spring Shell 4.x is based on Spring Framework 7 and Spring Boot 4. When migrating from Spring Shell 3.x, upgrade the underlying platform accordingly before adopting the new modules.
 
-## 7. Sử dụng output writer theo shell context
+## 7. Using the Output Writer from Shell Context
 
-Trong command, nên ghi output qua API của Spring Shell để output đi qua đúng lớp terminal mà runner đang sử dụng.
+Inside commands, write output via Spring Shell's API so output goes through the exact terminal layer used by the active runner.
 
-Ví dụ với annotation command của Spring Shell 4.x:
+Example with a Spring Shell 4.x annotated command:
 
 ```java
 import java.io.PrintWriter;
@@ -302,19 +302,19 @@ public class GreetingCommands {
     public void greet(CommandContext context) {
         PrintWriter writer = context.outputWriter();
 
-        writer.println("Xin chào từ Spring Shell");
+        writer.println("Hello from Spring Shell");
         writer.flush();
     }
 }
 ```
 
-Cách này giữ output gắn với command context. Khi shell dùng JLine, output được đưa qua writer tương ứng thay vì tự ghi trực tiếp vào một stream không được shell quản lý.
+This keeps output bound to the command context. When the shell uses JLine, output goes through the corresponding writer rather than writing directly to a stream unmanaged by the shell.
 
-Với ví dụ nhỏ hoặc chương trình Java độc lập, `System.out` vẫn là cách ghi output tiêu chuẩn. Tuy nhiên, trong command tương tác, không nên trộn tùy tiện `System.out`, `System.err` và writer của shell vì output có thể chen vào lúc JLine đang vẽ lại prompt hoặc dòng nhập.
+For small examples or standalone Java programs, `System.out` remains the standard way to write output. However, inside interactive commands, do not arbitrarily mix `System.out`, `System.err`, and the shell's writer because output can interleave while JLine is redrawing the prompt or input line.
 
-### 7.1. Ghi output trong command programmatic
+### 7.1. Writing Output in Programmatic Commands
 
-Với command được tạo bằng builder, `CommandContext` cũng cung cấp writer:
+For commands created via the builder, `CommandContext` also provides the writer:
 
 ```java
 Command.builder()
@@ -325,117 +325,116 @@ Command.builder()
     });
 ```
 
-Hãy chọn một cơ chế output nhất quán trong command. Nếu cần ghi lỗi, dùng error writer hoặc cơ chế kết quả/lỗi của Spring Shell theo phiên bản đang sử dụng; tránh tự in stack trace ra console như output thông thường.
+Pick a consistent output mechanism inside commands. When errors need to be reported, use the error writer or Spring Shell's result/error mechanism for your version; avoid printing raw stack traces directly to the console as regular output.
 
-## 8. Đọc dữ liệu từ người dùng: command input và Console API
+## 8. Reading User Input: Command Input vs. Console API
 
-Trong Spring Shell, dữ liệu command thông thường nên được nhận qua argument và option. Ví dụ:
+In Spring Shell, regular command data should be accepted via arguments and options. For example:
 
 ```text
 user create --name=Lan --role=admin
 ```
 
-Khai báo tham số command giúp Spring Shell phân tích, chuyển đổi và kiểm tra đầu vào trước khi gọi handler.
+Declaring command parameters allows Spring Shell to parse, convert, and validate input before calling the handler.
 
-Không nên dùng `System.console().readLine()` bên trong command chỉ để hỏi lại giá trị mà command có thể nhận qua option. Cách này có thể xung đột với reader đang điều khiển REPL và không hoạt động trong môi trường không có console.
+Avoid calling `System.console().readLine()` inside a command just to prompt for a value the command could receive via an option. This can conflict with the reader controlling the REPL and fails in environments without a console.
 
-Nếu ứng dụng thật sự cần một bước nhập tương tác, hãy dùng API prompt/input mà phiên bản Spring Shell và terminal implementation đang hỗ trợ. Với JLine, có thể xây dựng trải nghiệm hỏi đáp nâng cao; với JDK Console, chỉ nên dựa vào các thao tác nhập/xuất cơ bản mà console cung cấp.
+If the application genuinely needs an interactive prompt step, use the prompt/input API supported by your Spring Shell version and terminal implementation. With JLine, you can build rich Q&A interactions; with JDK Console, stick to the basic input/output operations the console provides.
 
-Đối với dữ liệu nhạy cảm như mật khẩu, không in giá trị ra output hoặc log. Nếu dùng trực tiếp JDK Console, `readPassword()` tắt echo và trả `char[]`; hãy xóa nội dung mảng sau khi sử dụng. Nếu dùng JLine, dùng cơ chế đọc mật khẩu hoặc prompt bảo mật mà ứng dụng cấu hình.
+For sensitive data such as passwords, never print values to output or logs. When using JDK Console directly, `readPassword()` disables echo and returns `char[]`; clear the array contents after use. When using JLine, use the password-reading mechanism or secure prompt configured by your application.
 
-## 9. Console có đủ cho ứng dụng của bạn không?
+## 9. Is Console Enough for Your Application?
 
-Hãy chọn theo trải nghiệm người dùng cần có, không chỉ theo số lượng command.
+Choose based on the required user experience, not merely the number of commands.
 
-| Nhu cầu | JDK Console | JLine |
+| Requirement | JDK Console | JLine |
 |---|---|---|
-| Nhập một dòng và in kết quả | Đủ | Đủ |
-| Prompt đơn giản | Đủ | Đủ |
-| Đọc mật khẩu không echo | Có API `readPassword()` | Có thể cấu hình input bảo mật |
-| Sửa dòng bằng phím mũi tên | Không có sẵn | Có |
-| Lịch sử lệnh | Không có sẵn | Có |
-| Tab completion | Không có sẵn | Có cơ chế hỗ trợ |
-| Màu và styled text | Cơ bản, phụ thuộc output | Hỗ trợ phong phú hơn |
-| Key binding tùy chỉnh | Không có sẵn | Có |
-| Terminal UI và hiển thị nâng cao | Hạn chế | Có thêm module/công cụ |
-| Ít dependency | Tốt | Cần thêm module |
+| Read a line and print results | Sufficient | Sufficient |
+| Simple prompt | Sufficient | Sufficient |
+| Read password without echo | Has `readPassword()` API | Can configure secure input |
+| Line editing with arrow keys | Not built-in | Yes |
+| Command history | Not built-in | Yes |
+| Tab completion | Not built-in | Has completion support |
+| Colors and styled text | Basic, output-dependent | Richer support |
+| Custom key bindings | Not built-in | Yes |
+| Terminal UI and advanced rendering | Limited | Additional modules/tools available |
+| Minimal dependencies | Good | Requires additional module |
 
-Nếu CLI chỉ dùng cho một nhóm kỹ thuật và chủ yếu được gọi bằng command một lần, JDK Console hoặc non-interactive runner có thể đủ. Nếu CLI là công cụ tương tác hằng ngày, có nhiều command và người dùng cần completion/history, JLine mang lại trải nghiệm phù hợp hơn.
+If the CLI is only for an engineering team and is mainly invoked with one-shot commands, JDK Console or a non-interactive runner may suffice. If the CLI is a daily interactive tool with many commands where users need completion/history, JLine delivers a better experience.
 
-## 10. Lưu ý khi chạy trong IDE, container và CI
+## 10. Notes When Running in IDEs, Containers, and CI
 
-Khả năng terminal phụ thuộc vào cách JVM được khởi chạy và cách môi trường cấp standard input/output.
+Terminal capabilities depend on how the JVM is launched and how the environment provides standard input/output.
 
-**Trong IDE:** cửa sổ Run có thể không cung cấp Java Console giống một terminal thật. Nếu `System.console()` trả `null`, shell dựa trên JDK Console không thể thực hiện thao tác đọc console theo cách thông thường. Hãy chạy từ terminal tích hợp hoặc kiểm thử trong môi trường tương đương môi trường triển khai.
+**In an IDE:** the Run window may not provide a Java Console like a real terminal. If `System.console()` returns `null`, a JDK Console–based shell cannot perform normal console reads. Run from the integrated terminal or test in an environment matching production deployment.
 
-**Trong container:** cần cấp pseudo-terminal nếu muốn thao tác tương tác. Khi container chạy ở chế độ background hoặc stdin bị đóng, không nên mong đợi prompt hoạt động.
+**In a container:** allocate a pseudo-terminal if interactive usage is desired. When a container runs in the background or stdin is closed, do not expect prompts to work.
 
-**Trong CI/CD:** thường không cần REPL. Dùng `NonInteractiveShellRunner`, truyền đầy đủ option/argument và để tiến trình kết thúc sau khi thực thi. Không để job chờ nhập liệu.
+**In CI/CD:** a REPL is normally not needed. Use `NonInteractiveShellRunner`, pass all options/arguments explicitly, and let the process exit after execution. Never leave a job waiting for input.
 
-**Khi redirect output:** terminal có thể không nhận biết được các khả năng như màu sắc hoặc điều khiển con trỏ. Với output dành cho máy đọc, ưu tiên định dạng ổn định như JSON hoặc CSV và tránh ký tự điều khiển terminal.
+**When output is redirected:** the terminal may not expose capabilities such as colors or cursor control. For machine-readable output, prefer stable formats such as JSON or CSV and avoid terminal control characters.
 
-Nếu dùng JLine, cũng cần kiểm tra hành vi trên terminal thực tế của hệ điều hành mục tiêu. Có JLine trong classpath không đồng nghĩa mọi terminal đều hỗ trợ mọi chuỗi điều khiển hoặc tính năng native giống nhau.
+When using JLine, also test behavior on the actual terminals of target operating systems. Having JLine on the classpath does not mean every terminal supports the same control sequences or native features.
 
-## 11. Khác biệt giữa Spring Shell 3.3 và 4.x
+## 11. Differences Between Spring Shell 3.3 and 4.x
 
-Cần lưu ý thay đổi module khi nâng cấp:
+Keep these module changes in mind when upgrading:
 
-| Nội dung | Spring Shell 3.3.x | Spring Shell 4.x |
+| Aspect | Spring Shell 3.3.x | Spring Shell 4.x |
 |---|---|---|
-| JLine trong core | JLine đã được tích hợp trong stack Spring Shell thông thường | Core không còn phụ thuộc JLine |
-| Shell tương tác | `InteractiveShellRunner` dựa trên JLine | `SystemShellRunner` hoặc `JLineShellRunner` |
-| Console JDK | Có thể dùng JDK API trực tiếp, nhưng trải nghiệm interactive mặc định gắn với JLine | Core mặc định dùng `java.io.Console` |
-| Thêm JLine riêng | Thường dùng starter/module của dòng 3.x | Thêm `spring-shell-jline` hoặc starter có JLine |
-| Module table | `spring-shell-table` là module riêng | Đã được hợp nhất vào `spring-shell-jline` |
-| Cấu hình runner | Có thể có nhiều `ShellRunner` cùng tham gia điều phối | Chỉ một `ShellRunner` được chọn trong application context |
+| JLine in core | JLine was bundled in the standard Spring Shell stack | Core no longer depends on JLine |
+| Interactive shell | `InteractiveShellRunner` based on JLine | `SystemShellRunner` or `JLineShellRunner` |
+| JDK Console | JDK API could be used directly, though default interactive experience relied on JLine | Core defaults to `java.io.Console` |
+| Adding JLine separately | Typically used 3.x starters/modules | Add `spring-shell-jline` or a starter including JLine |
+| Table module | `spring-shell-table` was a separate module | Merged into `spring-shell-jline` |
+| Runner configuration | Multiple `ShellRunner` beans could participate in dispatch | Only one `ShellRunner` is selected in the application context |
 
-Vì vậy, khi nâng cấp từ 3.3 lên 4.x, hãy kiểm tra dependency tree. Nếu ứng dụng đang dựa vào history, tab completion, styled output hoặc terminal UI của JLine, cần bảo đảm `spring-shell-jline` vẫn có mặt sau khi chuyển sang module mới.
+Therefore, when upgrading from 3.3 to 4.x, inspect the dependency tree. If the application relies on JLine's history, tab completion, styled output, or terminal UI, ensure `spring-shell-jline` remains present after migrating to the new modules.
 
-Trong Spring Shell 4.x, ứng dụng không dùng nhiều `ShellRunner` cùng lúc như dòng 3.x. Hãy chọn implementation cần thiết ở thời điểm khởi động.
+In Spring Shell 4.x, an application does not run multiple `ShellRunner` instances concurrently as in 3.x. Choose the required implementation at startup time.
 
-## 12. Các lỗi thường gặp
+## 12. Common Mistakes
 
-**Gọi `System.console()` mà không kiểm tra null.** Console có thể không tồn tại trong IDE, background job hoặc khi stream bị redirect. Kiểm tra trước khi đọc.
+**Calling `System.console()` without a null check.** A console may not exist in IDEs, background jobs, or when streams are redirected. Check before reading.
 
-**Cho rằng JLine luôn có sẵn trong `spring-shell-core`.** Từ Spring Shell 4, core không phụ thuộc JLine. Thêm `spring-shell-jline` hoặc starter phù hợp.
+**Assuming JLine is always available in `spring-shell-core`.** Starting in Spring Shell 4, core does not depend on JLine. Add `spring-shell-jline` or an appropriate starter.
 
-**Chỉ thêm thư viện JLine nhưng không kiểm tra runner được chọn.** Xác nhận cấu hình auto-configuration và classpath để biết ứng dụng dùng `SystemShellRunner` hay `JLineShellRunner`.
+**Adding the JLine library without checking which runner is selected.** Verify auto-configuration and classpath to confirm whether the application uses `SystemShellRunner` or `JLineShellRunner`.
 
-**Mong đợi Console có history và completion.** `java.io.Console` chỉ cung cấp API nhập/xuất theo dòng. Các tính năng line editing, history và completion cần JLine hoặc cơ chế riêng.
+**Expecting Console to provide history and completion.** `java.io.Console` only offers line-based I/O APIs. Line editing, history, and completion require JLine or a custom mechanism.
 
-**Dùng `System.out` lẫn với writer của shell.** Output có thể chen vào prompt hoặc dòng nhập. Dùng writer từ `CommandContext` cho output của command.
+**Mixing `System.out` with the shell's writer.** Output can interleave with the prompt or input line. Use the writer from `CommandContext` for command output.
 
-**Đọc stdin trực tiếp trong command handler.** Cách này có thể xung đột với reader của shell và không phù hợp khi chạy non-interactive. Dùng option, argument hoặc input abstraction.
+**Reading stdin directly in a command handler.** This can conflict with the shell's reader and breaks in non-interactive runs. Use options, arguments, or an input abstraction.
 
-**Coi JLine là bảo đảm mọi terminal có cùng tính năng.** Khả năng native và chuỗi điều khiển phụ thuộc terminal emulator, hệ điều hành và provider. Hãy kiểm thử trên môi trường đích.
+**Treating JLine as a guarantee that all terminals share identical features.** Native capabilities and control sequences depend on the terminal emulator, OS, and provider. Test in target environments.
 
-**Đưa JLine vào ứng dụng automation không cần REPL.** Nếu job chỉ gọi command rồi kết thúc, không nhất thiết phải thêm dependency terminal tương tác.
+**Adding JLine to an automation-only app that needs no REPL.** If a job simply invokes a command and exits, there is no need to add interactive terminal dependencies.
 
-## 13. Checklist lựa chọn và cấu hình
+## 13. Selection and Configuration Checklist
 
-- [ ] Xác định người dùng cần nhập/xuất theo dòng hay cần shell tương tác nâng cao.
-- [ ] Xác nhận phiên bản Spring Shell đang sử dụng.
-- [ ] Với Spring Shell 4.x, nhớ rằng `spring-shell-core` không kéo JLine vào.
-- [ ] Chọn `SystemShellRunner` nếu cần console cơ bản và môi trường có JDK Console.
-- [ ] Thêm `spring-shell-jline` hoặc starter phù hợp nếu cần JLine.
-- [ ] Kiểm tra runner thực tế được chọn khi ứng dụng khởi động.
-- [ ] Kiểm tra `System.console()` có thể trả `null`.
-- [ ] Dùng `CommandContext.outputWriter()` cho output của command trong API 4.x.
-- [ ] Nhận dữ liệu qua option/argument thay vì tự đọc stdin trong command.
-- [ ] Dùng `readPassword()` hoặc cơ chế tương đương cho dữ liệu bí mật.
-- [ ] Không trộn output trực tiếp với writer của shell khi REPL đang chạy.
-- [ ] Kiểm thử trên terminal thật, IDE, container và môi trường CI.
-- [ ] Không thêm dependency JLine nếu ứng dụng chỉ chạy non-interactive và không cần tính năng terminal nâng cao.
+- [ ] Determine whether users need basic line I/O or an enhanced interactive shell.
+- [ ] Confirm the Spring Shell version in use.
+- [ ] For Spring Shell 4.x, remember that `spring-shell-core` does not pull in JLine.
+- [ ] Choose `SystemShellRunner` if a basic console suffices and the environment provides a JDK Console.
+- [ ] Add `spring-shell-jline` or a suitable starter if JLine is needed.
+- [ ] Verify the actual runner selected when the application starts.
+- [ ] Handle `System.console()` potentially returning `null`.
+- [ ] Use `CommandContext.outputWriter()` for command output in the 4.x API.
+- [ ] Accept input via options/arguments instead of reading stdin directly in commands.
+- [ ] Use `readPassword()` or an equivalent mechanism for sensitive data.
+- [ ] Avoid mixing direct output with the shell writer while the REPL is active.
+- [ ] Test on real terminals, IDEs, containers, and CI environments.
+- [ ] Do not add JLine dependencies if the application only runs non-interactively and needs no advanced terminal features.
 
-## 14. Tài liệu tham khảo chính thức
+## 14. Official References
 
-- [Spring Shell 4.0.4 — v4 Migration Guide](https://github.com/spring-projects/spring-shell/wiki/v4-migration-guide): thay đổi module, việc tách JLine khỏi core, `SystemShellRunner`, `JLineShellRunner` và các khả năng khác nhau.
-- [Spring Shell 4.0.4 — Execution](https://docs.spring.io/spring-shell/reference/execution.html): lựa chọn runner tương tác và non-interactive.
-- [Spring Shell 4.0.3 — Building](https://docs.spring.io/spring-shell/reference/building.html): starter, terminal provider và dependency cho JLine.
-- [Spring Shell — Writing](https://docs.spring.io/spring-shell/reference/3.3-SNAPSHOT/commands/writing.html): cách ghi output qua `System.out`, `Terminal` và command context.
-- [JDK 21 — java.io.Console](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/io/Console.html): API console, `System.console()`, `readLine()` và `readPassword()`.
-- [Spring Shell 4.0.3 API — SystemShellRunner](https://docs.spring.io/spring-shell/reference/api/org/springframework/shell/core/SystemShellRunner.html): runner tương tác dựa trên console của JDK.
-- [Spring Shell 4.0.3 API — JLineShellRunner](https://docs.spring.io/spring-shell/reference/api/org/springframework/shell/jline/JLineShellRunner.html): runner tương tác sử dụng JLine.
+- [Spring Shell 4.0.4 — v4 Migration Guide](https://github.com/spring-projects/spring-shell/wiki/v4-migration-guide): module changes, separating JLine from core, `SystemShellRunner`, `JLineShellRunner`, and differing capabilities.
+- [Spring Shell 4.0.4 — Execution](https://docs.spring.io/spring-shell/reference/execution.html): choosing interactive vs. non-interactive runners.
+- [Spring Shell 4.0.3 — Building](https://docs.spring.io/spring-shell/reference/building.html): starters, terminal providers, and JLine dependencies.
+- [Spring Shell — Writing](https://docs.spring.io/spring-shell/reference/3.3-SNAPSHOT/commands/writing.html): writing output via `System.out`, `Terminal`, and command context.
+- [JDK 21 — java.io.Console](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/io/Console.html): console API, `System.console()`, `readLine()`, and `readPassword()`.
+- [Spring Shell 4.0.3 API — SystemShellRunner](https://docs.spring.io/spring-shell/reference/api/org/springframework/shell/core/SystemShellRunner.html): interactive runner based on the JDK console.
+- [Spring Shell 4.0.3 API — JLineShellRunner](https://docs.spring.io/spring-shell/reference/api/org/springframework/shell/jline/JLineShellRunner.html): interactive runner using JLine.
 
-JDK Console phù hợp với CLI có nhu cầu nhập/xuất cơ bản và muốn giữ dependency tối thiểu. JLine phù hợp với shell tương tác cần chỉnh sửa dòng, history, completion và định dạng terminal phong phú. Trong Spring Shell 4.x, hãy quyết định rõ runner và dependency cần dùng vì JLine đã được tách khỏi `spring-shell-core`.
-
+JDK Console fits CLIs with basic input/output needs that want to keep dependencies minimal. JLine fits interactive shells needing line editing, history, completion, and rich terminal formatting. In Spring Shell 4.x, make an explicit choice of runner and dependencies since JLine has been separated from `spring-shell-core`.

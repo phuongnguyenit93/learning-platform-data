@@ -1,47 +1,47 @@
-# Dùng endpoint giao thức trong hạ tầng kiểm thử do bộ test kiểm soát
+# Using Protocol Endpoints in a Test-Controlled Infrastructure
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Một bài test OAuth2/OIDC có thể dùng `oauth2Login()` hoặc `jwt()` để dựng principal và kiểm tra logic phía sau đăng nhập. Nhưng khi cần kiểm chứng redirect, token exchange, JWKS, UserInfo hoặc introspection, test phải gửi HTTP request đến các endpoint giao thức thực sự được ứng dụng cấu hình sử dụng.
+An OAuth2/OIDC test can use `oauth2Login()` or `jwt()` to build a principal and test post-login logic. However, when you need to verify redirects, token exchange, JWKS, UserInfo, or introspection, the test must send HTTP requests to the actual protocol endpoints the application is configured to use.
 
-Hạ tầng kiểm thử do bộ test kiểm soát giúp thực hiện việc đó mà không phụ thuộc vào một identity provider bên ngoài trong mọi lần chạy. Bộ test khởi động endpoint cục bộ, quyết định response, kiểm tra request mà ứng dụng gửi đến và dọn trạng thái sau mỗi kịch bản.
+A test-controlled testing infrastructure accomplishes this without depending on an external identity provider for every run. The test suite starts local endpoints, controls responses, inspects the requests sent by the application, and cleans up state after each scenario.
 
-Sau bài học này, bạn có thể:
+After this lesson, you will be able to:
 
-- Thiết kế một protocol fixture có endpoint discovery, authorization, token, JWKS, UserInfo, introspection và revocation khi flow cần.
-- Dùng HTTP stub server để kiểm tra client gửi request OAuth2/OIDC đúng và xử lý response đúng.
-- Dùng JWKS hoặc introspection endpoint cục bộ để kiểm tra resource server xác minh access token qua HTTP thật.
-- Phân biệt endpoint giả lập do test điều khiển với authorization server thật chạy trong test container hoặc test realm.
-- Kiểm tra các nhánh thành công, từ chối, timeout, response sai định dạng và key rotation.
-- Cô lập port, key, client, user, session và dữ liệu giữa các test để tránh kết quả phụ thuộc thứ tự chạy.
+- Design a protocol fixture with discovery, authorization, token, JWKS, UserInfo, introspection, and revocation endpoints when required by the flow.
+- Use an HTTP stub server to verify that the client sends valid OAuth2/OIDC requests and handles responses properly.
+- Use local JWKS or introspection endpoints to verify that the resource server validates access tokens over real HTTP.
+- Distinguish mocked endpoints controlled by the test from a real authorization server running in a test container or test realm.
+- Test success branches, rejections, timeouts, malformed responses, and key rotation.
+- Isolate ports, keys, clients, users, sessions, and data between tests to prevent order-dependent results.
 
-Bài thuộc module **SPRING_SECURITY_TESTING**: kiểm chứng xác thực, phân quyền và bảo vệ HTTP bằng `spring-security-test` trên ứng dụng Servlet và Reactive.
+This lesson belongs to the **SPRING_SECURITY_TESTING** module: verifying authentication, authorization, and HTTP protection using `spring-security-test` on Servlet and Reactive applications.
 
-## 1. Vì sao cần endpoint giao thức trong test?
+## 1. Why Are Protocol Endpoints Needed in Tests?
 
-Giả sử một ứng dụng Spring Security đăng nhập bằng OIDC. Khi người dùng truy cập trang được bảo vệ, ứng dụng redirect đến authorization endpoint, nhận callback có authorization code, gửi code đến token endpoint, xác minh ID token và tạo session.
+Suppose a Spring Security application logs in using OIDC. When a user visits a protected page, the application redirects to the authorization endpoint, receives a callback with an authorization code, sends the code to the token endpoint, validates the ID token, and creates a session.
 
-Nếu test chỉ dùng `oidcLogin()`, principal đã được tạo sẵn. Test có thể xác minh trang hồ sơ hiển thị đúng tên, nhưng không kiểm tra:
+If a test only uses `oidcLogin()`, the principal is already pre-built. The test can verify that the profile page displays the right name, but it does not verify:
 
-- Authorization request có đúng `client_id`, `redirect_uri`, `scope` và `state` không.
-- PKCE challenge có được gửi và verifier có được dùng khi đổi code không.
-- Client có gọi đúng token endpoint và xác thực client đúng cách không.
-- ID token có được xác minh theo issuer, audience, chữ ký và nonce không.
-- Resource server có tải public key từ JWKS endpoint hoặc gọi introspection endpoint không.
+- Whether the authorization request has the right `client_id`, `redirect_uri`, `scope`, and `state`.
+- Whether the PKCE challenge is sent and the verifier is used during code exchange.
+- Whether the client calls the right token endpoint and authenticates the client properly.
+- Whether the ID token is validated against issuer, audience, signature, and nonce.
+- Whether the resource server fetches public keys from the JWKS endpoint or calls the introspection endpoint.
 
-Một protocol endpoint trong hạ tầng test tạo ra ranh giới HTTP thật: ứng dụng gửi request qua HTTP client của nó, còn test server nhận request và trả response theo kịch bản đã định nghĩa. Như vậy, ta kiểm tra được serialization, headers, form parameters, redirect và cách xử lý lỗi ở ranh giới giao thức.
+A protocol endpoint in the test infrastructure creates a real HTTP boundary: the application sends requests via its HTTP client, while the test server receives the requests and returns responses according to defined scenarios. This lets us verify serialization, headers, form parameters, redirects, and error handling across the protocol boundary.
 
-### 1.1. Ba mức hạ tầng có thể kiểm soát
+### 1.1. Three Controllable Infrastructure Tiers
 
-| Hạ tầng | Điều gì chạy thật? | Điều gì do test kiểm soát? | Dùng khi |
+| Infrastructure | What Runs for Real? | What Does the Test Control? | When to Use |
 | --- | --- | --- | --- |
-| HTTP stub server | HTTP client và protocol handling phía ứng dụng. | Response discovery, token, JWKS, UserInfo, introspection. | Cần test request/response và nhánh lỗi ổn định. |
-| Authorization server test cục bộ | Authorization server và protocol endpoint thực của nó. | Container/process, client registration, user, key, clock và seed data. | Cần kiểm tra cả policy và việc cấp token của AS. |
-| IdP sandbox/test realm | Provider thật trong môi trường test. | Client test, tài khoản test và một phần dữ liệu. | Cần xác nhận cấu hình hiện tại tương thích với provider bên ngoài. |
+| HTTP stub server | The application's HTTP client and protocol handling. | Discovery, token, JWKS, UserInfo, introspection responses. | Need deterministic tests for requests/responses and error branches. |
+| Local test authorization server | The authorization server and its real protocol endpoints. | Container/process, client registration, users, keys, clock, and seed data. | Need to test AS policies and token issuance as well. |
+| IdP sandbox/test realm | Real provider in a test environment. | Test clients, test accounts, and some data. | Need to confirm current configuration is compatible with an external provider. |
 
-HTTP stub không phải authorization server hoàn chỉnh. Nó mô phỏng hợp đồng endpoint mà client hoặc resource server gọi. Nếu cần kiểm tra AS thực thi policy như redirect URI, PKCE, consent, code reuse hay refresh-token rotation, hãy chạy AS test thật hoặc test realm.
+An HTTP stub is not a complete authorization server. It simulates the endpoint contract that the client or resource server calls. If you need to verify that the AS enforces policies such as redirect URI, PKCE, consent, code reuse, or refresh-token rotation, run a real test AS or test realm.
 
-### 1.2. Sơ đồ hạ tầng test
+### 1.2. Test Infrastructure Diagram
 
 ~~~mermaid
 flowchart LR
@@ -54,28 +54,28 @@ flowchart LR
     T -->|assert result| A["Application response / database"]
 ~~~
 
-Fixture cần lắng nghe trên port động, cung cấp URL cho application context và lưu request journal để test xác minh ứng dụng đã gọi endpoint nào, với dữ liệu nào.
+The fixture needs to listen on a dynamic port, provide its URL to the application context, and maintain a request journal so tests can verify which endpoints the application called and with what data.
 
-## 2. Chọn endpoint cần dựng theo flow
+## 2. Selecting Endpoints to Stand Up by Flow
 
-Không phải test nào cũng cần dựng tất cả endpoint. Hãy tạo đúng phần giao thức mà thành phần đang kiểm thử sử dụng.
+Not every test needs to stand up every endpoint. Create only the parts of the protocol used by the component under test.
 
-| Endpoint | Vai trò | Test thường gặp |
+| Endpoint | Role | Common Tests |
 | --- | --- | --- |
-| `/.well-known/openid-configuration` | Công bố metadata OIDC: issuer, authorization endpoint, token endpoint, JWKS URI và endpoint khác. | Discovery và cấu hình provider. |
-| `/oauth2/authorize` | Nhận authorization request và điều hướng người dùng/consent. | Client redirect, state, scope, PKCE challenge. |
-| `/oauth2/token` | Đổi authorization code hoặc refresh token lấy token. | Grant type, client authentication, code verifier, token response. |
-| `/oauth2/jwks` | Công bố public keys để xác minh JWT. | JWT signature, `kid`, key rotation. |
-| `/userinfo` | Trả claims của người dùng cho access token hợp lệ. | Client gửi đúng access token và xử lý claims. |
-| `/oauth2/introspect` | Trả trạng thái opaque token. | `active=true/false`, scope và client authentication. |
-| `/oauth2/revoke` | Thu hồi token theo khả năng của AS. | Client gửi đúng token và xử lý kết quả revoke. |
-| `/connect/logout` hoặc endpoint logout của provider | Kết thúc phiên đăng nhập ở provider. | Logout phối hợp, redirect sau logout. |
+| `/.well-known/openid-configuration` | Publishes OIDC metadata: issuer, authorization endpoint, token endpoint, JWKS URI, and other endpoints. | Discovery and provider configuration. |
+| `/oauth2/authorize` | Receives authorization requests and redirects users/consent. | Client redirect, state, scope, PKCE challenge. |
+| `/oauth2/token` | Exchanges an authorization code or refresh token for tokens. | Grant type, client authentication, code verifier, token response. |
+| `/oauth2/jwks` | Publishes public keys to verify JWTs. | JWT signature, `kid`, key rotation. |
+| `/userinfo` | Returns user claims for a valid access token. | Client sends the right access token and processes claims. |
+| `/oauth2/introspect` | Returns the state of an opaque token. | `active=true/false`, scope, and client authentication. |
+| `/oauth2/revoke` | Revokes tokens depending on AS capabilities. | Client sends the right token and handles revocation results. |
+| `/connect/logout` or provider logout endpoint | Ends the login session at the provider. | Coordinated logout, post-logout redirect. |
 
-Tên path ở bảng là ví dụ phổ biến, không phải hằng số bắt buộc. Hãy lấy URL từ metadata hoặc cấu hình client registration. Với OAuth2 thuần không dùng OIDC, discovery endpoint OIDC có thể không tồn tại; client có thể được cấu hình authorization/token URI trực tiếp.
+The path names in the table are common examples, not mandatory constants. Obtain URLs from metadata or client registration configuration. For plain OAuth2 without OIDC, an OIDC discovery endpoint may not exist; the client can be configured with authorization/token URIs directly.
 
-## 3. Khởi động HTTP protocol fixture trên port động
+## 3. Starting an HTTP Protocol Fixture on a Dynamic Port
 
-WireMock, MockWebServer hoặc một HTTP stub server tương đương đều có thể làm fixture. Ví dụ sau dùng WireMock để minh họa cách khởi động server, lấy base URL và reset trạng thái giữa các test.
+WireMock, MockWebServer, or an equivalent HTTP stub server can serve as the fixture. The following example uses WireMock to illustrate starting the server, retrieving the base URL, and resetting state between tests.
 
 ~~~java
 import com.github.tomakehurst.wiremock.WireMockServer;
@@ -111,9 +111,9 @@ class ProtocolFixture implements AutoCloseable {
 }
 ~~~
 
-Trong test suite, fixture phải được khởi động trước khi Spring tạo bean phụ thuộc vào URL của nó. Với Spring Test, có thể dùng JUnit extension hoặc lifecycle tĩnh để start fixture trước khi `@DynamicPropertySource` cung cấp URL.
+In a test suite, the fixture must be started before Spring creates beans that depend on its URL. With Spring Test, you can use a JUnit extension or static lifecycle to start the fixture before `@DynamicPropertySource` supplies the URL.
 
-Ví dụ cách cung cấp issuer động:
+Example of providing a dynamic issuer:
 
 ~~~java
 static final ProtocolFixture protocol = new ProtocolFixture();
@@ -131,15 +131,15 @@ static void oauthProperties(DynamicPropertyRegistry registry) {
 }
 ~~~
 
-Đây là khung minh họa. Trong dự án, bảo đảm fixture đã stub discovery metadata trước lần đầu Spring khởi tạo `ClientRegistration` hoặc `JwtDecoder`. Có thể gom start, stub và stop vào JUnit extension để tránh phụ thuộc thứ tự `static` initializer.
+This is an illustrative skeleton. In a real project, ensure the fixture has already stubbed discovery metadata before Spring initializes `ClientRegistration` or `JwtDecoder` for the first time. You can wrap start, stub, and stop in a JUnit extension to avoid relying on `static` initializer ordering.
 
-Không hardcode port như `8080` hoặc `9090`. Port động tránh xung đột khi chạy song song và khi developer đang chạy dịch vụ khác trên máy.
+Do not hardcode ports like `8080` or `9090`. Dynamic ports avoid collisions during parallel runs and when developers have other services running on their machines.
 
-## 4. Stub discovery metadata và authorization endpoint
+## 4. Stubbing Discovery Metadata and Authorization Endpoints
 
-Với OIDC discovery, client lấy metadata từ issuer. Response phải nhất quán: trường `issuer` khớp issuer đã cấu hình, còn các endpoint phải trỏ về cùng fixture.
+With OIDC discovery, the client fetches metadata from the issuer. The response must be consistent: the `issuer` field must match the configured issuer, and the endpoints must point back to the same fixture.
 
-Ví dụ stub metadata:
+Example metadata stub:
 
 ~~~java
 String issuer = protocol.baseUrl();
@@ -161,9 +161,9 @@ protocol.server().stubFor(get(urlEqualTo("/.well-known/openid-configuration"))
         """.formatted(issuer, issuer, issuer, issuer, issuer))));
 ~~~
 
-Các trường metadata cần phản ánh khả năng thực sự của fixture và client. Không quảng bố grant type, thuật toán hoặc authentication method mà test server không hỗ trợ.
+Metadata fields should reflect the actual capabilities of the fixture and client. Do not advertise grant types, algorithms, or authentication methods that the test server does not support.
 
-Khi client bắt đầu đăng nhập, test có thể gọi endpoint khởi tạo authorization của ứng dụng và đọc redirect URL:
+When the client initiates login, the test can call the application's authorization-initiation endpoint and read the redirect URL:
 
 ~~~java
 MvcResult result = mvc.perform(get("/oauth2/authorization/test"))
@@ -174,17 +174,17 @@ URI authorizationUri =
     URI.create(result.getResponse().getRedirectedUrl());
 ~~~
 
-Sau đó parse query parameters và xác minh `response_type=code`, `client_id`, `redirect_uri`, `scope`, `state` và các PKCE parameter khi được cấu hình.
+Then parse the query parameters and verify `response_type=code`, `client_id`, `redirect_uri`, `scope`, `state`, and PKCE parameters when configured.
 
-Không chỉ kiểm tra chuỗi URL có chứa `state=`. Hãy parse URI để so sánh từng tham số, xác minh state không rỗng và không bị tái sử dụng giữa hai giao dịch. Với OIDC, kiểm tra `nonce` khi client gửi nó.
+Do not just check whether the URL string contains `state=`. Parse the URI to compare each parameter, verify that state is non-empty, and confirm it is not reused across two transactions. For OIDC, verify `nonce` when the client sends it.
 
-Authorization endpoint stub có thể chỉ ghi nhận request và để test tự mô phỏng bước người dùng chấp thuận. Cách này phù hợp để kiểm tra client. Nếu cần kiểm tra login, consent và policy của AS, dùng AS test thật thay cho một stub trả redirect cố định.
+The authorization endpoint stub may simply record the request and let the test simulate the user-approval step. This approach suits client testing. If you need to test AS login, consent, and policies, use a real test AS instead of a stub returning a fixed redirect.
 
-## 5. Kiểm tra callback và token endpoint bằng HTTP thật
+## 5. Testing Callback and Token Endpoint over Real HTTP
 
-Authorization Code flow có một ranh giới quan trọng: client nhận callback, kiểm tra giao dịch đang chờ và gửi code đến token endpoint.
+The Authorization Code flow has an important boundary: the client receives the callback, checks the pending transaction, and sends the code to the token endpoint.
 
-Với Spring MVC, authorization request thường được lưu trong session. Test có thể giữ session từ request bắt đầu đăng nhập, rồi gửi callback vào đúng session đó.
+With Spring MVC, the authorization request is typically stored in the session. The test can retain the session from the login-initiation request and send the callback within that same session.
 
 ~~~java
 MvcResult start = mvc.perform(get("/oauth2/authorization/test"))
@@ -194,7 +194,7 @@ MvcResult start = mvc.perform(get("/oauth2/authorization/test"))
 MockHttpSession session =
     (MockHttpSession) start.getRequest().getSession(false);
 
-// state được parse từ URL redirect đã nhận ở bước trên.
+// state is parsed from the redirect URL received in the step above.
 String state = queryParameter(
     start.getResponse().getRedirectedUrl(), "state");
 
@@ -205,9 +205,9 @@ mvc.perform(get("/login/oauth2/code/test")
     .andExpect(status().is3xxRedirection());
 ~~~
 
-Đoạn code là khung kiểm thử callback; helper `queryParameter(...)` cần parse URL-encoded query một cách đúng chuẩn. Với WebFlux, dùng `WebTestClient` và duy trì cookie/session giữa request bắt đầu đăng nhập và callback theo cấu hình ứng dụng.
+This snippet is a callback testing skeleton; the `queryParameter(...)` helper should properly parse URL-encoded queries. With WebFlux, use `WebTestClient` and preserve cookies/sessions between the login-initiation request and the callback according to the application configuration.
 
-Token endpoint stub cần kiểm tra request, không chỉ trả JSON thành công:
+The token endpoint stub must inspect the request, not just return a success JSON:
 
 ~~~java
 protocol.server().stubFor(post(urlEqualTo("/oauth2/token"))
@@ -223,18 +223,18 @@ protocol.server().stubFor(post(urlEqualTo("/oauth2/token"))
         """)));
 ~~~
 
-Ví dụ trên dành cho OAuth2 client không yêu cầu ID token. Nếu registration yêu cầu OIDC scope `openid`, token response cần có ID token hợp lệ theo cấu hình kiểm tra của client. Không thể dùng một chuỗi JWT tùy ý: hãy ký ID token bằng private key test, công bố public key tương ứng ở JWKS, và tạo claims phù hợp như issuer, subject, audience, expiry và nonce.
+The example above is for an OAuth2 client that does not require an ID token. If the registration requests the OIDC `openid` scope, the token response must include a valid ID token according to the client's validation configuration. You cannot use an arbitrary JWT string: sign the ID token with a test private key, publish the matching public key in JWKS, and generate appropriate claims such as issuer, subject, audience, expiry, and nonce.
 
-Sau khi callback hoàn tất, xác minh token endpoint thực sự nhận:
+After the callback completes, verify that the token endpoint actually received:
 
 - `grant_type=authorization_code`.
-- Authorization code từ callback.
-- Redirect URI phù hợp với giao dịch.
-- PKCE `code_verifier` nếu client đã gửi challenge.
-- Client authentication đúng phương thức đã đăng ký.
-- Không có refresh token hoặc client secret bị gửi tới endpoint không liên quan.
+- The authorization code from the callback.
+- The redirect URI matching the transaction.
+- PKCE `code_verifier` if the client sent a challenge.
+- Client authentication matching the registered method.
+- No refresh token or client secret sent to unrelated endpoints.
 
-WireMock có thể kiểm tra method, path, header và body. Ví dụ xác minh token exchange đã diễn ra:
+WireMock can verify method, path, headers, and body. Example of verifying that the token exchange occurred:
 
 ~~~java
 protocol.server().verify(postRequestedFor(urlEqualTo("/oauth2/token"))
@@ -242,13 +242,13 @@ protocol.server().verify(postRequestedFor(urlEqualTo("/oauth2/token"))
     .withRequestBody(containing("code=test-code-123")));
 ~~~
 
-Một stub response thành công chỉ kiểm tra client xử lý response đó. Nó không kiểm tra AS có thực sự xác minh redirect URI, code reuse, PKCE hay consent. Các policy đó thuộc test của AS hoặc contract test với AS test thật.
+A stubbed success response only tests that the client handles that response. It does not test whether the AS actually validates redirect URIs, code reuse, PKCE, or consent. Those policies belong in AS tests or contract tests against a real test AS.
 
-## 6. Kiểm tra JWT và JWKS qua resource server
+## 6. Testing JWT and JWKS Through the Resource Server
 
-Đối với JWT access token, resource server phải gọi hoặc sử dụng key từ nguồn tin cậy để xác minh chữ ký. Một test tích hợp có thể chạy JWKS endpoint cục bộ, cấu hình `jwk-set-uri` của RS trỏ tới fixture và gửi bearer token đã ký bằng private key tương ứng.
+For JWT access tokens, the resource server must fetch or use keys from a trusted source to verify signatures. An integration test can run a local JWKS endpoint, configure the RS's `jwk-set-uri` to point to the fixture, and send a bearer token signed with the corresponding private key.
 
-Ví dụ cấu hình test:
+Example test configuration:
 
 ~~~yaml
 spring:
@@ -259,9 +259,9 @@ spring:
           jwk-set-uri: http://localhost:<dynamic-port>/oauth2/jwks
 ~~~
 
-Không dùng nguyên văn placeholder trên trong YAML chạy được; test phải thay URL bằng base URL và port động do fixture cung cấp.
+Do not use the literal placeholder above in runnable YAML; tests must substitute the URL with the dynamic base URL and port provided by the fixture.
 
-JWKS response có dạng JSON Web Key Set. Ví dụ một RSA public key test:
+The JWKS response takes the JSON Web Key Set format. Example of a test RSA public key:
 
 ~~~json
 {
@@ -278,21 +278,21 @@ JWKS response có dạng JSON Web Key Set. Ví dụ một RSA public key test:
 }
 ~~~
 
-Các giá trị modulus phải được tạo từ public key test thật. Không tự điền một modulus minh họa rồi kỳ vọng decoder xác minh được token.
+The modulus values must be generated from a real test public key. Do not invent an illustrative modulus and expect the decoder to verify tokens.
 
-Kịch bản nên có:
+Scenarios to include:
 
-| Kịch bản | JWKS/token | Kỳ vọng |
+| Scenario | JWKS/token | Expectation |
 | --- | --- | --- |
-| Chữ ký hợp lệ | JWKS có public key tương ứng với private key ký token | RS xác thực được token. |
-| Key ID lạ | Header `kid` không có trong JWKS | Token bị từ chối. |
-| Chữ ký sai | Token ký bằng key khác | Token bị từ chối. |
-| Issuer sai | Chữ ký đúng nhưng `iss` sai | Validator từ chối. |
-| Audience sai | Chữ ký đúng nhưng `aud` không chứa API | Validator từ chối nếu policy yêu cầu audience. |
-| Key rotation | JWKS được cập nhật với key mới | Decoder refresh/cache xử lý theo cấu hình. |
-| JWKS timeout/5xx | Endpoint key lỗi hoặc không phản hồi | Authentication thất bại an toàn theo policy. |
+| Valid signature | JWKS has the public key matching the private key that signed the token | RS authenticates the token. |
+| Unknown key ID | Header `kid` is not in JWKS | Token is rejected. |
+| Invalid signature | Token signed with a different key | Token is rejected. |
+| Wrong issuer | Valid signature but wrong `iss` | Validator rejects it. |
+| Wrong audience | Valid signature but `aud` does not contain the API | Validator rejects it if policy requires audience. |
+| Key rotation | JWKS is updated with a new key | Decoder refresh/cache handles it per configuration. |
+| JWKS timeout/5xx | Key endpoint errors or fails to respond | Authentication fails safely per policy. |
 
-Gửi token qua HTTP header:
+Send the token via the HTTP header:
 
 ~~~java
 mvc.perform(get("/api/orders")
@@ -300,13 +300,13 @@ mvc.perform(get("/api/orders")
     .andExpect(status().isOk());
 ~~~
 
-Test này chạy bearer-token filter và decoder của ứng dụng. Khác với `jwt()`, nó kiểm tra đường xác minh token. `jwt()` vẫn hữu ích cho test authorization nhanh, nhưng không thay thế JWKS integration.
+This test runs the application's bearer-token filter and decoder. Unlike `jwt()`, it exercises the token verification path. `jwt()` remains useful for fast authorization tests, but it does not replace JWKS integration tests.
 
-## 7. Kiểm tra opaque-token introspection qua endpoint cục bộ
+## 7. Testing Opaque-Token Introspection via Local Endpoints
 
-Với opaque token, resource server gọi introspection endpoint để hỏi token có còn active hay không. Stub cần mô phỏng cả response và kiểm tra request mà RS gửi.
+For opaque tokens, the resource server calls the introspection endpoint to ask whether the token is still active. The stub needs to both simulate the response and verify the request sent by the RS.
 
-Response active:
+Active response:
 
 ~~~json
 {
@@ -319,7 +319,7 @@ Response active:
 }
 ~~~
 
-Response inactive:
+Inactive response:
 
 ~~~json
 {
@@ -327,7 +327,7 @@ Response inactive:
 }
 ~~~
 
-Cấu hình test trỏ introspection URI đến fixture:
+Test configuration pointing the introspection URI to the fixture:
 
 ~~~yaml
 spring:
@@ -340,9 +340,9 @@ spring:
           client-secret: test-only-secret
 ~~~
 
-Tương tự JWKS, URL cần được cung cấp bằng dynamic property trong test context, không hardcode placeholder.
+Just like JWKS, the URL should be supplied via dynamic properties in the test context rather than hardcoding placeholders.
 
-Stub active và inactive:
+Stubbing active and inactive tokens:
 
 ~~~java
 protocol.server().stubFor(post(urlEqualTo("/oauth2/introspect"))
@@ -363,139 +363,139 @@ protocol.server().stubFor(post(urlEqualTo("/oauth2/introspect"))
         """)));
 ~~~
 
-Gửi request tới API bằng bearer token và xác minh:
+Send requests to the API with a bearer token and verify:
 
-- Active token có scope cần thiết được chấp nhận.
-- Active token thiếu scope nhận kết quả authorization bị từ chối.
-- Inactive token không tạo authentication hợp lệ.
-- RS gửi token đến đúng introspection endpoint.
-- Client authentication được gửi theo cấu hình.
-- Token không bị ghi vào log hoặc response lỗi.
+- An active token with the required scope is accepted.
+- An active token lacking the scope receives an authorization denial.
+- An inactive token does not create a valid authentication.
+- The RS sends the token to the right introspection endpoint.
+- Client authentication is sent per configuration.
+- The token is not written to logs or error responses.
 
-Có thể verify HTTP Basic header hoặc form body tùy phương thức client authentication đã cấu hình. Đừng hardcode giả định mọi introspection client đều dùng cùng một phương thức.
+You can verify the HTTP Basic header or form body depending on the configured client authentication method. Do not hardcode the assumption that every introspection client uses the same method.
 
-`opaqueToken()` chỉ dựng principal giả lập cho test downstream authorization. Test gửi bearer token qua `OpaqueTokenIntrospector` thật mới kiểm tra HTTP introspection.
+`opaqueToken()` only constructs a mock principal for downstream authorization tests. Tests that pass a bearer token through a real `OpaqueTokenIntrospector` are what test HTTP introspection.
 
-## 8. UserInfo, revocation và logout endpoint
+## 8. UserInfo, Revocation, and Logout Endpoints
 
-Không phải mọi ứng dụng đều dùng các endpoint này, nhưng khi flow có sử dụng thì fixture nên mô phỏng chúng riêng.
+Not every application uses these endpoints, but when the flow uses them, the fixture should simulate them explicitly.
 
 ### 8.1. UserInfo
 
-UserInfo endpoint nhận access token và trả claims theo quyền được cấp. Test client nên xác minh:
+The UserInfo endpoint receives an access token and returns claims according to granted permissions. Client tests should verify:
 
-- Gửi access token trong bearer header.
-- Không gửi ID token thay access token.
-- Xử lý response claims đúng với mapping của ứng dụng.
-- Từ chối hoặc xử lý lỗi khi UserInfo trả `401`, `403` hoặc JSON không hợp lệ.
-- Không ghi bearer token vào log.
+- Sending the access token in the bearer header.
+- Not sending the ID token in place of the access token.
+- Handling response claims according to the application's mapping.
+- Rejecting or handling errors when UserInfo returns `401`, `403`, or invalid JSON.
+- Not logging the bearer token.
 
-Response UserInfo thường có subject (`sub`) để liên kết với danh tính đã xác thực. Nếu ứng dụng dùng OIDC, bảo đảm subject được xử lý theo hợp đồng và không ghép nhầm claims từ hai người dùng.
+The UserInfo response typically includes a subject (`sub`) to link with the authenticated identity. If the application uses OIDC, ensure the subject is processed per contract and claims from two users are never merged by mistake.
 
 ### 8.2. Revocation
 
-Khi client hỗ trợ revoke token, stub endpoint có thể ghi nhận request revoke và trả response phù hợp với hợp đồng. Kiểm tra client gửi đúng token, token hint nếu có, client authentication và xử lý kết quả.
+When the client supports token revocation, the endpoint stub can record the revoke request and return a response matching the contract. Verify that the client sends the right token, token hint if applicable, client authentication, and handles the result.
 
-Một phản hồi thành công từ revocation endpoint không tự chứng minh resource server lập tức từ chối token đó nếu RS đang xác minh JWT offline. Với JWT tự xác minh, hiệu lực thu hồi có thể phụ thuộc TTL, denylist hoặc policy khác. Test cần kiểm tra kiến trúc revoke thực tế của hệ thống.
+A successful response from the revocation endpoint does not by itself prove that the resource server immediately rejects that token if the RS verifies JWTs offline. With self-contained JWTs, revocation effectiveness may depend on TTL, a denylist, or another policy. Tests need to verify the system's actual revocation architecture.
 
 ### 8.3. Logout
 
-Logout local session và logout tại IdP là hai hành vi khác nhau. Nếu ứng dụng dùng OIDC RP-Initiated Logout, fixture có thể mô phỏng endpoint logout/discovery metadata và redirect sau logout. Test cần xác minh:
+Local session logout and IdP logout are two distinct behaviors. If the application uses OIDC RP-Initiated Logout, the fixture can simulate the logout endpoint/discovery metadata and post-logout redirect. Tests should verify:
 
-- Session/cookie local bị vô hiệu hóa.
-- Redirect tới endpoint logout đúng nếu flow yêu cầu.
-- `post_logout_redirect_uri` hợp lệ.
-- `id_token_hint` chỉ được gửi khi policy yêu cầu và không bị lộ trong log.
-- Trở lại ứng dụng không còn được xác thực bằng session cũ.
+- The local session/cookie is invalidated.
+- Redirecting to the right logout endpoint if required by the flow.
+- Valid `post_logout_redirect_uri`.
+- `id_token_hint` is only sent when required by policy and is not exposed in logs.
+- Returning to the application is no longer authenticated with the old session.
 
-## 9. Tạo kịch bản lỗi có thể lặp lại
+## 9. Creating Repeatable Error Scenarios
 
-Lợi thế lớn của fixture là test có thể tái tạo chính xác response hiếm hoặc khó điều khiển từ IdP bên ngoài.
+A major advantage of a fixture is that tests can reproduce exact rare or hard-to-trigger responses from an external IdP.
 
-| Kịch bản | Cách fixture phản hồi | Điều cần assert |
+| Scenario | How the Fixture Responds | What to Assert |
 | --- | --- | --- |
-| Token endpoint timeout | Delay vượt timeout hoặc không trả response | Client xử lý timeout, không tạo session đăng nhập thành công. |
-| Token endpoint 5xx | Trả HTTP 500 | Lỗi được xử lý, không log token/secret. |
-| Token response thiếu `access_token` | JSON thiếu field bắt buộc | Client từ chối response không hợp lệ. |
-| Token response `token_type` sai | Trả loại token không được hỗ trợ | Client không sử dụng token sai. |
-| JWKS không có `kid` | Trả key set không chứa key cần thiết | JWT không được xác thực. |
-| Introspection inactive | `active=false` | RS trả 401 theo entry point. |
-| Introspection timeout | Stub delay hoặc connection failure | RS fail closed theo policy. |
-| UserInfo 401 | Token không được chấp nhận | Client không dùng claims cũ như dữ liệu mới. |
-| Callback state sai | Gửi state không khớp session | Client từ chối callback, không tạo authentication. |
-| Code đổi lần hai | Token endpoint trả `invalid_grant` | Client không tạo authorized client từ code đã dùng. |
+| Token endpoint timeout | Delay exceeding timeout or no response returned | Client handles timeout, does not create a logged-in session. |
+| Token endpoint 5xx | Return HTTP 500 | Error is handled, tokens/secrets are not logged. |
+| Token response missing `access_token` | JSON missing required field | Client rejects invalid response. |
+| Token response wrong `token_type` | Return unsupported token type | Client does not use the wrong token. |
+| JWKS missing `kid` | Return key set without the needed key | JWT is not authenticated. |
+| Introspection inactive | `active=false` | RS returns 401 per entry point. |
+| Introspection timeout | Stub delay or connection failure | RS fails closed per policy. |
+| UserInfo 401 | Token not accepted | Client does not treat stale claims as fresh data. |
+| Wrong callback state | Send state not matching session | Client rejects callback, does not create authentication. |
+| Code exchanged twice | Token endpoint returns `invalid_grant` | Client does not create an authorized client from a used code. |
 
-Khi kiểm tra timeout, đặt timeout test ngắn nhưng đủ ổn định, và xác minh không có retry vô hạn. Không dùng sleep dài tùy tiện; dùng delay được kiểm soát bởi stub và timeout rõ ràng.
+When testing timeouts, set test timeouts short enough to remain fast yet stable, and verify there are no infinite retries. Do not use arbitrary long sleeps; use delays controlled by the stub and explicit timeouts.
 
-## 10. Cô lập vòng đời và dữ liệu của protocol fixture
+## 10. Isolating Protocol Fixture Lifecycle and Data
 
-Fixture dùng chung có thể khiến test phụ thuộc thứ tự nếu không reset đúng cách. Áp dụng các nguyên tắc:
+A shared fixture can make tests order-dependent if not reset properly. Apply these principles:
 
-- Mỗi test suite hoặc test context có port động riêng.
-- Reset stub mappings và request journal giữa các test khi cần.
-- Dùng code, token, subject, client ID và key ID riêng theo kịch bản.
-- Không chia sẻ authorization code hoặc state giữa các test.
-- Giữ private key test ở fixture; chỉ public key được công bố qua JWKS.
-- Dùng clock hoặc thời gian cố định có kiểm soát khi test `exp`, `nbf` và code expiry.
-- Không chạy đồng thời hai test sửa cùng một mapping hoặc scenario state trên cùng server nếu chưa cô lập.
-- Dừng server sau suite và giải phóng port.
-- Không gọi IdP production hoặc đưa secret production vào fixture.
+- Each test suite or test context gets its own dynamic port.
+- Reset stub mappings and the request journal between tests as needed.
+- Use distinct codes, tokens, subjects, client IDs, and key IDs per scenario.
+- Do not share authorization codes or states between tests.
+- Keep test private keys in the fixture; only publish public keys via JWKS.
+- Use a controlled clock or fixed time when testing `exp`, `nbf`, and code expiry.
+- Do not run two tests concurrently if they mutate the same mapping or scenario state on the same server without isolation.
+- Stop the server after the suite and release the port.
+- Never call a production IdP or put production secrets into fixtures.
 
-Nếu dùng Testcontainers để chạy authorization server thực, áp dụng lifecycle tương tự: container có health check, seed client/user, issuer URL động, key ổn định trong test run và cleanup dữ liệu sau khi hoàn tất.
+If using Testcontainers to run a real authorization server, apply a similar lifecycle: container health checks, seeded clients/users, dynamic issuer URL, stable keys within the test run, and data cleanup after completion.
 
-## 11. Stub endpoint hay authorization server thật?
+## 11. Stub Endpoint or Real Authorization Server?
 
-Chọn loại hạ tầng dựa trên câu hỏi cần trả lời:
+Choose the infrastructure type based on the question you need to answer:
 
-| Câu hỏi | HTTP stub | AS test thật |
+| Question | HTTP Stub | Real Test AS |
 | --- | --- | --- |
-| Client gửi đúng token request không? | Phù hợp; kiểm tra method, headers và body. | Có thể kiểm tra thêm. |
-| Client xử lý token response lỗi/timeout không? | Rất phù hợp, dễ điều khiển. | Khó tạo một số tình huống hiếm hơn. |
-| AS có từ chối redirect URI sai không? | Chỉ nếu tự viết logic stub; không chứng minh policy AS thật. | Phù hợp. |
-| AS có kiểm tra PKCE và code reuse không? | Stub đơn giản không chứng minh điều này. | Phù hợp. |
-| RS có gọi JWKS/introspection đúng không? | Phù hợp; verify request HTTP và response handling. | Cũng phù hợp, gần provider hơn. |
-| Token do AS phát hành có được RS chấp nhận không? | Có thể ký bằng key test và mô phỏng JWKS. | Kiểm tra tích hợp hai thành phần thực tế hơn. |
-| Login/consent/browser flow có đúng không? | Có thể mô phỏng redirect, nhưng không thay thế AS policy. | Phù hợp hơn cho integration/E2E. |
+| Does the client send the right token request? | Suitable; verifies method, headers, and body. | Can also verify further. |
+| Does the client handle token response errors/timeouts? | Very suitable, easy to control. | Harder to trigger certain rare situations. |
+| Does the AS reject invalid redirect URIs? | Only if you write stub logic yourself; does not prove real AS policy. | Suitable. |
+| Does the AS verify PKCE and code reuse? | A simple stub does not prove this. | Suitable. |
+| Does the RS call JWKS/introspection properly? | Suitable; verifies HTTP request and response handling. | Also suitable, closer to the provider. |
+| Are tokens issued by the AS accepted by the RS? | Can sign with a test key and simulate JWKS. | Tests integration of both real components more faithfully. |
+| Are login/consent/browser flows right? | Can simulate redirects, but does not replace AS policy. | More suitable for integration/E2E. |
 
-Stub tốt cho contract và fault-injection. AS test thật tốt cho protocol và policy. Sandbox provider tốt cho smoke test tương thích. Ba loại bổ sung cho nhau; không nên gắn nhãn stub response là “đã kiểm thử authorization server”.
+Stubs are great for contract and fault-injection testing. A real test AS is great for protocol and policy testing. A provider sandbox is great for compatibility smoke tests. The three complement each other; never label a stub response as "tested the authorization server."
 
-## 12. Checklist trước khi chấp nhận protocol integration test
+## 12. Checklist Before Accepting a Protocol Integration Test
 
-- Endpoint URL được lấy từ fixture động hoặc metadata, không hardcode port.
-- Issuer trong discovery khớp chính xác issuer cấu hình.
-- Client thực sự gửi HTTP request đến endpoint được kiểm tra.
-- Test verify method, path, headers và body quan trọng.
-- Callback giữ đúng session và kiểm tra state.
-- PKCE verifier được kiểm tra khi flow yêu cầu.
-- OIDC ID token có chữ ký test hợp lệ và nonce đúng nếu dùng OIDC.
-- RS nhận bearer token qua HTTP và dùng decoder/introspector thật.
-- Test có cả response thành công và lỗi có kiểm soát.
-- Request journal/mapping được reset để test độc lập.
-- Không có credential/token/secret thật trong source hoặc log.
-- Báo cáo ghi rõ endpoint nào là stub, endpoint nào thuộc server thật.
+- Endpoint URLs come from a dynamic fixture or metadata, without hardcoded ports.
+- The issuer in discovery exactly matches the configured issuer.
+- The client actually sends HTTP requests to the endpoint under test.
+- The test verifies method, path, headers, and key body fields.
+- The callback preserves the right session and validates state.
+- The PKCE verifier is checked when required by the flow.
+- The OIDC ID token has a valid test signature and matching nonce if using OIDC.
+- The RS receives the bearer token over HTTP and uses a real decoder/introspector.
+- Tests cover both success responses and controlled errors.
+- Request journals/mappings are reset so tests remain independent.
+- No real credentials/tokens/secrets exist in source or logs.
+- Reports explicitly state which endpoints are stubs and which belong to a real server.
 
-## 13. Bài thực hành tổng hợp
+## 13. Comprehensive Practice Exercise
 
-Xây dựng một portal OAuth2 client và API resource server, sử dụng protocol fixture do test suite khởi động:
+Build an OAuth2 client portal and a resource server API using a protocol fixture started by the test suite:
 
-1. Start HTTP stub server trên port động trước khi Spring context được tạo.
-2. Stub OIDC discovery metadata với issuer, authorization endpoint, token endpoint và JWKS URI nhất quán.
-3. Gọi endpoint bắt đầu đăng nhập của portal; parse redirect và kiểm tra client ID, redirect URI, scope, state, PKCE challenge và nonce nếu có.
-4. Giữ session, mô phỏng callback với code và state hợp lệ; xác minh client gọi token endpoint bằng authorization code và verifier tương ứng.
-5. Thử state sai và xác minh callback bị từ chối, token endpoint không được gọi.
-6. Cấu hình resource server dùng JWKS stub; gửi JWT đã ký bằng key test và xác minh token hợp lệ được chấp nhận.
-7. Thử token ký bằng key khác hoặc có issuer/audience sai và xác minh bị từ chối.
-8. Nếu ứng dụng hỗ trợ opaque token, stub introspection active/inactive và kiểm tra RS gọi endpoint thật.
-9. Stub UserInfo/revocation/logout khi flow của ứng dụng sử dụng các endpoint đó.
-10. Reset fixture giữa các test; chạy song song để kiểm tra không rò state, code hoặc mapping.
-11. Chạy một smoke test riêng với AS test thật nếu cần chứng minh provider và policy tương thích.
+1. Start an HTTP stub server on a dynamic port before the Spring context is created.
+2. Stub OIDC discovery metadata with consistent issuer, authorization endpoint, token endpoint, and JWKS URI.
+3. Call the portal's login-initiation endpoint; parse the redirect and verify client ID, redirect URI, scope, state, PKCE challenge, and nonce if present.
+4. Preserve the session, simulate the callback with a valid code and state; verify the client calls the token endpoint with the corresponding authorization code and verifier.
+5. Try a wrong state and verify the callback is rejected and the token endpoint is not called.
+6. Configure the resource server to use the JWKS stub; send a JWT signed with the test key and verify the valid token is accepted.
+7. Try a token signed with a different key or with a wrong issuer/audience and verify it is rejected.
+8. If the application supports opaque tokens, stub active/inactive introspection and verify the RS calls the real endpoint.
+9. Stub UserInfo/revocation/logout when the application flow uses those endpoints.
+10. Reset the fixture between tests; run in parallel to verify no state, code, or mapping leaks.
+11. Run a separate smoke test against a real test AS if needed to prove provider and policy compatibility.
 
-**Tiêu chí hoàn thành:** test chứng minh ứng dụng đã gửi request đến đúng protocol endpoint, gửi đúng tham số, xử lý response thành công/lỗi đúng và không nhầm HTTP stub với authorization server thực.
+**Completion criteria:** the tests prove that the application sent requests to the right protocol endpoints, sent the right parameters, handled success/error responses properly, and did not confuse an HTTP stub with a real authorization server.
 
-## 14. Ghi nhớ
+## 14. Key Takeaways
 
-Protocol fixture biến các bước OAuth2/OIDC thành những tương tác HTTP có thể quan sát và điều khiển. Client có thể được kiểm tra qua authorization redirect, callback, token exchange, UserInfo và logout. Resource server có thể được kiểm tra qua JWKS hoặc introspection endpoint. Stub giúp kiểm soát response và lỗi; authorization server test thật giúp kiểm tra policy và token issuance thực tế.
+A protocol fixture turns OAuth2/OIDC steps into observable, controllable HTTP interactions. The client can be tested across authorization redirects, callbacks, token exchange, UserInfo, and logout. The resource server can be tested via JWKS or introspection endpoints. Stubs help control responses and faults; a real test authorization server helps verify actual policies and token issuance.
 
-`oauth2Login()`, `oidcLogin()`, `jwt()` và `opaqueToken()` vẫn hữu ích cho test logic sau khi principal đã được dựng. Khi cần bằng chứng về protocol, hãy gửi request qua HTTP client thật của ứng dụng đến endpoint trong hạ tầng test và verify cả request lẫn response.
+`oauth2Login()`, `oidcLogin()`, `jwt()`, and `opaqueToken()` remain valuable for testing logic after the principal has been constructed. When you need protocol evidence, send requests through the application's real HTTP client to endpoints in the test infrastructure and verify both requests and responses.
 
-Một protocol integration test đáng tin cậy cho biết **endpoint nào đã được gọi, thành phần nào đang chạy thật, response nào do test điều khiển và bước OAuth2/OIDC nào đã được chứng minh**.
+A trustworthy protocol integration test states **which endpoints were called, which components ran for real, which responses were controlled by the test, and which OAuth2/OIDC step was proven**.

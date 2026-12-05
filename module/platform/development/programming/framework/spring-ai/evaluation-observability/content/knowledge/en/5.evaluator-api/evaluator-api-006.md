@@ -1,45 +1,45 @@
-# Gọi evaluator độc lập hoặc trong kiểm thử tích hợp
+# Calling an Evaluator Standalone or Inside an Integration Test
 
-## 1. Hai cách dùng cùng một hợp đồng Evaluator
+## 1. Two Ways to Use the Same Evaluator Contract
 
-Giả sử ứng dụng trả lời câu hỏi “Thời hạn yêu cầu hoàn tiền là bao lâu?” bằng câu “Bạn có 30 ngày kể từ khi nhận hàng”. Có ít nhất hai cách đánh giá:
+Suppose an application answers the question "How long is the refund request window?" with "You have 30 days from receiving the order". There are at least two ways to evaluate this:
 
-1. **Đánh giá độc lập (standalone/offline):** câu hỏi, ngữ cảnh và câu trả lời đã có sẵn từ dataset hoặc một lần chạy trước. Ta tạo `EvaluationRequest` và gọi evaluator mà không cần chạy lại pipeline sinh câu trả lời.
-2. **Đánh giá trong kiểm thử tích hợp (integration test):** kiểm thử thực sự chạy các thành phần của ứng dụng, chẳng hạn truy xuất tài liệu, ghép prompt, gọi model và nhận câu trả lời. Sau đó tạo `EvaluationRequest` từ **chính lượt chạy ấy**, gọi evaluator và kiểm tra kết quả.
+1. **Standalone/offline evaluation:** the question, context, and answer already exist from a dataset or a prior run. You construct an `EvaluationRequest` and invoke the evaluator without re-running the answer-generation pipeline.
+2. **Evaluation inside an integration test:** the test actually executes application components, such as retrieving documents, assembling prompts, calling the model, and receiving the answer. It then constructs an `EvaluationRequest` from **that exact run**, calls the evaluator, and asserts on the result.
 
-Cả hai dùng chung phương thức:
+Both use the same method:
 
 ```java
 EvaluationResponse evaluate(EvaluationRequest evaluationRequest);
 ```
 
-Điểm khác là **dữ liệu đầu vào lấy từ đâu, những thành phần nào được chạy, và một phép kiểm không đạt nói lên điều gì**.
+The difference lies in **where the input data comes from, which components are executed, and what a failing check indicates**.
 
-Trong chương **API Evaluator** của module **SPRING_AI_EVALUATION_OBSERVABILITY**, kiến thức này giúp thiết kế dataset cho relevance/fact checking, kiểm thử luồng RAG hoặc gọi công cụ, rồi đối chiếu với metrics, traces, chi phí và độ trễ khi so sánh phiên bản prompt, model và pipeline.
+In the **Evaluator API** chapter of the **SPRING_AI_EVALUATION_OBSERVABILITY** module, this knowledge helps you design datasets for relevance/fact checking, test RAG or tool-calling flows, and correlate results with metrics, traces, cost, and latency when comparing prompt, model, and pipeline versions.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-- Tạo và gọi một evaluator độc lập bằng Java, gồm loại deterministic và loại dùng model làm judge.
-- Viết JUnit test hoặc Spring Boot integration test với `RelevancyEvaluator` và `FactCheckingEvaluator`.
-- Lấy đúng câu hỏi, ngữ cảnh `Document` và câu trả lời từ một lần chạy RAG.
-- Tách lỗi chất lượng ứng dụng khỏi lỗi chạy judge, lỗi cấu hình, lỗi truy xuất và lỗi dữ liệu.
-- Tổ chức nhiều ca đánh giá trên dataset; báo cáo kết quả theo tiêu chí, phiên bản, chi phí và độ trễ.
+- Create and invoke a standalone evaluator in Java, including deterministic evaluators and LLM-as-judge evaluators.
+- Write a JUnit test or Spring Boot integration test with `RelevancyEvaluator` and `FactCheckingEvaluator`.
+- Extract the exact question, `Document` context, and answer from a RAG run.
+- Separate application quality failures from judge execution errors, configuration errors, retrieval errors, and data errors.
+- Organize multiple evaluation cases on a dataset; report results by criterion, version, cost, and latency.
 
-## 2. Sơ đồ luồng đánh giá
+## 2. Evaluation Flow Diagram
 
 ```mermaid
 flowchart TB
-    subgraph ST["Đánh giá độc lập"]
+    subgraph ST["Standalone evaluation"]
       C["Dataset: question, context, saved answer"] --> REQ1["EvaluationRequest"]
       REQ1 --> E1["Evaluator.evaluate(...)"]
       E1 --> O1["EvaluationResponse"]
     end
 
-    subgraph IT["Kiểm thử tích hợp"]
+    subgraph IT["Integration test"]
       Q["Question"] --> R["Retrieval / RAG advisor"]
-      R --> M["ChatModel tạo answer"]
+      R --> M["ChatModel generates answer"]
       Q --> REQ2["EvaluationRequest"]
       R --> REQ2
       M --> REQ2
@@ -47,38 +47,38 @@ flowchart TB
       E2 --> O2["EvaluationResponse"]
     end
 
-    O1 --> REP["Báo cáo theo dataset & criterion"]
+    O1 --> REP["Report by dataset & criterion"]
     O2 --> REP
     R -. "traces, duration" .-> OBS["Observability"]
     M -. "token usage, cost" .-> OBS
     OBS -. "runId/version" .-> REP
 ```
 
-Ở nhánh standalone, có thể gọi judge LLM nhưng không cần chạy **model sinh câu trả lời**. Ở nhánh integration, thông thường có cả chi phí/độ trễ generation và chi phí/độ trễ judge. Nếu dùng retrieval thật, còn có chi phí embedding, vector store hoặc dịch vụ truy vấn.
+In the standalone branch, an LLM judge may be called without running **the answer-generation model**. In the integration branch, you typically incur both generation cost/latency and judge cost/latency. If real retrieval is used, embedding, vector store, or search service costs also apply.
 
-| Thuộc tính | Standalone deterministic | Standalone với LLM judge | Integration test RAG |
+| Property | Standalone deterministic | Standalone with LLM judge | RAG integration test |
 |---|---|---|---|
-| Đầu vào | Fixture cố định | Fixture cố định | Từ pipeline đang chạy |
-| Gọi model sinh câu trả lời | Không | Không | Có |
-| Gọi model judge | Không | Có | Có nếu dùng LLM evaluator |
-| Kiểm tra được retrieval | Không | Không, trừ khi đánh giá riêng fixture retrieval | Có thể, nếu lưu/kiểm tra context thật |
-| Nhanh và ổn định | Thường rất cao | Phụ thuộc judge/provider | Phụ thuộc generation, retrieval và judge |
-| Lỗi thường gặp | Logic/rubric custom | Judge trả kết quả sai, parser, timeout | Mọi lỗi của pipeline cộng với lỗi judge |
-| Phù hợp | Unit test, kiểm quy tắc nghiệp vụ | Dataset offline, đánh giá theo batch | Smoke/regression test end-to-end |
+| Inputs | Fixed fixture | Fixed fixture | From running pipeline |
+| Calls answer-generation model | No | No | Yes |
+| Calls judge model | No | Yes | Yes if using an LLM evaluator |
+| Tests retrieval | No | No, unless evaluating retrieval fixtures separately | Yes, if storing/checking actual context |
+| Fast and stable | Usually very high | Depends on judge/provider | Depends on generation, retrieval, and judge |
+| Common failures | Custom logic/rubric bugs | Judge wrong verdict, parser, timeout | All pipeline failures plus judge errors |
+| Best suited for | Unit tests, business rule checks | Offline datasets, batch evaluation | End-to-end smoke/regression tests |
 
-**Standalone không đồng nghĩa với unit test:** standalone gọi judge thật vẫn là một phép kiểm tích hợp với dịch vụ model. Tên gọi thể hiện **đầu vào có sẵn hay được tạo bằng pipeline**, trong khi unit/integration phản ánh **phụ thuộc thực thi**.
+**Standalone does not mean unit test:** a standalone run calling a real judge is still an integration check against a model service. The distinction here indicates **whether inputs already exist or are produced by the pipeline**, whereas unit/integration reflects **execution dependencies**.
 
-## 3. Chuẩn bị hợp đồng và môi trường
+## 3. Preparing the Contract and Environment
 
-Spring AI định nghĩa:
+Spring AI defines:
 
-- `org.springframework.ai.evaluation.Evaluator`: interface có `evaluate(EvaluationRequest)`.
-- `org.springframework.ai.evaluation.EvaluationRequest`: chứa `userText`, `List<Document> dataList` và `responseContent`.
-- `org.springframework.ai.evaluation.EvaluationResponse`: có `isPass()`, `getScore()`, `getFeedback()`, `getMetadata()`.
-- `org.springframework.ai.chat.evaluation.RelevancyEvaluator`: chấm mức độ phù hợp của câu trả lời với câu hỏi và context.
-- `org.springframework.ai.chat.evaluation.FactCheckingEvaluator`: xem claim/câu trả lời có được ngữ cảnh nguồn hỗ trợ không.
+- `org.springframework.ai.evaluation.Evaluator`: interface with `evaluate(EvaluationRequest)`.
+- `org.springframework.ai.evaluation.EvaluationRequest`: contains `userText`, `List<Document> dataList`, and `responseContent`.
+- `org.springframework.ai.evaluation.EvaluationResponse`: provides `isPass()`, `getScore()`, `getFeedback()`, and `getMetadata()`.
+- `org.springframework.ai.chat.evaluation.RelevancyEvaluator`: scores how well the answer fits the question and context.
+- `org.springframework.ai.chat.evaluation.FactCheckingEvaluator`: checks whether a claim/answer is supported by the source context.
 
-Spring AI 2.1.x có các cách tạo request:
+Spring AI 2.1.x provides these ways to construct a request:
 
 ```java
 new EvaluationRequest(question, answer);
@@ -86,37 +86,37 @@ new EvaluationRequest(documents, answer);
 new EvaluationRequest(question, documents, answer);
 ```
 
-Ba dòng trên mô tả **overload**, trong đó `question`, `documents` và `answer` là các biến đã có; `documents` dùng kiểu `List<Document>`. Khi chấm RAG nên ưu tiên constructor ba đối số để giữ đủ câu hỏi, nguồn và phản hồi.
+The three lines above describe **overloads**, where `question`, `documents`, and `answer` are existing variables; `documents` has type `List<Document>`. When scoring RAG, prefer the three-argument constructor to preserve the question, sources, and response together.
 
-### 3.1. Phụ thuộc cho từng tình huống
+### 3.1. Dependencies for Each Scenario
 
-| Trường hợp | Cần có |
+| Scenario | Required |
 |---|---|
-| Custom evaluator chạy độc lập | Spring AI evaluation/document API trong classpath |
-| Unit test JUnit 5 | Các API trên + JUnit Jupiter |
-| LLM evaluator offline | Spring AI ChatClient/ChatModel + model/provider được cấu hình |
-| Integration RAG | Spring Boot Test + ChatModel + retrieval advisor + VectorStore/nguồn truy xuất + dữ liệu test |
-| Lưu metrics/traces | Thành phần observability của ứng dụng (ví dụ Micrometer/OpenTelemetry) |
+| Custom evaluator run standalone | Spring AI evaluation/document API on classpath |
+| JUnit 5 unit test | The APIs above + JUnit Jupiter |
+| Offline LLM evaluator | Spring AI ChatClient/ChatModel + configured model/provider |
+| RAG integration | Spring Boot Test + ChatModel + retrieval advisor + VectorStore/retrieval source + test data |
+| Metrics/trace storage | Application observability stack (e.g., Micrometer/OpenTelemetry) |
 
-Với Spring Boot, một cách phổ biến là dùng BOM của Spring AI đồng bộ phiên bản với starter model và starter vector store đang sử dụng. Tên artifact/starter có thể khác giữa các phiên bản; phải dùng dependency tương ứng với **Spring AI thực tế của dự án**, không ghép API của 1.x và 2.1.x.
+With Spring Boot, a common approach is using the Spring AI BOM to align versions across the model starter and vector store starter in use. Artifact/starter names can vary across versions; use dependencies matching your **project's actual Spring AI version**, and never mix 1.x and 2.1.x APIs.
 
-Các test gọi model cần API key, dịch vụ đã bật hoặc model chạy cục bộ. **Không đưa bí mật kết nối vào mã test, fixture hay bản ghi báo cáo.**
+Tests that invoke models require API keys, running services, or local models. **Never commit connection secrets into test code, fixtures, or report records.**
 
-### 3.2. Xác định rõ tính chất của phép đánh giá
+### 3.2. Clarifying the Nature of the Evaluation
 
-Trước khi gọi `evaluate(...)`, hãy trả lời:
+Before calling `evaluate(...)`, answer:
 
-1. Đang chấm **relevance**, **groundedness/fact checking**, **correctness**, cấu trúc, quy tắc nghiệp vụ hay tool flow?
-2. Đáp án/nhãn chuẩn là gì, và ai xác nhận?
-3. Judge lấy bằng chứng từ tài liệu **model đã nhìn thấy**, hay từ **gold source** độc lập?
-4. Lần chạy lỗi là do câu trả lời không đạt hay do judge/retrieval không hoạt động?
-5. Tiêu chí có đủ ổn định để chặn CI hay phù hợp hơn với báo cáo xu hướng?
+1. Are you scoring **relevance**, **groundedness/fact checking**, **correctness**, structure, business rules, or tool flow?
+2. What is the gold answer/label, and who verified it?
+3. Does the judge draw evidence from documents **the model saw**, or from an independent **gold source**?
+4. Is a failed run due to an inadequate answer or due to judge/retrieval failure?
+5. Is the criterion stable enough to block CI, or better suited for trend reporting?
 
-Bảng tiêu chí và bối cảnh này phải được định nghĩa trước, bởi kết quả `isPass()` chỉ có ý nghĩa **trong một rubric nhất định**.
+This criterion and context table must be defined upfront, because `isPass()` only has meaning **within a specific rubric**.
 
-## 4. Cách 1: gọi một evaluator deterministic độc lập
+## 4. Approach 1: Calling a Deterministic Standalone Evaluator
 
-Với quy tắc xác định, không cần dùng LLM làm judge. Ví dụ ứng dụng yêu cầu phản hồi không rỗng và tối đa 200 ký tự Unicode (tính theo code point).
+For deterministic rules, no LLM judge is needed. Suppose the application requires responses to be non-blank and at most 200 Unicode characters (measured in code points).
 
 ```java
 import java.util.Map;
@@ -132,7 +132,7 @@ public final class AnswerLengthEvaluator implements Evaluator {
 
     public AnswerLengthEvaluator(int maxCodePoints) {
         if (maxCodePoints < 1) {
-            throw new IllegalArgumentException("Giới hạn phải dương");
+            throw new IllegalArgumentException("Limit must be positive");
         }
         this.maxCodePoints = maxCodePoints;
     }
@@ -143,7 +143,7 @@ public final class AnswerLengthEvaluator implements Evaluator {
 
         String answer = request.getResponseContent();
         if (answer == null) {
-            throw new IllegalArgumentException("Thiếu responseContent");
+            throw new IllegalArgumentException("Missing responseContent");
         }
 
         int length = answer.codePointCount(0, answer.length());
@@ -152,7 +152,7 @@ public final class AnswerLengthEvaluator implements Evaluator {
         return new EvaluationResponse(
             pass,
             pass ? 1.0f : 0.0f,
-            pass ? "Đáp ứng giới hạn độ dài" : "Câu trả lời rỗng hoặc quá dài",
+            pass ? "Meets length limit" : "Answer is blank or too long",
             Map.of(
                 "criterion", "nonblank-and-max-length",
                 "rubricVersion", "v1",
@@ -164,7 +164,7 @@ public final class AnswerLengthEvaluator implements Evaluator {
 }
 ```
 
-Dùng trong một chương trình:
+Using it in a program:
 
 ```java
 import org.springframework.ai.evaluation.EvaluationRequest;
@@ -177,8 +177,8 @@ public final class StandaloneEvaluationDemo {
         Evaluator evaluator = new AnswerLengthEvaluator(200);
 
         EvaluationRequest request = new EvaluationRequest(
-            "Hãy nói ngắn gọn chính sách hoàn tiền.",
-            "Bạn có thể yêu cầu hoàn tiền trong 30 ngày."
+            "Briefly state the refund policy.",
+            "You can request a refund within 30 days."
         );
 
         EvaluationResponse result = evaluator.evaluate(request);
@@ -190,11 +190,11 @@ public final class StandaloneEvaluationDemo {
 }
 ```
 
-Kết quả trong ví dụ có thể dự đoán vì kiểm tra chuỗi không phụ thuộc model. Tuy nhiên, **qua kiểm tra độ dài không đồng nghĩa đúng sự thật**. Câu “Hoàn tiền trong 90 ngày” vẫn có thể pass nếu đủ ngắn; phải dùng tiêu chí bổ sung cho tính đúng.
+The result in the example is predictable because string checks do not depend on a model. However, **passing a length check does not mean factual accuracy**. The sentence "Refund within 90 days" still passes if short enough; additional criteria are required for accuracy.
 
-### 4.1. Gọi trong JUnit mà không khởi động Spring
+### 4.1. Calling in JUnit Without Booting Spring
 
-Một unit test deterministic giúp phát hiện lỗi của chính quy tắc Java:
+A deterministic unit test catches bugs in the Java rule itself:
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -212,7 +212,7 @@ class AnswerLengthEvaluatorTest {
     @Test
     void acceptsShortAnswer() {
         EvaluationResponse result = evaluator.evaluate(
-            new EvaluationRequest("Hạn hoàn tiền?", "30 ngày.")
+            new EvaluationRequest("Refund deadline?", "30 days.")
         );
 
         assertTrue(result.isPass());
@@ -221,7 +221,7 @@ class AnswerLengthEvaluatorTest {
     @Test
     void rejectsBlankAnswer() {
         EvaluationResponse result = evaluator.evaluate(
-            new EvaluationRequest("Hạn hoàn tiền?", "   ")
+            new EvaluationRequest("Refund deadline?", "   ")
         );
 
         assertFalse(result.isPass());
@@ -230,7 +230,7 @@ class AnswerLengthEvaluatorTest {
     @Test
     void rejectsAnswerLongerThanLimit() {
         EvaluationResponse result = evaluator.evaluate(
-            new EvaluationRequest("Hạn hoàn tiền?", "A".repeat(41))
+            new EvaluationRequest("Refund deadline?", "A".repeat(41))
         );
 
         assertFalse(result.isPass());
@@ -238,20 +238,20 @@ class AnswerLengthEvaluatorTest {
 }
 ```
 
-Ở đây test chỉ kiểm tra logic của `AnswerLengthEvaluator`, **không cần `@SpringBootTest`, VectorStore hay provider model**. Đây là lớp kiểm thử nên chạy thường xuyên trong CI vì nhanh và ổn định.
+Here the test only verifies the logic of `AnswerLengthEvaluator`, **without needing `@SpringBootTest`, a VectorStore, or a model provider**. This is the test tier that should run frequently in CI because it is fast and reliable.
 
-## 5. Cách 2: chấm câu trả lời có sẵn bằng evaluator dùng LLM
+## 5. Approach 2: Scoring Saved Answers Using an LLM-Based Evaluator
 
-Giả sử bộ dataset đã lưu sẵn:
+Suppose a dataset already stores:
 
 ```text
 caseId: REFUND-01
-question: Thời hạn yêu cầu hoàn tiền?
-context: Chính sách có hiệu lực: 30 ngày kể từ ngày nhận hàng.
-savedAnswer: Bạn có thể yêu cầu hoàn tiền trong 30 ngày.
+question: Refund request deadline?
+context: Active policy: 30 days from the delivery date.
+savedAnswer: You can request a refund within 30 days.
 ```
 
-Không cần chạy lại ứng dụng RAG. Chỉ tạo request và chạy judge:
+You do not need to re-run the RAG application. Just build the request and run the judge:
 
 ```java
 import java.util.List;
@@ -271,18 +271,18 @@ public final class OfflineJudgeExample {
     public static Map<String, EvaluationResponse> evaluateSavedAnswer(
             ChatModel judgeModel) {
 
-        String question = "Thời hạn yêu cầu hoàn tiền?";
+        String question = "What is the refund request deadline?";
 
         List<Document> context = List.of(
             new Document(
                 "refund-policy-v3",
-                "Chính sách: 30 ngày kể từ ngày nhận hàng.",
+                "Policy: 30 days from the delivery date.",
                 Map.of("version", "v3", "source", "refund-policy")
             )
         );
 
         String savedAnswer =
-            "Bạn có thể yêu cầu hoàn tiền trong 30 ngày.";
+            "You can request a refund within 30 days.";
 
         EvaluationRequest request = new EvaluationRequest(
             question, context, savedAnswer
@@ -310,34 +310,34 @@ public final class OfflineJudgeExample {
 }
 ```
 
-Đây là **một phương thức có thể gọi trong service, command-line runner hoặc test** khi đã có `ChatModel`. Nó thực hiện **hai lần chấm** trên cùng input. Lời gọi model judge là hành vi ngoài mạng hoặc phụ thuộc mô hình cục bộ, có thể chậm, phát sinh token/chi phí và gặp lỗi provider.
+This is **a method you can call from a service, command-line runner, or test** once a `ChatModel` is available. It performs **two evaluations** on the same input. Calling a judge model involves network calls or local model execution, which can be slow, incur tokens/costs, and encounter provider errors.
 
-Ưu điểm của offline evaluation là **câu trả lời ứng dụng đã cố định**. Nhờ vậy, có thể thay judge model hoặc rubric và xem sự khác biệt đến từ bộ chấm, trong khi output của ứng dụng không thay đổi.
+The advantage of offline evaluation is that **the application's answers are fixed**. That lets you swap judge models or rubrics and observe differences coming solely from the scorer while the application's outputs stay constant.
 
-Để so sánh prompt sinh A và B một cách công bằng, có thể lưu hai câu trả lời (cùng `question` và các nguồn liên quan đến từng lượt), rồi chạy **cùng một judge/rubric version**. Không đổi judge đồng thời với model sinh mà lại quy mọi thay đổi pass rate cho model sinh.
+To compare generation prompts A and B fairly, store both answers (with the same `question` and the sources relevant to each turn), then run **the same judge/rubric version**. Never change the judge at the same time as the generation model and attribute all pass-rate changes to the generator.
 
-### 5.1. Không đọc score như một tiêu chuẩn chung
+### 5.1. Do Not Read score as a Universal Standard
 
-Cùng kiểu `EvaluationResponse` nhưng `getScore()` không bắt buộc có thang điểm thống nhất. Một số implementation có thể trả score nhị phân, implementation khác dùng constructor không cung cấp điểm nên `getScore()` không có ý nghĩa chất lượng rõ ràng.
+Although they share the `EvaluationResponse` type, `getScore()` is not required to share a unified scale. Some implementations may return binary scores, while others use the constructor without a score so `getScore()` carries no clear quality meaning.
 
-Khi tổng hợp relevance và fact checking, **dùng `isPass()` theo từng tiêu chí**. Chỉ phân tích `score` nếu đã xác nhận cách tính, phạm vi và phiên bản evaluator. Không lấy trung bình điểm giữa hai evaluator có semantics khác nhau rồi gọi đó là “độ chính xác toàn hệ thống”.
+When combining relevance and fact checking, **use `isPass()` per criterion**. Only analyze `score` after verifying its formula, range, and evaluator version. Never average scores across two evaluators with different semantics and call that "overall system accuracy".
 
-### 5.2. Khi nào nên dùng mô hình judge riêng?
+### 5.2. When Should You Use a Separate Judge Model?
 
-Trong thực tế, model tạo phản hồi và model chấm có thể khác nhau:
+In practice, the response-generating model and the judging model can differ:
 
-- Judge chuyên biệt có thể rẻ hoặc nhanh hơn model tổng quát.
-- Việc dùng model độc lập giúp giảm bớt sự phụ thuộc vào cùng một hệ thống tạo và chấm.
-- Judge cần được hiệu chỉnh bằng bộ mẫu có nhãn người đánh giá; đổi model chấm có thể đổi pass rate ngay cả khi output được giữ nguyên.
-- Fact checking có thể dùng model thiên về kiểm chứng theo nguồn, nhưng vẫn cần dữ liệu tham chiếu tin cậy.
+- A specialized judge may be cheaper or faster than a general-purpose model.
+- Using an independent model reduces over-dependence on the same system for both generating and judging.
+- Judges must be calibrated on human-labeled samples; switching judge models can change pass rates even when outputs are unchanged.
+- Fact checking can use a model tuned for source verification, yet still requires trustworthy reference data.
 
-**Độc lập về model không tự đảm bảo khách quan.** Prompt đánh giá, nguồn, bản dịch và dataset vẫn có thể tạo sai lệch.
+**Model independence does not automatically guarantee objectivity.** Evaluation prompts, sources, translations, and datasets can still introduce bias.
 
-## 6. Cách 3: gọi evaluator trong Spring Boot integration test
+## 6. Approach 3: Calling Evaluators in a Spring Boot Integration Test
 
-Integration test có mục tiêu rộng hơn: kiểm tra việc **retrieval → ghép context → generation → evaluation** có chạy đúng với dữ liệu và cấu hình dự kiến.
+An integration test has a broader goal: checking whether **retrieval → context assembly → generation → evaluation** executes properly with the expected data and configuration.
 
-Ví dụ dưới đây theo luồng `RetrievalAugmentationAdvisor` trong Spring AI 2.1.x. Nó cần một `VectorStore` dành riêng cho test và các `ChatModel`/embedding model được cấu hình bằng dependency + môi trường thích hợp.
+The example below follows the `RetrievalAugmentationAdvisor` flow in Spring AI 2.1.x. It requires a dedicated test `VectorStore` and `ChatModel`/embedding models configured via appropriate dependencies and environment settings.
 
 ```java
 import java.util.List;
@@ -373,19 +373,19 @@ class RagEvaluationIT {
     ChatModel chatModel;
 
     @Autowired
-    VectorStore vectorStore; // Chỉ trỏ tới kho test đã được cô lập
+    VectorStore vectorStore; // Must point only to an isolated test store
 
     @Test
     void generatedAnswerShouldFollowRetrievedPolicy() {
-        String question = "Thời hạn yêu cầu hoàn tiền là bao lâu?";
+        String question = "What is the refund request deadline?";
         String policyId = "eval-refund-policy-v3";
 
-        // Fixture được chèn vào vector store dành riêng cho test.
+        // Fixture inserted into the dedicated test vector store.
         vectorStore.add(List.of(
             new Document(
                 policyId,
-                "Chính sách hoàn tiền: khách hàng có 30 ngày "
-                    + "kể từ khi nhận hàng để gửi yêu cầu.",
+                "Refund policy: customers have 30 days "
+                    + "from delivery to submit a request.",
                 Map.of("dataset", "eval-it", "version", "v3")
             )
         ));
@@ -409,7 +409,7 @@ class RagEvaluationIT {
         assertNotNull(generated);
         assertNotNull(generated.getResult());
 
-        // Context thuộc đúng lượt RAG vừa sinh câu trả lời.
+        // Context belonging to the exact RAG turn that produced the answer.
         Object rawContext = generated.getMetadata()
             .get(RetrievalAugmentationAdvisor.DOCUMENT_CONTEXT);
 
@@ -425,7 +425,7 @@ class RagEvaluationIT {
 
         assertTrue(
             context.stream().anyMatch(d -> policyId.equals(d.getId())),
-            "Retrieval không lấy được tài liệu chính sách của fixture"
+            "Retrieval failed to fetch the fixture policy document"
         );
 
         String answer = generated.getResult().getOutput().getText();
@@ -446,86 +446,86 @@ class RagEvaluationIT {
 
         assertTrue(
             relevance.isPass(),
-            () -> "Relevance không đạt: " + relevance.getFeedback()
+            () -> "Relevance failed: " + relevance.getFeedback()
         );
 
         assertTrue(
             factuality.isPass(),
-            () -> "Factuality không đạt: " + factuality.getFeedback()
+            () -> "Factuality failed: " + factuality.getFeedback()
         );
     }
 }
 ```
 
-**Đọc ví dụ đúng phạm vi:** đây là integration test mẫu, cần Spring Boot context, model generation, model judge, dịch vụ embedding và vector store đã nối đúng cấu hình. Các provider có thể cần credential/cấu hình hoặc container riêng. `@Tag("llm-evaluation")` **chỉ gắn nhãn test**; nó không tự làm test được bỏ qua hoặc tự bật môi trường model. Cấu hình JUnit/Maven/Gradle của dự án quyết định tag nào được thực thi.
+**Read the example within its intended scope:** this is a sample integration test requiring a Spring Boot context, generation model, judge model, embedding service, and properly wired vector store. Providers may require credentials/configuration or dedicated containers. `@Tag("llm-evaluation")` **only tags the test**; it does not automatically skip the test or spin up model environments. Your project's JUnit/Maven/Gradle configuration determines which tags execute.
 
-**Cô lập dữ liệu:** dùng vector store test độc lập với production và các test khác. Đoạn mã thêm fixture có ID cố định để dễ kiểm tra; trong suite thực tế nên thiết lập môi trường sạch/fixture nhất quán, lọc theo dataset nếu cần và dọn dữ liệu test theo chính sách của môi trường cô lập. Không chạy đoạn chèn fixture vào kho production.
+**Data isolation:** use a test vector store isolated from production and other tests. The snippet adds a fixture with a fixed ID for easy checking; in a real suite, set up a clean environment/consistent fixtures, filter by dataset if needed, and clean up test data per your isolated environment's policy. Never run fixture insertion against a production store.
 
-### 6.1. Tại sao phải đọc context từ response metadata?
+### 6.1. Why Read Context from Response Metadata?
 
-Nếu viết:
+If you write:
 
 ```java
 EvaluationRequest request = new EvaluationRequest(
     question,
-    List.of(new Document("Đúng ra chính sách phải là 30 ngày")),
+    List.of(new Document("The policy is supposed to be 30 days")),
     answer
 );
 ```
 
-trong khi pipeline thực tế đã truy xuất nguồn khác, bạn đang chấm câu trả lời dựa trên **tài liệu do test tự bịa sau khi nhận output**, không phải nguồn model đã thấy. Phép kiểm có thể che lỗi retrieval hoặc đưa ra phán quyết thiếu căn cứ.
+while the real pipeline retrieved a different source, you are scoring the answer against **a document fabricated by the test after receiving the output**, not the source the model saw. The check can hide retrieval bugs or produce ungrounded verdicts.
 
-Với `RetrievalAugmentationAdvisor` và phiên bản API phù hợp, `DOCUMENT_CONTEXT` cho phép lấy tài liệu gắn với lượt RAG. Tuy nhiên, nếu pipeline dùng advisor tự viết, cắt token thêm ở một bước ngoài advisor, retry hoặc nhiều vòng retrieval, bạn cần tự lưu **context cuối cùng được cấp cho lượt sinh**. Không giả định metadata này luôn xuất hiện với mọi loại advisor.
+With `RetrievalAugmentationAdvisor` and a compatible API version, `DOCUMENT_CONTEXT` lets you retrieve the documents attached to the RAG turn. However, if the pipeline uses a custom advisor, performs extra token truncation outside the advisor, retries, or runs multi-round retrieval, you must save **the final context supplied to the generation turn** yourself. Do not assume this metadata always exists across all advisor types.
 
-### 6.2. Kiểm tra cả retrieval và answer generation
+### 6.2. Checking Both Retrieval and Answer Generation
 
-Trong test trên có ba checkpoint:
+The test above has three checkpoints:
 
-| Checkpoint | Assertion | Lỗi giúp phân biệt |
+| Checkpoint | Assertion | Failure It Distinguishes |
 |---|---|---|
-| Context tồn tại | Metadata chứa danh sách `Document` không rỗng | Advisor/context collection không hoạt động |
-| Tìm được fixture | Danh sách context có `policyId` | Retrieval/embedding/index/filter sai |
-| Câu trả lời đạt tiêu chí | `relevance.isPass()` và `factuality.isPass()` | Generation hoặc context utilization không đạt rubric |
+| Context exists | Metadata contains a non-empty `Document` list | Advisor/context capture is broken |
+| Fixture found | Context list contains `policyId` | Wrong retrieval/embedding/index/filter |
+| Answer meets criteria | `relevance.isPass()` and `factuality.isPass()` | Generation or context utilization failed the rubric |
 
-Nếu chỉ assert `factuality.isPass()` mà không kiểm tra ID tài liệu, nguồn được chấm có thể sai dù judge nói có căn cứ. Nếu chỉ assert tài liệu được truy xuất mà không kiểm tra câu trả lời, model có thể phớt lờ nguồn và đưa ra kết luận sai.
+If you only assert `factuality.isPass()` without checking document IDs, the scored source could be wrong even though the judge says it is grounded. If you only assert the document was retrieved without checking the answer, the model could ignore the source and reach a wrong conclusion.
 
-Một test integration có model thật cũng có thể dao động; nên lưu `caseId`, prompt/model/index/judge version và nguồn để tái hiện thất bại.
+An integration test using real models can also fluctuate; store `caseId`, prompt/model/index/judge versions, and sources to reproduce failures.
 
-## 7. Phân biệt ba cấp kiểm thử trong dự án
+## 7. Distinguishing Three Testing Tiers in a Project
 
-| Cấp | Kiểu kiểm tra | Điều nên kiểm tra | Có nên chạy mọi commit? |
+| Tier | Check Type | What Should Be Checked | Run on Every Commit? |
 |---|---|---|---|
-| **Unit test** | Evaluator deterministic, mock/stub pipeline | Logic quy tắc, dữ liệu đầu vào, mapping verdict | Có, thường phù hợp |
-| **Integration test có service thật** | ChatModel/VectorStore/LLM judge | Tích hợp endpoint/advisor, retrieval, generation, judge | Tùy chi phí, độ ổn định và môi trường |
-| **Dataset evaluation/regression** | Nhiều case, nhãn người và nhiều tiêu chí | Pass rate, false pass/false fail, biến động giữa phiên bản | Theo lịch hoặc ở cổng phát hành phù hợp |
+| **Unit test** | Deterministic evaluator, mocked/stubbed pipeline | Rule logic, input data, verdict mapping | Yes, usually suitable |
+| **Integration test with real services** | ChatModel/VectorStore/LLM judge | Endpoint/advisor wiring, retrieval, generation, judge | Depends on cost, stability, and environment |
+| **Dataset evaluation/regression** | Many cases, human labels, and multiple criteria | Pass rate, false pass/false fail, cross-version variance | Scheduled or at appropriate release gates |
 
-JUnit `@SpringBootTest` không tự đồng nghĩa **end-to-end**: nếu test chỉ tạo `EvaluationRequest` rồi gọi judge, đó vẫn là kiểm thử tích hợp với model judge nhưng **không hề kiểm tra retrieval/generation của ứng dụng**. Cần quan sát các thành phần thực sự được gọi mới xác định phạm vi.
+JUnit `@SpringBootTest` does not automatically mean **end-to-end**: if a test only constructs an `EvaluationRequest` and calls a judge, it is still an integration test against the judge model, yet **it tests zero application retrieval/generation**. Observe which components actually execute to determine true scope.
 
-### 7.1. Test có model thật và tính không xác định
+### 7.1. Tests with Real Models and Non-Determinism
 
-Kết quả phụ thuộc vào:
+Results depend on:
 
-- Model sinh và judge model, phiên bản provider, tùy chọn sinh, tải dịch vụ.
-- Prompt version, câu hỏi, context, thứ tự tài liệu, giới hạn token.
-- Hành vi retrieval, embeddings, index, reranker và dữ liệu mới bị cập nhật.
-- Cách judge phân tích prompt và parse output.
-- Mạng, quota, rate limit và lỗi provider.
+- Generation and judge models, provider versions, generation options, and service load.
+- Prompt version, question, context, document ordering, and token limits.
+- Retrieval behavior, embeddings, index, reranker, and newly updated data.
+- How the judge interprets the prompt and parses output.
+- Network, quota, rate limits, and provider errors.
 
-Giảm temperature có thể tăng tính lặp lại trong một số cấu hình nhưng **không bảo đảm deterministic tuyệt đối**. Không hứa một integration test chấm bằng LLM sẽ luôn pass 100% trên mọi môi trường.
+Lowering temperature can improve repeatability in some setups, yet **does not guarantee absolute determinism**. Never promise an LLM-judged integration test will pass 100% of the time across all environments.
 
-### 7.2. Tách test nhanh khỏi test tốn chi phí
+### 7.2. Separating Fast Tests from Costly Tests
 
-Một cách tổ chức phù hợp:
+A practical organization:
 
-- Unit tests chạy trong mỗi lần build/commit, không yêu cầu API key.
-- Các test mang tag `llm-evaluation` chạy trong pipeline CI có credential được quản lý an toàn hoặc trước phát hành; quy tắc bật/tắt tag được định nghĩa rõ trong build.
-- Dataset đầy đủ chạy thành một đợt riêng và xuất báo cáo theo version; không buộc mỗi commit phải gọi judge cho hàng nghìn case.
+- Unit tests run on every build/commit without requiring API keys.
+- Tests tagged `llm-evaluation` run in CI pipelines with securely managed credentials or pre-release; tag include/exclude rules are explicitly configured in the build.
+- Full datasets run in a dedicated batch and produce versioned reports; do not force every commit to call a judge across thousands of cases.
 
-Đây là **đề xuất tổ chức**, không phải quy ước mặc định của Spring AI. Nếu ứng dụng dùng cho tác vụ rủi ro cao, ngưỡng và tần suất đánh giá cần theo yêu cầu thực tế.
+This is an **organizational recommendation**, not a default Spring AI convention. If the application serves high-risk tasks, adjust thresholds and evaluation cadence to match actual risk requirements.
 
-## 8. Chạy nhiều ca dữ liệu có nhãn mà không chạy lại generation
+## 8. Running Many Labeled Cases Without Re-Running Generation
 
-Một dataset offline có thể cố định câu hỏi, context và câu trả lời để đánh giá riêng judge. Ví dụ kiểm tra hai ca rõ ràng:
+An offline dataset can freeze questions, context, and answers to evaluate the judge itself. Example checking two clear cases:
 
 ```java
 import java.util.List;
@@ -566,16 +566,16 @@ class SavedDatasetFactCheckIT {
         List<Case> cases = List.of(
             new Case(
                 "refund-positive",
-                "Hạn hoàn tiền?",
-                "Có thể hoàn tiền trong 30 ngày từ ngày nhận hàng.",
-                "Hạn yêu cầu hoàn tiền là 30 ngày.",
+                "Refund deadline?",
+                "Refunds are available within 30 days from delivery.",
+                "The refund request deadline is 30 days.",
                 true
             ),
             new Case(
                 "refund-negative",
-                "Hạn hoàn tiền?",
-                "Có thể hoàn tiền trong 30 ngày từ ngày nhận hàng.",
-                "Hạn yêu cầu hoàn tiền là 90 ngày.",
+                "Refund deadline?",
+                "Refunds are available within 30 days from delivery.",
+                "The refund request deadline is 90 days.",
                 false
             )
         );
@@ -596,50 +596,50 @@ class SavedDatasetFactCheckIT {
             assertEquals(
                 row.expectedPass(),
                 result.isPass(),
-                "Judge bất đồng với nhãn tại case: " + row.caseId()
+                "Judge disagreed with label on case: " + row.caseId()
             );
         }
     }
 }
 ```
 
-Ở đây test **không chạy model sinh câu trả lời**; nó chạy LLM judge trên hai câu trả lời cố định và so sánh với nhãn do con người đặt. Nếu case “90 ngày” vẫn pass, điều cần điều tra có thể là judge, prompt, dữ liệu nguồn hoặc parser, không thể mặc định pipeline sinh đã lỗi vì pipeline sinh không được gọi trong test này.
+Here the test **does not run the answer-generation model**; it runs the LLM judge on two fixed answers and compares against human-assigned labels. If the "90 days" case still passes, you need to investigate the judge, prompt, source data, or parser—you cannot blame the generation pipeline because generation was not invoked in this test.
 
-Bộ mẫu thực tế nên có nhiều tình huống hơn: thiếu nguồn, số liệu, phủ định, câu trả lời có nhiều claim, tài liệu mâu thuẫn, câu từ chối, ngữ cảnh đã lỗi thời và các nhóm câu hỏi có mức độ khó khác nhau.
+Real benchmark suites should cover broader situations: missing sources, numbers, negations, multi-claim answers, conflicting documents, refusals, stale context, and question tiers of varying difficulty.
 
-### 8.1. Đánh giá theo dataset thay vì vài assertion đơn lẻ
+### 8.1. Dataset-Level Evaluation Instead of a Handful of Isolated Assertions
 
-Một báo cáo chất lượng nên chứa:
+A quality report should contain:
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 |---|---|
-| `caseId` và nhãn mong đợi | Cho phép tìm đúng case đã chấm |
-| `applicationVersion` và `promptVersion` | Biết phiên bản nào sinh câu trả lời |
-| `modelId`, `retrieverVersion`, `contextIds` | Khoanh vùng generation/retrieval |
-| `judgeModel` và `rubricVersion` | Biết phán quyết được tạo bằng bộ chấm nào |
-| `criterion`, `isPass`, `feedback` | Kết quả theo từng tiêu chí |
-| `evaluationStatus` | Pass/fail/error/skip ở tầng thực thi |
-| `runId`, `traceId` | Liên kết tới traces/metrics và dữ liệu vận hành |
+| `caseId` and expected label | Allows locating the exact scored case |
+| `applicationVersion` and `promptVersion` | Identifies which version generated the answer |
+| `modelId`, `retrieverVersion`, `contextIds` | Isolates generation/retrieval |
+| `judgeModel` and `rubricVersion` | Identifies which scorer produced the verdict |
+| `criterion`, `isPass`, `feedback` | Results per criterion |
+| `evaluationStatus` | Pass/fail/error/skip at execution layer |
+| `runId`, `traceId` | Links to traces/metrics and operational data |
 
-**Lưu ý:** `runId` và các version không phải trường chuẩn của `EvaluationResponse`; phải được hệ thống dataset hoặc orchestration giữ cùng kết quả.
+**Note:** `runId` and version fields are not standard fields on `EvaluationResponse`; they must be stored alongside results by the dataset or orchestration system.
 
-## 9. Phân loại lỗi đúng khi gọi evaluator
+## 9. Classifying Errors Properly When Calling an Evaluator
 
-Một kết quả `isPass() == false` và một lần gọi `evaluate(...)` ném exception là hai trường hợp khác nhau.
+A result where `isPass() == false` and a call to `evaluate(...)` throwing an exception are two different situations.
 
 ```mermaid
 flowchart TD
-    C["Đã có EvaluationRequest"] --> CALL["evaluator.evaluate(request)"]
-    CALL --> RESULT{"Có verdict trả về?"}
-    RESULT -->|"Có"| CHECK{"isPass()?"}
+    C["EvaluationRequest ready"] --> CALL["evaluator.evaluate(request)"]
+    CALL --> RESULT{"Verdict returned?"}
+    RESULT -->|"Yes"| CHECK{"isPass()?"}
     CHECK -->|"true"| P["EVALUATED_PASS"]
     CHECK -->|"false"| F["EVALUATED_FAIL"]
-    RESULT -->|"Không: exception/timeout"| E["EVALUATION_ERROR"]
+    RESULT -->|"No: exception/timeout"| E["EVALUATION_ERROR"]
 ```
 
-Các nhãn `EVALUATED_PASS`, `EVALUATED_FAIL` và `EVALUATION_ERROR` là **trạng thái báo cáo do ứng dụng định nghĩa**, không phải enum tích hợp trong Spring AI.
+The labels `EVALUATED_PASS`, `EVALUATED_FAIL`, and `EVALUATION_ERROR` are **application-defined reporting states**, not built-in Spring AI enums.
 
-Ví dụ helper không nuốt exception:
+Example helper that does not swallow errors silently:
 
 ```java
 import org.springframework.ai.evaluation.EvaluationRequest;
@@ -668,7 +668,7 @@ public final class EvaluationRunner {
                 return new Outcome(
                     Status.EVALUATION_ERROR,
                     null,
-                    "Evaluator không trả kết quả"
+                    "Evaluator returned no result"
                 );
             }
 
@@ -681,7 +681,7 @@ public final class EvaluationRunner {
             );
         }
         catch (RuntimeException ex) {
-            // Cần log/trace exception an toàn ở tầng điều phối.
+            // Log/trace the exception safely at the orchestration layer.
             return new Outcome(
                 Status.EVALUATION_ERROR,
                 null,
@@ -692,54 +692,54 @@ public final class EvaluationRunner {
 }
 ```
 
-Helper dùng trong **batch reporting** có thể cần kết quả lỗi riêng. Còn trong **JUnit integration test**, nên để exception làm test fail có thông tin để chẩn đoán; không chuyển mọi exception thành `isPass()==false` rồi đổ lỗi cho chất lượng câu trả lời.
+A helper used in **batch reporting** may need an explicit error outcome. In **JUnit integration tests**, let exceptions fail the test with diagnostic details; do not convert every exception into `isPass()==false` and blame answer quality.
 
-Một số evaluator tích hợp có thể trả `false` khi judge xuất chuỗi không đúng định dạng mà không ném exception. Nếu muốn phân biệt lỗi parser với lỗi chất lượng, cần thu thập output judge hoặc dùng adapter kiểm soát định dạng/validation riêng. Chỉ nhìn `isPass()` đôi khi không đủ để chẩn đoán nguyên nhân.
+Some built-in evaluators may return `false` when the judge emits malformed text without throwing an exception. To separate parser failures from content quality failures, capture raw judge outputs or use an adapter with explicit format validation. Looking only at `isPass()` is sometimes insufficient to diagnose the root cause.
 
-## 10. Đánh giá tool calling: không chỉ chấm câu trả lời cuối
+## 10. Evaluating Tool Calling: Do Not Score Only the Final Answer
 
-Với câu hỏi “Đơn hàng A123 đang ở trạng thái nào?”, ứng dụng có thể cần gọi `lookupOrder(orderId="A123")`. Một integration test đúng phạm vi cần lưu:
+For the question "What is the status of order A123?", the application may need to call `lookupOrder(orderId="A123")`. A properly scoped integration test should record:
 
-1. **Tool selection:** có chọn đúng `lookupOrder` không?
-2. **Tool arguments:** có truyền `A123` đúng không?
-3. **Tool result:** công cụ trả mã/trạng thái gì?
-4. **Final answer:** câu trả lời cuối có bám kết quả tool không?
+1. **Tool selection:** was `lookupOrder` selected correctly?
+2. **Tool arguments:** was `A123` passed accurately?
+3. **Tool result:** what code/status did the tool return?
+4. **Final answer:** does the final answer adhere to the tool result?
 
-Có thể dùng kết quả tool làm bằng chứng cho **fact checking câu trả lời**:
+You can use the tool output as evidence for **fact checking the final answer**:
 
 ```java
 EvaluationRequest responseCheck = new EvaluationRequest(
-    "Đơn hàng A123 đang ở trạng thái nào?",
+    "What is the status of order A123?",
     List.of(
         new Document(
-            "lookupOrder(A123) trả status=DELIVERING."
+            "lookupOrder(A123) returned status=DELIVERING."
         )
     ),
-    "Đơn hàng A123 đang được giao."
+    "Order A123 is being delivered."
 );
 
 EvaluationResponse verdict = factualityEvaluator.evaluate(responseCheck);
 ```
 
-Nhưng `EvaluationRequest` **không chứa tool calls, arguments và event timeline**. Để xác nhận công cụ thật sự được gọi đúng, phải đối chiếu actual tool invocation từ trace/mock spy/event log với expected tool invocation do dataset định nghĩa. Đừng dùng fact checking pass làm bằng chứng chắc chắn rằng tool selection hoặc tham số đã đúng.
+However, `EvaluationRequest` **does not contain tool calls, arguments, or event timelines**. To confirm the right tool was actually invoked, compare actual tool invocations from traces/mock spies/event logs against expected tool invocations defined by your dataset. Never treat a passing fact check as proof that tool selection or arguments were right.
 
-Khi tool có tác dụng ghi dữ liệu (tạo đơn, gửi thanh toán), integration test phải dùng môi trường cô lập hoặc stub/sandbox phù hợp; bài kiểm tra nội dung không tự xác minh tác động nghiệp vụ.
+When a tool has write side effects (creating orders, charging payments), integration tests must use isolated environments or appropriate stubs/sandboxes; content checks alone do not verify business side effects.
 
-## 11. Đo latency, token và chi phí theo đúng nguồn
+## 11. Measuring Latency, Tokens, and Cost from the Right Sources
 
-Dùng evaluator độc lập hay integration ảnh hưởng đến **tổng chi phí phép thử**:
+Running standalone or integration tests affects the **total cost of evaluation**:
 
-| Thành phần | Standalone deterministic | Standalone LLM judge | Integration RAG + judge |
+| Component | Standalone deterministic | Standalone LLM judge | RAG integration + judge |
 |---|---:|---:|---:|
-| Generation model | Không | Không | Thường có |
-| Retrieval/embedding | Không | Không, nếu dùng context đã lưu | Có nếu chạy truy xuất thật |
-| Judge model | Không | Có | Có |
-| Gọi tool | Không | Không, nếu chỉ chấm output đã lưu | Tùy pipeline |
-| Chi phí/độ trễ | Chủ yếu tính toán Java | Judge + mạng/provider | Generation + retrieval/tool + judge |
+| Generation model | No | No | Usually yes |
+| Retrieval/embedding | No | No, if using saved context | Yes if running real retrieval |
+| Judge model | No | Yes | Yes |
+| Tool calls | No | No, if scoring saved output only | Depends on pipeline |
+| Cost/latency | Mostly Java computation | Judge + network/provider | Generation + retrieval/tool + judge |
 
-Đừng lấy `EvaluationResponse.getScore()` làm chỉ số token, latency hoặc chi phí. Đó là điểm theo tiêu chí đánh giá và có thể không có thang đo hữu ích.
+Do not treat `EvaluationResponse.getScore()` as a token, latency, or cost metric. It is an evaluation criterion score and may not even have a useful scale.
 
-Có thể đo thời lượng một phép đánh giá bằng code Java đơn giản:
+You can measure the duration of one evaluation call with simple Java code:
 
 ```java
 long start = System.nanoTime();
@@ -750,23 +750,23 @@ long judgeDurationNanos = System.nanoTime() - start;
 double judgeDurationMs = judgeDurationNanos / 1_000_000.0;
 ```
 
-Đây là phép đo **elapsed time ở phía caller**, phù hợp cho phân tích đơn giản. Trong ứng dụng Spring AI thực tế, metrics/traces từ Micrometer/OpenTelemetry hoặc telemetry của provider giúp phân chia thời gian model, retrieval, tool calls và retry chi tiết hơn. Muốn tính chi phí phải dựa trên token usage thực tế (nếu provider cung cấp), tên model, phiên bản và bảng đơn giá tương ứng.
+This measures **caller-side elapsed time**, suitable for basic analysis. In real Spring AI applications, metrics/traces from Micrometer/OpenTelemetry or provider telemetry break down model, retrieval, tool-call, and retry durations in far greater detail. Cost calculations must be based on actual token usage (when provided by the provider), model name, version, and the applicable pricing table.
 
-**Tách span của generation với span của judge.** Nếu gộp cả hai, dashboard có thể hiểu sai rằng ứng dụng phục vụ người dùng đã tăng latency do generation, trong khi phần tăng chỉ đến từ chạy evaluator trong môi trường test.
+**Separate generation spans from judge spans.** Merging them can mislead dashboards into thinking user-facing serving latency increased during generation when the extra latency actually came from running evaluators in a test environment.
 
-## 12. Xử lý kết quả và so sánh các phiên bản
+## 12. Processing Results and Comparing Versions
 
-Giả sử dataset gồm 100 ca:
+Suppose a dataset has 100 cases:
 
 ```text
-Bộ mẫu:                   100
-Chấm thành công, pass:     81
-Chấm thành công, fail:     11
-Lỗi gọi judge:              5
-Bỏ qua do thiếu nguồn:      3
+Sample set:               100
+Evaluated, pass:           81
+Evaluated, fail:           11
+Judge call errors:          5
+Skipped (missing source):   3
 ```
 
-Các chỉ số nên phân biệt:
+Metrics to keep distinct:
 
 \[
 \text{Quality pass rate}
@@ -786,9 +786,9 @@ Các chỉ số nên phân biệt:
 =5\%
 \]
 
-Để so sánh prompt v1 với v2, hãy dùng cùng một dataset và quy tắc tính. Nếu thay judge model/rubric giữa hai lần, nên chạy judge trên **cùng bộ output cố định** để tách thay đổi bộ chấm khỏi thay đổi ứng dụng.
+To compare prompt v1 against v2, use the exact same dataset and calculation rules. If changing the judge model/rubric between runs, run the judge on **the same fixed set of outputs** to isolate scorer changes from application changes.
 
-Một bản ghi kết quả tự thiết kế có thể như sau:
+A custom-designed result record might look like:
 
 ```json
 {
@@ -802,71 +802,71 @@ Một bản ghi kết quả tự thiết kế có thể như sau:
   "rubricVersion": "fact-v2",
   "status": "EVALUATED_PASS",
   "pass": true,
-  "feedback": "Claim được context hỗ trợ.",
+  "feedback": "Claim is supported by context.",
   "evidenceIds": ["refund-policy-v3"],
   "generationLatencyMs": 840,
   "judgeLatencyMs": 410
 }
 ```
 
-**Đây là schema do ứng dụng thiết kế**, không phải JSON mặc định của Spring AI. Muốn lưu đủ chi phí, cần thêm token usage và giá model của từng lượt, tránh đưa con số giả định vào báo cáo thật.
+**This is an application-designed schema**, not default Spring AI JSON. To track full cost, add per-turn token usage and model pricing, avoiding putting fabricated numbers into real reports.
 
-### 12.1. Khi nào nên chặn CI?
+### 12.1. When Should CI Be Blocked?
 
-Nên dùng tiêu chí có tính quyết định cao:
+Use criteria with high decisiveness:
 
-- Với quy tắc deterministic: chặn nếu JSON invalid, thiếu trường bắt buộc, dữ liệu vi phạm quy tắc nghiệp vụ.
-- Với integration RAG: chặn nếu retrieval không có nguồn bắt buộc trong fixture hoặc pipeline báo lỗi.
-- Với LLM judge: chỉ chặn ở quy mô và ngưỡng đã được hiệu chỉnh trên dataset có nhãn; kiểm tra các ca có thể dao động và giới hạn số lần retry.
+- For deterministic rules: block on invalid JSON, missing required fields, or business rule violations.
+- For RAG integration: block if retrieval fails to return required fixture sources or the pipeline throws errors.
+- For LLM judges: block only at scales and thresholds calibrated on labeled datasets; inspect flaky cases and cap retries.
 
-**Không lặp lại judge liên tục cho đến khi ra pass** rồi ghi đó là kết quả chính. Nếu có retry vì lỗi mạng, cần phân biệt retry kỹ thuật với chạy lại phép đánh giá do bất đồng về chất lượng.
+**Do not repeatedly re-run the judge until it passes** and record that as the official outcome. When retrying due to network errors, distinguish technical retries from re-evaluating due to quality disagreement.
 
-## 13. Những lỗi thường gặp
+## 13. Common Mistakes
 
-| Sai lầm | Hệ quả | Cách khắc phục |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Gọi evaluator trên câu trả lời mẫu thay vì output thật | Báo cáo ứng dụng tốt giả tạo | Lưu output thực tế hoặc lấy từ `ChatResponse` |
-| Dùng fixture context không thuộc lượt RAG | Che lỗi retrieval hoặc đưa kết luận thiếu căn cứ | Lấy context từ metadata/trace của cùng lượt |
-| Chỉ test evaluator, rồi nói đã test toàn bộ RAG | Bỏ qua vector store/advisor/generation | Viết integration test chạy những thành phần cần kiểm tra |
-| Bật LLM judge trong mọi unit test | Build chậm, tốn tiền, dễ flake | Tách test deterministic và test có tag/service thật |
-| Dùng chung một `ChatModel` sinh và chấm mà không hiệu chỉnh | Khó phát hiện thiên lệch và lỗi judge | Dùng dữ liệu có nhãn và cân nhắc judge độc lập |
-| Dùng `getScore()` để suy ra pass cho mọi evaluator | Sai với các implementation khác thang/không cấp score | Dùng `isPass()`; giữ rubric riêng |
-| Judge timeout bị tính là lỗi chất lượng | Tỷ lệ pass ứng dụng sai | Theo dõi evaluation error và coverage riêng |
-| Không quản lý fixture/version | Test thay đổi khi vector store hoặc prompt thay | Cô lập môi trường và lưu version/snapshot |
-| Chỉ chấm một câu dễ | Không phát hiện sai số, phủ định, thiếu nguồn | Dùng dataset dương, âm, biên và case không thể trả lời |
-| Không theo dõi độ trễ judge | Hiểu sai chi phí serving của ứng dụng | Đo generation và evaluation tách biệt |
-| Ghi câu hỏi/PII vào metric label | Nổ cardinality hoặc lộ dữ liệu | Dùng nhãn hữu hạn, lưu chi tiết trong kho được bảo vệ |
-| Test tool flow chỉ dựa vào final answer | Không phát hiện sai tool/arguments | Kiểm tra actual tool-call events và kết quả nghiệp vụ |
+| Calling evaluator on gold answers instead of actual output | Falsely rosy application reports | Save actual output or read from `ChatResponse` |
+| Using fixture context not from the executed RAG turn | Masks retrieval bugs or yields ungrounded verdicts | Extract context from metadata/trace of that exact run |
+| Testing only the evaluator and claiming full RAG was tested | Misses vector store/advisor/generation bugs | Write integration tests exercising target components |
+| Running an LLM judge inside every unit test | Slow builds, high cost, flaky runs | Separate deterministic tests from tagged/live-service tests |
+| Using the same `ChatModel` to generate and judge without calibration | Hard to spot bias and judge errors | Use labeled datasets and consider an independent judge |
+| Using `getScore()` to infer pass for every evaluator | Breaks on implementations with different scales/no score | Use `isPass()`; keep per-criterion rubrics |
+| Counting judge timeouts as quality failures | Distorts application pass rate | Track evaluation errors and coverage separately |
+| Failing to manage fixtures/versions | Tests drift when vector store or prompts change | Isolate environments and save versions/snapshots |
+| Testing only one easy question | Misses numbers, negations, missing-source cases | Use positive, negative, boundary, and unanswerable datasets |
+| Ignoring judge latency | Misinterprets application serving cost | Measure generation and evaluation separately |
+| Putting questions/PII into metric labels | Cardinality explosion or data leaks | Use bounded labels; keep details in secured storage |
+| Testing tool flows using only the final answer | Misses wrong tools/arguments | Verify actual tool-call events and business outcomes |
 
-## 14. Bài tập thực hành
+## 14. Practice Exercises
 
-### Bài 1 — Chọn kiểu kiểm thử
+### Exercise 1 — Choose the Test Type
 
-Bạn có bộ dữ liệu gồm 200 câu trả lời đã được lưu từ prompt v3 và muốn thử judge mới. Nên chọn standalone hay integration RAG?
+You have a dataset of 200 saved answers from prompt v3 and want to test a new judge. Should you choose standalone or RAG integration?
 
-**Gợi ý:** dùng **standalone với dataset cố định**. Không cần chạy lại RAG, vì mục tiêu là so sánh bộ chấm trên cùng input. Giữ nhãn người, rubric và judge version để đo false pass/false fail.
+**Hint:** use **standalone with the fixed dataset**. There is no need to re-run RAG, because the goal is comparing scorers on identical inputs. Keep human labels, rubrics, and judge versions to measure false pass/false fail rates.
 
-### Bài 2 — Phát hiện lỗi retrieval
+### Exercise 2 — Catching a Retrieval Failure
 
-Vector store đáng lẽ trả tài liệu “hoàn tiền trong 30 ngày”, nhưng context trả về ghi “90 ngày”. Judge xem câu “90 ngày” là có căn cứ. Integration test có nên pass không?
+The vector store should have returned the document "refund within 30 days", but the returned context states "90 days". The judge marks the answer "90 days" as grounded. Should the integration test pass?
 
-**Gợi ý:** nếu mục tiêu kiểm thử toàn RAG theo chính sách, **không nên kết luận thành công** chỉ từ fact checking. Cần assertion về document ID/version hoặc đánh giá retrieval với gold documents để phát hiện nguồn sai.
+**Hint:** if the goal is testing full RAG compliance with policy, **do not declare success** from fact checking alone. Add assertions on document ID/version or evaluate retrieval against gold documents to catch the wrong source.
 
-### Bài 3 — Timeout của judge
+### Exercise 3 — Judge Timeouts
 
-Trong 100 case, 15 case gặp lỗi judge và 70 case pass. Có thể báo “pass rate 70%” mà không nêu các case khác không?
+Out of 100 cases, 15 encountered judge errors and 70 passed. Can you report "70% pass rate" without mentioning the other cases?
 
-**Đáp án:** không đủ thông tin; cần số case đã có phán quyết fail và số case bị skip. Báo pass rate trên tổng case đã chấm thành công, kèm coverage và judge error rate.
+**Answer:** insufficient information; you also need the count of evaluated fails and skipped cases. Report pass rate over validly evaluated cases alongside coverage and judge error rate.
 
-### Bài 4 — Lỗi gọi công cụ
+### Exercise 4 — Tool-Calling Failure
 
-Model trả lời “Đơn A123 đang được giao”, đúng theo một chuỗi context lưu sẵn. Nhưng trace cho thấy nó đã gọi `lookupOrder("A132")`. Vì sao chỉ dùng `FactCheckingEvaluator` có thể bỏ sót lỗi?
+The model answers "Order A123 is being delivered", matching a saved context string. However, the trace shows it called `lookupOrder("A132")`. Why can `FactCheckingEvaluator` alone miss this bug?
 
-**Đáp án:** fact checking chấm **câu trả lời theo chứng cứ được truyền**, còn `EvaluationRequest` không xác nhận tên tool và tham số thực tế. Cần thêm evaluator/kiểm tra trên tool invocation.
+**Answer:** fact checking scores **the answer against the passed evidence**, and `EvaluationRequest` does not verify the actual tool name or arguments. Add an evaluator/check inspecting tool invocations.
 
-### Bài 5 — Chạy cả hai tiêu chí
+### Exercise 5 — Run Both Criteria
 
-Hãy sửa bài mẫu offline để có một case sai số ngày, rồi lưu hai kết quả:
+Modify the offline sample to test a case with the wrong number of days, and record both verdicts:
 
 ```text
 caseId = refund-negative
@@ -874,18 +874,18 @@ relevance.pass = ?
 factuality.pass = ?
 ```
 
-**Gợi ý:** không mặc định kết luận relevance chắc chắn pass hay fail vì còn phụ thuộc rubric/context. Với fact checking, phản hồi “90 ngày” trái tài liệu “30 ngày” là nhãn kỳ vọng **không được hỗ trợ**; kết quả judge thực tế cần được đối chiếu.
+**Hint:** do not automatically assume relevance will definitely pass or fail since it depends on rubric/context. For fact checking, the response "90 days" contradicting the "30 days" document has an expected label of **unsupported**; verify against the actual judge verdict.
 
-## 15. Tài liệu tham khảo
+## 15. References
 
-- [Spring AI 2.1.0 — Evaluation Testing](https://docs.spring.io/spring-ai/reference/api/testing.html): hợp đồng Evaluator và ví dụ tích hợp `RetrievalAugmentationAdvisor` với `RelevancyEvaluator`.
-- [Javadoc 2.1.x — Evaluator](https://docs.spring.io/spring-ai/docs/2.1.x/api/org/springframework/ai/evaluation/Evaluator.html): chữ ký `evaluate(EvaluationRequest)`.
-- [Javadoc 2.1.x — EvaluationRequest](https://docs.spring.io/spring-ai/docs/2.1.x/api/org/springframework/ai/evaluation/EvaluationRequest.html): constructor và kiểu `List<Document>`.
-- [Javadoc 2.1.x — EvaluationResponse](https://docs.spring.io/spring-ai/docs/2.1.x/api/org/springframework/ai/evaluation/EvaluationResponse.html): verdict, score, feedback và metadata.
-- [Javadoc 2.1.x — RelevancyEvaluator](https://docs.spring.io/spring-ai/docs/2.1.x/api/org/springframework/ai/chat/evaluation/RelevancyEvaluator.html): evaluator chấm relevance.
-- [Javadoc 2.1.x — FactCheckingEvaluator](https://docs.spring.io/spring-ai/docs/2.1.x/api/org/springframework/ai/chat/evaluation/FactCheckingEvaluator.html): evaluator chấm claim theo nguồn.
-- [Spring AI — Retrieval Augmented Generation](https://docs.spring.io/spring-ai/reference/api/retrieval-augmented-generation.html): `VectorStoreDocumentRetriever`, advisor và các bước RAG.
-- [Spring AI — Chat Client API](https://docs.spring.io/spring-ai/reference/api/chatclient.html): gọi model bằng `ChatClient`.
-- [Spring AI — Observability](https://docs.spring.io/spring-ai/reference/observability/index.html): cơ chế thu thập metrics/traces cho ứng dụng AI.
+- [Spring AI 2.1.0 — Evaluation Testing](https://docs.spring.io/spring-ai/reference/api/testing.html): Evaluator contract and example integrating `RetrievalAugmentationAdvisor` with `RelevancyEvaluator`.
+- [Javadoc 2.1.x — Evaluator](https://docs.spring.io/spring-ai/docs/2.1.x/api/org/springframework/ai/evaluation/Evaluator.html): `evaluate(EvaluationRequest)` signature.
+- [Javadoc 2.1.x — EvaluationRequest](https://docs.spring.io/spring-ai/docs/2.1.x/api/org/springframework/ai/evaluation/EvaluationRequest.html): constructors and `List<Document>` type.
+- [Javadoc 2.1.x — EvaluationResponse](https://docs.spring.io/spring-ai/docs/2.1.x/api/org/springframework/ai/evaluation/EvaluationResponse.html): verdict, score, feedback, and metadata.
+- [Javadoc 2.1.x — RelevancyEvaluator](https://docs.spring.io/spring-ai/docs/2.1.x/api/org/springframework/ai/chat/evaluation/RelevancyEvaluator.html): relevance evaluator.
+- [Javadoc 2.1.x — FactCheckingEvaluator](https://docs.spring.io/spring-ai/docs/2.1.x/api/org/springframework/ai/chat/evaluation/FactCheckingEvaluator.html): claim-against-source evaluator.
+- [Spring AI — Retrieval Augmented Generation](https://docs.spring.io/spring-ai/reference/api/retrieval-augmented-generation.html): `VectorStoreDocumentRetriever`, advisors, and RAG steps.
+- [Spring AI — Chat Client API](https://docs.spring.io/spring-ai/reference/api/chatclient.html): calling models with `ChatClient`.
+- [Spring AI — Observability](https://docs.spring.io/spring-ai/reference/observability/index.html): collecting metrics/traces for AI applications.
 
-*Ví dụ Java lấy Spring AI 2.1.x làm mốc và giả định dependency/provider phù hợp. Chúng minh họa cách tổ chức kiểm thử; độ ổn định, chi phí và tính đúng của LLM judge cần được kiểm chứng trên model, dataset và môi trường thực tế.*
+*Java examples target Spring AI 2.1.x as a baseline and assume appropriate dependencies and providers. They illustrate how to organize tests; stability, cost, and accuracy of an LLM judge must be verified against your actual model, dataset, and environment.*

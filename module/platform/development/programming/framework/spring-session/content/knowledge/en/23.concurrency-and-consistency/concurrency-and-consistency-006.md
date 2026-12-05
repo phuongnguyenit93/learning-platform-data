@@ -1,29 +1,29 @@
-# Khóa trong một JVM không bảo vệ được mọi nút ứng dụng
+# Locks Within a Single JVM Cannot Protect All Application Nodes
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Trong một ứng dụng Spring chạy trên một máy chủ, lập trình viên có thể dùng **synchronized**, **ReentrantLock** hoặc một biến khóa trong bộ nhớ để ngăn nhiều thread cùng cập nhật một tài nguyên. Cách này chỉ điều phối các thread nhìn thấy cùng đối tượng khóa trong cùng một JVM.
+In a Spring application running on a single server, developers may use **synchronized**, **ReentrantLock**, or an in-memory lock object to prevent multiple threads from updating a resource concurrently. This approach only coordinates threads that see the same lock object inside the same JVM.
 
-Khi ứng dụng Spring Session được triển khai thành nhiều instance, mỗi instance là một tiến trình JVM riêng. Instance A và instance B có heap, monitor, thread và các đối tượng khóa độc lập. Dù cả hai cùng dùng Redis hoặc JDBC để lưu session, một khóa Java trong A không thể ngăn B chạy cùng nghiệp vụ vào đúng thời điểm đó.
+When a Spring Session application is deployed across multiple instances, each instance is a separate JVM process. Instance A and Instance B have independent heaps, monitors, threads, and lock objects. Even though both use Redis or JDBC to store sessions, a Java lock inside A cannot stop B from running the same business operation at the exact same moment.
 
-Bài học này giải thích giới hạn của khóa cục bộ, phân biệt lưu session dùng chung với đồng bộ nghiệp vụ phân tán và lựa chọn cơ chế phù hợp như atomic operation, optimistic locking, database row lock hoặc distributed lock.
+This lesson explains the limits of local locks, distinguishes shared session storage from distributed business synchronization, and helps you choose suitable mechanisms such as atomic operations, optimistic locking, database row locks, or distributed locks.
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Giải thích vì sao **synchronized** chỉ có phạm vi trong một JVM.
-- Nhận biết lỗi khi nhiều node cùng cập nhật session hoặc dữ liệu nghiệp vụ.
-- Phân biệt sticky session, shared session repository và distributed coordination.
-- Chọn atomic update, optimistic locking, database lock hoặc distributed lock theo yêu cầu.
-- Thiết kế lease, ownership token và fencing token để giảm rủi ro khóa hết hạn.
-- Tránh khóa quá rộng, deadlock và giữ khóa trong lúc gọi dịch vụ ngoài quá lâu.
-- Kiểm thử cạnh tranh giữa hai instance bằng Redis/JDBC dùng chung.
-- Xác định phần dữ liệu nào nên nằm trong session và phần nào cần cơ chế nhất quán riêng.
+- Explain why **synchronized** is scoped only to a single JVM.
+- Recognize failures when multiple nodes concurrently update session or business data.
+- Distinguish sticky sessions, shared session repositories, and distributed coordination.
+- Choose atomic updates, optimistic locking, database locks, or distributed locks based on requirements.
+- Design leases, ownership tokens, and fencing tokens to reduce expired-lock risks.
+- Avoid overly broad locks, deadlocks, and holding locks during slow external calls.
+- Test contention across two instances sharing Redis/JDBC.
+- Determine which data belongs in the session and which requires dedicated consistency mechanisms.
 
-## 1. Khóa trong JVM bảo vệ điều gì?
+## 1. What Does an In-JVM Lock Protect?
 
-Trong Java, **synchronized** và các lớp khóa như **ReentrantLock** điều phối các thread trong cùng tiến trình. Chúng hoạt động dựa trên đối tượng khóa nằm trong bộ nhớ của JVM.
+In Java, **synchronized** and lock classes such as **ReentrantLock** coordinate threads within the same process. They operate on lock objects residing in JVM memory.
 
-Ví dụ service Spring singleton:
+Example singleton Spring service:
 
 ~~~java
 @Service
@@ -42,20 +42,20 @@ public class LocalInventoryService {
 }
 ~~~
 
-Trong một JVM, các thread gọi cùng instance **LocalInventoryService** sẽ lần lượt đi qua phương thức **reserveOne()**. Tại một thời điểm chỉ một thread giữ monitor của instance đó.
+Within one JVM, threads calling the same **LocalInventoryService** instance pass through **reserveOne()** one at a time. At any moment, only one thread holds that instance's monitor.
 
-Phạm vi bảo vệ là:
+The protection scope covers:
 
-- Cùng tiến trình JVM.
-- Cùng đối tượng monitor hoặc cùng instance lock.
-- Các thread thực sự dùng chung đối tượng khóa đó.
-- Trong thời gian khóa được giữ.
+- The same JVM process.
+- The same monitor object or lock instance.
+- Threads actually sharing that lock object.
+- The duration for which the lock is held.
 
-Khóa này không tự được lưu vào Redis, không được gửi qua HTTP và không được chia sẻ với JVM khác.
+This lock is not automatically stored in Redis, sent over HTTP, or shared with another JVM.
 
-### Hai instance có hai khóa khác nhau
+### Two Instances Have Two Separate Locks
 
-Giả sử cùng một ứng dụng chạy hai instance:
+Suppose the same application runs two instances:
 
 ~~~text
                  Load balancer
@@ -70,111 +70,111 @@ Giả sử cùng một ứng dụng chạy hai instance:
                  available = 1
 ~~~
 
-A có monitor của service A. B có monitor của service B. Hai đối tượng đó khác nhau dù class Java giống nhau và code giống hệt nhau.
+A has service A's monitor. B has service B's monitor. Those two objects are distinct even though the Java class and code are identical.
 
-Nếu request thứ nhất đến A và request thứ hai đến B, cả hai có thể cùng vào phương thức được đánh dấu **synchronized** vì mỗi JVM đang giữ một monitor riêng. Nếu cả hai cùng đọc số lượng còn 1 rồi ghi giảm, nghiệp vụ có thể bị xử lý hai lần.
+If the first request reaches A and the second reaches B, both can enter the method marked **synchronized** simultaneously because each JVM holds its own monitor. If both read an available count of 1 and decrement it, the operation can be processed twice.
 
-Một cách diễn đạt chính xác:
+An accurate way to state this:
 
-> synchronized bảo vệ các thread trong cùng JVM cùng dùng một monitor; nó không tạo khóa dùng chung cho toàn bộ cụm ứng dụng.
+> synchronized protects threads inside the same JVM sharing a monitor; it does not create a shared lock across the entire application cluster.
 
-Điều này vẫn đúng khi hai JVM chạy trên cùng máy vật lý, hai container trên cùng host hoặc hai pod ở các node Kubernetes khác nhau.
+This remains true whether two JVMs run on the same physical machine, two containers on the same host, or two pods on different Kubernetes nodes.
 
-## 2. Vì sao shared session không đồng nghĩa shared lock?
+## 2. Why Doesn't a Shared Session Equal a Shared Lock?
 
-Spring Session thay nơi lưu trữ **HttpSession** bằng repository như Redis hoặc JDBC. Nhờ đó, request đến instance khác có thể tải cùng trạng thái session.
+Spring Session replaces **HttpSession** storage with a repository such as Redis or JDBC. As a result, a request landing on another instance can load the same session state.
 
-Ví dụ:
+Example:
 
-1. Người dùng đăng nhập ở A.
-2. A lưu session và SecurityContext vào Redis.
-3. Request tiếp theo đến B.
-4. B đọc session từ Redis và khôi phục trạng thái xác thực.
+1. The user logs in on A.
+2. A saves the session and `SecurityContext` to Redis.
+3. The next request lands on B.
+4. B reads the session from Redis and restores authentication state.
 
-Điều này giải quyết việc chia sẻ dữ liệu phiên. Nó không có nghĩa các thao tác Java đang chạy trên A và B được khóa chung.
+This solves sharing session data. It does not mean Java operations executing on A and B share a mutual exclusion lock.
 
-Spring Session repository quản lý vòng đời và lưu trữ session. Nó không tự biến mọi đoạn code đọc-sửa-ghi thuộc tính session thành một giao dịch phân tán nguyên tử.
+A Spring Session repository manages session lifecycle and storage. It does not automatically turn every Java read-modify-write sequence on session attributes into an atomic distributed transaction.
 
-### Phân biệt ba khái niệm
+### Distinguishing Three Concepts
 
-| Khái niệm | Giải quyết vấn đề | Không giải quyết |
+| Concept | Problem Solved | Does Not Solve |
 |---|---|---|
-| Shared session repository | Nhiều instance đọc/ghi trạng thái session dùng chung | Khóa thread hoặc hợp nhất mọi cập nhật đồng thời |
-| Local JVM lock | Tuần tự hóa thread trong một JVM | Điều phối instance khác |
-| Distributed coordination | Điều phối thao tác giữa các tiến trình/nút theo một phạm vi xác định | Tự động bảo đảm mọi nghiệp vụ đúng nếu code không tuân thủ giao thức |
+| Shared session repository | Multiple instances read/write shared session state | Locking threads or merging all concurrent updates |
+| Local JVM lock | Serializes threads inside one JVM | Coordinating other instances |
+| Distributed coordination | Coordinates operations across processes/nodes within a defined scope | Automatically guaranteeing business correctness if code ignores the protocol |
 
-Một session ID giống nhau chỉ giúp các instance tìm cùng session. Nó không khiến hai object **HttpSession** trong hai request trở thành cùng một object Java hoặc chia sẻ monitor.
+Having the same session ID only helps instances locate the same session. It does not make two **HttpSession** objects in two requests the same Java object or share a monitor.
 
-### Ví dụ race trên thuộc tính session
+### Example Race on a Session Attribute
 
-Session ban đầu có:
+Initially the session has:
 
 ~~~text
 cartCount = 1
 ~~~
 
-Hai request cùng tải giá trị 1:
+Two requests both load the value 1:
 
-- A đọc 1, tính 2.
-- B đọc 1, tính 2.
-- A lưu 2.
-- B lưu 2.
+- A reads 1, computes 2.
+- B reads 1, computes 2.
+- A saves 2.
+- B saves 2.
 
-Kết quả cuối là 2 thay vì 3. Đây là lost update. Dù repository dùng Redis hay JDBC, chuỗi đọc-sửa-ghi vẫn có thể bị cạnh tranh.
+The final result is 2 instead of 3. This is a lost update. Whether the repository uses Redis or JDBC, the read-modify-write sequence can still race.
 
-Thêm **synchronized** quanh đoạn code ở service A không khóa được đoạn code tương ứng ở B. Cần đặt thao tác nguyên tử ở kho dữ liệu hoặc dùng cơ chế phối hợp phân tán phù hợp.
+Adding **synchronized** around the code in service A cannot lock the corresponding code running in B. You must place an atomic operation at the datastore or use an appropriate distributed coordination mechanism.
 
-## 3. Sticky session không thay thế đồng bộ phân tán
+## 3. Sticky Sessions Do Not Replace Distributed Synchronization
 
-Sticky session (session affinity) yêu cầu load balancer ưu tiên chuyển các request của cùng client đến một instance. Cách này có thể giảm việc request đổi node, nhưng không phải cơ chế khóa.
+Sticky sessions (session affinity) instruct the load balancer to prefer routing a client's requests to one instance. This reduces node switching, but it is not a locking mechanism.
 
-Sticky session không bảo đảm:
+Sticky sessions do not guarantee:
 
-- Một người dùng chỉ gửi một request tại một thời điểm.
-- Hai tab không gửi request song song.
-- Một request nền không chạy đồng thời với thao tác người dùng.
-- Retry từ client hoặc gateway không tạo thao tác trùng.
-- Một instance không xử lý nhiều request cùng session.
-- Instance khác không xử lý cùng tài nguyên nghiệp vụ của người dùng khác.
+- A user sends only one request at a time.
+- Two browser tabs do not fire parallel requests.
+- A background request does not run concurrently with a user action.
+- Client or gateway retries do not trigger duplicate operations.
+- One instance does not handle multiple concurrent requests for the same session.
+- Another instance does not access the same business resource for a different user.
 
-Sticky session cũng có thể mất hiệu lực khi node lỗi, scale deployment, cấu hình load balancer thay đổi hoặc client đi qua đường truy cập khác.
+Sticky sessions can also break when a node fails, deployments scale, load balancer settings change, or traffic arrives through a different path.
 
-Với Spring Session và repository dùng chung, ứng dụng thường có thể phục vụ session từ nhiều node mà không phụ thuộc affinity. Tuy nhiên, tính nhất quán của dữ liệu nghiệp vụ vẫn phải được thiết kế riêng.
+With Spring Session and a shared repository, applications can generally serve sessions from multiple nodes without relying on affinity. However, business data consistency still must be designed explicitly.
 
-Không dùng sticky session để che giấu race condition. Hãy kiểm thử với request được gửi trực tiếp đến hai instance hoặc luân phiên qua load balancer.
+Never use sticky sessions to mask race conditions. Test with requests sent directly to two instances or alternated through a load balancer.
 
-## 4. Phân biệt khóa theo session và khóa theo tài nguyên nghiệp vụ
+## 4. Distinguish Locking by Session from Locking by Business Resource
 
-Không phải mọi thao tác cần khóa đều nên khóa theo Session ID.
+Not every operation requiring a lock should lock on the Session ID.
 
-Ví dụ hai người dùng khác nhau có thể cùng mua sản phẩm cuối cùng trong kho. Khóa theo Session ID sẽ tạo hai khóa khác nhau, trong khi tài nguyên cần bảo vệ là bản ghi tồn kho của cùng một sản phẩm.
+For example, two different users can attempt to buy the last item in stock at the same time. Locking by Session ID creates two separate locks, whereas the resource needing protection is the inventory record of the same product.
 
-Ngược lại, một người dùng có thể mở nhiều session từ các thiết bị khác nhau. Nếu nghiệp vụ chỉ cần ngăn cùng một phiên chạy hai lần, khóa theo Session ID có thể phù hợp.
+Conversely, one user may open multiple sessions across different devices. If a business rule only needs to prevent the same session from running an operation twice, keying by Session ID may make sense.
 
-Chọn khóa theo tài nguyên thực sự cần bảo vệ:
+Choose the lock key according to the actual resource to protect:
 
-| Nghiệp vụ | Khóa/cơ chế nên cân nhắc |
+| Business Case | Lock / Mechanism to Consider |
 |---|---|
-| Ngăn một phiên gửi lặp cùng một thao tác | Idempotency key gắn với thao tác hoặc session |
-| Trừ tồn kho một sản phẩm | Atomic update hoặc row lock theo product ID |
-| Cập nhật một hồ sơ dùng chung | Optimistic locking theo record ID |
-| Chạy một tác vụ duy nhất cho một tài khoản | Lock theo account ID nếu quy tắc yêu cầu |
-| Chỉ bảo vệ cache cục bộ của một JVM | Local lock có thể đủ |
-| Điều phối tác vụ giữa nhiều worker | Distributed lock hoặc hàng đợi có phân vùng/consumer ownership |
+| Prevent one session from replaying the same action | Idempotency key scoped to the action or session |
+| Deduct inventory for a product | Atomic update or row lock by product ID |
+| Update a shared profile | Optimistic locking by record ID |
+| Run a single task for an account | Lock by account ID if required by rules |
+| Protect only one JVM's local cache | A local lock may suffice |
+| Coordinate work across multiple workers | Distributed lock or partitioned queue / consumer ownership |
 
-Session ID có thể là một phần của idempotency scope, nhưng không nên coi nó là định danh duy nhất cho mọi tài nguyên nghiệp vụ.
+The Session ID can form part of an idempotency scope, but it should not be treated as the sole identifier for all business resources.
 
-## 5. Khi nào local lock vẫn phù hợp?
+## 5. When Is a Local Lock Still Appropriate?
 
-Khóa trong JVM vẫn hữu ích nếu tài nguyên thực sự chỉ tồn tại trong một tiến trình:
+In-JVM locks remain useful when the resource genuinely exists within a single process:
 
-- Cache cục bộ không chia sẻ.
-- Cấu trúc dữ liệu trong heap của một instance.
-- Một bộ đệm hoặc scheduler chỉ chạy trong một JVM.
-- Tối ưu hóa cạnh tranh giữa thread trên cùng node.
-- Bảo vệ trạng thái nội bộ của một singleton bean.
+- An unshared local cache.
+- An in-heap data structure of one instance.
+- A buffer or scheduler running only inside one JVM.
+- Reducing thread contention on the same node.
+- Guarding internal state of a singleton bean.
 
-Ví dụ **ConcurrentHashMap** và **ReentrantLock**:
+Example using **ConcurrentHashMap** and **ReentrantLock**:
 
 ~~~java
 import java.util.concurrent.ConcurrentHashMap;
@@ -202,19 +202,19 @@ public class LocalKeyLockRegistry {
 }
 ~~~
 
-Đoạn code này chỉ tuần tự hóa thread trong instance chứa **LocalKeyLockRegistry**. Nếu có ba instance Spring, sẽ có ba map và ba tập khóa riêng.
+This code only serializes threads inside the instance holding **LocalKeyLockRegistry**. If there are three Spring instances, there will be three separate maps and three separate lock sets.
 
-Còn một vấn đề vận hành: map có thể tăng không giới hạn nếu mỗi key mới tạo một lock và không được thu hồi. Việc xóa lock khỏi map cũng phải được thiết kế cẩn thận để không tạo hai lock khác nhau cho cùng key khi có thread đang chờ.
+There is also an operational caveat: the map can grow unbounded if every new key creates a lock that is never evicted. Evicting locks from the map must also be designed carefully so two different lock instances are not created for the same key while another thread is waiting.
 
-Chỉ dùng registry kiểu này cho phạm vi cục bộ có vòng đời rõ ràng. Không dùng nó để bảo vệ tồn kho, số dư hoặc dữ liệu chung được cập nhật bởi nhiều node.
+Use this style of registry only for local scopes with clear lifecycles. Never use it to guard inventory, balances, or shared data updated by multiple nodes.
 
-## 6. Ưu tiên atomic operation khi có thể
+## 6. Prefer Atomic Operations Whenever Possible
 
-Nếu nghiệp vụ biểu diễn được bằng một lệnh nguyên tử tại kho dữ liệu, thường không cần dựng distributed lock.
+If a business rule can be expressed as a single atomic command at the datastore, building a distributed lock is usually unnecessary.
 
-### Atomic update trong SQL
+### Atomic Update in SQL
 
-Ví dụ trừ tồn kho chỉ khi còn hàng:
+Example deducting inventory only while stock remains:
 
 ~~~sql
 UPDATE inventory
@@ -223,16 +223,16 @@ WHERE product_id = :productId
   AND available > 0;
 ~~~
 
-Sau khi thực hiện, kiểm tra số hàng được cập nhật:
+After executing, inspect the updated row count:
 
-- 1 hàng: giữ chỗ thành công.
-- 0 hàng: sản phẩm không còn đủ số lượng hoặc không tồn tại.
+- 1 row: reservation succeeded.
+- 0 rows: insufficient stock or product does not exist.
 
-Database thực hiện phép kiểm tra và cập nhật trong một câu lệnh có tính nguyên tử theo transaction semantics của hệ quản trị. Hai request cạnh tranh không thể cùng thành công bằng cách đọc một giá trị cũ rồi ghi đè tùy ý như code Java thuần.
+The database performs both the check and update atomically in one statement under DBMS transaction semantics. Two competing requests cannot both succeed by reading a stale value and overwriting arbitrarily as plain Java code might.
 
-### Atomic counter trong Redis
+### Atomic Counters in Redis
 
-Với Redis, lệnh **INCR** hoặc **DECR** là thao tác nguyên tử trên một key:
+With Redis, **INCR** or **DECR** is atomic on a single key:
 
 ~~~java
 Long current = stringRedisTemplate
@@ -240,25 +240,25 @@ Long current = stringRedisTemplate
         .increment("counter:daily-logins");
 ~~~
 
-Ví dụ trên minh họa một counter nghiệp vụ riêng. Không dùng **INCR** trực tiếp trên key nội bộ của Spring Session để thay đổi thuộc tính session.
+The example above illustrates a dedicated business counter. Never run **INCR** directly against Spring Session's internal keys to mutate session attributes.
 
-Nếu cần điều kiện như chỉ giảm tồn kho khi số lượng lớn hơn 0, hãy dùng Lua script hoặc một cấu trúc dữ liệu/transaction phù hợp để kiểm tra và cập nhật trong cùng thao tác nguyên tử. Không tách thành hai lệnh GET rồi DECR nếu giữa hai lệnh có thể có request khác chen vào.
+If you need a condition—such as decrementing inventory only while count exceeds 0—use a Lua script or an appropriate data structure/transaction to check and update within the same atomic operation. Do not split it into separate `GET` and `DECR` commands if another request can interleave between them.
 
-### Vì sao atomic operation thường tốt hơn distributed lock?
+### Why Are Atomic Operations Often Better Than Distributed Locks?
 
-- Kho dữ liệu vốn là nơi có thẩm quyền với bản ghi.
-- Kiểm tra và cập nhật diễn ra trong cùng thao tác.
-- Không cần quản lý lease, owner token hoặc release lock.
-- Giảm số lượt round-trip.
-- Dễ kiểm tra kết quả thành công/thất bại.
+- The datastore is already the authority for the record.
+- Checking and updating occur in the same operation.
+- No need to manage leases, owner tokens, or lock releases.
+- Fewer network round-trips.
+- Easy to check success/failure outcomes.
 
-Tuy vậy, atomic operation chỉ giải quyết đúng phạm vi của lệnh đó. Nếu một nghiệp vụ cần cập nhật nhiều bảng hoặc gọi thêm hệ thống ngoài, cần transaction, outbox, saga hoặc cơ chế phối hợp khác.
+However, an atomic operation only covers that single command's scope. If an operation must update multiple tables or call external systems, you need transactions, outbox patterns, sagas, or other coordination mechanisms.
 
-## 7. Optimistic locking cho cập nhật cùng bản ghi
+## 7. Optimistic Locking for Updates to the Same Record
 
-Optimistic locking phù hợp khi xung đột không quá thường xuyên và ứng dụng có thể phát hiện một request đang ghi trên phiên bản dữ liệu cũ.
+Optimistic locking fits when conflicts are relatively rare and the application can detect when a request attempts to write against a stale version of data.
 
-Một bản ghi có cột version:
+A record with a version column:
 
 ~~~text
 account_id | balance | version
@@ -266,7 +266,7 @@ account_id | balance | version
 A-101      | 1000    | 7
 ~~~
 
-Request đọc version 7. Khi ghi, nó yêu cầu version vẫn bằng 7:
+A request reads version 7. When writing, it requires the version to still equal 7:
 
 ~~~sql
 UPDATE account
@@ -276,11 +276,11 @@ WHERE account_id = :accountId
   AND version = :expectedVersion;
 ~~~
 
-Nếu update được 1 hàng, request đã cập nhật thành công. Nếu update 0 hàng, một request khác đã thay đổi version trước đó. Request hiện tại phải tải lại dữ liệu và xử lý conflict theo nghiệp vụ.
+If 1 row is updated, the request succeeded. If 0 rows are updated, another request changed the version earlier. The current request must reload the data and handle the conflict according to business rules.
 
-### Với JPA
+### With JPA
 
-Có thể dùng **@Version**:
+You can use **@Version**:
 
 ~~~java
 @Entity
@@ -296,19 +296,19 @@ public class Account {
 }
 ~~~
 
-Khi hai transaction cùng cập nhật entity, JPA provider dùng version để phát hiện xung đột và thường ném **OptimisticLockException** hoặc exception được Spring chuyển đổi tương ứng.
+When two transactions concurrently update the entity, the JPA provider uses the version to detect conflicts and typically throws **OptimisticLockException** or a corresponding Spring-translated exception.
 
-Ứng dụng cần quyết định có retry hay trả lỗi conflict. Không retry vô hạn vì có thể tạo vòng lặp contention và làm tăng tải.
+The application must decide whether to retry or return a conflict error. Never retry infinitely, as that can create a contention loop and amplify load.
 
-### Session không phải version store
+### Sessions Are Not a Version Store
 
-Không chỉ đặt một thuộc tính version trong HttpSession rồi so sánh ở Java. Hai request có thể cùng đọc version cũ, cùng so sánh thành công và cùng ghi. Việc kiểm tra version và cập nhật phải nằm trong cùng câu lệnh nguyên tử hoặc transaction có kiểm soát ở kho dữ liệu có thẩm quyền.
+Do not simply put a version attribute in `HttpSession` and compare it in Java. Two requests can both read the stale version, both pass the comparison, and both write. The version check and update must occur within the same atomic statement or controlled transaction at the authoritative datastore.
 
-## 8. Pessimistic locking và database row lock
+## 8. Pessimistic Locking and Database Row Locks
 
-Nếu xung đột thường xuyên hoặc nghiệp vụ yêu cầu tuần tự hóa thao tác trên một hàng, có thể dùng database row lock trong transaction.
+If contention is frequent or business rules require serializing operations on a row, use a database row lock inside a transaction.
 
-Ví dụ:
+Example:
 
 ~~~sql
 BEGIN;
@@ -318,7 +318,7 @@ FROM inventory
 WHERE product_id = :productId
 FOR UPDATE;
 
--- Kiểm tra số lượng và cập nhật trong cùng transaction.
+-- Check stock count and update within the same transaction.
 
 UPDATE inventory
 SET available = available - 1
@@ -327,74 +327,74 @@ WHERE product_id = :productId;
 COMMIT;
 ~~~
 
-**SELECT ... FOR UPDATE** yêu cầu database khóa hàng phù hợp trong thời gian transaction. Transaction khác muốn khóa/cập nhật cùng hàng phải chờ hoặc xử lý theo isolation/timeout của hệ quản trị.
+**SELECT ... FOR UPDATE** instructs the database to lock matching rows for the duration of the transaction. Other transactions wanting to lock/update the same row must wait or handle timeouts/isolation rules per the DBMS.
 
-Lưu ý:
+Notes:
 
-- Phải thực hiện thao tác đọc và ghi trong cùng transaction.
-- Khóa chỉ có hiệu lực theo transaction và phạm vi row/table do database định nghĩa.
-- Transaction dài làm giảm throughput và tăng nguy cơ deadlock.
-- Cần đặt lock timeout và xử lý trường hợp chờ quá lâu.
-- Dùng index phù hợp để tránh khóa phạm vi rộng ngoài ý muốn.
-- Không giữ row lock trong lúc gọi API bên ngoài hoặc chờ người dùng.
+- Both read and write must happen inside the same transaction.
+- Locks apply only within the transaction and row/table scope defined by the database.
+- Long transactions hurt throughput and raise deadlock risk.
+- Configure lock timeouts and handle excessive wait errors.
+- Use proper indexes to avoid unintentionally locking wide ranges.
+- Never hold row locks while calling external APIs or waiting on users.
 
-Trong Spring, có thể dùng **@Transactional** kết hợp repository query có lock mode phù hợp. Hãy kiểm tra SQL thực tế được sinh ra và hành vi của database production.
+In Spring, you can combine **@Transactional** with repository queries specifying an appropriate lock mode. Always inspect the actual generated SQL and production database behavior.
 
-### Khi nào database lock phù hợp?
+### When Are Database Locks Appropriate?
 
-- Cập nhật số dư hoặc tồn kho trong database đó.
-- Một thao tác cần đọc trạng thái mới nhất rồi ghi trong cùng transaction.
-- Có thể giữ transaction ngắn.
-- Database là nguồn dữ liệu có thẩm quyền.
+- Updating balances or inventory stored in that database.
+- An operation must read the latest state and write within the same transaction.
+- Transactions can be kept short.
+- The database is the authoritative data source.
 
-Nếu nghiệp vụ trải qua nhiều database hoặc dịch vụ ngoài, row lock của một database không thể khóa tài nguyên ở hệ thống khác.
+If a workflow spans multiple databases or external services, a row lock in one database cannot lock resources in another system.
 
-## 9. Distributed lock khi cần phối hợp giữa nhiều node
+## 9. Distributed Locks When Coordinating Across Multiple Nodes
 
-Distributed lock là cơ chế nhiều tiến trình cùng tuân thủ để một tiến trình tại một thời điểm được phép thực hiện vùng công việc được bảo vệ.
+A distributed lock is a protocol followed by multiple processes so only one process at a time executes a protected section of work.
 
-Một distributed lock thường cần:
+A distributed lock typically requires:
 
-- Tên tài nguyên khóa ổn định.
-- Thao tác acquire có tính nguyên tử.
-- Thời hạn lease để khóa không tồn tại vô hạn.
-- Định danh owner duy nhất cho lần acquire.
-- Cách release chỉ cho owner hiện tại.
-- Timeout chờ khóa.
-- Xử lý lỗi mạng và trường hợp lease hết hạn.
-- Cơ chế bảo vệ dữ liệu nếu worker cũ tiếp tục chạy sau khi mất lease.
+- A stable lock resource name.
+- An atomic acquire operation.
+- A lease expiration so locks do not live forever.
+- A unique owner identifier per acquisition.
+- A release mechanism restricted to the current owner.
+- A lock acquisition wait timeout.
+- Handling for network failures and expired leases.
+- Data protection if a stale worker keeps running after losing its lease.
 
-Distributed lock là giao thức giữa các instance. Mọi worker cần sử dụng cùng giao thức và cùng lock service. Nếu một instance bỏ qua lock, khóa không thể ngăn nó ghi dữ liệu.
+A distributed lock is an agreement among instances. Every worker must follow the same protocol and use the same lock service. If one instance bypasses the lock, the lock cannot stop it from writing data.
 
-### Khóa Redis bằng SET NX PX
+### Redis Lock with SET NX PX
 
-Một mẫu cơ bản trong Redis:
+A basic pattern in Redis:
 
 ~~~text
 SET lock:inventory:SKU-01 <owner-token> NX PX 10000
 ~~~
 
-Ý nghĩa:
+Meaning:
 
-- **NX**: chỉ tạo key nếu key chưa tồn tại.
-- **PX 10000**: lease tồn tại tối đa 10.000 millisecond.
-- **owner-token**: giá trị ngẫu nhiên duy nhất cho lần acquire.
+- **NX**: only create the key if it does not already exist.
+- **PX 10000**: lease lasts at most 10,000 milliseconds.
+- **owner-token**: unique random value for this acquisition.
 
-Nếu lệnh trả về thành công, client đã acquire lock. Nếu key đã tồn tại, client chưa có khóa và có thể chờ/retry theo chính sách.
+If the command succeeds, the client acquired the lock. If the key already exists, the client does not hold the lock and can wait/retry per policy.
 
-Không dùng một giá trị owner cố định như worker-1 cho mọi lần acquire. Token phải phân biệt từng lần nắm giữ khóa để release không xóa nhầm lock của lần acquire khác.
+Never use a fixed owner value like `worker-1` across acquisitions. The token must distinguish individual lock holdings so releasing does not accidentally delete a lock from another acquisition.
 
-### Release phải kiểm tra owner
+### Release Must Verify Ownership
 
-Không thực hiện:
+Do not execute:
 
 ~~~text
 DEL lock:inventory:SKU-01
 ~~~
 
-Một worker có thể hết lease, worker khác acquire khóa mới, rồi worker cũ mới chạy đến lệnh DEL. Nếu xóa key vô điều kiện, worker cũ có thể xóa khóa của worker mới.
+One worker's lease could expire, another worker acquires a new lock, and then the old worker reaches the `DEL` command. Unconditionally deleting the key lets the old worker delete the new worker's lock.
 
-Hãy dùng thao tác so sánh token và xóa nguyên tử, thường qua Lua script:
+Use an atomic compare-and-delete operation, typically via a Lua script:
 
 ~~~lua
 if redis.call("GET", KEYS[1]) == ARGV[1] then
@@ -403,37 +403,37 @@ end
 return 0
 ~~~
 
-Script chỉ xóa lock nếu token trong Redis vẫn khớp owner token của caller.
+The script deletes the lock only if the token in Redis still matches the caller's owner token.
 
-Ví dụ này giải quyết việc release nhầm owner. Nó chưa giải quyết hoàn toàn vấn đề worker cũ tiếp tục ghi dữ liệu sau khi lease hết hạn.
+This example prevents releasing someone else's lock. It does not completely solve the problem of a stale worker continuing to write data after its lease expires.
 
-## 10. Lease hết hạn và fencing token
+## 10. Lease Expiration and Fencing Tokens
 
-Một lease có thời hạn giúp hệ thống tự giải phóng khóa khi worker chết hoặc mất kết nối. Nhưng lease cũng tạo ra một tình huống nguy hiểm:
+A bounded lease lets the system automatically free a lock if a worker dies or loses connectivity. However, leases also introduce a dangerous scenario:
 
-1. Worker A acquire lock với lease 10 giây.
-2. A bị pause lâu hơn 10 giây, ví dụ do GC pause hoặc network stall.
-3. Lease hết hạn.
-4. Worker B acquire lock mới.
-5. A tiếp tục chạy và tưởng rằng mình vẫn sở hữu khóa.
-6. A và B cùng ghi dữ liệu.
+1. Worker A acquires a lock with a 10-second lease.
+2. A pauses for longer than 10 seconds, e.g., due to a GC pause or network stall.
+3. The lease expires.
+4. Worker B acquires a new lock.
+5. A resumes and still believes it owns the lock.
+6. Both A and B write data.
 
-Token owner ngăn A xóa lock của B, nhưng chưa ngăn A gửi một lệnh ghi cũ đến database.
+An owner token prevents A from deleting B's lock, but it does not stop A from sending a stale write command to the database.
 
-### Fencing token
+### Fencing Token
 
-Fencing token là số tăng đơn điệu được cấp mỗi lần acquire thành công. Ví dụ:
+A fencing token is a monotonically increasing number issued on each successful lock acquisition. Example:
 
-- A nhận token 41.
-- Lease A hết hạn.
-- B nhận token 42.
-- Hệ thống lưu dữ liệu chỉ chấp nhận token mới hơn token đã xử lý.
+- A receives token 41.
+- A's lease expires.
+- B receives token 42.
+- The datastore only accepts tokens newer than the highest token already processed.
 
-Nếu A quay lại với token 41 sau khi B đã ghi token 42, kho dữ liệu từ chối thao tác cũ.
+If A returns with token 41 after B has written with token 42, the datastore rejects the stale operation.
 
-Để fencing token có tác dụng, thành phần ghi dữ liệu phải kiểm tra token. Chỉ tạo số tăng dần trong Redis mà database không kiểm tra thì chưa bảo vệ được tài nguyên.
+For fencing tokens to work, the data-writing component must validate the token. Simply generating an increasing number in Redis without database validation does not protect the resource.
 
-Một hệ thống có thể lưu **last_fencing_token** cùng bản ghi nghiệp vụ và cập nhật theo điều kiện:
+A system can store **last_fencing_token** alongside the business record and update conditionally:
 
 ~~~sql
 UPDATE protected_resource
@@ -443,13 +443,13 @@ WHERE resource_id = :resourceId
   AND last_fencing_token < :token;
 ~~~
 
-Nếu update 0 hàng, token đã cũ hoặc tài nguyên không còn hợp lệ.
+If 0 rows are updated, the token is stale or the resource is no longer valid.
 
-Cấp fencing token cần được thiết kế sao cho tăng đơn điệu và gắn đúng với mỗi lần acquire thành công. Có thể dùng bộ đếm nguyên tử hoặc dịch vụ lock chuyên dụng. Cần kiểm thử khi lease hết hạn, worker pause và worker cũ quay lại.
+Fencing token generation must be monotonically increasing and tied directly to each successful acquisition. You can use an atomic counter or a dedicated lock service. Test lease expiration, worker pauses, and stale workers resuming.
 
-## 11. Dùng thư viện distributed lock như Redisson
+## 11. Using Distributed Lock Libraries Like Redisson
 
-Thư viện như Redisson cung cấp abstraction **RLock** để phối hợp khóa Redis giữa nhiều JVM. Ví dụ:
+Libraries such as Redisson provide an **RLock** abstraction for coordinating Redis locks across multiple JVMs. Example:
 
 ~~~java
 RLock lock = redissonClient.getLock("inventory:SKU-01");
@@ -473,76 +473,76 @@ try {
 }
 ~~~
 
-Đoạn code minh họa việc chờ tối đa 2 giây và yêu cầu lease 10 giây. Cần chọn thời gian theo thời lượng công việc thực tế và semantics của phiên bản thư viện.
+This snippet illustrates waiting up to 2 seconds and requesting a 10-second lease. Choose durations based on actual task runtimes and your library version's semantics.
 
-Một số cấu hình Redisson hỗ trợ watchdog gia hạn lease khi client còn sống và giữ lock. Nếu đặt lease time rõ ràng, hành vi hết hạn cần được hiểu đúng. Không giả định watchdog, lease và fencing token tự động giải quyết mọi kiểu stale worker.
+Some Redisson configurations support a watchdog that renews the lease while the client stays alive and holds the lock. If you specify an explicit lease time, understand its expiration behavior accurately. Never assume watchdogs, leases, and fencing tokens automatically solve every kind of stale-worker failure.
 
-Khi dùng thư viện:
+When using a library:
 
-- Tất cả instance phải dùng cùng lock service và cùng tên khóa.
-- Không gọi **unlock()** từ thread không sở hữu khóa.
-- Luôn release trong **finally**.
-- Đặt wait timeout và giới hạn retry.
-- Theo dõi thời gian giữ khóa và số lần contention.
-- Xác định điều gì xảy ra nếu Redis failover hoặc client mất kết nối.
-- Bảo vệ thao tác ghi bằng version/fencing token khi dữ liệu có giá trị cao.
+- All instances must use the same lock service and exact same lock names.
+- Never call **unlock()** from a thread that does not own the lock.
+- Always release in **finally**.
+- Set wait timeouts and bound retries.
+- Monitor lock hold times and contention counts.
+- Define what happens during Redis failover or client disconnects.
+- Guard writes with versions/fencing tokens for high-value data.
 
-Distributed lock không thay thế transaction. Nếu công việc chỉ là cập nhật một hàng trong database, database row lock hoặc optimistic locking thường trực tiếp hơn.
+Distributed locks do not replace transactions. If the work is simply updating one database row, a database row lock or optimistic locking is usually more direct.
 
-## 12. Deadlock, starvation và khóa quá rộng
+## 12. Deadlocks, Starvation, and Overly Broad Locks
 
-Khóa phân tán có thể tạo deadlock nếu các worker lấy nhiều khóa theo thứ tự khác nhau.
+Distributed locks can cause deadlocks if workers acquire multiple locks in different orders.
 
-Ví dụ:
+Example:
 
-- Worker A giữ lock X và chờ lock Y.
-- Worker B giữ lock Y và chờ lock X.
+- Worker A holds lock X and waits for lock Y.
+- Worker B holds lock Y and waits for lock X.
 
-Cả hai không thể tiến tiếp cho đến khi lease hoặc timeout kết thúc.
+Neither can make progress until leases expire or timeouts trigger.
 
-Giảm nguy cơ bằng cách:
+Reduce risk by:
 
-- Lấy nhiều khóa theo một thứ tự toàn cục thống nhất.
-- Giữ critical section ngắn.
-- Tránh gọi dịch vụ ngoài khi đang giữ khóa.
-- Đặt wait timeout.
-- Không retry vô hạn.
-- Dùng lock theo tài nguyên nhỏ nhất có thể.
-- Ghi metric và log có correlation ID, không log token hoặc bí mật.
+- Acquiring multiple locks in a consistent global order.
+- Keeping critical sections short.
+- Avoiding external service calls while holding a lock.
+- Setting wait timeouts.
+- Never retrying infinitely.
+- Locking at the smallest practical resource granularity.
+- Recording metrics and logs with correlation IDs without logging tokens or secrets.
 
-Starvation xảy ra khi một worker liên tục không lấy được khóa vì các worker khác chiếm khóa trước. Có thể cần hàng đợi công bằng hoặc cơ chế phân phối công việc khác nếu fairness là yêu cầu.
+Starvation happens when one worker repeatedly fails to acquire a lock because others grab it first. Fair queues or different work-distribution mechanisms may be needed if fairness is required.
 
-Khóa quá rộng làm giảm khả năng xử lý đồng thời. Ví dụ khóa toàn bộ user service chỉ để cập nhật một giỏ hàng sẽ khiến những tài nguyên không liên quan phải chờ nhau. Khóa theo **cartId** hoặc **productId** thường phù hợp hơn nếu đó là ranh giới nhất quán.
+Overly broad locks hurt concurrency. For example, locking the entire user service just to update one cart forces unrelated resources to wait on each other. Locking by **cartId** or **productId** is usually more appropriate when that is the consistency boundary.
 
-## 13. Không giữ distributed lock qua thao tác mạng dài
+## 13. Never Hold Distributed Locks Across Slow Network Calls
 
-Giữ lock trong lúc gọi payment provider, gửi email hoặc chờ dịch vụ HTTP có thể khiến lease hết hạn hoặc giữ tài nguyên quá lâu.
+Holding a lock while calling a payment provider, sending emails, or waiting on HTTP services can cause the lease to expire or tie up resources for too long.
 
-Ví dụ luồng rủi ro:
+Risky flow example:
 
 1. Acquire lock.
-2. Cập nhật dữ liệu local.
-3. Gọi API bên ngoài mất 30 giây.
-4. Lease 10 giây hết hạn.
-5. Worker khác acquire lock.
-6. Worker cũ vẫn nhận response và tiếp tục cập nhật.
+2. Update local data.
+3. Call an external API that takes 30 seconds.
+4. 10-second lease expires.
+5. Another worker acquires the lock.
+6. The old worker still receives the response and continues updating.
 
-Cách thiết kế tốt hơn là:
+Better design:
 
-- Giữ critical section ngắn.
-- Ghi ý định nghiệp vụ và trạng thái trong transaction.
-- Dùng outbox để phát sự kiện sau commit.
-- Gọi dịch vụ ngoài bằng idempotency key.
-- Xử lý callback/retry bằng state machine.
-- Dùng fencing/version ở nơi nhận nếu cần chống thao tác cũ.
+- Keep critical sections short.
+- Persist business intent and status inside a transaction.
+- Use an outbox to publish events after commit.
+- Call external services with idempotency keys.
+- Handle callbacks/retries with a state machine.
+- Use fencing/versioning at the target store if stale operations must be rejected.
 
-Distributed lock chỉ bảo vệ phần công việc mà các bên cùng tuân thủ trong thời gian khóa có hiệu lực. Nó không tạo transaction nguyên tử xuyên qua Redis, database và dịch vụ HTTP.
+A distributed lock only guards the work that all participants honor while the lock remains valid. It does not create an atomic transaction spanning Redis, the database, and HTTP services.
 
-## 14. Idempotency thường cần thiết hơn khóa
+## 14. Idempotency Is Often More Essential Than Locking
 
-Nhiều request trùng nhau đến từ double-click, client retry, gateway retry hoặc message redelivery. Không phải lúc nào cũng cần khóa để xử lý. Idempotency cho phép cùng một thao tác được gửi nhiều lần nhưng chỉ tạo một kết quả nghiệp vụ.
+Many duplicate requests stem from double-clicks, client retries, gateway retries, or message redeliveries. Locking is not always the right tool for them. Idempotency lets the same operation be submitted multiple times while producing only one business effect.
 
-Ví dụ client gửi **Idempotency-Key** cho thao tác tạo đơn hàng. Server lưu key cùng kết quả trong database với unique constraint:
+For example, a client sends an **Idempotency-Key** when creating an order. The server stores the key and outcome in the database with a unique constraint:
 
 ~~~sql
 CREATE TABLE idempotency_record (
@@ -553,230 +553,229 @@ CREATE TABLE idempotency_record (
 );
 ~~~
 
-Khi request đến:
+When a request arrives:
 
-1. Kiểm tra idempotency key.
-2. Nếu đã hoàn tất và request hash giống nhau, trả lại kết quả trước đó.
-3. Nếu key đang xử lý, trả trạng thái đang xử lý hoặc chờ theo policy.
-4. Nếu key mới, ghi nhận key và thực hiện nghiệp vụ trong transaction phù hợp.
-5. Lưu kết quả để request retry nhận cùng kết quả.
+1. Check the idempotency key.
+2. If already completed and the request hash matches, return the prior result.
+3. If the key is currently in progress, return an in-progress status or wait per policy.
+4. If the key is new, record it and execute the business logic inside a proper transaction.
+5. Persist the result so retried requests receive the same response.
 
-Cần ràng buộc unique và transaction để hai request đồng thời không cùng tạo bản ghi idempotency mới. Không chỉ dùng một map trong bộ nhớ của JVM vì instance khác không nhìn thấy map đó.
+A unique constraint and transaction are needed so two concurrent requests do not both insert a new idempotency record. Never rely solely on an in-JVM map because other instances cannot see it.
 
-Idempotency key không thay authorization. Người dùng không được phép lấy key của người khác để đọc kết quả không thuộc quyền của mình.
+Idempotency keys do not replace authorization. One user must never be allowed to supply another user's key to read results they are not authorized to access.
 
-## 15. Spring Session và khóa nghiệp vụ: ranh giới trách nhiệm
+## 15. Spring Session and Business Locks: Boundary of Responsibility
 
-Spring Session quản lý session identifier, thuộc tính, timeout, lưu trữ và vòng đời session. Nó không phải hệ thống khóa tổng quát cho mọi thao tác nghiệp vụ.
+Spring Session manages session identifiers, attributes, timeouts, storage, and session lifecycle. It is not a general-purpose locking system for arbitrary business operations.
 
-Không nên:
+Do not:
 
-- Đồng bộ bằng **synchronized(session)** rồi cho rằng đã khóa trên mọi node.
-- Dùng key Redis nội bộ của Spring Session làm lock key.
-- Tự sửa key hoặc bảng Spring Session để tạo lock.
-- Lưu một object **ReentrantLock** vào session.
-- Giữ session attribute làm nguồn dữ liệu duy nhất cho tồn kho hoặc số dư.
-- Dùng Session ID làm lock cho tài nguyên dùng chung giữa nhiều người dùng nếu phạm vi khóa thực sự là product/account/order.
+- Synchronize with **synchronized(session)** and assume the whole cluster is locked.
+- Use Spring Session's internal Redis keys as lock keys.
+- Manually alter Spring Session keys or tables to build locks.
+- Store a **ReentrantLock** object inside the session.
+- Treat a session attribute as the sole source of truth for inventory or balances.
+- Use the Session ID as a lock for resources shared across users when the real lock scope is product/account/order.
 
-Nên:
+Do:
 
-- Dùng Spring Session để duy trì trạng thái xác thực và dữ liệu giao diện nhỏ.
-- Đưa trạng thái nghiệp vụ quan trọng vào database hoặc kho dữ liệu có cơ chế atomic update.
-- Dùng optimistic/pessimistic locking theo record khi dữ liệu nằm trong database.
-- Dùng Redis atomic operation cho phép tính phù hợp.
-- Chỉ dùng distributed lock khi thao tác không thể biểu diễn đơn giản bằng atomic operation hoặc transaction.
-- Gắn idempotency key với command có thể được retry.
+- Use Spring Session to maintain authentication state and small UI state.
+- Place critical business state in a database or datastore with atomic update primitives.
+- Use record-level optimistic/pessimistic locking when data lives in a database.
+- Use Redis atomic operations for suitable Redis calculations.
+- Use distributed locks only when operations cannot be expressed simply via atomic operations or transactions.
+- Attach idempotency keys to retryable commands.
 
-### Ví dụ phân chia dữ liệu
+### Example Data Placement
 
-| Dữ liệu | Nơi lưu/cơ chế phù hợp |
+| Data | Suitable Storage / Mechanism |
 |---|---|
-| Locale, theme, tab hiện tại | Session |
-| ID giỏ hàng | Session có thể giữ tham chiếu |
-| Chi tiết giỏ hàng cần nhất quán | Database nghiệp vụ |
-| Số lượng tồn kho | Database atomic update/row lock |
-| Trạng thái đăng nhập | Spring Security SecurityContext trong session theo cấu hình |
-| Ngăn xử lý một command trùng | Idempotency record dùng chung |
-| Khóa điều phối worker | Distributed lock service hoặc queue |
+| Locale, theme, active tab | Session |
+| Cart ID | Session can hold the reference |
+| Cart details requiring consistency | Business database |
+| Inventory quantity | Database atomic update / row lock |
+| Login state | Spring Security `SecurityContext` in session per config |
+| Prevent duplicate command processing | Shared idempotency record |
+| Worker coordination lock | Distributed lock service or queue |
 
-## 16. Kiểm thử khóa cục bộ thất bại giữa hai instance
+## 16. Testing That Local Locks Fail Across Two Instances
 
-Một test có giá trị cần chứng minh hai JVM độc lập có thể cùng đi vào vùng code được **synchronized** cục bộ.
+A worthwhile test should demonstrate that two independent JVMs can enter locally **synchronized** code simultaneously.
 
-### Thiết kế test
+### Test Design
 
-1. Khởi động hai instance A và B.
-2. Mỗi instance có cùng code service dùng **synchronized**.
-3. Cả hai kết nối cùng database hoặc Redis.
-4. Đặt một tài nguyên ban đầu có số lượng 1.
-5. Gửi hai request gần như đồng thời, một request đến A và một đến B.
-6. Dùng barrier ở test để hai request cùng đọc trước khi ghi.
-7. Quan sát xem cả hai có thể vượt qua kiểm tra local lock và cùng thực hiện nghiệp vụ hay không.
-8. Thay local lock bằng atomic update hoặc distributed coordination.
-9. Chạy lại test và xác minh chỉ một request thành công theo invariant.
+1. Start two instances A and B.
+2. Each instance runs the same service code using **synchronized**.
+3. Both connect to the same database or Redis.
+4. Initialize a resource with quantity 1.
+5. Send two nearly simultaneous requests, one to A and one to B.
+6. Use a test barrier so both requests read before writing.
+7. Observe whether both pass the local lock check and both execute the business operation.
+8. Replace the local lock with an atomic update or distributed coordination.
+9. Re-run the test and verify only one request succeeds per the invariant.
 
-Không dùng sleep cố định để giả định hai request đã chồng lấn. Dùng latch, barrier hoặc hook test ở điểm đọc và ghi để điều khiển interleaving.
+Do not rely on fixed sleeps to assume two requests overlapped. Use latches, barriers, or test hooks at read and write points to control interleaving.
 
-### Test local lock trong một JVM
+### Testing a Local Lock Within One JVM
 
-Một test với hai thread trong cùng một context có thể chứng minh **synchronized** tuần tự hóa hai thread. Nhưng nó không chứng minh khóa có phạm vi nhiều JVM.
+A test with two threads in the same application context proves **synchronized** serializes those two threads. It does not prove the lock spans multiple JVMs.
 
-Cần phân biệt:
+Distinguish between:
 
-- Unit test: xác minh local lock trong một process.
-- Integration test: xác minh Redis/DB atomic operation hoặc lock service.
-- Multi-instance test: xác minh request trên hai JVM cùng tuân thủ giao thức chia sẻ.
+- Unit test: verifies local locking inside one process.
+- Integration test: verifies Redis/DB atomic operations or lock services.
+- Multi-instance test: verifies requests across two JVMs honor the shared protocol.
 
-### Kiểm thử lease hết hạn
+### Testing Lease Expiration
 
-Nếu dùng distributed lock:
+If using distributed locks:
 
-1. A acquire lock với lease ngắn.
-2. Làm A pause lâu hơn lease.
-3. B acquire lock sau khi lease hết hạn.
-4. Cho A tiếp tục chạy.
-5. Xác minh fencing/version ở kho dữ liệu từ chối thao tác stale của A.
-6. Xác minh A không thể release lock thuộc B.
+1. A acquires a lock with a short lease.
+2. Pause A longer than the lease duration.
+3. B acquires the lock after the lease expires.
+4. Resume A.
+5. Verify fencing/versioning at the datastore rejects A's stale write.
+6. Verify A cannot release the lock owned by B.
 
-Test này giúp phát hiện lỗi mà một bài test acquire/release bình thường không thể tìm thấy.
+This test catches bugs that ordinary acquire/release tests never expose.
 
-## 17. Quan sát và vận hành khóa phân tán
+## 17. Observing and Operating Distributed Locks
 
-Trong production, cần theo dõi cả trạng thái khóa và tác động đến nghiệp vụ.
+In production, monitor both lock health and business impact.
 
-Metric hữu ích:
+Useful metrics:
 
-- Số lần acquire thành công/thất bại.
-- Thời gian chờ lock.
-- Thời gian giữ lock.
-- Số lần lease hết hạn.
-- Số lần release không còn đúng owner.
-- Số conflict optimistic locking.
-- Số update atomic không khớp điều kiện.
-- Số request bị retry hoặc trả conflict.
-- Số command idempotent được nhận lại.
-- Redis/database latency và connection error.
+- Successful vs. failed lock acquisitions.
+- Lock wait duration.
+- Lock hold duration.
+- Lease expiration count.
+- Release owner-mismatch count.
+- Optimistic locking conflict count.
+- Conditional atomic updates matching zero rows.
+- Retried or conflict-rejected request counts.
+- Redelivered idempotent command counts.
+- Redis/database latency and connection errors.
 
-Log nên có:
+Logs should include:
 
-- Resource key đã được che hoặc mã hóa định danh.
-- Correlation ID của request/command.
+- Masked or encoded resource key identifier.
+- Request/command correlation ID.
 - Node ID.
-- Kết quả acquire/release.
-- Thời gian giữ lock.
-- Loại lỗi.
+- Acquire/release result.
+- Lock hold duration.
+- Error category.
 
-Không log Session ID, access token, owner token hoặc thông tin xác thực. Nếu cần nối các log theo session, dùng mã tham chiếu nội bộ đã được bảo vệ hoặc hash có chính sách rõ ràng.
+Never log Session IDs, access tokens, owner tokens, or credentials. If you need to correlate logs by session, use a protected internal reference or a hash governed by clear policy.
 
-Cảnh báo nên tập trung vào dấu hiệu bất thường: lock giữ lâu hơn ngưỡng, lease hết hạn thường xuyên, contention tăng đột ngột, conflict rate tăng hoặc nhiều request retry.
+Alerts should focus on anomalies: locks held past thresholds, frequent lease expirations, sudden contention spikes, rising conflict rates, or elevated request retries.
 
-## 18. Chọn cơ chế theo bài toán
+## 18. Choosing a Mechanism by Problem
 
-| Nhu cầu | Lựa chọn thường phù hợp | Vì sao |
+| Need | Usually Suitable Choice | Why |
 |---|---|---|
-| Bảo vệ biến trong một JVM | **synchronized** hoặc **ReentrantLock** | Không cần điều phối tiến trình khác |
-| Tăng counter trong Redis | **INCR** hoặc Lua script | Thao tác nguyên tử tại Redis |
-| Trừ tồn kho trong SQL | Conditional **UPDATE** hoặc row lock | Database kiểm tra và cập nhật cùng transaction |
-| Sửa record ít xung đột | Optimistic locking | Phát hiện cập nhật trên version cũ |
-| Sửa record xung đột cao | Pessimistic row lock | Tuần tự hóa thao tác trong transaction |
-| Một tác vụ duy nhất trên nhiều worker | Distributed lock hoặc queue ownership | Điều phối nhiều tiến trình |
-| Ngăn xử lý command trùng | Idempotency key với unique constraint | Retry không tạo hiệu ứng lặp |
-| Nhiều bước qua nhiều hệ thống | Saga/outbox và idempotent consumer | Không thể dùng một JVM lock hay DB transaction đơn lẻ |
+| Protect a variable in a single JVM | **synchronized** or **ReentrantLock** | No cross-process coordination needed |
+| Increment a counter in Redis | **INCR** or Lua script | Atomic operation in Redis |
+| Deduct inventory in SQL | Conditional **UPDATE** or row lock | Database checks and updates in the same transaction |
+| Edit low-contention records | Optimistic locking | Detects updates against stale versions |
+| Edit high-contention records | Pessimistic row lock | Serializes operations inside a transaction |
+| Single active task across workers | Distributed lock or queue ownership | Coordinates multiple processes |
+| Prevent duplicate command processing | Idempotency key with unique constraint | Retries do not repeat side effects |
+| Multi-step flow across systems | Saga/outbox and idempotent consumers | Cannot use a single JVM lock or single DB transaction |
 
-Không có một cơ chế khóa phù hợp cho mọi tình huống. Hãy bắt đầu từ invariant nghiệp vụ: điều gì tuyệt đối không được xảy ra? Sau đó đặt atomicity hoặc coordination ở nơi có thể thực thi invariant đó.
+No single locking mechanism fits every situation. Start from the business invariant: what must never happen? Then place atomicity or coordination where that invariant can actually be enforced.
 
-## 19. Những lỗi thường gặp
+## 19. Common Mistakes
 
-**Dùng synchronized trong service singleton và cho rằng toàn cụm được khóa.**  
-Singleton là singleton trong một application context/JVM. Mỗi instance có bean và monitor riêng.
+**Using synchronized in a singleton service and assuming the whole cluster is locked.**  
+A singleton is only singleton per application context/JVM. Each instance has its own bean and monitor.
 
-**Dùng synchronized(session).**  
-Các request có thể có wrapper hoặc object session khác nhau. Dù cùng session ID, object Java không phải monitor dùng chung giữa request hoặc JVM.
+**Using synchronized(session).**  
+Requests may have different session wrappers or objects. Even with the same session ID, Java objects are not shared monitors across requests or JVMs.
 
-**Bật sticky session để sửa race.**  
-Sticky session không ngăn request song song trong cùng node và có thể mất hiệu lực khi failover.
+**Enabling sticky sessions to fix a race condition.**  
+Sticky sessions do not stop parallel requests on the same node and can fail over to another node.
 
-**Cho rằng Redis/JDBC repository tự merge session.**  
-Repository chia sẻ trạng thái nhưng không tự giải quyết mọi lost update hoặc thao tác nghiệp vụ không nguyên tử.
+**Assuming Redis/JDBC repositories automatically merge sessions.**  
+Repositories share state but do not automatically fix lost updates or non-atomic business operations.
 
-**Acquire lock bằng SET NX rồi release bằng DEL vô điều kiện.**  
-Worker cũ có thể xóa lock của worker mới sau khi lease hết hạn. Release phải xác minh owner token.
+**Acquiring a lock with SET NX and releasing unconditionally with DEL.**  
+A stale worker can delete a new worker's lock after lease expiration. Releases must verify the owner token.
 
-**Dùng lease dài vô hạn.**  
-Worker chết có thể giữ khóa mãi. Dùng lease, timeout và cơ chế phục hồi.
+**Using infinitely long leases.**  
+A crashed worker could hold the lock forever. Use leases, timeouts, and recovery mechanisms.
 
-**Chỉ dùng owner token mà không nghĩ đến stale worker.**  
-Owner token bảo vệ release; fencing token hoặc version check mới giúp kho dữ liệu từ chối thao tác cũ.
+**Using only owner tokens without accounting for stale workers.**  
+Owner tokens protect releases; fencing tokens or version checks are what let the datastore reject stale writes.
 
-**Giữ distributed lock khi gọi API bên ngoài.**  
-Lease có thể hết hạn giữa lúc chờ, dẫn đến hai worker cùng tiếp tục. Giữ critical section ngắn và dùng idempotency/outbox.
+**Holding a distributed lock while calling external APIs.**  
+The lease can expire mid-wait, letting two workers proceed simultaneously. Keep critical sections short and use idempotency/outbox.
 
-**Dùng distributed lock cho một phép cập nhật SQL đơn giản.**  
-Conditional update hoặc row lock có thể trực tiếp và ít thành phần lỗi hơn.
+**Using a distributed lock for a simple SQL update.**  
+A conditional update or row lock is often more direct and has fewer failure points.
 
-**Không kiểm thử trên hai JVM.**  
-Unit test hai thread trong một process chỉ chứng minh local synchronization.
+**Failing to test across two JVMs.**  
+A unit test with two threads in one process only proves local synchronization.
 
-## 20. Checklist thiết kế
+## 20. Design Checklist
 
-Trước khi triển khai cơ chế đồng bộ, hãy xác định:
+Before implementing a synchronization mechanism, determine:
 
-- Có bao nhiêu instance và worker cùng truy cập tài nguyên?
-- Tài nguyên cần bảo vệ là session, account, cart, product hay command?
-- Invariant nghiệp vụ nào phải luôn đúng?
-- Có thể biểu diễn bằng một atomic update không?
-- Dữ liệu có nằm trong một database transaction không?
-- Optimistic locking có đủ khi xung đột hiếm không?
-- Có cần row lock khi xung đột thường xuyên không?
-- Distributed lock có thật sự cần thiết không?
-- Lease, owner token và fencing token được quản lý thế nào?
-- Worker stale có thể ghi sau khi mất lock không?
-- Có idempotency cho retry và message redelivery không?
-- Lock có thể deadlock hoặc starvation không?
-- Có timeout, metric, alert và test hai instance không?
-- Tất cả node có cùng lock protocol và repository configuration không?
+- How many instances and workers access the resource concurrently?
+- Is the protected resource a session, account, cart, product, or command?
+- Which business invariants must always hold?
+- Can it be expressed as a single atomic update?
+- Does the data live inside a single database transaction?
+- Is optimistic locking enough when conflicts are rare?
+- Are row locks needed when contention is high?
+- Is a distributed lock truly necessary?
+- How are leases, owner tokens, and fencing tokens managed?
+- Can a stale worker still write after losing the lock?
+- Is idempotency implemented for retries and message redeliveries?
+- Could locks deadlock or cause starvation?
+- Are timeouts, metrics, alerts, and two-instance tests in place?
+- Do all nodes share the same lock protocol and repository configuration?
 
-Một thiết kế tốt chỉ khóa phần tài nguyên thực sự cần được tuần tự hóa và giữ vùng khóa càng ngắn càng tốt.
+A sound design locks only the minimal resource that truly requires serialization and keeps locked sections as brief as possible.
 
-## 21. Tự kiểm tra
+## 21. Self-Check
 
-1. Vì sao **synchronized** chỉ bảo vệ thread trong một JVM?
-2. Hai instance Spring có dùng cùng class service thì có dùng chung monitor không?
-3. Spring Session Redis/JDBC chia sẻ dữ liệu gì và không chia sẻ điều gì?
-4. Vì sao sticky session không giải quyết được request đồng thời?
-5. Khi nào local **ReentrantLock** vẫn là lựa chọn phù hợp?
-6. Vì sao conditional SQL update thường tốt hơn distributed lock cho tồn kho?
-7. Optimistic locking phát hiện lost update bằng cách nào?
-8. **SELECT ... FOR UPDATE** cần nằm trong phạm vi nào?
-9. Redis **SET NX PX** cung cấp những thuộc tính nào cho một lease lock?
-10. Vì sao không thể release lock bằng **DEL** vô điều kiện?
-11. Owner token khác fencing token như thế nào?
-12. Vì sao worker cũ có thể tiếp tục ghi sau khi lease hết hạn?
-13. Khi nào nên dùng idempotency key thay cho lock?
-14. Làm thế nào để test chứng minh local lock thất bại giữa hai node?
-15. Những metric nào cần theo dõi trong production?
+1. Why does **synchronized** only protect threads within a single JVM?
+2. Do two Spring instances running the same service class share a monitor?
+3. What does Spring Session Redis/JDBC share, and what does it not share?
+4. Why do sticky sessions not solve concurrent requests?
+5. When is a local **ReentrantLock** still a valid choice?
+6. Why is a conditional SQL update usually better than a distributed lock for inventory?
+7. How does optimistic locking detect lost updates?
+8. What scope must **SELECT ... FOR UPDATE** remain within?
+9. Which properties does Redis **SET NX PX** provide for a leased lock?
+10. Why can't a lock be released unconditionally with **DEL**?
+11. How does an owner token differ from a fencing token?
+12. Why might a stale worker keep writing after its lease expires?
+13. When should you use an idempotency key instead of a lock?
+14. How can a test prove local locks fail across two nodes?
+15. Which metrics should be monitored in production?
 
-### Gợi ý trả lời
+### Suggested Answers
 
-1. Monitor nằm trong bộ nhớ một JVM và chỉ điều phối các thread dùng cùng monitor đó.
-2. Không. Mỗi application context/JVM có instance bean và monitor riêng.
-3. Nó chia sẻ dữ liệu session trong repository; không chia sẻ heap, object Java, thread hoặc monitor.
-4. Vì cùng node vẫn có thể xử lý nhiều request đồng thời và affinity không phải giao thức khóa.
-5. Khi tài nguyên chỉ tồn tại trong một JVM, chẳng hạn cache hoặc cấu trúc dữ liệu local.
-6. Vì database thực hiện kiểm tra điều kiện và cập nhật nguyên tử ngay trên bản ghi có thẩm quyền.
-7. Cập nhật chỉ thành công nếu version vẫn bằng version đã đọc; nếu không, request phát hiện conflict.
-8. Trong cùng transaction giữ row lock từ lúc đọc đến khi cập nhật và commit/rollback.
-9. Acquire nếu key chưa tồn tại và tự hết hạn sau lease; token owner xác định lần nắm giữ khóa.
-10. Vì owner cũ có thể xóa key của owner mới sau khi lease đã được cấp lại.
-11. Owner token xác định ai đang giữ lock; fencing token tăng đơn điệu để kho dữ liệu từ chối thao tác stale.
-12. JVM có thể pause, mất mạng hoặc chậm hơn lease; khi chạy lại nó vẫn có code tiếp tục thực thi.
-13. Khi cùng một command có thể được gửi lại do retry nhưng chỉ nên tạo một hiệu ứng nghiệp vụ.
-14. Chạy hai JVM, gửi request đồng thời đến hai node với cùng tài nguyên, điều khiển interleaving và so sánh với atomic/distributed coordination.
-15. Acquire success/failure, wait/hold duration, lease expiry, release mismatch, optimistic conflict, retry rate và backend latency.
+1. The monitor lives in a single JVM's memory and only coordinates threads referencing that monitor.
+2. No. Each application context/JVM has its own bean instance and monitor.
+3. It shares session data in the repository; it does not share heaps, Java objects, threads, or monitors.
+4. Because the same node can still serve concurrent requests and affinity is not a locking protocol.
+5. When the resource exists solely within a single JVM, such as a local cache or local data structure.
+6. Because the database executes the condition check and update atomically directly on the authoritative record.
+7. Updates succeed only if the version still matches the read version; otherwise the request detects a conflict.
+8. Within the same transaction holding the row lock from read through update and commit/rollback.
+9. Acquires only if the key does not exist and expires automatically after the lease; the owner token identifies the lock holding.
+10. Because an old owner could delete the new owner's key after the lease was reissued.
+11. An owner token identifies who currently holds the lock; a fencing token increments monotonically so the datastore can reject stale operations.
+12. A JVM may pause, lose network connectivity, or exceed the lease; once resumed, its code still continues executing.
+13. When the same command may be re-sent due to retries yet should produce only a single business effect.
+14. Run two JVMs, send concurrent requests targeting the same resource to both nodes, control interleaving, and compare against atomic/distributed coordination.
+15. Acquire success/failure counts, wait/hold durations, lease expirations, release mismatches, optimistic conflicts, retry rates, and backend latencies.
 
-## Kết luận
+## Conclusion
 
-Khóa Java như **synchronized** và **ReentrantLock** chỉ điều phối các thread trong cùng JVM. Khi Spring Session chạy trên nhiều instance, mỗi node có heap và đối tượng khóa riêng. Redis/JDBC giúp chia sẻ dữ liệu phiên, nhưng không làm các thao tác đọc-sửa-ghi trở thành nguyên tử và không tạo monitor dùng chung.
+Java locks like **synchronized** and **ReentrantLock** only coordinate threads within the same JVM. When Spring Session runs across multiple instances, each node has its own heap and lock objects. Redis/JDBC enables sharing session data, but it does not make read-modify-write sequences atomic or create a shared monitor.
 
-Hãy đặt cơ chế đồng bộ tại nơi có thẩm quyền với dữ liệu: dùng atomic operation hoặc transaction khi có thể, optimistic/pessimistic locking cho bản ghi database và distributed lock khi thật sự cần phối hợp nhiều tiến trình. Với distributed lock, cần lease, owner token, release có kiểm tra, fencing/version để chống stale worker và idempotency cho retry. Kiểm thử trên ít nhất hai JVM cùng repository để chứng minh invariant nghiệp vụ được giữ khi request đi đến bất kỳ node nào.
-
+Place synchronization at the authoritative data layer: use atomic operations or transactions where possible, optimistic/pessimistic locking for database records, and distributed locks only when multiple processes genuinely need coordination. With distributed locks, include leases, owner tokens, verified releases, fencing/versioning against stale workers, and idempotency for retries. Test across at least two JVMs sharing the same repository to prove business invariants hold regardless of which node receives requests.

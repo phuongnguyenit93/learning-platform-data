@@ -1,45 +1,45 @@
-# Phân quyền Reactive theo path, HTTP method và chủ sở hữu tài nguyên
+# Reactive Authorization by Path, HTTP Method, and Resource Owner
 
-Một request đã xác thực chưa chắc được phép truy cập mọi dữ liệu. Trong API quản lý tài liệu, Alice có thể đọc tài liệu của mình nhưng phải bị từ chối khi đọc tài liệu của Bob. Việc cập nhật còn có thể yêu cầu vai trò biên tập. Để kiểm thử đúng chính sách này, cần kết hợp **path**, **HTTP method**, **authorities** và **thông tin chủ sở hữu lấy từ nguồn dữ liệu đáng tin cậy**.
+An authenticated request is not necessarily allowed to access all data. In a document management API, Alice can read her own document but must be denied when reading Bob's document. Updating may also require an editor role. To test this policy properly, combine **path**, **HTTP method**, **authorities**, and **owner information retrieved from a trusted data source**.
 
-Bài thuộc chương **Danh tính Reactive** của module **SPRING_SECURITY_TESTING**. Người học sẽ kiểm tra bảo vệ HTTP thực tế bằng `spring-security-test` và `WebTestClient` trên Spring WebFlux, đồng thời phân biệt kiểm thử danh tính giả lập bằng `mockUser()`, `@WithMockUser`, `mockJwt()` với kiểm thử xác thực HTTP Basic hoặc Bearer thật. Bài cũng phân biệt quy tắc HTTP method ở `SecurityWebFilterChain` với method security Java bằng `@PreAuthorize`.
+This lesson belongs to the **Reactive Identity** chapter of the **SPRING_SECURITY_TESTING** module. Learners will verify real HTTP protection using `spring-security-test` and `WebTestClient` on Spring WebFlux, while distinguishing mocked identity testing via `mockUser()`, `@WithMockUser`, and `mockJwt()` from testing real HTTP Basic or Bearer authentication. The lesson also distinguishes HTTP method rules in `SecurityWebFilterChain` from Java method security with `@PreAuthorize`.
 
-## 1. Xây dựng chính sách phân quyền trước khi viết test
+## 1. Define the Authorization Policy Before Writing Tests
 
-Giả sử API có hai tài liệu được quản lý trên server:
+Suppose the API has two server-managed documents:
 
-| Tài liệu | Chủ sở hữu | Đường dẫn |
+| Document | Owner | Path |
 | --- | --- | --- |
 | `doc-1` | `alice` | `/api/documents/doc-1` |
 | `doc-2` | `bob` | `/api/documents/doc-2` |
 
-Chính sách:
+Policy:
 
-1. `GET /api/documents/{id}`: principal đã xác thực **và** là chủ sở hữu.
-2. `PUT /api/documents/{id}`: principal đã xác thực, có `ROLE_EDITOR` **và** là chủ sở hữu.
-3. `GET /api/health`: công khai.
-4. Các request khác: mặc định từ chối.
+1. `GET /api/documents/{id}`: authenticated principal **and** owner.
+2. `PUT /api/documents/{id}`: authenticated principal, has `ROLE_EDITOR` **and** owner.
+3. `GET /api/health`: public.
+4. Other requests: denied by default.
 
-Ma trận kỳ vọng ban đầu:
+Initial expectation matrix:
 
-| Yêu cầu | Danh tính / quyền | Kỳ vọng |
+| Request | Identity / Permission | Expectation |
 | --- | --- | --- |
 | GET doc-1 | Alice, USER | `200` |
 | GET doc-1 | Bob, USER | `403` |
-| GET doc-1 | Không đăng nhập | Thường `401` |
+| GET doc-1 | Unauthenticated | Usually `401` |
 | PUT doc-1 | Alice, USER + EDITOR | `200` |
 | PUT doc-1 | Alice, USER | `403` |
 | PUT doc-1 | Bob, EDITOR | `403` |
-| DELETE doc-1 | Alice, EDITOR | Bị từ chối vì chưa có rule cho DELETE |
+| DELETE doc-1 | Alice, EDITOR | Denied because there is no rule for DELETE |
 | GET health | Anonymous | `200` |
 
-`401 Unauthorized` thường cho biết request chưa được xác thực; `403 Forbidden` thường xảy ra khi principal đã xác thực nhưng thiếu quyền. Kết quả cuối còn tùy `ServerAuthenticationEntryPoint` và `ServerAccessDeniedHandler` của ứng dụng. Ví dụ phía dưới bật HTTP Basic và tắt form login để phản hồi API dễ đối chiếu.
+`401 Unauthorized` usually indicates an unauthenticated request; `403 Forbidden` usually occurs when the principal is authenticated but lacks permission. The final result also depends on the application's `ServerAuthenticationEntryPoint` and `ServerAccessDeniedHandler`. The example below enables HTTP Basic and disables form login so API responses are easy to compare.
 
-Điều kiện role và ownership giải quyết hai vấn đề khác nhau. `ROLE_EDITOR` cho phép một nhóm thao tác, còn việc tài liệu có `ownerId = alice` cho biết thao tác được phép **trên bản ghi nào**. Không được dùng trường `ownerId` do client tự gửi trong body làm nguồn xác định quyền sở hữu.
+Role conditions and ownership solve two different problems. `ROLE_EDITOR` permits a group of operations, whereas the document having `ownerId = alice` specifies **which record** the operation is allowed on. Never use an `ownerId` field sent by the client in the request body as the source of ownership verification.
 
-## 2. Authentication trong Reactor Context
+## 2. Authentication in Reactor Context
 
-Spring Security Reactive đặt `SecurityContext` vào **Reactor Context**. Một reactive chain có thể chuyển thread và tiếp tục trên scheduler khác, nên không thể dựa vào một `ThreadLocal` tự chế để lấy danh tính. Có thể đọc authentication hiện tại bằng:
+Spring Security Reactive places `SecurityContext` into **Reactor Context**. A reactive chain can switch threads and continue on another scheduler, so you cannot rely on a homemade `ThreadLocal` to obtain identity. You can read the current authentication with:
 
 ~~~java
 Mono<String> currentUserName() {
@@ -50,28 +50,28 @@ Mono<String> currentUserName() {
 }
 ~~~
 
-`ReactiveSecurityContextHolder.getContext()` trả `Mono<SecurityContext>`. Trong luồng không có security context, publisher có thể hoàn thành rỗng. Một service thực tế phải xử lý trường hợp không có principal; không nên chuyển mặc định thành một user có quyền.
+`ReactiveSecurityContextHolder.getContext()` returns `Mono<SecurityContext>`. In a flow without a security context, the publisher may complete empty. A real service must handle the missing-principal case; it should not default to a privileged user.
 
 ~~~mermaid
 flowchart TD
     A["HTTP request"] --> B["SecurityWebFilterChain"]
-    B --> C{"Matcher path + HTTP method"}
-    C -->|GET/PUT tài liệu| D["Authentication từ Reactive Context"]
+    B --> C{"Path + HTTP method matcher"}
+    C -->|Document GET/PUT| D["Authentication from Reactive Context"]
     C -->|Health| E["permitAll"]
-    C -->|Chưa có rule| X["denyAll"]
-    D --> F{"Đã xác thực và đủ authority?"}
-    F -->|Không| Y["401 hoặc 403"]
-    F -->|Có| G["Reactive ownership lookup theo documentId"]
-    G --> H{"Principal đúng chủ sở hữu?"}
-    H -->|Không| Z["403: không phải owner"]
-    H -->|Có| I["Controller và service xử lý"]
+    C -->|No matching rule| X["denyAll"]
+    D --> F{"Authenticated and sufficient authority?"}
+    F -->|No| Y["401 or 403"]
+    F -->|Yes| G["Reactive ownership lookup by documentId"]
+    G --> H{"Principal matches owner?"}
+    H -->|No| Z["403: not owner"]
+    H -->|Yes| I["Controller and service handle request"]
 ~~~
 
-Sơ đồ mô tả logic ví dụ; trên hệ thống thật, security filter có thể áp dụng thêm CSRF, CORS, exception translation và cơ chế authentication khác trước khi gọi controller. Cần kiểm tra riêng các filter có thể ảnh hưởng kết quả.
+The diagram depicts the example logic; in a real system, security filters may also apply CSRF, CORS, exception translation, and other authentication mechanisms before invoking the controller. Inspect filters that can affect results separately.
 
-## 3. Cấu hình SecurityWebFilterChain theo đường dẫn và HTTP method
+## 3. Configuring SecurityWebFilterChain by Path and HTTP Method
 
-Với Spring Boot WebFlux, dependency điển hình là:
+With Spring Boot WebFlux, typical dependencies are:
 
 ~~~kotlin
 dependencies {
@@ -83,7 +83,7 @@ dependencies {
 }
 ~~~
 
-Ví dụ dùng HTTP Basic và user in-memory để tập trung vào cơ chế phân quyền. `{noop}` chỉ dành cho demo/test, không dùng để lưu mật khẩu production.
+The example uses HTTP Basic and in-memory users to focus on authorization mechanics. `{noop}` is only for demos/tests; do not use it to store production passwords.
 
 ~~~java
 import org.springframework.context.annotation.Bean;
@@ -139,13 +139,13 @@ class ReactiveDocumentSecurity {
 }
 ~~~
 
-`pathMatchers(HttpMethod.GET, ...)` và `pathMatchers(HttpMethod.PUT, ...)` có thể đưa cùng một URL tới **hai quyết định phân quyền khác nhau**. Đừng đặt matcher rộng `/api/documents/**` với `authenticated()` trước hai rule này; rule đầu tiên khớp có thể kết thúc việc lựa chọn, khiến kiểm tra owner bị bỏ qua. Quy tắc `anyExchange().denyAll()` giúp chặn đường dẫn/method chưa xét tới.
+`pathMatchers(HttpMethod.GET, ...)` and `pathMatchers(HttpMethod.PUT, ...)` can route the same URL to **two different authorization decisions**. Do not place a broad matcher `/api/documents/**` with `authenticated()` before these two rules; the first matching rule can terminate selection, causing the owner check to be skipped. The `anyExchange().denyAll()` rule blocks unhandled paths/methods.
 
-Trong ví dụ, CSRF vẫn bật theo cấu hình mặc định. Khi test PUT/DELETE, cần gửi token CSRF hợp lệ để lỗi `403` do CSRF không che kết quả phân quyền owner. Nếu API production được thiết kế stateless chỉ nhận Bearer token và tắt CSRF có chủ đích, hãy phản ánh đúng cấu hình đó trong bài test.
+In this example, CSRF remains enabled by default. When testing PUT/DELETE, send a valid CSRF token so a `403` caused by CSRF does not mask the owner authorization result. If a production API is designed statelessly to accept only Bearer tokens and deliberately disables CSRF, reflect that exact configuration in tests.
 
-## 4. Tra quyền sở hữu theo dữ liệu Reactive
+## 4. Reactive Data-Based Ownership Lookup
 
-Định nghĩa contract với kho tài liệu:
+Define the document store contract:
 
 ~~~java
 import reactor.core.publisher.Mono;
@@ -155,7 +155,7 @@ interface DocumentOwnership {
 }
 ~~~
 
-Để ví dụ độc lập với database, ta dùng bảng owner cố định:
+To keep the example database-independent, we use a fixed owner table:
 
 ~~~java
 import java.util.Map;
@@ -176,9 +176,9 @@ class InMemoryDocumentOwnership implements DocumentOwnership {
 }
 ~~~
 
-Trong hệ thống thật, query phải lấy owner từ database đáng tin cậy, ví dụ Reactive MongoDB hoặc R2DBC. Không dùng một HTTP header tùy ý `X-Owner` hoặc payload request làm bằng chứng chủ sở hữu. Việc dùng `Mono<Boolean>` cho phép ghép truy vấn vào đường xử lý authorization không chặn luồng.
+In a real system, the query must read the owner from a trusted database, such as Reactive MongoDB or R2DBC. Never use an arbitrary `X-Owner` HTTP header or request payload as proof of ownership. Using `Mono<Boolean>` allows composing the query into the non-blocking authorization path.
 
-Một `ReactiveAuthorizationManager<AuthorizationContext>` nhận reactive authentication và biến path `id` từ matcher:
+A `ReactiveAuthorizationManager<AuthorizationContext>` receives the reactive authentication and the `id` path variable from the matcher:
 
 ~~~java
 import org.springframework.security.authentication.AnonymousAuthenticationToken;
@@ -231,19 +231,19 @@ final class DocumentOwnerAuthorizationManager
 }
 ~~~
 
-`AuthorizationContext.getVariables()` lấy biến `id` từ path matcher có khai báo `{id}`; map này chứa các giá trị kiểu `Object` nên cần xác minh kiểu trước khi dùng. Nếu matcher không tạo ra biến này, manager từ chối mặc định. Nếu `ownership.isOwner(...)` trả `Mono.empty()`, `defaultIfEmpty(false)` cũng từ chối. Nếu database trả lỗi, không được biến lỗi ấy thành `true`: exception sẽ phải được xử lý theo chính sách an toàn của ứng dụng. Ví dụ sử dụng API `authorize(...)` của Spring Security **6.4 trở lên**, gồm dòng 7.x; ở một số bản 6.x cũ hơn, `ReactiveAuthorizationManager` chỉ cung cấp `check(...)` với `Mono<AuthorizationDecision>`.
+`AuthorizationContext.getVariables()` retrieves the `id` variable from the path matcher declaring `{id}`; this map holds `Object` values so verify the type before using it. If the matcher does not produce this variable, the manager denies by default. If `ownership.isOwner(...)` returns `Mono.empty()`, `defaultIfEmpty(false)` also denies. If the database emits an error, never convert that error to `true`: exceptions must be handled according to the application's safety policy. The example uses the Spring Security **6.4+** `authorize(...)` API, including the 7.x line; in some older 6.x releases, `ReactiveAuthorizationManager` only provided `check(...)` returning `Mono<AuthorizationDecision>`.
 
-Lưu ý `AnonymousAuthenticationToken` có thể báo `isAuthenticated() == true` về mặt kỹ thuật; vì vậy không được chỉ dựa vào một phép gọi `isAuthenticated()` để nhận diện người dùng thật. Trong ví dụ có kiểm tra thêm kiểu anonymous token.
+Note that `AnonymousAuthenticationToken` can technically report `isAuthenticated() == true`; therefore, do not rely solely on a call to `isAuthenticated()` to identify a real user. The example also checks the anonymous token type.
 
-Một owner check thuần `hasRole("EDITOR")` sẽ cho phép Bob sửa tài liệu của Alice nếu Bob cũng là editor. Một owner check thuần không kiểm tra role sẽ cho phép Alice sửa dữ liệu dù chỉ được đọc. Manager trên hợp nhất hai điều kiện cho `PUT` và chỉ áp dụng ownership với `GET`.
+A pure `hasRole("EDITOR")` check would allow Bob to edit Alice's document if Bob is also an editor. A pure owner check without checking the role would allow Alice to edit data even if she only had read access. The manager above combines both conditions for `PUT` and applies only ownership for `GET`.
 
-### Ranh giới quyền theo tenant
+### Tenant-Based Permission Boundaries
 
-Khi ứng dụng có multi-tenancy, so sánh chuỗi `username` có thể không đủ. Hai tenant khác nhau có thể cùng tên Alice; nên xét đồng thời **tenant ID**, **immutable principal ID** và **document ID** do server quản lý. Các giá trị `tenantId` hoặc `ownerId` do client gửi chỉ được coi là input định vị sau khi được xác thực, không thể tự cấp quyền truy cập.
+When an application supports multi-tenancy, comparing the `username` string may be insufficient. Two different tenants might both have a user named Alice; consider **tenant ID**, **immutable principal ID**, and server-managed **document ID** together. Client-supplied `tenantId` or `ownerId` values should only be treated as lookup inputs after authentication, never as self-asserted access grants.
 
-## 5. Controller và phân quyền trên phương thức Java
+## 5. Controller and Authorization on Java Methods
 
-Controller ví dụ giữ logic xử lý đơn giản; quyền truy cập HTTP đã được giới hạn ở `SecurityWebFilterChain`. Với thao tác ghi, controller gọi một service Spring riêng:
+The example controller keeps handling logic simple; HTTP access is already restricted in `SecurityWebFilterChain`. For write operations, the controller delegates to a separate Spring service:
 
 ~~~java
 import java.util.Map;
@@ -281,7 +281,7 @@ class DocumentController {
 }
 ~~~
 
-Method security được kích hoạt bởi `@EnableReactiveMethodSecurity` trong cấu hình mục 3:
+Method security is enabled by `@EnableReactiveMethodSecurity` in the section 3 configuration:
 
 ~~~java
 import org.springframework.security.access.prepost.PreAuthorize;
@@ -297,17 +297,17 @@ class DocumentWriteService {
 }
 ~~~
 
-| Thành phần | Điều kiện được kiểm tra |
+| Component | Condition Checked |
 | --- | --- |
-| HTTP GET + path matcher | Authentication và ownership của tài liệu |
-| HTTP PUT + path matcher | Authentication, `ROLE_EDITOR` và ownership |
-| `@PreAuthorize` trên Java method | `ROLE_EDITOR` tại thời điểm gọi service qua Spring proxy |
+| HTTP GET + path matcher | Authentication and document ownership |
+| HTTP PUT + path matcher | Authentication, `ROLE_EDITOR`, and ownership |
+| `@PreAuthorize` on Java method | `ROLE_EDITOR` when invoking the service through the Spring proxy |
 
-**HTTP method** như GET/PUT là thuộc tính request, còn **Java method security** áp dụng trên lời gọi bean. Một lời gọi từ service khác có thể bỏ qua HTTP matcher, nên không được cho rằng `@PreAuthorize("hasRole('EDITOR')")` đủ để bảo vệ ownership. Nếu service có nhiều entry point, hãy kiểm tra owner ngay tại service hoặc câu lệnh cập nhật database.
+**HTTP methods** like GET/PUT are request attributes, whereas **Java method security** applies to bean invocations. A call from another service can bypass HTTP matchers, so never assume `@PreAuthorize("hasRole('EDITOR')")` suffices to protect ownership. If a service has multiple entry points, enforce owner checks directly in the service or in the database update statement.
 
-Chỉ phương thức được gọi qua bean/proxy có gắn security interceptor mới được kiểm tra annotation. Ví dụ `new DocumentWriteService()` hoặc lời gọi nội bộ trong cùng object có thể bỏ qua kiểm tra từ proxy. `Mono`/`Flux` cũng cần giữ đúng Reactor Context trong lúc subscription để method security đọc được authentication.
+Only methods invoked through a bean/proxy with the security interceptor attached have annotations enforced. For example, `new DocumentWriteService()` or an internal self-invocation on the same object can bypass the proxy check. `Mono`/`Flux` must also preserve the proper Reactor Context at subscription time so method security can read the authentication.
 
-Một đoạn kiểm tra owner trong service có thể viết theo hướng reactive:
+An owner check in the service can be written reactively:
 
 ~~~java
 Mono<String> checkOwned(
@@ -320,11 +320,11 @@ Mono<String> checkOwned(
 }
 ~~~
 
-Đoạn này minh họa quyết định quyền, chưa thực hiện ghi thật. Khi ghi database, cân nhắc điều kiện update cùng owner hoặc transaction phù hợp để tránh ownership bị đổi sau bước kiểm tra nhưng trước bước ghi.
+This snippet illustrates the authorization decision without performing a real write. When writing to the database, consider conditional updates including the owner or appropriate transactions to prevent ownership from changing between the check and the write.
 
-## 6. WebTestClient: các ca được phép và bị từ chối
+## 6. WebTestClient: Allowed and Denied Cases
 
-Với `WebTestClient` có Spring Security test support, `mockUser()` thiết lập authentication giả lập trong request test. Ví dụ sau sử dụng ứng dụng WebFlux đã có các bean mục 3–5:
+With `WebTestClient` having Spring Security test support, `mockUser()` sets a mocked authentication on the test request. The following example uses the WebFlux application with the beans from sections 3–5:
 
 ~~~java
 import org.junit.jupiter.api.Test;
@@ -422,11 +422,11 @@ class DocumentAuthorizationWebTestClientTest {
 }
 ~~~
 
-`mockUser("alice")` và `mockUser("bob")` giúp kiểm tra authorization **mà không xác thực mật khẩu thật**. Ca Alice đọc doc-1 là đối chứng dương; ca Bob đọc doc-1 là đối chứng âm về ownership. Các ca PUT tách riêng owner và `ROLE_EDITOR`.
+`mockUser("alice")` and `mockUser("bob")` help verify authorization **without validating real passwords**. Alice reading `doc-1` is the positive control; Bob reading `doc-1` is the negative control for ownership. The PUT cases separate owner from `ROLE_EDITOR`.
 
-`csrf()` có mặt vì cấu hình mẫu không tắt CSRF. Nếu thiếu CSRF token, một request PUT có thể nhận `403` trước khi ownership được kiểm tra. Một test thiếu CSRF có thể vô tình thành công dù logic owner bị lỗi. API chỉ dùng JWT Bearer stateless có thể chọn cấu hình CSRF khác; khi đó các test phải phù hợp với SecurityWebFilterChain thật.
+`csrf()` is present because the sample configuration does not disable CSRF. Without a CSRF token, a PUT request may receive `403` before ownership is checked. A test omitting CSRF could fail for the wrong reason or pass while owner logic is broken. A stateless JWT Bearer-only API might choose a different CSRF configuration; in that case, tests must match the real `SecurityWebFilterChain`.
 
-| User | HTTP method | Tài liệu | Quyền | Kết quả mong đợi |
+| User | HTTP Method | Document | Permissions | Expected Result |
 | --- | --- | --- | --- | --- |
 | Alice | GET | doc-1 | USER | `200` |
 | Alice | GET | doc-2 | USER | `403` |
@@ -436,13 +436,13 @@ class DocumentAuthorizationWebTestClientTest {
 | Alice | PUT | doc-1 | USER | `403` |
 | Bob | PUT | doc-1 | USER + EDITOR | `403` |
 | Bob | PUT | doc-2 | USER + EDITOR | `200` |
-| Alice | DELETE | doc-1 | USER + EDITOR | `403` nếu security chặn trước routing |
+| Alice | DELETE | doc-1 | USER + EDITOR | `403` if security blocks before routing |
 
-Một route không có controller handler có thể trả `405 Method Not Allowed` nếu request đến được routing layer; `denyAll` trong security chain có thể trả `403` trước đó. Vì vậy kỳ vọng phải dựa vào thứ tự filter và mapping của ứng dụng đang test.
+A route with no controller handler might return `405 Method Not Allowed` if the request reaches the routing layer; `denyAll` in the security chain can return `403` beforehand. Therefore, expectations must reflect the filter ordering and mappings of the application under test.
 
-## 7. Dùng Basic header để kiểm tra xác thực thật
+## 7. Using Basic Header to Verify Real Authentication
 
-Các test với `mockUser()` không đi qua kiểm tra username/password. Để quan sát authentication filter và authorization cùng vận hành, có thể gửi header Basic thật tới WebFlux:
+Tests with `mockUser()` bypass username/password verification. To observe the authentication filter and authorization operating together, send a real Basic header to WebFlux:
 
 ~~~java
 @Test
@@ -473,24 +473,24 @@ void incorrectPasswordIsRejectedBeforeOwnerCheck() {
 }
 ~~~
 
-Ba phương thức này được đặt trong lớp test WebTestClient mục 6. `setBasicAuth` tạo header `Authorization: Basic ...`; `MapReactiveUserDetailsService` trong cấu hình mục 3 cung cấp user để Spring Security kiểm tra mật khẩu. Các test cho biết:
+These three methods belong in the `WebTestClient` test class from section 6. `setBasicAuth` creates the `Authorization: Basic ...` header; `MapReactiveUserDetailsService` in the section 3 configuration provides the users for Spring Security to verify passwords. The tests demonstrate:
 
-- Mật khẩu đúng + chủ sở hữu đúng có thể trả `200`.
-- Mật khẩu đúng + chủ sở hữu sai bị từ chối quyền, thường `403`.
-- Mật khẩu sai bị từ chối **trước khi** phép kiểm tra chủ sở hữu có một principal hợp lệ.
+- Correct password + right owner can return `200`.
+- Correct password + wrong owner is denied permission, usually `403`.
+- Wrong password is rejected **before** the owner check even has a valid principal.
 
-Như vậy `401` do authentication khác với `403` do authorization. Nếu ứng dụng dùng JWT Bearer hoặc opaque token, cần thay HTTP Basic bằng Bearer Resource Server tương ứng và kiểm thử decoder/introspector bằng token thực khi mục tiêu là kiểm chứng xác thực.
+Thus `401` from authentication differs from `403` from authorization. If the application uses JWT Bearer or opaque tokens, replace HTTP Basic with the corresponding Bearer Resource Server and test the decoder/introspector with real tokens when the goal is verifying authentication.
 
-## 8. JWT/OAuth2/OIDC giả lập có vai trò gì?
+## 8. What Role Do Mocked JWT/OAuth2/OIDC Play?
 
-`spring-security-test` có `mockJwt()` cho WebFlux Resource Server, phù hợp để kiểm tra authorization với một subject và authorities xác định:
+`spring-security-test` provides `mockJwt()` for WebFlux Resource Servers, suitable for testing authorization with a specific subject and authorities:
 
 ~~~java
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
 import static org.springframework.security.test.web.reactive.server
     .SecurityMockServerConfigurers.mockJwt;
 
-// Đoạn ví dụ dành cho test context đã bật JWT Resource Server.
+// Example snippet for a test context with JWT Resource Server enabled.
 WebTestClient aliceJwtClient = client.mutateWith(
     mockJwt()
         .jwt(jwt -> jwt.subject("alice"))
@@ -502,15 +502,15 @@ aliceJwtClient.mutateWith(csrf())
     .expectStatus().isOk();
 ~~~
 
-Ví dụ JWT này cần một ứng dụng **có cấu hình Resource Server JWT** và rule owner tương ứng. Không ghép trực tiếp vào ứng dụng chỉ cấu hình HTTP Basic ở mục 3 rồi kết luận JWT đã được decode. `mockJwt()` đặt một `JwtAuthenticationToken` giả lập vào test, **không gửi chuỗi JWT đã ký qua Bearer header** và không xác minh chữ ký bằng `ReactiveJwtDecoder`.
+This JWT example requires an application **configured with Resource Server JWT** and the corresponding owner rules. Do not drop it directly onto an application configured only with HTTP Basic from section 3 and conclude that JWT was decoded. `mockJwt()` puts a mocked `JwtAuthenticationToken` into the test; it **does not send a signed JWT string via the Bearer header** and does not verify signatures with `ReactiveJwtDecoder`.
 
-Theo convention của Resource Server, `scope=documents.write` thường trở thành authority `SCOPE_documents.write`, chứ **không tự biến thành `ROLE_EDITOR`**. Nếu yêu cầu nghiệp vụ dùng role, cần có converter phù hợp hoặc chỉnh rule theo authority thực tế. Test mock phải dùng cùng quy tắc ánh xạ mà ứng dụng vận hành.
+By Resource Server convention, `scope=documents.write` typically becomes authority `SCOPE_documents.write`, rather than **automatically turning into `ROLE_EDITOR`**. If business rules use roles, configure an appropriate converter or adjust rules to match the actual authorities. Mock tests must follow the same mapping rules that the application runs in production.
 
-Tương tự, `mockOAuth2Login()` hoặc `mockOidcLogin()` cung cấp authentication cho test khi người dùng đã được đăng nhập OAuth2/OIDC. Chúng không kiểm tra authorization code, PKCE, ID token signature, redirect hay IdP thật. Với test authentication flow thực, cần dùng HTTP request qua luồng bảo mật tương ứng, độc lập với test owner/role.
+Similarly, `mockOAuth2Login()` or `mockOidcLogin()` provide authentication for tests when the user is already logged in via OAuth2/OIDC. They do not test authorization code, PKCE, ID token signatures, redirects, or a real IdP. For testing the real authentication flow, use HTTP requests through the corresponding security flow, independent of owner/role tests.
 
-## 9. Test method security với @WithMockUser và StepVerifier
+## 9. Testing Method Security with @WithMockUser and StepVerifier
 
-Khi kiểm thử `@PreAuthorize` ở `DocumentWriteService`, dùng Spring bean thật và subscription Reactive:
+When testing `@PreAuthorize` on `DocumentWriteService`, use the real Spring bean and a Reactive subscription:
 
 ~~~java
 import org.junit.jupiter.api.Test;
@@ -544,55 +544,55 @@ class DocumentMethodSecurityTest {
 }
 ~~~
 
-Đoạn test này kiểm tra **Java method security**, không kiểm tra URL. `@WithMockUser` tạo security context phục vụ test; Spring Security Test hỗ trợ Reactor Context cho phép `@EnableReactiveMethodSecurity` đọc được identity khi publisher được subscribe. Nếu pipeline được chuyển sang một subscription bên ngoài context hoặc tự tách khỏi reactive chain, phải kiểm tra việc truyền Reactor Context.
+This test verifies **Java method security**, not URLs. `@WithMockUser` creates a security context for the test; Spring Security Test's Reactor Context support allows `@EnableReactiveMethodSecurity` to read the identity when the publisher is subscribed. If the pipeline moves to a subscription outside the context or detaches from the reactive chain, Reactor Context propagation must be checked.
 
-Một user EDITOR trong test trên vẫn có thể gọi `update("doc-2")` vì service mẫu mới kiểm tra role. Điều này nhấn mạnh nhu cầu có quyền sở hữu **ngay ở service hoặc tầng dữ liệu** nếu method được dùng bởi nhiều entry point.
+An EDITOR user in the test above can still call `update("doc-2")` because the sample service only checks the role. This underscores the need to enforce ownership **directly in the service or data layer** if the method is used by multiple entry points.
 
-## 10. Những lỗi dễ làm kiểm thử phân quyền cho kết quả sai
+## 10. Mistakes That Easily Give False Authorization Test Results
 
-**Matcher quá rộng hoặc đặt trước rule cụ thể.** `/api/documents/**` chỉ yêu cầu authenticated có thể bỏ qua owner check nếu được đặt trước rule `GET /api/documents/{id}`. Thêm test Bob đọc doc-1 giúp phát hiện.
+**Overly broad matchers or placing them before specific rules.** `/api/documents/**` requiring only `authenticated` can bypass the owner check if placed before `GET /api/documents/{id}`. Adding a test where Bob reads `doc-1` catches this.
 
-**Tin owner do client gửi.** Trường `owner` trong body hoặc header `X-User` có thể bị giả mạo. Hãy đọc owner từ kho dữ liệu do server kiểm soát và đối chiếu với principal đáng tin cậy.
+**Trusting client-sent owner.** An `owner` field in the body or an `X-User` header can be forged. Read the owner from a server-controlled data store and compare against a trusted principal.
 
-**Chỉ kiểm tra role.** Bob có EDITOR không có nghĩa được sửa tài liệu của Alice. Test phải có trường hợp role đúng nhưng owner sai.
+**Checking only the role.** Bob having EDITOR does not mean he can edit Alice's document. Tests must include a case with the right role yet wrong owner.
 
-**Chỉ kiểm tra owner.** Alice sở hữu doc-1 nhưng vẫn có thể thiếu EDITOR để sửa nó. Test phải có trường hợp owner đúng nhưng role sai.
+**Checking only the owner.** Alice owns `doc-1` yet may still lack EDITOR to edit it. Tests must include a case with the right owner yet wrong role.
 
-**Dùng blocking I/O trong ReactiveAuthorizationManager.** `.block()` hoặc JDBC đồng bộ chạy trên event-loop có thể làm nghẽn pipeline. Nên dùng kho dữ liệu hỗ trợ Reactive hoặc bố trí riêng blocking work theo thiết kế.
+**Using blocking I/O inside ReactiveAuthorizationManager.** `.block()` or synchronous JDBC running on the event loop can stall the pipeline. Use a Reactive-capable data store or offload blocking work per design.
 
-**Không kiểm tra CSRF trong request thay đổi dữ liệu.** PUT/DELETE có thể bị `403` vì thiếu token CSRF trước khi manager owner chạy. Hãy có đối chứng dương với CSRF hợp lệ trong cấu hình có CSRF.
+**Not testing CSRF on state-changing requests.** PUT/DELETE can return `403` due to a missing CSRF token before the owner manager runs. Include positive controls with valid CSRF in configurations with CSRF enabled.
 
-**Dùng `@WithMockUser` hoặc `mockJwt()` để chứng minh JWT/mật khẩu hợp lệ.** Đây là công cụ giả lập identity; để kiểm thử xác thực thật phải gửi Basic/Bearer header và chạy provider/decoder/introspector.
+**Using `@WithMockUser` or `mockJwt()` to prove valid JWT/passwords.** These are identity-mocking tools; to test real authentication, send Basic/Bearer headers and exercise the provider/decoder/introspector.
 
-**Chỉ kiểm tra `auth.isAuthenticated()`.** Anonymous token vẫn có thể mang cờ này; cần cơ chế loại trừ anonymous hoặc dùng các manager authenticated tiêu chuẩn.
+**Checking only `auth.isAuthenticated()`.** Anonymous tokens can still carry this flag; exclude anonymous explicitly or use standard authenticated managers.
 
-**Đọc owner xong rồi ghi mà không xét thay đổi đồng thời.** Nếu chủ sở hữu bị đổi giữa bước kiểm tra và bước update, request cũ có thể ghi dữ liệu sai. Với dữ liệu quan trọng, dùng update có điều kiện owner hoặc transaction phù hợp.
+**Reading owner and then writing without considering concurrent changes.** If ownership changes between the check and the update, an old request could modify the wrong data. For critical data, use owner-conditional updates or appropriate transactions.
 
-**Không xét tenant.** Username giống nhau ở hai tenant không đủ chứng minh cùng principal. Cần nguồn định danh ổn định và điều kiện tenant.
+**Ignoring tenant.** Identical usernames across two tenants do not prove the same principal. Require stable identifiers and tenant conditions.
 
-**Bỏ qua `Mono.empty()`/`Mono.error(...)` của owner lookup.** Khi chưa kiểm chứng được owner, không được cho request đi tiếp. Mã HTTP tương ứng với lỗi repository cần được test theo error policy.
+**Ignoring `Mono.empty()`/`Mono.error(...)` from owner lookup.** When the owner cannot be verified, never allow the request to proceed. HTTP status codes for repository errors must be tested against the error policy.
 
-**Chỉ có test bị từ chối.** Một security chain sai khiến mọi request `403` cũng làm nhiều ca âm tính qua. Phải có đối chứng dương: owner đọc được và owner có EDITOR cập nhật được.
+**Having only denied tests.** A broken security chain returning `403` for everything would still pass many negative cases. Include positive controls: owner can read and owner with EDITOR can update.
 
-**Không có quy tắc về sự tồn tại của tài nguyên.** Có API trả `403` cho bản ghi của người khác; có API chủ động trả `404` để giảm tiết lộ sự tồn tại. Chọn một policy nhất quán và kiểm tra đúng policy đó.
+**Having no policy on resource existence.** Some APIs return `403` for another user's record; others intentionally return `404` to reduce existence disclosure. Pick a consistent policy and test that exact policy.
 
-## 11. Bài tập thực hành
+## 11. Practice Exercises
 
-1. Thêm `doc-3` thuộc Alice. Viết test Alice đọc `doc-3` thành công, Bob bị từ chối; thử ID không tồn tại và xác định policy trả `403` hay `404`.
-2. Cho Bob thêm `ROLE_EDITOR`. Kiểm tra Bob vẫn không thể cập nhật `doc-1` nhưng cập nhật được `doc-2`.
-3. Thử đưa matcher `/api/documents/**` lên trước rule ownership. Chạy lại test Bob đọc doc-1, xác định vì sao bị lọt quyền, rồi sửa thứ tự.
-4. Dùng `@WithMockUser` và `StepVerifier` để kiểm tra method security của `DocumentWriteService.update` với USER và EDITOR.
-5. Thay owner map bằng repository Reactive; mô phỏng `Mono.empty()` và lỗi kết nối, bảo đảm không cho phép truy cập khi chưa chứng minh được owner.
-6. Gửi HTTP Basic đúng/sai mật khẩu bằng `WebTestClient`, phân biệt `401` do xác thực với `403` do owner không khớp.
-7. Chuyển sang JWT Resource Server, test quyền bằng `mockJwt()`; tiếp tục gửi JWT ký thật qua `ReactiveJwtDecoder` để kiểm tra chữ ký sai, issuer sai hoặc token hết hạn trả `401`.
-8. Thêm tenant ID và immutable user ID vào ownership, tạo hai principal có cùng username hiển thị ở tenant khác nhau và kiểm tra không truy cập chéo.
-9. Thêm câu lệnh update database có điều kiện owner; mô phỏng việc chuyển owner trước khi cập nhật và chứng minh request cũ không thể sửa bản ghi.
+1. Add `doc-3` owned by Alice. Write tests where Alice reads `doc-3` successfully and Bob is denied; try a non-existent ID and define whether policy returns `403` or `404`.
+2. Give Bob `ROLE_EDITOR` as well. Verify Bob still cannot update `doc-1` yet can update `doc-2`.
+3. Try moving matcher `/api/documents/**` before the ownership rule. Re-run the test where Bob reads `doc-1`, identify why access leaked, and fix the ordering.
+4. Use `@WithMockUser` and `StepVerifier` to test method security on `DocumentWriteService.update` with USER and EDITOR.
+5. Replace the owner map with a Reactive repository; simulate `Mono.empty()` and a connection error, ensuring access is not granted when ownership is unproven.
+6. Send correct/incorrect HTTP Basic passwords via `WebTestClient`, distinguishing `401` from authentication versus `403` from owner mismatch.
+7. Switch to a JWT Resource Server, test permissions with `mockJwt()`; then send real signed JWTs through `ReactiveJwtDecoder` to verify that bad signature, bad issuer, or expired token returns `401`.
+8. Add tenant ID and immutable user ID to ownership, create two principals with the same display username in different tenants, and verify no cross-tenant access.
+9. Add an owner-conditional database update statement; simulate transferring ownership before updating and prove the stale request cannot modify the record.
 
-### Kết quả cần đạt
+### Expected Outcomes
 
-Người học cần phân biệt rõ **authentication nằm trong Reactor Context**, **quy tắc theo path và HTTP method**, **method security trên Spring bean** và **phân quyền theo dữ liệu chủ sở hữu của từng tài nguyên**. Kết hợp test `200`, `401` và `403` với nguyên nhân rõ ràng sẽ phát hiện được cả lỗi xác thực, lỗi phân quyền và lỗi bỏ qua ranh giới đối tượng.
+Learners should clearly distinguish **authentication stored in Reactor Context**, **rules by path and HTTP method**, **method security on Spring beans**, and **authorization by per-resource ownership data**. Combining `200`, `401`, and `403` tests with explicit causes catches authentication bugs, authorization bugs, and object-boundary bypasses.
 
-### Tài liệu tham khảo
+### References
 
 - [Spring Security — Reactive Authorization](https://docs.spring.io/spring-security/reference/reactive/authorization/authorize-http-requests.html)
 - [Spring Security — Reactive Method Security](https://docs.spring.io/spring-security/reference/reactive/authorization/method.html)

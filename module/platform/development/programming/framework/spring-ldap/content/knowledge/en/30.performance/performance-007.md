@@ -1,14 +1,14 @@
-# Index attribute ở LDAP server và ảnh hưởng truy vấn
+# LDAP Server Attribute Indexing and Query Impact
 
-Một truy vấn **Spring LDAP** có thể trả về đúng một tài khoản nhưng mất nhiều giây nếu directory server phải kiểm tra hàng trăm nghìn entry để tìm ra tài khoản đó. Ngược lại, một điều kiện có **index phù hợp** có thể giúp server nhanh chóng xác định tập ứng viên cần so khớp. Vì index được xây dựng và duy trì **ở LDAP server**, hiệu năng không chỉ phụ thuộc vào Java code hoặc `LdapTemplate`.
+A **Spring LDAP** query can return a single account yet still take several seconds if the directory server has to inspect hundreds of thousands of entries to find it. Conversely, a condition with an **appropriate index** helps the server quickly narrow down the candidate set to match. Because indexes are built and maintained **on the LDAP server**, performance does not depend solely on Java code or `LdapTemplate`.
 
-Bài thuộc chương **Hiệu năng** của **SPRING_LDAP**. Người học sẽ hiểu equality, presence, substring và approximate index; mối liên hệ giữa schema, matching rule, base DN, scope, filter và index; ảnh hưởng tới tìm người dùng/nhóm; cách viết truy vấn có thể tận dụng index bằng `LdapQueryBuilder`, `LdapTemplate`, `LdapClient`; và cách phối hợp quản trị viên để đo, thêm hoặc điều chỉnh index mà vẫn giữ an toàn TLS, quyền truy cập và tính đúng của truy vấn.
+This lesson belongs to the **Performance** chapter of **SPRING_LDAP**. You will learn about equality, presence, substring, and approximate indexes; how schema, matching rules, base DN, scope, filters, and indexes relate; effects on user/group lookups; how to write index-friendly queries with `LdapQueryBuilder`, `LdapTemplate`, and `LdapClient`; and how to collaborate with administrators to measure, add, or tune indexes while preserving TLS security, access permissions, and query correctness.
 
-> **Phạm vi:** LDAP là một giao thức; cách xây dựng, chọn và thống kê index là chi tiết triển khai của directory server (OpenLDAP, Active Directory, 389 Directory Server, v.v.). Không có thuộc tính hay cú pháp index nào bảo đảm hiệu quả giống nhau trên mọi máy chủ.
+> **Scope:** LDAP is a protocol; how indexes are built, selected, and instrumented is an implementation detail of the directory server (OpenLDAP, Active Directory, 389 Directory Server, etc.). No attribute or index syntax guarantees identical behavior across every server.
 
-## 1. Index ở LDAP server giải quyết vấn đề gì?
+## 1. What problem does an LDAP server index solve?
 
-Giả sử directory lưu 800.000 entry dưới `dc=example,dc=org` và yêu cầu tìm tài khoản có `uid=alice`:
+Suppose a directory stores 800,000 entries under `dc=example,dc=org` and needs to find the account with `uid=alice`:
 
 ```ldap
 Base DN: ou=people,dc=example,dc=org
@@ -17,61 +17,61 @@ Filter:  (&(objectClass=inetOrgPerson)(uid=alice))
 Attrs:   uid, cn, mail
 ```
 
-Nếu server có equality index phù hợp với `uid`, nó có thể dùng một cấu trúc tra cứu dựa trên giá trị đã chuẩn hóa để xác định nhanh entry ứng viên. Nếu không có index hoặc không thể dùng index vì filter/matching rule, server có thể phải xem xét một tập entry lớn hơn nhiều.
+If the server has a suitable equality index on `uid`, it can use a lookup structure based on normalized values to quickly identify candidate entries. Without an index, or when an index cannot be used due to the filter or matching rule, the server may have to examine a much larger set of entries.
 
 ```mermaid
 flowchart TD
-    A["Spring LDAP gửi SearchRequest"] --> B["LDAP server đọc base, scope, filter, ACL"]
-    B --> C{"Có index phù hợp với điều kiện?"}
-    C -->|Có| D["Lấy tập candidate qua index"]
-    C -->|Không / không dùng được| E["Xét nhiều entry trong phạm vi"]
-    D --> F["Đánh giá lại filter và quyền đọc"]
+    A["Spring LDAP sends SearchRequest"] --> B["LDAP server reads base, scope, filter, ACL"]
+    B --> C{"Index usable for predicate?"}
+    C -->|Yes| D["Fetch candidate set via index"]
+    C -->|No / unusable| E["Examine many entries in scope"]
+    D --> F["Re-evaluate filter and read ACLs"]
     E --> F
-    F --> G["Tạo SearchResultEntry với attributes yêu cầu"]
-    G --> H["LdapTemplate / mapper nhận kết quả"]
+    F --> G["Build SearchResultEntry with requested attributes"]
+    G --> H["LdapTemplate / mapper receives results"]
 ```
 
-Index làm việc ở khâu **tìm ứng viên**, nhưng không loại bỏ toàn bộ phần việc khác: server vẫn có thể cần kiểm tra filter, ACL, đọc attribute, truyền kết quả và ghi thống kê. Một index tốt cũng không cứu được API cố tải hàng chục nghìn entry kèm ảnh lớn.
+An index works at the **candidate selection** stage, but does not eliminate all other work: the server may still need to evaluate remaining filter predicates, check ACLs, read attributes, transfer results, and record statistics. Nor can a good index rescue an API that attempts to load tens of thousands of entries with large photos.
 
-### Ba số lượng phải phân biệt
+### Three counts to distinguish
 
-| Đại lượng | Ý nghĩa | Ví dụ minh họa |
+| Quantity | Meaning | Illustrative example |
 | --- | --- | --- |
-| **Entry trong search scope** | Số entry thuộc base DN và độ sâu được tìm | 500.000 entry dưới `ou=people` |
-| **Candidate/examined** | Số entry server xem xét khi chạy filter, tùy bộ tối ưu và index | Có thể chỉ vài entry nếu `uid` được index |
-| **Entry khớp/trả về** | Số entry thỏa filter và ACL rồi được trả về, còn phụ thuộc limit | 1 entry Alice |
+| **Entries in search scope** | Entries covered by base DN and search depth | 500,000 entries under `ou=people` |
+| **Candidates / examined** | Entries inspected by the server while running the filter, per optimizer and indexes | Possibly only a few entries if `uid` is indexed |
+| **Matched / returned entries** | Entries passing filter and ACLs that are returned, subject to limits | 1 entry (Alice) |
 
-**Một kết quả không đồng nghĩa một candidate.** Search không dùng index vẫn có thể trả về đúng một entry nhưng đã xét gần toàn bộ nhánh. Ngược lại, index giúp tìm ứng viên nhưng server có thể vẫn lọc tiếp và loại một số entry.
+**One returned result does not mean one candidate examined.** An unindexed search can still return a single entry after scanning nearly the entire branch. Conversely, an index narrows candidates, yet the server may still filter further and discard some entries.
 
-Một chỉ số mô tả tính chọn lọc của điều kiện là:
+A ratio describing condition selectivity is:
 
 ```text
-Tỷ lệ khớp = số entry thỏa điều kiện / số entry trong phạm vi
+Match ratio = matching entries / entries in scope
 
-Ví dụ giả định: 1 / 500.000 = 0,0002%
+Hypothetical example: 1 / 500,000 = 0.0002%
 ```
 
-Đây là **tỷ lệ kết quả**, không phải phép đo candidate mà server thực sự xét. Cần thống kê server để kết luận có sử dụng index hay không.
+This is the **result ratio**, not a measurement of candidates actually examined by the server. Server statistics are required to verify whether an index was used.
 
-## 2. Những loại index thường gặp
+## 2. Common index types
 
-Nhiều LDAP server có khả năng tạo index phục vụ các phép so khớp khác nhau. Tên gọi và mức độ hỗ trợ phụ thuộc sản phẩm/backend.
+Many LDAP servers support building indexes for different matching operations. Names and support levels depend on the product and backend.
 
-| Kiểu index | Filter liên quan | Vai trò | Cẩn trọng |
+| Index type | Related filter | Role | Caution |
 | --- | --- | --- | --- |
-| **Equality** (`eq`) | `(uid=alice)`, `(mail=alice@example.org)` | Tra cứu giá trị chính xác theo equality matching rule | Index phải phù hợp schema và kiểu so khớp |
-| **Presence** (`pres`) | `(mail=*)` | Hỗ trợ kiểm tra thuộc tính có tồn tại | Nếu gần như mọi entry có `mail`, điều kiện vẫn ít chọn lọc |
-| **Substring** (`sub`) | `(cn=Al*)`, `(cn=*ali*)` | Hỗ trợ một số dạng tìm theo chuỗi con | Có thể tốn dung lượng và không hỗ trợ đều mọi dạng wildcard |
-| **Approximate** (`approx`) | `(cn~=Alice)` | Tìm gần đúng theo matching rule/thuật toán server hỗ trợ | Kết quả và index rất đặc thù sản phẩm |
-| **Index đặc thù server** | Theo control/attribute/matching rule của sản phẩm | Ví dụ tìm kiếm toàn văn hay thuộc tính được đánh dấu index trong schema | Không mặc định là một phần của LDAP chuẩn |
+| **Equality** (`eq`) | `(uid=alice)`, `(mail=alice@example.org)` | Exact value lookup using an equality matching rule | Index must match schema and matching rule |
+| **Presence** (`pres`) | `(mail=*)` | Accelerates checking whether an attribute exists | If almost every entry has `mail`, the condition remains unselective |
+| **Substring** (`sub`) | `(cn=Al*)`, `(cn=*ali*)` | Supports certain substring queries | Can consume heavy disk space and may not assist all wildcard patterns evenly |
+| **Approximate** (`approx`) | `(cn~=Alice)` | Fuzzy matching via server-supported rule/algorithm | Results and indexing are highly product-specific |
+| **Server-specific index** | Per product control/attribute/matching rule | E.g., full-text search or schema-flagged indexed attributes | Never assume it is part of standard LDAP |
 
-Không nên gọi `(cn=*Alice*)` là equality lookup; nó là substring filter. Tạo equality index cho `cn` không nhất thiết làm substring search nhanh. Tương tự, presence index không thay cho equality index khi tra `uid=alice`.
+Do not call `(cn=*Alice*)` an equality lookup; it is a substring filter. Creating an equality index on `cn` does not necessarily speed up substring searches. Similarly, a presence index does not substitute for an equality index when querying `uid=alice`.
 
-### 2.1. Equality index: lựa chọn điển hình cho identifier
+### 2.1. Equality index: typical choice for identifiers
 
-Các trường thường được cân nhắc: `uid`, `mail`, `employeeNumber`, `member` hoặc thuộc tính định danh theo schema thực tế. Trong Microsoft Active Directory, các ví dụ thường gặp là `sAMAccountName` và `userPrincipalName`, nhưng tính duy nhất, partition/domain và trạng thái index phải kiểm tra riêng.
+Commonly evaluated fields include `uid`, `mail`, `employeeNumber`, `member`, or schema-specific identifier attributes. In Microsoft Active Directory, common examples are `sAMAccountName` and `userPrincipalName`, though uniqueness, partition/domain scope, and index status must be verified individually.
 
-Ví dụ:
+Examples:
 
 ```ldap
 (uid=alice)
@@ -79,31 +79,31 @@ Ví dụ:
 (member=uid=alice,ou=engineering,ou=people,dc=example,dc=org)
 ```
 
-Điều kiện `member` dùng DN làm **giá trị thuộc tính**; index và matching rule DN cần được server hỗ trợ đúng. Đối với sơ đồ nhóm kiểu `groupOfNames`, truy vấn tìm các nhóm chứa một user là tình huống equality index trên `member` có thể đặc biệt đáng cân nhắc. Tuy nhiên, server có thể tổ chức membership hoặc backlink theo cách khác, nên không áp dụng một cấu hình index mù quáng.
+The `member` predicate uses a DN as an **attribute value**; DN indexing and DN matching rules must be properly supported by the server. For `groupOfNames`-style group schemas, querying groups containing a user is a scenario where an equality index on `member` is particularly worth evaluating. However, servers may organize membership or backlinks differently, so never apply an index configuration blindly.
 
-**Equality index không bảo đảm tính duy nhất.** Hai entry có thể cùng giá trị `uid` nếu schema/chính sách server không cấm. Ứng dụng dùng `searchForObject` hoặc xác thực theo uid phải xử lý rõ các trường hợp 0, 1 và nhiều entry.
+**An equality index does not enforce uniqueness.** Two entries can share the same `uid` value unless prohibited by server schema/policy. Applications using `searchForObject` or authenticating by uid must explicitly handle 0, 1, and multiple entries.
 
-### 2.2. Presence index: “có thuộc tính” chưa chắc chọn lọc
+### 2.2. Presence index: "has attribute" is not necessarily selective
 
-Filter:
+The filter:
 
 ```ldap
 (mail=*)
 ```
 
-có thể được index cho thao tác kiểm tra tồn tại attribute. Nhưng nếu 95% entry có `mail`, lượng kết quả vẫn rất lớn. Presence index chỉ hỗ trợ tìm entry ứng viên, **không giảm số kết quả trả về** khi nghiệp vụ yêu cầu trả tất cả.
+can be indexed for attribute presence checks. Yet if 95% of entries have `mail`, the result count remains huge. A presence index only helps identify candidates; **it does not reduce returned entry count** when business logic asks for all matches.
 
-Thay vì lấy mọi tài khoản có email rồi lọc `uid` ở Java, hãy dùng filter chính xác hơn:
+Instead of pulling every account with an email and filtering `uid` in Java, use a more precise filter:
 
 ```ldap
 (&(mail=*)(uid=alice))
 ```
 
-Điều kiện `uid=alice` thường mới là phần chọn lọc mạnh nếu có equality index phù hợp. Việc thêm điều kiện `(mail=*)` cũng làm đổi yêu cầu nghiệp vụ: chỉ trả tài khoản có email.
+The `uid=alice` predicate is usually the strongly selective part when backed by an appropriate equality index. Adding `(mail=*)` also changes the business semantics: only return accounts that have an email.
 
-### 2.3. Substring index: tiện cho tìm tên nhưng có chi phí
+### 2.3. Substring index: convenient for name searches, but costly
 
-Các filter sau có đặc điểm khác nhau:
+These filters behave differently:
 
 ```ldap
 (cn=Ali*)
@@ -112,102 +112,102 @@ Các filter sau có đặc điểm khác nhau:
 (cn=*a*)
 ```
 
-Server có thể dùng substring index với các đoạn đầu/cuối/giữa, nhưng thuật toán và khả năng tận dụng tùy implementation. Một filter với đoạn tìm quá ngắn như `*a*` thường khớp nhiều entry và có thể bị đánh giá rất đắt dù đã tạo index.
+Servers can use substring indexes for initial/final/any fragments, though algorithms and effectiveness vary by implementation. A filter with a tiny fragment such as `*a*` usually matches too many entries and can remain very expensive even when indexed.
 
-Biện pháp phía ứng dụng:
+Application-side safeguards:
 
-1. Chỉ bật tìm substring khi use case thực sự yêu cầu.
-2. Đặt độ dài tối thiểu cho chuỗi nhập, debounce ở giao diện và giới hạn kết quả hiển thị.
-3. Ưu tiên tìm đúng identifier hoặc prefix nếu thiết kế nghiệp vụ cho phép.
-4. Đo workload với tên phổ biến, dữ liệu Unicode, tên dài và nhiều người cùng tên.
-5. Kiểm chứng index substring có tác dụng với server đang dùng trước khi mở rộng quy mô.
+1. Enable substring searches only when the use case truly requires them.
+2. Enforce minimum input length, debounce in the UI, and cap displayed results.
+3. Prefer exact identifier lookups or prefix searches if business design permits.
+4. Benchmark workloads with common names, Unicode data, long names, and collisions.
+5. Confirm that substring indexing works effectively on your target server before scaling up.
 
-**Không đổi một filter từ equality sang substring chỉ vì người dùng muốn tìm linh hoạt hơn mà bỏ qua chi phí.** Chức năng tìm kiếm tên tự do quy mô lớn đôi khi phù hợp với một search index chuyên dụng hơn là ép LDAP thực hiện full-text search.
+**Do not switch an equality filter to a substring filter simply for user convenience while ignoring the cost.** Large-scale free-text name search is sometimes better served by a dedicated search index rather than forcing LDAP to perform full-text matching.
 
-### 2.4. Approximate matching và ngữ nghĩa khác nhau
+### 2.4. Approximate matching and differing semantics
 
-`(cn~=Alice)` là approximate filter theo cú pháp LDAP, nhưng **không có một thuật toán so khớp gần đúng duy nhất** bắt buộc cho mọi server. Có directory không hỗ trợ approximate match hoặc không có index cho matching rule liên quan; kết quả có thể khác xa kỳ vọng.
+`(cn~=Alice)` is an approximate filter in LDAP syntax, yet **there is no single standard approximate matching algorithm** across all servers. Some directories do not support approximate match or lack an index for the associated matching rule; results can diverge sharply from expectations.
 
-Trước khi sử dụng, cần xác minh:
+Before using it, verify:
 
-- Attribute có approximate matching rule tương ứng hay không.
-- Directory server có thực thi và index được rule đó hay không.
-- Kết quả có phù hợp với ngôn ngữ, dấu tiếng Việt và case folding hay không.
-- Số candidate, độ trễ và tỷ lệ lỗi khi dữ liệu lớn.
+- Whether the attribute defines a corresponding approximate matching rule.
+- Whether the directory server implements and indexes that rule.
+- Whether results handle language, diacritics, and case folding appropriately.
+- Candidate counts, latency, and error rates at scale.
 
-Đừng dùng approximate lookup làm cơ chế xác định duy nhất một tài khoản để đăng nhập.
+Never use an approximate lookup to uniquely identify an account for login.
 
-## 3. Schema và matching rule quyết định ý nghĩa index
+## 3. Schema and matching rules determine what an index means
 
-LDAP server không nhất thiết lập chỉ mục các chuỗi theo byte nguyên bản. **Schema** định nghĩa attribute type, syntax, các matching rule như equality và substring. Server có thể chuẩn hóa giá trị (chẳng hạn xử lý case, khoảng trắng hoặc DN) trước khi tạo khóa index và so khớp filter.
+LDAP servers do not necessarily index raw byte strings verbatim. The **schema** defines attribute types, syntaxes, and matching rules such as equality and substring. A server may normalize values (e.g., case, whitespace, or DN formatting) before building index keys and matching filters.
 
-Ví dụ giả định:
+Hypothetical examples:
 
 ```text
-uid:       case-insensitive equality theo schema/server cụ thể
-member:    DN matching rule
-cn:        directory string; có thể dùng substring matching rule
-objectGUID: dữ liệu binary/định danh đặc thù Active Directory
+uid:        case-insensitive equality per specific schema/server
+member:     DN matching rule
+cn:         directory string; may use a substring matching rule
+objectGUID: Active Directory-specific binary/identifier data
 ```
 
-Vì vậy:
+Therefore:
 
-- Không tự giả định `uid=ALICE` và `uid=alice` luôn giống hoặc khác nhau: xem equality matching rule thực tế.
-- Không xem `String.equalsIgnoreCase` ở Java là phép thay thế chính xác cho LDAP matching rule.
-- Attribute nhị phân, UUID hoặc DN có cách biểu diễn và escaping riêng, cần dùng filter phù hợp.
-- Một custom attribute nếu không có matching rule/index tương ứng có thể không hưởng lợi từ một equality filter đơn giản.
-- Schema và ACL ảnh hưởng cả **khả năng trả kết quả**; "không thấy entry" chưa đủ kết luận server không tìm thấy hoặc index sai.
+- Never assume `uid=ALICE` and `uid=alice` are always equivalent or distinct: check the actual equality matching rule.
+- Never treat Java's `String.equalsIgnoreCase` as an exact substitute for LDAP matching rules.
+- Binary attributes, UUIDs, and DNs have distinct encodings and escaping rules requiring appropriate filters.
+- A custom attribute lacking a matching rule or index may gain no benefit from a simple equality filter.
+- Schema and ACLs also affect **result visibility**; "entry not found" is not enough to conclude the server missed it or the index is broken.
 
-**Index phải phù hợp với phép so khớp thật mà filter yêu cầu**, không chỉ phù hợp tên thuộc tính. Đừng kết luận tạo index đã thành công chỉ vì cấu hình có dòng tên attribute; cần so sánh thống kê query trước/sau.
+**An index must match the actual matching operation required by the filter**, not merely the attribute name. Never conclude indexing succeeded simply because a config file lists an attribute name; compare before/after query statistics.
 
-## 4. Base DN, scope và filter: index không làm chúng trở nên vô nghĩa
+## 4. Base DN, scope, and filter: indexes do not make them irrelevant
 
-Một equality lookup có index tốt vẫn có thể hưởng lợi từ base DN chặt chẽ:
+Even a well-indexed equality lookup benefits from a tight base DN:
 
-| Cấu hình | Ý nghĩa | Đánh đổi |
+| Configuration | Meaning | Trade-off |
 | --- | --- | --- |
-| Base `dc=example,dc=org` + `SUBTREE` | Tìm toàn bộ cây | Bao phủ rộng, có thể xét nhiều nhánh/ACL |
-| Base `ou=people,dc=example,dc=org` + `SUBTREE` | Chỉ tìm khu người dùng và OU con | Phù hợp tài khoản phân tán qua các OU con |
-| Base `ou=engineering,ou=people,dc=example,dc=org` + `ONELEVEL` | Chỉ entry con trực tiếp ở engineering | Nhanh hơn có thể, nhưng bỏ sót người trong OU con |
-| Base là DN chính xác + `OBJECT` | Kiểm tra đúng một entry đã biết DN | Không cần search rộng khi đã có định danh tin cậy |
+| Base `dc=example,dc=org` + `SUBTREE` | Searches the entire tree | Broad coverage; may touch extra branches/ACLs |
+| Base `ou=people,dc=example,dc=org` + `SUBTREE` | Searches only people and child OUs | Fits accounts distributed across nested OUs |
+| Base `ou=engineering,ou=people,dc=example,dc=org` + `ONELEVEL` | Direct child entries under engineering only | Potentially faster, but misses users in child OUs |
+| Base as exact DN + `OBJECT` | Checks a single entry whose DN is known | Avoids broad searches when a trusted identifier is known |
 
-Không được chọn `ONELEVEL` để làm đẹp biểu đồ hiệu năng nếu nghiệp vụ cần tìm người dùng nằm trong các OU lồng nhau. Cũng không nên mở rộng tới root chỉ vì một DN không tìm được; có thể do base sai, filter sai, ACL hoặc entry không tồn tại.
+Never pick `ONELEVEL` just to make a benchmark chart look better if business logic requires finding users in nested OUs. Nor should you widen to the root simply because one DN wasn't found; the cause could be a wrong base, wrong filter, ACLs, or a missing entry.
 
-### Sơ đồ mối quan hệ
+### Relationship diagram
 
 ```mermaid
 flowchart TD
-    A["Yêu cầu nghiệp vụ"] --> B["Chọn base DN và scope"]
-    A --> C["Chọn filter và matching rule"]
-    B --> D["Phạm vi entry hợp lệ"]
-    C --> E["Điều kiện có thể dùng index"]
-    D --> F["Server chọn chiến lược search"]
+    A["Business requirement"] --> B["Select base DN and scope"]
+    A --> C["Select filter and matching rule"]
+    B --> D["Eligible entry scope"]
+    C --> E["Index-eligible predicates"]
+    D --> F["Server chooses search strategy"]
     E --> F
-    F --> G["Kiểm tra ACL, trả thuộc tính cần thiết"]
-    G --> H["Kết quả đúng + độ trễ đo được"]
+    F --> G["Evaluate ACLs, return needed attributes"]
+    G --> H["Correct results + measurable latency"]
 ```
 
-Thứ tự biểu thức trong một filter `AND` **không bảo đảm thứ tự đánh giá** của directory server. Ví dụ hai filter:
+Expression order inside an `AND` filter **does not guarantee evaluation order** on the directory server. For example, these two filters:
 
 ```ldap
 (&(objectClass=inetOrgPerson)(uid=alice))
 (&(uid=alice)(objectClass=inetOrgPerson))
 ```
 
-có cùng ý nghĩa logic, trừ những trường hợp đặc thù ngoài phạm vi ví dụ. Server có thể tối ưu dựa trên index/statistics; thay thứ tự chuỗi filter không phải phương pháp sửa thiếu index.
+have identical logical meaning, aside from unusual edge cases beyond this example. The server optimizes based on indexes and statistics; reordering filter clauses is not a fix for missing indexes.
 
-### AND, OR, NOT ảnh hưởng số candidate
+### How AND, OR, NOT affect candidate counts
 
-- `(&(uid=alice)(objectClass=inetOrgPerson))` là giao của hai điều kiện; nếu `uid` rất chọn lọc và có index, server có thể dùng tập ứng viên nhỏ.
-- `(|(uid=alice)(mail=alice@example.org))` là hợp của hai nhánh. Nếu một nhánh không có index hoặc khớp nhiều, chi phí OR có thể tăng.
-- `(!(accountStatus=inactive))` là điều kiện phủ định trên **thuộc tính minh họa, không chuẩn chung**; nó có thể khớp phần lớn entry và khó tận dụng index.
-- `(objectClass=*)` thường khớp rất rộng; khi scope là `SUBTREE` ở root có thể gây tải lớn.
+- `(&(uid=alice)(objectClass=inetOrgPerson))` is the intersection of two conditions; if `uid` is highly selective and indexed, the server can start from a tiny candidate set.
+- `(|(uid=alice)(mail=alice@example.org))` is the union of two branches. If one branch is unindexed or broad, OR cost can climb.
+- `(!(accountStatus=inactive))` is a negation on an **illustrative, non-universal attribute**; it can match most entries and struggle to use indexes.
+- `(objectClass=*)` usually matches broadly; with `SUBTREE` at the root it can generate heavy load.
 
-Không phải mọi LDAP server lập kế hoạch như nhau. Khi một filter tổ hợp chậm, hãy thu thập thông số thực tế thay vì đoán dựa trên biểu thức Boolean.
+Not every LDAP server plans queries the same way. When a composite filter is slow, collect real diagnostics instead of guessing from Boolean syntax.
 
-## 5. Viết query có tính chọn lọc trong Spring LDAP
+## 5. Writing selective queries in Spring LDAP
 
-Ví dụ với `LdapContextSource` được cấu hình base `dc=example,dc=org` và account service chỉ có quyền đọc cần thiết. Ta muốn tìm user bằng uid, chỉ lấy vài thuộc tính:
+Consider an `LdapContextSource` configured with base `dc=example,dc=org` and a service account granted only needed read permissions. We want to look up a user by uid, returning just a few attributes:
 
 ```java
 import java.util.List;
@@ -263,32 +263,32 @@ class IndexedUserLookup {
 }
 ```
 
-Điểm cần nắm:
+Key takeaways:
 
-1. `.where("uid").is(uid)` tạo **equality filter** theo ngữ nghĩa của Spring LDAP; giá trị đầu vào được escape để ngăn sửa cấu trúc LDAP filter.
-2. `.base("ou=people")` dùng base **tương đối** khi `ContextSource` có base `dc=example,dc=org`. Không ghép suffix hai lần.
-3. `.searchScope(SearchScope.SUBTREE)` tìm user cả trong các OU con.
-4. `.attributes("uid", "cn", "mail")` giảm payload trả về; **không tự tạo hay thay đổi index**.
-5. `.countLimit(2)` có thể hỗ trợ phát hiện nhiều match khi nghiệp vụ kỳ vọng định danh duy nhất; phải xử lý mọi kết quả 0/1/nhiều và lỗi do server size/time limit.
-6. `.timeLimit(2000)` điều khiển thời gian search ở tầng query, khác `com.sun.jndi.ldap.connect.timeout` và `com.sun.jndi.ldap.read.timeout` ở JNDI.
-7. Một query có filter chọn lọc **không chứng minh index tồn tại**; phải kiểm tra cấu hình và thống kê server.
+1. `.where("uid").is(uid)` builds an **equality filter** per Spring LDAP semantics; the input value is escaped to prevent altering LDAP filter structure.
+2. `.base("ou=people")` uses a **relative** base when `ContextSource` sets base `dc=example,dc=org`. Do not append the suffix twice.
+3. `.searchScope(SearchScope.SUBTREE)` finds users inside nested child OUs as well.
+4. `.attributes("uid", "cn", "mail")` trims returned payload; **it does not create or modify indexes**.
+5. `.countLimit(2)` can help spot multiple matches when a unique identifier is expected; handle 0/1/multiple results and server size/time limit errors explicitly.
+6. `.timeLimit(2000)` bounds query-level search time, distinct from JNDI's `com.sun.jndi.ldap.connect.timeout` and `com.sun.jndi.ldap.read.timeout`.
+7. A query with a selective filter **does not prove an index exists**; inspect server configuration and statistics.
 
-Với `LdapClient`, cách tổ chức câu lệnh có thể khác theo phiên bản API nhưng vẫn cần base, filter, scope, attributes và limits tương đương. ODM chuyển entry sang object, không tự cấu hình index server. Khi mapping entity có nhiều thuộc tính, hãy chỉ fetch những field cần thiết thay vì tưởng rằng index sẽ giải quyết chi phí truyền dữ liệu.
+With `LdapClient`, command structure varies by API version, yet you still need equivalent base, filter, scope, attributes, and limits. ODM maps entries to objects and does not configure server indexes. When mapping entities with many attributes, fetch only required fields instead of assuming indexing eliminates transfer costs.
 
-### Vì sao filter phải escape giá trị đầu vào?
+### Why must filters escape input values?
 
-Ví dụ người dùng nhập `alice*)(objectClass=*)`. Nếu nối trực tiếp thành:
+Suppose a user supplies `alice*)(objectClass=*)`. Concatenating directly:
 
 ```java
-// Không làm: input có thể thay đổi cấu trúc filter.
+// Do not do this: input can alter the filter structure.
 String filter = "(uid=" + uid + ")";
 ```
 
-thì có thể mở đường LDAP injection, trả thêm entry hoặc tạo một query rộng ngoài chủ đích. Dùng `LdapQueryBuilder` hoặc `EqualsFilter` của Spring LDAP để escape **giá trị** theo RFC 4515. Nếu input được dùng để xây DN/base DN, phải dùng cơ chế escape **DN** riêng như `LdapNameBuilder`; escaping filter và DN không thay thế nhau.
+can open LDAP injection, return extra entries, or create an unintentionally broad query. Use Spring LDAP's `LdapQueryBuilder` or `EqualsFilter` to escape **values** per RFC 4515. If input constructs a DN or base DN, use a dedicated **DN** escaping mechanism such as `LdapNameBuilder`; filter escaping and DN escaping do not substitute for each other.
 
-## 6. Tìm nhóm theo member: một ví dụ index khác biệt
+## 6. Finding groups by member: a distinct indexing example
 
-Một ứng dụng phân quyền có thể cần truy vấn "Alice thuộc nhóm nào?". Với schema `groupOfNames`, nhóm thường có thuộc tính đa trị `member` chứa DN của thành viên.
+An authorization service may ask "Which groups does Alice belong to?". In the `groupOfNames` schema, groups typically hold a multi-valued `member` attribute containing member DNs.
 
 ```ldap
 Base:   ou=groups,dc=example,dc=org
@@ -297,14 +297,14 @@ Filter: (&(objectClass=groupOfNames)(member=uid=alice,ou=people,dc=example,dc=or
 Attrs:  cn
 ```
 
-Nếu có nhiều nhóm và mỗi nhóm chứa nhiều giá trị `member`, tìm theo equality trên `member` có thể hiệu quả **khi** server có index phù hợp. Nhưng:
+When there are many groups and each group has many `member` values, equality lookup on `member` can be efficient **when** the server maintains a suitable index. However:
 
-- `groupOfNames` và `member` là một mô hình; schema khác có thể dùng `groupOfUniqueNames`/`uniqueMember`, `memberOf` hoặc cấu trúc đặc thù.
-- Giá trị `member` là DN, cần đi qua builder/escaping filter đúng quy tắc, không ghép chuỗi từ input thô.
-- `memberOf` có thể là backlink được tính toán hoặc thuộc tính vận hành trên một số server; không giả định nó luôn có sẵn hay được index.
-- Index trên `member` có thể lớn và tốn công ghi khi nhóm thay đổi thường xuyên; phải đo tải ghi và kích thước thực tế.
+- `groupOfNames` and `member` represent one model; other schemas may use `groupOfUniqueNames`/`uniqueMember`, `memberOf`, or custom structures.
+- The `member` value is a DN that must go through proper filter builder/escaping rules, never raw string concatenation.
+- `memberOf` may be a computed backlink or operational attribute on some servers; never assume it is always present or indexed.
+- An index on `member` can grow large and add write overhead when memberships churn frequently; measure write load and actual index size.
 
-Code query tương ứng:
+Corresponding query code:
 
 ```java
 LdapQuery query = LdapQueryBuilder.query()
@@ -316,24 +316,24 @@ LdapQuery query = LdapQueryBuilder.query()
     .and("member").is(userDn);
 ```
 
-`countLimit(200)` chỉ là giá trị ví dụ; nếu user có thể thuộc trên 200 nhóm, một danh sách bị giới hạn **không được coi là dữ liệu phân quyền đầy đủ**. Cần phân trang hoặc một hợp đồng đọc rõ giới hạn theo nghiệp vụ; **không dùng kết quả không đầy đủ để quyết định quyền**.
+`countLimit(200)` is purely illustrative; if a user can belong to over 200 groups, a truncated list **must not be treated as complete authorization data**. Use pagination or an explicit business limit contract; **never make authorization decisions from incomplete results**.
 
-## 7. Index được quản trị ở server, không nằm trong client code
+## 7. Indexes are administered on the server, not in client code
 
-Một nhầm lẫn phổ biến là nghĩ rằng dùng `LdapTemplate.search(...)` hay `.where("uid").is(...)` sẽ tự làm server tạo index. Thực tế:
+A common misconception is thinking that calling `LdapTemplate.search(...)` or `.where("uid").is(...)` automatically instructs the server to create an index. In reality:
 
-- Spring LDAP **xây và gửi LDAP request**, nhận result và ánh xạ dữ liệu.
-- **Directory server** định nghĩa schema, matching rule, backend lưu trữ và index, rồi chọn kế hoạch tìm kiếm.
-- Cần quyền quản trị riêng để thay đổi index. Một service account dùng cho đọc/xác thực thông thường **không cần** và không nên có quyền sửa index.
-- Tạo/sửa index có thể cần rebuild và tạo tải đáng kể; nó phải đi qua quy trình thay đổi được quản lý.
+- Spring LDAP **builds and sends LDAP requests**, receives results, and maps data.
+- The **directory server** defines schemas, matching rules, storage backends, and indexes, and chooses query plans.
+- Modifying indexes requires dedicated administrative privileges. A service account used for regular reads/authentication **does not need** and should not hold index-modification permissions.
+- Adding or changing indexes may require rebuilding and generate substantial load; it must go through managed change control.
 
-### 7.1. Ví dụ cấu hình tư duy cho OpenLDAP
+### 7.1. Conceptual configuration example for OpenLDAP
 
-Với backend thích hợp của OpenLDAP (chẳng hạn MDB) và một cấu hình đã được quản trị viên kiểm tra, các ý tưởng index có thể trông như sau:
+With an appropriate OpenLDAP backend (such as MDB) and an administrator-reviewed configuration, index definitions might look like this:
 
 ```ldif
-# Minh họa cú pháp attribute olcDbIndex trong cn=config.
-# KHÔNG phải bản vá LDIF có thể áp dụng trực tiếp.
+# Illustrates olcDbIndex attribute syntax in cn=config.
+# NOT a ready-to-apply LDIF patch.
 olcDbIndex: objectClass eq
 olcDbIndex: uid eq
 olcDbIndex: mail eq
@@ -341,109 +341,109 @@ olcDbIndex: cn sub
 olcDbIndex: member eq
 ```
 
-Lưu ý:
+Notes:
 
-- `olcDbIndex` nằm trong entry cấu hình **database backend**, không phải entry người dùng ở `ou=people`.
-- Vị trí DN của database, schema và index được hỗ trợ tùy phiên bản, backend và topology.
-- Các giá trị trên **không phải một tập index mặc định nên bật hết**. Index `cn sub` hoặc `member eq` có thể tăng đáng kể disk/index-maintenance cost.
-- Thêm cấu hình index không đồng nghĩa dữ liệu hiện có đã được index đầy đủ; với triển khai cần rebuild/reindex, phải làm theo hướng dẫn an toàn của phiên bản/backend, có kiểm tra backup và kế hoạch bảo trì.
-- Nếu quản trị viên sửa thuộc tính đa trị trong cấu hình, phải tránh vô tình thay thế các cấu hình index đang hoạt động.
+- `olcDbIndex` lives on the **database backend** configuration entry, not on user entries under `ou=people`.
+- Exact database DN location, schemas, and supported index types depend on version, backend, and topology.
+- The lines above are **not a default set to enable blindly**. Indexes like `cn sub` or `member eq` can significantly increase disk and index-maintenance cost.
+- Adding an index config does not automatically mean existing entries are fully indexed; for deployments requiring rebuild/reindex, follow version/backend-safe procedures with verified backups and maintenance windows.
+- When administrators edit multi-valued config attributes, avoid accidentally replacing active index entries.
 
-**Không** chạy lệnh ghi `cn=config` hay reindex trên production chỉ dựa vào bài học. Đây là nhiệm vụ của người vận hành LDAP server với quyền phù hợp, quy trình thay đổi và kế hoạch rollback đã xác minh.
+**Never** run `cn=config` writes or production reindexing solely based on a tutorial. That is the responsibility of LDAP server operators with proper privileges, change procedures, and verified rollback plans.
 
-### 7.2. Active Directory và các directory khác
+### 7.2. Active Directory and other directories
 
-Trong Active Directory, khả năng index có thể liên quan đến thuộc tính schema, chẳng hạn cờ `searchFlags` và đặc tính từng attribute. Một số thuộc tính được index sẵn theo thiết kế; một số loại tìm kiếm chịu ảnh hưởng domain partition, Global Catalog, link-value, ACL và các cơ chế tối ưu đặc thù. Sửa schema/index có tác động lan rộng và có thể cần đồng bộ giữa các domain controller.
+In Active Directory, indexing capabilities may tie to schema attributes such as `searchFlags` and per-attribute properties. Certain attributes are indexed by design; some searches are influenced by domain partitions, Global Catalog, link-values, ACLs, and product-specific optimizations. Modifying schema/indexes has wide impact and can trigger replication across domain controllers.
 
-Với 389 Directory Server hoặc sản phẩm khác, cơ chế quản trị index, việc rebuild và thống kê truy vấn cũng có cú pháp riêng. **Không sao chép cấu hình `olcDbIndex` của OpenLDAP sang Active Directory** hoặc coi một ví dụ của vendor là chuẩn LDAP chung.
+In 389 Directory Server or other products, index administration, rebuilding, and query statistics also use product-specific syntax. **Never copy OpenLDAP `olcDbIndex` syntax into Active Directory** or treat one vendor's example as a universal LDAP standard.
 
-### 7.3. Quy trình yêu cầu index qua quản trị viên
+### 7.3. Process for requesting an index from administrators
 
-Một yêu cầu thay đổi có căn cứ nên chứa:
+A well-justified change request should include:
 
-1. **Use case:** tìm uid khi đăng nhập, tra nhóm của user, autocomplete theo tên, hay đồng bộ định kỳ.
-2. **Filter template:** ví dụ `(&(objectClass=inetOrgPerson)(uid={escapedValue}))`, base và scope thật, không chứa thông tin nhạy cảm.
-3. **Tải hiện tại:** request/giây, đồng thời, thời gian p50/p95/p99, truy vấn có/không có kết quả.
-4. **Bằng chứng server:** chỉ số candidates/examined, index hit/miss hoặc cơ chế chẩn đoán được sản phẩm hỗ trợ.
-5. **Đề xuất index:** attribute, loại equality/presence/substring, matching rule tương ứng.
-6. **Chi phí dự tính:** dung lượng index, tốc độ add/modify/delete/rename, CPU/I/O khi rebuild, tác động replication.
-7. **Đánh giá an toàn:** phạm vi quyền, thay đổi ACL/schema nếu có, cửa sổ bảo trì và rollback.
-8. **Tiêu chí chấp nhận:** cùng kết quả nghiệp vụ, latency cải thiện có ý nghĩa và tải ghi vẫn đạt SLO.
+1. **Use case:** uid lookup at login, user group lookup, name autocomplete, or periodic sync.
+2. **Filter template:** e.g., `(&(objectClass=inetOrgPerson)(uid={escapedValue}))`, actual base and scope, without sensitive values.
+3. **Current load:** requests/sec, concurrency, p50/p95/p99 durations, hit and miss queries.
+4. **Server evidence:** candidate/examined counts, index hit/miss metrics, or product-supported diagnostics.
+5. **Proposed index:** attribute, equality/presence/substring type, corresponding matching rule.
+6. **Estimated cost:** index storage size, add/modify/delete/rename latency, rebuild CPU/I/O, replication impact.
+7. **Safety assessment:** permission scope, any ACL/schema changes, maintenance window, and rollback plan.
+8. **Acceptance criteria:** identical business results, meaningful latency reduction, and write workloads remaining within SLO.
 
-## 8. Index không miễn phí: tác động lên ghi và vận hành
+## 8. Indexes are not free: impact on writes and operations
 
-Mỗi khi một entry được thêm, sửa hoặc xóa, directory server có thể cần cập nhật các chỉ mục liên quan. Index càng nhiều chưa chắc tổng hệ thống càng nhanh.
+Whenever an entry is added, modified, or deleted, the directory server may need to update affected indexes. More indexes do not automatically make the overall system faster.
 
-| Chi phí | Khi thêm index có thể xảy ra | Cách kiểm tra |
+| Cost | What can happen when adding an index | How to check |
 | --- | --- | --- |
-| **Dung lượng lưu trữ** | Tăng dữ liệu index, có thể lớn với multi-value/substring | Giám sát disk/index size theo backend |
-| **CPU khi ghi** | Phải tạo/cập nhật khóa index | Benchmark add/modify/delete theo workload thực |
-| **I/O và cache** | Index mới cạnh tranh cache với dữ liệu khác | Quan sát page faults, I/O wait, cache hit |
-| **Replication** | Thay đổi schema/cấu hình/index và rebuild có tác động theo topology | Kiểm tra tài liệu vendor và trạng thái replica |
-| **Thời gian rebuild** | Reindex dữ liệu cũ có thể tiêu tốn đáng kể tài nguyên | Lập lịch, đo trên staging có quy mô tương đương |
-| **Khóa và downtime** | Một số thao tác rebuild có thể yêu cầu downtime hoặc thay đổi cách phục vụ query | Theo quy trình sản phẩm cụ thể |
-| **Độ phức tạp vận hành** | Phải theo dõi index stale/corrupt, thay đổi schema | Health check, backup, rollback, cảnh báo |
+| **Storage capacity** | Index data grows, potentially large for multi-value/substring | Monitor disk/index size per backend |
+| **Write CPU** | Must compute/update index keys | Benchmark add/modify/delete under realistic workloads |
+| **I/O and cache** | New indexes compete for cache with other data | Watch page faults, I/O wait, cache hit ratios |
+| **Replication** | Schema/config/index changes and rebuilds affect topology | Check vendor docs and replica status |
+| **Rebuild duration** | Reindexing existing data can consume heavy resources | Schedule and measure on production-scale staging |
+| **Locks and downtime** | Some rebuild operations may require downtime or alter query serving | Follow product-specific procedures |
+| **Operational complexity** | Must monitor stale/corrupt indexes and schema changes | Health checks, backups, rollbacks, alerting |
 
-Một thuộc tính chỉ được dùng một lần mỗi tháng không nhất thiết đáng tạo substring index tốn dung lượng. Ngược lại, attribute được tra hàng trăm lần/giây bằng equality có thể có giá trị rất lớn. Quyết định phải dựa trên **tần suất query, độ chọn lọc, index hiện có và chi phí cập nhật**.
+An attribute queried once a month is rarely worth an expensive substring index. Conversely, an attribute queried hundreds of times per second via equality can deliver huge value. Base decisions on **query frequency, selectivity, existing indexes, and update costs**.
 
-Thậm chí index đúng nhưng server vẫn chậm khi:
+Even with the right index, the server can still be slow when:
 
-- Một filter khớp hàng chục nghìn entry, phải đọc và trả tất cả.
-- Returning attributes chứa ảnh, certificate hoặc thuộc tính đa trị lớn.
-- Server chịu tải ghi/replication cao và cache index bị đẩy khỏi RAM.
-- Pool của ứng dụng bị cạn hoặc kết nối TLS liên tục tạo lại.
-- Truy vấn thực hiện trên replica/partition khác nơi đã kiểm tra cấu hình.
-- Server phải áp ACL phức tạp trên lượng kết quả lớn.
+- A filter matches tens of thousands of entries that must all be read and returned.
+- Returning attributes include photos, certificates, or huge multi-valued fields.
+- Heavy write/replication load evicts index caches from RAM.
+- The application's pool is exhausted or TLS connections continuously churn.
+- Queries execute against a different replica/partition than the one inspected.
+- The server must evaluate complex ACLs across large result sets.
 
-Vì vậy hiệu năng cần được nhìn theo toàn bộ đường đi, từ request của ứng dụng tới phản hồi LDAP.
+Therefore, view performance across the entire path, from application request to LDAP response.
 
-## 9. Đo xem index có được dùng và có lợi không
+## 9. Measuring whether an index is used and beneficial
 
-Một phép đo chỉ bọc quanh `ldapTemplate.search(...)` cho biết **độ trễ phía client**, gồm chờ connection pool, TCP/TLS/bind nếu phát sinh, xử lý server, truyền dữ liệu và mapping. Để đánh giá hiệu quả index, cần quan sát thêm ở **server**.
+A timing wrapper solely around `ldapTemplate.search(...)` reports **client-side latency**, which combines connection pool waits, TCP/TLS/bind if triggered, server processing, network transfer, and mapping. To evaluate index effectiveness, observe the **server** as well.
 
-| Tín hiệu | Nguồn đo | Dùng để trả lời |
+| Signal | Measurement source | Used to answer |
 | --- | --- | --- |
-| Query count và throughput | App/LDAP server | Search nào được gọi nhiều nhất? |
-| p50/p95/p99 end-to-end | App timer/tracing | Người dùng thực sự chờ bao lâu? |
-| Search execution time | LDAP server log/metric | Bản thân server có chậm không? |
-| Candidate/examined count | Công cụ chẩn đoán server, nếu có | Server có xét quá nhiều entry? |
-| Index utilization/notes | Server diagnostic log, nếu có | Query đã dùng index phù hợp chưa? |
-| Returned entries và bytes | Client/server | Result quá lớn hay attribute quá nặng? |
-| Bind/connection/pool wait | App, JNDI, pool | Chậm do network/context hay do index? |
-| CPU, I/O, cache và disk | LDAP server | Tải server/index đang nghẽn đâu? |
-| Write throughput và latency | LDAP server | Thêm index có làm chậm add/modify/delete? |
-| Error, size/time limit | App và server | Truy vấn có bị cắt kết quả hoặc timeout? |
+| Query count and throughput | App / LDAP server | Which searches run most frequently? |
+| End-to-end p50/p95/p99 | App timer / tracing | How long do users actually wait? |
+| Search execution time | LDAP server logs/metrics | Is the server itself slow? |
+| Candidate / examined count | Server diagnostics, if available | Is the server inspecting too many entries? |
+| Index utilization / notes | Server diagnostic logs, if available | Did the query use an appropriate index? |
+| Returned entries and bytes | Client / server | Is the result set or attribute payload too large? |
+| Bind / connection / pool wait | App, JNDI, pool | Is slowdown from network/context or indexing? |
+| CPU, I/O, cache, and disk | LDAP server | Where is server/index load bottlenecked? |
+| Write throughput and latency | LDAP server | Did adding an index slow add/modify/delete? |
+| Errors, size/time limits | App and server | Are queries truncated or timing out? |
 
-Không phải sản phẩm directory nào cũng cung cấp số candidate hoặc explain plan theo cùng một API. Hãy dùng công cụ chẩn đoán chính thức của server đang vận hành, tránh suy đoán chỉ từ tên filter.
+Not all directory products expose candidate counts or explain plans through identical APIs. Use the official diagnostics of your running server rather than guessing from filter syntax.
 
-### Ví dụ số liệu đo (hoàn toàn giả định)
+### Illustrative measurements (completely hypothetical)
 
-Cùng base, scope, filter, dữ liệu và tải đồng thời:
+Same base, scope, filter, dataset, and concurrent load:
 
-| Kịch bản | Candidate server xét (minh họa) | Entry trả | p95 search client (minh họa) |
+| Scenario | Candidates examined by server (illustrative) | Entries returned | Client search p95 (illustrative) |
 | --- | ---: | ---: | ---: |
-| `(uid=alice)` không dùng equality index | 500.000 | 1 | 420 ms |
-| `(uid=alice)` dùng equality index phù hợp | 2 | 1 | 21 ms |
-| `(objectClass=inetOrgPerson)` có index | 350.000 | 350.000 | Rất cao |
-| `(cn=*an*)` có substring index nhưng khớp rộng | 90.000 | 40.000 | Cao |
+| `(uid=alice)` without equality index | 500,000 | 1 | 420 ms |
+| `(uid=alice)` with suitable equality index | 2 | 1 | 21 ms |
+| `(objectClass=inetOrgPerson)` indexed | 350,000 | 350,000 | Very high |
+| `(cn=*an*)` with substring index, broad match | 90,000 | 40,000 | High |
 
-Các con số **không phải benchmark Spring LDAP hay OpenLDAP**. Chúng minh họa rằng index có thể giảm candidate nhưng không bảo đảm giảm số entry trả về hoặc toàn bộ chi phí response. `objectClass` vẫn là điều kiện nghiệp vụ hữu ích dù nhiều giá trị phổ biến; không phải lúc nào cũng đủ chọn lọc.
+These numbers **are not Spring LDAP or OpenLDAP benchmarks**. They illustrate that an index can shrink candidates without guaranteeing fewer returned entries or lower total response cost. `objectClass` remains a useful semantic predicate despite common values; it is not always selective enough alone.
 
-### Phân biệt cold cache và warm cache
+### Distinguishing cold cache from warm cache
 
-Một query đầu tiên sau restart có thể tốn nhiều I/O hơn khi dữ liệu/index chưa được cache. Vì vậy nên đo cả:
+The first query after a restart may incur heavier I/O while data and indexes are not yet cached. Measure across:
 
-- **Cold-ish start:** lượt đầu sau khi môi trường test được khởi tạo theo quy trình đã xác định.
-- **Steady state:** nhiều lượt sau warm-up với concurrency ổn định.
-- **No-match:** truy vấn không tìm thấy entry, có thể bộc lộ thiếu index rõ hơn tìm thấy sớm.
-- **High-cardinality và low-cardinality:** uid hiếm so với `objectClass` hoặc tên phổ biến.
-- **Write-heavy period:** ảnh hưởng của cập nhật index khi dữ liệu thường xuyên thay đổi.
+- **Cold-ish start:** first pass after the test environment initializes per a defined procedure.
+- **Steady state:** repeated runs after warm-up under stable concurrency.
+- **No-match:** queries finding zero entries, often exposing missing indexes more clearly than early hits.
+- **High-cardinality vs. low-cardinality:** rare `uid` vs. `objectClass` or common names.
+- **Write-heavy periods:** index maintenance impact while data mutates frequently.
 
-Đừng chọn thông số cấu hình chỉ vì một lần query giảm từ 400 ms xuống 20 ms trên máy test nhỏ. Cần lặp đủ số mẫu và xem p95/p99, lỗi, tải nền, disk, replication.
+Never lock in configuration changes just because one query dropped from 400 ms to 20 ms on a tiny test box. Collect sufficient samples and examine p95/p99, error rates, background load, disk, and replication.
 
-### Đo bằng Micrometer ở tầng ứng dụng
+### Measuring with Micrometer at the application layer
 
-Đo tổng thời gian để đối chiếu với log/metric server:
+Measure total duration to correlate with server logs/metrics:
 
 ```java
 import java.util.List;
@@ -478,104 +478,103 @@ class TimedDirectorySearch {
 }
 ```
 
-Timer này **không xác nhận index đã được dùng**; nó chỉ giúp quan sát kết quả ở ứng dụng. Khi ghi metric, không dùng `uid`, DN đầy đủ, mật khẩu hoặc filter chứa thông tin cá nhân làm label vì làm lộ dữ liệu và tăng cardinality. Có thể dùng `operation=findByUid`, `result=success/error` và tên endpoint cố định.
+This timer **does not confirm index usage**; it only observes application-level outcomes. When tagging metrics, never use `uid`, full DNs, passwords, or filters with personal data as labels, as that leaks sensitive information and blows up cardinality. Use fixed labels like `operation=findByUid`, `result=success/error`, and fixed endpoint names.
 
-## 10. Quy trình benchmark trước/sau thay đổi index
+## 10. Before/after benchmark workflow for index changes
 
-Giả sử quản trị viên đề xuất equality index cho `uid`. Một thử nghiệm đáng tin nên:
+Suppose an administrator proposes an equality index for `uid`. A reliable experiment should:
 
-1. **Chốt yêu cầu nghiệp vụ:** ví dụ "tìm người dùng theo uid trong mọi OU con dưới `ou=people`". Kết quả khi có index phải giống khi chưa có index, kể cả trường hợp không tồn tại và trùng.
-2. **Ghi lại server/schema:** loại directory, version, backend, index hiện tại, matching rule của `uid`, dữ liệu, topology và tài khoản/ACL.
-3. **Giữ query cố định:** base DN, scope, filter, attributes, count/time limits và kết quả mapper phải giống nhau.
-4. **Ghi tải nền:** số app replica, kết nối pool, concurrent search, tỉ lệ đăng nhập, cập nhật người dùng và nhóm.
-5. **Đo trước:** p50/p95/p99, server search duration, candidate/examined nếu có, response bytes, CPU/I/O và latency thao tác ghi.
-6. **Quản trị viên triển khai index:** theo quy trình backup, thay đổi và reindex nếu cần trên đúng backend/replica; kiểm tra index được khởi tạo thành công.
-7. **Đo sau cùng workload:** warm-up tương đương, cùng số lượng mẫu, đối chiếu query có/không có kết quả và dữ liệu nhiều OU.
-8. **Kiểm tra side effect:** disk/index size, tốc độ add/modify/delete, replication, CPU và ổn định dịch vụ khác.
-9. **Ra quyết định:** chỉ giữ index khi lợi ích tìm kiếm xứng đáng với chi phí vận hành và tính đúng không đổi.
+1. **Lock business requirements:** e.g., "find a user by uid across all child OUs under `ou=people`". Indexed results must match unindexed results, including missing and duplicate cases.
+2. **Record server/schema state:** directory product, version, backend, existing indexes, `uid` matching rule, dataset, topology, and account/ACLs.
+3. **Hold queries constant:** base DN, scope, filter, attributes, count/time limits, and mapper behavior must stay identical.
+4. **Record background load:** app replica count, connection pools, concurrent searches, login rate, and user/group write rates.
+5. **Measure before:** p50/p95/p99, server search duration, candidates/examined if available, response bytes, CPU/I/O, and write latency.
+6. **Administrator deploys the index:** following backup, config update, and reindex procedures on the right backend/replicas; confirm index initialization succeeded.
+7. **Measure after on identical workload:** equivalent warm-up, same sample count, comparing hit and miss queries and multi-OU data.
+8. **Check side effects:** disk/index size, add/modify/delete speed, replication, CPU, and stability of other services.
+9. **Decide:** retain the index only if search gains justify operational cost and correctness stays intact.
 
-Nếu cùng lúc đổi filter từ `(cn=*alice*)` sang `(uid=alice)` **và** thêm index, kết quả nhanh hơn là có thể nhưng bạn không biết phần cải thiện thuộc về query hay index. Hãy thay một nhóm tham số mỗi lần và ghi rõ sự khác biệt.
+If you simultaneously switch a filter from `(cn=*alice*)` to `(uid=alice)` **and** add an index, faster timings are likely, yet you will not know how much came from the query versus the index. Change one parameter group at a time and document the delta.
 
-### Một trường hợp đặc biệt: search có paging
+### Special case: paged searches
 
-LDAP Simple Paged Results (RFC 2696) giúp đọc nhiều phần của kết quả lớn nhưng **không tạo index** và không biến filter kém chọn lọc thành filter rẻ. Server vẫn phải xác định dữ liệu trong logical search; paging giảm kích thước mỗi phản hồi và giúp ứng dụng xử lý từng batch. Với tập lớn, cần đo cả tổng thời gian duyệt tất cả page, không chỉ p95 một page, đồng thời xử lý cookie và không coi paging là snapshot isolation.
+LDAP Simple Paged Results (RFC 2696) helps read chunks of large results, yet **it does not create indexes** and does not turn an unselective filter into a cheap one. The server must still locate matching entries for the logical search; paging trims each response size and enables per-batch processing. For large sets, measure total duration across all pages rather than a single page's p95, handle cookies properly, and never treat paging as snapshot isolation.
 
-## 11. Bài thực hành: đề xuất index dựa trên workload
+## 11. Hands-on exercise: proposing indexes from a workload
 
-### Bối cảnh
+### Scenario
 
-Ứng dụng sử dụng Spring LDAP để:
+An application uses Spring LDAP for:
 
-1. **Đăng nhập:** tìm DN bằng `uid` rồi dùng LDAP user bind để xác thực mật khẩu.
-2. **Danh bạ nhân sự:** tìm người theo prefix của `cn`.
-3. **Phân quyền:** tìm nhóm có attribute `member` chứa DN một người dùng.
-4. **Đồng bộ:** định kỳ đọc danh sách người dùng theo batch.
+1. **Login:** finds DN by `uid`, then uses LDAP user bind to verify password.
+2. **Staff directory:** searches people by `cn` prefix.
+3. **Authorization:** finds groups whose `member` attribute contains a user's DN.
+4. **Synchronization:** periodically reads the user list in batches.
 
-Directory mẫu có khoảng 1.000.000 entry (giả định), phân tán trong nhiều OU; kết nối LDAPS và service account với quyền đọc đã được cấu hình. Quản trị viên quan sát tìm kiếm theo `uid` chậm và muốn biết có cần bổ sung index.
+The sample directory holds roughly 1,000,000 entries (hypothetical) across multiple OUs; LDAPS and a read-only service account are configured. Administrators observe slow `uid` lookups and want to know which indexes should be added.
 
-### Nhiệm vụ
+### Tasks
 
-1. Viết base, scope, filter và returning attributes phù hợp cho ba loại tìm kiếm đầu tiên.
-2. Phân loại kiểu index nên **đánh giá** cho `uid`, `cn`, `member`. Giải thích vì sao không thể chỉ tạo `uid eq` cho mọi use case.
-3. Nêu cách chứng minh `uid` equality index thực sự giúp giảm số candidate và độ trễ.
-4. Thiết kế thử nghiệm no-match, uid có thật, tên phổ biến và nhóm lớn.
-5. Nêu chi phí có thể tăng sau khi thêm `cn sub` hoặc `member eq`.
-6. Giải thích vì sao database/app cache hoặc pool kết nối không thay thế được server index cho filter tốn nhiều candidate.
-7. Thiết kế quy trình thay đổi index an toàn: staging, backup, maintenance/reindex, đo sau thay đổi và rollback.
-8. Xác định các lỗi bảo mật cần tránh trong lúc tối ưu: LDAP injection, filter quá rộng, thay đổi ACL, user bind bị bỏ qua.
+1. Write appropriate base, scope, filter, and returning attributes for the first three search types.
+2. Classify index types to **evaluate** for `uid`, `cn`, and `member`. Explain why `uid eq` alone cannot cover every use case.
+3. Describe how to prove the `uid` equality index genuinely lowers candidate counts and latency.
+4. Design tests for no-match, existing uid, common names, and large groups.
+5. List costs that may rise after adding `cn sub` or `member eq`.
+6. Explain why a database/app cache or connection pool cannot replace a server index for candidate-heavy filters.
+7. Outline a safe index-change procedure: staging, backup, maintenance/reindex, post-change measurement, and rollback.
+8. Identify security mistakes to avoid during optimization: LDAP injection, overly broad filters, altered ACLs, and skipped user binds.
 
-### Một lời giải tham khảo
+### Reference solution
 
-| Use case | Filter minh họa | Index cần đánh giá | Điều kiện tiên quyết |
+| Use case | Illustrative filter | Index to evaluate | Prerequisites |
 | --- | --- | --- | --- |
-| Tra uid | `(&(objectClass=inetOrgPerson)(uid=alice))` | `uid` equality | Schema và tính duy nhất/ACL được xác nhận |
-| Tìm tên theo prefix | `(&(objectClass=inetOrgPerson)(cn=Nguy*))` | `cn` substring | Server hỗ trợ; tránh tìm 1 ký tự quá rộng |
-| Tìm nhóm của Alice | `(&(objectClass=groupOfNames)(member=<DN-user>))` | `member` equality | Đúng schema nhóm và DN matching rule |
-| Đồng bộ tất cả user | `(objectClass=inetOrgPerson)` | Tùy server, workload và cách sync | Filter có thể trả rất nhiều entry; cần paging/incremental sync |
+| Lookup by uid | `(&(objectClass=inetOrgPerson)(uid=alice))` | `uid` equality | Verified schema and uniqueness/ACLs |
+| Prefix name search | `(&(objectClass=inetOrgPerson)(cn=Nguy*))` | `cn` substring | Server support; avoid overly broad 1-char searches |
+| Find Alice's groups | `(&(objectClass=groupOfNames)(member=<user-DN>))` | `member` equality | Proper group schema and DN matching rule |
+| Sync all users | `(objectClass=inetOrgPerson)` | Depends on server, workload, and sync method | Filter may return huge sets; requires paging/incremental sync |
 
-Dù đã có `uid eq`, đăng nhập vẫn phải xác thực bằng **user bind** theo quy tắc của hệ thống. Index chỉ giúp tìm DN/entry nhanh hơn; nó không chứng minh mật khẩu là đúng. Với trường hợp kết quả trùng/không tồn tại, ứng dụng phải xử lý chặt chẽ thay vì chọn entry đầu tiên.
+Even with `uid eq` enabled, login must still authenticate via **user bind** per system policy. The index only speeds up locating the DN/entry; it does not verify a password. Applications must strictly handle duplicate/missing results instead of picking the first entry.
 
-### Tự kiểm tra
+### Self-check
 
-**Câu 1.** `(uid=alice)` trả đúng một entry sau 450 ms. Có thể kết luận index không tồn tại không?  
-**Gợi ý:** Không. Có thể do pool, TLS, máy chủ quá tải hoặc index lạnh. Cần thông số server/candidate để xác nhận.
+**Question 1.** `(uid=alice)` returns one entry after 450 ms. Can you conclude no index exists?  
+**Hint:** No. It could be pool wait, TLS, server overload, or a cold index. Server/candidate metrics are needed to confirm.
 
-**Câu 2.** Vì sao `(cn=*an*)` có thể chậm dù đã tạo substring index?  
-**Gợi ý:** Đoạn tìm quá phổ biến; nhiều ứng viên và kết quả vẫn phải được xử lý/trả về.
+**Question 2.** Why can `(cn=*an*)` stay slow even with a substring index?  
+**Hint:** The fragment is too common; many candidates and results still must be evaluated and returned.
 
-**Câu 3.** Index trên `uid` có thay thế `.attributes("uid","cn","mail")` không?  
-**Gợi ý:** Không. Index hỗ trợ tìm ứng viên, returning attributes giảm payload dữ liệu được trả.
+**Question 3.** Does an index on `uid` replace `.attributes("uid","cn","mail")`?  
+**Hint:** No. Indexes speed up candidate selection; returning attributes reduce returned data payload.
 
-**Câu 4.** Tăng số lượng index có thể làm gì với throughput ghi?  
-**Gợi ý:** Tạo thêm thao tác cập nhật index, I/O, disk và có thể tăng chi phí bảo trì/replication.
+**Question 4.** How can adding more indexes affect write throughput?  
+**Hint:** It adds index update work, I/O, disk usage, and potentially higher maintenance/replication overhead.
 
-**Câu 5.** Một filter dùng equality trên `member` có áp dụng cho mọi LDAP server không?  
-**Gợi ý:** Không. Phải xác nhận server/schema có `member`, giá trị DN và matching rule phù hợp.
+**Question 5.** Does an equality filter on `member` work identically on every LDAP server?  
+**Hint:** No. Verify that the server/schema defines `member`, DN values, and a suitable matching rule.
 
-## 12. Checklist triển khai
+## 12. Implementation checklist
 
-- [ ] Đã xác nhận schema, matching rule và loại directory server thực tế.
-- [ ] Chọn base DN, scope và filter phù hợp trước khi yêu cầu thêm index.
-- [ ] Biết equality, presence, substring, approximate filter/index khác nhau thế nào.
-- [ ] Không giả định một attribute đã có index chỉ vì nó thường dùng (ví dụ `uid`, `mail`).
-- [ ] Có thống kê server về candidate/index usage hoặc phương thức chẩn đoán phù hợp.
-- [ ] Không đánh đồng "trả 1 entry" với "đã xét 1 entry".
-- [ ] Chỉ yêu cầu returning attributes cần thiết; giới hạn hoặc phân trang khi dữ liệu lớn.
-- [ ] Không nối input thô vào LDAP filter/DN; dùng builder/escaping theo ngữ cảnh.
-- [ ] Không thay đổi quyền đọc, service/user bind hoặc xác thực TLS khi tối ưu.
-- [ ] Có baseline p50/p95/p99, query có/không khớp và dữ liệu đủ lớn.
-- [ ] Đã đánh giá tác động của index tới thao tác ghi, disk, cache và replication.
-- [ ] Thay đổi index do quản trị viên thực hiện trên backend thích hợp, có kế hoạch reindex và rollback.
-- [ ] Kiểm tra kết quả, quyền và tỷ lệ lỗi không đổi sau tối ưu.
-- [ ] Không coi paging hoặc connection pooling là cách sửa filter thiếu index.
+- [ ] Confirmed actual schema, matching rules, and directory server product.
+- [ ] Tuned base DN, scope, and filter before requesting new indexes.
+- [ ] Understood differences among equality, presence, substring, and approximate filters/indexes.
+- [ ] Never assumed an attribute is indexed merely because it is common (e.g., `uid`, `mail`).
+- [ ] Obtained server candidate/index usage statistics or appropriate diagnostics.
+- [ ] Never equated "returned 1 entry" with "examined 1 entry".
+- [ ] Requested only needed returning attributes; used limits or pagination for large datasets.
+- [ ] Never concatenated raw input into LDAP filters/DNs; used context-appropriate builders/escaping.
+- [ ] Preserved read permissions, service/user bind separation, and TLS verification during optimization.
+- [ ] Captured baseline p50/p95/p99, hit/miss queries, and realistic dataset scale.
+- [ ] Evaluated index impact on writes, disk, cache, and replication.
+- [ ] Index changes executed by administrators on the proper backend with reindex and rollback plans.
+- [ ] Verified results, permissions, and error rates stayed unchanged after optimization.
+- [ ] Never treated pagination or connection pooling as fixes for unindexed filters.
 
-## Tài liệu tham khảo
+## References
 
-- [RFC 4511 – LDAP: The Protocol](https://www.rfc-editor.org/rfc/rfc4511): search request, filter, scope, result và các result code.
-- [RFC 4512 – LDAP: Directory Information Models](https://www.rfc-editor.org/rfc/rfc4512): schema, attribute types và object classes.
-- [RFC 4515 – String Representation of Search Filters](https://www.rfc-editor.org/rfc/rfc4515): cú pháp và escaping LDAP filter.
-- [RFC 4517 – Syntaxes and Matching Rules](https://www.rfc-editor.org/rfc/rfc4517): matching rule giúp xác định ý nghĩa equality/substring.
-- [OpenLDAP Administrator's Guide – Database Backends and Indexing](https://www.openldap.org/doc/admin24/tuning.html): cấu hình index và lựa chọn chỉ mục cho OpenLDAP.
-- [Spring LDAP – Building Advanced LDAP Queries](https://docs.spring.io/spring-ldap/reference/query-builder-advanced.html): `LdapQueryBuilder`, base/scope/filter, projection và limits.
-- [Spring LDAP Reference Documentation](https://docs.spring.io/spring-ldap/reference/): `LdapTemplate`, `LdapClient`, ODM, ContextSource và xử lý kết nối.
-
+- [RFC 4511 – LDAP: The Protocol](https://www.rfc-editor.org/rfc/rfc4511): search request, filter, scope, result, and result codes.
+- [RFC 4512 – LDAP: Directory Information Models](https://www.rfc-editor.org/rfc/rfc4512): schema, attribute types, and object classes.
+- [RFC 4515 – String Representation of Search Filters](https://www.rfc-editor.org/rfc/rfc4515): LDAP filter syntax and escaping.
+- [RFC 4517 – Syntaxes and Matching Rules](https://www.rfc-editor.org/rfc/rfc4517): matching rules defining equality/substring semantics.
+- [OpenLDAP Administrator's Guide – Database Backends and Indexing](https://www.openldap.org/doc/admin24/tuning.html): index configuration and selection for OpenLDAP.
+- [Spring LDAP – Building Advanced LDAP Queries](https://docs.spring.io/spring-ldap/reference/query-builder-advanced.html): `LdapQueryBuilder`, base/scope/filter, projection, and limits.
+- [Spring LDAP Reference Documentation](https://docs.spring.io/spring-ldap/reference/): `LdapTemplate`, `LdapClient`, ODM, ContextSource, and connection handling.

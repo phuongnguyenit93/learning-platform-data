@@ -1,54 +1,54 @@
-# Mã hóa khi lưu
+# Encryption at Rest
 
-Application events có thể chứa thông tin khách hàng, địa chỉ giao hàng, dữ liệu thanh toán hoặc chi tiết nghiệp vụ. Dù event chỉ tồn tại trong thời gian ngắn ở bộ nhớ, hệ thống thường phải lưu nó để theo dõi publication, retry, chuyển tiếp sang broker, xử lý dead-letter hoặc phục hồi sau sự cố. Mã hóa khi lưu (encryption at rest) bảo vệ payload và dữ liệu liên quan khi chúng nằm trên database, ổ đĩa, broker, bản sao lưu hoặc kho lưu trữ.
+Application events can contain customer details, shipping addresses, payment data, or business details. Even when an event exists only briefly in memory, systems frequently persist it to track publications, retry, forward to a broker, handle dead letters, or recover from failures. Encryption at rest protects payloads and related data while sitting in databases, disks, brokers, backups, or archives.
 
-Trong Spring Modulith, Event Publication Registry có thể lưu publication để theo dõi listener và phục hồi event chưa xử lý. Vì vậy, bảo mật event cần tính đến cả dữ liệu publication được lưu bền vững và các bản sao khác của payload. Mã hóa ổ đĩa là một lớp bảo vệ quan trọng; với dữ liệu nhạy cảm, có thể cần thêm mã hóa ở tầng ứng dụng và quản lý khóa tập trung.
+In Spring Modulith, the Event Publication Registry can store publications to track listeners and recover unprocessed events. Consequently, event security must account for persisted publication data as well as other copies of the payload. Disk encryption is an important baseline layer; for sensitive data, additional application-layer encryption and centralized key management may be necessary.
 
-## 1. Encryption at rest bảo vệ điều gì?
+## 1. What Does Encryption at Rest Protect?
 
-Encryption at rest là mã hóa dữ liệu khi dữ liệu được lưu trên một phương tiện lưu trữ. Khi một hệ thống được cấp quyền đọc hợp lệ và giải mã, dữ liệu mới được sử dụng. Mục tiêu là giảm khả năng đọc nội dung khi ổ đĩa, snapshot, bản backup hoặc thiết bị lưu trữ bị truy cập trái phép.
+Encryption at rest encrypts data while stored on a storage medium. Only when an authorized system reads and decrypts it does the data become usable. The goal is to reduce the ability to read contents if disks, snapshots, backups, or storage media are accessed without authorization.
 
-Phân biệt ba trạng thái:
+Distinguish three states:
 
-| Trạng thái | Ví dụ | Biện pháp thường dùng |
+| State | Examples | Common Controls |
 | --- | --- | --- |
-| Data in transit | Event đi qua HTTP, Kafka hoặc kết nối database | TLS và xác thực hai đầu phù hợp |
-| Data at rest | Event payload trong publication registry, outbox, broker log, DLT hoặc backup | Mã hóa storage, database hoặc mã hóa payload ở tầng ứng dụng |
-| Data in use | Event được deserialize và xử lý trong bộ nhớ của ứng dụng | Giới hạn quyền truy cập, bảo vệ runtime, tránh log payload và kiểm soát dữ liệu trong heap/dump |
+| Data in transit | Events crossing HTTP, Kafka, or database connections | TLS and appropriate mutual authentication |
+| Data at rest | Event payloads in the publication registry, outbox, broker logs, DLT, or backups | Storage/database encryption or application-layer payload encryption |
+| Data in use | Events deserialized and processed in application memory | Access restrictions, runtime hardening, avoiding payload logging, and heap/dump controls |
 
-Mã hóa khi lưu không thay thế TLS. TLS bảo vệ dữ liệu trong quá trình truyền; mã hóa at rest bảo vệ dữ liệu đã được ghi xuống storage. Một luồng event đáng tin cậy thường cần cả hai.
+Encryption at rest does not replace TLS. TLS protects data during transmission; encryption at rest protects data written to storage. A trustworthy event pipeline usually requires both.
 
-## 2. Xác định mọi nơi payload có thể được lưu
+## 2. Identifying Every Place Payloads May Be Stored
 
-Trước khi chọn giải pháp, hãy lập bản đồ vòng đời của event. Một payload có thể xuất hiện ở nhiều nơi:
+Before choosing a solution, map the event's lifecycle. A payload can appear in multiple places:
 
-- **Event Publication Registry:** thông tin publication và event đã serialize để phục hồi listener chưa hoàn tất.
-- **Outbox hoặc integration task:** event/task được lưu bền vững trước khi worker gửi tới hệ thống khác.
-- **Message broker:** Kafka log, RabbitMQ durable queue hoặc storage tương đương.
-- **Retry topic và dead-letter queue/topic:** bản sao message chờ thử lại hoặc chờ điều tra.
-- **Database replica, snapshot và backup:** bản sao dữ liệu có thể tồn tại lâu hơn bản ghi gốc.
-- **Log, trace và công cụ quan sát:** payload hoặc một phần payload có thể vô tình bị ghi vào log, error report hay tracing attribute.
+- **Event Publication Registry:** publication metadata and serialized events for recovering incomplete listeners.
+- **Outbox or integration tasks:** events/tasks persisted before workers send them to other systems.
+- **Message brokers:** Kafka logs, RabbitMQ durable queues, or equivalent storage.
+- **Retry topics and dead-letter queues/topics:** copies of messages awaiting retry or investigation.
+- **Database replicas, snapshots, and backups:** data copies that can outlive the original record.
+- **Logs, traces, and observability tools:** payloads or partial payloads that may accidentally be written to logs, error reports, or tracing attributes.
 
-Không chỉ mã hóa bảng chính rồi xem như đã bảo vệ toàn bộ event. Hãy xác minh từng bản sao, bao gồm bản backup, topic retry/DLT và dữ liệu xuất ra để điều tra.
+Do not encrypt only the main table and consider the entire event protected. Verify every copy, including backups, retry/DLT topics, and data exported for investigation.
 
-## 3. Chọn lớp mã hóa phù hợp
+## 3. Choosing the Appropriate Encryption Layer
 
-Có hai lớp thường được kết hợp:
+Two layers are commonly combined:
 
-| Lớp | Cách hoạt động | Ưu điểm | Giới hạn |
+| Layer | How It Works | Advantages | Limitations |
 | --- | --- | --- | --- |
-| Storage/database encryption | Database, volume hoặc broker mã hóa block/page/file khi ghi xuống storage | Dễ triển khai ở hạ tầng, bảo vệ khi thiết bị hoặc snapshot bị lấy cắp | Dữ liệu thường được giải mã tự động khi database hoặc broker đang hoạt động; người có quyền đọc hợp lệ vẫn có thể đọc payload |
-| Application-level encryption | Ứng dụng mã hóa payload hoặc field nhạy cảm trước khi lưu; chỉ thành phần có khóa mới giải mã được | Bảo vệ dữ liệu ngay cả khi bản ghi bị đọc qua một số đường truy cập storage | Cần quản lý khóa, serialization, tìm kiếm, migration và phục hồi phức tạp hơn |
+| Storage/database encryption | The database, volume, or broker encrypts blocks/pages/files when writing to storage | Easy to deploy at infrastructure level; protects against stolen devices or snapshots | Data is usually decrypted transparently while the database or broker is running; parties with valid read access can still read payloads |
+| Application-level encryption | The application encrypts payloads or sensitive fields before persistence; only parties with keys can decrypt | Protects data even when records are read via certain storage access paths | More complex key management, serialization, searching, migration, and recovery |
 
-Database TDE, mã hóa volume và mã hóa storage của broker là lớp nền nên có cho dữ liệu phù hợp. Nếu threat model yêu cầu DBA, operator hoặc người có quyền đọc storage cũng không được thấy nội dung event, cần cân nhắc mã hóa ở tầng ứng dụng trước khi dữ liệu được ghi.
+Database TDE, volume encryption, and broker storage encryption are essential baseline layers for appropriate data. If your threat model requires that DBAs, operators, or users with storage read permissions cannot view event contents either, consider application-level encryption before writing data.
 
-Không nên tự triển khai thuật toán mật mã. Dùng thư viện chuẩn và dịch vụ quản lý khóa đã được vận hành, đồng thời xác định rõ ai được quyền giải mã.
+Never implement custom cryptographic algorithms. Use standard libraries and managed key services already operated in production, while clearly defining who holds decryption permissions.
 
-## 4. Mã hóa payload trong vòng đời Spring Modulith
+## 4. Encrypting Payloads Across the Spring Modulith Lifecycle
 
-Trong ứng dụng Spring Modulith, event object thường được publish trong bộ nhớ. Các listener nội bộ cần nhận được object đã deserialize bình thường để xử lý nghiệp vụ. Mã hóa at rest nên được áp dụng tại ranh giới lưu trữ hoặc truyền message, thay vì biến event nội bộ thành một object ciphertext mà mọi listener phải tự giải mã.
+In a Spring Modulith application, event objects are typically published in memory. Internal listeners expect normally deserialized objects to execute business logic. Encryption at rest should be applied at persistence or messaging boundaries rather than turning internal events into ciphertext objects that every listener must manually decrypt.
 
-Ví dụ các ranh giới:
+Example boundaries:
 
 ~~~mermaid
 flowchart TD
@@ -65,18 +65,18 @@ flowchart TD
     K --> L[(Broker, retry topic, DLT)]
 ~~~
 
-Event Publication Registry theo dõi publication tới listener. Khi registry cần lưu event để phục hồi sau restart, serializer và persistence path phải được xem xét cùng cơ chế mã hóa. Cách tích hợp cụ thể phụ thuộc phiên bản Spring Modulith và persistence adapter đang dùng; không giả định framework tự động mã hóa payload hoặc có một annotation chung để bật encryption.
+The Event Publication Registry tracks publications to listeners. When the registry must persist events to recover after restarts, serializers and persistence paths must be evaluated alongside the encryption mechanism. Exact integration depends on your Spring Modulith version and persistence adapter; never assume the framework encrypts payloads automatically or offers a single generic annotation to turn on encryption.
 
-Với externalization, mã hóa payload message tại adapter hoặc lớp producer phù hợp với hợp đồng tích hợp. Consumer được cấp quyền mới giải mã trước khi deserialize và xử lý. Nếu broker có mã hóa storage tích hợp, vẫn cần TLS khi producer/consumer kết nối broker.
+For externalization, encrypt message payloads in the adapter or producer layer matching the integration contract. Only authorized consumers decrypt before deserializing and processing. Even if a broker offers built-in storage encryption, TLS is still needed when producers and consumers connect to the broker.
 
-## 5. Envelope encryption và quản lý khóa
+## 5. Envelope Encryption and Key Management
 
-Trong môi trường production, nên dùng envelope encryption thay vì lưu một khóa AES tĩnh trong application configuration. Envelope encryption có hai lớp khóa:
+In production environments, use envelope encryption instead of storing a static AES key in application configuration. Envelope encryption uses two key tiers:
 
-1. **Data Encryption Key (DEK):** khóa dữ liệu dùng để mã hóa payload event bằng thuật toán đối xứng như AES-GCM.
-2. **Key Encryption Key (KEK):** khóa gốc được giữ trong KMS hoặc HSM, dùng để mã hóa (wrap) DEK.
+1. **Data Encryption Key (DEK):** the data key used to encrypt event payloads with a symmetric algorithm like AES-GCM.
+2. **Key Encryption Key (KEK):** the master key held inside a KMS or HSM, used to encrypt (wrap) the DEK.
 
-Ứng dụng yêu cầu KMS tạo hoặc cấp DEK. Payload được mã hóa bằng DEK; bản DEK dạng rõ chỉ tồn tại trong bộ nhớ trong thời gian cần thiết. Ứng dụng lưu ciphertext cùng DEK đã được wrap, key ID và metadata cần thiết. Khi đọc, ứng dụng yêu cầu KMS unwrap DEK rồi giải mã payload.
+The application asks the KMS to generate or issue a DEK. The payload is encrypted using the DEK; the plaintext DEK resides in memory only for as long as needed. The application stores the ciphertext together with the wrapped DEK, key ID, and required metadata. When reading, the application asks the KMS to unwrap the DEK and then decrypts the payload.
 
 ~~~mermaid
 flowchart LR
@@ -90,26 +90,26 @@ flowchart LR
     A -->|Decrypt| E[Event payload]
 ~~~
 
-Không ghi plaintext DEK, KEK, access token hoặc credential vào database, log, source code hay file cấu hình được commit. Quyền gọi KMS cần được cấp theo workload identity hoặc cơ chế xác thực của nền tảng, với quyền tối thiểu cần thiết.
+Never write plaintext DEKs, KEKs, access tokens, or credentials to databases, logs, source code, or committed config files. KMS invocation permissions should be granted via workload identity or platform authentication with least privilege.
 
-Metadata của bản ghi mã hóa nên có tối thiểu:
+Encrypted record metadata should include at minimum:
 
-| Trường | Mục đích |
+| Field | Purpose |
 | --- | --- |
-| `cipherVersion` | Phiên bản định dạng envelope để hỗ trợ thay đổi trong tương lai |
-| `algorithm` | Thuật toán và mode được dùng, ví dụ AES-256-GCM |
-| `keyId` | Định danh khóa KEK hoặc key version trong KMS |
-| `wrappedDek` | DEK đã được mã hóa bởi KEK |
-| `nonce` | Nonce/IV cần thiết để giải mã AEAD |
-| `ciphertext` | Nội dung đã mã hóa, thường kèm authentication tag |
+| `cipherVersion` | Envelope format version to support future changes |
+| `algorithm` | Algorithm and mode used, e.g., `AES-256-GCM` |
+| `keyId` | KEK identifier or key version in KMS |
+| `wrappedDek` | DEK encrypted by the KEK |
+| `nonce` | Nonce/IV required for AEAD decryption |
+| `ciphertext` | Encrypted content, typically accompanied by an authentication tag |
 
-Chỉ lưu metadata không bí mật cần cho quá trình giải mã. Không lưu khóa dạng rõ cùng ciphertext.
+Store only non-secret metadata required for decryption. Never store plaintext keys alongside ciphertext.
 
-## 6. Dùng authenticated encryption
+## 6. Using Authenticated Encryption
 
-Khi mã hóa payload, cần bảo đảm cả tính bí mật và tính toàn vẹn. AES-GCM là một lựa chọn authenticated encryption with associated data (AEAD) phổ biến. Nó tạo ciphertext và authentication tag; nếu ciphertext hoặc metadata xác thực bị sửa, thao tác giải mã sẽ thất bại.
+When encrypting payloads, guarantee both confidentiality and integrity. AES-GCM is a widely used authenticated encryption with associated data (AEAD) option. It produces ciphertext and an authentication tag; if the ciphertext or authenticated metadata is modified, decryption fails.
 
-Ví dụ minh họa Java dùng khóa AES được cấp từ một key provider an toàn:
+Illustrative Java example using an AES key obtained from a secure key provider:
 
 ~~~java
 import java.security.SecureRandom;
@@ -177,90 +177,90 @@ final class EventPayloadCrypto {
 }
 ~~~
 
-Ví dụ chỉ minh họa thao tác mã hóa/giải mã payload; `SecretKey` phải được cấp an toàn, `keyId` phải ánh xạ tới key version phù hợp và DEK cần được wrap bởi KMS trước khi lưu. `associatedData` (AAD) có thể chứa event type, schema version, tenant ID hoặc publication ID theo một định dạng canonical. AAD không được mã hóa nhưng được xác thực, nên thay đổi metadata sẽ làm giải mã thất bại.
+This example illustrates only payload encryption/decryption; `SecretKey` must be provisioned securely, `keyId` must map to the right key version, and the DEK must be wrapped by KMS before storage. `associatedData` (AAD) can carry event type, schema version, tenant ID, or publication ID in a canonical format. AAD is not encrypted but is authenticated, so modifying metadata causes decryption to fail.
 
-Với AES-GCM, không bao giờ tái sử dụng cùng nonce với cùng một khóa. Nonce 96-bit ngẫu nhiên là lựa chọn phổ biến; với hệ thống có lưu lượng rất lớn, hãy chọn chiến lược nonce và vòng đời DEK bảo đảm không trùng. Dùng DEK riêng cho từng event hoặc từng bản ghi giúp giới hạn miền nonce. Không tự cắt bỏ authentication tag hoặc bỏ qua lỗi xác thực khi decrypt.
+With AES-GCM, never reuse the same nonce with the same key. A random 96-bit nonce is common; for very high-volume systems, select a nonce strategy and DEK lifecycle that guarantees uniqueness. Using a dedicated DEK per event or per record limits nonce space exposure. Never truncate authentication tags or ignore verification failures during decryption.
 
-## 7. Mã hóa toàn payload hay chỉ field nhạy cảm?
+## 7. Encrypting the Full Payload or Only Sensitive Fields?
 
-Chọn phạm vi dựa trên nhu cầu truy vấn và quyền truy cập:
+Choose the scope based on query requirements and access control:
 
-- **Mã hóa toàn payload:** phù hợp khi consumer cần toàn bộ nội dung và không cần database truy vấn theo từng field. Cách này giảm lộ thông tin qua query/log nhưng làm cho tìm kiếm theo nội dung khó hơn.
-- **Mã hóa field nhạy cảm:** phù hợp khi vẫn cần truy vấn metadata không nhạy cảm như event type, event ID, trạng thái publication hoặc thời điểm tạo. Các field như địa chỉ, số tài khoản hoặc thông tin cá nhân được mã hóa riêng.
-- **Tokenization:** thay dữ liệu nhạy cảm bằng token tham chiếu tới kho dữ liệu được bảo vệ. Hữu ích khi nhiều event cần tham chiếu cùng một dữ liệu nhưng không cần mang giá trị gốc.
+- **Full-payload encryption:** suitable when consumers need all contents and databases do not query individual fields. This reduces leaks via queries/logs but makes content-based searching harder.
+- **Sensitive-field encryption:** suitable when querying non-sensitive metadata such as event type, event ID, publication status, or creation timestamp is still needed. Fields like addresses, account numbers, or personal details are encrypted individually.
+- **Tokenization:** replacing sensitive data with tokens pointing to a protected vault. Useful when multiple events need to reference the same data without carrying raw values.
 
-Không đưa dữ liệu nhạy cảm vào event nếu listener không cần. Data minimization giảm lượng dữ liệu cần mã hóa và giảm rủi ro khi payload bị lộ. Những metadata còn để dạng rõ cũng cần được xem xét vì event type, tenant ID, thời điểm và kích thước message có thể tiết lộ thông tin nghiệp vụ.
+Never put sensitive data into events if listeners do not need it. Data minimization shrinks the data requiring encryption and reduces blast radius if a payload leaks. Unencrypted metadata must still be reviewed because event type, tenant ID, timestamps, and message sizes can reveal business information.
 
-## 8. Luân chuyển khóa và vòng đời dữ liệu
+## 8. Key Rotation and Data Lifecycle
 
-Khóa cần được luân chuyển theo chính sách bảo mật và khi có dấu hiệu bị lộ. Thiết kế lưu trữ phải cho phép đọc dữ liệu đã mã hóa bằng key version cũ trong thời gian migration.
+Keys must be rotated per security policy and whenever compromise is suspected. Storage design must allow reading data encrypted under older key versions during migration.
 
-Quy trình luân chuyển thường gồm:
+A rotation workflow typically includes:
 
-1. Tạo key version mới trong KMS và cho phép workload dùng khóa mới để mã hóa dữ liệu mới.
-2. Giữ quyền decrypt key version cũ trong thời gian dữ liệu cũ còn tồn tại.
-3. Re-wrap DEK bằng KEK mới nếu chỉ cần đổi khóa bảo vệ DEK; không cần giải mã và mã hóa lại toàn bộ payload trong trường hợp này.
-4. Nếu cần đổi DEK hoặc thuật toán, đọc payload bằng khóa cũ, xác thực, giải mã rồi mã hóa lại bằng khóa mới.
-5. Kiểm tra tỷ lệ bản ghi còn dùng key version cũ và xác minh có thể đọc lại trước khi thu hồi khóa cũ.
-6. Thu hồi key version cũ chỉ sau khi chắc chắn không còn publication, message, backup hoặc archive cần giải mã bằng khóa đó.
+1. Creating a new key version in KMS and allowing workloads to encrypt new data with the new key.
+2. Retaining decrypt permissions on old key versions as long as older data still exists.
+3. Re-wrapping DEKs with the new KEK if only changing the DEK-wrapping key; full payload decryption and re-encryption is unnecessary in this case.
+4. When changing DEKs or algorithms, reading payloads under the old key, verifying, decrypting, and re-encrypting under the new key.
+5. Checking the share of records still using old key versions and verifying readability before revoking old keys.
+6. Revoking old key versions only after confirming no publications, messages, backups, or archives still require them for decryption.
 
-Retention và key lifecycle phải được thiết kế cùng nhau. Nếu xóa khóa quá sớm, event chưa xử lý hoặc backup vẫn còn nhưng không thể decrypt, làm mất khả năng phục hồi. Ngược lại, giữ khóa vô thời hạn làm giảm hiệu quả của chính sách xóa dữ liệu.
+Retention and key lifecycles must be designed together. Deleting keys too early leaves unprocessed events or backups undecryptable, breaking recovery. Conversely, keeping keys indefinitely weakens data deletion policies.
 
-Với yêu cầu xóa dữ liệu theo cá nhân hoặc tenant, có thể cân nhắc crypto-shredding: xóa khóa dữ liệu riêng sau khi xác nhận mọi bản sao cần giữ đã được xử lý theo chính sách. Phải hiểu rõ hậu quả: dữ liệu còn lại trở nên không thể giải mã, kể cả khi sau này cần điều tra hoặc phục hồi.
+For individual or tenant data deletion requests, crypto-shredding can be considered: deleting dedicated data keys after confirming all retained copies are handled per policy. Understand the consequence: remaining data becomes permanently undecryptable, even for later investigations or restores.
 
-## 9. Retry, replay và dead-letter khi payload đã mã hóa
+## 9. Retries, Replay, and Dead Letters When Payloads Are Encrypted
 
-Listener có thể cần đọc lại publication sau restart; consumer có thể retry message hoặc phát lại DLT. Mọi đường phục hồi đều phải còn quyền decrypt và có key version tương thích.
+Listeners may need to re-read publications after restarts; consumers may retry messages or replay a DLT. Every recovery path must still have decryption permissions and compatible key versions.
 
-- Không thay đổi key ID hoặc AAD theo cách khiến ciphertext cũ không thể giải mã.
-- Giữ key version cũ trong thời gian tối đa mà publication, retry topic, DLT và backup có thể tồn tại.
-- Xác minh decrypt trước khi deserialize và xử lý event; lỗi authentication tag phải được xem là lỗi bảo mật/toàn vẹn, không được bỏ qua.
-- Khi chuyển message sang retry topic hoặc DLT, bảo đảm metadata mã hóa và wrapped DEK được giữ nguyên hoặc được mã hóa lại đúng quy trình.
-- Nếu KMS tạm thời không sẵn sàng, phân loại đó là lỗi hạ tầng có thể retry có giới hạn; không đánh dấu publication hoàn tất khi chưa thể phục hồi payload.
+- Never change key IDs or AAD in ways that render older ciphertext undecryptable.
+- Retain old key versions for the maximum lifetime that publications, retry topics, DLTs, and backups can exist.
+- Verify decryption before deserializing and processing events; authentication tag failures must be treated as security/integrity errors, never ignored.
+- When moving messages to retry topics or DLTs, ensure encryption metadata and wrapped DEKs are preserved or re-encrypted properly.
+- If the KMS is temporarily unavailable, classify it as a bounded-retry infrastructure error; never mark a publication complete when the payload cannot yet be recovered.
 
-Event Publication Registry theo dõi trạng thái giao event tới listener, không phải kho khóa hay event store dài hạn. Cần giữ khả năng giải mã cho toàn bộ thời gian registry có thể phục hồi publication chưa hoàn tất. Với lịch sử dài hạn, archive phải lưu kèm metadata mã hóa và quy tắc key retention riêng.
+The Event Publication Registry tracks event delivery state to listeners, not a key vault or long-term event store. Preserve decryption capability for as long as the registry may recover incomplete publications. For long-term history, archives must retain encryption metadata and dedicated key retention rules.
 
-## 10. Bảo vệ backup, log và môi trường vận hành
+## 10. Protecting Backups, Logs, and Operational Environments
 
-Mã hóa database chính không tự động bảo vệ mọi bản sao. Hãy xác nhận:
+Encrypting the primary database does not automatically protect every copy. Confirm that:
 
-- Backup, snapshot và replica được mã hóa bằng khóa được quản lý và có quyền truy cập riêng.
-- Broker log, retry topic và DLT có encryption at rest, ACL và retention phù hợp.
-- Log chỉ ghi event ID, event type, correlation ID và trạng thái xử lý; không ghi plaintext payload, DEK hoặc credential.
-- APM, tracing, error tracking và dead-letter tooling không tự thu thập body hoặc header nhạy cảm.
-- Quyền giải mã được giới hạn theo workload/consumer cần xử lý loại event tương ứng.
-- Quy trình khôi phục backup đã được kiểm tra cùng khả năng truy cập KMS và key version cũ.
+- Backups, snapshots, and replicas are encrypted with managed keys and separate access controls.
+- Broker logs, retry topics, and DLTs have encryption at rest, ACLs, and appropriate retention.
+- Logs record only event ID, event type, correlation ID, and processing status; never plaintext payloads, DEKs, or credentials.
+- APM, tracing, error tracking, and dead-letter tooling do not automatically capture sensitive bodies or headers.
+- Decryption permissions are scoped to workloads/consumers that need to process the corresponding event types.
+- Backup restore workflows are tested together with KMS access and older key versions.
 
-Không gửi payload đã giải mã vào dashboard vận hành chỉ để tiện tra cứu. Nếu operator cần điều tra, cung cấp công cụ có audit, quyền hạn, mục đích truy cập và che dữ liệu theo vai trò.
+Never send decrypted payloads into operational dashboards merely for convenience. If operators need to investigate, provide tooling with auditing, role-based permissions, access justification, and role-appropriate masking.
 
-## 11. Kiểm thử mã hóa khi lưu
+## 11. Testing Encryption at Rest
 
-Kiểm thử nên xác minh cả tính bảo mật lẫn khả năng phục hồi:
+Tests should verify both security and recoverability:
 
-1. Payload sau khi ghi storage không xuất hiện dưới dạng plaintext ở nơi được yêu cầu mã hóa.
-2. Consumer có quyền đọc và key phù hợp giải mã được payload rồi deserialize thành event đúng.
-3. Ciphertext, nonce, wrapped DEK hoặc AAD bị thay đổi sẽ khiến authentication/decryption thất bại.
-4. Key ID không tồn tại hoặc KMS không truy cập được được xử lý như lỗi rõ ràng, không âm thầm bỏ qua event.
-5. Event cũ vẫn giải mã được trong thời gian key rotation và retry/replay.
-6. Backup restore thành công khi workload được cấp quyền KMS và key version cần thiết.
-7. Log, trace và DLT metadata không làm lộ plaintext hoặc secret.
-8. Payload lớn vẫn nằm trong giới hạn database/broker sau khi thêm nonce, tag và wrapped DEK.
+1. Payloads written to storage do not appear as plaintext where encryption is required.
+2. Consumers with read access and valid keys can decrypt payloads and deserialize the exact event.
+3. Modifying ciphertext, nonce, wrapped DEK, or AAD causes authentication/decryption to fail.
+4. Missing key IDs or unreachable KMS endpoints are handled as explicit errors, not silently skipped events.
+5. Older events remain decryptable across key rotations and retries/replays.
+6. Backup restores succeed when workloads hold required KMS permissions and older key versions.
+7. Logs, traces, and DLT metadata do not expose plaintext or secrets.
+8. Large payloads stay within database/broker size limits after adding nonce, tag, and wrapped DEK overhead.
 
-Test không nên chỉ gọi một helper AES độc lập. Cần kiểm tra đúng serializer/persistence adapter của registry và đúng producer/consumer converter được ứng dụng sử dụng, để xác nhận mã hóa thực sự nằm trên đường ghi và giải mã nằm trên đường đọc.
+Tests should not merely invoke a standalone AES helper. Test the actual registry serializer/persistence adapter and actual producer/consumer converters used by the application to confirm encryption truly sits on the write path and decryption on the read path.
 
-## 12. Những sai lầm cần tránh
+## 12. Mistakes to Avoid
 
-- Nhầm TLS khi truyền với encryption at rest.
-- Cho rằng mã hóa volume bảo vệ khỏi mọi người có quyền đọc database đang chạy.
-- Chỉ mã hóa bảng publication nhưng bỏ quên outbox, broker, retry topic, DLT hoặc backup.
-- Tự tạo thuật toán hoặc dùng AES mode không có authentication.
-- Dùng lại nonce với cùng AES-GCM key.
-- Lưu plaintext key hoặc DEK cạnh ciphertext.
-- Thu hồi key cũ khi event pending hoặc backup vẫn cần giải mã.
-- Ghi plaintext payload vào log, trace hoặc công cụ dead-letter.
-- Coi Event Publication Registry là nơi lưu lịch sử nghiệp vụ vô thời hạn.
-- Đánh dấu publication hoàn tất khi decrypt thất bại hoặc chưa bàn giao được công việc.
+- Confusing TLS in transit with encryption at rest.
+- Assuming volume encryption protects against everyone with read access to a running database.
+- Encrypting only the publication table while forgetting outboxes, brokers, retry topics, DLTs, or backups.
+- Inventing custom algorithms or using unauthenticated AES modes.
+- Reusing nonces with the same AES-GCM key.
+- Storing plaintext keys or DEKs alongside ciphertext.
+- Revoking old keys while pending events or backups still require decryption.
+- Writing plaintext payloads into logs, traces, or dead-letter tools.
+- Treating the Event Publication Registry as an indefinite business history archive.
+- Marking publications complete when decryption fails or work was not handed off.
 
-## Kết luận
+## Conclusion
 
-Mã hóa khi lưu bảo vệ event payload trong publication registry, outbox, broker, retry/DLT và backup. Với Spring Modulith, hãy xác định đúng ranh giới persistence và externalization để mã hóa trước khi ghi, giải mã trước khi deserialize, đồng thời giữ nguyên khả năng phục hồi publication. Kết hợp storage encryption với envelope encryption, AES-GCM, KMS/HSM, key rotation, retention, data minimization và kiểm thử restore sẽ bảo vệ dữ liệu mà vẫn duy trì khả năng retry và replay khi cần.
+Encryption at rest protects event payloads in publication registries, outboxes, brokers, retry/DLT topics, and backups. With Spring Modulith, identify persistence and externalization boundaries accurately to encrypt before writing and decrypt before deserializing, while preserving publication recoverability. Combining storage encryption with envelope encryption, AES-GCM, KMS/HSM, key rotation, retention, data minimization, and restore testing protects data while keeping retries and replays operational when needed.

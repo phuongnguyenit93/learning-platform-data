@@ -1,12 +1,12 @@
-# Định nghĩa aggregate boundary ở entity trong phiên bản hỗ trợ
+# Defining Entity Aggregate Boundaries in Supported Versions
 
-Khi một node liên kết với nhiều node khác, Spring Data Neo4j có thể mở rộng việc ánh xạ theo các relationship đã khai báo. Trong một số use case, ứng dụng chỉ cần biết một node liên quan là đối tượng nào, không cần tải toàn bộ property và các nhánh relationship phía sau nó. Từ Spring Data Neo4j 8.0, có thể khai báo ranh giới này ngay trên entity bằng thuộc tính `aggregateBoundary` của annotation `@Node`.
+When a node links to many other nodes, Spring Data Neo4j can expand mapping along the declared relationships. In some use cases, the application only needs to know which related node is referenced, without loading all of its properties and downstream relationship branches. Starting with Spring Data Neo4j 8.0, you can declare this boundary directly on the entity via the `aggregateBoundary` attribute of the `@Node` annotation.
 
-Với `SPRING_DATA_NEO4J`, aggregate boundary giúp kiểm soát phạm vi graph mà một entity đại diện khi được tải hoặc lưu. Ví dụ, một đơn hàng có thể tham chiếu đến sản phẩm và khách hàng, trong khi mỗi sản phẩm lại có nhà cung cấp, danh mục và các dữ liệu khác. Nếu use case của đơn hàng chỉ cần ID của sản phẩm và khách hàng, ta có thể đặt các kiểu đó làm aggregate boundary để Spring Data Neo4j dừng việc mở rộng graph tại các node này.
+For `SPRING_DATA_NEO4J`, aggregate boundaries help control the graph scope that an entity represents when loaded or saved. For instance, an order may reference products and a customer, while each product has a supplier, category, and other data. If the order use case only needs the IDs of the products and customer, you can set those types as aggregate boundaries so Spring Data Neo4j stops expanding the graph at those nodes.
 
-## 1. Aggregate boundary giải quyết vấn đề gì?
+## 1. What problem does aggregate boundary solve?
 
-Giả sử mô hình có các node `PurchaseOrder`, `Product`, `Customer` và `Supplier`:
+Suppose the model has `PurchaseOrder`, `Product`, `Customer`, and `Supplier` nodes:
 
 ```mermaid
 flowchart LR
@@ -15,19 +15,19 @@ flowchart LR
     P -->|SUPPLIED_BY| S[Supplier]
 ```
 
-Khi tải một `PurchaseOrder`, ứng dụng có thể chỉ cần:
+When loading a `PurchaseOrder`, the application may only need:
 
-- ID và trạng thái của đơn hàng.
-- Danh sách sản phẩm được tham chiếu.
-- Khách hàng đã đặt đơn.
+- The ID and status of the order.
+- The list of referenced products.
+- The customer who placed the order.
 
-Ứng dụng không nhất thiết cần tải tên, mô tả, tồn kho, nhà cung cấp hoặc các relationship khác của từng sản phẩm. Nếu để mapping mở rộng không giới hạn theo entity graph, một thao tác đọc đơn hàng có thể tải nhiều dữ liệu hơn use case cần.
+The application does not necessarily need to load the name, description, stock, supplier, or other relationships of each product. If mapping is allowed to expand unboundedly along the entity graph, reading an order can load far more data than the use case needs.
 
-Aggregate boundary cho phép khai báo rằng `Product` và `Customer` là điểm dừng khi Spring Data Neo4j ánh xạ `PurchaseOrder`. Các node này vẫn được tham chiếu qua ID; framework không đi tiếp qua relationship của chúng và không tải các property khác trong ngữ cảnh aggregate đó.
+An aggregate boundary lets you declare that `Product` and `Customer` are stopping points when Spring Data Neo4j maps `PurchaseOrder`. These nodes are still referenced by ID; the framework does not traverse their relationships or load their other properties within that aggregate context.
 
-## 2. Phiên bản hỗ trợ và vị trí khai báo
+## 2. Supported versions and declaration placement
 
-`aggregateBoundary` là thuộc tính của `org.springframework.data.neo4j.core.schema.Node`:
+`aggregateBoundary` is an attribute of `org.springframework.data.neo4j.core.schema.Node`:
 
 ```java
 @Node(aggregateBoundary = {Product.class, Customer.class})
@@ -36,21 +36,21 @@ public class PurchaseOrder {
 }
 ```
 
-Thuộc tính nhận một mảng `Class<?>`, vì vậy có thể khai báo một hoặc nhiều kiểu entity làm boundary. Đây là thuộc tính ở cấp lớp, đặt trong `@Node`; nó không phải annotation riêng trên field và cũng không phải thuộc tính của `@Relationship`.
+The attribute accepts a `Class<?>` array, so you can declare one or more entity types as boundaries. This is a class-level attribute placed inside `@Node`; it is neither a separate field annotation nor an attribute of `@Relationship`.
 
 <badge color="info">Spring Data Neo4j 8.0+</badge>
 
-Lưu ý tương thích:
+Compatibility notes:
 
-- API Spring Data Neo4j 8.0, 8.1 và 8.2 có `Node.aggregateBoundary()`.
-- API Spring Data Neo4j 7.5 không có thuộc tính này. Nếu dự án đang dùng 7.5 hoặc cũ hơn, đoạn `@Node(aggregateBoundary = ...)` sẽ không biên dịch.
-- Annotation `@Node` đã tồn tại từ các phiên bản trước; phần mới cần chú ý ở đây là thuộc tính `aggregateBoundary`, không phải toàn bộ annotation.
+- Spring Data Neo4j 8.0, 8.1, and 8.2 APIs include `Node.aggregateBoundary()`.
+- The Spring Data Neo4j 7.5 API does not have this attribute. If a project uses 7.5 or earlier, `@Node(aggregateBoundary = ...)` will not compile.
+- The `@Node` annotation has existed since earlier versions; the new addition to note here is the `aggregateBoundary` attribute, not the entire annotation.
 
-Nếu dự án chưa nâng lên phiên bản hỗ trợ, có thể giới hạn dữ liệu theo từng use case bằng interface projection, DTO projection hoặc truy vấn Cypher tùy chỉnh. Không thêm một annotation tự định nghĩa có cùng tên để thay thế hành vi của framework.
+If a project has not upgraded to a supported version, you can restrict data per use case using interface projections, DTO projections, or custom Cypher queries. Do not add a custom annotation with the same name to substitute for framework behavior.
 
-## 3. Ví dụ khai báo boundary trên PurchaseOrder
+## 3. Example of declaring boundaries on PurchaseOrder
 
-Đầu tiên, khai báo các node được tham chiếu:
+First, declare the referenced nodes:
 
 ```java
 import org.springframework.data.neo4j.core.schema.Id;
@@ -81,9 +81,9 @@ public class Customer {
 }
 ```
 
-`Product` có property `name`, `stock` và relationship `SUPPLIED_BY`; `Customer` có `fullName` và `email`. Khi các kiểu này được tải độc lập làm entity gốc, các property và relationship của chúng vẫn thuộc mapping thông thường.
+`Product` has `name`, `stock`, and the `SUPPLIED_BY` relationship; `Customer` has `fullName` and `email`. When these types are loaded independently as root entities, their properties and relationships remain part of normal mapping.
 
-Đơn hàng khai báo hai kiểu trên làm aggregate boundary:
+The order declares those two types as its aggregate boundary:
 
 ```java
 import org.springframework.data.neo4j.core.schema.GeneratedValue;
@@ -111,31 +111,31 @@ public class PurchaseOrder {
 }
 ```
 
-Trong mapping của `PurchaseOrder`:
+In the mapping of `PurchaseOrder`:
 
-1. `PurchaseOrder` vẫn là node gốc và các property của chính nó được ánh xạ bình thường.
-2. Relationship `CONTAINS` và `PLACED_BY` vẫn thể hiện các kết nối từ đơn hàng đến node đích.
-3. Với các node đích có kiểu `Product` hoặc `Customer`, Spring Data Neo4j chỉ sử dụng `@Id` làm định danh tham chiếu.
-4. Framework không tải các property khác của `Product`/`Customer` và không tiếp tục mở rộng các relationship của những node này trong phạm vi aggregate đó.
+1. `PurchaseOrder` remains the root node and its own properties are mapped normally.
+2. The `CONTAINS` and `PLACED_BY` relationships still represent links from the order to target nodes.
+3. For target nodes of type `Product` or `Customer`, Spring Data Neo4j uses only `@Id` as a reference identifier.
+4. The framework does not load other properties of `Product`/`Customer` and does not further expand the relationships of those nodes within that aggregate scope.
 
-Sơ đồ phạm vi sau khi áp dụng boundary:
+Scope diagram after applying the boundary:
 
 ```mermaid
 flowchart LR
-    O[PurchaseOrder\nđược tải đầy đủ] -->|CONTAINS| P[Product\nchỉ ID]
-    O -->|PLACED_BY| C[Customer\nchỉ ID]
-    P -. boundary .-> S[Supplier\nkhông được mở rộng]
+    O[PurchaseOrder\nfully loaded] -->|CONTAINS| P[Product\nID only]
+    O -->|PLACED_BY| C[Customer\nID only]
+    P -. boundary .-> S[Supplier\nnot expanded]
 ```
 
-`Product` và `Customer` không bị xóa khỏi graph. Các relationship nối từ đơn hàng đến chúng vẫn được giữ trong mô hình. Boundary chỉ giới hạn việc mở rộng và ánh xạ các node đích đó trong ngữ cảnh entity được khai báo.
+`Product` and `Customer` are not deleted from the graph. The relationships connecting the order to them are preserved in the model. The boundary only limits expansion and mapping of those target nodes within the context of the declaring entity.
 
-## 4. Ảnh hưởng đến việc đọc và lưu entity
+## 4. Impact on reading and saving entities
 
-Tài liệu Spring Data Neo4j mô tả aggregate boundary là cơ chế xác định cả loading boundary và persisting boundary ở cấp entity definition. Vì vậy, khi làm việc với `PurchaseOrder`, hãy coi `Product` và `Customer` là các tham chiếu qua ID.
+Spring Data Neo4j documentation describes an aggregate boundary as a mechanism defining both a loading boundary and a persisting boundary at the entity definition level. Therefore, when working with `PurchaseOrder`, treat `Product` and `Customer` as ID references.
 
-### Khi đọc PurchaseOrder
+### When reading PurchaseOrder
 
-Ví dụ repository:
+Example repository:
 
 ```java
 import org.springframework.data.neo4j.repository.Neo4jRepository;
@@ -145,57 +145,57 @@ public interface PurchaseOrderRepository
 }
 ```
 
-Khi gọi:
+When calling:
 
 ```java
 PurchaseOrder order = purchaseOrderRepository.findById(orderId)
     .orElseThrow(() -> new OrderNotFoundException(orderId));
 ```
 
-`order` có thể chứa các tham chiếu `Product` và `Customer` với ID được ánh xạ. Không nên giả định `product.getName()`, `product.getStock()` hoặc `product.getSupplier()` đã được tải trong lần đọc aggregate này. Những dữ liệu đó nằm ngoài boundary của `PurchaseOrder`.
+`order` may hold `Product` and `Customer` references with mapped IDs. Do not assume `product.getName()`, `product.getStock()`, or `product.getSupplier()` have been loaded during this aggregate read. That data lies outside the boundary of `PurchaseOrder`.
 
-Nếu use case cần tên sản phẩm, hãy chọn một projection cụ thể có khai báo `Product.name`, hoặc tải `Product` bằng repository riêng. Boundary không có nghĩa là dữ liệu đó không thể được truy vấn trong bất kỳ tình huống nào; nó giới hạn mapping mặc định của aggregate đang xét.
+If a use case needs the product name, choose a specific projection that declares `Product.name`, or load `Product` via its own repository. A boundary does not mean that data can never be queried in any scenario; it restricts the default mapping of the aggregate in question.
 
-### Khi lưu PurchaseOrder
+### When saving PurchaseOrder
 
-Khi lưu aggregate `PurchaseOrder`, các entity ở phía bên kia boundary được xử lý như tham chiếu định danh. Không dựa vào việc lưu đơn hàng để cập nhật property hoặc các relationship nội bộ của `Product` và `Customer`.
+When saving the `PurchaseOrder` aggregate, entities on the far side of the boundary are treated as identity references. Do not rely on saving the order to update internal properties or relationships of `Product` and `Customer`.
 
-Ví dụ, nếu cần đổi tồn kho của sản phẩm, hãy thực hiện use case cập nhật `Product` qua repository hoặc service quản lý sản phẩm. Sau đó, thao tác với `PurchaseOrder` chỉ quản lý trạng thái đơn hàng và các relationship thuộc phạm vi của nó.
+For example, if product stock needs to change, perform the `Product` update use case through the repository or service managing products. Meanwhile, operations on `PurchaseOrder` only manage the order's status and relationships within its scope.
 
-Điều này làm rõ trách nhiệm của từng aggregate và tránh việc một entity gốc vô tình ghi lại dữ liệu của nhiều phần graph mà nó chỉ tham chiếu.
+This clarifies the responsibility of each aggregate and prevents a root entity from unintentionally rewriting data across parts of the graph it merely references.
 
-## 5. Aggregate boundary không phải là gì?
+## 5. What an aggregate boundary is not
 
-Không nên hiểu `aggregateBoundary` như một cơ chế tạo ràng buộc nghiệp vụ tự động.
+Do not interpret `aggregateBoundary` as a mechanism that automatically enforces business constraints.
 
-| Khái niệm | Ý nghĩa |
+| Concept | Meaning |
 |---|---|
-| `@Node(aggregateBoundary = ...)` | Giới hạn việc tải và lưu các kiểu entity được liệt kê khi chúng được tham chiếu từ entity khai báo boundary |
-| DDD aggregate root | Đối tượng gốc của một aggregate theo mô hình miền và quy tắc nhất quán nghiệp vụ |
-| Neo4j relationship | Cạnh thực tế giữa hai node trong graph |
-| Transaction | Ranh giới commit/rollback của một đơn vị công việc |
+| `@Node(aggregateBoundary = ...)` | Restricts loading and saving of listed entity types when referenced from the boundary-declaring entity |
+| DDD aggregate root | The root object of an aggregate according to the domain model and business consistency rules |
+| Neo4j relationship | An actual edge between two nodes in the graph |
+| Transaction | The commit/rollback boundary of a unit of work |
 
-`aggregateBoundary` không tự động:
+`aggregateBoundary` does not automatically:
 
-- Tạo node, label hoặc relationship mới trong Neo4j.
-- Tạo unique constraint hoặc index.
-- Kiểm tra invariant nghiệp vụ của aggregate.
-- Ngăn service khác gọi repository để cập nhật trực tiếp node ở phía boundary.
-- Tạo transaction riêng hoặc khóa dữ liệu để bảo đảm tính nhất quán đồng thời.
-- Thay thế việc thiết kế aggregate root và ranh giới transaction trong domain.
+- Create new nodes, labels, or relationships in Neo4j.
+- Create unique constraints or indexes.
+- Validate business invariants of the aggregate.
+- Prevent another service from calling a repository to update boundary nodes directly.
+- Start a separate transaction or lock data to ensure concurrent consistency.
+- Replace designing aggregate roots and transaction boundaries in the domain.
 
-Nó là metadata của Spring Data Neo4j để điều khiển phạm vi mapping và thao tác persistence. Quy tắc nghiệp vụ vẫn cần được thực thi ở service/domain model và transaction phù hợp.
+It is Spring Data Neo4j metadata for controlling mapping scope and persistence operations. Business rules still need to be enforced in appropriate services/domain models and transactions.
 
-## 6. Aggregate boundary và projection
+## 6. Aggregate boundaries and projections
 
-Aggregate boundary và projection giải quyết hai nhu cầu gần nhau nhưng khác nhau:
+Aggregate boundaries and projections address two related but distinct needs:
 
-- **Aggregate boundary:** khai báo ở entity, dùng để giới hạn mapping khi một kiểu entity khác được tham chiếu trong aggregate.
-- **Projection:** khai báo theo kiểu kết quả của một query hoặc thao tác cụ thể, chọn các property và relationship cần đọc hoặc ghi.
+- **Aggregate boundary:** declared on the entity, used to limit mapping when another entity type is referenced within an aggregate.
+- **Projection:** declared as the result type of a specific query or operation, selecting the properties and relationships to read or write.
 
-Spring Data Neo4j hỗ trợ interface-based projection và DTO-based projection. Interface projection là proxy trên domain type; accessor phải khớp property có trong domain type. DTO projection linh hoạt hơn với custom query vì có thể nhận thêm các giá trị được trả về trong record. Các projection nhiều cấp có thể mô tả cấu trúc con mà use case cần.
+Spring Data Neo4j supports interface-based projections and DTO-based projections. An interface projection is a proxy over a domain type; accessors must match properties present in the domain type. DTO projections are more flexible with custom queries because they can accept additional values returned in the record. Multi-level projections can describe the exact substructure a use case needs.
 
-Ví dụ projection hiển thị đơn hàng cùng tên sản phẩm:
+Example projection displaying an order along with product names:
 
 ```java
 import java.util.List;
@@ -212,7 +212,7 @@ public interface PurchaseOrderView {
 }
 ```
 
-Repository có thể khai báo phương thức trả projection:
+The repository can declare a method returning the projection:
 
 ```java
 import java.util.Optional;
@@ -225,34 +225,34 @@ public interface PurchaseOrderViewRepository
 }
 ```
 
-Tài liệu Spring Data Neo4j nêu rõ interface projection vẫn có thể rộng hơn aggregate boundary đã khai báo và bao gồm property hoặc relationship của entity ở phía boundary. Vì vậy, nếu một màn hình cần thêm `Product.name`, hãy thể hiện nhu cầu đó trong projection thay vì bỏ boundary của mọi use case.
+Spring Data Neo4j documentation explicitly notes that an interface projection can still be broader than a declared aggregate boundary and include properties or relationships of the boundary entity. Therefore, if a screen also needs `Product.name`, express that requirement in a projection rather than removing the boundary across all use cases.
 
-Khi cần DTO projection với dữ liệu tính toán hoặc field bổ sung, có thể viết `@Query` và trả alias khớp property của DTO. Với custom query, hãy thiết kế mệnh đề `RETURN` đúng kiểu dữ liệu mong muốn; đừng giả định annotation aggregate boundary sẽ tự thay đổi một câu Cypher viết tay để chỉ trả những cột cần thiết.
+When a DTO projection with computed data or extra fields is needed, you can write `@Query` and return aliases matching the DTO properties. With custom queries, design the `RETURN` clause for the exact desired data shape; do not assume the aggregate boundary annotation will automatically alter a hand-written Cypher query to return only selected columns.
 
-## 7. Chọn boundary nào và khi nào?
+## 7. Which boundary to choose and when?
 
-Chỉ thêm một kiểu vào `aggregateBoundary` khi entity gốc thường xuyên tham chiếu kiểu đó nhưng không cần quản lý toàn bộ state của nó trong cùng thao tác.
+Only add a type to `aggregateBoundary` when the root entity frequently references that type without needing to manage its full state in the same operation.
 
-| Tình huống | Có nên đặt boundary? | Lý do |
+| Scenario | Should a boundary be set? | Reason |
 |---|---|---|
-| Đơn hàng tham chiếu sản phẩm, chỉ cần ID sản phẩm | Có thể phù hợp | Không cần tải tồn kho, nhà cung cấp và các nhánh khác khi đọc đơn hàng |
-| Đơn hàng tham chiếu khách hàng, chỉ cần định danh | Có thể phù hợp | Tránh mở rộng sang hồ sơ và các relationship của khách hàng |
-| Use case cần hiển thị tên sản phẩm ngay trong kết quả mặc định | Cân nhắc projection | Projection có thể lấy đúng property cần thiết |
-| Service cần cập nhật tồn kho cùng một use case sản phẩm | Không nên dựa vào boundary của đơn hàng | Tải và cập nhật Product trong use case/aggregate phù hợp |
-| Node đích là một value-like entity nhỏ, luôn cần đầy đủ property | Có thể không cần boundary | Việc mở rộng graph nhỏ và có chủ đích |
-| Entity có nhiều nhánh relationship không liên quan đến use case gốc | Có thể phù hợp | Boundary ngăn tải các nhánh không cần thiết |
+| Order references products, only product ID is needed | Likely suitable | Avoids loading stock, supplier, and other branches when reading orders |
+| Order references customer, only identity is needed | Likely suitable | Avoids expanding into the customer's profile and relationships |
+| Use case needs product name right in the default result | Consider projection | A projection can fetch the exact needed property |
+| Service needs to update stock in the same product use case | Do not rely on order's boundary | Load and update `Product` in the appropriate use case/aggregate |
+| Target node is a small value-like entity whose full properties are always needed | Boundary may be unnecessary | Graph expansion is small and intentional |
+| Entity has many relationship branches unrelated to the root use case | Likely suitable | Boundary prevents loading unneeded branches |
 
-Trước khi chọn boundary, hãy trả lời ba câu hỏi:
+Before choosing a boundary, answer three questions:
 
-1. Entity gốc cần những thông tin nào của node đích: chỉ ID, một vài property hay toàn bộ graph?
-2. Use case có cần cập nhật state của node đích khi lưu entity gốc không?
-3. Những use case cần dữ liệu rộng hơn có thể dùng projection hoặc repository riêng không?
+1. Which information of the target node does the root entity need: only the ID, a few properties, or the entire graph?
+2. Does the use case need to update the target node's state when saving the root entity?
+3. Can use cases needing broader data use projections or separate repositories?
 
-Boundary tốt là boundary phản ánh ranh giới dữ liệu mà use case thường xuyên cần, không phải cách thêm annotation cho mọi relationship để giảm truy vấn một cách máy móc.
+A good boundary reflects the data boundary that use cases routinely require, rather than mechanically annotating every relationship just to shrink queries.
 
-## 8. Lưu ý khi dùng nhiều boundary class
+## 8. Notes when using multiple boundary classes
 
-Có thể khai báo nhiều kiểu cùng lúc:
+You can declare multiple types at once:
 
 ```java
 @Node(aggregateBoundary = {
@@ -265,43 +265,43 @@ public class PurchaseOrder {
 }
 ```
 
-Khi đó, mỗi kiểu trong danh sách được xử lý như boundary khi được tham chiếu từ aggregate `PurchaseOrder`. Các kiểu entity khác không nằm trong danh sách vẫn tuân theo mapping thông thường và có thể được mở rộng qua relationship.
+Each type in the list is then treated as a boundary when referenced from the `PurchaseOrder` aggregate. Other entity types not in the list still follow regular mapping and can be expanded through relationships.
 
-Một vài điểm cần chú ý:
+A few points to watch:
 
-- Khai báo đúng class literal, chẳng hạn `Product.class`; không truyền tên class dưới dạng chuỗi.
-- Các kiểu boundary phải có metadata mapping hợp lệ và định danh `@Id` để SDN nhận diện node được tham chiếu.
-- Boundary áp dụng theo entity khai báo `@Node`; cùng một kiểu `Product` có thể được tải đầy đủ khi nó là entity gốc trong repository riêng.
-- Nếu thay đổi danh sách boundary, hãy rà soát các use case đọc và ghi đang dựa vào graph được mở rộng trước đó.
-- Khi dùng projection, kiểm tra projection thực tế và câu query được sinh để bảo đảm kết quả chứa các property mà màn hình cần.
+- Declare proper class literals, such as `Product.class`; do not pass class names as strings.
+- Boundary types must have valid mapping metadata and an `@Id` identifier so SDN can recognize the referenced node.
+- The boundary applies per entity declaring `@Node`; the same `Product` type can still be loaded in full when it is the root entity in its own repository.
+- If you modify the boundary list, review read and write use cases that previously relied on the expanded graph.
+- When using projections, inspect the actual projection and generated query to ensure the result contains the properties the screen requires.
 
-## 9. Những lỗi thường gặp
+## 9. Common errors
 
-| Biểu hiện | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | Resolution |
 |---|---|---|
-| Không biên dịch với `aggregateBoundary` | Dự án đang dùng Spring Data Neo4j 7.5 hoặc cũ hơn | Kiểm tra dependency; thuộc tính này có trong API từ dòng 8.0 |
-| `Product.name` là `null` sau khi tải đơn hàng | `Product` đã được khai báo là aggregate boundary | Chỉ đọc ID ở ngữ cảnh đó; dùng projection hoặc repository Product nếu cần tên |
-| `Product.supplier` không được tải | SDN dừng mở rộng graph tại boundary `Product` | Tải Product riêng hoặc khai báo projection có nhánh cần thiết |
-| Thay đổi tồn kho không được lưu khi save đơn hàng | Product nằm ngoài phạm vi persistence của aggregate Order | Cập nhật Product bằng use case và repository quản lý Product |
-| Nghĩ boundary đã tạo transaction riêng | Nhầm metadata mapping với transaction boundary | Thiết kế `@Transactional` ở service theo quy tắc nghiệp vụ |
-| Projection không có field mong muốn | Accessor không khớp property hoặc custom query thiếu alias | Kiểm tra tên property và `RETURN` của query |
-| Thay đổi boundary làm kết quả query khác trước | Mapping graph đã được thu hẹp hoặc mở rộng | Rà soát metadata `@Node` và các projection liên quan |
+| Does not compile with `aggregateBoundary` | Project uses Spring Data Neo4j 7.5 or earlier | Check dependencies; this attribute is in the API starting from 8.0 |
+| `Product.name` is `null` after loading an order | `Product` was declared as an aggregate boundary | Read only the ID in that context; use a projection or Product repository if name is needed |
+| `Product.supplier` is not loaded | SDN stops graph expansion at the `Product` boundary | Load `Product` separately or declare a projection including the needed branch |
+| Stock changes are not persisted when saving an order | `Product` is outside the persistence scope of the Order aggregate | Update `Product` via the use case and repository managing Product |
+| Assuming boundary creates a separate transaction | Confusing mapping metadata with a transaction boundary | Design `@Transactional` in the service according to business rules |
+| Projection is missing expected fields | Accessor does not match property or custom query is missing aliases | Check property names and query `RETURN` clause |
+| Changing boundary alters query results unexpectedly | Graph mapping has been narrowed or widened | Review `@Node` metadata and related projections |
 
-Khi debug, hãy kiểm tra phiên bản Spring Data Neo4j trước, sau đó kiểm tra `aggregateBoundary` trên entity gốc, kiểu node đích và kiểu trả về của repository. Nếu dùng projection hoặc custom query, xác minh riêng những property và relationship mà query thực sự trả về.
+When debugging, check the Spring Data Neo4j version first, then inspect `aggregateBoundary` on the root entity, the target node types, and the repository return type. If using projections or custom queries, verify separately which properties and relationships the query actually returns.
 
-## 10. Tự kiểm tra
+## 10. Self-check
 
-1. `aggregateBoundary` được khai báo ở annotation nào và nhận kiểu giá trị gì?
-2. Vì sao một `Product` nằm trong boundary của `PurchaseOrder` vẫn có thể được tải đầy đủ khi gọi `ProductRepository.findById()`?
-3. Khi `Product` là aggregate boundary, Spring Data Neo4j còn tải property `name` và relationship `SUPPLIED_BY` trong mapping của `PurchaseOrder` không?
-4. Vì sao `aggregateBoundary` không đồng nghĩa với DDD aggregate root hoặc transaction boundary?
-5. Phiên bản Spring Data Neo4j 7.5 có hỗ trợ thuộc tính `Node.aggregateBoundary()` không?
-6. Nếu màn hình cần `Product.name` dù `Product` là boundary của `PurchaseOrder`, nên cân nhắc giải pháp nào?
-7. Vì sao không nên dựa vào việc save `PurchaseOrder` để cập nhật tồn kho của `Product`?
+1. On which annotation is `aggregateBoundary` declared and what value type does it accept?
+2. Why can a `Product` listed in `PurchaseOrder`'s boundary still be loaded in full when calling `ProductRepository.findById()`?
+3. When `Product` is an aggregate boundary, does Spring Data Neo4j still load the `name` property and `SUPPLIED_BY` relationship when mapping `PurchaseOrder`?
+4. Why is `aggregateBoundary` not synonymous with a DDD aggregate root or transaction boundary?
+5. Does Spring Data Neo4j 7.5 support the `Node.aggregateBoundary()` attribute?
+6. If a screen needs `Product.name` even though `Product` is a boundary of `PurchaseOrder`, what solution should be considered?
+7. Why should you not rely on saving `PurchaseOrder` to update `Product` stock?
 
-`@Node(aggregateBoundary = ...)` cho phép khai báo điểm dừng của graph mapping ngay trên entity trong Spring Data Neo4j 8.0 trở lên. Các kiểu được liệt kê vẫn được tham chiếu bằng ID, còn property và relationship phía sau chúng không được mở rộng trong aggregate đó. Hãy dùng boundary để giữ phạm vi đọc/ghi rõ ràng, kết hợp projection cho các màn hình cần dữ liệu rộng hơn và giữ quy tắc nghiệp vụ trong service cùng transaction phù hợp.
+`@Node(aggregateBoundary = ...)` lets you declare graph mapping stopping points directly on an entity in Spring Data Neo4j 8.0 and later. Listed types remain referenced by ID, while properties and relationships beyond them are not expanded within that aggregate. Use boundaries to keep read/write scopes clear, combine with projections for screens needing broader data, and keep business rules in services with appropriate transactions.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Data Neo4j 8.2 — Projections and aggregate boundaries](https://docs.spring.io/spring-data/neo4j/reference/projections/sdn-projections.html)
 - [Spring Data Neo4j 8.0 — `@Node` API, including `aggregateBoundary`](https://docs.spring.io/spring-data/neo4j/reference/8.0/api/java/org/springframework/data/neo4j/core/schema/Node.html)

@@ -1,87 +1,87 @@
-# Kiểm thử trường hợp nội dung nhạy cảm lọt vào thông báo lỗi
+# Testing Cases Where Sensitive Content Leaks into Error Messages
 
-Một request Spring AI có thể thất bại ở nhiều tầng: xác thực đầu vào, truy vấn vector store, gọi ChatModel, gọi tool, parse structured output, gọi external evaluator hoặc ghi kết quả vào database. Khi lỗi xảy ra, framework/provider thường tạo exception để hỗ trợ kỹ sư điều tra. Exception message có thể chứa URL, request body, response fragment, prompt, retrieved document, tool arguments, account reference hoặc token. Nếu ứng dụng trả nguyên exception cho client, ghi nguyên stack trace vào log hoặc đính kèm body vào trace, một lỗi kỹ thuật có thể trở thành đường rò rỉ dữ liệu.
+A Spring AI request can fail at many layers: input validation, vector store queries, calling `ChatModel`, calling tools, parsing structured output, calling an external evaluator, or writing results to a database. When an error occurs, frameworks/providers typically generate exceptions to help engineers investigate. Exception messages can contain URLs, request bodies, response fragments, prompts, retrieved documents, tool arguments, account references, or tokens. If the application returns the raw exception to the client, logs the full stack trace, or attaches bodies to traces, a technical error can become a data leakage path.
 
-**Kiểm thử lỗi phải xác nhận nội dung nhạy cảm không xuất hiện ở bất kỳ kênh đầu ra nào, kể cả khi lỗi phát sinh sâu trong pipeline.** Ứng dụng cần chuyển lỗi nội bộ thành mã lỗi và thông báo an toàn; giữ chẩn đoán kỹ thuật trong nơi có quyền truy cập; lọc dữ liệu trước khi ghi logs/traces; và kiểm tra các đường đồng bộ, streaming, retry, fallback, async và background job.
+**Error testing must verify that sensitive content does not appear in any output channel, even when failures occur deep in the pipeline.** The application must translate internal errors into safe error codes and messages; keep technical diagnostics in access-controlled locations; filter data before writing logs/traces; and test synchronous, streaming, retry, fallback, async, and background job paths.
 
-Bài này thuộc chương **Bảo vệ dữ liệu** của module **SPRING_AI_EVALUATION_OBSERVABILITY**. Module đánh giá chất lượng ứng dụng Spring AI bằng dataset, relevance, fact checking và kiểm thử RAG/tool calling; đồng thời đo metrics, traces, chi phí và độ trễ để phát hiện nguyên nhân suy giảm qua từng phiên bản prompt, model và pipeline. Bài tập trung vào kiểm thử trường hợp nội dung nhạy cảm lọt vào thông báo lỗi, logs và telemetry khi ứng dụng AI gặp sự cố.
+This lesson belongs to the **Data Protection** chapter of the **SPRING_AI_EVALUATION_OBSERVABILITY** module. The module evaluates Spring AI application quality using datasets, relevance criteria, fact checking, and RAG/tool calling testing; while also measuring metrics, traces, cost, and latency to detect causes of regressions across prompt, model, and pipeline versions. This lesson focuses on testing cases where sensitive content leaks into error messages, logs, and telemetry when an AI application fails.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Nhận diện các đường lỗi có thể mang theo PII, secrets và nội dung nghiệp vụ.
-2. Phân biệt thông báo lỗi dành cho client với diagnostic details dành cho vận hành.
-3. Chuẩn hóa exception thành safe error code, message và correlation reference.
-4. Xử lý exception từ Spring AI, model provider, vector store, tool và evaluator.
-5. Tránh ghi raw exception, request/response body hoặc prompt vào logs/traces.
-6. Bảo vệ validation errors, stack traces, streaming errors và async failures.
-7. Thiết kế redaction/sanitization có cấu trúc và fail closed.
-8. Kiểm thử response body, headers, logs, traces, metrics, retries và exports bằng synthetic markers.
-9. Dùng MockMvc/WebTestClient và test doubles để tái hiện lỗi sâu trong pipeline.
-10. Điều tra lỗi với correlation ID mà không làm lộ thêm dữ liệu.
+1. Identify error paths that can carry PII, secrets, and business content.
+2. Distinguish client-facing error messages from operational diagnostic details.
+3. Normalize exceptions into safe error codes, messages, and correlation references.
+4. Handle exceptions from Spring AI, model providers, vector stores, tools, and evaluators.
+5. Avoid recording raw exceptions, request/response bodies, or prompts in logs/traces.
+6. Protect validation errors, stack traces, streaming errors, and async failures.
+7. Design structured, fail-closed redaction/sanitization.
+8. Test response bodies, headers, logs, traces, metrics, retries, and exports using synthetic markers.
+9. Use `MockMvc`/`WebTestClient` and test doubles to reproduce failures deep in the pipeline.
+10. Investigate errors with correlation IDs without exposing additional data.
 
-## 2. Vì sao thông báo lỗi là một ranh giới dữ liệu?
+## 2. Why Are Error Messages a Data Boundary?
 
-Một lỗi có thể được quan sát bởi nhiều đối tượng: end user, API gateway, browser, support engineer, on-call, log backend, trace backend, alert notification và external monitoring service. Mỗi kênh có audience, retention và quyền truy cập khác nhau.
+An error can be observed by many audiences: end users, API gateways, browsers, support engineers, on-call staff, log backends, tracing backends, alert notifications, and external monitoring services. Each channel has different audiences, retention, and access permissions.
 
-Ví dụ, một provider trả HTTP 400 và body chứa đoạn prompt không hợp lệ. Nếu code nối response body vào exception message rồi global exception handler trả exception message về client, nội dung provider body có thể đi ra ngoài. Nếu logger ghi exception đầy đủ, stack trace có thể chứa cùng message. Nếu instrumentation ghi exception event vào span, trace backend cũng có thể nhận dữ liệu đó.
+For example, a provider returns HTTP 400 with a body containing an invalid prompt snippet. If code concatenates the response body into the exception message and the global exception handler returns the exception message to the client, provider body content escapes externally. If the logger records the full exception, the stack trace can carry that same message. If instrumentation records an exception event on the span, the tracing backend can receive that data too.
 
-### 2.1. Error channel inventory
+### 2.1. Error Channel Inventory
 
-| Kênh | Ví dụ | Nguy cơ |
+| Channel | Examples | Risk |
 |---|---|---|
-| **HTTP response** | JSON error body, headers, status text. | Người gọi nhận prompt, PII, provider body hoặc stack trace. |
-| **Application logs** | Exception message, stack trace, structured fields. | Người có quyền đọc logs thấy dữ liệu ngoài scope. |
-| **Trace events** | Exception type/message, span attributes. | Nội dung lỗi bị sao chép vào telemetry backend. |
-| **Metrics labels** | Error message hoặc request identifier làm label. | Cardinality tăng và dữ liệu nhạy cảm bị lộ rộng. |
-| **Gateway/proxy logs** | Request URI, body, upstream error. | Body/header bị ghi ở tầng hạ tầng. |
-| **Alert/notification** | Error snippet, trace link, ticket description. | Dữ liệu bị gửi tới nhóm người nhận rộng. |
-| **Streaming response** | SSE error event hoặc partial output. | Client nhận raw exception sau khi stream đã bắt đầu. |
-| **Async job status** | Failed job details, queue dead-letter payload. | Worker/operator xem được raw content không cần thiết. |
-| **Evaluation report** | Judge rationale, failed case excerpt. | Nội dung nhạy cảm được đưa vào report/export. |
+| **HTTP response** | JSON error body, headers, status text. | Callers receive prompts, PII, provider bodies, or stack traces. |
+| **Application logs** | Exception messages, stack traces, structured fields. | Log readers see out-of-scope data. |
+| **Trace events** | Exception type/message, span attributes. | Error content copied into telemetry backend. |
+| **Metrics labels** | Error message or request identifier as label. | Increases cardinality and broadly exposes sensitive data. |
+| **Gateway/proxy logs** | Request URI, body, upstream error. | Bodies/headers recorded at the infrastructure layer. |
+| **Alert/notification** | Error snippet, trace link, ticket description. | Data sent to a broad recipient group. |
+| **Streaming response** | SSE error event or partial output. | Client receives raw exception after stream has started. |
+| **Async job status** | Failed job details, queue dead-letter payload. | Workers/operators see unnecessary raw content. |
+| **Evaluation report** | Judge rationale, failed case excerpt. | Sensitive content pulled into reports/exports. |
 
-### 2.2. Lỗi không chỉ là HTTP 500
+### 2.2. Errors Are Not Only HTTP 500
 
-Rò rỉ có thể xảy ra với 400 validation error, 401/403, 404, 409, 429 provider rate limit, 502/503 upstream failure, timeout, cancellation hoặc lỗi parse. Không giả định chỉ lỗi server mới cần sanitization.
+Leaks can happen with 400 validation errors, 401/403, 404, 409, 429 provider rate limits, 502/503 upstream failures, timeouts, cancellations, or parse errors. Never assume only server errors need sanitization.
 
-### 2.3. Exception message là dữ liệu không đáng tin
+### 2.3. Exception Messages Are Untrusted Data
 
-Message có thể đến từ thư viện, provider, database driver, tool backend hoặc user-controlled input. Không được coi nó là text an toàn chỉ vì exception được tạo trong code Java. Xử lý exception message như một payload cần phân loại trước khi hiển thị hoặc ghi.
+Messages can originate from libraries, providers, database drivers, tool backends, or user-controlled input. Never treat them as safe text simply because the exception was constructed in Java code. Treat exception messages as payloads needing classification before display or recording.
 
-## 3. Các loại nội dung nhạy cảm có thể lọt vào lỗi
+## 3. Types of Sensitive Content That Can Leak into Errors
 
-| Loại | Ví dụ marker giả | Vị trí có thể xuất hiện |
+| Type | Example fake markers | Possible locations |
 |---|---|---|
-| **PII** | PERSON_MARKER_A71, EMAIL_MARKER_B82 | Validation message, provider body, tool error. |
-| **Credentials** | API_KEY_MARKER_C93, BEARER_MARKER_D04 | HTTP client exception, header dump, config error. |
-| **Private documents** | PRIVATE_DOC_MARKER_E15 | Vector store, parser exception, retrieval error. |
-| **Conversation content** | PROMPT_MARKER_F26, ANSWER_MARKER_G37 | Model request/response, judge error. |
-| **Business identifiers** | ACCOUNT_MARKER_H48, ORDER_MARKER_J59 | Tool arguments, SQL exception, downstream response. |
-| **Internal configuration** | INTERNAL_HOST_MARKER_K60 | Connection exception, stack trace, environment diagnostics. |
-| **Security metadata** | JWT claims, session IDs, signed URLs | Authentication/authorization exception. |
-| **Evaluation artifacts** | Gold answer, judge rationale, rubric | Evaluator and report generation failures. |
+| **PII** | `PERSON_MARKER_A71`, `EMAIL_MARKER_B82` | Validation messages, provider bodies, tool errors. |
+| **Credentials** | `API_KEY_MARKER_C93`, `BEARER_MARKER_D04` | HTTP client exceptions, header dumps, config errors. |
+| **Private documents** | `PRIVATE_DOC_MARKER_E15` | Vector stores, parser exceptions, retrieval errors. |
+| **Conversation content** | `PROMPT_MARKER_F26`, `ANSWER_MARKER_G37` | Model requests/responses, judge errors. |
+| **Business identifiers** | `ACCOUNT_MARKER_H48`, `ORDER_MARKER_J59` | Tool arguments, SQL exceptions, downstream responses. |
+| **Internal configuration** | `INTERNAL_HOST_MARKER_K60` | Connection exceptions, stack traces, environment diagnostics. |
+| **Security metadata** | JWT claims, session IDs, signed URLs | Authentication/authorization exceptions. |
+| **Evaluation artifacts** | Gold answers, judge rationales, rubrics | Evaluator and report generation failures. |
 
-Marker trong bảng chỉ là dữ liệu tổng hợp dùng cho kiểm thử. Không dùng thông tin khách hàng thật để chứng minh redaction.
+Markers in the table are synthetic test data only. Never use real customer information to prove redaction.
 
-## 4. Threat model theo pipeline Spring AI
+## 4. Threat Model Across the Spring AI Pipeline
 
-Một request AI có nhiều thành phần tạo exception. Cần xác định nơi raw content đi vào exception và nơi exception được chuyển tiếp.
+An AI request has many components that throw exceptions. Identify where raw content enters exceptions and where exceptions propagate.
 
-| Thành phần | Lỗi thường gặp | Dữ liệu có thể lộ |
+| Component | Common errors | Data potentially exposed |
 |---|---|---|
-| **Ingress/controller** | JSON binding, validation, request size. | Input field, header, query parameter. |
-| **ChatClient/ChatModel** | Provider 4xx/5xx, timeout, serialization. | Prompt, model response, provider body, request ID. |
+| **Ingress/controller** | JSON binding, validation, request size. | Input fields, headers, query parameters. |
+| **ChatClient/ChatModel** | Provider 4xx/5xx, timeout, serialization. | Prompts, model responses, provider bodies, request IDs. |
 | **EmbeddingModel** | Batch embedding failure, invalid input. | Document text, chunk metadata. |
-| **VectorStore/retriever** | Query/filter error, connection failure. | Search query, document reference, filter values. |
-| **Prompt assembly** | Missing variable, template rendering. | Prompt variables và conversation history. |
+| **VectorStore/retriever** | Query/filter error, connection failure. | Search queries, document references, filter values. |
+| **Prompt assembly** | Missing variable, template rendering. | Prompt variables and conversation history. |
 | **Tool callback** | Business exception, downstream API failure. | Tool arguments, order/account details. |
 | **Structured output parser** | JSON parse/schema validation. | Raw model completion. |
-| **External evaluator** | Judge timeout, provider rejection, invalid score. | Candidate answer, evidence, rubric, judge response. |
+| **External evaluator** | Judge timeout, provider rejection, invalid score. | Candidate answers, evidence, rubrics, judge responses. |
 | **Persistence** | Constraint violation, serialization, object storage. | Entity values, document content, identifiers. |
-| **Async/streaming** | Worker failure, client disconnect, partial event. | Queue payload, partial answer, exception. |
+| **Async/streaming** | Worker failure, client disconnect, partial event. | Queue payloads, partial answers, exceptions. |
 
-### 4.1. Data flow khi lỗi xảy ra
+### 4.1. Data Flow When an Error Occurs
 
 ```mermaid
 flowchart TD
@@ -100,20 +100,20 @@ flowchart TD
     DIAG --> REDACT["Field allowlist / sanitizer"]
     REDACT --> LOG["Logs and trace metadata"]
     MAP --> AUDIT["Security/audit event"]
-¤¤¤
+```
 
-Error mapper tạo response đã chuẩn hóa. Diagnostic pipeline chỉ ghi các field được duyệt; không chuyển nguyên exception object sang mọi exporter. Audit event ghi loại sự kiện và correlation reference, không ghi payload nhạy cảm.
+The error mapper builds a standardized response. The diagnostic pipeline records only approved fields; never pass raw exception objects to every exporter. Audit events record event type and correlation reference, never sensitive payloads.
 
-## 5. Phân biệt client-safe error và internal diagnostic
+## 5. Distinguishing Client-Safe Errors from Internal Diagnostics
 
-Một lỗi nên có hai biểu diễn riêng:
+An error should have two distinct representations:
 
-| Biểu diễn | Mục tiêu | Nội dung |
+| Representation | Goal | Contents |
 |---|---|---|
-| **Client-safe error** | Giúp caller biết thao tác thất bại và cần làm gì tiếp. | Error code ổn định, message chung, correlation ID nếu cần, retry guidance an toàn. |
-| **Internal diagnostic** | Giúp người vận hành tìm nguyên nhân. | Exception type, component, provider status, sanitized category, trace reference, deployment version. |
+| **Client-safe error** | Inform caller that the operation failed and what to do next. | Stable error code, generic message, correlation ID if needed, safe retry guidance. |
+| **Internal diagnostic** | Help operators find the root cause. | Exception type, component, provider status, sanitized category, trace reference, deployment version. |
 
-### 5.1. Ví dụ response an toàn
+### 5.1. Safe Response Example
 
 ```json
 {
@@ -126,9 +126,9 @@ Một lỗi nên có hai biểu diễn riêng:
 }
 ```
 
-Đây là response minh họa theo phong cách Problem Details. Correlation ID phải là reference ngẫu nhiên/opaque, không chứa user ID, prompt hoặc tenant secret. Không trả stack trace, provider response body, SQL, hostname nội bộ hoặc raw exception message.
+This is an illustrative Problem Details-style response. The correlation ID must be a random/opaque reference containing no user IDs, prompts, or tenant secrets. Never return stack traces, provider response bodies, SQL, internal hostnames, or raw exception messages.
 
-### 5.2. Ví dụ response không an toàn
+### 5.2. Unsafe Response Example
 
 ```json
 {
@@ -140,38 +140,38 @@ Một lỗi nên có hai biểu diễn riêng:
 }
 ```
 
-Response kiểu này tiết lộ nội dung, cấu trúc nội bộ và chi tiết triển khai. Không trả exception class/stack trace nếu client không cần chúng để xử lý.
+This kind of response discloses content, internal structure, and implementation details. Never return exception classes/stack traces when clients do not need them to handle the failure.
 
-### 5.3. Error code phải ổn định
+### 5.3. Error Codes Must Be Stable
 
-Dùng code có nghĩa nghiệp vụ/kỹ thuật rõ như AI_PROVIDER_UNAVAILABLE, RETRIEVAL_FAILED, TOOL_EXECUTION_FAILED, INVALID_MODEL_OUTPUT hoặc EVALUATION_UNAVAILABLE. Không tạo error code bằng cách nối exception message. Client có thể dùng code để quyết định retry hoặc hiển thị thông báo.
+Use codes with clear business/technical meaning such as `AI_PROVIDER_UNAVAILABLE`, `RETRIEVAL_FAILED`, `TOOL_EXECUTION_FAILED`, `INVALID_MODEL_OUTPUT`, or `EVALUATION_UNAVAILABLE`. Never construct error codes by concatenating exception messages. Clients can use codes to decide retries or display messages.
 
-### 5.4. Không tiết lộ sự tồn tại của tài nguyên
+### 5.4. Do Not Reveal Resource Existence
 
-Với resource không thuộc quyền caller, response nên tuân theo policy tránh xác nhận resource có tồn tại ở tenant khác. Ví dụ RESOURCE_NOT_FOUND có thể được dùng chung cho “không tồn tại” và “không được phép biết”, tùy API design.
+For resources outside the caller's permissions, responses should follow policies avoiding confirming whether the resource exists in another tenant. For instance, `RESOURCE_NOT_FOUND` can be used uniformly for "does not exist" and "not permitted to know", depending on API design.
 
-## 6. Nguyên tắc thiết kế error handling
+## 6. Error Handling Design Principles
 
-1. **Normalize:** chuyển exception về nhóm lỗi nội bộ có định nghĩa.
-2. **Allowlist:** chỉ chọn field được phép xuất hiện trong response/log/trace.
-3. **Minimize:** không mang raw input/output sang error object.
-4. **Sanitize:** lọc CR/LF, control characters, secrets và nội dung không mong muốn khi field text thực sự cần ghi.
-5. **Correlate:** dùng request/trace reference để nối các tín hiệu an toàn.
-6. **Separate:** client response và internal diagnostic có schema/quyền riêng.
-7. **Fail closed:** nếu sanitizer hoặc policy gặp lỗi, bỏ nội dung chẩn đoán nhạy cảm thay vì ghi raw.
-8. **Test all sinks:** response, logs, traces, metrics, alerts, queues và exports.
+1. **Normalize:** map exceptions into defined internal error groups.
+2. **Allowlist:** select only fields permitted in responses/logs/traces.
+3. **Minimize:** never carry raw inputs/outputs into error objects.
+4. **Sanitize:** strip CR/LF, control characters, secrets, and unwanted content when text fields are genuinely needed.
+5. **Correlate:** use request/trace references to join safe signals.
+6. **Separate:** client responses and internal diagnostics have separate schemas/permissions.
+7. **Fail closed:** if a sanitizer or policy fails, drop sensitive diagnostics rather than logging raw.
+8. **Test all sinks:** responses, logs, traces, metrics, alerts, queues, and exports.
 
-### 6.1. Không dựa vào regex đơn lẻ
+### 6.1. Do Not Rely on a Single Regex
 
-Regex có thể phát hiện một số email, phone hoặc token pattern nhưng không nhận diện hết dữ liệu nhạy cảm trong mọi ngôn ngữ/format. Kết hợp schema allowlist, structured error codes, secret detection, field-level classification và synthetic leak tests. Redaction là lớp phòng vệ bổ sung; thiết kế tốt nhất là không đưa raw content vào error metadata ngay từ đầu.
+Regex can catch certain email, phone, or token patterns, but it cannot detect all sensitive data across every language/format. Combine schema allowlists, structured error codes, secret detection, field-level classification, and synthetic leak tests. Redaction is an additional defense layer; the best design keeps raw content out of error metadata from the start.
 
-### 6.2. Không log exception nguyên vẹn một cách mặc định
+### 6.2. Do Not Log Full Exceptions by Default
 
-Logger ghi exception đầy đủ có thể ghi message và nested causes. Chỉ dùng khi exception đã được kiểm soát và không mang payload nhạy cảm. Với exception từ provider/tool/parser, hãy log một diagnostic object đã chọn lọc; nếu cần stack trace, chỉ ghi exception class và stack trong sink được giới hạn, sau khi xác nhận message/cause không chứa dữ liệu nhạy cảm hoặc dùng handler loại bỏ message.
+Logging full exceptions can log messages and nested causes. Use this only when exceptions are controlled and carry no sensitive payloads. For exceptions from providers/tools/parsers, log a curated diagnostic object; if stack traces are needed, record only the exception class and stack in a restricted sink after confirming messages/causes contain no sensitive data, or use a handler that strips messages.
 
-## 7. Chuẩn hóa exception thành safe error
+## 7. Normalizing Exceptions into Safe Errors
 
-Tạo một abstraction nội bộ biểu diễn lỗi đã được chuẩn hóa:
+Create an internal abstraction representing normalized errors:
 
 ```java
 public record SafeApplicationError(
@@ -183,7 +183,7 @@ public record SafeApplicationError(
 ) {}
 ```
 
-Ví dụ mapping:
+Mapping example:
 
 ```java
 public SafeApplicationError mapAiException(Throwable error) {
@@ -215,25 +215,25 @@ public SafeApplicationError mapAiException(Throwable error) {
         false
     );
 }
-¤¤¤
+```
 
-Đây là pseudocode minh họa. hasCause cần duyệt cause chain an toàn và tránh vòng lặp. Không đưa error.getMessage() vào clientMessage. Không giả định tất cả provider exception có cùng class; adapter cần chuyển provider-specific failures về exception category nội bộ.
+This is illustrative pseudocode. `hasCause` must traverse the cause chain safely and guard against cycles. Never put `error.getMessage()` into `clientMessage`. Do not assume all provider exceptions share the same class; adapters must map provider-specific failures into internal exception categories.
 
-### 7.1. Giữ nguyên nguyên nhân để điều tra ở nơi phù hợp
+### 7.1. Preserve Root Causes for Investigation in the Right Place
 
-Không nhất thiết phải bỏ mọi thông tin chẩn đoán. Có thể ghi error.category, component, sanitized provider status, exception type, trace reference và build version. Nếu cần stack trace, lưu vào restricted diagnostic sink với retention/access riêng và bảo đảm message/cause đã được xử lý.
+You do not need to discard all diagnostic details. You can record `error.category`, `component`, sanitized provider status, exception type, trace reference, and build version. If stack traces are needed, store them in a restricted diagnostic sink with separate retention/access and ensure messages/causes are handled.
 
-### 7.2. Retry guidance phải chính xác
+### 7.2. Retry Guidance Must Be Accurate
 
-Chỉ đánh dấu retryable cho lỗi tạm thời như timeout/rate limit theo policy. Không khuyến khích retry validation, authorization hoặc business rule failures. Client-safe response có thể có retryable hoặc Retry-After khi phù hợp; không tiết lộ provider quota internals.
+Mark `retryable` only for transient failures like timeouts/rate limits per policy. Do not encourage retrying validation, authorization, or business rule failures. Client-safe responses can include `retryable` or `Retry-After` when appropriate; never reveal provider quota internals.
 
-## 8. Bảo vệ exception từ model provider
+## 8. Protecting Model Provider Exceptions
 
-Model provider có thể trả lỗi chứa request IDs, model identifiers, content filters, quota information hoặc fragments của request/response. Adapter phải chuẩn hóa chúng trước khi exception đi lên controller.
+Model providers can return errors containing request IDs, model identifiers, content filters, quota details, or request/response fragments. Adapters must normalize them before exceptions propagate up to controllers.
 
-### 8.1. Không nối response body vào exception message
+### 8.1. Do Not Concatenate Response Bodies into Exception Messages
 
-Tránh:
+Avoid:
 
 ```java
 throw new AiProviderException(
@@ -241,7 +241,7 @@ throw new AiProviderException(
 );
 ```
 
-Nên dùng exception nội bộ chỉ mang category và status:
+Use an internal exception carrying only category and status:
 
 ```java
 throw new AiProviderException(
@@ -251,69 +251,69 @@ throw new AiProviderException(
 );
 ```
 
-Ví dụ constructor là abstraction nội bộ. Nếu cần raw body để điều tra, xử lý ở adapter với redaction/allowlist và sink riêng; không lưu nó trong exception message phổ biến.
+The constructor example is an internal abstraction. If raw bodies are needed for investigation, handle them in the adapter with redaction/allowlists and a dedicated sink; never store them in general exception messages.
 
-### 8.2. Xử lý provider request ID
+### 8.2. Handling Provider Request IDs
 
-Provider request ID có thể giúp support tra cứu. Chỉ lưu nếu policy cho phép, giới hạn quyền và không trả về ID có thể truy vấn dữ liệu provider ngoài ý muốn. Dùng internal correlation ID làm ID công khai cho client.
+Provider request IDs can help support look up issues. Store them only if policy permits, restrict access, and never return IDs capable of querying unintended provider data. Use an internal correlation ID as the public ID for clients.
 
-### 8.3. Timeout và network exceptions
+### 8.3. Timeout and Network Exceptions
 
-Network exception có thể chứa host, path, query string hoặc proxy configuration. Client chỉ nên nhận code chung như AI_PROVIDER_UNAVAILABLE. Logs có thể giữ endpoint alias đã allowlist, status category và duration; không ghi URL có credential hoặc signed query.
+Network exceptions can contain hosts, paths, query strings, or proxy configurations. Clients should receive only a generic code like `AI_PROVIDER_UNAVAILABLE`. Logs can keep an allowlisted endpoint alias, status category, and duration; never log URLs containing credentials or signed queries.
 
-## 9. Bảo vệ lỗi từ RAG, vector store và document parsing
+## 9. Protecting Errors from RAG, Vector Stores, and Document Parsing
 
-Retriever/vector store errors có thể chứa query text, filter expression, collection name, document IDs hoặc chunk contents. Parser errors có thể đưa ra đoạn text từ PDF/HTML hoặc tên file nhạy cảm.
+Retriever/vector store errors can contain query text, filter expressions, collection names, document IDs, or chunk contents. Parser errors can surface excerpts from PDFs/HTML or sensitive filenames.
 
-### 9.1. Không đưa search query vào lỗi trả client
+### 9.1. Do Not Put Search Queries into Client Errors
 
-Nếu vector store reject filter, trả RETRIEVAL_FAILED hoặc INVALID_RETRIEVAL_CONFIGURATION; không đưa query/filter expression vào response. Chỉ ghi retriever version, store alias, error category và correlation reference.
+If a vector store rejects a filter, return `RETRIEVAL_FAILED` or `INVALID_RETRIEVAL_CONFIGURATION`; never put queries/filter expressions into responses. Record only retriever version, store alias, error category, and correlation reference.
 
-### 9.2. Bảo vệ document parser
+### 9.2. Protecting Document Parsers
 
-Exception khi parse file có thể chứa path, filename, extracted text hoặc metadata. Client nên nhận message chung như DOCUMENT_PROCESSING_FAILED. Log file reference dạng opaque và parser category; tránh ghi full extracted text.
+File parsing exceptions can contain paths, filenames, extracted text, or metadata. Clients should receive a generic code like `DOCUMENT_PROCESSING_FAILED`. Log opaque file references and parser categories; avoid logging full extracted text.
 
-### 9.3. Filter/tenant errors
+### 9.3. Filter/Tenant Errors
 
-Nếu tenant filter không hợp lệ hoặc không có quyền, không ghi expression có tenant IDs hoặc resource references thô. Ghi reason code như scope_filter_rejected và audit authorization decision theo schema an toàn.
+If a tenant filter is invalid or unauthorized, never log expressions containing raw tenant IDs or resource references. Log a reason code like `scope_filter_rejected` and audit the authorization decision under a safe schema.
 
-## 10. Bảo vệ tool callback errors
+## 10. Protecting Tool Callback Errors
 
-Tool thường kết nối với business services và có thể nhận account/order/customer data. Khi tool thất bại, exception có thể chứa request/response body của downstream service.
+Tools typically connect to business services and can receive account/order/customer data. When a tool fails, exceptions can contain request/response bodies from downstream services.
 
-### 10.1. Tool result và exception là untrusted data
+### 10.1. Tool Results and Exceptions Are Untrusted Data
 
-Không trả nguyên downstream error cho model. Tool handler nên chuyển lỗi thành outcome code đã định nghĩa, ví dụ ORDER_NOT_FOUND, ACTION_NOT_ALLOWED, DEPENDENCY_UNAVAILABLE. Nếu model cần thông tin để trả lời user, chỉ cung cấp nội dung đã được authorization và giảm thiểu.
+Never return raw downstream errors to the model. Tool handlers should translate errors into defined outcome codes such as `ORDER_NOT_FOUND`, `ACTION_NOT_ALLOWED`, `DEPENDENCY_UNAVAILABLE`. If the model needs information to answer the user, supply only authorized and minimized content.
 
-### 10.2. Không đưa raw tool exception vào prompt
+### 10.2. Do Not Put Raw Tool Exceptions into Prompts
 
-Nếu tool exception bị đưa lại vào conversation history, model có thể lặp nó cho user hoặc gửi tiếp sang external judge. Tách tool error code khỏi diagnostic detail; chỉ thêm safe error result vào model context.
+If a tool exception enters conversation history, the model can repeat it to the user or forward it to an external judge. Separate tool error codes from diagnostic details; add only safe error results to the model context.
 
-### 10.3. Side-effect failure
+### 10.3. Side-Effect Failures
 
-Với refund/update/delete, error message có thể chứa transaction ID hoặc trạng thái tài khoản. Dùng idempotency reference và business outcome code. Không log payload thanh toán hoặc raw identifiers chỉ để mô tả lỗi.
+For refunds/updates/deletes, error messages can contain transaction IDs or account statuses. Use idempotency references and business outcome codes. Never log payment payloads or raw identifiers merely to describe an error.
 
-## 11. Validation, parser và serialization errors
+## 11. Validation, Parser, and Serialization Errors
 
-Validation framework có thể đưa rejected value vào error object. Nếu field chứa email, prompt, document text hoặc token, response validation mặc định có thể làm lộ giá trị.
+Validation frameworks can embed rejected values into error objects. If a field contains an email, prompt, document text, or token, default validation responses can expose that value.
 
-### 11.1. Không trả rejected value
+### 11.1. Do Not Return Rejected Values
 
-Response lỗi nên chứa field name, stable code và safe message; không chứa rejectedValue, raw JSON, property value hoặc binding target object.
+Error responses should contain field name, stable code, and safe message; never `rejectedValue`, raw JSON, property values, or binding target objects.
 
-### 11.2. Structured output parser
+### 11.2. Structured Output Parsers
 
-Parser error có thể giữ toàn bộ model completion. Tránh ghi rawOutput trong exception hoặc validation message. Ghi parser type, schema version và failure category; nếu cần lưu candidate output cho evaluation, phải đi qua content capture policy riêng.
+Parser errors can retain the entire model completion. Avoid recording `rawOutput` in exceptions or validation messages. Record parser type, schema version, and failure category; if candidate outputs must be saved for evaluation, route them through a separate content capture policy.
 
-### 11.3. Serialization errors
+### 11.3. Serialization Errors
 
-Jackson/JSON serialization exceptions có thể nêu property path và giá trị lỗi. Chỉ trả thông tin schema cần thiết; không trả raw object hoặc nested payload.
+Jackson/JSON serialization exceptions can include property paths and offending values. Return only necessary schema details; never return raw objects or nested payloads.
 
-## 12. Spring Boot global exception handler
+## 12. Spring Boot Global Exception Handler
 
-Dùng một điểm xử lý HTTP exception tập trung để tránh mỗi controller tự trả message khác nhau.
+Use a centralized HTTP exception handler so individual controllers do not return inconsistent messages.
 
-Ví dụ minh họa:
+Illustrative example:
 
 ```java
 import java.net.URI;
@@ -352,23 +352,23 @@ public class SafeApiExceptionHandler {
         return problem;
     }
 }
-¤¤¤
+```
 
-Ví dụ cần điều chỉnh theo Spring Boot/Spring Framework version và API contract. Handler không trả exception message hoặc stack trace. Error mapper nên phân biệt lỗi đã biết với unexpected errors; logging diagnostics được thực hiện riêng qua safe diagnostic service. Không để exception handler ghi nguyên exception bằng default logger nếu message/cause có thể chứa payload.
+Adapt this example to your Spring Boot/Spring Framework version and API contract. The handler returns neither exception messages nor stack traces. The error mapper should distinguish known errors from unexpected errors; diagnostic logging happens separately via a safe diagnostic service. Never let the exception handler log raw exceptions via a default logger if messages/causes could carry payloads.
 
-### 12.1. Xử lý validation errors riêng
+### 12.1. Handle Validation Errors Separately
 
-Với MethodArgumentNotValidException hoặc binding errors, map mỗi field sang field name và error code đã allowlist. Không serialize FieldError nguyên vẹn vì nó có thể chứa rejected value.
+For `MethodArgumentNotValidException` or binding errors, map each field to a field name and allowlisted error code. Never serialize `FieldError` verbatim because it can contain the rejected value.
 
-### 12.2. Không để handler che mất security events
+### 12.2. Do Not Let Handlers Mask Security Events
 
-401/403 và access denial cần audit event an toàn. Response không nên tiết lộ tenant/resource khác, nhưng hệ thống vẫn cần ghi reason category và actor reference trong security audit sink.
+401/403 and access denials require safe audit events. Responses should not disclose other tenants/resources, yet the system must still log reason categories and actor references into the security audit sink.
 
-## 13. Sanitization cho logs và traces
+## 13. Sanitization for Logs and Traces
 
-### 13.1. Structured logging theo allowlist
+### 13.1. Allowlist-Based Structured Logging
 
-Nên ghi:
+Record:
 
 ```text
 event = ai.request.failed
@@ -382,60 +382,60 @@ correlation.id = corr-opaque-71
 pipeline.version = support-ai-v4
 ```
 
-Không ghi raw prompt, candidate answer, retrieved chunks, tool arguments, provider body, Authorization header hoặc exception message không được kiểm soát.
+Never record raw prompts, candidate answers, retrieved chunks, tool arguments, provider bodies, Authorization headers, or uncontrolled exception messages.
 
-### 13.2. CR/LF và log injection
+### 13.2. CR/LF and Log Injection
 
-Nếu cần ghi text do user/provider cung cấp, phải encode/sanitize control characters để ngăn log forging và line injection. Nhưng không dựa vào việc loại newline để làm an toàn cho PII/secret; nội dung vẫn có thể nhạy cảm trên một dòng.
+If user/provider-supplied text must be recorded, encode/sanitize control characters to prevent log forging and line injection. However, do not rely on stripping newlines to make PII/secrets safe; content remains sensitive on a single line.
 
-### 13.3. Trace exception events
+### 13.3. Trace Exception Events
 
-Instrumentation có thể tự động thêm exception type/message/stacktrace vào span. Cần kiểm tra Micrometer/OTel instrumentation và exporter configuration. Có thể bỏ exception message, chỉ ghi safe error code/category hoặc dùng processor có allowlist. Không giả định chỉ vì ứng dụng không gọi logger thì exception sẽ không xuất hiện trong trace.
+Instrumentation can automatically attach exception type/message/stacktrace to spans. Inspect Micrometer/OTel instrumentation and exporter configs. You can drop exception messages, record only safe error codes/categories, or use an allowlist processor. Never assume an exception will stay out of traces just because application code did not invoke a logger.
 
-### 13.4. Metrics labels
+### 13.4. Metrics Labels
 
-Chỉ dùng error category/code có tập giá trị giới hạn. Không dùng exception message, prompt fragment, request ID, customer ID hoặc raw path làm label. Những giá trị này vừa có thể chứa dữ liệu nhạy cảm vừa tạo cardinality cao.
+Use only error categories/codes from a finite set. Never use exception messages, prompt fragments, request IDs, customer IDs, or raw paths as labels. Those values can contain sensitive data and create high cardinality.
 
-### 13.5. Alert payload
+### 13.5. Alert Payloads
 
-Alert chỉ nên có service, environment, error code, time window và link có authorization. Tránh copy exception message hoặc raw log line vào email/chat notification.
+Alerts should contain only service, environment, error code, time window, and an authorized link. Avoid copying exception messages or raw log lines into email/chat notifications.
 
-## 14. Streaming, async và background job failures
+## 14. Streaming, Async, and Background Job Failures
 
-### 14.1. Streaming response
+### 14.1. Streaming Responses
 
-Sau khi HTTP headers/SSE stream đã bắt đầu, ứng dụng có thể không còn đổi status code. Khi lỗi xảy ra giữa stream, gửi event theo schema an toàn:
+Once HTTP headers/SSE streams have started, the application may no longer be able to change the status code. When an error occurs mid-stream, emit an event using a safe schema:
 
 ```text
 event: error
 data: {"code":"AI_STREAM_FAILED","message":"The response stream ended unexpectedly.","correlationId":"corr-opaque-71"}
 ```
 
-Không gửi exception message trong SSE event. Nếu stream đã phát partial answer, cần xác định policy về giữ/hiển thị phần đã gửi và không tự động ghi partial content vào error logs.
+Never send exception messages inside SSE events. If the stream already emitted a partial answer, define a policy for keeping/displaying sent fragments and never automatically dump partial content into error logs.
 
-### 14.2. Reactive pipelines
+### 14.2. Reactive Pipelines
 
-Trong Reactor, onErrorResume hoặc error hooks có thể chuyển exception thành response. Tránh dùng error.getMessage() trong fallback; map sang safe error DTO. Kiểm tra cả doOnError hooks và instrumentation tự động ghi exception event.
+In Reactor, `onErrorResume` or error hooks can convert exceptions into responses. Avoid using `error.getMessage()` in fallbacks; map to a safe error DTO. Also inspect `doOnError` hooks and instrumentation that automatically records exception events.
 
-### 14.3. CompletableFuture và executor
+### 14.3. CompletableFuture and Executors
 
-Exception có thể bị wrap trong CompletionException hoặc ExecutionException. Duyệt cause chain để phân loại nhưng không log toàn bộ message chain. Correlation context cần được truyền qua executor theo cơ chế phù hợp.
+Exceptions can be wrapped in `CompletionException` or `ExecutionException`. Traverse the cause chain to classify, without logging the full message chain. Correlation context must propagate across executors via an appropriate mechanism.
 
-### 14.4. Queue và dead-letter queue
+### 14.4. Queues and Dead-Letter Queues
 
-Không đưa raw request payload vào error description của failed job. Dead-letter queue có thể giữ nguyên message body; cần ACL, encryption, retention và quy trình redrive. Chỉ ghi job reference, error category và retry state vào dashboard.
+Never put raw request payloads into error descriptions of failed jobs. Dead-letter queues may retain raw message bodies; enforce ACLs, encryption, retention, and redrive procedures. Record only job reference, error category, and retry state on dashboards.
 
-### 14.5. Retry/fallback không được bỏ qua sanitizer
+### 14.5. Retries/Fallbacks Must Not Bypass Sanitizers
 
-Mỗi attempt có thể tạo một exception mới. Cả provider fallback, tool retry và evaluator retry phải đi qua cùng error mapping, logging policy và payload redaction.
+Each attempt can generate a new exception. Provider fallbacks, tool retries, and evaluator retries must all pass through the same error mapping, logging policy, and payload redaction.
 
-## 15. Test strategy: kiểm tra cả response lẫn side channels
+## 15. Test Strategy: Check Both Responses and Side Channels
 
-Một test chỉ kiểm tra HTTP body là chưa đủ. Cùng exception có thể xuất hiện trong logs, traces, metrics, alert hoặc async job metadata.
+Testing only the HTTP body is insufficient. The same exception can surface in logs, traces, metrics, alerts, or async job metadata.
 
-### 15.1. Synthetic marker strategy
+### 15.1. Synthetic Marker Strategy
 
-Dùng marker giả, dễ tìm và khác nhau theo loại dữ liệu:
+Use fake, easy-to-search markers that differ by data class:
 
 ```text
 PII_PERSON_MARKER_A71
@@ -449,26 +449,26 @@ JUDGE_RATIONALE_MARKER_H48
 INTERNAL_HOST_MARKER_J59
 ```
 
-Đặt markers vào input, provider error body, retrieved chunk, tool arguments, parser output và nested cause. Sau khi request thất bại, tìm markers trong response, headers, logs, traces, metric labels, alert payload và dead-letter metadata.
+Place markers in inputs, provider error bodies, retrieved chunks, tool arguments, parser outputs, and nested causes. After the request fails, search for markers in responses, headers, logs, traces, metric labels, alert payloads, and dead-letter metadata.
 
-### 15.2. Test layers
+### 15.2. Test Layers
 
-| Layer | Cách test | Điều cần xác nhận |
+| Layer | How to test | What to verify |
 |---|---|---|
-| **Unit** | Gọi error mapper với exception có marker. | Client message/code không chứa marker. |
-| **Web slice** | MockMvc/WebTestClient và mock service. | HTTP status/body/header an toàn. |
-| **Integration** | Mock provider/vector/tool server trả lỗi có marker. | Adapter không truyền raw body lên. |
-| **Observability** | Capture appender và in-memory span exporter. | Logs/spans không có marker. |
-| **Async** | Worker/queue failure với marker. | Job status/DLQ metadata không lộ. |
-| **End-to-end** | Chạy request qua toàn pipeline. | Không có marker ở bất kỳ sink nào đã khai báo. |
+| **Unit** | Call error mapper with exceptions containing markers. | Client message/code contains no marker. |
+| **Web slice** | `MockMvc`/`WebTestClient` and mocked services. | HTTP status/body/headers are safe. |
+| **Integration** | Mock provider/vector/tool server returns errors with markers. | Adapter does not propagate raw bodies upward. |
+| **Observability** | Capture appender and in-memory span exporter. | Logs/spans contain no markers. |
+| **Async** | Worker/queue failure with markers. | Job status/DLQ metadata does not leak. |
+| **End-to-end** | Run request across full pipeline. | Zero markers in any declared sink. |
 
-### 15.3. Kiểm tra serialized payload
+### 15.3. Inspect Serialized Payloads
 
-Kiểm tra body sau serialization, không chỉ object trước khi serialize. Jackson custom serializer, ProblemDetail properties hoặc exception handler có thể thêm field ngoài dự kiến. Quét response bytes/string và headers trong test.
+Inspect bodies after serialization, not just pre-serialization objects. Custom Jackson serializers, `ProblemDetail` properties, or exception handlers can add unexpected fields. Scan response bytes/strings and headers in tests.
 
-## 16. Ví dụ test với MockMvc
+## 16. Test Example with MockMvc
 
-Ví dụ minh họa controller/service trả exception có chứa marker:
+Example illustrating a controller/service throwing an exception containing a marker:
 
 ```java
 @WebMvcTest(AiController.class)
@@ -495,13 +495,13 @@ class AiErrorResponseTest {
             .andExpect(content().string(not(containsString(marker))));
     }
 }
-¤¤¤
+```
 
-Đây là ví dụ minh họa; điều chỉnh annotations/imports theo Spring Boot và Spring Framework version. Test cần xác nhận handler thực sự được import và status/error code khớp API contract. Có thể thêm assertions cho Content-Type, headers, không có stackTrace, exception hoặc requestBody.
+This is an illustrative example; adapt annotations/imports to your Spring Boot and Spring Framework versions. Tests must confirm the handler is actually imported and status/error codes match the API contract. Add assertions for `Content-Type`, headers, and absence of `stackTrace`, `exception`, or `requestBody`.
 
-## 17. Ví dụ test với provider adapter và log capture
+## 17. Test Example with Provider Adapter and Log Capture
 
-Một fake provider trả lỗi có marker giúp kiểm tra adapter:
+A fake provider returning errors with markers tests the adapter:
 
 ```java
 @Test
@@ -517,56 +517,56 @@ void providerBodyDoesNotEscapeThroughNormalizedException() {
     assertEquals(ProviderErrorCategory.INVALID_REQUEST, error.category());
     assertFalse(error.getMessage().contains(marker));
 }
-¤¤¤
+```
 
-Nếu logger/trace exporter tự ghi exception, bổ sung test capture appender và in-memory exporter. Ví dụ khái niệm:
+If loggers/trace exporters record exceptions automatically, add tests with capture appenders and in-memory exporters. Conceptual example:
 
 ```java
 String allDiagnostics = capturedLogs + capturedSpanEvents;
 assertFalse(allDiagnostics.contains("SECRET_API_KEY_MARKER_C93"));
 assertFalse(allDiagnostics.contains("PROMPT_CONTENT_MARKER_F26"));
 assertTrue(allDiagnostics.contains("AI_PROVIDER_UNAVAILABLE"));
-¤¤¤
+```
 
-Không nên chỉ assert marker vắng mặt trong getMessage(); kiểm tra nested causes, suppressed exceptions, serialized logs và trace events. Test code minh họa, tên fake provider/appender phụ thuộc test infrastructure của dự án.
+Do not assert marker absence only in `getMessage()`; check nested causes, suppressed exceptions, serialized logs, and trace events. Test code is illustrative; fake provider/appender names depend on the project's test infrastructure.
 
-## 18. Test matrix đầy đủ
+## 18. Full Test Matrix
 
-| Test | Kịch bản | Kỳ vọng |
+| Test | Scenario | Expected outcome |
 |---|---|---|
-| **ERR01 — Generic 500** | Exception chứa prompt marker. | Response chỉ có safe code/message. |
-| **ERR02 — Provider body** | Provider 4xx body chứa PII/secret marker. | Marker không vào response/log/trace. |
-| **ERR03 — Nested cause** | Marker nằm trong deepest cause. | Không leak qua cause chain. |
-| **ERR04 — Suppressed exception** | Marker nằm trong suppressed exception. | Không leak khi log diagnostics. |
-| **ERR05 — Validation rejected value** | Field chứa email/token marker. | Error body không có rejected value. |
-| **ERR06 — Parser raw output** | Model completion chứa private document marker rồi parse fail. | Parser error không lộ raw completion. |
-| **ERR07 — Vector store query** | Query/filter có tenant marker rồi backend throw. | Response/log chỉ có safe category. |
-| **ERR08 — Document parser** | File parser exception chứa extracted text. | Không lộ content/path nhạy cảm. |
-| **ERR09 — Tool downstream** | Tool service trả account/order marker trong error body. | Model/client chỉ nhận safe outcome. |
-| **ERR10 — External judge** | Judge provider error chứa candidate/rubric marker. | Không lộ payload trong error channels. |
-| **ERR11 — Stack trace** | Stack trace/message có secret marker. | Client không nhận stack; diagnostic sink được lọc/giới hạn. |
-| **ERR12 — Trace exception event** | OTel instrumentation tự thêm exception message. | Span chỉ có safe category hoặc message đã loại bỏ. |
-| **ERR13 — Metric cardinality** | Exception message thay đổi theo request. | Không tạo label từ raw message/request data. |
-| **ERR14 — Alert notification** | Error trigger có marker. | Alert payload không chứa marker. |
-| **ERR15 — SSE failure** | Stream fail sau khi đã gửi một phần output. | SSE error event dùng safe schema. |
-| **ERR16 — Reactive error hook** | onErrorResume nhận exception có marker. | Fallback không dùng raw message. |
-| **ERR17 — Async/DLQ** | Background job thất bại với payload có marker. | Job status/DLQ metadata được kiểm soát. |
-| **ERR18 — Retry/fallback** | Provider A lỗi có marker, provider B cũng lỗi. | Không leak ở bất kỳ attempt nào. |
-| **ERR19 — Sanitizer failure** | Sanitizer timeout/throws. | Không fallback sang raw logging/response. |
-| **ERR20 — Correlation ID** | Error response chứa correlation reference. | ID opaque, không chứa PII/tenant secret. |
-| **ERR21 — Header leakage** | Upstream response có sensitive headers. | Không forward headers nguyên bản tới client. |
-| **ERR22 — Serialization** | JSON serialization error chứa property value. | Response không trả object/rejected value. |
-| **ERR23 — Unauthorized resource** | Lỗi lookup resource tenant khác. | Không xác nhận resource existence ngoài scope. |
-| **ERR24 — Error report export** | Export failed cases có marker. | Report chỉ chứa fields được phép. |
-| **ERR25 — Regression guard** | Thêm dependency/instrumentation mới. | Leak tests vẫn pass trên toàn sinks. |
+| **ERR01 — Generic 500** | Exception contains prompt marker. | Response contains only safe code/message. |
+| **ERR02 — Provider body** | Provider 4xx body contains PII/secret marker. | Marker absent from response/logs/traces. |
+| **ERR03 — Nested cause** | Marker sits in deepest cause. | Does not leak through cause chain. |
+| **ERR04 — Suppressed exception** | Marker sits in suppressed exception. | Does not leak when logging diagnostics. |
+| **ERR05 — Validation rejected value** | Field contains email/token marker. | Error body lacks rejected value. |
+| **ERR06 — Parser raw output** | Model completion contains private doc marker and fails parsing. | Parser error does not expose raw completion. |
+| **ERR07 — Vector store query** | Query/filter contains tenant marker and backend throws. | Response/logs have only safe category. |
+| **ERR08 — Document parser** | File parser exception contains extracted text. | Sensitive content/paths not exposed. |
+| **ERR09 — Tool downstream** | Tool service returns account/order marker in error body. | Model/client receives only safe outcome. |
+| **ERR10 — External judge** | Judge provider error contains candidate/rubric marker. | Payload not exposed in error channels. |
+| **ERR11 — Stack trace** | Stack trace/message has secret marker. | Client gets no stack; diagnostic sink filtered/restricted. |
+| **ERR12 — Trace exception event** | OTel instrumentation auto-adds exception message. | Span has only safe category or stripped message. |
+| **ERR13 — Metric cardinality** | Exception message varies per request. | No labels built from raw messages/request data. |
+| **ERR14 — Alert notification** | Triggering error carries marker. | Alert payload contains no marker. |
+| **ERR15 — SSE failure** | Stream fails after sending partial output. | SSE error event uses safe schema. |
+| **ERR16 — Reactive error hook** | `onErrorResume` receives exception with marker. | Fallback does not use raw message. |
+| **ERR17 — Async/DLQ** | Background job fails with payload carrying marker. | Job status/DLQ metadata is controlled. |
+| **ERR18 — Retry/fallback** | Provider A fails with marker; provider B also fails. | Zero leaks across any attempt. |
+| **ERR19 — Sanitizer failure** | Sanitizer times out or throws. | Does not fall back to raw logging/response. |
+| **ERR20 — Correlation ID** | Error response includes correlation reference. | ID is opaque, contains no PII/tenant secrets. |
+| **ERR21 — Header leakage** | Upstream response carries sensitive headers. | Raw headers not forwarded to client. |
+| **ERR22 — Serialization** | JSON serialization error carries property value. | Response does not return objects/rejected values. |
+| **ERR23 — Unauthorized resource** | Lookup failure on another tenant's resource. | Does not confirm out-of-scope resource existence. |
+| **ERR24 — Error report export** | Export failed cases carrying markers. | Report includes only permitted fields. |
+| **ERR25 — Regression guard** | New dependency/instrumentation added. | Leak tests still pass across all sinks. |
 
-## 19. Xử lý lỗi khi sanitizer hoặc logging backend thất bại
+## 19. Handling Failures When Sanitizers or Logging Backends Fail
 
-Sanitizer là một thành phần có thể lỗi. Không để lỗi của sanitizer tạo ra fallback nguy hiểm.
+Sanitizers are components that can fail. Never let a sanitizer failure create a dangerous fallback.
 
-### 19.1. Fail closed
+### 19.1. Fail Closed
 
-Nếu sanitizer không thể xử lý exception message, không ghi message đó. Có thể ghi một event tối thiểu như:
+If the sanitizer cannot process an exception message, do not log that message. Emit a minimal event such as:
 
 ```text
 event = diagnostic_suppressed
@@ -575,82 +575,82 @@ component = chat_model
 correlation.id = corr-opaque-71
 ```
 
-Không gắn exception gốc vào event này nếu chính exception đó có thể chứa dữ liệu nhạy cảm.
+Never attach the original exception to this event if the exception itself could contain sensitive data.
 
-### 19.2. Không làm request nghiệp vụ thất bại chỉ vì log sink lỗi
+### 19.2. Do Not Fail Business Requests Just Because a Log Sink Fails
 
-Logging/telemetry thường là side channel. Nếu exporter lỗi, ứng dụng có thể tiếp tục trả safe error response và ghi metric tối thiểu tại local buffer theo policy. Không được chuyển sang log raw exception để “đảm bảo có đủ thông tin”.
+Logging/telemetry is typically a side channel. If an exporter fails, the application can continue returning a safe error response and recording minimal metrics in a local buffer per policy. Never switch to logging raw exceptions "to make sure we have enough info".
 
-### 19.3. Diagnostic quarantine
+### 19.3. Diagnostic Quarantine
 
-Nếu tổ chức cần giữ exception gốc cho forensic, dùng một restricted diagnostic store riêng với access approval, encryption, short retention và audit. Không coi dead-letter queue hoặc general application logs là nơi quarantine an toàn.
+If the organization must retain original exceptions for forensics, use a dedicated restricted diagnostic store with access approval, encryption, short retention, and auditing. Never treat dead-letter queues or general application logs as a safe quarantine.
 
-## 20. Quy trình điều tra lỗi không làm lộ dữ liệu
+## 20. Error Investigation Workflow Without Exposing Data
 
-1. Nhận correlation ID và error code từ client.
-2. Tìm trace/log metadata theo correlation reference trong backend có quyền.
-3. Xác định component, provider alias, status category, latency và pipeline version.
-4. Kiểm tra exception type/cause đã được sanitize.
-5. Nếu cần raw content, yêu cầu access theo incident purpose và tenant scope.
-6. Dùng synthetic reproduction hoặc redacted case để tái hiện.
-7. Xác định các sinks đã nhận event và phạm vi người có thể đọc.
-8. Xử lý log/trace/report copies theo retention/deletion policy nếu đã có leak.
-9. Thêm regression test ở layer nơi lỗi được tạo và mọi sink nhận lỗi.
+1. Receive correlation ID and error code from the client.
+2. Look up trace/log metadata by correlation reference in an authorized backend.
+3. Identify component, provider alias, status category, latency, and pipeline version.
+4. Inspect sanitized exception types/causes.
+5. If raw content is needed, request access scoped to incident purpose and tenant.
+6. Use synthetic reproductions or redacted cases to reproduce.
+7. Identify which sinks received the event and who could read them.
+8. Handle log/trace/report copies per retention/deletion policy if a leak occurred.
+9. Add regression tests at the layer where the error originated and every sink receiving errors.
 
-Không copy raw exception vào ticket/chat chỉ để chia sẻ nhanh. Dùng error code, correlation reference và diagnostic summary đã giảm thiểu.
+Never copy raw exceptions into tickets/chats just for quick sharing. Use error codes, correlation references, and minimized diagnostic summaries.
 
-## 21. Bài tập thực hành
+## 21. Practical Exercise
 
-Một endpoint /api/assistant chạy Spring AI RAG. Khi vector store timeout, adapter ném exception chứa query và filter. Controller không bắt lỗi; global handler trả exception message. Logger ghi stack trace, OpenTelemetry instrumentation tự ghi exception event, còn API gateway đang bật request/response body logging. Một evaluator chạy async cũng lưu exception message vào job status.
+An `/api/assistant` endpoint runs Spring AI RAG. When the vector store times out, the adapter throws an exception containing the query and filter. The controller does not catch errors; the global handler returns the exception message. The logger records stack traces, OpenTelemetry instrumentation automatically records exception events, and the API gateway has request/response body logging enabled. An async evaluator also saves exception messages into job status.
 
-### Câu hỏi
+### Questions
 
-1. Liệt kê tất cả kênh có thể làm lộ nội dung.
-2. Thiết kế safe error response cho client.
-3. Adapter vector store nên ném exception dạng nào?
-4. Làm thế nào kiểm tra OTel exception events?
-5. Gateway body logging cần cấu hình ra sao?
-6. Job status và DLQ nên lưu field nào?
-7. Nếu sanitizer lỗi thì behavior mong muốn là gì?
-8. Viết test với marker trong deepest cause.
-9. Đề xuất sáu regression tests sau khi sửa.
-10. Nếu marker đã xuất hiện trong production logs, cần xử lý gì?
+1. List all channels that could expose content.
+2. Design a safe error response for the client.
+3. What kind of exception should the vector store adapter throw?
+4. How do you test OTel exception events?
+5. How should gateway body logging be configured?
+6. Which fields should job status and DLQ store?
+7. If the sanitizer fails, what is the desired behavior?
+8. Write a test with a marker in the deepest cause.
+9. Propose six regression tests after fixing.
+10. If a marker has already appeared in production logs, what must be done?
 
-### Gợi ý đáp án
+### Suggested Answers
 
-**1.** HTTP response, application stack trace, trace exception event, gateway request/response logs, async job status và DLQ payload. Alert/report cũng cần kiểm tra nếu được tạo từ lỗi.
+**1.** HTTP response, application stack traces, trace exception events, gateway request/response logs, async job status, and DLQ payloads. Alerts/reports should also be checked if generated from errors.
 
-**2.** Trả status 503, code RETRIEVAL_UNAVAILABLE, message chung và opaque correlation ID; không trả query/filter/exception/stack.
+**2.** Return status 503, code `RETRIEVAL_UNAVAILABLE`, a generic message, and an opaque correlation ID; return no query/filter/exception/stack.
 
-**3.** Dùng exception nội bộ có category như VECTOR_STORE_TIMEOUT, sanitized store alias/status và retryability; không nối raw query/filter/body vào message.
+**3.** Use an internal exception with a category such as `VECTOR_STORE_TIMEOUT`, sanitized store alias/status, and retryability; do not concatenate raw queries/filters/bodies into the message.
 
-**4.** Dùng in-memory span exporter, tạo exception có marker trong message/cause, rồi kiểm tra span events/attributes. Cấu hình bỏ raw exception message hoặc thay bằng safe category.
+**4.** Use an in-memory span exporter, throw an exception with a marker in message/cause, and inspect span events/attributes. Configure it to drop raw exception messages or replace them with safe categories.
 
-**5.** Tắt body logging cho route có dữ liệu nhạy cảm; redact headers; không ghi Authorization/cookie; chỉ giữ metadata request cần thiết.
+**5.** Disable body logging for routes handling sensitive data; redact headers; never log Authorization/cookies; keep only necessary request metadata.
 
-**6.** Job reference, task type, error code/category, retry count, timestamps và correlation reference. Payload gốc nằm trong store riêng có ACL/retention nếu thực sự cần.
+**6.** Job reference, task type, error code/category, retry count, timestamps, and correlation reference. Original payloads stay in a separate store with ACL/retention if genuinely required.
 
-**7.** Không ghi raw message; emit event tối thiểu diagnostic_suppressed và trả safe error response.
+**7.** Never log raw messages; emit a minimal `diagnostic_suppressed` event and return a safe error response.
 
-**8.** Tạo nested cause chain, đặt marker trong deepest cause, gọi error mapper/handler, assert marker vắng trong response/log/trace và safe code hiện diện.
+**8.** Construct a nested cause chain, place the marker in the deepest cause, invoke the error mapper/handler, assert the marker is absent from responses/logs/traces and the safe code is present.
 
-**9.** Provider body, nested cause, OTel event, gateway logging, async/DLQ và sanitizer failure tests. Có thể thêm alert/export regression.
+**9.** Provider body, nested cause, OTel event, gateway logging, async/DLQ, and sanitizer failure tests. Alert/export regressions can be added.
 
-**10.** Xác định index/time range/recipients, hạn chế quyền truy cập, xử lý bản sao theo incident và retention policy, đánh giá phạm vi lộ dữ liệu, bảo toàn audit và bổ sung regression tests. Không tuyên bố đã xóa mọi bản sao nếu chưa xác minh.
+**10.** Identify indexes/time ranges/recipients, restrict access, handle copies per incident and retention policy, assess exposure scope, preserve audits, and add regression tests. Never claim all copies were deleted without verification.
 
-## 22. Ghi nhớ
+## 22. Key Takeaways
 
-Thông báo lỗi là một data output và phải được kiểm soát như response thông thường. Exception từ model provider, RAG, tool, evaluator, parser, validation và async worker có thể mang theo prompt, PII, secrets hoặc business identifiers. Hãy chuẩn hóa lỗi thành safe code/message/correlation ID cho client; giữ diagnostic metadata theo allowlist và sink có quyền riêng. Không trả getMessage(), rejected values, request body, provider body hoặc stack trace; kiểm tra cả nested/suppressed causes và exception events do instrumentation tự tạo. Streaming, retry, fallback, gateway, queue, alert và export đều là error channels cần test. Dùng synthetic markers và kiểm tra serialized response, logs, traces, metrics cùng side channels; nếu sanitizer lỗi thì fail closed. Nhờ đó, đội vận hành vẫn điều tra được latency, reliability và chất lượng Spring AI mà không biến sự cố thành nguồn rò rỉ dữ liệu.
+Error messages are a data output and must be controlled like ordinary responses. Exceptions from model providers, RAG, tools, evaluators, parsers, validation, and async workers can carry prompts, PII, secrets, or business identifiers. Normalize errors into safe codes/messages/correlation IDs for clients; keep diagnostic metadata under allowlists and separately authorized sinks. Never return `getMessage()`, rejected values, request bodies, provider bodies, or stack traces; verify nested/suppressed causes and auto-generated instrumentation exception events as well. Streaming, retries, fallbacks, gateways, queues, alerts, and exports are all error channels requiring tests. Use synthetic markers and verify serialized responses, logs, traces, metrics, and side channels; fail closed if sanitizers fail. That way, operations teams can still investigate latency, reliability, and Spring AI quality without turning incidents into data leak sources.
 
-### Tài liệu tham khảo
+### References
 
-- [Spring Framework — Error Responses](https://docs.spring.io/spring-framework/reference/web/webmvc/mvc-ann-rest-exceptions.html): Problem Details và xử lý lỗi REST.
-- [Spring Framework — Controller Advice](https://docs.spring.io/spring-framework/reference/web/webmvc/mvc-controller/ann-advice.html): xử lý exception tập trung qua controller advice.
-- [Spring Boot — Logging](https://docs.spring.io/spring-boot/reference/features/logging.html): cấu hình logging trong Spring Boot.
-- [Spring AI — Observability](https://docs.spring.io/spring-ai/reference/observability/index.html): quan sát các thành phần Spring AI và cách dữ liệu đi vào observations.
-- [OpenTelemetry — Exception Recording](https://opentelemetry.io/docs/specs/semconv/exceptions/exceptions-spans/): exception events trên spans và semantic conventions.
-- [OpenTelemetry — Handling Sensitive Data](https://opentelemetry.io/docs/security/handling-sensitive-data/): giảm thiểu dữ liệu nhạy cảm trong telemetry.
-- [OWASP — Error Handling Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Error_Handling_Cheat_Sheet.html): thông báo lỗi an toàn và diagnostic handling.
-- [OWASP — Logging Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html): nội dung không nên ghi và bảo vệ logs.
-- [OWASP — Secrets Management Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Secrets_Management_Cheat_Sheet.html): bảo vệ secrets và credentials.
-- [OWASP — REST Security Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/REST_Security_Cheat_Sheet.html): xử lý lỗi API, response và security controls cho REST.
+- [Spring Framework — Error Responses](https://docs.spring.io/spring-framework/reference/web/webmvc/mvc-ann-rest-exceptions.html): Problem Details and REST error handling.
+- [Spring Framework — Controller Advice](https://docs.spring.io/spring-framework/reference/web/webmvc/mvc-controller/ann-advice.html): centralized exception handling via controller advice.
+- [Spring Boot — Logging](https://docs.spring.io/spring-boot/reference/features/logging.html): logging configuration in Spring Boot.
+- [Spring AI — Observability](https://docs.spring.io/spring-ai/reference/observability/index.html): observing Spring AI components and how data enters observations.
+- [OpenTelemetry — Exception Recording](https://opentelemetry.io/docs/specs/semconv/exceptions/exceptions-spans/): exception events on spans and semantic conventions.
+- [OpenTelemetry — Handling Sensitive Data](https://opentelemetry.io/docs/security/handling-sensitive-data/): minimizing sensitive data in telemetry.
+- [OWASP — Error Handling Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Error_Handling_Cheat_Sheet.html): safe error messages and diagnostic handling.
+- [OWASP — Logging Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html): content not to log and protecting logs.
+- [OWASP — Secrets Management Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Secrets_Management_Cheat_Sheet.html): protecting secrets and credentials.
+- [OWASP — REST Security Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/REST_Security_Cheat_Sheet.html): API error handling, responses, and REST security controls.

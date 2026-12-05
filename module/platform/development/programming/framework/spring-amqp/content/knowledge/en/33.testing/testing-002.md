@@ -1,41 +1,41 @@
-# Mock RabbitTemplate và kiểm thử quy tắc định tuyến nghiệp vụ
+# Mocking RabbitTemplate and Testing Business Routing Rules
 
-## 1. Vì sao cần kiểm thử routing trước khi chạy RabbitMQ?
+## 1. Why Test Routing Before Running RabbitMQ?
 
-Trong module **SPRING_AMQP**, producer thường dùng `RabbitTemplate` để gửi sự kiện qua **exchange** và **routing key**; RabbitMQ dùng **binding** để chuyển message đến queue, còn `@RabbitListener` xử lý bất đồng bộ phía consumer. Hệ thống còn cần publisher confirm, consumer ACK, retry, dead-letter, transaction và quan sát để chịu được lỗi thực tế.
+In the **SPRING_AMQP** module, producers typically use `RabbitTemplate` to send events via an **exchange** and **routing key**; RabbitMQ uses **bindings** to route messages to queues, and `@RabbitListener` handles asynchronous processing on the consumer side. The system also needs publisher confirms, consumer ACKs, retries, dead-lettering, transactions, and observability to withstand real-world failures.
 
-Tuy nhiên, ngay cả khi kết nối broker hoàn toàn khỏe mạnh, nghiệp vụ vẫn có thể sai vì producer chọn **exchange không đúng**, viết nhầm **routing key** hoặc phát message nhiều/ít hơn quy định.
+However, even when the broker connection is completely healthy, business behavior can still be wrong because the producer chooses the **wrong exchange**, mistypes a **routing key**, or emits more/fewer messages than specified.
 
-Ví dụ dịch vụ Đơn hàng có chính sách:
+For example, an Order service has the following policy:
 
-- Sự kiện `CREATED` được gửi tới exchange `orders.events` với key `order.vn.created` hoặc `order.sg.created` theo khu vực.
-- Sự kiện `CANCELLED` dùng exchange `orders.events` và key tương ứng `order.vn.cancelled`.
-- Sự kiện `PAID` dùng exchange `billing.events` với key `payment.vn.paid`.
-- Riêng đơn hàng đã thanh toán với giá trị **từ 10.000.000 VND trở lên** cần gửi **thêm một message** tới exchange `risk.events`, key `risk.vn.review`, sau message thanh toán chính.
-- Payload phải giữ nguyên `eventId`, `orderId` và dữ liệu; mỗi publish phải gắn `messageId`, business key và schema version.
+- `CREATED` events are sent to exchange `orders.events` with key `order.vn.created` or `order.sg.created` depending on the region.
+- `CANCELLED` events use exchange `orders.events` and the corresponding key `order.vn.cancelled`.
+- `PAID` events use exchange `billing.events` with key `payment.vn.paid`.
+- Specifically, paid orders with a value **of 10,000,000 VND or more** must send **one additional message** to exchange `risk.events`, key `risk.vn.review`, after the primary payment message.
+- The payload must preserve `eventId`, `orderId`, and data; every publish must attach `messageId`, business key, and schema version.
 
-Đây là **quy tắc định tuyến nghiệp vụ**. Chúng ta cần chứng minh các quyết định trên bằng test chạy nhanh, có kết quả xác định và **không cần broker**. Mockito cho phép tạo một `RabbitTemplate` giả (mock), gọi service thật và kiểm tra nó **đã yêu cầu publish như thế nào**.
+These are **business routing rules**. We need to prove these decisions with fast, deterministic tests **without needing a broker**. Mockito lets us create a fake (mock) `RabbitTemplate`, call the real service, and inspect **how it requested the publish**.
 
-**Giới hạn cần hiểu từ đầu:** một mock xác nhận *lời gọi Java tới RabbitTemplate*, **không xác nhận** exchange hoặc binding thực sự tồn tại, RabbitMQ đã nhận message, queue đã nhận delivery, hay `@RabbitListener` đã commit database. Những điều này thuộc các lớp integration/end-to-end test khác.
+**Boundary to understand from the start:** a mock verifies *Java calls to RabbitTemplate*; it **does not verify** that the exchange or binding actually exists, that RabbitMQ received the message, that a queue received a delivery, or that `@RabbitListener` committed to the database. Those belong to integration/end-to-end test layers.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài, bạn sẽ biết cách:
+After this lesson, you will know how to:
 
-1. Tách quyết định `exchange + routingKey` thành một **hàm thuần** có thể test bằng bảng dữ liệu.
-2. Dùng **JUnit 5 + Mockito** để mock `RabbitTemplate`, gọi producer thật và xác nhận đúng exchange, key, payload, số lần gửi và thứ tự.
-3. Dùng `ArgumentCaptor<MessagePostProcessor>` để kiểm tra header, `messageId` và delivery mode; hiểu vì sao mock không tự chạy postprocessor.
-4. Kiểm tra trường hợp **không được publish** (validation fail), lỗi `AmqpException`, publish nhiều đích và nguy cơ gửi thành công một phần.
-5. Tránh test sai do overload `convertAndSend`, matcher `any()`, test giòn do implementation details hoặc cố mock toàn bộ RabbitMQ.
-6. Chọn đúng giữa **unit test**, `TestRabbitTemplate`, `@RabbitListenerTest` và integration test với broker thật.
-7. Xây ma trận test đủ bao phủ routing policy, dữ liệu biên, message metadata và những đường thất bại quan trọng.
+1. Separate the `exchange + routingKey` decision into a **pure function** that can be tested with a data table.
+2. Use **JUnit 5 + Mockito** to mock `RabbitTemplate`, invoke the real producer, and assert the exact exchange, key, payload, call count, and order.
+3. Use `ArgumentCaptor<MessagePostProcessor>` to inspect headers, `messageId`, and delivery mode; understand why a mock does not automatically run the postprocessor.
+4. Test **no-publish** cases (validation failures), `AmqpException` failures, multi-destination publishing, and the risk of partial success.
+5. Avoid test bugs caused by `convertAndSend` overloads, `any()` matchers, brittle implementation-detail tests, or attempting to mock all of RabbitMQ.
+6. Choose accurately between **unit tests**, `TestRabbitTemplate`, `@RabbitListenerTest`, and integration tests with a real broker.
+7. Build a test matrix that adequately covers routing policies, boundary values, message metadata, and critical failure paths.
 
-## 2. Ranh giới kiểm thử: chính xác chúng ta kiểm tra gì?
+## 2. Testing Boundaries: What Exactly Are We Testing?
 
 ```mermaid
 flowchart LR
     A["Business event"]
-    B["OrderRoutingPolicy<br/>chọn destinations"]
+    B["OrderRoutingPolicy<br/>selects destinations"]
     C["OrderEventPublisher<br/>RabbitTemplate"]
     D["RabbitMQ exchange + binding"]
     E["Queue"]
@@ -44,7 +44,7 @@ flowchart LR
     A --> B --> C --> D --> E --> F --> G
     T1["Unit test: policy"]
     T2["Mockito: verify publish calls"]
-    T3["Integration: broker thật"]
+    T3["Integration: real broker"]
     T1 -.-> B
     T2 -.-> C
     T3 -.-> D
@@ -52,22 +52,22 @@ flowchart LR
     T3 -.-> F
 ```
 
-| Loại kiểm thử | Chạy broker? | Khẳng định được | **Không** khẳng định được |
+| Test Type | Runs Broker? | Can Assert | **Cannot** Assert |
 |---|---|---|---|
-| Unit test `OrderRoutingPolicy` | Không | Mapping event → exchange/key; điều kiện biên | RabbitTemplate thực sự được gọi |
-| Unit test publisher với mock RabbitTemplate | Không | Số lần gọi, arguments, header logic nằm trong callback, exception path | Network, converter thật, binding thực tế, confirm/return |
-| Test converter thật, không broker | Không | DTO → bytes/content type/header theo converter cấu hình | Broker nhận hoặc định tuyến thành công |
-| `TestRabbitTemplate` trong Spring Rabbit Test | Không | Gọi listener trực tiếp theo **queue name** trong Spring context | Routing exchange/binding thật; publisher confirms/returns |
-| `@RabbitListenerTest`/harness | Tùy cách dựng context | Theo dõi lời gọi listener và outcome; có thể dùng broker hoặc test setup | Tự động chứng minh business routing của exchange |
-| Integration test qua RabbitMQ thật | Có | Exchange/binding/queue, serialization thực, consume, một số confirm/DLQ/retry | Tự chứng minh toàn bộ SLA hoặc exactly-once nếu chưa test failure windows |
+| `OrderRoutingPolicy` unit test | No | Event → exchange/key mapping; boundary conditions | That `RabbitTemplate` was actually called |
+| Publisher unit test with mock `RabbitTemplate` | No | Call count, arguments, header logic inside callback, exception paths | Network, real converter, actual bindings, confirms/returns |
+| Real converter test, no broker | No | DTO → bytes/content type/headers per configured converter | Broker acceptance or successful routing |
+| `TestRabbitTemplate` in Spring Rabbit Test | No | Direct listener invocation by **queue name** inside Spring context | Real exchange/binding routing; publisher confirms/returns |
+| `@RabbitListenerTest`/harness | Depends on context setup | Tracks listener invocations and outcomes; can use broker or test setup | Automatically proving exchange business routing |
+| Integration test via real RabbitMQ | Yes | Exchange/binding/queue, real serialization, consumption, some confirms/DLQ/retries | Proving full SLAs or exactly-once without testing failure windows |
 
-**Đừng để một unit test Mockito xanh tạo cảm giác topology đã được kiểm chứng.** Nếu quy tắc dùng exchange `billing.events` nhưng hạ tầng chỉ khai báo `billing.event`, unit test có thể pass do cả production code và expected value cùng sai. Cần một integration test kiểm tra topology contract bằng broker thật.
+**Do not let a green Mockito unit test create the illusion that the topology has been verified.** If the policy uses exchange `billing.events` while infrastructure only declares `billing.event`, the unit test can pass because both production code and expected value are wrong together. An integration test verifying the topology contract against a real broker is required.
 
-## 3. Công cụ và phiên bản tham chiếu
+## 3. Reference Tools and Versions
 
-Ví dụ dùng **Java 17+, Spring Boot 3.4+/Spring AMQP 3.x, JUnit Jupiter 5 và Mockito 5**. Những API chính `RabbitTemplate.convertAndSend(...)` và `MessagePostProcessor` ổn định qua nhiều bản Spring AMQP. Với Spring Boot 4.x/Spring AMQP 4.x, cần dùng BOM và API tương thích thay vì tự trộn phiên bản.
+Examples use **Java 17+, Spring Boot 3.4+/Spring AMQP 3.x, JUnit Jupiter 5, and Mockito 5**. Core APIs `RabbitTemplate.convertAndSend(...)` and `MessagePostProcessor` are stable across Spring AMQP releases. For Spring Boot 4.x/Spring AMQP 4.x, use the compatible BOM and APIs rather than mixing versions manually.
 
-Trong Maven, `spring-boot-starter-amqp` dùng cho code ứng dụng, `spring-boot-starter-test` dùng cho unit test:
+In Maven, `spring-boot-starter-amqp` is used for application code and `spring-boot-starter-test` for unit tests:
 
 ```xml
 <dependencies>
@@ -83,13 +83,13 @@ Trong Maven, `spring-boot-starter-amqp` dùng cho code ứng dụng, `spring-boo
 </dependencies>
 ```
 
-`spring-boot-starter-test` thường cung cấp JUnit Jupiter, Mockito và AssertJ theo dependency management của Boot. Khi chỉ test hàm thuần và mock, **không cần** RabbitMQ container, Docker, connection factory hay `@SpringBootTest`.
+`spring-boot-starter-test` typically provides JUnit Jupiter, Mockito, and AssertJ managed by Boot's BOM. When testing only pure functions and mocks, you **do not need** a RabbitMQ container, Docker, a connection factory, or `@SpringBootTest`.
 
-Nếu muốn test brokerless listener với `TestRabbitTemplate` hoặc `RabbitListenerTestHarness`, dùng thêm `spring-rabbit-test` tương ứng; chúng được giới thiệu ở mục 12.
+If you want brokerless listener tests with `TestRabbitTemplate` or `RabbitListenerTestHarness`, also include `spring-rabbit-test`; these are introduced in section 12.
 
-### 3.1. Cấu trúc lớp cho ví dụ
+### 3.1. Class Structure for the Examples
 
-Các đoạn code bên dưới giả định cùng package `com.example.orders` và được chia thành những file Java riêng theo tên class:
+The code snippets below assume the same `com.example.orders` package and are organized into separate Java files by class name:
 
 ```text
 src/main/java/com/example/orders/
@@ -105,11 +105,11 @@ src/test/java/com/example/orders/
   OrderEventPublisherTest.java
 ```
 
-Ở production có thể đặt `Route` và `OrderRoutingPolicy` trong domain/application layer; `OrderEventPublisher` là adapter tại ranh giới truyền tin. Không viết Spring configuration hoặc gọi broker trong test unit thuần.
+In production, `Route` and `OrderRoutingPolicy` can live in the domain/application layer; `OrderEventPublisher` is an adapter at the messaging boundary. Do not write Spring configuration or invoke a broker in pure unit tests.
 
-## 4. Thiết kế quy tắc routing bằng một hàm thuần
+## 4. Designing Routing Rules as a Pure Function
 
-### 4.1. Mô hình sự kiện
+### 4.1. Event Model
 
 ```java
 public enum Region {
@@ -135,17 +135,17 @@ public record OrderEvent(
 ) {}
 ```
 
-`OrderEvent` là immutable Java record. Trong ví dụ `amount` được quy ước là **VND**, cùng đơn vị với ngưỡng kiểm tra rủi ro. Không nên so sánh trực tiếp số tiền khác đơn vị (USD, SGD, VND) với cùng ngưỡng mà chưa chuyển đổi và định nghĩa quy tắc rõ ràng.
+`OrderEvent` is an immutable Java record. In this example `amount` is standardized in **VND**, the same unit as the risk check threshold. Never compare amounts in different currencies (USD, SGD, VND) directly against the same threshold without explicit conversion and clear rules.
 
-### 4.2. Kết quả định tuyến
+### 4.2. Routing Result
 
 ```java
 public record Route(String exchange, String routingKey) {}
 ```
 
-Một sự kiện có thể dẫn tới **một hoặc nhiều** destination; dùng `List<Route>` thay vì chỉ một `String routingKey` để test những trường hợp cần fan-out có chủ đích.
+One event may lead to **one or more** destinations; use `List<Route>` instead of a single `String routingKey` to test intentional fan-out cases.
 
-### 4.3. Chính sách nghiệp vụ
+### 4.3. Business Policy
 
 ```java
 import java.math.BigDecimal;
@@ -212,38 +212,38 @@ public final class OrderRoutingPolicy {
 }
 ```
 
-Các invariant chủ đích:
+Intended invariants:
 
-- `CREATED` và `CANCELLED` luôn tới `orders.events`.
-- `PAID` luôn tới `billing.events`.
-- `PAID` có `amount >= 10.000.000` gửi **hai message**: billing trước, risk sau.
-- Vùng `VN` và `SG` làm thành phần routing key, được hạ chữ bằng `Locale.ROOT` cho kết quả xác định.
-- Event thiếu ID, region, stage hoặc amount âm bị từ chối **trước khi publish**.
-- Sự kiện `PAID` phải có amount dương.
+- `CREATED` and `CANCELLED` always go to `orders.events`.
+- `PAID` always goes to `billing.events`.
+- `PAID` with `amount >= 10,000,000` sends **two messages**: billing first, risk second.
+- Regions `VN` and `SG` form a routing key segment, lowercased with `Locale.ROOT` for deterministic output.
+- Events missing ID, region, stage, or with negative amount are rejected **before publishing**.
+- A `PAID` event must have a positive amount.
 
-Đây là một hàm thuần: không đọc môi trường, không gọi broker, không có database, không phụ thuộc thời gian hay random. Vì thế test nhỏ sẽ chạy nhanh và dễ xác định lỗi nằm ở policy.
+This is a pure function: it reads no environment variables, calls no broker, touches no database, and depends on neither time nor randomness. Therefore, small tests run fast and pinpoint bugs directly to the policy.
 
-**Phân biệt:** danh sách `Route` thể hiện **những publish mà ứng dụng muốn thực hiện**, không có nghĩa RabbitMQ bảo đảm tất cả đích nhận message thành công như một transaction nguyên tử.
+**Distinction:** the `List<Route>` represents **the publishes the application intends to perform**; it does not mean RabbitMQ guarantees all destinations receive messages as an atomic transaction.
 
-## 5. Unit test trực tiếp quy tắc định tuyến
+## 5. Unit Testing Routing Rules Directly
 
-Một policy thuần nên được test trực tiếp trước khi kiểm tra tương tác với `RabbitTemplate`.
+A pure policy should be tested directly before testing interactions with `RabbitTemplate`.
 
-### 5.1. Bảng trường hợp
+### 5.1. Case Table
 
-| Event | Region | Amount | Exchange → routing key | Số destination |
+| Event | Region | Amount | Exchange → routing key | Destinations |
 |---|---|---:|---|---:|
-| CREATED | VN | 500.000 | `orders.events → order.vn.created` | 1 |
-| CREATED | SG | 500.000 | `orders.events → order.sg.created` | 1 |
+| CREATED | VN | 500,000 | `orders.events → order.vn.created` | 1 |
+| CREATED | SG | 500,000 | `orders.events → order.sg.created` | 1 |
 | CANCELLED | VN | 0 | `orders.events → order.vn.cancelled` | 1 |
-| PAID | VN | 9.999.999 | `billing.events → payment.vn.paid` | 1 |
-| PAID | VN | 10.000.000 | `billing.events → payment.vn.paid` và `risk.events → risk.vn.review` | 2 |
-| PAID | SG | 10.000.001 | `billing.events → payment.sg.paid` và `risk.events → risk.sg.review` | 2 |
+| PAID | VN | 9,999,999 | `billing.events → payment.vn.paid` | 1 |
+| PAID | VN | 10,000,000 | `billing.events → payment.vn.paid` and `risk.events → risk.vn.review` | 2 |
+| PAID | SG | 10,000,001 | `billing.events → payment.sg.paid` and `risk.events → risk.sg.review` | 2 |
 | PAID | VN | 0 | Validation error | 0 |
 
-Giá trị `9.999.999`, `10.000.000`, `10.000.001` là các **boundary values** quan trọng nhất: chúng kiểm chứng điều kiện `>=` thay vì `>` hoặc `<=`.
+Values `9,999,999`, `10,000,000`, and `10,000,001` are the most critical **boundary values**: they verify the `>=` condition rather than `>` or `<=`.
 
-### 5.2. Parameterized test với JUnit 5
+### 5.2. Parameterized Test with JUnit 5
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -323,11 +323,11 @@ class OrderRoutingPolicyTest {
 }
 ```
 
-`record Route` có `equals()`/`hashCode()` theo các thành phần, nên `assertEquals(expected, actual)` so sánh được cả nội dung lẫn **thứ tự các phần tử** trong `List`. Điều này hữu ích vì ví dụ yêu cầu billing được phát trước risk.
+`record Route` implements `equals()`/`hashCode()` over its components, so `assertEquals(expected, actual)` compares both contents and **element order** in the `List`. This is useful because the example requires billing to be sent before risk.
 
-Nếu đường gửi rủi ro không bắt buộc thứ tự, hãy viết contract rõ và dùng assertion không phụ thuộc thứ tự; tránh khiến test giòn vì một thứ tự triển khai không có ý nghĩa nghiệp vụ.
+If the risk route does not require a strict ordering, specify that contract explicitly and use an order-independent assertion; avoid making tests brittle over an implementation order that has no business meaning.
 
-### 5.3. Kiểm tra dữ liệu không hợp lệ
+### 5.3. Testing Invalid Data
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -367,11 +367,11 @@ class OrderRoutingValidationTest {
 }
 ```
 
-Các test này xác minh policy. Chưa có `RabbitTemplate` nào tham gia; không cần Spring context, Docker hay network.
+These tests verify the policy. No `RabbitTemplate` is involved; no Spring context, Docker, or network is needed.
 
-## 6. Adapter thật: OrderEventPublisher sử dụng RabbitTemplate
+## 6. Real Adapter: OrderEventPublisher Using RabbitTemplate
 
-Khi policy đã xác định destination, publisher sẽ gửi payload và gắn metadata. Tách lớp này khỏi policy giúp test tương tác rất rõ.
+Once the policy determines the destinations, the publisher sends the payload and attaches metadata. Separating this class from the policy makes interaction tests crystal clear.
 
 ```java
 import org.springframework.amqp.core.MessageDeliveryMode;
@@ -389,7 +389,7 @@ public final class OrderEventPublisher {
     }
 
     public void publish(OrderEvent event) {
-        // Tính toàn bộ route và validate trước khi gửi lần nào.
+        // Compute all routes and validate before sending anything.
         for (Route route : routingPolicy.routes(event)) {
             rabbitTemplate.convertAndSend(
                     route.exchange(),
@@ -413,29 +413,29 @@ public final class OrderEventPublisher {
 }
 ```
 
-Ở Spring, lớp này có thể trở thành `@Service` được constructor-inject `RabbitTemplate` và policy bean. Để giữ ví dụ unit test đơn giản, nó là Java class thông thường; hành vi chạy thật không phụ thuộc annotation.
+In Spring, this class can be a `@Service` with constructor-injected `RabbitTemplate` and policy beans. To keep the unit test example simple, it is a plain Java class; runtime behavior does not depend on the annotation.
 
-**Cần nhớ các overload của `convertAndSend`**:
+**Remember the `convertAndSend` overloads**:
 
 ```java
-// 3 tham số: không có MessagePostProcessor
+// 3 arguments: without MessagePostProcessor
 rabbitTemplate.convertAndSend(exchange, routingKey, event);
 
-// 4 tham số: có MessagePostProcessor
+// 4 arguments: with MessagePostProcessor
 rabbitTemplate.convertAndSend(
         exchange, routingKey, event, messagePostProcessor);
 
-// 5 tham số: MessagePostProcessor + CorrelationData cho confirms
+// 5 arguments: MessagePostProcessor + CorrelationData for confirms
 rabbitTemplate.convertAndSend(
         exchange, routingKey, event,
         messagePostProcessor, correlationData);
 ```
 
-Mockito phân biệt các overload theo chữ ký Java. Test gọi `verify(template).convertAndSend(exchange, key, payload)` sẽ **không match** code dùng overload 4 tham số; điều đó là một lỗi test thường gặp.
+Mockito distinguishes overloads by Java signature. A test calling `verify(template).convertAndSend(exchange, key, payload)` will **not match** code calling the 4-argument overload; that is a common test mistake.
 
-## 7. Mock RabbitTemplate với MockitoExtension
+## 7. Mocking RabbitTemplate with MockitoExtension
 
-### 7.1. Test không khởi động Spring context
+### 7.1. Testing Without Booting a Spring Context
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -539,31 +539,31 @@ class OrderEventPublisherTest {
 }
 ```
 
-Đây là **test của producer thật với RabbitTemplate giả**:
+This is a **test of the real producer with a fake RabbitTemplate**:
 
-- `@Mock` tạo mock, không tạo TCP connection.
-- `@ExtendWith(MockitoExtension.class)` quản lý Mockito cho JUnit 5.
-- `@BeforeEach` tạo service thật, không cần `@InjectMocks` khi có thể truyền dependency bằng constructor rõ ràng.
-- `verify(...)` khẳng định exchange, routing key, object payload và overload thực sự được gọi.
-- `verifyNoMoreInteractions(...)` bắt những lần gửi không mong muốn, ví dụ route thêm sang `risk.events` khi amount dưới ngưỡng.
-- `InOrder` xác minh hai lệnh publish **được gọi theo thứ tự**; **không chứng minh** broker đã xác nhận message theo thứ tự hoặc tất cả destination cùng thành công.
+- `@Mock` creates a mock without opening any TCP connection.
+- `@ExtendWith(MockitoExtension.class)` manages Mockito for JUnit 5.
+- `@BeforeEach` constructs the real service; `@InjectMocks` is unnecessary when dependencies can be passed explicitly via constructor.
+- `verify(...)` asserts the exact exchange, routing key, payload object, and overload called.
+- `verifyNoMoreInteractions(...)` catches unwanted extra sends, such as routing to `risk.events` when the amount is below the threshold.
+- `InOrder` verifies the two publish calls **happened in order**; it **does not prove** the broker confirmed the messages in order or that all destinations succeeded together.
 
-### 7.2. Hiểu đúng các matcher
+### 7.2. Understanding Matchers Properly
 
-| Matcher | Ý nghĩa | Dùng khi |
+| Matcher | Meaning | When to use |
 |---|---|---|
-| `eq("orders.events")` | Giá trị bằng chuỗi mong đợi | Exchange/routing key contract |
-| `same(event)` | Chính xác cùng object instance | Publisher truyền nguyên record mà không chuyển đổi |
-| `argThat(e -> ...)` | Kiểm tra thuộc tính object theo điều kiện | Producer tạo một bản payload khác |
-| `any(MessagePostProcessor.class)` | Có callback thuộc kiểu MPP, không null | Overload 4 tham số |
-| `isNull()` | Tham số null | Khi hợp đồng cho phép null rõ ràng |
-| `times(2)` | Một phương thức/call pattern có đúng hai lần | Kiểm tra số lượng tương tác |
-| `never()` | Không có lần gọi match pattern | Chứng minh không có route cấm |
-| `verifyNoInteractions(template)` | Không có lời gọi trên mock | Input invalid đã bị chặn trước send |
+| `eq("orders.events")` | Value equals the expected string | Exchange/routing key contract |
+| `same(event)` | Exact same object instance | Publisher forwards the record as-is without transformation |
+| `argThat(e -> ...)` | Checks object properties against a predicate | Producer builds a different payload object |
+| `any(MessagePostProcessor.class)` | Non-null callback of type MPP | 4-argument overload |
+| `isNull()` | Null argument | When the contract explicitly allows null |
+| `times(2)` | A method/call pattern occurred exactly twice | Verifying interaction count |
+| `never()` | Zero calls matching the pattern | Proving forbidden routes are not used |
+| `verifyNoInteractions(template)` | No calls at all on the mock | Invalid input was blocked before sending |
 
-**Quy tắc Mockito:** khi dùng matcher cho **một** tham số trong lời gọi `verify`/`when`, các tham số còn lại cũng phải được bọc bằng matcher phù hợp; không trộn `eq(exchange)` với raw literal `routingKey` trong cùng lời gọi.
+**Mockito rule:** when using a matcher for **one** argument in a `verify`/`when` call, all remaining arguments must also be wrapped in appropriate matchers; never mix `eq(exchange)` with a raw literal `routingKey` in the same call.
 
-**Không dùng `any()` khắp nơi:** test sau có thể pass dù routing sai:
+**Do not scatter `any()` everywhere:** the following test can pass even when routing is wrong:
 
 ```java
 verify(rabbitTemplate).convertAndSend(
@@ -571,25 +571,25 @@ verify(rabbitTemplate).convertAndSend(
         any(MessagePostProcessor.class));
 ```
 
-Nó chỉ chứng minh một lời gọi tương thích đã xảy ra, chứ không chứng minh **quy tắc định tuyến nghiệp vụ**. Nếu hợp đồng là exchange/key cụ thể, dùng `eq(...)`.
+It only proves a signature-compatible call happened, not the **business routing rules**. When the contract specifies an exact exchange/key, use `eq(...)`.
 
-### 7.3. Kiểm tra sự kiện ở ranh giới
+### 7.3. Testing Boundary Events
 
-Test cao giá trị cần dùng ít nhất ba điểm:
+High-value tests should cover at least three points:
 
 ```text
-amount = 9_999_999   -> chỉ billing
+amount = 9_999_999   -> billing only
 amount = 10_000_000  -> billing + risk
 amount = 10_000_001  -> billing + risk
 ```
 
-Điểm **đúng bằng ngưỡng** giúp phát hiện bug “`>`” thay vì “`>=`”. Mỗi nhánh có thể kiểm tra trong routing policy test thuần; publisher test nên giữ vài case đại diện để chứng minh **chuyển quyết định thành lời gọi RabbitTemplate**.
+The point **right at the threshold** catches "`>`" instead of "`>=`" bugs. Every branch can be tested in the pure routing policy test; publisher tests should keep a few representative cases to prove **the decision translates into `RabbitTemplate` calls**.
 
-## 8. Capture payload và kiểm tra MessagePostProcessor
+## 8. Capturing Payloads and Inspecting MessagePostProcessor
 
-### 8.1. Vì sao verify callback tồn tại là chưa đủ?
+### 8.1. Why Verifying Callback Presence Is Not Enough
 
-Publisher gọi:
+The publisher calls:
 
 ```java
 rabbitTemplate.convertAndSend(
@@ -600,7 +600,7 @@ rabbitTemplate.convertAndSend(
     });
 ```
 
-Khi `RabbitTemplate` là mock mặc định, Mockito **không chạy converter hoặc lambda `MessagePostProcessor`**. Do đó:
+When `RabbitTemplate` is a default mock, Mockito **does not invoke the converter or the `MessagePostProcessor` lambda**. Thus:
 
 ```java
 verify(rabbitTemplate).convertAndSend(
@@ -608,9 +608,9 @@ verify(rabbitTemplate).convertAndSend(
         same(event), any(MessagePostProcessor.class));
 ```
 
-chỉ xác nhận có callback, chưa chứng minh callback thực sự gắn `messageId` hay header đúng. Cần **capture callback** rồi gọi nó trên một `Message` giả định trong unit test.
+only confirms a callback was passed; it does not prove the callback actually sets `messageId` or the right headers. You must **capture the callback** and invoke it on a synthetic `Message` in the unit test.
 
-### 8.2. ArgumentCaptor cho MessagePostProcessor
+### 8.2. ArgumentCaptor for MessagePostProcessor
 
 ```java
 import static org.junit.jupiter.api.Assertions.*;
@@ -666,13 +666,13 @@ void attachesExpectedMetadataToPublishedMessage() {
 }
 ```
 
-Đoạn trên là **method thêm vào `OrderEventPublisherTest`** ở mục 7: nó dùng các field `publisher` và `rabbitTemplate` đã được khai báo ở đó. Không sao chép thành file độc lập ở cấp package khi chưa thêm class và setup.
+The snippet above is a **method added to `OrderEventPublisherTest`** from section 7: it uses the `publisher` and `rabbitTemplate` fields declared there. Do not copy it as a standalone top-level file without adding the class and setup.
 
-Khi production chuyển sang overload 5 tham số có `CorrelationData`, capture cần đổi chữ ký cho phù hợp. Đừng ép test dùng overload cũ để giữ test xanh.
+When production switches to the 5-argument overload with `CorrelationData`, update the capture signature accordingly. Never force production code to keep the old overload just to keep a test green.
 
-### 8.3. Capture payload có ý nghĩa gì?
+### 8.3. What Does Payload Capture Mean?
 
-`same(event)` phù hợp khi adapter được yêu cầu truyền **chính object** mà người gọi cung cấp. Nếu producer tạo một event envelope mới hoặc thay đổi payload trước publish, `same` quá cứng. Khi đó dùng `ArgumentCaptor<OrderEvent>`:
+`same(event)` fits when the adapter is expected to pass **the exact object** provided by the caller. If the producer builds a new event envelope or transforms the payload before publishing, `same` is too rigid. In that case use `ArgumentCaptor<OrderEvent>`:
 
 ```java
 ArgumentCaptor<OrderEvent> payloadCaptor =
@@ -688,15 +688,15 @@ assertEquals("E1001", payloadCaptor.getValue().eventId());
 assertEquals("O1001", payloadCaptor.getValue().orderId());
 ```
 
-Đoạn này cũng là **method fragment** sử dụng cùng test class, giả định publisher đã gửi event CREATED với IDs trên. Khi payload thật được ánh xạ sang DTO khác, hãy capture kiểu payload mà `RabbitTemplate` thật sự nhận được.
+This is also a **method fragment** using the same test class, assuming the publisher sent the CREATED event with the IDs above. When the real payload is mapped to a different DTO, capture the payload type that `RabbitTemplate` actually receives.
 
-**Không kiểm tra JSON bytes chỉ bằng mock RabbitTemplate.** Mockito không chạy `MessageConverter`. Muốn khẳng định content type, encoding, schema JSON và field naming, hãy test converter thật hoặc dùng integration test chuyên trách.
+**Do not assert JSON bytes using only a mock `RabbitTemplate`.** Mockito does not run `MessageConverter`. To verify content type, encoding, JSON schema, and field naming, test the real converter or write a dedicated integration test.
 
-## 9. Test lỗi gửi, không gửi và gửi một phần
+## 9. Testing Send Failures, No-Sends, and Partial Sends
 
-### 9.1. Stubbing một phương thức void
+### 9.1. Stubbing a Void Method
 
-`RabbitTemplate.convertAndSend(...)` trả về `void`. Mockito không thể sử dụng `when(template.convertAndSend(...)).thenThrow(...)` vì method không trả giá trị. Dùng `doThrow(...).when(mock)`.
+`RabbitTemplate.convertAndSend(...)` returns `void`. Mockito cannot use `when(template.convertAndSend(...)).thenThrow(...)` because the method has no return value. Use `doThrow(...).when(mock)`.
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -733,13 +733,13 @@ void propagatesTransportFailureToCaller() {
 }
 ```
 
-Đây là **test mô phỏng exception ở ranh giới RabbitTemplate**, không làm broker thực sự mất kết nối. Nó chứng minh service hiện tại không nuốt lỗi. Nếu business yêu cầu error wrapping, log hoặc lưu retry state, hãy thay expectation theo contract mới.
+This is a **test simulating an exception at the `RabbitTemplate` boundary**, not an actual broker disconnection. It proves the current service does not swallow the error. If business requirements call for error wrapping, logging, or persisting retry state, update expectations to match the new contract.
 
-**Quan trọng:** `convertAndSend` không ném exception trong mọi tình huống message không tới queue. Publish không route được có thể không gây lỗi đồng bộ. Broker ACK/NACK và publisher returns là những tín hiệu riêng, cần test tích hợp hoặc cấu trúc abstraction riêng.
+**Important:** `convertAndSend` does not throw an exception in every situation where a message fails to reach a queue. An unroutable publish may not fail synchronously. Broker ACK/NACK and publisher returns are separate signals requiring integration tests or a dedicated abstraction.
 
-### 9.2. Test tình trạng gửi thành công một phần
+### 9.2. Testing Partial Send Success
 
-Với sự kiện PAID giá trị cao, policy sinh hai route. Giả sử mock mô phỏng publish billing thành công nhưng risk ném lỗi:
+For high-value PAID events, the policy generates two routes. Suppose the mock simulates billing succeeding while risk throws:
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -780,21 +780,21 @@ void secondDestinationMayFailAfterFirstWasCalled() {
 }
 ```
 
-**Test này chỉ chứng minh lần gọi đầu đã xảy ra trước lần thứ hai**; nó không chứng minh broker đã lưu message thứ nhất. Nó bộc lộ một rủi ro thiết kế thật: nếu application đã gửi billing nhưng risk thất bại, lần retry toàn bộ sự kiện có thể gửi lại billing lần nữa.
+**This test only proves the first call happened before the second**; it does not prove the broker stored the first message. It exposes a real design risk: if the application already sent billing and risk fails, retrying the entire event may resend billing a second time.
 
-Giải pháp production khi cần **mỗi destination được giao đáng tin cậy**:
+Production solution when **each destination must be delivered reliably**:
 
-1. Tạo một `eventId` ổn định cho event nghiệp vụ.
-2. Lưu danh sách đích phải gửi trong **transactional outbox** cùng transaction nghiệp vụ.
-3. Theo dõi kết quả **theo từng destination** (`billing` và `risk`), không gộp một cờ `sent`.
-4. Dùng publisher confirms và publisher returns trên `RabbitTemplate` thật để xác định broker accepted/returned.
-5. Khi timeout, retry destination còn pending với cùng event ID; consumer mỗi đích phải idempotent.
+1. Generate a stable `eventId` for the business event.
+2. Persist the list of target destinations in a **transactional outbox** within the business transaction.
+3. Track delivery outcomes **per destination** (`billing` and `risk`), rather than a single `sent` flag.
+4. Use publisher confirms and publisher returns on a real `RabbitTemplate` to determine accepted/returned status.
+5. On timeout, retry only pending destinations with the same event ID; consumers at each destination must be idempotent.
 
-Đây là thiết kế **at-least-once + idempotency**, không phải multi-exchange atomic transaction.
+This is an **at-least-once + idempotency** design, not a multi-exchange atomic transaction.
 
-### 9.3. Không publish khi dữ liệu không hợp lệ
+### 9.3. Not Publishing When Data Is Invalid
 
-Một test quan trọng hơn đếm số message là chứng minh **validation luôn chạy trước mọi send**:
+A test more important than counting messages is proving that **validation always runs before any send**:
 
 ```java
 OrderEvent invalid = new OrderEvent(
@@ -807,35 +807,35 @@ assertThrows(IllegalArgumentException.class,
 verifyNoInteractions(rabbitTemplate);
 ```
 
-Nếu code gửi một message rồi mới nhận ra input thiếu field cần thiết để route thứ hai, test `verifyNoInteractions` sẽ bắt được lỗi thiết kế đó.
+If code sends one message and only then discovers the input is missing a field needed for the second route, `verifyNoInteractions` catches that design bug.
 
-## 10. Những ngộ nhận thường dẫn đến test xanh nhưng hệ thống sai
+## 10. Common Misconceptions That Produce Green Tests on Broken Systems
 
-| Sai lầm | Vì sao nguy hiểm | Kiểm thử/thay đổi phù hợp |
+| Mistake | Why it is dangerous | Appropriate test/fix |
 |---|---|---|
-| Chỉ verify `convertAndSend(any(), any(), ...)` | Không phát hiện sai exchange/routing key | Verify exact exchange/key theo bảng policy |
-| Test chỉ một tình huống PAID | Không bắt được bug điều kiện ngưỡng | Test dưới/bằng/trên ngưỡng |
-| Mock policy và mock template cùng lúc | Test chỉ chứng minh stub được dùng, không xác nhận mapping thật | Test policy thật; mock **chỉ** ranh giới broker |
-| Chỉ `verify(times(1))` cho billing | Không bắt route phụ không mong muốn | `verifyNoMoreInteractions` hoặc kiểm tra toàn bộ plan |
-| Tưởng MPP đã chạy khi verify call | Mock RabbitTemplate không tự thực thi callback | Capture MPP và gọi trên `Message` thử |
-| So sánh text JSON với mock | Không có conversion thật | Unit test converter hoặc integration |
-| Dùng matcher sai overload | Verify không khớp dù logic gửi đúng | Đối chiếu chữ ký `convertAndSend` 3/4/5 tham số |
-| Mock trả void không exception rồi coi publish thành công | Mockito không mô phỏng publisher confirm | Kiểm thử confirm/returns ở broker thật |
-| Kiểm tra quá nhiều chi tiết nội bộ | Refactor đổi helper làm test fail vô ích | Kiểm tra public contract và observable interactions |
-| Chạy `@SpringBootTest` cho mọi routing case | Chậm, dễ gây flaky, tăng thời gian CI | Unit test policy/adapter nhanh |
-| Dùng `Thread.sleep(500)` để chờ listener | Dễ fail trên CI chậm hoặc tải cao | Awaitility/latch/timeout hữu hạn |
-| Tin `TestRabbitTemplate` mô phỏng exchange | Nó định tuyến trực tiếp theo queue name | Dùng RabbitMQ thật cho binding/exchange |
-| Dùng `verifyNoInteractions` sau khi tự cấu hình mock/template | Test bị ảnh hưởng gọi setup hoặc stub ngoài test | Giữ test cô lập và đúng phạm vi tương tác |
+| Verifying only `convertAndSend(any(), any(), ...)` | Does not catch wrong exchange/routing key | Verify exact exchange/key per policy table |
+| Testing only one PAID scenario | Misses threshold boundary bugs | Test below/at/above threshold |
+| Mocking both policy and template simultaneously | Test only proves the stub was used, not real mapping | Test real policy; mock **only** the broker boundary |
+| Only `verify(times(1))` for billing | Misses unwanted secondary routes | `verifyNoMoreInteractions` or verify entire plan |
+| Assuming MPP ran when verifying the call | Mock `RabbitTemplate` does not invoke callbacks | Capture MPP and invoke it on a test `Message` |
+| Comparing JSON text with a mock | No real conversion occurs | Unit test the converter or use integration |
+| Using matchers for the wrong overload | Verify mismatches even when send logic is right | Match the 3/4/5-argument `convertAndSend` signature |
+| Void mock throws no exception, assumed publish succeeded | Mockito does not simulate publisher confirms | Test confirms/returns against a real broker |
+| Asserting too many internal details | Refactoring helpers breaks tests needlessly | Assert public contracts and observable interactions |
+| Running `@SpringBootTest` for every routing case | Slow, prone to flakiness, bloats CI time | Fast unit tests for policy/adapter |
+| Using `Thread.sleep(500)` to wait for listener | Flaky on slow CI or under load | Awaitility/latch/bounded timeout |
+| Trusting `TestRabbitTemplate` to simulate exchanges | It routes directly by queue name | Use real RabbitMQ for bindings/exchanges |
+| Using `verifyNoInteractions` after configuring mock/template | Test affected by setup calls or external stubs | Keep tests isolated and interaction-scoped |
 
-### 10.1. Tại sao không mock sâu RabbitMQ internals?
+### 10.1. Why Not Deeply Mock RabbitMQ Internals?
 
-Có thể mock `Channel`, `ConnectionFactory`, publisher confirms và AMQP method, nhưng đó thường là test **implementation details của Spring/RabbitMQ client**, không còn trực tiếp kiểm chứng business routing.
+You can mock `Channel`, `ConnectionFactory`, publisher confirms, and AMQP methods, but that usually tests **Spring/RabbitMQ client implementation details** rather than business routing.
 
-Trong đa số trường hợp, ứng dụng nên phụ thuộc vào một **port** như `EventPublisher`, test domain service với port giả và test `OrderEventPublisher` với `RabbitTemplate` mock. Chỉ integration test mới chịu trách nhiệm chứng minh exchange/binding thực tế.
+In most cases, the application should depend on a **port** like `EventPublisher`, test domain services with a fake port, and test `OrderEventPublisher` with a mocked `RabbitTemplate`. Only integration tests should bear responsibility for proving real exchanges/bindings.
 
-## 11. Test quy tắc routing được cấu hình ngoài code
+## 11. Testing Externalized Routing Rules
 
-Nhiều dự án chuyển routing rules sang `application.yml`:
+Many projects move routing rules into `application.yml`:
 
 ```yaml
 app:
@@ -846,25 +846,25 @@ app:
     threshold-vnd: 10000000
 ```
 
-Điều này giúp triển khai linh hoạt nhưng tạo ra hai nguồn lỗi:
+This adds deployment flexibility but introduces two sources of error:
 
-- **Configuration binding sai:** tên property không khớp với class `@ConfigurationProperties`, giá trị không hợp lệ hoặc profile môi trường sai.
-- **Routing logic sai:** code chọn exchange/key không đúng theo config đã được bind.
+- **Broken configuration binding:** property names mismatch the `@ConfigurationProperties` class, invalid values, or wrong active profile.
+- **Broken routing logic:** code picks the wrong exchange/key from the bound configuration.
 
-Tách hai lớp test:
+Split into two test layers:
 
-1. **Unit test routing policy** truyền một object cấu hình mẫu vào constructor, kiểm tra mapping và boundary.
-2. **Configuration binding test** dùng `ApplicationContextRunner` hoặc Spring test context nhỏ để kiểm tra YAML/properties đã bind như mong đợi và validate config.
+1. **Routing policy unit test** passing a sample config object to the constructor, checking mappings and boundaries.
+2. **Configuration binding test** using `ApplicationContextRunner` or a small Spring test context to verify YAML/properties bind as expected and validate the config.
 
-Đừng tự hard-code cùng chuỗi exchange trong cả code và test rồi nghĩ mình đã chứng minh config production không bị lỗi. Nếu route được cấu hình trong runtime, integration test cần kiểm tra các binding có thật và khớp routing plan.
+Do not hardcode the same exchange string in both code and test and assume you have proven production config is bug-free. If routes are configured at runtime, integration tests must verify the real bindings exist and match the routing plan.
 
-**Ràng buộc:** không cho message tự quyết định exchange/routing key chỉ qua header không tin cậy. Nếu nghiệp vụ thực sự cho phép đa đích, hãy dùng allowlist nội bộ và business authorization; test cả các input không được phép.
+**Constraint:** never let messages dictate their own exchange/routing key solely from untrusted headers. If business logic genuinely allows multiple destinations, use an internal allowlist and business authorization, and test disallowed inputs as well.
 
-## 12. Các công cụ hỗ trợ test của Spring AMQP
+## 12. Spring AMQP Testing Utilities
 
-### 12.1. `spring-rabbit-test` không giống Mockito mock
+### 12.1. `spring-rabbit-test` Is Not a Mockito Mock
 
-Spring AMQP cung cấp module `spring-rabbit-test` để hỗ trợ listener testing:
+Spring AMQP provides the `spring-rabbit-test` module to support listener testing:
 
 ```xml
 <dependency>
@@ -874,31 +874,31 @@ Spring AMQP cung cấp module `spring-rabbit-test` để hỗ trợ listener tes
 </dependency>
 ```
 
-Bài test này vẫn lấy **mock RabbitTemplate** làm trung tâm. Nhưng khi cần test đường nhận/listener, có thêm:
+This article focuses on **mocking `RabbitTemplate`**. However, when testing the receiving/listener path, you also have:
 
-- `TestRabbitTemplate`: gọi listener trực tiếp bằng **queue name** trong context, không cần RabbitMQ thật.
-- `@RabbitListenerTest` và `RabbitListenerTestHarness`: spy/capture invocation của listener, có thể đồng bộ hóa việc quan sát xử lý bất đồng bộ.
-- `@RabbitAvailable`: hỗ trợ một số integration test với broker đang chạy; có thể skip test nếu broker không sẵn (trừ khi cấu hình yêu cầu).
-- `@SpringRabbitTest`: tạo bộ bean AMQP testing cơ bản cho Spring context.
+- `TestRabbitTemplate`: invokes listeners directly by **queue name** inside the context, without a real RabbitMQ broker.
+- `@RabbitListenerTest` and `RabbitListenerTestHarness`: spies on/captures listener invocations and can synchronize observation of async processing.
+- `@RabbitAvailable`: supports integration tests against a running broker; can skip tests if no broker is available (unless configured as required).
+- `@SpringRabbitTest`: provides a basic set of AMQP testing beans for the Spring context.
 
-Những công cụ này giải bài toán **khác** unit test policy; không nên thay thế mọi Mockito test bằng test infrastructure nặng hơn.
+These tools solve **different problems** from policy unit tests; do not replace every Mockito test with heavier test infrastructure.
 
-### 12.2. Giới hạn của TestRabbitTemplate
+### 12.2. Limitations of TestRabbitTemplate
 
-`TestRabbitTemplate` không khởi tạo đường exchange/binding RabbitMQ thật. Nó dò tìm listener trong Spring context và chuyển message trực tiếp theo **queue name**. Các lệnh publish như:
+`TestRabbitTemplate` does not establish real RabbitMQ exchange/binding paths. It locates listeners in the Spring context and delivers messages directly by **queue name**. Publish calls like:
 
 ```java
 testRabbitTemplate.convertAndSend(
         "payment.commands", "payload");
 ```
 
-có thể kích hoạt listener `@RabbitListener(queues="payment.commands")` trong test context. Nhưng nếu production routing dùng exchange `orders.events` và key `order.vn.created`, **đừng giả định** `TestRabbitTemplate` sẽ thực hiện topic/direct binding của broker và phân phối như môi trường thật.
+can trigger `@RabbitListener(queues="payment.commands")` in the test context. However, if production routing uses exchange `orders.events` and key `order.vn.created`, **never assume** `TestRabbitTemplate` executes broker topic/direct bindings and distributes messages as in production.
 
-Ngoài ra, `TestRabbitTemplate` **không mô phỏng publisher confirms và publisher returns**. Muốn biết message có thể bị return khi không có binding hoặc broker NACK publish, phải dùng integration test với broker và confirm/return cấu hình thật.
+Additionally, `TestRabbitTemplate` **does not simulate publisher confirms and publisher returns**. To know whether a message is returned when no binding exists or whether the broker NACKs a publish, use an integration test with a broker and real confirm/return configuration.
 
-### 12.3. Khi nào dùng @RabbitListenerTest?
+### 12.3. When to Use @RabbitListenerTest?
 
-Ví dụ có listener:
+Suppose you have a listener:
 
 ```java
 @Component
@@ -916,15 +916,15 @@ class OrderInboundListener {
 }
 ```
 
-`@RabbitListenerTest` có thể cung cấp harness để lấy spy/advice cho listener có `id`, xác minh argument và exception. Với async listener chạy trong container thread, dùng latch/await thay vì sleep vô thời hạn. 
+`@RabbitListenerTest` can provide a harness to obtain a spy/advice for a listener with an `id`, verifying arguments and exceptions. For async listeners running on container threads, use a latch/await rather than an unbounded sleep.
 
-**Không** dùng test harness để khẳng định producer chọn đúng exchange/routing key; bài toán ấy thuộc `OrderRoutingPolicyTest` và `OrderEventPublisherTest`.
+**Do not** use the test harness to prove the producer chose the right exchange/routing key; that belongs to `OrderRoutingPolicyTest` and `OrderEventPublisherTest`.
 
-## 13. Spring context test với @MockitoBean có cần không?
+## 13. Are Spring Context Tests with @MockitoBean Needed?
 
-Đối với policy/publisher thuần, **không** cần Spring context. Nhưng có khi muốn kiểm tra một `@Service` thật được wire đúng bean `RabbitTemplate` hoặc cấu hình feature flag.
+For pure policies/publishers, a Spring context is **not** needed. However, sometimes you want to verify that a real `@Service` is wired with the right `RabbitTemplate` bean or feature flag configuration.
 
-Từ **Spring Framework 6.2** (ví dụ Spring Boot 3.4+), có `@MockitoBean` để thay thế bean trong Spring test context:
+Starting in **Spring Framework 6.2** (e.g., Spring Boot 3.4+), `@MockitoBean` is available to replace beans in the Spring test context:
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -964,33 +964,33 @@ class OrderPublisherSpringWiringTest {
 }
 ```
 
-Đoạn này **giả định** `OrderEventPublisher` và `OrderRoutingPolicy` được khai báo là bean (`@Service`/`@Bean`) trong ứng dụng. Do ví dụ mục 6 cố ý dùng Java class không có annotation, muốn chạy `@SpringBootTest` này phải thêm bean registration vào Spring configuration. Đây là **mẫu minh họa wire test**, không phải một file chạy độc lập trong ví dụ unit test ban đầu.
+This snippet **assumes** `OrderEventPublisher` and `OrderRoutingPolicy` are registered as beans (`@Service`/`@Bean`) in the application. Because section 6 intentionally kept them as unannotated Java classes, running this `@SpringBootTest` requires adding bean registration to Spring configuration. This is a **wiring test illustration**, not a standalone runnable file inside the initial unit test setup.
 
-Nếu có nhiều bean `RabbitTemplate`, hãy dùng `@MockitoBean(name = "ordersRabbitTemplate")` và injection `@Qualifier` hoặc khai báo bean theo tên phù hợp để tránh mock nhầm broker.
+If multiple `RabbitTemplate` beans exist, use `@MockitoBean(name = "ordersRabbitTemplate")` and `@Qualifier` injection or name beans consistently so you do not mock the wrong broker template.
 
-**`@MockBean` của Spring Boot đời cũ đã được đánh dấu deprecated** trong các phiên bản mới; đối với Framework 6.2+ ưu tiên `@MockitoBean`. Không áp dụng annotation mới vào dự án Spring Boot/Spring Framework phiên bản chưa hỗ trợ.
+**Older Spring Boot `@MockBean` is deprecated** in recent releases; on Spring Framework 6.2+ prefer `@MockitoBean`. Do not apply the new annotation to projects running older Spring Boot/Spring Framework versions that do not support it.
 
-## 14. Broker integration test: kiểm tra điều mock không biết
+## 14. Broker Integration Tests: Verifying What Mocks Cannot Know
 
-Những thay đổi như đổi tên exchange, routing key hoặc binding có thể làm hệ thống thật sai dù mọi unit test của policy và adapter vẫn pass. Vì vậy với những routing quan trọng nên có ít nhất một **integration test với RabbitMQ thật**.
+Changes such as renaming an exchange, routing key, or binding can break the real system even while all policy and adapter unit tests pass. Therefore, critical routes should have at least one **integration test with a real RabbitMQ broker**.
 
-### 14.1. Cần kiểm tra những gì?
+### 14.1. What Needs to Be Verified?
 
-1. Tạo `DirectExchange("orders.events")` và queue thử nghiệm.
-2. Bind `order.vn.created` vào queue `orders.created.test`.
-3. Gửi event bằng RabbitTemplate thật, dùng converter được cấu hình thật.
-4. Chờ một khoảng hữu hạn và xác minh queue nhận message, body/headers tương ứng.
-5. Dùng routing key không khớp để kiểm thử publisher return khi `mandatory=true` và publisher returns được bật.
-6. Với xác nhận publish, kiểm tra `CorrelationData` confirm ACK/NACK trong điều kiện thực tế; broker accepted không có nghĩa consumer đã commit.
-7. Thử cấu hình queue retry/DLX để xác minh reject không requeue đưa message tới DLQ khi điều kiện đúng.
+1. Declare `DirectExchange("orders.events")` and a test queue.
+2. Bind `order.vn.created` to queue `orders.created.test`.
+3. Send an event with a real `RabbitTemplate`, using the real configured converter.
+4. Wait for a bounded duration and verify the queue receives the message with matching body/headers.
+5. Use an unmatched routing key to test publisher returns when `mandatory=true` and publisher returns are enabled.
+6. For publish confirmations, check `CorrelationData` confirm ACK/NACK under real conditions; broker acceptance does not mean consumer commit.
+7. Test retry/DLX queue configuration to verify non-requeued rejections route messages to the DLQ under the right conditions.
 
-Không cần đưa toàn bộ các case domain vào integration test: policy đã được test bằng bảng nhanh. Chỉ chọn vài **contract points** đại diện giữa code và RabbitMQ topology.
+There is no need to push every domain case into integration tests: the policy is already tested via fast table-driven unit tests. Pick only a few representative **contract points** between code and RabbitMQ topology.
 
-### 14.2. Testcontainers và broker thực
+### 14.2. Testcontainers and a Real Broker
 
-Một lựa chọn phổ biến là Testcontainers với RabbitMQ container. Thay vì cố định IP/port, test có thể lấy host và AMQP port được Testcontainers ánh xạ rồi truyền vào Spring context qua `@DynamicPropertySource`.
+A popular choice is Testcontainers with a RabbitMQ container. Instead of hardcoding IP/port, the test can fetch the mapped host and AMQP port from Testcontainers and inject them into the Spring context via `@DynamicPropertySource`.
 
-Ví dụ rút gọn minh họa **ý tưởng thiết lập broker**, với Testcontainers 1.x API RabbitMQContainer:
+Abbreviated example illustrating **broker setup**, using the Testcontainers 1.x `RabbitMQContainer` API:
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -1017,21 +1017,21 @@ class OrderRoutingBrokerIT {
 
     @Test
     void realBrokerRoutingContract() {
-        // 1. Declare exchange, queue, binding ở test setup.
-        // 2. Send bằng RabbitTemplate thật.
-        // 3. Receive có timeout hữu hạn, assert body + properties.
-        // 4. Dọn queue/test resources sau khi test kết thúc.
+        // 1. Declare exchange, queue, and binding in test setup.
+        // 2. Send with a real RabbitTemplate.
+        // 3. Receive with a bounded timeout, assert body + properties.
+        // 4. Clean up queues/test resources after the test finishes.
     }
 }
 ```
 
-Đây là **khung integration test** chứ không phải implementation đầy đủ: cần thêm Testcontainers dependencies tương ứng, Spring context bean, topology và assertions cụ thể. Với **Testcontainers 2.x**, artifact/package có thể khác; chọn API đúng với BOM của dự án.
+This is an **integration test skeleton**, not a full implementation: you must add the corresponding Testcontainers dependencies, Spring context beans, topology, and concrete assertions. With **Testcontainers 2.x**, artifact/package names may differ; pick APIs matching your project's BOM.
 
-**Không dùng cùng queue production để chạy test**. Queue/exchange test nên có tên riêng hoặc được tạo rồi dọn dẹp, tránh consumer ứng dụng khác “ăn” message làm test flaky. Nếu chạy test song song, dùng namespace/queue ngẫu nhiên và quản lý lifecycle phù hợp.
+**Never run tests against production queues.** Test queues/exchanges should have dedicated names or be created and cleaned up per run, preventing other consumers from stealing messages and making tests flaky. If running tests in parallel, use randomized namespaces/queues and manage their lifecycle properly.
 
-### 14.3. Không dùng Thread.sleep như điều kiện đồng bộ hóa chính
+### 14.3. Do Not Use Thread.sleep as the Primary Synchronization Condition
 
-Một message bất đồng bộ có thể tới chậm hơn trên CI. Test kiểu:
+An asynchronous message may arrive slower in CI. Tests like:
 
 ```java
 rabbitTemplate.convertAndSend(...);
@@ -1039,11 +1039,11 @@ Thread.sleep(200);
 assertEquals(1, received.size());
 ```
 
-dễ fail ngẫu nhiên. Nên dùng `Awaitility`, `CountDownLatch`, `RabbitListenerTestHarness` hoặc `receive(...)` với timeout giới hạn. Kết quả phải có điều kiện thành công và **thời hạn rõ**, thay vì ngủ một khoảng cố định rồi đoán consumer đã xử lý xong.
+fail intermittently. Use `Awaitility`, `CountDownLatch`, `RabbitListenerTestHarness`, or `receive(...)` with a bounded timeout. The check must have a clear success condition and **explicit deadline**, rather than sleeping a fixed duration and guessing the consumer finished.
 
-## 15. Những điều Mockito không thể chứng minh về độ tin cậy
+## 15. What Mockito Cannot Prove About Reliability
 
-`RabbitTemplate.convertAndSend(...)` là lời gọi gửi message, nhưng hệ thống production còn nhiều ranh giới:
+`RabbitTemplate.convertAndSend(...)` is the call to send a message, but a production system has many boundaries:
 
 ```mermaid
 sequenceDiagram
@@ -1062,23 +1062,23 @@ sequenceDiagram
     C-->>B: Consumer ACK
 ```
 
-Mock test thường chỉ quan sát bước 1. Nó **không có bằng chứng** cho các bước 2–5.
+Mock tests usually observe only step 1. They provide **no evidence** for steps 2–5.
 
-| Tính chất | Unit test Mockito làm được? | Cách kiểm chứng tốt hơn |
+| Property | Can Mockito Unit Tests Verify It? | Better Verification Approach |
 |---|---|---|
-| Routing rule trong Java | Có | Test policy và publisher với exact arguments |
-| Header do postprocessor tạo | Có, nếu tự gọi MPP | Test converter/integration để kiểm tra bytes thật |
-| Exchange/binding được khai báo đúng | Không | RabbitMQ integration |
-| Message được broker confirm ACK | Không tự có | Correlated publisher confirm trong integration |
-| Unroutable message được return | Không tự có | `mandatory` + publisher returns + broker |
-| Consumer ACK đúng sau commit | Không từ producer mock | Consumer unit/integration + failure injection |
-| Retry/backoff và DLQ hoạt động | Không từ producer mock | Integration với broker và container policy |
-| Không xử lý side effect hai lần | Không | Transaction/idempotency test, redelivery test |
-| Gửi 2 exchange như một transaction nguyên tử | Không; RabbitTemplate không cung cấp điều đó | Thiết kế outbox theo destination và integration |
+| Routing rules in Java | Yes | Test policy and publisher with exact arguments |
+| Headers created by postprocessor | Yes, if MPP is invoked manually | Converter/integration tests to verify actual bytes |
+| Exchanges/bindings declared properly | No | RabbitMQ integration test |
+| Message confirmed ACK by broker | Not automatically | Correlated publisher confirms in integration |
+| Unroutable message returned | Not automatically | `mandatory` + publisher returns + broker |
+| Consumer ACKs properly after commit | Not from a producer mock | Consumer unit/integration + failure injection |
+| Retry/backoff and DLQ work | Not from a producer mock | Integration with broker and container policy |
+| Side effects not applied twice | No | Transaction/idempotency tests, redelivery tests |
+| Sending to 2 exchanges as an atomic transaction | No; `RabbitTemplate` does not provide that | Per-destination outbox design and integration |
 
-### 15.1. Publisher confirm cần một hợp đồng riêng
+### 15.1. Publisher Confirms Need a Separate Contract
 
-Nếu cần khẳng định broker thực sự chấp nhận message, cấu hình:
+If you need to verify the broker actually accepted the message, configure:
 
 ```yaml
 spring:
@@ -1089,163 +1089,163 @@ spring:
       mandatory: true
 ```
 
-Khi dùng `CorrelationData`, producer cần đối chiếu `confirm.isAck()`, return và timeout. **Confirm ACK không chứng minh message được route tới queue** nếu không kiểm tra return thích hợp.
+When using `CorrelationData`, the producer must reconcile `confirm.isAck()`, returns, and timeouts. **Confirm ACK does not prove the message was routed to a queue** unless returns are checked appropriately.
 
-Nếu áp dụng publisher confirms, test unit có thể mock **một abstraction như `ConfirmedPublisher`** để xác minh business service xử lý các outcome `ACCEPTED`, `RETURNED`, `NACK`, `UNKNOWN`; đừng khẳng định Mockito RabbitTemplate tự phát confirm. Sau đó dùng integration test thật để xác nhận adapter đối chiếu kết quả RabbitMQ chính xác.
+If publisher confirms are used, unit tests can mock **an abstraction such as `ConfirmedPublisher`** to verify how the business service handles `ACCEPTED`, `RETURNED`, `NACK`, and `UNKNOWN` outcomes; do not expect a mocked `RabbitTemplate` to emit real confirms. Then use real integration tests to confirm the adapter reconciles RabbitMQ outcomes accurately.
 
-### 15.2. Consumer ACK không thuộc phạm vi producer mock
+### 15.2. Consumer ACK Is Outside the Scope of a Producer Mock
 
-Một `@RabbitListener` có `AcknowledgeMode.AUTO` thường được container ACK khi listener trả về thành công; nếu listener gọi một asynchronous job rồi trả về `void`, có thể ACK sớm. Cần kiểm thử listener/service riêng, kể cả crash sau DB commit nhưng trước ACK và redelivery.
+A `@RabbitListener` with `AcknowledgeMode.AUTO` is normally ACKed by the container when the listener returns cleanly; if the listener kicks off an asynchronous job and returns `void`, it may ACK prematurely. Listeners and services must be tested separately, including crashes after DB commit but before ACK, and redelivery.
 
-Test một publisher mock không biết gì về ACK trên channel consumer. Việc verify `convertAndSend` không chứng minh downstream đã xử lý thành công.
+Testing a mocked publisher knows nothing about ACKs on the consumer channel. Verifying `convertAndSend` does not prove downstream processing succeeded.
 
-## 16. Ma trận test gợi ý cho pipeline Order
+## 16. Suggested Test Matrix for the Order Pipeline
 
-| ID | Input/điều kiện | Lớp test | Expected assertion |
+| ID | Input/condition | Test layer | Expected assertion |
 |---|---|---|---|
 | T01 | `CREATED VN` | Policy unit | 1 route: `orders.events/order.vn.created` |
 | T02 | `CREATED SG` | Policy unit | 1 route: `orders.events/order.sg.created` |
 | T03 | `CANCELLED VN` | Policy unit | 1 route: `orders.events/order.vn.cancelled` |
-| T04 | `PAID VN, 9.999.999` | Policy unit | Chỉ billing |
-| T05 | `PAID VN, 10.000.000` | Policy unit | Billing + risk |
-| T06 | `PAID SG, 10.000.001` | Policy unit | Billing + risk của SG |
-| T07 | Event thiếu ID | Publisher+mock | Throw; `verifyNoInteractions` |
-| T08 | Event có region null | Publisher+mock | Throw; không send |
-| T09 | Event PAID amount=0 | Policy unit | Validation failure |
-| T10 | CREATED hợp lệ | Publisher+mock | Exchange/key exact, payload exact, đúng overload |
-| T11 | PAID thấp | Publisher+mock | 1 send, không có risk |
-| T12 | PAID cao | Publisher+mock | 2 sends theo thứ tự |
+| T04 | `PAID VN, 9,999,999` | Policy unit | Billing only |
+| T05 | `PAID VN, 10,000,000` | Policy unit | Billing + risk |
+| T06 | `PAID SG, 10,000,001` | Policy unit | SG billing + risk |
+| T07 | Event missing ID | Publisher+mock | Throws; `verifyNoInteractions` |
+| T08 | Event with null region | Publisher+mock | Throws; no send |
+| T09 | PAID event with amount=0 | Policy unit | Validation failure |
+| T10 | Valid CREATED | Publisher+mock | Exact exchange/key, exact payload, right overload |
+| T11 | Low-value PAID | Publisher+mock | 1 send, no risk |
+| T12 | High-value PAID | Publisher+mock | 2 sends in order |
 | T13 | Metadata | Publisher+captor | Message ID, business key, schema version, persistent |
-| T14 | RabbitTemplate ném AmqpException | Publisher+mock | Lỗi được propagates/handled theo contract |
-| T15 | Send billing rồi risk lỗi | Publisher+mock | Lộ failure window, không giả định atomicity |
-| T16 | Converter JSON thật | Converter unit | DTO fields/contentType/schema |
-| T17 | Binding khớp | Broker integration | Đúng queue nhận message |
-| T18 | Routing key không khớp | Broker integration | Return khi mandatory/returns được bật |
-| T19 | Consumer DB commit trước ACK | Consumer/integration | Redelivery không lặp side effect |
-| T20 | Message lỗi vĩnh viễn | Consumer/broker integration | Reject/DLQ theo cấu hình, không hot retry |
+| T14 | RabbitTemplate throws `AmqpException` | Publisher+mock | Error propagated/handled per contract |
+| T15 | Billing sent then risk fails | Publisher+mock | Exposes failure window, no atomicity assumed |
+| T16 | Real JSON converter | Converter unit | DTO fields/contentType/schema |
+| T17 | Matching binding | Broker integration | Expected queue receives message |
+| T18 | Unmatched routing key | Broker integration | Returned when mandatory/returns enabled |
+| T19 | Consumer DB commit before ACK | Consumer/integration | Redelivery does not duplicate side effects |
+| T20 | Permanently invalid message | Consumer/broker integration | Reject/DLQ per config, no hot retry loop |
 
-Một bộ test tốt không cần 20 bài integration tốn thời gian: phần lớn là test policy/adapter vài mili-giây, cộng một số integration cases đúng ranh giới hạ tầng quan trọng.
+A good test suite does not need 20 slow integration tests: most should be millisecond policy/adapter tests, plus a targeted set of integration cases at key infrastructure boundaries.
 
-## 17. Bài thực hành
+## 17. Practice Exercises
 
-### Bài 1 — Bắt lỗi routing key sai
+### Exercise 1 — Catch a Wrong Routing Key
 
-Sao chép policy và publisher ở mục 4–6. Viết test `CREATED VN` rồi cố ý đổi code từ `order.vn.created` thành `order.vn.create`.
+Copy the policy and publisher from sections 4–6. Write a `CREATED VN` test, then intentionally change the code from `order.vn.created` to `order.vn.create`.
 
-**Kỳ vọng:** unit test policy hoặc publisher báo lỗi ngay, không cần broker.
+**Expected:** the policy or publisher unit test fails immediately without a broker.
 
-### Bài 2 — Điều kiện ngưỡng rủi ro
+### Exercise 2 — Risk Threshold Condition
 
-Cho event PAID lần lượt có amount `9.999.999`, `10.000.000`, `10.000.001`. Chứng minh bằng test rằng chỉ hai trường hợp cuối thêm route `risk.events`.
+Test `PAID` events with amounts `9,999,999`, `10,000,000`, and `10,000,001`. Prove with tests that only the last two add the `risk.events` route.
 
-**Kỳ vọng:** không bỏ sót boundary equality và không gửi route thừa.
+**Expected:** no missed boundary equality and no extra routes sent.
 
-### Bài 3 — Capture MessagePostProcessor
+### Exercise 3 — Capture MessagePostProcessor
 
-Dùng `ArgumentCaptor` lấy callback từ `RabbitTemplate` mock. Tự tạo `Message`, chạy callback và assert `messageId`, `x-business-key`, `x-schema-version`, `PERSISTENT`.
+Use `ArgumentCaptor` to capture the callback from the mocked `RabbitTemplate`. Construct a `Message`, execute the callback, and assert `messageId`, `x-business-key`, `x-schema-version`, and `PERSISTENT`.
 
-**Kỳ vọng:** hiểu rõ mock không tự thực thi message postprocessor.
+**Expected:** clearly understand that mocks do not execute message postprocessors automatically.
 
-### Bài 4 — Payload thay đổi hay giữ nguyên?
+### Exercise 4 — Transformed vs. Preserved Payload
 
-Thay publisher để tạo envelope mới trước khi gửi. Chỉnh test từ `same(event)` sang `ArgumentCaptor`/`argThat` kiểm tra các field nghiệp vụ quan trọng.
+Modify the publisher to wrap the event in a new envelope before sending. Update the test from `same(event)` to `ArgumentCaptor`/`argThat` checking important business fields.
 
-**Kỳ vọng:** test bám contract thay vì lệ thuộc object identity không có ý nghĩa nghiệp vụ.
+**Expected:** tests follow the contract rather than relying on object identity with no business significance.
 
-### Bài 5 — Kiểm tra không gửi với input sai
+### Exercise 5 — Verify No Send on Invalid Input
 
-Cho event thiếu `eventId`, `orderId`, `region`, amount âm hoặc PAID amount bằng 0. Dùng `assertThrows` và `verifyNoInteractions(template)`.
+Pass events missing `eventId`, `orderId`, `region`, with negative amounts, or `PAID` with amount 0. Use `assertThrows` and `verifyNoInteractions(template)`.
 
-**Kỳ vọng:** tất cả invalid events bị chặn trước publish.
+**Expected:** all invalid events are blocked before publishing.
 
-### Bài 6 — Mô phỏng lỗi transport
+### Exercise 6 — Simulate Transport Failure
 
-Dùng `doThrow(new AmqpException(...))` cho đúng overload `convertAndSend`. Khẳng định exception được đưa lên caller hoặc được chuyển thành trạng thái retry theo contract.
+Use `doThrow(new AmqpException(...))` on the matching `convertAndSend` overload. Assert the exception propagates to the caller or transitions to retry state per contract.
 
-**Kỳ vọng:** phân biệt lỗi đồng bộ của template với publisher confirm bất đồng bộ.
+**Expected:** distinguish synchronous template errors from asynchronous publisher confirms.
 
-### Bài 7 — Publish nhiều đích thành công một phần
+### Exercise 7 — Partial Success on Multi-Destination Publish
 
-Tạo PAID giá trị cao; stub đường `risk.events` ném lỗi, `billing.events` không lỗi. Kiểm tra lần gọi billing diễn ra trước risk và giải thích vì sao retry toàn bộ có thể gửi trùng billing.
+Create a high-value PAID event; stub the `risk.events` call to throw while `billing.events` succeeds. Verify billing is called before risk and explain why retrying the entire publish can duplicate billing.
 
-**Kỳ vọng:** đề xuất outbox theo destination và idempotent consumer.
+**Expected:** propose a per-destination outbox and idempotent consumers.
 
-### Bài 8 — Test converter thật
+### Exercise 8 — Test the Real Converter
 
-Dùng message converter Spring AMQP được cấu hình trong ứng dụng để chuyển `OrderEvent` thành `Message`; assert JSON body, content type, encoding và contract field. Không mock converter trong chính bài test này.
+Use the Spring AMQP message converter configured in the application to convert `OrderEvent` into a `Message`; assert the JSON body, content type, encoding, and contract fields. Do not mock the converter in this test.
 
-**Kỳ vọng:** tách lỗi serialization khỏi lỗi routing.
+**Expected:** separate serialization errors from routing errors.
 
-### Bài 9 — TestRabbitTemplate với queue name
+### Exercise 9 — TestRabbitTemplate with Queue Name
 
-Dùng `spring-rabbit-test` và `TestRabbitTemplate` gọi listener trong Spring context mà không chạy broker; sau đó thử route exchange/key phức tạp và giải thích giới hạn.
+Use `spring-rabbit-test` and `TestRabbitTemplate` to invoke a listener in a Spring context without a broker; then try a complex exchange/key route and explain the limitation.
 
-**Kỳ vọng:** không nhầm direct listener invocation với real broker routing.
+**Expected:** never confuse direct listener invocation with real broker routing.
 
-### Bài 10 — Broker integration có thời hạn
+### Exercise 10 — Bounded Broker Integration
 
-Tạo exchange/queue/binding riêng bằng RabbitMQ Testcontainers. Gửi event CREATED VN qua RabbitTemplate thật và assert queue nhận message trong timeout hữu hạn. Test thêm routing key sai với returns.
+Declare dedicated exchange/queue/binding via RabbitMQ Testcontainers. Send a `CREATED VN` event through a real `RabbitTemplate` and assert the queue receives the message within a bounded timeout. Also test a mismatched routing key with returns.
 
-**Kỳ vọng:** xác nhận contract giữa code và topology chứ không chỉ call mock.
+**Expected:** verify the contract between code and topology, not just mock calls.
 
-### Bài 11 — Mutation testing quy tắc
+### Exercise 11 — Mutation Testing the Rules
 
-Cố ý thay `>=` thành `>`, đổi `billing.events` thành `orders.events` và đổi `VN` thành `SG` trong routing logic.
+Intentionally change `>=` to `>`, change `billing.events` to `orders.events`, and change `VN` to `SG` in the routing logic.
 
-**Kỳ vọng:** từng mutation quan trọng phải có ít nhất một test đỏ tương ứng; nếu không, bổ sung dữ liệu biên.
+**Expected:** every meaningful mutation must cause at least one failing test; otherwise, add boundary test cases.
 
-### Bài 12 — Phân loại test trong CI
+### Exercise 12 — Organizing Tests in CI
 
-Đề xuất pipeline:
+Propose a pipeline:
 
 ```text
-Mỗi commit:
+Every commit:
   Policy unit tests
   Publisher Mockito tests
   Converter tests
 
 Merge/PR:
-  RabbitMQ integration tests với topology riêng
+  RabbitMQ integration tests with isolated topology
   Confirm/returns smoke tests
 
-Nightly hoặc trước release:
+Nightly or pre-release:
   Consumer redelivery/idempotency
   Retry/DLQ
   Failure injection/reconnect
 ```
 
-**Kỳ vọng:** xác định bằng chứng mỗi lớp test tạo ra và giảm độ flaky không cần thiết.
+**Expected:** identify the evidence each test layer produces and reduce unnecessary flakiness.
 
-## 18. Câu hỏi tự kiểm tra
+## 18. Self-Check Questions
 
-1. Vì sao nên tách `OrderRoutingPolicy` khỏi `RabbitTemplate` trước khi viết test?
-2. Unit test policy thuần và unit test mock RabbitTemplate chứng minh hai điều khác nhau thế nào?
-3. Mockito có tự chạy `MessagePostProcessor` khi mock `convertAndSend` không?
-4. `same(event)` khác `eq(event)` và `ArgumentCaptor` ở điểm nào?
-5. Vì sao `verify(convertAndSend(anyString(), anyString(), ...))` là assertion quá yếu cho routing nghiệp vụ?
-6. Khi production dùng overload bốn tham số, verify overload ba tham số có hợp lệ không?
-7. Tại sao phải test cả `9.999.999`, `10.000.000` và `10.000.001`?
-8. `verifyNoMoreInteractions` bắt được dạng bug nào mà `verify(times(1))` có thể bỏ sót?
-9. Vì sao dùng `doThrow` thay vì `when(...).thenThrow` với `convertAndSend`?
-10. Nếu một sự kiện phải publish tới hai exchange, mock test có chứng minh chúng cùng được broker ghi nguyên tử không?
-11. RabbitTemplate mock có thể phát publisher confirm ACK/return giống broker thật không?
-12. `TestRabbitTemplate` có thể thay thế integration test cho exchange + binding thật không?
-13. Dùng `@MockitoBean` trong Spring context khác gì tạo `@Mock` với `MockitoExtension`?
-14. Khi nào cần broker integration test thay vì tăng số unit test?
-15. Vì sao không nên dùng `Thread.sleep` như điều kiện duy nhất để đợi listener?
-16. Nếu consumer crash sau DB commit trước ACK, test publisher có thể phát hiện side effect trùng không?
+1. Why should `OrderRoutingPolicy` be separated from `RabbitTemplate` before writing tests?
+2. How do pure policy unit tests and mocked `RabbitTemplate` unit tests prove two different things?
+3. Does Mockito automatically run `MessagePostProcessor` when mocking `convertAndSend`?
+4. How does `same(event)` differ from `eq(event)` and `ArgumentCaptor`?
+5. Why is `verify(convertAndSend(anyString(), anyString(), ...))` too weak an assertion for business routing?
+6. When production uses the 4-argument overload, is verifying the 3-argument overload valid?
+7. Why must you test all three values: `9,999,999`, `10,000,000`, and `10,000,001`?
+8. What kind of bug does `verifyNoMoreInteractions` catch that `verify(times(1))` might miss?
+9. Why use `doThrow` instead of `when(...).thenThrow` with `convertAndSend`?
+10. If an event must publish to two exchanges, does a mock test prove the broker writes them atomically?
+11. Can a mocked `RabbitTemplate` emit publisher confirm ACKs/returns like a real broker?
+12. Can `TestRabbitTemplate` replace integration tests for real exchanges + bindings?
+13. How does using `@MockitoBean` in a Spring context differ from creating a `@Mock` with `MockitoExtension`?
+14. When do you need a broker integration test instead of adding more unit tests?
+15. Why should you not use `Thread.sleep` as the sole condition for waiting on a listener?
+16. If a consumer crashes after a DB commit and before ACK, can a publisher test detect duplicate side effects?
 
-## Ghi nhớ
+## Key Takeaways
 
-- **Business routing là một hợp đồng**: test `event → exchange + routingKey + destinations` bằng bảng data và trường hợp biên.
-- **Tách policy thuần khỏi transport** giúp unit test nhanh và rõ. Trong publisher test, dùng `RabbitTemplate` mock, nhưng chạy **chính producer/policy thật**.
-- **Verify đúng overload** `convertAndSend`, exact destination, số lần gọi và payload. `ArgumentCaptor<MessagePostProcessor>` giúp kiểm tra header và message ID mà mock không tự thực thi.
-- **Không gửi là một hành vi cần kiểm thử**: invalid event phải bị chặn trước mọi lời gọi publish.
-- **Hai lệnh publish không phải transaction nguyên tử**. Mock xác minh thứ tự gọi; muốn độ tin cậy cần publisher confirm, returns, outbox và idempotency.
-- **TestRabbitTemplate và RabbitListenerTestHarness không thay thế RabbitMQ broker** cho exchange/binding/confirm. Dùng integration test có timeout để kiểm chứng topology và delivery thật.
-- Phối hợp policy unit, Mockito adapter, converter, broker integration và consumer failure tests để thiết kế ứng dụng **Spring AMQP** có thể kiểm chứng cả tính đúng đắn lẫn độ tin cậy.
+- **Business routing is a contract**: test `event → exchange + routingKey + destinations` with data tables and boundary cases.
+- **Separating pure policies from transport** keeps unit tests fast and clear. In publisher tests, mock `RabbitTemplate`, but run the **real producer and policy**.
+- **Verify the exact `convertAndSend` overload**, exact destination, call count, and payload. `ArgumentCaptor<MessagePostProcessor>` lets you inspect headers and message IDs that mocks do not execute automatically.
+- **Not sending is a behavior that must be tested**: invalid events must be blocked before any publish call.
+- **Two publish calls are not an atomic transaction**. Mocks verify call ordering; reliability requires publisher confirms, returns, outbox, and idempotency.
+- **`TestRabbitTemplate` and `RabbitListenerTestHarness` do not replace a RabbitMQ broker** for exchanges/bindings/confirms. Use timeout-bounded integration tests to verify real topology and delivery.
+- Combine policy unit tests, Mockito adapter tests, converter tests, broker integration tests, and consumer failure tests to build **Spring AMQP** applications verifiable for both correctness and reliability.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring AMQP — Testing Support](https://docs.spring.io/spring-amqp/reference/testing.html)
 - [Spring AMQP — RabbitTemplate and Message Converters](https://docs.spring.io/spring-amqp/reference/amqp/message-converters.html)

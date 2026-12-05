@@ -1,12 +1,12 @@
-# Phát hiện dependency ngoài danh sách cho phép
+# Detecting Dependencies Outside the Allowed List
 
-Khi một application module có `allowedDependencies`, danh sách đó trở thành giới hạn kiến trúc cho các dependency trực tiếp mà module được phép tạo ra. Nếu code bắt đầu sử dụng một module khác mà không có trong danh sách, Spring Modulith có thể phát hiện vi phạm khi kiểm tra cấu trúc.
+When an application module has `allowedDependencies`, that list becomes an architectural boundary for the direct dependencies the module is allowed to create. If code begins using another module that is not in the list, Spring Modulith can detect the violation during structure verification.
 
-Điều này giúp nhóm nhận ra một thay đổi đã mở rộng phạm vi phụ thuộc: một bean mới được inject, một type từ module khác được import hoặc một event listener mới được đăng ký. Khi test kiến trúc thất bại, việc cần làm là xác định dependency nào xuất hiện, vì sao nó xuất hiện và hợp đồng nào thực sự cần được dùng. Chỉ sau khi hiểu nguyên nhân mới quyết định sửa code hay cập nhật allowlist.
+This helps the team notice when a change has expanded the dependency scope: a new bean was injected, a type from another module was imported, or a new event listener was registered. When the architecture test fails, the task is to identify which dependency appeared, why it appeared, and which contract truly needs to be used. Only after understanding the cause should you decide whether to fix the code or update the allowlist.
 
-## 1. Khi nào dependency bị xem là ngoài danh sách?
+## 1. When Is a Dependency Considered Outside the List?
 
-Giả sử ứng dụng có các application module `order`, `inventory`, `customer` và `shipping`. Module `order` được cấu hình chỉ phụ thuộc vào `customer`:
+Suppose the application has application modules `order`, `inventory`, `customer`, and `shipping`. The `order` module is configured to depend only on `customer`:
 
 ```java
 @org.springframework.modulith.ApplicationModule(
@@ -15,7 +15,7 @@ Giả sử ứng dụng có các application module `order`, `inventory`, `custo
 package com.acme.shop.order;
 ```
 
-Trong khi đó, một service của `order` lại inject API của `inventory`:
+Meanwhile, a service in `order` injects `inventory`'s API:
 
 ```java
 package com.acme.shop.order.internal;
@@ -34,13 +34,13 @@ class OrderService {
 }
 ```
 
-Code tạo ra dependency trực tiếp `order -> inventory`, nhưng allowlist của `order` chỉ có `customer`. Đây là dependency ngoài danh sách cho phép.
+The code creates a direct dependency `order -> inventory`, yet `order`'s allowlist only includes `customer`. This is a dependency outside the allowed list.
 
-Điểm quan trọng là dependency được suy ra từ code. `allowedDependencies` không tạo dependency và cũng không tự động inject bean. Nó chỉ quy định module hiện tại được phép phụ thuộc vào module hoặc Named Interface nào.
+The key point is that dependencies are inferred from the code. `allowedDependencies` neither creates dependencies nor automatically injects beans. It only specifies which modules or Named Interfaces the current module is allowed to depend on.
 
-## 2. `ApplicationModules.verify()` phát hiện vi phạm như thế nào?
+## 2. How Does `ApplicationModules.verify()` Detect Violations?
 
-Tạo mô hình module từ lớp Spring Boot application rồi gọi `verify()`:
+Build the module model from the Spring Boot application class and call `verify()`:
 
 ```java
 package com.acme.shop;
@@ -57,29 +57,29 @@ class ModularityTests {
 }
 ```
 
-Spring Modulith phân tích cấu trúc package và các quan hệ dependency mà nó nhận diện, sau đó kiểm tra những quy tắc kiến trúc đã cấu hình. Trong đó có ba nhóm kiểm tra chính:
+Spring Modulith analyzes the package structure and recognized dependency relationships, then checks the configured architectural rules. These include three main verification groups:
 
-1. **Không có chu trình ở cấp application module:** đồ thị dependency giữa các module phải là directed acyclic graph.
-2. **Chỉ truy cập API được công bố:** module khác không được tham chiếu type trong package nội bộ của một module đóng.
-3. **Chỉ dùng dependency được cho phép:** nếu module khai báo `allowedDependencies`, các dependency đến application module khác phải khớp với danh sách đó.
+1. **No cycles at the application module level:** the dependency graph between modules must be a directed acyclic graph.
+2. **Access only exposed APIs:** other modules must not reference types in internal packages of a closed module.
+3. **Use only allowed dependencies:** if a module declares `allowedDependencies`, dependencies on other application modules must match that list.
 
-Nếu phát hiện vi phạm, `verify()` ném exception và bài test thất bại. Vì vậy, một dependency ngoài allowlist có thể được phát hiện ngay trong test suite hoặc pipeline CI.
+If a violation is found, `verify()` throws an exception and the test fails. As a result, a dependency outside the allowlist can be caught immediately in the test suite or CI pipeline.
 
-`verify()` kiểm tra cấu trúc kiến trúc trên code đã biên dịch. Nó không chặn Java compiler biên dịch import và cũng không phải cơ chế bảo mật runtime. Nếu nhóm không chạy bài test này, annotation vẫn nằm trong source nhưng vi phạm có thể không được phát hiện trong quy trình build.
+`verify()` checks architectural structure on compiled code. It does not prevent the Java compiler from compiling imports and is not a runtime security mechanism. If the team does not run this test, the annotation stays in source code, but violations may go undetected during the build process.
 
-## 3. Đọc diagnostic để tìm đúng dependency vi phạm
+## 3. Reading Diagnostics to Find the Exact Violating Dependency
 
-Khi test thất bại, hãy đọc thông tin vi phạm theo các câu hỏi sau:
+When the test fails, inspect the violation information using the following questions:
 
-| Cần xác định | Câu hỏi cần trả lời |
+| What to identify | Question to answer |
 | --- | --- |
-| Module nguồn | Module nào đang tạo dependency? |
-| Module đích | Dependency đang đi đến module nào? |
-| Type hoặc package liên quan | Code đang import type nào, inject bean nào hoặc lắng nghe event nào? |
-| Hợp đồng được phép | `allowedDependencies` hiện tại khai báo module hoặc Named Interface nào? |
-| Loại vấn đề | Chỉ thiếu allowlist, truy cập package nội bộ hay còn có chu trình dependency? |
+| Source module | Which module is creating the dependency? |
+| Target module | Which module is the dependency pointing to? |
+| Involved type or package | Which type is the code importing, which bean is it injecting, or which event is it listening to? |
+| Allowed contracts | Which modules or Named Interfaces does `allowedDependencies` currently declare? |
+| Issue category | Is it only a missing allowlist entry, internal package access, or also a dependency cycle? |
 
-Ví dụ diagnostic có thể được hiểu theo dạng khái niệm như sau:
+A diagnostic can be understood conceptually as follows:
 
 ```text
 Module: order
@@ -89,36 +89,36 @@ Allowed targets: customer
 Result: dependency to inventory is not allowed
 ```
 
-Đây là ví dụ minh họa cách đọc thông tin, không phải chuỗi thông báo cố định của framework. Nội dung diagnostic thực tế phụ thuộc vào module, type và phiên bản Spring Modulith.
+This is an illustrative example of how to read the information, not a fixed framework message string. Actual diagnostic output depends on the modules, types, and Spring Modulith version.
 
-Nếu test báo `order` phụ thuộc `inventory`, hãy tìm nơi `order` tham chiếu type của `inventory`, constructor injection, method parameter/return type hoặc event listener nhận event do `inventory` công bố. Sau đó đối chiếu package chứa type đó với API package hoặc Named Interface của `inventory`.
+If the test reports that `order` depends on `inventory`, find where `order` references a type from `inventory`, constructor injection, method parameter/return types, or an event listener receiving an event published by `inventory`. Then compare the package containing that type with `inventory`'s API package or Named Interfaces.
 
-Đừng dừng ở việc tìm dòng import đầu tiên. Một dependency có thể được tạo ra gián tiếp từ chữ ký của một bean, một type được dùng trong API hoặc một listener được khai báo ở nơi khác trong module.
+Do not stop after finding the first import line. A dependency can also be created indirectly by a bean signature, a type used in an API, or a listener declared elsewhere in the module.
 
-## 4. Phân biệt ba loại vi phạm thường gặp
+## 4. Distinguishing Three Common Types of Violations
 
-Không phải mọi lỗi dependency đều được sửa bằng cách thêm module vào `allowedDependencies`.
+Not every dependency error should be fixed by adding the module to `allowedDependencies`.
 
-| Diagnostic phản ánh | Nguyên nhân | Hướng xử lý |
+| Diagnostic reflects | Cause | How to handle |
 | --- | --- | --- |
-| Dependency đến module không có trong allowlist | Module nguồn sử dụng một module chưa được cho phép | Xem lại nhu cầu; loại bỏ dependency hoặc bổ sung module/API phù hợp nếu quan hệ đó có chủ đích |
-| Truy cập type trong package nội bộ | Module nguồn import chi tiết triển khai của module đích | Dùng API package gốc hoặc công bố Named Interface hẹp; không chỉ thêm tên module vào allowlist |
-| Chu trình dependency giữa module | Các module phụ thuộc ngược tạo thành một vòng | Tái cấu trúc hướng phụ thuộc, tách hợp đồng hoặc dùng event khi phù hợp; mở rộng allowlist không giải quyết chu trình |
+| Dependency on a module not in the allowlist | The source module uses a module not yet permitted | Review the need; remove the dependency or add the appropriate module/API if the relationship is intentional |
+| Access to a type in an internal package | The source module imports implementation details of the target module | Use the root API package or expose a narrow Named Interface; do not merely add the module name to the allowlist |
+| Dependency cycle between modules | Modules depend mutually on each other, forming a loop | Refactor dependency direction, extract a contract, or use events when appropriate; expanding the allowlist does not resolve cycles |
 
-Ví dụ, nếu `order` được phép phụ thuộc vào `inventory` nhưng import `inventory.internal.StockRepository`, dependency đến module `inventory` có thể đã nằm trong allowlist, song việc truy cập package nội bộ vẫn vi phạm quy tắc API boundary. Hai quy tắc được kiểm tra độc lập.
+For example, if `order` is allowed to depend on `inventory` but imports `inventory.internal.StockRepository`, the dependency on the `inventory` module may be in the allowlist, yet accessing the internal package still violates the API boundary rule. The two rules are verified independently.
 
-Ngược lại, nếu `order` import `inventory.InventoryManagement` ở package API nhưng `inventory` không nằm trong allowlist, lỗi nằm ở danh sách dependency được phép. Khi đó, nhóm cần quyết định quan hệ `order -> inventory` có thật sự là một phần thiết kế hay không.
+Conversely, if `order` imports `inventory.InventoryManagement` in the API package while `inventory` is not in the allowlist, the error lies in the allowed dependency list. In that case, the team needs to decide whether the `order -> inventory` relationship is genuinely part of the design.
 
-## 5. Kiểm tra cú pháp Named Interface trong allowlist
+## 5. Checking Named Interface Syntax in the Allowlist
 
-Một module có thể công bố package con bằng `@NamedInterface`. Ví dụ, module `inventory` công bố giao diện `api`:
+A module can expose sub-packages using `@NamedInterface`. For example, the `inventory` module exposes the `api` interface:
 
 ```java
 @org.springframework.modulith.NamedInterface("api")
 package com.acme.shop.inventory.api;
 ```
 
-Nếu `order` chỉ cần các type trong package này, allowlist có thể chỉ định đúng Named Interface:
+If `order` only needs types in this package, the allowlist can specify that exact Named Interface:
 
 ```java
 @org.springframework.modulith.ApplicationModule(
@@ -127,7 +127,7 @@ Nếu `order` chỉ cần các type trong package này, allowlist có thể ch�
 package com.acme.shop.order;
 ```
 
-Nếu code của `order` tham chiếu `inventory.InventoryManagement` ở package gốc, dependency đó không khớp với `inventory :: api`. Khi cần cả API package gốc và Named Interface `api`, hãy khai báo cả hai:
+If `order`'s code references `inventory.InventoryManagement` in the root package, that dependency does not match `inventory :: api`. When both the root API package and the `api` Named Interface are needed, declare both:
 
 ```java
 @org.springframework.modulith.ApplicationModule(
@@ -139,60 +139,60 @@ Nếu code của `order` tham chiếu `inventory.InventoryManagement` ở packag
 package com.acme.shop.order;
 ```
 
-Không nên mở rộng quyền đến mọi package chỉ vì một type chưa được đặt trong đúng Named Interface. Hãy xác định hợp đồng nào thực sự được module nguồn sử dụng rồi chọn phạm vi công bố tương ứng.
+Do not expand permissions to all packages just because a type has not been placed in the right Named Interface. Determine which contract is actually used by the source module and choose the corresponding exposed scope.
 
-## 6. Hiểu `*`, `**` và danh sách rỗng
+## 6. Understanding `*`, `**`, and Empty Lists
 
-Spring Modulith hỗ trợ cú pháp wildcard để kiểm soát Named Interface. Hai wildcard có phạm vi khác nhau:
+Spring Modulith supports wildcard syntax for controlling Named Interfaces. The two wildcards have different scopes:
 
-| Khai báo | Phạm vi được phép |
+| Declaration | Allowed Scope |
 | --- | --- |
-| `inventory :: api` | Chỉ Named Interface `api` của module `inventory` |
-| `inventory :: *` | Tất cả Named Interface được khai báo của `inventory`, không bao gồm package gốc |
-| `inventory :: **` | Package gốc và tất cả Named Interface được khai báo của `inventory` |
+| `inventory :: api` | Only the `api` Named Interface of the `inventory` module |
+| `inventory :: *` | All declared Named Interfaces of `inventory`, excluding the root package |
+| `inventory :: **` | The root package and all declared Named Interfaces of `inventory` |
 
-Ví dụ, `inventory :: *` không cho phép `order` tham chiếu `InventoryManagement` ở package gốc. Nếu muốn cho phép cả API mặc định lẫn mọi Named Interface, dùng `inventory :: **`.
+For example, `inventory :: *` does not allow `order` to reference `InventoryManagement` in the root package. If you want to allow both the default API and all Named Interfaces, use `inventory :: **`.
 
-Có một khác biệt quan trọng giữa không khai báo thuộc tính và khai báo mảng rỗng:
+There is an important difference between omitting the attribute and declaring an empty array:
 
 ```java
-// Không đặt allowlist tường minh: không giới hạn dependency bằng thuộc tính này.
+// No explicit allowlist: does not restrict dependencies with this attribute.
 @org.springframework.modulith.ApplicationModule
 package com.acme.shop.reporting;
 ```
 
 ```java
-// Allowlist rỗng tường minh: không cho phép dependency đến application module khác.
+// Explicit empty allowlist: does not allow dependencies on other application modules.
 @org.springframework.modulith.ApplicationModule(
     allowedDependencies = {}
 )
 package com.acme.shop.reporting;
 ```
 
-Mặc định của thuộc tính là một giá trị sentinel để phân biệt trạng thái chưa cấu hình. Vì vậy, `allowedDependencies = {}` có nghĩa là không cho phép dependency đến application module khác; bỏ thuộc tính hoàn toàn có nghĩa là không đặt giới hạn allowlist tường minh. Allowlist này áp dụng cho các application module trong mô hình; code không được gán vào application module, chẳng hạn một số thư viện dùng chung, không phải target module cần liệt kê ở đây. Các quy tắc kiến trúc khác như package nội bộ và dependency cycle vẫn được kiểm tra.
+The attribute's default is a sentinel value distinguishing the unconfigured state. Therefore, `allowedDependencies = {}` means no dependencies on other application modules are allowed; omitting the attribute completely means no explicit allowlist limit is placed. This allowlist applies to application modules in the model; code not assigned to an application module, such as certain shared libraries, is not a target module to list here. Other architectural rules such as internal packages and dependency cycles are still verified.
 
-## 7. Dependency không được phép không tự biến mất khi đi qua module trung gian
+## 7. Disallowed Dependencies Do Not Disappear Through Intermediate Modules
 
-Giả sử đồ thị hiện tại là:
+Suppose the current graph is:
 
 ```text
 order -> inventory -> catalog
 ```
 
-Nếu code trong `order` trực tiếp tham chiếu type của `catalog`, dependency trực tiếp `order -> catalog` vẫn cần được đánh giá. Việc `inventory` đã phụ thuộc vào `catalog` không tự động cấp quyền cho `order` sử dụng API đó.
+If code in `order` directly references a type from `catalog`, the direct dependency `order -> catalog` still needs to be evaluated. The fact that `inventory` already depends on `catalog` does not automatically grant `order` permission to use that API.
 
-Điều này giúp dependency graph phản ánh chính xác module nào thực sự dùng hợp đồng của module nào. Nếu `order` cần dữ liệu từ `catalog`, hãy cân nhắc gọi API của module sở hữu dữ liệu hoặc để `inventory` cung cấp một hợp đồng phù hợp với trách nhiệm của nó.
+This ensures the dependency graph accurately reflects which module actually uses which module's contract. If `order` needs data from `catalog`, consider calling the API of the module that owns the data or having `inventory` provide a contract matching its own responsibilities.
 
-## 8. Xử lý vi phạm theo đúng nguyên nhân
+## 8. Resolving Violations Based on Root Cause
 
-Khi phát hiện dependency ngoài allowlist, có bốn hướng xử lý thường gặp:
+When a dependency outside the allowlist is detected, there are four common ways to handle it:
 
-1. **Loại bỏ dependency không cần thiết:** xóa lời gọi hoặc type tham chiếu nếu code đang phụ thuộc vào module khác mà không có lý do nghiệp vụ.
-2. **Dùng hợp đồng đúng của module sở hữu:** thay import đến repository hoặc service nội bộ bằng API package gốc hoặc Named Interface đã công bố.
-3. **Công bố Named Interface có chủ đích:** nếu một package con thực sự là hợp đồng tích hợp, đánh dấu nó bằng `@NamedInterface` và cho phép đúng interface đó.
-4. **Cập nhật allowlist:** nếu dependency trực tiếp là hợp lý, ổn định và đã được thống nhất trong thiết kế, thêm module hoặc Named Interface tương ứng vào `allowedDependencies`.
+1. **Remove unnecessary dependencies:** delete the call or type reference if code is depending on another module without a business reason.
+2. **Use the owning module's proper contract:** replace imports of internal repositories or services with the root API package or an exposed Named Interface.
+3. **Expose an intentional Named Interface:** if a sub-package is genuinely an integration contract, mark it with `@NamedInterface` and allow that exact interface.
+4. **Update the allowlist:** if the direct dependency is justified, stable, and agreed upon in the design, add the corresponding module or Named Interface to `allowedDependencies`.
 
-Ví dụ, nếu `order` cần gọi API kiểm tra tồn kho của `inventory`, có thể cập nhật:
+For example, if `order` needs to call `inventory`'s stock-checking API, you can update it to:
 
 ```java
 @org.springframework.modulith.ApplicationModule(
@@ -204,19 +204,19 @@ Ví dụ, nếu `order` cần gọi API kiểm tra tồn kho của `inventory`, 
 package com.acme.shop.order;
 ```
 
-Nếu `order` chỉ cần event từ `inventory`, một allowlist hẹp như `inventory :: events` có thể phù hợp hơn. Lựa chọn phụ thuộc vào hợp đồng mà code thực sự sử dụng.
+If `order` only needs events from `inventory`, a narrow allowlist like `inventory :: events` may be more appropriate. The choice depends on the contract that the code actually uses.
 
-Đừng thêm module vào allowlist chỉ để làm test xanh. Nếu quan hệ không hợp lý, hãy sửa code để dependency graph phản ánh đúng ownership và luồng nghiệp vụ. Nếu quan hệ hợp lý, hãy cập nhật allowlist cùng với thay đổi code để hợp đồng kiến trúc được review như một phần của thay đổi đó.
+Do not add a module to the allowlist just to make tests pass. If the relationship is unjustified, fix the code so the dependency graph reflects proper ownership and business flow. If the relationship is justified, update the allowlist alongside the code change so the architectural contract is reviewed as part of that change.
 
-## 9. Thu thập và xử lý violations có chủ đích
+## 9. Collecting and Intentionally Handling Violations
 
-Trong test thông thường, `verify()` là cách ngắn gọn để làm build thất bại khi có vi phạm:
+In normal tests, `verify()` is the concise way to fail the build when violations exist:
 
 ```java
 ApplicationModules.of(ShopApplication.class).verify();
 ```
 
-Nếu cần xem hoặc xử lý tập violations trước khi quyết định ném exception, API `detectViolations()` trả về đối tượng `Violations`:
+If you need to inspect or process the set of violations before deciding to throw an exception, the `detectViolations()` API returns a `Violations` object:
 
 ```java
 var violations = ApplicationModules.of(ShopApplication.class)
@@ -225,11 +225,11 @@ var violations = ApplicationModules.of(ShopApplication.class)
 violations.throwIfPresent();
 ```
 
-`detectViolations()` thực thi các kiểm tra và trả về tập vi phạm để có thể xử lý tiếp. API này hữu ích khi cần áp dụng chính sách xử lý có chủ đích; không nên bỏ qua vi phạm chỉ để làm pipeline thành công. `verify()` có thể được dùng trong test kiến trúc thông thường, còn `detectViolations()` phù hợp khi cần truy cập và xử lý kết quả chi tiết hơn.
+`detectViolations()` runs the checks and returns the collection of violations for further handling. This API is useful when an intentional handling policy is needed; violations should not be ignored merely to make the pipeline succeed. `verify()` can be used in standard architecture tests, while `detectViolations()` fits cases requiring more detailed access and processing of results.
 
-## 10. Đưa phát hiện dependency ngoài allowlist vào CI
+## 10. Integrating Out-of-Allowlist Detection into CI
 
-Một test kiến trúc nên chạy cùng các test tự động khác:
+An architecture test should run alongside other automated tests:
 
 ```java
 package com.acme.shop;
@@ -246,29 +246,29 @@ class ArchitectureTests {
 }
 ```
 
-Khi một pull request thêm dependency mới, CI chạy test và báo lỗi nếu dependency vi phạm allowlist hoặc các quy tắc module khác. Người review có thể xem cùng lúc thay đổi code và thay đổi `package-info.java` để đánh giá dependency mới có hợp lý không.
+When a pull request adds a new dependency, CI runs the test and reports an error if the dependency violates the allowlist or other module rules. Reviewers can examine the code change and the `package-info.java` change together to evaluate whether the new dependency is justified.
 
-Quy trình này giúp phát hiện sớm các thay đổi làm rộng dependency graph. Nó cũng tạo một tiêu chuẩn chung để nhóm thảo luận về việc module nào sở hữu API và module nào được phép sử dụng API đó.
+This workflow catches changes that widen the dependency graph early. It also establishes a shared standard for teams to discuss which module owns an API and which modules are permitted to use it.
 
-## 11. Những nhầm lẫn thường gặp
+## 11. Common Misconceptions
 
-| Nhận định | Cách hiểu chính xác |
+| Statement | Accurate Understanding |
 | --- | --- |
-| Test thất bại vì thiếu module trong allowlist thì cứ thêm module đó. | Trước tiên phải xác định dependency có hợp lý và đang dùng đúng API hay không. |
-| Cho phép một module là cho phép mọi package của nó. | Package nội bộ vẫn bị đóng; allowlist và API visibility là hai quy tắc riêng. |
-| `module :: *` cho phép cả package gốc. | `*` chỉ bao gồm các Named Interface; `**` mới bao gồm package gốc và tất cả Named Interface. |
-| `allowedDependencies = {}` giống như bỏ thuộc tính. | Mảng rỗng tường minh cấm dependency đến application module khác; bỏ thuộc tính dùng giá trị mặc định không giới hạn bằng allowlist. |
-| Dependency bắc cầu được kế thừa. | Module phải được cho phép dependency trực tiếp mà code của nó thực sự sử dụng. |
-| `verify()` chỉ kiểm tra `allowedDependencies`. | Nó còn kiểm tra chu trình module và việc truy cập package nội bộ; tùy classpath có thể có các kiểm tra bổ sung. |
-| `verify()` ngăn compiler hoặc runtime truy cập sai. | Nó là kiểm tra kiến trúc cần được chạy trong test/CI. |
+| If a test fails due to a missing module in the allowlist, just add that module. | First determine whether the dependency is justified and uses the right API. |
+| Allowing a module means allowing all of its packages. | Internal packages remain closed; allowlists and API visibility are two separate rules. |
+| `module :: *` also allows the root package. | `*` includes only Named Interfaces; `**` includes the root package and all Named Interfaces. |
+| `allowedDependencies = {}` is the same as omitting the attribute. | An explicit empty array forbids dependencies on other application modules; omitting the attribute uses the default without allowlist restrictions. |
+| Transitive dependencies are inherited. | A module must be permitted the direct dependencies its code actually uses. |
+| `verify()` only checks `allowedDependencies`. | It also checks module cycles and internal package access; depending on the classpath, additional checks may run. |
+| `verify()` prevents invalid compiler or runtime access. | It is an architectural check that must be run in tests/CI. |
 
-## 12. Ghi nhớ
+## 12. Takeaways
 
-Dependency ngoài allowlist xuất hiện khi code của một application module phụ thuộc trực tiếp vào module hoặc Named Interface không được liệt kê trong `allowedDependencies`. `ApplicationModules.verify()` phát hiện vi phạm và làm bài test thất bại. Kết quả cần được đọc cùng module nguồn, module đích và type/package liên quan để xác định nguyên nhân.
+An out-of-allowlist dependency occurs when code in an application module directly depends on a module or Named Interface not listed in `allowedDependencies`. `ApplicationModules.verify()` detects the violation and fails the test. Results should be read alongside the source module, target module, and involved type/package to determine the cause.
 
-Hãy phân biệt dependency ngoài danh sách với truy cập package nội bộ và chu trình dependency; mỗi loại cần cách xử lý riêng. Dùng tên module cho API package mặc định, `module :: interface` cho Named Interface cụ thể, `*` cho mọi Named Interface và `**` cho toàn bộ phần API được công bố. Nhớ rằng mảng rỗng tường minh cấm dependency module, còn bỏ thuộc tính là không đặt allowlist tường minh. Cuối cùng, chạy `ApplicationModules.verify()` trong CI để giữ hợp đồng kiến trúc qua từng thay đổi.
+Distinguish out-of-allowlist dependencies from internal package access and dependency cycles; each category requires a different resolution. Use the module name for the default API package, `module :: interface` for a specific Named Interface, `*` for all Named Interfaces, and `**` for the entire exposed API surface. Remember that an explicit empty array forbids module dependencies, whereas omitting the attribute sets no explicit allowlist. Finally, run `ApplicationModules.verify()` in CI to preserve architectural contracts across every change.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Modulith Reference — Verifying Application Module Structure](https://docs.spring.io/spring-modulith/reference/verification.html)
 - [Spring Modulith Reference — Fundamentals and Explicit Application Module Dependencies](https://docs.spring.io/spring-modulith/reference/fundamentals.html)

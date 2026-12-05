@@ -1,23 +1,23 @@
-# Phân biệt Spring AMQP, Spring JMS, Spring Integration và Spring Cloud Stream
+# Distinguishing Spring AMQP, Spring JMS, Spring Integration, and Spring Cloud Stream
 
-Trong ứng dụng Java/Spring, bốn tên gọi này đều xuất hiện khi triển khai giao tiếp bất đồng bộ. Tuy nhiên, chúng giải quyết **những bài toán ở các tầng khác nhau**. Chọn sai tầng trừu tượng có thể khiến ứng dụng khó kiểm soát định tuyến, xác nhận xử lý, retry hoặc phụ thuộc vào một message broker cụ thể.
+In Java/Spring applications, all four names appear when implementing asynchronous communication. However, they solve **problems at different abstraction layers**. Choosing the wrong abstraction layer can make it hard to control routing, processing acknowledgements, retries, or lock you into unexpected broker-specific semantics.
 
-Trong phạm vi học **Spring AMQP** với RabbitMQ, bài này giúp xác định khi nào nên thao tác trực tiếp với `RabbitTemplate`, `@RabbitListener`, exchange, queue và binding; khi nào nên cân nhắc Spring JMS, Spring Integration hoặc Spring Cloud Stream.
+In the context of learning **Spring AMQP** with RabbitMQ, this lesson helps identify when to work directly with `RabbitTemplate`, `@RabbitListener`, exchanges, queues, and bindings; and when to consider Spring JMS, Spring Integration, or Spring Cloud Stream.
 
-## 1. Nhìn nhanh: mỗi công nghệ giải quyết việc gì?
+## 1. At a Glance: What Does Each Technology Solve?
 
-| Công nghệ | Vai trò chính | Khái niệm/API thường gặp | Hạ tầng liên quan |
+| Technology | Primary Role | Common Concepts / APIs | Associated Infrastructure |
 | --- | --- | --- | --- |
-| **Spring AMQP** (đặc biệt là Spring Rabbit) | Tích hợp ứng dụng Spring với cơ chế gửi, nhận và định tuyến message của RabbitMQ | `RabbitTemplate`, `@RabbitListener`, `Exchange`, `Queue`, `Binding`, listener container | RabbitMQ, thường dùng giao thức AMQP 0-9-1 |
-| **Spring JMS** | Tích hợp ứng dụng Spring với **JMS API** (nay thuộc Jakarta Messaging) | `JmsTemplate`, `@JmsListener`, `Destination`, `Queue`, `Topic` của JMS | Nhà cung cấp JMS như ActiveMQ Classic hoặc Artemis |
-| **Spring Integration** | Mô hình hóa luồng tích hợp bên trong hoặc giữa các hệ thống bằng *Enterprise Integration Patterns* | `MessageChannel`, `IntegrationFlow`, gateway, transformer, filter, router, aggregator, adapter | Có thể tích hợp RabbitMQ, JMS, HTTP, file, v.v. qua các adapter |
-| **Spring Cloud Stream** | Viết ứng dụng hướng sự kiện qua mô hình hàm và *binder*, giảm mã gắn trực tiếp với broker | `Supplier`, `Function`, `Consumer`, binding, destination, consumer group, binder | Các binder được hỗ trợ, thường là RabbitMQ hoặc Kafka |
+| **Spring AMQP** (especially Spring Rabbit) | Integrates Spring applications with RabbitMQ's message sending, receiving, and routing mechanisms | `RabbitTemplate`, `@RabbitListener`, `Exchange`, `Queue`, `Binding`, listener container | RabbitMQ, typically using AMQP 0-9-1 |
+| **Spring JMS** | Integrates Spring applications with the **JMS API** (now Jakarta Messaging) | `JmsTemplate`, `@JmsListener`, JMS `Destination`, `Queue`, `Topic` | JMS providers such as ActiveMQ Classic or Artemis |
+| **Spring Integration** | Models integration flows within or between systems using *Enterprise Integration Patterns* | `MessageChannel`, `IntegrationFlow`, gateway, transformer, filter, router, aggregator, adapter | Can integrate RabbitMQ, JMS, HTTP, files, etc. via adapters |
+| **Spring Cloud Stream** | Builds event-driven applications via functional programming and *binders*, reducing broker-specific boilerplate | `Supplier`, `Function`, `Consumer`, binding, destination, consumer group, binder | Supported binders, commonly RabbitMQ or Kafka |
 
-**Điểm mấu chốt:** Spring AMQP và Spring JMS là các cách truy cập hạ tầng nhắn tin; Spring Integration tổ chức **luồng xử lý và kết nối**; Spring Cloud Stream cung cấp **mô hình ứng dụng hướng sự kiện** trên các binder. Chúng có thể được **kết hợp**, không nhất thiết loại trừ nhau.
+**Key point:** Spring AMQP and Spring JMS are ways to access messaging infrastructure; Spring Integration organizes **processing flows and connectivity**; Spring Cloud Stream provides an **event-driven application model** atop binders. They can be **combined** and are not necessarily mutually exclusive.
 
 ```mermaid
 flowchart LR
-    A["Ứng dụng Spring"] --> B["Spring AMQP / Spring Rabbit"]
+    A["Spring Application"] --> B["Spring AMQP / Spring Rabbit"]
     B --> R[(RabbitMQ)]
     A --> C["Spring JMS"]
     C --> J[(JMS provider)]
@@ -31,30 +31,30 @@ flowchart LR
     KB --> K[(Kafka)]
 ```
 
-Sơ đồ thể hiện **những cách kết nối có thể dùng**, không có nghĩa mọi ứng dụng phải đưa cả bốn thư viện vào cùng một hệ thống.
+The diagram shows **possible connection options**; it does not imply every application should pull all four libraries into one system.
 
-## 2. Spring AMQP: làm việc trực tiếp với mô hình RabbitMQ
+## 2. Spring AMQP: Working Directly with the RabbitMQ Model
 
-**Spring AMQP** cung cấp các lớp trừu tượng cho hệ nhắn tin AMQP; khi tích hợp RabbitMQ, ứng dụng thường dùng thư viện **Spring Rabbit**. Điểm mạnh là thể hiện rõ mô hình của RabbitMQ và có nhiều tùy chọn điều khiển ở cấp broker, kết nối và listener.
+**Spring AMQP** provides abstractions for AMQP messaging systems; when integrating RabbitMQ, applications typically use **Spring Rabbit**. Its strength is exposing RabbitMQ's model clearly and offering fine-grained controls at the broker, connection, and listener levels.
 
-Luồng gửi message điển hình:
+Typical message flow:
 
 ```text
 Producer --(exchange + routing key)--> Exchange
-                                      |  binding phù hợp
+                                      |  matching binding
                                       v
                                      Queue --(delivery)--> Consumer
 ```
 
-- **Exchange** nhận message do publisher gửi và quyết định các queue nhận được, dựa trên loại exchange và binding. Ví dụ: `direct`, `topic`, `fanout`, `headers`.
-- **Queue** lưu message chờ consumer nhận; nhiều consumer cùng đọc một queue thường *cạnh tranh* xử lý các message trong queue đó.
-- **Binding** nối queue với exchange, có thể kèm binding key hoặc điều kiện phù hợp.
-- **Routing key** là thông tin publisher gửi kèm message; ý nghĩa phụ thuộc loại exchange. Với `topic`, các mẫu như `orders.*` hoặc `orders.#` hỗ trợ định tuyến theo chủ đề.
-- **`RabbitTemplate`** gửi message, nhận đồng bộ khi cần và thao tác với RabbitMQ ở phía publisher; **`@RabbitListener`** khai báo consumer do listener container quản lý.
+- **Exchange** receives messages sent by publishers and decides which queues receive them based on exchange type and bindings. Examples: `direct`, `topic`, `fanout`, `headers`.
+- **Queue** stores messages waiting for consumers; multiple consumers reading the same queue normally *compete* to process messages in that queue.
+- **Binding** links a queue to an exchange, optionally with a binding key or matching criteria.
+- **Routing key** is metadata sent by the publisher with the message; its meaning depends on the exchange type. With `topic`, patterns like `orders.*` or `orders.#` support topic-based routing.
+- **`RabbitTemplate`** sends messages, handles synchronous request/reply when needed, and interacts with RabbitMQ on the publisher side; **`@RabbitListener`** declares consumers managed by a listener container.
 
-### Ví dụ: định tuyến sự kiện đơn hàng cho dịch vụ thanh toán
+### Example: Routing Order Events to the Billing Service
 
-Giả sử hệ thống phát sự kiện `orders.created`. Dịch vụ thanh toán cần một queue bền vững để nhận sự kiện này:
+Suppose the system emits `orders.created` events. The billing service needs a durable queue to receive them:
 
 ```java
 @Configuration
@@ -78,7 +78,7 @@ class OrderRabbitTopology {
 }
 ```
 
-Publisher gửi một chuỗi JSON đến exchange cùng routing key:
+The publisher sends a JSON string to the exchange with a routing key:
 
 ```java
 @Service
@@ -96,39 +96,39 @@ class OrderPublisher {
 }
 ```
 
-Consumer nhận message trên queue:
+The consumer receives messages on the queue:
 
 ```java
 @Component
 class BillingConsumer {
     @RabbitListener(queues = "billing.orders.created")
     public void onCreated(String orderJson) {
-        // Kiểm tra dữ liệu, ghi nhận nghiệp vụ và xử lý lỗi phù hợp.
+        // Validate data, record business state, and handle errors appropriately.
         processOrder(orderJson);
     }
 
     private void processOrder(String orderJson) {
-        // Triển khai nghiệp vụ thực tế tại đây.
+        // Implement actual business logic here.
     }
 }
 ```
 
-Ví dụ sử dụng `String` nhằm tập trung vào cơ chế routing. Trong sản phẩm thực tế, hãy thiết lập message converter (chẳng hạn JSON converter), kiểm tra schema và xử lý lỗi deserialize cho kiểu dữ liệu miền nghiệp vụ.
+This example uses `String` to focus on routing mechanics. In production systems, configure a message converter (such as a JSON converter), validate schemas, and handle deserialization errors for domain types.
 
-Khi cần định tuyến phức tạp, dead-letter exchange (DLX), TTL, publisher confirms, trả lại message không thể route, prefetch, cấu hình acknowledgement hoặc consumer concurrency, **Spring AMQP là lựa chọn tự nhiên nếu broker đang dùng là RabbitMQ**.
+When you need complex routing, dead-letter exchanges (DLX), TTL, publisher confirms, unroutable message returns, prefetch tuning, acknowledgement configuration, or consumer concurrency, **Spring AMQP is the natural choice when the broker is RabbitMQ**.
 
-## 3. Spring JMS: lập trình theo hợp đồng JMS
+## 3. Spring JMS: Programming to the JMS Contract
 
-**JMS** là API nhắn tin tiêu chuẩn trong hệ sinh thái Java; ở các phiên bản mới tên chính thức là **Jakarta Messaging**. Spring JMS giúp giảm mã quản lý connection, session và listener khi làm việc với một *JMS provider*.
+**JMS** is the standard messaging API in the Java ecosystem; in newer versions its official name is **Jakarta Messaging**. Spring JMS reduces boilerplate for managing connections, sessions, and listeners when working with a *JMS provider*.
 
-Mô hình JMS thường gặp:
+Common JMS models:
 
-| Mô hình | Ý nghĩa | Đối chiếu với RabbitMQ |
+| Model | Meaning | Comparison with RabbitMQ |
 | --- | --- | --- |
-| JMS **Queue** | Nhiều consumer có thể cạnh tranh để nhận message từ một destination | Gần với nhiều consumer đọc cùng một RabbitMQ queue về mục đích, nhưng API và quy tắc ack khác nhau |
-| JMS **Topic** | Phát message tới các subscription; cấu hình subscription ảnh hưởng khả năng nhận khi consumer offline | Gần với publish/subscribe, song **không phải** một RabbitMQ `TopicExchange` và không có binding/routing key theo cùng mô hình |
+| JMS **Queue** | Multiple consumers can compete to receive messages from one destination | Similar in purpose to multiple consumers reading one RabbitMQ queue, though APIs and ack rules differ |
+| JMS **Topic** | Broadcasts messages to subscriptions; subscription configuration determines offline delivery | Similar to publish/subscribe, yet **not** a RabbitMQ `TopicExchange` and lacks the same binding/routing key model |
 
-Mã sử dụng ở tầng JMS khá ngắn:
+Code at the JMS layer is concise:
 
 ```java
 @Service
@@ -148,30 +148,30 @@ class JmsOrderPublisher {
 class JmsOrderConsumer {
     @JmsListener(destination = "orders.queue")
     public void consume(String orderJson) {
-        // Xử lý đơn hàng từ JMS provider.
+        // Process the order from the JMS provider.
     }
 }
 ```
 
-Đoạn mã giả định ứng dụng đã cấu hình một JMS `ConnectionFactory`, listener factory và provider phù hợp. Tên `orders.queue` là **JMS destination**, không mặc nhiên là queue đã khai báo bằng Spring AMQP trong RabbitMQ.
+This snippet assumes the application has configured a JMS `ConnectionFactory`, listener factory, and compatible provider. The name `orders.queue` is a **JMS destination**, not automatically a queue declared with Spring AMQP in RabbitMQ.
 
-Chọn Spring JMS khi hệ thống đã vận hành ActiveMQ/Artemis hoặc cần tích hợp theo hợp đồng JMS. Dù cả hai đều có khái niệm queue và consumer, **không thể thay `RabbitTemplate` bằng `JmsTemplate` rồi mặc định có cùng ngữ nghĩa**. Sự hỗ trợ transaction, acknowledgement, redelivery và dead-letter cụ thể phụ thuộc JMS provider và cấu hình.
+Choose Spring JMS when your system already runs ActiveMQ/Artemis or must integrate against the JMS contract. Even though both have queues and consumers, **you cannot swap `RabbitTemplate` for `JmsTemplate` and assume identical semantics**. Specific support for transactions, acknowledgements, redelivery, and dead-lettering depends on the JMS provider and configuration.
 
-## 4. Spring Integration: tổ chức luồng xử lý bằng EIP
+## 4. Spring Integration: Structuring Processing Flows with EIP
 
-**Spring Integration** tập trung vào câu hỏi: *Một message đi qua các bước xử lý, biến đổi, lọc và kết nối hệ thống như thế nào?* Framework này triển khai nhiều mẫu **Enterprise Integration Patterns (EIP)**:
+**Spring Integration** focuses on the question: *How does a message travel through processing, transformation, filtering, and system-bridging steps?* The framework implements many **Enterprise Integration Patterns (EIP)**:
 
-| Thành phần | Chức năng | Ví dụ trong xử lý đơn hàng |
+| Component | Responsibility | Example in Order Processing |
 | --- | --- | --- |
-| `MessageChannel` | Chuyển message giữa các endpoint | Nhận sự kiện từ REST API rồi đưa vào luồng xử lý |
-| Gateway | Cung cấp giao diện gọi vào luồng message | `orderGateway.submit(order)` |
-| Filter | Giữ hoặc loại message theo điều kiện | Bỏ thông điệp không hợp lệ |
-| Transformer | Biến đổi payload hoặc header | Chuyển định dạng đối tác sang DTO nội bộ |
-| Router | Chọn một hay nhiều nhánh theo nội dung | Phân luồng đơn hàng quốc tế/nội địa |
-| Splitter / Aggregator | Tách và gom nhiều message | Chia đơn hàng theo dòng sản phẩm, tổng hợp kết quả |
-| Adapter | Giao tiếp với hệ ngoài | Nhận từ RabbitMQ, gửi sang JMS hoặc HTTP |
+| `MessageChannel` | Transfers messages between endpoints | Receives events from a REST API and feeds them into a flow |
+| Gateway | Provides a typed entry interface into a message flow | `orderGateway.submit(order)` |
+| Filter | Keeps or drops messages based on conditions | Discards invalid messages |
+| Transformer | Transforms payload or headers | Converts partner format into an internal DTO |
+| Router | Selects one or more branches based on content | Routes international vs. domestic orders |
+| Splitter / Aggregator | Splits and recombines multiple messages | Splits an order by line item and aggregates results |
+| Adapter | Interacts with external systems | Receives from RabbitMQ, sends to JMS or HTTP |
 
-Một luồng minh họa:
+An illustrative flow:
 
 ```text
 AMQP inbound adapter
@@ -182,15 +182,15 @@ AMQP inbound adapter
     -> HTTP service / AMQP outbound adapter
 ```
 
-Trong ví dụ đó, adapter AMQP có thể sử dụng hạ tầng của Spring AMQP. **Spring Integration không tự trở thành message broker**: message trên channel nội bộ không mặc nhiên được lưu bền vững, retry hay dead-letter như queue của RabbitMQ. Bảo đảm giao nhận phụ thuộc channel, adapter, transaction và kho lưu trữ được chọn.
+In that example, the AMQP adapter can leverage Spring AMQP infrastructure. **Spring Integration does not itself become a message broker**: messages on internal channels are not automatically persisted, retried, or dead-lettered like RabbitMQ queues. Delivery guarantees depend on the chosen channels, adapters, transactions, and backing stores.
 
-Spring Integration phù hợp khi bài toán chính là **điều phối và tích hợp nhiều bước hoặc nhiều giao thức**. Nếu ứng dụng chỉ cần publish một event và lắng nghe một queue RabbitMQ, dùng trực tiếp Spring AMQP thường rõ ràng và ít lớp trừu tượng hơn.
+Spring Integration fits when the core problem is **multi-step or multi-protocol orchestration and integration**. If an application only needs to publish an event and listen on a RabbitMQ queue, using Spring AMQP directly is usually clearer and involves fewer layers of abstraction.
 
-## 5. Spring Cloud Stream: ứng dụng hướng sự kiện qua binder
+## 5. Spring Cloud Stream: Event-Driven Applications via Binders
 
-**Spring Cloud Stream** tổ chức producer/consumer quanh các hàm Java và **binding**. Binder kết nối binding trong ứng dụng với broker cụ thể. Trong nhiều ứng dụng, mã nghiệp vụ làm việc với `Consumer<T>`, `Function<I, O>` hoặc `Supplier<T>` mà không gọi `RabbitTemplate` trực tiếp.
+**Spring Cloud Stream** organizes producers/consumers around Java functions and **bindings**. A binder connects application-level bindings to a concrete broker. In many applications, business code works with `Consumer<T>`, `Function<I, O>`, or `Supplier<T>` without calling `RabbitTemplate` directly.
 
-Ví dụ về consumer:
+Example consumer:
 
 ```java
 @Configuration
@@ -198,13 +198,13 @@ class OrderStreamFunctions {
     @Bean
     Consumer<String> orderEvents() {
         return orderJson -> {
-            // Xử lý sự kiện đơn hàng.
+            // Process the order event.
         };
     }
 }
 ```
 
-Khi ứng dụng có Rabbit binder thích hợp trên classpath, cấu hình binding có thể là:
+When the application has the appropriate Rabbit binder on the classpath, binding configuration can look like:
 
 ```properties
 spring.cloud.function.definition=orderEvents
@@ -212,79 +212,79 @@ spring.cloud.stream.bindings.orderEvents-in-0.destination=orders.events
 spring.cloud.stream.bindings.orderEvents-in-0.group=billing
 ```
 
-- `orderEvents-in-0` là tên input binding mặc định của hàm `orderEvents`.
-- `destination` là đích logic được binder ánh xạ vào broker. Với Rabbit binder, destination thường được thể hiện bằng exchange và các queue do binder quản lý.
-- `group=billing` tạo nhóm consumer chia sẻ việc xử lý trong cùng nhóm. Các nhóm khác nhau có thể nhận độc lập cùng một luồng sự kiện; chi tiết về queue/binding phụ thuộc Rabbit binder và cấu hình.
+- `orderEvents-in-0` is the default input binding name for the `orderEvents` function.
+- `destination` is the logical target mapped onto the broker by the binder. With the Rabbit binder, a destination is typically realized as an exchange and binder-managed queues.
+- `group=billing` creates a consumer group sharing work within that group. Different groups can independently receive the same event stream; exact queue/binding details depend on the Rabbit binder and configuration.
 
-Đây là ví dụ **nhận sự kiện trên một destination**, chưa cấu hình lọc RabbitMQ routing key `orders.created`. Muốn ràng buộc routing key, DLQ, TTL hoặc chính sách nâng cao, cần tìm đúng thuộc tính **Rabbit binder** và kiểm tra topology thực tế. Abstraction của Spring Cloud Stream không khiến Kafka và RabbitMQ có cùng mọi hành vi.
+This example **receives events on a destination** without yet configuring filtering for RabbitMQ routing key `orders.created`. To constrain routing keys, DLQ, TTL, or advanced policies, look up the exact **Rabbit binder** properties and inspect the resulting topology. Spring Cloud Stream's abstraction does not make Kafka and RabbitMQ behave identically in every respect.
 
-Chọn Spring Cloud Stream khi nhóm phát triển muốn xây dựng các dịch vụ hướng sự kiện với giao diện hàm và tổ chức consumer group/binding nhất quán. Khi yêu cầu khai thác sâu tính năng đặc thù RabbitMQ, Spring AMQP trực tiếp thường biểu đạt ý định chính xác hơn.
+Choose Spring Cloud Stream when a team wants to build event-driven services with a functional interface and consistent consumer-group/binding organization. When deep control over RabbitMQ-specific features is required, direct Spring AMQP usually expresses intent more precisely.
 
-## 6. Cùng một bài toán, chọn công cụ khác nhau như thế nào?
+## 6. Same Problem, Different Tool Choices
 
-Giả sử hệ thống thương mại điện tử tạo đơn hàng và cần thông báo tới `billing`, `inventory` và `notification`.
+Suppose an e-commerce system creates an order and needs to notify `billing`, `inventory`, and `notification`.
 
-| Nhu cầu thực tế | Công cụ nên cân nhắc | Vì sao |
+| Real-World Requirement | Tool to Consider | Why |
 | --- | --- | --- |
-| Đã dùng RabbitMQ; ba dịch vụ nhận các routing key khác nhau; cần DLX, TTL, manual ack và publisher confirms | **Spring AMQP** | Kiểm soát exchange, queue, binding, delivery và các tính năng RabbitMQ trực tiếp |
-| Tổ chức đã có Artemis và các ứng dụng Java dùng chuẩn JMS | **Spring JMS** | Tích hợp theo JMS API và tận dụng provider hiện hữu |
-| Nhận dữ liệu từ RabbitMQ, kiểm tra, biến đổi, chia nhánh sang HTTP/JMS và gom kết quả | **Spring Integration**, kết hợp adapter thích hợp | Luồng tích hợp nhiều bước và nhiều giao thức là phần phức tạp chính |
-| Nhiều dịch vụ nhận/phát domain event theo mô hình hàm; muốn quản lý destination, group thông qua binder | **Spring Cloud Stream** | Giảm mã kết nối broker ở lớp xử lý nghiệp vụ |
-| Một dịch vụ vừa có flow xử lý phức tạp vừa cần gửi message RabbitMQ | **Spring Integration + Spring AMQP** | Integration tổ chức flow; AMQP đảm nhiệm giao tiếp RabbitMQ |
+| Already using RabbitMQ; three services subscribe to different routing keys; need DLX, TTL, manual ack, and publisher confirms | **Spring AMQP** | Direct control over exchanges, queues, bindings, delivery, and RabbitMQ features |
+| Organization already runs Artemis and Java apps following the JMS standard | **Spring JMS** | Integrates via JMS API and leverages the existing provider |
+| Receive data from RabbitMQ, validate, transform, branch to HTTP/JMS, and aggregate results | **Spring Integration**, combined with appropriate adapters | Multi-step, multi-protocol integration flow is the primary complexity |
+| Multiple services emit/consume domain events in a functional style; want binder-managed destinations and groups | **Spring Cloud Stream** | Reduces broker wiring boilerplate in the business layer |
+| A single service has both complex internal flows and needs to send RabbitMQ messages | **Spring Integration + Spring AMQP** | Integration structures the flow; AMQP handles RabbitMQ communication |
 
-Hãy phân biệt **độ phức tạp của giao tiếp với broker** và **độ phức tạp của luồng nghiệp vụ**. Ví dụ, ba bước `validate -> enrich -> route` không nhất thiết cần một exchange riêng cho mỗi bước; chúng có thể là các endpoint của Spring Integration rồi mới publish ra RabbitMQ.
+Distinguish **broker communication complexity** from **business flow complexity**. For example, three steps `validate -> enrich -> route` do not necessarily need a separate RabbitMQ exchange for each step; they can be Spring Integration endpoints before publishing out to RabbitMQ.
 
-## 7. Những khác biệt ảnh hưởng đến độ tin cậy
+## 7. Differences Affecting Reliability
 
-Việc dùng framework nào không tự động đảm bảo message được xử lý đúng một lần. Cần phân biệt các điểm xác nhận, khôi phục và quan sát:
+Which framework you pick does not automatically guarantee exactly-once message processing. Distinguish confirmation, recovery, and observability points:
 
-| Vấn đề | Spring AMQP / RabbitMQ | Spring JMS | Spring Integration | Spring Cloud Stream |
+| Concern | Spring AMQP / RabbitMQ | Spring JMS | Spring Integration | Spring Cloud Stream |
 | --- | --- | --- | --- | --- |
-| **Publisher xác nhận** | Publisher confirms/returns giúp xác định broker đã nhận publish hoặc message không route được, tùy cấu hình | Kết quả gửi và transaction theo JMS/provider; không đồng nhất với RabbitMQ publisher confirm | Phụ thuộc outbound adapter và hạ tầng đích | Phụ thuộc binder, cấu hình producer và broker |
-| **Consumer acknowledgement** | Listener container quản lý `AUTO`/`MANUAL`/`NONE`; `AUTO` thường ack sau khi xử lý thành công | Theo chế độ ack/session/transaction của JMS và provider | Phụ thuộc inbound adapter, transaction, channel và endpoint | Do binder và cơ chế xử lý của broker chi phối |
-| **Retry** | Retry ở listener/client, kết hợp requeue hoặc DLX; cần tránh lặp vô hạn | Redelivery/retry và chính sách broker/provider | Có thể retry theo từng endpoint hoặc qua advice | Cấu hình retry/error handling tại consumer/binder, phụ thuộc binder |
-| **Dead-letter** | DLX/DLQ là cơ chế broker cụ thể, cần cấu hình exchange/queue/binding/policy | Cơ chế DLQ do provider cung cấp | Tự thiết kế error flow hoặc dùng adapter/broker | Có thể có hỗ trợ DLQ riêng của binder, không hoàn toàn giống nhau |
-| **Transaction** | Channel transaction của RabbitMQ hoặc transaction trong listener container; không tự động gộp với DB | JMS session có thể tham gia transaction theo cấu hình | Có thể điều phối transaction tại boundary của flow | Theo binder/broker; không mặc định là transaction phân tán với DB |
-| **Quan sát** | RabbitMQ Management UI, ready/unacked message, DLQ, publish/consume rate, metric và tracing | Console/metrics của JMS provider, listener metrics | Message history, endpoint/channel metrics, error channel | Metrics/health binder, trạng thái binding và metrics broker |
+| **Publisher confirmation** | Publisher confirms/returns determine whether broker accepted the publish or failed to route, per config | Send result and transactions follow JMS/provider; not identical to RabbitMQ publisher confirms | Depends on outbound adapter and target infrastructure | Depends on binder, producer config, and broker |
+| **Consumer acknowledgement** | Listener container manages `AUTO`/`MANUAL`/`NONE`; `AUTO` typically acks after successful execution | Follows JMS/provider ack/session/transaction modes | Depends on inbound adapter, transactions, channels, and endpoints | Governed by binder and underlying broker mechanics |
+| **Retry** | Listener/client retries combined with requeue or DLX; must avoid infinite loops | Redelivery/retry per broker/provider policies | Per-endpoint retries or via advice | Configured at consumer/binder level, binder-dependent |
+| **Dead-lettering** | DLX/DLQ is an explicit broker mechanism requiring exchange/queue/binding/policy setup | DLQ mechanism provided by the JMS provider | Custom error flow or via adapter/broker | Binder may provide DLQ support, varying across binders |
+| **Transactions** | RabbitMQ channel transactions or listener container transactions; does not automatically join DB transactions | JMS sessions can participate in transactions per configuration | Can coordinate transactions at flow boundaries | Depends on binder/broker; not a distributed DB transaction by default |
+| **Observability** | RabbitMQ Management UI, ready/unacked messages, DLQ, publish/consume rates, metrics, and tracing | JMS provider console/metrics, listener metrics | Message history, endpoint/channel metrics, error channels | Binder metrics/health, binding state, and broker metrics |
 
-### Hiểu đúng ba lần xác nhận thường bị nhầm
+### Understanding Three Commonly Confused Confirmations
 
-1. **Publisher confirm** của RabbitMQ: broker xác nhận việc publish ở phía producer theo cơ chế được cấu hình. Đây **không** phải thông báo consumer đã xử lý xong nghiệp vụ.
-2. **Consumer acknowledgement**: consumer/listener container phản hồi việc nhận và xử lý delivery ở phía queue. Với `@RabbitListener` trong `AUTO`, xử lý thành công thường dẫn đến ack; khi exception xảy ra, cách reject, requeue hay đưa đến DLQ tùy cấu hình.
-3. **Xác nhận nghiệp vụ**: ví dụ đơn hàng đã được ghi vào database hoặc thanh toán đã được tạo. Broker ack **không thay thế** transaction hay idempotency ở cơ sở dữ liệu.
+1. **RabbitMQ publisher confirm**: the broker confirms the producer's publish according to configured confirm settings. This is **not** a notification that the consumer finished business processing.
+2. **Consumer acknowledgement**: the consumer/listener container reports receipt and handling of a queue delivery. With `@RabbitListener` in `AUTO`, successful execution typically leads to an ack; when an exception occurs, reject, requeue, or DLQ routing depends on configuration.
+3. **Business confirmation**: for example, the order has been committed to the database or payment created. A broker ack **does not replace** database transactions or idempotency.
 
-Nếu consumer lưu DB thành công nhưng tiến trình chết trước khi ack, message có thể được giao lại. Vì vậy, consumer nên có **idempotency** (ví dụ dùng `eventId` hoặc `orderId` làm khóa chống xử lý trùng) và logic nghiệp vụ có thể chạy lại an toàn. Nếu lưu DB và publish sự kiện tiếp theo cần tránh sai lệch giữa hai hệ thống, có thể cân nhắc **transactional outbox**; không giả định transaction RabbitMQ sẽ tự động bao phủ database.
+If a consumer commits to the DB and crashes before acking, the message can be redelivered. Hence, consumers should implement **idempotency** (such as using `eventId` or `orderId` as a deduplication key) so business logic can safely re-run. When DB writes and subsequent event publishing must avoid divergence between two systems, consider a **transactional outbox**; do not assume RabbitMQ transactions automatically span the database.
 
-### Retry, requeue và DLQ không đồng nghĩa
+### Retry, Requeue, and DLQ Are Not Synonymous
 
-Lỗi tạm thời như timeout của dịch vụ ngoài có thể đáng thử lại với giới hạn số lần và khoảng nghỉ. Lỗi không thể khắc phục bằng retry như sai schema hoặc dữ liệu nghiệp vụ không hợp lệ cần được phân loại để tránh tạo vòng lặp requeue liên tục.
+Transient errors like an external service timeout warrant bounded retries with backoff. Errors unfixable by retrying—such as invalid schemas or invalid business data—must be classified to avoid creating continuous requeue loops.
 
-Với RabbitMQ, một chiến lược thường gặp là **retry có giới hạn -> reject không requeue -> dead-letter -> quan sát và xử lý lại có kiểm soát**. Cách kích hoạt DLX phụ thuộc cấu hình queue và policy; chỉ khai báo `@RabbitListener` **không tự tạo DLQ**. Trong Spring Cloud Stream, phải kiểm tra cơ chế retry/DLQ của binder đang dùng; trong JMS, kiểm tra cấu hình redelivery/DLQ của provider.
+With RabbitMQ, a common strategy is **bounded retry -> reject without requeue -> dead-letter -> monitor and perform controlled replay**. How DLX triggers depends on queue configuration and policies; declaring `@RabbitListener` alone **does not automatically create a DLQ**. In Spring Cloud Stream, check the retry/DLQ mechanism of the active binder; in JMS, check the provider's redelivery/DLQ configuration.
 
-## 8. Quy tắc chọn thư viện và lộ trình thực hành
+## 8. Library Selection Rules and Practice Path
 
-Sử dụng chuỗi câu hỏi sau để đưa ra quyết định:
+Use the following sequence of questions to decide:
 
-1. **Broker hiện tại là gì?** Nếu đang dùng RabbitMQ và cần điều khiển routing hoặc ack, bắt đầu với Spring AMQP. Nếu đang dùng JMS provider và tổ chức quy định JMS API, bắt đầu với Spring JMS.
-2. **Ứng dụng cần quy trình tích hợp nhiều bước không?** Nếu cần filter, transform, split/aggregate, nhiều adapter và luồng xử lý dễ quan sát, đánh giá Spring Integration.
-3. **Muốn lập trình producer/consumer theo hàm và binder không?** Nếu có, cân nhắc Spring Cloud Stream, đồng thời đánh giá những tính năng riêng của RabbitMQ/Kafka mà ứng dụng đang phụ thuộc.
-4. **Cần bảo đảm giao nhận mức nào?** Thiết kế idempotency, ack, retry, DLQ, transaction boundary và giám sát theo broker thực tế, thay vì suy ra từ tên framework.
+1. **What is the current broker?** If using RabbitMQ and needing control over routing or acks, start with Spring AMQP. If using a JMS provider and the organization standardizes on the JMS API, start with Spring JMS.
+2. **Does the application need a multi-step integration workflow?** If you need filtering, transformation, split/aggregate, multiple adapters, and observable flows, evaluate Spring Integration.
+3. **Do you want functional producer/consumer programming with binders?** If yes, consider Spring Cloud Stream while assessing RabbitMQ/Kafka-specific features your app relies on.
+4. **What delivery guarantees are needed?** Design idempotency, acks, retries, DLQs, transaction boundaries, and monitoring around the actual broker rather than inferring guarantees from framework names.
 
-Để thực hành đúng trọng tâm **Spring AMQP**, có thể làm theo trình tự:
+To stay focused on **Spring AMQP**, follow this practice sequence:
 
-1. Khởi chạy RabbitMQ và tạo `TopicExchange`, queue và binding; gửi `orders.created`, `orders.cancelled` để quan sát route nào khớp.
-2. Dùng `RabbitTemplate.convertAndSend(...)` và `@RabbitListener`; mở RabbitMQ Management UI kiểm tra số message `ready`, `unacked` và consumer đang kết nối.
-3. Thử listener ném exception; cấu hình chế độ acknowledgement/requeue, retry có giới hạn và DLX/DLQ; xác nhận message lỗi đi đến đúng queue.
-4. Bật publisher confirms/returns theo cấu hình Spring Rabbit đang dùng; thử gửi với routing key không khớp để phân biệt khả năng broker nhận publish và khả năng message được route.
-5. Giả lập consumer xử lý xong DB nhưng chưa ack để kiểm tra idempotency; đo lại tốc độ xử lý, độ sâu queue và DLQ sau khi khởi động lại.
-6. Sau khi hiểu topology RabbitMQ, viết lại một consumer theo mô hình `Consumer<T>` của Spring Cloud Stream và quan sát binder đã tạo exchange/queue/binding nào. So sánh mã ứng dụng và mức kiểm soát broker của hai cách.
+1. Start RabbitMQ and declare a `TopicExchange`, queues, and bindings; send `orders.created` and `orders.cancelled` to observe which routes match.
+2. Use `RabbitTemplate.convertAndSend(...)` and `@RabbitListener`; open the RabbitMQ Management UI to inspect `ready`, `unacked` messages, and active consumers.
+3. Throw an exception in the listener; configure acknowledgement/requeue mode, bounded retries, and DLX/DLQ; verify failed messages arrive in the expected queue.
+4. Enable publisher confirms/returns per your Spring Rabbit setup; publish with an unmatched routing key to distinguish broker publish acceptance from message routing.
+5. Simulate a consumer finishing DB work before acking to test idempotency; re-measure processing rate, queue depth, and DLQ after restart.
+6. After mastering RabbitMQ topology, rewrite a consumer using Spring Cloud Stream's `Consumer<T>` model and inspect which exchanges/queues/bindings the binder creates. Compare code and broker-control granularity between the two approaches.
 
-## 9. Các ngộ nhận nên tránh
+## 9. Misconceptions to Avoid
 
-- **“Spring Integration là message broker.”** Sai: nó là framework xây dựng luồng tích hợp; độ bền của message đến từ channel/store hoặc hạ tầng bên ngoài được cấu hình.
-- **“JMS Topic và RabbitMQ TopicExchange là một.”** Sai: tên gọi gần giống, nhưng mô hình định tuyến, subscription và API khác nhau.
-- **“Spring Cloud Stream đổi RabbitMQ sang Kafka chỉ bằng một dòng cấu hình trong mọi trường hợp.”** Sai: mô hình lập trình có thể giữ lại đáng kể, nhưng ordering, partition, retry, DLQ, routing và transactional semantics vẫn khác biệt.
-- **“Có publisher confirm nghĩa là consumer đã ghi DB thành công.”** Sai: đây là hai ranh giới xác nhận khác nhau.
-- **“Có retry và DLQ là đã bảo đảm exactly-once.”** Sai: giao lại message vẫn có thể xảy ra; nghiệp vụ cần xử lý trùng, theo dõi lỗi và thiết kế consistency rõ ràng.
+- **"Spring Integration is a message broker."** False: it is an integration-flow framework; message durability comes from configured channels/stores or external infrastructure.
+- **"A JMS Topic and a RabbitMQ TopicExchange are the same."** False: similar names, but routing models, subscriptions, and APIs differ.
+- **"Spring Cloud Stream lets you switch from RabbitMQ to Kafka with one config line in every case."** False: much of the programming model remains intact, yet ordering, partitioning, retries, DLQs, routing, and transactional semantics still differ.
+- **"Receiving a publisher confirm means the consumer committed to the DB."** False: these are two separate confirmation boundaries.
+- **"Having retries and a DLQ guarantees exactly-once processing."** False: redelivery can still occur; business logic still needs deduplication, error tracking, and explicit consistency design.
 
-**Kết luận:** Với mục tiêu làm chủ RabbitMQ qua exchange, queue, binding, `RabbitTemplate` và `@RabbitListener`, hãy học **Spring AMQP** trước. Mở rộng sang **Spring JMS** khi làm việc với JMS provider, **Spring Integration** khi phải điều phối flow đa bước/đa giao thức, và **Spring Cloud Stream** khi muốn phát triển dịch vụ hướng sự kiện qua binder và mô hình hàm. Công nghệ phù hợp nhất là công nghệ biểu đạt được mô hình xử lý, điều kiện giao nhận và khả năng vận hành thực tế của hệ thống.
+**Conclusion:** If your goal is mastering RabbitMQ through exchanges, queues, bindings, `RabbitTemplate`, and `@RabbitListener`, learn **Spring AMQP** first. Expand to **Spring JMS** when working with JMS providers, **Spring Integration** when orchestrating multi-step/multi-protocol flows, and **Spring Cloud Stream** when building event-driven services via binders and functional models. The best tool is the one that accurately expresses your system's processing model, delivery guarantees, and operational realities.
